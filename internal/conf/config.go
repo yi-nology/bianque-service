@@ -320,6 +320,17 @@ type Config struct {
 		Token   string `yaml:"token"` // Bearer 凭据（常量时间比对）；空=enabled 拒启
 	} `yaml:"mcp_server"`
 
+	// OpenAICompat OpenAI 兼容 chat/completions 形态（批次二百八十二，mcpserver 同
+	// 治理口径）：把专家以 OpenAI chat 模型形态暴露给任意 OpenAI SDK/IDE。**缺省硬关**；
+	// enabled 时 token 必填（空 token 启动即失败，同裸奔 MCP 拒启纪律）。请求
+	// Authorization: Bearer <token> 常量时间比对（OpenAI SDK 天然兼容）。env
+	// BQ_OPENAI_COMPAT_ENABLED/TOKEN/ADDR。
+	OpenAICompat struct {
+		Enabled bool   `yaml:"enabled"`
+		Addr    string `yaml:"addr"`  // 缺省 127.0.0.1:8977（独立端口：SSE 流式，非主服务面）
+		Token   string `yaml:"token"` // Bearer 凭据（常量时间比对）；空=enabled 拒启
+	} `yaml:"openai_compat"`
+
 	// Credentials 凭证平面（spec 2026-09-11-credential-plane-design §12）：目前仅主密钥来源。
 	Credentials struct {
 		MasterKeyEnv string `yaml:"master_key_env"` // 缺省 BQ_CREDENTIAL_KEY（internal/credentials DefaultKeyEnv）；未配置时自动生成 data/credentials.key

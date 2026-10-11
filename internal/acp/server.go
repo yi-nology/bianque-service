@@ -192,7 +192,9 @@ func (b *bridge) prompt(acpSID, text string) (string, error) {
 func (b *bridge) createSession(input string) (string, error) {
 	body := map[string]any{
 		"entry": b.entryOrDefault(), "input": input, "host": b.hostOrDefault(),
-		"pinned_expert": b.opts.Expert,
+		// expert_slug 是 CreateSessionReq 的 json tag（pinned_expert 是服务层字段名，
+		// 线格式用之=静默丢弃、钉专家失效回落自动路由——批次二百八十二修）。
+		"expert_slug": b.opts.Expert,
 	}
 	var out struct {
 		Data struct {

@@ -3,6 +3,36 @@
 格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)；
 版本节奏随 Phase 里程碑（见 `docs/PHASE*_PLAN.md`），条目按日期倒序。
 
+## [Phase④] - 2026-10-11 · 批次二百八十二 · OpenAI 兼容 chat/completions 流式端点（octop-harness protocols 对标）
+
+### Added
+- **POST /v1/chat/completions（独立端口 127.0.0.1:8977 缺省）**：把扁鹊专家以
+  OpenAI chat 模型形态暴露，任意 OpenAI SDK/IDE 零改动可消费（Authorization:
+  Bearer sk-xxx 恒时比对）。治理口径复刻批九十六 mcpserver：**缺省硬关**
+  （openai_compat.enabled=false 零监听零行为；enabled 而 token 空=拒绝启动）、
+  机器身份（creator=openai:server，不置目标反问/不参与配额与审批分离）、
+  **policy 钉 plan**（客户端无审批面，只出方案不执行）。
+- **流式投影**（internal/openaicompat，project.go 纯函数件）：reasoning_delta→
+  `delta.reasoning_content`（DeepSeek 扩展字段）、text_delta/report_delta→
+  `delta.content`、llm_usage 累计末帧、turn_ended 收口 `[DONE]`；Hub 订阅+DB
+  回放补窗口（事件 ID 去重）+15s 心跳+终态 REST 对账兜底（Hub 慢订阅丢帧语义）；
+  断连 Cancel 收口不留烧 LLM 孤儿会话。非流式=等终态返回 chat.completion
+  （content=终报全文）。model 字段=专家 slug 钉住（任意别名回落意图自动路由）；
+  messages 末条 user 当输入、system/前文拼进会话设定段。
+- GET /v1/models 最小探活面（空清单——model 是专家 slug/别名语义，非模型目录）。
+
+### Fixed
+- ACP 桥钉专家静默失效：createSession 线格式用 `pinned_expert`，而
+  CreateSessionReq json tag 是 `expert_slug`（未知字段被 BindAndValidate 静默
+  忽略）——`--acp --expert` 从未生效、一律回落自动路由。字段名对齐修复。
+
+### Tests
+- openaicompat 九组：contentText 双形态（string/多模态 parts 只取 text）、消息
+  拆分（末条 user=输入/前文入会话设定/无 user 兜底）、投影序（reasoning/text/
+  report 分流+usage 累计末帧+turn_ended 才收口）、噪音事件忽略、鉴权恒时闸
+  （无头/错 token/对 token/空 token 防御态）、端点 401、回放转换、地址缺省。
+  service/scheduler/model/acp/conf 五包绿+archcheck+全仓构建。
+
 ## [Phase④] - 2026-10-11 · 批次二百八十三 · 蒸馏族辅助 LLM 调用预算闸（octop-harness 1.0.2 反面教训）
 
 ### Added

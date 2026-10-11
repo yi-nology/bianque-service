@@ -173,4 +173,14 @@ func applyEnvOverrides(c *Config) {
 	if v := os.Getenv("BQ_MCP_SERVER_ADDR"); v != "" {
 		c.McpServer.Addr = v
 	}
+	// OpenAI 兼容 chat 形态（批次二百八十二）：缺省硬关的显式开启面（mcpserver 同款）。
+	if os.Getenv("BQ_OPENAI_COMPAT_ENABLED") == "1" || strings.EqualFold(os.Getenv("BQ_OPENAI_COMPAT_ENABLED"), "true") {
+		c.OpenAICompat.Enabled = true
+	}
+	if v := os.Getenv("BQ_OPENAI_COMPAT_TOKEN"); v != "" {
+		c.OpenAICompat.Token = v
+	}
+	if v := os.Getenv("BQ_OPENAI_COMPAT_ADDR"); v != "" {
+		c.OpenAICompat.Addr = v
+	}
 }

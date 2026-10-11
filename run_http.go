@@ -26,8 +26,10 @@ import (
 	bianqueauth "git.enjoye.top/enjoydream/bianque/internal/auth"
 	"git.enjoye.top/enjoydream/bianque/internal/conf"
 	bianqueconsole "git.enjoye.top/enjoydream/bianque/internal/console"
+	"git.enjoye.top/enjoydream/bianque/internal/engine/eventbus"
 	"git.enjoye.top/enjoydream/bianque/internal/mcpclient"
 	mcpserver "git.enjoye.top/enjoydream/bianque/internal/mcpserver"
+	"git.enjoye.top/enjoydream/bianque/internal/openaicompat"
 	"git.enjoye.top/enjoydream/bianque/internal/service"
 )
 
@@ -199,7 +201,7 @@ var viewerWriteExempt = []string{
 
 // viewerWriteBlocked viewer 只读闸谓词（批次二百六十七；纯函数独立于装配便于钉测）：
 // 仅 role=viewer 且写方法（非 GET/HEAD/OPTIONS）且不在豁免表时拦截。anonymous 不拦
-//（匿名提问=建会话是 isolation 既有产品语义）；admin/user 不拦（写面分档由
+// （匿名提问=建会话是 isolation 既有产品语义）；admin/user 不拦（写面分档由
 // requireAdmin/requireLogin/团队守卫既有语义承担，权限矩阵单源 internal/auth/rbac.go）。
 func viewerWriteBlocked(role, method, path string) bool {
 	if role != bianqueauth.RoleViewer {
@@ -243,4 +245,29 @@ func startMCPServerForm(cfg *conf.Config, app *bootstrap.App, log logx.Logger,
 		}
 	})
 	return mcpSrv, nil
+}
+
+// startOpenAICompatForm OpenAI 兼容 chat/completions 形态（批次二百八十二）：mcpserver
+// 同治理口径——缺省硬关；enabled 而 token 空=启动失败（裸奔=任意内网进程可建会话烧
+// token）。会话/事件走 service 治理链（机器身份 creator=openai:server，policy 钉 plan）。
+func startOpenAICompatForm(cfg *conf.Config, app *bootstrap.App, log logx.Logger,
+	sessions *service.SessionSvc, hub *eventbus.Hub, db *gorm.DB) (*openaicompat.Server, error) {
+	if !cfg.OpenAICompat.Enabled {
+		return nil, nil
+	}
+	if cfg.OpenAICompat.Token == "" {
+		return nil, fmt.Errorf("openai_compat.enabled 但 token 为空（裸奔 OpenAI 形态拒绝启动；配置 openai_compat.token 或 BQ_OPENAI_COMPAT_TOKEN）")
+	}
+	addr := cfg.OpenAICompat.Addr
+	if addr == "" {
+		addr = openaicompat.DefaultAddr
+	}
+	srv := openaicompat.New(sessions, hub, db, openaicompat.Config{Token: cfg.OpenAICompat.Token, Addr: addr})
+	app.GoBackground("openai-compat", func(ctx context.Context) {
+		log.Warnf("OpenAI 兼容 chat 形态已开启，监听 %s（POST /v1/chat/completions，token 鉴权，policy=plan）", addr)
+		if err := srv.Start(); err != nil {
+			log.Errorf("OpenAI 兼容形态退出: %v（端口占用/配置变化后需重启）", err)
+		}
+	})
+	return srv, nil
 }

@@ -1309,6 +1309,12 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 		return err
 	}
 
+	// OpenAI 兼容 chat/completions 形态（批次二百八十二；mcpserver 同治理口径=缺省
+	// 硬关+token 必填+机器身份+policy 钉 plan，缺省零监听零行为）。
+	if _, err := startOpenAICompatForm(cfg, app, log, sessions, hub, db); err != nil {
+		return err
+	}
+
 	// OIDC 登录客户端（批次九十二；三要素缺一=零行为）。AutoLink 指针三态：nil=缺省开。
 	oidcClient := bianqueauth.NewOidcClient(bianqueauth.OidcConfig{
 		Issuer: cfg.Auth.Oidc.Issuer, ClientID: cfg.Auth.Oidc.ClientID,

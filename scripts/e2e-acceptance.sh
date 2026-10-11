@@ -3100,6 +3100,16 @@ ids = [e["id"] for e in d]
 ok = len(ids) > 0 and all(i > mid for i in ids) and len(ids) == expect
 print("OK" if ok else f"BAD n={len(ids)} mid={mid} expect={expect}")')
 [ "$A106_RESUME" = "OK" ] && pass "A106 游标续传不丢不重（after=mid 精确互补）" || fail "A106 游标续传: $A106_RESUME"
+# ⑤ 向后翻页（批次二百九十三，前端「加载更早」数据面）：before=末条 id 取最近 3 条升序，
+#    与全量头 3 条一致（尾窗对齐=补拉语义的反向验证）
+A106_LAST=$(sqlite3 "$ROOT/$E2E_DATA/bianque.db" "SELECT MAX(id) FROM bq_event WHERE session_id='$A106_SID'")
+A106_BEFORE=$(curl -s -m 10 "$BASE/api/v1/sessions/$A106_SID/events?format=json&before=$A106_LAST&limit=3" | A106_DB_N="$A106_DB_N" python3 -c '
+import sys, json
+d = json.load(sys.stdin)["data"]
+ids = [e["id"] for e in d]
+ok = len(ids) == 3 and all(b > a for a, b in zip(ids, ids[1:]))
+print("OK" if ok else "BAD n=%d ids=%s" % (len(ids), ids))')
+[ "$A106_BEFORE" = "OK" ] && pass "A106 before= 向后翻页（尾窗升序 3 条）" || fail "A106 向后翻页: $A106_BEFORE"
 # ④ SSE 实时流冒烟：运行中会话挂流收到帧、断开重连立即建立（dsh active-stream-reconnect 同意）
 A106_SID2=$(create_session "再排查一次内存OOM告警")
 sleep 1

@@ -78,6 +78,24 @@ func ListEvents(ctx context.Context, db *gorm.DB, sessionID string, afterID uint
 	return out, err
 }
 
+// ListEventsBefore 向后翻页（批次二百九十三，前端「加载更早」补拉）：id<beforeID 的
+// 最近 limit 条，升序返回（与 ListEvents 同线序契约）——DESC 取尾再反转（ASC+Limit
+// 只会拿到最早 N 条，同 ListEventsByType 打法）。beforeID=0 当全量头部（id 下无界）。
+func ListEventsBefore(ctx context.Context, db *gorm.DB, sessionID string, beforeID uint64, limit int) ([]model.Event, error) {
+	var out []model.Event
+	q := db.WithContext(ctx).Where("session_id = ?", sessionID)
+	if beforeID > 0 {
+		q = q.Where("id < ?", beforeID)
+	}
+	if err := q.Order("id DESC").Limit(limit).Find(&out).Error; err != nil {
+		return nil, err
+	}
+	for i, j := 0, len(out)-1; i < j; i, j = i+1, j-1 {
+		out[i], out[j] = out[j], out[i]
+	}
+	return out, nil
+}
+
 // ListEventsByType 最近 limit 条指定类型事件（id 升序返回；多轮对话历史构建用，
 // DESC 取尾再反转——ASC+Limit 只会拿到最早的 N 条）。
 func ListEventsByType(ctx context.Context, db *gorm.DB, sessionID, typ string, limit int) ([]model.Event, error) {

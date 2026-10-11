@@ -262,6 +262,18 @@ func GetSessionEvents(ctx context.Context, c *app.RequestContext) {
 		if v, err := strconv.Atoi(c.Query("limit")); err == nil && v > 0 && v <= 2000 {
 			limit = v
 		}
+		// before= 向后翻页（批次二百九十三，长会话事件面可见性）：返回 id<before 的
+		// 最近 limit 条（升序）——前端「加载更早」补拉 store 千条窗之前的段；与 after=
+		// 前向分页互斥（before 优先）。沿用 limit 参数的裸 Query 形态（先例同款，零 IDL）。
+		if v, err := strconv.ParseUint(c.Query("before"), 10, 64); err == nil && v > 0 {
+			evs, err := repo.ListEventsBefore(ctx, deps.DB, req.SessionID, v, limit)
+			if err != nil {
+				mw.Fail(ctx, c, err)
+				return
+			}
+			mw.SuccessResp(c, toBusEventRows(evs))
+			return
+		}
 		var after uint64
 		if req.After != nil && *req.After > 0 {
 			after = uint64(*req.After)
@@ -336,15 +348,18 @@ func GetSessionEvents(ctx context.Context, c *app.RequestContext) {
 
 	// 回放历史事件（含 payload：刷新后审批卡片可由历史 approval_requested 恢复）。
 	// StepID 必须随帧回放：前端时间线靠 step_id 把 step_started/report_validated 关联到环节。
-	// 分页循环放完整段历史（短页止，20 页防御上限）：单次 500 在长会话（LLM delta 逐条
-	// 落库，40 次调用≈数千事件）只够头部，中段审批/报告事件永远到不了时间线——一百八十
-	// 三实弹 sess-1006-xqkguhkr 审批事件在 #2900 段，待审批会话时间线无审批卡。
+	// 分页循环放完整段历史（短页止，200 页=10 万条防御上限，批次二百九十三扩容——原
+	// 20 页=1 万条硬顶对 40 次调用级深诊断会话不够，中段审批/报告事件到不了时间线：
+	// 一百八十三实弹 sess-1006-xqkguhkr 审批事件在 #2900 段；触顶打告警日志显形不静默）。
 	drained := false
-	for page := 0; page < 20 && !drained; page++ {
+	for page := 0; page < 200 && !drained; page++ {
 		if !replay(&drained) {
 			_ = sink.Close()
 			return
 		}
+	}
+	if !drained {
+		deps.warnf("SSE 历史回放触顶（10 万条），中段事件未回放：session=%s", sessionID)
 	}
 	for {
 		select {

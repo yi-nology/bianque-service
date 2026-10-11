@@ -101,15 +101,12 @@ BQ_PG_DSN=postgres://... go test ./internal/repo ./internal/cluster -count=1  # 
 
 ### 挂账（2026-10-11 追加，dsh 差距审计余项）
 
-- **前端「加载更早」补拉**：store 千条窗分页+timeline 按钮——timeline 族并行 WIP
-  清场后合做（数据面 before= 已就位，批二百九十三）。
-- **web 性能基准**（dsh vitest.web.perf/stress 对标）：长会话时间线全量重建 VM 无基准
-  防退化。
-- **键盘快捷键统一注册中心**：现散点 keydown 五处（App/SessionList/EventTimeline/
-  ChainDagEditor/BrainView）。
-- **会话标题自动生成**（dsh session-title provider 对标）：终报产出后 judge 环节顺手
-  起 20 字标题，复用现有管线。
-- **fuzz/并发压测**：parseAndValidate/schema 校验/SSE 连接上限只被正例测过。
+> 已清偿四件（2026-10-11 同日）：前端「加载更早」补拉（批 293 追一 e193b27）/web
+> 性能基准+ParseReport/ValidateStructured fuzz（批 298 2ffded6）/快捷键统一注册
+> 中心（批 299 212ab72+追一 5c92c0a）/会话标题自动生成（批 297 c50c06f）。
+
+- **fuzz/并发压测余项**：schema 校验与 SSE 连接上限只被正例测过（解析面 fuzz 已落
+  批二百九十八；并发压测随下一轮 harness 对标）。
 - **agentkit 内部 LLM 调用级重试留痕**（attempt_retried 只覆盖协议级重试）：实现在
   agentkit 侧，随 agentkit 版本节奏。
 

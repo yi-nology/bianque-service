@@ -22,7 +22,7 @@ BQ_PG_DSN=postgres://... go test ./internal/repo ./internal/cluster -count=1  # 
 | 项 | 现状 | 验收 |
 |---|---|---|
 | 真机交付验收记录 | systemd + DEPLOY.md 已备；缺目标 Linux 上 A1/A12/A16 + RSS<150MB 记录 | 目标机跑一遍 e2e 并贴记录 |
-| 四工具实弹绑定 | file/config/package/system_manager 治理就绪；RealRun 主路径仍是 shell_execute | bianque-tools `_safety_gate` 分级 + 目标机复验 |
+| ~~四工具实弹绑定~~ | ✅ **2026-10-11 定案（批309）**：诉求分化吸收——变更安全面已被受审变更通道（run_approved_command+编目分级+审批+凭据）以更强形态承接，绑定给专家面=受审通道外开第二执行出口触「执行单点边」红线不做；结构化管理操作面价值真实但依赖计划步骤结构化（现 steps=字符串序列路由无从谈起）。残余=计划结构化立项时一并评估（定案档 docs/decisions/2026-10-11-four-tools-binding-verdict.md） | 触发条件见左 |
 | 双副本审批**进程级**实弹 | ✅ 2026-09-16 完成（docker PG+Redis 双副本：x7 编排建单→y7 跨副本决策→x7 核销→真执行全 succeeded） | 闭环；真实部署复跑一次即可 |
 | 真实 IM 联调 | 卡片形状已验（本地接收器实收企微 markdown 卡+console 深链）；缺真实企微/钉钉/飞书收卡。2026-09-19 增手工会话终态报告卡（`notify.session_reports` 缺省开，failed/succeeded/needs_review 推、cancelled 静默，单测钉住） | 各渠道一次真实收卡（含终态报告卡） |
 | 诊断质量金标准评测 | ✅ **r2 基线已归档（2026-09-24**，`scripts/eval-golden/score.md` + `out/baseline-20260924/`）**：终态 19/20 succeeded、路由 38/40（95%）**（mimo-v2.5-pro 真实 LLM；意图驱动创建+SlotProbe 落地后首轮全量）。唯一失败=docker-restart 执行超时（非路由错）；改进线 cert-expiry 已补安全域证书词面（32d5106）待下轮验证。历史：r1 100/120、丢输入 P1 已修关账（2026-09-19） | 后续轮次对照 r2 基线回归（关注 cert-expiry 转绿） |

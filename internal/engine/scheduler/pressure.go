@@ -16,10 +16,12 @@ package scheduler
 // 压缩面折叠闸（compact.go：usage 锚定证明上一请求已顶到窗口，即使摘要+近轮结论未过
 //  CompactThresholdTokens 也预折一轮，给下一轮历史槽瘦身）。
 //
-// 窗口口径 conf scheduler.context_window_tokens（0=缺省 DefaultContextWindowTokens；
-// 负=压力面整体关闭：构成条不带压力字段、高水位闸不触发——存量行为）。这是平台级
-// 单值口径：会话选模档案（model_profile）各模型窗口不同，v1 不按模型分档（挂账：
-// 随 provider 面元数据化再细化），配置者按在用模型的最小窗口设保守值。
+// 窗口口径（批三百零二按模型分档，决策档 2026-10-11-usage-anchored-pressure 拆除
+// 条件落地）：**路由实窗口**（会话选模档案 context_tokens / 自带端点凭证
+// context_window，经 resolveModelChain 第三返回值到测量点）> conf
+// scheduler.context_window_tokens（0=缺省 DefaultContextWindowTokens；负=压力面整体
+// 关闭：构成条不带压力字段、高水位闸不触发——存量行为）> 缺省 128k。窗口来源随
+// 读数走 window_source 字段（route|conf），前端明细行可辨真值锚定面。
 
 import (
 	"context"
@@ -55,19 +57,30 @@ type PressureSnapshot struct {
 	Pct float64
 	// Baseline 主导基线：usage=锚定真值主导 / estimated=启发式主导。
 	Baseline string
+	// Source 窗口来源（批三百零二）：route=路由实窗口 / conf=平台回落值。
+	Source string
+}
+
+// resolveWindow 窗口口径优先级单源（批三百零二）：路由实窗口>conf 回落>缺省 128k；
+// conf<0=压力面整体关由调用方先判（路由窗口不翻案——管理员关面即关面）。
+func resolveWindow(route, conf int) (window int, source string) {
+	if route > 0 {
+		return route, "route"
+	}
+	if conf > 0 {
+		return conf, "conf"
+	}
+	return DefaultContextWindowTokens, "conf"
 }
 
 // requestPressure 会话当前请求压力：nowChars=当前装配段总字符数（rune 口径；0=只按
 // 锚定基线，折叠闸路径用法——折叠时点无装配语境）。DB 读失败降级纯启发式（观测面
 // fail-open，不阻断编排）。
-func (s *Scheduler) requestPressure(ctx context.Context, db *gorm.DB, sessionID string, nowChars int) PressureSnapshot {
-	window := s.d().ContextWindowTokens
-	if window == 0 {
-		window = DefaultContextWindowTokens
+func (s *Scheduler) requestPressure(ctx context.Context, db *gorm.DB, sessionID string, nowChars, routeWindow int) PressureSnapshot {
+	if s.d().ContextWindowTokens < 0 {
+		return PressureSnapshot{} // 压力面整体关闭（平台负值口径，路由窗口不翻案）
 	}
-	if window < 0 {
-		return PressureSnapshot{} // 压力面整体关闭
-	}
+	window, source := resolveWindow(routeWindow, s.d().ContextWindowTokens)
 	tokens := nowChars * 2 / 3 // 启发式：CJK 主导比率（EstTokensCJK 同族口径）
 	baseline := "estimated"
 	if anchor := s.usageAnchor(ctx, db, sessionID); anchor > tokens {
@@ -76,7 +89,7 @@ func (s *Scheduler) requestPressure(ctx context.Context, db *gorm.DB, sessionID 
 	}
 	return PressureSnapshot{
 		Tokens: tokens, Window: window,
-		Pct: float64(tokens) / float64(window), Baseline: baseline,
+		Pct: float64(tokens) / float64(window), Baseline: baseline, Source: source,
 	}
 }
 
@@ -98,10 +111,28 @@ func (s *Scheduler) usageAnchor(ctx context.Context, db *gorm.DB, sessionID stri
 
 // pressureHot 高水位判定（折叠闸入口）：锚定读数 ≥ pressureHighWater。折叠时点无
 // 装配语境（nowChars=0），判定只信 usage 真值锚——启发式无输入不参与，防「字符估算
-// 把冷会话判热」的误折。
+// 把冷会话判热」的误折。窗口取最近装配点的 route 实窗口（context_composition 同源，
+// 批三百零二）；无装配记录/来源为 conf=回落平台值。
 func (s *Scheduler) pressureHot(ctx context.Context, db *gorm.DB, sessionID string) bool {
-	p := s.requestPressure(ctx, db, sessionID, 0)
+	p := s.requestPressure(ctx, db, sessionID, 0, s.lastRouteWindow(ctx, db, sessionID))
 	return p.Window > 0 && p.Pct >= pressureHighWater
+}
+
+// lastRouteWindow 最近一次装配点的路由实窗口（window_source=route 才认；conf 来源
+// 不冒充实窗口——回落交给 resolveWindow 走平台口径）。无事件/解析失败返回 0。
+func (s *Scheduler) lastRouteWindow(ctx context.Context, db *gorm.DB, sessionID string) int {
+	evs, err := repo.ListEventsByType(ctx, db, sessionID, eventbus.EventContextComposition, 1)
+	if err != nil || len(evs) == 0 {
+		return 0
+	}
+	var p struct {
+		Window       int    `json:"window_tokens"`
+		WindowSource string `json:"window_source"`
+	}
+	if json.Unmarshal(evs[0].Payload, &p) != nil || p.WindowSource != "route" {
+		return 0
+	}
+	return p.Window
 }
 
 // pubContextPressure 高水位告警事件（context_pressure，warn 级）：构成条/时间线显形
@@ -122,7 +153,7 @@ func round2(f float64) float64 { return float64(int(f*100+0.5)) / 100 }
 // measurePressure 装配点压力测量（steps_llm OnContext 调用）：segs=段名→字符数
 //（context_composition 同源），返回读数；压力面关闭时返回零值快照。查询用短超时
 // 独立 ctx（观测面测量不挂编排 ctx——编排取消不应让测量路径 panic/阻塞收尾）。
-func (s *Scheduler) measurePressure(db *gorm.DB, sessionID string, segs map[string]int) PressureSnapshot {
+func (s *Scheduler) measurePressure(db *gorm.DB, sessionID string, segs map[string]int, routeWindow int) PressureSnapshot {
 	if s.d().ContextWindowTokens < 0 {
 		return PressureSnapshot{}
 	}
@@ -132,5 +163,5 @@ func (s *Scheduler) measurePressure(db *gorm.DB, sessionID string, segs map[stri
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
-	return s.requestPressure(ctx, db, sessionID, chars)
+	return s.requestPressure(ctx, db, sessionID, chars, routeWindow)
 }

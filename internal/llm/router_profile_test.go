@@ -28,7 +28,7 @@ func TestProfileResolvePrecedence(t *testing.T) {
 	r := buildTrio(t, spec("fast-m"), spec("deep-m"), spec("judge-m"), []NamedProfile{
 		{Name: "gold", Spec: spec("gold-m")},
 		{Name: "silver", Spec: spec("silver-m")},
-		{Name: "", Spec: spec("x")},        // 无名档案跳过
+		{Name: "", Spec: spec("x")},                 // 无名档案跳过
 		{Name: "nokey", Spec: RoleSpec{Model: "m"}}, // 缺 key 跳过（选中即可用判据）
 	})
 	if got := r.ProfileNames(); len(got) != 2 || got[0] != "gold" || got[1] != "silver" {
@@ -78,5 +78,43 @@ func TestProfileStaticAndMockRouterSafe(t *testing.T) {
 	}
 	if mr.HasProfile("gold") {
 		t.Fatal("mock 形态不装配档案链（选中即可用判据保持）")
+	}
+}
+
+// TestWindowFor 批三百零二：窗口影子表按 Resolve 同一选链优先级回读——profile 压过
+// thinking、judge 治理件、前缀路由回落；0=未设（调用侧回落 conf）。
+func TestWindowFor(t *testing.T) {
+	mk := func(model string, window int) RoleSpec {
+		sp := spec(model)
+		sp.ContextTokens = window
+		return sp
+	}
+	r := buildTrio(t,
+		mk("fast-m", 64000),
+		mk("deep-m", 128000),
+		mk("judge-m", 32000),
+		[]NamedProfile{{Name: "gold", Spec: mk("g", 200000)}, {Name: "bare", Spec: spec("b")}},
+	)
+
+	if w := r.WindowFor("specialists/io", "", "gold"); w != 200000 {
+		t.Fatalf("profile 应压过一切: %d", w)
+	}
+	if w := r.WindowFor("specialists/io", "", "bare"); w != 0 {
+		t.Fatalf("档案未设窗口应为 0（回落 conf）: %d", w)
+	}
+	if w := r.WindowFor("specialists/io", "off", ""); w != 64000 {
+		t.Fatalf("off=快档窗口: %d", w)
+	}
+	if w := r.WindowFor("specialists/io", "on", ""); w != 128000 {
+		t.Fatalf("on=深度档窗口: %d", w)
+	}
+	if w := r.WindowFor(JudgeSlug, "", "gold"); w != 32000 {
+		t.Fatalf("judge 治理件不随选模漂移: %d", w)
+	}
+	if w := r.WindowFor("workflow/heal-plan", "", ""); w != 128000 {
+		t.Fatalf("强前缀窗口: %d", w)
+	}
+	if w := r.WindowFor("specialists/io", "", ""); w != 64000 {
+		t.Fatalf("缺省回落: %d", w)
 	}
 }

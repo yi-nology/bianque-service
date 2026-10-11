@@ -82,13 +82,14 @@ func (s *Scheduler) runLLMStep(ctx context.Context, sess *model.Session, slug, i
 		// 上下文构成留痕（批次八十一）：runner 装配完成回调 → context_composition 事件。
 		// 批次二百八十七扩压力读数（dsh token-meter 对标）：usage 锚定与启发式取大，
 		// 高水位（≥85%）追加 context_pressure 告警事件；窗口关闭（conf 负值）零字段零漂移。
-		OnContext: func(segs map[string]int) {
-			payload := map[string]any{"agent": slug, "segs": segs}
-			if p := s.measurePressure(s.d().DB, sid, segs); p.Window > 0 {
+		OnContext: func(segs map[string]int, model string, window int) {
+			payload := map[string]any{"agent": slug, "segs": segs, "model": model}
+			if p := s.measurePressure(s.d().DB, sid, segs, window); p.Window > 0 {
 				payload["pressure_tokens"] = p.Tokens
 				payload["pressure_baseline"] = p.Baseline
 				payload["window_tokens"] = p.Window
 				payload["window_pct"] = round2(p.Pct)
+				payload["window_source"] = p.Source // route=按实际路由取窗（批三百零二）/conf=平台回落
 				if p.Pct >= pressureHighWater {
 					s.pubContextPressure(sid, cid, &stepID, slug, p)
 				}

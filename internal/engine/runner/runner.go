@@ -58,7 +58,7 @@ type RunRequest struct {
 	// OnContext 上下文构成测量回调（批次八十一，ContextRing 数据源）：assemble+工具面
 	// 就绪后回调一次，键=段名（soul/prompt/defense/skills/skills_list/memory/env_notes/
 	// todo/query/tools）值=字符数。nil=未装配（存量行为）。
-	OnContext func(segs map[string]int)
+	OnContext func(segs map[string]int, model string, window int)
 	// OnRequestSnapshot 模型可见请求存档回调（批次二百八十六，对标 deepseek-harness
 	// 「model-visible means logged」）：装配完成后回调实际发给模型的 system+query 全文
 	//（含 todo 提醒/工具缺失声明等最终追加段；工具 schema 不入档——其体积已在
@@ -296,7 +296,7 @@ func (r *Runner) Run(ctx context.Context, req RunRequest) (*protocol.Report, err
 	}
 	// 会话级思考档位+选模档案+自带端点（P2-4；二百五十二扩 profile；二百五十七 cred:
 	// 凭证链）：选链单源 resolveModelChain，调用与归因同链。
-	model, modelName := r.resolveModelChain(ctx, def.Slug, req.Thinking, req.ModelProfile, req.SessionID)
+	model, modelName, modelWindow := r.resolveModelChain(ctx, def.Slug, req.Thinking, req.ModelProfile, req.SessionID)
 	ctx = llm.WithAttributionModel(ctx, modelName)
 	tools, readonlyTools, mcpMissing, err := r.toolsFor(ctx, def, req)
 	if err != nil {
@@ -335,7 +335,7 @@ func (r *Runner) Run(ctx context.Context, req RunRequest) (*protocol.Report, err
 	// tools 段系统性低估）。nil=未装配零开销。
 	if req.OnContext != nil {
 		ctxSegs["tools"] = toolsSchemaChars(ctx, tools)
-		req.OnContext(ctxSegs)
+		req.OnContext(ctxSegs, modelName, modelWindow)
 	}
 	// 请求存档（批次二百八十六）：system 已完成全部追加段（todo 提醒/工具缺失声明），
 	// query 原样进 run——此处即模型可见的最终初始请求形态。nil=未装配零开销。

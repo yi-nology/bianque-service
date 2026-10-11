@@ -27,8 +27,8 @@ func newBYOFixture(t *testing.T) (*CredentialSvc, *gorm.DB) {
 	return svc, db
 }
 
-func viewerUser(name string) Viewer  { return Viewer{Identity: name, Role: "user"} }
-func viewerAdmin() Viewer            { return Viewer{Identity: "root", Role: "admin"} }
+func viewerUser(name string) Viewer { return Viewer{Identity: name, Role: "user"} }
+func viewerAdmin() Viewer           { return Viewer{Identity: "root", Role: "admin"} }
 
 func createBYOCred(t *testing.T, svc *CredentialSvc, name, scope, teamID, operator string) {
 	t.Helper()
@@ -124,5 +124,26 @@ func TestBYOStopAndWrongType(t *testing.T) {
 	}
 	if _, err := svc.ResolveLLMCredential(t.Context(), "ssh-x", ""); err == nil {
 		t.Fatal("非 llm_api 类型应拒")
+	}
+}
+
+// TestLLMCredContextWindow 批三百零二：context_window 可选字段→RoleSpec.ContextTokens
+// （空/非法=0 未设回落 conf 平台值；凭证路由此前窗口无来源）。
+func TestLLMCredContextWindow(t *testing.T) {
+	full := map[string]string{"base_url": "http://x/v1", "api_key": "k", "model": "m"}
+	sp, err := llmCredFields(full)
+	if err != nil || sp.ContextTokens != 0 {
+		t.Fatalf("未设应为 0: %+v err=%v", sp, err)
+	}
+	full["context_window"] = " 128000 "
+	sp, err = llmCredFields(full)
+	if err != nil || sp.ContextTokens != 128000 {
+		t.Fatalf("应读入窗口元数据: %+v err=%v", sp, err)
+	}
+	for _, bad := range []string{"", "abc", "-5", "0"} {
+		m := map[string]string{"base_url": "http://x/v1", "api_key": "k", "model": "m", "context_window": bad}
+		if sp, err := llmCredFields(m); err != nil || sp.ContextTokens != 0 {
+			t.Fatalf("非法值 %q 应作 0 未设: %+v err=%v", bad, sp, err)
+		}
 	}
 }

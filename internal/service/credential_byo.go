@@ -16,6 +16,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"strconv"
 	"strings"
 
 	"git.enjoye.top/enjoydream/bianque/internal/llm"
@@ -36,6 +37,8 @@ type LLMCredTarget struct {
 }
 
 // llmCredFields 凭证字段→RoleSpec（base_url/api_key/model 必填，缺任一不可用）。
+// context_window 可选（批三百零二，压力计按模型分档）：上下文窗口元数据——空/非正
+// 整数=0 未设，压力计回落 conf 平台值（凭证路由此前窗口无来源）。
 func llmCredFields(fields map[string]string) (llm.RoleSpec, error) {
 	base := strings.TrimSpace(fields["base_url"])
 	key := strings.TrimSpace(fields["api_key"])
@@ -43,7 +46,13 @@ func llmCredFields(fields map[string]string) (llm.RoleSpec, error) {
 	if base == "" || key == "" || modelName == "" {
 		return llm.RoleSpec{}, ekiterrors.NewBadRequestError("llm_api 凭证字段不齐（base_url/api_key/model 必填）")
 	}
-	return llm.RoleSpec{BaseURL: base, APIKey: key, Model: modelName, Timeout: 0}, nil
+	window := 0
+	if v := strings.TrimSpace(fields["context_window"]); v != "" {
+		if n, err := strconv.Atoi(v); err == nil && n > 0 {
+			window = n
+		}
+	}
+	return llm.RoleSpec{BaseURL: base, APIKey: key, Model: modelName, ContextTokens: window, Timeout: 0}, nil
 }
 
 func llmCredCacheKey(row *model.Credential, spec llm.RoleSpec) string {

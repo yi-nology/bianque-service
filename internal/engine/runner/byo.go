@@ -50,15 +50,16 @@ func (r *Runner) WithBYO(resolver BYOResolver, cache *llm.BYOCache, warn func(fo
 // resolveModelChain 会话级选链（P2-4 思考档+批次二百五十二档案+批次二百五十七自带
 // 端点）：cred: 前缀=执行期经解析缝装链（judge 治理链除外——合议不随选模漂移；
 // 解析/装配失败=留痕后走缺省路径，悬空不炸轮次同 252 哲学）；其余=路由器
-// Resolve（档案链优先 / off=快档 / on=深度档 / auto=前缀路由）。返回 (model, name)
-// 驱动调用与归因同链。
-func (r *Runner) resolveModelChain(ctx context.Context, slug, thinking, profile, sessionID string) (einomodel.BaseChatModel, string) {
+// Resolve（档案链优先 / off=快档 / on=深度档 / auto=前缀路由）。返回 (model, name,
+// window) 驱动调用与归因同链；window=该链上下文窗口元数据（批三百零二，压力计按
+// 实际路由取窗；0=未设回落 conf 平台值）。
+func (r *Runner) resolveModelChain(ctx context.Context, slug, thinking, profile, sessionID string) (einomodel.BaseChatModel, string, int) {
 	if strings.HasPrefix(profile, llm.CredProfilePrefix) && r.byo != nil && slug != llm.JudgeSlug {
 		credName := strings.TrimPrefix(profile, llm.CredProfilePrefix)
 		spec, rerr := r.byo.resolve(ctx, credName, sessionID)
 		if rerr == nil {
 			if m, name, cerr := r.byo.cache.Chain(ctx, spec.Key, spec.Spec); cerr == nil {
-				return m, name
+				return m, name, spec.Spec.ContextTokens
 			} else if r.byo.warn != nil {
 				r.byo.warn("自带端点凭证 %q 链装配失败（会话 %s）: %v——本轮保持平台缺省链", credName, sessionID, cerr)
 			}
@@ -66,5 +67,6 @@ func (r *Runner) resolveModelChain(ctx context.Context, slug, thinking, profile,
 			r.byo.warn("自带端点凭证 %q 解析失败（会话 %s）: %v——本轮保持平台缺省链", credName, sessionID, rerr)
 		}
 	}
-	return r.models.Resolve(slug, thinking, profile)
+	m, name := r.models.Resolve(slug, thinking, profile)
+	return m, name, r.models.WindowFor(slug, thinking, profile)
 }

@@ -31,7 +31,7 @@ func TestRequestPressureAnchorVsHeuristic(t *testing.T) {
 
 	// 锚定主导：真值 100000 > 启发式（900 字符×2/3=600）。
 	insertUsageEvent(t, s, "s1", 100000)
-	p := s.requestPressure(ctx, db, "s1", 900)
+	p := s.requestPressure(ctx, db, "s1", 900, 0)
 	if p.Tokens != 100000 || p.Baseline != "usage" || p.Window != DefaultContextWindowTokens {
 		t.Fatalf("锚定应主导: %+v", p)
 	}
@@ -40,13 +40,13 @@ func TestRequestPressureAnchorVsHeuristic(t *testing.T) {
 	}
 
 	// 启发式主导：本轮表面 300000 字符（×2/3=200000）> 锚定 100000。
-	p = s.requestPressure(ctx, db, "s1", 300000)
+	p = s.requestPressure(ctx, db, "s1", 300000, 0)
 	if p.Tokens != 200000 || p.Baseline != "estimated" {
 		t.Fatalf("启发式应主导: %+v", p)
 	}
 
 	// 无锚会话：纯启发式。
-	p = s.requestPressure(ctx, db, "s2", 3000)
+	p = s.requestPressure(ctx, db, "s2", 3000, 0)
 	if p.Tokens != 2000 || p.Baseline != "estimated" {
 		t.Fatalf("无锚应纯启发式: %+v", p)
 	}
@@ -56,10 +56,10 @@ func TestRequestPressureDisabled(t *testing.T) {
 	db := compactTestDB(t)
 	s := New(Deps{DB: db, Bus: eventbus.New(), ContextWindowTokens: -1})
 	insertUsageEvent(t, s, "s1", 100000)
-	if p := s.requestPressure(context.Background(), db, "s1", 999999); p.Window != 0 || p.Tokens != 0 {
+	if p := s.requestPressure(context.Background(), db, "s1", 999999, 0); p.Window != 0 || p.Tokens != 0 {
 		t.Fatalf("窗口负值应整体关闭: %+v", p)
 	}
-	if s.measurePressure(db, "s1", map[string]int{"query": 999999}).Window != 0 {
+	if s.measurePressure(db, "s1", map[string]int{"query": 999999}, 0).Window != 0 {
 		t.Fatal("measurePressure 关闭态应零值")
 	}
 }
@@ -100,5 +100,34 @@ func TestPressureHotRespectsMaterialFloor(t *testing.T) {
 	row, _ := repo.GetSessionCompact(context.Background(), db, "s1")
 	if row != nil && row.Summary != "" {
 		t.Fatalf("材料低于下限不应空折: %+v", row)
+	}
+}
+
+// TestRequestPressureModelWindow 批三百零二：按实际路由取窗——路由实窗口优先，
+// 0=未设回落 conf 平台值；window_source 随读数出（route|conf）。
+func TestRequestPressureModelWindow(t *testing.T) {
+	db := compactTestDB(t)
+	s := New(Deps{DB: db, Bus: eventbus.New(), ContextWindowTokens: 64000})
+	ctx := context.Background()
+
+	// 路由实窗口压过 conf：128k 档档案（context_tokens）——占比按 128k 算。
+	p := s.requestPressure(ctx, db, "s1", 0, 128000)
+	if p.Window != 128000 || p.Source != "route" {
+		t.Fatalf("路由实窗口应优先: %+v", p)
+	}
+	// 路由未设（0）回落 conf 平台值。
+	p = s.requestPressure(ctx, db, "s1", 0, 0)
+	if p.Window != 64000 || p.Source != "conf" {
+		t.Fatalf("未设应回落 conf: %+v", p)
+	}
+	// conf=0 且路由未设 → 缺省 128k。
+	s2 := New(Deps{DB: db, Bus: eventbus.New()})
+	if p := s2.requestPressure(ctx, db, "s1", 0, 0); p.Window != DefaultContextWindowTokens || p.Source != "conf" {
+		t.Fatalf("缺省口径不符: %+v", p)
+	}
+	// 负 conf=整体关，路由窗口不翻案。
+	s3 := New(Deps{DB: db, Bus: eventbus.New(), ContextWindowTokens: -1})
+	if p := s3.requestPressure(ctx, db, "s1", 0, 128000); p.Window != 0 {
+		t.Fatalf("负 conf 关面不得被路由窗口翻案: %+v", p)
 	}
 }

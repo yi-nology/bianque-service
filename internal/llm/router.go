@@ -53,6 +53,14 @@ type routerState struct {
 	// 即丢，用户选模无「按档案名取链」入口——本 map 补位，Resolve/HasProfile 同源。
 	profiles     map[string]einomodel.BaseChatModel
 	profileNames map[string]string // 档案名→实际模型名（llm_usage 归因与 For 同链）
+	// 窗口影子表（批三百零二，压力计按模型分档）：与 name 表同构——RoleSpec.ContextTokens
+	// 装配期本被丢弃（agentkit 只消费不回读），此处留影子供 WindowFor 查询；
+	// 0=该档未设窗口元数据（调用侧回落 conf 平台值）。
+	defWindow      int
+	deepWindow     int
+	judgeWindow    int
+	strongWindows  map[string]int // 前缀 → 窗口
+	profileWindows map[string]int // 档案名 → 窗口
 }
 
 // NamedProfile 用户可选档案档位（批次二百五十二）：Name=档案名（会话存的键），
@@ -173,7 +181,7 @@ func BuildRoleModelRouter(ctx context.Context, base conf.LLMConfig, fast, deep, 
 		return nil, err
 	}
 	def = NewRetryModel(def, fast.Model) // 429 退避（二百二十九；最外层——退避不占并发令牌）
-	st := &routerState{def: def, defName: fast.Model, judgeSlug: JudgeSlug}
+	st := &routerState{def: def, defName: fast.Model, defWindow: fast.ContextTokens, judgeSlug: JudgeSlug}
 
 	// 深度思考档：deep 缺 key/model（未配档）=不分档；否则前缀注册。
 	if deep.usable() {
@@ -186,7 +194,7 @@ func BuildRoleModelRouter(ctx context.Context, base conf.LLMConfig, fast, deep, 
 			return nil, err
 		}
 		sm = NewRetryModel(sm, deep.Model)    // 429 退避（二百二十九）
-		st.deep, st.deepName = sm, deep.Model // 会话级 thinking=on 直取（P2-4）
+		st.deep, st.deepName, st.deepWindow = sm, deep.Model, deep.ContextTokens // 会话级 thinking=on 直取（P2-4）
 		// 前缀注册（治理敏感/生成类 agent；数据化到 etc llm.strong_prefixes，空=内置默认）。
 		prefixes := base.StrongPrefixes
 		if len(prefixes) == 0 {
@@ -194,9 +202,11 @@ func BuildRoleModelRouter(ctx context.Context, base conf.LLMConfig, fast, deep, 
 		}
 		st.strong = make(map[string]einomodel.BaseChatModel, len(prefixes))
 		st.strongNames = make(map[string]string, len(prefixes))
+		st.strongWindows = make(map[string]int, len(prefixes))
 		for _, p := range prefixes {
 			st.strong[p] = sm
 			st.strongNames[p] = deep.Model
+			st.strongWindows[p] = deep.ContextTokens
 		}
 	}
 
@@ -213,6 +223,7 @@ func BuildRoleModelRouter(ctx context.Context, base conf.LLMConfig, fast, deep, 
 		jm = NewRetryModel(jm, judge.Model) // 429 退避（二百二十九）
 		st.judge = jm
 		st.judgeName = judge.Model
+		st.judgeWindow = judge.ContextTokens
 	}
 
 	// 全档案链（批次二百五十二 会话级选模）：每个可用档案按 fast 同款装饰装配
@@ -222,6 +233,7 @@ func BuildRoleModelRouter(ctx context.Context, base conf.LLMConfig, fast, deep, 
 	if len(named) > 0 {
 		st.profiles = make(map[string]einomodel.BaseChatModel, len(named))
 		st.profileNames = make(map[string]string, len(named))
+		st.profileWindows = make(map[string]int, len(named))
 		for _, np := range named {
 			if np.Name == "" || !np.Spec.usable() {
 				continue
@@ -236,6 +248,7 @@ func BuildRoleModelRouter(ctx context.Context, base conf.LLMConfig, fast, deep, 
 			}
 			st.profiles[np.Name] = NewRetryModel(p, np.Spec.Model)
 			st.profileNames[np.Name] = np.Spec.Model
+			st.profileWindows[np.Name] = np.Spec.ContextTokens
 		}
 	}
 	return atomicRouterState(st), nil
@@ -389,6 +402,37 @@ func (r *ModelRouter) Resolve(slug, thinking, profile string) (einomodel.BaseCha
 		return st.def, st.defName
 	}
 	return r.For(slug), r.ModelName(slug)
+}
+
+// WindowFor 按解析链取上下文窗口元数据（批三百零二，压力计按模型分档）：与 Resolve
+// 同一选链优先级（profile>thinking 档>judge/前缀路由），返回该档 RoleSpec.ContextTokens
+// （0=未设，调用侧回落 conf scheduler.context_window_tokens 平台值）。
+func (r *ModelRouter) WindowFor(slug, thinking, profile string) int {
+	st := r.state.Load()
+	if profile != "" && slug != st.judgeSlug {
+		if w, ok := st.profileWindows[profile]; ok {
+			return w
+		}
+	}
+	switch thinking {
+	case "off":
+		return st.defWindow
+	case "on":
+		if st.deep != nil {
+			return st.deepWindow
+		}
+		return st.defWindow
+	}
+	if st.judge != nil && slug == st.judgeSlug {
+		return st.judgeWindow
+	}
+	if w, ok := st.strongWindows[slug]; ok {
+		return w
+	}
+	if key, ok := bestPrefixKey(st.strongWindows, slug); ok {
+		return st.strongWindows[key]
+	}
+	return st.defWindow
 }
 
 // HasProfile 档案名是否在已装配链中（批次二百五十二）：悬空判据单源——调度侧发

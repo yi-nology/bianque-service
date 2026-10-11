@@ -145,6 +145,11 @@ func applyEnvOverrides(c *Config) {
 			c.Scheduler.ContextWindowTokens = n // 请求压力计窗口口径（批次二百八十七；负=压力面关，e2e 沙盘调档用）
 		}
 	}
+	if v := os.Getenv("BQ_DRAIN_TIMEOUT"); v != "" {
+		if d, err := time.ParseDuration(v); err == nil {
+			c.Scheduler.DrainTimeout = Duration(d) // 轮次排水预算（批次二百九十四；负=关，e2e A107 调档用）
+		}
+	}
 	if v := os.Getenv("BQ_ALERT_CORRELATE_WINDOW"); v != "" {
 		if d, err := time.ParseDuration(v); err == nil && d >= 0 {
 			c.Alert.CorrelateWindow = Duration(d) // 关联降噪窗口（批次九十一；e2e A87 沙盘用）

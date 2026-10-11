@@ -231,8 +231,10 @@ func (s *Scheduler) HandleTask(ctx context.Context, sess *model.Session) (finalS
 	defer s.recoverPanic(ctx, sess)
 
 	// 协作式取消：注册句柄（带取消原因）。用户取消与进程停机都表现为 ctx 中止，
-	// 靠 Cause 区分收敛语义（见错误尾段）。
-	ctx, cancel := context.WithCancelCause(ctx)
+	// 靠 Cause 区分收敛语义（见错误尾段）。基座先做轮次排水脱钩（批次二百九十四）：
+	// 根 ctx 取消（SIGTERM→bootstrap 关停）不再即时杀轮，由 DrainTurns closer 统一
+	// 等待/收刀——计划内重启零孤儿零体验损失；conf 负值=存量语义（脱钩旁路）。
+	ctx, cancel := context.WithCancelCause(s.detachTurnCtx(ctx))
 	defer cancel(nil)
 
 	// 选模悬空检查（批次二百五十二）：会话档案不在已装配链快照=本轮回落缺省链并显形

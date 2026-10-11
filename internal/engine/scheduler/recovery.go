@@ -294,8 +294,8 @@ func (s *Scheduler) resumeApproved(ctx context.Context, db *gorm.DB, sess *model
 	}
 	// 协作式取消句柄（与 HandleTask 认领成功后注册同一语义）：恢复重入的执行段此前
 	// 不注册——用户对此类会话调 Cancel 会得到「不在本副本执行」的误报，且已批准的
-	// 执行段无法协作中止。
-	ctx, cancel := context.WithCancelCause(ctx)
+	// 执行段无法协作中止。基座同款排水脱钩（批次二百九十四）。
+	ctx, cancel := context.WithCancelCause(s.detachTurnCtx(ctx))
 	defer cancel(nil)
 	defer s.trackCancel(sess.SessionID, cancel)()
 	// 审批环节行补账（审计连续）：环节迁移 + 补发 decided 事件。

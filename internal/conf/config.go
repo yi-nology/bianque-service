@@ -467,6 +467,11 @@ type Config struct {
 		// 高水位告警与压缩预折叠闸不触发，存量行为）。平台级单值口径——会话选模各
 		// 模型窗口不同，v1 不按模型分档，按在用模型的最小窗口设保守值。
 		ContextWindowTokens int `yaml:"context_window_tokens"`
+		// DrainTimeout 轮次排水预算（批次二百九十四，差距审计 P0-2）：SIGTERM 优雅
+		// 停机时等在途轮自然收敛的上限（0=缺省 60s；负=关闭排水=存量语义「停机即
+		// 杀轮，留给启动对账收敛」）。turn ctx 与根 ctx 取消脱钩由本开关控制；部署侧
+		// docker stop grace / k8s terminationGracePeriod 须 ≥ 本值+启动对账余量。
+		DrainTimeout Duration `yaml:"drain_timeout"`
 		// ArtifactsBudget 上游产物注入视图总预算（批次一百二十七，字节）：runner 组装把
 		// artifacts 按分级摘要渲染进下游 prompt，超限从最旧报告起降级为单行（近的保全量）。
 		// 0=缺省 120KB；负=不限（不做总量降级，保留字段级截断）。

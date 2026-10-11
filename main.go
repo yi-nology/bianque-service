@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"git.enjoye.top/enjoydream/ekit/bootstrap"
 	"git.enjoye.top/enjoydream/ekit/observability/logx"
@@ -114,11 +115,25 @@ func main() {
 		ServiceName: "bianque",
 		Port:        cfg.Server.Port,
 		Nacos:       cfg.Nacos,
+		// 优雅关闭单任务预算（批次二百九十四）：turn-drain closer 要等在途轮自然收敛，
+		// 默认 10s 远不够（单轮 LLM 调用 5~30s×多环节）——取排水预算+15s 余量。其余
+		// closer（hertz/db/mcp-pool）实际关停毫秒级，预算只是上限不拉长正常关停。
+		ShutdownTimeout: drainShutdownBudget(cfg),
 	}, func(app *bootstrap.App) error {
 		return runApp(cfg, app, log)
 	}); err != nil {
 		log.Errorf("bootstrap failed: %v", err)
 	}
+}
+
+// drainShutdownBudget 优雅关闭单任务预算解析：scheduler.drain_timeout（0=缺省 60s、
+// 负=排水关闭但存量停机路径仍需收尾余量取缺省值）+15s 资源链余量。
+func drainShutdownBudget(cfg *conf.Config) time.Duration {
+	d := time.Duration(cfg.Scheduler.DrainTimeout)
+	if d <= 0 {
+		d = 60 * time.Second
+	}
+	return d + 15*time.Second
 }
 
 // flagValue 手工扫描 flag 值（参数位置无关；flag 包归 conf.Load，故此处自扫 os.Args）。

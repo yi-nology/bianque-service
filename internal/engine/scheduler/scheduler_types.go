@@ -99,6 +99,11 @@ type Deps struct {
 	// sess-1010 发版重启「后继输入排队死锁」的根治面。0=判据 last_event < boot；正值=
 	// 额外宽限（双进程重叠部署的保护垫）；负=关闭启动对账（回落纯静默路径）。
 	RecoverBootGrace time.Duration
+	// 轮次排水预算（批次二百九十四，conf scheduler.drain_timeout；0=缺省 60s）：
+	// turn ctx 与根 ctx 取消脱钩（WithoutCancel），SIGTERM→bootstrap 关停时由
+	// DrainTurns closer 等在途轮自然收敛至本预算，遗留轮强制中断留启动对账。负=
+	// 整体关闭（存量语义：停机即杀轮）。部署侧 stop grace 须 ≥ 本值+启动对账余量。
+	DrainTimeout time.Duration
 	// 实例心跳租约 TTL（批次一百三十三，conf cluster.lease_ttl；0=包内缺省 60s，负=关闭
 	// 心跳判定回落纯事件静默）。打点间隔 15s（background.go instance-heartbeat，与本处
 	// 耦合——调 TTL 至少留 3 拍余量）。owner=本副本/空的会话不走心跳判定，仍按事件静默

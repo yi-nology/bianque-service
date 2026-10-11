@@ -18,7 +18,7 @@ BASE="http://127.0.0.1:${PORT}"
 # 被杀且无人重启，其后 A97/A98 主实例/CH 全线空错误串假红）。保留段=段内 start_bianque_at/
 # kill_port/固定 PORT= 的硬编码清单；夹具 18940/18944（A64/A86）、假 IdP 18949（A92）。
 # 撞上即显式 FATAL 退出——宁可起跑即失败，不许静默互踩打完整轮假红。安全外层区：8977+。
-RESERVED_PORTS="8934 8935 8936 8937 8938 8940 8942 8943 8962 8964 8965 8966 8970 8971 8972 8973 8974 8975 8976 8978 18940 18944 18949"
+RESERVED_PORTS="8934 8935 8936 8937 8938 8940 8942 8943 8962 8964 8965 8966 8970 8971 8972 8973 8974 8975 8976 8978 8979 18940 18944 18949"
 for _rp in $RESERVED_PORTS; do
   if [ "$PORT" = "$_rp" ]; then
     echo "FATAL: BQ_E2E_PORT=${PORT} 撞段内固定实例端口（保留段：${RESERVED_PORTS}）——外层请选 8977+（如 8980）" >&2
@@ -3117,6 +3117,31 @@ curl -sN -m 4 "$BASE/api/v1/sessions/$A106_SID2/events?after=0" > /tmp/bianque-e
 [ -s /tmp/bianque-e2e-8978-sse.txt ] && pass "A106 SSE 运行中挂流收到帧（$(wc -c < /tmp/bianque-e2e-8978-sse.txt | tr -d ' ') 字节）" || fail "A106 SSE 挂流零字节"
 curl -sN -m 2 -o /dev/null -w '%{http_code}' "$BASE/api/v1/sessions/$A106_SID2/events?after=0" | grep -q "200" && pass "A106 断后重连立即建立（200）" || fail "A106 重连失败"
 [ "$(wait_session "$A106_SID2" 90)" = "succeeded" ] && pass "A106 流后会话照常收敛" || fail "A106 流后会话未收敛"
+finish_bianque_at
+
+say "A107 轮次排水：SIGTERM 优雅停机——在途轮自然收敛后进程退（批次二百九十四，独立实例 8979，delay=1500 拉长轮内窗口）"
+start_bianque_at 8979 local "BQ_LLM_MOCK_DELAY_MS=1500"
+A107_SID=$(create_session "系统出现内存OOM告警，排查一下")
+A107_GOT=0
+for _ in $(seq 1 150); do
+  [ "$(events "$A107_SID" "type='turn_started'")" = "1" ] && { A107_GOT=1; break; }
+  sleep 0.2
+done
+[ "$A107_GOT" = "1" ] && pass "A107 在途轮确认（turn_started）" || fail "A107 未捕捉在途轮"
+A107_PID=$(pgrep -f "$E2E_BIN" | head -1)
+[ -n "$A107_PID" ] && kill -TERM "$A107_PID" && pass "A107 SIGTERM 已发（排水中）" || fail "A107 SIGTERM 发送失败"
+# 排水后进程应自行退出（排水预算缺省 60s，mock 轮秒级应早退；45s 上限断言）
+A107_EXIT=0
+for _ in $(seq 1 90); do
+  kill -0 "$A107_PID" 2>/dev/null || { A107_EXIT=1; break; }
+  sleep 0.5
+done
+[ "$A107_EXIT" = "1" ] && pass "A107 排水后进程自行退出（45s 内）" || fail "A107 进程 45s 未退出（排水未收刀？）"
+# 在途轮自然收敛（零孤儿零体验损失）：会话 succeeded + turn_ended closed_by=loop（非恢复收口）
+A107_ST=$(sqlite3 "$ROOT/$E2E_DATA/bianque.db" "SELECT status FROM bq_session WHERE session_id='$A107_SID'")
+[ "$A107_ST" = "succeeded" ] && pass "A107 在途轮自然收敛 succeeded（排水保住本轮产物）" || fail "A107 会话未自然收敛: $A107_ST"
+sqlite3 "$ROOT/$E2E_DATA/bianque.db" "SELECT payload FROM bq_event WHERE session_id='$A107_SID' AND type='turn_ended' LIMIT 1" | grep -q '"closed_by":"loop"' \
+  && pass "A107 turn_ended closed_by=loop（非 boot-reconcile 收口）" || fail "A107 轮括号收口形态异常"
 finish_bianque_at
 
 pkill -f "$E2E_BIN" 2>/dev/null

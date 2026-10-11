@@ -48,6 +48,8 @@ export const STATUS_COLORS = { error: '#ff4d4f', waiting: '#faad14' } as const;
 export const TYPE_NOUN: Record<string, string> = {
   user_input: '用户输入',
   session_created: '会话创建',
+  turn_started: '轮次开始',
+  turn_ended: '轮次收口',
   intent_routed: '意图路由',
   clarify_asked: '追问澄清',
   alert_received: '告警接入',
@@ -400,6 +402,8 @@ export function eventCardText(ev: WireEvent): string {
 export const EVENT_VERB: Record<string, string> = {
   user_input: '收到输入',
   session_created: '会话创建',
+  turn_started: '轮次开始',
+  turn_ended: '轮次收口',
   intent_routed: '意图路由',
   clarify_asked: '追问澄清',
   alert_received: '收到告警',

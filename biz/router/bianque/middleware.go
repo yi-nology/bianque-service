@@ -1292,3 +1292,18 @@ func _getdiagnosticsbundleMw() []app.HandlerFunc {
 	// your code...
 	return nil
 }
+
+func _spillsMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _getsessionspillsMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _getsessionspillcontentMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}

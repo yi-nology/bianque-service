@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"sort"
 	"time"
 
 	"git.enjoye.top/enjoydream/agentkit/logredact"
@@ -17,6 +16,7 @@ import (
 	"github.com/cloudwego/eino/components/tool"
 
 	"git.enjoye.top/enjoydream/bianque/internal/engine/protocol"
+	"git.enjoye.top/enjoydream/bianque/internal/spill"
 )
 
 // budgetTool 输出预算装饰器：超限保留头尾各 40%，中段省略并落盘全文。
@@ -24,20 +24,23 @@ import (
 // 引导模型用过滤参数缩小范围而非重塞全文（上下文预算守卫）。
 // retrievable=该 agent 被授予 read_spill（批次二百八十五，对标 dsh spill 检索闭环）：
 // 截断提示带 spill 定位符+取回指引；未授予时保持存量提示（不引导调用不存在的工具）。
+// 提示文案契约单源在 internal/spill.TruncHint（批三百零一迁出：前端 spillHintOf 与
+// tool_result 事件结构化字段同判据解析，文案变更须同步）。
 type budgetTool struct {
 	budget      int
-	spillDir    string // <root>/<sessionID>（惰性创建）
-	retrievable bool   // read_spill 已授予：截断提示引导分页取回
+	spillDir    string        // <root>/<sessionID>（惰性创建）
+	retrievable bool          // read_spill 已授予：截断提示引导分页取回
+	ttl         time.Duration // 存档按龄清理（0=不按龄）
 	tool.InvokableTool
 }
 
 // WithOutputBudget 输出预算装饰（budget≤0 原样返回=关闭；装配在 timeout/audit 之外=最外层，
 // 看到的是返回给 LLM 的最终输出）。retrievable=调用方 agent 是否被授予 read_spill。
-func WithOutputBudget(budget int, spillRoot string, req RunRequest, retrievable bool, t tool.InvokableTool) tool.InvokableTool {
+func WithOutputBudget(budget int, spillRoot string, ttl time.Duration, req RunRequest, retrievable bool, t tool.InvokableTool) tool.InvokableTool {
 	if budget <= 0 {
 		return t
 	}
-	return budgetTool{budget: budget, spillDir: filepath.Join(spillRoot, req.SessionID), retrievable: retrievable, InvokableTool: t}
+	return budgetTool{budget: budget, spillDir: filepath.Join(spillRoot, req.SessionID), retrievable: retrievable, ttl: ttl, InvokableTool: t}
 }
 
 func (t budgetTool) InvokableRun(ctx context.Context, args string, opts ...tool.Option) (string, error) {
@@ -48,19 +51,17 @@ func (t budgetTool) InvokableRun(ctx context.Context, args string, opts ...tool.
 	headLen := textutil.ClampRuneBoundary(out, t.budget*2/5)
 	tailLen := textutil.ClampRuneBoundary(out, t.budget*2/5)
 	omit := len(out) - headLen - tailLen
-	note := fmt.Sprintf("\n…【输出超预算已截断：省略中段 %d 字节（全长 %d），建议改用工具的过滤/分页参数缩小范围重查】…\n", omit, len(out))
+	note := spill.TruncHint(spill.TruncNote{Omit: omit, Total: len(out)})
 	if p, name, werr := t.spill(out); werr == nil {
-		if t.retrievable {
-			note = fmt.Sprintf("\n…【输出超预算已截断：省略中段 %d 字节（全长 %d）；全文已存档 spill:%s——需要中段原文时用 read_spill 工具分页取回（name=%q，offset/limit 续页）；优先仍建议用采集工具的过滤/分页参数缩小范围重查】…\n", omit, len(out), name, name)
-		} else {
-			note = fmt.Sprintf("\n…【输出超预算已截断：省略中段 %d 字节（全长 %d）；全文已落盘: %s；建议改用工具的过滤/分页参数缩小范围重查】…\n", omit, len(out), p)
-		}
+		note = spill.TruncHint(spill.TruncNote{
+			Omit: omit, Total: len(out), Retrievable: t.retrievable, Name: name, Path: p,
+		})
 	}
 	return out[:headLen] + note + out[len(out)-tailLen:], nil
 }
 
 // spillKeepNewest 单会话存档数护栏：超出按最旧删除——长会话反复超预算不无界增长
-//（dsh spill「retention-period cleanup」同意的本地简版：按数不按龄，无后台任务）。
+//（dsh spill「retention-period cleanup」同意的本地简版：按数护栏+可选按龄，无后台任务）。
 const spillKeepNewest = 32
 
 func (t budgetTool) spill(content string) (path, name string, err error) {
@@ -75,38 +76,8 @@ func (t budgetTool) spill(content string) (path, name string, err error) {
 	if err := os.WriteFile(p, []byte(content), 0o600); err != nil {
 		return "", "", err
 	}
-	pruneSpills(t.spillDir)
+	spill.Prune(t.spillDir, spillKeepNewest, t.ttl) // 写侧清理：按数+按龄（0=不按龄），best-effort
 	return p, name, nil
-}
-
-// pruneSpills 存档数护栏执行体（best-effort：清理失败不影响本次存档）。
-func pruneSpills(dir string) {
-	ents, err := os.ReadDir(dir)
-	if err != nil || len(ents) <= spillKeepNewest {
-		return
-	}
-	type mf struct {
-		name string
-		mod  time.Time
-	}
-	files := make([]mf, 0, len(ents))
-	for _, e := range ents {
-		if e.IsDir() {
-			continue
-		}
-		info, ierr := e.Info()
-		if ierr != nil {
-			continue
-		}
-		files = append(files, mf{e.Name(), info.ModTime()})
-	}
-	if len(files) <= spillKeepNewest {
-		return
-	}
-	sort.Slice(files, func(i, j int) bool { return files[i].mod.Before(files[j].mod) })
-	for _, f := range files[:len(files)-spillKeepNewest] {
-		_ = os.Remove(filepath.Join(dir, f.name))
-	}
 }
 
 // redactTool 低敏感掩码装饰器：工具输出进 LLM 前掩码（«Tn»）；令牌回填在报告面 Restore。

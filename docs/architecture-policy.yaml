@@ -33,7 +33,7 @@ modules:
     managed: true
   - id: engine
     roots: [internal/engine]
-    requires: [model, agents, llm, eventbus(见 eventbus), protocol, dispatch, pii]
+    requires: [model, agents, llm, eventbus(见 eventbus), protocol, dispatch, pii, spill]
     owner: platform
     managed: true
     notes: engine 不得依赖 service（测试文件反向导入豁免，Go 外部测试包语义）
@@ -56,6 +56,11 @@ modules:
   - id: kbgroup
     roots: [internal/kbgroup]
     requires: [] # 知识组键单源（批次二百二十七）：纯 stdlib 叶子层，根包飞轮饱和去重与 cmd/bq-kbclean --dedupe 共用键语义
+    owner: platform
+    managed: true
+  - id: spill
+    roots: [internal/spill]
+    requires: [] # 溢出存档平面单源（批三百零一）：纯 stdlib 叶子层——budgetTool 落盘提示契约/净化分页取回/写侧清理，engine 写侧与 tools、控制台取回面（biz/handler）共用判据
     owner: platform
     managed: true
   - id: pii

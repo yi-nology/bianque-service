@@ -14,6 +14,7 @@ import (
 	"git.enjoye.top/enjoydream/bianque/internal/engine/runner"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
+	"git.enjoye.top/enjoydream/bianque/internal/spill"
 )
 
 // LLM 环节执行体（steps.go runAgentStep 的 KindLLM 分支拆出，2026-10-02）：真流式增量
@@ -200,6 +201,17 @@ func (s *Scheduler) runLLMStep(ctx context.Context, sess *model.Session, slug, i
 				// MCP 包装层——双写后信封加倍，不脱壳 2000 字符窗会被包装层吃掉一半。
 				payload := map[string]any{
 					"agent": slug, "tool": ev.Tool, "result": textutil.TruncEllipsis(protocol.UnwrapMCPText(ev.Text), CapToolResult),
+				}
+				// spill 结构化字段（批三百零一）：截断提示插在 0.4*budget 偏移处（默认
+				// 64KB 预算≈25.6KB），而 result 头截 2000 字符——提示文本进不了事件面，
+				// 前端徽标数据源（spillHintOf）默认配置下拿不到。从**全文**解析提示落
+				// 结构化字段（截断后仍可读）；解析判据=internal/spill.ParseHint 与前端
+				// 同契约。旧事件无字段零漂移（前端回落文本解析）。
+				if name, truncated := spill.ParseHint(ev.Text); truncated {
+					payload["spill_truncated"] = true
+					if name != "" {
+						payload["spill"] = name
+					}
 				}
 				if pc, ok := pairer.result(ev.CallID, ev.Tool); ok {
 					payload["call_id"] = pc.ID

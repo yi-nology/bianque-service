@@ -255,6 +255,44 @@ export interface PromoteQueueItemView {
   degraded: boolean;
 }
 
+// ── spill 溢出存档取回面（批三百零一，控制台面与 read_spill 同会话隔离/净化/分页判据）──
+export interface SpillItemView {
+  // spill 定位符（裸文件名）
+  name: string;
+  bytes: number;
+  // RFC3339（存档 mtime）
+  created_at: string;
+}
+
+export interface SessionSpillsView {
+  session_id: string;
+  // mtime 降序（最新在前）
+  items: SpillItemView[];
+}
+
+export interface SpillContentReq {
+  session_id: string;
+  // spill 定位符（截断提示 spill: 后）
+  name: string;
+  // 缺省 0 从头读
+  offset?: number;
+  // 缺省 8192，上限 16384（与 read_spill 同）
+  limit?: number;
+}
+
+export interface SpillContentView {
+  name: string;
+  offset: number;
+  // 本页实取字节
+  bytes: number;
+  // 全文总字节
+  total: number;
+  eof: boolean;
+  content: string;
+  // eof=false 时续页偏移
+  next_offset?: number;
+}
+
 // ── 会话目标驻留（P3-1）──
 export interface SetGoalReq {
   session_id: string;

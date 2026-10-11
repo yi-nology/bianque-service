@@ -1183,3 +1183,23 @@ describe('buildTimeline spawn 生命周期（批 241 R4 笼子四）', () => {
     expect(orphan[0]).toMatchObject({ running: false, status: 'timeout', detail: '' });
   });
 });
+
+describe('轮次括号显形（批三百零一）', () => {
+  it('turn_started/turn_ended 渲染为 notice（此前 default 静默丢弃）', () => {
+    const items = buildTimeline(
+      session,
+      [],
+      [
+        ev({ id: 1, type: 'turn_started', payload: { entry: 'incident' } }),
+        ev({ id: 2, type: 'turn_ended', payload: { status: 'succeeded', closed_by: 'loop' } }),
+      ],
+      {},
+      null,
+    );
+    const notices = items.filter((i) => i.kind === 'notice') as Array<{ kind: 'notice'; text: string; subtle: boolean }>;
+    expect(notices.length).toBe(2);
+    expect(notices[0].text).toContain('轮次开始');
+    expect(notices[1].text).toContain('轮次收口');
+    expect(notices[0].subtle).toBe(true); // 开括号低噪
+  });
+});

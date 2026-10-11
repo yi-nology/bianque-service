@@ -10,6 +10,7 @@ import { PRE_TEXT_STYLE } from '../../theme';
 import type { ObservationVM, RoundVM } from '../../types/domain';
 import { buildRounds } from '../../utils/rounds';
 import { formatTokens } from '../../utils/usage';
+import { SpillViewer } from './SpillViewer';
 
 // Markdown 渲染（与报告卡共用同一懒加载 chunk，不新增包体）：ObsBubble 展开态才挂载——
 // 中间答复/思考常含命令、JSON、列表，纯文本展开后代码块与结构全糊成一行。
@@ -224,6 +225,7 @@ function SkillRow({ obs }: { obs: Extract<ObservationVM, { type: 'tool-call' }> 
 }
 
 function ToolResultRow({ obs }: { obs: Extract<ObservationVM, { type: 'tool-result' }> }) {
+  const [viewerOpen, setViewerOpen] = useState(false);
   if (!obs.output) return null;
   return (
     <div>
@@ -233,18 +235,26 @@ function ToolResultRow({ obs }: { obs: Extract<ObservationVM, { type: 'tool-resu
       {obs.spillTruncated && (
         // 溢出徽标（批次二百九十一，dsh spill 面消费端）：解释输出中段省略号从何而来；
         // 有定位符=read_spill 检索闭环在位（模型可自助取回），无定位符=存量落盘路径形态。
+        // 取回面（批三百零一）：徽标点开控制台分页取回（与 read_spill 同净化/分页判据）。
         <Tooltip
           title={
             obs.spillLocator
-              ? `输出超预算被截断：全文已存档（spill:${obs.spillLocator}），模型可用 read_spill 分页取回原文`
+              ? `输出超预算被截断：全文已存档（spill:${obs.spillLocator}），点击取回原文；模型亦可用 read_spill 分页取回`
               : '输出超预算被截断：全文已落盘服务器存档（截断提示含路径），中段为省略形态'
           }
         >
-          <Tag color={obs.spillLocator ? 'blue' : 'default'} style={{ fontSize: 10, lineHeight: '14px', marginInlineStart: 6, padding: '0 4px' }}>
+          <Tag
+            color={obs.spillLocator ? 'blue' : 'default'}
+            style={{ fontSize: 10, lineHeight: '14px', marginInlineStart: 6, padding: '0 4px', cursor: obs.spillLocator ? 'pointer' : undefined }}
+            {...(obs.spillLocator
+              ? { role: 'button', 'aria-label': '查看溢出存档', onClick: () => setViewerOpen(true) }
+              : {})}
+          >
             {obs.spillLocator ? '已存档' : '已截断'}
           </Tag>
         </Tooltip>
       )}
+      {obs.spillLocator && <SpillViewer locator={obs.spillLocator} open={viewerOpen} onClose={() => setViewerOpen(false)} />}
       <OutputPre text={obs.output} />
     </div>
   );

@@ -155,6 +155,12 @@ service BianqueAPI {
     // 排队输入列表（admitted，准入序；P2-3 真队列管理面）
     session.SessionQueueView ListSessionQueue(1: session.GetSessionEventsReq req) (api.get="/api/v1/sessions/:session_id/queue")
 
+    // spill 溢出存档清单（批三百零一，控制台取回面；与 read_spill 同会话隔离判据）
+    session.SessionSpillsView GetSessionSpills(1: session.GetSessionEventsReq req) (api.get="/api/v1/sessions/:session_id/spills")
+
+    // spill 分页取回（?name=&offset=&limit=；净化/分页语义与 read_spill 工具同源 internal/spill）
+    session.SpillContentView GetSessionSpillContent(1: session.SpillContentReq req) (api.get="/api/v1/sessions/:session_id/spills/content")
+
     // 移除排队条目（仅 admitted；留痕 queue_removed 事件）
     session.SessionQueueView DeleteSessionQueueItem(1: session.QueueItemReq req) (api.delete="/api/v1/sessions/:session_id/queue/:input_id")
 

@@ -108,3 +108,34 @@ export function sessionFinishedNotice(ev: WireEvent): NoticeView | null {
   }
   return null;
 }
+
+// turnNotice 轮次括号（批三百零一显形；批二百八十四轮次硬收口的事件对此前被时间线
+// default 分支静默丢弃）：turn_started 开括号 subtle 低噪；turn_ended 闭括号按
+// closed_by 分话术——loop 正常收口 subtle、panic/recovery 异常收口 warn 带 error、
+// boot-reconcile=进程停机后启动对账补记（「中断轮」语义的显形处）。
+export function turnNotice(ev: WireEvent): NoticeView {
+  if (ev.type === 'turn_started') {
+    return { level: 'info', subtle: true, text: '轮次开始' };
+  }
+  const closedBy = str(ev.payload?.closed_by);
+  const status = str(ev.payload?.status);
+  const error = str(ev.payload?.error);
+  switch (closedBy) {
+    case 'panic':
+      return { level: 'warn', subtle: false, text: `轮次异常收口（panic）：${error || '执行体恐慌，已收口留痕'}` };
+    case 'recovery':
+      return {
+        level: 'warn',
+        subtle: false,
+        text: `轮次被恢复机制收口${status ? `（${status}）` : ''}${error ? `：${error}` : ''}`,
+      };
+    case 'boot-reconcile':
+      return {
+        level: 'warn',
+        subtle: true,
+        text: `轮次中断未收口（进程停机），启动对账补记${status ? `：${status}` : ''}`,
+      };
+    default:
+      return { level: 'info', subtle: true, text: `轮次收口${status ? ` · ${status}` : ''}` };
+  }
+}

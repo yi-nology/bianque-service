@@ -296,6 +296,10 @@ type Config struct {
 		ConnectTimeout Duration `yaml:"connect_timeout"`
 		// SpillDir 预算溢出落盘根目录（实际路径 <spill_dir>/<session_id>/）；空=data/spills。
 		SpillDir string `yaml:"spill_dir"`
+		// SpillTTL 存档按龄清理（批三百零一，dsh「retention-period cleanup」对标）：
+		// 非零时写侧顺手删除超过该龄的存档（32 份数护栏另管，量纲不同各管各）；0=不按龄
+		// （存量行为，按数护栏即全部）。无后台任务纪律不变——清理只在写存档时顺手做。
+		SpillTTL Duration `yaml:"spill_ttl"`
 		// MaskOutput 低敏感掩码回填（A3，spec §3）：工具输出 IPv4/会话主机 → «Tn» 进 LLM，
 		// 报告面回填真名。默认关（打开前评估对真实模式命令建议质量的影响）。
 		MaskOutput bool `yaml:"mask_output"`

@@ -5,6 +5,7 @@ package tools
 import (
 	"context"
 	"encoding/json"
+	"git.enjoye.top/enjoydream/bianque/internal/spill"
 	"os"
 	"path/filepath"
 	"strings"
@@ -110,12 +111,12 @@ func TestReadSpillLimitClamp(t *testing.T) {
 	ctx := mkMetaCtx("sess-rs")
 
 	got := runSpill(t, tt, ctx, `{"name":"x-spill.txt","limit":999999}`)
-	if got["bytes"] != float64(readSpillMaxLimit) {
-		t.Fatalf("limit 应钳在 %d，得 %v", readSpillMaxLimit, got["bytes"])
+	if got["bytes"] != float64(spill.MaxLimit) {
+		t.Fatalf("limit 应钳在 %d，得 %v", spill.MaxLimit, got["bytes"])
 	}
 	got = runSpill(t, tt, ctx, `{"name":"x-spill.txt"}`)
-	if got["bytes"] != float64(readSpillDefaultLimit) {
-		t.Fatalf("缺省 limit 应为 %d，得 %v", readSpillDefaultLimit, got["bytes"])
+	if got["bytes"] != float64(spill.DefaultLimit) {
+		t.Fatalf("缺省 limit 应为 %d，得 %v", spill.DefaultLimit, got["bytes"])
 	}
 }
 

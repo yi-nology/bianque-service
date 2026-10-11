@@ -2,6 +2,7 @@
 // 模型档案）按 from → to 人话化。真机 sess-1009-g4mhfrxy 实弹：切换类曾落进
 // 「操作审计：工具调用 policy_mode_switch → 未知」，此文件钉住不再回退。
 import { describe, expect, it } from 'vitest';
+import { turnNotice } from './noticeText';
 import { auditNotice } from './noticeText';
 import type { WireEvent } from '../types/domain';
 
@@ -60,5 +61,41 @@ describe('auditNotice 裁决类（既有语义不回归）', () => {
     const n = auditNotice(ev({ op_type: 'plan_submit', verdict: 'plan_only', risk_level: '3' }));
     expect(n.text).toContain('方案提审（风险 L3）');
     expect(n.text).toContain('只审不执行');
+  });
+});
+
+describe('turnNotice 轮次括号（批三百零一显形）', () => {
+  const tev = (type: string, payload: Record<string, unknown>) => ({ type, payload }) as never;
+
+  it('turn_started 开括号 subtle 低噪', () => {
+    const n = turnNotice(tev('turn_started', { entry: 'incident' }));
+    expect(n).toMatchObject({ level: 'info', subtle: true, text: '轮次开始' });
+  });
+
+  it('loop 正常收口 subtle 带状态', () => {
+    const n = turnNotice(tev('turn_ended', { status: 'succeeded', closed_by: 'loop' }));
+    expect(n).toMatchObject({ level: 'info', subtle: true });
+    expect(n.text).toContain('轮次收口');
+    expect(n.text).toContain('succeeded');
+  });
+
+  it('panic 异常收口 warn 带 error 原文', () => {
+    const n = turnNotice(tev('turn_ended', { status: 'failed', closed_by: 'panic', error: 'boom' }));
+    expect(n.level).toBe('warn');
+    expect(n.subtle).toBe(false);
+    expect(n.text).toContain('panic');
+    expect(n.text).toContain('boom');
+  });
+
+  it('recovery 恢复机制收口 warn', () => {
+    const n = turnNotice(tev('turn_ended', { status: 'failed', closed_by: 'recovery' }));
+    expect(n.level).toBe('warn');
+    expect(n.text).toContain('恢复机制收口');
+  });
+
+  it('boot-reconcile=进程停机后启动对账补记（中断轮显形）', () => {
+    const n = turnNotice(tev('turn_ended', { status: 'failed', closed_by: 'boot-reconcile' }));
+    expect(n.level).toBe('warn');
+    expect(n.text).toContain('启动对账补记');
   });
 });

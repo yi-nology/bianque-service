@@ -67,6 +67,7 @@ import (
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
 	"git.enjoye.top/enjoydream/bianque/internal/service"
+	"git.enjoye.top/enjoydream/bianque/internal/spill"
 )
 
 // 方法体填肉约定：hz update 只增量追加新方法，不覆盖以下已有方法体。
@@ -5327,4 +5328,67 @@ func GetDiagnosticsBundle(ctx context.Context, c *app.RequestContext) {
 	mw.SuccessResp(c, &diagnostics.DiagnosticsBundleView{
 		GeneratedAt: bundle["generated_at"].(string), Bundle: string(raw),
 	})
+}
+
+// GetSessionSpills spill 溢出存档清单（批三百零一，控制台取回面）：与 read_spill 同
+// 会话隔离/净化判据（internal/spill 单源，勿另写一份）；无存档=空清单不是错误。
+// @router /api/v1/sessions/:session_id/spills [GET]
+func GetSessionSpills(ctx context.Context, c *app.RequestContext) {
+	var req session.GetSessionEventsReq
+	if !bindReq(c, &req, "请求参数非法") {
+		return
+	}
+	if !sessGuard(ctx, c, req.SessionID) {
+		return
+	}
+	items, err := spill.List(deps.SpillDir, req.SessionID)
+	if err != nil {
+		mw.Fail(ctx, c, err)
+		return
+	}
+	view := &session.SessionSpillsView{SessionID: req.SessionID}
+	for _, it := range items {
+		view.Items = append(view.Items, &session.SpillItemView{
+			Name:      it.Name,
+			Bytes:     it.Bytes,
+			CreatedAt: it.ModTime.Format(time.RFC3339),
+		})
+	}
+	mw.SuccessResp(c, view)
+}
+
+// GetSessionSpillContent spill 分页取回（批三百零一）：?name=&offset=&limit=，净化/
+// 分页语义与 read_spill 工具同源 internal/spill（会话隔离三重守卫同一判据；limit 缺省
+// 8192 上限 16384 同款）。定位符非法/越界/不存在=显式错误（404 语义随 mw.Fail）。
+// @router /api/v1/sessions/:session_id/spills/content [GET]
+func GetSessionSpillContent(ctx context.Context, c *app.RequestContext) {
+	var req session.SpillContentReq
+	if !bindReq(c, &req, "请求参数非法") {
+		return
+	}
+	if !sessGuard(ctx, c, req.SessionID) {
+		return
+	}
+	off := int64(0)
+	if req.Offset != nil {
+		off = *req.Offset
+	}
+	limit := 0
+	if req.Limit != nil {
+		limit = int(*req.Limit)
+	}
+	pg, err := spill.ReadPage(deps.SpillDir, req.SessionID, req.Name, off, limit)
+	if err != nil {
+		mw.Fail(ctx, c, err)
+		return
+	}
+	view := &session.SpillContentView{
+		Name: pg.Name, Offset: pg.Offset, Bytes: int64(pg.Bytes), Total: pg.Total,
+		EOF: pg.EOF, Content: pg.Content,
+	}
+	if !pg.EOF {
+		v := pg.NextOffset
+		view.NextOffset = &v
+	}
+	mw.SuccessResp(c, view)
 }

@@ -220,7 +220,7 @@ func (r *Runner) wrapMCPTool(req RunRequest, server, name string, safe, readOnly
 		budget = b // per-server 覆盖（负=关；0=跟全局）
 	}
 	if budget > 0 {
-		wrapped = WithOutputBudget(budget, r.spillRoot, req, retrievable, wrapped)
+		wrapped = WithOutputBudget(budget, r.spillRoot, r.spillTTL, req, retrievable, wrapped)
 	}
 	// 注入嫌疑扫描+advisory（批次二百九十五补 LLM 主路径——此前只链直调路径有扫）：
 	// 最外层（预算截断/掩码后的最终文本才是进上下文的文本，扫面=模型见面）。
@@ -355,7 +355,7 @@ func (r *Runner) InvokeTool(ctx context.Context, req RunRequest, server, name, a
 	if budget > 0 {
 		// 编排面直调（链 tool 节点/A1 确定性采集）：无 agent 授予语境，截断提示保持
 		// 存量落盘路径形态（retrievable=false）。
-		wrapped = WithOutputBudget(budget, r.spillRoot, req, false, wrapped)
+		wrapped = WithOutputBudget(budget, r.spillRoot, r.spillTTL, req, false, wrapped)
 	}
 	if r.maskEnabled {
 		masker := logredact.NewMasker()

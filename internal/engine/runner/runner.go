@@ -104,6 +104,7 @@ type Runner struct {
 	usageSink       func(llm.UsageRecord)                                      // 流式用量出口（run.go 装配为 llm_usage 事件+汇总列；nil=不记）
 	outputBudget    int                                                        // 单次工具输出预算字节（A4；≤0=关闭）
 	spillRoot       string                                                     // 预算溢出落盘根目录（<root>/<sessionID>）
+	spillTTL        time.Duration                                              // 存档按龄清理（批三百零一；0=不按龄）
 	maskEnabled     bool                                                       // 低敏感掩码回填（A3；默认关）
 	guardEnabled    bool                                                       // 身份守卫（默认关；conf identity_guard.enable 注入）
 	skillListBudget int                                                        // on_demand 清单注入预算（批次五十三；0=未配置用缺省，负=不限）
@@ -248,9 +249,11 @@ func (r *Runner) WithAudit(g *policy.Gate, emit func(req RunRequest, toolName st
 }
 
 // WithBudgetConf 注入工具输出预算与溢出落盘根目录（A4，spec §4；budget≤0=关闭）。
-func (r *Runner) WithBudgetConf(budget int, spillRoot string) *Runner {
+// spillTTL=存档按龄清理（批三百零一；0=不按龄，按数护栏即全部）。
+func (r *Runner) WithBudgetConf(budget int, spillRoot string, spillTTL time.Duration) *Runner {
 	r.outputBudget = budget
 	r.spillRoot = spillRoot
+	r.spillTTL = spillTTL
 	return r
 }
 

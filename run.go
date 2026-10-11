@@ -62,16 +62,16 @@ func buildRunner(reg *agents.Registry, pool *agentkitmcp.Pool, models *llm.Model
 	auditEmit func(runner.RunRequest, string, policy.Decision), todoStore runner.TodoStore,
 	memoryRecall func(sessionID, host, cluster string) string) *runner.Runner {
 	return runner.NewRunner(reg, pool, models).WithSkills(skillsLib).WithSkillOverrides(overrides).
-		WithToolTimeout(cfg.MCP.ToolTimeout.Std()).WithBuiltinRegistry(builtinRegistry).WithURLServers(urlServers). // 内置工具：platform 授予注册表（legacy 按 slug 注入已删）
-		WithURLConcurrencyModes(urlConcurrencyModes(cfg.MCP.Servers, cfg.MCP.Concurrency, urlServers)).             // 批次五十六：url 并发档（serial|annotations|concurrent 可切换）
-		WithBudgetConf(cfg.MCP.OutputBudget, cfg.MCP.SpillDir).WithOutputMasking(cfg.MCP.MaskOutput).               // A3/A4 输出治理
-		WithServerBudgets(serverBudgets(cfg.MCP.Servers)).                                                          // 批次五十六 B：per-server 预算覆盖
-		WithSkillBudget(cfg.Skills.ListBudget, cfg.Skills.ContentCap).                                              // 批次五十三：技能清单预算/全文上限
-		WithArtifactsBudget(cfg.Scheduler.ArtifactsBudget).                                                         // 批次一百二十七：上游产物注入视图总预算（分级摘要+超限降级）
-		WithGuardEnabled(cfg.GuardOn()).                                                                            // 身份守卫（spec 2026-09-15-tool-identity-otel-guard-design P2；reload 重建不丢开关）
-		WithTodoStore(todoStore).                                                                                   // 批次四十九：跨副本任务清单（nil=缺省进程内）
-		WithMemoryRecall(memoryRecall).                                                                             // 批次八十：分层记忆召回（nil=未装配；db 闭包组合根注入保依赖方向）
-		WithExtraBody(cfg.LLM.ThinkingExtraBody, cfg.LLM.FastExtraBody).                                            // 批次二百五十八：per-request extra_body（conf llm.*_extra_body；nil/空=零注入）
+		WithToolTimeout(cfg.MCP.ToolTimeout.Std()).WithBuiltinRegistry(builtinRegistry).WithURLServers(urlServers).                    // 内置工具：platform 授予注册表（legacy 按 slug 注入已删）
+		WithURLConcurrencyModes(urlConcurrencyModes(cfg.MCP.Servers, cfg.MCP.Concurrency, urlServers)).                                // 批次五十六：url 并发档（serial|annotations|concurrent 可切换）
+		WithBudgetConf(cfg.MCP.OutputBudget, cfg.MCP.SpillDir, time.Duration(cfg.MCP.SpillTTL)).WithOutputMasking(cfg.MCP.MaskOutput). // A3/A4 输出治理
+		WithServerBudgets(serverBudgets(cfg.MCP.Servers)).                                                                             // 批次五十六 B：per-server 预算覆盖
+		WithSkillBudget(cfg.Skills.ListBudget, cfg.Skills.ContentCap).                                                                 // 批次五十三：技能清单预算/全文上限
+		WithArtifactsBudget(cfg.Scheduler.ArtifactsBudget).                                                                            // 批次一百二十七：上游产物注入视图总预算（分级摘要+超限降级）
+		WithGuardEnabled(cfg.GuardOn()).                                                                                               // 身份守卫（spec 2026-09-15-tool-identity-otel-guard-design P2；reload 重建不丢开关）
+		WithTodoStore(todoStore).                                                                                                      // 批次四十九：跨副本任务清单（nil=缺省进程内）
+		WithMemoryRecall(memoryRecall).                                                                                                // 批次八十：分层记忆召回（nil=未装配；db 闭包组合根注入保依赖方向）
+		WithExtraBody(cfg.LLM.ThinkingExtraBody, cfg.LLM.FastExtraBody).                                                               // 批次二百五十八：per-request extra_body（conf llm.*_extra_body；nil/空=零注入）
 		WithAudit(policyGate, auditEmit)
 }
 
@@ -1409,7 +1409,7 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 		Credentials: credSvc, Automations: autoSvc, Chains: chainsSvc,
 		Overview: overviewSvc,
 		Alerts:   alertSvc, Settings: settingsSvc, Users: users, Feedback: service.NewFeedbackSvc(db), KB: kb, KBDir: cfg.Knowledge.Dir, KBPlane: kbPlane, Bus: bus, Hub: hub, Log: log,
-		Files: attSvc, Webhooks: webhookSvc, Artifacts: artifactSvc,
+		Files: attSvc, Webhooks: webhookSvc, Artifacts: artifactSvc, SpillDir: cfg.MCP.SpillDir,
 		Teams: teamsSvc, Evals: evalsSvc, TicketSources: ticketSrcSvc, AlertRoutes: alertRouteSvc,
 		OAuth: oauthMgr, Oidc: oidcClient,
 		Authn: authn, TrustedProxies: trustedNets,

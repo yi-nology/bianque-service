@@ -56,6 +56,7 @@ type Deps struct {
 	Artifacts     *service.ArtifactSvc     // 会话产物面（批次八十六：版本化交付物登记/下载，spec §5）
 	KB            rag.KnowledgeService     // 知识检索（K2 控制台知识页；nil=knowledge.dir 未配置/不可用；实现=rag.Local 或 rag.MilvusStore，rag.backend 选择）
 	KBDir         string                   // knowledge 目录（索引文档计数展示用）
+	SpillDir      string                   // 溢出存档根目录（批三百零一，控制台取回面；conf mcp.spill_dir 归一化值）
 	// KBPlane 知识文档管理面（批次二百三十四，行业对标 Dify/FastGPT 文档管理）：文档
 	// CRUD 的文件/向量双面操作缝。nil=旧形态（仅检索面），写端点 503 明示而非静默。
 	KBPlane *KBMeta
@@ -65,8 +66,8 @@ type Deps struct {
 	// Diag 一键诊断包（批次二百七十五；nil=端点 403 明示）。
 	Diag *service.DiagSvc
 	Bus  *eventbus.Bus
-	Hub     *eventbus.Hub // 按会话键控分发（SSE 单路桥接）：连接只收本会话事件，不再全量订阅过滤；nil=未装配（直构测试，GetSessionEvents 走 503 明示）
-	Log     logx.Logger
+	Hub  *eventbus.Hub // 按会话键控分发（SSE 单路桥接）：连接只收本会话事件，不再全量订阅过滤；nil=未装配（直构测试，GetSessionEvents 走 503 明示）
+	Log  logx.Logger
 	// Authn 鉴权器（requireAdmin 分档语义依赖其 Enabled 态；测试直构可为 nil=视同关闭）。
 	Authn *auth.Authenticator
 	// TrustedProxies 可信反代网段（XFF 采信边界；nil/空=一律不信任 X-Forwarded-For）。

@@ -11,7 +11,7 @@ import type {
 } from '../../types/domain';
 import { num, str } from '../coerce';
 import { queueStateOf } from './queueState';
-import { auditNotice, alertNotice, identityViolationNotice, pairingLeakNotice, sessionFinishedNotice } from '../noticeText';
+import { auditNotice, alertNotice, identityViolationNotice, pairingLeakNotice, sessionFinishedNotice, turnNotice } from '../noticeText';
 import {
   clarifyOptionsFrom,
   guideFrom,
@@ -508,6 +508,16 @@ export function buildTimeline(
         flushGroup();
         const finished = sessionFinishedNotice(ev);
         if (finished) items.push({ kind: 'notice', ...finished, ev });
+        break;
+      }
+
+      case 'turn_started':
+      case 'turn_ended': {
+        // 轮次括号显形（批三百零一）：批二百八十四轮次硬收口的事件对此前落 default
+        // 被静默丢弃——时间线看不出轮的开闭与收口方式（panic/恢复机制/启动对账补记
+        // =中断轮语义）。开括号 subtle 低噪、闭括号按 closed_by 分级（turnNotice 单源）。
+        flushGroup();
+        items.push({ kind: 'notice', ...turnNotice(ev), ev });
         break;
       }
 

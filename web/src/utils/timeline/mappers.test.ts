@@ -55,3 +55,33 @@ describe('obsFromEvent tool_result', () => {
     expect(unwrapToolResult('{"content":[{"type":"text","text":"inner"}]}')).toBe('inner');
   });
 });
+
+describe('spill 结构化字段双通道（批三百零一）', () => {
+  it('payload.spill/spill_truncated 优先：result 被头截 2000 字符吃掉提示也能出徽标', () => {
+    const obs = obsFromEvent(
+      ev({
+        tool: 'get_logs',
+        result: '头两行就截没了', // 提示文本不在 result 里（默认 64KB 预算实弹形态）
+        agent: 'a',
+        spill: '77-spill.txt',
+        spill_truncated: true,
+      }),
+    );
+    if (obs?.type !== 'tool-result') throw new Error('expected tool-result');
+    expect(obs.spillLocator).toBe('77-spill.txt');
+    expect(obs.spillTruncated).toBe(true);
+  });
+
+  it('旧事件无结构化字段回落文本解析（契约不变）', () => {
+    const obs = obsFromEvent(
+      ev({
+        tool: 'get_logs',
+        result: '…【输出超预算已截断：省略中段 10 字节（全长 20）；全文已存档 spill:88-spill.txt——用 read_spill 取回】…',
+        agent: 'a',
+      }),
+    );
+    if (obs?.type !== 'tool-result') throw new Error('expected tool-result');
+    expect(obs.spillLocator).toBe('88-spill.txt');
+    expect(obs.spillTruncated).toBe(true);
+  });
+});

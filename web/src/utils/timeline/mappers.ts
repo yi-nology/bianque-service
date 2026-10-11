@@ -84,7 +84,14 @@ export function obsFromEvent(ev: WireEvent): ObservationVM | null {
       };
     case 'tool_result': {
       const output = unwrapToolResult(str(ev.payload?.result));
-      const spill = spillHintOf(output);
+      // spill 徽标数据源双通道（批三百零一）：优先事件结构化字段 payload.spill/
+      // spill_truncated（后端从全文解析提示落字段——默认 64KB 预算下提示文本位于
+      // ~25.6KB 处被 result 头截 2000 字符吃掉，纯文本解析拿不到）；旧事件无字段
+      // 回落提示文本解析（文案契约 internal/spill.TruncHint 同源）。
+      const spill =
+        ev.payload?.spill_truncated === true
+          ? { locator: str(ev.payload?.spill) || undefined, truncated: true }
+          : spillHintOf(output);
       return {
         type: 'tool-result',
         agent: str(ev.payload?.agent),

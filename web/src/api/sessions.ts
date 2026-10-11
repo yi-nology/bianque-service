@@ -16,7 +16,9 @@ import type {
   PromoteQueueItemView,
   SessionDetailView,
   SessionQueueView,
+  SessionSpillsView,
   SetGoalView,
+  SpillContentView,
   SetThinkingView,
   ShareResolveView,
   ShareView,
@@ -112,6 +114,23 @@ export function deleteQueueItem(sessionID: string, inputID: number): Promise<Ses
 
 export function promoteQueueItem(sessionID: string, inputID: number): Promise<PromoteQueueItemView> {
   return post(`${BASE}/sessions/${encodeURIComponent(sessionID)}/queue/${inputID}/promote`, {});
+}
+
+// ── spill 溢出存档取回面（批三百零一，控制台面与 read_spill 同净化/分页判据）──
+
+export function listSessionSpills(sessionID: string): Promise<SessionSpillsView> {
+  return get(`${BASE}/sessions/${encodeURIComponent(sessionID)}/spills`);
+}
+
+export function getSessionSpillContent(
+  sessionID: string,
+  name: string,
+  offset = 0,
+  limit = 8192,
+): Promise<SpillContentView> {
+  return get(
+    `${BASE}/sessions/${encodeURIComponent(sessionID)}/spills/content?name=${encodeURIComponent(name)}&offset=${offset}&limit=${limit}`,
+  );
 }
 
 // ── 会话目标驻留（P3-1）──

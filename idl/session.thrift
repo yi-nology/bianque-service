@@ -214,6 +214,36 @@ struct PromoteQueueItemView {
     3: bool degraded              (api.json="degraded")    // true=取消句柄未命中，降级排队续跑
 }
 
+// ── spill 溢出存档取回面（批三百零一，控制台面与 read_spill 同会话隔离/净化/分页判据）──
+
+struct SpillItemView {
+    1: string name               (api.json="name")        // spill 定位符（裸文件名）
+    2: i64 bytes                 (api.json="bytes")
+    3: string created_at         (api.json="created_at")  // RFC3339（存档 mtime）
+}
+
+struct SessionSpillsView {
+    1: string session_id         (api.json="session_id")
+    2: list<SpillItemView> items (api.json="items")       // mtime 降序（最新在前）
+}
+
+struct SpillContentReq {
+    1: string session_id         (api.path="session_id")
+    2: string name               (api.query="name")       // spill 定位符（截断提示 spill: 后）
+    3: optional i64 offset       (api.query="offset")     // 缺省 0 从头读
+    4: optional i32 limit        (api.query="limit")      // 缺省 8192，上限 16384（与 read_spill 同）
+}
+
+struct SpillContentView {
+    1: string name               (api.json="name")
+    2: i64 offset                (api.json="offset")
+    3: i64 bytes                 (api.json="bytes")       // 本页实取字节
+    4: i64 total                 (api.json="total")       // 全文总字节
+    5: bool eof                  (api.json="eof")
+    6: string content            (api.json="content")
+    7: optional i64 next_offset  (api.json="next_offset") // eof=false 时续页偏移
+}
+
 // ── 会话目标驻留（P3-1）──
 
 struct SetGoalReq {

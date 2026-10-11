@@ -29,7 +29,7 @@ func (f fakeTool) InvokableRun(_ context.Context, _ string, _ ...tool.Option) (s
 
 func TestBudgetWithinPassThrough(t *testing.T) {
 	f := fakeTool{out: "hello 巡检"}
-	got, err := WithOutputBudget(1024, t.TempDir(), RunRequest{SessionID: "s1"}, false, f).InvokableRun(context.Background(), "")
+	got, err := WithOutputBudget(1024, t.TempDir(), 0, RunRequest{SessionID: "s1"}, false, f).InvokableRun(context.Background(), "")
 	if err != nil || got != f.out {
 		t.Fatalf("预算内应逐字节一致: %q err=%v", got, err)
 	}
@@ -37,7 +37,7 @@ func TestBudgetWithinPassThrough(t *testing.T) {
 
 func TestBudgetDisabled(t *testing.T) {
 	f := fakeTool{out: strings.Repeat("x", 100)}
-	got, _ := WithOutputBudget(0, t.TempDir(), RunRequest{SessionID: "s1"}, false, f).InvokableRun(context.Background(), "")
+	got, _ := WithOutputBudget(0, t.TempDir(), 0, RunRequest{SessionID: "s1"}, false, f).InvokableRun(context.Background(), "")
 	if got != f.out {
 		t.Fatal("budget=0 应原样")
 	}
@@ -48,7 +48,7 @@ func TestBudgetOverflowTruncatesAndSpills(t *testing.T) {
 	long := strings.Repeat("汉", 1000) // 3000 字节，全合法 UTF-8
 	f := fakeTool{out: long}
 	req := RunRequest{SessionID: "sess-budget"}
-	got, err := WithOutputBudget(1000, root, req, false, f).InvokableRun(context.Background(), "")
+	got, err := WithOutputBudget(1000, root, 0, req, false, f).InvokableRun(context.Background(), "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -76,7 +76,7 @@ func TestBudgetOverflowTruncatesAndSpills(t *testing.T) {
 func TestBudgetRetrievableNoteCarriesLocator(t *testing.T) {
 	root := t.TempDir()
 	f := fakeTool{out: strings.Repeat("y", 3000)}
-	got, err := WithOutputBudget(1000, root, RunRequest{SessionID: "sess-spill"}, true, f).InvokableRun(context.Background(), "")
+	got, err := WithOutputBudget(1000, root, 0, RunRequest{SessionID: "sess-spill"}, true, f).InvokableRun(context.Background(), "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -114,7 +114,7 @@ func TestBudgetSpillPruneGuard(t *testing.T) {
 		}
 	}
 	f := fakeTool{out: strings.Repeat("z", 3000)}
-	if _, err := WithOutputBudget(1000, root, RunRequest{SessionID: "sess-prune"}, false, f).InvokableRun(context.Background(), ""); err != nil {
+	if _, err := WithOutputBudget(1000, root, 0, RunRequest{SessionID: "sess-prune"}, false, f).InvokableRun(context.Background(), ""); err != nil {
 		t.Fatal(err)
 	}
 	ents, _ := os.ReadDir(dir)

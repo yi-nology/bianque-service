@@ -54,3 +54,77 @@ describe('buildThoughtStream', () => {
     expect(streamAgents(items)).toEqual(['specialists/a', 'specialists/b']);
   });
 });
+
+// 思考窗口径：reasoning 卡的耗时=同环节同轮次的分片窗口（首片→末片），不吃整步起止。
+// 真机 sess-1009-g4mhfrxy：三轮 reasoning 共用一张步卡，旧口径三张全显「思考 52.0s」。
+// 分片事件被 store 拦下不入 events，窗口来自 thinkSpans 记账（键 deltaKey 同源）。
+describe('buildThoughtStream 思考窗与推理 token', () => {
+  const span = (first: string, last: string, count: number, lastId: number) => ({ first, last, count, lastId });
+
+  it('多片窗口取首片→末片；llm_usage 的 reasoning_tokens 归附同轮', () => {
+    const items = buildThoughtStream(
+      [
+        ev({ id: 3, type: 'llm_usage', step_id: 7, payload: { iteration: 1, reasoning_tokens: 405 } }),
+        ev({ id: 4, type: 'reasoning', step_id: 7, occurred_at: '2026-10-09T17:12:26Z', payload: { iteration: 1, text: '结论' } }),
+      ],
+      [step(7, 'platform/ask-ops')],
+      {},
+      { 'reasoning:7:1': span('2026-10-09T17:12:14Z', '2026-10-09T17:12:23Z', 20, 2) },
+    );
+    expect(items).toHaveLength(1);
+    expect(items[0].thinkStart).toBe('2026-10-09T17:12:14Z');
+    expect(items[0].thinkEnd).toBe('2026-10-09T17:12:23Z'); // 末片，而非 reasoning 快照时刻
+    expect(items[0].reasoningTokens).toBe(405);
+  });
+
+  it('单片分片自身不占时长：顺延到同环节下一条事件', () => {
+    const items = buildThoughtStream(
+      [
+        ev({ id: 2, type: 'llm_usage', step_id: 7, occurred_at: '2026-10-09T17:12:43Z', payload: { iteration: 3 } }),
+        ev({ id: 3, type: 'reasoning', step_id: 7, occurred_at: '2026-10-09T17:13:05Z', payload: { iteration: 3, text: '收尾' } }),
+      ],
+      [step(7, 'platform/ask-ops')],
+      {},
+      { 'reasoning:7:3': span('2026-10-09T17:12:42Z', '2026-10-09T17:12:42Z', 1, 1) },
+    );
+    expect(items[0].thinkStart).toBe('2026-10-09T17:12:42Z');
+    expect(items[0].thinkEnd).toBe('2026-10-09T17:12:43Z'); // 顺延到 id=2（分片本身不计时）
+  });
+
+  it('无记账（未开流/存量）不给耗时；活卡按环节收尾封口', () => {
+    const bare = buildThoughtStream(
+      [ev({ id: 1, type: 'reasoning', step_id: 7, payload: { iteration: 1, text: '只有快照' } })],
+      [step(7, 'platform/ask-ops')],
+    );
+    expect(bare[0].thinkStart).toBeUndefined();
+    expect(bare[0].thinkEnd).toBeUndefined();
+    expect(bare[0].reasoningTokens).toBeUndefined();
+
+    const spans = { 'reasoning:7:2': span('2026-10-09T17:12:14Z', '2026-10-09T17:12:16Z', 1, 99) };
+    const bucket = { 'reasoning:7:2': { text: '在想什么', lastSeq: 3, agent: 'platform/ask-ops' } };
+    const doneStep: StepView = { ...step(7, 'platform/ask-ops'), finished_at: '2026-10-09T17:12:50Z' };
+    const card = buildThoughtStream([], [doneStep], bucket, spans).find((i) => i.live);
+    expect(card?.thinkStart).toBe('2026-10-09T17:12:14Z');
+    // 单片且无后续事件（窗口未封口）→ 回落环节收尾（mock 断流形态：权威快照永不到达）
+    expect(card?.thinkEnd).toBe('2026-10-09T17:12:50Z');
+    // 时钟=末片时刻，不再显示构建时的当前墙钟（否则回放会话显示"刚刚"）
+    expect(card?.occurredAt).toBe('2026-10-09T17:12:16Z');
+
+    // 窗口已封口时以窗口为准——finished_at 是秒级粒度，可能早于带微秒的首片而倒挂判空
+    const closed = buildThoughtStream(
+      [],
+      [doneStep],
+      bucket,
+      { 'reasoning:7:2': span('2026-10-09T17:12:14Z', '2026-10-09T17:12:16Z', 5, 5) },
+    ).find((i) => i.live);
+    expect(closed?.thinkEnd).toBe('2026-10-09T17:12:16Z');
+
+    const running = buildThoughtStream(
+      [],
+      [{ ...step(7, 'platform/ask-ops'), status: 'running' }],
+      bucket,
+      spans,
+    ).find((i) => i.live);
+    expect(running?.thinkEnd).toBeUndefined(); // 进行中留给组件按当前时钟算
+  });
+});

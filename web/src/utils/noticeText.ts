@@ -1,14 +1,43 @@
 // 通知类事件的「payload → 文案/级别」纯函数（批次三十一从 buildTimeline switch 拆出——
 // 五段大号文案内联让主函数难以导航）。纯移动不改输出，timeline.test.ts 为回归准绳。
 import type { WireEvent } from '../types/domain';
+import { policyModePlain } from './vocab';
 
 export type NoticeView = { level: 'info' | 'warn' | 'error'; text: string; subtle: boolean };
 
 const str = (v: unknown): string => (typeof v === 'string' ? v : '');
 
+// 切换类留痕（批二百五十切权限档 / 批二百五十二换模型档案）：无 verdict 裁决语义，
+// 原先被塞进「工具调用 {tool|op_type} → 未知」模板，真机 sess-1009-g4mhfrxy 实弹出
+// 「操作审计：工具调用 policy_mode_switch → 未知」两张蓝卡——改按 from → to 人话化。
+// from==to（点了「平台缺省」但本来就是缺省这类原地操作）不值得占一张显眼卡，弱化成一行。
+const SWITCH_OP_TYPES = new Set(['policy_mode_switch', 'model_profile_switch']);
+
+function switchNotice(ev: WireEvent, opType: string): NoticeView {
+  const from = str(ev.payload?.from);
+  const to = str(ev.payload?.to);
+  const same = from === to;
+  const reason = str(ev.payload?.reason);
+  const tail = reason ? `（${reason}）` : '';
+  const level: NoticeView['level'] = ev.level === 'error' ? 'error' : ev.level === 'warn' ? 'warn' : 'info';
+  const isPolicy = opType === 'policy_mode_switch';
+  // 未设/空档案 = 平台缺省（SetModel 空串即清除回落角色路由）
+  const name = (v: string) => (isPolicy ? (policyModePlain(v)?.label ?? v) || '（未设）' : v || '平台缺省');
+  const label = isPolicy ? '权限档' : '模型档案';
+  return {
+    level,
+    subtle: same,
+    text: same
+      ? `${label}：${name(from)}（未变更）${tail}`
+      : `${label}切换：${name(from)} → ${name(to)}${tail}`,
+  };
+}
+
 // auditNotice 操作审计门逐次裁决（spec 2026-09-14-policy-modes-audit-gate-design）：
 // plan_submit 与 tool_call/execute_step 都渲染为轻量 notice；auto 放行 subtle 弱化。
 export function auditNotice(ev: WireEvent): NoticeView {
+  const opType = str(ev.payload?.op_type);
+  if (SWITCH_OP_TYPES.has(opType)) return switchNotice(ev, opType);
   const verdict = str(ev.payload?.verdict);
   const verdictText =
     verdict === 'auto_proceed'
@@ -21,9 +50,9 @@ export function auditNotice(ev: WireEvent): NoticeView {
             ? '只审不执行'
             : verdict || '未知';
   const subject =
-    str(ev.payload?.op_type) === 'plan_submit'
+    opType === 'plan_submit'
       ? `方案提审（风险 L${str(ev.payload?.risk_level) || '?'}）`
-      : `工具调用 ${str(ev.payload?.tool) || str(ev.payload?.op_type)}`;
+      : `工具调用 ${str(ev.payload?.tool) || opType}`;
   const rule = str(ev.payload?.rule_id);
   const reason = str(ev.payload?.reason);
   return {

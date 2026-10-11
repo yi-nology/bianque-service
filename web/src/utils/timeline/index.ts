@@ -9,3 +9,4 @@ export {
 } from './mappers';
 export { buildRounds } from './rounds';
 export type { RoundSegment, RoundStatus } from './rounds';
+export { findTextOf, obsFindText } from './findText';

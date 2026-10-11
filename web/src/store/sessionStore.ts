@@ -47,6 +47,17 @@ export function deltaKey(kind: string, stepId: number | undefined, iteration: nu
   return `${kind}:${stepId ?? 0}:${iteration}`;
 }
 
+// 思考窗记账（思维流耗时口径）：分片事件被 applyEvent 拦下**不入 events**（防裁剪），
+// 于是「这一轮想了多久」只能在拦截处顺手记账——首片/末片时刻 + 片数 + 末片事件 id
+// （单片时分片自身不占时长，需按 id 顺延到同环节下一条事件）。key 同 deltaKey 的
+// reasoning 形态；权威 reasoning 到达只吸收文本桶，本记账保留（回放仍要出耗时）。
+export interface ThinkSpan {
+  first: string;
+  last: string;
+  count: number;
+  lastId: number;
+}
+
 interface SessionState {
   sessions: SessionSummaryView[];
   selectedId: string | null;
@@ -54,6 +65,7 @@ interface SessionState {
   steps: StepView[];
   events: WireEvent[]; // 按 id 升序去重累积
   deltas: Record<string, DeltaBucket>; // 流式增量桶（真流式）：key=`${kind}:${step_id}:${iteration}`；权威快照到达即吸收，刻意不入 events（防裁剪污染时间线）
+  thinkSpans: Record<string, ThinkSpan>; // 思考窗记账（见 ThinkSpan）；切会话清，轮次 session_created 不清
   approvals: Record<string, ApprovalView>;
   report: string | null; // null=未拉取/待重试（拉取失败也置回 null 以便下次重试）
   reportDeltas: Record<number, string> | null; // report_delta 增量流归并桶（seq→text）；null=无流/权威报告已到。展示层按 seq 升序拼接
@@ -150,7 +162,7 @@ export const useSessionStore = create<SessionState>((set, get) => {
   return {
     clearSelected: () =>
       set({
-        selectedId: null, session: null, steps: [], events: [], deltas: {}, approvals: {},
+        selectedId: null, session: null, steps: [], events: [], deltas: {}, thinkSpans: {}, approvals: {},
         report: null, reportDeltas: null, usage: emptyUsage(), serverUsage: null,
         detailError: false, awaitingReply: false, needsReview: false, liveWatch: false, reportLive: false, streamedLive: false,
         eventsDropped: 0,
@@ -161,6 +173,7 @@ export const useSessionStore = create<SessionState>((set, get) => {
     steps: [],
     events: [],
     deltas: {},
+    thinkSpans: {},
     approvals: {},
     report: null,
     reportDeltas: null,
@@ -209,6 +222,7 @@ export const useSessionStore = create<SessionState>((set, get) => {
         steps: [],
         events: [],
         deltas: {},
+        thinkSpans: {},
         approvals: {},
         report: null,
         reportDeltas: null,
@@ -270,6 +284,7 @@ export const useSessionStore = create<SessionState>((set, get) => {
         const key = deltaKey(kind, ev.step_id, it);
         const prevBucket = get().deltas[key];
         if (prevBucket && seq <= prevBucket.lastSeq) return; // 重复/乱序帧防御
+        const prevSpan = kind === 'reasoning' ? get().thinkSpans[key] : undefined;
         set((s) => ({
           deltas: {
             ...s.deltas,
@@ -279,6 +294,16 @@ export const useSessionStore = create<SessionState>((set, get) => {
               agent: typeof ev.payload?.agent === 'string' ? ev.payload.agent : (prevBucket?.agent ?? ''),
             },
           },
+          // 思考窗随分片落账（分片不入 events，此处是唯一能拿到首末片时刻的地方）
+          thinkSpans:
+            kind === 'reasoning'
+              ? {
+                  ...s.thinkSpans,
+                  [key]: prevSpan
+                    ? { ...prevSpan, last: ev.occurred_at, count: prevSpan.count + 1, lastId: ev.id }
+                    : { first: ev.occurred_at, last: ev.occurred_at, count: 1, lastId: ev.id },
+                }
+              : s.thinkSpans,
           streamedLive: kind === 'text' ? true : s.streamedLive, // 真流式已实况：权威报告秒出不重播
         }));
         return;

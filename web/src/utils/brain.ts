@@ -42,6 +42,63 @@ export const GROUP_COLORS: Record<BrainRegion['group'], string> = {
 // 颜色只上环不侵填充——解剖身份色纪律保持单源。
 export const STATUS_COLORS = { error: '#ff4d4f', waiting: '#faad14' } as const;
 
+// TYPE_NOUN 事件类型名词短语（详情卡分组头人话化）：与 EVENT_VERB 分工——verb 是
+// 「此刻正在干什么」的进行体（读出条），noun 是「这一组是什么」的名词（分组头），
+// 不混用。未收录类型回落类型字面（分组头仍是精确 type，不硬造）。
+export const TYPE_NOUN: Record<string, string> = {
+  user_input: '用户输入',
+  session_created: '会话创建',
+  intent_routed: '意图路由',
+  clarify_asked: '追问澄清',
+  alert_received: '告警接入',
+  dispatch_denied: '派发被拒',
+  session_cancel_requested: '取消请求',
+  queue_abandoned: '队列弃单',
+  queue_removed: '队列移除',
+  step_started: '环节开始',
+  step_finished: '环节收口',
+  session_finished: '会话收尾',
+  todo_updated: '待办更新',
+  chain_triggered: '链触发',
+  chain_node: '链节点',
+  chain_condition: '链条件',
+  chain_parallel: '链并行',
+  approval_requested: '审批提请',
+  approval_decided: '审批裁决',
+  approval_expired: '审批超时',
+  chain_gate_requested: '链闸提请',
+  operation_audited: '操作审计',
+  chain_execute_blocked: '执行被拦',
+  verdict_judged: '合议裁决',
+  report_validated: '报告过检',
+  report_violation: '报告被质量门拦截',
+  report_superseded: '报告被取代',
+  goal_set: '目标设定',
+  goal_verified: '目标核验',
+  goal_completed: '目标达成',
+  memory_recalled: '记忆召回',
+  context_composition: '上下文装配',
+  history_compacted: '历史压缩',
+  tool_call: '工具调用',
+  tool_result: '工具返回',
+  remediation_executed: '修复执行',
+  execution_dryrun: '演练执行',
+  execution_degraded: '执行降级',
+  execution_result: '受审执行结果',
+  execution_error: '受审执行失败',
+  tool_pairing_leak: '配对泄漏',
+  mcp_pool_error: 'MCP 池故障',
+  credential_used: '凭证使用',
+  artifact_registered: '产物登记',
+  reasoning: '思考',
+  text: '输出',
+  reasoning_delta: '流式思考分片',
+  text_delta: '流式输出分片',
+  report_delta: '报告分片',
+  llm_usage: '模型记账',
+  notify_skipped: '通知跳过',
+};
+
 export function regionOf(type: string): BrainRegion | null {
   for (const r of REGION_DEFS) {
     if (r.types.includes(type)) return r;
@@ -336,6 +393,85 @@ export function eventCardText(ev: WireEvent): string {
   return `${time} ${ev.type}${body ? ' — ' + body.slice(0, 80) : ''}`;
 }
 
+// ── 过程读出（易用性轮）：回放/拖动到任一帧，派生一句「当前处境」人话——回答
+// 「它正在干什么」，而非只报 reasoning/tool_result 这类事件字面。确定性词表派生，
+// 零 LLM；宁短勿噪：词表未收录的类型不硬造动词（只有环节+计数部分，全无则 null，
+// 读出条回落 eventCardText 原样）。
+export const EVENT_VERB: Record<string, string> = {
+  user_input: '收到输入',
+  session_created: '会话创建',
+  intent_routed: '意图路由',
+  clarify_asked: '追问澄清',
+  alert_received: '收到告警',
+  step_started: '环节开始',
+  step_finished: '环节收口',
+  reasoning: '正在思考',
+  text: '正在输出',
+  tool_call: '调用工具',
+  tool_result: '收到工具结果',
+  approval_requested: '提请审批',
+  approval_decided: '审批已决',
+  approval_expired: '审批超时',
+  session_finished: '会话收尾',
+  memory_recalled: '召回记忆',
+  todo_updated: '更新待办',
+  llm_usage: '模型调用记账',
+  verdict_judged: '合议裁决',
+  report_validated: '报告通过校验',
+  report_violation: '报告被质量门拦截',
+  execution_result: '受审执行完成',
+  execution_error: '受审执行失败',
+};
+
+// playbackNarration 当前帧处境句：「第 3 环 · ask-ops · 正在思考 · 工具×2 · 思考×4」。
+// 环节部分来自 stepSegments（第 N 环=窗内首次出现序），计数=当前环节截至 cutoff 的
+// tool_call/reasoning 条数；无 step_id 的帧（会话开头/输入）只有动词部分。
+// 结构化返回：jumpCutoff=本章首事件下标+1（读出条点处境句跳回章首；无环节=null）。
+export interface PlaybackReadout {
+  text: string;
+  jumpCutoff: number | null;
+}
+
+export function playbackNarration(events: WireEvent[], cutoff: number, steps: StepMeta[]): PlaybackReadout | null {
+  const window = events.slice(0, Math.max(0, Math.min(cutoff, events.length)));
+  if (window.length === 0) return null;
+  const cur = window[window.length - 1];
+  const parts: string[] = [];
+  let jumpCutoff: number | null = null;
+  if (typeof cur.step_id === 'number' && Number.isFinite(cur.step_id)) {
+    const segs = stepSegments(events, cutoff, steps);
+    const si = segs.findIndex((s) => s.stepId === cur.step_id);
+    if (si >= 0) {
+      parts.push(`第${si + 1}环 · ${segs[si].slug.split('/').pop()}`);
+      jumpCutoff = segs[si].startIndex + 1;
+    }
+    let tools = 0;
+    let thinks = 0;
+    for (const ev of window) {
+      if (ev.step_id !== cur.step_id) continue;
+      if (ev.type === 'tool_call') tools += 1;
+      else if (ev.type === 'reasoning') thinks += 1;
+    }
+    const verb = EVENT_VERB[cur.type];
+    if (verb) parts.push(verb);
+    if (tools > 0) parts.push(`工具×${tools}`);
+    if (thinks > 0) parts.push(`思考×${thinks}`);
+  } else {
+    const verb = EVENT_VERB[cur.type];
+    if (verb) parts.push(verb);
+  }
+  return parts.length > 0 ? { text: parts.join(' · '), jumpCutoff } : null;
+}
+
+// expandableText 详情卡可展开正文：reasoning/text 快照的 payload.text（服务端
+// CapReasoning=16000 字符内完整可得）——eventCardText 只给 80 字摘要，展开才读得到
+// 「它刚才在想什么」。其余类型 null（不渲染展开钮）。
+export function expandableText(ev: WireEvent): string | null {
+  if (ev.type !== 'reasoning' && ev.type !== 'text') return null;
+  const t = ev.payload?.text;
+  return typeof t === 'string' && t.length > 0 ? t : null;
+}
+
 // ── 病灶链（批次二百二十二 P0，评估报告拍板项）：失败会话的确定性归因叙事——
 // error 级事件/环节失败按窗内时序串成传导链（模板话术，不引 LLM），脑图上病灶区
 // 描红连线、非病灶区压暗；「跳到第一处异常」直接落scrubber 到根因现场。
@@ -344,12 +480,24 @@ export interface ChainHop {
   type: string;
   label: string; // 人话短语（词表见 CHAIN_LABELS）
   time: string;
+  index: number; // 窗内下标——「跳到本节」回放落点
+}
+
+// ChainGroup 相邻同区同话术聚合（「工具报错 ×3」比逐条罗列可读）——narrative 由它拼出，
+// 详情行渲染成可点击 chip（点击回放轴落到组首链节）。
+export interface ChainGroup {
+  short: string; // 「小脑·工具报错」
+  count: number;
+  firstIndex: number; // 组内首链事件窗内下标（chip 点击落点）
+  time: string; // 组首链节时刻（悬停读数）
 }
 
 export interface FailureChain {
   hops: ChainHop[]; // 窗内时序（未聚合）
   regions: string[]; // 去重保序——红线连线顺序
+  groups: ChainGroup[]; // 相邻同型聚合——话术与可点击 chip 的共同源
   narrative: string; // 「小脑·工具报错 ×2 → 前额叶·环节收口失败 → 会话终止」
+  firstIndex: number; // 窗内第一个链事件下标——「第一处异常」按钮与红线同起点（对齐修复）
   lastIndex: number; // 窗内最后一个链事件下标
 }
 
@@ -403,32 +551,38 @@ export function failureChain(events: WireEvent[], cutoff: number): FailureChain 
   // 跨轮串线会把第 1 轮的工具报错和第 3 轮的失败连成因果假线；排障问的是「这一轮为什么失败」。
   const start = chainWindowStart(window);
   const hops: ChainHop[] = [];
+  let firstIndex = -1;
+  let lastIndex = -1;
   window.forEach((ev, i) => {
     if (i < start) return;
     // 判据单源化（二百三十一）：chainHit=error/失败收口 ∪ warn 高信号 ∪ 失败收尾
     if (!chainHit(ev)) return;
     const region = regionOf(ev.type);
     if (!region) return;
+    if (firstIndex < 0) firstIndex = i;
+    lastIndex = i;
     hops.push({
       regionKey: region.key,
       type: ev.type,
       label: CHAIN_LABELS[ev.type] ?? ev.type,
       time: ev.occurred_at?.slice(11, 19) ?? '',
+      index: i,
     });
   });
   if (hops.length === 0) return null;
   const regions: string[] = [];
   for (const h of hops) if (!regions.includes(h.regionKey)) regions.push(h.regionKey);
-  // 相邻同区同话术聚合 ×N（「工具报错 ×3」比逐条罗列可读）
-  const groups: { short: string; count: number }[] = [];
+  // 相邻同区同话术聚合 ×N（「工具报错 ×3」比逐条罗列可读）——组首下标/时刻随行，
+  // 话术（narrative）与可点击 chip 同源不漂
+  const groups: ChainGroup[] = [];
   for (const h of hops) {
     const short = `${regionShortLabel(h.regionKey)}·${h.label}`;
     const last = groups[groups.length - 1];
     if (last && last.short === short) last.count += 1;
-    else groups.push({ short, count: 1 });
+    else groups.push({ short, count: 1, firstIndex: h.index, time: h.time });
   }
   const parts = groups.map((g) => (g.count > 1 ? `${g.short} ×${g.count}` : g.short));
-  return { hops, regions, narrative: parts.join(' → '), lastIndex: window.length - 1 };
+  return { hops, regions, groups, narrative: parts.join(' → '), firstIndex, lastIndex };
 }
 
 // firstAnomalyIndex 窗内首个异常事件下标（无异常=-1）——「跳到第一处异常」落点。

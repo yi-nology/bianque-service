@@ -2,6 +2,7 @@
 // 视图切换：流式（默认，时间线）/ 树形（parent_step_id 真实拓扑嵌套）。
 import { App as AntApp, Button, Segmented, Space, Timeline, Tooltip } from 'antd';
 import { fmtClock } from '../../utils/datetime';
+import { lsGetString, lsSetString } from '../../utils/localStorage';
 import type { TimelineItemProps } from 'antd';
 import { ArrowDownOutlined, ArrowUpOutlined, CloseOutlined, DownOutlined, SearchOutlined } from '@ant-design/icons';
 import { Empty, Typography } from 'antd';
@@ -13,16 +14,19 @@ import { useComposerDraftStore } from '../../store/composerDraftStore';
 import { useChainDraftStore } from '../../store/chainDraftStore';
 import { useAssetNav } from '../../store/assetNavStore';
 import { useSessionStore } from '../../store/sessionStore';
+import type { DeltaBucket } from '../../store/sessionStore';
 import { liveReportText } from '../../store/sessionStore';
 import { promoteDraftChain } from '../../api/chains';
 import { injectInput } from '../../api/sessions';
 import { errMsg } from '../../api/client';
 import { parseChainSpec } from '../../utils/chainGraph';
-import type { ChartSpecVM, ObservationVM, TimelineItem } from '../../types/domain';
+import type { ChartSpecVM, TimelineItem } from '../../types/domain';
 import { collectChartsFromSteps, currentRoundSteps } from '../../utils/planReport';
-import { buildRounds, buildTimeline, type RoundSegment } from '../../utils/timeline';
-import { buildStepTree } from '../../utils/stepTree';
 import { buildExecTimeline } from '../../utils/execTimeline';
+import { buildRounds, buildTimeline, findTextOf, type RoundSegment } from '../../utils/timeline';
+import { buildStepTree, buildTreeFind, treeContextOf } from '../../utils/stepTree';
+import { buildThoughtStream } from '../../utils/thoughtStream';
+import { useExpertNames } from '../../hooks/useExpertNames';
 import { ApprovalCard } from './ApprovalCard';
 import { QuestionCard } from './QuestionCard';
 import { AutomationSuggestCard } from './AutomationSuggestCard';
@@ -39,6 +43,10 @@ import { TodoProgressPanel } from '../session/TodoProgressPanel';
 
 // 实质节点词表（模块级：每次 render 重建 Set 曾是无谓分配）。
 const SUBSTANTIVE = new Set(['intent', 'step', 'step-group', 'approval', 'report', 'spawn']);
+// 时间线视图偏好键（跨会话持久，值 ∈ stream|tree|thoughts）
+const VIEW_PREF_KEY = 'bq.timeline.view';
+// 选择器未订阅时的稳定空值（引用相等 → zustand 不触发重渲染）
+const EMPTY_DELTAS: Record<string, DeltaBucket> = {};
 import { StepNode } from './StepNode';
 import { StepTree } from './StepTree';
 import { ThoughtStream } from './ThoughtStream';
@@ -54,9 +62,12 @@ function fadeUp(node: React.ReactNode): React.ReactNode {
 
 // 跳转锚点键（批次一百五十二「诊断大脑」详情条目跳回时间线）：带 ev 的事件卡按事件
 // id 定位，步骤卡按 step_id——大脑抽屉 onJump 经 data-jump 选择器定位滚动。
+// 并行组卡没有成员独立卡，锚点挂在组卡上（取首个成员 id）：按成员 step_id 跳转时
+// 落到组卡总比静默失败强（大脑抽屉与思维流联动同吃这一条）。
 function jumpKeyOf(it: TimelineItem): string | undefined {
   if ('ev' in it && it.ev) return `ev-${it.ev.id}`;
   if (it.kind === 'step') return `step-${it.node.step.id}`;
+  if (it.kind === 'step-group' && it.steps.length > 0) return `step-${it.steps[0].step.id}`;
   return undefined;
 }
 
@@ -163,57 +174,8 @@ function diagnosingItem(since: number): TimelineItemProps {
   return { color: 'blue', children: <DiagnosingPane since={since} /> };
 }
 
-// 观测 → 查找文本（step/step-group 同一映射；此前 lambda 两份逐字复制）。
-function obsFindText(o: ObservationVM): string {
-  return o.type === 'tool-call'
-    ? `${o.tool} ${o.args}`
-    : o.type === 'tool-result'
-      ? o.output
-      : o.type === 'execution'
-        ? `${o.cmd} ${o.output}`
-        : o.text ?? '';
-}
-
-// 会话内查找的条目文本提取（批次四十二）：按 kind 取主要人话字段。无 default——
-// 新增 TimelineItem kind 而漏登记时此处编译期报错（杜绝 ⌘F 查找静默缺席）。
-function findTextOf(it: TimelineItem): string {
-  switch (it.kind) {
-    case 'user-msg':
-      return it.text;
-    case 'session-start':
-      return `${it.continued ? '续跑起点' : '会话起点'} ${it.entry} ${it.host} ${it.cluster ?? ''}`;
-    case 'intent':
-      return `${it.target} ${it.reason} ${it.question} ${it.track ?? ''}`;
-    case 'spawn':
-      return `${it.target} ${it.detail} ${it.status ?? ''}`;
-    case 'step':
-      return [
-        it.node.step.agent_slug,
-        it.node.confidence ?? '',
-        ...it.node.observations.map(obsFindText),
-      ].join(' ');
-    case 'step-group':
-      return [
-        it.title,
-        ...it.steps.map((n) => n.step.agent_slug),
-        ...it.observations.map(obsFindText),
-      ].join(' ');
-    case 'notice':
-      return it.text;
-    case 'verdict':
-      return `${it.confidence} ${JSON.stringify(it.stances)}`;
-    case 'approval':
-      return `${it.approval.request_type} ${it.approval.status}`;
-    case 'automation-suggest':
-      return `${it.draft.title} ${it.draft.input}`;
-    case 'artifact':
-      return `${it.title} v${it.seq}`;
-    case 'round-report':
-      return it.raw;
-    case 'report':
-      return it.markdown;
-  }
-}
+// 观测 → 查找文本 / 会话内查找的条目文本提取：已拆到 utils/timeline/findText（流式与
+// 树形共用同一套映射，见该文件头注），此处只 import 使用。
 
 function toTimelineItem(
   item: TimelineItem,
@@ -372,7 +334,16 @@ export function EventTimeline({ readonly = false }: { readonly?: boolean }) {
   const report = useSessionStore((s) => s.report);
   const reportDeltas = useSessionStore((s) => s.reportDeltas);
   const awaitingReply = useSessionStore((s) => s.awaitingReply);
-  const [view, setView] = useState<'stream' | 'tree' | 'thoughts'>('stream');
+  const [view, setView] = useState<'stream' | 'tree' | 'thoughts'>(() => {
+    // 视图偏好持久化（跨会话，同 reportView 跨会话偏好先例）：切一次记一次，重挂载/
+    // 换会话/刷新沿用——每次都弹回流式，用树形复盘的人得反复重切。
+    const v = lsGetString(VIEW_PREF_KEY);
+    return v === 'tree' || v === 'thoughts' ? v : 'stream';
+  });
+  const changeView = useCallback((v: 'stream' | 'tree' | 'thoughts') => {
+    setView(v);
+    lsSetString(VIEW_PREF_KEY, v);
+  }, []);
 
   // 会话沉淀入口（批次二百零三）：终报卡上给「沉淀为工作流」。前端只做粗筛（成功收口
   // 的 incident 会话+非只读视图），资格窄口径（机器身份/模板来源）服务端判定并回显原因。
@@ -482,8 +453,76 @@ export function EventTimeline({ readonly = false }: { readonly?: boolean }) {
     () => (view === 'tree' ? buildStepTree(steps, throttledEvents) : []),
     [view, steps, throttledEvents],
   );
+  // 树形上下文头（对话/治理四类，待响应卡置顶）：树画拓扑，头给「问了什么、卡在哪」
+  const treeContext = useMemo(() => (view === 'tree' ? treeContextOf(items) : []), [view, items]);
+  // 树形回填并行组标题：step-group（专家会诊/巡检采集…）是流式视角的合成节点，树里
+  // 只剩父环节的 children——按成员 id 反查组名，StepTree 在子树顶补回这层语义。
+  const treeGroupTitle = useMemo(() => {
+    if (view !== 'tree') return undefined;
+    const byStep = new Map<number, string>();
+    for (const it of items) {
+      if (it.kind !== 'step-group') continue;
+      for (const s of it.steps) byStep.set(s.step.id, it.title);
+    }
+    return byStep.size > 0 ? (stepId: number) => byStep.get(stepId) : undefined;
+  }, [view, items]);
   const { ref: scrollRef, pinned, stickToBottom } = useAutoScroll<HTMLDivElement>(
     view === 'stream' ? items : treeRoots,
+  );
+
+  // 会话状态经 ref 供落点判定（刻意不进 deps：状态翻转不该重算落点——succeeded 那刻
+  // 若重算，正看尾部的用户会被拽回顶部）。
+  const statusRef = useRef(session?.status);
+  statusRef.current = session?.status;
+
+  // 视图切换落点：流式=跟着最新（吸底）；树形/思维流在**终态会话**从头读——两者是
+  // 文档态，落在尾部直接看到终报，树根与首轮思考全被甩出视口。**运行中仍吸底**：
+  // 切过去就是看实时进展的，落顶会顺带把跟随权关掉（scrollTop=0 → pinned=false →
+  // useAutoScroll 的 stick 不再接管），此后新环节/新思考永远进不了视口。
+  // waiting_approval 不算运行态：待响应卡在树形上下文头里置顶，落顶即所见。
+  useEffect(() => {
+    const el = scrollRef.current;
+    if (!el) return;
+    const st = statusRef.current;
+    const running = st === 'running' || st === 'created';
+    if (view === 'stream' || running) {
+      stickToBottom();
+      return;
+    }
+    el.scrollTop = 0;
+  }, [view, scrollRef, stickToBottom]);
+
+  // 思维流 → 时间线联动：看到一段思考想知道当时在跑什么。两步：先把该步骤所在轮
+  // 展开（收起轮里根本没有 data-jump 锚点，直接切视图会白滚动），再切流式滚动定位。
+  // 并行组成员没有独立卡，锚点挂在组卡上（jumpKeyOf 同源），此处把成员 id 换成组锚 id。
+  const jumpToStep = useCallback(
+    (stepId: number) => {
+      const group = items.find((i) => i.kind === 'step-group' && i.steps.some((s) => s.step.id === stepId));
+      const anchor = group && group.kind === 'step-group' ? group.steps[0].step.id : stepId;
+      const seg = rounds.find((s) =>
+        (s.items ?? []).some(
+          (i) =>
+            (i.kind === 'step' && i.node.step.id === stepId) ||
+            (i.kind === 'step-group' && i.steps.some((g) => g.step.id === stepId)),
+        ),
+      );
+      if (seg && !roundExpanded[seg.key]) setRoundExpanded((m) => ({ ...m, [seg.key]: true }));
+      changeView('stream');
+      const sel = `[data-jump="step-${anchor}"]`;
+      // 状态提交 + 轮展开渲染后锚点才在 DOM：双 rAF 起步，未就绪再补几帧
+      const tryJump = (n: number) => {
+        const el = scrollRef.current?.querySelector(sel);
+        if (el) {
+          el.scrollIntoView({ block: 'center', behavior: 'smooth' });
+          el.classList.add('find-flash');
+          setTimeout(() => el.classList.remove('find-flash'), 1200);
+          return;
+        }
+        if (n < 6) requestAnimationFrame(() => tryJump(n + 1));
+      };
+      requestAnimationFrame(() => requestAnimationFrame(() => tryJump(0)));
+    },
+    [items, rounds, roundExpanded, changeView, scrollRef],
   );
 
   // 打开待审批会话：首个待审批卡就绪后自动滚到它并高亮一次（不用到底部翻找）
@@ -609,18 +648,61 @@ export function EventTimeline({ readonly = false }: { readonly?: boolean }) {
     return { props, texts };
   }, [rounds, verdicts, roundExpanded, awaitingTail, diagnosingNode, pendingReport, report, liveMarkdown, reportCharts, session?.session_id, readonly]);
 
+  // ── ⌘F 三视图文本源与锚点（批次四十二在流式打底，本轮补齐树形/思维流）──
+  // 索引与渲染严格同序：树=上下文头 → 树深优先 → 尾部报告；思维流=未过滤顺序（agent
+  // 过滤只改渲染，索引按卡 key 反查，避免过滤后错位）。只查当前视图可见内容——
+  // 跨视图跳转是另一回事（思维流卡有 data-jump 联动回时间线）。
+  const nameOf = useExpertNames();
+  // 分片桶只在「思维流 + 查找条打开」时订阅：否则每个 reasoning_delta 帧都会让整条
+  // 时间线跟着重渲染（未订阅时返回模块级常量，选择器引用相等 → 不触发）。
+  const wantThoughtFind = view === 'thoughts' && findOpen;
+  const findDeltas = useSessionStore((s) => (wantThoughtFind ? s.deltas : EMPTY_DELTAS));
+
+  const treeFind = useMemo(() => {
+    if (view !== 'tree') return null;
+    // 尾部报告卡（与渲染同条件）：终报/实况报告二选一，互斥见下方两处渲染分支
+    const tail =
+      session?.status === 'succeeded' && report
+        ? report
+        : (!report || session?.status !== 'succeeded') && liveMarkdown
+          ? liveMarkdown
+          : undefined;
+    return buildTreeFind(treeContext, treeRoots, tail);
+  }, [view, treeContext, treeRoots, session?.status, report, liveMarkdown]);
+
+  const thoughtFind = useMemo(() => {
+    if (!wantThoughtFind) return null;
+    const list = buildThoughtStream(events, steps, findDeltas);
+    const idxByKey = new Map<string, number>();
+    const texts = list.map((it, i) => {
+      idxByKey.set(it.key, i);
+      return `${nameOf(it.agent)}${it.iteration !== undefined ? ` · 第 ${it.iteration} 轮` : ''} ${it.text}`;
+    });
+    return { texts, idxByKey };
+  }, [wantThoughtFind, events, steps, findDeltas, nameOf]);
+
+  // memo 包一层：条件三元每次 render 造新数组会让 findMatches 的依赖恒变（每次都重算）
+  const findTexts = useMemo(
+    () => (view === 'tree' ? treeFind?.texts ?? [] : view === 'thoughts' ? thoughtFind?.texts ?? [] : flat.texts),
+    [view, treeFind, thoughtFind, flat.texts],
+  );
+  // 切视图=整批匹配集换血：游标回零，否则 3/7 的游标会停在新集合之外
+  useEffect(() => {
+    setFindCursor(0);
+  }, [view]);
+
   // 查找匹配（多词 AND）+ 循环定位（对标 ZCode TaskFindDialog 的 1/N 计数与 Enter 循环）
   const findMatches = useMemo(() => {
     const q = findQuery.trim().toLowerCase();
     if (!q) return [] as number[];
     const words = q.split(/\s+/);
     const idx: number[] = [];
-    flat.texts.forEach((t, i) => {
+    findTexts.forEach((t, i) => {
       const hay = t.toLowerCase();
       if (words.every((w) => hay.includes(w))) idx.push(i);
     });
     return idx;
-  }, [flat, findQuery]);
+  }, [findTexts, findQuery]);
 
   const scrollToMatch = useCallback(
     (idx: number) => {
@@ -695,16 +777,19 @@ export function EventTimeline({ readonly = false }: { readonly?: boolean }) {
           <Button size="small" type="text" icon={<CloseOutlined />} onClick={() => setFindOpen(false)} aria-label="关闭查找" />
         </div>
       )}
-      {/* 执行进程浮层（右上角常驻可折叠）：会话任务清单进度，todo_updated 事件驱动 */}
-      <TodoProgressPanel />
       <div ref={scrollRef} className="chat-scroll">
       <div className="chat-wrap">
         <div className="timeline-switcher">
+          {/* 执行进程胶囊占切换条左端（todo_updated 驱动）：收起态零遮挡——旧的右上
+              绝对定位浮层盖住首条用户气泡与思维流首卡时钟，三视图通病 */}
+          <div className="timeline-switcher-left">
+            <TodoProgressPanel />
+          </div>
           <Space size={4}>
             <Segmented
               size="small"
               value={view}
-              onChange={(v) => setView(v as 'stream' | 'tree' | 'thoughts')}
+              onChange={(v) => changeView(v as 'stream' | 'tree' | 'thoughts')}
               options={[
                 { label: '流式', value: 'stream' },
                 { label: '树形', value: 'tree' },
@@ -717,20 +802,57 @@ export function EventTimeline({ readonly = false }: { readonly?: boolean }) {
           </Space>
         </div>
         {view === 'tree' ? (
-          items.length === 0 && treeRoots.length === 0 ? (
+          items.length === 0 && treeRoots.length === 0 && !diagnosing ? (
             <Empty description="暂无环节：等待编排推进或 SSE 回放" style={{ marginTop: 48 }} />
           ) : (
             <>
-              <StepTree roots={treeRoots} />
+              {/* 上下文头：用户提问/意图路由/审批与派工（待响应卡置顶）——树画拓扑，
+                  头给「问了什么、卡在哪」；纯观测类（通知/裁决/产物）留在流式视图 */}
+              {treeContext.length > 0 && (
+                <Timeline
+                  items={treeContext.map((it, j) => {
+                    const p = toTimelineItem(it, verdicts, reportCharts, readonly);
+                    // 复用流式的条目包装：data-find=⌘F 锚点（序与 treeFind.texts 同步），
+                    // data-jump=诊断大脑详情跳回定位；节点圆点与尾巴已被 .chat-wrap CSS
+                    // 隐去，Timeline 只用来吃行间距
+                    return {
+                      ...p,
+                      children: (
+                        <div data-find={treeFind ? j : undefined} data-jump={jumpKeyOf(it)}>
+                          {p.children}
+                        </div>
+                      ),
+                    };
+                  })}
+                />
+              )}
+              {treeRoots.length > 0 ? (
+                <StepTree roots={treeRoots} groupTitleOf={treeGroupTitle} findIndexOf={treeFind?.stepIdx} />
+              ) : diagnosing ? (
+                // 引擎在编排但本轮尚无环节：三视图共用同一张等待屏，切过去不再是一句冷 Empty
+                <Timeline items={[diagnosingItem(waitingSince)]} />
+              ) : (
+                <Empty description="暂无环节：等待编排推进或详情回包" style={{ marginTop: 48 }} />
+              )}
               {/* 活输出已内嵌运行环节卡片（StepTree 按 step 归属过滤），不再树尾重复挂载 */}
-              {session?.status === 'succeeded' && report && <ReportCard sessionID={session?.session_id} markdown={report} verdicts={verdicts} charts={reportCharts} promotable={promotable} promoting={promoting} onPromote={onPromote} adviceHandoff={handoffReady} handoffLabel={planHandoff ? '按计划执行' : undefined} handoffLoading={handoffLoading} onAdviceHandoff={onAdviceHandoff} />}
+              {session?.status === 'succeeded' && report && (
+                <div data-find={treeFind && treeFind.tailIdx >= 0 ? treeFind.tailIdx : undefined}>
+                  <ReportCard sessionID={session?.session_id} markdown={report} verdicts={verdicts} charts={reportCharts} promotable={promotable} promoting={promoting} onPromote={onPromote} adviceHandoff={handoffReady} handoffLabel={planHandoff ? '按计划执行' : undefined} handoffLoading={handoffLoading} onAdviceHandoff={onAdviceHandoff} />
+                </div>
+              )}
               {(!report || session?.status !== 'succeeded') && liveMarkdown && (
-                <ReportCard sessionID={session?.session_id} markdown={liveMarkdown} verdicts={verdicts} charts={reportCharts} />
+                <div data-find={treeFind && treeFind.tailIdx >= 0 ? treeFind.tailIdx : undefined}>
+                  <ReportCard sessionID={session?.session_id} markdown={liveMarkdown} verdicts={verdicts} charts={reportCharts} />
+                </div>
               )}
             </>
           )
         ) : view === 'thoughts' ? (
-          <ThoughtStream />
+          <ThoughtStream
+            fallback={diagnosing ? <Timeline items={[diagnosingItem(waitingSince)]} /> : undefined}
+            findIndexOf={thoughtFind?.idxByKey}
+            onJumpTo={jumpToStep}
+          />
         ) : items.length === 0 ? (
           diagnosing ? (
             <Timeline items={[diagnosingItem(waitingSince)]} />

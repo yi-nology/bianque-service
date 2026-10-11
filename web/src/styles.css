@@ -1107,13 +1107,22 @@ body.sider-resizing .ant-layout-sider {
   top: 0;
   z-index: 2;
   display: flex;
-  justify-content: flex-end;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
   padding: 4px 8px;
   background: linear-gradient(
     to bottom,
     color-mix(in srgb, var(--chart-bg) 90%, transparent) 78%,
     transparent
   );
+}
+/* 切换条左槽：执行进程胶囊等常驻件（右槽=视图分段控件+查找，仍在最右） */
+.timeline-switcher-left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
 }
 
 /* 用户消息长折叠（对标 ConversationUserInputBody）：超限收起 + 底部渐隐入气泡底色，
@@ -1223,6 +1232,23 @@ body.sider-resizing .ant-layout-sider {
 }
 .thought-dur { flex: none; color: var(--text-secondary); }
 .thought-clock { flex: none; margin-left: auto; font-size: 10px; opacity: 0.75; }
+/* 「在时间线中定位」（思维流卡头右端）：半透明常态不抢读，悬停卡面提亮；
+   头是 role=button 的 div，本体是真按钮，stopPropagation 不触发折叠 */
+.thought-jump {
+  flex: none;
+  margin-left: 6px;
+  padding: 0 2px;
+  border: none;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 12px;
+  line-height: 1;
+  cursor: pointer;
+  opacity: 0.55;
+  transition: opacity 0.15s ease, color 0.15s ease;
+}
+.thought-card:hover .thought-jump { opacity: 1; }
+.thought-jump:hover { color: #1677ff; opacity: 1; }
 .thought-caret {
   flex: none;
   width: 0;
@@ -1271,6 +1297,18 @@ body.sider-resizing .ant-layout-sider {
   cursor: pointer;
 }
 .tree-subtree-summary:hover { color: var(--text-strong); }
+/* 并行组标题（流式 step-group 语义回填）：子树顶一条细标，说明这批是并行会诊/巡检
+   采集而非串行步骤；计数=真正属于该组的成员数（父环节可能还有组外子步骤） */
+.tree-group-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 0 2px;
+  font-size: 11px;
+  color: var(--text-secondary);
+}
+.tree-group-name { color: var(--text-strong); font-weight: 600; }
+.tree-group-count { opacity: 0.85; }
 
 /* ── 观测输出视口（整体优化二轮，对标 ZCode 工具输出 5 行视口+吸底）：收起态限高
    看尾部（排障主证据=最后几行），上滚脱离底部渐隐提示「下方还有」，展开看全文。
@@ -1323,21 +1361,27 @@ body.sider-resizing .ant-layout-sider {
   .topo-rail-dot.pulse { animation: none; }
 }
 
-/* ── 报告打印导出（批次一百四十四）：visibility 方案只出报告卡，浏览器「另存为 PDF」
-   即 postmortem 存档路径——零后端零依赖；操作按钮打印无意义，随 extra 一并隐藏。 ── */
+/* ── 报告打印导出（批次一百四十四引入，二百六十一改流式方案）：只出报告卡，浏览器
+   「另存为 PDF」即 postmortem 存档路径——零后端零依赖；操作按钮打印无意义，随 extra 隐藏。
+   旧 visibility+position:absolute 方案实弹三面败：antd cssinjs .ant-card{position:relative}
+   同特异性且注入序在后把 absolute 打回流内；.fade-up 动画残留 transform 与 .ant-timeline-item
+   定位祖先逐层劫持 containing block（top:0 落流内节点=页面中部）；隐藏壳仍占布局、长报告
+   赌 abs 盒分页。流式方案=复杂 :not() 把「非卡自身/非卡后代/非卡祖先」逐节点 display:none
+   （壳形态无关，控制台/分享页同规则），卡回正常文档流自页顶起、超长自然分页。 ── */
 @media print {
-  body * { visibility: hidden; }
-  .report-print-area, .report-print-area * { visibility: visible; }
-  .report-print-area {
-    position: absolute;
-    left: 0;
-    top: 0;
-    width: 100%;
-    max-height: none !important;
-    box-shadow: none !important;
-  }
-  .report-print-area .ant-card-extra { visibility: hidden; }
+  #root *:not(.report-print-area):not(.report-print-area *):not(:has(.report-print-area)) { display: none !important; }
+  body > *:not(#root) { display: none !important; } /* 传送门：message/drawer/modal 不进纸 */
+  /* 滚动壳回文档流：100vh 内滚布局在纸上只剩卡自身高度 */
+  html, body { height: auto !important; overflow: visible !important; }
+  .ant-layout, .ant-layout-content, .chat-scroll { height: auto !important; overflow: visible !important; }
+  .chat-wrap { max-width: none; margin: 0; padding: 0; }
+  /* 祖先链（antd Layout 等）自带主题底色，会在时间线 LI padding 缝隙处漏成全宽色带；
+     卡自身不含 :has(自身) 故底色保留。 */
+  #root :has(.report-print-area) { background: transparent !important; }
+  .report-print-area { max-height: none !important; box-shadow: none !important; }
+  .report-print-area .ant-card-extra { display: none !important; }
   .report-print-area .report-md { overflow: visible !important; }
+  .fade-up, .chart-enter { animation: none; transform: none; }
 }
 
 /* ── 诊断大脑二期（批次一百五十二）：状态环呼吸 + 详情条目可点 ── */

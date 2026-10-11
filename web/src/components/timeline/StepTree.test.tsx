@@ -67,3 +67,27 @@ describe('StepTree 子树折叠', () => {
     expect(screen.getByTitle('workflow/a11')).toBeTruthy();
   });
 });
+
+// 并行组标题回填：流式的 step-group（专家会诊/巡检采集）在树里只剩 children，
+// 不回填这层语义就丢了——树看不出这批是并行会诊还是串行三步。
+describe('StepTree 并行组标题', () => {
+  afterEach(() => cleanup());
+  const groupOf = (id: number) => (id === 2 || id === 3 ? '专家会诊' : undefined);
+
+  it('收起态摘要带组名（组员≥2）', () => {
+    render(<AntApp><StepTree roots={[doneTree]} groupTitleOf={groupOf} /></AntApp>);
+    expect(screen.getByText('专家会诊 · 2 个子环节')).toBeTruthy();
+  });
+
+  it('展开态子树顶出组标题条与并行计数', () => {
+    render(<AntApp><StepTree roots={[failedTree]} groupTitleOf={(id) => (id === 11 || id === 12 ? '巡检采集' : undefined)} /></AntApp>);
+    expect(screen.getByText('巡检采集')).toBeTruthy();
+    expect(screen.getByText('2 个并行环节')).toBeTruthy();
+  });
+
+  it('组员不足 2（父环节另有组外子步骤）不打组标', () => {
+    render(<AntApp><StepTree roots={[doneTree]} groupTitleOf={(id) => (id === 2 ? '专家会诊' : undefined)} /></AntApp>);
+    expect(screen.getByText(/2 个子环节/)).toBeTruthy();
+    expect(screen.queryByText('专家会诊 · 2 个子环节')).toBeNull();
+  });
+});

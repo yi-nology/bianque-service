@@ -12,14 +12,19 @@
 // +事件密度带，点击任意位置回放轴定位；判据与红线单源，模型在 utils/waterfall.ts）
 // +连线治理（通路直线→贝塞尔+端点缩到圆缘+未点亮骨架默认隐藏；病灶链 polyline→平滑
 // 曲线段+方向箭头+hop 序号）+代谢行/慢工具列表升级比例条。
+// 易用性轮=过程读出人话化（playbackNarration 当前处境句进读出条：「第3环 · ask-ops ·
+// 正在思考 · 工具×2 · 思考×4」，随回放帧实时变）+思考可展开（详情卡 reasoning/text
+// 条目 ▸ 展开 payload.text 全文——eventCardText 只有 80 字摘要）+病灶链 chip 逐跳可点。
 // 缩放平移（二百二十四用户拍板翻案原「禁缩放」纪律）：ctrl/cmd+滚轮缩放+背景拖拽
 // 平移+双击复位——裸滚仍归页面滚动（原禁令的真实关切保持不放行）。
 // 数据源=useSessionStore 事件窗（回放自水合，打开历史会话同样可看）。
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Button, Empty, Input, Segmented, Slider, Switch, Tooltip } from 'antd';
-import { AimOutlined, CaretRightFilled, DownloadOutlined, ExportOutlined, PauseOutlined, ReloadOutlined, RollbackOutlined, ThunderboltOutlined } from '@ant-design/icons';
+import { Button, Empty, Input, message, Segmented, Slider, Switch, Tooltip } from 'antd';
+import { AimOutlined, CaretRightFilled, CopyOutlined, DownloadOutlined, ExportOutlined, PauseOutlined, ReloadOutlined, RollbackOutlined, ThunderboltOutlined } from '@ant-design/icons';
 import { useSessionStore } from '../../store/sessionStore';
+import { useAssetNav } from '../../store/assetNavStore';
 import { compareSessions, getBaselines, getNarrative, saveBaseline } from '../../api/brain';
+import { copyText } from '../../utils/clipboard';
 import {
   approvalWaits,
   BASELINE_MIN,
@@ -28,6 +33,7 @@ import {
   distributionFromHistogram,
   eventCardText,
   eventIsAnomaly,
+  expandableText,
   failureChain,
   firstAnomalyIndex,
   GROUP_COLORS,
@@ -37,6 +43,7 @@ import {
   metabolismByAgent,
   type PathwayState,
   pathwayStates,
+  playbackNarration,
   type RegionActivity,
   regionActivities,
   type RegionStats,
@@ -52,6 +59,7 @@ import {
   stepSegments,
   toolLatencyTop,
   topRegionShare,
+  TYPE_NOUN,
   unmappedEvents,
 } from '../../utils/brain';
 import {
@@ -115,6 +123,9 @@ export function BrainView({ onJump }: { onJump?: (ev: WireEvent) => void }) {
   const [groupFull, setGroupFull] = useState<Record<string, boolean>>({});
   const [filterQ, setFilterQ] = useState('');
   const [anomalyOnly, setAnomalyOnly] = useState(false);
+  // 思考展开（易用性轮）：reasoning/text 条目点 ▸ 展开 payload.text 全文（服务端
+  // CapReasoning 16k 内完整），行点击仍=跳时间线（展开钮 stopPropagation 分流）
+  const [expandedRows, setExpandedRows] = useState<Record<number, boolean>>({});
   const [showUnmapped, setShowUnmapped] = useState(false);
   // 量纲切换（二百二十四）：事件数（记账事实）| token（环节触面归属模型，图例明示口径）
   const [metric, setMetric] = useState<'events' | 'tokens'>('events');
@@ -127,6 +138,7 @@ export function BrainView({ onJump }: { onJump?: (ev: WireEvent) => void }) {
   const [narrText, setNarrText] = useState('');
   const [narrLoading, setNarrLoading] = useState(false);
   const [narrErr, setNarrErr] = useState('');
+  const [narrCached, setNarrCached] = useState(false); // 服务端终态缓存命中（观测徽标）
   // 同类失败对比（二百二十三）：按钮点开才取数（listSessions 缓存 + compare 端点）
   const [compareOpen, setCompareOpen] = useState(false);
   const [comparing, setComparing] = useState(false);
@@ -249,16 +261,28 @@ export function BrainView({ onJump }: { onJump?: (ev: WireEvent) => void }) {
   // ── 二百二十二量纲面：病灶链/首异常/代谢/审批等待/工具时延/环节章回（全部窗内
   // 确定性派生，纯函数在 utils/brain.ts，组件只渲染）──────────────────────────
   const chain = useMemo(() => failureChain(events, cutoff), [events, cutoff]);
-  const anomalyIdx = useMemo(() => firstAnomalyIndex(events, cutoff), [events, cutoff]);
+  // 基线偏差分母=窗内映射事件总数（对齐修复）：基线均值只含分区事件，分母若用
+  // events.length 会被未分区事件稀释、且不随 cutoff——回放中途徽标系统性偏移。
+  const mappedTotal = useMemo(() => activities.reduce((s, a) => s + a.count, 0), [activities]);
+  // 「第一处异常」与病灶链同口径（对齐修复）：有链=跳链首（与脑图红线起点一致——warn 起头
+  // 的链也出按钮、多轮会话不跳上一轮旧现场）；无链回落全窗首个条目异常（回放中/尚未失败）。
+  const anomalyIdx = useMemo(
+    () => (chain ? chain.firstIndex : firstAnomalyIndex(events, cutoff)),
+    [chain, events, cutoff],
+  );
   const metabAll = useMemo(() => metabolismByAgent(events, cutoff), [events, cutoff]);
   const metab = metabAll.slice(0, 3);
   const metabTotal = metabAll.reduce((s, r) => s + r.prompt + r.completion, 0);
   const waits = useMemo(() => approvalWaits(events, cutoff, Date.now()), [events, cutoff]);
   const latTop = useMemo(() => toolLatencyTop(events, cutoff, 5), [events, cutoff]);
-  const segments = useMemo(
-    () => stepSegments(events, cutoff, steps.map((s) => ({ id: s.id, agent_slug: s.agent_slug, status: s.status }))),
-    [events, cutoff, steps],
+  // stepMetas 步骤元数据单源（segments/waterfall/过程读出三处共用，不再各 map 一遍）
+  const stepMetas = useMemo(
+    () => steps.map((s) => ({ id: s.id, agent_slug: s.agent_slug, status: s.status })),
+    [steps],
   );
+  const segments = useMemo(() => stepSegments(events, cutoff, stepMetas), [events, cutoff, stepMetas]);
+  // 过程读出（易用性轮）：当前帧处境一句话，随回放/拖动实时变
+  const narration = useMemo(() => playbackNarration(events, cutoff, stepMetas), [events, cutoff, stepMetas]);
   const chainActive = !!chain && chain.regions.length >= 2; // 单点不成链（只有失败收尾时只出话术不出红线）
   const burn = useMemo(() => regionTokenBurn(events, cutoff), [events, cutoff]);
   const maxBurn = Math.max(1, ...burn);
@@ -273,19 +297,20 @@ export function BrainView({ onJump }: { onJump?: (ev: WireEvent) => void }) {
     return map;
   }, [activities, metric, burn, maxBurn]);
   // 故障时间线模型（二百三十一）：cutoff 联动（截断点右移=窗尾推进=图跟着长）
-  const wf = useMemo(
-    () => buildWaterfall(events, cutoff, steps.map((s) => ({ id: s.id, agent_slug: s.agent_slug, status: s.status }))),
-    [events, cutoff, steps],
-  );
-  // AI 解读取数（链在才可点；服务端无链=空串给提示）
+  const wf = useMemo(() => buildWaterfall(events, cutoff, stepMetas), [events, cutoff, stepMetas]);
+  // AI 解读取数（有链=病灶归因；无链终态=过程解读，服务端分流；服务端空串给提示）
   const loadNarrative = () => {
-    if (narrLoading || !chain) return;
+    if (narrLoading) return;
     setNarrLoading(true);
     setNarrErr('');
+    setNarrCached(false);
     getNarrative(sid)
       .then((r) => {
-        if (!r || !r.narrative) setNarrErr('服务端未产出叙述（无链或未装配 LLM）');
-        else setNarrText(r.narrative);
+        if (!r || !r.narrative) setNarrErr('服务端未产出叙述（会话过短或未装配 LLM）');
+        else {
+          setNarrText(r.narrative);
+          setNarrCached(!!r.cached);
+        }
       })
       .catch(() => setNarrErr('AI 解读失败——稍后重试'))
       .finally(() => setNarrLoading(false));
@@ -469,7 +494,7 @@ export function BrainView({ onJump }: { onJump?: (ev: WireEvent) => void }) {
           </Tooltip>
         )}
         {anomalyIdx >= 0 && (
-          <Tooltip title="跳到窗内第一处异常事件（回放轴定位到根因现场）">
+          <Tooltip title="跳到病灶链首（有链时=红线起点，与 AI 叙述同口径；无链时=窗内第一处条目异常）——回放轴定位到根因现场">
             <Button
               size="small"
               danger
@@ -530,9 +555,16 @@ export function BrainView({ onJump }: { onJump?: (ev: WireEvent) => void }) {
         <div style={{ border: '1px solid var(--border)', borderRadius: 8, padding: '6px 10px', flex: 'none', background: 'var(--chart-bg)' }}>
           <div style={{ fontSize: 11, fontWeight: 600, color: 'var(--text-secondary)', marginBottom: 3 }}>
             近期失败会话 · 病灶 top 脑区对照{compareRows.length === 0 && '（无失败会话可比或取数失败）'}
+            {compareRows.length > 0 && <span style={{ fontWeight: 400, opacity: 0.8 }}> · 点行打开该会话</span>}
           </div>
           {compareRows.map((r) => (
-            <div key={r.sid} className="mono" style={{ fontSize: 11, color: 'var(--text-secondary)', display: 'flex', gap: 8, alignItems: 'baseline' }}>
+            <div
+              key={r.sid}
+              className="mono"
+              onClick={() => useAssetNav.getState().openSession(r.sid)}
+              title="打开该会话（大脑抽屉随切会话关闭，新会话时间线直达）"
+              style={{ fontSize: 11, color: 'var(--text-secondary)', display: 'flex', gap: 8, alignItems: 'baseline', cursor: 'pointer' }}
+            >
               <span style={{ flexShrink: 0, opacity: 0.75 }}>[{r.bucket}]</span>
               <span style={{ flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{r.title}</span>
               <span>
@@ -545,7 +577,7 @@ export function BrainView({ onJump }: { onJump?: (ev: WireEvent) => void }) {
       )}
 
       <div style={{ display: 'flex', gap: 12, minHeight: 0, flex: 1 }}>
-        {/* 矢状面脑图：布局常量固定，禁缩放平移 */}
+        {/* 矢状面脑图：布局常量固定；缩放平移走 viewBox（二百二十四翻案，非禁缩放） */}
         <svg
           ref={svgRef}
           viewBox={`${view.x} ${view.y} ${view.w} ${view.h}`}
@@ -594,12 +626,15 @@ export function BrainView({ onJump }: { onJump?: (ev: WireEvent) => void }) {
             const color = GROUP_COLORS[region.group];
             const idx = REGION_DEFS.findIndex((x) => x.key === region.key);
             const r = radii.get(region.key) ?? 12;
+            // 光晕与半径同量纲（对齐修复）：token 档下两者都看 burn——半径切了光晕不切
+            // 会出现「大圆不发光/小圆发光」的口径打架
+            const mag = metric === 'tokens' ? Math.sqrt((burn[idx] ?? 0) / maxBurn) : magnitude;
             const active = count > 0;
             const hover = recent.map(eventCardText).join('\n');
             const tip = metric === 'tokens' ? `token≈${formatTokens(burn[idx] ?? 0)}（环节触面事件数加权口径）\n${hover}` : hover;
             const isSelected = selected === region.key;
             const st = states[region.key];
-            const delta = baselineOn ? baselineDelta(count, total, baseline.mean, idx) : null;
+            const delta = baselineOn ? baselineDelta(count, mappedTotal, baseline.mean, idx) : null;
             const dimmed = chainActive && !chain!.regions.includes(region.key); // 非病灶区压暗
             return (
               <g
@@ -612,8 +647,8 @@ export function BrainView({ onJump }: { onJump?: (ev: WireEvent) => void }) {
                 style={{ cursor: 'pointer' }}
                 opacity={dimmed ? 0.32 : 1}
               >
-                {/* 光晕：活跃度量级的第二表达（半径同源），不承担状态语义 */}
-                {active && <circle cx={region.x} cy={region.y} r={r + 10 + 8 * magnitude} fill={color} opacity={0.1 + 0.16 * magnitude} />}
+                {/* 光晕：活跃度量级的第二表达（半径同源同量纲），不承担状态语义 */}
+                {mag > 0 && <circle cx={region.x} cy={region.y} r={r + 10 + 8 * mag} fill={color} opacity={0.1 + 0.16 * mag} />}
                 {/* 状态外环：红=异常/琥珀=待决；窗尾仍在活动时呼吸 */}
                 {st && st.status !== 'normal' && (
                   <circle
@@ -740,30 +775,68 @@ export function BrainView({ onJump }: { onJump?: (ev: WireEvent) => void }) {
                       onClick={() => setGroupOpen((m) => ({ ...m, [openKey]: !open }))}
                       style={{ fontSize: 11, fontWeight: 600, color: 'var(--text-secondary)', cursor: 'pointer', padding: '3px 0', userSelect: 'none' }}
                     >
-                      {open ? '▾' : '▸'} {type} × {items.length}
+                      {open ? '▾' : '▸'} {TYPE_NOUN[type] ? `${TYPE_NOUN[type]} · ` : ''}
+                      {type} × {items.length}
                     </div>
                     {open &&
-                      shown.map((ev) => (
-                        <Tooltip key={ev.id} title={onJump ? '点击跳回时间线对应位置' : eventCardText(ev)}>
-                          <div
-                            className="brain-item"
-                            onClick={onJump ? () => onJump(ev) : undefined}
-                            style={{
-                              fontSize: 12,
-                              padding: '4px 2px',
-                              borderBottom: '1px solid var(--border)',
-                              wordBreak: 'break-all',
-                              color: eventIsAnomaly(ev) ? STATUS_COLORS.error : 'var(--text-secondary)',
-                              display: 'flex',
-                              gap: 4,
-                              alignItems: 'baseline',
-                            }}
-                          >
-                            <span style={{ flex: 1 }}>{eventCardText(ev)}</span>
-                            {onJump && <ExportOutlined style={{ fontSize: 10, opacity: 0.6, flexShrink: 0 }} />}
+                      shown.map((ev) => {
+                        const full = expandableText(ev);
+                        const isOpen = !!expandedRows[ev.id];
+                        return (
+                          <div key={ev.id}>
+                            <Tooltip title={onJump ? '点击跳回时间线对应位置' : eventCardText(ev)}>
+                              <div
+                                className="brain-item"
+                                onClick={onJump ? () => onJump(ev) : undefined}
+                                style={{
+                                  fontSize: 12,
+                                  padding: '4px 2px',
+                                  borderBottom: '1px solid var(--border)',
+                                  wordBreak: 'break-all',
+                                  color: eventIsAnomaly(ev) ? STATUS_COLORS.error : 'var(--text-secondary)',
+                                  display: 'flex',
+                                  gap: 4,
+                                  alignItems: 'baseline',
+                                }}
+                              >
+                                {full && (
+                                  <span
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      setExpandedRows((m) => ({ ...m, [ev.id]: !m[ev.id] }));
+                                    }}
+                                    title={isOpen ? '收起' : '展开全文'}
+                                    style={{ cursor: 'pointer', flexShrink: 0, fontSize: 10, opacity: 0.75, userSelect: 'none' }}
+                                  >
+                                    {isOpen ? '▾' : '▸'}
+                                  </span>
+                                )}
+                                <span style={{ flex: 1 }}>{eventCardText(ev)}</span>
+                                {onJump && <ExportOutlined style={{ fontSize: 10, opacity: 0.6, flexShrink: 0 }} />}
+                              </div>
+                            </Tooltip>
+                            {full && isOpen && (
+                              <div
+                                className="mono"
+                                style={{
+                                  fontSize: 11,
+                                  padding: '6px 8px',
+                                  borderBottom: '1px solid var(--border)',
+                                  background: 'var(--chart-bg)',
+                                  color: 'var(--text-secondary)',
+                                  whiteSpace: 'pre-wrap',
+                                  wordBreak: 'break-word',
+                                  lineHeight: 1.7,
+                                  maxHeight: 240,
+                                  overflowY: 'auto',
+                                }}
+                              >
+                                {full}
+                              </div>
+                            )}
                           </div>
-                        </Tooltip>
-                      ))}
+                        );
+                      })}
                     {open && !full && items.length > shown.length && (
                       <div
                         onClick={() => setGroupFull((m) => ({ ...m, [openKey]: true }))}
@@ -848,8 +921,39 @@ export function BrainView({ onJump }: { onJump?: (ev: WireEvent) => void }) {
         {currentRegion && (
           <span style={{ width: 8, height: 8, borderRadius: '50%', background: GROUP_COLORS[currentRegion.group], flexShrink: 0 }} />
         )}
-        <span className="mono" style={{ fontSize: 12, color: 'var(--text-secondary)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', flex: 1 }}>
-          {current ? eventCardText(current) : '—'}
+        {/* 过程读出（易用性轮）：人话处境句为主，原始事件文本为辅——回放时先读懂
+            「它在干什么」，再看精确帧字面。处境句带环节时可点击跳回本章章首 */}
+        {narration && (
+          <span
+            title={narration.jumpCutoff !== null ? '点击跳回本章开头' : undefined}
+            onClick={() => {
+              if (narration.jumpCutoff === null) return;
+              setPlaying(false);
+              setCutoff(narration.jumpCutoff);
+            }}
+            style={{
+              fontSize: 12,
+              fontWeight: 500,
+              color: 'var(--text-primary)',
+              flex: '0 1 auto',
+              maxWidth: '60%',
+              overflow: 'hidden',
+              textOverflow: 'ellipsis',
+              whiteSpace: 'nowrap',
+              cursor: narration.jumpCutoff !== null ? 'pointer' : 'default',
+              textDecoration: narration.jumpCutoff !== null ? 'underline' : 'none',
+              textDecorationStyle: 'dotted',
+              textUnderlineOffset: 3,
+            }}
+          >
+            {narration.text}
+          </span>
+        )}
+        <span
+          className="mono"
+          style={{ fontSize: 12, color: 'var(--text-secondary)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', flex: 1, minWidth: 0 }}
+        >
+          {current ? `${narration ? '· ' : ''}${eventCardText(current)}` : '—'}
         </span>
         {waits.pendingCount > 0 && (
           <Tooltip title={`审批提请未决 ${waits.pendingCount} 单，最长已等待 ${fmtDur(waits.pendingMaxMs)}（approval_id 窗内配对；运行中实时计）——批 214「十九分钟无人批」这类卡死在这里直接变数字`}>
@@ -861,25 +965,93 @@ export function BrainView({ onJump }: { onJump?: (ev: WireEvent) => void }) {
       </div>
       {/* 病灶链话术（批次二百二十二模板 + 二百二十四 AI 解读翻案项）：模板一行保底，
           AI 解读按钮按需产 2~3 句白话归因（服务端提取链节+LLM 润色，终态缓存） */}
-      {chain && (
+      {/* 病灶链 chip（模板+AI 解读翻案项）；无链但终态=过程解读入口（易用性轮）——
+          「这次会话干了什么」的白话总结，服务端过程摘要+LLM 润色，终态缓存 */}
+      {(chain || terminal) && (
         <div style={{ flex: 'none' }}>
-          <Tooltip title="病灶链：窗内 error 级事件与环节失败按时序串成传导路径（脑图红线）——点「第一处异常」直达根因现场；AI 解读=服务端提取链节、LLM 润色成白话归因（不编造链外事实）">
-            <div style={{ fontSize: 12, color: STATUS_COLORS.error, cursor: 'help', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', display: 'flex', alignItems: 'baseline', gap: 8 }}>
-              <span style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>病灶链 {chain.narrative}</span>
-              <Button
-                size="small"
-                icon={<ThunderboltOutlined />}
-                loading={narrLoading}
-                onClick={loadNarrative}
-                style={{ flexShrink: 0 }}
-              >
-                AI 解读
-              </Button>
-            </div>
-          </Tooltip>
+          <div style={{ fontSize: 12, color: chain ? STATUS_COLORS.error : 'var(--text-secondary)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', display: 'flex', alignItems: 'baseline', gap: 8 }}>
+            {chain ? (
+              <Tooltip title="病灶链：窗内 error 级事件与环节失败按时序串成传导路径（脑图红线）——点任一跳直接把回放轴落到该节现场；「第一处异常」直达链首；AI 解读=服务端提取链节、LLM 润色成白话归因（不编造链外事实）">
+                <span style={{ flexShrink: 0, cursor: 'help' }}>病灶链</span>
+              </Tooltip>
+            ) : (
+              <Tooltip title="过程解读：服务端确定性提取过程摘要（输入/各环节动作与结果/收尾），LLM 润色成 2~3 句白话——「这次会话干了什么」；只用摘要事实不编造，终态缓存">
+                <span style={{ flexShrink: 0, cursor: 'help' }}>过程解读</span>
+              </Tooltip>
+            )}
+            {chain && (
+              <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', display: 'flex', alignItems: 'baseline', gap: 4, minWidth: 0 }}>
+                {chain.groups.map((g, i) => (
+                  <span key={`${g.firstIndex}:${i}`} style={{ display: 'inline-flex', alignItems: 'baseline', gap: 4, minWidth: 0 }}>
+                    {i > 0 && <span style={{ opacity: 0.55, flexShrink: 0 }}>→</span>}
+                    <Tooltip title={`${g.time} 起 · ${g.count} 节——点击回放轴落到这一跳`}>
+                      <span
+                        onClick={() => {
+                          setPlaying(false);
+                          setCutoff(g.firstIndex + 1);
+                        }}
+                        style={{
+                          cursor: 'pointer',
+                          textDecoration: 'underline',
+                          textDecorationStyle: 'dotted',
+                          textUnderlineOffset: 3,
+                          overflow: 'hidden',
+                          textOverflow: 'ellipsis',
+                          whiteSpace: 'nowrap',
+                        }}
+                      >
+                        {g.short}
+                        {g.count > 1 ? ` ×${g.count}` : ''}
+                      </span>
+                    </Tooltip>
+                  </span>
+                ))}
+              </span>
+            )}
+            {narrCached && narrText && (
+              <Tooltip title="终态缓存命中——本次未调用 LLM（叙述生成即入缓存，重启前恒命中）">
+                <span
+                  style={{
+                    flexShrink: 0,
+                    fontSize: 10,
+                    color: 'var(--text-secondary)',
+                    border: '1px solid var(--border)',
+                    borderRadius: 8,
+                    padding: '0 5px',
+                  }}
+                >
+                  已缓存
+                </span>
+              </Tooltip>
+            )}
+            <Button
+              size="small"
+              icon={<ThunderboltOutlined />}
+              loading={narrLoading}
+              onClick={loadNarrative}
+              style={{ flexShrink: 0 }}
+            >
+              AI 解读
+            </Button>
+          </div>
           {(narrText || narrErr) && (
-            <div style={{ fontSize: 12, color: narrErr ? STATUS_COLORS.waiting : 'var(--text-secondary)', marginTop: 3, lineHeight: 1.6, whiteSpace: 'pre-wrap' }}>
-              {narrText || narrErr}
+            <div style={{ display: 'flex', gap: 6, alignItems: 'flex-start', marginTop: 3 }}>
+              <div style={{ fontSize: 12, color: narrErr ? STATUS_COLORS.waiting : 'var(--text-secondary)', lineHeight: 1.6, whiteSpace: 'pre-wrap', flex: 1, minWidth: 0 }}>
+                {narrText || narrErr}
+              </div>
+              {narrText && (
+                <Tooltip title="复制解读正文（复盘贴报告/群里转发）">
+                  <Button
+                    size="small"
+                    type="text"
+                    icon={<CopyOutlined style={{ fontSize: 12 }} />}
+                    onClick={() => {
+                      void copyText(narrText).then(() => message.success('解读已复制'));
+                    }}
+                    style={{ flexShrink: 0, marginTop: 1 }}
+                  />
+                </Tooltip>
+              )}
             </div>
           )}
         </div>
@@ -907,7 +1079,7 @@ export function BrainView({ onJump }: { onJump?: (ev: WireEvent) => void }) {
         </div>
       )}
       <div style={{ fontSize: 11, color: 'var(--text-secondary)', flex: 'none', opacity: 0.7 }}>
-        ←/→ 逐帧 · 空格 播放/暂停 · ctrl+滚轮缩放 · 背景拖拽平移 · 双击复位 · 点脑区看全量 · 只看异常/过滤定位 · 病灶区红线相连
+        ←/→ 逐帧 · 空格 播放/暂停 · ctrl+滚轮缩放 · 背景拖拽平移 · 双击复位 · 点脑区看全量 · 只看异常/过滤定位 · 病灶区红线相连 · 点处境句跳本章
       </div>
     </div>
   );
@@ -1138,10 +1310,11 @@ function TimelineWaterfall({ model, playMs, onSeekMs }: { model: WaterfallModel;
             </path>
           </g>
         ))}
-        {/* 环节行（点击=跳该章首事件） */}
+        {/* 环节行（点击=跳该章首事件；回放游标所在行高亮——「现在讲到哪一章」一眼定位） */}
         {model.lanes.map((l, i) => {
           const y = WF_AXIS_H + i * WF_LANE_H;
           const color = statusColor(l.status);
+          const isCur = Number.isFinite(playMs) && playMs >= l.startMs && playMs <= l.endMs;
           return (
             <g
               key={l.stepId}
@@ -1149,7 +1322,7 @@ function TimelineWaterfall({ model, playMs, onSeekMs }: { model: WaterfallModel;
               style={{ cursor: 'pointer' }}
               onClick={() => onSeekMs(l.startMs)}
             >
-              <text x={WF_PADL - 6} y={y + 11} textAnchor="end" fontSize={9} fill="var(--text-secondary)">
+              <text x={WF_PADL - 6} y={y + 11} textAnchor="end" fontSize={9} fontWeight={isCur ? 700 : 400} fill={isCur ? '#1677ff' : 'var(--text-secondary)'}>
                 {l.slug.split('/').pop()}
               </text>
               <rect
@@ -1159,7 +1332,9 @@ function TimelineWaterfall({ model, playMs, onSeekMs }: { model: WaterfallModel;
                 height={WF_LANE_H - 6}
                 rx={3}
                 fill={color}
-                opacity={0.82}
+                opacity={isCur ? 1 : 0.82}
+                stroke={isCur ? '#1677ff' : 'none'}
+                strokeWidth={isCur ? 1.6 : 0}
               >
                 <title>{`${l.slug} · ${l.status || '—'} · ${fmtDur(l.endMs - l.startMs)} · ${l.count} 事件${l.anomaly ? ' · 含链节' : ''}`}</title>
               </rect>

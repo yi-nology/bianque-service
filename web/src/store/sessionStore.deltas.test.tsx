@@ -28,7 +28,7 @@ function step(id: number, status = 'running') {
 
 describe('sessionStore 流式增量桶', () => {
   beforeEach(() => {
-    useSessionStore.setState({ selectedId: 's1', session: null, events: [], deltas: {}, streamedLive: false, steps: [] });
+    useSessionStore.setState({ selectedId: 's1', session: null, events: [], deltas: {}, thinkSpans: {}, streamedLive: false, steps: [] });
   });
   afterEach(() => cleanup());
 
@@ -94,10 +94,41 @@ describe('sessionStore 流式增量桶', () => {
     st.applyEvent(deltaEv(1, 'text_delta', 1, 'x'));
     useSessionStore.getState().selectSession('s2');
     expect(useSessionStore.getState().deltas).toEqual({});
+    expect(useSessionStore.getState().thinkSpans).toEqual({});
+  });
+
+  // 思考窗记账（思维流耗时口径）：分片不入 events，首末片时刻只能在此落账——
+  // 缺它则思维流三张卡共用整步起止，全显同一个「52.0s」（真机 sess-1009 实弹）。
+  it('reasoning 分片落思考窗记账（首片/末片/片数/末片 id），text 分片不记', () => {
+    const st = useSessionStore.getState();
+    st.applyEvent(deltaEv(1, 'reasoning_delta', 1, '先想'));
+    st.applyEvent(deltaEv(2, 'reasoning_delta', 2, '接着想'));
+    st.applyEvent(deltaEv(3, 'text_delta', 1, '写正文'));
+    const key = deltaKey('reasoning', 7, 1);
+    const span = useSessionStore.getState().thinkSpans[key];
+    expect(span?.count).toBe(2);
+    expect(span?.lastId).toBe(2);
+    expect(span?.first).toBe('2026-10-01T10:00:00Z');
+    expect(useSessionStore.getState().thinkSpans[deltaKey('text', 7, 1)]).toBeUndefined();
+    expect(useSessionStore.getState().events).toHaveLength(0); // 分片仍不入事件流
+  });
+
+  it('权威快照吸收文本桶后思考窗保留（回放仍要出耗时）', () => {
+    const st = useSessionStore.getState();
+    st.applyEvent(deltaEv(1, 'reasoning_delta', 1, '生成中的思考'));
+    st.applyEvent(fullEv(2, 'reasoning', '完整思考'));
+    expect(useSessionStore.getState().deltas[deltaKey('reasoning', 7, 1)]).toBeUndefined();
+    expect(useSessionStore.getState().thinkSpans[deltaKey('reasoning', 7, 1)]?.count).toBe(1);
   });
 });
 
 describe('buildThoughtStream 真流式活卡', () => {
+  // 上一个 describe 末例 selectSession('s2') 会留下选中态；applyEvent 有会话守卫，
+  // 不复位则本组事件全被丢弃（items 空）。
+  beforeEach(() => {
+    useSessionStore.setState({ selectedId: 's1', session: null, events: [], deltas: {}, thinkSpans: {}, steps: [] });
+  });
+
   it('未吸收的 reasoning 桶合成尾部活卡；权威到达后消失', () => {
     const steps = [step(7)] as never[];
     const deltas = { [deltaKey('reasoning', 7, 1)]: { text: '正在想', lastSeq: 1, agent: 'specialists/io' } };
@@ -112,6 +143,25 @@ describe('buildThoughtStream 真流式活卡', () => {
     expect(done).toHaveLength(1);
     expect(done[0].live).toBeUndefined();
     expect(done[0].text).toBe('完整思考');
+  });
+
+  // 端到端（store 落账 → builder 出卡）：分片不入 events，思考窗只能经 thinkSpans 传下来。
+  // 断的就是真机回归——缺这一步思维流三张卡共用整步起止、全显同一个「52.0s」。
+  it('store 记账 → 卡面拿到思考窗（首片/末片/单片顺延）', () => {
+    const st = useSessionStore.getState();
+    st.applyEvent(deltaEv(1, 'reasoning_delta', 1, '想'));
+    st.applyEvent(deltaEv(2, 'reasoning_delta', 2, '接着想'));
+    st.applyEvent({
+      id: 3, type: 'llm_usage', session_id: 's1', occurred_at: '2026-10-01T10:00:00Z',
+      step_id: 7, payload: { iteration: 1, reasoning_tokens: 405 },
+    } as unknown as WireEvent);
+    st.applyEvent(fullEv(4, 'reasoning', '完整思考'));
+    const s = useSessionStore.getState();
+    const items = buildThoughtStream(s.events, s.steps, s.deltas, s.thinkSpans);
+    expect(items).toHaveLength(1);
+    expect(items[0].thinkStart).toBe('2026-10-01T10:00:00Z');
+    expect(items[0].thinkEnd).toBe('2026-10-01T10:00:00Z'); // 多片 → 末片
+    expect(items[0].reasoningTokens).toBe(405);
   });
 });
 

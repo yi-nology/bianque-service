@@ -2,8 +2,57 @@
 // 观测/用量按 step_id 归附到节点；父环节缺失的孤儿提升为根（详情与事件不一致时不丢数据）。
 // 纯函数：与 buildTimeline 共用 obsFromEvent/用量解析，两视图语义一致。
 import type { StepView } from '../types/api';
-import type { StepNodeVM, StepTreeVM, WireEvent } from '../types/domain';
-import { obsFromEvent, usageDigestFromEvent } from './timeline';
+import type { StepNodeVM, StepTreeVM, TimelineItem, WireEvent } from '../types/domain';
+import { findTextOf, obsFromEvent, usageDigestFromEvent } from './timeline';
+
+// 树形视图 ⌘F 的文本源与锚点（与渲染严格同序）：上下文头 → 树深优先 → 尾部报告。
+// EventTimeline 拿 texts 做匹配、拿 idx 写 data-find——两边同源于这一个函数，索引
+// 不会与渲染漂移（漂移=按 Enter 高亮错卡或根本定位不到）。
+export interface TreeFindIndex {
+  texts: string[];
+  ctxCount: number; // 前 ctxCount 条是上下文头
+  stepIdx: Map<number, number>; // step_id → 文本序（深度优先）
+  tailIdx: number; // 尾部报告序；无报告 = -1
+}
+
+export function buildTreeFind(
+  ctx: TimelineItem[],
+  roots: StepTreeVM[],
+  tailText?: string,
+): TreeFindIndex {
+  const texts: string[] = [];
+  ctx.forEach((it) => texts.push(findTextOf(it)));
+  const ctxCount = texts.length;
+  const stepIdx = new Map<number, number>();
+  const walk = (nodes: StepTreeVM[]): void => {
+    for (const n of nodes) {
+      stepIdx.set(n.node.step.id, texts.length);
+      texts.push(findTextOf({ kind: 'step', node: n.node }));
+      walk(n.children);
+    }
+  };
+  walk(roots);
+  const tailIdx = tailText !== undefined ? (texts.push(tailText), texts.length - 1) : -1;
+  return { texts, ctxCount, stepIdx, tailIdx };
+}
+
+// 树形视图上下文头：树只画环节拓扑，切过去却得先看见「问了什么、谁批准过、卡在哪」——
+// 旧形态整屏只剩一张环节卡+终报，sess-1009 一问一答看不出问题是什么。挑时间线条目里的
+// 对话/治理四类按发生序保留；待响应（pending）审批与提问卡提到最前，切视图第一眼即待办。
+const TREE_CONTEXT_KINDS: ReadonlySet<TimelineItem['kind']> = new Set([
+  'user-msg',
+  'intent',
+  'approval',
+  'spawn',
+]);
+
+export function treeContextOf(items: TimelineItem[]): TimelineItem[] {
+  const picked = items.filter((i) => TREE_CONTEXT_KINDS.has(i.kind));
+  const isPending = (i: TimelineItem) => i.kind === 'approval' && i.approval.status === 'pending';
+  const pending = picked.filter(isPending);
+  if (pending.length === 0) return picked;
+  return [...pending, ...picked.filter((i) => !isPending(i))];
+}
 
 export function buildStepTree(steps: StepView[], events: WireEvent[]): StepTreeVM[] {
   const sorted = [...steps].sort((a, b) => a.seq - b.seq || a.id - b.id);

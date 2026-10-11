@@ -3,14 +3,15 @@
 //   运行中=展开+吸底跟随+扫光标签「正在思考·Ns」（实时耗时）；
 //   完成=默认收起一行（标签+耗时，正文点开）；用户展开/收起一次即优先（跨重建保持）。
 // 数据来自 reasoning 事件（buildThoughtStream），环节状态经 stepId 关联详情骨架。
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { fmtClock } from '../../utils/datetime';
 import { durationText } from '../../utils/datetime';
 import { Empty, Segmented } from 'antd';
-import { BulbOutlined } from '@ant-design/icons';
+import { AimOutlined, BulbOutlined } from '@ant-design/icons';
 import type { StepView } from '../../types/api';
 import { useSessionStore } from '../../store/sessionStore';
 import { buildThoughtStream, streamAgents } from '../../utils/thoughtStream';
+import { formatTokens } from '../../utils/usage';
 import { useExpertNames } from '../../hooks/useExpertNames';
 import { useNow } from '../../hooks/useNow';
 
@@ -24,19 +25,26 @@ function ThoughtCard({
   it,
   step,
   now,
+  onJumpTo,
 }: {
   it: ReturnType<typeof buildThoughtStream>[number];
   step?: StepView;
   now: number;
+  /** 定位回时间线（切流式 + 展开所在轮 + 滚到该环节卡）；缺省不显定位按钮 */
+  onJumpTo?: (stepId: number) => void;
 }) {
   const agentName = useExpertNames();
   const running = step ? RUNNING_STATUS.has(step.status) : false;
   const key = `thought:${it.key}`;
+  const jumpStepId = it.stepId; // const：闭包里保留 undefined 收窄，不必写断言
   // 默认态：运行中展开（跟随最新思考），完成收起一行；用户翻过以用户为准
   const open = userOpen.has(key) ? userOpen.get(key)! : running;
-  const dur = step
-    ? durationText(step.started_at, running ? new Date(now).toISOString() : step.finished_at)
-    : null;
+  // 耗时口径=本卡自己的思考窗（同环节同轮次的分片窗口），不再吃整步起止——
+  // 三轮共用一张步卡时旧口径三张全显同一个「52.0s」（真机 sess-1009 实弹）。
+  // 无分片窗口（存量/未开流）就不显耗时，宁缺勿错。
+  const endAt = running ? new Date(now).toISOString() : it.thinkEnd;
+  const dur = it.thinkStart && endAt ? durationText(it.thinkStart, endAt) : null;
+  const tok = it.reasoningTokens ? formatTokens(it.reasoningTokens) : null;
 
   const bodyRef = useRef<HTMLDivElement | null>(null);
   const followRef = useRef(true);
@@ -60,7 +68,21 @@ function ThoughtCard({
 
   return (
     <div className="thought-card fade-up" style={{ borderLeft: '3px solid #5b8ff6' }}>
-      <button type="button" className="thought-head" onClick={toggle} aria-expanded={open}>
+      {/* 头是 role=button 的 div（不是 <button>）：右侧要放「在时间线中定位」真按钮，
+          嵌套 button 既是非法 HTML 也会被浏览器剥掉内层 */}
+      <div
+        className="thought-head"
+        role="button"
+        tabIndex={0}
+        aria-expanded={open}
+        onClick={toggle}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
+            toggle();
+          }
+        }}
+      >
         <span className={`thought-caret${open ? ' open' : ''}`} aria-hidden="true" />
         <BulbOutlined style={{ fontSize: 11, color: 'var(--text-secondary)' }} />
         <span className="thought-label">
@@ -68,12 +90,32 @@ function ThoughtCard({
           {it.iteration !== undefined && ` · 第 ${it.iteration} 轮`}
         </span>
         {running ? (
-          <span className="bq-shimmer">正在思考</span>
+          <span className="bq-shimmer">{dur ? `正在思考 ${dur}` : '正在思考'}</span>
         ) : (
-          dur && <span className="thought-dur">思考 {dur}</span>
+          (dur || tok) && (
+            <span className="thought-dur">
+              {dur ? `思考 ${dur}` : ''}
+              {dur && tok && ' · '}
+              {tok && `${tok} tok`}
+            </span>
+          )
         )}
         <span className="mono thought-clock">{fmtClock(it.occurredAt)}</span>
-      </button>
+        {onJumpTo && jumpStepId !== undefined && (
+          <button
+            type="button"
+            className="thought-jump"
+            title="在时间线中定位（切到流式并展开所在轮）"
+            aria-label="在时间线中定位"
+            onClick={(e) => {
+              e.stopPropagation();
+              onJumpTo(jumpStepId);
+            }}
+          >
+            <AimOutlined />
+          </button>
+        )}
+      </div>
       {open && (
         <div
           ref={bodyRef}
@@ -91,14 +133,22 @@ function ThoughtCard({
   );
 }
 
-export function ThoughtStream() {
+export function ThoughtStream({
+  fallback,
+  findIndexOf,
+  onJumpTo,
+}: { fallback?: ReactNode; findIndexOf?: Map<string, number>; onJumpTo?: (stepId: number) => void } = {}) {
   const steps = useSessionStore((s) => s.steps);
   const events = useSessionStore((s) => s.events);
   const deltas = useSessionStore((s) => s.deltas);
+  const thinkSpans = useSessionStore((s) => s.thinkSpans);
   const agentName = useExpertNames();
 
   // 真流式：仍在生成中的轮次以活卡挂在尾部，文本随分片实时增长（权威到达后由常规卡接管）
-  const items = useMemo(() => buildThoughtStream(events, steps, deltas), [events, steps, deltas]);
+  const items = useMemo(
+    () => buildThoughtStream(events, steps, deltas, thinkSpans),
+    [events, steps, deltas, thinkSpans],
+  );
   const agents = useMemo(() => streamAgents(items), [items]);
   const [selected, setSelected] = useState<string>('all');
   // 切会话后原过滤的 agent 可能不存在了：失效时自动回落"全部"，避免空列表且无选中态
@@ -113,7 +163,8 @@ export function ThoughtStream() {
 
   const filtered = agent === 'all' ? items : items.filter((i) => i.agent === agent);
   if (items.length === 0) {
-    return <Empty description="暂无思考流：等待专家开始推理" style={{ marginTop: 48 }} />;
+    // fallback=引擎正在编排的等待屏（EventTimeline 注入，与流式/树形同款）
+    return <>{fallback ?? <Empty description="暂无思考流：等待专家开始推理" style={{ marginTop: 48 }} />}</>;
   }
 
   return (
@@ -132,7 +183,15 @@ export function ThoughtStream() {
         />
       </div>
       {filtered.map((it) => (
-        <ThoughtCard key={it.key} it={it} step={it.stepId !== undefined ? stepById.get(it.stepId) : undefined} now={now} />
+        // data-find=⌘F 锚点（索引按未过滤顺序给，agent 过滤只改渲染不改索引）
+        <div key={it.key} data-find={findIndexOf?.get(it.key)}>
+          <ThoughtCard
+            it={it}
+            step={it.stepId !== undefined ? stepById.get(it.stepId) : undefined}
+            now={now}
+            onJumpTo={onJumpTo}
+          />
+        </div>
       ))}
     </div>
   );

@@ -1,7 +1,8 @@
-// 执行进程浮层（对标 ZCode 会话页进程面板）：从会话事件窗取最新 todo_updated，渲染
-// 会话任务清单进度（完成/总数 + 步骤态：完成划线/进行中高亮/待办空心）。浮在时间线
-// 右上角、可折叠；事件经 s.pub 落库，回放自水合——打开历史会话同样重建当时清单。
-// 无清单（旧会话/未用 todo_plan）不渲染。
+// 执行进程胶囊（对标 ZCode 会话页进程面板）：从会话事件窗取最新 todo_updated，渲染
+// 会话任务清单进度（完成/总数 + 步骤态：完成划线/进行中高亮/待办空心）。常驻时间线
+// 切换条左端（收起=只读进度胶囊，展开=其下下拉清单）——旧的右上绝对定位浮层会盖住
+// 首条用户气泡与思维流首卡时钟（三视图通病）。事件经 s.pub 落库，回放自水合——
+// 打开历史会话同样重建当时清单。无清单（旧会话/未用 todo_plan）不渲染。
 import { useEffect, useState } from 'react';
 import { CheckCircleFilled, CaretRightFilled, DownOutlined } from '@ant-design/icons';
 import { useSessionStore } from '../../store/sessionStore';
@@ -57,8 +58,7 @@ export function TodoProgressPanel() {
   const [collapsed, setCollapsed] = useState(false);
 
   // 换会话复位折叠态（组件不随会话重挂，折叠偏好不跨会话漂移）；终态会话（回放/
-  // 分享页常态）默认收起——清单是历史进度，展开面板曾盖住右上的用户气泡
-  //（批次一百五十七），悬浮头部的 n/n 与进度条收起后仍可读。
+  // 分享页常态）默认收起——清单是历史进度，不主动弹开；收起态胶囊的 n/n 与进度条仍可读。
   const terminal = !!session && ['succeeded', 'failed', 'cancelled', 'timed_out'].includes(session.status);
   useEffect(() => {
     setCollapsed(terminal);
@@ -72,54 +72,61 @@ export function TodoProgressPanel() {
   return (
     <div
       aria-label="执行进程"
-      style={{
-        position: 'absolute', top: 40, right: 16, zIndex: 5, width: 272,
-        maxHeight: '46vh', display: 'flex', flexDirection: 'column',
-        background: 'var(--chart-bg)', border: '1px solid var(--border)', borderRadius: 8,
-        boxShadow: '0 4px 12px rgba(0,0,0,0.12)', fontSize: 12, overflow: 'hidden',
-      }}
+      style={{ position: 'relative', flex: 'none', fontSize: 12, maxWidth: '100%' }}
     >
+      {/* 头部胶囊：常驻切换条左端（不再是浮在时间线右上的绝对定位层——旧形态把首条
+          用户气泡/思维流首卡时钟盖在下面，三视图通病）。收起=只读进度；展开=下拉清单。 */}
       <div
         onClick={() => setCollapsed((c) => !c)}
         role="button"
         aria-expanded={!collapsed}
         style={{
-          display: 'flex', alignItems: 'center', gap: 6, padding: '7px 10px',
-          cursor: 'pointer', userSelect: 'none', flex: 'none',
-          borderBottom: collapsed ? 'none' : '1px solid var(--border)',
+          display: 'flex', alignItems: 'center', gap: 6, padding: '5px 8px 7px',
+          cursor: 'pointer', userSelect: 'none',
+          background: 'var(--chart-bg)', border: '1px solid var(--border)', borderRadius: 8,
+          boxShadow: '0 2px 8px rgba(0,0,0,0.08)', position: 'relative', overflow: 'hidden',
+          maxWidth: 272,
         }}
       >
-        <span style={{ flex: 1, color: 'var(--text-strong)', fontWeight: 600 }}>执行进程</span>
+        <span style={{ flex: 'none', color: 'var(--text-strong)', fontWeight: 600 }}>执行进程</span>
         {stale && (
           <span
             title="本轮尚未更新清单，以下为上一轮进度"
             style={{
               fontSize: 10, padding: '0 6px', lineHeight: '16px', borderRadius: 8,
-              color: 'var(--text-secondary)', border: '1px solid var(--border)',
+              color: 'var(--text-secondary)', border: '1px solid var(--border)', flex: 'none',
             }}
           >
             沿用上轮
           </span>
         )}
-        <span className="mono" style={{ color: 'var(--text-secondary)' }}>
+        <span className="mono" style={{ flex: 1, color: 'var(--text-secondary)' }}>
           {done}/{todos.length}
         </span>
         <DownOutlined
-          style={{ color: 'var(--text-secondary)', fontSize: 10, transition: 'transform 0.2s', transform: collapsed ? 'rotate(-90deg)' : 'none' }}
+          style={{ color: 'var(--text-secondary)', fontSize: 10, flex: 'none', transition: 'transform 0.2s', transform: collapsed ? 'rotate(-90deg)' : 'none' }}
         />
+        {/* 完成度进度条：贴胶囊底边，宽度过渡跟随 todo_updated 快照，收起态也保留 */}
+        <div aria-hidden style={{ position: 'absolute', left: 0, right: 0, bottom: 0, height: 2, background: 'var(--bg-hover)' }}>
+          <div
+            style={{
+              width: `${pct}%`, height: '100%',
+              background: pct >= 100 ? '#52c41a' : '#1677ff',
+              transition: 'width 0.35s ease, background 0.2s',
+            }}
+          />
+        </div>
       </div>
-      {/* 完成度进度条：宽度过渡跟随 todo_updated 快照，收起态也保留（折叠仍可读进度） */}
-      <div style={{ height: 2, flex: 'none', background: 'var(--bg-hover)' }} aria-hidden>
+      {/* 展开清单：胶囊正下方下拉（只在用户点开时才覆盖内容，收起态零遮挡） */}
+      {!collapsed && (
         <div
           style={{
-            width: `${pct}%`, height: '100%',
-            background: pct >= 100 ? '#52c41a' : '#1677ff',
-            transition: 'width 0.35s ease, background 0.2s',
+            position: 'absolute', top: 'calc(100% + 6px)', left: 0, width: 272, maxHeight: '46vh',
+            overflowY: 'auto', minHeight: 0, padding: '4px 10px 8px', opacity: bodyOpacity,
+            background: 'var(--chart-bg)', border: '1px solid var(--border)', borderRadius: 8,
+            boxShadow: '0 4px 12px rgba(0,0,0,0.12)', zIndex: 6,
           }}
-        />
-      </div>
-      {!collapsed && (
-        <div style={{ overflowY: 'auto', minHeight: 0, padding: '4px 10px 8px', opacity: bodyOpacity }}>
+        >
           {todos.map((t, i) => {
             const isDone = t.status === 'done';
             const isActive = t.status === 'in_progress';

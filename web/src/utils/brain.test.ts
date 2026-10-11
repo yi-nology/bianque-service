@@ -18,6 +18,8 @@ import {
   mergeBaselineSamples,
   metabolismByAgent,
   pathwayStates,
+  playbackNarration,
+  expandableText,
   projectionActive,
   recordSample,
   regionActivities,
@@ -32,6 +34,7 @@ import {
   regionTokenBurn,
   toolLatencyTop,
   topRegionShare,
+  TYPE_NOUN,
   unmappedEvents,
 } from './brain';
 import type { WireEvent } from '../types/domain';
@@ -181,7 +184,15 @@ describe('brain 病灶链（批次二百二十二 P0）', () => {
     expect(chain.regions).toEqual(['cerebellum', 'language', 'prefrontal']); // 去重保序（step_finished 解剖位=语言区；红环亮前额叶是责任归属，话术跟解剖位）
     expect(chain.hops.map((h) => h.type)).toEqual(['tool_result', 'tool_result', 'step_finished', 'session_finished']);
     expect(chain.narrative).toBe('小脑·工具报错 ×2 → 语言区·环节收口失败 → 前额叶·会话终止');
+    expect(chain.firstIndex).toBe(1); // 首链事件=第一个 tool_result error（按钮落点=红线起点）
     expect(chain.lastIndex).toBe(4);
+    // 聚合组带组首下标/时刻：话术与可点击 chip 同源（点击落点=组首链节）
+    expect(chain.hops.map((h) => h.index)).toEqual([1, 2, 3, 4]);
+    expect(chain.groups).toEqual([
+      { short: '小脑·工具报错', count: 2, firstIndex: 1, time: '10:00:01' },
+      { short: '语言区·环节收口失败', count: 1, firstIndex: 3, time: '10:00:03' },
+      { short: '前额叶·会话终止', count: 1, firstIndex: 4, time: '10:00:04' },
+    ]);
   });
 
   it('二百二十七：warn 级高信号进链（report_violation）+ 末轮限制（跨轮不串线）', () => {
@@ -194,6 +205,7 @@ describe('brain 病灶链（批次二百二十二 P0）', () => {
     const c1 = failureChain(warnOnly, 3)!;
     expect(c1.regions).toEqual(['orbitofrontal', 'prefrontal']);
     expect(c1.narrative).toContain('报告质量门拦截');
+    expect(c1.firstIndex).toBe(1); // warn 起头的链也有链首——「第一处异常」按钮据此显形
     // 末轮限制：第 1 轮的工具报错不与第 2 轮的失败串线
     const multi = [
       ev(1, 'user_input', { text: '第一轮' }),
@@ -204,6 +216,7 @@ describe('brain 病灶链（批次二百二十二 P0）', () => {
     ];
     const c2 = failureChain(multi, 5)!;
     expect(c2.regions).toEqual(['prefrontal']); // 只剩末轮终止，不串第 1 轮小脑
+    expect(c2.firstIndex).toBe(4); // 链首=末轮终止（不指第一轮旧现场）
     // 单轮（无 user_input 锚）全窗可见
     const c3 = failureChain([ev(1, 'tool_result', {}, 'error'), ev(2, 'session_finished', { error: 'x' })], 2)!;
     expect(c3.regions).toEqual(['cerebellum', 'prefrontal']);
@@ -523,5 +536,49 @@ describe('brain 量纲二：token 触面分摊（批次二百二十四）', () =
     const half = regionTokenBurn(events, 2);
     expect(half[idx('cerebellum')]).toBe(0);
     expect(half[idx('language')]).toBe(0);
+  });
+});
+
+describe('brain 过程读出与思考展开（易用性轮）', () => {
+  const steps = [{ id: 7, agent_slug: 'ops/ask-ops', status: 'running' }];
+
+  it('playbackNarration：环节+动词+计数派生；词表外类型不硬造=null；空窗 null', () => {
+    const events = [
+      ev(1, 'user_input', { text: '查一下' }),
+      ev(2, 'step_started'),
+      ev(3, 'reasoning'),
+      ev(4, 'tool_call', { tool: 'get_logs' }),
+      ev(5, 'reasoning'),
+      ev(6, 'tool_call', { tool: 'get_logs' }),
+    ];
+    for (const e of events.slice(1)) e.step_id = 7;
+    // 无环节帧（会话开头输入）：只有动词、不可跳章
+    expect(playbackNarration(events, 1, steps)).toEqual({ text: '收到输入', jumpCutoff: null });
+    // 环节首帧：环节+动词，计数未起；跳章落点=环节首事件下标+1
+    expect(playbackNarration(events, 2, steps)).toEqual({ text: '第1环 · ask-ops · 环节开始', jumpCutoff: 2 });
+    // 环节中：处境句全要素（截至 cutoff 的本环计数）
+    expect(playbackNarration(events, 5, steps)).toEqual({ text: '第1环 · ask-ops · 正在思考 · 工具×1 · 思考×2', jumpCutoff: 2 });
+    expect(playbackNarration(events, 6, steps)).toEqual({ text: '第1环 · ask-ops · 调用工具 · 工具×2 · 思考×2', jumpCutoff: 2 });
+    // 词表外类型（无环节）回落 null——读出条保持 eventCardText 原样，不造噪音句
+    expect(playbackNarration([ev(9, 'zzz_future')], 1, steps)).toBeNull();
+    expect(playbackNarration([], 0, steps)).toBeNull();
+  });
+
+  it('expandableText：reasoning/text 给 payload.text 全文；无文本/其他类型 null', () => {
+    expect(expandableText(ev(1, 'reasoning', { text: '先查日志再看重启记录……' }))).toBe('先查日志再看重启记录……');
+    expect(expandableText(ev(2, 'text', { text: '结论是磁盘满' }))).toBe('结论是磁盘满');
+    expect(expandableText(ev(3, 'reasoning', {}))).toBeNull();
+    expect(expandableText(ev(4, 'tool_call', { text: '不该展开' }))).toBeNull();
+  });
+});
+
+describe('brain 事件名词词表（易用性轮：详情卡分组头人话化）', () => {
+  it('TYPE_NOUN 关键类型有名词且总量不被意外削减（与 EVENT_VERB 分工不混用）', () => {
+    expect(TYPE_NOUN.tool_result).toBe('工具返回');
+    expect(TYPE_NOUN.reasoning).toBe('思考');
+    expect(TYPE_NOUN.report_violation).toBe('报告被质量门拦截');
+    expect(TYPE_NOUN.llm_usage).toBe('模型记账');
+    expect(TYPE_NOUN.session_finished).toBe('会话收尾');
+    expect(Object.keys(TYPE_NOUN).length).toBeGreaterThanOrEqual(40);
   });
 });

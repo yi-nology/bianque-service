@@ -55,12 +55,12 @@ function defaultOpen(vm: StepTreeVM): boolean {
   return st.running || st.failed > 0;
 }
 
-function SubtreeSummary({ vm, onOpen }: { vm: StepTreeVM; onOpen: () => void }) {
+function SubtreeSummary({ vm, onOpen, groupLabel }: { vm: StepTreeVM; onOpen: () => void; groupLabel?: string }) {
   const st = subtreeStats(vm);
   return (
     <button type="button" className="tree-subtree-summary" onClick={onOpen} aria-expanded={false}>
       <span className="thought-caret" aria-hidden="true" />
-      {vm.children.length} 个子环节
+      {groupLabel ? `${groupLabel} · ${vm.children.length} 个子环节` : `${vm.children.length} 个子环节`}
       {st.failed > 0 && <span style={{ color: '#ff4d4f' }}> · {st.failed} 失败</span>}
       {st.running && <span style={{ color: '#5b8ff6' }}> · 进行中</span>}
       {st.span && <span> · 耗时 {st.span}</span>}
@@ -71,7 +71,20 @@ function SubtreeSummary({ vm, onOpen }: { vm: StepTreeVM; onOpen: () => void }) 
   );
 }
 
-function TreeCard({ vm }: { vm: StepTreeVM }) {
+// 并行组标题回填（stepId → 组名）：流式侧 assemble 把同深度并行子步骤合成 step-group
+// （专家会诊/巡检采集/通用评估勘探），树里它们只是父环节的 children——不回填的话
+// 「这批是并行会诊、不是串行三步」这层语义在树视图彻底消失。
+export type GroupTitleOf = (stepId: number) => string | undefined;
+
+function TreeCard({
+  vm,
+  groupTitleOf,
+  findIndexOf,
+}: {
+  vm: StepTreeVM;
+  groupTitleOf?: GroupTitleOf;
+  findIndexOf?: Map<number, number>;
+}) {
   const node = vm.node;
   const s = node.step;
   const duration = durationText(node.step.started_at, node.step.finished_at);
@@ -85,6 +98,10 @@ function TreeCard({ vm }: { vm: StepTreeVM }) {
   };
   const [tick, setTick] = useState(0);
   void tick;
+
+  const groupMembers = vm.children.filter((c) => groupTitleOf?.(c.node.step.id));
+  const groupLabel =
+    groupMembers.length >= 2 && groupTitleOf ? groupTitleOf(groupMembers[0].node.step.id) : undefined;
 
   return (
     <Card
@@ -144,12 +161,22 @@ function TreeCard({ vm }: { vm: StepTreeVM }) {
                   收起
                 </Typography.Text>
               </button>
+              {groupLabel && (
+                <div className="tree-group-title">
+                  <span className="tree-group-name">{groupLabel}</span>
+                  <span className="tree-group-count">{groupMembers.length} 个并行环节</span>
+                </div>
+              )}
               {vm.children.map((c) => (
-                <TreeCard key={c.node.step.id} vm={c} />
+                // data-find=⌘F 锚点（序由调用方给的 Map 决定，与树形查找文本同源；
+                // 未订阅查找时 Map 缺席 → 属性不落地，DOM 形态不变）
+                <div key={c.node.step.id} data-find={findIndexOf?.get(c.node.step.id)}>
+                  <TreeCard vm={c} groupTitleOf={groupTitleOf} findIndexOf={findIndexOf} />
+                </div>
               ))}
             </div>
           ) : (
-            <SubtreeSummary vm={vm} onOpen={toggle} />
+            <SubtreeSummary vm={vm} onOpen={toggle} groupLabel={groupLabel} />
           ))}
       </Space>
     </Card>
@@ -168,14 +195,24 @@ function collectSteps(vm: StepTreeVM): { step: { started_at?: string | null; fin
   return out;
 }
 
-export function StepTree({ roots }: { roots: StepTreeVM[] }) {
+export function StepTree({
+  roots,
+  groupTitleOf,
+  findIndexOf,
+}: {
+  roots: StepTreeVM[];
+  groupTitleOf?: GroupTitleOf;
+  findIndexOf?: Map<number, number>;
+}) {
   if (roots.length === 0) {
     return <Empty description="暂无环节：等待编排推进或详情回包" style={{ marginTop: 48 }} />;
   }
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
       {roots.map((r) => (
-        <TreeCard key={r.node.step.id} vm={r} />
+        <div key={r.node.step.id} data-find={findIndexOf?.get(r.node.step.id)}>
+          <TreeCard vm={r} groupTitleOf={groupTitleOf} findIndexOf={findIndexOf} />
+        </div>
       ))}
     </div>
   );

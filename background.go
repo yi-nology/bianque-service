@@ -51,6 +51,7 @@ type bgDeps struct {
 	accessLog    *accesslog.Logger    // nil = 访问日志未启用（指标采样跳过）
 	obsCtx       context.Context
 	memory       *service.MemorySvc     // nil = 未装配（分层记忆蒸馏关闭；召回/工具面仍可用）
+	titleSvc     *service.TitleSvc      // nil = 未装配（会话标题自动生成关闭；批次二百九十七）
 	evalSvc      *service.EvalSvc       // nil = 未装配（定期在线评测任务跳过；批次一百八十八 R6c）
 	credSvc      *service.CredentialSvc // OAuth2 到期续期 sweep（批次一百九十七 R8；nil=跳过）
 	audit        *service.AuditSvc      // 管理操作审计外发/清扫（批次二百六十六；nil=audit 面关闭跳过）
@@ -288,6 +289,11 @@ func (d *bgDeps) startAll(app *bootstrap.App) {
 	// 等真实丢帧案例再上。
 	if d.memory != nil {
 		d.startMemoryDistill(app)
+	}
+	// 会话标题自动生成（批次二百九十七）：succeeded 终稿 → 辅助 LLM 起 ≤20 字标题
+	// （只覆盖创建时自动形态）；失败只记日志（增益面，绝不影响归档/通知主链路）。
+	if d.titleSvc != nil {
+		d.startSessionTitle(app)
 	}
 	// NATS 外发（可选）：bq_event 的实时镜像已由发布点同步落库，这里只订阅总线转发——
 	// 事件 ID 即 bq_event 自增主键，外部订阅者的顺序与回放一致。
@@ -707,4 +713,26 @@ func consumeBusWithTicker(ctx context.Context, bus *eventbus.Bus, interval time.
 			onEv(ctx, ev)
 		}
 	}
+}
+
+// startSessionTitle 会话标题自动生成（批次二百九十七，dsh session-title provider 对标）：
+// succeeded 终稿 → TitleSvc.Generate（异步 best-effort；mock/预算耗尽/用户改名自跳过）。
+func (d *bgDeps) startSessionTitle(app *bootstrap.App) {
+	app.GoBackground("session-title", func(ctx context.Context) {
+		consumeBus(ctx, d.bus, func(ctx context.Context, ev eventbus.Event) {
+			if ev.Type != eventbus.EventSessionFinished {
+				return
+			}
+			if ev.Payload["status"] != model.SessionSucceeded {
+				return
+			}
+			var sess model.Session
+			if err := d.db.WithContext(ctx).Where("session_id = ?", ev.SessionID).First(&sess).Error; err != nil {
+				return
+			}
+			if err := d.titleSvc.Generate(ctx, &sess); err != nil {
+				d.log.Warnf("会话标题生成失败: session=%s err=%v", ev.SessionID, err)
+			}
+		})
+	})
 }

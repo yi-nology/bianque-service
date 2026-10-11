@@ -759,6 +759,11 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 	}
 	memorySvc.SetAuxBudget(auxBudget)
 	builtinRegistry["memory_search"] = memorySvc.SearchTool()
+	// 会话标题自动生成（批次二百九十七，dsh session-title provider 对标）：成功终稿后
+	// 异步起 ≤20 字标题（只覆盖创建时自动形态，用户改名/fork 不碰）；辅助调用预算闸
+	// 与蒸馏族共享（批次二百八十三同池）。
+	titleSvc := service.NewTitleSvc(db, models)
+	titleSvc.SetAuxBudget(auxBudget)
 	// http_query 只读查询工具（批次一百八十六消费轴）：凭证平面配置完的 HTTP 服务立即可
 	// 被对话使用——专家拿实例名查 API，不再每系统一个专属 server（datasources 六源硬编码
 	// 的泛化面）。凭证解密/类型判定/鉴权装配闭包在组合根（engine 不依赖 credentials——
@@ -1452,7 +1457,7 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 		cfg: cfg, db: db, bus: bus, hub: hub, log: log, sched: sched,
 		approvals: approvals, dispatcher: dispatcher, autoSvc: autoSvc, alerts: alertSvc, notify: notify,
 		kbRescan: kbRescanFn, kbIndexFiles: kbIndexFilesFn, nc: nc, accessLog: accessLogger, obsCtx: obsCtx,
-		memory: memorySvc, evalSvc: evalsSvc, credSvc: credSvc, audit: auditSvc,
+		memory: memorySvc, titleSvc: titleSvc, evalSvc: evalsSvc, credSvc: credSvc, audit: auditSvc,
 	}).startAll(app)
 
 	log.Infof("bianque ready: version=%s mode=%s storage=%s agents=%d addr=%s:%d mock=%v",

@@ -144,3 +144,38 @@ func TestHandleTaskTurnLifecycleEvents(t *testing.T) {
 		t.Errorf("turn_ended 载荷不符: %v", ended)
 	}
 }
+
+// panicAttachments 附件面注入 panic 的夹具（批次二百九十六）：ConsumeForRound 在
+// 轮括号开启后（认领+turn_started 之后）执行——模拟用户代码面 panic 的收口路径。
+type panicAttachments struct{}
+
+func (panicAttachments) ConsumeForRound(_ context.Context, _ string) (string, error) {
+	panic("attachment boom")
+}
+
+// panic 收口测试：括号开启后 panic → recoverPanic 关括号（closed_by=panic）——
+// turn_ended 是带 opener 的正常闭合，不产生孤儿 closer（批 284 自留口子的收口）。
+func TestPanicPathClosesTurnBracket(t *testing.T) {
+	f := newFixture(t, 30*time.Second)
+	sess := newSession(t, f, "内存OOM")
+	deps := f.sched.Deps()
+	deps.Attachments = panicAttachments{}
+	f.sched.Swap(deps)
+
+	// panic 被 recoverPanic 就地收敛：HandleTask 正常返回（不把进程炸掉）。
+	f.sched.HandleTask(context.Background(), sess)
+
+	if got := sessionStatus(t, f, sess.SessionID); got != model.SessionFailed {
+		t.Fatalf("panic 应就地收敛 failed，got %s", got)
+	}
+	if n := countEvents(t, f, "turn_started"); n != 1 {
+		t.Fatalf("turn_started 应恰 1 条（括号已开），got %d", n)
+	}
+	if n := countEvents(t, f, "turn_ended"); n != 1 {
+		t.Fatalf("turn_ended 应恰 1 条（panic 收口闭合），got %d", n)
+	}
+	ended := eventPayload(t, f, sess.SessionID, "turn_ended")
+	if ended["closed_by"] != "panic" {
+		t.Fatalf("closed_by 应为 panic: %v", ended)
+	}
+}

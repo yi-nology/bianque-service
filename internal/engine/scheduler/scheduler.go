@@ -237,10 +237,6 @@ func (s *Scheduler) HandleTask(ctx context.Context, sess *model.Session) (finalS
 	ctx, cancel := context.WithCancelCause(s.detachTurnCtx(ctx))
 	defer cancel(nil)
 
-	// 选模悬空检查（批次二百五十二）：会话档案不在已装配链快照=本轮回落缺省链并显形
-	// 事件，不静默换脑（配置变了运行面必须留痕）。
-	s.checkModelProfileFallback(sess)
-
 	// 会话级墙钟上限（0=关闭）：WithTimeoutCause 携带专属原因值，收尾段与用户取消/
 	// 进程停机三分——超时落 timed_out 终态（deny-by-default 家族：超时的产出不可信），
 	// 停机仍不落终态留给恢复循环。父 ctx 取消时子 ctx 的 Cause 传播父原因，协作取消
@@ -285,6 +281,13 @@ func (s *Scheduler) HandleTask(ctx context.Context, sess *model.Session) (finalS
 	// 静默，避免与 recoverPanic 双写）。pub 内部自持独立 ctx，编排 ctx 已取消也能落库。
 	s.pub(sess.SessionID, sess.CaseID, nil, eventbus.EventTurnStarted, "info",
 		map[string]any{"entry": sess.Entry})
+
+	// 选模悬空检查（批次二百五十二）：会话档案不在已装配链快照=本轮回落缺省链并显形
+	// 事件，不静默换脑（配置变了运行面必须留痕）。位置在轮括号开启之后（批次二百九十六）：
+	// 此前在认领前——checkModelProfileFallback panic 时 recoverPanic 会关一个从未开过的
+	// 括号（孤儿 turn_ended）；probe 是用户代码面（ModelProbe 闭包），挪进括号内语义更严
+	// （panic 收口=带 opener 的正常闭合）。
+	s.checkModelProfileFallback(sess)
 	defer func() {
 		if finalStatus == "" && err == nil {
 			return // panic（recoverPanic 收口）或接管迁移零行竞态：括号由对应路径关闭

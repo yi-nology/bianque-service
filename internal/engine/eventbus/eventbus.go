@@ -87,6 +87,12 @@ const (
 	// 触发信号（compact.go pressureHot）。
 	EventContextPressure = "context_pressure"
 
+	// 协议级重试留痕（批次二百九十五，dsh assistant/attempt 等价物）：首跑失败决定
+	// 回喂重试时 warn 级显形（payload.reason=失败原因摘要）——时间线可解释「两段近似
+	// 重复环节」（此前无标记，排障误读为模型重复劳动）。agentkit 内部 LLM 调用级重试
+	// 不在本面（实现侧在 agentkit，挂账）。
+	EventAttemptRetried = "attempt_retried"
+
 	// 任务清单事件（执行进程浮层，对标 ZCode 进程面板）：todo_plan 全量替换成功后由
 	// runner OnTodos 回调发布，payload.todos=完整清单（[{content,status}]）、done/total
 	// =完成数/总数——控制台会话页右上角进度浮层数据源；经 s.pub 落库，回放自水合。

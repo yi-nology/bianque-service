@@ -98,6 +98,13 @@ func (s *Scheduler) runLLMStep(ctx context.Context, sess *model.Session, slug, i
 		// system+query 全文精确落库（bq_request_snapshot），评测 replay 归因/诊断大脑
 		// 取证/审计重建的数据源；未开启=nil 零开销（runner 侧判 nil 不回调）。
 		OnRequestSnapshot: s.requestSnapshotSink(sess, stepID, slug),
+		// 协议级重试留痕（批次二百九十五，dsh assistant/attempt 等价物）：attempt_retried
+		// 事件（warn）——时间线可解释「两段近似重复环节」。
+		OnRetryAttempt: func(reason string) {
+			s.pub(sid, cid, &stepID, eventbus.EventAttemptRetried, "warn", map[string]any{
+				"agent": slug, "reason": reason,
+			})
+		},
 		// 记忆召回留痕（批次一百三十五，「诊断大脑」海马区数据源）：召回装配非空时
 		// memory_recalled 事件（chars=召回块字符数、preview=首 240 字）。
 		OnMemoryRecall: func(block string) {

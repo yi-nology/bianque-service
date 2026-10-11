@@ -12,6 +12,7 @@ import (
 	"git.enjoye.top/enjoydream/agentkit/logredact"
 	agentkitmcp "git.enjoye.top/enjoydream/agentkit/mcp"
 	skill "git.enjoye.top/enjoydream/agentkit/skill"
+	"git.enjoye.top/enjoydream/agentkit/textutil"
 	"github.com/cloudwego/eino/components/tool"
 
 	"git.enjoye.top/enjoydream/bianque/internal/agents"
@@ -64,6 +65,11 @@ type RunRequest struct {
 	// context_composition 的 tools 段计量）。nil=未装配（存量行为）。落库与会话保留
 	// 修剪由回调方负责（scheduler.requestSnapshotSink → repo.SaveRequestSnapshot）。
 	OnRequestSnapshot func(system, query string)
+	// OnRetryAttempt 协议级重试留痕回调（批次二百九十五，dsh assistant/attempt 等价
+	// 物）：首跑失败决定回喂重试时回调一次（reason=失败原因摘要）——调度器侧发布
+	// attempt_retried 事件（warn 级），时间线可解释「两段近似重复环节」。nil=静默
+	// （存量行为）。agentkit 内部 LLM 调用级重试不经本回调（实现侧在 agentkit）。
+	OnRetryAttempt func(reason string)
 	// OnMemoryRecall 记忆召回回调（批次一百三十五，「诊断大脑」海马区数据源）：分层
 	// 记忆召回装配非空时回调一次，传召回块原文（含段头）——调度器侧发布 memory_recalled
 	// 事件（chars/preview）。nil=静默（存量行为）。
@@ -531,6 +537,11 @@ func (r *Runner) runWithProtocolRetry(tracker *agentrun.SideEffectTracker, def *
 	feedback := fmt.Sprintf("上次输出未通过协议校验：%v；原始输出片段：%.300s", parseErr, out)
 	if runErr != nil {
 		feedback = fmt.Sprintf("上次调用失败：%v", runErr)
+	}
+	// 重试留痕（批次二百九十五，dsh assistant/attempt 等价物）：时间线显式标记
+	// 「首轮失败→重试」，此前两段近似重复环节无解释（排障误读为模型重复劳动）。
+	if req.OnRetryAttempt != nil {
+		req.OnRetryAttempt(textutil.TruncEllipsis(feedback, 300))
 	}
 	out2, err2 := run(query + "\n\n【系统提示】" + feedback + " 最终答复必须仅为一个符合统一报告 schema 的 JSON 对象。")
 	if err2 != nil {

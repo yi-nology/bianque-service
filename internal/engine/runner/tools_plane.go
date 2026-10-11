@@ -16,10 +16,7 @@ import (
 
 	"git.enjoye.top/enjoydream/bianque/internal/agents"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/policy"
-	"git.enjoye.top/enjoydream/bianque/internal/engine/protocol"
 	"git.enjoye.top/enjoydream/bianque/internal/mcpclient"
-	"git.enjoye.top/enjoydream/bianque/internal/metrics"
-	"git.enjoye.top/enjoydream/bianque/tools/serverkit"
 
 	slicex "git.enjoye.top/enjoydream/ekit/pkg/slicex"
 )
@@ -204,6 +201,9 @@ func (r *Runner) wrapMCPTool(req RunRequest, server, name string, safe, readOnly
 	if r.guardEnabled && req.OnViolation != nil {
 		it = WithIdentityGate(it, r.skills, req.OnViolation)
 	}
+	// 契约校验（批次二百九十五）：identity 之外（checksum 打原文）、预算/掩码/标注
+	// 层之内（校验打原始输出，截断后校验=假漂移）。
+	it = WithSchemaGuard(server, name, it)
 	wrapped := WithTimeoutFor(r.toolTimeout, it)
 	if r.auditGate != nil && r.auditEmitter != nil {
 		mutating := agentrun.IsMutatingTool(name)
@@ -222,6 +222,9 @@ func (r *Runner) wrapMCPTool(req RunRequest, server, name string, safe, readOnly
 	if budget > 0 {
 		wrapped = WithOutputBudget(budget, r.spillRoot, req, retrievable, wrapped)
 	}
+	// 注入嫌疑扫描+advisory（批次二百九十五补 LLM 主路径——此前只链直调路径有扫）：
+	// 最外层（预算截断/掩码后的最终文本才是进上下文的文本，扫面=模型见面）。
+	wrapped = WithInjectionScan(server, name, wrapped)
 	return wrapped
 }
 
@@ -325,6 +328,8 @@ func (r *Runner) InvokeTool(ctx context.Context, req RunRequest, server, name, a
 	}
 	hints := r.pool.Hints(server)
 	inner := withMCPMetrics(server, name, found) // 调用观测最内层（批次五十六 B）
+	// 契约校验（批次二百九十五）：打原始输出（预算截断后校验=假漂移）。
+	inner = WithSchemaGuard(server, name, inner)
 	if mode := r.urlMode(server); mode != "" && mode != "concurrent" {
 		inner = mcpclient.WithURLConcurrency(server, mode, hints[name].ConcurrentSafe(), inner).(tool.InvokableTool)
 	}
@@ -357,27 +362,16 @@ func (r *Runner) InvokeTool(ctx context.Context, req RunRequest, server, name, a
 		masker.AddSecret(req.Host)
 		wrapped = WithRedactMask(masker, wrapped)
 	}
-	// 注入嫌疑观测（批次一百九十一 R13）：装饰链最外层——预算/掩码后的最终文本才
-	// 是进上下文的文本；命中只计数不阻断。
+	// 注入嫌疑扫描+advisory（批次一百九十一 R13/二百九十五升级）：装饰链最外层——
+	// 预算/掩码后的最终文本才是进上下文的文本；命中计数+数据边界尾注。
 	wrapped = WithInjectionScan(server, name, wrapped)
 	ctx = mcpclient.WithRequestMeta(ctx, map[string]any{
 		mcpclient.MetaSessionID: req.SessionID,
 		mcpclient.MetaCaller:    "chain", // 编排面确定性直调（链 tool 节点）
 	})
 	out, err := wrapped.InvokableRun(ctx, argsJSON)
-	// structuredContent 客户端 SHOULD 校验（批次一百九十 R9 收口）：服务骨架
-	//（invokeMCPTool，批一百一十一）已校验，本路径=编排面直调（链 tool 节点/试调）
-	// 的漏网口——同口径：注册表在册工具漂移只计数不阻断，文本镜像消费不受影响。
-	if err == nil {
-		if ScanInjection(out) {
-			metrics.ObserveInjectionSuspect(server, name)
-		}
-		if schema, ok := serverkit.OutputSchema(server, name); ok {
-			if verr := protocol.ValidateStructured(schema, out); verr != nil {
-				metrics.ObserveToolSchemaViolation(server, name)
-			}
-		}
-	}
+	// 注入计数与契约校验已收编进装饰器（批次二百九十五）：此前 inline 二次计数
+	//（与 WithInjectionScan 双算，指标×2 虚高）+校验打在截断后文本（大输出假漂移）。
 	return out, err
 }
 

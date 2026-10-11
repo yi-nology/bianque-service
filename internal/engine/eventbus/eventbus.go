@@ -92,6 +92,9 @@ const (
 	// 重复环节」（此前无标记，排障误读为模型重复劳动）。agentkit 内部 LLM 调用级重试
 	// 不在本面（实现侧在 agentkit，挂账）。
 	EventAttemptRetried = "attempt_retried"
+	// EventPtcRun 程序化工具编排明细（批三百零五）：一次 run_program 执行的账目面——
+	// bindings 调用清单/各预算余量/中断原因（程序把大输出「洗」成小结果时账目不缺）。
+	EventPtcRun = "ptc_run"
 
 	// 任务清单事件（执行进程浮层，对标 ZCode 进程面板）：todo_plan 全量替换成功后由
 	// runner OnTodos 回调发布，payload.todos=完整清单（[{content,status}]）、done/total

@@ -1,0 +1,96 @@
+// run_program 程序化工具编排（批三百零五，PTC P1 试点，设计档
+// docs/PTC_RUNTIME_DESIGN_20261011.md）：模型写一段 JS 程序，进程内 goja VM 执行，
+// 程序内经 host.<工具名> 绑定调用本环节已授予工具（能力面=当次运行工具表快照，程序
+// 不放大授予面），把归并后的小结果带回上下文——N 轮 ReAct 往返塌缩成 1 轮，原始数据
+// 不过模型面。
+//
+// 与 dispatch_explore 的边界：explore=并行**子任务**（各自带模型推理）；run_program=
+// 单环节内**确定性数据加工**（零额外 LLM 调用）——纯推理活不要写程序。
+// 只读试点：授予面=platform/generalist 与 explore（agent.yaml allow 显式声明，内置
+// 工具唯一来源纪律）；变更类工具进程序随 P2（逐笔过审批闸语义验证先行）。
+//
+// 失败是结果字段不是异常（ptc 契约）：error/error_kind 进 JSON 回包，不中断轮次
+//（同 read_spill 纪律）；返回值超限由装饰链 budgetTool 输出预算+spill 自动治理（不
+// 另造面）。ptc_run 明细事件经 ctx 缝 OnRun 回调（诊断大脑/审计账目面）。
+package tools
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"strings"
+
+	"github.com/cloudwego/eino/components/tool"
+	"github.com/cloudwego/eino/components/tool/utils"
+
+	"git.enjoye.top/enjoydream/bianque/internal/engine/ptc"
+)
+
+// RunProgramArgs 入参（schema 自动推导）。
+type RunProgramArgs struct {
+	Program string `json:"program" jsonschema:"required,description=JavaScript 程序体（async 函数体，顶层 await/return 可用；保守子集：无 fetch/require/fs/setTimeout）。经 host.<工具名>(参数) 调用本环节已授予工具——参数为 JSON 文本或对象（自动序列化），返回为工具输出原文字符串（要结构化请 JSON.parse）；return 值须 JSON 可序列化。适用：多点/多次同类采集后归并计算（对比/汇总/过滤/求极值）；单纯分析推理不要写程序"`
+}
+
+// NewRunProgram 构造 run_program 工具。预算=三闸（deadline/绑定调用次数/绑定输出
+// 累计字节，ptc.Options ≤0 走缺省）。构造永不失败（装配缺口在调用期如实回包）。
+func NewRunProgram(opts ptc.Options) (tool.InvokableTool, error) {
+	return utils.InferTool("run_program",
+		"程序化工具调用：写一段 JavaScript 程序在沙箱里执行，程序内可调用本环节已授予的全部工具（host.<工具名>），把多次采集归并成一个小结果返回——适合「多主机/多面板取同类指标对比汇总」这类固定重复采集；N 次工具往返塌缩成 1 轮。预算硬限：墙钟超时即中断、绑定调用次数与输出总量有上限（超限=中断留痕，不是惩罚）。程序出错如实回报错误（不影响会话）。返回值保持小（归并后结论/表格），大输出会被输出预算截断。",
+		func(ctx context.Context, args RunProgramArgs) (string, error) {
+			env := ptc.EnvOf(ctx)
+			program := strings.TrimSpace(args.Program)
+			if program == "" {
+				return programFail("缺少 program（JavaScript 程序体）"), nil
+			}
+			// 绑定面=当次运行工具表（runner 装配点快照）；run_program 自身排除（防递归
+			// 烧预算）；未快照（直调/测试）=空表如实回包不假跑。
+			var bindings []ptc.Binding
+			for _, e := range env.Table {
+				if e.Name == "" || e.Name == "run_program" || e.Run == nil {
+					continue
+				}
+				e := e
+				bindings = append(bindings, ptc.Binding{
+					Name: e.Name,
+					Call: func(ctx context.Context, argsJSON string) (string, error) {
+						return e.Run(ctx, argsJSON)
+					},
+				})
+			}
+			if len(bindings) == 0 {
+				return programFail("无可用绑定（本环节工具表未快照或为空），无法执行程序"), nil
+			}
+			res := ptc.Run(ctx, program, bindings, opts)
+			if env.OnRun != nil {
+				env.OnRun(res) // ptc_run 明细事件（调用清单/预算余量/中断原因）
+			}
+			out := map[string]any{
+				"ok": res.OK, "calls": res.Calls, "bytes": res.Bytes,
+			}
+			if res.OK {
+				var v any
+				_ = json.Unmarshal([]byte(res.Value), &v)
+				out["value"] = v
+			} else {
+				out["error"] = res.Error
+				out["error_kind"] = res.ErrorKind
+				out["call_log"] = trimCallLog(res.CallLog, 20) // 账目面：程序「洗」大输出也留痕
+			}
+			b, _ := json.Marshal(out)
+			return string(b), nil
+		})
+}
+
+// trimCallLog 调用清单留痕上限（尾部保留最近 N 次——失败现场的最后几跳最要紧）。
+func trimCallLog(log []ptc.CallRecord, keep int) []ptc.CallRecord {
+	if len(log) <= keep {
+		return log
+	}
+	return log[len(log)-keep:]
+}
+
+// programFail 失败也走 JSON 文本回包（LLM 可判读，不中断轮次；同 readSpillFail 纪律）。
+func programFail(format string, a ...any) string {
+	b, _ := json.Marshal(map[string]any{"ok": false, "error": fmt.Sprintf(format, a...)})
+	return string(b)
+}

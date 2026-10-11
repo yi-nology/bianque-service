@@ -11,6 +11,7 @@ import (
 	"git.enjoye.top/enjoydream/agentkit/textutil"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/eventbus"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/protocol"
+	"git.enjoye.top/enjoydream/bianque/internal/engine/ptc"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/runner"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
@@ -95,6 +96,18 @@ func (s *Scheduler) runLLMStep(ctx context.Context, sess *model.Session, slug, i
 				}
 			}
 			s.pub(sid, cid, &stepID, eventbus.EventContextComposition, "info", payload)
+		},
+		// PTC 执行明细（批三百零五）：run_program 的账目面（调用清单/预算余量/中断原因）
+		//——程序把大输出「洗」成小结果时审计不缺账。
+		OnPtcRun: func(res ptc.Result) {
+			log := res.CallLog
+			if len(log) > 20 {
+				log = log[len(log)-20:]
+			}
+			s.pub(sid, cid, &stepID, eventbus.EventPtcRun, "info", map[string]any{
+				"agent": slug, "ok": res.OK, "calls": res.Calls, "bytes": res.Bytes,
+				"error_kind": res.ErrorKind, "error": res.Error, "call_log": log,
+			})
 		},
 		// 模型可见请求存档（批次二百八十六，conf scheduler.request_snapshot 缺省关）：
 		// system+query 全文精确落库（bq_request_snapshot），评测 replay 归因/诊断大脑

@@ -18,6 +18,7 @@ import (
 	"git.enjoye.top/enjoydream/bianque/internal/agents"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/policy"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/protocol"
+	"git.enjoye.top/enjoydream/bianque/internal/engine/ptc"
 	"git.enjoye.top/enjoydream/bianque/internal/llm"
 	"git.enjoye.top/enjoydream/bianque/internal/mcpclient"
 	"git.enjoye.top/enjoydream/bianque/internal/skills"
@@ -59,6 +60,9 @@ type RunRequest struct {
 	// 就绪后回调一次，键=段名（soul/prompt/defense/skills/skills_list/memory/env_notes/
 	// todo/query/tools）值=字符数。nil=未装配（存量行为）。
 	OnContext func(segs map[string]int, model string, window int)
+	// OnPtcRun 程序化工具编排明细回调（批三百零五）：run_program 执行完回账目（调用
+	// 清单/预算余量/中断原因），调度器发 ptc_run 事件；nil=不发。
+	OnPtcRun func(res ptc.Result)
 	// OnRequestSnapshot 模型可见请求存档回调（批次二百八十六，对标 deepseek-harness
 	// 「model-visible means logged」）：装配完成后回调实际发给模型的 system+query 全文
 	//（含 todo 提醒/工具缺失声明等最终追加段；工具 schema 不入档——其体积已在
@@ -337,6 +341,10 @@ func (r *Runner) Run(ctx context.Context, req RunRequest) (*protocol.Report, err
 		ctxSegs["tools"] = toolsSchemaChars(ctx, tools)
 		req.OnContext(ctxSegs, modelName, modelWindow)
 	}
+	// PTC 绑定快照（批三百零五）：run_program 的 bindings=本环节模型可见的最终工具表
+	//（含 use_skill/todo 追加——「程序内可达=本环节模型可达」恒等式由快照时点保证），
+	// 全部追加之后快照；回调经 ctx 缝带给工具（per-run 表只活在当次 Run 里）。
+	ctx = ptc.WithEnv(ctx, ptc.RunEnv{Table: ptcTableFrom(tools), OnRun: req.OnPtcRun})
 	// 请求存档（批次二百八十六）：system 已完成全部追加段（todo 提醒/工具缺失声明），
 	// query 原样进 run——此处即模型可见的最终初始请求形态。nil=未装配零开销。
 	if req.OnRequestSnapshot != nil {

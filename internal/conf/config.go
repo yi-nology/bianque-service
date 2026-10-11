@@ -393,6 +393,14 @@ type Config struct {
 		MaxExploreRounds int  `yaml:"max_explore_rounds"`
 	} `yaml:"generalist"`
 
+	// PTC 程序化工具编排三预算（批三百零五，设计档 docs/PTC_RUNTIME_DESIGN_20261011.md
+	// §5 风险钉档）：deadline/绑定调用次数/绑定输出累计字节——失控循环与内存的治理闸。
+	PTC struct {
+		Timeout        Duration `yaml:"timeout"`          // 墙钟预算（vm.Interrupt 中断）；0=缺省 30s
+		MaxCalls       int      `yaml:"max_calls"`        // 绑定调用次数上限；0=缺省 50
+		MaxOutputBytes int      `yaml:"max_output_bytes"` // 绑定输出累计字节上限；0=缺省 256KB
+	} `yaml:"ptc"`
+
 	// VerdictJudge 结论合议层（spec 2026-09-15-verdict-judge-design）：见 VerdictJudgeConfig。
 	VerdictJudge VerdictJudgeConfig `yaml:"verdict_judge"`
 

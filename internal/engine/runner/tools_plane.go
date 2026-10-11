@@ -18,6 +18,7 @@ import (
 	"git.enjoye.top/enjoydream/bianque/internal/engine/policy"
 	"git.enjoye.top/enjoydream/bianque/internal/mcpclient"
 
+	"git.enjoye.top/enjoydream/bianque/internal/engine/ptc"
 	slicex "git.enjoye.top/enjoydream/ekit/pkg/slicex"
 )
 
@@ -400,4 +401,21 @@ var schedulerReadonlyTools = map[string]bool{
 	"prom_query": true, "am_alerts": true, "nms_alerts": true,
 	"loki_query_range": true, "loki_labels": true, "es_search": true, // 批次九十 datasources 五源扩面
 	"analyze": true,
+}
+
+// ptcTableFrom 本环节工具表→PTC 绑定表（批三百零五）：name→InvokableRun 直通（工具
+// 自身的装饰链在包装层已就位，绑定调用走同一链——审计门/超时/预算+spill/掩码）。
+func ptcTableFrom(tools []tool.BaseTool) []ptc.ToolTableEntry {
+	var out []ptc.ToolTableEntry
+	for _, t := range tools {
+		it, ok := t.(tool.InvokableTool)
+		if !ok {
+			continue
+		}
+		out = append(out, ptc.ToolTableEntry{
+			Name: toolName(t),
+			Run:  func(ctx context.Context, args string) (string, error) { return it.InvokableRun(ctx, args) },
+		})
+	}
+	return out
 }

@@ -34,6 +34,7 @@ import (
 	"git.enjoye.top/enjoydream/bianque/internal/engine/dispatch"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/eventbus"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/policy"
+	"git.enjoye.top/enjoydream/bianque/internal/engine/ptc"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/runner"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler"
 	enginetools "git.enjoye.top/enjoydream/bianque/internal/engine/tools"
@@ -1067,6 +1068,22 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 			return fmt.Errorf("read_spill 装配失败: %w", serr)
 		}
 		builtinRegistry["read_spill"] = spillTool
+	}
+	// run_program 程序化工具编排（批三百零五，PTC P1 试点，设计档
+	// docs/PTC_RUNTIME_DESIGN_20261011.md）：模型写 JS 程序在进程内 goja VM 执行，
+	// 经 host.<工具名> 绑定调用本环节已授予工具，N 次采集归并成一个小结果回上下文。
+	// 三预算闸=conf ptc.*（deadline/调用次数/输出字节）；授予面=agent.yaml allow 显式
+	// 声明（P1 试点只授 generalist/explore——只读面零变更风险）。
+	{
+		progTool, perr := enginetools.NewRunProgram(ptc.Options{
+			Timeout:  time.Duration(cfg.PTC.Timeout),
+			MaxCalls: cfg.PTC.MaxCalls,
+			MaxBytes: cfg.PTC.MaxOutputBytes,
+		})
+		if perr != nil {
+			return fmt.Errorf("run_program 装配失败: %w", perr)
+		}
+		builtinRegistry["run_program"] = progTool
 	}
 	// 链视图探针接线：意图出域层与 classifyFor 直派同语义判定「锚点是链」（包链直派修复件）。
 	intent.SetChainProbe(sched.IsChainInView)

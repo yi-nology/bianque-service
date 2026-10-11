@@ -66,7 +66,7 @@ BQ_PG_DSN=postgres://... go test ./internal/repo ./internal/cluster -count=1  # 
 
 | 项 | 现状 | 备注 |
 |---|---|---|
-| 215 发版欠账 | 现役 bc65d4e（10-05 批一百五十/一百五十一）；其后一百五十二~一百九十九已推未发版 | 发版后逐项清下述「随 215 实弹」件 |
+| 215 发版欠账 | 现役 25902fd（10-10 批 270 全追平）；其后 271~305 已推未发版 | **批 306 环境阻断**：215 网络不可达（10.44.x 路径断）；scripts/deploy-215.sh 一条命令待网络恢复（--experts 带批 305 seed 授予变更） |
 | R10 hybrid 检索质量对拍 | 代码落地（一百九十九，agentkit v0.14.0 Hybrid）；单测+零破坏编译过 | 215 milvus+TEI 真环境：纯向量 vs 融合 Top3 重合度；TEI reranker 部署挂运维决策；知识分片跨仓挂账（119/120）未清 |
 | R8 OAuth2 真 IdP 实弹 | 沙盘假 IdP 全链已过（一百九十七）；真 IdP 未验 | 依赖 Notify.BaseURL 回调可达性+真实 scope 语义 |
 | R1 memory_search 命中质量 | 代码落地（一百九十五）；min_sim 0.45 保守起步 | 215 真 TEI 下观测，生产回灌校准 |
@@ -90,25 +90,24 @@ BQ_PG_DSN=postgres://... go test ./internal/repo ./internal/cluster -count=1  # 
 
 ### 挂账（2026-10-11，deepseek-harness 对标·方案B）
 
-- **PTC 程序化工具编排（批二百九十二）**：设计已定稿 docs/PTC_RUNTIME_DESIGN_20261011.md
-  （goja 进程内 VM+只读 bindings 试点 generalist/explore+三预算闸+spill 闭环复用）。
-  触发器=通用轨/勘探面出现「多次采集只为一次归并计算」的真实 token 账单，或 R 路线图排期。
-- **控制台 spill 取回面+轮次括号时间线显形**：需 IDL 端点（GET sessions/:id/spills）与
-  timeline 族改动——timeline 并行 WIP 落地后另批（批二百九十一挂账同源）。
-- **请求压力计按模型分档窗口**：context_window 平台级单值→随 provider 元数据化按实际
-  路由取窗口（决策档 2026-10-11-usage-anchored-pressure.md 拆除条件）。
-- **spill 存档按龄清理**：现按数（32 份/会话），data/spills 体量进运维视野后再上。
+> 挂账清偿轮（2026-10-11 批301~305，用户令「全部挂账做完」）：控制台 spill 取回面+
+> 轮次括号显形+按龄清理（批 301）/压力计按模型分档窗口（批 302，决策档拆除条件落地）/
+> PTC P1 试点（批 305，用户令=R 排期触发器点火）三件已清偿。
+
+- **PTC P2 余项**（批 305 转入）：变更类工具进程序（逐笔审批闸语义验证：程序内审批
+  挂起时 VM 取舍=倾向终止+已执行步骤留痕）；golden「多指标归并」同题对拍（PTC vs
+  逐调 llm_usage token 账——eval case 随 golden 复跑轮补，真 LLM 面）；
+  script_validate 联动（程序静态检查复用 validate.py 面）；控制台程序卡（P3）。
 
 ### 挂账（2026-10-11 追加，dsh 差距审计余项）
 
-> 已清偿四件（2026-10-11 同日）：前端「加载更早」补拉（批 293 追一 e193b27）/web
-> 性能基准+ParseReport/ValidateStructured fuzz（批 298 2ffded6）/快捷键统一注册
-> 中心（批 299 212ab72+追一 5c92c0a）/会话标题自动生成（批 297 c50c06f）。
+> 已清偿五件：前端「加载更早」补拉（批 293 追一 e193b27）/web 性能基准+ParseReport/
+> ValidateStructured fuzz（批 298 2ffded6）/快捷键统一注册中心（批 299 212ab72+追一
+> 5c92c0a）/会话标题自动生成（批 297 c50c06f）/fuzz 并发压测余项（批 303 6370f66：
+> schema fuzz 扩种+SSE 限额并发压测+schemaCache 并发）。
 
-- **fuzz/并发压测余项**：schema 校验与 SSE 连接上限只被正例测过（解析面 fuzz 已落
-  批二百九十八；并发压测随下一轮 harness 对标）。
 - **agentkit 内部 LLM 调用级重试留痕**（attempt_retried 只覆盖协议级重试）：实现在
-  agentkit 侧，随 agentkit 版本节奏。
+  agentkit 侧，随 agentkit 版本节奏（跨仓，本仓不可做）。
 
 ## 归档说明
 

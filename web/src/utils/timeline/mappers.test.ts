@@ -1,7 +1,7 @@
 // 溢出存档提示解析单测（批次二百九十一）：spillHintOf 双形态 + obsFromEvent tool_result
 // 透传 spillLocator/spillTruncated（budgetTool 截断提示文案契约的消费面）。
 import { describe, expect, it } from 'vitest';
-import { obsFromEvent, spillHintOf, unwrapToolResult } from './mappers';
+import { obsFromEvent, programOf, spillHintOf, unwrapToolResult } from './mappers';
 import type { WireEvent } from '../../types/domain';
 
 function ev(payload: Record<string, unknown>): WireEvent {
@@ -83,5 +83,19 @@ describe('spill 结构化字段双通道（批三百零一）', () => {
     if (obs?.type !== 'tool-result') throw new Error('expected tool-result');
     expect(obs.spillLocator).toBe('88-spill.txt');
     expect(obs.spillTruncated).toBe(true);
+  });
+});
+
+describe('programOf（批三百零八程序卡）', () => {
+  it('run_program 参数解析程序体', () => {
+    const args = JSON.stringify({ program: 'return 42;' });
+    expect(programOf('run_program', args)).toBe('return 42;');
+  });
+  it('非 run_program/无 program/空程序体/坏 JSON → undefined', () => {
+    expect(programOf('get_logs', JSON.stringify({ program: 'x' }))).toBeUndefined();
+    expect(programOf('run_program', JSON.stringify({ other: 1 }))).toBeUndefined();
+    expect(programOf('run_program', JSON.stringify({ program: '  ' }))).toBeUndefined();
+    expect(programOf('run_program', 'not-json')).toBeUndefined();
+    expect(programOf('run_program', '')).toBeUndefined();
   });
 });

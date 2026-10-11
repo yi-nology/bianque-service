@@ -183,7 +183,7 @@ export interface PlanReport {
 export type ObservationVM =
   | { type: 'thought'; agent: string; text: string; iteration?: number }
   | { type: 'reply'; agent: string; text: string; iteration?: number }
-  | { type: 'tool-call'; agent: string; tool: string; args: string; iteration?: number; callId?: string }
+  | { type: 'tool-call'; agent: string; tool: string; args: string; iteration?: number; callId?: string; program?: string }
   | { type: 'tool-result'; agent: string; tool: string; output: string; callId?: string; latencyMs?: number; spillLocator?: string; spillTruncated?: boolean }
   | { type: 'execution'; seq: number; cmd: string; output: string; error: string; host?: string };
 

@@ -50,6 +50,19 @@ export function spillHintOf(output: string): { locator?: string; truncated: bool
   return { locator: m?.[1], truncated: true };
 }
 
+// run_program 程序体解析（批三百零八，程序卡）：参数 JSON 的 program 字段单独出面——
+// 通用 args 原文展示对多行 JS 是噪音。仅 run_program 且解析出非空字符串才给值。
+export function programOf(tool: string, args: string): string | undefined {
+  if (tool !== 'run_program' || !args) return undefined;
+  try {
+    const parsed = JSON.parse(args) as { program?: unknown };
+    const p = parsed.program;
+    return typeof p === 'string' && p.trim() ? p : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 // 统一报告形态判定（与后端 protocol.reportKeyRe 快速判据同族）：agent 的最终答复就是
 // 报告 JSON 本身，引擎会把它作为 text 事件再发一遍——观测流里原样展示只是 JSON dump
 // 噪音（实弹 2026-09-10），报告卡/专家报告已结构化渲染，这里跳过。
@@ -73,15 +86,18 @@ export function obsFromEvent(ev: WireEvent): ObservationVM | null {
       if (!text || isReportShaped(text)) return null;
       return { type: 'reply', agent: str(ev.payload?.agent), text, iteration: num(ev.payload?.iteration) };
     }
-    case 'tool_call':
+    case 'tool_call': {
+      const args = str(ev.payload?.args);
       return {
         type: 'tool-call',
         agent: str(ev.payload?.agent),
         tool: str(ev.payload?.tool),
-        args: str(ev.payload?.args),
+        args,
         iteration: num(ev.payload?.iteration),
         callId: str(ev.payload?.call_id) || undefined,
+        program: programOf(str(ev.payload?.tool), args),
       };
+    }
     case 'tool_result': {
       const output = unwrapToolResult(str(ev.payload?.result));
       // spill 徽标数据源双通道（批三百零一）：优先事件结构化字段 payload.spill/

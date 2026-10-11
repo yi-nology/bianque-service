@@ -187,6 +187,7 @@ function ReplyRow({ obs }: { obs: Extract<ObservationVM, { type: 'reply' }> }) {
 
 function ToolCallRow({ obs }: { obs: Extract<ObservationVM, { type: 'tool-call' }> }) {
   if (obs.tool === 'use_skill') return <SkillRow obs={obs} />;
+  if (obs.tool === 'run_program' && obs.program) return <ProgramRow obs={obs} />;
   return (
     <div>
       <Typography.Text className="mono" style={{ fontSize: 12 }}>
@@ -196,6 +197,47 @@ function ToolCallRow({ obs }: { obs: Extract<ObservationVM, { type: 'tool-call' 
       </Typography.Text>
       {obs.args && <ArgsPre args={obs.args} />}
     </div>
+  );
+}
+
+// ProgramRow 程序卡（批三百零八，PTC P3 程序卡面）：run_program 的程序体折叠代码块
+// ——通用 args 原文展示对多行 JS 是噪音；青色系与工具蓝/技能紫三分。展开收起走
+// OutputPre 既有折叠（PRE_TEXT_STYLE 同款）。
+function ProgramRow({ obs }: { obs: Extract<ObservationVM, { type: 'tool-call' }> }) {
+  return (
+    <div>
+      <Typography.Text className="mono" style={{ fontSize: 12 }}>
+        <CodeOutlined style={{ color: '#08979c', marginRight: 4 }} />
+        run_program 程序
+        {obs.agent && <span style={{ color: 'var(--text-secondary)' }}> · {obs.agent}</span>}
+      </Typography.Text>
+      <OutputPre text={obs.program || ''} />
+    </div>
+  );
+}
+
+// ProgramResultSummary run_program 结果摘要徽标（批三百零八）：{ok,calls,bytes} /
+// {error_kind} 拍成一行状态——程序卡面的另一半（程序体在调用行，账目在结果行）。
+function ProgramResultSummary({ output }: { output: string }) {
+  let ok = false;
+  let calls = 0;
+  let bytes = 0;
+  let kind = '';
+  try {
+    const parsed = JSON.parse(output) as { ok?: unknown; calls?: unknown; bytes?: unknown; error_kind?: unknown };
+    ok = parsed.ok === true;
+    calls = typeof parsed.calls === 'number' ? parsed.calls : 0;
+    bytes = typeof parsed.bytes === 'number' ? parsed.bytes : 0;
+    kind = typeof parsed.error_kind === 'string' ? parsed.error_kind : '';
+  } catch {
+    return null;
+  }
+  return (
+    <Tooltip title={`绑定调用 ${calls} 次 · 原始输出累计 ${bytes.toLocaleString()} 字节${kind ? ` · 失败形态 ${kind}` : ''}`}>
+      <Tag color={ok ? 'green' : 'red'} style={{ fontSize: 10, lineHeight: '14px', marginInlineStart: 6, padding: '0 4px' }}>
+        {ok ? `归并 ${calls} 次调用` : `中断${kind ? ` · ${kind}` : ''}`}
+      </Tag>
+    </Tooltip>
   );
 }
 
@@ -232,6 +274,7 @@ function ToolResultRow({ obs }: { obs: Extract<ObservationVM, { type: 'tool-resu
       <Typography.Text type="secondary" className="mono" style={{ fontSize: 11 }}>
         ↳ {obs.tool || 'result'}
       </Typography.Text>
+      {obs.tool === 'run_program' && <ProgramResultSummary output={obs.output} />}
       {obs.spillTruncated && (
         // 溢出徽标（批次二百九十一，dsh spill 面消费端）：解释输出中段省略号从何而来；
         // 有定位符=read_spill 检索闭环在位（模型可自助取回），无定位符=存量落盘路径形态。

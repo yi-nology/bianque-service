@@ -17,7 +17,7 @@ import { useAssetNav } from '../../store/assetNavStore';
 import { useSessionStore } from '../../store/sessionStore';
 import type { DeltaBucket } from '../../store/sessionStore';
 import { liveReportText } from '../../store/sessionStore';
-import { promoteDraftChain } from '../../api/chains';
+import { nlDraftChain, promoteDraftChain } from '../../api/chains';
 import { injectInput } from '../../api/sessions';
 import { errMsg } from '../../api/client';
 import { parseChainSpec } from '../../utils/chainGraph';
@@ -346,10 +346,17 @@ export function EventTimeline({ readonly = false }: { readonly?: boolean }) {
     lsSetString(VIEW_PREF_KEY, v);
   }, []);
 
+  // 草稿入口语义三分（批三百零四分流）：「沉淀为工作流」=环节序列确定性抽取（诊断
+  // 会话的走法）；「生成工作流草稿」=评估报告改法建议→nl-draft 预填（通用顾问评估会话
+  // /plan 档方案会话的走法——三棱镜步骤≠可复用链，对它们环节序列沉淀是错语义，两草稿
+  // 入口并存必打架）；「按建议发起审批」=本次就执行（治理管线，非草稿）。
+  const generalistSession = steps.some((n) => n.agent_slug === 'platform/generalist');
+  const planSession = session?.policy_mode === 'plan' && session?.status === 'succeeded';
   // 会话沉淀入口（批次二百零三）：终报卡上给「沉淀为工作流」。前端只做粗筛（成功收口
   // 的 incident 会话+非只读视图），资格窄口径（机器身份/模板来源）服务端判定并回显原因。
   const [promoting, setPromoting] = useState(false);
-  const promotable = !readonly && session?.status === 'succeeded' && session?.entry === 'incident';
+  const promotable =
+    !readonly && session?.status === 'succeeded' && session?.entry === 'incident' && !generalistSession && !planSession;
   const onPromote = useCallback(() => {
     const sid = session?.session_id;
     if (!sid) return;
@@ -368,6 +375,30 @@ export function EventTimeline({ readonly = false }: { readonly?: boolean }) {
       })
       .catch((e) => message.error(errMsg(e, '沉淀失败')))
       .finally(() => setPromoting(false));
+  }, [session?.session_id, message, navigate]);
+
+  // 生成工作流草稿（批三百零四，R7「交接」件）：评估报告改法建议→nl-draft 笼子
+  // （LLM 起草+ValidateSpec 全量校验不落库+自修轮）→DAG 编辑器人工修剪确认→回流
+  // 确定性轨。素材=服务端终报机读面直读（数据不是指令定界在服务端 prompt）。
+  const [drafting, setDrafting] = useState(false);
+  const draftable = !readonly && session?.status === 'succeeded' && (generalistSession || planSession);
+  const onDraft = useCallback(() => {
+    const sid = session?.session_id;
+    if (!sid) return;
+    setDrafting(true);
+    nlDraftChain('', sid)
+      .then((r) => {
+        if (!r.ok) {
+          message.warning(r.issues?.length ? r.issues.join('；') : r.message || '该会话暂不可生成工作流草稿');
+          return;
+        }
+        const spec = parseChainSpec(r.spec_yaml);
+        useChainDraftStore.getState().setDraft({ spec, sourceExpert: '评估建议固化' });
+        message.success(r.message || '草稿已生成，请在画布修剪后保存');
+        navigate('workflows');
+      })
+      .catch((e) => message.error(errMsg(e, '草稿生成失败')))
+      .finally(() => setDrafting(false));
   }, [session?.session_id, message, navigate]);
 
   // 通用执行交接（批次二百零七）：通用顾问评估报告的「按建议发起审批」——注入确认话
@@ -866,7 +897,7 @@ export function EventTimeline({ readonly = false }: { readonly?: boolean }) {
               {/* 活输出已内嵌运行环节卡片（StepTree 按 step 归属过滤），不再树尾重复挂载 */}
               {session?.status === 'succeeded' && report && (
                 <div data-find={treeFind && treeFind.tailIdx >= 0 ? treeFind.tailIdx : undefined}>
-                  <ReportCard sessionID={session?.session_id} markdown={report} verdicts={verdicts} charts={reportCharts} promotable={promotable} promoting={promoting} onPromote={onPromote} adviceHandoff={handoffReady} handoffLabel={planHandoff ? '按计划执行' : undefined} handoffLoading={handoffLoading} onAdviceHandoff={onAdviceHandoff} />
+                  <ReportCard sessionID={session?.session_id} markdown={report} verdicts={verdicts} charts={reportCharts} promotable={promotable} promoting={promoting} onPromote={onPromote} draftable={draftable} drafting={drafting} onDraft={onDraft} adviceHandoff={handoffReady} handoffLabel={planHandoff ? '按计划执行' : undefined} handoffLoading={handoffLoading} onAdviceHandoff={onAdviceHandoff} />
                 </div>
               )}
               {(!report || session?.status !== 'succeeded') && liveMarkdown && (

@@ -3431,6 +3431,8 @@ func (p *ChainRunsView) String() string {
 type ChainNlDraftReq struct {
 	// 自然语言编排描述（≤1000 字；LLM 产草稿 YAML，不落库）
 	Text string `thrift:"text,1,required" form:"text,required" json:"text,required" query:"text,required"`
+	// 批三百零四：评估报告→链草稿预填（非空=报告模式，text 仅作补充指示）
+	SessionID *string `thrift:"session_id,2,optional" form:"session_id" json:"session_id,omitempty" query:"session_id"`
 }
 
 func NewChainNlDraftReq() *ChainNlDraftReq {
@@ -3444,8 +3446,22 @@ func (p *ChainNlDraftReq) GetText() (v string) {
 	return p.Text
 }
 
+var ChainNlDraftReq_SessionID_DEFAULT string
+
+func (p *ChainNlDraftReq) GetSessionID() (v string) {
+	if !p.IsSetSessionID() {
+		return ChainNlDraftReq_SessionID_DEFAULT
+	}
+	return *p.SessionID
+}
+
 var fieldIDToName_ChainNlDraftReq = map[int16]string{
 	1: "text",
+	2: "session_id",
+}
+
+func (p *ChainNlDraftReq) IsSetSessionID() bool {
+	return p.SessionID != nil
 }
 
 func (p *ChainNlDraftReq) Read(iprot thrift.TProtocol) (err error) {
@@ -3474,6 +3490,14 @@ func (p *ChainNlDraftReq) Read(iprot thrift.TProtocol) (err error) {
 					goto ReadFieldError
 				}
 				issetText = true
+			} else if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		case 2:
+			if fieldTypeId == thrift.STRING {
+				if err = p.ReadField2(iprot); err != nil {
+					goto ReadFieldError
+				}
 			} else if err = iprot.Skip(fieldTypeId); err != nil {
 				goto SkipFieldError
 			}
@@ -3523,6 +3547,17 @@ func (p *ChainNlDraftReq) ReadField1(iprot thrift.TProtocol) error {
 	p.Text = _field
 	return nil
 }
+func (p *ChainNlDraftReq) ReadField2(iprot thrift.TProtocol) error {
+
+	var _field *string
+	if v, err := iprot.ReadString(); err != nil {
+		return err
+	} else {
+		_field = &v
+	}
+	p.SessionID = _field
+	return nil
+}
 
 func (p *ChainNlDraftReq) Write(oprot thrift.TProtocol) (err error) {
 	var fieldId int16
@@ -3532,6 +3567,10 @@ func (p *ChainNlDraftReq) Write(oprot thrift.TProtocol) (err error) {
 	if p != nil {
 		if err = p.writeField1(oprot); err != nil {
 			fieldId = 1
+			goto WriteFieldError
+		}
+		if err = p.writeField2(oprot); err != nil {
+			fieldId = 2
 			goto WriteFieldError
 		}
 	}
@@ -3567,6 +3606,25 @@ WriteFieldBeginError:
 	return thrift.PrependError(fmt.Sprintf("%T write field 1 begin error: ", p), err)
 WriteFieldEndError:
 	return thrift.PrependError(fmt.Sprintf("%T write field 1 end error: ", p), err)
+}
+
+func (p *ChainNlDraftReq) writeField2(oprot thrift.TProtocol) (err error) {
+	if p.IsSetSessionID() {
+		if err = oprot.WriteFieldBegin("session_id", thrift.STRING, 2); err != nil {
+			goto WriteFieldBeginError
+		}
+		if err := oprot.WriteString(*p.SessionID); err != nil {
+			return err
+		}
+		if err = oprot.WriteFieldEnd(); err != nil {
+			goto WriteFieldEndError
+		}
+	}
+	return nil
+WriteFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 2 begin error: ", p), err)
+WriteFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 2 end error: ", p), err)
 }
 
 func (p *ChainNlDraftReq) String() string {

@@ -106,6 +106,8 @@ export interface ChainRunsView {
 export interface ChainNlDraftReq {
   // 自然语言编排描述（≤1000 字；LLM 产草稿 YAML，不落库）
   text: string;
+  // 批三百零四：评估报告→链草稿预填（非空=报告模式，text 仅作补充指示）
+  session_id?: string;
 }
 
 export interface ChainNlDraftView {

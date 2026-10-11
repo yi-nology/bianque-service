@@ -4314,6 +4314,22 @@ func NlChainDraft(ctx context.Context, c *app.RequestContext) {
 	if !bindReq(c, &req, "请求参数非法") {
 		return
 	}
+	// 报告模式（批三百零四，R7「交接」件）：session_id 非空=评估报告→链草稿预填——
+	// 会话面走 sessGuard（可见性同 GetSession），素材=终报机读面服务端直读（不回传
+	// 前端再上传，少一跳也少一个注入面）。
+	if req.SessionID != nil && strings.TrimSpace(*req.SessionID) != "" {
+		sid := strings.TrimSpace(*req.SessionID)
+		if !sessGuard(ctx, c, sid) {
+			return
+		}
+		d, err := deps.Chains.NlDraftFromReport(ctx, sid)
+		if err != nil {
+			mw.Fail(ctx, c, err)
+			return
+		}
+		mw.SuccessResp(c, &chain.ChainNlDraftView{Ok: d.OK, SpecYaml: d.SpecYAML, Issues: d.Issues, Message: d.Message})
+		return
+	}
 	d, err := deps.Chains.NlDraft(ctx, req.Text)
 	if err != nil {
 		mw.Fail(ctx, c, err)

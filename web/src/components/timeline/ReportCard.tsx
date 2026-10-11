@@ -10,7 +10,7 @@
 // 块/【调度上下文】等）复述进报告字段——打字机/复制/导出全走净化后文本；证据要点
 // 段折叠默认收起（技术噪声墙不顶在主流里）。
 import { App as AntApp, Button, Card, Collapse, Segmented, Space, Tag, Typography } from 'antd';
-import { ApartmentOutlined, FileSearchOutlined, PrinterOutlined, ThunderboltOutlined } from '@ant-design/icons';
+import { ApartmentOutlined, FileSearchOutlined, ForkOutlined, PrinterOutlined, ThunderboltOutlined } from '@ant-design/icons';
 import { Sources } from '@ant-design/x';
 import { Suspense, lazy, useMemo, useState } from 'react';
 import { useTypewriter } from '../../hooks/useTypewriter';
@@ -51,6 +51,9 @@ export function ReportCard({
   promotable,
   promoting,
   onPromote,
+  draftable,
+  drafting,
+  onDraft,
   adviceHandoff,
   handoffLabel,
   handoffLoading,
@@ -66,6 +69,12 @@ export function ReportCard({
   promotable?: boolean;
   promoting?: boolean;
   onPromote?: () => void;
+  // 生成工作流草稿（批三百零四，R7「交接」件）：评估报告改法建议→nl-draft 预填→
+  // DAG 编辑器人工修剪确认→回流确定性轨。与「沉淀为工作流」（环节序列抽取）语义
+  // 三分：本按钮固化的是**建议**（LLM 起草+ValidateSpec 兜底），沉淀抽取的是**环节**。
+  draftable?: boolean;
+  drafting?: boolean;
+  onDraft?: () => void;
   // 通用执行交接（批次二百零七）：通用顾问评估报告的「按建议发起审批」——点击注入
   // 确认话术，引擎确定性进唯一治理管线（方案→审批→受审执行）；通用轨产物永远以待
   // 确认件形态存在（spec §3.3）。plan 档执行出口（批次二百五十）复用同组 props，
@@ -128,6 +137,11 @@ export function ReportCard({
           {sessionID && (
             <Button size="small" loading={exporting} onClick={exportArtifact}>
               导出为产物
+            </Button>
+          )}
+          {draftable && onDraft && (
+            <Button size="small" icon={<ForkOutlined />} loading={drafting} onClick={onDraft}>
+              生成工作流草稿
             </Button>
           )}
           {promotable && onPromote && (

@@ -90,8 +90,10 @@ export function getChainAlertRoutes(): Promise<ChainAlertRoutesView> {
 // 不落库——ok 走 DAG 编辑器预填人工审阅；issues 原样回显。走真 LLM 实测 10~30s
 //（自修轮最坏 ~54s），10s 全站缺省必断（批次一百八十二实弹：openresty 499 三连=
 // 客户端到点弃单，服务端 200 被整份丢弃）——宽限 120s。
-export function nlDraftChain(text: string): Promise<ChainNlDraftView> {
-  return post(`${BASE}/chains/nl-draft`, { text }, 120_000);
+export function nlDraftChain(text: string, sessionId?: string): Promise<ChainNlDraftView> {
+  // sessionId 非空=评估报告→链草稿预填（批三百零四，R7「交接」件）：素材=服务端
+  // 终报机读面直读（不回传前端再上传）；text 仅作补充指示。
+  return post(`${BASE}/chains/nl-draft`, sessionId ? { text, session_id: sessionId } : { text }, 120_000);
 }
 
 // 会话沉淀草稿（批次二百零三，spec 2026-10-07-promotion-channel-generalexec §2）：

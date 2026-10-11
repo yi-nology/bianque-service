@@ -33,3 +33,6 @@
 - [2026-10-11 轮次括号与启动孤儿对账](2026-10-11-turn-bracket-boot-reconcile.md)（批二百八十四）
 - [2026-10-11 工具输出溢出取回走授予制而非隐式注入](2026-10-11-spill-retrieval-loop.md)（批二百八十五）
 - [2026-10-11 请求压力计取 usage 锚定保守形](2026-10-11-usage-anchored-pressure.md)（批二百八十七）
+- [2026-10-11 轮次排水：WithoutCancel 脱钩+closer 收刀序](2026-10-11-turn-drain-withoutcancel.md)（批二百九十四）
+- [2026-10-11 advisory 三件的层序：校验打原始输出、标注在最外层](2026-10-11-advisory-layering.md)（批二百九十五）
+- [2026-10-11 PTC 绑定阻塞：终止+留痕，不暂停恢复](2026-10-11-ptc-binding-deadline.md)（批三百零七）

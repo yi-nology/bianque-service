@@ -1,6 +1,6 @@
 api_version: 1
 name: kylin-insight
-version: 0.1.1
+version: 0.1.2
 description: Kylin Insights 查询与诊断对接包：MCP Gateway 十三只读工具调用规则与 Insights 证据分析两技能，加一名查询诊断专家。目标发现经 Server，诊断和观测经 Querier；HTTP MCP 使用 Bearer 环境变量，安装后须由站点配置地址和激活。覆盖身份消歧、指标趋势、应用与网络摘要、请求链路和同伴比较，明确数据缺口及过滤边界。
 provides:
   experts:

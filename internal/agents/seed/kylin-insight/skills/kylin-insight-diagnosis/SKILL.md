@@ -2,7 +2,7 @@
 name: kylin-insight-diagnosis
 description: Kylin Insights 十三工具支持的业务查询与证据诊断：目标消歧、Service 候选后端定位、指标趋势、Pod 应用与网络分诊、异常请求与 Trace 下钻、同伴比较和规则结论复核；区分事实、根因候选、数据缺口及无法证明的归属。
 mode: on_demand
-version: 0.1.0
+version: 0.1.1
 maturity: experimental
 requires_mcp:
   - server: kylin-insight
@@ -40,4 +40,4 @@ requires_mcp:
 
 ## 输出要求
 
-通过专家统一 JSON 报告输出：结论先行，明确目标身份、实际时间范围、已确认事实和根因候选；evidence 每项可定位到工具及返回字段，引用具体数值和单位；缺口、截断、新鲜度及未验证的归属进入 needs_followup。清单回答不冒充诊断；趋势图标明窗口与样本口径，拓扑只画有证据的边。所有修改资源、重启或配置建议须经平台审批，本技能只读取、分析与建议。
+通过专家统一 JSON 报告输出：结论先行，明确目标身份、实际时间范围、已确认事实和根因候选；evidence 每项可定位到工具及返回字段，引用具体数值和单位；缺口、截断、新鲜度及未验证的归属进入 needs_followup。清单回答不冒充诊断，呈现用分组 markdown 表格而非散文逐项罗列，数量分布优先进 charts（pie/bar，只用真实计数）；趋势图标明窗口与样本口径，拓扑只画有证据的边。所有修改资源、重启或配置建议须经平台审批，本技能只读取、分析与建议。

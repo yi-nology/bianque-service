@@ -30,6 +30,7 @@ requires_mcp:
 1. **确认工具可用**：平台连接状态与实际工具契约为依据；不是仅凭包内 tools 编目认定后端可用。服务缺失、未授权或工具未注册分别报告，不编造一次成功调用。
 2. **按 Schema 填参**：使用当前工具提供的输入 Schema，必填、枚举与额外条件都要满足。不得把所有查询的参数机械复用到其他工具。
    - search_k8s_targets：query 必填；kind 为 service/pod/auto，limit 默认 10、最大 20；未知 cluster/namespace 省略，不猜测。
+     **枚举型诉求（「有哪些 X」）**：本工具是模糊搜索非全量清单 API——query 用通配形态（如「-」，K8s 资源名几乎都含连字符）先探一次拿 scanned 总量与截断状态；truncated=true 或候选触顶时按 cluster×kind×namespace 分段补查，动手前先定好分段序列，禁止逐个参数试错烧轮次；完成后用 scanned 计数对账完整性，并如实注明「枚举为近似口径，非全量清单 API」。同参数形态连续失败两次即停手换策略。
    - get_service_backends：cluster、namespace 必填，service_uid/service_name 至少一个；优先已发现的 UID，若两者均传须一致；pod_scan_limit 默认 500，扫描截断不声称全量。
    - resolve_pod：cluster、namespace 必填，pod/pod_ip 必须且只能一个；多个候选不选第一个。
    - Pod 摘要、异常样本和同伴比较：cluster、pod_uid 必填，UID 来自 resolve_pod 的确认结果；network direction=ingress/egress/both；application role=client/server/both；top_n 最大 100；abnormal_type=error_5xx/timeout/slow，sample_size 最大 50；比较 metrics=rrt/error_ratio/retrans/rtt。

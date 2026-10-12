@@ -50,16 +50,16 @@
       "size": 1176
     },
     "kylin-insight/pack.yaml": {
-      "sha256": "7732596600386ec2ca42b40aeae76055d51c45f53992f46dedf77e5e840fc0c3",
+      "sha256": "77bb1f8df91a07686460bfe3a29e795158456b483de9629e33f8eb38b457d219",
       "size": 623
     },
     "kylin-insight/skills/kylin-insight-diagnosis/SKILL.md": {
-      "sha256": "b2cbe594541f31618a1b01324e21081623e11b7463b0ce8547f87b1bebe3a9af",
-      "size": 5838
+      "sha256": "5b0026aebf465570ad389d4424de14355a1359558f6f31a2da66597392398b49",
+      "size": 5961
     },
     "kylin-insight/skills/mcp-gateway-usage/SKILL.md": {
-      "sha256": "72d85f29bb57787a0a03f11e7ed20e909aaeec2f3b0a957c539ae69df9a16a34",
-      "size": 7064
+      "sha256": "998f6f4a7182e5ad7d0c3bed26d8e264aa448eb83ca6fb946d264dd688a7dce7",
+      "size": 7598
     },
     "om-gitlab-ci/om-gitlab-ci-analyst/agent.yaml": {
       "sha256": "6b55193511e59c569b259da9dfddea0acd2a6b15ebbc53337fb71f2e86c72bcb",

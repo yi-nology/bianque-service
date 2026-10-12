@@ -1,7 +1,7 @@
 # 工具描述由 2026-10-10 K8s tools/list 快照提取；Schema 见技能 references/tools.json。
 # HTTP 模式禁 credentials 引用。默认禁用；URL 必须由站点覆盖，token 由扁鹊进程环境提供。
 name: kylin-insight
-version: 0.1.1
+version: 0.1.2
 description: Kylin Insights MCP Gateway：十三只读工具，HTTP MCP + Bearer；站点覆盖地址并激活。
 tools:
 - name: compare_pod_with_peers

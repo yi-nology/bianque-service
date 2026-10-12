@@ -8,6 +8,7 @@ services:
   bianque:
     build: .
     image: bianque:local
+    stop_grace_period: 75s
     restart: unless-stopped
     ports:
       - "8900:8900"
@@ -107,8 +108,171 @@ services:
       retries: 10
       start_period: 90s
 
+# 架构：bianque --OTLP(4317/4318)--> otel-collector --扇出--> Langfuse(LLM 追踪/质量/成本)
+#                                                  └--> Jaeger(全量 span 检索)。
+# 密钥全走 .env（LANGFUSE_* 前缀）；ClickHouse 内存闸 obs/clickhouse-limits.xml（215 多租户
+# 盒，观测面不与业务面抢内存）。复用现有 postgres（建 langfuse 库，备份链覆盖）。
+  langfuse-clickhouse:
+    image: clickhouse/clickhouse-server:25.12
+    restart: unless-stopped
+    user: "101:101"
+    environment:
+      CLICKHOUSE_DB: default
+      CLICKHOUSE_USER: langfuse
+      CLICKHOUSE_PASSWORD: ${LANGFUSE_CLICKHOUSE_PASSWORD:?请在 .env 提供 LANGFUSE_CLICKHOUSE_PASSWORD}
+    volumes:
+      - langfuse_clickhouse_data:/var/lib/clickhouse
+      - langfuse_clickhouse_logs:/var/log/clickhouse-server
+      - ./obs/clickhouse-limits.xml:/etc/clickhouse-server/config.d/limits.xml:ro
+    healthcheck:
+      test: wget --no-verbose --tries=1 --spider http://localhost:8123/ping || exit 1
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  langfuse-redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    command: >
+      --requirepass ${LANGFUSE_REDIS_AUTH:?请在 .env 提供 LANGFUSE_REDIS_AUTH}
+      --maxmemory 128mb --maxmemory-policy noeviction
+    volumes:
+      - langfuse_redis_data:/data
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli -a \"$$LANGFUSE_REDIS_AUTH\" ping | grep -q PONG"]
+      interval: 3s
+      timeout: 5s
+      retries: 10
+    environment:
+      LANGFUSE_REDIS_AUTH: ${LANGFUSE_REDIS_AUTH:?请在 .env 提供 LANGFUSE_REDIS_AUTH}
+
+  langfuse-minio:
+    image: minio/minio:latest
+    restart: unless-stopped
+    entrypoint: sh
+    command: -c 'mkdir -p /data/langfuse && exec minio server --address ":9000" --console-address ":9001" /data'
+    environment:
+      MINIO_ROOT_USER: ${LANGFUSE_S3_ACCESS_KEY_ID:?请在 .env 提供 LANGFUSE_S3_ACCESS_KEY_ID}
+      MINIO_ROOT_PASSWORD: ${LANGFUSE_S3_SECRET_ACCESS_KEY:?请在 .env 提供 LANGFUSE_S3_SECRET_ACCESS_KEY}
+    volumes:
+      - langfuse_minio_data:/data
+    healthcheck:
+      test: ["CMD-SHELL", "timeout 2 bash -c ':> /dev/tcp/127.0.0.1/9000' || exit 1"]
+      interval: 3s
+      timeout: 5s
+      retries: 20
+
+  langfuse-web:
+    image: ${LANGFUSE_IMAGE:-docker.langfuse.com/langfuse/langfuse:4}
+    restart: unless-stopped
+    ports:
+      - "3210:3000"
+    environment: &langfuse-env
+      NEXTAUTH_URL: http://10.44.129.215:3210
+      HOSTNAME: 0.0.0.0
+      NEXTAUTH_SECRET: ${LANGFUSE_NEXTAUTH_SECRET:?请在 .env 提供 LANGFUSE_NEXTAUTH_SECRET}
+      SALT: ${LANGFUSE_SALT:?请在 .env 提供 LANGFUSE_SALT}
+      ENCRYPTION_KEY: ${LANGFUSE_ENCRYPTION_KEY:?请在 .env 提供 LANGFUSE_ENCRYPTION_KEY}
+      DATABASE_URL: ${LANGFUSE_DATABASE_URL:?请在 .env 提供 LANGFUSE_DATABASE_URL}
+      TELEMETRY_ENABLED: "false"
+      CLICKHOUSE_MIGRATION_URL: clickhouse://langfuse-clickhouse:9000
+      CLICKHOUSE_URL: http://langfuse-clickhouse:8123
+      CLICKHOUSE_USER: langfuse
+      CLICKHOUSE_PASSWORD: ${LANGFUSE_CLICKHOUSE_PASSWORD:?请在 .env 提供 LANGFUSE_CLICKHOUSE_PASSWORD}
+      CLICKHOUSE_CLUSTER_ENABLED: "false"
+      REDIS_HOST: langfuse-redis
+      REDIS_PORT: "6379"
+      REDIS_AUTH: ${LANGFUSE_REDIS_AUTH:?请在 .env 提供 LANGFUSE_REDIS_AUTH}
+      LANGFUSE_S3_EVENT_UPLOAD_BUCKET: langfuse
+      LANGFUSE_S3_EVENT_UPLOAD_REGION: auto
+      LANGFUSE_S3_EVENT_UPLOAD_ACCESS_KEY_ID: ${LANGFUSE_S3_ACCESS_KEY_ID:?请在 .env 提供 LANGFUSE_S3_ACCESS_KEY_ID}
+      LANGFUSE_S3_EVENT_UPLOAD_SECRET_ACCESS_KEY: ${LANGFUSE_S3_SECRET_ACCESS_KEY:?请在 .env 提供 LANGFUSE_S3_SECRET_ACCESS_KEY}
+      LANGFUSE_S3_EVENT_UPLOAD_ENDPOINT: http://langfuse-minio:9000
+      LANGFUSE_S3_EVENT_UPLOAD_FORCE_PATH_STYLE: "true"
+      LANGFUSE_S3_EVENT_UPLOAD_PREFIX: events/
+      LANGFUSE_S3_MEDIA_UPLOAD_BUCKET: langfuse
+      LANGFUSE_S3_MEDIA_UPLOAD_REGION: auto
+      LANGFUSE_S3_MEDIA_UPLOAD_ACCESS_KEY_ID: ${LANGFUSE_S3_ACCESS_KEY_ID:?请在 .env 提供 LANGFUSE_S3_ACCESS_KEY_ID}
+      LANGFUSE_S3_MEDIA_UPLOAD_SECRET_ACCESS_KEY: ${LANGFUSE_S3_SECRET_ACCESS_KEY:?请在 .env 提供 LANGFUSE_S3_SECRET_ACCESS_KEY}
+      LANGFUSE_S3_MEDIA_UPLOAD_ENDPOINT: http://langfuse-minio:9000
+      LANGFUSE_S3_MEDIA_UPLOAD_INTERNAL_ENDPOINT: http://langfuse-minio:9000
+      LANGFUSE_S3_MEDIA_UPLOAD_FORCE_PATH_STYLE: "true"
+      LANGFUSE_S3_MEDIA_UPLOAD_PREFIX: media/
+      LANGFUSE_S3_BATCH_EXPORT_ENABLED: "false"
+      LANGFUSE_INIT_ORG_ID: org-bianque
+      LANGFUSE_INIT_ORG_NAME: bianque
+      LANGFUSE_INIT_PROJECT_ID: proj-bianque-llm
+      LANGFUSE_INIT_PROJECT_NAME: bianque-llm
+      LANGFUSE_INIT_PROJECT_PUBLIC_KEY: ${LANGFUSE_PK:?请在 .env 提供 LANGFUSE_PK}
+      LANGFUSE_INIT_PROJECT_SECRET_KEY: ${LANGFUSE_SK:?请在 .env 提供 LANGFUSE_SK}
+      LANGFUSE_INIT_USER_EMAIL: ${LANGFUSE_INIT_USER_EMAIL:?请在 .env 提供 LANGFUSE_INIT_USER_EMAIL}
+      LANGFUSE_INIT_USER_NAME: ${LANGFUSE_INIT_USER_NAME:-admin}
+      LANGFUSE_INIT_USER_PASSWORD: ${LANGFUSE_INIT_USER_PASSWORD:?请在 .env 提供 LANGFUSE_INIT_USER_PASSWORD}
+    depends_on:
+      langfuse-clickhouse:
+        condition: service_healthy
+      langfuse-redis:
+        condition: service_healthy
+      langfuse-minio:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:3000/api/public/health || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+      start_period: 60s
+
+  langfuse-worker:
+    image: ${LANGFUSE_WORKER_IMAGE:-docker.langfuse.com/langfuse/langfuse-worker:4}
+    restart: unless-stopped
+    environment: *langfuse-env
+    depends_on:
+      langfuse-web:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "timeout 2 bash -c ':> /dev/tcp/127.0.0.1/3030' || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+      start_period: 30s
+
+  otel-collector:
+    image: otel/opentelemetry-collector-contrib:0.145.0
+    restart: unless-stopped
+    command: ["--config=/etc/otelcol/config.yaml"]
+    environment:
+      LANGFUSE_AUTH: Basic ${LANGFUSE_AUTH_B64:?请在 .env 提供 LANGFUSE_AUTH_B64}
+    volumes:
+      - ./obs/otel-collector-config.yaml:/etc/otelcol/config.yaml:ro
+    ports:
+      - "127.0.0.1:4317:4317"
+      - "127.0.0.1:4318:4318"
+    depends_on:
+      langfuse-web:
+        condition: service_healthy
+
+  jaeger:
+    image: jaegertracing/all-in-one:latest
+    restart: unless-stopped
+    environment:
+      COLLECTOR_OTLP_ENABLED: "true"
+    ports:
+      - "127.0.0.1:16686:16686"
+    depends_on:
+      otel-collector:
+        condition: service_started
+
+
 volumes:
   pgdata:
   redisdata:
   natsdata:
   milvusdata:
+  langfuse_clickhouse_data:
+    driver: local
+  langfuse_clickhouse_logs:
+    driver: local
+  langfuse_redis_data:
+    driver: local
+  langfuse_minio_data:
+    driver: local

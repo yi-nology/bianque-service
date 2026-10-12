@@ -1,0 +1,11 @@
+<!-- ClickHouse 资源闸（批次三百一十三）：215 是多租户 11Gi 盒（harbor/milvus/TEI/zentao…在跑），
+     Langfuse ClickHouse 封顶 768MB——观测面是增益件不与业务面抢内存。
+     钉档（2026-10-12 实弹二分定罪）：max_thread_pool_size 不可调小——4/32 均让启动期
+     AsyncLoader「startup Atomic database system」死锁在绑口之前（线程池不预占内存，
+     压它无收益纯风险）；max_concurrent_queries 与缓存闸均无碍。 -->
+<clickhouse>
+    <max_server_memory_usage>805306368</max_server_memory_usage>
+    <max_concurrent_queries>20</max_concurrent_queries>
+    <mark_cache_size>134217728</mark_cache_size>
+    <uncompressed_cache_size>67108864</uncompressed_cache_size>
+</clickhouse>

@@ -1,0 +1,36 @@
+# OTel Collector 配置（批次三百一十三，215 观测面）：
+#   bianque(OTLP grpc 4317/http 4318) → [batch] → 扇出 Langfuse(LLM 追踪) + Jaeger(全量追踪)。
+# Langfuse 摄取走 OTLP/HTTP + Basic Auth（pk/sk 项目键；头值 ${env:LANGFUSE_AUTH} 展开，
+# 密钥不落本文件——conf「密钥不落配置」纪律同款）。traces 双导出；metrics/logs 后端就绪
+# 后在 pipelines 追加（挂账）。
+receivers:
+  otlp:
+    protocols:
+      grpc:
+        endpoint: 0.0.0.0:4317
+      http:
+        endpoint: 0.0.0.0:4318
+
+processors:
+  batch:
+    timeout: 5s
+    send_batch_size: 512
+
+exporters:
+  otlphttp/langfuse:
+    endpoint: http://langfuse-web:3000/api/public/otel
+    headers:
+      Authorization: ${env:LANGFUSE_AUTH}
+  otlp/jaeger:
+    endpoint: jaeger:4317
+    tls:
+      insecure: true
+  debug:
+    verbosity: basic
+
+service:
+  pipelines:
+    traces:
+      receivers: [otlp]
+      processors: [batch]
+      exporters: [otlphttp/langfuse, otlp/jaeger]

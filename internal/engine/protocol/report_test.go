@@ -727,3 +727,27 @@ func TestRenderStripsModelStepOrdinals(t *testing.T) {
 		}
 	}
 }
+
+// T20b executed_steps 合法 slug 命名空间（批次三百三十三）：imports/ 包专家、
+// workflow/custom 嵌套段、ops-scheduler 裸单例全部零 warn（kylin-insight 实弹：
+// 合法 imports/kylin-insight-analyst 曾被旧正则误报非 slug 项）；符号标记与未知
+// 命名空间照旧告警（T20 语义不退化）。
+func TestExecutedStepsLegalNamespaces(t *testing.T) {
+	r := validReport()
+	r.ExecutedSteps = []string{"imports/kylin-insight-analyst", "workflow/custom/bq215-exec-probe", "ops-scheduler", "workflow/fault-diagnosis"}
+	warns, err := r.Validate()
+	if err != nil {
+		t.Fatalf("合法 slug 不应 error: %v", err)
+	}
+	if len(warns) != 0 {
+		t.Fatalf("合法 slug 命名空间应零 warn, got: %v", warns)
+	}
+	r.ExecutedSteps = []string{"imports/kylin-insight-analyst ✓", "bogus/thing"}
+	warns, err = r.Validate()
+	if err != nil {
+		t.Fatalf("符号标记仅 warn: %v", err)
+	}
+	if len(warns) != 2 {
+		t.Fatalf("符号标记与未知命名空间应各 1 warn, got: %v", warns)
+	}
+}

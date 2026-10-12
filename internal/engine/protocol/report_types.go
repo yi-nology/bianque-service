@@ -616,7 +616,10 @@ var (
 	// 历史词族（hold/info/escalate/platform_mismatch/host_unreachable 等）自动被新语义覆盖。
 
 	// slugRe executed_steps 须为纯 slug（禁 ✓/✗/(命中) 等符号标记——AGENTS.md 协议规则）。
-	slugRe = regexp.MustCompile(`^(workflow|specialists|platform|compliance)/[\w-]+$`)
+	// 命名空间白名单含 imports（包专家，批次三百三十三 kylin-insight 实弹误报：合法
+	// imports/kylin-insight-analyst 被标非 slug——包机制上线以来 imports 族一直误报）；
+	// 段间允许嵌套（workflow/custom/<name> NL 建链）；ops-scheduler 为无命名空间单例。
+	slugRe = regexp.MustCompile(`^((workflow|specialists|platform|compliance|imports)/[\w-]+(/[\w-]+)*|ops-scheduler)$`)
 )
 
 // IsConfidenceValid 合议触发门用（scheduler 层过滤无效报告）。

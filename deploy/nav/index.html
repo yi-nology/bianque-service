@@ -1,0 +1,230 @@
+<!DOCTYPE html>
+<!-- 215 内部服务导航页（批次三百三十六）。
+     部署位：/opt/1panel/www/sites/bianque.kylin.me/index/index.html
+     由 openresty `location = /`（proxy/00-nav.conf）静态命中；其余路径照旧反代扁鹊 app。
+     改内容：编辑本文件 → deploy/nav/sync-215.sh 同步 + reload。 -->
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>215 内部服务导航</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' rx='3' fill='%2358a6ff'/%3E%3Crect x='3' y='3' width='4' height='4' rx='1' fill='white'/%3E%3Crect x='9' y='3' width='4' height='4' rx='1' fill='white' opacity='.7'/%3E%3Crect x='3' y='9' width='4' height='4' rx='1' fill='white' opacity='.7'/%3E%3Crect x='9' y='9' width='4' height='4' rx='1' fill='white' opacity='.4'/%3E%3C/svg%3E">
+<style>
+  :root {
+    --bg: #0d1117; --card: #161b22; --card-hover: #1c2330;
+    --border: #2d333b; --text: #e6edf3; --muted: #8b949e;
+    --accent: #58a6ff; --accent2: #3fb950; --warn: #d29922; --off: #6e7681;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    background: var(--bg); color: var(--text); min-height: 100vh;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC",
+                 "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+    padding: 40px 24px 64px;
+  }
+  .wrap { max-width: 1180px; margin: 0 auto; }
+  header h1 { font-size: 26px; font-weight: 700; letter-spacing: .5px; }
+  header .sub { color: var(--muted); margin-top: 8px; font-size: 13px; line-height: 1.7; }
+  header .sub code { color: var(--accent); background: #1f2733; padding: 1px 6px; border-radius: 4px; font-size: 12px; }
+  h2 {
+    font-size: 15px; font-weight: 600; color: var(--muted);
+    margin: 36px 0 14px; padding-left: 10px; border-left: 3px solid var(--accent);
+    letter-spacing: 1px;
+  }
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(340px, 1fr)); gap: 12px; }
+  a.card, .card {
+    display: block; background: var(--card); border: 1px solid var(--border);
+    border-radius: 10px; padding: 14px 16px; text-decoration: none; color: var(--text);
+    transition: background .15s, border-color .15s, transform .15s;
+  }
+  a.card:hover { background: var(--card-hover); border-color: var(--accent); transform: translateY(-2px); }
+  .card .name { font-size: 15px; font-weight: 600; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  a.card .name::after { content: "↗"; color: var(--muted); font-size: 13px; }
+  .card .addr {
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 12.5px; color: var(--accent); margin-top: 7px; word-break: break-all; line-height: 1.6;
+  }
+  .card .desc { color: var(--muted); font-size: 12.5px; margin-top: 7px; line-height: 1.6; }
+  .tag {
+    font-size: 10.5px; font-weight: 500; padding: 1px 7px; border-radius: 999px;
+    border: 1px solid; letter-spacing: .5px; flex: none;
+  }
+  .tag.api   { color: var(--accent2); border-color: var(--accent2); }
+  .tag.local { color: var(--warn); border-color: var(--warn); }
+  .tag.off   { color: var(--off); border-color: var(--off); }
+  .card.dead { opacity: .55; }
+  .card.dead .addr { color: var(--off); }
+  h2.offline-sec { border-left-color: var(--off); }
+  footer { color: var(--off); font-size: 12px; margin-top: 48px; line-height: 1.8; }
+  footer code { font-family: ui-monospace, Menlo, Consolas, monospace; }
+</style>
+</head>
+<body>
+<div class="wrap">
+<header>
+  <h1>215 内部服务导航</h1>
+  <div class="sub">
+    宿主机 <code>10.44.129.215</code> · <code>*.kylin.me</code> 泛解析至本机（openresty 统一接入，443/80）<br>
+    徽标说明：<span class="tag local">仅主机侧</span> 服务绑定 127.0.0.1，需登录 215 访问（作 SDK/采集配置地址用） ·
+    <span class="tag api">API</span> 程序接口，无浏览器 UI ·
+    <span class="tag off">离线</span> 后端当前未运行
+  </div>
+</header>
+
+<h2>平台入口</h2>
+<div class="grid">
+  <a class="card" href="/console">
+    <div class="name">扁鹊 AIOps 平台</div>
+    <div class="addr">https://bianque.kylin.me/console</div>
+    <div class="desc">智能运维诊断平台：专家调度 / 诊断链 / 知识库 / 控制台（本站）</div>
+  </a>
+  <a class="card" href="http://10.44.129.215:3210">
+    <div class="name">Langfuse</div>
+    <div class="addr">http://10.44.129.215:3210</div>
+    <div class="desc">LLM 应用可观测：Trace 追踪 / 评估 / 提示词管理</div>
+  </a>
+  <a class="card" href="http://10.44.129.215:18081">
+    <div class="name">Kylin Insights</div>
+    <div class="addr">http://10.44.129.215:18081</div>
+    <div class="desc">云原生可观测平台（前端）</div>
+  </a>
+  <a class="card" href="http://10.44.129.215:8899">
+    <div class="name">Argus 指标服务 <span class="tag api">API</span></div>
+    <div class="addr">http://10.44.129.215:8899</div>
+    <div class="desc">指标查询 HTTP API（MCP 工具后端），根路径 404 属正常</div>
+  </a>
+</div>
+
+<h2>可观测与追踪（otel）</h2>
+<div class="grid">
+  <a class="card" href="http://jaeger.kylin.me">
+    <div class="name">Jaeger 追踪 UI</div>
+    <div class="addr">http://jaeger.kylin.me</div>
+    <div class="desc">分布式追踪查询（otel-collector → jaeger 链路可视化）</div>
+  </a>
+  <div class="card">
+    <div class="name">OTLP 采集端点 <span class="tag api">API</span> <span class="tag local">仅主机侧</span></div>
+    <div class="addr">127.0.0.1:4317（gRPC） · 127.0.0.1:4318（HTTP）</div>
+    <div class="desc">otel-collector 遥测接收端点，供 SDK/采集器配置引用</div>
+  </div>
+</div>
+
+<h2>向量与数据服务</h2>
+<div class="grid">
+  <div class="card">
+    <div class="name">Milvus 向量数据库 <span class="tag api">API</span> <span class="tag local">仅主机侧</span></div>
+    <div class="addr">127.0.0.1:19530（gRPC SDK） · 127.0.0.1:9091（HTTP 健康/指标）</div>
+    <div class="desc">扁鹊 RAG 知识库向量存储（milvus v2.4.15，standalone）</div>
+  </div>
+  <div class="card">
+    <div class="name">TEI Embedding <span class="tag api">API</span> <span class="tag local">仅主机侧</span></div>
+    <div class="addr">127.0.0.1:18990（/health · /embed）</div>
+    <div class="desc">bge-small-zh 向量化服务（text-embeddings-inference，512 维）</div>
+  </div>
+  <a class="card" href="http://10.44.129.215:18978">
+    <div class="name">CloudBeaver</div>
+    <div class="addr">http://10.44.129.215:18978</div>
+    <div class="desc">Web 数据库客户端（PostgreSQL / MySQL 等）</div>
+  </a>
+</div>
+
+<h2>研发工具链</h2>
+<div class="grid">
+  <a class="card" href="https://zentao.kylin.me">
+    <div class="name">禅道（zentao-mini）</div>
+    <div class="addr">https://zentao.kylin.me</div>
+    <div class="desc">项目/需求/缺陷管理，含调度页 /scheduler</div>
+  </a>
+  <a class="card" href="https://fabu.kylin.me">
+    <div class="name">发布中心</div>
+    <div class="addr">https://fabu.kylin.me</div>
+    <div class="desc">zentao-release-center 前端：版本发布与制品</div>
+  </a>
+  <a class="card" href="https://code-review.kylin.me">
+    <div class="name">AI Code Review</div>
+    <div class="addr">https://code-review.kylin.me</div>
+    <div class="desc">代码审查引擎（前端）</div>
+  </a>
+  <a class="card" href="https://om-gitlab.kylinos.cn">
+    <div class="name">GitLab（内网）</div>
+    <div class="addr">https://om-gitlab.kylinos.cn（10.44.13.22）</div>
+    <div class="desc">内部代码托管（GitLab 19.2.6）；如无法解析需配 hosts</div>
+  </a>
+  <a class="card" href="http://10.44.129.215:30603">
+    <div class="name">Jenkins</div>
+    <div class="addr">http://10.44.129.215:30603</div>
+    <div class="desc">CI 流水线（未登录时根路径可能 403）</div>
+  </a>
+  <a class="card" href="http://10.44.129.215:8081">
+    <div class="name">MeterSphere</div>
+    <div class="addr">http://10.44.129.215:8081</div>
+    <div class="desc">测试平台（接口/性能/用例管理）</div>
+  </a>
+  <a class="card" href="http://10.44.129.215/">
+    <div class="name">FileCodeBox 文件快递箱</div>
+    <div class="addr">http://10.44.129.215/（80 端口直连）</div>
+    <div class="desc">局域网匿名文件/文本快传</div>
+  </a>
+  <a class="card" href="http://10.44.129.215:38000">
+    <div class="name">甘特图工具</div>
+    <div class="addr">http://10.44.129.215:38000</div>
+    <div class="desc">项目排期甘特图</div>
+  </a>
+  <a class="card" href="http://10.44.129.215:15000">
+    <div class="name">Docker Registry <span class="tag api">API</span></div>
+    <div class="addr">http://10.44.129.215:15000（/v2/_catalog）</div>
+    <div class="desc">内网镜像仓库（registry v2 HTTP API）</div>
+  </a>
+</div>
+
+<h2>基础设施与其他</h2>
+<div class="grid">
+  <a class="card" href="https://iam.kylin.me">
+    <div class="name">IAM 身份权限管控</div>
+    <div class="addr">https://iam.kylin.me</div>
+    <div class="desc">统一身份认证与权限管理系统</div>
+  </a>
+  <a class="card" href="http://k7s.kylin.me">
+    <div class="name">K7s</div>
+    <div class="addr">http://k7s.kylin.me（仅 80）</div>
+    <div class="desc">轻量容器编排面板</div>
+  </a>
+  <a class="card" href="https://win7.kylin.me">
+    <div class="name">Win7 云桌面</div>
+    <div class="addr">https://win7.kylin.me</div>
+    <div class="desc">浏览器内 Windows 桌面（noVNC）</div>
+  </a>
+</div>
+
+<h2 class="offline-sec">暂不可用（配置在，后端离线）</h2>
+<div class="grid">
+  <div class="card dead">
+    <div class="name">Harbor 镜像仓库 <span class="tag off">离线</span></div>
+    <div class="addr">https://harbor.kylin.me</div>
+    <div class="desc">后端（127.0.0.1:50080）停摆，502</div>
+  </div>
+  <div class="card dead">
+    <div class="name">JumpServer 堡垒机 <span class="tag off">离线</span></div>
+    <div class="addr">https://jumpserver.kylin.me</div>
+    <div class="desc">上游 172.30.110.64 不可达</div>
+  </div>
+  <div class="card dead">
+    <div class="name">KubePi <span class="tag off">离线</span></div>
+    <div class="addr">https://kubepi.kylin.me</div>
+    <div class="desc">上游 172.30.110.66 不可达</div>
+  </div>
+  <div class="card dead">
+    <div class="name">Rainbow <span class="tag off">离线</span></div>
+    <div class="addr">https://rainbow.kylin.me</div>
+    <div class="desc">后端（:8080）未启动，502</div>
+  </div>
+</div>
+
+<footer>
+  页面源码：bianque 仓库 <code>deploy/nav/index.html</code>（批次三百三十六）·
+  同步：<code>deploy/nav/sync-215.sh</code> · 服务清单基于 215 实机探测（2026-10-12）<br>
+  地址有变请改仓库源文件后同步，勿直接在主机上改（会被下次同步覆盖）。
+</footer>
+</div>
+</body>
+</html>

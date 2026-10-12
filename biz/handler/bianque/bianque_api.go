@@ -1684,6 +1684,11 @@ func selectKBFace(def rag.KnowledgeService, plane *KBMeta, mode string) (rag.Kno
 	m := strings.ToLower(strings.TrimSpace(mode))
 	base := def
 	label := kbFaceLabel(def)
+	if label == "custom" && plane != nil && plane.Backend != "" {
+		// 包装层（团队分片/去重）命中 custom 时以装配状态名为准——状态显形字段
+		//（local|hybrid|milvus）是运维口径真值，不冒充不虚构。
+		label = plane.Backend
+	}
 	switch m {
 	case "", "hybrid":
 		return base, label, nil

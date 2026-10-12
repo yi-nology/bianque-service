@@ -56,7 +56,7 @@ func RenderView(r *Report, view ReportView) string {
 		fmt.Fprintf(&b, "**现象**：%s\n\n", r.Symptom)
 	}
 
-	fmt.Fprintf(&b, "**结论**：%s\n\n", r.Conclusion)
+	fmt.Fprintf(&b, conclusionLine(r), r.Conclusion)
 
 	writeEvidenceBlock(&b, r, summary)
 
@@ -162,6 +162,15 @@ func writeEvidenceBlock(b *strings.Builder, r *Report, summary bool) {
 // 里承接的是拍板点清单（assessSynthesisInstruction ④），正名「拍板点」。交接升格
 // （generalistHandoff）产物不带 answer 档、走诊断大纲——换轨即换格式，审批语义段
 // 由诊断档承接，故此处不渲染 decision 标记。
+// conclusionLine 结论行格式（批次三百三十四）：待用户确认的反问轮「回答」不是诊断
+// 结论——AwaitingUser 持位走「待确认」标签（待确认态专属呈现），其余保持「结论」体。
+func conclusionLine(r *Report) string {
+	if r.AwaitingUser {
+		return "**待确认**：%s\n\n"
+	}
+	return "**结论**：%s\n\n"
+}
+
 func renderAnswerView(r *Report, view ReportView) string {
 	summary := view == ViewSummary
 	// 引导声位轻装（批次二百六十一）：调度引导/元问题/寒暄直答是对话回复——markdown
@@ -176,7 +185,7 @@ func renderAnswerView(r *Report, view ReportView) string {
 		}
 		fmt.Fprintf(&b, "## %s\n\n", title)
 	}
-	fmt.Fprintf(&b, "**结论**：%s\n\n", r.Conclusion)
+	fmt.Fprintf(&b, conclusionLine(r), r.Conclusion)
 
 	writeEvidenceBlock(&b, r, summary)
 

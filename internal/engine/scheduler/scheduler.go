@@ -438,7 +438,9 @@ func (s *Scheduler) dispatchFlow(ctx context.Context, db *gorm.DB, sess *model.S
 		if ParsePendingState(dec.Clarify).Kind == pendingTarget {
 			symptom, summary = "检测对象：待确认。"+input, "目标确认：需澄清后继续"
 		}
-		return guidanceReport(symptom, dec.Question, summary), nil
+		rep := guidanceReport(symptom, dec.Question, summary)
+		rep.AwaitingUser = true // 待确认态专属呈现（批次三百三十四）：反问不是结论，渲染改「待确认」标签
+		return rep, nil
 	case dec.Action == "chain_disabled":
 		// 绑定链不存在/已停用（粘性直派前置裁决）：引导话术，不报错不裸派——
 		// 与 Chains 分支的「链已停用」同一话术形态。

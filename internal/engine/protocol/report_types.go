@@ -599,6 +599,10 @@ type Report struct {
 	Redirect      string        `json:"redirect,omitempty"` // scope=out 时的目标 slug，仅一层
 	Decision      string        `json:"decision,omitempty"` // pending_approval|approved|rejected
 	ExecutedSteps StringList    `json:"executed_steps,omitempty"`
+	// AwaitingUser 待确认态专属标记（批次三百三十四，调度器 clarify 分支持位，非 LLM
+	// 输出字段）：反问轮的回答不是诊断结论——渲染器以「待确认」替代「结论」标签，
+	// 消除「要诊断哪个集群？」落 **结论** 体的生硬文案（可点选卡照常承担交互）。
+	AwaitingUser bool `json:"awaiting_user,omitempty"`
 }
 
 var (

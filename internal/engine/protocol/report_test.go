@@ -751,3 +751,29 @@ func TestExecutedStepsLegalNamespaces(t *testing.T) {
 		t.Fatalf("符号标记与未知命名空间应各 1 warn, got: %v", warns)
 	}
 }
+
+// TestRenderAwaitingUserLabel 待确认态专属呈现（批次三百三十四）：AwaitingUser 持位
+// 渲染「待确认」标签、不再冒充「结论」体（反问轮实弹：「要诊断哪个集群？」落
+// **结论** 观感生硬）；缺省报告结论文案零变化。
+func TestRenderAwaitingUserLabel(t *testing.T) {
+	r := validReport()
+	r.Conclusion = "要诊断哪个集群？回复序号或集群名"
+	r.AwaitingUser = true
+	md := RenderView(r, ViewFull)
+	if !strings.Contains(md, "**待确认**：要诊断哪个集群？") {
+		t.Fatalf("待确认标签缺失:\n%s", md[:min(len(md), 200)])
+	}
+	if strings.Contains(md, "**结论**") {
+		t.Fatal("待确认态不应出现结论体")
+	}
+	r.AwaitingUser = false
+	if md2 := RenderView(r, ViewFull); !strings.Contains(md2, "**结论**：要诊断哪个集群？") {
+		t.Fatal("缺省应保持结论体")
+	}
+	// answer 档同语义（引导声位轻装路径）
+	r.Profile = ProfileAnswer
+	r.AwaitingUser = true
+	if md3 := RenderView(r, ViewFull); !strings.Contains(md3, "**待确认**：") || strings.Contains(md3, "**结论**") {
+		t.Fatalf("answer 档待确认标签缺失:\n%s", md3[:min(len(md3), 200)])
+	}
+}

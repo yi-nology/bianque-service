@@ -111,7 +111,7 @@ export function TodoProgressPanel() {
           <div
             style={{
               width: `${pct}%`, height: '100%',
-              background: pct >= 100 ? '#52c41a' : '#1677ff',
+              background: pct >= 100 ? '#52c41a' : 'var(--fn-color-brand)',
               transition: 'width 0.35s ease, background 0.2s',
             }}
           />
@@ -135,7 +135,7 @@ export function TodoProgressPanel() {
                 {isDone ? (
                   <CheckCircleFilled style={{ color: '#52c41a', fontSize: 12, marginTop: 3, flex: 'none' }} />
                 ) : isActive ? (
-                  <CaretRightFilled style={{ color: '#1677ff', fontSize: 12, marginTop: 3, flex: 'none' }} />
+                  <CaretRightFilled style={{ color: 'var(--fn-color-brand)', fontSize: 12, marginTop: 3, flex: 'none' }} />
                 ) : (
                   <span
                     style={{

@@ -193,7 +193,7 @@ export function ReportCard({
             }
             items={evidenceItems.map((it) => ({
               key: it.ref ?? it.key,
-              icon: <FileSearchOutlined style={{ color: '#5b8ff6' }} />,
+              icon: <FileSearchOutlined style={{ color: 'var(--fn-color-brand)' }} />,
               // Sources 列表形态只渲染 icon+title（description 仅 inline popover 用）——
               // 关键行并进 title 双行节点，信息不落空。
               title: (

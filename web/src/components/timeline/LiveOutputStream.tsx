@@ -89,7 +89,7 @@ export function LiveOutputStream({ stepId }: { stepId?: number }) {
       data-testid="live-output"
       style={{
         marginTop: 8, padding: '8px 12px', borderRadius: 8,
-        border: '1px solid var(--border)', borderLeft: `3px solid ${isText ? '#1677ff' : '#5b8ff6'}`,
+        border: '1px solid var(--border)', borderLeft: `3px solid ${isText ? 'var(--fn-color-brand)' : 'var(--fn-color-brand)'}`,
         background: 'var(--chart-bg)',
       }}
     >
@@ -97,17 +97,17 @@ export function LiveOutputStream({ stepId }: { stepId?: number }) {
         {writing ? (
           <>
             <BianquePulse />
-            <span style={{ color: '#1677ff' }}>正在撰写报告</span>
+            <span style={{ color: 'var(--fn-color-brand)' }}>正在撰写报告</span>
           </>
         ) : isText ? (
           <>
             <BianquePulse />
-            <span style={{ color: '#1677ff' }}>正在输出</span>
+            <span style={{ color: 'var(--fn-color-brand)' }}>正在输出</span>
           </>
         ) : (
           <>
             <BianquePulse />
-            <span style={{ color: '#5b8ff6' }}>正在思考</span>
+            <span style={{ color: 'var(--fn-color-brand)' }}>正在思考</span>
           </>
         )}
         <span style={{ fontSize: 11 }}>实时生成中 · 完成后以结构化结果为准</span>

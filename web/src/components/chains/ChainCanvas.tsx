@@ -37,7 +37,7 @@ function clamp(v: number, lo: number, hi: number): number {
 
 // 边类着色（与 chainGraph CHAIN_TYPE_META 同源语义；join 中性色固定，与箭头 marker 一致）。
 const DAG_EDGE_COLORS: Record<string, string> = {
-  flow: '#5b8ff6',
+  flow: 'var(--fn-color-brand)',
   then: '#3fb950',
   else: '#faad14',
   bypass: '#faad14',
@@ -48,7 +48,7 @@ const DAG_EDGE_COLORS: Record<string, string> = {
 // 运行态视觉：右上角状态点（颜色）+ 节点类名（边框/脉动/降透明）。
 // 导出供拓扑抽屉迷你轨道灯同源取色。
 export const RUN_STATE_VISUAL: Record<string, { color: string; label: string }> = {
-  running: { color: '#5b8ff6', label: '执行中' },
+  running: { color: 'var(--fn-color-brand)', label: '执行中' },
   succeeded: { color: '#3fb950', label: '成功' },
   approved: { color: '#3fb950', label: '已批准' },
   failed: { color: '#ff4d4f', label: '失败' },

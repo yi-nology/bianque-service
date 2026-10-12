@@ -1,5 +1,5 @@
 // 名称色块瓦片（市场/事件源等资产卡共用）：按名称哈希取底色+首字母，深色主题友好。
-const TILE_COLORS = ['#1677ff', '#13c2c2', '#722ed1', '#eb2f96', '#fa8c16', '#52c41a', '#2f54eb', '#faad14'];
+const TILE_COLORS = ['var(--fn-color-brand)', '#13c2c2', '#722ed1', '#eb2f96', '#fa8c16', '#52c41a', '#2f54eb', '#faad14'];
 
 function tileColor(name: string): string {
   let h = 0;

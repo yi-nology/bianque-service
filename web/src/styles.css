@@ -29,7 +29,7 @@ body {
 .report-md h1, .report-md h2 { font-size: 16px; margin: 8px 0 4px; }
 .report-md h3, .report-md h4 { font-size: 14px; margin: 8px 0 4px; }
 .report-md p, .report-md li { font-size: 13px; line-height: 1.7; }
-.report-md a { color: #5b8ff6; text-decoration: none; }
+.report-md a { color: var(--fn-color-brand); text-decoration: none; }
 .report-md a:hover { text-decoration: underline; }
 .report-md hr { border: none; border-top: 1px solid var(--border); margin: 10px 0; }
 .report-md img { max-width: 100%; border-radius: 6px; }
@@ -44,7 +44,7 @@ body {
 .report-md th { background: var(--bg-panel); font-weight: 600; text-align: left; white-space: nowrap; }
 .report-md tbody tr:nth-child(2n) { background: var(--bg-panel); }
 /* 任务列表勾选框跟品牌色 */
-.report-md li input[type='checkbox'] { accent-color: #5b8ff6; margin-right: 4px; }
+.report-md li input[type='checkbox'] { accent-color: var(--fn-color-brand); margin-right: 4px; }
 /* 内联 code 与代码块（components.pre 包 .bq-code 容器，右上角悬浮复制钮）。
    容器样式挂 .report-md pre 兜底（.bq-code 只补定位上下文与边距归零）。 */
 .report-md code {
@@ -146,31 +146,32 @@ body {
 }
 .report-md-typing > :last-child::after {
   content: '▍';
-  color: #1677ff;
+  color: var(--fn-color-brand);
   margin-left: 1px;
   animation: type-cursor 0.9s steps(1) infinite;
 }
 
-/* ── 双主题变量层：暗色为默认（:root），[data-theme='light'] 覆盖 ──
-   只变量化"深色底/浅灰字/深边框"这类在亮模式下失效的值；
-   品牌色（蓝/绿/金/红）及其淡底两模式共用，不进变量。 */
+/* ── 主题变量层（批三百一十八 octop 全面模仿）：旧变量名→--fn-* token 别名映射——
+   业务组件零改动继承 octop 色板与明暗（--fn-* 单源在 octop-tokens.css，随
+   html[data-theme]/[data-palette] 切换，:root 别名一次定义两模式动态解析）。
+   图表分类色与代码高亮是扁鹊自有语义面保留双模定义（c0 主色随品牌 token）。 */
 :root {
-  --border: #2c3245;
-  --sider-bg: #171717; /* 与 theme.ts darkTheme Layout.siderBg 同源：侧栏 sticky 分组头遮底用 */
-  --bg-terminal: rgba(0, 0, 0, 0.35);
-  --bg-panel: rgba(255, 255, 255, 0.04);
-  --bg-panel-soft: rgba(255, 255, 255, 0.02);
-  --bg-hover: rgba(255, 255, 255, 0.08);
-  --bg-nav-active: rgba(255, 255, 255, 0.10);
-  --bg-chart-tip: rgba(20, 20, 20, 0.92);
-  --grid-line: rgba(255, 255, 255, 0.08);
-  --grid-line-strong: rgba(255, 255, 255, 0.25);
-  --chart-bg: #141414; /* 饼图扇区间隙描边：与页面底色同源 */
-  --text-secondary: #8c8c8c;
-  --text-arg: #bfbfbf;
-  --text-strong: #d9d9d9;
-  /* 图表调色板（utils/charts.ts chartColor 单源引用）：暗色高亮饱和 */
-  --chart-c0: #5b8ff6;
+  --border: var(--fn-border-primary);
+  --sider-bg: var(--fn-sidebar-bg);
+  --bg-terminal: var(--fn-bg-code);
+  --bg-panel: var(--fn-bg-quaternary);
+  --bg-panel-soft: var(--fn-bg-secondary);
+  --bg-hover: var(--fn-fill-hover);
+  --bg-nav-active: var(--fn-sidebar-item-active-bg);
+  --bg-chart-tip: var(--fn-bg-elevated);
+  --grid-line: var(--fn-border-secondary);
+  --grid-line-strong: var(--fn-border-strong);
+  --chart-bg: var(--fn-bg-primary);
+  --text-secondary: var(--fn-text-secondary);
+  --text-arg: var(--fn-text-tertiary);
+  --text-strong: var(--fn-text-primary);
+  /* 图表调色板（utils/charts.ts chartColor 单源引用）：暗色高亮饱和；c0=品牌色 */
+  --chart-c0: var(--fn-color-brand);
   --chart-c1: #3fb950;
   --chart-c2: #fadb14;
   --chart-c3: #ff7a45;
@@ -187,22 +188,7 @@ body {
 }
 
 [data-theme='light'] {
-  --border: #d9d9d9;
-  --sider-bg: #f9f9f9; /* 与 theme.ts lightTheme Layout.siderBg 同源 */
-  --bg-terminal: rgba(0, 0, 0, 0.04);
-  --bg-panel: rgba(0, 0, 0, 0.03);
-  --bg-panel-soft: rgba(0, 0, 0, 0.02);
-  --bg-hover: rgba(0, 0, 0, 0.05);
-  --bg-nav-active: rgba(0, 0, 0, 0.07);
-  --bg-chart-tip: rgba(255, 255, 255, 0.95);
-  --grid-line: rgba(0, 0, 0, 0.1);
-  --grid-line-strong: rgba(0, 0, 0, 0.25);
-  --chart-bg: #ffffff;
-  --text-secondary: #595959;
-  --text-arg: #595959;
-  --text-strong: #262626;
-  /* 亮色取深一档（白底对比度），色相与暗色同族可辨 */
-  --chart-c0: #2f7de1;
+  /* 亮色取深一档（白底对比度），色相与暗色同族可辨；c0 随品牌 token 自动切 */
   --chart-c1: #389e0d;
   --chart-c2: #d4b106;
   --chart-c3: #d46b08;
@@ -215,6 +201,26 @@ body {
   --code-number: #953800;
   --code-func: #0550ae;
   --code-comment: #6e7781;
+}
+
+/* ── 全局细节（octop layout.css 配方移植）：细滚动条+过渡档位别名 ── */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--fn-text-quaternary) transparent;
+}
+*::-webkit-scrollbar {
+  width: 5px;
+  height: 5px;
+}
+*::-webkit-scrollbar-thumb {
+  background: var(--fn-text-quaternary);
+  border-radius: 9999px;
+}
+*::-webkit-scrollbar-thumb:hover {
+  background: var(--fn-text-tertiary);
+}
+*::-webkit-scrollbar-track {
+  background: transparent;
 }
 
 /* ── ChatGPT 式布局壳：常驻可折叠左侧栏 + 居中内容列 ──
@@ -432,7 +438,7 @@ body {
 
 /* 行聚焦环（div 无默认 focus 样式；offset 内缩避免贴边裁切） */
 .history-item:focus-visible {
-  outline: 2px solid #5b8ff6;
+  outline: 2px solid var(--fn-color-brand);
   outline-offset: -2px;
 }
 
@@ -648,7 +654,7 @@ body {
 }
 .welcome-prompts .ant-prompts-item:hover {
   transform: translateY(-1px);
-  border-color: #5b8ff6;
+  border-color: var(--fn-color-brand);
 }
 
 .welcome-box {
@@ -880,7 +886,7 @@ body {
   stroke-width: 1.6;
 }
 .dag-edge--flow path {
-  stroke: #5b8ff6;
+  stroke: var(--fn-color-brand);
   stroke-width: 2;
 }
 .dag-edge--then path {
@@ -1069,7 +1075,7 @@ body {
 }
 .sider-resize-handle:hover::after,
 .sider-resize-handle.dragging::after {
-  background: #5b8ff6;
+  background: var(--fn-color-brand);
 }
 body.sider-resizing {
   cursor: col-resize;
@@ -1086,7 +1092,7 @@ body.sider-resizing .ant-layout-sider {
   width: 7px;
   height: 7px;
   border-radius: 50%;
-  background: #5b8ff6;
+  background: var(--fn-color-brand);
   flex: none;
   margin-right: 6px;
   animation: history-run-pulse 1.6s ease-in-out infinite;
@@ -1141,7 +1147,7 @@ body.sider-resizing .ant-layout-sider {
   right: 0;
   bottom: 0;
   height: 44px;
-  background: linear-gradient(to bottom, transparent, rgba(22, 119, 255, 0.14));
+  background: linear-gradient(to bottom, transparent, color-mix(in srgb, var(--fn-color-brand) 14%, transparent));
   pointer-events: none;
 }
 
@@ -1248,7 +1254,7 @@ body.sider-resizing .ant-layout-sider {
   transition: opacity 0.15s ease, color 0.15s ease;
 }
 .thought-card:hover .thought-jump { opacity: 1; }
-.thought-jump:hover { color: #1677ff; opacity: 1; }
+.thought-jump:hover { color: var(--fn-color-brand); opacity: 1; }
 .thought-caret {
   flex: none;
   width: 0;
@@ -1351,7 +1357,7 @@ body.sider-resizing .ant-layout-sider {
   transition: transform 0.12s ease;
 }
 .topo-rail-dot:hover { transform: scale(1.4); }
-.topo-rail-dot.sel { box-shadow: 0 0 0 2px color-mix(in srgb, currentColor 40%, transparent); outline: 2px solid #5b8ff6; outline-offset: 1px; }
+.topo-rail-dot.sel { box-shadow: 0 0 0 2px color-mix(in srgb, currentColor 40%, transparent); outline: 2px solid var(--fn-color-brand); outline-offset: 1px; }
 .topo-rail-dot.pulse { animation: topo-rail-pulse 1.4s ease-in-out infinite; }
 @keyframes topo-rail-pulse {
   0%, 100% { box-shadow: 0 0 0 0 rgba(91, 143, 246, 0.5); }
@@ -1397,7 +1403,7 @@ body.sider-resizing .ant-layout-sider {
   border-radius: 4px;
 }
 .brain-item:hover {
-  background: rgba(22, 119, 255, 0.06);
+  background: color-mix(in srgb, var(--fn-color-brand) 6%, transparent);
 }
 @media (prefers-reduced-motion: reduce) {
   .brain-breath { animation: none; }

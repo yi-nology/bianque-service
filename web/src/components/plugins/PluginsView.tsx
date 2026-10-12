@@ -417,7 +417,7 @@ function Section({ title, children }: { title: string; children: React.ReactNode
 // ── 装配图（分层 SVG，零依赖）：插件包 → 组成四类 → 外部依赖（凭证前提/MCP 依赖按满足态着色）──
 
 const CAT_NODES: Array<{ key: 'experts' | 'skills' | 'mcp_manifests' | 'credential_types'; label: string; color: string }> = [
-  { key: 'experts', label: '专家', color: '#1677ff' },
+  { key: 'experts', label: '专家', color: 'var(--fn-color-brand)' },
   { key: 'skills', label: '技能', color: '#13c2c2' },
   { key: 'mcp_manifests', label: 'MCP 契约', color: '#722ed1' },
   { key: 'credential_types', label: '凭证类型', color: '#eb2f96' },
@@ -453,7 +453,7 @@ function AssemblyGraph({ p }: { p: PluginView }) {
         />
       ))}
       <g>
-        <rect x={W / 2 - 70} y={rootY} width={140} height={30} rx={6} fill="#1677ff" />
+        <rect x={W / 2 - 70} y={rootY} width={140} height={30} rx={6} fill="var(--fn-color-brand)" />
         <text x={W / 2} y={rootY + 20} textAnchor="middle" fill="#fff" fontSize={13} fontWeight={600}>
           {p.name}{p.version ? ` v${p.version}` : ''}
         </text>

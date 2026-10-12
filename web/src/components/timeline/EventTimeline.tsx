@@ -642,7 +642,7 @@ export function EventTimeline({ readonly = false }: { readonly?: boolean }) {
       color: 'blue',
       children: (
         <div className="fade-up">
-          <span style={{ fontSize: 12, display: 'inline-flex', alignItems: 'center', gap: 8, color: '#1677ff' }}>
+          <span style={{ fontSize: 12, display: 'inline-flex', alignItems: 'center', gap: 8, color: 'var(--fn-color-brand)' }}>
             <BianquePulse />
             已接收你的输入，正在唤醒新一轮编排…
           </span>

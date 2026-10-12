@@ -27,7 +27,7 @@ const PROMPT_ITEMS = [
   },
   {
     key: 'patrol',
-    icon: <ScanOutlined style={{ color: '#5b8ff6' }} />,
+    icon: <ScanOutlined style={{ color: 'var(--fn-color-brand)' }} />,
     label: '变更前巡检',
     description: '变更前巡检，检查系统健康状态并输出风险清单',
   },

@@ -469,8 +469,8 @@ export function BrainView({ onJump }: { onJump?: (ev: WireEvent) => void }) {
                 gap: 5,
                 fontSize: 12,
                 cursor: 'pointer',
-                color: showUnmapped ? '#1677ff' : 'var(--text-secondary)',
-                borderBottom: showUnmapped ? '1px solid #1677ff' : '1px dashed var(--border)',
+                color: showUnmapped ? 'var(--fn-color-brand)' : 'var(--text-secondary)',
+                borderBottom: showUnmapped ? '1px solid var(--fn-color-brand)' : '1px dashed var(--border)',
                 paddingBottom: 1,
               }}
             >
@@ -847,7 +847,7 @@ export function BrainView({ onJump }: { onJump?: (ev: WireEvent) => void }) {
                       <div
                         onClick={() => setGroupFull((m) => ({ ...m, [openKey]: true }))}
                         className="brain-item"
-                        style={{ fontSize: 11, color: '#1677ff', padding: '3px 0' }}
+                        style={{ fontSize: 11, color: 'var(--fn-color-brand)', padding: '3px 0' }}
                       >
                         展开余 {items.length - shown.length} 条…
                       </div>
@@ -1197,7 +1197,7 @@ function statusColor(status: string): string {
   return status === 'failed'
     ? STATUS_COLORS.error
     : status === 'running' || status === 'waiting_approval'
-      ? '#1677ff'
+      ? 'var(--fn-color-brand)'
       : status === 'succeeded'
         ? '#52c41a'
         : 'var(--text-secondary)';
@@ -1328,7 +1328,7 @@ function TimelineWaterfall({ model, playMs, onSeekMs }: { model: WaterfallModel;
               style={{ cursor: 'pointer' }}
               onClick={() => onSeekMs(l.startMs)}
             >
-              <text x={WF_PADL - 6} y={y + 11} textAnchor="end" fontSize={9} fontWeight={isCur ? 700 : 400} fill={isCur ? '#1677ff' : 'var(--text-secondary)'}>
+              <text x={WF_PADL - 6} y={y + 11} textAnchor="end" fontSize={9} fontWeight={isCur ? 700 : 400} fill={isCur ? 'var(--fn-color-brand)' : 'var(--text-secondary)'}>
                 {l.slug.split('/').pop()}
               </text>
               <rect
@@ -1339,7 +1339,7 @@ function TimelineWaterfall({ model, playMs, onSeekMs }: { model: WaterfallModel;
                 rx={3}
                 fill={color}
                 opacity={isCur ? 1 : 0.82}
-                stroke={isCur ? '#1677ff' : 'none'}
+                stroke={isCur ? 'var(--fn-color-brand)' : 'none'}
                 strokeWidth={isCur ? 1.6 : 0}
               >
                 <title>{`${l.slug} · ${l.status || '—'} · ${fmtDur(l.endMs - l.startMs)} · ${l.count} 事件${l.anomaly ? ' · 含链节' : ''}`}</title>
@@ -1354,7 +1354,7 @@ function TimelineWaterfall({ model, playMs, onSeekMs }: { model: WaterfallModel;
         })}
         {/* 回放游标：当前事件时刻（与 scrubber 双向联动——拖下面的滑杆这条会跟着走） */}
         {Number.isFinite(playMs) && playMs >= model.t0 && playMs <= model.t1 && (
-          <line x1={xOf(playMs)} x2={xOf(playMs)} y1={2} y2={H - 2} stroke="#1677ff" strokeWidth={1.4} opacity={0.9} pointerEvents="none" />
+          <line x1={xOf(playMs)} x2={xOf(playMs)} y1={2} y2={H - 2} stroke="var(--fn-color-brand)" strokeWidth={1.4} opacity={0.9} pointerEvents="none" />
         )}
         {model.lanesTotal > model.lanes.length && (
           <text x={WF_W - WF_PADR} y={yDens + WF_DENS_H} textAnchor="end" fontSize={9} fill="var(--text-secondary)">

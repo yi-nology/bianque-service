@@ -162,7 +162,7 @@ export function IntentRouteCard(props: {
     <Card size="small">
       <Space direction="vertical" size={2} style={{ width: '100%' }}>
         <Space wrap size={6}>
-          <AimOutlined style={{ color: '#5b8ff6' }} />
+          <AimOutlined style={{ color: 'var(--fn-color-brand)' }} />
           {shortTarget ? (
             <span style={{ fontSize: 13 }}>
               已路由到 <b>{shortTarget}</b> 专家
@@ -213,7 +213,7 @@ export function IntentRouteCard(props: {
         {guide && (
           <div style={{ marginTop: 4 }}>
             <Space size={6} align="baseline" wrap>
-              <ToolOutlined style={{ color: '#5b8ff6' }} />
+              <ToolOutlined style={{ color: 'var(--fn-color-brand)' }} />
               <Typography.Text style={{ fontSize: 13 }}>{guide.hint}</Typography.Text>
             </Space>
             <Space size={6} wrap style={{ marginTop: 6 }}>

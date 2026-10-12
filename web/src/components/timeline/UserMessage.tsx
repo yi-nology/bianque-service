@@ -143,8 +143,8 @@ export function UserMessage({
         }}
       >
         <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 2 }}>
-          <UserOutlined style={{ fontSize: 12, color: '#1677ff' }} />
-          <Typography.Text style={{ fontSize: 12, color: '#1677ff' }}>你</Typography.Text>
+          <UserOutlined style={{ fontSize: 12, color: 'var(--fn-color-brand)' }} />
+          <Typography.Text style={{ fontSize: 12, color: 'var(--fn-color-brand)' }}>你</Typography.Text>
           {stateTag}
           {time && (
             <Typography.Text type="secondary" style={{ fontSize: 11 }}>

@@ -1,43 +1,83 @@
-// antd 主题 token 唯一出处：亮/暗两套（暗色为默认——运维控制台气质 + 演示投影效果）。
-// 页面级颜色走 styles.css 的 CSS 变量层（--border 等，data-theme 切换）；
-// 这里只管 antd 组件的 algorithm 与 token。
+// antd 主题 token（批三百一十八 octop 全面模仿）：调色板×明暗双维——brandTokensFor
+// 产出色板 token（themePalettes.ts=octop 移植件，8 策展色板+custom WCAG 派生），
+// 暗色基础 token/组件覆盖照抄 octop App.tsx 配方（#0f1117 族+文字四级透明度+
+// colorFill 四级）。CSS 变量层（--fn-*，octop-tokens.css）与 antd token 层由同一
+// palette 状态驱动（themeStore 单源），双轨桥形态与 octop 同构。
+// 密度决策：fontSize 保留 13（octop 桌面 14）——运维台数据密度优先，外观模仿面在
+// 色板/圆角/阴影/气泡配方，字号是密度轴不是品牌轴。
 import { theme } from 'antd';
 import type { ThemeConfig } from 'antd';
 import type { CSSProperties } from 'react';
+import { brandTokensFor, DEFAULT_PALETTE, type ThemePalette } from './themePalettes';
 
-// ChatGPT 式布局配色：侧栏与内容区两块底色分层（暗色 171717/212121，亮色 f9f9f9/ffffff），
-// borderRadius 提到 10（欢迎台/输入台圆角气质）。
-export const darkTheme: ThemeConfig = {
-  algorithm: theme.darkAlgorithm,
-  token: {
-    colorPrimary: '#5b8ff6',
-    borderRadius: 10,
-    colorBgLayout: '#212121',
-    fontSize: 13,
-  },
-  components: {
-    Layout: {
-      headerBg: '#212121',
-      siderBg: '#171717',
-    },
-  },
-};
+export type ThemeMode = 'dark' | 'light';
 
-export const lightTheme: ThemeConfig = {
-  algorithm: theme.defaultAlgorithm,
-  token: {
-    colorPrimary: '#5b8ff6',
-    borderRadius: 10,
-    colorBgLayout: '#ffffff',
-    fontSize: 13,
-  },
-  components: {
-    Layout: {
-      headerBg: '#ffffff',
-      siderBg: '#f9f9f9',
+// buildTheme 按（明暗×调色板）产 antd 配置——main.tsx ConfigProvider 与设置页外观
+// 预览共用；缺省调色板=octop 默认 Elegant Rose。
+export function buildTheme(
+  mode: ThemeMode,
+  palette: ThemePalette = DEFAULT_PALETTE,
+  customColor?: string,
+): ThemeConfig {
+  const isDark = mode === 'dark';
+  const brandTokens = brandTokensFor(palette, isDark, customColor);
+  return {
+    algorithm: isDark ? theme.darkAlgorithm : theme.defaultAlgorithm,
+    token: {
+      borderRadius: 10,
+      fontSize: 13,
+      ...(isDark
+        ? {
+            // octop 暗色基础配方（App.tsx:79-106 照抄）
+            colorBgBase: '#0f1117',
+            colorTextBase: '#e7e7ed',
+            colorBgContainer: '#0f1117',
+            colorBgElevated: '#1a1c28',
+            colorBgLayout: '#0b0d14',
+            colorBgSpotlight: 'rgba(0, 0, 0, 0.85)',
+            colorBgMask: 'rgba(5, 5, 8, 0.80)',
+            colorBorder: 'rgba(255,255,255,0.08)',
+            colorBorderSecondary: 'rgba(255,255,255,0.05)',
+            colorText: 'rgba(255, 255, 255, 0.92)',
+            colorTextSecondary: 'rgba(255, 255, 255, 0.64)',
+            colorTextTertiary: 'rgba(255, 255, 255, 0.38)',
+            colorTextQuaternary: 'rgba(255, 255, 255, 0.22)',
+            colorFill: 'rgba(255, 255, 255, 0.06)',
+            colorFillSecondary: 'rgba(255, 255, 255, 0.04)',
+            colorFillTertiary: 'rgba(255, 255, 255, 0.03)',
+            colorFillQuaternary: 'rgba(255, 255, 255, 0.02)',
+            colorBgTextHover: 'rgba(255, 255, 255, 0.06)',
+            ...brandTokens,
+            boxShadow: '0px 4px 6px 0px rgba(0, 0, 0, 0.3)',
+            boxShadowSecondary:
+              '0px 12px 24px -16px rgba(0, 0, 0, 0.2), 0px 8px 40px 0px rgba(0, 0, 0, 0.3)',
+          }
+        : {
+            colorBgLayout: '#f5f6f8',
+            ...brandTokens,
+          }),
     },
-  },
-};
+    components: isDark
+      ? {
+          Modal: { headerBg: '#1a1c28', contentBg: '#1a1c28' },
+          Input: { colorBgBase: '#0f1117' },
+          InputNumber: { colorBgBase: '#0f1117' },
+          Select: { colorBgBase: '#0f1117', selectorBg: '#0f1117' },
+          DatePicker: { colorBgBase: '#0f1117' },
+          Segmented: { itemSelectedBg: '#1a1c28' },
+          Card: { colorBgContainer: '#161822' },
+          Tooltip: { colorBgSpotlight: '#424242' },
+          Layout: { headerBg: '#0f1117', siderBg: '#0f1117' },
+        }
+      : {
+          Layout: { headerBg: '#ffffff', siderBg: '#ffffff' },
+        },
+  };
+}
+
+// 兼容面：缺省调色板产物（存量 darkTheme/lightTheme 消费点不破；main.tsx 改走 buildTheme）。
+export const darkTheme: ThemeConfig = buildTheme('dark');
+export const lightTheme: ThemeConfig = buildTheme('light');
 
 // ── 步骤/审批状态 → 颜色 token（时间线节点、专家卡边框、状态图标/圆点共用的唯一出处）──
 // color=主色（图标/圆点填充），border=深色描边（卡片边框），preset=antd Timeline 预设色名。

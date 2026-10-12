@@ -8,7 +8,7 @@ const W = 120;
 const H = 30;
 const PAD_Y = 3;
 
-export function Sparkline({ points: pointsArg, color = '#5b8ff6' }: { points: number[]; color?: string }) {
+export function Sparkline({ points: pointsArg, color = 'var(--fn-color-brand)' }: { points: number[]; color?: string }) {
   // 空序列（接口未返回/窗口空）按两点平线渲染，占位不闪空。
   const points = pointsArg.length > 0 ? pointsArg : [0, 0];
   const gradientId = `bq-spark${useId().replace(/:/g, '')}`;

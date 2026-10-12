@@ -18,7 +18,7 @@ import { useExpertOptions } from '../../hooks/useExpertNames';
 
 // 图例：节点右上角状态点（与 ChainCanvas RUN_STATE_VISUAL 同色）。
 export const CHAIN_TOPOLOGY_LEGEND: { color: string; label: string }[] = [
-  { color: '#5b8ff6', label: '执行中' },
+  { color: 'var(--fn-color-brand)', label: '执行中' },
   { color: '#3fb950', label: '成功/已批准' },
   { color: '#9254de', label: '等待审批' },
   { color: '#faad14', label: '被拦降级' },

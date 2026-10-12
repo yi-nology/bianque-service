@@ -11,7 +11,7 @@ import type { WireEvent } from '../../types/domain';
 // skills_pinned/artifacts 三段静默丢渲染=温水漂移实锤〕，前端臆造段=死配置）。
 const SEGMENTS: { key: string; label: string; color: string }[] = [
   { key: 'soul', label: '平台灵魂', color: '#8c8c8c' },
-  { key: 'prompt', label: '专家提示', color: '#1677ff' },
+  { key: 'prompt', label: '专家提示', color: 'var(--fn-color-brand)' },
   { key: 'dispatch_roster', label: '可派名册', color: '#2f54eb' },
   { key: 'custom_instruction', label: '会话设定', color: '#d4380d' },
   { key: 'defense', label: '注入防线', color: '#fa541c' },

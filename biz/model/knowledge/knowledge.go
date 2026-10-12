@@ -301,6 +301,8 @@ type KnowledgeSearchReq struct {
 	Q string `thrift:"q,1" json:"q" query:"q"`
 	// topK 命中数；0=缺省 8
 	TopK int64 `thrift:"top_k,2" json:"top_k" query:"top_k"`
+	// 检索路（批三百一十五 R10 对拍）：hybrid（缺省）| vector | keyword
+	Mode *string `thrift:"mode,3,optional" json:"mode,omitempty" query:"mode"`
 }
 
 func NewKnowledgeSearchReq() *KnowledgeSearchReq {
@@ -318,9 +320,23 @@ func (p *KnowledgeSearchReq) GetTopK() (v int64) {
 	return p.TopK
 }
 
+var KnowledgeSearchReq_Mode_DEFAULT string
+
+func (p *KnowledgeSearchReq) GetMode() (v string) {
+	if !p.IsSetMode() {
+		return KnowledgeSearchReq_Mode_DEFAULT
+	}
+	return *p.Mode
+}
+
 var fieldIDToName_KnowledgeSearchReq = map[int16]string{
 	1: "q",
 	2: "top_k",
+	3: "mode",
+}
+
+func (p *KnowledgeSearchReq) IsSetMode() bool {
+	return p.Mode != nil
 }
 
 func (p *KnowledgeSearchReq) Read(iprot thrift.TProtocol) (err error) {
@@ -353,6 +369,14 @@ func (p *KnowledgeSearchReq) Read(iprot thrift.TProtocol) (err error) {
 		case 2:
 			if fieldTypeId == thrift.I64 {
 				if err = p.ReadField2(iprot); err != nil {
+					goto ReadFieldError
+				}
+			} else if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		case 3:
+			if fieldTypeId == thrift.STRING {
+				if err = p.ReadField3(iprot); err != nil {
 					goto ReadFieldError
 				}
 			} else if err = iprot.Skip(fieldTypeId); err != nil {
@@ -409,6 +433,17 @@ func (p *KnowledgeSearchReq) ReadField2(iprot thrift.TProtocol) error {
 	p.TopK = _field
 	return nil
 }
+func (p *KnowledgeSearchReq) ReadField3(iprot thrift.TProtocol) error {
+
+	var _field *string
+	if v, err := iprot.ReadString(); err != nil {
+		return err
+	} else {
+		_field = &v
+	}
+	p.Mode = _field
+	return nil
+}
 
 func (p *KnowledgeSearchReq) Write(oprot thrift.TProtocol) (err error) {
 	var fieldId int16
@@ -422,6 +457,10 @@ func (p *KnowledgeSearchReq) Write(oprot thrift.TProtocol) (err error) {
 		}
 		if err = p.writeField2(oprot); err != nil {
 			fieldId = 2
+			goto WriteFieldError
+		}
+		if err = p.writeField3(oprot); err != nil {
+			fieldId = 3
 			goto WriteFieldError
 		}
 	}
@@ -476,6 +515,25 @@ WriteFieldEndError:
 	return thrift.PrependError(fmt.Sprintf("%T write field 2 end error: ", p), err)
 }
 
+func (p *KnowledgeSearchReq) writeField3(oprot thrift.TProtocol) (err error) {
+	if p.IsSetMode() {
+		if err = oprot.WriteFieldBegin("mode", thrift.STRING, 3); err != nil {
+			goto WriteFieldBeginError
+		}
+		if err := oprot.WriteString(*p.Mode); err != nil {
+			return err
+		}
+		if err = oprot.WriteFieldEnd(); err != nil {
+			goto WriteFieldEndError
+		}
+	}
+	return nil
+WriteFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 3 begin error: ", p), err)
+WriteFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 3 end error: ", p), err)
+}
+
 func (p *KnowledgeSearchReq) String() string {
 	if p == nil {
 		return "<nil>"
@@ -491,6 +549,8 @@ type KnowledgeSearchView struct {
 	TotalDocs int64 `thrift:"total_docs,2" form:"total_docs" json:"total_docs" query:"total_docs"`
 	// topK 命中（score 降序）
 	Hits []*KnowledgeHitView `thrift:"hits,3,default,list<KnowledgeHitView>" form:"hits" json:"hits" query:"hits"`
+	// 实际检索路（降级不冒充——请求 vector 但向量面缺席=回显实有路）
+	ModeUsed *string `thrift:"mode_used,4,optional" form:"mode_used" json:"mode_used,omitempty" query:"mode_used"`
 }
 
 func NewKnowledgeSearchView() *KnowledgeSearchView {
@@ -512,10 +572,24 @@ func (p *KnowledgeSearchView) GetHits() (v []*KnowledgeHitView) {
 	return p.Hits
 }
 
+var KnowledgeSearchView_ModeUsed_DEFAULT string
+
+func (p *KnowledgeSearchView) GetModeUsed() (v string) {
+	if !p.IsSetModeUsed() {
+		return KnowledgeSearchView_ModeUsed_DEFAULT
+	}
+	return *p.ModeUsed
+}
+
 var fieldIDToName_KnowledgeSearchView = map[int16]string{
 	1: "enabled",
 	2: "total_docs",
 	3: "hits",
+	4: "mode_used",
+}
+
+func (p *KnowledgeSearchView) IsSetModeUsed() bool {
+	return p.ModeUsed != nil
 }
 
 func (p *KnowledgeSearchView) Read(iprot thrift.TProtocol) (err error) {
@@ -556,6 +630,14 @@ func (p *KnowledgeSearchView) Read(iprot thrift.TProtocol) (err error) {
 		case 3:
 			if fieldTypeId == thrift.LIST {
 				if err = p.ReadField3(iprot); err != nil {
+					goto ReadFieldError
+				}
+			} else if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		case 4:
+			if fieldTypeId == thrift.STRING {
+				if err = p.ReadField4(iprot); err != nil {
 					goto ReadFieldError
 				}
 			} else if err = iprot.Skip(fieldTypeId); err != nil {
@@ -635,6 +717,17 @@ func (p *KnowledgeSearchView) ReadField3(iprot thrift.TProtocol) error {
 	p.Hits = _field
 	return nil
 }
+func (p *KnowledgeSearchView) ReadField4(iprot thrift.TProtocol) error {
+
+	var _field *string
+	if v, err := iprot.ReadString(); err != nil {
+		return err
+	} else {
+		_field = &v
+	}
+	p.ModeUsed = _field
+	return nil
+}
 
 func (p *KnowledgeSearchView) Write(oprot thrift.TProtocol) (err error) {
 	var fieldId int16
@@ -652,6 +745,10 @@ func (p *KnowledgeSearchView) Write(oprot thrift.TProtocol) (err error) {
 		}
 		if err = p.writeField3(oprot); err != nil {
 			fieldId = 3
+			goto WriteFieldError
+		}
+		if err = p.writeField4(oprot); err != nil {
+			fieldId = 4
 			goto WriteFieldError
 		}
 	}
@@ -729,6 +826,25 @@ WriteFieldBeginError:
 	return thrift.PrependError(fmt.Sprintf("%T write field 3 begin error: ", p), err)
 WriteFieldEndError:
 	return thrift.PrependError(fmt.Sprintf("%T write field 3 end error: ", p), err)
+}
+
+func (p *KnowledgeSearchView) writeField4(oprot thrift.TProtocol) (err error) {
+	if p.IsSetModeUsed() {
+		if err = oprot.WriteFieldBegin("mode_used", thrift.STRING, 4); err != nil {
+			goto WriteFieldBeginError
+		}
+		if err := oprot.WriteString(*p.ModeUsed); err != nil {
+			return err
+		}
+		if err = oprot.WriteFieldEnd(); err != nil {
+			goto WriteFieldEndError
+		}
+	}
+	return nil
+WriteFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 4 begin error: ", p), err)
+WriteFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 4 end error: ", p), err)
 }
 
 func (p *KnowledgeSearchView) String() string {

@@ -25,7 +25,7 @@ const PRE_STYLE: React.CSSProperties = {
 
 // 思考/答复气泡的色调对（容器左边框+底色成对出现，单源防漂移）。
 const BUBBLE_TONE = {
-  thought: { border: '#5b8ff6', bg: 'rgba(91,143,246,0.06)' },
+  thought: { border: 'var(--fn-color-brand)', bg: 'color-mix(in srgb, var(--fn-color-brand) 6%, transparent)' },
   reply: { border: '#3fb950', bg: 'rgba(63,185,80,0.06)' },
 } as const;
 
@@ -191,7 +191,7 @@ function ToolCallRow({ obs }: { obs: Extract<ObservationVM, { type: 'tool-call' 
   return (
     <div>
       <Typography.Text className="mono" style={{ fontSize: 12 }}>
-        <ToolOutlined style={{ color: '#5b8ff6', marginRight: 4 }} />
+        <ToolOutlined style={{ color: 'var(--fn-color-brand)', marginRight: 4 }} />
         {obs.tool || 'tool'}
         {obs.agent && <span style={{ color: 'var(--text-secondary)' }}> · {obs.agent}</span>}
       </Typography.Text>
@@ -378,7 +378,7 @@ function ToolGroup({ pairs }: { pairs: { call: ObservationVM; result?: Observati
         style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer', userSelect: 'none' }}
         onClick={() => setOpen((o) => !o)}
       >
-        <ToolOutlined style={{ color: '#5b8ff6', fontSize: 12 }} />
+        <ToolOutlined style={{ color: 'var(--fn-color-brand)', fontSize: 12 }} />
         <Typography.Text style={{ fontSize: 12 }}>
           工具调用 ×{pairs.length}
         </Typography.Text>
@@ -490,7 +490,7 @@ function RoundBlock({ round }: { round: RoundVM }) {
         {round.calls.map((c, i) => (
           <div key={i}>
             <Typography.Text className="mono" style={{ fontSize: 12 }}>
-              <ToolOutlined style={{ color: '#5b8ff6', marginRight: 4 }} />
+              <ToolOutlined style={{ color: 'var(--fn-color-brand)', marginRight: 4 }} />
               {c.tool}
               {c.latencyMs !== undefined && (
                 <span style={{ color: 'var(--text-secondary)', fontSize: 11 }}> · {formatLatency(c.latencyMs)}</span>

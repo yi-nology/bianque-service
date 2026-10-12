@@ -67,7 +67,7 @@ function ThoughtCard({
   void tick;
 
   return (
-    <div className="thought-card fade-up" style={{ borderLeft: '3px solid #5b8ff6' }}>
+    <div className="thought-card fade-up" style={{ borderLeft: '3px solid var(--fn-color-brand)' }}>
       {/* 头是 role=button 的 div（不是 <button>）：右侧要放「在时间线中定位」真按钮，
           嵌套 button 既是非法 HTML 也会被浏览器剥掉内层 */}
       <div

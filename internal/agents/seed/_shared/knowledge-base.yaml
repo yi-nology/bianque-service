@@ -6,6 +6,11 @@ status: active
 temperature: 0.1
 max_iterations: 10
 prompt_file: _shared/prompts/knowledge-base.md
+# target_scope: none（扁鹊批次三百三十五追加二平台语义）：本专家工作对象是知识库
+# 语料（案例/手册/redhat-docs 官方文档），主机/集群锚点对其无意义——目标反问闸
+# （本机/远程主机/K8s 三选一）对「查案例/查手册」诉求是错域打断（215 实弹
+# sess-1012-jsupm92e：钉本专家仍被反问拦下，红帽文档引用链不可达）。
+target_scope: none
 tools:
 - server: platform
   allow: [search_knowledge]

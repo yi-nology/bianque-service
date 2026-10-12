@@ -145,11 +145,15 @@ def render_doc(r: dict, content: str, cap: int) -> tuple:
         guide.append("- 适用症状: " + "、".join(symptoms))
     if terms:
         guide.append("- 关键术语: " + ", ".join(terms))
+    # 出处行随导引块内联（追加二）：切块按标题分段，文头 blockquote 只保 chunk 0——
+    # 正文/命令块被单独召回时专家看不到 URL，CC-BY-SA 署名断链（215 实弹
+    # sess-1012-9n5mddpr：答案诚实声明「分块未存 URL，不编造链接」）。
+    guide.append(f"- 原文出处链接: {url}")
     parts.append("\n".join(guide) + "\n" if guide else "- 摘要: （无）\n")
     cmd = commands_block(r.get("commands"))
     if cmd:
         parts.append(cmd)
-    parts.append("## 原文正文（英文）\n\n" + body + "\n")
+    parts.append(f"## 原文正文（英文）\n\n> 出处: {url}\n\n" + body + "\n")
     if truncated:
         parts.append(
             f"\n> 截断说明: 原文超长（{len(content)} 字符），本语料保留前 {cap} 字符；"

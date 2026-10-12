@@ -72,6 +72,32 @@ struct McpGovernanceView {
     2: bool activated   (api.json="activated")
 }
 
+// MCP 主动探测（批次三百二十四，对标 octop probe 调试闭环）：真实建连 + tools/list，
+// 返回连接态与工具明细。此前清单页连接态=list 惰性探针被动推导（无主动探活钮）、
+// 工具只有名字+风险色（无描述无 schema）——后端原语 ProbeServerStatusDial 与 eino
+// Info 全在，只差透出。目录有缓存（agentkit 每连接仅首次线上 ListTools），重复探测廉价。
+struct McpProbeReq {
+    1: string name (api.json="name")
+}
+
+struct McpToolDetailView {
+    1: string name         (api.json="name")
+    2: string description  (api.json="description")
+    3: string risk         (api.json="risk")          // low|medium|high（注解推导；空=未注解）
+    4: string input_schema (api.json="input_schema")  // JSON Schema 原文（eino 类型化通道；空=取不到）
+}
+
+struct McpProbeView {
+    1: string name         (api.json="name")
+    2: string status       (api.json="status")       // connected|failed|unknown|authorization_required
+    3: string last_error   (api.json="last_error")
+    4: string failure_kind (api.json="failure_kind") // timeout|connection|protocol|unknown
+    5: i64 tool_count      (api.json="tool_count")
+    6: string auth_url     (api.json="auth_url")     // authorization_required 时的在途授权 URL
+    7: i64 elapsed_ms      (api.json="elapsed_ms")   // 探测耗时（建连+列举）
+    8: list<McpToolDetailView> tools (api.json="tools")
+}
+
 struct ListMcpView {
     1: list<McpServerView> servers (api.json="servers")
 }

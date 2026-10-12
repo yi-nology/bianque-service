@@ -5467,3 +5467,36 @@ func GetSessionSpillContent(ctx context.Context, c *app.RequestContext) {
 	}
 	mw.SuccessResp(c, view)
 }
+
+// ProbeMcpServer 主动探测（批次三百二十四，对标 octop probe 调试闭环）：真实建连
+// + tools/list，返回连接态/错误分类/授权 URL/耗时 + 工具明细（描述/风险级/输入
+// schema JSON）。管理面：真实建连耗资源，与启停/治理同闸 requireAdmin。预算 20s
+// 超时 ctx——stdio 慢启 server（npx 冷缓存实测 10s+）留足余量；前端 post 同步放宽。
+// @router /api/v1/mcp/probe [POST]
+func ProbeMcpServer(ctx context.Context, c *app.RequestContext) {
+	if !requireAdmin(ctx, c) {
+		return
+	}
+	var req mcp.McpProbeReq
+	if !bindReq(c, &req, "请求参数非法") {
+		return
+	}
+	pctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+	res, err := deps.Inventory.ProbeMCPServer(pctx, req.Name)
+	if err != nil {
+		mw.Fail(ctx, c, err)
+		return
+	}
+	view := &mcp.McpProbeView{
+		Name: req.Name, Status: res.Status, LastError: res.LastError,
+		FailureKind: res.FailureKind, ToolCount: int64(res.ToolCount),
+		AuthURL: res.AuthURL, ElapsedMs: res.ElapsedMs,
+	}
+	for _, t := range res.Tools {
+		view.Tools = append(view.Tools, &mcp.McpToolDetailView{
+			Name: t.Name, Description: t.Description, Risk: t.Risk, InputSchema: t.InputSchema,
+		})
+	}
+	mw.SuccessResp(c, view)
+}

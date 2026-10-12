@@ -65,6 +65,7 @@ vi.mock('../../api/inventory', () => ({
   listMcp: vi.fn(),
   setMcpEnabled: vi.fn(async () => ({})),
   setMcpGovernance: vi.fn(async () => ({ server: '', activated: false })),
+  probeMcp: vi.fn(),
 }));
 
 vi.mock('../../api/lineage', () => ({
@@ -94,6 +95,7 @@ import * as invApi from '../../api/inventory';
 import * as lineageApi from '../../api/lineage';
 const mocked = vi.mocked(invApi.listMcp);
 const mockedGov = vi.mocked(invApi.setMcpGovernance);
+const mockedProbe = vi.mocked(invApi.probeMcp);
 const mockedLineage = vi.mocked(lineageApi.getLineage);
 
 afterEach(() => {
@@ -193,5 +195,48 @@ describe('McpView 血缘入口（批次三百二十三）', () => {
     await waitFor(() => expect(mockedLineage).toHaveBeenCalledWith('sysprobe', 1));
     // 抽屉内容显形：焦点子图的专家节点（清单按钮面）
     expect(await screen.findByRole('button', { name: 'specialists/io-analysis' })).toBeTruthy();
+  });
+});
+
+describe('McpView 探测闭环（批次三百二十四）', () => {
+  it('点「探测」调 probeMcp，结果面板就地展开工具明细（描述+schema 折叠）', async () => {
+    mocked.mockImplementation(() => rows([]));
+    mockedProbe.mockResolvedValue({
+      name: 'sysprobe', status: 'connected', last_error: '', failure_kind: '',
+      tool_count: 2, auth_url: '', elapsed_ms: 1234,
+      tools: [
+        { name: 'list_analyzers', description: '列出可用分析器', risk: 'low', input_schema: '{"type":"object"}' },
+        { name: 'run_analyzers', description: '执行分析', risk: 'high', input_schema: '' },
+      ],
+    });
+    render(<AntApp><McpView /></AntApp>);
+    await waitFor(() => expect(screen.getAllByText('已连接').length).toBeGreaterThan(0));
+    // 每卡一个「探测」（antd 双汉字按钮插空格「探 测」）；首卡=baseRow sysprobe
+    const btns = screen.getAllByRole('button', { name: /探\s*测/ });
+    fireEvent.click(btns[0]);
+    await waitFor(() => expect(mockedProbe).toHaveBeenCalledWith('sysprobe'));
+    expect(await screen.findByText('探测结果')).toBeTruthy();
+    expect(screen.getByText(/1234ms/)).toBeTruthy();
+    expect(screen.getByText('列出可用分析器')).toBeTruthy();
+    expect(screen.getByText('执行分析')).toBeTruthy();
+    // schema 折叠面（原生 details/summary；仅有 input_schema 的工具出折叠）
+    expect(screen.getAllByText('输入 schema')).toHaveLength(1);
+    // 探测成功后清单 refetch（连接态随真实建连刷新）
+    await waitFor(() => expect(mocked).toHaveBeenCalledTimes(2));
+  });
+
+  it('探测失败：面板显形错误与失败归类，不抛全局异常', async () => {
+    mocked.mockImplementation(() => rows([]));
+    mockedProbe.mockResolvedValue({
+      name: 'sysprobe', status: 'failed', last_error: 'dial tcp 127.0.0.1:9999: connect: refused',
+      failure_kind: 'connection', tool_count: 0, auth_url: '', elapsed_ms: 3021, tools: [],
+    });
+    render(<AntApp><McpView /></AntApp>);
+    await waitFor(() => expect(screen.getAllByText('已连接').length).toBeGreaterThan(0));
+    fireEvent.click(screen.getAllByRole('button', { name: /探\s*测/ })[0]);
+    expect(await screen.findByText('探测结果')).toBeTruthy();
+    expect(screen.getByText(/dial tcp 127\.0\.0\.1:9999/)).toBeTruthy();
+    // 面板 Tag 与 failedRow（k8sgpt）卡片状态行同款「探活失败·connection」——双匹配为证
+    expect(screen.getAllByText('探活失败·connection').length).toBeGreaterThanOrEqual(2);
   });
 });

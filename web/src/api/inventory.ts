@@ -6,6 +6,9 @@ import type {
   CreateSkillView,
   ListMcpView,
   ListSkillsView,
+  McpProbeReq,
+  McpProbeView,
+  McpToolDetailView,
   SetMcpGovernanceReq,
   SetSkillContentReq,
   SetSkillModeReq,
@@ -23,6 +26,9 @@ export type {
   CreateSkillView,
   ListMcpView,
   ListSkillsView,
+  McpProbeReq,
+  McpProbeView,
+  McpToolDetailView,
   SetSkillContentReq,
   SetSkillModeReq,
   SkillContentView,
@@ -50,6 +56,14 @@ export function getSkillContent(name: string): Promise<SkillContentView> {
 // MCP server 运行时启停：禁用=派发时工具不可见（Pool 进程不杀）；conf 层禁用不可运行时启用。
 export function setMcpEnabled(name: string, enabled: boolean): Promise<{ name: string; enabled: boolean }> {
   return post(`${BASE}/mcp/enabled`, { name, enabled });
+}
+
+// MCP 主动探测（批次三百二十四，对标 octop probe 调试闭环）：真实建连 + tools/list，
+// 返回连接态/耗时/错误分类/授权 URL + 工具明细（描述/风险级/输入 schema）。
+// 服务端 20s 预算（stdio 慢启 server npx 冷缓存实测 10s+）——客户端超时同步放宽 25s。
+export function probeMcp(name: string): Promise<McpProbeView> {
+  const body: McpProbeReq = { name };
+  return post(`${BASE}/mcp/probe`, body, 25_000);
 }
 
 // MCP 治理面（批次一百八十七）：包声明 server 激活位/凭证绑定 DB 覆盖——热生效

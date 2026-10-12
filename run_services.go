@@ -8,8 +8,10 @@ import (
 	cryptorand "crypto/rand"
 	"database/sql"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"net"
+	"sort"
 	"strings"
 	"time"
 
@@ -211,6 +213,63 @@ func setupInventory(rootCtx context.Context, cfg *conf.Config, db *gorm.DB, bus 
 			}
 		}
 		return st
+	})
+	// MCP 主动探测（批次三百二十四，对标 octop probe 调试闭环）：真实建连
+	//（ProbeServerStatusDial）+ 目录工具明细（pool.Tools → eino Info：描述/输入
+	// schema；风险级复用探测注解表）。目录有缓存（agentkit 每连接仅首次线上
+	// ListTools），重复探测廉价；OAuth 401 → authorization_required+授权 URL 与
+	// 惰性探针同口径（HandleAuthRequired 单源）。
+	inventory.SetMCPProbeProvider(func(ctx context.Context, server string) service.McpProbeResult {
+		start := time.Now()
+		p := poolFn()
+		if p == nil {
+			return service.McpProbeResult{Status: "unknown"}
+		}
+		st := mcpclient.ProbeServerStatusDial(ctx, p, server)
+		if st.Status == "failed" && oauthMgr != nil {
+			if url, ok := oauthMgr.HandleAuthRequired(server, st.Err); ok {
+				st.Status = "authorization_required"
+				st.AuthURL = url
+				st.LastError = ""
+				st.FailureKind = ""
+			}
+		}
+		res := service.McpProbeResult{
+			Status: st.Status, LastError: st.LastError, FailureKind: st.FailureKind,
+			ToolCount: st.ToolCount, AuthURL: st.AuthURL,
+			ElapsedMs: time.Since(start).Milliseconds(),
+		}
+		if st.Status != "connected" {
+			return res
+		}
+		// 工具明细：connected 才列举（失败面已由探测带回，不再叠加目录错误）。
+		tr, terr := p.Tools(ctx, []agentkitmcp.ToolSpec{{Server: server}})
+		if terr != nil {
+			return res // 调用方取消类错误：状态面已足够，明细放弃
+		}
+		if _, bad := tr.Failed[server]; bad {
+			return res // server 级失败被容忍进 Failed：connected 判定已在上游纠偏，此处防御
+		}
+		for _, t := range tr.Tools {
+			info, ierr := t.Info(ctx)
+			if ierr != nil || info == nil {
+				continue
+			}
+			d := service.McpToolDetail{Name: info.Name, Description: info.Desc, Risk: st.Risks[info.Name]}
+			if info.ParamsOneOf != nil {
+				if js, jerr := info.ParamsOneOf.ToJSONSchema(); jerr == nil && js != nil {
+					if raw, merr := json.Marshal(js); merr == nil {
+						d.InputSchema = string(raw)
+					}
+				}
+			}
+			res.Tools = append(res.Tools, d)
+		}
+		sort.Slice(res.Tools, func(i, j int) bool { return res.Tools[i].Name < res.Tools[j].Name })
+		if res.ToolCount == 0 {
+			res.ToolCount = len(res.Tools)
+		}
+		return res
 	})
 	inventory.SetReload(func() error { _, _, err := experts.Reload(rootCtx); return err })
 	// MCP 工具指标启动预播种（批次五十六 C 收尾）：带 label 的 Vec 指标首样本前

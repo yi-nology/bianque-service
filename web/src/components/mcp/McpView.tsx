@@ -12,7 +12,7 @@ import { App as AntApp, Alert, Button, Card, Modal, Popconfirm, Select, Space, S
 
 import * as invApi from '../../api/inventory';
 import { listCredentials } from '../../api/credentials';
-import type { McpServerView } from '../../types/api';
+import type { McpProbeView, McpServerView } from '../../types/api';
 import { useAssetNav } from '../../store/assetNavStore';
 import { useAssetFocus } from '../../hooks/useAssetFocus';
 import { errMsg } from '../../api/client';
@@ -66,6 +66,22 @@ export function McpView() {
   const [credOpts, setCredOpts] = useState<{ label: string; value: string }[]>([]);
   // 血缘抽屉（批次三百二十三）：焦点 server 名非空 = 打开装配血缘子图。
   const [lineageFocus, setLineageFocus] = useState<string | null>(null);
+
+  // 主动探测（批次三百二十四，对标 octop probe 调试闭环）：真实建连+目录明细。
+  // 探测成功后 refetch 清单——真实建连顺带刷新了惰性探针的连接态。
+  const [probing, setProbing] = useState<string | null>(null);
+  const [probeRes, setProbeRes] = useState<Record<string, McpProbeView>>({});
+  const probe = (r: McpServerView) => {
+    setProbing(r.name);
+    invApi
+      .probeMcp(r.name)
+      .then((v) => {
+        setProbeRes((m) => ({ ...m, [r.name]: v }));
+        fetchList();
+      })
+      .catch((e) => message.error(errMsg(e, '探测失败')))
+      .finally(() => setProbing(null));
+  };
   const openCredModal = (r: McpServerView) => {
     setCredRow(r);
     setCredSel(r.credentials ?? []);
@@ -216,7 +232,14 @@ export function McpView() {
                       去授权
                     </Button>
                   )}
+                  <Tooltip title="主动探测：真实建连并列举工具目录（描述/风险级/输入 schema）；stdio 慢启 server 可能需 10~20s">
+                    <Button size="small" style={{ height: 20, fontSize: 11, padding: '0 8px' }}
+                      loading={probing === r.name} onClick={() => probe(r)}>
+                      探测
+                    </Button>
+                  </Tooltip>
                 </div>
+                {probeRes[r.name] && <ProbePanel pr={probeRes[r.name]} />}
                 {r.status === 'failed' && !!r.last_error && (
                   <Typography.Text type="danger" style={{ fontSize: 11, display: 'block', marginBottom: 6 }}>
                     {r.last_error}
@@ -334,6 +357,90 @@ export function McpView() {
         </Modal>
         <LineageDrawer focus={lineageFocus} onClose={() => setLineageFocus(null)} />
       </Space>
+    </div>
+  );
+}
+
+// prettySchema JSON schema 原文美化（解析失败原样返回——展示面不丢信息）。
+function prettySchema(raw: string): string {
+  try {
+    return JSON.stringify(JSON.parse(raw), null, 2);
+  } catch {
+    return raw;
+  }
+}
+
+// ProbePanel 探测结果面板（批次三百二十四，对标 octop「探测成功就地展开工具清单」，
+// 比 octop 多一层：输入 schema 折叠可读——serverkit 时代起 schema 只在服务端自证，
+// 控制台首次可见）。状态+耗时+错误分类/授权入口 + 工具明细（描述/风险级/schema）。
+function ProbePanel({ pr }: { pr: McpProbeView }) {
+  const meta = STATUS_META[pr.status];
+  return (
+    <div
+      style={{
+        border: '1px solid var(--fn-border-tertiary, #f0f0f0)',
+        borderRadius: 8,
+        padding: '6px 8px',
+        marginBottom: 6,
+        background: 'var(--fn-bg-quaternary, rgba(0,0,0,0.02))',
+      }}
+    >
+      <Space size={6} wrap>
+        <Typography.Text strong style={{ fontSize: 11 }}>探测结果</Typography.Text>
+        {meta && (
+          <Tag color={meta.color} style={{ marginRight: 0, fontSize: 11 }}>
+            {meta.text}
+            {pr.status === 'failed' && pr.failure_kind ? `·${pr.failure_kind}` : ''}
+          </Tag>
+        )}
+        <Typography.Text type="secondary" style={{ fontSize: 11 }}>
+          {pr.elapsed_ms}ms · 目录 {pr.tool_count} 工具
+        </Typography.Text>
+        {pr.status === 'authorization_required' && pr.auth_url && (
+          <Button type="primary" size="small" style={{ height: 18, fontSize: 11, padding: '0 6px' }}
+            onClick={() => window.open(pr.auth_url, '_blank', 'noopener')}>
+            去授权
+          </Button>
+        )}
+      </Space>
+      {pr.status === 'failed' && pr.last_error && (
+        <Typography.Text type="danger" style={{ fontSize: 11, display: 'block', marginTop: 2 }}>
+          {pr.last_error}
+        </Typography.Text>
+      )}
+      {pr.tools.map((t) => (
+        <div key={t.name} style={{ fontSize: 11, marginTop: 4 }}>
+          <Space size={4}>
+            <Typography.Text code style={{ fontSize: 11 }}>{t.name}</Typography.Text>
+            {t.risk && (
+              <Tag color={RISK_COLOR[t.risk]} style={{ marginRight: 0, fontSize: 10, lineHeight: '16px' }}>
+                {t.risk}
+              </Tag>
+            )}
+          </Space>
+          {t.description && (
+            <Typography.Text type="secondary" style={{ fontSize: 11, display: 'block' }}>
+              {t.description}
+            </Typography.Text>
+          )}
+          {t.input_schema && (
+            <details style={{ marginTop: 2 }}>
+              <summary style={{ fontSize: 10, color: 'var(--fn-text-quaternary, #999)', cursor: 'pointer' }}>
+                输入 schema
+              </summary>
+              <pre
+                style={{
+                  fontSize: 10, margin: '2px 0 0', padding: 6,
+                  background: 'var(--fn-bg-container, #fff)', borderRadius: 6,
+                  maxHeight: 160, overflow: 'auto', whiteSpace: 'pre-wrap',
+                }}
+              >
+                {prettySchema(t.input_schema)}
+              </pre>
+            </details>
+          )}
+        </div>
+      ))}
     </div>
   );
 }

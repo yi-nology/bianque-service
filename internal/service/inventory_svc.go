@@ -35,6 +35,8 @@ type InventorySvc struct {
 	credMissing   func(types []string) []string
 	// statusFn MCP 连接态探针（批次五十六 B；main 注入池侧实现，可 nil）
 	statusFn MCPStatusProvider
+	// probeFn MCP 主动探测（批次三百二十四；main 注入池侧真实建连+工具明细实现，可 nil）
+	probeFn MCPProbeProvider
 	// govApply MCP 治理热生效（批次一百八十七；main 注入：重建有效视图→池换面→
 	// 更新 experts/inventory 视图→预播种→Resync；可 nil=未装配组合根的测试形态）
 	govApply func(ctx context.Context) error

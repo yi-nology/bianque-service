@@ -97,6 +97,38 @@ export interface McpGovernanceView {
   activated: boolean;
 }
 
+// MCP 主动探测（批次三百二十四，对标 octop probe 调试闭环）：真实建连 + tools/list，
+// 返回连接态与工具明细。此前清单页连接态=list 惰性探针被动推导（无主动探活钮）、
+// 工具只有名字+风险色（无描述无 schema）——后端原语 ProbeServerStatusDial 与 eino
+// Info 全在，只差透出。目录有缓存（agentkit 每连接仅首次线上 ListTools），重复探测廉价。
+export interface McpProbeReq {
+  name: string;
+}
+
+export interface McpToolDetailView {
+  name: string;
+  description: string;
+  // low|medium|high（注解推导；空=未注解）
+  risk: string;
+  // JSON Schema 原文（eino 类型化通道；空=取不到）
+  input_schema: string;
+}
+
+export interface McpProbeView {
+  name: string;
+  // connected|failed|unknown|authorization_required
+  status: string;
+  last_error: string;
+  // timeout|connection|protocol|unknown
+  failure_kind: string;
+  tool_count: number;
+  // authorization_required 时的在途授权 URL
+  auth_url: string;
+  // 探测耗时（建连+列举）
+  elapsed_ms: number;
+  tools: McpToolDetailView[];
+}
+
 export interface ListMcpView {
   servers: McpServerView[];
 }

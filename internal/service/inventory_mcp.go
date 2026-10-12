@@ -72,6 +72,47 @@ func (s *InventorySvc) SetMCPStatusProvider(fn MCPStatusProvider) {
 	s.statusFn = fn
 }
 
+// McpToolDetail 工具明细（探测面，批次三百二十四）：描述/风险级/输入 schema——
+// 清单页目录面只有名字+风险色，明细随主动探测（真实建连）取回。
+type McpToolDetail struct {
+	Name        string
+	Description string
+	Risk        string // low|medium|high（注解推导；空=未注解）
+	InputSchema string // JSON Schema 原文（eino ToJSONSchema；空=取不到）
+}
+
+// McpProbeResult 主动探测结果（ProbeMCPServer → handler 映射 wire 视图）。
+type McpProbeResult struct {
+	Status      string // connected|failed|unknown|authorization_required
+	LastError   string
+	FailureKind string
+	ToolCount   int
+	AuthURL     string
+	ElapsedMs   int64
+	Tools       []McpToolDetail // connected 且目录列举成功才非空
+}
+
+// MCPProbeProvider 主动探测注入（run_services 提供池侧实现：ProbeServerStatusDial
+// 真实建连 + pool.Tools 目录明细；nil=探测面未接线，返回 unknown 不报错）。
+type MCPProbeProvider func(ctx context.Context, server string) McpProbeResult
+
+// SetMCPProbeProvider 注入主动探测实现（批次三百二十四）。
+func (s *InventorySvc) SetMCPProbeProvider(fn MCPProbeProvider) { s.probeFn = fn }
+
+// ProbeMCPServer 主动探测（清单页「探测」按钮，批次三百二十四，对标 octop probe
+// 调试闭环）：未知 server 404 语义（名字打错是用户错误，与 SkillParts 同口径）；
+// 未接线探测=unknown 不报错（诊断面降级不阻断）。真实建连的预算由调用方 ctx 承担
+// （handler 包 20s 超时）——探测路径不自设内层超时，保持 ctx 直通语义。
+func (s *InventorySvc) ProbeMCPServer(ctx context.Context, server string) (McpProbeResult, error) {
+	if _, ok := s.mcpServers[server]; !ok {
+		return McpProbeResult{}, ekiterrors.NewNotFoundError("MCP server \"" + server + "\" 不存在")
+	}
+	if s.probeFn == nil {
+		return McpProbeResult{Status: "unknown"}, nil
+	}
+	return s.probeFn(ctx, server), nil
+}
+
 // PreseedMCPToolMetrics 启动期按血缘授予面预播种 MCP 工具指标 0 值序列（批次五十
 // 六 C 收尾）：带 label 的 Vec 指标在首个样本前不出现在 /metrics（client_golang
 // 语义），而工具面是确定部署清单——播种后 t0 即完整可见。只覆盖 enabled server 的

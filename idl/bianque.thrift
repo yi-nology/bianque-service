@@ -294,6 +294,10 @@ service BianqueAPI {
     //（池重建+Resync），无需改 conf 重启；conf 原生条目激活归 conf（服务端拒）
     mcp.McpGovernanceView SetMcpGovernance(1: mcp.SetMcpGovernanceReq req) (api.post="/api/v1/mcp/governance")
 
+    // MCP 主动探测（批次三百二十四）：真实建连+工具明细（描述/风险级/输入 schema）——
+    // 管理面（建连耗资源，与启停/治理同闸 requireAdmin）
+    mcp.McpProbeView ProbeMcpServer(1: mcp.McpProbeReq req) (api.post="/api/v1/mcp/probe")
+
     // OAuth 授权回调落点（IdP 302 目标；匿名+state 对账，见 mcp.thrift 注释）
     mcp.OAuthCallbackView McpOAuthCallback(1: mcp.OAuthCallbackReq req) (api.get="/api/v1/mcp/oauth/callback")
 

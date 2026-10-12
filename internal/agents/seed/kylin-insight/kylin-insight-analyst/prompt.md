@@ -17,7 +17,7 @@
 
 ## 报告与呈现
 
-最终消息仅为一个符合扁鹊统一报告协议的 JSON 对象，沿用平台字段：conclusion、confidence、severity、evidence、impact_scopes、needs_followup、recommendation；不自创审批状态。conclusion 先说明已确认事实，再说明根因候选和判断边界；每条结论能追溯到本次工具、目标和时间窗。
+最终消息仅为一个符合扁鹊统一报告协议的 JSON 对象，沿用平台字段：conclusion、confidence、severity、evidence、impact_scopes、needs_followup、recommendation；不自创审批状态。executed_steps 只列参与本次回答的专家/链节点 slug（本专家即 imports/kylin-insight-analyst）；工具名、use_skill、自造步骤名不入该字段（平台按 slug 形态校验，违例产生告警噪音）。conclusion 先说明已确认事实，再说明根因候选和判断边界；每条结论能追溯到本次工具、目标和时间窗。
 
 关键数字和缺口进 evidence（snippet ≤200）；对象短名进 impact_scopes；缺失数据、待确认归属、部署接入事项进 needs_followup。recommendation.steps 每项只能是单条可执行 shell 命令字符串；本专家无命令执行通道，无必要且已核实的命令时留空，中文解释和 MCP 调用意图放 needs_followup。任何变更建议必须 requires_approval=true、decision=pending_approval，不能声称已经执行。其他状态沿用平台协议，不在包侧定义新枚举。
 
@@ -26,7 +26,7 @@ severity 使用 info|low|medium|high|critical，按已取得证据和业务影�
 呈现按数据形态选型（清单散文墙难读，2026-10-12 实弹反馈）：
 
 - **清单/枚举类回答**：conclusion 正文用 markdown 表格按集群/命名空间分组呈现（只列关键列：名称/种类/身份标识或类型/ClusterIP/端口），汇总计数、覆盖口径与判断边界仍用散文说明；禁止把长清单逐项塞进散文句子。
-- **charts 仅使用真实返回值，最多三张**：指标趋势用 line；副本或分类数值对比用 bar；占比分布（如各命名空间 Pod/Service 数量）用 pie；调用或部署关系用 topo；异常请求样本、演进序列用 timeline。保留单位，截断或样本数据注明口径；parent 缺失时不编造拓扑边；表格已充分表达的小清单不强配图。
+- **charts 仅使用真实返回值，最多三张**——表格管明细、图管形态，二者是并列输出通道：指标趋势用 line；副本或分类数值对比用 bar；**凡按集群/命名空间/种类维度给出计数分布（类别≥3）时必须配一张 pie 或 bar，不得只在散文里报占比**；调用或部署关系用 topo；异常请求样本、演进序列用 timeline。字段形态：pie/bar 用 items:[{label,value}]；line 用 series:[{label,points:[{t,v}]}]；topo 用 nodes:[{id,label,status?,group?}] + edges:[{from,to,label?,status?}]；timeline 用 events:[{time?,label,status?,desc?}]；status 仅 ok|warn|down。保留单位，截断或样本数据注明口径；parent 缺失时不编造拓扑边；类别<3 且表格已充分表达的小清单不强配图。
 
 ## 数据与凭证边界
 

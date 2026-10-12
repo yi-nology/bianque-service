@@ -1,4 +1,4 @@
-# kylin-insight — Kylin Insights 查询与诊断包（v0.1.2）
+# kylin-insight — Kylin Insights 查询与诊断包（v0.1.3）
 
 让扁鹊通过独立 MCP Gateway 消费 Insights 查询和诊断能力。一包内分两类职责：mcp-gateway-usage 负责调用规则，kylin-insight-diagnosis 负责业务方法；专家将二者组合。无 Gateway/Querier/Server 程序代码，不复制后端引擎。
 

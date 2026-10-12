@@ -1,5 +1,11 @@
 # CHANGELOG — kylin-insight
 
+## 0.1.3（2026-10-12）
+
+- charts 条款从「可选」升级「分布必配」：按集群/命名空间/种类维度的计数分布（类别≥3）必须配 pie/bar，不得只散文报占比（0.1.2 复测 sess-1012-v87m8md3：11 张表格落地但 charts=NULL，「ClusterIP 14/NodePort 9」仍是散文）；prompt 内给出五型图表字段形态逐字示例（items/series/nodes+edges/events，status 仅 ok|warn|down）。
+- executed_steps 纪律：只列专家/链节点 slug，工具名与自造步骤名不入（0.1.2 复测 report_validated 六连 warn 消音）。
+- 技能文件与十三工具契约零变更。
+
 ## 0.1.2（2026-10-12）
 
 - 呈现规约（215 实弹 sess-1012-nhafcx9a：57 Pod+23 Service 清单落成 4242 字散文墙）：清单/枚举类回答 conclusion 用分组 markdown 表格，数量分布进 charts（pie/bar/line/topo/timeline 形态映射补全），表格已充分表达的小清单不强配图。

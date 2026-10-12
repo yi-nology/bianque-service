@@ -53,6 +53,9 @@ export function KnowledgeView() {
   // 召回测试面
   const [q, setQ] = useState('');
   const [topK, setTopK] = useState(8);
+  // 检索路选择（批三百一十五 R10 对拍）：同题双路取样比 Top3 重合度——mode_used
+  // 回显实有路（请求 vector 但向量面缺席=回退实有路，标签不冒充）。
+  const [mode, setMode] = useState<string>('hybrid');
   const [data, setData] = useState<KnowledgeSearchView | null>(null);
   const [searching, setSearching] = useState(false);
 
@@ -90,10 +93,10 @@ export function KnowledgeView() {
       .catch(() => undefined);
   }, [role]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const runSearch = (query: string, k: number) => {
+  const runSearch = (query: string, k: number, m: string = mode) => {
     if (!query.trim()) return;
     setSearching(true);
-    void searchKnowledge(query, k)
+    void searchKnowledge(query, k, m)
       .then(setData)
       .catch((e) => message.error(errMsg(e, '检索失败')))
       .finally(() => setSearching(false));
@@ -206,6 +209,23 @@ export function KnowledgeView() {
             </Space.Compact>
             <Space style={{ marginTop: 8 }} align="center">
               <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                检索路
+              </Typography.Text>
+              <Segmented
+                size="small"
+                value={mode}
+                onChange={(v) => {
+                  const m = v as string;
+                  setMode(m);
+                  if (q.trim()) runSearch(q, topK, m);
+                }}
+                options={[
+                  { label: 'hybrid', value: 'hybrid' },
+                  { label: 'vector', value: 'vector' },
+                  { label: 'keyword', value: 'keyword' },
+                ]}
+              />
+              <Typography.Text type="secondary" style={{ fontSize: 12 }}>
                 命中数
               </Typography.Text>
               <Segmented
@@ -227,7 +247,20 @@ export function KnowledgeView() {
             <Alert type="info" showIcon style={{ marginTop: 12 }} message="知识库未启用" description="配置 etc/config-*.yaml 的 knowledge.dir 后重启即启用。" />
           )}
 
-          <Card size="small" title={q ? `「${q}」命中 ${data?.hits.length ?? 0} 条` : '输入检索词开始'} style={{ marginTop: 12 }}>
+          <Card
+            size="small"
+            title={
+              q
+                ? `「${q}」命中 ${data?.hits.length ?? 0} 条`
+                : '输入检索词开始'
+            }
+            extra={
+              data?.mode_used ? (
+                <Tag>{`实有路 ${data.mode_used}${data.mode_used !== mode ? '（请求路缺席已回退）' : ''}`}</Tag>
+              ) : undefined
+            }
+            style={{ marginTop: 12 }}
+          >
             {!q ? (
               <div style={{ display: 'grid', placeItems: 'center', padding: 24 }}>
                 <BianqueEmpty />

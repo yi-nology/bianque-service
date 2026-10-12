@@ -24,6 +24,8 @@ export interface KnowledgeSearchReq {
   q: string;
   // topK 命中数；0=缺省 8
   top_k: number;
+  // 检索路（批三百一十五 R10 对拍）：hybrid（缺省）| vector | keyword
+  mode?: string;
 }
 
 export interface KnowledgeSearchView {
@@ -33,6 +35,8 @@ export interface KnowledgeSearchView {
   total_docs: number;
   // topK 命中（score 降序）
   hits: KnowledgeHitView[];
+  // 实际检索路（降级不冒充——请求 vector 但向量面缺席=回显实有路）
+  mode_used?: string;
 }
 
 // 知识库运行形态与规模元信息（批次二百三十四状态显形面；行业对标 Dify 知识库设置+

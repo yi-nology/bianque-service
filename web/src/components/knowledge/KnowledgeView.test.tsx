@@ -91,7 +91,7 @@ describe('KnowledgeView', () => {
     expect(screen.getByText(/OOM 处理经验/)).toBeTruthy();
     expect(screen.getByText('0.8700')).toBeTruthy(); // 4 位小数（RRF/TF-IDF 小数量级，3 位截 0.000）
     expect(screen.getByText('内存排查')).toBeTruthy(); // heading 出处徽标
-    expect(sk).toHaveBeenCalledWith('OOM', 8); // topK 缺省 8 透传
+    expect(sk).toHaveBeenCalledWith('OOM', 8, 'hybrid'); // topK 缺省 8+路缺省 hybrid 透传（批三百一十五）
   });
 
   it('未启用降级说明', async () => {

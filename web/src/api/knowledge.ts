@@ -20,8 +20,11 @@ export type {
   KnowledgeStatusView,
 } from '../types/api';
 
-export function searchKnowledge(q: string, topK = 8): Promise<KnowledgeSearchView> {
-  return get(`${BASE}/knowledge/search?q=${encodeURIComponent(q)}&top_k=${topK}`);
+export function searchKnowledge(q: string, topK = 8, mode?: string): Promise<KnowledgeSearchView> {
+  // mode（批三百一十五 R10 对拍）：hybrid（缺省）| vector | keyword——回包 mode_used
+  // 回显实有路（降级不冒充）。
+  const m = mode ? `&mode=${encodeURIComponent(mode)}` : '';
+  return get(`${BASE}/knowledge/search?q=${encodeURIComponent(q)}&top_k=${topK}${m}`);
 }
 
 export function getKnowledgeStatus(): Promise<KnowledgeStatusView> {

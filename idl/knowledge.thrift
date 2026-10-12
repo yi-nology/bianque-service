@@ -16,12 +16,14 @@ struct KnowledgeHitView {
 struct KnowledgeSearchReq {
     1: string q      (api.query="q")      // 检索词（空=仅返回 enabled/total_docs 元信息）
     2: i64 top_k     (api.query="top_k")  // topK 命中数；0=缺省 8
+    3: optional string mode (api.query="mode") // 检索路（批三百一十五 R10 对拍）：hybrid（缺省）| vector | keyword
 }
 
 struct KnowledgeSearchView {
     1: bool enabled                    (api.json="enabled")  // 知识库是否可用
     2: i64 total_docs                  (api.json="total_docs") // 索引文档数（enabled 时有效）
     3: list<KnowledgeHitView> hits     (api.json="hits")     // topK 命中（score 降序）
+    4: optional string mode_used       (api.json="mode_used") // 实际检索路（降级不冒充——请求 vector 但向量面缺席=回显实有路）
 }
 
 // 知识库运行形态与规模元信息（批次二百三十四状态显形面；行业对标 Dify 知识库设置+

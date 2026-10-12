@@ -1414,6 +1414,7 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 	kbPlane := &bianquehandlers.KBMeta{
 		Backend:    kbBackend,
 		Milvus:     kbp.Milvus,
+		Local:      kbp.Local,
 		Rescan:     kbp.Rescan,
 		IndexFiles: kbp.IndexFiles,
 		EmbedModel: cfg.RAG.Embedding.Model,

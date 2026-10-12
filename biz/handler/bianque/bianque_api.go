@@ -1662,9 +1662,50 @@ func RunChain(ctx context.Context, c *app.RequestContext) {
 	mw.SuccessResp(c, &chain.RunChainView{SessionID: sess.SessionID})
 }
 
+// kbFaceLabel 装配形态→检索路名（mode_used 回显用）。
+func kbFaceLabel(kb rag.KnowledgeService) string {
+	switch kb.(type) {
+	case *rag.Hybrid:
+		return "hybrid"
+	case *rag.MilvusStore:
+		return "vector"
+	case *rag.Local:
+		return "keyword"
+	default:
+		return "custom"
+	}
+}
+
+// selectKBFace 检索路选择（批三百一十五 R10 对拍面）：mode=hybrid（缺省，装配形态）
+// | vector（Milvus 向量面）| keyword（TF-IDF 词料面）——KBMeta 三路同持纯路由选择；
+// 请求路不可用=回落实有路，**降级不冒充**（mode_used 回显实际路——对拍数据可信性
+// 靠诚实标注）。非法 mode 值报错不猜（对拍面静默错路=数据不可信）。
+func selectKBFace(def rag.KnowledgeService, plane *KBMeta, mode string) (rag.KnowledgeService, string, error) {
+	m := strings.ToLower(strings.TrimSpace(mode))
+	base := def
+	label := kbFaceLabel(def)
+	switch m {
+	case "", "hybrid":
+		return base, label, nil
+	case "vector":
+		if plane != nil && plane.Milvus != nil {
+			return plane.Milvus, "vector", nil
+		}
+		return base, label, nil // 向量面缺席：回落实有路如实回显
+	case "keyword":
+		if plane != nil && plane.Local != nil {
+			return plane.Local, "keyword", nil
+		}
+		return base, label, nil
+	default:
+		return nil, "", fmt.Errorf("非法 mode %q（可选 hybrid|vector|keyword）", mode)
+	}
+}
+
 // SearchKnowledge 知识检索（K2）：本机 rag.Local TF-IDF，与 platform/knowledge-base
 // agent 工具同源；knowledge/cases/ 飞轮归档经 Rescan 自动进索引。KB 未配置时
 // enabled=false（前端降级说明而非报错）。q 空=仅元信息。
+// mode（批三百一十五 R10 对拍面）：hybrid|vector|keyword 路选择，mode_used 回显实有路。
 // @router /api/v1/knowledge/search [GET]
 func SearchKnowledge(ctx context.Context, c *app.RequestContext) {
 	var req knowledge.KnowledgeSearchReq
@@ -1675,9 +1716,21 @@ func SearchKnowledge(ctx context.Context, c *app.RequestContext) {
 	if blockedShareReader(ctx, c) {
 		return
 	}
+	modeReq := ""
+	if req.Mode != nil {
+		modeReq = *req.Mode
+	}
+	kb, modeUsed, ferr := selectKBFace(deps.KB, deps.KBPlane, modeReq)
+	if ferr != nil {
+		mw.Fail(ctx, c, ferr)
+		return
+	}
 
 	resp := knowledge.NewKnowledgeSearchView()
-	resp.Enabled = deps.KB != nil
+	resp.Enabled = kb != nil
+	if mu := modeUsed; mu != "" {
+		resp.ModeUsed = &mu
+	}
 	if !resp.Enabled {
 		resp.Hits = []*knowledge.KnowledgeHitView{}
 		mw.SuccessResp(c, resp)
@@ -1690,7 +1743,7 @@ func SearchKnowledge(ctx context.Context, c *app.RequestContext) {
 	}
 	resp.Hits = []*knowledge.KnowledgeHitView{}
 	if strings.TrimSpace(req.Q) != "" {
-		chunks, rerr := deps.KB.Retrieve(ctx, req.Q, topK, nil)
+		chunks, rerr := kb.Retrieve(ctx, req.Q, topK, nil)
 		if rerr != nil {
 			mw.Fail(ctx, c, rerr)
 			return

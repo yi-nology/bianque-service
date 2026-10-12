@@ -82,6 +82,7 @@ var deps Deps
 type KBMeta struct {
 	Backend     string           // local|hybrid|milvus|disabled（状态显形）
 	Milvus      *rag.MilvusStore // 向量面（nil=无；删除/新建的向量同步条件执行）
+	Local       *rag.Local       // 词料面（TF-IDF；R10 对拍 mode=keyword 路，批三百一十五）
 	Rescan      func()           // 全量重扫（local 词料路毫秒级；milvus 全量重索引）
 	IndexFiles  func([]string)   // 增量索引（milvus 单文件+词料路重建；nil=local 缺省走 Rescan）
 	LocalRescan func()           // 词料路单路重建（hybrid 删除面用：只重扫 Local 不碰 milvus 全量重索引）

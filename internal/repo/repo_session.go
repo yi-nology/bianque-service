@@ -188,6 +188,24 @@ func ListEnabledKubeconfigNames(ctx context.Context, db *gorm.DB) ([]string, err
 	return names, err
 }
 
+// KubeconfigCredMeta kubeconfig 凭证候选行投影（批次三百三十：名称+标签 JSON 原文，
+// 供调度器拼集群反问选项的辅助提示；标签解析/截断归 engine 侧，repo 只取数）。
+type KubeconfigCredMeta struct {
+	Name   string
+	Labels string
+}
+
+// ListEnabledKubeconfigCreds 启用的 kubeconfig 凭证（名称+标签，name 升序=反问序号
+// 语义稳定，与 ListEnabledKubeconfigNames 同序同源）。
+func ListEnabledKubeconfigCreds(ctx context.Context, db *gorm.DB) ([]KubeconfigCredMeta, error) {
+	var rows []KubeconfigCredMeta
+	err := db.WithContext(ctx).Model(&model.Credential{}).
+		Select("name", "labels").
+		Where("type = ? AND enabled = ?", "kubeconfig", true).
+		Order("name").Scan(&rows).Error
+	return rows, err
+}
+
 // ListRecentSessionHosts 历史会话去重主机（最近优先）：目标确认「远程主机」反问的
 // 快捷候选。Raw+Pluck（GORM Group+Order 聚合排序两方言同构；Scan(&any) 会 panic 的
 // 坑见 memory——Pluck 到 []string 不走那条路）。

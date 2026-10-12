@@ -10,6 +10,7 @@ package scheduler
 
 import (
 	"context"
+	"encoding/json"
 	"regexp"
 	"strings"
 
@@ -133,25 +134,65 @@ func digitsOnly(s string) bool {
 	return true
 }
 
-// matchTargetCluster 回答点名集群凭证名（启用中的 kubeconfig 实例名做候选词面）。
-func matchTargetCluster(lower string, creds []string) string {
+// clusterCred 集群候选（批次三百三十）：凭证名 + 标签摘要提示。name 参与消解语义
+// （词面匹配/序号回指），hint 纯展示（反问卡选项的次级文案），二者严格分离。
+type clusterCred struct {
+	name string
+	hint string
+}
+
+// clusterHint 凭证 labels JSON（["研发","10.44.56.107","main_v4"]）→ 展示摘要
+// （「研发 · 10.44.56.107 · main_v4」）：空/非法 JSON/空数组一律返回空串（选项无
+// 次级文案，与旧形态一致）；40 rune 截断防长标签撑爆选项行与 pending_options 列。
+func clusterHint(labelsJSON string) string {
+	s := strings.TrimSpace(labelsJSON)
+	if s == "" {
+		return ""
+	}
+	var labels []string
+	if err := json.Unmarshal([]byte(s), &labels); err != nil {
+		return ""
+	}
+	parts := make([]string, 0, len(labels))
+	for _, l := range labels {
+		if l = strings.TrimSpace(l); l != "" {
+			parts = append(parts, l)
+		}
+	}
+	if len(parts) == 0 {
+		return ""
+	}
+	hint := strings.Join(parts, " · ")
+	if r := []rune(hint); len(r) > 40 {
+		hint = string(r[:39]) + "…"
+	}
+	return hint
+}
+
+// matchTargetCluster 回答点名集群凭证名（启用中的 kubeconfig 实例名做候选词面；
+// hint 不参与匹配——展示面不引入消解歧义）。
+func matchTargetCluster(lower string, creds []clusterCred) string {
 	for _, c := range creds {
-		if c != "" && agents.KeywordHit(lower, strings.ToLower(c)) {
-			return c
+		if c.name != "" && agents.KeywordHit(lower, strings.ToLower(c.name)) {
+			return c.name
 		}
 	}
 	return ""
 }
 
-// targetCreds 启用的 kubeconfig 凭证名（集群候选）。查询失败按空处理——反问退化为
-// 本机/主机两选项，不阻断路由。
-func (s *Scheduler) targetCreds(ctx context.Context, db *gorm.DB) []string {
-	names, err := repo.ListEnabledKubeconfigNames(ctx, db)
+// targetCreds 启用的 kubeconfig 凭证候选（名称+标签摘要）。查询失败按空处理——反问
+// 退化为 本机/主机两选项，不阻断路由。
+func (s *Scheduler) targetCreds(ctx context.Context, db *gorm.DB) []clusterCred {
+	rows, err := repo.ListEnabledKubeconfigCreds(ctx, db)
 	if err != nil {
 		s.logf("目标确认：集群候选查询失败: %v", err)
 		return nil
 	}
-	return names
+	creds := make([]clusterCred, 0, len(rows))
+	for _, r := range rows {
+		creds = append(creds, clusterCred{name: r.Name, hint: clusterHint(r.Labels)})
+	}
+	return creds
 }
 
 // recentHosts 历史会话去重主机（待主机名反问的快捷候选，免手打）。
@@ -166,7 +207,7 @@ func (s *Scheduler) recentHosts(ctx context.Context, db *gorm.DB) []string {
 
 // targetAskOptions 初问选项：本机 / 远程主机 / 集群凭证（≤3 个逐一列出可直接点选，
 // 多了收拢为一项进入待选集群态；零凭证不给集群项——反问只会在本机/主机间循环）。
-func targetAskOptions(creds []string) []ClarifyOption {
+func targetAskOptions(creds []clusterCred) []ClarifyOption {
 	opts := []ClarifyOption{
 		{Label: "本机（bianque 服务所在主机）"},
 		{Label: "远程 Linux 主机（SSH）"},
@@ -175,7 +216,7 @@ func targetAskOptions(creds []string) []ClarifyOption {
 	case len(creds) == 0:
 	case len(creds) <= 3:
 		for _, c := range creds {
-			opts = append(opts, ClarifyOption{Label: "K8s 集群「" + c + "」"})
+			opts = append(opts, ClarifyOption{Label: "K8s 集群「" + c.name + "」", Hint: c.hint})
 		}
 	default:
 		opts = append(opts, ClarifyOption{Label: "K8s 集群 / Pod（选择集群）"})
@@ -319,11 +360,11 @@ func (s *Scheduler) rewriteTargetClarify(dec *Decision, step targetStep) {
 // 唯一启用凭证直绑（无歧义，问了反而多余）；多凭证进待选集群态；零凭证带指引反问
 // （此前 ask 态答「集群」在零凭证下会静默逃逸回本机——用户诉求被吞，实弹审查发现）。
 func (s *Scheduler) targetK8sFlow(ctx context.Context, db *gorm.DB, dec *Decision, sess *model.Session,
-	creds []string, orig, wp string) targetStep {
+	creds []clusterCred, orig, wp string) targetStep {
 	switch {
 	case len(creds) == 1:
-		s.applyTargetEndpoint(ctx, db, sess, dec, "", creds[0], "K8s 语境 + 唯一启用集群「"+creds[0]+"」")
-		return targetStep{resolved: true, note: creds[0]}
+		s.applyTargetEndpoint(ctx, db, sess, dec, "", creds[0].name, "K8s 语境 + 唯一启用集群「"+creds[0].name+"」")
+		return targetStep{resolved: true, note: creds[0].name}
 	case len(creds) > 1:
 		return askTargetCluster(creds, orig, wp)
 	default:
@@ -549,8 +590,8 @@ func (s *Scheduler) resolveTargetStep(ctx context.Context, db *gorm.DB, sess *mo
 	case "cluster":
 		if n, ok := clarifykit.OrdinalIndex(lower); ok {
 			if n >= 1 && n <= len(creds) {
-				s.applyTargetEndpoint(ctx, db, sess, nil, "", creds[n-1], "选择集群凭证「"+creds[n-1]+"」")
-				return targetStep{resolved: true, note: creds[n-1]}
+				s.applyTargetEndpoint(ctx, db, sess, nil, "", creds[n-1].name, "选择集群凭证「"+creds[n-1].name+"」")
+				return targetStep{resolved: true, note: creds[n-1].name}
 			}
 			return targetStep{} // 序号越界：换话题逃逸
 		}
@@ -560,7 +601,7 @@ func (s *Scheduler) resolveTargetStep(ctx context.Context, db *gorm.DB, sess *mo
 
 // applyTargetOption 初问选项消解：按选项 label 语义分流——本机/集群直达消解，远程主机
 // 推进到待主机名态，集群收拢项推进到待选集群态。
-func (s *Scheduler) applyTargetOption(ctx context.Context, db *gorm.DB, sess *model.Session, label string, creds []string, orig, wp string) targetStep {
+func (s *Scheduler) applyTargetOption(ctx context.Context, db *gorm.DB, sess *model.Session, label string, creds []clusterCred, orig, wp string) targetStep {
 	switch {
 	case strings.HasPrefix(label, "本机"):
 		s.applyTargetEndpoint(ctx, db, sess, nil, "localhost", "", "选择「本机」")
@@ -593,11 +634,12 @@ func (s *Scheduler) askTargetHost(ctx context.Context, db *gorm.DB, orig, wp str
 		options:  opts, note: "目标=远程主机，待主机标识"}
 }
 
-// askTargetCluster 推进到待选集群态：选项=启用中的 kubeconfig 凭证。
-func askTargetCluster(creds []string, orig, wp string) targetStep {
+// askTargetCluster 推进到待选集群态：选项=启用中的 kubeconfig 凭证（批次三百三十：
+// 带凭证标签摘要 hint——「rd2 · 研发 · 10.44.56.107」形态，选集群不再靠猜名字）。
+func askTargetCluster(creds []clusterCred, orig, wp string) targetStep {
 	opts := make([]ClarifyOption, 0, len(creds))
 	for _, c := range creds {
-		opts = append(opts, ClarifyOption{Label: c})
+		opts = append(opts, ClarifyOption{Label: c.name, Hint: c.hint})
 	}
 	return targetStep{ask: true, pending: EncodePending(PendingState{Kind: pendingTarget, Stage: "cluster", Orig: orig, Plan: wp}),
 		question: "要诊断哪个集群？回复序号或集群名",

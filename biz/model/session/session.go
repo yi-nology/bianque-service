@@ -3535,7 +3535,7 @@ type SessionSummaryView struct {
 	TargetPending bool `thrift:"target_pending,12" form:"target_pending" json:"target_pending" query:"target_pending"`
 	// 目标反问问题文本（批次一百三十八待确认卡）
 	PendingQuestion *string `thrift:"pending_question,13,optional" form:"pending_question" json:"pending_question,omitempty" query:"pending_question"`
-	// 结构化选项 JSON 串（[{label,target}]，空=无卡）
+	// 结构化选项 JSON 串（[{label,target,hint}]，空=无卡）
 	PendingOptions *string `thrift:"pending_options,14,optional" form:"pending_options" json:"pending_options,omitempty" query:"pending_options"`
 	// 团队作用域（批次二百四十前端面；空=未挂团）
 	TeamSlug *string `thrift:"team_slug,15,optional" form:"team_slug" json:"team_slug,omitempty" query:"team_slug"`
@@ -4345,6 +4345,8 @@ func (p *SessionSummaryView) String() string {
 type PendingTargetOption struct {
 	Label  string  `thrift:"label,1" form:"label" json:"label" query:"label"`
 	Target *string `thrift:"target,2,optional" form:"target" json:"target,omitempty" query:"target"`
+	// 展示辅助提示（批次三百三十：集群凭证标签摘要；消解语义只认 label）
+	Hint *string `thrift:"hint,3,optional" form:"hint" json:"hint,omitempty" query:"hint"`
 }
 
 func NewPendingTargetOption() *PendingTargetOption {
@@ -4367,13 +4369,27 @@ func (p *PendingTargetOption) GetTarget() (v string) {
 	return *p.Target
 }
 
+var PendingTargetOption_Hint_DEFAULT string
+
+func (p *PendingTargetOption) GetHint() (v string) {
+	if !p.IsSetHint() {
+		return PendingTargetOption_Hint_DEFAULT
+	}
+	return *p.Hint
+}
+
 var fieldIDToName_PendingTargetOption = map[int16]string{
 	1: "label",
 	2: "target",
+	3: "hint",
 }
 
 func (p *PendingTargetOption) IsSetTarget() bool {
 	return p.Target != nil
+}
+
+func (p *PendingTargetOption) IsSetHint() bool {
+	return p.Hint != nil
 }
 
 func (p *PendingTargetOption) Read(iprot thrift.TProtocol) (err error) {
@@ -4406,6 +4422,14 @@ func (p *PendingTargetOption) Read(iprot thrift.TProtocol) (err error) {
 		case 2:
 			if fieldTypeId == thrift.STRING {
 				if err = p.ReadField2(iprot); err != nil {
+					goto ReadFieldError
+				}
+			} else if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		case 3:
+			if fieldTypeId == thrift.STRING {
+				if err = p.ReadField3(iprot); err != nil {
 					goto ReadFieldError
 				}
 			} else if err = iprot.Skip(fieldTypeId); err != nil {
@@ -4462,6 +4486,17 @@ func (p *PendingTargetOption) ReadField2(iprot thrift.TProtocol) error {
 	p.Target = _field
 	return nil
 }
+func (p *PendingTargetOption) ReadField3(iprot thrift.TProtocol) error {
+
+	var _field *string
+	if v, err := iprot.ReadString(); err != nil {
+		return err
+	} else {
+		_field = &v
+	}
+	p.Hint = _field
+	return nil
+}
 
 func (p *PendingTargetOption) Write(oprot thrift.TProtocol) (err error) {
 	var fieldId int16
@@ -4475,6 +4510,10 @@ func (p *PendingTargetOption) Write(oprot thrift.TProtocol) (err error) {
 		}
 		if err = p.writeField2(oprot); err != nil {
 			fieldId = 2
+			goto WriteFieldError
+		}
+		if err = p.writeField3(oprot); err != nil {
+			fieldId = 3
 			goto WriteFieldError
 		}
 	}
@@ -4529,6 +4568,25 @@ WriteFieldBeginError:
 	return thrift.PrependError(fmt.Sprintf("%T write field 2 begin error: ", p), err)
 WriteFieldEndError:
 	return thrift.PrependError(fmt.Sprintf("%T write field 2 end error: ", p), err)
+}
+
+func (p *PendingTargetOption) writeField3(oprot thrift.TProtocol) (err error) {
+	if p.IsSetHint() {
+		if err = oprot.WriteFieldBegin("hint", thrift.STRING, 3); err != nil {
+			goto WriteFieldBeginError
+		}
+		if err := oprot.WriteString(*p.Hint); err != nil {
+			return err
+		}
+		if err = oprot.WriteFieldEnd(); err != nil {
+			goto WriteFieldEndError
+		}
+	}
+	return nil
+WriteFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 3 begin error: ", p), err)
+WriteFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 3 end error: ", p), err)
 }
 
 func (p *PendingTargetOption) String() string {

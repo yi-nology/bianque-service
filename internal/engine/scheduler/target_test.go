@@ -34,10 +34,10 @@ func TestTargetCuesAndSignals(t *testing.T) {
 	if got := firstTargetIP("版本 v1.2.3 发布回滚"); got != "" {
 		t.Fatalf("三段版本号不应判为 IP: %q", got)
 	}
-	if got := matchTargetCluster("106 集群磁盘压力", []string{"106", "prod-cluster"}); got != "106" {
+	if got := matchTargetCluster("106 集群磁盘压力", cc("106", "prod-cluster")); got != "106" {
 		t.Fatalf("凭证名点名失败: %q", got)
 	}
-	if got := matchTargetCluster("看看 pod 日志", []string{"106"}); got != "" {
+	if got := matchTargetCluster("看看 pod 日志", cc("106")); got != "" {
 		t.Fatalf("未点名不应命中: %q", got)
 	}
 	// 主机名 token：运维最常见的字母开头词尾带数字命名（形状规则过判）。
@@ -97,12 +97,12 @@ func TestTargetK8sFlow(t *testing.T) {
 		t.Fatalf("零凭证应带指引反问: %+v", step)
 	}
 	// 多凭证：推进待选集群态。
-	step = s.targetK8sFlow(ctx, db, nil, sess, []string{"a", "b"}, "workflow/fault-diagnosis", "0")
+	step = s.targetK8sFlow(ctx, db, nil, sess, cc("a", "b"), "workflow/fault-diagnosis", "0")
 	if !step.ask || ParsePendingState(step.pending).Stage != "cluster" {
 		t.Fatalf("多凭证应推进待选集群态: %+v", step)
 	}
 	// 单凭证：直绑消解。
-	step = s.targetK8sFlow(ctx, db, nil, sess, []string{"106"}, "workflow/fault-diagnosis", "0")
+	step = s.targetK8sFlow(ctx, db, nil, sess, cc("106"), "workflow/fault-diagnosis", "0")
 	if !step.resolved || sess.Cluster != "106" {
 		t.Fatalf("单凭证应直绑: %+v cluster=%q", step, sess.Cluster)
 	}
@@ -280,11 +280,11 @@ func TestTargetAskOptions(t *testing.T) {
 	if got := targetAskOptions(nil); len(got) != 2 {
 		t.Fatalf("零凭证应只有本机/主机两项: %d", len(got))
 	}
-	opts := targetAskOptions([]string{"106", "prod"})
+	opts := targetAskOptions(cc("106", "prod"))
 	if len(opts) != 4 || !strings.HasPrefix(opts[2].Label, "K8s 集群「106」") {
 		t.Fatalf("少量凭证应逐一列出: %+v", opts)
 	}
-	if got := targetAskOptions([]string{"a", "b", "c", "d"}); len(got) != 3 ||
+	if got := targetAskOptions(cc("a", "b", "c", "d")); len(got) != 3 ||
 		!strings.HasPrefix(got[2].Label, "K8s 集群 / Pod") {
 		t.Fatalf("多凭证应收拢为一项: %+v", got)
 	}
@@ -872,5 +872,72 @@ func TestTargetEscapeSoftHandoff(t *testing.T) {
 	// ⑤ 降级装配（Reg 缺席）：不拦。
 	if New(Deps{}).targetEscapeMistarget(report, zentao) {
 		t.Fatal("Reg 缺席不判错域（降级行为）")
+	}
+}
+
+// cc clusterCred 候选构造辅助（批次三百三十：name+hint 分离后测试字面量收短）。
+func cc(names ...string) []clusterCred {
+	out := make([]clusterCred, 0, len(names))
+	for _, n := range names {
+		out = append(out, clusterCred{name: n})
+	}
+	return out
+}
+
+// TestClusterHint 凭证标签摘要（批次三百三十）：正常拼接 / 空与非法 JSON 空串 /
+// 空元素过滤 / 40 rune 截断。
+func TestClusterHint(t *testing.T) {
+	if got := clusterHint(`["研发","10.44.56.107","main_v4"]`); got != "研发 · 10.44.56.107 · main_v4" {
+		t.Fatalf("正常标签拼接错误: %q", got)
+	}
+	for _, in := range []string{"", "  ", "not-json", "[]", `[""," "]`, "null"} {
+		if got := clusterHint(in); got != "" {
+			t.Fatalf("输入 %q 应空串，got %q", in, got)
+		}
+	}
+	if got := clusterHint(`["甲","乙"]`); got != "甲 · 乙" {
+		t.Fatalf("空元素过滤失败: %q", got)
+	}
+	long := `["aaaaaaaaaaaaaaaaaaaa","bbbbbbbbbbbbbbbbbbbb","cccccccccccc"]`
+	got := clusterHint(long)
+	if r := []rune(got); len(r) != 40 || r[39] != '…' {
+		t.Fatalf("40 rune 截断失败: len=%d got=%q", len([]rune(got)), got)
+	}
+}
+
+// TestAskTargetClusterCarriesHint 待选集群态选项带 hint、Label 保持裸凭证名
+// （消解语义零变化：点选回传/序号/词面匹配都只认 Label）。
+func TestAskTargetClusterCarriesHint(t *testing.T) {
+	creds := []clusterCred{
+		{name: "rd2", hint: "研发 · 10.44.56.107"},
+		{name: "106", hint: ""},
+	}
+	step := askTargetCluster(creds, "specialists/k8s-health", "0")
+	if !step.ask || ParsePendingState(step.pending).Stage != "cluster" {
+		t.Fatalf("应推进待选集群态: %+v", step)
+	}
+	if len(step.options) != 2 {
+		t.Fatalf("选项数错误: %+v", step.options)
+	}
+	if step.options[0].Label != "rd2" || step.options[0].Hint != "研发 · 10.44.56.107" {
+		t.Fatalf("选项0 Label/Hint 错误: %+v", step.options[0])
+	}
+	if step.options[1].Label != "106" || step.options[1].Hint != "" {
+		t.Fatalf("无标签凭证不应有 hint: %+v", step.options[1])
+	}
+}
+
+// TestTargetAskOptionsHint 初问选项：逐一列出的集群项带 hint；收拢项与本机/主机项无
+// hint；hint 不参与词面消解（matchTargetCluster 只认凭证名）。
+func TestTargetAskOptionsHint(t *testing.T) {
+	opts := targetAskOptions([]clusterCred{{name: "rd2", hint: "研发 · 10.44.56.107"}})
+	if len(opts) != 3 || opts[2].Label != "K8s 集群「rd2」" || opts[2].Hint != "研发 · 10.44.56.107" {
+		t.Fatalf("集群项应带 hint: %+v", opts)
+	}
+	if opts[0].Hint != "" || opts[1].Hint != "" {
+		t.Fatalf("本机/主机项不应有 hint: %+v", opts)
+	}
+	if got := matchTargetCluster("研发集群看看", []clusterCred{{name: "rd2", hint: "研发 · 10.44.56.107"}}); got != "" {
+		t.Fatalf("hint 不应参与词面消解: %q", got)
 	}
 }

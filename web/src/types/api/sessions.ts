@@ -134,7 +134,7 @@ export interface SessionSummaryView {
   target_pending: boolean;
   // 目标反问问题文本（批次一百三十八待确认卡）
   pending_question?: string;
-  // 结构化选项 JSON 串（[{label,target}]，空=无卡）
+  // 结构化选项 JSON 串（[{label,target,hint}]，空=无卡）
   pending_options?: string;
   // 团队作用域（批次二百四十前端面；空=未挂团）
   team_slug?: string;
@@ -145,6 +145,8 @@ export interface SessionSummaryView {
 export interface PendingTargetOption {
   label: string;
   target?: string;
+  // 展示辅助提示（批次三百三十：集群凭证标签摘要；消解语义只认 label）
+  hint?: string;
 }
 
 export interface ListSessionsView {

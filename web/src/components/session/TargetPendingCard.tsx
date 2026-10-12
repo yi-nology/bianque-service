@@ -1,4 +1,4 @@
-// 目标反问待确认卡（批次一百三十八）：target_pending 且有结构化选项时，输入框上方
+// 目标反问待确认卡（批次一百三十八；三百三十加 hint 次级文案）：target_pending 且有结构化选项时，输入框上方
 // 渲染问题+可点选选项（点击即注入对应回复文本，走既有目标消解/序数消解）+逃生提示
 // （直接在输入框自由输入=换话题逃逸，引擎既有语义）。分享只读页用 ReadOnly 变体明示。
 import { Button, Tag, Typography } from 'antd';
@@ -55,6 +55,9 @@ export function TargetPendingCard({ session, readonly = false }: { session: Card
               onClick={() => void injectInput(session.session_id, o.label)}
             >
               {o.label}
+              {o.hint ? (
+                <span style={{ marginLeft: 6, fontSize: 11, opacity: 0.6 }}>{o.hint}</span>
+              ) : null}
             </Button>
           ))}
           <Typography.Text type="secondary" style={{ fontSize: 11 }}>

@@ -47,7 +47,7 @@ type storedLLMProfiles struct {
 	Roles    LLMRoles       `json:"roles"`
 }
 
-// ProfileView 档案视图（密钥只出 set/掩码）。
+// ProfileView 档案视图（密钥只出 set/掩码；生效来源显性化——批次三百二十二）。
 type ProfileView struct {
 	Name            string `json:"name"`
 	BaseURL         string `json:"base_url"`
@@ -59,6 +59,10 @@ type ProfileView struct {
 	MaxOutputTokens int    `json:"max_output_tokens"`
 	APIKeySet       bool   `json:"api_key_set"`
 	APIKeyMasked    string `json:"api_key_masked"`
+	// APIKeyEnvSet=该档案的环境变量名非空且当前已设置（env 遮蔽态的判据）。
+	APIKeyEnvSet bool `json:"api_key_env_set"`
+	// APIKeySource 生效密钥来源：env（环境变量供钥）| sealed（平台密封值）| none（无密钥）。
+	APIKeySource string `json:"api_key_source"`
 }
 
 // LLMSettings 设置页 LLM 视图：多档案 + 角色分配。
@@ -76,6 +80,22 @@ type TestLLMReq struct {
 	Model          string
 	APIKey         string
 	TimeoutSeconds int
+}
+
+// probeKeySource 探测所用密钥来源标注（批次三百二十二）：submitted=请求显式带了
+// 输入框明文（测的是未保存的新钥匙）；回落生效值时区分 env/sealed/none——前端据此
+// 标注「测的是哪把钥匙」，消除测试面与生效面割裂。
+func probeKeySource(reqKey string, envSet bool, effKey string) string {
+	if strings.TrimSpace(reqKey) != "" {
+		return "submitted"
+	}
+	if envSet {
+		return "env"
+	}
+	if effKey != "" {
+		return "sealed"
+	}
+	return "none"
 }
 
 // EffectiveLLM 单模型通道生效值（文件基座；Key=环境变量）。批次二百零三起仅文件基座
@@ -189,16 +209,25 @@ func (s *SettingsSvc) resolvePricing(ctx context.Context) (map[string]ModelPrice
 }
 
 // profileViews 档案视图装配（掩码/密钥有无判定单源：GetLLM 与 UpdateLLM 的保存后
-// 回显共用，字段增删只改这里）。
+// 回显共用，字段增删只改这里）。生效来源显性化（批次三百二十二）：env_set=档案
+// 环境变量名非空且当前已设置；source=env|sealed|none——遮蔽态必须在读面可见。
 func profileViews(profiles []ModelProfile, keys map[string]string) []ProfileView {
 	out := make([]ProfileView, 0, len(profiles))
 	for _, p := range profiles {
 		k := keys[p.Name]
+		envSet := p.APIKeyEnv != "" && os.Getenv(p.APIKeyEnv) != ""
+		source := "none"
+		if envSet {
+			source = "env"
+		} else if k != "" {
+			source = "sealed"
+		}
 		out = append(out, ProfileView{
 			Name: p.Name, BaseURL: p.BaseURL, APIKeyEnv: p.APIKeyEnv, Model: p.Model,
 			FallbackModel: p.FallbackModel, TimeoutSeconds: p.TimeoutSeconds,
 			ContextTokens: p.ContextTokens, MaxOutputTokens: p.MaxOutputTokens,
 			APIKeySet: k != "", APIKeyMasked: maskKey(k),
+			APIKeyEnvSet: envSet, APIKeySource: source,
 		})
 	}
 	return out
@@ -243,7 +272,8 @@ func (s *SettingsSvc) fastProfile(st storedLLMProfiles) ModelProfile {
 	return ModelProfile{}
 }
 
-// UpdateProfileReq 单档案提交（APIKey 写-only；空=保持该档案现有密封值）。
+// UpdateProfileReq 单档案提交（APIKey 写-only；空=保持该档案现有密封值；
+// APIKeyEnv 指向已设置的环境变量时提交新明文会被拒绝——见 checkEnvKeyShadow）。
 type UpdateProfileReq struct {
 	Name            string
 	BaseURL         string
@@ -334,6 +364,11 @@ func (s *SettingsSvc) UpdateLLM(ctx context.Context, req UpdateLLMReq) (*LLMSett
 
 	newProfiles, seen, err := normalizeLLMProfiles(req)
 	if err != nil {
+		return nil, err
+	}
+	// env 遮蔽显式拒绝（批次三百二十二，215 实弹在案）：先于一切写动作，保存请求
+	// 整体报错不落库——半程生效比拒绝更糟（原子序同「先重建后落库」纪律）。
+	if err := checkEnvKeyShadow(req.Profiles); err != nil {
 		return nil, err
 	}
 	// 角色模型策略门（批次八十七）：存档策略非空的角色，分配必须落在允许集内——
@@ -434,6 +469,23 @@ func (s *SettingsSvc) UpdateLLM(ctx context.Context, req UpdateLLMReq) (*LLMSett
 		},
 	})
 	return out, nil
+}
+
+// checkEnvKeyShadow env 遮蔽提交拒绝（批次三百二十二）：档案 api_key_env 指向的环境
+// 变量已设置时，生效 Key 优先级 env > 本次提交明文 > 密封旧值（resolveUpdateKeys/
+// profileKey 同序）——控制台提交的新密钥会被静默遮蔽：保存成功、密封落库，但运行链/
+// 掩码回显全用 env key；而「测试」按钮带输入框明文直打端点却能过，造成「测试过了
+// 保存没生效」的割裂假象（215 生产实弹：LLM 订阅失效换 key 自救全程无效）。写面
+// 拒绝不猜：报错给出双出路（清空档案环境变量名改走平台密封 / 更新服务器环境变量）。
+func checkEnvKeyShadow(profiles []UpdateProfileReq) error {
+	for _, p := range profiles {
+		env := strings.TrimSpace(p.APIKeyEnv)
+		if env != "" && os.Getenv(env) != "" && strings.TrimSpace(p.APIKey) != "" {
+			return fmt.Errorf("档案 %s：环境变量 %s 已设置，生效优先级高于本次提交的密钥，保存后新密钥不会生效（env 遮蔽）；请清空该档案的「Key 环境变量名」字段改用平台密封密钥，或直接更新服务器环境变量后重启容器",
+				strings.TrimSpace(p.Name), env)
+		}
+	}
+	return nil
 }
 
 // normalizeLLMProfiles 档案归一与基础校验（UpdateLLM 前段拆出）：至少一档、名非空
@@ -575,6 +627,8 @@ func (s *SettingsSvc) TestLLM(ctx context.Context, req TestLLMReq) (*LLMProbe, e
 	}
 	fallback := s.fastProfile(st)
 	fallbackKey := keys[fallback.Name]
+	fallbackEnvSet := fallback.APIKeyEnv != "" && os.Getenv(fallback.APIKeyEnv) != ""
+	keySource := probeKeySource(req.APIKey, fallbackEnvSet, fallbackKey)
 
 	baseURL := req.BaseURL
 	if baseURL == "" {
@@ -600,7 +654,7 @@ func (s *SettingsSvc) TestLLM(ctx context.Context, req TestLLMReq) (*LLMProbe, e
 		timeout = 30
 	}
 	if apiKey == "" || modelName == "" {
-		return &LLMProbe{OK: false, Error: "API Key 或模型名未配置"}, nil
+		return &LLMProbe{OK: false, Error: "API Key 或模型名未配置", KeySource: keySource}, nil
 	}
 
 	p, err := agentkitllm.NewOpenAIProvider(ctx, agentkitllm.OpenAIProviderConfig{
@@ -610,7 +664,7 @@ func (s *SettingsSvc) TestLLM(ctx context.Context, req TestLLMReq) (*LLMProbe, e
 		Timeout: time.Duration(timeout) * time.Second,
 	})
 	if err != nil {
-		return &LLMProbe{OK: false, Error: err.Error()}, nil
+		return &LLMProbe{OK: false, Error: err.Error(), KeySource: keySource}, nil
 	}
 	start := time.Now()
 	runCtx, cancel := context.WithTimeout(ctx, time.Duration(timeout)*time.Second)
@@ -618,9 +672,9 @@ func (s *SettingsSvc) TestLLM(ctx context.Context, req TestLLMReq) (*LLMProbe, e
 	resp, err := p.Model().Generate(runCtx, []*einoschema.Message{einoschema.UserMessage("连通性测试：只回复两个字「正常」")})
 	latency := time.Since(start).Milliseconds()
 	if err != nil {
-		return &LLMProbe{OK: false, LatencyMS: latency, Error: err.Error()}, nil
+		return &LLMProbe{OK: false, LatencyMS: latency, Error: err.Error(), KeySource: keySource}, nil
 	}
-	return &LLMProbe{OK: true, LatencyMS: latency, Reply: respContent(resp)}, nil
+	return &LLMProbe{OK: true, LatencyMS: latency, Reply: respContent(resp), KeySource: keySource}, nil
 }
 
 // respContent 提取回复文本（空安全）。

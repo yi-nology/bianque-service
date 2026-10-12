@@ -15,7 +15,7 @@ type LLMProfileView struct {
 	Name string `thrift:"name,1" form:"name" json:"name" query:"name"`
 	// OpenAI 兼容端点
 	BaseURL string `thrift:"base_url,2" form:"base_url" json:"base_url" query:"base_url"`
-	// Key 环境变量名（优先通道）
+	// Key 环境变量名（优先通道；已设置时提交新明文密钥会被写面拒绝）
 	APIKeyEnv string `thrift:"api_key_env,3" form:"api_key_env" json:"api_key_env" query:"api_key_env"`
 	// 该档模型名
 	Model string `thrift:"model,4" form:"model" json:"model" query:"model"`
@@ -31,6 +31,10 @@ type LLMProfileView struct {
 	APIKeySet bool `thrift:"api_key_set,9" form:"api_key_set" json:"api_key_set" query:"api_key_set"`
 	// 掩码展示（尾 4 位）
 	APIKeyMasked string `thrift:"api_key_masked,10" form:"api_key_masked" json:"api_key_masked" query:"api_key_masked"`
+	// 环境变量名非空且当前已设置（遮蔽态判据，批次三百二十二）
+	APIKeyEnvSet bool `thrift:"api_key_env_set,11" form:"api_key_env_set" json:"api_key_env_set" query:"api_key_env_set"`
+	// 生效密钥来源：env|sealed|none（显性化遮蔽态）
+	APIKeySource string `thrift:"api_key_source,12" form:"api_key_source" json:"api_key_source" query:"api_key_source"`
 }
 
 func NewLLMProfileView() *LLMProfileView {
@@ -80,6 +84,14 @@ func (p *LLMProfileView) GetAPIKeyMasked() (v string) {
 	return p.APIKeyMasked
 }
 
+func (p *LLMProfileView) GetAPIKeyEnvSet() (v bool) {
+	return p.APIKeyEnvSet
+}
+
+func (p *LLMProfileView) GetAPIKeySource() (v string) {
+	return p.APIKeySource
+}
+
 var fieldIDToName_LLMProfileView = map[int16]string{
 	1:  "name",
 	2:  "base_url",
@@ -91,6 +103,8 @@ var fieldIDToName_LLMProfileView = map[int16]string{
 	8:  "max_output_tokens",
 	9:  "api_key_set",
 	10: "api_key_masked",
+	11: "api_key_env_set",
+	12: "api_key_source",
 }
 
 func (p *LLMProfileView) Read(iprot thrift.TProtocol) (err error) {
@@ -187,6 +201,22 @@ func (p *LLMProfileView) Read(iprot thrift.TProtocol) (err error) {
 		case 10:
 			if fieldTypeId == thrift.STRING {
 				if err = p.ReadField10(iprot); err != nil {
+					goto ReadFieldError
+				}
+			} else if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		case 11:
+			if fieldTypeId == thrift.BOOL {
+				if err = p.ReadField11(iprot); err != nil {
+					goto ReadFieldError
+				}
+			} else if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		case 12:
+			if fieldTypeId == thrift.STRING {
+				if err = p.ReadField12(iprot); err != nil {
 					goto ReadFieldError
 				}
 			} else if err = iprot.Skip(fieldTypeId); err != nil {
@@ -331,6 +361,28 @@ func (p *LLMProfileView) ReadField10(iprot thrift.TProtocol) error {
 	p.APIKeyMasked = _field
 	return nil
 }
+func (p *LLMProfileView) ReadField11(iprot thrift.TProtocol) error {
+
+	var _field bool
+	if v, err := iprot.ReadBool(); err != nil {
+		return err
+	} else {
+		_field = v
+	}
+	p.APIKeyEnvSet = _field
+	return nil
+}
+func (p *LLMProfileView) ReadField12(iprot thrift.TProtocol) error {
+
+	var _field string
+	if v, err := iprot.ReadString(); err != nil {
+		return err
+	} else {
+		_field = v
+	}
+	p.APIKeySource = _field
+	return nil
+}
 
 func (p *LLMProfileView) Write(oprot thrift.TProtocol) (err error) {
 	var fieldId int16
@@ -376,6 +428,14 @@ func (p *LLMProfileView) Write(oprot thrift.TProtocol) (err error) {
 		}
 		if err = p.writeField10(oprot); err != nil {
 			fieldId = 10
+			goto WriteFieldError
+		}
+		if err = p.writeField11(oprot); err != nil {
+			fieldId = 11
+			goto WriteFieldError
+		}
+		if err = p.writeField12(oprot); err != nil {
+			fieldId = 12
 			goto WriteFieldError
 		}
 	}
@@ -564,6 +624,40 @@ WriteFieldBeginError:
 	return thrift.PrependError(fmt.Sprintf("%T write field 10 begin error: ", p), err)
 WriteFieldEndError:
 	return thrift.PrependError(fmt.Sprintf("%T write field 10 end error: ", p), err)
+}
+
+func (p *LLMProfileView) writeField11(oprot thrift.TProtocol) (err error) {
+	if err = oprot.WriteFieldBegin("api_key_env_set", thrift.BOOL, 11); err != nil {
+		goto WriteFieldBeginError
+	}
+	if err := oprot.WriteBool(p.APIKeyEnvSet); err != nil {
+		return err
+	}
+	if err = oprot.WriteFieldEnd(); err != nil {
+		goto WriteFieldEndError
+	}
+	return nil
+WriteFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 11 begin error: ", p), err)
+WriteFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 11 end error: ", p), err)
+}
+
+func (p *LLMProfileView) writeField12(oprot thrift.TProtocol) (err error) {
+	if err = oprot.WriteFieldBegin("api_key_source", thrift.STRING, 12); err != nil {
+		goto WriteFieldBeginError
+	}
+	if err := oprot.WriteString(p.APIKeySource); err != nil {
+		return err
+	}
+	if err = oprot.WriteFieldEnd(); err != nil {
+		goto WriteFieldEndError
+	}
+	return nil
+WriteFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 12 begin error: ", p), err)
+WriteFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 12 end error: ", p), err)
 }
 
 func (p *LLMProfileView) String() string {
@@ -1200,7 +1294,7 @@ type LLMProfileReq struct {
 	TimeoutSeconds  int32  `thrift:"timeout_seconds,6" form:"timeout_seconds" json:"timeout_seconds" query:"timeout_seconds"`
 	ContextTokens   int32  `thrift:"context_tokens,7" form:"context_tokens" json:"context_tokens" query:"context_tokens"`
 	MaxOutputTokens int32  `thrift:"max_output_tokens,8" form:"max_output_tokens" json:"max_output_tokens" query:"max_output_tokens"`
-	// 写-only；空=保持该档案现有密封值
+	// 写-only；空=保持该档案现有密封值；api_key_env 已设置时提交新明文=拒绝（env 遮蔽，批次三百二十二）
 	APIKey string `thrift:"api_key,9" form:"api_key" json:"api_key" query:"api_key"`
 	// 吊销该档案密封密钥（删密封行；env 通道仍在）
 	RevokeKey bool `thrift:"revoke_key,10" form:"revoke_key" json:"revoke_key" query:"revoke_key"`
@@ -2704,6 +2798,8 @@ type TestLLMView struct {
 	Reply string `thrift:"reply,3" form:"reply" json:"reply" query:"reply"`
 	// 失败原因（ok=false）
 	Error string `thrift:"error,4" form:"error" json:"error" query:"error"`
+	// 本次探测所用密钥来源：submitted|env|sealed|none（批次三百二十二，测的是哪把钥匙）
+	KeySource string `thrift:"key_source,5" form:"key_source" json:"key_source" query:"key_source"`
 }
 
 func NewTestLLMView() *TestLLMView {
@@ -2729,11 +2825,16 @@ func (p *TestLLMView) GetError() (v string) {
 	return p.Error
 }
 
+func (p *TestLLMView) GetKeySource() (v string) {
+	return p.KeySource
+}
+
 var fieldIDToName_TestLLMView = map[int16]string{
 	1: "ok",
 	2: "latency_ms",
 	3: "reply",
 	4: "error",
+	5: "key_source",
 }
 
 func (p *TestLLMView) Read(iprot thrift.TProtocol) (err error) {
@@ -2782,6 +2883,14 @@ func (p *TestLLMView) Read(iprot thrift.TProtocol) (err error) {
 		case 4:
 			if fieldTypeId == thrift.STRING {
 				if err = p.ReadField4(iprot); err != nil {
+					goto ReadFieldError
+				}
+			} else if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		case 5:
+			if fieldTypeId == thrift.STRING {
+				if err = p.ReadField5(iprot); err != nil {
 					goto ReadFieldError
 				}
 			} else if err = iprot.Skip(fieldTypeId); err != nil {
@@ -2860,6 +2969,17 @@ func (p *TestLLMView) ReadField4(iprot thrift.TProtocol) error {
 	p.Error = _field
 	return nil
 }
+func (p *TestLLMView) ReadField5(iprot thrift.TProtocol) error {
+
+	var _field string
+	if v, err := iprot.ReadString(); err != nil {
+		return err
+	} else {
+		_field = v
+	}
+	p.KeySource = _field
+	return nil
+}
 
 func (p *TestLLMView) Write(oprot thrift.TProtocol) (err error) {
 	var fieldId int16
@@ -2881,6 +3001,10 @@ func (p *TestLLMView) Write(oprot thrift.TProtocol) (err error) {
 		}
 		if err = p.writeField4(oprot); err != nil {
 			fieldId = 4
+			goto WriteFieldError
+		}
+		if err = p.writeField5(oprot); err != nil {
+			fieldId = 5
 			goto WriteFieldError
 		}
 	}
@@ -2967,6 +3091,23 @@ WriteFieldBeginError:
 	return thrift.PrependError(fmt.Sprintf("%T write field 4 begin error: ", p), err)
 WriteFieldEndError:
 	return thrift.PrependError(fmt.Sprintf("%T write field 4 end error: ", p), err)
+}
+
+func (p *TestLLMView) writeField5(oprot thrift.TProtocol) (err error) {
+	if err = oprot.WriteFieldBegin("key_source", thrift.STRING, 5); err != nil {
+		goto WriteFieldBeginError
+	}
+	if err := oprot.WriteString(p.KeySource); err != nil {
+		return err
+	}
+	if err = oprot.WriteFieldEnd(); err != nil {
+		goto WriteFieldEndError
+	}
+	return nil
+WriteFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 5 begin error: ", p), err)
+WriteFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 5 end error: ", p), err)
 }
 
 func (p *TestLLMView) String() string {

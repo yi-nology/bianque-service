@@ -21,13 +21,17 @@ import { FIELD_TIP, PLATFORM_FOOTNOTE } from './constants';
 let nextRowSeq = 1;
 const nextRowId = () => nextRowSeq++;
 
-type ProfileRow = LLMProfileReq & { api_key_set: boolean; api_key_masked: string; isNew: boolean; _id: number };
+type ProfileRow = LLMProfileReq & {
+  api_key_set: boolean; api_key_masked: string;
+  api_key_env_set: boolean; api_key_source: string; // 遮蔽态显性化（批次三百二十二）
+  isNew: boolean; _id: number;
+};
 type PriceRow = { name: string; input_per_m: number; output_per_m: number; _id: number };
 
 function toProfileRow(p: {
   name: string; base_url: string; api_key_env: string; model: string; fallback_model: string;
   timeout_seconds: number; context_tokens: number; max_output_tokens: number;
-  api_key_set: boolean; api_key_masked: string;
+  api_key_set: boolean; api_key_masked: string; api_key_env_set: boolean; api_key_source: string;
 }): ProfileRow {
   return { ...p, api_key: '', revoke_key: false, isNew: false, _id: nextRowId() };
 }
@@ -36,9 +40,19 @@ function emptyProfile(): ProfileRow {
   return {
     name: '', base_url: '', api_key_env: 'OPENAI_API_KEY', model: '', fallback_model: '',
     timeout_seconds: 0, context_tokens: 0, max_output_tokens: 0,
-    api_key: '', revoke_key: false, api_key_set: false, api_key_masked: '', isNew: true, _id: nextRowId(),
+    api_key: '', revoke_key: false, api_key_set: false, api_key_masked: '',
+    api_key_env_set: false, api_key_source: 'none', isNew: true, _id: nextRowId(),
   };
 }
+
+// 探测所用密钥来源标注（批次三百二十二）：「测试」按钮带输入框明文时测的是未保存的
+// 新钥匙，与生效钥匙（env/密封）区分——消除「测试过了保存没生效」的割裂假象。
+const KEY_SOURCE_LABEL: Record<string, string> = {
+  submitted: '探测使用：输入框新密钥（尚未保存）',
+  env: '探测使用：当前生效密钥（环境变量供钥）',
+  sealed: '探测使用：当前生效密钥（平台密封值）',
+  none: '探测使用：无密钥',
+};
 
 const ROLE_LABELS: { key: keyof LLMRolesView; label: string; hint: string; extra: string }[] = [
   { key: 'fast', label: '快速模型（切片）', hint: '意图分诊/日常问答/报告聚合——高频低延迟，走轻量快档', extra: '必选：引擎全部分诊与聚合走该档' },
@@ -96,7 +110,7 @@ export function LlmPane() {
     }
     setSaveBusy(true);
     void updateLLMSettings({
-      profiles: rows.map(({ api_key_set: _s, api_key_masked: _m, isNew: _n, ...p }) => p),
+      profiles: rows.map(({ api_key_set: _s, api_key_masked: _m, api_key_env_set: _e, api_key_source: _k, isNew: _n, ...p }) => p),
       roles,
       pricing: Object.fromEntries(priceRows.map((r) => [r.name, { input_per_m: r.input_per_m, output_per_m: r.output_per_m }])),
       pricing_set: true,
@@ -126,7 +140,7 @@ export function LlmPane() {
       base_url: r.base_url, model: r.model, api_key: r.api_key, timeout_seconds: r.timeout_seconds,
     })
       .then((result) => setProbe({ idx, result }))
-      .catch((e) => setProbe({ idx, result: { ok: false, latency_ms: 0, reply: '', error: errMsg(e, '探测请求失败') } }))
+      .catch((e) => setProbe({ idx, result: { ok: false, latency_ms: 0, reply: '', error: errMsg(e, '探测请求失败'), key_source: '' } }))
       .finally(() => setTestBusy(null));
   };
 
@@ -164,6 +178,11 @@ export function LlmPane() {
               <Space size={8}>
                 <Typography.Text strong>档案 {idx + 1}</Typography.Text>
                 {row.api_key_set && <Typography.Text type="secondary">密钥 {row.api_key_masked}</Typography.Text>}
+                {row.api_key_env_set && (
+                  <Typography.Text type="warning" style={{ fontSize: 11 }}>
+                    环境变量 {row.api_key_env} 供钥中
+                  </Typography.Text>
+                )}
                 {roles.fast === row.name && (
                   <Typography.Text type="secondary" style={{ fontSize: 11 }}>
                     （快速模型）
@@ -215,7 +234,10 @@ export function LlmPane() {
                 type={probe.result.ok ? 'success' : 'error'}
                 showIcon
                 message={probe.result.ok ? `连通正常（${probe.result.latency_ms}ms）` : `连通失败（${probe.result.latency_ms}ms）`}
-                description={probe.result.ok ? `模型回复：${probe.result.reply || '（空）'}` : probe.result.error}
+                description={[
+                  KEY_SOURCE_LABEL[probe.result.key_source] ?? '',
+                  probe.result.ok ? `模型回复：${probe.result.reply || '（空）'}` : probe.result.error,
+                ].filter(Boolean).join(' · ')}
               />
             )}
             <Row gutter={12}>
@@ -260,6 +282,14 @@ export function LlmPane() {
                   onChange={(e) => patchRow(idx, { api_key: e.target.value })}
                   style={{ marginTop: 4 }}
                 />
+                {row.api_key_env_set && row.api_key.trim() !== '' && (
+                  <Alert
+                    type="warning"
+                    showIcon
+                    style={{ marginTop: 6 }}
+                    message={`环境变量 ${row.api_key_env} 已设置，生效优先级高于此处输入——本次保存将被拒绝。如需改用平台密封密钥，请先清空「Key 环境变量名」字段再保存。`}
+                  />
+                )}
               </Col>
             </Row>
             <Row gutter={12} style={{ marginTop: 10 }}>
@@ -267,7 +297,7 @@ export function LlmPane() {
                 <Typography.Text type="secondary" style={{ fontSize: 12 }}>
                   <Space size={4}>
                     Key 环境变量名
-                    <Tooltip title="部署侧主通道：该档案优先从该环境变量读 Key；设置页保存的 Key 存密封值，env 未设时生效。">
+                    <Tooltip title="部署侧主通道：该档案优先从该环境变量读 Key。env 已设置时，此处提交的新密钥会被保存拒绝（防静默遮蔽）；env 未设时平台密封值生效。">
                       <QuestionCircleOutlined style={FIELD_TIP} />
                     </Tooltip>
                   </Space>

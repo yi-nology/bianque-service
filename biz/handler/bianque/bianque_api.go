@@ -1873,7 +1873,7 @@ func TestLLMSettings(ctx context.Context, c *app.RequestContext) {
 		return
 	}
 	mw.SuccessResp(c, &settings.TestLLMView{
-		Ok: v.OK, LatencyMs: v.LatencyMS, Reply: v.Reply, Error: v.Error,
+		Ok: v.OK, LatencyMs: v.LatencyMS, Reply: v.Reply, Error: v.Error, KeySource: v.KeySource,
 	})
 }
 
@@ -1893,6 +1893,7 @@ func toLLMSettingsView(v *service.LLMSettings) *settings.LLMSettingsView {
 			FallbackModel: p.FallbackModel, TimeoutSeconds: int32(p.TimeoutSeconds),
 			ContextTokens: int32(p.ContextTokens), MaxOutputTokens: int32(p.MaxOutputTokens),
 			APIKeySet: p.APIKeySet, APIKeyMasked: p.APIKeyMasked,
+			APIKeyEnvSet: p.APIKeyEnvSet, APIKeySource: p.APIKeySource,
 		})
 	}
 	return out

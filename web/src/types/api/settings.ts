@@ -9,7 +9,7 @@ export interface LLMProfileView {
   name: string;
   // OpenAI 兼容端点
   base_url: string;
-  // Key 环境变量名（优先通道）
+  // Key 环境变量名（优先通道；已设置时提交新明文密钥会被写面拒绝）
   api_key_env: string;
   // 该档模型名
   model: string;
@@ -25,6 +25,10 @@ export interface LLMProfileView {
   api_key_set: boolean;
   // 掩码展示（尾 4 位）
   api_key_masked: string;
+  // 环境变量名非空且当前已设置（遮蔽态判据，批次三百二十二）
+  api_key_env_set: boolean;
+  // 生效密钥来源：env|sealed|none（显性化遮蔽态）
+  api_key_source: string;
 }
 
 export interface LLMRolesView {
@@ -56,7 +60,7 @@ export interface LLMProfileReq {
   timeout_seconds: number;
   context_tokens: number;
   max_output_tokens: number;
-  // 写-only；空=保持该档案现有密封值
+  // 写-only；空=保持该档案现有密封值；api_key_env 已设置时提交新明文=拒绝（env 遮蔽，批次三百二十二）
   api_key: string;
   // 吊销该档案密封密钥（删密封行；env 通道仍在）
   revoke_key: boolean;
@@ -99,6 +103,8 @@ export interface TestLLMView {
   reply: string;
   // 失败原因（ok=false）
   error: string;
+  // 本次探测所用密钥来源：submitted|env|sealed|none（批次三百二十二，测的是哪把钥匙）
+  key_source: string;
 }
 
 // ── 治理与通知组（审批治理 / 诊断链与合议 / IM 推送；保存即经各 setter 热生效）──

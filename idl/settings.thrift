@@ -6,7 +6,7 @@
 struct LLMProfileView {
     1: string name                (api.json="name")                // 档案名=ID（不可改名）
     2: string base_url            (api.json="base_url")            // OpenAI 兼容端点
-    3: string api_key_env         (api.json="api_key_env")         // Key 环境变量名（优先通道）
+    3: string api_key_env         (api.json="api_key_env")         // Key 环境变量名（优先通道；已设置时提交新明文密钥会被写面拒绝）
     4: string model               (api.json="model")               // 该档模型名
     5: string fallback_model      (api.json="fallback_model")      // 同端点备档（空=不启用 failover）
     6: i32 timeout_seconds        (api.json="timeout_seconds")     // 单次请求超时（0=默认）
@@ -14,6 +14,8 @@ struct LLMProfileView {
     8: i32 max_output_tokens      (api.json="max_output_tokens")   // 输出上限（0=派生）
     9: bool api_key_set           (api.json="api_key_set")         // env 或密封值任一存在
     10: string api_key_masked     (api.json="api_key_masked")      // 掩码展示（尾 4 位）
+    11: bool api_key_env_set      (api.json="api_key_env_set")     // 环境变量名非空且当前已设置（遮蔽态判据，批次三百二十二）
+    12: string api_key_source     (api.json="api_key_source")      // 生效密钥来源：env|sealed|none（显性化遮蔽态）
 }
 
 struct LLMRolesView {
@@ -39,7 +41,7 @@ struct LLMProfileReq {
     6: i32 timeout_seconds        (api.json="timeout_seconds")
     7: i32 context_tokens         (api.json="context_tokens")
     8: i32 max_output_tokens      (api.json="max_output_tokens")
-    9: string api_key             (api.json="api_key")             // 写-only；空=保持该档案现有密封值
+    9: string api_key             (api.json="api_key")             // 写-only；空=保持该档案现有密封值；api_key_env 已设置时提交新明文=拒绝（env 遮蔽，批次三百二十二）
     10: bool revoke_key           (api.json="revoke_key")          // 吊销该档案密封密钥（删密封行；env 通道仍在）
 }
 
@@ -73,6 +75,7 @@ struct TestLLMView {
     2: i64 latency_ms             (api.json="latency_ms")
     3: string reply               (api.json="reply")               // 模型回复摘录（ok=true）
     4: string error               (api.json="error")               // 失败原因（ok=false）
+    5: string key_source          (api.json="key_source")          // 本次探测所用密钥来源：submitted|env|sealed|none（批次三百二十二，测的是哪把钥匙）
 }
 
 // ── 治理与通知组（审批治理 / 诊断链与合议 / IM 推送；保存即经各 setter 热生效）──

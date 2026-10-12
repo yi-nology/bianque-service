@@ -2,7 +2,7 @@
 // 多模型档案与角色分配回填/密钥掩码态/治理与通知三卡（spec 2026-09-20-console-settings-page）。
 // @vitest-environment jsdom
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
-import { cleanup, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import type { GovernanceSettingsView, LLMSettingsView } from '../../types/api';
 import { useAuthStore } from '../../store/authStore';
 import { SettingsView } from './SettingsView';
@@ -35,12 +35,12 @@ const fixt1: LLMSettingsView = {
     {
       name: 'fast-main', base_url: 'https://token-plan-cn.xiaomimimo.com/v1', api_key_env: 'OPENAI_API_KEY',
       model: 'mimo-v2.5-pro', fallback_model: '', timeout_seconds: 0, context_tokens: 0, max_output_tokens: 0,
-      api_key_set: false, api_key_masked: '',
+      api_key_set: false, api_key_masked: '', api_key_env_set: true, api_key_source: 'env',
     },
     {
       name: 'deep-r1', base_url: 'https://dashscope.example.com/compatible-mode/v1', api_key_env: 'DASHSCOPE_API_KEY',
       model: 'deepseek-r1', fallback_model: 'mimo-v2.5-pro', timeout_seconds: 300, context_tokens: 0, max_output_tokens: 0,
-      api_key_set: true, api_key_masked: '••••••••ab2f',
+      api_key_set: true, api_key_masked: '••••••••ab2f', api_key_env_set: false, api_key_source: 'sealed',
     },
   ],
   roles: { fast: 'fast-main', deep: 'deep-r1', judge: 'fast-main' },
@@ -132,5 +132,30 @@ describe('SettingsView', () => {
     (mockGet as ReturnType<typeof vi.fn>).mockResolvedValueOnce(real);
     renderSettings('model');
     expect(await screen.findByText('真实模型链运行中')).toBeTruthy();
+  });
+
+  // 批次三百二十二 env 遮蔽显性化：env 供钥档案必须自曝来源；键入新密钥时给出
+  // 「保存将被拒绝」的事前警示（215 实弹：静默遮蔽导致换 key 自救全程无效）。
+  it('env 遮蔽显性化：供钥来源标注 + 输入新密钥时拒绝警示', async () => {
+    renderSettings('model');
+    expect(await screen.findByText(/环境变量 OPENAI_API_KEY 供钥中/)).toBeTruthy();
+    // fast-main 无密封值 → 密钥输入框 placeholder 为 sk-...（deep-r1 是掩码态）
+    const keyInput = await screen.findByPlaceholderText('sk-...');
+    fireEvent.change(keyInput, { target: { value: 'sk-freshly-typed' } });
+    expect(await screen.findByText(/本次保存将被拒绝/)).toBeTruthy();
+    expect(await screen.findByText(/清空「Key 环境变量名」/)).toBeTruthy();
+  });
+
+  // 探测结果标注「测的是哪把钥匙」：输入框明文=submitted（未保存的新钥匙），
+  // 与生效钥匙（env/密封）区分——消除「测试过了保存没生效」割裂。
+  it('探测结果标注所用密钥来源', async () => {
+    const { testLLMSettings: mockTest } = await import('../../api/settings');
+    (mockTest as ReturnType<typeof vi.fn>).mockResolvedValueOnce({
+      ok: true, latency_ms: 42, reply: '正常', error: '', key_source: 'submitted',
+    });
+    renderSettings('model');
+    const testBtns = await screen.findAllByText('测试');
+    fireEvent.click(testBtns[0].closest('button')!);
+    expect(await screen.findByText(/输入框新密钥（尚未保存）/)).toBeTruthy();
   });
 });

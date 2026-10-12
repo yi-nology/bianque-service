@@ -919,6 +919,11 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 	spawnSink := func(sessionID string, stepID *uint64, typ, level string, payload map[string]any) {
 		sched.Publish(sessionID, "", stepID, typ, level, payload)
 	}
+	// 注入样采留痕（批三百一十六）：命中样本（构式序号+上下文片段）落 WARN 日志
+	// 供回灌评审——只计数不留样=词表演进无源；片段是潜在敌意文本，日志即评审面。
+	runner.OnInjectionSample = func(server, tool string, pattern int, snippet string) {
+		log.Warnf("[注入样采] server=%s tool=%s pattern=%d snippet=%q", server, tool, pattern, snippet)
+	}
 	// LLM 调用级重试留痕（批三百零七，挂账清偿轮）：429 退避重试此前在 RetryModel 内
 	// 静默——attempt_retried 只覆盖协议级，排障误读为模型重复劳动。归因从 ctx 读
 	//（Attribution），旁路调用无归因静默不发。

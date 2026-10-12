@@ -246,10 +246,25 @@ export function SessionHistory({ refresh }: { refresh: () => void }) {
               </Button>
             </div>
           ) : (
-            // 品牌空态（批次一百六十九）：与欢迎台/审批中心同源葫芦标，撤 antd 默认插图
-            <div style={{ padding: '20px 12px', textAlign: 'center' }}>
+            // 品牌空态（批次一百六十九）：与欢迎台/审批中心同源葫芦标，撤 antd 默认插图。
+            // 形态修（批次三百二十七，215 实机截图定案两缺陷）：①SVG 与文案 inline
+            // 同行——窄侧栏里文案被挤到葫芦右侧折行错位；②空态浮在高容器顶部、下方
+            // 大片死白。flex 纵列居中一并治：flex item 块化消同行，minHeight 100% 吃满
+            // 滚动容器剩余高垂直居中（内容超高时照常撑开滚动，不裁）。
+            <div
+              style={{
+                minHeight: '100%',
+                display: 'flex',
+                flexDirection: 'column',
+                alignItems: 'center',
+                justifyContent: 'center',
+                gap: 10,
+                padding: '20px 16px',
+                textAlign: 'center',
+              }}
+            >
               <BianqueEmpty />
-              <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+              <Typography.Text type="secondary" style={{ fontSize: 12, lineHeight: 1.7, maxWidth: 220 }}>
                 暂无会话：点上方「新会话」发起第一次对话
               </Typography.Text>
             </div>

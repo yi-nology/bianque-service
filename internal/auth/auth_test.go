@@ -346,3 +346,22 @@ func TestWecomCallbackAnonymousAllow(t *testing.T) {
 		}
 	}
 }
+
+// TestAnonymousPrefixesOAuthCallbacks 批三百一十七：IdP 302 回调落点豁免齐备回归钉——
+// cred 回调曾漏豁免（浏览器重定向裸 GET 被 401 断流，沙盘 authn 关不显形），此表钉死
+// 「后加 OAuth 回调必须进豁免清单」。
+func TestAnonymousPrefixesOAuthCallbacks(t *testing.T) {
+	need := []string{"/api/v1/mcp/oauth/callback", "/api/v1/credentials/oauth/callback", "/api/v1/auth/oidc/"}
+	for _, p := range need {
+		found := false
+		for _, pre := range anonymousPrefixes {
+			if p == pre {
+				found = true
+				break
+			}
+		}
+		if !found {
+			t.Fatalf("OAuth 回调豁免缺席（浏览器重定向裸 GET 必 401）: %s", p)
+		}
+	}
+}

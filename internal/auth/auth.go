@@ -49,16 +49,20 @@ const (
 // 抓出：A87 起存量，e2e 主实例 authn 关故从未显形）。
 // /api/v1/auth/login|register：登录/注册本身即获取身份的入口（豁免防鸡生蛋）。
 // /api/v1/shares/：只读分享 resolve 以 URL token 为凭据（匿名查看者的授权即 token 本身）。
-// /api/v1/mcp/oauth/callback：IdP 302 回调落点是裸 GET 不带 Bearer（批次五十六 C）——
-// CSRF 防护由 state 对账承担（单次+5min TTL+服务端持有 PKCE verifier），token 交换
-// 需服务端凭据，匿名可见不构成风险。
+// /api/v1/mcp/oauth/callback 与 /api/v1/credentials/oauth/callback：IdP 302 回调落点
+// 是裸 GET 不带 Bearer（批次五十六 C/批次一百九十七）——CSRF 防护由 state 对账承担
+// （单次+5min TTL+服务端持有 PKCE verifier），token 交换需服务端凭据，匿名可见不构成
+// 风险。**批三百一十七实弹补洞**：cred 回调（批一百九十七 后加）漏进豁免清单——正是
+// 下面「豁免清单漏后加入站面」反模式的又一实例（authn 部署上浏览器重定向前端到 401，
+// OAuth 流最后一步断；沙盘 fakeidp 全链过=authn 关故从未显形，A94d 同型）。
 // /api/v1/im/wecom/：企微回调机器面（批次一百六十补豁免）——GET 验证 URL 校验与 POST
 // 消息都由企微服务器发起，凭据语义=SHA1 验签+AES 解密（handler 侧恒时比对），与
 // alerts/webhook 同款「自带凭据机器面」；豁免缺席使 authn 部署上企微回调整体 401
 // （同批次一百一十二 /hooks 缺口同型：豁免清单漏了后加的入站机器面）。
 var anonymousPrefixes = []string{"/console", "/assets", "/health", "/healthz", "/readyz", "/ping", "/metrics", "/favicon.ico",
 	"/api/v1/alerts/webhook", "/api/v1/hooks/", "/api/v1/auth/login", "/api/v1/auth/register",
-	"/api/v1/shares/", "/api/v1/mcp/oauth/callback", "/api/v1/auth/oidc/", "/api/v1/im/wecom/"}
+	"/api/v1/shares/", "/api/v1/mcp/oauth/callback", "/api/v1/credentials/oauth/callback",
+	"/api/v1/auth/oidc/", "/api/v1/im/wecom/"}
 
 // Config 鉴权配置。
 type Config struct {
@@ -119,12 +123,12 @@ func (a *Authenticator) Middleware() app.HandlerFunc {
 			// 不强制登录模式：有 Bearer 就解析（成功注入身份供隔离面用），失败按匿名放行。
 			if token, ok := strings.CutPrefix(string(c.GetHeader("Authorization")), "Bearer "); ok && token != "" {
 				if claims, err := jwtmw.JWTParse(token); err == nil && claims["exp"] != nil {
-				sub, _ := claims["sub"].(string)
-				if sub != "" {
-					c.Set(OperatorContextKey, sub)
-					c.Set(RoleContextKey, a.resolveRole(sub, roleOf(claims, a.user)))
-					setShareSession(c, claims)
-				}
+					sub, _ := claims["sub"].(string)
+					if sub != "" {
+						c.Set(OperatorContextKey, sub)
+						c.Set(RoleContextKey, a.resolveRole(sub, roleOf(claims, a.user)))
+						setShareSession(c, claims)
+					}
 				}
 			}
 			c.Next(ctx)
@@ -163,10 +167,10 @@ func (a *Authenticator) Middleware() app.HandlerFunc {
 		if sub == "" {
 			sub = a.user
 		}
-	c.Set(OperatorContextKey, sub)
-	c.Set(RoleContextKey, a.resolveRole(sub, roleOf(claims, a.user)))
-	setShareSession(c, claims)
-	c.Next(ctx)
+		c.Set(OperatorContextKey, sub)
+		c.Set(RoleContextKey, a.resolveRole(sub, roleOf(claims, a.user)))
+		setShareSession(c, claims)
+		c.Next(ctx)
 	}
 }
 

@@ -67,6 +67,7 @@ export interface ThinkSpan {
 
 interface SessionState {
   sessions: SessionSummaryView[];
+  listFailCount: number; // 会话列表轮询连续失败次数（批次三百二十六）：成功清零；>0 时侧栏空态显降级警示而非误导「暂无会话」
   selectedId: string | null;
   session: SessionView | null;
   steps: StepView[];
@@ -186,6 +187,7 @@ export const useSessionStore = create<SessionState>((set, get) => {
       });
     },
     sessions: [],
+    listFailCount: 0,
     selectedId: null,
     session: null,
     steps: [],
@@ -214,9 +216,11 @@ export const useSessionStore = create<SessionState>((set, get) => {
     refreshSessions: () => {
       sessionsApi
         .listSessions()
-        .then((r) => set({ sessions: r.sessions }))
+        .then((r) => set({ sessions: r.sessions, listFailCount: 0 }))
         .catch(() => {
-          /* 401 由全局回调处理；轮询失败静默 */
+          // 401 由全局回调处理；轮询失败静默——但失败计数显形（批次三百二十六）：
+          // 主机高载/网络抖动期间静默吞错会让侧栏停在误导性的「暂无会话」空态。
+          set({ listFailCount: get().listFailCount + 1 });
         });
     },
 

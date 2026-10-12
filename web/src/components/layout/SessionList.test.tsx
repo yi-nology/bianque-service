@@ -48,7 +48,7 @@ const oldRow = fixture({ session_id: 's-old', case_id: 'c-old', title: '陈年�
 const waitingRow = fixture({ session_id: 's-wait', case_id: 'c-wait', title: '待审批会话', status: 'waiting_approval', updated_at: new Date().toISOString() });
 
 function seedStore(sessions: SessionSummaryView[], selectedId: string | null = null) {
-  useSessionStore.setState({ sessions, selectedId });
+  useSessionStore.setState({ sessions, selectedId, listFailCount: 0 });
 }
 
 describe('SessionHistory 侧栏会话历史', () => {
@@ -147,6 +147,35 @@ describe('SessionHistory 侧栏会话历史', () => {
     seedStore([]);
     render(<AntApp><SessionHistory refresh={() => {}} /></AntApp>);
     expect(screen.getByText(/暂无会话/)).toBeTruthy();
+  });
+
+  // 批次三百二十六：空态不得掩盖加载失败（215 swap 颠簸实弹——轮询超时被静默吞，
+  // 用户只见「暂无会话」误判平台无数据）。连续失败>0 时出降级警示+立即重试。
+  it('加载失败降级态：警示+重试钮，且不显「暂无会话」', () => {
+    seedStore([]);
+    useSessionStore.setState({ listFailCount: 3 });
+    const refresh = vi.fn();
+    render(<AntApp><SessionHistory refresh={refresh} /></AntApp>);
+    expect(screen.getByText(/会话列表加载失败（连续 3 次）/)).toBeTruthy();
+    expect(screen.queryByText(/暂无会话/)).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: /立即重试/ }));
+    expect(refresh).toHaveBeenCalledTimes(1);
+  });
+
+  // 失败计数契约：轮询失败累加、成功清零——降级态的判据单源在 store。
+  it('refreshSessions 失败计数：失败累加/成功清零', async () => {
+    const { listSessions } = await import('../../api/sessions');
+    (listSessions as ReturnType<typeof vi.fn>)
+      .mockRejectedValueOnce(new Error('host thrash'))
+      .mockRejectedValueOnce(new Error('host thrash'));
+    useSessionStore.setState({ listFailCount: 0 });
+    useSessionStore.getState().refreshSessions();
+    await vi.waitFor(() => expect(useSessionStore.getState().listFailCount).toBe(1));
+    useSessionStore.getState().refreshSessions();
+    await vi.waitFor(() => expect(useSessionStore.getState().listFailCount).toBe(2));
+    (listSessions as ReturnType<typeof vi.fn>).mockResolvedValueOnce({ sessions: [todayRow] });
+    useSessionStore.getState().refreshSessions();
+    await vi.waitFor(() => expect(useSessionStore.getState().listFailCount).toBe(0));
   });
 
   it('折叠组含选中会话：组头亮提示点 + aria 提示，展开后消失', () => {

@@ -8,7 +8,7 @@
 // 分组头可折叠（localStorage 持久化）；过滤中强制全展开（搜不到被折叠组里的匹配会误判「无结果」）。
 // 选中会话变化时 scrollIntoView 跟随（⌘K/深链/自动化回链打开的会话在列表里可见）；
 // 切页返回恢复上次滚动位置；`/` 全局聚焦过滤框，Esc 清空/交焦。
-import { App as AntApp, Badge, Button, Empty, Input, Modal, Popconfirm, Select, Tag, Tooltip, Typography } from 'antd';
+import { App as AntApp, Alert, Badge, Button, Empty, Input, Modal, Popconfirm, Select, Tag, Tooltip, Typography } from 'antd';
 import type { InputRef } from 'antd';
 import {
   DeleteOutlined,
@@ -69,6 +69,7 @@ let lastHistoryScrollTop = 0;
 
 export function SessionHistory({ refresh }: { refresh: () => void }) {
   const sessions = useSessionStore((s) => s.sessions);
+  const listFailCount = useSessionStore((s) => s.listFailCount);
   const selectedId = useSessionStore((s) => s.selectedId);
   const openSession = useAssetNav((s) => s.openSession);
   const [query, setQuery] = useState('');
@@ -229,13 +230,30 @@ export function SessionHistory({ refresh }: { refresh: () => void }) {
       </div>
       <div className="side-history-list" ref={listRef}>
         {sessions.length === 0 ? (
-          // 品牌空态（批次一百六十九）：与欢迎台/审批中心同源葫芦标，撤 antd 默认插图
-          <div style={{ padding: '20px 12px', textAlign: 'center' }}>
-            <BianqueEmpty />
-            <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-              暂无会话：点上方「新会话」发起第一次对话
-            </Typography.Text>
-          </div>
+          listFailCount > 0 ? (
+            // 降级空态（批次三百二十六）：轮询连续失败时「暂无会话」是谎言——
+            // 215 主机高载实弹：请求超时被静默吞，用户误判平台无数据。显形失败+手动重试。
+            <div style={{ padding: '20px 12px', textAlign: 'center' }}>
+              <Alert
+                type="warning"
+                showIcon
+                style={{ marginBottom: 8, textAlign: 'left' }}
+                message={`会话列表加载失败（连续 ${listFailCount} 次）`}
+                description="服务可能高载或网络不稳，后台仍在自动重试。"
+              />
+              <Button size="small" icon={<ReloadOutlined />} onClick={refresh}>
+                立即重试
+              </Button>
+            </div>
+          ) : (
+            // 品牌空态（批次一百六十九）：与欢迎台/审批中心同源葫芦标，撤 antd 默认插图
+            <div style={{ padding: '20px 12px', textAlign: 'center' }}>
+              <BianqueEmpty />
+              <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                暂无会话：点上方「新会话」发起第一次对话
+              </Typography.Text>
+            </div>
+          )
         ) : (
           <>
             {GROUP_ORDER.map((g) => {

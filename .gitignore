@@ -76,3 +76,4 @@ scripts/eval-golden/out/
 /bq-kbclean
 # 批次号领用台账工具二进制（cmd/bq-routecheck go build 产物）
 /bq-routecheck
+__pycache__/

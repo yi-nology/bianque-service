@@ -175,6 +175,13 @@ type Config struct {
 		Milvus  struct {
 			Address    string `yaml:"address"`    // host:port（compose 网络内 milvus:19530）
 			Collection string `yaml:"collection"` // 缺省 agentkit_knowledge
+			// MaxIndexFiles 向量面收录文件数上限（批次三百三十五：0/缺省=默认 500，
+			// 负值同缺省）。超限按修改时间取最近 N 个，其余由 Local TF-IDF 词料路
+			// 覆盖（hybrid 双路互补）。重扫已是增量形态（sha256 台账
+			// .milvus-index-state.json，未变文件零 embedding 调用）——上限只约束
+			// 首次建索引的一次性成本，大语料接入（如 redhat-docs 2385 篇）按
+			// embedding 吞吐评估后放宽（215 生产 6000）。
+			MaxIndexFiles int `yaml:"max_index_files"`
 		} `yaml:"milvus"`
 		Embedding struct {
 			BaseURL   string `yaml:"base_url"`    // OpenAI 兼容 /v1 根（不含 /embeddings）

@@ -4,6 +4,9 @@ package main
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -117,7 +120,17 @@ func setupKnowledgeBackend(cfg *conf.Config, log logx.Logger,
 		p.Rescan = p.Local.Rescan
 	}
 	if p.Milvus != nil {
-		milvusRescan := func() { rescanMilvusIndex(p.Milvus, cfg.Knowledge.Dir, log) }
+		// 增量台账（批次三百三十五）与截断上限：台账记录「已成功入向量面」的文件
+		// 内容 sha256，重启重扫只对新增/变更文件调 embedding——大语料（redhat-docs
+		// 2385 篇接入）下无台账的每次重启全量重嵌是 20 分钟级+真金成本，台账是
+		// 放宽 max_index_files 的前提。IndexFiles（飞轮/控制台增量）同写台账，
+		// 避免归档文件在下次重启重扫里白白再嵌一遍。
+		idxState := loadKbIndexState(filepath.Join(cfg.Knowledge.Dir, kbIndexStateName))
+		maxFiles := cfg.RAG.Milvus.MaxIndexFiles
+		if maxFiles <= 0 {
+			maxFiles = milvusIndexMaxFiles
+		}
+		milvusRescan := func() { rescanMilvusIndex(p.Milvus, cfg.Knowledge.Dir, maxFiles, idxState, log) }
 		p.Rescan = milvusRescan
 		if p.Local != nil { // 混合模式（批次一百九十九 R10）：词料路随飞轮同步重建
 			p.Rescan = func() {
@@ -126,6 +139,7 @@ func setupKnowledgeBackend(cfg *conf.Config, log logx.Logger,
 			}
 		}
 		p.IndexFiles = func(files []string) {
+			indexed := 0
 			for _, f := range files {
 				content, err := os.ReadFile(filepath.Join(cfg.Knowledge.Dir, filepath.FromSlash(f)))
 				if err != nil {
@@ -135,10 +149,18 @@ func setupKnowledgeBackend(cfg *conf.Config, log logx.Logger,
 				// 逐条归档逐条 flush 把秒级增量拖成分钟级。
 				if ierr := p.Milvus.IndexQuiet(context.Background(), f, string(content)); ierr != nil {
 					log.Warnf("milvus 增量索引失败: file=%s err=%v", f, ierr)
+					continue
 				}
+				idxState.set(f, kbContentHash(string(content)))
+				indexed++
 			}
 			if ferr := p.Milvus.Flush(context.Background()); ferr != nil {
 				log.Warnf("milvus 增量批末 flush 失败: %v", ferr)
+			}
+			if indexed > 0 {
+				if serr := idxState.save(); serr != nil {
+					log.Warnf("milvus 增量台账落盘失败（下次重扫按变更重建，幂等）: %v", serr)
+				}
 			}
 			if p.Local != nil {
 				p.Local.Rescan() // 词料路增量后重建（全量重扫毫秒级）
@@ -266,20 +288,104 @@ func setupWebSearch(cfg *conf.Config, log logx.Logger,
 	return ws
 }
 
-// milvusIndexMaxFiles 单轮重索引文件上限（按修改时间取最近）。
+// milvusIndexMaxFiles 向量面收录文件数缺省上限（rag.milvus.max_index_files 覆盖；
+// 按修改时间取最近）。批次三百三十五起重扫为增量形态，上限只约束首次建索引成本。
 const milvusIndexMaxFiles = 500
 
-// rescanMilvusIndex Milvus 后端的知识目录全量重索引（对标 Local.Rescan 语义）：
-// 遍历 knowledge 目录全部 .md（含 cases/），逐文件 Index（幂等：文件内先删后写）。
-// 文件名语义与 Local 对齐（相对 knowledge 根的路径，检索结果 Metadata["file"] 同形）。
-// embedding 是逐文件网络调用——文件多时耗时线性增长，调用方自行决定同步/异步。
-func rescanMilvusIndex(ms *rag.MilvusStore, dir string, log logx.Logger) {
+// kbIndexStateName 增量索引台账文件名（knowledge 根目录隐藏件；非 .md 不入语料面）。
+const kbIndexStateName = ".milvus-index-state.json"
+
+// kbContentHash 台账键值：内容 sha256 hex（size+mtime 不可靠——rsync/tar 恢复会改
+// mtime 保内容，备份回滚会改内容保 mtime，内容哈希两头都稳）。
+func kbContentHash(content string) string {
+	sum := sha256.Sum256([]byte(content))
+	return hex.EncodeToString(sum[:])
+}
+
+// kbIndexState 增量索引台账：rel → 已成功入向量面的内容 sha256。缺失/损坏=空台账
+// （全量重建安全侧，索引幂等）。save 原子替换（tmp+rename）——多实例共享 knowledge
+// 目录并发重扫最坏=同批文件重复索引一次（Upsert 幂等），台账文件本身恒完整。
+type kbIndexState struct {
+	mu      sync.Mutex
+	path    string
+	entries map[string]string
+}
+
+func loadKbIndexState(path string) *kbIndexState {
+	st := &kbIndexState{path: path, entries: map[string]string{}}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return st
+	}
+	var m map[string]string
+	if err := json.Unmarshal(data, &m); err != nil || m == nil {
+		return st
+	}
+	st.entries = m
+	return st
+}
+
+func (s *kbIndexState) get(rel string) string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.entries[rel]
+}
+
+func (s *kbIndexState) set(rel, sum string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.entries[rel] = sum
+}
+
+func (s *kbIndexState) delete(rel string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	delete(s.entries, rel)
+}
+
+// keys 台账键快照（删除对账用；不共享底层 map，调用方只读遍历）。
+func (s *kbIndexState) keys() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := make([]string, 0, len(s.entries))
+	for k := range s.entries {
+		out = append(out, k)
+	}
+	return out
+}
+
+func (s *kbIndexState) save() error {
+	s.mu.Lock()
+	data, err := json.Marshal(s.entries)
+	s.mu.Unlock()
+	if err != nil {
+		return err
+	}
+	tmp := s.path + ".tmp"
+	if err := os.WriteFile(tmp, data, 0o644); err != nil {
+		return err
+	}
+	return os.Rename(tmp, s.path)
+}
+
+// milvusIndexer 增量重扫消费的 Milvus 写面（*rag.MilvusStore 满足；单测假件挂此缝）。
+type milvusIndexer interface {
+	IndexQuiet(ctx context.Context, file string, content string) error
+	DeleteFile(ctx context.Context, file string) error
+	Flush(ctx context.Context) error
+}
+
+// rescanMilvusIndex Milvus 后端的知识目录增量重索引（批次三百三十五：sha256 台账
+// 对账，替代每轮全量重嵌）：遍历 knowledge 目录全部 .md（含 cases/ 与语料子目录），
+// 台账命中（内容未变）跳过=零 embedding 调用；新增/变更文件逐文件 IndexQuiet
+// （幂等：文件内先删后写）；台账在而磁盘已删的文件定点清向量行（文件删除后
+// 旧行仍参与检索挤占 topK，必须清）。文件名语义与 Local 对齐（相对 knowledge 根
+// 的路径，检索结果 Metadata["file"] 同形）。embedding 是逐文件网络调用——首次建
+// 索引量随语料面线性增长，调用方自行决定同步/异步（装配层 go 协程不阻塞启动）。
+func rescanMilvusIndex(ms milvusIndexer, dir string, maxFiles int, st *kbIndexState, log logx.Logger) {
 	if ms == nil || dir == "" {
 		return
 	}
-	// 上限保护（pending「案例量>500 再启」同阈值语义）：embedding 是逐文件网络调用，
-	// 知识面无限增长会把全量重索引拖成小时级+真金成本——超限按修改时间取最近 N 个，
-	// 更旧的不入向量面（Local TF-IDF 仍全量覆盖，两面互补）。
 	type candidate struct {
 		rel string
 		mod time.Time
@@ -301,20 +407,42 @@ func rescanMilvusIndex(ms *rag.MilvusStore, dir string, log logx.Logger) {
 		return nil //nolint:nilerr
 	})
 	if err != nil {
-		log.Warnf("milvus 全量重索引遍历失败: dir=%s err=%v", dir, err)
+		log.Warnf("milvus 重索引遍历失败: dir=%s err=%v", dir, err)
 		return
 	}
-	if len(cands) > milvusIndexMaxFiles {
+	// 删除对账用全盘集合（截断前的全部在盘文件）：台账有而磁盘无=已删，清向量行。
+	totalFiles := len(cands)
+	onDisk := make(map[string]bool, len(cands))
+	for _, c := range cands {
+		onDisk[c.rel] = true
+	}
+	deleted := 0
+	for _, rel := range st.keys() {
+		if onDisk[rel] {
+			continue
+		}
+		if derr := ms.DeleteFile(context.Background(), rel); derr != nil {
+			log.Warnf("milvus 已删文件清理失败（台账保留，下轮重试）: file=%s err=%v", rel, derr)
+			continue
+		}
+		st.delete(rel)
+		deleted++
+	}
+	// 上限保护：embedding 首次建索引是逐文件网络调用，语料面无限增长会把首轮拖成
+	// 小时级——超限按修改时间取最近 N 个，更旧的不入向量面（Local TF-IDF 仍全量
+	// 覆盖，两面互补）。被截断文件的既有台账/向量行原样保留（内容未变仍可检索）。
+	if maxFiles > 0 && len(cands) > maxFiles {
 		sort.Slice(cands, func(i, j int) bool { return cands[i].mod.After(cands[j].mod) })
-		log.Warnf("milvus 索引面截断: 共 %d 个文档，按修改时间取最近 %d 个（其余由 Local TF-IDF 覆盖）",
-			len(cands), milvusIndexMaxFiles)
-		cands = cands[:milvusIndexMaxFiles]
+		log.Warnf("milvus 索引面截断: 共 %d 个文档，按修改时间取最近 %d 个（其余由 Local TF-IDF 覆盖；放宽走 rag.milvus.max_index_files）",
+			len(cands), maxFiles)
+		cands = cands[:maxFiles]
 	}
 	// 并发 2：摊总时长又不触 Upsert/Delete 限流（v0.14.3 起 Flush 移出逐文件路径
-	// =批末统一一次，per-file Flush ~20s/文件是全量重索引主导成本，实测 22min/135
-	// 文件→预期分钟级）；单文件失败退避重试 3 次（限流/embedding 抖动瞬时拒绝，retry 即成功）。
+	// =批末统一一次）；单文件失败退避重试 3 次（限流/embedding 抖动瞬时拒绝，retry
+	// 即成功）。台账只收成功件——失败文件下轮重扫按新增重建（幂等）。
 	var mu sync.Mutex
-	n, fail := 0, 0
+	n, skipped, fail := 0, 0, 0
+	lastSave := 0
 	sem := make(chan struct{}, 2)
 	var wg sync.WaitGroup
 	for _, c := range cands {
@@ -330,6 +458,13 @@ func rescanMilvusIndex(ms *rag.MilvusStore, dir string, log logx.Logger) {
 			if rerr != nil {
 				mu.Lock()
 				fail++
+				mu.Unlock()
+				return
+			}
+			sum := kbContentHash(string(content))
+			if st.get(c.rel) == sum {
+				mu.Lock()
+				skipped++
 				mu.Unlock()
 				return
 			}
@@ -353,14 +488,31 @@ func rescanMilvusIndex(ms *rag.MilvusStore, dir string, log logx.Logger) {
 				mu.Unlock()
 				return
 			}
+			st.set(c.rel, sum)
 			mu.Lock()
 			n++
-			mu.Unlock()
+			// 周期性台账落盘（每 100 件）：大语料首轮建索引是 30 分钟级窗口，中途
+			// 进程被杀（发版/主机颠簸重启）只丢最近一段进度而非全部重嵌。
+			if n-lastSave >= 100 {
+				lastSave = n
+				mu.Unlock()
+				if serr := st.save(); serr != nil {
+					log.Warnf("milvus 增量台账周期落盘失败（收尾再试）: %v", serr)
+				}
+			} else {
+				mu.Unlock()
+			}
 		}(c)
 	}
 	wg.Wait()
-	if ferr := ms.Flush(context.Background()); ferr != nil {
-		log.Warnf("milvus 全量重索引批末 flush 失败（growing segments 已可检索，持久化待补）: %v", ferr)
+	if n > 0 || deleted > 0 {
+		if ferr := ms.Flush(context.Background()); ferr != nil {
+			log.Warnf("milvus 重索引批末 flush 失败（growing segments 已可检索，持久化待补）: %v", ferr)
+		}
 	}
-	log.Infof("milvus 全量重索引完成: dir=%s ok=%d fail=%d", dir, n, fail)
+	if serr := st.save(); serr != nil {
+		log.Warnf("milvus 增量台账落盘失败（下次重扫按变更重建，幂等）: %v", serr)
+	}
+	log.Infof("milvus 增量重索引完成: dir=%s total=%d indexed=%d skipped=%d failed=%d deleted=%d",
+		dir, totalFiles, n, skipped, fail, deleted)
 }

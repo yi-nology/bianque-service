@@ -375,6 +375,23 @@ type milvusIndexer interface {
 	Flush(ctx context.Context) error
 }
 
+// transientIndexErr 索引写入瞬态错误分类（可重试）：限流/拒连/EOF/超时。TEI 在
+// 突发负载下会 panic 自重启（queue.rs「receiver is too behind」，215 历史
+// RestartCount=16；批335 首轮建索引实弹——2 秒拒连窗内 1,014 文件即死无重试），
+// docker 自动拉起约 2 秒——退避重试即自愈。非瞬态（413 超长/维度不符等）单次
+// 即返不拖启动，判据与语义面 setSemanticFaceRetry（批249）同口径。
+func transientIndexErr(err error) bool {
+	if err == nil {
+		return false
+	}
+	s := err.Error()
+	return strings.Contains(s, "rate limit") ||
+		strings.Contains(s, "connection refused") ||
+		strings.Contains(s, "connection reset") ||
+		strings.Contains(s, "EOF") ||
+		strings.Contains(s, "timeout")
+}
+
 // rescanMilvusIndex Milvus 后端的知识目录增量重索引（批次三百三十五：sha256 台账
 // 对账，替代每轮全量重嵌）：遍历 knowledge 目录全部 .md（含 cases/ 与语料子目录），
 // 台账命中（内容未变）跳过=零 embedding 调用；新增/变更文件逐文件 IndexQuiet
@@ -477,8 +494,8 @@ func rescanMilvusIndex(ms milvusIndexer, dir string, maxFiles int, st *kbIndexSt
 				if ierr == nil {
 					break
 				}
-				if !strings.Contains(ierr.Error(), "rate limit") {
-					break // 非限流错误不重试
+				if !transientIndexErr(ierr) {
+					break // 非瞬态错误不重试
 				}
 			}
 			if ierr != nil {

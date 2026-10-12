@@ -17,12 +17,13 @@ import (
 
 // fakeIndexer 记录三写面调用；failOnce/failAlways 按文件注错。
 type fakeIndexer struct {
-	mu         sync.Mutex
-	indexed    []string
-	deleted    []string
-	flushes    int
-	failOnce   map[string]bool // 首次 IndexQuiet 报 rate limit，重试成功
-	failAlways map[string]bool // 恒失败（非限流错误，不重试）
+	mu          sync.Mutex
+	indexed     []string
+	deleted     []string
+	flushes     int
+	failOnce    map[string]bool   // 首次 IndexQuiet 报 rate limit，重试成功
+	failOnceErr map[string]string // 首次 IndexQuiet 报自定义错误文本，重试成功
+	failAlways  map[string]bool   // 恒失败（非瞬态错误，不重试）
 }
 
 func (f *fakeIndexer) IndexQuiet(_ context.Context, file, _ string) error {
@@ -30,6 +31,10 @@ func (f *fakeIndexer) IndexQuiet(_ context.Context, file, _ string) error {
 	defer f.mu.Unlock()
 	if f.failAlways[file] {
 		return context.DeadlineExceeded
+	}
+	if msg, ok := f.failOnceErr[file]; ok {
+		delete(f.failOnceErr, file)
+		return errors.New(msg)
 	}
 	if f.failOnce[file] {
 		delete(f.failOnce, file)
@@ -140,23 +145,28 @@ func TestRescanMilvusIncremental(t *testing.T) {
 	}
 }
 
-// TestRescanMilvusFailureSemantics 限流瞬时错重试成功入台账；恒失败不入台账（下轮
-// 重建）且 flush 照常（成功件持久化不被失败件拖累）。
+// TestRescanMilvusFailureSemantics 瞬态错（限流/拒连）重试成功入台账；恒失败不入
+// 台账（下轮重建）且 flush 照常（成功件持久化不被失败件拖累）。
 func TestRescanMilvusFailureSemantics(t *testing.T) {
 	dir := t.TempDir()
 	log := logx.NewSlogLogger("bianque-test")
 	writeKbDoc(t, dir, "ok.md", "# ok\n")
 	writeKbDoc(t, dir, "flaky.md", "# flaky\n")
+	writeKbDoc(t, dir, "refused.md", "# refused\n")
 	writeKbDoc(t, dir, "bad.md", "# bad\n")
 	st := loadKbIndexState(filepath.Join(dir, kbIndexStateName))
 
 	f := &fakeIndexer{
-		failOnce:   map[string]bool{"flaky.md": true},
+		failOnce: map[string]bool{"flaky.md": true},
+		failOnceErr: map[string]string{
+			// 215 实弹形态：TEI panic 重启窗内 connection refused（批335）。
+			"refused.md": `milvus: embedding 失败: Post "http://tei/v1/embeddings": dial tcp 127.0.0.1:18990: connect: connection refused`,
+		},
 		failAlways: map[string]bool{"bad.md": true},
 	}
 	rescanMilvusIndex(f, dir, 500, st, log)
-	if got, _, fl := f.calls(); !sortedEq(got, []string{"ok.md", "flaky.md"}) || fl != 1 {
-		t.Fatalf("ok+flaky（重试后）应入索引，bad 恒败不入；得 %v flush=%d", got, fl)
+	if got, _, fl := f.calls(); !sortedEq(got, []string{"ok.md", "flaky.md", "refused.md"}) || fl != 1 {
+		t.Fatalf("ok+flaky+refused（重试后）应入索引，bad 恒败不入；得 %v flush=%d", got, fl)
 	}
 	// 失败件不入台账：下轮重扫仍尝试（幂等重建语义）。
 	f2 := &fakeIndexer{}

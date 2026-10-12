@@ -202,6 +202,17 @@ func toExpertView(r service.ExpertRow, capRuns int64, capRate float64) *expert.E
 	if grants == nil {
 		grants = []string{}
 	}
+	// 工具级授权明细（批次三百二十五）：server+allow 白名单展开（unlimited 显式位）。
+	grantTools := make([]*expert.ExpertGrantView, 0, len(r.GrantTools))
+	for _, g := range r.GrantTools {
+		tools := g.Tools
+		if tools == nil {
+			tools = []string{}
+		}
+		grantTools = append(grantTools, &expert.ExpertGrantView{
+			Server: g.Server, Tools: tools, Unlimited: g.Unlimited,
+		})
+	}
 	chainRefs := r.ChainRefs
 	if chainRefs == nil {
 		chainRefs = []string{}
@@ -225,6 +236,7 @@ func toExpertView(r service.ExpertRow, capRuns int64, capRate float64) *expert.E
 		FileSkills:    r.FileSkills,
 		Overridden:    r.Overridden,
 		Grants:        grants,
+		GrantTools:    grantTools,
 		ChainRefs:     chainRefs,
 		Runs:          capRuns,
 		SuccessRate:   capRate,

@@ -23,6 +23,16 @@ struct ExpertView {
     19: i64 runs               (api.json="runs")               // 能力画像：历史执行量（bq_case_step 聚合；0=无数据）
     20: double success_rate    (api.json="success_rate")       // 能力画像：成功率 0~1（无数据=0，前端显示 —）
     21: list<string> chain_refs (api.json="chain_refs")         // 引用本专家的链 slug（包链+启用自定义链；反向血缘）
+    22: list<ExpertGrantView> grant_tools (api.json="grant_tools") // 工具级授权明细（批次三百二十五：server 粒度 grants 的白名单展开）
+}
+
+// 专家工具级授权明细（批次三百二十五，对标缺口收口）：agent.yaml tools 的 allow
+// 白名单此前页面零可见——grants 只到 server 粒度，用户无法从专家侧知道「具体能用
+// 哪些工具」。unlimited 显式位=allow 空（该 server 全部工具），前端免猜空列表语义。
+struct ExpertGrantView {
+    1: string server      (api.json="server")
+    2: list<string> tools (api.json="tools")     // allow 白名单（空=全部工具）
+    3: bool unlimited     (api.json="unlimited") // allow 空=全部工具
 }
 
 struct ExpertSkillView {

@@ -2,7 +2,7 @@
 // extra_fields 声明式键值直接铺在卡片上，spec §6）。
 // 完整版规划 Phase E：技能 chip 带版本区间/optional 约束（契约清单）、grants 血缘行可点跳 MCP 页、
 // 跳转 focus 高亮（data-asset-name）。
-import { Button, Card, Switch, Tag, Tooltip, Typography } from 'antd';
+import { Button, Card, Popover, Switch, Tag, Tooltip, Typography } from 'antd';
 import { LockOutlined, ThunderboltOutlined, ApiOutlined} from '@ant-design/icons';
 import type { ExpertView } from '../../types/api';
 import { useAssetNav } from '../../store/assetNavStore';
@@ -178,14 +178,43 @@ function ExpertCardInner({
       {(expert.grants?.length ?? 0) > 0 && (
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4, alignItems: 'center', margin: '4px 0' }}>
           <Typography.Text type="secondary" style={{ fontSize: 11 }}>MCP：</Typography.Text>
-          {expert.grants!.map((server) => (
-            <Tooltip key={server} title={`授予 ${server} 工具（点击跳 MCP 页查看契约面与授权面）`}>
-              <Button type="link" size="small" style={{ padding: 0, fontSize: 11, height: 'auto' }}
-                onClick={() => navigate('mcp', server)}>
-                <ApiOutlined style={{ fontSize: 11, marginRight: 2 }} />{server}
-              </Button>
-            </Tooltip>
-          ))}
+          {/* 工具级授权正查（批次三百二十五）：hover 展开 allow 白名单明细——此前 grants
+              只到 server 粒度，「具体能用哪些工具」页面零可见。unlimited=allow 空（全部工具）。 */}
+          {expert.grants!.map((server) => {
+            const g = expert.grant_tools?.find((x) => x.server === server);
+            const limited = !!g && !g.unlimited && g.tools.length > 0;
+            return (
+              <Popover
+                key={server}
+                trigger="hover"
+                title={<span style={{ fontSize: 12 }}>工具授权 · {server}</span>}
+                content={
+                  <div style={{ maxWidth: 320 }}>
+                    {g == null ? (
+                      <Typography.Text type="secondary" style={{ fontSize: 11 }}>（明细未随名册下发——旧后端形态）</Typography.Text>
+                    ) : g.unlimited ? (
+                      <Tag color="gold" style={{ fontSize: 11 }}>全部工具（allow 未限定）</Tag>
+                    ) : (
+                      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4 }}>
+                        {g.tools.map((t) => (
+                          <Tag key={t} style={{ marginRight: 0, fontSize: 11 }}>{t}</Tag>
+                        ))}
+                      </div>
+                    )}
+                    <Typography.Text type="secondary" style={{ fontSize: 11, display: 'block', marginTop: 6 }}>
+                      点击 server 名跳 MCP 页：契约面（声明 vs 授权差集）与连接态。
+                    </Typography.Text>
+                  </div>
+                }
+              >
+                <Button type="link" size="small" style={{ padding: 0, fontSize: 11, height: 'auto' }}
+                  onClick={() => navigate('mcp', server)}>
+                  <ApiOutlined style={{ fontSize: 11, marginRight: 2 }} />{server}
+                  {limited ? `·${g!.tools.length}` : ''}
+                </Button>
+              </Popover>
+            );
+          })}
         </div>
       )}
       {(expert.chain_refs?.length ?? 0) > 0 && (

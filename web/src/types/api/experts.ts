@@ -36,6 +36,19 @@ export interface ExpertView {
   success_rate: number;
   // 引用本专家的链 slug（包链+启用自定义链；反向血缘）
   chain_refs: string[];
+  // 工具级授权明细（批次三百二十五：server 粒度 grants 的白名单展开）
+  grant_tools: ExpertGrantView[];
+}
+
+// 专家工具级授权明细（批次三百二十五，对标缺口收口）：agent.yaml tools 的 allow
+// 白名单此前页面零可见——grants 只到 server 粒度，用户无法从专家侧知道「具体能用
+// 哪些工具」。unlimited 显式位=allow 空（该 server 全部工具），前端免猜空列表语义。
+export interface ExpertGrantView {
+  server: string;
+  // allow 白名单（空=全部工具）
+  tools: string[];
+  // allow 空=全部工具
+  unlimited: boolean;
 }
 
 export interface ExpertSkillView {

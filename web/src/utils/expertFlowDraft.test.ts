@@ -24,6 +24,7 @@ function expertOf(skills: Array<{ name: string; version_required?: string }>): E
     file_skills: [],
     overridden: false,
     grants: [],
+    grant_tools: [],
     runs: 0,
     success_rate: 0,
     chain_refs: [],

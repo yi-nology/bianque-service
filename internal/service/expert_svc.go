@@ -44,12 +44,22 @@ type ExpertRow struct {
 	Enabled    bool
 	Locked     bool
 	Extras     map[string]string
-	Skills     []skills.SkillMeta // 有效技能（覆盖感知：页面挂摘 > agent.yaml 基座）
-	SkillRefs  []agents.SkillRef  // 文件基座结构化引用（版本区间/optional 随行下发，契约清单用）
-	Grants     []string           // 授予的 MCP server（血缘边）
-	FileSkills []string           // 文件基座技能名（agent.yaml skills 原样）
-	Overridden bool               // 是否存在页面挂摘覆盖
-	ChainRefs  []string           // 引用本专家的链 slug（包链+启用自定义链；反向血缘，spec 2026-09-30-chain-skill-pin §4.2）
+	Skills     []skills.SkillMeta  // 有效技能（覆盖感知：页面挂摘 > agent.yaml 基座）
+	SkillRefs  []agents.SkillRef   // 文件基座结构化引用（版本区间/optional 随行下发，契约清单用）
+	Grants     []string            // 授予的 MCP server（血缘边）
+	GrantTools []ExpertGrantDetail // 工具级授权明细（批次三百二十五：server+allow 白名单）
+	FileSkills []string            // 文件基座技能名（agent.yaml skills 原样）
+	Overridden bool                // 是否存在页面挂摘覆盖
+	ChainRefs  []string            // 引用本专家的链 slug（包链+启用自定义链；反向血缘，spec 2026-09-30-chain-skill-pin §4.2）
+}
+
+// ExpertGrantDetail 专家工具级授权明细（批次三百二十五）：agent.yaml tools 的
+// allow 白名单随 server 展开——grants 只到 server 粒度，「具体能用哪些工具」此前
+// 页面零可见。Unlimited 显式位=allow 空（全部工具），前端免猜空列表语义。
+type ExpertGrantDetail struct {
+	Server    string
+	Tools     []string
+	Unlimited bool
 }
 
 // ExpertSvc 专家插拔服务。
@@ -188,8 +198,12 @@ func (s *ExpertSvc) List(ctx context.Context) ([]ExpertRow, []string, []skills.S
 		row.SkillRefs = def.SkillRefs
 		for _, g := range def.Tools {
 			row.Grants = append(row.Grants, g.Server)
+			row.GrantTools = append(row.GrantTools, ExpertGrantDetail{
+				Server: g.Server, Tools: g.Allow, Unlimited: len(g.Allow) == 0,
+			})
 		}
 		sort.Strings(row.Grants)
+		sort.Slice(row.GrantTools, func(i, j int) bool { return row.GrantTools[i].Server < row.GrantTools[j].Server })
 		for _, sn := range effective {
 			row.Skills = append(row.Skills, snap.Skills.Describe(sn))
 		}

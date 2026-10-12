@@ -24,6 +24,7 @@ const base: ExpertView = {
   file_skills: [],
   overridden: false,
   grants: [],
+  grant_tools: [],
   runs: 0,
   success_rate: 0,
   chain_refs: [],

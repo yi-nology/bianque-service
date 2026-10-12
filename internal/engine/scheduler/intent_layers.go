@@ -382,6 +382,27 @@ func (r *IntentRouter) closeLLMWin(lower string, en func(string) bool, trace *[]
 	if hitSlug, _, explicitHit := longestDomainKeyword(r.table.Entries(), lower, en); explicitHit && hitSlug == slug {
 		sups = nil
 	}
+	// 咨询句式守卫（批次三百三十五）：文档/咨询构式在场（「官方文档…步骤…出处链接」）
+	// 时 rune<4 短泛词失仲裁权——要文档的问题不再被动作泛词（「扩容」）劫进故障链；
+	// rune≥4 复合词（「修复方案」）显式点名哲学不变照旧仲裁，无构式行为零变化
+	// （「顺便做个全面体检」追问轮翻案不受影响）。
+	if cue, ok := docSeekingCue(lower); ok {
+		kept := make([]suppressedHit, 0, len(sups))
+		var muted []string
+		for _, h := range sups {
+			if utf8.RuneCountInString(h.kw) >= 4 {
+				kept = append(kept, h)
+			} else {
+				muted = append(muted, "「"+h.kw+"」→"+h.slug)
+			}
+		}
+		if len(muted) > 0 {
+			*trace = append(*trace, TraceNode{Layer: "keyword", Label: "咨询句式守卫",
+				Detail: "文档/咨询构式「" + cue + "」在场，短泛词 " + strings.Join(muted, "、") +
+					"（rune<4）失仲裁权"})
+		}
+		sups = kept
+	}
 	best := arbitrate(sups, prio)
 	llmDetail := fmt.Sprintf("conf=%.2f %s%s", conf, reason, planSuffix(llmSlots))
 	llmTarget := slug

@@ -841,3 +841,55 @@ func TestClassifyArbitrationStaysLLM(t *testing.T) {
 		t.Fatalf("被抢跑词表命中应带 target 留痕: %+v", dec.Trace)
 	}
 }
+
+// TestDocSeekingGuardMutesShortWordArbitration 咨询句式守卫（批次三百三十五，
+// sess-1012-ck7mjbnz 实弹回归钉）：文档/咨询构式在场时 rune<4 短泛词失仲裁权——
+// 「ODF 扩容官方文档步骤+出处链接」的 LLM knowledge-base 0.72 正确判定不再被
+// want_plan 泛词「扩容」P1 翻案进故障链（原实弹：会话只剩目标反问，文档问题无人回答）。
+// 两面零退化对照：无构式时短泛词仲裁照旧；构式在场 rune≥4 复合词（修复方案）仲裁权保留。
+func TestDocSeekingGuardMutesShortWordArbitration(t *testing.T) {
+	out, err := agents.LoadExperts(agents.SeedFS(), 5)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reg := out.Reg
+	newR := func(reply string) *scheduler.IntentRouter {
+		t.Helper()
+		r, err := scheduler.NewIntentRouter(&routeStubModel{reply: reply}, reg.Routing())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return r
+	}
+	kbReply := `{"route":"knowledge-base","confidence":0.72,"reason":"手册类查询"}`
+
+	// ① 守卫生效：文档构式 + 短泛词「扩容」→ LLM 判定保持
+	dec := newR(kbReply).Classify(context.Background(),
+		"ODF 存储容量不足需要扩容，官方文档推荐的操作步骤是什么？请附文档出处链接")
+	if dec.Arbitrated || dec.Target != "platform/knowledge-base" {
+		t.Fatalf("咨询句式下泛词不应仲裁翻案: target=%s arbitrated=%v reason=%s",
+			dec.Target, dec.Arbitrated, dec.Reason)
+	}
+	guard := false
+	for _, n := range dec.Trace {
+		if n.Label == "咨询句式守卫" {
+			guard = true
+		}
+	}
+	if !guard {
+		t.Fatalf("缺咨询句式守卫留痕: %+v", dec.Trace)
+	}
+
+	// ② 对照：无咨询构式——真实扩容诉求照旧被 P1 仲裁承接（既有语义零变化）
+	dec2 := newR(kbReply).Classify(context.Background(), "ODF 存储容量不足需要扩容")
+	if !dec2.Arbitrated || dec2.Target != "workflow/fault-diagnosis" {
+		t.Fatalf("无构式时泛词仲裁应照旧: target=%s arbitrated=%v", dec2.Target, dec2.Arbitrated)
+	}
+
+	// ③ 复合词豁免：构式在场「修复方案」（rune≥4）仲裁权保留
+	dec3 := newR(`{"route":"io-analysis","confidence":0.9,"reason":"磁盘问题"}`).Classify(context.Background(),
+		"磁盘满了，官方文档里的修复方案是什么")
+	if !dec3.Arbitrated || dec3.Target != "workflow/fault-diagnosis" {
+		t.Fatalf("复合词仲裁权应保留: target=%s arbitrated=%v", dec3.Target, dec3.Arbitrated)
+	}
+}

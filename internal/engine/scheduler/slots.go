@@ -118,6 +118,28 @@ var (
 	}
 )
 
+// docSeekingCues 文档/咨询诉求构式族（批次三百三十五，sess-1012-ck7mjbnz 实弹：
+// 「ODF 扩容官方文档推荐步骤+出处链接」被 2 字泛词「扩容」P1 仲裁翻案进故障链，
+// LLM knowledge-base 0.72 的正确判定被推翻，会话只剩目标反问）。全部为 rune≥4 高
+// 精度复合构式（词面外置纪律的反例教训——只收无歧义短语，不收裸词）；命中时短泛词
+// （rune<4）失仲裁权，复合词（「修复方案」族）仲裁权保留，无构式行为零变化。
+var docSeekingCues = []string{
+	"官方文档", "文档出处", "出处链接", "附出处", "文档链接", "官方手册",
+	"操作手册", "用户手册", "安装手册", "推荐的操作步骤", "文档推荐", "手册推荐",
+	"kb文章", "知识库文章", "文档依据", "best practice",
+}
+
+// docSeekingCue 文档/咨询构式扫描：返回首个命中构式（走 KeywordHit 否定守门，
+// 「不要官方文档」不误命中）；未命中 ok=false。
+func docSeekingCue(lower string) (string, bool) {
+	for _, c := range docSeekingCues {
+		if agents.KeywordHit(lower, c) {
+			return c, true
+		}
+	}
+	return "", false
+}
+
 // assessCue 评估构式扫描：返回首个命中的构式词（strong=强构式先行；均未命中 ok=false）。
 func assessCue(lower string) (cue string, strong bool, ok bool) {
 	for _, c := range strongAssessCues {

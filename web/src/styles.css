@@ -313,26 +313,29 @@ body {
   align-items: center;
   gap: 10px;
   width: 100%;
-  padding: 7px 10px;
-  margin-bottom: 1px;
+  height: 40px; /* octop 侧栏行高 */
+  padding: 0 12px;
+  margin-bottom: 2px;
   border: none;
-  border-radius: 8px;
+  border-radius: var(--fn-radius-md);
   background: transparent;
   color: inherit;
-  font-size: 13px;
+  font-size: 14px;
   font-family: inherit;
   text-align: left;
   cursor: pointer;
-  transition: background-color 0.15s ease;
+  transition: background-color var(--fn-transition), color var(--fn-transition);
 }
 
 .nav-item:hover {
-  background: var(--bg-hover);
+  background: var(--fn-sidebar-item-hover);
 }
 
+/* 选中=品牌淡底胶囊+品牌色文字（octop 无左边条形态） */
 .nav-item.active {
-  background: var(--bg-nav-active);
-  font-weight: 600;
+  background: var(--fn-sidebar-item-active-bg);
+  color: var(--fn-color-brand);
+  font-weight: 500;
 }
 
 .nav-label {
@@ -503,12 +506,24 @@ body {
 /* 细顶栏：仅页名 + 全局异常提示，导航已上收侧栏（ChatGPT 式布局） */
 .topbar {
   flex: none;
-  height: 48px;
+  height: var(--fn-chat-chrome-height);
+  position: relative;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 16px;
   padding: 0 20px;
+  border-bottom: none;
+}
+/* 分隔线左右内缩 8px（octop ::after 画法——满宽边线显廉价） */
+.topbar::after {
+  content: '';
+  position: absolute;
+  left: var(--fn-chat-chrome-divider-inset);
+  right: var(--fn-chat-chrome-divider-inset);
+  bottom: 0;
+  height: 1px;
+  background: var(--fn-chat-divider);
 }
 
 .topbar-title {
@@ -580,8 +595,36 @@ body {
    （勘误：X v2 组件类名走 antd getPrefixCls=ant-*，此前 .ant-x-sender 从未匹配过） */
 .composer-dock .ant-sender,
 .welcome-box .ant-sender {
-  border-radius: 14px;
-  box-shadow: 0 2px 12px rgba(0, 0, 0, 0.12);
+  border-radius: 24px; /* octop 输入卡圆角（移动 20） */
+  background: var(--fn-bg-primary);
+  border: 1px solid var(--fn-assistant-bubble-border);
+  box-shadow: 0 3px 10px rgba(15, 23, 42, 0.05);
+  transition: border-color var(--fn-transition), box-shadow var(--fn-transition);
+}
+.composer-dock .ant-sender:focus-within,
+.welcome-box .ant-sender:focus-within {
+  border-color: color-mix(in srgb, var(--fn-color-brand) 30%, transparent);
+  box-shadow:
+    0 0 0 4px var(--fn-color-brand-glow),
+    0 22px 46px var(--fn-color-brand-shadow);
+}
+/* 发送钮：38px/12 圆角/品牌渐变底/悬停放大（octop chatInputCore:495-539 配方） */
+.ant-sender-actions-btn.ant-btn {
+  width: 38px;
+  height: 38px;
+  border-radius: 12px;
+  border: none;
+  background: linear-gradient(135deg, var(--fn-color-brand), var(--fn-color-brand-soft));
+  box-shadow: var(--fn-shadow-brand);
+  transition: transform var(--fn-transition-fast), box-shadow var(--fn-transition);
+}
+.ant-sender-actions-btn.ant-btn:hover:not(:disabled) {
+  transform: scale(1.05);
+  box-shadow: var(--fn-shadow-brand-lg);
+  background: linear-gradient(135deg, var(--fn-color-brand), var(--fn-color-brand-soft));
+}
+.ant-sender-actions-btn.ant-btn:active:not(:disabled) {
+  transform: scale(0.97);
 }
 
 /* 会话顶栏两行：主行=状态+标题+身份标签；次行=case_id/入口/用量元信息 */
@@ -1431,4 +1474,80 @@ body.sider-resizing .ant-layout-sider {
 @media (prefers-reduced-motion: reduce) {
   .brain-flow, .brain-ripple { animation: none; }
   .brain-ripple { opacity: 0; }
+}
+
+
+/* ── 批三百一十九/三百二十 octop 壳层与交互细节移植 ── */
+
+/* 卡片：radius 12 + hover 阴影加深（octop Voice 卡配方，去 translateY 防密集面抖动） */
+.ant-card {
+  border-radius: var(--fn-card-radius);
+  transition: box-shadow var(--fn-transition), border-color var(--fn-transition);
+}
+.ant-card:hover {
+  box-shadow: var(--fn-shadow-md);
+  border-color: var(--fn-border-strong);
+}
+
+/* 通知：左 4px 品牌边条+radius 12+双层阴影（octop useDashboardPushToast 配方） */
+.ant-notification .ant-notification-notice {
+  border-radius: var(--fn-card-radius);
+  border-left: 4px solid var(--fn-color-brand);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.12), 0 2px 8px rgba(0, 0, 0, 0.08);
+}
+
+/* 消息入场：fadeIn .25s translateY(6px)→0（octop chatMessages:276-288） */
+@keyframes bq-msg-in {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: none; }
+}
+.chat-wrap .ant-timeline-item {
+  animation: bq-msg-in 0.25s ease both;
+}
+
+/* 打字机块状光标：7×16 品牌色 blink .8s steps(2)（octop chatMessages:503-521） */
+@keyframes bq-blink { 50% { opacity: 0; } }
+.report-md-typing::after {
+  content: '';
+  display: inline-block;
+  width: 7px;
+  height: 16px;
+  margin-left: 2px;
+  vertical-align: text-bottom;
+  border-radius: 1px;
+  background: var(--fn-color-brand);
+  animation: bq-blink 0.8s steps(2) infinite;
+}
+
+/* 回到底部：毛玻璃药丸（blur 8+88% 半透明底+radius 999，octop chatMessages:53-154） */
+.back-to-bottom.ant-btn {
+  border-radius: 999px;
+  backdrop-filter: blur(8px);
+  background: color-mix(in srgb, var(--fn-bg-elevated) 88%, transparent);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.12);
+  transition: transform var(--fn-transition-spring), box-shadow var(--fn-transition);
+}
+.back-to-bottom.ant-btn:hover {
+  color: var(--fn-color-brand);
+  border-color: color-mix(in srgb, var(--fn-color-brand) 35%, transparent);
+  background: color-mix(in srgb, var(--fn-color-brand) 8%, var(--fn-bg-elevated));
+}
+
+/* 用户气泡 hover 操作浮现（opacity 0→1 仍占位可点，octop chatMessages:1419-1460） */
+.user-msg-actions {
+  opacity: 0;
+  transition: opacity var(--fn-transition-fast);
+}
+.user-msg-bubble:hover .user-msg-actions,
+.user-msg-actions:focus-within {
+  opacity: 1;
+}
+
+/* 侧栏分组头：11px/600/大写/ls .06em（octop Sidebar 分组配方） */
+.side-section-label {
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--fn-sidebar-group-text);
 }

@@ -785,7 +785,7 @@ export function EventTimeline({ readonly = false }: { readonly?: boolean }) {
       {/* 回到底部悬浮钮（批次三十七，对标 ZCode ConversationTimeline）：用户上翻脱离
           跟随权后出现，点击恢复吸底——流式推送不再把人从历史位置拽走 */}
       {!pinned && (
-        <Button
+        <Button className="back-to-bottom"
           type="primary"
           shape="circle"
           icon={<DownOutlined />}

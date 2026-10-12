@@ -133,17 +133,22 @@ export function UserMessage({
   return (
     <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
       <div
+        className="user-msg-bubble"
         style={{
-          maxWidth: '76%',
-          background: 'rgba(22, 119, 255, 0.14)',
-          border: '1px solid rgba(22, 119, 255, 0.4)',
-          borderRadius: 10,
-          borderTopRightRadius: 2,
-          padding: '7px 12px',
+          // octop 用户气泡配方（chatMessages:423-440）：品牌渐变+白字+右下小角
+          maxWidth: 'min(75%, 600px)',
+          background: 'linear-gradient(135deg, var(--fn-color-brand), var(--fn-color-brand-soft))',
+          color: '#fff',
+          border: 'none',
+          borderRadius: '16px 16px 6px 16px',
+          padding: '10px 14px',
+          fontSize: 14,
+          lineHeight: 1.55,
+          animation: 'bq-msg-in 0.25s ease both',
         }}
       >
         <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 2 }}>
-          <UserOutlined style={{ fontSize: 12, color: 'var(--fn-color-brand)' }} />
+          <UserOutlined style={{ fontSize: 12, color: 'rgba(255,255,255,0.85)' }} />
           <Typography.Text style={{ fontSize: 12, color: 'var(--fn-color-brand)' }}>你</Typography.Text>
           {stateTag}
           {time && (

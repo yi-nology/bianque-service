@@ -18,6 +18,7 @@ import { useAssetFocus } from '../../hooks/useAssetFocus';
 import { errMsg } from '../../api/client';
 import { confirmOnDisable } from '../shared/confirmOnDisable';
 import { useListResource } from '../../hooks/useListResource';
+import { LineageDrawer } from '../lineage/LineageDrawer';
 
 // 连接态徽标（status 由后端探针惰性推导；unknown=懒建连未首次使用，非故障；
 // authorization_required=OAuth server 401 等待管理员授权）。
@@ -63,6 +64,8 @@ export function McpView() {
   const [credRow, setCredRow] = useState<McpServerView | null>(null);
   const [credSel, setCredSel] = useState<string[]>([]);
   const [credOpts, setCredOpts] = useState<{ label: string; value: string }[]>([]);
+  // 血缘抽屉（批次三百二十三）：焦点 server 名非空 = 打开装配血缘子图。
+  const [lineageFocus, setLineageFocus] = useState<string | null>(null);
   const openCredModal = (r: McpServerView) => {
     setCredRow(r);
     setCredSel(r.credentials ?? []);
@@ -154,6 +157,12 @@ export function McpView() {
                 }
                 extra={
                   <Space size={4}>
+                    {/* 血缘（批次三百二十三）：谁被授予、谁依赖——焦点子图 1/2 跳 */}
+                    <Tooltip title="装配血缘：哪些专家授予了该 server、哪些技能依赖它（1/2 跳焦点子图）">
+                      <Button size="small" style={{ height: 20, fontSize: 11, padding: '0 8px' }} onClick={() => setLineageFocus(r.name)}>
+                        血缘
+                      </Button>
+                    </Tooltip>
                     {/* 治理面（批次一百八十七）：包声明 server 激活/停用——激活=开洞须确认 */}
                     {!!r.from_pack && (r.pack_activated ? (
                       <Popconfirm
@@ -323,6 +332,7 @@ export function McpView() {
             optionFilterProp="label"
           />
         </Modal>
+        <LineageDrawer focus={lineageFocus} onClose={() => setLineageFocus(null)} />
       </Space>
     </div>
   );

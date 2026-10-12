@@ -27,6 +27,7 @@ function ExpertCardInner({
   onEditSkills,
   onChat,
   onMakeChain,
+  onLineage,
 }: {
   expert: ExpertView;
   focused?: boolean;
@@ -34,6 +35,7 @@ function ExpertCardInner({
   onEditSkills?: (expert: ExpertView) => void;
   onChat?: (slug: string) => void;
   onMakeChain?: (expert: ExpertView) => void;
+  onLineage?: (expert: ExpertView) => void;
 }) {
   const stopped = !expert.enabled;
   const navigate = useAssetNav((s) => s.navigate);
@@ -165,6 +167,13 @@ function ExpertCardInner({
             </Button>
           </Tooltip>
         )}
+        {onLineage && (
+          <Tooltip title="装配血缘：该专家挂的技能、授予的 MCP server 与反向引用（1/2 跳焦点子图）">
+            <Button type="link" size="small" style={{ padding: 0, fontSize: 11 }} onClick={() => onLineage(expert)}>
+              血缘
+            </Button>
+          </Tooltip>
+        )}
       </div>
       {(expert.grants?.length ?? 0) > 0 && (
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4, alignItems: 'center', margin: '4px 0' }}>
@@ -211,8 +220,9 @@ export function ExpertCard(props: {
   onEditSkills?: (expert: ExpertView) => void;
   onChat?: (slug: string) => void;
   onMakeChain?: (expert: ExpertView) => void;
+  onLineage?: (expert: ExpertView) => void;
 }) {
-  const { expert, focused, onToggle, onEditSkills, onChat, onMakeChain } = props;
+  const { expert, focused, onToggle, onEditSkills, onChat, onMakeChain, onLineage } = props;
   const Custom = expertUIRegistry[expert.slug];
   if (Custom) {
     return (
@@ -223,6 +233,6 @@ export function ExpertCard(props: {
     );
   }
   return (
-    <ExpertCardInner expert={expert} focused={focused} onToggle={onToggle} onEditSkills={onEditSkills} onChat={onChat} onMakeChain={onMakeChain} />
+    <ExpertCardInner expert={expert} focused={focused} onToggle={onToggle} onEditSkills={onEditSkills} onChat={onChat} onMakeChain={onMakeChain} onLineage={onLineage} />
   );
 }

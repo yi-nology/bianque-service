@@ -67,6 +67,19 @@ vi.mock('../../api/inventory', () => ({
   setMcpGovernance: vi.fn(async () => ({ server: '', activated: false })),
 }));
 
+vi.mock('../../api/lineage', () => ({
+  getLineage: vi.fn(async (focus: string) => ({
+    focus: { kind: 'server', name: focus },
+    nodes: [
+      { kind: 'server', name: focus },
+      { kind: 'expert', name: 'specialists/io-analysis' },
+    ],
+    edges: [
+      { from: { kind: 'server', name: focus }, to: { kind: 'expert', name: 'specialists/io-analysis' }, relation: 'grants' },
+    ],
+  })),
+}));
+
 vi.mock('../../api/credentials', () => ({
   listCredentials: vi.fn(async () => ({
     credentials: [
@@ -78,8 +91,10 @@ vi.mock('../../api/credentials', () => ({
 }));
 
 import * as invApi from '../../api/inventory';
+import * as lineageApi from '../../api/lineage';
 const mocked = vi.mocked(invApi.listMcp);
 const mockedGov = vi.mocked(invApi.setMcpGovernance);
+const mockedLineage = vi.mocked(lineageApi.getLineage);
 
 afterEach(() => {
   cleanup();
@@ -163,5 +178,20 @@ describe('McpView 治理面（批次一百八十七）', () => {
     await waitFor(() =>
       expect(mockedGov).toHaveBeenCalledWith('gitlab-ops', { clear_credentials: true }),
     );
+  });
+});
+
+describe('McpView 血缘入口（批次三百二十三）', () => {
+  it('卡片「血缘」按钮开抽屉并按 server 焦点拉取子图', async () => {
+    mocked.mockImplementation(() => rows([]));
+    render(<AntApp><McpView /></AntApp>);
+    await waitFor(() => expect(screen.getAllByText('已连接').length).toBeGreaterThan(0));
+    expect(mockedLineage).not.toHaveBeenCalled();
+    // 每卡一个「血缘」（antd 双汉字按钮插空格「血 缘」）；首卡=baseRow sysprobe
+    const btns = screen.getAllByText(/^\s*血\s*缘\s*$/, { selector: 'span' });
+    fireEvent.click(btns[0]);
+    await waitFor(() => expect(mockedLineage).toHaveBeenCalledWith('sysprobe', 1));
+    // 抽屉内容显形：焦点子图的专家节点（清单按钮面）
+    expect(await screen.findByRole('button', { name: 'specialists/io-analysis' })).toBeTruthy();
   });
 });

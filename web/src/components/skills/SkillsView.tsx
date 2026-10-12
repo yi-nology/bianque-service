@@ -6,6 +6,7 @@ import { useMemo, useState } from 'react';
 import * as invApi from '../../api/inventory';
 import { MaturityTag } from '../shared/MaturityTag';
 import { RunbookDrawer } from './RunbookDrawer';
+import { LineageDrawer } from '../lineage/LineageDrawer';
 import type { SkillView } from '../../types/api';
 import { useAssetNav } from '../../store/assetNavStore';
 import { useAssetFocus } from '../../hooks/useAssetFocus';
@@ -20,6 +21,8 @@ export function SkillsView() {
   const [busy, setBusy] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [creating, setCreating] = useState(false);
+  // 血缘抽屉（批次三百二十三）：焦点技能名非空 = 打开装配血缘子图。
+  const [lineageFocus, setLineageFocus] = useState<string | null>(null);
   const navigate = useAssetNav((s) => s.navigate);
   const focused = useAssetFocus();
 
@@ -140,9 +143,16 @@ export function SkillsView() {
                 dataIndex: 'name',
                 render: (v: string, r) => (
                   <Space direction="vertical" size={2}>
-                    <Button type="link" size="small" style={{ padding: 0 }} onClick={() => viewContent(r)}>
-                      ⚡{v}
-                    </Button>
+                    <Space size={8}>
+                      <Button type="link" size="small" style={{ padding: 0 }} onClick={() => viewContent(r)}>
+                        ⚡{v}
+                      </Button>
+                      <Tooltip title="装配血缘：谁引用该技能、技能依赖哪些 MCP（1/2 跳焦点子图）">
+                        <Button type="link" size="small" style={{ padding: 0, fontSize: 11 }} onClick={() => setLineageFocus(r.name)}>
+                          血缘
+                        </Button>
+                      </Tooltip>
+                    </Space>
                     {deprecationBanner(r)}
                   </Space>
                 ),
@@ -306,6 +316,7 @@ export function SkillsView() {
         onClose={() => setCreating(false)}
         onCreated={() => fetchList()}
       />
+      <LineageDrawer focus={lineageFocus} onClose={() => setLineageFocus(null)} />
     </div>
   );
 }

@@ -19,6 +19,7 @@ import (
 
 	"git.enjoye.top/enjoydream/agentkit/knowledge/rag"
 
+	"git.enjoye.top/enjoydream/bianque/internal/agents"
 	"git.enjoye.top/enjoydream/bianque/internal/metrics"
 )
 
@@ -55,8 +56,8 @@ type semScore struct {
 }
 
 // semanticRoute 语义层判定（classifyTail 头部调用）。hit=true 时 dec 为最终决策；
-// 未装配/未过线/失败返回 false 落后续层。各结局全量留痕（layer=semantic），观测计数
-// hit/miss/error 三态——持续性 error 即 embedding 端点异常的告警面。
+// 未装配/未过线/失败/显式域词让位返回 false 落后续层。各结局全量留痕（layer=semantic），
+// 观测计数 hit/miss/error/yield 四态——持续性 error 即 embedding 端点异常的告警面。
 func (r *IntentRouter) semanticRoute(ctx context.Context, lower string, en func(string) bool,
 	kwSlots Slots, trace *[]TraceNode) (Decision, bool) {
 	face := r.semFace.Load()
@@ -88,12 +89,27 @@ func (r *IntentRouter) semanticRoute(ctx context.Context, lower string, en func(
 		}
 	}
 	sort.Slice(hits, func(i, j int) bool { return hits[i].score > hits[j].score })
+	explicitSlug, explicitKw, _ := longestDomainKeyword(r.table.Entries(), lower, en)
 	// 插拔闸门即时生效：最高分候选被禁时顺位取下一个启用条目（与 LLM 面构建期过滤不同——
 	// 语义面跨 SwapPlug 存活，闸门只能在判定时点执行）。
 	for _, h := range hits {
 		if !en(h.slug) {
 			plugNote(trace, h.slug)
 			continue
+		}
+		// 显式域词一致性（域词短路/显式域词优先/closeLLMWin 三处同语义的第四处，
+		// 2026-10-12 sess-1012-4uv5fmqv 实弹：「Kylin Insights查询：…」被 cosine 0.66
+		// 劫去 k8s-health 弹十一集群反问墙）：输入显式点名**其他**条目的 route_keyword
+		// 复合短语（rune≥4，须过否定守门；故障链统筹位例外照旧）时，embedding 近邻
+		// 不得抢跑显式点名——整个语义面让位落确定性面（LLM 面/显式域词优先层/词表层
+		// 按既有次序接管）。点名条目与语义命中同属时保持接管（省一次 LLM 分类，无劫持）。
+		if explicitSlug != "" && explicitSlug != h.slug &&
+			agents.KeywordHit(lower, explicitKw) && !r.faultChainSupremacy(lower, en, explicitSlug) {
+			*trace = append(*trace, TraceNode{Layer: "semantic", Label: "语义面",
+				Detail: "显式域词「" + explicitKw + "」在场（" + explicitSlug + "），语义命中 " +
+					h.slug + " 让位落确定性面"})
+			metrics.ObserveIntentSemantic("yield")
+			return Decision{}, false
 		}
 		*trace = append(*trace, TraceNode{Layer: "semantic", Label: "语义匹配「" + h.slug + "」",
 			Hit: true, Winner: true, Target: h.slug,

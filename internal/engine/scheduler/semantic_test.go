@@ -286,3 +286,80 @@ func TestSemanticQueryInstructionPrefix(t *testing.T) {
 		t.Fatalf("空前缀应保持裸原文: %q", stub2.lastInputs)
 	}
 }
+
+// TestSemanticYieldsToExplicitDomainKeyword 显式域词一致性（第四处同语义，2026-10-12
+// sess-1012-4uv5fmqv 实弹回归钉）：输入显式点名某条目 route_keyword 复合短语时，语义面
+// 近邻即便过线且指向**其他**条目也必须让位——落确定性面由显式域词优先层路由到属主。
+// 实弹形态：「Kylin Insights查询：…」被 cosine 0.66 劫去 k8s-health 弹十一集群反问墙。
+func TestSemanticYieldsToExplicitDomainKeyword(t *testing.T) {
+	r, reg := newSemanticRouter(t, nil, 0.5)
+	const owner = "specialists/k8s-health" // 「k8s集群诊断」属主（seed 实表）
+	entries := reg.Routing().Entries()
+	if _, ok := reg.Routing().BySlug(owner); !ok {
+		t.Skipf("seed 表无 %s，跳过", owner)
+	}
+	idx := -1
+	for i, e := range entries {
+		if e.Slug != owner {
+			idx = i
+			break
+		}
+	}
+	if idx < 0 {
+		t.Fatal("路由表不足两条目，无法构造异属主命中")
+	}
+	iv := make([]float32, len(entries))
+	iv[idx] = 1 // one-hot 点名非属主条目 → cosine=1.0 过线
+	if err := r.SetSemanticFace(&semStub{inputQueue: [][]float32{iv}}, 0.5, ""); err != nil {
+		t.Fatal(err)
+	}
+	dec := r.Classify(context.Background(), "k8s集群诊断：看看节点状态")
+	if dec.Source == "semantic" {
+		t.Fatalf("显式域词在场，语义面不应接管: target=%s reason=%s", dec.Target, dec.Reason)
+	}
+	if dec.Target != owner {
+		t.Fatalf("应让位后由确定性面路由到属主 %s，got %s (source=%s)", owner, dec.Target, dec.Source)
+	}
+	yielded, semWin := false, false
+	for _, n := range dec.Trace {
+		if n.Layer != "semantic" {
+			continue
+		}
+		if strings.Contains(n.Detail, "让位") {
+			yielded = true
+		}
+		if n.Winner {
+			semWin = true
+		}
+	}
+	if !yielded || semWin {
+		t.Fatalf("应有让位留痕且无语义 winner 节点: %+v", dec.Trace)
+	}
+}
+
+// TestSemanticKeepsTakeoverOnSameOwner 点名条目与语义命中同属主时保持接管：省一次 LLM
+// 分类的加速语义零退化（让位只针对劫持，不针对同向命中）。
+func TestSemanticKeepsTakeoverOnSameOwner(t *testing.T) {
+	r, reg := newSemanticRouter(t, nil, 0.5)
+	const owner = "specialists/k8s-health"
+	entries := reg.Routing().Entries()
+	idx := -1
+	for i, e := range entries {
+		if e.Slug == owner {
+			idx = i
+			break
+		}
+	}
+	if idx < 0 {
+		t.Skipf("seed 表无 %s，跳过", owner)
+	}
+	iv := make([]float32, len(entries))
+	iv[idx] = 1
+	if err := r.SetSemanticFace(&semStub{inputQueue: [][]float32{iv}}, 0.5, ""); err != nil {
+		t.Fatal(err)
+	}
+	dec := r.Classify(context.Background(), "k8s集群诊断：看看节点状态")
+	if dec.Source != "semantic" || dec.Target != owner {
+		t.Fatalf("同属主应保持语义接管，got source=%s target=%s", dec.Source, dec.Target)
+	}
+}

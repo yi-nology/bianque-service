@@ -27,10 +27,14 @@ export function resolveInitialMode(): ThemeMode {
   return window.matchMedia?.('(prefers-color-scheme: light)').matches ? 'light' : 'dark';
 }
 
+// 默认调色板=tech 蓝（批三百二十一取舍）：设计体系整体移植 octop，但品牌色延续扁鹊
+// 历史蓝族（#5b8ff6→#4B74FA 同族）——octop 默认 rose 仍在调色板里一键可切。
+export const BQ_DEFAULT_PALETTE: ThemePalette = 'tech';
+
 export function resolveInitialPalette(): ThemePalette {
   const saved = lsGetString(PALETTE_STORAGE_KEY);
   if (saved && (isCuratedPalette(saved) || saved === 'custom')) return saved;
-  return DEFAULT_PALETTE;
+  return BQ_DEFAULT_PALETTE;
 }
 
 export function resolveInitialCustomColor(): string {

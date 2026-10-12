@@ -1551,3 +1551,77 @@ body.sider-resizing .ant-layout-sider {
   text-transform: uppercase;
   color: var(--fn-sidebar-group-text);
 }
+
+/* ── 批三百二十一 octop 形态收尾：折叠头/流式指示/报告卡气泡族 ── */
+
+/* 轮折叠头=octop processSummary 一行形态：13px tertiary+淡底容器 radius10+hover 加深 */
+.round-fold-head {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px;
+  border-radius: var(--fn-radius-lg);
+  background: var(--fn-bg-secondary);
+  color: var(--fn-text-tertiary);
+  font-size: 13px;
+  cursor: pointer;
+  user-select: none;
+  transition: background-color var(--fn-transition-fast), color var(--fn-transition-fast);
+}
+.round-fold-head:hover {
+  background: var(--fn-bg-secondary-hover);
+  color: var(--fn-text-secondary);
+}
+.round-fold-chevron {
+  font-size: 10px;
+  transform: rotate(-90deg);
+  transition: transform var(--fn-transition);
+}
+
+/* 流式指示头：三点动画+品牌标签（octop ThinkingBubble 形态） */
+.live-stream-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 6px;
+  font-size: 12px;
+  color: var(--fn-text-secondary);
+}
+.bq-dots {
+  display: inline-flex;
+  gap: 3px;
+}
+.bq-dots span {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--fn-color-brand);
+  animation: bq-dot 1.2s ease-in-out infinite;
+}
+.bq-dots span:nth-child(2) { animation-delay: 0.15s; }
+.bq-dots span:nth-child(3) { animation-delay: 0.3s; }
+@keyframes bq-dot {
+  0%, 60%, 100% { opacity: 0.25; transform: translateY(0); }
+  30% { opacity: 1; transform: translateY(-2px); }
+}
+
+/* 报告卡=AI 气泡族：淡底+radius14+去卡 chrome（octop 正文面非卡片面） */
+.report-octop.ant-card {
+  background: var(--fn-bg-quaternary);
+  border: none;
+  border-radius: 14px;
+  box-shadow: none;
+}
+.report-octop.ant-card:hover {
+  box-shadow: none;
+  border-color: transparent;
+}
+.report-octop .ant-card-head {
+  border-bottom: none;
+  background: transparent;
+  min-height: 40px;
+  padding: 0 16px;
+}
+.report-octop .ant-card-body {
+  padding: 4px 16px 16px;
+}

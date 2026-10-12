@@ -105,17 +105,13 @@ function roundSummaryItem(seg: RoundSegment, onExpand: () => void): TimelineItem
   return {
     color: seg.status === 'needs_review' ? 'gold' : 'gray',
     children: (
-      <div
-        onClick={onExpand}
-        style={{ cursor: 'pointer', fontSize: 12, color: 'var(--text-secondary)', userSelect: 'none' }}
+      <div className="round-fold-head" onClick={onExpand} role="button" tabIndex={0}
+        onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onExpand(); } }}
       >
-        <DownOutlined style={{ fontSize: 10, transform: 'rotate(-90deg)', marginRight: 8 }} />
+        <DownOutlined className="round-fold-chevron" />
         {label} · {seg.count} 项
         {roundDurationLabel(seg)}
         {roundStatsLabel(seg)}
-        <Typography.Text type="secondary" style={{ fontSize: 11, marginLeft: 8 }}>
-          点击展开
-        </Typography.Text>
       </div>
     ),
   };

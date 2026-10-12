@@ -120,7 +120,7 @@ export function ReportCard({
     <Card
       size="small"
       title="处理报告"
-      className="report-print-area"
+      className="report-print-area report-octop"
       extra={
         <Space size={6}>
           {showViewToggle && (

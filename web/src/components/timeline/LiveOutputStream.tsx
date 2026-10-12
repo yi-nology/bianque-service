@@ -7,9 +7,8 @@
 // （markdown 边生成边有格式+尾部光标，替代纯文本墙；chunk 走懒加载边界，
 // 加载完成前回退原文展示）。报告撰写态仍是 JSON 本体，保持纯文本窄视口降噪；
 // 终稿结构化渲染仍以终态报告卡为准（react-markdown 管线，净化器单源在 reportSanitize）。
-import { Suspense, lazy, useEffect, useMemo, useRef } from 'react';
+import { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react';
 import { Think } from '@ant-design/x';
-import { BianquePulse } from '../shared/BianqueMark';
 import { useSessionStore } from '../../store/sessionStore';
 import { isReportShaped } from '../../utils/timeline';
 import { stabilizeStreamingMarkdown } from '../../utils/markdownStabilize';
@@ -67,6 +66,16 @@ function useFollowBottom(dep: unknown) {
   return ref;
 }
 
+// ElapsedSec 流式耗时秒（octop ThinkingBubble「· Ns」形态）：挂载起计时，秒级刷新。
+function ElapsedSec() {
+  const [sec, setSec] = useState(0);
+  useEffect(() => {
+    const t = setInterval(() => setSec((s) => s + 1), 1000);
+    return () => clearInterval(t);
+  }, []);
+  return <span style={{ fontSize: 11, color: 'var(--fn-text-tertiary)' }}> · {sec}s</span>;
+}
+
 export function LiveOutputStream({ stepId }: { stepId?: number }) {
   const deltas = useSessionStore((s) => s.deltas);
   const running = useSessionStore((s) => s.session?.status);
@@ -88,29 +97,20 @@ export function LiveOutputStream({ stepId }: { stepId?: number }) {
       className="fade-up"
       data-testid="live-output"
       style={{
-        marginTop: 8, padding: '8px 12px', borderRadius: 8,
-        border: '1px solid var(--border)', borderLeft: `3px solid ${isText ? 'var(--fn-color-brand)' : 'var(--fn-color-brand)'}`,
-        background: 'var(--chart-bg)',
+        marginTop: 8, padding: '8px 12px',
+        border: 'none', borderRadius: '4px 18px 18px 18px',
+        background: 'var(--fn-bg-secondary)',
       }}
     >
-      <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 4, fontSize: 12, color: 'var(--text-secondary)' }}>
-        {writing ? (
-          <>
-            <BianquePulse />
-            <span style={{ color: 'var(--fn-color-brand)' }}>正在撰写报告</span>
-          </>
-        ) : isText ? (
-          <>
-            <BianquePulse />
-            <span style={{ color: 'var(--fn-color-brand)' }}>正在输出</span>
-          </>
-        ) : (
-          <>
-            <BianquePulse />
-            <span style={{ color: 'var(--fn-color-brand)' }}>正在思考</span>
-          </>
-        )}
-        <span style={{ fontSize: 11 }}>实时生成中 · 完成后以结构化结果为准</span>
+      <div className="live-stream-head">
+        <span className="bq-dots" aria-hidden="true">
+          <span /><span /><span />
+        </span>
+        <span style={{ color: 'var(--fn-color-brand)' }}>
+          {writing ? '正在撰写报告' : isText ? '正在输出' : '正在思考'}
+          <ElapsedSec />
+        </span>
+        <span style={{ fontSize: 11, color: 'var(--fn-text-tertiary)' }}>实时生成中 · 完成后以结构化结果为准</span>
       </div>
       <div
         ref={bodyRef}

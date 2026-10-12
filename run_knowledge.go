@@ -40,6 +40,18 @@ type kbPlane struct {
 // milvus=向量语义检索）。milvus 配置不全或连接失败 → 回退 local 并告警——检索面永不因
 // 向量面缺失而禁用（2026-09-28 Milvus 解禁批；此前 pending 关账由用户拍板解禁）。
 // sessionTeam 会话→团队闭包（批次二百三十九团队分片；组合根注入，nil=不启用团队过滤）。
+// milvusDialWindow Milvus 拨号+建表窗（批三百一十四）：gRPC 对不可达地址在
+// WaitForStateChange 无界等待——「连接失败启动自动回退 local」的承诺被打破
+// （golden/评测实例起服永超时实证，goroutine 栈定位 GrpcClient.connect）。带时限
+// ctx 后可达即连、不可达如期失败走回退；ctx 只覆盖拨号与建表，建好后的检索
+// RPC 各带自己的 ctx，不影响长连接生命周期。
+const milvusDialWindow = 15 * time.Second
+
+// milvusDialCtx 拨号窗 ctx（测试传短窗验证有界性）。
+func milvusDialCtx(d time.Duration) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(context.Background(), d)
+}
+
 func setupKnowledgeBackend(cfg *conf.Config, log logx.Logger,
 	sessionTeam func(ctx context.Context, sessionID string) string) kbPlane {
 	var p kbPlane
@@ -61,24 +73,29 @@ func setupKnowledgeBackend(cfg *conf.Config, log logx.Logger,
 	if strings.EqualFold(cfg.RAG.Backend, "milvus") {
 		if !embedReady {
 			log.Warnf("rag.backend=milvus 但 rag.embedding 配置不全（base_url/api_key_env/model/dim），回退 local TF-IDF")
-		} else if ms, err := rag.NewMilvusStore(context.Background(), rag.MilvusConfig{
-			Address:    cfg.RAG.Milvus.Address,
-			Collection: cfg.RAG.Milvus.Collection,
-		}, rag.NewOpenAIEmbedder(embedCfg.BaseURL, os.Getenv(embedCfg.APIKeyEnv), embedCfg.Model, embedCfg.Dim)); err != nil {
-			log.Warnf("Milvus 连接失败（%s），回退 local TF-IDF: %v", cfg.RAG.Milvus.Address, err)
 		} else {
-			p.Milvus = ms
-			// 混合检索（批次一百九十九 R10，agentkit v0.14.0 Hybrid）：向量路+词料路
-			// RRF 融合——词料路=同目录 Local TF-IDF（纯内存随 Rescan 重建）；目录不可用
-			// 时降级纯向量（检索面永不因一路缺失禁用，双路哲学同源）。
-			if l, lerr := rag.NewLocal(cfg.Knowledge.Dir); lerr == nil {
-				l.Rescan() // 词料路首扫（重启即建，毫秒级）
-				p.Local = l
-				p.KB = rag.NewHybrid(ms, l)
-				log.Infof("知识检索后端: hybrid（milvus 向量 + TF-IDF 词料，RRF 融合）addr=%s collection=%s dim=%d", cfg.RAG.Milvus.Address, cfg.RAG.Milvus.Collection, embedCfg.Dim)
+			dialCtx, dialCancel := milvusDialCtx(milvusDialWindow)
+			ms, err := rag.NewMilvusStore(dialCtx, rag.MilvusConfig{
+				Address:    cfg.RAG.Milvus.Address,
+				Collection: cfg.RAG.Milvus.Collection,
+			}, rag.NewOpenAIEmbedder(embedCfg.BaseURL, os.Getenv(embedCfg.APIKeyEnv), embedCfg.Model, embedCfg.Dim))
+			dialCancel()
+			if err != nil {
+				log.Warnf("Milvus 连接失败（%s），回退 local TF-IDF: %v", cfg.RAG.Milvus.Address, err)
 			} else {
-				p.KB = ms
-				log.Infof("知识检索后端: milvus（词料路不可用降级纯向量）addr=%s: %v", cfg.RAG.Milvus.Address, lerr)
+				p.Milvus = ms
+				// 混合检索（批次一百九十九 R10，agentkit v0.14.0 Hybrid）：向量路+词料路
+				// RRF 融合——词料路=同目录 Local TF-IDF（纯内存随 Rescan 重建）；目录不可用
+				// 时降级纯向量（检索面永不因一路缺失禁用，双路哲学同源）。
+				if l, lerr := rag.NewLocal(cfg.Knowledge.Dir); lerr == nil {
+					l.Rescan() // 词料路首扫（重启即建，毫秒级）
+					p.Local = l
+					p.KB = rag.NewHybrid(ms, l)
+					log.Infof("知识检索后端: hybrid（milvus 向量 + TF-IDF 词料，RRF 融合）addr=%s collection=%s dim=%d", cfg.RAG.Milvus.Address, cfg.RAG.Milvus.Collection, embedCfg.Dim)
+				} else {
+					p.KB = ms
+					log.Infof("知识检索后端: milvus（词料路不可用降级纯向量）addr=%s: %v", cfg.RAG.Milvus.Address, lerr)
+				}
 			}
 		}
 	}

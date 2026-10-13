@@ -6,6 +6,7 @@ package scheduler_test
 
 import (
 	"context"
+	"strings"
 	"testing"
 
 	"git.enjoye.top/enjoydream/bianque/internal/agents"
@@ -32,10 +33,12 @@ func TestClassifyPinnedDirectDispatch(t *testing.T) {
 	}
 }
 
-// 出域改派：绑定 security-assistant 后输入命中巡检词 → 粘性失效，全量链派 system-patrol。
+// 出域改派：绑定 security-assistant 后输入命中巡检复合词（rune≥4 显式点名）→ 粘性
+// 失效，全量链派 system-patrol。批次三百三十八后出域判据须为 rune≥4 复合词——
+// 2 字「巡检」不再具出域权（短泛词守卫），故输入用「健康巡检」。
 func TestClassifyPinnedExitDomain(t *testing.T) {
 	r := testRouter(t)
-	d := r.ClassifyPinned(context.Background(), "帮我做一次全面巡检", "specialists/security-assistant")
+	d := r.ClassifyPinned(context.Background(), "帮我做一次健康巡检", "specialists/security-assistant")
 	if d.Target != "workflow/system-patrol" {
 		t.Fatalf("出域后应改派 system-patrol, got %s", d.Target)
 	}
@@ -47,6 +50,34 @@ func TestClassifyPinnedExitDomain(t *testing.T) {
 	}
 	if !pinned {
 		t.Fatalf("出域应留 pinned 层痕迹, trace=%+v", d.Trace)
+	}
+}
+
+// 短泛词守卫（批次三百三十八，sess-1013-8bz5hmr7 实弹回归钉）：钉专家后诊断追问里的
+// 2 字泛词（根因/为什么——workflow/rootcause-analysis 路由词）不得打掉粘性；同款输入的
+// rune≥4 复合词（根因分析）保留出域权。泛词劫持第四形态：粘性层。
+func TestClassifyPinnedShortGenericKeepsPin(t *testing.T) {
+	r := testRouter(t)
+	pinned := "imports/kylin-insight-analyst"
+	// 短泛词「根因」「为什么」在场：钉专家保留，粘性直派。
+	d := r.ClassifyPinned(context.Background(),
+		"这个服务最近响应有点慢，帮我看看为什么，尽量定位根因", pinned)
+	if d.Target != pinned || d.Source != "pinned" {
+		t.Fatalf("短泛词不得打出域, want pinned 直派 %s, got target=%s source=%s", pinned, d.Target, d.Source)
+	}
+	guarded := false
+	for _, n := range d.Trace {
+		if n.Layer == "pinned" && strings.Contains(n.Label, "短泛词守卫") {
+			guarded = true
+		}
+	}
+	if !guarded {
+		t.Fatalf("守卫触发应落决策树留痕, trace=%+v", d.Trace)
+	}
+	// rune≥4 复合词「根因分析」：显式点名，出域权保留（粘性失效接全量链）。
+	d2 := r.ClassifyPinned(context.Background(), "对这个服务做一次根因分析", pinned)
+	if d2.Source == "pinned" && d2.Target == pinned {
+		t.Fatalf("复合词「根因分析」应保留出域权, got %+v", d2)
 	}
 }
 

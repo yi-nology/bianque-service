@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	agentkitrouter "git.enjoye.top/enjoydream/agentkit/router"
 	"github.com/cloudwego/eino/components/model"
@@ -522,8 +523,9 @@ func (r *IntentRouter) stdDims() map[string]bool {
 // classifyPinnedLayer 粘性直派判定：绑定专家被禁 → 降级全量链（不报错——停用/reload
 // 窗口的韧性路径）；输入命中其他专家（非 P0——红线已在先；非绑定专家自身）的
 // route_keywords → 粘性失效出域（want_plan 词/symptoms 泛词不作出域判据——前者跨域
-// 共现，后者太宽，会把「检查」类追问全部打出域）；否则直派。
-// Priority 用 P1 占位：粘性直派不参与优先级比较，仅决策树展示用。
+// 共现，后者太宽，会把「检查」类追问全部打出域；rune<4 短泛词同样不作出域判据——
+// 显式点名=rune≥4 复合词，与 longestDomainKeyword/仲裁守卫同口径，批次三百三十八）；
+// 否则直派。Priority 用 P1 占位：粘性直派不参与优先级比较，仅决策树展示用。
 func (r *IntentRouter) classifyPinnedLayer(lower, pinned string, en func(string) bool,
 	kwSlots Slots, trace *[]TraceNode) (Decision, bool) {
 	// 链会话追问出域（2026-09-28 拍板方案 B）：绑定对象是自定义链时，概念题逃逸粘性
@@ -540,18 +542,36 @@ func (r *IntentRouter) classifyPinnedLayer(lower, pinned string, en func(string)
 			Detail: "绑定专家已停用，降级全量路由"})
 		return Decision{}, false
 	}
+	// 短泛词守卫留痕：命中但被 rune≥4 守卫拦下的首个词（非胜出节点，仅决策树可观测）。
+	shortGenericHit := ""
 	for _, e := range r.table.Entries() {
 		if e.Slug == pinned || e.RoutePriority == "P0" || !en(e.Slug) {
 			continue
 		}
 		for _, kw := range e.RouteKeywords {
-			if agents.KeywordHit(lower, kw) {
-				*trace = append(*trace, TraceNode{Layer: "pinned", Label: "粘性出域「" + kw + "」→ " + e.Slug,
-					Hit: true, Target: e.Slug,
-					Detail: "命中 " + e.Slug + " 的路由词（" + e.RoutePriority + "），粘性失效接全量链"})
-				return Decision{}, false
+			if !agents.KeywordHit(lower, kw) {
+				continue
 			}
+			// rune≥4 显式点名守卫（批次三百三十八，与 longestDomainKeyword 判据同口径）：
+			// 「根因/为什么/原因/故障/日志/巡检」类短泛词在诊断追问里几乎必然出现，不得
+			// 打掉用户显式钉住的专家——sess-1013-8bz5hmr7 实弹：钉 imports/kylin-insight-analyst
+			// 的诊断请求被 2 字「根因」（workflow/rootcause-analysis 路由词）打出域，语义层
+			// cosine 0.64 劫去 k8s-health 后 41 次调用空转无结论（泛词劫持第四形态：粘性层）。
+			if utf8.RuneCountInString(kw) < 4 {
+				if shortGenericHit == "" {
+					shortGenericHit = kw
+				}
+				continue
+			}
+			*trace = append(*trace, TraceNode{Layer: "pinned", Label: "粘性出域「" + kw + "」→ " + e.Slug,
+				Hit: true, Target: e.Slug,
+				Detail: "命中 " + e.Slug + " 的路由词（" + e.RoutePriority + "），粘性失效接全量链"})
+			return Decision{}, false
 		}
+	}
+	if shortGenericHit != "" {
+		*trace = append(*trace, TraceNode{Layer: "pinned", Label: "短泛词守卫「" + shortGenericHit + "」",
+			Detail: "rune<4 短泛词不具粘性出域权（显式点名=rune≥4 复合词），钉专家保留"})
 	}
 	*trace = append(*trace, TraceNode{Layer: "pinned", Label: "粘性直派 → " + pinned,
 		Hit: true, Winner: true, Target: pinned,

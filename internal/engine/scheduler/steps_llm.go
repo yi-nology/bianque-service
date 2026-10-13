@@ -178,6 +178,14 @@ func (s *Scheduler) runLLMStep(ctx context.Context, sess *model.Session, slug, i
 					s.pub(sid, cid, &stepID, typ, "info", map[string]any{
 						"agent": slug, "iteration": round, "seq": d.Seq, "text": d.Text})
 				}
+			case agentrun.EventAttemptRetry:
+				// agentkit 内部整程重跑留痕（v0.14.7，批次三百三十八）：与 protocol 级
+				// （OnRetryAttempt）/model_call 级（批三百零七）同事件族可辨——首跑失败
+				// （终稿缺失/迭代耗尽/调用错误）静默重放此前无标记，时间线上只剩
+				// 「两段近似重复环节」（实弹 sess-1013-5r2j4jwd：32 次只读调用重放排障误读）。
+				s.pub(sid, cid, &stepID, eventbus.EventAttemptRetried, "warn", map[string]any{
+					"agent": slug, "reason": textutil.TruncEllipsis(ev.Text, 300), "level": "internal",
+				})
 			case agentrun.EventReasoning:
 				if !counted {
 					round, counted = round+1, true

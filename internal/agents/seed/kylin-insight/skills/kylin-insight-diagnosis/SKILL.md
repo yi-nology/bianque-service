@@ -2,7 +2,7 @@
 name: kylin-insight-diagnosis
 description: Kylin Insights 十三工具支持的业务查询与证据诊断：目标消歧、Service 候选后端定位、指标趋势、Pod 应用与网络分诊、异常请求与 Trace 下钻、同伴比较和规则结论复核；区分事实、根因候选、数据缺口及无法证明的归属。
 mode: on_demand
-version: 0.1.1
+version: 0.1.2
 maturity: experimental
 requires_mcp:
   - server: kylin-insight
@@ -26,7 +26,7 @@ requires_mcp:
    - 指标趋势：query_metrics，按症状选请求速率、错误率或 P95；同一窗口和单位展示趋势，不额外传 cluster。指标标签不能唯一证明目标归属时先声明限制。
    - Pod 综合诊断：目标确认后 diagnose_pod，先读规则结论、证据、排除项和缺口；已有信息足够则收口，不自动重复全部摘要。
    - 明确应用/网络问题，或综合诊断留有待解问题：get_pod_application_summary/get_pod_network_summary 针对性采集；必要时 get_pod_runtime_status 仅补清单 phase。保留客户端/服务端角色、入口/出口方向与时间窗口径。
-4. **异常下钻**：应用错误或时延异常需要具体请求时 get_abnormal_requests，样本不可当全部请求。样本有 trace_id 可用 trace_request 看最近 15 分钟摘要，或 get_trace 看详细 Span；需要历史范围优先 get_trace 并成对传时间。没有 trace_id 时列明缺口，不能伪造链路。按 Trace 服务搜索用 search_traces，再对返回 ID 调 get_trace；search_traces 无集群/命名空间过滤，跨范围证据不能直接归给已选 Pod。get_trace 的截断、缺 parent 或脱敏字段限制完整因果判断，不编造节点和边。
+4. **异常下钻**：应用错误或时延异常需要具体请求时 get_abnormal_requests，样本不可当全部请求。**缺省 15 分钟窗口返回 0 条样本时，不得直接以「无样本」收口——必须先扩窗复采**（start_time/end_time 成对，1h→6h→24h 上限逐级放宽；低流量服务 15 分钟窗样本为 0 是常态，2026-10-13 实弹：RPS≈0.5 的服务两副本 15 分钟窗 slow 样本均 0 条）；扩窗后仍 0 条才是有效缺口，进 needs_followup 并注明已试窗口口径。样本有 trace_id 可用 trace_request 看最近 15 分钟摘要，或 get_trace 看详细 Span；需要历史范围优先 get_trace 并成对传时间。没有 trace_id 时列明缺口，不能伪造链路。按 Trace 服务搜索用 search_traces，0 命中时先放宽过滤复采一次（去 min_duration，再扩时间窗）以区分「过滤过严」与「该源无数据」；仍 0 命中则如实报告链路源缺口（可能是目标服务未接入 Trace 上报），不猜同名资源。search_traces 无集群/命名空间过滤，跨范围证据不能直接归给已选 Pod。get_trace 的截断、缺 parent 或脱敏字段限制完整因果判断，不编造节点和边。
 5. **比较影响范围**：怀疑单副本、节点或全局差异时 compare_pod_with_peers；比较同一指标、时间和有效基线。无同伴或无基线不能得出“仅一个实例异常”。多个独立证据方向一致才增强候选可信度，不把共同出现自动当因果。
 6. **归因与收口**：区分已确认事实、根因候选、排除项、未知项。应用错误/慢 Endpoint 支持应用层异常；TCP 建连失败、重传、RTT 等支持网络异常；Trace 下游耗时和错误位置支持依赖候选，但不自动认定服务方责任。说明替代解释与下一条能区分解释的证据；证据足够就结束，不强制调用十三工具。
 

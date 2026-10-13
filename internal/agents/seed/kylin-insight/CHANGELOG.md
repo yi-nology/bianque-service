@@ -1,5 +1,11 @@
 # CHANGELOG — kylin-insight
 
+## 0.1.4（2026-10-13）
+
+- 诊断收口增强（215 实弹 sess-1013-5r2j4jwd：报告质量一流但根因未闭合——15 分钟窗 slow 样本 0 条即收口，扩窗建议只写进了拍板点）：kylin-insight-diagnosis 异常下钻增「扩窗复采」硬规——缺省窗 0 样本必须 1h→6h→24h 逐级扩窗复采后才许下「无样本」结论（低流量服务 RPS≈0.5，15 分钟窗 0 样本是常态）；search_traces 0 命中先放宽过滤（去 min_duration→扩窗）复采一次，区分「过滤过严」与「该源无数据/未接入上报」。
+- mcp-gateway-usage 两条实弹纪律：①compare_pod_with_peers 的 metrics 是字符串数组（逐字示例 `["rrt","rtt"]`），传字符串被 Schema 直接拒（实弹两轮运行各废一次调用）；②「标识符逐字照抄」硬纪律——pod_uid/service_uid/trace_id 从最近返回逐字符照抄禁凭记忆重敲（实弹 UID 中段漏抄两字符→「Pod 已消失」误报+三次废调用），not_found 先核对标识符完整性再下资源状态结论。
+- 两技能 version 0.1.2；十三工具契约与授权零变更。
+
 ## 0.1.3（2026-10-12）
 
 - charts 条款从「可选」升级「分布必配」：按集群/命名空间/种类维度的计数分布（类别≥3）必须配 pie/bar，不得只散文报占比（0.1.2 复测 sess-1012-v87m8md3：11 张表格落地但 charts=NULL，「ClusterIP 14/NodePort 9」仍是散文）；prompt 内给出五型图表字段形态逐字示例（items/series/nodes+edges/events，status 仅 ok|warn|down）。

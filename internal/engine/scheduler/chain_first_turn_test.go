@@ -42,7 +42,8 @@ func TestClassifyForChainFirstTurnLoyal(t *testing.T) {
 	}
 
 	// 追问轮（history!=""）：路由词出域语义照常（2026-09-28 拍板）——改派 system-patrol。
-	d2 := s.classifyFor(context.Background(), sess, "帮我做一次全面巡检", "【跨轮历史】此前运行了快查链")
+	// 批次三百三十八后出域判据须 rune≥4 显式点名（短泛词守卫），输入用「健康巡检」复合词。
+	d2 := s.classifyFor(context.Background(), sess, "帮我做一次健康巡检", "【跨轮历史】此前运行了快查链")
 	if d2.Target == packChain {
 		t.Fatalf("追问轮路由词应照常出域, got 仍直派链 (target=%s source=%s)", d2.Target, d2.Source)
 	}

@@ -620,8 +620,8 @@ RST=$(curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/app
 [ "$(wait_session "$SID" 120)" = "succeeded" ] && pass "A35 批准后编排续跑终态" || fail "A35 会话终态异常"
 
 # A36 专家粘性会话（spec 2026-09-13-expert-pinned-session）：显式绑定 security-assistant 建会话
-# → 首轮 intent_routed source=pinned 直派 → 无路由词追问仍直派（零选路层）→ 出域词（巡检）
-# 改派 system-patrol 且锚点回写改绑 → 未知 slug 400。重启干净服务（脱离 A35 的 MOCK_PLAN 夹具）。
+# → 首轮 intent_routed source=pinned 直派 → 无路由词追问仍直派（零选路层）→ 出域词（健康巡检，
+# rune≥4 复合词）改派 system-patrol 且锚点回写改绑 → 未知 slug 400。重启干净服务（脱离 A35 的 MOCK_PLAN 夹具）。
 say "A36: 专家粘性会话"
 start_bianque "" local
 SID=$(create_session "继续深入看看" query localhost '"expert_slug":"specialists/security-assistant"')
@@ -636,8 +636,9 @@ curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/sessions/
 [ "$(wait_session "$SID" 120)" = "succeeded" ] && pass "A36 追问 succeeded" || fail "A36 追问终态异常"
 PN=$(events "$SID" "type='intent_routed' AND json_extract(payload,'\$.source')='pinned'")
 [ "$PN" -ge 2 ] && pass "A36 追问仍直派（pinned×${PN}）" || fail "A36 追问丢失粘性（pinned=${PN}）"
-# 出域改派：巡检词命中 system-patrol → 全量链接管 + 锚点改绑
-curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/sessions/$SID/input" -d '{"text":"再帮我做一次全面巡检"}' > /dev/null
+# 出域改派：巡检复合词命中 system-patrol → 全量链接管 + 锚点改绑（批次三百三十八：
+# 出域判据须 rune≥4 显式点名——2 字「巡检」不再具出域权，输入改「健康巡检」）
+curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/sessions/$SID/input" -d '{"text":"再帮我做一次健康巡检"}' > /dev/null
 [ "$(wait_session "$SID" 120)" = "succeeded" ] && pass "A36 出域轮 succeeded" || fail "A36 出域轮终态异常"
 [ "$(events "$SID" "type='intent_routed' AND json_extract(payload,'\$.target')='workflow/system-patrol'")" -ge 1 ] \
   && pass "A36 出域改派巡检" || fail "A36 出域未改派"

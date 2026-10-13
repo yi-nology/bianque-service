@@ -385,23 +385,21 @@ func (r *IntentRouter) closeLLMWin(lower string, en func(string) bool, trace *[]
 	// 咨询句式守卫（批次三百三十五）：文档/咨询构式在场（「官方文档…步骤…出处链接」）
 	// 时 rune<4 短泛词失仲裁权——要文档的问题不再被动作泛词（「扩容」）劫进故障链；
 	// rune≥4 复合词（「修复方案」）显式点名哲学不变照旧仲裁，无构式行为零变化
-	// （「顺便做个全面体检」追问轮翻案不受影响）。
+	//（「顺便做个全面体检」追问轮翻案不受影响）。
 	if cue, ok := docSeekingCue(lower); ok {
-		kept := make([]suppressedHit, 0, len(sups))
-		var muted []string
-		for _, h := range sups {
-			if utf8.RuneCountInString(h.kw) >= 4 {
-				kept = append(kept, h)
-			} else {
-				muted = append(muted, "「"+h.kw+"」→"+h.slug)
-			}
+		sups = muteShortHits(sups, trace, "咨询句式守卫",
+			"文档/咨询构式「"+cue+"」在场，短泛词 ")
+	}
+	// 追问延续守卫（批次三百三十八追加一）：LLM 带全量历史判 stay 且疑问/分析延续
+	// 构式在场时，rune<4 短泛词失仲裁权——话题内诊断措辞（异常/原因/故障）不得翻掉
+	// 粘性并改绑锚点（实弹：kylin-insight 追问被「异常」P1 翻进 fault-diagnosis，
+	// Insights 上下文整段丢弃）；rune≥4 复合词仲裁权保留，无延续构式的任务诉求句
+	//（「顺便做个全面体检」既有黄金）零变化。
+	if route == followupStayRouteName {
+		if cue, ok := stayContinuationCue(lower); ok {
+			sups = muteShortHits(sups, trace, "追问延续守卫",
+				"LLM stay+延续构式「"+cue+"」在场，短泛词 ")
 		}
-		if len(muted) > 0 {
-			*trace = append(*trace, TraceNode{Layer: "keyword", Label: "咨询句式守卫",
-				Detail: "文档/咨询构式「" + cue + "」在场，短泛词 " + strings.Join(muted, "、") +
-					"（rune<4）失仲裁权"})
-		}
-		sups = kept
 	}
 	best := arbitrate(sups, prio)
 	llmDetail := fmt.Sprintf("conf=%.2f %s%s", conf, reason, planSuffix(llmSlots))
@@ -436,6 +434,25 @@ func (r *IntentRouter) closeLLMWin(lower string, en func(string) bool, trace *[]
 		Reason: fmt.Sprintf("词表仲裁：「%s」命中 %s（%s），优先级高于 LLM 分类（conf=%.2f）",
 			best.kw, best.slug, best.prio, conf),
 		Source: "keyword", Trace: *trace}, true
+}
+
+// muteShortHits rune<4 短泛词失仲裁权的共享内核（批337 咨询句式守卫/批338追加一
+// 追问延续守卫同款判定）：复合词命中原样保留，被失权的短词命中落决策树留痕。
+func muteShortHits(sups []suppressedHit, trace *[]TraceNode, label, detailPrefix string) []suppressedHit {
+	kept := make([]suppressedHit, 0, len(sups))
+	var muted []string
+	for _, h := range sups {
+		if utf8.RuneCountInString(h.kw) >= 4 {
+			kept = append(kept, h)
+		} else {
+			muted = append(muted, "「"+h.kw+"」→"+h.slug)
+		}
+	}
+	if len(muted) > 0 {
+		*trace = append(*trace, TraceNode{Layer: "keyword", Label: label,
+			Detail: detailPrefix + strings.Join(muted, "、") + "（rune<4）失仲裁权"})
+	}
+	return kept
 }
 
 // 概念题构式（conceptQuestion 用）：锚定首尾——问句主体之外不得有诉求尾巴

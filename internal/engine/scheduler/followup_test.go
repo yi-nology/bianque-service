@@ -70,6 +70,42 @@ func TestFollowupKeywordArbitration(t *testing.T) {
 	}
 }
 
+// 追问延续守卫（批次三百三十八追加一，sess-1013-d58e4c6v 实弹回归钉）：LLM 带历史
+// 判 stay 且疑问/分析延续构式在场时，rune<4 短泛词（异常/为什么/原因）失仲裁权——
+// 钉专家追问不被话题内诊断措辞翻掉改绑。
+func TestFollowupStayContinuationGuard(t *testing.T) {
+	r := followupRouter(t, `{"route":"stay","confidence":0.88,"reason":"延续 gateway 话题"}`)
+	dec := r.ClassifyPinned(context.Background(),
+		"这些 pod 为什么是这个运行状态？有没有什么异常，帮我分析下原因",
+		"imports/kylin-insight-analyst", "上一轮在查 insights-mcp-gateway 后端 pod")
+	if dec.Target != "imports/kylin-insight-analyst" || dec.Arbitrated {
+		t.Fatalf("延续构式在场短泛词不得翻案 stay, got %s arbitrated=%v（%s）",
+			dec.Target, dec.Arbitrated, dec.Reason)
+	}
+	guarded := false
+	for _, n := range dec.Trace {
+		if n.Label == "追问延续守卫" {
+			guarded = true
+		}
+	}
+	if !guarded {
+		t.Fatalf("守卫触发应落决策树留痕, trace=%+v", dec.Trace)
+	}
+}
+
+// 延续构式在场不豁免 rune≥4 复合词：「健康巡检」显式点名照旧仲裁翻案 stay
+//（用户真想换域时复合词通道保持畅通）。
+func TestFollowupContinuationGuardKeepsCompoundArbitration(t *testing.T) {
+	r := followupRouter(t, `{"route":"stay","confidence":0.9,"reason":"继续"}`)
+	dec := r.ClassifyPinned(context.Background(),
+		"为什么要等这么久？算了，先帮我做一次健康巡检",
+		"imports/kylin-insight-analyst", "上一轮在查网关")
+	if dec.Target != "workflow/system-patrol" || !dec.Arbitrated {
+		t.Fatalf("复合词「健康巡检」仲裁权应保留, got %s arbitrated=%v（%s）",
+			dec.Target, dec.Arbitrated, dec.Reason)
+	}
+}
+
 // TestFollowupLLMErrorFallsBack 分类失败（不可解析回复）→ 落粘性直派（确定性路径韧性）。
 func TestFollowupLLMErrorFallsBack(t *testing.T) {
 	r := followupRouter(t, `这不是JSON`)

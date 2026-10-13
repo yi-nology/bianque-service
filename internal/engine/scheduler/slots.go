@@ -140,6 +140,31 @@ func docSeekingCue(lower string) (string, bool) {
 	return "", false
 }
 
+// stayContinuationCues 追问延续构式族（批次三百三十八追加一，sess-1013-d58e4c6v
+// 实弹：钉 imports/kylin-insight-analyst 后追问「这些 pod 为什么是这个运行状态？
+// 有没有什么异常，帮我分析下原因」被 2 字泛词「异常」（P1 fault-diagnosis）仲裁
+// 翻案进主机故障链且锚点改绑——LLM 带全量历史判 stay 0.88 是高信息量判定，话题内
+// 的诊断措辞是句子成分不是换域诉求）。疑问/分析延续构式在场且 LLM 判 stay 时，
+// rune<4 短泛词失仲裁权；rune≥4 复合词（「健康巡检/根因分析」）显式点名仲裁权
+// 保留；无延续构式的任务诉求句（「顺便做个全面体检」黄金）行为零变化。
+var stayContinuationCues = []string{
+	"为什么", "为何", "什么原因", "啥原因", "怎么回事", "咋回事",
+	"有没有", "有无", "是不是", "会不会", "存不存在",
+	"帮我分析", "分析一下", "分析下", "帮我看看", "帮忙看看", "帮我判断",
+	"再查查", "再查一下", "再看下", "再看看", "继续查", "继续分析", "深入分析",
+}
+
+// stayContinuationCue 追问延续构式扫描：返回首个命中构式（走 KeywordHit 否定守门）；
+// 未命中 ok=false。
+func stayContinuationCue(lower string) (string, bool) {
+	for _, c := range stayContinuationCues {
+		if agents.KeywordHit(lower, c) {
+			return c, true
+		}
+	}
+	return "", false
+}
+
 // assessCue 评估构式扫描：返回首个命中的构式词（strong=强构式先行；均未命中 ok=false）。
 func assessCue(lower string) (cue string, strong bool, ok bool) {
 	for _, c := range strongAssessCues {

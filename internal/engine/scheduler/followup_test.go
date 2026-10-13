@@ -106,6 +106,31 @@ func TestFollowupContinuationGuardKeepsCompoundArbitration(t *testing.T) {
 	}
 }
 
+// 守卫覆盖追问面转派分支（追加一复测实弹形态：LLM 未判 stay 而是转派 k8s-health
+// 0.95，2 字「异常」P1 仍不得仲裁翻案——带全量历史的 LLM 判定同属高信息量判定）。
+func TestFollowupContinuationGuardCoversExpertRoute(t *testing.T) {
+	r := followupRouter(t, `{"route":"k8s-health","confidence":0.95,"reason":"K8s 状态查询"}`)
+	dec := r.ClassifyPinned(context.Background(),
+		"这些 pod 为什么是这个运行状态？有没有什么异常，帮我分析下原因",
+		"imports/kylin-insight-analyst", "上一轮在查 insights-mcp-gateway 后端 pod")
+	if dec.Arbitrated || dec.Target != "specialists/k8s-health" {
+		t.Fatalf("延续构式在场短词不得仲裁，LLM 转派判定应保留, got %s arbitrated=%v（%s）",
+			dec.Target, dec.Arbitrated, dec.Reason)
+	}
+}
+
+// 无延续构式的专家转派轮零变化：短词「告警」P1 仲裁照旧翻案（正常域竞争，
+// 守卫只吃「疑问/分析延续构式在场」的粘性追问形态）。
+func TestFollowupExpertRouteNoCueKeepsArbitration(t *testing.T) {
+	r := followupRouter(t, `{"route":"k8s-health","confidence":0.95,"reason":"看告警"}`)
+	dec := r.ClassifyPinned(context.Background(),
+		"顺便把最近的告警也梳理下", "imports/kylin-insight-analyst", "上一轮在查网关")
+	if dec.Target != "workflow/fault-diagnosis" || !dec.Arbitrated {
+		t.Fatalf("无构式仲裁应照旧, got %s arbitrated=%v（%s）",
+			dec.Target, dec.Arbitrated, dec.Reason)
+	}
+}
+
 // TestFollowupLLMErrorFallsBack 分类失败（不可解析回复）→ 落粘性直派（确定性路径韧性）。
 func TestFollowupLLMErrorFallsBack(t *testing.T) {
 	r := followupRouter(t, `这不是JSON`)

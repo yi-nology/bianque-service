@@ -227,7 +227,7 @@ func (r *IntentRouter) classifyTail(ctx context.Context, input, lower string,
 				// 的描述型专家（实弹：负载曲线被 LLM 判进巡检兜底）。同级冲突仍信 LLM
 				//（既定拍板：LLM 面优先于同级词表层），分歧全量留痕供复盘。
 				if d, arbitrated := r.closeLLMWin(lower, en, trace, dec.Route, t.slug, t.priority,
-					dec.Confidence, dec.Reason, llmSlots, kwSlots); arbitrated {
+					dec.Confidence, dec.Reason, false, llmSlots, kwSlots); arbitrated {
 					return d
 				}
 				return Decision{Priority: t.priority, Target: t.slug, WantPlan: llmSlots.PlanTrue(),
@@ -238,7 +238,7 @@ func (r *IntentRouter) classifyTail(ctx context.Context, input, lower string,
 				// 概念类同走仲裁：显式方案词/处置词在场时 P5 自答不合适（「给个修复方案」
 				// 被 LLM 判成概念类 → 词表 P1/P2 仲裁翻案进故障链）。
 				if d, arbitrated := r.closeLLMWin(lower, en, trace, "concept", TargetSelf, "P5",
-					dec.Confidence, "概念类", nil, kwSlots); arbitrated {
+					dec.Confidence, "概念类", false, nil, kwSlots); arbitrated {
 					return d
 				}
 				return Decision{Priority: "P5", Target: TargetSelf,
@@ -375,7 +375,7 @@ func (r *IntentRouter) classifyTail(ctx context.Context, input, lower string,
 // 调用方按原样返回 LLM 决策）；true 时 LLM 节点翻为被抢跑（winner=false），词表胜出
 // 节点恰一个 winner，d 为仲裁决策——保证决策树 winner 恰一个的渲染契约。
 func (r *IntentRouter) closeLLMWin(lower string, en func(string) bool, trace *[]TraceNode,
-	route, slug, prio string, conf float64, reason string, llmSlots, kwSlots Slots) (Decision, bool) {
+	route, slug, prio string, conf float64, reason string, sticky bool, llmSlots, kwSlots Slots) (Decision, bool) {
 	sups := r.suppressedKeywordHits(lower, en)
 	// 域词短路一致性（P0 配套）：LLM 命中的条目被输入显式点名（route_keyword 包含）
 	// 时，其他域词不得仲裁翻案——显式点名优先于优先级（k8s 集群诊断 不被「检查健康」P1 压制）。
@@ -390,15 +390,18 @@ func (r *IntentRouter) closeLLMWin(lower string, en func(string) bool, trace *[]
 		sups = muteShortHits(sups, trace, "咨询句式守卫",
 			"文档/咨询构式「"+cue+"」在场，短泛词 ")
 	}
-	// 追问延续守卫（批次三百三十八追加一）：LLM 带全量历史判 stay 且疑问/分析延续
-	// 构式在场时，rune<4 短泛词失仲裁权——话题内诊断措辞（异常/原因/故障）不得翻掉
-	// 粘性并改绑锚点（实弹：kylin-insight 追问被「异常」P1 翻进 fault-diagnosis，
-	// Insights 上下文整段丢弃）；rune≥4 复合词仲裁权保留，无延续构式的任务诉求句
-	//（「顺便做个全面体检」既有黄金）零变化。
-	if route == followupStayRouteName {
+	// 追问延续守卫（批次三百三十八追加一）：粘性追问面（sticky=classifyFollowupFace
+	// 全路由）且疑问/分析延续构式在场时，rune<4 短泛词失仲裁权——话题内诊断措辞
+	//（异常/原因/故障）不得翻掉带全量历史的 LLM 判定并改绑锚点（实弹双发：
+	// sess-1013-d58e4c6v LLM stay 0.88 被「异常」P1 翻进 fault-diagnosis；复测轮
+	// LLM k8s-health 0.95 同词再翻——守卫只护 stay 分支不够，LLM 转派判定同样是
+	// 高信息量判定）。rune≥4 复合词仲裁权保留（显式点名哲学不变），无延续构式的
+	// 任务诉求句（「顺便做个全面体检」既有黄金）零变化；非粘性 classifyTail 路径
+	//（首轮/出域后全量链）不受影响——那里短词仲裁是正常域竞争。
+	if sticky {
 		if cue, ok := stayContinuationCue(lower); ok {
 			sups = muteShortHits(sups, trace, "追问延续守卫",
-				"LLM stay+延续构式「"+cue+"」在场，短泛词 ")
+				"粘性追问+延续构式「"+cue+"」在场，短泛词 ")
 		}
 	}
 	best := arbitrate(sups, prio)

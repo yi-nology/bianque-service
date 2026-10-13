@@ -206,7 +206,7 @@ func (r *IntentRouter) classifyFollowupFace(ctx context.Context, input, lower, h
 	switch dec.Route {
 	case followupStayRouteName:
 		if d, arbitrated := r.closeLLMWin(lower, en, trace, "stay", pinned, r.pinnedPriority(pinned),
-			dec.Confidence, "保持当前绑定专家", llmSlots, kwSlots); arbitrated {
+			dec.Confidence, "保持当前绑定专家", true, llmSlots, kwSlots); arbitrated {
 			return d, true
 		}
 		return Decision{Priority: r.pinnedPriority(pinned), Target: pinned, WantPlan: llmSlots.PlanTrue(),
@@ -215,7 +215,7 @@ func (r *IntentRouter) classifyFollowupFace(ctx context.Context, input, lower, h
 			Source: "llm", Trace: *trace}, true
 	case "concept":
 		if d, arbitrated := r.closeLLMWin(lower, en, trace, "concept", TargetSelf, "P5",
-			dec.Confidence, "概念类", nil, kwSlots); arbitrated {
+			dec.Confidence, "概念类", true, nil, kwSlots); arbitrated {
 			return d, true
 		}
 		return Decision{Priority: "P5", Target: TargetSelf,
@@ -223,7 +223,7 @@ func (r *IntentRouter) classifyFollowupFace(ctx context.Context, input, lower, h
 	default:
 		if t, ok := byPath[dec.Route]; ok {
 			if d, arbitrated := r.closeLLMWin(lower, en, trace, dec.Route, t.slug, t.priority,
-				dec.Confidence, dec.Reason, llmSlots, kwSlots); arbitrated {
+				dec.Confidence, dec.Reason, true, llmSlots, kwSlots); arbitrated {
 				return d, true
 			}
 			return Decision{Priority: t.priority, Target: t.slug, WantPlan: llmSlots.PlanTrue(),

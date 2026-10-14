@@ -108,6 +108,56 @@ func TestTargetK8sFlow(t *testing.T) {
 	}
 }
 
+// 首轮集群凭证名迁移窄门（批次三百三十九，sess-1013-8bz5hmr7 实弹回归钉）：首轮
+// 创建显式带 host（反问门不跑、文本消解不发生）+ 本轮派 k8s 集群面缺省专家 + 文本
+// 点名启用中集群凭证 → 迁集群目标（host 清空二态互斥）；非 k8s 专家目标首轮照旧
+// 不迁（IP/主机名低精度信号归创建参数管辖的原拍板不变）。
+func TestMaybeTargetMigrateFirstTurnClusterGate(t *testing.T) {
+	ctx := context.Background()
+	db := targetTestDB(t)
+	s := &Scheduler{}
+
+	// k8s 集群面专家 + 首轮 + 集群凭证点名 → 迁移。
+	sess := &model.Session{SessionID: "f1", Host: "localhost", Creator: "user-1"}
+	if err := db.Create(sess).Error; err != nil {
+		t.Fatal(err)
+	}
+	dec := Decision{Target: k8sDefaultTargetExpert}
+	s.maybeTargetMigrate(ctx, db, &dec, sess, strings.ToLower("106 集群的 pod 状态帮我看一下"), "")
+	if sess.Cluster != "106" || sess.Host != "" {
+		t.Fatalf("首轮集群窄门应迁移: host=%q cluster=%q", sess.Host, sess.Cluster)
+	}
+	traced := false
+	for _, n := range dec.Trace {
+		if n.Label == "目标确认" {
+			traced = true
+		}
+	}
+	if !traced {
+		t.Fatalf("迁移应落目标确认留痕, trace=%+v", dec.Trace)
+	}
+
+	// 非 k8s 专家目标（故障链）+ 首轮 + 集群点名 → 不迁（窄门三条件缺一不可）。
+	sess2 := &model.Session{SessionID: "f2", Host: "localhost", Creator: "user-1"}
+	if err := db.Create(sess2).Error; err != nil {
+		t.Fatal(err)
+	}
+	s.maybeTargetMigrate(ctx, db, &Decision{Target: TargetFault}, sess2, strings.ToLower("106 集群的 pod 状态帮我看一下"), "")
+	if sess2.Host != "localhost" || sess2.Cluster != "" {
+		t.Fatalf("非 k8s 专家首轮不应迁移: host=%q cluster=%q", sess2.Host, sess2.Cluster)
+	}
+
+	// k8s 专家 + 首轮 + 仅 IP/主机名点名（无集群凭证）→ 不迁（低精度信号首轮禁迁）。
+	sess3 := &model.Session{SessionID: "f3", Host: "localhost", Creator: "user-1"}
+	if err := db.Create(sess3).Error; err != nil {
+		t.Fatal(err)
+	}
+	s.maybeTargetMigrate(ctx, db, &Decision{Target: k8sDefaultTargetExpert}, sess3, strings.ToLower("看看 10.30.0.9 的磁盘"), "")
+	if sess3.Host != "localhost" || sess3.Cluster != "" {
+		t.Fatalf("IP 点名首轮不应迁移: host=%q cluster=%q", sess3.Host, sess3.Cluster)
+	}
+}
+
 // TestMaybeTargetMigrate 多轮目标迁移：显式点名另一目标随迁；本机词面/机器身份/同目标不迁。
 func TestMaybeTargetMigrate(t *testing.T) {
 	ctx := context.Background()

@@ -92,8 +92,10 @@ func ParseReport(raw string) (*Report, error) {
 
 // withEvidenceIDs 解析出口统一挂号（批次一百三十七）：三条成功路径（直解/修复/提取）
 // 都过这里，证据编号自解析起即稳定，下游聚合/合并/合议引用不重排。
+// 批次三百三十九起同点做脚手架净化（sanitizeScaffold）：落库/蒸馏/接力前数据面单点
+// 收口 <system-reminder>/【历史对话】类 prompt 脚手架复述泄漏。
 func withEvidenceIDs(r *Report) *Report {
-	AssignEvidenceIDs(r)
+	AssignEvidenceIDs(sanitizeScaffold(r))
 	return r
 }
 

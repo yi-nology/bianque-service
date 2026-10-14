@@ -435,14 +435,17 @@ func (s *Scheduler) targetEscapeMistarget(newTarget, orig string) bool {
 // maybeTargetMigrate 多轮目标迁移（意图驱动创建的后续轮延伸）：会话目标已定后，后续
 // 轮文本显式点名**另一个**目标（IP/主机名/集群凭证，精度依次可控）时随迁——否则流程
 // 仍跑在旧目标上，「再看看 10.0.0.5」被静默无视，错目标比反问更糟。保守闸五重：
-// 仅非首轮生效（首轮显式目标归创建参数/反问门管辖，测试标签等顺带 token 不误迁）；
-// 本机词面在场不迁（「本机没问题，web-02 有问题」的比较句式不误迁）；与当前目标相同
-// 不迁；机器身份会话不迁（告警/自动化文本天然含主机词，规则面自会处置）；概念/检索/
-// 反问轮不迁。集群迁移复用 applyTargetEndpoint（补粘/路由覆盖语义同消解）。
+// IP/主机名低精度信号仅非首轮生效（首轮显式目标归创建参数/反问门管辖，测试标签等
+// 顺带 token 不误迁；首轮唯一例外=集群凭证名点名且本轮派 k8s 集群面专家，批次三百
+// 三十九，见 firstTurnClusterMigratable）；本机词面在场不迁（「本机没问题，web-02
+// 有问题」的比较句式不误迁）；与当前目标相同不迁；机器身份会话不迁（告警/自动化文本
+// 天然含主机词，规则面自会处置）；概念/检索/反问轮不迁。集群迁移复用
+// applyTargetEndpoint（补粘/路由覆盖语义同消解）。
 func (s *Scheduler) maybeTargetMigrate(ctx context.Context, db *gorm.DB, dec *Decision, sess *model.Session, lower, history string) {
-	if dec == nil || dec.Action != "" || sess.TargetPending || model.IsMachineCreator(sess.Creator) || history == "" {
+	if dec == nil || dec.Action != "" || sess.TargetPending || model.IsMachineCreator(sess.Creator) {
 		return
 	}
+	firstTurn := history == ""
 	// none-scope 钉会话不迁目标（批次二百二十五）：CI/外部系统会话文本天然引用
 	// IP/主机名（流水线跑在哪台机器、job 在哪个 runner）——迁了反而给会话安上
 	// 假目标锚点，采集面被引去无关主机。
@@ -457,13 +460,19 @@ func (s *Scheduler) maybeTargetMigrate(ctx context.Context, db *gorm.DB, dec *De
 		return
 	}
 	newHost, newCluster := "", ""
-	if ip := firstTargetIP(lower); ip != "" {
-		newHost = ip
-	} else if h := firstTargetHostToken(lower); h != "" {
-		newHost = h
-	} else if name := matchTargetCluster(lower, s.targetCreds(ctx, db)); name != "" {
-		newCluster = name
-	} else {
+	if !firstTurn {
+		if ip := firstTargetIP(lower); ip != "" {
+			newHost = ip
+		} else if h := firstTargetHostToken(lower); h != "" {
+			newHost = h
+		}
+	}
+	if newHost == "" && (!firstTurn || firstTurnClusterMigratable(dec, sess)) {
+		if name := matchTargetCluster(lower, s.targetCreds(ctx, db)); name != "" {
+			newCluster = name
+		}
+	}
+	if newHost == "" && newCluster == "" {
 		return
 	}
 	if newHost != "" {
@@ -477,6 +486,17 @@ func (s *Scheduler) maybeTargetMigrate(ctx context.Context, db *gorm.DB, dec *De
 		return
 	}
 	s.applyTargetEndpoint(ctx, db, sess, dec, "", newCluster, "目标切换：文本点名集群 "+newCluster)
+}
+
+// firstTurnClusterMigratable 首轮集群迁移窄门（批次三百三十九）：首轮创建显式给了
+// host → target_pending 不置位、反问门不跑，文本目标消解也不发生——输入点名「rd2
+// 集群」被静默无视，k8s 集群面专家拿缺省 kubeconfig 诊断错目标（sess-1013-8bz5hmr7
+// 实弹：rd1 工具面对 rd2 诉求 41 次调用后高置信结论「服务不存在」，还向患者画像写了
+// 错误记忆原子）。三位一体收口：本轮恰好派 k8s 集群面缺省专家 + 会话已绑 host 未绑
+// 集群 + 文本点名启用中的集群凭证名（matchTargetCluster 凭证名词面匹配=高精度信号，
+// IP/主机名类低精度 token 首轮仍不迁，创建参数管辖的原拍板不变）。
+func firstTurnClusterMigratable(dec *Decision, sess *model.Session) bool {
+	return dec.Target == k8sDefaultTargetExpert && sess.Host != "" && sess.Cluster == ""
 }
 
 // applyTargetEndpoint 目标消解落库：写回 host/cluster（二态互斥）+ 清待确认位，同步内存

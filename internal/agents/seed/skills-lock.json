@@ -94,7 +94,7 @@
       "size": 2371
     },
     "os-basics/pack.yaml": {
-      "sha256": "1f5f8eb1cc6e283daaa20852d2d92be5939c0a9aaf345454e1a86e8845dbc135",
+      "sha256": "82436c0798dd82e1eb610ff7c4e805a556b1c32b1d4d0cb86381ae6e7e7a625d",
       "size": 839
     },
     "os-basics/perf-tuning/agent.yaml": {

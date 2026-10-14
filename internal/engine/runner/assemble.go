@@ -184,7 +184,15 @@ func (r *Runner) assembleSegs(def *agents.AgentDef, req RunRequest) (system, que
 	}
 
 	var b strings.Builder
-	fmt.Fprintf(&b, "目标机：%s\n", req.Host)
+	// 目标双态渲染（批次三百三十九追加）：集群绑定会话此前只渲染空「目标机：」——
+	// 专家无从得知会话绑定了哪个集群（sess-1014-2ev2knq7 实弹：k8s-health 拿到
+	// cluster=rd2 绑定仍按 k8sgpt sidecar 缺省集群诊断并高置信下「不存在」结论）。
+	// 集群位在场优先渲染集群（host/cluster 二态互斥，创建面与迁移面同保证）。
+	if req.Cluster != "" {
+		fmt.Fprintf(&b, "目标集群：%s\n", req.Cluster)
+	} else {
+		fmt.Fprintf(&b, "目标机：%s\n", req.Host)
+	}
 	fmt.Fprintf(&b, "案例：%s / 会话：%s\n", req.CaseID, req.SessionID)
 	fmt.Fprintf(&b, "委派指令：%s\n", req.Instruction)
 	if len(req.Artifacts) > 0 {

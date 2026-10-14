@@ -124,7 +124,8 @@ func (s *Scheduler) runToolNode(ctx context.Context, sess *model.Session, topID 
 	// 操作审计门（readonly 白名单 auto_proceed，留痕口径与编排面一致）。
 	out, err := s.d().Runner.InvokeTool(ctx, runner.RunRequest{
 		AgentSlug: st.chainSlug, CaseID: sess.CaseID, SessionID: sess.SessionID,
-		Host: sess.Host, PolicyMode: sess.PolicyMode,
+		Host: sess.Host, Cluster: sess.Cluster, PolicyMode: sess.PolicyMode,
+		// Cluster 随带（批次三百四十）：链 tool 节点的集群变体解析与 LLM 面同语义。
 	}, server, name, string(raw))
 	if err != nil {
 		return fail("工具执行失败: " + err.Error())

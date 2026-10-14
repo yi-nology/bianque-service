@@ -208,7 +208,8 @@ func (s *Scheduler) patrolAnalyzerFirst(ctx context.Context, sess *model.Session
 		return nil, false
 	}
 	req := runner.RunRequest{AgentSlug: "workflow/system-patrol", CaseID: sess.CaseID, SessionID: sess.SessionID,
-		Depth: 1, StepID: *patrolID, Instruction: "确定性巡检采集（分析器面）", Host: sess.Host, PolicyMode: sess.PolicyMode}
+		Depth: 1, StepID: *patrolID, Instruction: "确定性巡检采集（分析器面）", Host: sess.Host,
+		Cluster: sess.Cluster, PolicyMode: sess.PolicyMode} // Cluster 随带（批次三百四十）：k8sgpt 直调面集群变体同语义
 
 	findings := []patrolFinding{}
 	analyzersRun, analyzersSkipped := 0, 0
@@ -343,7 +344,8 @@ func (s *Scheduler) healthcheckFlow(ctx context.Context, sess *model.Session, in
 		return rep, nil
 	}
 	req := runner.RunRequest{AgentSlug: "workflow/healthcheck", CaseID: sess.CaseID, SessionID: sess.SessionID,
-		Depth: 1, StepID: topID, Instruction: "发布后健康验证（确定性管道）", Host: sess.Host, PolicyMode: sess.PolicyMode}
+		Depth: 1, StepID: topID, Instruction: "发布后健康验证（确定性管道）", Host: sess.Host,
+		Cluster: sess.Cluster, PolicyMode: sess.PolicyMode} // Cluster 随带（批次三百四十）：集群变体解析同语义
 	findings, analyzersRun, _, err := s.runSysprobeAnalyzers(ctx, req, sess.Host, groups)
 	if err != nil {
 		_, _ = repo.TransitionStep(ctx, s.d().DB, topID, stepRunning, stepFailed)

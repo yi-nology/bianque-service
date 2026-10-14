@@ -77,6 +77,41 @@ func toolsSchemaChars(ctx context.Context, tools []tool.BaseTool) int {
 // 白名单全 miss）——prompt-tools 一致性守卫消费（诚实性声明注入 + warns 留痕），
 // 防空工具面下 LLM 编造调用与数据。逐 server 请求而非合并：拿到细粒度缺失名单，
 // 部分失败时可用工具照常返回（既有容忍语义不变）。
+// clusterVariantSep 集群变体 server 命名约定分隔符（批次三百四十）：`<base>@<集群凭证名>`
+//（如 k8sgpt@rd2）。站点配置注册变体即在册，无需代码/包面变更。
+const clusterVariantSep = "@"
+
+// resolveClusterVariant 会话绑定集群的 server 变体解析（LLM 面与编排面共用）：
+//   - 未绑定集群 / 池未装配 / server 名本身已是变体形态 → 原样返回；
+//   - 池中注册了 `<server>@<cluster>` → 返回变体（工具面切到绑定集群）；
+//   - 变体被页面显式禁用 → ok=false（**不回退基础面**——回退=拿别的集群工具面
+//     诊断绑定集群，正是本机制要根治的错集群形态；如实报工具面缺失）；
+//   - 变体未配置（conf 无此 server 或 enabled:false）→ 返回基础名（存量语义，
+//     诚实性由 os-basics 1.9.2 集群身份硬证据规则兜底）。
+func (r *Runner) resolveClusterVariant(server, cluster string) (string, bool) {
+	if r.pool == nil {
+		return server, true
+	}
+	return resolveClusterVariantOf(r.pool.Servers(), r.mcpDisabled, server, cluster)
+}
+
+// resolveClusterVariantOf 变体解析纯函数（单测钉这里；servers=池注册名单）。
+func resolveClusterVariantOf(servers []string, disabled map[string]bool, server, cluster string) (string, bool) {
+	if cluster == "" || strings.Contains(server, clusterVariantSep) {
+		return server, true
+	}
+	variant := server + clusterVariantSep + cluster
+	for _, s := range servers {
+		if s == variant {
+			return variant, true
+		}
+	}
+	if disabled[variant] {
+		return "", false
+	}
+	return server, true
+}
+
 func (r *Runner) toolsFor(ctx context.Context, def *agents.AgentDef, req RunRequest) ([]tool.BaseTool, map[string]bool, []string, error) {
 	var mcpMissing []string
 	if len(def.Tools) == 0 {
@@ -151,9 +186,18 @@ func (r *Runner) toolsFor(ctx context.Context, def *agents.AgentDef, req RunRequ
 		}
 	}
 	for _, t := range mcpGrants {
+		// 集群变体解析（批次三百四十）：会话绑定了集群且池中注册了 `<base>@<集群>`
+		// 变体时，整个授予面切到变体——工具名不变、pack 授予面零改动，K8s 单集群
+		// sidecar 类工具从此消费会话集群绑定（此前绑定只是意图锚点，错集群诊断
+		// 实弹两轮在案；批339 硬证据规则是诚实性兜底，本机制是能力补齐）。
+		srv, ok := r.resolveClusterVariant(t.Server, req.Cluster)
+		if !ok {
+			markMissing(t.Server) // 变体被显式禁用：如实报工具面缺失，不回退基础面
+			continue
+		}
 		// agentkit v0.11：Pool.Tools 返回 ToolsResult{Tools; Failed}——被容忍的
 		// server 级失败程序化可见（旧口径靠 len==0 间接推断）。
-		res, err := r.pool.Tools(ctx, []agentkitmcp.ToolSpec{{Server: t.Server, Allow: t.Allow}})
+		res, err := r.pool.Tools(ctx, []agentkitmcp.ToolSpec{{Server: srv, Allow: t.Allow}})
 		// 池出口已含 errorAsObservation + 自愈双层（agentkit v0.10.19 目录缓存），
 		// 这里不再二次包裹——bianque 旧副本双层包装已摘除。
 		if err != nil {
@@ -168,7 +212,7 @@ func (r *Runner) toolsFor(ctx context.Context, def *agents.AgentDef, req RunRequ
 			continue
 		}
 		st := res.Tools
-		hints := r.pool.Hints(t.Server) // 目录注解快照（并发档与风险分级共用；v0.10.19）
+		hints := r.pool.Hints(srv) // 目录注解快照（并发档与风险分级共用；v0.10.19）
 		for i, mt := range st {
 			if it, ok := mt.(tool.InvokableTool); ok {
 				name := toolName(mt)
@@ -176,7 +220,7 @@ func (r *Runner) toolsFor(ctx context.Context, def *agents.AgentDef, req RunRequ
 				if h.ReadOnly {
 					readonlyTools[name] = true
 				}
-				st[i] = r.wrapMCPTool(req, t.Server, name, h.ConcurrentSafe(), h.ReadOnly, canReadSpill, it)
+				st[i] = r.wrapMCPTool(req, srv, name, h.ConcurrentSafe(), h.ReadOnly, canReadSpill, it)
 			}
 		}
 		mcpTools = append(mcpTools, st...)
@@ -308,6 +352,12 @@ func (r *Runner) InvokeTool(ctx context.Context, req RunRequest, server, name, a
 	}
 	if r.mcpDisabled[server] {
 		return "", fmt.Errorf("MCP server %s 已被禁用", server)
+	}
+	// 集群变体解析（批次三百四十）：编排面直调与 LLM 面同一解析语义——巡检/链节点
+	// 在集群绑定会话里同样打到绑定集群的工具面。
+	server, ok := r.resolveClusterVariant(server, req.Cluster)
+	if !ok {
+		return "", fmt.Errorf("MCP server %s 的集群变体（@%s）已被禁用，不回退基础面", server, req.Cluster)
 	}
 	specs := []agentkitmcp.ToolSpec{{Server: server, Allow: []string{name}}}
 	res, err := r.pool.Tools(ctx, specs) // 池出口已含 errorAsObservation，不再二次包裹

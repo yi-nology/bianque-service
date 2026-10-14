@@ -54,6 +54,24 @@ mcp:
       command: ["/app/bin/bianque-tools", "knowledge-base"]
       timeout: 1m
       env: [KB_API_KEY, KB_BASE_URL]
+    # ── 集群变体 server（批次三百四十）：`<base>@<集群凭证名>` 命名约定 ──
+    # k8sgpt 类单集群 sidecar 的数据面多实例形态：会话绑定 cluster=<凭证名> 时
+    # runner 把 base server 的工具面整体切到变体（工具名不变、包授予面零改动）；
+    # 变体被页面禁用不回退基础面（防错集群诊断）；未配置变体的集群走基础面+
+    # 包侧集群身份硬证据规则兜底。kubeconfig 由凭证平面物化（credentials 绑定，
+    # 落 data/run/credentials/<instance_id>/<server>/kubeconfig/<凭证名>.yaml），
+    # sidecar unit 直指物化产物（deploy/systemd/k8sgpt-mcp-rd2.service 样例）。
+    # k8sgpt: # 基础面（缺省集群 sidecar）
+    #   enabled: true
+    #   url: http://172.25.0.1:18089/mcp
+    #   timeout: 2m
+    #   selfcheck: false
+    # k8sgpt@rd2: # rd2 集群变体（宿主 sidecar 18090，凭证平面物化 kubeconfig）
+    #   enabled: true
+    #   url: http://172.25.0.1:18090/mcp
+    #   timeout: 2m
+    #   selfcheck: false
+    #   credentials: [kubeconfig:rd2]
 
 knowledge:
   dir: knowledge # 本地知识库（markdown，rag.Local TF-IDF 检索）

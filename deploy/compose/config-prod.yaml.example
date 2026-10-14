@@ -66,7 +66,8 @@ mcp:
     #   url: http://172.25.0.1:18089/mcp
     #   timeout: 2m
     #   selfcheck: false
-    # k8sgpt@rd2: # rd2 集群变体（宿主 sidecar 18090，凭证平面物化 kubeconfig）
+    # "k8sgpt@rd2": # rd2 集群变体（宿主 sidecar 18090，凭证平面物化 kubeconfig）
+    #   ↑ 键须引号包裹：@ 是 YAML 保留指示符，裸键不合法
     #   enabled: true
     #   url: http://172.25.0.1:18090/mcp
     #   timeout: 2m

@@ -429,19 +429,23 @@ func setupMCPPool(ctx context.Context, servers map[string]conf.MCPServer, expert
 			}
 			continue
 		}
-		// url 模式 fail-fast：凭证平面不覆盖 HTTP 传输（密钥走 headers 的 $ENV 引用）；
-		// 置于 staging 之前，避免凭证白装载一场后才报配置错误。
-		if srv.URL != "" && len(srv.Credentials) > 0 {
-			return nil, nil, nil, fmt.Errorf("MCP server %s: url 传输不支持凭证引用", name)
-		}
-		// staging：密钥文件落盘 + env 追加（agentkit 对含 = 条目按字面注入，白名单不外泄）
+		// staging：密钥文件落盘 + env 追加（agentkit 对含 = 条目按字面注入，白名单不外泄）。
+		// url 模式凭证=files-only 物化（批次三百四十，原 fail-fast 硬闸放行文件面）：
+		// env 到不了远端进程（这仍是配置错误，BuildServerConfig 拦截），但落盘文件
+		// 本身是合法消费面——宿主 sidecar（k8sgpt 集群变体）直指 staging 产物
+		// kubeconfig，轮转/禁用生命周期随凭证平面自动收敛（kubeconfig 类型 def
+		// 「端到端消费待 k8s MCP server 落地」的收口形态）。
 		var envExtra []string
 		if len(srv.Credentials) > 0 {
 			staged, err := credStager.Stage(ctx, name, srv.Credentials)
 			if err != nil {
 				return nil, nil, nil, fmt.Errorf("MCP server %s 凭证装载失败: %w", name, err)
 			}
-			envExtra = staged.Env
+			if srv.URL == "" {
+				envExtra = staged.Env
+			} else if len(staged.Env) > 0 {
+				log.Warnf("MCP server %s: url 传输无法注入 env，凭证 env 丢弃（files-only 物化 %d 件，供外部进程消费）", name, len(staged.Files))
+			}
 			stagedRefs[name] = srv.Credentials
 			stagedOut[name] = staged
 			for _, sk := range staged.Skipped {

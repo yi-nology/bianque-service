@@ -69,6 +69,11 @@ func TestBuildServerConfigRejects(t *testing.T) {
 		t.Fatal("都缺应报错")
 	}
 	if _, err := BuildServerConfig("cred", conf.MCPServer{URL: "http://x", Credentials: []string{"ssh:*"}}, []string{"K=V"}); err == nil {
-		t.Fatal("url 模式带凭证注入应报错")
+		t.Fatal("url 模式带 env 注入应报错")
+	}
+	// files-only 物化放行（批次三百四十）：url 模式凭证引用不带 env 注入=合法
+	//（staging 文件供宿主 sidecar 消费，如 k8sgpt 集群变体的 kubeconfig）。
+	if _, err := BuildServerConfig("cred-files", conf.MCPServer{URL: "http://x", Credentials: []string{"kubeconfig:rd2"}}, nil); err != nil {
+		t.Fatalf("url 模式 files-only 凭证应放行: %v", err)
 	}
 }

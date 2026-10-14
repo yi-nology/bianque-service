@@ -95,19 +95,37 @@ func (r *Runner) resolveClusterVariant(server, cluster string) (string, bool) {
 	return resolveClusterVariantOf(r.pool.Servers(), r.mcpDisabled, server, cluster)
 }
 
+// clusterVariantServers 授予面按绑定集群实际会切换到的变体 server 清单（批次三百
+// 四十一，委派段背书声明的判定源）：与 resolveClusterVariantOf 同口径——变体在册
+// 才入列，禁用/未配置不入列（声明必须与工具面实况一致，虚声明=包侧背书通道被污染）。
+func clusterVariantServers(servers []string, disabled map[string]bool, grants []agents.ToolGrant, cluster string) []string {
+	if cluster == "" {
+		return nil
+	}
+	var out []string
+	for _, g := range grants {
+		if v, ok := resolveClusterVariantOf(servers, disabled, g.Server, cluster); ok && v != g.Server {
+			out = append(out, v)
+		}
+	}
+	return out
+}
+
 // resolveClusterVariantOf 变体解析纯函数（单测钉这里；servers=池注册名单）。
 func resolveClusterVariantOf(servers []string, disabled map[string]bool, server, cluster string) (string, bool) {
 	if cluster == "" || strings.Contains(server, clusterVariantSep) {
 		return server, true
 	}
 	variant := server + clusterVariantSep + cluster
+	// 禁用判定先于在册判定：变体在池但被页面停用时不得启用、更不得回退基础面
+	//（回退=拿别的集群工具面诊断绑定集群；钉测「禁用变体不应入列」抓出的次序 bug）。
+	if disabled[variant] {
+		return "", false
+	}
 	for _, s := range servers {
 		if s == variant {
 			return variant, true
 		}
-	}
-	if disabled[variant] {
-		return "", false
 	}
 	return server, true
 }

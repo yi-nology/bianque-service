@@ -190,6 +190,12 @@ func (r *Runner) assembleSegs(def *agents.AgentDef, req RunRequest) (system, que
 	// 集群位在场优先渲染集群（host/cluster 二态互斥，创建面与迁移面同保证）。
 	if req.Cluster != "" {
 		fmt.Fprintf(&b, "目标集群：%s\n", req.Cluster)
+		// 工具面集群变体背书声明（批次三百四十一）：仅变体真切时如实注入——专家侧
+		// 无法自行区分「已切变体」与「回退基础面」（同名工具同形态），声明缺席即
+		// 包侧硬证据纪律照旧生效的依据（os-basics 1.9.3 凭证绑定背书通道消费面）。
+		if note := r.variantAnnotation(def, req.Cluster); note != "" {
+			b.WriteString(note)
+		}
 	} else {
 		fmt.Fprintf(&b, "目标机：%s\n", req.Host)
 	}
@@ -216,6 +222,23 @@ func (r *Runner) assembleSegs(def *agents.AgentDef, req RunRequest) (system, que
 		}
 	}
 	return system, b.String(), onDemand, seg
+}
+
+// variantAnnotation 委派段集群变体背书声明（批次三百四十一）：专家授予面里有 server
+// 按会话绑定集群切到了已注册变体时，如实声明「平台已按凭证绑定接入目标集群」——
+// 包侧集群身份纪律以此为背书通道（os-basics 1.9.3：背书在场做软核验即可按目标集群
+// 处置；声明缺席=可能回退基础面，硬证据纪律照旧）。判定与 toolsFor/InvokeTool 的
+// resolveClusterVariant 同口径同名单，声明与工具面实况恒一致。
+func (r *Runner) variantAnnotation(def *agents.AgentDef, cluster string) string {
+	if r.pool == nil || cluster == "" {
+		return ""
+	}
+	variants := clusterVariantServers(r.pool.Servers(), r.mcpDisabled, def.Tools, cluster)
+	if len(variants) == 0 {
+		return ""
+	}
+	return "工具面集群变体：" + strings.Join(variants, "、") +
+		"（平台已按目标集群凭证绑定切换该工具面，集群身份由凭证绑定背书；仍应以 cluster-info/节点拓扑做一次软核验，冲突即按身份存疑处置）\n"
 }
 
 // dispatchRoster 可派遣名册派生（批次二百七十九，对标 octop-harness peer 名单注入）：

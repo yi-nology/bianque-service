@@ -4,7 +4,11 @@ package runner
 // 集群且变体在册时工具面整体切换（k8sgpt 单集群 sidecar 类工具消费集群绑定）；
 // 变体被禁用不回退基础面（回退=错集群诊断复发）；未配置变体走基础名（存量语义）。
 
-import "testing"
+import (
+	"testing"
+
+	"git.enjoye.top/enjoydream/bianque/internal/agents"
+)
 
 func TestResolveClusterVariantOf(t *testing.T) {
 	servers := []string{"k8sgpt", "k8sgpt@rd2", "ask-ops"}
@@ -33,5 +37,25 @@ func TestResolveClusterVariantOf(t *testing.T) {
 	// 无变体约定的普通 server（ask-ops）不受影响。
 	if got, ok := resolveClusterVariantOf(servers, disabled, "ask-ops", "rd2"); got != "ask-ops" || !ok {
 		t.Fatalf("普通 server 应原样: %q ok=%v", got, ok)
+	}
+}
+
+// 委派背书声明判定源（批次三百四十一）：只列实际会切换的变体；禁用/未配置不入列。
+func TestClusterVariantServers(t *testing.T) {
+	grants := []agents.ToolGrant{{Server: "k8sgpt"}, {Server: "ask-ops"}, {Server: "platform"}}
+	servers := []string{"k8sgpt", "k8sgpt@rd2", "ask-ops"}
+
+	got := clusterVariantServers(servers, nil, grants, "rd2")
+	if len(got) != 1 || got[0] != "k8sgpt@rd2" {
+		t.Fatalf("应只列 k8sgpt@rd2: %+v", got)
+	}
+	// 变体禁用 → 不入列（声明与工具面实况一致）。
+	got2 := clusterVariantServers(servers, map[string]bool{"k8sgpt@rd2": true}, grants, "rd2")
+	if len(got2) != 0 {
+		t.Fatalf("禁用变体不应入列: %+v", got2)
+	}
+	// 未绑定集群 → 空。
+	if got3 := clusterVariantServers(servers, nil, grants, ""); len(got3) != 0 {
+		t.Fatalf("未绑定集群应为空: %+v", got3)
 	}
 }

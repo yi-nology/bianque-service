@@ -9,7 +9,7 @@ import (
 	"github.com/cloudwego/hertz/pkg/app"
 	"github.com/golang-jwt/jwt/v4"
 
-	mw "git.enjoye.top/enjoydream/ekit/middleware/contrib"
+	mw "github.com/oekit/middleware/contrib"
 )
 
 // testSecret 全文件共用同一 secret：ekit JWT 全局状态只懒构造一次 instance

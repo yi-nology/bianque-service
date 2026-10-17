@@ -10,7 +10,7 @@ import (
 	"git.enjoye.top/enjoydream/bianque/internal/metrics"
 	"git.enjoye.top/enjoydream/bianque/tools/result"
 	"git.enjoye.top/enjoydream/bianque/tools/serverkit"
-	ekitstringx "git.enjoye.top/enjoydream/ekit/pkg/stringx"
+	ekitstringx "github.com/oekit/pkg/stringx"
 
 	"github.com/cloudwego/eino/components/tool"
 )

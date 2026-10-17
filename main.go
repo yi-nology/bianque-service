@@ -12,8 +12,9 @@ import (
 	"strings"
 	"time"
 
-	"git.enjoye.top/enjoydream/ekit/bootstrap"
-	"git.enjoye.top/enjoydream/ekit/observability/logx"
+	"github.com/oekit/bootstrap/bootstrap"
+	nacosboot "github.com/oekit/bootstrap/nacos"
+	"github.com/oekit/logx"
 	einomodel "github.com/cloudwego/eino/components/model"
 
 	"git.enjoye.top/enjoydream/bianque/internal/acp"
@@ -110,16 +111,22 @@ func main() {
 		return
 	}
 
-	// Nacos.ServiceName 为空 → bootstrap 跳过注册（standalone 零依赖的关键）。
-	if err := bootstrap.Run(bootstrap.Config{
-		ServiceName: "bianque",
-		Port:        cfg.Server.Port,
-		Nacos:       cfg.Nacos,
+	// Nacos addr 为空 → NNSComponent.Init 自跳过（standalone 零依赖的关键，oekit
+	// bootstrap/nacos 的 WithNNS 保留该语义）。bootstrap 拆分后 legacy Run(Config)
+	// 移除（批三百四十二 oekit 迁移），改 Bootstrapper 选项形态。
+	bs, err := bootstrap.New(
+		bootstrap.WithServiceName("bianque"),
+		nacosboot.WithNNS(cfg.Nacos, cfg.Server.Port, nil),
 		// 优雅关闭单任务预算（批次二百九十四）：turn-drain closer 要等在途轮自然收敛，
 		// 默认 10s 远不够（单轮 LLM 调用 5~30s×多环节）——取排水预算+15s 余量。其余
 		// closer（hertz/db/mcp-pool）实际关停毫秒级，预算只是上限不拉长正常关停。
-		ShutdownTimeout: drainShutdownBudget(cfg),
-	}, func(app *bootstrap.App) error {
+		bootstrap.WithShutdownTimeout(drainShutdownBudget(cfg)),
+	)
+	if err != nil {
+		log.Errorf("bootstrap init failed: %v", err)
+		return
+	}
+	if err := bs.Run(func(app *bootstrap.App) error {
 		return runApp(cfg, app, log)
 	}); err != nil {
 		log.Errorf("bootstrap failed: %v", err)

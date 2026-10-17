@@ -5,7 +5,7 @@ import (
 
 	dto "github.com/prometheus/client_model/go"
 
-	ekitmetrics "git.enjoye.top/enjoydream/ekit/observability/metrics"
+	ekitmetrics "github.com/oekit/metrics"
 )
 
 // TestPreseedMCPTool 预播种语义：调用后 /metrics 可见（client_golang Vec 首样本前

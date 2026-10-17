@@ -21,7 +21,7 @@ import (
 	"time"
 
 	"git.enjoye.top/enjoydream/agentkit/textutil"
-	"git.enjoye.top/enjoydream/ekit/data/timertask"
+	"github.com/oekit/timertask"
 
 	"git.enjoye.top/enjoydream/bianque/internal/engine/eventbus"
 	"git.enjoye.top/enjoydream/bianque/internal/metrics"

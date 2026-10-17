@@ -16,8 +16,8 @@ import (
 	"gorm.io/gorm"
 
 	bianqueauth "git.enjoye.top/enjoydream/bianque/internal/auth"
-	mw "git.enjoye.top/enjoydream/ekit/middleware/contrib"
-	ekiterrors "git.enjoye.top/enjoydream/ekit/pkg/errors"
+	mw "github.com/oekit/middleware/contrib"
+	ekiterrors "github.com/oekit/pkg/errors"
 
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"

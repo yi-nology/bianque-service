@@ -16,7 +16,7 @@ import (
 	"path/filepath"
 	"time"
 
-	ekitretry "git.enjoye.top/enjoydream/ekit/pkg/retry"
+	ekitretry "github.com/oekit/concurrency/retry"
 )
 
 // DefaultKeyEnv 主密钥环境变量缺省名（conf credentials.master_key_env 可覆盖）。

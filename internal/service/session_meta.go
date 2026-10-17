@@ -10,8 +10,8 @@ import (
 	"fmt"
 	"strings"
 
-	mw "git.enjoye.top/enjoydream/ekit/middleware/contrib"
-	ekiterrors "git.enjoye.top/enjoydream/ekit/pkg/errors"
+	mw "github.com/oekit/middleware/contrib"
+	ekiterrors "github.com/oekit/pkg/errors"
 	"github.com/golang-jwt/jwt/v4"
 	"gorm.io/gorm"
 

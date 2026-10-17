@@ -9,8 +9,8 @@ import (
 	"time"
 
 	"git.enjoye.top/enjoydream/agentkit/textutil"
-	"git.enjoye.top/enjoydream/ekit/pkg/errors"
-	"git.enjoye.top/enjoydream/ekit/pkg/timex/cron"
+	"github.com/oekit/pkg/errors"
+	"github.com/oekit/pkg/timex/cron"
 
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"

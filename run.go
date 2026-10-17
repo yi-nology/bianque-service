@@ -16,13 +16,13 @@ import (
 	"sync/atomic"
 	"time"
 
-	hmetrics "git.enjoye.top/enjoydream/ekit/hertz/metrics"
+	hmetrics "github.com/oekit/hertz/hertz/metrics"
 
 	"git.enjoye.top/enjoydream/agentkit/knowledge/rag"
 	agentkitmcp "git.enjoye.top/enjoydream/agentkit/mcp"
 	routerkit "git.enjoye.top/enjoydream/agentkit/router"
-	"git.enjoye.top/enjoydream/ekit/bootstrap"
-	"git.enjoye.top/enjoydream/ekit/observability/logx"
+	"github.com/oekit/bootstrap/bootstrap"
+	"github.com/oekit/logx"
 	"github.com/mark3labs/mcp-go/client/transport"
 
 	bianquehandlers "git.enjoye.top/enjoydream/bianque/biz/handler/bianque"

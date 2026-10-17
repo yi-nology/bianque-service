@@ -13,8 +13,8 @@ import (
 	"sync"
 	"time"
 
-	"git.enjoye.top/enjoydream/ekit/bootstrap"
-	"git.enjoye.top/enjoydream/ekit/observability/logx"
+	"github.com/oekit/bootstrap/bootstrap"
+	"github.com/oekit/logx"
 	"github.com/nats-io/nats.go"
 
 	"git.enjoye.top/enjoydream/agentkit/logredact"

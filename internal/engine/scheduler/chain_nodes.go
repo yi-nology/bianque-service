@@ -11,7 +11,7 @@ import (
 	"fmt"
 	"strings"
 
-	syncx "git.enjoye.top/enjoydream/ekit/pkg/syncx"
+	syncx "github.com/oekit/concurrency/syncx"
 
 	"git.enjoye.top/enjoydream/bianque/internal/agents"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/eventbus"

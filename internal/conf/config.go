@@ -9,7 +9,7 @@ import (
 	"strings"
 	"time"
 
-	"git.enjoye.top/enjoydream/ekit/nacos"
+	"github.com/oekit/registry/nacos"
 	"gopkg.in/yaml.v3"
 )
 

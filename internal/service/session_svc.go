@@ -8,7 +8,7 @@ import (
 	"strings"
 	"time"
 
-	ekiterrors "git.enjoye.top/enjoydream/ekit/pkg/errors"
+	ekiterrors "github.com/oekit/pkg/errors"
 	"gorm.io/gorm"
 
 	"git.enjoye.top/enjoydream/agentkit/textutil"

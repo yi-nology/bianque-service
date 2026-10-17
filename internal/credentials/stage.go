@@ -11,7 +11,7 @@ import (
 	"strings"
 	"sync"
 
-	slicex "git.enjoye.top/enjoydream/ekit/pkg/slicex"
+	slicex "github.com/oekit/pkg/slicex"
 
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 )

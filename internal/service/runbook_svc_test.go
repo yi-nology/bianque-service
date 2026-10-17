@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"strings"
 
-	ekitstringx "git.enjoye.top/enjoydream/ekit/pkg/stringx"
+	ekitstringx "github.com/oekit/pkg/stringx"
 	"testing"
 
 	einomodel "github.com/cloudwego/eino/components/model"
@@ -17,7 +17,7 @@ import (
 	"git.enjoye.top/enjoydream/bianque/internal/llm"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
-	ekiterrors "git.enjoye.top/enjoydream/ekit/pkg/errors"
+	ekiterrors "github.com/oekit/pkg/errors"
 )
 
 // fakeChatModel 最小 eino 模型桩：Info/Generate/Stream 三个方法齐备（BaseChatModel = tool.BaseTool + Generate + Stream）。

@@ -14,7 +14,7 @@ import (
 	"context"
 	"fmt"
 
-	ekitsyncx "git.enjoye.top/enjoydream/ekit/pkg/syncx"
+	ekitsyncx "github.com/oekit/concurrency/syncx"
 
 	einomodel "github.com/cloudwego/eino/components/model"
 	"github.com/cloudwego/eino/schema"

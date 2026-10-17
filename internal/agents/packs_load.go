@@ -12,7 +12,7 @@ import (
 	"sort"
 	"strings"
 
-	ekitstringx "git.enjoye.top/enjoydream/ekit/pkg/stringx"
+	ekitstringx "github.com/oekit/pkg/stringx"
 	"gopkg.in/yaml.v3"
 
 	"git.enjoye.top/enjoydream/agentkit/pack"

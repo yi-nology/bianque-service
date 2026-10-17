@@ -13,7 +13,7 @@ import (
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
 	"gorm.io/gorm"
 
-	ekiterrors "git.enjoye.top/enjoydream/ekit/pkg/errors"
+	ekiterrors "github.com/oekit/pkg/errors"
 )
 
 // 反馈快照与备注的体量口径（limits 单源同级语义）。

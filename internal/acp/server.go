@@ -21,7 +21,7 @@ import (
 	"strings"
 	"time"
 
-	ekitretry "git.enjoye.top/enjoydream/ekit/pkg/retry"
+	ekitretry "github.com/oekit/concurrency/retry"
 )
 
 // Options 桥接配置（CLI -acp-* flags 直译）。

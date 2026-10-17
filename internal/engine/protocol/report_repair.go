@@ -11,7 +11,7 @@ import (
 	"regexp"
 	"strings"
 
-	"git.enjoye.top/enjoydream/ekit/pkg/jsonrepair"
+	"github.com/oekit/pkg/jsonrepair"
 )
 
 // snippet 质量启发式：任一命中即视为含具体数据点（模式集与 kyaiops-filter.js / check_consistency.py 同源）。

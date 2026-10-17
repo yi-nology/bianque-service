@@ -8,7 +8,7 @@ import (
 	"strconv"
 	"strings"
 
-	"git.enjoye.top/enjoydream/ekit/pkg/jsonrepair"
+	"github.com/oekit/pkg/jsonrepair"
 )
 
 // 报告协议类型契约：LLM 输出的结构面（StringList/Evidence/Rec/Chart/Report）。

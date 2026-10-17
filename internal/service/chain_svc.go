@@ -23,7 +23,7 @@ import (
 	"git.enjoye.top/enjoydream/bianque/internal/llm"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
-	ekiterrors "git.enjoye.top/enjoydream/ekit/pkg/errors"
+	ekiterrors "github.com/oekit/pkg/errors"
 )
 
 // ChainSvc 依赖缝（照 AutomationSvc：生产接真实面，测试注假实现）。

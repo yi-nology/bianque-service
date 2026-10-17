@@ -19,7 +19,7 @@ import (
 	"git.enjoye.top/enjoydream/bianque/internal/mcpclient"
 
 	"git.enjoye.top/enjoydream/bianque/internal/engine/ptc"
-	slicex "git.enjoye.top/enjoydream/ekit/pkg/slicex"
+	slicex "github.com/oekit/pkg/slicex"
 )
 
 // defaultToolTimeout 单次 MCP 工具调用缺省超时（实弹教训：stdio server 串行处理 + 请求层

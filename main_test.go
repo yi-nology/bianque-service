@@ -5,7 +5,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"git.enjoye.top/enjoydream/ekit/observability/logx"
+	"github.com/oekit/logx"
 )
 
 // TestSeedExpertsSkipsMarketPacks 社区接管保护：带 provenance.json 的包目录在

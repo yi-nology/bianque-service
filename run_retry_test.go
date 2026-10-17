@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"git.enjoye.top/enjoydream/ekit/observability/logx"
+	"github.com/oekit/logx"
 )
 
 // TestSetSemanticFaceRetry 三态：瞬态错误退避后成功（不白关层）；永久错误单次即返

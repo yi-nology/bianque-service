@@ -5,10 +5,10 @@ import (
 	"testing"
 	"time"
 
-	mw "git.enjoye.top/enjoydream/ekit/middleware/contrib"
+	mw "github.com/oekit/middleware/contrib"
 
 	bianqueauth "git.enjoye.top/enjoydream/bianque/internal/auth"
-	ekiterrors "git.enjoye.top/enjoydream/ekit/pkg/errors"
+	ekiterrors "github.com/oekit/pkg/errors"
 	"github.com/glebarez/sqlite"
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"

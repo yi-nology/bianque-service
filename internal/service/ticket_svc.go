@@ -22,7 +22,7 @@ import (
 
 	"git.enjoye.top/enjoydream/agentkit/logredact"
 	"git.enjoye.top/enjoydream/agentkit/textutil"
-	ekiterrors "git.enjoye.top/enjoydream/ekit/pkg/errors"
+	ekiterrors "github.com/oekit/pkg/errors"
 
 	"git.enjoye.top/enjoydream/bianque/internal/netguard"
 	"git.enjoye.top/enjoydream/bianque/internal/pii"

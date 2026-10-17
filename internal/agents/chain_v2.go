@@ -6,9 +6,9 @@ import (
 	"sort"
 	"strings"
 
-	ptrx "git.enjoye.top/enjoydream/ekit/pkg/ptrx"
-	slicex "git.enjoye.top/enjoydream/ekit/pkg/slicex"
-	ekitstringx "git.enjoye.top/enjoydream/ekit/pkg/stringx"
+	ptrx "github.com/oekit/pkg/ptrx"
+	slicex "github.com/oekit/pkg/slicex"
+	ekitstringx "github.com/oekit/pkg/stringx"
 
 	"git.enjoye.top/enjoydream/bianque/internal/skills"
 )

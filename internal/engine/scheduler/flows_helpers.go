@@ -9,7 +9,7 @@ import (
 	"sort"
 	"strings"
 
-	"git.enjoye.top/enjoydream/ekit/pkg/syncx"
+	"github.com/oekit/concurrency/syncx"
 
 	"git.enjoye.top/enjoydream/bianque/internal/engine/eventbus"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/protocol"

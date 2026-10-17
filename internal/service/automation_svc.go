@@ -6,8 +6,8 @@ import (
 	"strings"
 	"time"
 
-	"git.enjoye.top/enjoydream/ekit/data/timertask"
-	"git.enjoye.top/enjoydream/ekit/pkg/errors"
+	"github.com/oekit/timertask"
+	"github.com/oekit/pkg/errors"
 	"gorm.io/gorm"
 
 	"git.enjoye.top/enjoydream/bianque/internal/engine/eventbus"

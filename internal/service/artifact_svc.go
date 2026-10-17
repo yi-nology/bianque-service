@@ -15,8 +15,8 @@ import (
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
 	"gorm.io/gorm"
 
-	ekiterrors "git.enjoye.top/enjoydream/ekit/pkg/errors"
-	ekituidgen "git.enjoye.top/enjoydream/ekit/pkg/uidgen"
+	ekiterrors "github.com/oekit/pkg/errors"
+	ekituidgen "github.com/oekit/pkg/uidgen"
 )
 
 // 产物口径：种类白名单、内容上限、登记原因。

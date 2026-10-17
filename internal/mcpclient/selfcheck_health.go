@@ -9,8 +9,8 @@ import (
 	"time"
 
 	"git.enjoye.top/enjoydream/agentkit/mcp"
-	ekitcache "git.enjoye.top/enjoydream/ekit/pkg/cache"
-	ekitstringx "git.enjoye.top/enjoydream/ekit/pkg/stringx"
+	ekitcache "github.com/oekit/pkg/cache"
+	ekitstringx "github.com/oekit/pkg/stringx"
 
 	"git.enjoye.top/enjoydream/bianque/internal/conf"
 )

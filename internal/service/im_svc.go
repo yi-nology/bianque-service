@@ -16,7 +16,7 @@ import (
 	"git.enjoye.top/enjoydream/bianque/internal/im"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
-	ekiterrors "git.enjoye.top/enjoydream/ekit/pkg/errors"
+	ekiterrors "github.com/oekit/pkg/errors"
 	"gorm.io/gorm"
 )
 

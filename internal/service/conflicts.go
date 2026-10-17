@@ -7,7 +7,7 @@ package service
 // code 相对存量 409 为新增值段，前端只匹配 401/404（web/src/api/client.ts），无破坏面。
 
 import (
-	ekiterrors "git.enjoye.top/enjoydream/ekit/pkg/errors"
+	ekiterrors "github.com/oekit/pkg/errors"
 )
 
 // 恢复面冲突 biz_code 段（4090~4092；HTTP 均 409）。

@@ -12,7 +12,7 @@ import (
 	"strings"
 
 	akskill "git.enjoye.top/enjoydream/agentkit/skill"
-	ekiterrors "git.enjoye.top/enjoydream/ekit/pkg/errors"
+	ekiterrors "github.com/oekit/pkg/errors"
 
 	"git.enjoye.top/enjoydream/bianque/internal/engine/eventbus"
 	"git.enjoye.top/enjoydream/bianque/internal/skills"

@@ -16,7 +16,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	ekitstringx "git.enjoye.top/enjoydream/ekit/pkg/stringx"
+	ekitstringx "github.com/oekit/pkg/stringx"
 	"time"
 )
 

@@ -3,7 +3,7 @@ package llm
 import (
 	"time"
 
-	"git.enjoye.top/enjoydream/ekit/pkg/ratelimit"
+	"github.com/oekit/concurrency/ratelimit"
 )
 
 // AuxBudget 辅助 LLM 调用预算闸（批次二百八十三，octop-harness 1.0.2 反面教训：

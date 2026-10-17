@@ -19,8 +19,8 @@ import (
 
 	"git.enjoye.top/enjoydream/agentkit/logredact"
 	"git.enjoye.top/enjoydream/agentkit/textutil"
-	ekiterrors "git.enjoye.top/enjoydream/ekit/pkg/errors"
-	ekitretry "git.enjoye.top/enjoydream/ekit/pkg/retry"
+	ekiterrors "github.com/oekit/pkg/errors"
+	ekitretry "github.com/oekit/concurrency/retry"
 	"gorm.io/gorm"
 
 	"git.enjoye.top/enjoydream/bianque/internal/repo"

@@ -5,8 +5,8 @@ package main
 import (
 	"context"
 
-	"git.enjoye.top/enjoydream/ekit/bootstrap"
-	"git.enjoye.top/enjoydream/ekit/observability/logx"
+	"github.com/oekit/bootstrap/bootstrap"
+	"github.com/oekit/logx"
 	"gorm.io/gorm"
 
 	"git.enjoye.top/enjoydream/bianque/internal/conf"

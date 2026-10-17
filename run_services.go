@@ -17,9 +17,9 @@ import (
 
 	"git.enjoye.top/enjoydream/agentkit/obsx"
 	agentkitworker "git.enjoye.top/enjoydream/agentkit/worker"
-	"git.enjoye.top/enjoydream/ekit/bootstrap"
-	"git.enjoye.top/enjoydream/ekit/data/timertask"
-	"git.enjoye.top/enjoydream/ekit/observability/logx"
+	"github.com/oekit/bootstrap/bootstrap"
+	"github.com/oekit/timertask"
+	"github.com/oekit/logx"
 	"github.com/cloudwego/eino/callbacks"
 	einomodel "github.com/cloudwego/eino/components/model"
 	"github.com/nats-io/nats.go"

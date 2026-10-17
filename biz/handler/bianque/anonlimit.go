@@ -10,8 +10,8 @@ import (
 	"strings"
 	"time"
 
-	mw "git.enjoye.top/enjoydream/ekit/middleware"
-	"git.enjoye.top/enjoydream/ekit/pkg/ratelimit"
+	mw "github.com/oekit/middleware/middleware"
+	"github.com/oekit/concurrency/ratelimit"
 	"github.com/cloudwego/hertz/pkg/app"
 )
 

@@ -10,12 +10,12 @@ import (
 	"net"
 	"strings"
 
-	"git.enjoye.top/enjoydream/ekit/observability/logx"
+	"github.com/oekit/logx"
 	"github.com/cloudwego/hertz/pkg/app"
 	"gorm.io/gorm"
 
-	mw "git.enjoye.top/enjoydream/ekit/middleware"
-	ekiterrors "git.enjoye.top/enjoydream/ekit/pkg/errors"
+	mw "github.com/oekit/middleware/middleware"
+	ekiterrors "github.com/oekit/pkg/errors"
 
 	"git.enjoye.top/enjoydream/agentkit/knowledge/rag"
 

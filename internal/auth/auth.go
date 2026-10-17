@@ -17,8 +17,8 @@ import (
 	"github.com/cloudwego/hertz/pkg/app"
 	"github.com/golang-jwt/jwt/v4"
 
-	mw "git.enjoye.top/enjoydream/ekit/middleware"
-	jwtmw "git.enjoye.top/enjoydream/ekit/middleware/contrib"
+	mw "github.com/oekit/middleware/middleware"
+	jwtmw "github.com/oekit/middleware/contrib"
 )
 
 // OperatorContextKey 中间件注入操作者身份（JWT sub）的上下文键。

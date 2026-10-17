@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"git.enjoye.top/enjoydream/ekit/observability/logx"
+	"github.com/oekit/logx"
 )
 
 // fakeIndexer 记录三写面调用；failOnce/failAlways 按文件注错。

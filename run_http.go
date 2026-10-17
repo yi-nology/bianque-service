@@ -12,10 +12,10 @@ import (
 	"time"
 
 	agentkitmcp "git.enjoye.top/enjoydream/agentkit/mcp"
-	"git.enjoye.top/enjoydream/ekit/bootstrap"
-	"git.enjoye.top/enjoydream/ekit/hertz/health"
-	mw "git.enjoye.top/enjoydream/ekit/middleware"
-	"git.enjoye.top/enjoydream/ekit/observability/logx"
+	"github.com/oekit/bootstrap/bootstrap"
+	"github.com/oekit/hertz/hertz/health"
+	mw "github.com/oekit/middleware/middleware"
+	"github.com/oekit/logx"
 	"github.com/cloudwego/hertz/pkg/app"
 	"github.com/cloudwego/hertz/pkg/app/server"
 	"github.com/cloudwego/hertz/pkg/protocol/consts"
@@ -47,9 +47,15 @@ func buildHTTPServer(rootCtx context.Context, cfg *conf.Config, log logx.Logger,
 		server.WithIdleTimeout(120*time.Second),
 		server.WithMaxHeaderBytes(1<<20),
 	)
-	for _, m := range mw.DefaultMiddleware(mw.StackConfig{
+	// oekit middleware v0.2.0 零指标强制（批三百四十二迁移）：HTTP 指标从默认栈拆出，
+	// 显式拼装在栈最前保住原 /metrics 观测面（service=bianque、缺省 namespace=http、
+	// 注册表=统一 Registry，与旧 StackConfig 默认行为等价）。
+	h.Use(mw.NewPrometheusMetrics(mw.PrometheusConfig{
 		ServiceName: "bianque",
 		SkipPaths:   []string{"/metrics", "/ping", "/health", "/healthz", "/readyz", "/console"},
+	}).Middleware())
+	for _, m := range mw.DefaultMiddleware(mw.StackConfig{
+		SkipPaths: []string{"/metrics", "/ping", "/health", "/healthz", "/readyz", "/console"},
 	}) {
 		h.Use(m)
 	}

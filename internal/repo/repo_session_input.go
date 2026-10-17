@@ -8,7 +8,7 @@ import (
 	"strings"
 	"time"
 
-	ekitretry "git.enjoye.top/enjoydream/ekit/pkg/retry"
+	ekitretry "github.com/oekit/concurrency/retry"
 
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"gorm.io/gorm"

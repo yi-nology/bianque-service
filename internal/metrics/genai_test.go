@@ -7,7 +7,7 @@ import (
 
 	dto "github.com/prometheus/client_model/go"
 
-	ekitmetrics "git.enjoye.top/enjoydream/ekit/observability/metrics"
+	ekitmetrics "github.com/oekit/metrics"
 )
 
 func findFam(t *testing.T, name string) *dto.MetricFamily {

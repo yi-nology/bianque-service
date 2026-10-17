@@ -7,7 +7,7 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/promauto"
 
-	ekitmetrics "git.enjoye.top/enjoydream/ekit/observability/metrics"
+	ekitmetrics "github.com/oekit/metrics"
 )
 
 var (

@@ -15,7 +15,7 @@ import (
 	"github.com/redis/go-redis/v9"
 	"gorm.io/gorm"
 
-	"git.enjoye.top/enjoydream/ekit/data/timertask"
+	"github.com/oekit/timertask"
 
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"

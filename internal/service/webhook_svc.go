@@ -23,11 +23,11 @@ import (
 
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
-	"git.enjoye.top/enjoydream/ekit/pkg/ratelimit"
-	ekituidgen "git.enjoye.top/enjoydream/ekit/pkg/uidgen"
+	"github.com/oekit/concurrency/ratelimit"
+	ekituidgen "github.com/oekit/pkg/uidgen"
 	"gorm.io/gorm"
 
-	ekiterrors "git.enjoye.top/enjoydream/ekit/pkg/errors"
+	ekiterrors "github.com/oekit/pkg/errors"
 )
 
 // 源名 slug 与载荷体量口径。

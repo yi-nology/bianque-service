@@ -16,7 +16,7 @@ import (
 	"time"
 
 	"git.enjoye.top/enjoydream/agentkit/knowledge/rag"
-	"git.enjoye.top/enjoydream/ekit/observability/logx"
+	"github.com/oekit/logx"
 	"github.com/cloudwego/eino/components/tool"
 
 	"git.enjoye.top/enjoydream/bianque/internal/conf"

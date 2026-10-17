@@ -12,7 +12,7 @@ import (
 
 	"git.enjoye.top/enjoydream/agentkit/mcp"
 	"git.enjoye.top/enjoydream/bianque/internal/conf"
-	"git.enjoye.top/enjoydream/ekit/observability/logx"
+	"github.com/oekit/logx"
 )
 
 // log 装配期告警（与 main.go 同款 logx 实例）。

@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"git.enjoye.top/enjoydream/ekit/data/timertask"
+	"github.com/oekit/timertask"
 
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 )

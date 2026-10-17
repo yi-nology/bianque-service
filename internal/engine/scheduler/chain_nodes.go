@@ -9,6 +9,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"runtime/debug"
 	"strings"
 
 	syncx "github.com/oekit/concurrency/syncx"
@@ -312,8 +313,19 @@ func (s *Scheduler) runParallelNode(ctx context.Context, sess *model.Session, to
 	st.seq += total                                     // 预分配序号段
 	arts := append([]protocol.Report(nil), st.chain...) // 并行期 artifacts 只读快照
 	// 按 index 写结果免锁的扇出骨架单源 syncx.FanIn。
-	results := syncx.FanIn(len(node.Branches), func(i int) []protocol.Report {
+	results := syncx.FanIn(len(node.Branches), func(i int) (out []protocol.Report) {
 		br := node.Branches[i]
+		// 分支 panic 就地收敛（与 runFanoutChild 同口径）：recoverPanic 只护 HandleTask
+		// 主协程，分支协程里 SDK 回调/事件载荷的 panic 不接住会打死进程；oekit
+		// concurrency v0.4.0 的 FanIn 内部 GoSafe 兜底会把整支变空槽静默缺失——
+		// 收敛为 degraded 占位保链完整，panic 值留痕（批三百四十三）。
+		defer func() {
+			if r := recover(); r != nil {
+				s.logf("chain=%s 并行分支 %d panic 就地收敛: %v\n%s", st.chainSlug, i, r, debug.Stack())
+				out = append(out, degradedReport(chainBranchSlug(br, i),
+					fmt.Errorf("并行分支 panic: %v", r)))
+			}
+		}()
 		// 分支本地状态：seq 从本分支预分配段起点递进；chain/last 均为分支私有，
 		// FanIn 收齐后由主协程统一合并（并行期对主状态零写）。
 		bst := &chainRunState{chainSlug: st.chainSlug, input: st.input, seq: base - 1}
@@ -350,6 +362,20 @@ func (s *Scheduler) runParallelNode(ctx context.Context, sess *model.Session, to
 	s.pub(sess.SessionID, sess.CaseID, nil, eventbus.EventChainParallel, "info", map[string]any{
 		"chain": st.chainSlug, "branches": branchNames(node.Branches),
 	})
+}
+
+// chainBranchSlug 并行分支 panic 占位报告的标识 slug：分支首个 agent 节点，回退分支
+// Name，再回退序号（degradedReport 只用于标识与聚合占位，不影响判定语义）。
+func chainBranchSlug(br agents.ChainBranch, i int) string {
+	for _, n := range br.Steps {
+		if n.Agent != "" {
+			return n.Agent
+		}
+	}
+	if br.Name != "" {
+		return br.Name
+	}
+	return fmt.Sprintf("branch-%d", i)
 }
 
 // chainLowest 报告集中置信度最低者（high>medium>low；白名单外的值按最低档兜底——

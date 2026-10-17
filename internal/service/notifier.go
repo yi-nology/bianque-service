@@ -10,6 +10,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/oekit/concurrency/async"
+
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/netguard"
 )
@@ -243,8 +245,9 @@ func (n *Notifier) send(md, text string) {
 	if err != nil {
 		return
 	}
-	go func() {
-		defer func() { _ = recover() }() // fire-and-forget：推送 panic 不允许炸掉审批主流程
+	async.GoSafe(func() {
+		// fire-and-forget：推送 panic 不允许炸掉审批主流程（GoSafe 收编+全局 panic
+		// 钩子留痕，批三百四十三；此前裸 recover 静默吞掉，panic 无从留痕）。
 		// 出站守卫（SSRF）：settings 写面已校验，发送侧复核（热更新与落库之间可能有竞态窗口）。
 		if !n.skipOutboundGuard {
 			if err := netguard.CheckURL(n.url, true, false); err != nil {
@@ -264,7 +267,7 @@ func (n *Notifier) send(md, text string) {
 		if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 			log.Printf("[WARN] IM 推送非 2xx: status=%d", resp.StatusCode)
 		}
-	}()
+	})
 }
 
 func riskText(level int) string {

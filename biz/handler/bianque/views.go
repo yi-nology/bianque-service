@@ -5,7 +5,7 @@ import (
 	"strings"
 	"time"
 
-	mw "github.com/oekit/middleware/middleware"
+	mw "github.com/oekit/middleware"
 	"github.com/cloudwego/hertz/pkg/app"
 
 	approval "git.enjoye.top/enjoydream/bianque/biz/model/approval"

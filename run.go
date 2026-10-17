@@ -16,12 +16,12 @@ import (
 	"sync/atomic"
 	"time"
 
-	hmetrics "github.com/oekit/hertz/hertz/metrics"
+	hmetrics "github.com/oekit/hertz/metrics"
 
 	"git.enjoye.top/enjoydream/agentkit/knowledge/rag"
 	agentkitmcp "git.enjoye.top/enjoydream/agentkit/mcp"
 	routerkit "git.enjoye.top/enjoydream/agentkit/router"
-	"github.com/oekit/bootstrap/bootstrap"
+	"github.com/oekit/bootstrap"
 	"github.com/oekit/logx"
 	"github.com/mark3labs/mcp-go/client/transport"
 

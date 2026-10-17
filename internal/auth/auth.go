@@ -17,7 +17,7 @@ import (
 	"github.com/cloudwego/hertz/pkg/app"
 	"github.com/golang-jwt/jwt/v4"
 
-	mw "github.com/oekit/middleware/middleware"
+	mw "github.com/oekit/middleware"
 	jwtmw "github.com/oekit/middleware/contrib"
 )
 

@@ -5,7 +5,7 @@ package main
 import (
 	"context"
 
-	"github.com/oekit/bootstrap/bootstrap"
+	"github.com/oekit/bootstrap"
 	"github.com/oekit/logx"
 	"gorm.io/gorm"
 

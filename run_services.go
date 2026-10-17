@@ -17,7 +17,7 @@ import (
 
 	"git.enjoye.top/enjoydream/agentkit/obsx"
 	agentkitworker "git.enjoye.top/enjoydream/agentkit/worker"
-	"github.com/oekit/bootstrap/bootstrap"
+	"github.com/oekit/bootstrap"
 	"github.com/oekit/timertask"
 	"github.com/oekit/logx"
 	"github.com/cloudwego/eino/callbacks"

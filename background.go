@@ -13,7 +13,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/oekit/bootstrap/bootstrap"
+	"github.com/oekit/bootstrap"
 	"github.com/oekit/logx"
 	"github.com/nats-io/nats.go"
 

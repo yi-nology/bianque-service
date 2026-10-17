@@ -12,7 +12,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/oekit/bootstrap/bootstrap"
+	"github.com/oekit/bootstrap"
 	nacosboot "github.com/oekit/bootstrap/nacos"
 	"github.com/oekit/concurrency/async"
 	"github.com/oekit/logx"

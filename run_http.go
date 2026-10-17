@@ -12,9 +12,9 @@ import (
 	"time"
 
 	agentkitmcp "git.enjoye.top/enjoydream/agentkit/mcp"
-	"github.com/oekit/bootstrap/bootstrap"
-	"github.com/oekit/hertz/hertz/health"
-	mw "github.com/oekit/middleware/middleware"
+	"github.com/oekit/bootstrap"
+	"github.com/oekit/hertz/health"
+	mw "github.com/oekit/middleware"
 	"github.com/oekit/logx"
 	"github.com/cloudwego/hertz/pkg/app"
 	"github.com/cloudwego/hertz/pkg/app/server"

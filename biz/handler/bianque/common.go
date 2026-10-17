@@ -14,7 +14,7 @@ import (
 	"github.com/cloudwego/hertz/pkg/app"
 	"gorm.io/gorm"
 
-	mw "github.com/oekit/middleware/middleware"
+	mw "github.com/oekit/middleware"
 	ekiterrors "github.com/oekit/pkg/errors"
 
 	"git.enjoye.top/enjoydream/agentkit/knowledge/rag"

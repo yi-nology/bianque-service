@@ -54,9 +54,9 @@ import (
 	team "git.enjoye.top/enjoydream/bianque/biz/model/team"
 	ticket "git.enjoye.top/enjoydream/bianque/biz/model/ticket"
 	webhook "git.enjoye.top/enjoydream/bianque/biz/model/webhook"
-	hertzsse "github.com/oekit/hertz/hertz/sse"
-	mw "github.com/oekit/middleware/middleware"
-	"github.com/oekit/network/network/streamx"
+	hertzsse "github.com/oekit/hertz/sse"
+	mw "github.com/oekit/middleware"
+	"github.com/oekit/network/streamx"
 	ekiterrors "github.com/oekit/pkg/errors"
 	"github.com/cloudwego/hertz/pkg/app"
 

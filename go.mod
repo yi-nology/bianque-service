@@ -20,16 +20,16 @@ require (
 	github.com/larksuite/oapi-sdk-go/v3 v3.12.1
 	github.com/mark3labs/mcp-go v1.1.1
 	github.com/milvus-io/milvus-sdk-go/v2 v2.4.2
-	github.com/nats-io/nats.go v1.53.1
-	github.com/oekit/bootstrap v0.4.2
-	github.com/oekit/bootstrap/nacos v0.1.0
+	github.com/nats-io/nats.go v1.54.0
+	github.com/oekit/bootstrap v0.5.0
+	github.com/oekit/bootstrap/nacos v0.2.0
 	github.com/oekit/concurrency v0.4.0
-	github.com/oekit/gormx v0.3.0
-	github.com/oekit/hertz v0.5.0
+	github.com/oekit/gormx v0.5.1
+	github.com/oekit/hertz v0.5.2
 	github.com/oekit/logx v0.2.0
 	github.com/oekit/metrics v0.1.5
-	github.com/oekit/middleware v0.4.0
-	github.com/oekit/network v0.2.6
+	github.com/oekit/middleware v0.5.0
+	github.com/oekit/network v0.5.0
 	github.com/oekit/pkg v0.7.0
 	github.com/oekit/registry v0.3.0
 	github.com/oekit/timertask v0.1.4
@@ -171,7 +171,7 @@ require (
 	github.com/nats-io/nkeys v0.4.16 // indirect
 	github.com/nats-io/nuid v1.0.1 // indirect
 	github.com/nikolalohinski/gonja v1.5.3 // indirect
-	github.com/oekit/core v0.4.0 // indirect
+	github.com/oekit/core v0.6.0 // indirect
 	github.com/oekit/nns v0.3.3 // indirect
 	github.com/oekit/tracing v0.2.0 // indirect
 	github.com/orcaman/concurrent-map v0.0.0-20210501183033-44dafcb38ecc // indirect

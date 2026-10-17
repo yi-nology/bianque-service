@@ -10,7 +10,7 @@ import (
 	"strings"
 	"time"
 
-	mw "github.com/oekit/middleware/middleware"
+	mw "github.com/oekit/middleware"
 	"github.com/oekit/concurrency/ratelimit"
 	"github.com/cloudwego/hertz/pkg/app"
 )

@@ -50,6 +50,12 @@ var migrations = []Migration{
 		Up:      dropPendingInputColumn,
 		Down:    nil, // 列数据已废弃清空，不可逆（还原走备份）
 	},
+	{
+		Version: 2,
+		Name:    "backfill_memory_entities",
+		Up:      backfillMemoryEntities,
+		Down:    dropMemoryEntities, // 实体行是事实卡的投影，删掉即回到「无实体」态
+	},
 }
 
 func init() {
@@ -151,10 +157,10 @@ func MigrateDown(ctx context.Context, db *gorm.DB) error {
 
 // MigrationStatus CLI status 行。
 type MigrationStatus struct {
-	Version   int
-	Name      string
-	Applied   bool
-	AppliedAt time.Time
+	Version      int
+	Name         string
+	Applied      bool
+	AppliedAt    time.Time
 	Irreversible bool
 }
 
@@ -238,4 +244,103 @@ func dropPendingInputColumn(ctx context.Context, db *gorm.DB) error {
 		return nil
 	}
 	return db.WithContext(ctx).Exec(`ALTER TABLE bq_session DROP COLUMN pending_input`).Error
+}
+
+// backfillMemoryEntities 迁移 0002：把存量事实卡回填成实体行。
+//
+// # 为什么需要回填而不是「从今往后才有」
+//
+// 实体是事实卡的投影，但**投影是懒的**——只有新写入的事实卡才会带出实体行。
+// 存量库里一张实体行都没有，于是「这个锚点有多少条事实」在存量数据上答不出来，
+// 归一面与页面重生成也就无从起步。回填是让存量与增量同口径的唯一办法。
+//
+// # 幂等
+//
+// UpsertMemoryEntity 按派生标识 upsert，重复跑不产生重复行；计数每次重算，
+// 不依赖上一轮的结果。
+func backfillMemoryEntities(ctx context.Context, db *gorm.DB) error {
+	// 表不存在 = 没有事实卡 = 无需回填。
+	//
+	// 正常路径（repo.Migrate）下 AutoMigrate 先建表再建账本，表必在；这里的
+	// 存在性探测是为**单测的部分建库**与「库被裁剪到只剩部分表」的场合兜底。
+	// 用方言探测而不是「跑一句 SQL 报错就当没有」——后者是拿错误文本做判定，
+	// 而错误文本匹配在本仓已被列为系统性技术债（见 AGENTS.md 错误文本判定那节）。
+	atomsExist, err := tableExists(ctx, db, "bq_memory_atom")
+	if err != nil {
+		return err
+	}
+	entityExist, err := tableExists(ctx, db, "bq_memory_entity")
+	if err != nil {
+		return err
+	}
+	if !atomsExist || !entityExist {
+		return nil
+	}
+	var rows []model.MemoryAtom
+	// subject 为空 = 全局锚点，无归属，不投影成实体（内核：全局事实是合法记忆）。
+	if err := db.WithContext(ctx).Where("subject <> ''").Find(&rows).Error; err != nil {
+		return err
+	}
+	type anchor struct{ kind, name string }
+	seen := map[anchor]bool{}
+	var order []anchor
+	for _, r := range rows {
+		a := anchor{kind: r.SubjectKind, name: r.Subject}
+		if !seen[a] {
+			seen[a] = true
+			order = append(order, a)
+		}
+	}
+	for _, a := range order {
+		if _, err := UpsertMemoryEntity(ctx, db, a.kind, a.name); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// tableExists 表是否在（双方言探测；未知方言按「不在」处理，不越位）。
+func tableExists(ctx context.Context, db *gorm.DB, table string) (bool, error) {
+	var n int
+	switch db.Dialector.Name() {
+	case "sqlite":
+		if err := db.WithContext(ctx).Raw(
+			`SELECT count(*) FROM pragma_table_info(?)`, table).Scan(&n).Error; err != nil {
+			return false, err
+		}
+	case "postgres":
+		if err := db.WithContext(ctx).Raw(
+			`SELECT count(*) FROM information_schema.tables WHERE table_name = ?`, table).Scan(&n).Error; err != nil {
+			return false, err
+		}
+	default:
+		return false, nil
+	}
+	return n > 0, nil
+}
+
+// dropMemoryEntities 迁移 0002 的回退：清空实体与别名行。
+//
+// 别名表当前无写入源（归一面未接入），清空它不丢任何东西；实体行是事实卡的
+// 投影，删掉之后重跑 Up 就能重建——所以这一步是可逆的，不需要走备份还原。
+//
+// 表不存在即无行可清（与 Up 侧同口径的探测，不拿错误文本做判定）。
+func dropMemoryEntities(ctx context.Context, db *gorm.DB) error {
+	for _, table := range []string{"bq_memory_entity", "bq_memory_alias"} {
+		exists, err := tableExists(ctx, db, table)
+		if err != nil {
+			return err
+		}
+		if !exists {
+			continue
+		}
+		var row any = &model.MemoryEntity{}
+		if table == "bq_memory_alias" {
+			row = &model.MemoryAlias{}
+		}
+		if err := db.WithContext(ctx).Where("1 = 1").Delete(row).Error; err != nil {
+			return err
+		}
+	}
+	return nil
 }

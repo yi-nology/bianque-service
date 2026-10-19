@@ -26,9 +26,15 @@ modules:
     requires: [model, conf, ekit]
     owner: platform
     managed: true
+  - id: memstore
+    roots: [internal/memstore]
+    requires: [model, repo, agent-memory] # 记忆适配层（批次三百五十三）：宿主 GORM 记忆面 ↔ agent-memory 内核 store 契约的翻译中枢
+    owner: platform
+    managed: true
+    notes: 唯一引 agent-memory 的模块（门禁 agent-memory-single-entry 强制）；内核类型不越过本层——业务层只看到宿主形状与纯字符串标识
   - id: service
     roots: [internal/service]
-    requires: [model, repo, conf, agents, engine/scheduler, llm, credentials, auth, accesslog, netguard, pii]
+    requires: [model, repo, memstore, conf, agents, engine/scheduler, llm, credentials, auth, accesslog, netguard, pii]
     owner: platform
     managed: true
   - id: engine
@@ -97,40 +103,71 @@ rules:
     scope: [internal/mcpserver]
     include: ["*.go"]
     ignore_test: true
-    forbid_import_regex: "git\\.enjoye\\.top/enjoydream/bianque/internal/(engine/|llm|agents|auth|accesslog|mcpclient|obs|search|skills|metrics|cluster|console|netguard|credentials)/"
+    forbid_import_regex: "git\\.enjoye\\.top/enjoydream/bianque/internal/(engine|llm|agents|auth|accesslog|mcpclient|obs|search|skills|metrics|cluster|console|netguard|credentials)([\"/]|$)"
   - id: openaicompat-leaf-boundary
     desc: OpenAI 兼容形态只依 service/repo/eventbus 面（投影纯函数件）；内部其他模块不得上溯 openaicompat（装配仅 run.go/run_http.go）
     scope: [internal/openaicompat]
     include: ["*.go"]
     ignore_test: true
-    forbid_import_regex: "git\\.enjoye\\.top/enjoydream/bianque/internal/(engine/runner|engine/scheduler|llm|agents|auth|accesslog|mcpclient|obs|search|skills|metrics|cluster|console|netguard|credentials)/"
+    forbid_import_regex: "git\\.enjoye\\.top/enjoydream/bianque/internal/(engine/runner|engine/scheduler|llm|agents|auth|accesslog|mcpclient|obs|search|skills|metrics|cluster|console|netguard|credentials)([\"/]|$)"
   - id: repo-no-upward
     desc: 数据访问层不得上溯业务/编排/模型治理层
     scope: [internal/repo]
     include: ["*.go"]
     ignore_test: true
-    forbid_import_regex: "git\\.enjoye\\.top/enjoydream/bianque/internal/(service|engine/|llm|agents|auth|accesslog|mcpclient|obs|search|skills|metrics|cluster|console)/"
-    negative_follow: # 等价原 engine/(?!statemachine/)：engine 后紧跟 statemachine/ 豁免
+    # 形态说明（改这条正则前先读这段）：组内**不能**再写 "engine/" 且组后跟 "/"
+    # ——那会让 "engine/" + "/" 要求出现 "engine//"，于是 internal/engine/xxx
+    # **一条都匹配不上**，规则静默变成假通过（本轮实测：internal/engine/scheduler
+    # 直接 import 竟然放行）。正确形态是 engine 留在组内不带斜杠，组后用
+    # (["/]|$) 收边界：匹配串在 engine/xxx 上仍以 "engine/" 收尾，
+    # negative_follow 的 anchor 照常生效；且 "internal/engine" 精确包也拦得住。
+    forbid_import_regex: "git\\.enjoye\\.top/enjoydream/bianque/internal/(service|engine|llm|agents|auth|accesslog|mcpclient|obs|search|skills|metrics|cluster|console)([\"/]|$)"
+    negative_follow: # 等价原 engine/(?!statemachine/)：engine 后紧跟 statemachine 豁免
+      # 不带尾斜杠：精确包 "internal/engine/statemachine" 的 import 行里，
+      # statemachine 后面跟的是引号不是斜杠——写成 "statemachine/" 时该形态漏豁免。
+      # （该包当前已不在本仓——随 statemachine 能力迁到外仓 agent-harness，
+      #  故这条豁免目前是死路径；留着是为它迁回时不至于立刻变红。）
       - anchor: engine/
-        forbid_follow: statemachine/
+        forbid_follow: statemachine
   - id: engine-no-service
     desc: 编排引擎不得依赖业务服务层（测试文件豁免）
     scope: [internal/engine]
     include: ["*.go"]
     ignore_test: true
-    forbid_import_regex: "git\\.enjoye\\.top/enjoydream/bianque/internal/service/"
+    forbid_import_regex: "git\\.enjoye\\.top/enjoydream/bianque/internal/service([\"/]|$)"
   - id: service-no-biz
     desc: 业务服务层不得依赖 HTTP 装配层（方向：biz → service）
     scope: [internal/service]
     include: ["*.go"]
     ignore_test: true
-    forbid_import_regex: "git\\.enjoye\\.top/enjoydream/bianque/biz/"
+    forbid_import_regex: "git\\.enjoye\\.top/enjoydream/bianque/biz([\"/]|$)"
   - id: llm-isolated
     desc: 模型层不得依赖引擎/服务/数据访问
     scope: [internal/llm]
     include: ["*.go"]
     ignore_test: true
-    forbid_import_regex: "git\\.enjoye\\.top/enjoydream/bianque/internal/(engine|service|repo|agents)/"
+    forbid_import_regex: "git\\.enjoye\\.top/enjoydream/bianque/internal/(engine|service|repo|agents)([\"/]|$)"
+  - id: memstore-leaf-boundary
+    desc: 记忆适配层只依 model/repo 面；不得上溯 service/engine/llm/agents（它是翻译层，不是业务层）
+    scope: [internal/memstore]
+    include: ["*.go"]
+    ignore_test: true
+    # 末尾的 (["/]|$) 不能省：import 路径里 internal/service 后面跟的是引号，
+    # 不是斜杠。写成 internal/(service|engine|...)/ 的话，直接 import
+    # internal/service 这一条会**漏判**——而那正是本规则最该拦的那条。
+    forbid_import_regex: "git\\.enjoye\\.top/enjoydream/bianque/internal/(service|engine|llm|agents|auth|accesslog|mcpserver|openaicompat)([\"/]|$)"
+  - id: agent-memory-single-entry
+    desc: 记忆内核依赖只经适配层（internal/memstore）进入——内核的 Entity/AtomCard/Store/namespace 概念面不得渗进业务层
+    scope: [internal]
+    include: ["*.go"]
+    ignore_test: true
+    # 刻意用 forbid_call_regex 承载 import 路径匹配：本工具的 allow_paths 只在
+    # forbid_call_regex 分支查（forbid_import_regex 分支不查 allow_paths），而本
+    # 规则必须给 internal/memstore 开口子。匹配面是整行，故正则锚到行首并要求
+    # 形如 import 声明——注释里提到这条路径不会误报。
+    forbid_call_regex: "^\\s*(?:[A-Za-z_][A-Za-z0-9_]*\\s+)?\"github\\.com/yi-nology/agent-memory/"
+    allow_paths:
+      - internal/memstore/
   - id: web-fetch-client-only
     desc: 控制台 HTTP 只经 src/api 客户端（例外：SSE 流式需要原生 fetch）
     scope: [web/src]
@@ -142,11 +179,23 @@ rules:
       - web/src/hooks/useSessionEvents.ts # SSE 流式（fetch 流式读取，EventSource 不适用）
       - web/src/hooks/useOverviewActivity.ts # 总览实时活动流 SSE（一百五十八，同 useSessionEvents 连接纪律；拆除条件=端点改经 api 客户端流式封装）
 
-# ── 全局阈值（ZCode 有 maxFileLines 400 等；扁鹊存量超限面大，标 managed:false
-#    渐进治理—— thresholds 现阶段仅报告不阻断，接管后再收紧）──
+# ── 全局阈值（结构债判据；两条独立线，合并会互相掩盖）──
 thresholds:
-  max_file_lines: 1200 # 报告口径（不阻断）；超限清单 = 后续收敛 backlog
+  max_file_lines: 1200
+  # 单类型方法数上限（god object 判据）。
+  #
+  # 为什么单独设一条：大文件 ≠ 大对象。宿主实测同时存在两类形态完全不同的债——
+  #   · runApp：单函数 1026 行（装配与策略决策混杂）
+  #   · Scheduler：单类型 175 个方法（关注点过载）
+  # 方法数是**可自动发现**的结构债：越大，任何一次改动要评估的影响面越大。
+  # 存量超限面很大（见 AGENT_OSS_GAP_ROADMAP），故先报告口径渐进治理；
+  # enforce=true 的切换条件=存量超限清零 + CI 接入（本地 gate 会被习惯性绕过）。
+  max_methods_per_type: 60
   scan_roots: [internal, biz, web/src, tools, run.go]
+  # god object 判据单独配置扫描根，**排除 biz/ 生成码**：
+  # hz 生成的 API client 接口单个就挂 190 个方法，计入阈值会淹没真信号。
+  god_object_scan_roots: [internal, tools]
+  enforce: false
 
 exceptions: []
 # 示例：

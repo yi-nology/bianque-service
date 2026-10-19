@@ -17,6 +17,7 @@ import (
 
 	"git.enjoye.top/enjoydream/bianque/internal/engine/runner"
 	"git.enjoye.top/enjoydream/bianque/internal/llm"
+	"git.enjoye.top/enjoydream/bianque/internal/memstore"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
 	"github.com/cloudwego/eino/components/tool"
@@ -63,6 +64,12 @@ type MemorySvc struct {
 	// embedder 断言向量缝（批次一百九十五 R1 语义检索；组合根注入 rag.embedding 实例，
 	// nil=语义轨旁路全走包含匹配——增益件纪律，缺配置/调用失败静默降级不阻塞建卡）。
 	embedder func(ctx context.Context, text string) ([]float32, error)
+
+	// warn 告警日志缝（SetWarn 注入；实体投影挂载失败等异常留痕，nil=静默）。
+	//
+	// 形态与其它服务一致（CredentialSvc 同款）：本服务不持有 logger 依赖，
+	// 由组合根在装配时注入回写函数。
+	warn func(format string, args ...any)
 }
 
 func NewMemorySvc(db *gorm.DB, router *llm.ModelRouter) *MemorySvc {
@@ -79,6 +86,44 @@ func (s *MemorySvc) SetAuxBudget(b *llm.AuxBudget) { s.auxBudget = b }
 // nil=语义轨旁路）。
 func (s *MemorySvc) SetEmbedder(fn func(ctx context.Context, text string) ([]float32, error)) {
 	s.embedder = fn
+}
+
+// SetWarn 注入告警回写（nil=静默）。
+func (s *MemorySvc) SetWarn(fn func(format string, args ...any)) { s.warn = fn }
+
+func (s *MemorySvc) warnf(format string, args ...any) {
+	if s.warn != nil {
+		s.warn(format, args...)
+	}
+}
+
+// afterAtomCreated 事实卡落库成功后的**派生面**同步。
+//
+// # 两件派生的事
+//
+//   - 画像页置脏：事实卡变了，下次重生成要带上新事实（旧的画像保留到新画像
+//     落库为止）。
+//   - 实体投影挂载：事实卡挂到它所属的实体上（归一、去重、页面重生成以实体
+//     为锚；没有实体的事实卡在核心里是无锚的）。
+//
+// # 为什么收在「创建成功」这个动作上
+//
+// 这两件事出现在**四个**写入点：人工新建、事件沉淀、蒸馏晋升的新建、蒸馏晋升
+// 的更正。逐个写入点各写一遍的必然结果是：将来加第五条写入路径的人不会记得
+// ——而漏掉的后果很安静（事实卡照样能用，只是没有实体），比报错更难发现。
+//
+// # 实体挂载失败不阻断
+//
+// 实体是**投影**，真源是事实卡。挂不上不意味着事实卡不成立，所以只记告警、
+// 不回滚。漂移可以由 memstore.RebuildEntities 全量重建修回来。
+func (s *MemorySvc) afterAtomCreated(ctx context.Context, a *model.MemoryAtom) {
+	if a == nil {
+		return
+	}
+	repo.MarkSubjectPageDirty(ctx, s.db, a.SubjectKind, a.Subject)
+	if err := memstore.AttachEntity(ctx, s.db, a); err != nil {
+		s.warnf("记忆实体投影挂载失败 subject=%s/%s: %v", a.SubjectKind, a.Subject, err)
+	}
 }
 
 // ── 锚点与渲染 ──
@@ -227,11 +272,13 @@ func (s *MemorySvc) CreateManual(ctx context.Context, in MemoryManualInput, crea
 		Assertion: redactMemoryText(in.Assertion), Quote: redactMemoryText(strings.TrimSpace(in.Quote)),
 		Kind: in.Kind, Importance: in.Importance,
 		Status: model.MemoryAtomActive, CreatedBy: "user", TeamID: strings.TrimSpace(in.TeamID),
+		// 断言与引用都过了 redactMemoryText，这一行记「落库前已脱敏」。
+		Redacted: true,
 	}
 	s.embedAtom(ctx, atom)
 	out, created, err := repo.CreateMemoryAtom(ctx, s.db, atom)
 	if err == nil && created {
-		repo.MarkSubjectPageDirty(ctx, s.db, out.SubjectKind, out.Subject)
+		s.afterAtomCreated(ctx, out)
 	}
 	return out, created, err
 }
@@ -261,13 +308,14 @@ func (s *MemorySvc) CreateFromEvent(ctx context.Context, subjectKind, subject, a
 	atom := &model.MemoryAtom{
 		SubjectKind: subjectKind, Subject: subject, Assertion: redactMemoryText(assertion),
 		TeamID: strings.TrimSpace(teamID),
-		Kind:   "fact", Importance: "low",
+		Kind:   model.MemoryAtomKindFact, Importance: "low",
 		Status: model.MemoryAtomNeedsReview, CreatedBy: "event",
+		Redacted: true,
 	}
 	s.embedAtom(ctx, atom)
 	out, created, err := repo.CreateMemoryAtom(ctx, s.db, atom)
 	if err == nil && created {
-		repo.MarkSubjectPageDirty(ctx, s.db, out.SubjectKind, out.Subject)
+		s.afterAtomCreated(ctx, out)
 	}
 	return out, created, err
 }
@@ -306,16 +354,29 @@ func (s *MemorySvc) Deprecate(ctx context.Context, id uint64) error {
 		return ekiterrors.NewNotFoundError(fmt.Sprintf("事实卡 #%d 不存在或不可作废", id))
 	}
 	if err == nil {
-		s.markPageDirtyOf(ctx, id)
+		s.afterAtomChanged(ctx, id)
 	}
 	return err
 }
 
-// markPageDirtyOf 事实卡状态迁移后的画像置脏（行不存在 no-op；DB 错误吞掉——置脏
-// 是增益面，失败只意味着画像下次多看一眼 dirty 缺失）。
-func (s *MemorySvc) markPageDirtyOf(ctx context.Context, id uint64) {
-	if a, _ := repo.GetMemoryAtom(ctx, s.db, id); a != nil {
-		repo.MarkSubjectPageDirty(ctx, s.db, a.SubjectKind, a.Subject)
+// afterAtomChanged 事实卡状态迁移后的派生面同步（行不存在 no-op；DB 错误吞掉——
+// 置脏与实体计数都是增益面，失败只意味着画像下次多看一眼 dirty 缺失、实体计数
+// 差一，而漂移可由 memstore.RebuildEntities 重建修回）。
+//
+// # 为什么作废/裁决也要重算实体计数
+//
+// 实体计数是**活跃**事实卡数。作废一条（active → deprecated）会让它减一，
+// 裁决确认一条（needs_review → active）会让它加一。只在「新建」时重算的话，
+// 计数会随着作废/裁决慢慢偏离——而计数只用于看板与页重生成的触发判断，
+// 偏离了没有任何症状。
+func (s *MemorySvc) afterAtomChanged(ctx context.Context, id uint64) {
+	a, _ := repo.GetMemoryAtom(ctx, s.db, id)
+	if a == nil {
+		return
+	}
+	repo.MarkSubjectPageDirty(ctx, s.db, a.SubjectKind, a.Subject)
+	if err := memstore.AttachEntity(ctx, s.db, a); err != nil {
+		s.warnf("记忆实体计数重算失败 subject=%s/%s: %v", a.SubjectKind, a.Subject, err)
 	}
 }
 
@@ -333,7 +394,7 @@ func (s *MemorySvc) Resolve(ctx context.Context, id uint64, action string) error
 		return ekiterrors.NewNotFoundError(fmt.Sprintf("事实卡 #%d 不存在或不处于待裁决状态", id))
 	}
 	if err == nil {
-		s.markPageDirtyOf(ctx, id)
+		s.afterAtomChanged(ctx, id)
 	}
 	return err
 }
@@ -469,6 +530,7 @@ func (s *MemorySvc) promote(ctx context.Context, kind, subject string, sess *mod
 			Kind: in.Kind, Importance: in.Importance,
 			SourceCaseID: sess.CaseID, SourceSessionID: sess.SessionID,
 			Status: model.MemoryAtomActive, CreatedBy: "distill",
+			Redacted: true,
 		}
 		// 版本链：supersedes 指向同锚点 active 卡才可信（LLM 输出不可全信）。
 		if c.Supersedes > 0 {
@@ -478,7 +540,7 @@ func (s *MemorySvc) promote(ctx context.Context, kind, subject string, sess *mod
 				if err != nil {
 					continue // 事务失败（并发作废等）放弃该条，不报错
 				}
-				repo.MarkSubjectPageDirty(ctx, s.db, next.SubjectKind, next.Subject)
+				s.afterAtomCreated(ctx, next)
 				continue
 			}
 		}
@@ -492,8 +554,8 @@ func (s *MemorySvc) promote(ctx context.Context, kind, subject string, sess *mod
 			}
 		}
 		s.embedAtom(ctx, atom)
-		if _, created, err := repo.CreateMemoryAtom(ctx, s.db, atom); err == nil && created {
-			repo.MarkSubjectPageDirty(ctx, s.db, atom.SubjectKind, atom.Subject)
+		if out, created, err := repo.CreateMemoryAtom(ctx, s.db, atom); err == nil && created {
+			s.afterAtomCreated(ctx, out)
 		}
 	}
 	return nil

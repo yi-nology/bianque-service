@@ -10,8 +10,8 @@ import (
 
 	"git.enjoye.top/enjoydream/bianque/internal/conf"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
-	"github.com/oekit/gormx"
 	"github.com/glebarez/sqlite"
+	"github.com/oekit/gormx"
 	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
 )
@@ -80,6 +80,8 @@ func migrateAll(ctx context.Context, db *gorm.DB) error {
 		&model.SchemaMigration{},
 		&model.MemoryAtom{},
 		&model.MemorySubjectPage{},
+		&model.MemoryEntity{},
+		&model.MemoryAlias{},
 		&model.ImBinding{},
 		&model.ImChannel{},
 		&model.Attachment{},

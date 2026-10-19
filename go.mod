@@ -21,15 +21,15 @@ require (
 	github.com/mark3labs/mcp-go v1.1.1
 	github.com/milvus-io/milvus-sdk-go/v2 v2.4.2
 	github.com/nats-io/nats.go v1.54.0
-	github.com/oagentkit/agent v0.8.0
-	github.com/oagentkit/guardx v0.4.0
-	github.com/oagentkit/llm v0.9.0
-	github.com/oagentkit/mcpkit v0.6.0
-	github.com/oagentkit/obs v0.5.0
+	github.com/oagentkit/agent v0.10.0
+	github.com/oagentkit/guardx v0.5.0
+	github.com/oagentkit/llm v0.11.0
+	github.com/oagentkit/mcpkit v0.8.0
+	github.com/oagentkit/obs v0.7.0
 	github.com/oagentkit/queue v0.5.0
 	github.com/oagentkit/rag v0.6.0
 	github.com/oagentkit/skillkit v0.6.0
-	github.com/oagentkit/textx v0.4.0
+	github.com/oagentkit/textx v0.5.0
 	github.com/oekit/bootstrap v0.5.0
 	github.com/oekit/bootstrap/nacos v0.2.0
 	github.com/oekit/concurrency v0.17.1
@@ -49,6 +49,7 @@ require (
 	github.com/redis/go-redis/v9 v9.23.0
 	github.com/santhosh-tekuri/jsonschema/v6 v6.0.2
 	github.com/yi-nology/agent-harness v0.2.0
+	github.com/yi-nology/agent-memory v0.1.0
 	go.opentelemetry.io/otel v1.47.0
 	go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracegrpc v1.25.0
 	go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracehttp v1.25.0
@@ -136,7 +137,7 @@ require (
 	github.com/golang/mock v1.6.0 // indirect
 	github.com/golang/protobuf v1.5.4 // indirect
 	github.com/google/jsonschema-go v0.4.2 // indirect
-	github.com/google/pprof v0.0.0-20240727154555-813a5fbdbec8 // indirect
+	github.com/google/pprof v0.0.0-20250317173921-a4b03ec1a45e // indirect
 	github.com/goph/emperror v0.17.2 // indirect
 	github.com/gorilla/context v1.1.2 // indirect
 	github.com/gorilla/securecookie v1.1.2 // indirect
@@ -181,9 +182,10 @@ require (
 	github.com/nacos-group/nacos-sdk-go/v2 v2.3.6-0.20260601044846-0e3d1d099507 // indirect
 	github.com/nats-io/nkeys v0.4.16 // indirect
 	github.com/nats-io/nuid v1.0.1 // indirect
+	github.com/ncruces/go-strftime v0.1.9 // indirect
 	github.com/nikolalohinski/gonja v1.5.3 // indirect
-	github.com/oagentkit/runtime v0.6.0 // indirect
-	github.com/oagentkit/toolgate v0.9.0 // indirect
+	github.com/oagentkit/runtime v0.7.0 // indirect
+	github.com/oagentkit/toolgate v0.11.0 // indirect
 	github.com/oekit/core v0.9.2 // indirect
 	github.com/oekit/nns v0.3.3 // indirect
 	github.com/oekit/tracing v0.2.0 // indirect
@@ -223,7 +225,7 @@ require (
 	go.uber.org/zap v1.28.0 // indirect
 	go.yaml.in/yaml/v3 v3.0.5 // indirect
 	golang.org/x/arch v0.14.0 // indirect
-	golang.org/x/exp v0.0.0-20230713183714-613f0c0eb8a1 // indirect
+	golang.org/x/exp v0.0.0-20250620022241-b7579e27df2b // indirect
 	golang.org/x/net v0.60.0 // indirect
 	golang.org/x/sync v0.24.0 // indirect
 	golang.org/x/sys v0.49.0 // indirect
@@ -238,10 +240,10 @@ require (
 	gopkg.in/natefinch/lumberjack.v2 v2.2.1 // indirect
 	gopkg.in/yaml.v2 v2.4.0 // indirect
 	gorm.io/driver/mysql v1.6.0 // indirect
-	modernc.org/libc v1.22.5 // indirect
-	modernc.org/mathutil v1.5.0 // indirect
-	modernc.org/memory v1.5.0 // indirect
-	modernc.org/sqlite v1.23.1 // indirect
+	modernc.org/libc v1.66.10 // indirect
+	modernc.org/mathutil v1.7.1 // indirect
+	modernc.org/memory v1.11.0 // indirect
+	modernc.org/sqlite v1.40.1 // indirect
 )
 
 replace github.com/yi-nology/agent-harness => ../agent-harness

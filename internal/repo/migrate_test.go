@@ -49,8 +49,13 @@ func TestRunMigrationsLedgerAndIdempotent(t *testing.T) {
 	if err := db.Find(&rows).Error; err != nil {
 		t.Fatal(err)
 	}
-	if len(rows) != 1 || rows[0].Version != 1 || rows[0].Name != "drop_session_pending_input" {
-		t.Fatalf("账本应落 0001: %+v", rows)
+	// 账本条数跟着注册表走——框架用例不该硬编码注册表内容：加一笔迁移就得改一遍
+	// 断言，那说明用例在测「注册表长什么样」而不是「框架怎么记账」。
+	if len(rows) != len(migrations) {
+		t.Fatalf("账本应落全部注册条目（%d 条）: %+v", len(migrations), rows)
+	}
+	if rows[0].Version != 1 || rows[0].Name != "drop_session_pending_input" {
+		t.Fatalf("账本首条应是 0001: %+v", rows[0])
 	}
 	if rows[0].Checksum != MigrationChecksum(1, "drop_session_pending_input") {
 		t.Fatal("checksum 应为 sha256(version|name)")
@@ -61,7 +66,7 @@ func TestRunMigrationsLedgerAndIdempotent(t *testing.T) {
 	}
 	var n int64
 	db.Model(&model.SchemaMigration{}).Count(&n)
-	if n != 1 {
+	if n != int64(len(migrations)) {
 		t.Fatalf("重跑不应重复落账: %d", n)
 	}
 }
@@ -89,6 +94,48 @@ func TestMigration0001DropsColumn(t *testing.T) {
 	}
 }
 
+// TestMigration0002BackfillsEntities 存量事实卡回填成实体行（批次三百五十三）。
+//
+// 为什么需要回填：实体是事实卡的投影，但投影是懒的——只有新写入的事实卡才带出
+// 实体行。存量库里一张实体行都没有，于是「这个锚点有多少条事实」在存量数据上
+// 答不出来，归一面与页面重生成也就无从起步。
+func TestMigration0002BackfillsEntities(t *testing.T) {
+	db := openMigrateDB(t)
+	ctx := context.Background()
+	if err := db.AutoMigrate(&model.MemoryAtom{}, &model.MemoryEntity{}); err != nil {
+		t.Fatal(err)
+	}
+	for _, assertion := range []string{"事实 A", "事实 B"} {
+		a := &model.MemoryAtom{
+			SubjectKind: model.MemorySubjectHost, Subject: "web-03",
+			Assertion: assertion, Kind: model.MemoryAtomKindFact,
+			Importance: "low", Status: model.MemoryAtomActive, CreatedBy: "distill",
+		}
+		if _, _, err := CreateMemoryAtom(ctx, db, a); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := backfillMemoryEntities(ctx, db); err != nil {
+		t.Fatalf("回填失败: %v", err)
+	}
+	var row model.MemoryEntity
+	if err := db.Where("canonical_name = ?", "web-03").First(&row).Error; err != nil {
+		t.Fatalf("取实体失败: %v", err)
+	}
+	if row.AtomCount != 2 {
+		t.Fatalf("回填后活跃事实卡数应为 2: %d", row.AtomCount)
+	}
+	// 幂等：重跑不产生第二行
+	if err := backfillMemoryEntities(ctx, db); err != nil {
+		t.Fatalf("重跑失败: %v", err)
+	}
+	var n int64
+	db.Model(&model.MemoryEntity{}).Count(&n)
+	if n != 1 {
+		t.Fatalf("重跑应幂等: %d", n)
+	}
+}
+
 func TestMigrationChecksumDrift(t *testing.T) {
 	db := openMigrateDB(t)
 	ctx := context.Background()
@@ -110,13 +157,22 @@ func TestMigrateDownReversibleAndIrreversible(t *testing.T) {
 	db := openMigrateDB(t)
 	ctx := context.Background()
 
-	// 不可逆条目（0001 本身 Down=nil）：down 明示报错。
+	// 一路 down 到不可逆条目为止：注册表里 0001 的 Down=nil，应明示报错。
+	//
+	// 不写死「第一次 down 就该报错」——那取决于注册表顶上那笔是否可逆
+	// （加一笔可逆迁移后，第一刀 down 会成功，这是正常语义不是回归）。
 	if err := RunMigrations(ctx, db); err != nil {
 		t.Fatal(err)
 	}
-	err := MigrateDown(ctx, db)
-	if err == nil || !strings.Contains(err.Error(), "不可逆") {
-		t.Fatalf("不可逆应明示: %v", err)
+	var lastErr error
+	for i := 0; i <= len(migrations)+2; i++ {
+		if err := MigrateDown(ctx, db); err != nil {
+			lastErr = err
+			break
+		}
+	}
+	if lastErr == nil || !strings.Contains(lastErr.Error(), "不可逆") {
+		t.Fatalf("不可逆应明示: %v", lastErr)
 	}
 
 	// 可逆假条目：up 落账 → down 回退（Down 被调+账本行删除）。
@@ -140,9 +196,16 @@ func TestMigrateDownReversibleAndIrreversible(t *testing.T) {
 	if n != 0 {
 		t.Fatal("down 后账本行应删除")
 	}
-	// 再 down：顶上剩 0001 不可逆，明示。
-	if err := MigrateDown(ctx, db); err == nil || !strings.Contains(err.Error(), "不可逆") {
-		t.Fatalf("应停在不可逆条目: %v", err)
+	// 再 down：注册表里剩余条目应逐条回退，直到撞上不可逆条目。
+	var stopErr error
+	for i := 0; i <= len(migrations)+2; i++ {
+		if err := MigrateDown(ctx, db); err != nil {
+			stopErr = err
+			break
+		}
+	}
+	if stopErr == nil || !strings.Contains(stopErr.Error(), "不可逆") {
+		t.Fatalf("应停在不可逆条目: %v", stopErr)
 	}
 }
 
@@ -161,13 +224,20 @@ func TestMigrateStatusReconciliation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(rows) != 2 {
-		t.Fatalf("应含 0001+孤儿: %+v", rows)
+	if len(rows) != len(migrations)+1 {
+		t.Fatalf("应含全部注册条目+孤儿: %+v", rows)
 	}
 	if rows[0].Version != 1 || !rows[0].Applied || !rows[0].Irreversible {
 		t.Fatalf("0001 状态不符: %+v", rows[0])
 	}
-	if rows[1].Version != 777 || !strings.Contains(rows[1].Name, "orphan") {
-		t.Fatalf("孤儿应标 orphan: %+v", rows[1])
+	// 孤儿按版本找而不是按位置找：注册表一加条目，位置索引就漂了。
+	var orphan *MigrationStatus
+	for i := range rows {
+		if rows[i].Version == 777 {
+			orphan = &rows[i]
+		}
+	}
+	if orphan == nil || !strings.Contains(orphan.Name, "orphan") {
+		t.Fatalf("孤儿应标 orphan: %+v", rows)
 	}
 }

@@ -22,7 +22,7 @@ func newMemorySvcDB(t *testing.T) *gorm.DB {
 	if err != nil {
 		t.Fatalf("打开测试库失败: %v", err)
 	}
-	if err := db.AutoMigrate(&model.MemoryAtom{}); err != nil {
+	if err := db.AutoMigrate(&model.MemoryAtom{}, &model.MemoryEntity{}); err != nil {
 		t.Fatalf("迁移失败: %v", err)
 	}
 	return db
@@ -473,5 +473,54 @@ func TestMemoryRedactedBeforeStore(t *testing.T) {
 	}
 	if strings.Contains(stored.Assertion, phone) {
 		t.Fatalf("库内仍存明文: %q", stored.Assertion)
+	}
+}
+
+// Test事实卡落库挂实体 事实卡要挂上它的实体投影，且活跃计数随状态变化重算。
+//
+// 为什么这条在 service 层钉（而不是只在 memstore 钉）：实体的产生挂在
+// 「事实卡创建成功」这个动作上，而创建发生在 service 的四条写入路径里。
+// 只在 memstore 测，等于没测「写入路径到底有没有调它」。
+func Test事实卡落库挂实体(t *testing.T) {
+	ctx := context.Background()
+	db := newMemorySvcDB(t)
+	svc := NewMemorySvc(db, nil)
+
+	for _, assertion := range []string{"磁盘 sdb 已更换", "内核参数已调优"} {
+		if _, _, err := svc.CreateManual(ctx, MemoryManualInput{
+			SubjectKind: model.MemorySubjectHost, Subject: "web-03",
+			Assertion: assertion, Kind: model.MemoryAtomKindFact, Importance: "medium",
+		}, "tester"); err != nil {
+			t.Fatalf("建卡失败: %v", err)
+		}
+	}
+
+	var row model.MemoryEntity
+	if err := db.Where("canonical_name = ?", "web-03").First(&row).Error; err != nil {
+		t.Fatalf("取实体失败: %v", err)
+	}
+	if row.AtomCount != 2 {
+		t.Fatalf("活跃事实卡数应为 2: %d", row.AtomCount)
+	}
+	if row.EntityType != model.MemorySubjectHost {
+		t.Fatalf("实体类型应透传宿主词表: %q", row.EntityType)
+	}
+
+	// 作废一条 → 活跃计数重算为 1。
+	atoms, err := repo.ListActiveMemoryAtoms(ctx, db, model.MemorySubjectHost, "web-03", 10)
+	if err != nil {
+		t.Fatalf("列卡失败: %v", err)
+	}
+	if len(atoms) != 2 {
+		t.Fatalf("应有 2 张活跃卡: %d", len(atoms))
+	}
+	if err := svc.Deprecate(ctx, atoms[0].ID); err != nil {
+		t.Fatalf("作废失败: %v", err)
+	}
+	if err := db.Where("canonical_name = ?", "web-03").First(&row).Error; err != nil {
+		t.Fatalf("取实体失败: %v", err)
+	}
+	if row.AtomCount != 1 {
+		t.Fatalf("作废一条后活跃数应为 1: %d", row.AtomCount)
 	}
 }

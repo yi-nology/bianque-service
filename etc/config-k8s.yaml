@@ -14,12 +14,15 @@ storage:
 # nacos / redis / postgres 段缺省 = 不装配
 mcp:
 
-  k8sgpt:
-    enabled: true
-    url: "http://127.0.0.1:18089/mcp"
-    timeout: 2m
   tool_timeout: 2m # 单次工具调用统一超时（缺省 2m；慢链路目标机可调大）
   servers:
+    # k8sgpt 集群变体的 MCP server（url 模式）。此前误写在 mcp 顶层——该位置
+    # 在 Config 结构体里不存在，每次加载都被静默丢弃，k8sgpt 从未真正接入
+    # （配置严格模式上线后当场暴露）。server 连不上不影响平台启动（惰性连接）。
+    k8sgpt:
+      enabled: true
+      url: "http://127.0.0.1:18089/mcp"
+      timeout: 2m
     # 远程 MCP（可选）：url 与 command 二选一。headers 支持 $ENV 展开（如 Bearer $MY_TOKEN）。
     # remote-x:
     #   url: https://mcp.example.com/mcp

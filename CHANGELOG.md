@@ -6,6 +6,19 @@
 ## [Phase④] - 2026-10-20 · 批次二百八十四 · 凭证测试真认证化 + 采集原文证据层留底 + 探针语义门禁
 
 ### Added
+- **配置严格模式推广到整棵配置树**（internal/conf/config_strict.go）：未知键
+  启动即拒（此前只有 MCPServer 一节严格）。**合法键从结构体 yaml tag 反射
+  推导**——手写白名单与结构体是两套事实源必然漂移，而漂移方向恰恰最坏：
+  白名单漏一个键 = 平台**起不来**（所有配置拒载）。结构体是唯一事实源，
+  漏键在结构上不可能发生。
+  - 递归边界：map 的键是动态的（mcp.servers.<名字>）不校验键名只递归值；
+    自带 yaml.Unmarshaler 的类型自己管（Duration/MCPAuth/MCPServer 保留其
+    专门错误文案）；merge key（<<）放行；alias 节点解析到锚点再判。
+  - 错误信息带**嵌套路径**（如「配置.storage.sqlite: 未知配置键 "pth"」）+
+    合法键清单。
+  - 回归测试用**仓内全部 etc/config*.yaml***（含 .example）跑一遍加载，兜住
+    「结构体与真实配置已漂移」的情形。
+  - 上线当场抓出**两处「以为配了、其实没生效」**的历史漂移（详见 Fixed）。
 - **ask-ops.probe_credential（真认证探活）**：完成一次真实 SSH 认证握手
   （publickey→password 回退链），**不执行任何远端命令**。凭证平面的「测试」
   按钮改用它（internal/credentials/defs/ssh.yaml 的 test 声明）。此前复用
@@ -38,6 +51,15 @@
   探针，不管人工诊断面（README 里的 `curl :8900/health` 是深检的正当用法）。
 
 ### Fixed
+- **两处「配了但从未生效」的配置漂移**（配置严格模式当场抓出）：
+  - `etc/config-k8s.yaml` 的 `mcp.k8sgpt` 误写在 **mcp 顶层**——该位置在
+    Config 结构体里不存在，每次加载都被静默丢弃，**k8sgpt 从未真正接入**。
+    已移到 `mcp.servers.k8sgpt`（正确位置；server 连不上不影响平台启动——
+    惰性连接）。
+  - `etc/config-uiopt.yaml` 的 `alert.chain_routes` 是**批次二百零三/二百零四
+    已退役功能**的残留配置（告警路由改由控制台事件源页管理 bq_alert_route，
+    conf seed 形态一并撤除）。该键在结构体里早已不存在，每次加载同样被静默
+    丢弃。已删并留注释说明去向。
 - **Dockerfile HEALTHCHECK 口径与 compose 不一致**（deploy/compose/
   Dockerfile.runtime、Dockerfile.multi）：镜像自带 HEALTHCHECK 仍指 /health
   深检，而 compose healthcheck 已是 /readyz → 同一镜像在「compose 部署」与
@@ -75,6 +97,10 @@
 - 探针门禁变异验证：Dockerfile 回涨 /health、k8s readinessProbe 改
   /health 两种形态均正确变红；首版曾把**说明性注释**里的 `:8900/health`
   判成违规（门禁假红），改为先剥注释再匹配后全绿。
+- 配置严格模式变异验证 4 项全部正确变红：① 顶层不校验（原缺陷形态）② 不跳过
+  自带 Unmarshaler 的类型（MCPServer 专门文案被通用版降级——**首版断言只
+  查 "mcp.servers" 子串区分不出来，收紧为 "mcp.servers: 未知配置键"** 才
+  钉住）③ 合法键不从结构体推导 ④ map 动态键被当未知键拒。
 
 ## [Phase④] - 2026-10-11 · 批次二百八十二 · OpenAI 兼容 chat/completions 流式端点（octop-harness protocols 对标）
 

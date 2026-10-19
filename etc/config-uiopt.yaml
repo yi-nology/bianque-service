@@ -187,12 +187,11 @@ alert:
   webhook_token: "e2e-local-alert-token"
   merge_window: 5m
   merge_max: 10
-  chain_routes:
-    - severity: critical
-      labels: {host: db-01}
-      chain: workflow/custom/disk-check
-    - severity: warning
-      chain: workflow/custom/ghost-link
+  # chain_routes 已撤除（批次二百零三/二百零四）：告警→链路由规则改由控制台
+  # 事件源页管理 bq_alert_route（DB 唯一源），conf seed 形态与 /chains/routes
+  # conf 只读视图一并退役。此前此段仍留在配置里，而该键在 Config 结构体中
+  # **早已不存在**——每次加载都被静默丢弃，看起来像配了路由，实际一条也没生效
+  # （配置严格模式上线后当场暴露）。
 experts:
   dir: ./experts # 领域包根目录（平台化：专家定义唯一事实源；缺省时首次启动自动落盘种子包）
 # websearch:                  # P5 概念类兜底检索（SearXNG 自建实例；缺省关闭=概念类走引导话术降级）。

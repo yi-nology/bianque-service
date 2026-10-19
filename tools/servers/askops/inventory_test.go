@@ -455,7 +455,7 @@ var goldenDescFingerprints = map[string]string{
 	"get_network_inventory":    "dc23c88ec9402d6e00f94c36d291f5ade271243072816ad9299223c82008da9a",
 	"get_security_inventory":   "827f962d115bf2887612a2aa157b2a6bafd51ef9f4976286e55280052b04916d",
 	"get_performance_snapshot": "2dd8ea81c24f005c9e6e3574576e2cb421028f455c402f656bcd649b7446a124",
-	"get_logs":                 "0ba0404fb7b6e6a326fa4193e90986cfe63d0b2346df52ddb04a5dfd6625bc83",
+	"get_logs":                 "c4f41c05facc226f14d3bded7abcdd23534fd8123fcce3cfc7115e590552da88",
 	"get_processes":            "5dfa5882db2e3f0bdac5190b0745a7bab7f476dcef1c3358a305ded837968371",
 	"probe_host":               "b68ada014d7e5e7d3138730217ae0592482df2c6c11a88e55f94e6365c2787d0",
 	"get_listening_ports":      "a01b29ede90c14c1c3fb7def6138cef25aa5753e07059c4fb0932eac397937c4",
@@ -464,10 +464,15 @@ var goldenDescFingerprints = map[string]string{
 	// 守卫清单）+ get_dir_usage 25s 预算对齐。
 	"run_readonly_command":  "38261eae821742190a029aecbc254d29066daac116242648ea370b95ed39a909",
 	"run_readonly_commands": "28609dc349408488cc5c6603194098144c949b184ecf8e198ce3284f6595b1d6",
-	"get_dir_usage":         "3f672b0a4de4ec6819b587d3d6ff5ab25bbcb1c3cd4275e8c15c66830648921c",
+	// 2026-10-20：get_dir_usage 描述加 mounts_high_usage 维度说明（du -x 盲区：
+	// 独立挂载不进排行——不说明就成了「采集漏报」的假象）。
+	"get_dir_usage": "43c3d9c69fde93ce63f65a774070618e70aaceb96d768cb7465fdb7f2eff4c6e",
 	// 2026-10-02 批次九十四：受审变更执行对（执行凭据门/灾难正则/指路文案）。
 	"run_approved_command":  "849225266e8cfd4f900d89643e45b4bbf56d106aaab6c243e974ccf42a29e989",
 	"run_approved_commands": "1996886c8e94213063797359b29cf773cafd855a760ff58ea533a1dd264f35e1",
+	// 2026-10-20 批次：凭证「测试」按钮换真认证探活（此前复用 probe_host 的
+	// TCP 探活——坏私钥照样报 ok，假绿比没有测试更坏）。
+	"probe_credential": "e4b40d9496d85de3773d7f3bf8504dfb3dfc172e556368423f75d7690297ea17",
 }
 
 func TestRegister(t *testing.T) {

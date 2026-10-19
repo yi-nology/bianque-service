@@ -1,17 +1,18 @@
-// Package askops 是 ask-ops MCP server 的 Go 实现（十四工具：固定清单面十件 +
+// Package askops 是 ask-ops MCP server 的 Go 实现（十五工具：固定清单面十件 +
 // run_readonly_command(_s) 受审只读命令对 + run_approved_command(_s) 受审变更
-// 命令对）。
+// 命令对 + probe_credential 真认证探活）。
 //
 // 工具描述经 serverkit 注册表快照即 manifest 单源（见 internal/manifest 的
 // RegisterHook 接线）；schema 形态：host 必填 string，其余可选 string 各带缺省。
 // handler 一律 serverkit.StructuredRawResult（规范双写：structuredContent 主通道 +
 // text 兼容镜像，契约见 docs/contracts/tool-envelope.md）——业务错误（check_host、
 // 非法 section/level/sort/service、SSH 失败、守卫拒绝）以裸 {"error": "..."} dict
-// 返回、isError=false（probe_host 例外：四分支形态返回、无 error 键）；
+// 返回、isError=false（probe_host / probe_credential 例外：无 error 键的分支形态）；
 // 仅 host 缺失这类 schema 违约走 isError。
 //
 // 工具分簇：inventory 四工具 + perf/ports 复用 inventorySpec 内核（commands.go
-// 命令表）；logs/processes/probe 见 observe.go；readonly/dirusage 独立成文件。
+// 命令表）；logs/processes/probe 见 observe.go；readonly/dirusage 独立成文件；
+// probe_credential 见 probecred.go。
 package askops
 
 import (
@@ -111,7 +112,7 @@ func Register(r *serverkit.Registrar) {
 
 	r.Add(mcp.NewTool("get_logs",
 		serverkit.ReadOnly(),
-		mcp.WithDescription(`Collect filtered logs. Returns journalctl entries at the given priority level within a time window (journal_errors), dmesg error-level messages (dmesg_errors), and a file-log fallback (var_log_recent: recently modified /var/log files with tails — the only evidence source on hosts without journald such as containers; empty journal does not mean no logs). If a service is given, also returns that unit's recent journal (unit_journal) and /var/log file hits for the service name (unit_file_hits).`),
+		mcp.WithDescription(`Collect filtered logs. Returns journalctl entries at the given priority level within a time window (journal_errors), dmesg error-level messages (dmesg_errors), and a file-log fallback (var_log_recent: recently modified /var/log files with tails — the only evidence source on hosts without journald such as containers; empty journal does not mean no logs). If a service is given, also returns that unit's recent journal (unit_journal) and /var/log file hits for the service name (unit_file_hits). On container targets dmesg is SKIPPED with an explicit reason (containers share the host kernel, so dmesg carries sibling containers' OOM/panic output — cross-tenant leakage, not evidence about the target); use journal_errors / var_log_recent for container targets.`),
 		mcp.WithString("host", mcp.Required(), mcp.Description(hostDesc)),
 		mcp.WithString("service", mcp.DefaultString(""),
 			mcp.Description("optional systemd unit name (e.g. sshd.service); empty = system journal")),
@@ -138,6 +139,13 @@ func Register(r *serverkit.Registrar) {
 			mcp.Description("target hostname / IP / ssh_config alias (localhost for local)")),
 	), probeHandler())
 
+	r.Add(mcp.NewTool("probe_credential",
+		serverkit.ReadOnly(),
+		mcp.WithDescription(`Verify that an SSH credential can actually authenticate: completes a real SSH auth handshake (public key, falling back to password) against the host configured for that credential, then closes the connection. Runs no remote commands and collects nothing. Distinguishes "the credential is not installed here" (staged=false) from "the credential was rejected" (staged=true, authenticated=false) and from "the host is unreachable". Use this to test a stored credential; use probe_host for a plain reachability preflight.`),
+		mcp.WithString("host", mcp.Required(),
+			mcp.Description("ssh_config alias of the credential to test (the credential instance name)")),
+	), probeCredentialHandler())
+
 	r.Add(mcp.NewTool("get_listening_ports",
 		serverkit.ReadOnly(),
 		mcp.WithDescription(`List listening TCP and UDP ports with the owning process where available. For answering "what is listening / is port X open" questions.`),
@@ -147,7 +155,7 @@ func Register(r *serverkit.Registrar) {
 	// 目录体积单层排行。
 	r.Add(mcp.NewTool("get_dir_usage",
 		serverkit.ReadOnly(),
-		mcp.WithDescription(`Top-level directory size ranking (KB) under a path: one-shot du -x -d 1 -k with a ~25s guard (aligned with the 30s per-call budget; huge trees yield a partial ranking), sorted descending. For answering "which directories take the most space" — pair with df for mount-point usage.`),
+		mcp.WithDescription(`Top-level directory size ranking (KB) under a path: one-shot du -x -d 1 -k with a ~25s guard (aligned with the 30s per-call budget; huge trees yield a partial ranking), sorted descending. For answering "which directories take the most space" — pair with df for mount-point usage. Also returns mounts_high_usage (mount points at >=80% usage): du -x stays on one filesystem, so separately mounted volumes (e.g. /data) do NOT appear in the ranking — that dimension is how you spot a full volume; re-run with path=<mount point> to rank inside it.`),
 		mcp.WithString("host", mcp.Required(), mcp.Description(hostDesc)),
 		mcp.WithString("path", mcp.DefaultString("/"),
 			mcp.Description("absolute path to scan (e.g. /, /var, /home); -x stays on one filesystem")),

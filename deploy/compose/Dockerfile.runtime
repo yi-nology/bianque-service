@@ -21,8 +21,15 @@ RUN chmod +x /app/bianque /app/bin/bianque-tools
 WORKDIR /app
 ENV ZONEINFO=/app/zoneinfo.zip TZ=Asia/Shanghai
 EXPOSE 8900
-# 健康检查自足：alpine 有内置 wget（busybox），compose healthcheck 与本声明二选一即可
+# 健康检查自足：alpine 有内置 wget（busybox），compose healthcheck 与本声明二选一即可。
+#
+# 用 /readyz 而**不是** /health（与 compose healthcheck、k8s readinessProbe 对齐）：
+# /health 是**深检**（含 MCP 工具面自检 + url server 探活），依赖挂了它就 503
+# ——拿它当自动探针等于「把依赖故障放大成平台故障」，compose 侧 2026-10-20 已改
+# /readyz，本声明不改就会让「裸 docker run」与「compose 部署」的容器健康语义
+# 不一致（同一镜像两种状态口径，运维无从解释）。/health 深检留给人工诊断面
+# （curl :8900/health）。
 HEALTHCHECK --interval=30s --timeout=5s --start-period=40s --retries=5 \
-  CMD wget -qO- http://127.0.0.1:8900/health || exit 1
+  CMD wget -qO- http://127.0.0.1:8900/readyz || exit 1
 ENTRYPOINT ["./bianque"]
 CMD ["-env", "prod"]

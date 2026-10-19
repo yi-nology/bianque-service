@@ -87,6 +87,19 @@ func sinceMinutes(since string) int {
 	return mins
 }
 
+// dmesgErrorsCmd 内核日志采集命令：容器语境**跳过**（跨租户泄漏面），其余照旧。
+//
+// 为什么容器里必须跳过：容器与宿主共享内核，dmesg 是**全宿主**的环形缓冲——
+// 里面混着**兄弟容器**的 OOM/panic/segfault。把它当「目标容器的日志」采回来，
+// 等于把别的租户的故障信息搬进了本次诊断的证据面（跨租户信息泄漏），而且
+// 这些行在语义上也不是目标容器的证据（无法归属）。dmesg 也没有 cgroup 级
+// 过滤手段可用来精确摘出「只属于本容器」的部分——所以是跳过，不是过滤。
+//
+// 跳过时**明说原因**（不是静默留空）：返回一行可读的说明，让看报告的人知道
+// 「dmesg 维度缺失」是设计而非采集失败。容器内自己的日志证据另有来源
+// （journalctl / /var/log 文件回退面）。
+const dmesgErrorsCmd = `if [ -f /.dockerenv ] || [ -f /run/.containerenv ] || grep -qaE 'docker|containerd|kubepods|lxc' /proc/1/cgroup 2>/dev/null; then echo 'skipped: 容器共享内核，dmesg 含兄弟容器日志（跨租户泄漏面）——本维度不采；容器内证据见 journal_errors / var_log_recent'; else command -v dmesg >/dev/null 2>&1 && { dmesg --level=err,crit,alert,emerg 2>/dev/null || dmesg 2>/dev/null; } | tail -30 || echo 'no dmesg'; fi`
+
 // logsHandler get_logs：check_host → level 归一校验 → safeUnit → since 经
 // shellQuote → 组装 command -v 守卫命令 + var_log_recent 文件回退面（unit 非空
 // 追加 unit_journal/unit_file_hits）→ 批执行。
@@ -119,7 +132,7 @@ func logsHandler() server.ToolHandlerFunc {
 		sinceQ := sshx.ShellQuote(strings.TrimSpace(since))
 		sel := []cmdEntry{
 			{"journal_errors", fmt.Sprintf("command -v journalctl >/dev/null 2>&1 && journalctl -p %s --since %s --no-pager 2>/dev/null | tail -50 || echo 'no journalctl'", lvl, sinceQ)},
-			{"dmesg_errors", "command -v dmesg >/dev/null 2>&1 && { dmesg --level=err,crit,alert,emerg 2>/dev/null || dmesg 2>/dev/null; } | tail -30 || echo 'no dmesg'"},
+			{"dmesg_errors", dmesgErrorsCmd},
 			// 文件日志回退面：容器等无 journald 形态 journalctl 全空 ≠ 无日志——
 			// /var/log 文件面常是唯一证据源（实弹 sess-1010-bbnbxb56：容器目标 11 次
 			// journal 问询全空，业务日志就在 /var/log/app/*.log 滚动，专家只能低置信

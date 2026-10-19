@@ -502,8 +502,29 @@ func (s *CredentialSvc) runTest(ctx context.Context, row *model.Credential, t *c
 		res.OK = true
 		return res
 	}
-	res.Reason = "连通性未达标: " + summarize(inner)
+	res.Reason = "连通性未达标: " + testFailureDetail(inner)
 	return res
+}
+
+// testFailureDetail 失败根因提取：工具返回的 reason 字段优先（根因就在那个
+// 字段里）。此前一律走 summarize(inner) 盲摘要——载荷超过 200 字符就退化成
+// 「4 个字段」，运维看到一句废话还得自己去翻日志（实弹 2026-10-20：坏私钥
+// 的认证失败原因被整个压掉，只剩字段个数）。无 reason 字段的工具形态（载荷
+// 不带失败原因）退回载荷摘要。
+//
+// 截断 300 字符：失败原因可能含服务端长串（SSH 错误全文），UI 不必全量展示，
+// 但根因必须留得住。
+func testFailureDetail(inner map[string]any) string {
+	if r, ok := inner["reason"].(string); ok {
+		if t := strings.TrimSpace(r); t != "" {
+			rs := []rune(t)
+			if len(rs) > 300 {
+				return string(rs[:300]) + "…"
+			}
+			return t
+		}
+	}
+	return summarize(inner)
 }
 
 // EmitStaged MCP spawn/resync 装载留痕（spec §9.1）：只记名字与键名，绝不记值。

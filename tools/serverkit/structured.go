@@ -120,6 +120,22 @@ const SchemaProbeHost = `{
   }
 }`
 
+// SchemaProbeCredential probe_credential 出参契约：staged/authenticated 恒在
+// （staged=true 表示连接参数取自平台注入的 staging，而非 ~/.ssh/config 兜底；
+// authenticated=true 表示 SSH 认证握手真通过——不是 TCP 探活），host/reason
+// 仅在有值时发（omitempty）。
+const SchemaProbeCredential = `{
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["staged", "authenticated"],
+  "properties": {
+    "host": {"type": "string"},
+    "staged": {"type": "boolean"},
+    "authenticated": {"type": "boolean"},
+    "reason": {"type": "string"}
+  }
+}`
+
 // SchemaRunReadonly run_readonly_command 出参契约（批次一百一十声明面扩张）：
 // 裸载荷形态（readonly/approved 系不经 result.OK 包裹）anyOf 裸错误 dict——
 // 键面=readonly.go runReadonlyPayload（command/output/truncated 恒在，

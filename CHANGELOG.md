@@ -3,6 +3,79 @@
 格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)；
 版本节奏随 Phase 里程碑（见 `docs/PHASE*_PLAN.md`），条目按日期倒序。
 
+## [Phase④] - 2026-10-20 · 批次二百八十四 · 凭证测试真认证化 + 采集原文证据层留底 + 探针语义门禁
+
+### Added
+- **ask-ops.probe_credential（真认证探活）**：完成一次真实 SSH 认证握手
+  （publickey→password 回退链），**不执行任何远端命令**。凭证平面的「测试」
+  按钮改用它（internal/credentials/defs/ssh.yaml 的 test 声明）。此前复用
+  probe_host（只做 TCP 探活）——**坏私钥/错密码/错用户名全部报 ok**，假绿
+  比没有测试更坏：运维据此认为机器可采集，真跑诊断才炸。
+  - 出参契约 `SchemaProbeCredential`：staged/authenticated 恒在，host/reason
+    仅在有值时发。staged=false = 凭证未启用/未注入本服务（**不是**凭证坏
+    了）；staged=true + authenticated=false = 凭证被拒（认证失败）。
+  - **连接参数只认平台注入的 staging**（sshx.StagedConfigFor，不回落
+    ~/.ssh/config）：回落会拿运维自己 ~/.ssh/config 里的另一把密钥去认证，
+    既可能让坏凭证照样报 ok，也可能给别的凭证误报 ok。隐式 `Host *` 全局块
+    不算「该主机有条目」。
+  - 与 probe_host 的分工写进 tools/docs/contracts/tool-envelope.md：前者是
+    预检快路径（端口通吗），后者是凭证可用性（能登上去吗）。
+- **采集原文证据层留底**（internal/engine/scheduler/chain_artifact.go）：链
+  tool 节点把**完整原文**落 bq_artifact / bq_artifact_version（一个节点一份
+  产物；超 256KB 截断并在 reason 留痕迹），报告体仍是 400/600 截断的渲染层
+  形态。此前全文不进库（bq_artifact 0 行），报告里只剩切在 JSON 中间的半
+  截——既判断不出哪一项异常，也无法事后审计与二次分析。环节报告
+  report_json 增 artifact_id / artifact_note，证据解释里注明原文位置。
+- **探针语义一致性门禁**（scripts/check-probe-semantics.sh + make
+  probe-check，已进 make check）：扫 deploy/ 下 Dockerfile*、
+  docker-compose*.yml、helm chart templates/*.yaml 的**自动探针**
+  （HEALTHCHECK / compose healthcheck / k8s liveness+readiness），指向平台
+  端口 8900 的探针不得是 /health（/healthz 放行）。/health 是**深检**（含
+  MCP 工具面自检 + url server 探活），依赖一挂它就 503 → compose 判
+  unhealthy → `restart: unless-stopped` 把平台重启掉＝把依赖故障放大成平
+  台故障。compose 侧 2026-10-20 已改 /readyz、k8s chart 早已是
+  liveness=/healthz + readiness=/readyz，但**没有门禁防回涨**。只管自动
+  探针，不管人工诊断面（README 里的 `curl :8900/health` 是深检的正当用法）。
+
+### Fixed
+- **Dockerfile HEALTHCHECK 口径与 compose 不一致**（deploy/compose/
+  Dockerfile.runtime、Dockerfile.multi）：镜像自带 HEALTHCHECK 仍指 /health
+  深检，而 compose healthcheck 已是 /readyz → 同一镜像在「compose 部署」与
+  「裸 docker run」下健康状态口径不同（前者就绪、后者深检），运维无从解释。
+  两者统一为 /readyz。
+- **凭证测试失败根因被盲摘要压掉**（internal/service/credential_svc.go）：
+  runTest 的失败原因一律走 summarize(inner)——载荷超 200 字符就退化成「4
+  个字段」，运维看到一句废话还得自己翻日志。改为优先取工具返回的 reason
+  字段（截断 300 字符），无 reason 字段时退回载荷摘要。实弹：坏私钥的
+  「SSH 认证失败」曾被整个压掉。
+- **get_dir_usage 缺挂载点维度**（tools/servers/askops/dirusage.go）：du -x
+  不跨文件系统 → 独立挂载的 /data（K8s 卷/NFS/独立卷）**不进目录排行**，
+  「/data 100% 却查无此目录」像采集漏报。新增 mounts_high_usage 维度（df
+  全量挂载点 + 使用率 ≥80% 过滤），与目录排行同框。
+- **容器目标 dmesg 跨租户泄漏**（tools/servers/askops/observe.go）：容器与
+  宿主共享内核，dmesg 是**全宿主**环形缓冲，混着兄弟容器的 OOM/panic——采
+  回来等于把别的租户的故障信息搬进本次诊断证据面（且这些行无法归属到目标
+  容器）。容器语境整段跳过 dmesg 并**明说原因**（不是静默留空），容器内证
+  据另有来源（journal_errors / var_log_recent）。
+- **ssh_config 静默回落 ~/.ssh/config**（tools/sshx/config.go）：平台模式
+  （BQ_SSH_CONFIG_DIR 已设）却目录为空 = 平台压根没注入 SSH 凭证，此刻回落
+  读的是运维自己 ~/.ssh/config 里的另一套连接参数（采集可能打到非目标主机
+  上）——此前无任何线索。回落行为保留（单机直用本服务的既有用法），改为打
+  一行 warn：把静默变成可观察。
+
+### Tests
+- 变异验证（打在生产决策点上）：① 去掉 staging 门（=原 bug 形态）② 认证
+  失败不再单独分类 ③ staged 字段恒 false ④ stagedHostExists 恒 true ⑤
+  证据层也截断到 400（=原缺陷形态）⑥ 不落库 ⑦ title 不含节点序号——七项
+  全部正确变红，恢复后全绿。
+- 真实环境验证（scripts/diag-docker，真实 Linux 容器 + 真实 SSH）：12 项
+  自检全 PASS——新增「凭证测试：好私钥真认证通过 / 坏私钥被拒」「目录体积
+  排行带挂载点高使用率维度 / 挂载点维度实测到 /data」「容器目标跳过
+  dmesg」「采集原文已落产物 / 产物内容超 400 字符（完整原文非截断）」。
+- 探针门禁变异验证：Dockerfile 回涨 /health、k8s readinessProbe 改
+  /health 两种形态均正确变红；首版曾把**说明性注释**里的 `:8900/health`
+  判成违规（门禁假红），改为先剥注释再匹配后全绿。
+
 ## [Phase④] - 2026-10-11 · 批次二百八十二 · OpenAI 兼容 chat/completions 流式端点（octop-harness protocols 对标）
 
 ### Added

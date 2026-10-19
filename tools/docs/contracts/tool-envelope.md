@@ -15,13 +15,25 @@
 
 ### outputSchema 声明（platform 消费工具）
 
-声明了 `outputSchema` 的工具，服务端 MUST 保证 `structuredContent` 符合 schema（schema 常量单源 `serverkit`，各 server 包内 conformance 测试以真实 payload 序列化产物对拍）；客户端 SHOULD 校验。现状（批次一百零八两件 + 一百一十扩张五件）：
+声明了 `outputSchema` 的工具，服务端 MUST 保证 `structuredContent` 符合 schema（schema 常量单源 `serverkit`，各 server 包内 conformance 测试以真实 payload 序列化产物对拍）；客户端 SHOULD 校验。现状（批次一百零八两件 + 一百一十扩张五件 + 凭证认证探活一件）：
 
 - `shell_execute`（terminalx）→ `SchemaShellExec`（anyOf 三形态）。
 - `probe_host`（askops）→ `SchemaProbeHost`（四分支同键面 local/reachable/reason/host）。
+- `probe_credential`（askops）→ `SchemaProbeCredential`（staged/authenticated 恒在，host/reason 仅在有值时发）。
 - `run_readonly_command` / `run_readonly_commands`（askops）→ `SchemaRunReadonly` / `SchemaRunReadonlyBatch`（裸载荷 ∪ 裸错误 dict）。
 - `run_approved_command` / `run_approved_commands`（askops）→ `SchemaRunApproved` / `SchemaRunApprovedBatch`（多恒在 approval_id）。
 - `terminal_session`（terminalx）→ `SchemaTerminalSession`（_ok/_err 信封，data 按 action 三形态 anyOf）。
+
+### 两个探活面的分工（别互相顶替）
+
+`probe_host` 与 `probe_credential` 都叫「探活」，语义**不同**，换用前先看清问的是哪个问题：
+
+| 工具 | 回答的问题 | 代价 | 用途 |
+|---|---|---|---|
+| `probe_host` | 这台机器**端口通**吗（+ 跳板链路通） | 只做 TCP（跳板走 direct-tcpip/子进程） | 数据工具每次调用前的预检快路径 |
+| `probe_credential` | 平台注入的**这把凭证能登上去**吗 | 完成一次 SSH 认证握手（publickey→password 回退），不执行任何远端命令 | 凭证平面的「测试」按钮 |
+
+`probe_credential` 的 `staged` 键表示连接参数是否取自平台注入的 staging（`BQ_SSH_CONFIG_DIR`）——**不回落 `~/.ssh/config`**：回落会拿运维自己 `~/.ssh/config` 里的另一把密钥去认证，既可能让坏凭证照样报 ok，也可能给别的凭证误报 ok。`staged=false` = 凭证未启用/未注入本服务（**不是**凭证坏了）；`staged=true, authenticated=false` = 凭证被拒（认证失败）。
 
 其余工具暂只双写 `structuredContent`、不声明 schema（合法；声明面按消费需要渐进扩张——schema 必须逐工具对拍载荷后加，防声明与实现脱节。盘点结论：inventory/datasources/sysprobe/kbx/a2ax 为动态键或上游透传、securityx 为独立子信封、terminalx 文件/包/网络/系统管理器为 action 分派异构载荷，均暂不声明）。
 

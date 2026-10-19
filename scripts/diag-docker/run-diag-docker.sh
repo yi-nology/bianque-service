@@ -199,6 +199,41 @@ curl -s -m 15 -X POST -H 'Content-Type: application/json' \
 TOKEN="$(python3 -c "import json;print(json.load(open('$OUT/login.json'))['data']['token'])" 2>/dev/null || true)"
 [ -n "$TOKEN" ] || fail "admin 登录失败（检查 BQ_DIAG_ADMIN_PASSWORD）"
 
+# ── 5.5 凭证「测试」按钮：真认证探活（坏私钥必须被拒）──────────────────────
+say "5.5/9 凭证测试：真认证探活（坏私钥必须报失败）"
+# 造一把**格式合法但容器不信任**的私钥：PEM 解析得过（不是格式错），公钥不在
+# 容器 authorized_keys → SSH 认证必然失败。这正是旧实现（probe_host 只做 TCP
+# 探活）会误报 ok 的场景——TCP 通就判「凭证可用」，运维据此以为机器能采集。
+rm -f "$SB/ssh/bad_id_rsa" "$SB/ssh/bad_id_rsa.pub"
+ssh-keygen -t rsa -b 2048 -N '' -C 'bianque-diag-docker@not-trusted' -f "$SB/ssh/bad_id_rsa" >/dev/null
+chmod 600 "$SB/ssh/bad_id_rsa"
+python3 - "$SB" "$SSH_PORT" >"$OUT/cred-bad.json" <<'PY'
+import json, sys
+sb, port = sys.argv[1], sys.argv[2]
+priv = open(f"{sb}/ssh/bad_id_rsa").read()
+print(json.dumps({
+    "name": "diagbadkey", "type": "ssh",
+    "fields": {"address": "127.0.0.1", "port": port, "username": "root", "private_key": priv},
+    "labels": ["diag-docker"], "scope": "global",
+}))
+PY
+curl -s -m 30 -X POST -H 'Content-Type: application/json' \
+  "$BASE/api/v1/credentials/create" -d @"$OUT/cred-bad.json" >"$OUT/cred-bad-resp.json"
+grep -q '"code":0' "$OUT/cred-bad-resp.json" || { cat "$OUT/cred-bad-resp.json"; fail "建坏私钥凭证失败"; }
+cred_test() { # cred_test <name> → $OUT/cred-test-<name>.json
+  curl -s -m 60 -X POST -H 'Content-Type: application/json' -H "Authorization: Bearer $TOKEN" \
+    "$BASE/api/v1/credentials/test" -d "{\"name\":\"$1\"}" >"$OUT/cred-test-$1.json"
+}
+cred_test "$HOST_ALIAS"
+cred_test "diagbadkey"
+for n in "$HOST_ALIAS" diagbadkey; do
+  info "凭证测试 ${n}：$(python3 -c "
+import json
+d=json.load(open('$OUT/cred-test-${n}.json'))['data']
+print('ok=%s reason=%s' % (d.get('ok'), (d.get('reason') or '')[:120]))
+" 2>/dev/null || echo '解析失败')"
+done
+
 # ── 6. 建诊断链（只读采集 + 人工闸门）──────────────────────────────────────
 say "6/9 建诊断链（tool 节点只读采集 + approval 闸门）"
 cat >"$OUT/chain.yaml" <<'YAML'
@@ -306,6 +341,11 @@ sqlite3 -separator ' | ' "$SB/data/bianque.db" \
 sqlite3 -separator ' | ' "$SB/data/bianque.db" \
   "SELECT type,substr(payload,1,300) FROM bq_event WHERE session_id='$SID' AND type IN ('operation_audited','approval_requested','approval_decided','chain_gate_requested') ORDER BY id;" \
   >"$OUT/audit.txt"
+# 采集原文产物（证据层）：链 tool 节点把**完整原文**落 bq_artifact/bq_artifact_version
+# （此前只以 400/600 截断形态进报告，截断点还常切在 JSON 中间；bq_artifact 0 行）。
+sqlite3 -separator ' | ' "$SB/data/bianque.db" \
+  "SELECT a.kind, a.title, v.size, substr(replace(v.content,char(10),' '),1,80) FROM bq_artifact a JOIN bq_artifact_version v ON v.artifact_id=a.artifact_id ORDER BY a.id;" \
+  >"$OUT/artifacts.txt"
 CASE_ID="$(sqlite3 "$SB/data/bianque.db" "SELECT case_id FROM bq_session WHERE session_id='$SID';")"
 curl -s -m 30 -H "Authorization: Bearer $TOKEN" "$BASE/api/v1/cases/$CASE_ID/report" >"$OUT/report.md"
 # 原始工具输出直取（不受报告 400 字符截断影响）
@@ -335,11 +375,42 @@ check() { # check <描述> <文件> <必须出现的串>
 }
 check "SSH 采集到容器真实磁盘占用（/data 100%）" "$OUT/raw-get_hardware_inventory.json" "100% /data"
 check "SSH 采集到容器真实目录体积排行"          "$OUT/raw-get_dir_usage.json"        "dir_usage"
+# du -x 不跨文件系统 → 独立挂载的 /data 不进目录排行；mounts_high_usage 维度
+# 补上这个盲区（否则「/data 100% 却查无此目录」像采集漏报）。
+check "目录体积排行带挂载点高使用率维度"        "$OUT/raw-get_dir_usage.json"        "mounts_high_usage"
+check "挂载点维度实测到 /data"                   "$OUT/raw-get_dir_usage.json"        "/data"
+# 容器与宿主共享内核 → dmesg 含兄弟容器日志（跨租户泄漏面）→ 容器语境必须跳过。
+check "容器目标跳过 dmesg（跨租户泄漏面）"      "$OUT/raw-get_logs.json"             "skipped:"
 check "采集到容器内反复重启服务的日志"          "$OUT/raw-get_logs.json"             "flaky-app.log"
 check "案例报告含容器内证据"                    "$OUT/report.md"                     "ask-ops.get_hardware_inventory"
 check "审批闸门被触发并批准"                    "$OUT/steps.txt"                    "approval | approved"
 check "每次采集都过了审计闸门"                  "$OUT/audit.txt"                    "readonly_allowlist"
 check "审批单已落库"                            "$OUT/approval-row.txt"             "chain_gate"
+# 采集原文落产物：完整原文进 bq_artifact（证据层），报告体仍截断（渲染层）。
+check "采集原文已落产物（bq_artifact 非空）"    "$OUT/artifacts.txt"                 "链采集原文"
+if awk -F' \\| ' '{if ($3+0 > 400) ok=1} END{exit !ok}' "$OUT/artifacts.txt" 2>/dev/null; then
+  info "PASS  产物内容超 400 字符（完整原文，非渲染层截断）"
+else
+  info "FAIL  产物内容未超 400 字符（存的是截断版）"; RC=1
+fi
+# 凭证测试真认证：好私钥必须通过；坏私钥必须被拒（旧实现只做 TCP 探活 → 假绿）。
+if python3 -c "
+import json,sys
+sys.exit(0 if json.load(open('$OUT/cred-test-$HOST_ALIAS.json'))['data'].get('ok') else 1)
+" 2>/dev/null; then
+  info "PASS  凭证测试：好私钥真认证通过"
+else
+  info "FAIL  凭证测试：好私钥真认证未通过（$OUT/cred-test-$HOST_ALIAS.json）"; RC=1
+fi
+if python3 -c "
+import json,sys
+d=json.load(open('$OUT/cred-test-diagbadkey.json'))['data']
+sys.exit(0 if (not d.get('ok')) and ('认证失败' in (d.get('reason') or '') or 'authenticate' in (d.get('reason') or '')) else 1)
+" 2>/dev/null; then
+  info "PASS  凭证测试：坏私钥被拒（旧实现会误报 ok）"
+else
+  info "FAIL  凭证测试：坏私钥未被拒＝假绿（$OUT/cred-test-diagbadkey.json）"; RC=1
+fi
 if [ "$STATUS" != "succeeded" ]; then info "FAIL  会话终态=${STATUS}（期望 succeeded）"; RC=1; fi
 # 设计说明（非缺陷）：approval 节点是闸门不是报告节点，其问语按设计不进结论聚合，
 # 所以案例报告里查不到闸门文案——闸门证据在 bq_approval 与 approval_decided 事件里。

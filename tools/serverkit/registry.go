@@ -21,6 +21,7 @@ var outputSchemas = map[string]string{
 	"terminal-assistant/shell_execute":    SchemaShellExec,
 	"terminal-assistant/terminal_session": SchemaTerminalSession,
 	"ask-ops/probe_host":                  SchemaProbeHost,
+	"ask-ops/probe_credential":            SchemaProbeCredential,
 	"ask-ops/run_readonly_command":        SchemaRunReadonly,
 	"ask-ops/run_readonly_commands":       SchemaRunReadonlyBatch,
 	"ask-ops/run_approved_command":        SchemaRunApproved,

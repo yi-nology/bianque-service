@@ -61,8 +61,11 @@ RUN apk add --no-cache ca-certificates tzdata wget && chmod +x /app/bianque /app
 WORKDIR /app
 ENV TZ=Asia/Shanghai
 EXPOSE 8900
-# 健康检查自足（compose 的 wget healthcheck 不再依赖宿主 wget）
+# 健康检查自足（compose 的 wget healthcheck 不再依赖宿主 wget）。
+# 用 /readyz 而**不是** /health：与 compose healthcheck、k8s readinessProbe 对齐
+# ——/health 是深检（依赖挂了即 503），当自动探针等于把依赖故障放大成平台故障。
+# 详见 Dockerfile.runtime 同段注释。
 HEALTHCHECK --interval=30s --timeout=5s --start-period=40s --retries=5 \
-  CMD wget -qO- http://127.0.0.1:8900/health || exit 1
+  CMD wget -qO- http://127.0.0.1:8900/readyz || exit 1
 ENTRYPOINT ["./bianque"]
 CMD ["-env", "prod"]

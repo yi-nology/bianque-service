@@ -119,7 +119,8 @@ func (e *flowEngine) skipChainNode(ctx context.Context, sess *model.Session, top
 // 工具引用形如 server.tool（server 名即 conf mcp.servers 键）；任何失败降级占位不阻塞。
 func (e *flowEngine) runToolNode(ctx context.Context, sess *model.Session, topID *uint64,
 	st *chainRunState, node agents.ChainStep, path string) *protocol.Report {
-	step, createErr, startErr := e.startChainStep(ctx, sess, topID, st.nextSeq(), node.Tool, "readonly")
+	seq := st.nextSeq()
+	step, createErr, startErr := e.startChainStep(ctx, sess, topID, seq, node.Tool, "readonly")
 	if createErr != nil {
 		dr := degradedReport(node.Tool, fmt.Errorf("工具节点建行失败: %v", createErr))
 		return &dr
@@ -160,8 +161,28 @@ func (e *flowEngine) runToolNode(ctx context.Context, sess *model.Session, topID
 		return fail("工具执行失败: " + err.Error())
 	}
 	text := protocol.UnwrapMCPText(out)
+	// 原文落产物（证据层）：报告体是渲染层（截断给人看），原文完整留底——
+	// 此前全文只以 400/600 截断形态进报告且截断点切在 JSON 中间，事后无法
+	// 审计与二次分析（bq_artifact 0 行）。落库失败不节点失败（采集已成功），
+	// 只记 warn 并在证据解释里注明。
+	aid, artTruncated, artErr := e.persistToolArtifact(ctx, sess, seq, node.Tool, text)
+	if artErr != nil {
+		e.c.logf("链工具节点采集原文落库失败: tool=%s err=%v", node.Tool, artErr)
+	}
+	artifactNote := ""
+	switch {
+	case artErr != nil:
+		artifactNote = "；原文未落库（产物登记失败）"
+	case artTruncated:
+		artifactNote = fmt.Sprintf("；原文超长已截断并落产物 %s", aid)
+	default:
+		artifactNote = fmt.Sprintf("；完整原文见产物 %s", aid)
+	}
 	// 报告体先落库再收口：两处写库都在事件发布之前完成，事件流与原实现逐字一致。
-	rawRep, _ := json.Marshal(map[string]any{"tool": node.Tool, "snippet": firstLineN(text, 400)})
+	rawRep, _ := json.Marshal(map[string]any{
+		"tool": node.Tool, "snippet": firstLineN(text, 400),
+		"artifact_id": aid, "artifact_note": artifactNote,
+	})
 	_ = repo.SetStepReport(ctx, e.c.d().DB, stepID, rawRep)
 	e.settleChainNode(ctx, sess, st, stepID, path, "tool",
 		stepRunning, stepSucceeded, node.Tool, "", "succeeded", "")
@@ -170,7 +191,7 @@ func (e *flowEngine) runToolNode(ctx context.Context, sess *model.Session, topID
 		Symptom:    symptomLine(sess.Host, st.input),
 		Conclusion: firstLineN(text, 600),
 		Evidence: []protocol.Evidence{{Tool: node.Tool, Snippet: firstLineN(text, 400),
-			Interpretation: "链内工具节点采集原文（未经 LLM 提炼）"}},
+			Interpretation: "链内工具节点采集原文（未经 LLM 提炼）" + artifactNote}},
 		Confidence: protocol.ConfidenceHigh,
 		Summary:    "工具节点采集：" + node.Tool,
 		Scope:      "in",

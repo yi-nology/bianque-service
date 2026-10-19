@@ -140,7 +140,10 @@ func TestLogsHandler(t *testing.T) {
 		}
 		wantCmds := []string{
 			"command -v journalctl >/dev/null 2>&1 && journalctl -p err --since '1 hour ago' --no-pager 2>/dev/null | tail -50 || echo 'no journalctl'",
-			"command -v dmesg >/dev/null 2>&1 && { dmesg --level=err,crit,alert,emerg 2>/dev/null || dmesg 2>/dev/null; } | tail -30 || echo 'no dmesg'",
+			// 2026-10-20：dmesg 命令加容器判定——容器与宿主共享内核，dmesg 里
+			// 混着兄弟容器的 OOM/panic（跨租户泄漏面），容器语境整段跳过并说明
+			// 原因，不静默留空。
+			`if [ -f /.dockerenv ] || [ -f /run/.containerenv ] || grep -qaE 'docker|containerd|kubepods|lxc' /proc/1/cgroup 2>/dev/null; then echo 'skipped: 容器共享内核，dmesg 含兄弟容器日志（跨租户泄漏面）——本维度不采；容器内证据见 journal_errors / var_log_recent'; else command -v dmesg >/dev/null 2>&1 && { dmesg --level=err,crit,alert,emerg 2>/dev/null || dmesg 2>/dev/null; } | tail -30 || echo 'no dmesg'; fi`,
 			`files=$(find /var/log -type f \( -name '*.log' -o -name syslog -o -name messages -o -name secure \) -mmin -60 2>/dev/null | head -8); if [ -n "$files" ]; then echo "$files" | while IFS= read -r f; do echo "===== $f ====="; tail -12 "$f" 2>/dev/null; done; else echo 'no recent /var/log files in window'; fi`,
 		}
 		if !reflect.DeepEqual(*got, wantCmds) {
@@ -454,12 +457,15 @@ func TestProbeHost(t *testing.T) {
 
 func TestDirUsageHandler(t *testing.T) {
 	t.Run("默认根路径", func(t *testing.T) {
-		got := withExec(t, []string{"du"}, nil)
+		got := withExec(t, []string{"du", "/data 100%"}, nil)
 		text, isErr := callTool(t, dirUsageHandler(), map[string]any{"host": "localhost"})
 		if isErr {
 			t.Fatal("isError 应为 false")
 		}
-		if text != `{"dir_usage":"du"}` {
+		// mounts_high_usage 是 2026-10-20 新增维度：du -x 不跨文件系统，独立
+		// 挂载的 /data 不进目录排行——没有这个维度，「/data 100% 却查无此目录」
+		// 就成了采集漏报的假象。
+		if text != `{"dir_usage":"du","mounts_high_usage":"/data 100%"}` {
 			t.Fatalf("got %s", text)
 		}
 		want := "timeout 25 du -x -d 1 -k / 2>/dev/null | sort -rn | head -21"
@@ -469,7 +475,7 @@ func TestDirUsageHandler(t *testing.T) {
 	})
 
 	t.Run("自定义路径原样（安全字符不引）", func(t *testing.T) {
-		got := withExec(t, []string{"du"}, nil)
+		got := withExec(t, []string{"du", "m"}, nil)
 		if _, isErr := callTool(t, dirUsageHandler(), map[string]any{"host": "localhost", "path": "/var/log"}); isErr {
 			t.Fatal("path 应合法")
 		}
@@ -479,7 +485,7 @@ func TestDirUsageHandler(t *testing.T) {
 	})
 
 	t.Run("危险字符走 shellQuote", func(t *testing.T) {
-		got := withExec(t, []string{"du"}, nil)
+		got := withExec(t, []string{"du", "m"}, nil)
 		if _, isErr := callTool(t, dirUsageHandler(), map[string]any{"host": "localhost", "path": "/a;rm -rf"}); isErr {
 			t.Fatal("path 校验应放行给 shellQuote 兜底")
 		}

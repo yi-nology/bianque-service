@@ -42,10 +42,13 @@ var passwordsDirFn = func() string { return os.Getenv("BQ_SSH_PASSWORDS_DIR") }
 var homeFn = func() (string, error) { return os.UserHomeDir() }
 
 // sshStanza 一个 Host/Match 块；patterns=nil 表示 Match 块（子集内永不匹配，
-// 仅用于隔离其后的键，防止并入前一个 Host 块）。
+// 仅用于隔离其后的键，防止并入前一个 Host 块）；implicit=true 表示文件顶部的
+// 隐式 `Host *` 全局块——它承载的是全局键，**不构成「某主机有条目」的证据**
+// （凭证平面用它判定「这条凭证是否真的被注入 staging」）。
 type sshStanza struct {
 	patterns []string
 	keys     map[string]string // 标量与 identityfile[0]：同块先见者胜
+	implicit bool
 }
 
 // supportedKeys 本子集提取的键。
@@ -81,28 +84,79 @@ func ConfigFor(host string) HostCfg {
 
 // configSources 组装解析源：BQ_SSH_CONFIG_DIR 非空 → *.conf 升序（目录不存在
 // 时 glob 为空同样回退）；否则 ~/.ssh/config 单文件。
+//
+// 回落 ~/.ssh/config 时**打一行 warn**（平台模式可观察性）：目录已设却空 = 平台
+// 压根没注入 SSH 凭证，此刻回落读的是运维自己 ~/.ssh/config 里的另一套连接
+// 参数——采集可能因此打到非目标主机上。此前静默回落（易用性缺口 P2）：
+// 运维查「为什么这台机器连不上」时，看不到任何「平台没注入凭证」的线索。
+// 回落行为本身保留（单机直用本服务的既有用法），只把静默变成可观察。
 func configSources() []string {
 	var sources []string
 	if dir := configDirFn(); dir != "" {
 		if matches, _ := filepath.Glob(filepath.Join(dir, "*.conf")); len(matches) > 0 {
-			sources = matches // filepath.Glob 结果已按文件名升序
+			return matches // filepath.Glob 结果已按文件名升序
 		}
+		warnf("ssh_config 回落 ~/.ssh/config：BQ_SSH_CONFIG_DIR=%s 内无 *.conf（平台未注入 SSH 凭证，连接参数取自本机 ~/.ssh/config）", dir)
 	}
-	if len(sources) == 0 {
-		home, err := homeFn()
-		if err != nil {
-			return nil
-		}
-		sources = []string{filepath.Join(home, ".ssh", "config")}
+	home, err := homeFn()
+	if err != nil {
+		return nil
 	}
+	sources = []string{filepath.Join(home, ".ssh", "config")}
 	return sources
 }
 
+// StagedConfigFor 仅从 BQ_SSH_CONFIG_DIR 解析 host 的 ssh_config，**不回落**
+// ~/.ssh/config。第二个返回值 false = staging 未设 / 目录内无 *.conf / 无该
+// host 的显式条目（隐式 `Host *` 全局块不算「该主机有条目」——它不携带该主
+// 机的连接参数）。
+//
+// 为什么单独开这个口（ConfigFor 已有回落语义，这里不共用）：ConfigFor 的回
+// 落是为兼容「本服务被非 bianque 客户端直用」的历史面；而**凭证连通性测试
+// 必须钉死在「平台注入的那份凭证」上**——回落会用运维自己 ~/.ssh/config 里
+// 的另一套连接参数去认证，结果是「拿别的凭证测这条凭证」：坏私钥可能照样
+// 报 ok（运维自己那把能登），别的凭证还可能对同一台机误报 ok。
+func StagedConfigFor(host string) (HostCfg, bool) {
+	dir := configDirFn()
+	if dir == "" {
+		return HostCfg{}, false
+	}
+	matches, _ := filepath.Glob(filepath.Join(dir, "*.conf"))
+	if len(matches) == 0 {
+		return HostCfg{}, false
+	}
+	stanzas := make([]sshStanza, 0, 8)
+	for _, src := range matches {
+		data, err := os.ReadFile(src)
+		if err != nil {
+			return HostCfg{}, false // 读取异常吞成零值（与 ConfigFor 同口径）
+		}
+		stanzas = append(stanzas, parseSSHConfig(string(data))...)
+	}
+	if !stagedHostExists(stanzas, host) {
+		return HostCfg{}, false
+	}
+	return lookupHost(stanzas, host), true
+}
+
+// stagedHostExists 源里是否存在该 host 的**显式**条目（隐式全局块不算）。
+func stagedHostExists(stanzas []sshStanza, host string) bool {
+	for _, st := range stanzas {
+		if st.implicit {
+			continue
+		}
+		if stanzaMatches(st, host) {
+			return true
+		}
+	}
+	return false
+}
+
 // parseSSHConfig 解析一份 ssh_config 文本为块列表。首块为隐式 `Host *`
-// 全局块。
+// 全局块（implicit=true）。
 // 大小写不敏感键名）+ 任务规约放宽（垃圾行/未知键跳过而非 raise）。
 func parseSSHConfig(data string) []sshStanza {
-	stanzas := []sshStanza{{patterns: []string{"*"}, keys: map[string]string{}}}
+	stanzas := []sshStanza{{patterns: []string{"*"}, keys: map[string]string{}, implicit: true}}
 	for _, line := range strings.Split(data, "\n") {
 		line = strings.TrimSpace(line)
 		if line == "" || strings.HasPrefix(line, "#") {

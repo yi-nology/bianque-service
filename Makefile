@@ -18,7 +18,7 @@ BQ_TOOLS_BIN ?= $(CURDIR)/tools/dist/bianque-tools
 # cover-gate 覆盖率阈值（internal/ 业务代码；生成层 biz/ 与 main.go 装配不计）。
 COV_MIN  := 58
 
-.PHONY: run build build-console console-build idl-gen ts-gen vet fmt-check lint test race cover cover-gate pack-lint doctor tools-dist web-test e2e eval-golden release-standalone architecture-check clean
+.PHONY: run build build-console console-build idl-gen ts-gen vet fmt-check lint test race cover cover-gate pack-lint doctor tools-dist web-test e2e eval-golden release-standalone architecture-check probe-check clean
 
 run: ## 本地启动（standalone，默认 -env local；工具面缺 tools/dist 产物时告警降级，make tools-dist 构建）
 	$(EXPORT) BQ_TOOLS_BIN='$(BQ_TOOLS_BIN)' go run . -env $(ENV)
@@ -43,6 +43,9 @@ build-console: console-build ## 编译本机二进制（内嵌 React 控制台�
 
 architecture-check: ## 架构治理门禁（docs/architecture-policy.yaml 规则逐条执行；--report 看超长清单）
 	go run ./cmd/tool archcheck $(if $(findstring --report,$(MAKECMDGOALS)),--report,)
+
+probe-check: ## 探针语义一致性门禁（自动重启/流量准入探针不得指向 /health 深检——防回涨）
+	@$(EXPORT) bash scripts/check-probe-semantics.sh
 
 verify: fmt-check vet lint architecture-check web-test ## 提交前门禁聚合（对标 ZCode verify:pre-push：本地与 CI 同一条命令）
 
@@ -111,7 +114,7 @@ doctor: ## 平台自检（一条命令看全貌：工具面二进制/领域包/�
 
 
 
-check: fmt-check vet lint race cover-gate pack-lint tools-test ## 完成度门禁聚合（DONE_CHECKLIST §2）
+check: fmt-check vet lint race cover-gate pack-lint tools-test probe-check ## 完成度门禁聚合（DONE_CHECKLIST §2）
 
 
 web-test: ## 前端单测（vitest；pnpm 生态；限 worker——全量并发有负载假红形态，批一百四十四/一百六十九在案；testTimeout=15s 裕度在 vite.config test 段〔批二百四十八：CLI 传参不达 vitest，失败清单逐轮漂移+隔离全绿=时序假红〕）

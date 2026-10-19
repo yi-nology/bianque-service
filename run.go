@@ -883,11 +883,9 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 		if sess, err := repo.GetSession(context.Background(), db, sessionID); err == nil {
 			teamID = sess.TeamID
 		}
-		block := memorySvc.RecallForTeam(context.Background(), host, cluster, teamID)
-		if digest := memorySvc.SubjectPageDigest(context.Background(), host, cluster); digest != "" {
-			block = strings.TrimSpace(block + "\n\n" + digest)
-		}
-		return block
+		// 事实卡 + 患者画像摘要，整段由 service 裹成数据区（记忆是不可信内容，
+		// 裸注入等于把控制权交给记忆里的一行字——见 service.MemoryBlock）。
+		return memorySvc.MemoryBlock(context.Background(), host, cluster, teamID)
 	}
 
 	// 操作审计门（spec 2026-09-14-policy-modes-audit-gate-design）：策略外置 experts/_shared/

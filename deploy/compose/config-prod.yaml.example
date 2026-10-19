@@ -12,6 +12,17 @@ storage:
   mode: postgres
   postgres:
     dsn: "postgres://bianque:bianque@postgres:5432/bianque?sslmode=disable"
+  # 连接池（2026-10-20 新增；缺省 max_open=10 / max_idle=5 / lifetime=30m）。
+  # **为什么要配**：database/sql 的缺省是「不限连接数」，PG 的 max_connections
+  # 默认 100 —— 多副本时「副本数 × 每副本连接数」很容易打满 → 全站
+  # "too many clients"（最可能的上线首日事故）。平台侧已给有界缺省并拒绝
+  # 显式 0（=不限），但**副本数多时必须按预算显式分摊**：
+  #   副本数 × max_open_conns ≤ PG max_connections 的 80%
+  # 剩 20% 留给运维/监控/备份/迁移连接。启动日志会打印实际生效值。
+  pool:
+    max_open_conns: 10
+    max_idle_conns: 5
+    conn_max_lifetime: 30m
 
 redis:
   addr: "redis:6379"

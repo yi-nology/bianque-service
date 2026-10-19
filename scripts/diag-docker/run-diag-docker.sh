@@ -386,6 +386,13 @@ check "案例报告含容器内证据"                    "$OUT/report.md"      
 check "审批闸门被触发并批准"                    "$OUT/steps.txt"                    "approval | approved"
 check "每次采集都过了审计闸门"                  "$OUT/audit.txt"                    "readonly_allowlist"
 check "审批单已落库"                            "$OUT/approval-row.txt"             "chain_gate"
+# 连接池生效值必须被打印且有界：缺省 MaxOpenConns=0（不限）会打满 PG
+# max_connections → 全站 too many clients（生产就绪阻塞项 Top10 #2）。
+if grep -q "数据库连接池：max_open=[1-9]" "$LOG/platform.log"; then
+  info "PASS  连接池有界且生效值已留痕（$(grep -o '数据库连接池：max_open=[0-9]* max_idle=[0-9]*' "$LOG/platform.log" | head -1)）"
+else
+  info "FAIL  连接池生效值未见（max_open=0=不限，或未打印）——查 $LOG/platform.log"; RC=1
+fi
 # 采集原文落产物：完整原文进 bq_artifact（证据层），报告体仍截断（渲染层）。
 check "采集原文已落产物（bq_artifact 非空）"    "$OUT/artifacts.txt"                 "链采集原文"
 if awk -F' \\| ' '{if ($3+0 > 400) ok=1} END{exit !ok}' "$OUT/artifacts.txt" 2>/dev/null; then

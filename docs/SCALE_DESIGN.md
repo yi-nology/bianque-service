@@ -16,6 +16,19 @@
   governor 在飞计数、运行中协程与取消句柄。
 - **跨副本控制面**（已就绪）：取消 `session_cancel_requested` 控制事件 + 1s 轮询
   （409→202 语义）；审批决策经 PG 行 + 恢复循环（宽限期 30s 防多副本碰撞）。
+- **数据库连接池（副本预算的硬约束）**：每副本各自持有连接池
+  （`storage.pool.max_open_conns`，缺省 10）。**PG 的 `max_connections` 是全局
+  预算**，故多副本必须满足：
+
+  ```
+  副本数 × max_open_conns ≤ PG max_connections 的 80%
+  ```
+
+  剩 20% 留给运维/监控/备份/迁移连接。此前 platform 侧**不设上限**
+  （database/sql 缺省 MaxOpenConns=0 = 不限），多副本下必然打满 → 全站
+  "too many clients"（生产就绪阻塞项 Top10 #2）。2026-10-20 起有有界缺省 +
+  显式 0 拒载 + 启动日志打印实际生效值。**扩副本时先改这个数**，别等
+  "too many clients" 现场。
 
 ## 2. 各子系统多副本形态
 

@@ -444,6 +444,27 @@ false」照样全绿。修法是把决策抽成 `batchScriptFor(cmds, delim, std
 「自带 Unmarshaler 的类型就跳过」这条规则会把**入口类型自己**跳掉——校验
 永远进不去（表现为「测试怎么都拦不住」）。判定要显式排除入口类型。
 
+## 库里的「opt-in 能力」不传 = 静默退化成缺省（2026-10-20 实弹）
+
+`gormx.WithConnectionPool` 是 **opt-in** 的：不传它，库内部
+`if cfg.configurePool` 不成立，**一句错都不报**，于是 `database/sql` 的缺省生效
+——`MaxOpenConns=0`（不限）。PG 的 `max_connections` 默认 100，多副本下必然打满
+→ 全站 `too many clients`（最可能的上线首日事故）。此前本仓调 `gormx.Open`
+时**没传这个 option**，池真的一直无上限。
+
+**判据**：接第三方库时，凡是「**不传就静默退化**」的选项，都要在装配点显式
+传值，并留一条「**实际生效值**」的日志或断言。缺省值藏在库的深处 = 没人知道
+它是什么、也就没人能发现它没生效。
+
+> 侦察报告曾写「全仓 `SetMaxOpenConns` 只出现在 `internal/repo/*_test.go`」——
+> 我差点据此判定「已由库兜住」，**实测才发现库内部有、只是本仓没用**。
+> 这是「侦察报告的结论必须实测复核」的又一例（见下节）。
+
+**配套**：第三方 API 的参数顺序与标准库相反时（gormx 是
+`WithConnectionPool(maxIdle, maxOpen, lifetime)`——**idle 在前**，而
+`database/sql` 是 `(maxOpen, maxIdle)`），传反了**不会报错**，只会静默把上限
+设成 idle 值。故调用点用变量名写明，别按位置记。
+
 ## 证据层与渲染层必须分开：截断不能只做在存储层（2026-10-20 实弹）
 链 tool 节点此前只把采集原文**截断**（400/600 字符，截断点还常切在 JSON 中间）
 后进报告，全文根本没进过库（bq_artifact 0 行）。后果是双重的：报告里的半截

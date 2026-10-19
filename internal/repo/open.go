@@ -19,6 +19,19 @@ import (
 // Open 按 conf.Storage.Mode 开库。
 // SQLite 开库 pragma：WAL（读写不互斥）+ busy_timeout=5000 + foreign_keys=ON；
 // PostgreSQL 走 gorm.io/driver/postgres（pgx），经 ekit gormx.Open（方言中立）装配。
+//
+// **连接池必须显式传**（2026-10-20，生产就绪阻塞项 Top10 #2）：gormx 的
+// WithConnectionPool 是 opt-in 的——不传它，gormx 内部的 `if cfg.configurePool`
+// 不成立，于是 **database/sql 的缺省生效：MaxOpenConns=0（不限）**。PG 的
+// max_connections 默认 100，故障链并发下会被打满 → 全站 "too many clients"
+// （最可能的上线首日事故）。缺省值见 conf.applyDefaults（max_open=10 /
+// max_idle=5 / lifetime=30m），分摊公式：副本数 × max_open ≤ PG
+// max_connections 的 80%。
+//
+// ⚠️ gormx.WithConnectionPool 的参数顺序是 **(maxIdleConns, maxOpenConns,
+// connMaxLifetime)**——idle 在前，与 database/sql 的 (maxOpen, maxIdle) 相反。
+// 传反了不会报错、只会静默把上限设成 idle 值（上限 5 变成 10 之类的偏差），
+// 所以下面这行调用把两个值显式写成变量名，别再按位置记。
 func Open(cfg *conf.Config) (*gorm.DB, error) {
 	switch cfg.Storage.Mode {
 	case "sqlite":
@@ -29,12 +42,32 @@ func Open(cfg *conf.Config) (*gorm.DB, error) {
 			}
 		}
 		dsn := fmt.Sprintf("%s?_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)&_pragma=foreign_keys(1)", path)
-		return gormx.Open(sqlite.Open(dsn))
+		return openWithPool(sqlite.Open(dsn), cfg)
 	case "postgres":
-		return gormx.Open(postgres.Open(cfg.Storage.Postgres.DSN))
+		return openWithPool(postgres.Open(cfg.Storage.Postgres.DSN), cfg)
 	default:
 		return nil, fmt.Errorf("未知 storage.mode: %q（sqlite|postgres）", cfg.Storage.Mode)
 	}
+}
+
+// openWithPool 装配连接池（参数顺序见 Open 的 ⚠️ 说明）。缺省兜底在此再补一层
+// ——conf.applyDefaults 正常已填，但本函数可能被测试等路径以裸 Config 调用，
+// 此时不补就又回到「不限」的老坑。
+func openWithPool(dialector gorm.Dialector, cfg *conf.Config) (*gorm.DB, error) {
+	maxOpen, maxIdle := conf.DefaultPoolMaxOpen, conf.DefaultPoolMaxIdle
+	lifetime := conf.DefaultPoolConnMaxLifetime
+	if cfg != nil {
+		if v := cfg.Storage.Pool.MaxOpenConns; v != nil && *v > 0 {
+			maxOpen = *v
+		}
+		if v := cfg.Storage.Pool.MaxIdleConns; v != nil && *v >= 0 {
+			maxIdle = *v
+		}
+		if d := cfg.Storage.Pool.ConnMaxLifetime; d > 0 {
+			lifetime = time.Duration(d)
+		}
+	}
+	return gormx.Open(dialector, gormx.WithConnectionPool(maxIdle, maxOpen, lifetime))
 }
 
 // Migrate AutoMigrate 全部核心表（§6.0：不手写两份 DDL，双方言同一来源，杜绝漂移）。

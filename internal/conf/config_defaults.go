@@ -19,6 +19,22 @@ func applyDefaults(c *Config) {
 	if c.Storage.SQLite.Path == "" {
 		c.Storage.SQLite.Path = "data/bianque.db"
 	}
+	// 连接池缺省（2026-10-20）：database/sql 的缺省 MaxOpenConns=0（不限）——
+	// PG 的 max_connections 默认 100 会被故障链并发打满 → 全站 too many
+	// clients（生产就绪阻塞项 Top10 #2，最可能的上线首日事故）。缺省取
+	// max_open=10 / max_idle=5：8 副本 × 10 = 80 ≤ PG 100 的 80%，留余量给
+	// 运维/监控连接。显式 0 在 validate 里拒载（0=不限，生产禁用）。
+	if c.Storage.Pool.MaxOpenConns == nil {
+		v := DefaultPoolMaxOpen
+		c.Storage.Pool.MaxOpenConns = &v
+	}
+	if c.Storage.Pool.MaxIdleConns == nil {
+		v := DefaultPoolMaxIdle
+		c.Storage.Pool.MaxIdleConns = &v
+	}
+	if c.Storage.Pool.ConnMaxLifetime == 0 {
+		c.Storage.Pool.ConnMaxLifetime = Duration(DefaultPoolConnMaxLifetime)
+	}
 	if c.Experts.Dir == "" {
 		c.Experts.Dir = "./experts"
 	}

@@ -519,6 +519,20 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 	if err != nil {
 		return fmt.Errorf("acquire sql.DB: %w", err)
 	}
+	// 连接池生效值留痕（2026-10-20）：缺省不限流是首日事故源（打满 PG
+	// max_connections → 全站 too many clients），而「实际生效的是多少」只看
+	// conf 是不够的——装配路径上任何一处漏传/传反参数都只在这里现形。
+	// 打印的是 **DB 实际生效值**（sql.DB 的 Stats），不是 conf 里写的值。
+	if st := sqlDB.Stats(); st.MaxOpenConnections > 0 {
+		idle := 0
+		if cfg.Storage.Pool.MaxIdleConns != nil {
+			idle = *cfg.Storage.Pool.MaxIdleConns
+		}
+		log.Infof("数据库连接池：max_open=%d max_idle=%d max_lifetime=%s（分摊公式：副本数 × max_open ≤ PG max_connections 的 80%%）",
+			st.MaxOpenConnections, idle, cfg.Storage.Pool.ConnMaxLifetime)
+	} else {
+		log.Warnf("数据库连接池未设上限（max_open=0=不限）——PG 场景会打满 max_connections，检查 repo.Open 是否漏传 WithConnectionPool")
+	}
 
 	// PII 价值面脱敏开关（批次二百七十八，internal/pii 单源）：缺省开；显式关闭
 	// 启动 WARN 显性化——审计链/事件面/外发文案的手机号与身份证不再打码，

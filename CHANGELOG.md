@@ -58,6 +58,24 @@
   探针，不管人工诊断面（README 里的 `curl :8900/health` 是深检的正当用法）。
 
 ### Fixed
+- **DB 连接池无上限（生产就绪阻塞项 Top10 #2，最可能的上线首日事故）**：
+  `internal/repo/open.go` 调 `gormx.Open` 时**没传 `WithConnectionPool`**——而
+  gormx 的连接池是 **opt-in** 的（内部 `if cfg.configurePool` 不成立就不设池），
+  于是 database/sql 的缺省生效：**MaxOpenConns=0（不限）**。PG 的
+  `max_connections` 默认 100，多副本下「副本数 × 每副本连接数」必然打满 →
+  全站 `too many clients`。
+  - 新增配置面 `storage.pool{max_open_conns, max_idle_conns, conn_max_lifetime}`
+    （缺省 10 / 5 / 30m，单一事实源 = `conf.DefaultPool*` 常量，conf 填充与
+    repo 装配兜底共用）；**显式 0 拒载**（0=不限，生产禁用）、负值拒载、
+    `max_idle > max_open` 拒载（空闲连接白占数据库槽位）。
+  - `repo.Open` 双方言都走 `openWithPool` 传 `gormx.WithConnectionPool`；
+    **裸 Config 调用（未经 applyDefaults）也兜底成有界**，不回落成不限。
+    ⚠️ gormx 该函数的参数顺序是 `(maxIdle, maxOpen, lifetime)`——idle 在前，
+    传反不会报错、只会静默把上限设成 idle 值（故调用点用变量名写明）。
+  - 启动日志打印**DB 实际生效值**（sql.DB.Stats，不是 conf 里写的值）——
+    装配路径上任何一处漏传/传反只有这里能现形；未设上限时打 WARN。
+  - 分摊公式写进 docs/SCALE_DESIGN.md §1 与生产配置样例：
+    `副本数 × max_open_conns ≤ PG max_connections 的 80%`。
 - **升级 runbook 的可用性承诺与交付物料不符**（docs/UPGRADE_ROLLBACK_RUNBOOK.md
   §2）：原标题「标准升级序（滚动，零停机）」，但交付物料是 helm `replicas: 1` +
   `strategy: Recreate` + compose 单副本——**每次升级实际都是停机窗口**。客户

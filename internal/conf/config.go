@@ -94,6 +94,26 @@ type LLMConfig struct {
 }
 
 // Config 顶层配置（语义见 PHASE1_PLAN.md §2 决策 8 / §3）。
+// 连接池缺省（2026-10-20）：database/sql 的缺省 MaxOpenConns=0（不限）——PG 的
+// max_connections 默认 100 会被故障链并发打满 → 全站 too many clients（生产就
+// 就绪阻塞项 Top10 #2，最可能的上线首日事故）。故给有界缺省。
+//
+// **单一事实源**：conf 的 applyDefaults 与 internal/repo 的装配兜底共用这三个
+// 常量——两处各写一份字面量的话，改一处忘另一处就会出现「conf 说 10、DB 实
+// 际是 0」的静默偏差。
+const (
+	// DefaultPoolMaxOpen 连接池上限缺省。分摊公式：副本数 × 本值 ≤ PG
+	// max_connections 的 80%（8 副本 × 10 = 80 ≤ 100 的 80%），留余量给运维/
+	// 监控连接。
+	DefaultPoolMaxOpen = 10
+	// DefaultPoolMaxIdle 空闲连接数缺省（须 < DefaultPoolMaxOpen，否则空闲
+	// 连接白占数据库槽位，等于变相放宽上限）。
+	DefaultPoolMaxIdle = 5
+	// DefaultPoolConnMaxLifetime 连接最长存活时长缺省（避开 PG 服务端 idle
+	// timeout 掐断客户端连接后拿到坏连接）。
+	DefaultPoolConnMaxLifetime = 30 * time.Minute
+)
+
 type Config struct {
 	// Mode 运行模式：standalone（默认，SQLite 零依赖）| cluster（Phase③，契约先行）。
 	Mode string `yaml:"mode"`
@@ -111,6 +131,22 @@ type Config struct {
 		Postgres struct {
 			DSN string `yaml:"dsn"`
 		} `yaml:"postgres"`
+		// Pool 连接池（双方言共用）。存在的原因是**缺省不限流就是事故源**：
+		// database/sql 的缺省 MaxOpenConns=0（不限）→ PG 的 max_connections
+		// 默认 100 会被打满 → 全站 "too many clients"。故缺省给有界值
+		// （见 applyDefaults），并留显式配置入口给生产按副本数分摊。
+		Pool struct {
+			// MaxOpenConns 连接池上限。nil=未配置→缺省 10；**显式 0 拒载**
+			//（0=不限，生产禁用）。分摊公式：副本数 × 本值 ≤ PG
+			// max_connections 的 80%（8 副本 × 10 = 80 ≤ 100 的 80%）。
+			MaxOpenConns *int `yaml:"max_open_conns"`
+			// MaxIdleConns 空闲连接数。nil=未配置→缺省 5（须 < MaxOpenConns
+			// ，否则空闲连接白占 PG 槽位）。
+			MaxIdleConns *int `yaml:"max_idle_conns"`
+			// ConnMaxLifetime 连接最长存活时长。nil=未配置→缺省 30m（避开
+			// PG 服务端 idle timeout 掐断客户端连接）。
+			ConnMaxLifetime Duration `yaml:"conn_max_lifetime"`
+		} `yaml:"pool"`
 	} `yaml:"storage"`
 
 	Redis struct {
@@ -843,6 +879,24 @@ func (c *Config) validate() error {
 		}
 	default:
 		return fmt.Errorf("storage.mode 非法: %q（sqlite|postgres）", c.Storage.Mode)
+	}
+	// 连接池校验（2026-10-20）：0=不限，生产禁用——缺省不限就是「打满 PG
+	// max_connections → 全站 too many clients」的首日事故源。负值是书写错误。
+	// 另：空闲连接数不得 ≥ 上限（否则空闲连接白占 PG 槽位，等于变相放宽）。
+	if c.Storage.Pool.MaxOpenConns != nil && *c.Storage.Pool.MaxOpenConns <= 0 {
+		return fmt.Errorf("storage.pool.max_open_conns 非法: %d（须 > 0；0=不限连接数，生产禁用——会打满 PG max_connections）",
+			*c.Storage.Pool.MaxOpenConns)
+	}
+	if c.Storage.Pool.MaxIdleConns != nil && *c.Storage.Pool.MaxIdleConns < 0 {
+		return fmt.Errorf("storage.pool.max_idle_conns 非法: %d（须 ≥ 0）", *c.Storage.Pool.MaxIdleConns)
+	}
+	if c.Storage.Pool.MaxIdleConns != nil && c.Storage.Pool.MaxOpenConns != nil &&
+		*c.Storage.Pool.MaxIdleConns > *c.Storage.Pool.MaxOpenConns {
+		return fmt.Errorf("storage.pool.max_idle_conns(%d) 不得 > max_open_conns(%d)（空闲连接白占数据库槽位）",
+			*c.Storage.Pool.MaxIdleConns, *c.Storage.Pool.MaxOpenConns)
+	}
+	if c.Storage.Pool.ConnMaxLifetime < 0 {
+		return fmt.Errorf("storage.pool.conn_max_lifetime 非法: %v（须 > 0）", c.Storage.Pool.ConnMaxLifetime)
 	}
 	// 定期评测（批次一百八十八 R6c）：enabled 时目标案例集必填、间隔须为正（applyDefaults
 	// 已补 24h 缺省——显式配 0/负是书写错误，拒载不静默）。

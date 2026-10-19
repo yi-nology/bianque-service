@@ -303,6 +303,27 @@ SECURITY ERROR: This download does NOT match the one reported by the checksum se
 - **发版后自检要覆盖「校验和这一层」**：CI 里除了「下游能 `go get`」，还要确认
   **sumdb 已收录且与 tag 一致**（`curl https://sum.golang.org/lookup/<mod>@<ver>`）。
 
+### 同一病的第二种形态：第三方仓移动了 tag（2026-10-19 批次三百五十五实弹）
+
+本轮冷缓存验证时又撞上一个 `checksum mismatch`——`github.com/cloudwego/gopkg
+v0.2.0`（经 `thriftgo/parser` 进构建面）。**同款病，发生在我们无法控制的
+第三方仓**：它的 `v0.2.0` tag 现在指向 `dd4992be`，而官方代理/sumdb 收录时是
+`6ce9fd1e`——**上游把已发布的 tag 移了**。
+
+**这行 go.sum 是历史遗留**（本轮没碰它），但它会**阻断冷缓存构建**——即 CI 的
+干净环境必红，而本地有缓存时是绿的。**本地绿 ≠ CI 绿**，同一个陷阱的另一种形态。
+
+**修法（不绕过）**：升到上游**没被移动过**的新版本（`gopkg v0.2.1`，其官方代理
+`Origin.Hash` 与 tag 一致）——`go get github.com/cloudwego/gopkg@v0.2.1` + tidy。
+**注意 `thriftgo` 的 go.mod 仍要求 v0.2.0**：MVS 取「最大」，故 v0.2.1 自动生效，
+无需动 thriftgo。
+
+**纪律**：
+- **定期跑一次冷缓存构建**（空 `GOMODCACHE` + `GOPROXY=direct`）——它是唯一能
+  发现「go.sum 里有失效条目」的手段。本地缓存会把这类问题藏起来。
+- 冷缓存构建撞到 mismatch 时，**先查这是不是历史遗留**（`git show <旧commit>:go.sum`
+  比对那行在不在）——不是本轮引入的，说明它一直在那里等着 CI 去踩。
+
 apply when: 升任何按版本号引入的外部模块时（报 checksum mismatch 时）；
 给本仓或外仓发版时；设计发版流水线时。
 

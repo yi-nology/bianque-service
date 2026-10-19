@@ -24,7 +24,7 @@ import (
 	"github.com/yi-nology/agent-harness/ptc"
 
 	einomodel "github.com/cloudwego/eino/components/model"
-	"github.com/oagentkit/obs/obsx"
+	"github.com/oagentkit/llm/obsx"
 )
 
 // RunRequest 单次 agent 运行输入。

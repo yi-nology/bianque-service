@@ -228,6 +228,10 @@ func dedupeFlow(kbDir string, keepN int, apply bool, milvusAddr, collection stri
 
 // collectE2ECaseIDs 扫 e2e 数据库的 bq_session，采集 session_id 与 case_id 两口径
 // （归档文件名=case_id；两口径都收防历史格式漂移）。
+//
+// 坏库容错（2026-10-20 实弹）：e2e 跑批中断会留下空/半初始化库（缺 bq_session 表），
+// 一个坏库直接 return err 会让整轮清点 exit 1（实测 5 个坏库 → 整轮失败），
+// 且失败信息完全不提真正原因。故单库读取失败一律打印跳过，不阻断整轮。
 func collectE2ECaseIDs(glob string) (map[string]bool, error) {
 	out := map[string]bool{}
 	dbs, _ := filepath.Glob(glob)
@@ -239,8 +243,11 @@ func collectE2ECaseIDs(glob string) (map[string]bool, error) {
 		}
 		var ids []string
 		if err := db.Raw("SELECT session_id FROM bq_session UNION SELECT case_id FROM bq_session WHERE case_id != ''").Scan(&ids).Error; err != nil {
-			return nil, fmt.Errorf("读 %s: %w", dbPath, err)
+			fmt.Printf("  跳过表不可用的库 %s: %v\n", dbPath, err)
+			closeDB(db)
+			continue
 		}
+		closeDB(db)
 		for _, id := range ids {
 			if id != "" {
 				out[id] = true
@@ -248,6 +255,16 @@ func collectE2ECaseIDs(glob string) (map[string]bool, error) {
 		}
 	}
 	return out, nil
+}
+
+// closeDB 关掉 gorm 底层连接池（gorm.DB 本身无 Close 方法）。
+func closeDB(db *gorm.DB) {
+	if db == nil {
+		return
+	}
+	if sqlDB, err := db.DB(); err == nil {
+		_ = sqlDB.Close()
+	}
 }
 
 func classify(kbDir string, e2eCases map[string]bool) (map[string]string, stats, error) {

@@ -18,7 +18,7 @@ import (
 	"github.com/cloudwego/eino/callbacks"
 	einomodel "github.com/cloudwego/eino/components/model"
 	"github.com/nats-io/nats.go"
-	"github.com/oagentkit/obs/obsx"
+	"github.com/oagentkit/llm/obsx"
 	agentkitworker "github.com/oagentkit/queue/worker"
 	"github.com/oekit/bootstrap"
 	"github.com/oekit/logx"

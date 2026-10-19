@@ -67,6 +67,55 @@ docs/ 各 spec；本文件只收「代理容易踩」的硬纪律。
   （2026-10-02）。查断言细节 grep 该留痕文件，勿重跑全量。
 - 知识库残留治理：`go run ./cmd/bq-kbclean`（缺省 dry-run 清点 e2e/mock 归档残留；
   `--apply [--milvus-addr 127.0.0.1:19530]` 才动手，Milvus 按 file 字段定点删不重建）。
+- **e2e 清理的标准顺序（2026-10-19 实弹，顺序错即漏判）**：先跑
+  `bq-kbclean --apply --milvus-addr 127.0.0.1:19530`，**再**删 `data-e2e-*/` 沙箱。
+  反过来会漏判：kbclean 的「e2e 起源」判据源是 `data-e2e-*/bianque.db` 的
+  `bq_session.case_id`，沙箱先被删 → 采集到 0 个 case_id → 判据静默失效
+  （本次实测：沙箱在位时采集 238 个 ID，删后 0 个）。
+  实弹「e2e 起源 0」是**真干净**不是漏判——沙盘化（2026-10-01）后 e2e 归档不再进
+  本机 `knowledge/cases`，交叉验证：沙箱 case_id 落在 1013/1017/1018/1019，
+  本机 10 月归档在 1002~1012，逐名零命中。
+- **`bq-kbclean` 健壮性缺口（2026-10-20 已修）**：`collectE2ECaseIDs` 原先遇单个坏库
+  （缺 `bq_session` 表，e2e 跑批中断留下的空 `bianque.db`）直接 `return err`，
+  **一个坏库让整轮清点失败**（实测 5 个坏库 → 直接 exit 1，报错还不提真正原因）。
+  它只对 `gorm.Open` 失败容错，不对「表不存在」容错。
+  **已修**：单库 `Raw` 失败打印「跳过表不可用的库」并 `continue`，与「跳过不可读库」同款语义；
+  配套 `cmd/bq-kbclean/main_test.go` 两个用例钉住（好库+坏库混合、全坏库），
+  并做过反向验证（回退修复→用例变红→还原复绿）。
+- **e2e 残留的完整对应关系**（清理时按此逐项核，缺一项就漏）：
+  `bin/bianque-e2e-<port>`（每份 130 MB，28 份 ≈ 3.6 GB）+ `bin/bianque-a95-mcp`
+  （A95 段 MCP 口，**不被 `/bin/bianque-e2e*` 这条 gitignore 覆盖**，易漏）+
+  `data-e2e-<port>/`（含 `experts/`+`knowledge/` 沙盘与 `bianque.db`）+
+  `/tmp/bianque-e2e-<port>.log` + `-assert.log`/`-run.log`/`-sse.txt` +
+  `/tmp/bianque-fakeoidc.log`。**进程侧**：跑完不退的实例会空转轮询 SQL
+  （本次实测 4 个泄漏实例空转 2 天，各写 220~445 MB 日志）——查
+  `ps -o ppid`（父进程是 launchd=1 即脚本已退、属泄漏）。
+- **清单漏项（2026-10-20 实弹补）**：e2e 残留还有**裸二进制**形态——`/tmp/bq-e2e-build-check`、
+  `/tmp/bq-probe`（各 136 MB，**是文件不是目录**，`du` 只看大小会误判成目录）。
+  另有一批**冷缓存验证用的临时缓存**（GOCACHE/GOMODCACHE 结构，一次性）：
+  `/tmp/hc3` `/tmp/hc4` `/tmp/fresh-gocache` `/tmp/probe-cache` `/tmp/mc-verify`
+  `/tmp/ak*-fresh` `/tmp/ak-fresh-modcache` `/tmp/verify-modcache`
+  `/tmp/am-gocache-base` `/tmp/tg-fresh` `/tmp/fix-fresh`（实测合计 5.5 GB+）。
+  判据：**名字含 fresh/probe/verify/hc 的 GOCACHE 哈希目录（00/01/02…）与
+  GOMODCACHE 模块目录（github.com/…）= 一次性验证产物**，用完即弃；
+  清前 `lsof +D <dir>` 确认 0 句柄（mtime 新的可能是刚跑完的编译残留）。
+- **机器级大头另算（2026-10-20 实弹）**：本仓清干净后，全机占用的大头是
+  `~/Library/Caches/go-build`（**56 GB**，`go clean -cache` 84 秒清空）、
+  Docker build cache（22 GB，`docker builder prune` 回收 11.5 GB 未使用部分，
+  运行中容器与镜像不受影响）、`/tmp` 下的验证缓存。**别用 `rm` 清 Go 缓存**——
+  走 `go clean -cache`。
+  仓内 `.gocache-mavis`(13 GB)/`.gomodcache-mavis`(2 GB) 是 agent-harness 约定的
+  **离线可复现工作区缓存**（`GOPROXY=off` 依赖它，见 `.gomodcache-mavis` 内
+  agent-harness 的 SPLIT_PLAN.md）：`.gocache-mavis` 是纯编译缓存可删，**`.gomodcache-mavis` 是
+  离线构建的依赖底座，删了 `GOPROXY=off` 构建会失效**——只删前者。
+  判据：`go env GOCACHE/GOMODCACHE` 指向哪，默认路径（`~/Library/Caches/go-build`、
+  `~/go/pkg/mod`）才是日常在用的；仓内带 `-mavis` 后缀的是特定离线流程专用。
+- **别把非 e2e 的东西一起清**：`bin/release/`（跨平台发布包）、`bin/bianque`（本机用户实例）、
+  `etc/config-real.yaml`、`etc/config-cluster-*.yaml`（手写环境配置）、
+  `data/`、`data-eval/`（金标准评测库）、`experts/`、`knowledge/`（本机运行时数据）都不是
+  e2e 产物。但 `scripts/eval-golden/out/` 里**混着 git 已跟踪的基线文件**
+  （`baseline-20260924/summary.csv` 等，.gitignore 拦不住已跟踪文件）——
+  删目录会弄脏仓库，删前先 `git ls-files` 查。
 
 ## 错误文本判定：裸数字匹配是系统性技术债（2026-10-18 批次三百四十七实弹）
 

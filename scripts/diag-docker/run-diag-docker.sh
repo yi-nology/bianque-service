@@ -393,6 +393,13 @@ if grep -q "数据库连接池：max_open=[1-9]" "$LOG/platform.log"; then
 else
   info "FAIL  连接池生效值未见（max_open=0=不限，或未打印）——查 $LOG/platform.log"; RC=1
 fi
+# 授权档位必须留痕（商业化前置 §2.7）：沙盘未装 license → community edition
+# 且**带原因**（不静默）。静默会让「买了 license 却没生效」无从察觉。
+if grep -q "授权档位：community edition（" "$LOG/platform.log"; then
+  info "PASS  授权档位已留痕（未装 license → community edition，且带原因）"
+else
+  info "FAIL  启动日志未见授权档位留痕——查 $LOG/platform.log"; RC=1
+fi
 # 采集原文落产物：完整原文进 bq_artifact（证据层），报告体仍截断（渲染层）。
 check "采集原文已落产物（bq_artifact 非空）"    "$OUT/artifacts.txt"                 "链采集原文"
 if awk -F' \\| ' '{if ($3+0 > 400) ok=1} END{exit !ok}' "$OUT/artifacts.txt" 2>/dev/null; then

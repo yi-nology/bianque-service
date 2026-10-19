@@ -6,6 +6,26 @@
 ## [Phase④] - 2026-10-20 · 批次二百八十四 · 凭证测试真认证化 + 采集原文证据层留底 + 探针语义门禁
 
 ### Added
+- **私有化授权（license）机制**（商业化前置，docs/PRODUCT_EVOLUTION_20261020.md
+  §2.7「授权/许可机制完全不存在」；实现见 internal/license + docs/LICENSE.md）：
+  - license 文件格式（JSON）+ **Ed25519 签名**（标准库 crypto/ed25519）；
+    签名覆盖**除 signature 外的全部字段**——customer / edition / issued_at /
+    expires_at / max_instances / features 改任何一项都验签失败。
+  - **公钥编译进二进制**（`PublicKeyB64`）——防篡改的前提：改环境变量、换文件、
+    改配置都拿不到企业能力。**私钥在运营方手里，永不入仓**（仓内零副本）。
+  - 档位语义：未装 license / 验签失败 / 已过期 → **community edition + 明确
+    原因**（现状延续，不阻塞启动；防篡改靠「无效 license 拿不到企业能力」，
+    不靠拒绝启动——平台要能起来运维才看得见「你的 license 无效」）。
+  - 新增 `bianque license` CLI 四个动作（部署机无 Go 工具链，CLI 随主二进制
+    分发，与 `bianque migrate`/`credentials` 同款）：`show`（状态，人类可读 +
+    JSON）、`verify`（**退出码 0=有效 1=无效**，可直接当部署门禁）、`keygen`
+    （生成密钥对，私钥写仓外 ~/.bianque/ 并 0600）、`sign`（签发，支持
+    -customer/-days/-expires-at/-features/-max-instances；-issued-at/-expires-at
+    可签「已过期」形态用于演练）。
+  - 启动日志留痕授权档位（`授权档位：enterprise（客户 …，能力 N 项，到期 …）`
+    / `授权档位：community edition（<原因>）`）。
+  - 能力门禁接口就位（`Status.HasFeature` / `Status.AllowsInstances`）——**接
+    哪些能力是产品决策**，本批不主（候选与前置条件见 docs/LICENSE.md §5）。
 - **配置严格模式推广到整棵配置树**（internal/conf/config_strict.go）：未知键
   启动即拒（此前只有 MCPServer 一节严格）。**合法键从结构体 yaml tag 反射
   推导**——手写白名单与结构体是两套事实源必然漂移，而漂移方向恰恰最坏：
@@ -149,6 +169,18 @@
   自带 Unmarshaler 的类型（MCPServer 专门文案被通用版降级——**首版断言只
   查 "mcp.servers" 子串区分不出来，收紧为 "mcp.servers: 未知配置键"** 才
   钉住）③ 合法键不从结构体推导 ④ map 动态键被当未知键拒。
+- DB 连接池变异验证 3 项全部正确变红：① 不传 WithConnectionPool（原缺陷形态）
+  ② 参数顺序传反（idle/open 颠倒）③ validate 不拒 max_open=0。**其中 ②③ 首版
+  没被抓住** —— ③的断言只查子串 "max_open_conns"，而 idle>open 分支的错误串里
+  也含这个键名（变异时照样绿），收紧为精确匹配 "storage.pool.max_open_conns
+  非法" 才钉住。
+- license 机制变异验证 3 项全部正确变红：① 签名不覆盖 features（能力清单可被
+  加白）② 过期不降级（过期 license 仍生效）③ 验签恒通过（防篡改失效）。
+  **另外测试当场抓出一个真 bug**：降级分支的 `Status.Edition` 是**空串**而非
+  `community`（消费方读到 "" 而不是 "community"）——已修。
+- license 真实链路验证（真私钥签发 + 真文件篡改）：签发 → verify exit 0 →
+  show；改 customer / features / max_instances 三种篡改**全部** verify exit 1；
+  签一份已过期 license → 降级 community + 报出到期时间。
 - 告警指标门禁变异验证 3 项全部正确变红：① 文档指标名改回错的（漏 _total）
   ② 表达式里引用不存在的指标 ③ 指标定义侧改名（文档侧变孤儿）。审计外发
   埋点变异验证：去掉埋点 → 计数增量 0 → 变红。

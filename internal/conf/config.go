@@ -149,6 +149,14 @@ type Config struct {
 		} `yaml:"pool"`
 	} `yaml:"storage"`
 
+	// License 私有化授权（商业化前置，docs/PRODUCT_EVOLUTION_20261020.md §2.7）。
+	// file=license 文件路径；空/未安装 = community edition（现状延续，不阻塞
+	// 启动）。装了的 license 走 Ed25519 验签：验签失败/已过期 = 降级 community
+	// + 明确原因（见 internal/license）。
+	License struct {
+		File string `yaml:"file"`
+	} `yaml:"license"`
+
 	Redis struct {
 		Addr string `yaml:"addr"` // cluster 模式：timertask RedisBackend / distlock（Phase③）
 	} `yaml:"redis"`

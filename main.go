@@ -24,6 +24,7 @@ import (
 	"git.enjoye.top/enjoydream/bianque/internal/conf"
 	"git.enjoye.top/enjoydream/bianque/internal/e2etool"
 	"git.enjoye.top/enjoydream/bianque/internal/evaltool"
+	"git.enjoye.top/enjoydream/bianque/internal/license"
 	"git.enjoye.top/enjoydream/bianque/internal/llm"
 	"git.enjoye.top/enjoydream/bianque/internal/markettool"
 	"git.enjoye.top/enjoydream/bianque/internal/tooling"
@@ -87,6 +88,12 @@ func main() {
 	// docs/UPGRADE_ROLLBACK_RUNBOOK.md）。严格 argv[1] 子命令位，markettool 同款。
 	if len(os.Args) > 1 && os.Args[1] == "migrate" {
 		os.Exit(migrateMain(os.Args[2:]))
+	}
+
+	// license 子命令（商业化前置 §2.7）：私有化授权的 show/verify/keygen/sign。
+	// 部署机无 Go 工具链，CLI 随主二进制分发（migrate/credentials 同款）。
+	if len(os.Args) > 1 && os.Args[1] == "license" {
+		os.Exit(license.Main(os.Args[2:]))
 	}
 
 	// -version：打印构建注入版本后退出（ldflags -X main.version；部署溯源用——

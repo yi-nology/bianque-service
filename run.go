@@ -36,6 +36,7 @@ import (
 	"git.enjoye.top/enjoydream/bianque/internal/engine/runner"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler"
 	enginetools "git.enjoye.top/enjoydream/bianque/internal/engine/tools"
+	"git.enjoye.top/enjoydream/bianque/internal/license"
 	"git.enjoye.top/enjoydream/bianque/internal/llm"
 	"git.enjoye.top/enjoydream/bianque/internal/mcpclient"
 	"git.enjoye.top/enjoydream/bianque/internal/metrics"
@@ -494,6 +495,18 @@ func setupMCPPool(ctx context.Context, servers map[string]conf.MCPServer, expert
 
 func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 	rootCtx := app.Context()
+
+	// ── 授权档位（商业化前置 §2.7）────────────────────────────────────────
+	// 无 license = community edition（现状延续，不阻塞启动）；装了但验签失败 /
+	// 已过期 = 降级 community + **明确原因**（不静默：静默会让「买了 license
+	// 却没生效」无从察觉）。防篡改靠的是「无效 license 拿不到企业能力」。
+	licStatus := license.Load(cfg.License.File)
+	if licStatus.Valid && licStatus.Edition == license.EditionEnterprise {
+		log.Infof("授权档位：enterprise（客户 %s，能力 %d 项%s）",
+			licStatus.Customer, len(licStatus.Features), expirySuffix(licStatus))
+	} else {
+		log.Infof("授权档位：community edition（%s）", licStatus.Reason)
+	}
 
 	// OTel 被动观测面（spec 2026-09-15-tool-identity-otel-guard-design P3）：
 	// enable=false 或 endpoint 空 = noop（零开销）；span 属性词表见 scheduler/observe.go。
@@ -1587,4 +1600,13 @@ func newRunbookSvcWithBudget(db *gorm.DB, models *llm.ModelRouter, b *llm.AuxBud
 	svc := service.NewRunbookSvc(db, models)
 	svc.SetAuxBudget(b)
 	return svc
+}
+
+// expirySuffix 授权到期提示后缀（永久授权为空串）——启动日志里一眼看出
+// 「这份授权还剩多久」，不必再去翻 license 文件。
+func expirySuffix(st license.Status) string {
+	if st.ExpiresAt == nil || st.ExpiresAt.IsZero() {
+		return "，永久授权"
+	}
+	return "，到期 " + st.ExpiresAt.Format("2006-01-02")
 }

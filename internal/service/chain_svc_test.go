@@ -164,8 +164,19 @@ func TestChainSvcRun(t *testing.T) {
 	if _, err := svc.Run(ctx, tpl.ID, "查 IO", "", "u1"); err != nil {
 		t.Fatal(err)
 	}
-	if gotEntry != "chain" || gotPinned != "workflow/custom/a" || gotCreator != "user:u1" || gotInput != "查 IO" {
+	if gotEntry != "chain" || gotPinned != "workflow/custom/a" || gotCreator != "u1" || gotInput != "查 IO" {
 		t.Fatalf("触发参数不对: entry=%s pinned=%s creator=%s input=%s", gotEntry, gotPinned, gotCreator, gotInput)
+	}
+	// creator 必须与**普通建会话**同源（2026-10-20 实弹修复）：
+	// 普通建会话传 `viewer.Identity`（= OperatorContextKey 的值，无前缀），
+	// 链触发此前传 `"user:"+by` → 形态不同 → 归属判定
+	// `sess.Creator == v.Identity`（session_svc.go:118,158）恒不成立
+	// → **触发链的人自己都读不到自己触发的会话**（403）。
+	//
+	// 这条断言钉的是「同源」这个不变量，而不是某个字面量——
+	// 字面量钉死的话，改身份前缀体系时会再次悄悄漂移。
+	if gotCreator != "u1" || strings.HasPrefix(gotCreator, "user:") {
+		t.Fatalf("creator 须与 viewer.Identity 同源（无 user: 前缀），实得 %q", gotCreator)
 	}
 }
 

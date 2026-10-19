@@ -420,7 +420,22 @@ func (s *ChainSvc) Run(ctx context.Context, id, input, host, by string) (*model.
 	if s.sessionCreator == nil {
 		return nil, ekiterrors.NewBadRequestError("会话服务未装配，不可触发链")
 	}
-	sess, err := s.sessionCreator(ctx, "chain", input, host, "", tpl.Slug, "", "user:"+by)
+	// creator 口径必须与**普通建会话**同源（2026-10-20 实弹修复）：
+	//
+	// 此前这里传的是 `"user:"+by`。但 `by` 来自 handler 的
+	// `c.GetString(auth.OperatorContextKey)`，它就是**操作者身份本身**
+	//（JWT sub，如 "alice"；匿名态是 "anonymous"），
+	// 而普通建会话（biz/handler/bianque/bianque_api.go:122）传的是
+	// `viewer.Identity` —— 同一个 OperatorContextKey 值，无任何前缀。
+	//
+	// 两者形态不同 → 会话归属判定 `sess.Creator == v.Identity`
+	// （internal/service/session_svc.go:118,158）恒不成立 →
+	// **触发链的人自己都读不到自己触发的会话**（403）。
+	//
+	// 附带一处事实澄清：身份前缀是 `anon:`（见 service.AnonIdentity），
+	// 全仓没有任何地方用 `user:` 前缀——那是个凭空加上的、只此一处的前缀。
+	// 机器身份前缀是另一套单源（model.CreatorAlerts 等），不含 user:。
+	sess, err := s.sessionCreator(ctx, "chain", input, host, "", tpl.Slug, "", by)
 	if err != nil {
 		return nil, err
 	}

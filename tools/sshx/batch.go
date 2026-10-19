@@ -41,21 +41,32 @@ var ErrBatchTimeout = ErrExecTimeout
 
 // batchScriptFor 选批处理脚本文本形态。
 //
-// envOK=true → 环境变量形态（真实定界符不在脚本文本、不在 argv；
-// `ps -eo cmd` 只打印 argv，**不打印环境变量** → 自观测不再自撞）。
-// envOK=false → 脚本文本形态（Setenv 被服务端拒绝时的降级路径）。
+// stdinMode=true → **stdin 形态**：定界符由客户端经 stdin 首行传给远端，
+// 脚本正文用 `read -r AIOPS_BATCH_DELIM` 读入再用 `echo "$AIOPS_BATCH_DELIM"` 输出。
+// 定界符**不进 argv、不进环境变量、不进脚本文本** →
+// `ps -eo cmd`（只打印 argv）看不到它 → 自观测不再自撞。
+//
+// stdinMode=false → 脚本文本形态（历史路径；真实定界符直接写进脚本正文）。
 //
 // 单独抽出来是为了**可测**：形态选择是这条修复的决策点，
 // 若决策点埋在 BatchBudgetCap 的分支里，测试只能测到辅助函数，
 // 变异「把 true 改成 false」照样全绿——那样的用例钉不住任何东西。
-func batchScriptFor(cmds []string, delimiter string, envOK bool) string {
-	if envOK {
-		return buildBatchScriptWith(cmds, delimiter, true)
+func batchScriptFor(cmds []string, delimiter string, stdinMode bool) string {
+	if stdinMode {
+		return buildBatchScriptStdin(cmds)
 	}
-	return buildBatchScript(cmds, delimiter)
+	return buildBatchScriptText(cmds, delimiter)
 }
 
-// buildBatchScript 组装远端批处理脚本：每条命令后追加 echo DELIM，以 \n join。
+// buildBatchScript 组装远端批处理脚本（脚本文本形态，历史路径）。
+func buildBatchScript(cmds []string, delimiter string) string {
+	return buildBatchScriptText(cmds, delimiter)
+}
+
+// delimVarName 远端脚本里承载定界符的变量名。
+const delimVarName = "AIOPS_BATCH_DELIM"
+
+// buildBatchScriptText 组装远端批处理脚本：每条命令后追加 echo DELIM，以 \n join。
 //
 // # 定界符为什么**不在脚本文本里**（2026-10-20 实弹修复）
 //
@@ -69,34 +80,48 @@ func batchScriptFor(cmds []string, delimiter string, envOK bool) string {
 // 失效形态极隐蔽：不是采集不到，而是**采集到别的**——同一批里其他命令的
 // 正常结果被一起丢掉，只留一个「SSH batch delimiter collision」错误。
 // 实测（Docker 容器诊断，2026-10-20）：3 次跑 3 次中。
-//
-// 修法：定界符走**环境变量**，脚本正文只引用变量名。
-// `ps -eo cmd` 只打印 argv，**不打印环境变量** → 自观测看不到定界符 →
-// 不再自撞。真实定界符也就不再出现在任何 argv 里。
-//
-// 兼容：`Setenv` 可能被服务端拒绝（sshd 未配 AcceptEnv），
-// 此时降级回「定界符写进脚本文本」的旧路径（概率低的随机定界符兜底）。
-func buildBatchScript(cmds []string, delimiter string) string {
-	return buildBatchScriptWith(cmds, delimiter, false)
-}
-
-// delimEnvName 定界符的环境变量名。
-const delimEnvName = "AIOPS_BATCH_DELIM"
-
-// buildBatchScriptWith 组装远端批处理脚本。
-//
-// envMode=true 时脚本正文用 `echo "$AIOPS_BATCH_DELIM"` 引用环境变量，
-// 真实定界符由 Setenv 注入（不进脚本文本、不进 argv）。
-func buildBatchScriptWith(cmds []string, delimiter string, envMode bool) string {
-	marker := delimiter
-	if envMode {
-		marker = `"$` + delimEnvName + `"`
-	}
+func buildBatchScriptText(cmds []string, delimiter string) string {
 	parts := make([]string, 0, len(cmds))
 	for _, c := range cmds {
-		parts = append(parts, c+"\necho "+marker)
+		parts = append(parts, c+"\necho "+delimiter)
 	}
 	return strings.Join(parts, "\n")
+}
+
+// buildBatchScriptStdin 组装远端批处理脚本（stdin 形态）。
+//
+// 脚本首行从 stdin 读入定界符，之后每条命令后输出它：
+//
+//	read -r AIOPS_BATCH_DELIM
+//	<cmd1>
+//	echo "$AIOPS_BATCH_DELIM"
+//	<cmd2>
+//	echo "$AIOPS_BATCH_DELIM"
+//
+// # 为什么走 stdin 而不是环境变量
+//
+// 先试过环境变量（`session.Setenv`），**实测不成立**：OpenSSH 默认
+// `AcceptEnv` 只有 `LANG LC_*`（Debian bookworm 的 sshd_config:112 实测，
+// `sshd -T` 展开为 `acceptenv LANG` / `acceptenv LC_*`），
+// 任何**默认配置**的 sshd 都会拒绝 `Setenv("AIOPS_BATCH_DELIM", …)`。
+// 于是该形态在真实环境里恒走降级路径 → 碰撞照旧（实测仍然中）。
+//
+// 这条教训是：**依赖一个「外部前提必须成立」的方案，等于没有方案**——
+// 前提不成立时它静默退化成旧行为，而外部前提（本例 sshd 的 AcceptEnv）
+// 不在本仓控制范围内，改它要动客户机器的 sshd 配置。
+//
+// stdin 没有这个问题：它是 SSH 协议自带通道，不依赖服务端任何配置，
+// 也不进 argv（`ps` 看不到）、不进环境变量。
+func buildBatchScriptStdin(cmds []string) string {
+	var b strings.Builder
+	b.WriteString("read -r " + delimVarName + "\n")
+	for _, c := range cmds {
+		b.WriteString(c)
+		b.WriteString("\necho \"$")
+		b.WriteString(delimVarName)
+		b.WriteString("\"\n")
+	}
+	return b.String()
 }
 
 // splitBatchOut 按定界符切分原始 stdout 并还原逐命令结果：
@@ -180,23 +205,20 @@ func (c *Conn) BatchBudgetCap(host string, cmds []string, timeout, maxTotalSec i
 	}
 	defer func() { _ = session.Close() }()
 
-	// 定界符走环境变量（2026-10-20 修复自观测碰撞）：
-	// 真实定界符不落在脚本文本、不落在 argv → `ps -eo cmd` 看不到它 →
-	// 采集面自观测（top_cpu_procs / top_mem_procs）不再把批处理脚本自身的
-	// 命令行打进 stdout → 不再自撞 → 不再「整批结果丢弃」。
+	// 定界符走 **stdin**（2026-10-20 修复自观测碰撞）：
+	// 真实定界符不落在脚本文本、不落在 argv、不落在环境变量 →
+	// `ps -eo cmd`（只打印 argv）看不到它 → 采集面自观测
+	// （top_cpu_procs / top_mem_procs）不再把批处理脚本自身的命令行
+	// 打进 stdout → 不再自撞 → 不再「整批结果丢弃」。
 	//
-	// Setenv 可能被服务端拒绝（sshd 未配 AcceptEnv）→ 降级回脚本文本形态
-	// （此时用随机定界符兜底，碰撞概率极低）。降级不是失败：
-	// 批处理能力不该因为「服务端不接受 env」而整个不可用。
-	//
-	// 降级是**可观察**的：走 warnf 一行日志说明「定界符改走脚本文本形态」。
-	// 排查时需要知道这一点——否则遇到碰撞会误以为是随机巧合。
-	// （碰撞错误串本身是逐字节钉死的对外契约，不得改；形态信息走日志走。）
-	envOK := session.Setenv(delimEnvName, delimiter) == nil
-	if !envOK {
-		warnf("sshx: 批量执行降级：环境变量注入被拒，定界符改走脚本文本形态（host=%s）", host)
-	}
-	script = batchScriptFor(cmds, delimiter, envOK)
+	// 为什么不走环境变量：OpenSSH 默认 `AcceptEnv` 只有 `LANG LC_*`
+	// （Debian bookworm 实测），任何默认配置的 sshd 都会拒绝注入 →
+	// 恒走降级路径 → 碰撞照旧（实测仍然中）。
+	// **依赖一个「外部前提必须成立」的方案等于没有方案**——
+	// 那个前提（sshd 的 AcceptEnv）不在本仓控制范围内。
+	// stdin 是 SSH 协议自带通道，不依赖服务端任何配置。
+	session.Stdin = strings.NewReader(delimiter + "\n")
+	script = batchScriptFor(cmds, delimiter, true)
 
 	// 输出缓冲须并发安全（syncBuf，RunSingle 同款）：超时路径 reaper 收口后
 	// Run 的输出拷贝 goroutine 可能仍在写，主流程随后只做快照。

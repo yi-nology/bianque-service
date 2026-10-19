@@ -1,8 +1,9 @@
 // 记忆适配层用例（批次三百五十三）：实体标识派生、锚点投影、事实卡↔内核形状
-// 映射、store 契约往返、命名空间守卫。
+// 映射、store 契约往返、命名空间守卫、状态只进不退、归属迁移。
 //
 // 钉的是**行为**不是实现：派生标识的确定性、投影的边界（全局事实不挂实体）、
-// 退役事实不再算活跃、命名空间错配必须报错而不是静默查空集。
+// 退役事实不再算活跃、命名空间错配必须报错而不是静默查空集、退役不可被写回
+// 复活、待裁决不可被顺手提升、归属迁移要去重键与实体投影一起跟上。
 package memstore
 
 import (
@@ -404,5 +405,264 @@ func Test元数据带命名空间前缀(t *testing.T) {
 	}
 	if row.Key == "schema_version" {
 		t.Fatalf("元数据键应带命名空间前缀，实际: %q", row.Key)
+	}
+}
+
+// ── 状态与退役：只进不退 ──
+
+// Test退役卡写回不被复活 已退役的卡写回来时不得被改回活跃。
+//
+// 「复活」是最阴的一类失效：内容上完全看不出来（还是那句断言），但它已经
+// 不是当前事实了——过时的事实混进 prompt，模型会照着它答，且答得理直气壮。
+//
+// 这里复现最狠的那种：来件是内核现造的卡，**根本不知道**这张卡已经退役。
+// 库里那份状态是权威，只有来件显式带退役信息才允许改状态。
+func Test退役卡写回不被复活(t *testing.T) {
+	ctx := context.Background()
+	db := newTestDB(t)
+	s := New(db, DefaultNamespace)
+	ns := DefaultNamespace
+
+	ent := &types.Entity{EntityType: types.EntityType(model.MemorySubjectHost), CanonicalName: "web-03"}
+	if err := s.SaveEntity(ctx, ns, ent); err != nil {
+		t.Fatalf("存实体失败: %v", err)
+	}
+	card := &types.AtomCard{EntityID: ent.ID, Assertion: "磁盘 sdb 已更换", Importance: types.ImportanceHigh}
+	if err := s.SaveAtom(ctx, ns, card); err != nil {
+		t.Fatalf("存卡失败: %v", err)
+	}
+	if err := s.DeprecateAtom(ctx, ns, card.ID, time.Now().UTC()); err != nil {
+		t.Fatalf("作废失败: %v", err)
+	}
+
+	// 内核现造一张卡（不带任何退役信息）写回去。
+	again := &types.AtomCard{ID: card.ID, EntityID: ent.ID, Assertion: "磁盘 sdb 已更换"}
+	if err := s.SaveAtom(ctx, ns, again); err != nil {
+		t.Fatalf("回写失败: %v", err)
+	}
+	var row model.MemoryAtom
+	if err := db.Where("id = ?", card.ID).First(&row).Error; err != nil {
+		t.Fatalf("查行失败: %v", err)
+	}
+	if row.Status != model.MemoryAtomDeprecated {
+		t.Fatalf("退役卡不得被写回复活: %q", row.Status)
+	}
+	// 退役也不该被「顺手」清成活跃——活跃数是 0
+	st, err := s.CountStats(ctx, ns)
+	if err != nil {
+		t.Fatalf("计数失败: %v", err)
+	}
+	if st.ActiveAtoms != 0 {
+		t.Fatalf("退役后活跃数应为 0: %d", st.ActiveAtoms)
+	}
+}
+
+// Test待裁决卡不被提升 needs_review 是待人工裁决，写回来不得被顺手提升成 active。
+//
+// 提升成 active 等于绕过裁决直接进召回集——那条卡本身就被标记为「疑似矛盾」。
+func Test待裁决卡不被提升(t *testing.T) {
+	ctx := context.Background()
+	db := newTestDB(t)
+	s := New(db, DefaultNamespace)
+	ns := DefaultNamespace
+
+	ent := &types.Entity{EntityType: types.EntityType(model.MemorySubjectHost), CanonicalName: "web-03"}
+	if err := s.SaveEntity(ctx, ns, ent); err != nil {
+		t.Fatalf("存实体失败: %v", err)
+	}
+	card := &types.AtomCard{EntityID: ent.ID, Assertion: "疑似矛盾的事实"}
+	if err := s.SaveAtom(ctx, ns, card); err != nil {
+		t.Fatalf("存卡失败: %v", err)
+	}
+	if err := db.Model(&model.MemoryAtom{}).Where("id = ?", card.ID).
+		Update("status", model.MemoryAtomNeedsReview).Error; err != nil {
+		t.Fatalf("标待裁决失败: %v", err)
+	}
+
+	again := &types.AtomCard{ID: card.ID, EntityID: ent.ID, Assertion: "疑似矛盾的事实"}
+	if err := s.SaveAtom(ctx, ns, again); err != nil {
+		t.Fatalf("回写失败: %v", err)
+	}
+	var row model.MemoryAtom
+	if err := db.Where("id = ?", card.ID).First(&row).Error; err != nil {
+		t.Fatalf("查行失败: %v", err)
+	}
+	if row.Status != model.MemoryAtomNeedsReview {
+		t.Fatalf("待裁决的卡不得被写回提升: %q", row.Status)
+	}
+}
+
+// Test待裁决与无时刻都不算活跃 映射到内核形状后，这两种都不得算活跃。
+//
+// 宿主的召回只取 active（needs_review 明确不参与召回）；映射成「活跃」等于
+// 让待裁决的卡绕过人审直接进 prompt。
+//
+// 无时刻的退役行同理：内核的 Active() 判据是「退役时刻为零」，零值就是
+// 「从未退役」——兜底必须落非零值。
+func Test待裁决与无时刻都不算活跃(t *testing.T) {
+	pending := atomToCard(&model.MemoryAtom{
+		ID: 10, SubjectKind: model.MemorySubjectHost, Subject: "web-03",
+		Assertion: "疑似矛盾的事实", Status: model.MemoryAtomNeedsReview,
+	})
+	if pending.Active() {
+		t.Fatalf("待裁决的事实不得算活跃")
+	}
+	if pending.DeprecatedAt.IsZero() {
+		t.Fatalf("待裁决的卡也要落非零时刻（Active() 靠它判）")
+	}
+	// 退役行两个时刻都没有（手工造的老行）→ 兜底不得落成零
+	legacy := atomToCard(&model.MemoryAtom{
+		ID: 11, SubjectKind: model.MemorySubjectHost, Subject: "web-03",
+		Assertion: "老行：没有时刻", Status: model.MemoryAtomDeprecated,
+	})
+	if legacy.Active() {
+		t.Fatalf("无时刻的退役行也不得算活跃")
+	}
+	if legacy.DeprecatedAt.IsZero() {
+		t.Fatalf("退役时刻兜底必须落非零值")
+	}
+}
+
+// ── 归属迁移与时间戳 ──
+
+// Test归属迁移改签名 归一合并把卡改挂到另一个实体时，归属、去重键、实体投影
+// 都要跟着走。
+//
+// 内核的 entity.Resolver.Merge 就是这么干的（改 EntityID 后 SaveAtom 回去）。
+// 宿主侧若只改内容不改归属，卡会留在旧实体上——合并静默失效，而症状是
+// 「两个实体各自记着同一条事实」，在内容上完全看不出来。
+func Test归属迁移改签名(t *testing.T) {
+	ctx := context.Background()
+	db := newTestDB(t)
+	s := New(db, DefaultNamespace)
+	ns := DefaultNamespace
+
+	entA := &types.Entity{EntityType: types.EntityType(model.MemorySubjectHost), CanonicalName: "web-03"}
+	entB := &types.Entity{EntityType: types.EntityType(model.MemorySubjectHost), CanonicalName: "web-04"}
+	for _, e := range []*types.Entity{entA, entB} {
+		if err := s.SaveEntity(ctx, ns, e); err != nil {
+			t.Fatalf("存实体失败: %v", err)
+		}
+	}
+	card := &types.AtomCard{EntityID: entA.ID, Assertion: "磁盘 sdb 已更换", Importance: types.ImportanceHigh}
+	if err := s.SaveAtom(ctx, ns, card); err != nil {
+		t.Fatalf("存卡失败: %v", err)
+	}
+	before := repo.MemorySignature(model.MemorySubjectHost, "web-03", model.MemoryAtomKindFact, "磁盘 sdb 已更换")
+
+	// 归一合并：卡改挂到另一个实体。
+	card.EntityID = entB.ID
+	card.UpdatedAt = time.Now().UTC()
+	if err := s.SaveAtom(ctx, ns, card); err != nil {
+		t.Fatalf("迁移失败: %v", err)
+	}
+
+	var row model.MemoryAtom
+	if err := db.Where("id = ?", card.ID).First(&row).Error; err != nil {
+		t.Fatalf("查行失败: %v", err)
+	}
+	if row.SubjectKind != model.MemorySubjectHost || row.Subject != "web-04" {
+		t.Fatalf("归属应迁到新实体: %s/%s", row.SubjectKind, row.Subject)
+	}
+	after := repo.MemorySignature(model.MemorySubjectHost, "web-04", model.MemoryAtomKindFact, "磁盘 sdb 已更换")
+	if row.Signature != after {
+		t.Fatalf("去重签名应按新锚点重算: %s vs %s", row.Signature, after)
+	}
+	if row.Signature == before {
+		t.Fatalf("换锚点后签名不该不变（去重键与归属会对不上）")
+	}
+	// 实体投影跟着迁：旧实体 0 条，新实体 1 条
+	var oldEnt, newEnt model.MemoryEntity
+	if err := db.Where("id = ?", entA.ID).First(&oldEnt).Error; err != nil {
+		t.Fatalf("取旧实体失败: %v", err)
+	}
+	if err := db.Where("id = ?", entB.ID).First(&newEnt).Error; err != nil {
+		t.Fatalf("取新实体失败: %v", err)
+	}
+	if oldEnt.AtomCount != 0 {
+		t.Fatalf("旧实体的活跃数应回落: %d", oldEnt.AtomCount)
+	}
+	if newEnt.AtomCount != 1 {
+		t.Fatalf("新实体的活跃数应为 1: %d", newEnt.AtomCount)
+	}
+}
+
+// Test时间戳兜底 零值时刻不得原样落库。
+//
+// 零值 updated_at 有两个后果：排序退化（零值排最后），以及「退役时刻以
+// updated_at 代偿」的判据失效（零=从未退役）。
+func Test时间戳兜底(t *testing.T) {
+	ctx := context.Background()
+	db := newTestDB(t)
+	s := New(db, DefaultNamespace)
+	ns := DefaultNamespace
+
+	ent := &types.Entity{EntityType: types.EntityType(model.MemorySubjectHost), CanonicalName: "web-03"}
+	if err := s.SaveEntity(ctx, ns, ent); err != nil {
+		t.Fatalf("存实体失败: %v", err)
+	}
+	card := &types.AtomCard{EntityID: ent.ID, Assertion: "无时刻的事实", UpdatedAt: time.Now().UTC()}
+	if err := s.SaveAtom(ctx, ns, card); err != nil {
+		t.Fatalf("存卡失败: %v", err)
+	}
+	// 更新路径：来件不带时刻
+	card.UpdatedAt = time.Time{}
+	if err := s.SaveAtom(ctx, ns, card); err != nil {
+		t.Fatalf("回写失败: %v", err)
+	}
+	var row model.MemoryAtom
+	if err := db.Where("id = ?", card.ID).First(&row).Error; err != nil {
+		t.Fatalf("查行失败: %v", err)
+	}
+	if row.UpdatedAt.IsZero() {
+		t.Fatalf("零值时刻不得原样落库")
+	}
+}
+
+// Test来源映射 内核声明的来源性质要落到宿主的建卡来源上。
+//
+// 宿主只有三个来源槽位（distill/user/event），内核有五种来源性质。映射错了
+// 的代价是审计链指错人——「谁建立的这张卡」指错了人去查，方向就错了。
+func Test来源映射(t *testing.T) {
+	ctx := context.Background()
+	db := newTestDB(t)
+	s := New(db, DefaultNamespace)
+	ns := DefaultNamespace
+
+	ent := &types.Entity{EntityType: types.EntityType(model.MemorySubjectHost), CanonicalName: "web-03"}
+	if err := s.SaveEntity(ctx, ns, ent); err != nil {
+		t.Fatalf("存实体失败: %v", err)
+	}
+	cases := []struct {
+		origin types.OriginKind
+		want   string
+		why    string
+	}{
+		{types.OriginModel, "distill", "模型产出即蒸馏产物"},
+		{types.OriginOperator, "user", "人工显式写入"},
+		{types.OriginExternal, "event", "外部系统推送"},
+		{types.OriginTool, "event", "工具产出既非人工也非模型蒸馏"},
+		{"", "distill", "没标来源按内核写卡的实际路径取：蒸馏产物"},
+	}
+	for i, tc := range cases {
+		card := &types.AtomCard{
+			EntityID:   ent.ID,
+			Assertion:  "来源映射用例 " + string(rune('A'+i)),
+			Provenance: types.Provenance{Origin: tc.origin},
+		}
+		if err := s.SaveAtom(ctx, ns, card); err != nil {
+			t.Fatalf("存卡失败: %v", err)
+		}
+		var row model.MemoryAtom
+		if err := db.Where("id = ?", card.ID).First(&row).Error; err != nil {
+			t.Fatalf("查行失败: %v", err)
+		}
+		if row.CreatedBy != tc.want {
+			t.Fatalf("%s：来源应落 %q，实际 %q", tc.why, tc.want, row.CreatedBy)
+		}
+		// 反向映射要能读回去
+		if got := originOf(row.CreatedBy); got == "" {
+			t.Fatalf("%s：来源应能反向映射回内核性质", tc.why)
+		}
 	}
 }

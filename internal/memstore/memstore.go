@@ -14,14 +14,16 @@
 // internal/memstore 是**唯一**引 agent-memory 的包（架构门禁
 // agent-memory-single-entry 强制）。业务层只看到本层暴露的宿主形状与纯字符串
 // 标识。理由：内核的概念面（Entity/AtomCard/Store/namespace）一旦渗进业务代码，
-// 宿主的锚点语义就会被内核的语义牵着走——而两者并不等价（见下三处偏离）。
+// 宿主的锚点语义就会被内核的语义牵着走——而两者并不等价（见下四处偏离）。
 //
-// # 三处**刻意**的偏离（写在这里，不要在别处"修"回去）
+// # 四处**刻意**的偏离（写在这里，不要在别处"修"回去）
 //
 //  1. 事实卡签名不换。存量行的去重键是 repo.MemorySignature（锚点 + kind +
 //     断言），内核的 types.AtomCard.Signature() 是（实体 + 断言）——语义不同。
 //     换了就是存量去重键变更，同一件事会多出一张卡。故适配器的
 //     FindAtomBySignature 走**存量**签名；内核签名只用于新路径的实体内去重。
+//     （唯一例外：归属迁移时按存量口径**重算**签名——锚点变了而签名不变，
+//     去重键就与归属对不上，同一条事实在新锚点下会多出一张卡。）
 //
 //  2. QuoteEventID 不是捕获事件标识。内核的不变量是「出处必须能解析到一条捕获
 //     事件」，宿主当前没有捕获面（capture 是内核的机制，宿主尚未接入）。故本层
@@ -32,6 +34,13 @@
 //  3. 实体计数不增量维护。内核契约给的是 BumpEntityAtomCount(entityID, delta)，
 //     本层实现为**重算**：增量的漂移不可自愈（漏一次加一次就永远差一，且没有
 //     任何症状），重算永远正确。delta 参数被忽略，调用幂等。
+//
+//  4. 状态四态 ↔ 内核两态。宿主事实卡有四态（active / needs_review /
+//     superseded / deprecated），内核事实卡只有两个退役字段（SupersededBy +
+//     DeprecatedAt）。映射：active↔活跃；needs_review↔DeprecatedAt（待裁决
+//     不进召回集，与退役同效）；superseded↔SupersededBy；deprecated↔DeprecatedAt。
+//     回写**不还原** needs_review（内核形状里没有这一态）——库里那份为准，
+//     状态**只进不退**（见 store.go 的 SaveAtom）。
 //
 // # 命名空间
 //
@@ -205,11 +214,36 @@ func atomToCard(a *model.MemoryAtom) *types.AtomCard {
 	// AtomCard.Active() 判的是 SupersededBy 为空且 DeprecatedAt 为零，
 	// 映射错了会把已作废的事实当活跃事实送进 prompt，而那种失效在内容上
 	// 完全看不出来（看着是对的，只是过时了）。
-	if a.Status == model.MemoryAtomDeprecated {
-		c.DeprecatedAt = a.UpdatedAt
+	//
+	// 兜底不能落成零值：零在 Active() 眼里就是「从未退役」。故取不到更新
+	// 时刻就退到建卡时刻，再取不到（手工造的测试行）用纪元时刻——值准不
+	// 准无所谓，非零是硬要求。
+	retireAt := a.UpdatedAt
+	if retireAt.IsZero() {
+		retireAt = a.CreatedAt
+	}
+	if retireAt.IsZero() {
+		retireAt = epochSentinel
+	}
+	switch a.Status {
+	case model.MemoryAtomDeprecated, model.MemoryAtomNeedsReview:
+		// needs_review 是「疑似矛盾待人工裁决」，宿主侧**不参与召回**
+		// （宿主的召回只取 active）。内核形状里没有这一态，映射成退役是
+		// 唯一能表达「不进召回集」的方式——当成活跃，就等于让待裁决的卡
+		// 绕过人审直接进 prompt。
+		c.DeprecatedAt = retireAt
 	}
 	if a.SupersededBy != nil {
 		c.SupersededBy = strconv.FormatUint(*a.SupersededBy, 10)
+	}
+	// 兜底：宿主说「不活跃」而内核形状说「活跃」——以宿主为准。
+	//
+	// 触发条件是宿主的非 active 态没能在内核形状里落出退役信号（例如
+	// superseded 行缺 superseded_by 指针）。退役是单向的，宁可多标也不
+	// 漏标：多标的代价是这张卡少参与一次召回，漏标的代价是一张过时的
+	// 事实混进 prompt 且看不出来。
+	if a.Status != model.MemoryAtomActive && c.Active() {
+		c.DeprecatedAt = retireAt
 	}
 	// 出处：宿主没有捕获面，这里挂宿主会话/案例标识（见包注释「偏离 2」）。
 	if a.SourceSessionID != "" {
@@ -234,9 +268,11 @@ func cardToAtom(c *types.AtomCard) (*model.MemoryAtom, error) {
 		return nil, nil
 	}
 	a := &model.MemoryAtom{
-		Assertion:  c.Assertion,
-		Quote:      c.VerbatimQuote,
-		Kind:       model.MemoryAtomActive, // 形态占位，kind 由调用方定
+		Assertion: c.Assertion,
+		Quote:     c.VerbatimQuote,
+		// kind 是**宿主维度**（fact/decision/preference），内核形状里没有它：
+		// 这里给缺省 fact，更新既有卡时以库里那份为准（宿主维度不被内核覆盖）。
+		Kind:       model.MemoryAtomKindFact,
 		Status:     model.MemoryAtomActive,
 		Importance: string(c.Importance),
 		CreatedAt:  c.CreatedAt,
@@ -288,6 +324,28 @@ func originOf(createdBy string) types.OriginKind {
 	}
 }
 
+// createdByOf 内核来源性质 → 宿主建卡来源（originOf 的逆映射）。
+//
+// 宿主的来源列只有三个槽位（distill 模型蒸馏 / user 人工 / event 事件沉淀），
+// 内核有五种来源性质：model/operator/external 三档**无损**往返；user/tool 两档
+// **有损**——宿主没有对应槽位，回读时归到相邻档（user→operator、tool→external）。
+// 猜错的代价是审计链指错人（见 originOf 的注释），故每个映射都写明理由。
+//
+// 空的来源按内核写卡的实际路径取 distill：内核写出的卡来自蒸馏/晋升链，
+// 而宿主自己的写入路径（webhook 事件、人工补录）各自显式记 event/user。
+func createdByOf(origin types.OriginKind) string {
+	switch origin {
+	case types.OriginModel:
+		return "distill"
+	case types.OriginOperator, types.OriginUser:
+		return "user"
+	case types.OriginExternal, types.OriginTool:
+		return "event"
+	default:
+		return "distill"
+	}
+}
+
 // entityRowToEntity 实体行 → 内核实体（计数取自行上的重算值）。
 func entityRowToEntity(row *model.MemoryEntity) *types.Entity {
 	if row == nil {
@@ -319,3 +377,10 @@ func aliasRowToAlias(row *model.MemoryAlias) *types.Alias {
 
 // nowUTC 当前时刻（单点，便于测试注入与统一时区口径）。
 func nowUTC() time.Time { return time.Now().UTC() }
+
+// epochSentinel 兜底用的纪元时刻（非零）。
+//
+// 只有一个用途：宿主行既没有更新时刻也没有建卡时刻时，给内核的「退役时刻」
+// 一个**非零**值。零值在 Active() 眼里是「从未退役」——那会让已退役的事实
+// 看着还活跃。值本身准不准无所谓，非零是硬要求。
+var epochSentinel = time.Unix(0, 0).UTC()

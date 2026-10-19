@@ -100,10 +100,27 @@ func (s *Store) checkNS(ns store.Namespace) error {
 // 维度，内核形状里没有）与去重签名。签名里含 kind——若按内核那张卡重算签名，
 // decision 卡会变成 fact 卡，签名随之改变，于是同一条事实多出一张卡。
 //
+// # 状态只进不退
+//
+// 退役是**单向**的：已退役的卡写回来时若把状态覆盖成 active，那条事实就被
+// **复活**——而复活在内容上完全看不出来（看着还是那句断言，只是已经不是
+// 当前事实了）。库里那份状态是权威：只有来件显式带着退役信息
+// （DeprecatedAt/SupersededBy 非零）才允许改状态。
+//
+// 顺带管住 needs_review：待人工裁决的卡被写回来时不会被顺手提升成 active
+// ——那等于绕过裁决直接进召回集。
+//
+// # 归属迁移
+//
+// 内核的归一合并会把卡改挂到另一个实体（entity.Store 契约明写「SaveAtom
+// 写回事实卡（合并时要改归属）」）。宿主侧的归属就是 (subject_kind,
+// subject)，故锚点变了要跟着改；签名里含锚点，不重算的话去重键与归属对不上
+// （同一条事实在新锚点下会多出一张卡）。
+//
 // # 写内核没有的维度时取宿主默认值
 //
-// 新卡（内核写入的）没有 kind、没有 team、没有来源：kind 记 fact，来源记
-// external，团队维度留空（=全员可召回）。
+// 新卡（内核写入的）没有 kind、没有 team、没有来源：kind 记 fact，来源按
+// 内核声明的来源性质映射（见 createdByOf），团队维度留空（=全员可召回）。
 func (s *Store) SaveAtom(ctx context.Context, ns store.Namespace, a *types.AtomCard) error {
 	if err := s.checkNS(ns); err != nil {
 		return err
@@ -120,6 +137,11 @@ func (s *Store) SaveAtom(ctx context.Context, ns store.Namespace, a *types.AtomC
 		return err
 	}
 	row.SubjectKind, row.Subject = kind, name
+	// 时间戳兜底：零值会让 updated_at 落成零——排序退化（零值排最后），
+	// 且「退役时刻以 updated_at 代偿」的判据失效（零值=从未退役）。
+	if row.UpdatedAt.IsZero() {
+		row.UpdatedAt = nowUTC()
+	}
 
 	// 已存在（同 ID）→ 原地更新，保住 kind/签名/团队维度。
 	if id, perr := strconv.ParseUint(a.ID, 10, 64); perr == nil {
@@ -130,12 +152,32 @@ func (s *Store) SaveAtom(ctx context.Context, ns store.Namespace, a *types.AtomC
 			old.Assertion = row.Assertion
 			old.Quote = row.Quote
 			old.Importance = row.Importance
-			old.Status = row.Status
+			// 状态只进不退：库里那份是权威，来件显式退役才改（见函数注释）。
+			if row.Status != model.MemoryAtomActive {
+				old.Status = row.Status
+			}
 			old.UpdatedAt = row.UpdatedAt
+			// 归属迁移：锚点变了要改归属并按存量口径重算签名。
+			oldKind, oldName := old.SubjectKind, old.Subject
+			moved := oldKind != kind || oldName != name
+			if moved {
+				old.SubjectKind, old.Subject = kind, name
+				old.Signature = repo.MemorySignature(kind, name, old.Kind, old.Assertion)
+			}
 			if err := s.db.WithContext(ctx).Save(&old).Error; err != nil {
 				return err
 			}
 			a.ID = strconv.FormatUint(old.ID, 10)
+			if moved {
+				// 实体投影跟着迁：新实体挂上这张卡，旧实体的计数回落
+				// （UpsertMemoryEntity 是重算，不是增量）。
+				if err := AttachEntity(ctx, s.db, &old); err != nil {
+					return err
+				}
+				if _, err := repo.UpsertMemoryEntity(ctx, s.db, oldKind, oldName); err != nil {
+					return err
+				}
+			}
 			return nil
 		case errors.Is(gerr, gorm.ErrRecordNotFound):
 			// 落新行
@@ -145,7 +187,7 @@ func (s *Store) SaveAtom(ctx context.Context, ns store.Namespace, a *types.AtomC
 	}
 
 	row.Kind = model.MemoryAtomKindFact
-	row.CreatedBy = "event"
+	row.CreatedBy = createdByOf(a.Provenance.Origin)
 	row.Signature = repo.MemorySignature(kind, name, row.Kind, row.Assertion)
 	if row.CreatedAt.IsZero() {
 		row.CreatedAt = nowUTC()

@@ -5,10 +5,13 @@
 //   - forbid_call_regex：源码调用扫描（web 侧 fetch 纪律），allow_paths 白名单；
 //   - negative_follow：结构化负向前置（anchor 命中后不得紧跟 forbid_follow 前缀）
 //     ——RE2 不支持 (?!...)，前瞻语义以此字段表达；
-//   - thresholds.scan_roots：超长文件清单（报告口径，不阻断）。
+//   - thresholds.scan_roots：超长文件清单 + god object 清单（方法数/类型）。
+//     max_file_lines 与 max_methods_per_type 为两条独立判据——
+//     「1026 行的装配函数」与「单类型 175 个方法」是形态完全不同的两类结构债，
+//     合并成一条阈值会互相掩盖。enforce=true 时超阈值即阻断。
 //
 // 正则契约：policy 内 pattern 一律 RE2 语法（Go regexp 原生）。
-// 违反任一阻断性规则 → 非零退出并列出全部违规；--report 只看超长清单。
+// 违反任一阻断性规则 → 非零退出并列出全部违规；--report 看全量清单。
 package main
 
 import (
@@ -40,13 +43,20 @@ type rule struct {
 }
 
 type thresholds struct {
-	MaxFileLines int      `yaml:"max_file_lines"`
-	ScanRoots    []string `yaml:"scan_roots"`
+	MaxFileLines      int      `yaml:"max_file_lines"`
+	MaxMethodsPerType int      `yaml:"max_methods_per_type"`
+	ScanRoots         []string `yaml:"scan_roots"`
+	// GodObjectScanRoots 单独列出：god object 判据**必须排除生成码**。
+	// biz/ 由 hz 生成，一个 API client 接口就挂 190 个方法——把它计入阈值，
+	// 真信号（Scheduler 175）会被生成噪音淹没，门禁随即失去意义。
+	GodObjectScanRoots []string `yaml:"god_object_scan_roots"`
+	Enforce            bool     `yaml:"enforce"`
 }
 
 type policyFile struct {
-	Rules      []rule     `yaml:"rules"`
-	Thresholds thresholds `yaml:"thresholds"`
+	Modules    []moduleDecl `yaml:"modules"`
+	Rules      []rule       `yaml:"rules"`
+	Thresholds thresholds   `yaml:"thresholds"`
 }
 
 type violation struct {
@@ -236,6 +246,120 @@ func countLines(path string) int {
 	return strings.Count(string(raw), "\n") + 1
 }
 
+// methodRe 匹配方法定义（排除普通函数与接口声明）：`func (recv T) Name(...)`
+var methodRe = regexp.MustCompile(`^func\s+\(([^)]*)\)\s+[A-Za-z_]\w*`)
+
+// godObjects 统计「同一类型挂了多少个方法」——god object 的机械判据。
+//
+// 为什么与 max_file_lines 并列：大文件不等于大对象。宿主仓实测同时存在
+// `runApp`（1026 行单函数）与 `Scheduler`（单类型 175 个方法）两类债，形态完全不同。
+// 方法数超阈值意味着该类型同时承担过多关注点——任何一次改动的影响面评估都要在它的
+// 方法全集上进行，而这个数**可自动发现**，不必等人 review 才发现。
+//
+// 判据：形如 `func (recv T)` 的方法定义按接收者基类型名聚合；跳过 _test.go 与隐藏残留。
+func godObjects(root string, scanRoots []string, limit int) []struct {
+	name  string
+	count int
+} {
+	type bucket struct {
+		count int
+	}
+	counts := map[string]*bucket{}
+	for _, sr := range scanRoots {
+		base := filepath.Join(root, sr)
+		info, err := os.Stat(base)
+		if err != nil {
+			continue
+		}
+		visit := func(p string) {
+			if !strings.HasSuffix(p, ".go") || strings.HasSuffix(p, "_test.go") {
+				return
+			}
+			// 与 Go 工具链同口径：忽略 `.` / `_` 前缀文件（不参与编译的文件，
+			// 不应被门禁统计，否则工具残留会虚增 god object 方法数）。
+			if bn := filepath.Base(p); strings.HasPrefix(bn, ".") || strings.HasPrefix(bn, "_") {
+				return
+			}
+			raw, err := os.ReadFile(p)
+			if err != nil {
+				return
+			}
+			for _, line := range strings.Split(string(raw), "\n") {
+				m := methodRe.FindStringSubmatch(line)
+				if m == nil {
+					continue
+				}
+				// 捕获组是完整接收者列表，形态有二：
+				//   (s *Scheduler) / (svc  SessionSvc)  → 「变量名 类型」，取第 2 段
+				//   (Manager[T])                          → 仅类型名，取第 1 段
+				// 直接截断会得到变量名（如 s）而非类型名——god object 会全部误聚到
+				// 同一个名字上（实测曾把 8964 个方法聚成 "p"），故必须按空白分段取类型。
+				fields := strings.Fields(m[1])
+				var recv string
+				switch {
+				case len(fields) >= 2:
+					recv = fields[1]
+				case len(fields) == 1:
+					recv = fields[0]
+				default:
+					continue
+				}
+				recv = strings.TrimPrefix(recv, "*")
+				recv = strings.TrimPrefix(recv, "[]")
+				if i := strings.IndexByte(recv, '['); i > 0 { // 泛型 Manager[T] → Manager
+					recv = recv[:i]
+				}
+				if recv == "" {
+					continue
+				}
+				b := counts[recv]
+				if b == nil {
+					b = &bucket{}
+					counts[recv] = b
+				}
+				b.count++
+			}
+		}
+		if !info.IsDir() {
+			visit(base)
+			continue
+		}
+		_ = filepath.WalkDir(base, func(p string, d os.DirEntry, err error) error {
+			if err != nil {
+				return nil
+			}
+			if d.IsDir() {
+				name := d.Name()
+				if name == "node_modules" || name == "dist" || strings.HasPrefix(name, ".") {
+					return filepath.SkipDir
+				}
+				return nil
+			}
+			visit(p)
+			return nil
+		})
+	}
+	var hits []struct {
+		name  string
+		count int
+	}
+	for name, b := range counts {
+		if b.count > limit {
+			hits = append(hits, struct {
+				name  string
+				count int
+			}{name, b.count})
+		}
+	}
+	sort.Slice(hits, func(i, j int) bool {
+		if hits[i].count != hits[j].count {
+			return hits[i].count > hits[j].count
+		}
+		return hits[i].name < hits[j].name
+	})
+	return hits
+}
+
 func main() {
 	reportOnly := len(os.Args) > 1 && os.Args[1] == "--report"
 	root, err := repoRoot()
@@ -282,14 +406,81 @@ func main() {
 			fmt.Printf("✅ %s\n", r.ID)
 		}
 	}
-	if reportOnly && len(p.Thresholds.ScanRoots) > 0 {
-		limit := p.Thresholds.MaxFileLines
-		if limit == 0 {
-			limit = 1200
+	// ── 包间依赖方向门禁（modules[].requires 的执行体，AST 判定）──
+	//
+	// 放在 rules 之后：rules 是逐条 import 禁令，modules 是模块间的拓扑声明，
+	// 后者粒度更粗。两者都绿才算通过。
+	depViolations, err := dependencyViolations(root, p.Modules)
+	if err != nil {
+		// 声明自身不合法 = policy 解析失败，非零退出，不静默降级。
+		// 静默降级会让「这张拓扑表没人看」这件事重新变成静默的。
+		fmt.Fprintln(os.Stderr, "archcheck: 依赖方向门禁:", err)
+		os.Exit(2)
+	}
+	if len(depViolations) > 0 {
+		failed = true
+		fmt.Printf("❌ module-dependency-direction：模块间依赖越界（modules[].requires）\n")
+		total := len(depViolations)
+		shown := depViolations
+		if total > 20 {
+			shown = shown[:20]
 		}
-		fmt.Printf("\n── 超长文件清单（>%d 行，报告口径）──\n", limit)
-		for _, h := range longFilesReport(root, p.Thresholds.ScanRoots, limit) {
-			fmt.Printf("  %5d  %s\n", h.n, h.path)
+		for _, v := range shown {
+			text := v.text
+			if r := []rune(text); len(r) > 140 {
+				text = string(r[:140])
+			}
+			fmt.Printf("   %s:%d: %s\n", v.path, v.line, text)
+		}
+		if total > len(shown) {
+			fmt.Printf("   …另有 %d 处\n", total-len(shown))
+		}
+	} else {
+		fmt.Printf("✅ module-dependency-direction\n")
+	}
+
+	// ── 结构阈值门禁（超长文件 + god object）──
+	th := p.Thresholds
+	limit := th.MaxFileLines
+	if limit == 0 {
+		limit = 1200
+	}
+	var thHits int
+	if len(th.ScanRoots) > 0 {
+		if longs := longFilesReport(root, th.ScanRoots, limit); len(longs) > 0 {
+			thHits += len(longs)
+			fmt.Printf("\n── 超长文件清单（>%d 行）──\n", limit)
+			shown := longs
+			if !reportOnly && len(shown) > 10 {
+				shown = shown[:10]
+			}
+			for _, h := range shown {
+				fmt.Printf("  %5d  %s\n", h.n, h.path)
+			}
+			if len(longs) > len(shown) {
+				fmt.Printf("  …另有 %d 处（--report 看全量）\n", len(longs)-len(shown))
+			}
+		}
+		if th.MaxMethodsPerType > 0 {
+			godRoots := th.GodObjectScanRoots
+			if len(godRoots) == 0 {
+				godRoots = th.ScanRoots // 未单独配置时回退（会含生成码，仅作兜底）
+			}
+			if gods := godObjects(root, godRoots, th.MaxMethodsPerType); len(gods) > 0 {
+				thHits += len(gods)
+				fmt.Printf("\n── god object 清单（>%d 方法/类型，已排除生成码）──\n", th.MaxMethodsPerType)
+				for _, g := range gods {
+					fmt.Printf("  %5d  %s\n", g.count, g.name)
+				}
+			}
+		}
+		if thHits > 0 {
+			if th.Enforce {
+				failed = true
+				fmt.Printf("\n⚠ 结构阈值超限 %d 项：先清偿或显式上调阈值再提交。\n", thHits)
+			} else {
+				fmt.Printf("\n结构阈值报告口径，不阻断（enforce=false，超限 %d 项）。\n", thHits)
+			}
 		}
 	}
 	if failed {

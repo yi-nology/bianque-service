@@ -24,6 +24,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"sync"
@@ -46,6 +47,27 @@ const (
 	aibotCmdCallback  = "aibot_msg_callback"
 	aibotCmdSendMsg   = "aibot_send_msg"
 )
+
+// ErrAibotAuth 企微智能机器人认证失败（网关 errcode 非零）。
+//
+// # 为什么要有这个哨兵（批次三百五十三）
+//
+// 此前这条事实**只以文案形态存在**：生产点拼 "认证失败 errcode=%d msg=%s"，
+// 消费点用 strings.Contains(err.Error(), "认证失败 errcode=") 反解。同一仓内
+// 往返靠文本传类型——文案一改（改措辞、换分隔符、加前缀）判定就静默失效，
+// 而失效形态是「认证失败不再被识别」：连续认证失败计数不增长 → 退避重连一直
+// 重试到凭证被吊销也不终态显形。
+//
+// 判据改由类型承载：生产点发哨兵，消费点 errors.Is。**错误文案逐字不变**
+// （对外可见的诊断信息一字不改），只把判定面从文本换成 error 链。
+//
+// errcode 本身要保留在消息里（排障需要），但它**只供人读**，不再承担判定的职责。
+var ErrAibotAuth = errors.New("aibot 认证失败")
+
+// aibotAuthError 造一个带 errcode 的认证错误（哨兵 + 上下文）。
+func aibotAuthError(code int, msg string) error {
+	return fmt.Errorf("%w: errcode=%d msg=%s", ErrAibotAuth, code, msg)
+}
 
 // aibotFrame 网关帧（官方协议 op 无、cmd/headers/body/errcode 形态）。
 type aibotFrame struct {
@@ -113,7 +135,14 @@ func aibotAuth(conn *websocket.Conn, botID, botSecret string, deadline time.Time
 			continue // 非本请求应答（乱序推送）
 		}
 		if resp.ErrCode != 0 {
-			return fmt.Errorf("errcode=%d msg=%s", resp.ErrCode, resp.ErrMsg)
+			// 发哨兵（判定面=error 链）。
+			//
+			// 顺带修掉一处**漏判**：此前此处拼的是 "errcode=%d msg=%s"，**没有**
+			// "认证失败" 前缀，而消费侧判的是 strings.Contains(err.Error(), "认证失败
+			// errcode=")——于是这条路径产出的认证失败**判不出来**。文本判定的漏判
+			// 形态是静默的：与它同名的另一处（读循环里的认证应答）判得出来，
+			// 于是「有时认得出有时认不出」的表现被当成偶发，没人去查。
+			return aibotAuthError(resp.ErrCode, resp.ErrMsg)
 		}
 		return nil
 	}
@@ -188,9 +217,12 @@ func (w *WecomAibotChannel) Start(ctx context.Context, handler func(InboundMessa
 	}
 }
 
-// isAibotAuthErr 认证类错误判定（errcode 信封在错误文案里，按前缀识别）。
+// isAibotAuthErr 认证类错误判定（读 error 链的哨兵，不看文案）。
+//
+// 批次三百五十三：此前是 strings.Contains(err.Error(), "认证失败 errcode=")——
+// 同仓内用文本往返传类型，文案一改判定即静默失效。改判 ErrAibotAuth 哨兵。
 func isAibotAuthErr(err error) bool {
-	return err != nil && strings.Contains(err.Error(), "认证失败 errcode=")
+	return err != nil && errors.Is(err, ErrAibotAuth)
 }
 
 // runSession 一次连接全生命周期：拨号 → 认证 → 心跳协程 + 读循环（看门狗/分发/
@@ -264,7 +296,8 @@ func (w *WecomAibotChannel) runSession(ctx context.Context, handler func(Inbound
 		case strings.HasPrefix(f.Headers.ReqID, aibotCmdSubscribe):
 			// 认证应答（重连会话期不应出现；errcode 非零按认证失败上报）
 			if f.ErrCode != 0 {
-				return fmt.Errorf("认证失败 errcode=%d msg=%s", f.ErrCode, f.ErrMsg)
+				// 发哨兵（判定面=error 链），errcode 只留在消息里供人读。
+				return aibotAuthError(f.ErrCode, f.ErrMsg)
 			}
 		case f.Cmd == aibotCmdCallback:
 			w.dispatch(f, handler)

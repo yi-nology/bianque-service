@@ -153,6 +153,115 @@ token 数、行号、PID、端口里出现 3 位数字是常态。
 - UNIQUE 那条类型化会把 **driver 实现耦合进业务层**（credentials/service 直接 import
   sqlite 驱动），架构上是**倒退**；正解是方言吸收下沉到 repo 层单一谓词，属独立批次。
 
+## 错误链优先：判定面先读链、再读文本（2026-10-19 批次三百五十四实弹）
+
+`dispatchErrorClass`（`internal/engine/scheduler/dispatch.go`）此前签名是
+`dispatchErrorClass(errMsg string)`——**只认文本**。而它的输入是 runner 层用 `%w`
+逐层包裹过来的错误，**链是完整的**。链在，判定却把它拍平了——这就是上一节
+「病根二」的消费侧症状。
+
+现改为两级，**顺序不可调换**：
+
+1. **error 链**：`toolfail.Classify(err)`（harness 包，**零文本匹配**——只走
+   `errors.As` 链上已有的 `*Failure` / 错误自报 `Retryable`，与 `errors.Is` 哨兵集）；
+2. **文本兜底**：链上判不出类型时的旧逻辑，**逐字未动**。
+
+**文本兜底必须留**——现阶段本仓的传输层错误大多还没有类型（生产者多在 mcpkit
+等外仓，且 `errorAsObservation` 把业务失败降级成文本观察），只留链判定会让真实
+瞬态全落 `ClassUnknown`，跨域兜底整体失效。生产者普遍给型之后才可收掉兜底。
+
+**顺带修掉「改派噪声污染判定面」**：同域改派失败用
+`fmt.Errorf("%w（已同域改派 %s 仍失败）", ...)` 把说明拼进错误消息，于是第二次
+判定读到的文本里混着编排噪声——噪声含「权限/拒绝」会把瞬态误判 fatal（跨域兜底
+被错误抑制），含「连接」会把 fatal 误判 transient（白烧一次跨域改派 = 额外 LLM
+调用与配额）。**判定面只认首次失败的原始错误**，改派说明只进事件与最终消息。
+
+## 文本往返传类型：同仓内也要发哨兵（2026-10-19 批次三百五十四实弹）
+
+企微 aibot 的认证失败此前是「生产点拼文案 + 消费点 `strings.Contains` 反解」——
+**同仓内用文本往返传类型**。更值一提的是：**两处生产点的文案不同**——握手那处
+拼的是 `errcode=%d msg=%s`（**没有**「认证失败」前缀），消费侧判的却是
+`"认证失败 errcode="`，于是它产出的认证失败**根本判不出来**。
+
+**文本判定的漏判形态是静默的**：与它同名的另一处判得出来，于是表现成「有时认得
+出有时认不出」，被当成偶发，没人去查。**两处生产点文案不一致 = 至少有一处漏判**，
+这是文本判定的固有形态，与「裸数字误命中」是同一族的病。
+
+修法：新增 `ErrAibotAuth` 哨兵 + `aibotAuthError(code, msg)`，生产点发哨兵
+（errcode 仍留在消息里供人排障，**只是不再承担判定职责**），消费点改 `errors.Is`。
+**对外错误文案一字未改**——判定面从文本换成 error 链，可见信息不变。
+
+**推论**：本仓任何「生产点拼文案 / 消费点反解文案」的写法都该被当作技术债看，
+即便只有一处生产点——**只有一处时它今日判得出，散文一改就静默失效**。
+
+## 门禁的声明必须被执行体接上（2026-10-19 批次三百五十四实弹）
+
+本仓 `docs/architecture-policy.yaml` 的 `modules` 段逐模块登记
+`{id, roots, requires}`，`requires` 是「允许依赖哪些模块」的依赖拓扑声明。
+**此前本仓 archcheck 只执行 `rules` 段**——`requires` 连内存都没进，那份拓扑表
+是**死条文**。
+
+死条文的失效形态与文本判定同族：**可以任意漂移而不报警**。实测漂移面：
+
+- roots 指着 **6 个已迁走的包**（internal/netguard / spill / pii / eventbus /
+  protocol / dispatch——能力已下沉 agent-harness）；
+- requires 引用着早已归零的 **agentkit** 门面仓；
+- engine 的 requires **漏了 6 个它实际依赖的模块**（repo / mcpclient / metrics /
+  search / skills / executors）。
+
+**「声明漂移无人知」正是这张表没被执行的可观测后果**——机制迁走了，声明留在原地
+没人报错，下一个人照着它理解架构就会理解错。
+
+现接上执行体（`cmd/archcheck/deps.go`，AST 判定）：
+
+- `requires` 列本仓模块 id，或 `ext:<前缀>` 形式的外部包声明；
+- **矩阵四域**（oekit / oagentkit / yi-nology）**必须逐条声明**——这几域正是本仓
+  模块边界的依据（engine 不得依赖 service、memstore 是 agent-memory 的唯一入口、
+  llm 不得依赖 engine…）；标准库与普通第三方库默认放行；
+- **声明自身不合法一律 policy 解析失败非零退出**（写错一个 id 会让「这条依赖是否
+  被允许」变成永远为假的判定，静默降级会让洞重新变静默）；
+- **反向验证已做**：8 个用例含 2 个「坏实现会红」，另在实仓注入探针实跑验证
+  （注入 llm→service 违规被精准抓到，清理后复绿）。
+
+**过程中的两个自测教训**（写下来防重复）：
+
+- **前缀裸匹配会顺带放行别的域**：`github.com/oekit` 的声明若用裸
+  `strings.HasPrefix`，会顺带放行 `github.com/oagentkit`。判据必须是 **org 段完全
+  相等** + `p+"/"` 边界。**一条被静默放宽的声明等于没有声明**。
+- **断言写反的用例照样绿**：`extAllowed` 返回 true = 放行，我第一版断言写成
+  `if extAllowed(...) { t.Fatal("应放行") }`——把放行当成了失败条件。**反向验证
+  本身也要盯**：断言方向错了，它会绿着给你假的安心感。
+
+**推论（留给下轮）**：本仓 harness 侧 `cmd/archcheck` 已把 `modules[].requires`
+做成可执行，但**锁在 `package main` 里不可导入**——已提 harness#7 要求下沉为
+可导入包。宿主仓的 `requires` 命名体系与 harness 的「只认已登记模块 id」不兼容
+（宿主写的是外仓包名），下沉时需一并解决跨仓依赖的命名表达。
+
+## 侦察报告的结论必须实测复核（2026-10-19 批次三百五十四实弹）
+
+本轮派了两路只读侦察做「本仓 × 四外仓」的重复面盘点。**两路报告里各有一条结论
+是错的**，差点据此改代码：
+
+1. 「`run_program` 的程序内 `host.<tool>()` 绕过全部门禁」——**不成立**。本仓门禁
+   在**工具装饰链**层（`wrapMCPTool` 里的 `WithAuditGate`），而 `ptcTableFrom` 的
+   Run 闭包调的是**已包装**的 `it.InvokableRun`，审计门在内。harness 的
+   `ptc.Options.Stages` 是 ptc **自身**的门禁机制，与本仓不在同一层——接它等于
+   改装配形态，是行为面变更。
+2. 「agent-memory 的 `storage/postgres` 引了未声明的 lib/pq，是上游缺陷」——
+   **不成立**。go.mod 确有 `lib/pq v1.10.9`，是**沙箱离线缓存没预取**导致
+   `go build` 报错。**联网重跑即绿**。
+
+**教训**：只读侦察的产出是**线索**，不是**结论**。线索的价值在于指出「这里值得
+看」，而「这里确实有问题」这一步必须由**实跑**给出——
+
+- 读源码时**沿调用链一路读到装配点**（本例一路读到 `wrapMCPTool` 才看清门禁
+  在链内）；
+- 疑似上游缺陷先**在自己环境复现**（本例联网重跑就消解了）；
+- **沙箱环境的失败不等于上游的缺陷**——离线、缺缓存、路径拦截都会造出假信号。
+
+**推论**：派子代理做侦察可以省大量 context，但**结论要自己复核**。据未复核的
+结论改代码，是把「代理的判断力」当成自己的——本轮两次都靠复核拦下。
+
 ## god object 分解：搬实现 ≠ 降数（2026-10-18 批次三百五十一实弹，收官见下节）
 
 `Scheduler` 从 **166 方法降到 49**，跌破 `max_methods_per_type=60` 门禁——**god object
@@ -217,21 +326,24 @@ pressureMonitor 6 / compactor 6 / publisher 5 / adjudicator 5。Scheduler 余下
 - 反过来，本仓任何 `replace`/依赖面变更也会打断对方——**改依赖前先看 `../agent-harness`
   的 `git status`**，它有未提交改动就说明对方正在发版中，此时别在本仓做依赖面实验。
 
-## HEAD 独立构建不过：工作树绿 ≠ HEAD 绿（2026-10-19 实测）
+## HEAD 独立构建：工作树绿 ≠ HEAD 绿（2026-10-19 实测，**已恢复**）
 
-**先说结论**：本仓 `master` 的 HEAD 目前**单独 checkout 出来是编译不过的**，工作树
-才绿。动本仓前必须知道这件事，否则会把「HEAD 坏了」误判成自己改坏的。
+**先说结论**：本仓 HEAD 曾在 2026-10-19 **单独 checkout 出来编译不过**（工作树才绿），
+**已于同日修复**——`7620f504` 把往届会话的在制品补提交后，干净 worktree 单独
+checkout HEAD = build 0 + 全量 go test exit 0 + archcheck 10/10。
 
-**两处独立成因（都属往届会话的在制品，不是回归）**：
+**当时的两处成因（都属往届会话的在制品，不是回归）**，现均已闭合：
 
 1. `internal/engine/scheduler`：god object 分解（批次三百五十一）新增的
    `flow_engine.go` / `contract_adapter.go` 等文件**未提交**，而已跟踪的
    `model_profile.go` / `usage.go` 引用它们 → `undefined: flowEngine`。
+   **已随 `7620f504` 落定**。
 2. `internal/service` 四处 `github.com/oekit/pkg/uidgen` 旧导入路径：
    `oekit/pkg` v0.15.1 里 uidgen 已迁到该模块的 `kitx/uidgen` 子目录，旧路径在
    这个版本**不存在**。**已于 2026-10-19 修掉并提交**（129c6c03，每文件一行 import）。
 
-**怎么验 HEAD 到底能不能独立构建**（不要只在工作树里 build）：
+**教训仍然有效**：工作树绿**不能**证明 HEAD 绿——并行会话的在制品就躺在工作树里，
+没提交的部分 HEAD 看不到。**怎么验 HEAD 到底能不能独立构建**（不要只在工作树里 build）：
 
 ```bash
 # worktree 必须与本仓同父目录——go.mod 里的 replace ../agent-harness 相对解析
@@ -240,9 +352,12 @@ cd ~/my_project/bq-verify && GOFLAGS=-mod=mod GOPROXY=off CGO_ENABLED=0 \
   GOMODCACHE=~/my_project/bianque/.gomodcache-mavis go build ./...
 ```
 
-**纪律**：本仓工作树长期有**往届会话的未提交在制品**（2026-10-19 实测 290 个文件），
-提交时**只 `git add <具体路径>`**，且**默认不提交它们**——那是并行会话的活，
-卷进来会把半成品固化进历史。代价就是 HEAD 可能编译不过（当前即如此）。
+**提交纪律（更严了一档）**：本仓长期有**并行会话的未提交在制品**。提交时
+**只 `git add <具体路径>`**，且**默认不提交它们**——那是并行会话的活，卷进来会把
+半成品固化进历史。**判据是修改时刻，不是目录也不是文件类型**：最近若干分钟被动过的
+文件=在途，不提交。但要**逐个验证排除后是否仍能编译**——若某文件与前序在制品
+**同文件不可分**（本轮 `dispatch.go` 即如此：既有前序下沉改动、又有对方新改造，
+排除它整个提交集编译不过），则**按当前绿树状态纳入**并在提交信息里写明理由。
 
 
 
@@ -276,10 +391,13 @@ cd ~/my_project/bq-verify && GOFLAGS=-mod=mod GOPROXY=off CGO_ENABLED=0 \
   - `budget`：唯一真重叠是 `pressure.go` 的窗口/压力判定，但 `Classify` 与本仓三处
     **语义相反**（`capacity<=0` 判 Critical vs 本仓关闭、85% 一档 vs 75/90 两档、
     `Report` 拒绝 provider 回填 vs 本仓「取大」）——属行为变更，不是重构。
-  - `toolfail`：唯一同构面是 `dispatchErrorClass`，但它吃错误**字符串**（且混进
-    「已同域改派 X 仍失败」累积噪声）；`Classify` 走 error 链，而本仓无任何生产者发出
-    分类错误（`tools_plane.go` 的 `errorAsObservation` 已把业务失败降级为文本观察），
-    直接换会让瞬态跨域兜底全判 unknown 而失效。**先改生产者才是正解，顺序反了是净负**。
+  - `toolfail`：**判定面已改（批次三百五十四更正）**。旧结论说它「吃错误字符串」
+    ——那是 **v0.2.0 之前**的形态。v0.3.2 的 `toolfail.Classify` **全程走 error 链**
+    （`errors.As` 取链上 `*Failure` / 错误自报 `Retryable`，`errors.Is` 查哨兵集），
+    **零文本匹配**，正是本仓需要的形态。本轮已接：**`dispatchErrorClass` 改为
+    error 链优先、文本兜底**（链上判不出才回落旧文本逻辑）。**业务失败面仍不落
+    toolfail**（`errorAsObservation` 的降级语义必须保留，见上），接的只是
+    **改派分类**这一个消费点。
   - `offload`：附件 consumed 一次性语义已实现等效卸载（批次二百八十一已定性），落点要
     等多模态图片进上下文那天。
   - `checkpoint`：本仓链是**含并行分支的 DAG**，`BuildPlan` 的「线性连续前缀可信」模型
@@ -288,12 +406,34 @@ cd ~/my_project/bq-verify && GOFLAGS=-mod=mod GOPROXY=off CGO_ENABLED=0 \
   - 但**判定式可以单独借**：`AnomalyDoneNotInGraph`（已完成项不在图内）已落地到
     `chain_resume.go` 的陈旧锚点裁剪，复用本仓既有的 `walkChainPaths` 走全量 path。
 
-## 依赖矩阵：oekit + oagentkit 双矩阵对齐（2026-10-18）
+## 依赖矩阵：oekit + oagentkit 双矩阵对齐（2026-10-18，版本基线 2026-10-19 更新）
 
 两份机器可读清单是依赖面的**权威版本源**，改依赖前先查它们，别凭记忆：
 `https://oekit.github.io/versions.json` / `https://oagentkit.github.io/versions.json`
 （各自 llms.txt 是人读版，含 breakingIndex）。
 
+- **⚠️ 矩阵的 `breakingIndex` 不可信（2026-10-19 批次三百五十四实测）**：
+  - oekit 侧：**24 个模块里 5 个模块、15 条** CHANGELOG 已标注的 Breaking **没进
+    breakingIndex**（registry v0.4.0 的包路径重组、nns v0.4.0 的包提升、tracing
+    v0.2.0 的包删除与改名、logx v0.7.0 的签名变更）——已提 matrix-tools#31。
+  - oagentkit 侧：**13 个模块的 breakingIndex 全是空数组**，且
+    `packages[].importPath` 登记的是**变更前旧路径**（`llm` 登记
+    `github.com/oagentkit/llm/llm`，而 v0.9.0 已改为 `github.com/oagentkit/llm`）
+    ——机器读到的就是错的，已提 matrix-tools#15。
+  - **升版前必读各模块 CHANGELOG 的 `### Breaking` 段**，不能只看矩阵。踩过的坑：
+    升 `registry`/`nns` 后直接构建断裂，报错是
+    `no required module provides package github.com/oekit/registry/registry`
+    ——**报错完全不提真正原因**（真正原因是包路径重组），连带升 middleware/
+    bootstrap/hertz/nns 才通。
+- **基线已追平到矩阵 latest（2026-10-19 批次三百五十四，14 个模块零代码改动）**：
+  agent-harness v0.3.2 + oekit 11 个（metrics v0.1.8 / tracing v0.2.3 /
+  registry v0.4.2 / gormx v0.6.1 / network v0.5.5 / timertask v0.1.10 /
+  middleware v0.12.1 / bootstrap v0.6.3 / bootstrap-nacos v0.3.3 / hertz v0.7.1 /
+  nns v0.4.3）+ oagentkit 3 个（queue v0.6.0 / skillkit v0.8.0 / rag v0.8.0）。
+  **`agent-harness` 的 require 行此前与实际编译面脱节**：go.mod 写 v0.2.0，但
+  `replace => ../agent-harness` 指向本地工作树，实际编的一直是 v0.3.2——
+  **声明与事实脱节会让 `go list -m` 说谎**。改 require 版本号时注意：本地 replace
+  下版本号只影响声明，不影响解析。
 - **`git.enjoye.top/enjoydream/agentkit` 已归零**（2026-10-18 批次三百四十五）：
   该门面仓在 oagentkit 侧已降级为「兼容门面，v1.x 后退役，新代码不要引」。
   本仓 14 个包 110 处引用改写到 10 个 oagentkit 模块（agent/guardx/llm/mcpkit/

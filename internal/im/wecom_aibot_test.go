@@ -8,6 +8,8 @@ package im
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -227,5 +229,37 @@ func TestWecomAibotChannelLoop(t *testing.T) {
 	case <-done:
 	case <-time.After(5 * time.Second):
 		t.Fatal("Start 未随 ctx 退出")
+	}
+}
+
+// TestIsAibotAuthErrBySentinel 认证判定读 error 链的哨兵，不看文案（批次三百五十三）。
+//
+// 回归保护三件事：
+//  1. 生产点发的哨兵能被 errors.Is 认出（判定面=链）。
+//  2. **文案无关**：错误消息里没有「认证失败」字样时依然判得出——这是本次改造
+//     的核心收益（此前两处生产点文案不同：读循环的带「认证失败 errcode=」前缀，
+//     握手的不带，于是后者被漏判）。
+//  3. 无关错误不误判。
+func TestIsAibotAuthErrBySentinel(t *testing.T) {
+	// 生产点 aibotAuthError 发出的哨兵（含 errcode 供人读）。
+	err := aibotAuthError(95001, "invalid credential")
+	if !isAibotAuthErr(err) {
+		t.Fatalf("哨兵错误应判为认证失败: %v", err)
+	}
+	// 链上包裹后仍判得出（外层 %w 包装不破坏判定）。
+	if !isAibotAuthErr(fmt.Errorf("外层上下文: %w", err)) {
+		t.Fatal("包裹后仍应判为认证失败")
+	}
+	// 文案无关性：把消息换成不含「认证失败」四字的内容，判定不变。
+	plain := fmt.Errorf("%w: errcode=95001 msg=invalid", ErrAibotAuth)
+	if !isAibotAuthErr(plain) {
+		t.Fatal("判定不应依赖文案关键词")
+	}
+	// 无关错误不误判。
+	if isAibotAuthErr(errors.New("连接超时")) {
+		t.Fatal("无关错误不应判为认证失败")
+	}
+	if isAibotAuthErr(nil) {
+		t.Fatal("nil 不应判为认证失败")
 	}
 }

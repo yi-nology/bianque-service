@@ -203,3 +203,15 @@ const (
 	MemorySubjectCluster = "cluster"
 	MemorySubjectGlobal  = "global"
 )
+
+// 记忆事实卡类别（bq_memory_atom.kind，批次八十）：fact 稳定事实（该对象一贯如此）；
+// decision 已执行过的决策；preference 偏好与约定。
+//
+// 注意：这一维是**宿主概念**，agent-memory 内核的 types.AtomCard 里没有它——
+// 内核不认识宿主领域概念。适配层（internal/memstore）在读回时保留它，写入内核
+// 产出的新卡时记 fact。
+const (
+	MemoryAtomKindFact       = "fact"
+	MemoryAtomKindDecision   = "decision"
+	MemoryAtomKindPreference = "preference"
+)

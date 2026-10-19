@@ -1,0 +1,402 @@
+// audit_svc 管理操作审计面（批次二百六十六，企业级 P0；spec
+// docs/superpowers/specs/2026-10-10-enterprise-p0-design.md §①）。
+//
+// 与既有两套留痕的分工：bq_access_log=HTTP 行为面（中间件自动、30 天）；
+// bq_event=运行过程面（PublishEvent，会被 events.retention_days 清扫）；
+// 本面=管理动作面（谁在何时对什么管理资源做了什么），防篡改哈希链、
+// append-only、缺省永保留、可外发 SIEM（webhook HMAC / syslog RFC5424）。
+//
+// 注入惯例：各被埋点 svc 持 SetAudit(*AuditSvc) setter；nil 接收者全方法
+// no-op（未装配/关闭时埋点调用零开销零 nil 判断负担）。
+package audit
+
+import (
+	"bytes"
+	"context"
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"os"
+	"regexp"
+	"strconv"
+	"time"
+
+	"github.com/oagentkit/guardx/logredact"
+	"gorm.io/gorm"
+
+	"git.enjoye.top/enjoydream/bianque/internal/metrics"
+
+	"git.enjoye.top/enjoydream/bianque/internal/model"
+	"git.enjoye.top/enjoydream/bianque/internal/repo"
+	"git.enjoye.top/enjoydream/bianque/internal/service/common"
+	"github.com/yi-nology/agent-harness/netguard"
+	"github.com/yi-nology/agent-harness/pii"
+)
+
+// 动作词表（单源常量；域.资源.动作 三段式，SIEM 侧按前缀路由规则）。
+const (
+	AuditSettingsGovUpdate         = "settings.governance.update"
+	AuditSettingsLLMUpdate         = "settings.llm.update"
+	AuditSettingsModelPolicyUpdate = "settings.model_policies.update"
+
+	AuditAuthLogin          = "auth.login"
+	AuditAuthLoginFailed    = "auth.login_failed"
+	AuditAuthOidcLogin      = "auth.oidc_login"
+	AuditAuthRegister       = "auth.register"
+	AuditAuthPasswordChange = "auth.password_change"
+
+	AuditUserInviteCreate = "user.invite.create"
+	AuditUserInviteRevoke = "user.invite.revoke"
+	AuditUserRoleSet      = "user.role.set" // 批次二百六十七
+	AuditUserExport       = "user.export"   // 批次二百六十八
+	AuditUserErase        = "user.erase"    // 批次二百六十八
+
+	AuditCredentialCreate = "credential.create"
+	AuditCredentialUpdate = "credential.update"
+	AuditCredentialDelete = "credential.delete"
+	AuditCredentialEnable = "credential.enable"
+	AuditCredentialScope  = "credential.scope"
+	AuditCredentialUse    = "credential.use"
+
+	AuditApprovalSettle = "approval.settle" // 决策/超时/取消统一出口（settle 单点），终态在 detail.status
+
+	AuditPluginInstall   = "plugin.install"
+	AuditPluginUpgrade   = "plugin.upgrade"
+	AuditPluginUninstall = "plugin.uninstall"
+	AuditPluginEnable    = "plugin.enable"
+	AuditPluginDisable   = "plugin.disable"
+
+	AuditTeamCreate     = "team.create"
+	AuditTeamUpdate     = "team.update"
+	AuditTeamDelete     = "team.delete"
+	AuditTeamMemberAdd  = "team.member.add"
+	AuditTeamMemberDel  = "team.member.remove"
+	AuditTeamMemberRole = "team.member.role"
+)
+
+// AuditForwardCursorKey 外发游标的 bq_setting 键（多副本共享、重启续传）。
+const AuditForwardCursorKey = "audit.forward.cursor"
+
+// auditSensitiveKeyRe 敏感键名面（logredact 值模式之外的第二层纵深防御：
+// RedactValue 只打码 "password=xxx" 类字符串形态，map 裸值 {"password":"x"}
+// 不含模式无从命中——审计链永久留存+外发 SIEM，脱敏必须比过程日志更严）。
+var auditSensitiveKeyRe = regexp.MustCompile(
+	`(?i)(password|passwd|secret|token|api_?key|access_?key|private_?key|credential)`)
+
+// redactAuditDetail 递归键名脱敏：命中敏感键即整值打码（值形态无关），嵌套
+// map/slice 下探。与 logredact.RedactValue（值模式）叠加使用。
+func redactAuditDetail(v any) any {
+	switch t := v.(type) {
+	case map[string]any:
+		out := make(map[string]any, len(t))
+		for k, vv := range t {
+			if auditSensitiveKeyRe.MatchString(k) {
+				out[k] = "***"
+				continue
+			}
+			out[k] = redactAuditDetail(vv)
+		}
+		return out
+	case []any:
+		out := make([]any, len(t))
+		for i, vv := range t {
+			out[i] = redactAuditDetail(vv)
+		}
+		return out
+	default:
+		return v
+	}
+}
+
+// AuditEntry 一条审计记录的业务面（ID/链哈希由 repo 追加时补齐）。
+type AuditEntry struct {
+	Actor        string // 操作者身份（用户名/机器身份；空=系统自发）
+	Role         string // 操作者角色（可空——服务层不总持有请求角色）
+	Action       string // 动作词表常量
+	ResourceType string // setting|credential|approval|plugin|team|user|…
+	ResourceID   string
+	IP           string // 可空（服务层拿不到请求 IP 的点位留空，行为面由 access_log 补齐）
+	Detail       map[string]any
+}
+
+// AuditForwardConfig SIEM 外发配置（run.go 从 conf.Audit.Forward 映射——conf 侧是
+// 匿名结构体，service 不反向依赖其形状）。
+type AuditForwardConfig struct {
+	BatchSize     int
+	WebhookURL    string
+	WebhookSecret string
+	SyslogAddr    string
+	SyslogNetwork string // udp|tcp
+}
+
+// AuditSvc 管理操作审计服务（哈希链落库 + 查询 + 链校验 + SIEM 外发）。
+type AuditSvc struct {
+	db            *gorm.DB
+	retentionDays int // 0=永保留（缺省）；>0 时链头会被清扫截断（校验自动降级锚定语义）
+	fwd           AuditForwardConfig
+	http          *http.Client
+	host          string
+	warn          func(format string, args ...any)
+	// SkipOutboundGuard 测试缝（httptest 环回地址过不了 netguard；notifier 同款）。
+	SkipOutboundGuard bool
+}
+
+// NewAuditSvc 构造（fwd 零值=不外发，仅本地链；retentionDays 0=永保留）。
+func NewAuditSvc(db *gorm.DB, retentionDays int, fwd AuditForwardConfig) *AuditSvc {
+	host, _ := os.Hostname()
+	if host == "" {
+		host = "bianque"
+	}
+	if fwd.BatchSize <= 0 {
+		fwd.BatchSize = 200
+	}
+	if fwd.SyslogNetwork == "" {
+		fwd.SyslogNetwork = "udp"
+	}
+	return &AuditSvc{
+		db:            db,
+		retentionDays: retentionDays,
+		fwd:           fwd,
+		http:          &http.Client{Timeout: 5 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }},
+		host:          host,
+		warn:          func(format string, args ...any) {},
+	}
+}
+
+// GenesisAnchored 链校验是否含创世锚（未开保留清扫=链头完整，首行必须衔接创世锚；
+// 开了清扫则链头截断，校验自动从最早存活行起——verify 端点透出该语义）。
+func (s *AuditSvc) GenesisAnchored() bool { return s != nil && s.retentionDays <= 0 }
+
+// RetentionDays 保留窗口（background 清扫 job 读取；<=0=永保留不清扫）。
+func (s *AuditSvc) RetentionDays() int {
+	if s == nil {
+		return 0
+	}
+	return s.retentionDays
+}
+
+// SetWarn 注入告警日志（run.go 装配 logx；缺省吞——审计自身故障不得 panic 主链）。
+func (s *AuditSvc) SetWarn(fn func(format string, args ...any)) *AuditSvc {
+	if fn != nil {
+		s.warn = fn
+	}
+	return s
+}
+
+// Record 追加一条审计（同步落库，detached 5s ctx——审计不得随调用方请求取消而丢，
+// PublishEvent 同款语义）。落库失败打 WARN 不阻塞调用方：审计面故障降级为缺口可
+// 观测（WARN+链上 ID 跳号），不拖垮管理操作主流程。nil 接收者/无 db no-op。
+func (s *AuditSvc) Record(e AuditEntry) {
+	if s == nil || s.db == nil || e.Action == "" {
+		return
+	}
+	detail := e.Detail
+	if detail == nil {
+		detail = map[string]any{}
+	}
+	redacted, _ := logredact.RedactValue(detail).(map[string]any)
+	if redacted == nil {
+		redacted = map[string]any{}
+	}
+	// 第二层：键名脱敏（logredact 值模式打不到的 map 裸值形态）。
+	redacted, _ = redactAuditDetail(redacted).(map[string]any)
+	// 第三层：PII 价值面（批次二百七十八）——手机号/身份证与键名无关，价值模式
+	// 直接命中；审计链永久留存+SIEM 外发，个人信息必须比过程日志更严。
+	// 面=出口面（留痕+外发，给人看）；blocked 信号的处置理由见 pii_redact.go。
+	redacted, _ = common.PiiRedactValue(pii.SurfaceOutput, redacted).(map[string]any)
+	raw, err := json.Marshal(redacted)
+	if err != nil {
+		raw = []byte("{}")
+	}
+	row := &model.AuditLog{
+		Ts:           repo.NormalizeAuditTs(time.Now()),
+		Actor:        e.Actor,
+		Role:         e.Role,
+		Action:       e.Action,
+		ResourceType: e.ResourceType,
+		ResourceID:   e.ResourceID,
+		IP:           e.IP,
+		Detail:       raw,
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := repo.AppendAuditLog(ctx, s.db, row); err != nil {
+		s.warn("审计落库失败: action=%s actor=%s err=%v", e.Action, e.Actor, err)
+	}
+}
+
+// List 分页查询（admin 面消费）。
+func (s *AuditSvc) List(ctx context.Context, f repo.AuditLogFilter) ([]model.AuditLog, error) {
+	if s == nil || s.db == nil {
+		return nil, nil
+	}
+	return repo.ListAuditLogs(ctx, s.db, f)
+}
+
+// Verify 链校验。anchorGenesis=链头完整部署（未开保留清扫）时首行必须衔接创世锚；
+// 开了清扫的部署链头已截断，自动降级为「最早存活行起」（头行截断的防篡改对账靠
+// 外发 SIEM 侧游标连续性，本地链无法自证）。
+func (s *AuditSvc) Verify(ctx context.Context, fromID uint64, anchorGenesis bool) (repo.AuditVerifyResult, error) {
+	if s == nil || s.db == nil {
+		return repo.AuditVerifyResult{OK: true}, nil
+	}
+	return repo.VerifyAuditChain(ctx, s.db, fromID, anchorGenesis)
+}
+
+// Prune 保留期清扫（retentionDays<=0 no-op=永保留缺省语义）。
+func (s *AuditSvc) Prune(ctx context.Context, retentionDays int) {
+	if s == nil || s.db == nil || retentionDays <= 0 {
+		return
+	}
+	cut := time.Now().AddDate(0, 0, -retentionDays)
+	if n, err := repo.DeleteAuditLogsBefore(ctx, s.db, cut); err != nil {
+		s.warn("审计保留清扫失败: %v", err)
+	} else if n > 0 {
+		s.warn("审计保留清扫：回收 %d 条（窗口 %d 天，链头自此截断）", n, retentionDays)
+	}
+}
+
+// auditWireEvent 外发载荷行（JSON 字段名即 SIEM 对接契约，文档给 CEF 映射说明）。
+type auditWireEvent struct {
+	ID           uint64          `json:"id"`
+	Ts           string          `json:"ts"`
+	Actor        string          `json:"actor,omitempty"`
+	Role         string          `json:"role,omitempty"`
+	Action       string          `json:"action"`
+	ResourceType string          `json:"resource_type,omitempty"`
+	ResourceID   string          `json:"resource_id,omitempty"`
+	IP           string          `json:"ip,omitempty"`
+	Detail       json.RawMessage `json:"detail,omitempty"`
+	PrevHash     string          `json:"prev_hash"`
+	Hash         string          `json:"hash"`
+}
+
+func auditWireOf(row *model.AuditLog) auditWireEvent {
+	return auditWireEvent{
+		ID: row.ID, Ts: row.Ts.UTC().Format(time.RFC3339Nano),
+		Actor: row.Actor, Role: row.Role, Action: row.Action,
+		ResourceType: row.ResourceType, ResourceID: row.ResourceID, IP: row.IP,
+		Detail: row.Detail, PrevHash: row.PrevHash, Hash: row.Hash,
+	}
+}
+
+// ForwardOnce 外发一轮：游标（bq_setting）→ 取批 → 全 sink 发送 → 推进游标。
+// at-least-once：任一 sink 失败游标不动，下轮重发（SIEM 侧按 id 去重——载荷带
+// 链哈希，重复可自证同一事件）。返回本轮推进到的游标（未动=原值）。
+func (s *AuditSvc) ForwardOnce(ctx context.Context) (uint64, error) {
+	if s == nil || s.db == nil {
+		return 0, nil
+	}
+	if s.fwd.WebhookURL == "" && s.fwd.SyslogAddr == "" {
+		return 0, nil
+	}
+	cursor, err := s.loadCursor(ctx)
+	if err != nil {
+		return cursor, err
+	}
+	rows, err := repo.ListAuditLogsAfter(ctx, s.db, cursor, s.fwd.BatchSize)
+	if err != nil {
+		return cursor, err
+	}
+	if len(rows) == 0 {
+		return cursor, nil
+	}
+	events := make([]auditWireEvent, 0, len(rows))
+	for i := range rows {
+		events = append(events, auditWireOf(&rows[i]))
+	}
+	if s.fwd.WebhookURL != "" {
+		if err := s.sendWebhook(events); err != nil {
+			metrics.ObserveAuditForwardFailed("webhook")
+			return cursor, fmt.Errorf("audit webhook 外发失败: %w", err)
+		}
+	}
+	if s.fwd.SyslogAddr != "" {
+		if err := s.sendSyslog(events); err != nil {
+			metrics.ObserveAuditForwardFailed("syslog")
+			return cursor, fmt.Errorf("audit syslog 外发失败: %w", err)
+		}
+	}
+	last := rows[len(rows)-1].ID
+	if err := repo.PutSetting(ctx, s.db, AuditForwardCursorKey, strconv.FormatUint(last, 10)); err != nil {
+		return cursor, fmt.Errorf("audit 游标推进失败: %w", err)
+	}
+	return last, nil
+}
+
+func (s *AuditSvc) loadCursor(ctx context.Context) (uint64, error) {
+	v, err := repo.GetSetting(ctx, s.db, AuditForwardCursorKey)
+	if err != nil || v == "" {
+		return 0, err // 无游标=从未外发，从链头开始
+	}
+	n, err := strconv.ParseUint(v, 10, 64)
+	if err != nil {
+		return 0, fmt.Errorf("audit 游标损坏 %q: %w", v, err)
+	}
+	return n, nil
+}
+
+// sendWebhook 批量 POST（{"events":[…]}）；配置 secret 时带 HMAC-SHA256 签名头
+// X-Bianque-Signature: sha256=<hex(body)>——SIEM 侧验签防伪造注入。
+func (s *AuditSvc) sendWebhook(events []auditWireEvent) error {
+	body, err := json.Marshal(map[string]any{"events": events})
+	if err != nil {
+		return err
+	}
+	if !s.SkipOutboundGuard {
+		if err := netguard.CheckURL(s.fwd.WebhookURL, true, false); err != nil {
+			return fmt.Errorf("出站守卫拒绝: %w", err)
+		}
+	}
+	req, err := http.NewRequest(http.MethodPost, s.fwd.WebhookURL, bytes.NewReader(body))
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	if s.fwd.WebhookSecret != "" {
+		mac := hmac.New(sha256.New, []byte(s.fwd.WebhookSecret))
+		mac.Write(body)
+		req.Header.Set("X-Bianque-Signature", "sha256="+hex.EncodeToString(mac.Sum(nil)))
+	}
+	resp, err := s.http.Do(req)
+	if err != nil {
+		return err
+	}
+	defer func() {
+		_, _ = io.Copy(io.Discard, resp.Body)
+		_ = resp.Body.Close()
+	}()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return fmt.Errorf("非 2xx: status=%d", resp.StatusCode)
+	}
+	return nil
+}
+
+// sendSyslog RFC5424 逐条发送（facility 10=security/authorization, severity 6=info
+// → PRI 86；MSG=与 webhook 同构 JSON）。每轮一条连接（批量 200 条量级，连接成本
+// 可忽略；tcp 断链下轮重试语义天然成立）。
+func (s *AuditSvc) sendSyslog(events []auditWireEvent) error {
+	conn, err := net.DialTimeout(s.fwd.SyslogNetwork, s.fwd.SyslogAddr, 5*time.Second)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = conn.Close() }()
+	_ = conn.SetWriteDeadline(time.Now().Add(5 * time.Second))
+	for i := range events {
+		msg, err := json.Marshal(events[i])
+		if err != nil {
+			return err
+		}
+		line := fmt.Sprintf("<86>1 %s %s bianque audit %d - %s\n",
+			time.Now().UTC().Format(time.RFC3339), s.host, events[i].ID, msg)
+		if _, err := conn.Write([]byte(line)); err != nil {
+			return err
+		}
+	}
+	return nil
+}

@@ -6,6 +6,11 @@ package service
 
 import (
 	"encoding/json"
+	"git.enjoye.top/enjoydream/bianque/internal/service/approval"
+	"git.enjoye.top/enjoydream/bianque/internal/service/common"
+	"git.enjoye.top/enjoydream/bianque/internal/service/identity"
+	"git.enjoye.top/enjoydream/bianque/internal/service/im"
+	"git.enjoye.top/enjoydream/bianque/internal/service/webhook"
 	"reflect"
 	"testing"
 	"time"
@@ -26,13 +31,13 @@ func TestTeamRowsVisible(t *testing.T) {
 		{TeamID: "ops", Name: "mine"},     // 本队行
 		{TeamID: "other", Name: "theirs"}, // 他队行不可见
 	}
-	got := teamRowsVisible(rows, map[string]bool{"ops": true}, func(r teamFilterRow) string { return r.TeamID })
+	got := identity.TeamRowsVisible(rows, map[string]bool{"ops": true}, func(r teamFilterRow) string { return r.TeamID })
 	want := []teamFilterRow{{TeamID: "", Name: "global"}, {TeamID: "ops", Name: "mine"}}
 	if !reflect.DeepEqual(got, want) {
-		t.Errorf("teamRowsVisible = %+v, want %+v", got, want)
+		t.Errorf("identity.TeamRowsVisible = %+v, want %+v", got, want)
 	}
 	// 空 mine（匿名/未挂团）：只见全局行。
-	got = teamRowsVisible(rows, map[string]bool{}, func(r teamFilterRow) string { return r.TeamID })
+	got = identity.TeamRowsVisible(rows, map[string]bool{}, func(r teamFilterRow) string { return r.TeamID })
 	if len(got) != 1 || got[0].Name != "global" {
 		t.Errorf("空 mine 应只见全局行: %+v", got)
 	}
@@ -55,7 +60,7 @@ func TestExpiredFor(t *testing.T) {
 	}
 	for _, c := range cases {
 		a := &model.Approval{ExpiresAt: c.expiresAt}
-		if got := expiredFor(a, c.decision); got != c.want {
+		if got := approval.ExpiredFor(a, c.decision); got != c.want {
 			t.Errorf("expiredFor(%s, %s) = %v（%s）", c.decision, c.expiresAt.Format(time.RFC3339), got, c.note)
 		}
 	}
@@ -88,18 +93,18 @@ func TestFilterHitOps(t *testing.T) {
 		{WebhookFilter{Op: "nope", Value: "a"}, "a", true, false},     // 未登记算子 deny by default
 	}
 	for _, c := range cases {
-		if got := filterHit(c.f, c.v, c.has); got != c.want {
+		if got := webhook.FilterHit(c.f, c.v, c.has); got != c.want {
 			t.Errorf("filterHit(%+v, %v, %v) = %v, want %v", c.f, c.v, c.has, got, c.want)
 		}
 	}
 	// 校验词表与执行表同源（派生而非手抄）。
-	for op := range webhookFilterOps {
-		if _, ok := webhookFilterBuilders[op]; !ok {
+	for op := range webhook.WebhookFilterOps {
+		if _, ok := webhook.WebhookFilterBuilders[op]; !ok {
 			t.Errorf("词表 op %q 在执行注册表缺席", op)
 		}
 	}
-	if len(webhookFilterOps) != len(webhookFilterBuilders) {
-		t.Errorf("词表 %d 项 ≠ 执行表 %d 项", len(webhookFilterOps), len(webhookFilterBuilders))
+	if len(webhook.WebhookFilterOps) != len(webhook.WebhookFilterBuilders) {
+		t.Errorf("词表 %d 项 ≠ 执行表 %d 项", len(webhook.WebhookFilterOps), len(webhook.WebhookFilterBuilders))
 	}
 }
 
@@ -107,7 +112,7 @@ func TestFilterHitOps(t *testing.T) {
 
 func TestChannelKindRegistry(t *testing.T) {
 	wantKinds := []string{"dingtalk", "lark", "qq", "wecom", "wecom_aibot"} // 字典序（校验文案派生口径）
-	if got := supportedChannelKinds(); !reflect.DeepEqual(got, wantKinds) {
+	if got := im.SupportedChannelKinds(); !reflect.DeepEqual(got, wantKinds) {
 		t.Errorf("supportedChannelKinds = %v, want %v", got, wantKinds)
 	}
 	wantSecrets := map[string][]string{
@@ -118,14 +123,14 @@ func TestChannelKindRegistry(t *testing.T) {
 		"wecom_aibot": {"bot_id", "bot_secret"},
 	}
 	for kind, want := range wantSecrets {
-		def, ok := channelKindRegistry[kind]
+		def, ok := im.ChannelKindRegistry[kind]
 		if !ok {
 			t.Fatalf("kind %q 注册表缺席", kind)
 		}
-		if !reflect.DeepEqual(def.secretFields, want) {
-			t.Errorf("kind %q secretFields = %v, want %v", kind, def.secretFields, want)
+		if !reflect.DeepEqual(def.SecretFields, want) {
+			t.Errorf("kind %q secretFields = %v, want %v", kind, def.SecretFields, want)
 		}
-		if def.build == nil || def.probe == nil {
+		if def.Build == nil || def.Probe == nil {
 			t.Errorf("kind %q build/probe 未装配", kind)
 		}
 	}
@@ -134,20 +139,20 @@ func TestChannelKindRegistry(t *testing.T) {
 // ── Notifier payload 策略表（notifier.go）──
 
 func TestNotifyPayloadBuilders(t *testing.T) {
-	wecom := notifyPayloadBuilders["wecom"]("**md**", "tx")
+	wecom := common.NotifyPayloadBuilders["wecom"]("**md**", "tx")
 	if wecom.(map[string]any)["msgtype"] != "markdown" {
 		t.Errorf("wecom payload 契约漂移: %v", wecom)
 	}
-	feishu := notifyPayloadBuilders["feishu"]("**md**", "tx").(map[string]any)
+	feishu := common.NotifyPayloadBuilders["feishu"]("**md**", "tx").(map[string]any)
 	if feishu["msg_type"] != "text" {
 		t.Errorf("feishu payload 契约漂移: %v", feishu)
 	}
-	raw := notifyPayloadBuilders["raw"]("**md**", "tx").(map[string]any)
+	raw := common.NotifyPayloadBuilders["raw"]("**md**", "tx").(map[string]any)
 	if raw["markdown"] != "**md**" || raw["text"] != "tx" {
 		t.Errorf("raw 透传契约漂移: %v", raw)
 	}
 	// 全部 builder 产物可 JSON 序列化（send 的硬前提）。
-	for ch, build := range notifyPayloadBuilders {
+	for ch, build := range common.NotifyPayloadBuilders {
 		if _, err := json.Marshal(build("**md**", "tx")); err != nil {
 			t.Errorf("builder %q 产物不可序列化: %v", ch, err)
 		}

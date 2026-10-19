@@ -3,6 +3,49 @@
 格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)；
 版本节奏随 Phase 里程碑（见 `docs/PHASE*_PLAN.md`），条目按日期倒序。
 
+## [Phase④] - 2026-10-20 · 批次二百八十五 · internal/service 按业务域拆 21 个子包（高内聚低耦合）
+
+### Changed
+- **internal/service 从「131 文件单包」拆成 21 个业务域子包 + 根包 facade**：
+  alert / approval / audit / automation / chain / content（artifact+attachment+
+  memory+brain+lineage）/ credential / eval / expert / hostdiag（host+diag）/
+  identity（user+team）/ im / inventory / overview / plugin / runbook / session /
+  settings / ticket / webhook / common（跨域公共件）+ servicetest（测试夹具
+  专用）。**外部调用面零改动**。
+- **门面手法（与 agent-harness 的 harness_facade.go 同款）**：根包 `facade.go` 用
+  **类型别名**（`type ApprovalSvc = approval.ApprovalSvc`）+ **函数值别名**再导出
+  全部被外部引用的符号。别名是**编译期同一类型**（方法集 / 类型断言 / 可比较性
+  全不变）——包装结构体会把「同一类型」变成「两个类型」，跨包类型断言会静默失效
+  （门面的经典坑）。外部（run.go 装配面、biz/handler 接入面、internal/tooling|
+  openaicompat|markettool|mcpserver|evaltool 工具面）**一行未改**。
+- **子包不得 import 根包**（否则与 facade 成环）；子包之间直接 import 彼此，
+  依赖方向由业务域决定、不经门面绕行。
+- **拆包暴露并打断了两处真实循环依赖**（单体大包里一直藏着、拆开才现形）：
+  - `session ↔ approval`（PublishEvent 留在 session 包，approval 反向引用）→
+    PublishEvent 下沉 common（事件发布是横切出口，credential/alert/chain/im/
+    approval 五个域在用）。
+  - `session → credential → chain → session`（credential 的 NL 草稿要用 chain 的
+    StripYAMLFence——纯文本工具）→ StripYAMLFence 下沉 common。
+- **拆包暴露的「测试与实现隐式耦合」**（单体包时代测试可随意访问同包私有成员）：
+  - 跨域契约锁（registries_test 锁各域词表/注册表）→ 留在**根包**（根包可 import
+    各子包），并把被锁的词表**导出**（它们本就是跨域契约面，不该是私有）；
+  - 跨域测试（team_scope / nl_draft / manual_session_notify）→ 按「谁测谁」归位；
+  - 测试夹具（openIsoDB 等 22 处）→ 提取到 `internal/service/servicetest`
+    （**只依赖 repo/model，不 import 任何子包**——子包测试 import 它会成环）；
+  - 私有字段被跨包测试直构造 → 改用导出构造器（如 `content.NewMemorySvc`）。
+- **别名该跟着使用者走，不是跟着文件位置走**：`Impact`（skillkit/lineage 的类型
+  别名）从 content/lineage.go 挪到使用者 expert 那边——留在 content 会逼 expert
+  反向依赖 content。
+
+### Tests
+- service 全部子包测试通过 + 全仓 `go vet` 干净。
+- **成本复盘（下一轮的教训）**：拆包不只是搬文件——**它把「单体包里藏着的循环
+  依赖」和「测试与实现的隐式耦合」一次性暴露出来**，这两类才是拆包的真实成本
+  （搬文件是机械活）。本轮 131 个文件的机械迁移之外，约 40 处跨包私有符号要
+  显式化、6 处测试夹具要提取、2 处循环依赖要打断。
+- **遗留（下一轮）**：`common` 目前 10 文件 1047 行，仍偏「杂物袋」——待拆
+  `contract`（跨域契约）/ `notify`（通知）/ `event`（事件发布出口）三块。
+
 ## [Phase④] - 2026-10-20 · 批次二百八十四 · 凭证测试真认证化 + 采集原文证据层留底 + 探针语义门禁
 
 ### Added

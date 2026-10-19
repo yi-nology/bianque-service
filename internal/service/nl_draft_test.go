@@ -6,6 +6,7 @@ package service
 
 import (
 	"context"
+	"git.enjoye.top/enjoydream/bianque/internal/service/chain"
 	"strings"
 	"testing"
 
@@ -55,7 +56,7 @@ func (m *nlSeqModel) Stream(_ context.Context, _ []*einoschema.Message, _ ...ein
 	return sr, nil
 }
 
-func newChainNlSvc(t *testing.T, mdl einomodel.BaseChatModel) *ChainSvc {
+func newChainNlSvc(t *testing.T, mdl einomodel.BaseChatModel) *chain.ChainSvc {
 	t.Helper()
 	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{Logger: logger.Discard})
 	if err != nil {
@@ -64,7 +65,7 @@ func newChainNlSvc(t *testing.T, mdl einomodel.BaseChatModel) *ChainSvc {
 	if err := db.AutoMigrate(&model.ChainTemplate{}); err != nil {
 		t.Fatal(err)
 	}
-	svc := &ChainSvc{db: db}
+	svc := chain.NewChainSvc(db, nil, nil)
 	svc.SetNlLLM(llm.NewStaticRouter(mdl))
 	svc.SetNlRoster(func() []string { return []string{"specialists/memory-analysis — 内存分析Agent"} })
 	svc.SetRegistered(func(slug string) bool { return slug == "specialists/memory-analysis" })
@@ -170,7 +171,7 @@ func TestChainNlDraftExtraction(t *testing.T) {
 	if err := db.AutoMigrate(&model.ChainTemplate{}); err != nil {
 		t.Fatal(err)
 	}
-	svc := &ChainSvc{db: db}
+	svc := chain.NewChainSvc(db, nil, nil)
 	svc.SetNlLLM(llm.NewStaticRouter(&nlStubModel{reply: "slug: workflow/custom/nl-test\nname: NL链\nsteps:\n  - agent: specialists/memory-analysis\n    instruction: 分析 {{input}}\n"}))
 	svc.SetNlRoster(func() []string { return []string{"specialists/memory-analysis — 内存分析Agent"} })
 	// registered 缝放行（名册内专家）
@@ -186,7 +187,7 @@ func TestChainNlDraftExtraction(t *testing.T) {
 }
 
 func TestChainNlDraftIssues(t *testing.T) {
-	svc := &ChainSvc{}
+	svc := chain.NewChainSvc(nil, nil, nil)
 	// 专家不在名册（registered 缝拒）→ issues 回显
 	svc.SetNlLLM(llm.NewStaticRouter(&nlStubModel{reply: "slug: workflow/custom/nl-test\nname: NL链\nsteps:\n  - agent: specialists/ghost\n    instruction: x\n"}))
 	svc.SetNlRoster(func() []string { return []string{"specialists/memory-analysis — 内存分析Agent"} })
@@ -199,7 +200,7 @@ func TestChainNlDraftIssues(t *testing.T) {
 		t.Fatalf("未注册专家应 issues 回显: %+v", d)
 	}
 	// 非 YAML
-	svc2 := &ChainSvc{}
+	svc2 := chain.NewChainSvc(nil, nil, nil)
 	svc2.SetNlLLM(llm.NewStaticRouter(&nlStubModel{reply: "这不是 yaml: ["}))
 	svc2.SetNlRoster(func() []string { return []string{"x — y"} })
 	d2, err := svc2.NlDraft(context.Background(), "编一个链")
@@ -207,7 +208,7 @@ func TestChainNlDraftIssues(t *testing.T) {
 		t.Fatalf("坏 YAML 应 issues 回显: %+v err=%v", d2, err)
 	}
 	// 未装配
-	svc3 := &ChainSvc{}
+	svc3 := chain.NewChainSvc(nil, nil, nil)
 	if _, err := svc3.NlDraft(context.Background(), "x"); err == nil || !strings.Contains(err.Error(), "未装配") {
 		t.Fatalf("nil 缝应报未装配: %v", err)
 	}
@@ -225,7 +226,7 @@ func TestChainNlDraftDuplicateSlug(t *testing.T) {
 	if err := db.Create(&model.ChainTemplate{ID: "cht-x", Slug: "workflow/custom/nl-test", Name: "已有链", Enabled: false}).Error; err != nil {
 		t.Fatal(err)
 	}
-	svc := &ChainSvc{db: db}
+	svc := chain.NewChainSvc(db, nil, nil)
 	svc.SetNlLLM(llm.NewStaticRouter(&nlStubModel{reply: "slug: workflow/custom/nl-test\nname: NL链\nsteps:\n  - agent: specialists/memory-analysis\n    instruction: x\n"}))
 	svc.SetNlRoster(func() []string { return []string{"specialists/memory-analysis — 内存分析Agent"} })
 	svc.SetRegistered(func(slug string) bool { return slug == "specialists/memory-analysis" })

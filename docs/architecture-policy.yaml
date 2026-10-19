@@ -274,6 +274,18 @@ rules:
       #  故这条豁免目前是死路径；留着是为它迁回时不至于立刻变红。）
       - anchor: engine/
         forbid_follow: statemachine
+  - id: service-subpkg-no-root-import
+    desc: service 业务域子包不得 import service 根包（根包是门面；import 根包 = 与门面成环，子包测试 import 根包 = 测试二进制成环）
+    scope: [internal/service]
+    # include 是**文件名**模式（archcheck 用 filepath.Match 匹配 name，不是相对
+    # 路径）——写成 "*/*.go" 会一条都匹配不上，规则**静默假通过**（与本文件里
+    # engine// 那条警告同族：模式写不对时规则看似在跑、实则完全不生效）。
+    # 故用 "*.go"：根包文件也会被扫到，但它们不 import 根包 → 无假红。
+    include: ["*.go"]
+    ignore_test: false        # 测试文件同样禁止：子包测试 import 根包会成环
+    # 正则只匹配**恰好根包**（service 紧跟引号）：service/xxx 是子包间互引，允许。
+    # 写成 service[/] 会把子包间互引一起误杀（那正是我们要的依赖方向）。
+    forbid_import_regex: "git\\.enjoye\\.top/enjoydream/bianque/internal/service\""
   - id: engine-no-service
     desc: 编排引擎不得依赖业务服务层（测试文件豁免）
     scope: [internal/engine]

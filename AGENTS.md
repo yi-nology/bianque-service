@@ -262,6 +262,50 @@ token 数、行号、PID、端口里出现 3 位数字是常态。
 **推论**：派子代理做侦察可以省大量 context，但**结论要自己复核**。据未复核的
 结论改代码，是把「代理的判断力」当成自己的——本轮两次都靠复核拦下。
 
+## 发布物被 tag 移动过 → 校验和失效，且报错不提真正原因（2026-10-19 批次三百五十五实弹）
+
+本仓升 `agent-memory` 时，`go get github.com/yi-nology/agent-memory@v0.2.0` 直接报：
+
+```
+go: verifying module: checksum mismatch
+	downloaded: h1:xxnIRHol…
+	sum.golang.org: h1:XRDUM0Vk…
+SECURITY ERROR: This download does NOT match the one reported by the checksum server.
+```
+
+**这条报错的字面意思**是「下载到的内容与校验库记录的不一致，可能被篡改」——
+指向安全事件。**实际根因是发布物被 tag 移动过**：
+
+- Go 官方代理记录的 v0.2.0 `Origin.Hash` = `2b3ec43`（release 那笔）；
+- 而当前 `refs/tags/v0.2.0` 指向 `3d43ac3b`（后一笔 CI 修复）；
+- **sumdb 收录的是旧 tag 的内容树**，与现在能下载到的自然对不上。
+
+**定位手法（分三步，每步排除一种可能）**：
+1. **比 `/go.mod` 的校验和**——本例两边**一致**（`h1:/hZkR4P6S…`），
+   说明 go.mod 没变、**只有内容树变了**（若 go.mod 也不一致，才是 go.mod 被改）；
+2. **查官方代理的 `Origin.Hash`**（`curl https://proxy.golang.org/<mod>/@v/<ver>.info`
+   → `Origin.Hash`）——它记的是**首次收录时**的 commit，与现在的 tag 不一致即确诊；
+3. **比 tag 指向的 commit 与内容树 hash**——确认远端内容没被改（是 tag 移动，不是内容篡改）。
+
+**处置纪律（关键）**：
+- **不要动已发布的 tag**。移动已发布 tag 会破坏它自己的校验和——那正是本次的成因，
+  治它反而会加重它。要修只能**发新版本**。
+- **不要用 `GOPRIVATE`/`GONOSUMDB` 绕过**。绕过后 `go.sum` 里留的是被绕过的状态，
+  且**把上游问题转嫁给下游**：本仓 CI 与其他开发者若不带同样的环境变量，会直接构建失败。
+- **判据是「下游能按版本号引入」**，不是「本机能编过」。本轮的真验证是：独立目录 +
+  官方 sumdb 校验 + **冷缓存** `go get` + 真编译运行通过。
+
+**发版纪律（据此新增）**：
+- **tag 一旦推送就不再移动**——它不是 git 的版本号，是**校验和的锚点**。
+  要改内容就发新版本号。
+- **发版顺序**：`commit → push → 打 tag → push tag`。tag 必须在内容定稿后打，
+  且打了就不动。
+- **发版后自检要覆盖「校验和这一层」**：CI 里除了「下游能 `go get`」，还要确认
+  **sumdb 已收录且与 tag 一致**（`curl https://sum.golang.org/lookup/<mod>@<ver>`）。
+
+apply when: 升任何按版本号引入的外部模块时（报 checksum mismatch 时）；
+给本仓或外仓发版时；设计发版流水线时。
+
 ## god object 分解：搬实现 ≠ 降数（2026-10-18 批次三百五十一实弹，收官见下节）
 
 `Scheduler` 从 **166 方法降到 49**，跌破 `max_methods_per_type=60` 门禁——**god object
@@ -439,6 +483,12 @@ cd ~/my_project/bq-verify && GOFLAGS=-mod=mod GOPROXY=off CGO_ENABLED=0 \
   本仓 14 个包 110 处引用改写到 10 个 oagentkit 模块（agent/guardx/llm/mcpkit/
   obs/queue/rag/runtime/skillkit/textx），**包名逐一同一，故零别名改动**；
   依赖图里不再有 enjoydream/agentkit。
+- **agent-memory 已升 v0.3.0**（2026-10-19 批次三百五十五）：`v0.1.0 → v0.3.0`，
+  **零 replace、版本化引入**（M7-b1 定案的引入方式不变）。v0.3.0 含「事实卡可按宿主
+  实体限定」（`recall.Config.RestrictAtomsToEntities`）+「无捕获面形态」
+  （`NoCaptureFace`）——即上一轮提的 agent-memory#8 的实现。**本仓暂无用点**：
+  本仓未接召回链（M7-b2 裁定不做），两条开关都在 recall 链上；`RawReader` 是 recall
+  包的**可选接口**，与 `store.Store` 契约无关。
 - **熔断已按 llms.txt 归位**：agentkit/breaker 是分裂前自持实现（矩阵内无对应），
   现用 `oekit/concurrency/breaker`（`internal/llm/breaker_model.go`）。**API 两套约定：
   旧 `New(trip,cooldown)`+`Allow(now) bool`+`Opened(now)`，新

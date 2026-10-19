@@ -21,8 +21,8 @@ import (
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
 	"gorm.io/gorm"
 
+	ekituidgen "github.com/oekit/kitx/uidgen"
 	ekiterrors "github.com/oekit/pkg/errors"
-	ekituidgen "github.com/oekit/pkg/uidgen"
 )
 
 // textExts 文本类扩展名（注入 LLM 的判定面，白名单制——运维主载荷日志/配置/结构化

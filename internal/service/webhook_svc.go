@@ -24,7 +24,7 @@ import (
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
 	"github.com/oekit/concurrency/ratelimit"
-	ekituidgen "github.com/oekit/pkg/uidgen"
+	ekituidgen "github.com/oekit/kitx/uidgen"
 	"gorm.io/gorm"
 
 	ekiterrors "github.com/oekit/pkg/errors"

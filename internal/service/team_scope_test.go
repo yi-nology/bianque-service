@@ -6,6 +6,13 @@ package service
 
 import (
 	"context"
+	"git.enjoye.top/enjoydream/bianque/internal/credentials"
+	"git.enjoye.top/enjoydream/bianque/internal/service/credential"
+	identity "git.enjoye.top/enjoydream/bianque/internal/service/identity"
+	session "git.enjoye.top/enjoydream/bianque/internal/service/session"
+	"github.com/glebarez/sqlite"
+	"gorm.io/gorm"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -14,18 +21,19 @@ import (
 	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
+	"git.enjoye.top/enjoydream/bianque/internal/service/servicetest"
 	"github.com/yi-nology/agent-harness/eventbus"
 )
 
 func TestTeamLifecycle(t *testing.T) {
-	db := openIsoDB(t)
+	db := servicetest.OpenIsoDB(t)
 	if err := db.AutoMigrate(&model.Team{}, &model.TeamMember{}, &model.User{}, &model.Session{}); err != nil {
 		t.Fatal(err)
 	}
 	svc := NewTeamSvc(db)
 	ctx := context.Background()
 	for _, u := range []string{"alice", "bob"} {
-		if err := createLocalUser(ctx, db, u); err != nil {
+		if err := servicetest.CreateLocalUser(ctx, db, u); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -66,7 +74,7 @@ func TestTeamLifecycle(t *testing.T) {
 }
 
 func TestSessionTeamScope(t *testing.T) {
-	db := openIsoDB(t)
+	db := servicetest.OpenIsoDB(t)
 	if err := db.AutoMigrate(&model.Team{}, &model.TeamMember{}, &model.User{}); err != nil {
 		t.Fatal(err)
 	}
@@ -75,7 +83,7 @@ func TestSessionTeamScope(t *testing.T) {
 	sessions.SetTeams(teams)
 	ctx := context.Background()
 	for _, u := range []string{"alice", "bob", "carol"} {
-		if err := createLocalUser(ctx, db, u); err != nil {
+		if err := servicetest.CreateLocalUser(ctx, db, u); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -94,7 +102,7 @@ func TestSessionTeamScope(t *testing.T) {
 		t.Fatalf("属主挂团队应通过: %v", err)
 	}
 	// 可见性：同队 bob 可见（读），队外 carol 不可见，admin 恒可见
-	vCarol := Viewer{Identity: "carol", Role: bianqueauth.RoleUser, IP: "1.1.1.3"}
+	vCarol := identity.Viewer{Identity: "carol", Role: bianqueauth.RoleUser, IP: "1.1.1.3"}
 	if ok, _ := sessions.CanView(ctx, sess.SessionID, vBob); !ok {
 		t.Fatal("同队成员应可见")
 	}
@@ -146,7 +154,7 @@ func TestCredentialScopeFilter(t *testing.T) {
 	ctx := context.Background()
 	operator := "boss"
 	for _, u := range []string{"alice", "bob", operator} {
-		if err := createLocalUser(ctx, db, u); err != nil {
+		if err := servicetest.CreateLocalUser(ctx, db, u); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -172,7 +180,7 @@ func TestCredentialScopeFilter(t *testing.T) {
 		t.Fatalf("admin 应 3 条，得 %d", len(rows))
 	}
 	// alice（team-a 成员）：global + team 档；user 档是 boss 的 → 2 条
-	alice := Viewer{Identity: "alice", Role: bianqueauth.RoleUser, IP: "1.1.1.1"}
+	alice := identity.Viewer{Identity: "alice", Role: bianqueauth.RoleUser, IP: "1.1.1.1"}
 	rows, _ := svc.List(ctx, alice)
 	if len(rows) != 2 || !strings.Contains(rows[0].Name+rows[1].Name, "cred-team") {
 		t.Fatalf("alice 应 2 条（global+team），得 %d", len(rows))
@@ -201,14 +209,14 @@ func TestCredentialScopeFilter(t *testing.T) {
 // TestTeamOwnerRole 团队长角色（批次一百一十四）：owner 判定双源（角色行 ∪ 建团者
 // 兜底）、owner 行与创建者不可移除、角色入队。
 func TestTeamOwnerRole(t *testing.T) {
-	db := openIsoDB(t)
+	db := servicetest.OpenIsoDB(t)
 	if err := db.AutoMigrate(&model.Team{}, &model.TeamMember{}, &model.User{}); err != nil {
 		t.Fatal(err)
 	}
 	svc := NewTeamSvc(db)
 	ctx := context.Background()
 	for _, u := range []string{"boss2", "carol2", "dave2"} {
-		if err := createLocalUser(ctx, db, u); err != nil {
+		if err := servicetest.CreateLocalUser(ctx, db, u); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -251,14 +259,14 @@ func TestTeamOwnerRole(t *testing.T) {
 // TestSyncUserGroups OIDC groups→team 同步（批次一百一十七）：映射入队/前缀过滤/
 // 自动建团/只增不删（手工授予与成员不受影响）/未配置零行为。
 func TestSyncUserGroups(t *testing.T) {
-	db := openIsoDB(t)
+	db := servicetest.OpenIsoDB(t)
 	if err := db.AutoMigrate(&model.Team{}, &model.TeamMember{}, &model.User{}); err != nil {
 		t.Fatal(err)
 	}
 	svc := NewTeamSvc(db)
 	ctx := context.Background()
 	for _, u := range []string{"oidc-u1", "oidc-u2"} {
-		if err := createLocalUser(ctx, db, u); err != nil {
+		if err := servicetest.CreateLocalUser(ctx, db, u); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -300,18 +308,18 @@ func TestSyncUserGroups(t *testing.T) {
 // TestTransferOwnership 所有权转让（批次一百一十九）：非 owner 拒/转让后锚点随迁/
 // owner 行重排/旧主人降 member 保持可见。
 func TestTransferOwnership(t *testing.T) {
-	db := openIsoDB(t)
+	db := servicetest.OpenIsoDB(t)
 	if err := db.AutoMigrate(&model.Team{}, &model.TeamMember{}, &model.User{}, &model.Session{}); err != nil {
 		t.Fatal(err)
 	}
 	svc := NewTeamSvc(db)
 	ctx := context.Background()
 	for _, u := range []string{"tboss", "tnew"} {
-		if err := createLocalUser(ctx, db, u); err != nil {
+		if err := servicetest.CreateLocalUser(ctx, db, u); err != nil {
 			t.Fatal(err)
 		}
 	}
-	admin := Viewer{Identity: "tboss", Role: bianqueauth.RoleAdmin}
+	admin := identity.Viewer{Identity: "tboss", Role: bianqueauth.RoleAdmin}
 	_ = admin
 	if _, err := svc.Create(ctx, "team-tr", "转让组", "tboss"); err != nil {
 		t.Fatal(err)
@@ -320,15 +328,15 @@ func TestTransferOwnership(t *testing.T) {
 		t.Fatal(err)
 	}
 	// 非 owner 非 admin 拒（tnew 以 user 角色发起）
-	if err := svc.TransferOwnership(ctx, "team-tr", "tboss", Viewer{Identity: "tnew", Role: bianqueauth.RoleUser}); err == nil {
+	if err := svc.TransferOwnership(ctx, "team-tr", "tboss", identity.Viewer{Identity: "tnew", Role: bianqueauth.RoleUser}); err == nil {
 		t.Fatal("非 owner 应拒")
 	}
 	// 转让给非成员：拒
-	if err := svc.TransferOwnership(ctx, "team-tr", "ghost-x", Viewer{Identity: "tboss", Role: bianqueauth.RoleAdmin}); err == nil {
+	if err := svc.TransferOwnership(ctx, "team-tr", "ghost-x", identity.Viewer{Identity: "tboss", Role: bianqueauth.RoleAdmin}); err == nil {
 		t.Fatal("非成员应拒")
 	}
 	// 正常转让（owner=建团者兜底）
-	if err := svc.TransferOwnership(ctx, "team-tr", "tnew", Viewer{Identity: "tboss", Role: bianqueauth.RoleAdmin}); err != nil {
+	if err := svc.TransferOwnership(ctx, "team-tr", "tnew", identity.Viewer{Identity: "tboss", Role: bianqueauth.RoleAdmin}); err != nil {
 		t.Fatalf("转让: %v", err)
 	}
 	row, _ := repo.GetTeam(ctx, db, "team-tr")
@@ -343,7 +351,7 @@ func TestTransferOwnership(t *testing.T) {
 		t.Fatal("旧主人应保留成员身份")
 	}
 	// 新主人可再转让（回转验证 owner 权完整）
-	if err := svc.TransferOwnership(ctx, "team-tr", "tboss", Viewer{Identity: "tnew", Role: bianqueauth.RoleUser}); err != nil {
+	if err := svc.TransferOwnership(ctx, "team-tr", "tboss", identity.Viewer{Identity: "tnew", Role: bianqueauth.RoleUser}); err != nil {
 		t.Fatalf("新主人应可转让: %v", err)
 	}
 	if svc.IsOwner(ctx, "team-tr", "tnew") {
@@ -354,11 +362,11 @@ func TestTransferOwnership(t *testing.T) {
 // TestTeamSessionQuota 团队每日挂团配额（批次一百二十）：admin 不限/成员达上限 429/
 // 摘团不计数。
 func TestTeamSessionQuota(t *testing.T) {
-	db := openIsoDB(t)
+	db := servicetest.OpenIsoDB(t)
 	if err := db.AutoMigrate(&model.Team{}, &model.TeamMember{}, &model.User{}, &model.Session{}); err != nil {
 		t.Fatal(err)
 	}
-	svc := NewSessionSvc(db, scheduler.New(scheduler.Deps{DB: db, Bus: eventbus.New()}), nil)
+	svc := session.NewSessionSvc(db, scheduler.New(scheduler.Deps{DB: db, Bus: eventbus.New()}), nil)
 	svc.SetTeams(NewTeamSvc(db))
 	svc.SetTeamSessionQuota(2)
 	teams := NewTeamSvc(db)
@@ -367,17 +375,17 @@ func TestTeamSessionQuota(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, u := range []string{"qb", "qm"} {
-		if err := createLocalUser(ctx, db, u); err != nil {
+		if err := servicetest.CreateLocalUser(ctx, db, u); err != nil {
 			t.Fatal(err)
 		}
 	}
 	if err := teams.AddMember(ctx, "team-q", "qm", model.TeamRoleMember); err != nil {
 		t.Fatal(err)
 	}
-	admin := Viewer{Identity: "qb", Role: bianqueauth.RoleAdmin}
-	member := Viewer{Identity: "qm", Role: bianqueauth.RoleUser}
+	admin := identity.Viewer{Identity: "qb", Role: bianqueauth.RoleAdmin}
+	member := identity.Viewer{Identity: "qm", Role: bianqueauth.RoleUser}
 	mk := func() string {
-		sess, err := svc.Create(ctx, "query", "配额探针", "", "", "", "", "", "qm", Viewer{})
+		sess, err := svc.Create(ctx, "query", "配额探针", "", "", "", "", "", "qm", identity.Viewer{})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -443,7 +451,7 @@ func TestCredentialScopeTeamWriteGate(t *testing.T) {
 	svc.SetTeams(teams)
 	ctx := context.Background()
 	for _, u := range []string{"boss", "alice", "bob"} {
-		if err := createLocalUser(ctx, db, u); err != nil {
+		if err := servicetest.CreateLocalUser(ctx, db, u); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -453,8 +461,8 @@ func TestCredentialScopeTeamWriteGate(t *testing.T) {
 	if err := teams.AddMember(ctx, "team-a", "alice", model.TeamRoleMember); err != nil {
 		t.Fatal(err)
 	}
-	member := Viewer{Identity: "alice", Role: bianqueauth.RoleUser, IP: "1.1.1.1"}
-	outsider := Viewer{Identity: "bob", Role: bianqueauth.RoleUser, IP: "1.1.1.2"}
+	member := identity.Viewer{Identity: "alice", Role: bianqueauth.RoleUser, IP: "1.1.1.1"}
+	outsider := identity.Viewer{Identity: "bob", Role: bianqueauth.RoleUser, IP: "1.1.1.2"}
 	fields := map[string]string{"address": "10.0.0.9", "username": "ops"}
 
 	if _, err := svc.Create(ctx, "ssh", "cred-m1", fields, nil, "alice", "team", "team-a", member); err != nil {
@@ -484,7 +492,7 @@ func TestCredentialScopeTeamWriteGate(t *testing.T) {
 // TestTeamInstructionUpdate 团队人设更新语义（批次二百四十三）：name 空保留现名
 // （支持人设单独更新）；instruction nil=不变更、空串=清除、非空=落库。
 func TestTeamInstructionUpdate(t *testing.T) {
-	db := openIsoDB(t)
+	db := servicetest.OpenIsoDB(t)
 	if err := db.AutoMigrate(&model.Team{}, &model.TeamMember{}, &model.User{}); err != nil {
 		t.Fatal(err)
 	}
@@ -518,7 +526,7 @@ func TestTeamInstructionUpdate(t *testing.T) {
 // TestTeamMemberRoleAdmin 角色细化（批次二百四十五）：SetMemberRole 词表闸/owner 行
 // 保护/幂等；IsTeamAdmin 判定；AddTeamMemberRole source 落列。
 func TestTeamMemberRoleAdmin(t *testing.T) {
-	db := openIsoDB(t)
+	db := servicetest.OpenIsoDB(t)
 	if err := db.AutoMigrate(&model.Team{}, &model.TeamMember{}, &model.User{}); err != nil {
 		t.Fatal(err)
 	}
@@ -528,7 +536,7 @@ func TestTeamMemberRoleAdmin(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, u := range []string{"alice", "bob"} {
-		if err := createLocalUser(ctx, db, u); err != nil {
+		if err := servicetest.CreateLocalUser(ctx, db, u); err != nil {
 			t.Fatal(err)
 		}
 		if err := teams.AddMember(ctx, "team-r", u, model.TeamRoleMember); err != nil {
@@ -564,14 +572,14 @@ func TestTeamMemberRoleAdmin(t *testing.T) {
 // TestOIDCTeamSyncPrune 双向回收（批次二百四十五）：prune 开启时 oidc 来源成员按登录
 // groups 差集移除；manual 来源与 owner 行恒豁免；prune 缺省关=只增不删（存量语义）。
 func TestOIDCTeamSyncPrune(t *testing.T) {
-	db := openIsoDB(t)
+	db := servicetest.OpenIsoDB(t)
 	if err := db.AutoMigrate(&model.Team{}, &model.TeamMember{}, &model.User{}); err != nil {
 		t.Fatal(err)
 	}
 	teams := NewTeamSvc(db)
 	ctx := context.Background()
 	for _, u := range []string{"carol"} {
-		if err := createLocalUser(ctx, db, u); err != nil {
+		if err := servicetest.CreateLocalUser(ctx, db, u); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -602,14 +610,14 @@ func TestOIDCTeamSyncPrune(t *testing.T) {
 // AddMember 对创建者前置拒绝（不再产生死行）；历史死行（fixture 直插）RemoveMember
 // 可移——团队从此可清空可删；owner 行仍不可移。
 func TestCreatorMemberRowLifecycle(t *testing.T) {
-	db := openIsoDB(t)
+	db := servicetest.OpenIsoDB(t)
 	if err := db.AutoMigrate(&model.Team{}, &model.TeamMember{}, &model.User{}); err != nil {
 		t.Fatal(err)
 	}
 	teams := NewTeamSvc(db)
 	ctx := context.Background()
 	for _, u := range []string{"boss", "alice"} {
-		if err := createLocalUser(ctx, db, u); err != nil {
+		if err := servicetest.CreateLocalUser(ctx, db, u); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -649,14 +657,14 @@ func TestCreatorMemberRowLifecycle(t *testing.T) {
 // TestMySlugsUnion 我的团队候选并集（批次二百四十七）：建团者不入成员表——自建队
 // 须出现在 MySlugs（KB 建档/凭证团队选择/用量切片候选面单源）。
 func TestMySlugsUnion(t *testing.T) {
-	db := openIsoDB(t)
+	db := servicetest.OpenIsoDB(t)
 	if err := db.AutoMigrate(&model.Team{}, &model.TeamMember{}, &model.User{}); err != nil {
 		t.Fatal(err)
 	}
 	teams := NewTeamSvc(db)
 	ctx := context.Background()
 	for _, u := range []string{"founder", "alice"} {
-		if err := createLocalUser(ctx, db, u); err != nil {
+		if err := servicetest.CreateLocalUser(ctx, db, u); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -691,14 +699,14 @@ func TestCredentialTeamScopeOwnerWrite(t *testing.T) {
 	svc.SetTeams(teams)
 	ctx := context.Background()
 	for _, u := range []string{"founder2"} {
-		if err := createLocalUser(ctx, db, u); err != nil {
+		if err := servicetest.CreateLocalUser(ctx, db, u); err != nil {
 			t.Fatal(err)
 		}
 	}
 	if _, err := teams.Create(ctx, "team-f2", "自建凭证队", "founder2"); err != nil {
 		t.Fatal(err)
 	}
-	founder := Viewer{Identity: "founder2", Role: bianqueauth.RoleUser, IP: "1.1.1.3"}
+	founder := identity.Viewer{Identity: "founder2", Role: bianqueauth.RoleUser, IP: "1.1.1.3"}
 	row, err := svc.Create(ctx, "ssh", "cred-f2", map[string]string{"address": "10.0.0.9", "username": "ops"}, nil, "founder2", "team", "team-f2", founder)
 	if err != nil {
 		t.Fatalf("建团者（非成员行）建本队凭证应放行: %v", err)
@@ -711,14 +719,14 @@ func TestCredentialTeamScopeOwnerWrite(t *testing.T) {
 // TestTeamAddMemberRole 入队即定档（批次二百四十九）：member 缺省/admin 直插/
 // owner 词表拒/非法词表拒。
 func TestTeamAddMemberRole(t *testing.T) {
-	db := openIsoDB(t)
+	db := servicetest.OpenIsoDB(t)
 	if err := db.AutoMigrate(&model.Team{}, &model.TeamMember{}, &model.User{}); err != nil {
 		t.Fatal(err)
 	}
 	teams := NewTeamSvc(db)
 	ctx := context.Background()
 	for _, u := range []string{"boss", "alice", "bob"} {
-		if err := createLocalUser(ctx, db, u); err != nil {
+		if err := servicetest.CreateLocalUser(ctx, db, u); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -747,7 +755,7 @@ func TestTeamAddMemberRole(t *testing.T) {
 
 // TestUserListForPicker 用户名册（批次二百四十九）：停用账号不回、按用户名序。
 func TestUserListForPicker(t *testing.T) {
-	db := openIsoDB(t)
+	db := servicetest.OpenIsoDB(t)
 	if err := db.AutoMigrate(&model.User{}); err != nil {
 		t.Fatal(err)
 	}
@@ -770,4 +778,48 @@ func TestUserListForPicker(t *testing.T) {
 	if len(rows) != 2 || rows[0].Username != "alice" || rows[1].Username != "zoe" {
 		t.Fatalf("应 2 条按序且停用不回: %+v", rows)
 	}
+}
+
+func adminViewerOf() identity.Viewer {
+	return identity.Viewer{Identity: "tester", Role: bianqueauth.RoleAdmin}
+}
+
+func newIsoSvcOn(t *testing.T, db *gorm.DB, isolation bool, quota func(identity.Viewer) error) *session.SessionSvc {
+	t.Helper()
+	s := session.NewSessionSvc(db, scheduler.New(scheduler.Deps{DB: db, Bus: eventbus.New()}), nil)
+	s.SetIsolation(isolation)
+	if quota != nil {
+		s.SetQuotaGate(quota)
+	}
+	return s
+}
+
+// vAlice 测试用 alice 视角（与 session 包的同名夹具同源：alice 是 team-a 成员）。
+var vAlice = identity.Viewer{Identity: "alice", Role: bianqueauth.RoleUser, IP: "1.1.1.1"}
+
+var vBob = identity.Viewer{Identity: "bob", Role: bianqueauth.RoleUser, IP: "2.2.2.2"}
+
+var vAdmin = identity.Viewer{Identity: "boss", Role: bianqueauth.RoleAdmin}
+var vAnon = identity.Viewer{Identity: "anon:c1", Role: bianqueauth.RoleAnonymous, IP: "2.2.2.2"}
+
+func newCredSvc(t *testing.T) (*credential.CredentialSvc, *gorm.DB, *eventbus.Bus) {
+	t.Helper()
+	db, err := gorm.Open(sqlite.Open(filepath.Join(t.TempDir(), "t.db")))
+	if err != nil {
+		t.Fatalf("sqlite: %v", err)
+	}
+	if err := db.AutoMigrate(&model.Credential{}, &model.Event{}); err != nil {
+		t.Fatalf("migrate: %v", err)
+	}
+	reg, errs := credentials.NewRegistry()
+	if len(errs) != 0 {
+		t.Fatalf("registry: %v", errs)
+	}
+	key, err := credentials.LoadMasterKey(strings.Repeat("ab", 32), t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	bus := eventbus.New()
+	store := credentials.NewStore(db, key, reg)
+	return credential.NewCredentialSvc(db, bus, reg, store, key, nil), db, bus
 }

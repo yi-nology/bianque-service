@@ -4710,9 +4710,7 @@ func ListKnowledgeDocs(ctx context.Context, c *app.RequestContext) {
 	}
 	resp := knowledge.NewKnowledgeDocListView()
 	resp.Total = int64(len(listing))
-	for _, d := range listing {
-		resp.Docs = append(resp.Docs, d)
-	}
+	resp.Docs = append(resp.Docs, listing...)
 	mw.SuccessResp(c, resp)
 }
 

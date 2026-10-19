@@ -18,7 +18,7 @@ BQ_TOOLS_BIN ?= $(CURDIR)/tools/dist/bianque-tools
 # cover-gate 覆盖率阈值（internal/ 业务代码；生成层 biz/ 与 main.go 装配不计）。
 COV_MIN  := 58
 
-.PHONY: run build build-console console-build idl-gen ts-gen vet fmt-check lint test race cover cover-gate pack-lint tools-dist web-test e2e eval-golden release-standalone architecture-check clean
+.PHONY: run build build-console console-build idl-gen ts-gen vet fmt-check lint test race cover cover-gate pack-lint doctor tools-dist web-test e2e eval-golden release-standalone architecture-check clean
 
 run: ## 本地启动（standalone，默认 -env local；工具面缺 tools/dist 产物时告警降级，make tools-dist 构建）
 	$(EXPORT) BQ_TOOLS_BIN='$(BQ_TOOLS_BIN)' go run . -env $(ENV)
@@ -42,7 +42,7 @@ build-console: console-build ## 编译本机二进制（内嵌 React 控制台�
 	$(EXPORT) CGO_ENABLED=0 go build -tags embedded_console -ldflags "$(LDFLAGS)" -o bin/$(BIN) .
 
 architecture-check: ## 架构治理门禁（docs/architecture-policy.yaml 规则逐条执行；--report 看超长清单）
-	go run ./cmd/archcheck $(if $(findstring --report,$(MAKECMDGOALS)),--report,)
+	go run ./cmd/tool archcheck $(if $(findstring --report,$(MAKECMDGOALS)),--report,)
 
 verify: fmt-check vet lint architecture-check web-test ## 提交前门禁聚合（对标 ZCode verify:pre-push：本地与 CI 同一条命令）
 
@@ -50,10 +50,32 @@ idl-gen: ## IDL 变更后重建 biz 层（hz update 增量：新方法 append，
 	$(EXPORT) hz update --idl idl/bianque.thrift
 
 ts-gen: ## IDL 变更后重建前端 wire 类型（idl/*.thrift → web/src/types/api；与 idl-gen 成对跑，漂移由 ts 契约测试拦截）
-	go run ./cmd/bq-ts-gen --idl idl --out web/src/types/api
+	go run ./cmd/tool ts-gen --idl idl --out web/src/types/api
 
 fmt-check:
-	@test -z "$$(gofmt -l . | grep -v '^\.superpowers/')" || (echo "gofmt 未格式化文件:" && gofmt -l . | grep -v '^\.superpowers/' && exit 1)
+	# 只扫 **git 跟踪的 .go 文件**。
+	#
+	# 为什么不用 `gofmt -l .`（2026-10-20 实弹，原实现恒红）：
+	#   1. gofmt **不认 .gitignore**——仓内 .gomodcache-mavis/ / .gocache-mavis/
+	#      （离线构建缓存）里的第三方源码会被扫进去，它们未按本仓风格格式化，
+	#      于是门禁恒红；
+	#   2. 更糟的是那些缓存里含**故意语法错误的测试数据**
+	#      （golang.org/x/tools 的 packagestest testdata），
+	#      gofmt 解析它们直接报 "expected ';', found '.'"；
+	#   3. .superpowers/ 下的历史快照同理。
+	# 这三类都是**假红**，而假红是门禁的头号死法：团队会开始用 nolint 绕它，
+	# 绕过的门禁等于没有门禁。
+	#
+	# 改用 git ls-files 驱动：门禁只管**本仓源码**（已跟踪的文件），
+	# 语义精确且与提交内容一一对应——未提交的新文件也能被扫到（git ls-files 列出
+	# 已 add 的文件，未 add 的新文件不在其中，故用 --cached --others 合并）。
+	@git ls-files --cached --others --exclude-standard '*.go' \
+		| grep -v '^\.superpowers/' \
+		| xargs -r gofmt -l > /tmp/bianque-fmt-$$.txt 2>/dev/null; \
+	if [ -s /tmp/bianque-fmt-$$.txt ]; then \
+		echo "gofmt 未格式化文件:"; cat /tmp/bianque-fmt-$$.txt; rm -f /tmp/bianque-fmt-$$.txt; exit 1; \
+	fi; \
+	rm -f /tmp/bianque-fmt-$$.txt
 
 lint: ## golangci-lint 静态检查（errcheck/govet/staticcheck/ineffassign；未安装时明确报错退出）
 	@command -v golangci-lint >/dev/null 2>&1 || { echo "golangci-lint 未安装：brew install golangci-lint"; exit 1; }
@@ -80,7 +102,10 @@ cover-gate: ## 覆盖率阈值门禁：低于 COV_MIN 则失败（此前 cover �
 	{ echo "覆盖率 $$total% 低于阈值 $(COV_MIN)%"; exit 1; }
 
 pack-lint: ## 领域包静态校验（与 reload 同一矩阵；./experts 优先，缺目录回退内嵌 seed）
-	go run ./cmd/pack-lint
+	go run ./cmd/tool pack-lint
+
+doctor: ## 平台自检（一条命令看全貌：工具面二进制/领域包/架构门禁/IDL 漂移/配置；有问题非零退出，CI 可感知）
+	@$(EXPORT) CGO_ENABLED=0 ./scripts/doctor.sh "$(BQ_TOOLS_BIN)"
 
 
 
@@ -97,7 +122,7 @@ e2e: ## 端到端验收（mock 模式一键跑 DONE_CHECKLIST §1 核心用例�
 
 eval-golden: ## 金标准评测（真实 LLM 消耗额度；20 工单，见 scripts/eval-golden/README.md）
 	@echo "⚠ 真实 LLM 评测：确认已导出 key（缺 key 会静默回退 mock，评测无效）"
-	go run ./cmd/evalgolden
+	go run ./cmd/eval golden
 
 tidy:
 	$(EXPORT) go mod tidy

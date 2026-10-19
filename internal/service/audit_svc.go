@@ -204,7 +204,8 @@ func (s *AuditSvc) Record(e AuditEntry) {
 	redacted, _ = redactAuditDetail(redacted).(map[string]any)
 	// 第三层：PII 价值面（批次二百七十八）——手机号/身份证与键名无关，价值模式
 	// 直接命中；审计链永久留存+SIEM 外发，个人信息必须比过程日志更严。
-	redacted, _ = pii.RedactValue(redacted).(map[string]any)
+	// 面=出口面（留痕+外发，给人看）；blocked 信号的处置理由见 pii_redact.go。
+	redacted, _ = piiRedactValue(pii.SurfaceOutput, redacted).(map[string]any)
 	raw, err := json.Marshal(redacted)
 	if err != nil {
 		raw = []byte("{}")
@@ -379,7 +380,7 @@ func (s *AuditSvc) sendSyslog(events []auditWireEvent) error {
 	if err != nil {
 		return err
 	}
-	defer conn.Close()
+	defer func() { _ = conn.Close() }()
 	_ = conn.SetWriteDeadline(time.Now().Add(5 * time.Second))
 	for i := range events {
 		msg, err := json.Marshal(events[i])

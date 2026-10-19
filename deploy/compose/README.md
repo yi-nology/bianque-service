@@ -48,6 +48,45 @@ cp "$(go env GOROOT)/lib/time/zoneinfo.zip" .
 
 ## 3. 组包与发放
 
+### 3.0 一条命令（推荐）
+
+`bianque tool deploy` 把本节第 3.1~3.3 的全部步骤收敛成一条命令，且**验收不过就算失败**：
+
+```bash
+# 部署到目标机（需已把 compose/Dockerfile/二进制等构建上下文拷入该目录）
+bianque tool deploy --dir /opt/bianque
+```
+
+它做四件事，每件都是「错了会立刻发现」而不是「跑下去才知道」：
+
+1. **渲染配置**：把 `config-prod.yaml.example` 里的 `<PLACEHOLDER_*>` 全部替换成真实值。
+   **漏一个占位符即报错**——漏填的失效形态是「服务能起、行为不对」
+   （比如审批凭据 HMAC 密钥是空串），这类故障要到第一次真实审批才炸。
+2. **生成密钥**：本机 CSPRNG 生成（审批 HMAC 32B / JWT 32B / webhook token 24B /
+   凭证主密钥 32B），直接写入 0600 权限的 `.env`——**不经 shell、不进 shell 历史**。
+3. **拉起**：`docker compose up -d --build`。
+4. **验收**：真探活 `/health`（深检）+ `/readyz`（就绪）+ `/metrics`（可观测性出口），
+   轮询到就绪为止；**探活不过则整条命令失败**。
+
+幂等：重复执行**不轮换密钥、不覆盖既有配置**（除非 `--rotate-secrets`），
+故可以挂进 CI 或运维巡检反复跑。已有 `.env` 的密钥会被复用——
+轮换凭证主密钥会让已存凭证全部无法解密。
+
+常用参数：
+
+```bash
+bianque tool deploy --dry-run                  # 预检：只渲染不落盘不启动
+bianque tool deploy --check-only                # 只对已部署实例做健康验收
+bianque tool deploy --rotate-secrets            # 显式轮换密钥
+bianque tool deploy --secret KEY=VALUE          # 用外部密钥（如客户 KMS 产出）替代本地生成
+BQ_DEPLOY_SECRETS="A=1,B=2" bianque tool deploy # 同上，走环境变量（不进 shell 历史）
+```
+
+**密钥值不会被打印到终端**（值一进终端就进日志与历史），只报「已生成 N 个密钥，
+见 .env」。
+
+### 3.1 手工路径（无 Go 工具链时）
+
 ```bash
 # 3.1 渲染配置：占位符换真实密钥（示例以 env 变量方式生成，勿写进 shell 历史）
 sed -e "s|<PLACEHOLDER_ALERT_TOKEN>|$(openssl rand -hex 24)|" \
@@ -72,6 +111,12 @@ ssh 215 'cd /opt/bianque && docker compose up -d --build'
 - 控制台 `http://<host>:8900/console`；指标 `:8900/metrics`
 - `docker compose ps` 四服务 healthy/running；`docker compose logs bianque | grep -i error`
 - knowledge-base/datasources 首次部署在 health 里报「未配置」属预期（未接 RAGFlow/数据源实例）
+
+一条命令做同样的事（**探活不过即失败**）：
+
+```bash
+bianque tool deploy --dir /opt/bianque --check-only
+```
 
 ## 5. 与 systemd standalone 形态的关系
 

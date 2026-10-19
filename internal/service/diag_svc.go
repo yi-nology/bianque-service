@@ -73,7 +73,7 @@ func (s *DiagSvc) Bundle(ctx context.Context, actor string) (map[string]any, err
 			tables[name] = n
 		}
 	}
-	out["storage"] = map[string]any{"dialect": s.db.Dialector.Name(), "tables": tables}
+	out["storage"] = map[string]any{"dialect": s.db.Name(), "tables": tables}
 
 	// 迁移账本对账视图（status 同款；孤/orphan 与不可逆态直接可见）。
 	if rows, err := repo.MigrateStatus(ctx, s.db); err == nil {

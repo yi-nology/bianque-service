@@ -216,7 +216,7 @@ start_bianque() { # $1 = 额外 env（如 BQ_MOCK_PLAN） $2 = 配置 env 名（
   # jx：JSON 提取/构建辅助（本脚本内联 python3 的 Go 替身；输出形态语义对齐
   # 原 python print——断言按字面量 grep，改输出形态=改断言契约）
   JX_BIN="$(mktemp -d)/jx"; export JX_BIN
-  go build -o "$JX_BIN" ./cmd/jx || { echo "jx build 失败"; exit 1; }
+  go build -o "$JX_BIN" ./cmd/e2e/jx || { echo "jx build 失败"; exit 1; }
   if [ -n "$1" ]; then
     (env "$1" "./$E2E_BIN" -env "${2:-local}" > "$E2E_LOG" 2>&1 &)
   else
@@ -1258,7 +1258,7 @@ unset BQ_ALERT_CORRELATE_WINDOW BQ_ALERT_CHANGE_SOURCES
 say "A92 OIDC：假 IdP 全链（status→302→authorize→callback token→me→link 幂等→坏 state）"
 pkill -f "fakeoidc" 2>/dev/null; kill_port 18949; sleep 0.5
 A92_IDP_BIN="$(mktemp -d)/fakeoidc"
-go build -o "${A92_IDP_BIN}" ./cmd/fakeoidc || fail "A92 fakeoidc 构建失败"
+go build -o "${A92_IDP_BIN}" ./cmd/e2e/fakeoidc || fail "A92 fakeoidc 构建失败"
 ("${A92_IDP_BIN}" -addr 127.0.0.1:18949 -client-id bianque -username sso-user > /tmp/bianque-fakeoidc.log 2>&1 &)
 disown 2>/dev/null || true
 # 就绪轮询（原 sleep 1 单探在负载高时竞态假红：IdP 下一秒才就绪，段内后续断言全绿）
@@ -1581,7 +1581,7 @@ for _ in $(seq 1 10); do
 done
 [ "${A95_MCP_UP}" = "1" ] && pass "A95 MCP 端口就绪（8976）" || fail "A95 MCP 端口未监听"
 A95_MCPCALL="$(mktemp -d)/mcpcall"
-go build -o "${A95_MCPCALL}" ./cmd/mcpcall || fail "A95 mcpcall 构建失败"
+go build -o "${A95_MCPCALL}" ./cmd/e2e/mcpcall || fail "A95 mcpcall 构建失败"
 A95_TOOLS=$("${A95_MCPCALL}" -addr 127.0.0.1:8976 -token a95-mcp-token tools/list 2>/dev/null)
 echo "${A95_TOOLS}" | grep -q "create_session" && echo "${A95_TOOLS}" | grep -q "search_memory" && echo "${A95_TOOLS}" | grep -q "get_session" \
   && pass "A95 tools/list 白名单（create/get/search 等）" || fail "A95 tools/list 异常: ${A95_TOOLS}"

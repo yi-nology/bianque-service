@@ -39,11 +39,62 @@ const BatchDelim = "__AIOPS_BATCH_DELIM__"
 // 名字保留是为了让 batch.go 的判读点自解释；判定用 errors.Is(ErrExecTimeout)。
 var ErrBatchTimeout = ErrExecTimeout
 
+// batchScriptFor 选批处理脚本文本形态。
+//
+// envOK=true → 环境变量形态（真实定界符不在脚本文本、不在 argv；
+// `ps -eo cmd` 只打印 argv，**不打印环境变量** → 自观测不再自撞）。
+// envOK=false → 脚本文本形态（Setenv 被服务端拒绝时的降级路径）。
+//
+// 单独抽出来是为了**可测**：形态选择是这条修复的决策点，
+// 若决策点埋在 BatchBudgetCap 的分支里，测试只能测到辅助函数，
+// 变异「把 true 改成 false」照样全绿——那样的用例钉不住任何东西。
+func batchScriptFor(cmds []string, delimiter string, envOK bool) string {
+	if envOK {
+		return buildBatchScriptWith(cmds, delimiter, true)
+	}
+	return buildBatchScript(cmds, delimiter)
+}
+
 // buildBatchScript 组装远端批处理脚本：每条命令后追加 echo DELIM，以 \n join。
+//
+// # 定界符为什么**不在脚本文本里**（2026-10-20 实弹修复）
+//
+// 旧写法把真实定界符直接写进脚本正文。后果是**自观测碰撞**：
+//
+// 脚本经 `session.Run(script)` 作为 SSH exec 的命令文本执行 → 它的 argv
+// 里含定界符 → 而采集面恰好有 `ps -eo ... cmd` 这条命令（top_cpu_procs /
+// top_mem_procs）→ ps 把**批处理脚本自身的命令行**打印进 stdout →
+// 该 stdout 含定界符 → 定界符切分判定「段数 > n+1」→ **整批结果丢弃**。
+//
+// 失效形态极隐蔽：不是采集不到，而是**采集到别的**——同一批里其他命令的
+// 正常结果被一起丢掉，只留一个「SSH batch delimiter collision」错误。
+// 实测（Docker 容器诊断，2026-10-20）：3 次跑 3 次中。
+//
+// 修法：定界符走**环境变量**，脚本正文只引用变量名。
+// `ps -eo cmd` 只打印 argv，**不打印环境变量** → 自观测看不到定界符 →
+// 不再自撞。真实定界符也就不再出现在任何 argv 里。
+//
+// 兼容：`Setenv` 可能被服务端拒绝（sshd 未配 AcceptEnv），
+// 此时降级回「定界符写进脚本文本」的旧路径（概率低的随机定界符兜底）。
 func buildBatchScript(cmds []string, delimiter string) string {
+	return buildBatchScriptWith(cmds, delimiter, false)
+}
+
+// delimEnvName 定界符的环境变量名。
+const delimEnvName = "AIOPS_BATCH_DELIM"
+
+// buildBatchScriptWith 组装远端批处理脚本。
+//
+// envMode=true 时脚本正文用 `echo "$AIOPS_BATCH_DELIM"` 引用环境变量，
+// 真实定界符由 Setenv 注入（不进脚本文本、不进 argv）。
+func buildBatchScriptWith(cmds []string, delimiter string, envMode bool) string {
+	marker := delimiter
+	if envMode {
+		marker = `"$` + delimEnvName + `"`
+	}
 	parts := make([]string, 0, len(cmds))
 	for _, c := range cmds {
-		parts = append(parts, c+"\necho "+delimiter)
+		parts = append(parts, c+"\necho "+marker)
 	}
 	return strings.Join(parts, "\n")
 }
@@ -54,6 +105,9 @@ func buildBatchScript(cmds []string, delimiter string) string {
 func splitBatchOut(raw, delimiter, host string, n int) ([]string, error) {
 	parts := strings.Split(raw, delimiter)
 	if len(parts) > n+1 {
+		// ⚠️ 错误串是**对外契约**（既有用例逐字节钉死，消费方可能匹配它）：
+		// 不得在这里追加任何字段。定界符形态（env / script-text）的可观察性
+		// 改由降级路径的日志承担，见 BatchBudgetCap 里的 envOK 说明。
 		return nil, fmt.Errorf(
 			"SSH batch delimiter collision: a command's output contained the delimiter "+
 				"'%s', results unreliable (host=%s)", delimiter, host)
@@ -125,6 +179,24 @@ func (c *Conn) BatchBudgetCap(host string, cmds []string, timeout, maxTotalSec i
 		return nil, fmt.Errorf("SSH batch to %s failed: %v", host, err)
 	}
 	defer func() { _ = session.Close() }()
+
+	// 定界符走环境变量（2026-10-20 修复自观测碰撞）：
+	// 真实定界符不落在脚本文本、不落在 argv → `ps -eo cmd` 看不到它 →
+	// 采集面自观测（top_cpu_procs / top_mem_procs）不再把批处理脚本自身的
+	// 命令行打进 stdout → 不再自撞 → 不再「整批结果丢弃」。
+	//
+	// Setenv 可能被服务端拒绝（sshd 未配 AcceptEnv）→ 降级回脚本文本形态
+	// （此时用随机定界符兜底，碰撞概率极低）。降级不是失败：
+	// 批处理能力不该因为「服务端不接受 env」而整个不可用。
+	//
+	// 降级是**可观察**的：走 warnf 一行日志说明「定界符改走脚本文本形态」。
+	// 排查时需要知道这一点——否则遇到碰撞会误以为是随机巧合。
+	// （碰撞错误串本身是逐字节钉死的对外契约，不得改；形态信息走日志走。）
+	envOK := session.Setenv(delimEnvName, delimiter) == nil
+	if !envOK {
+		warnf("sshx: 批量执行降级：环境变量注入被拒，定界符改走脚本文本形态（host=%s）", host)
+	}
+	script = batchScriptFor(cmds, delimiter, envOK)
 
 	// 输出缓冲须并发安全（syncBuf，RunSingle 同款）：超时路径 reaper 收口后
 	// Run 的输出拷贝 goroutine 可能仍在写，主流程随后只做快照。

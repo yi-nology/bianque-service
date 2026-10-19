@@ -31,8 +31,20 @@ services:
         condition: service_healthy
       redis:
         condition: service_healthy
+    # 探针用 /readyz 而**不是** /health（2026-10-20 修正，与 k8s chart 对齐）。
+    #
+    # /health 是**深检**：含 MCP 工具面自检与 url server 探活。工具面子进程崩了
+    # → /health 返回 503 → compose 标记 unhealthy → `restart: unless-stopped`
+    # 触发重启 → 重启又拉起工具 → **依赖故障被放大成平台故障**（平台自己重启，
+    # 而真正的病灶是那个工具子进程）。
+    #
+    # /readyz 是就绪探针（db ping 快探）：依赖就绪才接流量，依赖挂了也不该
+    # 把整个平台重启掉。/health 深检保留给人工诊断面（`curl :8900/health`）。
+    # 同一教训 k8s chart 早已落地（deployment.yaml 的 liveness=/healthz +
+    # readiness=/readyz，注释明写「把依赖故障放大成平台故障」是它要避免的事）——
+    # 此处是 compose 侧漏了同一处。
     healthcheck:
-      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8900/health"]
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8900/readyz"]
       interval: 30s
       timeout: 5s
       retries: 5

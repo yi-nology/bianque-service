@@ -61,7 +61,7 @@ else
   exit 1
 fi
 
-MT="go run ./cmd/bq-markettool"
+MT="$ROOT/$E2E_BIN markettool"   # 复用已构建的主二进制（markettool 已是主二进制子命令）
 
 # 1. 发现面：experts 子命令列专家+可安装性
 if $MT experts --url "$HUB_DIR" --pack k8s-ops 2>/dev/null | grep -q "k8s-workload-analyst.*可独立安装"; then

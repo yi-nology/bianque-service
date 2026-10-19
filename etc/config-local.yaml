@@ -2,7 +2,9 @@
 # 可移植性约定：MCP command/env 一律写 ${VAR} 环境引用（conf 加载期展开；展开为空的
 # enabled server 会在启动日志告警并剔除）。本机工具面二进制只经 BQ_TOOLS_BIN 一处声明：
 #   本机工具面二进制已随主仓收编（tools/，产物 tools/dist/；lacus/bianque-tools 已归档）：
-#   make -C tools build && export BQ_TOOLS_BIN="$PWD/tools/dist/bianque-tools-darwin-arm64"
+#   make -C tools build && export BQ_TOOLS_BIN="$PWD/tools/dist/bianque-tools"
+#   （产物名是 bianque-tools；带 -darwin-arm64 后缀的是 make -C tools cross 的交叉产物名，
+#     本机开发用 build 那个即可。启动推荐直接 `make run`——它会注入这个变量。）
 mode: standalone
 server:
   host: 0.0.0.0

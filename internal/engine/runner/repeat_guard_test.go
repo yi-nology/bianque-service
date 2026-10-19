@@ -23,7 +23,7 @@ func (f errFakeTool) InvokableRun(_ context.Context, _ string, _ ...tool.Option)
 
 func TestRepeatGuardThresholdCadence(t *testing.T) {
 	st := newRepeatState()
-	g := WithRepeatGuard(st, "get_logs", fakeTool{out: "same"}).(tool.InvokableTool)
+	g := WithRepeatGuard(st, "get_logs", fakeTool{out: "same"})
 	ctx := context.Background()
 	const args = `{"path":"/var/log/messages","tail":200}`
 
@@ -47,7 +47,7 @@ func TestRepeatGuardThresholdCadence(t *testing.T) {
 
 func TestRepeatGuardArgNormalization(t *testing.T) {
 	st := newRepeatState()
-	g := WithRepeatGuard(st, "prom_query", fakeTool{out: "v"}).(tool.InvokableTool)
+	g := WithRepeatGuard(st, "prom_query", fakeTool{out: "v"})
 	ctx := context.Background()
 
 	// 属性序无关：{"a":1,"b":2} 与 {"b":2,"a":1} 是同键。
@@ -91,7 +91,7 @@ func TestRepeatGuardExcludeAndErrorPath(t *testing.T) {
 		t.Fatal("todo_plan 不应被装饰")
 	}
 	// 错误结果同样提醒（同参重复失败是最典型循环）。
-	g := WithRepeatGuard(st, "run_readonly_command", errFakeTool{out: "partial"}).(tool.InvokableTool)
+	g := WithRepeatGuard(st, "run_readonly_command", errFakeTool{out: "partial"})
 	ctx := context.Background()
 	var lastOut string
 	var lastErr error
@@ -108,8 +108,8 @@ func TestRepeatGuardExcludeAndErrorPath(t *testing.T) {
 
 // 环节隔离：不同 Run 的状态互不串数（每次 Run 新建 state）。
 func TestRepeatStateIsolation(t *testing.T) {
-	g1 := WithRepeatGuard(newRepeatState(), "x", fakeTool{out: "a"}).(tool.InvokableTool)
-	g2 := WithRepeatGuard(newRepeatState(), "x", fakeTool{out: "a"}).(tool.InvokableTool)
+	g1 := WithRepeatGuard(newRepeatState(), "x", fakeTool{out: "a"})
+	g2 := WithRepeatGuard(newRepeatState(), "x", fakeTool{out: "a"})
 	ctx := context.Background()
 	for i := 0; i < 3; i++ {
 		g1.InvokableRun(ctx, `{}`)

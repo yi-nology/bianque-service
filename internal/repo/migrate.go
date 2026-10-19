@@ -206,7 +206,7 @@ func appliedMigrations(ctx context.Context, db *gorm.DB) (map[int]model.SchemaMi
 // withMigrateLock 多副本串行化：PG 会话级咨询锁（拿锁→跑→释放）；sqlite/未知方言
 // 直接跑（单写者语义已由 WAL+busy_timeout 承担）。
 func withMigrateLock(ctx context.Context, db *gorm.DB, fn func(context.Context, *gorm.DB) error) error {
-	if db.Dialector.Name() != "postgres" {
+	if db.Name() != "postgres" {
 		return fn(ctx, db)
 	}
 	if err := db.WithContext(ctx).Exec(`SELECT pg_advisory_lock(?)`, migrateLockKey).Error; err != nil {
@@ -226,7 +226,7 @@ func withMigrateLock(ctx context.Context, db *gorm.DB, fn func(context.Context, 
 // pending_input 退役列探测式 DROP（AutoMigrate 只增不删；双方言探测分支）。
 func dropPendingInputColumn(ctx context.Context, db *gorm.DB) error {
 	var n int
-	switch db.Dialector.Name() {
+	switch db.Name() {
 	case "sqlite":
 		if err := db.WithContext(ctx).Raw(
 			`SELECT count(*) FROM pragma_table_info('bq_session') WHERE name = 'pending_input'`).Scan(&n).Error; err != nil {
@@ -302,7 +302,7 @@ func backfillMemoryEntities(ctx context.Context, db *gorm.DB) error {
 // tableExists 表是否在（双方言探测；未知方言按「不在」处理，不越位）。
 func tableExists(ctx context.Context, db *gorm.DB, table string) (bool, error) {
 	var n int
-	switch db.Dialector.Name() {
+	switch db.Name() {
 	case "sqlite":
 		if err := db.WithContext(ctx).Raw(
 			`SELECT count(*) FROM pragma_table_info(?)`, table).Scan(&n).Error; err != nil {

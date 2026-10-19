@@ -91,7 +91,7 @@ func (s *TicketSvc) PostComment(ctx context.Context, t TicketTarget, p TicketPay
 func commentBody(p TicketPayload) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "[扁鹊诊断] %s（会话 %s，终态 %s）\n\n", p.Title, p.SessionID, p.Status)
-	b.WriteString(textutil.TruncEllipsis(pii.Redact(logredact.Redact(p.Summary)), 1600))
+	b.WriteString(textutil.TruncEllipsis(piiRedact(pii.SurfaceOutput, logredact.Redact(p.Summary)), 1600))
 	if p.URL != "" {
 		b.WriteString("\n\n回链: " + p.URL)
 	}
@@ -197,12 +197,12 @@ func (s *TicketSvc) CreateJiraIssue(ctx context.Context, t TicketTarget, project
 	if err := netguard.CheckURL(t.BaseURL, true, t.AllowLoopback); err != nil {
 		return "", ekiterrors.NewBadRequestError("base_url 被出站守卫拒绝: " + err.Error())
 	}
-	desc := textutil.TruncEllipsis(pii.Redact(logredact.Redact(description)), 4000)
+	desc := textutil.TruncEllipsis(piiRedact(pii.SurfaceOutput, logredact.Redact(description)), 4000)
 	body, err := json.Marshal(map[string]any{
 		"fields": map[string]any{
 			"project":     map[string]string{"key": project},
 			"issuetype":   map[string]string{"name": issuetype},
-			"summary":     pii.Redact(logredact.Redact(summary)),
+			"summary":     piiRedact(pii.SurfaceOutput, logredact.Redact(summary)),
 			"description": desc,
 		},
 	})

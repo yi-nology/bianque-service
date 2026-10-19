@@ -56,7 +56,7 @@ func NormalizeAuditTs(t time.Time) time.Time {
 // （调用方经 NormalizeAuditTs）；返回后 row 含最终 ID 与哈希（外发/回读共用）。
 func AppendAuditLog(ctx context.Context, db *gorm.DB, row *model.AuditLog) error {
 	return db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if tx.Dialector.Name() == "postgres" {
+		if tx.Name() == "postgres" {
 			// xact 级咨询锁：事务提交/回滚自动释放；并发副本在此排队，链不分叉。
 			if err := tx.Exec(`SELECT pg_advisory_xact_lock(?)`, auditChainLockKey).Error; err != nil {
 				return err
@@ -64,10 +64,10 @@ func AppendAuditLog(ctx context.Context, db *gorm.DB, row *model.AuditLog) error
 		}
 		var last model.AuditLog
 		err := tx.Order("id DESC").First(&last).Error
-		switch {
-		case err == nil:
+		switch err {
+		case nil:
 			row.PrevHash = last.Hash
-		case err == gorm.ErrRecordNotFound:
+		case gorm.ErrRecordNotFound:
 			row.PrevHash = AuditGenesisHash
 		default:
 			return err
@@ -140,11 +140,11 @@ func VerifyAuditChain(ctx context.Context, db *gorm.DB, fromID uint64, anchorGen
 	if fromID > 0 {
 		var anchor model.AuditLog
 		err := db.WithContext(ctx).Where("id = ?", fromID).First(&anchor).Error
-		switch {
-		case err == nil:
+		switch err {
+		case nil:
 			prevHash = anchor.Hash
 			checkLink = true
-		case err == gorm.ErrRecordNotFound:
+		case gorm.ErrRecordNotFound:
 			checkLink = false
 		default:
 			return res, err

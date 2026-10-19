@@ -65,7 +65,7 @@ docs/ 各 spec；本文件只收「代理容易踩」的硬纪律。
   跑套件省 token：非 TTY（代理/CI 管道）缺省安静模式——段头+失败全文，逐条 ✅ 折叠进
   `/tmp/bianque-e2e-<port>-assert.log`；人肉终端保持逐条形态，`BQ_E2E_QUIET=0/1` 可强制
   （2026-10-02）。查断言细节 grep 该留痕文件，勿重跑全量。
-- 知识库残留治理：`go run ./cmd/bq-kbclean`（缺省 dry-run 清点 e2e/mock 归档残留；
+- 知识库残留治理：`go run ./cmd/tool kbclean`（缺省 dry-run 清点 e2e/mock 归档残留；
   `--apply [--milvus-addr 127.0.0.1:19530]` 才动手，Milvus 按 file 字段定点删不重建）。
 - **e2e 清理的标准顺序（2026-10-19 实弹，顺序错即漏判）**：先跑
   `bq-kbclean --apply --milvus-addr 127.0.0.1:19530`，**再**删 `data-e2e-*/` 沙箱。
@@ -80,7 +80,7 @@ docs/ 各 spec；本文件只收「代理容易踩」的硬纪律。
   **一个坏库让整轮清点失败**（实测 5 个坏库 → 直接 exit 1，报错还不提真正原因）。
   它只对 `gorm.Open` 失败容错，不对「表不存在」容错。
   **已修**：单库 `Raw` 失败打印「跳过表不可用的库」并 `continue`，与「跳过不可读库」同款语义；
-  配套 `cmd/bq-kbclean/main_test.go` 两个用例钉住（好库+坏库混合、全坏库），
+  配套 `internal/tooling/kbclean/main_test.go` 两个用例钉住（好库+坏库混合、全坏库），
   并做过反向验证（回退修复→用例变红→还原复绿）。
 - **e2e 残留的完整对应关系**（清理时按此逐项核，缺一项就漏）：
   `bin/bianque-e2e-<port>`（每份 130 MB，28 份 ≈ 3.6 GB）+ `bin/bianque-a95-mcp`
@@ -261,7 +261,7 @@ token 数、行号、PID、端口里出现 3 位数字是常态。
 **「声明漂移无人知」正是这张表没被执行的可观测后果**——机制迁走了，声明留在原地
 没人报错，下一个人照着它理解架构就会理解错。
 
-现接上执行体（`cmd/archcheck/deps.go`，AST 判定）：
+现接上执行体（`internal/tooling/archcheck/deps.go`，AST 判定）：
 
 - `requires` 列本仓模块 id，或 `ext:<前缀>` 形式的外部包声明；
 - **矩阵四域**（oekit / oagentkit / yi-nology）**必须逐条声明**——这几域正是本仓
@@ -281,7 +281,7 @@ token 数、行号、PID、端口里出现 3 位数字是常态。
   `if extAllowed(...) { t.Fatal("应放行") }`——把放行当成了失败条件。**反向验证
   本身也要盯**：断言方向错了，它会绿着给你假的安心感。
 
-**推论（留给下轮）**：本仓 harness 侧 `cmd/archcheck` 已把 `modules[].requires`
+**推论（留给下轮）**：本仓 harness 侧 `internal/tooling/archcheck` 已把 `modules[].requires`
 做成可执行，但**锁在 `package main` 里不可导入**——已提 harness#7 要求下沉为
 可导入包。宿主仓的 `requires` 命名体系与 harness 的「只认已登记模块 id」不兼容
 （宿主写的是外仓包名），下沉时需一并解决跨仓依赖的命名表达。

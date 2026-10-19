@@ -929,6 +929,8 @@ github.com/xordataexchange/crypt v0.0.3-0.20170626215501-b2862e3d0a77/go.mod h1:
 github.com/yalp/jsonpath v0.0.0-20180802001716-5cc68e5049a0/go.mod h1:/LWChgwKmvncFJFHJ7Gvn9wZArjbV5/FppcK2fKk/tI=
 github.com/yargevad/filepathx v1.0.0 h1:SYcT+N3tYGi+NvazubCNlvgIPbzAk7i7y2dwg3I5FYc=
 github.com/yargevad/filepathx v1.0.0/go.mod h1:BprfX/gpYNJHJfc35GjRRpVcwWXS89gGulUIU5tK3tA=
+github.com/yi-nology/agent-harness v0.5.0 h1:w4BX6FzAkZxxOmwf/1T4+AnJR+9wsH1PUOweSiKaSK8=
+github.com/yi-nology/agent-harness v0.5.0/go.mod h1:fETwZH1GbIuz35JaYYasJMkzvqPPeZvHhI/ui6oSvLo=
 github.com/yi-nology/agent-memory v0.3.0 h1:BA6qSCynKN8ZHkAfOsXx1xHzQ4DiDMExsqCEiDEACr8=
 github.com/yi-nology/agent-memory v0.3.0/go.mod h1:/hZkR4P6SyZZ30qBx2uQeLF3NU3ZYLkIDXyypiJg8ws=
 github.com/yosida95/uritemplate/v3 v3.0.2 h1:Ed3Oyj9yrmi9087+NczuL5BwkIc4wvTb5zIM+UJPGz4=

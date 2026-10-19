@@ -17,10 +17,20 @@
 GONOSUMCHECK=git.enjoye.top/* go test ./... -count=1
 make check
 
+# 自检（一条命令看全貌：工具面二进制 / 领域包 / 架构门禁 / IDL 漂移 / 配置）
+# 有问题即非零退出，CI 可感知
+make doctor
+
 # mock 模式启动（不花 LLM 钱；意图走关键词表，agent 回复为占位报告。
 # 注意：不配 API key 时等价于 mock——总览页会出现常驻 MOCK 横幅，报告结论带「占位」字样）
-make tools-dist                             # 构建工具面二进制（tools/ 随仓 → tools/dist/，缺则启动告警并降级）
-BQ_LLM_MOCK=1 go run . -env local
+make tools-dist                             # 构建工具面二进制（tools/ 随仓 → tools/dist/）
+BQ_LLM_MOCK=1 make run                     # ← 用 make run，不要直接 go run（见下）
+
+# ⚠️ 必须用 `make run` 而不是 `go run .`：make run 会注入 BQ_TOOLS_BIN。
+#    直接 `go run . -env local` 时该变量为空 → etc/config-local.yaml 里 6 个
+#    enabled 的 MCP server 的 ${BQ_TOOLS_BIN} 展开为空 → 整 server 被剔除并打
+#    ERROR 日志 → **平台能起、界面能点，但第一次诊断的每一项证据都写
+#    「工具不可用，未能采集」**。用户会判定「平台是坏的」，实际只差一个变量。
 
 # mock 审批演练（默认占位回复无执行类方案，审批闸门链在 mock 上黑盒不可达；
 # 置位后故障链会话确定性产出审批单，可端到端验收 提审→决策/超时 deny/L4 双确认。
@@ -85,6 +95,38 @@ curl :8900/metrics
 
 入参约束：`input` ≤ 8000 字节；`entry` ∈ `incident|patrol|query`；`host` 仅主机名/IP 字符集。
 敏感配置可经环境变量覆盖（优先级高于 yaml）：`BQ_APPROVAL_SECRET` / `BQ_PG_DSN` / `BQ_JWT_SECRET` / `BQ_NATS_URL` / `BQ_SERVER_PORT`。
+
+## 自助排障（装完先跑这条）
+
+平台把排障能力收成**一个词**。出问题时按顺序跑：
+
+```bash
+make doctor        # 一条命令看全貌：工具面二进制 / 领域包 / 架构门禁 / IDL 漂移 / 配置
+```
+
+`make doctor` 逐项给「通过 / 失败 / 跳过」三态结论，失败项附**可直接复制的修复命令**，
+有任何一项失败即**非零退出**（CI 可感知）。它会抓出最常见的那个坑：
+`BQ_TOOLS_BIN` 未导出时 7 个 enabled MCP server 全被剔除——平台照常起、界面能点，
+但首次诊断的每一项证据都写「工具不可用，未能采集」，看着像平台坏了。
+
+其他自检工具（内容资产作者面）：
+
+```bash
+bianque tool pack-lint     # 领域包静态校验（与 reload 同一矩阵）
+bianque tool archcheck     # 架构治理门禁（依赖方向）
+bianque tool routecheck    # 路由 golden 回归
+bianque tool ts-gen --check # IDL → 前端类型漂移
+bianque tool kbclean       # 知识库 e2e/mock 残留清点（缺省 dry-run）
+```
+
+**出故障要打包给厂商/上级时**：
+
+```bash
+curl -H "Authorization: Bearer $TOKEN" http://127.0.0.1:8900/api/v1/diagnostics/bundle > bundle.json
+```
+
+返回版本/配置摘要（白名单，不含密钥）、8 张表行数、迁移账本、审计链校验、健康状态、
+近期错误与 24h 会话统计——**出故障时不必手工拼 curl**。
 
 ## 双运行模式
 
@@ -155,15 +197,19 @@ internal/
 ├── logredact/     # 日志脱敏（URL 凭据/键值对/Bearer 打码）
 ├── console/       # 控制台页面伺服（embedded_console 嵌入 web/dist，缺省回退单文件页）
 └── conf/          # 配置
-experts/           # 运行时领域包目录（gitignore；首次启动自动落盘种子：_shared+os-basics（含 K8s 域，原 k8s-pack 已并入））
+experts/           # 运行时领域包目录（gitignore；首次启动自动落盘种子：_shared + 6 个领域包
+                   #   os-basics / argus-review / chain-starter / kylin-insight / om-gitlab-ci / zentao-mini）
                    #   ——专家的唯一事实源，格式见 docs/PACK_GUIDE.md；
-                   #   oo-devops（归化数字员工+技能管家）为 market 管线构建产物，fresh clone 不存在，
-                   #   需 `make market` 收割归化生成（见 docs/superpowers/specs/2026-09-18-openocta-market-compat-design.md）
-                   #   ——现役全量 pack-lint 口径：2 包/55 专家/197 技能
-cmd/               # CLI 族：pack-lint（领域包静态校验，make pack-lint）/ cred-rotate（凭证主密钥轮换）/
-                   #   bq-markettool（插件市场安装/索引/上传/seed-sync）/ bq-routecheck（路由阈值扫描）/
-                   #   bq-golden-harvest（生产路由日志收割）/ bq-kbclean（知识库残留清理）/
-                   #   evalgolden·evalgrade（金标准评测）/ archcheck（架构门禁）/ fakeidp·fakeoidc（沙盘 IdP）等
+                   #   种子内容在 internal/agents/seed/（提交源），experts/ 是运行时落盘副本；
+                   #   oo-devops（归一数字员工+技能管家）为 market 管线构建产物，fresh clone 不存在，
+                   #   由 `bianque markettool` 收割归化生成（见 docs/superpowers/specs/2026-09-18-openocta-market-compat-design.md）
+cmd/               # CLI 族入口（**实现主体在 internal/ 下**，此处只做装配）：
+                   #   tool/  工具面族：archcheck（架构门禁）/ pack-lint（领域包静态校验）/
+                   #          routecheck（路由阈值扫描）/ ragbench（检索对拍）/ kbclean（知识库残留清理）/
+                   #          ts-gen（IDL→前端类型）/ deploy（一键部署与自检）
+                   #   eval/  评测面族：golden（金标准评测）/ grade（路由自动判分）
+                   #   e2e/   e2e 夹具面族：fakeidp / fakeoidc / jx / mcpcall
+                   #   同一份实现另有主二进制形态：`bianque tool <子命令>` / `bianque eval <子命令>`
 tools/             # MCP 工具面（bianque-tools 整树并入主仓：terminalx/os-basics/serverkit 等 + aiops-tools 对拍基线）
 biz/               # API 层：hz 全量生成（`make idl-gen` 产出 router/model）+ handler 手写填肉（SSE/报告直写）
 web/               # React 控制台源码（pnpm + vite + antd + zustand，分层见 docs/FRONTEND_DESIGN.md）

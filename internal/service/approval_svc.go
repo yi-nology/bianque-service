@@ -248,7 +248,7 @@ func renderAskUserText(question string, options []string) string {
 	var sb strings.Builder
 	sb.WriteString(question)
 	for i, o := range options {
-		sb.WriteString(fmt.Sprintf("\n%d. %s", i+1, o))
+		fmt.Fprintf(&sb, "\n%d. %s", i+1, o)
 	}
 	return sb.String()
 }

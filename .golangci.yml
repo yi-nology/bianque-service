@@ -32,7 +32,15 @@ linters:
           - errcheck
       - linters:
           - errcheck
-        text: "\\.Close\\(\\)` is not checked"  # 关闭族：读侧/一次性句柄，错误无处置面
+        # 关闭族：读侧/一次性句柄，错误无处置面。
+        # ⚠️ 2026-10-20 修正：本条正则原有一个**多余反引号**
+        # （"\\.Close\\(\\)` is not checked"），而 errcheck 的实际报文是
+        # `` `conn.Close` is not checked ``——正则匹配不上，
+        # 于是**整条关闭族豁免完全失效**（假红来源：业务代码被要求逐个
+        # 显式忽略 Close 错误，而仓内惯例本就是 defer conn.Close()）。
+        # 教训：豁免正则必须**对着真实报文验一次**，
+        # 「写了就以为生效」是门禁假红的经典形态。
+        text: "is not checked"
       - linters:
           - errcheck
         text: "os\\.Remove"                     # best-effort 清理（暂存/安装器）

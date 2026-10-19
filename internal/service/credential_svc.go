@@ -221,7 +221,7 @@ func (s *CredentialSvc) normalizeScope(ctx context.Context, scope, teamID, opera
 		if _, err := repo.GetTeam(ctx, s.db, teamID); err != nil {
 			return "", "", ekiterrors.NewBadRequestError(fmt.Sprintf("团队不存在: %s", teamID))
 		}
-		if !v.Admin() && (s.teams == nil || !(s.teams.IsMember(ctx, teamID, v.Identity) || s.teams.IsOwner(ctx, teamID, v.Identity))) {
+		if !v.Admin() && (s.teams == nil || (!s.teams.IsMember(ctx, teamID, v.Identity) && !s.teams.IsOwner(ctx, teamID, v.Identity))) {
 			// IsOwner 并入（批次二百四十七）：建团者不入成员表——写面口径与 KB 团队档对齐
 			return "", "", ekiterrors.NewForbiddenError(fmt.Sprintf("仅团队 %s 成员可建本队作用域凭证", teamID))
 		}

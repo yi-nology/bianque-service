@@ -8,8 +8,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/cloudwego/eino/components/tool"
-
 	"github.com/yi-nology/agent-harness/ptc"
 )
 
@@ -19,7 +17,7 @@ func runProg(t *testing.T, ctx context.Context, program string) map[string]any {
 	if err != nil {
 		t.Fatal(err)
 	}
-	out, err := tt.(tool.InvokableTool).InvokableRun(ctx, `{"program":`+runProgJSON(program)+`}`)
+	out, err := tt.InvokableRun(ctx, `{"program":`+runProgJSON(program)+`}`)
 	if err != nil {
 		t.Fatalf("run_program 应走 JSON 回包不报 error: %v", err)
 	}

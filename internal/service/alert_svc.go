@@ -604,7 +604,7 @@ func (s *AlertSvc) pushCallback(ctx context.Context, row *model.Alert) {
 	payload := CallbackPayload{
 		Source: row.Source, Fingerprint: row.Fingerprint, SessionID: row.SessionID,
 		Status: sess.Status, Title: row.Title,
-		Summary: textutil.TruncEllipsis(pii.Redact(logredact.Redact(sess.FinalReport)), 400),
+		Summary: textutil.TruncEllipsis(piiRedact(pii.SurfaceOutput, logredact.Redact(sess.FinalReport)), 400),
 	}
 	if rem := s.remediationOf(ctx, row.SessionID); rem != nil {
 		payload.Remediation = rem

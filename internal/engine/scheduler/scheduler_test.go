@@ -1070,7 +1070,7 @@ func TestSteerDegradedFallsBackToContinue(t *testing.T) {
 	if err != nil || status2 != "succeeded" {
 		t.Fatalf("降级路径第二轮应收敛 succeeded: %s %v", status2, err)
 	}
-	row, _ = repo.GetSession(context.Background(), f.db, sess.SessionID)
+	_, _ = repo.GetSession(context.Background(), f.db, sess.SessionID)
 	if inputs, ierr := repo.ListAdmittedInputs(context.Background(), f.db, sess.SessionID); ierr != nil || len(inputs) != 0 {
 		t.Fatalf("第二轮认领应消费接管消息（输入单源队列清空）: inputs=%d err=%v", len(inputs), ierr)
 	}

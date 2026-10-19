@@ -286,7 +286,10 @@ func validateMemoryInput(in *MemoryManualInput) error {
 // 副作用是「两条断言只差一个密钥」时会被判成同一条——而那正是我们要的：
 // 差别只在我们要不存的密钥上，为它保留两条卡没有意义。
 func redactMemoryText(s string) string {
-	return pii.Redact(logredact.Redact(s))
+	// 面=进模型面（SurfaceInput）：记忆卡召回时进 system prompt
+	// （runner/assemble.go 把召回块拼进 system），泄漏路径是进模型而非给人看。
+	// blocked 信号的处置理由见 pii_redact.go。
+	return piiRedact(pii.SurfaceInput, logredact.Redact(s))
 }
 
 // CreateManual 人工新建事实卡（created=false=同签名幂等命中旧行）。

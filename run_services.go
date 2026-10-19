@@ -257,7 +257,7 @@ func setupInventory(rootCtx context.Context, cfg *conf.Config, db *gorm.DB, bus 
 			}
 			d := service.McpToolDetail{Name: info.Name, Description: info.Desc, Risk: st.Risks[info.Name]}
 			if info.ParamsOneOf != nil {
-				if js, jerr := info.ParamsOneOf.ToJSONSchema(); jerr == nil && js != nil {
+				if js, jerr := info.ToJSONSchema(); jerr == nil && js != nil {
 					if raw, merr := json.Marshal(js); merr == nil {
 						d.InputSchema = string(raw)
 					}

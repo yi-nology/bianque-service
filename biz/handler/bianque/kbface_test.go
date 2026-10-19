@@ -24,7 +24,7 @@ func TestSelectKBFace(t *testing.T) {
 	if err != nil || used != "hybrid" || kb == nil {
 		t.Fatalf("缺省路不符: kb=%v used=%q err=%v", kb, used, err)
 	}
-	kb, used, err = selectKBFace(def, plane, "hybrid")
+	_, used, err = selectKBFace(def, plane, "hybrid")
 	if err != nil || used != "hybrid" {
 		t.Fatalf("hybrid 显式不符: used=%q err=%v", used, err)
 	}

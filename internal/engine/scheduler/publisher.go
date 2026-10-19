@@ -52,7 +52,14 @@ func (s *Scheduler) publisher() *publisher {
 // bq_event 永久留存 + SSE 回放，值本身即敏感，与键名无关。
 func (p *publisher) pub(sessionID, caseID string, stepID *uint64, typ, level string, payload map[string]any) {
 	payload, _ = logredact.RedactValue(payload).(map[string]any)
-	payload, _ = pii.RedactValue(payload).(map[string]any)
+	// PII 价值面（批次二百七十八）：面=出口面——本面是 bq_event 留存 + SSE 回放
+	// （给人看），不当轮输入直进 LLM（进模型面见 service 包的记忆召回）。
+	// pii.RedactValue 已弃用（面无关的历史门面，不回报阻断），改 ApplyValue 显式
+	// 指定面；blocked 信号显式忽略：原调用走 RedactValue 拿不到阻断信号，事件出口
+	// 是留痕通道、不承担「检出即中断」契约。本仓只注入 pii.SetEnabled（面集合三面
+	// 全开 + mask 缺省），故处置形态与原调用逐字节相同。
+	redacted, _ := pii.ApplyValue(pii.SurfaceOutput, payload)
+	payload, _ = redacted.(map[string]any)
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	row := model.Event{

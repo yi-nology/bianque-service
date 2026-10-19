@@ -10,11 +10,16 @@
 ```
 /opt/bianque/
 ├── bianque                 # 二进制（内嵌控制台）
-├── etc/config-prod.yaml    # 配置
+├── etc/config-prod.yaml    # 配置（**部署时渲染产出**，仓内只有模板
+│                           #   deploy/compose/config-prod.yaml.example）
 ├── knowledge/              # 知识库（飞轮自动归档 cases/，运行时数据不入库）
 ├── data/                   # SQLite（自动创建）
 └── bin/                    # （可选）辅助脚本
 ```
+
+> 配置与密钥的生成见 [`deploy/compose/README.md`](deploy/compose/README.md) §3：
+> 一条命令 `bianque tool deploy --dir /opt/bianque` 即可完成「渲染配置 → 生成密钥 →
+> 写 .env → 拉起 → 探活验收」，**验收不过即失败**；手工路径也在同一节。
 
 ## 3. systemd
 ```bash
@@ -38,6 +43,26 @@ journalctl -u bianque -f
 - 控制台：`http://<host>:8900/console`（创建会话/审批/事件流/报告渲染）
 - 指标：`curl :8900/metrics`（bianque_sessions_total / bianque_approvals_total / bianque_llm_tokens_total 等）
 - 一键验收：`./scripts/e2e-acceptance.sh`（BASE 变量可指向远端；会 pkill 本机 bianque 并重置 data/，勿在生产跑）
+
+### 5.1 一条命令部署（推荐）
+
+`bianque tool deploy` 把「渲染配置 → 生成密钥 → 写 .env → 拉起 → 验收」收敛成一条命令，
+且**验收不过即失败**（手工流程里 curl 失败常被下一条命令盖过去，
+于是「部署完成」与「服务可用」的差距没人发现）。
+
+```bash
+# 部署（构建上下文已就位于 --dir）
+bianque tool deploy --dir /opt/bianque
+
+# 只验收已部署实例
+bianque tool deploy --dir /opt/bianque --check-only
+```
+
+- 密钥由本机 CSPRNG 生成并写入 0600 的 `.env`（不进 shell 历史），**值不打印到终端**；
+- 配置占位符**漏一个即报错**（漏填的失效形态是「服务能起、行为不对」）；
+- **幂等**：重复执行不轮换密钥、不覆盖既有配置（除非 `--rotate-secrets`），
+  故可挂进 CI 或运维巡检反复跑；
+- compose 形态的细节与手工路径见 [`deploy/compose/README.md`](deploy/compose/README.md) §3。
 
 ## 6. cluster 形态（Phase③）
 **推荐：docker compose 一键部署见 deploy/compose/README.md**（应用+PG+Redis+NATS 四容器，

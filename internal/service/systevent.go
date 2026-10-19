@@ -32,7 +32,9 @@ func publishEvent(db *gorm.DB, bus *eventbus.Bus, sessionID, caseID string, step
 	// PII 价值面（批次二百七十八）：手机号/身份证价值模式打码。注意 dialogueHistory
 	// 以 user_input 事件重建历史——历史轮重建文本为打码后形态（当轮输入原文直达
 	// LLM 不经此出口，仅留存面收敛），scheduler.pub 同语义。
-	payload, _ = pii.RedactValue(payload).(map[string]any)
+	// 面=出口面（本出口只留存+SSE 回放，不进模型；进模型面的记忆召回另走
+	// pii.SurfaceInput）；blocked 信号的处置理由见 pii_redact.go。
+	payload, _ = piiRedactValue(pii.SurfaceOutput, payload).(map[string]any)
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	row := model.Event{SessionID: sessionID, CaseID: caseID, StepID: stepID,

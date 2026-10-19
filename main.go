@@ -22,8 +22,11 @@ import (
 	"git.enjoye.top/enjoydream/bianque/internal/agents"
 	bianqueauth "git.enjoye.top/enjoydream/bianque/internal/auth"
 	"git.enjoye.top/enjoydream/bianque/internal/conf"
+	"git.enjoye.top/enjoydream/bianque/internal/e2etool"
+	"git.enjoye.top/enjoydream/bianque/internal/evaltool"
 	"git.enjoye.top/enjoydream/bianque/internal/llm"
 	"git.enjoye.top/enjoydream/bianque/internal/markettool"
+	"git.enjoye.top/enjoydream/bianque/internal/tooling"
 )
 
 // version 由构建注入：-ldflags "-X main.version=$(VERSION)"。
@@ -51,6 +54,25 @@ func main() {
 	// 免拷文件。严格 argv[1] 子命令位，不与 -flags 语义混淆。
 	if len(os.Args) > 1 && os.Args[1] == "markettool" {
 		os.Exit(markettool.Main(os.Args[2:]))
+	}
+
+	// tool 子命令（批次三百五十六 cmd 入口收拢）：工具面统一入口——构建期与运维期
+	// 工具（架构门禁/知识库治理/路由回归/评测收割…）此前各自锁在 cmd/ 的 package
+	// main 里，部署机带不走、每次各编一个二进制。实现下沉为 internal/tooling 可导入
+	// 包后，本仓与部署机共用同一份：`bianque tool <子命令>`。严格 argv[1] 子命令位。
+	if len(os.Args) > 1 && os.Args[1] == "tool" {
+		os.Exit(tooling.Main(os.Args[2:]))
+	}
+
+	// eval / e2e 子命令（同批次）：评测面与 e2e 夹具面各自成族。
+	// 分族而非并入 tool：评测 runner 花真实 LLM 额度、跑数十分钟且自带隔离数据目录；
+	// e2e 夹具被脚本单独构建成独立二进制（jx 高频调用、fakeoidc/fakeidp 长驻）——
+	// 形态要求不同，但实现同样下沉为可导入包，入口仍是 argv[1] 严格位。
+	if len(os.Args) > 1 && os.Args[1] == "eval" {
+		os.Exit(evaltool.Main(os.Args[2:]))
+	}
+	if len(os.Args) > 1 && os.Args[1] == "e2e" {
+		os.Exit(e2etool.Main(os.Args[2:]))
 	}
 
 	// credentials 子命令（批次二百七十六）：凭证主密钥轮换 rekey（收编原 cmd/cred-rotate

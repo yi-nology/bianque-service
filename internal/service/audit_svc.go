@@ -29,6 +29,8 @@ import (
 	"github.com/oagentkit/guardx/logredact"
 	"gorm.io/gorm"
 
+	"git.enjoye.top/enjoydream/bianque/internal/metrics"
+
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
 	"github.com/yi-nology/agent-harness/netguard"
@@ -309,11 +311,13 @@ func (s *AuditSvc) ForwardOnce(ctx context.Context) (uint64, error) {
 	}
 	if s.fwd.WebhookURL != "" {
 		if err := s.sendWebhook(events); err != nil {
+			metrics.ObserveAuditForwardFailed("webhook")
 			return cursor, fmt.Errorf("audit webhook 外发失败: %w", err)
 		}
 	}
 	if s.fwd.SyslogAddr != "" {
 		if err := s.sendSyslog(events); err != nil {
+			metrics.ObserveAuditForwardFailed("syslog")
 			return cursor, fmt.Errorf("audit syslog 外发失败: %w", err)
 		}
 	}

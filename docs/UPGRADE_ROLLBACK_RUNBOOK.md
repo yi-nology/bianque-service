@@ -14,18 +14,57 @@
 - **多副本**：PG 会话级咨询锁串行化并发首启；每笔迁移单事务（Up+账本同落），
   半途失败整体回滚，不存在「跑了没记账」。
 
-## 2. 标准升级序（滚动，零停机）
+## 2. 标准升级序（滚动；**当前交付物料是单副本 → 实际是停机窗口**）
+
+> ⚠️ **可用性口径（2026-10-20 订正）**：本节原标题写「滚动，零停机」，但**交付
+> 物料不支持零停机**——helm chart 是 `replicas: 1` + `strategy: Recreate`
+> （deploy/kubernetes/helm/bianque/templates/deployment.yaml:8-12），compose 也是
+> 单副本（deploy/compose/docker-compose.yml:1-8）。单副本 + Recreate 意味着
+> **每次升级都是停机窗口**。客户按本节排期时，务必按停机窗口预留，不要按
+> 「零停机」承诺排期。
+>
+> 零停机不是「改个 strategy 就有了」——它依赖三件**当前尚未具备**的前提：
+> ① 多副本编排（≥2 副本 + RollingUpdate + 反亲和）；
+> ② 后台循环的 leader 门（当前 20+ 后台循环无一检查 leader，多副本 = N 倍常驻
+>    SQL 压力，见 docs/SCALE_DESIGN.md）；
+> ③ 选主切换时**移交在飞会话**（当前靠心跳租约过期回收，deny-by-default 收敛为
+>    failed、不重跑）。
+> 三件齐备前，本节的「一次一个副本」只是**多副本形态下的步骤描述**，不是当前
+> 交付物料的能力。
+
+### 2.1 单副本形态的实际升级序（当前交付物料）
 
 ```bash
 # 0) 前置：备份（BACKUP_DR_RUNBOOK §2/§3；credentials.key 永远同窗）
 # 1) 预检（旧二进制仍在跑，只读账本）
 ./bianque migrate status -env prod
-# 2) 滚动换二进制：一次一个副本（k8s 滚动/compose 逐实例）
+# 2) 停旧起新（**停机窗口从这里开始**）：单副本下没有「一次一个副本」可滚
+#    2.1 停旧实例（helm upgrade 走 Recreate；compose 直接 down + up）
+#    2.2 新版首启自动 AutoMigrate+RunMigrations（迁移期旧版不可服务）
+# 3) 换完观察：/healthz 存活 + /readyz 就绪 + 日志无「迁移 .* 失败」+ 一个真实会话冒烟
+# 4) 终验
+./bianque migrate status -env prod   # 目标版本全部 applied
+curl -s $BASE/healthz && curl -s $BASE/readyz && curl -s -H "Authorization: Bearer $TOK" $BASE/api/v1/audit-log/verify
+```
+
+> 注：验收探针用 `/healthz`（存活，200 零依赖）+ `/readyz`（就绪，db ping）——
+> **不要用 `/health` 当验收判据**：那是深检（tools 面自检 + url server 探活），
+> 返回 ekit 信封而非裸 `{"status":"ok"}`（BACKUP_DR_RUNBOOK §5 的「/health 三绿」
+> 同此问题）。
+
+### 2.2 多副本形态的滚动序（自备多副本编排时）
+
+```bash
+# 0) 前置：备份（credentials.key 永远同窗）
+# 1) 预检（旧二进制仍在跑，只读账本）
+./bianque migrate status -env prod
+# 2) 滚动换二进制：一次一个副本（k8s RollingUpdate / 自备编排逐实例）
 #    新版首启自动 AutoMigrate+RunMigrations；其余副本跑旧版继续服务
-# 3) 每副本换完观察：/health 三绿 + 日志无「迁移 .* 失败」+ 一个真实会话冒烟
+#    ⚠️ 前提：上面三条（多副本编排 + leader 门 + 在飞会话移交）已具备
+# 3) 每副本换完观察：/healthz + /readyz + 日志无「迁移 .* 失败」+ 一个真实会话冒烟
 # 4) 全部换完终验
 ./bianque migrate status -env prod   # 目标版本全部 applied
-curl -s $BASE/healthz && curl -s -H "Authorization: Bearer $TOK" $BASE/api/v1/audit-log/verify
+curl -s $BASE/healthz && curl -s $BASE/readyz && curl -s -H "Authorization: Bearer $TOK" $BASE/api/v1/audit-log/verify
 ```
 
 **向后兼容铁律（滚动窗成立的前提）**：迁移 N 必须兼容 N-1 版本二进制在跑——

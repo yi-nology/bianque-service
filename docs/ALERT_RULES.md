@@ -44,7 +44,7 @@ groups:
     rules:
       # 模型熔断打开（该模型持续不可用，已切备——观察恢复）。
       - alert: BianqueLLMBreakerOpen
-        expr: bianque_llm_breaker_open > 0
+        expr: bianque_llm_breaker_opens_total > 0
         for: 5m
         labels: {severity: warning}
 
@@ -91,8 +91,12 @@ groups:
         labels: {severity: warning}
 ```
 
-> 注：`bianque_llm_breaker_open` / `bianque_audit_forward_failed_total` 若当前
-> 指标面未暴露，规则先落无害（no data=no fire），暴露后自动生效——指标补点挂账。
+> 注：`bianque_llm_breaker_opens_total` / `bianque_audit_forward_failed_total`
+> 此前均为**空壳**——前者文档写成了 `bianque_llm_breaker_open`（漏 `_total`，
+> 实际指标名带后缀），后者**指标根本不存在**（no data = no fire，规则永不触发）。
+> 2026-10-20 两者均已修：文档改正指标名，审计外发失败计数补点
+> （`internal/metrics` + `internal/service/audit_svc.go` 埋点）。新增规则引用的
+> 指标若未落地，`make alert-metrics-check` 会红（防再犯）。
 
 ## 配套抓取配置要点
 
@@ -103,9 +107,24 @@ scrape_configs:
     authorization:
       credentials: <security.metrics_token>   # 配了 token 时必带（批162 匿名 401）
     static_configs: [{ targets: ['bianque:8900'] }]
+  # 就绪探针：**不可直抓 /readyz**（此前如此配置）——/readyz 返回的是 JSON
+  # （{"status":"ready"} / 503 {"status":"not_ready"}），不是 Prometheus 文本
+  # 格式，直抓必然失败（就绪告警因而抓不到数据）。正确形态是把 blackbox 的
+  # /probe 端点当抓取目标，探针目标经 relabel 传参——/readyz 的 200/503 语义
+  # 正好被 http_2xx 模块表达（503 → probe_success=0）。
+  # 前置依赖：blackbox_exporter 已部署（本条抓取依赖它，不是平台自带能力）。
   - job_name: bianque-readyz
-    metrics_path: /readyz
-    static_configs: [{ targets: ['bianque:8900'] }]
+    metrics_path: /probe
+    params: {module: [http_2xx]}
+    static_configs:
+      - targets: ['http://bianque:8900/readyz']
+    relabel_configs:
+      - source_labels: [__address__]
+        target_label: __param_target
+      - source_labels: [__param_target]
+        target_label: instance
+      - target_label: __address__
+        replacement: blackbox-exporter:9115
 ```
 
 SIEM 侧告警（审计语义层）见 docs/SIEM_FORWARDING.md §5——与本档的 Prometheus

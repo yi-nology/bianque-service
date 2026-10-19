@@ -71,6 +71,15 @@ var (
 		Help: "访问日志批量落库失败累计（DB 抖动/关停时序异常；非零=面板存在对应缺口）",
 	})
 
+	// auditForwardFailed 审计外发失败计数（2026-10-20 补点）：告警规则
+	// docs/ALERT_RULES.md 的 BianqueAuditForwardStalled 引用本指标，而指标此前
+	// **根本不存在**——规则永不 fire（no data = no fire），「外发游标停摆」这个
+	// 缺口告警是空壳。补点后该告警才可能触发。
+	auditForwardFailed = promauto.With(ekitmetrics.Registry).NewCounterVec(prometheus.CounterOpts{
+		Name: "bianque_audit_forward_failed_total",
+		Help: "审计外发失败计数（sink=webhook|syslog；持续非零=外发游标停摆，事件在堆积）",
+	}, []string{"sink"})
+
 	automationTotal = promauto.With(ekitmetrics.Registry).NewCounterVec(prometheus.CounterOpts{
 		Name: "bianque_automations_total",
 		Help: "自动化拍触发计数（result=created|skipped_overlap|failed）",
@@ -186,6 +195,11 @@ func SetAccessLogDropped(dropped, flushFailed int64) {
 	accessLogDropped.Set(float64(dropped))
 	accessLogFlushFailed.Set(float64(flushFailed))
 }
+
+// ObserveAuditForwardFailed 审计外发失败计数（sink 维度：webhook|syslog）。
+// 告警规则 docs/ALERT_RULES.md 引用本指标——指标不存在时那条告警是永不触发的
+// 空壳（no data = no fire），补点后告警才真正可用。
+func ObserveAuditForwardFailed(sink string) { auditForwardFailed.WithLabelValues(sink).Inc() }
 
 // ObserveAutomation 自动化拍触发结果。
 func ObserveAutomation(result string) { automationTotal.WithLabelValues(result).Inc() }

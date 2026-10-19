@@ -19,6 +19,13 @@
   - 回归测试用**仓内全部 etc/config*.yaml***（含 .example）跑一遍加载，兜住
     「结构体与真实配置已漂移」的情形。
   - 上线当场抓出**两处「以为配了、其实没生效」**的历史漂移（详见 Fixed）。
+- **告警指标名一致性门禁**（scripts/check-alert-metrics.sh + make
+  alert-metrics-check，已进 make check）：扫 docs/ALERT_RULES.md 的告警表达式
+  行（`expr:` 开头的 PromQL 行），引用的每个 `bianque_*` 指标必须在
+  internal/metrics 真有定义。只扫表达式行（文档散文里的指标名提及不判，否则
+  误红）；只判 `bianque_` 前缀（`up{}` / `probe_success{}` 来自 Prometheus 自身
+  与 blackbox_exporter，不是平台指标面）。防的就是「规则已落但永不触发」这类
+  空壳。
 - **ask-ops.probe_credential（真认证探活）**：完成一次真实 SSH 认证握手
   （publickey→password 回退链），**不执行任何远端命令**。凭证平面的「测试」
   按钮改用它（internal/credentials/defs/ssh.yaml 的 test 声明）。此前复用
@@ -51,6 +58,29 @@
   探针，不管人工诊断面（README 里的 `curl :8900/health` 是深检的正当用法）。
 
 ### Fixed
+- **升级 runbook 的可用性承诺与交付物料不符**（docs/UPGRADE_ROLLBACK_RUNBOOK.md
+  §2）：原标题「标准升级序（滚动，零停机）」，但交付物料是 helm `replicas: 1` +
+  `strategy: Recreate` + compose 单副本——**每次升级实际都是停机窗口**。客户
+  按 runbook 排期会误判可用性承诺。已订正：标题去掉「零停机」，正文加可用性
+  口径警示，并写明零停机依赖的**三件当前尚未具备的前提**（多副本编排 / 后台
+  循环 leader 门 / 选主切换移交在飞会话——「改个 strategy 就有了」是错的）。
+  步骤拆成 §2.1 单副本形态（当前交付物料，标明停机窗口起点）与 §2.2 多副本
+  形态（自备编排时，标注前提）。验收探针同时改为 /healthz + /readyz（/health
+  是深检且返回 ekit 信封，不能当验收判据）。
+- **3 条告警是永不触发的空壳**（企业级 P0，docs/ALERT_RULES.md）：
+  - `bianque_llm_breaker_open` 文档写漏 `_total`——实际指标是
+    `bianque_llm_breaker_opens_total`（CounterVec，label=model）。改正后
+    「模型熔断打开」告警从永不触发变成真能触发。
+  - `bianque_audit_forward_failed_total` **指标根本不存在**（规则 no data =
+    no fire）。已补点：internal/metrics 新增该 CounterVec（sink=webhook|
+    syslog），internal/service/audit_svc.go 的 ForwardOnce 失败分支埋点
+    （webhook / syslog 分别计）——「外发游标停摆」这个缺口告警此前无人知晓。
+  - 就绪告警的**抓取配置**直抓 `/readyz`——它返回 JSON 不是 Prometheus 文本
+    格式，直抓必然失败（就绪告警因而抓不到数据）。改为 blackbox_exporter 的
+    正确形态（抓 blackbox 的 /probe，探针目标经 relabel 传参；/readyz 的
+    200/503 正好被 http_2xx 模块表达），并写明前置依赖 blackbox_exporter。
+  - 文档原注「指标补点挂账」等于把空壳合法化——已改为说明两个曾经空壳的
+    修复与新增门禁。
 - **两处「配了但从未生效」的配置漂移**（配置严格模式当场抓出）：
   - `etc/config-k8s.yaml` 的 `mcp.k8sgpt` 误写在 **mcp 顶层**——该位置在
     Config 结构体里不存在，每次加载都被静默丢弃，**k8sgpt 从未真正接入**。
@@ -101,6 +131,9 @@
   自带 Unmarshaler 的类型（MCPServer 专门文案被通用版降级——**首版断言只
   查 "mcp.servers" 子串区分不出来，收紧为 "mcp.servers: 未知配置键"** 才
   钉住）③ 合法键不从结构体推导 ④ map 动态键被当未知键拒。
+- 告警指标门禁变异验证 3 项全部正确变红：① 文档指标名改回错的（漏 _total）
+  ② 表达式里引用不存在的指标 ③ 指标定义侧改名（文档侧变孤儿）。审计外发
+  埋点变异验证：去掉埋点 → 计数增量 0 → 变红。
 
 ## [Phase④] - 2026-10-11 · 批次二百八十二 · OpenAI 兼容 chat/completions 流式端点（octop-harness protocols 对标）
 

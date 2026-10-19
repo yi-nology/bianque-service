@@ -9,17 +9,17 @@ import (
 	"strings"
 	"time"
 
-	"git.enjoye.top/enjoydream/agentkit/agentrun"
-	"git.enjoye.top/enjoydream/agentkit/logredact"
-	agentkitmcp "git.enjoye.top/enjoydream/agentkit/mcp"
 	"github.com/cloudwego/eino/components/tool"
+	"github.com/oagentkit/agent/agentrun"
+	"github.com/oagentkit/guardx/logredact"
+	agentkitmcp "github.com/oagentkit/mcpkit/mcp"
 
 	"git.enjoye.top/enjoydream/bianque/internal/agents"
-	"git.enjoye.top/enjoydream/bianque/internal/engine/policy"
 	"git.enjoye.top/enjoydream/bianque/internal/mcpclient"
+	"github.com/yi-nology/agent-harness/policy"
 
-	"git.enjoye.top/enjoydream/bianque/internal/engine/ptc"
 	slicex "github.com/oekit/pkg/slicex"
+	"github.com/yi-nology/agent-harness/ptc"
 )
 
 // defaultToolTimeout 单次 MCP 工具调用缺省超时（实弹教训：stdio server 串行处理 + 请求层
@@ -78,7 +78,7 @@ func toolsSchemaChars(ctx context.Context, tools []tool.BaseTool) int {
 // 防空工具面下 LLM 编造调用与数据。逐 server 请求而非合并：拿到细粒度缺失名单，
 // 部分失败时可用工具照常返回（既有容忍语义不变）。
 // clusterVariantSep 集群变体 server 命名约定分隔符（批次三百四十）：`<base>@<集群凭证名>`
-//（如 k8sgpt@rd2）。站点配置注册变体即在册，无需代码/包面变更。
+// （如 k8sgpt@rd2）。站点配置注册变体即在册，无需代码/包面变更。
 const clusterVariantSep = "@"
 
 // resolveClusterVariant 会话绑定集群的 server 变体解析（LLM 面与编排面共用）：

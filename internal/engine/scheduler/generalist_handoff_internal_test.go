@@ -33,7 +33,7 @@ func TestIsAdviceHandoffConfirm(t *testing.T) {
 func TestAdviceHandoffDecisionEmptyDeps(t *testing.T) {
 	s := New(Deps{})
 	// 空 Deps（无 DB/无底稿）：构式命中也不接管，回落既有路由（零漂移路径）。
-	if dec := s.adviceHandoffDecision(t.Context(), &model.Session{SessionID: "sess-test"}, "按建议执行"); dec.Target != "" {
+	if dec := s.generalist().adviceHandoffDecision(t.Context(), &model.Session{SessionID: "sess-test"}, "按建议执行"); dec.Target != "" {
 		t.Fatalf("空 deps 不应接管交接: %+v", dec)
 	}
 }

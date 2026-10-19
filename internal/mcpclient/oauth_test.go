@@ -11,10 +11,10 @@ import (
 	"testing"
 	"time"
 
-	agentkitmcp "git.enjoye.top/enjoydream/agentkit/mcp"
 	"github.com/cloudwego/eino/components/tool"
 	"github.com/glebarez/sqlite"
 	"github.com/mark3labs/mcp-go/client/transport"
+	agentkitmcp "github.com/oagentkit/mcpkit/mcp"
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
 

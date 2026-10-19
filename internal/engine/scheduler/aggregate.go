@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"strings"
 
-	"git.enjoye.top/enjoydream/bianque/internal/engine/protocol"
+	"github.com/yi-nology/agent-harness/protocol"
 )
 
 // Aggregate N→1 聚合（PHASE1_PLAN §4.4/AGENTS 报告协议）：

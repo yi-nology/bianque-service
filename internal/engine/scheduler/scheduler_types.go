@@ -7,18 +7,18 @@ import (
 	"encoding/json"
 	"time"
 
-	agentkitmcp "git.enjoye.top/enjoydream/agentkit/mcp"
 	einomodel "github.com/cloudwego/eino/components/model"
+	agentkitmcp "github.com/oagentkit/mcpkit/mcp"
 	"gorm.io/gorm"
 
 	"git.enjoye.top/enjoydream/bianque/internal/agents"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/dispatch"
-	"git.enjoye.top/enjoydream/bianque/internal/engine/eventbus"
-	"git.enjoye.top/enjoydream/bianque/internal/engine/policy"
-	"git.enjoye.top/enjoydream/bianque/internal/engine/protocol"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/runner"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/search"
+	"github.com/yi-nology/agent-harness/eventbus"
+	"github.com/yi-nology/agent-harness/policy"
+	"github.com/yi-nology/agent-harness/protocol"
 )
 
 type Logger interface {

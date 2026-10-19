@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"git.enjoye.top/enjoydream/bianque/internal/engine/protocol"
+	"github.com/yi-nology/agent-harness/protocol"
 )
 
 func TestGeneralistMaxExploreRounds(t *testing.T) {
@@ -20,7 +20,7 @@ func TestGeneralistMaxExploreRounds(t *testing.T) {
 	}
 	for in, want := range cases {
 		s := New(Deps{GeneralistMaxExploreRounds: in})
-		if got := s.generalistMaxExploreRounds(); got != want {
+		if got := s.generalist().generalistMaxExploreRounds(); got != want {
 			t.Fatalf("maxExploreRounds(%d) = %d, want %d", in, got, want)
 		}
 	}

@@ -8,23 +8,23 @@ import (
 	"sync/atomic"
 	"time"
 
-	"git.enjoye.top/enjoydream/agentkit/agentrun"
-	"git.enjoye.top/enjoydream/agentkit/logredact"
-	agentkitmcp "git.enjoye.top/enjoydream/agentkit/mcp"
-	skill "git.enjoye.top/enjoydream/agentkit/skill"
-	"git.enjoye.top/enjoydream/agentkit/textutil"
 	"github.com/cloudwego/eino/components/tool"
+	"github.com/oagentkit/agent/agentrun"
+	"github.com/oagentkit/guardx/logredact"
+	agentkitmcp "github.com/oagentkit/mcpkit/mcp"
+	skill "github.com/oagentkit/skillkit/skill"
+	"github.com/oagentkit/textx/textutil"
 
 	"git.enjoye.top/enjoydream/bianque/internal/agents"
-	"git.enjoye.top/enjoydream/bianque/internal/engine/policy"
-	"git.enjoye.top/enjoydream/bianque/internal/engine/protocol"
-	"git.enjoye.top/enjoydream/bianque/internal/engine/ptc"
 	"git.enjoye.top/enjoydream/bianque/internal/llm"
 	"git.enjoye.top/enjoydream/bianque/internal/mcpclient"
 	"git.enjoye.top/enjoydream/bianque/internal/skills"
+	"github.com/yi-nology/agent-harness/policy"
+	"github.com/yi-nology/agent-harness/protocol"
+	"github.com/yi-nology/agent-harness/ptc"
 
-	"git.enjoye.top/enjoydream/agentkit/obsx"
 	einomodel "github.com/cloudwego/eino/components/model"
+	"github.com/oagentkit/obs/obsx"
 )
 
 // RunRequest 单次 agent 运行输入。

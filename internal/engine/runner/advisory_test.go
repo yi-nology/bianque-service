@@ -9,8 +9,8 @@ import (
 	"strings"
 	"testing"
 
-	"git.enjoye.top/enjoydream/agentkit/agentrun"
 	"git.enjoye.top/enjoydream/bianque/internal/agents"
+	"github.com/oagentkit/agent/agentrun"
 )
 
 func TestInjectionAdvisoryNote(t *testing.T) {

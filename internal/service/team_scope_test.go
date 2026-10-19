@@ -11,10 +11,10 @@ import (
 	"time"
 
 	bianqueauth "git.enjoye.top/enjoydream/bianque/internal/auth"
-	"git.enjoye.top/enjoydream/bianque/internal/engine/eventbus"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
+	"github.com/yi-nology/agent-harness/eventbus"
 )
 
 func TestTeamLifecycle(t *testing.T) {

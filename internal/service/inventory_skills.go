@@ -11,11 +11,11 @@ import (
 	"sort"
 	"strings"
 
-	akskill "git.enjoye.top/enjoydream/agentkit/skill"
+	akskill "github.com/oagentkit/skillkit/skill"
 	ekiterrors "github.com/oekit/pkg/errors"
 
-	"git.enjoye.top/enjoydream/bianque/internal/engine/eventbus"
 	"git.enjoye.top/enjoydream/bianque/internal/skills"
+	"github.com/yi-nology/agent-harness/eventbus"
 )
 
 // SkillRow 技能名册行（含解耦 MVP 血缘字段 + 完整版 provides）。

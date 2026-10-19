@@ -4,7 +4,9 @@ package askops
 
 import (
 	"encoding/json"
-	"errors"
+	"fmt"
+
+	"git.enjoye.top/enjoydream/bianque/tools/sshx"
 	"os/exec"
 	"strings"
 	"testing"
@@ -408,7 +410,7 @@ func TestReadonlyHandlerMissingMarker(t *testing.T) {
 }
 
 func TestReadonlyHandlerTimeout(t *testing.T) {
-	withExecSingle(t, "", errors.New("SSH batch to h failed: timed out"))
+	withExecSingle(t, "", fmt.Errorf("SSH batch to h failed: %w", sshx.ErrExecTimeout))
 	text, _ := callTool(t, readonlyHandler(), map[string]any{
 		"host": "localhost", "command": "df -h", "timeout_seconds": "5",
 	})
@@ -421,8 +423,7 @@ func TestReadonlyHandlerTimeout(t *testing.T) {
 // TestReadonlyHandlerTimeoutKeepsPartial 超时不再丢已收输出：部分结果随
 // timed_out 形态回传（2026-10-02 深度优化轮契约）。
 func TestReadonlyHandlerTimeoutKeepsPartial(t *testing.T) {
-	withExecSingle(t, "load average: 2.1, 2.0, 1.9\nUser  System\n", errors.New(
-		"SSH batch to h failed: timed out (partial output returned)"))
+	withExecSingle(t, "load average: 2.1, 2.0, 1.9\nUser  System\n", fmt.Errorf("SSH batch to h failed: %w (partial output returned)", sshx.ErrExecTimeout))
 	text, isErr := callTool(t, readonlyHandler(), map[string]any{
 		"host": "localhost", "command": "vmstat 1 60", "timeout_seconds": "5",
 	})
@@ -585,8 +586,7 @@ func TestReadonlyBatchSizeLimit(t *testing.T) {
 // TestReadonlyBatchTimeout 整批超时不再整体报错：已收部分照常切分回传，
 // 无标记（未完成）条目逐条标 timed_out（2026-10-02 深度优化轮契约）。
 func TestReadonlyBatchTimeout(t *testing.T) {
-	withExecMulti(t, []string{"used:1G\n\n__BQ_RC_0\n", "load: 2.1\n"}, errors.New(
-		"SSH batch to h failed: timed out (partial output returned)"))
+	withExecMulti(t, []string{"used:1G\n\n__BQ_RC_0\n", "load: 2.1\n"}, fmt.Errorf("SSH batch to h failed: %w (partial output returned)", sshx.ErrExecTimeout))
 	text, isErr := callTool(t, readonlyBatchHandler(), map[string]any{
 		"host": "localhost", "commands": []any{"redis-cli DBSIZE", "vmstat 1 60"},
 	})

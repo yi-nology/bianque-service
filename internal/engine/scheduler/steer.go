@@ -11,9 +11,9 @@ import (
 
 	"gorm.io/gorm"
 
-	"git.enjoye.top/enjoydream/agentkit/textutil"
-	"git.enjoye.top/enjoydream/bianque/internal/engine/protocol"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
+	"github.com/oagentkit/textx/textutil"
+	"github.com/yi-nology/agent-harness/protocol"
 )
 
 // 摘要体量上限（P3-3 截断链单源，limits.go）：单环节 summary 截 150 字、全文截 1200 字

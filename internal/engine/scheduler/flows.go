@@ -6,29 +6,29 @@ import (
 	"strings"
 
 	"git.enjoye.top/enjoydream/bianque/internal/agents"
-	"git.enjoye.top/enjoydream/bianque/internal/engine/eventbus"
-	"git.enjoye.top/enjoydream/bianque/internal/engine/protocol"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/runner"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
+	"github.com/yi-nology/agent-harness/eventbus"
+	"github.com/yi-nology/agent-harness/protocol"
 )
 
 // 编排流：单 agent 直派 / 故障链 / 巡检 / 包声明诊断链。
 
 // simpleAgentFlow 单 agent 直派（ask-ops / security-assistant，P0/P4）。
-func (s *Scheduler) simpleAgentFlow(ctx context.Context, sess *model.Session, slug, input string) (*protocol.Report, error) {
-	step, report, err := s.runAgentStep(ctx, sess, nil, 1, "ops-scheduler", slug, "readonly", input, 1, nil)
+func (e *flowEngine) simpleAgentFlow(ctx context.Context, sess *model.Session, slug, input string) (*protocol.Report, error) {
+	step, report, err := e.runAgentStep(ctx, sess, nil, 1, "ops-scheduler", slug, "readonly", input, 1, nil)
 	if err != nil {
 		return nil, err
 	}
 	// 合议泛化（专家调度设计 2026-09-24 阶段二）：直派低置信且 conf verdict_judge.
 	// judge_flows 显式启用 "direct" 时，同域二次意见 + judge 校准——多源分裂才触发
 	// （judgeReason 触发门不变），门关/无兄弟/二次失败一律 fail-open 按原报告收口。
-	if s.judgeEnabled("direct") && report != nil && report.Confidence == protocol.ConfidenceLow {
-		if sib := s.siblingInDomain(slug); sib != "" {
-			_, rep2, err2 := s.runAgentStep(ctx, sess, nil, 2, "ops-scheduler", sib, "readonly", input, 1, nil)
+	if e.c.adjudicate().judgeEnabled("direct") && report != nil && report.Confidence == protocol.ConfidenceLow {
+		if sib := e.siblingInDomain(slug); sib != "" {
+			_, rep2, err2 := e.runAgentStep(ctx, sess, nil, 2, "ops-scheduler", sib, "readonly", input, 1, nil)
 			if err2 == nil && rep2 != nil {
-				if merged := s.runVerdictJudge(ctx, sess, &step.ID, 3, "ops-scheduler", "direct",
+				if merged := e.c.adjudicate().runVerdictJudge(ctx, sess, &step.ID, 3, "ops-scheduler", "direct",
 					input, "second_opinion", []protocol.Report{*report, *rep2}); merged != nil {
 					report = merged
 				}
@@ -39,38 +39,38 @@ func (s *Scheduler) simpleAgentFlow(ctx context.Context, sess *model.Session, sl
 }
 
 // faultChain 故障诊断链（确定性编排）：并行专业诊断 → N→1 聚合 → 方案 → 审批 → 执行 → 验证。
-func (s *Scheduler) faultChain(ctx context.Context, sess *model.Session, input string, wantPlan bool) (*protocol.Report, error) {
+func (e *flowEngine) faultChain(ctx context.Context, sess *model.Session, input string, wantPlan bool) (*protocol.Report, error) {
 	// ① 诊断环节（readonly；workflow/fault-diagnosis 作为聚合者）。
-	diagID, err := s.openFlowStep(ctx, sess, agents.HardRuleTarget, "诊断")
+	diagID, err := e.openFlowStep(ctx, sess, agents.HardRuleTarget, "诊断")
 	if err != nil {
 		return nil, err
 	}
-	s.pub(sess.SessionID, sess.CaseID, &diagID, eventbus.EventStepStarted, "info", map[string]any{"agent": agents.HardRuleTarget})
+	e.c.publisher().pub(sess.SessionID, sess.CaseID, &diagID, eventbus.EventStepStarted, "info", map[string]any{"agent": agents.HardRuleTarget})
 
 	// 【专项诊断】前缀是 mock 分派嗅探标记（llm/mock.go），不得改动字面。
-	children, _ := s.filterDisabled([]fanoutChild{
+	children, _ := e.filterDisabled([]fanoutChild{
 		{slug: "specialists/memory-analysis", instruction: "【专项诊断】内存维度专项检查：" + input},
 		{slug: "specialists/io-analysis", instruction: "【专项诊断】IO 与存储维度专项检查：" + input},
 		{slug: "specialists/network-analysis", instruction: "【专项诊断】网络维度专项检查：" + input},
 		{slug: agents.AskOpsSlug, instruction: "【专项诊断】采集与问题相关的性能快照、日志与进程事实：" + input},
 	})
-	results := s.fanoutReports(ctx, sess, &diagID, agents.HardRuleTarget, children)
+	results := e.fanoutReports(ctx, sess, &diagID, agents.HardRuleTarget, children)
 
 	diagReport, diagRecSource := Aggregate(agents.HardRuleTarget, results)
 	diagReport.Symptom = symptomLine(sess.Host, input)
-	s.finalizeStepReport(ctx, sess, diagID, agents.HardRuleTarget, &diagReport,
+	e.finalizeStepReport(ctx, sess, diagID, agents.HardRuleTarget, &diagReport,
 		map[string]any{"confidence": diagReport.Confidence, "evidence": len(diagReport.Evidence)})
 
 	// ② 日志时间线环节（故障链标配：时间线证据是根因/方案的公共输入）。
 	chain := []protocol.Report{diagReport}
-	if _, rep, err := s.runAgentStep(ctx, sess, &diagID, 5, agents.HardRuleTarget,
+	if _, rep, err := e.runAgentStep(ctx, sess, &diagID, 5, agents.HardRuleTarget,
 		"workflow/log-analysis", "readonly", "重建本案例相关事件时间线，提取错误级日志关键证据", 2, []protocol.Report{diagReport}); err == nil && rep != nil {
 		chain = append(chain, *rep)
 	}
 	// ③ 根因环节（wantPlan 或已有可执行建议时执行：假设→证伪→定论）。
 	hasExec := diagReport.Recommendation != nil && diagReport.Recommendation.Action != protocol.ActionNone
 	if wantPlan || hasExec {
-		if _, rep, err := s.runAgentStep(ctx, sess, &diagID, 6, agents.HardRuleTarget,
+		if _, rep, err := e.runAgentStep(ctx, sess, &diagID, 6, agents.HardRuleTarget,
 			"workflow/rootcause-analysis", "readonly", "基于诊断聚合与事件时间线定论根因（假设→证伪→定论）", 2, chain); err == nil && rep != nil {
 			chain = append(chain, *rep)
 		}
@@ -80,7 +80,7 @@ func (s *Scheduler) faultChain(ctx context.Context, sess *model.Session, input s
 	//（非聚合报告——逐份独立置信度与结论正是合议对象）+ 时间线 + 根因；门不过/失败
 	// 返回 nil=现状逐字节。recSource 随事件留痕（spec §8 契约），并作 reject/dispute 判据。
 	judgeInput := append(append([]protocol.Report{}, results...), chain[1:]...)
-	judgeRep := s.runVerdictJudge(ctx, sess, &diagID, 7, agents.HardRuleTarget, FlowFaultChain,
+	judgeRep := e.c.adjudicate().runVerdictJudge(ctx, sess, &diagID, 7, agents.HardRuleTarget, FlowFaultChain,
 		input, diagRecSource, judgeInput)
 	if judgeRep != nil {
 		chain = append(chain, *judgeRep) // 合议报告进 chain artifacts：wantPlan 显式要方案时方案环节可见裁决
@@ -99,7 +99,7 @@ func (s *Scheduler) faultChain(ctx context.Context, sess *model.Session, input s
 	diagRecSource = applyJudgeEndorsement(&diagReport, judgeRep, judgeInput, diagRecSource)
 	// ④' 收尾（concludeFlow 共用骨架）：只读分支在此 mergeJudge（diagReport 自 ③ 起
 	// 未再变化，hasExec 判据沿用）；方案分支 base 传原始聚合报告。
-	return s.concludeFlow(ctx, sess, input, chain, judgeRep,
+	return e.concludeFlow(ctx, sess, input, chain, judgeRep,
 		mergeJudge(judgeRep, &diagReport), &diagReport, diagRecSource, wantPlan, hasExec)
 }
 
@@ -113,9 +113,9 @@ const MCPSysprobe = "sysprobe"
 // A7 检查源适配器）且 k8sgpt server 真实装配（pool 在列、未被运行时禁用）时追加 K8s
 // 集群域——双门缺一不接：只看包声明会让无 k8sgpt 的环境多出一个必然失败的巡检域
 // （实弹 2026-09-19：oo/k8s 树合并后 e2e 巡检域数 4→5 即此因）。
-func (s *Scheduler) patrolDomains() []fanoutChild {
-	domains := s.basePatrolDomains()
-	if s.d().Reg != nil && s.d().Reg.AnalyzerSource("specialists/k8s-health") == "k8sgpt" && s.k8sgptWired() {
+func (e *flowEngine) patrolDomains() []fanoutChild {
+	domains := e.basePatrolDomains()
+	if e.c.d().Reg != nil && e.c.d().Reg.AnalyzerSource("specialists/k8s-health") == "k8sgpt" && e.k8sgptWired() {
 		domains = append(domains,
 			fanoutChild{slug: "specialists/k8s-health", instruction: "【专项诊断】K8s 集群维度巡检：workload/节点/配置异常"})
 	}
@@ -123,11 +123,11 @@ func (s *Scheduler) patrolDomains() []fanoutChild {
 }
 
 // k8sgptWired k8sgpt server 是否真实装配：pool 在列（conf enabled）且未被页面运行时禁用。
-func (s *Scheduler) k8sgptWired() bool {
-	if s.d().Pool == nil || s.d().MCPDisabled["k8sgpt"] {
+func (e *flowEngine) k8sgptWired() bool {
+	if e.c.d().Pool == nil || e.c.d().MCPDisabled["k8sgpt"] {
 		return false
 	}
-	for _, name := range s.d().Pool.Servers() {
+	for _, name := range e.c.d().Pool.Servers() {
 		if name == "k8sgpt" {
 			return true
 		}
@@ -136,7 +136,7 @@ func (s *Scheduler) k8sgptWired() bool {
 }
 
 // basePatrolDomains 平台基座 4 域（sysprobe 检查源；healthcheck/patrol 共用基座）。
-func (s *Scheduler) basePatrolDomains() []fanoutChild {
+func (e *flowEngine) basePatrolDomains() []fanoutChild {
 	return []fanoutChild{
 		{slug: "specialists/security-assistant", instruction: "【专项诊断】安全基线巡检：security-switch/SELinux/审计/认证/SSH 配置"},
 		{slug: "specialists/memory-analysis", instruction: "【专项诊断】内存维度巡检"},
@@ -150,37 +150,37 @@ func (s *Scheduler) basePatrolDomains() []fanoutChild {
 // 检查器组时先跑 sysprobe 采集结构化 findings——全空直出「无异常」（零 LLM）；有异常
 // 仅对涉事域 fanout 解释子步（findings 是证据不是结论，解释禁止新增）。未声明映射 /
 // sysprobe 不可达 → 回落存量全量路径（逐字节现状，存量包零破坏）。
-func (s *Scheduler) patrolFlow(ctx context.Context, sess *model.Session, input string) (*protocol.Report, error) {
-	patrolID, err := s.openFlowStep(ctx, sess, "workflow/system-patrol", "巡检")
+func (e *flowEngine) patrolFlow(ctx context.Context, sess *model.Session, input string) (*protocol.Report, error) {
+	patrolID, err := e.openFlowStep(ctx, sess, "workflow/system-patrol", "巡检")
 	if err != nil {
 		return nil, err
 	}
 
-	domains := s.patrolDomains()
+	domains := e.patrolDomains()
 	// 巡检域裁剪：单域问题不值得全身体检（实弹复盘 2026-09-09：LLM 把"负载曲线"判进
 	// 巡检入口，5 域全量 248k tok 换一份相关报告）。词表 = agents.yaml symptoms，无硬编码。
-	trimmed := trimPatrolDomains(s.d().Reg.Routing(), input, domains)
-	if s.d().AnalyzerFirst {
-		if rep, ok := s.patrolAnalyzerFirst(ctx, sess, &patrolID, trimmed, input); ok {
+	trimmed := trimPatrolDomains(e.c.d().Reg.Routing(), input, domains)
+	if e.c.d().AnalyzerFirst {
+		if rep, ok := e.patrolAnalyzerFirst(ctx, sess, &patrolID, trimmed, input); ok {
 			return rep, nil
 		}
 	}
 	children := append([]fanoutChild{{slug: agents.AskOpsSlug, instruction: "巡检采集：性能快照、系统清单、日志设施状态。巡检诉求：" + input}},
 		trimmed...)
-	children, patrolSkipped := s.filterDisabled(children)
+	children, patrolSkipped := e.filterDisabled(children)
 	// 裁剪留痕：实际要跑的子域清单随 step_started 落台账——审计时看得出巡检为何只有 N 个子环节。
 	domainsRun := make([]string, len(children))
 	for i, c := range children {
 		domainsRun[i] = c.slug
 	}
-	s.pub(sess.SessionID, sess.CaseID, &patrolID, eventbus.EventStepStarted, "info",
+	e.c.publisher().pub(sess.SessionID, sess.CaseID, &patrolID, eventbus.EventStepStarted, "info",
 		map[string]any{"agent": "workflow/system-patrol", "domains": domainsRun})
-	results := s.fanoutReports(ctx, sess, &patrolID, "workflow/system-patrol", children)
+	results := e.fanoutReports(ctx, sess, &patrolID, "workflow/system-patrol", children)
 
 	report, _ := Aggregate("workflow/system-patrol", results)
 	// ③' 结论合议（spec 2026-09-15-verdict-judge-design §5）：巡检无执行建议链路，
 	// recSource 不留痕（reject 无门禁效果，只落裁决+置信度）；mergeJudge 后走既有收尾。
-	judgeRep := s.runVerdictJudge(ctx, sess, &patrolID, len(children)+1, "workflow/system-patrol", "patrol",
+	judgeRep := e.c.adjudicate().runVerdictJudge(ctx, sess, &patrolID, len(children)+1, "workflow/system-patrol", "patrol",
 		input, "", results)
 	report = *mergeJudge(judgeRep, &report)
 	report.Symptom = symptomLine(sess.Host, input)
@@ -188,28 +188,26 @@ func (s *Scheduler) patrolFlow(ctx context.Context, sess *model.Session, input s
 	if len(patrolSkipped) > 0 {
 		report.Summary += "（已停用跳过：" + strings.Join(patrolSkipped, "、") + "）"
 	}
-	s.finalizePatrolStep(ctx, sess, &patrolID, &report)
+	e.finalizePatrolStep(ctx, sess, &patrolID, &report)
 	return &report, nil
 }
 
 // patrolAnalyzerFirst A1 确定性巡检路径：一次 run_analyzers 采集 → 零 findings 直出无异常
 // （零 LLM）；有 findings 仅对涉事域 fanout 解释子步。返回 ok=false 表示回落存量全量路径
 // （域未全声明映射 / sysprobe 不可达 / 输出不可解析——回落是特性不是错误，留痕即可）。
-func (s *Scheduler) patrolAnalyzerFirst(ctx context.Context, sess *model.Session, patrolID *uint64,
+func (e *flowEngine) patrolAnalyzerFirst(ctx context.Context, sess *model.Session, patrolID *uint64,
 	domains []fanoutChild, input string) (*protocol.Report, bool) {
 	// 按检查源分区（A7 检查源适配器，决策点 5）：sysprobe 域共用一次 run_analyzers；
 	// k8sgpt 域走 analyze（经 mapK8sgptFindings 映射统一 Finding 信封）。任一源失败
 	// → 整体回落全量路径（回落是特性不是错误，留痕即可）。
-	groups, groupDomain, groupSource, unmapped := s.collectAnalyzerGroups(domains, true)
+	groups, groupDomain, groupSource, unmapped := e.collectAnalyzerGroups(domains, true)
 	if unmapped > 0 {
 		return nil, false // 有域未声明检查器 → 部分映射会造成检查盲区，整体回落
 	}
 	if len(groups) == 0 {
 		return nil, false
 	}
-	req := runner.RunRequest{AgentSlug: "workflow/system-patrol", CaseID: sess.CaseID, SessionID: sess.SessionID,
-		Depth: 1, StepID: *patrolID, Instruction: "确定性巡检采集（分析器面）", Host: sess.Host,
-		Cluster: sess.Cluster, PolicyMode: sess.PolicyMode} // Cluster 随带（批次三百四十）：k8sgpt 直调面集群变体同语义
+	req := detPipeReq(sess, "workflow/system-patrol", *patrolID, "确定性巡检采集（分析器面）")
 
 	findings := []patrolFinding{}
 	analyzersRun, analyzersSkipped := 0, 0
@@ -226,12 +224,12 @@ func (s *Scheduler) patrolAnalyzerFirst(ctx context.Context, sess *model.Session
 	// 回落全量路径（回落自会发存量 step_started）——提前发布会让同一环节在事件流里出现
 	// 两个互相矛盾的环节头（实弹审计发现）。
 	if len(sysprobeGroups) > 0 {
-		fs, run, skipped, err := s.runSysprobeAnalyzers(ctx, req, sess.Host, sysprobeGroups)
+		fs, run, skipped, err := e.runSysprobeAnalyzers(ctx, req, sess.Host, sysprobeGroups)
 		if err != nil {
 			if pe, ok := err.(*analyzerParseError); ok {
-				s.logf("session=%s 巡检分析器输出不可解析，回落全量路径: %s", sess.SessionID, pe.detail)
+				e.c.logf("session=%s 巡检分析器输出不可解析，回落全量路径: %s", sess.SessionID, pe.detail)
 			} else {
-				s.logf("session=%s 巡检分析器面不可用，回落全量路径: %v", sess.SessionID, err)
+				e.c.logf("session=%s 巡检分析器面不可用，回落全量路径: %v", sess.SessionID, err)
 			}
 			return nil, false
 		}
@@ -240,14 +238,14 @@ func (s *Scheduler) patrolAnalyzerFirst(ctx context.Context, sess *model.Session
 		findings = append(findings, fs...)
 	}
 	if len(k8sgptGroups) > 0 {
-		out, err := s.d().Runner.InvokeTool(ctx, req, MCPK8sgpt, "analyze", `{"explain":false}`)
+		out, err := e.c.d().Runner.InvokeTool(ctx, req, MCPK8sgpt, "analyze", `{"explain":false}`)
 		if err != nil {
-			s.logf("session=%s k8sgpt 检查源不可用，回落全量路径: %v", sess.SessionID, err)
+			e.c.logf("session=%s k8sgpt 检查源不可用，回落全量路径: %v", sess.SessionID, err)
 			return nil, false
 		}
 		fs, ok := mapK8sgptFindings(protocol.UnwrapMCPText(out), k8sgptGroups)
 		if !ok {
-			s.logf("session=%s k8sgpt 输出不可解析，回落全量路径: out=%.200s", sess.SessionID, protocol.UnwrapMCPText(out))
+			e.c.logf("session=%s k8sgpt 输出不可解析，回落全量路径: out=%.200s", sess.SessionID, protocol.UnwrapMCPText(out))
 			return nil, false
 		}
 		findings = append(findings, fs...)
@@ -258,7 +256,7 @@ func (s *Scheduler) patrolAnalyzerFirst(ctx context.Context, sess *model.Session
 	for _, d := range domains {
 		modeDomains = append(modeDomains, d.slug)
 	}
-	s.pub(sess.SessionID, sess.CaseID, patrolID, eventbus.EventStepStarted, "info",
+	e.c.publisher().pub(sess.SessionID, sess.CaseID, patrolID, eventbus.EventStepStarted, "info",
 		map[string]any{"agent": "workflow/system-patrol", "domains": modeDomains,
 			"mode": "analyzer_first", "groups": groups})
 
@@ -281,17 +279,17 @@ func (s *Scheduler) patrolAnalyzerFirst(ctx context.Context, sess *model.Session
 			Summary:    "巡检完成：检查器面零异常" + summaryNote,
 			Scope:      "in",
 		}
-		s.finalizePatrolStep(ctx, sess, patrolID, rep)
+		e.finalizePatrolStep(ctx, sess, patrolID, rep)
 		return rep, true
 	}
 	summaryNote += fmt.Sprintf("，%d 条 findings 涉 %d 域）", len(findings), len(byDomain))
 
-	results, disabled := s.explainInvolvedDomains(ctx, sess, patrolID, "workflow/system-patrol",
+	results, disabled := e.explainInvolvedDomains(ctx, sess, patrolID, "workflow/system-patrol",
 		byDomain, domains, "确定性检查器已采集到 %d 条结构化 findings")
 	report, _ := Aggregate("workflow/system-patrol", results)
 	// 结论合议（spec §5 patrol 流）：仅解释聚合后（零 findings 直出分支在上面已 return，
 	// 保持零 LLM 卖点）；recSource 同全量路径不留痕。len(results)=过滤后解释子步数。
-	judgeRep := s.runVerdictJudge(ctx, sess, patrolID, len(results)+1, "workflow/system-patrol", "patrol",
+	judgeRep := e.c.adjudicate().runVerdictJudge(ctx, sess, patrolID, len(results)+1, "workflow/system-patrol", "patrol",
 		input, "", results)
 	report = *mergeJudge(judgeRep, &report)
 	report.Symptom = symptomLine(sess.Host, input)
@@ -304,14 +302,14 @@ func (s *Scheduler) patrolAnalyzerFirst(ctx context.Context, sess *model.Session
 	if len(disabled) > 0 {
 		report.Summary += "（涉事域已停用跳过：" + strings.Join(disabled, "、") + "）"
 	}
-	s.finalizePatrolStep(ctx, sess, patrolID, &report)
+	e.finalizePatrolStep(ctx, sess, patrolID, &report)
 	return &report, true
 }
 
 // finalizePatrolStep 巡检终态收尾（巡检/健康检查共用）：报告落库 + 环节终态 + 事件发布
 // （finalizeStepReport 骨架 + 巡检族 anomalies 口径）。
-func (s *Scheduler) finalizePatrolStep(ctx context.Context, sess *model.Session, patrolID *uint64, report *protocol.Report) {
-	s.finalizeStepReport(ctx, sess, *patrolID, "workflow/system-patrol", report,
+func (e *flowEngine) finalizePatrolStep(ctx context.Context, sess *model.Session, patrolID *uint64, report *protocol.Report) {
+	e.finalizeStepReport(ctx, sess, *patrolID, "workflow/system-patrol", report,
 		map[string]any{"confidence": report.Confidence, "anomalies": len(report.Evidence)})
 }
 
@@ -320,18 +318,18 @@ func (s *Scheduler) finalizePatrolStep(ctx context.Context, sess *model.Session,
 // （仅已声明 analyzers.yaml 的域）→ 零 findings 静默 succeeded（无事不扰，降噪核心）；
 // 有 findings 涉事域解释子步。不经意图路由、无 LLM 回落路径——配置不全是配置问题，
 // 如实报 skipped，不悄悄烧 LLM。无人值守（automation 定时触发）为第一场景。
-func (s *Scheduler) healthcheckFlow(ctx context.Context, sess *model.Session, input string) (*protocol.Report, error) {
-	topID, err := s.openFlowStep(ctx, sess, "workflow/healthcheck", "健康检查")
+func (e *flowEngine) healthcheckFlow(ctx context.Context, sess *model.Session, input string) (*protocol.Report, error) {
+	topID, err := e.openFlowStep(ctx, sess, "workflow/healthcheck", "健康检查")
 	if err != nil {
 		return nil, err
 	}
 
 	// healthcheck 是主机检查器语义（A6）：只收 sysprobe 源基座域——k8sgpt 源的集群域
 	// 走 patrol analyzerFirst 适配器（分区采集），不经此处的单次 run_analyzers。
-	domains := s.basePatrolDomains()
+	domains := e.basePatrolDomains()
 	// 未声明域如实计入 skipped，不回落 LLM 全量（与 patrolAnalyzerFirst 的整体回落是两种语义）。
-	groups, groupDomain, _, unmapped := s.collectAnalyzerGroups(domains, false)
-	s.pub(sess.SessionID, sess.CaseID, &topID, eventbus.EventStepStarted, "info",
+	groups, groupDomain, _, unmapped := e.collectAnalyzerGroups(domains, false)
+	e.c.publisher().pub(sess.SessionID, sess.CaseID, &topID, eventbus.EventStepStarted, "info",
 		map[string]any{"agent": "workflow/healthcheck", "groups": groups, "unmapped_domains": unmapped})
 
 	rep := &protocol.Report{AgentName: "workflow/healthcheck", Domain: "健康检查",
@@ -340,16 +338,14 @@ func (s *Scheduler) healthcheckFlow(ctx context.Context, sess *model.Session, in
 		rep.Conclusion = "无已声明的检查器映射（analyzers.yaml），健康检查未执行采集"
 		rep.Confidence = protocol.ConfidenceLow
 		rep.Summary = "健康检查未配置（包 analyzers.yaml 缺失），无事可报"
-		s.finalizePatrolStep(ctx, sess, &topID, rep)
+		e.finalizePatrolStep(ctx, sess, &topID, rep)
 		return rep, nil
 	}
-	req := runner.RunRequest{AgentSlug: "workflow/healthcheck", CaseID: sess.CaseID, SessionID: sess.SessionID,
-		Depth: 1, StepID: topID, Instruction: "发布后健康验证（确定性管道）", Host: sess.Host,
-		Cluster: sess.Cluster, PolicyMode: sess.PolicyMode} // Cluster 随带（批次三百四十）：集群变体解析同语义
-	findings, analyzersRun, _, err := s.runSysprobeAnalyzers(ctx, req, sess.Host, groups)
+	req := detPipeReq(sess, "workflow/healthcheck", topID, "发布后健康验证（确定性管道）")
+	findings, analyzersRun, _, err := e.runSysprobeAnalyzers(ctx, req, sess.Host, groups)
 	if err != nil {
-		_, _ = repo.TransitionStep(ctx, s.d().DB, topID, stepRunning, stepFailed)
-		s.pubStepFinished(sess.SessionID, sess.CaseID, topID, "workflow/healthcheck", stepFailed)
+		_, _ = repo.TransitionStep(ctx, e.c.d().DB, topID, stepRunning, stepFailed)
+		e.c.publisher().stepFinished(sess.SessionID, sess.CaseID, topID, "workflow/healthcheck", stepFailed)
 		if pe, ok := err.(*analyzerParseError); ok {
 			return nil, fmt.Errorf("健康检查输出不可解析: %s", pe.detail)
 		}
@@ -361,16 +357,16 @@ func (s *Scheduler) healthcheckFlow(ctx context.Context, sess *model.Session, in
 	if len(byDomain) == 0 {
 		rep.Conclusion = fmt.Sprintf("发布后健康验证通过：确定性检查 %d 项零异常", analyzersRun)
 		rep.Summary = "健康检查完成：零 findings（静默归档——无事不扰）"
-		s.finalizePatrolStep(ctx, sess, &topID, rep)
+		e.finalizePatrolStep(ctx, sess, &topID, rep)
 		return rep, nil
 	}
 	// 有异常：涉事域解释子步（与巡检 analyzerFirst 同一解释约束，骨架见 explainInvolvedDomains）。
-	results, disabled := s.explainInvolvedDomains(ctx, sess, &topID, "workflow/healthcheck",
+	results, disabled := e.explainInvolvedDomains(ctx, sess, &topID, "workflow/healthcheck",
 		byDomain, domains, "发布后健康验证采集到 %d 条 findings")
 	agg, _ := Aggregate("workflow/healthcheck", results)
 	// 结论合议（spec §5 healthcheck 流）：零 findings 静默归档分支已在上面 return（零 LLM
 	// 不合议）；健康检查无执行建议链路，recSource 不留痕，只落裁决+置信度。
-	judgeRep := s.runVerdictJudge(ctx, sess, &topID, len(results)+1, "workflow/healthcheck", "healthcheck",
+	judgeRep := e.c.adjudicate().runVerdictJudge(ctx, sess, &topID, len(results)+1, "workflow/healthcheck", "healthcheck",
 		input, "", results)
 	merged := mergeJudge(judgeRep, &agg)
 	merged.Symptom = rep.Symptom
@@ -384,7 +380,7 @@ func (s *Scheduler) healthcheckFlow(ctx context.Context, sess *model.Session, in
 	if c := findingsDomainChart("健康检查异常项分布", byDomain); c != nil {
 		merged.Charts = mergeCharts(merged.Charts, []protocol.ChartSpec{*c})
 	}
-	s.finalizePatrolStep(ctx, sess, &topID, merged)
+	e.finalizePatrolStep(ctx, sess, &topID, merged)
 	return merged, nil
 }
 
@@ -393,21 +389,21 @@ func (s *Scheduler) healthcheckFlow(ctx context.Context, sess *model.Session, in
 // 治理闭环（planAndApprove：方案→风险评估→审批→执行→验证——治理环节不归链管）。
 // 失败/被禁步骤降级占位不阻塞（bottom gate 已建行留痕）；人工闸门驳回 → 链终止、余下
 // 节点 skip 留痕、报告如实注记。v1 链（无 type 的线性 agent 步骤）语义不变。
-func (s *Scheduler) runPackChain(ctx context.Context, sess *model.Session, input, rawInput string,
+func (e *flowEngine) runPackChain(ctx context.Context, sess *model.Session, input, rawInput string,
 	ch *agents.ChainDef, wantPlan bool) (*protocol.Report, error) {
-	topID, err := s.openFlowStep(ctx, sess, ch.Slug, "链")
+	topID, err := e.openFlowStep(ctx, sess, ch.Slug, "链")
 	if err != nil {
 		return nil, err
 	}
-	s.pub(sess.SessionID, sess.CaseID, &topID, eventbus.EventStepStarted, "info",
+	e.c.publisher().pub(sess.SessionID, sess.CaseID, &topID, eventbus.EventStepStarted, "info",
 		map[string]any{"agent": ch.Slug, "steps": agents.FlattenChainSteps(ch.Steps)})
 
 	st := &chainRunState{chainSlug: ch.Slug, input: input, seq: 1}
 	// 断点续跑面（批次三十八）：rawInput 的 hash 是断点身份（flowInput 含历史会漂移）。
 	// 首个只读节点成功才建行；跑完/闸门终止即删行；编排被取消/停机打断则行保留，
 	// 等用户以同链+同输入显式重跑时按 path+ref 复用已完成节点。
-	st.resume, st.resumeRow = s.loadChainResume(ctx, s.d().DB, sess.SessionID, ch.Slug, rawInput)
-	if err := s.execChainSteps(ctx, sess, &topID, ch.Steps, st, ""); err != nil {
+	st.resume, st.resumeRow = e.loadChainResume(ctx, e.c.d().DB, sess.SessionID, ch.Slug, rawInput, ch.Steps)
+	if err := e.execChainSteps(ctx, sess, &topID, ch.Steps, st, ""); err != nil {
 		return nil, err // 取消/停机：锚点行保留，用户显式重跑时续
 	}
 	// 跑完（含人工闸门终止——重跑需重新触发，不沿用旧进度）：删锚点。
@@ -415,7 +411,7 @@ func (s *Scheduler) runPackChain(ctx context.Context, sess *model.Session, input
 	// 这不是跑完——锚点必须保留，等用户以同链+同输入显式重跑时复用（批次三十八实弹：
 	// CH-R 接管重跑场景曾因误删锚点拿不到 reused 事件）。
 	if ctx.Err() == nil {
-		s.clearChainResume(sess.SessionID)
+		e.clearChainResume(sess.SessionID)
 	}
 	chain := st.chain
 
@@ -423,7 +419,7 @@ func (s *Scheduler) runPackChain(ctx context.Context, sess *model.Session, input
 	// ③' 结论合议（spec 2026-09-15-verdict-judge-design §5）：输入=链上各步原始报告；
 	// reject 了建议来源报告时阻塞自动进方案（唯一「牙齿」，dispute 仅钳置信度）；
 	// 合议报告进 chain artifacts——wantPlan 显式要方案时方案环节可见裁决。
-	judgeRep := s.runVerdictJudge(ctx, sess, &topID, st.seq+1, ch.Slug, "pack_chain", input, recSource, chain)
+	judgeRep := e.c.adjudicate().runVerdictJudge(ctx, sess, &topID, st.seq+1, ch.Slug, "pack_chain", input, recSource, chain)
 	if judgeRep != nil {
 		chain = append(chain, *judgeRep)
 	}
@@ -452,13 +448,13 @@ func (s *Scheduler) runPackChain(ctx context.Context, sess *model.Session, input
 			Why:  st.aborted,
 		})
 	}
-	s.finalizeStepReport(ctx, sess, topID, ch.Slug, &report,
+	e.finalizeStepReport(ctx, sess, topID, ch.Slug, &report,
 		map[string]any{"confidence": report.Confidence, "evidence": len(report.Evidence)})
 
 	// 收尾（concludeFlow 共用骨架）：report 已是合并形态（上方环节收尾/链终止修饰
 	// 所需）；planBase 快照传原始链聚合——finalizeWithPlan 内部统一 mergeJudge，传
 	// 已合并产物会让 judge 证据在终局重复一份。
-	return s.concludeFlow(ctx, sess, input, chain, judgeRep,
+	return e.concludeFlow(ctx, sess, input, chain, judgeRep,
 		&report, &base, recSource, wantPlan, hasExec)
 }
 
@@ -482,15 +478,25 @@ func trimPatrolDomains(tbl *agents.RoutingTable, input string, domains []fanoutC
 
 // filterDisabled 插拔闸门 3（扇出构建）：被禁成员直接剔除，返回跳过清单供报告标注
 // （巡检 5 域禁 2 域跑 3 域；spec §4）。
-func (s *Scheduler) filterDisabled(children []fanoutChild) ([]fanoutChild, []string) {
+func (e *flowEngine) filterDisabled(children []fanoutChild) ([]fanoutChild, []string) {
 	var kept []fanoutChild
 	var skipped []string
 	for _, c := range children {
-		if !s.d().Plug.Enabled(c.slug) {
+		if !e.c.d().Plug.Enabled(c.slug) {
 			skipped = append(skipped, c.slug)
 			continue
 		}
 		kept = append(kept, c)
 	}
 	return kept, skipped
+}
+
+// detPipeReq 确定性管道（巡检采集 / 发布后健康验证）的 RunRequest 构造：会话派生字段
+// 单源。此前两处各抄一份，批次三百四十补 Cluster（集群变体解析同语义）时必须两处
+// 同改——「漏一处即行为分叉」已真实发生过一次，故收成单源。LLM 环节面不走本函数
+// （steps_llm.go 的构造多出 thinking/选模档案/注入视图等一整套 LLM 专属字段）。
+func detPipeReq(sess *model.Session, slug string, stepID uint64, instruction string) runner.RunRequest {
+	return runner.RunRequest{AgentSlug: slug, CaseID: sess.CaseID, SessionID: sess.SessionID,
+		Depth: 1, StepID: stepID, Instruction: instruction, Host: sess.Host,
+		Cluster: sess.Cluster, PolicyMode: sess.PolicyMode}
 }

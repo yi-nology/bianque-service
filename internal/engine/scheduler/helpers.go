@@ -11,8 +11,8 @@ import (
 	"sync"
 	"time"
 
-	"git.enjoye.top/enjoydream/bianque/internal/engine/protocol"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
+	"github.com/yi-nology/agent-harness/protocol"
 )
 
 // toolPairer tool_call/tool_result 配对器（单环节一个）。

@@ -15,8 +15,8 @@ import (
 	"github.com/cloudwego/eino/components/tool"
 	"github.com/cloudwego/eino/schema"
 
-	"git.enjoye.top/enjoydream/agentkit/agentrun"
 	"git.enjoye.top/enjoydream/bianque/internal/llm"
+	"github.com/oagentkit/agent/agentrun"
 
 	"git.enjoye.top/enjoydream/bianque/internal/agents"
 )

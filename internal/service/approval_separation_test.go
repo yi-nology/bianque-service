@@ -14,9 +14,9 @@ import (
 
 	ekiterrors "github.com/oekit/pkg/errors"
 
-	"git.enjoye.top/enjoydream/bianque/internal/engine/eventbus"
-	"git.enjoye.top/enjoydream/bianque/internal/engine/protocol"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
+	"github.com/yi-nology/agent-harness/eventbus"
+	"github.com/yi-nology/agent-harness/protocol"
 )
 
 func separationFixture(t *testing.T) *ApprovalSvc {

@@ -11,7 +11,7 @@ import (
 	"fmt"
 	"strings"
 
-	"git.enjoye.top/enjoydream/bianque/internal/engine/protocol"
+	"github.com/yi-nology/agent-harness/protocol"
 )
 
 const (

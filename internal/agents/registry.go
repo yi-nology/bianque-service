@@ -10,7 +10,7 @@ import (
 	"fmt"
 	"io/fs"
 
-	skill "git.enjoye.top/enjoydream/agentkit/skill"
+	skill "github.com/oagentkit/skillkit/skill"
 )
 
 //go:embed all:seed

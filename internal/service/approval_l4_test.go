@@ -11,9 +11,9 @@ import (
 	"github.com/glebarez/sqlite"
 	"gorm.io/gorm"
 
-	"git.enjoye.top/enjoydream/bianque/internal/engine/eventbus"
-	"git.enjoye.top/enjoydream/bianque/internal/engine/protocol"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
+	"github.com/yi-nology/agent-harness/eventbus"
+	"github.com/yi-nology/agent-harness/protocol"
 )
 
 func l4Fixture(t *testing.T) (*ApprovalSvc, *gorm.DB, *model.Approval) {

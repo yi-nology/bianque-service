@@ -9,9 +9,9 @@ import (
 	"sync"
 	"testing"
 
-	"git.enjoye.top/enjoydream/bianque/internal/engine/eventbus"
 	"git.enjoye.top/enjoydream/bianque/internal/llm"
 	"git.enjoye.top/enjoydream/bianque/internal/mcpclient"
+	"github.com/yi-nology/agent-harness/eventbus"
 )
 
 type capturedSpawn struct {

@@ -12,8 +12,8 @@ import (
 	"testing"
 	"time"
 
-	"git.enjoye.top/enjoydream/bianque/internal/engine/eventbus"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
+	"github.com/yi-nology/agent-harness/eventbus"
 )
 
 type captured struct {
@@ -92,7 +92,9 @@ func TestAskUserPushLifecycle(t *testing.T) {
 	}
 }
 
-func containsStr(h, needle string) bool { return len(h) >= len(needle) && (h == needle || indexOf(h, needle) >= 0) }
+func containsStr(h, needle string) bool {
+	return len(h) >= len(needle) && (h == needle || indexOf(h, needle) >= 0)
+}
 
 func indexOf(h, n string) int {
 	for i := 0; i+len(n) <= len(h); i++ {

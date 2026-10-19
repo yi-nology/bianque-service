@@ -10,11 +10,11 @@ import (
 
 	ekiterrors "github.com/oekit/pkg/errors"
 
-	"git.enjoye.top/enjoydream/agentkit/textutil"
-	"git.enjoye.top/enjoydream/bianque/internal/engine/eventbus"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
+	"github.com/oagentkit/textx/textutil"
+	"github.com/yi-nology/agent-harness/eventbus"
 )
 
 // InjectInput 多轮注入（P1-1 真队列化）：终态会话重置为 created 续跑新一轮；运行中

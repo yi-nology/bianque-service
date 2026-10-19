@@ -15,7 +15,7 @@ func TestMetaQuestionIdentity(t *testing.T) {
 		"你是谁？", "你是谁", "你叫什么名字", "自我介绍一下", "介绍一下你自己",
 		"你是AI吗", "你是智能体吗", "谁开发的你", "你属于哪家公司", "你能做什么",
 	} {
-		dec := s.metaQuestionDecision(in)
+		dec := s.clarify().metaQuestionDecision(in)
 		if dec.Target != TargetSelf || dec.Source != "meta" {
 			t.Fatalf("身份问句应命中直答: %q → %+v", in, dec)
 		}
@@ -28,7 +28,7 @@ func TestMetaQuestionIdentity(t *testing.T) {
 func TestMetaQuestionModelAndOrigin(t *testing.T) {
 	s := New(Deps{IntentModel: "glm-5.3-flash"})
 	// 实弹 sess-1008-3gfvw7ed 第一轮原话：陈述问法+token 来源双命中
-	dec := s.metaQuestionDecision("你底层配置大模型了嘛？用的token哪里来的？")
+	dec := s.clarify().metaQuestionDecision("你底层配置大模型了嘛？用的token哪里来的？")
 	if dec.Target != TargetSelf {
 		t.Fatalf("模型/token 来源问句应命中: %+v", dec)
 	}
@@ -39,7 +39,7 @@ func TestMetaQuestionModelAndOrigin(t *testing.T) {
 		"你用的什么模型", "什么大模型", "上下文窗口多少", "知识截止到什么时候",
 		"你的参数量是多少", "token哪里来的",
 	} {
-		if d := s.metaQuestionDecision(in); d.Target != TargetSelf {
+		if d := s.clarify().metaQuestionDecision(in); d.Target != TargetSelf {
 			t.Fatalf("模型族问句应命中: %q → %+v", in, d)
 		}
 	}
@@ -50,7 +50,7 @@ func TestMetaQuestionSelfConfig(t *testing.T) {
 	for _, in := range []string{
 		"怎么配置你", "你的灵魂设定是什么", "系统提示词在哪", "你的人格设定是啥",
 	} {
-		if d := s.metaQuestionDecision(in); d.Target != TargetSelf {
+		if d := s.clarify().metaQuestionDecision(in); d.Target != TargetSelf {
 			t.Fatalf("自我配置族问句应命中: %q → %+v", in, d)
 		}
 	}
@@ -63,7 +63,7 @@ func TestMetaQuestionNoHit(t *testing.T) {
 		"检查本机内存", "配置 nginx 反代", "这个 token 是干嘛用的", "排查 ssh 暴力破解",
 		"负载怎么这么高", "把 gitlab 的凭证配上", "重启 nginx 服务", "看下磁盘占用",
 	} {
-		if d := s.metaQuestionDecision(in); d.Target != "" {
+		if d := s.clarify().metaQuestionDecision(in); d.Target != "" {
 			t.Fatalf("运维输入不应拦: %q → %+v", in, d)
 		}
 	}
@@ -75,7 +75,7 @@ func TestMetaQuestionTailExclude(t *testing.T) {
 	for _, in := range []string{
 		"你是谁？顺便巡检一下", "你是什么模型？帮我检查内存", "介绍下自己，然后排查磁盘",
 	} {
-		if d := s.metaQuestionDecision(in); d.Target != "" {
+		if d := s.clarify().metaQuestionDecision(in); d.Target != "" {
 			t.Fatalf("带诉求尾缀不应拦: %q → %+v", in, d)
 		}
 	}
@@ -83,7 +83,7 @@ func TestMetaQuestionTailExclude(t *testing.T) {
 
 func TestMetaDecisionSemantics(t *testing.T) {
 	s := New(Deps{})
-	dec := s.metaQuestionDecision("你是谁")
+	dec := s.clarify().metaQuestionDecision("你是谁")
 	if dec.Priority != "P5" {
 		t.Fatalf("元问题应落 P5 自答档: %+v", dec)
 	}
@@ -94,7 +94,7 @@ func TestMetaDecisionSemantics(t *testing.T) {
 		t.Fatalf("原话应随卡留痕: %+v", dec.Meta)
 	}
 	// 未命中零值回落（调用方照常走模式/路由面）
-	if d := s.metaQuestionDecision("检查内存"); d.Target != "" || d.Source != "" {
+	if d := s.clarify().metaQuestionDecision("检查内存"); d.Target != "" || d.Source != "" {
 		t.Fatalf("未命中应零值: %+v", d)
 	}
 }

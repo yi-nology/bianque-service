@@ -10,10 +10,10 @@ import (
 
 	bianqueauth "git.enjoye.top/enjoydream/bianque/internal/auth"
 	"git.enjoye.top/enjoydream/bianque/internal/credentials"
-	"git.enjoye.top/enjoydream/bianque/internal/engine/eventbus"
 	model "git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
 	"github.com/glebarez/sqlite"
+	"github.com/yi-nology/agent-harness/eventbus"
 	"gorm.io/gorm"
 )
 

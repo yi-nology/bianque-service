@@ -94,7 +94,7 @@ func TestFollowupStayContinuationGuard(t *testing.T) {
 }
 
 // 延续构式在场不豁免 rune≥4 复合词：「健康巡检」显式点名照旧仲裁翻案 stay
-//（用户真想换域时复合词通道保持畅通）。
+// （用户真想换域时复合词通道保持畅通）。
 func TestFollowupContinuationGuardKeepsCompoundArbitration(t *testing.T) {
 	r := followupRouter(t, `{"route":"stay","confidence":0.9,"reason":"继续"}`)
 	dec := r.ClassifyPinned(context.Background(),

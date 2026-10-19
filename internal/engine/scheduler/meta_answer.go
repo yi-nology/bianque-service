@@ -67,9 +67,9 @@ func metaQuestionFace(lower string) bool {
 // metaAnswerFor 组直答正文（结论在前不铺垫，同灵魂气质纪律）：身份一句、纪律一句、
 // 模型与配置指路一句。模型名取意图路由实际模型（Deps.IntentModel，空=部署未注名则
 // 不冒认具体型号）。
-func (s *Scheduler) metaAnswerFor(question string) *MetaAnswer {
+func (cl *clarifier) metaAnswerFor(question string) *MetaAnswer {
 	modelLine := "底层由部署侧配置的大模型驱动"
-	if m := s.d().IntentModel; m != "" {
+	if m := cl.d().IntentModel; m != "" {
 		modelLine += "（当前意图路由模型：" + m + "）"
 	}
 	answer := "我是「扁鹊 · 智能运维」的调度与诊断助手：确定性路由在前，领域专家协作在后" +
@@ -88,14 +88,14 @@ func (s *Scheduler) metaAnswerFor(question string) *MetaAnswer {
 // routeInput 内，本面先于它，钉扎会话问一句「你是谁」不会丢锚）、澄清挂起态不清
 // （用户答完身份还能继续答反问）、机器身份会话同拦（IM 里问「你是谁」同样该答，
 // 词面第二人称锚定使告警文本误入面趋近于零）。
-func (s *Scheduler) metaQuestionDecision(input string) Decision {
+func (cl *clarifier) metaQuestionDecision(input string) Decision {
 	if !metaQuestionFace(strings.ToLower(input)) {
 		return Decision{}
 	}
 	return Decision{
 		Priority: "P5", Target: TargetSelf, Source: "meta",
 		Reason: "平台元问题直答：身份/模型/配置类问句不进诊断与巡检编排",
-		Meta:   s.metaAnswerFor(input),
+		Meta:   cl.metaAnswerFor(input),
 		Trace: []TraceNode{{Layer: "self", Label: "元问题直答", Hit: true, Winner: true,
 			Detail: "问平台自身的问句，零环节直答（先于模式语义，explore/quick/deep 同面生效）"}},
 	}

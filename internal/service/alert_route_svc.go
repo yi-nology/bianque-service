@@ -15,10 +15,10 @@ import (
 
 	"gorm.io/gorm"
 
-	"git.enjoye.top/enjoydream/bianque/internal/engine/eventbus"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
 	ekiterrors "github.com/oekit/pkg/errors"
+	"github.com/yi-nology/agent-harness/eventbus"
 )
 
 // AlertRouteSvc 告警路由规则服务（CRUD + seed + 匹配单源）。

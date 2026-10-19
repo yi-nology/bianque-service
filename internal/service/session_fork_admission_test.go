@@ -9,8 +9,8 @@ import (
 	"errors"
 	"testing"
 
-	"git.enjoye.top/enjoydream/bianque/internal/engine/policy"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
+	"github.com/yi-nology/agent-harness/policy"
 )
 
 func TestForkEnforcesQuotaGate(t *testing.T) {

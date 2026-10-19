@@ -21,8 +21,8 @@ import (
 	"github.com/cloudwego/eino/components/tool"
 	"github.com/cloudwego/eino/schema"
 
-	akagentrun "git.enjoye.top/enjoydream/agentkit/agentrun"
-	akskill "git.enjoye.top/enjoydream/agentkit/skill"
+	akagentrun "github.com/oagentkit/agent/agentrun"
+	akskill "github.com/oagentkit/skillkit/skill"
 
 	"git.enjoye.top/enjoydream/bianque/internal/llm"
 )

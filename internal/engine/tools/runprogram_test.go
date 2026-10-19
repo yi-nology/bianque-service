@@ -10,7 +10,7 @@ import (
 
 	"github.com/cloudwego/eino/components/tool"
 
-	"git.enjoye.top/enjoydream/bianque/internal/engine/ptc"
+	"github.com/yi-nology/agent-harness/ptc"
 )
 
 func runProg(t *testing.T, ctx context.Context, program string) map[string]any {

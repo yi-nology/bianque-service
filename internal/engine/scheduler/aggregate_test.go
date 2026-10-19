@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"git.enjoye.top/enjoydream/bianque/internal/engine/protocol"
+	"github.com/yi-nology/agent-harness/protocol"
 )
 
 func TestAggregateReturnsRecSource(t *testing.T) {

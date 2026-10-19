@@ -26,13 +26,13 @@ import (
 	"strconv"
 	"time"
 
-	"git.enjoye.top/enjoydream/agentkit/logredact"
+	"github.com/oagentkit/guardx/logredact"
 	"gorm.io/gorm"
 
 	"git.enjoye.top/enjoydream/bianque/internal/model"
-	"git.enjoye.top/enjoydream/bianque/internal/netguard"
-	"git.enjoye.top/enjoydream/bianque/internal/pii"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
+	"github.com/yi-nology/agent-harness/netguard"
+	"github.com/yi-nology/agent-harness/pii"
 )
 
 // 动作词表（单源常量；域.资源.动作 三段式，SIEM 侧按前缀路由规则）。
@@ -41,17 +41,17 @@ const (
 	AuditSettingsLLMUpdate         = "settings.llm.update"
 	AuditSettingsModelPolicyUpdate = "settings.model_policies.update"
 
-	AuditAuthLogin         = "auth.login"
-	AuditAuthLoginFailed   = "auth.login_failed"
-	AuditAuthOidcLogin     = "auth.oidc_login"
-	AuditAuthRegister      = "auth.register"
+	AuditAuthLogin          = "auth.login"
+	AuditAuthLoginFailed    = "auth.login_failed"
+	AuditAuthOidcLogin      = "auth.oidc_login"
+	AuditAuthRegister       = "auth.register"
 	AuditAuthPasswordChange = "auth.password_change"
 
 	AuditUserInviteCreate = "user.invite.create"
 	AuditUserInviteRevoke = "user.invite.revoke"
-	AuditUserRoleSet      = "user.role.set"   // 批次二百六十七
-	AuditUserExport       = "user.export"     // 批次二百六十八
-	AuditUserErase        = "user.erase"      // 批次二百六十八
+	AuditUserRoleSet      = "user.role.set" // 批次二百六十七
+	AuditUserExport       = "user.export"   // 批次二百六十八
+	AuditUserErase        = "user.erase"    // 批次二百六十八
 
 	AuditCredentialCreate = "credential.create"
 	AuditCredentialUpdate = "credential.update"
@@ -68,12 +68,12 @@ const (
 	AuditPluginEnable    = "plugin.enable"
 	AuditPluginDisable   = "plugin.disable"
 
-	AuditTeamCreate      = "team.create"
-	AuditTeamUpdate      = "team.update"
-	AuditTeamDelete      = "team.delete"
-	AuditTeamMemberAdd   = "team.member.add"
-	AuditTeamMemberDel   = "team.member.remove"
-	AuditTeamMemberRole  = "team.member.role"
+	AuditTeamCreate     = "team.create"
+	AuditTeamUpdate     = "team.update"
+	AuditTeamDelete     = "team.delete"
+	AuditTeamMemberAdd  = "team.member.add"
+	AuditTeamMemberDel  = "team.member.remove"
+	AuditTeamMemberRole = "team.member.role"
 )
 
 // AuditForwardCursorKey 外发游标的 bq_setting 键（多副本共享、重启续传）。

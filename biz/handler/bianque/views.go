@@ -5,8 +5,8 @@ import (
 	"strings"
 	"time"
 
-	mw "github.com/oekit/middleware"
 	"github.com/cloudwego/hertz/pkg/app"
+	mw "github.com/oekit/middleware"
 
 	approval "git.enjoye.top/enjoydream/bianque/biz/model/approval"
 	audit "git.enjoye.top/enjoydream/bianque/biz/model/audit"
@@ -16,9 +16,9 @@ import (
 	session "git.enjoye.top/enjoydream/bianque/biz/model/session"
 	ticket "git.enjoye.top/enjoydream/bianque/biz/model/ticket"
 	"git.enjoye.top/enjoydream/bianque/internal/agents"
-	"git.enjoye.top/enjoydream/bianque/internal/engine/protocol"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/service"
+	"github.com/yi-nology/agent-harness/protocol"
 )
 
 // applyReportView 终报受众分档（批次一百四十三）：view=summary 且会话带协议投影

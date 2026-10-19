@@ -6,13 +6,13 @@ import (
 	"encoding/json"
 	"strings"
 
-	"git.enjoye.top/enjoydream/agentkit/textutil"
+	"github.com/oagentkit/textx/textutil"
 
 	"git.enjoye.top/enjoydream/bianque/internal/agents"
-	"git.enjoye.top/enjoydream/bianque/internal/engine/protocol"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/runner"
 	"git.enjoye.top/enjoydream/bianque/internal/metrics"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
+	"github.com/yi-nology/agent-harness/protocol"
 )
 
 // evalChainWhen 条件判定（spec §3 判定域）：确定性、可重放；判定对象=最近一份产出报告。
@@ -172,7 +172,7 @@ func chainNodeTypeOf(node agents.ChainStep) string {
 // resumeReplay 断点续跑复用（批次三十八）：path+ref 双重比对命中 → 直接采信上一轮
 // 报告回放（不建环节行不烧 LLM），画布以 reused 标记留痕；agent/tool 双节点共用。
 // 返回 false = 无可复用报告（照常执行）。
-func (s *Scheduler) resumeReplay(sess *model.Session, st *chainRunState, path, ref, nodeType string) bool {
+func (v *verifier) resumeReplay(sess *model.Session, st *chainRunState, path, ref, nodeType string) bool {
 	n, ok := st.resume[path]
 	if !ok || n.Ref != ref {
 		return false
@@ -182,7 +182,7 @@ func (s *Scheduler) resumeReplay(sess *model.Session, st *chainRunState, path, r
 		return false
 	}
 	st.append(&rep)
-	s.pubChainNode(sess, st, path, nodeType, "succeeded", map[string]any{"reused": true})
+	v.flow().pubChainNode(sess, st, path, nodeType, "succeeded", map[string]any{"reused": true})
 	metrics.ObserveChainNode(nodeType, "reused")
 	return true
 }

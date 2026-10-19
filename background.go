@@ -13,22 +13,22 @@ import (
 	"sync"
 	"time"
 
+	"github.com/nats-io/nats.go"
 	"github.com/oekit/bootstrap"
 	"github.com/oekit/logx"
-	"github.com/nats-io/nats.go"
 
-	"git.enjoye.top/enjoydream/agentkit/logredact"
+	"github.com/oagentkit/guardx/logredact"
 
 	"git.enjoye.top/enjoydream/bianque/internal/accesslog"
 	"git.enjoye.top/enjoydream/bianque/internal/conf"
-	"git.enjoye.top/enjoydream/bianque/internal/engine/eventbus"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler"
-	"git.enjoye.top/enjoydream/bianque/internal/engine/watchdog"
 	"git.enjoye.top/enjoydream/bianque/internal/kbgroup"
 	"git.enjoye.top/enjoydream/bianque/internal/metrics"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
 	"git.enjoye.top/enjoydream/bianque/internal/service"
+	"github.com/yi-nology/agent-harness/eventbus"
+	"github.com/yi-nology/agent-harness/watchdog"
 	"gorm.io/gorm"
 )
 

@@ -15,10 +15,10 @@ import (
 	"github.com/glebarez/sqlite"
 	"gorm.io/gorm"
 
-	"git.enjoye.top/enjoydream/bianque/internal/engine/eventbus"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
+	"github.com/yi-nology/agent-harness/eventbus"
 )
 
 func alertFixture(t *testing.T, token string, mergeMax int) (*AlertSvc, *gorm.DB) {

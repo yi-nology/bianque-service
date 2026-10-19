@@ -17,7 +17,7 @@ import (
 
 	"gopkg.in/yaml.v3"
 
-	"git.enjoye.top/enjoydream/agentkit/clarify"
+	"github.com/oagentkit/agent/clarify"
 )
 
 // loadOpts LoadExperts 装载选项（variadic 保持既有调用点零改动）。

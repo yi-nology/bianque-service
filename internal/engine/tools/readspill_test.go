@@ -5,7 +5,7 @@ package tools
 import (
 	"context"
 	"encoding/json"
-	"git.enjoye.top/enjoydream/bianque/internal/spill"
+	"github.com/yi-nology/agent-harness/spill"
 	"os"
 	"path/filepath"
 	"strings"

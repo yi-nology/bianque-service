@@ -11,8 +11,8 @@ import (
 	"sync"
 	"time"
 
-	ekiterrors "github.com/oekit/pkg/errors"
 	einoschema "github.com/cloudwego/eino/schema"
+	ekiterrors "github.com/oekit/pkg/errors"
 	"gorm.io/gorm"
 
 	"git.enjoye.top/enjoydream/bianque/internal/llm"

@@ -17,18 +17,18 @@ import (
 	"strings"
 	"time"
 
-	"git.enjoye.top/enjoydream/agentkit/logredact"
-	"git.enjoye.top/enjoydream/agentkit/textutil"
-	ekiterrors "github.com/oekit/pkg/errors"
+	"github.com/oagentkit/guardx/logredact"
+	"github.com/oagentkit/textx/textutil"
 	ekitretry "github.com/oekit/concurrency/retry"
+	ekiterrors "github.com/oekit/pkg/errors"
 	"gorm.io/gorm"
 
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
 
-	"git.enjoye.top/enjoydream/bianque/internal/engine/eventbus"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
-	"git.enjoye.top/enjoydream/bianque/internal/netguard"
-	"git.enjoye.top/enjoydream/bianque/internal/pii"
+	"github.com/yi-nology/agent-harness/eventbus"
+	"github.com/yi-nology/agent-harness/netguard"
+	"github.com/yi-nology/agent-harness/pii"
 )
 
 // alertHostRe 与 session_svc.hostRe 同字符集（超集校验失败回落 localhost——告警

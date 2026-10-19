@@ -15,10 +15,10 @@ import (
 	"sort"
 	"strings"
 
-	"git.enjoye.top/enjoydream/agentkit/pack"
 	"git.enjoye.top/enjoydream/bianque/internal/agents"
 	"git.enjoye.top/enjoydream/bianque/internal/conf"
 	"git.enjoye.top/enjoydream/bianque/internal/skills"
+	"github.com/oagentkit/skillkit/pack"
 )
 
 // ToolManifest MCP 工具面契约清单（沉淀注记 2026-09-11）：类型与加载规则

@@ -1099,7 +1099,7 @@ func TestExecAndLogErrors(t *testing.T) {
 			"'SESSION_EXPIRED: 会话 abc 不存在或已过期'", "请重新创建会话", "'"},
 		{"host 必填", &parityError{msg: "未提供 host；host 现为必填参数", target: errHostRequired}, "INVALID_PARAMS",
 			"未提供 host；host 现为必填参数", "请显式传入 host 参数", ""},
-		{"auth 字样", errors.New("ssh: unable to authenticate"), "AUTH_FAILED",
+		{"认证失败哨兵", sshx.WrapAuth(errors.New("ssh: unable to authenticate")), "AUTH_FAILED",
 			"SSH 认证失败: ssh: unable to authenticate", "请检查 AIOPS_SSH_USER 和 AIOPS_SSH_KEY_PATH 配置", ""},
 		{"其余→SSH_ERROR", errors.New("dial refused"), "SSH_ERROR",
 			"执行失败: dial refused", "请检查目标主机网络连通性", ""},

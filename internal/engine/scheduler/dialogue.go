@@ -5,10 +5,10 @@ import (
 	"encoding/json"
 	"strings"
 
-	"git.enjoye.top/enjoydream/agentkit/textutil"
-	"git.enjoye.top/enjoydream/bianque/internal/engine/eventbus"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
+	"github.com/oagentkit/textx/textutil"
+	"github.com/yi-nology/agent-harness/eventbus"
 )
 
 // 跨轮对话记忆面：历史组装 + 用户输入事件出口（多轮续跑）。
@@ -29,11 +29,11 @@ const (
 // 批次三十六：整块经 SystemReminder 包裹（source=conversation_history）——用户输入与
 // 历史结论都是不可信内容，统一转义内嵌伪造标签并声明来源；时间线等用户可见面不受影响
 // （本函数只进 flowInput）。
-func (s *Scheduler) dialogueHistory(ctx context.Context, sess *model.Session, curInput string) string {
+func (cx *compactor) dialogueHistory(ctx context.Context, sess *model.Session, curInput string) string {
 	if sess.FinalReport == "" {
 		return ""
 	}
-	evs, err := repo.ListEventsByType(ctx, s.d().DB, sess.SessionID, eventbus.EventUserInput, histMaxTurns+1)
+	evs, err := repo.ListEventsByType(ctx, cx.d().DB, sess.SessionID, eventbus.EventUserInput, histMaxTurns+1)
 	if err != nil {
 		return ""
 	}
@@ -59,7 +59,7 @@ func (s *Scheduler) dialogueHistory(ctx context.Context, sess *model.Session, cu
 		}
 	}
 	// 压缩面槽位（compact.go）：折叠/读取失败静默降级为无摘要（fail-open，不阻断编排）。
-	if row, cerr := repo.GetSessionCompact(ctx, s.d().DB, sess.SessionID); cerr == nil && row != nil {
+	if row, cerr := repo.GetSessionCompact(ctx, cx.d().DB, sess.SessionID); cerr == nil && row != nil {
 		if sm := strings.TrimSpace(row.Summary); sm != "" {
 			b.WriteString("\n【此前诊断摘要】")
 			b.WriteString(sm)
@@ -120,13 +120,13 @@ func (s *Scheduler) PublishSessionCancelled(sessionID, caseID, reason string) {
 	if reason != "" {
 		payload["error"] = reason
 	}
-	s.pub(sessionID, caseID, nil, eventbus.EventSessionFinished, "warn", payload)
+	s.publisher().pub(sessionID, caseID, nil, eventbus.EventSessionFinished, "warn", payload)
 }
 
 // PublishSessionCancelRequested 跨副本取消控制事件（P2-1）：执行副本信号未命中时由
 // Cancel API 发布，各副本 WatchCancelRequests 轮询命中本副本句柄即协作中止。
 func (s *Scheduler) PublishSessionCancelRequested(sessionID, caseID, operator string) {
-	s.pub(sessionID, caseID, nil, eventbus.EventSessionCancelRequested, "warn",
+	s.publisher().pub(sessionID, caseID, nil, eventbus.EventSessionCancelRequested, "warn",
 		map[string]any{"operator": operator, "cross_replica": true})
 }
 
@@ -146,5 +146,5 @@ func (s *Scheduler) PublishUserInput(sessionID, caseID, text string, queued, tak
 	if len(atts) > 0 {
 		payload["attachments"] = atts
 	}
-	s.pub(sessionID, caseID, nil, eventbus.EventUserInput, "info", payload)
+	s.publisher().pub(sessionID, caseID, nil, eventbus.EventUserInput, "info", payload)
 }

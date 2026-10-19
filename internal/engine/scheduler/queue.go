@@ -13,20 +13,51 @@ import (
 
 	"gorm.io/gorm"
 
-	"git.enjoye.top/enjoydream/agentkit/textutil"
-	"git.enjoye.top/enjoydream/bianque/internal/engine/eventbus"
-	"git.enjoye.top/enjoydream/bianque/internal/engine/protocol"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
+	"github.com/oagentkit/textx/textutil"
+	"github.com/yi-nology/agent-harness/eventbus"
+	"github.com/yi-nology/agent-harness/protocol"
 )
+
+// 排队输入子结构（god object 分解 · 第 7 簇：queue 7 方法）。
+//
+// 簇外依赖实测全集 = 5：d() / logf() / logWarn() / pub() / CancelCause()（其余
+// queuedInputs / abandonQueue / watchOnce / budgetState 全是簇内边）。
+// interruptedStepsNote 被 recoveryCore 反向消费，故宿主保留一个接口实现壳；
+// WatchCancelRequests 是对外 API，宿主保留薄包装。
+type queueCore interface {
+	CancelCause(sessionID string, cause error) bool
+	d() *Deps
+	logf(format string, args ...any)
+	logWarn(format string, args ...any)
+	publisher() *publisher
+}
+
+type inputQueue struct{ queueCore }
+
+func newInputQueue(c queueCore) *inputQueue { return &inputQueue{queueCore: c} }
+
+// queue 惰性访问器：零值 Scheduler 也可用（sync.Once 零值即就绪）。
+func (s *Scheduler) queue() *inputQueue {
+	s.qOnce.Do(func() { s.q = newInputQueue(s) })
+	return s.q
+}
+
+// ── 宿主对外面：recoveryCore 反向消费 + 对外 API ─────────────────────────
+
+// WatchCancelRequests 取消请求跨副本轮询入口（对外 API，实现已下沉本结构）。
+func (s *Scheduler) WatchCancelRequests(ctx context.Context, interval time.Duration) {
+	s.queue().watchCancelRequests(ctx, interval)
+}
 
 // queuedInputs 编排期间新排队的输入条目（收尾自动续跑判定用）——取代旧 pending_input
 // 列读取。读失败按「无排队」判定会把排队消息伪装成不存在（成功收尾漏续跑）——留痕告警；
 // 成功收尾段已用 detached ctx 调用，此处仅防御瞬时 DB 抖动。
-func (s *Scheduler) queuedInputs(ctx context.Context, sessionID string) []model.SessionInput {
-	rows, err := repo.ListAdmittedInputs(ctx, s.d().DB, sessionID)
+func (q *inputQueue) queuedInputs(ctx context.Context, sessionID string) []model.SessionInput {
+	rows, err := repo.ListAdmittedInputs(ctx, q.d().DB, sessionID)
 	if err != nil {
-		s.logWarn("queuedInputs 回读失败 session=%s: %v（按无排队判定）", sessionID, err)
+		q.logWarn("queuedInputs 回读失败 session=%s: %v（按无排队判定）", sessionID, err)
 		return nil
 	}
 	return rows
@@ -44,17 +75,17 @@ func queuePreviewText(rows []model.SessionInput, each int) string {
 // abandonQueue 失败/预算路径的排队明示结算（P1-2）：结算 admitted 条目并发
 // queue_abandoned 事件——「不跑」要显性化，不悬挂（对标 ZCode「中断后队列不自动续跑」
 // 的保守取向，但 ZCode 是静默保留，这里结算+事件，语义更强）。
-func (s *Scheduler) abandonQueue(ctx context.Context, db *gorm.DB, sess *model.Session, reason string) {
-	rows := s.queuedInputs(ctx, sess.SessionID)
+func (q *inputQueue) abandonQueue(ctx context.Context, db *gorm.DB, sess *model.Session, reason string) {
+	rows := q.queuedInputs(ctx, sess.SessionID)
 	if len(rows) == 0 {
 		return
 	}
 	n, err := repo.SettleSessionInputs(ctx, db, sess.SessionID, repo.InputDiscarded, reason)
 	if err != nil {
-		s.logf("session=%s 排队结算失败 reason=%s: %v", sess.SessionID, reason, err)
+		q.logf("session=%s 排队结算失败 reason=%s: %v", sess.SessionID, reason, err)
 		return
 	}
-	s.pub(sess.SessionID, sess.CaseID, nil, eventbus.EventQueueAbandoned, "warn", map[string]any{
+	q.publisher().pub(sess.SessionID, sess.CaseID, nil, eventbus.EventQueueAbandoned, "warn", map[string]any{
 		"reason": reason, "count": n, "previews": queuePreviewText(rows, 80),
 	})
 }
@@ -64,8 +95,8 @@ func (s *Scheduler) abandonQueue(ctx context.Context, db *gorm.DB, sess *model.S
 //   - MaxAutoContinues == 0：不限（零值=存量行为，tests 直构 Deps 免配）；
 //   - MaxAutoContinues  > 0：已达上限（continuation_budget_exhausted）；
 //   - SessionTokenBudget > 0：会话累计 token 达预算（token_budget_exhausted）。
-func (s *Scheduler) budgetState(sess *model.Session) (string, bool) {
-	d := s.d()
+func (q *inputQueue) budgetState(sess *model.Session) (string, bool) {
+	d := q.d()
 	if d.MaxAutoContinues < 0 {
 		return "auto_continue_disabled", false
 	}
@@ -100,9 +131,9 @@ func settleReasonForBudget(reason string) string {
 
 // finalizeBudgetExhausted 预算尽的收敛（P1-4）：本轮产物保留落报告 + succeeded 终态 +
 // needs_review 标记（结果可信但用户排队输入未被消费，须人工跟进）+ 排队明示结算。
-func (s *Scheduler) finalizeBudgetExhausted(ctx context.Context, db *gorm.DB, sess *model.Session,
+func (q *inputQueue) finalizeBudgetExhausted(ctx context.Context, db *gorm.DB, sess *model.Session,
 	final *protocol.Report, reason string) (string, error) {
-	rows := s.queuedInputs(ctx, sess.SessionID)
+	rows := q.queuedInputs(ctx, sess.SessionID)
 	report := "## 会话已收敛（自动续跑预算尽）\n\n" + budgetExhaustReasonText(reason) +
 		"。本轮产物如下；排队输入未继续消费（" + queuePreviewText(rows, 80) + "），请人工复核后续跑或重新发起。\n\n---\n\n"
 	if final != nil {
@@ -117,18 +148,18 @@ func (s *Scheduler) finalizeBudgetExhausted(ctx context.Context, db *gorm.DB, se
 			s := string(raw)
 			finalJSON = &s
 		} else {
-			s.logf("session=%s 预算收敛协议 JSON 序列化失败（本轮回退纯 Markdown）: %v", sess.SessionID, merr)
+			q.logf("session=%s 预算收敛协议 JSON 序列化失败（本轮回退纯 Markdown）: %v", sess.SessionID, merr)
 		}
 	}
 	_ = repo.SetSessionFinal(ctx, db, sess.SessionID, report, finalJSON)
 	ok, ferr := repo.UpdateSessionStatus(ctx, db, sess.SessionID, model.SessionRunning, model.SessionSucceeded)
 	if ferr != nil {
-		s.logf("session=%s 预算收敛终态落库失败: %v", sess.SessionID, ferr)
+		q.logf("session=%s 预算收敛终态落库失败: %v", sess.SessionID, ferr)
 	}
 	if ok {
 		_ = repo.MarkSessionNeedsReview(ctx, db, sess.SessionID)
-		s.abandonQueue(ctx, db, sess, settleReasonForBudget(reason))
-		s.pub(sess.SessionID, sess.CaseID, nil, eventbus.EventSessionFinished, "warn", map[string]any{
+		q.abandonQueue(ctx, db, sess, settleReasonForBudget(reason))
+		q.publisher().pub(sess.SessionID, sess.CaseID, nil, eventbus.EventSessionFinished, "warn", map[string]any{
 			"status": model.SessionSucceeded, "needs_review": true,
 			"budget_exhausted": reason, "queued": len(rows),
 		})
@@ -136,7 +167,7 @@ func (s *Scheduler) finalizeBudgetExhausted(ctx context.Context, db *gorm.DB, se
 	}
 	// 0 行 = 收尾窗口内被他路收敛：按库内现终态补发事件，不谎报。
 	if got, gerr := repo.GetSession(ctx, db, sess.SessionID); gerr == nil {
-		s.pub(sess.SessionID, sess.CaseID, nil, eventbus.EventSessionFinished, "warn",
+		q.publisher().pub(sess.SessionID, sess.CaseID, nil, eventbus.EventSessionFinished, "warn",
 			map[string]any{"status": got.Status, "raced": true})
 		return got.Status, nil
 	}
@@ -151,7 +182,7 @@ func (s *Scheduler) finalizeBudgetExhausted(ctx context.Context, db *gorm.DB, se
 // 工具产出抢救（批次一百三十三追加）：tool_result 事件已按 step_id 落库（发布侧已按
 // CapToolResult 截断），此处点名每环节中断前的调用次数与末次产出片段——续跑轮据此
 // 判断证据已采到可跳过重采，不再一律当「无产出」；全文仍在 bq_event 时间线可回放。
-func (s *Scheduler) interruptedStepsNote(ctx context.Context, db *gorm.DB, sessionID string, includeRunning bool) string {
+func (q *inputQueue) interruptedStepsNote(ctx context.Context, db *gorm.DB, sessionID string, includeRunning bool) string {
 	steps, err := repo.ListStepsBySession(ctx, db, sessionID)
 	if err != nil {
 		return ""
@@ -221,8 +252,8 @@ func interruptedToolTrail(ctx context.Context, db *gorm.DB, sessionID string) (m
 
 // watchOnce 取消控制事件单次扫描（WatchCancelRequests 循环体）：命中本副本取消句柄即
 // ErrUserCancelled 协作中止；非执行副本/已终态会话 no-op（append-only 幂等）。
-func (s *Scheduler) watchOnce(ctx context.Context, lastID *uint64) {
-	evs, err := repo.ListEventsByTypeGt(ctx, s.d().DB, eventbus.EventSessionCancelRequested, *lastID, 200)
+func (q *inputQueue) watchOnce(ctx context.Context, lastID *uint64) {
+	evs, err := repo.ListEventsByTypeGt(ctx, q.d().DB, eventbus.EventSessionCancelRequested, *lastID, 200)
 	if err != nil {
 		return
 	}
@@ -233,16 +264,16 @@ func (s *Scheduler) watchOnce(ctx context.Context, lastID *uint64) {
 		if ev.SessionID == "" {
 			continue
 		}
-		s.CancelCause(ev.SessionID, ErrUserCancelled)
+		q.CancelCause(ev.SessionID, ErrUserCancelled)
 	}
 }
 
-// WatchCancelRequests 跨副本取消监视（P2-1）：Cancel API 在执行副本信号未命中时发布
+// watchCancelRequests 跨副本取消监视（P2-1）：Cancel API 在执行副本信号未命中时发布
 // session_cancel_requested 控制事件，各副本以 interval 轮询 bq_event 消费——跨副本取消
 // 从「409 拒绝 + 最坏等恢复循环 30 分钟收敛」变为秒级异步生效。启动即从游标 0 回放：
 // 旧事件对非运行会话是 no-op；他副本死亡窗口内落下的取消在本副本重启后也能补中
 // （会话仍 running 且句柄已注册时）。
-func (s *Scheduler) WatchCancelRequests(ctx context.Context, interval time.Duration) {
+func (q *inputQueue) watchCancelRequests(ctx context.Context, interval time.Duration) {
 	var lastID uint64
 	t := time.NewTicker(interval)
 	defer t.Stop()
@@ -251,7 +282,7 @@ func (s *Scheduler) WatchCancelRequests(ctx context.Context, interval time.Durat
 		case <-ctx.Done():
 			return
 		case <-t.C:
-			s.watchOnce(ctx, &lastID)
+			q.watchOnce(ctx, &lastID)
 		}
 	}
 }

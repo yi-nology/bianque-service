@@ -16,12 +16,15 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"sort"
+	"strings"
 
 	"gorm.io/gorm"
 
-	"git.enjoye.top/enjoydream/bianque/internal/engine/protocol"
+	"git.enjoye.top/enjoydream/bianque/internal/agents"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
+	"github.com/yi-nology/agent-harness/protocol"
 )
 
 // chainInputHash 断点匹配锚：原始用户输入 sha256。不可用 flowInput——它含对话历史与
@@ -31,17 +34,41 @@ func chainInputHash(raw string) string {
 	return hex.EncodeToString(sum[:])
 }
 
+// liveChainPaths 当前链定义里存在的全部节点路径（与画布节点 id 同构，含 condition
+// 的 then/else 与 parallel 的 branch/N 子图）。判定式借自 harness/checkpoint 的
+// 「已完成项不在图内」一致性异常——本仓链是含并行分支的 DAG，checkpoint 的线性前缀
+// 模型整体不可替代，但这条判定式本身可以直接借。
+func liveChainPaths(steps []agents.ChainStep) map[string]struct{} {
+	out := make(map[string]struct{})
+	walkChainPaths("", steps, func(_ agents.ChainStep, path string) {
+		out[path] = struct{}{}
+	})
+	return out
+}
+
 // loadChainResume 链启动时调：取会话锚点并裁决——行存在且 chain+hash 双匹配 → 返回
-// path→节点凭据 复用表（行原样保留：复用节点本就是行内容，本轮新增节点完成时增量覆写，
-// 续跑再崩仍接得上）；行存在但不匹配（换了链或换了输入）→ 删旧行从零记；无行 → 本轮
-// 从零记（首个节点完成时才建行，避免空行噪音）。两态都返回可供增量落库的行。
-func (s *Scheduler) loadChainResume(ctx context.Context, db *gorm.DB, sessionID,
-	chainSlug, rawInput string) (map[string]*repo.ChainResumeNode, *model.ChainResume) {
+// path→节点凭据 复用表；行存在但不匹配（换了链或换了输入）→ 删旧行从零记；无行 → 本轮
+// 从零记（首个节点完成时才建行，避免空行噪音）。
+//
+// 陈旧条目裁剪：锚点按 path 覆盖写、只在跑完/换链/换输入时才整体删除，而「链定义被
+// 编辑」（节点增删）既不改 chainSlug 也不改输入哈希——旧路径会一直躺在复用表和落库
+// 行里，随链编辑次数单调膨胀。消费侧有 path+ref 双重比对兜底（陈旧条目不会被误复用），
+// 但行体积与语义失真无人回收，故按当前链定义裁一次并告警留痕（只告警不裁决：
+// 裁剪只影响复用表，不影响本轮执行路径）。
+//
+// 读失败 ≠ 无锚点（两态必须分开）：repo.firstOrNil 已按契约区分「无记录」返回
+// (nil, nil) 与真错误返回 (nil, err)。早前把两者都归成 row=nil，于是 DB 抖一下就会
+// 造一条空行继续跑，末尾 recordChainResume 的 upsert 会**用空行覆盖用户已有的续跑
+// 进度**——告警只在日志里，存量锚点就此丢失。故读失败时返回 nil 行（recordChainResume
+// 见 nil 即不落库），本轮照常执行、只是没有续跑面，锚点原样留在库里等下次重跑接上。
+func (e *flowEngine) loadChainResume(ctx context.Context, db *gorm.DB, sessionID,
+	chainSlug, rawInput string, steps []agents.ChainStep) (map[string]*repo.ChainResumeNode, *model.ChainResume) {
 	hash := chainInputHash(rawInput)
 	row, err := repo.GetChainResume(ctx, db, sessionID)
 	if err != nil {
-		s.logWarn("session=%s 链续跑锚点读取失败（按无锚点从零记）: %v", sessionID, err)
-		row = nil
+		// 真读失败：绝不造行。本轮不记续跑，避免覆盖库中存量锚点。
+		e.c.logWarn("session=%s 链续跑锚点读取失败（本轮禁用续跑记录，保住存量锚点）: %v", sessionID, err)
+		return map[string]*repo.ChainResumeNode{}, nil
 	}
 	if row != nil && (row.ChainSlug != chainSlug || row.InputSHA != hash) {
 		_ = repo.DeleteChainResume(ctx, db, sessionID)
@@ -52,18 +79,35 @@ func (s *Scheduler) loadChainResume(ctx context.Context, db *gorm.DB, sessionID,
 		row = &model.ChainResume{SessionID: sessionID, ChainSlug: chainSlug, InputSHA: hash}
 		return map[string]*repo.ChainResumeNode{}, row
 	}
+	nodes := repo.ChainResumeNodes(row)
+	live := liveChainPaths(steps)
 	out := make(map[string]*repo.ChainResumeNode)
-	for _, n := range repo.ChainResumeNodes(row) {
+	kept := make([]repo.ChainResumeNode, 0, len(nodes))
+	var dropped []string
+	for _, n := range nodes {
+		if _, ok := live[n.Path]; !ok {
+			dropped = append(dropped, n.Path)
+			continue
+		}
+		kept = append(kept, n)
 		if json.Valid([]byte(n.Report)) {
 			out[n.Path] = &repo.ChainResumeNode{Path: n.Path, Ref: n.Ref, Report: n.Report}
 		}
+	}
+	if len(dropped) > 0 {
+		sort.Strings(dropped)
+		// 裁掉的是「锚点里有、当前链图里没有」的条目——链定义被编辑过（节点增删），
+		// chainSlug 与输入哈希都不变，故走不到上面的整体重置分支。
+		e.c.logWarn("session=%s 链续跑锚点裁掉 %d 条已不在链图内的陈旧条目（链定义被编辑）: %s",
+			sessionID, len(dropped), strings.Join(dropped, ","))
+		repo.SetChainResumeNodes(row, kept)
 	}
 	return out, row
 }
 
 // recordChainResume 只读节点成功后调：path 覆盖写（同 path 换 ref = 链定义被编辑，
 // 旧条目作废）+ 整行落库。best-effort：失败只告警，不阻断链。
-func (s *Scheduler) recordChainResume(sess *model.Session, st *chainRunState, path, ref string, rep *protocol.Report) {
+func (e *flowEngine) recordChainResume(sess *model.Session, st *chainRunState, path, ref string, rep *protocol.Report) {
 	if st.resumeRow == nil || rep == nil {
 		return
 	}
@@ -80,12 +124,12 @@ func (s *Scheduler) recordChainResume(sess *model.Session, st *chainRunState, pa
 	}
 	kept = append(kept, repo.ChainResumeNode{Path: path, Ref: ref, Report: string(raw)})
 	repo.SetChainResumeNodes(st.resumeRow, kept)
-	if err := repo.SaveChainResume(context.Background(), s.d().DB, st.resumeRow); err != nil {
-		s.logWarn("session=%s 链续跑进度落库失败（节点 %s）: %v", sess.SessionID, path, err)
+	if err := repo.SaveChainResume(context.Background(), e.c.d().DB, st.resumeRow); err != nil {
+		e.c.logWarn("session=%s 链续跑进度落库失败（节点 %s）: %v", sess.SessionID, path, err)
 	}
 }
 
 // clearChainResume 链正常跑完（含人工闸门终止——重跑需重新触发，不沿用旧进度）后删锚点。
-func (s *Scheduler) clearChainResume(sessionID string) {
-	_ = repo.DeleteChainResume(context.Background(), s.d().DB, sessionID)
+func (e *flowEngine) clearChainResume(sessionID string) {
+	_ = repo.DeleteChainResume(context.Background(), e.c.d().DB, sessionID)
 }

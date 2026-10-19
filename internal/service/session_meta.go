@@ -10,17 +10,17 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/golang-jwt/jwt/v4"
 	mw "github.com/oekit/middleware/contrib"
 	ekiterrors "github.com/oekit/pkg/errors"
-	"github.com/golang-jwt/jwt/v4"
 	"gorm.io/gorm"
 
-	"git.enjoye.top/enjoydream/agentkit/textutil"
-	"git.enjoye.top/enjoydream/bianque/internal/engine/eventbus"
-	"git.enjoye.top/enjoydream/bianque/internal/engine/policy"
-	"git.enjoye.top/enjoydream/bianque/internal/engine/protocol"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
+	"github.com/oagentkit/textx/textutil"
+	"github.com/yi-nology/agent-harness/eventbus"
+	"github.com/yi-nology/agent-harness/policy"
+	"github.com/yi-nology/agent-harness/protocol"
 )
 
 // SetSessionTeam 会话挂团队（批次九十四）：属主或 admin 可挂；非 admin 须为团队成员；

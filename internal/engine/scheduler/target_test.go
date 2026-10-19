@@ -90,19 +90,19 @@ func TestTargetK8sFlow(t *testing.T) {
 	}
 	s := &Scheduler{}
 	// 零凭证：ask 且挂起维持 ask 态（不逃逸），话术带配置指引。
-	step := s.targetK8sFlow(ctx, db, nil, sess, nil, "workflow/fault-diagnosis", "0")
+	step := s.targetResolver().targetK8sFlow(ctx, db, nil, sess, nil, "workflow/fault-diagnosis", "0")
 	tps := ParsePendingState(step.pending)
 	if !step.ask || step.resolved || tps.Kind != "target" || tps.Stage != "ask" ||
 		!strings.Contains(step.question, "kubeconfig") {
 		t.Fatalf("零凭证应带指引反问: %+v", step)
 	}
 	// 多凭证：推进待选集群态。
-	step = s.targetK8sFlow(ctx, db, nil, sess, cc("a", "b"), "workflow/fault-diagnosis", "0")
+	step = s.targetResolver().targetK8sFlow(ctx, db, nil, sess, cc("a", "b"), "workflow/fault-diagnosis", "0")
 	if !step.ask || ParsePendingState(step.pending).Stage != "cluster" {
 		t.Fatalf("多凭证应推进待选集群态: %+v", step)
 	}
 	// 单凭证：直绑消解。
-	step = s.targetK8sFlow(ctx, db, nil, sess, cc("106"), "workflow/fault-diagnosis", "0")
+	step = s.targetResolver().targetK8sFlow(ctx, db, nil, sess, cc("106"), "workflow/fault-diagnosis", "0")
 	if !step.resolved || sess.Cluster != "106" {
 		t.Fatalf("单凭证应直绑: %+v cluster=%q", step, sess.Cluster)
 	}
@@ -123,7 +123,7 @@ func TestMaybeTargetMigrateFirstTurnClusterGate(t *testing.T) {
 		t.Fatal(err)
 	}
 	dec := Decision{Target: k8sDefaultTargetExpert}
-	s.maybeTargetMigrate(ctx, db, &dec, sess, strings.ToLower("106 集群的 pod 状态帮我看一下"), "")
+	s.targetResolver().maybeTargetMigrate(ctx, db, &dec, sess, strings.ToLower("106 集群的 pod 状态帮我看一下"), "")
 	if sess.Cluster != "106" || sess.Host != "" {
 		t.Fatalf("首轮集群窄门应迁移: host=%q cluster=%q", sess.Host, sess.Cluster)
 	}
@@ -142,7 +142,7 @@ func TestMaybeTargetMigrateFirstTurnClusterGate(t *testing.T) {
 	if err := db.Create(sess2).Error; err != nil {
 		t.Fatal(err)
 	}
-	s.maybeTargetMigrate(ctx, db, &Decision{Target: TargetFault}, sess2, strings.ToLower("106 集群的 pod 状态帮我看一下"), "")
+	s.targetResolver().maybeTargetMigrate(ctx, db, &Decision{Target: TargetFault}, sess2, strings.ToLower("106 集群的 pod 状态帮我看一下"), "")
 	if sess2.Host != "localhost" || sess2.Cluster != "" {
 		t.Fatalf("非 k8s 专家首轮不应迁移: host=%q cluster=%q", sess2.Host, sess2.Cluster)
 	}
@@ -152,7 +152,7 @@ func TestMaybeTargetMigrateFirstTurnClusterGate(t *testing.T) {
 	if err := db.Create(sess3).Error; err != nil {
 		t.Fatal(err)
 	}
-	s.maybeTargetMigrate(ctx, db, &Decision{Target: k8sDefaultTargetExpert}, sess3, strings.ToLower("看看 10.30.0.9 的磁盘"), "")
+	s.targetResolver().maybeTargetMigrate(ctx, db, &Decision{Target: k8sDefaultTargetExpert}, sess3, strings.ToLower("看看 10.30.0.9 的磁盘"), "")
 	if sess3.Host != "localhost" || sess3.Cluster != "" {
 		t.Fatalf("IP 点名首轮不应迁移: host=%q cluster=%q", sess3.Host, sess3.Cluster)
 	}
@@ -170,7 +170,7 @@ func TestMaybeTargetMigrate(t *testing.T) {
 		t.Fatal(err)
 	}
 	dec := Decision{Target: TargetFault}
-	s.maybeTargetMigrate(ctx, db, &dec, sess, strings.ToLower("再看看 10.30.0.9 的磁盘"), "history")
+	s.targetResolver().maybeTargetMigrate(ctx, db, &dec, sess, strings.ToLower("再看看 10.30.0.9 的磁盘"), "history")
 	if sess.Host != "10.30.0.9" || dec.Target != TargetFault {
 		t.Fatalf("IP 迁移失败: host=%q", sess.Host)
 	}
@@ -180,7 +180,7 @@ func TestMaybeTargetMigrate(t *testing.T) {
 	if err := db.Create(sess6).Error; err != nil {
 		t.Fatal(err)
 	}
-	s.maybeTargetMigrate(ctx, db, &Decision{Target: TargetFault}, sess6, strings.ToLower("web-02 磁盘"), "")
+	s.targetResolver().maybeTargetMigrate(ctx, db, &Decision{Target: TargetFault}, sess6, strings.ToLower("web-02 磁盘"), "")
 	if sess6.Host != "localhost" {
 		t.Fatalf("首轮不应迁移: host=%q", sess6.Host)
 	}
@@ -190,7 +190,7 @@ func TestMaybeTargetMigrate(t *testing.T) {
 	if err := db.Create(sess2).Error; err != nil {
 		t.Fatal(err)
 	}
-	s.maybeTargetMigrate(ctx, db, &Decision{Target: TargetFault}, sess2, strings.ToLower("本机没问题，web-02 有问题"), "history")
+	s.targetResolver().maybeTargetMigrate(ctx, db, &Decision{Target: TargetFault}, sess2, strings.ToLower("本机没问题，web-02 有问题"), "history")
 	if sess2.Host != "10.1.1.1" {
 		t.Fatalf("比较句式不应迁移: host=%q", sess2.Host)
 	}
@@ -200,7 +200,7 @@ func TestMaybeTargetMigrate(t *testing.T) {
 	if err := db.Create(sess3).Error; err != nil {
 		t.Fatal(err)
 	}
-	s.maybeTargetMigrate(ctx, db, &Decision{Target: TargetFault}, sess3, strings.ToLower("10.30.0.9 磁盘"), "history")
+	s.targetResolver().maybeTargetMigrate(ctx, db, &Decision{Target: TargetFault}, sess3, strings.ToLower("10.30.0.9 磁盘"), "history")
 	if sess3.Host != "10.1.1.2" {
 		t.Fatalf("机器会话不应迁移: host=%q", sess3.Host)
 	}
@@ -210,7 +210,7 @@ func TestMaybeTargetMigrate(t *testing.T) {
 	if err := db.Create(sess4).Error; err != nil {
 		t.Fatal(err)
 	}
-	s.maybeTargetMigrate(ctx, db, &Decision{Target: TargetFault}, sess4, strings.ToLower("10.30.0.9 磁盘再看下"), "history")
+	s.targetResolver().maybeTargetMigrate(ctx, db, &Decision{Target: TargetFault}, sess4, strings.ToLower("10.30.0.9 磁盘再看下"), "history")
 	if sess4.Host != "10.30.0.9" {
 		t.Fatalf("同目标不应重写: host=%q", sess4.Host)
 	}
@@ -220,7 +220,7 @@ func TestMaybeTargetMigrate(t *testing.T) {
 	if err := db.Create(sess5).Error; err != nil {
 		t.Fatal(err)
 	}
-	s.maybeTargetMigrate(ctx, db, &Decision{Target: TargetFault}, sess5, strings.ToLower("106 集群的 pod 日志捞一下"), "history")
+	s.targetResolver().maybeTargetMigrate(ctx, db, &Decision{Target: TargetFault}, sess5, strings.ToLower("106 集群的 pod 日志捞一下"), "history")
 	if sess5.Cluster != "106" || sess5.Host != "" {
 		t.Fatalf("集群迁移失败: host=%q cluster=%q", sess5.Host, sess5.Cluster)
 	}
@@ -235,7 +235,7 @@ func TestMaybeTargetClarifyRemoteQualified(t *testing.T) {
 		t.Fatal(err)
 	}
 	dec := Decision{Target: TargetFault}
-	if !(&Scheduler{}).maybeTargetClarify(ctx, db, &dec, sess, "生产服务器磁盘满了", strings.ToLower("生产服务器磁盘满了")) {
+	if !(&Scheduler{}).targetResolver().maybeTargetClarify(ctx, db, &dec, sess, "生产服务器磁盘满了", strings.ToLower("生产服务器磁盘满了")) {
 		t.Fatal("远程限定应反问")
 	}
 	if ParsePendingState(dec.Clarify).Stage != "host" {
@@ -298,7 +298,7 @@ func TestMaybeTargetClarifySlotProbe(t *testing.T) {
 	}
 	// 硬规则胜出形态：dec 无槽位、来源 keyword-hard（「执行修复」族高频句式）
 	dec := Decision{Target: TargetFault, Priority: "P1", Source: "keyword-hard"}
-	if !s.maybeTargetClarify(ctx, db, &dec, sess, "帮我执行修复，应用完全起不来了", strings.ToLower("帮我执行修复，应用完全起不来了")) {
+	if !s.targetResolver().maybeTargetClarify(ctx, db, &dec, sess, "帮我执行修复，应用完全起不来了", strings.ToLower("帮我执行修复，应用完全起不来了")) {
 		t.Fatal("探针补槽后应反问")
 	}
 	if ParsePendingState(dec.Clarify).Stage != "host" {
@@ -318,7 +318,7 @@ func TestMaybeTargetClarifyHostSlot(t *testing.T) {
 		t.Fatal(err)
 	}
 	dec := Decision{Target: TargetFault, Slots: Slots{SlotTarget: {Value: "host", Source: "llm"}}}
-	if !(&Scheduler{}).maybeTargetClarify(ctx, db, &dec, sess, "生产环境那台机器磁盘告警了", strings.ToLower("生产环境那台机器磁盘告警了")) {
+	if !(&Scheduler{}).targetResolver().maybeTargetClarify(ctx, db, &dec, sess, "生产环境那台机器磁盘告警了", strings.ToLower("生产环境那台机器磁盘告警了")) {
 		t.Fatal("host 槽应反问")
 	}
 	if dec.Action != "clarify" || ParsePendingState(dec.Clarify).Stage != "host" {
@@ -375,7 +375,7 @@ func TestMaybeTargetClarify(t *testing.T) {
 	// 不需要目标的分类（概念类）不反问。
 	sess := newSess(true)
 	dec := Decision{Target: TargetSelf}
-	if (&Scheduler{}).maybeTargetClarify(ctx, db, &dec, sess, "k8s 和 docker 有什么区别", "k8s 和 docker 有什么区别") {
+	if (&Scheduler{}).targetResolver().maybeTargetClarify(ctx, db, &dec, sess, "k8s 和 docker 有什么区别", "k8s 和 docker 有什么区别") {
 		t.Fatal("概念类不应反问")
 	}
 
@@ -383,7 +383,7 @@ func TestMaybeTargetClarify(t *testing.T) {
 	sess = newSess(true)
 	dec = Decision{Target: TargetFault, Priority: "P1", Source: "keyword-hard"}
 	s := &Scheduler{}
-	if !s.maybeTargetClarify(ctx, db, &dec, sess, "磁盘快满了帮我排查", strings.ToLower("磁盘快满了帮我排查")) {
+	if !s.targetResolver().maybeTargetClarify(ctx, db, &dec, sess, "磁盘快满了帮我排查", strings.ToLower("磁盘快满了帮我排查")) {
 		t.Fatal("无信号应反问")
 	}
 	if dec.Action != "clarify" || dec.Target != TargetSelf ||
@@ -396,7 +396,7 @@ func TestMaybeTargetClarify(t *testing.T) {
 	sess = newSess(true)
 	dec = Decision{Target: TargetFault}
 	s = &Scheduler{}
-	if s.maybeTargetClarify(ctx, db, &dec, sess, "检查本机内存", strings.ToLower("检查本机内存")) {
+	if s.targetResolver().maybeTargetClarify(ctx, db, &dec, sess, "检查本机内存", strings.ToLower("检查本机内存")) {
 		t.Fatal("本机词面不应反问")
 	}
 	if sess.Host != "localhost" || sess.Cluster != "" || sess.TargetPending {
@@ -413,7 +413,7 @@ func TestMaybeTargetClarify(t *testing.T) {
 	// IP 信号 → 直接消解。
 	sess = newSess(true)
 	dec = Decision{Target: TargetFault}
-	if (&Scheduler{}).maybeTargetClarify(ctx, db, &dec, sess, "10.20.0.5 磁盘告警", strings.ToLower("10.20.0.5 磁盘告警")) {
+	if (&Scheduler{}).targetResolver().maybeTargetClarify(ctx, db, &dec, sess, "10.20.0.5 磁盘告警", strings.ToLower("10.20.0.5 磁盘告警")) {
 		t.Fatal("IP 信号不应反问")
 	}
 	if sess.Host != "10.20.0.5" || sess.TargetPending {
@@ -423,7 +423,7 @@ func TestMaybeTargetClarify(t *testing.T) {
 	// 点名集群凭证 → 直接消解（未显式绑专家 + Reg 缺省 → 不粘，包未装语义）。
 	sess = newSess(true)
 	dec = Decision{Target: TargetFault}
-	if (&Scheduler{}).maybeTargetClarify(ctx, db, &dec, sess, "106 集群磁盘压力", strings.ToLower("106 集群磁盘压力")) {
+	if (&Scheduler{}).targetResolver().maybeTargetClarify(ctx, db, &dec, sess, "106 集群磁盘压力", strings.ToLower("106 集群磁盘压力")) {
 		t.Fatal("点名凭证不应反问")
 	}
 	if sess.Cluster != "106" || sess.Host != "" || sess.TargetPending {
@@ -433,7 +433,7 @@ func TestMaybeTargetClarify(t *testing.T) {
 	// K8s 语境 + 唯一启用集群 → 无歧义直接绑定。
 	sess = newSess(true)
 	dec = Decision{Target: TargetFault}
-	if (&Scheduler{}).maybeTargetClarify(ctx, db, &dec, sess, "k8s pod 频繁重启", strings.ToLower("k8s pod 频繁重启")) {
+	if (&Scheduler{}).targetResolver().maybeTargetClarify(ctx, db, &dec, sess, "k8s pod 频繁重启", strings.ToLower("k8s pod 频繁重启")) {
 		t.Fatal("唯一集群不应反问")
 	}
 	if sess.Cluster != "106" || sess.TargetPending {
@@ -477,7 +477,7 @@ func TestMaybeTargetClarifyClusterPin(t *testing.T) {
 		t.Fatal(err)
 	}
 	dec := Decision{Target: TargetFault}
-	if s.maybeTargetClarify(ctx, db, &dec, sess, "k8s pod 频繁重启", strings.ToLower("k8s pod 频繁重启")) {
+	if s.targetResolver().maybeTargetClarify(ctx, db, &dec, sess, "k8s pod 频繁重启", strings.ToLower("k8s pod 频繁重启")) {
 		t.Fatal("唯一集群不应反问")
 	}
 	if sess.PinnedExpert != k8sDefaultTargetExpert || dec.Target != k8sDefaultTargetExpert {
@@ -490,7 +490,7 @@ func TestMaybeTargetClarifyClusterPin(t *testing.T) {
 		t.Fatal(err)
 	}
 	dec2 := Decision{Target: TargetPatrol}
-	s.maybeTargetClarify(ctx, db, &dec2, sess2, "k8s 集群巡检一轮", strings.ToLower("k8s 集群巡检一轮"))
+	s.targetResolver().maybeTargetClarify(ctx, db, &dec2, sess2, "k8s 集群巡检一轮", strings.ToLower("k8s 集群巡检一轮"))
 	if sess2.Cluster != "106" || dec2.Target != TargetPatrol {
 		t.Fatalf("巡检应保持 patrol: cluster=%q target=%q", sess2.Cluster, dec2.Target)
 	}
@@ -506,7 +506,7 @@ func TestResolveTargetStep(t *testing.T) {
 		t.Fatal(err)
 	}
 	s := &Scheduler{}
-	step := s.resolveTargetStep(ctx, db, sess, "ask", "1", "1", "workflow/fault-diagnosis", "0")
+	step := s.targetResolver().resolveTargetStep(ctx, db, sess, "ask", "1", "1", "workflow/fault-diagnosis", "0")
 	if !step.resolved || sess.Host != "localhost" || sess.TargetPending {
 		t.Fatalf("序数 1 应消解本机: %+v sess=%+v", step, sess)
 	}
@@ -516,7 +516,7 @@ func TestResolveTargetStep(t *testing.T) {
 	if err := db.Create(sess2).Error; err != nil {
 		t.Fatal(err)
 	}
-	step = s.resolveTargetStep(ctx, db, sess2, "ask", "2", "2", "workflow/fault-diagnosis", "0")
+	step = s.targetResolver().resolveTargetStep(ctx, db, sess2, "ask", "2", "2", "workflow/fault-diagnosis", "0")
 	askps := ParsePendingState(step.pending)
 	if step.resolved || !step.ask || askps.Kind != "target" || askps.Stage != "host" || askps.Orig != "workflow/fault-diagnosis" ||
 		!strings.Contains(step.question, "主机") {
@@ -528,7 +528,7 @@ func TestResolveTargetStep(t *testing.T) {
 	if err := db.Create(sess3).Error; err != nil {
 		t.Fatal(err)
 	}
-	step = s.resolveTargetStep(ctx, db, sess3, "ask", "3", "3", "workflow/fault-diagnosis", "0")
+	step = s.targetResolver().resolveTargetStep(ctx, db, sess3, "ask", "3", "3", "workflow/fault-diagnosis", "0")
 	if !step.resolved || sess3.Cluster != "106" {
 		t.Fatalf("序数 3 应消解集群: %+v cluster=%q", step, sess3.Cluster)
 	}
@@ -538,7 +538,7 @@ func TestResolveTargetStep(t *testing.T) {
 	if err := db.Create(sess4).Error; err != nil {
 		t.Fatal(err)
 	}
-	step = s.resolveTargetStep(ctx, db, sess4, "ask", "就是内存泄漏那个问题", "就是内存泄漏那个问题", "workflow/fault-diagnosis", "0")
+	step = s.targetResolver().resolveTargetStep(ctx, db, sess4, "ask", "就是内存泄漏那个问题", "就是内存泄漏那个问题", "workflow/fault-diagnosis", "0")
 	if step.resolved || step.ask {
 		t.Fatalf("答非所问应逃逸: %+v", step)
 	}
@@ -548,7 +548,7 @@ func TestResolveTargetStep(t *testing.T) {
 	if err := db.Create(sess5).Error; err != nil {
 		t.Fatal(err)
 	}
-	step = s.resolveTargetStep(ctx, db, sess5, "host", "web-01", "web-01", "workflow/fault-diagnosis", "0")
+	step = s.targetResolver().resolveTargetStep(ctx, db, sess5, "host", "web-01", "web-01", "workflow/fault-diagnosis", "0")
 	if !step.resolved || sess5.Host != "web-01" {
 		t.Fatalf("主机标识消解失败: %+v host=%q", step, sess5.Host)
 	}
@@ -559,7 +559,7 @@ func TestResolveTargetStep(t *testing.T) {
 	if err := db.Create(sess7).Error; err != nil {
 		t.Fatal(err)
 	}
-	step = s.resolveTargetStep(ctx, db, sess7, "host", "第一个", "第一个", "workflow/fault-diagnosis", "0")
+	step = s.targetResolver().resolveTargetStep(ctx, db, sess7, "host", "第一个", "第一个", "workflow/fault-diagnosis", "0")
 	if !step.resolved || sess7.Host != "10.9.9.9" {
 		t.Fatalf("历史主机序数消解失败: %+v host=%q", step, sess7.Host)
 	}
@@ -567,7 +567,7 @@ func TestResolveTargetStep(t *testing.T) {
 	if err := db.Create(sess8).Error; err != nil {
 		t.Fatal(err)
 	}
-	step = s.resolveTargetStep(ctx, db, sess8, "host", "看看内存泄漏", "看看内存泄漏", "workflow/fault-diagnosis", "0")
+	step = s.targetResolver().resolveTargetStep(ctx, db, sess8, "host", "看看内存泄漏", "看看内存泄漏", "workflow/fault-diagnosis", "0")
 	if step.resolved || step.ask {
 		t.Fatalf("host 态答非所问应逃逸: %+v", step)
 	}
@@ -577,7 +577,7 @@ func TestResolveTargetStep(t *testing.T) {
 	if err := db.Create(sess9).Error; err != nil {
 		t.Fatal(err)
 	}
-	step = s.resolveTargetStep(ctx, db, sess9, "cluster", "1", "1", "workflow/fault-diagnosis", "0")
+	step = s.targetResolver().resolveTargetStep(ctx, db, sess9, "cluster", "1", "1", "workflow/fault-diagnosis", "0")
 	if !step.resolved || sess9.Cluster != "106" {
 		t.Fatalf("集群序数消解失败: %+v cluster=%q", step, sess9.Cluster)
 	}
@@ -585,7 +585,7 @@ func TestResolveTargetStep(t *testing.T) {
 	if err := db.Create(sess10).Error; err != nil {
 		t.Fatal(err)
 	}
-	step = s.resolveTargetStep(ctx, db, sess10, "cluster", "第五个", "第五个", "workflow/fault-diagnosis", "0")
+	step = s.targetResolver().resolveTargetStep(ctx, db, sess10, "cluster", "第五个", "第五个", "workflow/fault-diagnosis", "0")
 	if step.resolved || step.ask {
 		t.Fatalf("集群序数越界应逃逸: %+v", step)
 	}
@@ -602,7 +602,7 @@ func TestSessionPendingAskRoundTrip(t *testing.T) {
 	}
 	s := &Scheduler{}
 	dec := Decision{Target: TargetFault}
-	if !s.maybeTargetClarify(ctx, db, &dec, sess, "帮我看看服务器", strings.ToLower("帮我看看服务器")) {
+	if !s.targetResolver().maybeTargetClarify(ctx, db, &dec, sess, "帮我看看服务器", strings.ToLower("帮我看看服务器")) {
 		t.Fatal("无目标信号应反问")
 	}
 	if dec.Action != "clarify" || dec.Question == "" || len(dec.Options) == 0 {
@@ -621,7 +621,7 @@ func TestSessionPendingAskRoundTrip(t *testing.T) {
 		t.Fatalf("待确认卡未落库: q=%q opts=%q", mid.PendingQuestion, mid.PendingOptions)
 	}
 	// 消解轮：目标落定 → 清除。
-	s.applyTargetEndpoint(ctx, db, sess, &dec, "localhost", "", "测试消解")
+	s.targetResolver().applyTargetEndpoint(ctx, db, sess, &dec, "localhost", "", "测试消解")
 	if err := repo.SetSessionPendingAsk(ctx, db, sess.SessionID, "", ""); err != nil {
 		t.Fatal(err)
 	}
@@ -645,7 +645,7 @@ func TestRepairHandoffEscape(t *testing.T) {
 	s := &Scheduler{}
 	sess := &model.Session{SessionID: "rh", PinnedExpert: "specialists/k8s-health",
 		Cluster: "106", FinalReport: "## 诊断报告\n\n**结论**：etcd 慢盘", TargetPending: false}
-	dec := s.classifyFor(context.Background(), sess, "你看看你能否帮我修复一些", "上一轮历史")
+	dec := s.dispatch().classifyFor(context.Background(), sess, "你看看你能否帮我修复一些", "上一轮历史")
 	if dec.Target != "workflow/heal-plan" || !dec.WantPlan {
 		t.Fatalf("续轮修复词应改派 heal-plan: %+v", dec)
 	}
@@ -658,12 +658,12 @@ func TestRepairHandoffEscape(t *testing.T) {
 	if winner != 1 || len(dec.Trace) == 0 || dec.Trace[len(dec.Trace)-1].Target != "workflow/heal-plan" {
 		t.Fatalf("接力应留痕且恒一 winner: %+v", dec.Trace)
 	}
-	dec2 := s.classifyFor(context.Background(), sess, "帮我看看 CPU 情况", "上一轮历史")
+	dec2 := s.dispatch().classifyFor(context.Background(), sess, "帮我看看 CPU 情况", "上一轮历史")
 	if dec2.Target == "workflow/heal-plan" {
 		t.Fatalf("非修复诉求不得改派: %+v", dec2)
 	}
 	fresh := &model.Session{SessionID: "rh2", PinnedExpert: "specialists/k8s-health", Cluster: "106"}
-	dec3 := s.classifyFor(context.Background(), fresh, "帮我修复这个问题", "")
+	dec3 := s.dispatch().classifyFor(context.Background(), fresh, "帮我修复这个问题", "")
 	if dec3.Target == "workflow/heal-plan" {
 		t.Fatalf("首轮（上轮无结论）不得改派: %+v", dec3)
 	}
@@ -671,7 +671,7 @@ func TestRepairHandoffEscape(t *testing.T) {
 	// 既有出域口径（概念题/显式路由词）覆盖不了修复词，接力即出域第三形态。
 	chain := &model.Session{SessionID: "rh3", PinnedExpert: "os-basics/quick-check",
 		FinalReport: "## 巡检报告\n\n**结论**：负载偏高", TargetPending: false}
-	dec4 := s.classifyFor(context.Background(), chain, "按结论执行修复", "上一轮历史")
+	dec4 := s.dispatch().classifyFor(context.Background(), chain, "按结论执行修复", "上一轮历史")
 	if dec4.Target != "workflow/heal-plan" || dec4.Source != "repair_handoff" {
 		t.Fatalf("链锚点会话修复词应接力改派: %+v", dec4)
 	}
@@ -702,7 +702,7 @@ func TestMaybeTargetClarifyNoneScopePin(t *testing.T) {
 		t.Fatal(err)
 	}
 	dec := Decision{Target: "workflow/fault-diagnosis", Reason: "故障链"}
-	if s.maybeTargetClarify(ctx, db, &dec, sess, "流水线 #17395 失败了请定位", strings.ToLower("流水线 #17395 失败了请定位")) {
+	if s.targetResolver().maybeTargetClarify(ctx, db, &dec, sess, "流水线 #17395 失败了请定位", strings.ToLower("流水线 #17395 失败了请定位")) {
 		t.Fatal("none-scope 钉专家不应反问")
 	}
 	if dec.Target != pin || dec.Source != "pin" {
@@ -725,7 +725,7 @@ func TestMaybeTargetClarifyNoneScopePin(t *testing.T) {
 		t.Fatal(err)
 	}
 	dec2 := Decision{Target: "workflow/heal-plan"}
-	s.maybeTargetClarify(ctx, db, &dec2, sess2, "帮我修复", strings.ToLower("帮我修复"))
+	s.targetResolver().maybeTargetClarify(ctx, db, &dec2, sess2, "帮我修复", strings.ToLower("帮我修复"))
 	if dec2.Target == pin {
 		t.Fatal("heal-plan 交接不应被覆写回钉的专家")
 	}
@@ -737,7 +737,7 @@ func TestMaybeTargetClarifyNoneScopePin(t *testing.T) {
 		t.Fatal(err)
 	}
 	dec3 := Decision{Target: "workflow/fault-diagnosis"}
-	if !s.maybeTargetClarify(ctx, db, &dec3, sess3, "帮我排查一下这个故障", strings.ToLower("帮我排查一下这个故障")) {
+	if !s.targetResolver().maybeTargetClarify(ctx, db, &dec3, sess3, "帮我排查一下这个故障", strings.ToLower("帮我排查一下这个故障")) {
 		t.Fatal("非 none-scope 钉专家应照旧反问")
 	}
 	if dec3.Action != "clarify" {
@@ -750,7 +750,7 @@ func TestMaybeTargetClarifyNoneScopePin(t *testing.T) {
 		t.Fatal(err)
 	}
 	dec4 := Decision{}
-	s.maybeTargetMigrate(ctx, db, &dec4, sess4, strings.ToLower("再看看 10.20.0.5 的负载"), "上一轮历史")
+	s.targetResolver().maybeTargetMigrate(ctx, db, &dec4, sess4, strings.ToLower("再看看 10.20.0.5 的负载"), "上一轮历史")
 	if sess4.Host != "" {
 		t.Fatalf("none-scope 钉会话不应迁移目标: host=%q", sess4.Host)
 	}
@@ -780,7 +780,7 @@ func TestMaybeTargetClarifyRoutedNoneScope(t *testing.T) {
 	}
 	in := "帮我看下今天argus 扫代码 有哪些是比较严重的问题"
 	dec := Decision{Target: argus, Reason: "路由选中 argus 专家"}
-	if s.maybeTargetClarify(ctx, db, &dec, sess, in, strings.ToLower(in)) {
+	if s.targetResolver().maybeTargetClarify(ctx, db, &dec, sess, in, strings.ToLower(in)) {
 		t.Fatal("路由选中 none-scope 专家不应反问")
 	}
 	if dec.Action != "" || dec.Target != argus {
@@ -816,7 +816,7 @@ func TestMaybeTargetClarifyRoutedNoneScope(t *testing.T) {
 	}
 	dec2 := Decision{Target: "workflow/fault-diagnosis"}
 	in2 := "帮我排查一下这个故障"
-	if !s.maybeTargetClarify(ctx, db, &dec2, sess2, in2, strings.ToLower(in2)) {
+	if !s.targetResolver().maybeTargetClarify(ctx, db, &dec2, sess2, in2, strings.ToLower(in2)) {
 		t.Fatal("链目标应照旧反问")
 	}
 	if dec2.Action != "clarify" {
@@ -830,7 +830,7 @@ func TestMaybeTargetClarifyRoutedNoneScope(t *testing.T) {
 	}
 	dec3 := Decision{Target: "unknown/ghost-analyst"}
 	in3 := "帮我排查一下这个故障"
-	if !s.maybeTargetClarify(ctx, db, &dec3, sess3, in3, strings.ToLower(in3)) {
+	if !s.targetResolver().maybeTargetClarify(ctx, db, &dec3, sess3, in3, strings.ToLower(in3)) {
 		t.Fatal("未注册路由落点应照旧反问")
 	}
 
@@ -842,7 +842,7 @@ func TestMaybeTargetClarifyRoutedNoneScope(t *testing.T) {
 	}
 	dec4 := Decision{Target: argus}
 	in4 := "帮我看下今天argus 扫代码"
-	if !sDeg.maybeTargetClarify(ctx, db, &dec4, sess4, in4, strings.ToLower(in4)) {
+	if !sDeg.targetResolver().maybeTargetClarify(ctx, db, &dec4, sess4, in4, strings.ToLower(in4)) {
 		t.Fatal("Reg 缺席应照旧反问（降级行为）")
 	}
 }
@@ -875,17 +875,17 @@ func TestTargetEscapeSoftHandoff(t *testing.T) {
 		t.Fatal(err)
 	}
 	dec := Decision{Target: report, Source: "llm", Trace: []TraceNode{{Layer: "llm", Label: "LLM → report-assistant", Winner: true}}}
-	if s.targetEscapeMistarget(dec.Target, zentao) != true {
+	if s.targetResolver().targetEscapeMistarget(dec.Target, zentao) != true {
 		t.Fatal("落点 report-assistant（无工具组装面）应判错域")
 	}
 	// 走 resolveClarifyPending 逃逸分支全链（classifyFor 桩：确定性模式无 LLM 面，
 	// 落 self——不拦；此处直接验收口判定+恢复语义）。
-	if !s.noneScopeTarget(zentao) {
+	if !s.targetResolver().noneScopeTarget(zentao) {
 		t.Fatal("Orig=zentao 应判 none-scope")
 	}
 	// 恢复分支语义钉死（与 resolved 分支同纪律）。
 	dec = Decision{Target: report, Source: "llm", Trace: []TraceNode{{Layer: "llm", Winner: true}}}
-	if s.noneScopeTarget(zentao) && s.targetEscapeMistarget(dec.Target, zentao) && s.d().Plug.Enabled(zentao) {
+	if s.targetResolver().noneScopeTarget(zentao) && s.targetResolver().targetEscapeMistarget(dec.Target, zentao) && s.d().Plug.Enabled(zentao) {
 		demoteClarifyWinners(&dec)
 		dec.Target = zentao
 		dec.Source = "clarify"
@@ -907,20 +907,20 @@ func TestTargetEscapeSoftHandoff(t *testing.T) {
 		t.Fatal(err)
 	}
 	s2 := New(Deps{Reg: reg2})
-	if s2.targetEscapeMistarget(mem, zentao) != true {
+	if s2.targetResolver().targetEscapeMistarget(mem, zentao) != true {
 		t.Fatal("落点 memory-analysis（需主机目标，target_scope 空）对 none-scope 诉求应判错域")
 	}
 
 	// ③ 落点是原专家（重分类回归原路由）：不拦。
-	if s.targetEscapeMistarget(zentao, zentao) {
+	if s.targetResolver().targetEscapeMistarget(zentao, zentao) {
 		t.Fatal("落点=原专家不应判错域")
 	}
 	// ④ 落点是自答面/空：不拦。
-	if s.targetEscapeMistarget(TargetSelf, zentao) || s.targetEscapeMistarget("", zentao) {
+	if s.targetResolver().targetEscapeMistarget(TargetSelf, zentao) || s.targetResolver().targetEscapeMistarget("", zentao) {
 		t.Fatal("自答面/空不落错域")
 	}
 	// ⑤ 降级装配（Reg 缺席）：不拦。
-	if New(Deps{}).targetEscapeMistarget(report, zentao) {
+	if New(Deps{}).targetResolver().targetEscapeMistarget(report, zentao) {
 		t.Fatal("Reg 缺席不判错域（降级行为）")
 	}
 }

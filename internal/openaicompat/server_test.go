@@ -7,8 +7,8 @@ import (
 	"testing"
 	"time"
 
-	"git.enjoye.top/enjoydream/bianque/internal/engine/eventbus"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
+	"github.com/yi-nology/agent-harness/eventbus"
 )
 
 func TestContentText(t *testing.T) {

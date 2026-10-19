@@ -36,20 +36,20 @@ func TestClassifyForChainFirstTurnLoyal(t *testing.T) {
 	sess := &model.Session{PinnedExpert: packChain, Entry: "chain"}
 
 	// 首轮（history=""）：输入含其他专家 P1 路由词「体检」→ 仍直派链，不被劫。
-	d := s.classifyFor(context.Background(), sess, "运行按钮验证：快速体检", "")
+	d := s.dispatch().classifyFor(context.Background(), sess, "运行按钮验证：快速体检", "")
 	if d.Target != packChain || d.Source != "pinned" {
 		t.Fatalf("首轮链显式分发应忠于链, got target=%s source=%s", d.Target, d.Source)
 	}
 
 	// 追问轮（history!=""）：路由词出域语义照常（2026-09-28 拍板）——改派 system-patrol。
 	// 批次三百三十八后出域判据须 rune≥4 显式点名（短泛词守卫），输入用「健康巡检」复合词。
-	d2 := s.classifyFor(context.Background(), sess, "帮我做一次健康巡检", "【跨轮历史】此前运行了快查链")
+	d2 := s.dispatch().classifyFor(context.Background(), sess, "帮我做一次健康巡检", "【跨轮历史】此前运行了快查链")
 	if d2.Target == packChain {
 		t.Fatalf("追问轮路由词应照常出域, got 仍直派链 (target=%s source=%s)", d2.Target, d2.Source)
 	}
 
 	// 概念题首轮照常逃逸自答（09-28 拍板不回退；自答无派发副作用）。
-	d3 := s.classifyFor(context.Background(), sess, "什么是 load average", "")
+	d3 := s.dispatch().classifyFor(context.Background(), sess, "什么是 load average", "")
 	if d3.Target == packChain {
 		t.Fatalf("概念题应照常逃逸自答, got 直派链 (target=%s)", d3.Target)
 	}

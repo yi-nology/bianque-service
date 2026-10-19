@@ -12,9 +12,9 @@ import (
 	"github.com/glebarez/sqlite"
 	"gorm.io/gorm"
 
-	"git.enjoye.top/enjoydream/bianque/internal/engine/eventbus"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
+	"github.com/yi-nology/agent-harness/eventbus"
 )
 
 func planHandoffDB(t *testing.T) *gorm.DB {
@@ -50,17 +50,17 @@ func TestAdviceHandoffDecisionPlanGate(t *testing.T) {
 	db.Create(&model.Session{SessionID: "s-confirm", CaseID: "c1", PolicyMode: "confirm", FinalReportJSON: `{}`})
 	db.Create(&model.Session{SessionID: "s-nobase", CaseID: "c1", PolicyMode: "plan"})
 
-	dec := s.adviceHandoffDecision(t.Context(), &model.Session{SessionID: "s-plan", PolicyMode: "plan"}, "按计划执行")
+	dec := s.generalist().adviceHandoffDecision(t.Context(), &model.Session{SessionID: "s-plan", PolicyMode: "plan"}, "按计划执行")
 	if dec.Target != TargetGeneralist || dec.Source != "handoff" {
 		t.Fatalf("plan 档+底稿应接管交接: %+v", dec)
 	}
 	if len(dec.Trace) == 0 || dec.Trace[0].Label != "计划执行交接" {
 		t.Fatalf("plan 档交接应显形「计划执行交接」留痕: %+v", dec.Trace)
 	}
-	if d := s.adviceHandoffDecision(t.Context(), &model.Session{SessionID: "s-confirm", PolicyMode: "confirm"}, "按计划执行"); d.Target != "" {
+	if d := s.generalist().adviceHandoffDecision(t.Context(), &model.Session{SessionID: "s-confirm", PolicyMode: "confirm"}, "按计划执行"); d.Target != "" {
 		t.Fatalf("非 plan 档且无通用顾问环节不应接管: %+v", d)
 	}
-	if d := s.adviceHandoffDecision(t.Context(), &model.Session{SessionID: "s-nobase", PolicyMode: "plan"}, "按计划执行"); d.Target != "" {
+	if d := s.generalist().adviceHandoffDecision(t.Context(), &model.Session{SessionID: "s-nobase", PolicyMode: "plan"}, "按计划执行"); d.Target != "" {
 		t.Fatalf("plan 档空底稿不应接管: %+v", d)
 	}
 }
@@ -75,7 +75,7 @@ func TestSwitchPlanToConfirm(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := s.switchPlanToConfirm(t.Context(), sess); err != nil {
+	if err := s.generalist().switchPlanToConfirm(t.Context(), sess); err != nil {
 		t.Fatal(err)
 	}
 	if sess.PolicyMode != "confirm" {
@@ -91,7 +91,7 @@ func TestSwitchPlanToConfirm(t *testing.T) {
 		t.Fatalf("切档应落一条 policy_mode_switch 审计事件: %+v", evs)
 	}
 	// 幂等：非 plan 档再调，不落库不追加事件。
-	if err := s.switchPlanToConfirm(t.Context(), fresh); err != nil {
+	if err := s.generalist().switchPlanToConfirm(t.Context(), fresh); err != nil {
 		t.Fatal(err)
 	}
 	var evs2 []model.Event

@@ -11,7 +11,7 @@ import (
 
 	"git.enjoye.top/enjoydream/bianque/internal/agents"
 	"git.enjoye.top/enjoydream/bianque/internal/conf"
-	"git.enjoye.top/enjoydream/bianque/internal/engine/eventbus"
+	"github.com/yi-nology/agent-harness/eventbus"
 	"gorm.io/gorm"
 )
 

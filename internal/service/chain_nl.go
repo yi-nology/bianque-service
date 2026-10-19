@@ -13,10 +13,10 @@ import (
 	einoschema "github.com/cloudwego/eino/schema"
 	"gopkg.in/yaml.v3"
 
-	"git.enjoye.top/enjoydream/bianque/internal/engine/protocol"
 	"git.enjoye.top/enjoydream/bianque/internal/llm"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
+	"github.com/yi-nology/agent-harness/protocol"
 )
 
 const chainNlModelSlug = "platform/chain-nl"

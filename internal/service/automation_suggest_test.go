@@ -8,9 +8,9 @@ import (
 	"github.com/glebarez/sqlite"
 	"gorm.io/gorm"
 
-	"git.enjoye.top/enjoydream/bianque/internal/engine/eventbus"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
+	"github.com/yi-nology/agent-harness/eventbus"
 )
 
 // suggestFixture 内存库 + 空总线位（bus=nil 时建议静默跳过——测试用真事件断言则注入 nil bus 不可行，

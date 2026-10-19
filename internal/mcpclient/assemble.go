@@ -10,8 +10,8 @@ import (
 
 	"github.com/mark3labs/mcp-go/client/transport"
 
-	"git.enjoye.top/enjoydream/agentkit/mcp"
 	"git.enjoye.top/enjoydream/bianque/internal/conf"
+	"github.com/oagentkit/mcpkit/mcp"
 	"github.com/oekit/logx"
 )
 

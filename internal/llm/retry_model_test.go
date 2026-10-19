@@ -135,3 +135,46 @@ func TestRetryModelOnRetryAttempt(t *testing.T) {
 		t.Fatalf("非限流不应留痕: %v", attempts)
 	}
 }
+
+// isThrottled 限流形态判据（批次三百四十七补测——此前该函数零测试）。
+// 收紧动机：裸 Contains("429") 会把 token 数误判成限流，而退避是 2+4+8+16+32≈62s
+// 串行等待，误判一次就让会话卡满一分钟。
+func TestIsThrottled(t *testing.T) {
+	// 真限流形态：429（裸或带上下文）与错误码形态的 rate_limit 都要命中。
+	for _, msg := range []string{
+		"429",
+		"429 Too Many Requests",
+		"error, status code: 429, Throttling",
+		"rate_limit_error",
+		"RateLimitError: slow down",
+	} {
+		if !isThrottled(errors.New(msg)) {
+			t.Errorf("应判限流: %s", msg)
+		}
+	}
+	// 散文形态的 rate limit **不判**：ops 采集工具确实会查出带该字样的接口配额信息，
+	// 那种情况退避 ≈62s 是纯浪费（错误码形态无空格才命中，见 throttleRe 注释）。
+	if isThrottled(errors.New("服务端提示 rate limit your requests")) {
+		t.Error("散文 rate limit 不应判限流")
+	}
+	// 非限流形态：429 只是**更长数字的一部分**，词边界应拒掉。这才是本次收紧真正
+	// 消灭的误伤源——token 数（1429 tokens）、向量维度（4290）、条数（4290 条）在
+	// LLM 错误串里的出现频率远高于真实 429。
+	//
+	// 已知取舍（不钉成断言）：独立成词的 429（哪怕是计数）仍判限流。裸 "429" 是
+	// 生产实弹的限流形态（批次二百二十九 552 次 429），既有 TestRetryModelOnRetryAttempt
+	// 就用它；为了一个罕见计数把真限流漏判，代价高于偶发多等一轮。
+	for _, msg := range []string{
+		"prompt: 1429 tokens exceeds context",
+		"embedding vector length 4290 mismatch",
+		"重试 4290 次后仍失败：连接 1429 号节点超时",
+	} {
+		if isThrottled(errors.New(msg)) {
+			t.Errorf("429 作为更长数字的一部分不应判限流: %s", msg)
+		}
+	}
+	if isThrottled(nil) {
+
+		t.Error("nil 不应判限流")
+	}
+}

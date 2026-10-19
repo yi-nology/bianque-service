@@ -1,6 +1,6 @@
 package scheduler
 
-import "git.enjoye.top/enjoydream/agentkit/textutil"
+import "github.com/oagentkit/textx/textutil"
 
 // token 估算单源：CJK 感知口径（Han/Hangul/Kana/全角计 2 单位、units/3+1、非空
 // 下限 1）自 agentkit v0.11.1 起单源 textutil.EstTokensCJK——纯 rune 计数对中文

@@ -1,7 +1,7 @@
 package openaicompat
 
 import (
-	"git.enjoye.top/enjoydream/bianque/internal/engine/eventbus"
+	"github.com/yi-nology/agent-harness/eventbus"
 )
 
 // chunk chat.completion.chunk 帧（OpenAI SSE 形态；object 恒 chat.completion.chunk，

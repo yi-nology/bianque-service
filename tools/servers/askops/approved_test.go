@@ -4,7 +4,9 @@ import (
 	"git.enjoye.top/enjoydream/bianque/internal/approvaltoken"
 
 	"encoding/json"
-	"errors"
+	"fmt"
+
+	"git.enjoye.top/enjoydream/bianque/tools/sshx"
 	"os"
 	"strings"
 	"testing"
@@ -295,7 +297,7 @@ func TestApprovedHandlerBlacklistedEvenWithToken(t *testing.T) {
 func TestApprovedHandlerTimeoutPartialOutput(t *testing.T) {
 	resetNonceStore()
 	goldenEnv(t)
-	withExecApprovedSingle(t, "partial line\n", errors.New("SSH batch to web-1 failed: timed out"))
+	withExecApprovedSingle(t, "partial line\n", fmt.Errorf("SSH batch to web-1 failed: %w", sshx.ErrExecTimeout))
 	text, isErr := callTool(t, approvedHandler(), map[string]any{
 		"host": "web-1", "command": goldenCmd,
 		"approval_id": goldenApproval, "token": goldenToken,

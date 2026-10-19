@@ -77,3 +77,19 @@ scripts/eval-golden/out/
 # 批次号领用台账工具二进制（cmd/bq-routecheck go build 产物）
 /bq-routecheck
 __pycache__/
+
+# 本机沙箱专用构建缓存（模块缓存 + build cache，见 agent-harness/docs/SPLIT_PLAN.md §六）
+# 非产物、可安全删除；删除后需按该文档重建，否则本机无法离线构建。
+.gomodcache-mavis/
+.gocache-mavis/
+
+# 视频工程 scratch 目录（本机渲染试验产物，非本仓代码）：audio/chips/frames/build.sh
+# 之类的东西每轮都在 git status 里冒头，正是「git add -A 卷入 scratch 目录」那两次
+# 实弹事故的成因——显式忽略掉，比每次靠人眼排除可靠。
+/video-v9/
+/video-render/
+/video-platform/
+/video-governance/
+/video-elevator/
+/video-arch/
+/.video_agent/

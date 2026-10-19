@@ -10,8 +10,8 @@ import (
 
 	"gopkg.in/yaml.v3"
 
-	clarify "git.enjoye.top/enjoydream/agentkit/clarify"
-	routerkit "git.enjoye.top/enjoydream/agentkit/router"
+	clarify "github.com/oagentkit/agent/clarify"
+	routerkit "github.com/oagentkit/agent/router"
 )
 
 // 路由优先级（规范 §4：P0 安全红线 … P5 概念自答，P6 专业层兜底）。

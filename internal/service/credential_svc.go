@@ -15,16 +15,16 @@ import (
 	"sync"
 	"time"
 
-	agentkitmcp "git.enjoye.top/enjoydream/agentkit/mcp"
 	"git.enjoye.top/enjoydream/bianque/internal/agents"
 	"git.enjoye.top/enjoydream/bianque/internal/credentials"
-	"git.enjoye.top/enjoydream/bianque/internal/engine/eventbus"
-	"git.enjoye.top/enjoydream/bianque/internal/engine/protocol"
 	"git.enjoye.top/enjoydream/bianque/internal/llm"
 	model "git.enjoye.top/enjoydream/bianque/internal/model"
-	"git.enjoye.top/enjoydream/bianque/internal/netguard"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
+	agentkitmcp "github.com/oagentkit/mcpkit/mcp"
 	ekiterrors "github.com/oekit/pkg/errors"
+	"github.com/yi-nology/agent-harness/eventbus"
+	"github.com/yi-nology/agent-harness/netguard"
+	"github.com/yi-nology/agent-harness/protocol"
 	"gorm.io/gorm"
 )
 

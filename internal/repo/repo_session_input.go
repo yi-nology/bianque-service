@@ -51,6 +51,14 @@ func busyRetry(ctx context.Context, db *gorm.DB, fn func(tx *gorm.DB) error) err
 }
 
 // isBusyErr SQLite busy 类错误判定（退避可收敛的唯一错误族）。
+//
+// 已知技术债（2026-10-18 复核后保留文本判定，勿重复评估）：驱动确有结构化错误
+// （*glebarez/go-sqlite.Error 的 Code()，SQLITE_BUSY=5 / SQLITE_LOCKED=6），改成
+// errors.As + 码比较是正解。但本次改造**无法在本仓验证**——构造"真 busy"的用例需要
+// 第二条连接持锁，实测挂住（共享缓存内存库下写入阻塞而非立即报错），无法证明改造后
+// 行为等价于存量。误判方向是重试面（漏判=不重试直接失败，误判=退避重试无关错误），
+// 宁可保留两个精确且稳定的 SQLite 英文文案，也不在无验证的情况下动它。
+// 待办：搭一条真 busy 的集成用例（独立进程持锁）后再收口。
 func isBusyErr(err error) bool {
 	msg := strings.ToLower(err.Error())
 	return strings.Contains(msg, "database is locked") || strings.Contains(msg, "database table is locked")

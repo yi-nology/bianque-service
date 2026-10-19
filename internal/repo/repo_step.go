@@ -7,8 +7,8 @@ import (
 	"fmt"
 	"time"
 
-	"git.enjoye.top/enjoydream/bianque/internal/engine/statemachine"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
+	"github.com/yi-nology/agent-harness/statemachine"
 	"gorm.io/gorm"
 )
 

@@ -15,7 +15,7 @@ import (
 	ekitstringx "github.com/oekit/pkg/stringx"
 	"gopkg.in/yaml.v3"
 
-	"git.enjoye.top/enjoydream/agentkit/pack"
+	"github.com/oagentkit/skillkit/pack"
 
 	"git.enjoye.top/enjoydream/bianque/internal/skills"
 )

@@ -12,11 +12,11 @@ import (
 	"sync/atomic"
 
 	"git.enjoye.top/enjoydream/bianque/internal/credentials"
-	"git.enjoye.top/enjoydream/bianque/internal/engine/eventbus"
 	"git.enjoye.top/enjoydream/bianque/internal/im"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
 	ekiterrors "github.com/oekit/pkg/errors"
+	"github.com/yi-nology/agent-harness/eventbus"
 	"gorm.io/gorm"
 )
 

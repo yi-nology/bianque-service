@@ -8,9 +8,9 @@ import (
 	"fmt"
 	"strings"
 
-	"git.enjoye.top/enjoydream/agentkit/textutil"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
+	"github.com/oagentkit/textx/textutil"
 	"gorm.io/gorm"
 
 	ekiterrors "github.com/oekit/pkg/errors"

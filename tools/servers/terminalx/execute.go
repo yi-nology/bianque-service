@@ -82,7 +82,6 @@ func truncationMark(capBytes int) string {
 // Dispatch 分派执行（_dispatch 等价）：session_id 优先走持久会话；否则按
 // IsLocal(host) 本地 shell（/bin/sh -c）或 SSH 单命令。exit_code!=0 不是错误。
 //
-// 错误分类映射（CodeFor，_exec_and_log except 链同序）：
 // ErrSudoPassword→SUDO_PASSWORD_REQUIRED、errExecutionTimeout/ErrExecTimeout→
 // EXECUTION_TIMEOUT、ErrSessionExpired→SESSION_EXPIRED、errHostRequired→
 // INVALID_PARAMS、"auth" 字样→AUTH_FAILED、其余→SSH_ERROR。
@@ -168,9 +167,10 @@ func runLocal(command string, timeout int) (ExecResult, error) {
 func procExitCode(err error) (int, bool) { return sshx.ExitCode(err) }
 
 // CodeFor 错误 → terminal-assistant 错误码（_exec_and_log 的 except 链同序：
-// sudo → 超时 → 会话 → 参数 → "auth" 字样 → 其余）。nil → ""（成功分支）。
-// "auth" 字样判定大小写不敏感，Dial 钉点外壳中的
-// 底层认证错误可穿透命中。
+// sudo → 超时 → 会话 → 参数 → sshx.ErrAuthFailed → 其余）。nil → ""（成功分支）。
+// 认证判定走 errors.Is(sshx.ErrAuthFailed)——哨兵在 sshx 生产者侧挂载（见 dial.go），
+// 此前这里是裸 strings.Contains(lower(错误串), "auth")，任何含 "auth" 子串的错误
+// （命令输出片段 / 主机名 / 路径）都会被误判成 AUTH_FAILED 并污染审计归类。
 func CodeFor(err error) string {
 	if err == nil {
 		return ""
@@ -184,7 +184,7 @@ func CodeFor(err error) string {
 		return result.CodeSessionExpired
 	case errors.Is(err, errHostRequired):
 		return result.CodeInvalidParams
-	case strings.Contains(strings.ToLower(err.Error()), "auth"):
+	case errors.Is(err, sshx.ErrAuthFailed):
 		return result.CodeAuthFailed
 	default:
 		return result.CodeSSHError

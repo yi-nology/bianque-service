@@ -13,12 +13,12 @@ import (
 	"strings"
 
 	"git.enjoye.top/enjoydream/bianque/internal/agents"
-	"git.enjoye.top/enjoydream/bianque/internal/engine/eventbus"
-	"git.enjoye.top/enjoydream/bianque/internal/engine/protocol"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/runner"
 	"git.enjoye.top/enjoydream/bianque/internal/metrics"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
+	"github.com/yi-nology/agent-harness/eventbus"
+	"github.com/yi-nology/agent-harness/protocol"
 )
 
 const JudgeSlug = agents.JudgeWorkflowSlug // 单源：agents 常量（批次五十三续）
@@ -366,7 +366,7 @@ func applyDisputeCap(final *protocol.Report, judge *protocol.Report, recSource s
 	if confRank[final.Confidence] > confRank[protocol.ConfidenceMedium] {
 		final.Confidence = protocol.ConfidenceMedium
 	}
-	if protocol.SeverityRank[final.Severity] > protocol.SeverityRank[protocol.SeverityMedium] {
+	if protocol.SeverityRankOf(final.Severity) > protocol.SeverityRankOf(protocol.SeverityMedium) {
 		final.Severity = protocol.SeverityMedium
 	}
 }
@@ -451,8 +451,8 @@ func applyJudgeEndorsement(agg *protocol.Report, judge *protocol.Report, reports
 }
 
 // judgeEnabled conf 门（flows 键不存在的流一律不跑）。
-func (s *Scheduler) judgeEnabled(flow string) bool {
-	d := s.d()
+func (a *adjudicator) judgeEnabled(flow string) bool {
+	d := a.d()
 	return d.JudgeEnabled && d.JudgeFlows[flow]
 }
 
@@ -462,9 +462,9 @@ func (s *Scheduler) judgeEnabled(flow string) bool {
 // recSource 是建议来源报告的 agent slug，随 verdict_judged 事件 source_slug 留痕（spec §8 契约）。
 // 报告落库两段式（2026-09-15 终审修复）：runAgentStep 落原始报告，此处覆盖为校准后
 // 终版——审计面（step report_json 与回放）以校准值为准，与 verdict_judged 事件同源。
-func (s *Scheduler) runVerdictJudge(ctx context.Context, sess *model.Session, parent *uint64,
+func (a *adjudicator) runVerdictJudge(ctx context.Context, sess *model.Session, parent *uint64,
 	seq int, caller, flow, input, recSource string, reports []protocol.Report) *protocol.Report {
-	if !s.judgeEnabled(flow) {
+	if !a.judgeEnabled(flow) {
 		metrics.VerdictJudgeInc(flow, "skip_off")
 		return nil
 	}
@@ -478,7 +478,7 @@ func (s *Scheduler) runVerdictJudge(ctx context.Context, sess *model.Session, pa
 		metrics.VerdictJudgeInc(flow, "skip_gate")
 		return nil
 	}
-	clipped := clipForJudge(reports, s.d().JudgeMaxArtifacts)
+	clipped := clipForJudge(reports, a.d().JudgeMaxArtifacts)
 	instruction := judgeInstruction(input, clipped, len(reports))
 	// 合议输入观测（金标准 r1「合议丢输入」P1 的定位探针）：报告份数/工件字节/指令字节
 	// 随 verdict_judged 之外的 skip_* 事件一并留痕，复发时可对照「query 是否真含报告」。
@@ -488,22 +488,22 @@ func (s *Scheduler) runVerdictJudge(ctx context.Context, sess *model.Session, pa
 			artifactBytes += len(raw)
 		}
 	}
-	s.logf("session=%s 合议输入：reports=%d artifact_bytes=%d instruction_bytes=%d",
+	a.logf("session=%s 合议输入：reports=%d artifact_bytes=%d instruction_bytes=%d",
 		sess.SessionID, len(clipped), artifactBytes, len(instruction))
 	// 证据档注入视图（批次一百二十八）：合议是唯一被指令要求「引用证据说理/按证据
 	// 强度裁决」的消费方，runAgentStep 默认摘要档（每报告首 2 条）会让裁决依据断粮
 	// ——evidence 档放宽到 clipForJudge 同款边界（首 6 条/400 rune），总预算闸不变。
-	step, rep, err := s.runAgentStep(ctx, sess, parent, seq, caller, JudgeSlug, "readonly",
+	step, rep, err := a.flow().runAgentStep(ctx, sess, parent, seq, caller, JudgeSlug, "readonly",
 		instruction, 2, clipped, withArtifactsView(runner.ArtifactsViewEvidence))
 	if err != nil || rep == nil || isPlaceholder(*rep) {
 		if err != nil {
-			s.logf("session=%s 合议环节失败（fail-open 按现状聚合输出）: %v", sess.SessionID, err)
+			a.logf("session=%s 合议环节失败（fail-open 按现状聚合输出）: %v", sess.SessionID, err)
 		} else {
-			s.logf("session=%s 合议环节返回降级占位（LLM 运行失败），fail-open 按现状聚合输出", sess.SessionID)
+			a.logf("session=%s 合议环节返回降级占位（LLM 运行失败），fail-open 按现状聚合输出", sess.SessionID)
 		}
 		metrics.VerdictJudgeInc(flow, "skip_error")
 		if step != nil {
-			s.pub(sess.SessionID, sess.CaseID, &step.ID, eventbus.EventVerdictJudged, "warn",
+			a.publisher().pub(sess.SessionID, sess.CaseID, &step.ID, eventbus.EventVerdictJudged, "warn",
 				map[string]any{"flow": flow, "trigger": trigger, "skipped": "judge_error"})
 		}
 		return nil
@@ -538,7 +538,7 @@ func (s *Scheduler) runVerdictJudge(ctx context.Context, sess *model.Session, pa
 	// 校准后终版覆盖落库（runAgentStep 已落原始报告）：DB report_json 与回放面
 	// 必须同 verdict_judged 事件的 confidence 同源，否则审计面自相矛盾。
 	if raw, jerr := json.Marshal(rep); jerr == nil && step != nil {
-		_ = repo.SetStepReport(ctx, s.d().DB, step.ID, raw)
+		_ = repo.SetStepReport(ctx, a.d().DB, step.ID, raw)
 	}
 	stances := make([]map[string]string, 0, len(rep.Verdicts))
 	for _, v := range rep.Verdicts {
@@ -553,7 +553,7 @@ func (s *Scheduler) runVerdictJudge(ctx context.Context, sess *model.Session, pa
 		if len(missing) > 0 {
 			payload["coverage_gap"] = missing
 		}
-		s.pub(sess.SessionID, sess.CaseID, &step.ID, eventbus.EventVerdictJudged, "info", payload)
+		a.publisher().pub(sess.SessionID, sess.CaseID, &step.ID, eventbus.EventVerdictJudged, "info", payload)
 	}
 	return rep
 }

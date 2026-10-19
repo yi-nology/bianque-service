@@ -11,9 +11,9 @@ import (
 	"testing"
 	"time"
 
-	"git.enjoye.top/enjoydream/bianque/internal/engine/eventbus"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
+	"github.com/yi-nology/agent-harness/eventbus"
 )
 
 // TestMetaExploreShortCircuit 实弹主场景：explore 模式「你是谁？」零环节直答，不再跑

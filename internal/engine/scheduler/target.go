@@ -14,7 +14,7 @@ import (
 	"regexp"
 	"strings"
 
-	clarifykit "git.enjoye.top/enjoydream/agentkit/clarify"
+	clarifykit "github.com/oagentkit/agent/clarify"
 	"gorm.io/gorm"
 
 	"git.enjoye.top/enjoydream/bianque/internal/agents"
@@ -22,6 +22,32 @@ import (
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
 )
+
+// 目标消解子结构（god object 分解 · 第 3 簇：target 14 方法）。
+//
+// 为什么能整簇搬：本簇 14 个方法对簇外只索取 **2 个**能力（d() 装配 + logf() 留痕），
+// 其余 12 条边全是簇内自调用（applyTargetEndpoint / askTargetHost / targetK8sFlow …）——
+// 编译器实测得出的簇外依赖全集，非设计臆测。与前两簇的差别：flow 是 42 方法 65 簇内边，
+// 本簇小而闭合，故用**内嵌接口**（而非显式 c 字段）——方法体逐字不动即可整体迁出，
+// 迁移面与读者认知成本都最低。
+//
+// 纪律：子结构**不持 *Scheduler**，只持下面的窄接口；接口方法均为包内小写，实现方
+// 只能是本包的 Scheduler，外部无法伪造。依赖方向单向（targetResolver → targetCore）。
+type targetCore interface {
+	d() *Deps
+	logf(format string, args ...any)
+}
+
+// targetResolver 目标消解面（词面信号 → 槽位补齐 → clarify 反问 → 端点写回）。
+type targetResolver struct{ targetCore }
+
+func newTargetResolver(c targetCore) *targetResolver { return &targetResolver{targetCore: c} }
+
+// targetResolver 惰性访问器：零值 Scheduler 也可用（sync.Once 零值即就绪）。
+func (s *Scheduler) targetResolver() *targetResolver {
+	s.tgOnce.Do(func() { s.tg = newTargetResolver(s) })
+	return s.tg
+}
 
 // k8sDefaultTargetExpert 集群目标缺省专家（与 session_svc.k8sDefaultExpert 同指；scheduler
 // 侧不能上溯 service，此处保留字面量并以路由表注册校验兜底——slug 不存在/被停用即不粘）。
@@ -182,7 +208,7 @@ func matchTargetCluster(lower string, creds []clusterCred) string {
 
 // targetCreds 启用的 kubeconfig 凭证候选（名称+标签摘要）。查询失败按空处理——反问
 // 退化为 本机/主机两选项，不阻断路由。
-func (s *Scheduler) targetCreds(ctx context.Context, db *gorm.DB) []clusterCred {
+func (s *targetResolver) targetCreds(ctx context.Context, db *gorm.DB) []clusterCred {
 	rows, err := repo.ListEnabledKubeconfigCreds(ctx, db)
 	if err != nil {
 		s.logf("目标确认：集群候选查询失败: %v", err)
@@ -196,7 +222,7 @@ func (s *Scheduler) targetCreds(ctx context.Context, db *gorm.DB) []clusterCred 
 }
 
 // recentHosts 历史会话去重主机（待主机名反问的快捷候选，免手打）。
-func (s *Scheduler) recentHosts(ctx context.Context, db *gorm.DB) []string {
+func (s *targetResolver) recentHosts(ctx context.Context, db *gorm.DB) []string {
 	hosts, err := repo.ListRecentSessionHosts(ctx, db, 5)
 	if err != nil {
 		s.logf("目标确认：历史主机查询失败: %v", err)
@@ -229,7 +255,7 @@ func targetAskOptions(creds []clusterCred) []ClarifyOption {
 // 消解（本机词面 > IP > 唯一集群 + K8s 词面 > 点名凭证），无信号才改写为 clarify 反问。
 // 返回 true=已改写为反问（maybeTermClarify 同轮让位——一次只问一件事，目标是更基础的
 // 分诊维度）。位置契约：与 maybeTermClarify 同位、updatePinned 之前（反问轮不动锚点）。
-func (s *Scheduler) maybeTargetClarify(ctx context.Context, db *gorm.DB, dec *Decision, sess *model.Session, input, lower string) bool {
+func (s *targetResolver) maybeTargetClarify(ctx context.Context, db *gorm.DB, dec *Decision, sess *model.Session, input, lower string) bool {
 	if dec == nil || dec.Action != "" || !sess.TargetPending {
 		return false
 	}
@@ -346,7 +372,7 @@ func (s *Scheduler) maybeTargetClarify(ctx context.Context, db *gorm.DB, dec *De
 }
 
 // rewriteTargetClarify 把 dec 原地改写为目标反问决策（ask/host/cluster 推进态通用形态）。
-func (s *Scheduler) rewriteTargetClarify(dec *Decision, step targetStep) {
+func (s *targetResolver) rewriteTargetClarify(dec *Decision, step targetStep) {
 	dec.Action = "clarify"
 	dec.Question = step.question
 	dec.Clarify = step.pending
@@ -359,7 +385,7 @@ func (s *Scheduler) rewriteTargetClarify(dec *Decision, step targetStep) {
 // targetK8sFlow K8s 语境的集群面推进（maybeTargetClarify 槽位支路与 ask 态消解共用）：
 // 唯一启用凭证直绑（无歧义，问了反而多余）；多凭证进待选集群态；零凭证带指引反问
 // （此前 ask 态答「集群」在零凭证下会静默逃逸回本机——用户诉求被吞，实弹审查发现）。
-func (s *Scheduler) targetK8sFlow(ctx context.Context, db *gorm.DB, dec *Decision, sess *model.Session,
+func (s *targetResolver) targetK8sFlow(ctx context.Context, db *gorm.DB, dec *Decision, sess *model.Session,
 	creds []clusterCred, orig, wp string) targetStep {
 	switch {
 	case len(creds) == 1:
@@ -377,7 +403,7 @@ func (s *Scheduler) targetK8sFlow(ctx context.Context, db *gorm.DB, dec *Decisio
 // pinnedNoneScope 钉专家是否声明免目标（agent.yaml target_scope: none，批次二百二十五）。
 // 判定与豁免分离：反问闸内豁免会覆写决策（直派钉的专家），迁移守卫只读判定。
 // Reg 为空（降级装配/单测）= false 维持现行为。
-func (s *Scheduler) pinnedNoneScope(sess *model.Session) bool {
+func (s *targetResolver) pinnedNoneScope(sess *model.Session) bool {
 	pin := strings.TrimSpace(sess.PinnedExpert)
 	if pin == "" || s.d().Reg == nil {
 		return false
@@ -390,7 +416,7 @@ func (s *Scheduler) pinnedNoneScope(sess *model.Session) bool {
 // pinnedNoneScope 同判定不同来源——钉位要等 updatePinned（本闸之后）才写，首轮 LLM 直选的
 // none-scope 专家只能按 dec.Target 现场查注册表。链目标不在 Reg（Chains 另表）天然 false；
 // Reg 为空（降级装配/单测）= false 维持现行为（照旧反问）。
-func (s *Scheduler) noneScopeTarget(target string) bool {
+func (s *targetResolver) noneScopeTarget(target string) bool {
 	if target == "" || s.d().Reg == nil {
 		return false
 	}
@@ -405,7 +431,7 @@ func (s *Scheduler) noneScopeTarget(target string) bool {
 // 劫走、实际无取数能力），判错域=应恢复 ps.Orig 而非放任错派。落点是其他 none-scope 专家或
 // 概念/检索/自答面（TargetSelf/WebSearch/Healthcheck/空）时 false——那是用户真换了话题或
 // 兜底自答，不拦。
-func (s *Scheduler) targetEscapeMistarget(newTarget, orig string) bool {
+func (s *targetResolver) targetEscapeMistarget(newTarget, orig string) bool {
 	if newTarget == "" || newTarget == orig {
 		return false // 空/未变=无错域可判（自答面由调用方另一支兜）
 	}
@@ -441,7 +467,7 @@ func (s *Scheduler) targetEscapeMistarget(newTarget, orig string) bool {
 // 有问题」的比较句式不误迁）；与当前目标相同不迁；机器身份会话不迁（告警/自动化文本
 // 天然含主机词，规则面自会处置）；概念/检索/反问轮不迁。集群迁移复用
 // applyTargetEndpoint（补粘/路由覆盖语义同消解）。
-func (s *Scheduler) maybeTargetMigrate(ctx context.Context, db *gorm.DB, dec *Decision, sess *model.Session, lower, history string) {
+func (s *targetResolver) maybeTargetMigrate(ctx context.Context, db *gorm.DB, dec *Decision, sess *model.Session, lower, history string) {
 	if dec == nil || dec.Action != "" || sess.TargetPending || model.IsMachineCreator(sess.Creator) {
 		return
 	}
@@ -504,7 +530,7 @@ func firstTurnClusterMigratable(dec *Decision, sess *model.Session) bool {
 // 可用时补粘（后续轮次粘性直派由 classifyFor 的 Cluster!="" 分支自然接管），并把本轮
 // 非巡检路由覆盖为该专家——集群会话的采集/日志/资源诉求全部走 k8sgpt 面（2026-09-21
 // k8s 106 实测同款纪律）；巡检保持 patrol（巡检域按 k8sgpt 就绪自动附加集群域）。
-func (s *Scheduler) applyTargetEndpoint(ctx context.Context, db *gorm.DB, sess *model.Session, dec *Decision, host, cluster, note string) {
+func (s *targetResolver) applyTargetEndpoint(ctx context.Context, db *gorm.DB, sess *model.Session, dec *Decision, host, cluster, note string) {
 	if err := repo.UpdateSessionEndpoint(ctx, db, sess.SessionID, host, cluster, false); err != nil {
 		s.logf("session=%s 目标写回失败: %v", sess.SessionID, err)
 	}
@@ -524,7 +550,7 @@ func (s *Scheduler) applyTargetEndpoint(ctx context.Context, db *gorm.DB, sess *
 
 // pinK8sDefault 集群目标缺省专家补粘（创建语义镜像）：specialists/k8s-health 已注册、
 // 非 stub 且未停用时绑定并返回 true。包未装/被停用 = 无 k8sgpt 面，维持原路由不粘。
-func (s *Scheduler) pinK8sDefault(ctx context.Context, db *gorm.DB, sess *model.Session) bool {
+func (s *targetResolver) pinK8sDefault(ctx context.Context, db *gorm.DB, sess *model.Session) bool {
 	reg := s.d().Reg
 	if reg == nil {
 		return false
@@ -558,7 +584,7 @@ type targetStep struct {
 // 「主机/集群」推进词；host 态接受回答即主机标识或历史主机序数；cluster 态接受序数
 // （凭证名点已被共通信号覆盖）。orig/wp 原样贯穿推进态挂起值——原决策点丢了，消解后
 // 恢复不了被反问中断的路由（与 parseTermAsk 同款契约，隔离实弹抓回）。
-func (s *Scheduler) resolveTargetStep(ctx context.Context, db *gorm.DB, sess *model.Session,
+func (s *targetResolver) resolveTargetStep(ctx context.Context, db *gorm.DB, sess *model.Session,
 	state, answer, lower, orig, wp string) targetStep {
 	creds := s.targetCreds(ctx, db)
 	if hitTargetCue(lower, targetLocalCues) {
@@ -621,7 +647,7 @@ func (s *Scheduler) resolveTargetStep(ctx context.Context, db *gorm.DB, sess *mo
 
 // applyTargetOption 初问选项消解：按选项 label 语义分流——本机/集群直达消解，远程主机
 // 推进到待主机名态，集群收拢项推进到待选集群态。
-func (s *Scheduler) applyTargetOption(ctx context.Context, db *gorm.DB, sess *model.Session, label string, creds []clusterCred, orig, wp string) targetStep {
+func (s *targetResolver) applyTargetOption(ctx context.Context, db *gorm.DB, sess *model.Session, label string, creds []clusterCred, orig, wp string) targetStep {
 	switch {
 	case strings.HasPrefix(label, "本机"):
 		s.applyTargetEndpoint(ctx, db, sess, nil, "localhost", "", "选择「本机」")
@@ -639,7 +665,7 @@ func (s *Scheduler) applyTargetOption(ctx context.Context, db *gorm.DB, sess *mo
 
 // askTargetHost 推进到待主机名态：问题带历史主机候选（可点选免手打）；挂起值携带
 // 原决策点（orig|wp），消解后恢复被反问中断的路由。
-func (s *Scheduler) askTargetHost(ctx context.Context, db *gorm.DB, orig, wp string) targetStep {
+func (s *targetResolver) askTargetHost(ctx context.Context, db *gorm.DB, orig, wp string) targetStep {
 	hosts := s.recentHosts(ctx, db)
 	opts := make([]ClarifyOption, 0, len(hosts))
 	hint := ""

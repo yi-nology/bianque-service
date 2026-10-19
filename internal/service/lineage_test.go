@@ -4,7 +4,7 @@ import (
 	"slices"
 	"testing"
 
-	"git.enjoye.top/enjoydream/agentkit/pack"
+	"github.com/oagentkit/skillkit/pack"
 
 	"git.enjoye.top/enjoydream/bianque/internal/agents"
 	"git.enjoye.top/enjoydream/bianque/internal/skills"

@@ -14,12 +14,12 @@ import (
 
 	"git.enjoye.top/enjoydream/bianque/internal/agents"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/dispatch"
-	"git.enjoye.top/enjoydream/bianque/internal/engine/eventbus"
-	"git.enjoye.top/enjoydream/bianque/internal/engine/protocol"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/runner"
 	"git.enjoye.top/enjoydream/bianque/internal/llm"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
+	"github.com/yi-nology/agent-harness/eventbus"
+	"github.com/yi-nology/agent-harness/protocol"
 )
 
 const chainResumeSlug = "workflow/custom/t-resume"
@@ -76,7 +76,7 @@ func TestChainResumeReuse(t *testing.T) {
 	_ = repo.SaveChainResume(ctx, db, row)
 
 	sess := &model.Session{SessionID: "s1", CaseID: "c1", Status: model.SessionRunning}
-	rep, err := s.runPackChain(ctx, sess, "同一输入", "同一输入", ch, false)
+	rep, err := s.flow().runPackChain(ctx, sess, "同一输入", "同一输入", ch, false)
 	if err != nil || rep == nil {
 		t.Fatalf("续跑链应成功收敛: %v", err)
 	}
@@ -109,7 +109,7 @@ func TestChainResumeInputMismatchResets(t *testing.T) {
 	_ = repo.SaveChainResume(ctx, db, row)
 
 	sess := &model.Session{SessionID: "s1", CaseID: "c1", Status: model.SessionRunning}
-	if _, err := s.runPackChain(ctx, sess, "换了的新输入", "换了的新输入", s.d().Chains[chainResumeSlug], false); err != nil {
+	if _, err := s.flow().runPackChain(ctx, sess, "换了的新输入", "换了的新输入", s.d().Chains[chainResumeSlug], false); err != nil {
 		t.Fatalf("换输入重跑应成功: %v", err)
 	}
 	if calls.Load() != 2 {
@@ -128,11 +128,11 @@ func TestChainResumeProgressKeptOnError(t *testing.T) {
 	sess := &model.Session{SessionID: "s1", CaseID: "c1", Status: model.SessionRunning}
 	// 直接调 load+record 的进度语义：模拟节点 0 完成后进程死亡
 	st := &chainRunState{chainSlug: chainResumeSlug, input: "x"}
-	st.resume, st.resumeRow = s.loadChainResume(ctx, db, "s1", chainResumeSlug, "输入A")
+	st.resume, st.resumeRow = s.flow().loadChainResume(ctx, db, "s1", chainResumeSlug, "输入A", s.d().Chains[chainResumeSlug].Steps)
 	if len(st.resume) != 0 || st.resumeRow == nil || len(repo.ChainResumeNodes(st.resumeRow)) != 0 {
 		t.Fatal("无锚点应返回空复用表+未落库的从零记行")
 	}
-	s.recordChainResume(sess, st, "0", "specialists/memory-analysis", &protocol.Report{AgentName: "specialists/memory-analysis", Domain: "内存",
+	s.flow().recordChainResume(sess, st, "0", "specialists/memory-analysis", &protocol.Report{AgentName: "specialists/memory-analysis", Domain: "内存",
 		Symptom: "检测对象：localhost。", Conclusion: "上轮内存结论", Confidence: protocol.ConfidenceHigh,
 		Summary: "上轮内存分析", Scope: "in"})
 	row, err := repo.GetChainResume(ctx, db, "s1")
@@ -140,10 +140,73 @@ func TestChainResumeProgressKeptOnError(t *testing.T) {
 		t.Fatalf("节点完成应落锚点行: %v %+v", err, row)
 	}
 	// 换输入 → 锚点重置
-	if st.resume, st.resumeRow = s.loadChainResume(ctx, db, "s1", chainResumeSlug, "输入B"); len(st.resume) != 0 {
+	if st.resume, st.resumeRow = s.flow().loadChainResume(ctx, db, "s1", chainResumeSlug, "输入B", s.d().Chains[chainResumeSlug].Steps); len(st.resume) != 0 {
 		t.Fatal("换输入不应复用")
 	}
 	if row, _ := repo.GetChainResume(ctx, db, "s1"); row != nil {
 		t.Fatal("换输入应删旧锚点")
 	}
+}
+
+func TestChainResumePrunesStalePaths(t *testing.T) {
+	// 链定义被编辑（节点增删）既不改 chainSlug 也不改输入哈希，走不到整体重置分支——
+	// 锚点里已不在链图内的 path 必须被裁掉，否则随编辑次数单调膨胀。
+	s, db, _ := chainResumeFixture(t)
+	ctx := context.Background()
+	_ = repo.CreateSession(ctx, db, &model.Session{SessionID: "s1", CaseID: "c1", Status: model.SessionCreated})
+	steps := s.d().Chains[chainResumeSlug].Steps // 夹具链 2 个节点 → 活路径仅 "0" 与 "1"
+	row := &model.ChainResume{SessionID: "s1", ChainSlug: chainResumeSlug, InputSHA: chainInputHash("同一输入")}
+	repo.SetChainResumeNodes(row, []repo.ChainResumeNode{
+		{Path: "0", Ref: "specialists/memory-analysis", Report: `{"agent_name":"a","domain":"d","symptom":"x","conclusion":"活条目","confidence":"high","summary":"活","scope":"in"}`},
+		{Path: "7", Ref: "specialists/deleted-node", Report: `{"agent_name":"b","domain":"d","symptom":"x","conclusion":"陈旧条目","confidence":"high","summary":"旧","scope":"in"}`},
+		{Path: "3/branch/1/0", Ref: "specialists/deleted-branch", Report: `{"agent_name":"c","domain":"d","symptom":"x","conclusion":"陈旧分支条目","confidence":"high","summary":"旧","scope":"in"}`},
+	})
+	_ = repo.SaveChainResume(ctx, db, row)
+
+	resume, got := s.flow().loadChainResume(ctx, db, "s1", chainResumeSlug, "同一输入", steps)
+	if len(resume) != 1 {
+		t.Fatalf("复用表应只留链图内的活条目 1 条，实得 %d: %+v", len(resume), resume)
+	}
+	if n, ok := resume["0"]; !ok || n.Ref != "specialists/memory-analysis" {
+		t.Fatalf("活条目 path=0 应保留: %+v", resume)
+	}
+	if _, ok := resume["7"]; ok {
+		t.Fatal("已删节点的陈旧条目不应进复用表")
+	}
+	if _, ok := resume["3/branch/1/0"]; ok {
+		t.Fatal("已删并行分支的陈旧条目不应进复用表")
+	}
+	// 落库行同步裁剪（recordChainResume 按行增量覆写，不裁就会一直带着陈旧条目落库）
+	nodes := repo.ChainResumeNodes(got)
+	if len(nodes) != 1 || nodes[0].Path != "0" {
+		t.Fatalf("锚点行应只留活条目 1 条: %+v", nodes)
+	}
+}
+
+// 读失败 ≠ 无锚点：真读错误时必须返回 nil 行（禁用本轮记录），否则末尾 upsert 会用
+// 空行覆盖用户已有的续跑进度——存量锚点静默丢失。
+func TestChainResumeReadFailureKeepsAnchor(t *testing.T) {
+	s, db, _ := chainResumeFixture(t)
+	ctx := context.Background()
+	_ = repo.CreateSession(ctx, db, &model.Session{SessionID: "s1", CaseID: "c1", Status: model.SessionCreated})
+	row := &model.ChainResume{SessionID: "s1", ChainSlug: chainResumeSlug, InputSHA: chainInputHash("同一输入")}
+	repo.SetChainResumeNodes(row, []repo.ChainResumeNode{{Path: "0", Ref: "specialists/memory-analysis",
+		Report: `{"agent_name":"a","domain":"d","symptom":"x","conclusion":"存量进度","confidence":"high","summary":"存","scope":"in"}`}})
+	_ = repo.SaveChainResume(ctx, db, row)
+
+	// 造真读失败：锚点表不存在（firstOrNil 对「无记录」返 (nil,nil)、对真错误返 (nil,err)）
+	if err := db.Migrator().DropTable(&model.ChainResume{}); err != nil {
+		t.Fatalf("删表造故障失败: %v", err)
+	}
+	resume, got := s.flow().loadChainResume(ctx, db, "s1", chainResumeSlug, "同一输入", s.d().Chains[chainResumeSlug].Steps)
+	if len(resume) != 0 {
+		t.Fatalf("读失败不应给出可复用条目: %+v", resume)
+	}
+	if got != nil {
+		t.Fatalf("读失败必须返回 nil 行（recordChainResume 见 nil 即不落库），实得 %+v", got)
+	}
+	// recordChainResume 在 nil 行下必须直接返回，不产生任何写入
+	sess := &model.Session{SessionID: "s1", CaseID: "c1", Status: model.SessionRunning}
+	st := &chainRunState{chainSlug: chainResumeSlug, input: "x", resumeRow: got, resume: resume}
+	s.flow().recordChainResume(sess, st, "0", "specialists/memory-analysis", &protocol.Report{Summary: "不该落库"})
 }

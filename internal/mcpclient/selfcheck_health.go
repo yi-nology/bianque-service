@@ -8,7 +8,7 @@ import (
 	"strings"
 	"time"
 
-	"git.enjoye.top/enjoydream/agentkit/mcp"
+	"github.com/oagentkit/mcpkit/mcp"
 	ekitcache "github.com/oekit/pkg/cache"
 	ekitstringx "github.com/oekit/pkg/stringx"
 

@@ -6,11 +6,11 @@ import (
 	"fmt"
 	"strings"
 
-	"git.enjoye.top/enjoydream/bianque/internal/engine/protocol"
 	"git.enjoye.top/enjoydream/bianque/internal/metrics"
 	"git.enjoye.top/enjoydream/bianque/tools/result"
 	"git.enjoye.top/enjoydream/bianque/tools/serverkit"
 	ekitstringx "github.com/oekit/pkg/stringx"
+	"github.com/yi-nology/agent-harness/protocol"
 
 	"github.com/cloudwego/eino/components/tool"
 )

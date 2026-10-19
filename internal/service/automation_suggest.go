@@ -10,10 +10,10 @@ import (
 	"encoding/json"
 	"strings"
 
-	"git.enjoye.top/enjoydream/agentkit/textutil"
-	"git.enjoye.top/enjoydream/bianque/internal/engine/eventbus"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
+	"github.com/oagentkit/textx/textutil"
+	"github.com/yi-nology/agent-harness/eventbus"
 )
 
 // suggestCronHint 建议卡预填的排期（每天 09:00，本地时区；用户可在抽屉改）。

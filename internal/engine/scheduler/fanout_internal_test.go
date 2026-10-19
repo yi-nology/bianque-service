@@ -9,13 +9,13 @@ import (
 	"context"
 	"testing"
 
-	"git.enjoye.top/enjoydream/bianque/internal/engine/protocol"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
+	"github.com/yi-nology/agent-harness/protocol"
 )
 
 func TestRunFanoutChildRecoversPanic(t *testing.T) {
 	s := &Scheduler{} // deps 零值：Reg 为 nil，runAgentStep 内必然 panic
-	rep := s.runFanoutChild(context.Background(),
+	rep := s.flow().runFanoutChild(context.Background(),
 		&model.Session{SessionID: "sess-fanout", CaseID: "case-fanout"},
 		nil, 1, "workflow/system-patrol", "specialists/io-analysis", "readonly", "采集指令", 2)
 	if rep == nil {

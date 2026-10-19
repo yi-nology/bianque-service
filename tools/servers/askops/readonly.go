@@ -214,7 +214,7 @@ func readTimeoutSeconds(req mcp.CallToolRequest) (int, error) {
 }
 
 // execSingleFn 执行槽位（可注入）：host 上一条命令，返回 stdout（超时路径为
-// 已收部分输出，错误串恒含 "timed out"——本地 BatchLocalStatus 无错误概念，
+// 已收部分输出，错误挂 ErrExecTimeout 哨兵——本地 BatchLocalStatus 无错误概念，
 // 合成同串保持两路同形态）。timeout 上限 60s 由 Batch/BatchLocal 的总预算钳制。
 var execSingleFn = func(host, script string, timeoutSec int) (string, error) {
 	return execSingleCore(host, script, timeoutSec, 0)
@@ -223,12 +223,14 @@ var execSingleFn = func(host, script string, timeoutSec int) (string, error) {
 // execSingleCore 单命令执行内核（readonly 缺省预算 / approved 放开上界共用）：
 // totalSec<=0 取 60s 缺省——BatchLocalStatusBudget 与 BatchLocalStatus、
 // BatchBudgetCap 与 Batch 在该取值下语义等价（sshx 单源）。超时路径为已收
-// 部分输出，错误串恒含 "timed out"。
+// 部分输出，错误挂 ErrExecTimeout 哨兵。
 func execSingleCore(host, script string, timeoutSec, totalSec int) (string, error) {
 	if isLocalFn(host) {
 		outs, timedOut := sshx.BatchLocalStatusBudget(host, []string{script}, timeoutSec, totalSec)
 		if len(timedOut) > 0 && timedOut[0] {
-			return outs[0], errors.New("timed out")
+			// 用哨兵而非 errors.New("timed out")：后者是**另一个值**，调用方
+			// errors.Is(ErrExecTimeout) 判不出来（2026-10-18 收口）。
+			return outs[0], sshx.ErrExecTimeout
 		}
 		if len(outs) > 0 {
 			return outs[0], nil
@@ -267,7 +269,7 @@ type runReadonlyPayload struct {
 }
 
 // readonlyHandler run_readonly_command：受审 → 拼合并脚本（逐段 2>&1 + 标记
-// 后缀）→ 执行 → 解析退出码与尾部截断。超时（错误串含 "timed out"）回
+// 后缀）→ 执行 → 解析退出码与尾部截断。超时（errors.Is ErrExecTimeout）回
 // timed_out 形态，已收部分输出照常解析回传；其余错误走裸 {"error": ...}
 // （包内约定）。
 func readonlyHandler() server.ToolHandlerFunc {
@@ -290,7 +292,7 @@ func readonlyHandler() server.ToolHandlerFunc {
 		}
 		out, xerr := execSingleFn(host, buildReadonlyScript(strings.TrimSpace(cmd)), timeout)
 		if xerr != nil {
-			if strings.Contains(xerr.Error(), "timed out") {
+			if errors.Is(xerr, sshx.ErrExecTimeout) {
 				_, partial := parseRCMarker(out)
 				capped, _ := tailCap(partial)
 				return serverkit.Structured(runReadonlyPayload{
@@ -354,7 +356,7 @@ const maxBatchCommands = 10
 // execMultiFn 批量执行槽位（可注入）：与 execSingleFn 同构，一次连接跑整批，
 // 返回逐命令 stdout（超时路径为已收部分）。总预算 min(timeout×N, 60s) 由
 // Batch/BatchLocal 内核钳制；整批超时（远程）或任一条超时（本地）以
-// "timed out" 错误串合成返回，部分结果随返回值带回。定界符每批随机
+// ErrExecTimeout 哨兵返回，部分结果随返回值带回。定界符每批随机
 // （sshx.RandomDelimiter）——echo/grep 命中固定常量即打爆整批的碰撞面归零。
 var execMultiFn = func(host string, scripts []string, timeoutSec int) ([]string, error) {
 	return execMultiCore(host, scripts, timeoutSec, 0)
@@ -366,7 +368,7 @@ func execMultiCore(host string, scripts []string, timeoutSec, totalSec int) ([]s
 		outs, timedOut := sshx.BatchLocalStatusBudget(host, scripts, timeoutSec, totalSec)
 		for _, to := range timedOut {
 			if to {
-				return outs, errors.New("timed out")
+				return outs, sshx.ErrExecTimeout // 哨兵而非新错误（见 execSingleCore 同款说明）
 			}
 		}
 		return outs, nil
@@ -421,7 +423,7 @@ func readonlyBatchHandler() server.ToolHandlerFunc {
 			scripts[i] = buildReadonlyScript(strings.TrimSpace(c))
 		}
 		outs, xerr := execMultiFn(host, scripts, timeout)
-		timedOutBatch := xerr != nil && strings.Contains(xerr.Error(), "timed out")
+		timedOutBatch := xerr != nil && errors.Is(xerr, sshx.ErrExecTimeout)
 		if xerr != nil && !timedOutBatch {
 			return serverkit.StructuredRawResult(result.BareError(xerr.Error())), nil
 		}

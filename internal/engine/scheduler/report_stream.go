@@ -10,9 +10,9 @@ import (
 	"strconv"
 	"time"
 
-	"git.enjoye.top/enjoydream/agentkit/textutil"
+	"github.com/oagentkit/textx/textutil"
 
-	"git.enjoye.top/enjoydream/bianque/internal/engine/eventbus"
+	"github.com/yi-nology/agent-harness/eventbus"
 )
 
 const (
@@ -40,7 +40,7 @@ func reportDeltaInterval() time.Duration {
 // streamReportDeltas 分片发布定稿报告。ctx 用编排 ctx：停机/接管/取消时立即停发
 // （余量由终态 REST 报告兜底），绝不阻塞收尾簿记——终态写走独立的 detached ctx。
 // 分片原语（行边界凑片 + 超长行硬切 + join 严格还原）单源 textutil.ChunkLines。
-func (s *Scheduler) streamReportDeltas(ctx context.Context, sessionID, caseID, markdown string) {
+func (cx *compactor) streamReportDeltas(ctx context.Context, sessionID, caseID, markdown string) {
 	chunks := textutil.ChunkLines(markdown, reportChunkTarget, reportChunkHard)
 	if len(chunks) == 0 {
 		return
@@ -54,7 +54,7 @@ func (s *Scheduler) streamReportDeltas(ctx context.Context, sessionID, caseID, m
 				return
 			}
 		}
-		s.pub(sessionID, caseID, nil, eventbus.EventReportDelta, "info",
+		cx.publisher().pub(sessionID, caseID, nil, eventbus.EventReportDelta, "info",
 			map[string]any{"seq": i + 1, "total": len(chunks), "text": chunk})
 	}
 }

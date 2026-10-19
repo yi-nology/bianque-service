@@ -12,7 +12,7 @@
 // 调用，ptc.Run 头注）——要变更执行时直接调用工具走正常审批流比写进程序更稳。
 //
 // 失败是结果字段不是异常（ptc 契约）：error/error_kind 进 JSON 回包，不中断轮次
-//（同 read_spill 纪律）；返回值超限由装饰链 budgetTool 输出预算+spill 自动治理（不
+// （同 read_spill 纪律）；返回值超限由装饰链 budgetTool 输出预算+spill 自动治理（不
 // 另造面）。ptc_run 明细事件经 ctx 缝 OnRun 回调（诊断大脑/审计账目面）。
 package tools
 
@@ -25,7 +25,7 @@ import (
 	"github.com/cloudwego/eino/components/tool"
 	"github.com/cloudwego/eino/components/tool/utils"
 
-	"git.enjoye.top/enjoydream/bianque/internal/engine/ptc"
+	"github.com/yi-nology/agent-harness/ptc"
 )
 
 // RunProgramArgs 入参（schema 自动推导）。

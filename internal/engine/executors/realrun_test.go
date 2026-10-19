@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"git.enjoye.top/enjoydream/bianque/internal/engine/protocol"
+	"github.com/yi-nology/agent-harness/protocol"
 
 	"github.com/cloudwego/eino/components/tool"
 	"github.com/cloudwego/eino/schema"

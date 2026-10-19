@@ -44,6 +44,7 @@ import (
 	"git.enjoye.top/enjoydream/bianque/internal/approvaltoken"
 	"git.enjoye.top/enjoydream/bianque/tools/result"
 	"git.enjoye.top/enjoydream/bianque/tools/serverkit"
+	"git.enjoye.top/enjoydream/bianque/tools/sshx"
 )
 
 // ---- 执行凭据（契约：docs/contracts/approval-token.md；实现单源 internal/approvaltoken，2026-10-03 起主仓签发侧与本校验侧共用）----
@@ -152,17 +153,31 @@ func approvedBlacklisted(cmd string) string {
 	return ""
 }
 
+// approvedReject 携带 terminal 错误码的受审拒绝错误：msg 是给 LLM 读的自然语言，
+// code 是给 bianque 审计门读的结构化归类键（经 BareErrorCode 落 error_code）。
+// 此前这层只有自然语言，消费方（approved_exec.go）只能判 "catastrophic" 子串——
+// 文案改一个字就静默误归类并写错审计事件。
+type approvedReject struct {
+	code string
+	msg  string
+}
+
+func (e *approvedReject) Error() string { return e.msg }
+
 // vetApprovedCommands 结构层+黑名单层逐条受审；命中即整批拒绝（带序号）。
 func vetApprovedCommands(cmds []string) error {
 	for i, c := range cmds {
 		if strings.TrimSpace(c) == "" {
-			return fmt.Errorf("commands[%d]: empty command", i)
+			return &approvedReject{code: result.CodeInvalidToken,
+				msg: fmt.Sprintf("commands[%d]: empty command", i)}
 		}
 		if msg := approvedStructuralReject(c); msg != "" {
-			return fmt.Errorf("commands[%d]: %s", i, msg)
+			return &approvedReject{code: result.CodeInvalidToken,
+				msg: fmt.Sprintf("commands[%d]: %s", i, msg)}
 		}
 		if msg := approvedBlacklisted(c); msg != "" {
-			return fmt.Errorf("commands[%d]: %s", i, msg)
+			return &approvedReject{code: result.CodeBlacklisted,
+				msg: fmt.Sprintf("commands[%d]: %s", i, msg)}
 		}
 	}
 	return nil
@@ -235,11 +250,17 @@ type runApprovedPayload struct {
 	TimedOut   bool   `json:"timed_out,omitempty"`
 }
 
-// approvalDeniedText 凭据/守卫拒绝的统一出口：裸 {"error": ...}（包内约定），
+// approvalDeniedText 凭据/守卫拒绝的统一出口：裸 {"error": ..., "error_code": ...}
+// （error_code 是 bianque 审计门的归类键；此前此路径无码，消费方只能判文本魔数），
 // 文案指路平台审批流——readonly.go kubectlGuard 的 "approval path required"
 // 预留文案在此成为真实通道。
-func approvalDeniedText(msg string) string {
-	return result.BareError(msg + "; approved change execution requires a platform approval: submit the change as a prescription (requires_approval) and let the human approval flow mint a one-time execution token")
+func approvalDeniedText(err error) string {
+	msg := err.Error() + "; approved change execution requires a platform approval: submit the change as a prescription (requires_approval) and let the human approval flow mint a one-time execution token"
+	var rej *approvedReject
+	if errors.As(err, &rej) {
+		return result.BareErrorCode(rej.code, msg)
+	}
+	return result.BareErrorCode(result.CodeInvalidToken, msg)
 }
 
 // approvedHandler run_approved_command：受审（凭据→结构→黑名单）→ 执行 →
@@ -272,16 +293,16 @@ func runApprovedOne(host string, cmds []string, approvalID string, token string,
 	execute func(script string) (string, error)) string {
 	if verr := vetApprovedCommands(cmds); verr != nil {
 		auditApproved(host, cmds, approvalID, nil, verr.Error())
-		return approvalDeniedText(verr.Error())
+		return approvalDeniedText(verr)
 	}
 	payload, verr := verifyExecToken(os.Getenv(approvalSecretEnv), token, host, approvalID, cmds)
 	if verr != nil {
 		auditApproved(host, cmds, approvalID, nil, verr.Error())
-		return approvalDeniedText(verr.Error())
+		return approvalDeniedText(verr)
 	}
 	script := buildReadonlyScript(strings.TrimSpace(cmds[0]))
 	out, xerr := execute(script)
-	if xerr != nil && !strings.Contains(xerr.Error(), "timed out") {
+	if xerr != nil && !errors.Is(xerr, sshx.ErrExecTimeout) {
 		auditApproved(host, cmds, approvalID, nil, xerr.Error())
 		return result.BareError(xerr.Error())
 	}
@@ -324,19 +345,19 @@ func approvedBatchHandler() server.ToolHandlerFunc {
 
 		if verr := vetApprovedCommands(rawCmds); verr != nil {
 			auditApproved(host, rawCmds, approvalID, nil, verr.Error())
-			return serverkit.StructuredRawResult(approvalDeniedText(verr.Error())), nil
+			return serverkit.StructuredRawResult(approvalDeniedText(verr)), nil
 		}
 		payload, verr := verifyExecToken(os.Getenv(approvalSecretEnv), token, host, approvalID, rawCmds)
 		if verr != nil {
 			auditApproved(host, rawCmds, approvalID, nil, verr.Error())
-			return serverkit.StructuredRawResult(approvalDeniedText(verr.Error())), nil
+			return serverkit.StructuredRawResult(approvalDeniedText(verr)), nil
 		}
 		scripts := make([]string, len(rawCmds))
 		for i, c := range rawCmds {
 			scripts[i] = buildReadonlyScript(strings.TrimSpace(c))
 		}
 		outs, xerr := execApprovedMultiFn(host, scripts, timeout, total)
-		timedOutBatch := xerr != nil && strings.Contains(xerr.Error(), "timed out")
+		timedOutBatch := xerr != nil && errors.Is(xerr, sshx.ErrExecTimeout)
 		if xerr != nil && !timedOutBatch {
 			auditApproved(host, rawCmds, approvalID, nil, xerr.Error())
 			return serverkit.StructuredRawResult(result.BareError(xerr.Error())), nil

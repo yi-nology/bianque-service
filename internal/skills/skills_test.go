@@ -7,7 +7,7 @@ import (
 	"testing/fstest"
 	"time"
 
-	akskill "git.enjoye.top/enjoydream/agentkit/skill"
+	akskill "github.com/oagentkit/skillkit/skill"
 )
 
 // mf 构造 MapFS 文件项。

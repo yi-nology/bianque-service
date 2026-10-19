@@ -29,9 +29,15 @@ import (
 const BatchDelim = "__AIOPS_BATCH_DELIM__"
 
 // ErrBatchTimeout 整批总预算耗尽哨兵：超时路径不再丢弃已收 stdout——快照照常
-// 定界切分（不足段补 ""）随错误一起返回，供调用方回传部分结果。错误串保留
-// "timed out" 子串（消费方按子串判超时的既有口径兼容）。
-var ErrBatchTimeout = errors.New("timed out")
+// 定界切分（不足段补 ""）随错误一起返回，供调用方回传部分结果。
+//
+// ⚠️ 它是 ErrExecTimeout 的**别名**，不是第二个哨兵（2026-10-18 收口）。此前两者
+// 是两个不同的 errors.New("timed out")：值不同、文本相同，于是所有消费方都无法用
+// errors.Is 判定，只能退回 strings.Contains(err.Error(), "timed out")——本仓五处
+// （askops readonly×2 / approved×2 + bianque approved_exec×1）的文本判定全部由此而来。
+// 单命令与批量超时本来就是同一类事实，给两个名字会让每个消费方都要写两次匹配。
+// 名字保留是为了让 batch.go 的判读点自解释；判定用 errors.Is(ErrExecTimeout)。
+var ErrBatchTimeout = ErrExecTimeout
 
 // buildBatchScript 组装远端批处理脚本：每条命令后追加 echo DELIM，以 \n join。
 func buildBatchScript(cmds []string, delimiter string) string {

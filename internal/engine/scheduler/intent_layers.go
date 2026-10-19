@@ -10,8 +10,8 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	clarifykit "git.enjoye.top/enjoydream/agentkit/clarify"
-	"git.enjoye.top/enjoydream/agentkit/textutil"
+	clarifykit "github.com/oagentkit/agent/clarify"
+	"github.com/oagentkit/textx/textutil"
 
 	"git.enjoye.top/enjoydream/bianque/internal/agents"
 )
@@ -175,10 +175,11 @@ func (r *IntentRouter) classifyTail(ctx context.Context, input, lower string,
 	// LLM 语义选路：agentkit Classify 自守门槛——低置信/未知名（含 none）/解析失败均返回
 	// 错误，此处 err != nil 一律落确定性兜底路径。多轮时把对话历史带进选路上下文。
 	if face := r.face.Load(); !llmTried && face != nil && face.router != nil {
-		llmInput := input
-		if len(history) > 0 && strings.TrimSpace(history[0]) != "" {
-			llmInput = strings.TrimSpace(history[0]) + "\n\n【本轮用户输入】\n" + input
+		var hist string
+		if len(history) > 0 {
+			hist = history[0]
 		}
+		llmInput := llmFaceInput(hist, input)
 		lctx, cancel := context.WithTimeout(ctx, llmClassifyTimeout)
 		dec, err := face.router.Classify(lctx, llmInput)
 		cancel()

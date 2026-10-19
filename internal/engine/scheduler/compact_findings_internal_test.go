@@ -18,11 +18,11 @@ import (
 
 	"git.enjoye.top/enjoydream/bianque/internal/agents"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/dispatch"
-	"git.enjoye.top/enjoydream/bianque/internal/engine/eventbus"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/runner"
 	"git.enjoye.top/enjoydream/bianque/internal/llm"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
+	"github.com/yi-nology/agent-harness/eventbus"
 )
 
 // captureModel 委托 mock 并捕获最后一次用户侧 prompt（折叠环节输入实证用）。
@@ -77,7 +77,7 @@ func TestRoundToolFindingsSelection(t *testing.T) {
 	insertTestEvent(t, db, "s1", eventbus.EventToolResult, `{"tool":"get_processes","result":"ps aux 正常进程清单若干行"}`)
 	insertTestEvent(t, db, "s1", eventbus.EventToolResult, `{"tool":"run_readonly_command","result":"命令超时（timeout 30s）"}`)
 
-	f := s.roundToolFindings(ctx, db, "s1")
+	f := s.ctxpack().roundToolFindings(ctx, db, "s1")
 	if len(f) != 2 {
 		t.Fatalf("应精选 2 条异常片段，得 %d: %v", len(f), f)
 	}
@@ -94,7 +94,7 @@ func TestRoundToolFindingsSelection(t *testing.T) {
 	}
 
 	// 无锚点（无 turn_started）：宁可不折。
-	if got := s.roundToolFindings(ctx, db, "s2"); got != nil {
+	if got := s.ctxpack().roundToolFindings(ctx, db, "s2"); got != nil {
 		t.Errorf("无轮次锚点应返回空: %v", got)
 	}
 }
@@ -107,7 +107,7 @@ func TestRoundToolFindingsCapTakesLatest(t *testing.T) {
 		insertTestEvent(t, db, "s1", eventbus.EventToolResult,
 			`{"tool":"get_logs","result":"error line `+string(rune('A'+i))+`"}`)
 	}
-	f := s.roundToolFindings(context.Background(), db, "s1")
+	f := s.ctxpack().roundToolFindings(context.Background(), db, "s1")
 	if len(f) != MaxToolFindings {
 		t.Fatalf("应钳在 %d 条，得 %d", MaxToolFindings, len(f))
 	}
@@ -136,7 +136,7 @@ func TestFoldPromptCarriesToolFindings(t *testing.T) {
 	insertTestEvent(t, db, "s1", eventbus.EventTurnStarted, "")
 	insertTestEvent(t, db, "s1", eventbus.EventToolResult, `{"tool":"get_logs","result":"fatal: disk read error on /dev/sda"}`)
 
-	s.foldHistoryOnOverwrite(db, &model.Session{SessionID: "s1", CaseID: "c1", FinalReport: longCJKReport("结论A", 30)})
+	s.ctxpack().foldHistoryOnOverwrite(db, &model.Session{SessionID: "s1", CaseID: "c1", FinalReport: longCJKReport("结论A", 30)})
 
 	prompt, _ := cap.prompt.Load().(string)
 	if prompt == "" {
@@ -164,12 +164,12 @@ func TestRequestSnapshotSinkGateAndPrune(t *testing.T) {
 
 	// 开关门控：缺省关=nil（runner 侧判 nil 不回调，零开销）。
 	off := New(Deps{DB: db, Bus: eventbus.New()})
-	if off.requestSnapshotSink(sess, 1, "a") != nil {
+	if off.flow().requestSnapshotSink(sess, 1, "a") != nil {
 		t.Fatal("RequestSnapshot 关闭时 sink 应为 nil")
 	}
 
 	s := New(Deps{DB: db, Bus: eventbus.New(), RequestSnapshot: true})
-	sink := s.requestSnapshotSink(sess, 7, "specialists/memory-analysis")
+	sink := s.flow().requestSnapshotSink(sess, 7, "specialists/memory-analysis")
 	sink("SYSTEM 全文", "QUERY 全文")
 	rows, err := repo.ListRequestSnapshots(ctx, db, "s1", 0)
 	if err != nil || len(rows) != 1 {

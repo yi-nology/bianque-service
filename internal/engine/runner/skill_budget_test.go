@@ -6,7 +6,7 @@ package runner
 import (
 	"testing"
 
-	"git.enjoye.top/enjoydream/agentkit/skill"
+	"github.com/oagentkit/skillkit/skill"
 )
 
 func TestSkillBudgetDefaults(t *testing.T) {

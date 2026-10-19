@@ -12,13 +12,13 @@ import (
 	"github.com/glebarez/sqlite"
 	"gorm.io/gorm"
 
-	agentkitmcp "git.enjoye.top/enjoydream/agentkit/mcp"
+	agentkitmcp "github.com/oagentkit/mcpkit/mcp"
 
 	"git.enjoye.top/enjoydream/bianque/internal/agents"
-	"git.enjoye.top/enjoydream/bianque/internal/engine/eventbus"
-	"git.enjoye.top/enjoydream/bianque/internal/engine/protocol"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
+	"github.com/yi-nology/agent-harness/eventbus"
+	"github.com/yi-nology/agent-harness/protocol"
 )
 
 // invokableStub 假可调用工具（eino InvokableTool 契约：调用入参透传给断言用）。
@@ -64,13 +64,13 @@ func newRecoveryFixture(t *testing.T) (*recoveryFixtureSvc, *model.Session, func
 	sch.Swap(Deps{DB: db, Pool: &agentkitmcp.Pool{}}) // Pool 仅作非 nil 门面（工具走缝）；零值安全
 	fx.Scheduler = sch
 	prevTool, prevChange := recoveryToolFor, recoveryChangeLookup
-	recoveryToolFor = func(_ *Scheduler, _ context.Context, server string, _ []string) (tool.InvokableTool, error) {
+	recoveryToolFor = func(_ verifyCore, _ context.Context, server string, _ []string) (tool.InvokableTool, error) {
 		if it, ok := fx.tools[server]; ok {
 			return it, nil
 		}
 		return nil, fmt.Errorf("server %q 未装配", server)
 	}
-	recoveryChangeLookup = func(_ *Scheduler, _ string) (*agents.ChangeDef, bool) {
+	recoveryChangeLookup = func(_ verifyCore, _ string) (*agents.ChangeDef, bool) {
 		if fx.change != nil {
 			return fx.change, true
 		}
@@ -101,7 +101,7 @@ func TestVerifyRemediationAlertStillFiring(t *testing.T) {
 	seedAlertEvent(t, s, sess.SessionID, "fp-abc-1")
 	// am_alerts 返回含 fingerprint = 仍在 firing
 	s.setTool(t, "datasources", &invokableStub{text: `{"alerts":[{"fingerprint":"fp-abc-1","status":"firing"}]}`})
-	out := s.verifyRemediation(context.Background(), sess, nil)
+	out := s.verify().verifyRemediation(context.Background(), sess, nil)
 	if !out.degraded {
 		t.Fatalf("告警仍在 firing 应降级")
 	}
@@ -115,7 +115,7 @@ func TestVerifyRemediationAlertResolved(t *testing.T) {
 	defer cancel()
 	seedAlertEvent(t, s, sess.SessionID, "fp-abc-2")
 	s.setTool(t, "datasources", &invokableStub{text: `{"alerts":[{"fingerprint":"fp-other"}]}`})
-	out := s.verifyRemediation(context.Background(), sess, nil)
+	out := s.verify().verifyRemediation(context.Background(), sess, nil)
 	if out.degraded {
 		t.Fatalf("告警已解除不应降级")
 	}
@@ -130,7 +130,7 @@ func TestVerifyRemediationCuratedVerifyFailed(t *testing.T) {
 	s.setChange(t, "db-ops", "pg-kill-idle-backend", []string{"echo apply"}, []string{"psql -c 'SELECT 1'"})
 	s.setTool(t, "ask-ops", &invokableStub{text: `{"results":[{"command":"psql","exit_code":1,"output":"connection refused"}]}`})
 	plan := &protocol.Report{Recommendation: &protocol.Rec{ChangeRef: "pg-kill-idle-backend", ChangeParams: map[string]string{}}}
-	out := s.verifyRemediation(context.Background(), sess, plan)
+	out := s.verify().verifyRemediation(context.Background(), sess, plan)
 	if !out.degraded {
 		t.Fatalf("编目只读验证非零应降级")
 	}
@@ -142,7 +142,7 @@ func TestVerifyRemediationCuratedVerifyPassed(t *testing.T) {
 	s.setChange(t, "os-basics", "sysctl-kv-tune", []string{"sysctl -w {{key}}={{value}}"}, []string{"sysctl -n {{key}}"})
 	s.setTool(t, "ask-ops", &invokableStub{text: `{"results":[{"command":"sysctl -n","exit_code":0,"output":"4 4 1 7"}]}`})
 	plan := &protocol.Report{Recommendation: &protocol.Rec{ChangeRef: "sysctl-kv-tune", ChangeParams: map[string]string{"key": "kernel.printk", "value": "4 4 1 7"}}}
-	out := s.verifyRemediation(context.Background(), sess, plan)
+	out := s.verify().verifyRemediation(context.Background(), sess, plan)
 	if out.degraded {
 		t.Fatalf("只读验证全零不应降级")
 	}
@@ -155,7 +155,7 @@ func TestVerifyRemediationSkips(t *testing.T) {
 	s, sess, cancel := newRecoveryFixture(t)
 	defer cancel()
 	// 无告警来源 + 无编目引用：全跳过，零证据零降级
-	out := s.verifyRemediation(context.Background(), sess, &protocol.Report{Recommendation: &protocol.Rec{}})
+	out := s.verify().verifyRemediation(context.Background(), sess, &protocol.Report{Recommendation: &protocol.Rec{}})
 	if out.degraded || len(out.evidence) > 0 {
 		t.Fatalf("双跳过应零证据零降级: %+v", out)
 	}

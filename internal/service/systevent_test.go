@@ -5,10 +5,10 @@ import (
 	"testing"
 	"time"
 
-	agentkitmcp "git.enjoye.top/enjoydream/agentkit/mcp"
-	"git.enjoye.top/enjoydream/bianque/internal/engine/eventbus"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"github.com/glebarez/sqlite"
+	agentkitmcp "github.com/oagentkit/mcpkit/mcp"
+	"github.com/yi-nology/agent-harness/eventbus"
 	"gorm.io/gorm"
 )
 

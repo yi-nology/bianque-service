@@ -64,6 +64,22 @@ func TestIsTransientEmbedErr(t *testing.T) {
 	if isTransientEmbedErr(errors.New("向量化条数不符（69 != 77，层关闭）")) {
 		t.Error("条数不符应判永久")
 	}
+	// 413 否决项必须带 HTTP 上下文（批次三百四十七）：此处的误命中方向是「误判永久」
+	// = 直接放弃自愈重试，比误判瞬态代价更高。
+	if isTransientEmbedErr(errors.New("HTTP 413: Request Entity Too Large")) {
+		t.Error("HTTP 413 应判永久")
+	}
+	// 裸形态 413（网关/nginx 的标准写法，无任何上下文词）——加「必须邻接 http/status」
+	// 的收紧版正是漏在这里，被独立复核抓出（批次三百四十八）。
+	if isTransientEmbedErr(errors.New("413 Request Entity Too Large")) {
+		t.Error("裸形态 413 应判永久")
+	}
+	if isTransientEmbedErr(errors.New("413 Payload Too Large, retry later")) {
+		t.Error("413 Payload Too Large 应判永久")
+	}
+	if !isTransientEmbedErr(errors.New("prompt has 4138 tokens (EOF)")) {
+		t.Error("4138 是不带上下文的更长数字，不该被 413 否决，应按 EOF 走瞬态重试")
+	}
 	if isTransientEmbedErr(nil) {
 		t.Error("nil 不应为瞬态")
 	}

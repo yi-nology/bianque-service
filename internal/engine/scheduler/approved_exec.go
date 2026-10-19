@@ -18,9 +18,9 @@ import (
 	"github.com/cloudwego/eino/components/tool"
 	"github.com/cloudwego/eino/schema"
 
-	"git.enjoye.top/enjoydream/bianque/internal/engine/protocol"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/runner"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
+	"github.com/yi-nology/agent-harness/protocol"
 )
 
 // approvedTimeoutSeconds ask-ops 变更通道的单命令预算（工具侧钳制 5-600 同源；
@@ -108,6 +108,12 @@ func (a *approvedExecTool) Info(ctx context.Context) (*schema.ToolInfo, error) {
 }
 
 // translateApprovedResult askops 结果 → shellResult 契约。
+//
+// 错误码来源：ask-ops 受审路径回 `{"error": "<msg>", "error_code": "<CODE>"}`
+// （tools/result.BareErrorCode 生产侧落码）。此前这里对 error **文本**做子串判定——
+// 判 "catastrophic" 与 "timed out" 两个魔数——文案一改就静默误归类，且误归类直接写进
+// 审计事件（凭据拒绝/黑名单/超时的处置面完全不同）。现在按码读；码缺失（旧版
+// ask-ops 包）回落 INVALID_TOKEN（与存量默认一致，是"本次未执行成功"的保守侧）。
 func translateApprovedResult(inner string) string {
 	var probe map[string]any
 	if json.Unmarshal([]byte(inner), &probe) != nil {
@@ -119,11 +125,9 @@ func translateApprovedResult(inner string) string {
 			msg = "执行器返回错误"
 		}
 		// 拒绝文案已带审批流指路；凭据类错误统一 INVALID_TOKEN 语义供审计门归类。
-		code := "INVALID_TOKEN"
-		if strings.Contains(msg, "catastrophic") {
-			code = "BLACKLISTED"
-		} else if strings.Contains(msg, "timed out") {
-			code = "EXECUTION_TIMEOUT"
+		code, _ := probe["error_code"].(string)
+		if code == "" {
+			code = "INVALID_TOKEN"
 		}
 		return synthShellErr(code, msg)
 	}
@@ -162,12 +166,12 @@ func executorShortName(name string) string {
 
 // buildExecutor 受审执行器（批次九十四）：每步一张执行凭据（cmd_hash 绑定该步命令
 // 原文），approve-what-you-execute 由工具侧强制。
-func (s *Scheduler) buildExecutor(ctx context.Context, sess *model.Session, approvalID string, plan *protocol.Report) (tool.InvokableTool, string, error) {
+func (v *verifier) buildExecutor(ctx context.Context, sess *model.Session, approvalID string, plan *protocol.Report) (tool.InvokableTool, string, error) {
 	if plan == nil || plan.Recommendation == nil {
 		return nil, "", fmt.Errorf("方案为空或无执行建议")
 	}
 	steps := plan.Recommendation.Steps.Std()
-	askTool, terr := s.toolsForServer(ctx, "ask-ops", []string{"run_approved_command"})
+	askTool, terr := v.flow().toolsForServer(ctx, "ask-ops", []string{"run_approved_command"})
 	if terr != nil {
 		return nil, "", fmt.Errorf("ask-ops run_approved_command 未装配（受审执行唯一通道，无凭据旁路；检查 ask-ops 包装与 server 配置）: %w", terr)
 	}
@@ -177,15 +181,15 @@ func (s *Scheduler) buildExecutor(ctx context.Context, sess *model.Session, appr
 	}
 	toks := make([]string, 0, len(steps))
 	for _, st := range steps {
-		tok, merr := s.d().Gate.MintExecToken(ctx, approvalID, sess.Host, []string{st})
+		tok, merr := v.d().Gate.MintExecToken(ctx, approvalID, sess.Host, []string{st})
 		if merr != nil {
 			return nil, "", fmt.Errorf("执行凭据签发失败: %w", merr)
 		}
 		toks = append(toks, tok)
 	}
-	sec := approvedTimeoutSeconds(s.execTimeout())
+	sec := approvedTimeoutSeconds(v.execTimeout())
 	base := &approvedExecTool{ask: at, approvalID: approvalID, host: sess.Host, tokens: toks, timeoutSec: sec}
-	return runner.WithTimeoutFor(max(s.execTimeout(), time.Duration(sec+30)*time.Second), base),
+	return runner.WithTimeoutFor(max(v.execTimeout(), time.Duration(sec+30)*time.Second), base),
 		"ask-ops/run_approved_command", nil
 }
 
@@ -194,12 +198,12 @@ func (s *Scheduler) buildExecutor(ctx context.Context, sess *model.Session, appr
 // 命令计）。request_type 取编目声明（编目是权威——自由填写的类别与编目命令
 // 面不符属治理错配）；编目风险档落 CuratedRisk（submitForApproval 的引擎
 // 基线取 max(分档, 编目档)，LLM 评估仍只升不降）。
-func (s *Scheduler) applyCuratedChange(plan *protocol.Report) error {
+func (v *verifier) applyCuratedChange(plan *protocol.Report) error {
 	if plan == nil || plan.Recommendation == nil || plan.Recommendation.ChangeRef == "" {
 		return nil
 	}
 	ref := plan.Recommendation.ChangeRef
-	def, ok := s.d().Reg.Change(ref)
+	def, ok := v.d().Reg.Change(ref)
 	if !ok {
 		return fmt.Errorf("处方引用的变更块 %q 未安装（检查包安装与版本；编目清单见包 changes/ 目录）", ref)
 	}
@@ -212,6 +216,6 @@ func (s *Scheduler) applyCuratedChange(plan *protocol.Report) error {
 	if def.RequestType != "" {
 		plan.RequestType = def.RequestType
 	}
-	s.logf("编目处方渲染: change_ref=%s pack=%s commands=%d risk=%d", ref, def.Pack, len(cmds), def.Risk)
+	v.logf("编目处方渲染: change_ref=%s pack=%s commands=%d risk=%d", ref, def.Pack, len(cmds), def.Risk)
 	return nil
 }

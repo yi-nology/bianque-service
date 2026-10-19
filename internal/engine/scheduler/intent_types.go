@@ -6,8 +6,8 @@ import (
 	"strings"
 	"sync/atomic"
 
-	agentkitrouter "git.enjoye.top/enjoydream/agentkit/router"
 	model "github.com/cloudwego/eino/components/model"
+	agentkitrouter "github.com/oagentkit/agent/router"
 
 	"git.enjoye.top/enjoydream/bianque/internal/agents"
 )

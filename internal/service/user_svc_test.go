@@ -9,8 +9,8 @@ import (
 	"golang.org/x/crypto/bcrypt"
 
 	bianqueauth "git.enjoye.top/enjoydream/bianque/internal/auth"
-	ekiterrors "github.com/oekit/pkg/errors"
 	"github.com/glebarez/sqlite"
+	ekiterrors "github.com/oekit/pkg/errors"
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
 

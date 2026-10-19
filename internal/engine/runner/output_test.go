@@ -13,11 +13,11 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"git.enjoye.top/enjoydream/agentkit/logredact"
 	"github.com/cloudwego/eino/components/tool"
 	"github.com/cloudwego/eino/schema"
+	"github.com/oagentkit/guardx/logredact"
 
-	"git.enjoye.top/enjoydream/bianque/internal/engine/protocol"
+	"github.com/yi-nology/agent-harness/protocol"
 )
 
 type fakeTool struct{ out string }

@@ -11,8 +11,8 @@ import (
 
 	ekiterrors "github.com/oekit/pkg/errors"
 
-	"git.enjoye.top/enjoydream/bianque/internal/netguard"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
+	"github.com/yi-nology/agent-harness/netguard"
 )
 
 // ChainGovernanceApplier 诊断链/合议开关的执行侧接缝（scheduler 实现；接口定义在
@@ -391,7 +391,7 @@ func (s *SettingsSvc) GetModelPolicies(ctx context.Context) (ModelPolicySet, err
 
 // UpdateModelPolicies 整对象替换策略；允许集里的档案名必须真实存在（当前存档
 // 档案名核对），防策略先行指向幽灵档案把换装锁死。operator/ip 审计归因
-//（批次二百六十六；handler 从请求上下文填入）。
+// （批次二百六十六；handler 从请求上下文填入）。
 func (s *SettingsSvc) UpdateModelPolicies(ctx context.Context, set ModelPolicySet, operator, ip string) (ModelPolicySet, error) {
 	st, _, _, err := s.resolveLLMProfiles(ctx)
 	if err != nil {

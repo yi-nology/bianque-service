@@ -44,7 +44,7 @@ func sessionConvMode(sess *model.Session) string {
 // 由调用方回落既有 routeInput。
 // deep 的目标优先级：绑定链（粘性链是更明确的用户意图）> 绑定专家（直派不改道）>
 // 故障链（无绑定时强制深诊）。
-func (s *Scheduler) modeDecision(sess *model.Session) Decision {
+func (cl *clarifier) modeDecision(sess *model.Session) Decision {
 	switch sessionConvMode(sess) {
 	case ConvModeQuick:
 		return Decision{Priority: "mode", Target: agents.AskOpsSlug, Source: "mode",
@@ -57,7 +57,7 @@ func (s *Scheduler) modeDecision(sess *model.Session) Decision {
 		if pin := strings.TrimSpace(sess.PinnedExpert); pin != "" {
 			dec.Target = pin
 			dec.Reason = "深度诊断模式：粘性专家直派"
-			if s.d().Chains != nil && s.d().Chains[pin] != nil {
+			if cl.d().Chains != nil && cl.d().Chains[pin] != nil {
 				dec.Reason = "深度诊断模式：粘性链直派"
 			}
 		}
@@ -65,7 +65,7 @@ func (s *Scheduler) modeDecision(sess *model.Session) Decision {
 	case ConvModeGeneral:
 		// 显性化守卫（spec §6.2）：通用顾问未在册/被插拔停用 → 温和回落 auto 分诊
 		//（与路由层同判据同行为，管理员停用时零漂移；写入侧不拦——service 不得上溯 engine）。
-		if s.d().Intent != nil && s.d().Intent.generalistRoutable(s.d().Intent.enabled()) {
+		if cl.d().Intent != nil && cl.d().Intent.generalistRoutable(cl.d().Intent.enabled()) {
 			return Decision{Priority: "mode", Target: TargetGeneralist, Source: "mode",
 				Reason: "通用任务模式：只读通用顾问承接（跨域配置/内容/评估，域词不劫持）",
 				Trace:  []TraceNode{{Layer: "mode", Label: "会话模式", Detail: "general 通用任务：锁通用轨只读顾问"}}}

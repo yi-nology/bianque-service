@@ -19,14 +19,14 @@ const RoleViewer = "viewer"
 type Permission string
 
 const (
-	PermSessionWrite    Permission = "session.write"     // 建会话/发消息/取消/挂团
-	PermApprovalDecide  Permission = "approval.decide"   // 审批决策
-	PermSettingsWrite   Permission = "settings.write"    // 设置写面（治理/LLM/模型策略）
-	PermCredentialWrite Permission = "credential.write"  // 凭证录入/改删/启停/作用域
-	PermTeamManage      Permission = "team.manage"       // 团队建删改（全局档；队内管理另见团队角色）
-	PermUserManage      Permission = "user.manage"       // 用户角色变更/邀请码
-	PermPluginManage    Permission = "plugin.manage"     // 插件装卸/启停
-	PermAuditRead       Permission = "audit.read"        // 审计面查询（access_log/audit_log）
+	PermSessionWrite    Permission = "session.write"    // 建会话/发消息/取消/挂团
+	PermApprovalDecide  Permission = "approval.decide"  // 审批决策
+	PermSettingsWrite   Permission = "settings.write"   // 设置写面（治理/LLM/模型策略）
+	PermCredentialWrite Permission = "credential.write" // 凭证录入/改删/启停/作用域
+	PermTeamManage      Permission = "team.manage"      // 团队建删改（全局档；队内管理另见团队角色）
+	PermUserManage      Permission = "user.manage"      // 用户角色变更/邀请码
+	PermPluginManage    Permission = "plugin.manage"    // 插件装卸/启停
+	PermAuditRead       Permission = "audit.read"       // 审计面查询（access_log/audit_log）
 )
 
 // allPermissions 词表全集（钉测遍历用；新增权限必须入集）。
@@ -47,7 +47,7 @@ var rolePermissions = map[string][]Permission{
 	RoleUser: {
 		PermSessionWrite, PermApprovalDecide, PermCredentialWrite,
 	},
-	RoleViewer:  {},
+	RoleViewer:    {},
 	RoleAnonymous: {},
 }
 

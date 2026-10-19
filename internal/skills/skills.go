@@ -5,7 +5,7 @@
 // 挂摘覆盖与弃用窗口强制（service 层）。
 package skills
 
-import akskill "git.enjoye.top/enjoydream/agentkit/skill"
+import akskill "github.com/oagentkit/skillkit/skill"
 
 // Library 技能库（多根热替换；实现 agentkit skill.Provider/Lister/AliasResolver
 // ——决策式 use_skill 直接传库实例，无需再包适配层）。

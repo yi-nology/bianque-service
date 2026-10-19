@@ -3,7 +3,7 @@ package runner
 import (
 	"github.com/cloudwego/eino/components/tool"
 
-	policy "git.enjoye.top/enjoydream/bianque/internal/engine/policy"
+	policy "github.com/yi-nology/agent-harness/policy"
 )
 
 // WithAuditGate 工具审计装饰器已沉淀 agentkit/policy（v0.9.6），经 policy 薄转发

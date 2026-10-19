@@ -231,9 +231,9 @@ func EraseUserData(ctx context.Context, db *gorm.DB, username string) (EraseRepo
 	// user 行匿名化保留（审计/台账 actor 字符串可追溯但不指向真人；不可登录）。
 	anonymized := fmt.Sprintf("erased-%d", u.ID)
 	if err := db.WithContext(ctx).Model(&model.User{}).Where("id = ?", u.ID).Updates(map[string]any{
-		"username":  anonymized,
-		"pwd_hash":  "!", // 不可登录哨兵（bcrypt 永不匹配）
-		"oidc_sub":  nil,
+		"username":    anonymized,
+		"pwd_hash":    "!", // 不可登录哨兵（bcrypt 永不匹配）
+		"oidc_sub":    nil,
 		"disabled_at": time.Now(),
 	}).Error; err != nil {
 		return nil, "", fmt.Errorf("anonymize user: %w", err)

@@ -15,8 +15,8 @@ import (
 	"time"
 	"unicode/utf8"
 
-	agentkitrouter "git.enjoye.top/enjoydream/agentkit/router"
 	"github.com/cloudwego/eino/components/model"
+	agentkitrouter "github.com/oagentkit/agent/router"
 
 	"git.enjoye.top/enjoydream/bianque/internal/agents"
 	"git.enjoye.top/enjoydream/bianque/internal/metrics"
@@ -104,6 +104,20 @@ func (r *IntentRouter) pinnedPriority(pinned string) string {
 // followupStayRouteName stay 伪路由名（追问轮粘性会话的「保持当前专家」候选）。
 const followupStayRouteName = "stay"
 
+// currentInputSep 对话历史与本轮输入的分隔约定。LLM 选路面（追问轮 + 语义层）与编排
+// 入参三处共用——此前逐字各写一份，改格式会漏某一处，导致同一轮输入在不同判定面
+// 拼出不同形状（选路看到的历史与编排入参的历史对不齐）。
+const currentInputSep = "\n\n【本轮用户输入】\n"
+
+// llmFaceInput 拼 LLM 选路入参：历史为空白时原样返回本轮输入，否则接在其后。
+// 追问轮（history 是整串）与语义层（history 是 []string 取首轮）同一约定。
+func llmFaceInput(history, input string) string {
+	if strings.TrimSpace(history) == "" {
+		return input
+	}
+	return strings.TrimSpace(history) + currentInputSep + input
+}
+
 // classifyFollowupFace 追问轮编排器选路面（批次一百一十八 F 项，对标 2026 行业 handoff/
 // supervisor 形态：专家清单+链即工具面，对话模型带全量历史直接决定转给谁/继续/自答）。
 // 候选 = 启用专家（route_desc 同源）+ 链目录（chain:<tail>）+ concept；粘性会话追加
@@ -153,10 +167,7 @@ func (r *IntentRouter) classifyFollowupFace(ctx context.Context, input, lower, h
 			Detail: "面构建失败，落确定性路径（" + err.Error() + "）"})
 		return Decision{}, false
 	}
-	llmInput := input
-	if strings.TrimSpace(history) != "" {
-		llmInput = strings.TrimSpace(history) + "\n\n【本轮用户输入】\n" + input
-	}
+	llmInput := llmFaceInput(history, input)
 	lctx, cancel := context.WithTimeout(ctx, llmClassifyTimeout)
 	defer cancel()
 	dec, err := rr.Classify(lctx, llmInput)

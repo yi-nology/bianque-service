@@ -32,7 +32,9 @@ import (
 var ErrSudoPassword = errors.New("sudo password required")
 
 // ErrExecTimeout 命令超出等待预算仍未退出（调用方映射 EXECUTION_TIMEOUT）。
-// 消息钉点：SSH 分支超时错误串即 "timed out"（消费方按子串判超时）。
+// 消息钉点："timed out"——**仅为文案兼容保留**。判定一律用 errors.Is，禁止按子串判：
+// 单命令（此处）与整批（batch.go 的 ErrBatchTimeout，同一哨兵）是同一类超时事实，
+// 消费方不该为了两条路径写两次字符串匹配（2026-10-18 收口，见 batch.go 说明）。
 var ErrExecTimeout = errors.New("timed out")
 
 // sudoPromptRe sudo 密码提示正则原文。RE2 兼容：仅字面量与 \s\w Perl 类，无回溯结构；

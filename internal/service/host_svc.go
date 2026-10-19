@@ -10,13 +10,13 @@ import (
 	"strings"
 	"time"
 
-	agentkitmcp "git.enjoye.top/enjoydream/agentkit/mcp"
 	"github.com/cloudwego/eino/components/tool"
+	agentkitmcp "github.com/oagentkit/mcpkit/mcp"
 
-	"git.enjoye.top/enjoydream/bianque/internal/engine/protocol"
 	"git.enjoye.top/enjoydream/bianque/internal/mcpclient"
 	"git.enjoye.top/enjoydream/bianque/internal/metrics"
 	"git.enjoye.top/enjoydream/bianque/tools/serverkit"
+	"github.com/yi-nology/agent-harness/protocol"
 )
 
 // probeToolServer / probeToolName 承载探测的 MCP server 与工具名。

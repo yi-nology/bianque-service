@@ -10,16 +10,16 @@ import (
 	"sync/atomic"
 	"time"
 
-	agentkitmcp "git.enjoye.top/enjoydream/agentkit/mcp"
 	"github.com/cloudwego/eino/components/tool"
+	agentkitmcp "github.com/oagentkit/mcpkit/mcp"
 
 	"git.enjoye.top/enjoydream/bianque/internal/agents"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/dispatch"
-	"git.enjoye.top/enjoydream/bianque/internal/engine/eventbus"
-	"git.enjoye.top/enjoydream/bianque/internal/engine/protocol"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/runner"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
+	"github.com/yi-nology/agent-harness/eventbus"
+	"github.com/yi-nology/agent-harness/protocol"
 )
 
 // ── 单环节动态上限（批次一百八十：意图/目标驱动的超时决策）──
@@ -71,16 +71,16 @@ func stepTimeoutFromCtx(ctx context.Context) time.Duration {
 // runAgentStep 失败降级为该子域的 degradedReport，panic 就地收敛——recoverPanic 只护
 // HandleTask 主协程，扇出协程里的 panic（SDK 回调/事件载荷）若不接住会杀死整个进程，
 // 所有在编会话（含 waiting_approval）同时搁浅。
-func (s *Scheduler) runFanoutChild(ctx context.Context, sess *model.Session, parent *uint64, seq int,
+func (e *flowEngine) runFanoutChild(ctx context.Context, sess *model.Session, parent *uint64, seq int,
 	caller, slug, stepType, instruction string, depth int, opts ...stepOpt) (rep *protocol.Report) {
 	defer func() {
 		if r := recover(); r != nil {
-			s.logf("session=%s 子环节 %s panic 就地收敛: %v\n%s", sess.SessionID, slug, r, debug.Stack())
+			e.c.logf("session=%s 子环节 %s panic 就地收敛: %v\n%s", sess.SessionID, slug, r, debug.Stack())
 			d := degradedReport(slug, fmt.Errorf("子环节 panic: %v", r))
 			rep = &d
 		}
 	}()
-	_, r, err := s.runAgentStep(ctx, sess, parent, seq, caller, slug, stepType, instruction, depth, nil, opts...)
+	_, r, err := e.runAgentStep(ctx, sess, parent, seq, caller, slug, stepType, instruction, depth, nil, opts...)
 	if err != nil || r == nil {
 		d := degradedReport(slug, fmt.Errorf("子环节失败: %v", err))
 		return &d
@@ -93,10 +93,10 @@ func (s *Scheduler) runFanoutChild(ctx context.Context, sess *model.Session, par
 // siblingInDomain 同域改派选家（批次五十三续）：路由表同 route_group、注册且启用中、
 // kind=llm 的其他专家，按路由优先级（P0<P1<… 字典序即优先序）与 slug 稳定排序取首个；
 // 无同域兄弟/失败者本身不可路由时返回空串（不改派）。
-func (s *Scheduler) siblingInDomain(slug string) string {
+func (e *flowEngine) siblingInDomain(slug string) string {
 	// 专家调度设计 2026-09-24：委托能力画像排序候选（无画像数据=优先级+slug 表序，与
 	// 既有语义一致）。保留本薄壳：verdict/judge 兄弟选家等既有消费方不动。
-	cands := s.failoverCandidates(slug, map[string]bool{slug: true}, true)
+	cands := e.c.dispatch().failoverCandidates(slug, map[string]bool{slug: true}, true)
 	if len(cands) == 0 {
 		return ""
 	}
@@ -127,14 +127,36 @@ func withStepLabel(label string) stepOpt {
 	return func(o *stepOpts) { o.label = label }
 }
 
-func (s *Scheduler) runAgentStep(ctx context.Context, sess *model.Session, parent *uint64, seq int,
+// settleAgentStep agent 环节终态收口（批次三百四十八）。「写错误 → 迁移终态 → 环节
+// 终态事件」这三步在 runAgentStep 的五条路径上逐字复制（插拔闸拒绝 / 拓扑守卫拒绝 /
+// 编排中断 / 降级兜底 / 成功），收成单一入口。
+//
+// from 留空 = **不迁移环节行**。这不是遗漏：三条拒绝路径与降级兜底的历史形态就是
+// 环节行停在 created、由 pubStepFinished 向事件面报终态（批次一百四十九起未迁移）。
+// 迁移与否是各路径的既有语义，故显式表达而不是趁重构悄悄补齐——那会让「环节行状态」
+// 与「事件流状态」首次出现分叉，属行为面变更，不该混在收口里。
+//
+// 用 wctx 而非 ctx：编排被取消/接管时调用方传的是脱钩 ctx（终态写在已取消 ctx 上会被
+// GORM 直接中止，环节行永久滞留 running）。
+func (e *flowEngine) settleAgentStep(wctx context.Context, sess *model.Session, stepID uint64,
+	slug, from, to, reason string) {
+	if reason != "" {
+		_, _ = repo.SetStepError(wctx, e.c.d().DB, stepID, reason)
+	}
+	if from != "" {
+		_, _ = repo.TransitionStep(wctx, e.c.d().DB, stepID, from, to)
+	}
+	e.c.publisher().stepFinished(sess.SessionID, sess.CaseID, stepID, slug, to)
+}
+
+func (e *flowEngine) runAgentStep(ctx context.Context, sess *model.Session, parent *uint64, seq int,
 	caller, slug, stepType, instruction string, depth int, artifacts []protocol.Report, opts ...stepOpt) (*model.CaseStep, *protocol.Report, error) {
 	var so stepOpts
 	for _, fn := range opts {
 		fn(&so)
 	}
-	db := s.d().DB
-	def, ok := s.d().Reg.Get(slug)
+	db := e.c.d().DB
+	def, ok := e.c.d().Reg.Get(slug)
 	if !ok {
 		return nil, nil, fmt.Errorf("未注册的 agent: %s", slug)
 	}
@@ -142,19 +164,18 @@ func (s *Scheduler) runAgentStep(ctx context.Context, sess *model.Session, paren
 	// 插拔兜底闸（spec §4 闸门 4·最后防线）：所有 agent 步骤的公共入口统一拦截——覆盖
 	// 链内子步骤、clarify 衔接与竞态窗口（意图路由后、派发前被禁用）。与 Guard-deny 同构：
 	// 建环节→留痕→失败收尾，不转述不静默；调用方按既有 degraded 语义收敛，不阻塞链条。
-	if !s.d().Plug.Enabled(slug) {
+	if !e.c.d().Plug.Enabled(slug) {
 		step := &model.CaseStep{CaseID: sess.CaseID, SessionID: sess.SessionID, ParentStepID: parent,
 			Seq: seq, AgentSlug: slug, StepType: stepType, Depth: depth, Status: stepCreated}
 		if err := repo.CreateStep(ctx, db, step); err != nil {
 			return nil, nil, fmt.Errorf("创建环节失败: %w", err)
 		}
 		stepID := step.ID
-		s.pub(sess.SessionID, sess.CaseID, &stepID, eventbus.EventDispatchDenied, "error", map[string]any{
+		e.c.publisher().pub(sess.SessionID, sess.CaseID, &stepID, eventbus.EventDispatchDenied, "error", map[string]any{
 			"caller": caller, "callee": slug, "reason": "disabled_by_operator",
 			"policy": "专家已被管理员停用；skip 留痕，不阻塞链条",
 		})
-		_, _ = repo.SetStepError(ctx, db, stepID, "专家已被停用（plug gate）")
-		s.pubStepFinished(sess.SessionID, sess.CaseID, stepID, slug, stepFailed)
+		e.settleAgentStep(ctx, sess, stepID, slug, "", stepFailed, "专家已被停用（plug gate）")
 		return step, nil, fmt.Errorf("专家 %s 已被停用", slug)
 	}
 
@@ -175,18 +196,17 @@ func (s *Scheduler) runAgentStep(ctx context.Context, sess *model.Session, paren
 	sid, cid := sess.SessionID, sess.CaseID
 
 	// 权限即拓扑：不合法的派发在这里被物理拒绝。
-	if err := s.d().Guard.Assert(caller, slug, depth); err != nil {
+	if err := e.c.d().Guard.Assert(caller, slug, depth); err != nil {
 		reason := "not_allowed"
 		var deny *dispatch.DenyError
 		if asDeny(err, &deny) {
 			reason = deny.Reason
 		}
-		s.pub(sid, cid, &stepID, eventbus.EventDispatchDenied, "error", map[string]any{
+		e.c.publisher().pub(sid, cid, &stepID, eventbus.EventDispatchDenied, "error", map[string]any{
 			"caller": caller, "callee": slug, "depth": depth, "reason": reason,
 			"policy": "权限即拓扑；不转述、不降级，如实告知",
 		})
-		_, _ = repo.SetStepError(ctx, db, stepID, err.Error())
-		s.pubStepFinished(sid, cid, stepID, slug, stepFailed)
+		e.settleAgentStep(ctx, sess, stepID, slug, "", stepFailed, err.Error())
 		return step, nil, err
 	}
 	if _, err := repo.TransitionStep(ctx, db, stepID, stepCreated, stepRunning); err != nil {
@@ -196,7 +216,7 @@ func (s *Scheduler) runAgentStep(ctx context.Context, sess *model.Session, paren
 	if so.label != "" {
 		startPayload["label"] = so.label // 环节语义标签（批次一百八十四，前端子任务卡副标题）
 	}
-	s.pub(sid, cid, &stepID, eventbus.EventStepStarted, "info", startPayload)
+	e.c.publisher().pub(sid, cid, &stepID, eventbus.EventStepStarted, "info", startPayload)
 
 	// host 硬约束（实弹复盘 2026-09-09）：会话主机非本机时写死进指令——仅靠 runner 的
 	// 「目标机」行约束不住真实模型，专家曾把 host 省成 localhost，在 bianque 所在机器
@@ -213,7 +233,7 @@ func (s *Scheduler) runAgentStep(ctx context.Context, sess *model.Session, paren
 		sr := StubReport(def.Name, stubDomain(slug))
 		report = &sr
 	case agents.KindLLM:
-		report, runErr = s.runLLMStep(ctx, sess, slug, instruction, depth, stepID, sid, cid,
+		report, runErr = e.runLLMStep(ctx, sess, slug, instruction, depth, stepID, sid, cid,
 			artifacts, so.pinnedSkills, so.artifactsView, identityAborted)
 	default:
 		runErr = fmt.Errorf("%s: kind=%s 由调度器直接驱动，不经 runAgentStep", slug, def.Kind)
@@ -237,11 +257,10 @@ func (s *Scheduler) runAgentStep(ctx context.Context, sess *model.Session, paren
 		// 触发时父 ctx 存活，不属于「编排被中断」。
 		if ctx.Err() != nil {
 			cause := interruptedCauseText(ctx)
-			s.pub(sid, cid, &stepID, eventbus.EventReportViolation, "warn",
+			e.c.publisher().pub(sid, cid, &stepID, eventbus.EventReportViolation, "warn",
 				map[string]any{"error": "环节被中断（" + cause + "）", "interrupted": true, "reason": cause})
-			_, _ = repo.SetStepError(wctx, db, stepID, "环节被中断（"+cause+"），无产出或产出不完整")
-			_, _ = repo.TransitionStep(wctx, db, stepID, stepRunning, stepInterrupted)
-			s.pubStepFinished(sid, cid, stepID, slug, stepInterrupted)
+			e.settleAgentStep(wctx, sess, stepID, slug, stepRunning, stepInterrupted,
+				"环节被中断（"+cause+"），无产出或产出不完整")
 			dr := interruptedReport(def.Name, cause)
 			return step, &dr, nil
 		}
@@ -252,7 +271,7 @@ func (s *Scheduler) runAgentStep(ctx context.Context, sess *model.Session, paren
 		} else if ctx.Err() == nil && errors.Is(runErr, context.DeadlineExceeded) {
 			// 超时强制收敛：区分于普通失败的明确话术（用户看到的报告卡/事件文案）。
 			// 有效上限=派发作用域覆盖（stepTimeoutFromCtx）优先，全局 StepTimeout 兜底。
-			limit := s.d().StepTimeout
+			limit := e.c.d().StepTimeout
 			if v := stepTimeoutFromCtx(ctx); v > 0 {
 				limit = v
 			}
@@ -262,7 +281,7 @@ func (s *Scheduler) runAgentStep(ctx context.Context, sess *model.Session, paren
 		}
 		// 粘性失败改派（策略解析/候选排序见 dispatch.go stickyFailover）。
 		if sess.PinnedExpert == slug && def.Kind == agents.KindLLM && ctx.Err() == nil {
-			rep2, err2 := s.stickyFailover(stepCall{ctx: ctx, wctx: wctx, db: db, sess: sess,
+			rep2, err2 := e.c.dispatch().stickyFailover(stepCall{ctx: ctx, wctx: wctx, db: db, sess: sess,
 				parent: parent, seq: seq, caller: caller, stepType: stepType,
 				instruction: instruction, depth: depth, artifacts: artifacts}, slug, stepID, runErr)
 			if rep2 != nil {
@@ -271,17 +290,15 @@ func (s *Scheduler) runAgentStep(ctx context.Context, sess *model.Session, paren
 			runErr = err2
 		}
 		// 失败兜底：runner 内已重试 1 次；此处降级低置信占位（不编造、不阻塞其余域聚合）。
-		s.pub(sid, cid, &stepID, eventbus.EventReportViolation, "warn", map[string]any{"error": runErr.Error()})
-		_, _ = repo.SetStepError(wctx, db, stepID, runErr.Error())
-		s.pubStepFinished(sid, cid, stepID, slug, stepFailed)
+		e.c.publisher().pub(sid, cid, &stepID, eventbus.EventReportViolation, "warn", map[string]any{"error": runErr.Error()})
+		e.settleAgentStep(wctx, sess, stepID, slug, "", stepFailed, runErr.Error())
 		dr := degradedReport(def.Name, runErr)
 		report = &dr
 	} else {
 		raw, _ := json.Marshal(report)
 		_ = repo.SetStepReport(wctx, db, stepID, raw)
-		_, _ = repo.TransitionStep(wctx, db, stepID, stepRunning, stepSucceeded)
-		s.pubStepFinished(sid, cid, stepID, slug, stepSucceeded)
-		s.pub(sid, cid, &stepID, eventbus.EventReportValidated, "info",
+		e.settleAgentStep(wctx, sess, stepID, slug, stepRunning, stepSucceeded, "")
+		e.c.publisher().pub(sid, cid, &stepID, eventbus.EventReportValidated, "info",
 			map[string]any{"agent": slug, "confidence": report.Confidence})
 	}
 	return step, report, nil
@@ -296,12 +313,12 @@ type fanoutChild struct {
 }
 
 // toolsForServer 从 MCP 池取指定 server 的工具（真执行用）。
-func (s *Scheduler) toolsForServer(ctx context.Context, server string, allow []string) (tool.BaseTool, error) {
-	if s.d().Pool == nil {
+func (e *flowEngine) toolsForServer(ctx context.Context, server string, allow []string) (tool.BaseTool, error) {
+	if e.c.d().Pool == nil {
 		return nil, fmt.Errorf("MCP 池未装配")
 	}
 	specs := []agentkitmcp.ToolSpec{{Server: server, Allow: allow}}
-	res, err := s.d().Pool.Tools(ctx, specs)
+	res, err := e.c.d().Pool.Tools(ctx, specs)
 	if err != nil {
 		return nil, err
 	}
@@ -316,8 +333,8 @@ func (s *Scheduler) toolsForServer(ctx context.Context, server string, allow []s
 
 // collectSnapshot 采集目标机性能快照原文（ask-ops get_performance_snapshot，只读），
 // 供 post-verify 前后对比。仅增益证据：任何失败返回空串，不阻塞执行链、不影响步骤级判定。
-func (s *Scheduler) collectSnapshot(ctx context.Context, host string) string {
-	snapTool, err := s.toolsForServer(ctx, "ask-ops", []string{"get_performance_snapshot"})
+func (e *flowEngine) collectSnapshot(ctx context.Context, host string) string {
+	snapTool, err := e.toolsForServer(ctx, "ask-ops", []string{"get_performance_snapshot"})
 	if err != nil {
 		return ""
 	}
@@ -326,7 +343,7 @@ func (s *Scheduler) collectSnapshot(ctx context.Context, host string) string {
 		return ""
 	}
 	args, _ := json.Marshal(map[string]any{"host": host})
-	raw, err := runner.WithTimeoutFor(s.execTimeout(), inv).InvokableRun(ctx, string(args)) // 与真执行路径同防护：超时与 mcp.tool_timeout 同源，远端挂起不冻结会话协程
+	raw, err := runner.WithTimeoutFor(e.c.execTimeout(), inv).InvokableRun(ctx, string(args)) // 与真执行路径同防护：超时与 mcp.tool_timeout 同源，远端挂起不冻结会话协程
 	if err != nil {
 		return ""
 	}

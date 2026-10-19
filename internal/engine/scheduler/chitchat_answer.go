@@ -90,7 +90,7 @@ func chitchatFamily(lower string) string {
 // chitchatDecision 寒暄客套短路判定（HandleTask pre-mode 第三面调用，meta 判定之后）。
 // 命中返回 TargetSelf 决策（Chitchat 卡随 intent_routed payload 下发）；未命中返回零值
 // Decision，调用方按原样回落模式/路由语义。
-func (s *Scheduler) chitchatDecision(input string) Decision {
+func (cl *clarifier) chitchatDecision(input string) Decision {
 	lower := strings.ToLower(strings.TrimSpace(input))
 	if lower == "" || utf8.RuneCountInString(lower) > chitchatMaxRunes {
 		return Decision{}

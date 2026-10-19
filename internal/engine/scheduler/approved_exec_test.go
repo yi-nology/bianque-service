@@ -92,9 +92,11 @@ func TestApprovedExecAdapterRejections(t *testing.T) {
 		wantErr bool
 		code    string
 	}{
-		{"凭据拒绝", `{"error": "invalid execution token signature"}`, true, "INVALID_TOKEN"},
-		{"灾难恒拒", `{"error": "catastrophic pattern rejected"}`, true, "BLACKLISTED"},
-		{"超时", timedOutPayload("partial"), true, "EXECUTION_TIMEOUT"},
+		{"凭据拒绝（带码）", `{"error": "invalid execution token signature", "error_code": "INVALID_TOKEN"}`, true, "INVALID_TOKEN"},
+		{"灾难恒拒（带码）", `{"error": "catastrophic pattern rejected", "error_code": "BLACKLISTED"}`, true, "BLACKLISTED"},
+		{"超时（带码）", `{"error": "执行超时", "error_code": "EXECUTION_TIMEOUT"}`, true, "EXECUTION_TIMEOUT"},
+		{"旧版包无 error_code → 回落 INVALID_TOKEN（反例钉点）",
+			`{"error": "catastrophic pattern rejected"}`, true, "INVALID_TOKEN"},
 		{"非零退出码", okPayload("failed", 3), true, ""},
 		{"不可解析", "plain text garbage", true, "NOT_SUPPORTED"},
 	}

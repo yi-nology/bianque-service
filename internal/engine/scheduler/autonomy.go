@@ -57,15 +57,15 @@ func autonomousTurn(sess *model.Session, history string) bool {
 // 「问哪个」转为事后「选了哪个、候选还有谁」（trace 留痕全候选）；原「上下文不足 →
 // 澄清」winner 节点降级，决策树恒一 winner。候选全被停用=保留反问（分派面引导话术
 // 收口，会话完成而非挂起——比臆派一个不可用落点诚实）。
-func (s *Scheduler) autoResolveClarify(dec Decision) Decision {
+func (cl *clarifier) autoResolveClarify(dec Decision) Decision {
 	for _, opt := range dec.Options {
-		if opt.Target == "" || !s.d().Plug.Enabled(opt.Target) {
+		if opt.Target == "" || !cl.d().Plug.Enabled(opt.Target) {
 			continue
 		}
 		candidates := clarifyCandidateSummary(dec.Options)
 		demoteClarifyWinners(&dec) // 澄清 winner 节点让位，树内恒一 winner
 		priority := dec.Priority
-		if reg := s.d().Reg; reg != nil {
+		if reg := cl.d().Reg; reg != nil {
 			if e, ok := reg.Routing().BySlug(opt.Target); ok && e.RoutePriority != "" {
 				priority = e.RoutePriority
 			}
@@ -101,7 +101,7 @@ func clarifyCandidateSummary(opts []ClarifyOption) string {
 // （平票取最近——order 保持 updated_at 降序，先见者胜），达 min_sessions 下限且插拔
 // 可用才接管。接管语义是「沿用经验」不是「改判」：Priority 随表目、Reason 写明统计
 // 依据，原自答 winner 节点降级留痕。
-func (s *Scheduler) memoryHintFace(ctx context.Context, db *gorm.DB, sess *model.Session, dec Decision) Decision {
+func (cl *clarifier) memoryHintFace(ctx context.Context, db *gorm.DB, sess *model.Session, dec Decision) Decision {
 	host := strings.TrimSpace(sess.Host)
 	if db == nil || host == "" {
 		return dec
@@ -109,7 +109,7 @@ func (s *Scheduler) memoryHintFace(ctx context.Context, db *gorm.DB, sess *model
 	experts, err := repo.ListRecentHostExperts(ctx, db, host, sess.SessionID, memoryHintWindow)
 	if err != nil {
 		metrics.ObserveIntentMemoryHint("error")
-		s.logf("session=%s 记忆先读查询失败（旁路）: %v", sess.SessionID, err)
+		cl.logf("session=%s 记忆先读查询失败（旁路）: %v", sess.SessionID, err)
 		return dec
 	}
 	counts := map[string]int{}
@@ -124,13 +124,13 @@ func (s *Scheduler) memoryHintFace(ctx context.Context, db *gorm.DB, sess *model
 		}
 		counts[slug]++
 	}
-	min := s.d().MemoryHintMinSessions
+	min := cl.d().MemoryHintMinSessions
 	if min <= 0 {
 		min = defaultMemoryHintMinSessions
 	}
 	best, bestN := "", 0
 	for _, slug := range order {
-		if counts[slug] > bestN && s.d().Plug.Enabled(slug) {
+		if counts[slug] > bestN && cl.d().Plug.Enabled(slug) {
 			best, bestN = slug, counts[slug]
 		}
 	}
@@ -142,7 +142,7 @@ func (s *Scheduler) memoryHintFace(ctx context.Context, db *gorm.DB, sess *model
 	dec.Target = best
 	dec.Source = "memory_hint"
 	dec.Autonomy = AutonomyMemoryHint
-	if reg := s.d().Reg; reg != nil {
+	if reg := cl.d().Reg; reg != nil {
 		if e, ok := reg.Routing().BySlug(best); ok && e.RoutePriority != "" {
 			dec.Priority = e.RoutePriority
 		}

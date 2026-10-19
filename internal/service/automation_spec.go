@@ -8,7 +8,7 @@ import (
 	"strings"
 	"time"
 
-	"git.enjoye.top/enjoydream/agentkit/textutil"
+	"github.com/oagentkit/textx/textutil"
 	"github.com/oekit/pkg/errors"
 	"github.com/oekit/pkg/timex/cron"
 

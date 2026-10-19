@@ -55,6 +55,26 @@ type bareError struct {
 
 func BareError(msg string) string { return Marshal(bareError{Error: msg}) }
 
+// bareErrorCode 带码的裸错误（`{"error":"...","error_code":"..."}`）。
+//
+// 为什么给裸形态加码：ask-ops 的裸错误面向 LLM 读自然语言，但**受审执行**这一条路径
+// 的消费方是 bianque 的审计门——它按码归类（凭据拒绝 / 黑名单 / 超时），此前拿不到码，
+// 只能对 error 文本做子串判定（判 "catastrophic" 与 "timed out" 两个魔数）。文案一改
+// 就静默误归类，且误归类会写进审计事件。码在生产者侧一次落定，消费侧按码读。
+//
+// 键名 error_code 而非把 error 改成对象：裸错误是本包与多个 server 共享的既有形态
+// （数十处调用点与逐字节断言），改 error 的类型面代价远大于收益；加旁挂键是零破坏面。
+type bareErrorCode struct {
+	Error     string `json:"error"`
+	ErrorCode string `json:"error_code"`
+}
+
+// BareErrorCode 带错误码的裸错误；code 走 terminal 系错误码全集
+// （tool-envelope.md「新码须先入册」），msg 是给 LLM 读的自然语言。
+func BareErrorCode(code, msg string) string {
+	return Marshal(bareErrorCode{Error: msg, ErrorCode: code})
+}
+
 func Err(code, msg, sug string) string {
 	return Marshal(ErrEnvelope{false, ErrBody{code, msg, sug}})
 }

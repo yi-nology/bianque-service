@@ -8,14 +8,14 @@ import (
 	mw "github.com/oekit/middleware/contrib"
 
 	bianqueauth "git.enjoye.top/enjoydream/bianque/internal/auth"
-	ekiterrors "github.com/oekit/pkg/errors"
 	"github.com/glebarez/sqlite"
+	ekiterrors "github.com/oekit/pkg/errors"
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
 
-	"git.enjoye.top/enjoydream/bianque/internal/engine/eventbus"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
+	"github.com/yi-nology/agent-harness/eventbus"
 )
 
 func openIsoDB(t *testing.T) *gorm.DB {

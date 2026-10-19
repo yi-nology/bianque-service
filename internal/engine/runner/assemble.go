@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"strings"
 
-	skill "git.enjoye.top/enjoydream/agentkit/skill"
+	skill "github.com/oagentkit/skillkit/skill"
 
 	"git.enjoye.top/enjoydream/bianque/internal/agents"
 	"git.enjoye.top/enjoydream/bianque/internal/skills"

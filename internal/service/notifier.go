@@ -13,7 +13,7 @@ import (
 	"github.com/oekit/concurrency/async"
 
 	"git.enjoye.top/enjoydream/bianque/internal/model"
-	"git.enjoye.top/enjoydream/bianque/internal/netguard"
+	"github.com/yi-nology/agent-harness/netguard"
 )
 
 // Notifier 审批事件 IM 推送（PHASE3_PLAN WP-N1）：审批单创建/决策/超时向 webhook 发卡片。

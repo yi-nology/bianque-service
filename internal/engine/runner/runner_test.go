@@ -6,8 +6,8 @@ import (
 	"testing"
 
 	"git.enjoye.top/enjoydream/bianque/internal/agents"
-	"git.enjoye.top/enjoydream/bianque/internal/engine/protocol"
 	"git.enjoye.top/enjoydream/bianque/internal/llm"
+	"github.com/yi-nology/agent-harness/protocol"
 )
 
 func testRunner(t *testing.T, mock *llm.MockChatModel) *Runner {

@@ -18,11 +18,11 @@ import (
 	"fmt"
 	"strings"
 
-	"git.enjoye.top/enjoydream/bianque/internal/engine/eventbus"
-	"git.enjoye.top/enjoydream/bianque/internal/engine/policy"
-	"git.enjoye.top/enjoydream/bianque/internal/engine/protocol"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
+	"github.com/yi-nology/agent-harness/eventbus"
+	"github.com/yi-nology/agent-harness/policy"
+	"github.com/yi-nology/agent-harness/protocol"
 )
 
 // adviceHandoffPhrases 交接确认构式（代码钉死清单；写入侧幂——构式含「审批/执行」
@@ -46,11 +46,11 @@ func isAdviceHandoffConfirm(input string) bool {
 
 // adviceHandoffBase 交接底稿：会话最新终报的机读形态（FinalReportJSON）。空/解析失败
 // 返回 nil——调用方回落顾问追问（无评估底稿的「执行」措辞按普通追问处理，不炸会话）。
-func (s *Scheduler) adviceHandoffBase(ctx context.Context, sessionID string) *protocol.Report {
-	if s.d().DB == nil {
+func (g *generalist) adviceHandoffBase(ctx context.Context, sessionID string) *protocol.Report {
+	if g.d().DB == nil {
 		return nil
 	}
-	fresh, err := repo.GetSession(ctx, s.d().DB, sessionID)
+	fresh, err := repo.GetSession(ctx, g.d().DB, sessionID)
 	if err != nil || fresh == nil || strings.TrimSpace(fresh.FinalReportJSON) == "" {
 		return nil
 	}
@@ -64,16 +64,16 @@ func (s *Scheduler) adviceHandoffBase(ctx context.Context, sessionID string) *pr
 // generalistHandoff 交接执行：评估底稿作 artifacts 进 planAndApprove（唯一治理管线），
 // 终局按 finalizeWithPlan 组装（合议位 nil=无合议，mergeJudge 空安全返回 plan 本体；
 // base 的证据/足迹前序合并——评估证据不因交接丢失）。
-func (s *Scheduler) generalistHandoff(ctx context.Context, sess *model.Session, input string, base *protocol.Report) (*protocol.Report, error) {
+func (g *generalist) generalistHandoff(ctx context.Context, sess *model.Session, input string, base *protocol.Report) (*protocol.Report, error) {
 	if base == nil {
 		return nil, fmt.Errorf("交接缺少评估底稿")
 	}
 	// plan 档执行出口（批次二百五十，spec dialog-zcode-alignment §1）：确认构式进场=对
 	// plan 档已认可方案补兑现执行，先切回 confirm 再提审（详见 switchPlanToConfirm）。
-	if err := s.switchPlanToConfirm(ctx, sess); err != nil {
+	if err := g.switchPlanToConfirm(ctx, sess); err != nil {
 		return nil, err
 	}
-	plan, err := s.planAndApprove(ctx, sess, input, []protocol.Report{*base})
+	plan, err := g.plan().planAndApprove(ctx, sess, input, []protocol.Report{*base})
 	if err != nil {
 		return nil, err
 	}
@@ -91,15 +91,15 @@ func (s *Scheduler) generalistHandoff(ctx context.Context, sess *model.Session, 
 // 客户端「先切档后发构式」会令交接判据（PolicyMode==plan）失效，双写时序风险同
 // 「判定次序即正确性」教训在案。只向 confirm 回落属安全方向，审批分离钳制不触；
 // L4/灾难命令黑名单任何档不豁免为既有法律。非 plan 档幂等直返。
-func (s *Scheduler) switchPlanToConfirm(ctx context.Context, sess *model.Session) error {
+func (g *generalist) switchPlanToConfirm(ctx context.Context, sess *model.Session) error {
 	if policy.Normalize(sess.PolicyMode) != policy.ModePlan {
 		return nil
 	}
-	if err := repo.SetSessionPolicyMode(ctx, s.d().DB, sess.SessionID, string(policy.ModeConfirm)); err != nil {
+	if err := repo.SetSessionPolicyMode(ctx, g.d().DB, sess.SessionID, string(policy.ModeConfirm)); err != nil {
 		return fmt.Errorf("plan 档切回 confirm 失败: %w", err)
 	}
 	sess.PolicyMode = string(policy.ModeConfirm)
-	s.pub(sess.SessionID, sess.CaseID, nil, eventbus.EventOperationAudited, "info", map[string]any{
+	g.publisher().pub(sess.SessionID, sess.CaseID, nil, eventbus.EventOperationAudited, "info", map[string]any{
 		"op_type": "policy_mode_switch", "from": "plan", "to": "confirm", "reason": "plan_handoff",
 	})
 	return nil
@@ -110,15 +110,15 @@ func (s *Scheduler) switchPlanToConfirm(ctx context.Context, sess *model.Session
 // 「执行/审批」处置词族，软分诊的硬规则会把它劫去直派执行面，交接就永远到不了治理管线
 // （判定次序即正确性）。plan 档判据=获批方案即底稿本体（finalizePlanOnly 收尾的终报），
 // 通用顾问会话维持原判据。未接管返回零值 Decision，调用方照常走 modeDecision/routeInput。
-func (s *Scheduler) adviceHandoffDecision(ctx context.Context, sess *model.Session, input string) Decision {
+func (g *generalist) adviceHandoffDecision(ctx context.Context, sess *model.Session, input string) Decision {
 	if !isAdviceHandoffConfirm(input) {
 		return Decision{}
 	}
-	generalist := s.lastStepIsGeneralist(ctx, sess.SessionID)
+	generalist := g.lastStepIsGeneralist(ctx, sess.SessionID)
 	if !generalist && policy.Normalize(sess.PolicyMode) != policy.ModePlan {
 		return Decision{}
 	}
-	if s.adviceHandoffBase(ctx, sess.SessionID) == nil {
+	if g.adviceHandoffBase(ctx, sess.SessionID) == nil {
 		return Decision{}
 	}
 	label, detail := "建议交接", "通用轨显式确认，评估底稿在场，进唯一治理管线"
@@ -133,11 +133,11 @@ func (s *Scheduler) adviceHandoffDecision(ctx context.Context, sess *model.Sessi
 
 // lastStepIsGeneralist 最新环节是否通用顾问（交接只发生在评估会话上——故障链/巡检
 // 会话的同字面输入照走原路由，零漂移）。
-func (s *Scheduler) lastStepIsGeneralist(ctx context.Context, sessionID string) bool {
-	if s.d().DB == nil {
+func (g *generalist) lastStepIsGeneralist(ctx context.Context, sessionID string) bool {
+	if g.d().DB == nil {
 		return false
 	}
-	steps, err := repo.ListStepsBySession(ctx, s.d().DB, sessionID)
+	steps, err := repo.ListStepsBySession(ctx, g.d().DB, sessionID)
 	if err != nil || len(steps) == 0 {
 		return false
 	}

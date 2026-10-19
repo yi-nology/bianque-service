@@ -1,6 +1,6 @@
 // sse_limit_test.go — SSE 连接上限语义与并发压测（批三百零三，挂账余项：sseAcquire/
 // sseRelease 8/身份+512 总量此前零测试覆盖）。包级 sseConn 全局态——用例间显式清零
-//（anonlimit_test.go「改全局+还原」范式）；全仓无 t.Parallel 先例不并行（全局态互踩）；
+// （anonlimit_test.go「改全局+还原」范式）；全仓无 t.Parallel 先例不并行（全局态互踩）；
 // perIdentity map 键永不删除（释放只减计数），断言押计数值不押 map 长度。
 package bianque
 

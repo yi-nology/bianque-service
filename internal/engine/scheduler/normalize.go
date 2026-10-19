@@ -9,8 +9,8 @@ import (
 	"regexp"
 	"strings"
 
-	clarifykit "git.enjoye.top/enjoydream/agentkit/clarify"
-	routerkit "git.enjoye.top/enjoydream/agentkit/router"
+	clarifykit "github.com/oagentkit/agent/clarify"
+	routerkit "github.com/oagentkit/agent/router"
 
 	"git.enjoye.top/enjoydream/bianque/internal/agents"
 )
@@ -221,7 +221,7 @@ func annotateRefinedSlot(dec *Decision, e *agents.TermEntry, refined string) {
 // auto（批次一百六十一 自主压缩交互）：机器身份会话首轮跳过反问——模糊维度不做臆测
 // 细分（细分错了专家侧无从纠偏），以现有信息随链下发（standardNote 照常注入），专家侧
 // 全量排查兜底；Autonomy 标记留痕供复盘。
-func (s *Scheduler) maybeTermClarify(dec *Decision, suppress, lower string, auto bool) bool {
+func (cl *clarifier) maybeTermClarify(dec *Decision, suppress, lower string, auto bool) bool {
 	if dec == nil || dec.Action != "" {
 		return false
 	}
@@ -234,14 +234,14 @@ func (s *Scheduler) maybeTermClarify(dec *Decision, suppress, lower string, auto
 	if suppress == st.Evidence {
 		return false
 	}
-	e, ok := termEntryByWord(s.d().Reg.Routing(), st.Evidence)
+	e, ok := termEntryByWord(cl.d().Reg.Routing(), st.Evidence)
 	if !ok || !e.Vague || e.Clarify == nil {
 		return false
 	}
 	if dec.Target != TargetFault && !dec.WantPlan {
 		return false
 	}
-	if s.d().Intent != nil && s.d().Intent.HasExplicitRouteWord(lower) {
+	if cl.d().Intent != nil && cl.d().Intent.HasExplicitRouteWord(lower) {
 		return false
 	}
 	// 自主压缩（批次一百六十一追加三 勘误）：反问资格全部成立才标记跳过——资格不成立
@@ -275,8 +275,8 @@ func (s *Scheduler) maybeTermClarify(dec *Decision, suppress, lower string, auto
 // 而裸回答（「CPU」「第一个」）分类不出路由词，原目标必须由挂起态带回——否则反问反而
 // 中断了它想补齐的那个决策（确定性模式尤甚）。目标专家已停用时维持分类结果（插拔语义
 // 与澄清衔接同闸）。
-func (s *Scheduler) restoreTermDecisionPoint(dec *Decision, origTarget, wantPlan string) {
-	if origTarget != "" && origTarget != TargetSelf && s.d().Plug.Enabled(origTarget) {
+func (cl *clarifier) restoreTermDecisionPoint(dec *Decision, origTarget, wantPlan string) {
+	if origTarget != "" && origTarget != TargetSelf && cl.d().Plug.Enabled(origTarget) {
 		demoteClarifyWinners(dec) // 单 winner 渲染契约：恢复节点是唯一 winner（实弹审计）
 		dec.Target = origTarget
 		dec.Priority = "P1"

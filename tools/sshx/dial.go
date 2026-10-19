@@ -266,17 +266,64 @@ func autoAddHostKey(file, hostname string, key ssh.PublicKey) error {
 	return nil
 }
 
+// ErrAuthFailed SSH 认证失败哨兵：消费方一律 errors.Is 判定，**不得**回退到错误文本匹配。
+//
+// 为什么需要它（生产者侧修，消费者侧受益）：golang.org/x/crypto/ssh 只为「服务端尚未
+// 认证」导出了 ssh.ErrNoAuth，而客户端握手认证彻底失败的形态
+// "ssh: unable to authenticate, attempted methods [...], no supported methods remain"
+// （client_auth.go:154）**没有对应哨兵**——消费方拿不到类型，只能对错误串做子串判定。
+// 旧实现 terminalx.CodeFor 用裸 strings.Contains(lower(错误串), "auth") 兜底，那会把
+// 任何恰好含 "auth" 子串的错误判成 AUTH_FAILED（命令输出片段、主机名、路径都算），
+// 并进而污染审计归类。判定收在生产者这一处，各消费方各自 errors.Is，误判面不再外溢。
+var ErrAuthFailed = errors.New("ssh auth failed")
+
+// authError 携带原错误文本并指向 ErrAuthFailed：错误串**逐字不变**（Dial 的错误串是
+// 钉点，消费方与 e2e 断言依赖它），只把判定面从文本换成 error 链。与 terminalx 的
+// parityError 同构。
+type authError struct{ msg string }
+
+func (e *authError) Error() string { return e.msg }
+func (e *authError) Unwrap() error { return ErrAuthFailed }
+
+// WrapAuth 给一条**已判定为认证失败**的错误挂上 ErrAuthFailed 哨兵，错误文本逐字保留。
+// 出口：Dial（生产路径）。测试与将来的其他 SSH 通道用它在包外构造等价错误——
+// 消费方（CodeFor 等）只认哨兵，不再看文本。
+func WrapAuth(err error) error {
+	if err == nil {
+		return nil
+	}
+	return &authError{msg: err.Error()}
+}
+
+// isAuthErr 认证失败判定：ssh.ErrNoAuth 走 errors.Is；x/crypto 未给哨兵的那条形态按
+// **完整定语** "unable to authenticate" 匹配——刻意不用裸 "auth" 子串（那正是本哨兵
+// 要消灭的判定形态：命令输出与主机名里的 "auth" 会把它误命中）。
+func isAuthErr(err error) bool {
+	if err == nil {
+		return false
+	}
+	if errors.Is(err, ssh.ErrNoAuth) {
+		return true
+	}
+	return strings.Contains(err.Error(), "unable to authenticate")
+}
+
 // Dial 建立到 host 的 SSH 连接：ConfigFor 解析 → 认证链 → known_hosts 校验
 // → 直连或经跳板（ProxyJump 非空：先递归 Dial 跳板，开 direct-tcpip 通道，其上建目标连接；失败回退 ssh -W 子进程）。
 // 连接全程硬超时 min(timeout+5, 30)s。
 //
-// 错误串钉点："SSH connect to %s 超时/失败（>%ds）: %v"。
+// 错误串钉点："SSH connect to %s 超时/失败（>%ds）: %v"。认证失败时错误串不变，
+// 额外挂 ErrAuthFailed 哨兵供 errors.Is 判定（见上）。
 func Dial(host string, timeout int) (*Conn, error) {
 	hard := hardTimeout(timeout)
 	client, owned, err := dialHost(host, hard)
 	if err != nil {
-		return nil, fmt.Errorf("SSH connect to %s 超时/失败（>%ds）: %v",
+		msg := fmt.Sprintf("SSH connect to %s 超时/失败（>%ds）: %v",
 			host, int(hard/time.Second), err)
+		if isAuthErr(err) {
+			return nil, &authError{msg: msg}
+		}
+		return nil, errors.New(msg)
 	}
 	return &Conn{client: client, owned: owned}, nil
 }

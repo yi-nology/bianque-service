@@ -20,12 +20,12 @@ import (
 	"strings"
 	"time"
 
-	"git.enjoye.top/enjoydream/agentkit/logredact"
-	"git.enjoye.top/enjoydream/agentkit/textutil"
+	"github.com/oagentkit/guardx/logredact"
+	"github.com/oagentkit/textx/textutil"
 	ekiterrors "github.com/oekit/pkg/errors"
 
-	"git.enjoye.top/enjoydream/bianque/internal/netguard"
-	"git.enjoye.top/enjoydream/bianque/internal/pii"
+	"github.com/yi-nology/agent-harness/netguard"
+	"github.com/yi-nology/agent-harness/pii"
 )
 
 // jiraBaseOf Jira base 归一（包级函数便于测试换 httptest 假端点）。

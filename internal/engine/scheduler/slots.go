@@ -148,7 +148,7 @@ func docSeekingCue(lower string) (string, bool) {
 // 诉求）。粘性追问面（classifyFollowupFace 全路由）构式在场时，rune<4 短泛词失
 // 仲裁权；rune≥4 复合词（「健康巡检/根因分析」）显式点名仲裁权保留；无延续构式的
 // 任务诉求句（「顺便做个全面体检」黄金）行为零变化；非粘性 classifyTail 路径不适用
-//（首轮/出域后的短词仲裁是正常域竞争）。
+// （首轮/出域后的短词仲裁是正常域竞争）。
 var stayContinuationCues = []string{
 	"为什么", "为何", "什么原因", "啥原因", "怎么回事", "咋回事",
 	"有没有", "有无", "是不是", "会不会", "存不存在",

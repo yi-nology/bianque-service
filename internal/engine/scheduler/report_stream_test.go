@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"git.enjoye.top/enjoydream/agentkit/textutil"
+	"github.com/oagentkit/textx/textutil"
 )
 
 func checkInvariants(t *testing.T, md string, chunks []string) {

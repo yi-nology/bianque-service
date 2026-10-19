@@ -17,12 +17,12 @@ import (
 
 	"gorm.io/gorm"
 
-	"git.enjoye.top/enjoydream/agentkit/textutil"
-	"git.enjoye.top/enjoydream/bianque/internal/engine/eventbus"
 	"git.enjoye.top/enjoydream/bianque/internal/llm"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
 	"github.com/cloudwego/eino/schema"
+	"github.com/oagentkit/textx/textutil"
+	"github.com/yi-nology/agent-harness/eventbus"
 )
 
 // titleModelSlug 标题生成模型链：未配置专用链时自然回落缺省模型（memoryModelSlug 同款）。
@@ -38,9 +38,9 @@ const sessionTitlePrompt = `你是运维平台「扁鹊」的会话标题器。�
 
 // TitleSvc 会话标题生成器（组合根装配；router 可为 nil=mock 视角跳过）。
 type TitleSvc struct {
-	db          *gorm.DB
-	router      *llm.ModelRouter
-	auxBudget   *llm.AuxBudget
+	db           *gorm.DB
+	router       *llm.ModelRouter
+	auxBudget    *llm.AuxBudget
 	mockOverride *bool // 仅测试注入
 }
 

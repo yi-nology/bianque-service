@@ -12,11 +12,36 @@ import (
 	"fmt"
 	"strings"
 
-	"git.enjoye.top/enjoydream/bianque/internal/engine/eventbus"
-	"git.enjoye.top/enjoydream/bianque/internal/engine/protocol"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
+	"github.com/yi-nology/agent-harness/eventbus"
+	"github.com/yi-nology/agent-harness/protocol"
 )
+
+// 通用顾问面子结构（god object 分解 · 第 6 簇：generalist 9 方法 / 两文件）。
+//
+// generalist_flow.go + generalist_handoff.go 两文件合为一簇：扇出勘探流与专家交接面
+// 共用同一批助手（adviceHandoffBase / lastStepIsGeneralist / switchPlanToConfirm …），
+// 拆开会把簇内边变成两条簇外边。簇外依赖实测全集 = 6：d() / flow() / isChainAnchor() /
+// logf() / planAndApprove() / pub()。
+type generalistCore interface {
+	d() *Deps
+	dispatch() *dispatcher
+	flow() *flowEngine
+	logf(format string, args ...any)
+	plan() *planner
+	publisher() *publisher
+}
+
+type generalist struct{ generalistCore }
+
+func newGeneralist(c generalistCore) *generalist { return &generalist{generalistCore: c} }
+
+// generalist 惰性访问器：零值 Scheduler 也可用（sync.Once 零值即就绪）。
+func (s *Scheduler) generalist() *generalist {
+	s.gsOnce.Do(func() { s.gs = newGeneralist(s) })
+	return s.gs
+}
 
 // assessFanoutLenses 三棱镜（序即扇出序；同 slug 异指令异标签——通用顾问自身就是勘探者，
 // read-only 工具面在 def 白名单里物理钉死）。清单长度即扇出上限（3）——预算面
@@ -46,29 +71,29 @@ func assessSynthesisInstruction(input string, lens int, iterative bool) string {
 // 跨轮追问=单顾问带工具直答（flowInput 已含跨轮历史）——「第一步怎么做」类追问不需要
 // 重跑三棱镜（4 次 LLM 环节/5 分钟级 vs 单环节 1 次调用/分钟级，215 实弹在案）。
 // 不进方案/审批/执行面——调用方（dispatchFlow 专用分支）也不得对其走 maybeSubmitDirectPlan。
-func (s *Scheduler) generalistFlow(ctx context.Context, sess *model.Session, input, flowInput string) (*protocol.Report, error) {
+func (g *generalist) generalistFlow(ctx context.Context, sess *model.Session, input, flowInput string) (*protocol.Report, error) {
 	label := "评估流"
-	single := s.hasPriorSteps(ctx, sess.SessionID)
+	single := g.hasPriorSteps(ctx, sess.SessionID)
 	if single {
 		label = "顾问追问" // 跨轮追问：收敛单环节（批次二百）
 	}
-	evalID, err := s.openFlowStep(ctx, sess, TargetGeneralist, label)
+	evalID, err := g.flow().openFlowStep(ctx, sess, TargetGeneralist, label)
 	if err != nil {
 		return nil, err
 	}
-	s.pub(sess.SessionID, sess.CaseID, &evalID, eventbus.EventStepStarted, "info",
+	g.publisher().pub(sess.SessionID, sess.CaseID, &evalID, eventbus.EventStepStarted, "info",
 		map[string]any{"agent": TargetGeneralist, "label": label})
 
 	if single {
 		// 通用轨→治理执行交接（批次二百零七，spec §3.3）：显式确认构式 + 评估底稿在场
 		// →进 planAndApprove 唯一治理管线；无底稿回落顾问追问（不炸会话）。
 		if isAdviceHandoffConfirm(input) {
-			if base := s.adviceHandoffBase(ctx, sess.SessionID); base != nil {
-				return s.generalistHandoff(ctx, sess, input, base)
+			if base := g.adviceHandoffBase(ctx, sess.SessionID); base != nil {
+				return g.generalistHandoff(ctx, sess, input, base)
 			}
-			s.logf("session=%s 交接确认无评估底稿，回落顾问追问", sess.SessionID)
+			g.logf("session=%s 交接确认无评估底稿，回落顾问追问", sess.SessionID)
 		}
-		_, final, err := s.runAgentStep(ctx, sess, &evalID, 1, "ops-scheduler",
+		_, final, err := g.flow().runAgentStep(ctx, sess, &evalID, 1, "ops-scheduler",
 			TargetGeneralist, "readonly", flowInput, 2, nil, withStepLabel("追问直答"))
 		if err != nil || final == nil {
 			return nil, fmt.Errorf("通用顾问追问环节失败: %w", err)
@@ -76,7 +101,7 @@ func (s *Scheduler) generalistFlow(ctx context.Context, sess *model.Session, inp
 		// 直答大纲（批次二百一十七）：通用轨终报落 answer 档——交接分支在上面已提前
 		// 返回（heal-plan 产物保持诊断大纲，换轨即换格式）。
 		final.Profile = protocol.ProfileAnswer
-		s.finalizeStepReport(ctx, sess, evalID, TargetGeneralist, final,
+		g.flow().finalizeStepReport(ctx, sess, evalID, TargetGeneralist, final,
 			map[string]any{"confidence": final.Confidence, "evidence": len(final.Evidence)})
 		return final, nil
 	}
@@ -88,26 +113,26 @@ func (s *Scheduler) generalistFlow(ctx context.Context, sess *model.Session, inp
 		// 捞回案例档案才答对，归档未就绪即真丢）。
 		enabled = append(enabled, fanoutChild{slug: lens.slug, instruction: lens.instruction + flowInput, label: lens.label})
 	}
-	enabled, disabled := s.filterDisabled(enabled)
+	enabled, disabled := g.flow().filterDisabled(enabled)
 	var results []protocol.Report
 	if len(enabled) > 0 {
-		results = s.fanoutReports(ctx, sess, &evalID, "ops-scheduler", enabled)
+		results = g.flow().fanoutReports(ctx, sess, &evalID, "ops-scheduler", enabled)
 	}
 	if len(disabled) > 0 {
-		s.logf("session=%s 评估勘探子环节被停用跳过: %v", sess.SessionID, disabled)
+		g.logf("session=%s 评估勘探子环节被停用跳过: %v", sess.SessionID, disabled)
 	}
 
 	// 综合环节：三路勘探报告接力；综合失败不空手——确定性聚合降级收口（与故障链
 	// Aggregate 同哲学：勘探产出是真实采集，不因综合失败丢弃）。
-	_, final, err := s.runAgentStep(ctx, sess, &evalID, len(enabled)+1, "ops-scheduler",
-		TargetGeneralist, "readonly", assessSynthesisInstruction(flowInput, len(results), s.d().GeneralistIterativeExplore), 2, results,
+	_, final, err := g.flow().runAgentStep(ctx, sess, &evalID, len(enabled)+1, "ops-scheduler",
+		TargetGeneralist, "readonly", assessSynthesisInstruction(flowInput, len(results), g.d().GeneralistIterativeExplore), 2, results,
 		withStepLabel("综合评估"))
 	if err != nil || final == nil {
 		agg, _ := Aggregate(TargetGeneralist, results)
 		agg.Symptom = "检测对象：无（通用咨询/评估，不涉及主机）。" + input
 		agg.Summary = "综合环节失败，已按三路勘探结果聚合收口（低置信）"
 		agg.Profile = protocol.ProfileAnswer // 降级聚合产物仍是通用轨回答（批次二百一十七）
-		s.finalizeStepReport(ctx, sess, evalID, TargetGeneralist, &agg,
+		g.flow().finalizeStepReport(ctx, sess, evalID, TargetGeneralist, &agg,
 			map[string]any{"confidence": agg.Confidence, "evidence": len(agg.Evidence)})
 		return &agg, nil
 	}
@@ -116,21 +141,21 @@ func (s *Scheduler) generalistFlow(ctx context.Context, sess *model.Session, inp
 	// 首轮三棱镜保底不变（弱模型地板）；续轮数 conf×代码双钉死（≤3）、每轮缺口 ≤3，
 	// 成员仍限只读三棱镜同集；开关关=一次都不进（零漂移）。
 	rounds := 0
-	for s.d().GeneralistIterativeExplore && rounds < s.generalistMaxExploreRounds() {
+	for g.d().GeneralistIterativeExplore && rounds < g.generalistMaxExploreRounds() {
 		gaps := capExploreGaps(final.ExploreGaps)
 		if len(gaps) == 0 {
 			break
 		}
 		rounds++
-		s.logf("session=%s 迭代勘探续轮 %d/%d：缺口 %s", sess.SessionID, rounds,
-			s.generalistMaxExploreRounds(), gapAspects(gaps))
-		more := s.fanoutReports(ctx, sess, &evalID, "ops-scheduler", gapLenses(gaps, flowInput))
+		g.logf("session=%s 迭代勘探续轮 %d/%d：缺口 %s", sess.SessionID, rounds,
+			g.generalistMaxExploreRounds(), gapAspects(gaps))
+		more := g.flow().fanoutReports(ctx, sess, &evalID, "ops-scheduler", gapLenses(gaps, flowInput))
 		results = append(results, more...)
-		_, next, rerr := s.runAgentStep(ctx, sess, &evalID, len(enabled)+len(results)+rounds, "ops-scheduler",
+		_, next, rerr := g.flow().runAgentStep(ctx, sess, &evalID, len(enabled)+len(results)+rounds, "ops-scheduler",
 			TargetGeneralist, "readonly", assessSynthesisInstruction(flowInput, len(results), true), 2, results,
 			withStepLabel(fmt.Sprintf("综合评估·续轮%d", rounds)))
 		if rerr != nil || next == nil {
-			s.logf("session=%s 续轮综合失败，保留上一轮综合报告收口", sess.SessionID)
+			g.logf("session=%s 续轮综合失败，保留上一轮综合报告收口", sess.SessionID)
 			break
 		}
 		final = next
@@ -139,18 +164,18 @@ func (s *Scheduler) generalistFlow(ctx context.Context, sess *model.Session, inp
 	// 直答大纲（批次二百一十七）：GE2 续轮覆盖后的最终版一并落 answer 档——设置点
 	// 收在返回前单处，不随续轮散布。
 	final.Profile = protocol.ProfileAnswer
-	s.finalizeStepReport(ctx, sess, evalID, TargetGeneralist, final,
+	g.flow().finalizeStepReport(ctx, sess, evalID, TargetGeneralist, final,
 		map[string]any{"confidence": final.Confidence, "evidence": len(final.Evidence)})
 	return final, nil
 }
 
 // generalistMaxExploreRounds GE2 续轮上限：conf ≤0 按缺省 2；代码钳 ≤3——「全程最多
 // 3 轮 9 路」的天花板钉死，不随 conf 松动（spec §7.2 天花板纪律）。
-func (s *Scheduler) generalistMaxExploreRounds() int {
-	if s.d().GeneralistMaxExploreRounds <= 0 {
+func (g *generalist) generalistMaxExploreRounds() int {
+	if g.d().GeneralistMaxExploreRounds <= 0 {
 		return 2
 	}
-	return min(s.d().GeneralistMaxExploreRounds, 3)
+	return min(g.d().GeneralistMaxExploreRounds, 3)
 }
 
 // capExploreGaps 每轮缺口上限（3，与三棱镜同宽）：空 aspect=无效缺口剔除，超取前 3。
@@ -196,11 +221,11 @@ func gapAspects(gaps []protocol.ExploreGap) []string {
 // 确定性、会话作用域——首轮必走三棱镜，之后一律单环节（追问语义=在已有评估上继续聊，
 // 单顾问带工具+跨轮历史足够；「换一个全新主题再评估」同样收敛单环节，主题级扇出由
 // 新会话承担）。
-func (s *Scheduler) hasPriorSteps(ctx context.Context, sessionID string) bool {
-	if s.d().DB == nil {
+func (g *generalist) hasPriorSteps(ctx context.Context, sessionID string) bool {
+	if g.d().DB == nil {
 		return false
 	}
-	steps, err := repo.ListStepsBySession(ctx, s.d().DB, sessionID)
+	steps, err := repo.ListStepsBySession(ctx, g.d().DB, sessionID)
 	return err == nil && len(steps) > 0
 }
 
@@ -208,7 +233,7 @@ func (s *Scheduler) hasPriorSteps(ctx context.Context, sessionID string) bool {
 // 且落点为真实域专家（非链）时随链下发评估口径提醒——专家按「评估/建议」口径作答，
 // 不改派不抢路由，只调口径（对标 quick/deep 的 SystemReminder 通道）。排除清单之外的
 // 落点（self/generalist/websearch/healthcheck/故障链/巡检/链锚点）各有专属语义，不叠加。
-func (s *Scheduler) assessModeNote(dec Decision) string {
+func (g *generalist) assessModeNote(dec Decision) string {
 	if dec.Action == "clarify" || dec.Slots.TaskNature() != TaskNatureAssess {
 		return ""
 	}
@@ -216,11 +241,11 @@ func (s *Scheduler) assessModeNote(dec Decision) string {
 	case "", TargetSelf, TargetGeneralist, TargetWebSearch, TargetHealthcheck, TargetFault, TargetPatrol:
 		return ""
 	}
-	if s.isChainAnchor(dec.Target) {
+	if g.dispatch().isChainAnchor(dec.Target) {
 		return ""
 	}
-	if s.d().Reg != nil {
-		if _, ok := s.d().Reg.Get(dec.Target); !ok {
+	if g.d().Reg != nil {
+		if _, ok := g.d().Reg.Get(dec.Target); !ok {
 			return ""
 		}
 	}

@@ -5,7 +5,7 @@ import (
 	"errors"
 	"testing"
 
-	agentkitmcp "git.enjoye.top/enjoydream/agentkit/mcp"
+	agentkitmcp "github.com/oagentkit/mcpkit/mcp"
 )
 
 // TestProbeServerStatusUnknown 懒建连未触发的 server：探活走 ErrNotConnected →

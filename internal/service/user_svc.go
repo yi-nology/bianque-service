@@ -595,7 +595,7 @@ func (s *UserSvc) List(ctx context.Context) ([]model.User, error) {
 
 // SetRole 全局角色变更（批次二百六十七；admin-only 由 handler 守卫）。
 // 守卫链：词表（admin|user|viewer，anonymous 不可指派）→ 目标存在 → 不可改自己
-//（防自降/自锁，转让语义走另一 admin）→ 最后一个未停用 admin 不可降级（平台失管
+// （防自降/自锁，转让语义走另一 admin）→ 最后一个未停用 admin 不可降级（平台失管
 // 恢复成本远高于单点风险）。生效时点=下次签发 token（存量 JWT 的 role claim 随
 // TTL 自然过期——与平台既有 claim 语义一致，无即时吊销面）。审计留痕 user.role.set。
 func (s *UserSvc) SetRole(ctx context.Context, operator, username, role string) (*model.User, error) {
@@ -642,7 +642,7 @@ func (s *UserSvc) SetRole(ctx context.Context, operator, username, role string) 
 // 墓名墓碑里（被删除匿名化改名）=收敛 anonymous（删除权闭环，旧 token 即刻失效），
 // 不在墓碑（CLI -mint 签发的运维 token 等从未有行身份）=按 claim fail-open（运维面
 // 不被误杀——262 A24 形态实弹）；DB 故障同 fail-open。detached 2s 超时+全路径缓存
-//（含负结果，CLI token 高频命中零 DB 跳）。
+// （含负结果，CLI token 高频命中零 DB 跳）。
 func (s *UserSvc) ResolveRole(username, claimRole string) string {
 	if s == nil || username == "" {
 		return claimRole
@@ -691,7 +691,7 @@ func (s *UserSvc) SetAttachmentEraser(fn func(relPaths []string)) *UserSvc {
 
 // ExportUserData 数据主体导出（subject access）：admin 或本人。bundle 为全量个人
 // 数据 JSON（归属键与豁免面单源见 repo/repo_userdata.go 头注）。审计留痕 user.export
-//（导出本身是敏感操作——全量个人数据离开平台边界必须可追责）。
+// （导出本身是敏感操作——全量个人数据离开平台边界必须可追责）。
 func (s *UserSvc) ExportUserData(ctx context.Context, v Viewer, username string) ([]byte, error) {
 	if !v.Admin() && v.Identity != username {
 		return nil, ekiterrors.NewForbiddenError("仅管理员或本人可导出该用户数据")

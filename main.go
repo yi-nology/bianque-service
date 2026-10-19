@@ -12,11 +12,11 @@ import (
 	"strings"
 	"time"
 
+	einomodel "github.com/cloudwego/eino/components/model"
 	"github.com/oekit/bootstrap"
 	nacosboot "github.com/oekit/bootstrap/nacos"
 	"github.com/oekit/concurrency/async"
 	"github.com/oekit/logx"
-	einomodel "github.com/cloudwego/eino/components/model"
 
 	"git.enjoye.top/enjoydream/bianque/internal/acp"
 	"git.enjoye.top/enjoydream/bianque/internal/agents"

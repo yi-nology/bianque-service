@@ -7,7 +7,7 @@ import (
 	"database/sql"
 	"time"
 
-	agentkitworker "git.enjoye.top/enjoydream/agentkit/worker"
+	agentkitworker "github.com/oagentkit/queue/worker"
 )
 
 // PGLeaseStore worker.LeaseStore 的 PG 实现：bq_lease 表 + 原子 upsert。

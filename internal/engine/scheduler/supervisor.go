@@ -17,9 +17,9 @@ import (
 	einomodel "github.com/cloudwego/eino/components/model"
 	"github.com/cloudwego/eino/schema"
 
-	"git.enjoye.top/enjoydream/agentkit/textutil"
 	"git.enjoye.top/enjoydream/bianque/internal/agents"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
+	"github.com/oagentkit/textx/textutil"
 )
 
 // supervisorDecision 调度员决策（四选一）。Reason 人话随续跑事件下发。
@@ -42,9 +42,9 @@ const supervisorSystemPrompt = `你是运维专家编排系统的调度员。系
 不要输出 JSON 以外的任何内容。`
 
 // supervisorDecide 调度员决策入口：ledger = 目标 + 轮次 + 近轮结论（截断）。
-func (s *Scheduler) supervisorDecide(ctx context.Context, sess *model.Session,
+func (cl *clarifier) supervisorDecide(ctx context.Context, sess *model.Session,
 	tgt *model.SessionTarget, finalReport string) supervisorDecision {
-	m := s.d().SupervisorModel
+	m := cl.d().SupervisorModel
 	if m == nil {
 		return supervisorDecision{Action: "continue", Reason: "未装配调度员模型"}
 	}
@@ -64,11 +64,11 @@ func (s *Scheduler) supervisorDecide(ctx context.Context, sess *model.Session,
 	if err != nil || resp == nil {
 		return supervisorDecision{Action: "continue", Reason: "调度员调用失败，fail-open"}
 	}
-	return parseSupervisorDecision(resp.Content, s)
+	return parseSupervisorDecision(resp.Content, cl)
 }
 
 // parseSupervisorDecision 解析调度员 JSON：非法 action/缺字段/目标不可派一律 fail-open=continue。
-func parseSupervisorDecision(content string, s *Scheduler) supervisorDecision {
+func parseSupervisorDecision(content string, cl clarifyCore) supervisorDecision {
 	raw := strings.TrimSpace(content)
 	raw = strings.TrimPrefix(raw, "```json")
 	raw = strings.TrimPrefix(raw, "```")
@@ -93,9 +93,9 @@ func parseSupervisorDecision(content string, s *Scheduler) supervisorDecision {
 		// 幽灵 slug 会静默改派失败——单测实弹抓回）。
 		target := strings.TrimSpace(d.Target)
 		valid := false
-		if target != "" && s.d().Reg != nil {
-			if e, found := s.d().Reg.Routing().BySlug(target); found && e != nil {
-				if def, ok2 := s.d().Reg.Get(target); ok2 && def.Kind == agents.KindLLM && s.d().Plug.Enabled(target) {
+		if target != "" && cl.d().Reg != nil {
+			if e, found := cl.d().Reg.Routing().BySlug(target); found && e != nil {
+				if def, ok2 := cl.d().Reg.Get(target); ok2 && def.Kind == agents.KindLLM && cl.d().Plug.Enabled(target) {
 					valid = true
 				}
 			}

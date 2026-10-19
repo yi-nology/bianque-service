@@ -11,7 +11,7 @@ import (
 
 // ResealSettingPrefix 按 key 前缀逐行 Open(旧)→Seal(新) 重封 bq_setting 密封行。
 // name/typ 与密封时参数同口径（llm 档案=llm/api_key）。逐行推进失败计数不中断
-//（RotateMasterKey 同律：部分失败要可见而非整体回滚，可重跑收敛）。
+// （RotateMasterKey 同律：部分失败要可见而非整体回滚，可重跑收敛）。
 func ResealSettingPrefix(ctx context.Context, db *gorm.DB, prefix, name, typ string,
 	oldKey, newKey *MasterKey) (rotated, failed int, err error) {
 	var rows []struct {

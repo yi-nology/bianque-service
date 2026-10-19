@@ -11,14 +11,14 @@ import (
 	"strings"
 	"time"
 
-	agentkitmcp "git.enjoye.top/enjoydream/agentkit/mcp"
-	"github.com/oekit/bootstrap"
-	"github.com/oekit/hertz/health"
-	mw "github.com/oekit/middleware"
-	"github.com/oekit/logx"
 	"github.com/cloudwego/hertz/pkg/app"
 	"github.com/cloudwego/hertz/pkg/app/server"
 	"github.com/cloudwego/hertz/pkg/protocol/consts"
+	agentkitmcp "github.com/oagentkit/mcpkit/mcp"
+	"github.com/oekit/bootstrap"
+	"github.com/oekit/hertz/health"
+	"github.com/oekit/logx"
+	mw "github.com/oekit/middleware"
 	"gorm.io/gorm"
 
 	bianque "git.enjoye.top/enjoydream/bianque/biz/handler/bianque"
@@ -26,11 +26,11 @@ import (
 	bianqueauth "git.enjoye.top/enjoydream/bianque/internal/auth"
 	"git.enjoye.top/enjoydream/bianque/internal/conf"
 	bianqueconsole "git.enjoye.top/enjoydream/bianque/internal/console"
-	"git.enjoye.top/enjoydream/bianque/internal/engine/eventbus"
 	"git.enjoye.top/enjoydream/bianque/internal/mcpclient"
 	mcpserver "git.enjoye.top/enjoydream/bianque/internal/mcpserver"
 	"git.enjoye.top/enjoydream/bianque/internal/openaicompat"
 	"git.enjoye.top/enjoydream/bianque/internal/service"
+	"github.com/yi-nology/agent-harness/eventbus"
 )
 
 // buildHTTPServer HTTP 服务装配：读超时/空闲超时/头部上限（慢速请求资源耗尽守卫；

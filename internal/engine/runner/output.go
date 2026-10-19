@@ -11,12 +11,12 @@ import (
 	"path/filepath"
 	"time"
 
-	"git.enjoye.top/enjoydream/agentkit/logredact"
-	"git.enjoye.top/enjoydream/agentkit/textutil"
 	"github.com/cloudwego/eino/components/tool"
+	"github.com/oagentkit/guardx/logredact"
+	"github.com/oagentkit/textx/textutil"
 
-	"git.enjoye.top/enjoydream/bianque/internal/engine/protocol"
-	"git.enjoye.top/enjoydream/bianque/internal/spill"
+	"github.com/yi-nology/agent-harness/protocol"
+	"github.com/yi-nology/agent-harness/spill"
 )
 
 // budgetTool 输出预算装饰器：超限保留头尾各 40%，中段省略并落盘全文。
@@ -61,7 +61,7 @@ func (t budgetTool) InvokableRun(ctx context.Context, args string, opts ...tool.
 }
 
 // spillKeepNewest 单会话存档数护栏：超出按最旧删除——长会话反复超预算不无界增长
-//（dsh spill「retention-period cleanup」同意的本地简版：按数护栏+可选按龄，无后台任务）。
+// （dsh spill「retention-period cleanup」同意的本地简版：按数护栏+可选按龄，无后台任务）。
 const spillKeepNewest = 32
 
 func (t budgetTool) spill(content string) (path, name string, err error) {

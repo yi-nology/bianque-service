@@ -9,9 +9,9 @@
 package service
 
 import (
-	"git.enjoye.top/enjoydream/agentkit/lineage"
-	"git.enjoye.top/enjoydream/agentkit/pack"
 	"git.enjoye.top/enjoydream/bianque/internal/agents"
+	"github.com/oagentkit/skillkit/lineage"
+	"github.com/oagentkit/skillkit/pack"
 )
 
 // 图类型与影响面/焦点结构单一源在 agentkit/lineage；别名保持既有调用点与

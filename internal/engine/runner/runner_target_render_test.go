@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	agentkitmcp "git.enjoye.top/enjoydream/agentkit/mcp"
+	agentkitmcp "github.com/oagentkit/mcpkit/mcp"
 )
 
 func TestAssembleTargetDualState(t *testing.T) {

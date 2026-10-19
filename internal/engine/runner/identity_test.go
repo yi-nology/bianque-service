@@ -11,8 +11,8 @@ import (
 	"github.com/cloudwego/eino/components/tool"
 	"github.com/cloudwego/eino/schema"
 
-	akskill "git.enjoye.top/enjoydream/agentkit/skill"
 	"git.enjoye.top/enjoydream/bianque/internal/skills"
+	akskill "github.com/oagentkit/skillkit/skill"
 )
 
 // testSkillLib 临时技能库：skill-a（frontmatter name 技能A）+ skill-b（技能B）。

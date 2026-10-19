@@ -21,9 +21,9 @@ import (
 
 	"git.enjoye.top/enjoydream/bianque/internal/llm"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
-	"git.enjoye.top/enjoydream/bianque/internal/netguard"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
 	ekiterrors "github.com/oekit/pkg/errors"
+	"github.com/yi-nology/agent-harness/netguard"
 )
 
 const llmAPIType = "llm_api"

@@ -1,22 +1,28 @@
-// Package dispatch 实现「权限即拓扑」：agent 间可达性由编译期 allow 矩阵物理决定（PHASE1_PLAN §4.2）。
-// 守卫核心已下沉 agentkit/dispatch（v0.9.5，EdgeSource 抽象）；本文件只保留 bianque 侧
-// 类型别名与 agents.Registry 适配器——既有调用面（*Guard / *DenyError / NewGuard）零改动。
-// 被拒绝的派发返回结构化 *DenyError——调用方不得转述、不得降级，按失败兜底如实上报（kyaiops 铁律）。
+// Package dispatch 是 agent-harness 派发守卫的**扁鹊侧适配层**。
+//
+// 守卫机制（allow 矩阵物化 + 深度上限 + 自派发拒绝 + 环检测）已下沉 harness
+// [github.com/yi-nology/agent-harness/dispatch]；本包只做一件事——把扁鹊的
+// 专家注册表投影成 harness 的 EdgeSource 抽象，并保持既有调用面签名不变
+// （run.go 与各测试共 8 处 NewGuard(reg, maxDepth) 零改动）。
+//
+// 拓扑数据属于扁鹊资产：allow 矩阵来自 internal/agents 注册表（领域包 experts/ 外置），
+// harness 侧不认识任何具体 agent。「全拓扑只有一条边能到达执行器」是扁鹊的产品级安全
+// 不变量，其断言测试（guard_test.go）刻意留在本仓而非 harness。
 package dispatch
 
 import (
-	adispatch "git.enjoye.top/enjoydream/agentkit/dispatch"
+	hdispatch "github.com/yi-nology/agent-harness/dispatch"
 
 	"git.enjoye.top/enjoydream/bianque/internal/agents"
 )
 
 // DenyError 结构化拒绝（落 bq_event type=dispatch_denied 的载荷来源）。
-type DenyError = adispatch.DenyError
+type DenyError = hdispatch.DenyError
 
-// Guard 派发守卫：allow 矩阵来自 registry（启动校验过的拓扑），运行期只读。
-type Guard = adispatch.Guard
+// Guard 派发守卫：allow 矩阵来自注册表（启动校验过的拓扑），运行期只读。
+type Guard = hdispatch.Guard
 
-// registryEdgeSource agents.Registry → agentkit EdgeSource 最小投影。
+// registryEdgeSource agents.Registry → harness EdgeSource 最小投影。
 type registryEdgeSource struct{ reg *agents.Registry }
 
 func (s registryEdgeSource) Slugs() []string { return s.reg.Slugs() }
@@ -28,5 +34,5 @@ func (s registryEdgeSource) DispatchAllow(slug string) []string {
 
 // NewGuard 从注册表构建守卫。
 func NewGuard(reg *agents.Registry, maxDepth int) *Guard {
-	return adispatch.NewGuard(registryEdgeSource{reg: reg}, maxDepth)
+	return hdispatch.NewGuard(registryEdgeSource{reg: reg}, maxDepth)
 }

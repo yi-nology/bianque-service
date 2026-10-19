@@ -11,7 +11,7 @@ import (
 	"strings"
 	"time"
 
-	agentkitmcp "git.enjoye.top/enjoydream/agentkit/mcp"
+	agentkitmcp "github.com/oagentkit/mcpkit/mcp"
 )
 
 // ServerStatus 单 server 连接态快照。
@@ -109,7 +109,17 @@ func ProbeServerStatusDial(ctx context.Context, pool *agentkitmcp.Pool, server s
 	return st
 }
 
-// ClassifyFailure 探活失败归类（错误文本关键词，与自愈判定同源形态）。
+// ClassifyFailure 探活失败归类（错误文本关键词，与自愈判定同源形态）。仅供控制台
+// failure_kind 标签展示，无控制流消费方，故按批次三百四十八只收「明显过宽」的匹配词，
+// 不做结构性改造。
+//
+// 收紧两处（批次三百四十八）：
+//   - 裸 "connect" 会命中 disconnected / connection pool exhausted / connect timeout
+//     等与「连不上」无关的形态。已有 "connection refused" / "no such host" /
+//     "unreachable" 覆盖真实建连失败，裸词属纯噪声。
+//   - 裸 "json" 会命中任何含该子串的文本（MCP server 名、工具描述里出现 json 即判
+//     protocol）。改为与 unmarshal 并列的 "unmarshal" 单词 + "json:" / "json unmarshal"
+//     这类解码失败惯用形态。
 func ClassifyFailure(err error) string {
 	if err == nil {
 		return ""
@@ -119,10 +129,11 @@ func ClassifyFailure(err error) string {
 	case strings.Contains(msg, "timeout") || strings.Contains(msg, "deadline"):
 		return "timeout"
 	case strings.Contains(msg, "connection refused") || strings.Contains(msg, "no such host") ||
-		strings.Contains(msg, "unreachable") || strings.Contains(msg, "connect"):
+		strings.Contains(msg, "unreachable") || strings.Contains(msg, "no route to host") ||
+		strings.Contains(msg, "all connection attempts failed"):
 		return "connection"
-	case strings.Contains(msg, "protocol") || strings.Contains(msg, "json") ||
-		strings.Contains(msg, "unmarshal"):
+	case strings.Contains(msg, "protocol") || strings.Contains(msg, "unmarshal") ||
+		strings.Contains(msg, "json:") || strings.Contains(msg, "json unmarshal"):
 		return "protocol"
 	default:
 		return "unknown"

@@ -67,7 +67,7 @@ func TestAutoResolveClarify(t *testing.T) {
 			{Layer: "disambig", Label: "上下文不足 → 澄清", Hit: true, Winner: true},
 		},
 	}
-	out := s.autoResolveClarify(dec)
+	out := s.clarify().autoResolveClarify(dec)
 	if out.Action != "" || out.Target != "specialists/security-assistant" {
 		t.Fatalf("应自动取首选分支直派: %+v", out)
 	}
@@ -103,7 +103,7 @@ func TestAutoResolveClarifyAllDisabledKeepsAsk(t *testing.T) {
 	s.Swap(Deps{Reg: reg, Intent: s.Deps().Intent, Plug: plug})
 	dec := Decision{Action: "clarify", Target: TargetSelf,
 		Options: []ClarifyOption{{Label: "安全审计", Target: "specialists/security-assistant"}}}
-	if out := s.autoResolveClarify(dec); out.Action != "clarify" {
+	if out := s.clarify().autoResolveClarify(dec); out.Action != "clarify" {
 		t.Fatalf("候选全停用应保留反问: %+v", out)
 	}
 }
@@ -138,7 +138,7 @@ func TestMemoryHintFace(t *testing.T) {
 	sess := &model.Session{SessionID: "cur", Host: "web-01", Creator: "alerts:webhook"}
 	dec := Decision{Priority: "P5", Target: TargetSelf, Reason: "概念类引导"}
 
-	out := s.memoryHintFace(context.Background(), db, sess, dec)
+	out := s.clarify().memoryHintFace(context.Background(), db, sess, dec)
 	if out.Target != "workflow/log-analysis" || out.Source != "memory_hint" || out.Autonomy != AutonomyMemoryHint {
 		t.Fatalf("经验应接管（log-analysis 2/3 达下限）: %+v", out)
 	}
@@ -167,7 +167,7 @@ func TestMemoryHintFaceGates(t *testing.T) {
 		Status: model.SessionSucceeded, PinnedExpert: "workflow/log-analysis"}).Error; err != nil {
 		t.Fatal(err)
 	}
-	if out := s.memoryHintFace(context.Background(), db, sess1, dec); out.Target != TargetSelf {
+	if out := s.clarify().memoryHintFace(context.Background(), db, sess1, dec); out.Target != TargetSelf {
 		t.Fatalf("单次绑定不应接管: %+v", out)
 	}
 	// 准入形态判定：机器首轮+self 成立；人类会话（概念题引导语义不被经验劫持）与非

@@ -44,8 +44,8 @@ var (
 // credentialGuideFace 判定+组卡（nil=非凭证配置构式，按既有决策走）。在 dec 已定后
 // 调用（routeInput）：构式命中即接卡，即便分类已选出真实专家——指导报告不如可点卡片。
 // 机器身份会话不拦（auto 由调用侧保证）。
-func (s *Scheduler) credentialGuideFace(input, lower string) *GuideCard {
-	fn := s.d().CredentialTypes
+func (cl *clarifier) credentialGuideFace(input, lower string) *GuideCard {
+	fn := cl.d().CredentialTypes
 	if fn == nil || !guideCredRe.MatchString(lower) || !guideCfgRe.MatchString(lower) {
 		return nil
 	}

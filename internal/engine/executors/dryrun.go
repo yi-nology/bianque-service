@@ -8,9 +8,9 @@ import (
 	"strconv"
 	"strings"
 
-	"git.enjoye.top/enjoydream/agentkit/textutil"
-	"git.enjoye.top/enjoydream/bianque/internal/engine/eventbus"
-	"git.enjoye.top/enjoydream/bianque/internal/engine/protocol"
+	"github.com/oagentkit/textx/textutil"
+	"github.com/yi-nology/agent-harness/eventbus"
+	"github.com/yi-nology/agent-harness/protocol"
 )
 
 // PublishFn 执行留痕事件回调（调度器注入 eventbus.Publish 绑定会话/案例参数后的闭包）。

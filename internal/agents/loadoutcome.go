@@ -6,7 +6,7 @@ package agents
 import (
 	"fmt"
 
-	"git.enjoye.top/enjoydream/agentkit/pack"
+	"github.com/oagentkit/skillkit/pack"
 
 	"git.enjoye.top/enjoydream/bianque/internal/skills"
 )

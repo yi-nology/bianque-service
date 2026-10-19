@@ -20,15 +20,45 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/cloudwego/eino/components/tool"
 
 	"git.enjoye.top/enjoydream/bianque/internal/agents"
-	"git.enjoye.top/enjoydream/bianque/internal/engine/eventbus"
-	"git.enjoye.top/enjoydream/bianque/internal/engine/protocol"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
+	"github.com/yi-nology/agent-harness/eventbus"
+	"github.com/yi-nology/agent-harness/protocol"
 )
+
+// 验证与复核面子结构（god object 分解 · 第 11 簇：verifier 9 方法 / 四文件）。
+//
+// postverify_recovery.go（执行后双路确定性确认）+ approved_exec.go（受审执行适配）+
+// goal.go（目标复核续跑）+ chain_eval.go（续跑锚点判定）合为一簇：四者共同回答
+// 「变更跑完之后，凭什么说它好了」——快照对比之外的确认、受审通道的执行器构造、
+// 目标达成复核与续跑、链节点恢复评估。拆开会把「验证」这一件事摊成四个文件却互相调用。
+//
+// tryGoalContinuation 被 finalizeCore 反向消费，宿主保留一个接口实现壳。
+type verifyCore interface {
+	clarify() *clarifier
+	d() *Deps
+	execTimeout() time.Duration
+	flow() *flowEngine
+	logWarn(format string, args ...any)
+	logf(format string, args ...any)
+	publisher() *publisher
+	queue() *inputQueue
+}
+
+type verifier struct{ verifyCore }
+
+func newVerifier(c verifyCore) *verifier { return &verifier{verifyCore: c} }
+
+// verify 惰性访问器：零值 Scheduler 也可用（sync.Once 零值即就绪）。
+func (s *Scheduler) verify() *verifier {
+	s.vfOnce.Do(func() { s.vf = newVerifier(s) })
+	return s.vf
+}
 
 // recoveryOutcome 恢复确认产物：增益证据 + 是否降级（任一路确认失败）。
 type recoveryOutcome struct {
@@ -40,8 +70,8 @@ type recoveryOutcome struct {
 // 恢复确认两缝（生产=直连 toolsForServer/Reg.Change；测试注入假工具与编目定义——
 // Pool 与 Registry.changes 均为不可直构的具体实现）。
 var (
-	recoveryToolFor = func(s *Scheduler, ctx context.Context, server string, allow []string) (tool.InvokableTool, error) {
-		bt, err := s.toolsForServer(ctx, server, allow)
+	recoveryToolFor = func(c verifyCore, ctx context.Context, server string, allow []string) (tool.InvokableTool, error) {
+		bt, err := c.flow().toolsForServer(ctx, server, allow)
 		if err != nil {
 			return nil, err
 		}
@@ -50,18 +80,18 @@ var (
 		}
 		return nil, fmt.Errorf("server %q 工具非可调用形态", server)
 	}
-	recoveryChangeLookup = func(s *Scheduler, ref string) (*agents.ChangeDef, bool) {
-		return s.d().Reg.Change(ref)
+	recoveryChangeLookup = func(c verifyCore, ref string) (*agents.ChangeDef, bool) {
+		return c.d().Reg.Change(ref)
 	}
 )
 
 // verifyRemediation 执行后恢复确认入口（executeAndVerify 的验证段后调用）。
-func (s *Scheduler) verifyRemediation(ctx context.Context, sess *model.Session, plan *protocol.Report) recoveryOutcome {
+func (v *verifier) verifyRemediation(ctx context.Context, sess *model.Session, plan *protocol.Report) recoveryOutcome {
 	out := recoveryOutcome{}
-	if s.alertStillFiring(ctx, sess, &out) {
+	if v.alertStillFiring(ctx, sess, &out) {
 		out.degraded = true
 	}
-	if !s.runCuratedVerify(ctx, sess, plan, &out) {
+	if !v.runCuratedVerify(ctx, sess, plan, &out) {
 		out.degraded = true
 	}
 	return out
@@ -69,11 +99,11 @@ func (s *Scheduler) verifyRemediation(ctx context.Context, sess *model.Session, 
 
 // alertStillFiring 路 A：true = 告警仍在 firing（未恢复）。溯源缺失/工具不可用 →
 // 返回 false（跳过，不算恢复成功也不算失败）。
-func (s *Scheduler) alertStillFiring(ctx context.Context, sess *model.Session, out *recoveryOutcome) bool {
-	if s.d().Pool == nil {
+func (v *verifier) alertStillFiring(ctx context.Context, sess *model.Session, out *recoveryOutcome) bool {
+	if v.d().Pool == nil {
 		return false
 	}
-	evs, err := repo.ListEventsByType(ctx, s.d().DB, sess.SessionID, eventbus.EventAlertReceived, 1)
+	evs, err := repo.ListEventsByType(ctx, v.d().DB, sess.SessionID, eventbus.EventAlertReceived, 1)
 	if err != nil || len(evs) == 0 {
 		return false // 非告警来源（人工会话/巡检）——跳过
 	}
@@ -83,7 +113,7 @@ func (s *Scheduler) alertStillFiring(ctx context.Context, sess *model.Session, o
 	if json.Unmarshal([]byte(evs[0].Payload), &payload) != nil || payload.Fingerprint == "" {
 		return false
 	}
-	inv, terr := recoveryToolFor(s, ctx, "datasources", []string{"am_alerts"})
+	inv, terr := recoveryToolFor(v, ctx, "datasources", []string{"am_alerts"})
 	if terr != nil {
 		return false // Alertmanager 未配置——增益证据缺失，不阻塞
 	}
@@ -113,11 +143,11 @@ func (s *Scheduler) alertStillFiring(ctx context.Context, sess *model.Session, o
 
 // runCuratedVerify 路 B：false = 编目 verify_readonly 有非零退出码（未通过）。
 // 无编目引用/块未声明验证命令/工具不可用 → 返回 true（跳过）。
-func (s *Scheduler) runCuratedVerify(ctx context.Context, sess *model.Session, plan *protocol.Report, out *recoveryOutcome) bool {
-	if s.d().Pool == nil || plan == nil || plan.Recommendation == nil || plan.Recommendation.ChangeRef == "" {
+func (v *verifier) runCuratedVerify(ctx context.Context, sess *model.Session, plan *protocol.Report, out *recoveryOutcome) bool {
+	if v.d().Pool == nil || plan == nil || plan.Recommendation == nil || plan.Recommendation.ChangeRef == "" {
 		return true
 	}
-	def, ok := recoveryChangeLookup(s, plan.Recommendation.ChangeRef)
+	def, ok := recoveryChangeLookup(v, plan.Recommendation.ChangeRef)
 	if !ok || def == nil {
 		return true // 编目被卸载等——执行已完成，溯源缺失按跳过处理
 	}
@@ -125,7 +155,7 @@ func (s *Scheduler) runCuratedVerify(ctx context.Context, sess *model.Session, p
 	if err != nil || len(cmds) == 0 {
 		return true
 	}
-	inv, terr := recoveryToolFor(s, ctx, "ask-ops", []string{"run_readonly_commands"})
+	inv, terr := recoveryToolFor(v, ctx, "ask-ops", []string{"run_readonly_commands"})
 	if terr != nil {
 		out.notes = append(out.notes, "编目只读验证跳过（ask-ops run_readonly_commands 不可用）")
 		return true

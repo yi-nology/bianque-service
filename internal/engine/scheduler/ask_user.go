@@ -14,9 +14,9 @@ import (
 	"fmt"
 	"strings"
 
-	"git.enjoye.top/enjoydream/bianque/internal/engine/eventbus"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
+	"github.com/yi-nology/agent-harness/eventbus"
 )
 
 // askUserMaxOptions 选项硬上限（ZCode 2~4 选项的使用纪律归提示词，6 为结构防刷屏；
@@ -49,7 +49,7 @@ func (s *Scheduler) AskUserBySession(ctx context.Context, sessionID, question, a
 		return "", "", err
 	}
 	_, _ = repo.UpdateSessionStatus(ctx, s.d().DB, sess.SessionID, model.SessionRunning, model.SessionWaitingApproval)
-	s.pub(sess.SessionID, sess.CaseID, nil, eventbus.EventApprovalRequested, "info", map[string]any{
+	s.publisher().pub(sess.SessionID, sess.CaseID, nil, eventbus.EventApprovalRequested, "info", map[string]any{
 		"approval_id": approvalID, "risk_level": 1, "request_type": model.RequestTypeAskUser, "host": sess.Host,
 	})
 	status, _, note, err := s.d().Gate.AwaitDecision(ctx, approvalID)

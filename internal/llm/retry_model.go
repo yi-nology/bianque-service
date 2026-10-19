@@ -8,14 +8,16 @@ package llm
 // BurstRate 时，无抖动的等比退避会整队同步重撞（实弹 2026-10-10 Docker 被测体
 // 三轮 429 灭三专家，14s 退避窗不够阿里突发限流恢复）。
 // 包装位=并发治理（GovernorModel）之外：退避等待不占在飞令牌，重试重入时重新排队。
-// 429 判定=错误串含 "429"（agentkit 把 HTTP 状态包进错误串，无结构化码可用）——
-// 误伤面=错误消息恰好含 "429" 字串的非限流错误会多等几轮重试，语义无害。
+// 429 判定=错误串的**限流形态**（状态码邻接 HTTP 上下文词，或命中 rate_limit 词族；
+// agentkit 把 HTTP 状态包进错误串，无结构化码可用）。此前用裸 Contains("429") 并把
+// 误伤判为「语义无害」——不无害，退避 2+4+8+16+32≈62s 串行，误判一次卡满一分钟；
+// 已收紧（见 throttleRe）。
 
 import (
 	"context"
 	"fmt"
 	"math/rand/v2"
-	"strings"
+	"regexp"
 	"time"
 
 	einomodel "github.com/cloudwego/eino/components/model"
@@ -55,8 +57,30 @@ func (m *RetryModel) WithTools(tools []*schema.ToolInfo) (einomodel.ToolCallingC
 	return &RetryModel{inner: w, name: m.name}, nil
 }
 
+// throttleRe 限流形态判据：\b429\b，或**无空格的** rate[_-]?limit 错误码形态。
+//
+// 词边界就是第一条的全部关键：它拒掉真实高频的误伤源（"prompt: 1429 tokens"、
+// "embedding length 4290"、"4290 条记录"），因为那里的 429 是更长数字的一部分。
+//
+// **不要再叠加任何额外限制**，三类都踩过（详见 AGENTS.md 同名段）：
+//  1. 「必须邻接 http/status/code 上下文词」——收紧初版加了，结果裸 "429"
+//     （批次二百二十九 552 次生产实弹的限流形态）与 "429 Throttling" 全漏判，
+//     被既有 TestRetryModelOnRetryAttempt 打红。那是假精度、真漏判。
+//  2. 「另加 \bthrottl 词族」——纯属推测性（没有任何真实形态依赖它），净效果是把
+//     误判源从「数字」换成「单词」：runner 会把工具输出片段（%.600s）与模型自由
+//     文本拼进错误消息，"please throttle the connection" 这类散文即命中，而误判
+//     代价正是本批要消灭的 ≈62s 串行卡死。已删。
+//  3. rate_limit **必须无空格**：[_-]? 是分隔符位而非 \s——于是 "rate_limit_error"、
+//     "RateLimitError"（OpenAI 等的真实错误码形态）命中，而散文 "rate limit your
+//     requests" 不命中。ops 采集工具确实可能查出带 rate limit 字样的接口配额信息，
+//     那种情况下退避 62s 是纯浪费。
+//
+// 此前是裸 strings.Contains(err.Error(), "429")，且头注释把误伤判为「语义无害」——
+// 实测不无害：退避是 2+4+8+16+32≈62s 串行等待，一次误判就让整个会话卡住一分钟。
+var throttleRe = regexp.MustCompile(`(?i)(?:\b429\b|\brate[_-]?limit)`)
+
 func isThrottled(err error) bool {
-	return err != nil && strings.Contains(err.Error(), "429")
+	return err != nil && throttleRe.MatchString(err.Error())
 }
 
 // Stream 透传（扁鹊全链非流式；流式限流重试待流式真正启用时再做——流中途失败的重试

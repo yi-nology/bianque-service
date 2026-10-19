@@ -28,7 +28,7 @@ const newKeyEnv = "BQ_CREDENTIAL_KEY_NEW"
 func credentialsMain(args []string) int {
 	if len(args) == 0 || args[0] != "rekey" {
 		fmt.Fprintln(os.Stderr, "用法: bianque credentials rekey [-env prod] [-data <dir>] [-write-key-file]")
-		fmt.Fprintln(os.Stderr, "新密钥经 " + newKeyEnv + "（32 字节 hex/base64）传入；剧本 docs/KEY_ROTATION_RUNBOOK.md")
+		fmt.Fprintln(os.Stderr, "新密钥经 "+newKeyEnv+"（32 字节 hex/base64）传入；剧本 docs/KEY_ROTATION_RUNBOOK.md")
 		return 2
 	}
 	fs := flag.NewFlagSet("credentials rekey", flag.ContinueOnError)

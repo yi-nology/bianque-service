@@ -9,10 +9,10 @@ import (
 	"strings"
 	"testing"
 
-	"git.enjoye.top/enjoydream/bianque/internal/engine/eventbus"
-	"git.enjoye.top/enjoydream/bianque/internal/engine/protocol"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
+	"github.com/yi-nology/agent-harness/eventbus"
+	"github.com/yi-nology/agent-harness/protocol"
 )
 
 func finalizeGuardFixture(t *testing.T) *Scheduler {
@@ -34,7 +34,7 @@ func TestFinalizeCancelledAppendsNotOverwrites(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	s.finalizeCancelled(db, sess, nil)
+	s.finalize().finalizeCancelled(db, sess, nil)
 
 	got, err := repo.GetSession(ctx, db, sess.SessionID)
 	if err != nil {
@@ -61,7 +61,7 @@ func TestFinalizeCancelledFirstRoundKeepsStub(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	s.finalizeCancelled(db, sess, nil)
+	s.finalize().finalizeCancelled(db, sess, nil)
 
 	got, err := repo.GetSession(context.Background(), db, sess.SessionID)
 	if err != nil {
@@ -83,7 +83,7 @@ func TestFinalizeTimedOutAppendsNotOverwrites(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if _, err := s.finalizeTimedOut(ctx, db, sess, nil); err != nil {
+	if _, err := s.finalize().finalizeTimedOut(ctx, db, sess, nil); err != nil {
 		t.Fatalf("finalizeTimedOut: %v", err)
 	}
 
@@ -120,7 +120,7 @@ func TestFinalizeStepReportDeadCtxStillTransitions(t *testing.T) {
 
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel() // 模拟用户取消后的编排 ctx
-	s.finalizeStepReport(ctx, sess, step.ID, "platform/generalist",
+	s.flow().finalizeStepReport(ctx, sess, step.ID, "platform/generalist",
 		&protocol.Report{AgentName: "通用顾问Agent", Summary: "中断占位"}, map[string]any{"confidence": "low"})
 
 	var got model.CaseStep
@@ -162,7 +162,7 @@ func TestFinalizeCancelledSettlesRunningSteps(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	s.finalizeCancelled(db, sess, nil)
+	s.finalize().finalizeCancelled(db, sess, nil)
 
 	var gotParent, gotChild, gotDone model.CaseStep
 	if err := db.First(&gotParent, parent.ID).Error; err != nil {

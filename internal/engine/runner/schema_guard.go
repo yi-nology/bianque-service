@@ -17,9 +17,9 @@ import (
 
 	"github.com/cloudwego/eino/components/tool"
 
-	"git.enjoye.top/enjoydream/bianque/internal/engine/protocol"
 	"git.enjoye.top/enjoydream/bianque/internal/metrics"
 	"git.enjoye.top/enjoydream/bianque/tools/serverkit"
+	"github.com/yi-nology/agent-harness/protocol"
 )
 
 // schemaDriftNote 契约漂移标注文案（尾注追加，不改写原文）。

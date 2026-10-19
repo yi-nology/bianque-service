@@ -53,7 +53,7 @@ func NormalizeAuditTs(t time.Time) time.Time {
 // 算 Hash 回填）。canonical 含 ID，而自增 ID 只有 INSERT 后才可知——故 Create 先行、
 // 哈希同事务回填（外部读者永远看不到 hash 空的中间态；「append-only 无 UPDATE」
 // 纪律指提交后的行不可改，同事务内的补齐不违背）。row 需已填好业务字段与 Ts
-//（调用方经 NormalizeAuditTs）；返回后 row 含最终 ID 与哈希（外发/回读共用）。
+// （调用方经 NormalizeAuditTs）；返回后 row 含最终 ID 与哈希（外发/回读共用）。
 func AppendAuditLog(ctx context.Context, db *gorm.DB, row *model.AuditLog) error {
 	return db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		if tx.Dialector.Name() == "postgres" {

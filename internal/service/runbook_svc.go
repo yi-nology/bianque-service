@@ -14,16 +14,16 @@ import (
 	"sync"
 	"time"
 
-	akskill "git.enjoye.top/enjoydream/agentkit/skill"
-	ekitstringx "github.com/oekit/pkg/stringx"
 	"github.com/cloudwego/eino/schema"
+	akskill "github.com/oagentkit/skillkit/skill"
+	ekitstringx "github.com/oekit/pkg/stringx"
 	"gorm.io/gorm"
 
-	"git.enjoye.top/enjoydream/bianque/internal/engine/eventbus"
 	"git.enjoye.top/enjoydream/bianque/internal/llm"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
 	ekiterrors "github.com/oekit/pkg/errors"
+	"github.com/yi-nology/agent-harness/eventbus"
 )
 
 // 提炼模型 slug：走 ModelRouter 选链（未配置专用链时自然回落缺省模型）。

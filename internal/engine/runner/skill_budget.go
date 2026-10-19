@@ -4,7 +4,7 @@
 package runner
 
 import (
-	"git.enjoye.top/enjoydream/agentkit/skill"
+	"github.com/oagentkit/skillkit/skill"
 )
 
 // 缺省预算引用 agentkit 单源（bianque 历史常量收敛为别名）。

@@ -20,13 +20,13 @@ import (
 	"strings"
 	"time"
 
-	"git.enjoye.top/enjoydream/agentkit/textutil"
+	"github.com/oagentkit/textx/textutil"
 	"github.com/oekit/timertask"
 
-	"git.enjoye.top/enjoydream/bianque/internal/engine/eventbus"
 	"git.enjoye.top/enjoydream/bianque/internal/metrics"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
+	"github.com/yi-nology/agent-harness/eventbus"
 )
 
 // fireTaskAction 到点任务动作名（Handler 按此分发；预留未来动作类型）。

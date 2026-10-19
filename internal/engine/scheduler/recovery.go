@@ -5,54 +5,94 @@ import (
 	"encoding/json"
 	"fmt"
 	"runtime/debug"
+	"sync"
 	"time"
 
 	"gorm.io/gorm"
 
 	"git.enjoye.top/enjoydream/bianque/internal/agents"
-	"git.enjoye.top/enjoydream/bianque/internal/engine/eventbus"
-	"git.enjoye.top/enjoydream/bianque/internal/engine/policy"
-	"git.enjoye.top/enjoydream/bianque/internal/engine/protocol"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
+	"github.com/yi-nology/agent-harness/eventbus"
+	"github.com/yi-nology/agent-harness/policy"
+	"github.com/yi-nology/agent-harness/protocol"
 )
 
 // 中断恢复（审批中断 / running 搁浅）、协作式取消、panic 就地收敛。
+//
+// 子结构化（god object 分解 · 第 4 簇：recovery 14 方法 / 3 处自有状态）。
+//
+// 与前几簇的差别：**状态也一并下沉**。mu / cancels / bootedAt 三个字段此前挂在
+// Scheduler 上，但它们的全部读写者（Cancel/CancelCause、trackCancel、activeTurns、
+// cancelAllTurns、RecoverBootOrphans）都只服务本簇——留在宿主等于把簇的内部状态
+// 暴露给其余方法。下沉后 Scheduler 不再持锁，簇的并发面自封闭。
+//
+// 零值可用：本仓约定 Scheduler 零值可用（测试直构 &Scheduler{} 绕过 New），故
+// cancels map 惰性初始化，New 与零值两条路径行为一致。
+type recoveryCore interface {
+	d() *Deps
+	detachTurnCtx(ctx context.Context) context.Context
+	finalize() *finalizer
+	instanceID() string
+	logf(format string, args ...any)
+	plan() *planner
+	publisher() *publisher
+	queue() *inputQueue
+	verify() *verifier
+}
+
+// recovery 恢复面：协作式取消注册表 + 启动锚点 + 三条中断收敛路径。
+type recovery struct {
+	c recoveryCore
+
+	mu      sync.Mutex
+	cancels map[string]context.CancelCauseFunc // 运行中会话的协作式取消句柄
+
+	bootedAt time.Time // 进程启动锚点（RecoverBootOrphans 的判据零点；New 时定格）
+}
+
+// recovery 惰性访问器：零值 Scheduler 也可用（sync.Once 零值即就绪）。锚点在首次
+// 访问时快照——New 已在此之前定格 bootedAt，零值构造的 Scheduler 快照到零值，
+// RecoverBootOrphans 见零锚点即返回（防零值锚点误收全量，见该方法注释）。
+func (s *Scheduler) recovery() *recovery {
+	s.rcOnce.Do(func() { s.rc = &recovery{c: s, bootedAt: s.bootedAt} })
+	return s.rc
+}
 
 // recoverPanic 编排 panic 的就地收敛：报告/状态落终态 + 补审计事件，进程存活。
 // 状态无条件迁 failed（from=""）：panic 点可能在任何迁移之前。
-func (s *Scheduler) recoverPanic(ctx context.Context, sess *model.Session) {
-	r := recover()
-	if r == nil {
+func (r *recovery) recoverPanic(ctx context.Context, sess *model.Session) {
+	rec := recover()
+	if rec == nil {
 		return
 	}
-	perr := fmt.Errorf("编排内部错误(panic): %v", r)
-	s.logf("session=%s %v\n%s", sess.SessionID, perr, debug.Stack())
+	perr := fmt.Errorf("编排内部错误(panic): %v", rec)
+	r.c.logf("session=%s %v\n%s", sess.SessionID, perr, debug.Stack())
 	// panic 点 ctx 可能已取消（如工具层 panic 于取消竞态中）——终态写入用脱离 ctx 保证落库。
 	dctx, dcancel := detachedCtx()
 	defer dcancel()
-	_ = repo.SetSessionFinal(dctx, s.d().DB, sess.SessionID, "## 会话失败\n\n"+perr.Error(), nil)
-	_, _ = repo.UpdateSessionStatus(dctx, s.d().DB, sess.SessionID, "", model.SessionFailed)
+	_ = repo.SetSessionFinal(dctx, r.c.d().DB, sess.SessionID, "## 会话失败\n\n"+perr.Error(), nil)
+	_, _ = repo.UpdateSessionStatus(dctx, r.c.d().DB, sess.SessionID, "", model.SessionFailed)
 	// 轮括号收口（批次二百八十四）：panic 出口的 turn_ended 由本路径关闭（HandleTask 的
 	// defer 对 ("", nil) 返回静默，避免与本处双写）。
-	s.pub(sess.SessionID, sess.CaseID, nil, eventbus.EventTurnEnded, "error",
+	r.c.publisher().pub(sess.SessionID, sess.CaseID, nil, eventbus.EventTurnEnded, "error",
 		map[string]any{"status": model.SessionFailed, "closed_by": "panic", "error": perr.Error()})
-	s.pub(sess.SessionID, sess.CaseID, nil, eventbus.EventSessionFinished, "error", map[string]any{"error": perr.Error()})
+	r.c.publisher().pub(sess.SessionID, sess.CaseID, nil, eventbus.EventSessionFinished, "error", map[string]any{"error": perr.Error()})
 }
 
 // Cancel 协作式取消运行中的会话：以 ErrUserCancelled 原因触发编排 ctx 中止
 // （本副本注册表命中才算数）。返回 false = 会话不在本副本执行
 // （cluster 下他副本编排中，或已结束/非运行态）。
-func (s *Scheduler) Cancel(sessionID string) bool {
-	return s.CancelCause(sessionID, ErrUserCancelled)
+func (r *recovery) Cancel(sessionID string) bool {
+	return r.CancelCause(sessionID, ErrUserCancelled)
 }
 
 // CancelCause 以指定原因触发协作取消：ErrUserCancelled=用户停止（落 cancelled 终态）、
 // ErrSteered=运行中接管（写环节摘要后回 created 续跑）。收尾按 Cause 分流（HandleTask 尾段）。
-func (s *Scheduler) CancelCause(sessionID string, cause error) bool {
-	s.mu.Lock()
-	cancel := s.cancels[sessionID]
-	s.mu.Unlock()
+func (r *recovery) CancelCause(sessionID string, cause error) bool {
+	r.mu.Lock()
+	cancel := r.cancels[sessionID]
+	r.mu.Unlock()
 	if cancel == nil {
 		return false
 	}
@@ -71,8 +111,8 @@ const recoverGrace = 30 * time.Second
 //   - pending → 活流程正在等待，跳过；token 已核销（执行中被打断）→ 不自动重跑（可能已有副作用），留人工。
 //
 // 恢复前有宽限期判定 + 会话状态条件迁移（waiting_approval→running 零行即放弃），多副本安全。
-func (s *Scheduler) RecoverApproved(ctx context.Context) error {
-	db := s.d().DB
+func (r *recovery) recoverApproved(ctx context.Context) error {
+	db := r.c.d().DB
 	sessions, err := repo.ListSessionsByStatus(ctx, db, model.SessionWaitingApproval, 50)
 	if err != nil {
 		return err
@@ -101,14 +141,14 @@ func (s *Scheduler) RecoverApproved(ctx context.Context) error {
 			// 快照）会独占恢复循环数分钟，饿死其余搁浅会话的收敛。认领（条件迁移）在
 			// resumeApproved 内完成，多副本/重入安全；停机时 goroutine 随 ctx 中止，
 			// running 会话留给 RecoverInterrupted 按事件静默收敛。
-			go s.resumeApproved(ctx, db, sess, a)
+			go r.resumeApproved(ctx, db, sess, a)
 		case model.ApprovalExpired, model.ApprovalCancelled, model.ApprovalRejected:
 			ok, err := repo.UpdateSessionStatus(ctx, db, sess.SessionID, model.SessionWaitingApproval, model.SessionRunning)
 			if err != nil || !ok { // 他方已处理
 				continue
 			}
 			_, _ = repo.TransitionStep(ctx, db, a.StepID, stepWaitingApproval, approvalToStep(a.Status))
-			s.finishSessionFailed(ctx, sess, fmt.Errorf(
+			r.finishSessionFailed(ctx, sess, fmt.Errorf(
 				"会话中断且审批已终态（%s）：按 deny by default 收敛，请重新发起", a.Status))
 		default: // pending：活流程等待中
 		}
@@ -143,25 +183,25 @@ const recoverLease = 60 * time.Second
 //   - owner=他副本：先看心跳租约——心跳行存在且新鲜（含租约刚过期的重启重打宽限窗）
 //     则免检；租约过期则不等事件静默立即回收；无心跳行（存量副本/心跳面降级）回落
 //     事件静默（recoverDeadOwner）。
-func (s *Scheduler) RecoverInterrupted(ctx context.Context) error {
-	db := s.d().DB
+func (r *recovery) recoverInterrupted(ctx context.Context) error {
+	db := r.c.d().DB
 	sessions, err := repo.ListAllRunningSessions(ctx, db, 50)
 	if err != nil {
 		return err
 	}
-	self := s.instanceID()
+	self := r.c.instanceID()
 	now := time.Now()
 	// 阈值经 conf cluster.recover_stall / recover_dead_owner / lease_ttl 可配（双进程杀主
 	// 实测/慢链路环境调档）；0=包内缺省 10m/30m/60s，lease_ttl 负=关闭心跳面。
 	stall, deadOwner := recoverStall, recoverDeadOwner
-	if d := s.d().RecoverStall; d > 0 {
+	if d := r.c.d().RecoverStall; d > 0 {
 		stall = d
 	}
-	if d := s.d().RecoverDeadOwner; d > 0 {
+	if d := r.c.d().RecoverDeadOwner; d > 0 {
 		deadOwner = d
 	}
 	lease := recoverLease
-	if d := s.d().LeaseTTL; d != 0 {
+	if d := r.c.d().LeaseTTL; d != 0 {
 		lease = d
 	}
 	// 心跳面读失败降级为 nil=全体走事件静默判定（存量行为），恢复不因观测面抖动停摆。
@@ -210,7 +250,7 @@ func (s *Scheduler) RecoverInterrupted(ctx context.Context) error {
 		} else if !mine {
 			by = "recovery:dead-owner"
 		}
-		s.reclaimInterrupted(ctx, sess, cause, by)
+		r.reclaimInterrupted(ctx, sess, cause, by)
 	}
 	return nil
 }
@@ -226,20 +266,20 @@ func (s *Scheduler) RecoverInterrupted(ctx context.Context) error {
 //     （last_event < boot-grace 才收），负=整体关闭（回落纯静默路径）。
 //   - waiting_approval 不在本对账面：RecoverApproved 每 15s 扫描且自带 30s 宽限，够快。
 //   - 直构 &Scheduler{}（tests）无启动锚点：直接返回，防零值锚点误收全量。
-func (s *Scheduler) RecoverBootOrphans(ctx context.Context) error {
-	if s.d().RecoverBootGrace < 0 {
+func (r *recovery) recoverBootOrphans(ctx context.Context) error {
+	if r.c.d().RecoverBootGrace < 0 {
 		return nil // conf 显式关闭：回落常规恢复循环（事件静默路径）
 	}
-	if s.bootedAt.IsZero() {
+	if r.bootedAt.IsZero() {
 		return nil
 	}
-	db := s.d().DB
+	db := r.c.d().DB
 	sessions, err := repo.ListAllRunningSessions(ctx, db, 200)
 	if err != nil {
 		return err
 	}
-	self := s.instanceID()
-	cutoff := s.bootedAt.Add(-s.d().RecoverBootGrace)
+	self := r.c.instanceID()
+	cutoff := r.bootedAt.Add(-r.c.d().RecoverBootGrace)
 	for i := range sessions {
 		sess := &sessions[i]
 		if sess.Owner != "" && sess.Owner != self {
@@ -255,9 +295,9 @@ func (s *Scheduler) RecoverBootOrphans(ctx context.Context) error {
 		if !last.Before(cutoff) {
 			continue
 		}
-		s.reclaimInterrupted(ctx, sess,
+		r.reclaimInterrupted(ctx, sess,
 			fmt.Sprintf("编排中断（发版重启孤儿，启动对账回收；最后事件 %s，本进程启动 %s）",
-				last.Format(time.RFC3339), s.bootedAt.Format(time.RFC3339)),
+				last.Format(time.RFC3339), r.bootedAt.Format(time.RFC3339)),
 			"boot-reconcile")
 	}
 	return nil
@@ -268,26 +308,26 @@ func (s *Scheduler) RecoverBootOrphans(ctx context.Context) error {
 // 收敛+turn_ended 轮括号关闭+session_finished 事件（批次二百八十四收编）。by=恢复路径
 // 标识（recovery|recovery:dead-lease|recovery:dead-owner|boot-reconcile）。返回 false=
 // 他方已处理（条件迁移零行）。
-func (s *Scheduler) reclaimInterrupted(ctx context.Context, sess *model.Session, cause, by string) bool {
-	ok, err := repo.FinalizeSession(ctx, s.d().DB, sess.SessionID, model.SessionRunning, model.SessionFailed,
+func (r *recovery) reclaimInterrupted(ctx context.Context, sess *model.Session, cause, by string) bool {
+	ok, err := repo.FinalizeSession(ctx, r.c.d().DB, sess.SessionID, model.SessionRunning, model.SessionFailed,
 		"## 会话失败\n\n"+cause+"，按 deny by default 收敛为失败。请重新发起或注入新输入续跑。"+
-			s.interruptedStepsNote(ctx, s.d().DB, sess.SessionID, true), nil)
+			r.c.queue().interruptedStepsNote(ctx, r.c.d().DB, sess.SessionID, true), nil)
 	if err != nil || !ok { // 他方已处理
 		return false
 	}
 	// 排队输入不跨中断存活（P1-1，对标 ZCode session_resumed 语义）：搁浅会话收敛
 	// 时明示结算 admitted 残留——文本仍在 user_input 事件流，重新发起时历史不丢。
-	_, _ = repo.SettleSessionInputs(ctx, s.d().DB, sess.SessionID, repo.InputDiscarded, repo.InputReasonSessionResumed)
-	s.settleOrphanRunningSteps(ctx, sess)
-	s.pub(sess.SessionID, sess.CaseID, nil, eventbus.EventTurnEnded, "error",
+	_, _ = repo.SettleSessionInputs(ctx, r.c.d().DB, sess.SessionID, repo.InputDiscarded, repo.InputReasonSessionResumed)
+	r.settleOrphanRunningSteps(ctx, sess)
+	r.c.publisher().pub(sess.SessionID, sess.CaseID, nil, eventbus.EventTurnEnded, "error",
 		map[string]any{"status": model.SessionFailed, "closed_by": by})
-	s.pub(sess.SessionID, sess.CaseID, nil, eventbus.EventSessionFinished, "error",
+	r.c.publisher().pub(sess.SessionID, sess.CaseID, nil, eventbus.EventSessionFinished, "error",
 		map[string]any{"error": "编排中断恢复：会话按失败收敛（by=" + by + "）"})
 	return true
 }
 
 // resumeApproved 已批准未核销审批单的重入：条件迁移认领 → 审批环节补账 → 执行尾段 → 收敛。
-func (s *Scheduler) resumeApproved(ctx context.Context, db *gorm.DB, sess *model.Session, a *model.Approval) {
+func (r *recovery) resumeApproved(ctx context.Context, db *gorm.DB, sess *model.Session, a *model.Approval) {
 	ok, err := repo.UpdateSessionStatus(ctx, db, sess.SessionID, model.SessionWaitingApproval, model.SessionRunning)
 	if err != nil || !ok { // 他方已处理（多副本/重入竞争）
 		return
@@ -295,18 +335,18 @@ func (s *Scheduler) resumeApproved(ctx context.Context, db *gorm.DB, sess *model
 	// 协作式取消句柄（与 HandleTask 认领成功后注册同一语义）：恢复重入的执行段此前
 	// 不注册——用户对此类会话调 Cancel 会得到「不在本副本执行」的误报，且已批准的
 	// 执行段无法协作中止。基座同款排水脱钩（批次二百九十四）。
-	ctx, cancel := context.WithCancelCause(s.detachTurnCtx(ctx))
+	ctx, cancel := context.WithCancelCause(r.c.detachTurnCtx(ctx))
 	defer cancel(nil)
-	defer s.trackCancel(sess.SessionID, cancel)()
+	defer r.trackCancel(sess.SessionID, cancel)()
 	// 审批环节行补账（审计连续）：环节迁移 + 补发 decided 事件。
 	_, _ = repo.TransitionStep(ctx, db, a.StepID, stepWaitingApproval, stepApproved)
-	s.pubStepFinished(sess.SessionID, sess.CaseID, a.StepID, agents.ChangeControlSlug, stepApproved)
-	s.pub(sess.SessionID, sess.CaseID, &a.StepID, eventbus.EventApprovalDecided, "info",
+	r.c.publisher().stepFinished(sess.SessionID, sess.CaseID, a.StepID, agents.ChangeControlSlug, stepApproved)
+	r.c.publisher().pub(sess.SessionID, sess.CaseID, &a.StepID, eventbus.EventApprovalDecided, "info",
 		map[string]any{"approval_id": a.ApprovalID, "status": model.ApprovalApproved, "by": "recovery"})
 
 	var plan protocol.Report
 	if err := json.Unmarshal(a.PlanReport, &plan); err != nil {
-		s.finishSessionFailed(ctx, sess, fmt.Errorf("恢复失败：方案快照解析: %w", err))
+		r.finishSessionFailed(ctx, sess, fmt.Errorf("恢复失败：方案快照解析: %w", err))
 		return
 	}
 	planStepID := uint64(0)
@@ -317,40 +357,40 @@ func (s *Scheduler) resumeApproved(ctx context.Context, db *gorm.DB, sess *model
 		// 计划模式恢复（批准落库后、状态切换前进程中断的窗口）：与活流程同语义——
 		// 方案获批不执行（spec 2026-09-14-policy-modes-audit-gate §6），token 不消费。
 		// 恢复路径不得比活流程更宽，否则「只出计划」承诺被一次重启击穿。
-		s.finishRecoveredSession(db, sess, s.finalizePlanOnly(&plan))
+		r.finishRecoveredSession(db, sess, r.c.plan().finalizePlanOnly(&plan))
 		return
 	}
-	status, token, _, err := s.d().Gate.AwaitDecision(ctx, a.ApprovalID) // approved → 立即返回推导 token
+	status, token, _, err := r.c.d().Gate.AwaitDecision(ctx, a.ApprovalID) // approved → 立即返回推导 token
 	if err != nil || status != model.ApprovalApproved {
-		s.finishSessionFailed(ctx, sess, fmt.Errorf("恢复失败：审批凭据不可用（status=%s err=%v）", status, err))
+		r.finishSessionFailed(ctx, sess, fmt.Errorf("恢复失败：审批凭据不可用（status=%s err=%v）", status, err))
 		return
 	}
-	final, xerr := s.executeAndVerify(ctx, sess, planStepID, a.ApprovalID, &plan, token)
+	final, xerr := r.c.plan().executeAndVerify(ctx, sess, planStepID, a.ApprovalID, &plan, token)
 	if xerr != nil {
 		switch {
 		case context.Cause(ctx) == ErrUserCancelled:
 			// 用户在恢复执行段中取消：落 cancelled 终态（detached——编排 ctx 已取消）。
-			s.finalizeCancelled(db, sess, map[string]any{"error": xerr.Error()})
+			r.c.finalize().finalizeCancelled(db, sess, map[string]any{"error": xerr.Error()})
 		case context.Cause(ctx) == ErrSteered:
 			// 运行中接管：环节摘要作本轮报告、回 created 让 dispatcher 以接管消息开新一轮。
 			dctx, dcancel := detachedCtx()
 			defer dcancel()
-			_, _ = s.finalizeSteered(dctx, db, sess)
+			_, _ = r.c.finalize().finalizeSteered(dctx, db, sess)
 		case ctx.Err() != nil:
 			// 进程停机：不落终态——running 留给 RecoverInterrupted 按事件静默收敛。
 		default:
-			s.finishSessionFailed(ctx, sess, xerr)
+			r.finishSessionFailed(ctx, sess, xerr)
 		}
 		return
 	}
 	// 收尾写走 detached：终态写与取消落地之间的窗口内 ctx 取消会让 GORM 中止查询，
 	// 会话滞留 running 被恢复循环误判 failed（与 HandleTask 成功收尾段同防护）。
-	s.finishRecoveredSession(db, sess, final)
+	r.finishRecoveredSession(db, sess, final)
 }
 
 // finishRecoveredSession 恢复重入的成功收尾（detached 写终态，防取消窗口；plan 模式
 // 恢复分支与执行恢复段共用）。
-func (s *Scheduler) finishRecoveredSession(db *gorm.DB, sess *model.Session, final *protocol.Report) {
+func (r *recovery) finishRecoveredSession(db *gorm.DB, sess *model.Session, final *protocol.Report) {
 	dctx, dcancel := detachedCtx()
 	defer dcancel()
 	// 协议投影同正常成功收尾契约（批次一百四十一缺陷修正）：恢复轮此前只写 Markdown，
@@ -360,38 +400,106 @@ func (s *Scheduler) finishRecoveredSession(db *gorm.DB, sess *model.Session, fin
 	if raw, merr := json.Marshal(final); merr == nil {
 		finalJSON = string(raw)
 	} else {
-		s.logf("session=%s 恢复收尾协议 JSON 序列化失败（本轮回退纯 Markdown）: %v", sess.SessionID, merr)
+		r.c.logf("session=%s 恢复收尾协议 JSON 序列化失败（本轮回退纯 Markdown）: %v", sess.SessionID, merr)
 	}
 	if _, ferr := repo.FinalizeSession(dctx, db, sess.SessionID, model.SessionRunning, model.SessionSucceeded, finalMD, &finalJSON); ferr != nil {
-		s.logf("恢复收尾终态落库失败 session=%s: %v", sess.SessionID, ferr)
+		r.c.logf("恢复收尾终态落库失败 session=%s: %v", sess.SessionID, ferr)
 	}
 	// 轮括号收口（批次二百八十四）：恢复重入的成功收尾同样关闭原 HandleTask 认领的开放轮。
-	s.pub(sess.SessionID, sess.CaseID, nil, eventbus.EventTurnEnded, "info",
+	r.c.publisher().pub(sess.SessionID, sess.CaseID, nil, eventbus.EventTurnEnded, "info",
 		map[string]any{"status": model.SessionSucceeded, "closed_by": "recovery"})
-	s.pub(sess.SessionID, sess.CaseID, nil, eventbus.EventSessionFinished, "info", map[string]any{"status": model.SessionSucceeded})
+	r.c.publisher().pub(sess.SessionID, sess.CaseID, nil, eventbus.EventSessionFinished, "info", map[string]any{"status": model.SessionSucceeded})
 }
 
 // finishSessionFailed 恢复路径的失败收敛（与 HandleTask 错误尾段同语义；报告+状态单事务）。
 // 同步结算悬挂的 running 环节行——恢复收敛只落会话终态会让环节行永久滞留 running，
 // 时间线出现永不停止的「卡顿条」（215 真机「终态语义不一致」实相，2026-09-21 收口）。
-func (s *Scheduler) finishSessionFailed(ctx context.Context, sess *model.Session, err error) {
-	_, _ = repo.FinalizeSession(ctx, s.d().DB, sess.SessionID, model.SessionRunning, model.SessionFailed, "## 会话失败\n\n"+err.Error(), nil)
-	s.settleOrphanRunningSteps(ctx, sess)
+func (r *recovery) finishSessionFailed(ctx context.Context, sess *model.Session, err error) {
+	_, _ = repo.FinalizeSession(ctx, r.c.d().DB, sess.SessionID, model.SessionRunning, model.SessionFailed, "## 会话失败\n\n"+err.Error(), nil)
+	r.settleOrphanRunningSteps(ctx, sess)
 	// 轮括号收口（批次二百八十四）：审批恢复路径的失败收敛同样关闭开放轮。
-	s.pub(sess.SessionID, sess.CaseID, nil, eventbus.EventTurnEnded, "error",
+	r.c.publisher().pub(sess.SessionID, sess.CaseID, nil, eventbus.EventTurnEnded, "error",
 		map[string]any{"status": model.SessionFailed, "closed_by": "recovery", "error": err.Error()})
-	s.pub(sess.SessionID, sess.CaseID, nil, eventbus.EventSessionFinished, "error", map[string]any{"error": err.Error()})
+	r.c.publisher().pub(sess.SessionID, sess.CaseID, nil, eventbus.EventSessionFinished, "error", map[string]any{"error": err.Error()})
 }
 
 // settleOrphanRunningSteps 会话收敛后把仍处 running 的环节行批量收 failed
 // （事件静默/进程死亡时环节迁移没跑完的残留）。
-func (s *Scheduler) settleOrphanRunningSteps(ctx context.Context, sess *model.Session) {
-	n, err := repo.FailRunningSteps(ctx, s.d().DB, sess.SessionID, "编排中断恢复：会话已按失败收敛")
+func (r *recovery) settleOrphanRunningSteps(ctx context.Context, sess *model.Session) {
+	n, err := repo.FailRunningSteps(ctx, r.c.d().DB, sess.SessionID, "编排中断恢复：会话已按失败收敛")
 	if err != nil {
-		s.logf("恢复收敛结算悬挂环节失败 session=%s: %v", sess.SessionID, err)
+		r.c.logf("恢复收敛结算悬挂环节失败 session=%s: %v", sess.SessionID, err)
 		return
 	}
 	if n > 0 {
-		s.logf("恢复收敛结算悬挂环节 session=%s 收敛 %d 行", sess.SessionID, n)
+		r.c.logf("恢复收敛结算悬挂环节 session=%s 收敛 %d 行", sess.SessionID, n)
 	}
+}
+
+// trackCancel 注册协作式取消句柄并返回注销 cleanup（defer trackCancel(id, cancel)()）。
+// HandleTask 与 resumeApproved 双消费点共用——注册/注销必须成对且仅在认领成功后注册
+// （败者的无条件 delete 曾把胜者句柄删掉，会话对 Cancel API 不可见）。
+func (r *recovery) trackCancel(sessionID string, cancel context.CancelCauseFunc) func() {
+	r.mu.Lock()
+	if r.cancels == nil {
+		r.cancels = make(map[string]context.CancelCauseFunc) // 零值 Scheduler 首用惰性建表
+	}
+	r.cancels[sessionID] = cancel
+	r.mu.Unlock()
+	return func() {
+		r.mu.Lock()
+		delete(r.cancels, sessionID)
+		r.mu.Unlock()
+	}
+}
+
+// activeTurns 在途轮计数（取消注册表非空=有轮在跑）。轮注册表是**宿主状态**
+// （谁在跑轮、轮怎么认领），不属于 agent-harness 内核机制，故留在本侧。
+func (r *recovery) activeTurns() int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return len(r.cancels)
+}
+
+// cancelAllTurns 强制取消全部在途轮（排水超时收刀用；快照后逐个调用，避免持锁调
+// 回调——cancelCauseFunc 内部会触发收尾路径，持锁重入即死锁）。
+func (r *recovery) cancelAllTurns(cause error) {
+	r.mu.Lock()
+	fns := make([]context.CancelCauseFunc, 0, len(r.cancels))
+	for _, c := range r.cancels {
+		fns = append(fns, c)
+	}
+	r.mu.Unlock()
+	for _, c := range fns {
+		c(cause)
+	}
+}
+
+// ── 宿主对外面：公开 API 留在宿主签名，实现已下沉本结构 ──────────────────
+
+// Cancel 协作式取消运行中的会话：以 ErrUserCancelled 原因触发编排 ctx 中止
+// （本副本注册表命中才算数）。返回 false = 会话不在本副本执行。
+func (s *Scheduler) Cancel(sessionID string) bool { return s.recovery().Cancel(sessionID) }
+
+// CancelCause 以指定原因触发协作取消：ErrUserCancelled=用户停止（落 cancelled 终态）、
+// ErrSteered=运行中接管（写环节摘要后回 created 续跑）。
+func (s *Scheduler) CancelCause(sessionID string, cause error) bool {
+	return s.recovery().CancelCause(sessionID, cause)
+}
+
+// RecoverApproved 审批中断恢复：编排进程死亡后 waiting_approval 会话永久搁浅——按会话
+// 扫描收敛，语义见 recovery 内各方法的完整注释。
+func (s *Scheduler) RecoverApproved(ctx context.Context) error {
+	return s.recovery().recoverApproved(ctx)
+}
+
+// RecoverInterrupted running 搁浅回收。语义取 deny by default：不做步骤级重放，
+// 而是收敛为 failed 并写明恢复路径。
+func (s *Scheduler) RecoverInterrupted(ctx context.Context) error {
+	return s.recovery().recoverInterrupted(ctx)
+}
+
+// RecoverBootOrphans 启动孤儿对账（批次二百八十四，sess-1010 发版重启卡死在案的根治面）。
+func (s *Scheduler) RecoverBootOrphans(ctx context.Context) error {
+	return s.recovery().recoverBootOrphans(ctx)
 }

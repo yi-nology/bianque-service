@@ -14,7 +14,7 @@ import (
 
 	"github.com/cloudwego/eino/components/tool"
 
-	agentkitmcp "git.enjoye.top/enjoydream/agentkit/mcp"
+	agentkitmcp "github.com/oagentkit/mcpkit/mcp"
 )
 
 // 缺省取仓内构建产物（cd tools && make build）；二进制缺失时测试跳过。

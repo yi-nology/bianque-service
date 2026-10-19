@@ -6,11 +6,11 @@ import (
 	"context"
 	"time"
 
-	"git.enjoye.top/enjoydream/agentkit/logredact"
-	"git.enjoye.top/enjoydream/bianque/internal/engine/eventbus"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
-	"git.enjoye.top/enjoydream/bianque/internal/pii"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
+	"github.com/oagentkit/guardx/logredact"
+	"github.com/yi-nology/agent-harness/eventbus"
+	"github.com/yi-nology/agent-harness/pii"
 	"gorm.io/gorm"
 )
 

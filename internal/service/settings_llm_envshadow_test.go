@@ -142,10 +142,10 @@ func TestGetLLMProfileKeySourceVisibility(t *testing.T) {
 // 区分 env/sealed/none——前端据此标注「测的是哪把钥匙」，消除测试与生效的割裂。
 func TestProbeKeySource(t *testing.T) {
 	cases := []struct {
-		reqKey   string
-		envSet   bool
-		effKey   string
-		want     string
+		reqKey string
+		envSet bool
+		effKey string
+		want   string
 	}{
 		{"typed-key", true, "env-key", "submitted"},
 		{"typed-key", false, "", "submitted"},

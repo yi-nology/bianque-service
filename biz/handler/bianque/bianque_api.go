@@ -23,8 +23,6 @@ import (
 
 	"github.com/cloudwego/hertz/pkg/protocol/consts"
 
-	"git.enjoye.top/enjoydream/agentkit/knowledge/rag"
-	"git.enjoye.top/enjoydream/agentkit/textutil"
 	accesslog "git.enjoye.top/enjoydream/bianque/biz/model/accesslog"
 	alert "git.enjoye.top/enjoydream/bianque/biz/model/alert"
 	approval "git.enjoye.top/enjoydream/bianque/biz/model/approval"
@@ -54,20 +52,22 @@ import (
 	team "git.enjoye.top/enjoydream/bianque/biz/model/team"
 	ticket "git.enjoye.top/enjoydream/bianque/biz/model/ticket"
 	webhook "git.enjoye.top/enjoydream/bianque/biz/model/webhook"
+	"github.com/cloudwego/hertz/pkg/app"
+	"github.com/oagentkit/rag"
+	"github.com/oagentkit/textx/textutil"
 	hertzsse "github.com/oekit/hertz/sse"
 	mw "github.com/oekit/middleware"
 	"github.com/oekit/network/streamx"
 	ekiterrors "github.com/oekit/pkg/errors"
-	"github.com/cloudwego/hertz/pkg/app"
 
 	bianqueauth "git.enjoye.top/enjoydream/bianque/internal/auth"
 	"git.enjoye.top/enjoydream/bianque/internal/credentials"
-	"git.enjoye.top/enjoydream/bianque/internal/engine/eventbus"
 	"git.enjoye.top/enjoydream/bianque/internal/kbgroup"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
 	"git.enjoye.top/enjoydream/bianque/internal/service"
-	"git.enjoye.top/enjoydream/bianque/internal/spill"
+	"github.com/yi-nology/agent-harness/eventbus"
+	"github.com/yi-nology/agent-harness/spill"
 )
 
 // 方法体填肉约定：hz update 只增量追加新方法，不覆盖以下已有方法体。

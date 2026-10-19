@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"git.enjoye.top/enjoydream/agentkit/knowledge/rag"
+	"github.com/oagentkit/rag"
 
 	"git.enjoye.top/enjoydream/bianque/internal/agents"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler"

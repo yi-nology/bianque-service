@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"git.enjoye.top/enjoydream/agentkit/knowledge/rag"
+	"github.com/oagentkit/rag"
 )
 
 func TestSelectKBFace(t *testing.T) {

@@ -17,7 +17,7 @@ import (
 	"strings"
 	"time"
 
-	"git.enjoye.top/enjoydream/agentkit/knowledge/rag"
+	"github.com/oagentkit/rag"
 
 	"git.enjoye.top/enjoydream/bianque/internal/agents"
 	"git.enjoye.top/enjoydream/bianque/internal/metrics"
@@ -210,8 +210,8 @@ func (r *IntentRouter) SetSemanticFace(embedder rag.Embedder, minScore float64, 
 // ApplySemanticFace 治理覆盖热应用缝（批次二百；settings 侧经稳定的 *Scheduler 实例
 // 调用——reload 换 Deps 不换实例，d() 即当前路由器，换装后重放不会落到旧路由器）。
 // nil embedder=卸载语义面（旁路）。
-func (s *Scheduler) ApplySemanticFace(embedder rag.Embedder, minScore float64, queryInstr string) error {
-	if r := s.d().Intent; r != nil {
+func (a *adjudicator) applySemanticFace(embedder rag.Embedder, minScore float64, queryInstr string) error {
+	if r := a.d().Intent; r != nil {
 		return r.SetSemanticFace(embedder, minScore, queryInstr)
 	}
 	return nil

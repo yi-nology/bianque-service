@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 	"sync/atomic"
@@ -18,12 +19,12 @@ import (
 
 	hmetrics "github.com/oekit/hertz/metrics"
 
-	"git.enjoye.top/enjoydream/agentkit/knowledge/rag"
-	agentkitmcp "git.enjoye.top/enjoydream/agentkit/mcp"
-	routerkit "git.enjoye.top/enjoydream/agentkit/router"
+	"github.com/mark3labs/mcp-go/client/transport"
+	routerkit "github.com/oagentkit/agent/router"
+	agentkitmcp "github.com/oagentkit/mcpkit/mcp"
+	"github.com/oagentkit/rag"
 	"github.com/oekit/bootstrap"
 	"github.com/oekit/logx"
-	"github.com/mark3labs/mcp-go/client/transport"
 
 	bianquehandlers "git.enjoye.top/enjoydream/bianque/biz/handler/bianque"
 	bianqueapi "git.enjoye.top/enjoydream/bianque/biz/router"
@@ -32,9 +33,6 @@ import (
 	"git.enjoye.top/enjoydream/bianque/internal/conf"
 	"git.enjoye.top/enjoydream/bianque/internal/credentials"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/dispatch"
-	"git.enjoye.top/enjoydream/bianque/internal/engine/eventbus"
-	"git.enjoye.top/enjoydream/bianque/internal/engine/policy"
-	"git.enjoye.top/enjoydream/bianque/internal/engine/ptc"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/runner"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler"
 	enginetools "git.enjoye.top/enjoydream/bianque/internal/engine/tools"
@@ -42,12 +40,15 @@ import (
 	"git.enjoye.top/enjoydream/bianque/internal/mcpclient"
 	"git.enjoye.top/enjoydream/bianque/internal/metrics"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
-	"git.enjoye.top/enjoydream/bianque/internal/netguard"
 	"git.enjoye.top/enjoydream/bianque/internal/obs"
-	"git.enjoye.top/enjoydream/bianque/internal/pii"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
 	"git.enjoye.top/enjoydream/bianque/internal/service"
 	"git.enjoye.top/enjoydream/bianque/internal/skills"
+	"github.com/yi-nology/agent-harness/eventbus"
+	"github.com/yi-nology/agent-harness/netguard"
+	"github.com/yi-nology/agent-harness/pii"
+	"github.com/yi-nology/agent-harness/policy"
+	"github.com/yi-nology/agent-harness/ptc"
 	"gorm.io/gorm"
 
 	"github.com/cloudwego/eino/components/tool"
@@ -236,6 +237,16 @@ func setSemanticFaceRetry(set func() error, log logx.Logger) error {
 	return err
 }
 
+// embedPermanentRe 装配失败的**永久**形态（否决自愈重试）：413 超长校验与端点侧的
+// 512 tokens 上限。
+//
+// 413 只用 \b 词边界，**不要求邻接 http/status/code 上下文词**——这是本批反复踩过的
+// 同一个坑（isThrottled 曾因此漏判裸 429，被既有测试打红后回退）：网关/nginx 的标准
+// 写法是裸 `413 Request Entity Too Large`，没有任何上下文词，加了限制就漏判。词边界
+// 已足够拒掉「413 作为更长数字的一部分」（4138 tokens / 4130 行），那才是真实高频
+// 误伤源。此处是**否决项**，漏判方向 = 把永久失败当瞬态白重试一轮。
+var embedPermanentRe = regexp.MustCompile(`(?i)(?:\b413\b|payload too large|512 tokens)`)
+
 // isTransientEmbedErr 装配失败的瞬态判定：网络抖态（EOF/拒连/超时/重置）可自愈重试；
 // 其余（413 超长校验、维度/条数不符=端点或配置故障的确定性形态）不属瞬态。
 func isTransientEmbedErr(err error) bool {
@@ -243,7 +254,7 @@ func isTransientEmbedErr(err error) bool {
 		return false
 	}
 	msg := err.Error()
-	if strings.Contains(msg, "413") || strings.Contains(msg, "512 tokens") {
+	if embedPermanentRe.MatchString(msg) {
 		return false
 	}
 	for _, m := range []string{"EOF", "connection refused", "timeout", "i/o timeout", "connection reset", "Temporary"} {

@@ -21,8 +21,8 @@ import (
 	"sync"
 	"time"
 
-	"git.enjoye.top/enjoydream/agentkit/knowledge/rag"
 	"github.com/milvus-io/milvus-sdk-go/v2/client"
+	"github.com/oagentkit/rag"
 )
 
 func main() {

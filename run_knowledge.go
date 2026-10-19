@@ -15,9 +15,9 @@ import (
 	"sync"
 	"time"
 
-	"git.enjoye.top/enjoydream/agentkit/knowledge/rag"
-	"github.com/oekit/logx"
 	"github.com/cloudwego/eino/components/tool"
+	"github.com/oagentkit/rag"
+	"github.com/oekit/logx"
 
 	"git.enjoye.top/enjoydream/bianque/internal/conf"
 	"git.enjoye.top/enjoydream/bianque/internal/kbgroup"

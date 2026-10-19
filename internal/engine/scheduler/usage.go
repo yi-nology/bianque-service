@@ -4,11 +4,11 @@ import (
 	"context"
 	"time"
 
-	akllm "git.enjoye.top/enjoydream/agentkit/llm"
-	"git.enjoye.top/enjoydream/bianque/internal/engine/eventbus"
 	"git.enjoye.top/enjoydream/bianque/internal/llm"
 	"git.enjoye.top/enjoydream/bianque/internal/metrics"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
+	akllm "github.com/oagentkit/llm"
+	"github.com/yi-nology/agent-harness/eventbus"
 )
 
 // LLM 用量记账与计价（llm_usage 唯一出口）。
@@ -23,7 +23,7 @@ func (s *Scheduler) PublishUsage(rec llm.UsageRecord) {
 		"total_tokens": rec.TotalTokens, "cached_tokens": rec.CachedTokens,
 		"reasoning_tokens": rec.ReasoningTokens, "duration_ms": rec.DurationMS,
 	}
-	cost := s.priceOf(rec.Model, rec.PromptTokens, rec.CompletionTokens)
+	cost := s.ctxpack().priceOf(rec.Model, rec.PromptTokens, rec.CompletionTokens)
 	if cost > 0 {
 		payload["cost_usd"] = cost
 	}
@@ -43,14 +43,14 @@ func (s *Scheduler) PublishUsage(rec llm.UsageRecord) {
 		int64(rec.PromptTokens), int64(rec.CompletionTokens), cost); err != nil {
 		s.logf("会话用量累加失败: session=%s err=%v", rec.SessionID, err)
 	}
-	s.pub(rec.SessionID, rec.CaseID, rec.StepID, eventbus.EventLLMUsage, "info", payload)
+	s.publisher().pub(rec.SessionID, rec.CaseID, rec.StepID, eventbus.EventLLMUsage, "info", payload)
 }
 
 // priceOf 按模型名匹配定价表估算单次调用成本（USD；未配价返回 0，不阻塞记账）。
 // 匹配语义（精确→最长前缀回落）已下沉 agentkit/llm.PriceOf（v0.9.5）；此处只做 conf 类型转换。
-func (s *Scheduler) priceOf(model string, prompt, completion int) float64 {
-	pricing := make(map[string]akllm.Price, len(s.d().Pricing))
-	for name, p := range s.d().Pricing {
+func (cx *compactor) priceOf(model string, prompt, completion int) float64 {
+	pricing := make(map[string]akllm.Price, len(cx.d().Pricing))
+	for name, p := range cx.d().Pricing {
 		pricing[name] = akllm.Price{InputPerM: p.InputPerM, OutputPerM: p.OutputPerM}
 	}
 	return akllm.PriceOf(pricing, model, prompt, completion)

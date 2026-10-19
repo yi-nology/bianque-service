@@ -12,12 +12,12 @@ import (
 
 	einoschema "github.com/cloudwego/eino/schema"
 
-	agentkitllm "git.enjoye.top/enjoydream/agentkit/llm"
+	agentkitllm "github.com/oagentkit/llm"
 
 	"git.enjoye.top/enjoydream/bianque/internal/conf"
 	"git.enjoye.top/enjoydream/bianque/internal/llm"
-	"git.enjoye.top/enjoydream/bianque/internal/netguard"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
+	"github.com/yi-nology/agent-harness/netguard"
 )
 
 // ModelProfile 多模型档案（角色分档的载体）：Name 即 ID（不可改名，删除档案即摘除其密封密钥）。

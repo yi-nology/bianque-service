@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"git.enjoye.top/enjoydream/agentkit/knowledge/rag"
+	"github.com/oagentkit/rag"
 )
 
 func TestMilvusDialBounded(t *testing.T) {

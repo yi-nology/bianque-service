@@ -18,8 +18,8 @@ import (
 
 	einomodel "github.com/cloudwego/eino/components/model"
 
-	agentkitllm "git.enjoye.top/enjoydream/agentkit/llm"
 	"git.enjoye.top/enjoydream/bianque/internal/conf"
+	agentkitllm "github.com/oagentkit/llm"
 )
 
 // MockEnv 开关：置 "1" 时全链走 mock 桩（测试/演示，不花钱）。
@@ -193,7 +193,7 @@ func BuildRoleModelRouter(ctx context.Context, base conf.LLMConfig, fast, deep, 
 		if err != nil {
 			return nil, err
 		}
-		sm = NewRetryModel(sm, deep.Model)    // 429 退避（二百二十九）
+		sm = NewRetryModel(sm, deep.Model)                                       // 429 退避（二百二十九）
 		st.deep, st.deepName, st.deepWindow = sm, deep.Model, deep.ContextTokens // 会话级 thinking=on 直取（P2-4）
 		// 前缀注册（治理敏感/生成类 agent；数据化到 etc llm.strong_prefixes，空=内置默认）。
 		prefixes := base.StrongPrefixes

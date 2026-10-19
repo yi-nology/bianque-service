@@ -19,11 +19,14 @@ import (
 	"git.enjoye.top/enjoydream/bianque/internal/llm"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
-	ekiterrors "github.com/oekit/pkg/errors"
 	"github.com/cloudwego/eino/components/tool"
 	"github.com/cloudwego/eino/components/tool/utils"
 	"github.com/cloudwego/eino/schema"
+	"github.com/oagentkit/guardx/logredact"
+	ekiterrors "github.com/oekit/pkg/errors"
 	"gorm.io/gorm"
+
+	"github.com/yi-nology/agent-harness/pii"
 )
 
 const (
@@ -187,6 +190,33 @@ func validateMemoryInput(in *MemoryManualInput) error {
 	return nil
 }
 
+// redactMemoryText 记忆内容落库前的脱敏（凭据类 + 个人信息价值面两层）。
+//
+// # 为什么是**所有**写入路径的收口
+//
+// 记忆一旦落库就是**留存资产**：可导出、可复制、随会话终态长期驻留。
+// 本仓曾记录过一条真实缺陷（agent-memory 方案 §7.1）：会话终稿蒸馏出的
+// 断言与**逐字引用**原样落库，那条路径上没有任何脱敏接线。
+//
+// 逐个写入点加脱敏会漏——新加一条写入路径的人不会记得。所以收口在
+// 「构造事实卡」这个动作上：CreateManual / CreateFromEvent / promote 三条
+// 路径都经过它。
+//
+// # 为什么在 service 层而不是 repo 层
+//
+// 架构策略的 repo 模块 requires 不含 pii（repo 不得上溯业务面），
+// 而 service 已有 pii（告警、审计、工单三条出口面都在用）。
+//
+// # 脱敏与签名去重的先后
+//
+// **先脱敏再算签名**（签名由 repo 用落库的断言现算）。理由是签名的用途是
+// 对**存下来的事实**去重，而存下来的是脱敏后的文本。
+// 副作用是「两条断言只差一个密钥」时会被判成同一条——而那正是我们要的：
+// 差别只在我们要不存的密钥上，为它保留两条卡没有意义。
+func redactMemoryText(s string) string {
+	return pii.Redact(logredact.Redact(s))
+}
+
 // CreateManual 人工新建事实卡（created=false=同签名幂等命中旧行）。
 func (s *MemorySvc) CreateManual(ctx context.Context, in MemoryManualInput, creator string) (*model.MemoryAtom, bool, error) {
 	if err := validateMemoryInput(&in); err != nil {
@@ -194,7 +224,7 @@ func (s *MemorySvc) CreateManual(ctx context.Context, in MemoryManualInput, crea
 	}
 	atom := &model.MemoryAtom{
 		SubjectKind: in.SubjectKind, Subject: strings.ToLower(strings.TrimSpace(in.Subject)),
-		Assertion: in.Assertion, Quote: strings.TrimSpace(in.Quote),
+		Assertion: redactMemoryText(in.Assertion), Quote: redactMemoryText(strings.TrimSpace(in.Quote)),
 		Kind: in.Kind, Importance: in.Importance,
 		Status: model.MemoryAtomActive, CreatedBy: "user", TeamID: strings.TrimSpace(in.TeamID),
 	}
@@ -229,7 +259,7 @@ func (s *MemorySvc) CreateFromEvent(ctx context.Context, subjectKind, subject, a
 		assertion = string([]rune(assertion)[:memoryAssertMax])
 	}
 	atom := &model.MemoryAtom{
-		SubjectKind: subjectKind, Subject: subject, Assertion: assertion,
+		SubjectKind: subjectKind, Subject: subject, Assertion: redactMemoryText(assertion),
 		TeamID: strings.TrimSpace(teamID),
 		Kind:   "fact", Importance: "low",
 		Status: model.MemoryAtomNeedsReview, CreatedBy: "event",
@@ -435,7 +465,8 @@ func (s *MemorySvc) promote(ctx context.Context, kind, subject string, sess *mod
 		}
 		atom := &model.MemoryAtom{
 			SubjectKind: kind, Subject: subject,
-			Assertion: in.Assertion, Quote: in.Quote, Kind: in.Kind, Importance: in.Importance,
+			Assertion: redactMemoryText(in.Assertion), Quote: redactMemoryText(in.Quote),
+			Kind: in.Kind, Importance: in.Importance,
 			SourceCaseID: sess.CaseID, SourceSessionID: sess.SessionID,
 			Status: model.MemoryAtomActive, CreatedBy: "distill",
 		}

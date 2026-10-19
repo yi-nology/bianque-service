@@ -10,19 +10,19 @@ import (
 	"net"
 	"strings"
 
-	"github.com/oekit/logx"
 	"github.com/cloudwego/hertz/pkg/app"
+	"github.com/oekit/logx"
 	"gorm.io/gorm"
 
 	mw "github.com/oekit/middleware"
 	ekiterrors "github.com/oekit/pkg/errors"
 
-	"git.enjoye.top/enjoydream/agentkit/knowledge/rag"
+	"github.com/oagentkit/rag"
 
 	"git.enjoye.top/enjoydream/bianque/internal/auth"
-	"git.enjoye.top/enjoydream/bianque/internal/engine/eventbus"
 	"git.enjoye.top/enjoydream/bianque/internal/mcpclient"
 	"git.enjoye.top/enjoydream/bianque/internal/service"
+	"github.com/yi-nology/agent-harness/eventbus"
 )
 
 // Deps handler 依赖；main 启动时经 Init 注入（生成 router 只做路由接线）。

@@ -425,3 +425,53 @@ func TestDistillAuxBudgetExhausted(t *testing.T) {
 		t.Fatal("缺省应无闸（nil=不限）")
 	}
 }
+
+// 记忆落库前脱敏（方案 §7.1 记录的现存缺陷的清偿）。
+//
+// 记忆是**留存资产**：可导出、可复制、随会话终态长期驻留。
+// 曾经的现状是会话终稿蒸馏出的断言与逐字引用原样落库，那条路径上没有
+// 任何脱敏接线。本用例钉住「落库那一刻的内容已经被处置」。
+func TestMemoryRedactedBeforeStore(t *testing.T) {
+	db := newMemorySvcDB(t)
+	svc := NewMemorySvc(db, nil)
+
+	// 手机号（个人信息价值面）与 key= 形态（凭据类）各一处。
+	const phone = "13812345678"
+	in := MemoryManualInput{
+		SubjectKind: model.MemorySubjectHost,
+		Subject:     "web-01",
+		Assertion:   "联系人是 " + phone + "，配置项 token=abcdef1234567890",
+		Quote:       "原始引用 " + phone,
+		Kind:        "fact",
+		Importance:  "medium",
+	}
+	atom, created, err := svc.CreateManual(context.Background(), in, "tester")
+	if err != nil {
+		t.Fatalf("创建失败: %v", err)
+	}
+	if !created {
+		t.Fatal("应新建成功")
+	}
+	if strings.Contains(atom.Assertion, phone) {
+		t.Fatalf("**落库内容仍含明文手机号**: %q", atom.Assertion)
+	}
+	if strings.Contains(atom.Quote, phone) {
+		t.Fatalf("逐字引用仍含明文手机号: %q", atom.Quote)
+	}
+	if strings.Contains(atom.Assertion, "abcdef1234567890") {
+		t.Fatalf("落库内容仍含明文凭据: %q", atom.Assertion)
+	}
+	// 上下文不该被毁掉：语义词仍在，人还能认出这条说的是什么。
+	if !strings.Contains(atom.Assertion, "联系人") {
+		t.Fatalf("脱敏不该毁掉上下文: %q", atom.Assertion)
+	}
+
+	// 从库里再读一遍——落库那一刻就该是脱敏后的，读取路径不该靠内存态。
+	var stored model.MemoryAtom
+	if err := db.First(&stored, "id = ?", atom.ID).Error; err != nil {
+		t.Fatalf("读取失败: %v", err)
+	}
+	if strings.Contains(stored.Assertion, phone) {
+		t.Fatalf("库内仍存明文: %q", stored.Assertion)
+	}
+}

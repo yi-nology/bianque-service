@@ -348,7 +348,7 @@
 | 键 | 类型 | 说明 |
 |---|---|---|
 | `scheduler.artifacts_budget` | `int` | ArtifactsBudget 上游产物注入视图总预算（批次一百二十七，字节）：runner 组装把 artifacts 按分级摘要渲染进下游 prompt，超限从最旧报告起降级为单行（近的保全量）。 0=缺省 120KB；负=不限（不做总量降级，保留字段级截断）。 |
-| `scheduler.compact_threshold_tokens` | `int` | CompactThresholdTokens 跨轮压缩压力阈值（批次三十六）：摘要+近轮结论估算 token 超过才起【历史压缩】环节折叠（0=缺省 2200；负=压缩面整体关闭，行为=现状）。 估算口径为字符÷3、CJK×2（scheduler.EstimateTokens），非 provider 真值。 |
+| `scheduler.compact_threshold_tokens` | `int` | CompactThresholdTokens 跨轮压缩压力阈值（批次三十六）：摘要+近轮结论估算 token 超过才起【历史压缩】环节折叠（0=缺省 2200；负=压缩面整体关闭，行为=现状）。 估算口径为字符÷3、CJK×2（scheduler/compact.EstimateTokens），非 provider 真值。 |
 | `scheduler.context_window_tokens` | `int` | ContextWindowTokens 上下文窗口口径（批次二百八十七，请求压力计基线，dsh token-meter 对标）：0=缺省 128000；负=压力面整体关闭（构成条不带压力字段、 高水位告警与压缩预折叠闸不触发，存量行为）。平台级单值口径——会话选模各 模型窗口不同，v1 不按模型分档，按在用模型的最小窗口设保守值。 |
 | `scheduler.continuation_wall_clock` | `string` | ContinuationWallClock 续跑墙钟模式：per_turn（缺省，每轮独立计时=旧行为）\| shared（首轮起算共享 deadline，自动续跑轮沿用同一锚点，超时统一 timed_out）。 |
 | `scheduler.control_plane_leader` | `*bool` | ControlPlaneLeader 控制面 leader 门（多副本下只让 leader 跑**全局**控制面 作业：审批到期清扫 / 事件保留清扫 / 审计外发与清扫 / 定期在线评测 / 知识归档 兜底扫描）。选主复用实例心跳表（确定性、无协调、无新增状态面），见 internal/leader 与 docs/CONTROL_PLANE_LEADER.md。 nil=缺省开；false=全副本都跑（存量语义——控制面作业幂等，多跑只是浪费， 唯在线评测多跑会直接重复烧 LLM 配额）。 |

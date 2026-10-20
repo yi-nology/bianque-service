@@ -91,7 +91,7 @@ modules:
     managed: true
   - id: accesslog
     roots: [internal/accesslog]
-    requires: [auth, model, repo, ext:github.com/oekit] # 访问日志面
+    requires: [auth, model, repo, conf, ext:github.com/oekit] # 访问日志面
     owner: platform
     managed: true
   - id: llm

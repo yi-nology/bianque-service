@@ -1,11 +1,59 @@
-package scheduler
+// Package report 报告合并面：把多份专家报告合成一份（编排面三簇共用——
+// 编排流、通用顾问、结论合议各要合并自己的子报告）。
+//
+// 为什么独立成包而不是塞进 contract：contract 是**跨簇契约**（类型与窄接口，
+// 纯声明面，不放实现）；报告合并是**共享实现**（三簇调同一段算法）。
+// 放 contract 会破「contract 不放实现」这条规矩；复制到各簇则是三份实现漂移。
+//
+// 依赖面：只认 agent-harness 的 protocol（报告结构）——零内部依赖，leaf。
+package report
 
 import (
 	"fmt"
+	"sort"
 	"strings"
 
 	"github.com/yi-nology/agent-harness/protocol"
 )
+
+// RecStepsKey 建议标的的规范化指纹（步集排序拼接）：同型建议的步集全同视为同一标的
+// 共识；有异即视为潜在互斥交合议裁决——宁可多裁（fail-open 安全），不可漏裁。
+//
+// 下沉到本包的理由：报告合并（聚合）要用它做去重，而它原定义在裁决簇（judge.go）——
+// 那是「共享实现依赖上层」，方向反了。词汇归词汇包，裁决簇反过来引用它。
+func RecStepsKey(rec protocol.Rec) string {
+	steps := append([]string{}, rec.Steps.Std()...)
+	sort.Strings(steps)
+	return strings.Join(steps, "\n")
+}
+
+// StubMark 占位报告标记（该域专家为占位 stub）。
+const StubMark = "该域专家为占位 stub"
+
+// DegradedMark 失败/未确认标记（子环节调用失败时的结论前缀）。
+//
+// 下沉到本包的理由：降级占位报告（DegradedReport）与失败标记是一对词汇，
+// 且降级占位报告要读这个标记——两者同在报告域才不产生「共享实现依赖上层」。
+const DegradedMark = "该域 agent 失败/未确认"
+
+// DegradedReport 子环节失败的低置信占位（失败兜底：标注"该域 agent 失败/未确认"，不编造结论）。
+func DegradedReport(defName string, err error) protocol.Report {
+	return protocol.Report{
+		AgentName:  defName,
+		Domain:     "未知",
+		Symptom:    "检测对象：未知。该域 agent 调用失败/未确认。",
+		Conclusion: fmt.Sprintf("%s：%v", DegradedMark, err),
+		Evidence: []protocol.Evidence{{
+			Tool:           "runner",
+			Snippet:        fmt.Sprintf("degraded err=%v", err),
+			Interpretation: "失败兜底占位报告，不阻塞其余域聚合",
+		}},
+		Recommendation: &protocol.Rec{Action: protocol.ActionNone},
+		Confidence:     protocol.ConfidenceLow,
+		Summary:        "该域 agent 失败/未确认，已按失败兜底标注",
+		Scope:          "in",
+	}
+}
 
 // Aggregate N→1 聚合（PHASE1_PLAN §4.4/AGENTS 报告协议）：
 // evidence 透传合并下游条目（保留 snippet 原样、不二次提炼）；charts 同语义透传
@@ -36,13 +84,13 @@ func Aggregate(parentSlug string, reports []protocol.Report) (protocol.Report, s
 		// 结构化接力指令透传（批次一百二十七）：与 needs_followup 字符串同口径合并。
 		agg.Followups = append(agg.Followups, r.Followups...)
 		// charts 可视化附件透传（visualization 跟着证据走，改写=篡改采集数据）。
-		agg.Charts = mergeCharts(agg.Charts, r.Charts)
+		agg.Charts = MergeCharts(agg.Charts, r.Charts)
 		// executed_steps 汇总（含子 agent 自身 slug）。
 		agg.ExecutedSteps = append(agg.ExecutedSteps, r.ExecutedSteps...)
 		// 严重度只升不降（批次一百三十七）：子报告未评估（空）不拉低聚合面。
 		agg.Severity = protocol.MaxSeverity(agg.Severity, r.Severity)
 		// 受影响对象清单透传去重（批次一百三十七）。
-		agg.ImpactScopes = mergeStringListDedup(agg.ImpactScopes, r.ImpactScopes)
+		agg.ImpactScopes = MergeStringListDedup(agg.ImpactScopes, r.ImpactScopes)
 		if r.Conclusion != "" {
 			conclusions = append(conclusions, fmt.Sprintf("[%s] %s", r.AgentName, r.Conclusion))
 		}
@@ -53,7 +101,7 @@ func Aggregate(parentSlug string, reports []protocol.Report) (protocol.Report, s
 			summaries = append(summaries, r.Summary)
 		}
 		if r.Risk != "" {
-			agg.Risk = joinNonEmpty(agg.Risk, r.Risk, "；")
+			agg.Risk = JoinNonEmpty(agg.Risk, r.Risk, "；")
 		}
 		if rank[r.Confidence] < rank[agg.Confidence] {
 			agg.Confidence = r.Confidence
@@ -69,10 +117,10 @@ func Aggregate(parentSlug string, reports []protocol.Report) (protocol.Report, s
 			agg.Rollback = r.Rollback
 			agg.RollbackSteps = r.RollbackSteps
 			recSource = r.AgentName // 合议否决判据的追踪目标（spec §4）
-			carriedKey = recStepsKey(cp)
+			carriedKey = RecStepsKey(cp)
 		}
 	}
-	preserveDroppedRecs(&agg, reports, recSource, carriedKey)
+	PreserveDroppedRecs(&agg, reports, recSource, carriedKey)
 	// 证据编号兜底（批次一百三十七）：逐子报告补挂后理论无缺号，这里防未来旁路路径
 	//（直接塞 agg.Evidence 的新代码）——已挂号的条目原样保留，编号全程稳定。
 	protocol.AssignEvidenceIDs(&agg)
@@ -83,7 +131,7 @@ func Aggregate(parentSlug string, reports []protocol.Report) (protocol.Report, s
 }
 
 // mergeStringListDedup 清单字段保序去重合并（impact_scopes 聚合语义：透传不改写条目）。
-func mergeStringListDedup(base, extra protocol.StringList) protocol.StringList {
+func MergeStringListDedup(base, extra protocol.StringList) protocol.StringList {
 	if len(extra) == 0 {
 		return base
 	}
@@ -108,7 +156,7 @@ func mergeStringListDedup(base, extra protocol.StringList) protocol.StringList {
 // （recStepsKey 异）的执行建议逐份写 Followup+needs_followup 双写（批次一百二十七
 // 双写纪律），注入视图/合议/方案环节/终报跟进栏均可见；步集同源=同标的共识，不写
 // （防噪音）。recSource 为空（无可执行建议被聚合采纳）不写。
-func preserveDroppedRecs(agg *protocol.Report, reports []protocol.Report, recSource, carriedKey string) {
+func PreserveDroppedRecs(agg *protocol.Report, reports []protocol.Report, recSource, carriedKey string) {
 	if recSource == "" || carriedKey == "" {
 		return
 	}
@@ -120,7 +168,7 @@ func preserveDroppedRecs(agg *protocol.Report, reports []protocol.Report, recSou
 		if rec == nil || rec.Action == "" || rec.Action == protocol.ActionNone || !rec.RequiresApproval {
 			continue
 		}
-		if recStepsKey(*rec) == carriedKey {
+		if RecStepsKey(*rec) == carriedKey {
 			continue // 同标的共识
 		}
 		what := fmt.Sprintf("执行建议未入聚合载体（action=%s，%d 步）", rec.Action, len(rec.Steps.Std()))
@@ -133,7 +181,7 @@ func preserveDroppedRecs(agg *protocol.Report, reports []protocol.Report, recSou
 	}
 }
 
-func joinNonEmpty(a, b, sep string) string {
+func JoinNonEmpty(a, b, sep string) string {
 	if a == "" {
 		return b
 	}
@@ -145,7 +193,7 @@ func joinNonEmpty(a, b, sep string) string {
 
 // mergeCharts 可视化附件透传合并：Type+Title 去重（无标题不判重）、总量上限防刷屏。
 // charts 是锦上添花的展示字段——聚合/合议只做忠实承载，绝不改写子报告的图数据。
-func mergeCharts(base []protocol.ChartSpec, extra ...[]protocol.ChartSpec) []protocol.ChartSpec {
+func MergeCharts(base []protocol.ChartSpec, extra ...[]protocol.ChartSpec) []protocol.ChartSpec {
 	const chartCap = 8
 	out := base
 	seen := make(map[string]bool, len(base))
@@ -178,7 +226,7 @@ func StubReport(defName, domain string) protocol.Report {
 		AgentName:  defName,
 		Domain:     domain,
 		Symptom:    "检测对象：未知。占位专家（stub）——本域诊断能力 Phase② 上线。",
-		Conclusion: stubMark + "，未产出真实结论",
+		Conclusion: StubMark + "，未产出真实结论",
 		Evidence: []protocol.Evidence{{
 			Tool:           "stub",
 			Snippet:        "stub confidence=low domain=" + domain,

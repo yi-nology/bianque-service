@@ -12,6 +12,7 @@ package scheduler
 // 外部调用面零改动：调度器外部消费方（run.go / service 层 / 控制台）仍看到
 // scheduler.Deps / scheduler.Decision / scheduler.NewIntentRouter 等原名。
 import (
+	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/adjudicate"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/intent"
 )
@@ -104,6 +105,13 @@ var DecisionTrack = contract.DecisionTrack
 
 // withSlot 槽位写入（契约单源在 contract 包）。
 var withSlot = contract.WithSlot
+
+// 裁决面词汇再导出（裁决簇已独立成包；外部测试与编排面仍按原名引用——
+// 门面只做再导出，裁决实现不外泄）。
+const (
+	JudgeSlug      = adjudicate.JudgeSlug
+	FlowFaultChain = adjudicate.FlowFaultChain
+)
 
 // 意图路由面再导出（路由实现已独立成 intent 包；本包只保留门面名）。
 type (

@@ -9,6 +9,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/adjudicate"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
 	"runtime/debug"
 	"strings"
@@ -17,6 +18,7 @@ import (
 
 	"git.enjoye.top/enjoydream/bianque/internal/agents"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/executors"
+	rpt "git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/report"
 	"git.enjoye.top/enjoydream/bianque/internal/metrics"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
@@ -72,7 +74,7 @@ func (e *flowEngine) execChainSteps(ctx context.Context, sess *model.Session, to
 			}
 			rep := e.runToolNode(ctx, sess, topID, st, node, path)
 			st.Append(rep)
-			if !isPlaceholder(*rep) { // 失败降级占位不作续跑进度（deny-by-default）
+			if !adjudicate.IsPlaceholder(*rep) { // 失败降级占位不作续跑进度（deny-by-default）
 				e.recordChainResume(sess, st, path, node.Tool, rep)
 			}
 		case "condition":
@@ -91,7 +93,7 @@ func (e *flowEngine) execChainSteps(ctx context.Context, sess *model.Session, to
 		case "notify":
 			e.runNotifyNode(ctx, sess, topID, st, node, path)
 		default: // 校验层已拦；防御兜底按降级记
-			dr := degradedReport(st.ChainSlug, fmt.Errorf("未知节点类型 %q", node.Type))
+			dr := rpt.DegradedReport(st.ChainSlug, fmt.Errorf("未知节点类型 %q", node.Type))
 			st.Append(&dr)
 		}
 	}
@@ -122,7 +124,7 @@ func (e *flowEngine) runAgentNode(ctx context.Context, sess *model.Session, topI
 	e.pubChainNode(sess, st, path, "agent", "running", pubExtra)
 	_, rep, err := e.RunAgentStep(ctx, sess, topID, st.NextSeq(), st.ChainSlug, node.Agent, "readonly", instruction, 2, arts, contract.WithPinnedSkills(pinned))
 	if err != nil || rep == nil {
-		dr := degradedReport(node.Agent, fmt.Errorf("%s: %v", degradedWhy, err))
+		dr := rpt.DegradedReport(node.Agent, fmt.Errorf("%s: %v", degradedWhy, err))
 		st.Append(&dr)
 		e.pubChainNode(sess, st, path, "agent", "failed", nil)
 		metrics.ObserveChainNode("agent", "degraded")
@@ -212,7 +214,7 @@ func (e *flowEngine) runExecuteNode(ctx context.Context, sess *model.Session, to
 		e.pubChainNode(sess, st, path, "execute", "blocked", nil)
 		e.c.Publisher().StepFinished(sess.SessionID, sess.CaseID, stepID, st.ChainSlug, stepSkipped)
 		metrics.ObserveChainNode("execute", "blocked")
-		dr := degradedReport(st.ChainSlug, fmt.Errorf("预置处置被拦: %s", reason))
+		dr := rpt.DegradedReport(st.ChainSlug, fmt.Errorf("预置处置被拦: %s", reason))
 		st.Append(&dr)
 	}
 	// 总闸：平台不开闸，模板写了也不跑（观测有损原则——降级留痕，链继续）。
@@ -298,7 +300,7 @@ func (e *flowEngine) runParallelNode(ctx context.Context, sess *model.Session, t
 		defer func() {
 			if r := recover(); r != nil {
 				e.c.logf("chain=%s 并行分支 %d panic 就地收敛: %v\n%s", st.ChainSlug, i, r, debug.Stack())
-				out = append(out, degradedReport(chainBranchSlug(br, i),
+				out = append(out, rpt.DegradedReport(chainBranchSlug(br, i),
 					fmt.Errorf("并行分支 panic: %v", r)))
 			}
 		}()

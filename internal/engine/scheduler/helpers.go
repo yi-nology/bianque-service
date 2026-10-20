@@ -159,25 +159,6 @@ func RiskLevel(plan *protocol.Report) int {
 // riskLevel 内部别名（调度器本地使用）。
 func riskLevel(plan *protocol.Report) int { return RiskLevel(plan) }
 
-// degradedReport 子环节失败的低置信占位（失败兜底：标注"该域 agent 失败/未确认"，不编造结论）。
-func degradedReport(defName string, err error) protocol.Report {
-	return protocol.Report{
-		AgentName:  defName,
-		Domain:     "未知",
-		Symptom:    "检测对象：未知。该域 agent 调用失败/未确认。",
-		Conclusion: fmt.Sprintf("%s：%v", degradedMark, err),
-		Evidence: []protocol.Evidence{{
-			Tool:           "runner",
-			Snippet:        fmt.Sprintf("degraded err=%v", err),
-			Interpretation: "失败兜底占位报告，不阻塞其余域聚合",
-		}},
-		Recommendation: &protocol.Rec{Action: protocol.ActionNone},
-		Confidence:     protocol.ConfidenceLow,
-		Summary:        "该域 agent 失败/未确认，已按失败兜底标注",
-		Scope:          "in",
-	}
-}
-
 // interruptedCauseText 编排 ctx 中止原因的人话（P1-3 中断占位）。
 func interruptedCauseText(ctx context.Context) string {
 	return interruptedCauseTextCause(context.Cause(ctx))

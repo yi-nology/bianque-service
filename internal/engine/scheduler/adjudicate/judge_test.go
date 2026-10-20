@@ -1,7 +1,8 @@
-package scheduler
+package adjudicate
 
 import (
 	"errors"
+	rpt "git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/report"
 	"os"
 	"strings"
 	"testing"
@@ -84,7 +85,7 @@ func TestJudgeReasonTruthTable(t *testing.T) {
 		}()},
 	}
 	for _, c := range cases {
-		got, hit := judgeReason(c.in)
+		got, hit := JudgeReason(c.in)
 		if got != c.want || hit != c.hit {
 			t.Fatalf("%s: want (%s,%v) got (%s,%v)", c.name, c.want, c.hit, got, hit)
 		}
@@ -92,12 +93,12 @@ func TestJudgeReasonTruthTable(t *testing.T) {
 }
 
 func TestJudgeReasonExcludesPlaceholder(t *testing.T) {
-	degraded := degradedReport("specialists/memory-analysis", errFake)
-	valid := validReports([]protocol.Report{degraded, rep("a", protocol.ConfidenceHigh, "")})
+	degraded := rpt.DegradedReport("specialists/memory-analysis", errFake)
+	valid := ValidReports([]protocol.Report{degraded, rep("a", protocol.ConfidenceHigh, "")})
 	if len(valid) != 1 {
 		t.Fatalf("占位报告必须被排除: %+v", valid)
 	}
-	if _, hit := judgeReason(valid); hit {
+	if _, hit := JudgeReason(valid); hit {
 		t.Fatal("仅剩单有效源不应触发")
 	}
 }
@@ -110,7 +111,7 @@ func TestClipForJudge(t *testing.T) {
 	for i := 0; i < 12; i++ {
 		big.ExecutedSteps = append(big.ExecutedSteps, "workflow/x")
 	}
-	out := clipForJudge([]protocol.Report{rep("b", protocol.ConfidenceHigh, ""), big}, 8)
+	out := ClipForJudge([]protocol.Report{rep("b", protocol.ConfidenceHigh, ""), big}, 8)
 	if len(out) != 2 {
 		t.Fatalf("报告数应保留: %d", len(out))
 	}
@@ -135,7 +136,7 @@ func TestApplyCalibrationClampAndBasis(t *testing.T) {
 		Verdicts: protocol.Verdicts{
 			{Agent: "low-agent", Stance: protocol.VerdictAdopt},
 			{Agent: "high-agent", Stance: protocol.VerdictAdopt}}}
-	delta, clamp := applyCalibration(judge, valid)
+	delta, clamp := ApplyCalibration(judge, valid)
 	if judge.Confidence != protocol.ConfidenceMedium || !strings.Contains(judge.Summary, "钳制") {
 		t.Fatalf("超限上调必须钳到 medium+注记: %s %s", judge.Confidence, judge.Summary)
 	}
@@ -149,13 +150,13 @@ func TestApplyCalibrationClampAndBasis(t *testing.T) {
 	noSignal := rep("low-agent", protocol.ConfidenceLow, "")
 	judge2 := &protocol.Report{Confidence: protocol.ConfidenceMedium,
 		Verdicts: protocol.Verdicts{{Agent: "low-agent", Stance: protocol.VerdictAdopt}}}
-	if d, c := applyCalibration(judge2, []protocol.Report{noSignal, highRep}); judge2.Confidence != protocol.ConfidenceLow || d != 0 || c != "clamped_no_signal" {
+	if d, c := ApplyCalibration(judge2, []protocol.Report{noSignal, highRep}); judge2.Confidence != protocol.ConfidenceLow || d != 0 || c != "clamped_no_signal" {
 		t.Fatalf("无诚实信号依据的上调必须回退: %s d=%d clamp=%q", judge2.Confidence, d, c)
 	}
 	// 未钳制路径：clamp 为空串（verdict_judged 事件 calibration 字段省略语义）。
 	judge3 := &protocol.Report{Confidence: protocol.ConfidenceLow,
 		Verdicts: protocol.Verdicts{{Agent: "low-agent", Stance: protocol.VerdictAdopt}}}
-	if _, c := applyCalibration(judge3, []protocol.Report{rep("low-agent", protocol.ConfidenceLow, "")}); c != "" {
+	if _, c := ApplyCalibration(judge3, []protocol.Report{rep("low-agent", protocol.ConfidenceLow, "")}); c != "" {
 		t.Fatalf("未钳制时 clamp 应为空: %q", c)
 	}
 }
@@ -164,12 +165,12 @@ func TestApplyDisputeCap(t *testing.T) {
 	judge := &protocol.Report{Verdicts: protocol.Verdicts{
 		{Agent: "specialists/io-analysis", Stance: protocol.VerdictDispute}}}
 	final := &protocol.Report{Confidence: protocol.ConfidenceHigh}
-	applyDisputeCap(final, judge, "specialists/io-analysis")
+	ApplyDisputeCap(final, judge, "specialists/io-analysis")
 	if final.Confidence != protocol.ConfidenceMedium {
 		t.Fatalf("dispute 来源必须钳 ≤ medium: %s", final.Confidence)
 	}
 	final2 := &protocol.Report{Confidence: protocol.ConfidenceHigh}
-	applyDisputeCap(final2, judge, "other-agent")
+	ApplyDisputeCap(final2, judge, "other-agent")
 	if final2.Confidence != protocol.ConfidenceHigh {
 		t.Fatal("非 dispute 来源不得钳制")
 	}
@@ -179,13 +180,13 @@ func TestStanceAndGate(t *testing.T) {
 	judge := &protocol.Report{Verdicts: protocol.Verdicts{
 		{Agent: "specialists/io-analysis", Stance: protocol.VerdictReject, Reason: "与证据冲突"},
 		{Agent: "specialists/memory-analysis", Stance: protocol.VerdictDispute}}}
-	if !judgeBlocksAutoExec(judge, "specialists/io-analysis") {
+	if !JudgeBlocksAutoExec(judge, "specialists/io-analysis") {
 		t.Fatal("reject 来源必须阻塞自动执行")
 	}
-	if judgeBlocksAutoExec(judge, "specialists/memory-analysis") {
+	if JudgeBlocksAutoExec(judge, "specialists/memory-analysis") {
 		t.Fatal("dispute 不得阻塞")
 	}
-	if judgeBlocksAutoExec(nil, "x") || stanceOn(nil, "x") != "" {
+	if JudgeBlocksAutoExec(nil, "x") || StanceOn(nil, "x") != "" {
 		t.Fatal("judge=nil 必须 fail-open（不阻塞、无 stance）")
 	}
 }
@@ -195,14 +196,14 @@ func TestMergeJudge(t *testing.T) {
 		Conclusion: "拼接结论", Evidence: []protocol.Evidence{{Tool: "t"}}, ExecutedSteps: protocol.StringList{"workflow/a"}}
 	judge := &protocol.Report{AgentName: JudgeSlug, Conclusion: "综合定论", Confidence: protocol.ConfidenceMedium,
 		Evidence: []protocol.Evidence{{Tool: "j"}}}
-	got := mergeJudge(judge, orig)
+	got := MergeJudge(judge, orig)
 	if got.AgentName != JudgeSlug || got.Conclusion != "综合定论" || got.Symptom != "检测对象：h。" {
 		t.Fatalf("结论/置信度以合议为准、symptom 透传: %+v", got)
 	}
 	if len(got.Evidence) != 2 || len(got.ExecutedSteps) != 1 {
 		t.Fatalf("evidence/executed_steps 须合并: %+v", got)
 	}
-	if mergeJudge(nil, orig) == orig {
+	if MergeJudge(nil, orig) == orig {
 		t.Fatal("judge=nil 应返回拷贝而非原指针")
 	}
 }
@@ -214,13 +215,13 @@ func TestMergeJudgeRecommendationOwnership(t *testing.T) {
 	origRec := &protocol.Rec{Action: protocol.ActionKillAndRestart, RequiresApproval: true, RequiresExecution: true}
 
 	// ① 合议带建议 + orig 无 → out 无建议（越权输出不得直达最终报告）。
-	got := mergeJudge(&protocol.Report{Confidence: protocol.ConfidenceLow, Recommendation: judgeRec, RequestType: "restart"},
+	got := MergeJudge(&protocol.Report{Confidence: protocol.ConfidenceLow, Recommendation: judgeRec, RequestType: "restart"},
 		&protocol.Report{Confidence: protocol.ConfidenceLow})
 	if got.Recommendation != nil || got.RequestType != "" {
 		t.Fatalf("合议自产建议必须被剥离: %+v", got.Recommendation)
 	}
 	// ② 合议带建议 + orig 带 → orig 的胜（执行侧建议不被合议覆盖）。
-	got = mergeJudge(&protocol.Report{Recommendation: judgeRec, RequestType: "tune"},
+	got = MergeJudge(&protocol.Report{Recommendation: judgeRec, RequestType: "tune"},
 		&protocol.Report{Recommendation: origRec, RequestType: "restart", Rollback: "回退方案", RollbackSteps: protocol.StringList{"workflow/rollback"}})
 	if got.Recommendation == nil || got.Recommendation.Action != protocol.ActionKillAndRestart {
 		t.Fatalf("orig 建议必须胜出: %+v", got.Recommendation)
@@ -229,12 +230,12 @@ func TestMergeJudgeRecommendationOwnership(t *testing.T) {
 		t.Fatalf("request_type/rollback 照旧从 orig 拷: rt=%s rb=%s rbs=%v", got.RequestType, got.Rollback, got.RollbackSteps)
 	}
 	// ③ 合议无建议 + orig 带 → orig 的胜（原有透传语义保持）。
-	got = mergeJudge(&protocol.Report{}, &protocol.Report{Recommendation: origRec, RequestType: "restart"})
+	got = MergeJudge(&protocol.Report{}, &protocol.Report{Recommendation: origRec, RequestType: "restart"})
 	if got.Recommendation == nil || got.Recommendation.Action != protocol.ActionKillAndRestart || got.RequestType != "restart" {
 		t.Fatalf("orig 建议透传不得回归: %+v rt=%s", got.Recommendation, got.RequestType)
 	}
 	// judge=nil fail-open：orig 建议原样保留。
-	if cp := mergeJudge(nil, &protocol.Report{Recommendation: origRec}); cp.Recommendation != origRec {
+	if cp := MergeJudge(nil, &protocol.Report{Recommendation: origRec}); cp.Recommendation != origRec {
 		t.Fatalf("judge=nil 浅拷贝应保留 orig 建议: %+v", cp.Recommendation)
 	}
 }
@@ -248,12 +249,12 @@ func TestMergeJudgeChartsPassthrough(t *testing.T) {
 		{Type: "pie", Title: "磁盘用量分布"},  // 同名：去重
 		{Type: "topo", Title: "故障传播路径"}, // 异名：保留
 	}}
-	out := mergeJudge(judge, orig)
+	out := MergeJudge(judge, orig)
 	if len(out.Charts) != 2 || out.Charts[0].Title != "磁盘用量分布" || out.Charts[1].Type != "topo" {
 		t.Fatalf("charts 应 orig+judge 去重合并: %+v", out.Charts)
 	}
 	// judge 为 nil：原样返回 orig（charts 保留）。
-	out2 := mergeJudge(nil, orig)
+	out2 := MergeJudge(nil, orig)
 	if len(out2.Charts) != 1 {
 		t.Fatalf("judge=nil 应原样透传: %+v", out2.Charts)
 	}
@@ -264,11 +265,11 @@ func TestMergeJudgeChartsPassthrough(t *testing.T) {
 func TestMergeJudgeFollowupsPassthrough(t *testing.T) {
 	orig := &protocol.Report{Followups: []protocol.Followup{{By: "specialists/a", What: "子报告待办"}}}
 	judge := &protocol.Report{Followups: []protocol.Followup{{By: JudgeSlug, What: "合议待办"}}}
-	out := mergeJudge(judge, orig)
+	out := MergeJudge(judge, orig)
 	if len(out.Followups) != 2 || out.Followups[0].By != "specialists/a" || out.Followups[1].By != JudgeSlug {
 		t.Fatalf("followups 应 orig+judge 合并: %+v", out.Followups)
 	}
-	if cp := mergeJudge(nil, orig); len(cp.Followups) != 1 {
+	if cp := MergeJudge(nil, orig); len(cp.Followups) != 1 {
 		t.Fatalf("judge=nil 应浅拷保留: %+v", cp.Followups)
 	}
 }
@@ -276,14 +277,14 @@ func TestMergeJudgeFollowupsPassthrough(t *testing.T) {
 // 批次一百二十八：裁剪丢弃必须显式告知（「全部专家报告」声称与静默缺份的矛盾）。
 func TestJudgeInstructionClipNote(t *testing.T) {
 	reps := []protocol.Report{rep("a", protocol.ConfidenceHigh, ""), rep("b", protocol.ConfidenceHigh, "")}
-	full := judgeInstruction("诉求", reps, 2)
+	full := JudgeInstruction("诉求", reps, 2)
 	if strings.Contains(full, "未纳入") {
 		t.Fatalf("无裁剪不得出现丢弃注记: %s", full)
 	}
 	if !strings.HasPrefix(full, "【结论合议】") {
 		t.Fatal("【结论合议】嗅探标记不得改动")
 	}
-	clipped := judgeInstruction("诉求", reps[:1], 2)
+	clipped := JudgeInstruction("诉求", reps[:1], 2)
 	if !strings.Contains(clipped, "另有 1 份报告未纳入") || !strings.Contains(clipped, "仅限下发的 1 份") {
 		t.Fatalf("裁剪丢弃数必须显式告知: %s", clipped)
 	}
@@ -292,10 +293,10 @@ func TestJudgeInstructionClipNote(t *testing.T) {
 // 批次一百二十八：verdicts 覆盖校验——漏裁可检出，补记条目带引擎来源标注。
 func TestUncoveredSlugs(t *testing.T) {
 	valid := []protocol.Report{rep("a", protocol.ConfidenceHigh, ""), rep("b", protocol.ConfidenceMedium, ""), rep("c", protocol.ConfidenceLow, "")}
-	if got := uncoveredSlugs(valid, protocol.Verdicts{{Agent: "a", Stance: protocol.VerdictAdopt}}); len(got) != 2 || got[0] != "b" || got[1] != "c" {
+	if got := UncoveredSlugs(valid, protocol.Verdicts{{Agent: "a", Stance: protocol.VerdictAdopt}}); len(got) != 2 || got[0] != "b" || got[1] != "c" {
 		t.Fatalf("漏裁报告应全数检出: %v", got)
 	}
-	if got := uncoveredSlugs(valid, protocol.Verdicts{{Agent: "a", Stance: protocol.VerdictAdopt}, {Agent: "b", Stance: protocol.VerdictDispute}, {Agent: "c", Stance: protocol.VerdictReject}}); len(got) != 0 {
+	if got := UncoveredSlugs(valid, protocol.Verdicts{{Agent: "a", Stance: protocol.VerdictAdopt}, {Agent: "b", Stance: protocol.VerdictDispute}, {Agent: "c", Stance: protocol.VerdictReject}}); len(got) != 0 {
 		t.Fatalf("全覆盖应零漏裁: %v", got)
 	}
 }
@@ -310,25 +311,25 @@ func TestJudgeEndorsedSlug(t *testing.T) {
 	}
 	disputeJudge := &protocol.Report{Verdicts: protocol.Verdicts{
 		{Agent: "a", Stance: protocol.VerdictDispute}, {Agent: "b", Stance: protocol.VerdictAdopt}, {Agent: "c", Stance: protocol.VerdictAdopt}}}
-	if got := judgeEndorsedSlug(disputeJudge, recReports, "a"); got != "b" {
+	if got := JudgeEndorsedSlug(disputeJudge, recReports, "a"); got != "b" {
 		t.Fatalf("dispute 来源+唯一带建议被采信者应选边: %q", got)
 	}
 	rejectJudge := &protocol.Report{Verdicts: protocol.Verdicts{
 		{Agent: "a", Stance: protocol.VerdictReject}, {Agent: "b", Stance: protocol.VerdictAdopt}}}
-	if got := judgeEndorsedSlug(rejectJudge, recReports, "a"); got != "" {
+	if got := JudgeEndorsedSlug(rejectJudge, recReports, "a"); got != "" {
 		t.Fatalf("reject 来源不得选边（阻塞牙齿不被中和）: %q", got)
 	}
 	// 两份被采信带建议报告并存=裁决不自洽，保守不选。
 	twoAdoptRecs := append(append([]protocol.Report{}, recReports...), rep("d", protocol.ConfidenceHigh, protocol.ActionTune))
 	twoJudge := &protocol.Report{Verdicts: protocol.Verdicts{
 		{Agent: "a", Stance: protocol.VerdictDispute}, {Agent: "b", Stance: protocol.VerdictAdopt}, {Agent: "d", Stance: protocol.VerdictAdopt}}}
-	if got := judgeEndorsedSlug(twoJudge, twoAdoptRecs, "a"); got != "" {
+	if got := JudgeEndorsedSlug(twoJudge, twoAdoptRecs, "a"); got != "" {
 		t.Fatalf("两份被采信建议并存不得选边: %q", got)
 	}
 	// 被采信方无执行建议：不构成选边候选。
 	noRecJudge := &protocol.Report{Verdicts: protocol.Verdicts{
 		{Agent: "a", Stance: protocol.VerdictDispute}, {Agent: "c", Stance: protocol.VerdictAdopt}}}
-	if got := judgeEndorsedSlug(noRecJudge, recReports, "a"); got != "" {
+	if got := JudgeEndorsedSlug(noRecJudge, recReports, "a"); got != "" {
 		t.Fatalf("被采信方无建议不得选边: %q", got)
 	}
 	// 合议自身永不入候选（批次一百三十一防御补口）：合议越权自产建议+verdicts 对自身
@@ -338,13 +339,13 @@ func TestJudgeEndorsedSlug(t *testing.T) {
 	selfReports := append(append([]protocol.Report{}, recReports...), *selfRec)
 	selfJudge := &protocol.Report{Verdicts: protocol.Verdicts{
 		{Agent: "a", Stance: protocol.VerdictDispute}, {Agent: JudgeSlug, Stance: protocol.VerdictAdopt}}}
-	if got := judgeEndorsedSlug(selfJudge, selfReports, "a"); got != "" {
+	if got := JudgeEndorsedSlug(selfJudge, selfReports, "a"); got != "" {
 		t.Fatalf("合议自身不得成为选边候选: %q", got)
 	}
-	if got := judgeEndorsedSlug(disputeJudge, recReports, ""); got != "" {
+	if got := JudgeEndorsedSlug(disputeJudge, recReports, ""); got != "" {
 		t.Fatalf("recSource 为空（无执行建议链路）不得选边: %q", got)
 	}
-	if got := judgeEndorsedSlug(nil, recReports, "a"); got != "" {
+	if got := JudgeEndorsedSlug(nil, recReports, "a"); got != "" {
 		t.Fatalf("judge=nil fail-open 不得选边: %q", got)
 	}
 }
@@ -352,20 +353,20 @@ func TestJudgeEndorsedSlug(t *testing.T) {
 // 批次一百三十一：三处口径漂移守门（批次一百二十七模板变量守门同型先例）——「只读
 // 复核合法化」口径在引擎指令与 seed persona 两处必须同步存在，改一边忘一边在此炸。
 func TestVerdictJudgeScopeConsistency(t *testing.T) {
-	instruction := judgeInstruction("诉求", []protocol.Report{rep("a", protocol.ConfidenceHigh, "")}, 1)
+	instruction := JudgeInstruction("诉求", []protocol.Report{rep("a", protocol.ConfidenceHigh, "")}, 1)
 	for _, want := range []string{"只读复核", "不重新诊断", "不产出新方案", "不修改任何建议"} {
 		if !strings.Contains(instruction, want) {
 			t.Fatalf("合议指令缺口径关键词 %q: %s", want, instruction)
 		}
 	}
-	persona, err := os.ReadFile("../../agents/seed/_shared/prompts/verdict-judge.md")
+	persona, err := os.ReadFile("../../../agents/seed/_shared/prompts/verdict-judge.md")
 	if err != nil {
 		t.Fatalf("seed persona 读取失败: %v", err)
 	}
 	p := string(persona)
 	for _, want := range []string{"只读复核边界", "只读复核", "不重新诊断", "不产出执行方案"} {
 		if !strings.Contains(p, want) {
-			t.Fatalf("seed persona 缺口径关键词 %q（与 judgeInstruction 同步维护）", want)
+			t.Fatalf("seed persona 缺口径关键词 %q（与 JudgeInstruction 同步维护）", want)
 		}
 	}
 	// 防线兜底句仍在：注入防线不得被口径改写挤掉。
@@ -388,7 +389,7 @@ func TestApplyJudgeEndorsement(t *testing.T) {
 	judge := &protocol.Report{Verdicts: protocol.Verdicts{
 		{Agent: "workflow/fault-diagnosis", Stance: protocol.VerdictDispute, Reason: "依据不足"},
 		{Agent: "b", Stance: protocol.VerdictAdopt, Reason: "证据自洽"}}}
-	got := applyJudgeEndorsement(&agg, judge, reports, "workflow/fault-diagnosis")
+	got := ApplyJudgeEndorsement(&agg, judge, reports, "workflow/fault-diagnosis")
 	if got != "b" {
 		t.Fatalf("recSource 应更新为被采信方: %q", got)
 	}
@@ -407,7 +408,7 @@ func TestApplyJudgeEndorsement(t *testing.T) {
 	// 无候选：逐字节原样。
 	agg2 := rep("agg", protocol.ConfidenceHigh, protocol.ActionTune)
 	origRec := *agg2.Recommendation
-	got2 := applyJudgeEndorsement(&agg2, judge, reports, "agg")
+	got2 := ApplyJudgeEndorsement(&agg2, judge, reports, "agg")
 	if got2 != "agg" || agg2.Recommendation.Action != origRec.Action || len(agg2.Followups) != 0 {
 		t.Fatalf("无候选应原样返回: %q %+v", got2, agg2)
 	}
@@ -426,7 +427,7 @@ func TestMergeJudgeSeverityOwnership(t *testing.T) {
 		Severity:     protocol.SeverityCritical,
 		ImpactScopes: protocol.StringList{"judge-fabricated"},
 	}
-	out := mergeJudge(judge, orig)
+	out := MergeJudge(judge, orig)
 	if out.Severity != protocol.SeverityHigh {
 		t.Fatalf("severity 应以 orig 为准: %q", out.Severity)
 	}
@@ -440,19 +441,19 @@ func TestApplyDisputeCapSeverity(t *testing.T) {
 	judge := &protocol.Report{AgentName: "workflow/verdict-judge",
 		Verdicts: protocol.Verdicts{{Agent: "a", Stance: protocol.VerdictDispute}}}
 	final := &protocol.Report{Confidence: protocol.ConfidenceHigh, Severity: protocol.SeverityCritical}
-	applyDisputeCap(final, judge, "a")
+	ApplyDisputeCap(final, judge, "a")
 	if final.Confidence != protocol.ConfidenceMedium || final.Severity != protocol.SeverityMedium {
 		t.Fatalf("dispute 应双钳 ≤medium: conf=%s sev=%s", final.Confidence, final.Severity)
 	}
 	untouched := &protocol.Report{Confidence: protocol.ConfidenceLow, Severity: ""}
-	applyDisputeCap(untouched, judge, "a")
+	ApplyDisputeCap(untouched, judge, "a")
 	if untouched.Severity != "" || untouched.Confidence != protocol.ConfidenceLow {
 		t.Fatalf("未评估/低值不得被拉: %+v", untouched)
 	}
 	adopt := &protocol.Report{AgentName: "workflow/verdict-judge",
 		Verdicts: protocol.Verdicts{{Agent: "a", Stance: protocol.VerdictAdopt}}}
 	kept := &protocol.Report{Confidence: protocol.ConfidenceHigh, Severity: protocol.SeverityHigh}
-	applyDisputeCap(kept, adopt, "a")
+	ApplyDisputeCap(kept, adopt, "a")
 	if kept.Severity != protocol.SeverityHigh {
 		t.Fatalf("adopt 不钳: %q", kept.Severity)
 	}
@@ -460,7 +461,7 @@ func TestApplyDisputeCapSeverity(t *testing.T) {
 
 // 批次一百三十七：合议指令带证据引用契约；嗅探前缀【结论合议】不动。
 func TestJudgeInstructionCitesEvidenceIDs(t *testing.T) {
-	in := judgeInstruction("磁盘满了", nil, 0)
+	in := JudgeInstruction("磁盘满了", nil, 0)
 	if !strings.HasPrefix(in, "【结论合议】") {
 		t.Fatalf("mock 嗅探前缀不得变动: %q", in[:20])
 	}

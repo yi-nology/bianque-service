@@ -4,6 +4,7 @@ import (
 	"context"
 	"strings"
 
+	"github.com/oagentkit/rag"
 	"gorm.io/gorm"
 
 	"git.enjoye.top/enjoydream/bianque/internal/model"
@@ -48,6 +49,24 @@ type Flow interface {
 	RunAgentStep(ctx context.Context, sess *model.Session, parent *uint64, seq int,
 		caller, slug, stepType, instruction string, depth int, artifacts []protocol.Report,
 		opts ...StepOpt) (*model.CaseStep, *protocol.Report, error)
+}
+
+// Adjudicator 裁决面（**判定与装配**：结论合议 + 选模悬空显形 + 语义面装配）。
+//
+// 三个关注点同属一簇（god object 分解第 14 簇的原始定义）：都是「读装配 → 判 → 留痕」
+// 形状，且都只在编排面被消费一次。
+type Adjudicator interface {
+	// JudgeEnabled 该流是否启用结论合议。
+	JudgeEnabled(flow string) bool
+	// RunVerdictJudge 跑一轮合议裁决（LLM 只裁决，引擎侧全是硬防线）。
+	RunVerdictJudge(ctx context.Context, sess *model.Session, parent *uint64,
+		seq int, caller, flow, input, recSource string, reports []protocol.Report) *protocol.Report
+	// CheckModelProfileFallback 轮级选模悬空检查 + 留痕（不炸会话，显形回落）。
+	CheckModelProfileFallback(sess *model.Session)
+	// ModelProfileKnown 模型档案是否在路由器快照内。
+	ModelProfileKnown(name string) bool
+	// ApplySemanticFace 语义面装配（治理覆盖热应用缝；nil embedder=卸载）。
+	ApplySemanticFace(embedder rag.Embedder, minScore float64, queryInstr string) error
 }
 
 // Dispatcher 专家调度面（派发策略 + 改派候选 + 粘性失败改派 + 出域/钉住判定）。

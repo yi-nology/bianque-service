@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
+	rpt "git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/report"
 	"runtime/debug"
 	"strings"
 	"sync/atomic"
@@ -77,13 +78,13 @@ func (e *flowEngine) runFanoutChild(ctx context.Context, sess *model.Session, pa
 	defer func() {
 		if r := recover(); r != nil {
 			e.c.logf("session=%s 子环节 %s panic 就地收敛: %v\n%s", sess.SessionID, slug, r, debug.Stack())
-			d := degradedReport(slug, fmt.Errorf("子环节 panic: %v", r))
+			d := rpt.DegradedReport(slug, fmt.Errorf("子环节 panic: %v", r))
 			rep = &d
 		}
 	}()
 	_, r, err := e.RunAgentStep(ctx, sess, parent, seq, caller, slug, stepType, instruction, depth, nil, opts...)
 	if err != nil || r == nil {
-		d := degradedReport(slug, fmt.Errorf("子环节失败: %v", err))
+		d := rpt.DegradedReport(slug, fmt.Errorf("子环节失败: %v", err))
 		return &d
 	}
 	return r
@@ -208,7 +209,7 @@ func (e *flowEngine) RunAgentStep(ctx context.Context, sess *model.Session, pare
 	identityAborted := &atomic.Bool{} // checksum 违规触发 abort_step（OnViolation 来自并行工具 goroutine）
 	switch def.Kind {
 	case agents.KindStub:
-		sr := StubReport(def.Name, stubDomain(slug))
+		sr := rpt.StubReport(def.Name, stubDomain(slug))
 		report = &sr
 	case agents.KindLLM:
 		report, runErr = e.runLLMStep(ctx, sess, slug, instruction, depth, stepID, sid, cid,
@@ -270,7 +271,7 @@ func (e *flowEngine) RunAgentStep(ctx context.Context, sess *model.Session, pare
 		// 失败兜底：runner 内已重试 1 次；此处降级低置信占位（不编造、不阻塞其余域聚合）。
 		e.c.Publisher().Pub(sid, cid, &stepID, eventbus.EventReportViolation, "warn", map[string]any{"error": runErr.Error()})
 		e.settleAgentStep(wctx, sess, stepID, slug, "", stepFailed, runErr.Error())
-		dr := degradedReport(def.Name, runErr)
+		dr := rpt.DegradedReport(def.Name, runErr)
 		report = &dr
 	} else {
 		raw, _ := json.Marshal(report)

@@ -35,7 +35,7 @@ func TestCheckModelProfileFallback(t *testing.T) {
 	s := New(Deps{DB: db, Bus: eventbus.New(), ModelProbe: func(p string) (bool, string) {
 		return false, "default-m"
 	}})
-	s.adjudicate().checkModelProfileFallback(&model.Session{SessionID: "mf1", CaseID: "c1", ModelProfile: "gold"})
+	s.Adjudicator().CheckModelProfileFallback(&model.Session{SessionID: "mf1", CaseID: "c1", ModelProfile: "gold"})
 	var evs []model.Event
 	db.Where("session_id = ? AND type = ?", "mf1", eventbus.EventModelFallback).Find(&evs)
 	if len(evs) != 1 || evs[0].Level != "warn" {
@@ -47,7 +47,7 @@ func TestCheckModelProfileFallback(t *testing.T) {
 
 	// 在册：零事件快路径。
 	s2 := New(Deps{DB: db, Bus: eventbus.New(), ModelProbe: func(p string) (bool, string) { return true, "" }})
-	s2.adjudicate().checkModelProfileFallback(&model.Session{SessionID: "mf2", CaseID: "c1", ModelProfile: "gold"})
+	s2.Adjudicator().CheckModelProfileFallback(&model.Session{SessionID: "mf2", CaseID: "c1", ModelProfile: "gold"})
 	var n int64
 	db.Model(&model.Event{}).Where("session_id = ?", "mf2").Count(&n)
 	if n != 0 {
@@ -56,8 +56,8 @@ func TestCheckModelProfileFallback(t *testing.T) {
 
 	// 未选模/probe 未接线：静默不炸。
 	s3 := New(Deps{DB: db, Bus: eventbus.New()})
-	s3.adjudicate().checkModelProfileFallback(&model.Session{SessionID: "mf3", ModelProfile: "gold"})
-	s3.adjudicate().checkModelProfileFallback(&model.Session{SessionID: "mf3"})
+	s3.Adjudicator().CheckModelProfileFallback(&model.Session{SessionID: "mf3", ModelProfile: "gold"})
+	s3.Adjudicator().CheckModelProfileFallback(&model.Session{SessionID: "mf3"})
 	db.Model(&model.Event{}).Where("session_id = ?", "mf3").Count(&n)
 	if n != 0 {
 		t.Fatalf("probe 未接线应静默: %d", n)

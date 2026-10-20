@@ -3,7 +3,9 @@ package scheduler
 import (
 	"context"
 	"fmt"
+	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/adjudicate"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
+	rpt "git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/report"
 	"strings"
 
 	"git.enjoye.top/enjoydream/bianque/internal/agents"
@@ -24,12 +26,12 @@ func (e *flowEngine) simpleAgentFlow(ctx context.Context, sess *model.Session, s
 	}
 	// 合议泛化（专家调度设计 2026-09-24 阶段二）：直派低置信且 conf verdict_judge.
 	// judge_flows 显式启用 "direct" 时，同域二次意见 + judge 校准——多源分裂才触发
-	// （judgeReason 触发门不变），门关/无兄弟/二次失败一律 fail-open 按原报告收口。
-	if e.c.adjudicate().judgeEnabled("direct") && report != nil && report.Confidence == protocol.ConfidenceLow {
+	// （adjudicate.JudgeReason 触发门不变），门关/无兄弟/二次失败一律 fail-open 按原报告收口。
+	if e.c.Adjudicator().JudgeEnabled("direct") && report != nil && report.Confidence == protocol.ConfidenceLow {
 		if sib := e.siblingInDomain(slug); sib != "" {
 			_, rep2, err2 := e.RunAgentStep(ctx, sess, nil, 2, "ops-scheduler", sib, "readonly", input, 1, nil)
 			if err2 == nil && rep2 != nil {
-				if merged := e.c.adjudicate().runVerdictJudge(ctx, sess, &step.ID, 3, "ops-scheduler", "direct",
+				if merged := e.c.Adjudicator().RunVerdictJudge(ctx, sess, &step.ID, 3, "ops-scheduler", "direct",
 					input, "second_opinion", []protocol.Report{*report, *rep2}); merged != nil {
 					report = merged
 				}
@@ -57,7 +59,7 @@ func (e *flowEngine) faultChain(ctx context.Context, sess *model.Session, input 
 	})
 	results := e.fanoutReports(ctx, sess, &diagID, agents.HardRuleTarget, children)
 
-	diagReport, diagRecSource := Aggregate(agents.HardRuleTarget, results)
+	diagReport, diagRecSource := rpt.Aggregate(agents.HardRuleTarget, results)
 	diagReport.Symptom = symptomLine(sess.Host, input)
 	e.finalizeStepReport(ctx, sess, diagID, agents.HardRuleTarget, &diagReport,
 		map[string]any{"confidence": diagReport.Confidence, "evidence": len(diagReport.Evidence)})
@@ -81,7 +83,7 @@ func (e *flowEngine) faultChain(ctx context.Context, sess *model.Session, input 
 	//（非聚合报告——逐份独立置信度与结论正是合议对象）+ 时间线 + 根因；门不过/失败
 	// 返回 nil=现状逐字节。recSource 随事件留痕（spec §8 契约），并作 reject/dispute 判据。
 	judgeInput := append(append([]protocol.Report{}, results...), chain[1:]...)
-	judgeRep := e.c.adjudicate().runVerdictJudge(ctx, sess, &diagID, 7, agents.HardRuleTarget, FlowFaultChain,
+	judgeRep := e.c.Adjudicator().RunVerdictJudge(ctx, sess, &diagID, 7, agents.HardRuleTarget, adjudicate.FlowFaultChain,
 		input, diagRecSource, judgeInput)
 	if judgeRep != nil {
 		chain = append(chain, *judgeRep) // 合议报告进 chain artifacts：wantPlan 显式要方案时方案环节可见裁决
@@ -90,18 +92,18 @@ func (e *flowEngine) faultChain(ctx context.Context, sess *model.Session, input 
 	// ④ 方案环节判据 = 用户意图（wantPlan）或诊断给出可执行建议；合议 reject 了建议
 	// 来源报告时阻塞自动进方案（唯一「牙齿」），dispute 仅钳置信度。
 	// （diagReport 自 ③ 起未再变化，hasExec 判据沿用。）
-	if hasExec && judgeBlocksAutoExec(judgeRep, diagRecSource) {
+	if hasExec && adjudicate.JudgeBlocksAutoExec(judgeRep, diagRecSource) {
 		hasExec = false
 	}
 	// 裁决选边（批次一百二十八）：dispute 场景把被采信报告的执行建议换入聚合（reject
 	// 保持阻塞不选边，牙齿不被中和），recSource 随选边更新——下游 dispute 钳制随新
 	// 来源（verdict_judged 事件先于选边发布，provenance 以终报 summary/followups 为准，
 	// 批次一百三十一勘误）；必须在阻塞判定之后、mergeJudge 之前（orig 携带被采信建议）。
-	diagRecSource = applyJudgeEndorsement(&diagReport, judgeRep, judgeInput, diagRecSource)
+	diagRecSource = adjudicate.ApplyJudgeEndorsement(&diagReport, judgeRep, judgeInput, diagRecSource)
 	// ④' 收尾（concludeFlow 共用骨架）：只读分支在此 mergeJudge（diagReport 自 ③ 起
 	// 未再变化，hasExec 判据沿用）；方案分支 base 传原始聚合报告。
 	return e.concludeFlow(ctx, sess, input, chain, judgeRep,
-		mergeJudge(judgeRep, &diagReport), &diagReport, diagRecSource, wantPlan, hasExec)
+		adjudicate.MergeJudge(judgeRep, &diagReport), &diagReport, diagRecSource, wantPlan, hasExec)
 }
 
 // MCPSysprobe 确定性巡检分析器 server 名（mcp.servers 键 = bianque-tools catalog 注册名）。
@@ -178,12 +180,12 @@ func (e *flowEngine) patrolFlow(ctx context.Context, sess *model.Session, input 
 		map[string]any{"agent": "workflow/system-patrol", "domains": domainsRun})
 	results := e.fanoutReports(ctx, sess, &patrolID, "workflow/system-patrol", children)
 
-	report, _ := Aggregate("workflow/system-patrol", results)
+	report, _ := rpt.Aggregate("workflow/system-patrol", results)
 	// ③' 结论合议（spec 2026-09-15-verdict-judge-design §5）：巡检无执行建议链路，
 	// recSource 不留痕（reject 无门禁效果，只落裁决+置信度）；mergeJudge 后走既有收尾。
-	judgeRep := e.c.adjudicate().runVerdictJudge(ctx, sess, &patrolID, len(children)+1, "workflow/system-patrol", "patrol",
+	judgeRep := e.c.Adjudicator().RunVerdictJudge(ctx, sess, &patrolID, len(children)+1, "workflow/system-patrol", "patrol",
 		input, "", results)
-	report = *mergeJudge(judgeRep, &report)
+	report = *adjudicate.MergeJudge(judgeRep, &report)
 	report.Symptom = symptomLine(sess.Host, input)
 	report.Domain = "巡检"
 	if len(patrolSkipped) > 0 {
@@ -287,18 +289,18 @@ func (e *flowEngine) patrolAnalyzerFirst(ctx context.Context, sess *model.Sessio
 
 	results, disabled := e.explainInvolvedDomains(ctx, sess, patrolID, "workflow/system-patrol",
 		byDomain, domains, "确定性检查器已采集到 %d 条结构化 findings")
-	report, _ := Aggregate("workflow/system-patrol", results)
+	report, _ := rpt.Aggregate("workflow/system-patrol", results)
 	// 结论合议（spec §5 patrol 流）：仅解释聚合后（零 findings 直出分支在上面已 return，
 	// 保持零 LLM 卖点）；recSource 同全量路径不留痕。len(results)=过滤后解释子步数。
-	judgeRep := e.c.adjudicate().runVerdictJudge(ctx, sess, patrolID, len(results)+1, "workflow/system-patrol", "patrol",
+	judgeRep := e.c.Adjudicator().RunVerdictJudge(ctx, sess, patrolID, len(results)+1, "workflow/system-patrol", "patrol",
 		input, "", results)
-	report = *mergeJudge(judgeRep, &report)
+	report = *adjudicate.MergeJudge(judgeRep, &report)
 	report.Symptom = symptomLine(sess.Host, input)
 	report.Domain = "巡检"
 	report.Summary += summaryNote
 	// 确定性可视化：findings 按域分布饼图（数据来自检查器实测，零编造面）。
 	if c := findingsDomainChart("巡检异常项分布", byDomain); c != nil {
-		report.Charts = mergeCharts(report.Charts, []protocol.ChartSpec{*c})
+		report.Charts = rpt.MergeCharts(report.Charts, []protocol.ChartSpec{*c})
 	}
 	if len(disabled) > 0 {
 		report.Summary += "（涉事域已停用跳过：" + strings.Join(disabled, "、") + "）"
@@ -364,12 +366,12 @@ func (e *flowEngine) healthcheckFlow(ctx context.Context, sess *model.Session, i
 	// 有异常：涉事域解释子步（与巡检 analyzerFirst 同一解释约束，骨架见 explainInvolvedDomains）。
 	results, disabled := e.explainInvolvedDomains(ctx, sess, &topID, "workflow/healthcheck",
 		byDomain, domains, "发布后健康验证采集到 %d 条 findings")
-	agg, _ := Aggregate("workflow/healthcheck", results)
+	agg, _ := rpt.Aggregate("workflow/healthcheck", results)
 	// 结论合议（spec §5 healthcheck 流）：零 findings 静默归档分支已在上面 return（零 LLM
 	// 不合议）；健康检查无执行建议链路，recSource 不留痕，只落裁决+置信度。
-	judgeRep := e.c.adjudicate().runVerdictJudge(ctx, sess, &topID, len(results)+1, "workflow/healthcheck", "healthcheck",
+	judgeRep := e.c.Adjudicator().RunVerdictJudge(ctx, sess, &topID, len(results)+1, "workflow/healthcheck", "healthcheck",
 		input, "", results)
-	merged := mergeJudge(judgeRep, &agg)
+	merged := adjudicate.MergeJudge(judgeRep, &agg)
 	merged.Symptom = rep.Symptom
 	merged.Domain = "健康检查"
 	merged.Summary += fmt.Sprintf("（发布后验证：%d 条 findings 涉 %d 域", len(findings), len(byDomain))
@@ -379,7 +381,7 @@ func (e *flowEngine) healthcheckFlow(ctx context.Context, sess *model.Session, i
 	merged.Summary += "）"
 	// 确定性可视化：findings 按域分布饼图（与巡检 analyzer_first 同源同语义）。
 	if c := findingsDomainChart("健康检查异常项分布", byDomain); c != nil {
-		merged.Charts = mergeCharts(merged.Charts, []protocol.ChartSpec{*c})
+		merged.Charts = rpt.MergeCharts(merged.Charts, []protocol.ChartSpec{*c})
 	}
 	e.finalizePatrolStep(ctx, sess, &topID, merged)
 	return merged, nil
@@ -416,18 +418,18 @@ func (e *flowEngine) runPackChain(ctx context.Context, sess *model.Session, inpu
 	}
 	chain := st.Chain
 
-	report, recSource := Aggregate(ch.Slug, chain)
+	report, recSource := rpt.Aggregate(ch.Slug, chain)
 	// ③' 结论合议（spec 2026-09-15-verdict-judge-design §5）：输入=链上各步原始报告；
 	// reject 了建议来源报告时阻塞自动进方案（唯一「牙齿」，dispute 仅钳置信度）；
 	// 合议报告进 chain artifacts——wantPlan 显式要方案时方案环节可见裁决。
-	judgeRep := e.c.adjudicate().runVerdictJudge(ctx, sess, &topID, st.Seq+1, ch.Slug, "pack_chain", input, recSource, chain)
+	judgeRep := e.c.Adjudicator().RunVerdictJudge(ctx, sess, &topID, st.Seq+1, ch.Slug, "pack_chain", input, recSource, chain)
 	if judgeRep != nil {
 		chain = append(chain, *judgeRep)
 	}
 	hasExec := report.Recommendation != nil && report.Recommendation.Action != protocol.ActionNone
 	if st.Aborted != "" {
 		hasExec = false // 链被人工闸门终止：绝不自动进方案
-	} else if hasExec && judgeBlocksAutoExec(judgeRep, recSource) {
+	} else if hasExec && adjudicate.JudgeBlocksAutoExec(judgeRep, recSource) {
 		hasExec = false
 	}
 	// 裁决选边（批次一百二十八）：dispute 场景把被采信报告的执行建议换入聚合（reject
@@ -435,9 +437,9 @@ func (e *flowEngine) runPackChain(ctx context.Context, sess *model.Session, inpu
 	// 来源（verdict_judged 事件先于选边发布，provenance 以终报 summary/followups 为准，
 	// 批次一百三十一勘误）；必须在阻塞判定之后、mergeJudge 之前（orig 携带被采信建议）。
 	// chain 此刻已含合议报告：候选循环显式排除合议自身（批次一百三十一，无执行权防御）。
-	recSource = applyJudgeEndorsement(&report, judgeRep, chain, recSource)
+	recSource = adjudicate.ApplyJudgeEndorsement(&report, judgeRep, chain, recSource)
 	base := report // 原始链聚合快照（concludeFlow 的 planBase）
-	report = *mergeJudge(judgeRep, &report)
+	report = *adjudicate.MergeJudge(judgeRep, &report)
 	report.Symptom = symptomLine(sess.Host, input)
 	if st.Aborted != "" {
 		report.Summary = strings.TrimSpace(report.Summary) + "；【链终止】" + st.Aborted

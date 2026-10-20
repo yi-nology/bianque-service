@@ -23,7 +23,7 @@ import (
 // （faultChain / patrolFlow / healthcheckFlow / runPackChain）。前者是继续下沉
 // harness 的目标，后者留在宿主——分层在代码里已经可见。
 type flowCore interface {
-	adjudicate() *adjudicator
+	Adjudicator() contract.Adjudicator
 	d() *Deps
 	Dispatcher() contract.Dispatcher
 	execTimeout() time.Duration

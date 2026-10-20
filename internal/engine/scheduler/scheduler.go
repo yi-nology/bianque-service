@@ -1,6 +1,7 @@
 package scheduler
 
 import (
+	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/adjudicate"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/experts"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/pressure"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/publish"
@@ -47,7 +48,7 @@ type Scheduler struct {
 	plOnce sync.Once // planner 惰性建
 	pl     *planner
 	ajOnce sync.Once // adjudicator 惰性建
-	aj     *adjudicator
+	aj     *adjudicate.Adjudicator
 	dpOnce sync.Once // contract.Dispatcher 惰性建（持能力画像缓存）
 	dp     *experts.Dispatcher
 	qOnce  sync.Once // inputQueue 惰性建

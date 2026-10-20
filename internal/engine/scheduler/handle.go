@@ -78,7 +78,7 @@ func (s *Scheduler) HandleTask(ctx context.Context, sess *model.Session) (finalS
 	// 此前在认领前——checkModelProfileFallback panic 时 recoverPanic 会关一个从未开过的
 	// 括号（孤儿 turn_ended）；probe 是用户代码面（ModelProbe 闭包），挪进括号内语义更严
 	// （panic 收口=带 opener 的正常闭合）。
-	s.adjudicate().checkModelProfileFallback(sess)
+	s.Adjudicator().CheckModelProfileFallback(sess)
 	defer func() {
 		if finalStatus == "" && err == nil {
 			return // panic（recoverPanic 收口）或接管迁移零行竞态：括号由对应路径关闭

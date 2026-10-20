@@ -8,6 +8,7 @@ import (
 	"git.enjoye.top/enjoydream/bianque/internal/agents"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/runner"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
+	rpt "git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/report"
 	"git.enjoye.top/enjoydream/bianque/internal/metrics"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
@@ -123,7 +124,7 @@ func (e *flowEngine) runToolNode(ctx context.Context, sess *model.Session, topID
 	seq := st.NextSeq()
 	step, createErr, startErr := e.startChainStep(ctx, sess, topID, seq, node.Tool, "readonly")
 	if createErr != nil {
-		dr := degradedReport(node.Tool, fmt.Errorf("工具节点建行失败: %v", createErr))
+		dr := rpt.DegradedReport(node.Tool, fmt.Errorf("工具节点建行失败: %v", createErr))
 		return &dr
 	}
 	stepID := step.ID
@@ -135,7 +136,7 @@ func (e *flowEngine) runToolNode(ctx context.Context, sess *model.Session, topID
 		// 环节行收敛 failed，画布同词；指标按 degraded 上报（降级占位不阻塞他支）。
 		e.settleChainNode(ctx, sess, st, stepID, path, "tool",
 			stepRunning, stepFailed, node.Tool, reason, "degraded", "")
-		dr := degradedReport(node.Tool, fmt.Errorf("%s", reason))
+		dr := rpt.DegradedReport(node.Tool, fmt.Errorf("%s", reason))
 		return &dr
 	}
 	server, name, ok := splitChainToolRef(node.Tool)

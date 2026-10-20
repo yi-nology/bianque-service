@@ -11,6 +11,7 @@ import (
 	"context"
 	"fmt"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
+	rpt "git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/report"
 	"strings"
 
 	"git.enjoye.top/enjoydream/bianque/internal/model"
@@ -129,7 +130,7 @@ func (g *generalist) generalistFlow(ctx context.Context, sess *model.Session, in
 		TargetGeneralist, "readonly", assessSynthesisInstruction(flowInput, len(results), g.d().GeneralistIterativeExplore), 2, results,
 		contract.WithStepLabel("综合评估"))
 	if err != nil || final == nil {
-		agg, _ := Aggregate(TargetGeneralist, results)
+		agg, _ := rpt.Aggregate(TargetGeneralist, results)
 		agg.Symptom = "检测对象：无（通用咨询/评估，不涉及主机）。" + input
 		agg.Summary = "综合环节失败，已按三路勘探结果聚合收口（低置信）"
 		agg.Profile = protocol.ProfileAnswer // 降级聚合产物仍是通用轨回答（批次二百一十七）

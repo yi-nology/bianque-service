@@ -10,6 +10,7 @@ package scheduler
 import (
 	"context"
 	"fmt"
+	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/adjudicate"
 	"strings"
 
 	"gorm.io/gorm"
@@ -40,7 +41,7 @@ func goalVerifyInstruction(objective, report string) string {
 // 且 continueable=false——调用方不续跑、不判完成，目标保持 active。
 func (v *verifier) verifyGoal(ctx context.Context, sess *model.Session, tgt *model.SessionTarget, finalReport string, seq int) (passed, continueable bool, nextAction string) {
 	instruction := goalVerifyInstruction(tgt.Objective, strings.TrimSpace(finalReport))
-	_, rep, err := v.flow().RunAgentStep(ctx, sess, nil, seq, "ops-scheduler", JudgeSlug, "readonly",
+	_, rep, err := v.flow().RunAgentStep(ctx, sess, nil, seq, "ops-scheduler", adjudicate.JudgeSlug, "readonly",
 		instruction, 1, nil)
 	if err != nil || rep == nil {
 		v.logWarn("session=%s 目标核验环节失败（fail-safe：不续跑不判完成）: %v", sess.SessionID, err)

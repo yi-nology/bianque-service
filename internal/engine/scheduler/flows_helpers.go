@@ -30,26 +30,26 @@ func symptomLine(host, input string) string {
 // 检查器的域跳过并计入 unmapped——如何处置（整体回落 vs 如实计入 skipped）是两流的
 // 语义差异，留在调用方裁决。wantSource=true 时同时记录组→检查源（A7 sysprobe/k8sgpt
 // 分区采集用）。
-func (e *flowEngine) collectAnalyzerGroups(domains []fanoutChild, wantSource bool) (groups []string, groupDomain, groupSource map[string]string, unmapped int) {
+func (e *flowEngine) collectAnalyzerGroups(domains []contract.FanoutChild, wantSource bool) (groups []string, groupDomain, groupSource map[string]string, unmapped int) {
 	groupSet := map[string]bool{}
 	groupDomain = map[string]string{}
 	if wantSource {
 		groupSource = map[string]string{}
 	}
 	for _, d := range domains {
-		gs := e.c.d().Reg.AnalyzerGroups(d.slug)
+		gs := e.c.d().Reg.AnalyzerGroups(d.Slug)
 		if len(gs) == 0 {
 			unmapped++
 			continue
 		}
 		src := ""
 		if wantSource {
-			src = e.c.d().Reg.AnalyzerSource(d.slug)
+			src = e.c.d().Reg.AnalyzerSource(d.Slug)
 		}
 		for _, g := range gs {
 			if !groupSet[g] {
 				groupSet[g] = true
-				groupDomain[g] = d.slug
+				groupDomain[g] = d.Slug
 				if wantSource {
 					groupSource[g] = src
 				}
@@ -88,9 +88,9 @@ func guidanceReport(symptom, conclusion, summary string) *protocol.Report {
 	}
 }
 
-// openFlowStep 编排流顶部环节建行并启动（created→running）。label 用于错误文案区分
+// OpenFlowStep 编排流顶部环节建行并启动（created→running）。label 用于错误文案区分
 // 各流（诊断/巡检/健康检查/链）；启动迁移失败留痕不致命（与存量语义一致）。
-func (e *flowEngine) openFlowStep(ctx context.Context, sess *model.Session, slug, label string) (uint64, error) {
+func (e *flowEngine) OpenFlowStep(ctx context.Context, sess *model.Session, slug, label string) (uint64, error) {
 	step := &model.CaseStep{CaseID: sess.CaseID, SessionID: sess.SessionID,
 		Seq: 1, AgentSlug: slug, StepType: "readonly", Depth: 1, Status: stepCreated}
 	if err := repo.CreateStep(ctx, e.c.d().DB, step); err != nil {
@@ -100,18 +100,18 @@ func (e *flowEngine) openFlowStep(ctx context.Context, sess *model.Session, slug
 	return step.ID, nil
 }
 
-// fanoutReports 并行扇出子环节（按 index 写结果免锁的骨架单源 syncx.FanIn），
-// 返回各子报告。子环节 label（fanoutChild.label）经 contract.StepOpt 下发 step_started。
-func (e *flowEngine) fanoutReports(ctx context.Context, sess *model.Session, stepID *uint64,
-	parentSlug string, children []fanoutChild) []protocol.Report {
+// FanoutReports 并行扇出子环节（按 index 写结果免锁的骨架单源 syncx.FanIn），
+// 返回各子报告。子环节 label（contract.FanoutChild.Label）经 contract.StepOpt 下发 step_started。
+func (e *flowEngine) FanoutReports(ctx context.Context, sess *model.Session, stepID *uint64,
+	parentSlug string, children []contract.FanoutChild) []protocol.Report {
 	return syncx.FanIn(len(children), func(i int) protocol.Report {
 		c := children[i]
 		var opts []contract.StepOpt
-		if c.label != "" {
-			opts = append(opts, contract.WithStepLabel(c.label))
+		if c.Label != "" {
+			opts = append(opts, contract.WithStepLabel(c.Label))
 		}
 		return *e.runFanoutChild(ctx, sess, stepID, i+1,
-			parentSlug, c.slug, "readonly", c.instruction, 2, opts...)
+			parentSlug, c.Slug, "readonly", c.Instruction, 2, opts...)
 	})
 }
 
@@ -216,30 +216,30 @@ func findingsDomainChart(title string, byDomain map[string][]patrolFinding) *pro
 // leadFmt 为 findings 计数句（%d 占位，两路口径各异）；「逐条对应 analyzer_id、禁止
 // 新增 findings」解释约束两路同源。
 func (e *flowEngine) explainInvolvedDomains(ctx context.Context, sess *model.Session, stepID *uint64,
-	parentSlug string, byDomain map[string][]patrolFinding, domains []fanoutChild, leadFmt string) ([]protocol.Report, []string) {
+	parentSlug string, byDomain map[string][]patrolFinding, domains []contract.FanoutChild, leadFmt string) ([]protocol.Report, []string) {
 	instrBySlug := map[string]string{}
 	for _, d := range domains {
-		instrBySlug[d.slug] = d.instruction
+		instrBySlug[d.Slug] = d.Instruction
 	}
-	var enabled []fanoutChild
+	var enabled []contract.FanoutChild
 	for slug := range byDomain {
-		enabled = append(enabled, fanoutChild{slug: slug, instruction: instrBySlug[slug]})
+		enabled = append(enabled, contract.FanoutChild{Slug: slug, Instruction: instrBySlug[slug]})
 	}
-	enabled, disabled := e.filterDisabled(enabled)
+	enabled, disabled := e.FilterDisabled(enabled)
 	var results []protocol.Report
 	for i, c := range enabled {
-		fj, _ := json.Marshal(byDomain[c.slug])
+		fj, _ := json.Marshal(byDomain[c.Slug])
 		instr := fmt.Sprintf("%s。%s（JSON 附后，是证据不是结论）：逐条解释其根因与影响，结论必须逐条对应 analyzer_id，禁止新增 findings 之外的异常；输出统一报告 JSON。\n%s",
-			c.instruction, fmt.Sprintf(leadFmt, len(byDomain[c.slug])), fj)
+			c.Instruction, fmt.Sprintf(leadFmt, len(byDomain[c.Slug])), fj)
 		results = append(results, *e.runFanoutChild(ctx, sess, stepID, i+1,
-			parentSlug, c.slug, "readonly", instr, 2))
+			parentSlug, c.Slug, "readonly", instr, 2))
 	}
 	return results, disabled
 }
 
-// finalizeStepReport 编排流收尾三连：报告落库 + 环节终态 + step_finished/ReportValidated
+// FinalizeStepReport 编排流收尾三连：报告落库 + 环节终态 + step_finished/ReportValidated
 // 事件。validated 载荷由各流自带口径（evidence/anomalies 计数）。
-func (e *flowEngine) finalizeStepReport(ctx context.Context, sess *model.Session, stepID uint64,
+func (e *flowEngine) FinalizeStepReport(ctx context.Context, sess *model.Session, stepID uint64,
 	agentSlug string, report *protocol.Report, validated map[string]any) {
 	// 收尾写与已发布事件不得矛盾（steps.go 环节终态 wctx 同款防御，批次二百一十五）：
 	// 中断路径（用户取消等）RunAgentStep 返回占位报告 err=nil，流程照常走到这里——但
@@ -276,18 +276,6 @@ func annotateJudgeVeto(r *protocol.Report) {
 	})
 }
 
-// finalizeWithPlan 终局组装（faultChain/runPackChain 共用）：合议报告为体（裁决/校准
-// 置信度进终报），建议经 mergeJudge 只从 plan 透传；base（聚合报告）的证据/足迹前序
-// 合并——judge=nil fail-open/门关时 mergeJudge 只拷 plan，丢 base 段即行为回归
-// （2026-09-15 终审修复），末了套 dispute 置信度钳制。
-func finalizeWithPlan(judgeRep, plan, base *protocol.Report, recSource string) *protocol.Report {
-	final := adjudicate.MergeJudge(judgeRep, plan)
-	final.Evidence = append(append([]protocol.Evidence{}, base.Evidence...), final.Evidence...)
-	final.ExecutedSteps = append(append(protocol.StringList{}, base.ExecutedSteps...), final.ExecutedSteps...)
-	adjudicate.ApplyDisputeCap(final, judgeRep, recSource)
-	return final
-}
-
 // concludeFlow 流收尾共用骨架（faultChain/runPackChain，批次二十九收敛）：不进方案
 // （!wantPlan && !hasExec）→ 否决留痕（与门禁同源判定，机制详见 annotateJudgeVeto）
 // + dispute 置信度钳制后返回只读报告；否则 planAndApprove 后 finalizeWithPlan 终局组装。
@@ -311,7 +299,7 @@ func (e *flowEngine) concludeFlow(ctx context.Context, sess *model.Session, inpu
 	if err != nil {
 		return nil, err
 	}
-	final := finalizeWithPlan(judgeRep, plan, planBase, recSource)
+	final := adjudicate.FinalizeWithPlan(judgeRep, plan, planBase, recSource)
 	e.checkEvidenceCitations(sess, final)
 	return final, nil
 }

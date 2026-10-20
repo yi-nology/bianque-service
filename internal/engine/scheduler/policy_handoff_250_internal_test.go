@@ -12,6 +12,7 @@ import (
 	"github.com/glebarez/sqlite"
 	"gorm.io/gorm"
 
+	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/generalist"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
 	"github.com/yi-nology/agent-harness/eventbus"
@@ -33,10 +34,10 @@ func planHandoffDB(t *testing.T) *gorm.DB {
 
 // TestPlanHandoffPhrase 新构式判定：「按计划执行」在清单内，普通句不在。
 func TestPlanHandoffPhrase(t *testing.T) {
-	if !isAdviceHandoffConfirm("按计划执行：已认可该方案，请转入执行并提交审批") {
+	if !generalist.IsAdviceHandoffConfirm("按计划执行：已认可该方案，请转入执行并提交审批") {
 		t.Fatal("「按计划执行」应判定为交接确认")
 	}
-	if isAdviceHandoffConfirm("这个计划看起来不错，讲讲第三步") {
+	if generalist.IsAdviceHandoffConfirm("这个计划看起来不错，讲讲第三步") {
 		t.Fatal("普通提及计划不应判定为交接确认")
 	}
 }
@@ -50,17 +51,17 @@ func TestAdviceHandoffDecisionPlanGate(t *testing.T) {
 	db.Create(&model.Session{SessionID: "s-confirm", CaseID: "c1", PolicyMode: "confirm", FinalReportJSON: `{}`})
 	db.Create(&model.Session{SessionID: "s-nobase", CaseID: "c1", PolicyMode: "plan"})
 
-	dec := s.generalist().adviceHandoffDecision(t.Context(), &model.Session{SessionID: "s-plan", PolicyMode: "plan"}, "按计划执行")
+	dec := s.Generalist().AdviceHandoffDecision(t.Context(), &model.Session{SessionID: "s-plan", PolicyMode: "plan"}, "按计划执行")
 	if dec.Target != TargetGeneralist || dec.Source != "handoff" {
 		t.Fatalf("plan 档+底稿应接管交接: %+v", dec)
 	}
 	if len(dec.Trace) == 0 || dec.Trace[0].Label != "计划执行交接" {
 		t.Fatalf("plan 档交接应显形「计划执行交接」留痕: %+v", dec.Trace)
 	}
-	if d := s.generalist().adviceHandoffDecision(t.Context(), &model.Session{SessionID: "s-confirm", PolicyMode: "confirm"}, "按计划执行"); d.Target != "" {
+	if d := s.Generalist().AdviceHandoffDecision(t.Context(), &model.Session{SessionID: "s-confirm", PolicyMode: "confirm"}, "按计划执行"); d.Target != "" {
 		t.Fatalf("非 plan 档且无通用顾问环节不应接管: %+v", d)
 	}
-	if d := s.generalist().adviceHandoffDecision(t.Context(), &model.Session{SessionID: "s-nobase", PolicyMode: "plan"}, "按计划执行"); d.Target != "" {
+	if d := s.Generalist().AdviceHandoffDecision(t.Context(), &model.Session{SessionID: "s-nobase", PolicyMode: "plan"}, "按计划执行"); d.Target != "" {
 		t.Fatalf("plan 档空底稿不应接管: %+v", d)
 	}
 }
@@ -71,11 +72,15 @@ func TestSwitchPlanToConfirm(t *testing.T) {
 	s := New(Deps{DB: db, Bus: eventbus.New()})
 	db.Create(&model.Session{SessionID: "s1", CaseID: "c1", PolicyMode: "plan"})
 
+	// 切档是通用顾问簇的**簇内私有方法**（不进 contract.Generalist 窄接口——窄接口只按
+	// 真实跨簇调用面收敛），故此处取具体实现来钉它。
+	g := s.generalistImpl()
+
 	sess, err := repo.GetSession(t.Context(), db, "s1")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := s.generalist().switchPlanToConfirm(t.Context(), sess); err != nil {
+	if err := g.SwitchPlanToConfirm(t.Context(), sess); err != nil {
 		t.Fatal(err)
 	}
 	if sess.PolicyMode != "confirm" {
@@ -91,7 +96,7 @@ func TestSwitchPlanToConfirm(t *testing.T) {
 		t.Fatalf("切档应落一条 policy_mode_switch 审计事件: %+v", evs)
 	}
 	// 幂等：非 plan 档再调，不落库不追加事件。
-	if err := s.generalist().switchPlanToConfirm(t.Context(), fresh); err != nil {
+	if err := g.SwitchPlanToConfirm(t.Context(), fresh); err != nil {
 		t.Fatal(err)
 	}
 	var evs2 []model.Event

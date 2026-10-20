@@ -3,7 +3,7 @@ package scheduler
 // harness 门面：调度机制已下沉 agent-harness，本文件只做**零成本再导出**。
 //
 // 抽取原则（与 internal/engine/dispatch/guard.go 同款）：**实现归内核，调用面留宿主**。
-// 调度器有 18 处 SystemReminder、32 处 PendingState、11 处 DrainTurns 调用点——
+// 调度器有 18 处 contract.SystemReminder、32 处 PendingState、11 处 DrainTurns 调用点——
 // 逐个改写调用点会把一次「搬实现」变成一次「改行为」，风险与收益不成比例。
 // 类型用别名（type X = harness.Y，编译期同一类型）、函数用薄包装，实现全部在 harness，
 // 本文件不含任何机制逻辑。
@@ -23,7 +23,6 @@ import (
 	hdelta "github.com/yi-nology/agent-harness/delta"
 	hdrain "github.com/yi-nology/agent-harness/drain"
 	hpending "github.com/yi-nology/agent-harness/pending"
-	hreminder "github.com/yi-nology/agent-harness/reminder"
 )
 
 // ── delta：增量节流 ──────────────────────────────────────────────
@@ -59,10 +58,6 @@ func pendingColumnValue(clarify string) string {
 }
 
 // ── reminder：系统注入防伪包裹 ──────────────────────────────────
-
-var (
-	SystemReminder = hreminder.Wrap
-)
 
 // ── drain：优雅排水 ─────────────────────────────────────────────
 

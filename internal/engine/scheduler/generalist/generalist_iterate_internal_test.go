@@ -1,4 +1,4 @@
-package scheduler
+package generalist
 
 // GE2 迭代勘探单测（批次二百零八）：天花板钳制/缺口钳制/镜头装配/提示词通道——
 // 迭代环本体由开关缺省关零漂移（存量测试全绿即证），on 路径集成随 215 实弹与 golden 增补。
@@ -8,6 +8,9 @@ import (
 	"testing"
 
 	"github.com/yi-nology/agent-harness/protocol"
+
+	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
+	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/intent"
 )
 
 func TestGeneralistMaxExploreRounds(t *testing.T) {
@@ -19,8 +22,8 @@ func TestGeneralistMaxExploreRounds(t *testing.T) {
 		5:  3, // 代码钳 ≤3：天花板不随 conf 松动
 	}
 	for in, want := range cases {
-		s := New(Deps{GeneralistMaxExploreRounds: in})
-		if got := s.generalist().generalistMaxExploreRounds(); got != want {
+		g := New(fakeCore{deps: &contract.Deps{GeneralistMaxExploreRounds: in}})
+		if got := g.GeneralistMaxExploreRounds(); got != want {
 			t.Fatalf("maxExploreRounds(%d) = %d, want %d", in, got, want)
 		}
 	}
@@ -51,13 +54,13 @@ func TestGapLenses(t *testing.T) {
 	if len(lenses) != 2 {
 		t.Fatalf("镜头数不符: %v", lenses)
 	}
-	if lenses[0].label != "勘探·成本" || lenses[0].slug != TargetGeneralist {
+	if lenses[0].Label != "勘探·成本" || lenses[0].Slug != intent.TargetGeneralist {
 		t.Fatalf("镜头标签/成员不符: %+v", lenses[0])
 	}
-	if !strings.Contains(lenses[0].instruction, "许可费用") {
+	if !strings.Contains(lenses[0].Instruction, "许可费用") {
 		t.Fatal("query 应进指令")
 	}
-	if !strings.Contains(lenses[1].instruction, "原始诉求：评估诉求X") {
+	if !strings.Contains(lenses[1].Instruction, "原始诉求：评估诉求X") {
 		t.Fatal("指令应携带诉求载体")
 	}
 }

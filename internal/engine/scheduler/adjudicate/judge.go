@@ -550,3 +550,15 @@ func (a *Adjudicator) RunVerdictJudge(ctx context.Context, sess *model.Session, 
 	}
 	return rep
 }
+
+// FinalizeWithPlan 终局组装（faultChain/runPackChain 共用）：合议报告为体（裁决/校准
+// 置信度进终报），建议经 mergeJudge 只从 plan 透传；base（聚合报告）的证据/足迹前序
+// 合并——judge=nil fail-open/门关时 mergeJudge 只拷 plan，丢 base 段即行为回归
+// （2026-09-15 终审修复），末了套 dispute 置信度钳制。
+func FinalizeWithPlan(judgeRep, plan, base *protocol.Report, recSource string) *protocol.Report {
+	final := MergeJudge(judgeRep, plan)
+	final.Evidence = append(append([]protocol.Evidence{}, base.Evidence...), final.Evidence...)
+	final.ExecutedSteps = append(append(protocol.StringList{}, base.ExecutedSteps...), final.ExecutedSteps...)
+	ApplyDisputeCap(final, judgeRep, recSource)
+	return final
+}

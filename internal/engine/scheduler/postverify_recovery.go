@@ -56,13 +56,6 @@ type verifier struct{ verifyCore }
 
 func newVerifier(c verifyCore) *verifier { return &verifier{verifyCore: c} }
 
-// contract.RecoveryOutcome 恢复确认产物：增益证据 + 是否降级（任一路确认失败）。
-type RecoveryOutcome struct {
-	evidence []protocol.Evidence
-	degraded bool
-	notes    []string
-}
-
 // 恢复确认两缝（生产=直连 toolsForServer/Reg.Change；测试注入假工具与编目定义——
 // Pool 与 Registry.changes 均为不可直构的具体实现）。
 var (

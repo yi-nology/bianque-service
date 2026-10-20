@@ -6,11 +6,11 @@ package intent_test
 
 import (
 	"context"
+	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/intent"
 	"strings"
 	"testing"
 
 	"git.enjoye.top/enjoydream/bianque/internal/agents"
-	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/intent"
 )
 
 // 粘性直派：无任何路由词的追问直接派绑定专家，零选路层（无 llm/keyword/fallback）。

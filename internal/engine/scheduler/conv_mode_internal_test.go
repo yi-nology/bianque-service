@@ -1,7 +1,7 @@
 package scheduler
 
 // 对话模式单测（批次四十）：模式归一 / 模式分诊（quick 直派、deep 三级优先）/ 模式
-// 声明包裹（SystemReminder 单源防伪）。HandleTask 集成路径由 e2e A77 覆盖。
+// 声明包裹（contract.SystemReminder 单源防伪）。HandleTask 集成路径由 e2e A77 覆盖。
 
 import (
 	"strings"

@@ -40,7 +40,7 @@ func TestGeneralistRoutingCarriesTaskSlot(t *testing.T) {
 	r := testRouter(t)
 	dec := r.Classify(context.Background(), "看看有没有办法把 gitlab 的访问凭证配置到平台里")
 	if dec.Target != "platform/generalist" {
-		t.Fatalf("target=%s 期望 platform/generalist（reason=%s）", dec.Target, dec.Reason)
+		t.Fatalf("target=%s 期望 platform/contract.Generalist（reason=%s）", dec.Target, dec.Reason)
 	}
 	ts := dec.Slots["task_nature"]
 	if ts.Value != "assess" || ts.Source != "keyword" || ts.Evidence == "" {

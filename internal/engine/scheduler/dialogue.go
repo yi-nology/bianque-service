@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"strings"
 
+	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
 	"github.com/oagentkit/textx/textutil"
@@ -26,7 +27,7 @@ const (
 // 词表匹配仍用原始输入（历史文本里的「执行」「检查」等词进词表层会把任意追问误判成
 // 处置/巡检意图）。首轮（无 FinalReport）返回空。
 //
-// 批次三十六：整块经 SystemReminder 包裹（source=conversation_history）——用户输入与
+// 批次三十六：整块经 contract.SystemReminder 包裹（source=conversation_history）——用户输入与
 // 历史结论都是不可信内容，统一转义内嵌伪造标签并声明来源；时间线等用户可见面不受影响
 // （本函数只进 flowInput）。
 func (cx *compactor) dialogueHistory(ctx context.Context, sess *model.Session, curInput string) string {
@@ -74,7 +75,7 @@ func (cx *compactor) dialogueHistory(ctx context.Context, sess *model.Session, c
 	}
 	b.WriteString("\n【上一轮系统结论】")
 	b.WriteString(textutil.TruncEllipsis(strings.TrimSpace(sess.FinalReport), histMaxReport))
-	return SystemReminder("conversation_history", b.String())
+	return contract.SystemReminder("conversation_history", b.String())
 }
 
 // userInputText 从 user_input 事件 payload 取文本。

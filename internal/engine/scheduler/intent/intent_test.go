@@ -5,6 +5,7 @@ package intent_test
 
 import (
 	"context"
+	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/intent"
 	"strings"
 	"testing"
 
@@ -12,7 +13,6 @@ import (
 	"github.com/cloudwego/eino/schema"
 
 	"git.enjoye.top/enjoydream/bianque/internal/agents"
-	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/intent"
 )
 
 func testRouter(t *testing.T) *intent.IntentRouter {

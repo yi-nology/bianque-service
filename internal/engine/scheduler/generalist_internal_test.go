@@ -95,7 +95,7 @@ func TestAssessModeNoteScopes(t *testing.T) {
 		{"无评估槽不声明", Decision{Target: "specialists/io-analysis"}, false},
 	}
 	for _, c := range cases {
-		if got := newInternalFixture(t).generalist().assessModeNote(c.dec); (got != "") != c.want {
+		if got := newInternalFixture(t).Generalist().AssessModeNote(c.dec); (got != "") != c.want {
 			t.Errorf("%s: assessModeNote 有无=%v 期望 %v", c.name, got != "", c.want)
 		}
 	}

@@ -51,6 +51,16 @@ type Flow interface {
 		opts ...StepOpt) (*model.CaseStep, *protocol.Report, error)
 	// CollectSnapshot 采集性能快照（治理闭环的证据面之一）。
 	CollectSnapshot(ctx context.Context, host string) string
+	// OpenFlowStep 开一个编排环节行（建 created 行并回填 stepID）。
+	OpenFlowStep(ctx context.Context, sess *model.Session, slug, label string) (uint64, error)
+	// FanoutReports 扇出子环节并发执行并回收报告。
+	FanoutReports(ctx context.Context, sess *model.Session, stepID *uint64,
+		parentSlug string, children []FanoutChild) []protocol.Report
+	// FinalizeStepReport 环节收尾（终态事件 + 报告归一）。
+	FinalizeStepReport(ctx context.Context, sess *model.Session, stepID uint64,
+		agentSlug string, report *protocol.Report, validated map[string]any)
+	// FilterDisabled 过滤掉已停用的子环节（按注册表实时判定）。
+	FilterDisabled(children []FanoutChild) ([]FanoutChild, []string)
 }
 
 // Adjudicator 裁决面（**判定与装配**：结论合议 + 选模悬空显形 + 语义面装配）。
@@ -69,6 +79,25 @@ type Adjudicator interface {
 	ModelProfileKnown(name string) bool
 	// ApplySemanticFace 语义面装配（治理覆盖热应用缝；nil embedder=卸载）。
 	ApplySemanticFace(embedder rag.Embedder, minScore float64, queryInstr string) error
+}
+
+// FanoutChild 扇出子项（一次环节拆成多个子环节时的子项描述）。
+//
+// 跨簇共享：编排面（扇出执行）与通用顾问面（勘探扇出）都要用它。
+type FanoutChild struct {
+	Slug        string
+	Instruction string
+	Label       string
+}
+
+// Generalist 通用顾问面（开放型会话的三棱镜勘探 + 建议交接）。
+type Generalist interface {
+	// GeneralistFlow 通用顾问编排流（评估/咨询类开放问题的三棱镜勘探）。
+	GeneralistFlow(ctx context.Context, sess *model.Session, input, flowInput string) (*protocol.Report, error)
+	// AdviceHandoffDecision 建议交接判定（命中则改派/改模式）。
+	AdviceHandoffDecision(ctx context.Context, sess *model.Session, input string) Decision
+	// AssessModeNote 模式提示注记（澄清面消费：把「本轮为何是当前模式」写进决策）。
+	AssessModeNote(dec Decision) string
 }
 
 // Dispatcher 专家调度面（派发策略 + 改派候选 + 粘性失败改派 + 出域/钉住判定）。

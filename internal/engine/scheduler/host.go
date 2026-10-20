@@ -45,6 +45,12 @@ func (h host) Flow() contract.Flow { return h.s.Flow() }
 // Verifier 后验校验面（供治理闭环簇的 Core 契约索取）。
 func (h host) Verifier() contract.Verifier { return h.s.Verifier() }
 
+// Dispatcher 专家调度面（供通用顾问簇的 Core 契约索取：出域判定）。
+func (h host) Dispatcher() contract.Dispatcher { return h.s.Dispatcher() }
+
+// Planner 治理闭环面（供通用顾问簇的 Core 契约索取：建议交接要提审）。
+func (h host) Planner() contract.Planner { return h.s.Planner() }
+
 // Publisher 事件发布面（供其他簇的 Core 契约索取）。
 func (h host) Publisher() contract.Publisher { return h.s.Publisher() }
 

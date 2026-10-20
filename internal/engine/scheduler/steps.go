@@ -283,14 +283,6 @@ func (e *flowEngine) RunAgentStep(ctx context.Context, sess *model.Session, pare
 	return step, report, nil
 }
 
-// fanoutChild 并行扇出子环节（巡检多域采集 / 故障链子诊断共用形态）。
-// fanoutChild 并行扇出子环节描述（批次一百八十四加 label：step_started 语义标签，
-// 前端子任务卡副标题——三棱镜勘探「勘探·站内」等；空=不下发）。
-type fanoutChild struct {
-	slug, instruction string
-	label             string
-}
-
 // toolsForServer 从 MCP 池取指定 server 的工具（真执行用）。
 func (e *flowEngine) toolsForServer(ctx context.Context, server string, allow []string) (tool.BaseTool, error) {
 	if e.c.d().Pool == nil {

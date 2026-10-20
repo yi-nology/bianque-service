@@ -10,13 +10,14 @@ package scheduler
 //     适用概念咨询/报告解读/追问；
 //   - deep：深度诊断——绑定链 > 绑定专家 > 强制故障链，适用明确事故但怕分诊轻判。
 //
-// LLM 面以 SystemReminder（批次三十六单源，对标 ZCode runtime_mode 通道）声明当前
+// LLM 面以 contract.SystemReminder（批次三十六单源，对标 ZCode runtime_mode 通道）声明当前
 // 模式，让模型知道自己在什么模式下被提问。
 
 import (
 	"strings"
 
 	"git.enjoye.top/enjoydream/bianque/internal/agents"
+	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 )
 
@@ -80,20 +81,20 @@ func (cl *clarifier) modeDecision(sess *model.Session) Decision {
 }
 
 // conversationModeReminder 模式声明进 LLM 面（quick/deep 才有；auto 不声明——分诊流
-// 的上下文已足够）。复用 SystemReminder 单源：来源声明 + 嵌套伪造标签转义。
+// 的上下文已足够）。复用 contract.SystemReminder 单源：来源声明 + 嵌套伪造标签转义。
 func conversationModeReminder(mode string) string {
 	switch mode {
 	case ConvModeQuick:
-		return SystemReminder("conversation_mode",
+		return contract.SystemReminder("conversation_mode",
 			"当前会话处于「快速咨询」模式：用户要的是解释与建议，不是全面编排。请直接基于已有上下文简明作答，不要发起大规模采集。")
 	case ConvModeDeep:
-		return SystemReminder("conversation_mode",
+		return contract.SystemReminder("conversation_mode",
 			"当前会话处于「深度诊断」模式：用户需要完整深诊。请穷尽证据链再下结论，不满足于表面答案。")
 	case ConvModeGeneral:
-		return SystemReminder("conversation_mode",
+		return contract.SystemReminder("conversation_mode",
 			"当前会话处于「通用任务」模式：用户的诉求是跨域任务（平台配置/内容生产/可行性评估）而非主机定点诊断。以只读顾问身份给出评估与方案草稿，不要发起针对主机的采集编排。")
 	case ConvModeExplore:
-		return SystemReminder("conversation_mode",
+		return contract.SystemReminder("conversation_mode",
 			"当前会话处于「探索巡检」模式：用户要环境整体体检而非定点排障。做多域只读采集与风险清单，不做变更动作。")
 	}
 	return ""

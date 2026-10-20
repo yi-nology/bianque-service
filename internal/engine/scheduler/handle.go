@@ -150,7 +150,7 @@ func (s *Scheduler) HandleTask(ctx context.Context, sess *model.Session) (finalS
 	}
 
 	// 会话对话模式（批次四十）：quick/deep 轮向 LLM 面声明当前模式（对标 ZCode
-	// runtime_mode 通道；SystemReminder 单源防伪）。
+	// runtime_mode 通道；contract.SystemReminder 单源防伪）。
 	if mode := sessionConvMode(sess); mode != ConvModeAuto {
 		if remind := conversationModeReminder(mode); remind != "" {
 			flowInput = remind + "\n\n" + flowInput
@@ -175,7 +175,7 @@ func (s *Scheduler) HandleTask(ctx context.Context, sess *model.Session) (finalS
 	// 寒暄客套短路（批次二百六十一）同槽再一面：问候/感谢/道别不进编排也不落 P5 兜底
 	// 引导话术（实弹 sess-1010-akyekwwv：一句「你好啊」收配置键行话机械报告）。
 	var dec Decision
-	if handoffDec := s.generalist().adviceHandoffDecision(ctx, sess, input); handoffDec.Target != "" {
+	if handoffDec := s.Generalist().AdviceHandoffDecision(ctx, sess, input); handoffDec.Target != "" {
 		dec = handoffDec
 	} else if metaDec := s.clarify().metaQuestionDecision(input); metaDec.Target != "" {
 		dec = metaDec
@@ -258,7 +258,7 @@ func (s *Scheduler) dispatchFlow(ctx context.Context, db *gorm.DB, sess *model.S
 	case dec.Target == TargetGeneralist:
 		// 通用评估流（批次一百八十三 双轨·通用轨）：三棱镜只读勘探+综合，评估报告收口。
 		// 专用分支不走 default 的直派/审批面——顾问无执行语义，绝不提请审批。
-		return s.generalist().generalistFlow(ctx, sess, input, flowInput)
+		return s.Generalist().GeneralistFlow(ctx, sess, input, flowInput)
 	case dec.Target == TargetSelf: // P5 概念类：配了检索走 websearch 调研；未配置保持引导话术降级（零环节零 LLM 调用）
 		if dec.Chitchat != nil {
 			// 寒暄客套直答（批次二百六十一）：同元问题零环节收口——答案卡即终报，

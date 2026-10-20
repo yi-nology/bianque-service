@@ -6,13 +6,13 @@ package intent_test
 import (
 	"context"
 	"errors"
+	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/intent"
 	"strings"
 	"testing"
 
 	"github.com/oagentkit/rag"
 
 	"git.enjoye.top/enjoydream/bianque/internal/agents"
-	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/intent"
 )
 
 // semStub 向量桩：面构建（len(texts)>1）给第 i 条文本 one-hot(i)（维度=条数，条目间

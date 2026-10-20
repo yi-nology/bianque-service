@@ -30,11 +30,11 @@ import (
 //
 // 本簇的簇外依赖实测极小：normalize / conv_mode / supervisor / config_guide **只索取
 // d()**，autonomy 只多要 logf()，chitchat_answer **零依赖**；只有总入口 routeInput 需要
-// dispatch() / generalist() / pub() / targetResolver() 四个子结构访问器。
+// dispatch() / Generalist() / pub() / targetResolver() 四个子结构访问器。
 type clarifyCore interface {
 	d() *Deps
 	Dispatcher() contract.Dispatcher
-	generalist() *generalist
+	Generalist() contract.Generalist
 	logf(format string, args ...any)
 	Publisher() contract.Publisher
 	targetResolver() *target.TargetResolver
@@ -197,8 +197,8 @@ func (cl *clarifier) routeInput(ctx context.Context, db *gorm.DB, sess *model.Se
 				flowInput += "\n\n" + note
 			}
 			// 评估模式声明（批次一百八十三 双轨·运维轨轻形态）：task_nature=assess 且
-			// 落点为真实域专家时随链下发评估口径提醒（不改派只调口径，SystemReminder 单源）。
-			if note := cl.generalist().assessModeNote(dec); note != "" {
+			// 落点为真实域专家时随链下发评估口径提醒（不改派只调口径，contract.SystemReminder 单源）。
+			if note := cl.Generalist().AssessModeNote(dec); note != "" {
 				flowInput += "\n\n" + note
 			}
 		}

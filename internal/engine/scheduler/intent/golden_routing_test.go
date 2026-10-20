@@ -7,12 +7,11 @@ package intent_test
 import (
 	"context"
 	"fmt"
+	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/intent"
 	"os"
 	"testing"
 
 	"gopkg.in/yaml.v3"
-
-	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/intent"
 )
 
 type goldenCase struct {

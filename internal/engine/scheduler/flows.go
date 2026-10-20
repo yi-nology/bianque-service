@@ -44,24 +44,24 @@ func (e *flowEngine) simpleAgentFlow(ctx context.Context, sess *model.Session, s
 // faultChain 故障诊断链（确定性编排）：并行专业诊断 → N→1 聚合 → 方案 → 审批 → 执行 → 验证。
 func (e *flowEngine) faultChain(ctx context.Context, sess *model.Session, input string, wantPlan bool) (*protocol.Report, error) {
 	// ① 诊断环节（readonly；workflow/fault-diagnosis 作为聚合者）。
-	diagID, err := e.openFlowStep(ctx, sess, agents.HardRuleTarget, "诊断")
+	diagID, err := e.OpenFlowStep(ctx, sess, agents.HardRuleTarget, "诊断")
 	if err != nil {
 		return nil, err
 	}
 	e.c.Publisher().Pub(sess.SessionID, sess.CaseID, &diagID, eventbus.EventStepStarted, "info", map[string]any{"agent": agents.HardRuleTarget})
 
 	// 【专项诊断】前缀是 mock 分派嗅探标记（llm/mock.go），不得改动字面。
-	children, _ := e.filterDisabled([]fanoutChild{
-		{slug: "specialists/memory-analysis", instruction: "【专项诊断】内存维度专项检查：" + input},
-		{slug: "specialists/io-analysis", instruction: "【专项诊断】IO 与存储维度专项检查：" + input},
-		{slug: "specialists/network-analysis", instruction: "【专项诊断】网络维度专项检查：" + input},
-		{slug: agents.AskOpsSlug, instruction: "【专项诊断】采集与问题相关的性能快照、日志与进程事实：" + input},
+	children, _ := e.FilterDisabled([]contract.FanoutChild{
+		{Slug: "specialists/memory-analysis", Instruction: "【专项诊断】内存维度专项检查：" + input},
+		{Slug: "specialists/io-analysis", Instruction: "【专项诊断】IO 与存储维度专项检查：" + input},
+		{Slug: "specialists/network-analysis", Instruction: "【专项诊断】网络维度专项检查：" + input},
+		{Slug: agents.AskOpsSlug, Instruction: "【专项诊断】采集与问题相关的性能快照、日志与进程事实：" + input},
 	})
-	results := e.fanoutReports(ctx, sess, &diagID, agents.HardRuleTarget, children)
+	results := e.FanoutReports(ctx, sess, &diagID, agents.HardRuleTarget, children)
 
 	diagReport, diagRecSource := rpt.Aggregate(agents.HardRuleTarget, results)
 	diagReport.Symptom = symptomLine(sess.Host, input)
-	e.finalizeStepReport(ctx, sess, diagID, agents.HardRuleTarget, &diagReport,
+	e.FinalizeStepReport(ctx, sess, diagID, agents.HardRuleTarget, &diagReport,
 		map[string]any{"confidence": diagReport.Confidence, "evidence": len(diagReport.Evidence)})
 
 	// ② 日志时间线环节（故障链标配：时间线证据是根因/方案的公共输入）。
@@ -116,11 +116,11 @@ const MCPSysprobe = "sysprobe"
 // A7 检查源适配器）且 k8sgpt server 真实装配（pool 在列、未被运行时禁用）时追加 K8s
 // 集群域——双门缺一不接：只看包声明会让无 k8sgpt 的环境多出一个必然失败的巡检域
 // （实弹 2026-09-19：oo/k8s 树合并后 e2e 巡检域数 4→5 即此因）。
-func (e *flowEngine) patrolDomains() []fanoutChild {
+func (e *flowEngine) patrolDomains() []contract.FanoutChild {
 	domains := e.basePatrolDomains()
 	if e.c.d().Reg != nil && e.c.d().Reg.AnalyzerSource("specialists/k8s-health") == "k8sgpt" && e.k8sgptWired() {
 		domains = append(domains,
-			fanoutChild{slug: "specialists/k8s-health", instruction: "【专项诊断】K8s 集群维度巡检：workload/节点/配置异常"})
+			contract.FanoutChild{Slug: "specialists/k8s-health", Instruction: "【专项诊断】K8s 集群维度巡检：workload/节点/配置异常"})
 	}
 	return domains
 }
@@ -139,12 +139,12 @@ func (e *flowEngine) k8sgptWired() bool {
 }
 
 // basePatrolDomains 平台基座 4 域（sysprobe 检查源；healthcheck/patrol 共用基座）。
-func (e *flowEngine) basePatrolDomains() []fanoutChild {
-	return []fanoutChild{
-		{slug: "specialists/security-assistant", instruction: "【专项诊断】安全基线巡检：security-switch/SELinux/审计/认证/SSH 配置"},
-		{slug: "specialists/memory-analysis", instruction: "【专项诊断】内存维度巡检"},
-		{slug: "specialists/io-analysis", instruction: "【专项诊断】IO 与存储维度巡检"},
-		{slug: "specialists/network-analysis", instruction: "【专项诊断】网络维度巡检"},
+func (e *flowEngine) basePatrolDomains() []contract.FanoutChild {
+	return []contract.FanoutChild{
+		{Slug: "specialists/security-assistant", Instruction: "【专项诊断】安全基线巡检：security-switch/SELinux/审计/认证/SSH 配置"},
+		{Slug: "specialists/memory-analysis", Instruction: "【专项诊断】内存维度巡检"},
+		{Slug: "specialists/io-analysis", Instruction: "【专项诊断】IO 与存储维度巡检"},
+		{Slug: "specialists/network-analysis", Instruction: "【专项诊断】网络维度巡检"},
 	}
 }
 
@@ -154,7 +154,7 @@ func (e *flowEngine) basePatrolDomains() []fanoutChild {
 // 仅对涉事域 fanout 解释子步（findings 是证据不是结论，解释禁止新增）。未声明映射 /
 // sysprobe 不可达 → 回落存量全量路径（逐字节现状，存量包零破坏）。
 func (e *flowEngine) patrolFlow(ctx context.Context, sess *model.Session, input string) (*protocol.Report, error) {
-	patrolID, err := e.openFlowStep(ctx, sess, "workflow/system-patrol", "巡检")
+	patrolID, err := e.OpenFlowStep(ctx, sess, "workflow/system-patrol", "巡检")
 	if err != nil {
 		return nil, err
 	}
@@ -168,17 +168,17 @@ func (e *flowEngine) patrolFlow(ctx context.Context, sess *model.Session, input 
 			return rep, nil
 		}
 	}
-	children := append([]fanoutChild{{slug: agents.AskOpsSlug, instruction: "巡检采集：性能快照、系统清单、日志设施状态。巡检诉求：" + input}},
+	children := append([]contract.FanoutChild{{Slug: agents.AskOpsSlug, Instruction: "巡检采集：性能快照、系统清单、日志设施状态。巡检诉求：" + input}},
 		trimmed...)
-	children, patrolSkipped := e.filterDisabled(children)
+	children, patrolSkipped := e.FilterDisabled(children)
 	// 裁剪留痕：实际要跑的子域清单随 step_started 落台账——审计时看得出巡检为何只有 N 个子环节。
 	domainsRun := make([]string, len(children))
 	for i, c := range children {
-		domainsRun[i] = c.slug
+		domainsRun[i] = c.Slug
 	}
 	e.c.Publisher().Pub(sess.SessionID, sess.CaseID, &patrolID, eventbus.EventStepStarted, "info",
 		map[string]any{"agent": "workflow/system-patrol", "domains": domainsRun})
-	results := e.fanoutReports(ctx, sess, &patrolID, "workflow/system-patrol", children)
+	results := e.FanoutReports(ctx, sess, &patrolID, "workflow/system-patrol", children)
 
 	report, _ := rpt.Aggregate("workflow/system-patrol", results)
 	// ③' 结论合议（spec 2026-09-15-verdict-judge-design §5）：巡检无执行建议链路，
@@ -199,7 +199,7 @@ func (e *flowEngine) patrolFlow(ctx context.Context, sess *model.Session, input 
 // （零 LLM）；有 findings 仅对涉事域 fanout 解释子步。返回 ok=false 表示回落存量全量路径
 // （域未全声明映射 / sysprobe 不可达 / 输出不可解析——回落是特性不是错误，留痕即可）。
 func (e *flowEngine) patrolAnalyzerFirst(ctx context.Context, sess *model.Session, patrolID *uint64,
-	domains []fanoutChild, input string) (*protocol.Report, bool) {
+	domains []contract.FanoutChild, input string) (*protocol.Report, bool) {
 	// 按检查源分区（A7 检查源适配器，决策点 5）：sysprobe 域共用一次 run_analyzers；
 	// k8sgpt 域走 analyze（经 mapK8sgptFindings 映射统一 Finding 信封）。任一源失败
 	// → 整体回落全量路径（回落是特性不是错误，留痕即可）。
@@ -257,7 +257,7 @@ func (e *flowEngine) patrolAnalyzerFirst(ctx context.Context, sess *model.Sessio
 	// 采集成功：此刻才落 analyzer_first 环节头（裁剪域清单/检查器组随台账可审计）。
 	modeDomains := make([]string, 0, len(domains))
 	for _, d := range domains {
-		modeDomains = append(modeDomains, d.slug)
+		modeDomains = append(modeDomains, d.Slug)
 	}
 	e.c.Publisher().Pub(sess.SessionID, sess.CaseID, patrolID, eventbus.EventStepStarted, "info",
 		map[string]any{"agent": "workflow/system-patrol", "domains": modeDomains,
@@ -310,9 +310,9 @@ func (e *flowEngine) patrolAnalyzerFirst(ctx context.Context, sess *model.Sessio
 }
 
 // finalizePatrolStep 巡检终态收尾（巡检/健康检查共用）：报告落库 + 环节终态 + 事件发布
-// （finalizeStepReport 骨架 + 巡检族 anomalies 口径）。
+// （FinalizeStepReport 骨架 + 巡检族 anomalies 口径）。
 func (e *flowEngine) finalizePatrolStep(ctx context.Context, sess *model.Session, patrolID *uint64, report *protocol.Report) {
-	e.finalizeStepReport(ctx, sess, *patrolID, "workflow/system-patrol", report,
+	e.FinalizeStepReport(ctx, sess, *patrolID, "workflow/system-patrol", report,
 		map[string]any{"confidence": report.Confidence, "anomalies": len(report.Evidence)})
 }
 
@@ -322,7 +322,7 @@ func (e *flowEngine) finalizePatrolStep(ctx context.Context, sess *model.Session
 // 有 findings 涉事域解释子步。不经意图路由、无 LLM 回落路径——配置不全是配置问题，
 // 如实报 skipped，不悄悄烧 LLM。无人值守（automation 定时触发）为第一场景。
 func (e *flowEngine) healthcheckFlow(ctx context.Context, sess *model.Session, input string) (*protocol.Report, error) {
-	topID, err := e.openFlowStep(ctx, sess, "workflow/healthcheck", "健康检查")
+	topID, err := e.OpenFlowStep(ctx, sess, "workflow/healthcheck", "健康检查")
 	if err != nil {
 		return nil, err
 	}
@@ -394,7 +394,7 @@ func (e *flowEngine) healthcheckFlow(ctx context.Context, sess *model.Session, i
 // 节点 skip 留痕、报告如实注记。v1 链（无 type 的线性 agent 步骤）语义不变。
 func (e *flowEngine) runPackChain(ctx context.Context, sess *model.Session, input, rawInput string,
 	ch *agents.ChainDef, wantPlan bool) (*protocol.Report, error) {
-	topID, err := e.openFlowStep(ctx, sess, ch.Slug, "链")
+	topID, err := e.OpenFlowStep(ctx, sess, ch.Slug, "链")
 	if err != nil {
 		return nil, err
 	}
@@ -451,7 +451,7 @@ func (e *flowEngine) runPackChain(ctx context.Context, sess *model.Session, inpu
 			Why:  st.Aborted,
 		})
 	}
-	e.finalizeStepReport(ctx, sess, topID, ch.Slug, &report,
+	e.FinalizeStepReport(ctx, sess, topID, ch.Slug, &report,
 		map[string]any{"confidence": report.Confidence, "evidence": len(report.Evidence)})
 
 	// 收尾（concludeFlow 共用骨架）：report 已是合并形态（上方环节收尾/链终止修饰
@@ -465,11 +465,11 @@ func (e *flowEngine) runPackChain(ctx context.Context, sess *model.Session, inpu
 // 无命中（真全身体检）或全域命中 → 原样全量。symptoms 允许泛词，作裁剪判据正合适；
 // 路由层已保证进巡检的输入不含强域意图（强域词在更高优先级直派专家），这里兜的是
 // LLM 语义面把单域查询误判进巡检的场景。
-func trimPatrolDomains(tbl *agents.RoutingTable, input string, domains []fanoutChild) []fanoutChild {
+func trimPatrolDomains(tbl *agents.RoutingTable, input string, domains []contract.FanoutChild) []contract.FanoutChild {
 	lower := strings.ToLower(input)
-	var hit []fanoutChild
+	var hit []contract.FanoutChild
 	for _, c := range domains {
-		if tbl.SymptomsHit(c.slug, lower) {
+		if tbl.SymptomsHit(c.Slug, lower) {
 			hit = append(hit, c)
 		}
 	}
@@ -479,14 +479,14 @@ func trimPatrolDomains(tbl *agents.RoutingTable, input string, domains []fanoutC
 	return hit
 }
 
-// filterDisabled 插拔闸门 3（扇出构建）：被禁成员直接剔除，返回跳过清单供报告标注
+// FilterDisabled 插拔闸门 3（扇出构建）：被禁成员直接剔除，返回跳过清单供报告标注
 // （巡检 5 域禁 2 域跑 3 域；spec §4）。
-func (e *flowEngine) filterDisabled(children []fanoutChild) ([]fanoutChild, []string) {
-	var kept []fanoutChild
+func (e *flowEngine) FilterDisabled(children []contract.FanoutChild) ([]contract.FanoutChild, []string) {
+	var kept []contract.FanoutChild
 	var skipped []string
 	for _, c := range children {
-		if !e.c.d().Plug.Enabled(c.slug) {
-			skipped = append(skipped, c.slug)
+		if !e.c.d().Plug.Enabled(c.Slug) {
+			skipped = append(skipped, c.Slug)
 			continue
 		}
 		kept = append(kept, c)

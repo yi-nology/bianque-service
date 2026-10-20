@@ -246,7 +246,7 @@ B 延后到有真实第三方作者再启动；A 不做。**
 
 | # | 阻塞项 | 证据 | 影响 |
 |---|---|---|---|
-| **1** | **多租户隔离是应用层过滤，非数据面隔离** | `team_id` 是 `bq_session` 的一列；可见性 SQL `creator = ? OR team_id IN ?`（`internal/repo/repo_session.go:335-344`）；写面守卫 `biz/handler/bianque/common.go:222-233`；**全仓 grep `tenant` / `ROW LEVEL SECURITY` / `CREATE POLICY` 零命中**（2026-10-21 复核） | 多租户共享一个 PG 库，隔离完全靠应用层 WHERE——**任何一处漏拼 `team_id` 即跨租户越权**。无 RLS、无独立 schema。**这是架构级缺口** |
+| **1** | **多租户隔离是应用层过滤，非数据面隔离** | `team_id` 是 `bq_session` 的一列；可见性 SQL `creator = ? OR team_id IN ?`（`internal/repo/repo_session.go:335-344`）；写面守卫 `biz/handler/bianque/common.go:222-233`；**全仓 grep `tenant` / `ROW LEVEL SECURITY` / `CREATE POLICY` 零命中**（2026-10-21 复核） | 多租户共享一个 PG 库，隔离靠应用层**多层**过滤（handler 守卫 → 服务层共享判定面 → repo 列表过滤）——**2026-10-21 逐点实测复核：未发现现存越权路径**（授权参数使用率 100%、租户读面 27/27 有隔离证据，见 §8.27）；真缺口是**缺纵深防御**：无 RLS、无独立 schema。**应用层漏拼的防回归门禁已落地**（§4.6 P0-b / §8.27，漏拼即红），但它只挡「应用层漏拼」，挡不住「绕过应用层直连库读写」⇒ **RLS 仍是架构级缺口** |
 | **2** | **选主切换不移交在飞会话**（**回收 ≠ 移交**） | 选主只影响 dispatcher；在飞会话靠心跳租约过期被**回收**（`internal/engine/scheduler/recovery/recovery.go:186` `RecoverInterrupted` → 心跳/死 owner 判定 → **判 failed、不重跑**）；**仓内无「移交」路径**（新 leader 接手继续跑）。`RecoverBootOrphans`（`:269`）只管**发版重启**孤儿，且明写「他副本名下：归 RecoverInterrupted 管」 | leader 切换（扩缩容/网络分区/PG 抖动）期间，所有在飞诊断会话直接判 failed，用户侧表现为「会话莫名失败」。**语义差**：回收对「停滞」正确、对「切换」错误——停滞的会话该回收，切换时活着的会话该移交 |
 | **3** | **无 SQLite→PG 形态切换工具** | `internal/repo/open.go:22-38` 双方言同构但无跨形态搬迁；仓内 `migrate` 只有 **schema 预检**（`internal/tooling/configcheck/configcheck.go:8`：「备份 → migrate status → 停旧起新 → 观察」），**无数据搬迁**；`docs/BACKUP_DR_RUNBOOK.md` 只给两形态各自的备份/恢复 | 升 cluster 只能手工导数据；漏字段/漏附件/漏向量时无法发现 |
 
@@ -379,7 +379,7 @@ B 延后到有真实第三方作者再启动；A 不做。**
 | 优先级 | 事项 | 类型 | 量 | 为什么排这个位置 |
 |---|---|---|---|---|
 | **P0** | **多租户数据面隔离**（§3.1 #1）：PG RLS / 独立 schema / 租户级连接 | 架构 | 5–8 d | **唯一「一处漏拼即跨租户越权」的口子**；应用层 WHERE 已被实弹证明会漏（`memory_search` 归属过滤曾跨队泄漏，§8.21.7）。但工作量最大 ⇒ **拆两步**，先做 P0-b |
-| **P0-b** | **租户过滤漏拼门禁**（新增）：凡租户表（`bq_session` / `bq_*`）的读写点必须带 `team_id` 谓词，漏拼即红 | 门禁 | 1–2 d | **比 RLS 便宜一个数量级，且立刻有牙齿**：把「靠人记得拼」变成「漏了即红」。**它是 P0 的前置网**——先有网，再上 RLS，风险曲线才平 |
+| **P0-b** | **租户过滤漏拼门禁**：服务层「面向用户的租户读面」必须有隔离判定证据（共享判定面 / `team_id` 过滤 / 显式声明 `// tenant:iso <理由>`），三者皆无即红 | 门禁 | 1–2 d | **比 RLS 便宜一个数量级，且立刻有牙齿**：把「靠人记得拼」变成「漏了即红」。**它是 P0 的前置网**——先有网，再上 RLS，风险曲线才平。判据面经三次收窄（repo 层 WHERE 谓词 → handler 层 guard → 服务层租户读面）⇒ ✅ **已落（§8.27）** |
 | **P1** | **选主切换移交在飞会话**（§3.1 #2）：区分「回收」与「移交」 | 架构 | 3–5 d | leader 门已落地 ⇒ 控制面治理**做了一半**：门有了，但切换时在飞会话不交接 ⇒ 用户侧「会话莫名失败」。与 P1-b 同簇，先做门 |
 | **P1-b** | **leader 门覆盖检查门禁**（新增）：`background.go` 每个后台循环必须声明「每副本 / 仅 leader」，未声明即红 | 门禁 | 0.5 d | **刚落地的 leader 门没有回归保护**——新增后台循环忘记套门 ⇒ 多副本重复烧 LLM / 重复到期收敛，**静默复发**。成本最低、有牙齿 ⇒ ✅ **已落（§8.26.3）**，且**顺手挖出 3 个真缺口**（§8.26.4） |
 | **P2** | **热重载锁内回调检查门禁**（新增）：AST 判「持 `mu.Lock()` 后调注入回调（reload / Resync / govApply）」 | 门禁 | 1 d | AGENTS.md 已记**实弹自锁死 deadlock**（持本锁调注入回调 → 自锁死）；目前只有人工纪律 |
@@ -392,7 +392,7 @@ B 延后到有真实第三方作者再启动；A 不做。**
 **批次建议（按「成本 / 牙齿 / 落点」排序，一批只做一件）**：
 
 1. ~~**本轮**：**P1-b**（leader 门覆盖检查门禁）~~ → ✅ **已落（§8.26.3）**，并挖出 3 个漏套门的真缺口（§8.26.4）；
-2. **下一批**：**P0-b**（租户过滤漏拼门禁）——把「跨租户越权」从「靠人记得」变成「漏了即红」；
+2. ~~**下一批**：**P0-b**（租户过滤漏拼门禁）~~ → ✅ **已落（§8.27）**：判据面三次收窄后落在服务层租户读面，实测抓到 2 处探针漏掉的同包无限定名读面（`credential.Create`/`UpdateScope`）；
 3. **再下一批**：**P2 + P2-b + P2-c** 三条低成本门禁打包（三条判据共享同一套 AST/文本扫描基础设施，一批做完省一轮上下文）；
 4. **之后**：**P0**（RLS）与 **P1**（移交）两个架构项，各自单独一批（都触碰核心路径，需单独复验窗口）；
 5. **并行铺**：**P3-b** 覆盖率按 §8.25.5 的推荐顺序逐包推进（`scheduler/contract` → `scheduler/recovery` → `e2etool/fakeoidc`+`fakeidp` → `scheduler/queue`/`publish` → flow 节点执行器）——
@@ -3441,3 +3441,102 @@ leader 门 fail-open（无存活候选时本副本自任 leader）。
    `internal/search/*` + `scheduler/plan` + 多份 docs）；本轮**未触碰任何在途文件**——
    只动了 `background.go`、`docs/CONTROL_PLANE_LEADER.md`、
    `internal/tooling/leadercheck/*`、台账、`BATCHES.md`。
+
+### 8.27 本轮（2026-10-21 04:00–05:30）：**租户过滤漏拼门禁**（§4.6 P0-b 落地）——把「跨租户越权」从「靠人记得拼 team_id」变成「漏拼即红」
+
+#### 8.27.1 判据面三次收窄：不是设计出来的，是探针实测逼出来的
+
+原计划判据是「凡触碰租户表的读写点必须带 `team_id` 谓词」。落笔前先用探针
+（临时 `internal/tooling/probe/`，**已删除**）把三个候选面各扫一遍，结果：
+
+| 候选判据面 | 实测 | 结论 |
+|---|---|---|
+| repo 层：`Where` 谓词含 `team_id` | 触碰租户模型的函数 **带过滤 10 / 无过滤 64**（无过滤者多为按 id 的单条操作，隔离靠上层守卫） | **否**——repo 层不是隔离边界，当判据会假红 64 处 |
+| handler 层：用到 `SessionID` 必带 guard | 用 `SessionID` 的函数 52 个、**无 guard 22 个**；逐个核实**多数合法**（列表/webhook/视图转换/授权下沉服务层） | **否**——合法下沉授权者会假红 |
+| 服务层：租户读面须有 team 判定证据 | 带 `Viewer` 形参 **66 个全部用到了该参数（未用 0）**；收紧到「带 Viewer + 返回租户类型」后 **有证据 19 / 无 5** | **是**——服务层是面向用户的租户读面汇聚点，漏拼才会真泄漏 |
+
+⇒ **判据面从「全仓表」收窄到「服务层租户读面」**：先问「这层是不是隔离边界」，
+再问「判据会不会假红」。假红的判据 = 团队开始绕它 = 等于没有门禁。
+
+#### 8.27.2 实测复核结论：**未发现现存越权路径**（§3.1 #1 措辞已订正）
+
+逐点核实结论：隔离是**多层**的（handler 守卫 → 服务层判定面 → repo 列表过滤），
+授权参数使用率 100%，租户读面 19/24（探针口径）有 team 证据，**未发现越权路径**。
+原 §3.1 #1 的「任何一处漏拼 `team_id` 即跨租户越权」**过强** ⇒ 已订正为
+「缺纵深防御 + 缺防回归门禁」。**RLS 的定位随之改变**：不是「补一个现存漏洞」，
+而是**纵深防御**（门禁只挡应用层漏拼，挡不住绕过应用层直连库）。
+
+两个此前存疑的端点也逐行确认（**均有守卫，非泄漏**）：
+`Decide`（属主 / ask_user 走 `Sessions.CanManage`，分享 token 不配决策审批）、
+`DownloadArtifact`（`deps.Sessions.CanView(content.SessionID)`）。
+
+#### 8.27.3 落地：三条判据 + 一个声明标签
+
+新包 `internal/tooling/tenantcheck/`（AST 判定，纯语法不编译）：
+
+| 判据 | 规则号 | 内容 |
+|---|---|---|
+| 1 | `tenant-surface-missing-evidence` | 服务层「带 `Viewer` 形参 + 返回租户类型」的函数必须有隔离证据：调用**已登记共享判定面** / 查询条件含 `team_id` / 显式声明 `// tenant:iso <理由>`。三者皆无 = 红 |
+| 2 | `viewer-dropped` | 带 `Viewer` 形参却完全不用它（授权上下文被丢弃）= 红 |
+| 3 | `shared-surface-missing` | 登记在册的共享判定面在代码里不存在（清单漂移）= 红 |
+
+**真相源纪律**：租户类型清单**不另立**——由代码推导（任何含 `TeamID` 字段的
+struct ⇒ 承载租户维度，新增模型自动入面）；共享判定面清单在包内**单点登记**
+（10 条：`identity.TeamRowsVisible` / `MineTeamsOf` / `EntryTeamWriteAllowed` /
+`EntryTeamClaimable` / `SlugsOf`、`credential.CredentialVisibleTo`、
+`session.canView` / `CanView` / `CanManage` / `CanViewCase`），且**每条都核对
+代码里真的存在**（判据 3）⇒ 清单不会腐化成永不报警的活规则。
+
+**声明标签 `// tenant:iso <理由>`**：隔离在别处（handler 守卫）/ 跨层时用它写明
+隔离点；**理由必须非空**（裸标签不算声明——否则「隔离在哪」无人可查）。
+
+#### 8.27.4 实测抓到 2 处探针漏掉的读面（类型推导修正的副产品）
+
+探针用字符串匹配返回类型（`strings.Contains(ret, "model."+m)`）⇒ **同包无限定名
+的返回类型漏判**（`credential.CredentialRow` 写作 `*CredentialRow`，不带包前缀）。
+正式实现改用 **AST 精确解析**（区分「限定名 `pkg.T`」与「同包裸名 `T`」）⇒ 多出
+2 处真实读面：`credential.Create`（`credential_svc.go:191`）与
+`credential.UpdateScope`（`:712`）。两者隔离**跨两层**（handler 按 scope 分档
+＋ 服务层 `normalizeScope` 的 team 档成员闸）⇒ 补 `// tenant:iso` 声明写明隔离点。
+
+⇒ **教训**：探针的结论是**线索**不是结论；探针本身用字符串匹配时，
+**它的「零缺口」结论可能只是「看不见」**（本例：探针说 24，门禁说 27）。
+
+#### 8.27.5 接线：落点 + 修 cover-gate 吞输出
+
+- **落点**：`internal/tooling/tenantcheck/` ⇒ 被 `make check` 的 cover-gate
+  （只跑 `./internal/...`）覆盖，**不需要新 Makefile 目标也能被跑到**；同时
+  注册 CLI 子命令 `tenant-check`（`go run ./cmd/tool tenant-check`）⇒ 人可单跑、
+  CI 可感知。**两条路径同一份实现**（不是两个真相源）。
+- **Makefile**：新增 `tenant-check` 目标并接入 `check:` 聚合。
+- **顺手修**：`cover-gate` 原先 `go test ... >/dev/null` ⇒ **失败时没有任何输出**
+  （退出码非零但看不到红在哪个点）。改为落文件 + 失败时打印全文 ⇒ 上一轮的
+  leadercheck 门禁（也只经 cover-gate 跑）同样受益。**门禁红了要能看见红在哪**。
+
+#### 8.27.6 变异验证（三类全红，红点逐个核对）
+
+| 变异 | 红点 | 结论 |
+|---|---|---|
+| 删掉 `// tenant:iso` 声明 | `internal/service/session/session_input.go:31` `[tenant-surface-missing-evidence]` | ✅ 红在正确点 |
+| **拆掉真实团队过滤**（`alert.List` 的 `identity.TeamRowsVisible`） | `internal/service/alert/alert_route_svc.go:179` `[tenant-surface-missing-evidence]` | ✅ 红在正确点（这正是真泄漏形态） |
+| 共享判定面改名（调用方同步、**代码仍可编译**） | `[shared-surface-missing]` 登记项失效 | ✅ 判据 3 有牙齿 |
+
+⚠️ **第一次做第 3 类变异时「没红」**——真相是**编译器先拦了**（改名后调用方未改 ⇒
+build 失败 ⇒ 门禁根本没执行）。**「复现失败」的第一嫌疑是「另一道门先拦了」**：
+变异必须构造出「代码仍可编译、只让判据失效」的形态，才是真验证。
+
+#### 8.27.7 本轮遗留
+
+1. **`P0` RLS**——定位已订正为**纵深防御**（不是补现存漏洞）；门禁挡得住应用层
+   漏拼，挡不住绕过应用层直连库。
+2. **`P2 + P2-b + P2-c`** 三条低成本门禁打包一批（共享 AST 基础设施）。
+3. **`P1` 在飞会话移交**、**`P3` SQLite→PG 工具**、**`P3-b` 覆盖率**（按 §8.25.5
+   顺序逐包推进，每批只做一个包，钉行为判定）。
+4. **声明标签的弱点（明写取舍）**：`// tenant:iso <理由>` 是**声明**，机器只能验
+   「有没有写、理由非空」，**验不了理由是否属实** ⇒ 靠人评审。若将来 RLS 落地，
+   这道门禁可降级为「RLS 之下的第二道网」，但**不可删**（应用层漏拼仍需在 CI 红）。
+5. **并发会话在途面**：本轮期间在途 52 个文件（web 前端 + IDL + `internal/llm/*` +
+   `internal/search/*` + `scheduler/plan` + 多份 docs + `internal/tooling/deploy/main.go`）；
+   本轮**未触碰任何在途文件**——只动了 `internal/service/{session,credential}/*`、
+   `internal/tooling/tenantcheck/*`、`internal/tooling/tooling.go`、`Makefile`、
+   台账、`BATCHES.md`。

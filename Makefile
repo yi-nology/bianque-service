@@ -132,11 +132,16 @@ cover: ## internal/ 覆盖率明细
 	go tool cover -func=coverage.out | tail -1
 
 cover-gate: ## 覆盖率阈值门禁：低于 COV_MIN 则失败（此前 cover 永不红，门禁形同虚设）
-	$(EXPORT) go test ./internal/... -coverprofile=coverage.out -count=1 >/dev/null
+	@$(EXPORT) go test ./internal/... -coverprofile=coverage.out -count=1 > /tmp/bianque-cover-gate-$$.txt 2>&1 || \
+		{ echo "internal 测试失败（失败详情见下）:"; cat /tmp/bianque-cover-gate-$$.txt; rm -f /tmp/bianque-cover-gate-$$.txt; exit 1; }; \
+	rm -f /tmp/bianque-cover-gate-$$.txt
 	@total=$$(go tool cover -func=coverage.out | tail -1 | awk '{print substr($$3, 1, length($$3)-1)}'); \
 	echo "internal 覆盖率: $$total% (门槛 $(COV_MIN)%)"; \
 	awk -v t="$$total" -v m="$(COV_MIN)" 'BEGIN { exit (t+0 >= m+0) ? 0 : 1 }' || \
 	{ echo "覆盖率 $$total% 低于阈值 $(COV_MIN)%"; exit 1; }
+
+tenant-check: ## 租户过滤漏拼门禁（服务层租户读面须有共享判定面或显式声明；漏拼即红）
+	$(EXPORT) go run ./cmd/tool tenant-check
 
 pack-lint: ## 领域包静态校验（与 reload 同一矩阵；./experts 优先，缺目录回退内嵌 seed）
 	go run ./cmd/tool pack-lint
@@ -148,7 +153,7 @@ doctor: ## 平台自检（一条命令看全貌：工具面二进制/领域包/�
 
 
 
-check: fmt-check vet lint race cover-gate pack-lint tools-test probe-check alert-metrics-check scheduler-pkg-check api-body-types-check ledger-sections-check makefile-refs-check doctor-env-check config-ref-check config-check web-lint ## 完成度门禁聚合（DONE_CHECKLIST §2）
+check: fmt-check vet lint race cover-gate pack-lint tenant-check tools-test probe-check alert-metrics-check scheduler-pkg-check api-body-types-check ledger-sections-check makefile-refs-check doctor-env-check config-ref-check config-check web-lint ## 完成度门禁聚合（DONE_CHECKLIST §2）
 
 
 web-test: ## 前端单测（vitest；pnpm 生态；限 worker——全量并发有负载假红形态，批一百四十四/一百六十九在案；testTimeout=15s 裕度在 vite.config test 段〔批二百四十八：CLI 传参不达 vitest，失败清单逐轮漂移+隔离全绿=时序假红〕）

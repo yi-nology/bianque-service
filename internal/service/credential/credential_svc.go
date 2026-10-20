@@ -188,6 +188,10 @@ func (s *CredentialSvc) Types(ctx context.Context) []TypeMeta {
 // Create 录入并留痕（scope/teamID：作用域三档，批次九十四——空=global 现状形态）。
 // v 作用域写面闸（批次二百四十一写面下放）：team 档须本队成员（handler 已分档，
 // 此处服务层第二道防御），global 维持 admin 档由 handler 把关。
+//
+// tenant:iso 作用域隔离跨两层——handler CreateCredential 按 scope 分档（global 档
+// 仅 admin、team 档本队成员、user 档须登录），服务层 normalizeScope 对 team 档再验
+// 成员/建团者（第二道防御）；本函数写的是调用者自建行，不按 team_id 过滤读面。
 func (s *CredentialSvc) Create(ctx context.Context, typ, name string, fields map[string]string, labels []string, operator, scope, teamID string, v identity.Viewer) (*CredentialRow, error) {
 	scope, teamID, err := s.normalizeScope(ctx, scope, teamID, operator, v)
 	if err != nil {
@@ -709,6 +713,10 @@ func marshalArgs(args map[string]string) (string, error) {
 
 // UpdateScope 作用域迁移（批次九十四；Update 端点 scope 带值路径；admin 面——
 // handler requireAdmin 后传 admin viewer，membership 断言零漂移）。
+//
+// tenant:iso 作用域迁移隔离跨两层——handler UpdateCredential 走 requireAdmin，
+// 服务层 normalizeScope 对 team 档再验成员/建团者；本函数按 name 定点改行，
+// 不按 team_id 过滤读面。
 func (s *CredentialSvc) UpdateScope(ctx context.Context, name, scope, teamID, operator string, v identity.Viewer) (*CredentialRow, error) {
 	scope, teamID, err := s.normalizeScope(ctx, scope, teamID, operator, v)
 	if err != nil {

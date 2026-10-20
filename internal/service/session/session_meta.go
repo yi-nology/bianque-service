@@ -252,6 +252,9 @@ func (s *SessionSvc) SetPolicyMode(ctx context.Context, sessionID, mode string) 
 // model_fallback 事件显形回落，不清列（保留意图痕迹供档案恢复）。
 // cred: 前缀（批次二百五十七 用户自带端点）：探针分支判 llm_api 凭证存在/启用/
 // 对操作者可见（凭证可见性判据单源）；执行期使用作用域另有逐轮闸（resolver）。
+//
+// tenant:iso 会话归属隔离在 handler manageGuard（属主或 admin）＋匿名强制缺省
+// 拒写——本函数按 session_id 定点改会话，不按 team_id 过滤读面。
 func (s *SessionSvc) SetModel(ctx context.Context, sessionID, profile string, v identity.Viewer) (*model.Session, error) {
 	profile = strings.TrimSpace(profile)
 	if profile != "" && s.modelProbe != nil && !s.modelProbe(ctx, profile, v) {
@@ -287,6 +290,9 @@ func (s *SessionSvc) WithModelProbe(fn func(ctx context.Context, name string, v 
 // 钉扎动作是人发起的，v 传操作者 Viewer，creator 传会话 Creator 保持与创建面同语义）。
 // 写列走既有 SetPinnedExpert 通道（粘性锚点），下一轮生效（进行中轮按已读锚点跑完）；
 // 审计留痕 operation_audited pinned_expert_switch。
+//
+// tenant:iso 会话归属隔离在 handler manageGuard（属主或 admin）——本函数按
+// session_id 定点改会话，不按 team_id 过滤读面。
 func (s *SessionSvc) SetSessionPinned(ctx context.Context, sessionID, slug string, v identity.Viewer) (*model.Session, error) {
 	slug = strings.TrimSpace(slug)
 	sess, err := repo.GetSession(ctx, s.db, sessionID)

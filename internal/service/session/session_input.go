@@ -26,6 +26,9 @@ import (
 // 开新一轮。degraded=true = 取消句柄未命中（编排恰在收尾/他副本），已自动降级为排队续跑。
 // fileIDs 可变参（批次八十三）：准入前完成归属校验与绑定——无论后续落终态续跑/接管/
 // 排队哪条路，这批附件都由下一轮 HandleTask 消费注入。
+//
+// tenant:iso 会话归属隔离在 handler manageGuard（属主或 admin；分享只豁免读）——
+// 本函数按 session_id 定点写会话，不按 team_id 过滤读面，故服务层不做归属判定。
 func (s *SessionSvc) InjectInput(ctx context.Context, sessionID, text string, takeover bool, v identity.Viewer, fileIDs ...string) (*model.Session, bool, error) {
 	if text == "" {
 		return nil, false, fmt.Errorf("text 必填")

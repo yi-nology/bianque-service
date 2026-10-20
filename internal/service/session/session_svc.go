@@ -326,6 +326,10 @@ func normalizeCustomInstruction(s string) (string, error) {
 	return s, nil
 }
 
+// Create 创建会话（参数面与准入纪律见上方 k8sDefaultExpert 段的说明）。
+//
+// tenant:iso 新建**自有行**（TeamID 缺省空；挂团走 SetSessionTeam 的成员闸）——
+// 本函数不读他租户数据，故服务层不做跨租户判定；团队派发闸见 ValidateExpertSlugFor。
 func (s *SessionSvc) Create(ctx context.Context, entry, input, host, cluster, expertSlug, policyMode, customInstruction, creator string, v identity.Viewer, fileIDs ...string) (*model.Session, error) {
 	if err := ValidateSessionInput(entry, input, host); err != nil {
 		return nil, err

@@ -7,6 +7,7 @@ package bianque
 import (
 	"context"
 	"encoding/json"
+	"git.enjoye.top/enjoydream/bianque/internal/conf"
 	"net"
 	"strings"
 
@@ -144,19 +145,7 @@ func remoteIP(c *app.RequestContext) string {
 
 // ipTrusted 对端地址是否落在可信反代网段内。
 func ipTrusted(remote string) bool {
-	if len(deps.TrustedProxies) == 0 {
-		return false
-	}
-	ip := net.ParseIP(remote)
-	if ip == nil {
-		return false
-	}
-	for _, n := range deps.TrustedProxies {
-		if n.Contains(ip) {
-			return true
-		}
-	}
-	return false
+	return conf.TrustedProxyContains(deps.TrustedProxies, remote)
 }
 
 // viewerOf 请求查看者（身份隔离面单源）：登录态取 JWT sub+role；匿名以 X-Client-ID

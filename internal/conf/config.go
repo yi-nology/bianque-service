@@ -751,6 +751,28 @@ func (c *Config) TrustedProxyNets() []*net.IPNet {
 	return out
 }
 
+// TrustedProxyContains 判定某远端地址是否落在可信反代网段内（XFF 采信边界）。
+//
+// 为什么与 TrustedProxyNets 放在一起：**解析与判定必须同源**。此前 biz/handler
+// （XFF 采信）与 internal/accesslog（访问日志记 IP）各抄了一份判定逻辑——
+// 两份实现漂移的后果是「一处采信 X-Forwarded-For、另一处记直连地址」，
+// 即访问日志与风控看到的是两个不同的客户端 IP。
+func TrustedProxyContains(nets []*net.IPNet, remote string) bool {
+	if len(nets) == 0 {
+		return false
+	}
+	ip := net.ParseIP(remote)
+	if ip == nil {
+		return false
+	}
+	for _, n := range nets {
+		if n.Contains(ip) {
+			return true
+		}
+	}
+	return false
+}
+
 // IsolationEnabled 会话隔离开关（nil=缺省开）。
 func (c *Config) IsolationEnabled() bool { return c.Auth.Isolation == nil || *c.Auth.Isolation }
 

@@ -5,6 +5,7 @@ package accesslog
 
 import (
 	"context"
+	"git.enjoye.top/enjoydream/bianque/internal/conf"
 	"log"
 	"net"
 	"regexp"
@@ -199,19 +200,7 @@ func (l *Logger) clientIP(c *app.RequestContext) string {
 
 // ipTrusted 对端是否在可信反代网段内。
 func (l *Logger) ipTrusted(remote string) bool {
-	if len(l.trusted) == 0 {
-		return false
-	}
-	ip := net.ParseIP(remote)
-	if ip == nil {
-		return false
-	}
-	for _, n := range l.trusted {
-		if n.Contains(ip) {
-			return true
-		}
-	}
-	return false
+	return conf.TrustedProxyContains(l.trusted, remote)
 }
 
 // remoteIP 直连地址（去端口）。

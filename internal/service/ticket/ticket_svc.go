@@ -24,8 +24,8 @@ import (
 	"github.com/oagentkit/textx/textutil"
 	ekiterrors "github.com/oekit/pkg/errors"
 
+	"git.enjoye.top/enjoydream/bianque/internal/egress"
 	"git.enjoye.top/enjoydream/bianque/internal/service/common"
-	"github.com/yi-nology/agent-harness/netguard"
 	"github.com/yi-nology/agent-harness/pii"
 )
 
@@ -53,16 +53,43 @@ type TicketTarget struct {
 
 // TicketSvc 工单回写面（无状态；HTTP 客户端 10s 超时+不跟随重定向）。
 type TicketSvc struct {
+	// client 生产语义：回环不放行（工单回写是外部输入面）。
 	client *http.Client
+	// clientLoopback 测试语义：仅当目标显式 AllowLoopback=true 时才用得上
+	// （测试打 httptest 的 127.0.0.1）。**只在测试里放宽**，生产路径不放宽。
+	clientLoopback *http.Client
 }
 
 func NewTicketSvc() *TicketSvc {
-	return &TicketSvc{client: &http.Client{
-		Timeout: 10 * time.Second,
-		CheckRedirect: func(req *http.Request, via []*http.Request) error {
-			return http.ErrUseLastResponse // 重定向可把已过守卫的 URL 引到任意内网（SSRF 绕行）
-		},
-	}}
+	base := func() *http.Client {
+		return &http.Client{
+			Timeout: 10 * time.Second,
+			CheckRedirect: func(req *http.Request, via []*http.Request) error {
+				return http.ErrUseLastResponse // 重定向可把已过守卫的 URL 引到任意内网（SSRF 绕行）
+			},
+		}
+	}
+	return &TicketSvc{
+		client:         egress.Ticket(false).MustClient(base()),
+		clientLoopback: egress.Ticket(true).MustClient(base()),
+	}
+}
+
+// clientFor 按目标选客户端：放行面**跟着目标走**，两层才同口径。
+//
+// 为什么不能只留一个 client：拨号层是**按连接**判的，校验层是**按 URL** 判的。
+// 回环这一位是「按目标配置」的（TicketTarget.AllowLoopback）——若拨号层取
+// 「最宽」（永远放行回环），则「DNS 改口到 127.0.0.1」这种 rebinding 会在
+// 拨号层被放行，而写面拒了——**分层放行，且是安全那一侧被破**。
+// 若拨号层取「最严」（永远拒回环），则测试打自己的 httptest 假服务器连不上——
+// 有人会因此把生产配置一起放宽，等于把窗口重新打开。
+//
+// 故：两份 client，按目标挑。生产目标恒 AllowLoopback=false，走 client。
+func (s *TicketSvc) clientFor(t TicketTarget) *http.Client {
+	if t.AllowLoopback {
+		return s.clientLoopback
+	}
+	return s.client
 }
 
 // TicketPayload 回写体（会话终态钩子组装：摘要+建议+回链）。
@@ -105,7 +132,7 @@ func (s *TicketSvc) postJira(ctx context.Context, t TicketTarget, p TicketPayloa
 	if strings.TrimSpace(t.BaseURL) == "" || strings.TrimSpace(t.Cred) == "" || strings.TrimSpace(t.IssueKey) == "" {
 		return "", ekiterrors.NewBadRequestError("jira 回写需 base_url/credential/issue_key 三项")
 	}
-	if err := netguard.CheckURLWith(t.BaseURL, netguard.Allow{Private: true, Loopback: t.AllowLoopback}); err != nil {
+	if err := egress.Ticket(t.AllowLoopback).Check(t.BaseURL); err != nil {
 		return "", ekiterrors.NewBadRequestError("base_url 被出站守卫拒绝: " + err.Error())
 	}
 	body, err := json.Marshal(map[string]string{"body": commentBody(p)})
@@ -119,7 +146,7 @@ func (s *TicketSvc) postJira(ctx context.Context, t TicketTarget, p TicketPayloa
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.SetBasicAuth(strings.SplitN(t.Cred, ":", 2)[0], strings.SplitN(t.Cred, ":", 2)[1])
-	resp, err := s.client.Do(req)
+	resp, err := s.clientFor(t).Do(req)
 	if err != nil {
 		return "", fmt.Errorf("jira 不可达: %w", err)
 	}
@@ -149,7 +176,7 @@ func (s *TicketSvc) postPagerDuty(ctx context.Context, t TicketTarget, p TicketP
 	if err != nil {
 		return "", err
 	}
-	if err := netguard.CheckURLWith(pdURL, netguard.Allow{Private: true, Loopback: t.AllowLoopback}); err != nil {
+	if err := egress.Ticket(t.AllowLoopback).Check(pdURL); err != nil {
 		return "", ekiterrors.NewBadRequestError("pagerduty 端点被出站守卫拒绝: " + err.Error())
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, pdURL, bytes.NewReader(body))
@@ -157,7 +184,7 @@ func (s *TicketSvc) postPagerDuty(ctx context.Context, t TicketTarget, p TicketP
 		return "", err
 	}
 	req.Header.Set("Content-Type", "application/json")
-	resp, err := s.client.Do(req)
+	resp, err := s.clientFor(t).Do(req)
 	if err != nil {
 		return "", fmt.Errorf("pagerduty 不可达: %w", err)
 	}
@@ -195,7 +222,7 @@ func (s *TicketSvc) CreateJiraIssue(ctx context.Context, t TicketTarget, project
 		strings.TrimSpace(project) == "" || strings.TrimSpace(issuetype) == "" || strings.TrimSpace(summary) == "" {
 		return "", ekiterrors.NewBadRequestError("jira 创建需 base_url/credential/project/issuetype/summary")
 	}
-	if err := netguard.CheckURLWith(t.BaseURL, netguard.Allow{Private: true, Loopback: t.AllowLoopback}); err != nil {
+	if err := egress.Ticket(t.AllowLoopback).Check(t.BaseURL); err != nil {
 		return "", ekiterrors.NewBadRequestError("base_url 被出站守卫拒绝: " + err.Error())
 	}
 	desc := textutil.TruncEllipsis(common.PiiRedact(pii.SurfaceOutput, logredact.Redact(description)), 4000)
@@ -217,7 +244,7 @@ func (s *TicketSvc) CreateJiraIssue(ctx context.Context, t TicketTarget, project
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Authorization", jiraAuth(t.Cred))
-	resp, err := s.client.Do(req)
+	resp, err := s.clientFor(t).Do(req)
 	if err != nil {
 		return "", fmt.Errorf("jira 不可达: %w", err)
 	}
@@ -241,7 +268,7 @@ func (s *TicketSvc) TransitionJiraIssue(ctx context.Context, t TicketTarget, iss
 		strings.TrimSpace(transitionID) == "" {
 		return ekiterrors.NewBadRequestError("jira 流转需 base_url/credential/issue_key/transition_id")
 	}
-	if err := netguard.CheckURLWith(t.BaseURL, netguard.Allow{Private: true, Loopback: t.AllowLoopback}); err != nil {
+	if err := egress.Ticket(t.AllowLoopback).Check(t.BaseURL); err != nil {
 		return ekiterrors.NewBadRequestError("base_url 被出站守卫拒绝: " + err.Error())
 	}
 	body, err := json.Marshal(map[string]any{"transition": map[string]string{"id": transitionID}})
@@ -255,7 +282,7 @@ func (s *TicketSvc) TransitionJiraIssue(ctx context.Context, t TicketTarget, iss
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Authorization", jiraAuth(t.Cred))
-	resp, err := s.client.Do(req)
+	resp, err := s.clientFor(t).Do(req)
 	if err != nil {
 		return fmt.Errorf("jira 不可达: %w", err)
 	}
@@ -272,7 +299,7 @@ func (s *TicketSvc) SearchJiraIssues(ctx context.Context, t TicketTarget, jql st
 	if strings.TrimSpace(t.BaseURL) == "" || strings.TrimSpace(t.Cred) == "" || strings.TrimSpace(jql) == "" {
 		return nil, ekiterrors.NewBadRequestError("jira 搜索需 base_url/credential/jql")
 	}
-	if err := netguard.CheckURLWith(t.BaseURL, netguard.Allow{Private: true, Loopback: t.AllowLoopback}); err != nil {
+	if err := egress.Ticket(t.AllowLoopback).Check(t.BaseURL); err != nil {
 		return nil, ekiterrors.NewBadRequestError("base_url 被出站守卫拒绝: " + err.Error())
 	}
 	if maxResults <= 0 || maxResults > 100 {
@@ -285,7 +312,7 @@ func (s *TicketSvc) SearchJiraIssues(ctx context.Context, t TicketTarget, jql st
 		return nil, err
 	}
 	req.Header.Set("Authorization", jiraAuth(t.Cred))
-	resp, err := s.client.Do(req)
+	resp, err := s.clientFor(t).Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("jira 不可达: %w", err)
 	}

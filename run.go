@@ -32,6 +32,7 @@ import (
 	bianqueauth "git.enjoye.top/enjoydream/bianque/internal/auth"
 	"git.enjoye.top/enjoydream/bianque/internal/conf"
 	"git.enjoye.top/enjoydream/bianque/internal/credentials"
+	"git.enjoye.top/enjoydream/bianque/internal/egress"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/dispatch"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/runner"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler"
@@ -46,7 +47,6 @@ import (
 	"git.enjoye.top/enjoydream/bianque/internal/service"
 	"git.enjoye.top/enjoydream/bianque/internal/skills"
 	"github.com/yi-nology/agent-harness/eventbus"
-	"github.com/yi-nology/agent-harness/netguard"
 	"github.com/yi-nology/agent-harness/pii"
 	"github.com/yi-nology/agent-harness/policy"
 	"github.com/yi-nology/agent-harness/ptc"
@@ -894,7 +894,7 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 			// 无 query_auth 且非泛型的类型（rag 等含 base_url 字段）：匿名 GET，401 语义由响应体如实回传。
 			return target, nil
 		},
-		func(u string) error { return netguard.CheckURLWith(u, netguard.Allow{Private: true, Loopback: true}) },
+		func(u string) error { return egress.Probe.Check(u) },
 	)
 	if err != nil {
 		return fmt.Errorf("http_query 装配失败: %w", err)

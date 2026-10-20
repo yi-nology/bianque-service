@@ -15,10 +15,10 @@ import (
 	agentkitllm "github.com/oagentkit/llm"
 
 	"git.enjoye.top/enjoydream/bianque/internal/conf"
+	"git.enjoye.top/enjoydream/bianque/internal/egress"
 	"git.enjoye.top/enjoydream/bianque/internal/llm"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
 	"git.enjoye.top/enjoydream/bianque/internal/service/audit"
-	"github.com/yi-nology/agent-harness/netguard"
 )
 
 // ModelProfile 多模型档案（角色分档的载体）：Name 即 ID（不可改名，删除档案即摘除其密封密钥）。
@@ -511,7 +511,7 @@ func normalizeLLMProfiles(req UpdateLLMReq) ([]ModelProfile, map[string]bool, er
 		// 本地/云元数据段恒拒（netguard 包注释）。
 		baseURL := strings.TrimSpace(p.BaseURL)
 		if baseURL != "" {
-			if err := netguard.CheckURLWith(baseURL, netguard.Allow{Private: true, Loopback: true}); err != nil {
+			if err := egress.Probe.Check(baseURL); err != nil {
 				return nil, nil, fmt.Errorf("档案 %s base_url 出站守卫拒绝: %w", name, err)
 			}
 		}
@@ -636,7 +636,7 @@ func (s *SettingsSvc) TestLLM(ctx context.Context, req TestLLMReq) (*LLMProbe, e
 		baseURL = fallback.BaseURL
 	}
 	// 出站守卫（同 UpdateLLM 写面前移）：探测是平台代发 HTTP，目标过闸后才出网。
-	if err := netguard.CheckURLWith(baseURL, netguard.Allow{Private: true, Loopback: true}); err != nil {
+	if err := egress.Probe.Check(baseURL); err != nil {
 		return nil, err
 	}
 	modelName := req.Model

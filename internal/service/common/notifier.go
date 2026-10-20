@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"git.enjoye.top/enjoydream/bianque/internal/egress"
 	"io"
 	"log"
 	"net/http"
@@ -13,7 +14,6 @@ import (
 	"github.com/oekit/concurrency/async"
 
 	"git.enjoye.top/enjoydream/bianque/internal/model"
-	"github.com/yi-nology/agent-harness/netguard"
 )
 
 // Notifier 审批事件 IM 推送（PHASE3_PLAN WP-N1）：审批单创建/决策/超时向 webhook 发卡片。
@@ -26,6 +26,9 @@ type Notifier struct {
 	baseURL        string // 控制台外网前缀（决策回链）；空则卡片不含链接
 	sessionReports bool   // 手工会话终态报告卡（settings 页热更新；缺省随 conf）
 	client         *http.Client
+	// clientFixture 测试夹具专用客户端：放行回环（httptest 跑在 127.0.0.1，
+	// 而拨号守卫按「回环=危险」判）。**守卫仍在**——只是放行面放宽。
+	clientFixture *http.Client
 	// SkipOutboundGuard 出站守卫旁路（仅单测：httptest 回环服务器是测试夹具而非
 	// SSRF 面；生产路径恒过守卫）。
 	SkipOutboundGuard bool
@@ -36,8 +39,24 @@ func NewNotifier(url, channel, baseURL string) *Notifier {
 	if channel == "" {
 		channel = "wecom"
 	}
+	base := func() *http.Client {
+		return &http.Client{Timeout: 5 * time.Second, CheckRedirect: NoRedirect}
+	}
 	return &Notifier{url: url, channel: channel, baseURL: baseURL,
-		client: &http.Client{Timeout: 5 * time.Second, CheckRedirect: NoRedirect}}
+		client:        egress.Callback.MustClient(base()),
+		clientFixture: egress.TestFixture().MustClient(base())}
+}
+
+// httpClient 取当前守卫口径下的客户端。
+//
+// SkipOutboundGuard 旁路的是**两层**（写面校验 + 拨号守卫）——拨号层的放行面
+// 是烤进 Transport 的，只旁路写面的话拨号层照样把 httptest 的回环地址拒掉，
+// 测试会以「推送没到」的形式假红（issue #6 坑 1）。
+func (n *Notifier) httpClient() *http.Client {
+	if n.SkipOutboundGuard {
+		return n.clientFixture
+	}
+	return n.client
 }
 
 // UpdateEndpoint 运行时改推送端点（settings 页热更新；逐次发送读）。URL 变更前调用方
@@ -250,12 +269,12 @@ func (n *Notifier) send(md, text string) {
 		// 钩子留痕，批三百四十三；此前裸 recover 静默吞掉，panic 无从留痕）。
 		// 出站守卫（SSRF）：settings 写面已校验，发送侧复核（热更新与落库之间可能有竞态窗口）。
 		if !n.SkipOutboundGuard {
-			if err := netguard.CheckURLWith(n.url, netguard.Allow{Private: true, Loopback: false}); err != nil {
+			if err := egress.Callback.Check(n.url); err != nil {
 				log.Printf("[WARN] IM 推送被出站守卫拒绝: err=%v", err)
 				return
 			}
 		}
-		resp, err := n.client.Post(n.url, "application/json", bytes.NewReader(data))
+		resp, err := n.httpClient().Post(n.url, "application/json", bytes.NewReader(data))
 		if err != nil {
 			// 失败留痕（实弹审计）：审批人等一张永远不会到的卡而平台零痕迹是最坏的
 			// 静默形态。fire-and-forget 不重试——重复提醒由重推/扫描兜底负责。

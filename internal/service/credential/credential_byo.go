@@ -19,12 +19,12 @@ import (
 	"strconv"
 	"strings"
 
+	"git.enjoye.top/enjoydream/bianque/internal/egress"
 	"git.enjoye.top/enjoydream/bianque/internal/llm"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
 	"git.enjoye.top/enjoydream/bianque/internal/service/identity"
 	ekiterrors "github.com/oekit/pkg/errors"
-	"github.com/yi-nology/agent-harness/netguard"
 )
 
 const llmAPIType = "llm_api"
@@ -92,7 +92,7 @@ func (s *CredentialSvc) ResolveLLMCredential(ctx context.Context, credName, sess
 	if ferr != nil {
 		return LLMCredTarget{}, ferr
 	}
-	if gerr := netguard.CheckURLWith(spec.BaseURL, netguard.Allow{Private: true, Loopback: true}); gerr != nil {
+	if gerr := egress.Probe.Check(spec.BaseURL); gerr != nil {
 		return LLMCredTarget{}, fmt.Errorf("自带端点 %s 出站守卫拒绝: %w", credName, gerr)
 	}
 	return LLMCredTarget{Name: row.Name, Model: spec.Model, Key: llmCredCacheKey(row, spec), Spec: spec}, nil

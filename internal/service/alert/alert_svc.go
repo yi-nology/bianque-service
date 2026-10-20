@@ -25,12 +25,12 @@ import (
 
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
 
+	"git.enjoye.top/enjoydream/bianque/internal/egress"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/service/common"
 	"git.enjoye.top/enjoydream/bianque/internal/service/identity"
 	"git.enjoye.top/enjoydream/bianque/internal/service/session"
 	"github.com/yi-nology/agent-harness/eventbus"
-	"github.com/yi-nology/agent-harness/netguard"
 	"github.com/yi-nology/agent-harness/pii"
 )
 
@@ -82,7 +82,7 @@ type AlertSvc struct {
 func NewAlertSvc(db *gorm.DB, sessions *session.SessionSvc, bus *eventbus.Bus, token string, mergeWindow time.Duration, mergeMax int) *AlertSvc {
 	return &AlertSvc{db: db, sessions: sessions, bus: bus, token: token,
 		mergeWindow: mergeWindow, mergeMax: mergeMax,
-		callbackClient: &http.Client{Timeout: 5 * time.Second, CheckRedirect: common.NoRedirect}}
+		callbackClient: egress.Callback.MustClient(&http.Client{Timeout: 5 * time.Second, CheckRedirect: common.NoRedirect})}
 }
 
 // SetLog 注入日志（回推失败留痕）。
@@ -130,7 +130,7 @@ func (s *AlertSvc) Webhook(ctx context.Context, in AlertInput) (*AlertWebhookRes
 	//（内网 IM/内部回推是合法场景）。无守卫时持有 webhook_token 的告警源可让平台向
 	// 任意内网/元数据地址 POST 终态摘要。
 	if in.CallbackURL != "" {
-		if err := netguard.CheckURLWith(strings.TrimSpace(in.CallbackURL), netguard.Allow{Private: true, Loopback: false}); err != nil {
+		if err := egress.Callback.Check(strings.TrimSpace(in.CallbackURL)); err != nil {
 			return nil, ekiterrors.NewBadRequestError("callback_url 被出站守卫拒绝: " + err.Error())
 		}
 	}
@@ -612,7 +612,7 @@ func (s *AlertSvc) pushCallback(ctx context.Context, row *model.Alert) {
 		return
 	}
 	// 发送前复核（存量行可能早于守卫生效；失败留痕不标记已通知，留给下轮扫描）。
-	if err := netguard.CheckURLWith(row.CallbackURL, netguard.Allow{Private: true, Loopback: false}); err != nil {
+	if err := egress.Callback.Check(row.CallbackURL); err != nil {
 		s.warnf("告警回推被出站守卫拒绝 fingerprint=%s: %v", row.Fingerprint, err)
 		return
 	}

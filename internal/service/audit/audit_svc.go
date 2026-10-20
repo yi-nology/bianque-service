@@ -31,10 +31,10 @@ import (
 
 	"git.enjoye.top/enjoydream/bianque/internal/metrics"
 
+	"git.enjoye.top/enjoydream/bianque/internal/egress"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
 	"git.enjoye.top/enjoydream/bianque/internal/service/common"
-	"github.com/yi-nology/agent-harness/netguard"
 	"github.com/yi-nology/agent-harness/pii"
 )
 
@@ -140,9 +140,12 @@ type AuditSvc struct {
 	retentionDays int // 0=永保留（缺省）；>0 时链头会被清扫截断（校验自动降级锚定语义）
 	fwd           AuditForwardConfig
 	http          *http.Client
-	host          string
-	warn          func(format string, args ...any)
-	// SkipOutboundGuard 测试缝（httptest 环回地址过不了 netguard；notifier 同款）。
+	// httpFixture 测试夹具专用客户端：放行回环（httptest 跑在 127.0.0.1，
+	// 而拨号守卫按「回环=危险」判）。**守卫仍在**——只是放行面放宽。
+	httpFixture *http.Client
+	host        string
+	warn        func(format string, args ...any)
+	// SkipOutboundGuard 测试缝（httptest 环回地址过不了拨号守卫；notifier 同款）。
 	SkipOutboundGuard bool
 }
 
@@ -162,7 +165,8 @@ func NewAuditSvc(db *gorm.DB, retentionDays int, fwd AuditForwardConfig) *AuditS
 		db:            db,
 		retentionDays: retentionDays,
 		fwd:           fwd,
-		http:          &http.Client{Timeout: 5 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }},
+		http:          egress.Callback.MustClient(&http.Client{Timeout: 5 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}),
+		httpFixture:   egress.TestFixture().MustClient(&http.Client{Timeout: 5 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}),
 		host:          host,
 		warn:          func(format string, args ...any) {},
 	}
@@ -349,7 +353,7 @@ func (s *AuditSvc) sendWebhook(events []auditWireEvent) error {
 		return err
 	}
 	if !s.SkipOutboundGuard {
-		if err := netguard.CheckURLWith(s.fwd.WebhookURL, netguard.Allow{Private: true, Loopback: false}); err != nil {
+		if err := egress.Callback.Check(s.fwd.WebhookURL); err != nil {
 			return fmt.Errorf("出站守卫拒绝: %w", err)
 		}
 	}
@@ -363,7 +367,12 @@ func (s *AuditSvc) sendWebhook(events []auditWireEvent) error {
 		mac.Write(body)
 		req.Header.Set("X-Bianque-Signature", "sha256="+hex.EncodeToString(mac.Sum(nil)))
 	}
-	resp, err := s.http.Do(req)
+	// 夹具缝：SkipOutboundGuard 时用放行回环的夹具客户端（守卫仍在）。
+	client := s.http
+	if s.SkipOutboundGuard {
+		client = s.httpFixture
+	}
+	resp, err := client.Do(req)
 	if err != nil {
 		return err
 	}

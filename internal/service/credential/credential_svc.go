@@ -17,6 +17,7 @@ import (
 
 	"git.enjoye.top/enjoydream/bianque/internal/agents"
 	"git.enjoye.top/enjoydream/bianque/internal/credentials"
+	"git.enjoye.top/enjoydream/bianque/internal/egress"
 	"git.enjoye.top/enjoydream/bianque/internal/llm"
 	model "git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
@@ -27,7 +28,6 @@ import (
 	agentkitmcp "github.com/oagentkit/mcpkit/mcp"
 	ekiterrors "github.com/oekit/pkg/errors"
 	"github.com/yi-nology/agent-harness/eventbus"
-	"github.com/yi-nology/agent-harness/netguard"
 	"github.com/yi-nology/agent-harness/protocol"
 	"gorm.io/gorm"
 )
@@ -641,7 +641,7 @@ func (s *CredentialSvc) runHTTPTest(ctx context.Context, row *model.Credential, 
 	url := credentials.Interpolate(h.URL, row.Name, fields, "")
 	// 探测目标出站守卫（SSRF）：字段插值后的 URL 可能被凭证字段值改写 host——拒回环/
 	// 链路本地（云元数据），私网放行（探测内网服务是本能力的目的；写面已收 admin）。
-	if err := netguard.CheckURLWith(url, netguard.Allow{Private: true, Loopback: true}); err != nil {
+	if err := egress.Probe.Check(url); err != nil {
 		res.LatencyMS = time.Since(start).Milliseconds()
 		res.Reason = "探测目标被出站守卫拒绝: " + err.Error()
 		return res
@@ -667,7 +667,8 @@ func (s *CredentialSvc) runHTTPTest(ctx context.Context, row *model.Credential, 
 	if h.InsecureSkip {
 		transport.TLSClientConfig = &tls.Config{InsecureSkipVerify: true} //nolint:gosec // 自签证书的本地集成场景显式声明
 	}
-	resp, err := (&http.Client{Transport: transport, Timeout: 10 * time.Second, CheckRedirect: common.NoRedirect}).Do(req)
+	probeClient := egress.Probe.MustClient(&http.Client{Transport: transport, Timeout: 10 * time.Second, CheckRedirect: common.NoRedirect})
+	resp, err := probeClient.Do(req)
 	res.LatencyMS = time.Since(start).Milliseconds()
 	if err != nil {
 		res.Reason = "探测不可达: " + err.Error()

@@ -48,6 +48,12 @@ modules:
   # internal/netguard / internal/spill / internal/pii 三个**已迁走**的包根
   # （能力已下沉到 agent-harness），还引用着早已归零的 agentkit 门面仓。
   # 「声明漂移无人知」正是这张表没被执行的可观测后果。
+  - id: egress
+    roots: [internal/egress]
+    requires: [ext:github.com/yi-nology/agent-harness] # 出站面（URL 面）策略：写面校验与拨号层守卫共用同一份放行面
+    owner: platform
+    managed: true
+    notes: 纯叶子层：只认 harness 的 netguard 与 stdlib。拨号层守卫（netguard.DialFunc）闭合 DNS rebinding 窗口——写面校验是按 URL 判的，拨号层是按连接判的，两层同口径才不出现「分层放行」
   - id: model
     roots: [internal/model]
     requires: [] # 纯数据层：零内部导入（含 test 文件）
@@ -112,7 +118,7 @@ modules:
     managed: true
   - id: search
     roots: [internal/search]
-    requires: [ext:github.com/oagentkit] # 检索面：叶子层（检索本体委派 oagentkit/tools/websearch；本仓只留热更与工具契约）
+    requires: [egress, ext:github.com/oagentkit] # 检索面：叶子层（检索本体委派 oagentkit/tools/websearch；本仓只留热更与工具契约）
     owner: platform
     managed: true
   - id: im
@@ -135,13 +141,13 @@ modules:
     notes: 多副本下只让 leader 跑全局控制面作业；选主口径=心跳新鲜者中 instance_id 字典序最小者（无协调、无新增状态面），心跳表读不到即失败开放（自任 leader）
   - id: engine
     roots: [internal/engine]
-    requires: [model, agents, llm, repo, mcpclient, metrics, search, skills, ext:github.com/oagentkit, ext:github.com/oekit, ext:github.com/yi-nology/agent-harness]
+    requires: [model, agents, llm, repo, mcpclient, metrics, search, skills, egress, ext:github.com/oagentkit, ext:github.com/oekit, ext:github.com/yi-nology/agent-harness]
     owner: platform
     managed: true
     notes: engine 不得依赖 service（测试文件反向导入豁免，Go 外部测试包语义）；executors/runner/scheduler/dispatch 是 engine 的子模块，内部互引允许
   - id: service
     roots: [internal/service]
-    requires: [model, repo, memstore, conf, agents, engine, llm, credentials, auth, accesslog, mcpclient, metrics, im, approvaltoken, skills, ext:github.com/oagentkit, ext:github.com/oekit, ext:github.com/yi-nology/agent-harness]
+    requires: [model, repo, memstore, conf, agents, engine, llm, credentials, auth, accesslog, mcpclient, metrics, im, approvaltoken, skills, egress, ext:github.com/oagentkit, ext:github.com/oekit, ext:github.com/yi-nology/agent-harness]
     owner: platform
     managed: true
   - id: kbgroup

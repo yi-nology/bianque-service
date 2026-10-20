@@ -19,6 +19,8 @@ import (
 
 	"github.com/cloudwego/eino/components/tool"
 	"github.com/cloudwego/eino/components/tool/utils"
+
+	"git.enjoye.top/enjoydream/bianque/internal/egress"
 )
 
 // HTTPQueryTarget 组合根注入的解析产物：BaseURL=凭证实例 base_url；Auth 按该实例
@@ -147,7 +149,9 @@ func httpQueryRun(ctx context.Context, lookup Lookup, guard URLGuard, args HTTPQ
 		t.Auth(req)
 	}
 	start := time.Now()
-	resp, derr := (&http.Client{
+	// 拨号层守卫（SSRF）：与上面注入的写面守卫（URLGuard）同口径——
+	// 写面判 URL、拨号层判连接，两层共用 egress.Probe 这一份放行面。
+	resp, derr := egress.Probe.MustClient(&http.Client{
 		Timeout: httpQueryTimeout,
 		// 不跟随重定向：跟随会把钉死的 host 悄悄换掉（开放代理面）+ SSRF 守卫被绕过。
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },

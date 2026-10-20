@@ -23,9 +23,16 @@ func (s *Scheduler) PublishUsage(rec llm.UsageRecord) {
 		"total_tokens": rec.TotalTokens, "cached_tokens": rec.CachedTokens,
 		"reasoning_tokens": rec.ReasoningTokens, "duration_ms": rec.DurationMS,
 	}
-	cost := s.ctxpack().priceOf(rec.Model, rec.PromptTokens, rec.CompletionTokens)
+	cost, priceStatus := s.ctxpack().priceOf(rec.Model, rec.PromptTokens, rec.CompletionTokens)
 	if cost > 0 {
 		payload["cost_usd"] = cost
+	}
+	if priceStatus == akllm.PriceUnpriced {
+		// 「价格未知」显性化：cost_usd 缺省即「没有成本数字」，而它既可能是
+		// 「免费模型」也可能是「运维没配价」——后者是账目缺口，事件面留痕 +
+		// 指标面可告警（bianque_llm_unpriced_calls_total）。
+		payload["cost_unpriced"] = true
+		metrics.ObserveLLMUnpriced(rec.Model)
 	}
 	if rec.FinishReason != "" {
 		payload["finish_reason"] = rec.FinishReason
@@ -46,7 +53,7 @@ func (s *Scheduler) PublishUsage(rec llm.UsageRecord) {
 	s.Publisher().Pub(rec.SessionID, rec.CaseID, rec.StepID, eventbus.EventLLMUsage, "info", payload)
 }
 
-// priceOf 按模型名匹配定价表估算单次调用成本（USD；未配价返回 0，不阻塞记账）。
+// priceOf 按模型名匹配定价表估算单次调用成本（USD），并返回**计价状态**。
 //
 // 口径（与 conf llm.pricing 的声明一致）：**只认运维显式配过的键**。
 // oagentkit/llm v0.13.0 的 PriceTable 内建了参考价表（2026-10-20 快照，文件头
@@ -59,23 +66,71 @@ func (s *Scheduler) PublishUsage(rec llm.UsageRecord) {
 // 归一化（去部署前缀 / 去日期后缀）保留：运维配 `mimo-v2.5-pro` 仍能盖住
 // `mimo-v2.5-pro-20250101` 这类变体。
 //
-// TODO(产品 #13)：「价格未知」与「免费」的可区分（PriceStatus/UnpricedCount +
-// bianque_llm_unpriced_calls_total 指标）待落——本仓现口径仍是「未配价=0」。
-func (cx *compactor) priceOf(model string, prompt, completion int) float64 {
+// # 为什么要返回计价状态而不是只返回成本（台账 §4.3 #19 成本完备性）
+//
+// 「价格未知」与「成本为 0」在 cost_usd 上**不可区分**：0 可能是免费模型，
+// 也可能是运维没配价。前者不是问题，后者是**账目缺口**——成本账是空的，
+// 而运维看到的是「成本 0」，无从知道是「没花钱」还是「没计价」。
+// 上游 oagentkit/llm 的 PriceStatus（PricePriced/PriceUnpriced）正是这条语义，
+// 本仓直接采用它的类型，判定面与上游一致（不再自造布尔）。
+func (cx *compactor) priceOf(model string, prompt, completion int) (float64, akllm.PriceStatus) {
 	pricing := make(map[string]akllm.Price, len(cx.d().Pricing))
 	for name, p := range cx.d().Pricing {
 		pricing[name] = akllm.Price{InputPerM: p.InputPerM, OutputPerM: p.OutputPerM}
 	}
 	if len(pricing) == 0 {
-		return 0
+		return 0, akllm.PriceUnpriced
 	}
 	price, hit := akllm.NewPriceTable(pricing).Lookup(model)
 	if !hit.Found() {
-		return 0
+		return 0, akllm.PriceUnpriced
 	}
 	// 只认运维显式配过的键：内建参考价不进本仓成本口径（见上方口径说明）。
 	if _, ok := pricing[hit.Key]; !ok {
-		return 0
+		return 0, akllm.PriceUnpriced
 	}
-	return price.CostOf(prompt, completion)
+	return price.CostOf(prompt, completion), akllm.PricePriced
+}
+
+// UnpricedModels 返回给定模型中**未被生效定价覆盖**的那些（去重，保持入参顺序）。
+//
+// 判据与 priceOf 同源（「只认运维显式配过的键」+ 上游归一化查价），故启动期的
+// 「哪些模型没配价」提示与运行期的计价状态**不会各说各话**——两处口径漂移过一次
+// 就足以让运维对着两个互相矛盾的结论排查。
+//
+// 运维显式把某模型配成 0 单价（免费模型）时算**已定价**：那是明确的意图，
+// 不是缺口。
+func UnpricedModels(pricing map[string]ModelPricing, models []string) []string {
+	if len(pricing) == 0 || len(models) == 0 {
+		return dedupModels(models, func(string) bool { return true })
+	}
+	ops := make(map[string]akllm.Price, len(pricing))
+	for name, p := range pricing {
+		ops[name] = akllm.Price{InputPerM: p.InputPerM, OutputPerM: p.OutputPerM}
+	}
+	table := akllm.NewPriceTable(ops)
+	return dedupModels(models, func(model string) bool {
+		_, hit := table.Lookup(model)
+		if !hit.Found() {
+			return true
+		}
+		_, ok := ops[hit.Key]
+		return !ok
+	})
+}
+
+// dedupModels 保留入参顺序去重，并挑出谓词判定为「缺价」的模型。
+func dedupModels(models []string, missing func(string) bool) []string {
+	out := make([]string, 0, len(models))
+	seen := make(map[string]bool, len(models))
+	for _, m := range models {
+		if m == "" || seen[m] {
+			continue
+		}
+		seen[m] = true
+		if missing(m) {
+			out = append(out, m)
+		}
+	}
+	return out
 }

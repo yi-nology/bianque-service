@@ -394,8 +394,12 @@ func attachSettingsRuntime(rootCtx context.Context, settingsSvc *service.Setting
 		},
 	)
 	settingsSvc.AttachGovernance(approvals, sched, notify)
-	settingsSvc.ApplyGovernance(rootCtx)
+	// 执行侧闭包**先装后推**：AttachRuntimeAppliers 装完即重放 DB 覆盖层（定价 +
+	// 超时）——覆盖层落库不随进程重启消失，boot 时执行侧只拿到文件基座，不重放
+	// 就是「重启即静默回落」（成本恒 0 / 超时回基座）。顺序无关（重放绑在装配点），
+	// 但先装后推能让后续 ApplyGovernance 的推送也落到已装的闭包上。
 	settingsSvc.AttachRuntimeAppliers(
+		rootCtx,
 		func(pm map[string]service.ModelPrice) {
 			sp := make(map[string]scheduler.ModelPricing, len(pm))
 			for name, e := range pm {
@@ -405,6 +409,7 @@ func attachSettingsRuntime(rootCtx context.Context, settingsSvc *service.Setting
 		},
 		func(session, step time.Duration) { sched.SetTimeouts(session, step) },
 	)
+	settingsSvc.ApplyGovernance(rootCtx)
 	settingsSvc.AttachIntentChain(func(r *llm.ModelRouter) error {
 		var m einomodel.BaseChatModel
 		if !r.Mock() { // mock 链不给意图——回落确定性关键词路径（原语义）

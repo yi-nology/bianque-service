@@ -31,6 +31,16 @@ var (
 		Help: "LLM 调用次数（按模型与 stage）",
 	}, []string{"model", "stage"})
 
+	// llmUnpricedCalls 「价格未知」的 LLM 调用计数（台账 §4.3 #19 成本完备性）。
+	//
+	// 为什么单独一指标：本仓计价口径是「**只认运维显式配过的键**」，没配价的模型
+	// 成本恒记 0——而 0 与「免费模型」在账单上**不可区分**。此指标非零 = 成本账有洞
+	// （账是空的，且没有任何其他信号能说清是「没花钱」还是「没计价」）。
+	llmUnpricedCalls = promauto.With(ekitmetrics.Registry).NewCounterVec(prometheus.CounterOpts{
+		Name: "bianque_llm_unpriced_calls_total",
+		Help: "LLM 调用中「价格未知」的次数（按模型）——非零=该模型未配价，成本恒记 0（价格未知≠免费）",
+	}, []string{"model"})
+
 	intentTotal = promauto.With(ekitmetrics.Registry).NewCounterVec(prometheus.CounterOpts{
 		Name: "bianque_intents_total",
 		Help: "意图路由决策计数（source=keyword|keyword-hard|disambig|fallback|llm；priority=P0-P6；target=agent slug 或 self）",
@@ -376,6 +386,17 @@ func ObserveGenAIUsage(model string, prompt, cached, completion int, seconds flo
 	}
 	genAIOperations.WithLabelValues(model, "chat").Inc()
 	genAIDuration.WithLabelValues(model).Observe(seconds)
+}
+
+// ObserveLLMUnpriced 记一笔「价格未知」的 LLM 调用（按模型）。
+//
+// 「价格未知」与「成本为 0」必须可区分：前者是**账目缺口**（运维没配价），后者
+// 可能是「免费模型」。两者在 cost_usd 上长得一样——这里补一条可告警的信号面。
+func ObserveLLMUnpriced(model string) {
+	if model == "" {
+		model = "unknown"
+	}
+	llmUnpricedCalls.WithLabelValues(model).Inc()
 }
 
 // evalAutoTotal 定期在线评测发起计数（批次一百八十八 R6c；result=started|skip_running|error）。

@@ -65,6 +65,15 @@ type GovSettings struct {
 	WebsearchBaseURL        string  `json:"websearch_base_url"`      // 空=关闭
 	WebsearchTopK           int     `json:"websearch_top_k"`
 	Overridden              bool    `json:"overridden"`
+
+	// 生效时长（**精确值**；对外视图仍是上面两个整分钟/整秒字段）。
+	//
+	// 为什么另存精确值：DB 覆盖层是分钟/秒粒度，而**文件基座可以是任意时长**
+	// （conf scheduler.session_timeout / step_timeout 是 time.Duration）。
+	// 只留整分钟视图，30s 基座会被截断成 0 分钟——而 0 在执行侧语义是
+	// 「**关闭**」，于是「30s 上限」被翻成「无上限」。推执行侧必须用精确值。
+	sessionTimeout time.Duration
+	stepTimeout    time.Duration
 }
 
 // UpdateGovReq 全量表单（字符串清空=回落基座；数值 0=回落基座默认）。
@@ -123,6 +132,10 @@ func (s *SettingsSvc) govBase() GovSettings {
 	}
 	out.SessionTimeoutMinutes = int(time.Duration(s.cfg.Scheduler.SessionTimeout) / time.Minute)
 	out.StepTimeoutSeconds = int(time.Duration(s.cfg.Scheduler.StepTimeout) / time.Second)
+	// 精确基座时长（推执行侧用）：整分钟/整秒视图只给人看，截断过的值推下去
+	// 会把「30s 上限」变成「关闭」——见 GovSettings.sessionTimeout 注释。
+	out.sessionTimeout = time.Duration(s.cfg.Scheduler.SessionTimeout)
+	out.stepTimeout = time.Duration(s.cfg.Scheduler.StepTimeout)
 	// 语义路由层基座：总闸缺省开（semanticEmbedder 同语义——配置不全时实际旁路）；
 	// min_score 缺省对齐 scheduler.DefaultSemanticMinScore。
 	out.SemanticEnabled = s.cfg.Intent.Semantic.Enabled == nil || *s.cfg.Intent.Semantic.Enabled
@@ -197,9 +210,11 @@ func (s *SettingsSvc) resolveGov(ctx context.Context) (GovSettings, error) {
 	}
 	if o.SessionTimeoutMinutes != nil {
 		g.SessionTimeoutMinutes = *o.SessionTimeoutMinutes
+		g.sessionTimeout = time.Duration(*o.SessionTimeoutMinutes) * time.Minute
 	}
 	if o.StepTimeoutSeconds != nil {
 		g.StepTimeoutSeconds = *o.StepTimeoutSeconds
+		g.stepTimeout = time.Duration(*o.StepTimeoutSeconds) * time.Second
 	}
 	if o.SemanticEnabled != nil {
 		g.SemanticEnabled = *o.SemanticEnabled
@@ -328,10 +343,9 @@ func (s *SettingsSvc) applyGov(g GovSettings) {
 		s.notifier.SetSessionReports(g.SessionReports)
 	}
 	if s.applyTimeouts != nil {
-		s.applyTimeouts(
-			time.Duration(g.SessionTimeoutMinutes)*time.Minute,
-			time.Duration(g.StepTimeoutSeconds)*time.Second,
-		)
+		// 推**精确**时长（不是整分钟/整秒视图）：基座可以是任意时长，截断过的值
+		// 推下去会把「30s 上限」变成「关闭」（0=关闭，见 GovSettings 注释）。
+		s.applyTimeouts(g.sessionTimeout, g.stepTimeout)
 	}
 	if s.applyRouting != nil {
 		s.applyRouting(g)

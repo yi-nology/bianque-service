@@ -10,6 +10,7 @@
 package settings
 
 import (
+	"context"
 	"sync"
 	"time"
 
@@ -79,12 +80,51 @@ type ModelPrice struct {
 }
 
 // AttachRuntimeAppliers 注入定价/超时的执行侧转换闭包（run.go：service 中立类型 →
-// scheduler 具体类型，避免 service→engine 依赖）。
+// scheduler 具体类型，避免 service→engine 依赖），并**立即重放**当前生效的 DB 覆盖层。
+//
+// # 为什么必须在这里重放（实弹缺陷，2026-10-20）
+//
+// DB 覆盖层（llm.pricing 定价 / 编排与环节超时）**落库不随进程重启消失**，而执行侧
+// 在 boot 时只拿到**文件基座**（run.go 的 buildPricing(cfg) 与 scheduler.Deps）。此前：
+//
+//   - **定价覆盖**：只在「保存」那一刻热更一次（settings_llm.go 的 applyPricing），
+//     **重启即静默回落文件基座** → 成本恒 0 且无任何痕迹（运维看到的是「成本是空的」，
+//     而不是「定价没生效」）；
+//   - **超时覆盖**：更隐蔽——boot 序里 ApplyGovernance 早于 AttachRuntimeAppliers 执行，
+//     applyGov 推超时时闭包尚未装上 → 直接被跳过（同样只在保存时生效）。
+//
+// 两者同族：CHANGELOG「reload 治理覆盖回落（通用潜伏缺口）」修的是**执行侧重建**后的
+// 重放，而**进程重启**这条路径上的重放从来就没有——覆盖面漏了一半。
+//
+// # 为什么把重放绑在「装闭包」而不是「推治理」上
+//
+// 重放绑在**装配点**，则**调用顺序不再重要**（先 ApplyGovernance 或先
+// AttachRuntimeAppliers，结果一致）。这类「顺序一换就静默失效」的缺口不靠调用方
+// 自觉——本次实弹正是 boot 序与直觉不一致导致的（先推后装=推了个空）。
 func (s *SettingsSvc) AttachRuntimeAppliers(
+	ctx context.Context,
 	pricing func(map[string]ModelPrice),
 	timeouts func(session, step time.Duration),
 ) {
 	s.applyPricing, s.applyTimeouts = pricing, timeouts
+	s.replayRuntimeOverrides(ctx)
+}
+
+// replayRuntimeOverrides 把 DB 覆盖层当前生效值推给执行侧（boot / reload 通用）。
+//
+// 软失败：覆盖层读不出来时沿用执行侧既有值（文件基座），**不阻断启动**——覆盖层
+// 读失败与「没有覆盖」在效果上相同（都用基座），但前者要留痕。
+func (s *SettingsSvc) replayRuntimeOverrides(ctx context.Context) {
+	if s.applyPricing != nil {
+		if pm, _, err := s.resolvePricing(ctx); err == nil {
+			s.applyPricing(pm)
+		}
+	}
+	if s.applyTimeouts != nil {
+		if g, err := s.resolveGov(ctx); err == nil {
+			s.applyTimeouts(g.sessionTimeout, g.stepTimeout)
+		}
+	}
 }
 
 // AttachRoutingControls 注入语义路由/公开检索的执行侧闭包（批次二百；run.go：service

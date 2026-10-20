@@ -1176,6 +1176,9 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 	// 治理/定价/超时/意图链热更接线（spec 2026-09-20-console-settings-page；见
 	// run_services.go attachSettingsRuntime）。
 	attachSettingsRuntime(rootCtx, settingsSvc, approvals, sched, notify, intent, cfg, websearchSvc, log)
+	// 定价完备性提示（台账 §4.3 #19 成本完备性）：接线完成后判——此时生效定价
+	// 已含 DB 覆盖层（attachSettingsRuntime 内的启动重放），判据面与运行期一致。
+	warnLLMPricing(rootCtx, settingsSvc, log)
 
 	// ── 专家插拔服务（页面启停/重载；rebuild 钩子重建 Guard/Runner/Intent 并原子 Swap）──
 	// 血缘中枢：装配图单源（experts/skills/mcp 反查字段与 lineage 端点共用），reload/Resync 重建。
@@ -1569,6 +1572,39 @@ func warnEvalAuto(cfg *conf.Config, log logx.Logger) {
 		log.Warnf("eval_auto.enabled 已开启：每 %s 对案例集 %d 自动发起真实 LLM 评测（额度消耗面，盯 bianque_eval_auto_total 与 bq_eval_run 趋势）",
 			cfg.EvalAuto.Interval.Std(), cfg.EvalAuto.SetID)
 	}
+}
+
+// warnLLMPricing 定价完备性提示（台账 §4.3 #19 成本完备性）。
+//
+// 生效定价未覆盖在用模型时启动 WARN：「价格未知」此前**静默记 0**，运维在控制台
+// 看到的是「成本 0」，无从知道是「没花钱」还是「没计价」。启动期点名，比等账单
+// 出来发现是空的早一个数量级。
+//
+// 判据面与运行期计价同源（scheduler.UnpricedModels = 「只认运维显式配过的键」+
+// 上游归一化查价）：两处口径漂移过一次，就足以让运维对着两个互相矛盾的结论排查。
+//
+// mock 模式跳过：mock 调用不计真实成本，提示是噪声。
+func warnLLMPricing(ctx context.Context, settingsSvc *service.SettingsSvc, log logx.Logger) {
+	st, err := settingsSvc.GetLLM(ctx)
+	if err != nil || st == nil || st.Mock {
+		return
+	}
+	var models []string
+	for _, p := range st.Profiles {
+		models = append(models, p.Model, p.FallbackModel)
+	}
+	if len(models) == 0 {
+		return
+	}
+	pricing := make(map[string]scheduler.ModelPricing, len(st.Pricing))
+	for name, p := range st.Pricing {
+		pricing[name] = scheduler.ModelPricing{InputPerM: p.InputPerM, OutputPerM: p.OutputPerM}
+	}
+	missing := scheduler.UnpricedModels(pricing, models)
+	if len(missing) == 0 {
+		return
+	}
+	log.Warnf("llm 定价未覆盖在用模型 %v：这些模型的调用成本将记 0（价格未知≠免费）——补 llm.pricing 键或设置页「模型定价」", missing)
 }
 
 // warnInsecureSecrets 示例密钥同源告警（2026-09-22 安全批：仓库里的 e2e 示例值被原样

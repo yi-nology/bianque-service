@@ -340,7 +340,7 @@ B 延后到有真实第三方作者再启动；A 不做。**
 | 16 | **README 术语表（12 词）** + `docs/README.md`（按角色索引 46 篇）+ `docs/ENGINEERING.md`（人读版约定） | 1 d |
 | 17 | 补 `ActivityItemView` 到 `idl/overview.thrift` + `make idl-gen && make ts-gen` 成对跑（ContractKeeper P1） | 0.5 d | **✅ 本轮已落**（§8.10.3）——但台账设想的**机制改了**：SSE 帧流不是 IDL 可表达的响应体，故端点返回类型改为**中性占位** `common.EmptyResp`（与同仓另一条 SSE 端点同约定），帧形态作为**结构声明面**进 IDL，前端改用生成件，并加**真实链路**的 wire 门禁 |
 | 18 | `client.ts` 的 `post(url, body: unknown)` 加请求体类型参数（138 个请求结构中 68 个无编译期保护） | 1 d |
-| 19 | 成本完备性：未配价模型 → 启动 WARN + `bianque_llm_unpriced_calls_total` 指标 | 1 d |
+| 19 | 成本完备性：未配价模型 → 启动 WARN + `bianque_llm_unpriced_calls_total` 指标 | 1 d | **✅ 本轮已落**（§8.17.4）——落地时发现「价格未知」的**根因是 DB 定价覆盖在进程重启后被丢弃**（§8.17.2），两件事一起收口 |
 
 ### 4.4 第三批：商业化前置（按 ROI）
 
@@ -1576,3 +1576,143 @@ etc/ 配置**，而顶层配置是严格模式（未知键拒载）——一份�
    当前无此类调用点，但新增目录需显式纳入。
 6. **scheduler 剩余 9 簇**（flow/plan/verify/clarify/generalist/adjudicate/compact/
    finalize/recovery）仍在根包——同属那个强连通分量，需逐簇以「消费者侧窄接口」拆出。
+### 8.17 本轮（2026-10-20 16:00–16:40）：DB 覆盖层「重启即静默回落」缺口收口 + §4.3 #19 成本完备性落地
+
+#### 8.17.1 查进展：§4.2 / §4.3 只剩一项未落
+
+逐项核对台账 §4.2（第一批 1–10）与 §4.3（第二批 11–19）——**只多一项**：
+
+| 项 | 状态 | 证据（行号随并发会话的拆包/改动漂移，以符号名为准） |
+|---|---|---|
+| §4.2 #1–#10 | **全部已落** | README「自助排障」节（README.md:102）、`CONFIDENCE_PLAIN`（web/src/utils/vocab.ts:107）、`make doctor`（Makefile:128）、控制台回退页提示（internal/console/index.html:18）、ALERT_RULES 三处订正（docs/ALERT_RULES.md:47/89/94）、UPGRADE_ROLLBACK 可用性口径、BACKUP_DR 附件+向量两节、DEPLOY §6 单副本口径 |
+| §4.3 #11–#18 | **全部已落** | 顶层严格模式（internal/conf/config_strict.go）、连接池 conf（internal/conf/config.go `MaxOpenConns`/`MaxIdleConns`/`ConnMaxLifetime`）、控制面 leader 门（internal/leader）、compose→`/readyz`（deploy/compose/Dockerfile.runtime）、§4.2 三件套（etc/config-standalone-minimal.yaml + etc/README.md + docs/CONFIG_REFERENCE.md）、文档面三件套（docs/README.md + docs/ENGINEERING.md + README 术语表）、IDL 生成、请求体类型化门禁（Makefile `api-body-types-check`） |
+| **§4.3 #19 成本完备性** | **❌ 本轮落地** | 落地前 `internal/engine/scheduler/usage.go` 带着 `TODO(产品 #13)`——「价格未知」与「免费」不可区分 |
+
+§6 未验证项：#1（`go test ./...`）本轮再次全绿；#4（连接池缺省不限）已由 §8.13.4 关闭；
+#8（`go mod verify` 2 个模块「dir has been modified」）已由 §8.15 订正并修好；
+**#2/#3/#5/#6/#7 仍未验证**（未启二进制观测 / 告警 fire 未实跑 / bianque-hub-inner 不可达 /
+人工排障基线 / 工时估算偏乐观）——本轮不碰，留给后续。
+
+#### 8.17.2 挖新问题：DB 覆盖层「重启即静默回落」（读码定位 → 实跑复现）
+
+**新发现的缺陷**：DB 覆盖层（`llm.pricing` 定价 / 编排与环节超时）**落库不随进程重启消失**，
+而执行侧在 boot 时只拿到**文件基座**——覆盖层在重启后被整体丢弃，且**没有任何痕迹**。
+
+读码定位到的三条事实：
+
+1. **定价覆盖只在「保存」那一刻热更一次**：`internal/service/settings/settings_llm.go`
+   的 `UpdateLLM` 里 `s.applyPricing(req.Pricing)`——**只在写面触发**；
+   `resolvePricing`（读出「文件基座 ⊕ DB 覆盖」）只被 `GetLLM`（展示面）与 `UpdateLLM`
+   （写面）调用，**boot 路径一次都不调**。执行侧的定价来自 run.go 的 `buildPricing(cfg)`
+   （纯文件基座）。→ **运维在设置页配好定价，当次生效；一重启就静默回落文件基座。**
+2. **超时覆盖被 boot 序直接跳过**：`run_services.go` 的 boot 序是
+   `AttachGovernance → ApplyGovernance → AttachRuntimeAppliers`——`applyGov` 推超时时
+   （`settings_gov.go`）`s.applyTimeouts` **尚未装上**（闭包在 `AttachRuntimeAppliers` 里装），
+   推了个空。→ **同样只在保存时生效。**
+3. **reload 路径是好的**（易误判为「全局都坏了」）：`run.go` 的 SetRebuild 回调里
+   `old := sched.Deps()` → `sched.Swap(old)` 把 `Pricing` 一并带过去；且
+   `ApplyGovernance`（幂等全量推送）也在重建尾部被调用。→ **reload 不丢，只有重启丢。**
+   这个区分很重要：只测 reload 会全绿，看不出缺陷。
+
+**与已知缺陷的关系**：CHANGELOG「reload 治理覆盖回落（通用潜伏缺口）」修的是
+**执行侧重建**后的重放（语义面/链开关/超时/通知端点），**进程重启**这条路径上的重放
+从来就没有——覆盖面漏了一半，而两半的失效形态相同（静默回落文件基座）。
+
+**实跑复现**（不是读码结论）：新写 `internal/service/settings/settings_boot_replay_test.go`
+——同一内存库上造两个设置服务实例（= 同一部署的两个进程），A 写覆盖层、B 是「重启后的新实例」，
+B 装配执行侧闭包 → 断言必须拿到 DB 生效值。**修复前 3 个用例全红**（见 §8.17.5 反向验证）。
+
+#### 8.17.3 落地一：启动即重放 DB 覆盖层（顺序无关）+ 精确时长修正
+
+- `internal/service/settings/settings_svc.go`：`AttachRuntimeAppliers` **加 ctx 并在装完
+  闭包后立即重放**定价与超时（`replayRuntimeOverrides`）。
+  **重放绑在「装配点」而不是「推治理」上**——于是**调用顺序不再重要**：先
+  `ApplyGovernance` 或先 `AttachRuntimeAppliers`，结果一致。这类「顺序一换就静默失效」的
+  缺口不靠调用方自觉（本次实弹正是 boot 序与直觉不一致导致的：先推后装=推了个空）。
+- `run_services.go`：boot 序改为**先装后推**（`AttachRuntimeAppliers` 在 `ApplyGovernance`
+  之前），顺带让 `applyGov` 的超时推送也落到已装的闭包上。
+- **顺带修掉一处精度截断**（本轮改动的直接后果，必须一起收口）：治理视图的超时是
+  **整分钟/整秒**（`govBase` 截断），而 conf 基座是任意 `time.Duration`——
+  只留整分钟视图，**30s 基座会被截断成 0 分钟，而 0 在执行侧语义是「关闭」**，
+  于是「30s 上限」被翻成「无上限」。故 `GovSettings` 增两个未导出的**精确时长**字段
+  （`sessionTimeout`/`stepTimeout`），`applyGov` 推精确值（对外视图仍是整分钟/整秒，不动 UI）。
+  这条修的是**既有**的 reload 截断（本次实弹才把它顶出来）。
+
+#### 8.17.4 落地二：§4.3 #19 成本完备性——「价格未知」≠「免费」
+
+`internal/engine/scheduler/usage.go` 的 `priceOf` 此前只返回成本，「运维没配价」与
+「免费模型」都落成 0——**账单上不可区分**，运维看到的是「成本 0」，无从知道是
+「没花钱」还是「没计价」。现按上游 `oagentkit/llm` 已有的类型语义改造（**用上游类型，
+不自造布尔**）：
+
+- `priceOf` 返回 `(cost float64, akllm.PriceStatus)`：`PriceUnpriced`（未配价）/
+  `PricePriced`（已配价，**含运维显式配 0 单价的免费模型**——那是明确意图，不是缺口）。
+- 新指标 **`bianque_llm_unpriced_calls_total`**（按模型）：非零 = 成本账有洞，
+  且这是**唯一**能说清「账是空的」还是「没花钱」的信号面。事件面同时留痕
+  `cost_unpriced: true`。
+- **启动 WARN**（`run.go` 的 `warnLLMPricing`）：生效定价未覆盖在用模型时启动点名。
+  判据面 `scheduler.UnpricedModels` 与运行期计价**同源**（同一口径 + 上游归一化查价）——
+  两处口径漂移过一次，就足以让运维对着两个互相矛盾的结论排查。mock 模式跳过（不计真实成本）。
+
+#### 8.17.5 复验
+
+- **主树**（并发会话的 scheduler 拆包重构中途，树一度编译不过——本轮改用**独立 worktree**
+  隔离验证，见下）：`go build ./...` **EXIT=0**；`go test ./...` **全量 EXIT=0**；
+  `make fmt-check` EXIT=0；`make architecture-check` EXIT=0；`make lint` **0 issues**；
+  `go vet`（改动涉及的包 + 根包）EXIT=0。
+- **独立 worktree**（/tmp/bq-verify-mavis，HEAD 基线 + 本轮改动）：并发会话当时正拆
+  scheduler 子包（`adjudicate`/`report`），主树一度编译不过 → 用 worktree 隔离，
+  同一套命令全绿（build/test 全量 EXIT=0）。**并发会话收工后主树也复验通过。**
+- **第二轮独立 worktree**（/tmp/bq-verify2-mavis，基线 = 并发会话已提交的
+  `5cf9b2b4` + 本轮 8 个改动文件）：主树在其**新起的 `plan` 子包**上再次半途编译不过，
+  故**以「最新已提交基线 + 本轮改动」重跑一遍**——build / 全量 test / fmt / arch / lint
+  全绿。**这是本轮改动可复现性的最终证据**（不依赖并发会话的在途中间态）。
+- **一处必须说清的「红」**：16:38 之后 `make lint` 与 `go build` 一度报红，**红点全部在
+  `internal/engine/scheduler/plan/`**（并发会话新起的子包：引用了尚未创建的
+  `contract.ApprovalToStep`/`buildExecutor` 等符号；`helpers.go:200` 一度停在
+  `func rpt.RiskFromText(...)` 这种半写状态）。**本轮改动的 8 个文件与之零交集**
+  （符号 grep 计数 0）。判据是「**红点是否落在本轮改动面**」，不是「有没有红」——
+  并发会话在途时的红，默认不是自己的红，但必须逐条核过才能这么说。
+- **交接时的门禁真实状态**（16:54 实测，基线 = 并发会话 `7529288d` 之后）：
+  `go build ./...` **EXIT=0**、**全量 `go test ./...` EXIT=0**、`make fmt-check` **EXIT=0**、
+  `make architecture-check` **EXIT=0**；`make lint` **红 3 条**——
+  `internal/engine/scheduler/postverify_recovery.go` 的 `RecoveryOutcome` 三个未用字段
+  （`evidence`/`degraded`/`notes`）。**这是并发会话 `7529288d` 的在途残留**：他们的
+  CHANGELOG 明写「后验校验产出 `RecoveryOutcome` **跨簇消费 → contract**」——该类型已迁
+  到 contract 包，根包这份是迁移残留。与本轮改动零交集，**本轮未动**（并发会话 16:51
+  还在改 CHANGELOG，正在该面继续施工）。**下一轮别把这 3 条当成回归。**
+- **反向验证 3 次**（都真的变红过）：
+  1. 撤掉重放（还原原缺陷）→ 3 个用例全红（"重启后定价覆盖未重放"、"旧 boot 序下未重放"、
+     "会话墙钟被截断: 期望 90s，实际 0s"）；
+  2. 只回退「精确时长」（保留重放）→ 时长用例红（"期望 90s，实际 **1m0s**"）；
+  3. 把「未配价」判回 `PricePriced`（旧行为）→ 计价用例红
+     （"未配价模型应为 cost=0 且 PriceUnpriced: cost=0 status=priced"）。
+  > **第 1 次反向验证暴露了我自己的用例缺陷**：时长用例原先只覆盖 boot 路径，
+  > 而截断的真实来源在 reload 路径（`applyGov`）——用例补上了 reload 断言后，
+  > 第 2 次反向验证才真正变红。**「用例红了」不等于「用例钉住了正确的点」**。
+- **未跑前端**：本轮改动全在 Go 侧，`web/` 未动。
+
+#### 8.17.6 本轮遗留
+
+0. **本轮未向外仓提 issue**（纪律：仅当有实测证据）。两个候选逐一核过：
+   - `oagentkit/llm` 的 `PriceStatus`/`PriceUnpriced`/`CostTracker.UnpricedCount`
+     —— **上游已有且语义正确**（本轮正是接上它，不自造布尔）；上游 `PriceOf` 已自带
+     `Deprecated` 标注与迁移说明，无缺陷可提。
+   - 上游 `CostTracker` 看似可直接替掉本仓的计价——**但口径不同**：它按**内建价表**
+     判「已定价」，而本仓口径是「**只认运维显式配过的键**」（内建参考价不进成本口径，
+     见 `priceOf` 注释）。换过去会把「运维没配价的模型」判成已定价——**与本仓口径相悖**，
+     不是上游缺陷，是消费方口径差异。故不提 issue，改为在本仓把判定显性化。
+
+1. **并发会话在途**：并发会话已提交 `5cf9b2b4`（抽裁决簇 `adjudicate` + 报告合并面
+   `report`，根包 24k→16.4k 行），**其后又新起了 `plan` 子包**（本轮复验期间处于半途
+   状态，主树一度编译不过）。此外 `internal/llm/*`、`internal/obs/*`、`internal/search/*`、
+   `idl/*` 与 `web/src/api/*` 仍是未提交在制品，**本轮一律未动**；
+   `CHANGELOG.md` 因并发会话大概率要写 scheduler 拆包条目而**本轮刻意未写**
+   （避免两段同抢一个文件）。
+2. **依赖声明**：本轮把 `scheduler.UnpricedModels` 放在 `internal/engine/scheduler`
+   根包（`usage.go`，与 `priceOf` 同处）。若并发会话把 `usage.go` 移进子包，
+   `run.go` 的调用点需跟着改一处 import——**判据面不要因搬家而分叉**。
+3. **控制台面未接**：`cost_unpriced: true` 已进事件流，但前端仍按「无 cost_usd ⇒ 未配置定价」
+   展示（web/src/components/session/SessionHeader.tsx:68）——**显式配 0 单价的免费模型**
+   会被显示成「未配置定价」。前端本轮未动（并发会话在途面），留给下一轮。
+4. **§8.16.7 #3（`go mod verify` 门禁未挂）** 与 **§8.5 剩余三项** 仍未动。

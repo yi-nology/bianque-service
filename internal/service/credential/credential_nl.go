@@ -8,11 +8,11 @@ package credential
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"strings"
 
 	einoschema "github.com/cloudwego/eino/schema"
+	"github.com/oekit/pkg/jsonrepair"
 
 	"git.enjoye.top/enjoydream/bianque/internal/credentials"
 	"git.enjoye.top/enjoydream/bianque/internal/llm"
@@ -135,6 +135,21 @@ type nlDraftParsed struct {
 	strippedSecret bool
 }
 
+// truncNLIssue 截断**用户可见的问题清单项**：清单项直进控制台提示，长度不受控
+// 会变成一大段噪音。
+//
+// 截断对象不只是解析失败串：模型产出的**实例名/字段名/字段值**本身也可能是
+// 超长串（模型截断输出、或刻意灌长文本），它们被原样拼进「实例名 %q 非法」
+// 这类语义校验文案——实测可达 4000+ 字符。故截断放在**清单项出口**统一做，
+// 而不是逐个文案点。
+func truncNLIssue(s string) string {
+	const cap = 200
+	if len(s) <= cap {
+		return s
+	}
+	return s[:cap] + "…"
+}
+
 // nlValidate 草稿校验（首轮/自修轮共用）：type 在注册表 + 实例名合法 + 字段集对齐
 // 声明（secret 剥离/default 回填/enum·int 形状核）+ scope 词表。落库仍有 Create→
 // checkFields 全量校验兜底（含 credential_ref 存在性），草稿层不弱化治理只求早显形。
@@ -147,20 +162,24 @@ func (s *CredentialSvc) nlValidate(raw string) (nlDraftParsed, []string) {
 		Labels []string          `json:"labels"`
 		Scope  string            `json:"scope"`
 	}
-	if err := json.Unmarshal([]byte(raw), &in); err != nil {
-		return p, []string{"JSON 解析失败: " + err.Error()}
+	// 宽容解析（oekit/pkg/jsonrepair）：模型输出的**格式**瑕疵（全角标点/尾逗号/
+	// 未闭合括号/多段 JSON）不该烧掉一整轮 LLM 自修——此前这类失败直接进修复轮，
+	// 代价是**一次额外 LLM 调用**加用户重试。语义校验（类型名册/字段集/枚举形状）
+	// 仍在下方，属本层职责，解析宽容不放宽语义门槛。
+	if err := jsonrepair.Unmarshal(raw, &in); err != nil {
+		return p, []string{truncNLIssue("JSON 解析失败: " + err.Error())}
 	}
 	p.typ = strings.TrimSpace(in.Type)
 	if p.typ == "" {
-		return p, []string{"未识别出要配置的凭证类型——描述里带上系统名（如「配置 GitLab 的访问凭证」），或确认目标系统在类型名册里"}
+		return p, []string{truncNLIssue("未识别出要配置的凭证类型——描述里带上系统名（如「配置 GitLab 的访问凭证」），或确认目标系统在类型名册里")}
 	}
 	t, ok := s.reg.Get(p.typ)
 	if !ok {
-		return p, []string{fmt.Sprintf("类型 %q 不在名册——只能从名册里选", p.typ)}
+		return p, []string{truncNLIssue(fmt.Sprintf("类型 %q 不在名册——只能从名册里选", p.typ))}
 	}
 	p.name = strings.TrimSpace(in.Name)
 	if !credentials.NameRe.MatchString(p.name) {
-		return p, []string{fmt.Sprintf("实例名 %q 非法（仅字母数字与 . _ -，首尾不能是符号）", p.name)}
+		return p, []string{truncNLIssue(fmt.Sprintf("实例名 %q 非法（仅字母数字与 . _ -，首尾不能是符号）", p.name))}
 	}
 	declared := map[string]credentials.FieldDef{}
 	for _, f := range t.Spec.Fields {
@@ -169,7 +188,7 @@ func (s *CredentialSvc) nlValidate(raw string) (nlDraftParsed, []string) {
 	for k, v := range in.Fields {
 		f, ok := declared[k]
 		if !ok {
-			return p, []string{fmt.Sprintf("字段 %q 不在类型 %s 声明中", k, p.typ)}
+			return p, []string{truncNLIssue(fmt.Sprintf("字段 %q 不在类型 %s 声明中", k, p.typ))}
 		}
 		v = strings.TrimSpace(v)
 		// 安全红线（服务端强制）：secret 类字段无论 LLM 产出什么都剥离。
@@ -187,7 +206,7 @@ func (s *CredentialSvc) nlValidate(raw string) (nlDraftParsed, []string) {
 			if isNumeric(v) {
 				p.fields[k] = v
 			} else {
-				return p, []string{fmt.Sprintf("字段 %s 须为整数", k)}
+				return p, []string{truncNLIssue(fmt.Sprintf("字段 %s 须为整数", k))}
 			}
 		case "enum":
 			hit := false
@@ -198,7 +217,7 @@ func (s *CredentialSvc) nlValidate(raw string) (nlDraftParsed, []string) {
 				}
 			}
 			if !hit {
-				return p, []string{fmt.Sprintf("字段 %s 取值 %q 不在枚举内（%s）", k, v, strings.Join(f.Options, "|"))}
+				return p, []string{truncNLIssue(fmt.Sprintf("字段 %s 取值 %q 不在枚举内（%s）", k, v, strings.Join(f.Options, "|")))}
 			}
 			p.fields[k] = v
 		default:
@@ -217,7 +236,7 @@ func (s *CredentialSvc) nlValidate(raw string) (nlDraftParsed, []string) {
 			p.fields[f.Name] = f.Default
 			continue
 		}
-		return p, []string{fmt.Sprintf("字段 %s 必填（描述里补充，或生成后在表单里填）", f.Title)}
+		return p, []string{truncNLIssue(fmt.Sprintf("字段 %s 必填（描述里补充，或生成后在表单里填）", f.Title))}
 	}
 	if len(in.Labels) > 0 {
 		labels := make([]string, 0, len(in.Labels))
@@ -236,7 +255,7 @@ func (s *CredentialSvc) nlValidate(raw string) (nlDraftParsed, []string) {
 		p.scope = strings.TrimSpace(in.Scope)
 	case "", "global":
 	default:
-		return p, []string{fmt.Sprintf("scope %q 不在词表（global|team|user）", in.Scope)}
+		return p, []string{truncNLIssue(fmt.Sprintf("scope %q 不在词表（global|team|user）", in.Scope))}
 	}
 	return p, nil
 }

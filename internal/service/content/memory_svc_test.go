@@ -38,11 +38,24 @@ func TestParseMemoryCandidates(t *testing.T) {
 		{"前后垫散文", `好的，提取结果如下：\n[{"assertion":"a"}]\n以上。`, 1},
 		{"空数组", `[]`, 0},
 		{"非数组", `没有稳定事实。`, 0},
+		// 宽容面（oekit/pkg/jsonrepair）：模型的**格式**瑕疵此前整轮丢弃——
+		// 蒸馏产物全丢=记忆面静默空转，且用户看不到任何原因。
+		{"全角标点", `[{"assertion"："a"}]`, 1},
+		{"尾逗号", `[{"assertion":"a"},]`, 1},
+		// 「多段数组」仍取不到——**实测**（jsonrepair v0.17.0）：宽松链的末级兜底
+		// 是 ExtractObject（只抽**对象**），数组面没有对应导出；且 ExtractJSON
+		// 的快路径取「首个 [ 到末个 ]」，两段数组拼成的串严格解析即失败。
+		// 本仓旧实现（Index「[」…LastIndex「]」）在这个形态上同样失败——
+		// 不是本次改动引入的退化，故钉住现状（0）而非假装支持。
+		{"多段数组（上游无数组兜底）", "[{\"assertion\":\"a\"}]\n[{\"assertion\":\"b\"}]", 0},
 	}
 	for _, tc := range cases {
-		if got := len(parseMemoryCandidates(tc.in)); got != tc.want {
-			t.Fatalf("%s: got=%d want=%d", tc.name, got, tc.want)
-		}
+		// 逐条独立报告（t.Run）：一条形态回归不该让后面的形态无从验证。
+		t.Run(tc.name, func(t *testing.T) {
+			if got := len(parseMemoryCandidates(tc.in)); got != tc.want {
+				t.Fatalf("got=%d want=%d", got, tc.want)
+			}
+		})
 	}
 }
 

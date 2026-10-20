@@ -5,12 +5,12 @@ package automation
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"strings"
 	"time"
 
 	einoschema "github.com/cloudwego/eino/schema"
+	"github.com/oekit/pkg/jsonrepair"
 
 	"git.enjoye.top/enjoydream/bianque/internal/llm"
 )
@@ -71,16 +71,11 @@ func (s *AutomationSvc) NlDraft(ctx context.Context, text string) (AutomationNlD
 	if err != nil {
 		return AutomationNlDraft{}, fmt.Errorf("抽取失败（LLM 调用）: %w", err)
 	}
-	var aux struct {
-		Title       string `json:"title"`
-		TriggerType string `json:"trigger_type"`
-		CronExpr    string `json:"cron_expr"`
-		RunAt       string `json:"run_at"`
-		Entry       string `json:"entry"`
-		Input       string `json:"input"`
-		Host        string `json:"host"`
-	}
-	if err := json.Unmarshal([]byte(stripJSONFence(resp.Content)), &aux); err != nil {
+	var aux automationNlAux
+	// 宽容解析（oekit/pkg/jsonrepair）：剥围栏/抽对象/语法修复一条链走完——
+	// 此前是本仓自写的「取首个 { 到末个 }」切片，模型多给一段 JSON 或正文夹
+	// 带引号时整段报废，用户只看到「模型没有返回可解析的结果」。
+	if err := parseAutomationNl(resp.Content, &aux); err != nil {
 		return AutomationNlDraft{Message: "模型没有返回可解析的结果，请换个说法重试"}, nil
 	}
 	// 归一：trigger_type / entry 白名单；cron/run_at 二选一互斥（同 Create 语义）。
@@ -117,11 +112,23 @@ func (s *AutomationSvc) NlDraft(ctx context.Context, text string) (AutomationNlD
 	return out, nil
 }
 
-// stripJSONFence 剥 markdown 围栏/前后杂文——取首个 { 到末个 } 的片段。
-func stripJSONFence(s string) string {
-	i, j := strings.Index(s, "{"), strings.LastIndex(s, "}")
-	if i >= 0 && j > i {
-		return s[i : j+1]
-	}
-	return strings.TrimSpace(strings.Trim(s, "` \n"))
+// automationNlAux 自然语言抽取的模型输出结构（字段面与 Create 语义对齐）。
+type automationNlAux struct {
+	Title       string `json:"title"`
+	TriggerType string `json:"trigger_type"`
+	CronExpr    string `json:"cron_expr"`
+	RunAt       string `json:"run_at"`
+	Entry       string `json:"entry"`
+	Input       string `json:"input"`
+	Host        string `json:"host"`
 }
+
+// parseAutomationNl 解析模型输出（宽容口径单源 = oekit/pkg/jsonrepair）。
+// 单独成函数是为了让「格式瑕疵不该让整段报废」这条契约可被精确单测——
+// NlDraft 整条路径依赖 LLM 路由与规则归一，钉不住解析这一层。
+func parseAutomationNl(content string, aux *automationNlAux) error {
+	return jsonrepair.Unmarshal(content, aux)
+}
+
+// stripJSONFence 已由 oekit/pkg/jsonrepair 取代（剥围栏+抽对象+语法修复一条链），
+// 本仓自写的那份只取「首个 { 到末个 }」，模型多给一段 JSON 时整段报废。

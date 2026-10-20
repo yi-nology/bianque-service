@@ -148,6 +148,62 @@ func TestCredentialNlDraftGuardrails(t *testing.T) {
 	}
 }
 
+// 解析宽容面（oekit/pkg/jsonrepair）：模型的**格式**瑕疵（全角标点/尾逗号/
+// 散文夹带）不该烧掉一整轮 LLM 自修——此前这类失败直接进修复轮，代价是
+// **一次额外 LLM 调用**加用户重试。语义门槛（类型名册/字段集/枚举形状）不放松。
+func TestCredentialNlValidateLenientFormats(t *testing.T) {
+	svc, _, _ := newCredSvc(t)
+	cases := []struct{ name, raw string }{
+		{"全角标点", `{"type"："http_api"，"name"："gitlab-prod"，"fields"：{"base_url"："https://git.example.com"}}`},
+		{"尾逗号", `{"type":"http_api","name":"gitlab-prod","fields":{"base_url":"https://git.example.com"},}`},
+		{"散文夹带", "抽取结果：\n```json\n{\"type\":\"http_api\",\"name\":\"gitlab-prod\",\"fields\":{\"base_url\":\"https://git.example.com\"}}\n```\n以上。"},
+	}
+	for _, tc := range cases {
+		// 逐条独立报告（t.Run）：一条形态回归不该让后面的形态无从验证——
+		// 共享失败点会让「哪几条真的钉住了」不可判。
+		t.Run(tc.name, func(t *testing.T) {
+			d, issues := svc.nlValidate(tc.raw)
+			if len(issues) > 0 {
+				t.Fatalf("格式瑕疵不应进语义校验: %v", issues)
+			}
+			if d.typ != "http_api" || d.name != "gitlab-prod" {
+				t.Fatalf("解析结果异常: %+v", d)
+			}
+		})
+	}
+}
+
+// 截断输出（模型输出被 token 上限截断）的**形态迁移**：改动前严格解析直接失败
+// → 清单项是「JSON 解析失败」；接入 jsonrepair 后未闭合括号被补全 → 解析成功，
+// 走到语义校验 → 清单项变成「实例名非法」。
+//
+// 这不是退化而是信息变准（用户看到的是「名字不合法」这个可修的具体原因，而不是
+// 一句无指向的「解析失败」），但**清单项长度必须仍然有界**：模型产的实例名本身
+// 可以是超长串，被原样拼进文案会变成 4000+ 字符的噪音。
+func TestCredentialNlValidateTruncatedOutputBounded(t *testing.T) {
+	svc, _, _ := newCredSvc(t)
+	long := "{\"type\":\"http_api\",\"name\":\"" + strings.Repeat("x", 4000) + "\""
+	_, issues := svc.nlValidate(long)
+	if len(issues) == 0 {
+		t.Fatal("截断输出应产出清单项")
+	}
+	if !strings.Contains(issues[0], "实例名") {
+		t.Fatalf("截断输出应落到语义校验（实例名非法）: %q", issues[0])
+	}
+	if len(issues[0]) > 260 {
+		t.Fatalf("清单项应截断（<=260），实长 %d", len(issues[0]))
+	}
+}
+
+// 纯垃圾输入仍应报错（宽容不放宽到「什么都当成功」）。
+func TestCredentialNlValidateGarbage(t *testing.T) {
+	svc, _, _ := newCredSvc(t)
+	_, issues := svc.nlValidate("完全不是 JSON 的散文")
+	if len(issues) == 0 || !strings.Contains(issues[0], "JSON 解析失败") {
+		t.Fatalf("垃圾输入应报解析失败: %v", issues)
+	}
+}
+
 type nlStubModel struct{ reply string }
 
 func (m *nlStubModel) Generate(_ context.Context, _ []*einoschema.Message, _ ...einomodel.Option) (*einoschema.Message, error) {

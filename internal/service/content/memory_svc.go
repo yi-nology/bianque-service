@@ -25,6 +25,7 @@ import (
 	"github.com/cloudwego/eino/schema"
 	"github.com/oagentkit/guardx/logredact"
 	ekiterrors "github.com/oekit/pkg/errors"
+	"github.com/oekit/pkg/jsonrepair"
 	"gorm.io/gorm"
 
 	"git.enjoye.top/enjoydream/bianque/internal/service/common"
@@ -516,17 +517,12 @@ func (s *MemorySvc) llmExtract(ctx context.Context, kind, subject string, sess *
 	return parseMemoryCandidates(resp.Content), nil
 }
 
-// parseMemoryCandidates 宽松解析：剥围栏后取首个 '[' 到末个 ']' 的片段再 Unmarshal
-// （模型偶发在数组前后垫一句话；解析失败返回空=本轮放弃，不报错）。
+// parseMemoryCandidates 宽松解析（oekit/pkg/jsonrepair）：剥围栏 → 抽首个数组 →
+// 语法修复一条链走完（模型偶发在数组前后垫一句话、或用全角标点/尾逗号）。
+// 解析失败返回空=本轮放弃，不报错。
 func parseMemoryCandidates(text string) []MemoryCandidate {
-	text = strings.TrimSpace(text)
-	if i := strings.Index(text, "["); i >= 0 {
-		if j := strings.LastIndex(text, "]"); j > i {
-			text = text[i : j+1]
-		}
-	}
 	var out []MemoryCandidate
-	if err := json.Unmarshal([]byte(text), &out); err != nil {
+	if err := jsonrepair.Unmarshal(text, &out); err != nil {
 		return nil
 	}
 	return out

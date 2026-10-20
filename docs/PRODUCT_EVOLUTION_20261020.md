@@ -508,11 +508,11 @@ harness v0.5.0 的 `archcheck` **函数名逐字同形**
 | 3 | `internal/obs/otel.go:26 InitOTel`（101 行） | `oekit/tracing.Init` + `gormotel`/`redisotel`/`httpotel`/`traceid` | 中 | **接外仓**。额外收益：接 `gormotel` 让 **DB 调用有 span**（当前零 DB span）；`traceid` 确立 trace_id 唯一真相源 |
 | 4 | `internal/search/searxng.go`（137 行） | `oagentkit/tools/websearch` | 低 | 接外仓 |
 | 5 | `internal/llm/retry_model.go:93`（122 行退避+抖动） | `oekit/concurrency/retry`（缺返回值维 → 已提 #48） | 中 | 换泛型 `DoValue` 后接 |
-| 6 | `internal/accesslog/accesslog.go`（231 行） | `oekit/middleware.WithAccessLogSink` | 中 | **部分接**：采集层委托，落库/打码/保留期清扫留本仓（宿主多出 XFF 采信边界、share 路径打码、保留期清扫） |
-| 7 | `tools/servers/askops/readonly_parse.go`（360 行 shell 词法层） | `oagentkit/tools/bashguard`（真 shell AST） | 中 | **部分接**：结构层换 bashguard，**域白名单保留本仓**（708 行是领域资产） |
+| 6 | `internal/accesslog/accesslog.go`（231 行） | `oekit/middleware.WithAccessLogSink` | 中 | **❌ 已销号（§8.18.4）不换**：上游 `AccessRecord.Path` 是**路由模板**（本仓存原始路径并据此用 `sessionIDRe` 抽 session_id）、跳过规则是精确路径（本仓是前缀）、上游 `ClientIP` 尊重 XFF（本仓有 `ipTrusted` 采信边界）——审计面语义漂移风险高、收益小 |
+| 7 | `tools/servers/askops/readonly_parse.go`（360 行 shell 词法层） | `oagentkit/tools/bashguard`（真 shell AST） | 中 | **❌ 已销号（§8.18.4）不整体换**：上游 `Analyze` 把结构判定与策略表**合成单一布尔**（写重定向/复合控制流一律 false），而本仓有**只读面 vs 受审面**两张（受审面**故意允许** `;` `&` `<` `>`）→ 上游判定用不了受审面 |
 | 8 | `internal/conf/` 全套（1742 行） | `oekit/core/config` | 高 | **保留自造**：env 优先级语义相反（core=yaml>env>default，宿主=env>yaml，改=改安全姿态）；仅严格模式部分与 `oekit/core#20` 对齐 |
 | 9 | `internal/service/memory_svc.go`（1019 行记忆三段） | `agent-memory/pipeline/*` | 高 | **保留自造**：宿主记忆是域形状（host/cluster/team），M7-b2 已裁定不接召回链；`internal/memstore/` 已实现 `store.Store` 契约（**持久化面已对齐**）。只评估 recall 的「桶/丢弃」两件套 → 已提 #9 |
-| 10 | `internal/engine/runner/tools_plane.go:260` 守卫链 | `agent-harness/guardset` | 中 | **待评估**：宿主各守卫独立拒绝、先拒者收口 → **模型一次只听得到一个理由** |
+| 10 | `internal/engine/runner/tools_plane.go:260` 守卫链 | `agent-harness/guardset` | 中 | **❌ 已销号（§8.18.4）不接**：上游 `Stage` 是给 `guardx/invoke` 链做一环，而本仓守卫链是**手写嵌套装饰器**——schema 校验看预算**前**原始输出、注入扫描看预算**截断后**文本，**彼此有数据依赖、不是独立谓词**，整链不可换 |
 | 11 | `internal/llm/{breaker_model,governor,auxbudget}.go` | `oekit/concurrency/{breaker,syncx,ratelimit}` | — | **已接外仓**，自造面只是 eino 装饰器适配 → 无需动作 |
 | 12 | `internal/cluster/leasestore.go:23 TryAcquire` | `oagentkit/queue/worker` | — | **已接外仓** → 无需动作 |
 
@@ -1716,3 +1716,140 @@ B 装配执行侧闭包 → 断言必须拿到 DB 生效值。**修复前 3 个�
    展示（web/src/components/session/SessionHeader.tsx:68）——**显式配 0 单价的免费模型**
    会被显示成「未配置定价」。前端本轮未动（并发会话在途面），留给下一轮。
 4. **§8.16.7 #3（`go mod verify` 门禁未挂）** 与 **§8.5 剩余三项** 仍未动。
+
+### 8.18 本轮（2026-10-20 17:30–18:20）：**用框架包替换本仓自造轮子**——4 处 LLM-JSON 解析器改接 `oekit/pkg/jsonrepair`（含 §8.5 #6/#7/#10 三项销号）
+
+#### 8.18.1 查进展：四外仓能力面 vs 本仓使用面（逐包核对，非推测）
+
+只读盘点四个直接依赖仓的**能力面**与**引用面**（引用面用 `git ls-files -co --exclude-standard`，
+排除仓内 `.gomodcache-mavis/`——该目录虽在仓内但已 gitignore，直接 grep 会把第三方源码算进来）：
+
+| 外仓 | 能力面包数 | 本仓已用 | 零引用（值得看的那几个） |
+|---|---|---|---|
+| `agent-harness` v0.6.2 | 25 | 21 | `budget`/`commitgate`/`guardset`/`offload`（`cmd`/`docs` 非能力包） |
+| `agent-memory` v0.4.2 | 20+ | 20+ | **记忆面基本接满**，无新增空间 |
+| `oekit/pkg` v0.17.0 | 12 | 6 | `jsonrepair`/`pagination`/`pathx`/`httpjson` |
+| `oagentkit/*` | — | 36 个包 | `guardx/invoke`、`toolgate/invoke` |
+
+**结论**：记忆面（agent-memory）已接满，无空间；`agent-harness` 的零引用包中 4 个属
+§8.5 已定案不引（budget/offload）——**不重评**。真正有增量的是 **`oekit/pkg` 的 6 个
+未用子包**，其中 `jsonrepair` 命中本仓一类**真实重复面**：4 处各自手写的
+「LLM 输出 → JSON」解析器。
+
+#### 8.18.2 挖新问题：同一件事，本仓写了 4 遍，且 4 遍的口径各不相同
+
+盘点本仓全部「模型输出 → JSON」解析点，**逐一读码确认**（不是 grep 计数）：
+
+| 位置 | 原实现 | 口径差异 |
+|---|---|---|
+| `internal/service/credential/credential_nl.go` | `json.Unmarshal([]byte(raw), &in)`（裸严格） | 最严：无任何容错 |
+| `internal/service/automation/automation_nl.go` | 自造 `stripJSONFence`（取首个 `{` 到末个 `}`） | 多段 JSON → 整段报废 |
+| `internal/service/content/memory_svc.go` | 自造切片（首个 `[` 到末个 `]`）+ `json.Unmarshal` | 数组面独立一套 |
+| `internal/engine/scheduler/supervisor.go` | 自造切片 + `json.Unmarshal` | 与 automation 同款，但多一层围栏剥离 |
+
+**失效形态（不是「不优雅」，是功能静默失效）**：模型的**格式**瑕疵（全角标点
+`"，"`/`"："`、尾逗号、散文夹 JSON、多段 JSON）会让这些路径**整段解析失败**：
+
+- `credential`：解析失败 → 直接进**自修轮** → 代价是**一次额外 LLM 调用** + 用户重试；
+- `automation`：解析失败 → 用户只看到「模型没有返回可解析的结果，请换个说法重试」；
+- `content`（记忆蒸馏）：解析失败 → `return nil` → **蒸馏产物全丢**，用户看不到任何原因；
+- `scheduler`（调度员）：解析失败 → `fail-open=continue` → **「改派/升级」能力静默失效**
+  （模型明明给了可用结论，平台却只剩「继续」）。
+
+**这四处的共性**：都是「模型输出的**格式**瑕疵」被当成「模型没给结论」。二者本该分开，
+但因为没有统一的宽容口径，只能一律按失败处理。
+
+#### 8.18.3 落地：四处改接 `oekit/pkg/jsonrepair`（框架即口径单源，**不自造宿主抽象层**）
+
+`jsonrepair.Unmarshal(text, v)` 的三级链（读上游 v0.17.0 源码确认，非看 README）：
+`ExtractJSON`+严格 → `Repair`（全角标点/非法转义/尾逗号/未闭合括号）→ `ParseLenient`
+全链兜底（剥围栏 → 直解 → 修复 → **抽首个平衡对象**）。
+
+四处改动：
+
+1. **`credential_nl.go`**：`json.Unmarshal` → `jsonrepair.Unmarshal`。
+   解析宽容**不放宽语义门槛**（类型名册/字段集对齐/enum·int 形状核仍在下方，属本层职责）。
+2. **`automation_nl.go`**：`json.Unmarshal(stripJSONFence(...))` → `jsonrepair.Unmarshal(resp.Content, ...)`，
+   **删除自造的 `stripJSONFence`**（仅此一处调用）。另把解析抽成包内私有
+   `parseAutomationNl(content, aux)`——`NlDraft` 整条路径依赖 LLM 路由与规则归一，
+   钉不住解析这一层，抽出后才能精确单测。
+3. **`content/memory_svc.go`**：删掉 Index「[」…LastIndex「]」切片 → `jsonrepair.Unmarshal`。
+4. **`engine/scheduler/supervisor.go`**：删掉 TrimPrefix/TrimSuffix + Index「{」…LastIndex「}」切片
+   → `jsonrepair.Unmarshal`。**保留 `strings.Contains(content, "{")` 判定**——
+   它维持「调度员输出非 JSON」与「JSON 解析失败」两条 fail-open 理由文案的区分。
+
+`oekit/pkg` 已是 go.mod 直接依赖 v0.17.0，**go.mod 零变更**。
+
+#### 8.18.4 §8.5 #6/#7/#10 三项**销号**（本轮判定，不重评已定案项）
+
+| 序 | 项 | 判定 | 依据（实读上游源码 + 本仓实现） |
+|---|---|---|---|
+| **#10** | `guardset`（`internal/engine/runner/tools_plane.go:260` 守卫链） | **不接** | 上游 `guardset.Stage` 是给 `oagentkit/guardx/invoke` 链做一环，而本仓工具守卫链是**手写嵌套装饰器**（`wrapMCPTool`：注入扫描→输出预算→审计门→超时→schema 校验→身份门）。**关键**：schema 校验看的是预算**前**的原始输出、注入扫描看的是预算**截断后**的最终文本 → **彼此有数据依赖，不是独立谓词**，整链不可换。前置的身份门+审计门虽独立，但「同时拒绝」收益小、改造成本=重写工具调用路径组合模型 |
+| **#6** | `accesslog`（`internal/accesslog/accesslog.go`，231 行） | **不换** | 上游 `oekit/middleware` v0.12.1 有 `AccessLogMiddleware`/`AccessSink`/脱敏前缀/跳过路径，但**语义漂移风险高**：上游 `AccessRecord.Path` 是**路由模板**（本仓存原始路径并据此用 `sessionIDRe` 抽 session_id）、跳过规则是精确路径（本仓是前缀）、上游 `ClientIP` 尊重 XFF（本仓有可信反代采信边界 `ipTrusted`）——审计面语义不同，收益不抵风险 |
+| **#7** | `bashguard`（`tools/servers/askops/readonly_parse.go`，360 行） | **不整体换** | 上游 `oagentkit/tools` v0.10.0/bashguard 用真 shell AST（mvdan.cc/sh），但 `Analyze` 把**结构判定与策略表合成单一布尔 + 文本原因**（写重定向/复合控制流一律 false、复合命令每段都须只读）。本仓有**两张面**：只读面 vs 受审面（受审面**故意允许** `;` `&` `<` `>`，如 `echo ... > /etc/sysctl.d/...`）→ 上游判定用不了受审面 |
+
+#### 8.18.5 复验
+
+- **独立 worktree 隔离验证**（/tmp/bq-v2，基线 = 并发会话已提交的 `7b91d560` +
+  本轮 6 个改动文件）：并发会话全程在拆 scheduler 子包（`generalist` → `clarify` →
+  `compact` 三波，工作树多次处于**整树编译不过**的半途态），主树无法复验 →
+  **用 worktree 隔离**，共用主仓缓存。`go build ./...` **EXIT=0**；**全量 `go test ./...`
+  EXIT=0**；`make fmt-check` **EXIT=0**；`make architecture-check` **EXIT=0**；
+  `make lint` **0 issues**。
+- **反向验证 3 次**（都真的变红过，且**核对了失败形状**）：
+  1. `content` 生产代码回退到 HEAD 旧实现 → 红在 `TestParseMemoryCandidates/全角标点`
+     （`got=0 want=1`）——**红在新加的宽容用例上**，不是红在原有用例上；
+  2. `automation` 保留 `parseAutomationNl` 结构、**只把内部换回旧的切片+严格解析** →
+     红在 `全角标点`/`尾逗号`/`多段JSON取首段` 三条子用例（旧的「裸JSON/围栏包裹/散文夹带」
+     本来就该过，红它们才是错的）；
+  3. `credential` 生产代码回退到 HEAD 旧实现 → 红在
+     `TestCredentialNlValidateLenientFormats`（"格式瑕疵不应进语义校验"）+
+     `TestCredentialNlValidateTruncatedOutputBounded`（"截断输出应落到语义校验"）。
+  > **第 2 次反向验证暴露了我自己的用例缺陷**：最初三处用例**共享一个 `t.Fatalf`**，
+  > 第一条失败即中断 → 后面的形态**从未被执行过**，等于「一条用例钉六种形态」。
+  > 改成 `t.Run` 逐条独立报告后，才看清**哪几条真的钉住了**（旧实现下本来就过的
+  > 那几条，红它们才是错的）。
+  > **「用例红了」不等于「用例钉住了正确的点」的另一面是：「用例没红」也不等于
+  > 「用例钉住了」——共享失败点会让没被执行到的形态假装被覆盖。**
+
+#### 8.18.6 本轮**实测抓出并当场收口**的一个退化（不是计划内的）
+
+**变异验证顺带实跑发现的**：接入 `jsonrepair` 后，**截断的 JSON 从「解析失败」变成了
+「解析成功」**——因为 `Repair` 会**补全未闭合括号**。在 `credential` 上表现为：
+
+| 输入 | 改动前 | 改动后 |
+|---|---|---|
+| `{"type":"http_api","name":"xxxx…`（模型输出被 token 上限截断） | 清单项 = 「JSON 解析失败: unexpected end of JSON input」（47 字符） | 清单项 = 「实例名 "xxxx…" 非法」（**4000+ 字符**） |
+
+**这不是退化而是信息变准**（用户看到「名字不合法」这个**可修的具体原因**，而不是一句
+无指向的「解析失败」）——**但清单项长度必须仍然有界**：模型产的实例名本身可以是超长串，
+被原样拼进文案就是 4000+ 字符的噪音。
+
+**收口**：截断从「只截解析失败串」扩到**清单项出口统一做**（`truncNLIssue` 覆盖
+`nlValidate` 全部 9 处清单项出口）——模型产出的**实例名/字段名/字段值/scope** 都可能被
+灌长，逐个文案点加截断是漏的，出口统一做才不漏。
+
+#### 8.18.7 本轮遗留
+
+0. **本轮未向外仓提 issue**（纪律：仅当有实测证据）。`jsonrepair` 的**数组面**没有
+   「多段取首段」兜底（末级兜底是 `ExtractObject`——**只抽对象**，无数组对应导出），
+   实测 `[{"a":1}]\n[{"b":2}]` 解析失败（对象面同形态**是成功的**）。
+   这是**上游能力面不覆盖**（不是缺陷：包文档自述「只做格式宽容」，数组面未导出对应件），
+   且本仓旧实现在这个形态上**同样失败**（不是本次改动引入的退化）→
+   **钉住现状（0）而非假装支持**，并在用例注释里写明原因。
+   → 若后续 `oekit/pkg` 导出数组面的平衡抽取件，本仓可零改动接上（`Unmarshal` 调用点不变）。
+1. **`automation` 的 `parseAutomationNl` 是新抽出的包内私有函数**——若并发会话后续拆包
+   （该文件在 `internal/service/automation` 根包，暂无在途面），调用点需跟着改 import。
+2. **`credential` 的 `truncNLIssue` 清单项出口统一截断**只覆盖 `nlValidate` 一层；
+   `NlDraft` 其它文案（如 secret 剥离提示）未超长，暂不扩。
+3. **并发会话在途**：本轮期间并发会话连续提交 `66462a96`（generalist 簇）→
+   `7b91d560`（clarify 簇）→ `a659655f`（compact 簇），且**把我第 4 处改动
+   （`scheduler/supervisor.go` → `clarify/supervisor.go` 的 jsonrepair 改造 + 测试用例）
+   一并带入了 `7b91d560`**（其 `git add` 整目录所致）。改动内容本身完整保留
+   （已核对 `7b91d560:internal/engine/scheduler/clarify/supervisor.go` 含 jsonrepair 段、
+   `clarify/supervisor_test.go` 含 `TestParseSupervisorDecisionLenientFormats`），
+   但**该文件的提交归属在并发会话的 commit 里**——台账在此记明，勿在后续轮次
+   误判为「本轮未提交」。
+4. **§8.5 剩余项**：`#2`（`obs.NewUsageHandler`）/`#3`（`otel.InitOTel`）/`#4`（searxng）
+   `/`#5`（retry_model）仍未动；其中 #5 的前置（`oekit/concurrency#48` 带返回值重试）
+   已在上游提出，**等上游**。

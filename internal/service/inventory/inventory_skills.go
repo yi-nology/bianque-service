@@ -119,6 +119,8 @@ func (s *InventorySvc) writeSkill(name, reloadErrLabel string, rewrite func(raw 
 		return fmt.Errorf("写回失败（文件系统只读？）: %w", err)
 	}
 	if s.reload != nil {
+		// lock-callback: safe 组合根装配为 `experts.Reload`（专家面独立锁）——不取
+		// inventory.mu；批次五十三撤销共享互斥后两服务锁互不相干。
 		if err := s.reload(); err != nil {
 			return fmt.Errorf("%s已写入但重载失败（下次 reload 生效）: %w", reloadErrLabel, err)
 		}
@@ -226,6 +228,8 @@ func (s *InventorySvc) CreateSkill(pack, name, description, content, operator st
 		return "", fmt.Errorf("写盘失败（文件系统只读？）: %w", err)
 	}
 	if s.reload != nil {
+		// lock-callback: safe 组合根装配为 `experts.Reload`（专家面独立锁）——不取
+		// inventory.mu；批次五十三撤销共享互斥后两服务锁互不相干。
 		if err := s.reload(); err != nil {
 			return "", fmt.Errorf("已写入但重载失败（下次 reload 生效）: %w", err)
 		}

@@ -413,6 +413,8 @@ func (s *SettingsSvc) UpdateLLM(ctx context.Context, req UpdateLLMReq) (*LLMSett
 			return nil, fmt.Errorf("写定价覆盖失败: %w", err)
 		}
 		if s.applyPricing != nil {
+			// lock-callback: safe 组合根装配为「推 scheduler 定价覆盖」闭包（调度面独立
+			// 锁）——不取 settings.mu。
 			s.applyPricing(req.Pricing)
 		}
 	}
@@ -434,6 +436,8 @@ func (s *SettingsSvc) UpdateLLM(ctx context.Context, req UpdateLLMReq) (*LLMSett
 
 	// 意图链跟随重建（先于 Replace：失败则整体报错，模型链保持旧装）。
 	if s.intentSwap != nil {
+		// lock-callback: safe 组合根装配为「按新路由器重建意图 LLM 面」闭包——不取
+		// settings.mu（先建后换原子序，锁序与本服务其他写面一致）。
 		if err := s.intentSwap(next); err != nil {
 			return nil, err
 		}

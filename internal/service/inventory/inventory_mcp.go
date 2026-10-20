@@ -164,6 +164,9 @@ func (s *InventorySvc) SetMCPServerEnabled(ctx context.Context, server string, e
 		return fmt.Errorf("写启停状态失败: %w", err)
 	}
 	if s.resync != nil {
+		// lock-callback: safe 组合根装配为 `experts.Resync`（专家面独立锁）——不取
+		// inventory.mu；批次五十三撤销共享互斥后两服务锁互不相干（跨服务一致性由
+		// DB 行级 upsert + 快照原子换新保证）。
 		if err := s.resync(); err != nil {
 			return err
 		}
@@ -217,6 +220,8 @@ func (s *InventorySvc) SetMCPServerGovernance(ctx context.Context, server string
 		}
 		for _, ref := range *u.Credentials {
 			typ, _, _ := strings.Cut(ref, ":")
+			// lock-callback: safe 组合根装配为 `credReg.Get(typ)`（只读查类型声明）——
+			// 不取 inventory.mu。
 			if s.credTypeOK != nil && !s.credTypeOK(typ) {
 				return fmt.Errorf("凭证引用 %q 类型未声明", ref)
 			}
@@ -248,6 +253,8 @@ func (s *InventorySvc) SetMCPServerGovernance(ctx context.Context, server string
 	}
 	// govApply 失败不回滚行：boot 与每次 reload 都重放覆盖层（最终一致），错误如实上抛
 	if s.govApply != nil {
+		// lock-callback: safe 组合根闭包 = 池换面 + `experts.Resync`（专家面独立锁）；
+		// inventory 侧只做**无锁赋值** SetMCPConf（见其锁序注释）——全程不取 inventory.mu。
 		if err := s.govApply(ctx); err != nil {
 			return fmt.Errorf("治理生效失败（覆盖行已落库，reload/重启会重放收敛）: %w", err)
 		}

@@ -281,7 +281,7 @@ B 延后到有真实第三方作者再启动；A 不做。**
 
 > **纪律（沿用）**：销号判据是**内容是否已进真相源**，不是「谁改的」；并发会话改的照样销号。
 
-### 3.3 建议补的门禁——**3 条已落地 / 1 条已消解 / 1 条已评估不采纳 / 4 条真缺口**（2026-10-21 复核）
+### 3.3 建议补的门禁——**7 条已落地 / 1 条已消解 / 1 条已评估不采纳 / 0 条真缺口**（2026-10-21 复核，§8.27/§8.28 两轮补齐）
 
 | 门禁 | 状态 |
 |---|---|
@@ -290,10 +290,10 @@ B 延后到有真实第三方作者再启动；A 不做。**
 | 成本口径完备性 | ✅ **已落地**（§8.17.4 / §8.19）：未配价模型 → 启动 WARN + `bianque_llm_unpriced_calls_total` 指标 |
 | DB 连接池必配 | ✅ **已消解**（不是漏做）：`internal/repo/open.go:70` 显式传连接池 + `conf.applyDefaults` 给缺省 `10/5/30m` ⇒ 缺省**不再是「不限」**，原建议「未配即 WARN」的前提已不存在 |
 | 文档端点存在性 | ⚠️ **已评估不采纳**：§8.16 实测「文档端点门禁**无牙**」——IDL 路由集与运行时硬编码端点不同源，门禁要么过宽要么误报，收益不抵误报成本 |
-| **Runbook 命令可执行性** | ❌ **真缺口**：抽 `docs/*.md` 里的 `bianque <subcommand>`，核对 `main.go` 已注册该 argv[1] 位 |
-| **leader 门覆盖检查** | ❌ **真缺口**：`background.go` 的全局作业**靠人工记得套 `cpGate.IsLeader`**（现有 6 处）——新增后台循环忘记套门 ⇒ 多副本重复跑全局作业（重复烧 LLM / 重复到期收敛），**静默复发** |
-| **热重载锁内回调检查** | ❌ **真缺口**：AGENTS.md 已记此教训（**跨服务互斥 + 持本锁调注入回调（reload/Resync）会自锁死锁，实弹在案**），**尚未自动化** |
-| **迁移兼容矩阵** | ❌ **真缺口**：每笔新迁移必须兼容 N-1 二进制（可退化为 DDL 白名单：禁 `DROP COLUMN` / `ALTER TYPE` / `ADD NOT NULL` 无默认） |
+| **Runbook 命令可执行性** | ✅ **已落地**（§8.28）：`internal/tooling/guardcheck` 规则 `unknown-runbook-command`——判据面收窄为「用户照着敲的文档」（runbook 类 + README + DEPLOY），注册集**从代码解析**（`main.go` 的 argv[1] + `tooling.go` 的 tools 表，单源）；今天 21 处命令全已注册 |
+| **leader 门覆盖检查** | ✅ **已落地**（§8.26.3）：`internal/tooling/leadercheck`（25 处 `// scope:` 声明 + 一致性检查），并顺手补了 3 个漏套门的真缺口 |
+| **热重载锁内回调检查** | ✅ **已落地**（§8.28）：`internal/tooling/guardcheck` 三条锁纪律规则——`shared-mutex-injection`（互斥锁当形参注入＝事故根因面）+ `mutex-reentry`（同类型同锁重入＝**确定性死锁**）+ `lock-callback-undeclared`（服务层持锁调注入回调须逐点声明） |
+| **迁移兼容矩阵** | ✅ **已落地**（§8.28）：`guardcheck` 规则 `breaking-ddl`——禁 `DROP COLUMN` / `ALTER … TYPE` / `ADD COLUMN … NOT NULL` 无默认；裁定项须写 `// ddl: breaking-ok <理由>` |
 ### 3.4 运维工具链分层
 
 **客户运维面**（必须随二进制分发）：`bianque credentials rekey`、`bianque migrate status/up/down`、
@@ -382,9 +382,9 @@ B 延后到有真实第三方作者再启动；A 不做。**
 | **P0-b** | **租户过滤漏拼门禁**：服务层「面向用户的租户读面」必须有隔离判定证据（共享判定面 / `team_id` 过滤 / 显式声明 `// tenant:iso <理由>`），三者皆无即红 | 门禁 | 1–2 d | **比 RLS 便宜一个数量级，且立刻有牙齿**：把「靠人记得拼」变成「漏了即红」。**它是 P0 的前置网**——先有网，再上 RLS，风险曲线才平。判据面经三次收窄（repo 层 WHERE 谓词 → handler 层 guard → 服务层租户读面）⇒ ✅ **已落（§8.27）** |
 | **P1** | **选主切换移交在飞会话**（§3.1 #2）：区分「回收」与「移交」 | 架构 | 3–5 d | leader 门已落地 ⇒ 控制面治理**做了一半**：门有了，但切换时在飞会话不交接 ⇒ 用户侧「会话莫名失败」。与 P1-b 同簇，先做门 |
 | **P1-b** | **leader 门覆盖检查门禁**（新增）：`background.go` 每个后台循环必须声明「每副本 / 仅 leader」，未声明即红 | 门禁 | 0.5 d | **刚落地的 leader 门没有回归保护**——新增后台循环忘记套门 ⇒ 多副本重复烧 LLM / 重复到期收敛，**静默复发**。成本最低、有牙齿 ⇒ ✅ **已落（§8.26.3）**，且**顺手挖出 3 个真缺口**（§8.26.4） |
-| **P2** | **热重载锁内回调检查门禁**（新增）：AST 判「持 `mu.Lock()` 后调注入回调（reload / Resync / govApply）」 | 门禁 | 1 d | AGENTS.md 已记**实弹自锁死 deadlock**（持本锁调注入回调 → 自锁死）；目前只有人工纪律 |
-| **P2-b** | **迁移兼容矩阵门禁**（新增）：禁 `DROP COLUMN` / `ALTER TYPE` / `ADD NOT NULL` 无默认 | 门禁 | 0.5–1 d | 防「升级炸库」；白名单式实现即可，判据明确 |
-| **P2-c** | **Runbook 命令可执行性门禁**（新增）：文档里的 `bianque <subcmd>` 必须在 `main.go` 已注册 | 门禁 | 0.5 d | 防 runbook 教用户敲不存在的命令（§8.16 已证「文档端点门禁无牙」的教训延伸） |
+| **P2** | **热重载锁内回调检查门禁**：三条规则（共享互斥注入 / 同锁重入 / 持锁调注入回调须声明） | 门禁 | 1 d | AGENTS.md 已记**实弹自锁死 deadlock**（持本锁调注入回调 → 自锁死）；判据面经探针实测收窄（原设想「持锁调注入回调」全仓 14 处、大半是时钟/拨号叶子缝 ⇒ 假红面大）⇒ ✅ **已落（§8.28）** |
+| **P2-b** | **迁移兼容矩阵门禁**：禁 `DROP COLUMN` / `ALTER … TYPE` / `ADD COLUMN … NOT NULL` 无默认 | 门禁 | 0.5–1 d | 防「升级炸库」；白名单式实现即可，判据明确 ⇒ ✅ **已落（§8.28，与 P2/P2-c 同批共用一套 AST 基础设施）** |
+| **P2-c** | **Runbook 命令可执行性门禁**：文档里的 `bianque <subcmd>` 必须在 `main.go` 已注册 | 门禁 | 0.5 d | 防 runbook 教用户敲不存在的命令（§8.16 已证「文档端点门禁无牙」的教训延伸）⇒ ✅ **已落（§8.28）**：判据面收窄为「用户照着敲的文档」，注册集从代码解析（单源） |
 | **P3** | **SQLite→PG 形态切换工具**（§3.1 #3） | 工具 | 3–5 d | 升 cluster 的必经之路；当前只能手工导，漏字段/漏附件/漏向量无法发现 |
 | **P3-b** | **`cover-gate` 覆盖率回归**（§8.25.5）：需 **+373** 条覆盖语句 | 债务 | 多批次 | CI 当前红；**只能靠真测试补**——改阈值/改分母是掩盖（实测捷径存在，明确不走） |
 | **外部** | §4.4 #20–#24（成本实测 / 影子计费 / 交付证据 / license 机制 / 客户工单基线） | 商务 | — | **需要外部条件**（MaaS 订阅、资质、客户现场），仓内无法闭环 ⇒ 与代码批次解耦推进 |
@@ -393,7 +393,7 @@ B 延后到有真实第三方作者再启动；A 不做。**
 
 1. ~~**本轮**：**P1-b**（leader 门覆盖检查门禁）~~ → ✅ **已落（§8.26.3）**，并挖出 3 个漏套门的真缺口（§8.26.4）；
 2. ~~**下一批**：**P0-b**（租户过滤漏拼门禁）~~ → ✅ **已落（§8.27）**：判据面三次收窄后落在服务层租户读面，实测抓到 2 处探针漏掉的同包无限定名读面（`credential.Create`/`UpdateScope`）；
-3. **再下一批**：**P2 + P2-b + P2-c** 三条低成本门禁打包（三条判据共享同一套 AST/文本扫描基础设施，一批做完省一轮上下文）；
+3. ~~**再下一批**：**P2 + P2-b + P2-c** 三条低成本门禁打包~~ → ✅ **已落（§8.28）**：同批五条规则（锁纪律 3 + 迁移 1 + 文档命令 1）共用一套 AST/基础设施；
 4. **之后**：**P0**（RLS）与 **P1**（移交）两个架构项，各自单独一批（都触碰核心路径，需单独复验窗口）；
 5. **并行铺**：**P3-b** 覆盖率按 §8.25.5 的推荐顺序逐包推进（`scheduler/contract` → `scheduler/recovery` → `e2etool/fakeoidc`+`fakeidp` → `scheduler/queue`/`publish` → flow 节点执行器）——
    **每批只做一个包，钉行为判定（panic 收敛 / 取消原因分流 / 孤儿回收判据），不写空断言凑数**。
@@ -3539,4 +3539,94 @@ build 失败 ⇒ 门禁根本没执行）。**「复现失败」的第一嫌疑�
    `internal/search/*` + `scheduler/plan` + 多份 docs + `internal/tooling/deploy/main.go`）；
    本轮**未触碰任何在途文件**——只动了 `internal/service/{session,credential}/*`、
    `internal/tooling/tenantcheck/*`、`internal/tooling/tooling.go`、`Makefile`、
+   台账、`BATCHES.md`。
+
+### 8.28 本轮（2026-10-21 06:00–07:40）：**三条低成本门禁打包落地**（§4.6 P2 / P2-b / P2-c）——锁纪律 / 迁移兼容 / runbook 命令可执行性
+
+#### 8.28.1 判据面全部经探针实测收窄，没有一条是「照着台账写」
+
+| 门禁 | 原始设想 | 探针实测 | 落点 |
+|---|---|---|---|
+| P2 锁纪律 | AST 判「持 `mu.Lock()` 后调注入回调（reload/Resync/govApply）」 | 该形态全仓 **14 处**，其中 **11 处是叶子缝**（`now`/`dialFn`/`events` 时钟·拨号·事件发射）⇒ 机器判不出「会重入的回调」与「叶子回调」 | 拆成**三条可判定规则**（见 8.28.2），跨服务的部分用**声明**兜 |
+| P2-b 迁移兼容 | 禁 `DROP COLUMN`/`ALTER TYPE`/`ADD NOT NULL` 无默认 | 仓内自有 DDL **仅 1 处**（`internal/repo/migrate.go:247`，已裁定的遗留列退役） | 判据面 = `.Exec`/`.Raw` 的字符串字面量；裁定项走声明 |
+| P2-c 命令可执行 | 抽 `docs/*.md` 的 `bianque <subcmd>` 核对 `main.go` | 全 docs 扫出 3 个「未注册」：`bianque lease` / `bianque acp` / `bianque runner`——**逐个核实全在设计/研究稿里，是组件名与设想**，不是用户会敲的命令 | 判据面收窄为「**用户照着敲的文档**」（runbook 类 + README + DEPLOY）；今天 21 处命令**全已注册** |
+
+**P2-c 的判据面收窄是关键**：全 docs 扫 = 假红机器（§8.16 已证「文档端点门禁无牙」），
+而「用户照着敲的地方」是可界定的（文件名模式 + 固定几份）⇒ 判据面是**选出来的**。
+
+#### 8.28.2 五条规则（`internal/tooling/guardcheck`，同批共用一套 AST/基础设施）
+
+| 规则 | 判据 | 今天 |
+|---|---|---|
+| `shared-mutex-injection` | 任何函数把 `*sync.Mutex`/`*sync.RWMutex` 当**形参**接收（共享互斥的唯一实现形态） | 0 |
+| `mutex-reentry` | 持 `recv.mu` 锁期间调用**同类型**方法，而后者取同一把锁（Go 互斥不可重入 ⇒ **确定性死锁**，非启发式） | 0 |
+| `lock-callback-undeclared` | 服务层持锁调**注入回调字段**必须逐点声明 `// lock-callback: safe <理由>` | 6 处（已声明） |
+| `breaking-ddl` | 仓内自有 DDL 的 `DROP COLUMN` / `ALTER … TYPE` / `ADD COLUMN … NOT NULL` 无默认 | 1 处（已声明） |
+| `unknown-runbook-command` | runbook 类文档里的 `bianque <subcmd>` / `bianque tool <subcmd>` 未注册 | 21 处命令（全部已注册） |
+
+**注册集从代码解析（单源）**：一级子命令取 `main.go` 的 `os.Args[1] == "<name>"`，
+二级取 `internal/tooling/tooling.go` 的 tools 表 ⇒ 不另立清单（另立即两个真相源，
+且清单会腐化成永不报警的活规则）。
+
+#### 8.28.3 7 处声明 = 把「锁内回调盘点」从人工纪律变成可执行检查
+
+6 处持锁调注入回调（`expert.Reload`、`inventory.SetMCPServerEnabled` /
+`SetMCPServerGovernance`、`inventory.writeSkill`/`CreateSkill`、`settings.UpdateLLM`）
+逐调用点写明「为何不重入本锁」——**每个声明都核到装配点**（组合根 `run.go` /
+`run_services.go` 的注入代码），不是凭印象写「安全」：
+`inventory.SetResync(experts.Resync)` ⇒ 专家面独立锁；`SetMCPConf` 是**无锁赋值**
+（其锁序注释与本裁定呼应）；`mcpDeclsSink` 是原子存；`credCheck`/`credTypeOK` 是只读查。
+
+第 7 处是迁移裁定项：`dropPendingInputColumn` 的 `DROP COLUMN pending_input` ⇒
+`// ddl: breaking-ok`（批次二百一十「兼容逻辑全量删除 + 老版本不再支持」裁定，
+并写明「升级须停旧起新，不支持滚动双跑」——**把破坏性写进文档而不是藏在代码里**）。
+
+#### 8.28.4 接线与落点
+
+- `internal/tooling/guardcheck/` ⇒ 被 `make check` 的 cover-gate 覆盖（只跑 `./internal/...`）；
+  另注册 CLI 子命令 `guard-check`（`go run ./cmd/tool guard-check`）⇒ 人可单跑、CI 可感知
+  （**两条路径同一份实现**）；Makefile 新增 `guard-check` 目标并接入 `check:` 聚合。
+- 门禁自检输出带**检出面计数**（`files=478 shared-mutex-injection=0 …`）⇒ 0 读作
+  「无候选」而不是「没在跑」（**判据面退化成永不报警**是门禁的头号死法）。
+
+#### 8.28.5 变异验证（真实仓上做，红点逐个核对）
+
+| 变异 | 红点 |
+|---|---|
+| 删掉 `inventory` 的 `// lock-callback: safe` 声明 | `internal/service/inventory/inventory_mcp.go:143` `[lock-callback-undeclared]` |
+| runbook 注入 `bianque totally-not-a-command` | `docs/UPGRADE_ROLLBACK_RUNBOOK.md:41` `[unknown-runbook-command]` |
+| 夹具注入五类违规（共享锁/同锁重入/未声明回调/破坏性 DDL/未注册命令） | 仓级牙齿自测逐条抓住（`TestRepoGateTeeth`） |
+
+变异脚本**断言替换真的发生**（`assert old in s`）——「没红」的第一嫌疑永远是「变异没打中」。
+
+#### 8.28.6 ⚠️ 探针的三个盲区（本轮最贵的教训）
+
+写门禁前的探针**连续三次给出「零缺口」的错误结论**，每次都是探针自己有盲区：
+
+1. **`s.mu.Lock()` 的接收者不是 Ident**——`sel.X` 是 `s.mu`（SelectorExpr），
+   探针写 `sel.X.(*ast.Ident)` 在锁检测**之前**就 return ⇒ 报「0 候选」，
+   而代码里明明有 23 处（`expert.Reload` 等）。
+2. **没追锁区间**——「解锁后再调」被算成持锁 ⇒ 报 30+ 候选；补上 Lock/Unlock 位置
+   追踪后只剩 1 处。
+3. **`defer s.mu.Unlock()` 被重复计数**——语句位置算一次、函数尾又算一次 ⇒ 锁深度在
+   defer 处就归零 ⇒ 后面全被当成「不在锁内」⇒ 又报「0 候选」（真相是 14 处）。
+
+**又一次印证 §8.27 的结论：探针的「零缺口」可能只是「看不见」。**
+尤其第 3 条：**`defer` 的解锁发生在函数返回处，不是语句处**——这类「语义时序」盲区
+在文本/AST 判据里极常见（**每一条自己写的判据都要问一遍「我漏了什么语义」**）。
+另有一条同类：门禁首版把 `go mm.gcLoop()`（**异步**、另起 goroutine）判成同锁重入
+⇒ 假红 ⇒ 补「异步区间」概念（`go` 语句及其字面量体不算同锁调用）后才消。
+
+#### 8.28.7 本轮遗留
+
+1. **`P0` RLS**（定位：纵深防御）/ **`P1` 在飞会话移交**——两个架构项，各自单独一批。
+2. **`P3` SQLite→PG 工具** / **`P3-b` 覆盖率回归**（+373 条，按 §8.25.5 顺序逐包推进）。
+3. **声明标签的共同弱点（明写取舍）**：`// lock-callback: safe` / `// ddl: breaking-ok`
+   / `// shared-lock: ok` 都是**声明**——机器只验「有没有写、理由非空」，**验不了理由
+   是否属实** ⇒ 靠人评审。理由字段为空即不算声明（否则标签退化成免死金牌）。
+4. **规则 ③ 的范围是服务层**（`internal/service/**`）：其他层的同类缝（时钟/拨号/事件）
+   是叶子回调，不构成跨服务重入面；同层内的重入由规则 ② 覆盖。
+5. **并发会话在途面**：本轮期间在途 52 个文件；本轮**未触碰任何在途文件**——只动了
+   `internal/tooling/guardcheck/*`、`internal/tooling/tooling.go`、`Makefile`、
+   `internal/service/{expert,inventory,settings}/*`、`internal/repo/migrate.go`、
    台账、`BATCHES.md`。

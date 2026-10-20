@@ -311,6 +311,8 @@ func (s *ExpertSvc) Reload(ctx context.Context) ([]string, []Impact, error) {
 		return nil, nil, fmt.Errorf("领域包校验失败（旧视图继续服务）: %w", err)
 	}
 	if s.mcpDeclsSink != nil {
+		// lock-callback: safe 组合根装配为 `mcpState.decls.Store(d)`（原子存，无锁）——
+		// 不取 expert.mu，也不回本服务任何带锁方法。
 		s.mcpDeclsSink(out.MCPDecls) // 声明面跟活（磁盘已变即推——治理激活面不等后续装配步骤）
 	}
 	reg, tbl, metas, chains := out.Reg, out.Table, out.Metas, out.Chains
@@ -335,11 +337,15 @@ func (s *ExpertSvc) Reload(ctx context.Context) ([]string, []Impact, error) {
 	warns = append(warns, depWarns...)
 	// 凭证 pack 类型热替换（P3）：包 credentials/ 目录的类型随 reload 生效（警告并入）。
 	if s.credReload != nil {
+		// lock-callback: safe 组合根装配为 `credReg.ReloadPacks(...)`（凭证面独立锁）——
+		// 不取 expert.mu；批次五十三撤销共享互斥后各服务锁互不相干。
 		warns = append(warns, s.credReload()...)
 	}
 	// 凭证类型前提（凭证平面 P2）：包 requires_credentials 的类型当前无 enabled 实例 → 警告。
 	// 检查器由 main 注入（凭证 Store 归凭证平面；不反构 ExpertSvc 依赖）。
 	if s.credCheck != nil {
+		// lock-callback: safe 组合根装配为 `credStore.MissingTypes(...)`（只读查询）——
+		// 不取 expert.mu；技能级 requires_config 复用同一检查器，同口径同声明。
 		var reqTypes []string
 		seen := map[string]bool{}
 		for _, m := range metas {

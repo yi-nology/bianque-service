@@ -225,6 +225,10 @@ func withMigrateLock(ctx context.Context, db *gorm.DB, fn func(context.Context, 
 
 // dropPendingInputColumn 迁移 0001（收编自原 dropLegacyColumns，语义不变）：
 // pending_input 退役列探测式 DROP（AutoMigrate 只增不删；双方言探测分支）。
+//
+// ddl: breaking-ok 批次二百一十「兼容逻辑全量删除 + 老版本不再支持」裁定：pending_input
+// 遗留列全链退役（引擎侧已无写入方）。**破坏性**：旧二进制仍写该列则 INSERT 失败——
+// 故升级须「停旧起新」，不支持滚动双跑（与该裁定的前提一致）。
 func dropPendingInputColumn(ctx context.Context, db *gorm.DB) error {
 	var n int
 	switch db.Name() {

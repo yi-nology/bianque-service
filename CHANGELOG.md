@@ -3,6 +3,30 @@
 格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)；
 版本节奏随 Phase 里程碑（见 `docs/PHASE*_PLAN.md`），条目按日期倒序。
 
+## [Phase④] - 2026-10-21 · 批次三百六十四 · 全仓重复实现单源化（工具失败回包 / ctx 元数据 / 链工具引用 / 可信反代判定）
+
+### Fixed
+- **可信反代判定单源化（安全面）**：「远端地址是否落在可信反代网段内」此前有**两份实现**
+  ——`biz/handler/bianque` 的 `ipTrusted`（XFF 采信边界）与 `internal/accesslog` 的
+  `Logger.ipTrusted`（访问日志记客户端 IP）。两份读同一份配置、判定逻辑各写一份，
+  **漂移的后果是「访问日志与风控看到两个不同的客户端 IP」**。单源到
+  `conf.TrustedProxyContains`（解析与判定同源，都在配置的拥有者手里），行为零变化。
+- **工具失败回包单源化**：`internal/engine/tools` 五个工具各抄了一份「失败也走 JSON
+  文本回包」（askUser / dispatchAgent / dispatchExplore / readSpill / program）——
+  失败回包形态一旦分叉，LLM 侧就要同时学会两种协议。收敛为 `toolFailJSON` 单源。
+- **ctx 元数据读取单源化**：「取 RequestMeta → 取字符串键」这份样板抄在 runner 与
+  tools 三处；新增 `mcpclient.StringFromCtx(ctx, key)`——**元数据键的拥有者提供读取口**。
+- **链工具引用解析单源化**：`"server.tool"` 的解析此前分处两侧——`service/chain`
+  （控制台「试调」按钮）与 `scheduler/flow`（链执行器），**同一份实现跨了服务层与
+  引擎层**。单源到 `agents.SplitChainToolRef`（链编目域；agents 只依赖 conf/skills，
+  不引入分层倒挂）。
+
+### Notes
+- 精简的判定先做**扫描**再动手：全仓「完全重复的函数体」5 组、「同形不同名」的
+  19 组（多数是巧合骨架——不同域的同形 List/Get/handler 工厂，**不是重复**）；
+  真正值得单源化的是**同一语义、两处实现**（可信判定 / 失败回包 / 元数据读取 /
+  工具引用解析）。
+
 ## [Phase④] - 2026-10-21 · 批次三百六十三 · scheduler 精简三批（契约面瘦身 + 门面层归并 + 契约包分组统一）
 
 ### Changed

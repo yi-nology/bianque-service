@@ -19,34 +19,34 @@ func TestPriceOfDistinguishesUnpricedFromFree(t *testing.T) {
 		"gpt-4o":        {InputPerM: 2.5, OutputPerM: 10},
 		"mimo-v2.5-pro": {InputPerM: 1.5, OutputPerM: 6},
 	}})
-	cx := s.ctxpack()
+	cx := s.Compactor()
 
 	// 已配价：成本 + PricePriced
-	cost, status := cx.priceOf("paid-model", 1_000_000, 1_000_000)
+	cost, status := cx.PriceOf("paid-model", 1_000_000, 1_000_000)
 	if cost != 3 || status != akllm.PricePriced {
 		t.Fatalf("已配价模型应给出成本与 PricePriced: cost=%v status=%v", cost, status)
 	}
 
 	// 显式配 0 单价（免费模型）：成本 0，但状态是 PricePriced —— 与未配价可区分。
-	cost, status = cx.priceOf("free-model", 1_000_000, 1_000_000)
+	cost, status = cx.PriceOf("free-model", 1_000_000, 1_000_000)
 	if cost != 0 || status != akllm.PricePriced {
 		t.Fatalf("免费模型应为 cost=0 且 PricePriced: cost=%v status=%v", cost, status)
 	}
 
 	// 未配价：成本 0，状态 PriceUnpriced。
-	cost, status = cx.priceOf("not-configured", 1_000_000, 1_000_000)
+	cost, status = cx.PriceOf("not-configured", 1_000_000, 1_000_000)
 	if cost != 0 || status != akllm.PriceUnpriced {
 		t.Fatalf("未配价模型应为 cost=0 且 PriceUnpriced: cost=%v status=%v", cost, status)
 	}
 
 	// 归一化命中：运维配 `mimo-v2.5-pro` 应盖住 `mimo-v2.5-pro-20250101`。
-	cost, status = cx.priceOf("mimo-v2.5-pro-20250101", 1_000_000, 1_000_000)
+	cost, status = cx.PriceOf("mimo-v2.5-pro-20250101", 1_000_000, 1_000_000)
 	if status != akllm.PricePriced || cost != 7.5 {
 		t.Fatalf("归一化命中应判为已配价: cost=%v status=%v", cost, status)
 	}
 
 	// 不做最长前缀回落：配了 gpt-4o 不能盖住 gpt-4o-mini（同主干异价 SKU）。
-	cost, status = cx.priceOf("gpt-4o-mini", 1_000_000, 1_000_000)
+	cost, status = cx.PriceOf("gpt-4o-mini", 1_000_000, 1_000_000)
 	if status != akllm.PriceUnpriced || cost != 0 {
 		t.Fatalf("异价 SKU 不应被前缀回落定价: cost=%v status=%v", cost, status)
 	}
@@ -55,7 +55,7 @@ func TestPriceOfDistinguishesUnpricedFromFree(t *testing.T) {
 // 定价表整体为空 → 一律 PriceUnpriced（没配价 ≠ 免费）。
 func TestPriceOfEmptyPricingIsUnpriced(t *testing.T) {
 	s := New(Deps{})
-	cost, status := s.ctxpack().priceOf("any-model", 1000, 1000)
+	cost, status := s.Compactor().PriceOf("any-model", 1000, 1000)
 	if cost != 0 || status != akllm.PriceUnpriced {
 		t.Fatalf("空定价表应为 PriceUnpriced: cost=%v status=%v", cost, status)
 	}

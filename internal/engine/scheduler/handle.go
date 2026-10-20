@@ -109,7 +109,7 @@ func (s *Scheduler) HandleTask(ctx context.Context, sess *model.Session) (finalS
 		} else if sharedExpired {
 			dctx, dcancel := detachedCtx()
 			defer dcancel()
-			s.ctxpack().foldHistoryOnOverwrite(db, sess) // 超时报告覆写 FinalReport 前折叠旧结论（续跑轮过期分支）
+			s.Compactor().FoldHistoryOnOverwrite(db, sess) // 超时报告覆写 FinalReport 前折叠旧结论（续跑轮过期分支）
 			return s.finalize().finalizeTimedOut(dctx, db, sess, nil)
 		}
 	}
@@ -141,7 +141,7 @@ func (s *Scheduler) HandleTask(ctx context.Context, sess *model.Session) (finalS
 
 	// 跨轮对话历史（多轮续跑的记忆面）：喂给 LLM 面（路由语义选路 + 专家 prompt）；
 	// 确定性词表匹配仍用原始输入，防历史文本污染硬规则/消歧。
-	history := s.ctxpack().dialogueHistory(ctx, sess, input)
+	history := s.Compactor().DialogueHistory(ctx, sess, input)
 	flowInput := input
 	if attBlock != "" {
 		flowInput += "\n\n" + attBlock

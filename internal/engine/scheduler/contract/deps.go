@@ -122,7 +122,7 @@ type Deps struct {
 	RetryQueuedOnFailure bool
 	// 跨轮压缩压力阈值（批次三十六，conf scheduler.compact_threshold_tokens）：摘要+
 	// 近轮结论估算 token 超过才起【历史压缩】环节做 LLM 折叠；0=缺省 2200、负=压缩面
-	// 整体关闭（不折叠不存储，行为=现状）。估算口径见 tokens.go EstimateTokens。
+	// 整体关闭（不折叠不存储，行为=现状）。估算口径见 compact 包 tokens.go EstimateTokens。
 	CompactThresholdTokens int
 	// 模型可见请求存档（批次二百八十六，conf scheduler.request_snapshot，缺省关=显式
 	// 开关纪律）：开启后每个 LLM 环节把实际发给模型的 system+query 全文落

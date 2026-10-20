@@ -2,7 +2,7 @@
 // 生成期拿不到增量），定稿后的 Render 产物按 markdown 行边界分片、节奏化发布
 // report_delta——前端边收边渲染，揭示节奏由真实网络到达驱动（回放突发由前端
 // useTypewriter 续打平滑）。分片不跨行：markdown 表格/列表行保持完整，中途渲染不碎。
-package scheduler
+package compact
 
 import (
 	"context"
@@ -40,7 +40,7 @@ func reportDeltaInterval() time.Duration {
 // streamReportDeltas 分片发布定稿报告。ctx 用编排 ctx：停机/接管/取消时立即停发
 // （余量由终态 REST 报告兜底），绝不阻塞收尾簿记——终态写走独立的 detached ctx。
 // 分片原语（行边界凑片 + 超长行硬切 + join 严格还原）单源 textutil.ChunkLines。
-func (cx *compactor) streamReportDeltas(ctx context.Context, sessionID, caseID, markdown string) {
+func (cx *Compactor) StreamReportDeltas(ctx context.Context, sessionID, caseID, markdown string) {
 	chunks := textutil.ChunkLines(markdown, reportChunkTarget, reportChunkHard)
 	if len(chunks) == 0 {
 		return

@@ -1,4 +1,4 @@
-package scheduler
+package compact
 
 // 跨轮结论滚动压缩（批次三十六，对标 ZCode compaction 的扁鹊简版）。
 //
@@ -39,32 +39,27 @@ import (
 	"github.com/yi-nology/agent-harness/eventbus"
 )
 
-// 上下文管理面子结构（god object 分解 · 第 12 簇：compactor 6 方法 / 四文件）。
+// 上下文管理面（god object 分解 · 第 12 簇：Compactor 6 方法 / 四文件）。
 //
-// compact.go（跨轮结论滚动压缩）+ report_stream.go（报告流式分片）+ usage.go（计价）+
+// compact.go（跨轮结论滚动压缩）+ report_stream.go（报告流式分片）+ pricing.go（计价）+
 // dialogue.go（跨轮历史装配）合为一簇：四者共同管理「喂进 LLM 的上下文是什么」——
 // 压缩、拼装、流式下发、计量。拆开会把上下文这一件事摊成四个文件互相调用。
 //
-// foldHistoryOnOverwrite / streamReportDeltas 被 finalizeCore 反向消费，
-// 宿主保留两个接口实现壳。
-type contextCore interface {
-	d() *Deps
-	flow() *flowEngine
-	logf(format string, args ...any)
-	logWarn(format string, args ...any)
-	pressure() *pressure.PressureMonitor
-	Publisher() contract.Publisher
+// Core 是**消费者侧窄接口**（宿主适配器实现）：本簇只认契约，不认宿主的具体类型——
+// 换宿主实现不动簇内代码。
+type Core interface {
+	contract.PublisherAware // Deps() + Logf/LogWarn + Publisher()
+	// Flow 编排引擎面（折叠环节要跑 judge 只读环节）。
+	Flow() contract.Flow
+	// contract.PressureGauge 压力高水位闸（usage 锚定：预折叠触发条件之一）。
+	contract.PressureGauge
 }
 
-type compactor struct{ contextCore }
+// Compactor 上下文打包面实现（宿主只经 contract.Compactor 窄接口消费）。
+type Compactor struct{ Core }
 
-func newCompactor(c contextCore) *compactor { return &compactor{contextCore: c} }
-
-// ctxpack 惰性访问器：零值 Scheduler 也可用（sync.Once 零值即就绪）。
-func (s *Scheduler) ctxpack() *compactor {
-	s.cxOnce.Do(func() { s.cx = newCompactor(s) })
-	return s.cx
-}
+// New 构造上下文打包面（宿主适配器接线点）。
+func New(c Core) *Compactor { return &Compactor{Core: c} }
 
 // ── 宿主对外面：finalizeCore 反向消费 ────────────────────────────────────
 
@@ -87,32 +82,32 @@ const compactStepMarker = "【历史压缩】"
 // 压缩面。四路覆写点（HandleTask 成功收尾 / 接管 / 超时 / 失败）各自在覆写前调用一次，
 // 同一轮内恰好一处执行（各覆写路径互斥返回），无双折叠。best-effort：任何失败只告警，
 // 不阻断收尾。
-func (cx *compactor) foldHistoryOnOverwrite(db *gorm.DB, sess *model.Session) {
-	if cx.d().CompactThresholdTokens < 0 { // 配置显式关闭：压缩面整体旁路（行为=现状）
+func (cx *Compactor) FoldHistoryOnOverwrite(db *gorm.DB, sess *model.Session) {
+	if cx.Deps().CompactThresholdTokens < 0 { // 配置显式关闭：压缩面整体旁路（行为=现状）
 		return
 	}
 	prev := strings.TrimSpace(sess.FinalReport)
 	if prev == "" { // 首轮无旧结论可折叠
 		return
 	}
-	ctx, cancel := detachedCtx()
+	ctx, cancel := contract.DetachedCtx()
 	defer cancel()
 
 	row, err := repo.GetSessionCompact(ctx, db, sess.SessionID)
 	if err != nil {
-		cx.logWarn("session=%s 压缩面读取失败（本轮不折叠）: %v", sess.SessionID, err)
+		cx.LogWarn("session=%s 压缩面读取失败（本轮不折叠）: %v", sess.SessionID, err)
 		return
 	}
 	if row == nil {
 		row = &model.SessionCompact{SessionID: sess.SessionID}
 	}
-	pend := append(repo.SessionCompactPendings(row), textutil.TruncEllipsis(prev, CapCompactPending))
+	pend := append(repo.SessionCompactPendings(row), textutil.TruncEllipsis(prev, contract.CapCompactPending))
 	if len(pend) > MaxCompactPendings {
 		pend = pend[len(pend)-MaxCompactPendings:]
 	}
 
 	summary := row.Summary
-	threshold := cx.d().CompactThresholdTokens
+	threshold := cx.Deps().CompactThresholdTokens
 	if threshold == 0 {
 		threshold = DefaultCompactThresholdTokens
 	}
@@ -122,7 +117,7 @@ func (cx *compactor) foldHistoryOnOverwrite(db *gorm.DB, sess *model.Session) {
 	// 同意）：usage 锚定证明上一请求已顶到窗口 85%——即使压缩面未过自身阈值，只要有
 	// 可折材料（≥pressure.PressureFoldFloor）也预折一轮，给下一轮历史槽瘦身。pressureHot 只信
 	// usage 真值锚（折叠时点无装配语境），读取失败恒 false（fail-open 不误折）。
-	if !trigger && before > pressure.PressureFoldFloor && cx.pressure().PressureHot(ctx, db, sess.SessionID) {
+	if !trigger && before > pressure.PressureFoldFloor && cx.PressureHot(ctx, db, sess.SessionID) {
 		trigger = true
 	}
 	if trigger && row.FailCount < CompactFailLimit {
@@ -133,11 +128,11 @@ func (cx *compactor) foldHistoryOnOverwrite(db *gorm.DB, sess *model.Session) {
 		findings := cx.roundToolFindings(ctx, db, sess.SessionID)
 		if folded, ferr := cx.compactSummaryStep(ctx, sess, summary, pend, findings); ferr != nil || strings.TrimSpace(folded) == "" {
 			row.FailCount++
-			cx.logWarn("session=%s 历史压缩环节失败（fail_count=%d，连续 %d 次后停用折叠）: %v",
+			cx.LogWarn("session=%s 历史压缩环节失败（fail_count=%d，连续 %d 次后停用折叠）: %v",
 				sess.SessionID, row.FailCount, CompactFailLimit, ferr)
 		} else {
 			after := EstimateTokens(folded)
-			summary = textutil.TruncEllipsis(strings.TrimSpace(folded), CapCompactSummary)
+			summary = textutil.TruncEllipsis(strings.TrimSpace(folded), contract.CapCompactSummary)
 			pend = pend[len(pend)-1:] // preserved tail：保留最近一轮结论原文
 			row.FailCount = 0
 			cx.Publisher().Pub(sess.SessionID, sess.CaseID, nil, eventbus.EventHistoryCompacted, "info", map[string]any{
@@ -149,7 +144,7 @@ func (cx *compactor) foldHistoryOnOverwrite(db *gorm.DB, sess *model.Session) {
 	row.Summary = summary
 	repo.SetSessionCompactPendings(row, pend)
 	if err := repo.SaveSessionCompact(ctx, db, row); err != nil {
-		cx.logWarn("session=%s 压缩面写入失败（本轮折叠丢弃）: %v", sess.SessionID, err)
+		cx.LogWarn("session=%s 压缩面写入失败（本轮折叠丢弃）: %v", sess.SessionID, err)
 	}
 }
 
@@ -157,7 +152,7 @@ func (cx *compactor) foldHistoryOnOverwrite(db *gorm.DB, sess *model.Session) {
 // 近轮结论折叠为结构化摘要，返回摘要正文。findings=本轮工具关键发现精选（批次二百
 // 八十六，可空——CompactNow 手动路径无轮次语境传 nil）。指令前缀 compactStepMarker
 // 是 mock 分派嗅探标记（llm/mock.go），不得改动字面。
-func (cx *compactor) compactSummaryStep(ctx context.Context, sess *model.Session, summary string, pend, findings []string) (string, error) {
+func (cx *Compactor) compactSummaryStep(ctx context.Context, sess *model.Session, summary string, pend, findings []string) (string, error) {
 	var b strings.Builder
 	b.WriteString(compactStepMarker + "把以下多轮诊断历史折叠为一份摘要，供下一轮诊断作为背景。要求：保留用户核心诉求、关键发现（具体指标/主机/证据）、已做过的检查与结论、未决问题；丢弃重复表述与过程性叙述。输出统一报告 JSON，摘要正文写在 summary 字段（不超过 1200 字）。\n")
 	if sm := strings.TrimSpace(summary); sm != "" {
@@ -173,7 +168,7 @@ func (cx *compactor) compactSummaryStep(ctx context.Context, sess *model.Session
 			b.WriteString("\n- " + f)
 		}
 	}
-	step, rep, err := cx.flow().RunAgentStep(ctx, sess, nil, 1, "ops-scheduler", adjudicate.JudgeSlug, "readonly", b.String(), 1, nil)
+	step, rep, err := cx.Flow().RunAgentStep(ctx, sess, nil, 1, "ops-scheduler", adjudicate.JudgeSlug, "readonly", b.String(), 1, nil)
 	_ = step // 环节留痕已落库；降级判定走报告结构标记（step.Status 不随 DB 迁移回写内存值）
 	if err != nil || rep == nil {
 		return "", err
@@ -191,7 +186,7 @@ func (cx *compactor) compactSummaryStep(ctx context.Context, sess *model.Session
 // 失败响亮返回（不静默降级不熔断计数）；且无视 CompactThresholdTokens 配置（负=只关
 // 自动压力折叠，不剥夺显式操作）。running/waiting_approval 拒绝——与编排并发会竞写
 // 压缩面。返回 (compacted, summary, pendingCount, error)；compacted=false=无待折叠材料。
-func (s *Scheduler) CompactNow(ctx context.Context, db *gorm.DB, sessionID string) (bool, string, int, error) {
+func (cx *Compactor) CompactNow(ctx context.Context, db *gorm.DB, sessionID string) (bool, string, int, error) {
 	sess, err := repo.GetSession(ctx, db, sessionID)
 	if err != nil {
 		return false, "", 0, err
@@ -213,11 +208,11 @@ func (s *Scheduler) CompactNow(ctx context.Context, db *gorm.DB, sessionID strin
 		// 是活结论槽，也不属于折叠面。
 		return false, row.Summary, len(pend), nil
 	}
-	folded, ferr := s.ctxpack().compactSummaryStep(ctx, sess, row.Summary, pend, nil) // 手动路径无轮次语境：不带工具发现槽
+	folded, ferr := cx.compactSummaryStep(ctx, sess, row.Summary, pend, nil) // 手动路径无轮次语境：不带工具发现槽
 	if ferr != nil {
 		return false, "", 0, fmt.Errorf("压缩失败: %w", ferr)
 	}
-	summary := textutil.TruncEllipsis(folded, CapCompactSummary)
+	summary := textutil.TruncEllipsis(folded, contract.CapCompactSummary)
 	pend = pend[len(pend)-1:] // preserved tail：与自动折叠同口径
 	row.Summary = summary
 	repo.SetSessionCompactPendings(row, pend)
@@ -225,7 +220,7 @@ func (s *Scheduler) CompactNow(ctx context.Context, db *gorm.DB, sessionID strin
 		return false, "", 0, serr
 	}
 	before := EstimateTokens(strings.Join(pend, "\n"))
-	s.Publisher().Pub(sessionID, sess.CaseID, nil, eventbus.EventHistoryCompacted, "info", map[string]any{
+	cx.Publisher().Pub(sessionID, sess.CaseID, nil, eventbus.EventHistoryCompacted, "info", map[string]any{
 		"before_tokens": before, "after_tokens": EstimateTokens(summary),
 		"summary_chars": len([]rune(summary)), "pending_count": len(pend), "manual": true,
 	})
@@ -244,10 +239,10 @@ var toolFindingMarkers = []string{
 
 // roundToolFindings 本轮工具产出确定性精选（批次二百八十六，压缩面扩容）：本轮
 // turn_started（批次二百八十四轮括号）之后的 tool_result 事件里挑异常片段作折叠摘要
-// 材料——「tool=片段」形态，单条截 CapToolFinding、至多 MaxToolFindings 条（取最新）。
+// 材料——「tool=片段」形态，单条截 contract.CapToolFinding、至多 contract.MaxToolFindings 条（取最新）。
 // 无轮次锚点（存量会话/事件缺失）返回空：宁可不折，不可错折上一轮发现。读取失败
 // 降级为空（fail-open，压缩面任何异常不阻断编排的既有纪律）。
-func (cx *compactor) roundToolFindings(ctx context.Context, db *gorm.DB, sessionID string) []string {
+func (cx *Compactor) roundToolFindings(ctx context.Context, db *gorm.DB, sessionID string) []string {
 	starts, err := repo.ListEventsByType(ctx, db, sessionID, eventbus.EventTurnStarted, 1)
 	if err != nil || len(starts) == 0 {
 		return nil
@@ -282,10 +277,10 @@ func (cx *compactor) roundToolFindings(ctx context.Context, db *gorm.DB, session
 		if !hit {
 			continue
 		}
-		findings = append(findings, p.Tool+"="+textutil.TruncEllipsis(p.Result, CapToolFinding))
+		findings = append(findings, p.Tool+"="+textutil.TruncEllipsis(p.Result, contract.CapToolFinding))
 	}
-	if len(findings) > MaxToolFindings {
-		findings = findings[len(findings)-MaxToolFindings:] // 取最新（evs 升序）
+	if len(findings) > contract.MaxToolFindings {
+		findings = findings[len(findings)-contract.MaxToolFindings:] // 取最新（evs 升序）
 	}
 	return findings
 }

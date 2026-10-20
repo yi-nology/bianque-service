@@ -1,6 +1,6 @@
 // 报告分片不变量测试（原语已单源 textutil.ChunkLines，此处以扁鹊常量钉回归）：
 // join(片)=原文、行边界不跨（硬切除外）、片长 rune 口径上界、空输入零片。
-package scheduler
+package compact
 
 import (
 	"strings"

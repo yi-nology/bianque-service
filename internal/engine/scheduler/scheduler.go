@@ -3,6 +3,7 @@ package scheduler
 import (
 	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/adjudicate"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/clarify"
+	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/compact"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/experts"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/generalist"
@@ -46,8 +47,8 @@ type Scheduler struct {
 	cl     *clarify.Clarifier
 	vfOnce sync.Once // verifier 惰性建
 	vf     *verifier
-	cxOnce sync.Once // compactor 惰性建
-	cx     *compactor
+	cxOnce sync.Once // contract.Compactor 惰性建
+	cx     *compact.Compactor
 	plOnce sync.Once // contract.Planner 惰性建
 	pl     contract.Planner
 	ajOnce sync.Once // adjudicator 惰性建

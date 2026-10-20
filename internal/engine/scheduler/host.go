@@ -13,6 +13,8 @@ import (
 	"context"
 	"time"
 
+	"gorm.io/gorm"
+
 	"github.com/yi-nology/agent-harness/policy"
 
 	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
@@ -56,6 +58,11 @@ func (h host) TargetResolver() contract.TargetResolver { return h.s.targetResolv
 
 // Generalist 通用顾问面（供澄清簇的 Core 契约索取：评估口径注记）。
 func (h host) Generalist() contract.Generalist { return h.s.Generalist() }
+
+// PressureHot 压力高水位闸（供上下文打包簇的 Core 契约索取：预折叠触发条件之一）。
+func (h host) PressureHot(ctx context.Context, db *gorm.DB, sessionID string) bool {
+	return h.s.pressure().PressureHot(ctx, db, sessionID)
+}
 
 // Publisher 事件发布面（供其他簇的 Core 契约索取）。
 func (h host) Publisher() contract.Publisher { return h.s.Publisher() }

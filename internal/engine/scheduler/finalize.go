@@ -26,7 +26,7 @@ import (
 // 簇外依赖实测全集 = 4 个子结构访问器 + d()/logf()：ctxpack（折叠与流式下发）、
 // verify（目标复核续跑）、queue（排队结算）、publisher（事件出口）。
 type finalizeCore interface {
-	ctxpack() *compactor
+	Compactor() contract.Compactor
 	d() *Deps
 	logf(format string, args ...any)
 	Publisher() contract.Publisher
@@ -55,7 +55,7 @@ func (f *finalizer) finalizeTaskError(ctx context.Context, db *gorm.DB, sess *mo
 		// ctx 已取消，GORM 会直接中止查询。迁移零行 = 他路已接手：不再写任何东西。
 		dctx, dcancel := detachedCtx()
 		defer dcancel()
-		f.ctxpack().foldHistoryOnOverwrite(db, sess) // 接管摘要覆写 FinalReport 前折叠旧结论（批次三十六）
+		f.Compactor().FoldHistoryOnOverwrite(db, sess) // 接管摘要覆写 FinalReport 前折叠旧结论（批次三十六）
 		return f.finalizeSteered(dctx, db, sess)
 	case context.Cause(ctx) == ErrSteered:
 		// 接管信号但队列已空：接管条目已被本轮消费（消息已处理过），本轮中断不再回
@@ -63,7 +63,7 @@ func (f *finalizer) finalizeTaskError(ctx context.Context, db *gorm.DB, sess *mo
 		// detached ctx（编排 ctx 已取消，GORM 会直接中止查询）。
 		dctx, dcancel := detachedCtx()
 		defer dcancel()
-		f.ctxpack().foldHistoryOnOverwrite(db, sess) // 失败说明覆写 FinalReport 前折叠旧结论
+		f.Compactor().FoldHistoryOnOverwrite(db, sess) // 失败说明覆写 FinalReport 前折叠旧结论
 		_ = repo.SetSessionFinal(dctx, db, sess.SessionID, "## 会话被接管后中断\n\n接管消息已在本轮消费，但编排随后中断（无排队条目续跑）。可注入新输入重新触发。"+f.queue().InterruptedStepsNote(dctx, db, sess.SessionID, false), nil)
 		_, _ = repo.UpdateSessionStatus(dctx, db, sess.SessionID, model.SessionRunning, model.SessionFailed)
 		f.queue().AbandonQueue(dctx, db, sess, repo.InputReasonSessionFailed)
@@ -73,7 +73,7 @@ func (f *finalizer) finalizeTaskError(ctx context.Context, db *gorm.DB, sess *mo
 	case context.Cause(ctx) == ErrUserCancelled:
 		// 用户取消：落 cancelled 终态（取消 API 已先行条件迁移，这里 0 行则尊重现终态）+ 取消报告。
 		// 终态写入必须用脱离 ctx——编排 ctx 已取消，GORM 会直接中止查询，终态写不进去。
-		f.ctxpack().foldHistoryOnOverwrite(db, sess) // 取消报告覆写 FinalReport 前折叠旧结论
+		f.Compactor().FoldHistoryOnOverwrite(db, sess) // 取消报告覆写 FinalReport 前折叠旧结论
 		f.finalizeCancelled(db, sess, map[string]any{"error": err.Error()})
 		return model.SessionCancelled, ctx.Err()
 	case errors.Is(context.Cause(ctx), ErrSessionDeadline):
@@ -88,7 +88,7 @@ func (f *finalizer) finalizeTaskError(ctx context.Context, db *gorm.DB, sess *mo
 		// 事件静默判死，批次一百三十三）。
 		return "", ctx.Err()
 	}
-	f.ctxpack().foldHistoryOnOverwrite(db, sess) // 失败说明覆写 FinalReport 前折叠旧结论（重试轮保持连续性）
+	f.Compactor().FoldHistoryOnOverwrite(db, sess) // 失败说明覆写 FinalReport 前折叠旧结论（重试轮保持连续性）
 	_ = repo.SetSessionFinal(ctx, db, sess.SessionID, "## 会话失败\n\n"+err.Error(), nil)
 	// P1-2 失败路径排队语义收口：RetryQueuedOnFailure 开启且预算未尽时自动以排队
 	// 输入重开一轮；缺省关=保守取向，排队明示结算（queue_abandoned 事件）不悬挂。
@@ -139,10 +139,10 @@ func (f *finalizer) finalizeTaskSuccess(ctx context.Context, db *gorm.DB, sess *
 	// 不得走下方排队续跑分支。队列已空 = 条目已被本轮消费（消息已处理），按常规成功
 	// 收尾——不再回 created 开空轮。队列读走 dctx（编排 ctx 已取消时读库会失败误判空）。
 	if context.Cause(ctx) == ErrSteered && len(f.queue().QueuedInputs(dctx, sess.SessionID)) > 0 {
-		f.ctxpack().foldHistoryOnOverwrite(db, sess) // 接管摘要覆写 FinalReport 前折叠旧结论
+		f.Compactor().FoldHistoryOnOverwrite(db, sess) // 接管摘要覆写 FinalReport 前折叠旧结论
 		return f.finalizeSteered(dctx, db, sess)
 	}
-	f.ctxpack().foldHistoryOnOverwrite(db, sess) // 本轮报告覆写上一轮结论前折叠（批次三十六折叠主入口）
+	f.Compactor().FoldHistoryOnOverwrite(db, sess) // 本轮报告覆写上一轮结论前折叠（批次三十六折叠主入口）
 	// 覆写版本尾迹（批次一百三十七）：与折叠同源读 sess.FinalReport（同快照语义），
 	// 旧报告非空且不同时发 report_superseded 事件留痕——全文折叠进压缩面，事件只做版本链锚点。
 	f.pubReportSuperseded(sess, sess.FinalReport, finalMD)
@@ -191,7 +191,7 @@ func (f *finalizer) finalizeTaskSuccess(ctx context.Context, db *gorm.DB, sess *
 	_ = repo.SetSessionFinal(dctx, db, sess.SessionID, finalMD, &finalJSON)
 	// SSE 真打字机：定稿报告分片节奏化下发（走编排 ctx，取消/停机即停发——余量由
 	// 上面的 FinalReport 落库与 REST 报告端点兜底，绝不阻塞收尾簿记）。
-	f.ctxpack().streamReportDeltas(ctx, sess.SessionID, sess.CaseID, finalMD)
+	f.Compactor().StreamReportDeltas(ctx, sess.SessionID, sess.CaseID, finalMD)
 	ok, ferr := repo.UpdateSessionStatus(dctx, db, sess.SessionID, model.SessionRunning, model.SessionSucceeded)
 	if ferr != nil {
 		f.logf("成功收尾终态落库失败 session=%s: %v", sess.SessionID, ferr)

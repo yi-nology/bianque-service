@@ -1,4 +1,4 @@
-package scheduler
+package compact
 
 import "testing"
 

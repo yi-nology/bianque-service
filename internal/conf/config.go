@@ -517,7 +517,7 @@ type Config struct {
 		RetryQueuedOnFailure bool `yaml:"retry_queued_on_failure"`
 		// CompactThresholdTokens 跨轮压缩压力阈值（批次三十六）：摘要+近轮结论估算
 		// token 超过才起【历史压缩】环节折叠（0=缺省 2200；负=压缩面整体关闭，行为=现状）。
-		// 估算口径为字符÷3、CJK×2（scheduler.EstimateTokens），非 provider 真值。
+		// 估算口径为字符÷3、CJK×2（scheduler/compact.EstimateTokens），非 provider 真值。
 		CompactThresholdTokens int `yaml:"compact_threshold_tokens"`
 		// RequestSnapshot 模型可见请求存档（批次二百八十六，对标 deepseek-harness
 		// 「model-visible means logged」）：true=每个 LLM 环节把实际发给模型的

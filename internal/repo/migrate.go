@@ -55,6 +55,12 @@ var migrations = []Migration{
 		Up:      backfillMemoryEntities,
 		Down:    dropMemoryEntities, // 实体行是事实卡的投影，删掉即回到「无实体」态
 	},
+	{
+		Version: 3,
+		Name:    "resign_memory_atoms_with_team",
+		Up:      resignMemoryAtoms,
+		Down:    nil, // 签名是派生列，回滚不还原（重跑本迁移即可）
+	},
 }
 
 func init() {
@@ -338,4 +344,53 @@ func dropMemoryEntities(ctx context.Context, db *gorm.DB) error {
 		}
 	}
 	return nil
+}
+
+// resignMemoryAtoms 事实卡签名重算：签名口径加入**团队**（内核 v0.6.0 同一条纪律）。
+//
+// # 为什么必须重算
+//
+// 签名是**存起来的列**（且带唯一索引）。口径一改，老行的签名就与新口径不符——
+// 于是「同一条事实」在老行上是旧签名、在新写入上是新签名，唯一索引拦不住重复
+// （同一事实多出一张卡）；更要紧的是跨团队的同名事实在老行上撞成同一张卡
+// ——那正是本次要修的**内容泄漏**（别队的事实建在别人的卡上）。
+//
+// # 幂等
+//
+// 新签名与（锚点, kind, 团队, 断言）绑定，重跑得到同一个值 ⇒ 幂等 ✓。
+// 且重算不会撞唯一索引：老索引已保证 (锚点,kind,断言) 唯一，
+// 新签名多一段团队 → 不同行的新签名必不同。
+func resignMemoryAtoms(ctx context.Context, db *gorm.DB) error {
+	// 表不存在 = 没有事实卡 = 无需重算（部分建库的单测/裁剪过的库）。
+	// 用方言探测而不是「跑一句 SQL 报错就当没有」——错误文本匹配是本仓的系统性技术债。
+	exists, err := tableExists(ctx, db, "bq_memory_atom")
+	if err != nil {
+		return err
+	}
+	if !exists {
+		return nil
+	}
+	const batch = 500
+	var lastID uint64
+	for {
+		var rows []model.MemoryAtom
+		if err := db.WithContext(ctx).Where("id > ?", lastID).Order("id ASC").Limit(batch).Find(&rows).Error; err != nil {
+			return err
+		}
+		if len(rows) == 0 {
+			return nil
+		}
+		for i := range rows {
+			a := &rows[i]
+			sig := MemorySignature(a.SubjectKind, a.Subject, a.Kind, a.TeamID, a.Assertion)
+			if sig == a.Signature {
+				continue
+			}
+			if err := db.WithContext(ctx).Model(&model.MemoryAtom{}).
+				Where("id = ?", a.ID).Update("signature", sig).Error; err != nil {
+				return err
+			}
+		}
+		lastID = rows[len(rows)-1].ID
+	}
 }

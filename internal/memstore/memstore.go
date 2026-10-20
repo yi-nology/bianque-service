@@ -208,6 +208,10 @@ func atomToCard(a *model.MemoryAtom) *types.AtomCard {
 	if ent, ok := ProjectEntity(a.SubjectKind, a.Subject); ok {
 		c.EntityID = ent.ID
 	}
+	// 归属维度：宿主的 team_id 就是内核的 types.Scope（一一对应，空=global）。
+	// 读出来时必须带上——否则内核侧拿到的是一张「无归属」的卡，
+	// 而它其实带着某一队的可见性。
+	c.Scope = types.Scope(a.TeamID)
 	// 退役时刻：宿主只记状态不记退役时刻，用最后更新时刻代偿。
 	//
 	// 取值的绝对值不准，但**「是否退役」这个判断必须准**——内核的

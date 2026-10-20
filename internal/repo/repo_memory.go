@@ -17,13 +17,25 @@ import (
 // ErrMemoryAtomNotFound 目标事实卡不存在（管理面 404 语义）。
 var ErrMemoryAtomNotFound = errors.New("memory atom not found")
 
-// MemorySignature 创建期去重签名：subject 锚点 + kind + 断言规范化（压空白+小写）
-// 的 sha256。同签名视为同一事实，重复创建幂等保留首任。
-func MemorySignature(subjectKind, subject, kind, assertion string) string {
+// MemorySignature 创建期去重签名：subject 锚点 + kind + **团队** + 断言规范化
+// （压空白+小写）的 sha256。同签名视为同一事实，重复创建幂等保留首任。
+//
+// # 团队必须进签名（内核 v0.6.0 同一条纪律）
+//
+// 同一条断言在两个团队下是**两张不同的卡**（各自环境里的事实）。
+// 签名不含团队时，唯一索引会让第二个团队的同名事实**建不出来**：
+// CreateMemoryAtom 按签名查重后直接返回**别人那张卡**——
+// 于是这条事实对**建它的团队不可见**（它在别人的卡里），
+// 对**别的团队可见**。那是**内容泄漏**，不是去重。
+//
+// 内核侧的同一条裁定见 agent-memory v0.6.0 的 types.AtomSignature
+// （归属参与签名）。
+func MemorySignature(subjectKind, subject, kind, teamID, assertion string) string {
 	norm := func(s string) string {
 		return strings.ToLower(strings.Join(strings.Fields(s), " "))
 	}
-	h := sha256.Sum256([]byte(norm(subjectKind) + "|" + norm(subject) + "|" + norm(kind) + "|" + norm(assertion)))
+	h := sha256.Sum256([]byte(norm(subjectKind) + "|" + norm(subject) + "|" + norm(kind) +
+		"|" + norm(teamID) + "|" + norm(assertion)))
 	return hex.EncodeToString(h[:])[:48]
 }
 
@@ -31,7 +43,7 @@ func MemorySignature(subjectKind, subject, kind, assertion string) string {
 // （created=false，不报错）。
 func CreateMemoryAtom(ctx context.Context, db *gorm.DB, a *model.MemoryAtom) (*model.MemoryAtom, bool, error) {
 	if a.Signature == "" {
-		a.Signature = MemorySignature(a.SubjectKind, a.Subject, a.Kind, a.Assertion)
+		a.Signature = MemorySignature(a.SubjectKind, a.Subject, a.Kind, a.TeamID, a.Assertion)
 	}
 	var dup model.MemoryAtom
 	err := db.WithContext(ctx).Where("signature = ?", a.Signature).First(&dup).Error
@@ -58,7 +70,7 @@ func SupersedeMemoryAtom(ctx context.Context, db *gorm.DB, oldID uint64, next *m
 		return nil, err
 	}
 	err := db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		next.Signature = MemorySignature(next.SubjectKind, next.Subject, next.Kind, next.Assertion)
+		next.Signature = MemorySignature(next.SubjectKind, next.Subject, next.Kind, next.TeamID, next.Assertion)
 		if err := tx.Create(next).Error; err != nil {
 			return err
 		}
@@ -79,9 +91,41 @@ func SupersedeMemoryAtom(ctx context.Context, db *gorm.DB, oldID uint64, next *m
 	return next, nil
 }
 
-// ListActiveMemoryAtoms 召回查询：global 锚点 + 指定 host/cluster 锚点的 active 行
-// （updated_at 新→旧，limit 硬顶防全表；排序与预算裁剪在 service）。
+// ListActiveMemoryAtoms 召回查询（**不带团队过滤**）：global 锚点 + 指定 host/cluster
+// 锚点的 active 行（updated_at 新→旧，limit 硬顶防全表；排序与预算裁剪在 service）。
+//
+// # 用途面：管理面（admin 的显式动作，如画像重生成）
+//
+// **进模型/进 prompt 的读路径一律用 ListActiveMemoryAtomsForTeam**——
+// 管理面按 admin 权限看全量是设计（各资产 List 的 admin 前置短路同款），
+// 而提示面按会话团队分层，否则别队的事实会跟着进 prompt（内容泄漏）。
 func ListActiveMemoryAtoms(ctx context.Context, db *gorm.DB, subjectKind, subject string, limit int) ([]model.MemoryAtom, error) {
+	return listActiveMemoryAtoms(ctx, db, subjectKind, subject, "", false, limit)
+}
+
+// ListActiveMemoryAtomsForTeam 召回查询（**带团队可见性**）：同 ListActiveMemoryAtoms，
+// 另加团队条件——teamID 空=只看 global 行；非空=global ∪ 本队。
+//
+// # 为什么过滤必须在 SQL 里
+//
+// 后置过滤的话，别队的事实已经占掉了取数配额（limit），
+// 于是「该给我的那条」根本没进候选池——症状是「召回变少了」，
+// 看着像排序问题，根因在取数。
+//
+// # 团队语义（与内核 types.Scope 同形）
+//
+// 空 = 全局可见（人人都该看到）；非空 = 仅同归属可见。
+// 本函数额外把「读者无团队」这一态**收紧**成「只看 global」：
+// 引擎兼容路径（会话未挂团）与无会话的调用都落这一态——
+// 那一态下若放开成「全量」，等于把各队事实发给任何一路调用。
+func ListActiveMemoryAtomsForTeam(ctx context.Context, db *gorm.DB, subjectKind, subject,
+	teamID string, limit int) ([]model.MemoryAtom, error) {
+	return listActiveMemoryAtoms(ctx, db, subjectKind, subject, teamID, true, limit)
+}
+
+// listActiveMemoryAtoms 取数实现（团队过滤可选）。
+func listActiveMemoryAtoms(ctx context.Context, db *gorm.DB, subjectKind, subject,
+	teamID string, teamFilter bool, limit int) ([]model.MemoryAtom, error) {
 	limit = ClampLimitFallback(limit)
 	var out []model.MemoryAtom
 	q := db.WithContext(ctx).Where("status = ?", model.MemoryAtomActive)
@@ -91,6 +135,13 @@ func ListActiveMemoryAtoms(ctx context.Context, db *gorm.DB, subjectKind, subjec
 			model.MemorySubjectGlobal, subjectKind, subject)
 	default: // global / 未指定：只看全局锚点
 		q = q.Where("subject_kind = ?", model.MemorySubjectGlobal)
+	}
+	if teamFilter {
+		if teamID == "" {
+			q = q.Where("team_id = ?", "")
+		} else {
+			q = q.Where("(team_id = ? OR team_id = ?)", "", teamID)
+		}
 	}
 	err := q.Order("updated_at DESC").Limit(limit).Find(&out).Error
 	return out, err

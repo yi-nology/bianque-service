@@ -159,7 +159,7 @@ func (s *Store) SaveAtom(ctx context.Context, ns store.Namespace, a *types.AtomC
 			moved := oldKind != kind || oldName != name
 			if moved {
 				old.SubjectKind, old.Subject = kind, name
-				old.Signature = repo.MemorySignature(kind, name, old.Kind, old.Assertion)
+				old.Signature = repo.MemorySignature(kind, name, old.Kind, old.TeamID, old.Assertion)
 			}
 			if err := s.db.WithContext(ctx).Save(&old).Error; err != nil {
 				return err
@@ -185,7 +185,11 @@ func (s *Store) SaveAtom(ctx context.Context, ns store.Namespace, a *types.AtomC
 
 	row.Kind = model.MemoryAtomKindFact
 	row.CreatedBy = createdByOf(a.Provenance.Origin)
-	row.Signature = repo.MemorySignature(kind, name, row.Kind, row.Assertion)
+	// 归属：内核的 types.Scope 就是宿主的 team_id（一一对应，空=global）。
+	// 内核写入的卡**带归属**时按它落库——归属在捕获时定下，
+	// 事后补是补不上的（那一条事实已经在别人的名下可见了）。
+	row.TeamID = string(a.Scope)
+	row.Signature = repo.MemorySignature(kind, name, row.Kind, row.TeamID, row.Assertion)
 	if row.CreatedAt.IsZero() {
 		row.CreatedAt = nowUTC()
 	}
@@ -248,6 +252,18 @@ func (s *Store) ListAtoms(ctx context.Context, ns store.Namespace, f store.AtomF
 			return nil, nil // 给了实体却一个都解析不出 → 命中集为空，不放宽成「全部」
 		}
 		q = q.Where(conds[0], conds[1:]...)
+	}
+	if f.Scope != "" {
+		// 归属条件（内核 types.Scope ↔ 宿主 team_id，一一对应）：
+		// 非空归属 ⇒ 取「global ∪ 本队」，别队的不给。
+		//
+		// 过滤**进 SQL**（不是取数后滤）：后置过滤时别队的事实已经占掉了
+		// limit 配额，于是「该给我的那条」根本没进候选池。
+		//
+		// 空归属 = **不过滤**（内核契约的语义，见 store.AtomFilter.Scope）：
+		// 宿主自己的读路径另有更紧的口径（repo.ListActiveMemoryAtomsForTeam：
+		// 无团队只看 global），两者别混。
+		q = q.Where("(team_id = ? OR team_id = ?)", "", string(f.Scope))
 	}
 	if len(f.Importance) > 0 {
 		vals := make([]string, 0, len(f.Importance))
@@ -324,7 +340,14 @@ func (s *Store) FindAtomBySignature(ctx context.Context, ns store.Namespace, sig
 }
 
 // SearchAtoms 词法检索（Go 侧包含匹配，见 searchScan 的理由）。
-func (s *Store) SearchAtoms(ctx context.Context, ns store.Namespace, query string, limit int) ([]*types.AtomCard, error) {
+//
+// # 过滤条件**进 SQL**（内核 v0.6.0 起 SearchAtoms 收 AtomFilter）
+//
+// 归属/实体/状态/重要度/时间窗一律在取数层生效：后置过滤的话，
+// 别队的事实已经占掉了取数配额（scan 上限），于是「该给我的那条」
+// 根本没进候选池——症状是「召回变少了」，看着像排序问题，根因在取数。
+func (s *Store) SearchAtoms(ctx context.Context, ns store.Namespace, query string,
+	f store.AtomFilter) ([]*types.AtomCard, error) {
 	if err := s.checkNS(ns); err != nil {
 		return nil, err
 	}
@@ -332,9 +355,39 @@ func (s *Store) SearchAtoms(ctx context.Context, ns store.Namespace, query strin
 	if q == "" {
 		return nil, nil
 	}
-	limit = repo.ClampLimitFallback(limit)
+	limit := repo.ClampLimitFallback(f.Limit)
+	dbq := s.db.WithContext(ctx)
+	if f.ActiveOnly {
+		dbq = dbq.Where("status = ?", model.MemoryAtomActive)
+	}
+	if f.Scope != "" {
+		dbq = dbq.Where("(team_id = ? OR team_id = ?)", "", string(f.Scope))
+	}
+	if len(f.Importance) > 0 {
+		vals := make([]string, 0, len(f.Importance))
+		for _, i := range f.Importance {
+			vals = append(vals, string(i))
+		}
+		dbq = dbq.Where("importance IN ?", vals)
+	}
+	if !f.OccurredFrom.IsZero() {
+		dbq = dbq.Where("created_at >= ?", f.OccurredFrom)
+	}
+	if !f.OccurredTo.IsZero() {
+		dbq = dbq.Where("created_at < ?", f.OccurredTo)
+	}
+	if len(f.EntityIDs) > 0 {
+		conds, cerr := s.entityConditions(ctx, f.EntityIDs)
+		if cerr != nil {
+			return nil, cerr
+		}
+		if len(conds) == 0 {
+			return nil, nil // 给了实体却一个都解析不出 → 命中集为空，不放宽成「全部」
+		}
+		dbq = dbq.Where(conds[0], conds[1:]...)
+	}
 	var rows []model.MemoryAtom
-	if err := s.db.WithContext(ctx).Order("updated_at DESC").Limit(searchScan).Find(&rows).Error; err != nil {
+	if err := dbq.Order("updated_at DESC").Limit(searchScan).Find(&rows).Error; err != nil {
 		return nil, err
 	}
 	out := make([]*types.AtomCard, 0, limit)

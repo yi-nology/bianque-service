@@ -303,7 +303,7 @@ func TestStore契约往返(t *testing.T) {
 	}
 
 	// 词法检索
-	found, err := s.SearchAtoms(ctx, ns, "sdb", 10)
+	found, err := s.SearchAtoms(ctx, ns, "sdb", store.AtomFilter{Limit: 10})
 	if err != nil {
 		t.Fatalf("检索失败: %v", err)
 	}
@@ -548,7 +548,7 @@ func Test归属迁移改签名(t *testing.T) {
 	if err := s.SaveAtom(ctx, ns, card); err != nil {
 		t.Fatalf("存卡失败: %v", err)
 	}
-	before := repo.MemorySignature(model.MemorySubjectHost, "web-03", model.MemoryAtomKindFact, "磁盘 sdb 已更换")
+	before := repo.MemorySignature(model.MemorySubjectHost, "web-03", model.MemoryAtomKindFact, "", "磁盘 sdb 已更换")
 
 	// 归一合并：卡改挂到另一个实体。
 	card.EntityID = entB.ID
@@ -564,7 +564,7 @@ func Test归属迁移改签名(t *testing.T) {
 	if row.SubjectKind != model.MemorySubjectHost || row.Subject != "web-04" {
 		t.Fatalf("归属应迁到新实体: %s/%s", row.SubjectKind, row.Subject)
 	}
-	after := repo.MemorySignature(model.MemorySubjectHost, "web-04", model.MemoryAtomKindFact, "磁盘 sdb 已更换")
+	after := repo.MemorySignature(model.MemorySubjectHost, "web-04", model.MemoryAtomKindFact, "", "磁盘 sdb 已更换")
 	if row.Signature != after {
 		t.Fatalf("去重签名应按新锚点重算: %s vs %s", row.Signature, after)
 	}

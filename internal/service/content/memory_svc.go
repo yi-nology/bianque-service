@@ -17,6 +17,7 @@ import (
 
 	"git.enjoye.top/enjoydream/bianque/internal/engine/runner"
 	"git.enjoye.top/enjoydream/bianque/internal/llm"
+	"git.enjoye.top/enjoydream/bianque/internal/mcpclient"
 	"git.enjoye.top/enjoydream/bianque/internal/memstore"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
@@ -148,22 +149,20 @@ func (s *MemorySvc) Recall(ctx context.Context, host, cluster string) string {
 }
 
 // RecallForTeam 团队分层召回（批次一百一十五）：global + 本队两层（teamID 空=仅
-// global，引擎兼容路径）。后置过滤即可——记忆库规模小（无索引需求，同 search 注释）。
+// global，引擎兼容路径）。
+//
+// # 过滤在**取数层**，不是取数后滤
+//
+// 原先这里是后置过滤（先取 100 条再滤团队）：别队的事实已经占掉了取数配额，
+// 于是「该给我的那条」根本没进候选池——症状是「召回变少了」，
+// 看着像排序问题，根因在取数。内核 v0.6.0 把同一条纪律落到了
+// store.AtomFilter.Scope（归属过滤必须进 SQL），这里跟着对齐。
 func (s *MemorySvc) RecallForTeam(ctx context.Context, host, cluster, teamID string) string {
 	kind, subject := memorySubjectOf(host, cluster)
 	if subject == "" {
 		return "" // 无锚点会话（罕见）不召回：global 事实也需挂在一个具体诊断语境下
 	}
-	atoms, err := repo.ListActiveMemoryAtoms(ctx, s.db, kind, subject, 100)
-	if err == nil && teamID != "" {
-		filtered := atoms[:0]
-		for _, a := range atoms {
-			if a.TeamID == "" || a.TeamID == teamID { // global ∪ 本队
-				filtered = append(filtered, a)
-			}
-		}
-		atoms = filtered
-	}
+	atoms, err := repo.ListActiveMemoryAtomsForTeam(ctx, s.db, kind, subject, teamID, 100)
 	if err != nil || len(atoms) == 0 {
 		return ""
 	}
@@ -494,7 +493,9 @@ func (s *MemorySvc) llmExtract(ctx context.Context, kind, subject string, sess *
 	if !s.auxBudget.Allow(memoryModelSlug) {
 		return nil, fmt.Errorf("记忆蒸馏辅助调用预算耗尽（每小时上限 %d 次），本轮跳过", s.auxBudget.Limit())
 	}
-	existing, _ := repo.ListActiveMemoryAtoms(ctx, s.db, kind, subject, 20)
+	// 素材按**会话团队**分层：别队的事实不进 LLM 的提示（那是内容泄漏，
+	// 且泄漏面比召回面更宽——它把别队事实发给了模型）。
+	existing, _ := repo.ListActiveMemoryAtomsForTeam(ctx, s.db, kind, subject, sess.TeamID, 20)
 	var eb strings.Builder
 	for _, a := range existing {
 		fmt.Fprintf(&eb, "#%d [%s|%s] %s\n", a.ID, a.Importance, a.Kind, a.Assertion)
@@ -671,18 +672,31 @@ func (s *MemorySvc) SearchTool() tool.BaseTool {
 		"检索平台历史诊断记忆（患者档案事实卡）：目标过往的确认根因、已执行变更、长期偏好。诊断开始或结论存疑时先查历史。",
 		func(ctx context.Context, in *memorySearchIn) (string, error) {
 			subject := strings.ToLower(strings.TrimSpace(in.Subject))
+			// 团队分层：**与注入面同一口径**（global ∪ 本队）。
+			//
+			// 团队从**请求侧 ctx 的会话**解析（runner 把 session_id 挂进 ctx）——
+			// 不由工具入参带：入参由模型填，模型可以填别人的团队 slug，
+			// 那就不是分层而是提权。ctx 里的会话是服务端定的，模型改不了。
+			//
+			// 无会话（引擎外直接调用/单测）⇒ teamID 空 ⇒ 只看 global（最紧的一侧）。
+			teamID := ""
+			if sid := mcpclient.StringFromCtx(ctx, mcpclient.MetaSessionID); sid != "" {
+				if sess, serr := repo.GetSession(ctx, s.db, sid); serr == nil {
+					teamID = sess.TeamID
+				}
+			}
 			var atoms []model.MemoryAtom
 			var err error
 			if subject != "" {
 				// 锚点类型未知：host/cluster 两态各查再并。
 				var host, cluster []model.MemoryAtom
-				host, err = repo.ListActiveMemoryAtoms(ctx, s.db, model.MemorySubjectHost, subject, memorySearchScan)
+				host, err = repo.ListActiveMemoryAtomsForTeam(ctx, s.db, model.MemorySubjectHost, subject, teamID, memorySearchScan)
 				if err == nil {
-					cluster, err = repo.ListActiveMemoryAtoms(ctx, s.db, model.MemorySubjectCluster, subject, memorySearchScan)
+					cluster, err = repo.ListActiveMemoryAtomsForTeam(ctx, s.db, model.MemorySubjectCluster, subject, teamID, memorySearchScan)
 				}
 				atoms = append(host, cluster...)
 			} else {
-				atoms, err = repo.ListActiveMemoryAtoms(ctx, s.db, "", "", memorySearchScan)
+				atoms, err = repo.ListActiveMemoryAtomsForTeam(ctx, s.db, "", "", teamID, memorySearchScan)
 			}
 			if err != nil {
 				return "", err
@@ -791,6 +805,17 @@ func (s *MemorySvc) SubjectPage(ctx context.Context, subjectKind, subject string
 // GenerateSubjectPage 生成/更新画像：active 事实卡 → LLM markdown（mock 确定性占位）。
 // UserNotes 永不触碰（生成前读旧值回写）；失败不落库——旧画像保留（Octop 同款
 // failure-keeps-old 语义）。
+//
+// # ⚠️ 已知缺口：画像**不带团队维度**
+//
+// 画像表按（锚点, 锚点值）唯一，**没有 team_id**——它是全局按锚点的派生物。
+// 故它当前收的是**全部**事实卡（含各队的），而画像正文会随注入面进 prompt
+// （见 MemoryBlock → SubjectPageDigest）⇒ 各队事实在画像里互相可见。
+//
+// 本次改动**没有**动它：画像要团队化得改表结构（按 (锚点, 团队) 拆行，
+// 并同步 digest 的取用面），那是另一笔改动。
+// 收口的两条**事实卡**读路径（注入面 / 工具面）与蒸馏素材面已按团队分层。
+// 在画像团队化之前，这一层是残余面——别把它当「已收口」讲。
 func (s *MemorySvc) GenerateSubjectPage(ctx context.Context, subjectKind, subject string) (*model.MemorySubjectPage, error) {
 	subjectKind = strings.ToLower(strings.TrimSpace(subjectKind))
 	subject = strings.ToLower(strings.TrimSpace(subject))

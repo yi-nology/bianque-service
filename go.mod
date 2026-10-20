@@ -21,13 +21,13 @@ require (
 	github.com/nats-io/nats.go v1.54.0
 	github.com/oagentkit/agent v0.10.0
 	github.com/oagentkit/guardx v0.8.2
-	github.com/oagentkit/llm v0.14.1
-	github.com/oagentkit/mcpkit v0.8.2
+	github.com/oagentkit/llm v0.14.2
+	github.com/oagentkit/mcpkit v0.8.3
 	github.com/oagentkit/queue v0.6.2
-	github.com/oagentkit/rag v0.8.2
-	github.com/oagentkit/skillkit v0.8.1
+	github.com/oagentkit/rag v0.8.3
+	github.com/oagentkit/skillkit v0.8.2
 	github.com/oagentkit/textx v0.6.1
-	github.com/oagentkit/tools v0.10.0
+	github.com/oagentkit/tools v0.10.1
 	github.com/oekit/bootstrap v0.6.4
 	github.com/oekit/bootstrap/nacos v0.3.5
 	github.com/oekit/concurrency v0.18.0
@@ -38,10 +38,11 @@ require (
 	github.com/oekit/metrics v0.1.9
 	github.com/oekit/middleware v0.12.1
 	github.com/oekit/network v0.5.5
-	github.com/oekit/pkg v0.17.0
+	github.com/oekit/pkg v0.18.0
 	github.com/oekit/registry v0.4.2
 	github.com/oekit/timertask v0.2.1
-	github.com/oekit/tracing v0.2.3
+	github.com/oekit/timertask/redis v0.2.1
+	github.com/oekit/tracing v0.3.0
 	github.com/open-dingtalk/dingtalk-stream-sdk-go v0.9.1
 	github.com/prometheus/client_golang v1.25.0
 	github.com/prometheus/client_model v0.6.3
@@ -50,7 +51,7 @@ require (
 	github.com/yi-nology/agent-harness v0.6.2
 	github.com/yi-nology/agent-memory v0.4.2
 	go.opentelemetry.io/otel v1.47.0
-	go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracehttp v1.25.0
+	go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracehttp v1.47.0
 	go.opentelemetry.io/otel/sdk v1.47.0
 	go.opentelemetry.io/otel/trace v1.47.0
 	golang.org/x/crypto v0.58.0
@@ -92,7 +93,6 @@ require (
 	github.com/bytedance/gopkg v0.1.4 // indirect
 	github.com/bytedance/sonic v1.15.4 // indirect
 	github.com/bytedance/sonic/loader v0.5.2 // indirect
-	github.com/cenkalti/backoff/v4 v4.3.0 // indirect
 	github.com/cenkalti/backoff/v5 v5.0.3 // indirect
 	github.com/cespare/xxhash/v2 v2.3.0 // indirect
 	github.com/chromedp/cdproto v0.157.4 // indirect
@@ -185,9 +185,8 @@ require (
 	github.com/nikolalohinski/gonja v1.5.3 // indirect
 	github.com/oagentkit/runtime v0.7.1 // indirect
 	github.com/oagentkit/toolgate v0.12.0 // indirect
-	github.com/oekit/core v0.9.2 // indirect
+	github.com/oekit/core v0.10.0 // indirect
 	github.com/oekit/nns v0.4.3 // indirect
-	github.com/oekit/timertask/redis v0.2.1
 	github.com/orcaman/concurrent-map v0.0.0-20210501183033-44dafcb38ecc // indirect
 	github.com/pelletier/go-toml/v2 v2.0.9 // indirect
 	github.com/pkg/errors v0.9.1 // indirect
@@ -219,6 +218,7 @@ require (
 	go.opentelemetry.io/contrib/propagators/b3 v1.47.0 // indirect
 	go.opentelemetry.io/contrib/propagators/ot v1.47.0 // indirect
 	go.opentelemetry.io/otel/exporters/otlp/otlpmetric/otlpmetricgrpc v1.47.0 // indirect
+	go.opentelemetry.io/otel/exporters/otlp/otlpmetric/otlpmetrichttp v1.47.0 // indirect
 	go.opentelemetry.io/otel/exporters/otlp/otlptrace v1.47.0 // indirect
 	go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracegrpc v1.47.0 // indirect
 	go.opentelemetry.io/otel/log v1.47.0 // indirect

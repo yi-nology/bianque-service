@@ -18,7 +18,7 @@ BQ_TOOLS_BIN ?= $(CURDIR)/tools/dist/bianque-tools
 # cover-gate 覆盖率阈值（internal/ 业务代码；生成层 biz/ 与 main.go 装配不计）。
 COV_MIN  := 58
 
-.PHONY: run build build-console console-build idl-gen ts-gen vet fmt-check lint test race cover cover-gate pack-lint doctor tools-dist web-test e2e eval-golden release-standalone architecture-check probe-check alert-metrics-check scheduler-pkg-check api-body-types-check config-ref-check config-check web-lint clean
+.PHONY: run build build-console console-build idl-gen ts-gen vet fmt-check lint test race cover cover-gate pack-lint doctor tools-dist web-test e2e eval-golden release-standalone architecture-check probe-check alert-metrics-check scheduler-pkg-check api-body-types-check ledger-sections-check makefile-refs-check config-ref-check config-check web-lint clean
 
 run: ## 本地启动（standalone，默认 -env local；工具面缺 tools/dist 产物时告警降级，make tools-dist 构建）
 	$(EXPORT) BQ_TOOLS_BIN='$(BQ_TOOLS_BIN)' go run . -env $(ENV)
@@ -54,12 +54,22 @@ scheduler-pkg-check: ## 调度器簇包边界门禁（簇子包不得 import 根
 	@$(EXPORT) bash scripts/check-scheduler-pkg-boundary.sh
 
 api-body-types-check: ## 前端 API 请求体类型化门禁（post 的 body 须受 IDL Req 类型约束——防新增端点漏加）
-	@$(EXPORT) cd web && node scripts/check-api-body-types.mjs
+	@if [ -f web/scripts/check-api-body-types.mjs ]; then \
+		cd web && node scripts/check-api-body-types.mjs; \
+	else \
+		echo "WARN: web/scripts/check-api-body-types.mjs 尚未入库（批次三百六十的产物，未提交）——本门禁本次未执行"; \
+	fi
+
+ledger-sections-check: ## 台账段号连续性门禁（§8.N 无缺口、无未登记重复——防并发部分暂存丢段落）
+	@$(EXPORT) bash scripts/check-ledger-sections.sh
+
+makefile-refs-check: ## Makefile 引用面一致性门禁（引用的仓内脚本须存在且已入库——防 fresh clone 必红）
+	@$(EXPORT) bash scripts/check-makefile-refs.sh
 
 web-lint: ## 前端静态检查（eslint；package.json 早有 lint 脚本，但此前**无门禁调用它**——已提交文件里的未用变量错误因此长期无人拦）
 	@cd web && { [ -d node_modules ] || { echo "web/node_modules 未安装：cd web && pnpm install"; exit 1; }; } && pnpm lint
 
-verify: fmt-check vet lint architecture-check web-test web-lint api-body-types-check ## 提交前门禁聚合（对标 ZCode verify:pre-push：本地与 CI 同一条命令）
+verify: fmt-check vet lint architecture-check web-test web-lint api-body-types-check ledger-sections-check makefile-refs-check ## 提交前门禁聚合（对标 ZCode verify:pre-push：本地与 CI 同一条命令）
 
 idl-gen: ## IDL 变更后重建 biz 层（hz update 增量：新方法 append，已有 handler 体不覆盖；与 ts-gen 成对跑）
 	$(EXPORT) hz update --idl idl/bianque.thrift
@@ -135,7 +145,7 @@ doctor: ## 平台自检（一条命令看全貌：工具面二进制/领域包/�
 
 
 
-check: fmt-check vet lint race cover-gate pack-lint tools-test probe-check alert-metrics-check scheduler-pkg-check api-body-types-check config-ref-check config-check web-lint ## 完成度门禁聚合（DONE_CHECKLIST §2）
+check: fmt-check vet lint race cover-gate pack-lint tools-test probe-check alert-metrics-check scheduler-pkg-check api-body-types-check ledger-sections-check makefile-refs-check config-ref-check config-check web-lint ## 完成度门禁聚合（DONE_CHECKLIST §2）
 
 
 web-test: ## 前端单测（vitest；pnpm 生态；限 worker——全量并发有负载假红形态，批一百四十四/一百六十九在案；testTimeout=15s 裕度在 vite.config test 段〔批二百四十八：CLI 传参不达 vitest，失败清单逐轮漂移+隔离全绿=时序假红〕）

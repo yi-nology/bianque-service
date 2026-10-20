@@ -788,6 +788,20 @@ func (c *Config) PIIValueMaskOn() bool {
 	return c.Security.PIIValueMask == nil || *c.Security.PIIValueMask
 }
 
+// LLMCallConcurrencyUnlimited 单模型并发闸是否处于「不限」态。
+//
+// 为什么要一个**有名字的概念**而不只是到处写 `== 0`：这条判定会被
+// 启动显性化（WARN）、配置预检、文档与运维手册四处引用——
+// 判定散在多处时，改一处忘另一处，文档与实际就会对不上
+// （本仓已吃过「文档声称 vs 实现实际」的亏，见台账 §3.2）。
+//
+// 语义：`llm.call_concurrency` 未配（缺省 0）或显式设 0 ⇒ **不限**。
+// 限流档本身是运维决策（取决于上游配额与本机扇出量），故**不擅自给缺省值**；
+// 本函数只回答「是不是不限」，由调用方决定怎么显性化。
+func (c *Config) LLMCallConcurrencyUnlimited() bool {
+	return c.LLM.CallConcurrency <= 0
+}
+
 // LLMAuxHourlyCalls 蒸馏族辅助 LLM 调用每小时预算（nil=缺省 60；显式 0=不限，
 // llm.NewAuxBudget 对 <=0 返回 nil 预算闸）。
 func (c *Config) LLMAuxHourlyCalls() int {

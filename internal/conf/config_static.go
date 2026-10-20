@@ -185,8 +185,7 @@ func collectUnknownInNode(node *yaml.Node, t reflect.Type, path string, out *[]S
 			ft, ok := keys[key]
 			if !ok {
 				full := joinPath(path, key)
-				*out = append(*out, StaticIssue{Path: full, Msg: fmt.Sprintf("未知配置键（该键在当前版本已不存在或拼写有误；合法键: %s）",
-					strings.Join(sortedYamlKeys(keys), "/"))})
+				*out = append(*out, StaticIssue{Path: full, Msg: unknownKeyDetail(key, keys)})
 				continue
 			}
 			collectUnknownInNode(node.Content[i+1], ft, joinPath(path, key), out)

@@ -657,6 +657,19 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 		return fmt.Errorf("模型链装配失败: %w", err)
 	}
 	settingsSvc.AttachRouter(models)
+	// LLM 单模型并发闸「未设限」的启动显性化（生产就绪阻塞项 Top10 #10）：
+	// llm.call_concurrency 缺省 0 = **不限**——扇出高峰（故障链 4 路并行 / 巡检多域 /
+	// 并行链分支）会直打上游端点，批次二百二十九已实证（阿里 token plan 突发 429）。
+	//
+	// 为什么是 WARN 而不是改缺省值：限流档是**运维决策**（取决于上游配额与本机扇出量），
+	// 擅自改缺省等于替用户拍板；且仓库跟踪的配置里 8/9 份带 llm 段的已显式设了 3，
+	// 说明「设限」是本仓的既成实践——**缺的是「漏配时没人知道」这件事，不是缺省值本身**。
+	// 故不静默：把它从「看不见的无限」变成「启动即知」，
+	// 与 llm.aux_hourly_calls=0 的显性化范式同款。
+	if cfg.LLMCallConcurrencyUnlimited() {
+		log.Warnf("LLM 单模型并发闸未设限（llm.call_concurrency 未配或显式 0）：扇出高峰会直打上游端点" +
+			"（批次二百二十九实测：阿里 token plan 突发 429）——建议按模型设限（如 3）")
+	}
 	// 自然语言创建接线（批次一百七十九）：工作流 NL 草稿与名册同快照源——LLM 不知道
 	// 平台专家名册，缺名册必编 slug 且 ValidateSpec 必炸。
 	chainsSvc.SetNlLLM(models)

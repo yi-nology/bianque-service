@@ -250,7 +250,7 @@ B 延后到有真实第三方作者再启动；A 不做。**
 | **7** | **选主切换不移交在飞会话** | 选主只影响 dispatcher；在飞会话靠心跳租约过期（60s）被回收（`internal/engine/scheduler/recovery.go:161-178`），且 **deny-by-default 收敛为 failed、不重跑** | leader 切换（扩缩容/网络分区/PG 抖动）期间，所有在飞诊断会话直接判 failed，用户侧表现为「会话莫名失败」 |
 | **8** | **多租户隔离是应用层过滤，非数据面隔离** | `team_id` 是 `bq_session` 的一列；可见性 SQL `creator = ? OR team_id IN ?`（`internal/repo/repo_session.go:335-344`）；写面守卫 `biz/handler/bianque/common.go:222-233`；**全仓无 `tenant` 概念** | 多租户共享一个 PG 库，隔离完全靠应用层 WHERE——**任何一处漏拼 `team_id` 即跨租户越权**。无 RLS、无独立 schema。这是**架构级缺口** |
 | **9** | **无 SQLite→PG 形态切换工具** | `internal/repo/open.go:22-38` 双方言同构但无跨形态搬迁；`docs/BACKUP_DR_RUNBOOK.md` 只给两形态各自的备份/恢复 | 升 cluster 只能手工导数据；漏字段/漏附件/漏向量时无法发现 |
-| **10** | **LLM 并发缺省不限流** | `internal/conf/config.go:72-75` `call_concurrency` 缺省 0 = 不限；`scheduler.max_inflight` 8 是**单副本**口径 | 缺省下不是「N×副本数」而是「无限」。`docs/SCALE_DESIGN.md:34` 未说明这一点 |
+| **10** | **LLM 并发缺省不限流** | `internal/conf/config.go:72-75` `call_concurrency` 缺省 0 = 不限；`scheduler.max_inflight` 8 是**单副本**口径 | 缺省下不是「N×副本数」而是「无限」。`docs/SCALE_DESIGN.md:34` 未说明这一点 → **✅ 本轮已收口**（§8.24.4：判定收成具名概念 `LLMCallConcurrencyUnlimited()` + 启动 WARN 显性化 + 文档补「无限」口径 + 仓内漏配配置补限流；**不擅自改缺省值**——限流档是运维决策） |
 
 ### 3.2 文档与实现不一致清单（点名）
 
@@ -370,13 +370,13 @@ B 延后到有真实第三方作者再启动；A 不做。**
 | 仓 | issue | 主题 | 证据 |
 |---|---|---|---|
 | **oekit/timertask** | [#19](https://github.com/oekit/timertask/issues/19) | v0.2.0 CHANGELOG「import 路径替换即可」误导——`timertask/redis` 是**独立 module**，须新增 require；与同仓 README 的说法矛盾 | 实测复现：`no required module provides package github.com/oekit/timertask/redis`；嵌套模块有独立 go.mod（proxy `.mod` 可见）。**✅ 已修复并发布 v0.2.1**：CHANGELOG 改为「API 不变，但 import 路径与 go.mod require **两处都要改**…需 `go get github.com/oekit/timertask/redis@v0.2.0` 新增 require 行」 |
-| **oekit/core** | [#20](https://github.com/oekit/core/issues/20) | `config` 需要严格模式：未知键拒载 + 错误信息带合法键清单与嵌套路径 | `config/loader.go:61` 用非严格 `yaml.Unmarshal`；下游已自研一遍严格模式（仅 `mcp.servers` 段） |
+| **oekit/core** | [#20](https://github.com/oekit/core/issues/20) | `config` 需要严格模式：未知键拒载 + 错误信息带合法键清单与嵌套路径 | `config/loader.go:61` 用非严格 `yaml.Unmarshal`；下游已自研一遍严格模式（仅 `mcp.servers` 段） → **✅ 上游已具备（2026-10-20 22:xx 复核）**：`oekit/core v0.10.0` 已有 `config.WithStrict()`（未知键拒载 + 合法键清单 + **近似拼写建议** + 清单限量 12 条）；本轮已把本仓严格模式的**文案面**对齐上游口径（§8.24.3） |
 | **oagentkit/llm** | [#9](https://github.com/oagentkit/llm/issues/9) | 成本计价要求调用方自带价格：建议内建模型价表（或模型档案带 pricing），并让「价格未知」不再静默记 0 | `cost.go` 的 `Record(..., costPer1K [2]float64)` 价格由调用方传；下游的 `llm.pricing` 整段注释掉 → 成本恒 0。**#13 正在本仓实现**（新增 `pricing.go`：`PriceTable`/`DefaultPriceTable`/`LookupPrice`/`ErrPriceUnknown` + 归一化 + 14 用例；`cost.go` 增 `PriceStatus`/`UnpricedCount`）→ 本条保留为需求单 |
 | ~~oagentkit/llm~~ | ~~[#12](https://github.com/oagentkit/llm/issues/12)~~ **已撤回关闭** | 原提「缺结构化 HTTP 状态码通道」——**前提不成立**：llm 早就有 `httpStatus(err)`（`errors.As` 取 `*openai.RequestError.HTTPStatusCode`，**真 error 链**）+ `classifyByHTTPStatus` + `RetryHint`，注释明说「经 eino/网关包装后仍可穿透」；数字 marker 也早按词边界匹配 | 真正的缺口在**消费侧**（见 §8.6） |
-| **oagentkit/mcpkit** | [#8](https://github.com/oagentkit/mcpkit/issues/8) | 需要统一的 server 自检 / 工具目录快照与差异（健康聚合 + 错误分类） | 仓内只有 `mcp/` 一个子包，无 selfcheck/health/toolcatalog；下游已自研 3 处 |
-| **yi-nology/agent-harness** | [#10](https://github.com/yi-nology/agent-harness/issues/10) | 缺 CHANGELOG.md：v0.5.0 抬高 6 个依赖地板是**隐式 breaking**，下游构建直接红但报错不提原因 | 实测 tag 上 CHANGELOG.md → 404；两条下游断裂（obsx / timertask/redis）的报错均不指向迁移说明 |
+| **oagentkit/mcpkit** | [#8](https://github.com/oagentkit/mcpkit/issues/8) | 需要统一的 server 自检 / 工具目录快照与差异（健康聚合 + 错误分类） | 仓内只有 `mcp/` 一个子包，无 selfcheck/health/toolcatalog；下游已自研 3 处 → **✅ 上游已具备（2026-10-20 22:xx 复核）**：mcpkit v0.8.2+ 已有 `mcp.NewSelfchecker()`（协议层自检 + TTL 缓存 + **声明面差集**）、`mcp.Aggregate(results) Health`（健康聚合）、`mcp.Catalog.Diff/DiffNames`（工具目录差集）——**注**：本仓 `tools/selfcheck` 是**注册态**探针（无握手子进程），与上游**协议层**自检互补而非替代 |
+| **yi-nology/agent-harness** | [#10](https://github.com/yi-nology/agent-harness/issues/10) | 缺 CHANGELOG.md：v0.5.0 抬高 6 个依赖地板是**隐式 breaking**，下游构建直接红但报错不提原因 | 实测 tag 上 CHANGELOG.md → 404；两条下游断裂（obsx / timertask/redis）的报错均不指向迁移说明 → **✅ 上游已补（2026-10-20 22:xx 复核）**：v0.6.5 tag 已含 `CHANGELOG.md`，且带「下游升级须知」段（v0.6.5 行写明依赖地板抬高与 god object 判据变更） |
 | **oagentkit/matrix-tools** | [#17 补证据](https://github.com/oagentkit/matrix-tools/issues/17#issuecomment-6273162929) | 补 zip 层实测：问题分**两种形态**——①tag 树里根本没有 CHANGELOG.md（agent/runtime/skillkit）②有但缺自己版本段（其余 8 个）；前者「在 tag 上补段」无效，必须把生成放在打 tag 之前 | 11 模块逐个 curl + unzip 实测；另附 zip 层自查脚本 |
-| **oekit/concurrency** | [#48](https://github.com/oekit/concurrency/issues/48) | [retry] 缺「带返回值的重试」原语：`Do` 只返回 error，装饰器型调用方只能自己重写退避+抖动（并丢掉 `DelayHint` 语义）；附 `Retry-After` 结构化判定的可用性讨论 | 宿主 `internal/llm/retry_model.go` 自写 122 行退避+抖动，与 `retry.backoff()` 同源另起一份；同仓另一处纯 error 路径用 `retry.Do` 落地顺畅 → 缺的只是「返回值」这一维 |
+| **oekit/concurrency** | [#48](https://github.com/oekit/concurrency/issues/48) | [retry] 缺「带返回值的重试」原语：`Do` 只返回 error，装饰器型调用方只能自己重写退避+抖动（并丢掉 `DelayHint` 语义）；附 `Retry-After` 结构化判定的可用性讨论 | 宿主 `internal/llm/retry_model.go` 自写 122 行退避+抖动，与 `retry.backoff()` 同源另起一份；同仓另一处纯 error 路径用 `retry.Do` 落地顺畅 → 缺的只是「返回值」这一维 → **✅ 上游已具备（2026-10-20 22:xx 复核）**：concurrency v0.18.0 新增 `retry.DoValue`（带返回值的重试，纯增量）。本仓自写的退避+抖动（`internal/llm/retry_model.go`）**仍在并发会话在途面**，接不接等在途会话收口后单独一批（§8.24.5） |
 | **oagentkit/llm** | [#12](https://github.com/oagentkit/llm/issues/12) | 缺「结构化 HTTP 状态码」的传递通道：provider 非 2xx 转 error 时 status 丢失，宿主侧只能退回**裸数字文本匹配**判 429/413 | 宿主 429 判定是纯文本正则（`\b429\b`），误命中与漏判都驱动真实重试决策；外仓 `retry/httpx.RetryableWithHeaders` 已有正确形态但用不上（只认 httpx 自己的错误类型） |
 | **yi-nology/agent-memory** | [#9](https://github.com/yi-nology/agent-memory/issues/9) | [recall] 需要「分桶配额 + 三路丢弃可观测」的**独立导出件**：目前与召回实现绑死，自造召回的宿主用不上 | 宿主召回是「词面轨+语义轨并集按 rank 归并+总预算截断」，**无桶**（主机/集群维度占比无区分）、**无丢弃原因计数**（被截掉的是哪一轨事后无法归因） |
 | **yi-nology/agent-harness** | [#5 评论](https://github.com/yi-nology/agent-harness/issues/5#issuecomment-6279341841) | 宿主侧进展通报：toolfail/watchdog/delta/pending/reminder/drain 已接，剩余 **commitgate/guardset/toolname** 三包零引用 | 逐包复核（口径 `git ls-files -co --exclude-standard`）；并写明「已定案不引的五包不要重新评估」 |
@@ -2708,7 +2708,7 @@ ExtractJSON(arrText)   = [{"assertion":"a"}]
 1. **「上游有 X 能力」≠「宿主能用 X」**：侦察报 `oekit/tracing` 缺 OTLP/HTTP → 复核发现**上游还有 `httpotel` 子包**（`Transport()`/`WrapTransport()`），宿主同样零引用；但这**不影响**本 issue 的成立——`httpotel` 是**出站 client span 封装**，与本 issue 的**导出协议**是两件事。**差点因为「上游还有相关东西」而误判为不成立**。
 2. **「宿主绕路」≠「上游缺口」**：侦察报 `agent-memory#9`（分桶配额 + 三路丢弃可观测）是缺口 → 复核发现**上游 v0.4.2 早已具备**（`recall.go:82-90` 的 `DroppedByBudget`/`DroppedByDiversity`/`DroppedByDuplicate` 三路计数 + `Result.Render()`）→ 本轮**不重提**，属「宿主采纳缺口」而非上游缺口。**这条本已在台账 §5**，本轮把它从「待上游」改判为「上游已具备」。
 
-#### 8.21.7 顺带发现的一处**宿主侧**口径不一致（未修，留给下一轮）
+#### 8.21.7 顺带发现的一处**宿主侧**口径不一致（**已于 2026-10-20 22:xx 销号**——并发会话已修，见 §8.24.2）
 
 复核 `agent-memory` 归属维度时，发现本仓**两条记忆读路径的团队口径不一致**：
 
@@ -2738,9 +2738,8 @@ ExtractJSON(arrText)   = [{"assertion":"a"}]
 0. **并发会话在途面**：本轮期间并发会话持续在途 **51 个文件**（scheduler verify/flow/plan 簇 + web 前端 + IDL + 台账 §8.14–§8.20 段）。
    本轮**未改任何仓内代码**（全部是只读侦察 + 对外 issue），台账与 `BATCHES.md` 是**唯二**需提交的文件——
    两者都有并发会话的改动 → 用**部分暂存**（`git hash-object -w` + `git update-index --cacheinfo`）只取本轮增量。
-1. **`memory_search` 归属过滤**（§8.21.7）——待产品语义确认，非纯技术项。
-2. **`agent-harness#13`（archcheck god object 判据）** 仍在 open——本轮复核其判据面**未变**（上一轮已验），
-   不重复提；台账 §5 保持原状。
+1. ~~**`memory_search` 归属过滤**（§8.21.7）~~——**✅ 已销号**（2026-10-20 22:xx 复核）：并发会话的 `3829657e`（`feat(memory)：归属进签名 + 三条读路径按团队分层（接 agent-memory v0.6.0）`）已把它修掉——工具面现按 **ctx 侧会话**解析 teamID 再查（`memory_svc.go` 的 `SearchTool` 闭包），且刻意**不由工具入参带 team**（入参由模型填，模型可填别人的团队 slug = 提权）。详见 §8.24.2。
+2. ~~**`agent-harness#13`（archcheck god object 判据）**~~——**✅ 上游已修（2026-10-20 22:xx 复核）**：agent-harness v0.6.5 修了（判据改比「实质方法数」= 方法数 − 转发壳数，AST 判定；policy 可选字段 `forwarding_shell_max_chars`，缺省 140）。详见 §8.24.1。
 3. **台账 §5** 本轮新增 5 行（新 issue 4 条 + 补证据 2 条含 1 条已存在的 `#26` 更新）+ 1 行改判
    （`agent-memory#9`：从「待上游」改判为「上游已具备」）。
 
@@ -2887,8 +2886,8 @@ M5 是门禁 B 的核心价值点：它把「工作树有、clone 无」这个**
 
 0. **外仓 issue：本轮无**。发现 A/B **全部是本仓内部问题**（台账与 Makefile 的自洽性），不满足「外仓能力缺口」前提——**不硬凑**。台账 §5 保持原状。
 1. **§8.12 / §8.19 重复段号**：已登记为 `KNOWN_DUPLICATES` 的显式债，**未重编号**（理由见 §8.22.4）。还清动作 = 改号 + 同步修全部引用 + 从登记移除（门禁会强制你移除）。
-2. **`memory_search` 归属过滤**（§8.21.7 遗留）：仍待产品语义确认，非纯技术项，本轮未动。
-3. **`agent-harness#13`（archcheck god object 判据）**：仍 open，判据面未变，不重复提。
+2. ~~**`memory_search` 归属过滤**（§8.21.7 遗留）~~——**✅ 已销号**（并发会话 `3829657e` 已修，见 §8.24.2）。
+3. ~~**`agent-harness#13`（archcheck god object 判据）**~~——**✅ 上游已修**（agent-harness v0.6.5，见 §8.24.1）。
 4. **并发会话在途面**：本轮期间并发会话持续在途 **53 个文件**（web 前端 + IDL + scheduler plan + 多份 docs）。本轮**未触碰任何在途文件**——只动了 `Makefile`、`scripts/`（本轮新增）、台账、`BATCHES.md`。
 5. **`web/scripts/check-api-body-types.mjs`** 仍是并发会话的未提交产物：已通过豁免登记 + WARN 让 `make check` 不再必红，但**门禁本身仍未生效**（要等它入库）。已在其豁免登记里写明「入库后请移除登记」。
 
@@ -2993,7 +2992,129 @@ M5 是门禁 B 的核心价值点：它把「工作树有、clone 无」这个**
    工具面产物可执行」，**不覆盖**真实启动会连的 DB / MCP / 凭证物化。README 的措辞要继续小心。
 2. **`memory_search` 归属过滤**（§8.21.7 遗留）：仍待产品语义确认，非纯技术项。
 3. **§8.12 / §8.19 重复段号**：仍登记为显式债，未重编号（理由见 §8.22.4）。
-4. **`agent-harness#13`**：仍 open，判据面未变，不重复提。
+4. ~~**`agent-harness#13`**~~——**✅ 上游已修**（agent-harness v0.6.5，判据改比「实质方法数」，见 §8.24.1）。
 5. **并发会话在途面**：本轮期间在途 **53 个文件**（web 前端 + IDL + scheduler plan + 多份 docs）。
    本轮**未触碰任何在途文件**——只动了 `scripts/doctor.sh`、`scripts/check-doctor-env.sh`（新增）、
    `Makefile`、台账、`BATCHES.md`。
+
+---
+
+### 8.24 本轮（2026-10-20 22:00–00:40）：**依赖地板追平**（agent-harness v0.6.5）+ **两处深度修复**（配置文案面统一 / LLM 并发缺省显性化）+ 台账两处过期条目销号
+
+#### 8.24.1 依赖升级：只有一条落后，且它刚好修了台账挂着的那条 issue
+
+**逐仓实测**（`go list -m -versions` 走 goproxy.cn 逐个问代理，**不靠本地缓存**——本地缓存常只有旧版，会把「本地没有」误当「上游没有」）：
+
+| 家族 | 模块数 | 结果 |
+|---|---|---|
+| `oekit/*` | 13 | **全部已在最新**（pkg v0.18.0 / concurrency v0.18.0 / core v0.10.0 / tracing v0.3.0 / bootstrap v0.6.4 / gormx v0.6.1 / hertz v0.7.1 / kitx v0.2.1 / logx v0.7.1 / metrics v0.1.9 / middleware v0.12.1 / network v0.5.5 / registry v0.4.2 / timertask(+redis) v0.2.1 / nns v0.4.3） |
+| `oagentkit/*` | 9 | **全部已在最新**（llm v0.14.2 / mcpkit v0.8.3 / rag v0.8.3 / agent v0.10.0 / tools v0.10.1 / guardx v0.8.2 / queue v0.6.2 / skillkit v0.8.2 / textx v0.6.1 / runtime v0.7.1 / toolgate v0.12.0） |
+| `yi-nology/agent-*` | 2 | agent-memory v0.6.0 **已在最新**；**agent-harness v0.6.2 → v0.6.5（唯一落后项）** |
+
+⇒ 批次三百五十九（`a5b4e0c1`）已把地板追到当时最新，本轮之后只有 agent-harness 动过（v0.6.5 打于 2026-10-20T15:51Z）。
+
+**升级动作**：`go get github.com/yi-nology/agent-harness@v0.6.5`（连带 `oagentkit/obs v0.9.1 → v0.9.3`）+ `go mod tidy`。
+**复验**：`CGO_ENABLED=0` + 沙箱缓存 + `GOPROXY=off` 下 `go build ./...` **EXIT=0**、**`go test ./...` EXIT=0（全绿）**。
+
+**这次升级的真正价值不在版本号，在它修的那条 issue**：
+
+| issue | 上游状态（实测） |
+|---|---|
+| `agent-harness#13`（archcheck god object 判据） | **✅ 已修**（v0.6.5）：判据改比「**实质方法数**」= 方法数 − 转发壳数，判定从逐行正则升级到 `go/ast`；policy 新增可选字段 `forwarding_shell_max_chars`（缺省 140，显式 0 = 逐字退回旧行为）。**旧判据的失败形态是「逼维护者做坏事」**——拆干净的 façade 撞阈值时只有两个选择：把子簇合回去（撤销一次正确的重构）或调高阈值（放弃判据） |
+| `agent-harness#10`（缺 CHANGELOG.md） | **✅ 已补**：v0.6.5 tag 已含 `CHANGELOG.md`，且含「下游升级须知」段（明写哪一版会让下游红、红在哪儿） |
+| `oekit/core#20`（config 严格模式） | **✅ 上游已具备**（v0.10.0）：`config.WithStrict()`——未知键拒载 + 合法键清单 + **近似拼写建议** + 清单限量 12 条 |
+| `oagentkit/mcpkit#8`（统一自检/目录差集/健康） | **✅ 上游已具备**（v0.8.2+）：`mcp.NewSelfchecker()`（协议层自检 + TTL 缓存 + 声明面差集）、`mcp.Aggregate(results) Health`、`mcp.Catalog.Diff/DiffNames` |
+| `oekit/concurrency#48`（retry 带返回值） | **✅ 上游已具备**（v0.18.0）：`retry.DoValue`（纯增量） |
+
+**archcheck 判据变更对本仓的实测影响**：新判据下 `make architecture-check` **无 god object 条目**（旧判据下同样无）——
+即本仓现有类型在两种口径下都不过阈，**判定结果不变**，policy 无需写 `forwarding_shell_max_chars`。
+（实测方式：隔离 worktree 跑旧版 v0.6.2 的同一条命令做对照，不靠推断。）
+
+**刻意没做**：本仓自写的退避+抖动（`internal/llm/retry_model.go`，台账 §5 `oekit/concurrency#48` 的对应物）**仍在并发会话在途面**——
+不碰在途文件；接 `retry.DoValue` 等在途会话收口后单独一批。
+
+#### 8.24.2 查进展：台账有两条**过期条目**（不是「未修」，是「已修但台账没跟上」）
+
+| 条目 | 台账记的状态 | 实测真相 |
+|---|---|---|
+| §8.21.7「`memory_search` 工具面不做团队归属过滤 → 跨队泄漏」 | 「未修，留给下一轮」 | **已修**：并发会话的 `3829657e`（`feat(memory)：归属进签名 + 三条读路径按团队分层`）已把它修掉——工具面现按 **ctx 侧会话**解析 teamID 再查，且刻意**不由工具入参带 team**（入参由模型填 ⇒ 模型可填别人的团队 slug = 提权；ctx 里的会话是服务端定的，模型改不了） |
+| §8.21.8 / §8.22.8 / §8.23.7 遗留里的 `agent-harness#13` | 「仍 open，不重复提」 | **上游已修**（见 §8.24.1） |
+
+⇒ **销号**（本轮已在台账就地标注）。
+**一条元教训**：遗留清单会**过期**——「本轮没修」与「没人修」是两件事。
+销号判据是**「内容是否已进真相源」**（代码里有没有），不是「谁改的」。
+
+#### 8.24.3 深度修复 ①：配置严格模式的**文案面**统一 + 近似拼写建议 + 清单限量
+
+**发现**：判据面早已统一（启动拒载与配置预检共用同一套反射推导），但**文案面是两个真相源**：
+
+| 面 | 改前文案 |
+|---|---|
+| 启动拒载 | `配置.storage.sqlite: 未知配置键 "pth"（合法键: path）` |
+| 配置预检 | `storage.sqite: 未知配置键（该键在当前版本已不存在或拼写有误；合法键: mode/pool/postgres/sqlite）` |
+
+**为什么这是要修的**：两处说法不一致时，运维的第一反应是「**工具坏了**」而不是「我拼错了」——
+这与昨晚修的 doctor 假红**同族**（同一事实两个真相源，一个 argv 一个环境变量）。
+且预检面**没有近似建议**，顶层还**把 200+ 合法键全列出来**（几百个键里找一个 = 比不给清单更糟）。
+
+**修法**（接上游 `oekit/core v0.10.0` 的同款口径，算法亦同）：
+1. `unknownKeyDetail()` —— 未知键文案**收成一处**，启动面与预检面共用；
+2. `nearKey()` + `editDistance()` —— Levenshtein 编辑距离，给「**是否想写 "sqlite"？**」；
+   阈值随键长放宽（<5 字符限 1，≥5 限 2，与上游同）；
+3. `shownYamlKeys()` —— 合法键清单**限量 12 条 + 给出总数**（上游同款 `maxLegalKeysShown`）。
+
+**改后（真实预检路径实测，`bianque tool config-check`）**：
+
+```
+- storage.sqite: 未知配置键 "sqite"（该键在当前版本已不存在或拼写有误；是否想写 "sqlite"？；合法键: mode/pool/postgres/sqlite）
+- storage.sqlite.pth: 未知配置键 "pth"（该键在当前版本已不存在或拼写有误；是否想写 "path"？；合法键: path）
+```
+
+**钉测 4 条**（`internal/conf/config_strict_test.go`）：节名拼错给建议 / 字段名拼错给建议 /
+**无相近候选时不给建议**（乱建议比没建议更坏）/ 顶层清单限量且带总数。
+另加 1 条钉「不限流判定」的用例（§8.24.4）。
+
+#### 8.24.4 深度修复 ②：`llm.call_concurrency` 缺省「无限」→ 显性化（生产就绪 Top10 #10）
+
+**实测现状**（不是推测；且**分清仓库口径与本机口径**——`etc/config-local-*.yaml` 被
+`.gitignore` 忽略，磁盘上有的配置未必在仓里）：
+
+| 口径 | 带 `llm:` 段的配置 | 显式设了 `call_concurrency: 3` | 未设限 |
+|---|---|---|---|
+| **仓库跟踪**（11 份） | 9 份 | **8 份** | **1 份**：`config-a7.yaml`（e2e 产物，mock 场景不接真端点） |
+| **本机未跟踪/被忽略**（4 份） | 3 份 | 1 份（本轮补的 `config-local-notify.yaml`） | 2 份：`config-cluster-x7/y7.yaml`（e2e 产物）+ **`config-real.yaml`（用户手写环境配置）** |
+
+⇒ **仓库口径其实已经很干净**（唯一缺口是 e2e 产物）；真正需要管的是
+**「缺省 = 无限」这件事本身是静默的**——用户自己手写的配置（`config-real.yaml`）
+漏配时，平台**一声不吭**直到扇出高峰打出 429。
+这正好说明修法是**显性化**而不是改缺省值。
+
+**修法（三件，零行为变更）**：
+1. **判定收成具名概念** `Config.LLMCallConcurrencyUnlimited()`（`internal/conf/config.go`）——
+   这条判定会被启动 WARN、配置预检、文档、运维手册四处引用，散着写必然漂移；
+2. **启动 WARN 显性化**（`run.go`，紧邻模型链装配）：未设限时打 WARN，指明后果（直打上游端点）
+   与证据（批次二百二十九 429 实证）与建议值（3）——与 `llm.aux_hourly_calls=0` 的显性化范式同款；
+3. **文档补口径**（`docs/SCALE_DESIGN.md`）：原表只写「全局上限=N×副本数」，
+   **没说 N 缺省 0 = 不限 ⇒ 此时上限是「无限」不是「N×副本数」**；
+   另给 `etc/config-local-notify.yaml` 补 `call_concurrency: 3`（仓内配置，同族配置已这么设）。
+
+**刻意不做**：**不擅自改缺省值**。限流档是**运维决策**（取决于上游配额与本机扇出量），
+擅自给缺省等于替用户拍板；且仓库口径 8/9 份带 llm 段的配置已显式设了 3，
+说明「设限」是本仓的既成实践——**缺的是「漏配时没人知道」这件事，不是缺省值本身**。
+`config-real.yaml` 是用户手写环境配置（**且被 gitignore，不在仓里**），**本轮不动**
+（改它等于改用户机器的运行行为）——启动 WARN 会把它显性化出来，由用户自己定档。
+`config-local-notify.yaml` 同样被 gitignore，本轮的补限流**只落在本机**，不入库。
+
+#### 8.24.5 本轮遗留
+
+0. **外仓 issue：本轮无新提**——本轮的发现全部是「**上游已具备/已修**」的销号与接入，
+   没有新的上游缺口证据（不硬凑）。
+1. **`retry.DoValue` 接入**：上游 v0.18.0 已有，但本仓对应物 `internal/llm/retry_model.go`
+   **在并发会话在途面** → 等在途会话收口后单独一批。
+2. **mcpkit 协议层自检接入**（`mcp.NewSelfchecker` / `Catalog.Diff`）：上游能力已到位，
+   但接入面要定（「注册态探针」与「协议层自检」互补还是并轨）——本轮只销号，未动手。
+3. **§8.12 / §8.19 重复段号**：仍登记为显式债，未重编号（理由见 §8.22.4）。
+4. **`config-real.yaml` 的限流档**：待用户自己定（本轮只做显性化，未改用户手写配置）。
+5. **并发会话在途面**：本轮期间在途 **51 个文件**（web 前端 + IDL + scheduler plan + 多份 docs）。
+   本轮**未触碰任何在途文件**——只动了 `go.mod`/`go.sum`、`internal/conf/*`、`run.go`、
+   `etc/config-local-notify.yaml`、`docs/SCALE_DESIGN.md`、台账、`BATCHES.md`。

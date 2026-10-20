@@ -917,10 +917,8 @@ github.com/xordataexchange/crypt v0.0.3-0.20170626215501-b2862e3d0a77/go.mod h1:
 github.com/yalp/jsonpath v0.0.0-20180802001716-5cc68e5049a0/go.mod h1:/LWChgwKmvncFJFHJ7Gvn9wZArjbV5/FppcK2fKk/tI=
 github.com/yargevad/filepathx v1.0.0 h1:SYcT+N3tYGi+NvazubCNlvgIPbzAk7i7y2dwg3I5FYc=
 github.com/yargevad/filepathx v1.0.0/go.mod h1:BprfX/gpYNJHJfc35GjRRpVcwWXS89gGulUIU5tK3tA=
-github.com/yi-nology/agent-harness v0.6.2 h1:QG6nxDoPsost++s64idBuvpzULhiYxJwyUnMO+6nIe0=
-github.com/yi-nology/agent-harness v0.6.2/go.mod h1:XPf/fT667AhFrk9K5b4CYhgSIG7NjtlT8M6xrx4xrV4=
-github.com/yi-nology/agent-memory v0.4.2 h1:hBkJ/1yiAgpfEniQIBgcSApJTjeZi6f84MHDyp+rF6s=
-github.com/yi-nology/agent-memory v0.4.2/go.mod h1:co4jhVUMkq1vU/UuksUd4L1Y1cwbGNdfihZI+Efo6ro=
+github.com/yi-nology/agent-harness v0.6.5 h1:fMetXke3iEkfLc8idunzVznpBFjC5nM8NMeaP3n/A88=
+github.com/yi-nology/agent-harness v0.6.5/go.mod h1:v+TTYpOwa6aROxHNpINbClEX5a0RvxSrpPGuQWmV3AE=
 github.com/yi-nology/agent-memory v0.6.0 h1:S4vYp8DuL5kt1QHiPonVCvGSevrq9NqQVAx58Po3eoc=
 github.com/yi-nology/agent-memory v0.6.0/go.mod h1:cv8n4oNXWIFuxh8tnshxHmIHgV4tgyv9PxmxNkuWkaw=
 github.com/yosida95/uritemplate/v3 v3.0.2 h1:Ed3Oyj9yrmi9087+NczuL5BwkIc4wvTb5zIM+UJPGz4=

@@ -124,3 +124,100 @@ func TestStrictAcceptsRepoConfigFiles(t *testing.T) {
 		}
 	}
 }
+
+// TestStrictNearKeySuggestion 未知键错误带**近似拼写建议**（对标 oekit/core
+// v0.10.0 的 config 严格模式）。
+//
+// 为什么值这条：只列合法键清单时，运维要在两百多个键里肉眼比对「我拼错的
+// 到底像哪个」；给一句「是否想写 X」才是一眼可辨。
+func TestStrictNearKeySuggestion(t *testing.T) {
+	// 场景 1：拼错的是**节名**（storage.sqite ← storage.sqlite）——运维最常见的形态。
+	var c Config
+	src := `
+mode: standalone
+storage:
+  mode: sqlite
+  sqite:
+    path: /tmp/x.db
+`
+	err := yaml.Unmarshal([]byte(src), &c)
+	if err == nil {
+		t.Fatal("拼错的节名应拒载")
+	}
+	msg := err.Error()
+	if !strings.Contains(msg, "是否想写") || !strings.Contains(msg, "sqlite") {
+		t.Fatalf("错误应带近似拼写建议（sqlite），得: %v", err)
+	}
+	// 场景 2：拼错的是**字段名**（sqlite.pth ← sqlite.path）。
+	var c2 Config
+	src2 := `
+mode: standalone
+storage:
+  mode: sqlite
+  sqlite:
+    pth: /tmp/x.db
+`
+	err2 := yaml.Unmarshal([]byte(src2), &c2)
+	if err2 == nil {
+		t.Fatal("拼错的字段名应拒载")
+	}
+	if msg2 := err2.Error(); !strings.Contains(msg2, "是否想写") || !strings.Contains(msg2, "path") {
+		t.Fatalf("错误应带近似拼写建议（path），得: %v", err2)
+	}
+}
+
+// TestStrictNoNearKeySuggestion 无足够接近的候选时**不给**建议——
+// 乱建议比没建议更坏（运维会以为平台在指一个无关的键）。
+func TestStrictNoNearKeySuggestion(t *testing.T) {
+	var c Config
+	src := `
+mode: standalone
+zzzqqqxyzzy: 1
+`
+	err := yaml.Unmarshal([]byte(src), &c)
+	if err == nil {
+		t.Fatal("顶层未知键应拒载")
+	}
+	if strings.Contains(err.Error(), "是否想写") {
+		t.Fatalf("无相近候选时不应给拼写建议，得: %v", err)
+	}
+}
+
+// TestStrictLegalKeysCapped 合法键清单**限量**：顶层 200+ 字段全列出来是噪音
+// （运维在几百个键里找自己拼错的那个，比不给清单更糟）。
+// 判据：清单限量 12 个 + 给出总数。
+func TestStrictLegalKeysCapped(t *testing.T) {
+	var c Config
+	src := `
+mode: standalone
+zzzqqqxyzzy: 1
+`
+	err := yaml.Unmarshal([]byte(src), &c)
+	if err == nil {
+		t.Fatal("顶层未知键应拒载")
+	}
+	msg := err.Error()
+	if !strings.Contains(msg, "仅列前 12 个") || !strings.Contains(msg, "共 ") {
+		t.Fatalf("顶层合法键清单应限量并给总数，得: %v", err)
+	}
+}
+
+// TestLLMCallConcurrencyUnlimited 「单模型并发闸未设限」这条判定要有**单一
+// 事实源**：启动 WARN、配置预检、文档、运维手册四处都引用它——
+// 判定散在多处时，改一处忘另一处，文档与实际就对不上。
+//
+// 判据：未配（缺省 0）/ 显式 0 ⇒ 不限；>0 ⇒ 设限。
+func TestLLMCallConcurrencyUnlimited(t *testing.T) {
+	var c Config
+	if !c.LLMCallConcurrencyUnlimited() {
+		t.Fatal("未配 call_concurrency 时应判为「不限」（缺省 0=不限）")
+	}
+	c.LLM.CallConcurrency = 0
+	if !c.LLMCallConcurrencyUnlimited() {
+		t.Fatal("显式 0 时应判为「不限」")
+	}
+	c.LLM.CallConcurrency = 3
+	if c.LLMCallConcurrencyUnlimited() {
+		t.Fatal("配了 3 时不应判为「不限」")
+	}
+}

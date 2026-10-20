@@ -105,8 +105,7 @@ func strictValidate(node *yaml.Node, t reflect.Type, path string) error {
 			}
 			ft, ok := keys[key]
 			if !ok {
-				return fmt.Errorf("%s: 未知配置键 %q（合法键: %s）",
-					path, key, strings.Join(sortedYamlKeys(keys), "/"))
+				return fmt.Errorf("%s: %s", path, unknownKeyDetail(key, keys))
 			}
 			if err := strictValidate(node.Content[i+1], ft, path+"."+key); err != nil {
 				return err
@@ -116,6 +115,106 @@ func strictValidate(node *yaml.Node, t reflect.Type, path string) error {
 	default:
 		return nil
 	}
+}
+
+// unknownKeyDetail 未知键的**统一文案**（启动拒载面与配置预检面共用）。
+//
+// 为什么必须共用：**两处说法不一致时，运维会怀疑「到底是规则变了还是工具坏了」**——
+// 预检说「合法键: a/b/c」，启动却说「未知配置键 x（合法键: d/e/f）」，第一反应
+// 是工具坏了。这是「同一事实两个真相源」的典型形态（与 doctor 假红同族：
+// argv 判据与环境变量判据各说各话）。判据面早已统一（同一套反射推导），
+// 本轮把**文案面**也收成一处。
+//
+// 文案三段：键名（哪个拼错了）→ 近似建议（你是不是想写 X）→ 合法键清单（限量）。
+func unknownKeyDetail(key string, keys map[string]reflect.Type) string {
+	parts := []string{"该键在当前版本已不存在或拼写有误"}
+	if near := nearKey(key, keys); near != "" {
+		parts = append(parts, fmt.Sprintf("是否想写 %q？", near))
+	}
+	parts = append(parts, "合法键: "+strings.Join(shownYamlKeys(keys), "/"))
+	return fmt.Sprintf("未知配置键 %q（%s）", key, strings.Join(parts, "；"))
+}
+
+// maxLegalKeysShown 错误信息里最多列出的合法键个数。
+//
+// 为什么限量：顶层结构体有 200+ 字段，全列出来是**噪音**——运维在几百个键里
+// 找自己拼错的那个，比不给清单更糟。列出「最接近的 12 个 + 总数」才可用。
+// （与 oekit/core v0.10.0 的 config.WithStrict 同口径，算法亦同。）
+const maxLegalKeysShown = 12
+
+// shownYamlKeys 取要展示的合法键清单：前 maxLegalKeysShown 个 + 总数说明。
+func shownYamlKeys(keys map[string]reflect.Type) []string {
+	all := sortedYamlKeys(keys)
+	if len(all) <= maxLegalKeysShown {
+		return all
+	}
+	out := make([]string, 0, maxLegalKeysShown+1)
+	out = append(out, all[:maxLegalKeysShown]...)
+	out = append(out, fmt.Sprintf("（共 %d 个，仅列前 %d 个）", len(all), maxLegalKeysShown))
+	return out
+}
+
+// nearKey 在合法键里找与 key 编辑距离最近且足够接近的候选；没有则空串。
+//
+// 为什么值得做：未知键错误的常见形态是**拼错**（storage.sqite /
+// max_open_conns 写成 max_open_conn）。只列合法键清单，运维仍要自己肉眼比对
+// 两百个键；给出最近候选，一眼可辨。上游 oekit/core v0.10.0 的 config 严格
+// 模式带同一能力（未知键错误带「是否想写 X」），本仓接同一口径——
+// **判据与文案同源，免得两边说法不一致**。
+//
+// 阈值随键长放宽（与上游同）：长键多一个字符很常见。
+func nearKey(key string, keys map[string]reflect.Type) string {
+	best, bestDist := "", 1<<30
+	for _, c := range sortedYamlKeys(keys) {
+		d := editDistance(strings.ToLower(key), strings.ToLower(c))
+		limit := 1
+		if len(key) >= 5 {
+			limit = 2
+		}
+		if d < bestDist && d <= limit {
+			best, bestDist = c, d
+		}
+	}
+	return best
+}
+
+// editDistance 编辑距离（Levenshtein），只算长度差以内的 DP。
+func editDistance(a, b string) int {
+	ar, br := []rune(a), []rune(b)
+	if len(ar) == 0 {
+		return len(br)
+	}
+	if len(br) == 0 {
+		return len(ar)
+	}
+	prev := make([]int, len(br)+1)
+	cur := make([]int, len(br)+1)
+	for j := range prev {
+		prev[j] = j
+	}
+	for i := 1; i <= len(ar); i++ {
+		cur[0] = i
+		for j := 1; j <= len(br); j++ {
+			cost := 1
+			if ar[i-1] == br[j-1] {
+				cost = 0
+			}
+			cur[j] = min3(cur[j-1]+1, prev[j]+1, prev[j-1]+cost)
+		}
+		prev, cur = cur, prev
+	}
+	return prev[len(br)]
+}
+
+// min3 三数取小（避免引入 math 包的泛型 Min，Go 1.21+ 内置 min 只支持有序类型）。
+func min3(a, b, c int) int {
+	if b < a {
+		a = b
+	}
+	if c < a {
+		a = c
+	}
+	return a
 }
 
 // structYamlKeys 从结构体推导合法 yaml 键 → 字段类型。规则对齐 yaml.v3：

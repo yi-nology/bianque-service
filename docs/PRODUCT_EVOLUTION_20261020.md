@@ -3803,6 +3803,9 @@ db.Transaction(func(tx) error {
 `alert-metrics-check`/`scheduler-pkg-check`/`api-body-types-check`/`ledger-sections-check`/
 `makefile-refs-check`/`doctor-env-check`/`config-ref-check`/`config-check` 全 ✅。
 **18 项门禁由 17 绿 1 红 ⇒ 18 绿**（唯一红项是登记在案的 `cover-gate`，本轮转绿）。
+⚠️ **提交后复测读到 58.6%（非 58.7%）**：并发会话在测量窗口内往 `internal/` 加了代码，
+**分母被同时抬高** ⇒ 覆盖率读数会漂。**这正说明 §8.29.1 的余量提示是实的**：
+0.6pp 余量下，一次并发的功能提交就可能吃掉一截 ⇒ **继续铺包不是可选项**。
 
 **本轮遗留**：
 

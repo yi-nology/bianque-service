@@ -1,5 +1,5 @@
 // 环节级 OTel span 跟踪（spec 2026-09-15-tool-identity-otel-guard-design P3）：
-// 环节 span 于 runAgentStep 入口开启，tool_call span 声明点开、结果点收口并补身份属性。
+// 环节 span 于 RunAgentStep 入口开启，tool_call span 声明点开、结果点收口并补身份属性。
 // conf otel.enable=false 时 tracer 为全局 noop 实现——span 代码路径恒走、零开销；
 // 装配侧（internal/obs）经 otel.SetTracerProvider 切换真实 SDK。属性名即检测面契约。
 package scheduler

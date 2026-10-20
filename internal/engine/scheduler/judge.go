@@ -8,6 +8,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
 	"regexp"
 	"sort"
 	"strings"
@@ -460,7 +461,7 @@ func (a *adjudicator) judgeEnabled(flow string) bool {
 // 任何失败 fail-open 返回 nil（评审是增强不是依赖，巡检 analyzer_first 回落同哲学）；
 // 返回 nil = 不运行（门关/未触发/失败），调用方按现状聚合输出。
 // recSource 是建议来源报告的 agent slug，随 verdict_judged 事件 source_slug 留痕（spec §8 契约）。
-// 报告落库两段式（2026-09-15 终审修复）：runAgentStep 落原始报告，此处覆盖为校准后
+// 报告落库两段式（2026-09-15 终审修复）：RunAgentStep 落原始报告，此处覆盖为校准后
 // 终版——审计面（step report_json 与回放）以校准值为准，与 verdict_judged 事件同源。
 func (a *adjudicator) runVerdictJudge(ctx context.Context, sess *model.Session, parent *uint64,
 	seq int, caller, flow, input, recSource string, reports []protocol.Report) *protocol.Report {
@@ -491,10 +492,10 @@ func (a *adjudicator) runVerdictJudge(ctx context.Context, sess *model.Session, 
 	a.logf("session=%s 合议输入：reports=%d artifact_bytes=%d instruction_bytes=%d",
 		sess.SessionID, len(clipped), artifactBytes, len(instruction))
 	// 证据档注入视图（批次一百二十八）：合议是唯一被指令要求「引用证据说理/按证据
-	// 强度裁决」的消费方，runAgentStep 默认摘要档（每报告首 2 条）会让裁决依据断粮
+	// 强度裁决」的消费方，RunAgentStep 默认摘要档（每报告首 2 条）会让裁决依据断粮
 	// ——evidence 档放宽到 clipForJudge 同款边界（首 6 条/400 rune），总预算闸不变。
-	step, rep, err := a.flow().runAgentStep(ctx, sess, parent, seq, caller, JudgeSlug, "readonly",
-		instruction, 2, clipped, withArtifactsView(runner.ArtifactsViewEvidence))
+	step, rep, err := a.flow().RunAgentStep(ctx, sess, parent, seq, caller, JudgeSlug, "readonly",
+		instruction, 2, clipped, contract.WithArtifactsView(runner.ArtifactsViewEvidence))
 	if err != nil || rep == nil || isPlaceholder(*rep) {
 		if err != nil {
 			a.logf("session=%s 合议环节失败（fail-open 按现状聚合输出）: %v", sess.SessionID, err)
@@ -535,7 +536,7 @@ func (a *adjudicator) runVerdictJudge(ctx context.Context, sess *model.Session, 
 		metrics.VerdictDeltaInc("same")
 	}
 	metrics.VerdictJudgeInc(flow, "run")
-	// 校准后终版覆盖落库（runAgentStep 已落原始报告）：DB report_json 与回放面
+	// 校准后终版覆盖落库（RunAgentStep 已落原始报告）：DB report_json 与回放面
 	// 必须同 verdict_judged 事件的 confidence 同源，否则审计面自相矛盾。
 	if raw, jerr := json.Marshal(rep); jerr == nil && step != nil {
 		_ = repo.SetStepReport(ctx, a.d().DB, step.ID, raw)

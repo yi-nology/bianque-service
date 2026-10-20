@@ -5,6 +5,7 @@ package scheduler
 
 import (
 	"context"
+	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -127,9 +128,9 @@ func TestChainResumeProgressKeptOnError(t *testing.T) {
 	_ = repo.CreateSession(ctx, db, &model.Session{SessionID: "s1", CaseID: "c1", Status: model.SessionCreated})
 	sess := &model.Session{SessionID: "s1", CaseID: "c1", Status: model.SessionRunning}
 	// 直接调 load+record 的进度语义：模拟节点 0 完成后进程死亡
-	st := &chainRunState{chainSlug: chainResumeSlug, input: "x"}
-	st.resume, st.resumeRow = s.flow().loadChainResume(ctx, db, "s1", chainResumeSlug, "输入A", s.d().Chains[chainResumeSlug].Steps)
-	if len(st.resume) != 0 || st.resumeRow == nil || len(repo.ChainResumeNodes(st.resumeRow)) != 0 {
+	st := &contract.ChainRunState{ChainSlug: chainResumeSlug, Input: "x"}
+	st.Resume, st.ResumeRow = s.flow().loadChainResume(ctx, db, "s1", chainResumeSlug, "输入A", s.d().Chains[chainResumeSlug].Steps)
+	if len(st.Resume) != 0 || st.ResumeRow == nil || len(repo.ChainResumeNodes(st.ResumeRow)) != 0 {
 		t.Fatal("无锚点应返回空复用表+未落库的从零记行")
 	}
 	s.flow().recordChainResume(sess, st, "0", "specialists/memory-analysis", &protocol.Report{AgentName: "specialists/memory-analysis", Domain: "内存",
@@ -140,7 +141,7 @@ func TestChainResumeProgressKeptOnError(t *testing.T) {
 		t.Fatalf("节点完成应落锚点行: %v %+v", err, row)
 	}
 	// 换输入 → 锚点重置
-	if st.resume, st.resumeRow = s.flow().loadChainResume(ctx, db, "s1", chainResumeSlug, "输入B", s.d().Chains[chainResumeSlug].Steps); len(st.resume) != 0 {
+	if st.Resume, st.ResumeRow = s.flow().loadChainResume(ctx, db, "s1", chainResumeSlug, "输入B", s.d().Chains[chainResumeSlug].Steps); len(st.Resume) != 0 {
 		t.Fatal("换输入不应复用")
 	}
 	if row, _ := repo.GetChainResume(ctx, db, "s1"); row != nil {
@@ -207,6 +208,6 @@ func TestChainResumeReadFailureKeepsAnchor(t *testing.T) {
 	}
 	// recordChainResume 在 nil 行下必须直接返回，不产生任何写入
 	sess := &model.Session{SessionID: "s1", CaseID: "c1", Status: model.SessionRunning}
-	st := &chainRunState{chainSlug: chainResumeSlug, input: "x", resumeRow: got, resume: resume}
+	st := &contract.ChainRunState{ChainSlug: chainResumeSlug, Input: "x", ResumeRow: got, Resume: resume}
 	s.flow().recordChainResume(sess, st, "0", "specialists/memory-analysis", &protocol.Report{Summary: "不该落库"})
 }

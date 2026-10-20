@@ -90,9 +90,6 @@ func (s *MemorySvc) SetEmbedder(fn func(ctx context.Context, text string) ([]flo
 	s.embedder = fn
 }
 
-// SetWarn 注入告警回写（nil=静默）。
-func (s *MemorySvc) SetWarn(fn func(format string, args ...any)) { s.warn = fn }
-
 func (s *MemorySvc) warnf(format string, args ...any) {
 	if s.warn != nil {
 		s.warn(format, args...)

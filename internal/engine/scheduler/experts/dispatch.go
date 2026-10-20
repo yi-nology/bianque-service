@@ -1,7 +1,7 @@
 // 专家调度面（专家调度设计 2026-09-24 阶段一/三）：调度策略解析（条目→表级→conf→代码
 // 四级回落）、改派错误分类（瞬态重试/权限类不重试的主流共识）、能力画像排序（bq_case_step
 // 聚合，成功率优先——同级冲突时让历史表现说话）。
-package scheduler
+package experts
 
 import (
 	"context"
@@ -15,7 +15,6 @@ import (
 	"gorm.io/gorm"
 
 	"git.enjoye.top/enjoydream/bianque/internal/agents"
-	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
 	"github.com/yi-nology/agent-harness/eventbus"
 	"github.com/yi-nology/agent-harness/protocol"
@@ -25,20 +24,19 @@ import (
 // 派发面子结构（god object 分解 · 第 9 簇：dispatch 8 方法 / 两文件 + 2 处自有状态）。
 //
 // dispatch.go + dispatch_route.go 合为一簇：能力画像（capabilities）与派发策略
-// （resolveDispatchPolicy / failoverCandidates / stickyFailover / toolingDispatch）、
+// （resolveDispatchPolicy / FailoverCandidates / StickyFailover / toolingDispatch）、
 // 路由落点（classifyFor / updatePinned / isChainAnchor）共用同一份装配视图，
 // 拆开会把簇内边变成簇外边。
 //
 // **状态一并下沉**：capMu/cap（能力画像缓存）此前挂在 Scheduler 上，但全部读写者都只
 // 服务本簇——留在宿主等于把簇的私有缓存与它的锁暴露给其余方法。
 //
-// failoverCandidates / stickyFailover 被 flowCore 反向消费、isChainAnchor 被
+// FailoverCandidates / StickyFailover 被 flowCore 反向消费、isChainAnchor 被
 // generalistCore 反向消费，宿主保留三个接口实现壳（依赖方向的必要端点）。
-type dispatchCore interface {
-	d() *Deps
-	flow() *flowEngine
-	logf(format string, args ...any)
-	Publisher() contract.Publisher
+type Core interface {
+	contract.PublisherAware
+	// Flow 编排引擎面（粘性改派要重入跑环节——窄接口破环，编排簇与本簇互不 import）。
+	Flow() contract.Flow
 }
 
 // 代码级最终缺省：同域改派一次（存量行为）、不跨域。条目/表级/conf 均未声明时生效。
@@ -47,27 +45,22 @@ const (
 	capabilityCacheTTL        = 30 * time.Second
 )
 
-type dispatcher struct {
-	c dispatchCore
+type Dispatcher struct {
+	c Core
 
 	mu  sync.Mutex // cap 缓存锁
 	cap *capabilityCache
 }
 
-func newDispatcher(c dispatchCore) *dispatcher { return &dispatcher{c: c} }
+func New(c Core) *Dispatcher { return &Dispatcher{c: c} }
 
 // dispatch 惰性访问器：零值 Scheduler 也可用（sync.Once 零值即就绪）。
-func (s *Scheduler) dispatch() *dispatcher {
-	s.dpOnce.Do(func() { s.dp = newDispatcher(s) })
-	return s.dp
-}
-
 // resolveDispatchPolicy 解析专家调度策略：条目 dispatch > conf 覆盖 > 表级 dispatch_defaults
 // > 代码缺省。conf（Deps.FailoverSameDomain/CrossDomain）作为运维全局旋钮置顶——仅覆盖
 // 未在条目显式声明的字段。
-func (dp *dispatcher) resolveDispatchPolicy(slug string) (sameDomain int, crossDomain bool) {
+func (dp *Dispatcher) resolveDispatchPolicy(slug string) (sameDomain int, crossDomain bool) {
 	def := agents.DispatchPolicy{}
-	if tbl := dp.c.d().Reg.Routing(); tbl != nil {
+	if tbl := dp.c.Deps().Reg.Routing(); tbl != nil {
 		if tbl.DispatchDefaults != nil {
 			def = tbl.DispatchDefaults.Effective(def)
 		}
@@ -75,12 +68,12 @@ func (dp *dispatcher) resolveDispatchPolicy(slug string) (sameDomain int, crossD
 			def = e.Dispatch.Effective(def)
 		}
 	}
-	if dp.c.d().FailoverSameDomain != nil && def.SameDomainFailover == nil {
-		v := *dp.c.d().FailoverSameDomain
+	if dp.c.Deps().FailoverSameDomain != nil && def.SameDomainFailover == nil {
+		v := *dp.c.Deps().FailoverSameDomain
 		def.SameDomainFailover = &v
 	}
-	if dp.c.d().FailoverCrossDomain != nil && def.CrossDomain == nil {
-		v := *dp.c.d().FailoverCrossDomain
+	if dp.c.Deps().FailoverCrossDomain != nil && def.CrossDomain == nil {
+		v := *dp.c.Deps().FailoverCrossDomain
 		def.CrossDomain = &v
 	}
 	return def.Resolved()
@@ -178,13 +171,12 @@ type expertCapability struct {
 
 // capabilityCache 画像快照（TTL 缓存；查询失败沿用旧快照，无快照时排序退化为表序）。
 type capabilityCache struct {
-	mu      sync.Mutex
 	at      time.Time
 	cap     map[string]expertCapability
 	queried bool
 }
 
-func (dp *dispatcher) capabilities(ctx context.Context, db *gorm.DB) map[string]expertCapability {
+func (dp *Dispatcher) capabilities(ctx context.Context, db *gorm.DB) map[string]expertCapability {
 	dp.mu.Lock()
 	if dp.cap != nil && dp.cap.queried && time.Since(dp.cap.at) < capabilityCacheTTL {
 		defer dp.mu.Unlock()
@@ -213,7 +205,7 @@ func (dp *dispatcher) capabilities(ctx context.Context, db *gorm.DB) map[string]
 	dp.cap.queried = true
 	dp.cap.at = time.Now()
 	if err != nil {
-		dp.c.logf("能力画像查询失败（沿用旧快照/表序）: %v", err)
+		dp.c.Logf("能力画像查询失败（沿用旧快照/表序）: %v", err)
 		return dp.cap.cap
 	}
 	m := make(map[string]expertCapability, len(stats))
@@ -224,15 +216,15 @@ func (dp *dispatcher) capabilities(ctx context.Context, db *gorm.DB) map[string]
 	return m
 }
 
-// failoverCandidates 改派候选（有序）：sameDomain=true 限同 route_group；false=跨域
+// FailoverCandidates 改派候选（有序）：sameDomain=true 限同 route_group；false=跨域
 // 全表。均排除 tried、仅 kind=llm 且启用中，按能力画像（成功率降序，无画像退化为
 // 优先级+slug 表序）排序。
-func (dp *dispatcher) failoverCandidates(from string, tried map[string]bool, sameDomain bool) []string {
-	def, ok := dp.c.d().Reg.Get(from)
+func (dp *Dispatcher) FailoverCandidates(from string, tried map[string]bool, sameDomain bool) []string {
+	def, ok := dp.c.Deps().Reg.Get(from)
 	if !ok || def.Kind != agents.KindLLM {
 		return nil
 	}
-	tbl := dp.c.d().Reg.Routing()
+	tbl := dp.c.Deps().Reg.Routing()
 	if tbl == nil {
 		return nil
 	}
@@ -254,10 +246,10 @@ func (dp *dispatcher) failoverCandidates(from string, tried map[string]bool, sam
 		if sameDomain && e.RouteGroup != group {
 			continue
 		}
-		if d, ok := dp.c.d().Reg.Get(e.Slug); !ok || d.Kind != agents.KindLLM {
+		if d, ok := dp.c.Deps().Reg.Get(e.Slug); !ok || d.Kind != agents.KindLLM {
 			continue
 		}
-		if !dp.c.d().Plug.Enabled(e.Slug) {
+		if !dp.c.Deps().Plug.Enabled(e.Slug) {
 			continue
 		}
 		cands = append(cands, cand{e.Slug, e.RoutePriority})
@@ -265,7 +257,7 @@ func (dp *dispatcher) failoverCandidates(from string, tried map[string]bool, sam
 	if len(cands) == 0 {
 		return nil
 	}
-	caps := dp.capabilities(context.Background(), dp.c.d().DB)
+	caps := dp.capabilities(context.Background(), dp.c.Deps().DB)
 	// 稳定排序：成功率降序 → 优先级 → slug（无画像数据=0 分，退化为既有表序语义）。
 	rank := func(c cand) (float64, string, string) {
 		if cp, ok := caps[c.slug]; ok && cp.Runs > 0 {
@@ -291,60 +283,18 @@ func (dp *dispatcher) failoverCandidates(from string, tried map[string]bool, sam
 	return out
 }
 
-// dispatchContextNote 调度上下文结构化注入（阶段一·交接载荷结构化）：意图槽位/目标端点
-// 以结构段随 flowInput 下发——此前交接=裸文本拼接，槽位证据（target_kind/standard/plan）
-// 只活在台账里，下游专家看不到。追加式不替换原文；反问轮不注入（调用方闸）。
-func dispatchContextNote(sess *model.Session, dec Decision) string {
-	var b strings.Builder
-	// 禁复述纪律（批次一百五十七）：模型曾把本段原文复述进报告（展示层 sanitizeReportMd
-	// 兜底存量，此处收敛源头行为）。
-	b.WriteString("【调度上下文】（结构化补充，仅供分析参考，以用户原始表述为准；禁止原样复述进报告）")
-	target := "本机"
-	if sess.Cluster != "" {
-		target = "K8s 集群 " + sess.Cluster
-	} else if sess.Host != "" {
-		target = sess.Host
-	}
-	b.WriteString("\n诊断目标: " + target)
-	if st, ok := dec.Slots[SlotTarget]; ok && st.Value != "" {
-		b.WriteString("\n目标类型: " + map[string]string{"host": "远程主机", "k8s": "K8s 集群/Pod", "local": "本机"}[st.Value] + "（" + st.Source + "）")
-	}
-	if st, ok := dec.Slots[SlotStandard]; ok && st.Value != "" {
-		b.WriteString("\n症状维度: " + st.Value + "（" + st.Source + "）")
-	}
-	if dec.Slots.PlanTrue() {
-		b.WriteString("\n方案意图: 是（含处置/修复诉求，产出须落到可执行方案）")
-	}
-	return b.String()
-}
-
-// stepCall runAgentStep 的静态调用参数束（stickyFailover 改派重入同参换 slug 用）。
-type stepCall struct {
-	ctx         context.Context
-	wctx        context.Context // 编排 ctx 已死时的终态写句柄（detached）
-	db          *gorm.DB
-	sess        *model.Session
-	parent      *uint64
-	seq         int
-	caller      string
-	stepType    string
-	instruction string
-	depth       int
-	artifacts   []protocol.Report
-}
-
-// stickyFailover 粘性失败改派（专家调度设计 2026-09-24 泛化，自 steps.go 拆出）：策略
+// StickyFailover 粘性失败改派（专家调度设计 2026-09-24 泛化，自 steps.go 拆出）：策略
 // 数据化——条目 dispatch > 表级 dispatch_defaults > conf 旋钮 > 代码缺省（同域一次/
 // 不跨域，=存量 a 方案行为）。候选按能力画像（成功率降序，无画像退化表序）排序；错误
 // 分类对齐主流共识：瞬态（超时/连接类）同域耗尽后允许跨域兜底一次，权限/审批类换专家
 // 也是白跑（不跨域）。每个候选自立环节显形；引擎（kind=engine）与链顶不经此路径。
 // 返回 (rep, err)：rep 非 nil=改派成功；rep nil=未改派或全部仍失败，err 为累计错误
 // （无路径=原样返回），调用方据此走降级占位。
-func (dp *dispatcher) stickyFailover(c stepCall, slug string, stepID uint64, runErr error) (*protocol.Report, error) {
+func (dp *Dispatcher) StickyFailover(c contract.StepCall, slug string, stepID uint64, runErr error) (*protocol.Report, error) {
 	sameDomain, crossDomain := dp.resolveDispatchPolicy(slug)
 	tried := map[string]bool{slug: true}
-	sameCands := dp.failoverCandidates(slug, tried, true)
-	sid, cid := c.sess.SessionID, c.sess.CaseID
+	sameCands := dp.FailoverCandidates(slug, tried, true)
+	sid, cid := c.Sess.SessionID, c.Sess.CaseID
 	// classErr 始终是**首次失败**的原始错误，与改派次数无关。
 	//
 	// 为什么另留一个变量而不是就地用 runErr：改派失败会用 %w 把「已同域改派 X 仍失败」
@@ -356,27 +306,27 @@ func (dp *dispatcher) stickyFailover(c stepCall, slug string, stepID uint64, run
 	// 改派说明只进事件与最终错误消息（给人看），不进判定面。
 	classErr := runErr
 	if len(sameCands) > 0 || (crossDomain && dispatchErrorClass(classErr) == "transient") {
-		_, _ = repo.SetStepError(c.wctx, c.db, stepID, runErr.Error())
-		_, _ = repo.TransitionStep(c.wctx, c.db, stepID, stepRunning, stepFailed)
-		dp.c.Publisher().StepFinished(sid, cid, stepID, slug, stepFailed)
+		_, _ = repo.SetStepError(c.Wctx, c.DB, stepID, runErr.Error())
+		_, _ = repo.TransitionStep(c.Wctx, c.DB, stepID, contract.StepRunning, contract.StepFailed)
+		dp.c.Publisher().StepFinished(sid, cid, stepID, slug, contract.StepFailed)
 	}
 	for i := 0; i < sameDomain && i < len(sameCands); i++ {
 		sib := sameCands[i]
 		tried[sib] = true
 		dp.c.Publisher().Pub(sid, cid, &stepID, eventbus.EventReportViolation, "warn",
 			map[string]any{"error": runErr.Error(), "fallback": "同域改派 → " + sib})
-		_, rep2, err2 := dp.c.flow().runAgentStep(c.ctx, c.sess, c.parent, c.seq, c.caller, sib, c.stepType, c.instruction, c.depth, c.artifacts)
+		_, rep2, err2 := dp.c.Flow().RunAgentStep(c.Ctx, c.Sess, c.Parent, c.Seq, c.Caller, sib, c.StepType, c.Instruction, c.Depth, c.Artifacts)
 		if err2 == nil {
 			return rep2, nil
 		}
 		runErr = fmt.Errorf("%w（已同域改派 %s 仍失败）", runErr, sib)
 	}
 	if crossDomain && dispatchErrorClass(classErr) == "transient" {
-		if cands := dp.failoverCandidates(slug, tried, false); len(cands) > 0 {
+		if cands := dp.FailoverCandidates(slug, tried, false); len(cands) > 0 {
 			sib := cands[0]
 			dp.c.Publisher().Pub(sid, cid, nil, eventbus.EventReportViolation, "warn",
 				map[string]any{"error": runErr.Error(), "fallback": "瞬态跨域兜底 → " + sib})
-			_, rep2, err2 := dp.c.flow().runAgentStep(c.ctx, c.sess, c.parent, c.seq, c.caller, sib, c.stepType, c.instruction, c.depth, c.artifacts)
+			_, rep2, err2 := dp.c.Flow().RunAgentStep(c.Ctx, c.Sess, c.Parent, c.Seq, c.Caller, sib, c.StepType, c.Instruction, c.Depth, c.Artifacts)
 			if err2 == nil {
 				return rep2, nil
 			}

@@ -1,0 +1,99 @@
+package contract
+
+import (
+	"context"
+	"strings"
+
+	"gorm.io/gorm"
+
+	"git.enjoye.top/enjoydream/bianque/internal/model"
+	"github.com/yi-nology/agent-harness/protocol"
+)
+
+// StepOpts 环节执行选项（跨簇共享：编排引擎产出，派发/合议/治理簇消费）。
+//
+// 为什么进契约包：选项类型出现在**环节执行方法签名**上（变参 opts ...StepOpt），
+// 而该方法被三个簇调用（编排、派发、合议）——选项类型不共享，方法就没法共享。
+type StepOpts struct {
+	PinnedSkills  []string // 钉扎技能（链 agent 节点 skill 字段 → RunRequest.PinnedSkills）
+	ArtifactsView string   // 上游产物注入视图档位（批次一百二十八：合议步传 evidence 证据档）
+	Label         string   // 环节语义标签（批次一百八十四：step_started 随载荷下发，前端子任务卡副标题）
+}
+
+// StepOpt 环节执行选项构造器。
+type StepOpt func(*StepOpts)
+
+// WithPinnedSkills 本步钉扎技能（强制 static 注入，spec 2026-09-30-chain-skill-pin）。
+func WithPinnedSkills(names []string) StepOpt {
+	return func(o *StepOpts) { o.PinnedSkills = names }
+}
+
+// WithArtifactsView 本步注入视图档位（runner.ArtifactsViewEvidence=合议证据增强档）。
+func WithArtifactsView(view string) StepOpt {
+	return func(o *StepOpts) { o.ArtifactsView = view }
+}
+
+// WithStepLabel 本步语义标签（step_started payload.label；空=不下发，存量消费者零感知）。
+func WithStepLabel(label string) StepOpt {
+	return func(o *StepOpts) { o.Label = label }
+}
+
+// Flow 编排引擎面（簇间最热能力：执行一个 agent 环节）。
+//
+// 为什么是窄接口而不是具体类型：编排引擎（flow 簇）与专家调度（dispatch 簇）互为
+// 类型引用（dispatch 的粘性改派要重入跑环节；flow 的派发要问改派候选）——直接用具体
+// 类型会成 import 环。本接口是破环点：两侧只认契约，实现方在各自包里。
+type Flow interface {
+	// RunAgentStep 执行一个 agent 环节（建行 + 跑模型 + 落报告）。
+	RunAgentStep(ctx context.Context, sess *model.Session, parent *uint64, seq int,
+		caller, slug, stepType, instruction string, depth int, artifacts []protocol.Report,
+		opts ...StepOpt) (*model.CaseStep, *protocol.Report, error)
+}
+
+// Dispatcher 专家调度面（派发策略 + 改派候选 + 粘性失败改派 + 出域/钉住判定）。
+//
+// 方法集按**跨簇真实调用面**收敛（不是「把整个 dispatcher 搬过来」）：编排面要问
+// 改派候选与出域判定，通用顾问面要问链锚点，治理面要问钉住更新。
+type Dispatcher interface {
+	// ClassifyFor 出域/直派判定（领域专家 vs 链 vs 引擎编排面）。
+	ClassifyFor(ctx context.Context, sess *model.Session, input, history string) Decision
+	// FailoverCandidates 改派候选（按能力画像排序；无画像退化表序）。
+	FailoverCandidates(from string, tried map[string]bool, sameDomain bool) []string
+	// IsChainAnchor 落点是否为诊断链（链视图成员判定）。
+	IsChainAnchor(slug string) bool
+	// IsChainInView 链视图成员判定（仅成员，不含前缀兜底——停用链到不了该层）。
+	IsChainInView(slug string) bool
+	// StickyFailover 粘性失败改派（用同一组调用参数换专家重试）。
+	StickyFailover(c StepCall, slug string, stepID uint64, runErr error) (*protocol.Report, error)
+	// ToolingDispatch 落点是否走工具组装面（tooling 组）。
+	ToolingDispatch(slug string) bool
+	// UpdatePinned 钉住专家/链的更新（粘性锚点持久化）。
+	UpdatePinned(ctx context.Context, db *gorm.DB, sess *model.Session, dec Decision)
+}
+
+// DispatchContextNote 调度上下文结构化注入（阶段一·交接载荷结构化）：意图槽位/目标端点
+// 以结构段随 flowInput 下发——此前交接=裸文本拼接，槽位证据（target_kind/standard/plan）
+// 只活在台账里，下游专家看不到。追加式不替换原文；反问轮不注入（调用方闸）。
+func DispatchContextNote(sess *model.Session, dec Decision) string {
+	var b strings.Builder
+	// 禁复述纪律（批次一百五十七）：模型曾把本段原文复述进报告（展示层 sanitizeReportMd
+	// 兜底存量，此处收敛源头行为）。
+	b.WriteString("【调度上下文】（结构化补充，仅供分析参考，以用户原始表述为准；禁止原样复述进报告）")
+	target := "本机"
+	if sess.Cluster != "" {
+		target = "K8s 集群 " + sess.Cluster
+	} else if sess.Host != "" {
+		target = sess.Host
+	}
+	b.WriteString("\n诊断目标: " + target)
+	if st, ok := dec.Slots[SlotTarget]; ok && st.Value != "" {
+		b.WriteString("\n目标类型: " + map[string]string{"host": "远程主机", "k8s": "K8s 集群/Pod", "local": "本机"}[st.Value] + "（" + st.Source + "）")
+	}
+	if st, ok := dec.Slots[SlotStandard]; ok && st.Value != "" {
+		b.WriteString("\n症状维度: " + st.Value + "（" + st.Source + "）")
+	}
+	if dec.Slots.PlanTrue() {
+		b.WriteString("\n方案意图: 是（含处置/修复诉求，产出须落到可执行方案）")
+	}
+	return b.String()
+}

@@ -537,6 +537,41 @@ archcheck 的 `include` 是**文件名**模式（`filepath.Match` 匹配 `name`�
 **判据**：选门禁载体前先问「这条规则的判据面是哪一面」——import 路径 / 源码文本 /
 **文件所在目录层级**；第三种只有脚本能判。
 
+## 「静态分析报不可达」≠「没人调」：接口派发是盲区（2026-10-20 实弹）
+
+用 `deadcode` 找导出但不可达的函数（31 项），逐项核实后只有 11 项真死代码；
+**另外 20 项是接口实现**——agent-harness 契约适配器 4 个（`poolBinder.Tools`、
+`mcpToolSet.Names/Invoke`）、agent-memory `store.Store` 7 个
+（`FindAtomBySignature`/`SupersedeAtom`/`ListEntities`/`SaveAlias`…）、
+repo 记忆层 3 个。这些方法由**上游接口**通过接口派发调用，静态可达性分析
+（deadcode）与编译器都看不见——删了就是崩。
+
+**判据**：删任何「不可达」的导出方法前，先问「**它是不是某个接口方法集的一环**」。
+查法：去上游包（`store.Store` / `hcontract.Tools`）的方法集里搜这个方法名。
+命中 → 必留；没命中 → 再看是不是本仓自己的接口实现（`grep -rn "type .* interface"`）。
+
+**配套**：私有死代码用 `unused` linter 兜（golangci-lint 内置，**本仓此前未启用**——
+私有死代码无人拦是老代码堆积的根因之一）；导出死代码无法自动判定，只能人工核实
+后再把核实结论记进门禁豁免或删掉。
+
+## 上游 Breaking 变更：读 CHANGELOG 的示例不够，要读真实签名（2026-10-20 实弹）
+
+`oekit/timertask` v0.2.0 把 Redis 后端迁到独立子模块 `timertask/redis`，
+其 CHANGELOG 的迁移示例写的是 `timertask.NewRedisBackend(timertask.RedisConfig{...})`
+——**这个签名在 v0.1.10 根本不存在**（实际是
+`NewRedisBackend(buzType string, client redis.UniversalClient, handler Handler, opts...)`）。
+照示例改必然编译失败。
+
+同一份 CHANGELOG 里还有第二处坑：迁移步骤写「import 路径替换即可」，但
+`timertask/redis` 是**独立 module**（有自己的 go.mod 与 tag），只改 import 会报
+`no required module provides package`；且 `go get ...@redis/v0.2.0` 会被 Go 判为
+非法版本串（版本串里不能带 `/`）——正确写法是 `go get github.com/oekit/timertask/redis@v0.2.1`。
+
+**判据**：升级前，对每个要动的模块做三步——
+① 读它的 CHANGELOG 找 Breaking 段；② **去 module cache 读被改函数的真实签名**
+（`grep -n "func X" <modcache>/<path>@<newver>/*.go`）；③ 确认新 API 的
+**获取方式**（独立 module 要显式 require，tag 形式可能是 `subdir/vX.Y.Z`）。
+
 ## 别名该跟着使用者走，不是跟着文件位置走（2026-10-20 实弹）
 
 `Impact`（上游 `oagentkit/skillkit/lineage` 的类型别名）原本写在

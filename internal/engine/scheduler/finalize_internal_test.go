@@ -101,7 +101,7 @@ func TestFinalizeTimedOutAppendsNotOverwrites(t *testing.T) {
 
 // ── 批次二百一十五：取消路径环节行防残留（sess-1007-xc3h88ps 实弹）──
 
-// finalizeStepReport 在编排 ctx 已死（用户取消）时仍须落行：中断路径 runAgentStep 返回
+// finalizeStepReport 在编排 ctx 已死（用户取消）时仍须落行：中断路径 RunAgentStep 返回
 // 占位报告 err=nil，流程照常收口——原 ctx 下 TransitionStep/SetStepReport 静默 0 行，
 // 事件照发，环节行滞留 running 与「已完成」事件矛盾。
 func TestFinalizeStepReportDeadCtxStillTransitions(t *testing.T) {

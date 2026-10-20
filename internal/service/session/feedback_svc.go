@@ -54,8 +54,3 @@ func (s *FeedbackSvc) Create(ctx context.Context, sessionID, kind, comment, crea
 	}
 	return fb, nil
 }
-
-// List 管理列表（admin 守卫在 handler 层）。
-func (s *FeedbackSvc) List(ctx context.Context, limit int) ([]model.Feedback, error) {
-	return repo.ListFeedback(ctx, s.db, limit)
-}

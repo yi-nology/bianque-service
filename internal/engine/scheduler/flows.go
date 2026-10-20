@@ -3,6 +3,7 @@ package scheduler
 import (
 	"context"
 	"fmt"
+	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
 	"strings"
 
 	"git.enjoye.top/enjoydream/bianque/internal/agents"
@@ -17,7 +18,7 @@ import (
 
 // simpleAgentFlow 单 agent 直派（ask-ops / security-assistant，P0/P4）。
 func (e *flowEngine) simpleAgentFlow(ctx context.Context, sess *model.Session, slug, input string) (*protocol.Report, error) {
-	step, report, err := e.runAgentStep(ctx, sess, nil, 1, "ops-scheduler", slug, "readonly", input, 1, nil)
+	step, report, err := e.RunAgentStep(ctx, sess, nil, 1, "ops-scheduler", slug, "readonly", input, 1, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -26,7 +27,7 @@ func (e *flowEngine) simpleAgentFlow(ctx context.Context, sess *model.Session, s
 	// （judgeReason 触发门不变），门关/无兄弟/二次失败一律 fail-open 按原报告收口。
 	if e.c.adjudicate().judgeEnabled("direct") && report != nil && report.Confidence == protocol.ConfidenceLow {
 		if sib := e.siblingInDomain(slug); sib != "" {
-			_, rep2, err2 := e.runAgentStep(ctx, sess, nil, 2, "ops-scheduler", sib, "readonly", input, 1, nil)
+			_, rep2, err2 := e.RunAgentStep(ctx, sess, nil, 2, "ops-scheduler", sib, "readonly", input, 1, nil)
 			if err2 == nil && rep2 != nil {
 				if merged := e.c.adjudicate().runVerdictJudge(ctx, sess, &step.ID, 3, "ops-scheduler", "direct",
 					input, "second_opinion", []protocol.Report{*report, *rep2}); merged != nil {
@@ -63,14 +64,14 @@ func (e *flowEngine) faultChain(ctx context.Context, sess *model.Session, input 
 
 	// ② 日志时间线环节（故障链标配：时间线证据是根因/方案的公共输入）。
 	chain := []protocol.Report{diagReport}
-	if _, rep, err := e.runAgentStep(ctx, sess, &diagID, 5, agents.HardRuleTarget,
+	if _, rep, err := e.RunAgentStep(ctx, sess, &diagID, 5, agents.HardRuleTarget,
 		"workflow/log-analysis", "readonly", "重建本案例相关事件时间线，提取错误级日志关键证据", 2, []protocol.Report{diagReport}); err == nil && rep != nil {
 		chain = append(chain, *rep)
 	}
 	// ③ 根因环节（wantPlan 或已有可执行建议时执行：假设→证伪→定论）。
 	hasExec := diagReport.Recommendation != nil && diagReport.Recommendation.Action != protocol.ActionNone
 	if wantPlan || hasExec {
-		if _, rep, err := e.runAgentStep(ctx, sess, &diagID, 6, agents.HardRuleTarget,
+		if _, rep, err := e.RunAgentStep(ctx, sess, &diagID, 6, agents.HardRuleTarget,
 			"workflow/rootcause-analysis", "readonly", "基于诊断聚合与事件时间线定论根因（假设→证伪→定论）", 2, chain); err == nil && rep != nil {
 			chain = append(chain, *rep)
 		}
@@ -398,11 +399,11 @@ func (e *flowEngine) runPackChain(ctx context.Context, sess *model.Session, inpu
 	e.c.Publisher().Pub(sess.SessionID, sess.CaseID, &topID, eventbus.EventStepStarted, "info",
 		map[string]any{"agent": ch.Slug, "steps": agents.FlattenChainSteps(ch.Steps)})
 
-	st := &chainRunState{chainSlug: ch.Slug, input: input, seq: 1}
+	st := &contract.ChainRunState{ChainSlug: ch.Slug, Input: input, Seq: 1}
 	// 断点续跑面（批次三十八）：rawInput 的 hash 是断点身份（flowInput 含历史会漂移）。
 	// 首个只读节点成功才建行；跑完/闸门终止即删行；编排被取消/停机打断则行保留，
 	// 等用户以同链+同输入显式重跑时按 path+ref 复用已完成节点。
-	st.resume, st.resumeRow = e.loadChainResume(ctx, e.c.d().DB, sess.SessionID, ch.Slug, rawInput, ch.Steps)
+	st.Resume, st.ResumeRow = e.loadChainResume(ctx, e.c.d().DB, sess.SessionID, ch.Slug, rawInput, ch.Steps)
 	if err := e.execChainSteps(ctx, sess, &topID, ch.Steps, st, ""); err != nil {
 		return nil, err // 取消/停机：锚点行保留，用户显式重跑时续
 	}
@@ -413,18 +414,18 @@ func (e *flowEngine) runPackChain(ctx context.Context, sess *model.Session, inpu
 	if ctx.Err() == nil {
 		e.clearChainResume(sess.SessionID)
 	}
-	chain := st.chain
+	chain := st.Chain
 
 	report, recSource := Aggregate(ch.Slug, chain)
 	// ③' 结论合议（spec 2026-09-15-verdict-judge-design §5）：输入=链上各步原始报告；
 	// reject 了建议来源报告时阻塞自动进方案（唯一「牙齿」，dispute 仅钳置信度）；
 	// 合议报告进 chain artifacts——wantPlan 显式要方案时方案环节可见裁决。
-	judgeRep := e.c.adjudicate().runVerdictJudge(ctx, sess, &topID, st.seq+1, ch.Slug, "pack_chain", input, recSource, chain)
+	judgeRep := e.c.adjudicate().runVerdictJudge(ctx, sess, &topID, st.Seq+1, ch.Slug, "pack_chain", input, recSource, chain)
 	if judgeRep != nil {
 		chain = append(chain, *judgeRep)
 	}
 	hasExec := report.Recommendation != nil && report.Recommendation.Action != protocol.ActionNone
-	if st.aborted != "" {
+	if st.Aborted != "" {
 		hasExec = false // 链被人工闸门终止：绝不自动进方案
 	} else if hasExec && judgeBlocksAutoExec(judgeRep, recSource) {
 		hasExec = false
@@ -438,14 +439,14 @@ func (e *flowEngine) runPackChain(ctx context.Context, sess *model.Session, inpu
 	base := report // 原始链聚合快照（concludeFlow 的 planBase）
 	report = *mergeJudge(judgeRep, &report)
 	report.Symptom = symptomLine(sess.Host, input)
-	if st.aborted != "" {
-		report.Summary = strings.TrimSpace(report.Summary) + "；【链终止】" + st.aborted
-		report.NeedsFollowup = append(report.NeedsFollowup, st.aborted+"（人工闸门语义，重跑链需重新触发）")
+	if st.Aborted != "" {
+		report.Summary = strings.TrimSpace(report.Summary) + "；【链终止】" + st.Aborted
+		report.NeedsFollowup = append(report.NeedsFollowup, st.Aborted+"（人工闸门语义，重跑链需重新触发）")
 		// 批次一百二十七：结构化接力指令与 needs_followup 字符串双写过渡。
 		report.Followups = append(report.Followups, protocol.Followup{
-			By:   st.chainSlug,
+			By:   st.ChainSlug,
 			What: "重跑链需重新触发（人工闸门语义）",
-			Why:  st.aborted,
+			Why:  st.Aborted,
 		})
 	}
 	e.finalizeStepReport(ctx, sess, topID, ch.Slug, &report,

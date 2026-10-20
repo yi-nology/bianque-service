@@ -46,23 +46,23 @@ func TestToolingDispatchAnswerProfile(t *testing.T) {
 		t.Fatal(err)
 	}
 	s := New(Deps{Reg: out.Reg})
-	if !s.dispatch().toolingDispatch("imports/zentao-pm-analyst") {
+	if !s.Dispatcher().ToolingDispatch("imports/zentao-pm-analyst") {
 		t.Fatal("tooling 组专家（zentao-pm-analyst）应判 true")
 	}
-	if !s.dispatch().toolingDispatch("platform/report-assistant") {
+	if !s.Dispatcher().ToolingDispatch("platform/report-assistant") {
 		t.Fatal("tooling 组专家（report-assistant）应判 true")
 	}
-	if s.dispatch().toolingDispatch("specialists/memory-analysis") {
+	if s.Dispatcher().ToolingDispatch("specialists/memory-analysis") {
 		t.Fatal("system 组专家应判 false（保持诊断档）")
 	}
-	if s.dispatch().toolingDispatch("workflow/fault-diagnosis") {
+	if s.Dispatcher().ToolingDispatch("workflow/fault-diagnosis") {
 		t.Fatal("链目标不在路由表应判 false")
 	}
-	if s.dispatch().toolingDispatch("") {
+	if s.Dispatcher().ToolingDispatch("") {
 		t.Fatal("空 slug 应判 false")
 	}
 	// Reg 缺席（降级装配）：不误设档。
-	if New(Deps{}).dispatch().toolingDispatch("imports/zentao-pm-analyst") {
+	if New(Deps{}).Dispatcher().ToolingDispatch("imports/zentao-pm-analyst") {
 		t.Fatal("Reg 缺席应判 false（降级行为）")
 	}
 }

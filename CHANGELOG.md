@@ -3,6 +3,51 @@
 格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)；
 版本节奏随 Phase 里程碑（见 `docs/PHASE*_PLAN.md`），条目按日期倒序。
 
+## [Phase④] - 2026-10-20 · 批次三百五十九 · 上游四家族版本升级 + 死代码清理 + 专家调度簇拆包
+
+### Changed
+- **上游四家族升到最新**（12 个模块）：oekit `concurrency` v0.17.1→v0.18.0、
+  `bootstrap` v0.6.3→v0.6.4、`metrics` v0.1.8→v0.1.9、`timertask` v0.1.10→v0.2.1、
+  `bootstrap/nacos` v0.3.3→v0.3.5；oagentkit `llm` v0.13.0→v0.14.1、
+  `mcpkit` v0.8.1→v0.8.2、`obs` v0.9.1→v0.9.2、`queue` v0.6.0→v0.6.2、
+  `rag` v0.8.0→v0.8.2、`skillkit` v0.8.0→v0.8.1；agent-memory v0.3.0→v0.4.2；
+  agent-harness 已是最新 v0.6.2。`oagentkit/obs` 随 tidy 移除——仓内已无引用
+  （obsx 上游搬家时已摘链，**依赖清单里的它是一条过期记录**）。
+- **timertask 的 Redis 后端迁到独立子模块**（Breaking，v0.2.0）：`RedisBackend`/
+  `NewRedisBackend` 从根包移除，改用 `github.com/oekit/timertask/redis`。
+  **迁移要点（上游 CHANGELOG 的示例签名与 v0.1.10 实际签名对不上，以实际为准）**：
+  ① 需**显式新增 require**（`go get github.com/oekit/timertask/redis@v0.2.1`，
+  直接 `go get ...@redis/v0.2.0` 会被 Go 判为非法版本串）；② `NewRedisBackend`
+  签名与旧根包**完全一致**（`buzType, client, handler, opts...`）→ 只需换 import 路径。
+- **死代码清理（25 处）+ 门禁常驻化**：
+  - 启用 golangci-lint 的 `unused` linter（**此前未启用**——私有死代码无人拦，
+    是老代码堆积的根因之一）；清出 14 处未使用的私有标识符（测试夹具、
+    拆包遗留的旧别名 `deltaPub`/`sanitizeReminderBody`/`drainBudget`、无用的锁字段）。
+  - 用 `deadcode` 找导出但不可达的函数（31 项），逐项核实后删 11 项真死代码
+    （repo 层 6 个未用查询、service 层 2 个、mcpclient 1 个、serverkit 1 个、memstore 1 个）。
+  - **两处重复类型去重**：`chainRunState` 与 `stepCall` 此前在根包与 contract 包
+    **各存一份**（上轮类型搬迁的半成品）——统一到 contract，根包改引用。
+- **专家调度簇拆包（dispatch → experts）**：`dispatch.go` + `dispatch_route.go`
+  独立成 `internal/engine/scheduler/experts`，跨簇能力面经 `contract.Dispatcher`
+  窄接口（ClassifyFor / FailoverCandidates / IsChainAnchor / IsChainInView /
+  StickyFailover / ToolingDispatch / UpdatePinned）暴露。
+  **破环点**：`contract.Flow`（跑一个 agent 环节的窄接口）+ `contract.StepOpt`
+  （环节执行选项跨簇共享）——调度簇与编排簇互为类型引用（粘性改派要重入跑环节，
+  编排要问改派候选），用契约接口打断，**两包互不 import**。
+- **llm 定价改用非弃用 API**：`akllm.PriceOf` → `PriceTable.Lookup`。口径不变
+  （仍只认运维显式配过的键，内建参考价不进本仓成本口径），顺带修掉「最长前缀回落」
+  把同主干异价 SKU（gpt-4o-mini 命中 gpt-4o）静默误定价的坑。
+
+### Notes
+- **「deadcode 找不到」≠「没人调」**：接口派发的调用它看不见——本轮 31 项里
+  20 项是接口实现（agent-harness 契约适配器 4 个、agent-memory `store.Store`
+  7 个、repo 记忆层 3 个等），删了就崩。判定必须回到「这个方法是不是某个接口
+  方法集的一环」。
+- 剩余 9 个簇（flow / plan / verify / clarify / generalist / adjudicate /
+  compact / finalize / recovery）仍在 scheduler 根包，下一批按同样手法逐簇拆出。
+- 定价口径的「价格未知 ≠ 免费」可区分（PriceStatus/UnpricedCount +
+  `bianque_llm_unpriced_calls_total`）仍待落。
+
 ## [Phase④] - 2026-10-20 · 批次三百五十八 · internal/engine/scheduler 拆包第一波（契约包 + 5 簇子包）
 
 ### Changed

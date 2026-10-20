@@ -21,14 +21,6 @@ func ListFeedback(ctx context.Context, db *gorm.DB, limit int) ([]model.Feedback
 	return out, err
 }
 
-// CountFeedbackBySession 同会话反馈数（防刷：v1 软限制供调用方参考）。
-func CountFeedbackBySession(ctx context.Context, db *gorm.DB, sessionID string) (int64, error) {
-	var n int64
-	err := db.WithContext(ctx).Model(&model.Feedback{}).
-		Where("session_id = ?", sessionID).Count(&n).Error
-	return n, err
-}
-
 // ── 会话任务清单跨副本存储（批次四十九）──
 
 // GetSessionTodoRow 取会话任务清单行；无行返回 (nil, nil)。

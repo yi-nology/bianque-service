@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
 	"runtime/debug"
 	"strings"
 	"sync/atomic"
@@ -26,7 +27,7 @@ import (
 
 // stepTimeoutCtxKey 派发作用域的单环节上限载体：dispatchFlow 入口按 dec.Target 解析
 // （内置重链缺省 → conf step_timeout_overrides 覆盖 → conv_mode=deep ×2）绑入 ctx，
-// runAgentStep 与收敛文案统一从这里读，全局 StepTimeout 仍是缺省基线。
+// RunAgentStep 与收敛文案统一从这里读，全局 StepTimeout 仍是缺省基线。
 type stepTimeoutCtxKey struct{}
 
 // builtinStepTimeoutOverrides 重链缺省放大（conf step_timeout_overrides 可覆盖）：
@@ -64,15 +65,15 @@ func stepTimeoutFromCtx(ctx context.Context) time.Duration {
 	return 0
 }
 
-// 环节执行原子：runAgentStep（建环节→Guard→派发→协议→落报告）与扇出子协程。
+// 环节执行原子：RunAgentStep（建环节→Guard→派发→协议→落报告）与扇出子协程。
 // 另含 MCP 工具取用与目标机性能快照采集。
 
 // runFanoutChild 扇出子协程体（faultChain 子诊断 / patrolFlow 并行采集共用）：
-// runAgentStep 失败降级为该子域的 degradedReport，panic 就地收敛——recoverPanic 只护
+// RunAgentStep 失败降级为该子域的 degradedReport，panic 就地收敛——recoverPanic 只护
 // HandleTask 主协程，扇出协程里的 panic（SDK 回调/事件载荷）若不接住会杀死整个进程，
 // 所有在编会话（含 waiting_approval）同时搁浅。
 func (e *flowEngine) runFanoutChild(ctx context.Context, sess *model.Session, parent *uint64, seq int,
-	caller, slug, stepType, instruction string, depth int, opts ...stepOpt) (rep *protocol.Report) {
+	caller, slug, stepType, instruction string, depth int, opts ...contract.StepOpt) (rep *protocol.Report) {
 	defer func() {
 		if r := recover(); r != nil {
 			e.c.logf("session=%s 子环节 %s panic 就地收敛: %v\n%s", sess.SessionID, slug, r, debug.Stack())
@@ -80,7 +81,7 @@ func (e *flowEngine) runFanoutChild(ctx context.Context, sess *model.Session, pa
 			rep = &d
 		}
 	}()
-	_, r, err := e.runAgentStep(ctx, sess, parent, seq, caller, slug, stepType, instruction, depth, nil, opts...)
+	_, r, err := e.RunAgentStep(ctx, sess, parent, seq, caller, slug, stepType, instruction, depth, nil, opts...)
 	if err != nil || r == nil {
 		d := degradedReport(slug, fmt.Errorf("子环节失败: %v", err))
 		return &d
@@ -88,7 +89,7 @@ func (e *flowEngine) runFanoutChild(ctx context.Context, sess *model.Session, pa
 	return r
 }
 
-// runAgentStep 创建环节 → Guard 校验 → 派发（stub/llm）→ 协议校验 → 落报告。
+// RunAgentStep 创建环节 → Guard 校验 → 派发（stub/llm）→ 协议校验 → 落报告。
 // 派发被拒：返回错误（不转述不降级）；LLM 运行失败：降级低置信占位（不阻塞聚合、不编造）。
 // siblingInDomain 同域改派选家（批次五十三续）：路由表同 route_group、注册且启用中、
 // kind=llm 的其他专家，按路由优先级（P0<P1<… 字典序即优先序）与 slug 稳定排序取首个；
@@ -96,39 +97,16 @@ func (e *flowEngine) runFanoutChild(ctx context.Context, sess *model.Session, pa
 func (e *flowEngine) siblingInDomain(slug string) string {
 	// 专家调度设计 2026-09-24：委托能力画像排序候选（无画像数据=优先级+slug 表序，与
 	// 既有语义一致）。保留本薄壳：verdict/judge 兄弟选家等既有消费方不动。
-	cands := e.c.dispatch().failoverCandidates(slug, map[string]bool{slug: true}, true)
+	cands := e.c.Dispatcher().FailoverCandidates(slug, map[string]bool{slug: true}, true)
 	if len(cands) == 0 {
 		return ""
 	}
 	return cands[0]
 }
 
-// stepOpt runAgentStep 可选参数（variadic 保持 14 个既有调用点零改动）。
-type stepOpt func(*stepOpts)
-
-type stepOpts struct {
-	pinnedSkills  []string // 钉扎技能（链 agent 节点 skill 字段 → RunRequest.PinnedSkills）
-	artifactsView string   // 上游产物注入视图档位（批次一百二十八：合议步传 evidence 证据档）
-	label         string   // 环节语义标签（批次一百八十四：step_started 随载荷下发，前端子任务卡副标题）
-}
-
-// withPinnedSkills 本步钉扎技能（强制 static 注入，spec 2026-09-30-chain-skill-pin）。
-func withPinnedSkills(names []string) stepOpt {
-	return func(o *stepOpts) { o.pinnedSkills = names }
-}
-
-// withArtifactsView 本步注入视图档位（runner.ArtifactsViewEvidence=合议证据增强档）。
-func withArtifactsView(view string) stepOpt {
-	return func(o *stepOpts) { o.artifactsView = view }
-}
-
-// withStepLabel 本步语义标签（step_started payload.label；空=不下发，存量消费者零感知）。
-func withStepLabel(label string) stepOpt {
-	return func(o *stepOpts) { o.label = label }
-}
-
+// contract.StepOpt RunAgentStep 可选参数（variadic 保持 14 个既有调用点零改动）。
 // settleAgentStep agent 环节终态收口（批次三百四十八）。「写错误 → 迁移终态 → 环节
-// 终态事件」这三步在 runAgentStep 的五条路径上逐字复制（插拔闸拒绝 / 拓扑守卫拒绝 /
+// 终态事件」这三步在 RunAgentStep 的五条路径上逐字复制（插拔闸拒绝 / 拓扑守卫拒绝 /
 // 编排中断 / 降级兜底 / 成功），收成单一入口。
 //
 // from 留空 = **不迁移环节行**。这不是遗漏：三条拒绝路径与降级兜底的历史形态就是
@@ -149,9 +127,9 @@ func (e *flowEngine) settleAgentStep(wctx context.Context, sess *model.Session, 
 	e.c.Publisher().StepFinished(sess.SessionID, sess.CaseID, stepID, slug, to)
 }
 
-func (e *flowEngine) runAgentStep(ctx context.Context, sess *model.Session, parent *uint64, seq int,
-	caller, slug, stepType, instruction string, depth int, artifacts []protocol.Report, opts ...stepOpt) (*model.CaseStep, *protocol.Report, error) {
-	var so stepOpts
+func (e *flowEngine) RunAgentStep(ctx context.Context, sess *model.Session, parent *uint64, seq int,
+	caller, slug, stepType, instruction string, depth int, artifacts []protocol.Report, opts ...contract.StepOpt) (*model.CaseStep, *protocol.Report, error) {
+	var so contract.StepOpts
 	for _, fn := range opts {
 		fn(&so)
 	}
@@ -213,8 +191,8 @@ func (e *flowEngine) runAgentStep(ctx context.Context, sess *model.Session, pare
 		return step, nil, fmt.Errorf("环节启动失败: %w", err)
 	}
 	startPayload := map[string]any{"agent": slug, "depth": depth}
-	if so.label != "" {
-		startPayload["label"] = so.label // 环节语义标签（批次一百八十四，前端子任务卡副标题）
+	if so.Label != "" {
+		startPayload["label"] = so.Label // 环节语义标签（批次一百八十四，前端子任务卡副标题）
 	}
 	e.c.Publisher().Pub(sid, cid, &stepID, eventbus.EventStepStarted, "info", startPayload)
 
@@ -234,9 +212,9 @@ func (e *flowEngine) runAgentStep(ctx context.Context, sess *model.Session, pare
 		report = &sr
 	case agents.KindLLM:
 		report, runErr = e.runLLMStep(ctx, sess, slug, instruction, depth, stepID, sid, cid,
-			artifacts, so.pinnedSkills, so.artifactsView, identityAborted)
+			artifacts, so.PinnedSkills, so.ArtifactsView, identityAborted)
 	default:
-		runErr = fmt.Errorf("%s: kind=%s 由调度器直接驱动，不经 runAgentStep", slug, def.Kind)
+		runErr = fmt.Errorf("%s: kind=%s 由调度器直接驱动，不经 RunAgentStep", slug, def.Kind)
 	}
 
 	// 环节终态写上下文：取消/接管路径编排 ctx 已取消，GORM 直接中止查询——终态写若
@@ -281,9 +259,9 @@ func (e *flowEngine) runAgentStep(ctx context.Context, sess *model.Session, pare
 		}
 		// 粘性失败改派（策略解析/候选排序见 dispatch.go stickyFailover）。
 		if sess.PinnedExpert == slug && def.Kind == agents.KindLLM && ctx.Err() == nil {
-			rep2, err2 := e.c.dispatch().stickyFailover(stepCall{ctx: ctx, wctx: wctx, db: db, sess: sess,
-				parent: parent, seq: seq, caller: caller, stepType: stepType,
-				instruction: instruction, depth: depth, artifacts: artifacts}, slug, stepID, runErr)
+			rep2, err2 := e.c.Dispatcher().StickyFailover(contract.StepCall{Ctx: ctx, Wctx: wctx, DB: db, Sess: sess,
+				Parent: parent, Seq: seq, Caller: caller, StepType: stepType,
+				Instruction: instruction, Depth: depth, Artifacts: artifacts}, slug, stepID, runErr)
 			if rep2 != nil {
 				return step, rep2, nil
 			}

@@ -16,6 +16,7 @@ import (
 	"github.com/yi-nology/agent-harness/policy"
 
 	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
+	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/experts"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/pressure"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/publish"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/queue"
@@ -38,6 +39,9 @@ func (h host) LogWarn(format string, args ...any) { h.s.logWarn(format, args...)
 // Dropped 丢事件计数自增（原子加一后返回新值）。
 func (h host) Dropped() int64 { return h.s.dropped() }
 
+// Flow 编排引擎面（供其他簇的 Core 契约索取；窄接口破环的宿主端点）。
+func (h host) Flow() contract.Flow { return h.s.Flow() }
+
 // Publisher 事件发布面（供其他簇的 Core 契约索取）。
 func (h host) Publisher() contract.Publisher { return h.s.Publisher() }
 
@@ -45,6 +49,23 @@ func (h host) Publisher() contract.Publisher { return h.s.Publisher() }
 func (h host) CancelCause(sessionID string, cause error) bool {
 	return h.s.CancelCause(sessionID, cause)
 }
+
+// ── 专家调度簇（experts 子包）的宿主接线 ─────────────────────────────
+
+// Dispatcher 专家调度面惰性访问器：零值 Scheduler 也可用（sync.Once 零值即就绪）。
+//
+// 返回**契约接口**（contract.Dispatcher）而非具体类型：跨簇只认契约，
+// 具体实现（experts.Dispatcher）不外泄——换实现不动调用面。
+func (s *Scheduler) Dispatcher() contract.Dispatcher {
+	s.dpOnce.Do(func() { s.dp = experts.New(host{s}) })
+	return s.dp
+}
+
+// IsChainInView 链视图成员判定（IntentRouter 出域层探针）。
+func (s *Scheduler) IsChainInView(slug string) bool { return s.Dispatcher().IsChainInView(slug) }
+
+// Flow 编排引擎面（供各簇 Core 契约索取）——窄接口破环的宿主端点。
+func (s *Scheduler) Flow() contract.Flow { return s.flow() }
 
 // ── 事件发布簇（publish 子包）的宿主接线 ─────────────────────────────
 

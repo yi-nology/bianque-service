@@ -111,7 +111,7 @@ func attachmentNames(ev model.Event) []string {
 // queuedInput 已被真队列消费面取代（queue.go queuedInputs，P1-1）——bq_session_input
 // 逐条记账后，收尾续跑判定读队列表而非 pending_input 列。
 
-// PublishSessionCancelled created 态会话的取消留痕：尚未被 dispatcher 认领的会话没有
+// PublishSessionCancelled created 态会话的取消留痕：尚未被 contract.Dispatcher 认领的会话没有
 // 编排协程，HandleTask 尾段不会补发终局事件——缺这条事件时间线对取消完全无痕，且
 // 排队气泡的 dropped 判定（依赖其后存在非 steered 的 cancelled 终局）永不成立，
 // 气泡永久卡「排队中」。svc 层在 created→cancelled 迁移成功后调用。

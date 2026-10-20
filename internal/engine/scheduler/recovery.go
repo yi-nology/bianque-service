@@ -107,7 +107,7 @@ func (r *recovery) CancelCause(sessionID string, cause error) bool {
 const recoverGrace = 30 * time.Second
 
 // RecoverApproved 审批中断恢复（实弹缺口 2026-09-08）：编排进程死亡后，waiting_approval 会话永久搁浅——
-// 审批行不会自行推进，dispatcher 只认领 created 会话。按会话扫描收敛：
+// 审批行不会自行推进，contract.Dispatcher 只认领 created 会话。按会话扫描收敛：
 //   - 最新审批 approved 且 token 未核销（执行未开始）→ 重入执行尾段（executeAndVerify + 收敛）；
 //   - 最新审批 expired/cancelled/rejected → deny by default 收敛为 failed（审计补事件）；
 //   - pending → 活流程正在等待，跳过；token 已核销（执行中被打断）→ 不自动重跑（可能已有副作用），留人工。
@@ -374,7 +374,7 @@ func (r *recovery) resumeApproved(ctx context.Context, db *gorm.DB, sess *model.
 			// 用户在恢复执行段中取消：落 cancelled 终态（detached——编排 ctx 已取消）。
 			r.c.finalize().finalizeCancelled(db, sess, map[string]any{"error": xerr.Error()})
 		case context.Cause(ctx) == ErrSteered:
-			// 运行中接管：环节摘要作本轮报告、回 created 让 dispatcher 以接管消息开新一轮。
+			// 运行中接管：环节摘要作本轮报告、回 created 让 contract.Dispatcher 以接管消息开新一轮。
 			dctx, dcancel := detachedCtx()
 			defer dcancel()
 			_, _ = r.c.finalize().finalizeSteered(dctx, db, sess)

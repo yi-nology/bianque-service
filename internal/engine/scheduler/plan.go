@@ -102,7 +102,7 @@ func (p *planner) maybeSubmitDirectPlan(ctx context.Context, sess *model.Session
 		reqType = "plan" // 直派方案缺省 request_type（heal-plan 链自带类型不经此路）
 	}
 	// ① change-control 独立风险评估（只升不降，与 planAndApprove 同规）。
-	_, ccReport, ccErr := p.flow().runAgentStep(ctx, sess, &expert.ID, base+1, "ops-scheduler",
+	_, ccReport, ccErr := p.flow().RunAgentStep(ctx, sess, &expert.ID, base+1, "ops-scheduler",
 		agents.ChangeControlSlug, "readonly", "对方案做独立风险评估（等级/影响面/失败概率/回退完整性）", 1, []protocol.Report{*final})
 	if ccErr != nil || ccReport == nil {
 		return nil, fmt.Errorf("风险评估环节失败: %v", ccErr)
@@ -167,7 +167,7 @@ func (p *planner) planAndApprove(ctx context.Context, sess *model.Session, input
 		if attempt > 1 {
 			instruction += "。上一版方案被驳回，驳回意见：" + reviseNote + "；必须实质修订，不得原样重提"
 		}
-		planStep, plan, err := p.flow().runAgentStep(ctx, sess, nil, 2, "ops-scheduler",
+		planStep, plan, err := p.flow().RunAgentStep(ctx, sess, nil, 2, "ops-scheduler",
 			agents.HealPlanSlug, "plan", instruction, 1, artifacts)
 		if err != nil {
 			return nil, fmt.Errorf("方案环节失败: %w", err)
@@ -246,7 +246,7 @@ func (p *planner) planAndApprove(ctx context.Context, sess *model.Session, input
 func (p *planner) submitForApproval(ctx context.Context, sess *model.Session,
 	plan *protocol.Report, planStep *model.CaseStep) (string, string, *protocol.Report, error) {
 	// ② 风险评估环节（compliance/change-control LLM：独立评估，只升不降）。
-	_, ccReport, ccErr := p.flow().runAgentStep(ctx, sess, &planStep.ID, 3, "ops-scheduler",
+	_, ccReport, ccErr := p.flow().RunAgentStep(ctx, sess, &planStep.ID, 3, "ops-scheduler",
 		agents.ChangeControlSlug, "readonly", "对方案做独立风险评估（等级/影响面/失败概率/回退完整性）", 1, []protocol.Report{*plan})
 	if ccErr != nil || ccReport == nil {
 		return "", "", nil, fmt.Errorf("风险评估环节失败: %v", ccErr)

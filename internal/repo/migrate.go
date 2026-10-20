@@ -73,9 +73,6 @@ func MigrationChecksum(version int, name string) string {
 	return hex.EncodeToString(sum[:])
 }
 
-// Migrations 注册表只读视图（CLI status 用）。
-func Migrations() []Migration { return migrations }
-
 // RunMigrations 执行全部未应用迁移（Migrate() 尾调用；CLI up 同入口）。
 // 已应用条目校验 checksum，漂移即错（不猜、不静默重跑）。
 func RunMigrations(ctx context.Context, db *gorm.DB) error {

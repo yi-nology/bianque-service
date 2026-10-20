@@ -16,6 +16,7 @@ import (
 	"gorm.io/gorm"
 
 	"github.com/oekit/timertask"
+	tredis "github.com/oekit/timertask/redis"
 
 	bianqueauth "git.enjoye.top/enjoydream/bianque/internal/auth"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
@@ -63,7 +64,7 @@ func newRedisFixture(t *testing.T, replicas int) *redisFixture {
 		}
 		rdb := redis.NewClient(&redis.Options{Addr: mr.Addr()})
 		t.Cleanup(func() { _ = rdb.Close() })
-		svc.SetBackend(timertask.NewRedisBackend("bianque.auto", rdb, svc.HandleFire,
+		svc.SetBackend(tredis.NewRedisBackend("bianque.auto", rdb, svc.HandleFire,
 			timertask.WithWorkers(4), timertask.WithRetry(1, time.Millisecond)))
 		f.svcs = append(f.svcs, svc)
 	}

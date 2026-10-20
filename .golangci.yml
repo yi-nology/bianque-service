@@ -13,6 +13,7 @@ linters:
     - staticcheck   # 可疑结构/废弃 API
     - ineffassign   # 无效赋值（赋值后未使用）
     - misspell      # 拼写
+    - unused        # 未使用的私有标识符（死代码面）
   settings:
     errcheck:
       # 平台惯例豁免（2026-10-04 分诊登记——每类都有「错误无处置面」的论证；

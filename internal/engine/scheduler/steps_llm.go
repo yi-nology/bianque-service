@@ -19,7 +19,7 @@ import (
 	"github.com/yi-nology/agent-harness/spill"
 )
 
-// LLM 环节执行体（steps.go runAgentStep 的 KindLLM 分支拆出，2026-10-02）：真流式增量
+// LLM 环节执行体（steps.go RunAgentStep 的 KindLLM 分支拆出，2026-10-02）：真流式增量
 // 节流、轮次计数、工具配对、身份守卫回调与环节观测全在此收敛。
 
 // runLLMStep 单个 LLM 环节的 ReAct 执行：过程事件按"LLM 轮次"组织（DeepSeek 思维链

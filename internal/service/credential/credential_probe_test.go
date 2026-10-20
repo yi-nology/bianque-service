@@ -90,7 +90,10 @@ func TestCredentialHTTPProbeMethodHeaders(t *testing.T) {
 	defer srv.Close()
 
 	svc := newProbeSvc(t, probeDefYAML)
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	// 预算 30s（原 5s）：本组用例是 sqlite 支撑的 DB 用例，-race 下全量并行
+	// 单例可跑 12s+（实测 make race 全量时 5s 预算被打穿 → 用例假红；
+	// 单独跑必绿）。预算是**兜挂死**的，不是断言时序的——给足 race 插桩开销。
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	if _, err := svc.Create(ctx, "probehd", "probe-1", map[string]string{"base_url": srv.URL, "token": "tok-1"}, nil, "t", "", "", adminViewerOf()); err != nil {
 		t.Fatal(err)

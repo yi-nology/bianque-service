@@ -16,8 +16,6 @@ import (
 	"gorm.io/gorm"
 )
 
-func strPtr(s string) *string { return &s }
-
 func strSlicePtr(s []string) *[]string { return &s }
 
 // govFixture 包声明条目（FromPack 硬关形态，EffectiveMCPServers 产物）+ conf 原生条目。

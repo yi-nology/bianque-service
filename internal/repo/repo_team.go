@@ -53,10 +53,6 @@ func DeleteTeam(ctx context.Context, db *gorm.DB, slug string) (bool, error) {
 	return res.RowsAffected > 0, res.Error
 }
 
-func AddTeamMember(ctx context.Context, db *gorm.DB, teamSlug, username string) error {
-	return AddTeamMemberRole(ctx, db, teamSlug, username, model.TeamRoleMember, model.TeamMemberSourceManual)
-}
-
 // AddTeamMemberRole 带角色/来源入队（批次一百一十四 role；批次二百四十五 source——
 // OIDC 双向回收按来源差集，手工行缺省 manual 永不回收）。
 func AddTeamMemberRole(ctx context.Context, db *gorm.DB, teamSlug, username, role, source string) error {

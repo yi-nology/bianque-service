@@ -19,10 +19,6 @@ type val struct {
 	m    map[string]*val
 }
 
-type tokDecoder struct {
-	dec *json.Decoder
-}
-
 func decode(r *strings.Reader) (v val, err error) {
 	d := json.NewDecoder(r)
 	d.UseNumber()

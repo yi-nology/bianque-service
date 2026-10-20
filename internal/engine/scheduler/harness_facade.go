@@ -19,7 +19,6 @@ package scheduler
 
 import (
 	"context"
-	"time"
 
 	hdelta "github.com/yi-nology/agent-harness/delta"
 	hdrain "github.com/yi-nology/agent-harness/drain"
@@ -31,7 +30,6 @@ import (
 
 type (
 	deltaPacer = hdelta.Pacer
-	deltaPub   = hdelta.Pub
 )
 
 func newDeltaPacer() *deltaPacer { return hdelta.New() }
@@ -63,8 +61,7 @@ func pendingColumnValue(clarify string) string {
 // ── reminder：系统注入防伪包裹 ──────────────────────────────────
 
 var (
-	SystemReminder       = hreminder.Wrap
-	sanitizeReminderBody = hreminder.SanitizeBody
+	SystemReminder = hreminder.Wrap
 )
 
 // ── drain：优雅排水 ─────────────────────────────────────────────
@@ -73,9 +70,6 @@ var (
 	ErrDrainDeadline    = hdrain.ErrDeadline
 	DefaultDrainTimeout = hdrain.DefaultTimeout
 )
-
-// drainBudget 排水预算解析（0=缺省；日志口径用）。
-func drainBudget(d time.Duration) time.Duration { return hdrain.Budget(d) }
 
 // turnRegistry 让 Scheduler 满足 drain.Turns 的最小能力面（计数 + 批量取消）。
 // 计数与批量取消的实现已随取消注册表下沉到 recovery 子结构（该表与其锁同生命周期）。

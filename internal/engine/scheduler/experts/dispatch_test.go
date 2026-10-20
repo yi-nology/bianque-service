@@ -1,10 +1,11 @@
 // 专家调度面单测（专家调度设计 2026-09-24 阶段一）：策略四级回落、错误分类、
 // 候选排序（画像优先/无画像退化表序）、调度上下文注入。
-package scheduler
+package experts
 
 import (
 	"errors"
 	"fmt"
+	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
 	"strings"
 	"testing"
 
@@ -112,12 +113,12 @@ func TestDispatchErrorClassStatusCodeWordBoundary(t *testing.T) {
 
 func TestDispatchContextNote(t *testing.T) {
 	sess := &model.Session{Host: "web-01"}
-	dec := Decision{Slots: Slots{
-		SlotTarget:   {Value: "host", Source: "llm"},
-		SlotStandard: {Value: "disk_space", Source: "rule", Evidence: "磁盘"},
+	dec := contract.Decision{Slots: contract.Slots{
+		contract.SlotTarget:   {Value: "host", Source: "llm"},
+		contract.SlotStandard: {Value: "disk_space", Source: "rule", Evidence: "磁盘"},
 	}}
-	dec.Slots = withSlot(dec.Slots, SlotPlan, Slot{Value: "true", Source: "keyword-hard", Evidence: "执行"})
-	note := dispatchContextNote(sess, dec)
+	dec.Slots = contract.WithSlot(dec.Slots, contract.SlotPlan, contract.Slot{Value: "true", Source: "keyword-hard", Evidence: "执行"})
+	note := contract.DispatchContextNote(sess, dec)
 	for _, want := range []string{"诊断目标: web-01", "目标类型: 远程主机（llm）", "症状维度: disk_space", "方案意图: 是"} {
 		if !strings.Contains(note, want) {
 			t.Fatalf("调度上下文缺 %q: %s", want, note)
@@ -125,7 +126,7 @@ func TestDispatchContextNote(t *testing.T) {
 	}
 	// 集群目标优先展示
 	sess2 := &model.Session{Cluster: "106"}
-	if n2 := dispatchContextNote(sess2, Decision{}); !strings.Contains(n2, "K8s 集群 106") {
+	if n2 := contract.DispatchContextNote(sess2, contract.Decision{}); !strings.Contains(n2, "K8s 集群 106") {
 		t.Fatalf("集群目标渲染失败: %s", n2)
 	}
 }

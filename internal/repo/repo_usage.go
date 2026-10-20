@@ -38,23 +38,6 @@ type UsageAgg struct {
 	CostUSD          float64 `json:"cost_usd"`
 }
 
-// SumSessionUsage 自 since 起会话用量合计（总览窗口）。creator 非空时仅该属主。
-func SumSessionUsage(ctx context.Context, db *gorm.DB, since time.Time, creator string) (UsageAgg, error) {
-	var agg UsageAgg
-	q := db.WithContext(ctx).Model(&model.Session{}).
-		Where("created_at >= ?", since)
-	if creator != "" {
-		q = q.Where("creator = ?", creator)
-	}
-	err := q.Select("COUNT(*) as sessions",
-		"COALESCE(SUM(prompt_tokens),0) as prompt_tokens",
-		"COALESCE(SUM(completion_tokens),0) as completion_tokens",
-		"COALESCE(SUM(llm_calls),0) as llm_calls",
-		"COALESCE(SUM(cost_usd),0) as cost_usd").
-		Scan(&agg).Error
-	return agg, err
-}
-
 // SumSessionUsageBetween [since, until) 半开窗口用量合计（总览同环比：当前窗与
 // 上一窗同构各查一次，批次一百五十八）。
 func SumSessionUsageBetween(ctx context.Context, db *gorm.DB, since, until time.Time, creator string) (UsageAgg, error) {

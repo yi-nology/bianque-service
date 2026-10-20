@@ -40,15 +40,6 @@ func okPayload(out string, exit int) string {
 	})
 	return string(b)
 }
-
-func timedOutPayload(out string) string {
-	b, _ := json.Marshal(map[string]any{
-		"command": "x", "approval_id": "a1", "output": out,
-		"timed_out": true,
-	})
-	return string(b)
-}
-
 func TestApprovedExecAdapterHappyPath(t *testing.T) {
 	ask := &fakeAskTool{resps: []string{
 		okPayload("restarted\n", 0), okPayload("active (exit 0)\n", 0),

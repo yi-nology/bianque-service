@@ -116,17 +116,6 @@ func GetMemoryEntity(ctx context.Context, db *gorm.DB, id string) (*model.Memory
 	})
 }
 
-// GetMemoryEntityByName 按规范名取实体；无 → (nil, nil)。
-//
-// 与别名表是**两条**路径（内核的 FindEntityByName 契约明确要求两条都走，缺一条
-// 就会漏归一）：本函数走规范名，别名由 ListMemoryAliases 覆盖。
-func GetMemoryEntityByName(ctx context.Context, db *gorm.DB, subjectKind, name string) (*model.MemoryEntity, error) {
-	return firstOrNil[model.MemoryEntity](ctx, db, func(q *gorm.DB) *gorm.DB {
-		return q.Where("entity_type = ? AND canonical_name = ?",
-			strings.ToLower(strings.TrimSpace(subjectKind)), strings.ToLower(strings.TrimSpace(name)))
-	})
-}
-
 // ListMemoryEntities 列出实体（按类型过滤，类型空=全部），活跃计数多的优先。
 func ListMemoryEntities(ctx context.Context, db *gorm.DB, entityType string, limit int) ([]model.MemoryEntity, error) {
 	limit = ClampLimitFallback(limit)

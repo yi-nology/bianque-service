@@ -86,7 +86,7 @@ func TestFaultChainJudgeRunsAndSummarizes(t *testing.T) {
 }
 
 func TestFaultChainJudgeFailOpen(t *testing.T) {
-	// 合议环节失败 fail-open：把 verdict-judge 停用 → runAgentStep 派发拒绝 →
+	// 合议环节失败 fail-open：把 verdict-judge 停用 → RunAgentStep 派发拒绝 →
 	// runVerdictJudge 走 skip_error，链路按现状聚合输出、会话照常收敛。
 	f := newJudgeFixture(t)
 	f.sched.Swap(disableJudgePlug(f))

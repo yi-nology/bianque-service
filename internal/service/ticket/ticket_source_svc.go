@@ -8,7 +8,6 @@ import (
 	"context"
 	"fmt"
 	"strings"
-	"sync"
 	"time"
 
 	"gorm.io/gorm"
@@ -30,7 +29,6 @@ type TicketSourceSvc struct {
 	creds    *credentials.Store
 	tickets  *TicketSvc        // jira 原语（搜索/回写）
 	teams    *identity.TeamSvc // 团队域（批次一百零四入口平面团队化；可 nil=退化 global 语义）
-	mu       sync.Mutex        // 轮询单飞
 	// searchIssues 等终态缝（SetSearchFn 注入；nil=生产走 tickets.SearchJiraIssues）。
 	searchFn func(ctx context.Context, tgt TicketTarget, jql string, max int) ([]JiraIssue, error)
 	// postComment 回写缝（SetPostFn 注入；nil=生产走 tickets.PostComment）。

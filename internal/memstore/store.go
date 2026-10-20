@@ -74,9 +74,6 @@ func New(db *gorm.DB, ns store.Namespace) *Store {
 	return &Store{db: db, ns: ns}
 }
 
-// Namespace 本适配器绑定的命名空间。
-func (s *Store) Namespace() store.Namespace { return s.ns }
-
 // checkNS 命名空间守卫（见 ErrNamespaceMismatch 的理由）。
 func (s *Store) checkNS(ns store.Namespace) error {
 	if ns != s.ns {

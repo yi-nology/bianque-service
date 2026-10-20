@@ -54,13 +54,3 @@ func SetAlertRouteEnabled(ctx context.Context, db *gorm.DB, id uint64, enabled b
 	return db.WithContext(ctx).Model(&model.AlertRoute{}).Where("id = ?", id).
 		Updates(map[string]any{"enabled": enabled}).Error
 }
-
-// CountAlertRoutesByOrigin 签名幂等 seed 用：同 Origin+关键列组合计数。
-func CountAlertRoutesByOrigin(ctx context.Context, db *gorm.DB, origin string, severity, source, labels, chain string) (int64, error) {
-	var n int64
-	err := db.WithContext(ctx).Model(&model.AlertRoute{}).
-		Where("origin = ? AND severity = ? AND source = ? AND labels = ? AND chain = ?",
-			origin, severity, source, labels, chain).
-		Count(&n).Error
-	return n, err
-}

@@ -117,22 +117,6 @@ func (m *OAuthManager) url(ctx context.Context, p *oauthPending) (string, bool) 
 	return u, true
 }
 
-// PendingURL 查询 server 的在途授权 URL（无在途单返回空）。
-func (m *OAuthManager) PendingURL(server string) string {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	m.gc()
-	if state, ok := m.bySrv[server]; ok {
-		if p := m.pending[state]; p != nil && p.expires.After(m.now()) {
-			u, ok := m.url(context.Background(), p)
-			if ok {
-				return u
-			}
-		}
-	}
-	return ""
-}
-
 // CompleteCallback 回调落点：state 对账 → PKCE token 交换（token 经 TokenStore 落库）
 // → 授权单核销。返回完成的 server 名（事件与页面提示用）。
 func (m *OAuthManager) CompleteCallback(ctx context.Context, code, state string) (string, error) {

@@ -7,8 +7,6 @@
 package serverkit
 
 import (
-	"encoding/json"
-
 	"github.com/mark3labs/mcp-go/mcp"
 
 	"git.enjoye.top/enjoydream/bianque/tools/result"
@@ -28,16 +26,6 @@ func StructuredRawResult(raw string) *mcp.CallToolResult {
 	return &mcp.CallToolResult{
 		Content:              []mcp.Content{mcp.NewTextContent(raw)},
 		RawStructuredContent: b,
-	}
-}
-
-// WithRawOutputSchema 直设工具 outputSchema（JSON Schema 原文）。mcp-go 的
-// WithOutputSchema[T] 经 Go 类型反射派生，表达不了 terminal 三形态的 anyOf
-// 联合，故走原文直设（服务端 MUST 保证 structuredContent 符合所声明 schema——
-// 符合性由 serverkit/structured_test.go 对拍内层信封类型兜住）。
-func WithRawOutputSchema(schema string) mcp.ToolOption {
-	return func(t *mcp.Tool) {
-		t.RawOutputSchema = json.RawMessage(schema)
 	}
 }
 

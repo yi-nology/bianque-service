@@ -19,7 +19,7 @@ func TestRepairHandoffEscape(t *testing.T) {
 	s := &Scheduler{}
 	sess := &model.Session{SessionID: "rh", PinnedExpert: "specialists/k8s-health",
 		Cluster: "106", FinalReport: "## 诊断报告\n\n**结论**：etcd 慢盘", TargetPending: false}
-	dec := s.dispatch().classifyFor(context.Background(), sess, "你看看你能否帮我修复一些", "上一轮历史")
+	dec := s.Dispatcher().ClassifyFor(context.Background(), sess, "你看看你能否帮我修复一些", "上一轮历史")
 	if dec.Target != "workflow/heal-plan" || !dec.WantPlan {
 		t.Fatalf("续轮修复词应改派 heal-plan: %+v", dec)
 	}
@@ -32,12 +32,12 @@ func TestRepairHandoffEscape(t *testing.T) {
 	if winner != 1 || len(dec.Trace) == 0 || dec.Trace[len(dec.Trace)-1].Target != "workflow/heal-plan" {
 		t.Fatalf("接力应留痕且恒一 winner: %+v", dec.Trace)
 	}
-	dec2 := s.dispatch().classifyFor(context.Background(), sess, "帮我看看 CPU 情况", "上一轮历史")
+	dec2 := s.Dispatcher().ClassifyFor(context.Background(), sess, "帮我看看 CPU 情况", "上一轮历史")
 	if dec2.Target == "workflow/heal-plan" {
 		t.Fatalf("非修复诉求不得改派: %+v", dec2)
 	}
 	fresh := &model.Session{SessionID: "rh2", PinnedExpert: "specialists/k8s-health", Cluster: "106"}
-	dec3 := s.dispatch().classifyFor(context.Background(), fresh, "帮我修复这个问题", "")
+	dec3 := s.Dispatcher().ClassifyFor(context.Background(), fresh, "帮我修复这个问题", "")
 	if dec3.Target == "workflow/heal-plan" {
 		t.Fatalf("首轮（上轮无结论）不得改派: %+v", dec3)
 	}
@@ -45,7 +45,7 @@ func TestRepairHandoffEscape(t *testing.T) {
 	// 既有出域口径（概念题/显式路由词）覆盖不了修复词，接力即出域第三形态。
 	chain := &model.Session{SessionID: "rh3", PinnedExpert: "os-basics/quick-check",
 		FinalReport: "## 巡检报告\n\n**结论**：负载偏高", TargetPending: false}
-	dec4 := s.dispatch().classifyFor(context.Background(), chain, "按结论执行修复", "上一轮历史")
+	dec4 := s.Dispatcher().ClassifyFor(context.Background(), chain, "按结论执行修复", "上一轮历史")
 	if dec4.Target != "workflow/heal-plan" || dec4.Source != "repair_handoff" {
 		t.Fatalf("链锚点会话修复词应接力改派: %+v", dec4)
 	}

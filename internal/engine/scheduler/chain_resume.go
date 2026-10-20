@@ -16,6 +16,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
 	"sort"
 	"strings"
 
@@ -107,15 +108,15 @@ func (e *flowEngine) loadChainResume(ctx context.Context, db *gorm.DB, sessionID
 
 // recordChainResume 只读节点成功后调：path 覆盖写（同 path 换 ref = 链定义被编辑，
 // 旧条目作废）+ 整行落库。best-effort：失败只告警，不阻断链。
-func (e *flowEngine) recordChainResume(sess *model.Session, st *chainRunState, path, ref string, rep *protocol.Report) {
-	if st.resumeRow == nil || rep == nil {
+func (e *flowEngine) recordChainResume(sess *model.Session, st *contract.ChainRunState, path, ref string, rep *protocol.Report) {
+	if st.ResumeRow == nil || rep == nil {
 		return
 	}
 	raw, err := json.Marshal(rep)
 	if err != nil {
 		return
 	}
-	nodes := repo.ChainResumeNodes(st.resumeRow)
+	nodes := repo.ChainResumeNodes(st.ResumeRow)
 	kept := nodes[:0]
 	for _, n := range nodes {
 		if n.Path != path {
@@ -123,8 +124,8 @@ func (e *flowEngine) recordChainResume(sess *model.Session, st *chainRunState, p
 		}
 	}
 	kept = append(kept, repo.ChainResumeNode{Path: path, Ref: ref, Report: string(raw)})
-	repo.SetChainResumeNodes(st.resumeRow, kept)
-	if err := repo.SaveChainResume(context.Background(), e.c.d().DB, st.resumeRow); err != nil {
+	repo.SetChainResumeNodes(st.ResumeRow, kept)
+	if err := repo.SaveChainResume(context.Background(), e.c.d().DB, st.ResumeRow); err != nil {
 		e.c.logWarn("session=%s 链续跑进度落库失败（节点 %s）: %v", sess.SessionID, path, err)
 	}
 }

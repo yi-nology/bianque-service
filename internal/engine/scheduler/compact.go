@@ -172,12 +172,12 @@ func (cx *compactor) compactSummaryStep(ctx context.Context, sess *model.Session
 			b.WriteString("\n- " + f)
 		}
 	}
-	step, rep, err := cx.flow().runAgentStep(ctx, sess, nil, 1, "ops-scheduler", JudgeSlug, "readonly", b.String(), 1, nil)
+	step, rep, err := cx.flow().RunAgentStep(ctx, sess, nil, 1, "ops-scheduler", JudgeSlug, "readonly", b.String(), 1, nil)
 	_ = step // 环节留痕已落库；降级判定走报告结构标记（step.Status 不随 DB 迁移回写内存值）
 	if err != nil || rep == nil {
 		return "", err
 	}
-	// LLM 失败在 runAgentStep 内降级为占位报告（err==nil 返回）——占位文本不采信当摘要
+	// LLM 失败在 RunAgentStep 内降级为占位报告（err==nil 返回）——占位文本不采信当摘要
 	//（deny-by-default：失败的产出不可信），按失败计入熔断。
 	if isPlaceholder(*rep) || strings.TrimSpace(rep.Summary) == "" {
 		return "", fmt.Errorf("压缩环节降级（%s），摘要不采信", degradedMark)

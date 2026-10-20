@@ -37,9 +37,6 @@ var (
 		".j2": true, ".tf": true, ".hpp": true, ".h": true, ".c": true, ".cpp": true,
 		".java": true, ".rb": true, ".php": true, ".rs": true, ".pem": true, ".crt": true,
 	}
-	imageExts = map[string]bool{
-		".png": true, ".jpg": true, ".jpeg": true, ".gif": true, ".webp": true, ".bmp": true,
-	}
 	// unsafeNameRe 文件名里的路径分隔/控制字符兜底（含 Windows 盘符与 ..）。
 	unsafeNameRe = regexp.MustCompile(`[\\/]+|\.\.+|[\x00-\x1f]`)
 )

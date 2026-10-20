@@ -18,14 +18,14 @@ import (
 // 依赖方向单向（flowEngine → flowCore），不成环；方法均为包内小写，
 // 实现方只能是本包 Scheduler，外部无法伪造——这保证拆出去的编排面不会被外部乱接。
 //
-// 同一结构里已天然分两层：**通用环节执行机制**（runAgentStep / openFlowStep /
+// 同一结构里已天然分两层：**通用环节执行机制**（RunAgentStep / openFlowStep /
 // fanoutReports / execChainSteps / startChainStep …）与**宿主编排图**
 // （faultChain / patrolFlow / healthcheckFlow / runPackChain）。前者是继续下沉
 // harness 的目标，后者留在宿主——分层在代码里已经可见。
 type flowCore interface {
 	adjudicate() *adjudicator
 	d() *Deps
-	dispatch() *dispatcher
+	Dispatcher() contract.Dispatcher
 	execTimeout() time.Duration
 	logWarn(format string, args ...any)
 	logf(format string, args ...any)

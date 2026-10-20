@@ -48,3 +48,9 @@ type ChainRunState struct {
 
 // NextSeq 节点序号自增（链内序号单源）。
 func (st *ChainRunState) NextSeq() int { st.Seq++; return st.Seq }
+
+// Append 追加一份产出报告（并记为最近一份）——链内 artifacts 的唯一写入口。
+func (st *ChainRunState) Append(rep *protocol.Report) {
+	st.Chain = append(st.Chain, *rep)
+	st.Last = rep
+}

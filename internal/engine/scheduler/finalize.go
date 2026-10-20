@@ -50,7 +50,7 @@ func (s *Scheduler) finalize() *finalizer {
 func (f *finalizer) finalizeTaskError(ctx context.Context, db *gorm.DB, sess *model.Session, err error) (string, error) {
 	switch {
 	case context.Cause(ctx) == ErrSteered && len(f.queue().QueuedInputs(ctx, sess.SessionID)) > 0:
-		// 接管：不落终态——写环节摘要后回 created，dispatcher 认领即以接管消息开新一轮
+		// 接管：不落终态——写环节摘要后回 created，contract.Dispatcher 认领即以接管消息开新一轮
 		//（与自动续跑同一管线；迁移只由本协程执行，无双跑窗口）。detached ctx：编排
 		// ctx 已取消，GORM 会直接中止查询。迁移零行 = 他路已接手：不再写任何东西。
 		dctx, dcancel := detachedCtx()
@@ -153,7 +153,7 @@ func (f *finalizer) finalizeTaskSuccess(ctx context.Context, db *gorm.DB, sess *
 	if errors.Is(context.Cause(ctx), ErrSessionDeadline) {
 		return f.finalizeTimedOut(dctx, db, sess, final)
 	}
-	// 编排期间有新注入（排队条目）：本轮报告落库后不落终态，回到 created 让 dispatcher
+	// 编排期间有新注入（排队条目）：本轮报告落库后不落终态，回到 created 让 contract.Dispatcher
 	// 认领续跑下一轮（历史经 dialogueHistory 进入下一轮 LLM 面）。仅成功路径自动续跑——
 	// 失败路径按 RetryQueuedOnFailure 配置裁决（缺省关：落 failed + 排队明示结算，避免
 	// 坏场景无限重跑）。接管注入若恰在本读取之前落地（接管不迁移状态，只入队 + 取消

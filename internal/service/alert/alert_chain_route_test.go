@@ -145,10 +145,3 @@ func TestAlertRouteTeamScope(t *testing.T) {
 	}
 	_ = teamRoute
 }
-
-// repo_ListAlertRoutes 测试本地薄包装（避免测试文件直接依赖 repo 包名冲突）。
-func repo_ListAlertRoutes(db *gorm.DB) ([]model.AlertRoute, error) {
-	rows := make([]model.AlertRoute, 0, 8)
-	err := db.WithContext(context.Background()).Order("id").Find(&rows).Error
-	return rows, err
-}

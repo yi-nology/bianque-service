@@ -33,7 +33,7 @@ import (
 // dispatch() / generalist() / pub() / targetResolver() 四个子结构访问器。
 type clarifyCore interface {
 	d() *Deps
-	dispatch() *dispatcher
+	Dispatcher() contract.Dispatcher
 	generalist() *generalist
 	logf(format string, args ...any)
 	Publisher() contract.Publisher
@@ -115,7 +115,7 @@ func (cl *clarifier) routeInput(ctx context.Context, db *gorm.DB, sess *model.Se
 		// 粘性锚点回写（专家粘性会话）：真专家落点绑定/改绑；self/websearch 清空；
 		// clarify 反问轮不动（下一轮消解后按落点回写——updatePinned 统一裁决）。
 		// 首轮自动粘由此生效：存量会话首轮路由出专家落点后即获得锚点。
-		cl.dispatch().updatePinned(ctx, db, sess, dec)
+		cl.Dispatcher().UpdatePinned(ctx, db, sess, dec)
 		// 待确认卡数据落库（批次一百三十八）：反问轮持久化问题+结构化选项（前端渲染
 		// 可点选卡片），消解/逃逸/正常路由轮清除——卡片状态与路由决策单源同轮。
 		if dec.Action == "clarify" && dec.Question != "" {
@@ -193,7 +193,7 @@ func (cl *clarifier) routeInput(ctx context.Context, db *gorm.DB, sess *model.Se
 			}
 			// 调度上下文结构段（阶段一·交接载荷结构化）：槽位证据/目标端点随链下发，
 			// 下游专家不再只见拼接文本（专家调度设计 2026-09-24）。
-			if note := dispatchContextNote(sess, dec); note != "" {
+			if note := contract.DispatchContextNote(sess, dec); note != "" {
 				flowInput += "\n\n" + note
 			}
 			// 评估模式声明（批次一百八十三 双轨·运维轨轻形态）：task_nature=assess 且
@@ -215,7 +215,7 @@ func (cl *clarifier) resolveClarifyPending(ctx context.Context, db *gorm.DB, ses
 	ps := ParsePendingState(sess.PendingClarify)
 	switch ps.Kind {
 	case pendingTerm:
-		dec = cl.dispatch().classifyFor(ctx, sess, input, history)
+		dec = cl.Dispatcher().ClassifyFor(ctx, sess, input, history)
 		var entry *agents.TermEntry
 		if reg := cl.d().Reg; reg != nil {
 			entry, _ = termEntryByWord(reg.Routing(), ps.Word)
@@ -244,7 +244,7 @@ func (cl *clarifier) resolveClarifyPending(ctx context.Context, db *gorm.DB, ses
 		}
 	case pendingDone:
 		suppress = ps.Word
-		dec = cl.dispatch().classifyFor(ctx, sess, input, history)
+		dec = cl.Dispatcher().ClassifyFor(ctx, sess, input, history)
 		// 抑制态生命周期：输入仍命中被抑制词条 → 持续抑制（一次性清空会让隔轮
 		// 追问陷入奇偶循环）；不再命中（换话题/表述已具体）→ 解除，恢复正常反问资格。
 		// 用 KeywordHit 判命中（实弹审计）：normalizeTerms 首命中≠被抑制词——
@@ -262,7 +262,7 @@ func (cl *clarifier) resolveClarifyPending(ctx context.Context, db *gorm.DB, ses
 		step := cl.targetResolver().ResolveTargetStep(ctx, db, sess, ps.Stage, input, strings.ToLower(input), ps.Orig, ps.Plan)
 		switch {
 		case step.Resolved:
-			dec = cl.dispatch().classifyFor(ctx, sess, input, history)
+			dec = cl.Dispatcher().ClassifyFor(ctx, sess, input, history)
 			// 恢复条件含语义层豁免（2026-10-04 假 embedding 事件）：回答文本的弱相似度
 			// 命中（Source=semantic）不构成「答案自带有效路由」——否则重选路丢掉挂起前
 			// 的硬规则/词面决策点（负载执行修复→rootcause 单步直派实弹）。
@@ -292,7 +292,7 @@ func (cl *clarifier) resolveClarifyPending(ctx context.Context, db *gorm.DB, ses
 				cl.logf("session=%s 目标待确认位清除失败: %v", sess.SessionID, err)
 			}
 			sess.TargetPending = false
-			dec = cl.dispatch().classifyFor(ctx, sess, input, history)
+			dec = cl.Dispatcher().ClassifyFor(ctx, sess, input, history)
 			// 逃逸轮软衔接（批次二百三十七）：被打断的 none-scope 决策点（原路由是
 			// target_scope=none 的外部系统专家——其反问本不该发生，逃逸多因用户答非
 			// 所问续问同诉求，sess-1008-35amhsvk：查数请求被反问拦后，「给我个汇报」
@@ -334,11 +334,11 @@ func (cl *clarifier) resolveClarifyPending(ctx context.Context, db *gorm.DB, ses
 				}
 			}
 		} else {
-			dec = cl.dispatch().classifyFor(ctx, sess, input, history)
+			dec = cl.Dispatcher().ClassifyFor(ctx, sess, input, history)
 		}
 		pending = ""
 	default:
-		dec = cl.dispatch().classifyFor(ctx, sess, input, history)
+		dec = cl.Dispatcher().ClassifyFor(ctx, sess, input, history)
 	}
 	return dec, pending, suppress
 }

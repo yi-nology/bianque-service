@@ -23,6 +23,7 @@ import (
 	"github.com/oekit/bootstrap"
 	"github.com/oekit/logx"
 	"github.com/oekit/timertask"
+	tredis "github.com/oekit/timertask/redis"
 	"github.com/redis/go-redis/v9"
 	"gorm.io/gorm"
 
@@ -359,7 +360,7 @@ func setupAutomationAndAlerts(cfg *conf.Config, app *bootstrap.App, db *gorm.DB,
 	if cfg.Mode == "cluster" {
 		rdb := redis.NewUniversalClient(&redis.UniversalOptions{Addrs: []string{cfg.Redis.Addr}})
 		app.AddResource("automation-redis", func(ctx context.Context) error { _ = rdb.Close(); return nil })
-		autoSvc.SetBackend(timertask.NewRedisBackend("bianque.auto", rdb, autoSvc.HandleFire,
+		autoSvc.SetBackend(tredis.NewRedisBackend("bianque.auto", rdb, autoSvc.HandleFire,
 			timertask.WithOnFailure(onAutoFailure)))
 		log.Infof("自动化调度已启用（集群定时器）: redis=%s", logredact.Redact(cfg.Redis.Addr))
 	} else {

@@ -574,7 +574,7 @@ func TestMultiTurnQueueAndAutoContinue(t *testing.T) {
 		t.Fatal("本轮报告应已落库（续跑不丢上一轮结论）")
 	}
 
-	// 第二轮（dispatcher 视角）：消费排队输入，历史对话进入专家 prompt，正常收敛。
+	// 第二轮（contract.Dispatcher 视角）：消费排队输入，历史对话进入专家 prompt，正常收敛。
 	row, _ = repo.GetSession(context.Background(), f.db, sess.SessionID)
 	status2, err := sched.HandleTask(context.Background(), row)
 	if err != nil || status2 != "succeeded" {
@@ -968,7 +968,7 @@ func TestSteerDuringAgentRun(t *testing.T) {
 		t.Fatalf("终局事件应带 steered+continued: %s", fin.Payload)
 	}
 
-	// 第二轮（dispatcher 视角）：消费接管消息，摘要进「上一轮系统结论」槽。
+	// 第二轮（contract.Dispatcher 视角）：消费接管消息，摘要进「上一轮系统结论」槽。
 	// 放行模型桩（closed channel 对后续调用直通）——第二轮是全新 ctx 的正常编排。
 	close(gm.release)
 	row, _ = repo.GetSession(context.Background(), f.db, sess.SessionID)

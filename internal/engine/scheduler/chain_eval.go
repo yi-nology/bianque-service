@@ -4,6 +4,7 @@ package scheduler
 
 import (
 	"encoding/json"
+	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
 	"strings"
 
 	"github.com/oagentkit/textx/textutil"
@@ -94,17 +95,17 @@ func chainStringList(v any) []string {
 // chainRender 模板渲染：{{input}}/{{host}}/{{summary}}/{{followups}}
 // （summary=最近报告摘要；followups=最近报告的待跟进单行，结构化优先回退 needs_followup；
 // 无则空串）。
-func chainRender(tpl string, st *chainRunState, host string) string {
+func chainRender(tpl string, st *contract.ChainRunState, host string) string {
 	r := strings.NewReplacer(
-		"{{input}}", st.input,
+		"{{input}}", st.Input,
 		"{{host}}", host,
-		"{{summary}}", summaryOf(st.last),
-		"{{followups}}", followupsOf(st.last),
+		"{{summary}}", summaryOf(st.Last),
+		"{{followups}}", followupsOf(st.Last),
 	)
 	return r.Replace(tpl)
 }
 
-func chainRenderValue(v any, st *chainRunState, host string) any {
+func chainRenderValue(v any, st *contract.ChainRunState, host string) any {
 	if s, ok := v.(string); ok {
 		return chainRender(s, st, host)
 	}
@@ -156,24 +157,11 @@ func chainNodeLabel(node agents.ChainStep) string {
 	}
 }
 
-func chainNodeTypeOf(node agents.ChainStep) string {
-	switch agents.ChainStepType(node) {
-	case "approval":
-		return "approval"
-	case "notify":
-		return "notify"
-	case "execute":
-		return "execute"
-	default:
-		return "readonly"
-	}
-}
-
 // resumeReplay 断点续跑复用（批次三十八）：path+ref 双重比对命中 → 直接采信上一轮
 // 报告回放（不建环节行不烧 LLM），画布以 reused 标记留痕；agent/tool 双节点共用。
 // 返回 false = 无可复用报告（照常执行）。
-func (v *verifier) resumeReplay(sess *model.Session, st *chainRunState, path, ref, nodeType string) bool {
-	n, ok := st.resume[path]
+func (v *verifier) resumeReplay(sess *model.Session, st *contract.ChainRunState, path, ref, nodeType string) bool {
+	n, ok := st.Resume[path]
 	if !ok || n.Ref != ref {
 		return false
 	}
@@ -181,7 +169,7 @@ func (v *verifier) resumeReplay(sess *model.Session, st *chainRunState, path, re
 	if err := json.Unmarshal([]byte(n.Report), &rep); err != nil {
 		return false
 	}
-	st.append(&rep)
+	st.Append(&rep)
 	v.flow().pubChainNode(sess, st, path, nodeType, "succeeded", map[string]any{"reused": true})
 	metrics.ObserveChainNode(nodeType, "reused")
 	return true

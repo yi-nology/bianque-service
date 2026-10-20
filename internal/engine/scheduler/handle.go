@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
 	"strings"
 	"time"
 
@@ -53,7 +52,7 @@ func (s *Scheduler) HandleTask(ctx context.Context, sess *model.Session) (finalS
 
 	db := s.d().DB
 
-	// 认领迁移：零行 = 已被他路接手（dispatcher 与创建方双跑守卫——迁移结果此前被丢弃，
+	// 认领迁移：零行 = 已被他路接手（contract.Dispatcher 与创建方双跑守卫——迁移结果此前被丢弃，
 	// 同一会话可能并发产出两套环节/审批单）或已被取消。未接手者不产出任何环节与事件。
 	started, err := repo.UpdateSessionStatus(ctx, db, sess.SessionID, model.SessionCreated, model.SessionRunning)
 	if err != nil {
@@ -210,7 +209,7 @@ func (s *Scheduler) HandleTask(ctx context.Context, sess *model.Session) (finalS
 // （websearch 或引导降级）、其余已注册目标单 agent 直派（allow 边已在路由表启动校验期保证）。
 func (s *Scheduler) dispatchFlow(ctx context.Context, db *gorm.DB, sess *model.Session, input, flowInput string, dec Decision) (*protocol.Report, error) {
 	// 单环节上限按派发目标动态解析（批次一百八十）：内置重链缺省 → conf 覆盖 →
-	// deep 档 ×2，经 ctx 线程到全部环节调用（runAgentStep/收敛文案同源读取）。
+	// deep 档 ×2，经 ctx 线程到全部环节调用（RunAgentStep/收敛文案同源读取）。
 	ctx = withStepTimeout(ctx, resolveStepTimeout(s.d(), sess, dec.Target))
 	switch {
 	case dec.Action == "clarify": // 消歧失败：反问用户，不做臆测派发；关键词挂起到会话供下一轮确定性衔接
@@ -310,7 +309,7 @@ func (s *Scheduler) dispatchFlow(ctx context.Context, db *gorm.DB, sess *model.S
 		// 撑「影响范围/风险与回退」诊断腔（215 实弹 sess-1008-35amhsvk：查数请求的收口
 		// 是一份取数缺口诊断报告）。设档在调用位不在流内——simpleAgentFlow 同时服务
 		// ask-ops/security 等真实采集专家，那些保持诊断大纲零漂移。
-		if final != nil && s.dispatch().toolingDispatch(dec.Target) {
+		if final != nil && s.Dispatcher().ToolingDispatch(dec.Target) {
 			final.Profile = protocol.ProfileAnswer
 		}
 		// 直派审批提请（批次一百七十七/一百七十八）：approval_subject 专家的
@@ -321,7 +320,6 @@ func (s *Scheduler) dispatchFlow(ctx context.Context, db *gorm.DB, sess *model.S
 }
 
 // routeGroupTooling 工具域组名（_shared/agents.yaml route_groups 词表成员）。
-const routeGroupTooling = contract.RouteGroupTooling
 
 // toolingDispatch 直派落点是否为数据消费型工具域专家（批次二百三十二）：工作对象是
 // 外部系统数据面（禅道/GitLab-CI/报告组装/脚本/终端助手）而非主机/集群故障的专家，

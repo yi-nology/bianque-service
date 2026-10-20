@@ -49,7 +49,7 @@ func TestUpdatePinned(t *testing.T) {
 				Update("pinned_expert", pinned).Error; err != nil {
 				t.Fatal(err)
 			}
-			s.dispatch().updatePinned(ctx, db, sess, tc.dec)
+			s.Dispatcher().UpdatePinned(ctx, db, sess, tc.dec)
 			var got model.Session
 			if err := db.Where("session_id = ?", "s1").First(&got).Error; err != nil {
 				t.Fatal(err)

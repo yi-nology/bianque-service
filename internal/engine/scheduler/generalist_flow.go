@@ -27,7 +27,7 @@ import (
 // logf() / planAndApprove() / pub()。
 type generalistCore interface {
 	d() *Deps
-	dispatch() *dispatcher
+	Dispatcher() contract.Dispatcher
 	flow() *flowEngine
 	logf(format string, args ...any)
 	plan() *planner
@@ -94,8 +94,8 @@ func (g *generalist) generalistFlow(ctx context.Context, sess *model.Session, in
 			}
 			g.logf("session=%s 交接确认无评估底稿，回落顾问追问", sess.SessionID)
 		}
-		_, final, err := g.flow().runAgentStep(ctx, sess, &evalID, 1, "ops-scheduler",
-			TargetGeneralist, "readonly", flowInput, 2, nil, withStepLabel("追问直答"))
+		_, final, err := g.flow().RunAgentStep(ctx, sess, &evalID, 1, "ops-scheduler",
+			TargetGeneralist, "readonly", flowInput, 2, nil, contract.WithStepLabel("追问直答"))
 		if err != nil || final == nil {
 			return nil, fmt.Errorf("通用顾问追问环节失败: %w", err)
 		}
@@ -125,9 +125,9 @@ func (g *generalist) generalistFlow(ctx context.Context, sess *model.Session, in
 
 	// 综合环节：三路勘探报告接力；综合失败不空手——确定性聚合降级收口（与故障链
 	// Aggregate 同哲学：勘探产出是真实采集，不因综合失败丢弃）。
-	_, final, err := g.flow().runAgentStep(ctx, sess, &evalID, len(enabled)+1, "ops-scheduler",
+	_, final, err := g.flow().RunAgentStep(ctx, sess, &evalID, len(enabled)+1, "ops-scheduler",
 		TargetGeneralist, "readonly", assessSynthesisInstruction(flowInput, len(results), g.d().GeneralistIterativeExplore), 2, results,
-		withStepLabel("综合评估"))
+		contract.WithStepLabel("综合评估"))
 	if err != nil || final == nil {
 		agg, _ := Aggregate(TargetGeneralist, results)
 		agg.Symptom = "检测对象：无（通用咨询/评估，不涉及主机）。" + input
@@ -152,9 +152,9 @@ func (g *generalist) generalistFlow(ctx context.Context, sess *model.Session, in
 			g.generalistMaxExploreRounds(), gapAspects(gaps))
 		more := g.flow().fanoutReports(ctx, sess, &evalID, "ops-scheduler", gapLenses(gaps, flowInput))
 		results = append(results, more...)
-		_, next, rerr := g.flow().runAgentStep(ctx, sess, &evalID, len(enabled)+len(results)+rounds, "ops-scheduler",
+		_, next, rerr := g.flow().RunAgentStep(ctx, sess, &evalID, len(enabled)+len(results)+rounds, "ops-scheduler",
 			TargetGeneralist, "readonly", assessSynthesisInstruction(flowInput, len(results), true), 2, results,
-			withStepLabel(fmt.Sprintf("综合评估·续轮%d", rounds)))
+			contract.WithStepLabel(fmt.Sprintf("综合评估·续轮%d", rounds)))
 		if rerr != nil || next == nil {
 			g.logf("session=%s 续轮综合失败，保留上一轮综合报告收口", sess.SessionID)
 			break
@@ -242,7 +242,7 @@ func (g *generalist) assessModeNote(dec Decision) string {
 	case "", TargetSelf, TargetGeneralist, TargetWebSearch, TargetHealthcheck, TargetFault, TargetPatrol:
 		return ""
 	}
-	if g.dispatch().isChainAnchor(dec.Target) {
+	if g.Dispatcher().IsChainAnchor(dec.Target) {
 		return ""
 	}
 	if g.d().Reg != nil {

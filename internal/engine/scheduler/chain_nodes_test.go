@@ -4,6 +4,7 @@ package scheduler
 // 模板渲染。节点执行的集成行为（分支走向/闸门等待）由 e2e 链模板段覆盖。
 
 import (
+	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
 	"testing"
 
 	"git.enjoye.top/enjoydream/bianque/internal/agents"
@@ -59,8 +60,8 @@ func TestSplitChainToolRef(t *testing.T) {
 }
 
 func TestChainRender(t *testing.T) {
-	st := &chainRunState{input: "查磁盘", chainSlug: "workflow/custom/a"}
-	st.last = &protocol.Report{Summary: "占用 95%"}
+	st := &contract.ChainRunState{Input: "查磁盘", ChainSlug: "workflow/custom/a"}
+	st.Last = &protocol.Report{Summary: "占用 95%"}
 	got := chainRender("主机 {{host}} 输入 {{input}} 摘要 {{summary}}", st, "h1")
 	if got != "主机 h1 输入 查磁盘 摘要 占用 95%" {
 		t.Fatalf("渲染失真: %q", got)
@@ -73,16 +74,16 @@ func TestChainRender(t *testing.T) {
 // TestChainRenderFollowups {{followups}} 模板变量（批次一百二十七）：结构化接力指令
 // 优先、回退 needs_followup、无报告为空。
 func TestChainRenderFollowups(t *testing.T) {
-	st := &chainRunState{input: "查磁盘", chainSlug: "workflow/custom/a"}
-	st.last = &protocol.Report{Followups: []protocol.Followup{{By: "workflow/x", What: "重跑链"}}}
+	st := &contract.ChainRunState{Input: "查磁盘", ChainSlug: "workflow/custom/a"}
+	st.Last = &protocol.Report{Followups: []protocol.Followup{{By: "workflow/x", What: "重跑链"}}}
 	if got := chainRender("待办：{{followups}}", st, "h"); got != "待办：workflow/x: 重跑链" {
 		t.Fatalf("结构化 followups 渲染失真: %q", got)
 	}
-	st.last = &protocol.Report{NeedsFollowup: protocol.StringList{"旧字符串"}}
+	st.Last = &protocol.Report{NeedsFollowup: protocol.StringList{"旧字符串"}}
 	if got := chainRender("待办：{{followups}}", st, "h"); got != "待办：旧字符串" {
 		t.Fatalf("回退 needs_followup 失真: %q", got)
 	}
-	st.last = nil
+	st.Last = nil
 	if got := chainRender("待办：{{followups}}", st, "h"); got != "待办：" {
 		t.Fatalf("无报告应为空: %q", got)
 	}
@@ -109,7 +110,7 @@ func TestChainLowestUnknownAsLowest(t *testing.T) {
 // （与并行分支/execute/approval 同一语义；此前主干传空串——2026-09-21 审计修复）。
 // 这里只验渲染取值口径：chainRender 的 host 实参在 execChainSteps 内为 sess.Host。
 func TestExecChainStepsHostRender(t *testing.T) {
-	st := &chainRunState{input: "磁盘告警", chainSlug: "workflow/custom/a"}
+	st := &contract.ChainRunState{Input: "磁盘告警", ChainSlug: "workflow/custom/a"}
 	got := chainRender("检查 {{host}} 的 {{input}}", st, "kylin-39")
 	if got != "检查 kylin-39 的 磁盘告警" {
 		t.Fatalf("主干 host 渲染失真: %q", got)

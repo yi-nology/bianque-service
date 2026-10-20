@@ -49,7 +49,10 @@ func newImChannelSvc(t *testing.T) (*ImSvc, *gorm.DB) {
 
 func TestImChannelCRUDAndAudit(t *testing.T) {
 	svc, db := newImChannelSvc(t)
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	// 预算 30s（原 5s）：本组用例是 sqlite 支撑的 DB 用例，-race 下全量并行
+	// 单例可跑 12s+（实测 make race 全量时 5s 预算被打穿 → 用例假红；
+	// 单独跑必绿）。预算是**兜挂死**的，不是断言时序的——给足 race 插桩开销。
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	admin := identity.Viewer{Identity: "tester", Role: bianqueauth.RoleAdmin}
 	if _, err := svc.creds.Create(ctx, "lark", "lk1", map[string]string{"app_id": "a", "app_secret": "s"}, nil, "", "", ""); err != nil {
@@ -122,7 +125,10 @@ func TestImChannelCRUDAndAudit(t *testing.T) {
 
 func TestImChannelDesiredSpecsFollowsEnabled(t *testing.T) {
 	svc, _ := newImChannelSvc(t)
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	// 预算 30s（原 5s）：本组用例是 sqlite 支撑的 DB 用例，-race 下全量并行
+	// 单例可跑 12s+（实测 make race 全量时 5s 预算被打穿 → 用例假红；
+	// 单独跑必绿）。预算是**兜挂死**的，不是断言时序的——给足 race 插桩开销。
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	admin := identity.Viewer{Identity: "tester", Role: bianqueauth.RoleAdmin}
 	if _, err := svc.creds.Create(ctx, "lark", "lk1", map[string]string{"app_id": "a", "app_secret": "s"}, nil, "", "", ""); err != nil {
@@ -160,7 +166,10 @@ func TestImChannelDesiredSpecsFollowsEnabled(t *testing.T) {
 // 他队不可见不可改、凭证可见约束、期望集穿 TeamID。
 func TestImChannelTeamScope(t *testing.T) {
 	svc, db := newImChannelSvc(t)
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	// 预算 30s（原 5s）：本组用例是 sqlite 支撑的 DB 用例，-race 下全量并行
+	// 单例可跑 12s+（实测 make race 全量时 5s 预算被打穿 → 用例假红；
+	// 单独跑必绿）。预算是**兜挂死**的，不是断言时序的——给足 race 插桩开销。
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	admin := identity.Viewer{Identity: "boss", Role: bianqueauth.RoleAdmin}
 	member := identity.Viewer{Identity: "alice", Role: bianqueauth.RoleUser}

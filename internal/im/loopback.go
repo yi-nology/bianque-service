@@ -25,7 +25,6 @@ type LoopbackChannel struct {
 	outbox   []OutboundItem
 	injectCh chan InboundMessage
 	stop     chan struct{}
-	once     sync.Once
 }
 
 // NewLoopback 构造（id 建议 "loopback"）。

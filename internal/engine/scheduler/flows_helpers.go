@@ -100,14 +100,14 @@ func (e *flowEngine) openFlowStep(ctx context.Context, sess *model.Session, slug
 }
 
 // fanoutReports 并行扇出子环节（按 index 写结果免锁的骨架单源 syncx.FanIn），
-// 返回各子报告。子环节 label（fanoutChild.label）经 stepOpt 下发 step_started。
+// 返回各子报告。子环节 label（fanoutChild.label）经 contract.StepOpt 下发 step_started。
 func (e *flowEngine) fanoutReports(ctx context.Context, sess *model.Session, stepID *uint64,
 	parentSlug string, children []fanoutChild) []protocol.Report {
 	return syncx.FanIn(len(children), func(i int) protocol.Report {
 		c := children[i]
-		var opts []stepOpt
+		var opts []contract.StepOpt
 		if c.label != "" {
-			opts = append(opts, withStepLabel(c.label))
+			opts = append(opts, contract.WithStepLabel(c.label))
 		}
 		return *e.runFanoutChild(ctx, sess, stepID, i+1,
 			parentSlug, c.slug, "readonly", c.instruction, 2, opts...)
@@ -241,7 +241,7 @@ func (e *flowEngine) explainInvolvedDomains(ctx context.Context, sess *model.Ses
 func (e *flowEngine) finalizeStepReport(ctx context.Context, sess *model.Session, stepID uint64,
 	agentSlug string, report *protocol.Report, validated map[string]any) {
 	// 收尾写与已发布事件不得矛盾（steps.go 环节终态 wctx 同款防御，批次二百一十五）：
-	// 中断路径（用户取消等）runAgentStep 返回占位报告 err=nil，流程照常走到这里——但
+	// 中断路径（用户取消等）RunAgentStep 返回占位报告 err=nil，流程照常走到这里——但
 	// 编排 ctx 已取消，TransitionStep/SetStepReport 用原 ctx 直接 GORM 0 行静默，而
 	// step_finished/validated 事件照发（sess-1007-xc3h88ps 实弹：母环节行永久 running，
 	// 与「已完成」事件矛盾）。ctx 已死换 detached ctx；存活保持原 ctx 不弃取消传播。

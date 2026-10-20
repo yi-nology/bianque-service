@@ -7,9 +7,6 @@ package automation
 
 import (
 	"context"
-	"fmt"
-	"github.com/glebarez/sqlite"
-	gorm "gorm.io/gorm"
 	"strings"
 	"testing"
 	"time"
@@ -110,32 +107,4 @@ func TestManualHookDoesNotShadowAutomation(t *testing.T) {
 	if autoPushed != 1 || manualPushed != 0 {
 		t.Fatalf("自动化会话应走 outcomeHook（auto=%d manual=%d）", autoPushed, manualPushed)
 	}
-}
-
-func newAutoFixture(t *testing.T) *AutoFixture {
-	t.Helper()
-	db, err := gorm.Open(sqlite.Open(":memory:"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := db.AutoMigrate(&model.Automation{}, &model.AutomationRun{}, &model.Event{}, &model.Session{}); err != nil {
-		t.Fatal(err)
-	}
-	f := &AutoFixture{db: db}
-	svc := NewAutomationSvc(db, nil, nil, nil)
-	svc.sessionCreator = func(_ context.Context, _, input, _, _, _, _, _ string) (*model.Session, error) {
-		f.mu.Lock()
-		fail := f.sessFail
-		f.mu.Unlock()
-		if fail != nil {
-			return nil, fail
-		}
-		f.mu.Lock()
-		f.fired = append(f.fired, input)
-		f.mu.Unlock()
-		return &model.Session{SessionID: fmt.Sprintf("sess-%d", len(f.fired)), CaseID: "case-x", Status: "created"}, nil
-	}
-	svc.SetBackend(&fakeQueue{f})
-	f.svc = svc
-	return f
 }

@@ -45,7 +45,7 @@ func (r *Runner) emitSpawn(ctx context.Context, sessionID, target, mode, typ, le
 	}
 	payload := map[string]any{
 		"spawn_id": spawnID,
-		"caller":   spawnCallerFromCtx(ctx),
+		"caller":   mcpclient.StringFromCtx(ctx, mcpclient.MetaCaller),
 		"target":   target,
 		"mode":     mode,
 	}
@@ -128,15 +128,3 @@ func (r *Runner) runSpawned(ctx context.Context, sessionID, slug, mode, instruct
 // spawnDetailBudget 派工指令/勘探命题进事件的截断预算（人读卡片够一屏即可，防大字段
 // 入 payload 表）。
 const spawnDetailBudget = 160
-
-// spawnCallerFromCtx 请求侧 ctx 读调用方 slug（同 tools/metaCaller 路径；无值=空串）。
-func spawnCallerFromCtx(ctx context.Context) string {
-	meta := mcpclient.RequestMetaFromCtx(ctx)
-	if meta == nil {
-		return ""
-	}
-	if v, ok := meta[mcpclient.MetaCaller].(string); ok {
-		return v
-	}
-	return ""
-}

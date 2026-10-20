@@ -110,15 +110,6 @@ func (s *ChainSvc) SetToolInvoker(fn func(ctx context.Context, server, name, arg
 	s.toolInvoker = fn
 }
 
-// splitToolRef "server.tool" → (server, tool)（首个点分段；与链执行器同法）。
-func splitToolRef(ref string) (string, string, bool) {
-	i := strings.Index(ref, ".")
-	if i <= 0 || i == len(ref)-1 {
-		return "", "", false
-	}
-	return ref[:i], ref[i+1:], true
-}
-
 // blockingProbs 过滤 ⚠ 前缀的建议级问题（工具面是运行时动态拉取面：server 未装配/
 // 页面临时禁用不应阻断保存与启用；硬问题照旧阻断）。
 func blockingProbs(probs []string) []string {
@@ -137,7 +128,7 @@ func (s *ChainSvc) ToolProbe(ctx context.Context, toolRef, argsJSON, host, by st
 	if s.toolInvoker == nil {
 		return "", ekiterrors.NewBadRequestError("试调未装配（MCP 面不可用）")
 	}
-	server, name, ok := splitToolRef(strings.TrimSpace(toolRef))
+	server, name, ok := agents.SplitChainToolRef(strings.TrimSpace(toolRef))
 	if !ok {
 		return "", ekiterrors.NewBadRequestError("工具引用非法（须 server.tool 形式）: " + toolRef)
 	}
@@ -568,7 +559,7 @@ func (s *ChainSvc) ValidateSpec(slug string, specYAML []byte) (*agents.ChainDef,
 				return
 			}
 			seen[st.Tool] = true
-			if server, name, ok := splitToolRef(st.Tool); !ok {
+			if server, name, ok := agents.SplitChainToolRef(st.Tool); !ok {
 				// 引用形态非法是硬问题（与运行期同判）
 				probs = append(probs, "tool 节点引用非法（须 server.tool 形式）: "+st.Tool)
 			} else if !s.toolExists(server, name) {

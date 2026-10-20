@@ -49,11 +49,11 @@ func TestEvalChainWhen(t *testing.T) {
 }
 
 func TestSplitChainToolRef(t *testing.T) {
-	if s, n, ok := splitChainToolRef("ask-ops.get_performance_snapshot"); !ok || s != "ask-ops" || n != "get_performance_snapshot" {
+	if s, n, ok := agents.SplitChainToolRef("ask-ops.get_performance_snapshot"); !ok || s != "ask-ops" || n != "get_performance_snapshot" {
 		t.Fatalf("合法引用解析失败: %s %s %v", s, n, ok)
 	}
 	for _, bad := range []string{"", ".tool", "server.", "nodot"} {
-		if _, _, ok := splitChainToolRef(bad); ok {
+		if _, _, ok := agents.SplitChainToolRef(bad); ok {
 			t.Errorf("%q 应非法", bad)
 		}
 	}

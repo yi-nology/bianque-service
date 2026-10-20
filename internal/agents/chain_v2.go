@@ -257,3 +257,18 @@ func MergeChainDefs(pack, custom map[string]*ChainDef) map[string]*ChainDef {
 	}
 	return out
 }
+
+// SplitChainToolRef "server.tool" → (server, tool)；取**首个点**分段——
+// conf mcp.servers 键与工具真名的现有命名下，工具真名不含点。
+//
+// 为什么在 agents 包（链编目域）：链的 tool 节点用 "server.tool" 引用工具，
+// **控制台侧（编辑器「试调」按钮，service/chain）与执行侧（engine 的链执行器）
+// 都要解析它**——此前两份实现分处服务层与引擎层，改格式要改两处，
+// 漏一处即「编辑器能试调、执行器却找不到工具」。
+func SplitChainToolRef(ref string) (server, name string, ok bool) {
+	i := strings.Index(ref, ".")
+	if i <= 0 || i == len(ref)-1 {
+		return "", "", false
+	}
+	return ref[:i], ref[i+1:], true
+}

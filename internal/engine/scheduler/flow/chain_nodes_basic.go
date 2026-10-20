@@ -139,7 +139,7 @@ func (e *Engine) runToolNode(ctx context.Context, sess *model.Session, topID *ui
 		dr := rpt.DegradedReport(node.Tool, fmt.Errorf("%s", reason))
 		return &dr
 	}
-	server, name, ok := splitChainToolRef(node.Tool)
+	server, name, ok := agents.SplitChainToolRef(node.Tool)
 	if !ok {
 		return fail("工具引用非法（须 server.tool 形式）: " + node.Tool)
 	}

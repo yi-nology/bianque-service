@@ -9,6 +9,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"git.enjoye.top/enjoydream/bianque/internal/mcpclient"
 	"strings"
 
 	"github.com/cloudwego/eino/components/tool"
@@ -34,21 +35,21 @@ func NewAskUser(fn AskUserFn) (tool.InvokableTool, error) {
 		"向会话用户提出一个必须人来定的问题并等待回答：仅当存在影响后续工作方向、且你无法安全自决的关键歧义时使用（如多目标择一、方案分叉点、缺失的用户侧约束）。禁止用于：礼貌性确认、复述用户已给过的信息、能自行按安全缺省推进的事项。点击选项即回答；用户可能不在场——超窗未答时你将以 assumption 假设继续，请确保该假设可推进且可事后纠正。",
 		func(ctx context.Context, args AskUserArgs) (string, error) {
 			if fn == nil {
-				return askUserFail("ask_user 未装配执行缝（组合根缺装）")
+				return toolFailJSON("ask_user 未装配执行缝（组合根缺装）")
 			}
 			if strings.TrimSpace(args.Question) == "" {
-				return askUserFail("question 不能为空")
+				return toolFailJSON("question 不能为空")
 			}
 			if strings.TrimSpace(args.Assumption) == "" {
-				return askUserFail("assumption 必填：先想清楚用户不在场时如何继续")
+				return toolFailJSON("assumption 必填：先想清楚用户不在场时如何继续")
 			}
-			sess := metaSessionID(ctx)
+			sess := mcpclient.StringFromCtx(ctx, mcpclient.MetaSessionID)
 			if sess == "" {
-				return askUserFail("无法归属会话（ctx 缺 session 元数据），拒绝执行")
+				return toolFailJSON("无法归属会话（ctx 缺 session 元数据），拒绝执行")
 			}
 			answer, outcome, err := fn(ctx, sess, args.Question, args.Assumption, args.Options)
 			if err != nil {
-				return askUserFail("%v", err)
+				return toolFailJSON("%v", err)
 			}
 			out := map[string]any{"ok": true, "outcome": outcome, "answer": answer}
 			if outcome != "answered" {
@@ -57,10 +58,4 @@ func NewAskUser(fn AskUserFn) (tool.InvokableTool, error) {
 			b, _ := json.Marshal(out)
 			return string(b), nil
 		})
-}
-
-// askUserFail 失败也走 JSON 文本回包（LLM 可判读，不中断轮次；同 dispatchExploreFail 纪律）。
-func askUserFail(format string, a ...any) (string, error) {
-	b, _ := json.Marshal(map[string]any{"ok": false, "error": fmt.Sprintf(format, a...)})
-	return string(b), nil
 }

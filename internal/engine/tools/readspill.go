@@ -16,7 +16,7 @@ package tools
 import (
 	"context"
 	"encoding/json"
-	"fmt"
+	"git.enjoye.top/enjoydream/bianque/internal/mcpclient"
 	"strings"
 
 	"github.com/cloudwego/eino/components/tool"
@@ -40,16 +40,16 @@ func NewReadSpill(spillRoot string) (tool.InvokableTool, error) {
 		"分页取回被溢出存档的工具输出原文：某次工具结果过长被截断时，全文已存档且截断提示带「spill:」定位符（文件名）。传 name=定位符，用 offset/limit 取回原文片段（响应含 total/next_offset/eof，可续页）。适用：截断丢掉的正是你需要的中段（报错栈/关键行）。优先仍用采集工具自身的过滤/分页参数缩小范围重查——本工具取回的是已产出的存档，不会重新执行采集。",
 		func(ctx context.Context, args ReadSpillArgs) (string, error) {
 			if strings.TrimSpace(spillRoot) == "" {
-				return readSpillFail("spill 面未装配（mcp.spill_dir 空），无存档可取")
+				return toolFailJSON("spill 面未装配（mcp.spill_dir 空），无存档可取")
 			}
-			sess := metaSessionID(ctx)
+			sess := mcpclient.StringFromCtx(ctx, mcpclient.MetaSessionID)
 			if sess == "" {
-				return readSpillFail("无法归属会话（ctx 缺 session 元数据），拒绝执行")
+				return toolFailJSON("无法归属会话（ctx 缺 session 元数据），拒绝执行")
 			}
 			pg, err := spill.ReadPage(spillRoot, sess, args.Name, int64(args.Offset), args.Limit)
 			if err != nil {
 				// 错误文案与 internal/spill 同源（定位符非法/越界/存档不存在/读取失败）
-				return readSpillFail("%v", err)
+				return toolFailJSON("%v", err)
 			}
 			out := map[string]any{
 				"ok": true, "name": pg.Name, "offset": pg.Offset, "bytes": pg.Bytes,
@@ -61,10 +61,4 @@ func NewReadSpill(spillRoot string) (tool.InvokableTool, error) {
 			b, _ := json.Marshal(out)
 			return string(b), nil
 		})
-}
-
-// readSpillFail 失败也走 JSON 文本回包（LLM 可判读，不中断轮次；同 askUserFail 纪律）。
-func readSpillFail(format string, a ...any) (string, error) {
-	b, _ := json.Marshal(map[string]any{"ok": false, "error": fmt.Sprintf(format, a...)})
-	return string(b), nil
 }

@@ -19,7 +19,6 @@ package tools
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"strings"
 
 	"github.com/cloudwego/eino/components/tool"
@@ -42,7 +41,8 @@ func NewRunProgram(opts ptc.Options) (tool.InvokableTool, error) {
 			env := ptc.EnvOf(ctx)
 			program := strings.TrimSpace(args.Program)
 			if program == "" {
-				return programFail("缺少 program（JavaScript 程序体）"), nil
+				b, _ := toolFailJSON("缺少 program（JavaScript 程序体）")
+				return b, nil
 			}
 			// 绑定面=当次运行工具表（runner 装配点快照）；run_program 自身排除（防递归
 			// 烧预算）；未快照（直调/测试）=空表如实回包不假跑。
@@ -60,7 +60,8 @@ func NewRunProgram(opts ptc.Options) (tool.InvokableTool, error) {
 				})
 			}
 			if len(bindings) == 0 {
-				return programFail("无可用绑定（本环节工具表未快照或为空），无法执行程序"), nil
+				b, _ := toolFailJSON("无可用绑定（本环节工具表未快照或为空），无法执行程序")
+				return b, nil
 			}
 			res := ptc.Run(ctx, program, bindings, opts)
 			if env.OnRun != nil {
@@ -89,10 +90,4 @@ func trimCallLog(log []ptc.CallRecord, keep int) []ptc.CallRecord {
 		return log
 	}
 	return log[len(log)-keep:]
-}
-
-// programFail 失败也走 JSON 文本回包（LLM 可判读，不中断轮次；同 readSpillFail 纪律）。
-func programFail(format string, a ...any) string {
-	b, _ := json.Marshal(map[string]any{"ok": false, "error": fmt.Sprintf(format, a...)})
-	return string(b)
 }

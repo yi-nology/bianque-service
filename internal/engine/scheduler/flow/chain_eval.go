@@ -135,16 +135,6 @@ func confidenceString(rep *protocol.Report) string {
 	return rep.Confidence
 }
 
-// splitChainToolRef "server.tool" → (server, tool)；server 名允许含点（取首个点分段——
-// conf mcp.servers 键与工具真名的现有命名下，工具真名不含点）。
-func splitChainToolRef(ref string) (server, name string, ok bool) {
-	i := strings.Index(ref, ".")
-	if i <= 0 || i == len(ref)-1 {
-		return "", "", false
-	}
-	return ref[:i], ref[i+1:], true
-}
-
 // chainNodeLabel skip 留痕行的展示标签（时间线可读性优先）。
 func chainNodeLabel(node agents.ChainStep) string {
 	switch agents.ChainStepType(node) {

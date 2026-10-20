@@ -37,3 +37,18 @@ func RequestMetaFromCtx(ctx context.Context) map[string]any {
 	}
 	return nil
 }
+
+// StringFromCtx 请求侧 ctx 读一个字符串元数据键（缺失/非字符串=空串）。
+//
+// 为什么提供：读方（编排 runner、工具面）此前各自复制一份「取 meta → 取字符串键」
+// 的样板——同一份逻辑三处复制，改键名要改三处、忘一处就是「归属判定失效」。
+func StringFromCtx(ctx context.Context, key string) string {
+	meta := RequestMetaFromCtx(ctx)
+	if meta == nil {
+		return ""
+	}
+	if v, ok := meta[key].(string); ok {
+		return v
+	}
+	return ""
+}

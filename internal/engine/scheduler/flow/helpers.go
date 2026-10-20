@@ -1,4 +1,4 @@
-package scheduler
+package flow
 
 import (
 	"context"
@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
 	"sync"
 	"time"
 
@@ -139,11 +140,11 @@ func interruptedCauseText(ctx context.Context) string {
 // interruptedCauseTextCause 取消原因值 → 人话（测试可直测，不经 ctx）。
 func interruptedCauseTextCause(cause error) string {
 	switch {
-	case cause == ErrUserCancelled:
+	case cause == contract.ErrUserCancelled:
 		return "用户取消"
-	case cause == ErrSteered:
+	case cause == contract.ErrSteered:
 		return "用户接管"
-	case errors.Is(cause, ErrSessionDeadline):
+	case errors.Is(cause, contract.ErrSessionDeadline):
 		return "会话超时"
 	case cause != nil:
 		return "编排中止（" + cause.Error() + "）"

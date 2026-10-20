@@ -1,7 +1,8 @@
-package scheduler
+package flow
 
 import (
 	"context"
+	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
 	"strings"
 	"testing"
 	"unicode/utf8"
@@ -11,8 +12,8 @@ import (
 	"gorm.io/gorm"
 )
 
-// artifactFixture 产物落库测试夹具：内存库 + 最小 Scheduler（只需 DB）。
-func artifactFixture(t *testing.T) (*Scheduler, *gorm.DB) {
+// artifactFixture 产物落库测试夹具：内存库 + 最小宿主替身（只需 DB）。
+func artifactFixture(t *testing.T) (*Engine, *gorm.DB) {
 	t.Helper()
 	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
 	if err != nil {
@@ -24,7 +25,7 @@ func artifactFixture(t *testing.T) (*Scheduler, *gorm.DB) {
 		&model.CaseStep{}, &model.Event{}); err != nil {
 		t.Fatalf("迁移失败: %v", err)
 	}
-	return New(Deps{DB: db}), db
+	return newFakeCore(&contract.Deps{DB: db}), db
 }
 
 // TestPersistToolArtifact 采集原文落库：**证据层存完整原文**（渲染层的 400/600
@@ -33,7 +34,7 @@ func artifactFixture(t *testing.T) (*Scheduler, *gorm.DB) {
 func TestPersistToolArtifact(t *testing.T) {
 	t.Run("完整原文入库（不被 400 截断）", func(t *testing.T) {
 		s, db := artifactFixture(t)
-		e := s.flow()
+		e := s
 		sess := &model.Session{SessionID: "sess-1", CaseID: "case-1", Creator: "u1"}
 		// 1200 字符（> 报告层 400 截断门槛）：入库内容必须是全文
 		raw := strings.Repeat("采集行;", 200) + "TAIL"
@@ -76,7 +77,7 @@ func TestPersistToolArtifact(t *testing.T) {
 
 	t.Run("空文本不落库", func(t *testing.T) {
 		s, db := artifactFixture(t)
-		e := s.flow()
+		e := s
 		sess := &model.Session{SessionID: "sess-2", CaseID: "case-2"}
 		aid, _, err := e.persistToolArtifact(context.Background(), sess, 1, "ask-ops.get_x", "")
 		if err != nil || aid != "" {
@@ -91,7 +92,7 @@ func TestPersistToolArtifact(t *testing.T) {
 
 	t.Run("超限截断且留痕（不静默丢尾）", func(t *testing.T) {
 		s, db := artifactFixture(t)
-		e := s.flow()
+		e := s
 		sess := &model.Session{SessionID: "sess-3", CaseID: "case-3"}
 		raw := strings.Repeat("x", toolArtifactContentMax+1024)
 		aid, trunc, err := e.persistToolArtifact(context.Background(), sess, 1, "ask-ops.get_x", raw)
@@ -115,7 +116,7 @@ func TestPersistToolArtifact(t *testing.T) {
 
 	t.Run("同名工具不同节点 → 不同产物（各自一份完整原文）", func(t *testing.T) {
 		s, db := artifactFixture(t)
-		e := s.flow()
+		e := s
 		sess := &model.Session{SessionID: "sess-4", CaseID: "case-4"}
 		for seq := 1; seq <= 2; seq++ {
 			if _, _, err := e.persistToolArtifact(context.Background(), sess, seq, "ask-ops.get_x", "body-"+string(rune('0'+seq))); err != nil {

@@ -15,7 +15,7 @@
 // 落库失败**不让节点失败**：采集本身已经成功，产物登记是附加动作，失败只记
 // warn + 在证据解释里注明「原文未落库」——不静默（静默会让「有原文」与
 // 「没原文」在报告上看起来一样）。
-package scheduler
+package flow
 
 import (
 	"context"
@@ -40,13 +40,13 @@ const toolArtifactContentMax = 256 * 1024
 // title 带节点序号：链上同名工具的多次采集是**不同产物**（各自一份完整原文），
 // 而不是同一产物的多个版本——版本语义留给「同一产物被重做」的场景，混用会让
 // 「取最新一版」变成「取最后一次采集」，误以为是全量。
-func (e *flowEngine) persistToolArtifact(ctx context.Context, sess *model.Session, seq int, tool, text string) (string, bool, error) {
+func (e *Engine) persistToolArtifact(ctx context.Context, sess *model.Session, seq int, tool, text string) (string, bool, error) {
 	if text == "" {
 		return "", false, nil
 	}
 	content, truncated := truncateUTF8Bytes(text, toolArtifactContentMax)
 	title := fmt.Sprintf("链采集原文 %s #%d", tool, seq)
-	head, _, err := repo.UpsertArtifact(ctx, e.c.d().DB, &model.Artifact{
+	head, _, err := repo.UpsertArtifact(ctx, e.c.Deps().DB, &model.Artifact{
 		ArtifactID: ekituidgen.RandomHex(16),
 		SessionID:  sess.SessionID,
 		CaseID:     sess.CaseID,
@@ -69,7 +69,7 @@ func (e *flowEngine) persistToolArtifact(ctx context.Context, sess *model.Sessio
 		Creator:   sess.Creator,
 		CreatedAt: time.Now(),
 	}
-	if err := repo.AppendArtifactVersion(ctx, e.c.d().DB, head.ID, v); err != nil {
+	if err := repo.AppendArtifactVersion(ctx, e.c.Deps().DB, head.ID, v); err != nil {
 		return "", truncated, err
 	}
 	return head.ArtifactID, truncated, nil

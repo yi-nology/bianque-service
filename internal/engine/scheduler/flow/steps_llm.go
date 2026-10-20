@@ -1,7 +1,8 @@
-package scheduler
+package flow
 
 import (
 	"context"
+	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/pressure"
 	"strings"
 	"sync"
@@ -28,7 +29,7 @@ import (
 // 透传；native 空 FIFO 兜底），并行专家场景不张冠李戴，并记起点算单次工具耗时。
 // identityAborted 为身份守卫 abort_step 的输出位（checksum 违规时置真，调用方据此换话术）。
 // artifactsView 注入视图档位（批次一百二十八；空=standard 摘要档，合议步传 evidence）。
-func (e *flowEngine) runLLMStep(ctx context.Context, sess *model.Session, slug, instruction string,
+func (e *Engine) runLLMStep(ctx context.Context, sess *model.Session, slug, instruction string,
 	depth int, stepID uint64, sid, cid string, artifacts []protocol.Report,
 	pinnedSkills []string, artifactsView string, identityAborted *atomic.Bool) (report *protocol.Report, runErr error) {
 	round := 0
@@ -37,7 +38,7 @@ func (e *flowEngine) runLLMStep(ctx context.Context, sess *model.Session, slug, 
 	started := time.Now()
 	pairer := newToolPairer()
 	obs := newStepObserve(ctx, slug, sid, cid, stepID, depth)
-	pac := newDeltaPacer() // 真流式增量节流（agentkit 开流后 reasoning/text 分片经此合并发布）
+	pac := contract.NewDeltaPacer() // 真流式增量节流（agentkit 开流后 reasoning/text 分片经此合并发布）
 	defer func() {
 		// 增量残尾收口（调用轮正文无权威快照，只在此落地），先于环节观测收尾
 		for _, d := range pac.FlushAll() {
@@ -58,7 +59,7 @@ func (e *flowEngine) runLLMStep(ctx context.Context, sess *model.Session, slug, 
 	// 经同一句柄整环中断（spec 2026-09-15-tool-identity-otel-guard-design P2）。
 	runCtx, abortCancel := context.WithCancel(ctx)
 	defer abortCancel()
-	limit := e.c.d().StepTimeout
+	limit := e.c.Deps().StepTimeout
 	if v := stepTimeoutFromCtx(ctx); v > 0 {
 		limit = v // 派发作用域动态上限（批次一百八十：意图/目标驱动的覆盖优先于全局缺省）
 	}
@@ -68,7 +69,7 @@ func (e *flowEngine) runLLMStep(ctx context.Context, sess *model.Session, slug, 
 		defer cancel()
 	}
 	var violMu sync.Mutex // OnViolation 来自并行工具 goroutine（pairer/obs 共享状态）
-	report, runErr = e.c.d().Runner.Run(runCtx, runner.RunRequest{
+	report, runErr = e.c.Deps().Runner.Run(runCtx, runner.RunRequest{
 		AgentSlug: slug, CaseID: cid, SessionID: sid, Depth: depth, StepID: stepID,
 		Instruction: instruction, Host: sess.Host, Cluster: sess.Cluster, Artifacts: artifacts,
 		ArtifactsView: artifactsView,     // 注入视图档位（批次一百二十八；空=standard）
@@ -86,14 +87,14 @@ func (e *flowEngine) runLLMStep(ctx context.Context, sess *model.Session, slug, 
 		// 高水位（≥85%）追加 context_pressure 告警事件；窗口关闭（conf 负值）零字段零漂移。
 		OnContext: func(segs map[string]int, model string, window int) {
 			payload := map[string]any{"agent": slug, "segs": segs, "model": model}
-			if p := e.c.pressure().MeasurePressure(e.c.d().DB, sid, segs, window); p.Window > 0 {
+			if p := e.c.PressureMonitor().MeasurePressure(e.c.Deps().DB, sid, segs, window); p.Window > 0 {
 				payload["pressure_tokens"] = p.Tokens
 				payload["pressure_baseline"] = p.Baseline
 				payload["window_tokens"] = p.Window
 				payload["window_pct"] = pressure.Round2(p.Pct)
 				payload["window_source"] = p.Source // route=按实际路由取窗（批三百零二）/conf=平台回落
 				if p.Pct >= pressure.PressureHighWater {
-					e.c.pressure().PubContextPressure(sid, cid, &stepID, slug, p)
+					e.c.PressureMonitor().PubContextPressure(sid, cid, &stepID, slug, p)
 				}
 			}
 			e.c.Publisher().Pub(sid, cid, &stepID, eventbus.EventContextComposition, "info", payload)
@@ -157,7 +158,7 @@ func (e *flowEngine) runLLMStep(ctx context.Context, sess *model.Session, slug, 
 				"agent": slug, "tool": v.Tool, "call_id": shortID, "violation": v.Kind,
 				"requested": v.Requested, "resolved": v.Resolved, "checksum": v.Checksum})
 			// 分级响应（conf identity_guard 拍板缺省：checksum→abort_step，name→fail_call）。
-			if e.c.d().GuardChecksumAbort && v.Kind == runner.ViolationChecksumMismatch {
+			if e.c.Deps().GuardChecksumAbort && v.Kind == runner.ViolationChecksumMismatch {
 				identityAborted.Store(true)
 				abortCancel() // 整环中断：污染内容已在本调用边界拒绝，但宁可整环收敛待人工复核
 			}
@@ -193,14 +194,14 @@ func (e *flowEngine) runLLMStep(ctx context.Context, sess *model.Session, slug, 
 				}
 				pac.Absorb("reasoning", round) // 权威快照收口该轮增量通道
 				e.c.Publisher().Pub(sid, cid, &stepID, eventbus.EventReasoning, "info", map[string]any{
-					"agent": slug, "iteration": round, "text": textutil.TruncEllipsis(ev.Text, CapReasoning)})
+					"agent": slug, "iteration": round, "text": textutil.TruncEllipsis(ev.Text, contract.CapReasoning)})
 			case agentrun.EventText:
 				if !counted {
 					round, counted = round+1, true
 				}
 				pac.Absorb("text", round)
 				e.c.Publisher().Pub(sid, cid, &stepID, eventbus.EventAgentText, "info", map[string]any{
-					"agent": slug, "iteration": round, "text": textutil.TruncEllipsis(ev.Text, CapReasoning)})
+					"agent": slug, "iteration": round, "text": textutil.TruncEllipsis(ev.Text, contract.CapReasoning)})
 			case agentrun.EventToolCall:
 				if !counted {
 					round, counted = round+1, true
@@ -216,14 +217,14 @@ func (e *flowEngine) runLLMStep(ctx context.Context, sess *model.Session, slug, 
 				obs.toolStart(callID, ev.CallID, ev.Tool, digest, round)
 				e.c.Publisher().Pub(sid, cid, &stepID, eventbus.EventToolCall, "info", map[string]any{
 					"agent": slug, "iteration": round, "tool": ev.Tool,
-					"call_id": callID, "args": textutil.TruncEllipsis(ev.Args, CapToolArgs)})
+					"call_id": callID, "args": textutil.TruncEllipsis(ev.Args, contract.CapToolArgs)})
 			case agentrun.EventToolResult:
 				counted = false
 				toolDone++
 				// 观测面脱信封（批次一百零八）：snippet 配额留给内层有效数据而非
 				// MCP 包装层——双写后信封加倍，不脱壳 2000 字符窗会被包装层吃掉一半。
 				payload := map[string]any{
-					"agent": slug, "tool": ev.Tool, "result": textutil.TruncEllipsis(protocol.UnwrapMCPText(ev.Text), CapToolResult),
+					"agent": slug, "tool": ev.Tool, "result": textutil.TruncEllipsis(protocol.UnwrapMCPText(ev.Text), contract.CapToolResult),
 				}
 				// spill 结构化字段（批三百零一）：截断提示插在 0.4*budget 偏移处（默认
 				// 64KB 预算≈25.6KB），而 result 头截 2000 字符——提示文本进不了事件面，
@@ -267,37 +268,37 @@ func (e *flowEngine) runLLMStep(ctx context.Context, sess *model.Session, slug, 
 
 // effectiveInstruction 会话级设定优先，空则回落团队人设（批次二百四十三；TeamID 空/
 // 团队查不到=仅会话级语义）。长度防御在 runner assemble 既有 2000 rune 截断兜底。
-func (e *flowEngine) effectiveInstruction(ctx context.Context, sess *model.Session) string {
+func (e *Engine) effectiveInstruction(ctx context.Context, sess *model.Session) string {
 	if strings.TrimSpace(sess.CustomInstruction) != "" || sess.TeamID == "" {
 		return sess.CustomInstruction
 	}
-	if t, err := repo.GetTeam(ctx, e.c.d().DB, sess.TeamID); err == nil {
+	if t, err := repo.GetTeam(ctx, e.c.Deps().DB, sess.TeamID); err == nil {
 		return t.Instruction
 	}
 	return ""
 }
 
 // requestSnapshotSink 模型可见请求存档的落库缝（批次二百八十六）：conf
-// scheduler.request_snapshot 开启时返回持久化回调（system/query 各段截 CapSnapshotSeg
+// scheduler.request_snapshot 开启时返回持久化回调（system/query 各段截 contract.CapSnapshotSeg
 // 防单行炸库；会话保留修剪在 repo.SaveRequestSnapshot 写侧单点），关闭时返回 nil——
 // runner 侧判 nil 不回调，零开销零漂移。落库失败只告警不阻断环节（存档是观测面，
 // fail-open 同 context_composition 纪律）。写入用脱离 ctx：环节收尾竞态窗内编排 ctx
 // 可能已取消，存档尽力落（与终态写 detached 同理）。
-func (e *flowEngine) requestSnapshotSink(sess *model.Session, stepID uint64, slug string) func(system, query string) {
-	if !e.c.d().RequestSnapshot {
+func (e *Engine) requestSnapshotSink(sess *model.Session, stepID uint64, slug string) func(system, query string) {
+	if !e.c.Deps().RequestSnapshot {
 		return nil
 	}
 	return func(system, query string) {
-		dctx, dcancel := detachedCtx()
+		dctx, dcancel := contract.DetachedCtx()
 		defer dcancel()
 		row := &model.RequestSnapshot{
 			SessionID: sess.SessionID, CaseID: sess.CaseID, StepID: stepID, Agent: slug,
-			System: textutil.TruncEllipsis(system, CapSnapshotSeg),
-			Query:  textutil.TruncEllipsis(query, CapSnapshotSeg),
+			System: textutil.TruncEllipsis(system, contract.CapSnapshotSeg),
+			Query:  textutil.TruncEllipsis(query, contract.CapSnapshotSeg),
 			Chars:  len([]rune(system)) + len([]rune(query)),
 		}
-		if err := repo.SaveRequestSnapshot(dctx, e.c.d().DB, row); err != nil {
-			e.c.logf("请求存档落库失败 session=%s step=%d: %v", sess.SessionID, stepID, err)
+		if err := repo.SaveRequestSnapshot(dctx, e.c.Deps().DB, row); err != nil {
+			e.c.Logf("请求存档落库失败 session=%s step=%d: %v", sess.SessionID, stepID, err)
 		}
 	}
 }

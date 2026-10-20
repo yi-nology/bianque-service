@@ -8,9 +8,20 @@ import (
 	"github.com/cloudwego/eino/components/tool"
 	"gorm.io/gorm"
 
+	hdelta "github.com/yi-nology/agent-harness/delta"
+
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"github.com/yi-nology/agent-harness/protocol"
 )
+
+// DeltaPacer 增量节流器（同一 key 的重复请求按节奏放行；内核在 agent-harness/delta）。
+//
+// 为什么进契约包：编排簇（编排面）与 agent 采集面都用它做「同一目标的重复请求
+// 降频」——节流器是跨簇共享的机制件，契约包收它免得两簇各引一次上游。
+type DeltaPacer = hdelta.Pacer
+
+// NewDeltaPacer 构造增量节流器（契约单源：agent-harness/delta 内核）。
+var NewDeltaPacer = hdelta.New
 
 // DetachedCtx 与编排生命周期无关的短超时写入上下文（取消/停机收敛路径的终态落库专用）。
 //

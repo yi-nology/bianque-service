@@ -7,6 +7,7 @@ import (
 	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/experts"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/finalize"
+	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/flow"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/generalist"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/pressure"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/publish"
@@ -33,7 +34,7 @@ type Scheduler struct {
 	// &Scheduler{} 绕过 New（见 publisher.gate「tests 直构时 Deps 未装配」注释）。
 	// 故子结构一律惰性建，New 与零值构造两条路径行为一致。
 	flOnce sync.Once // flowEngine 惰性建
-	fl     *flowEngine
+	fl     *flow.Engine
 	pbOnce sync.Once // publisher 惰性建
 	pb     *publish.Publisher
 	tgOnce sync.Once // targetResolver 惰性建

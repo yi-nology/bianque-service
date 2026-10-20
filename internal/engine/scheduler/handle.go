@@ -10,6 +10,7 @@ import (
 	"gorm.io/gorm"
 
 	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
+	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/flow"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/intent"
 	"git.enjoye.top/enjoydream/bianque/internal/llm"
 	"git.enjoye.top/enjoydream/bianque/internal/metrics"
@@ -107,7 +108,7 @@ func (s *Scheduler) HandleTask(ctx context.Context, sess *model.Session) (finalS
 			ddl := time.Now().Add(s.d().SessionTimeout)
 			_ = repo.SetSessionDeadline(ctx, db, sess.SessionID, &ddl)
 		} else if sharedExpired {
-			dctx, dcancel := detachedCtx()
+			dctx, dcancel := contract.DetachedCtx()
 			defer dcancel()
 			s.Compactor().FoldHistoryOnOverwrite(db, sess) // 超时报告覆写 FinalReport 前折叠旧结论（续跑轮过期分支）
 			return s.finalize().FinalizeTimedOut(dctx, db, sess, nil)
@@ -194,9 +195,9 @@ func (s *Scheduler) HandleTask(ctx context.Context, sess *model.Session) (finalS
 		dec = modeDec
 	} else {
 		// GenAI span 包裹（批次一百一十八 G 项）：gen_ai.* 模型归属 + bq.intent.* 决策落点。
-		rctx, rsp := intentSpan(ctx, sess.SessionID, sess.CaseID, s.d().IntentModel)
+		rctx, rsp := flow.IntentSpan(ctx, sess.SessionID, sess.CaseID, s.d().IntentModel)
 		flowInput, dec = s.Clarifier().RouteInput(rctx, db, sess, input, history, flowInput)
-		intentSpanEnd(rsp, dec)
+		flow.IntentSpanEnd(rsp, dec)
 	}
 	final, err := s.dispatchFlow(ctx, db, sess, input, flowInput, dec)
 	if err != nil {
@@ -211,7 +212,7 @@ func (s *Scheduler) HandleTask(ctx context.Context, sess *model.Session) (finalS
 func (s *Scheduler) dispatchFlow(ctx context.Context, db *gorm.DB, sess *model.Session, input, flowInput string, dec Decision) (*protocol.Report, error) {
 	// 单环节上限按派发目标动态解析（批次一百八十）：内置重链缺省 → conf 覆盖 →
 	// deep 档 ×2，经 ctx 线程到全部环节调用（RunAgentStep/收敛文案同源读取）。
-	ctx = withStepTimeout(ctx, resolveStepTimeout(s.d(), sess, dec.Target))
+	ctx = flow.WithStepTimeout(ctx, flow.ResolveStepTimeout(s.d(), sess, dec.Target))
 	switch {
 	case dec.Action == "clarify": // 消歧失败：反问用户，不做臆测派发；关键词挂起到会话供下一轮确定性衔接
 		metrics.ObserveIntentClarify("asked")
@@ -226,36 +227,36 @@ func (s *Scheduler) dispatchFlow(ctx context.Context, db *gorm.DB, sess *model.S
 			}
 		}
 		// 目标确认反问（target.go）的检测对象尚未成立——如实报「待确认」，不冒认 localhost。
-		symptom, summary := symptomLine(sess.Host, input), "意图消歧：需澄清后继续"
+		symptom, summary := flow.SymptomLine(sess.Host, input), "意图消歧：需澄清后继续"
 		if contract.ParsePendingState(dec.Clarify).Kind == contract.PendingTarget {
 			symptom, summary = "检测对象：待确认。"+input, "目标确认：需澄清后继续"
 		}
-		rep := guidanceReport(symptom, dec.Question, summary)
+		rep := flow.GuidanceReport(symptom, dec.Question, summary)
 		rep.AwaitingUser = true // 待确认态专属呈现（批次三百三十四）：反问不是结论，渲染改「待确认」标签
 		return rep, nil
 	case dec.Action == "chain_disabled":
 		// 绑定链不存在/已停用（粘性直派前置裁决）：引导话术，不报错不裸派——
 		// 与 Chains 分支的「链已停用」同一话术形态。
-		return guidanceReport(symptomLine(sess.Host, input),
+		return flow.GuidanceReport(flow.SymptomLine(sess.Host, input),
 			"您要触发的诊断链「"+sess.PinnedExpert+"」不存在或已被停用，请换一种问法或联系管理员启用。",
 			"诊断链不可用"), nil
 	case dec.Target == TargetHealthcheck:
-		return s.flow().healthcheckFlow(ctx, sess, flowInput)
+		return s.flow().HealthcheckFlow(ctx, sess, flowInput)
 	case dec.Target == TargetFault:
-		return s.flow().faultChain(ctx, sess, flowInput, dec.WantPlan)
+		return s.flow().FaultChain(ctx, sess, flowInput, dec.WantPlan)
 	case dec.Target == TargetPatrol:
-		return s.flow().patrolFlow(ctx, sess, flowInput)
+		return s.flow().PatrolFlow(ctx, sess, flowInput)
 	case s.d().Chains != nil && s.d().Chains[dec.Target] != nil:
 		// 包声明诊断链（平台化编排链数据化 v1）：链被禁（会话运行中被禁用场景）→
 		// 引导话术+插拔留痕，不跑半截链。
 		if !s.d().Plug.Enabled(dec.Target) {
 			dec.Trace = append(dec.Trace, TraceNode{Layer: "plug", Label: "插拔闸门（链入口）",
 				Detail: dec.Target + " 已停用，转引导话术"})
-			return guidanceReport(symptomLine(sess.Host, input),
+			return flow.GuidanceReport(flow.SymptomLine(sess.Host, input),
 				"您要触发的诊断链「"+dec.Target+"」已被停用，请换一种问法或联系管理员启用。",
 				"诊断链已停用"), nil
 		}
-		return s.flow().runPackChain(ctx, sess, flowInput, input, s.d().Chains[dec.Target], dec.WantPlan)
+		return s.flow().RunPackChain(ctx, sess, flowInput, input, s.d().Chains[dec.Target], dec.WantPlan)
 	case dec.Target == TargetGeneralist:
 		// 通用评估流（批次一百八十三 双轨·通用轨）：三棱镜只读勘探+综合，评估报告收口。
 		// 专用分支不走 default 的直派/审批面——顾问无执行语义，绝不提请审批。
@@ -264,24 +265,24 @@ func (s *Scheduler) dispatchFlow(ctx context.Context, db *gorm.DB, sess *model.S
 		if dec.Chitchat != nil {
 			// 寒暄客套直答（批次二百六十一）：同元问题零环节收口——答案卡即终报，
 			// 不落 websearch（拿「你好」去公开资料调研是错域）。
-			return guidanceReport("检测对象：无（寒暄客套，不涉及主机）",
+			return flow.GuidanceReport("检测对象：无（寒暄客套，不涉及主机）",
 				dec.Chitchat.Answer, "P5 自答：寒暄客套直答"), nil
 		}
 		if dec.Meta != nil {
 			// 平台元问题直答（批次二百三十五）：身份/模型/配置类问句零环节收口——
 			// 不落 websearch（拿「你是谁」去公开资料调研是错域），答案卡即终报。
-			return guidanceReport("检测对象：无（平台自身元问题，不涉及主机）",
+			return flow.GuidanceReport("检测对象：无（平台自身元问题，不涉及主机）",
 				dec.Meta.Answer, "P5 自答：平台元问题直答"), nil
 		}
 		if dec.Guide != nil {
 			// 接入引导卡（批次一百八十六）：卡面已给候选深链与话术，正文收口一句话——
 			// 不另起 websearch 调研（配置动作的答案在凭证页，不在公开资料里）。
-			return guidanceReport("接入对象："+strings.Join(contract.GuideTitles(dec.Guide), "、"),
+			return flow.GuidanceReport("接入对象："+strings.Join(contract.GuideTitles(dec.Guide), "、"),
 				dec.Guide.Hint+"（对话里只指路；token 等密钥请在凭证页表单里粘贴，不要发进对话）",
 				"P5 自答：凭证配置接入引导卡"), nil
 		}
 		if s.d().Search != nil {
-			rep, err := s.flow().simpleAgentFlow(ctx, sess, TargetWebSearch, flowInput)
+			rep, err := s.flow().SimpleAgentFlow(ctx, sess, TargetWebSearch, flowInput)
 			if err != nil {
 				return nil, err
 			}
@@ -295,12 +296,12 @@ func (s *Scheduler) dispatchFlow(ctx context.Context, db *gorm.DB, sess *model.S
 		}
 		// 兜底话术用户视角（批次二百六十一）：配置键/SearXNG 等管理员行话不进用户面
 		//（接入面在设置页治理段），只给能力引导与示例问句。
-		return guidanceReport("检测对象：无（概念类问题，不涉及主机）",
+		return flow.GuidanceReport("检测对象：无（概念类问题，不涉及主机）",
 			"概念/操作方法类问题。我能帮你做主机故障排查、巡检、安全审计与运维问答，请描述具体问题（如「检查本机内存」「检查 SSH 暴力破解风险」）；管理员接入公开资料检索后，我还可以帮你调研公开资料。",
 			"P5 自答：未接入检索，引导话术"), nil
 	default:
 		// 路由数据驱动：其余已注册目标一律单 agent 直派。
-		final, err := s.flow().simpleAgentFlow(ctx, sess, dec.Target, flowInput)
+		final, err := s.flow().SimpleAgentFlow(ctx, sess, dec.Target, flowInput)
 		if err != nil {
 			return nil, err
 		}

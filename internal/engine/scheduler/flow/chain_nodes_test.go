@@ -1,4 +1,4 @@
-package scheduler
+package flow
 
 // 链 v2 节点层单测：条件判定域（confidence/has_exec_advice/keyword）、工具引用解析、
 // 模板渲染。节点执行的集成行为（分支走向/闸门等待）由 e2e 链模板段覆盖。

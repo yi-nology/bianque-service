@@ -1,5 +1,5 @@
 // 链基础节点族（自 chain_nodes.go 拆出）：condition 确定性分支与 tool 只读直调节点。
-package scheduler
+package flow
 
 import (
 	"context"
@@ -17,7 +17,7 @@ import (
 )
 
 // runConditionNode 确定性分支：判定+选路+未选分支 skip 留痕。无报告产出，不进聚合。
-func (e *flowEngine) runConditionNode(ctx context.Context, sess *model.Session, topID *uint64, st *contract.ChainRunState, node agents.ChainStep, path string) {
+func (e *Engine) runConditionNode(ctx context.Context, sess *model.Session, topID *uint64, st *contract.ChainRunState, node agents.ChainStep, path string) {
 	take := evalChainWhen(*node.When, st.Input, st.Last)
 	branch := "else"
 	chosen := node.Else
@@ -44,7 +44,7 @@ func (e *flowEngine) runConditionNode(ctx context.Context, sess *model.Session, 
 
 // markBranchSkipped 未命中分支的节点逐个落 skipped 环节行（created→skipped 合法迁移）。
 // prefix 为分支容器前缀（与画布节点 id 同构），skip 留痕与执行留痕同一套路径。
-func (e *flowEngine) markBranchSkipped(ctx context.Context, sess *model.Session, topID *uint64,
+func (e *Engine) markBranchSkipped(ctx context.Context, sess *model.Session, topID *uint64,
 	st *contract.ChainRunState, branch []agents.ChainStep, prefix string) {
 	walkChainPaths(prefix, branch, func(node agents.ChainStep, path string) {
 		e.skipChainNode(ctx, sess, topID, st, node, path)
@@ -81,7 +81,7 @@ func walkChainPaths(prefix string, steps []agents.ChainStep, fn func(agents.Chai
 //   - observe：节点指标 label，空串=本路径历史上报（提审失败路径即无指标，留空保持原样）。
 //
 // 迁移失败只告警不阻断：终态收口已在链执行面的收尾位置，中断上报流会掩盖真正的执行结果。
-func (e *flowEngine) settleChainNode(ctx context.Context, sess *model.Session, st *contract.ChainRunState,
+func (e *Engine) settleChainNode(ctx context.Context, sess *model.Session, st *contract.ChainRunState,
 	stepID uint64, path, nodeType, from, to, pubLabel, reason, observe, nodeStatus string) {
 	if pubLabel == "" {
 		pubLabel = st.ChainSlug
@@ -90,10 +90,10 @@ func (e *flowEngine) settleChainNode(ctx context.Context, sess *model.Session, s
 		nodeStatus = to
 	}
 	if reason != "" {
-		_, _ = repo.SetStepError(ctx, e.c.d().DB, stepID, reason)
+		_, _ = repo.SetStepError(ctx, e.c.Deps().DB, stepID, reason)
 	}
-	if _, err := repo.TransitionStep(ctx, e.c.d().DB, stepID, from, to); err != nil {
-		e.c.logf("链节点 %s 终态迁移失败(%s→%s): %v", path, from, to, err)
+	if _, err := repo.TransitionStep(ctx, e.c.Deps().DB, stepID, from, to); err != nil {
+		e.c.Logf("链节点 %s 终态迁移失败(%s→%s): %v", path, from, to, err)
 	}
 	e.c.Publisher().StepFinished(sess.SessionID, sess.CaseID, stepID, pubLabel, to)
 	e.pubChainNode(sess, st, path, nodeType, nodeStatus, nil)
@@ -103,14 +103,14 @@ func (e *flowEngine) settleChainNode(ctx context.Context, sess *model.Session, s
 }
 
 // skipChainNode 单个未执行节点的 skip 留痕行。
-func (e *flowEngine) skipChainNode(ctx context.Context, sess *model.Session, topID *uint64,
+func (e *Engine) skipChainNode(ctx context.Context, sess *model.Session, topID *uint64,
 	st *contract.ChainRunState, node agents.ChainStep, path string) {
 	label := chainNodeLabel(node)
 	nodeType := chainStepTypeOf(node)
 	step := &model.CaseStep{CaseID: sess.CaseID, SessionID: sess.SessionID, ParentStepID: topID,
 		Seq: st.NextSeq(), AgentSlug: label, StepType: nodeType, Depth: 2, Status: stepCreated}
-	if err := repo.CreateStep(ctx, e.c.d().DB, step); err != nil {
-		e.c.logf("链 skip 留痕建行失败: %v", err)
+	if err := repo.CreateStep(ctx, e.c.Deps().DB, step); err != nil {
+		e.c.Logf("链 skip 留痕建行失败: %v", err)
 		return
 	}
 	e.settleChainNode(ctx, sess, st, step.ID, path, nodeType,
@@ -119,7 +119,7 @@ func (e *flowEngine) skipChainNode(ctx context.Context, sess *model.Session, top
 
 // runToolNode MCP 只读工具直调（不经 LLM）：结果原文截断后作报告进链 artifacts。
 // 工具引用形如 server.tool（server 名即 conf mcp.servers 键）；任何失败降级占位不阻塞。
-func (e *flowEngine) runToolNode(ctx context.Context, sess *model.Session, topID *uint64,
+func (e *Engine) runToolNode(ctx context.Context, sess *model.Session, topID *uint64,
 	st *contract.ChainRunState, node agents.ChainStep, path string) *protocol.Report {
 	seq := st.NextSeq()
 	step, createErr, startErr := e.startChainStep(ctx, sess, topID, seq, node.Tool, "readonly")
@@ -129,7 +129,7 @@ func (e *flowEngine) runToolNode(ctx context.Context, sess *model.Session, topID
 	}
 	stepID := step.ID
 	if startErr != nil {
-		e.c.logf("工具节点启动迁移失败: %v", startErr)
+		e.c.Logf("工具节点启动迁移失败: %v", startErr)
 	}
 	e.pubChainNode(sess, st, path, "tool", "running", nil)
 	fail := func(reason string) *protocol.Report {
@@ -143,7 +143,7 @@ func (e *flowEngine) runToolNode(ctx context.Context, sess *model.Session, topID
 	if !ok {
 		return fail("工具引用非法（须 server.tool 形式）: " + node.Tool)
 	}
-	if e.c.d().Runner == nil {
+	if e.c.Deps().Runner == nil {
 		return fail("Runner 未装配（测试直构场景）")
 	}
 	args := map[string]any{}
@@ -154,7 +154,7 @@ func (e *flowEngine) runToolNode(ctx context.Context, sess *model.Session, topID
 	// 批次五十三（docs/PLUGIN_CONTAINER_SPEC.md §2.3）：链 tool 节点改走 InvokeTool
 	// 单点出口——继承禁用检查（此前缺失：页面禁用的 server 链上仍可调）、统一超时与
 	// 操作审计门（readonly 白名单 auto_proceed，留痕口径与编排面一致）。
-	out, err := e.c.d().Runner.InvokeTool(ctx, runner.RunRequest{
+	out, err := e.c.Deps().Runner.InvokeTool(ctx, runner.RunRequest{
 		AgentSlug: st.ChainSlug, CaseID: sess.CaseID, SessionID: sess.SessionID,
 		Host: sess.Host, Cluster: sess.Cluster, PolicyMode: sess.PolicyMode,
 		// Cluster 随带（批次三百四十）：链 tool 节点的集群变体解析与 LLM 面同语义。
@@ -169,7 +169,7 @@ func (e *flowEngine) runToolNode(ctx context.Context, sess *model.Session, topID
 	// 只记 warn 并在证据解释里注明。
 	aid, artTruncated, artErr := e.persistToolArtifact(ctx, sess, seq, node.Tool, text)
 	if artErr != nil {
-		e.c.logf("链工具节点采集原文落库失败: tool=%s err=%v", node.Tool, artErr)
+		e.c.Logf("链工具节点采集原文落库失败: tool=%s err=%v", node.Tool, artErr)
 	}
 	artifactNote := ""
 	switch {
@@ -185,12 +185,12 @@ func (e *flowEngine) runToolNode(ctx context.Context, sess *model.Session, topID
 		"tool": node.Tool, "snippet": firstLineN(text, 400),
 		"artifact_id": aid, "artifact_note": artifactNote,
 	})
-	_ = repo.SetStepReport(ctx, e.c.d().DB, stepID, rawRep)
+	_ = repo.SetStepReport(ctx, e.c.Deps().DB, stepID, rawRep)
 	e.settleChainNode(ctx, sess, st, stepID, path, "tool",
 		stepRunning, stepSucceeded, node.Tool, "", "succeeded", "")
 	return &protocol.Report{
 		AgentName: node.Tool, Domain: "工具采集",
-		Symptom:    symptomLine(sess.Host, st.Input),
+		Symptom:    SymptomLine(sess.Host, st.Input),
 		Conclusion: firstLineN(text, 600),
 		Evidence: []protocol.Evidence{{Tool: node.Tool, Snippet: firstLineN(text, 400),
 			Interpretation: "链内工具节点采集原文（未经 LLM 提炼）" + artifactNote}},

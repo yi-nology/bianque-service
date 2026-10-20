@@ -1,6 +1,6 @@
 // flows_helpers.go 编排流公共骨架（批次二十七收敛：建步/扇出/收尾/否决留痕/终局组装/
 // 引导话术/symptom 拼接此前散布 4 条流逐份手写，是「改一处漏一处」的高发面）。
-package scheduler
+package flow
 
 import (
 	"context"
@@ -21,7 +21,7 @@ import (
 )
 
 // symptomLine 报告检测对象行标准拼接（各流/链节点 Symptom 单源）。
-func symptomLine(host, input string) string {
+func SymptomLine(host, input string) string {
 	return "检测对象：" + host + "。" + input
 }
 
@@ -30,21 +30,21 @@ func symptomLine(host, input string) string {
 // 检查器的域跳过并计入 unmapped——如何处置（整体回落 vs 如实计入 skipped）是两流的
 // 语义差异，留在调用方裁决。wantSource=true 时同时记录组→检查源（A7 sysprobe/k8sgpt
 // 分区采集用）。
-func (e *flowEngine) collectAnalyzerGroups(domains []contract.FanoutChild, wantSource bool) (groups []string, groupDomain, groupSource map[string]string, unmapped int) {
+func (e *Engine) collectAnalyzerGroups(domains []contract.FanoutChild, wantSource bool) (groups []string, groupDomain, groupSource map[string]string, unmapped int) {
 	groupSet := map[string]bool{}
 	groupDomain = map[string]string{}
 	if wantSource {
 		groupSource = map[string]string{}
 	}
 	for _, d := range domains {
-		gs := e.c.d().Reg.AnalyzerGroups(d.Slug)
+		gs := e.c.Deps().Reg.AnalyzerGroups(d.Slug)
 		if len(gs) == 0 {
 			unmapped++
 			continue
 		}
 		src := ""
 		if wantSource {
-			src = e.c.d().Reg.AnalyzerSource(d.Slug)
+			src = e.c.Deps().Reg.AnalyzerSource(d.Slug)
 		}
 		for _, g := range gs {
 			if !groupSet[g] {
@@ -74,7 +74,7 @@ const guidanceAgentName = "运维任务调度Agent"
 // guidanceReport 调度引导话术报告（意图消歧/链不可用/P5 自答共用形态：调度 Agent、
 // 中置信、in-scope）。引导话术是回答不是诊断——统一落 answer 档（批次二百一十七
 // 追加一），直答大纲收口；构造器单点设档，全调用位（消歧/链停用/P5）同批生效。
-func guidanceReport(symptom, conclusion, summary string) *protocol.Report {
+func GuidanceReport(symptom, conclusion, summary string) *protocol.Report {
 	return &protocol.Report{
 		AgentName:  guidanceAgentName,
 		Domain:     "调度",
@@ -90,19 +90,19 @@ func guidanceReport(symptom, conclusion, summary string) *protocol.Report {
 
 // OpenFlowStep 编排流顶部环节建行并启动（created→running）。label 用于错误文案区分
 // 各流（诊断/巡检/健康检查/链）；启动迁移失败留痕不致命（与存量语义一致）。
-func (e *flowEngine) OpenFlowStep(ctx context.Context, sess *model.Session, slug, label string) (uint64, error) {
+func (e *Engine) OpenFlowStep(ctx context.Context, sess *model.Session, slug, label string) (uint64, error) {
 	step := &model.CaseStep{CaseID: sess.CaseID, SessionID: sess.SessionID,
 		Seq: 1, AgentSlug: slug, StepType: "readonly", Depth: 1, Status: stepCreated}
-	if err := repo.CreateStep(ctx, e.c.d().DB, step); err != nil {
+	if err := repo.CreateStep(ctx, e.c.Deps().DB, step); err != nil {
 		return 0, fmt.Errorf("创建%s环节失败: %w", label, err)
 	}
-	_, _ = repo.TransitionStep(ctx, e.c.d().DB, step.ID, stepCreated, stepRunning)
+	_, _ = repo.TransitionStep(ctx, e.c.Deps().DB, step.ID, stepCreated, stepRunning)
 	return step.ID, nil
 }
 
 // FanoutReports 并行扇出子环节（按 index 写结果免锁的骨架单源 syncx.FanIn），
 // 返回各子报告。子环节 label（contract.FanoutChild.Label）经 contract.StepOpt 下发 step_started。
-func (e *flowEngine) FanoutReports(ctx context.Context, sess *model.Session, stepID *uint64,
+func (e *Engine) FanoutReports(ctx context.Context, sess *model.Session, stepID *uint64,
 	parentSlug string, children []contract.FanoutChild) []protocol.Report {
 	return syncx.FanIn(len(children), func(i int) protocol.Report {
 		c := children[i]
@@ -118,14 +118,14 @@ func (e *flowEngine) FanoutReports(ctx context.Context, sess *model.Session, ste
 // startChainStep 链子环节建行 + created→running（runToolNode/runExecuteNode 共用，
 // 批次二十八收敛）。createErr 非 nil 未建行；startErr 仅迁移失败（环节已建）——
 // tool 节点降级续行（留痕即可）、execute 节点致命，由调用方定夺口径。
-func (e *flowEngine) startChainStep(ctx context.Context, sess *model.Session, topID *uint64,
+func (e *Engine) startChainStep(ctx context.Context, sess *model.Session, topID *uint64,
 	seq int, slug, stepType string) (step *model.CaseStep, createErr, startErr error) {
 	step = &model.CaseStep{CaseID: sess.CaseID, SessionID: sess.SessionID, ParentStepID: topID,
 		Seq: seq, AgentSlug: slug, StepType: stepType, Depth: 2, Status: stepCreated}
-	if err := repo.CreateStep(ctx, e.c.d().DB, step); err != nil {
+	if err := repo.CreateStep(ctx, e.c.Deps().DB, step); err != nil {
 		return nil, err, nil
 	}
-	_, startErr = repo.TransitionStep(ctx, e.c.d().DB, step.ID, stepCreated, stepRunning)
+	_, startErr = repo.TransitionStep(ctx, e.c.Deps().DB, step.ID, stepCreated, stepRunning)
 	return step, nil, startErr
 }
 
@@ -156,10 +156,10 @@ func (e *analyzerParseError) Error() string { return e.detail }
 // 健康检查共用，批次二十八收敛）：返回 findings 与检查项/跳过计数。调用失败原样返回
 // err；输出不可解析/错误信封返回 *analyzerParseError（detail=err=%v out=%.200s，与
 // 两路既有日志/错误文案逐字节对齐）。
-func (e *flowEngine) runSysprobeAnalyzers(ctx context.Context, req runner.RunRequest, host string,
+func (e *Engine) runSysprobeAnalyzers(ctx context.Context, req runner.RunRequest, host string,
 	groups []string) (findings []patrolFinding, analyzersRun, analyzersSkipped int, err error) {
 	args, _ := json.Marshal(map[string]any{"host": host, "groups": groups})
-	out, err := e.c.d().Runner.InvokeTool(ctx, req, MCPSysprobe, "run_analyzers", string(args))
+	out, err := e.c.Deps().Runner.InvokeTool(ctx, req, MCPSysprobe, "run_analyzers", string(args))
 	if err != nil {
 		return nil, 0, 0, err
 	}
@@ -215,7 +215,7 @@ func findingsDomainChart(title string, byDomain map[string][]patrolFinding) *pro
 // 收敛）：域指令映射 → 插拔过滤 → 逐域 fanout 解释（findings JSON 附证据原文）。
 // leadFmt 为 findings 计数句（%d 占位，两路口径各异）；「逐条对应 analyzer_id、禁止
 // 新增 findings」解释约束两路同源。
-func (e *flowEngine) explainInvolvedDomains(ctx context.Context, sess *model.Session, stepID *uint64,
+func (e *Engine) explainInvolvedDomains(ctx context.Context, sess *model.Session, stepID *uint64,
 	parentSlug string, byDomain map[string][]patrolFinding, domains []contract.FanoutChild, leadFmt string) ([]protocol.Report, []string) {
 	instrBySlug := map[string]string{}
 	for _, d := range domains {
@@ -239,7 +239,7 @@ func (e *flowEngine) explainInvolvedDomains(ctx context.Context, sess *model.Ses
 
 // FinalizeStepReport 编排流收尾三连：报告落库 + 环节终态 + step_finished/ReportValidated
 // 事件。validated 载荷由各流自带口径（evidence/anomalies 计数）。
-func (e *flowEngine) FinalizeStepReport(ctx context.Context, sess *model.Session, stepID uint64,
+func (e *Engine) FinalizeStepReport(ctx context.Context, sess *model.Session, stepID uint64,
 	agentSlug string, report *protocol.Report, validated map[string]any) {
 	// 收尾写与已发布事件不得矛盾（steps.go 环节终态 wctx 同款防御，批次二百一十五）：
 	// 中断路径（用户取消等）RunAgentStep 返回占位报告 err=nil，流程照常走到这里——但
@@ -248,14 +248,14 @@ func (e *flowEngine) FinalizeStepReport(ctx context.Context, sess *model.Session
 	// 与「已完成」事件矛盾）。ctx 已死换 detached ctx；存活保持原 ctx 不弃取消传播。
 	wctx := ctx
 	if ctx.Err() != nil {
-		dctx, dcancel := detachedCtx()
+		dctx, dcancel := contract.DetachedCtx()
 		defer dcancel()
 		wctx = dctx
 	}
 	if raw, err := json.Marshal(report); err == nil {
-		_ = repo.SetStepReport(wctx, e.c.d().DB, stepID, raw)
+		_ = repo.SetStepReport(wctx, e.c.Deps().DB, stepID, raw)
 	}
-	_, _ = repo.TransitionStep(wctx, e.c.d().DB, stepID, stepRunning, stepSucceeded)
+	_, _ = repo.TransitionStep(wctx, e.c.Deps().DB, stepID, stepRunning, stepSucceeded)
 	e.c.Publisher().StepFinished(sess.SessionID, sess.CaseID, stepID, agentSlug, stepSucceeded)
 	e.c.Publisher().Pub(sess.SessionID, sess.CaseID, &stepID, eventbus.EventReportValidated, "info", validated)
 }
@@ -283,7 +283,7 @@ func annotateJudgeVeto(r *protocol.Report) {
 // 才 mergeJudge、runPackChain 分支前已 merge 并做链终止修饰（环节收尾须用合并形态）。
 // planBase：终局组装的「原始」背景报告——finalizeWithPlan 内部统一 mergeJudge，勿传
 // 已合并产物（judge 证据会重复进终局；此前 runPackChain 传已合并报告即此因多算一份）。
-func (e *flowEngine) concludeFlow(ctx context.Context, sess *model.Session, input string,
+func (e *Engine) concludeFlow(ctx context.Context, sess *model.Session, input string,
 	chain []protocol.Report, judgeRep, readonly, planBase *protocol.Report,
 	recSource string, wantPlan, hasExec bool) (*protocol.Report, error) {
 	if !wantPlan && !hasExec {
@@ -307,8 +307,8 @@ func (e *flowEngine) concludeFlow(ctx context.Context, sess *model.Session, inpu
 // checkEvidenceCitations 合议证据引用完整性留痕（批次一百三十七）：verdicts[].evidence_ids
 // 引用了终报证据集里不存在的编号时只 logf 告警——引用是增强通道不是数据本体，缺引用
 // 不拦截不回改（LLM 造号/裁剪丢条目都会走到这里，留痕供合议质量观测）。
-func (e *flowEngine) checkEvidenceCitations(sess *model.Session, final *protocol.Report) {
+func (e *Engine) checkEvidenceCitations(sess *model.Session, final *protocol.Report) {
 	if missing := protocol.CheckEvidenceRefs(final); len(missing) > 0 {
-		e.c.logf("session=%s 合议证据引用缺失（编号不在终报证据集，已忽略）: %v", sess.SessionID, missing)
+		e.c.Logf("session=%s 合议证据引用缺失（编号不在终报证据集，已忽略）: %v", sess.SessionID, missing)
 	}
 }

@@ -1,4 +1,4 @@
-package scheduler
+package flow
 
 // 编排运行契约的**扁鹊侧适配层**（agent-harness/contract 的实现）。
 //
@@ -158,7 +158,7 @@ func (s *stepSink) Finish(ref hcontract.StepRef, status string) error {
 
 // poolBinder 把编排的「取某 server 的某几个工具」接到已装配的 MCP 池。
 type poolBinder struct {
-	e *flowEngine
+	e *Engine
 }
 
 func (b poolBinder) Tools(ctx context.Context, server string, allow []string) (hcontract.Tools, error) {

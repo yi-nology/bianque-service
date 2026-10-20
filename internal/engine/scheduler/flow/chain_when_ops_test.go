@@ -1,4 +1,4 @@
-package scheduler
+package flow
 
 // chainWhenOps 条件判定算子注册表锁（2026-10-04 注册表化配套）：算子语义单源
 // chain_eval.go，此处锁定 eq/ne/in 契约与未登记算子的 deny-by-default。

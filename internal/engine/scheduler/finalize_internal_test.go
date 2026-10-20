@@ -6,6 +6,7 @@ package scheduler
 
 import (
 	"context"
+	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
 	"strings"
 	"testing"
 
@@ -113,7 +114,7 @@ func TestFinalizeStepReportDeadCtxStillTransitions(t *testing.T) {
 		t.Fatal(err)
 	}
 	step := &model.CaseStep{CaseID: sess.CaseID, SessionID: sess.SessionID,
-		AgentSlug: "platform/generalist", StepType: "readonly", Depth: 1, Status: stepRunning}
+		AgentSlug: "platform/generalist", StepType: "readonly", Depth: 1, Status: contract.StepRunning}
 	if err := db.Create(step).Error; err != nil {
 		t.Fatal(err)
 	}
@@ -127,7 +128,7 @@ func TestFinalizeStepReportDeadCtxStillTransitions(t *testing.T) {
 	if err := db.First(&got, step.ID).Error; err != nil {
 		t.Fatal(err)
 	}
-	if got.Status != stepSucceeded {
+	if got.Status != contract.StepSucceeded {
 		t.Fatalf("ctx 已死收口仍应迁移行终态: %s", got.Status)
 	}
 	if len(got.ReportJSON) == 0 {
@@ -146,18 +147,18 @@ func TestFinalizeCancelledSettlesRunningSteps(t *testing.T) {
 		t.Fatal(err)
 	}
 	parent := &model.CaseStep{CaseID: sess.CaseID, SessionID: sess.SessionID,
-		AgentSlug: "platform/generalist", StepType: "readonly", Depth: 1, Status: stepRunning}
+		AgentSlug: "platform/generalist", StepType: "readonly", Depth: 1, Status: contract.StepRunning}
 	if err := db.Create(parent).Error; err != nil {
 		t.Fatal(err)
 	}
 	child := &model.CaseStep{CaseID: sess.CaseID, SessionID: sess.SessionID,
-		AgentSlug: "platform/generalist", StepType: "readonly", Depth: 2, Status: stepRunning,
+		AgentSlug: "platform/generalist", StepType: "readonly", Depth: 2, Status: contract.StepRunning,
 		ParentStepID: &parent.ID}
 	if err := db.Create(child).Error; err != nil {
 		t.Fatal(err)
 	}
 	done := &model.CaseStep{CaseID: sess.CaseID, SessionID: sess.SessionID,
-		AgentSlug: "platform/generalist", StepType: "readonly", Depth: 1, Status: stepSucceeded}
+		AgentSlug: "platform/generalist", StepType: "readonly", Depth: 1, Status: contract.StepSucceeded}
 	if err := db.Create(done).Error; err != nil {
 		t.Fatal(err)
 	}
@@ -180,7 +181,7 @@ func TestFinalizeCancelledSettlesRunningSteps(t *testing.T) {
 	if gotChild.Status != "failed" {
 		t.Fatalf("残留 running 子环节应收 failed: %s", gotChild.Status)
 	}
-	if gotDone.Status != stepSucceeded {
+	if gotDone.Status != contract.StepSucceeded {
 		t.Fatalf("已终态环节不得被兜底改写: %s", gotDone.Status)
 	}
 }

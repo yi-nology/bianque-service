@@ -1,4 +1,4 @@
-package scheduler
+package flow
 
 // 编排契约适配层的对拍测试：证明扁鹊的领域结构（Session / CaseStep / MCP 工具）
 // **确实能**满足 harness 的编排契约——这是 L2 能继续下沉的硬前提，

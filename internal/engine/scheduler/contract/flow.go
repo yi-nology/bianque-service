@@ -9,6 +9,7 @@ import (
 	"github.com/oagentkit/rag"
 	"gorm.io/gorm"
 
+	"git.enjoye.top/enjoydream/bianque/internal/agents"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"github.com/yi-nology/agent-harness/protocol"
 )
@@ -63,6 +64,17 @@ type Flow interface {
 		agentSlug string, report *protocol.Report, validated map[string]any)
 	// FilterDisabled 过滤掉已停用的子环节（按注册表实时判定）。
 	FilterDisabled(children []FanoutChild) ([]FanoutChild, []string)
+	// SimpleAgentFlow 单专家直派流（直派专家 / 问答 / websearch 调研）。
+	SimpleAgentFlow(ctx context.Context, sess *model.Session, slug, input string) (*protocol.Report, error)
+	// FaultChain 故障诊断链（并行专业诊断 → N→1 聚合 → 方案 → 审批 → 执行 → 验证）。
+	FaultChain(ctx context.Context, sess *model.Session, input string, wantPlan bool) (*protocol.Report, error)
+	// PatrolFlow 巡检编排（并行多域只读采集 → 异常项聚合）。
+	PatrolFlow(ctx context.Context, sess *model.Session, input string) (*protocol.Report, error)
+	// HealthcheckFlow 健康检查确定性管道（不经意图路由）。
+	HealthcheckFlow(ctx context.Context, sess *model.Session, input string) (*protocol.Report, error)
+	// RunPackChain 包链编排（按链定义逐节点执行）。
+	RunPackChain(ctx context.Context, sess *model.Session, flowInput, rawInput string,
+		ch *agents.ChainDef, wantPlan bool) (*protocol.Report, error)
 	// ToolsForServer 取某个 MCP server 的某几个工具（工具面装配）。
 	//
 	// 为什么进契约：受审执行通道（ask-ops run_approved_command）与执行后恢复确认

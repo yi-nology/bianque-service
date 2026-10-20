@@ -1,4 +1,4 @@
-package scheduler
+package flow
 
 // A7 检查源适配器（2026-09-15-a5-a7-kickoff-decision 决策点 5）：k8sgpt analyze 输出
 // → 统一 Finding 信封（patrolFinding），patrolAnalyzerFirst 按域声明源分区采集。

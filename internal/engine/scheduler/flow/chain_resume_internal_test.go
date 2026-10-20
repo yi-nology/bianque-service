@@ -1,4 +1,4 @@
-package scheduler
+package flow
 
 // 链断点续跑单测（批次三十八）：锚点匹配复用 / 换输入重置 / 跑完删锚点。
 // 与 compact_internal_test 同一套 in-package 打法：真实 SQLite + mock LLM。
@@ -25,7 +25,7 @@ import (
 
 const chainResumeSlug = "workflow/custom/t-resume"
 
-func chainResumeFixture(t *testing.T) (*Scheduler, *gorm.DB, *atomic.Int64) {
+func chainResumeFixture(t *testing.T) (*Engine, *gorm.DB, *atomic.Int64) {
 	t.Helper()
 	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
 	if err != nil {
@@ -58,7 +58,7 @@ func chainResumeFixture(t *testing.T) (*Scheduler, *gorm.DB, *atomic.Int64) {
 	if err != nil {
 		t.Fatalf("链顶 def 并入失败: %v", err)
 	}
-	s := New(Deps{DB: db, Bus: eventbus.New(), Reg: guardReg,
+	s := newFakeCore(&contract.Deps{DB: db, Bus: eventbus.New(), Reg: guardReg,
 		Guard: dispatch.NewGuard(guardReg, 5), Runner: runner.NewRunner(reg, nil, llm.NewStaticRouter(m)),
 		Chains: map[string]*agents.ChainDef{chainResumeSlug: ch}})
 	return s, db, &calls
@@ -68,7 +68,7 @@ func TestChainResumeReuse(t *testing.T) {
 	s, db, calls := chainResumeFixture(t)
 	ctx := context.Background()
 	_ = repo.CreateSession(ctx, db, &model.Session{SessionID: "s1", CaseID: "c1", Status: model.SessionCreated})
-	ch := s.d().Chains[chainResumeSlug]
+	ch := s.c.Deps().Chains[chainResumeSlug]
 
 	// 锚点：节点 0 已完成（同链+同输入）
 	row := &model.ChainResume{SessionID: "s1", ChainSlug: chainResumeSlug, InputSHA: chainInputHash("同一输入")}
@@ -77,7 +77,7 @@ func TestChainResumeReuse(t *testing.T) {
 	_ = repo.SaveChainResume(ctx, db, row)
 
 	sess := &model.Session{SessionID: "s1", CaseID: "c1", Status: model.SessionRunning}
-	rep, err := s.flow().runPackChain(ctx, sess, "同一输入", "同一输入", ch, false)
+	rep, err := s.RunPackChain(ctx, sess, "同一输入", "同一输入", ch, false)
 	if err != nil || rep == nil {
 		t.Fatalf("续跑链应成功收敛: %v", err)
 	}
@@ -110,7 +110,7 @@ func TestChainResumeInputMismatchResets(t *testing.T) {
 	_ = repo.SaveChainResume(ctx, db, row)
 
 	sess := &model.Session{SessionID: "s1", CaseID: "c1", Status: model.SessionRunning}
-	if _, err := s.flow().runPackChain(ctx, sess, "换了的新输入", "换了的新输入", s.d().Chains[chainResumeSlug], false); err != nil {
+	if _, err := s.RunPackChain(ctx, sess, "换了的新输入", "换了的新输入", s.c.Deps().Chains[chainResumeSlug], false); err != nil {
 		t.Fatalf("换输入重跑应成功: %v", err)
 	}
 	if calls.Load() != 2 {
@@ -129,11 +129,11 @@ func TestChainResumeProgressKeptOnError(t *testing.T) {
 	sess := &model.Session{SessionID: "s1", CaseID: "c1", Status: model.SessionRunning}
 	// 直接调 load+record 的进度语义：模拟节点 0 完成后进程死亡
 	st := &contract.ChainRunState{ChainSlug: chainResumeSlug, Input: "x"}
-	st.Resume, st.ResumeRow = s.flow().loadChainResume(ctx, db, "s1", chainResumeSlug, "输入A", s.d().Chains[chainResumeSlug].Steps)
+	st.Resume, st.ResumeRow = s.loadChainResume(ctx, db, "s1", chainResumeSlug, "输入A", s.c.Deps().Chains[chainResumeSlug].Steps)
 	if len(st.Resume) != 0 || st.ResumeRow == nil || len(repo.ChainResumeNodes(st.ResumeRow)) != 0 {
 		t.Fatal("无锚点应返回空复用表+未落库的从零记行")
 	}
-	s.flow().recordChainResume(sess, st, "0", "specialists/memory-analysis", &protocol.Report{AgentName: "specialists/memory-analysis", Domain: "内存",
+	s.recordChainResume(sess, st, "0", "specialists/memory-analysis", &protocol.Report{AgentName: "specialists/memory-analysis", Domain: "内存",
 		Symptom: "检测对象：localhost。", Conclusion: "上轮内存结论", Confidence: protocol.ConfidenceHigh,
 		Summary: "上轮内存分析", Scope: "in"})
 	row, err := repo.GetChainResume(ctx, db, "s1")
@@ -141,7 +141,7 @@ func TestChainResumeProgressKeptOnError(t *testing.T) {
 		t.Fatalf("节点完成应落锚点行: %v %+v", err, row)
 	}
 	// 换输入 → 锚点重置
-	if st.Resume, st.ResumeRow = s.flow().loadChainResume(ctx, db, "s1", chainResumeSlug, "输入B", s.d().Chains[chainResumeSlug].Steps); len(st.Resume) != 0 {
+	if st.Resume, st.ResumeRow = s.loadChainResume(ctx, db, "s1", chainResumeSlug, "输入B", s.c.Deps().Chains[chainResumeSlug].Steps); len(st.Resume) != 0 {
 		t.Fatal("换输入不应复用")
 	}
 	if row, _ := repo.GetChainResume(ctx, db, "s1"); row != nil {
@@ -155,7 +155,7 @@ func TestChainResumePrunesStalePaths(t *testing.T) {
 	s, db, _ := chainResumeFixture(t)
 	ctx := context.Background()
 	_ = repo.CreateSession(ctx, db, &model.Session{SessionID: "s1", CaseID: "c1", Status: model.SessionCreated})
-	steps := s.d().Chains[chainResumeSlug].Steps // 夹具链 2 个节点 → 活路径仅 "0" 与 "1"
+	steps := s.c.Deps().Chains[chainResumeSlug].Steps // 夹具链 2 个节点 → 活路径仅 "0" 与 "1"
 	row := &model.ChainResume{SessionID: "s1", ChainSlug: chainResumeSlug, InputSHA: chainInputHash("同一输入")}
 	repo.SetChainResumeNodes(row, []repo.ChainResumeNode{
 		{Path: "0", Ref: "specialists/memory-analysis", Report: `{"agent_name":"a","domain":"d","symptom":"x","conclusion":"活条目","confidence":"high","summary":"活","scope":"in"}`},
@@ -164,7 +164,7 @@ func TestChainResumePrunesStalePaths(t *testing.T) {
 	})
 	_ = repo.SaveChainResume(ctx, db, row)
 
-	resume, got := s.flow().loadChainResume(ctx, db, "s1", chainResumeSlug, "同一输入", steps)
+	resume, got := s.loadChainResume(ctx, db, "s1", chainResumeSlug, "同一输入", steps)
 	if len(resume) != 1 {
 		t.Fatalf("复用表应只留链图内的活条目 1 条，实得 %d: %+v", len(resume), resume)
 	}
@@ -199,7 +199,7 @@ func TestChainResumeReadFailureKeepsAnchor(t *testing.T) {
 	if err := db.Migrator().DropTable(&model.ChainResume{}); err != nil {
 		t.Fatalf("删表造故障失败: %v", err)
 	}
-	resume, got := s.flow().loadChainResume(ctx, db, "s1", chainResumeSlug, "同一输入", s.d().Chains[chainResumeSlug].Steps)
+	resume, got := s.loadChainResume(ctx, db, "s1", chainResumeSlug, "同一输入", s.c.Deps().Chains[chainResumeSlug].Steps)
 	if len(resume) != 0 {
 		t.Fatalf("读失败不应给出可复用条目: %+v", resume)
 	}
@@ -209,5 +209,5 @@ func TestChainResumeReadFailureKeepsAnchor(t *testing.T) {
 	// recordChainResume 在 nil 行下必须直接返回，不产生任何写入
 	sess := &model.Session{SessionID: "s1", CaseID: "c1", Status: model.SessionRunning}
 	st := &contract.ChainRunState{ChainSlug: chainResumeSlug, Input: "x", ResumeRow: got, Resume: resume}
-	s.flow().recordChainResume(sess, st, "0", "specialists/memory-analysis", &protocol.Report{Summary: "不该落库"})
+	s.recordChainResume(sess, st, "0", "specialists/memory-analysis", &protocol.Report{Summary: "不该落库"})
 }

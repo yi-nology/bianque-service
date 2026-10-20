@@ -2,10 +2,11 @@
 // 环节 span 于 RunAgentStep 入口开启，tool_call span 声明点开、结果点收口并补身份属性。
 // conf otel.enable=false 时 tracer 为全局 noop 实现——span 代码路径恒走、零开销；
 // 装配侧（internal/obs）经 otel.SetTracerProvider 切换真实 SDK。属性名即检测面契约。
-package scheduler
+package flow
 
 import (
 	"context"
+	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
 	"sync"
 
 	"go.opentelemetry.io/otel"
@@ -46,7 +47,7 @@ const (
 
 // intentSpan 意图路由段 span（HandleTask 路由决策段包裹；otel.enable=false 时全局 noop
 // tracer 零开销）。收口补决策落点三属性——路由质量与模型成本在同一 trace 内对账。
-func intentSpan(ctx context.Context, sid, cid, model string) (context.Context, trace.Span) {
+func IntentSpan(ctx context.Context, sid, cid, model string) (context.Context, trace.Span) {
 	return tracer.Start(ctx, "intent.route", trace.WithAttributes(
 		attribute.String(attrGenAIOp, "intent_routing"),
 		attribute.String(attrGenAISys, "bianque"),
@@ -56,7 +57,7 @@ func intentSpan(ctx context.Context, sid, cid, model string) (context.Context, t
 	))
 }
 
-func intentSpanEnd(sp trace.Span, dec Decision) {
+func IntentSpanEnd(sp trace.Span, dec contract.Decision) {
 	sp.SetAttributes(
 		attribute.String(attrIntentTgt, dec.Target),
 		attribute.String(attrIntentPrio, dec.Priority),

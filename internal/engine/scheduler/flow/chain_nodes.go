@@ -1,4 +1,4 @@
-package scheduler
+package flow
 
 // 诊断链 v2 节点执行器（spec 2026-09-18-chain-v2-workflow §6）。
 // 节点五类：agent（复用 RunAgentStep）/ tool（MCP 只读直调）/ condition（确定性分支）/
@@ -30,7 +30,7 @@ import (
 // （"2"=主干第 3 步 / "2/then/0"=条件命中分支 / "3/branch/1/0"=并行分支），会话页
 // 运行时拓扑据此把执行状态高亮回画布。status 与 CaseStep 终态同词表
 // （succeeded/failed/skipped）+ 闸门扩展（running/waiting/approved/rejected/expired/blocked）。
-func (e *flowEngine) pubChainNode(sess *model.Session, st *contract.ChainRunState, path, nodeType, status string, extra map[string]any) {
+func (e *Engine) pubChainNode(sess *model.Session, st *contract.ChainRunState, path, nodeType, status string, extra map[string]any) {
 	payload := map[string]any{"chain": st.ChainSlug, "path": path, "node_type": nodeType, "status": status}
 	for k, v := range extra {
 		payload[k] = v
@@ -41,7 +41,7 @@ func (e *flowEngine) pubChainNode(sess *model.Session, st *contract.ChainRunStat
 // execChainSteps 先序执行一段节点（condition 命中分支递归，嵌套 condition 自二期三批
 // 解禁——引擎本就递归）；返回是否出错（闸门驳回不算错——记入 st.Aborted 由调用方收口）。
 // prefix 为本段节点的路径前缀（""=主干；"1/then/"=节点 1 命中分支；"3/branch/0/"=并行分支）。
-func (e *flowEngine) execChainSteps(ctx context.Context, sess *model.Session, topID *uint64,
+func (e *Engine) execChainSteps(ctx context.Context, sess *model.Session, topID *uint64,
 	steps []agents.ChainStep, st *contract.ChainRunState, prefix string) error {
 	for i, node := range steps {
 		path := prefix + fmt.Sprintf("%d", i)
@@ -105,7 +105,7 @@ func (e *flowEngine) execChainSteps(ctx context.Context, sess *model.Session, to
 // 成败落账+指标。arts=本次调用的 artifacts 视野（主干=实时 st.Chain；并行分支=预分配
 // 只读快照）；degradedWhy=降级文案前缀。续跑复用/记录是主干专属策略，留在调用侧：
 // 返回 nil=失败降级（占位已入账），非 nil=成功报告。
-func (e *flowEngine) runAgentNode(ctx context.Context, sess *model.Session, topID *uint64,
+func (e *Engine) runAgentNode(ctx context.Context, sess *model.Session, topID *uint64,
 	st *contract.ChainRunState, node agents.ChainStep, path string, arts []protocol.Report, degradedWhy string) *protocol.Report {
 	instruction := chainRender(node.Instruction, st, sess.Host)
 	// 钉扎技能（spec 2026-09-30-chain-skill-pin）：钉了=该步强制 static 注入技能全文；
@@ -142,7 +142,7 @@ func (e *flowEngine) runAgentNode(ctx context.Context, sess *model.Session, topI
 // 与 plan 提审同一管线；waiting 迁移同提审路径取严格口径）。批准=继续跑链（不是执行
 // 任何命令）；驳回/超时=链终止（余下节点 skip）；等待失败（取消/停机）骨架内已脱离
 // ctx 收尾防搁浅。
-func (e *flowEngine) runApprovalNode(ctx context.Context, sess *model.Session, topID *uint64,
+func (e *Engine) runApprovalNode(ctx context.Context, sess *model.Session, topID *uint64,
 	st *contract.ChainRunState, node agents.ChainStep, path string) (bool, error) {
 	step := &model.CaseStep{CaseID: sess.CaseID, SessionID: sess.SessionID, ParentStepID: topID,
 		Seq: st.NextSeq(), AgentSlug: st.ChainSlug, StepType: "approval", Depth: 2, Status: stepCreated}
@@ -152,7 +152,7 @@ func (e *flowEngine) runApprovalNode(ctx context.Context, sess *model.Session, t
 	// 已落库但 API 报错）；补上后 chain_gate 自成授权键，同类闸门可一键放行。
 	gatePlan := &protocol.Report{
 		AgentName: st.ChainSlug, Domain: "人工闸门",
-		Symptom:     symptomLine(sess.Host, st.Input),
+		Symptom:     SymptomLine(sess.Host, st.Input),
 		Conclusion:  chainRender(node.Prompt, st, sess.Host),
 		Confidence:  protocol.ConfidenceMedium,
 		Summary:     "链内人工闸门：批准=继续跑链（不执行任何命令）",
@@ -196,7 +196,7 @@ func (e *flowEngine) runApprovalNode(ctx context.Context, sess *model.Session, t
 // （submitForApproval：风险评估→审批闸门→一次性凭据执行→post-verify——LLM 生成方案与
 // 链预置方案同一条法律）。总闸 ChainAllowExecute 关闭/黑名单/主机缺失 → 降级留痕不阻塞
 // 链；驳回 → 链终止（预置方案无「修订重提」语义——自动改写作者命令是不可接受的意外）。
-func (e *flowEngine) runExecuteNode(ctx context.Context, sess *model.Session, topID *uint64,
+func (e *Engine) runExecuteNode(ctx context.Context, sess *model.Session, topID *uint64,
 	st *contract.ChainRunState, node agents.ChainStep, path string) error {
 	step, createErr, startErr := e.startChainStep(ctx, sess, topID, st.NextSeq(), st.ChainSlug, "execute")
 	if createErr != nil {
@@ -207,8 +207,8 @@ func (e *flowEngine) runExecuteNode(ctx context.Context, sess *model.Session, to
 		return fmt.Errorf("execute 节点启动失败: %w", startErr)
 	}
 	block := func(reason string) {
-		_, _ = repo.SetStepError(ctx, e.c.d().DB, stepID, reason)
-		_, _ = repo.TransitionStep(ctx, e.c.d().DB, stepID, stepRunning, stepSkipped)
+		_, _ = repo.SetStepError(ctx, e.c.Deps().DB, stepID, reason)
+		_, _ = repo.TransitionStep(ctx, e.c.Deps().DB, stepID, stepRunning, stepSkipped)
 		e.c.Publisher().Pub(sess.SessionID, sess.CaseID, &stepID, eventbus.EventChainExecuteBlocked, "warn",
 			map[string]any{"chain": st.ChainSlug, "reason": reason})
 		e.pubChainNode(sess, st, path, "execute", "blocked", nil)
@@ -218,7 +218,7 @@ func (e *flowEngine) runExecuteNode(ctx context.Context, sess *model.Session, to
 		st.Append(&dr)
 	}
 	// 总闸：平台不开闸，模板写了也不跑（观测有损原则——降级留痕，链继续）。
-	if !e.c.d().ChainAllowExecute {
+	if !e.c.Deps().ChainAllowExecute {
 		block("平台未开启链内执行（conf chain.allow_execute）")
 		return nil
 	}
@@ -236,7 +236,7 @@ func (e *flowEngine) runExecuteNode(ctx context.Context, sess *model.Session, to
 	// change-control 只升不降/MCP safety 门兜底。命令文本已随审批固化，不经 LLM。
 	plan := &protocol.Report{
 		AgentName: st.ChainSlug, Domain: "链预置处置",
-		Symptom:    symptomLine(sess.Host, st.Input),
+		Symptom:    SymptomLine(sess.Host, st.Input),
 		Conclusion: chainRender(node.Reason, st, sess.Host),
 		Recommendation: &protocol.Rec{Action: protocol.ActionTune,
 			Steps: protocol.StringList(node.Steps), RequiresExecution: true, RequiresApproval: true},
@@ -258,7 +258,7 @@ func (e *flowEngine) runExecuteNode(ctx context.Context, sess *model.Session, to
 	case model.ApprovalApproved:
 		if final != nil {
 			if raw, err := json.Marshal(final); err == nil {
-				_ = repo.SetStepReport(ctx, e.c.d().DB, stepID, raw)
+				_ = repo.SetStepReport(ctx, e.c.Deps().DB, stepID, raw)
 			}
 			st.Append(final)
 		}
@@ -278,7 +278,7 @@ func (e *flowEngine) runExecuteNode(ctx context.Context, sess *model.Session, to
 // 预分配段内落行——并行期零共享写）；分支内仅 agent/tool（校验层把门），失败按 degraded
 // 占位不阻塞他支。合并：分支报告按分支序追加；last=合并集中置信度最低者（木桶，平手取
 // 分支序靠前者——后续 condition 判定域确定性可重放）。
-func (e *flowEngine) runParallelNode(ctx context.Context, sess *model.Session, topID *uint64,
+func (e *Engine) runParallelNode(ctx context.Context, sess *model.Session, topID *uint64,
 	st *contract.ChainRunState, node agents.ChainStep, path string) {
 	e.pubChainNode(sess, st, path, "parallel", "running", nil)
 	sizes := make([]int, len(node.Branches))
@@ -299,7 +299,7 @@ func (e *flowEngine) runParallelNode(ctx context.Context, sess *model.Session, t
 		// 收敛为 degraded 占位保链完整，panic 值留痕（批三百四十三）。
 		defer func() {
 			if r := recover(); r != nil {
-				e.c.logf("chain=%s 并行分支 %d panic 就地收敛: %v\n%s", st.ChainSlug, i, r, debug.Stack())
+				e.c.Logf("chain=%s 并行分支 %d panic 就地收敛: %v\n%s", st.ChainSlug, i, r, debug.Stack())
 				out = append(out, rpt.DegradedReport(chainBranchSlug(br, i),
 					fmt.Errorf("并行分支 panic: %v", r)))
 			}
@@ -385,19 +385,19 @@ func branchNames(brs []agents.ChainBranch) []string {
 }
 
 // runNotifyNode 通知节点：有损推送——未配置/失败一律降级留痕，绝不阻塞链。
-func (e *flowEngine) runNotifyNode(ctx context.Context, sess *model.Session, topID *uint64,
+func (e *Engine) runNotifyNode(ctx context.Context, sess *model.Session, topID *uint64,
 	st *contract.ChainRunState, node agents.ChainStep, path string) {
 	step := &model.CaseStep{CaseID: sess.CaseID, SessionID: sess.SessionID, ParentStepID: topID,
 		Seq: st.NextSeq(), AgentSlug: st.ChainSlug, StepType: "notify", Depth: 2, Status: stepCreated}
-	if err := repo.CreateStep(ctx, e.c.d().DB, step); err != nil {
-		e.c.logf("notify 节点建行失败: %v", err)
+	if err := repo.CreateStep(ctx, e.c.Deps().DB, step); err != nil {
+		e.c.Logf("notify 节点建行失败: %v", err)
 		return
 	}
 	stepID := step.ID
 	text := chainRender(node.Message, st, sess.Host)
 	sent := false
-	if e.c.d().ChainNotify != nil {
-		sent = e.c.d().ChainNotify(st.ChainSlug, text)
+	if e.c.Deps().ChainNotify != nil {
+		sent = e.c.Deps().ChainNotify(st.ChainSlug, text)
 	}
 	if sent {
 		e.settleChainNode(ctx, sess, st, stepID, path, "notify",

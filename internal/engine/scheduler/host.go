@@ -76,6 +76,12 @@ func (h host) Compactor() contract.Compactor { return h.s.Compactor() }
 // Clarifier 澄清面（供后验校验簇的 Core 契约索取：督导续跑决策）。
 func (h host) Clarifier() contract.Clarifier { return h.s.Clarifier() }
 
+// PressureMonitor 压力计面（供编排簇的 Core 契约索取：窗口读数 + 上下文压力事件）。
+func (h host) PressureMonitor() contract.PressureMonitor { return h.s.pressure() }
+
+// Adjudicator 裁决面（供编排簇的 Core 契约索取：结论合议）。
+func (h host) Adjudicator() contract.Adjudicator { return h.s.Adjudicator() }
+
 // BootedAt 进程启动锚点（供恢复簇的 Core 契约索取：RecoverBootOrphans 判据零点）。
 func (h host) BootedAt() time.Time { return h.s.bootedAt }
 

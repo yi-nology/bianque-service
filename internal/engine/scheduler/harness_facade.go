@@ -20,20 +20,11 @@ package scheduler
 import (
 	"context"
 
-	hdelta "github.com/yi-nology/agent-harness/delta"
 	hdrain "github.com/yi-nology/agent-harness/drain"
 	hpending "github.com/yi-nology/agent-harness/pending"
 
 	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
 )
-
-// ── delta：增量节流 ──────────────────────────────────────────────
-
-type (
-	deltaPacer = hdelta.Pacer
-)
-
-func newDeltaPacer() *deltaPacer { return hdelta.New() }
 
 // ── pending：挂起态载体 ──────────────────────────────────────────
 //

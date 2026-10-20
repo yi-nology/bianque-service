@@ -56,7 +56,7 @@ func (f *finalizer) finalizeTaskError(ctx context.Context, db *gorm.DB, sess *mo
 		dctx, dcancel := detachedCtx()
 		defer dcancel()
 		f.Compactor().FoldHistoryOnOverwrite(db, sess) // 接管摘要覆写 FinalReport 前折叠旧结论（批次三十六）
-		return f.finalizeSteered(dctx, db, sess)
+		return f.FinalizeSteered(dctx, db, sess)
 	case context.Cause(ctx) == ErrSteered:
 		// 接管信号但队列已空：接管条目已被本轮消费（消息已处理过），本轮中断不再回
 		// created 开空轮——按失败收敛（输入单源化补的 queue-aware 判定）。收尾写走
@@ -74,7 +74,7 @@ func (f *finalizer) finalizeTaskError(ctx context.Context, db *gorm.DB, sess *mo
 		// 用户取消：落 cancelled 终态（取消 API 已先行条件迁移，这里 0 行则尊重现终态）+ 取消报告。
 		// 终态写入必须用脱离 ctx——编排 ctx 已取消，GORM 会直接中止查询，终态写不进去。
 		f.Compactor().FoldHistoryOnOverwrite(db, sess) // 取消报告覆写 FinalReport 前折叠旧结论
-		f.finalizeCancelled(db, sess, map[string]any{"error": err.Error()})
+		f.FinalizeCancelled(db, sess, map[string]any{"error": err.Error()})
 		return model.SessionCancelled, ctx.Err()
 	case errors.Is(context.Cause(ctx), ErrSessionDeadline):
 		// 会话级超时：timed_out 终态。必须先于「ctx.Err() != nil（进程停机）」分支——
@@ -140,7 +140,7 @@ func (f *finalizer) finalizeTaskSuccess(ctx context.Context, db *gorm.DB, sess *
 	// 收尾——不再回 created 开空轮。队列读走 dctx（编排 ctx 已取消时读库会失败误判空）。
 	if context.Cause(ctx) == ErrSteered && len(f.queue().QueuedInputs(dctx, sess.SessionID)) > 0 {
 		f.Compactor().FoldHistoryOnOverwrite(db, sess) // 接管摘要覆写 FinalReport 前折叠旧结论
-		return f.finalizeSteered(dctx, db, sess)
+		return f.FinalizeSteered(dctx, db, sess)
 	}
 	f.Compactor().FoldHistoryOnOverwrite(db, sess) // 本轮报告覆写上一轮结论前折叠（批次三十六折叠主入口）
 	// 覆写版本尾迹（批次一百三十七）：与折叠同源读 sess.FinalReport（同快照语义），
@@ -180,12 +180,12 @@ func (f *finalizer) finalizeTaskSuccess(ctx context.Context, db *gorm.DB, sess *
 	// queuedInput 未命中但接管信号恰在读取之后落地：终态写前复查一次（仍有 admitted
 	// 条目才接管收尾），接管收尾优先于成功收尾。
 	if context.Cause(ctx) == ErrSteered && len(f.queue().QueuedInputs(dctx, sess.SessionID)) > 0 {
-		return f.finalizeSteered(dctx, db, sess)
+		return f.FinalizeSteered(dctx, db, sess)
 	}
 	// 用户取消若发生在最后一个 LLM/工具调用之后：流程会"成功"返回（如降级占位报告）——
 	// 语义上已取消，不写成功报告/成功事件（降级内容会覆盖取消报告，succeeded 事件误导审计）。
 	if context.Cause(ctx) == ErrUserCancelled {
-		f.finalizeCancelled(db, sess, nil)
+		f.FinalizeCancelled(db, sess, nil)
 		return model.SessionCancelled, nil
 	}
 	_ = repo.SetSessionFinal(dctx, db, sess.SessionID, finalMD, &finalJSON)
@@ -278,7 +278,7 @@ func (f *finalizer) keepOrAppendFinal(ctx context.Context, db *gorm.DB, sessionI
 // 共用，批次二十七收敛）：detached ctx 条件迁移 running→cancelled + 取消报告 + cancelled
 // 事件。取消 API 已先行迁移时这里 0 行——尊重现终态，报告仍覆写为取消说明。extra 并入
 // 事件载荷（error 等诊断字段）。
-func (f *finalizer) finalizeCancelled(db *gorm.DB, sess *model.Session, extra map[string]any) {
+func (f *finalizer) FinalizeCancelled(db *gorm.DB, sess *model.Session, extra map[string]any) {
 	dctx, dcancel := detachedCtx()
 	defer dcancel()
 	_, _ = repo.UpdateSessionStatus(dctx, db, sess.SessionID, model.SessionRunning, model.SessionCancelled)
@@ -302,7 +302,7 @@ func (f *finalizer) finalizeCancelled(db *gorm.DB, sess *model.Session, extra ma
 
 // finalizeSteered 接管收尾：流程产出作废为环节摘要（接管消息才是下一轮主语），迁移回
 // created 续跑（与自动续跑同一管线）。供 ErrSteered 错误路径与成功收尾段复用。
-func (f *finalizer) finalizeSteered(ctx context.Context, db *gorm.DB, sess *model.Session) (string, error) {
+func (f *finalizer) FinalizeSteered(ctx context.Context, db *gorm.DB, sess *model.Session) (string, error) {
 	// P1-3：接管摘要附被中断环节清单——接管消息开新轮时，上一轮结论槽（即本报告）
 	// 让 LLM 知道哪些环节半途而废。
 	_ = repo.SetSessionFinal(ctx, db, sess.SessionID,

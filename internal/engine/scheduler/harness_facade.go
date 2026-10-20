@@ -65,11 +65,12 @@ var (
 )
 
 // turnRegistry 让 Scheduler 满足 drain.Turns 的最小能力面（计数 + 批量取消）。
-// 计数与批量取消的实现已随取消注册表下沉到 recovery 子结构（该表与其锁同生命周期）。
+// 计数与批量取消的实现已随取消注册表下沉到 recovery 簇（该表与其锁同生命周期），
+// 此处只做适配：drain 面向接口，恢复簇面向自己的具体类型。
 type turnRegistry struct{ s *Scheduler }
 
-func (r turnRegistry) Active() int           { return r.s.recovery().activeTurns() }
-func (r turnRegistry) CancelAll(cause error) { r.s.recovery().cancelAllTurns(cause) }
+func (r turnRegistry) Active() int           { return r.s.recovery().ActiveTurns() }
+func (r turnRegistry) CancelAll(cause error) { r.s.recovery().CancelAllTurns(cause) }
 
 // DrainTurns 排水收刀（bootstrap closer 体，ctx=ekit shutdown.Manager 的单任务预算）：
 // 轮询等在途轮收敛；预算耗尽强制取消遗留轮。返回恒 nil（排水失败不阻断关停链）。
@@ -84,5 +85,5 @@ func (s *Scheduler) DrainTurns(ctx context.Context) error {
 // detachTurnCtx 轮次 ctx 与根 ctx 取消脱钩（批次二百九十四）：值保留、取消传播切断。
 // DrainTimeout<0 时原样返回（存量语义）。导出面仅本包（HandleTask/resumeApproved 调用）。
 func (s *Scheduler) detachTurnCtx(ctx context.Context) context.Context {
-	return hdrain.DetachCtx(ctx, s.d().DrainTimeout)
+	return contract.DetachTurnCtx(ctx, s.d().DrainTimeout)
 }

@@ -34,7 +34,7 @@ func TestFinalizeCancelledAppendsNotOverwrites(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	s.finalize().finalizeCancelled(db, sess, nil)
+	s.finalize().FinalizeCancelled(db, sess, nil)
 
 	got, err := repo.GetSession(ctx, db, sess.SessionID)
 	if err != nil {
@@ -61,7 +61,7 @@ func TestFinalizeCancelledFirstRoundKeepsStub(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	s.finalize().finalizeCancelled(db, sess, nil)
+	s.finalize().FinalizeCancelled(db, sess, nil)
 
 	got, err := repo.GetSession(context.Background(), db, sess.SessionID)
 	if err != nil {
@@ -162,7 +162,7 @@ func TestFinalizeCancelledSettlesRunningSteps(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	s.finalize().finalizeCancelled(db, sess, nil)
+	s.finalize().FinalizeCancelled(db, sess, nil)
 
 	var gotParent, gotChild, gotDone model.CaseStep
 	if err := db.First(&gotParent, parent.ID).Error; err != nil {

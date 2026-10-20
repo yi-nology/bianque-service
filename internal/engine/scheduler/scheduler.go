@@ -10,6 +10,7 @@ import (
 	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/pressure"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/publish"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/queue"
+	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/recovery"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/target"
 	"sync"
 	"sync/atomic"
@@ -36,7 +37,7 @@ type Scheduler struct {
 	tgOnce sync.Once // targetResolver 惰性建
 	tg     *target.TargetResolver
 	rcOnce sync.Once // recovery 惰性建（持取消注册表 + 启动锚点）
-	rc     *recovery
+	rc     *recovery.Recovery
 	pmOnce sync.Once // pressureMonitor 惰性建
 	pm     *pressure.PressureMonitor
 	gsOnce sync.Once // contract.Generalist 惰性建
@@ -158,5 +159,3 @@ func (s *Scheduler) logWarn(format string, args ...any) {
 		s.d().Log.Warnf(format, args...)
 	}
 }
-
-func (s *Scheduler) instanceID() string { return s.d().InstanceID }

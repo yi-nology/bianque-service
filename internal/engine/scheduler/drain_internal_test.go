@@ -27,7 +27,7 @@ func TestDrainWaitsForTrackedTurn(t *testing.T) {
 	s := New(Deps{DrainTimeout: 5 * time.Second})
 	_, cancel := context.WithCancelCause(context.Background())
 	defer cancel(nil)
-	unpin := s.recovery().trackCancel("s1", cancel)
+	unpin := s.recovery().TrackCancel("s1", cancel)
 	defer unpin()
 
 	done := make(chan error, 1)
@@ -53,7 +53,7 @@ func TestDrainDeadlineCancelsTrackedTurn(t *testing.T) {
 	s := New(Deps{DrainTimeout: time.Hour})
 	turnCtx, turnCancel := context.WithCancelCause(context.Background())
 	defer turnCancel(nil)
-	unpin := s.recovery().trackCancel("s1", turnCancel)
+	unpin := s.recovery().TrackCancel("s1", turnCancel)
 	defer unpin()
 
 	dctx, dcancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
@@ -74,12 +74,12 @@ func TestDrainDisabledAndEmpty(t *testing.T) {
 	s := New(Deps{DrainTimeout: -time.Second})
 	_, cancel := context.WithCancelCause(context.Background())
 	defer cancel(nil)
-	unpin := s.recovery().trackCancel("s1", cancel)
+	unpin := s.recovery().TrackCancel("s1", cancel)
 	defer unpin()
 	if err := s.DrainTurns(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	if s.recovery().activeTurns() != 1 {
+	if s.recovery().ActiveTurns() != 1 {
 		t.Fatal("关闭态不应触碰轮注册表")
 	}
 	// 空 registry：立即返回。

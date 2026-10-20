@@ -20,7 +20,7 @@ import (
 )
 
 func (s *Scheduler) HandleTask(ctx context.Context, sess *model.Session) (finalStatus string, err error) {
-	defer s.recovery().recoverPanic(ctx, sess)
+	defer s.recovery().RecoverPanic(ctx, sess)
 
 	// 协作式取消：注册句柄（带取消原因）。用户取消与进程停机都表现为 ctx 中止，
 	// 靠 Cause 区分收敛语义（见错误尾段）。基座先做轮次排水脱钩（批次二百九十四）：
@@ -64,7 +64,7 @@ func (s *Scheduler) HandleTask(ctx context.Context, sess *model.Session) (finalS
 	}
 	// 取消句柄在认领成功后才注册：此前注册在认领前——并发重入时败者（认领零行退出）
 	// 的无条件 delete 会把胜者的句柄删掉，运行中会话从此对 Cancel API 不可见。
-	defer s.recovery().trackCancel(sess.SessionID, cancel)()
+	defer s.recovery().TrackCancel(sess.SessionID, cancel)()
 
 	// 轮次生命周期括号（批次二百八十四）：认领成功即落 turn_started，收尾出口落
 	// turn_ended（payload.status=本函数返回的会话终态）。停机路径不落 turn_ended——

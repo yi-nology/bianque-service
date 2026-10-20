@@ -64,6 +64,15 @@ func (h host) PressureHot(ctx context.Context, db *gorm.DB, sessionID string) bo
 	return h.s.pressure().PressureHot(ctx, db, sessionID)
 }
 
+// Queue 输入队列面（供恢复簇的 Core 契约索取：中断说明 + 排队清算）。
+func (h host) Queue() contract.Queue { return h.s.queue() }
+
+// Finalizer 收尾面（供恢复簇的 Core 契约索取：中断路径落终态）。
+func (h host) Finalizer() contract.Finalizer { return h.s.finalize() }
+
+// BootedAt 进程启动锚点（供恢复簇的 Core 契约索取：RecoverBootOrphans 判据零点）。
+func (h host) BootedAt() time.Time { return h.s.bootedAt }
+
 // Publisher 事件发布面（供其他簇的 Core 契约索取）。
 func (h host) Publisher() contract.Publisher { return h.s.Publisher() }
 

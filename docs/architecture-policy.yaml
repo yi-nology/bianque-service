@@ -269,35 +269,31 @@ rules:
     scope: [internal/mcpserver]
     include: ["*.go"]
     ignore_test: true
-    forbid_import_regex: "git\\.enjoye\\.top/enjoydream/bianque/internal/(engine|llm|agents|auth|accesslog|mcpclient|obs|search|skills|metrics|cluster|console|netguard|credentials)([\"/]|$)"
+    forbid_import_regex: "git\\.enjoye\\.top/enjoydream/bianque/internal/(engine|llm|agents|auth|accesslog|mcpclient|obs|search|skills|metrics|cluster|console|netguard|credentials)(/|$)"
   - id: openaicompat-leaf-boundary
     desc: OpenAI 兼容形态只依 service/repo/eventbus 面（投影纯函数件）；内部其他模块不得上溯 openaicompat（装配仅 run.go/run_http.go）
     scope: [internal/openaicompat]
     include: ["*.go"]
     ignore_test: true
-    forbid_import_regex: "git\\.enjoye\\.top/enjoydream/bianque/internal/(engine/runner|engine/scheduler|llm|agents|auth|accesslog|mcpclient|obs|search|skills|metrics|cluster|console|netguard|credentials)([\"/]|$)"
+    forbid_import_regex: "git\\.enjoye\\.top/enjoydream/bianque/internal/(engine/runner|engine/scheduler|llm|agents|auth|accesslog|mcpclient|obs|search|skills|metrics|cluster|console|netguard|credentials)(/|$)"
   - id: repo-no-upward
     desc: 数据访问层不得上溯业务/编排/模型治理层
     scope: [internal/repo]
     include: ["*.go"]
     ignore_test: true
-    # 这条走**文本判据**（forbid_regex）而不是 import 判据：它的豁免
-    # （engine/statemachine）需要 negative_follow 生效，而 negative_follow 只在
-    # 文本判据下有判据面（import 判据看路径串，源码行上的锚不在其中）。
-    #
     # 形态说明（改这条正则前先读这段）：组内**不能**再写 "engine/" 且组后跟 "/"
     # ——那会让 "engine/" + "/" 要求出现 "engine//"，于是 internal/engine/xxx
     # **一条都匹配不上**，规则静默变成假通过（本轮实测：internal/engine/scheduler
     # 直接 import 竟然放行）。正确形态是 engine 留在组内不带斜杠，组后用
-    # (["/]|$) 收边界。
-    forbid_regex: "git\\.enjoye\\.top/enjoydream/bianque/internal/(service|engine|llm|agents|auth|accesslog|mcpclient|obs|search|skills|metrics|cluster|console)([\"/]|$)"
+    # (/|$) 收边界。
+    #
+    # 判据面是 **import 路径**（AST，无引号）：收边界只能用 `(/|$)`——写 `["/]`
+    # 里的引号在路径面里永远匹配不到，等于把这条规则变成永不报警的活规则。
+    forbid_import_regex: "git\\.enjoye\\.top/enjoydream/bianque/internal/(service|engine|llm|agents|auth|accesslog|mcpclient|obs|search|skills|metrics|cluster|console)(/|$)"
     negative_follow: # 等价原 engine/(?!statemachine/)：engine 后紧跟 statemachine 豁免
-      # anchor 必须是**命中串的完整前缀**（不是「命中串里含 anchor」）：豁免判据是
-      # 「命中位置之前存在一处 anchor，其后紧跟 forbid_follow」。anchor 落在命中
-      # 串内部时两个执行体的判定会分叉——文本判据看得到行，import 判据看不到，
-      # 于是同一份 policy 两边判出不同结果。故这里 anchor 写成整条前缀路径：
-      # 命中串恰是 "…/internal/engine/"，anchor 与命中串同起点 → 两边都豁免。
-      # 不带尾斜杠：精确包 "internal/engine/statemachine" 的 import 行里，
+      # anchor 写在**路径片段**上：豁免的判据面 = 被匹配的那段文本（文本分支是源码
+      # 行、import 分支是 import 路径），其后紧跟 forbid_follow 即豁免。
+      # 不带尾斜杠：精确包 "internal/engine/statemachine" 的路径里，
       # statemachine 后面跟的是引号不是斜杠——写成 "statemachine/" 时该形态漏豁免。
       # （该包当前已不在本仓——随 statemachine 能力迁到外仓 agent-harness，
       #  故这条豁免目前是死路径；留着是为它迁回时不至于立刻变红。）
@@ -324,19 +320,19 @@ rules:
     scope: [internal/engine]
     include: ["*.go"]
     ignore_test: true
-    forbid_import_regex: "git\\.enjoye\\.top/enjoydream/bianque/internal/service([\"/]|$)"
+    forbid_import_regex: "git\\.enjoye\\.top/enjoydream/bianque/internal/service(/|$)"
   - id: service-no-biz
     desc: 业务服务层不得依赖 HTTP 装配层（方向：biz → service）
     scope: [internal/service]
     include: ["*.go"]
     ignore_test: true
-    forbid_import_regex: "git\\.enjoye\\.top/enjoydream/bianque/biz([\"/]|$)"
+    forbid_import_regex: "git\\.enjoye\\.top/enjoydream/bianque/biz(/|$)"
   - id: llm-isolated
     desc: 模型层不得依赖引擎/服务/数据访问
     scope: [internal/llm]
     include: ["*.go"]
     ignore_test: true
-    forbid_import_regex: "git\\.enjoye\\.top/enjoydream/bianque/internal/(engine|service|repo|agents)([\"/]|$)"
+    forbid_import_regex: "git\\.enjoye\\.top/enjoydream/bianque/internal/(engine|service|repo|agents)(/|$)"
   - id: memstore-leaf-boundary
     desc: 记忆适配层只依 model/repo 面；不得上溯 service/engine/llm/agents（它是翻译层，不是业务层）
     scope: [internal/memstore]
@@ -345,7 +341,7 @@ rules:
     # 末尾的 (["/]|$) 不能省：import 路径里 internal/service 后面跟的是引号，
     # 不是斜杠。写成 internal/(service|engine|...)/ 的话，直接 import
     # internal/service 这一条会**漏判**——而那正是本规则最该拦的那条。
-    forbid_import_regex: "git\\.enjoye\\.top/enjoydream/bianque/internal/(service|engine|llm|agents|auth|accesslog|mcpserver|openaicompat)([\"/]|$)"
+    forbid_import_regex: "git\\.enjoye\\.top/enjoydream/bianque/internal/(service|engine|llm|agents|auth|accesslog|mcpserver|openaicompat)(/|$)"
   - id: agent-memory-single-entry
     desc: 记忆内核依赖只经适配层（internal/memstore）进入——内核的 Entity/AtomCard/Store/namespace 概念面不得渗进业务层
     scope: [internal]

@@ -20,14 +20,14 @@ require (
 	github.com/milvus-io/milvus-sdk-go/v2 v2.4.2
 	github.com/nats-io/nats.go v1.54.0
 	github.com/oagentkit/agent v0.10.0
-	github.com/oagentkit/guardx v0.8.0
-	github.com/oagentkit/llm v0.12.0
-	github.com/oagentkit/mcpkit v0.8.0
-	github.com/oagentkit/obs v0.9.0
+	github.com/oagentkit/guardx v0.8.2
+	github.com/oagentkit/llm v0.13.0
+	github.com/oagentkit/mcpkit v0.8.1
+	github.com/oagentkit/obs v0.9.1
 	github.com/oagentkit/queue v0.6.0
 	github.com/oagentkit/rag v0.8.0
 	github.com/oagentkit/skillkit v0.8.0
-	github.com/oagentkit/textx v0.6.0
+	github.com/oagentkit/textx v0.6.1
 	github.com/oekit/bootstrap v0.6.3
 	github.com/oekit/bootstrap/nacos v0.3.3
 	github.com/oekit/concurrency v0.17.1
@@ -38,7 +38,7 @@ require (
 	github.com/oekit/metrics v0.1.8
 	github.com/oekit/middleware v0.12.1
 	github.com/oekit/network v0.5.5
-	github.com/oekit/pkg v0.16.0
+	github.com/oekit/pkg v0.17.0
 	github.com/oekit/registry v0.4.2
 	github.com/oekit/timertask v0.1.10
 	github.com/open-dingtalk/dingtalk-stream-sdk-go v0.9.1
@@ -46,7 +46,7 @@ require (
 	github.com/prometheus/client_model v0.6.3
 	github.com/redis/go-redis/v9 v9.23.0
 	github.com/santhosh-tekuri/jsonschema/v6 v6.0.2
-	github.com/yi-nology/agent-harness v0.5.0
+	github.com/yi-nology/agent-harness v0.6.2
 	github.com/yi-nology/agent-memory v0.3.0
 	go.opentelemetry.io/otel v1.47.0
 	go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracegrpc v1.47.0
@@ -183,7 +183,7 @@ require (
 	github.com/nats-io/nuid v1.0.1 // indirect
 	github.com/ncruces/go-strftime v0.1.9 // indirect
 	github.com/nikolalohinski/gonja v1.5.3 // indirect
-	github.com/oagentkit/runtime v0.7.0 // indirect
+	github.com/oagentkit/runtime v0.7.1 // indirect
 	github.com/oagentkit/toolgate v0.12.0 // indirect
 	github.com/oekit/core v0.9.2 // indirect
 	github.com/oekit/nns v0.4.3 // indirect

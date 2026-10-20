@@ -10,8 +10,9 @@ docs/ 各 spec；本文件只收「代理容易踩」的硬纪律。
 - 依赖方向红线：model 零内部导入；repo 不得上溯 service/engine；engine 不得依赖
   service（测试豁免）；llm 不得依赖 engine/service/repo；service 不得依赖 biz。
   新依赖方向先改 policy 再写代码；例外在 policy `exceptions` 显式登记+写拆除条件。
-- web 控制台 HTTP 只经 `web/src/api` 客户端（唯一例外：SSE 流式
-  `hooks/useSessionEvents.ts` 原生 fetch）。
+- web 控制台 HTTP 只经 `web/src/api` 客户端（SSE 流式是**唯一**豁免面，但登记了
+  **2 个**文件：`hooks/useSessionEvents.ts` 与 `hooks/useOverviewActivity.ts`——
+  见 policy `web-fetch-client-only` 的 `scope_exclude`）。
 - 前端 wire 类型是 IDL 生成件（批次一百六十五）：`web/src/types/api/`（除
   envelope.ts）由 `make ts-gen` 从 `idl/*.thrift` 生成，**禁手编**；改 IDL 必须
   `make idl-gen && make ts-gen` 成对跑，漂移由 biz/handler/bianque 的 TS 契约
@@ -272,7 +273,8 @@ token 数、行号、PID、端口里出现 3 位数字是常态。
 **「声明漂移无人知」正是这张表没被执行的可观测后果**——机制迁走了，声明留在原地
 没人报错，下一个人照着它理解架构就会理解错。
 
-现接上执行体（`internal/tooling/archcheck/deps.go`，AST 判定）：
+现接上执行体（`internal/tooling/archcheck`，AST 判定；**批次三百五十六起判定执行体本身
+已下沉到 `agent-harness/archcheck`，本仓只做「定位仓根 + 加载 policy + 渲染报告」**）：
 
 - `requires` 列本仓模块 id，或 `ext:<前缀>` 形式的外部包声明；
 - **矩阵四域**（oekit / oagentkit / yi-nology）**必须逐条声明**——这几域正是本仓
@@ -292,10 +294,12 @@ token 数、行号、PID、端口里出现 3 位数字是常态。
   `if extAllowed(...) { t.Fatal("应放行") }`——把放行当成了失败条件。**反向验证
   本身也要盯**：断言方向错了，它会绿着给你假的安心感。
 
-**推论（留给下轮）**：本仓 harness 侧 `internal/tooling/archcheck` 已把 `modules[].requires`
-做成可执行，但**锁在 `package main` 里不可导入**——已提 harness#7 要求下沉为
-可导入包。宿主仓的 `requires` 命名体系与 harness 的「只认已登记模块 id」不兼容
-（宿主写的是外仓包名），下沉时需一并解决跨仓依赖的命名表达。
+**推论（已落地，批次三百五十六）**：`harness#7` 已关闭——`agent-harness/archcheck` 自
+v0.5.0 起是**可导入包**，本仓已于批次三百五十六把判定执行体整个切过去（宿主侧只剩
+加载与渲染，`deps.go`/`unregistered.go` 等自造判定实现已删）。跨仓依赖的命名表达问题
+也随之消解：`docs/architecture-policy.yaml` 已是 harness 的 schema，外部依赖一律
+`ext:<前缀>` 登记。**判据面只剩一份**——此前宿主一份、上游一份，差异不会自己暴露
+（实测过：一条正则尾部多一个引号，在宿主判据下成立、在上游判据下是永不报警的活规则）。
 
 ## 侦察报告的结论必须实测复核（2026-10-19 批次三百五十四实弹）
 

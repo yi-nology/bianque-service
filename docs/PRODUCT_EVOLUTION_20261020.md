@@ -712,3 +712,84 @@ modules 段补 `internal/license`（**harness 的未登记包兜底当天抓出�
 3. **宿主 `deps.go` 仍是 harness `deps.go` 的实现副本**（本轮只把 policy 的
    `dependency_direction` 段接上了，实现本身仍各写一遍）——换执行体时一并消掉。
 4. **§6 #8**（`go mod verify` 报 2 个模块 dir has been modified）仍未追查。
+
+### 8.8 续轮（2026-10-20 09:55–10:25）：上游两个 issue 已修 → 判定执行体整个切过去
+
+**触发**：用户通报「你提的 issue 全部修复」——上游 `agent-harness` 把本轮提的
+[#11](https://github.com/yi-nology/agent-harness/issues/11)（`forbid_import` 分支不应用
+`negative_follow`）与 [#12](https://github.com/yi-nology/agent-harness/issues/12)
+（`Rule` 缺 `forbid_call_regex`/`allow_paths`）都修了，并发了 v0.6.0 / v0.6.1 / v0.6.2
+（#11 的修复在 v0.6.1 的 `5c1415e`；#12 按**方案 2** 交付：文档化等价表达，不加字段）。
+
+**为什么这解锁了上一轮留下的活**：§8.7.7 遗留 #1「换执行体」当时的阻塞是两条——
+①上游缺两个字段（#12）；②import 分支不认豁免（#11）。两条都修完后，
+「**判据面只剩一份**」从「需要小心对齐」变成「机械动作」。
+（§8.7.2 / §8.7.3 描述的是**已被本节取代**的中间态：那时宿主与上游各有一份判定实现。）
+
+#### 8.8.1 落地：宿主 `internal/tooling/archcheck` 瘦身为薄壳
+
+| 项 | 改前 | 改后 |
+|---|---|---|
+| 判定实现 | 宿主自造 1211 行（main.go 757 + deps.go 320 + unregistered.go 134） | **0 行**——判定全在 `agent-harness/archcheck` |
+| 模块依赖方向 | 宿主 `deps.go` 自造一份（函数名逐字同形） | 上游 `deps.go` |
+| 未登记包兜底 | 宿主 `unregistered.go`（上一轮刚补） | 上游 `unregistered.go` |
+| policy 自校验 / 门面包 | 宿主**没有** | 上游有（**覆盖面上游更强**） |
+| 宿主职责 | 判定 + 渲染 | **定位仓根 + 加载 policy + 渲染报告**（约 120 行） |
+| 依赖 | agent-harness v0.5.0 | **v0.6.2**（连带抬高 4 个依赖地板：obs v0.9.1 / runtime v0.7.1 / textx v0.6.1 / oekit-pkg v0.17.0） |
+
+输出契约保持并加强：`scripts/doctor.sh` 取**末行**作结论行 → 末行仍是
+「架构治理检查通过。」；失败时改为「架构治理检查未通过：N 项阻断违规。」
+（比改前更明确：改前失败时末行是一条违规明细，医生摘要看到的是明细而不是结论）。
+开头新增**覆盖行**「执行体 + 规则条数」——用来证明「门禁确实跑了、跑了多少条规则」，
+条数取自执行体清单而非手写（手写的条数会与实际执行的条数漂移）。
+
+#### 8.8.2 policy 随判据面统一再收口两处
+
+- `repo-no-upward` 改回 **import 判据面**（上游 v0.6.1 修好豁免后，import 分支能认
+  `negative_follow` 了；收边界用 `(/|$)`，anchor 写在**路径片段**上）。
+- 其余 6 条 import 规则的收边界统一成路径面写法 `(/|$)`——原先 `["/]` 里的引号在
+  import 路径面里**永远匹配不到**（死分支，留着只会误导下一个改规则的人）。
+
+#### 8.8.3 「活规则」防线改钉在 policy 契约测试上
+
+宿主不再有判定实现，故上一轮的「双执行体一致性测试」**没失去意义、只是换了对象**：
+从「宿主判定 vs 上游判定必须一致」变成「**policy 写法没退化成活规则**」——
+`internal/tooling/archcheck/policy_contract_test.go`：
+
+- 11 条规则各一组「**必然违反**」夹具，必须真被上游执行体判出（防正则/字段名/判据面用错）；
+- 豁免面样本（`scope_exclude`）必须**不**报；
+- `negative_follow` 豁免必须真生效（`repo-no-upward` 的 `engine/statemachine`）；
+- **新增**：import 判据面上的豁免（上游 v0.6.1 修的那处，用上游 issue 里的原始复现形态钉住）；
+- policy 不得使用上游 `Rule` 结构之外的字段；
+- 上游执行体跑本仓 policy 必须零违规零阻断（覆盖宿主没有的：policy 自校验 / 未登记包 / 门面包）。
+
+#### 8.8.4 复验
+
+- `make architecture-check` → EXIT=0（上游执行体 13 条规则：policy 11 + 依赖方向 + policy 自检）；
+- `go test ./...` → EXIT=0 全绿（**依赖地板抬高 6 个模块之后仍全绿**）；
+- `go test ./internal/tooling/archcheck/` → 全绿（11 条必触发夹具 + 2 类豁免）；
+- `make fmt-check` / `go vet` → 净。
+
+**复验窗口说明（别把并发中间态算成本轮回归）**：全量 `go test ./...` EXIT=0 是在
+**10:05** 测得的（本轮改动落地后、并发会话 10:00 那轮开始拆
+`internal/engine/scheduler/intent*` 子包**之前**）。10:15 之后并发会话处于
+**中间态**（文件已挪进子包、接线未完成），此时全量 build 会红
+（`undefined: IntentRouter` / `ClarifyOption` / `GuideCard` / `Deps` 等）——
+**不是本轮改动引入**（这些符号都来自并发会话自己那批重命名，如
+`internal/engine/scheduler/scheduler_types.go → contract/deps.go`）。
+该中间态下 `make architecture-check` 会 **EXIT=2**，原因是
+`go run ./cmd/tool archcheck` **编译不出主二进制**（`go run` 要先编全树），
+**不是 policy 判定失败**；本轮改动面本身仍全绿：
+`go test ./internal/tooling/archcheck/` 绿（该包不依赖 internal/engine）、
+`go build ./internal/tooling/...` 绿。
+提交时**只暂存本轮路径**（`internal/tooling/archcheck/` + policy + 文档 + go.mod/go.sum），
+不碰并发会话在途的 `internal/engine/**`。
+
+#### 8.8.5 连带订正与遗留
+
+- **AGENTS.md**（该文件已 2 小时无并发在途，本轮可动）：①架构治理段的执行体指向
+  （原指 `internal/tooling/archcheck/deps.go`，该文件已删）②harness#7 的「推论（留给下轮）」
+  （已落地：v0.5.0 起可导入包，本轮已切换）③web HTTP 豁免面数（§3.2 #11：实际 2 个文件）。
+- 遗留：①`internal/llm/obs.go` 仍未接 `oagentkit/llm.NewUsageHandler`（§8.5 清单第 2 项）；
+  ②§3.2 的 #12（hub-inner 来源）与 #1–#4/#6–#10 未处理；
+  ③`go mod verify` 的 2 个模块「dir has been modified」仍未追查。

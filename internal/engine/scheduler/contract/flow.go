@@ -4,6 +4,8 @@ import (
 	"context"
 	"strings"
 
+	"github.com/cloudwego/eino/components/tool"
+
 	"github.com/oagentkit/rag"
 	"gorm.io/gorm"
 
@@ -61,6 +63,12 @@ type Flow interface {
 		agentSlug string, report *protocol.Report, validated map[string]any)
 	// FilterDisabled 过滤掉已停用的子环节（按注册表实时判定）。
 	FilterDisabled(children []FanoutChild) ([]FanoutChild, []string)
+	// ToolsForServer 取某个 MCP server 的某几个工具（工具面装配）。
+	//
+	// 为什么进契约：受审执行通道（ask-ops run_approved_command）与执行后恢复确认
+	// （ask-ops run_readonly_commands）都要「按 server + 工具名白名单」取到可调用
+	// 工具——编排面内部怎么装配工具是实现细节，跨簇只需这一个入口。
+	ToolsForServer(ctx context.Context, server string, allow []string) (tool.BaseTool, error)
 }
 
 // Adjudicator 裁决面（**判定与装配**：结论合议 + 选模悬空显形 + 语义面装配）。

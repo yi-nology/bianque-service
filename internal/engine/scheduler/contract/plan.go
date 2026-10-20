@@ -107,8 +107,6 @@ func ExecutorShortName(name string) string {
 type Verifier interface {
 	// ApplyCuratedChange 编目强制门：把已批准方案的变更块落库。
 	ApplyCuratedChange(plan *protocol.Report) error
-	// ResumeReplay 断点续跑回放判定（命中已完成的同型节点则跳过重跑）。
-	ResumeReplay(sess *model.Session, st *ChainRunState, path, ref, nodeType string) bool
 	// BuildExecutor 装配已批准方案的执行器（凭据 + 目标 + 工具面）。
 	BuildExecutor(ctx context.Context, sess *model.Session, approvalID string,
 		plan *protocol.Report) (tool.InvokableTool, string, error)

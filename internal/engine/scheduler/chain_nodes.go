@@ -59,7 +59,7 @@ func (e *flowEngine) execChainSteps(ctx context.Context, sess *model.Session, to
 		case "agent":
 			// 断点续跑复用（批次三十八）：path+ref 双重比对命中 → 直接采信上一轮报告，
 			// 不建环节行不烧 LLM；画布以 reused 标记留痕。
-			if e.c.Verifier().ResumeReplay(sess, st, path, node.Agent, "agent") {
+			if e.ResumeReplay(sess, st, path, node.Agent, "agent") {
 				continue
 			}
 			// 模板渲染带 sess.Host：与并行分支/execute/approval 同一 {{host}} 语义
@@ -69,7 +69,7 @@ func (e *flowEngine) execChainSteps(ctx context.Context, sess *model.Session, to
 				e.recordChainResume(sess, st, path, node.Agent, rep)
 			}
 		case "tool":
-			if e.c.Verifier().ResumeReplay(sess, st, path, node.Tool, "tool") {
+			if e.ResumeReplay(sess, st, path, node.Tool, "tool") {
 				continue
 			}
 			rep := e.runToolNode(ctx, sess, topID, st, node, path)

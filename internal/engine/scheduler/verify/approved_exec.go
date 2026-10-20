@@ -6,7 +6,7 @@
 // 兼容清扫）：受审执行不再有无凭据旁路，ask-ops 未装配即报错指引装包。
 // 超时防护：ask-ops 通道以工具自身 timeout_seconds 预算为主（变更动作缺省
 // 120s，远超只读探测），外层 WithTimeoutFor 取 max(execTimeout, 单步预算+30s)。
-package scheduler
+package verify
 
 import (
 	"context"
@@ -158,12 +158,12 @@ func firstLineOf(s string) string {
 
 // buildExecutor 受审执行器（批次九十四）：每步一张执行凭据（cmd_hash 绑定该步命令
 // 原文），approve-what-you-execute 由工具侧强制。
-func (v *verifier) BuildExecutor(ctx context.Context, sess *model.Session, approvalID string, plan *protocol.Report) (tool.InvokableTool, string, error) {
+func (v *Verifier) BuildExecutor(ctx context.Context, sess *model.Session, approvalID string, plan *protocol.Report) (tool.InvokableTool, string, error) {
 	if plan == nil || plan.Recommendation == nil {
 		return nil, "", fmt.Errorf("方案为空或无执行建议")
 	}
 	steps := plan.Recommendation.Steps.Std()
-	askTool, terr := v.flow().toolsForServer(ctx, "ask-ops", []string{"run_approved_command"})
+	askTool, terr := v.Flow().ToolsForServer(ctx, "ask-ops", []string{"run_approved_command"})
 	if terr != nil {
 		return nil, "", fmt.Errorf("ask-ops run_approved_command 未装配（受审执行唯一通道，无凭据旁路；检查 ask-ops 包装与 server 配置）: %w", terr)
 	}
@@ -173,15 +173,15 @@ func (v *verifier) BuildExecutor(ctx context.Context, sess *model.Session, appro
 	}
 	toks := make([]string, 0, len(steps))
 	for _, st := range steps {
-		tok, merr := v.d().Gate.MintExecToken(ctx, approvalID, sess.Host, []string{st})
+		tok, merr := v.Deps().Gate.MintExecToken(ctx, approvalID, sess.Host, []string{st})
 		if merr != nil {
 			return nil, "", fmt.Errorf("执行凭据签发失败: %w", merr)
 		}
 		toks = append(toks, tok)
 	}
-	sec := approvedTimeoutSeconds(v.execTimeout())
+	sec := approvedTimeoutSeconds(execTimeout(v.Deps()))
 	base := &approvedExecTool{ask: at, approvalID: approvalID, host: sess.Host, tokens: toks, timeoutSec: sec}
-	return runner.WithTimeoutFor(max(v.execTimeout(), time.Duration(sec+30)*time.Second), base),
+	return runner.WithTimeoutFor(max(execTimeout(v.Deps()), time.Duration(sec+30)*time.Second), base),
 		"ask-ops/run_approved_command", nil
 }
 
@@ -190,12 +190,12 @@ func (v *verifier) BuildExecutor(ctx context.Context, sess *model.Session, appro
 // 命令计）。request_type 取编目声明（编目是权威——自由填写的类别与编目命令
 // 面不符属治理错配）；编目风险档落 CuratedRisk（submitForApproval 的引擎
 // 基线取 max(分档, 编目档)，LLM 评估仍只升不降）。
-func (v *verifier) ApplyCuratedChange(plan *protocol.Report) error {
+func (v *Verifier) ApplyCuratedChange(plan *protocol.Report) error {
 	if plan == nil || plan.Recommendation == nil || plan.Recommendation.ChangeRef == "" {
 		return nil
 	}
 	ref := plan.Recommendation.ChangeRef
-	def, ok := v.d().Reg.Change(ref)
+	def, ok := v.Deps().Reg.Change(ref)
 	if !ok {
 		return fmt.Errorf("处方引用的变更块 %q 未安装（检查包安装与版本；编目清单见包 changes/ 目录）", ref)
 	}
@@ -208,6 +208,6 @@ func (v *verifier) ApplyCuratedChange(plan *protocol.Report) error {
 	if def.RequestType != "" {
 		plan.RequestType = def.RequestType
 	}
-	v.logf("编目处方渲染: change_ref=%s pack=%s commands=%d risk=%d", ref, def.Pack, len(cmds), def.Risk)
+	v.Logf("编目处方渲染: change_ref=%s pack=%s commands=%d risk=%d", ref, def.Pack, len(cmds), def.Risk)
 	return nil
 }

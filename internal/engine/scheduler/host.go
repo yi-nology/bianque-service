@@ -73,6 +73,9 @@ func (h host) Finalizer() contract.Finalizer { return h.s.finalize() }
 // Compactor 上下文打包面（供收尾簇的 Core 契约索取：折叠旧结论 + 报告增量流）。
 func (h host) Compactor() contract.Compactor { return h.s.Compactor() }
 
+// Clarifier 澄清面（供后验校验簇的 Core 契约索取：督导续跑决策）。
+func (h host) Clarifier() contract.Clarifier { return h.s.Clarifier() }
+
 // BootedAt 进程启动锚点（供恢复簇的 Core 契约索取：RecoverBootOrphans 判据零点）。
 func (h host) BootedAt() time.Time { return h.s.bootedAt }
 

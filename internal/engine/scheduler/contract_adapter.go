@@ -162,7 +162,7 @@ type poolBinder struct {
 }
 
 func (b poolBinder) Tools(ctx context.Context, server string, allow []string) (hcontract.Tools, error) {
-	bt, err := b.e.toolsForServer(ctx, server, allow)
+	bt, err := b.e.ToolsForServer(ctx, server, allow)
 	if err != nil {
 		return nil, err
 	}

@@ -13,14 +13,13 @@
 //
 // 两路均为增益证据：工具不可用（datasources/ask-ops 未配置）或溯源缺失 → 跳过
 // 该路，不阻塞验证主线（观测有损原则）。
-package scheduler
+package verify
 
 import (
 	"context"
 	"encoding/json"
 	"fmt"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
-	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/queue"
 	"strings"
 	"time"
 
@@ -41,26 +40,33 @@ import (
 // 目标达成复核与续跑、链节点恢复评估。拆开会把「验证」这一件事摊成四个文件却互相调用。
 //
 // tryGoalContinuation 被 finalizeCore 反向消费，宿主保留一个接口实现壳。
-type verifyCore interface {
+type Core interface {
+	contract.PublisherAware // Deps() + Logf/LogWarn + Publisher()
+	// Clarifier 澄清面（督导续跑决策：目标未达成时谁来接手）。
 	Clarifier() contract.Clarifier
-	d() *Deps
-	execTimeout() time.Duration
-	flow() *flowEngine
-	logWarn(format string, args ...any)
-	logf(format string, args ...any)
-	Publisher() contract.Publisher
-	queue() *queue.InputQueue
+	// Flow 编排引擎面（目标核验只读环节 + 受审执行工具面 + 链节点留痕）。
+	Flow() contract.Flow
+	// Queue 输入队列面（自动续跑预算闸）。
+	Queue() contract.Queue
 }
 
-type verifier struct{ verifyCore }
+// execTimeout 工具执行超时预算（受审执行通道用）：Runner 未装配时为 0（不额外收紧）。
+func execTimeout(d *contract.Deps) time.Duration {
+	if r := d.Runner; r != nil {
+		return r.ToolTimeout()
+	}
+	return 0
+}
 
-func newVerifier(c verifyCore) *verifier { return &verifier{verifyCore: c} }
+type Verifier struct{ Core }
 
-// 恢复确认两缝（生产=直连 toolsForServer/Reg.Change；测试注入假工具与编目定义——
+func New(c Core) *Verifier { return &Verifier{Core: c} }
+
+// 恢复确认两缝（生产=直连 ToolsForServer/Reg.Change；测试注入假工具与编目定义——
 // Pool 与 Registry.changes 均为不可直构的具体实现）。
 var (
-	recoveryToolFor = func(c verifyCore, ctx context.Context, server string, allow []string) (tool.InvokableTool, error) {
-		bt, err := c.flow().toolsForServer(ctx, server, allow)
+	recoveryToolFor = func(c Core, ctx context.Context, server string, allow []string) (tool.InvokableTool, error) {
+		bt, err := c.Flow().ToolsForServer(ctx, server, allow)
 		if err != nil {
 			return nil, err
 		}
@@ -69,13 +75,13 @@ var (
 		}
 		return nil, fmt.Errorf("server %q 工具非可调用形态", server)
 	}
-	recoveryChangeLookup = func(c verifyCore, ref string) (*agents.ChangeDef, bool) {
-		return c.d().Reg.Change(ref)
+	recoveryChangeLookup = func(c Core, ref string) (*agents.ChangeDef, bool) {
+		return c.Deps().Reg.Change(ref)
 	}
 )
 
 // verifyRemediation 执行后恢复确认入口（executeAndVerify 的验证段后调用）。
-func (v *verifier) VerifyRemediation(ctx context.Context, sess *model.Session, plan *protocol.Report) contract.RecoveryOutcome {
+func (v *Verifier) VerifyRemediation(ctx context.Context, sess *model.Session, plan *protocol.Report) contract.RecoveryOutcome {
 	out := contract.RecoveryOutcome{}
 	if v.alertStillFiring(ctx, sess, &out) {
 		out.Degraded = true
@@ -88,11 +94,11 @@ func (v *verifier) VerifyRemediation(ctx context.Context, sess *model.Session, p
 
 // alertStillFiring 路 A：true = 告警仍在 firing（未恢复）。溯源缺失/工具不可用 →
 // 返回 false（跳过，不算恢复成功也不算失败）。
-func (v *verifier) alertStillFiring(ctx context.Context, sess *model.Session, out *contract.RecoveryOutcome) bool {
-	if v.d().Pool == nil {
+func (v *Verifier) alertStillFiring(ctx context.Context, sess *model.Session, out *contract.RecoveryOutcome) bool {
+	if v.Deps().Pool == nil {
 		return false
 	}
-	evs, err := repo.ListEventsByType(ctx, v.d().DB, sess.SessionID, eventbus.EventAlertReceived, 1)
+	evs, err := repo.ListEventsByType(ctx, v.Deps().DB, sess.SessionID, eventbus.EventAlertReceived, 1)
 	if err != nil || len(evs) == 0 {
 		return false // 非告警来源（人工会话/巡检）——跳过
 	}
@@ -132,8 +138,8 @@ func (v *verifier) alertStillFiring(ctx context.Context, sess *model.Session, ou
 
 // runCuratedVerify 路 B：false = 编目 verify_readonly 有非零退出码（未通过）。
 // 无编目引用/块未声明验证命令/工具不可用 → 返回 true（跳过）。
-func (v *verifier) runCuratedVerify(ctx context.Context, sess *model.Session, plan *protocol.Report, out *contract.RecoveryOutcome) bool {
-	if v.d().Pool == nil || plan == nil || plan.Recommendation == nil || plan.Recommendation.ChangeRef == "" {
+func (v *Verifier) runCuratedVerify(ctx context.Context, sess *model.Session, plan *protocol.Report, out *contract.RecoveryOutcome) bool {
+	if v.Deps().Pool == nil || plan == nil || plan.Recommendation == nil || plan.Recommendation.ChangeRef == "" {
 		return true
 	}
 	def, ok := recoveryChangeLookup(v, plan.Recommendation.ChangeRef)

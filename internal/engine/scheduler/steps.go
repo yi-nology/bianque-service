@@ -283,8 +283,8 @@ func (e *flowEngine) RunAgentStep(ctx context.Context, sess *model.Session, pare
 	return step, report, nil
 }
 
-// toolsForServer 从 MCP 池取指定 server 的工具（真执行用）。
-func (e *flowEngine) toolsForServer(ctx context.Context, server string, allow []string) (tool.BaseTool, error) {
+// ToolsForServer 从 MCP 池取指定 server 的工具（真执行用）。
+func (e *flowEngine) ToolsForServer(ctx context.Context, server string, allow []string) (tool.BaseTool, error) {
 	if e.c.d().Pool == nil {
 		return nil, fmt.Errorf("MCP 池未装配")
 	}
@@ -305,7 +305,7 @@ func (e *flowEngine) toolsForServer(ctx context.Context, server string, allow []
 // collectSnapshot 采集目标机性能快照原文（ask-ops get_performance_snapshot，只读），
 // 供 post-verify 前后对比。仅增益证据：任何失败返回空串，不阻塞执行链、不影响步骤级判定。
 func (e *flowEngine) CollectSnapshot(ctx context.Context, host string) string {
-	snapTool, err := e.toolsForServer(ctx, "ask-ops", []string{"get_performance_snapshot"})
+	snapTool, err := e.ToolsForServer(ctx, "ask-ops", []string{"get_performance_snapshot"})
 	if err != nil {
 		return ""
 	}

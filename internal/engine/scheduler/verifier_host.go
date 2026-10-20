@@ -7,10 +7,11 @@ package scheduler
 
 import (
 	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
+	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/verify"
 )
 
 // Verifier 后验校验面惰性访问器：零值 Scheduler 也可用（sync.Once 零值即就绪）。
 func (s *Scheduler) Verifier() contract.Verifier {
-	s.vfOnce.Do(func() { s.vf = newVerifier(s) })
+	s.vfOnce.Do(func() { s.vf = verify.New(host{s}) })
 	return s.vf
 }

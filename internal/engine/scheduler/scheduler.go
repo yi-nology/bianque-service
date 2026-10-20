@@ -13,6 +13,7 @@ import (
 	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/queue"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/recovery"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/target"
+	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/verify"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -48,7 +49,7 @@ type Scheduler struct {
 	clOnce sync.Once // contract.Clarifier 惰性建
 	cl     *clarify.Clarifier
 	vfOnce sync.Once // verifier 惰性建
-	vf     *verifier
+	vf     *verify.Verifier
 	cxOnce sync.Once // contract.Compactor 惰性建
 	cx     *compact.Compactor
 	plOnce sync.Once // contract.Planner 惰性建

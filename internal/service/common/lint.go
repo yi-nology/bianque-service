@@ -40,7 +40,11 @@ func CollectUsedSkills(reg *agents.Registry) map[string][]string {
 // LintAssets 只读校验 experts FS：结构（LoadExperts 校验矩阵）+ 技能库 + 契约清单 +
 // 版本区间（无挂摘语义）+ 包依赖 + 弃用窗口。mcpConf 可为 nil（跳过配置存在性类警告——
 // conf 在运行机 etc/ 里，CI 环境通常没有）。校验失败返回 error（fail 语义与 reload 一致）。
-func LintAssets(fsys fs.FS, mcpConf map[string]conf.MCPServer) (*LintResult, error) {
+//
+// actual 是「server → 实际注册的工具名清单」（工具面第三面对账的注入面，nil=跳过）：
+// 唯一权威来源是 tools/manifest，而本层 requires 不含 tools/manifest（policy 单向），
+// 故由调用方（internal/tooling/packlint CLI 层）注入。详见 surface.go。
+func LintAssets(fsys fs.FS, mcpConf map[string]conf.MCPServer, actual map[string][]string) (*LintResult, error) {
 	if mcpConf == nil {
 		mcpConf = map[string]conf.MCPServer{}
 	}
@@ -71,6 +75,7 @@ func LintAssets(fsys fs.FS, mcpConf map[string]conf.MCPServer) (*LintResult, err
 	warns = append(warns, depWarns...)
 	warns = append(warns, ProvidesDupWarn(lib)...)
 	warns = append(warns, ReconcileToolContracts(reg, lib, manifests, mcpConf, declared)...)
+	warns = append(warns, ReconcileToolSurface(reg, lib, actual)...)
 	warns = append(warns, lintRouteWordFace(out.Table)...)
 	warns = append(warns, lintLeastPrivilege(reg)...)
 	return &LintResult{

@@ -29,7 +29,34 @@ import (
 	"git.enjoye.top/enjoydream/bianque/internal/agents"
 	"git.enjoye.top/enjoydream/bianque/internal/conf"
 	"git.enjoye.top/enjoydream/bianque/internal/service"
+	"git.enjoye.top/enjoydream/bianque/tools/catalog"
+	"git.enjoye.top/enjoydream/bianque/tools/manifest"
 )
+
+// actualToolSurface 本仓实现的 server 的**实际注册工具面**（server → 工具名清单）。
+//
+// 唯一权威来源是 tools/manifest（serverkit 进程内注册表：零子进程、零握手，
+// 不碰 DB/网络/凭证）——这是「实际面」与「纸面声明」分得开的根本原因。
+// 外部 server（argus / kylin-insight / zentao-mini / k8sgpt 等）本仓无实现 →
+// 不在 catalog 清单里 → 实际面不可得 → 第三面对账整段跳过（不报红）。
+//
+// 为什么在本层取：internal/service 的 requires 白名单不含 tools/manifest
+// （policy 单向），故由 CLI 层注入（同款先例：破坏性工具对账也在本层）。
+func actualToolSurface() map[string][]string {
+	out := map[string][]string{}
+	for _, spec := range catalog.All() {
+		tools := manifest.Tools(spec.Name)
+		if len(tools) == 0 {
+			continue
+		}
+		names := make([]string, 0, len(tools))
+		for _, t := range tools {
+			names = append(names, t.Name)
+		}
+		out[spec.Name] = names
+	}
+	return out
+}
 
 // Main 是命令行入口：解析参数并执行，返回进程退出码（0=成功，1=失败）。
 //
@@ -81,7 +108,7 @@ func Main(args []string) int {
 		return code
 	}
 
-	res, err := service.LintAssets(fsys, mcpConf)
+	res, err := service.LintAssets(fsys, mcpConf, actualToolSurface())
 	if err != nil {
 		return fatalf("✗ 校验失败 [%s]: %v\n", src, err)
 	}

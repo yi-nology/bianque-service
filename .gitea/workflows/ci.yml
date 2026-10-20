@@ -33,11 +33,12 @@ jobs:
       - name: test (race)
         run: go test ./... -race -count=1
       - name: coverage gate
-        run: |
-          go test ./internal/... -coverprofile=coverage.out -count=1 >/dev/null
-          total=$(go tool cover -func=coverage.out | tail -1 | awk '{print substr($3, 1, length($3)-1)}')
-          echo "internal 覆盖率: $total%"
-          awk -v t="$total" -v m="58" 'BEGIN { exit (t+0 >= m+0) ? 0 : 1 }'
+        # 判据源单一化（2026-10-21）：此前本步**自抄**了一遍阈值 `58` 与求和算式，
+        # 与 Makefile 的 `cover-gate`（COV_MIN := 58）**各说各话**——改 Makefile 的
+        # COV_MIN 不会改这里（CI 继续按 58 判），改这里也不会改本地（本地按 Makefile 判）。
+        # 同一判据两处硬编码 = 与「同一事实两个真相源」同族（批次三百六十七 doctor 假红同源）。
+        # 故改为**直接调门禁目标**：阈值只在 Makefile 一处，CI 与本地跑同一条命令。
+        run: make cover-gate
       - name: e2e
         run: |
           if command -v python3 >/dev/null && command -v sqlite3 >/dev/null; then

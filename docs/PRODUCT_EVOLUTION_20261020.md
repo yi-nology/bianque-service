@@ -3118,3 +3118,172 @@ M5 是门禁 B 的核心价值点：它把「工作树有、clone 无」这个**
 5. **并发会话在途面**：本轮期间在途 **51 个文件**（web 前端 + IDL + scheduler plan + 多份 docs）。
    本轮**未触碰任何在途文件**——只动了 `go.mod`/`go.sum`、`internal/conf/*`、`run.go`、
    `etc/config-local-notify.yaml`、`docs/SCALE_DESIGN.md`、台账、`BATCHES.md`。
+
+### 8.25 本轮（2026-10-21 00:20–01:10）：**工具面第三面对账**（授权面 vs 实际面）——专家授权了不存在的工具，此前**无人核对**；复验途中另撞见 **`cover-gate` 覆盖率门禁在 HEAD 上就已红（CI 同红）**
+
+#### 8.25.1 为什么是「第三面」：仓内已有的两面对账都只碰纸面
+
+| 面 | 判据 | 碰的是 | 碰**不到**的 |
+|---|---|---|---|
+| ① 声明面 vs 声明面 | `ReconcileToolContracts`（`internal/service/common/contracts.go`） | 专家 `tools.allow` ⊄ pack 契约清单（`tool_manifest`） | server **到底实现了什么**——清单本身也只是声明 |
+| ② 最小权限面 | `lintLeastPrivilege`（`internal/service/common/lint.go`） | 谁被授予了破坏性工具（空 allow / 显式命中） | 同上 |
+| ③ **实际面（本轮新增）** | `ReconcileToolSurface`（`internal/service/common/surface.go`） | 授权面 vs **server 实际注册的工具** | — |
+
+两面都只碰纸面 ⇒「专家授权了 X，但 X 根本没实现」这类漂移**静默潜伏**：
+专家在真实诊断里调用 X 才发现不存在，**浪费一整轮诊断 + 一轮 LLM 成本**，
+且症状表现为「工具不可用」，与「凭证/网络故障」混读（排查成本极高）。
+这类漂移**只可能**在「实现面」上发现——清单是纸，registry 才是物。
+
+#### 8.25.2 判据：只报 Missing 一侧，Extra 不报，外部 server 整段跳过
+
+差集用**上游原语**（`github.com/oagentkit/mcpkit/mcp`）：`mcp.NewCatalog` + `mcp.Diff`
+（其包注释写的正是本场景：「装包≠开洞」「授权面 ⊄ 契约面」这类治理规则的数据基础」）。
+本仓**不自造差集实现**。
+
+| 侧 | 判 | 理由（**实测数字见下**，不是推断） |
+|---|---|---|
+| **Missing**（授权了但实际没注册） | ✅ 报 | 专家调用它**必然失败**——这是真缺陷 |
+| **Extra**（实际有但没人显式授权） | ❌ 不报 | 探活面（`probe_credential`）、审批执行面（`run_approved_command(s)`，运行时按审批动态授予）、按站点启用的数据源工具（`n8n_*`）都是**有意不授权**；且「空 allow = 全量授予」使该 server 的 Extra 本就无意义。Extra 侧的真风险（超授破坏性工具）由**第 ② 面**负责，那里的判据更贴近风险 |
+| **外部 server**（argus / kylin-insight / zentao-mini / k8sgpt） | ⏭️ 整段跳过 | 实际面在**远端**，本仓无从判定；不跳过 ⇒ 这 4 个 server 声明的 **77 个工具会整片报成「缺失」= 整片假红** |
+
+**「空 allow = 全量授予」的 server 不参与 Missing 判定**（声明面不可枚举，
+逐名比对会把未列名的工具全报成缺失）；`platform`（平台内置工具注册表，非 MCP server）同样跳过。
+
+**实测基线**（内嵌 seed 6 包 / 33 专家 / 18 技能 × 本仓 10 个 server 的实际注册面）：
+
+```
+Missing = 0        ← 基线干净，说明本仓当前没有「授权了不存在的工具」
+Extra   = 8        ← ask-ops 3（probe_credential / run_approved_command / run_approved_commands）
+                    ← datasources 4（n8n_get_execution / n8n_get_workflow /
+                                    n8n_list_executions / n8n_list_workflows）
+                    ← security-assistant 1（collect_storage，无人显式授权）
+外部跳过 = argus 14 / k8sgpt 10 / kylin-insight 39 / zentao-mini 14（声明工具数，合计 77）
+```
+
+#### 8.25.3 落地三层：service 纯函数 → CLI 注入 → Go 门禁
+
+1. **service 层（纯函数）**：`internal/service/common/surface.go` 新增
+   `ReconcileToolSurface(reg, lib, actual)` + `collectToolSurfaceExpect`。
+   声明面来源 = 专家 `tools.allow`（非空者）+ 技能 `requires_mcp.tools`；
+   告警带**授权方**（专家 slug / 技能名）——让人一眼定位「谁在用一个不存在的工具」。
+   `LintAssets` 增第三参 `actual map[string][]string`（**nil = 跳过**，不改变既有调用方语义）。
+2. **CLI 层（注入实际面）**：`internal/tooling/packlint/main.go` 新增 `actualToolSurface()`
+   —— 取 `tools/catalog.All()` × `tools/manifest.Tools(server)`（**serverkit 进程内注册表，
+   零子进程、零握手、不碰 DB/网络/凭证**）。
+   **为什么是注入而不是 service 内部取**：`internal/service` 的 requires 白名单**不含
+   `tools/manifest`**（policy 单向：工具面收口在 service，tools/ 是实现侧）⇒
+   纯函数 + 注入，同款先例 `destructive_reconcile_test.go`（破坏性工具对账也在 tooling 层）。
+3. **门禁（判据级）**：`internal/tooling/packlint/surface_reconcile_test.go`
+   —— **真实 seed + 真实注册表**，基线零漂移；`make check` 的 cover-gate
+   （`go test ./internal/...`）会跑到它。**CI 无 `experts/` 目录也恒绿可判**
+   （直接用内嵌 seed，不依赖运行时目录）。
+
+**判据测试 5 条**（`internal/service/common/surface_test.go`，全部钉住「可观察的行为差异」）：
+Missing 必报且带授权方 / Extra 不报 / 外部 server 跳过 / 空 allow 跳过 / nil 注入跳过。
+
+#### 8.25.4 变异验证（看红在哪个点）+ 一条**自测教训**
+
+**门禁面变异**（真实 seed）：把 `internal/agents/seed/_shared/ask-ops.yaml` 的
+`get_hardware_inventory` 改成 `get_hardware_inventory_MUTATED` ⇒ 门禁**红**，且红得精确：
+
+```
+工具面漂移：ask-ops 授权了 "get_hardware_inventory_MUTATED"，但 server 实际未注册该工具
+（授权方: [platform/ask-ops]）——专家调用必然失败「工具不存在」
+```
+
+⇒ 还原后复绿。**红在断言上**（不是脚本崩溃），判据面成立。
+
+**CLI 用户可见路径**：本轮第一次跑 CLI 变异时**告警没打出来**（grep 为空），
+一度记成「CLI 路径不成立、只有门禁面可见」。**实际是误判**，成因实测清楚：
+
+| 变异位置 | CLI 行为 | 成因 |
+|---|---|---|
+| 运行时 **pack 目录**（`experts/mw-ops/cache-analyst/agent.yaml`） | ✅ **告警照常打印**：`⚠ 工具面漂移：ask-ops 授权了 "get_hardware_inventory_MUTATED" …（授权方: [imports/cache-analyst]）` | sharedDrift 只覆盖 `_shared/`，pack 目录不拦 |
+| 运行时 **`_shared/`**（`experts/_shared/ask-ops.yaml`） | ❌ 告警不打印，但**先**报 `✗ _shared/ask-ops.yaml：与 seed 漂移` 并 **exit 1** | pack-lint 在打印 warnings **之前**先跑 `sharedDrift()`，漂移即 fatal |
+
+⇒ **用户可见路径成立**：`_shared` 上的漂移被一道**更响**的门（字节级漂移，exit 1）
+先拦下，修复动作（seed → 运行时同步）本身就覆盖授权面；pack 目录上的漂移由本对账告警。
+该交互已写进 `surface.go` 的函数注释（**免得下一个人再查一遍**）。
+
+**教训（可复用）**：「复现失败」的第一嫌疑应是「**另一道门先拦了**」，不是「判据不存在」。
+本例若只 grep 目标文案就下结论，会把一个**成立**的判据面误记成「只有测试面可见」——
+**结论写进台账前必须先分清「没打出来」与「没执行到」**（查退出码与致命输出，
+别只查目标字符串）。
+
+#### 8.25.5 复验途中撞见的**既有红门禁**：`cover-gate`（覆盖率门槛）在 HEAD 上就红，CI 同样红
+
+本轮跑全量复验时 `make check` 聚合门禁在 `cover-gate` 处红：
+`internal 覆盖率: 56.7% (门槛 58%)`。**查证结论：不是本轮引入的。**
+
+| 判据 | 实测 |
+|---|---|
+| **HEAD 基线**（隔离 worktree `git worktree add /tmp/bq-cov-base HEAD`，干净检出 0c604d43，跑**同一条** `go test ./internal/... -coverprofile`） | **56.61%**（15798/27905）⇒ **门槛 58% 在 HEAD 上就已不达标** |
+| **当前工作树**（本轮改动 + 并发在途面） | **56.66%**（15826/27931）⇒ **本轮改动对覆盖率是**正向**的**（净 +28 覆盖语句 / +26 总语句 = **+0.05pp**） |
+| 逐包差异（证实正向） | `internal/service/common` 40.2%→**44.7%**（**+38**，本轮新增 `surface.go` 覆盖 94.4%）；`internal/tooling/packlint` 0.0%→**10.7%**（**+9**，本轮首次让该包有覆盖）；并发在途面净负（`internal/obs` 51.2%→27.0%、`internal/search` 44→34） |
+| **CI** | `.gitea/workflows/ci.yml` 的 coverage gate 跑**同一条判据**（阈值当时硬编码在 CI 里）⇒ **CI 的 coverage step 现在也是红的** |
+
+**这是回归，不是口径问题。** CHANGELOG 记载该门禁引入时（`01500ce8`，2026-09-09）
+「internal ≥58%，**现 60.2%**」，后续记录 63.2% ⇒ **它曾经是真门禁（绿过）**，
+后来覆盖率滑落到门槛下。而 Makefile 注释宣称的门槛口径是「internal/ **业务代码**」，
+实际分母却是**全部 internal/**（含 CLI 工具包）⇒ 两者已经不一致。
+
+**⚠️ 捷径存在，但明确不走**：只把 `internal/tooling/` 排除出分母 → **58.49%（绿）**；
+连 `internal/evaltool/`、`internal/e2etool/` 一起排 → **60.49%**。
+**但那是「改判据让它绿」= 掩盖一次真回归**，且与 Makefile 自己注释宣称的「业务代码」口径
+只是**事后追认**（当初定 58 时分母就是全部 internal/，那时覆盖率 60.2% 是绿的真门禁）。
+**本轮不做**：① 不改 `COV_MIN`（把 58 调到 56.7 让它绿 = 为凑数改阈值）；
+② 不改分母口径；③ **不仓促补 +373 条测试**——半吊子凑覆盖率正是本台账反复警告的反模式
+（与「不硬凑 issue」「不为凑数改阈值」同族）。**登记为独立批次**（见 §8.25.6 遗留 #6）。
+
+**本轮落地（消隐患，不掩盖）**：CI 的 coverage step **改为调 `make cover-gate`**——
+此前 CI **自抄**了一遍阈值 `58` 与求和算式，与 Makefile 的 `COV_MIN := 58` **各说各话**
+（改一边不影响另一边 ⇒ 判据悄悄分叉，与批次三百六十七 doctor 假红同族）。
+改后**阈值只留 Makefile 一处**，CI 与本地跑**同一条命令、同一阈值**，失败信息也更准
+（`internal 覆盖率: X% (门槛 58%)`）。**这不改变今天的红绿**（阈值没动），
+只消除「CI 与本地各判各的」风险。
+
+（顺带核实：CI 的 gofmt 步 `gofmt -l .` **不需要**跟着改——`.superpowers/`（23 个 .go）
+与离线缓存目录都是**未跟踪**的，CI 干净 checkout 里 `gofmt -l .` 实际只扫 854 个已跟踪文件；
+Makefile 当初改成 `git ls-files` 驱动是为**本地**有离线缓存目录，与 CI 无关。）
+
+**缺口量化与候选（供后续批次取用）**：全 `internal/` 口径下需 **+373 条覆盖语句**。
+未覆盖语句大户：`internal/repo` 1021、`internal/engine/scheduler/flow` 915、
+`internal/tooling/ragbench` 443、`internal/e2etool/jx` 410、`internal/service/identity` 362、
+`internal/engine/scheduler/plan` 248（**整包 0%**）、`internal/engine/scheduler/recovery` 245
+（**整包 0%**）、`internal/service/common` 245、`internal/evaltool/golden` 201；
+整包 0% 的还有 `scheduler/queue` 116、`e2etool/mcpcall` 74、`scheduler/contract` 69、
+`e2etool/fakeoidc` 58、`e2etool/fakeidp` 51、`scheduler/publish` 41。
+**推荐顺序**（按「纯逻辑 + 判定面价值」排序，非按缺口大小凑数）：
+`scheduler/contract`（纯函数判定面：槽位/决策/工具名/超时）→ `scheduler/recovery`
+（panic 收敛 / 协作取消 / 孤儿恢复，DB 面）→ `e2etool/fakeoidc`+`fakeidp`
+（假 IdP 夹具——AGENTS.md 已记「绑定失败被吞→空错误串假红」的在案缺陷）→
+`scheduler/queue`/`publish` → flow 的节点执行器。
+
+#### 8.25.6 本轮遗留
+
+1. **`retry.DoValue` 接入**：上游 `oekit/concurrency v0.18.0` 已有，但本仓对应物
+   `internal/llm/retry_model.go` **在并发会话在途面** ⇒ 不碰，留单独一轮（承 §8.24.5 #1）。
+2. **mcpkit 协议层自检接入**（`mcp.NewSelfchecker` / `Aggregate`）：上游能力已到位，
+   接入面要定（「注册态探针」与「协议层自检」互补还是并轨）——承 §8.24.5 #2。
+3. **pack 目录级的 seed↔运行时漂移**：`sharedDrift()` 只覆盖 `_shared/`（平台层，
+   工具授予面），**pack 目录不比对** ⇒ seed 改了 pack 专家、运行时未同步时，
+   开发机 CLI 查的是运行时副本（不报）、门禁查的是 seed（报）——
+   **两处各说各话**，与本轮前几轮的「同一事实两个真相源」同族。**本轮未改**
+   （改法涉及 seed-sync 的同步面，属独立批次；且现状是「门禁能兜住」的方向，不假红）。
+4. **`collect_storage` 的归属**：`security-assistant` 的 12 个工具里，11 个被显式授权，
+   `collect_storage` 无人显式授权——**属「未授权」而非「授权了不存在的」**，不报；
+   但它是**有意排除**还是**漏配**，本轮**未判定**（无判据依据，不硬凑）。
+5. **并发会话在途面**：本轮期间在途 **52 个文件**（web 前端 + IDL + scheduler plan +
+   `internal/llm/*` + `internal/search/*` + 多份 docs）。本轮**未触碰任何在途文件**——
+   只动了 `internal/service/common/{surface.go,lint.go,lint_test.go}`、
+   `internal/tooling/packlint/{main.go,surface_reconcile_test.go}`、
+   `.gitea/workflows/ci.yml`、台账、`BATCHES.md`。
+6. **`cover-gate` 覆盖率回归（独立批次）**：门槛 58% 在 **HEAD 上就已不达标**（实测 56.61%），
+   **CI 同红**；本轮**刻意不修**——改阈值/改分母都是「让判据迁就现状」（捷径实测存在：
+   只排 `internal/tooling/` 即 58.49% 变绿，但那是掩盖真回归）；
+   唯一正确路径是**补真测试**（需 **+373 条覆盖语句**）。
+   候选与推荐顺序见 §8.25.5。**本轮只做了「判据源单一化」**：CI 的 coverage step 改调
+   `make cover-gate`（阈值从「CI 硬编码 58 + Makefile `COV_MIN := 58`」两处收成一处）。
+   ⇒ **待办批次**：按 §8.25.5 的推荐顺序补测试，把覆盖率拉回 58% 以上，**门禁复绿**。
+   ⚠️ 补测试时**必须钉行为判定**（如 panic 收敛/取消原因分流/孤儿回收判据），
+   **不得为凑数写空断言**——否则是把假绿装进门禁。

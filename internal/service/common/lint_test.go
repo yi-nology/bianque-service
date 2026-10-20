@@ -11,7 +11,7 @@ import (
 // 注：LintAssets 的 depends_on 悬空/区间失败语义由 TestValidatePackDeps 直接覆盖
 // （LintAssets 级负例需要完整平台基座夹具，收益不成比例）。
 func TestLintAssetsSeed(t *testing.T) {
-	res, err := LintAssets(agents.SeedFS(), nil)
+	res, err := LintAssets(agents.SeedFS(), nil, nil)
 	if err != nil {
 		t.Fatalf("seed 应通过: %v", err)
 	}

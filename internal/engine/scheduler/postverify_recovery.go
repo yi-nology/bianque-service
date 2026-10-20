@@ -42,7 +42,7 @@ import (
 //
 // tryGoalContinuation 被 finalizeCore 反向消费，宿主保留一个接口实现壳。
 type verifyCore interface {
-	clarify() *clarifier
+	Clarifier() contract.Clarifier
 	d() *Deps
 	execTimeout() time.Duration
 	flow() *flowEngine

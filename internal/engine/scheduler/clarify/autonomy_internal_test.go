@@ -1,10 +1,11 @@
-package scheduler
+package clarify
 
 // 自主压缩交互/记忆先读 单测（批次一百六十一；HandleTask 级集成在
 // autonomy_flow_test.go，package scheduler_test 共用 newFixture 假 LLM 夹具）。
 
 import (
 	"context"
+	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
 	"strings"
 	"testing"
 
@@ -12,21 +13,22 @@ import (
 	"gorm.io/gorm"
 
 	"git.enjoye.top/enjoydream/bianque/internal/agents"
+	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/intent"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 )
 
-func autoTestRouter(t *testing.T) (*Scheduler, *agents.Registry) {
+func autoTestRouter(t *testing.T) (*Clarifier, *agents.Registry) {
 	t.Helper()
 	out, err := agents.LoadExperts(agents.SeedFS(), 5)
 	reg := out.Reg
 	if err != nil {
 		t.Fatalf("LoadFS: %v", err)
 	}
-	ir, err := NewIntentRouter(nil, reg.Routing())
+	ir, err := intent.NewIntentRouter(nil, reg.Routing())
 	if err != nil {
 		t.Fatalf("router: %v", err)
 	}
-	return New(Deps{Reg: reg, Intent: ir}), reg
+	return New(fakeCore{deps: &contract.Deps{Reg: reg, Intent: ir}}), reg
 }
 
 func TestAutonomousTurn(t *testing.T) {
@@ -53,21 +55,21 @@ func TestAutonomousTurn(t *testing.T) {
 
 func TestAutoResolveClarify(t *testing.T) {
 	s, _ := autoTestRouter(t)
-	dec := Decision{
-		Priority: "P5", Target: TargetSelf, Action: "clarify",
+	dec := contract.Decision{
+		Priority: "P5", Target: contract.TargetSelf, Action: "clarify",
 		Question: "先澄清：您要做的是安全审计还是日志审计？", Clarify: "审计",
-		Options: []ClarifyOption{
+		Options: []contract.ClarifyOption{
 			{Label: "安全审计", Target: "specialists/security-assistant"},
 			{Label: "日志审计", Target: "workflow/log-analysis"},
 		},
-		Slots:  Slots{SlotAction: {Value: "clarify", Source: "disambig", Evidence: "审计"}},
+		Slots:  contract.Slots{contract.SlotAction: {Value: "clarify", Source: "disambig", Evidence: "审计"}},
 		Reason: "消歧「审计」无法判定：先澄清：您要做的是安全审计还是日志审计？",
-		Trace: []TraceNode{
+		Trace: []contract.TraceNode{
 			{Layer: "disambig", Label: "消歧「审计」", Hit: true},
 			{Layer: "disambig", Label: "上下文不足 → 澄清", Hit: true, Winner: true},
 		},
 	}
-	out := s.clarify().autoResolveClarify(dec)
+	out := s.autoResolveClarify(dec)
 	if out.Action != "" || out.Target != "specialists/security-assistant" {
 		t.Fatalf("应自动取首选分支直派: %+v", out)
 	}
@@ -77,11 +79,11 @@ func TestAutoResolveClarify(t *testing.T) {
 	if out.Question != "" || out.Clarify != "" || len(out.Options) != 0 {
 		t.Fatalf("反问残留未清: %+v", out)
 	}
-	if _, ok := out.Slots[SlotAction]; ok {
+	if _, ok := out.Slots[contract.SlotAction]; ok {
 		t.Fatal("action=clarify 槽位投影应随消解撤除")
 	}
 	winner := 0
-	var last TraceNode
+	var last contract.TraceNode
 	for _, n := range out.Trace {
 		if n.Winner {
 			winner++
@@ -100,10 +102,10 @@ func TestAutoResolveClarifyAllDisabledKeepsAsk(t *testing.T) {
 	s, reg := autoTestRouter(t)
 	plug := agents.NewPlugboard(reg.Slugs(), map[string]bool{
 		"specialists/security-assistant": true, "workflow/log-analysis": true})
-	s.Swap(Deps{Reg: reg, Intent: s.Deps().Intent, Plug: plug})
-	dec := Decision{Action: "clarify", Target: TargetSelf,
-		Options: []ClarifyOption{{Label: "安全审计", Target: "specialists/security-assistant"}}}
-	if out := s.clarify().autoResolveClarify(dec); out.Action != "clarify" {
+	s = New(fakeCore{deps: &contract.Deps{Reg: reg, Intent: s.Deps().Intent, Plug: plug}})
+	dec := contract.Decision{Action: "clarify", Target: contract.TargetSelf,
+		Options: []contract.ClarifyOption{{Label: "安全审计", Target: "specialists/security-assistant"}}}
+	if out := s.autoResolveClarify(dec); out.Action != "clarify" {
 		t.Fatalf("候选全停用应保留反问: %+v", out)
 	}
 }
@@ -136,9 +138,9 @@ func TestMemoryHintFace(t *testing.T) {
 	s, _ := autoTestRouter(t)
 	db := memoryHintDB(t)
 	sess := &model.Session{SessionID: "cur", Host: "web-01", Creator: "alerts:webhook"}
-	dec := Decision{Priority: "P5", Target: TargetSelf, Reason: "概念类引导"}
+	dec := contract.Decision{Priority: "P5", Target: contract.TargetSelf, Reason: "概念类引导"}
 
-	out := s.clarify().memoryHintFace(context.Background(), db, sess, dec)
+	out := s.memoryHintFace(context.Background(), db, sess, dec)
 	if out.Target != "workflow/log-analysis" || out.Source != "memory_hint" || out.Autonomy != AutonomyMemoryHint {
 		t.Fatalf("经验应接管（log-analysis 2/3 达下限）: %+v", out)
 	}
@@ -159,7 +161,7 @@ func TestMemoryHintFace(t *testing.T) {
 func TestMemoryHintFaceGates(t *testing.T) {
 	s, _ := autoTestRouter(t)
 	db := memoryHintDB(t)
-	dec := Decision{Priority: "P5", Target: TargetSelf}
+	dec := contract.Decision{Priority: "P5", Target: contract.TargetSelf}
 
 	// 下限不达：单次绑定不算经验。
 	sess1 := &model.Session{SessionID: "cur", Host: "solo-01", Creator: "alerts:webhook"}
@@ -167,25 +169,25 @@ func TestMemoryHintFaceGates(t *testing.T) {
 		Status: model.SessionSucceeded, PinnedExpert: "workflow/log-analysis"}).Error; err != nil {
 		t.Fatal(err)
 	}
-	if out := s.clarify().memoryHintFace(context.Background(), db, sess1, dec); out.Target != TargetSelf {
+	if out := s.memoryHintFace(context.Background(), db, sess1, dec); out.Target != contract.TargetSelf {
 		t.Fatalf("单次绑定不应接管: %+v", out)
 	}
 	// 准入形态判定：机器首轮+self 成立；人类会话（概念题引导语义不被经验劫持）与非
-	// 首轮否决。总闸（Deps.MemoryHint）在 routeInput 侧双闸，不进本判定。
-	if !guardMemoryHintApplicable(sess1, "", Decision{Target: TargetSelf}) {
+	// 首轮否决。总闸（contract.Deps.MemoryHint）在 routeInput 侧双闸，不进本判定。
+	if !guardMemoryHintApplicable(sess1, "", contract.Decision{Target: contract.TargetSelf}) {
 		t.Fatal("机器首轮+self 应准入")
 	}
-	if guardMemoryHintApplicable(&model.Session{SessionID: "u1", Host: "web-01"}, "", Decision{Target: TargetSelf}) {
+	if guardMemoryHintApplicable(&model.Session{SessionID: "u1", Host: "web-01"}, "", contract.Decision{Target: contract.TargetSelf}) {
 		t.Fatal("人类会话不应准入记忆先读")
 	}
-	if guardMemoryHintApplicable(&model.Session{SessionID: "m1", Host: "web-01", Creator: "alerts:webhook"}, "上轮", Decision{Target: TargetSelf}) {
+	if guardMemoryHintApplicable(&model.Session{SessionID: "m1", Host: "web-01", Creator: "alerts:webhook"}, "上轮", contract.Decision{Target: contract.TargetSelf}) {
 		t.Fatal("非首轮不应准入记忆先读")
 	}
-	if guardMemoryHintApplicable(&model.Session{SessionID: "m2", Host: "web-01", Creator: "alerts:webhook"}, "", Decision{Target: "workflow/log-analysis"}) {
+	if guardMemoryHintApplicable(&model.Session{SessionID: "m2", Host: "web-01", Creator: "alerts:webhook"}, "", contract.Decision{Target: "workflow/log-analysis"}) {
 		t.Fatal("已有真实路由不应准入记忆先读")
 	}
 	// 集群锚点会话（追加三深挖补防）：K8s 告警带 host 标签时不被主机历史经验劫持。
-	if guardMemoryHintApplicable(&model.Session{SessionID: "m3", Host: "web-01", Cluster: "prod-cls", Creator: "alerts:webhook"}, "", Decision{Target: TargetSelf}) {
+	if guardMemoryHintApplicable(&model.Session{SessionID: "m3", Host: "web-01", Cluster: "prod-cls", Creator: "alerts:webhook"}, "", contract.Decision{Target: contract.TargetSelf}) {
 		t.Fatal("集群锚点会话不应准入记忆先读")
 	}
 }

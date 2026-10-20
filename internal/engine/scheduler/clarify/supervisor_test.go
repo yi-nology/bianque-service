@@ -1,5 +1,5 @@
 // Supervisor-lite 单测（专家调度设计 2026-09-24 阶段二）：四选一解析 + fail-open 语义。
-package scheduler
+package clarify
 
 import (
 	"strings"
@@ -7,9 +7,10 @@ import (
 	"testing/fstest"
 
 	"git.enjoye.top/enjoydream/bianque/internal/agents"
+	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
 )
 
-func supervisorTestScheduler(t *testing.T) *Scheduler {
+func supervisorTestScheduler(t *testing.T) *Clarifier {
 	t.Helper()
 	// Reg 夹具：改派目标三重校验需要路由表+名册（LLM kind）
 	mf := func(s string) *fstest.MapFile { return &fstest.MapFile{Data: []byte(s)} }
@@ -36,9 +37,7 @@ func supervisorTestScheduler(t *testing.T) *Scheduler {
 	if err != nil {
 		t.Fatalf("load: %v", err)
 	}
-	s := &Scheduler{}
-	s.deps.Store(&Deps{Reg: out.Reg, Plug: agents.NewPlugboard(out.Reg.Slugs(), nil)})
-	return s
+	return New(fakeCore{deps: &contract.Deps{Reg: out.Reg, Plug: agents.NewPlugboard(out.Reg.Slugs(), nil)}})
 }
 
 func TestParseSupervisorDecision(t *testing.T) {
@@ -51,6 +50,30 @@ func TestParseSupervisorDecision(t *testing.T) {
 		{"升级", `{"action":"escalate","reason":"结论存疑"}`, "escalate", ""},
 		{"结束", `{"action":"finish","reason":"已达成"}`, "finish", ""},
 		{"栅栏包裹", "```json\n{\"action\":\"finish\"}\n```", "finish", ""},
+	}
+	for _, tc := range cases {
+		d := parseSupervisorDecision(tc.content, s)
+		if d.Action != tc.wantAction || d.Target != tc.wantTarget {
+			t.Fatalf("%s: got %+v want %s/%s", tc.name, d, tc.wantAction, tc.wantTarget)
+		}
+	}
+}
+
+// 宽容解析：模型的**格式**瑕疵不该让「改派/升级」能力静默失效。
+//
+// 改动前用的是本仓自写的「取首个 { 到末个 }」切片 + 严格 json.Unmarshal——
+// 下列形态**全部解析失败** → fail-open=continue：模型明明给了可用结论，
+// 平台却只剩「继续」。接入 oekit/pkg/jsonrepair 后由一条链兜住
+// （剥围栏→抽对象→语法修复）。
+func TestParseSupervisorDecisionLenientFormats(t *testing.T) {
+	s := supervisorTestScheduler(t)
+	cases := []struct {
+		name, content, wantAction, wantTarget string
+	}{
+		{"全角标点", `{"action"："escalate"，"reason"："结论存疑"}`, "escalate", ""},
+		{"尾逗号", `{"action":"finish","reason":"已达成",}`, "finish", ""},
+		{"多段JSON取首段", "{\"action\":\"finish\",\"reason\":\"已达成\"}\n{\"note\":\"补充说明\"}", "finish", ""},
+		{"散文夹带", "分析如下：\n```json\n{\"action\":\"escalate\",\"reason\":\"结论存疑\"}\n```\n以上。", "escalate", ""},
 	}
 	for _, tc := range cases {
 		d := parseSupervisorDecision(tc.content, s)

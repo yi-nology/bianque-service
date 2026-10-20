@@ -1,13 +1,14 @@
 // meta_answer.go 平台元问题短路（批次二百三十五）：「你是谁/什么大模型/token 哪来/怎么
 // 配置你」这类问平台自身的问句不进诊断与巡检编排，零环节直答。实弹 sess-1008-3gfvw7ed：
-// explore 模式下「你是谁？」被 modeDecision 无条件派 TargetPatrol（模式档对输入不做任何
+// explore 模式下「你是谁？」被 modeDecision 无条件派 contract.TargetPatrol（模式档对输入不做任何
 // 判定，HandleTask 的模式短路又先于整条 intent.ClassifyAll），跑完整条巡检链给用户回了宿主机
 // 体检报告——身份问句被巡检语义碾过。故本判定必须前置在 adviceHandoff 与 modeDecision
 // 之间（pre-mode 第三面；判定次序即正确性，同 generalist_handoff 注释）——插进 intent.ClassifyAll
 // 任何一层都够不着 explore/quick/deep 的模式短路。
-package scheduler
+package clarify
 
 import (
+	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
 	"regexp"
 	"strings"
 )
@@ -58,11 +59,11 @@ func metaQuestionFace(lower string) bool {
 }
 
 // metaAnswerFor 组直答正文（结论在前不铺垫，同灵魂气质纪律）：身份一句、纪律一句、
-// 模型与配置指路一句。模型名取意图路由实际模型（Deps.IntentModel，空=部署未注名则
+// 模型与配置指路一句。模型名取意图路由实际模型（contract.Deps.IntentModel，空=部署未注名则
 // 不冒认具体型号）。
-func (cl *clarifier) metaAnswerFor(question string) *MetaAnswer {
+func (cl *Clarifier) metaAnswerFor(question string) *contract.MetaAnswer {
 	modelLine := "底层由部署侧配置的大模型驱动"
-	if m := cl.d().IntentModel; m != "" {
+	if m := cl.Deps().IntentModel; m != "" {
 		modelLine += "（当前意图路由模型：" + m + "）"
 	}
 	answer := "我是「扁鹊 · 智能运维」的调度与诊断助手：确定性路由在前，领域专家协作在后" +
@@ -70,26 +71,26 @@ func (cl *clarifier) metaAnswerFor(question string) *MetaAnswer {
 		"只读动作直接做，变更动作只出方案、经审批链执行，绝不自行落地。" +
 		modelLine + "，调用大模型的密钥在部署侧配置，与你业务系统的凭证无关。" +
 		"模型/检索等运行配置在控制台「设置」页；业务系统凭证在「凭证」页配置，token 等密钥不要发进对话。"
-	return &MetaAnswer{Question: strings.TrimSpace(question), Answer: answer}
+	return &contract.MetaAnswer{Question: strings.TrimSpace(question), Answer: answer}
 }
 
 // metaQuestionDecision 元问题短路判定（HandleTask pre-mode 第三面调用）。命中返回
-// TargetSelf + Source=meta 决策（终报由 dispatchFlow 的 Meta 分支零环节收口）；未命中
-// 返回零值 Decision 由调用方照常走 modeDecision/routeInput。
+// contract.TargetSelf + Source=meta 决策（终报由 dispatchFlow 的 Meta 分支零环节收口）；未命中
+// 返回零值 contract.Decision 由调用方照常走 modeDecision/routeInput。
 //
 // 语义边界：本面只在「本轮」接管，不碰会话状态——粘性锚点不读不写（updatePinned 在
 // routeInput 内，本面先于它，钉扎会话问一句「你是谁」不会丢锚）、澄清挂起态不清
 // （用户答完身份还能继续答反问）、机器身份会话同拦（IM 里问「你是谁」同样该答，
 // 词面第二人称锚定使告警文本误入面趋近于零）。
-func (cl *clarifier) metaQuestionDecision(input string) Decision {
+func (cl *Clarifier) MetaQuestionDecision(input string) contract.Decision {
 	if !metaQuestionFace(strings.ToLower(input)) {
-		return Decision{}
+		return contract.Decision{}
 	}
-	return Decision{
-		Priority: "P5", Target: TargetSelf, Source: "meta",
+	return contract.Decision{
+		Priority: "P5", Target: contract.TargetSelf, Source: "meta",
 		Reason: "平台元问题直答：身份/模型/配置类问句不进诊断与巡检编排",
 		Meta:   cl.metaAnswerFor(input),
-		Trace: []TraceNode{{Layer: "self", Label: "元问题直答", Hit: true, Winner: true,
+		Trace: []contract.TraceNode{{Layer: "self", Label: "元问题直答", Hit: true, Winner: true,
 			Detail: "问平台自身的问句，零环节直答（先于模式语义，explore/quick/deep 同面生效）"}},
 	}
 }

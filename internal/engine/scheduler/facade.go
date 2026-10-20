@@ -103,9 +103,6 @@ const (
 // DecisionTrack 落点 → 轨道（契约单源在 contract 包）。
 var DecisionTrack = contract.DecisionTrack
 
-// withSlot 槽位写入（契约单源在 contract 包）。
-var withSlot = contract.WithSlot
-
 // 裁决面词汇再导出（裁决簇已独立成包；外部测试与编排面仍按原名引用——
 // 门面只做再导出，裁决实现不外泄）。
 const (

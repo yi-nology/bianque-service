@@ -4,9 +4,10 @@
 // 这类无凭证词的请求不拦）+ 名册匹配候选类型，卡面深链凭证页「用一句话创建」（nl 参数
 // 预填话术）——对话永远只指路，落库在凭证页表单人工确认（nl-draft 草稿制的前置面，
 // secret 不进对话的红线由此保持）。
-package scheduler
+package clarify
 
 import (
+	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
 	"regexp"
 	"strings"
 )
@@ -22,19 +23,19 @@ var (
 // credentialGuideFace 判定+组卡（nil=非凭证配置构式，按既有决策走）。在 dec 已定后
 // 调用（routeInput）：构式命中即接卡，即便分类已选出真实专家——指导报告不如可点卡片。
 // 机器身份会话不拦（auto 由调用侧保证）。
-func (cl *clarifier) credentialGuideFace(input, lower string) *GuideCard {
-	fn := cl.d().CredentialTypes
+func (cl *Clarifier) credentialGuideFace(input, lower string) *contract.GuideCard {
+	fn := cl.Deps().CredentialTypes
 	if fn == nil || !guideCredRe.MatchString(lower) || !guideCfgRe.MatchString(lower) {
 		return nil
 	}
-	card := &GuideCard{Input: strings.TrimSpace(input)}
+	card := &contract.GuideCard{Input: strings.TrimSpace(input)}
 	for _, t := range fn() {
 		if t.Name == "" {
 			continue
 		}
 		name, title := strings.ToLower(t.Name), strings.ToLower(t.Title)
 		if strings.Contains(lower, name) || (title != "" && strings.Contains(lower, title)) {
-			card.Types = append(card.Types, GuideType(t)) // 同构字段集，直接转换（staticcheck S1016）
+			card.Types = append(card.Types, contract.GuideType(t)) // 同构字段集，直接转换（staticcheck S1016）
 		}
 	}
 	if len(card.Types) > 0 {
@@ -48,19 +49,10 @@ func (cl *clarifier) credentialGuideFace(input, lower string) *GuideCard {
 		// 泛引导把 generic 域类型垫底（有 http_api 就给一个直达按钮）。
 		for _, t := range fn() {
 			if t.Category == "generic" {
-				card.Types = append(card.Types, GuideType(t))
+				card.Types = append(card.Types, contract.GuideType(t))
 				break
 			}
 		}
 	}
 	return card
-}
-
-// guideTitles 卡候选标题（self 分支 guidanceReport 正文用）。
-func guideTitles(c *GuideCard) []string {
-	names := make([]string, 0, len(c.Types))
-	for _, t := range c.Types {
-		names = append(names, t.Title)
-	}
-	return names
 }

@@ -1,8 +1,10 @@
-package scheduler
+package clarify
 
 import (
 	"strings"
 	"testing"
+
+	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
 )
 
 // 寒暄客套判定件单测（批次二百六十一）：三族命中/诉求尾缀排除/长度上限/非客套放过
@@ -39,28 +41,28 @@ func TestChitchatFamilyHits(t *testing.T) {
 }
 
 func TestChitchatDecisionExclusions(t *testing.T) {
-	s := &Scheduler{}
+	s := New(fakeCore{deps: &contract.Deps{}})
 	// 诉求尾缀：带运维诉求的复合句不是寒暄（整句按既有路由走）。
 	for _, input := range []string{"你好，顺便检查内存", "谢谢，继续巡检", "再见前帮我看看日志", "你好,想问下pod重启原因", "讲个笑话，顺便看下负载"} {
-		if d := s.clarify().chitchatDecision(input); d.Target != "" {
+		if d := s.ChitchatDecision(input); d.Target != "" {
 			t.Errorf("复合句不应短路: %q → %+v", input, d)
 		}
 	}
 	// 玩笑族命中：直答非空且带切回正题引导（批次二百六十二：笑话请求不落概念守卫冷拒）。
-	db := s.clarify().chitchatDecision("工作干完了，给我讲个程序员笑话放松一下")
-	if db.Target != TargetSelf || db.Chitchat == nil || db.Chitchat.Answer == "" {
+	db := s.ChitchatDecision("工作干完了，给我讲个程序员笑话放松一下")
+	if db.Target != contract.TargetSelf || db.Chitchat == nil || db.Chitchat.Answer == "" {
 		t.Fatalf("玩笑请求应出直答卡: %+v", db)
 	}
 	if !strings.Contains(db.Chitchat.Answer, "放松完毕") {
 		t.Fatalf("玩笑直答应带切回正题引导: %q", db.Chitchat.Answer)
 	}
 	// 长度上限：长句即使带问候头且无诉求尾缀也交正常路由。
-	if d := s.clarify().chitchatDecision("你好，想跟你聊聊关于团队协作文档整理方面的一些想法可以吗"); d.Target != "" {
+	if d := s.ChitchatDecision("你好，想跟你聊聊关于团队协作文档整理方面的一些想法可以吗"); d.Target != "" {
 		t.Errorf("超长句不应短路: %+v", d)
 	}
 	// 命中形态：决策落 self + 直答卡非空 + 留痕 winner 恰一。
-	d := s.clarify().chitchatDecision("你好啊")
-	if d.Target != TargetSelf || d.Chitchat == nil || d.Chitchat.Answer == "" {
+	d := s.ChitchatDecision("你好啊")
+	if d.Target != contract.TargetSelf || d.Chitchat == nil || d.Chitchat.Answer == "" {
 		t.Fatalf("问候应出直答卡: %+v", d)
 	}
 	if d.Chitchat.Question != "你好啊" {
@@ -76,7 +78,7 @@ func TestChitchatDecisionExclusions(t *testing.T) {
 		t.Fatalf("决策树 winner 恰一契约: %d", winners)
 	}
 	// 三族话术分流：感谢族不出自我介绍。
-	if d := s.clarify().chitchatDecision("谢谢"); d.Chitchat == nil || d.Chitchat.Answer == chitchatReplies["greet"] {
+	if d := s.ChitchatDecision("谢谢"); d.Chitchat == nil || d.Chitchat.Answer == chitchatReplies["greet"] {
 		t.Fatalf("感谢族应用致谢话术: %+v", d.Chitchat)
 	}
 }

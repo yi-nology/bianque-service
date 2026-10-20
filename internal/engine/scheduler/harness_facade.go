@@ -23,6 +23,8 @@ import (
 	hdelta "github.com/yi-nology/agent-harness/delta"
 	hdrain "github.com/yi-nology/agent-harness/drain"
 	hpending "github.com/yi-nology/agent-harness/pending"
+
+	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
 )
 
 // ── delta：增量节流 ──────────────────────────────────────────────
@@ -34,27 +36,23 @@ type (
 func newDeltaPacer() *deltaPacer { return hdelta.New() }
 
 // ── pending：挂起态载体 ──────────────────────────────────────────
+//
+// 再导出源改指 contract 包（不是直接指 harness）：pending 的**词表**已随拆包上收到
+// contract（消歧/目标/标准化三簇共同语言），根包经 contract 再导出可保证
+// 「词表单源」——两处各写一份取值必然漂移。
 
-type PendingState = hpending.State
+type PendingState = contract.PendingState
 
 var (
-	EncodePending     = hpending.Encode
-	ParsePendingState = hpending.Parse
-)
-
-// pending kinds（决策链词表，宿主资产——内核不认识这些取值）。
-const (
-	pendingDisambig = "disambig" // 裸消歧关键词：下一轮按 ResolveClarify 分支衔接
-	pendingTerm     = "term"     // 标准化反问待消解
-	pendingDone     = "done"     // 标准化反问已消解：同词条命中期间持续抑制
-	pendingTarget   = "target"   // 目标确认反问（Stage 推进）
+	EncodePending     = contract.EncodePending
+	ParsePendingState = contract.ParsePendingState
 )
 
 // pendingColumnValue 决策挂起值落列前的归一：term/target 路径的 Decision.Clarify 已是
 // EncodePending 产物；消歧路径携带裸关键词（intent_routed/clarify_requested 事件 payload
 // 同消费该字段，协议保持裸词）——落列统一包成 disambig JSON，列内容恒 JSON。
 func pendingColumnValue(clarify string) string {
-	return hpending.ColumnValue(clarify, pendingDisambig)
+	return hpending.ColumnValue(clarify, contract.PendingDisambig)
 }
 
 // ── reminder：系统注入防伪包裹 ──────────────────────────────────

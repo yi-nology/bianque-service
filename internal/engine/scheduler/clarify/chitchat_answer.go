@@ -5,9 +5,10 @@
 // 挂「目标待确认」向道好的人索要主机。判定槽位同 metaQuestionDecision（pre-mode 第三面，
 // 判定次序即正确性）：explore/quick/deep 的模式短路对输入零判定，插进 intent.ClassifyAll 任何一层
 // 都够不着模式短路——寒暄会被巡检语义碾过（元问题实弹 sess-1008-3gfvw7ed 同根源）。
-package scheduler
+package clarify
 
 import (
+	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
 	"regexp"
 	"strings"
 	"unicode/utf8"
@@ -88,30 +89,30 @@ func chitchatFamily(lower string) string {
 }
 
 // chitchatDecision 寒暄客套短路判定（HandleTask pre-mode 第三面调用，meta 判定之后）。
-// 命中返回 TargetSelf 决策（Chitchat 卡随 intent_routed payload 下发）；未命中返回零值
-// Decision，调用方按原样回落模式/路由语义。
-func (cl *clarifier) chitchatDecision(input string) Decision {
+// 命中返回 contract.TargetSelf 决策（Chitchat 卡随 intent_routed payload 下发）；未命中返回零值
+// contract.Decision，调用方按原样回落模式/路由语义。
+func (cl *Clarifier) ChitchatDecision(input string) contract.Decision {
 	lower := strings.ToLower(strings.TrimSpace(input))
 	if lower == "" || utf8.RuneCountInString(lower) > chitchatMaxRunes {
-		return Decision{}
+		return contract.Decision{}
 	}
 	family := chitchatFamily(lower)
 	if family == "" {
-		return Decision{}
+		return contract.Decision{}
 	}
 	for _, w := range metaTailExclude {
 		if strings.Contains(lower, w) {
-			return Decision{}
+			return contract.Decision{}
 		}
 	}
 	answer := chitchatReplies[family]
 	if family == "banter" {
 		answer = chitchatBanterReply(lower)
 	}
-	return Decision{
-		Priority: "P5", Target: TargetSelf, Source: "chitchat",
+	return contract.Decision{
+		Priority: "P5", Target: contract.TargetSelf, Source: "chitchat",
 		Reason:   "寒暄客套直答：社交客套不进诊断与巡检编排",
-		Chitchat: &MetaAnswer{Question: input, Answer: answer},
-		Trace: []TraceNode{{Layer: "self", Label: "寒暄客套直答", Hit: true, Winner: true,
+		Chitchat: &contract.MetaAnswer{Question: input, Answer: answer},
+		Trace: []contract.TraceNode{{Layer: "self", Label: "寒暄客套直答", Hit: true, Winner: true,
 			Detail: chitchatFamilyLabel[family] + "族构式命中，零环节零 LLM 直答"}}}
 }

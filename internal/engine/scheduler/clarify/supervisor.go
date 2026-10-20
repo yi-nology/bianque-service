@@ -5,29 +5,23 @@
 //  2. 确定性链（故障链/巡检/包链/健康检查）不经过此路径——编排仍是代码；
 //  3. 一切失败（无模型/超时/解析失败/非法 action/目标专家不可派）fail-open=continue，
 //     按存量规则续跑。决策与理由进事件留痕（goal_continuation payload 扩展）。
-package scheduler
+package clarify
 
 import (
 	"context"
-	"encoding/json"
+	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
 	"strconv"
 	"strings"
 	"time"
 
 	einomodel "github.com/cloudwego/eino/components/model"
 	"github.com/cloudwego/eino/schema"
+	"github.com/oekit/pkg/jsonrepair"
 
 	"git.enjoye.top/enjoydream/bianque/internal/agents"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"github.com/oagentkit/textx/textutil"
 )
-
-// supervisorDecision 调度员决策（四选一）。Reason 人话随续跑事件下发。
-type supervisorDecision struct {
-	Action string // continue | reassign | escalate | finish
-	Target string // reassign 时的目标专家 slug
-	Reason string
-}
 
 const supervisorTimeout = 45 * time.Second
 
@@ -42,11 +36,11 @@ const supervisorSystemPrompt = `你是运维专家编排系统的调度员。系
 不要输出 JSON 以外的任何内容。`
 
 // supervisorDecide 调度员决策入口：ledger = 目标 + 轮次 + 近轮结论（截断）。
-func (cl *clarifier) supervisorDecide(ctx context.Context, sess *model.Session,
-	tgt *model.SessionTarget, finalReport string) supervisorDecision {
-	m := cl.d().SupervisorModel
+func (cl *Clarifier) SupervisorDecide(ctx context.Context, sess *model.Session,
+	tgt *model.SessionTarget, finalReport string) contract.SupervisorDecision {
+	m := cl.Deps().SupervisorModel
 	if m == nil {
-		return supervisorDecision{Action: "continue", Reason: "未装配调度员模型"}
+		return contract.SupervisorDecision{Action: "continue", Reason: "未装配调度员模型"}
 	}
 	var b strings.Builder
 	b.WriteString("【目标】")
@@ -62,20 +56,19 @@ func (cl *clarifier) supervisorDecide(ctx context.Context, sess *model.Session,
 		{Role: schema.User, Content: b.String()},
 	}, einomodel.WithTemperature(0.2))
 	if err != nil || resp == nil {
-		return supervisorDecision{Action: "continue", Reason: "调度员调用失败，fail-open"}
+		return contract.SupervisorDecision{Action: "continue", Reason: "调度员调用失败，fail-open"}
 	}
 	return parseSupervisorDecision(resp.Content, cl)
 }
 
 // parseSupervisorDecision 解析调度员 JSON：非法 action/缺字段/目标不可派一律 fail-open=continue。
-func parseSupervisorDecision(content string, cl clarifyCore) supervisorDecision {
-	raw := strings.TrimSpace(content)
-	raw = strings.TrimPrefix(raw, "```json")
-	raw = strings.TrimPrefix(raw, "```")
-	raw = strings.TrimSuffix(raw, "```")
-	i, j := strings.Index(raw, "{"), strings.LastIndex(raw, "}")
-	if i < 0 || j <= i {
-		return supervisorDecision{Action: "continue", Reason: "调度员输出非 JSON，fail-open"}
+func parseSupervisorDecision(content string, cl Core) contract.SupervisorDecision {
+	// 宽容解析（oekit/pkg/jsonrepair）：调度员输出带**格式**瑕疵（全角标点/尾逗号/
+	// 散文夹 JSON）时，此前一律解析失败 → fail-open=continue——也就是「改派/升级」
+	// 能力**静默失效**（模型明明给了可用结论，却只剩「继续」）。宽容链把这类
+	// 失败收成一次成功的判定。
+	if !strings.Contains(content, "{") {
+		return contract.SupervisorDecision{Action: "continue", Reason: "调度员输出非 JSON，fail-open"}
 	}
 	type dec struct {
 		Action string `json:"action"`
@@ -83,8 +76,8 @@ func parseSupervisorDecision(content string, cl clarifyCore) supervisorDecision 
 		Reason string `json:"reason"`
 	}
 	var d dec
-	if err := json.Unmarshal([]byte(raw[i:j+1]), &d); err != nil {
-		return supervisorDecision{Action: "continue", Reason: "调度员 JSON 解析失败，fail-open"}
+	if err := jsonrepair.Unmarshal(content, &d); err != nil {
+		return contract.SupervisorDecision{Action: "continue", Reason: "调度员 JSON 解析失败，fail-open"}
 	}
 	d.Reason = strings.TrimSpace(d.Reason)
 	switch strings.ToLower(strings.TrimSpace(d.Action)) {
@@ -93,23 +86,23 @@ func parseSupervisorDecision(content string, cl clarifyCore) supervisorDecision 
 		// 幽灵 slug 会静默改派失败——单测实弹抓回）。
 		target := strings.TrimSpace(d.Target)
 		valid := false
-		if target != "" && cl.d().Reg != nil {
-			if e, found := cl.d().Reg.Routing().BySlug(target); found && e != nil {
-				if def, ok2 := cl.d().Reg.Get(target); ok2 && def.Kind == agents.KindLLM && cl.d().Plug.Enabled(target) {
+		if target != "" && cl.Deps().Reg != nil {
+			if e, found := cl.Deps().Reg.Routing().BySlug(target); found && e != nil {
+				if def, ok2 := cl.Deps().Reg.Get(target); ok2 && def.Kind == agents.KindLLM && cl.Deps().Plug.Enabled(target) {
 					valid = true
 				}
 			}
 		}
 		if !valid {
-			return supervisorDecision{Action: "continue", Reason: "调度员改派目标不可派，fail-open"}
+			return contract.SupervisorDecision{Action: "continue", Reason: "调度员改派目标不可派，fail-open"}
 		}
-		return supervisorDecision{Action: "reassign", Target: target, Reason: orDefault(d.Reason, "多轮无进展，调度员改派")}
+		return contract.SupervisorDecision{Action: "reassign", Target: target, Reason: orDefault(d.Reason, "多轮无进展，调度员改派")}
 	case "escalate":
-		return supervisorDecision{Action: "escalate", Reason: orDefault(d.Reason, "调度员建议升级人工复核")}
+		return contract.SupervisorDecision{Action: "escalate", Reason: orDefault(d.Reason, "调度员建议升级人工复核")}
 	case "finish":
-		return supervisorDecision{Action: "finish", Reason: orDefault(d.Reason, "调度员建议结束")}
+		return contract.SupervisorDecision{Action: "finish", Reason: orDefault(d.Reason, "调度员建议结束")}
 	default:
-		return supervisorDecision{Action: "continue", Reason: "调度员：继续当前路线"}
+		return contract.SupervisorDecision{Action: "continue", Reason: "调度员：继续当前路线"}
 	}
 }
 

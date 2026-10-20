@@ -1,9 +1,9 @@
 // 输入标准化层（spec 2026-09-14-input-standardization）：口语→标准症状术语归一。
 // 三条不变式：原始输入永不改写（归一是补充段不是替换）；词表治本、LLM 只补齐且不可推翻；
 // 归一与路由解耦（不改变路由目标，只影响下游注入、反问与留痕）。
-// 载体 = standard_symptom 槽位（Slots[SlotStandard]，值 "dimension[:refined]"，
+// 载体 = standard_symptom 槽位（contract.Slots[contract.SlotStandard]，值 "dimension[:refined]"，
 // Evidence=命中词条 word）——与 plan 槽同构：词表面优先，LLM 同调用顺带提取，意图卡直渲。
-package scheduler
+package clarify
 
 import (
 	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
@@ -28,8 +28,8 @@ func termEntryByWord(tbl *agents.RoutingTable, word string) (*agents.TermEntry, 
 
 // standardNote 渲染 flowInput 注入段；无槽位返回 ""（调用方不注入，flowInput 与现状
 // 逐字节一致）。术语取数：rule/clarify 按命中词条；llm 按维度聚合词条并集。
-func standardNote(tbl *agents.RoutingTable, slots Slots) string {
-	st, ok := slots[SlotStandard]
+func standardNote(tbl *agents.RoutingTable, slots contract.Slots) string {
+	st, ok := slots[contract.SlotStandard]
 	if !ok || st.Value == "" {
 		return ""
 	}
@@ -157,15 +157,15 @@ func standardRefined(value string) string {
 
 // annotateRefinedSlot 反问消解后的槽位回填：回答未自带归一槽位（更具体的口语词命中词表）
 // 时，按被问词条 + 消解结果补 clarify 槽位——维度沿用被问词条，细分来自选项词。
-func annotateRefinedSlot(dec *Decision, e *agents.TermEntry, refined string) {
-	if _, ok := dec.Slots[SlotStandard]; ok {
+func annotateRefinedSlot(dec *contract.Decision, e *agents.TermEntry, refined string) {
+	if _, ok := dec.Slots[contract.SlotStandard]; ok {
 		return
 	}
 	v := e.Dimension
 	if refined != "" {
 		v += ":" + refined
 	}
-	dec.Slots = withSlot(dec.Slots, SlotStandard, Slot{Value: v, Source: "clarify", Evidence: e.Word})
+	dec.Slots = contract.WithSlot(dec.Slots, contract.SlotStandard, contract.Slot{Value: v, Source: "clarify", Evidence: e.Word})
 }
 
 // maybeTermClarify 标准化反问触发（spec §5 克制条件全满足才问）：词表槽位、非 LLM 面、
@@ -177,11 +177,11 @@ func annotateRefinedSlot(dec *Decision, e *agents.TermEntry, refined string) {
 // auto（批次一百六十一 自主压缩交互）：机器身份会话首轮跳过反问——模糊维度不做臆测
 // 细分（细分错了专家侧无从纠偏），以现有信息随链下发（standardNote 照常注入），专家侧
 // 全量排查兜底；Autonomy 标记留痕供复盘。
-func (cl *clarifier) maybeTermClarify(dec *Decision, suppress, lower string, auto bool) bool {
+func (cl *Clarifier) maybeTermClarify(dec *contract.Decision, suppress, lower string, auto bool) bool {
 	if dec == nil || dec.Action != "" {
 		return false
 	}
-	st, ok := dec.Slots[SlotStandard]
+	st, ok := dec.Slots[contract.SlotStandard]
 	if !ok || st.Source != "rule" || standardRefined(st.Value) != "" {
 		return false
 	}
@@ -190,14 +190,14 @@ func (cl *clarifier) maybeTermClarify(dec *Decision, suppress, lower string, aut
 	if suppress == st.Evidence {
 		return false
 	}
-	e, ok := termEntryByWord(cl.d().Reg.Routing(), st.Evidence)
+	e, ok := termEntryByWord(cl.Deps().Reg.Routing(), st.Evidence)
 	if !ok || !e.Vague || e.Clarify == nil {
 		return false
 	}
-	if dec.Target != TargetFault && !dec.WantPlan {
+	if dec.Target != contract.TargetFault && !dec.WantPlan {
 		return false
 	}
-	if cl.d().Intent != nil && cl.d().Intent.HasExplicitRouteWord(lower) {
+	if cl.Deps().Intent != nil && cl.Deps().Intent.HasExplicitRouteWord(lower) {
 		return false
 	}
 	// 自主压缩（批次一百六十一追加三 勘误）：反问资格全部成立才标记跳过——资格不成立
@@ -207,11 +207,11 @@ func (cl *clarifier) maybeTermClarify(dec *Decision, suppress, lower string, aut
 		dec.Autonomy = AutonomyTermSkipped
 		return false
 	}
-	opts := make([]ClarifyOption, 0, len(e.Clarify.Options)+1)
+	opts := make([]contract.ClarifyOption, 0, len(e.Clarify.Options)+1)
 	for _, o := range e.Clarify.Options {
-		opts = append(opts, ClarifyOption{Label: o})
+		opts = append(opts, contract.ClarifyOption{Label: o})
 	}
-	opts = append(opts, ClarifyOption{Label: e.Clarify.Fallback})
+	opts = append(opts, contract.ClarifyOption{Label: e.Clarify.Fallback})
 	orig := dec.Target
 	wp := "0"
 	if dec.WantPlan {
@@ -219,9 +219,9 @@ func (cl *clarifier) maybeTermClarify(dec *Decision, suppress, lower string, aut
 	}
 	dec.Action = "clarify"
 	dec.Question = e.Clarify.Question
-	dec.Clarify = EncodePending(PendingState{Kind: pendingTerm, Word: e.Word, Orig: orig, Plan: wp})
+	dec.Clarify = contract.EncodePending(contract.PendingState{Kind: contract.PendingTerm, Word: e.Word, Orig: orig, Plan: wp})
 	dec.Options = opts
-	dec.Target = TargetSelf
+	dec.Target = contract.TargetSelf
 	dec.Priority = "P5"
 	dec.Reason = "症状「" + e.Word + "」维度模糊，标准化反问补齐（原路由 " + orig + "）"
 	return true
@@ -231,14 +231,14 @@ func (cl *clarifier) maybeTermClarify(dec *Decision, suppress, lower string, aut
 // 而裸回答（「CPU」「第一个」）分类不出路由词，原目标必须由挂起态带回——否则反问反而
 // 中断了它想补齐的那个决策（确定性模式尤甚）。目标专家已停用时维持分类结果（插拔语义
 // 与澄清衔接同闸）。
-func (cl *clarifier) restoreTermDecisionPoint(dec *Decision, origTarget, wantPlan string) {
-	if origTarget != "" && origTarget != TargetSelf && cl.d().Plug.Enabled(origTarget) {
+func (cl *Clarifier) restoreTermDecisionPoint(dec *contract.Decision, origTarget, wantPlan string) {
+	if origTarget != "" && origTarget != contract.TargetSelf && cl.Deps().Plug.Enabled(origTarget) {
 		contract.DemoteClarifyWinners(dec) // 单 winner 渲染契约：恢复节点是唯一 winner（实弹审计）
 		dec.Target = origTarget
 		dec.Priority = "P1"
 		dec.Source = "clarify"
 		dec.Reason = "标准化反问已消解，恢复原路由 " + origTarget
-		dec.Trace = append(dec.Trace, TraceNode{Layer: "clarify",
+		dec.Trace = append(dec.Trace, contract.TraceNode{Layer: "clarify",
 			Label: "反问消解 → 恢复 " + origTarget, Hit: true, Winner: true,
 			Detail: "被反问中断的原决策点由挂起态恢复，本轮回答仅补细分维度"})
 	}

@@ -51,6 +51,12 @@ func (h host) Dispatcher() contract.Dispatcher { return h.s.Dispatcher() }
 // Planner 治理闭环面（供通用顾问簇的 Core 契约索取：建议交接要提审）。
 func (h host) Planner() contract.Planner { return h.s.Planner() }
 
+// TargetResolver 目标面（供澄清簇的 Core 契约索取：目标反问发起/迁移/消解）。
+func (h host) TargetResolver() contract.TargetResolver { return h.s.targetResolver() }
+
+// Generalist 通用顾问面（供澄清簇的 Core 契约索取：评估口径注记）。
+func (h host) Generalist() contract.Generalist { return h.s.Generalist() }
+
 // Publisher 事件发布面（供其他簇的 Core 契约索取）。
 func (h host) Publisher() contract.Publisher { return h.s.Publisher() }
 

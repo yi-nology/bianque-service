@@ -119,7 +119,7 @@ func (v *verifier) TryGoalContinuation(ctx context.Context, db *gorm.DB, sess *m
 	// Supervisor-lite（专家调度设计 2026-09-24 阶段二，conf scheduler.supervisor_enabled
 	// 总门）：续跑决策交 LLM 调度员四选一；失败/未启用 fail-open 按存量规则续跑。
 	if v.d().SupervisorEnabled {
-		d := v.clarify().supervisorDecide(ctx, sess, tgt, finalReport)
+		d := v.Clarifier().SupervisorDecide(ctx, sess, tgt, finalReport)
 		v.Publisher().Pub(sess.SessionID, sess.CaseID, nil, eventbus.EventIntentRouted, "info",
 			map[string]any{"target": "supervisor", "reason": "调度员决策：" + d.Action + "（" + d.Reason + "）",
 				"source": "supervisor", "supervisor_action": d.Action, "supervisor_target": d.Target})

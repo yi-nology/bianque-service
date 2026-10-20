@@ -9,6 +9,7 @@ import (
 
 	"gorm.io/gorm"
 
+	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/intent"
 	"git.enjoye.top/enjoydream/bianque/internal/llm"
 	"git.enjoye.top/enjoydream/bianque/internal/metrics"
@@ -151,8 +152,8 @@ func (s *Scheduler) HandleTask(ctx context.Context, sess *model.Session) (finalS
 
 	// 会话对话模式（批次四十）：quick/deep 轮向 LLM 面声明当前模式（对标 ZCode
 	// runtime_mode 通道；contract.SystemReminder 单源防伪）。
-	if mode := sessionConvMode(sess); mode != ConvModeAuto {
-		if remind := conversationModeReminder(mode); remind != "" {
+	if mode := contract.SessionConvMode(sess); mode != contract.ConvModeAuto {
+		if remind := contract.ConversationModeReminder(mode); remind != "" {
 			flowInput = remind + "\n\n" + flowInput
 		}
 	}
@@ -177,24 +178,24 @@ func (s *Scheduler) HandleTask(ctx context.Context, sess *model.Session) (finalS
 	var dec Decision
 	if handoffDec := s.Generalist().AdviceHandoffDecision(ctx, sess, input); handoffDec.Target != "" {
 		dec = handoffDec
-	} else if metaDec := s.clarify().metaQuestionDecision(input); metaDec.Target != "" {
+	} else if metaDec := s.Clarifier().MetaQuestionDecision(input); metaDec.Target != "" {
 		dec = metaDec
 		s.Publisher().Pub(sess.SessionID, sess.CaseID, nil, eventbus.EventIntentRouted, "info", map[string]any{
 			"priority": dec.Priority, "target": dec.Target, "reason": dec.Reason, "source": dec.Source,
 			"track": DecisionTrack(dec.Target), "meta": dec.Meta, "trace": dec.Trace,
 		})
-	} else if chitDec := s.clarify().chitchatDecision(input); chitDec.Target != "" {
+	} else if chitDec := s.Clarifier().ChitchatDecision(input); chitDec.Target != "" {
 		dec = chitDec
 		s.Publisher().Pub(sess.SessionID, sess.CaseID, nil, eventbus.EventIntentRouted, "info", map[string]any{
 			"priority": dec.Priority, "target": dec.Target, "reason": dec.Reason, "source": dec.Source,
 			"track": DecisionTrack(dec.Target), "chitchat": dec.Chitchat, "trace": dec.Trace,
 		})
-	} else if modeDec := s.clarify().modeDecision(sess); modeDec.Target != "" {
+	} else if modeDec := s.Clarifier().ModeDecision(sess); modeDec.Target != "" {
 		dec = modeDec
 	} else {
 		// GenAI span 包裹（批次一百一十八 G 项）：gen_ai.* 模型归属 + bq.intent.* 决策落点。
 		rctx, rsp := intentSpan(ctx, sess.SessionID, sess.CaseID, s.d().IntentModel)
-		flowInput, dec = s.clarify().routeInput(rctx, db, sess, input, history, flowInput)
+		flowInput, dec = s.Clarifier().RouteInput(rctx, db, sess, input, history, flowInput)
 		intentSpanEnd(rsp, dec)
 	}
 	final, err := s.dispatchFlow(ctx, db, sess, input, flowInput, dec)
@@ -226,7 +227,7 @@ func (s *Scheduler) dispatchFlow(ctx context.Context, db *gorm.DB, sess *model.S
 		}
 		// 目标确认反问（target.go）的检测对象尚未成立——如实报「待确认」，不冒认 localhost。
 		symptom, summary := symptomLine(sess.Host, input), "意图消歧：需澄清后继续"
-		if ParsePendingState(dec.Clarify).Kind == pendingTarget {
+		if contract.ParsePendingState(dec.Clarify).Kind == contract.PendingTarget {
 			symptom, summary = "检测对象：待确认。"+input, "目标确认：需澄清后继续"
 		}
 		rep := guidanceReport(symptom, dec.Question, summary)
@@ -275,7 +276,7 @@ func (s *Scheduler) dispatchFlow(ctx context.Context, db *gorm.DB, sess *model.S
 		if dec.Guide != nil {
 			// 接入引导卡（批次一百八十六）：卡面已给候选深链与话术，正文收口一句话——
 			// 不另起 websearch 调研（配置动作的答案在凭证页，不在公开资料里）。
-			return guidanceReport("接入对象："+strings.Join(guideTitles(dec.Guide), "、"),
+			return guidanceReport("接入对象："+strings.Join(contract.GuideTitles(dec.Guide), "、"),
 				dec.Guide.Hint+"（对话里只指路；token 等密钥请在凭证页表单里粘贴，不要发进对话）",
 				"P5 自答：凭证配置接入引导卡"), nil
 		}

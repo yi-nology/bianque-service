@@ -1,4 +1,4 @@
-package scheduler
+package clarify
 
 // 自主压缩交互面（批次一百六十一，对标 ZCode 自主运行范式「由于我正在按您的指令
 // 进行自主运行，我将压缩其交互环节」）：机器身份会话（alerts:/automation:/im:/
@@ -25,7 +25,7 @@ import (
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
 )
 
-// 自主面调整标记（Decision.Autonomy 取值；随 intent_routed payload.autonomy 下发，
+// 自主面调整标记（contract.Decision.Autonomy 取值；随 intent_routed payload.autonomy 下发，
 // 决策复盘可辨「反问被压缩」与「经验路由接管」两类非标准分诊）。
 const (
 	AutonomyClarifyAuto = "clarify_auto" // 消歧反问自动消解（机器首轮取首选分支）
@@ -58,15 +58,15 @@ func autonomousTurn(sess *model.Session, history string) bool {
 // 「问哪个」转为事后「选了哪个、候选还有谁」（trace 留痕全候选）；原「上下文不足 →
 // 澄清」winner 节点降级，决策树恒一 winner。候选全被停用=保留反问（分派面引导话术
 // 收口，会话完成而非挂起——比臆派一个不可用落点诚实）。
-func (cl *clarifier) autoResolveClarify(dec Decision) Decision {
+func (cl *Clarifier) autoResolveClarify(dec contract.Decision) contract.Decision {
 	for _, opt := range dec.Options {
-		if opt.Target == "" || !cl.d().Plug.Enabled(opt.Target) {
+		if opt.Target == "" || !cl.Deps().Plug.Enabled(opt.Target) {
 			continue
 		}
 		candidates := clarifyCandidateSummary(dec.Options)
 		contract.DemoteClarifyWinners(&dec) // 澄清 winner 节点让位，树内恒一 winner
 		priority := dec.Priority
-		if reg := cl.d().Reg; reg != nil {
+		if reg := cl.Deps().Reg; reg != nil {
 			if e, ok := reg.Routing().BySlug(opt.Target); ok && e.RoutePriority != "" {
 				priority = e.RoutePriority
 			}
@@ -77,10 +77,10 @@ func (cl *clarifier) autoResolveClarify(dec Decision) Decision {
 		dec.Question = ""
 		dec.Clarify = ""
 		dec.Options = nil
-		delete(dec.Slots, SlotAction) // 消歧反问的 action=clarify 槽位投影随消解撤除
+		delete(dec.Slots, contract.SlotAction) // 消歧反问的 action=clarify 槽位投影随消解撤除
 		dec.Autonomy = AutonomyClarifyAuto
 		dec.Reason = "自主入口压缩反问：机器身份会话无人应答澄清，自动取首选分支「" + opt.Label + "」派 " + opt.Target
-		dec.Trace = append(dec.Trace, TraceNode{Layer: "dispatch", Label: "自主压缩：澄清 → " + opt.Target,
+		dec.Trace = append(dec.Trace, contract.TraceNode{Layer: "dispatch", Label: "自主压缩：澄清 → " + opt.Target,
 			Hit: true, Winner: true, Target: opt.Target,
 			Detail: "机器身份首轮压缩反问，候选[" + candidates + "]自动取首选（插拔可用）"})
 		metrics.ObserveIntentClarify("auto_resolved")
@@ -90,7 +90,7 @@ func (cl *clarifier) autoResolveClarify(dec Decision) Decision {
 }
 
 // clarifyCandidateSummary 候选清单摘要（进 trace detail，事后可审「当时还有什么可选」）。
-func clarifyCandidateSummary(opts []ClarifyOption) string {
+func clarifyCandidateSummary(opts []contract.ClarifyOption) string {
 	parts := make([]string, 0, len(opts))
 	for _, o := range opts {
 		parts = append(parts, o.Label)
@@ -102,7 +102,7 @@ func clarifyCandidateSummary(opts []ClarifyOption) string {
 // （平票取最近——order 保持 updated_at 降序，先见者胜），达 min_sessions 下限且插拔
 // 可用才接管。接管语义是「沿用经验」不是「改判」：Priority 随表目、Reason 写明统计
 // 依据，原自答 winner 节点降级留痕。
-func (cl *clarifier) memoryHintFace(ctx context.Context, db *gorm.DB, sess *model.Session, dec Decision) Decision {
+func (cl *Clarifier) memoryHintFace(ctx context.Context, db *gorm.DB, sess *model.Session, dec contract.Decision) contract.Decision {
 	host := strings.TrimSpace(sess.Host)
 	if db == nil || host == "" {
 		return dec
@@ -110,7 +110,7 @@ func (cl *clarifier) memoryHintFace(ctx context.Context, db *gorm.DB, sess *mode
 	experts, err := repo.ListRecentHostExperts(ctx, db, host, sess.SessionID, memoryHintWindow)
 	if err != nil {
 		metrics.ObserveIntentMemoryHint("error")
-		cl.logf("session=%s 记忆先读查询失败（旁路）: %v", sess.SessionID, err)
+		cl.Logf("session=%s 记忆先读查询失败（旁路）: %v", sess.SessionID, err)
 		return dec
 	}
 	counts := map[string]int{}
@@ -125,13 +125,13 @@ func (cl *clarifier) memoryHintFace(ctx context.Context, db *gorm.DB, sess *mode
 		}
 		counts[slug]++
 	}
-	min := cl.d().MemoryHintMinSessions
+	min := cl.Deps().MemoryHintMinSessions
 	if min <= 0 {
 		min = defaultMemoryHintMinSessions
 	}
 	best, bestN := "", 0
 	for _, slug := range order {
-		if counts[slug] > bestN && cl.d().Plug.Enabled(slug) {
+		if counts[slug] > bestN && cl.Deps().Plug.Enabled(slug) {
 			best, bestN = slug, counts[slug]
 		}
 	}
@@ -143,13 +143,13 @@ func (cl *clarifier) memoryHintFace(ctx context.Context, db *gorm.DB, sess *mode
 	dec.Target = best
 	dec.Source = "memory_hint"
 	dec.Autonomy = AutonomyMemoryHint
-	if reg := cl.d().Reg; reg != nil {
+	if reg := cl.Deps().Reg; reg != nil {
 		if e, ok := reg.Routing().BySlug(best); ok && e.RoutePriority != "" {
 			dec.Priority = e.RoutePriority
 		}
 	}
 	dec.Reason = fmt.Sprintf("记忆先读：主机 %s 近期 %d 次会话由 %s 处理，沿用经验路由", host, bestN, best)
-	dec.Trace = append(dec.Trace, TraceNode{Layer: "memory", Label: "记忆先读 → " + best,
+	dec.Trace = append(dec.Trace, contract.TraceNode{Layer: "memory", Label: "记忆先读 → " + best,
 		Hit: true, Winner: true, Target: best,
 		Detail: fmt.Sprintf("主机 %s 窗口 %d 次中 %d 次绑定该专家（下限 %d）", host, len(experts), bestN, min)})
 	metrics.ObserveIntentMemoryHint("hit")
@@ -161,8 +161,8 @@ func (cl *clarifier) memoryHintFace(ctx context.Context, db *gorm.DB, sess *mode
 // 概念问句劫持到历史专家；机器告警输入无概念题形态，self 即「告警没人管」。集群会话
 // 不适用——目标是集群面（k8s-health 域），同 host 标签的主机历史经验会把集群问题劫持
 // 到本机域专家（追加三深挖补防）。
-func guardMemoryHintApplicable(sess *model.Session, history string, dec Decision) bool {
+func guardMemoryHintApplicable(sess *model.Session, history string, dec contract.Decision) bool {
 	return autonomousTurn(sess, history) && dec.Action == "" &&
-		(dec.Target == TargetSelf || dec.Target == "") &&
+		(dec.Target == contract.TargetSelf || dec.Target == "") &&
 		strings.TrimSpace(sess.Cluster) == ""
 }

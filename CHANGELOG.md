@@ -3,6 +3,56 @@
 格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)；
 版本节奏随 Phase 里程碑（见 `docs/PHASE*_PLAN.md`），条目按日期倒序。
 
+## [Phase④] - 2026-10-21 · 批次三百六十二 · scheduler 拆包收官（通用顾问 / 澄清 / 上下文打包 / 恢复 / 收尾 / 后验校验 / 编排 七簇）
+
+### Changed
+- **scheduler 拆包全部完成**：**24k 行单包 → 6.5k 行根包 + 17 个簇子包**（已拆出约 17.5k 行）。
+  本轮七簇：
+  - `generalist` —— 通用顾问面（三棱镜勘探 + 建议交接）；
+  - `clarify` —— 澄清面（八文件合为一簇：术语反问 / 目标澄清 / 元问题 / 寒暄 / 会话模式 / 督导 / 凭据引导卡）；
+  - `compact` —— 上下文打包面（压缩 / 拼装 / 增量流 / 计量四件事合为一簇）；
+  - `recovery` —— 恢复面（协作式取消注册表 + 启动锚点 + 三条中断收敛路径，**状态一并下沉**）；
+  - `finalize` —— 收尾面（失败四分 + 成功收口）；
+  - `verify` —— 后验校验面（补救确认 / 受审执行 / 目标复核续跑）；
+  - `flow` —— 编排执行面（最后一簇；枢纽，被五簇反向消费）。
+- **根包从此只剩门面与主循环**：`Scheduler` 装配、`HandleTask` 主循环、门面再导出、
+  宿主适配器（`host.go` + 各 `*_host.go`）、对外 API（用量记账 / 用户输入事件 / ask_user）。
+
+### Added
+- **契约包（`scheduler/contract`）成为唯一跨包边界**：跨簇能力一律用**窄接口**声明
+  （消费者侧声明、宿主适配器实现）——`Flow` / `Dispatcher` / `Planner` / `Verifier` /
+  `Adjudicator` / `Clarifier` / `Compactor` / `Finalizer` / `Queue` / `TargetResolver` /
+  `PressureMonitor` / `PressureGauge` / `Generalist` / `PublisherAware` / `Base`。
+  契约包**只放类型、接口与极小的零依赖共享工具**（`DetachedCtx` / `DetachTurnCtx` /
+  `ApprovalToStep` / `ExecutorShortName` / `DeltaPacer` / `SystemReminder` / `DispatchContextNote`），
+  **不放实现逻辑**。
+- **窄接口随真实调用面收敛的四个实例**：`contract.TargetResolver`（目标面 11 方法 →
+  澄清面只用 5 个）、`contract.Queue`（队列面 7 方法 → 收尾/恢复面合计 5 个）、
+  `contract.PressureMonitor`（压力面 → 编排面只问 2 个问题）、
+  `contract.Finalizer`（随收尾簇拆出从 2 个方法补齐到 5 个真实调用面）。
+
+### Fixed
+- **三处「方法挂在错的簇上」的归位**：`ResumeReplay`（断点续跑复用判定，原挂后验
+  校验簇的接收者、实现是编排簇的链续跑判据）→ 归位编排面并从 `contract.Verifier`
+  移除（无跨簇调用者）；`observe.go` 拆分（意图 span 随编排面下沉、环节级 OTel 观测
+  同簇）；`turn.go` 的 `execTimeout` 下沉编排面、`detachedCtx` 上收 `contract.DetachedCtx`。
+- **顺带清掉四处死代码**：`recoveryCore.Verifier()`（声明后从未被调用）、
+  `Scheduler.instanceID()`（恢复面改读 `Deps().InstanceID` 后失去调用者）、
+  门面的 `withSlot` 再导出、根包的 `deltaPacer`/`newDeltaPacer` 再导出。
+- **wave-3 遗留的死结构体 `RecoveryOutcome`**（已被 `contract.RecoveryOutcome` 取代）
+  ——此前 HEAD 上 `make lint` 恒红（`unused` 报 3 个未用字段）：门禁恒红先查门禁自己，
+  这次门禁是对的，是代码死。
+
+### Notes
+- **拆包的判定标准不是「行数」而是「这个包需要知道自己在给谁干活吗」**：
+  澄清面八文件、上下文打包面四文件、编排面十四文件各自合成一簇——因为它们互相调用，
+  逐个拆成八包/四包/十四包会把**一条簇内边变成多条簇外边**。
+- **簇间存在类型级强连通分量**（flow↔dispatch、flow↔plan、flow↔verify、flow↔adjudicate、
+  clarify→generalist→dispatch→flow→verify→clarify）——直接一簇一包必然成 import 环；
+  解法是把跨簇契约抽到 leaf 契约包，**各簇包只依赖本包** → 包级依赖图成 DAG。
+- 门禁：`scripts/check-scheduler-pkg-boundary.sh`（簇子包零回指根包 + 契约包 leaf）
+  与 `cmd/archcheck` 的 `scheduler-contract-leaf` 规则**全程绿**。
+
 ## [Phase④] - 2026-10-21 · 批次三百六十一 · scheduler 拆包第二波（裁决簇 + 治理闭环簇 + 报告合并面）
 
 ### Changed

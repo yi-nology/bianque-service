@@ -107,11 +107,11 @@
 
 | # | 位置 | 文档说 | 实际 |
 |---|---|---|---|
-| 1 | `README.md:37` | 「无 replace、无第二仓依赖」 | `go.mod` 有 replace（**本轮已修**） |
-| 2 | `README.md:161` | 「需 `make market` 收割归化生成」 | Makefile **无 market 目标** |
-| 3 | `README.md:158` | 「首次启动自动落盘种子：_shared+os-basics」 | `internal/agents/seed/` 实有 **7 包** |
-| 4 | `README.md:162` | 「现役 2 包/55 专家/197 技能」 | 运行时 `experts/` = 18 包/216 def/504 SKILL.md；种子 = 7 包/34 slug/18 技能 |
-| 5 | `DEPLOY.md:13` | 目录约定 `etc/config-prod.yaml` | `etc/` 下**无此文件** |
+| 1 | `README.md:50` | 「无 replace、无第二仓依赖」 | `go.mod` 有 replace → ✅ **声明现在为真**：replace 已拆（§4.1），`go.mod` 零 replace（2026-10-20 22:xx 复核） |
+| 2 | `README.md:161` | 「需 `make market` 收割归化生成」 | Makefile **无 market 目标** → ✅ 已删（全文 grep 零命中） |
+| 3 | `README.md:223` | 「首次启动自动落盘种子：_shared+os-basics」 | **台账原记「7 包」是台账自己的计数错**：实为 **6 个包 + `_shared` 目录 + `skills-lock.json`**（`_shared` 不是包）→ ✅ README 已改为「_shared + 6 个领域包」 |
+| 4 | `README.md:162` | 「现役 2 包/55 专家/197 技能」 | 运行时 `experts/` = 18 包/216 def/504 SKILL.md；种子 = 6 包/34 slug/18 技能 → ✅ 旧数字行已重写（现无该表述） |
+| 5 | `DEPLOY.md:13` | 目录约定 `etc/config-prod.yaml` | `etc/` 下无此文件 → ✅ 已注明「**部署时渲染产出**，仓内只有模板 `deploy/compose/config-prod.yaml.example`」 |
 
 ---
 
@@ -266,11 +266,15 @@ B 延后到有真实第三方作者再启动；A 不做。**
 | 8 | `KEY_ROTATION_RUNBOOK.md:41` `bianque credentials rekey -env prod` | CLI 与参数对，但 `-env prod` 走 `conf.LoadFrom` 读**相对当前工作目录**的 `etc/config-prod.yaml`（`internal/conf/config.go:812-813`），运维在任意目录执行会「读取配置失败」 | 同上 | 中（易踩）→ **✅ 本轮已修**（§8.7.4：runbook 写明先 `cd` 到配置目录，或用 `-data` 指定数据目录） |
 | 9 | `DEPLOY.md` §5 `curl /health` → `{"status":"ok"}` | 实际 `/health` 返回 ekit 信封 `{"code":0,"data":{"status":"ok","checks":[...]},"message":"success","trace_id":"..."}`；裸形态是 `/healthz`（存活），`/readyz`（就绪）另有其形 | `run_http.go:160`（注册）、`:165-176`（两个探针端点） | 中（验收脚本误判）→ **✅ 本轮已修**（§8.7.4） |
 | 10 | `DEPLOY.md` §6 cluster「推荐 docker compose 一键部署」 | compose 也是**单副本**；双副本只在 systemd 段提 | `docker-compose.yml:1-8` | 中 |
-| 11 | `AGENTS.md:13-14` 「web HTTP 唯一例外是 `hooks/useSessionEvents.ts`」 | policy 实际注册 **2 个**例外文件（多 `useOverviewActivity.ts`） | `docs/architecture-policy.yaml:370-373`（行号已随 policy 改写更新） | 中（纪律文档与机器策略脱节，下个代理会误判）→ **仍未修**：`AGENTS.md` 在并发会话在途面内 |
-| 12 | `AGENTS.md:55-57` 「内容资产唯一编辑点 = yi-nology/bianque-hub」 | **7 个 seed 包中有 4 个**（`argus-review` / `kylin-insight` / `om-gitlab-ci` / `zentao-mini`）的实际来源是**另一个仓 `bianque-hub-inner`**（commit 记录明写），而该仓**不可达**（`Repository not found`） | `internal/agents/seed/` 逐包比对 + `CHANGELOG.md:515` | 中（内容资产无法自检） |
+| 11 | `AGENTS.md:13-14` 「web HTTP 唯一例外是 `hooks/useSessionEvents.ts`」 | policy 实际注册 **2 个**例外文件（多 `useOverviewActivity.ts`） | `docs/architecture-policy.yaml:370-373`（行号已随 policy 改写更新） | 中（纪律文档与机器策略脱节，下个代理会误判）→ ✅ **已修**（2026-10-20 22:xx 复核）：`AGENTS.md:14-15` 现写明「登记了 **2 个**文件：`hooks/useSessionEvents.ts` 与 `hooks/useOverviewActivity.ts`」 |
+| 12 | `AGENTS.md:55-57` 「内容资产唯一编辑点 = yi-nology/bianque-hub」 | **7 个 seed 包中有 4 个**（`argus-review` / `kylin-insight` / `om-gitlab-ci` / `zentao-mini`）的实际来源是**另一个仓 `bianque-hub-inner`**（commit 记录明写），而该仓**不可达**（`Repository not found`） | `internal/agents/seed/` 逐包比对 + `CHANGELOG.md:515` → **部分订正**（2026-10-20 22:xx 复核）：`AGENTS.md:62-72` 已写明「hub 13 包 vs 内嵌 seed 6 包是设计，不是缺口」并列出 4 个主仓专属包；但**上游仓 `bianque-hub-inner` 仍不可达**（实测 `git ls-remote` → `Repository not found`）→ 改判为「已知不可对账项」，登记在本台账；**刻意不往 AGENTS.md 追加**——该文件已超 agent 上下文预算、会被 runtime 截断，追加=加剧截断 |
 
-> **纪律**：第 11、12 条属 `AGENTS.md` 与事实脱节，但该文件本轮有并发会话在途，
-> **未由本轮修改**（避免与在途工作撞车）。建议在并发会话收口后单独一批订正。
+> **纪律（2026-10-20 22:xx 订正）**：第 11、12 条属 `AGENTS.md` 与事实脱节。
+> 上轮因该文件在并发会话在途面**未动**；本轮复核发现**并发会话已把第 11 条订正**
+> （AGENTS.md 现写明 2 个例外文件）→ 第 11 条**销号**。第 12 条**部分订正**
+> （AGENTS.md 已写明 13 vs 6 是设计），余留「`bianque-hub-inner` 不可达」一项，
+> **刻意不进 AGENTS.md**——该文件已超 agent 上下文预算（运行时截断），追加只会加剧截断。
+> ⇒ **判断依据是「内容是否已进真相源」，不是「谁改的」**：并发会话改了也一样销号。
 
 ### 3.3 建议补的门禁（可自动化）
 
@@ -322,7 +326,7 @@ B 延后到有真实第三方作者再启动；A 不做。**
 | 3 | `vocab.ts` 加 `CONFIDENCE_PLAIN`，3 处消费 | web 前端 | 30 min |
 | 4 | 未配价时显式显示「未配置定价」而非隐藏 | web 前端 | 30 min |
 | 5 | README 加「自助排障」节（4 条命令）+「诊断包导出」1 行 +「提问与反馈」 | README | 半天 |
-| 6 | `make doctor` 聚合目标（pack-lint + archcheck + BQ_TOOLS_BIN 检查 + 启动摘要 + /health） | Makefile | 半天 |
+| 6 | `make doctor` 聚合目标（pack-lint + archcheck + BQ_TOOLS_BIN 检查 + 启动摘要 + /health） | Makefile | 半天 | **✅ 已落地**；且 §8.23 修了它的**假红**（标准路径上曾报「7 个 server 会被剔除」，而 `make run` 实际正常） |
 | 7 | `internal/console/index.html` 顶部加「简化版控制台，完整版请用 `make build-console`」 | 1 段 HTML | 5 min |
 | 8 | 修 `docs/ALERT_RULES.md` 三处（指标名 ×2 + scrape 配置 ×1） | docs | 半天 |
 | 9 | 修 `UPGRADE_ROLLBACK_RUNBOOK.md` 的滚动升级承诺（按形态二分） | docs | 半天 |
@@ -398,7 +402,7 @@ B 延后到有真实第三方作者再启动；A 不做。**
 5. **`bianque-hub-inner` 不可达**——4 个 seed 包是否与其真实上游同步，未验证；本轮只验证了它们**不在**公开 hub 中。
 6. **人工排障基线、真实案例成本、Datadog/阿里云积分单价**——均未验证（见 §2.3、§2.8、§2.2）。
 7. **改造工时估算偏乐观**——§4.3 第 11 项实际可能 2–3 天，且有回归风险（现有 e2e 配置若含历史拼写会突然拒载）。
-8. **`go mod verify` 报 2 个模块「dir has been modified」**（`jsonschema/v6`、`swaggo/files`）——是仓内 `.gomodcache-mavis` 工作区缓存的既有状态，非本轮引入；**未追查**。若要保「离线可复现缓存」这条纪律，需单独清一次。
+8. **`go mod verify` 报 2 个模块「dir has been modified」**（`jsonschema/v6`、`swaggo/files`）——是仓内 `.gomodcache-mavis` 工作区缓存的既有状态，非本轮引入；**未追查**。若要保「离线可复现缓存」这条纪律，需单独清一次。→ **✅ 2026-10-20 22:xx 销号**：用仓内 `.gomodcache-mavis` 沙箱缓存复验 `go mod verify` = **"all modules verified"**（这两个模块的 zip 在 `cache/download/` 里齐备，可随时重取）；**自愈原因未追查**（可能是后续某次 `go mod download` 重取），但当前状态已满足「离线可复现缓存」纪律。
 
 ---
 
@@ -2887,3 +2891,109 @@ M5 是门禁 B 的核心价值点：它把「工作树有、clone 无」这个**
 3. **`agent-harness#13`（archcheck god object 判据）**：仍 open，判据面未变，不重复提。
 4. **并发会话在途面**：本轮期间并发会话持续在途 **53 个文件**（web 前端 + IDL + scheduler plan + 多份 docs）。本轮**未触碰任何在途文件**——只动了 `Makefile`、`scripts/`（本轮新增）、台账、`BATCHES.md`。
 5. **`web/scripts/check-api-body-types.mjs`** 仍是并发会话的未提交产物：已通过豁免登记 + WARN 让 `make check` 不再必红，但**门禁本身仍未生效**（要等它入库）。已在其豁免登记里写明「入库后请移除登记」。
+
+---
+
+### 8.23 本轮（2026-10-20 22:00–22:50）：**`make doctor` 在标准路径上假红**（同一事实两个真相源：argv vs 环境变量）+ hermetic 回归门禁
+
+#### 8.23.1 本轮方向：不是找新功能缺失，是跑一遍用户会跑的第一条命令
+
+按 cron 的「查进展 → 挖新问题 → 落地」三段走：
+
+- **A 查进展**：§4.2 第一批 10 项**已全部落地**（逐条复核见 §8.23.6）；便宜门禁 6 项全绿
+  （`probe-check` / `alert-metrics-check` / `scheduler-pkg-check` / `ledger-sections-check` /
+  `makefile-refs-check` / `config-ref-check` 全 EXIT=0）。
+- **B 挖新问题**：按 cron 的「运维诊断易用性」走真实用户路径——**README 快速开始第一条命令是
+  `make doctor`**（`README.md:22`），而它**报红**：配置自检段判「7 个 enabled MCP server 的
+  command 元素 `${BQ_TOOLS_BIN}` 展开为空 → 启动时会被剔除」。
+
+⇒ 这不是「功能缺失」，是**已交付的自检工具在标准路径上假红**。比功能缺失更坏：
+用户的第一印象就是「平台是坏的」，而实际 `make run` 完全正常。
+
+#### 8.23.2 根因：同一个事实，两个真相源（argv vs 环境变量）
+
+| 环节 | 事实 | 证据 |
+|---|---|---|
+| Makefile 缺省 | `BQ_TOOLS_BIN ?= $(CURDIR)/tools/dist/bianque-tools` | `Makefile:17` |
+| `make run` | **注入环境**：`BQ_TOOLS_BIN='$(BQ_TOOLS_BIN)' go run . -env $(ENV)` | `Makefile:24` |
+| `make doctor` | **只传 argv，不 export**：`./scripts/doctor.sh "$(BQ_TOOLS_BIN)"` | `Makefile:70-71` |
+| doctor 的工具面检查 | 读 **argv** → 通过 | `scripts/doctor.sh`（改前 `TOOLS_BIN="${1:-…}"`） |
+| doctor 的配置自检 | 跑 `go run ./tools/doctor`，后者按 **环境变量** 展开 | `tools/doctor/main.go:205` `os.ExpandEnv(arg)` |
+| 运行期真实展开 | 同样按环境变量；展开为空 → **整个 server 被剔除** | `internal/conf/config_mcp.go:191` |
+
+⇒ doctor 自己的**两段检查看的是同一个事实的两个来源**：argv 段绿、环境变量段红。
+且这不是「检查太严」——标准路径 `make run` 完全正常，**是假红**。
+
+**为什么这类假红特别毒**：它出现在「用户判断平台好坏的第一件工具」上。
+自检工具假红 = 用户学会不信任自检工具（比没有自检工具更坏）。
+
+#### 8.23.3 落地 1：把「运行期解析规则」收成一处（`scripts/doctor.sh`）
+
+规则必须与 `make run` 的 `?=` 语义**逐字同源**：**环境变量优先，缺省回退 Makefile 默认值**。
+
+- 新增 `ORIG_ENV_BIN`（用户到底 export 了没，如实展示用）与
+  `EFFECTIVE_BIN`（运行期真正展开出来的值），并 `export BQ_TOOLS_BIN="$EFFECTIVE_BIN"`；
+- 工具面检查的判据也从 argv 改落在 `EFFECTIVE_BIN` 上（改前是「查 argv + 单独查 env」两份判据）；
+- **保留**「BQ_TOOLS_BIN 未导出」提示行（用 `ORIG_ENV_BIN` 判断）——
+  「直接跑 `bin/bianque` 必须先 export」这条信息**不能丢**（那是非标准路径的真实约束）。
+
+**验证（3 场景，逐条独立）**：
+
+| 场景 | 期望 | 实测 |
+|---|---|---|
+| M1 `make doctor`（标准路径，不 export） | 绿 | ✅ 改前 ✗ 失败（配置自检）→ 改后 **✓ 通过 5 项 / EXIT=0** |
+| M2 单独跑 `./scripts/doctor.sh`（不经 make） | 与 M1 同 | ✅ 通过 5 / EXIT=0（原先只有 make 路径被覆盖） |
+| M3 `BQ_TOOLS_BIN=/nonexistent/bianque-tools` | **必须仍红**（牙口） | ✅ 两项均红；归因**更准**——「展开为 X 但该路径/命令不存在」，而改前只会说「展开为空」（那是另一种失效形态） |
+
+#### 8.23.4 落地 2：新门禁 `doctor-env-check`（hermetic，接进 `make check` / `make verify`）
+
+**为什么要门禁**：doctor.sh 改回旧写法**不会有任何测试变红**——这条不变量此前**一个钉子都没有**。
+新门禁 `scripts/check-doctor-env.sh`：
+
+- **hermetic**：用**桩**替掉 go 与工具面二进制（doctor 头部注释第 16 行本就明写支持 `DOCTOR_GO` 注入），
+  桩只记录自己看到的 `BQ_TOOLS_BIN` → **不依赖 tools/dist 产物、不依赖网络、不依赖本机编译缓存**，
+  秒级、可进 CI。真正的 go 编译留给 `make check` 里的其它门禁。
+- **判据两条**：①未导出 → 子进程看到的是**传入的默认值**（Makefile 默认值口径）；
+  ②已导出 → **环境变量优先**（与 `make run` 的 `?=` 语义同源）。
+  两条都要求**每一次** go 调用（doctor 里共 4 次）看到的值**全一致**——防「某一段忘了 export」。
+- **变异验证**：把 doctor.sh 的 `export BQ_TOOLS_BIN="$EFFECTIVE_BIN"` 去掉 →
+  门禁**红**（4 次调用全见 `<unset>`）→ 还原 → **绿**。
+
+#### 8.23.5 本轮自测踩出的一个坑（门禁自身的 bug——**红在哪个点才是判据**）
+
+第一次变异验证时，门禁**红了，但红的方式是错的**：报的是
+`case_name?: unbound variable`，不是断言不成立。
+
+- **根因**：bash 会把**紧跟 `$var` 的多字节字符吸进变量名**——
+  `fail "用例「$case_name」：…"` 里的 `」` 被并进变量名 → `set -u` 下直接崩。
+  ⇒ **门的报错路径自己先崩了**。
+- **修法**：所有 `$var` 紧跟多字节处一律改 `${var}`（本仓已有同类写法）。
+- **教训（可直接复用）**：**变异验证要「看红在哪个点」，不能只看退出码**——
+  崩了也是 exit 1，会被误判成「门禁有判据面」。修完重跑变异，确认红在**断言**上。
+
+#### 8.23.6 台账订正（本轮逐条复核，非推测）
+
+| 位置 | 订正 |
+|---|---|
+| §1.6 五项 | **全部销号**：#1 `go.mod` 零 replace → README「无 replace」**现在为真**；#2 `make market` 已删（grep 零命中）；#3 README 已改「_shared + 6 个领域包」；#4 旧数字行已重写；#5 DEPLOY.md 已注明 `etc/config-prod.yaml` 是**部署时渲染产出**（仓内只有模板） |
+| §1.6 #3 | **台账自身的计数错**：原记「`internal/agents/seed/` 实有 7 包」→ 实为 **6 个包 + `_shared` 目录 + `skills-lock.json`**（`_shared` 不是包） |
+| §3.2 #11 | **销号**：`AGENTS.md:14-15` 现写明「登记了 **2 个**文件：`useSessionEvents.ts` 与 `useOverviewActivity.ts`」 |
+| §3.2 #12 | **部分订正**：`AGENTS.md:62-72` 已写明「hub 13 包 vs 内嵌 seed 6 包是设计」；余留「`bianque-hub-inner` 不可达」（实测 `git ls-remote` → `Repository not found`）→ 改判为**已知不可对账项**，登记在本台账。**刻意不进 AGENTS.md**：该文件已超 agent 上下文预算（运行时截断），追加只会加剧截断 |
+| §6 #8 | **销号**：`go mod verify` 用仓内 `.gomodcache-mavis` 沙箱缓存复验 = **"all modules verified"**（两个模块 zip 在 `cache/download/` 齐备，可随时重取）；自愈原因未追查 |
+| §4.2 #6 | `make doctor` 标注「✅ 已落地」，并注明 §8.23 修了它的假红 |
+
+**一条元教训**：销号的判据是**「内容是否已进真相源」，不是「谁改的」**——
+§3.2 #11 是并发会话改的，本轮照样销号（AGENTS.md 那句「并发会话在途面内」的顾虑，
+在对方收口后就不成立了）。
+
+#### 8.23.7 本轮遗留
+
+0. **外仓 issue：本轮无**——发现是本仓内部问题（doctor 的解析面 + 台账计数），**不硬凑**。台账 §5 保持原状。
+1. **「doctor 绿 = 平台一定能跑起来」这句话仍不成立**：doctor 判据面是「配置关键项齐备 +
+   工具面产物可执行」，**不覆盖**真实启动会连的 DB / MCP / 凭证物化。README 的措辞要继续小心。
+2. **`memory_search` 归属过滤**（§8.21.7 遗留）：仍待产品语义确认，非纯技术项。
+3. **§8.12 / §8.19 重复段号**：仍登记为显式债，未重编号（理由见 §8.22.4）。
+4. **`agent-harness#13`**：仍 open，判据面未变，不重复提。
+5. **并发会话在途面**：本轮期间在途 **53 个文件**（web 前端 + IDL + scheduler plan + 多份 docs）。
+   本轮**未触碰任何在途文件**——只动了 `scripts/doctor.sh`、`scripts/check-doctor-env.sh`（新增）、
+   `Makefile`、台账、`BATCHES.md`。

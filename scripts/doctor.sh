@@ -24,6 +24,21 @@ CONFIG_ENV="${DOCTOR_ENV:-local}"
 MAX_LINES="${DOCTOR_MAX_LINES:-20}"
 GO_BIN="${DOCTOR_GO:-go}"
 
+# ── 工具面路径的运行期解析（本脚本唯一的解析口径） ─────────────────────────────
+#
+# 为什么需要这一段（2026-10-20 实弹）：`make run` 会把 BQ_TOOLS_BIN 注入进程环境
+# （Makefile: BQ_TOOLS_BIN ?= $(CURDIR)/tools/dist/bianque-tools；run 目标
+# `BQ_TOOLS_BIN='$(BQ_TOOLS_BIN)' go run .`），而配置里的 ["${BQ_TOOLS_BIN}", …]
+# 是在**运行期**按环境变量展开的（internal/conf/config_mcp.go:191）。
+# 本脚本原先把路径当 argv 传（TOOLS_BIN），但**没有 export**，于是配置自检里
+# `go run ./tools/doctor` 的 os.ExpandEnv 展开为空 → 报「7 个 server 会被剔除」。
+# 那是**假红**：标准路径 `make run` 完全正常，README 快速开始第一条命令就撞红。
+#
+# 解析规则必须与 `make run` 逐字同源：**环境变量优先，缺省回退 Makefile 默认值**。
+ORIG_ENV_BIN="${BQ_TOOLS_BIN:-}"          # 用户到底 export 了没（如实展示用）
+EFFECTIVE_BIN="${BQ_TOOLS_BIN:-$TOOLS_BIN}" # 运行期真正展开出来的值
+export BQ_TOOLS_BIN="$EFFECTIVE_BIN"      # 让配置自检按运行期语义展开
+
 PASSED=0
 FAILED=0
 SKIPPED=0
@@ -113,26 +128,21 @@ summary_line() {
 check_tools_bin() {
 	local title="工具面二进制"
 	local out="$WORK/tools-bin.txt"
-	local env_bin="${BQ_TOOLS_BIN:-}"
+	local env_bin="$ORIG_ENV_BIN"
 	local reason=""
 
 	{
 		echo "产物路径（Makefile BQ_TOOLS_BIN）：$TOOLS_BIN"
 		echo "环境变量 BQ_TOOLS_BIN：${env_bin:-<未导出>}"
+		echo "本次自检按运行期解析：${EFFECTIVE_BIN}"
 	} >"$out"
 
-	if [ ! -e "$TOOLS_BIN" ]; then
-		reason="产物不存在：$TOOLS_BIN"
-	elif [ ! -x "$TOOLS_BIN" ]; then
-		reason="产物存在但不可执行：$TOOLS_BIN"
-	fi
-	# 运行期真正展开出来的值是环境变量；它指向别处时以它为准
-	if [ -n "$env_bin" ] && [ "$env_bin" != "$TOOLS_BIN" ]; then
-		if [ ! -e "$env_bin" ]; then
-			reason="环境变量 BQ_TOOLS_BIN 指向的路径不存在：$env_bin"
-		elif [ ! -x "$env_bin" ]; then
-			reason="环境变量 BQ_TOOLS_BIN 指向的路径不可执行：$env_bin"
-		fi
+	# 判据落在**运行期真正展开出来的值**上（环境变量优先，缺省回退 Makefile 默认值）——
+	# 与 `make run` 的注入规则同源，不是「argv 传进来什么就信什么」。
+	if [ ! -e "$EFFECTIVE_BIN" ]; then
+		reason="产物不存在：$EFFECTIVE_BIN"
+	elif [ ! -x "$EFFECTIVE_BIN" ]; then
+		reason="产物存在但不可执行：$EFFECTIVE_BIN"
 	fi
 
 	if [ -n "$reason" ]; then
@@ -146,10 +156,10 @@ check_tools_bin() {
 
 	# 存在 ≠ 能跑：真跑一次 version 子命令
 	local verout rc=0 ver
-	verout="$("$TOOLS_BIN" version 2>&1)" || rc=$?
+	verout="$("$EFFECTIVE_BIN" version 2>&1)" || rc=$?
 	ver="$(printf '%s\n' "$verout" | head -1)"
 	if [ "$rc" -ne 0 ]; then
-		verdict fail "$title" "产物存在但跑不起来：$TOOLS_BIN version 退出码 ${rc}"
+		verdict fail "$title" "产物存在但跑不起来：$EFFECTIVE_BIN version 退出码 ${rc}"
 		next_steps "make tools-dist    # 重新构建产物"
 		detail_block "$out"
 		return

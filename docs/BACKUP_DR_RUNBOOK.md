@@ -57,7 +57,9 @@ pg_dump -Fc -f /backup/bianque-$(date +%F).dump "$DSN"
 | 增强 | 全备 + WAL 归档 PITR（PG）/ 定时快照（sqlite） | ≈0~15m | ≤15m | 强合规 |
 
 **恢复演练**（季度）：备份还原到隔离目录 → 起临时实例（冷门端口）→ 登录 + 打开一个
-历史会话 + `/health` 三绿 + `GET /api/v1/audit-log/verify` 链校验通过 → 记录演练台账。
+历史会话 + `/health` 全绿（判据是 `data.status=ok`；checker 条数随启用组件动态变化，
+**不要按固定「三绿」核对**——那是旧版本的固定项数说法）+ `GET /api/v1/audit-log/verify`
+链校验通过 → 记录演练台账。
 
 ## 5. 数据保留策略总表（生命周期单源）
 

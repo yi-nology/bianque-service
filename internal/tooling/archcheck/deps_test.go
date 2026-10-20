@@ -13,6 +13,8 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"gopkg.in/yaml.v3"
 )
 
 // writeModule 造一个临时模块目录（一个 Go 包 + 一条 requires 声明）。
@@ -45,7 +47,7 @@ func TestDependencyViolationsCatchesForbiddenEdge(t *testing.T) {
 		{ID: "b", Roots: []string{"internal/b"}},
 		{ID: "c", Roots: []string{"internal/c"}},
 	}
-	vs, err := dependencyViolations(root, mods)
+	vs, err := dependencyViolations(root, mods, policySurface(t))
 	if err != nil {
 		t.Fatalf("判定报错: %v", err)
 	}
@@ -79,7 +81,7 @@ func TestDependencyViolationsAllowsDeclaredEdge(t *testing.T) {
 		{ID: "a", Roots: []string{"internal/a"}, Requires: []string{"b"}},
 		{ID: "b", Roots: []string{"internal/b"}},
 	}
-	vs, err := dependencyViolations(root, mods)
+	vs, err := dependencyViolations(root, mods, policySurface(t))
 	if err != nil {
 		t.Fatalf("判定报错: %v", err)
 	}
@@ -108,7 +110,7 @@ func TestDependencyViolationsSkipsTestFiles(t *testing.T) {
 		{ID: "a", Roots: []string{"internal/a"}},
 		{ID: "c", Roots: []string{"internal/c"}},
 	}
-	vs, err := dependencyViolations(root, mods)
+	vs, err := dependencyViolations(root, mods, policySurface(t))
 	if err != nil {
 		t.Fatalf("判定报错: %v", err)
 	}
@@ -150,20 +152,20 @@ func TestBuildModuleIndexRejectsDuplicateRoot(t *testing.T) {
 // 注意 extAllowed 的返回值语义：**true = 放行**。
 func TestExtAllowedMatrixOrgMustBeDeclared(t *testing.T) {
 	mi := moduleIndex{extAllowed: map[string][]string{"a": {"github.com/oekit"}}}
-	if !extAllowed(mi, "a", "github.com/oekit/concurrency/breaker") {
+	if !extAllowed(mi, "a", "github.com/oekit/concurrency/breaker", policySurface(t)) {
 		t.Fatal("已声明的矩阵域应放行")
 	}
-	if extAllowed(mi, "a", "github.com/oagentkit/llm") {
+	if extAllowed(mi, "a", "github.com/oagentkit/llm", policySurface(t)) {
 		t.Fatal("未声明的矩阵域应被拦")
 	}
-	if extAllowed(mi, "a", "github.com/yi-nology/agent-harness/protocol") {
+	if extAllowed(mi, "a", "github.com/yi-nology/agent-harness/protocol", policySurface(t)) {
 		t.Fatal("未声明的矩阵域应被拦")
 	}
 	// 标准库与普通第三方库默认放行。
-	if !extAllowed(mi, "a", "time") {
+	if !extAllowed(mi, "a", "time", policySurface(t)) {
 		t.Fatal("标准库应放行")
 	}
-	if !extAllowed(mi, "a", "github.com/cloudwego/eino/schema") {
+	if !extAllowed(mi, "a", "github.com/cloudwego/eino/schema", policySurface(t)) {
 		t.Fatal("非矩阵第三方库应放行")
 	}
 }
@@ -178,10 +180,10 @@ func TestExtAllowedMatrixOrgMustBeDeclared(t *testing.T) {
 // （它是无关第三方库，按设计默认放行）——这条另有专门用例钉住。
 func TestExtAllowedPrefixNotLoose(t *testing.T) {
 	mi := moduleIndex{extAllowed: map[string][]string{"a": {"github.com/oekit"}}}
-	if extAllowed(mi, "a", "github.com/oagentkit/llm") {
+	if extAllowed(mi, "a", "github.com/oagentkit/llm", policySurface(t)) {
 		t.Fatal("另一个矩阵域不应被 oekit 的声明顺带放行")
 	}
-	if extAllowed(mi, "a", "github.com/yi-nology/agent-harness/protocol") {
+	if extAllowed(mi, "a", "github.com/yi-nology/agent-harness/protocol", policySurface(t)) {
 		t.Fatal("另一个矩阵域不应被 oekit 的声明顺带放行")
 	}
 }
@@ -192,16 +194,41 @@ func TestExtAllowedPrefixNotLoose(t *testing.T) {
 // 它确实不是矩阵包，放行是对的。要防的是**反向**那侧：
 // 真正的矩阵 org 不能因为拼写差异而溜进默认放行分支。
 func TestExtAllowedSimilarOrgIsNotMatrix(t *testing.T) {
-	if isMatrixOrg("github.com/oekit-evil/steal") {
-		t.Fatal("形近 org 不应被判为矩阵域")
+	surface := policySurface(t)
+	if isManagedSurface("github.com/oekit-evil/steal", surface) {
+		t.Fatal("形近 org 不应被判为受管包面")
 	}
-	if !isMatrixOrg("github.com/oekit/concurrency") {
-		t.Fatal("真矩阵 org 应被判为矩阵域")
+	if !isManagedSurface("github.com/oekit/concurrency", surface) {
+		t.Fatal("真矩阵 org 应被判为受管包面")
 	}
 	mi := moduleIndex{extAllowed: map[string][]string{"a": {}}}
-	if !extAllowed(mi, "a", "github.com/oekit-evil/steal") {
+	if !extAllowed(mi, "a", "github.com/oekit-evil/steal", policySurface(t)) {
 		t.Fatal("非矩阵第三方库默认放行")
 	}
+}
+
+// policySurface 读 policy 的 dependency_direction.ext_prefixes 段。
+//
+// 受管包面**只有一个来源**：policy 文件。测试也走同一条路——测试里另抄一份
+// 清单，等于埋下第二事实源，漂移方向恰恰最坏（测试绿、门禁按旧清单判）。
+func policySurface(t *testing.T) []string {
+	t.Helper()
+	raw, err := os.ReadFile(policyRelPath)
+	if err != nil {
+		t.Fatalf("读 policy: %v", err)
+	}
+	var doc struct {
+		DependencyDirection struct {
+			ExtPrefixes []string `yaml:"ext_prefixes"`
+		} `yaml:"dependency_direction"`
+	}
+	if err := yaml.Unmarshal(raw, &doc); err != nil {
+		t.Fatalf("policy 解析: %v", err)
+	}
+	if len(doc.DependencyDirection.ExtPrefixes) == 0 {
+		t.Fatal("policy 的 dependency_direction.ext_prefixes 为空（受管包面无人管）")
+	}
+	return doc.DependencyDirection.ExtPrefixes
 }
 
 // contains 简易子串包含（避免为一个断言引入依赖）。

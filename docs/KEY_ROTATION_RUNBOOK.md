@@ -40,12 +40,15 @@ NEW=$(openssl rand -hex 32)            # 32 字节 hex；base64 亦可
 # 1) 轮换（旧钥按配置链取；新钥经 BQ_CREDENTIAL_KEY_NEW）
 BQ_CREDENTIAL_KEY_NEW=$NEW bianque credentials rekey -env prod
 #   → 凭证行轮换: 成功=N 失败=0 / llm 档案密封行轮换: 成功=M 失败=0
+#   ⚠ -env 读的是**相对当前工作目录**的 etc/config-<env>.yaml（conf.LoadFrom 拼相对路径）：
+#     在部署机（/opt/bianque 等）上跑，先 cd 到含 etc/config-prod.yaml 的目录，
+#     否则报「读取配置 etc/config-prod.yaml 失败」；数据目录用 -data <dir> 显式指定。
 # 2) 落新钥（按你的来源链）：
 #    文件型：加 -write-key-file 顺手落 credentials.key（0600）
 #    env 型：更新容器/K8s secret
 #    KMS 型：更新 KMS 里的密钥版本，key_command 取新值
 # 3) 滚动重启主进程（多副本逐个）——进程内存里的旧钥随重启换新
-# 4) 验证：凭证页任选一条「测试连接」+ 设置页模型档案回读 + /health 三绿
+# 4) 验证：凭证页任选一条「测试连接」+ 设置页模型档案回读 + /health 全绿（data.status=ok）
 ```
 
 **失败语义**：逐行推进失败计数不回滚（部分失败要可见而非整体回滚）；失败行保留

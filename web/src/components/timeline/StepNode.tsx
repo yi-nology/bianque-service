@@ -10,6 +10,7 @@ import {
 } from '@ant-design/icons';
 import { memo, useEffect, useRef, useState } from 'react';
 import { copyText } from '../../utils/clipboard';
+import { confidencePlain } from '../../utils/vocab';
 import type { StepNodeVM } from '../../types/domain';
 import { stepTone } from '../../theme';
 import { PlanReportView } from './PlanReportView';
@@ -119,7 +120,7 @@ export const StepNode = memo(function StepNode({ node }: { node: StepNodeVM }) {
           )}
           {node.confidence && (
             <Tag color="cyan" style={{ marginRight: 0 }}>
-              置信度 {node.confidence}
+              置信度 {confidencePlain(node.confidence, node.confidence)}
             </Tag>
           )}
           {node.evidenceCount !== undefined && (

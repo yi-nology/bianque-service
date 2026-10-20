@@ -55,7 +55,19 @@ function TokenBar({ session }: { session: SessionView }) {
         prompt {formatTokens(usage.promptTokens)} · completion {formatTokens(usage.completionTokens)}
         {cachedLabel && <div>{cachedLabel}</div>}
       </div>
-      {usage.costUsd > 0 && <div className="mono" style={{ marginTop: 4 }}>成本 ≈ ${usage.costUsd.toFixed(4)}</div>}
+      {/* 成本：token 用了但成本是 0，多半是「模型单价没配」而不是真的免费。
+          静默隐藏会让运维以为没花钱；显式说明才能让人去补价表（设置 → LLM）。 */}
+      {usage.costUsd > 0 ? (
+        <div className="mono" style={{ marginTop: 4 }}>成本 ≈ ${usage.costUsd.toFixed(4)}</div>
+      ) : usage.promptTokens > 0 ? (
+        <div
+          className="mono"
+          style={{ marginTop: 4 }}
+          title="模型单价未配置：token 已消耗但成本记 0。到「设置 → LLM」按模型名精确填入输入/输出单价后即显示真实成本"
+        >
+          成本：未配置定价（token 已消耗，成本暂记 0）
+        </div>
+      ) : null}
       {usage.reasoningTokens > 0 && <div className="mono">推理 token {formatTokens(usage.reasoningTokens)}</div>}
       {models.length > 1 && (
         <div style={{ marginTop: 6 }}>

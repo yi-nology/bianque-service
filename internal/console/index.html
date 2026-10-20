@@ -14,6 +14,11 @@ input,textarea,select{padding:4px;box-sizing:border-box;margin:2px 0}
 #msg{color:#c33;font-size:13px;min-height:16px}
 </style></head><body>
 <h1>bianque 控制台</h1>
+<div style="background:#fff8e1;border:1px solid #ffe08a;padding:8px 10px;border-radius:4px;margin-bottom:12px;font-size:13px;line-height:1.6">
+  <b>简化版控制台</b>——无 node 构建时的回退单文件页，只有会话/事件流/审批的基本操作。<br>
+  完整控制台（专家·技能·MCP·凭证·工作流·知识库多视图、影响面 Drawer、资产血缘）请用
+  <code>make build-console</code> 构建，或直接用 <code>bin/release/</code> 里的发行二进制。
+</div>
 <h2>1. 创建会话</h2>
 <textarea id="input" rows="2">系统出现内存OOM告警，排查一下</textarea>
 <div class="row">入口: <select id="entry"><option value="incident">报障</option><option value="patrol">巡检</option></select>

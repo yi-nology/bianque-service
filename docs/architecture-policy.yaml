@@ -11,6 +11,21 @@
 #   - 新依赖方向先改本文件再写代码（policy 先行）；
 #   - 新模块登记 {id, roots, requires, owner} 三元组；
 #   - 例外必须带注释说明原因与拆除条件。
+#
+# ── 判据面：改任何一条正则前先读这一段 ──
+#
+# 本文件的规则有**两种判据面**，写错面 = 规则静默变成永不报警的活规则：
+#
+#   - forbid_import_regex —— 判据对象是 **import 路径**（AST，不含引号）。
+#     路径里没有引号，故收边界用 `(/|$)`；写成 `\"` 会一条都匹配不上。
+#     也因此：豁免用 scope_exclude（路径面），不用 allow_paths。
+#   - forbid_regex —— 判据对象是**源码文本**（逐行；`//` 注释行不判）。
+#     negative_follow（负向前置）**只在这一面生效**：import 面的判据对象里
+#     没有源码行，锚（anchor）无从定位。
+#
+# 两个执行体（宿主 internal/tooling/archcheck 与外仓 agent-harness/archcheck）
+# 用同一份本文件、同一套判据面。一致性由 internal/tooling/archcheck/parity_test.go
+# 钉住：判据面漂移会变红，而不是等哪天漂到没人发现。
 
 version: 1
 
@@ -201,6 +216,12 @@ modules:
     requires: [] # 发布面
     owner: platform
     managed: true
+  - id: license
+    roots: [internal/license]
+    requires: [] # 许可证面：纯 stdlib 叶子层（公钥编译进二进制，运行期零外部依赖）
+    owner: platform
+    managed: true
+    notes: 由仓库根的 run.go / main.go 装配（根级装配不进模块拓扑，故不声明任何 requires）
 
 # ── 依赖方向门禁（跨包规则，批次三百五十六接 harness 可导入执行体）──
 #
@@ -260,19 +281,27 @@ rules:
     scope: [internal/repo]
     include: ["*.go"]
     ignore_test: true
+    # 这条走**文本判据**（forbid_regex）而不是 import 判据：它的豁免
+    # （engine/statemachine）需要 negative_follow 生效，而 negative_follow 只在
+    # 文本判据下有判据面（import 判据看路径串，源码行上的锚不在其中）。
+    #
     # 形态说明（改这条正则前先读这段）：组内**不能**再写 "engine/" 且组后跟 "/"
     # ——那会让 "engine/" + "/" 要求出现 "engine//"，于是 internal/engine/xxx
     # **一条都匹配不上**，规则静默变成假通过（本轮实测：internal/engine/scheduler
     # 直接 import 竟然放行）。正确形态是 engine 留在组内不带斜杠，组后用
-    # (["/]|$) 收边界：匹配串在 engine/xxx 上仍以 "engine/" 收尾，
-    # negative_follow 的 anchor 照常生效；且 "internal/engine" 精确包也拦得住。
-    forbid_import_regex: "git\\.enjoye\\.top/enjoydream/bianque/internal/(service|engine|llm|agents|auth|accesslog|mcpclient|obs|search|skills|metrics|cluster|console)([\"/]|$)"
+    # (["/]|$) 收边界。
+    forbid_regex: "git\\.enjoye\\.top/enjoydream/bianque/internal/(service|engine|llm|agents|auth|accesslog|mcpclient|obs|search|skills|metrics|cluster|console)([\"/]|$)"
     negative_follow: # 等价原 engine/(?!statemachine/)：engine 后紧跟 statemachine 豁免
+      # anchor 必须是**命中串的完整前缀**（不是「命中串里含 anchor」）：豁免判据是
+      # 「命中位置之前存在一处 anchor，其后紧跟 forbid_follow」。anchor 落在命中
+      # 串内部时两个执行体的判定会分叉——文本判据看得到行，import 判据看不到，
+      # 于是同一份 policy 两边判出不同结果。故这里 anchor 写成整条前缀路径：
+      # 命中串恰是 "…/internal/engine/"，anchor 与命中串同起点 → 两边都豁免。
       # 不带尾斜杠：精确包 "internal/engine/statemachine" 的 import 行里，
       # statemachine 后面跟的是引号不是斜杠——写成 "statemachine/" 时该形态漏豁免。
       # （该包当前已不在本仓——随 statemachine 能力迁到外仓 agent-harness，
       #  故这条豁免目前是死路径；留着是为它迁回时不至于立刻变红。）
-      - anchor: engine/
+      - anchor: "git.enjoye.top/enjoydream/bianque/internal/engine/"
         forbid_follow: statemachine
   - id: service-subpkg-no-root-import
     desc: service 业务域子包不得 import service 根包（根包是门面；import 根包 = 与门面成环，子包测试 import 根包 = 测试二进制成环）
@@ -283,9 +312,13 @@ rules:
     # 故用 "*.go"：根包文件也会被扫到，但它们不 import 根包 → 无假红。
     include: ["*.go"]
     ignore_test: false        # 测试文件同样禁止：子包测试 import 根包会成环
-    # 正则只匹配**恰好根包**（service 紧跟引号）：service/xxx 是子包间互引，允许。
+    # 正则只匹配**恰好根包**（service 紧跟路径末尾）：service/xxx 是子包间互引，允许。
     # 写成 service[/] 会把子包间互引一起误杀（那正是我们要的依赖方向）。
-    forbid_import_regex: "git\\.enjoye\\.top/enjoydream/bianque/internal/service\""
+    #
+    # 收边界用 `$`（路径末尾）而不是 `\"`：import 判据面是**路径**（AST，无引号），
+    # 路径里没有引号——写 `\"` 这条规则在两个执行体下都一条都匹配不上，
+    # 变成永不报警的活规则。
+    forbid_import_regex: "git\\.enjoye\\.top/enjoydream/bianque/internal/service$"
   - id: engine-no-service
     desc: 编排引擎不得依赖业务服务层（测试文件豁免）
     scope: [internal/engine]
@@ -318,21 +351,24 @@ rules:
     scope: [internal]
     include: ["*.go"]
     ignore_test: true
-    # 刻意用 forbid_call_regex 承载 import 路径匹配：本工具的 allow_paths 只在
-    # forbid_call_regex 分支查（forbid_import_regex 分支不查 allow_paths），而本
-    # 规则必须给 internal/memstore 开口子。匹配面是整行，故正则锚到行首并要求
-    # 形如 import 声明——注释里提到这条路径不会误报。
-    forbid_call_regex: "^\\s*(?:[A-Za-z_][A-Za-z0-9_]*\\s+)?\"github\\.com/yi-nology/agent-memory/"
-    allow_paths:
-      - internal/memstore/
+    # 判据面是 **import 路径**（AST），故「只经 memstore 进入」用 scope_exclude
+    # 表达：memstore 是唯一获准引入内核的包，其余包一律拦。
+    # 为什么不用 allow_paths：harness 的 Rule 结构没有该字段（v0.5.0 与 main
+    # 均无），写了它两个执行体都判不了——规则会静默变成永不报警的活规则。
+    forbid_import_regex: "github\\.com/yi-nology/agent-memory/"
+    scope_exclude:
+      - internal/memstore
   - id: web-fetch-client-only
     desc: 控制台 HTTP 只经 src/api 客户端（例外：SSE 流式需要原生 fetch）
     scope: [web/src]
     include: ["*.ts", "*.tsx"]
     ignore_test: true
-    forbid_call_regex: "(^|[^.\\w])fetch\\(" # RE2 无后顾断言：行首或非 ./字元 前缀的裸 fetch(
-    allow_paths:
-      - web/src/api/
+    # 判据面是**源码文本**（逐行；// 注释行不判）——它禁的是调用形态而不是
+    # import 路径。豁免面用 scope_exclude 表达（api 客户端目录 + 两个 SSE 流式
+    # 钩子），两个执行体同名机制、字段名一致。
+    forbid_regex: "(^|[^.\\w])fetch\\(" # RE2 无后顾断言：行首或非 ./字元 前缀的裸 fetch(
+    scope_exclude:
+      - web/src/api
       - web/src/hooks/useSessionEvents.ts # SSE 流式（fetch 流式读取，EventSource 不适用）
       - web/src/hooks/useOverviewActivity.ts # 总览实时活动流 SSE（一百五十八，同 useSessionEvents 连接纪律；拆除条件=端点改经 api 客户端流式封装）
 

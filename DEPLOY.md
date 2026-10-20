@@ -39,7 +39,14 @@ journalctl -u bianque -f
   dev 签发 `./bianque -mint <user>`）。
 
 ## 5. 健康与验收
-- `curl 127.0.0.1:8900/health` → {"status":"ok"}
+- `curl 127.0.0.1:8900/health` → **统一信封**：
+  `{"code":0,"data":{"status":"ok","checks":[...]},"message":"success","trace_id":"..."}`。
+  `data.status` 取值 `ok` / `degraded`（软依赖降级，HTTP 仍 200）/ `error`（HTTP 503）；
+  `checks` 条数**随启用组件动态变化**（db 必查 + 可选 mcp-url / mcp-tools + 兜底项）——
+  核对时看 `data.status`，不要按固定「几项」数
+- 裸状态体另有两个端点（k8s 探针用，零依赖/快探）：
+  `curl 127.0.0.1:8900/healthz` → `{"status":"ok"}`（存活，不碰依赖）
+  `curl 127.0.0.1:8900/readyz` → `{"status":"ready"}`（就绪，db 快探；db 不可达时 503 + `status=not_ready`）
 - 控制台：`http://<host>:8900/console`（创建会话/审批/事件流/报告渲染）
 - 指标：`curl :8900/metrics`（bianque_sessions_total / bianque_approvals_total / bianque_llm_tokens_total 等）
 - 一键验收：`./scripts/e2e-acceptance.sh`（BASE 变量可指向远端；会 pkill 本机 bianque 并重置 data/，勿在生产跑）

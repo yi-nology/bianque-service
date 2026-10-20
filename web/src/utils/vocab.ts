@@ -100,3 +100,18 @@ export const VERDICT_CALIBRATION_META: Record<string, { color: string; label: st
   clamped_over: { color: 'orange', label: '置信度已钳制（上调超限）' },
   clamped_no_signal: { color: 'orange', label: '置信度已回退（缺诚实信号）' },
 };
+
+// 置信度档位人话化（协议侧取值 high/medium/low）。
+// 运维侧应看到「高/中/低」而不是英文枚举：英文档位要自己翻译，且容易与 L1-L4
+// 风险档混读——风险=这个动作有多危险，置信=这个结论有多可信，是两码事。
+export const CONFIDENCE_PLAIN: Record<string, string> = {
+  high: '高',
+  medium: '中',
+  low: '低',
+};
+
+// 未知取值原样透出（协议新增档位时不会显示空白，也不会误标成某一档）。
+export function confidencePlain(conf?: string | null, fallback = ''): string {
+  if (!conf) return fallback;
+  return CONFIDENCE_PLAIN[conf.toLowerCase()] ?? conf;
+}

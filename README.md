@@ -42,7 +42,10 @@ export OPENAI_API_KEY=sk-...
 go run . -env local
 ```
 
-> 私有模块：ekit/agentkit 已发布，`GOPRIVATE=git.enjoye.top/*` 走 direct 拉取。
+> 依赖面：**全部为公开 GitHub 模块**（oekit / oagentkit / yi-nology）——`go.mod` 里
+> `git.enjoye.top` 只出现在模块路径自身，**无私有域依赖**。别为拉本仓模块配
+> `GOPRIVATE=git.enjoye.top/*`：那会绕过校验和（AGENTS.md「不要用 GOPRIVATE 绕过」纪律），
+> 且对 CI 与其他开发者都是倒退。
 > 工具生态（原 bianque-tools 仓）已于 2026-09-19 **并入本仓 `tools/`**（monorepo）——
 > fresh clone 即完整可构建，无 replace、无第二仓依赖；历史存档于开发机 attic/（2026-09-22 MCP 工程收敛，独立仓 bianque-tools/aiops-tools 归档）。
 
@@ -145,7 +148,7 @@ curl -H "Authorization: Bearer $TOKEN" http://127.0.0.1:8900/api/v1/diagnostics/
 | 审批通知 | IM 卡片推送（wecom/dingtalk/feishu/raw 四通道，octopus 走 raw）+ 决策回链；快速通道（低风险短超时档，缺省关，超时仍 deny by default）；手工会话终态报告卡（`notify.session_reports`，缺省开，url 非空才发送——**真实 IM 收卡联调待办**，见 bianque-pending.md） |
 | 知识飞轮 | 会话成功后自动归档 `knowledge/cases/`，rag.Rescan 增量索引 |
 | 可观测 | obsx stage 贯穿 + `/metrics`（会话/审批/LLM tokens 指标，事件订阅驱动零侵入）+ 日志脱敏（logredact） |
-| 专家面 | **55 专家全真实现**（2 包/197 技能：os-basics 基座域专家含 K8s 域（原 k8s-pack 已并入）+ oo-devops 归化数字员工与技能管家；员工↔技能亲和匹配自动补挂工具面）；`post-verify` 处置验证升级：步骤级留痕比对（缺留痕/非零退出即未通过）+ 执行前后性能快照证据 + 负载自动判定（翻倍降级+跟进提示，不翻转成功）；e2e A25 直达专家全覆盖（8 专家）+ A26 可观测性事件链 + A27 概念类降级 |
+| 专家面 | **种子 6 领域包 / 23 专家 / 18 技能**（os-basics 基座域 8 专家含 K8s 域（原 k8s-pack 已并入）+ argus-review / chain-starter / kylin-insight / om-gitlab-ci / zentao-mini 各 3 专家；`_shared` 另带 15 份共享提示词）；**oo-devops（归一数字员工+技能管家）是 market 管线产物、fresh clone 不存在**——装上后运行时为 55 专家/197 技能（员工↔技能亲和匹配自动补挂工具面）；`post-verify` 处置验证升级：步骤级留痕比对（缺留痕/非零退出即未通过）+ 执行前后性能快照证据 + 负载自动判定（翻倍降级+跟进提示，不翻转成功）；e2e A25 直达专家全覆盖（8 专家）+ A26 可观测性事件链 + A27 概念类降级 |
 | 专家调度 | 调度策略数据化 + 改派泛化（粘性失败同域自动改派）+ 能力画像（专家画像透出，会话头入口标签）；合议泛化（直派二次意见）+ Supervisor-lite 低置信派发复审（`scheduler.supervisor_enabled` 门控缺省关）；A2A 出向适配器（`tools/servers/a2ax` + `bq-markettool a2a-import` 导入外部 agent 卡，非流式最小闭环）；设计见 [`docs/EXPERT_DISPATCH_DESIGN.md`](docs/EXPERT_DISPATCH_DESIGN.md) |
 | 意图驱动创建 | 诊断创建去手选：目标类型由意图识别+主动反问承接（`Session.TargetPending` 三态反问状态机，`@target:` 直改）；主机名直取（形状规则）+ 概念题守卫；多轮目标迁移（保守闸）；SlotProbe 语义探针补全意图槽；K8s 集群目标全链；「目标待确认」列表/侧栏/composer 多面呈现 |
 | 插件市场/扩展中心 | 控制台市场页（对标 ZCode marketplace 形态）+ 扩展中心三 Tab（技能/MCP 收编内嵌）；`bq_plugin` 包运行时+管理 API（安装/启停/卸载）；**包声明 MCP definition 缺省硬关**（装包≠开洞，激活=conf 覆盖）；插件容器诊断码协议+技能预算；契约见 [`docs/PACK_GUIDE.md`](docs/PACK_GUIDE.md) §4.2 |

@@ -10,7 +10,7 @@ import type { PlanReport } from '../../types/domain';
 import { parsePlanReport, rawText, riskLevelOf, stripStepOrdinal } from '../../utils/planReport';
 import { ChartBlock } from '../charts/ChartBlock';
 import { RiskTag } from '../shared/RiskTag';
-import { requestTypePlain } from '../../utils/vocab';
+import { requestTypePlain, confidencePlain } from '../../utils/vocab';
 
 const PRE_STYLE: React.CSSProperties = {
   margin: 0,
@@ -155,7 +155,7 @@ export function PlanReportView({ raw }: { raw: unknown }) {
         </Space>
       )}
       <Space wrap size={4}>
-        {parsed.confidence && <Tag color="cyan" style={{ marginRight: 0 }}>置信度 {parsed.confidence}</Tag>}
+        {parsed.confidence && <Tag color="cyan" style={{ marginRight: 0 }}>置信度 {confidencePlain(parsed.confidence, parsed.confidence)}</Tag>}
         {riskLevel !== null ? <RiskTag level={riskLevel} /> : parsed.risk && <Tag color="orange" style={{ marginRight: 0 }}>风险 {parsed.risk}</Tag>}
         {parsed.request_type && (
           <Tooltip title={parsed.request_type}>

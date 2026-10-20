@@ -2,7 +2,7 @@
 // 批次一百三十一：补触发门/校准钳制/漏裁补记标记（payload 人话化词表在 utils/vocab）。
 // 立场词表在 utils/vocab（VERDICT_STANCE_META），ReportCard 报告尾部裁决区块同词表。
 import { Tag, Typography } from 'antd';
-import { VERDICT_CALIBRATION_META, VERDICT_STANCE_META, VERDICT_TRIGGER_META } from '../../utils/vocab';
+import { VERDICT_CALIBRATION_META, VERDICT_STANCE_META, VERDICT_TRIGGER_META, confidencePlain } from '../../utils/vocab';
 
 export default function VerdictCard({ node }: { node: { kind: 'verdict'; stances: { agent: string; stance: string; reason?: string }[]; confidence: string; trigger?: string; calibration?: string; coverageGap?: string[]; ev: { payload?: Record<string, unknown> } } }) {
   const skipped = typeof node.ev.payload?.skipped === 'string' ? node.ev.payload.skipped : '';
@@ -23,7 +23,7 @@ export default function VerdictCard({ node }: { node: { kind: 'verdict'; stances
           </Tag>
         );
       })}
-      {node.confidence && <Tag color="cyan" style={{ marginRight: 0 }}>综合置信度 {node.confidence}</Tag>}
+      {node.confidence && <Tag color="cyan" style={{ marginRight: 0 }}>综合置信度 {confidencePlain(node.confidence, node.confidence)}</Tag>}
       {calibration && <Tag color={calibration.color} style={{ marginRight: 0 }}>{calibration.label}</Tag>}
       {Array.isArray(node.coverageGap) && node.coverageGap.length > 0 && (
         <Tag color="gold" title={`引擎从严按存疑补记：${node.coverageGap.join('、')}`} style={{ marginRight: 0 }}>

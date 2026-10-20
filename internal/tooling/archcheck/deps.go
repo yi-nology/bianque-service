@@ -169,7 +169,7 @@ func (mi moduleIndex) ownerOf(imp string) (string, bool) {
 }
 
 // dependencyViolations 判定包间依赖方向。
-func dependencyViolations(root string, mods []moduleDecl) ([]violation, error) {
+func dependencyViolations(root string, mods []moduleDecl, surface []string) ([]violation, error) {
 	if len(mods) == 0 {
 		return nil, nil
 	}
@@ -197,7 +197,7 @@ func dependencyViolations(root string, mods []moduleDecl) ([]violation, error) {
 			if _, err := os.Stat(dir); err != nil {
 				return nil, fmt.Errorf("模块 %s 的 root 不存在: %s", m.ID, r)
 			}
-			vs, err := scanModuleImports(dir, mi, m)
+			vs, err := scanModuleImports(dir, mi, m, surface)
 			if err != nil {
 				return nil, err
 			}
@@ -208,7 +208,7 @@ func dependencyViolations(root string, mods []moduleDecl) ([]violation, error) {
 }
 
 // scanModuleImports 扫一个模块目录里的生产代码 import，判定越界依赖。
-func scanModuleImports(dir string, mi moduleIndex, m moduleDecl) ([]violation, error) {
+func scanModuleImports(dir string, mi moduleIndex, m moduleDecl, surface []string) ([]violation, error) {
 	fset := token.NewFileSet()
 	var out []violation
 	err := filepath.WalkDir(dir, func(p string, d os.DirEntry, err error) error {
@@ -232,7 +232,7 @@ func scanModuleImports(dir string, mi moduleIndex, m moduleDecl) ([]violation, e
 			owner, ok := mi.ownerOf(path)
 			if !ok {
 				// 外部依赖：按 ext: 声明判定。
-				if !extAllowed(mi, m.ID, path) {
+				if !extAllowed(mi, m.ID, path, surface) {
 					out = append(out, violation{
 						path: filepath.ToSlash(filepath.Join(m.Roots[0], rel)),
 						line: fset.Position(imp.Pos()).Line,
@@ -260,7 +260,8 @@ func scanModuleImports(dir string, mi moduleIndex, m moduleDecl) ([]violation, e
 	return out, nil
 }
 
-// matrixOrgs 必须**逐条声明**的外部依赖域——本仓的模块边界正是围绕它们划的。
+// 受管外部包面（surface）——必须**逐条声明**的外部依赖域，本仓的模块边界
+// 正是围绕它们划的。
 //
 //  1. **外仓矩阵包**（oekit / oagentkit / yi-nology）必须逐条声明：这几个才是
 //     「机制面从哪来」的问题所在——本仓的模块边界正是围绕它们划的
@@ -270,30 +271,13 @@ func scanModuleImports(dir string, mi moduleIndex, m moduleDecl) ([]violation, e
 //  2. **其余第三方库**默认放行（eino / hertz / mcp-go / gorm / yaml …）：
 //     它们是横切全仓的基础设施，模块与模块之间的方向才是要治理的对象，
 //     第三方库之间的方向不是。
-var matrixOrgs = []string{
-	"github.com/oekit",
-	"github.com/oagentkit",
-	"github.com/yi-nology",
-}
-
-// isMatrixOrg 该 import 路径是否属于矩阵域。
 //
-// 判据是「org 段完全等于某个矩阵 org」——**不是**前缀相等。
-// 用前缀相等会出两个洞：
-//   - `github.com/oekit-evil/x` 被 `github.com/oekit` 误判成矩阵域（该拦的
-//     没拦，反而当成「未声明的矩阵域」）；
-//   - 反过来 `github.com/oekit/x` 若不在列表里精确匹配上，就落到「非矩阵第三方
-//     库默认放行」——该拦的反而放行了。
-//
-// 两种形态的共同点：**一条被静默放宽的声明等于没有声明**。
-func isMatrixOrg(imp string) bool {
-	parts := strings.Split(imp, "/")
-	if len(parts) < 2 || parts[0] != "github.com" {
-		return false
-	}
-	org := "github.com/" + parts[1]
-	for _, m := range matrixOrgs {
-		if org == m {
+// 清单来自 policy 的 dependency_direction.ext_prefixes 段（**不是**硬编码）：
+// 硬编码时 policy 里改这一段对宿主执行体毫无影响——那是一段死条文，而死条文
+// 的失效形态是静默的：清单与实际边界漂移了没人报警。
+func isManagedSurface(imp string, surface []string) bool {
+	for _, u := range surface {
+		if imp == u || strings.HasPrefix(imp, u+"/") {
 			return true
 		}
 	}
@@ -301,7 +285,7 @@ func isMatrixOrg(imp string) bool {
 }
 
 // extAllowed 外部 import 路径是否被该模块声明的 ext: 前缀覆盖。
-func extAllowed(mi moduleIndex, moduleID, imp string) bool {
+func extAllowed(mi moduleIndex, moduleID, imp string, surface []string) bool {
 	seg := firstSegment(imp)
 	if !strings.Contains(seg, ".") {
 		return true // 标准库
@@ -311,8 +295,8 @@ func extAllowed(mi moduleIndex, moduleID, imp string) bool {
 			return true
 		}
 	}
-	// 矩阵域：必须显式声明（上面的循环已判过精确前缀，这里判 org 粒度）。
-	if isMatrixOrg(imp) {
+	// 受管包面：必须显式声明（上面的循环已判过精确前缀，这里判受管面粒度）。
+	if isManagedSurface(imp, surface) {
 		return false
 	}
 	return true // 非矩阵第三方库：默认放行

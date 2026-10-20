@@ -3,6 +3,32 @@
 格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)；
 版本节奏随 Phase 里程碑（见 `docs/PHASE*_PLAN.md`），条目按日期倒序。
 
+## [Phase④] - 2026-10-21 · 批次三百六十一 · scheduler 拆包第二波（裁决簇 + 治理闭环簇 + 报告合并面）
+
+### Changed
+- **internal/engine/scheduler 再拆 3 块**，根包 **24k → 15.8k 行**（已拆出 10 个包 9.5k 行）：
+  - `adjudicate` —— 裁决面（判定与装配：结论合议 + 选模悬空 + 语义面装配）；
+  - `plan` —— 治理闭环面（提审 → 审批闸 → 执行与验证 → 计划收尾）；
+  - `report` —— **报告合并面**（`aggregate.go` 原本被编排流/通用顾问/结论合议**三簇**共用，
+    它既不是某一簇的私有、也不是「跨簇契约」→ 独立成 leaf 包）。
+- **破环手法 = 契约包声明窄接口**（对齐 agent-harness/contract 形态）：新增
+  `contract.Flow` / `contract.Dispatcher` / `contract.Planner` / `contract.Verifier` /
+  `contract.Adjudicator` / `contract.PublisherAware` / `contract.Base`。
+  裁决面与编排面、治理闭环面与编排面、治理闭环面与后验校验面**三方互引**被逐对打断，
+  **任两簇互不 import**。
+- **顺带把三个「方向反了」的共享件归位**（搬迁时暴露：共享实现被上层依赖 = 方向反）：
+  风险分档（`RiskLevel`/`RiskFromText`）→ report 包；审批状态映射
+  （`ApprovalToStep`）、执行器短名（`ExecutorShortName`）→ contract 包；治理簇私有的
+  `planHash` → 留在 plan 包内；后验校验产出 `RecoveryOutcome` 跨簇消费 → contract。
+- **契约包只放类型、接口与极小的零依赖共享工具**（`DetachedCtx` /
+  `ApprovalToStep` / `ExecutorShortName`），**不放实现逻辑**——窄接口不是「越小越好」，
+  是「够用且不含实现」：它必须覆盖真实的跨簇调用面，否则簇解不开。
+
+### Notes
+- **窄接口会随真实调用面变长**（本轮 Planner 7 个方法、Verifier 6 个、Flow 2 个）——
+  这是代价也是机制：接口不够用，簇就解不开。
+- 剩余 7 簇（flow / verify / clarify / generalist / compact / finalize / recovery）仍在根包。
+
 ## [Phase④] - 2026-10-20 · 批次三百六十 · 控制面 leader 门 + 配置面/文档面三件套 + 探针复用上游类型
 
 ### Added

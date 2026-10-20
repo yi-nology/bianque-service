@@ -29,10 +29,10 @@ type flowCore interface {
 	execTimeout() time.Duration
 	logWarn(format string, args ...any)
 	logf(format string, args ...any)
-	plan() *planner
+	Planner() contract.Planner
 	pressure() *pressure.PressureMonitor
 	Publisher() contract.Publisher
-	verify() *verifier
+	Verifier() contract.Verifier
 }
 
 // flowEngine 编排执行面：无状态，纯委托。

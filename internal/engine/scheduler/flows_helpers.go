@@ -307,7 +307,7 @@ func (e *flowEngine) concludeFlow(ctx context.Context, sess *model.Session, inpu
 		e.checkEvidenceCitations(sess, readonly)
 		return readonly, nil
 	}
-	plan, err := e.c.plan().planAndApprove(ctx, sess, input, chain)
+	plan, err := e.c.Planner().PlanAndApprove(ctx, sess, input, chain)
 	if err != nil {
 		return nil, err
 	}

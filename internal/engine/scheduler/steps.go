@@ -312,7 +312,7 @@ func (e *flowEngine) toolsForServer(ctx context.Context, server string, allow []
 
 // collectSnapshot 采集目标机性能快照原文（ask-ops get_performance_snapshot，只读），
 // 供 post-verify 前后对比。仅增益证据：任何失败返回空串，不阻塞执行链、不影响步骤级判定。
-func (e *flowEngine) collectSnapshot(ctx context.Context, host string) string {
+func (e *flowEngine) CollectSnapshot(ctx context.Context, host string) string {
 	snapTool, err := e.toolsForServer(ctx, "ask-ops", []string{"get_performance_snapshot"})
 	if err != nil {
 		return ""

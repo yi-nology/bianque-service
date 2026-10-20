@@ -156,17 +156,9 @@ func firstLineOf(s string) string {
 	return s
 }
 
-// executorShortName 审计门 op.Tool 用短名（run_approved_command|shell_execute）。
-func executorShortName(name string) string {
-	if i := strings.LastIndexByte(name, '/'); i >= 0 {
-		return name[i+1:]
-	}
-	return name
-}
-
 // buildExecutor 受审执行器（批次九十四）：每步一张执行凭据（cmd_hash 绑定该步命令
 // 原文），approve-what-you-execute 由工具侧强制。
-func (v *verifier) buildExecutor(ctx context.Context, sess *model.Session, approvalID string, plan *protocol.Report) (tool.InvokableTool, string, error) {
+func (v *verifier) BuildExecutor(ctx context.Context, sess *model.Session, approvalID string, plan *protocol.Report) (tool.InvokableTool, string, error) {
 	if plan == nil || plan.Recommendation == nil {
 		return nil, "", fmt.Errorf("方案为空或无执行建议")
 	}
@@ -198,7 +190,7 @@ func (v *verifier) buildExecutor(ctx context.Context, sess *model.Session, appro
 // 命令计）。request_type 取编目声明（编目是权威——自由填写的类别与编目命令
 // 面不符属治理错配）；编目风险档落 CuratedRisk（submitForApproval 的引擎
 // 基线取 max(分档, 编目档)，LLM 评估仍只升不降）。
-func (v *verifier) applyCuratedChange(plan *protocol.Report) error {
+func (v *verifier) ApplyCuratedChange(plan *protocol.Report) error {
 	if plan == nil || plan.Recommendation == nil || plan.Recommendation.ChangeRef == "" {
 		return nil
 	}

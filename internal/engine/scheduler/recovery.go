@@ -37,10 +37,10 @@ type recoveryCore interface {
 	finalize() *finalizer
 	instanceID() string
 	logf(format string, args ...any)
-	plan() *planner
+	Planner() contract.Planner
 	Publisher() contract.Publisher
 	queue() *queue.InputQueue
-	verify() *verifier
+	Verifier() contract.Verifier
 }
 
 // recovery 恢复面：协作式取消注册表 + 启动锚点 + 三条中断收敛路径。
@@ -149,7 +149,7 @@ func (r *recovery) recoverApproved(ctx context.Context) error {
 			if err != nil || !ok { // 他方已处理
 				continue
 			}
-			_, _ = repo.TransitionStep(ctx, db, a.StepID, stepWaitingApproval, approvalToStep(a.Status))
+			_, _ = repo.TransitionStep(ctx, db, a.StepID, stepWaitingApproval, contract.ApprovalToStep(a.Status))
 			r.finishSessionFailed(ctx, sess, fmt.Errorf(
 				"会话中断且审批已终态（%s）：按 deny by default 收敛，请重新发起", a.Status))
 		default: // pending：活流程等待中
@@ -359,7 +359,7 @@ func (r *recovery) resumeApproved(ctx context.Context, db *gorm.DB, sess *model.
 		// 计划模式恢复（批准落库后、状态切换前进程中断的窗口）：与活流程同语义——
 		// 方案获批不执行（spec 2026-09-14-policy-modes-audit-gate §6），token 不消费。
 		// 恢复路径不得比活流程更宽，否则「只出计划」承诺被一次重启击穿。
-		r.finishRecoveredSession(db, sess, r.c.plan().finalizePlanOnly(&plan))
+		r.finishRecoveredSession(db, sess, r.c.Planner().FinalizePlanOnly(&plan))
 		return
 	}
 	status, token, _, err := r.c.d().Gate.AwaitDecision(ctx, a.ApprovalID) // approved → 立即返回推导 token
@@ -367,7 +367,7 @@ func (r *recovery) resumeApproved(ctx context.Context, db *gorm.DB, sess *model.
 		r.finishSessionFailed(ctx, sess, fmt.Errorf("恢复失败：审批凭据不可用（status=%s err=%v）", status, err))
 		return
 	}
-	final, xerr := r.c.plan().executeAndVerify(ctx, sess, planStepID, a.ApprovalID, &plan, token)
+	final, xerr := r.c.Planner().ExecuteAndVerify(ctx, sess, planStepID, a.ApprovalID, &plan, token)
 	if xerr != nil {
 		switch {
 		case context.Cause(ctx) == ErrUserCancelled:

@@ -315,7 +315,7 @@ func (s *Scheduler) dispatchFlow(ctx context.Context, db *gorm.DB, sess *model.S
 		// 直派审批提请（批次一百七十七/一百七十八）：approval_subject 专家的
 		// requires_approval 方案提请真实审批——此前报告写「待审批确认后执行」但
 		// 审批单不存在（一百五十一挂账 (a) 案）。
-		return s.plan().maybeSubmitDirectPlan(ctx, sess, dec.Target, final)
+		return s.Planner().MaybeSubmitDirectPlan(ctx, sess, dec.Target, final)
 	}
 }
 

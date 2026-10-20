@@ -56,14 +56,8 @@ type verifier struct{ verifyCore }
 
 func newVerifier(c verifyCore) *verifier { return &verifier{verifyCore: c} }
 
-// verify 惰性访问器：零值 Scheduler 也可用（sync.Once 零值即就绪）。
-func (s *Scheduler) verify() *verifier {
-	s.vfOnce.Do(func() { s.vf = newVerifier(s) })
-	return s.vf
-}
-
-// recoveryOutcome 恢复确认产物：增益证据 + 是否降级（任一路确认失败）。
-type recoveryOutcome struct {
+// contract.RecoveryOutcome 恢复确认产物：增益证据 + 是否降级（任一路确认失败）。
+type RecoveryOutcome struct {
 	evidence []protocol.Evidence
 	degraded bool
 	notes    []string
@@ -88,20 +82,20 @@ var (
 )
 
 // verifyRemediation 执行后恢复确认入口（executeAndVerify 的验证段后调用）。
-func (v *verifier) verifyRemediation(ctx context.Context, sess *model.Session, plan *protocol.Report) recoveryOutcome {
-	out := recoveryOutcome{}
+func (v *verifier) VerifyRemediation(ctx context.Context, sess *model.Session, plan *protocol.Report) contract.RecoveryOutcome {
+	out := contract.RecoveryOutcome{}
 	if v.alertStillFiring(ctx, sess, &out) {
-		out.degraded = true
+		out.Degraded = true
 	}
 	if !v.runCuratedVerify(ctx, sess, plan, &out) {
-		out.degraded = true
+		out.Degraded = true
 	}
 	return out
 }
 
 // alertStillFiring 路 A：true = 告警仍在 firing（未恢复）。溯源缺失/工具不可用 →
 // 返回 false（跳过，不算恢复成功也不算失败）。
-func (v *verifier) alertStillFiring(ctx context.Context, sess *model.Session, out *recoveryOutcome) bool {
+func (v *verifier) alertStillFiring(ctx context.Context, sess *model.Session, out *contract.RecoveryOutcome) bool {
 	if v.d().Pool == nil {
 		return false
 	}
@@ -122,19 +116,19 @@ func (v *verifier) alertStillFiring(ctx context.Context, sess *model.Session, ou
 	args, _ := json.Marshal(map[string]any{})
 	raw, rerr := inv.InvokableRun(ctx, string(args))
 	if rerr != nil {
-		out.notes = append(out.notes, "告警解除确认查询失败（Alertmanager 不可达）")
+		out.Notes = append(out.Notes, "告警解除确认查询失败（Alertmanager 不可达）")
 		return false
 	}
 	body := protocol.UnwrapMCPText(raw)
 	firing := strings.Contains(body, payload.Fingerprint)
 	if firing {
-		out.evidence = append(out.evidence, protocol.Evidence{
+		out.Evidence = append(out.Evidence, protocol.Evidence{
 			Tool:           "am_alerts",
 			Snippet:        truncRunes("alert "+payload.Fingerprint+" 仍在 firing，指标未恢复", 200),
 			Interpretation: "恢复确认未通过：告警未解除",
 		})
 	} else {
-		out.evidence = append(out.evidence, protocol.Evidence{
+		out.Evidence = append(out.Evidence, protocol.Evidence{
 			Tool:           "am_alerts",
 			Snippet:        truncRunes("alert "+payload.Fingerprint+" 不在当前活动告警列表", 200),
 			Interpretation: "恢复确认通过：告警已解除",
@@ -145,7 +139,7 @@ func (v *verifier) alertStillFiring(ctx context.Context, sess *model.Session, ou
 
 // runCuratedVerify 路 B：false = 编目 verify_readonly 有非零退出码（未通过）。
 // 无编目引用/块未声明验证命令/工具不可用 → 返回 true（跳过）。
-func (v *verifier) runCuratedVerify(ctx context.Context, sess *model.Session, plan *protocol.Report, out *recoveryOutcome) bool {
+func (v *verifier) runCuratedVerify(ctx context.Context, sess *model.Session, plan *protocol.Report, out *contract.RecoveryOutcome) bool {
 	if v.d().Pool == nil || plan == nil || plan.Recommendation == nil || plan.Recommendation.ChangeRef == "" {
 		return true
 	}
@@ -159,7 +153,7 @@ func (v *verifier) runCuratedVerify(ctx context.Context, sess *model.Session, pl
 	}
 	inv, terr := recoveryToolFor(v, ctx, "ask-ops", []string{"run_readonly_commands"})
 	if terr != nil {
-		out.notes = append(out.notes, "编目只读验证跳过（ask-ops run_readonly_commands 不可用）")
+		out.Notes = append(out.Notes, "编目只读验证跳过（ask-ops run_readonly_commands 不可用）")
 		return true
 	}
 	list := make([]any, 0, len(cmds))
@@ -169,13 +163,13 @@ func (v *verifier) runCuratedVerify(ctx context.Context, sess *model.Session, pl
 	args, _ := json.Marshal(map[string]any{"host": sess.Host, "commands": list})
 	raw, rerr := inv.InvokableRun(ctx, string(args))
 	if rerr != nil {
-		out.notes = append(out.notes, "编目只读验证执行失败（连接层）")
+		out.Notes = append(out.Notes, "编目只读验证执行失败（连接层）")
 		return true
 	}
 	body := protocol.UnwrapMCPText(raw)
 	// 形态：{"results":[{"exit_code":n,...}]}；错误形态 {"error":"..."} = 守卫拒绝（按未通过计）。
 	if strings.Contains(body, `"error"`) && !strings.Contains(body, `"results"`) {
-		out.evidence = append(out.evidence, protocol.Evidence{
+		out.Evidence = append(out.Evidence, protocol.Evidence{
 			Tool:           "run_readonly_commands",
 			Snippet:        truncRunes(body, 200),
 			Interpretation: "恢复确认未通过：编目只读验证被守卫拒绝",
@@ -190,7 +184,7 @@ func (v *verifier) runCuratedVerify(ctx context.Context, sess *model.Session, pl
 		} `json:"results"`
 	}
 	if json.Unmarshal([]byte(body), &res) != nil {
-		out.notes = append(out.notes, "编目只读验证结果不可解析（按跳过计）")
+		out.Notes = append(out.Notes, "编目只读验证结果不可解析（按跳过计）")
 		return true
 	}
 	passed := true
@@ -200,13 +194,13 @@ func (v *verifier) runCuratedVerify(ctx context.Context, sess *model.Session, pl
 		}
 	}
 	if passed {
-		out.evidence = append(out.evidence, protocol.Evidence{
+		out.Evidence = append(out.Evidence, protocol.Evidence{
 			Tool:           "run_readonly_commands",
 			Snippet:        truncRunes(strings.Join(cmds, " ; "), 200),
 			Interpretation: "恢复确认通过：编目变更后只读验证全部零退出",
 		})
 	} else {
-		out.evidence = append(out.evidence, protocol.Evidence{
+		out.Evidence = append(out.Evidence, protocol.Evidence{
 			Tool:           "run_readonly_commands",
 			Snippet:        truncRunes(body, 200),
 			Interpretation: "恢复确认未通过：编目变更后只读验证存在非零退出",

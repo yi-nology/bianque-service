@@ -31,7 +31,7 @@ type finalizeCore interface {
 	logf(format string, args ...any)
 	Publisher() contract.Publisher
 	queue() *queue.InputQueue
-	verify() *verifier
+	Verifier() contract.Verifier
 }
 
 type finalizer struct{ finalizeCore }
@@ -174,7 +174,7 @@ func (f *finalizer) finalizeTaskSuccess(ctx context.Context, db *gorm.DB, sess *
 	}
 	// P3-1 目标驻留：队列空且会话绑定 active 目标 → judge 完成验证器裁决，未达成且预算
 	// 未尽则注入合成续跑消息开新轮（handled=true 已自行收敛/续跑）。
-	if status, handled, gerr := f.verify().tryGoalContinuation(dctx, db, sess, ctx, protocol.Render(final), 1); handled {
+	if status, handled, gerr := f.Verifier().TryGoalContinuation(dctx, db, sess, ctx, protocol.Render(final), 1); handled {
 		return status, gerr
 	}
 	// queuedInput 未命中但接管信号恰在读取之后落地：终态写前复查一次（仍有 admitted

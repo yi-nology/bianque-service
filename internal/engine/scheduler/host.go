@@ -42,6 +42,9 @@ func (h host) Dropped() int64 { return h.s.dropped() }
 // Flow 编排引擎面（供其他簇的 Core 契约索取；窄接口破环的宿主端点）。
 func (h host) Flow() contract.Flow { return h.s.Flow() }
 
+// Verifier 后验校验面（供治理闭环簇的 Core 契约索取）。
+func (h host) Verifier() contract.Verifier { return h.s.Verifier() }
+
 // Publisher 事件发布面（供其他簇的 Core 契约索取）。
 func (h host) Publisher() contract.Publisher { return h.s.Publisher() }
 

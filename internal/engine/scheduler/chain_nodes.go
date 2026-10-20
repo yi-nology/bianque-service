@@ -59,7 +59,7 @@ func (e *flowEngine) execChainSteps(ctx context.Context, sess *model.Session, to
 		case "agent":
 			// 断点续跑复用（批次三十八）：path+ref 双重比对命中 → 直接采信上一轮报告，
 			// 不建环节行不烧 LLM；画布以 reused 标记留痕。
-			if e.c.verify().resumeReplay(sess, st, path, node.Agent, "agent") {
+			if e.c.Verifier().ResumeReplay(sess, st, path, node.Agent, "agent") {
 				continue
 			}
 			// 模板渲染带 sess.Host：与并行分支/execute/approval 同一 {{host}} 语义
@@ -69,7 +69,7 @@ func (e *flowEngine) execChainSteps(ctx context.Context, sess *model.Session, to
 				e.recordChainResume(sess, st, path, node.Agent, rep)
 			}
 		case "tool":
-			if e.c.verify().resumeReplay(sess, st, path, node.Tool, "tool") {
+			if e.c.Verifier().ResumeReplay(sess, st, path, node.Tool, "tool") {
 				continue
 			}
 			rep := e.runToolNode(ctx, sess, topID, st, node, path)
@@ -159,22 +159,22 @@ func (e *flowEngine) runApprovalNode(ctx context.Context, sess *model.Session, t
 		Scope:       "in",
 		RequestType: "chain_gate",
 	}
-	out, err := e.c.plan().runApprovalGate(ctx, sess, approvalGateSpec{
-		step: step, slug: st.ChainSlug, plan: gatePlan, risk: 1,
-		requestType: "chain_gate",
-		afterSubmit: func(approvalID string) {
+	out, err := e.c.Planner().RunApprovalGate(ctx, sess, contract.ApprovalGateSpec{
+		Step: step, Slug: st.ChainSlug, Plan: gatePlan, Risk: 1,
+		RequestType: "chain_gate",
+		AfterSubmit: func(approvalID string) {
 			e.c.Publisher().Pub(sess.SessionID, sess.CaseID, &step.ID, eventbus.EventChainGateRequested, "info",
 				map[string]any{"chain": st.ChainSlug, "path": path, "approval_id": approvalID, "prompt": gatePlan.Conclusion})
 			e.pubChainNode(sess, st, path, "approval", "waiting", map[string]any{"approval_id": approvalID})
 			// 会话授权消费（审查 P1-3 收口）：批准链闸门时授过「同类（chain_gate）/
 			// 全部放行」→ 后续闸门系统代批自动放行；risk=1 恒 <4。
-			e.c.plan().consumeSessionGrant(ctx, sess, approvalID, "chain_gate", 1)
+			e.c.Planner().ConsumeSessionGrant(ctx, sess, approvalID, "chain_gate", 1)
 		},
 	})
 	if err != nil {
 		return false, err
 	}
-	switch out.status {
+	switch out.Status {
 	case model.ApprovalApproved:
 		e.pubChainNode(sess, st, path, "approval", "approved", nil)
 		metrics.ObserveChainNode("approval", "succeeded")
@@ -246,7 +246,7 @@ func (e *flowEngine) runExecuteNode(ctx context.Context, sess *model.Session, to
 		Summary:     "链内预置处置（必经审批闸门）",
 		Scope:       "in",
 	}
-	status, note, final, err := e.c.plan().submitForApproval(ctx, sess, plan, step)
+	status, note, final, err := e.c.Planner().SubmitForApproval(ctx, sess, plan, step)
 	if err != nil {
 		// 提审失败路径历史上就未上报节点指标（独立复核逐调用点核对 HEAD 确认），
 		// observe 留空保持原样，不借收口之机补齐——补了会改指标面板的计数口径。

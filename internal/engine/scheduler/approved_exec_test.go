@@ -3,6 +3,7 @@ package scheduler
 import (
 	"context"
 	"encoding/json"
+	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
 	"strings"
 	"testing"
 	"time"
@@ -142,10 +143,10 @@ func TestApprovedTimeoutSecondsClamp(t *testing.T) {
 }
 
 func TestExecutorShortName(t *testing.T) {
-	if got := executorShortName("ask-ops/run_approved_command"); got != "run_approved_command" {
+	if got := contract.ExecutorShortName("ask-ops/run_approved_command"); got != "run_approved_command" {
 		t.Fatalf("短名不符: %s", got)
 	}
-	if got := executorShortName("shell_execute"); got != "shell_execute" {
+	if got := contract.ExecutorShortName("shell_execute"); got != "shell_execute" {
 		t.Fatalf("裸名应原样: %s", got)
 	}
 }

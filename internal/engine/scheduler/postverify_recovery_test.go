@@ -101,12 +101,12 @@ func TestVerifyRemediationAlertStillFiring(t *testing.T) {
 	seedAlertEvent(t, s, sess.SessionID, "fp-abc-1")
 	// am_alerts 返回含 fingerprint = 仍在 firing
 	s.setTool(t, "datasources", &invokableStub{text: `{"alerts":[{"fingerprint":"fp-abc-1","status":"firing"}]}`})
-	out := s.verify().verifyRemediation(context.Background(), sess, nil)
-	if !out.degraded {
+	out := s.Verifier().VerifyRemediation(context.Background(), sess, nil)
+	if !out.Degraded {
 		t.Fatalf("告警仍在 firing 应降级")
 	}
-	if !hasInterpretation(out.evidence, "未通过") {
-		t.Fatalf("应含未通过证据: %+v", out.evidence)
+	if !hasInterpretation(out.Evidence, "未通过") {
+		t.Fatalf("应含未通过证据: %+v", out.Evidence)
 	}
 }
 
@@ -115,12 +115,12 @@ func TestVerifyRemediationAlertResolved(t *testing.T) {
 	defer cancel()
 	seedAlertEvent(t, s, sess.SessionID, "fp-abc-2")
 	s.setTool(t, "datasources", &invokableStub{text: `{"alerts":[{"fingerprint":"fp-other"}]}`})
-	out := s.verify().verifyRemediation(context.Background(), sess, nil)
-	if out.degraded {
+	out := s.Verifier().VerifyRemediation(context.Background(), sess, nil)
+	if out.Degraded {
 		t.Fatalf("告警已解除不应降级")
 	}
-	if !hasInterpretation(out.evidence, "已解除") {
-		t.Fatalf("应含恢复确认通过证据: %+v", out.evidence)
+	if !hasInterpretation(out.Evidence, "已解除") {
+		t.Fatalf("应含恢复确认通过证据: %+v", out.Evidence)
 	}
 }
 
@@ -130,8 +130,8 @@ func TestVerifyRemediationCuratedVerifyFailed(t *testing.T) {
 	s.setChange(t, "db-ops", "pg-kill-idle-backend", []string{"echo apply"}, []string{"psql -c 'SELECT 1'"})
 	s.setTool(t, "ask-ops", &invokableStub{text: `{"results":[{"command":"psql","exit_code":1,"output":"connection refused"}]}`})
 	plan := &protocol.Report{Recommendation: &protocol.Rec{ChangeRef: "pg-kill-idle-backend", ChangeParams: map[string]string{}}}
-	out := s.verify().verifyRemediation(context.Background(), sess, plan)
-	if !out.degraded {
+	out := s.Verifier().VerifyRemediation(context.Background(), sess, plan)
+	if !out.Degraded {
 		t.Fatalf("编目只读验证非零应降级")
 	}
 }
@@ -142,12 +142,12 @@ func TestVerifyRemediationCuratedVerifyPassed(t *testing.T) {
 	s.setChange(t, "os-basics", "sysctl-kv-tune", []string{"sysctl -w {{key}}={{value}}"}, []string{"sysctl -n {{key}}"})
 	s.setTool(t, "ask-ops", &invokableStub{text: `{"results":[{"command":"sysctl -n","exit_code":0,"output":"4 4 1 7"}]}`})
 	plan := &protocol.Report{Recommendation: &protocol.Rec{ChangeRef: "sysctl-kv-tune", ChangeParams: map[string]string{"key": "kernel.printk", "value": "4 4 1 7"}}}
-	out := s.verify().verifyRemediation(context.Background(), sess, plan)
-	if out.degraded {
+	out := s.Verifier().VerifyRemediation(context.Background(), sess, plan)
+	if out.Degraded {
 		t.Fatalf("只读验证全零不应降级")
 	}
-	if !hasInterpretation(out.evidence, "零退出") {
-		t.Fatalf("应含通过证据: %+v", out.evidence)
+	if !hasInterpretation(out.Evidence, "零退出") {
+		t.Fatalf("应含通过证据: %+v", out.Evidence)
 	}
 }
 
@@ -155,8 +155,8 @@ func TestVerifyRemediationSkips(t *testing.T) {
 	s, sess, cancel := newRecoveryFixture(t)
 	defer cancel()
 	// 无告警来源 + 无编目引用：全跳过，零证据零降级
-	out := s.verify().verifyRemediation(context.Background(), sess, &protocol.Report{Recommendation: &protocol.Rec{}})
-	if out.degraded || len(out.evidence) > 0 {
+	out := s.Verifier().VerifyRemediation(context.Background(), sess, &protocol.Report{Recommendation: &protocol.Rec{}})
+	if out.Degraded || len(out.Evidence) > 0 {
 		t.Fatalf("双跳过应零证据零降级: %+v", out)
 	}
 }

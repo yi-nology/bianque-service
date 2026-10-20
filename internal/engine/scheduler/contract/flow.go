@@ -49,6 +49,8 @@ type Flow interface {
 	RunAgentStep(ctx context.Context, sess *model.Session, parent *uint64, seq int,
 		caller, slug, stepType, instruction string, depth int, artifacts []protocol.Report,
 		opts ...StepOpt) (*model.CaseStep, *protocol.Report, error)
+	// CollectSnapshot 采集性能快照（治理闭环的证据面之一）。
+	CollectSnapshot(ctx context.Context, host string) string
 }
 
 // Adjudicator 裁决面（**判定与装配**：结论合议 + 选模悬空显形 + 语义面装配）。

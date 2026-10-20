@@ -71,7 +71,7 @@ func extractNextAction(summary string) string {
 // goalContinuationPrompt 合成续跑消息（对标 goal-continuation 的 model-only 提示，取
 // 扁鹊形态）：目标 + 验证器下一步 + 预算块 + 防重复纪律。该文本作为排队条目被下一轮
 // 认领消费——经正常路由管线（目标原文保留真实路由关键词；绑定专家的会话走粘性直派）。
-func (v *verifier) goalContinuationPrompt(tgt *model.SessionTarget, sess *model.Session) string {
+func (v *verifier) GoalContinuationPrompt(tgt *model.SessionTarget, sess *model.Session) string {
 	var b strings.Builder
 	b.WriteString("【目标续跑】当前会话绑定了长期目标且尚未达成，请继续推进（本条为系统合成消息）。\n")
 	b.WriteString("【目标】" + strings.TrimSpace(tgt.Objective) + "\n")
@@ -89,7 +89,7 @@ func (v *verifier) goalContinuationPrompt(tgt *model.SessionTarget, sess *model.
 // 未达成且预算未尽 → 注入合成续跑消息、迁移回 created（由调用方返回 created 续跑）；
 // 预算尽 → 目标 paused + needs_review 收敛；验证器失败 → 目标保持 active 走正常收尾。
 // 返回 handled=true 时调用方直接采信返回值结束本轮。
-func (v *verifier) tryGoalContinuation(ctx context.Context, db *gorm.DB, sess *model.Session,
+func (v *verifier) TryGoalContinuation(ctx context.Context, db *gorm.DB, sess *model.Session,
 	orchestraCtx context.Context, finalReport string, seq int) (string, bool, error) {
 	tgt, err := repo.GetActiveTarget(ctx, db, sess.SessionID)
 	if err != nil {
@@ -148,7 +148,7 @@ func (v *verifier) tryGoalContinuation(ctx context.Context, db *gorm.DB, sess *m
 		v.logf("session=%s 目标轮次推进失败（按无目标收尾）: %v", sess.SessionID, err)
 		return "", false, nil
 	}
-	text := v.goalContinuationPrompt(tgt, sess)
+	text := v.GoalContinuationPrompt(tgt, sess)
 	if err := repo.AdmitSessionInput(ctx, db, &model.SessionInput{SessionID: sess.SessionID, Content: text}); err != nil {
 		v.logf("session=%s 续跑消息入队失败（按无目标收尾）: %v", sess.SessionID, err)
 		return "", false, nil

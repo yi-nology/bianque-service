@@ -160,7 +160,7 @@ func chainNodeLabel(node agents.ChainStep) string {
 // resumeReplay 断点续跑复用（批次三十八）：path+ref 双重比对命中 → 直接采信上一轮
 // 报告回放（不建环节行不烧 LLM），画布以 reused 标记留痕；agent/tool 双节点共用。
 // 返回 false = 无可复用报告（照常执行）。
-func (v *verifier) resumeReplay(sess *model.Session, st *contract.ChainRunState, path, ref, nodeType string) bool {
+func (v *verifier) ResumeReplay(sess *model.Session, st *contract.ChainRunState, path, ref, nodeType string) bool {
 	n, ok := st.Resume[path]
 	if !ok || n.Ref != ref {
 		return false

@@ -31,7 +31,7 @@ type generalistCore interface {
 	Dispatcher() contract.Dispatcher
 	flow() *flowEngine
 	logf(format string, args ...any)
-	plan() *planner
+	Planner() contract.Planner
 	Publisher() contract.Publisher
 }
 

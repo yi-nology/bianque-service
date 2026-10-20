@@ -4,14 +4,11 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"strings"
 	"sync"
 	"time"
 
-	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"github.com/yi-nology/agent-harness/protocol"
 )
 
@@ -134,31 +131,6 @@ func argsDigest(s string) string {
 	return hex.EncodeToString(sum[:])[:16]
 }
 
-// planHash 方案快照哈希（防驳回后原样重提，§5.1）。
-func planHash(plan *protocol.Report) string {
-	raw, _ := json.Marshal(plan)
-	sum := sha256.Sum256(raw)
-	return hex.EncodeToString(sum[:])
-}
-
-// RiskLevel 按 request_type 的风险分档（1-4，§4.2 治理闸门）。
-// LLM 评估只升不降——Phase① 引擎侧给基准档，审批服务叠加上游评估后取 max。
-func RiskLevel(plan *protocol.Report) int {
-	switch plan.RequestType {
-	case "delete", "format", "fsck", "upgrade", "shrink", "wipe":
-		return 4
-	case "package_install", "array_volume":
-		return 3
-	case "kill", "restart", "tune":
-		return 2
-	default:
-		return 1
-	}
-}
-
-// riskLevel 内部别名（调度器本地使用）。
-func riskLevel(plan *protocol.Report) int { return RiskLevel(plan) }
-
 // interruptedCauseText 编排 ctx 中止原因的人话（P1-3 中断占位）。
 func interruptedCauseText(ctx context.Context) string {
 	return interruptedCauseTextCause(context.Cause(ctx))
@@ -197,33 +169,5 @@ func interruptedReport(defName, cause string) protocol.Report {
 		Confidence:     protocol.ConfidenceLow,
 		Summary:        "该域环节被中断（" + cause + "），续跑时请重新评估",
 		Scope:          "in",
-	}
-}
-
-// approvalToStep 审批终态 → 审批环节状态。
-func approvalToStep(status string) string {
-	switch status {
-	case model.ApprovalApproved:
-		return stepApproved
-	case model.ApprovalRejected:
-		return stepRejected
-	case model.ApprovalCancelled:
-		return stepCancelled
-	default:
-		return stepExpired
-	}
-}
-
-// riskFromText LLM 风险评估文本 → 等级（只升不降策略中的 llm 侧值）。
-func riskFromText(s string) int {
-	switch strings.ToLower(strings.TrimSpace(s)) {
-	case "critical":
-		return 4
-	case "high":
-		return 3
-	case "medium":
-		return 2
-	default:
-		return 1
 	}
 }

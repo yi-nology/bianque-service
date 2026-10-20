@@ -238,3 +238,34 @@ func StubReport(defName, domain string) protocol.Report {
 		Scope:          "in",
 	}
 }
+
+// RiskLevel 按 request_type 的风险分档（1-4，§4.2 治理闸门）。
+// LLM 评估只升不降——Phase① 引擎侧给基准档，审批服务叠加上游评估后取 max。
+func RiskLevel(plan *protocol.Report) int {
+	switch plan.RequestType {
+	case "delete", "format", "fsck", "upgrade", "shrink", "wipe":
+		return 4
+	case "package_install", "array_volume":
+		return 3
+	case "kill", "restart", "tune":
+		return 2
+	default:
+		return 1
+	}
+}
+
+// RiskFromText LLM 风险评估文本 → 等级（只升不降策略中的 llm 侧值）。
+//
+// 与 RiskLevel 同域（都是「报告 → 风险档」的纯推导），故同在报告包。
+func RiskFromText(s string) int {
+	switch strings.ToLower(strings.TrimSpace(s)) {
+	case "critical":
+		return 4
+	case "high":
+		return 3
+	case "medium":
+		return 2
+	default:
+		return 1
+	}
+}

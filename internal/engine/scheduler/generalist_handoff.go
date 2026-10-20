@@ -73,7 +73,7 @@ func (g *generalist) generalistHandoff(ctx context.Context, sess *model.Session,
 	if err := g.switchPlanToConfirm(ctx, sess); err != nil {
 		return nil, err
 	}
-	plan, err := g.plan().planAndApprove(ctx, sess, input, []protocol.Report{*base})
+	plan, err := g.Planner().PlanAndApprove(ctx, sess, input, []protocol.Report{*base})
 	if err != nil {
 		return nil, err
 	}

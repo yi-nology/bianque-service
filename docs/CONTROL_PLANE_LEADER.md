@@ -67,6 +67,38 @@ leader = 候选集里 instance_id 字典序最小者
 | `identity-watch` | 幂等靠 `identity_violation_notified` 标记 |
 | `approval-notify-sweep` | 幂等靠推送后的落库标记（at-least-once：宁可重推一次，不可标记先行漏推） |
 
+### 2026-10-21 补套的三项（原实现漏套门）
+
+复核时逐个后台循环读实现，发现三个循环**扫的是全库却没套门**（当时无门禁，靠人工记得）：
+
+| 循环 | 位置 | 为什么是全局的 | 漏套的后果 |
+|---|---|---|---|
+| `alert-callback-sweep` | `background.go` | 待回推告警是全库扫（`callback_url<>'' AND notified_at IS NULL`，无实例谓词） | 多副本各推一份 = **重复外部回调**（读-改-写竞态，两副本都取到同一行） |
+| `credential-oauth-sweep` | `background.go` | 凭证表是全库的；进程内 `oauthMu` 互斥**跨副本无效** | `refresh_token` 一次性 ⇒ 多副本各刷一份 = **一成一败**（后到者拿到已用的 token 失败） |
+| `memory-page-sweep` | `background.go` | dirty 画像是全库扫，且每轮**真跑 LLM 生成** | 多副本各跑 = **重复烧 LLM 钱**（与 `eval-auto` 同族） |
+
+### 逐项作用域声明的真相源 = 代码里的 `scope:` 注释
+
+**每个 `app.GoBackground("<name>", …)` 注册处都有一行作用域声明**：
+
+```go
+// scope:leader — 到期审批是全库的；多副本各跑一份 = 重复到期收敛 + 重复结果卡
+app.GoBackground("approval-sweep", func(ctx context.Context) { … })
+```
+
+- `scope:leader` = 全局作业，**必须**套 `cpGate.IsLeader(ctx)`；
+- `scope:replica` = 每副本作业，**不得**套门（套了会制造空洞）；
+- `scope:mixed` = 同一循环内两者皆有，门控落在**操作级**（全局那半套、每副本那半不套）。
+
+**门禁**：`internal/tooling/leadercheck`（AST 判定，进 `make check` 的 cover-gate）。
+判据：① 每个注册必须声明作用域（**漏声明即红**）；② `leader`/`mixed` 必须有守卫；
+③ `replica` 不得有守卫；④ `leader`/`mixed` 的函数体必须内联在注册处（否则守卫无法校验）。
+守卫在**被调用的局部闭包**里也认（门控在操作级时的真实形态）。
+
+> **为什么判据源在代码里而不是另立一张表**：声明写在注册处的注释里 ⇒ 不可能与代码漂移。
+> 另立对照表就是**两个真相源**，且「表漏登记一个新循环」时门禁会以为一切正常。
+> 本文档只管**理由**，不管**声明**。
+
 ## 配置
 
 ```yaml

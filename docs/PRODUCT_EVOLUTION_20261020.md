@@ -237,59 +237,63 @@ B 延后到有真实第三方作者再启动；A 不做。**
 
 ## 3. 运维
 
-### 3.1 生产就绪阻塞项 Top 10
+### 3.1 生产就绪阻塞项（2026-10-21 实测重排：Top 10 → **Top 3 真缺口**）
+
+**清理结论**：本表原列 10 项，**7 项实测已完成**（见「已收口」段），真正还阻塞生产就绪的只剩 **3 项**。
+销号判据 = **内容是否已进真相源**（逐条实测复核），不是「谁改的」——并发会话做的照样销号。
+
+**Top 3 真缺口（仍在）**：
 
 | # | 阻塞项 | 证据 | 影响 |
 |---|---|---|---|
-| **1** | **滚动升级在交付物料上不可能，但 runbook 承诺"零停机"** | `deploy/kubernetes/helm/bianque/templates/deployment.yaml:8-12`（`strategy: Recreate` + `replicas: 1`）；`deploy/compose/docker-compose.yml:1-8` 单副本；`docs/UPGRADE_ROLLBACK_RUNBOOK.md:17-29` 写「标准升级序（滚动，零停机）」 | 所有生产升级实际是停机窗口；客户按 runbook 排期会误判可用性承诺 |
-| **2** | **DB 连接池无任何生产配置入口** | `internal/repo/open.go:32,34` 仅 `gormx.Open(dsn)`；全仓 `SetMaxOpenConns` 只出现在 `internal/repo/*_test.go` | PG 缺省 `MaxOpenConns=0`（不限）→ 故障链并发下打满 `max_connections`（默认 100）→ 全站 `too many clients`。**最可能的上线首日事故** |
-| **3** | **告警规则 2/10 条指标名不存在 + 1 条抓取配置错误** | `docs/ALERT_RULES.md:47` 用 `bianque_llm_breaker_open`，实际是 `bianque_llm_breaker_opens_total`（`internal/metrics/metrics.go:129`）；`:89` 的 `bianque_audit_forward_failed_total` **全仓不存在**；`:106-108` 对 `/readyz` 直抓，但 `/readyz` 返回 JSON 非 Prometheus 格式 | 熔断告警、审计外发告警**永不触发**；就绪探针告警**抓不到数据**。3 条关键告警是空壳 |
-| **4** | **多副本下控制面无 leader 门** | `isLeader` 只注入 Dispatcher（`run_services.go:115` → `internal/service/dispatcher.go:59-61`）；`internal/service/background.go:62-307` 的 20+ 后台循环**无一检查 leader**；`event-tail` 每秒（`background.go:217-243`）、`approval-sweep` 每秒（`:91`）、dispatcher 每 300ms（`dispatcher.go:38`） | N 副本 = N×常驻 SQL 压力。`docs/SCALE_DESIGN.md:34` 自认「全局上限=N×副本数」 |
-| **5** | **`/health` 深检被用作容器存活探针** | `deploy/compose/docker-compose.yml:39-44` healthcheck 打 `/health`；`/health` 含 mcp-tools selfcheck + mcp-url ping（`internal/console/run_http.go:143-160`）。k8s chart 已正确分离（`/healthz` + `/readyz`） | MCP 工具子进程崩溃 → `/health` 503 → compose 标记 unhealthy → `restart: unless-stopped` 触发重启 → 重启又拉起工具 → **依赖故障被放大成平台故障**（正是 `run_http.go:161-164` 注释说要避免的事） |
-| **6** | **成本漏配静默记 0** | `internal/conf/config.go:69-71`；`run_services.go:163-170` | 换模型没同步改定价 → `cost_usd` 全零 → 成本看板/容量决策失真，**无任何告警** |
-| **7** | **选主切换不移交在飞会话** | 选主只影响 dispatcher；在飞会话靠心跳租约过期（60s）被回收（`internal/engine/scheduler/recovery.go:161-178`），且 **deny-by-default 收敛为 failed、不重跑** | leader 切换（扩缩容/网络分区/PG 抖动）期间，所有在飞诊断会话直接判 failed，用户侧表现为「会话莫名失败」 |
-| **8** | **多租户隔离是应用层过滤，非数据面隔离** | `team_id` 是 `bq_session` 的一列；可见性 SQL `creator = ? OR team_id IN ?`（`internal/repo/repo_session.go:335-344`）；写面守卫 `biz/handler/bianque/common.go:222-233`；**全仓无 `tenant` 概念** | 多租户共享一个 PG 库，隔离完全靠应用层 WHERE——**任何一处漏拼 `team_id` 即跨租户越权**。无 RLS、无独立 schema。这是**架构级缺口** |
-| **9** | **无 SQLite→PG 形态切换工具** | `internal/repo/open.go:22-38` 双方言同构但无跨形态搬迁；`docs/BACKUP_DR_RUNBOOK.md` 只给两形态各自的备份/恢复 | 升 cluster 只能手工导数据；漏字段/漏附件/漏向量时无法发现 |
-| **10** | **LLM 并发缺省不限流** | `internal/conf/config.go:72-75` `call_concurrency` 缺省 0 = 不限；`scheduler.max_inflight` 8 是**单副本**口径 | 缺省下不是「N×副本数」而是「无限」。`docs/SCALE_DESIGN.md:34` 未说明这一点 → **✅ 本轮已收口**（§8.24.4：判定收成具名概念 `LLMCallConcurrencyUnlimited()` + 启动 WARN 显性化 + 文档补「无限」口径 + 仓内漏配配置补限流；**不擅自改缺省值**——限流档是运维决策） |
+| **1** | **多租户隔离是应用层过滤，非数据面隔离** | `team_id` 是 `bq_session` 的一列；可见性 SQL `creator = ? OR team_id IN ?`（`internal/repo/repo_session.go:335-344`）；写面守卫 `biz/handler/bianque/common.go:222-233`；**全仓 grep `tenant` / `ROW LEVEL SECURITY` / `CREATE POLICY` 零命中**（2026-10-21 复核） | 多租户共享一个 PG 库，隔离完全靠应用层 WHERE——**任何一处漏拼 `team_id` 即跨租户越权**。无 RLS、无独立 schema。**这是架构级缺口** |
+| **2** | **选主切换不移交在飞会话**（**回收 ≠ 移交**） | 选主只影响 dispatcher；在飞会话靠心跳租约过期被**回收**（`internal/engine/scheduler/recovery/recovery.go:186` `RecoverInterrupted` → 心跳/死 owner 判定 → **判 failed、不重跑**）；**仓内无「移交」路径**（新 leader 接手继续跑）。`RecoverBootOrphans`（`:269`）只管**发版重启**孤儿，且明写「他副本名下：归 RecoverInterrupted 管」 | leader 切换（扩缩容/网络分区/PG 抖动）期间，所有在飞诊断会话直接判 failed，用户侧表现为「会话莫名失败」。**语义差**：回收对「停滞」正确、对「切换」错误——停滞的会话该回收，切换时活着的会话该移交 |
+| **3** | **无 SQLite→PG 形态切换工具** | `internal/repo/open.go:22-38` 双方言同构但无跨形态搬迁；仓内 `migrate` 只有 **schema 预检**（`internal/tooling/configcheck/configcheck.go:8`：「备份 → migrate status → 停旧起新 → 观察」），**无数据搬迁**；`docs/BACKUP_DR_RUNBOOK.md` 只给两形态各自的备份/恢复 | 升 cluster 只能手工导数据；漏字段/漏附件/漏向量时无法发现 |
 
-### 3.2 文档与实现不一致清单（点名）
+**已收口 7 项（原 Top 10 的其余，2026-10-21 逐条实测复核）**：
 
-| # | 文档声称 | 实现实际 | 证据 | 严重度 |
-|---|---|---|---|---|
-| 1 | `ALERT_RULES.md:47` `bianque_llm_breaker_open` | 实际是 `bianque_llm_breaker_opens_total`（CounterVec 带 `model` 标签，不是 gauge） | `internal/metrics/metrics.go:129-132` | **高**（告警永不触发） |
-| 2 | `ALERT_RULES.md:89` `bianque_audit_forward_failed_total` | **该指标全仓不存在** | grep 零命中 | **高** |
-| 3 | `ALERT_RULES.md:106-108` scrape `/readyz` | `/readyz` 返回 JSON，非 Prometheus 文本格式，直抓必失败；`probe_success` 只有 blackbox_exporter 产出 | `run_http.go:165-176`（行号已随 service 拆包订正：该文件现驻**仓库根**） | **高** |
-| 4 | `UPGRADE_ROLLBACK_RUNBOOK.md:17-29` 滚动零停机 | Helm 是 `Recreate` + 单副本 | `deployment.yaml:8-12` | **高** |
-| 5 | `BACKUP_DR_RUNBOOK.md:59-60` 恢复验收「`/health` 三绿」 | `/health` 的 checker 数量**动态**（db + 可选 mcp-url + 可选 mcp-tools），且响应是 ekit 信封不是裸 status 数组 | `run_http.go:160`（health 注册处） | 中（验收脚本误判）→ **✅ 本轮已修**（§8.7.4：改为「全绿，判据 `data.status=ok`」，并注明 checker 数动态） |
-| 6 | `BACKUP_DR_RUNBOOK.md:14` 附件备份 / `:26` 只拷 `credentials.key` 与 `etc/` | 附件有独立目录 `data/attachments/`（`internal/conf/config.go:166`），备份步骤**没提它**，也未定义「库行 vs 磁盘文件」一致性快照方法 | `internal/service/attachment_svc.go:67` | 中（附件 404 风险） |
-| 7 | `BACKUP_DR_RUNBOOK.md:8-16` 备份对象清单 | **清单无 Milvus/向量数据**；向量可重建但依赖 `rag.embedding`（与意图语义层、记忆检索**三主共享**） | `internal/conf/config.go:187-191` | 中 |
-| 8 | `KEY_ROTATION_RUNBOOK.md:41` `bianque credentials rekey -env prod` | CLI 与参数对，但 `-env prod` 走 `conf.LoadFrom` 读**相对当前工作目录**的 `etc/config-prod.yaml`（`internal/conf/config.go:812-813`），运维在任意目录执行会「读取配置失败」 | 同上 | 中（易踩）→ **✅ 本轮已修**（§8.7.4：runbook 写明先 `cd` 到配置目录，或用 `-data` 指定数据目录） |
-| 9 | `DEPLOY.md` §5 `curl /health` → `{"status":"ok"}` | 实际 `/health` 返回 ekit 信封 `{"code":0,"data":{"status":"ok","checks":[...]},"message":"success","trace_id":"..."}`；裸形态是 `/healthz`（存活），`/readyz`（就绪）另有其形 | `run_http.go:160`（注册）、`:165-176`（两个探针端点） | 中（验收脚本误判）→ **✅ 本轮已修**（§8.7.4） |
-| 10 | `DEPLOY.md` §6 cluster「推荐 docker compose 一键部署」 | compose 也是**单副本**；双副本只在 systemd 段提 | `docker-compose.yml:1-8` | 中 |
-| 11 | `AGENTS.md:13-14` 「web HTTP 唯一例外是 `hooks/useSessionEvents.ts`」 | policy 实际注册 **2 个**例外文件（多 `useOverviewActivity.ts`） | `docs/architecture-policy.yaml:370-373`（行号已随 policy 改写更新） | 中（纪律文档与机器策略脱节，下个代理会误判）→ ✅ **已修**（2026-10-20 22:xx 复核）：`AGENTS.md:14-15` 现写明「登记了 **2 个**文件：`hooks/useSessionEvents.ts` 与 `hooks/useOverviewActivity.ts`」 |
-| 12 | `AGENTS.md:55-57` 「内容资产唯一编辑点 = yi-nology/bianque-hub」 | **7 个 seed 包中有 4 个**（`argus-review` / `kylin-insight` / `om-gitlab-ci` / `zentao-mini`）的实际来源是**另一个仓 `bianque-hub-inner`**（commit 记录明写），而该仓**不可达**（`Repository not found`） | `internal/agents/seed/` 逐包比对 + `CHANGELOG.md:515` → **部分订正**（2026-10-20 22:xx 复核）：`AGENTS.md:62-72` 已写明「hub 13 包 vs 内嵌 seed 6 包是设计，不是缺口」并列出 4 个主仓专属包；但**上游仓 `bianque-hub-inner` 仍不可达**（实测 `git ls-remote` → `Repository not found`）→ 改判为「已知不可对账项」，登记在本台账；**刻意不往 AGENTS.md 追加**——该文件已超 agent 上下文预算、会被 runtime 截断，追加=加剧截断 |
-
-> **纪律（2026-10-20 22:xx 订正）**：第 11、12 条属 `AGENTS.md` 与事实脱节。
-> 上轮因该文件在并发会话在途面**未动**；本轮复核发现**并发会话已把第 11 条订正**
-> （AGENTS.md 现写明 2 个例外文件）→ 第 11 条**销号**。第 12 条**部分订正**
-> （AGENTS.md 已写明 13 vs 6 是设计），余留「`bianque-hub-inner` 不可达」一项，
-> **刻意不进 AGENTS.md**——该文件已超 agent 上下文预算（运行时截断），追加只会加剧截断。
-> ⇒ **判断依据是「内容是否已进真相源」，不是「谁改的」**：并发会话改了也一样销号。
-
-### 3.3 建议补的门禁（可自动化）
-
-| 门禁 | 落点 | 拦截什么 |
+| 原 # | 项 | 销号依据（实测） |
 |---|---|---|
-| 告警指标名一致性 | `cmd/archcheck` 或新 `cmd/lint-alerts` | 解析 `docs/ALERT_RULES.md`，比对 `internal/metrics/metrics.go` 的 `Name:` 全集；引用了不存在的指标 → 非零退出 |
-| Runbook 命令可执行性 | 新 `cmd/lint-runbook` | 抽 `docs/*.md` 里的 `bianque <subcommand>`，核对 `main.go` 已注册该 argv[1] 位 |
-| 文档端点存在性 | 同上 | 抽文档里的 `/api/v1/...` 与 `/health*`，比对 `idl/*.thrift` 路由集 + `run_http.go` 硬编码端点 |
-| 探针语义一致性 | `cmd/lint-probe` | 扫 `deploy/` 下所有 healthcheck/liveness 路径，**禁止出现 `/health`**（只允许 `/healthz`/`/readyz`） |
-| DB 连接池必配 | `internal/conf` validate | `storage.mode=postgres` 且 `max_open_conns` 未配 → 启动 WARN；cluster 模式 → ERROR |
-| leader 门覆盖检查 | `cmd/archcheck` | `background.go` 新增 `app.GoBackground` 必须在同批 PR 声明该循环是「每副本」还是「仅 leader」 |
-| 迁移兼容矩阵 | `internal/repo/migrate_test.go` | 每笔新迁移必须兼容 N-1 二进制（可退化为 DDL 白名单：禁 DROP COLUMN / ALTER TYPE / ADD NOT NULL 无默认） |
-| 热重载锁内回调检查 | `cmd/archcheck` | `internal/service/*.go` 中持 `mu.Lock()` 后调用注入回调（reload/resync/govApply）的路径 → 报错（AGENTS.md 已记此教训，尚未自动化） |
-| 成本口径完备性 | 启动期 + 运行时 | `llm.pricing` 未覆盖但已调用的模型 → WARN + `bianque_llm_unpriced_calls_total` 指标 |
+| 1 | 滚动升级 runbook 承诺「零停机」 | `docs/UPGRADE_ROLLBACK_RUNBOOK.md:17` 现写「**当前交付物料是单副本 → 实际是停机窗口**」并列出零停机所需的**三件尚未具备**的前提；`:35` 单副本实际升级序、`:90` 多副本滚动序 |
+| 2 | DB 连接池无生产配置入口 | `internal/repo/open.go:70` **显式传** `gormx.WithConnectionPool(maxIdle, maxOpen, lifetime)`；缺省 `max_open=10 / max_idle=5 / lifetime=30m`（`conf.applyDefaults`） |
+| 3 | 告警规则 3 处（指标名 ×2 + scrape 配置） | `docs/ALERT_RULES.md:47` 已改正为 `bianque_llm_breaker_opens_total`；`:99` 的 `bianque_audit_forward_failed_total` **现已真实存在**（`internal/metrics/metrics.go:89`）⇒ 原判「全仓不存在」**已过期**；`:124-134` 改为 blackbox `/probe` 目标 + 注明「不可直抓 /readyz」。并已进门禁 `alert-metrics-check`（本轮实测通过） |
+| 4 | 多副本控制面无 leader 门 | `background.go:61-69` `controlPlaneGate()`（`internal/leader` 包 + `scheduler.control_plane_leader` 开关，`internal/conf/config.go:566`）+ **6 处** `cpGate.IsLeader(ctx)` 覆盖全局作业（`background.go:114,170,211,233,245,486`） |
+| 5 | `/health` 深检当容器存活探针 | `deploy/compose/docker-compose.yml:34-47` healthcheck 已改打 `/readyz`（注释明写「把依赖故障放大成平台故障」正是它要避免的事），`/health` 留作人工诊断面；并有门禁 `probe-check`（`scripts/check-probe-semantics.sh`，本轮实测通过：扫描 10 个探针声明文件，自动探针无 `/health` 深检） |
+| 6 | 成本漏配静默记 0 | 四态口径 `priced/unpriced/free/unknown`（`web/src/components/session/SessionHeader.tsx:43-69` + `web/src/utils/usage.ts`）+ `bianque_llm_unpriced_calls_total` 指标（`internal/metrics/metrics.go:40`）+ 启动 WARN（§8.17.4、§8.19） |
+| 10 | LLM 并发缺省不限流 | §8.24.4：判定收成具名概念 `LLMCallConcurrencyUnlimited()` + 启动 WARN + `docs/SCALE_DESIGN.md` 补「无限」口径 + 仓内漏配配置补限流（**刻意不改缺省值**——限流档是运维决策） |
 
+### 3.2 文档与实现不一致清单（点名）——**12 条已全部销号**（2026-10-21 逐条实测复核）
+
+| # | 原问题 | 销号依据（实测） |
+|---|---|---|
+| 1 | `ALERT_RULES.md:47` 指标名 `bianque_llm_breaker_open` | 已改为真名 `bianque_llm_breaker_opens_total`；门禁 `alert-metrics-check` 长期兜底 |
+| 2 | `bianque_audit_forward_failed_total` 全仓不存在 | **该指标现已存在**（`internal/metrics/metrics.go:89`）⇒ 原判**已过期** |
+| 3 | `ALERT_RULES.md` 直抓 `/readyz` | 改为 blackbox `/probe` 目标（`:124-134`），注明 `/readyz` 返回 JSON 不可直抓 |
+| 4 | runbook 承诺滚动零停机 | `docs/UPGRADE_ROLLBACK_RUNBOOK.md:17-35` 已按形态二分并写明零停机前提 |
+| 5 | 恢复验收「`/health` 三绿」 | 改为「全绿，判据 `data.status=ok`」并注明 checker 数动态（§8.7.4） |
+| 6 | 附件备份漏 `data/attachments/` | `docs/BACKUP_DR_RUNBOOK.md:13,34,48` 已含附件目录、备份与还原步骤，并注明「行在库里、文件丢失=下载 404」 |
+| 7 | 备份清单无 Milvus/向量数据 | `docs/BACKUP_DR_RUNBOOK.md:15,19-21,70` 已单列向量数据段（**唯一不在本机文件系统里**的必备对象 + 重建前提） |
+| 8 | `bianque credentials rekey -env prod` 相对路径坑 | runbook 已写明先 `cd` 到配置目录或用 `-data`（§8.7.4） |
+| 9 | `DEPLOY.md` §5 `/health` 返回形态 | `DEPLOY.md:43` 已写信封形态，`:48-49` 给出 `/healthz`（存活）与 `/readyz`（就绪）分别的返回 |
+| 10 | `DEPLOY.md` §6 「推荐 compose 一键部署」 | `DEPLOY.md:81-85` 已注明 compose 是**单副本**形态、升级期有停机窗口 |
+| 11 | `AGENTS.md` 只写 1 个 SSE 例外文件 | `AGENTS.md` 现写明 **2 个**（`hooks/useSessionEvents.ts` 与 `hooks/useOverviewActivity.ts`） |
+| 12 | 4 个 seed 包的来源仓不可达 | `AGENTS.md` 已写明「hub 13 包 vs 内嵌 seed 6 包是设计，不是缺口」；余留「`bianque-hub-inner` 不可达」一项 → 归入 §6「已知不可对账项」（**刻意不进 AGENTS.md**：该文件已超 agent 上下文预算，追加只会加剧截断） |
+
+> **纪律（沿用）**：销号判据是**内容是否已进真相源**，不是「谁改的」；并发会话改的照样销号。
+
+### 3.3 建议补的门禁——**3 条已落地 / 1 条已消解 / 1 条已评估不采纳 / 4 条真缺口**（2026-10-21 复核）
+
+| 门禁 | 状态 |
+|---|---|
+| 告警指标名一致性 | ✅ **已落地**：`scripts/check-alert-metrics.sh`（进 `make check`；本轮实测通过：告警规则引用的指标全部在 `internal/metrics` 有定义） |
+| 探针语义一致性 | ✅ **已落地**：`scripts/check-probe-semantics.sh`（进 `make check`；本轮实测通过：扫描 10 个探针声明文件，自动探针无 `/health` 深检） |
+| 成本口径完备性 | ✅ **已落地**（§8.17.4 / §8.19）：未配价模型 → 启动 WARN + `bianque_llm_unpriced_calls_total` 指标 |
+| DB 连接池必配 | ✅ **已消解**（不是漏做）：`internal/repo/open.go:70` 显式传连接池 + `conf.applyDefaults` 给缺省 `10/5/30m` ⇒ 缺省**不再是「不限」**，原建议「未配即 WARN」的前提已不存在 |
+| 文档端点存在性 | ⚠️ **已评估不采纳**：§8.16 实测「文档端点门禁**无牙**」——IDL 路由集与运行时硬编码端点不同源，门禁要么过宽要么误报，收益不抵误报成本 |
+| **Runbook 命令可执行性** | ❌ **真缺口**：抽 `docs/*.md` 里的 `bianque <subcommand>`，核对 `main.go` 已注册该 argv[1] 位 |
+| **leader 门覆盖检查** | ❌ **真缺口**：`background.go` 的全局作业**靠人工记得套 `cpGate.IsLeader`**（现有 6 处）——新增后台循环忘记套门 ⇒ 多副本重复跑全局作业（重复烧 LLM / 重复到期收敛），**静默复发** |
+| **热重载锁内回调检查** | ❌ **真缺口**：AGENTS.md 已记此教训（**跨服务互斥 + 持本锁调注入回调（reload/Resync）会自锁死锁，实弹在案**），**尚未自动化** |
+| **迁移兼容矩阵** | ❌ **真缺口**：每笔新迁移必须兼容 N-1 二进制（可退化为 DDL 白名单：禁 `DROP COLUMN` / `ALTER TYPE` / `ADD NOT NULL` 无默认） |
 ### 3.4 运维工具链分层
 
 **客户运维面**（必须随二进制分发）：`bianque credentials rekey`、`bianque migrate status/up/down`、
@@ -312,39 +316,37 @@ B 延后到有真实第三方作者再启动；A 不做。**
 | **行为中性** | 拆 replace 前的 harness 工作树 HEAD = `9039d2dd27d1` = v0.5.0 tag commit，且工作树 clean → 拆前拆后**解析到完全相同的代码** | 实测 `git -C ../agent-harness rev-parse HEAD` + `git status --porcelain` 计数 0 |
 | **向外仓提 issue** | 见 §5 | 5 条已提 + 1 条补证据（本轮 §8.21 再提 **4 条新** + **2 条补证据**，台账 §5 现有 17 行） |
 
-> **未提交**：本轮只改了 `go.mod` / `go.sum` 两个文件，**未 commit**——
-> 当前工作树有并发会话的在途重构（`cmd/bq-kbclean` → `internal/tooling/kbclean`、
-> 新增 `cmd/bq-deploy` / `cmd/tool` / `internal/deploy/`），提交纪律要求不把在途卷进来。
-> 建议由在途会话收口后一并提交，或单独成批。
+> **提交状态（2026-10-21 订正）**：本批**早已入库**（`go.mod`/`go.sum` 随批次提交落地，
+> 当时的「未提交」注已过期——**台账自身也会过期，销号判据是「内容是否已进真相源」**）。
 
-### 4.2 第一批：零代码或近零代码（合计 ≈1 人周，收益最高）
+### 4.2 第一批：零代码或近零代码 —— **10 项全部落地**（2026-10-21 逐条实测销号）
 
-| # | 事项 | 落点 | 量 |
+| # | 事项 | 落点 | 销号依据（实测） |
 |---|---|---|---|
-| 1 | README 快速开始改 `make run`；`etc/config-local.yaml:5` 注释改真实产物名 | README + 1 行 yaml | 2 行 |
-| 2 | 删 README 的 `make market` 引用；订正 3 处数字；删过期私有模块段（require 全是公开 GitHub） | README | ~6 行 |
-| 3 | `vocab.ts` 加 `CONFIDENCE_PLAIN`，3 处消费 | web 前端 | 30 min |
-| 4 | 未配价时显式显示「未配置定价」而非隐藏 | web 前端 | 30 min |
-| 5 | README 加「自助排障」节（4 条命令）+「诊断包导出」1 行 +「提问与反馈」 | README | 半天 |
-| 6 | `make doctor` 聚合目标（pack-lint + archcheck + BQ_TOOLS_BIN 检查 + 启动摘要 + /health） | Makefile | 半天 | **✅ 已落地**；且 §8.23 修了它的**假红**（标准路径上曾报「7 个 server 会被剔除」，而 `make run` 实际正常） |
-| 7 | `internal/console/index.html` 顶部加「简化版控制台，完整版请用 `make build-console`」 | 1 段 HTML | 5 min |
-| 8 | 修 `docs/ALERT_RULES.md` 三处（指标名 ×2 + scrape 配置 ×1） | docs | 半天 |
-| 9 | 修 `UPGRADE_ROLLBACK_RUNBOOK.md` 的滚动升级承诺（按形态二分） | docs | 半天 |
-| 10 | 修 `DEPLOY.md` §5 的 `/health` 返回形态、§6 的「compose=cluster」表述 | docs | 20 min |
+| 1 | README 快速开始改 `make run`；`etc/config-local.yaml:5` 注释改真实产物名 | README + 1 行 yaml | `README.md:29` 已改 `BQ_LLM_MOCK=1 make run`，`:30-31` 有醒目注「⚠️ 必须用 `make run` 而不是 `go run .`」；`etc/config-local.yaml:5-8` 注释已写真实产物名 + 「启动推荐直接 `make run`」 |
+| 2 | 删 README 的 `make market` 引用；订正 3 处数字；删过期私有模块段 | README | §1.6 #2 已销号（全文 grep 零命中）；§1.6 #4 的旧数字行已重写 |
+| 3 | `vocab.ts` 加 `CONFIDENCE_PLAIN`，3 处消费 | web 前端 | `web/src/utils/vocab.ts:107-116` 已有 `CONFIDENCE_PLAIN` + `confidencePlain()` |
+| 4 | 未配价时显式显示而非隐藏 | web 前端 | **四态**口径 `priced/unpriced/free/unknown`（`web/src/utils/usage.ts` 的 `costVerdict` + `web/src/components/session/SessionHeader.tsx:43-69`）——比原「二态」更准（显式配 0 单价 = 明确意图，报成「未配置定价」是误报） |
+| 5 | README 加「自助排障」节 +「诊断包导出」1 行 | README | `README.md:102`「自助排障（装完先跑这条）」+ `:118` `pack-lint` + `:128` 诊断包导出 curl |
+| 6 | `make doctor` 聚合目标 | Makefile | ✅ 已落地；且 §8.23 修了它的**假红**（标准路径上曾报「7 个 server 会被剔除」，而 `make run` 实际正常） |
+| 7 | `internal/console/index.html` 顶部加简化版提示 | 1 段 HTML | `internal/console/index.html:18-20` 已有「简化版控制台…`make build-console`」 |
+| 8 | 修 `docs/ALERT_RULES.md` 三处 | docs | ✅ 已修（见 §3.2 #1/#2/#3） |
+| 9 | 修 `UPGRADE_ROLLBACK_RUNBOOK.md` 的滚动升级承诺 | docs | ✅ 已修（见 §3.1 已收口 #1） |
+| 10 | 修 `DEPLOY.md` §5 的 `/health` 返回形态、§6 的「compose=cluster」表述 | docs | ✅ 已修（见 §3.2 #9/#10） |
 
-### 4.3 第二批：架构性（≈1~2 周）
+### 4.3 第二批：架构性 —— **9 项全部落地**（2026-10-21 逐条实测销号）
 
-| # | 事项 | 量 |
+| # | 事项 | 销号依据（实测） |
 |---|---|---|
-| 11 | **顶层配置严格模式**（推广 `config_mcp.go:78-119` 的严格矩阵）+ 错误信息带合法键清单与嵌套路径 | 2–3 d（含迁移期宽松收集） |
-| 12 | **`storage.postgres.max_open_conns` / `max_idle_conns` / `conn_max_lifetime` 入 conf** + 生产模板预置 | 0.5 d |
-| 13 | **控制面 leader 门**（event-tail / event-prune / audit-forward / knowledge-flywheel / eval-auto / approval-sweep） | 1 d |
-| 14 | compose healthcheck 改 `/readyz`；`/health` 留作人工诊断面 | 0.5 d |
-| 15 | **`etc/config-standalone-minimal.yaml`**（≈15 行）+ `etc/README.md`（13 个配置各是什么）+ 自动生成 `docs/CONFIG_REFERENCE.md` | 1.5 d |
-| 16 | **README 术语表（12 词）** + `docs/README.md`（按角色索引 46 篇）+ `docs/ENGINEERING.md`（人读版约定） | 1 d |
-| 17 | 补 `ActivityItemView` 到 `idl/overview.thrift` + `make idl-gen && make ts-gen` 成对跑（ContractKeeper P1） | 0.5 d | **✅ 本轮已落**（§8.10.3）——但台账设想的**机制改了**：SSE 帧流不是 IDL 可表达的响应体，故端点返回类型改为**中性占位** `common.EmptyResp`（与同仓另一条 SSE 端点同约定），帧形态作为**结构声明面**进 IDL，前端改用生成件，并加**真实链路**的 wire 门禁 |
-| 18 | `client.ts` 的 `post(url, body: unknown)` 加请求体类型参数（138 个请求结构中 68 个无编译期保护） | 1 d |
-| 19 | 成本完备性：未配价模型 → 启动 WARN + `bianque_llm_unpriced_calls_total` 指标 | 1 d | **✅ 本轮已落**（§8.17.4）——落地时发现「价格未知」的**根因是 DB 定价覆盖在进程重启后被丢弃**（§8.17.2），两件事一起收口 |
+| 11 | **顶层配置严格模式** + 错误信息带合法键清单与嵌套路径 | ✅ §8.24.3：**判据面早已统一**（启动拒载与预检共用同一套反射推导），本轮把**文案面**也收成一处 + 加近似拼写建议 + 清单限量 12 |
+| 12 | **`storage.postgres.max_open_conns` / `max_idle_conns` / `conn_max_lifetime` 入 conf** + 生产模板预置 | ✅ `internal/repo/open.go:70` 显式传 `gormx.WithConnectionPool(...)`；缺省 `10/5/30m`（`conf.applyDefaults`） |
+| 13 | **控制面 leader 门**（event-tail / event-prune / audit-forward / knowledge-flywheel / eval-auto / approval-sweep） | ✅ `background.go` **6 处** `cpGate.IsLeader(ctx)`（`:114,170,211,233,245,486`）+ `controlPlaneGate()`（`:61-69`）+ 开关 `scheduler.control_plane_leader` |
+| 14 | compose healthcheck 改 `/readyz`；`/health` 留作人工诊断面 | ✅ `deploy/compose/docker-compose.yml:34-47` + 门禁 `probe-check` 长期兜底 |
+| 15 | **`etc/config-standalone-minimal.yaml`** + `etc/README.md` + 自动生成 `docs/CONFIG_REFERENCE.md` | ✅ 三件产物均在（实测存在）；且有门禁 `config-check`（15 份配置全通过）+ `config-ref-check`（配置参考文档与结构体一致） |
+| 16 | **README 术语表（12 词）** + `docs/README.md`（按角色索引）+ `docs/ENGINEERING.md` | ✅ `README.md:141`「术语表（第一次用先看这 12 个词）」+ `docs/README.md:1`「按角色索引」+ `docs/ENGINEERING.md` 均存在 |
+| 17 | 补 `ActivityItemView` 到 IDL + `make idl-gen && make ts-gen` 成对跑 | ✅ §8.10.3 落地——**但机制改了**：SSE 帧流不是 IDL 可表达的响应体，故端点返回类型改为**中性占位** `common.EmptyResp`，帧形态作为**结构声明面**进 IDL，前端改用生成件，并加**真实链路**的 wire 门禁 |
+| 18 | `client.ts` 的 `post(url, body: unknown)` 加请求体类型参数 | ✅ §8.12（第二段）落地 + 门禁 `api-body-types-check`（`src/api` 下 post 调用点的请求体均受 IDL 类型约束） |
+| 19 | 成本完备性：未配价模型 → 启动 WARN + `bianque_llm_unpriced_calls_total` 指标 | ✅ §8.17.4 落地——并顺带挖出「价格未知」的**根因是 DB 定价覆盖在进程重启后被丢弃**（§8.17.2），两件事一起收口 |
 
 ### 4.4 第三批：商业化前置（按 ROI）
 
@@ -362,22 +364,63 @@ B 延后到有真实第三方作者再启动；A 不做。**
 - ❌ **市场分成先行**（平台不掌握内容所有权 + 双边冷启动）
 - ❌ **通用 AI SRE 引擎化**（仓内自评已记：独立 AI SRE 商业化失败潮）
 - ❌ **单为凑数改 god object 阈值**（`Scheduler` 49 / `Runner` 47 / `SessionSvc` 46 列入观察名单，不动阈值）
+- ❌ **改 `COV_MIN` 或改覆盖率分母让门禁变绿**（实测：只排 `internal/tooling/` 即 58.49% 变绿——
+  那是**掩盖一次真回归**，见 §8.25.5）
+- ❌ **为凑覆盖率写空断言**（覆盖率是**结果**不是目标；补测试必须钉行为判定）
+
+### 4.6 当前真实路线图（2026-10-21 重排：按「实测复核后的真缺口」重排）
+
+**口径声明**：§4.2 / §4.3 两批共 **19 项经逐条实测复核全部已完成**（见上两节销号依据）。
+本节是**复核后剩下的真缺口**的优先级排布——**原路线图的顺序已不代表当前性价比**
+（那些都是「让已知能力被看见」类零代码项，现在已看见；剩下的是**架构级与防回归类**）。
+
+排序判据 = **① 阻断真事故 / ② 有牙齿（能挡住复发） / ③ 成本可控**，不是「谁写在前面」。
+
+| 优先级 | 事项 | 类型 | 量 | 为什么排这个位置 |
+|---|---|---|---|---|
+| **P0** | **多租户数据面隔离**（§3.1 #1）：PG RLS / 独立 schema / 租户级连接 | 架构 | 5–8 d | **唯一「一处漏拼即跨租户越权」的口子**；应用层 WHERE 已被实弹证明会漏（`memory_search` 归属过滤曾跨队泄漏，§8.21.7）。但工作量最大 ⇒ **拆两步**，先做 P0-b |
+| **P0-b** | **租户过滤漏拼门禁**（新增）：凡租户表（`bq_session` / `bq_*`）的读写点必须带 `team_id` 谓词，漏拼即红 | 门禁 | 1–2 d | **比 RLS 便宜一个数量级，且立刻有牙齿**：把「靠人记得拼」变成「漏了即红」。**它是 P0 的前置网**——先有网，再上 RLS，风险曲线才平 |
+| **P1** | **选主切换移交在飞会话**（§3.1 #2）：区分「回收」与「移交」 | 架构 | 3–5 d | leader 门已落地 ⇒ 控制面治理**做了一半**：门有了，但切换时在飞会话不交接 ⇒ 用户侧「会话莫名失败」。与 P1-b 同簇，先做门 |
+| **P1-b** | **leader 门覆盖检查门禁**（新增）：`background.go` 每个后台循环必须声明「每副本 / 仅 leader」，未声明即红 | 门禁 | 0.5 d | **刚落地的 leader 门没有回归保护**——新增后台循环忘记套门 ⇒ 多副本重复烧 LLM / 重复到期收敛，**静默复发**。成本最低、有牙齿 ⇒ ✅ **已落（§8.26.3）**，且**顺手挖出 3 个真缺口**（§8.26.4） |
+| **P2** | **热重载锁内回调检查门禁**（新增）：AST 判「持 `mu.Lock()` 后调注入回调（reload / Resync / govApply）」 | 门禁 | 1 d | AGENTS.md 已记**实弹自锁死 deadlock**（持本锁调注入回调 → 自锁死）；目前只有人工纪律 |
+| **P2-b** | **迁移兼容矩阵门禁**（新增）：禁 `DROP COLUMN` / `ALTER TYPE` / `ADD NOT NULL` 无默认 | 门禁 | 0.5–1 d | 防「升级炸库」；白名单式实现即可，判据明确 |
+| **P2-c** | **Runbook 命令可执行性门禁**（新增）：文档里的 `bianque <subcmd>` 必须在 `main.go` 已注册 | 门禁 | 0.5 d | 防 runbook 教用户敲不存在的命令（§8.16 已证「文档端点门禁无牙」的教训延伸） |
+| **P3** | **SQLite→PG 形态切换工具**（§3.1 #3） | 工具 | 3–5 d | 升 cluster 的必经之路；当前只能手工导，漏字段/漏附件/漏向量无法发现 |
+| **P3-b** | **`cover-gate` 覆盖率回归**（§8.25.5）：需 **+373** 条覆盖语句 | 债务 | 多批次 | CI 当前红；**只能靠真测试补**——改阈值/改分母是掩盖（实测捷径存在，明确不走） |
+| **外部** | §4.4 #20–#24（成本实测 / 影子计费 / 交付证据 / license 机制 / 客户工单基线） | 商务 | — | **需要外部条件**（MaaS 订阅、资质、客户现场），仓内无法闭环 ⇒ 与代码批次解耦推进 |
+
+**批次建议（按「成本 / 牙齿 / 落点」排序，一批只做一件）**：
+
+1. ~~**本轮**：**P1-b**（leader 门覆盖检查门禁）~~ → ✅ **已落（§8.26.3）**，并挖出 3 个漏套门的真缺口（§8.26.4）；
+2. **下一批**：**P0-b**（租户过滤漏拼门禁）——把「跨租户越权」从「靠人记得」变成「漏了即红」；
+3. **再下一批**：**P2 + P2-b + P2-c** 三条低成本门禁打包（三条判据共享同一套 AST/文本扫描基础设施，一批做完省一轮上下文）；
+4. **之后**：**P0**（RLS）与 **P1**（移交）两个架构项，各自单独一批（都触碰核心路径，需单独复验窗口）；
+5. **并行铺**：**P3-b** 覆盖率按 §8.25.5 的推荐顺序逐包推进（`scheduler/contract` → `scheduler/recovery` → `e2etool/fakeoidc`+`fakeidp` → `scheduler/queue`/`publish` → flow 节点执行器）——
+   **每批只做一个包，钉行为判定（panic 收敛 / 取消原因分流 / 孤儿回收判据），不写空断言凑数**。
+
+> **本节与 §8.x 进展段的关系**：§8 是**追加型历史**（段号连续，门禁 `scripts/check-ledger-sections.sh` 校验），
+> 不可删；本节（§3/§4/§5/§6）是**当前真相**，每轮据实重排。
+> 两者冲突时**以本节为准**——这正是本轮清理要做的事：台账滞后会让「已完成的事」被当成「还没做」，
+> 重复排期、重复消耗。
 
 ---
 
-## 5. 外仓 issue 台账（本轮已提）
+## 5. 外仓 issue 台账（含状态标注；2026-10-21 复核：撤销矛盾行 + 补标「上游已具备」）
+
+> **状态口径**：`✅ 上游已具备/已修` = 本仓**不必再等**（可直接接入）；
+> `**已关闭（not planned）**` = 上游**前提不成立**，缺口在**宿主消费侧**（本仓自己的活）；
+> 无标注 = **仍是上游需求单**（待上游响应）。
 
 | 仓 | issue | 主题 | 证据 |
 |---|---|---|---|
 | **oekit/timertask** | [#19](https://github.com/oekit/timertask/issues/19) | v0.2.0 CHANGELOG「import 路径替换即可」误导——`timertask/redis` 是**独立 module**，须新增 require；与同仓 README 的说法矛盾 | 实测复现：`no required module provides package github.com/oekit/timertask/redis`；嵌套模块有独立 go.mod（proxy `.mod` 可见）。**✅ 已修复并发布 v0.2.1**：CHANGELOG 改为「API 不变，但 import 路径与 go.mod require **两处都要改**…需 `go get github.com/oekit/timertask/redis@v0.2.0` 新增 require 行」 |
 | **oekit/core** | [#20](https://github.com/oekit/core/issues/20) | `config` 需要严格模式：未知键拒载 + 错误信息带合法键清单与嵌套路径 | `config/loader.go:61` 用非严格 `yaml.Unmarshal`；下游已自研一遍严格模式（仅 `mcp.servers` 段） → **✅ 上游已具备（2026-10-20 22:xx 复核）**：`oekit/core v0.10.0` 已有 `config.WithStrict()`（未知键拒载 + 合法键清单 + **近似拼写建议** + 清单限量 12 条）；本轮已把本仓严格模式的**文案面**对齐上游口径（§8.24.3） |
-| **oagentkit/llm** | [#9](https://github.com/oagentkit/llm/issues/9) | 成本计价要求调用方自带价格：建议内建模型价表（或模型档案带 pricing），并让「价格未知」不再静默记 0 | `cost.go` 的 `Record(..., costPer1K [2]float64)` 价格由调用方传；下游的 `llm.pricing` 整段注释掉 → 成本恒 0。**#13 正在本仓实现**（新增 `pricing.go`：`PriceTable`/`DefaultPriceTable`/`LookupPrice`/`ErrPriceUnknown` + 归一化 + 14 用例；`cost.go` 增 `PriceStatus`/`UnpricedCount`）→ 本条保留为需求单 |
-| ~~oagentkit/llm~~ | ~~[#12](https://github.com/oagentkit/llm/issues/12)~~ **已撤回关闭** | 原提「缺结构化 HTTP 状态码通道」——**前提不成立**：llm 早就有 `httpStatus(err)`（`errors.As` 取 `*openai.RequestError.HTTPStatusCode`，**真 error 链**）+ `classifyByHTTPStatus` + `RetryHint`，注释明说「经 eino/网关包装后仍可穿透」；数字 marker 也早按词边界匹配 | 真正的缺口在**消费侧**（见 §8.6） |
+| **oagentkit/llm** | [#9](https://github.com/oagentkit/llm/issues/9) | 成本计价要求调用方自带价格：建议内建模型价表（或模型档案带 pricing），并让「价格未知」不再静默记 0 | `cost.go` 的 `Record(..., costPer1K [2]float64)` 价格由调用方传；下游的 `llm.pricing` 整段注释掉 → 成本恒 0。→ **✅ 上游已具备（2026-10-21 复核）**：上游 `oagentkit/llm v0.14.2` 已有 `pricing.go`（`PriceStatus`/`PricePriced`/`PriceUnpriced`，**「价格未知 ≠ 成本 0」**）与 `NewPriceTable`；**本仓已接入**（`contract.PriceOf` + `internal/engine/scheduler/compact/pricing.go`）+ 成本四态消费面（§8.17.4 / §8.19）⇒ **本条销号** |
 | **oagentkit/mcpkit** | [#8](https://github.com/oagentkit/mcpkit/issues/8) | 需要统一的 server 自检 / 工具目录快照与差异（健康聚合 + 错误分类） | 仓内只有 `mcp/` 一个子包，无 selfcheck/health/toolcatalog；下游已自研 3 处 → **✅ 上游已具备（2026-10-20 22:xx 复核）**：mcpkit v0.8.2+ 已有 `mcp.NewSelfchecker()`（协议层自检 + TTL 缓存 + **声明面差集**）、`mcp.Aggregate(results) Health`（健康聚合）、`mcp.Catalog.Diff/DiffNames`（工具目录差集）——**注**：本仓 `tools/selfcheck` 是**注册态**探针（无握手子进程），与上游**协议层**自检互补而非替代 |
 | **yi-nology/agent-harness** | [#10](https://github.com/yi-nology/agent-harness/issues/10) | 缺 CHANGELOG.md：v0.5.0 抬高 6 个依赖地板是**隐式 breaking**，下游构建直接红但报错不提原因 | 实测 tag 上 CHANGELOG.md → 404；两条下游断裂（obsx / timertask/redis）的报错均不指向迁移说明 → **✅ 上游已补（2026-10-20 22:xx 复核）**：v0.6.5 tag 已含 `CHANGELOG.md`，且带「下游升级须知」段（v0.6.5 行写明依赖地板抬高与 god object 判据变更） |
 | **oagentkit/matrix-tools** | [#17 补证据](https://github.com/oagentkit/matrix-tools/issues/17#issuecomment-6273162929) | 补 zip 层实测：问题分**两种形态**——①tag 树里根本没有 CHANGELOG.md（agent/runtime/skillkit）②有但缺自己版本段（其余 8 个）；前者「在 tag 上补段」无效，必须把生成放在打 tag 之前 | 11 模块逐个 curl + unzip 实测；另附 zip 层自查脚本 |
 | **oekit/concurrency** | [#48](https://github.com/oekit/concurrency/issues/48) | [retry] 缺「带返回值的重试」原语：`Do` 只返回 error，装饰器型调用方只能自己重写退避+抖动（并丢掉 `DelayHint` 语义）；附 `Retry-After` 结构化判定的可用性讨论 | 宿主 `internal/llm/retry_model.go` 自写 122 行退避+抖动，与 `retry.backoff()` 同源另起一份；同仓另一处纯 error 路径用 `retry.Do` 落地顺畅 → 缺的只是「返回值」这一维 → **✅ 上游已具备（2026-10-20 22:xx 复核）**：concurrency v0.18.0 新增 `retry.DoValue`（带返回值的重试，纯增量）。本仓自写的退避+抖动（`internal/llm/retry_model.go`）**仍在并发会话在途面**，接不接等在途会话收口后单独一批（§8.24.5） |
-| **oagentkit/llm** | [#12](https://github.com/oagentkit/llm/issues/12) | 缺「结构化 HTTP 状态码」的传递通道：provider 非 2xx 转 error 时 status 丢失，宿主侧只能退回**裸数字文本匹配**判 429/413 | 宿主 429 判定是纯文本正则（`\b429\b`），误命中与漏判都驱动真实重试决策；外仓 `retry/httpx.RetryableWithHeaders` 已有正确形态但用不上（只认 httpx 自己的错误类型） |
+| **oagentkit/llm** | [#12](https://github.com/oagentkit/llm/issues/12) **已关闭（not planned）** | 原提「缺结构化 HTTP 状态码的传递通道」——**前提不成立**（§8.6 自查纠错，错的是我自己）：llm 早就有 `httpStatus(err)`（`errors.As` 取 `*openai.RequestError.HTTPStatusCode`，**真 error 链**）+ `classifyByHTTPStatus` + `RetryHint`，注释明说「经 eino/网关包装后仍可穿透」；数字 marker 也早按词边界匹配 | **上游无缺口，缺口在宿主消费侧**：宿主 429 判定原为裸数字文本正则。**消费侧「词边界收紧」已在批次三百四十七完成**（`\b429\b`/`\b413\b`，三处判定式统一）；**「结构化优先 + 文本兜底」的接入仍未做**——全仓 grep `RetryHint`/`classifyByHTTPStatus`/`RequestError` 仍零命中。**`internal/llm/retry_model.go` 在并发在途面 ⇒ 挂起**（§8.24.5 #1） |
 | **yi-nology/agent-memory** | [#9](https://github.com/yi-nology/agent-memory/issues/9) | [recall] 需要「分桶配额 + 三路丢弃可观测」的**独立导出件**：目前与召回实现绑死，自造召回的宿主用不上 | 宿主召回是「词面轨+语义轨并集按 rank 归并+总预算截断」，**无桶**（主机/集群维度占比无区分）、**无丢弃原因计数**（被截掉的是哪一轨事后无法归因） |
 | **yi-nology/agent-harness** | [#5 评论](https://github.com/yi-nology/agent-harness/issues/5#issuecomment-6279341841) | 宿主侧进展通报：toolfail/watchdog/delta/pending/reminder/drain 已接，剩余 **commitgate/guardset/toolname** 三包零引用 | 逐包复核（口径 `git ls-files -co --exclude-standard`）；并写明「已定案不引的五包不要重新评估」 |
 | **yi-nology/agent-harness** | [#11](https://github.com/yi-nology/agent-harness/issues/11) | `forbid_import_regex` 分支**不应用** `negative_follow`——同一字段在两个分支语义不同，豁免静默失效（假红） | 实测复现（可复制程序 + 输出）：同一规则 + 同一夹具，import 分支 `violations=1`（豁免未生效），改写为 `forbid_regex` 后 `violations=0`。根因推断：import 分支走 AST，判据对象是 import 路径，源码行上的 anchor 无从定位；字段语义未在任何文档/注释中标注 |
@@ -393,16 +436,30 @@ B 延后到有真实第三方作者再启动；A 不做。**
 
 ---
 
-## 6. 明确未验证项
+## 6. 明确未验证项（2026-10-21 复核：3 条已关闭移出，剩 **5 条**）
 
-1. ~~**未跑 `go test ./...`**~~——**✅ 本轮关闭**：`CGO_ENABLED=0` + 沙箱缓存变量 + `GOPROXY=off` 全量执行 **EXIT=0、全绿**（含 `internal/tooling/archcheck`、`tools/servers/sshx`、`internal/obs`）。
-2. **未启动二进制观测**——所有 HTTP 端点/探针/告警的结论均为读码所得。
-3. **告警规则的实际 fire 行为未实跑**——只做了「指标名是否存在于 `internal/metrics/metrics.go`」的静态比对。
-4. ~~**DB 连接池「缺省不限」未终证**~~——**✅ 本轮关闭**：`internal/repo/open.go` 现**显式传** `gormx.WithConnectionPool(maxIdle, maxOpen, lifetime)`，注释记录 `gormx` 的 `configurePool` 是 opt-in、缺省 `MaxOpenConns=0`（不限）；缺省值 `max_open=10 / max_idle=5 / lifetime=30m`（`conf.applyDefaults`）。注意参数顺序是 **(maxIdle, maxOpen, connMaxLifetime)**。
-5. **`bianque-hub-inner` 不可达**——4 个 seed 包是否与其真实上游同步，未验证；本轮只验证了它们**不在**公开 hub 中。
-6. **人工排障基线、真实案例成本、Datadog/阿里云积分单价**——均未验证（见 §2.3、§2.8、§2.2）。
-7. **改造工时估算偏乐观**——§4.3 第 11 项实际可能 2–3 天，且有回归风险（现有 e2e 配置若含历史拼写会突然拒载）。
-8. **`go mod verify` 报 2 个模块「dir has been modified」**（`jsonschema/v6`、`swaggo/files`）——是仓内 `.gomodcache-mavis` 工作区缓存的既有状态，非本轮引入；**未追查**。若要保「离线可复现缓存」这条纪律，需单独清一次。→ **✅ 2026-10-20 22:xx 销号**：用仓内 `.gomodcache-mavis` 沙箱缓存复验 `go mod verify` = **"all modules verified"**（这两个模块的 zip 在 `cache/download/` 里齐备，可随时重取）；**自愈原因未追查**（可能是后续某次 `go mod download` 重取），但当前状态已满足「离线可复现缓存」纪律。
+**仍未验证（5 条）**：
+
+1. **未启动二进制观测**——所有 HTTP 端点/探针/告警的结论均为读码所得。
+2. **告警规则的实际 fire 行为未实跑**——静态面已进门禁 `alert-metrics-check`（指标名必须真实存在），
+   但**真 fire**（Prometheus 真的触发阈值）未验。
+3. **`bianque-hub-inner` 不可达**——4 个 seed 包是否与其真实上游同步，未验证；
+   只验证了它们**不在**公开 hub 中。**已知不可对账项**（与 §3.2 #12 同源）。
+4. **人工排障基线、真实案例成本、Datadog/阿里云积分单价**——均未验证（见 §2.3、§2.8、§2.2）。
+5. **改造工时估算偏乐观**——留作**方法论提醒**：§4.3 第 11 项（顶层配置严格模式）实耗超预估，
+   且有回归风险（存量 e2e 配置若含历史拼写会突然拒载）。
+   **同类「存量宽松 → 收紧」的改造一律按 2–3 d 估，不按「复制一段代码」估**。
+   （第 11 项本身**已落地**——见 §4.3 销号表。）
+
+**已关闭（本轮复核移出；完整记录见 §8.x）**：
+
+- ~~未跑 `go test ./...`~~ → ✅ 关闭：`CGO_ENABLED=0` + 沙箱缓存 + `GOPROXY=off` 全量 **EXIT=0、全绿**；
+  且此后每轮复验均跑全量（§8.23–§8.25 逐轮 EXIT=0）。
+- ~~DB 连接池「缺省不限」未终证~~ → ✅ 关闭：`internal/repo/open.go:70` 现**显式传**
+  `gormx.WithConnectionPool(maxIdle, maxOpen, lifetime)`；缺省 `max_open=10 / max_idle=5 / lifetime=30m`
+  （`conf.applyDefaults`）。**注意参数顺序是 (maxIdle, maxOpen, connMaxLifetime)**。
+- ~~`go mod verify` 报 2 个模块「dir has been modified」~~ → ✅ 销号：用仓内 `.gomodcache-mavis`
+  沙箱缓存复验 = **"all modules verified"**（两个模块的 zip 在 `cache/download/` 里齐备，可随时重取）。
 
 ---
 
@@ -3287,3 +3344,100 @@ Makefile 当初改成 `git ls-files` 驱动是为**本地**有离线缓存目录
    ⇒ **待办批次**：按 §8.25.5 的推荐顺序补测试，把覆盖率拉回 58% 以上，**门禁复绿**。
    ⚠️ 补测试时**必须钉行为判定**（如 panic 收敛/取消原因分流/孤儿回收判据），
    **不得为凑数写空断言**——否则是把假绿装进门禁。
+
+### 8.26 本轮（2026-10-21 02:00–03:50）：**台账大清理**（§3/§4/§5/§6 逐条实测复核）+ **leader 门覆盖检查门禁**（§4.6 P1-b 落地）
+
+#### 8.26.1 台账清理：原路线图**已整体过期**
+
+用户令：「清理已经完成的台账；未完成的列出高价值的，你来规划做这个」。
+本轮先**逐条实测复核**（不看台账自己的文字——台账写「已做」不等于真做了）：
+
+| 段 | 原状 | 实测 |
+|---|---|---|
+| §3.1 生产就绪 Top 10 | 10 项 | **7 项早已完成**（滚动升级 runbook / DB 连接池 / 告警规则 3 处 / leader 门 / compose 探针 / 成本口径 / LLM 限流）⇒ 收窄为 **Top 3 真缺口**（多租户数据面隔离 / 选主切换移交在飞会话 / SQLite→PG 切换工具） |
+| §3.2 文档与实现不一致 | 12 条 | **12 条全部销号**（含两条此前记为「未修」的：附件备份、向量备份——`BACKUP_DR_RUNBOOK.md` 已补全） |
+| §3.3 建议补的门禁 | 9 条 | 3 条已落地（告警指标 / 探针语义 / 成本口径）/ 1 条**已消解**（DB 连接池必配：缺省已有限制，原建议的前提已不存在）/ 1 条**已评估不采纳**（文档端点门禁无牙，§8.16）/ **4 条真缺口** |
+| §4.2 + §4.3 路线图两批 | 19 项 | **19 项全部完成**（逐条给出销号依据与文件行号）⇒ 整批归档 |
+| §5 外仓 issue | 17 行 | `llm#12` **两行自相矛盾**（一行「已撤回关闭」、一行仍在册）⇒ 合并为准确表述；`llm#9` ⇒ **上游已具备**（`oagentkit/llm v0.14.2` 有 `pricing.go` 的 `PriceStatus`/`PricePriced`/`PriceUnpriced`），本仓已接入 `contract.PriceOf` ⇒ 销号 |
+| §6 明确未验证项 | 8 条 | 3 条已关闭（`go test ./...` / DB 连接池 / `go mod verify`）⇒ 移出，剩 5 条 |
+
+**教训（与 §8.25.5 同族）**：**台账自身会过期**——「已完成的事」在台账里还挂着，
+会被当成「还没做」而**重复排期、重复消耗**。本轮实测：§4 两批 19 项**全部早已完成**，
+却仍以「待办」形态排了两天。⇒ 判定「是否已完成」**永远以代码实测为准，不以台账文字为准**；
+台账要**定期按实测重排**，否则它从「路线图」退化成「过期清单」。
+
+#### 8.26.2 新增 §4.6「当前真实路线图」
+
+原 §4 的顺序（零代码曝光项优先）**已不代表当前性价比**——那些都已看见；
+剩下的是**架构级与防回归类**。§4.6 按 **① 阻断真事故 / ② 有牙齿 / ③ 成本可控** 重排
+（完整表见 §4.6）：P0 多租户数据面隔离 → P0-b 租户过滤漏拼门禁 → P1 在飞会话移交 →
+P1-b leader 门覆盖门禁（✅ 本轮）→ P2/P2-b/P2-c 三条低成本门禁 → P3 SQLite→PG →
+P3-b 覆盖率回归 → 外部（§4.4 #20–#24，需外部条件）。
+
+#### 8.26.3 落地：leader 门覆盖检查门禁（§4.6 P1-b）
+
+**为什么现在做**：leader 门（批次三百六十）落地时**没有任何回归保护**——
+新增后台循环忘记套门 ⇒ 多副本重复跑全局作业（重复清扫 / 重复外发 / **重复烧 LLM 钱**），
+**静默复发**；反向失败同样有害（给每副本作业套门 ⇒ 非 leader 副本的 SSE 收不到他副本事件、
+其编排的会话永不归档 ⇒ **门本身制造空洞**）。两种失败都「看起来正常」，只有门禁能拦。
+
+**判据设计（三条关键取舍）**：
+
+1. **声明写在代码里**（注册处紧邻的注释 `// scope:leader|replica|mixed`），
+   **不另立对照表**——另立表就是**两个真相源**，且「表漏登记新循环」时门禁会以为一切正常。
+   文档（`docs/CONTROL_PLANE_LEADER.md`）只管**理由**，不管**声明**。
+2. **只约束「声明 ↔ 代码」一致性**，不做过度约束（不要求「leader 恰好一个守卫」这类
+   形状判据）——**过严 = 假红 = 团队开始绕它**（AGENTS.md 头号死法）。
+   `replica` 却套了门**要报**（它是真缺陷：制造空洞）。
+3. **门禁放 `internal/tooling/` 而非仓根**——仓根是 package main，而**仓根的测试不进
+   `make check`**（cover-gate 只跑 `go test ./internal/...`；race 目标虽跑 `./...`，
+   但本机 `CGO_ENABLED=0` 下 race 跑不了）⇒ 门禁放那儿**本机永不执行**。
+   放在 `internal/tooling/leadercheck` ⇒ cover-gate 自动覆盖，**不需要新 Makefile 目标**。
+
+**落地**：
+- `background.go`：**25 处**注册逐个声明作用域（每条带「为什么」的理由）；
+- `internal/tooling/leadercheck/leadercheck.go`：AST 判定（`go/parser` + `go/ast`）；
+  四条判据 = 漏声明即红 / leader·mixed 缺守卫即红 / replica 多守卫即红 /
+  leader·mixed 函数体不内联即红（守卫不在眼前 ⇒ 判据降级成「没人看它红」）；
+  守卫在**被调用的局部闭包**里也认（门控在**操作级**时的真实形态——`knowledge-flywheel` 即是）；
+- 单测 12 条（夹具级）+ 仓级门禁 + **门禁自身的牙齿自测**（三条反例必须被抓住）；
+- `docs/CONTROL_PLANE_LEADER.md`：补「真相源在代码」+ 三项补套说明。
+
+**变异验证（4 类，**看红在哪个点**）**：
+
+| 变异 | 结果 |
+|---|---|
+| A 删掉 `approval-sweep` 的 scope 声明 | 🔴 红「未声明作用域——加一行注释 `// scope:leader`」 |
+| B 把 `approval-sweep` 的 scope 改成 replica | 🔴 红「声明 scope:replica 但有 IsLeader 守卫——给每副本作业套门会制造空洞」 |
+| C 删掉 `event-prune` 的 leader 守卫 | 🔴 红「声明 scope:leader 但循环体内没有 IsLeader(...) 守卫」 |
+| D 删掉 `knowledge-flywheel` 的**闭包**里的守卫 | 🔴 红（同 C）——闭包路径也看得穿 |
+| 还原 | 🟢 绿 |
+
+**⚠️ 变异验证的又一次教训**：C 第一次跑**没有红**，差点被记成「门禁对该形态无牙齿」。
+真相是**替换串的缩进写错（3 tab vs 4 tab）⇒ 变异根本没生效**——
+**「没红」的第一嫌疑永远是「变异没打中」，不是「判据不存在」**（同 §8.25.4）。
+修法：变异脚本**断言替换真的发生**（`assert old in s`）再跑门禁。
+
+#### 8.26.4 门禁顺手挖出的三个真缺口（已补）
+
+复核 25 个循环的实现时，发现**三个扫全库却没套门**的循环（当时靠人工记得 ⇒ 就是复发）：
+
+| 循环 | 全局性依据 | 漏套的后果 | 本轮 |
+|---|---|---|---|
+| `alert-callback-sweep` | 待回推告警全库扫（`callback_url<>'' AND notified_at IS NULL`，**无实例谓词**） | 多副本各推一份 = **重复外部回调**（读-改-写竞态，两副本取到同一行） | ✅ 补门 |
+| `credential-oauth-sweep` | 凭证表全库；进程内 `oauthMu` 互斥**跨副本无效** | `refresh_token` 一次性 ⇒ 多副本各刷一份 = **一成一败** | ✅ 补门 |
+| `memory-page-sweep` | dirty 画像全库扫 + 每轮**真跑 LLM 生成** | 多副本各跑 = **重复烧 LLM 钱**（与 `eval-auto` 同族） | ✅ 补门 |
+
+补门是**行为面变更**（多副本下非 leader 不再跑这三项）；单副本不受影响——
+leader 门 fail-open（无存活候选时本副本自任 leader）。
+
+#### 8.26.5 本轮遗留
+
+1. **`P0-b` 租户过滤漏拼门禁**（§4.6）——下一批首选：把「跨租户越权」从「靠人记得」变成「漏了即红」。
+2. **`P2` 三条低成本门禁**（热重载锁内回调 / 迁移兼容矩阵 / runbook 命令可执行性）——建议打包一批，共享 AST 基础设施。
+3. **`P0` RLS** 与 **`P1` 在飞会话移交**——两个架构项，各自单独一批（都触碰核心路径，需单独复验窗口）。
+4. **`P3-b` 覆盖率**——按 §8.25.5 的推荐顺序逐包推进，**每批只做一个包，钉行为判定**。
+5. **并发会话在途面**：本轮期间在途 **52 个文件**（web 前端 + IDL + `internal/llm/*` +
+   `internal/search/*` + `scheduler/plan` + 多份 docs）；本轮**未触碰任何在途文件**——
+   只动了 `background.go`、`docs/CONTROL_PLANE_LEADER.md`、
+   `internal/tooling/leadercheck/*`、台账、`BATCHES.md`。

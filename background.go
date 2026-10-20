@@ -82,25 +82,31 @@ func (d *bgDeps) startAll(app *bootstrap.App) {
 	//     他副本事件、其编排的会话永不归档——是制造空洞，不是省资源）。
 	// 详见 docs/CONTROL_PLANE_LEADER.md（含逐项分类与台账订正）。
 	cpGate := d.controlPlaneGate()
+	// scope:replica — 自带 leader 判定（isLeader 注入 Dispatcher，本循环是每副本各起一个分派器）
 	app.GoBackground("dispatcher", func(context.Context) { d.dispatcher.Loop(d.obsCtx) })
 	// 自动化：定时任务消费（re-arm 后阻塞）+ 到期扫描兜底（补住预约丢失的一切窗口）。
 	// 两者多副本可并存：run (automation_id, fire_ts) 唯一约束裁定唯一 winner（spec §4.4）。
+	// scope:replica — 天然多副本安全：唯一约束 (automation_id, fire_ts) 裁定唯一 winner
 	app.GoBackground("automation-timer", func(ctx context.Context) {
 		if err := d.autoSvc.Run(ctx); err != nil && !errors.Is(err, context.Canceled) {
 			d.log.Errorf("自动化定时消费退出: %v", err)
 		}
 	})
 	// FR-11 对话式定时化建议 + FR-12 终态推送：同一订阅者双出口（均只认自动化会话）。
+	// scope:replica — 消费本副本 eventbus.Hub（进程内内存结构），他副本事件不归本副本
 	app.GoBackground("automation-watch", d.automationWatch)
 	// 工具身份违规 IM 推送（spec 2026-09-15-tool-identity-otel-guard-design P4）：
 	// 「声明 A 实得 B」即推群；url 未配置时 Notifier.send 内部空操作。
 	// 有损总线兜底（同 FR-11/12 通知兜底模式）：实时推送后落 identity_violation_notified
 	// 标记事件；周期扫描补推「无标记」的违规事件——丢帧/崩溃窗口不静默漏推。
+	// scope:replica — 幂等靠 identity_violation_notified 落库标记
 	app.GoBackground("identity-watch", d.identityWatch)
 	// 被动配对不变量监视（spec §P3 watchdog）：声明未执行/幽灵结果 → pairing_leak 告警事件
 	// （经 sched.Publish 走同一脱敏落库广播路径；只告警不裁决）。
 	pairWatch := watchdog.New(d.sched.Publish)
+	// scope:replica — 监视本副本 bus 上的配对不变量
 	app.GoBackground("pairing-watchdog", func(ctx context.Context) { pairWatch.Run(ctx, d.bus) })
+	// scope:replica — 天然多副本安全：到期扫描幂等靠 outcome_notified_at 标记
 	app.GoBackground("automation-sweep", func(ctx context.Context) {
 		loopTicker(ctx, time.Minute, func(ctx context.Context) {
 			d.autoSvc.SweepDue(ctx)
@@ -109,6 +115,7 @@ func (d *bgDeps) startAll(app *bootstrap.App) {
 			d.autoSvc.SweepUnnotifiedOutcomes(ctx, time.Now())
 		})
 	})
+	// scope:leader — 到期审批是全库的；多副本各跑一份 = 重复到期收敛 + 重复结果卡
 	app.GoBackground("approval-sweep", func(ctx context.Context) {
 		loopTicker(ctx, time.Second, func(ctx context.Context) {
 			if !cpGate.IsLeader(ctx) { // 全局作业：多副本各跑一份 = 重复到期收敛与结果卡
@@ -121,6 +128,7 @@ func (d *bgDeps) startAll(app *bootstrap.App) {
 	// 丢失面（send 失败仅日志不重试），审批人漏看时直到超时 deny 才有下一张卡。2min 一扫，
 	// 创建满 10min 仍未决的补推一次——每单至多两卡（创建实时 + 此处补推），已决策单只落
 	// 标记；url 未配置时 Notifier.send 内部空操作（与 identity-watch 兜底同构）。
+	// scope:replica — 幂等靠推送后的落库标记（at-least-once：宁可重推不可标记先行漏推）
 	app.GoBackground("approval-notify-sweep", func(ctx context.Context) {
 		loopTicker(ctx, 2*time.Minute, func(ctx context.Context) {
 			d.approvals.SweepUnnotifiedRequests(ctx, time.Now())
@@ -130,14 +138,26 @@ func (d *bgDeps) startAll(app *bootstrap.App) {
 	// 独立 goroutine（2026-10-03 A99 挖出死代码：原与 SweepExpired 同 fn 顺序双
 	// loopTicker——第一个无限循环永不返回，本 ticker 从未注册，回推 sweep 自上线
 	// 即失效；实时总线入口未接线时回推整体不可达）。
+	// scope:leader — 全库扫待回推告警；多副本各推一份 = 重复外部回调
 	app.GoBackground("alert-callback-sweep", func(ctx context.Context) {
-		loopTicker(ctx, time.Minute, func(ctx context.Context) { d.alerts.SweepCallbacks(ctx) })
+		loopTicker(ctx, time.Minute, func(ctx context.Context) {
+			if !cpGate.IsLeader(ctx) { // 全局作业：待回推告警是全库的（callback_url<>'' AND notified_at IS NULL），多副本各推一份 = 重复外部回调
+				return
+			}
+			d.alerts.SweepCallbacks(ctx)
+		})
 	})
 	// OAuth2 凭证到期续期 sweep（批次一百九十七 R8）：5min 一扫，expires_at 落入
 	// 10min 临近窗的启用实例 refresh_token 续期；失败恒事件留痕（到期审计）不静默。
 	if d.credSvc != nil {
+		// scope:leader — 凭证表是全库的；refresh_token 一次性 ⇒ 多副本各刷一份 = 一成一败
 		app.GoBackground("credential-oauth-sweep", func(ctx context.Context) {
-			loopTicker(ctx, 5*time.Minute, func(ctx context.Context) { d.credSvc.SweepOAuthRefresh(ctx) })
+			loopTicker(ctx, 5*time.Minute, func(ctx context.Context) {
+				if !cpGate.IsLeader(ctx) { // 全局作业：凭证表是全库的；refresh_token 一次性（进程内 oauthMu 互斥跨副本无效）⇒ 多副本各刷一份 = 一成一败
+					return
+				}
+				d.credSvc.SweepOAuthRefresh(ctx)
+			})
 		})
 	}
 	// 患者画像 dirty 自动重生成 sweep（批次二百二十）：conf 闸缺省关（烧 LLM 钱的面
@@ -153,8 +173,12 @@ func (d *bgDeps) startAll(app *bootstrap.App) {
 			maxPerRound = 3
 		}
 		d.log.Warnf("memory.subject_page_auto_refresh 已开启：每 %d 分钟扫置脏画像重生成（每轮至多 %d 张，真实 LLM 面）", interval, maxPerRound)
+		// scope:leader — dirty 画像是全库的且每轮真跑 LLM；多副本各跑 = 重复烧钱
 		app.GoBackground("memory-page-sweep", func(ctx context.Context) {
 			loopTicker(ctx, time.Duration(interval)*time.Minute, func(ctx context.Context) {
+				if !cpGate.IsLeader(ctx) { // 全局作业且**烧 LLM 钱**——dirty 画像是全库的，多副本各跑一份 = 重复生成重复付费
+					return
+				}
 				if n := d.memory.SweepStalePages(ctx, maxPerRound); n > 0 {
 					d.log.Infof("画像自动重生成完成: %d 张", n)
 				}
@@ -165,6 +189,7 @@ func (d *bgDeps) startAll(app *bootstrap.App) {
 	// 发起一轮真实 LLM 评测（逐案回放+路由自动判分，bq_eval_run 留痕带时间戳=趋势源）。
 	// 上轮未完跳过不重叠（ListRuns 预检 + StartRun 内 TryLock 双保险）；enabled 缺省关。
 	if d.cfg.EvalAuto.Enabled && d.evalSvc != nil {
+		// scope:leader — 评测对象是配置案例集；多副本各跑一份 = 重复烧 LLM 配额
 		app.GoBackground("eval-auto", func(ctx context.Context) {
 			loopTicker(ctx, d.cfg.EvalAuto.Interval.Std(), func(ctx context.Context) {
 				if !cpGate.IsLeader(ctx) { // 全局作业且**烧 LLM 钱**——多副本各跑一份=重复花费
@@ -196,6 +221,7 @@ func (d *bgDeps) startAll(app *bootstrap.App) {
 	}
 	// 跨副本取消监视（P2-1）：轮询 bq_event 的取消控制事件命中本副本句柄——Cancel API
 	// 在执行副本信号未命中时发布（202 受理），秒级异步生效；回放对非运行会话 no-op。
+	// scope:replica — 只命中本副本的取消句柄（Cancel API 在执行副本信号未命中时发布）
 	app.GoBackground("cancel-watcher", func(ctx context.Context) {
 		d.sched.WatchCancelRequests(ctx, time.Second)
 	})
@@ -206,6 +232,7 @@ func (d *bgDeps) startAll(app *bootstrap.App) {
 		if retention == 0 {
 			retention = 30
 		}
+		// scope:leader — 事件保留清扫是全库范围的
 		app.GoBackground("event-prune", func(ctx context.Context) {
 			loopTicker(ctx, 10*time.Minute, func(ctx context.Context) {
 				if !cpGate.IsLeader(ctx) { // 全局作业：事件保留清扫是全库范围的
@@ -228,6 +255,7 @@ func (d *bgDeps) startAll(app *bootstrap.App) {
 			if poll <= 0 {
 				poll = 10 * time.Second
 			}
+			// scope:leader — SIEM 外发游标是全局的
 			app.GoBackground("audit-forward", func(ctx context.Context) {
 				loopTicker(ctx, poll, func(ctx context.Context) {
 					if !cpGate.IsLeader(ctx) { // 全局作业：SIEM 外发游标是全局的
@@ -240,6 +268,7 @@ func (d *bgDeps) startAll(app *bootstrap.App) {
 			})
 		}
 		if ret := d.audit.RetentionDays(); ret > 0 {
+			// scope:leader — 审计保留期清扫是全库范围的
 			app.GoBackground("audit-prune", func(ctx context.Context) {
 				loopTicker(ctx, 6*time.Hour, func(ctx context.Context) {
 					if !cpGate.IsLeader(ctx) { // 全局作业：审计保留期清扫是全库范围的
@@ -255,6 +284,7 @@ func (d *bgDeps) startAll(app *bootstrap.App) {
 	// 本副本实时帧由 pub 直投（零延迟），重复帧被 SSE 游标（ev.ID<=after）幂等吸收。
 	// SSE 连接自此不再各自轮询 DB——连接成本随活跃会话数而非开着的标签页数增长。
 	if d.hub != nil {
+		// scope:replica — 每副本的 SSE 补灌桥（Hub 是进程内内存结构）；套门会让非 leader 副本收不到他副本事件——制造空洞
 		app.GoBackground("event-tail", func(ctx context.Context) {
 			var lastID uint64
 			inited := false
@@ -289,6 +319,7 @@ func (d *bgDeps) startAll(app *bootstrap.App) {
 	// 以此判定他副本存活（心跳新鲜名下 running 会话免检，租约过期快速回收）。启动即拍
 	// 一拍（loopTicker 先等后拍）——重启副本尽快重建租约。读侧阈值与间隔的耦合关系见
 	// scheduler.LeaseTTL 注释。
+	// scope:replica — 本副本存活租约，每副本各打自己的
 	app.GoBackground("instance-heartbeat", func(ctx context.Context) {
 		instanceID := d.sched.Deps().InstanceID
 		beat := func(ctx context.Context) {
@@ -303,6 +334,7 @@ func (d *bgDeps) startAll(app *bootstrap.App) {
 	// 启动」的孤儿会话——上一具进程尸体的在途轮不再等 recover_stall 事件静默（缺省 10m）
 	// 才定性，发版重启后注入立即可续跑（sess-1010 排队死锁根治面）。失败只告警不阻断
 	// 启动：常规恢复循环仍按既有路径兜底。
+	// scope:replica — 只回收本副本名下 + running + 最后事件早于进程启动的孤儿
 	app.GoBackground("boot-reconcile", func(ctx context.Context) {
 		if err := d.sched.RecoverBootOrphans(ctx); err != nil {
 			d.log.Warnf("启动孤儿对账失败（回落常规恢复循环）: %v", err)
@@ -311,6 +343,7 @@ func (d *bgDeps) startAll(app *bootstrap.App) {
 	// 中断恢复（实弹缺口）：①approved 未核销的单据重入执行尾段；②running 搁浅（编排进程
 	// 死于执行中，重启后无人认领）按心跳租约/事件静默超阈收敛 failed——deny by default，
 	// 不自动重跑。条件迁移防多副本双跑；执行中被打断（token 已核销）的不自动重跑。
+	// scope:replica — 认领走条件迁移（WaitingApproval→Running），多副本/重入安全
 	app.GoBackground("approval-recovery", func(ctx context.Context) {
 		loopTicker(ctx, 15*time.Second, func(ctx context.Context) {
 			if err := d.sched.RecoverApproved(ctx); err != nil {
@@ -339,9 +372,11 @@ func (d *bgDeps) startAll(app *bootstrap.App) {
 	// NATS 外发（可选）：bq_event 的实时镜像已由发布点同步落库，这里只订阅总线转发——
 	// 事件 ID 即 bq_event 自增主键，外部订阅者的顺序与回放一致。
 	if d.nc != nil {
+		// scope:replica — 订阅本副本 bus 转发（外部订阅者按事件 ID 排序）
 		app.GoBackground("nats-mirror", d.natsMirror)
 	}
 	// E2 指标采集：事件订阅驱动（会话终态/审批生命周期），引擎零侵入。
+	// scope:replica — 事件订阅驱动，消费本副本 bus
 	app.GoBackground("metrics-writer", d.metricsWriter)
 }
 
@@ -511,6 +546,7 @@ func (d *bgDeps) startKnowledgeFlywheel(app *bootstrap.App) {
 		}
 		rescan(n, files)
 	}
+	// scope:mixed — 事件半边=消费本副本 bus（不套门）；兜底扫描半边=扫全库 succeeded 会话（套门）
 	app.GoBackground("knowledge-flywheel", func(ctx context.Context) {
 		consumeBusWithTicker(ctx, d.bus, 5*time.Minute, true,
 			func(ctx context.Context, ev eventbus.Event) {
@@ -598,6 +634,7 @@ func (g *knowledgeGroupGate) loadDirLocked(dir string) {
 // 纯规则晋升（service.Distill 单源；mock 模式内部自跳过）。失败只记日志——蒸馏
 // 是增益面，绝不影响归档/通知主链路。
 func (d *bgDeps) startMemoryDistill(app *bootstrap.App) {
+	// scope:replica — 消费本副本 bus 的会话终态事件
 	app.GoBackground("memory-distill", func(ctx context.Context) {
 		consumeBus(ctx, d.bus, func(ctx context.Context, ev eventbus.Event) {
 			if ev.Type != eventbus.EventSessionFinished {
@@ -765,6 +802,7 @@ func consumeBusWithTicker(ctx context.Context, bus *eventbus.Bus, interval time.
 // startSessionTitle 会话标题自动生成（批次二百九十七，dsh session-title provider 对标）：
 // succeeded 终稿 → TitleSvc.Generate（异步 best-effort；mock/预算耗尽/用户改名自跳过）。
 func (d *bgDeps) startSessionTitle(app *bootstrap.App) {
+	// scope:replica — 消费本副本 bus 的会话终态事件
 	app.GoBackground("session-title", func(ctx context.Context) {
 		consumeBus(ctx, d.bus, func(ctx context.Context, ev eventbus.Event) {
 			if ev.Type != eventbus.EventSessionFinished {

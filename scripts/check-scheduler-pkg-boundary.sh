@@ -52,9 +52,17 @@ for dir in "$PKG_DIR"/*/; do
 done
 
 # 契约包必须是 leaf：不得 import 任何兄弟子包（跨簇能力面只在契约包声明）。
+#
+# 例外（2026-10-21 实弹，批次三百七十三）：契约包的**外部测试包**
+# （package contract_test）import 契约包自身是 Go 合法形态——测被测包就得 import 它。
+# 原判据把「恰好自引用」也算成「import 兄弟子包」⇒ **假红**（假红是门禁头号死法：
+# 团队会开始绕它，绕过的门禁等于没有门禁）。仓内先例：scheduler/intent 的 4 个
+# 外部测试包同样 import 自身（第一条判据对根包已有同款说明，见本文件头部）。
+# 豁免**精确到恰好自引用**（`.../scheduler/contract"`）：兄弟子包与子子包仍受检。
 CONTRACT_DIR="$PKG_DIR/contract"
 if [ -d "$CONTRACT_DIR" ]; then
-  hits="$(grep -rnE "\"${ROOT_IMPORT}/[a-z]+(/|\")" "$CONTRACT_DIR" --include='*.go' 2>/dev/null)"
+  hits="$(grep -rnE "\"${ROOT_IMPORT}/[a-z]+(/|\")" "$CONTRACT_DIR" --include='*.go' 2>/dev/null \
+    | grep -vE "\"${ROOT_IMPORT}/contract\"")"
   if [ -n "$hits" ]; then
     while IFS= read -r line; do
       echo "scheduler-pkg-check: 契约包必须是 leaf（不得 import 兄弟子包）: $line" >&2

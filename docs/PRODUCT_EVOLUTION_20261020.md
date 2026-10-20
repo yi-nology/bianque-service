@@ -386,7 +386,8 @@ B 延后到有真实第三方作者再启动；A 不做。**
 | **P2-b** | **迁移兼容矩阵门禁**：禁 `DROP COLUMN` / `ALTER … TYPE` / `ADD COLUMN … NOT NULL` 无默认 | 门禁 | 0.5–1 d | 防「升级炸库」；白名单式实现即可，判据明确 ⇒ ✅ **已落（§8.28，与 P2/P2-c 同批共用一套 AST 基础设施）** |
 | **P2-c** | **Runbook 命令可执行性门禁**：文档里的 `bianque <subcmd>` 必须在 `main.go` 已注册 | 门禁 | 0.5 d | 防 runbook 教用户敲不存在的命令（§8.16 已证「文档端点门禁无牙」的教训延伸）⇒ ✅ **已落（§8.28）**：判据面收窄为「用户照着敲的文档」，注册集从代码解析（单源） |
 | **P3** | **SQLite→PG 形态切换工具**（§3.1 #3） | 工具 | 3–5 d | 升 cluster 的必经之路；当前只能手工导，漏字段/漏附件/漏向量无法发现 |
-| **P3-b** | **`cover-gate` 覆盖率回归**（§8.25.5）：需 **+373** 条覆盖语句 | 债务 | 多批次 | CI 当前红；**只能靠真测试补**——改阈值/改分母是掩盖（实测捷径存在，明确不走） |
+| **P3-b** | **`cover-gate` 覆盖率回归**（§8.25.5）：原需 **+373** 条覆盖语句 | 债务 | 多批次 | CI 当前红；**只能靠真测试补**——改阈值/改分母是掩盖（实测捷径存在，明确不走）⇒ ✅ **第一批已落（§8.29）：`scheduler/contract` 0→100% + `scheduler/recovery` 0→99.2%，`internal/` 57.54%→58.64%，`cover-gate` 由红转绿**；余量（`scheduler/plan` 248 / `queue` 116 / `e2etool/fakeoidc`+`fakeidp` 109 …）按 §8.25.5 顺序继续铺 |
+| **P3-c** | **`FinalizeSession` 终报写入未入 CAS**（§8.29.6，已探针复核）——条件迁移**零行**（调用方判「他方已处理」）时，**终报仍被无条件覆写** | 缺陷 | 0.5–1 d | 多副本竞态下 loser 覆写 winner 的终报；`finishSessionFailed`（failed 报告）与 `finishRecoveredSession`（succeeded 报告）撞车 ⇒ 可能留下「**status=succeeded 但终报写着「## 会话失败」**」的不一致态。修法：终报写入并入 `from` 条件的同一条 UPDATE，或零行时回滚报告写入。**改的是 repo 层终态写语义（全仓收尾路径都走它）⇒ 须单独复验窗口** |
 | **外部** | §4.4 #20–#24（成本实测 / 影子计费 / 交付证据 / license 机制 / 客户工单基线） | 商务 | — | **需要外部条件**（MaaS 订阅、资质、客户现场），仓内无法闭环 ⇒ 与代码批次解耦推进 |
 
 **批次建议（按「成本 / 牙齿 / 落点」排序，一批只做一件）**：
@@ -397,6 +398,9 @@ B 延后到有真实第三方作者再启动；A 不做。**
 4. **之后**：**P0**（RLS）与 **P1**（移交）两个架构项，各自单独一批（都触碰核心路径，需单独复验窗口）；
 5. **并行铺**：**P3-b** 覆盖率按 §8.25.5 的推荐顺序逐包推进（`scheduler/contract` → `scheduler/recovery` → `e2etool/fakeoidc`+`fakeidp` → `scheduler/queue`/`publish` → flow 节点执行器）——
    **每批只做一个包，钉行为判定（panic 收敛 / 取消原因分流 / 孤儿回收判据），不写空断言凑数**。
+   ⇒ ~~`scheduler/contract`~~ ✅ **已落（§8.29，0%→100%）**、~~`scheduler/recovery`~~ ✅ **已落（§8.29，0%→99.2%）**：
+   **两包合计 +316 条覆盖语句 ⇒ `internal/` 57.54%→58.64%，`cover-gate` 转绿**；
+   下一批建议 **`scheduler/plan`**（248 条，仍整包 0%）或 `e2etool/fakeoidc`+`fakeidp`（109 条，假 IdP 夹具——AGENTS.md 已记「绑定失败被吞→空错误串假红」的在案缺陷）。
 
 > **本节与 §8.x 进展段的关系**：§8 是**追加型历史**（段号连续，门禁 `scripts/check-ledger-sections.sh` 校验），
 > 不可删；本节（§3/§4/§5/§6）是**当前真相**，每轮据实重排。
@@ -3316,6 +3320,18 @@ Makefile 当初改成 `git ls-files` 驱动是为**本地**有离线缓存目录
 （假 IdP 夹具——AGENTS.md 已记「绑定失败被吞→空错误串假红」的在案缺陷）→
 `scheduler/queue`/`publish` → flow 的节点执行器。
 
+**【2026-10-21 04:20 复测 · 当前真相（承 §8.29）】** 上述前两包已补完：
+`scheduler/contract` **0%→100%**（69 条）、`scheduler/recovery` **0%→99.2%**（243/245），
+`internal/` 口径 **57.54%（16559/28776）→ 58.64%（16875/28776）**（**+316 条，分母未变**），
+**`cover-gate` 由红转绿**（`internal 覆盖率: 58.7% (门槛 58%)`）。
+剩余整包 0% 大户（按未覆盖语句数）：`scheduler/plan` 248、`scheduler/queue` 116、
+`tooling/deploy` 82、`e2etool/mcpcall` 74、`e2etool/fakeoidc` 58、`e2etool/fakeidp` 51、
+`scheduler/publish` 41、`tooling/archcheck` 35。**下一批建议 `scheduler/plan`**（248 条，
+仍是整包 0% 且是治理闭环核心路径）；`e2etool/fakeoidc`+`fakeidp`（109 条）紧随其后
+（假 IdP 夹具，AGENTS.md 在案的「绑定失败被吞→空错误串假红」）。
+⚠️ **余量提示**：58.64% 距门槛 58% 只有 **0.64pp（≈184 条语句）** 的余量——
+并发会话往 `internal/` 加新代码会**同时抬高分母** ⇒ 余量会被吃掉；**继续铺包不是可选项**。
+
 #### 8.25.6 本轮遗留
 
 1. **`retry.DoValue` 接入**：上游 `oekit/concurrency v0.18.0` 已有，但本仓对应物
@@ -3630,3 +3646,174 @@ build 失败 ⇒ 门禁根本没执行）。**「复现失败」的第一嫌疑�
    `internal/tooling/guardcheck/*`、`internal/tooling/tooling.go`、`Makefile`、
    `internal/service/{expert,inventory,settings}/*`、`internal/repo/migrate.go`、
    台账、`BATCHES.md`。
+
+### 8.29 本轮（2026-10-21 03:39–04:30）：**P3-b 覆盖率补齐第一批**（§4.6 P3-b）——`cover-gate` 由红转绿（`internal/` 57.54% → 58.64%）
+
+#### 8.29.1 缺口量化与选包：**不作弊**的三条纪律先立后写
+
+**基线实测**（`go test ./internal/... -coverprofile` 逐块统计，非 `go tool cover` 的四舍五入）：
+
+| 判据 | 实测 |
+|---|---|
+| 全 `internal/` 口径 | **28776 条语句，已覆盖 16559 ⇒ 57.54%** |
+| 门槛 | `COV_MIN := 58`（Makefile 单源；CI 已改调 `make cover-gate`，承 §8.25.5） |
+| **过线还差** | **+131 条**（不是 +373——§8.25.5 的 +373 是 2026-10-20 当时分母 27905 下的数） |
+| 本批可用供给 | `scheduler/contract` 69 条 + `scheduler/recovery` 245 条 = **314 条 > 131** |
+
+**三条纪律（明写不做，且本批一条都没破）**：
+① **不改 `COV_MIN`**（把 58 调到 57 让它绿 = 为凑数改阈值）；
+② **不改分母**（§8.25.5 已实测的捷径：只排 `internal/tooling/` 即 58.49% 变绿 = **掩盖真回归**；
+本批**分母实测未变**：28776 → 28776）；
+③ **不写空断言凑数**——每条用例钉一段行为判定（返回值语义 / 分支选择 / 文案契约 / 状态投影 /
+事件载荷），生产代码改错即变红。
+
+**选包依据**：按 §8.25.5 的推荐顺序（纯逻辑 + 判定面价值优先，非按缺口大小凑数）取前两包，
+**两包都是整包 0%**（contract 69 条、recovery 245 条）——覆盖从 0 起步的包，
+**每一条新语句都直接进分母的分子**，不存在「包内其它测试互相稀释」的水分。
+
+#### 8.29.2 `scheduler/contract`：0% → **100%**（69 条，18 个用例）
+
+契约面是 scheduler 拆 14 簇时的**唯一跨包边界**（破环点）：判据面全是纯函数/纯值，
+零 IO 零并发——最该被钉住，也最容易被「顺手重构」改坏。**18 个用例逐条钉的行为**：
+
+| 面 | 用例 | 钉住的行为 |
+|---|---|---|
+| 模式归一 | `TestSessionConvModeNormalizesUnknownToAuto` | 已知模式透传；**空值与未知值都回落 auto**（未知值若原样透传，脏值会流到模型提示面） |
+| 模式提醒 | `TestConversationModeReminderDeclaresOnlyConcreteModes` | auto/空/未知**不声明**（分诊流上下文已足够）；四种具体模式各自声明、**文案互不相同**（相同文案 = 模式分诊语义失效）；防伪包裹**只允许一个** `system-reminder` 标签 |
+| 轨道判定 | `TestDecisionTrackClassifiesFinalLanding` | 按**最终落点**分轨（`payload` 装配处已覆写 target）：generalist/self/websearch/空 ⇒ 通用轨；其余 ⇒ 确定性轨 |
+| 决策树 | `TestDemoteClarifyWinnersClearsEveryWinner` | winner 全清（渲染契约要求**恰一个** winner）；**只动 `Winner`**，层/命中/指向原样保留（前端下钻依赖）；空 trace 不 panic |
+| 槽位投影 | `TestSlotsPlanTrueDistinguishesAbsentFromFalse` | **缺席 ≠ 否定**（除非值 `"false"`）；task 槽位不得污染 plan 投影 |
+| 槽位投影 | `TestSlotsTaskNatureReadsTaskSlotOnly` | 只读 task 槽位；缺席 ⇒ 空串 |
+| 槽位写入 | `TestWithSlotLazilyInitializesAndOverwrites` | nil map 惰性初始化；同键覆盖；异键并存不丢旧槽 |
+| 链运行态 | `TestChainRunStateNextSeqIsSingleCounter` | 序号自增是链内单源：返回值与 `Seq` 字段一致 |
+| 链运行态 | `TestChainRunStateAppendKeepsHistoryAndLast` | 追加**非覆盖**（历史产出留存）+ `Last` 指向最新一份 |
+| 环节选项 | `TestStepOptsBuildersSetOnlyTheirOwnField` | 三个 `StepOpt` 互不覆盖（各自只写自己那个字段） |
+| ctx 脱钩 | `TestDetachTurnCtxCutsCancellationButKeepsValues` | **取消传播切断但值保留**（值保留=取证前提；切断传播=编排 ctx 已死时终态写入不被连坐） |
+| ctx 脱钩 | `TestDetachTurnCtxNegativeBudgetKeepsParentCoupling` | budget<0 = 未脱钩（存量语义）：父取消仍连坐 |
+| 写句柄 | `TestDetachedCtxIsIndependentBoundedContext` | 有超时上限（5s 内）、独立于编排 ctx、`cancel` 生效 |
+| 审批映射 | `TestApprovalToStepMapsTerminalStatus` | 四种终态各有归属；**未知/空一律 failed**（兜底方向是失败而非「停在等待」——否则环节行永久滞留 running） |
+| 工具名 | `TestExecutorShortNameStripsPath` | 去路径前缀；无路径原样 |
+| 引导卡 | `TestGuideTitlesProjectsTypeTitles` | nil 卡 ⇒ nil；候选类型 ⇒ 标题列表；无候选 ⇒ 空 |
+| 调度上下文 | `TestDispatchContextNoteProjectsDecisionFacts` | 目标优先级（**集群 > 主机 > 本机**，两者同存时集群优先）；槽位投影带来源；**无槽位不出空行**；**空值槽位不出类型行**；方案意图投影；**禁复述纪律头恒在** |
+| 耗时预算 | `TestExecTimeoutReadsRunnerBudget` | 有 runner 读工具超时档；无 runner 归 0（不限） |
+
+#### 8.29.3 `scheduler/recovery`：0% → **99.2%**（245 条，40 个用例）
+
+恢复面是**并发 + DB 双判定面**（协作取消注册表 / panic 就地收敛 / 审批中断恢复 /
+running 搁浅回收 / 启动孤儿对账）。**用内部测试包（`package recovery`）直接调未导出方法**——
+`resumeApproved` 在生产里是 `go` 异步路由，直接调它才能把「迁移零行 / 快照解析失败 /
+plan 模式不执行 / 凭据不可用 / 四种 cause 分流」这些分支**确定性地**钉住。
+
+| 组 | 覆盖的行为（摘要） |
+|---|---|
+| 取消注册表 | 未注册 ⇒ `Cancel` 返 false；注册后计数 1；cause=`ErrUserCancelled`；cleanup 后计数回 0；`CancelCause` 透传自定义 cause；批量取消**不清注册表**；`Turns` 门面透传 |
+| panic 收敛 | panic 展开 ⇒ 会话 failed + 终报逐字含「编排内部错误(panic)」+ turn_ended(error, `closed_by=panic`)+ session_finished(error)；**非 panic 展开调用 = 纯 no-op**（状态/终报/事件三者皆不变） |
+| 审批中断恢复 | expired/rejected/cancelled 三态表驱动 ⇒ deny by default 收敛为 failed（终报含文案 + 环节迁到对应终态）；**四个跳过分支**（pending / 30s 宽限期内 / token 已核销 / 审批单缺失）；approved+token 未核销 ⇒ 异步重入落 succeeded |
+| 批准重入 | 认领零行 ⇒ 直接 return（不发事件、不触达执行面）；快照解析失败 ⇒ failed（且**钉住补账先于解析**）；**plan 模式 ⇒ `FinalizePlanOnly` 1 次且 `ExecuteAndVerify` 0 次**；凭据不可用 ⇒ failed；执行成功 ⇒ succeeded + `final_report_json` 非空；**cause=ErrUserCancelled ⇒ `FinalizeCancelled`**；cause=ErrSteered ⇒ `FinalizeSteered`；**停机（ctx 取消）⇒ 不落终态、会话仍 running**；其余错误 ⇒ failed |
+| 搁浅回收 | 本副本静默超阈 ⇒ 回收（含**悬挂 running 环节结算为 failed** + **排队输入结算为 discarded/session_resumed**）；近期有事件 ⇒ 跳过；`RecoverStall` 覆盖生效；`LeaseTTL` 覆盖/负值回落；心跳新鲜 ⇒ 免检；心跳过期 ⇒ `closed_by=recovery:dead-lease`；**无心跳行 ⇒ 回落事件静默 + `closed_by=recovery:dead-owner`**；心跳面/事件面不可读 ⇒ 降级或跳过（**不误收**） |
+| 启动孤儿对账 | `RecoverBootGrace<0` ⇒ no-op；**零锚点 ⇒ no-op**（防零锚点误收全量）；早于锚点 ⇒ 回收（`closed_by=boot-reconcile`）；晚于锚点 ⇒ 跳过；他副本 owner ⇒ 跳过 |
+| 错误传播 | 三条扫描路径在列表读失败时**返回 error**（不静默吞）；环节表不可读 ⇒ 只留痕不炸；终态落库失败 ⇒ 留痕仍发 turn_ended |
+
+**剩余 2 条未覆盖分支（及为什么钉不到）**：`RecoverApproved` deny 路径的「他方已处理
+`continue`」（需在列表扫描与条件迁移之间造竞态，生产代码无 hook ⇒ 不改生产代码则无法
+确定性触发）；`finishRecoveredSession` 的 JSON 序列化失败分支（`protocol.Report` 无不可
+序列化字段 ⇒ 该错误不可构造，属防御性死代码）。
+
+#### 8.29.4 ⚠️ 途中撞见的**门禁假红**：契约包的**外部测试包**被判「import 兄弟子包」
+
+契约面测试首版写成外部测试包（`package contract_test` + import 契约包——Go 测被测包的
+标准形态），**两处门禁同时红**：
+
+| 门禁 | 判据 | 为什么误判 |
+|---|---|---|
+| `scripts/check-scheduler-pkg-boundary.sh` 的 leaf 判据 | `".../scheduler/[a-z]+(/\|")"` | 把「**恰好自引用**」也算成「import 兄弟子包」——而外部测试包 import 被测包是 Go 合法形态 |
+| **上游 `agent-harness/archcheck`** 的 `scheduler-contract-leaf` | 同款正则 + `ignore_test: false` | 同上；**上游在别的仓，本轮改不了** |
+
+**处置（选的是「不改判据」，不是「放宽判据」）**：改用仓内**主导惯例**——
+scheduler 子包的测试文件里 **44 个是内部测试包**（flow 13 / clarify 8 / verify 4 / intent 3 …
+vs 外部 5 个），外部形态只占少数 ⇒ 契约面测试改 `package contract`（内部测试包），
+**契约包不再 import 自身 ⇒ 两处门禁都不必放宽**。
+**顺带**把 shell 门禁的 leaf 判据**精确修好**（豁免「恰好自引用」`".../scheduler/contract"`，
+兄弟子包与子子包仍受检），并做**门禁变异验证**：注入兄弟子包 import ⇒ 红在 leaf 判据、
+还原 ⇒ 复绿 ⇒ **豁免没有放宽真违规**（上游 archcheck 那条规则仍是无豁免的更严后盾）。
+**教训**：同一盲点**两处都有**——「修一处」不等于「问题消失」；判据面要**全仓扫一遍**
+才知道有几个门禁在说同一件事。
+
+#### 8.29.5 变异验证：**12/12 红在预期用例**（含一次「红在别处」的排查）
+
+契约面 12 处语义变异逐一注入 → 跑测试 → **看红在哪个点** → 还原（脚本断言替换真的发生）：
+
+| 变异 | 预期变红的用例 | 结果 |
+|---|---|---|
+| 模式归一 default 改为原样透传 | `TestSessionConvModeNormalizesUnknownToAuto` | ✅ 红 |
+| 探索模式提醒文案改成与快速模式相同 | `TestConversationModeReminderDeclaresOnlyConcreteModes` | ✅ 红 |
+| 通用轨漏掉 generalist 落点 | `TestDecisionTrackClassifiesFinalLanding` | ✅ 红 |
+| winner 降级改成空操作 | `TestDemoteClarifyWinnersClearsEveryWinner` | ✅ 红 |
+| `PlanTrue` 判据改成「值非空」 | `TestSlotsPlanTrueDistinguishesAbsentFromFalse` | ✅ 红 |
+| `TaskNature` 改读 plan 槽位 | `TestSlotsTaskNatureReadsTaskSlotOnly` | ✅ 红 |
+| 轮 ctx 脱钩改成 `budget=-1`（恒不脱钩） | `TestDetachTurnCtxCutsCancellationButKeepsValues` | ✅ 红 |
+| 审批映射 default 改成 approved | `TestApprovalToStepMapsTerminalStatus` | ✅ 红 |
+| 执行器短名不再去路径前缀 | `TestExecutorShortNameStripsPath` | ✅ 红 |
+| 引导卡 nil 返回空切片 | `TestGuideTitlesProjectsTypeTitles` | ✅ 红 |
+| 调度上下文不再挡空值槽位 | `TestDispatchContextNoteProjectsDecisionFacts` | ✅ 红 |
+| 无 runner 时超时预算改成 30s | `TestExecTimeoutReadsRunnerBudget` | ✅ 红 |
+
+⚠️ **首版有一处「红但没红在预期用例」**：把 `DetachTurnCtx` 改成 `return ctx` ⇒ 测试红了，
+但输出里没有预期用例名 ⇒ 真相是**编译器先拦了**（`hdrain` 导入随之失用 ⇒ build 失败 ⇒
+门禁/用例根本没执行）。**改变异形态**（改成 `hdrain.DetachCtx(ctx, -1)`——同样改变语义
+但保留导入）后，红点落回预期用例。
+**这与批次三百七十一「复现失败的第一嫌疑是『另一道门先拦了』」同族**：
+**「红了」不等于「红在你要的那个点上」**，必须看红点。
+
+#### 8.29.6 🐛 途中抓到的**生产缺陷**（已亲自复核，**本轮未修**）：`FinalizeSession` 零行迁移**仍覆写终报**
+
+子代理在写恢复面测试时报告了一处可疑语义，**本轮按纪律实跑复核**（不据报告改代码）：
+
+```go
+// internal/repo/repo_session.go:99 FinalizeSession
+db.Transaction(func(tx) error {
+    updateFinalColumns(tx, sessionID, report, reportJSON)   // ← 终报写入**无条件**
+    q := tx.Where("session_id = ?", sessionID)
+    if from != "" { q = q.Where("status = ?", from) }         // ← 状态迁移**有条件**
+    ok = q.Update("status", to).RowsAffected > 0             //   零行 = 他方已处理
+    return nil                                                // ← 事务照样提交
+})
+```
+
+**探针实测**（临时探针跑完即清理）：先以 winner 路径收敛（failed + 「WINNER 文案」），
+再以 `from="running"` 调用（条件迁移必然零行）⇒ **`ok=false`（调用方据此判定「他方已处理」
+并放弃后续动作），但 `final_report` 已被 LOSER 文案覆写**（`status` 仍是 `failed`）。
+
+**为什么是真缺陷**：调用方普遍把「条件迁移零行」当 **CAS** 用
+（`reclaimInterrupted` 判 `!ok` ⇒ 「他方已处理」⇒ 不发事件、不改状态），
+**但终报写不在这个 CAS 里** ⇒ **loser 覆写 winner 的终报**。
+`reclaimInterrupted` 两侧文案近乎相同（影响轻微）；真正有风险的是
+`finishSessionFailed`（failed 报告）与 `finishRecoveredSession`（succeeded 报告）撞车
+⇒ 可能留下「**status=succeeded 但终报写着「## 会话失败」**」的不一致态。
+**建议修法**（**未实施**，属独立批次）：把终报写入并入 `from` 条件（同一条 UPDATE 的
+`WHERE status = from`），或让 `FinalizeSession` 在零行时回滚报告写入。
+**本轮不动它的理由**：改的是 repo 层的终态写语义（**全仓所有收尾路径都走它**），
+需要单独的复验窗口与跨副本场景验证 ⇒ 登记为独立批次（§4.6 新增行），不塞进覆盖率批次。
+
+#### 8.29.7 复验与本轮遗留
+
+**复验（全绿）**：`go build ./...` ✅、`go test ./...` ✅（全仓无 FAIL）、
+`make cover-gate` ✅ **「internal 覆盖率: 58.7% (门槛 58%)」**、`make fmt-check`/`vet`/`lint`/
+`architecture-check`/`pack-lint`/`tenant-check`/`guard-check`/`tools-test`/`probe-check`/
+`alert-metrics-check`/`scheduler-pkg-check`/`api-body-types-check`/`ledger-sections-check`/
+`makefile-refs-check`/`doctor-env-check`/`config-ref-check`/`config-check` 全 ✅。
+**18 项门禁由 17 绿 1 红 ⇒ 18 绿**（唯一红项是登记在案的 `cover-gate`，本轮转绿）。
+
+**本轮遗留**：
+
+1. **`FinalizeSession` 零行仍覆写终报**（§8.29.6，已复核）——**独立批次**：
+   改 repo 层终态写语义，须单独复验窗口。
+2. **覆盖率余量只有 0.64pp（≈184 条语句）**：并发会话往 `internal/` 加代码会同时抬高分母
+   ⇒ 门禁可能**再次转红**；**继续铺包不是可选项**。下一批建议 `scheduler/plan`（248 条，
+   仍整包 0%），其后 `e2etool/fakeoidc`+`fakeidp`（109 条，假 IdP 夹具）。
+3. **`scheduler/recovery` 剩 2 条分支钉不到**（§8.29.3）：都因「生产代码无 hook /
+   错误不可构造」⇒ 需要**可注入的竞态缝**才能确定性覆盖（属生产代码可测性改造，独立批次）。
+4. **并发在途面 52 个文件未触碰**：本轮只动了 `internal/engine/scheduler/contract/contract_test.go`、
+   `internal/engine/scheduler/recovery/recovery_test.go`、`scripts/check-scheduler-pkg-boundary.sh`、
+   台账、`BATCHES.md`；`internal/engine/scheduler/plan/plan.go`、`internal/llm/*`、
+   `internal/search/*`、`web/*`、`idl/*` 等在途文件一律未动。

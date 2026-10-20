@@ -1,7 +1,7 @@
 package contract
 
 import (
-	"gorm.io/gorm"
+	"github.com/yi-nology/agent-harness/protocol"
 )
 
 // 跨簇共享的**读数/结果载体**（不进接口、但跨包传递的类型）。
@@ -23,17 +23,6 @@ type PressureSnapshot struct {
 	Source string
 }
 
-// PressureMonitor 压力计窄接口（编排面消费：窗口读数 + 上下文压力事件）。
-//
-// 为什么是接口而不是直接用 pressure 包的具体类型：压力面是独立簇，编排面只该问
-// 「这一轮的窗口压力多大」「要不要发上下文压力告警」这两个问题。
-type PressureMonitor interface {
-	// MeasurePressure 估算本轮窗口压力（锚定真值 + 启发式取大）。
-	MeasurePressure(db *gorm.DB, sessionID string, segs map[string]int, routeWindow int) PressureSnapshot
-	// PubContextPressure 发布上下文压力事件（窗口占比过高的告警面）。
-	PubContextPressure(sessionID, caseID string, stepID *uint64, agent string, p PressureSnapshot)
-}
-
 // TargetStep 目标反问的回答消解结果（目标簇产出，澄清簇消费）。
 type TargetStep struct {
 	Resolved bool
@@ -42,4 +31,23 @@ type TargetStep struct {
 	Question string
 	Options  []ClarifyOption
 	Note     string
+}
+
+// RecoveryOutcome 后验校验的产出（证据 + 是否降级 + 说明）。
+//
+// 跨簇共享类型：治理闭环簇消费它（决定「已验证」还是「降级放行」）。
+type RecoveryOutcome struct {
+	Evidence []protocol.Evidence
+	Degraded bool
+	Notes    []string
+}
+
+// SupervisorDecision 调度员决策（四选一）：动作、改派目标、理由。
+//
+// 为什么进契约包：产它在澄清簇、用它在治理闭环簇（目标续跑面）——跨包传递的类型必须
+// 住在契约包，否则产方与用方互相 import。
+type SupervisorDecision struct {
+	Action string // continue | reassign | escalate | finish
+	Target string // reassign 时的目标专家 slug
+	Reason string
 }

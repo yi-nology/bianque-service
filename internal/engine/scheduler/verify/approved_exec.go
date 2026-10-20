@@ -18,6 +18,8 @@ import (
 	"github.com/cloudwego/eino/components/tool"
 	"github.com/cloudwego/eino/schema"
 
+	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
+
 	"git.enjoye.top/enjoydream/bianque/internal/engine/runner"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"github.com/yi-nology/agent-harness/protocol"
@@ -179,9 +181,9 @@ func (v *Verifier) BuildExecutor(ctx context.Context, sess *model.Session, appro
 		}
 		toks = append(toks, tok)
 	}
-	sec := approvedTimeoutSeconds(execTimeout(v.Deps()))
+	sec := approvedTimeoutSeconds(contract.ExecTimeout(v.Deps()))
 	base := &approvedExecTool{ask: at, approvalID: approvalID, host: sess.Host, tokens: toks, timeoutSec: sec}
-	return runner.WithTimeoutFor(max(execTimeout(v.Deps()), time.Duration(sec+30)*time.Second), base),
+	return runner.WithTimeoutFor(max(contract.ExecTimeout(v.Deps()), time.Duration(sec+30)*time.Second), base),
 		"ask-ops/run_approved_command", nil
 }
 

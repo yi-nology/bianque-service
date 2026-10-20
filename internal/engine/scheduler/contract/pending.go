@@ -2,7 +2,6 @@ package contract
 
 import (
 	"github.com/yi-nology/agent-harness/pending"
-	"github.com/yi-nology/agent-harness/reminder"
 )
 
 // 决策挂起态的**契约面**（内核仍是上游轮子 agent-harness/pending——本仓只定词表）。
@@ -20,11 +19,6 @@ var EncodePending = pending.Encode
 
 // ParsePendingState 挂起态解码（宽容解码：容错交给内核）。
 var ParsePendingState = pending.Parse
-
-// SystemReminder 系统注入提示的防伪包裹（来源声明 + 嵌套伪造标签转义）。
-//
-// 跨簇共享：编排面（环节指令）与通用顾问面都要用它声明「本段是系统注入」。
-var SystemReminder = reminder.Wrap
 
 // pending kinds（决策链词表，宿主资产——内核不认识这些取值）。
 const (

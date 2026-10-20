@@ -314,7 +314,7 @@ func (e *Engine) CollectSnapshot(ctx context.Context, host string) string {
 		return ""
 	}
 	args, _ := json.Marshal(map[string]any{"host": host})
-	raw, err := runner.WithTimeoutFor(execTimeout(e.c.Deps()), inv).InvokableRun(ctx, string(args)) // 与真执行路径同防护：超时与 mcp.tool_timeout 同源，远端挂起不冻结会话协程
+	raw, err := runner.WithTimeoutFor(contract.ExecTimeout(e.c.Deps()), inv).InvokableRun(ctx, string(args)) // 与真执行路径同防护：超时与 mcp.tool_timeout 同源，远端挂起不冻结会话协程
 	if err != nil {
 		return ""
 	}

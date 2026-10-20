@@ -29,7 +29,11 @@ import (
 // WatchCancelRequests 是对外 API，宿主保留薄包装。
 type Core interface {
 	contract.PublisherAware
-	contract.Canceller
+	// CancelCause 协作式取消（取消原因沿生命周期传播；队列簇据此撤掉在途的取消监听）。
+	//
+	// 为什么就地声明而不进契约包：只有队列簇消费它（恢复簇有自己的取消句柄表）——
+	// **单消费者的能力面不是跨簇边界**，就该待在自己的簇里。
+	CancelCause(sessionID string, cause error) bool
 }
 
 type InputQueue struct{ Core }

@@ -51,8 +51,11 @@ type Core interface {
 	contract.PublisherAware // Deps() + Logf/LogWarn + Publisher()
 	// Flow 编排引擎面（折叠环节要跑 judge 只读环节）。
 	Flow() contract.Flow
-	// contract.PressureGauge 压力高水位闸（usage 锚定：预折叠触发条件之一）。
-	contract.PressureGauge
+	// PressureHot 压力高水位闸（usage 锚定：预折叠触发条件之一；读取失败恒 false）。
+	//
+	// 为什么就地声明而不进契约包：只有上下文打包簇消费它（编排面问的是另一组问题，
+	// 见 contract.PressureMonitor）——**单消费者的能力面不是跨簇边界**。
+	PressureHot(ctx context.Context, db *gorm.DB, sessionID string) bool
 }
 
 // Compactor 上下文打包面实现（宿主只经 contract.Compactor 窄接口消费）。

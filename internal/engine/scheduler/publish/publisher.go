@@ -30,7 +30,10 @@ import (
 // 契约面（contract.Base / contract.DroppedCounter）在契约包声明，宿主以适配器实现。
 type Core interface {
 	contract.Base
-	contract.DroppedCounter
+	// Dropped 丢事件累计并自增 1（原子语义内聚在宿主）。
+	//
+	// 为什么就地声明而不进契约包：只有发布簇消费它（丢事件计数只服务事件落库失败告警）。
+	Dropped() int64
 }
 
 // Publisher 事件发布面：脱敏 → 落库 → 总线广播 → Hub 直投，三出口同源。

@@ -18,6 +18,12 @@
 //   - 本包**不依赖任何 bianque 内部包**（leaf）：只依赖 model/agents/repo/protocol 等；
 //   - 本包**不放实现**，只放类型与接口；
 //   - 接口方法一律**导出**（跨包实现要求：未导出方法名只在本包可实现）。
+//
+// 本包内的**三类文件**（找东西各有一个去处）：
+//   - faces.go —— 跨簇能力面（宿主面 + 各簇窄接口）；
+//   - 各类型文件（decision / slots / guide / state / gate / pending / reads / errors /
+//     deps / limits / conv_mode）—— 跨簇传递的数据类型与词表；
+//   - tools.go —— 极小的共享工具（脱钩 ctx / 超时预算 / 系统提示防伪包裹 …）。
 package contract
 
 import (

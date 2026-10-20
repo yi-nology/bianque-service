@@ -2,7 +2,6 @@ package flow
 
 import (
 	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
-	"time"
 )
 
 // 编排执行子结构（god object 分解 · 第 2 簇：flow 大簇 42 方法 / 65 簇内边）。
@@ -33,18 +32,6 @@ type Core interface {
 	Verifier() contract.Verifier
 	// PressureMonitor 压力计面（窗口读数 + 上下文压力事件）。
 	PressureMonitor() contract.PressureMonitor
-}
-
-// execTimeout 工具执行超时预算（真执行路径：shell_execute / 性能快照采集）。
-//
-// 与 agent 采集面（toolsFor 内 WithTimeoutFor(r.ToolTimeout)）共用同一
-// mcp.tool_timeout 配置。未配置=0，由 WithTimeoutFor 回落缺省 120s；
-// Runner 未装配（测试直构）时为 0，防解引用。
-func execTimeout(d *contract.Deps) time.Duration {
-	if r := d.Runner; r != nil {
-		return r.ToolTimeout()
-	}
-	return 0
 }
 
 // Engine 编排执行面：无状态，纯委托。

@@ -21,7 +21,6 @@ import (
 	"fmt"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
 	"strings"
-	"time"
 
 	"github.com/cloudwego/eino/components/tool"
 
@@ -48,14 +47,6 @@ type Core interface {
 	Flow() contract.Flow
 	// Queue 输入队列面（自动续跑预算闸）。
 	Queue() contract.Queue
-}
-
-// execTimeout 工具执行超时预算（受审执行通道用）：Runner 未装配时为 0（不额外收紧）。
-func execTimeout(d *contract.Deps) time.Duration {
-	if r := d.Runner; r != nil {
-		return r.ToolTimeout()
-	}
-	return 0
 }
 
 type Verifier struct{ Core }

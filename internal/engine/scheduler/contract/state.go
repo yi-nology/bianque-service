@@ -54,3 +54,45 @@ func (st *ChainRunState) Append(rep *protocol.Report) {
 	st.Chain = append(st.Chain, *rep)
 	st.Last = rep
 }
+
+type StepOpts struct {
+	PinnedSkills  []string // 钉扎技能（链 agent 节点 skill 字段 → RunRequest.PinnedSkills）
+	ArtifactsView string   // 上游产物注入视图档位（批次一百二十八：合议步传 evidence 证据档）
+	Label         string   // 环节语义标签（批次一百八十四：step_started 随载荷下发，前端子任务卡副标题）
+}
+
+// StepOpt 环节执行选项构造器。
+
+type StepOpt func(*StepOpts)
+
+// WithPinnedSkills 本步钉扎技能（强制 static 注入，spec 2026-09-30-chain-skill-pin）。
+
+func WithPinnedSkills(names []string) StepOpt {
+	return func(o *StepOpts) { o.PinnedSkills = names }
+}
+
+// WithArtifactsView 本步注入视图档位（runner.ArtifactsViewEvidence=合议证据增强档）。
+
+func WithArtifactsView(view string) StepOpt {
+	return func(o *StepOpts) { o.ArtifactsView = view }
+}
+
+// WithStepLabel 本步语义标签（step_started payload.label；空=不下发，存量消费者零感知）。
+
+func WithStepLabel(label string) StepOpt {
+	return func(o *StepOpts) { o.Label = label }
+}
+
+// Flow 编排引擎面（簇间最热能力：执行一个 agent 环节）。
+//
+// 为什么是窄接口而不是具体类型：编排引擎（flow 簇）与专家调度（dispatch 簇）互为
+// 类型引用（dispatch 的粘性改派要重入跑环节；flow 的派发要问改派候选）——直接用具体
+// 类型会成 import 环。本接口是破环点：两侧只认契约，实现方在各自包里。
+
+type FanoutChild struct {
+	Slug        string
+	Instruction string
+	Label       string
+}
+
+// Generalist 通用顾问面（开放型会话的三棱镜勘探 + 建议交接）。

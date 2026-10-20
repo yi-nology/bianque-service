@@ -27,18 +27,3 @@ type MetaAnswer struct {
 	Question string `json:"question,omitempty"` // 触发原话
 	Answer   string `json:"answer"`             // 直答正文（卡面直接可读）
 }
-
-// GuideTitles 卡候选标题清单（引导卡正文用）。
-//
-// 为什么进契约包：引导卡由澄清面组卡、编排面渲染正文——同一张卡两处消费，
-// 标题抽取逻辑必须单源（两处各写一份必然漂移）。
-func GuideTitles(c *GuideCard) []string {
-	if c == nil {
-		return nil
-	}
-	names := make([]string, 0, len(c.Types))
-	for _, t := range c.Types {
-		names = append(names, t.Title)
-	}
-	return names
-}

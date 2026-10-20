@@ -1,4 +1,4 @@
-package scheduler
+package intent
 
 import (
 	"testing"

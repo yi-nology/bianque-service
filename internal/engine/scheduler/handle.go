@@ -4,15 +4,19 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
+	"strings"
+	"time"
+
+	"gorm.io/gorm"
+
+	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/intent"
 	"git.enjoye.top/enjoydream/bianque/internal/llm"
 	"git.enjoye.top/enjoydream/bianque/internal/metrics"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
 	"github.com/yi-nology/agent-harness/eventbus"
 	"github.com/yi-nology/agent-harness/protocol"
-	"gorm.io/gorm"
-	"strings"
-	"time"
 )
 
 func (s *Scheduler) HandleTask(ctx context.Context, sess *model.Session) (finalStatus string, err error) {
@@ -67,7 +71,7 @@ func (s *Scheduler) HandleTask(ctx context.Context, sess *model.Session) (finalS
 	// 轮括号保持开放，由恢复循环/启动对账以 closed_by=recovery|boot-reconcile 关闭；
 	// panic 路径由 recoverPanic 以 closed_by=panic 关闭（本 defer 在 ("", nil) 返回时
 	// 静默，避免与 recoverPanic 双写）。pub 内部自持独立 ctx，编排 ctx 已取消也能落库。
-	s.publisher().pub(sess.SessionID, sess.CaseID, nil, eventbus.EventTurnStarted, "info",
+	s.Publisher().Pub(sess.SessionID, sess.CaseID, nil, eventbus.EventTurnStarted, "info",
 		map[string]any{"entry": sess.Entry})
 
 	// 选模悬空检查（批次二百五十二）：会话档案不在已装配链快照=本轮回落缺省链并显形
@@ -90,10 +94,10 @@ func (s *Scheduler) HandleTask(ctx context.Context, sess *model.Session) (finalS
 		if finalStatus == "" {
 			payload["status"] = model.SessionFailed // 异常出口（err 非空但无终态名）：按失败定性
 		}
-		s.publisher().pub(sess.SessionID, sess.CaseID, nil, eventbus.EventTurnEnded, "info", payload)
+		s.Publisher().Pub(sess.SessionID, sess.CaseID, nil, eventbus.EventTurnEnded, "info", payload)
 	}()
 
-	s.publisher().pub(sess.SessionID, sess.CaseID, nil, eventbus.EventSessionCreated, "info",
+	s.Publisher().Pub(sess.SessionID, sess.CaseID, nil, eventbus.EventSessionCreated, "info",
 		map[string]any{"entry": sess.Entry, "host": sess.Host, "cluster": sess.Cluster, "case_id": sess.CaseID})
 
 	// shared 墙钟锚点：首轮认领成功后写入（自动续跑轮由此沿用同一 deadline）；锚点已
@@ -143,7 +147,7 @@ func (s *Scheduler) HandleTask(ctx context.Context, sess *model.Session) (finalS
 		flowInput += "\n\n" + attBlock
 	}
 	if history != "" {
-		flowInput = history + currentInputSep + flowInput
+		flowInput = history + intent.CurrentInputSep + flowInput
 	}
 
 	// 会话对话模式（批次四十）：quick/deep 轮向 LLM 面声明当前模式（对标 ZCode
@@ -166,7 +170,7 @@ func (s *Scheduler) HandleTask(ctx context.Context, sess *model.Session) (finalS
 	// 通用轨交接分诊（批次二百零七）更前置一档——确认构式含处置词族，不抢在硬规则前
 	// 就会被劫去直派执行面（判定次序即正确性）。
 	// 平台元问题短路（批次二百三十五）再前置 modeDecision 一档：explore/quick/deep 的
-	// 模式短路对输入零判定，「你是谁」进不了 classifyAll 就被派去巡检（实弹
+	// 模式短路对输入零判定，「你是谁」进不了 intent.ClassifyAll 就被派去巡检（实弹
 	// sess-1008-3gfvw7ed）——本面不接管则零值回落，模式/路由语义零漂移。命中时路由
 	// 事件自发（routeInput 不经过，控制台决策树该轮不能空白）。
 	// 寒暄客套短路（批次二百六十一）同槽再一面：问候/感谢/道别不进编排也不落 P5 兜底
@@ -176,13 +180,13 @@ func (s *Scheduler) HandleTask(ctx context.Context, sess *model.Session) (finalS
 		dec = handoffDec
 	} else if metaDec := s.clarify().metaQuestionDecision(input); metaDec.Target != "" {
 		dec = metaDec
-		s.publisher().pub(sess.SessionID, sess.CaseID, nil, eventbus.EventIntentRouted, "info", map[string]any{
+		s.Publisher().Pub(sess.SessionID, sess.CaseID, nil, eventbus.EventIntentRouted, "info", map[string]any{
 			"priority": dec.Priority, "target": dec.Target, "reason": dec.Reason, "source": dec.Source,
 			"track": DecisionTrack(dec.Target), "meta": dec.Meta, "trace": dec.Trace,
 		})
 	} else if chitDec := s.clarify().chitchatDecision(input); chitDec.Target != "" {
 		dec = chitDec
-		s.publisher().pub(sess.SessionID, sess.CaseID, nil, eventbus.EventIntentRouted, "info", map[string]any{
+		s.Publisher().Pub(sess.SessionID, sess.CaseID, nil, eventbus.EventIntentRouted, "info", map[string]any{
 			"priority": dec.Priority, "target": dec.Target, "reason": dec.Reason, "source": dec.Source,
 			"track": DecisionTrack(dec.Target), "chitchat": dec.Chitchat, "trace": dec.Trace,
 		})
@@ -213,7 +217,7 @@ func (s *Scheduler) dispatchFlow(ctx context.Context, db *gorm.DB, sess *model.S
 		metrics.ObserveIntentClarify("asked")
 		// 反问轮显式观测事件（P3-5）：此前反问只有 intent_routed 的 question 字段可辨，
 		// 无独立事件——补一条留痕（keyword/question 随 payload，审计与指标直读）。
-		s.publisher().pub(sess.SessionID, sess.CaseID, nil, eventbus.EventClarifyAsked, "info", map[string]any{
+		s.Publisher().Pub(sess.SessionID, sess.CaseID, nil, eventbus.EventClarifyAsked, "info", map[string]any{
 			"keyword": dec.Clarify, "question": dec.Question, "target": dec.Target,
 		})
 		if dec.Clarify != "" {
@@ -317,7 +321,7 @@ func (s *Scheduler) dispatchFlow(ctx context.Context, db *gorm.DB, sess *model.S
 }
 
 // routeGroupTooling 工具域组名（_shared/agents.yaml route_groups 词表成员）。
-const routeGroupTooling = "tooling"
+const routeGroupTooling = contract.RouteGroupTooling
 
 // toolingDispatch 直派落点是否为数据消费型工具域专家（批次二百三十二）：工作对象是
 // 外部系统数据面（禅道/GitLab-CI/报告组装/脚本/终端助手）而非主机/集群故障的专家，

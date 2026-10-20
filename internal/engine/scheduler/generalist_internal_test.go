@@ -4,6 +4,7 @@ package scheduler
 // 改派判据与评估模式提醒的纯函数契约。
 
 import (
+	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/intent"
 	"testing"
 
 	"git.enjoye.top/enjoydream/bianque/internal/agents"
@@ -38,41 +39,41 @@ func TestAssessCueScan(t *testing.T) {
 		{"不要评估这个方案", "", false, false}, // 否定守门
 	}
 	for _, c := range cases {
-		cue, strong, ok := assessCue(c.input)
+		cue, strong, ok := intent.AssessCue(c.input)
 		if ok != c.wantOK || (ok && (cue != c.wantCue || strong != c.wantStrong)) {
-			t.Errorf("assessCue(%q) = (%q,%v,%v) 期望 (%q,%v,%v)",
+			t.Errorf("intent.AssessCue(%q) = (%q,%v,%v) 期望 (%q,%v,%v)",
 				c.input, cue, strong, ok, c.wantCue, c.wantStrong, c.wantOK)
 		}
 	}
 }
 
 func TestAssessNatureSlotAndStrength(t *testing.T) {
-	s, ok := assessNatureSlot("看看有没有办法把 gitlab 凭证配到平台")
+	s, ok := intent.AssessNatureSlot("看看有没有办法把 gitlab 凭证配到平台")
 	if !ok || s.Value != TaskNatureAssess || s.Source != "keyword" || s.Evidence != "有没有办法" {
-		t.Fatalf("assessNatureSlot 词面槽位不符: %+v ok=%v", s, ok)
+		t.Fatalf("intent.AssessNatureSlot 词面槽位不符: %+v ok=%v", s, ok)
 	}
-	if !assessStrong(Slots{SlotTask: s}) {
+	if !intent.AssessStrong(Slots{SlotTask: s}) {
 		t.Fatal("强构式槽位应判 strong")
 	}
-	weak, _ := assessNatureSlot("这个该怎么弄")
-	if assessStrong(Slots{SlotTask: weak}) {
+	weak, _ := intent.AssessNatureSlot("这个该怎么弄")
+	if intent.AssessStrong(Slots{SlotTask: weak}) {
 		t.Fatal("弱构式不得判 strong")
 	}
-	if !assessAny(Slots{SlotTask: weak}) {
-		t.Fatal("弱构式应判 assessAny")
+	if !intent.AssessAny(Slots{SlotTask: weak}) {
+		t.Fatal("弱构式应判 intent.AssessAny")
 	}
 	// 方案意图在场：评估改派让位（「能不能给个修复方案」归故障链）
 	plan := Slots{SlotTask: s, SlotPlan: {Value: "true", Source: "keyword", Evidence: "修复方案"}}
-	if assessStrong(plan) || assessAny(plan) {
+	if intent.AssessStrong(plan) || intent.AssessAny(plan) {
 		t.Fatal("want_plan 在场不得改派评估流")
 	}
 }
 
 func TestLLMTaskSlotEnum(t *testing.T) {
-	if s, ok := llmTaskSlot(" assess "); !ok || s.Value != TaskNatureAssess || s.Source != "llm" {
+	if s, ok := intent.LLMTaskSlot(" assess "); !ok || s.Value != TaskNatureAssess || s.Source != "llm" {
 		t.Fatalf("合法枚举应通过: %+v ok=%v", s, ok)
 	}
-	if _, ok := llmTaskSlot("diagnose"); ok {
+	if _, ok := intent.LLMTaskSlot("diagnose"); ok {
 		t.Fatal("越界枚举应丢弃（幻觉防护）")
 	}
 }

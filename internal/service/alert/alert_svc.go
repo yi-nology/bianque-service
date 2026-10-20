@@ -130,7 +130,7 @@ func (s *AlertSvc) Webhook(ctx context.Context, in AlertInput) (*AlertWebhookRes
 	//（内网 IM/内部回推是合法场景）。无守卫时持有 webhook_token 的告警源可让平台向
 	// 任意内网/元数据地址 POST 终态摘要。
 	if in.CallbackURL != "" {
-		if err := netguard.CheckURL(strings.TrimSpace(in.CallbackURL), true, false); err != nil {
+		if err := netguard.CheckURLWith(strings.TrimSpace(in.CallbackURL), netguard.Allow{Private: true, Loopback: false}); err != nil {
 			return nil, ekiterrors.NewBadRequestError("callback_url 被出站守卫拒绝: " + err.Error())
 		}
 	}
@@ -612,7 +612,7 @@ func (s *AlertSvc) pushCallback(ctx context.Context, row *model.Alert) {
 		return
 	}
 	// 发送前复核（存量行可能早于守卫生效；失败留痕不标记已通知，留给下轮扫描）。
-	if err := netguard.CheckURL(row.CallbackURL, true, false); err != nil {
+	if err := netguard.CheckURLWith(row.CallbackURL, netguard.Allow{Private: true, Loopback: false}); err != nil {
 		s.warnf("告警回推被出站守卫拒绝 fingerprint=%s: %v", row.Fingerprint, err)
 		return
 	}

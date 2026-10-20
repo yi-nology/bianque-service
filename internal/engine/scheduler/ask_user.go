@@ -49,7 +49,7 @@ func (s *Scheduler) AskUserBySession(ctx context.Context, sessionID, question, a
 		return "", "", err
 	}
 	_, _ = repo.UpdateSessionStatus(ctx, s.d().DB, sess.SessionID, model.SessionRunning, model.SessionWaitingApproval)
-	s.publisher().pub(sess.SessionID, sess.CaseID, nil, eventbus.EventApprovalRequested, "info", map[string]any{
+	s.Publisher().Pub(sess.SessionID, sess.CaseID, nil, eventbus.EventApprovalRequested, "info", map[string]any{
 		"approval_id": approvalID, "risk_level": 1, "request_type": model.RequestTypeAskUser, "host": sess.Host,
 	})
 	status, _, note, err := s.d().Gate.AwaitDecision(ctx, approvalID)

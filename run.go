@@ -894,7 +894,7 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 			// 无 query_auth 且非泛型的类型（rag 等含 base_url 字段）：匿名 GET，401 语义由响应体如实回传。
 			return target, nil
 		},
-		func(u string) error { return netguard.CheckURL(u, true, true) },
+		func(u string) error { return netguard.CheckURLWith(u, netguard.Allow{Private: true, Loopback: true}) },
 	)
 	if err != nil {
 		return fmt.Errorf("http_query 装配失败: %w", err)

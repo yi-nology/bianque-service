@@ -503,7 +503,7 @@ func (a *adjudicator) runVerdictJudge(ctx context.Context, sess *model.Session, 
 		}
 		metrics.VerdictJudgeInc(flow, "skip_error")
 		if step != nil {
-			a.publisher().pub(sess.SessionID, sess.CaseID, &step.ID, eventbus.EventVerdictJudged, "warn",
+			a.Publisher().Pub(sess.SessionID, sess.CaseID, &step.ID, eventbus.EventVerdictJudged, "warn",
 				map[string]any{"flow": flow, "trigger": trigger, "skipped": "judge_error"})
 		}
 		return nil
@@ -553,7 +553,7 @@ func (a *adjudicator) runVerdictJudge(ctx context.Context, sess *model.Session, 
 		if len(missing) > 0 {
 			payload["coverage_gap"] = missing
 		}
-		a.publisher().pub(sess.SessionID, sess.CaseID, &step.ID, eventbus.EventVerdictJudged, "info", payload)
+		a.Publisher().Pub(sess.SessionID, sess.CaseID, &step.ID, eventbus.EventVerdictJudged, "info", payload)
 	}
 	return rep
 }

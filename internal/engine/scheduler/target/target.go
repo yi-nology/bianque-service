@@ -6,7 +6,7 @@
 // 换话题逃逸（回落创建缺省本机，不与用户拉扯）。
 // 业务类型（报障/巡检/问答）不在本层——那由意图路由（classifyFor）从文本决定，
 // 创建 entry 从来只是元数据（healthcheck 除外）。
-package scheduler
+package target
 
 import (
 	"context"
@@ -18,6 +18,7 @@ import (
 	"gorm.io/gorm"
 
 	"git.enjoye.top/enjoydream/bianque/internal/agents"
+	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
 	"git.enjoye.top/enjoydream/bianque/internal/metrics"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
@@ -33,21 +34,14 @@ import (
 //
 // 纪律：子结构**不持 *Scheduler**，只持下面的窄接口；接口方法均为包内小写，实现方
 // 只能是本包的 Scheduler，外部无法伪造。依赖方向单向（targetResolver → targetCore）。
-type targetCore interface {
-	d() *Deps
-	logf(format string, args ...any)
+type Core interface {
+	contract.Base
 }
 
 // targetResolver 目标消解面（词面信号 → 槽位补齐 → clarify 反问 → 端点写回）。
-type targetResolver struct{ targetCore }
+type TargetResolver struct{ Core }
 
-func newTargetResolver(c targetCore) *targetResolver { return &targetResolver{targetCore: c} }
-
-// targetResolver 惰性访问器：零值 Scheduler 也可用（sync.Once 零值即就绪）。
-func (s *Scheduler) targetResolver() *targetResolver {
-	s.tgOnce.Do(func() { s.tg = newTargetResolver(s) })
-	return s.tg
-}
+func New(c Core) *TargetResolver { return &TargetResolver{Core: c} }
 
 // k8sDefaultTargetExpert 集群目标缺省专家（与 session_svc.k8sDefaultExpert 同指；scheduler
 // 侧不能上溯 service，此处保留字面量并以路由表注册校验兜底——slug 不存在/被停用即不粘）。
@@ -208,10 +202,10 @@ func matchTargetCluster(lower string, creds []clusterCred) string {
 
 // targetCreds 启用的 kubeconfig 凭证候选（名称+标签摘要）。查询失败按空处理——反问
 // 退化为 本机/主机两选项，不阻断路由。
-func (s *targetResolver) targetCreds(ctx context.Context, db *gorm.DB) []clusterCred {
+func (s *TargetResolver) targetCreds(ctx context.Context, db *gorm.DB) []clusterCred {
 	rows, err := repo.ListEnabledKubeconfigCreds(ctx, db)
 	if err != nil {
-		s.logf("目标确认：集群候选查询失败: %v", err)
+		s.Logf("目标确认：集群候选查询失败: %v", err)
 		return nil
 	}
 	creds := make([]clusterCred, 0, len(rows))
@@ -222,10 +216,10 @@ func (s *targetResolver) targetCreds(ctx context.Context, db *gorm.DB) []cluster
 }
 
 // recentHosts 历史会话去重主机（待主机名反问的快捷候选，免手打）。
-func (s *targetResolver) recentHosts(ctx context.Context, db *gorm.DB) []string {
+func (s *TargetResolver) recentHosts(ctx context.Context, db *gorm.DB) []string {
 	hosts, err := repo.ListRecentSessionHosts(ctx, db, 5)
 	if err != nil {
-		s.logf("目标确认：历史主机查询失败: %v", err)
+		s.Logf("目标确认：历史主机查询失败: %v", err)
 		return nil
 	}
 	return hosts
@@ -233,8 +227,8 @@ func (s *targetResolver) recentHosts(ctx context.Context, db *gorm.DB) []string 
 
 // targetAskOptions 初问选项：本机 / 远程主机 / 集群凭证（≤3 个逐一列出可直接点选，
 // 多了收拢为一项进入待选集群态；零凭证不给集群项——反问只会在本机/主机间循环）。
-func targetAskOptions(creds []clusterCred) []ClarifyOption {
-	opts := []ClarifyOption{
+func targetAskOptions(creds []clusterCred) []contract.ClarifyOption {
+	opts := []contract.ClarifyOption{
 		{Label: "本机（bianque 服务所在主机）"},
 		{Label: "远程 Linux 主机（SSH）"},
 	}
@@ -242,10 +236,10 @@ func targetAskOptions(creds []clusterCred) []ClarifyOption {
 	case len(creds) == 0:
 	case len(creds) <= 3:
 		for _, c := range creds {
-			opts = append(opts, ClarifyOption{Label: "K8s 集群「" + c.name + "」", Hint: c.hint})
+			opts = append(opts, contract.ClarifyOption{Label: "K8s 集群「" + c.name + "」", Hint: c.hint})
 		}
 	default:
-		opts = append(opts, ClarifyOption{Label: "K8s 集群 / Pod（选择集群）"})
+		opts = append(opts, contract.ClarifyOption{Label: "K8s 集群 / Pod（选择集群）"})
 	}
 	return opts
 }
@@ -255,12 +249,12 @@ func targetAskOptions(creds []clusterCred) []ClarifyOption {
 // 消解（本机词面 > IP > 唯一集群 + K8s 词面 > 点名凭证），无信号才改写为 clarify 反问。
 // 返回 true=已改写为反问（maybeTermClarify 同轮让位——一次只问一件事，目标是更基础的
 // 分诊维度）。位置契约：与 maybeTermClarify 同位、updatePinned 之前（反问轮不动锚点）。
-func (s *targetResolver) maybeTargetClarify(ctx context.Context, db *gorm.DB, dec *Decision, sess *model.Session, input, lower string) bool {
+func (s *TargetResolver) MaybeTargetClarify(ctx context.Context, db *gorm.DB, dec *contract.Decision, sess *model.Session, input, lower string) bool {
 	if dec == nil || dec.Action != "" || !sess.TargetPending {
 		return false
 	}
 	switch dec.Target {
-	case TargetSelf, TargetWebSearch, TargetHealthcheck, "":
+	case contract.TargetSelf, contract.TargetWebSearch, contract.TargetHealthcheck, "":
 		return false // 概念类/检索/确定性管道不需要诊断目标
 	}
 	// 免目标确认豁免（批次二百二十五/二百三十三）：CI/外部系统域/网关取数型专家（agent.yaml
@@ -276,9 +270,9 @@ func (s *targetResolver) maybeTargetClarify(ctx context.Context, db *gorm.DB, de
 	// 闸对 heal-plan 的既有行为维持）。链目标不在 Reg（Chains 另表）天然不进豁免。webhook 机器
 	// 身份会话不进本闸（创建面豁免），此判定只影响人工入口。
 	pinExempt := s.pinnedNoneScope(sess)
-	if (pinExempt || s.noneScopeTarget(dec.Target)) && dec.Target != "workflow/heal-plan" {
+	if (pinExempt || s.NoneScopeTarget(dec.Target)) && dec.Target != "workflow/heal-plan" {
 		if err := repo.UpdateSessionEndpoint(ctx, db, sess.SessionID, sess.Host, sess.Cluster, false); err != nil {
-			s.logf("session=%s 目标豁免写回失败: %v", sess.SessionID, err)
+			s.Logf("session=%s 目标豁免写回失败: %v", sess.SessionID, err)
 		}
 		sess.TargetPending = false
 		if pin := strings.TrimSpace(sess.PinnedExpert); pinExempt && pin != "" && dec.Target != pin {
@@ -290,25 +284,25 @@ func (s *targetResolver) maybeTargetClarify(ctx context.Context, db *gorm.DB, de
 		if pinExempt {
 			detail = "钉专家声明无需主机/集群目标（target_scope=none），免反问直派"
 		}
-		dec.Trace = append(dec.Trace, TraceNode{Layer: "dispatch", Label: "目标确认豁免", Hit: true, Winner: true,
+		dec.Trace = append(dec.Trace, contract.TraceNode{Layer: "dispatch", Label: "目标确认豁免", Hit: true, Winner: true,
 			Detail: detail})
 		return false
 	}
 	if hitTargetCue(lower, targetLocalCues) {
-		s.applyTargetEndpoint(ctx, db, sess, dec, "localhost", "", "文本命中本机词面，目标=本机")
+		s.ApplyTargetEndpoint(ctx, db, sess, dec, "localhost", "", "文本命中本机词面，目标=本机")
 		return false
 	}
 	if ip := firstTargetIP(lower); ip != "" {
-		s.applyTargetEndpoint(ctx, db, sess, dec, ip, "", "文本含 IP "+ip+"，目标=该主机")
+		s.ApplyTargetEndpoint(ctx, db, sess, dec, ip, "", "文本含 IP "+ip+"，目标=该主机")
 		return false
 	}
 	if h := firstTargetHostToken(lower); h != "" {
-		s.applyTargetEndpoint(ctx, db, sess, dec, h, "", "文本含主机名 "+h+"，目标=该主机")
+		s.ApplyTargetEndpoint(ctx, db, sess, dec, h, "", "文本含主机名 "+h+"，目标=该主机")
 		return false
 	}
 	creds := s.targetCreds(ctx, db)
 	if name := matchTargetCluster(lower, creds); name != "" {
-		s.applyTargetEndpoint(ctx, db, sess, dec, "", name, "文本点名集群凭证「"+name+"」")
+		s.ApplyTargetEndpoint(ctx, db, sess, dec, "", name, "文本点名集群凭证「"+name+"」")
 		return false
 	}
 	orig := dec.Target
@@ -326,12 +320,12 @@ func (s *targetResolver) maybeTargetClarify(ctx context.Context, db *gorm.DB, de
 	// 意图补全（SlotProbe）：走到这里说明词面/槽位全灭、即将落笼统反问——硬规则/词表
 	// 层胜出的路径 LLM 语义面没跑、target_kind 槽缺席（「帮我执行修复，生产机器磁盘
 	// 满了」先命中执行硬规则）。反问轮本就是廉价终态轮，补一次槽位探测换问对问题。
-	if dec.Slots[SlotTarget].Value == "" && s.d().Intent != nil {
-		if probe, ok := s.d().Intent.SlotProbe(ctx, input); ok {
-			for _, name := range []string{SlotTarget, SlotPlan, SlotStandard} {
+	if dec.Slots[contract.SlotTarget].Value == "" && s.Deps().Intent != nil {
+		if probe, ok := s.Deps().Intent.SlotProbe(ctx, input); ok {
+			for _, name := range []string{contract.SlotTarget, contract.SlotPlan, contract.SlotStandard} {
 				if st, has := probe[name]; has {
 					if _, exists := dec.Slots[name]; !exists {
-						dec.Slots = withSlot(dec.Slots, name, st)
+						dec.Slots = contract.WithSlot(dec.Slots, name, st)
 					}
 				}
 			}
@@ -340,20 +334,20 @@ func (s *targetResolver) maybeTargetClarify(ctx context.Context, db *gorm.DB, de
 	// LLM target_kind 槽（与选路同调用顺带提取，或上方探针补齐）：词面抓不住的表述
 	//（「生产环境那台机器」）兜底。host=跳过三选项菜单直进待主机名态；local=消解本机。
 	// 词面信号已在上方优先消费，槽位只补语义。
-	if dec.Slots[SlotTarget].Value == "local" {
-		s.applyTargetEndpoint(ctx, db, sess, dec, "localhost", "", "LLM 目标槽 local，目标=本机")
+	if dec.Slots[contract.SlotTarget].Value == "local" {
+		s.ApplyTargetEndpoint(ctx, db, sess, dec, "localhost", "", "LLM 目标槽 local，目标=本机")
 		return false
 	}
-	if dec.Slots[SlotTarget].Value == "host" {
+	if dec.Slots[contract.SlotTarget].Value == "host" {
 		s.rewriteTargetClarify(dec, s.askTargetHost(ctx, db, orig, wp))
 		metrics.ObserveIntentClarify("target_asked")
 		return true
 	}
 	// 集群面推进：K8s 词面（确定性）或 target_kind=k8s 槽（语义）任一在场即走共用
 	// flow——唯一凭证直绑 / 多凭证待选 / 零凭证带指引反问。
-	if hitTargetCue(lower, targetK8sCues) || dec.Slots[SlotTarget].Value == "k8s" {
-		step := s.targetK8sFlow(ctx, db, dec, sess, creds, orig, wp)
-		if step.resolved {
+	if hitTargetCue(lower, targetK8sCues) || dec.Slots[contract.SlotTarget].Value == "k8s" {
+		step := s.TargetK8sFlow(ctx, db, dec, sess, creds, orig, wp)
+		if step.Resolved {
 			return false // 唯一凭证直绑已带 dec 完成（含 k8s-health 补粘/路由覆盖）
 		}
 		s.rewriteTargetClarify(dec, step)
@@ -362,9 +356,9 @@ func (s *targetResolver) maybeTargetClarify(ctx context.Context, db *gorm.DB, de
 	}
 	dec.Action = "clarify"
 	dec.Question = "这次要诊断的目标是什么？（本机 / 远程主机 / K8s 集群或 Pod）"
-	dec.Clarify = EncodePending(PendingState{Kind: pendingTarget, Stage: "ask", Orig: orig, Plan: wp})
+	dec.Clarify = contract.EncodePending(contract.PendingState{Kind: contract.PendingTarget, Stage: "ask", Orig: orig, Plan: wp})
 	dec.Options = targetAskOptions(creds)
-	dec.Target = TargetSelf
+	dec.Target = contract.TargetSelf
 	dec.Priority = "P5"
 	dec.Reason = "目标待确认：文本无目标信号，主动反问（原路由 " + orig + "）"
 	metrics.ObserveIntentClarify("target_asked")
@@ -372,43 +366,43 @@ func (s *targetResolver) maybeTargetClarify(ctx context.Context, db *gorm.DB, de
 }
 
 // rewriteTargetClarify 把 dec 原地改写为目标反问决策（ask/host/cluster 推进态通用形态）。
-func (s *targetResolver) rewriteTargetClarify(dec *Decision, step targetStep) {
+func (s *TargetResolver) rewriteTargetClarify(dec *contract.Decision, step TargetStep) {
 	dec.Action = "clarify"
-	dec.Question = step.question
-	dec.Clarify = step.pending
-	dec.Options = step.options
-	dec.Target = TargetSelf
+	dec.Question = step.Question
+	dec.Clarify = step.Pending
+	dec.Options = step.Options
+	dec.Target = contract.TargetSelf
 	dec.Priority = "P5"
-	dec.Reason = step.note
+	dec.Reason = step.Note
 }
 
 // targetK8sFlow K8s 语境的集群面推进（maybeTargetClarify 槽位支路与 ask 态消解共用）：
 // 唯一启用凭证直绑（无歧义，问了反而多余）；多凭证进待选集群态；零凭证带指引反问
 // （此前 ask 态答「集群」在零凭证下会静默逃逸回本机——用户诉求被吞，实弹审查发现）。
-func (s *targetResolver) targetK8sFlow(ctx context.Context, db *gorm.DB, dec *Decision, sess *model.Session,
-	creds []clusterCred, orig, wp string) targetStep {
+func (s *TargetResolver) TargetK8sFlow(ctx context.Context, db *gorm.DB, dec *contract.Decision, sess *model.Session,
+	creds []clusterCred, orig, wp string) TargetStep {
 	switch {
 	case len(creds) == 1:
-		s.applyTargetEndpoint(ctx, db, sess, dec, "", creds[0].name, "K8s 语境 + 唯一启用集群「"+creds[0].name+"」")
-		return targetStep{resolved: true, note: creds[0].name}
+		s.ApplyTargetEndpoint(ctx, db, sess, dec, "", creds[0].name, "K8s 语境 + 唯一启用集群「"+creds[0].name+"」")
+		return TargetStep{Resolved: true, Note: creds[0].name}
 	case len(creds) > 1:
 		return askTargetCluster(creds, orig, wp)
 	default:
-		return targetStep{ask: true, pending: EncodePending(PendingState{Kind: pendingTarget, Stage: "ask", Orig: orig, Plan: wp}),
-			question: "K8s 诊断需要先在「配置」页添加 kubeconfig 凭证；或回复 1（本机）/ 2（远程主机）继续",
-			options:  targetAskOptions(creds), note: "K8s 语境但零集群凭证，带指引反问"}
+		return TargetStep{Ask: true, Pending: contract.EncodePending(contract.PendingState{Kind: contract.PendingTarget, Stage: "ask", Orig: orig, Plan: wp}),
+			Question: "K8s 诊断需要先在「配置」页添加 kubeconfig 凭证；或回复 1（本机）/ 2（远程主机）继续",
+			Options:  targetAskOptions(creds), Note: "K8s 语境但零集群凭证，带指引反问"}
 	}
 }
 
 // pinnedNoneScope 钉专家是否声明免目标（agent.yaml target_scope: none，批次二百二十五）。
 // 判定与豁免分离：反问闸内豁免会覆写决策（直派钉的专家），迁移守卫只读判定。
 // Reg 为空（降级装配/单测）= false 维持现行为。
-func (s *targetResolver) pinnedNoneScope(sess *model.Session) bool {
+func (s *TargetResolver) pinnedNoneScope(sess *model.Session) bool {
 	pin := strings.TrimSpace(sess.PinnedExpert)
-	if pin == "" || s.d().Reg == nil {
+	if pin == "" || s.Deps().Reg == nil {
 		return false
 	}
-	def, ok := s.d().Reg.Get(pin)
+	def, ok := s.Deps().Reg.Get(pin)
 	return ok && def.TargetScope == agents.TargetScopeNone
 }
 
@@ -416,11 +410,11 @@ func (s *targetResolver) pinnedNoneScope(sess *model.Session) bool {
 // pinnedNoneScope 同判定不同来源——钉位要等 updatePinned（本闸之后）才写，首轮 LLM 直选的
 // none-scope 专家只能按 dec.Target 现场查注册表。链目标不在 Reg（Chains 另表）天然 false；
 // Reg 为空（降级装配/单测）= false 维持现行为（照旧反问）。
-func (s *targetResolver) noneScopeTarget(target string) bool {
-	if target == "" || s.d().Reg == nil {
+func (s *TargetResolver) NoneScopeTarget(target string) bool {
+	if target == "" || s.Deps().Reg == nil {
 		return false
 	}
-	def, ok := s.d().Reg.Get(target)
+	def, ok := s.Deps().Reg.Get(target)
 	return ok && def.TargetScope == agents.TargetScopeNone
 }
 
@@ -429,20 +423,20 @@ func (s *targetResolver) noneScopeTarget(target string) bool {
 // 目标的专家（target_scope 非 none——故障链/巡检类工作对象本就是主机，none-scope 诉求天然
 // 够不着）或无工具组装面（report-assistant 类 tooling 组装者，LLM 把「给我个汇报」字面泛化
 // 劫走、实际无取数能力），判错域=应恢复 ps.Orig 而非放任错派。落点是其他 none-scope 专家或
-// 概念/检索/自答面（TargetSelf/WebSearch/Healthcheck/空）时 false——那是用户真换了话题或
+// 概念/检索/自答面（contract.TargetSelf/WebSearch/Healthcheck/空）时 false——那是用户真换了话题或
 // 兜底自答，不拦。
-func (s *targetResolver) targetEscapeMistarget(newTarget, orig string) bool {
+func (s *TargetResolver) TargetEscapeMistarget(newTarget, orig string) bool {
 	if newTarget == "" || newTarget == orig {
 		return false // 空/未变=无错域可判（自答面由调用方另一支兜）
 	}
 	switch newTarget {
-	case TargetSelf, TargetWebSearch, TargetHealthcheck:
+	case contract.TargetSelf, contract.TargetWebSearch, contract.TargetHealthcheck:
 		return false
 	}
-	if s.d().Reg == nil {
+	if s.Deps().Reg == nil {
 		return false // 降级装配：不判错域（维持逃逸轮现行为）
 	}
-	def, ok := s.d().Reg.Get(newTarget)
+	def, ok := s.Deps().Reg.Get(newTarget)
 	if !ok {
 		return false // 链目标/未注册落点：不拦（链语义由 classifyFor 管辖）
 	}
@@ -454,8 +448,8 @@ func (s *targetResolver) targetEscapeMistarget(newTarget, orig string) bool {
 	if def.TargetScope != agents.TargetScopeNone {
 		return true
 	}
-	e, ok2 := s.d().Reg.Routing().BySlug(newTarget)
-	return ok2 && e.RouteGroup == routeGroupTooling && len(def.Tools) == 0
+	e, ok2 := s.Deps().Reg.Routing().BySlug(newTarget)
+	return ok2 && e.RouteGroup == contract.RouteGroupTooling && len(def.Tools) == 0
 }
 
 // maybeTargetMigrate 多轮目标迁移（意图驱动创建的后续轮延伸）：会话目标已定后，后续
@@ -467,7 +461,7 @@ func (s *targetResolver) targetEscapeMistarget(newTarget, orig string) bool {
 // 有问题」的比较句式不误迁）；与当前目标相同不迁；机器身份会话不迁（告警/自动化文本
 // 天然含主机词，规则面自会处置）；概念/检索/反问轮不迁。集群迁移复用
 // applyTargetEndpoint（补粘/路由覆盖语义同消解）。
-func (s *targetResolver) maybeTargetMigrate(ctx context.Context, db *gorm.DB, dec *Decision, sess *model.Session, lower, history string) {
+func (s *TargetResolver) MaybeTargetMigrate(ctx context.Context, db *gorm.DB, dec *contract.Decision, sess *model.Session, lower, history string) {
 	if dec == nil || dec.Action != "" || sess.TargetPending || model.IsMachineCreator(sess.Creator) {
 		return
 	}
@@ -479,7 +473,7 @@ func (s *targetResolver) maybeTargetMigrate(ctx context.Context, db *gorm.DB, de
 		return
 	}
 	switch dec.Target {
-	case TargetSelf, TargetWebSearch, TargetHealthcheck, "":
+	case contract.TargetSelf, contract.TargetWebSearch, contract.TargetHealthcheck, "":
 		return
 	}
 	if hitTargetCue(lower, targetLocalCues) {
@@ -505,13 +499,13 @@ func (s *targetResolver) maybeTargetMigrate(ctx context.Context, db *gorm.DB, de
 		if newHost == sess.Host {
 			return
 		}
-		s.applyTargetEndpoint(ctx, db, sess, dec, newHost, "", "目标切换：文本点名 "+newHost)
+		s.ApplyTargetEndpoint(ctx, db, sess, dec, newHost, "", "目标切换：文本点名 "+newHost)
 		return
 	}
 	if newCluster == sess.Cluster {
 		return
 	}
-	s.applyTargetEndpoint(ctx, db, sess, dec, "", newCluster, "目标切换：文本点名集群 "+newCluster)
+	s.ApplyTargetEndpoint(ctx, db, sess, dec, "", newCluster, "目标切换：文本点名集群 "+newCluster)
 }
 
 // firstTurnClusterMigratable 首轮集群迁移窄门（批次三百三十九）：首轮创建显式给了
@@ -521,7 +515,7 @@ func (s *targetResolver) maybeTargetMigrate(ctx context.Context, db *gorm.DB, de
 // 错误记忆原子）。三位一体收口：本轮恰好派 k8s 集群面缺省专家 + 会话已绑 host 未绑
 // 集群 + 文本点名启用中的集群凭证名（matchTargetCluster 凭证名词面匹配=高精度信号，
 // IP/主机名类低精度 token 首轮仍不迁，创建参数管辖的原拍板不变）。
-func firstTurnClusterMigratable(dec *Decision, sess *model.Session) bool {
+func firstTurnClusterMigratable(dec *contract.Decision, sess *model.Session) bool {
 	return dec.Target == k8sDefaultTargetExpert && sess.Host != "" && sess.Cluster == ""
 }
 
@@ -530,78 +524,71 @@ func firstTurnClusterMigratable(dec *Decision, sess *model.Session) bool {
 // 可用时补粘（后续轮次粘性直派由 classifyFor 的 Cluster!="" 分支自然接管），并把本轮
 // 非巡检路由覆盖为该专家——集群会话的采集/日志/资源诉求全部走 k8sgpt 面（2026-09-21
 // k8s 106 实测同款纪律）；巡检保持 patrol（巡检域按 k8sgpt 就绪自动附加集群域）。
-func (s *targetResolver) applyTargetEndpoint(ctx context.Context, db *gorm.DB, sess *model.Session, dec *Decision, host, cluster, note string) {
+func (s *TargetResolver) ApplyTargetEndpoint(ctx context.Context, db *gorm.DB, sess *model.Session, dec *contract.Decision, host, cluster, note string) {
 	if err := repo.UpdateSessionEndpoint(ctx, db, sess.SessionID, host, cluster, false); err != nil {
-		s.logf("session=%s 目标写回失败: %v", sess.SessionID, err)
+		s.Logf("session=%s 目标写回失败: %v", sess.SessionID, err)
 	}
 	sess.Host, sess.Cluster, sess.TargetPending = host, cluster, false
 	if cluster != "" && strings.TrimSpace(sess.PinnedExpert) == "" && s.pinK8sDefault(ctx, db, sess) &&
-		dec != nil && dec.Target != TargetPatrol && dec.Target != k8sDefaultTargetExpert {
-		dec.Trace = append(dec.Trace, TraceNode{Layer: "dispatch", Label: "调度调整 → " + k8sDefaultTargetExpert,
+		dec != nil && dec.Target != contract.TargetPatrol && dec.Target != k8sDefaultTargetExpert {
+		dec.Trace = append(dec.Trace, contract.TraceNode{Layer: "dispatch", Label: "调度调整 → " + k8sDefaultTargetExpert,
 			Hit: true, Winner: true, Detail: "目标确认为 K8s 集群「" + cluster + "」，采集/日志/资源诉求走 k8sgpt 面"})
 		dec.Target = k8sDefaultTargetExpert
 		dec.Source = "target"
 		dec.Reason = "K8s 集群目标（" + cluster + "）直派 k8s 健康分析"
 	}
 	if dec != nil {
-		dec.Trace = append(dec.Trace, TraceNode{Layer: "dispatch", Label: "目标确认", Hit: true, Detail: note})
+		dec.Trace = append(dec.Trace, contract.TraceNode{Layer: "dispatch", Label: "目标确认", Hit: true, Detail: note})
 	}
 }
 
 // pinK8sDefault 集群目标缺省专家补粘（创建语义镜像）：specialists/k8s-health 已注册、
 // 非 stub 且未停用时绑定并返回 true。包未装/被停用 = 无 k8sgpt 面，维持原路由不粘。
-func (s *targetResolver) pinK8sDefault(ctx context.Context, db *gorm.DB, sess *model.Session) bool {
-	reg := s.d().Reg
+func (s *TargetResolver) pinK8sDefault(ctx context.Context, db *gorm.DB, sess *model.Session) bool {
+	reg := s.Deps().Reg
 	if reg == nil {
 		return false
 	}
 	def, ok := reg.Get(k8sDefaultTargetExpert)
-	if !ok || def.Kind == agents.KindStub || !s.d().Plug.Enabled(k8sDefaultTargetExpert) {
+	if !ok || def.Kind == agents.KindStub || !s.Deps().Plug.Enabled(k8sDefaultTargetExpert) {
 		return false
 	}
 	if err := repo.SetSessionPinned(ctx, db, sess.SessionID, k8sDefaultTargetExpert); err != nil {
-		s.logf("session=%s 集群缺省专家补粘失败: %v", sess.SessionID, err)
+		s.Logf("session=%s 集群缺省专家补粘失败: %v", sess.SessionID, err)
 		return false
 	}
 	sess.PinnedExpert = k8sDefaultTargetExpert
 	return true
 }
 
-// targetStep @target: 状态机单步结果：resolved=本轮已消解（endpoint 已写，调用方恢复
+// TargetStep @target: 状态机单步结果：resolved=本轮已消解（endpoint 已写，调用方恢复
 // 原决策点）；ask=继续反问（推进/重复状态，pending/question/options 有效）；两者皆否 =
 // 答非所问（换话题逃逸：清挂起与待确认位，回落创建缺省本机，不与用户拉扯）。
-type targetStep struct {
-	resolved bool
-	ask      bool
-	pending  string
-	question string
-	options  []ClarifyOption
-	note     string
-}
+type TargetStep = contract.TargetStep
 
 // resolveTargetStep 目标反问的回答消解（routeInput 状态机调用）。全状态共通直接信号：
 // 本机词面 / IP / 点名集群凭证；ask 态加序数（与初问选项同源重建，序号语义稳定）与
 // 「主机/集群」推进词；host 态接受回答即主机标识或历史主机序数；cluster 态接受序数
 // （凭证名点已被共通信号覆盖）。orig/wp 原样贯穿推进态挂起值——原决策点丢了，消解后
 // 恢复不了被反问中断的路由（与 parseTermAsk 同款契约，隔离实弹抓回）。
-func (s *targetResolver) resolveTargetStep(ctx context.Context, db *gorm.DB, sess *model.Session,
-	state, answer, lower, orig, wp string) targetStep {
+func (s *TargetResolver) ResolveTargetStep(ctx context.Context, db *gorm.DB, sess *model.Session,
+	state, answer, lower, orig, wp string) TargetStep {
 	creds := s.targetCreds(ctx, db)
 	if hitTargetCue(lower, targetLocalCues) {
-		s.applyTargetEndpoint(ctx, db, sess, nil, "localhost", "", "回答命中本机词面，目标=本机")
-		return targetStep{resolved: true, note: "本机"}
+		s.ApplyTargetEndpoint(ctx, db, sess, nil, "localhost", "", "回答命中本机词面，目标=本机")
+		return TargetStep{Resolved: true, Note: "本机"}
 	}
 	if ip := firstTargetIP(lower); ip != "" {
-		s.applyTargetEndpoint(ctx, db, sess, nil, ip, "", "回答含 IP "+ip+"，目标=该主机")
-		return targetStep{resolved: true, note: ip}
+		s.ApplyTargetEndpoint(ctx, db, sess, nil, ip, "", "回答含 IP "+ip+"，目标=该主机")
+		return TargetStep{Resolved: true, Note: ip}
 	}
 	if h := firstTargetHostToken(answer); h != "" {
-		s.applyTargetEndpoint(ctx, db, sess, nil, h, "", "回答含主机名 "+h+"，目标=该主机")
-		return targetStep{resolved: true, note: h}
+		s.ApplyTargetEndpoint(ctx, db, sess, nil, h, "", "回答含主机名 "+h+"，目标=该主机")
+		return TargetStep{Resolved: true, Note: h}
 	}
 	if name := matchTargetCluster(lower, creds); name != "" {
-		s.applyTargetEndpoint(ctx, db, sess, nil, "", name, "回答点名集群凭证「"+name+"」")
-		return targetStep{resolved: true, note: name}
+		s.ApplyTargetEndpoint(ctx, db, sess, nil, "", name, "回答点名集群凭证「"+name+"」")
+		return TargetStep{Resolved: true, Note: name}
 	}
 	switch state {
 	case "ask":
@@ -610,54 +597,54 @@ func (s *targetResolver) resolveTargetStep(ctx context.Context, db *gorm.DB, ses
 			if n >= 1 && n <= len(opts) {
 				return s.applyTargetOption(ctx, db, sess, opts[n-1].Label, creds, orig, wp)
 			}
-			return targetStep{} // 序号越界：换话题逃逸
+			return TargetStep{} // 序号越界：换话题逃逸
 		}
 		if hitTargetCue(lower, targetHostCues) {
 			return s.askTargetHost(ctx, db, orig, wp)
 		}
 		if hitTargetCue(lower, targetK8sCues) {
 			// 集群面推进走共用 flow：唯一凭证直绑 / 多凭证待选 / 零凭证带指引反问。
-			return s.targetK8sFlow(ctx, db, nil, sess, creds, orig, wp)
+			return s.TargetK8sFlow(ctx, db, nil, sess, creds, orig, wp)
 		}
 	case "host":
 		if n, ok := clarifykit.OrdinalIndex(lower); ok {
 			hosts := s.recentHosts(ctx, db)
 			if n >= 1 && n <= len(hosts) {
 				h := hosts[n-1]
-				s.applyTargetEndpoint(ctx, db, sess, nil, h, "", "历史主机候选「"+h+"」")
-				return targetStep{resolved: true, note: h}
+				s.ApplyTargetEndpoint(ctx, db, sess, nil, h, "", "历史主机候选「"+h+"」")
+				return TargetStep{Resolved: true, Note: h}
 			}
-			return targetStep{} // 序号越界：换话题逃逸
+			return TargetStep{} // 序号越界：换话题逃逸
 		}
 		if cand := strings.TrimSpace(answer); len(cand) >= 2 && targetHostRe.MatchString(cand) {
-			s.applyTargetEndpoint(ctx, db, sess, nil, cand, "", "回答即主机标识 "+cand)
-			return targetStep{resolved: true, note: cand}
+			s.ApplyTargetEndpoint(ctx, db, sess, nil, cand, "", "回答即主机标识 "+cand)
+			return TargetStep{Resolved: true, Note: cand}
 		}
 	case "cluster":
 		if n, ok := clarifykit.OrdinalIndex(lower); ok {
 			if n >= 1 && n <= len(creds) {
-				s.applyTargetEndpoint(ctx, db, sess, nil, "", creds[n-1].name, "选择集群凭证「"+creds[n-1].name+"」")
-				return targetStep{resolved: true, note: creds[n-1].name}
+				s.ApplyTargetEndpoint(ctx, db, sess, nil, "", creds[n-1].name, "选择集群凭证「"+creds[n-1].name+"」")
+				return TargetStep{Resolved: true, Note: creds[n-1].name}
 			}
-			return targetStep{} // 序号越界：换话题逃逸
+			return TargetStep{} // 序号越界：换话题逃逸
 		}
 	}
-	return targetStep{} // 答非所问：换话题逃逸
+	return TargetStep{} // 答非所问：换话题逃逸
 }
 
 // applyTargetOption 初问选项消解：按选项 label 语义分流——本机/集群直达消解，远程主机
 // 推进到待主机名态，集群收拢项推进到待选集群态。
-func (s *targetResolver) applyTargetOption(ctx context.Context, db *gorm.DB, sess *model.Session, label string, creds []clusterCred, orig, wp string) targetStep {
+func (s *TargetResolver) applyTargetOption(ctx context.Context, db *gorm.DB, sess *model.Session, label string, creds []clusterCred, orig, wp string) TargetStep {
 	switch {
 	case strings.HasPrefix(label, "本机"):
-		s.applyTargetEndpoint(ctx, db, sess, nil, "localhost", "", "选择「本机」")
-		return targetStep{resolved: true, note: "本机"}
+		s.ApplyTargetEndpoint(ctx, db, sess, nil, "localhost", "", "选择「本机」")
+		return TargetStep{Resolved: true, Note: "本机"}
 	case strings.HasPrefix(label, "远程"):
 		return s.askTargetHost(ctx, db, orig, wp)
 	case strings.HasPrefix(label, "K8s 集群「"):
 		name := strings.TrimSuffix(strings.TrimPrefix(label, "K8s 集群「"), "」")
-		s.applyTargetEndpoint(ctx, db, sess, nil, "", name, "选择集群凭证「"+name+"」")
-		return targetStep{resolved: true, note: name}
+		s.ApplyTargetEndpoint(ctx, db, sess, nil, "", name, "选择集群凭证「"+name+"」")
+		return TargetStep{Resolved: true, Note: name}
 	default: // 「K8s 集群 / Pod（选择集群）」收拢项
 		return askTargetCluster(creds, orig, wp)
 	}
@@ -665,29 +652,29 @@ func (s *targetResolver) applyTargetOption(ctx context.Context, db *gorm.DB, ses
 
 // askTargetHost 推进到待主机名态：问题带历史主机候选（可点选免手打）；挂起值携带
 // 原决策点（orig|wp），消解后恢复被反问中断的路由。
-func (s *targetResolver) askTargetHost(ctx context.Context, db *gorm.DB, orig, wp string) targetStep {
+func (s *TargetResolver) askTargetHost(ctx context.Context, db *gorm.DB, orig, wp string) TargetStep {
 	hosts := s.recentHosts(ctx, db)
-	opts := make([]ClarifyOption, 0, len(hosts))
+	opts := make([]contract.ClarifyOption, 0, len(hosts))
 	hint := ""
 	if len(hosts) > 0 {
 		hint = "（或回复序号选历史主机）"
 		for _, h := range hosts {
-			opts = append(opts, ClarifyOption{Label: h})
+			opts = append(opts, contract.ClarifyOption{Label: h})
 		}
 	}
-	return targetStep{ask: true, pending: EncodePending(PendingState{Kind: pendingTarget, Stage: "host", Orig: orig, Plan: wp}),
-		question: "要连接哪台主机？直接回复主机名或 IP" + hint,
-		options:  opts, note: "目标=远程主机，待主机标识"}
+	return TargetStep{Ask: true, Pending: contract.EncodePending(contract.PendingState{Kind: contract.PendingTarget, Stage: "host", Orig: orig, Plan: wp}),
+		Question: "要连接哪台主机？直接回复主机名或 IP" + hint,
+		Options:  opts, Note: "目标=远程主机，待主机标识"}
 }
 
 // askTargetCluster 推进到待选集群态：选项=启用中的 kubeconfig 凭证（批次三百三十：
 // 带凭证标签摘要 hint——「rd2 · 研发 · 10.44.56.107」形态，选集群不再靠猜名字）。
-func askTargetCluster(creds []clusterCred, orig, wp string) targetStep {
-	opts := make([]ClarifyOption, 0, len(creds))
+func askTargetCluster(creds []clusterCred, orig, wp string) TargetStep {
+	opts := make([]contract.ClarifyOption, 0, len(creds))
 	for _, c := range creds {
-		opts = append(opts, ClarifyOption{Label: c.name, Hint: c.hint})
+		opts = append(opts, contract.ClarifyOption{Label: c.name, Hint: c.hint})
 	}
-	return targetStep{ask: true, pending: EncodePending(PendingState{Kind: pendingTarget, Stage: "cluster", Orig: orig, Plan: wp}),
-		question: "要诊断哪个集群？回复序号或集群名",
-		options:  opts, note: "目标=K8s 集群，待选集群"}
+	return TargetStep{Ask: true, Pending: contract.EncodePending(contract.PendingState{Kind: contract.PendingTarget, Stage: "cluster", Orig: orig, Plan: wp}),
+		Question: "要诊断哪个集群？回复序号或集群名",
+		Options:  opts, Note: "目标=K8s 集群，待选集群"}
 }

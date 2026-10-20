@@ -250,7 +250,7 @@ func (n *Notifier) send(md, text string) {
 		// 钩子留痕，批三百四十三；此前裸 recover 静默吞掉，panic 无从留痕）。
 		// 出站守卫（SSRF）：settings 写面已校验，发送侧复核（热更新与落库之间可能有竞态窗口）。
 		if !n.SkipOutboundGuard {
-			if err := netguard.CheckURL(n.url, true, false); err != nil {
+			if err := netguard.CheckURLWith(n.url, netguard.Allow{Private: true, Loopback: false}); err != nil {
 				log.Printf("[WARN] IM 推送被出站守卫拒绝: err=%v", err)
 				return
 			}

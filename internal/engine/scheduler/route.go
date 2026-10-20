@@ -3,6 +3,8 @@ package scheduler
 import (
 	"context"
 	"encoding/json"
+	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
+	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/target"
 	"strings"
 
 	routerkit "github.com/oagentkit/agent/router"
@@ -34,8 +36,8 @@ type clarifyCore interface {
 	dispatch() *dispatcher
 	generalist() *generalist
 	logf(format string, args ...any)
-	publisher() *publisher
-	targetResolver() *targetResolver
+	Publisher() contract.Publisher
+	targetResolver() *target.TargetResolver
 }
 
 type clarifier struct{ clarifyCore }
@@ -89,13 +91,13 @@ func (cl *clarifier) routeInput(ctx context.Context, db *gorm.DB, sess *model.Se
 			}
 		}
 		if sess.TargetPending && dec.Guide == nil {
-			if !cl.targetResolver().maybeTargetClarify(ctx, db, &dec, sess, input, lowerInput) {
+			if !cl.targetResolver().MaybeTargetClarify(ctx, db, &dec, sess, input, lowerInput) {
 				// 标准化反问（输入标准化层）：词表槽位 vague 且走向决策点时把路由改写为反问
 				//（下一轮 @term: 前缀确定性衔接）。
 				cl.maybeTermClarify(&dec, suppress, lowerInput, auto)
 			}
 		} else {
-			cl.targetResolver().maybeTargetMigrate(ctx, db, &dec, sess, lowerInput, history)
+			cl.targetResolver().MaybeTargetMigrate(ctx, db, &dec, sess, lowerInput, history)
 			cl.maybeTermClarify(&dec, suppress, lowerInput, auto)
 		}
 		// 自主压缩交互（批次一百六十一）：机器身份首轮的消歧反问自动消解——按规则声明序
@@ -178,7 +180,7 @@ func (cl *clarifier) routeInput(ctx context.Context, db *gorm.DB, sess *model.Se
 		if len(dec.Trace) > 0 {
 			payload["trace"] = dec.Trace
 		}
-		cl.publisher().pub(sess.SessionID, sess.CaseID, nil, eventbus.EventIntentRouted, "info", payload)
+		cl.Publisher().Pub(sess.SessionID, sess.CaseID, nil, eventbus.EventIntentRouted, "info", payload)
 
 		// 症状标准化注入（输入标准化层）：归一结果作为补充段随 flowInput 全链下发
 		//（扇出指令/包链模板/直派/专家 prompt 同源消费这段字符串）；原始输入保持原文。
@@ -227,10 +229,10 @@ func (cl *clarifier) resolveClarifyPending(ctx context.Context, db *gorm.DB, ses
 				// 文本**的弱相似度判定（回答往往只是「web-01」这类主机标识），不足以推翻
 				// 挂起前对完整请求的原决策点。
 				if dec.Target == TargetSelf || dec.Target == "" || dec.Source == "semantic" {
-					demoteClarifyWinners(&dec) // 语义胜者随恢复降级（与 pendingTarget 恢复分支同纪律）
+					contract.DemoteClarifyWinners(&dec) // 语义胜者随恢复降级（与 pendingTarget 恢复分支同纪律）
 					cl.restoreTermDecisionPoint(&dec, ps.Orig, ps.Plan)
 				} else {
-					demoteClarifyWinners(&dec)
+					contract.DemoteClarifyWinners(&dec)
 				}
 				pending = EncodePending(PendingState{Kind: pendingDone, Word: ps.Word}) // 抑制标记：同词条命中期间不二次反问
 				metrics.ObserveIntentClarify("term_resolved")
@@ -257,33 +259,33 @@ func (cl *clarifier) resolveClarifyPending(ctx context.Context, db *gorm.DB, ses
 		// 决策点——裸回答（「本机」「第一个」）分类不出路由词。集群消解后 PinnedExpert
 		// 已补粘，classifyFor 的 Cluster!="" 粘性分支自然接管后续轮次。答非所问=
 		// 换话题：清挂起与待确认位，回落创建缺省（本机），不与用户拉扯。
-		step := cl.targetResolver().resolveTargetStep(ctx, db, sess, ps.Stage, input, strings.ToLower(input), ps.Orig, ps.Plan)
+		step := cl.targetResolver().ResolveTargetStep(ctx, db, sess, ps.Stage, input, strings.ToLower(input), ps.Orig, ps.Plan)
 		switch {
-		case step.resolved:
+		case step.Resolved:
 			dec = cl.dispatch().classifyFor(ctx, sess, input, history)
 			// 恢复条件含语义层豁免（2026-10-04 假 embedding 事件）：回答文本的弱相似度
 			// 命中（Source=semantic）不构成「答案自带有效路由」——否则重选路丢掉挂起前
 			// 的硬规则/词面决策点（负载执行修复→rootcause 单步直派实弹）。
 			if (dec.Target == TargetSelf || dec.Target == "" || dec.Source == "semantic") && ps.Orig != "" && ps.Orig != TargetSelf && cl.d().Plug.Enabled(ps.Orig) {
-				demoteClarifyWinners(&dec)
+				contract.DemoteClarifyWinners(&dec)
 				dec.Target = ps.Orig
 				dec.Priority = "P1"
 				dec.Source = "clarify"
-				dec.Reason = "目标反问已消解（" + step.note + "），恢复原路由 " + ps.Orig
+				dec.Reason = "目标反问已消解（" + step.Note + "），恢复原路由 " + ps.Orig
 				dec.Trace = append(dec.Trace, TraceNode{Layer: "clarify", Label: "目标确认 → 恢复 " + ps.Orig,
 					Hit: true, Winner: true, Detail: "被反问中断的原决策点由挂起态恢复，本轮回答仅确认目标"})
 			} else {
-				demoteClarifyWinners(&dec)
+				contract.DemoteClarifyWinners(&dec)
 			}
 			if ps.Plan == "1" {
 				dec.WantPlan = true
 			}
 			pending = ""
 			metrics.ObserveIntentClarify("target_resolved")
-		case step.ask:
-			dec = Decision{Action: "clarify", Question: step.question, Clarify: step.pending,
-				Options: step.options, Target: TargetSelf, Priority: "P5", Reason: step.note, Source: "clarify"}
-			pending = step.pending
+		case step.Ask:
+			dec = Decision{Action: "clarify", Question: step.Question, Clarify: step.Pending,
+				Options: step.Options, Target: TargetSelf, Priority: "P5", Reason: step.Note, Source: "clarify"}
+			pending = step.Pending
 		default:
 			pending = ""
 			if err := repo.UpdateSessionEndpoint(ctx, db, sess.SessionID, sess.Host, sess.Cluster, false); err != nil {
@@ -300,8 +302,8 @@ func (cl *clarifier) resolveClarifyPending(ctx context.Context, db *gorm.DB, ses
 			// 之外的 P4+ 无工具组装面（report-assistant 泛化陷阱）。词面/LLM 强命中
 			// 的其他域专家（用户真换了话题）不拦——恢复条件只兜「错域」不抢「改派」。
 			if ps.Orig != "" && ps.Orig != TargetSelf && cl.d().Plug.Enabled(ps.Orig) &&
-				cl.targetResolver().noneScopeTarget(ps.Orig) && cl.targetResolver().targetEscapeMistarget(dec.Target, ps.Orig) {
-				demoteClarifyWinners(&dec)
+				cl.targetResolver().NoneScopeTarget(ps.Orig) && cl.targetResolver().TargetEscapeMistarget(dec.Target, ps.Orig) {
+				contract.DemoteClarifyWinners(&dec)
 				dec.Target = ps.Orig
 				dec.Priority = "P1"
 				dec.Source = "clarify"
@@ -309,7 +311,7 @@ func (cl *clarifier) resolveClarifyPending(ctx context.Context, db *gorm.DB, ses
 				dec.Trace = append(dec.Trace, TraceNode{Layer: "clarify", Label: "目标逃逸收口 → 恢复 " + ps.Orig,
 					Hit: true, Winner: true, Detail: "被打断的 none-scope 决策点由挂起态恢复（逃逸轮落点错域）"})
 			} else {
-				demoteClarifyWinners(&dec)
+				contract.DemoteClarifyWinners(&dec)
 			}
 		}
 	case pendingDisambig:

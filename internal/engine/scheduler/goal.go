@@ -50,7 +50,7 @@ func (v *verifier) verifyGoal(ctx context.Context, sess *model.Session, tgt *mod
 	passed = strings.HasPrefix(conclusion, "目标已达成") ||
 		(conclusion == "" && rep.Confidence == protocol.ConfidenceHigh)
 	nextAction = extractNextAction(rep.Summary)
-	v.publisher().pub(sess.SessionID, sess.CaseID, nil, eventbus.EventGoalVerified, "info", map[string]any{
+	v.Publisher().Pub(sess.SessionID, sess.CaseID, nil, eventbus.EventGoalVerified, "info", map[string]any{
 		"goal_id": tgt.ID, "iteration": tgt.Iteration, "passed": passed,
 		"next_action": nextAction, "confidence": rep.Confidence,
 	})
@@ -101,7 +101,7 @@ func (v *verifier) tryGoalContinuation(ctx context.Context, db *gorm.DB, sess *m
 	passed, continueable, nextAction := v.verifyGoal(orchestraCtx, sess, tgt, finalReport, seq)
 	if passed {
 		_, _ = repo.TransitionSessionTarget(ctx, db, tgt.ID, repo.TargetActive, repo.TargetCompleted, 0, "", "passed")
-		v.publisher().pub(sess.SessionID, sess.CaseID, nil, eventbus.EventGoalCompleted, "info", map[string]any{
+		v.Publisher().Pub(sess.SessionID, sess.CaseID, nil, eventbus.EventGoalCompleted, "info", map[string]any{
 			"goal_id": tgt.ID, "iteration": tgt.Iteration,
 		})
 		return "", false, nil
@@ -109,29 +109,29 @@ func (v *verifier) tryGoalContinuation(ctx context.Context, db *gorm.DB, sess *m
 	if !continueable {
 		return "", false, nil
 	}
-	if reason, ok := v.queue().budgetState(sess); !ok {
+	if reason, ok := v.queue().BudgetState(sess); !ok {
 		// 预算尽：目标暂停（保留进度，注入新输入时由用户显式重设或取消）+ needs_review 收敛。
 		_, _ = repo.TransitionSessionTarget(ctx, db, tgt.ID, repo.TargetActive, repo.TargetPaused, 0, nextAction, "failed")
-		st, ferr := v.queue().finalizeBudgetExhausted(ctx, db, sess, nil, reason)
+		st, ferr := v.queue().FinalizeBudgetExhausted(ctx, db, sess, nil, reason)
 		return st, true, ferr
 	}
 	// Supervisor-lite（专家调度设计 2026-09-24 阶段二，conf scheduler.supervisor_enabled
 	// 总门）：续跑决策交 LLM 调度员四选一；失败/未启用 fail-open 按存量规则续跑。
 	if v.d().SupervisorEnabled {
 		d := v.clarify().supervisorDecide(ctx, sess, tgt, finalReport)
-		v.publisher().pub(sess.SessionID, sess.CaseID, nil, eventbus.EventIntentRouted, "info",
+		v.Publisher().Pub(sess.SessionID, sess.CaseID, nil, eventbus.EventIntentRouted, "info",
 			map[string]any{"target": "supervisor", "reason": "调度员决策：" + d.Action + "（" + d.Reason + "）",
 				"source": "supervisor", "supervisor_action": d.Action, "supervisor_target": d.Target})
 		switch d.Action {
 		case "finish":
 			// 建议结束：目标暂停（保留进度）+ needs_review 收敛（人工可注新输入重启）。
 			_, _ = repo.TransitionSessionTarget(ctx, db, tgt.ID, repo.TargetActive, repo.TargetPaused, 0, "supervisor:"+d.Reason, "failed")
-			st, ferr := v.queue().finalizeBudgetExhausted(ctx, db, sess, nil, "调度员建议结束："+d.Reason)
+			st, ferr := v.queue().FinalizeBudgetExhausted(ctx, db, sess, nil, "调度员建议结束："+d.Reason)
 			return st, true, ferr
 		case "escalate":
 			// 升级人工复核：目标暂停 + needs_review（人工看结论后注新输入或取消目标）。
 			_, _ = repo.TransitionSessionTarget(ctx, db, tgt.ID, repo.TargetActive, repo.TargetPaused, 0, "supervisor:"+d.Reason, "failed")
-			st, ferr := v.queue().finalizeBudgetExhausted(ctx, db, sess, nil, "调度员升级人工复核："+d.Reason)
+			st, ferr := v.queue().FinalizeBudgetExhausted(ctx, db, sess, nil, "调度员升级人工复核："+d.Reason)
 			return st, true, ferr
 		case "reassign":
 			// 改派：绑定调度员指定的专家，续跑消息带理由（下一轮粘性直派新专家）。
@@ -152,7 +152,7 @@ func (v *verifier) tryGoalContinuation(ctx context.Context, db *gorm.DB, sess *m
 		v.logf("session=%s 续跑消息入队失败（按无目标收尾）: %v", sess.SessionID, err)
 		return "", false, nil
 	}
-	v.publisher().pub(sess.SessionID, sess.CaseID, nil, eventbus.EventUserInput, "info", map[string]any{
+	v.Publisher().Pub(sess.SessionID, sess.CaseID, nil, eventbus.EventUserInput, "info", map[string]any{
 		"text": textutil.TruncEllipsis(text, CapUserInputEvent), "goal_continuation": true,
 		"iteration": tgt.Iteration + 1,
 	})
@@ -162,7 +162,7 @@ func (v *verifier) tryGoalContinuation(ctx context.Context, db *gorm.DB, sess *m
 	if err := repo.AddSessionAutoContinues(ctx, db, sess.SessionID, 1); err != nil {
 		v.logf("session=%s 续跑计数累加失败: %v", sess.SessionID, err)
 	}
-	v.publisher().pub(sess.SessionID, sess.CaseID, nil, eventbus.EventSessionFinished, "info", map[string]any{
+	v.Publisher().Pub(sess.SessionID, sess.CaseID, nil, eventbus.EventSessionFinished, "info", map[string]any{
 		"status": model.SessionSucceeded, "continued": true, "goal_continuation": true,
 		"continuation_round": sess.AutoContinues + 1, "max_auto_continues": v.d().MaxAutoContinues,
 	})

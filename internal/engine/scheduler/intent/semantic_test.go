@@ -1,7 +1,7 @@
 // 语义路由层测试（批次一百一十八 A 项）：面构建/命中接管/不过线旁路/向量化失败旁路/
 // 插拔闸门即时生效 + 置信度门槛可配（D 项）。向量桩按调用形态区分：多文本=面构建（
 // one-hot 逐条分配），单文本=分类输入（脚本序列）。
-package scheduler_test
+package intent_test
 
 import (
 	"context"
@@ -12,7 +12,7 @@ import (
 	"github.com/oagentkit/rag"
 
 	"git.enjoye.top/enjoydream/bianque/internal/agents"
-	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler"
+	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/intent"
 )
 
 // semStub 向量桩：面构建（len(texts)>1）给第 i 条文本 one-hot(i)（维度=条数，条目间
@@ -53,14 +53,14 @@ func (s *semStub) Dim() int { return 0 } // 桩维度随构建动态，路由面
 
 // newSemanticRouter 装配确定性路由器（无 LLM）；stub 非 nil 时装配语义面（真表+向量桩）。
 // 注意 stub 判空须在接口转换前——typed-nil 包进 rag.Embedder 后 != nil。
-func newSemanticRouter(t *testing.T, stub *semStub, minScore float64) (*scheduler.IntentRouter, *agents.Registry) {
+func newSemanticRouter(t *testing.T, stub *semStub, minScore float64) (*intent.IntentRouter, *agents.Registry) {
 	t.Helper()
 	out, err := agents.LoadExperts(agents.SeedFS(), 5)
 	reg := out.Reg
 	if err != nil {
 		t.Fatal(err)
 	}
-	r, err := scheduler.NewIntentRouter(nil, reg.Routing())
+	r, err := intent.NewIntentRouter(nil, reg.Routing())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -72,7 +72,7 @@ func newSemanticRouter(t *testing.T, stub *semStub, minScore float64) (*schedule
 	return r, reg
 }
 
-func traceLayers(dec scheduler.Decision) []string {
+func traceLayers(dec intent.Decision) []string {
 	var out []string
 	for _, n := range dec.Trace {
 		out = append(out, n.Layer)
@@ -211,7 +211,7 @@ func TestSemanticFaceBuildFailureCloses(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	r, err := scheduler.NewIntentRouter(nil, reg.Routing())
+	r, err := intent.NewIntentRouter(nil, reg.Routing())
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -99,7 +99,7 @@ func (g *generalist) switchPlanToConfirm(ctx context.Context, sess *model.Sessio
 		return fmt.Errorf("plan 档切回 confirm 失败: %w", err)
 	}
 	sess.PolicyMode = string(policy.ModeConfirm)
-	g.publisher().pub(sess.SessionID, sess.CaseID, nil, eventbus.EventOperationAudited, "info", map[string]any{
+	g.Publisher().Pub(sess.SessionID, sess.CaseID, nil, eventbus.EventOperationAudited, "info", map[string]any{
 		"op_type": "policy_mode_switch", "from": "plan", "to": "confirm", "reason": "plan_handoff",
 	})
 	return nil

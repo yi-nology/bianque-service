@@ -2,8 +2,8 @@ package scheduler
 
 // 编排运行契约的**扁鹊侧适配层**（agent-harness/contract 的实现）。
 //
-// 本文件是 L2 继续下沉的出口所在：编排引擎只认 `contract.RunContext` /
-// `contract.StepSink` / `contract.ToolBinder` 三个接口，不认 `model.Session` 的
+// 本文件是 L2 继续下沉的出口所在：编排引擎只认 `hcontract.RunContext` /
+// `hcontract.StepSink` / `contract.ToolBinder` 三个接口，不认 `model.Session` 的
 // 37 个运维域字段。适配层把领域结构翻译成编排语义，翻译规则集中在这里——
 // 编排侧要新增一个能力，只需扩展 harness 契约，不必再碰 `model.Session`。
 //
@@ -29,7 +29,7 @@ import (
 	"github.com/yi-nology/agent-harness/protocol"
 
 	"git.enjoye.top/enjoydream/bianque/internal/model"
-	"github.com/yi-nology/agent-harness/contract"
+	hcontract "github.com/yi-nology/agent-harness/contract"
 )
 
 // ── RunContext 适配 ─────────────────────────────────────────────────
@@ -44,7 +44,7 @@ type sessionCtx struct {
 	sess *model.Session
 }
 
-func newRunContext(sess *model.Session) contract.RunContext { return &sessionCtx{sess: sess} }
+func newRunContext(sess *model.Session) hcontract.RunContext { return &sessionCtx{sess: sess} }
 
 func (c *sessionCtx) ID() string          { return c.sess.SessionID }
 func (c *sessionCtx) CaseID() string      { return c.sess.CaseID }
@@ -135,22 +135,22 @@ type repoDB interface {
 	FinishCaseStep(id uint64, status, agent, report string) error
 }
 
-func newStepSink(sess *model.Session, db repoDB) contract.StepSink {
+func newStepSink(sess *model.Session, db repoDB) hcontract.StepSink {
 	return &stepSink{sess: sess, db: db}
 }
 
-func (s *stepSink) Open(name, label string) (contract.StepRef, error) {
+func (s *stepSink) Open(name, label string) (hcontract.StepRef, error) {
 	step := &model.CaseStep{
 		CaseID: s.sess.CaseID, SessionID: s.sess.SessionID,
 		AgentSlug: name, Status: "running",
 	}
 	if err := s.db.CreateCaseStep(step); err != nil {
-		return contract.StepRef{}, err
+		return hcontract.StepRef{}, err
 	}
-	return contract.StepRef{ID: step.ID, Name: name}, nil
+	return hcontract.StepRef{ID: step.ID, Name: name}, nil
 }
 
-func (s *stepSink) Finish(ref contract.StepRef, status string) error {
+func (s *stepSink) Finish(ref hcontract.StepRef, status string) error {
 	return s.db.FinishCaseStep(ref.ID, status, ref.Name, "")
 }
 
@@ -161,7 +161,7 @@ type poolBinder struct {
 	e *flowEngine
 }
 
-func (b poolBinder) Tools(ctx context.Context, server string, allow []string) (contract.Tools, error) {
+func (b poolBinder) Tools(ctx context.Context, server string, allow []string) (hcontract.Tools, error) {
 	bt, err := b.e.toolsForServer(ctx, server, allow)
 	if err != nil {
 		return nil, err

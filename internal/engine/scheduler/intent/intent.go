@@ -5,7 +5,7 @@
 // 新增专家只改注册表，本文件无需变更。
 // 全链路留痕：每层 tried/hit/miss 记入 Decision.Trace，随 intent_routed 事件落台账，
 // 控制台渲染为决策树——路由出错从「看结果反推」变成「看分支」。
-package scheduler
+package intent
 
 import (
 	"context"
@@ -59,7 +59,7 @@ func (r *IntentRouter) SetMinConfidence(v float64) error {
 func (r *IntentRouter) rebuildLLMFace() error {
 	var enabledFn func(string) bool
 	if p := r.plug.Load(); p != nil {
-		enabledFn = r.enabled()
+		enabledFn = r.Enabled()
 	}
 	routes, byPath := buildRoutes(r.table, enabledFn)
 	routes = append(routes, agentkitrouter.Route{
@@ -104,10 +104,10 @@ func (r *IntentRouter) pinnedPriority(pinned string) string {
 // followupStayRouteName stay 伪路由名（追问轮粘性会话的「保持当前专家」候选）。
 const followupStayRouteName = "stay"
 
-// currentInputSep 对话历史与本轮输入的分隔约定。LLM 选路面（追问轮 + 语义层）与编排
+// CurrentInputSep 对话历史与本轮输入的分隔约定。LLM 选路面（追问轮 + 语义层）与编排
 // 入参三处共用——此前逐字各写一份，改格式会漏某一处，导致同一轮输入在不同判定面
 // 拼出不同形状（选路看到的历史与编排入参的历史对不齐）。
-const currentInputSep = "\n\n【本轮用户输入】\n"
+const CurrentInputSep = "\n\n【本轮用户输入】\n"
 
 // llmFaceInput 拼 LLM 选路入参：历史为空白时原样返回本轮输入，否则接在其后。
 // 追问轮（history 是整串）与语义层（history 是 []string 取首轮）同一约定。
@@ -115,7 +115,7 @@ func llmFaceInput(history, input string) string {
 	if strings.TrimSpace(history) == "" {
 		return input
 	}
-	return strings.TrimSpace(history) + currentInputSep + input
+	return strings.TrimSpace(history) + CurrentInputSep + input
 }
 
 // classifyFollowupFace 追问轮编排器选路面（批次一百一十八 F 项，对标 2026 行业 handoff/
@@ -179,10 +179,10 @@ func (r *IntentRouter) classifyFollowupFace(ctx context.Context, input, lower, h
 		*trace = append(*trace, TraceNode{Layer: "llm", Label: "追问轮选路面", Detail: detail})
 		return Decision{}, false
 	}
-	// 槽位同调用顺带提取（与 classifyTail 基础面同语义：词表命中优先，LLM 只补齐）。
+	// 槽位同调用顺带提取（与 ClassifyTail 基础面同语义：词表命中优先，LLM 只补齐）。
 	llmSlots := kwSlots
 	if raw, has := dec.Slots[SlotPlan]; has {
-		if s, ok2 := llmPlanSlot(raw); ok2 {
+		if s, ok2 := LLMPlanSlot(raw); ok2 {
 			if _, filled := llmSlots[SlotPlan]; !filled {
 				if llmSlots == nil {
 					llmSlots = Slots{}
@@ -199,14 +199,14 @@ func (r *IntentRouter) classifyFollowupFace(ctx context.Context, input, lower, h
 		}
 	}
 	if raw, has := dec.Slots[SlotTarget]; has {
-		if s, ok2 := llmTargetKindSlot(raw); ok2 {
+		if s, ok2 := LLMTargetKindSlot(raw); ok2 {
 			llmSlots = withSlot(llmSlots, SlotTarget, s)
 		}
 	}
 	// 任务性质槽位·LLM 面（批次一百八十三 双轨）：词面构式命中时词面治本（assessScan
 	// 已在 kwSlots），LLM 只补词面抓不住的表述。
 	if raw, has := dec.Slots[SlotTask]; has {
-		if s, ok2 := llmTaskSlot(raw); ok2 {
+		if s, ok2 := LLMTaskSlot(raw); ok2 {
 			if _, filled := llmSlots[SlotTask]; !filled {
 				llmSlots = withSlot(llmSlots, SlotTask, s)
 			}
@@ -284,7 +284,7 @@ func (r *IntentRouter) SwapPlug(p *agents.Plugboard) error {
 }
 
 // enabled 当前插拔视图的命中判定函数。
-func (r *IntentRouter) enabled() func(string) bool {
+func (r *IntentRouter) Enabled() func(string) bool {
 	return func(slug string) bool { return r.plug.Load().Enabled(slug) }
 }
 
@@ -336,9 +336,9 @@ func buildRoutes(tbl *agents.RoutingTable, enabled func(string) bool) ([]agentki
 	return routes, byPath
 }
 
-// generalistRoutable 通用顾问可承接判定（批次一百八十三 双轨）：注册表在册且插拔启用
+// GeneralistRoutable 通用顾问可承接判定（批次一百八十三 双轨）：注册表在册且插拔启用
 // ——缺一即回落既有降级自答路径（旧 experts 目录未重置/管理员停用时行为零漂移）。
-func (r *IntentRouter) generalistRoutable(en func(string) bool) bool {
+func (r *IntentRouter) GeneralistRoutable(en func(string) bool) bool {
 	if _, ok := r.table.BySlug(TargetGeneralist); !ok {
 		return false
 	}
@@ -374,12 +374,12 @@ func (r *IntentRouter) SlotProbe(ctx context.Context, input string) (Slots, bool
 	}
 	slots := Slots{}
 	if raw, has := dec.Slots[SlotTarget]; has {
-		if s, ok := llmTargetKindSlot(raw); ok {
+		if s, ok := LLMTargetKindSlot(raw); ok {
 			slots[SlotTarget] = s
 		}
 	}
 	if raw, has := dec.Slots[SlotPlan]; has {
-		if s, ok := llmPlanSlot(raw); ok {
+		if s, ok := LLMPlanSlot(raw); ok {
 			slots[SlotPlan] = s
 		}
 	}
@@ -419,8 +419,8 @@ func plugNote(trace *[]TraceNode, slug string) {
 // 本轮原始输入，历史里的「执行」「检查」等词会把追问误判成处置/巡检意图。
 func (r *IntentRouter) Classify(ctx context.Context, input string, history ...string) Decision {
 	lower := strings.ToLower(input)
-	dec := r.classifyAll(ctx, input, lower, "", history...)
-	return r.attachStandard(dec, lower)
+	dec := r.ClassifyAll(ctx, input, lower, "", history...)
+	return r.AttachStandard(dec, lower)
 }
 
 // ClassifyPinned 粘性会话的分类入口（专家粘性会话，spec 2026-09-13-expert-pinned-session §2）：
@@ -433,22 +433,22 @@ func (r *IntentRouter) ClassifyPinned(ctx context.Context, input, pinned string,
 		return r.Classify(ctx, input, history...)
 	}
 	lower := strings.ToLower(input)
-	dec := r.classifyAll(ctx, input, lower, pinned, history...)
-	return r.attachStandard(dec, lower)
+	dec := r.ClassifyAll(ctx, input, lower, pinned, history...)
+	return r.AttachStandard(dec, lower)
 }
 
-// classifyAll 全量链与粘性链的合并主体（唯一差异 = 粘性分支的层序：P0 先于消歧）。
-// 归一槽位不在此落——由 attachStandard 在唯一出海口统一装配（词表治本）。
+// ClassifyAll 全量链与粘性链的合并主体（唯一差异 = 粘性分支的层序：P0 先于消歧）。
+// 归一槽位不在此落——由 AttachStandard 在唯一出海口统一装配（词表治本）。
 // 追问轮（history!=""）LLM 模式先走编排器选路面（F 项）：粘性会话含 stay/转派/链一体
 // 决策；面不可用/低置信回退粘性层与词表尾段（llmTried 防同一轮双 LLM 分类调用）。
-func (r *IntentRouter) classifyAll(ctx context.Context, input, lower, pinned string, history ...string) Decision {
+func (r *IntentRouter) ClassifyAll(ctx context.Context, input, lower, pinned string, history ...string) Decision {
 	var trace []TraceNode
-	en := r.enabled() // 插拔视图（nil=全启用）
+	en := r.Enabled() // 插拔视图（nil=全启用）
 	wpKw, kwSlots := r.wantPlanScan(lower)
 	// 任务性质槽位·词面（批次一百八十三 双轨）：评估/咨询构式确定性判定，随 kwSlots
 	// 走全链（LLM 槽位不可推翻）；目标由所在层决定，槽位与目标正交——域词命中照旧归
-	// 域专家，仅无确定性承接时的兜底改派消费本槽（classifyTail）。
-	if s, ok := assessNatureSlot(lower); ok {
+	// 域专家，仅无确定性承接时的兜底改派消费本槽（ClassifyTail）。
+	if s, ok := AssessNatureSlot(lower); ok {
 		kwSlots = withSlot(kwSlots, SlotTask, s)
 	}
 	llmTried := false
@@ -468,7 +468,7 @@ func (r *IntentRouter) classifyAll(ctx context.Context, input, lower, pinned str
 				return d
 			}
 		}
-		if d, ok := r.classifyPinnedLayer(lower, pinned, en, kwSlots, &trace); ok {
+		if d, ok := r.ClassifyPinnedLayer(lower, pinned, en, kwSlots, &trace); ok {
 			d.Trace = trace
 			return d
 		}
@@ -500,16 +500,16 @@ func (r *IntentRouter) classifyAll(ctx context.Context, input, lower, pinned str
 		if conceptQuestion(lower) {
 			trace = append(trace, TraceNode{Layer: "self", Label: "概念题守卫", Hit: true, Winner: true,
 				Detail: "纯概念发问（什么是/是什么构式）确定性自答，不经词表层防裸泛词劫持"})
-			return r.attachStandard(Decision{Target: TargetSelf, Priority: "P5", Source: "keyword",
+			return r.AttachStandard(Decision{Target: TargetSelf, Priority: "P5", Source: "keyword",
 				Reason: "概念类问题（确定性识别），不派发专家", Trace: trace}, lower)
 		}
 	}
-	return r.classifyTail(ctx, input, lower, en, kwSlots, &trace, llmTried, history...)
+	return r.ClassifyTail(ctx, input, lower, en, kwSlots, &trace, llmTried, history...)
 }
 
-// attachStandard 归一槽位统一落槽（两个分类入口的唯一出海口）：词表命中覆盖一切
-// （治本，LLM 同名槽位不可推翻）；词表静默时保留 classifyTail 校验过的 LLM 槽。
-func (r *IntentRouter) attachStandard(dec Decision, lower string) Decision {
+// AttachStandard 归一槽位统一落槽（两个分类入口的唯一出海口）：词表命中覆盖一切
+// （治本，LLM 同名槽位不可推翻）；词表静默时保留 ClassifyTail 校验过的 LLM 槽。
+func (r *IntentRouter) AttachStandard(dec Decision, lower string) Decision {
 	if hit, ok := normalizeTerms(r.table, lower); ok {
 		dec.Slots = withSlot(dec.Slots, SlotStandard, hit)
 		metrics.ObserveTermNormalized("rule")
@@ -531,13 +531,13 @@ func (r *IntentRouter) stdDims() map[string]bool {
 	return m
 }
 
-// classifyPinnedLayer 粘性直派判定：绑定专家被禁 → 降级全量链（不报错——停用/reload
+// ClassifyPinnedLayer 粘性直派判定：绑定专家被禁 → 降级全量链（不报错——停用/reload
 // 窗口的韧性路径）；输入命中其他专家（非 P0——红线已在先；非绑定专家自身）的
 // route_keywords → 粘性失效出域（want_plan 词/symptoms 泛词不作出域判据——前者跨域
 // 共现，后者太宽，会把「检查」类追问全部打出域；rune<4 短泛词同样不作出域判据——
 // 显式点名=rune≥4 复合词，与 longestDomainKeyword/仲裁守卫同口径，批次三百三十八）；
 // 否则直派。Priority 用 P1 占位：粘性直派不参与优先级比较，仅决策树展示用。
-func (r *IntentRouter) classifyPinnedLayer(lower, pinned string, en func(string) bool,
+func (r *IntentRouter) ClassifyPinnedLayer(lower, pinned string, en func(string) bool,
 	kwSlots Slots, trace *[]TraceNode) (Decision, bool) {
 	// 链会话追问出域（2026-09-28 拍板方案 B）：绑定对象是自定义链时，概念题逃逸粘性
 	// 直派落全量链（概念题守卫自答），不再重跑整链烧 LLM。显式路由词出域由下方既有
@@ -595,7 +595,7 @@ func (r *IntentRouter) classifyPinnedLayer(lower, pinned string, en func(string)
 // 各层胜出时随决策携带、不可被 LLM 槽位值推翻；路由目标由所在层决定，槽位与目标正交。
 func (r *IntentRouter) wantPlanScan(lower string) (string, Slots) {
 	if wpKw, _, wpHit := r.firstWantPlanHit(lower); wpHit {
-		return wpKw, Slots{SlotPlan: keywordPlanSlot(wpKw)}
+		return wpKw, Slots{SlotPlan: KeywordPlanSlot(wpKw)}
 	}
 	return "", nil
 }

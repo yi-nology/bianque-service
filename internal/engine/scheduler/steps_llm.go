@@ -2,6 +2,7 @@ package scheduler
 
 import (
 	"context"
+	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/pressure"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -44,7 +45,7 @@ func (e *flowEngine) runLLMStep(ctx context.Context, sess *model.Session, slug, 
 			if d.Kind == "text" {
 				typ = eventbus.EventTextDelta
 			}
-			e.c.publisher().pub(sid, cid, &stepID, typ, "info", map[string]any{
+			e.c.Publisher().Pub(sid, cid, &stepID, typ, "info", map[string]any{
 				"agent": slug, "iteration": d.Iteration, "seq": d.Seq, "text": d.Text})
 		}
 		obs.end(runErr == nil, errString(runErr))
@@ -85,17 +86,17 @@ func (e *flowEngine) runLLMStep(ctx context.Context, sess *model.Session, slug, 
 		// 高水位（≥85%）追加 context_pressure 告警事件；窗口关闭（conf 负值）零字段零漂移。
 		OnContext: func(segs map[string]int, model string, window int) {
 			payload := map[string]any{"agent": slug, "segs": segs, "model": model}
-			if p := e.c.pressure().measurePressure(e.c.d().DB, sid, segs, window); p.Window > 0 {
+			if p := e.c.pressure().MeasurePressure(e.c.d().DB, sid, segs, window); p.Window > 0 {
 				payload["pressure_tokens"] = p.Tokens
 				payload["pressure_baseline"] = p.Baseline
 				payload["window_tokens"] = p.Window
-				payload["window_pct"] = round2(p.Pct)
+				payload["window_pct"] = pressure.Round2(p.Pct)
 				payload["window_source"] = p.Source // route=按实际路由取窗（批三百零二）/conf=平台回落
-				if p.Pct >= pressureHighWater {
-					e.c.pressure().pubContextPressure(sid, cid, &stepID, slug, p)
+				if p.Pct >= pressure.PressureHighWater {
+					e.c.pressure().PubContextPressure(sid, cid, &stepID, slug, p)
 				}
 			}
-			e.c.publisher().pub(sid, cid, &stepID, eventbus.EventContextComposition, "info", payload)
+			e.c.Publisher().Pub(sid, cid, &stepID, eventbus.EventContextComposition, "info", payload)
 		},
 		// PTC 执行明细（批三百零五）：run_program 的账目面（调用清单/预算余量/中断原因）
 		//——程序把大输出「洗」成小结果时审计不缺账。
@@ -104,7 +105,7 @@ func (e *flowEngine) runLLMStep(ctx context.Context, sess *model.Session, slug, 
 			if len(log) > 20 {
 				log = log[len(log)-20:]
 			}
-			e.c.publisher().pub(sid, cid, &stepID, eventbus.EventPtcRun, "info", map[string]any{
+			e.c.Publisher().Pub(sid, cid, &stepID, eventbus.EventPtcRun, "info", map[string]any{
 				"agent": slug, "ok": res.OK, "calls": res.Calls, "bytes": res.Bytes,
 				"error_kind": res.ErrorKind, "error": res.Error, "call_log": log,
 			})
@@ -116,7 +117,7 @@ func (e *flowEngine) runLLMStep(ctx context.Context, sess *model.Session, slug, 
 		// 协议级重试留痕（批次二百九十五，dsh assistant/attempt 等价物）：attempt_retried
 		// 事件（warn）——时间线可解释「两段近似重复环节」。
 		OnRetryAttempt: func(reason string) {
-			e.c.publisher().pub(sid, cid, &stepID, eventbus.EventAttemptRetried, "warn", map[string]any{
+			e.c.Publisher().Pub(sid, cid, &stepID, eventbus.EventAttemptRetried, "warn", map[string]any{
 				"agent": slug, "reason": reason, "level": "protocol", // 与 model_call 级（批三百零七）同事件族可辨
 			})
 		},
@@ -127,7 +128,7 @@ func (e *flowEngine) runLLMStep(ctx context.Context, sess *model.Session, slug, 
 			if len(preview) > 240 {
 				preview = preview[:240]
 			}
-			e.c.publisher().pub(sid, cid, &stepID, eventbus.EventMemoryRecalled, "info", map[string]any{
+			e.c.Publisher().Pub(sid, cid, &stepID, eventbus.EventMemoryRecalled, "info", map[string]any{
 				"agent": slug, "chars": len([]rune(block)), "preview": string(preview),
 			})
 		},
@@ -140,7 +141,7 @@ func (e *flowEngine) runLLMStep(ctx context.Context, sess *model.Session, slug, 
 					done++
 				}
 			}
-			e.c.publisher().pub(sid, cid, &stepID, eventbus.EventTodoUpdated, "info", map[string]any{
+			e.c.Publisher().Pub(sid, cid, &stepID, eventbus.EventTodoUpdated, "info", map[string]any{
 				"agent": slug, "todos": todos, "done": done, "total": len(todos),
 			})
 		},
@@ -152,7 +153,7 @@ func (e *flowEngine) runLLMStep(ctx context.Context, sess *model.Session, slug, 
 			// 发布在锁外：s.pub 同步落库（InsertEvent 5s 超时）+ 广播，DB 抖动时不拖住
 			// 并行工具 goroutine 的其余违规回调——锁只保护 pairer/obs 共享状态，事件间
 			// 相对次序本就无语义约束（call_id 可关联）。
-			e.c.publisher().pub(sid, cid, &stepID, eventbus.EventToolIdentityViolation, "error", map[string]any{
+			e.c.Publisher().Pub(sid, cid, &stepID, eventbus.EventToolIdentityViolation, "error", map[string]any{
 				"agent": slug, "tool": v.Tool, "call_id": shortID, "violation": v.Kind,
 				"requested": v.Requested, "resolved": v.Resolved, "checksum": v.Checksum})
 			// 分级响应（conf identity_guard 拍板缺省：checksum→abort_step，name→fail_call）。
@@ -175,7 +176,7 @@ func (e *flowEngine) runLLMStep(ctx context.Context, sess *model.Session, slug, 
 					kind, typ = "text", eventbus.EventTextDelta
 				}
 				if d, ok := pac.Offer(kind, round, ev.Text); ok {
-					e.c.publisher().pub(sid, cid, &stepID, typ, "info", map[string]any{
+					e.c.Publisher().Pub(sid, cid, &stepID, typ, "info", map[string]any{
 						"agent": slug, "iteration": round, "seq": d.Seq, "text": d.Text})
 				}
 			case agentrun.EventAttemptRetry:
@@ -183,7 +184,7 @@ func (e *flowEngine) runLLMStep(ctx context.Context, sess *model.Session, slug, 
 				// （OnRetryAttempt）/model_call 级（批三百零七）同事件族可辨——首跑失败
 				// （终稿缺失/迭代耗尽/调用错误）静默重放此前无标记，时间线上只剩
 				// 「两段近似重复环节」（实弹 sess-1013-5r2j4jwd：32 次只读调用重放排障误读）。
-				e.c.publisher().pub(sid, cid, &stepID, eventbus.EventAttemptRetried, "warn", map[string]any{
+				e.c.Publisher().Pub(sid, cid, &stepID, eventbus.EventAttemptRetried, "warn", map[string]any{
 					"agent": slug, "reason": textutil.TruncEllipsis(ev.Text, 300), "level": "internal",
 				})
 			case agentrun.EventReasoning:
@@ -191,14 +192,14 @@ func (e *flowEngine) runLLMStep(ctx context.Context, sess *model.Session, slug, 
 					round, counted = round+1, true
 				}
 				pac.Absorb("reasoning", round) // 权威快照收口该轮增量通道
-				e.c.publisher().pub(sid, cid, &stepID, eventbus.EventReasoning, "info", map[string]any{
+				e.c.Publisher().Pub(sid, cid, &stepID, eventbus.EventReasoning, "info", map[string]any{
 					"agent": slug, "iteration": round, "text": textutil.TruncEllipsis(ev.Text, CapReasoning)})
 			case agentrun.EventText:
 				if !counted {
 					round, counted = round+1, true
 				}
 				pac.Absorb("text", round)
-				e.c.publisher().pub(sid, cid, &stepID, eventbus.EventAgentText, "info", map[string]any{
+				e.c.Publisher().Pub(sid, cid, &stepID, eventbus.EventAgentText, "info", map[string]any{
 					"agent": slug, "iteration": round, "text": textutil.TruncEllipsis(ev.Text, CapReasoning)})
 			case agentrun.EventToolCall:
 				if !counted {
@@ -207,13 +208,13 @@ func (e *flowEngine) runLLMStep(ctx context.Context, sess *model.Session, slug, 
 				// 调用轮前导正文没有权威快照（agentkit 只对终稿发整段 text）：冲刷+收口
 				if d, ok := pac.Flush("text", round); ok {
 					pac.Absorb("text", round)
-					e.c.publisher().pub(sid, cid, &stepID, eventbus.EventTextDelta, "info", map[string]any{
+					e.c.Publisher().Pub(sid, cid, &stepID, eventbus.EventTextDelta, "info", map[string]any{
 						"agent": slug, "iteration": round, "seq": d.Seq, "text": d.Text})
 				}
 				digest := argsDigest(ev.Args)
 				callID := pairer.call(ev.CallID, ev.Tool, digest)
 				obs.toolStart(callID, ev.CallID, ev.Tool, digest, round)
-				e.c.publisher().pub(sid, cid, &stepID, eventbus.EventToolCall, "info", map[string]any{
+				e.c.Publisher().Pub(sid, cid, &stepID, eventbus.EventToolCall, "info", map[string]any{
 					"agent": slug, "iteration": round, "tool": ev.Tool,
 					"call_id": callID, "args": textutil.TruncEllipsis(ev.Args, CapToolArgs)})
 			case agentrun.EventToolResult:
@@ -244,11 +245,11 @@ func (e *flowEngine) runLLMStep(ctx context.Context, sess *model.Session, slug, 
 					}
 					obs.toolEnd(pc.ID, ev.Tool, pc.Verdict, latency)
 				}
-				e.c.publisher().pub(sid, cid, &stepID, eventbus.EventToolResult, "info", payload)
+				e.c.Publisher().Pub(sid, cid, &stepID, eventbus.EventToolResult, "info", payload)
 			}
 		},
 		OnWarn: func(warns []string) {
-			e.c.publisher().pub(sid, cid, &stepID, eventbus.EventReportValidated, "warn", map[string]any{"warns": warns})
+			e.c.Publisher().Pub(sid, cid, &stepID, eventbus.EventReportValidated, "warn", map[string]any{"warns": warns})
 		},
 	})
 	// 环节元数据回填（批次一百二十七）：耗时/工具调用数/LLM 轮次随报告落库并在注入

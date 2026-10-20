@@ -1,4 +1,4 @@
-package scheduler_test
+package intent_test
 
 // 专家粘性会话路由测试（spec 2026-09-13-expert-pinned-session §2）：
 // 粘性直派 / 出域改派 / 硬规则与 P0 不被粘性吞掉 / 停用降级。
@@ -10,7 +10,7 @@ import (
 	"testing"
 
 	"git.enjoye.top/enjoydream/bianque/internal/agents"
-	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler"
+	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/intent"
 )
 
 // 粘性直派：无任何路由词的追问直接派绑定专家，零选路层（无 llm/keyword/fallback）。
@@ -121,7 +121,7 @@ func TestClassifyPinnedDisabledFallback(t *testing.T) {
 		t.Fatalf("SetPlug: %v", err)
 	}
 	d := r.ClassifyPinned(context.Background(), "继续深入看看", "specialists/security-assistant")
-	if d.Target != scheduler.TargetSelf && d.Target != scheduler.TargetWebSearch {
+	if d.Target != intent.TargetSelf && d.Target != intent.TargetWebSearch {
 		t.Fatalf("绑定专家停用应降级全量链落自答, got %s", d.Target)
 	}
 	disabled := false

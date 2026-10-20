@@ -1,6 +1,8 @@
 package scheduler
 
 import (
+	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
+	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/pressure"
 	"time"
 )
 
@@ -28,8 +30,8 @@ type flowCore interface {
 	logWarn(format string, args ...any)
 	logf(format string, args ...any)
 	plan() *planner
-	pressure() *pressureMonitor
-	publisher() *publisher
+	pressure() *pressure.PressureMonitor
+	Publisher() contract.Publisher
 	verify() *verifier
 }
 

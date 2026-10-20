@@ -1,9 +1,9 @@
-package scheduler
+package contract
 
 import "errors"
 
-// 会话级取消/超时原因（随会话生命周期流转，收尾段按此分流；与事件发布面无关，
-// 故留在本文件，发布实现已下沉 publisher.go）。
+// 会话级取消/超时原因（随会话生命周期流转，收尾段按此分流；与事件发布面无关）。
+//
 // ErrUserCancelled 用户经取消 API 触发的取消原因（WithCancelCause 区分于进程停机的 ctx 取消——
 // 停机不落终态，running/waiting_approval 留给恢复循环按搁浅语义收敛）。
 var ErrUserCancelled = errors.New("会话被用户取消")

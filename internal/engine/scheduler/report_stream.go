@@ -54,7 +54,7 @@ func (cx *compactor) streamReportDeltas(ctx context.Context, sessionID, caseID, 
 				return
 			}
 		}
-		cx.publisher().pub(sessionID, caseID, nil, eventbus.EventReportDelta, "info",
+		cx.Publisher().Pub(sessionID, caseID, nil, eventbus.EventReportDelta, "info",
 			map[string]any{"seq": i + 1, "total": len(chunks), "text": chunk})
 	}
 }

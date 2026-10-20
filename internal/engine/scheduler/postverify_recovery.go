@@ -19,6 +19,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
+	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/queue"
 	"strings"
 	"time"
 
@@ -46,8 +48,8 @@ type verifyCore interface {
 	flow() *flowEngine
 	logWarn(format string, args ...any)
 	logf(format string, args ...any)
-	publisher() *publisher
-	queue() *inputQueue
+	Publisher() contract.Publisher
+	queue() *queue.InputQueue
 }
 
 type verifier struct{ verifyCore }

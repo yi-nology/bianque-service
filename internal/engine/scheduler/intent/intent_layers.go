@@ -1,6 +1,6 @@
 // 意图决策链各层（自 intent.go 拆出）：硬规则层→消歧合并层→关键词/兜底尾段
-// （classifyTail），层次次序即决策链次序（spec 见各函数注释）。
-package scheduler
+// （ClassifyTail），层次次序即决策链次序（spec 见各函数注释）。
+package intent
 
 import (
 	"context"
@@ -20,7 +20,7 @@ import (
 // 「不要执行」不命中；非处置构式守门：处置词落在「怎么执行」「可执行文件」构式内部该处作废——
 // 问句/名词性短语是询问/指称不是处置命令，同句真处置词不受牵连）。
 // 词面外置 _shared/hard_rules.yaml；kill 类拉丁词走词边界判定（防 skill/killed 误命中）。
-// ok=true 时 dec 为最终决策（Trace 由调用方装配，classifyTail 除外）。
+// ok=true 时 dec 为最终决策（Trace 由调用方装配，ClassifyTail 除外）。
 func (r *IntentRouter) classifyHard(lower string, en func(string) bool, trace *[]TraceNode) (Decision, bool) {
 	note := func(layer, label string, detail string) {
 		*trace = append(*trace, TraceNode{Layer: layer, Label: label, Detail: detail})
@@ -103,7 +103,7 @@ func (r *IntentRouter) classifyDisambigMerged(lower string, en func(string) bool
 	wpKw string, kwSlots Slots, trace *[]TraceNode) (Decision, bool) {
 	if d, ok := r.classifyDisambig(lower, trace, en); ok {
 		if wpKw != "" && d.Target != TargetSelf {
-			d.Slots = Slots{SlotPlan: keywordPlanSlot(wpKw)}
+			d.Slots = Slots{SlotPlan: KeywordPlanSlot(wpKw)}
 			d.WantPlan = true
 			d.Reason += "；同句方案意图「" + wpKw + "」"
 		}
@@ -132,7 +132,7 @@ func (r *IntentRouter) classifyP0Layer(lower string, en func(string) bool,
 			if agents.KeywordHit(lower, kw) {
 				*trace = append(*trace, TraceNode{Layer: "p0", Label: "P0 红线词「" + kw + "」",
 					Hit: true, Winner: true, Target: e.Slug,
-					Detail: "安全域确定性守门（先于 LLM）→ " + e.Slug + planSuffix(kwSlots)})
+					Detail: "安全域确定性守门（先于 LLM）→ " + e.Slug + PlanSuffix(kwSlots)})
 				return Decision{Priority: e.RoutePriority, Target: e.Slug, WantPlan: kwSlots.PlanTrue(),
 					Slots: kwSlots, Reason: "P0 红线词命中「" + kw + "」（确定性守门）", Source: "keyword"}, true
 			}
@@ -142,12 +142,12 @@ func (r *IntentRouter) classifyP0Layer(lower string, en func(string) bool,
 	return Decision{}, false
 }
 
-// classifyTail 选路尾段：LLM 语义面 → 优先级 P1→P6 关键词 → P6 兜底 → 降级自答。
+// ClassifyTail 选路尾段：LLM 语义面 → 优先级 P1→P6 关键词 → P6 兜底 → 降级自答。
 // 全量链与粘性出域两条路径共用；history 只进 LLM 面（词表层必须只匹配本轮输入，
 // 历史里的「执行」「检查」等词会把追问误判成处置/巡检意图）。llmTried：粘性分支已试过
 // 追问轮选路面（F 项）时为真——非粘性追问轮在本函数首段补试（含链候选），试过即跳过
 // 基础面（候选是其子集，不烧第二次分类调用）。
-func (r *IntentRouter) classifyTail(ctx context.Context, input, lower string,
+func (r *IntentRouter) ClassifyTail(ctx context.Context, input, lower string,
 	en func(string) bool, kwSlots Slots, trace *[]TraceNode, llmTried bool, history ...string) Decision {
 	note := func(layer, label string, detail string) {
 		*trace = append(*trace, TraceNode{Layer: layer, Label: label, Detail: detail})
@@ -188,7 +188,7 @@ func (r *IntentRouter) classifyTail(ctx context.Context, input, lower string,
 				// 方案槽位·LLM 面（同调用顺带提取）：关键词命中优先，词表静默时采纳 LLM 值。
 				llmSlots := kwSlots
 				if raw, has := dec.Slots[SlotPlan]; has {
-					if s, ok2 := llmPlanSlot(raw); ok2 {
+					if s, ok2 := LLMPlanSlot(raw); ok2 {
 						if _, filled := llmSlots[SlotPlan]; !filled {
 							if llmSlots == nil {
 								llmSlots = Slots{}
@@ -198,7 +198,7 @@ func (r *IntentRouter) classifyTail(ctx context.Context, input, lower string,
 					}
 				}
 				// 标准化槽位·LLM 面：值校验（维度须在词表全集、细分拉丁键）后随槽位走；
-				// 词表命中时 attachStandard 覆盖（词表治本）。仲裁翻案分支不带 LLM 槽
+				// 词表命中时 AttachStandard 覆盖（词表治本）。仲裁翻案分支不带 LLM 槽
 				//（与 plan 槽同语义：词表胜出时丢弃 LLM 面）。
 				if raw, has := dec.Slots[SlotStandard]; has {
 					if s, ok2 := llmStandardSlot(raw, r.stdDims()); ok2 {
@@ -210,14 +210,14 @@ func (r *IntentRouter) classifyTail(ctx context.Context, input, lower string,
 				// 目标类型槽位·LLM 面（意图驱动创建，target.go 消费）：枚举校验后随槽位走，
 				// 无词表覆盖方（词面信号在 target.go 独立于槽位生效且优先）。
 				if raw, has := dec.Slots[SlotTarget]; has {
-					if s, ok2 := llmTargetKindSlot(raw); ok2 {
+					if s, ok2 := LLMTargetKindSlot(raw); ok2 {
 						llmSlots = withSlot(llmSlots, SlotTarget, s)
 					}
 				}
 				// 任务性质槽位·LLM 面（批次一百八十三 双轨）：词面构式命中时词面治本
-				//（assessNatureSlot 已在 kwSlots），LLM 只补词面抓不住的表述。
+				//（AssessNatureSlot 已在 kwSlots），LLM 只补词面抓不住的表述。
 				if raw, has := dec.Slots[SlotTask]; has {
-					if s, ok2 := llmTaskSlot(raw); ok2 {
+					if s, ok2 := LLMTaskSlot(raw); ok2 {
 						if _, filled := llmSlots[SlotTask]; !filled {
 							llmSlots = withSlot(llmSlots, SlotTask, s)
 						}
@@ -272,7 +272,7 @@ func (r *IntentRouter) classifyTail(ctx context.Context, input, lower string,
 		agents.KeywordHit(lower, kw) && !r.faultChainSupremacy(lower, en, slug) {
 		if e, ok := r.table.BySlug(slug); ok {
 			winT("keyword", "「"+kw+"」→ "+e.Slug, e.Slug,
-				"显式领域词（rune≥4）优先于泛词命中"+planSuffix(kwSlots))
+				"显式领域词（rune≥4）优先于泛词命中"+PlanSuffix(kwSlots))
 			return Decision{Priority: e.RoutePriority, Target: e.Slug, WantPlan: kwSlots.PlanTrue(),
 				Slots:  kwSlots,
 				Reason: "显式领域词命中「" + kw + "」（" + e.RoutePriority + "，泛词让位）",
@@ -285,7 +285,7 @@ func (r *IntentRouter) classifyTail(ctx context.Context, input, lower string,
 	// 承接的开放评估问题改派通用顾问勘探，不再落降级自答。三个恒优先不放行：显式域词
 	//（上一块已返回，域评估归域专家）、方案意图（want_plan 在场归故障链）、处置意图
 	//（硬规则在更早层已返回）。weak 构式不在此接管——「怎么做」族交给词表与兜底。
-	if r.generalistRoutable(en) && assessStrong(kwSlots) {
+	if r.GeneralistRoutable(en) && AssessStrong(kwSlots) {
 		cue := kwSlots[SlotTask].Evidence
 		winT("dispatch", "评估诉求 → "+TargetGeneralist, TargetGeneralist,
 			"强评估构式「"+cue+"」且无确定性承接，改派通用顾问勘探（双轨对话决策）")
@@ -308,7 +308,7 @@ func (r *IntentRouter) classifyTail(ctx context.Context, input, lower string,
 		}
 		for _, kw := range e.RouteKeywords {
 			if agents.KeywordHit(lower, kw) {
-				winT("keyword", "「"+kw+"」→ "+e.Slug, e.Slug, "优先级 "+e.RoutePriority+planSuffix(kwSlots))
+				winT("keyword", "「"+kw+"」→ "+e.Slug, e.Slug, "优先级 "+e.RoutePriority+PlanSuffix(kwSlots))
 				return Decision{Priority: e.RoutePriority, Target: e.Slug, WantPlan: kwSlots.PlanTrue(),
 					Slots:  kwSlots,
 					Reason: "关键词命中「" + kw + "」（" + e.RoutePriority + "）", Source: "keyword", Trace: *trace}
@@ -345,7 +345,7 @@ func (r *IntentRouter) classifyTail(ctx context.Context, input, lower string,
 		}
 		for _, s := range e.Symptoms {
 			if agents.KeywordHit(lower, s) {
-				winT("fallback", "症状「"+s+"」→ "+e.Slug, e.Slug, "组:"+e.RouteGroup+planSuffix(kwSlots))
+				winT("fallback", "症状「"+s+"」→ "+e.Slug, e.Slug, "组:"+e.RouteGroup+PlanSuffix(kwSlots))
 				return Decision{Priority: "P6", Target: e.Slug, WantPlan: kwSlots.PlanTrue(),
 					Slots:  kwSlots,
 					Reason: "P6 兜底命中症状「" + s + "」（组:" + e.RouteGroup + "）", Source: "fallback", Trace: *trace}
@@ -356,7 +356,7 @@ func (r *IntentRouter) classifyTail(ctx context.Context, input, lower string,
 
 	// 弱评估构式兜底改派（批次一百八十三 双轨·通用轨）：「怎么做」族方法咨询在词表
 	// 全未命中时不落引导话术自答——有通用顾问时给真勘探（三路只读勘探+评估报告）。
-	if r.generalistRoutable(en) && assessAny(kwSlots) {
+	if r.GeneralistRoutable(en) && AssessAny(kwSlots) {
 		cue := kwSlots[SlotTask].Evidence
 		winT("dispatch", "方法咨询 → "+TargetGeneralist, TargetGeneralist,
 			"评估构式「"+cue+"」命中且词表全未命中，改派通用顾问勘探")
@@ -397,7 +397,7 @@ func (r *IntentRouter) closeLLMWin(lower string, en func(string) bool, trace *[]
 	// sess-1013-d58e4c6v LLM stay 0.88 被「异常」P1 翻进 fault-diagnosis；复测轮
 	// LLM k8s-health 0.95 同词再翻——守卫只护 stay 分支不够，LLM 转派判定同样是
 	// 高信息量判定）。rune≥4 复合词仲裁权保留（显式点名哲学不变），无延续构式的
-	// 任务诉求句（「顺便做个全面体检」既有黄金）零变化；非粘性 classifyTail 路径
+	// 任务诉求句（「顺便做个全面体检」既有黄金）零变化；非粘性 ClassifyTail 路径
 	//（首轮/出域后全量链）不受影响——那里短词仲裁是正常域竞争。
 	if sticky {
 		if cue, ok := stayContinuationCue(lower); ok {
@@ -406,7 +406,7 @@ func (r *IntentRouter) closeLLMWin(lower string, en func(string) bool, trace *[]
 		}
 	}
 	best := arbitrate(sups, prio)
-	llmDetail := fmt.Sprintf("conf=%.2f %s%s", conf, reason, planSuffix(llmSlots))
+	llmDetail := fmt.Sprintf("conf=%.2f %s%s", conf, reason, PlanSuffix(llmSlots))
 	llmTarget := slug
 	if route == "concept" {
 		llmTarget = TargetSelf
@@ -466,20 +466,20 @@ var (
 	conceptQSuffixRe = regexp.MustCompile(`^[\p{Han}A-Za-z0-9._ -]{2,16}(是什么意思|是什么)[?？]?$`)
 )
 
-// conceptQTailExclude 问句主体含这些词=诊断/追问/方案诉求，不是概念题
+// ConceptQTailExclude 问句主体含这些词=诊断/追问/方案诉求，不是概念题
 // （「CPU 飙高的原因是什么」「介绍下排查步骤」）。逐一 contains，量小不值得词表化。
-var conceptQTailExclude = []string{"原因", "问题", "情况", "流程", "步骤", "区别", "影响", "风险",
+var ConceptQTailExclude = []string{"原因", "问题", "情况", "流程", "步骤", "区别", "影响", "风险",
 	"如何", "怎么", "为什么", "哪些", "哪个", "方法", "方案", "建议", "排查", "诊断", "修复", "执行"}
 
-// repairCues 修复意图词族（批次一百五十，粘性逃逸接力判据）：诊断会话后续轮的高置信
+// RepairCues 修复意图词族（批次一百五十，粘性逃逸接力判据）：诊断会话后续轮的高置信
 // 修复诉求动词——仅在「上轮已有诊断结论（final_report 非空）+ 非首轮」前置闸下生效，
 // 诊断中段/首轮的「修复」字样不触发（误伤面收窄到续轮明确动词）。
-var repairCues = []string{"修复", "修一下", "修好", "解决掉", "处理掉", "恢复它", "执行方案", "按方案处理", "整改"}
+var RepairCues = []string{"修复", "修一下", "修好", "解决掉", "处理掉", "恢复它", "执行方案", "按方案处理", "整改"}
 
-// hasRepairCue 修复意图词族命中判定（contains 即可：词族本身高置信，宁可用 wording
+// HasRepairCue 修复意图词族命中判定（contains 即可：词族本身高置信，宁可用 wording
 // 明确的短清单也不做模糊匹配）。
-func hasRepairCue(lower string) bool {
-	for _, cue := range repairCues {
+func HasRepairCue(lower string) bool {
+	for _, cue := range RepairCues {
 		if strings.Contains(lower, cue) {
 			return true
 		}
@@ -487,13 +487,13 @@ func hasRepairCue(lower string) bool {
 	return false
 }
 
-// conceptQuestion 纯概念发问判定（概念题守卫，classifyAll 非粘性路径 P0 后调用）。
+// conceptQuestion 纯概念发问判定（概念题守卫，ClassifyAll 非粘性路径 P0 后调用）。
 // 构式 + 主体排除词双闸，误拦代价是概念题落自答而非专家，宁可放过不可错杀。
 func conceptQuestion(lower string) bool {
 	if !conceptQPrefixRe.MatchString(lower) && !conceptQSuffixRe.MatchString(lower) {
 		return false
 	}
-	for _, w := range conceptQTailExclude {
+	for _, w := range ConceptQTailExclude {
 		if strings.Contains(lower, w) {
 			return false
 		}
@@ -525,7 +525,7 @@ func (r *IntentRouter) faultChainSupremacy(lower string, en func(string) bool, e
 // 不参与此判定）。供标准化反问做显式指令守卫：用户点名了某工作流/域（如「巡检」）时，
 // 模糊词只是产出对象（「输出负载结论」）而非求助症状，反问会对抗明确指令。
 func (r *IntentRouter) HasExplicitRouteWord(lower string) bool {
-	en := r.enabled()
+	en := r.Enabled()
 	for _, e := range r.table.Entries() {
 		if e.RoutePriority == "P0" || !en(e.Slug) {
 			continue
@@ -676,7 +676,7 @@ func (r *IntentRouter) classifyDisambig(lower string, trace *[]TraceNode, en fun
 					Hit: true, Winner: true, Detail: c.Note})
 				return Decision{Priority: "P5", Target: TargetSelf, Action: "clarify", Question: c.Note,
 					Clarify: rule.Keyword,
-					Options: clarifyOptions(rule),
+					Options: ClarifyOptions(rule),
 					Slots:   Slots{SlotAction: {Value: "clarify", Source: "disambig", Evidence: rule.Keyword}},
 					Reason:  "消歧「" + rule.Keyword + "」无法判定：" + c.Note, Source: "disambig"}, true
 			}
@@ -712,10 +712,10 @@ func matchContext(lower string, context []string) bool {
 	return false
 }
 
-// clarifyOptions 消歧规则的可枚举选项（跳过 clarify 兜底分支）：Label 取分支 note
+// ClarifyOptions 消歧规则的可枚举选项（跳过 clarify 兜底分支）：Label 取分支 note
 // （YAML 人工撰写的短语，如「安全审计」，本身含分支上下文词——作为回答可直接被
 // ResolveClarify 的 context 交集匹配），确保回答可枚举、前端可出快捷应答按钮。
-func clarifyOptions(rule agents.DisambigRule) []ClarifyOption {
+func ClarifyOptions(rule agents.DisambigRule) []ClarifyOption {
 	var opts []ClarifyOption
 	for _, c := range rule.Rules {
 		if c.Action == "clarify" || c.Target == "" {
@@ -730,8 +730,8 @@ func clarifyOptions(rule agents.DisambigRule) []ClarifyOption {
 	return opts
 }
 
-// chainPinnedEscape 链会话追问出域判定（2026-09-28 拍板方案 B）：概念题（conceptQuestion
+// ChainPinnedEscape 链会话追问出域判定（2026-09-28 拍板方案 B）：概念题（conceptQuestion
 // 构式）或显式路由词命中 → 逃逸链直派落全量决策链；其余追问保持链语义（重跑整链）。
-func chainPinnedEscape(lower string, hasRouteWord bool) bool {
+func ChainPinnedEscape(lower string, hasRouteWord bool) bool {
 	return conceptQuestion(lower) || hasRouteWord
 }

@@ -43,15 +43,39 @@ func (s *Scheduler) PublishUsage(rec llm.UsageRecord) {
 		int64(rec.PromptTokens), int64(rec.CompletionTokens), cost); err != nil {
 		s.logf("会话用量累加失败: session=%s err=%v", rec.SessionID, err)
 	}
-	s.publisher().pub(rec.SessionID, rec.CaseID, rec.StepID, eventbus.EventLLMUsage, "info", payload)
+	s.Publisher().Pub(rec.SessionID, rec.CaseID, rec.StepID, eventbus.EventLLMUsage, "info", payload)
 }
 
 // priceOf 按模型名匹配定价表估算单次调用成本（USD；未配价返回 0，不阻塞记账）。
-// 匹配语义（精确→最长前缀回落）已下沉 agentkit/llm.PriceOf（v0.9.5）；此处只做 conf 类型转换。
+//
+// 口径（与 conf llm.pricing 的声明一致）：**只认运维显式配过的键**。
+// oagentkit/llm v0.13.0 的 PriceTable 内建了参考价表（2026-10-20 快照，文件头
+// 明说「必然滞后于厂商公告」）——若直接采信内建价，会把「运维没配价的模型」
+// 变成有成本的，与 conf 声明「配了控制台才显示成本估算」相悖。故查表后按命中键
+// 回查运维 map：查不到即「未配价」→ 0（不阻塞记账，与存量口径一致）。
+//
+// 顺带修掉旧 PriceOf 的「最长前缀回落」：同主干异价 SKU（gpt-4o-mini 命中
+// gpt-4o）会被静默误定价——上游新查价 API 有意不再提供该行为，本仓同步跟上。
+// 归一化（去部署前缀 / 去日期后缀）保留：运维配 `mimo-v2.5-pro` 仍能盖住
+// `mimo-v2.5-pro-20250101` 这类变体。
+//
+// TODO(产品 #13)：「价格未知」与「免费」的可区分（PriceStatus/UnpricedCount +
+// bianque_llm_unpriced_calls_total 指标）待落——本仓现口径仍是「未配价=0」。
 func (cx *compactor) priceOf(model string, prompt, completion int) float64 {
 	pricing := make(map[string]akllm.Price, len(cx.d().Pricing))
 	for name, p := range cx.d().Pricing {
 		pricing[name] = akllm.Price{InputPerM: p.InputPerM, OutputPerM: p.OutputPerM}
 	}
-	return akllm.PriceOf(pricing, model, prompt, completion)
+	if len(pricing) == 0 {
+		return 0
+	}
+	price, hit := akllm.NewPriceTable(pricing).Lookup(model)
+	if !hit.Found() {
+		return 0
+	}
+	// 只认运维显式配过的键：内建参考价不进本仓成本口径（见上方口径说明）。
+	if _, ok := pricing[hit.Key]; !ok {
+		return 0
+	}
+	return price.CostOf(prompt, completion)
 }

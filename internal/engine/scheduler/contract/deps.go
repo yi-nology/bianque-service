@@ -1,6 +1,6 @@
 // 调度器契约面（自 scheduler.go 拆出）：日志/审批闸门接口、Deps 依赖集（含热替换面
 // 与各平面开关的完整注释）、附件注入契约与输入附件元数据。
-package scheduler
+package contract
 
 import (
 	"context"
@@ -57,13 +57,15 @@ type ModelPricing struct {
 
 // Deps 调度器依赖。
 type Deps struct {
-	DB          *gorm.DB
-	Reg         *agents.Registry
-	Guard       *dispatch.Guard
-	Runner      *runner.Runner
-	Bus         *eventbus.Bus
-	Hub         *eventbus.Hub // 按会话键控分发（SSE 单路桥接）；nil=未装配（tests 直构免配，pub 跳过）
-	Intent      *IntentRouter
+	DB     *gorm.DB
+	Reg    *agents.Registry
+	Guard  *dispatch.Guard
+	Runner *runner.Runner
+	Bus    *eventbus.Bus
+	Hub    *eventbus.Hub // 按会话键控分发（SSE 单路桥接）；nil=未装配（tests 直构免配，pub 跳过）
+	// Intent 意图路由面（interface 而非具体类型：路由器实现位于 intent 包，
+	// intent 依赖本包的 Decision/Slots——具体类型会成环，接口面是唯一无环解）。
+	Intent      IntentFace
 	Gate        ApprovalGate
 	PolicyGate  *policy.Gate                // 操作审计门（spec 2026-09-14-policy-modes-audit-gate-design）；nil=内置缺省门（confirm 语义）
 	Pool        *agentkitmcp.Pool           // 真执行用（RealRun 取 shell_execute）；nil 时回退 dry-run
@@ -182,5 +184,3 @@ type InputAttachment struct {
 	MimeType string `json:"mime_type,omitempty"`
 	Kind     string `json:"kind,omitempty"`
 }
-
-// Scheduler 确定性编排器（混合双面之编排面——编排必须是代码）。

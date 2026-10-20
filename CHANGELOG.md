@@ -3,6 +3,48 @@
 格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)；
 版本节奏随 Phase 里程碑（见 `docs/PHASE*_PLAN.md`），条目按日期倒序。
 
+## [Phase④] - 2026-10-20 · 批次三百五十八 · internal/engine/scheduler 拆包第一波（契约包 + 5 簇子包）
+
+### Changed
+- **internal/engine/scheduler 从「24k 行单包」拆出契约包 + 5 个簇子包**：
+  `contract`（跨簇契约）/ `intent`（意图路由）/ `publish`（事件发布）/
+  `pressure`（请求压力）/ `queue`（输入队列）/ `target`（目标确认）
+  + 根包 `facade.go`（再导出）+ `host.go`（宿主适配器）。
+  **外部调用面零改动**：run.go / service 层 / 控制台看到的 `scheduler.Deps` /
+  `scheduler.NewIntentRouter` / `scheduler.Decision` / `scheduler.TargetSelf` 等
+  原名全部保留（类型别名 = 编译期同一类型）。
+- **破环手法 = 契约包声明窄接口**（对齐 agent-harness/contract 形态）。簇间存在
+  **类型级强连通分量**（flow↔dispatch↔plan↔verify↔clarify↔generalist↔adjudicate），
+  直接一簇一包必然成 import 环。解法：跨簇能力面在 contract 包声明窄接口
+  （`Base` / `Publisher` / `PublisherAware` / `Canceller` / `IntentFace`），
+  各簇只依赖 contract、不依赖彼此 → 包级依赖图成 DAG，环被打断在契约层。
+  跨簇共享的数据类型（Decision / Slots / StepCall / ChainRunState / 挂起态词表 /
+  截断阈值 / 环节状态词表）同样住在 contract（leaf，零兄弟子包依赖）。
+- **宿主适配器（host.go）**：Scheduler 已有公开方法名 `Deps() Deps`（返回值拷贝）
+  与契约面 `Base.Deps() *Deps`（指针）**同名不同签名**——直接实现就得改公开 API
+  （外部 25 处引用）。适配器把两套命名空间隔开：簇只认契约，宿主私有面留在 Scheduler。
+- **测试跟着被测对象走**：target / pressure 的测试迁入各自子包并改用**最小宿主**
+  （十几行的 fake Core）——「机制面脱离宿主单测 = 抽取成功」是 agent-harness
+  SPLIT_PLAN 的判据，迁完即证明包边界成立。跨包 `_test.go` 不可互相 import，
+  故夹具（sqlite 建库 / 路由桩 / 词表）按「**复制夹具，不复制被测行为**」处理。
+- **门禁**：新增 `scripts/check-scheduler-pkg-boundary.sh`（簇子包不得 import 根包；
+  契约包必须 leaf）并接入 `make check`；archcheck 加 `scheduler-contract-leaf`
+  （正则用通配子路径而非枚举子包名——枚举会随新增子包漂移，而漂移方向恰好是
+  「新子包不受管」）。变异验证 3 项（子包引根包 / 契约引兄弟 / 子包测试引根包）
+  全部正确变红，还原后恢复绿。
+- **顺带修掉并行会话遗留的 lint 红**（依赖升级后未迁移的弃用 API，17 处）：
+  `netguard.CheckURL` → `CheckURLWith`（16 处，**行为恒等**——旧函数本就是新
+  函数的薄包装 `Allow{Private: allowPrivate, Loopback: allowLoopback}`）；
+  `llm.PriceOf` → `PriceTable.Lookup`（口径不变：仍只认运维显式配过的键，
+  顺带修掉「最长前缀回落」把同主干异价 SKU 静默误定价的坑）。
+
+### Notes
+- 尚未拆出的 10 个簇（flow / dispatch / plan / verify / clarify / generalist /
+  adjudicate / compact / finalize / recovery）仍在根包——它们同属那个强连通分量，
+  需逐簇以「消费者侧窄接口」拆出（每簇一轮 + 跑全量 e2e，不与搬实现混批）。
+- 定价口径的「价格未知 ≠ 免费」可区分（PriceStatus / UnpricedCount +
+  `bianque_llm_unpriced_calls_total` 指标）仍未落——现口径仍是「未配价=0」。
+
 ## [Phase④] - 2026-10-20 · 批次二百八十五 · internal/service 按业务域拆 21 个子包（高内聚低耦合）
 
 ### Changed

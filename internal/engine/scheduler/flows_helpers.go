@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
 	"sort"
 	"strings"
 
@@ -16,7 +17,6 @@ import (
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
 	"github.com/yi-nology/agent-harness/eventbus"
 	"github.com/yi-nology/agent-harness/protocol"
-	"github.com/yi-nology/agent-harness/statemachine"
 )
 
 // symptomLine 报告检测对象行标准拼接（各流/链节点 Symptom 单源）。
@@ -132,17 +132,17 @@ func (e *flowEngine) startChainStep(ctx context.Context, sess *model.Session, to
 // TransitionStep/pubStepFinished/建行 Status 的裸字面量收敛于此，statemachine import
 // 无需铺开到 scheduler 每个文件）。
 const (
-	stepCreated         = statemachine.StatusCreated
-	stepRunning         = statemachine.StatusRunning
-	stepWaitingApproval = statemachine.StatusWaitingApproval
-	stepApproved        = statemachine.StatusApproved
-	stepRejected        = statemachine.StatusRejected
-	stepExpired         = statemachine.StatusExpired
-	stepSucceeded       = statemachine.StatusSucceeded
-	stepFailed          = statemachine.StatusFailed
-	stepInterrupted     = statemachine.StatusInterrupted
-	stepSkipped         = statemachine.StatusSkipped
-	stepCancelled       = statemachine.StatusCancelled
+	stepCreated         = contract.StepCreated
+	stepRunning         = contract.StepRunning
+	stepWaitingApproval = contract.StepWaitingApproval
+	stepApproved        = contract.StepApproved
+	stepRejected        = contract.StepRejected
+	stepExpired         = contract.StepExpired
+	stepSucceeded       = contract.StepSucceeded
+	stepFailed          = contract.StepFailed
+	stepInterrupted     = contract.StepInterrupted
+	stepSkipped         = contract.StepSkipped
+	stepCancelled       = contract.StepCancelled
 )
 
 // analyzerParseError sysprobe 输出不可解析（detail 含 err/out 摘要）——与采集调用失败
@@ -255,8 +255,8 @@ func (e *flowEngine) finalizeStepReport(ctx context.Context, sess *model.Session
 		_ = repo.SetStepReport(wctx, e.c.d().DB, stepID, raw)
 	}
 	_, _ = repo.TransitionStep(wctx, e.c.d().DB, stepID, stepRunning, stepSucceeded)
-	e.c.publisher().stepFinished(sess.SessionID, sess.CaseID, stepID, agentSlug, stepSucceeded)
-	e.c.publisher().pub(sess.SessionID, sess.CaseID, &stepID, eventbus.EventReportValidated, "info", validated)
+	e.c.Publisher().StepFinished(sess.SessionID, sess.CaseID, stepID, agentSlug, stepSucceeded)
+	e.c.Publisher().Pub(sess.SessionID, sess.CaseID, &stepID, eventbus.EventReportValidated, "info", validated)
 }
 
 // annotateJudgeVeto 合议否决留痕（faultChain/runPackChain 共用句式）：注记必须写在

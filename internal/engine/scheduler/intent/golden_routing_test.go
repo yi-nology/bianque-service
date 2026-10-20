@@ -1,8 +1,8 @@
-// 路由 golden 回归门禁（批次一百一十八 B 项）：testdata/golden_routing.yaml 的历史事故
+// 路由 golden 回归门禁（批次一百一十八 B 项）：../testdata/golden_routing.yaml 的历史事故
 // 用例在**确定性模式**（无 LLM）下全量重放——词面/路由 YAML/pack 变更破坏任何一条已拍板
 // 的路由行为即红。用例语义见 YAML 头注；LLM 面与语义层的在线行为由 e2e 与
 // cmd/bq-routecheck 补充，此处只锁确定性契约（可重放、零外部依赖）。
-package scheduler_test
+package intent_test
 
 import (
 	"context"
@@ -12,7 +12,7 @@ import (
 
 	"gopkg.in/yaml.v3"
 
-	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler"
+	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/intent"
 )
 
 type goldenCase struct {
@@ -33,7 +33,7 @@ type goldenFile struct {
 // TestGoldenRouting 金标准路由回归：每条 case 独立断言，失败逐条列出（不短路——
 // 一次跑出全部回归面，修词面的人不用反复跑）。
 func TestGoldenRouting(t *testing.T) {
-	raw, err := os.ReadFile("testdata/golden_routing.yaml")
+	raw, err := os.ReadFile("../testdata/golden_routing.yaml")
 	if err != nil {
 		t.Fatalf("golden 用例读取失败: %v", err)
 	}
@@ -83,4 +83,4 @@ func TestGoldenRouting(t *testing.T) {
 }
 
 // 编译期契约：Decision 形态即台账消费契约（意图卡/决策树），字段漂移此处即断。
-var _ = scheduler.Decision{}
+var _ = intent.Decision{}

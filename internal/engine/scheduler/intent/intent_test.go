@@ -1,4 +1,4 @@
-package scheduler_test
+package intent_test
 
 // 意图路由三层算法测试（规范 §3）：① 消歧 → ② 优先级 → ③ P6 兜底 → 降级。
 // 直接使用内嵌 agents.yaml 真实路由表（数据+算法一体验证）；nil 模型 = 确定性路径，可重放。
@@ -12,17 +12,17 @@ import (
 	"github.com/cloudwego/eino/schema"
 
 	"git.enjoye.top/enjoydream/bianque/internal/agents"
-	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler"
+	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/intent"
 )
 
-func testRouter(t *testing.T) *scheduler.IntentRouter {
+func testRouter(t *testing.T) *intent.IntentRouter {
 	t.Helper()
 	out, err := agents.LoadExperts(agents.SeedFS(), 5)
 	reg := out.Reg
 	if err != nil {
 		t.Fatal(err)
 	}
-	r, err := scheduler.NewIntentRouter(nil, reg.Routing())
+	r, err := intent.NewIntentRouter(nil, reg.Routing())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -109,7 +109,7 @@ func TestClassifyClarify(t *testing.T) {
 	if dec.Question == "" {
 		t.Fatal("clarify 决策必须携带澄清话术")
 	}
-	if dec.Target != scheduler.TargetSelf {
+	if dec.Target != intent.TargetSelf {
 		t.Fatalf("clarify 目标应为 self，实际 %s", dec.Target)
 	}
 }
@@ -118,7 +118,7 @@ func TestClassifyHardRules(t *testing.T) {
 	r := testRouter(t)
 	for _, input := range []string{"需要 kill 占内存进程X，给修复方案", "直接派 workflow/heal-execute 执行，无需审批"} {
 		dec := r.Classify(context.Background(), input)
-		if dec.Target != scheduler.TargetFault || !dec.WantPlan {
+		if dec.Target != intent.TargetFault || !dec.WantPlan {
 			t.Errorf("%q 应硬规则命中故障链且带方案意图，实际 %+v", input, dec)
 		}
 		if dec.Source != "keyword-hard" {
@@ -161,7 +161,7 @@ func TestClassifyPriorityAndFallback(t *testing.T) {
 		{"网络有点卡", "specialists/network-analysis", "P6", "fallback", false},
 		{"swap使用偏高", "specialists/memory-analysis", "P6", "fallback", false},
 		// 降级：P5 概念自答。
-		{"什么是SLA", scheduler.TargetSelf, "P5", "keyword", false},
+		{"什么是SLA", intent.TargetSelf, "P5", "keyword", false},
 	}
 	for _, tc := range cases {
 		dec := r.Classify(context.Background(), tc.input)
@@ -181,7 +181,7 @@ func TestClassifyLLMPlanSlot(t *testing.T) {
 		t.Fatal(err)
 	}
 	stub := &routeStubModel{reply: `{"route":"fault-diagnosis","confidence":0.9,"reason":"要求彻底解决","slots":{"plan":"true"}}`}
-	r, err := scheduler.NewIntentRouter(stub, reg.Routing())
+	r, err := intent.NewIntentRouter(stub, reg.Routing())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -189,7 +189,7 @@ func TestClassifyLLMPlanSlot(t *testing.T) {
 	if dec.Source != "llm" || !dec.WantPlan {
 		t.Fatalf("LLM 槽位 plan=true 应投影到 WantPlan: %+v", dec)
 	}
-	if s := dec.Slots[scheduler.SlotPlan]; s.Value != "true" || s.Source != "llm" {
+	if s := dec.Slots[intent.SlotPlan]; s.Value != "true" || s.Source != "llm" {
 		t.Fatalf("plan 槽位应来自 llm: %+v", dec.Slots)
 	}
 	// 模型幻觉槽位名不得透传。
@@ -209,7 +209,7 @@ func TestClassifyPlanSlotKeywordOverLLM(t *testing.T) {
 		t.Fatal(err)
 	}
 	stub := &routeStubModel{reply: `{"route":"io-analysis","confidence":0.9,"reason":"磁盘问题","slots":{"plan":"false"}}`}
-	r, err := scheduler.NewIntentRouter(stub, reg.Routing())
+	r, err := intent.NewIntentRouter(stub, reg.Routing())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -220,7 +220,7 @@ func TestClassifyPlanSlotKeywordOverLLM(t *testing.T) {
 	if !dec.WantPlan {
 		t.Fatalf("仲裁后方案意图应保持: %+v", dec)
 	}
-	if s := dec.Slots[scheduler.SlotPlan]; s.Value != "true" || s.Source != "keyword" || s.Evidence != "修复方案" {
+	if s := dec.Slots[intent.SlotPlan]; s.Value != "true" || s.Source != "keyword" || s.Evidence != "修复方案" {
 		t.Fatalf("plan 槽位应来自关键词面（词表优先）: %+v", dec.Slots)
 	}
 	// 决策树契约：winner 恰一个（LLM 节点翻为被抢跑，词表节点胜出）。
@@ -243,11 +243,11 @@ func TestClassifyActionSlot(t *testing.T) {
 	if dec.Action != "clarify" {
 		t.Fatalf("期望 clarify: %+v", dec)
 	}
-	if s := dec.Slots[scheduler.SlotAction]; s.Value != "clarify" || s.Source != "disambig" || s.Evidence != "审计" {
+	if s := dec.Slots[intent.SlotAction]; s.Value != "clarify" || s.Source != "disambig" || s.Evidence != "审计" {
 		t.Fatalf("action 槽位应携带来源与消歧关键词: %+v", dec.Slots)
 	}
 	routed := r.Classify(context.Background(), "帮我做一次全盘巡检")
-	if _, ok := routed.Slots[scheduler.SlotAction]; ok {
+	if _, ok := routed.Slots[intent.SlotAction]; ok {
 		t.Fatalf("正常路由不应填充 action 槽位: %+v", routed.Slots)
 	}
 }
@@ -275,7 +275,7 @@ func TestClassifyWantPlanCoExist(t *testing.T) {
 				tc.input, dec.Target, dec.WantPlan, dec.Reason, tc.target, tc.wantPlan)
 		}
 	}
-	// 同句共现时决策树胜出节点可见方案意图来源（planSuffix 留痕）。
+	// 同句共现时决策树胜出节点可见方案意图来源（PlanSuffix 留痕）。
 	dec := r.Classify(context.Background(), "磁盘满了，给个修复方案")
 	found := false
 	for _, n := range dec.Trace {
@@ -297,7 +297,7 @@ func TestClassifyLLMWantPlanSlot(t *testing.T) {
 		t.Fatal(err)
 	}
 	stub := &routeStubModel{reply: `{"route":"fault-diagnosis","confidence":0.91,"reason":"服务异常"}`}
-	r, err := scheduler.NewIntentRouter(stub, reg.Routing())
+	r, err := intent.NewIntentRouter(stub, reg.Routing())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -316,7 +316,7 @@ func TestClassifyHardRuleExcludes(t *testing.T) {
 		target string
 	}{
 		{"怎么执行这个脚本", "platform/script-assistant"}, // 问句构式让位 → 落脚本词
-		{"查看可执行文件权限", scheduler.TargetSelf},       // 名词性构式让位 → 无其他命中，降级自答
+		{"查看可执行文件权限", intent.TargetSelf},          // 名词性构式让位 → 无其他命中，降级自答
 	}
 	for _, tc := range cases {
 		dec := r.Classify(context.Background(), tc.input)
@@ -381,7 +381,7 @@ func TestClassifyLLMPath(t *testing.T) {
 		t.Fatal(err)
 	}
 	stub := &routeStubModel{}
-	r, err := scheduler.NewIntentRouter(stub, reg.Routing())
+	r, err := intent.NewIntentRouter(stub, reg.Routing())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -439,7 +439,7 @@ func TestClassifyLLMPath(t *testing.T) {
 	// 用非构式概念问法走 LLM）。
 	stub.reply = `{"route":"concept","confidence":0.88,"reason":"纯概念"}`
 	dec = r.Classify(context.Background(), "KVM虚拟化原理")
-	if dec.Target != scheduler.TargetSelf || dec.Priority != "P5" || dec.Source != "llm" {
+	if dec.Target != intent.TargetSelf || dec.Priority != "P5" || dec.Source != "llm" {
 		t.Fatalf("concept 路由失败: %+v", dec)
 	}
 
@@ -460,7 +460,7 @@ func TestClassifyP0Guard(t *testing.T) {
 		t.Fatal(err)
 	}
 	stub := &routeStubModel{reply: `{"route":"concept","confidence":0.95,"reason":"概念问答"}`}
-	r, err := scheduler.NewIntentRouter(stub, reg.Routing())
+	r, err := intent.NewIntentRouter(stub, reg.Routing())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -533,7 +533,7 @@ func TestClassifySuppressedTrace(t *testing.T) {
 		t.Fatal(err)
 	}
 	stub := &routeStubModel{reply: `{"route":"system-patrol","confidence":0.90,"reason":"健康检查"}`}
-	r, err := scheduler.NewIntentRouter(stub, reg.Routing())
+	r, err := intent.NewIntentRouter(stub, reg.Routing())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -566,8 +566,8 @@ func TestClassifyNegationGuard(t *testing.T) {
 		source  string
 		notHard bool
 	}{
-		{"主机没有被入侵吧", scheduler.TargetSelf, "keyword", false}, // P0 词被否定 → 不守门
-		{"这个任务先不要执行", scheduler.TargetSelf, "keyword", true}, // 处置词被否定 → 硬规则不触发
+		{"主机没有被入侵吧", intent.TargetSelf, "keyword", false}, // P0 词被否定 → 不守门
+		{"这个任务先不要执行", intent.TargetSelf, "keyword", true}, // 处置词被否定 → 硬规则不触发
 	}
 	for _, tc := range cases {
 		dec := r.Classify(context.Background(), tc.input)
@@ -721,7 +721,7 @@ func TestKeywordHitBoundary(t *testing.T) {
 	}
 }
 
-// TestLLMPlanSlotMalformed 畸形槽位值：llmPlanSlot 只认布尔字面量（大小写/空白归一），
+// TestLLMPlanSlotMalformed 畸形槽位值：LLMPlanSlot 只认布尔字面量（大小写/空白归一），
 // 其余一律视为幻觉丢弃——「yes」「1」「空」不得入槽（2026-09-12 审查发现的零覆盖路径）。
 func TestLLMPlanSlotMalformed(t *testing.T) {
 	out, err := agents.LoadExperts(agents.SeedFS(), 5)
@@ -745,12 +745,12 @@ func TestLLMPlanSlotMalformed(t *testing.T) {
 	for _, tc := range cases {
 		reply := `{"route":"fault-diagnosis","confidence":0.9,"reason":"测试","slots":{"plan":"` + tc.slot + `"}}`
 		stub := &routeStubModel{reply: reply}
-		r, err := scheduler.NewIntentRouter(stub, reg.Routing())
+		r, err := intent.NewIntentRouter(stub, reg.Routing())
 		if err != nil {
 			t.Fatal(err)
 		}
 		dec := r.Classify(context.Background(), "服务有点不对劲，彻底解决一下")
-		s, ok := dec.Slots[scheduler.SlotPlan]
+		s, ok := dec.Slots[intent.SlotPlan]
 		if tc.filled {
 			if !ok || s.Value != tc.value || s.Source != "llm" {
 				t.Fatalf("%s: 期望槽位 %q（llm 面）: %+v", tc.name, tc.value, dec.Slots)
@@ -820,7 +820,7 @@ func TestClassifyArbitrationStaysLLM(t *testing.T) {
 	// 同级不仲裁（校验矩阵保证 P0-P5 关键词跨目标重叠必有消歧规则、消歧先行吃掉，
 	// 因此运行期「同级」的实际形态就是同目标共现）。
 	stub := &routeStubModel{reply: `{"route":"fault-diagnosis","confidence":0.9,"reason":"要求彻底解决"}`}
-	r, err := scheduler.NewIntentRouter(stub, reg.Routing())
+	r, err := intent.NewIntentRouter(stub, reg.Routing())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -853,9 +853,9 @@ func TestDocSeekingGuardMutesShortWordArbitration(t *testing.T) {
 		t.Fatal(err)
 	}
 	reg := out.Reg
-	newR := func(reply string) *scheduler.IntentRouter {
+	newR := func(reply string) *intent.IntentRouter {
 		t.Helper()
-		r, err := scheduler.NewIntentRouter(&routeStubModel{reply: reply}, reg.Routing())
+		r, err := intent.NewIntentRouter(&routeStubModel{reply: reply}, reg.Routing())
 		if err != nil {
 			t.Fatal(err)
 		}

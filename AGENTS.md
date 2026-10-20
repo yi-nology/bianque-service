@@ -502,6 +502,41 @@ false」照样全绿。修法是把决策抽成 `batchScriptFor(cmds, delim, std
 - 跨域公共件下沉到公共层（common 或专用子包），**不要**让 N 个域各自依赖某个
   业务域的私有符号。
 
+## 簇间有类型级强连通分量时，用「契约包声明窄接口」破环（2026-10-20 实弹）
+
+internal/engine/scheduler 拆包（24k 行单包 → 14 簇）撞上的真障碍不是「文件怎么分」，
+而是**簇间存在类型级强连通分量**：flow↔dispatch↔plan↔verify↔clarify↔generalist↔adjudicate
+互为类型引用。直接一簇一包 = Go import cycle，编译器直接拦死。
+
+**解法（对齐 agent-harness/contract 的形态）**：
+1. 跨簇**能力面**用窄接口在契约包声明（消费者侧声明，宿主适配器实现）；
+2. 跨簇**数据类型**（Decision / Slots / StepCall / 挂起态词表 / 截断阈值）也住契约包；
+3. 各簇**只依赖契约包**，不依赖彼此 → 包级依赖图成 DAG，环被打断在契约层。
+
+三个要点：
+- **契约包必须 leaf**（零兄弟子包依赖）——它一旦 import 某个簇，环就绕回来了；
+  故要有门禁兜住（`scheduler-contract-leaf`）。
+- **窄接口的「窄」是纪律不是形式**：contract.Publisher 只有 Pub / StepFinished /
+  Publish / PublishOperationAudited / Gate 五个方法，簇看不到 publisher 的实现。
+- **宿主适配器隔开命名空间**：宿主已有公开方法名与契约面同名不同签名时
+  （`Deps() Deps` vs `Base.Deps() *Deps`），别改公开 API，写适配器。
+
+**判据**：拆包前先算**簇间类型引用图**（谁在谁的 Core 接口里出现为具体类型），
+有环就先建契约包，别急着搬文件——搬了才发现成环，代价是白搬一轮。
+
+## 门禁的判据面写不对 = 规则静默假通过（2026-10-20 实弹补记）
+
+archcheck 的 `include` 是**文件名**模式（`filepath.Match` 匹配 `name`，不是相对路径），
+`scope` / `scope_exclude` 是**目录前缀**语义。三者都表达不了「在某目录下但不在该
+目录本层」——本轮要给「scheduler 的**子目录**不得 import 根包」写规则时就撞上了：
+根包目录下的**外部测试包**（`package scheduler_test`）import 根包是 Go 合法形态，
+写成 archcheck 规则会误红 10 个合法外部测试（实测）。
+
+**处置**：判据是「文件位于子目录里」→ 交给**路径感知的脚本**（archcheck 表达不了
+的判据就别硬塞进 archcheck）。反之，能精确表达的（契约包 leaf）仍留在 archcheck。
+**判据**：选门禁载体前先问「这条规则的判据面是哪一面」——import 路径 / 源码文本 /
+**文件所在目录层级**；第三种只有脚本能判。
+
 ## 别名该跟着使用者走，不是跟着文件位置走（2026-10-20 实弹）
 
 `Impact`（上游 `oagentkit/skillkit/lineage` 的类型别名）原本写在

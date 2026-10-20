@@ -9,15 +9,15 @@ import (
 	"testing"
 
 	"git.enjoye.top/enjoydream/bianque/internal/model"
-	"github.com/yi-nology/agent-harness/contract"
+	hcontract "github.com/yi-nology/agent-harness/contract"
 )
 
 // 编译期断言：适配层真的实现了三个契约面。
 // 这行一旦编译不过，说明 harness 契约与宿主结构脱节了。
 var (
-	_ contract.RunContext = (*sessionCtx)(nil)
-	_ contract.StepSink   = (*stepSink)(nil)
-	_ contract.ToolBinder = poolBinder{}
+	_ hcontract.RunContext = (*sessionCtx)(nil)
+	_ hcontract.StepSink   = (*stepSink)(nil)
+	_ hcontract.ToolBinder = poolBinder{}
 )
 
 // ── RunContext ─────────────────────────────────────────────────────

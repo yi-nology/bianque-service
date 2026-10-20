@@ -15,6 +15,7 @@ package scheduler
 import (
 	"context"
 	"fmt"
+	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
 	"strings"
 
 	"gorm.io/gorm"
@@ -53,7 +54,7 @@ func autonomousTurn(sess *model.Session, history string) bool {
 }
 
 // autoResolveClarify 消歧反问自动消解：按规则声明序取首个插拔可用分支直派（Options
-// 由 clarifyOptions 产出，序即规则作者的概率表达；「*」兜底分支天然殿后）。反问前的
+// 由 intent.ClarifyOptions 产出，序即规则作者的概率表达；「*」兜底分支天然殿后）。反问前的
 // 「问哪个」转为事后「选了哪个、候选还有谁」（trace 留痕全候选）；原「上下文不足 →
 // 澄清」winner 节点降级，决策树恒一 winner。候选全被停用=保留反问（分派面引导话术
 // 收口，会话完成而非挂起——比臆派一个不可用落点诚实）。
@@ -63,7 +64,7 @@ func (cl *clarifier) autoResolveClarify(dec Decision) Decision {
 			continue
 		}
 		candidates := clarifyCandidateSummary(dec.Options)
-		demoteClarifyWinners(&dec) // 澄清 winner 节点让位，树内恒一 winner
+		contract.DemoteClarifyWinners(&dec) // 澄清 winner 节点让位，树内恒一 winner
 		priority := dec.Priority
 		if reg := cl.d().Reg; reg != nil {
 			if e, ok := reg.Routing().BySlug(opt.Target); ok && e.RoutePriority != "" {
@@ -138,7 +139,7 @@ func (cl *clarifier) memoryHintFace(ctx context.Context, db *gorm.DB, sess *mode
 		metrics.ObserveIntentMemoryHint("miss")
 		return dec
 	}
-	demoteClarifyWinners(&dec) // 自答 winner 节点让位，树内恒一 winner
+	contract.DemoteClarifyWinners(&dec) // 自答 winner 节点让位，树内恒一 winner
 	dec.Target = best
 	dec.Source = "memory_hint"
 	dec.Autonomy = AutonomyMemoryHint

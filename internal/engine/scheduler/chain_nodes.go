@@ -49,7 +49,7 @@ func (e *flowEngine) pubChainNode(sess *model.Session, st *chainRunState, path, 
 	for k, v := range extra {
 		payload[k] = v
 	}
-	e.c.publisher().pub(sess.SessionID, sess.CaseID, nil, eventbus.EventChainNode, "info", payload)
+	e.c.Publisher().Pub(sess.SessionID, sess.CaseID, nil, eventbus.EventChainNode, "info", payload)
 }
 
 // execChainSteps 先序执行一段节点（condition 命中分支递归，嵌套 condition 自二期三批
@@ -181,7 +181,7 @@ func (e *flowEngine) runApprovalNode(ctx context.Context, sess *model.Session, t
 		step: step, slug: st.chainSlug, plan: gatePlan, risk: 1,
 		requestType: "chain_gate",
 		afterSubmit: func(approvalID string) {
-			e.c.publisher().pub(sess.SessionID, sess.CaseID, &step.ID, eventbus.EventChainGateRequested, "info",
+			e.c.Publisher().Pub(sess.SessionID, sess.CaseID, &step.ID, eventbus.EventChainGateRequested, "info",
 				map[string]any{"chain": st.chainSlug, "path": path, "approval_id": approvalID, "prompt": gatePlan.Conclusion})
 			e.pubChainNode(sess, st, path, "approval", "waiting", map[string]any{"approval_id": approvalID})
 			// 会话授权消费（审查 P1-3 收口）：批准链闸门时授过「同类（chain_gate）/
@@ -227,10 +227,10 @@ func (e *flowEngine) runExecuteNode(ctx context.Context, sess *model.Session, to
 	block := func(reason string) {
 		_, _ = repo.SetStepError(ctx, e.c.d().DB, stepID, reason)
 		_, _ = repo.TransitionStep(ctx, e.c.d().DB, stepID, stepRunning, stepSkipped)
-		e.c.publisher().pub(sess.SessionID, sess.CaseID, &stepID, eventbus.EventChainExecuteBlocked, "warn",
+		e.c.Publisher().Pub(sess.SessionID, sess.CaseID, &stepID, eventbus.EventChainExecuteBlocked, "warn",
 			map[string]any{"chain": st.chainSlug, "reason": reason})
 		e.pubChainNode(sess, st, path, "execute", "blocked", nil)
-		e.c.publisher().stepFinished(sess.SessionID, sess.CaseID, stepID, st.chainSlug, stepSkipped)
+		e.c.Publisher().StepFinished(sess.SessionID, sess.CaseID, stepID, st.chainSlug, stepSkipped)
 		metrics.ObserveChainNode("execute", "blocked")
 		dr := degradedReport(st.chainSlug, fmt.Errorf("预置处置被拦: %s", reason))
 		st.append(&dr)
@@ -355,7 +355,7 @@ func (e *flowEngine) runParallelNode(ctx context.Context, sess *model.Session, t
 	}
 	metrics.ObserveChainNode("parallel", "succeeded")
 	e.pubChainNode(sess, st, path, "parallel", "succeeded", nil)
-	e.c.publisher().pub(sess.SessionID, sess.CaseID, nil, eventbus.EventChainParallel, "info", map[string]any{
+	e.c.Publisher().Pub(sess.SessionID, sess.CaseID, nil, eventbus.EventChainParallel, "info", map[string]any{
 		"chain": st.chainSlug, "branches": branchNames(node.Branches),
 	})
 }
@@ -430,7 +430,7 @@ func (e *flowEngine) runNotifyNode(ctx context.Context, sess *model.Session, top
 	// 执行返回前完成；但**收到该事件即查库的读方会看到环节行仍是 created 而非
 	// skipped**。前端消费走事件流不查库，故当前无实际影响——若将来出现事件触发的
 	// 同步读库消费方，此处需把写库拆回调用点。
-	e.c.publisher().pub(sess.SessionID, sess.CaseID, &stepID, eventbus.EventChainNotifySkipped, "warn",
+	e.c.Publisher().Pub(sess.SessionID, sess.CaseID, &stepID, eventbus.EventChainNotifySkipped, "warn",
 		map[string]any{"chain": st.chainSlug, "reason": "webhook 未配置或发送失败"})
 	e.settleChainNode(ctx, sess, st, stepID, path, "notify",
 		stepCreated, stepSkipped, "", "通知未发送（webhook 未配置或发送失败）", "degraded", "")

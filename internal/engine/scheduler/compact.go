@@ -25,6 +25,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
+	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/pressure"
 	"strings"
 
 	"gorm.io/gorm"
@@ -49,8 +51,8 @@ type contextCore interface {
 	flow() *flowEngine
 	logf(format string, args ...any)
 	logWarn(format string, args ...any)
-	pressure() *pressureMonitor
-	publisher() *publisher
+	pressure() *pressure.PressureMonitor
+	Publisher() contract.Publisher
 }
 
 type compactor struct{ contextCore }
@@ -117,9 +119,9 @@ func (cx *compactor) foldHistoryOnOverwrite(db *gorm.DB, sess *model.Session) {
 	trigger := before > threshold
 	// 窗口高水位预折叠闸（批次二百八十七，dsh compaction「confirmed overflow 更激进」
 	// 同意）：usage 锚定证明上一请求已顶到窗口 85%——即使压缩面未过自身阈值，只要有
-	// 可折材料（≥pressureFoldFloor）也预折一轮，给下一轮历史槽瘦身。pressureHot 只信
+	// 可折材料（≥pressure.PressureFoldFloor）也预折一轮，给下一轮历史槽瘦身。pressureHot 只信
 	// usage 真值锚（折叠时点无装配语境），读取失败恒 false（fail-open 不误折）。
-	if !trigger && before > pressureFoldFloor && cx.pressure().pressureHot(ctx, db, sess.SessionID) {
+	if !trigger && before > pressure.PressureFoldFloor && cx.pressure().PressureHot(ctx, db, sess.SessionID) {
 		trigger = true
 	}
 	if trigger && row.FailCount < CompactFailLimit {
@@ -137,7 +139,7 @@ func (cx *compactor) foldHistoryOnOverwrite(db *gorm.DB, sess *model.Session) {
 			summary = textutil.TruncEllipsis(strings.TrimSpace(folded), CapCompactSummary)
 			pend = pend[len(pend)-1:] // preserved tail：保留最近一轮结论原文
 			row.FailCount = 0
-			cx.publisher().pub(sess.SessionID, sess.CaseID, nil, eventbus.EventHistoryCompacted, "info", map[string]any{
+			cx.Publisher().Pub(sess.SessionID, sess.CaseID, nil, eventbus.EventHistoryCompacted, "info", map[string]any{
 				"before_tokens": before, "after_tokens": after,
 				"summary_chars": len([]rune(summary)), "pending_count": len(pend),
 			})
@@ -222,7 +224,7 @@ func (s *Scheduler) CompactNow(ctx context.Context, db *gorm.DB, sessionID strin
 		return false, "", 0, serr
 	}
 	before := EstimateTokens(strings.Join(pend, "\n"))
-	s.publisher().pub(sessionID, sess.CaseID, nil, eventbus.EventHistoryCompacted, "info", map[string]any{
+	s.Publisher().Pub(sessionID, sess.CaseID, nil, eventbus.EventHistoryCompacted, "info", map[string]any{
 		"before_tokens": before, "after_tokens": EstimateTokens(summary),
 		"summary_chars": len([]rune(summary)), "pending_count": len(pend), "manual": true,
 	})

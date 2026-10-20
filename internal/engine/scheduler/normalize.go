@@ -6,58 +6,14 @@
 package scheduler
 
 import (
-	"regexp"
+	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
 	"strings"
 
 	clarifykit "github.com/oagentkit/agent/clarify"
-	routerkit "github.com/oagentkit/agent/router"
 
 	"git.enjoye.top/enjoydream/bianque/internal/agents"
 )
 
-// refinedRe LLM 细分维度合法性（拉丁键）；中文细分走 clarify 消解路径不经此处。
-var refinedRe = regexp.MustCompile(`^[a-z0-9_]{1,32}$`)
-
-// normalizeTerms 词表面归一：遍历 term_map（声明序，specific 在前），首个命中词条即胜出。
-// 前置否定由 KeywordHit 守门（「不要看负载」不命中）；后置否定（「负载不高」「磁盘不满」）
-// 由 KeywordPostNegated 守门（agentkit/router v0.9.6，沉自本层）——归一的误产出代价是
-// 给专家一段反向提示，宁可错过。
-func normalizeTerms(tbl *agents.RoutingTable, lower string) (Slot, bool) {
-	if tbl == nil {
-		return Slot{}, false
-	}
-	for _, e := range tbl.TermMap {
-		w := strings.ToLower(e.Word)
-		if !agents.KeywordHit(lower, w) || routerkit.KeywordPostNegated(lower, w) {
-			continue
-		}
-		return Slot{Value: e.Dimension, Source: "rule", Evidence: e.Word}, true
-	}
-	return Slot{}, false
-}
-
-// llmStandardSlot LLM 面 standard_symptom 槽位校验：值格式 "dimension[:refined]"，
-// 维度必须在词表全集内（否则视为模型幻觉丢弃）；细分须为非空拉丁键（中文细分走 clarify）。
-func llmStandardSlot(raw string, dims map[string]bool) (Slot, bool) {
-	v := strings.ToLower(strings.TrimSpace(raw))
-	if v == "" {
-		return Slot{}, false
-	}
-	dim, refined := v, ""
-	hasRefined := false
-	if i := strings.Index(v, ":"); i >= 0 {
-		dim, refined, hasRefined = v[:i], v[i+1:], true
-	}
-	if !dims[dim] {
-		return Slot{}, false
-	}
-	if hasRefined && !refinedRe.MatchString(refined) {
-		return Slot{}, false
-	}
-	return Slot{Value: v, Source: "llm", Evidence: dim}, true
-}
-
-// termEntryByWord 按词条 word 回查 term_map（反问模板与注入段术语的取数入口）。
 func termEntryByWord(tbl *agents.RoutingTable, word string) (*agents.TermEntry, bool) {
 	if tbl == nil {
 		return nil, false
@@ -277,7 +233,7 @@ func (cl *clarifier) maybeTermClarify(dec *Decision, suppress, lower string, aut
 // 与澄清衔接同闸）。
 func (cl *clarifier) restoreTermDecisionPoint(dec *Decision, origTarget, wantPlan string) {
 	if origTarget != "" && origTarget != TargetSelf && cl.d().Plug.Enabled(origTarget) {
-		demoteClarifyWinners(dec) // 单 winner 渲染契约：恢复节点是唯一 winner（实弹审计）
+		contract.DemoteClarifyWinners(dec) // 单 winner 渲染契约：恢复节点是唯一 winner（实弹审计）
 		dec.Target = origTarget
 		dec.Priority = "P1"
 		dec.Source = "clarify"
@@ -288,14 +244,5 @@ func (cl *clarifier) restoreTermDecisionPoint(dec *Decision, origTarget, wantPla
 	}
 	if wantPlan == "1" {
 		dec.WantPlan = true
-	}
-}
-
-// demoteClarifyWinners 把 Trace 中既有 winner 节点降级（渲染契约：决策树恰一个 winner；
-// 反问消解轮会先产生分类自身 winner、再由恢复/槽位逻辑追加节点——双 winner 让前端下钻
-// 与「被抢跑分支」统计失真，实弹审计发现）。
-func demoteClarifyWinners(dec *Decision) {
-	for i := range dec.Trace {
-		dec.Trace[i].Winner = false
 	}
 }

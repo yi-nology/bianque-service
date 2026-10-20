@@ -10,6 +10,7 @@ package scheduler
 import (
 	"context"
 	"fmt"
+	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
 	"strings"
 
 	"git.enjoye.top/enjoydream/bianque/internal/model"
@@ -30,7 +31,7 @@ type generalistCore interface {
 	flow() *flowEngine
 	logf(format string, args ...any)
 	plan() *planner
-	publisher() *publisher
+	Publisher() contract.Publisher
 }
 
 type generalist struct{ generalistCore }
@@ -81,7 +82,7 @@ func (g *generalist) generalistFlow(ctx context.Context, sess *model.Session, in
 	if err != nil {
 		return nil, err
 	}
-	g.publisher().pub(sess.SessionID, sess.CaseID, &evalID, eventbus.EventStepStarted, "info",
+	g.Publisher().Pub(sess.SessionID, sess.CaseID, &evalID, eventbus.EventStepStarted, "info",
 		map[string]any{"agent": TargetGeneralist, "label": label})
 
 	if single {

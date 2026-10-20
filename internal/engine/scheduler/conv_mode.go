@@ -65,7 +65,7 @@ func (cl *clarifier) modeDecision(sess *model.Session) Decision {
 	case ConvModeGeneral:
 		// 显性化守卫（spec §6.2）：通用顾问未在册/被插拔停用 → 温和回落 auto 分诊
 		//（与路由层同判据同行为，管理员停用时零漂移；写入侧不拦——service 不得上溯 engine）。
-		if cl.d().Intent != nil && cl.d().Intent.generalistRoutable(cl.d().Intent.enabled()) {
+		if cl.d().Intent != nil && cl.d().Intent.GeneralistRoutable(cl.d().Intent.Enabled()) {
 			return Decision{Priority: "mode", Target: TargetGeneralist, Source: "mode",
 				Reason: "通用任务模式：只读通用顾问承接（跨域配置/内容/评估，域词不劫持）",
 				Trace:  []TraceNode{{Layer: "mode", Label: "会话模式", Detail: "general 通用任务：锁通用轨只读顾问"}}}

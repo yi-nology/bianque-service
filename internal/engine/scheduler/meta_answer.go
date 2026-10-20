@@ -1,9 +1,9 @@
 // meta_answer.go 平台元问题短路（批次二百三十五）：「你是谁/什么大模型/token 哪来/怎么
 // 配置你」这类问平台自身的问句不进诊断与巡检编排，零环节直答。实弹 sess-1008-3gfvw7ed：
 // explore 模式下「你是谁？」被 modeDecision 无条件派 TargetPatrol（模式档对输入不做任何
-// 判定，HandleTask 的模式短路又先于整条 classifyAll），跑完整条巡检链给用户回了宿主机
+// 判定，HandleTask 的模式短路又先于整条 intent.ClassifyAll），跑完整条巡检链给用户回了宿主机
 // 体检报告——身份问句被巡检语义碾过。故本判定必须前置在 adviceHandoff 与 modeDecision
-// 之间（pre-mode 第三面；判定次序即正确性，同 generalist_handoff 注释）——插进 classifyAll
+// 之间（pre-mode 第三面；判定次序即正确性，同 generalist_handoff 注释）——插进 intent.ClassifyAll
 // 任何一层都够不着 explore/quick/deep 的模式短路。
 package scheduler
 
@@ -11,13 +11,6 @@ import (
 	"regexp"
 	"strings"
 )
-
-// MetaAnswer 元问题直答卡（intent_routed payload.meta）：结构化直答正文随路由台账下发
-// （前端未识别键自动忽略，增量兼容同 guide）；终报本体走 guidanceReport（answer 档）。
-type MetaAnswer struct {
-	Question string `json:"question,omitempty"` // 触发原话
-	Answer   string `json:"answer"`             // 直答正文（卡面直接可读）
-}
 
 // 元问题词面三族。设计纪律同 credentialGuideFace（宁可放过不可错杀）：构式自带第二人称
 // 或平台自指锚定，普通运维输入（「检查内存」「配置 nginx」「token 怎么用」）单侧不命中；
@@ -44,7 +37,7 @@ var (
 
 // metaTailExclude 输入含这些词=带运维诉求的复合句，不是元问题（「你是谁？顺便巡检一下」
 // 「你是什么模型？帮我检查内存」——整句按既有路由走，身份诉求随正常流程带过）。
-// 逐一 contains，量小不值得词表化（同 conceptQTailExclude 形态）。
+// 逐一 contains，量小不值得词表化（同 intent.ConceptQTailExclude 形态）。
 var metaTailExclude = []string{
 	"排查", "诊断", "修复", "检查", "巡检", "体检", "执行", "重启", "kill", "审批",
 	"方案", "告警", "看看", "看下", "看一下", "分析", "内存", "磁盘", "cpu", "负载",

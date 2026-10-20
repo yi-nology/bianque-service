@@ -11,28 +11,6 @@ import (
 	"strings"
 )
 
-// CredentialTypeMeta 凭证类型名册条目（组合根从凭证注册表 List() 投影；engine 不依赖
-// credentials——policy 红线，经 Deps 函数缝注入）。
-type CredentialTypeMeta struct {
-	Name     string `json:"name"`
-	Title    string `json:"title"`
-	Category string `json:"category,omitempty"`
-}
-
-// GuideCard intent_routed payload.guide（前端 IntentRouteCard 渲染候选深链按钮）。
-type GuideCard struct {
-	Input string      `json:"input,omitempty"` // 用户原话（凭证页 ?nl= 预填一句话创建）
-	Hint  string      `json:"hint"`            // 引导话术（卡面直接可读）
-	Types []GuideType `json:"types"`           // 候选类型（名册匹配序；空=泛引导，指路泛型 http_api）
-}
-
-// GuideType 候选类型条目（深链按钮：#/credentials?nl=<input>&type=<name>）。
-type GuideType struct {
-	Name     string `json:"name"`
-	Title    string `json:"title"`
-	Category string `json:"category,omitempty"`
-}
-
 // 双锚定词面：凭证词与配置动词同句出现才拦——「配置 nginx 反代」「token 怎么用」单侧
 // 命中不拦（前者是配置域对象，后者是使用咨询，各有既有路由）。word-boundary 版 token
 // 防 next_token 类误伤（中文语境裸 token 即凭证语义）。

@@ -30,7 +30,7 @@ func (e *flowEngine) runConditionNode(ctx context.Context, sess *model.Session, 
 	}
 	e.markBranchSkipped(ctx, sess, topID, st, skipped, skippedPrefix)
 	metrics.ObserveChainNode("condition", "succeeded")
-	e.c.publisher().pub(sess.SessionID, sess.CaseID, nil, eventbus.EventChainCondition, "info", map[string]any{
+	e.c.Publisher().Pub(sess.SessionID, sess.CaseID, nil, eventbus.EventChainCondition, "info", map[string]any{
 		"chain": st.chainSlug, "path": path, "field": node.When.Field, "op": node.When.Op, "value": node.When.Value,
 		"branch": branch, "confidence": confidenceString(st.last),
 	})
@@ -93,7 +93,7 @@ func (e *flowEngine) settleChainNode(ctx context.Context, sess *model.Session, s
 	if _, err := repo.TransitionStep(ctx, e.c.d().DB, stepID, from, to); err != nil {
 		e.c.logf("链节点 %s 终态迁移失败(%s→%s): %v", path, from, to, err)
 	}
-	e.c.publisher().stepFinished(sess.SessionID, sess.CaseID, stepID, pubLabel, to)
+	e.c.Publisher().StepFinished(sess.SessionID, sess.CaseID, stepID, pubLabel, to)
 	e.pubChainNode(sess, st, path, nodeType, nodeStatus, nil)
 	if observe != "" {
 		metrics.ObserveChainNode(nodeType, observe)

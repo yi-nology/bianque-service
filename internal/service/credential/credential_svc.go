@@ -641,7 +641,7 @@ func (s *CredentialSvc) runHTTPTest(ctx context.Context, row *model.Credential, 
 	url := credentials.Interpolate(h.URL, row.Name, fields, "")
 	// 探测目标出站守卫（SSRF）：字段插值后的 URL 可能被凭证字段值改写 host——拒回环/
 	// 链路本地（云元数据），私网放行（探测内网服务是本能力的目的；写面已收 admin）。
-	if err := netguard.CheckURL(url, true, true); err != nil {
+	if err := netguard.CheckURLWith(url, netguard.Allow{Private: true, Loopback: true}); err != nil {
 		res.LatencyMS = time.Since(start).Milliseconds()
 		res.Reason = "探测目标被出站守卫拒绝: " + err.Error()
 		return res

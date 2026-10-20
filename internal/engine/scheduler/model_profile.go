@@ -7,6 +7,7 @@ package scheduler
 // 轮级一条事件（HandleTask 入口判据），payload 带落回缺省链模型名便于对照。
 
 import (
+	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
 	"strings"
 
 	"git.enjoye.top/enjoydream/bianque/internal/model"
@@ -23,7 +24,7 @@ type adjudicateCore interface {
 	d() *Deps
 	flow() *flowEngine
 	logf(format string, args ...any)
-	publisher() *publisher
+	Publisher() contract.Publisher
 }
 
 type adjudicator struct{ adjudicateCore }
@@ -41,6 +42,16 @@ func (s *Scheduler) adjudicate() *adjudicator {
 // ModelProfileKnown 模型档案是否在路由器快照内（对外只读查询）。
 func (s *Scheduler) ModelProfileKnown(name string) bool {
 	return s.adjudicate().modelProfileKnown(name)
+}
+
+// ApplySemanticFace 治理覆盖热应用缝（批次二百；settings 侧经稳定的 *Scheduler 实例
+// 调用——reload 换 Deps 不换实例，d() 即当前路由器，换装后重放不会落到旧路由器）。
+// nil embedder=卸载语义面（旁路）。
+func (a *adjudicator) applySemanticFace(embedder rag.Embedder, minScore float64, queryInstr string) error {
+	if r := a.d().Intent; r != nil {
+		return r.SetSemanticFace(embedder, minScore, queryInstr)
+	}
+	return nil
 }
 
 // ApplySemanticFace 语义面装配（对外 API：意图语义层按需热装）。
@@ -65,7 +76,7 @@ func (a *adjudicator) checkModelProfileFallback(sess *model.Session) {
 	}
 	a.logf("session=%s 选模档案 %q 悬空（档案删除/停用/密钥摘除/mock），本轮回落缺省链 %s",
 		sess.SessionID, profile, fallback)
-	a.publisher().pub(sess.SessionID, sess.CaseID, nil, eventbus.EventModelFallback, "warn", map[string]any{
+	a.Publisher().Pub(sess.SessionID, sess.CaseID, nil, eventbus.EventModelFallback, "warn", map[string]any{
 		"profile": profile, "returned_model": fallback,
 	})
 }

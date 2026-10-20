@@ -2,11 +2,14 @@ package scheduler
 
 import (
 	"context"
+	"strings"
+
+	"gorm.io/gorm"
+
 	"git.enjoye.top/enjoydream/bianque/internal/agents"
+	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/intent"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
-	"gorm.io/gorm"
-	"strings"
 )
 
 func (dp *dispatcher) toolingDispatch(slug string) bool {
@@ -19,7 +22,7 @@ func (dp *dispatcher) toolingDispatch(slug string) bool {
 
 // isChainAnchor 锚点是否为诊断链：以引擎链视图成员（含包声明链）为准，custom 前缀
 // 兜底「已停用/未装载」链的判定（收口为引导话术而非裸路由）。classifyFor 直派分支、
-// classifyPinnedLayer 出域判定、updatePinned 锚点保持三处必须同语义（intent.go 注释
+// intent.ClassifyPinnedLayer 出域判定、updatePinned 锚点保持三处必须同语义（intent.go 注释
 // 在案：曾只改一处被另一层抓回）。2026-10-01 215 实弹：包链（workflow/k8s-cluster-audit）
 // 曾因只认 custom 前缀不进直派分支——链页「运行」按钮触发的会话被关键词劫去 patrol
 // 且锚点被覆写、会话永久脱链。
@@ -49,7 +52,7 @@ func (dp *dispatcher) classifyFor(ctx context.Context, sess *model.Session, inpu
 	// 词之外的显式动作）——heal-plan route_keywords 为空表（修复词不入路由词表），链
 	// 会话修复诉求若按既有出域口径只会滞留链重跑、再诊断一遍；接力改派优先于链重跑，
 	// 锚点不覆写（updatePinned 链锚早退），trace 留痕与另两种逃逸同台可审。
-	if history != "" && strings.TrimSpace(sess.FinalReport) != "" && hasRepairCue(strings.ToLower(input)) {
+	if history != "" && strings.TrimSpace(sess.FinalReport) != "" && intent.HasRepairCue(strings.ToLower(input)) {
 		return Decision{Target: "workflow/heal-plan", WantPlan: true,
 			Reason: "修复意图接力：上轮诊断已出结论，改派修复方案面（方案仍走审批）", Source: "repair_handoff",
 			Trace: []TraceNode{{Layer: "dispatch", Label: "修复意图接力 → workflow/heal-plan",
@@ -75,7 +78,7 @@ func (dp *dispatcher) classifyFor(ctx context.Context, sess *model.Session, inpu
 				// 链拓扑寻址，e2e P7 包链直派回归段即此形态）。概念题逃逸不分轮次：自答
 				// 无派发副作用，两轮次都省整链 LLM。
 				routeWord := history != "" && dp.c.d().Intent != nil && dp.c.d().Intent.HasExplicitRouteWord(lower)
-				if !chainPinnedEscape(lower, routeWord) {
+				if !intent.ChainPinnedEscape(lower, routeWord) {
 					return Decision{Target: pinned, Reason: "会话绑定诊断链直派（零选路调用）", Source: "pinned"}
 				}
 			} else {

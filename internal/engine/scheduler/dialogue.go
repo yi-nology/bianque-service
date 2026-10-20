@@ -120,13 +120,13 @@ func (s *Scheduler) PublishSessionCancelled(sessionID, caseID, reason string) {
 	if reason != "" {
 		payload["error"] = reason
 	}
-	s.publisher().pub(sessionID, caseID, nil, eventbus.EventSessionFinished, "warn", payload)
+	s.Publisher().Pub(sessionID, caseID, nil, eventbus.EventSessionFinished, "warn", payload)
 }
 
 // PublishSessionCancelRequested 跨副本取消控制事件（P2-1）：执行副本信号未命中时由
 // Cancel API 发布，各副本 WatchCancelRequests 轮询命中本副本句柄即协作中止。
 func (s *Scheduler) PublishSessionCancelRequested(sessionID, caseID, operator string) {
-	s.publisher().pub(sessionID, caseID, nil, eventbus.EventSessionCancelRequested, "warn",
+	s.Publisher().Pub(sessionID, caseID, nil, eventbus.EventSessionCancelRequested, "warn",
 		map[string]any{"operator": operator, "cross_replica": true})
 }
 
@@ -146,5 +146,5 @@ func (s *Scheduler) PublishUserInput(sessionID, caseID, text string, queued, tak
 	if len(atts) > 0 {
 		payload["attachments"] = atts
 	}
-	s.publisher().pub(sessionID, caseID, nil, eventbus.EventUserInput, "info", payload)
+	s.Publisher().Pub(sessionID, caseID, nil, eventbus.EventUserInput, "info", payload)
 }

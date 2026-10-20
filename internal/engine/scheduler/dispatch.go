@@ -6,6 +6,7 @@ package scheduler
 import (
 	"context"
 	"fmt"
+	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
 	"regexp"
 	"strings"
 	"sync"
@@ -37,7 +38,7 @@ type dispatchCore interface {
 	d() *Deps
 	flow() *flowEngine
 	logf(format string, args ...any)
-	publisher() *publisher
+	Publisher() contract.Publisher
 }
 
 // 代码级最终缺省：同域改派一次（存量行为）、不跨域。条目/表级/conf 均未声明时生效。
@@ -357,12 +358,12 @@ func (dp *dispatcher) stickyFailover(c stepCall, slug string, stepID uint64, run
 	if len(sameCands) > 0 || (crossDomain && dispatchErrorClass(classErr) == "transient") {
 		_, _ = repo.SetStepError(c.wctx, c.db, stepID, runErr.Error())
 		_, _ = repo.TransitionStep(c.wctx, c.db, stepID, stepRunning, stepFailed)
-		dp.c.publisher().stepFinished(sid, cid, stepID, slug, stepFailed)
+		dp.c.Publisher().StepFinished(sid, cid, stepID, slug, stepFailed)
 	}
 	for i := 0; i < sameDomain && i < len(sameCands); i++ {
 		sib := sameCands[i]
 		tried[sib] = true
-		dp.c.publisher().pub(sid, cid, &stepID, eventbus.EventReportViolation, "warn",
+		dp.c.Publisher().Pub(sid, cid, &stepID, eventbus.EventReportViolation, "warn",
 			map[string]any{"error": runErr.Error(), "fallback": "同域改派 → " + sib})
 		_, rep2, err2 := dp.c.flow().runAgentStep(c.ctx, c.sess, c.parent, c.seq, c.caller, sib, c.stepType, c.instruction, c.depth, c.artifacts)
 		if err2 == nil {
@@ -373,7 +374,7 @@ func (dp *dispatcher) stickyFailover(c stepCall, slug string, stepID uint64, run
 	if crossDomain && dispatchErrorClass(classErr) == "transient" {
 		if cands := dp.failoverCandidates(slug, tried, false); len(cands) > 0 {
 			sib := cands[0]
-			dp.c.publisher().pub(sid, cid, nil, eventbus.EventReportViolation, "warn",
+			dp.c.Publisher().Pub(sid, cid, nil, eventbus.EventReportViolation, "warn",
 				map[string]any{"error": runErr.Error(), "fallback": "瞬态跨域兜底 → " + sib})
 			_, rep2, err2 := dp.c.flow().runAgentStep(c.ctx, c.sess, c.parent, c.seq, c.caller, sib, c.stepType, c.instruction, c.depth, c.artifacts)
 			if err2 == nil {

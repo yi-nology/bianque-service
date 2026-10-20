@@ -146,7 +146,7 @@ func (e *flowEngine) settleAgentStep(wctx context.Context, sess *model.Session, 
 	if from != "" {
 		_, _ = repo.TransitionStep(wctx, e.c.d().DB, stepID, from, to)
 	}
-	e.c.publisher().stepFinished(sess.SessionID, sess.CaseID, stepID, slug, to)
+	e.c.Publisher().StepFinished(sess.SessionID, sess.CaseID, stepID, slug, to)
 }
 
 func (e *flowEngine) runAgentStep(ctx context.Context, sess *model.Session, parent *uint64, seq int,
@@ -171,7 +171,7 @@ func (e *flowEngine) runAgentStep(ctx context.Context, sess *model.Session, pare
 			return nil, nil, fmt.Errorf("创建环节失败: %w", err)
 		}
 		stepID := step.ID
-		e.c.publisher().pub(sess.SessionID, sess.CaseID, &stepID, eventbus.EventDispatchDenied, "error", map[string]any{
+		e.c.Publisher().Pub(sess.SessionID, sess.CaseID, &stepID, eventbus.EventDispatchDenied, "error", map[string]any{
 			"caller": caller, "callee": slug, "reason": "disabled_by_operator",
 			"policy": "专家已被管理员停用；skip 留痕，不阻塞链条",
 		})
@@ -202,7 +202,7 @@ func (e *flowEngine) runAgentStep(ctx context.Context, sess *model.Session, pare
 		if asDeny(err, &deny) {
 			reason = deny.Reason
 		}
-		e.c.publisher().pub(sid, cid, &stepID, eventbus.EventDispatchDenied, "error", map[string]any{
+		e.c.Publisher().Pub(sid, cid, &stepID, eventbus.EventDispatchDenied, "error", map[string]any{
 			"caller": caller, "callee": slug, "depth": depth, "reason": reason,
 			"policy": "权限即拓扑；不转述、不降级，如实告知",
 		})
@@ -216,7 +216,7 @@ func (e *flowEngine) runAgentStep(ctx context.Context, sess *model.Session, pare
 	if so.label != "" {
 		startPayload["label"] = so.label // 环节语义标签（批次一百八十四，前端子任务卡副标题）
 	}
-	e.c.publisher().pub(sid, cid, &stepID, eventbus.EventStepStarted, "info", startPayload)
+	e.c.Publisher().Pub(sid, cid, &stepID, eventbus.EventStepStarted, "info", startPayload)
 
 	// host 硬约束（实弹复盘 2026-09-09）：会话主机非本机时写死进指令——仅靠 runner 的
 	// 「目标机」行约束不住真实模型，专家曾把 host 省成 localhost，在 bianque 所在机器
@@ -257,7 +257,7 @@ func (e *flowEngine) runAgentStep(ctx context.Context, sess *model.Session, pare
 		// 触发时父 ctx 存活，不属于「编排被中断」。
 		if ctx.Err() != nil {
 			cause := interruptedCauseText(ctx)
-			e.c.publisher().pub(sid, cid, &stepID, eventbus.EventReportViolation, "warn",
+			e.c.Publisher().Pub(sid, cid, &stepID, eventbus.EventReportViolation, "warn",
 				map[string]any{"error": "环节被中断（" + cause + "）", "interrupted": true, "reason": cause})
 			e.settleAgentStep(wctx, sess, stepID, slug, stepRunning, stepInterrupted,
 				"环节被中断（"+cause+"），无产出或产出不完整")
@@ -290,7 +290,7 @@ func (e *flowEngine) runAgentStep(ctx context.Context, sess *model.Session, pare
 			runErr = err2
 		}
 		// 失败兜底：runner 内已重试 1 次；此处降级低置信占位（不编造、不阻塞其余域聚合）。
-		e.c.publisher().pub(sid, cid, &stepID, eventbus.EventReportViolation, "warn", map[string]any{"error": runErr.Error()})
+		e.c.Publisher().Pub(sid, cid, &stepID, eventbus.EventReportViolation, "warn", map[string]any{"error": runErr.Error()})
 		e.settleAgentStep(wctx, sess, stepID, slug, "", stepFailed, runErr.Error())
 		dr := degradedReport(def.Name, runErr)
 		report = &dr
@@ -298,7 +298,7 @@ func (e *flowEngine) runAgentStep(ctx context.Context, sess *model.Session, pare
 		raw, _ := json.Marshal(report)
 		_ = repo.SetStepReport(wctx, db, stepID, raw)
 		e.settleAgentStep(wctx, sess, stepID, slug, stepRunning, stepSucceeded, "")
-		e.c.publisher().pub(sid, cid, &stepID, eventbus.EventReportValidated, "info",
+		e.c.Publisher().Pub(sid, cid, &stepID, eventbus.EventReportValidated, "info",
 			map[string]any{"agent": slug, "confidence": report.Confidence})
 	}
 	return step, report, nil

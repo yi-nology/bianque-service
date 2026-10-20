@@ -1,6 +1,9 @@
 package scheduler
 
-import "testing"
+import (
+	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/intent"
+	"testing"
+)
 
 // 链会话追问出域判定（方案 B）：概念题/显式路由词逃逸，链相关追问保持链直派。
 func TestChainPinnedEscape(t *testing.T) {
@@ -17,8 +20,8 @@ func TestChainPinnedEscape(t *testing.T) {
 		{"让安全检测专家看一下", true, true},        // 显式路由词逃逸
 	}
 	for _, c := range cases {
-		if got := chainPinnedEscape(c.in, c.routeWord); got != c.want {
-			t.Fatalf("chainPinnedEscape(%q, routeWord=%v) = %v, want %v", c.in, c.routeWord, got, c.want)
+		if got := intent.ChainPinnedEscape(c.in, c.routeWord); got != c.want {
+			t.Fatalf("intent.ChainPinnedEscape(%q, routeWord=%v) = %v, want %v", c.in, c.routeWord, got, c.want)
 		}
 	}
 }

@@ -315,6 +315,26 @@ rules:
     # 路径里没有引号——写 `\"` 这条规则在两个执行体下都一条都匹配不上，
     # 变成永不报警的活规则。
     forbid_import_regex: "git\\.enjoye\\.top/enjoydream/bianque/internal/service$"
+  - id: scheduler-contract-leaf
+    desc: 编排契约包必须是 leaf（不得 import 任何兄弟子包；跨簇能力面只在这里声明，簇之间不得互相直接依赖）
+    scope: [internal/engine/scheduler/contract]
+    include: ["*.go"]
+    ignore_test: false
+    # 契约包一旦 import 兄弟子包，跨簇依赖方向就退化成「谁先被 import 谁赢」——
+    # 环会重新长回来（簇级强连通分量：flow↔dispatch↔plan↔verify…）。
+    #
+    # 正则用**通配子路径**（scheduler/ 后接任意小写字母）而不是枚举子包名：
+    # 枚举会随新增子包漂移，而漂移的方向恰好是「新子包不受管」——新包一旦
+    # 参与成环，门禁看不见（这正是本文件多处记录的「声明漂移无人知」）。
+    # 判据面是 import 路径（AST，无引号），故组后用 (/|$) 收边界。
+    forbid_import_regex: "git\\.enjoye\\.top/enjoydream/bianque/internal/engine/scheduler/[a-z]"
+  # 「簇子包不得 import scheduler 根包」这条**不在本文件**：
+  # 它的判据是「文件位于 internal/engine/scheduler 的子目录里」，而本执行体的
+  # scope/scope_exclude 是目录前缀语义、include 是文件名模式——三者都表达不了
+  # 「在该目录下但不在该目录本层」（根包目录下的外部测试包 package scheduler_test
+  # import 根包是 Go 合法形态，写成规则会误红 10 个合法外部测试）。
+  # 故该判据由路径感知的脚本承担：scripts/check-scheduler-pkg-boundary.sh
+  # （已进 make check）。脚本同时覆盖契约包 leaf 判据。
   - id: engine-no-service
     desc: 编排引擎不得依赖业务服务层（测试文件豁免）
     scope: [internal/engine]

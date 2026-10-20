@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
 	"strings"
 
 	"git.enjoye.top/enjoydream/bianque/internal/agents"
@@ -29,7 +30,7 @@ type planCore interface {
 	d() *Deps
 	flow() *flowEngine
 	logf(format string, args ...any)
-	publisher() *publisher
+	Publisher() contract.Publisher
 	verify() *verifier
 }
 
@@ -64,7 +65,7 @@ func (p *planner) maybeSubmitDirectPlan(ctx context.Context, sess *model.Session
 		return final, nil
 	}
 	// 前置校验与 planAndApprove 同规（黑名单/编目/主机三闸）；直派驳回即收口，
-	// 无会话内修订重提循环（修订=人工再问一轮，由 repairCues 接力语义承接）。
+	// 无会话内修订重提循环（修订=人工再问一轮，由 intent.RepairCues 接力语义承接）。
 	if final.Recommendation.ChangeRef != "" {
 		if err := p.verify().applyCuratedChange(final); err != nil {
 			return nil, err
@@ -123,8 +124,8 @@ func (p *planner) maybeSubmitDirectPlan(ctx context.Context, sess *model.Session
 		step: apStep, slug: agents.ChangeControlSlug, plan: final, risk: llmRisk,
 		assessment: llmAssessment, requestType: reqType,
 		afterSubmit: func(approvalID string) {
-			dec := p.publisher().gate().Decide(ctx, policy.Op{Type: policy.OpPlanSubmit, Mode: mode, Risk: llmRisk})
-			p.publisher().pub(sess.SessionID, sess.CaseID, &apStep.ID, eventbus.EventOperationAudited, "info", map[string]any{
+			dec := p.Publisher().Gate().Decide(ctx, policy.Op{Type: policy.OpPlanSubmit, Mode: mode, Risk: llmRisk})
+			p.Publisher().Pub(sess.SessionID, sess.CaseID, &apStep.ID, eventbus.EventOperationAudited, "info", map[string]any{
 				"op_type": "plan_submit", "mode": string(mode), "verdict": string(dec.Verdict),
 				"decider": string(dec.Decider), "rule_id": dec.RuleID, "reason": dec.Reason,
 				"risk_level": llmRisk, "request_type": reqType,
@@ -276,8 +277,8 @@ func (p *planner) submitForApproval(ctx context.Context, sess *model.Session,
 			// 每个执行类方案提审必过裁决并留痕；auto/full 矩阵放行 → 系统代批（decided_by=
 			// system_policy，审批单/事件/token 与人工决策同一语义）；代批未落（竞态/拒绝）
 			// 如实回退人工审批路径，不阻塞。confirm 模式裁决恒 need_human，行为与存量一致。
-			dec := p.publisher().gate().Decide(ctx, policy.Op{Type: policy.OpPlanSubmit, Mode: mode, Risk: llmRisk})
-			p.publisher().pub(sess.SessionID, sess.CaseID, &apStep.ID, eventbus.EventOperationAudited, "info", map[string]any{
+			dec := p.Publisher().Gate().Decide(ctx, policy.Op{Type: policy.OpPlanSubmit, Mode: mode, Risk: llmRisk})
+			p.Publisher().Pub(sess.SessionID, sess.CaseID, &apStep.ID, eventbus.EventOperationAudited, "info", map[string]any{
 				"op_type": "plan_submit", "mode": string(mode), "verdict": string(dec.Verdict),
 				"decider": string(dec.Decider), "rule_id": dec.RuleID, "reason": dec.Reason,
 				"risk_level": llmRisk, "request_type": plan.RequestType,
@@ -310,7 +311,7 @@ func (p *planner) submitForApproval(ctx context.Context, sess *model.Session,
 	case model.ApprovalCancelled: // 用户取消：会话已由取消 API 置 cancelled 终态
 		return "", "", nil, fmt.Errorf("审批单已被用户取消，会话终止")
 	default: // expired：超时 deny by default
-		p.publisher().pub(sess.SessionID, sess.CaseID, &apStep.ID, eventbus.EventApprovalExpired, "warn",
+		p.Publisher().Pub(sess.SessionID, sess.CaseID, &apStep.ID, eventbus.EventApprovalExpired, "warn",
 			map[string]any{"approval_id": out.approvalID, "policy": "超时未批一律不执行"})
 		return "", "", nil, fmt.Errorf("审批超时未批准，会话按失败收敛（deny by default）")
 	}
@@ -355,7 +356,7 @@ func (p *planner) runApprovalGate(ctx context.Context, sess *model.Session, sp a
 	}
 	if ok, err := repo.TransitionStep(ctx, p.d().DB, stepID, stepRunning, stepWaitingApproval); err != nil || !ok {
 		_, _ = repo.SetStepError(ctx, p.d().DB, stepID, "进入等待审批态失败")
-		p.publisher().stepFinished(sess.SessionID, sess.CaseID, stepID, sp.slug, stepFailed)
+		p.Publisher().StepFinished(sess.SessionID, sess.CaseID, stepID, sp.slug, stepFailed)
 		return nil, fmt.Errorf("审批环节进入等待态失败（ok=%v err=%v）", ok, err)
 	}
 	approvalID, err := p.d().Gate.Submit(ctx, sess, sp.step, sp.plan, sp.risk, sp.assessment)
@@ -363,7 +364,7 @@ func (p *planner) runApprovalGate(ctx context.Context, sess *model.Session, sp a
 		return nil, fmt.Errorf("提交审批失败: %w", err)
 	}
 	_, _ = repo.UpdateSessionStatus(ctx, p.d().DB, sess.SessionID, model.SessionRunning, model.SessionWaitingApproval)
-	p.publisher().pub(sess.SessionID, sess.CaseID, &stepID, eventbus.EventApprovalRequested, "info",
+	p.Publisher().Pub(sess.SessionID, sess.CaseID, &stepID, eventbus.EventApprovalRequested, "info",
 		map[string]any{"approval_id": approvalID, "risk_level": sp.risk, "request_type": sp.requestType,
 			"host": sess.Host}) // host 上事件：审批卡/时间线须能展示"命令将在哪台机器执行"
 	if sp.afterSubmit != nil {
@@ -387,7 +388,7 @@ func (p *planner) runApprovalGate(ctx context.Context, sess *model.Session, sp a
 		if _, terr := repo.TransitionStep(dctx, p.d().DB, stepID, stepWaitingApproval, stepStatus); terr != nil {
 			p.logf("审批环节收尾迁移失败: approval=%s → %s: %v", approvalID, stepStatus, terr)
 		}
-		p.publisher().stepFinished(sess.SessionID, sess.CaseID, stepID, sp.slug, stepStatus)
+		p.Publisher().StepFinished(sess.SessionID, sess.CaseID, stepID, sp.slug, stepStatus)
 		return nil, fmt.Errorf("等待审批失败: %w", err)
 	}
 	// 迁移用脱离 ctx：决策恰在会话超时/取消前一瞬落地时编排 ctx 已死，环节行会
@@ -397,8 +398,8 @@ func (p *planner) runApprovalGate(ctx context.Context, sess *model.Session, sp a
 		p.logf("审批环节终态迁移失败: approval=%s status=%s err=%v", approvalID, status, terr)
 	}
 	dcancel()
-	p.publisher().stepFinished(sess.SessionID, sess.CaseID, stepID, sp.slug, approvalToStep(status))
-	p.publisher().pub(sess.SessionID, sess.CaseID, &stepID, eventbus.EventApprovalDecided, "info",
+	p.Publisher().StepFinished(sess.SessionID, sess.CaseID, stepID, sp.slug, approvalToStep(status))
+	p.Publisher().Pub(sess.SessionID, sess.CaseID, &stepID, eventbus.EventApprovalDecided, "info",
 		map[string]any{"approval_id": approvalID, "status": status, "by": note})
 	return &gateOutcome{status: status, approvalID: approvalID, execToken: execToken, note: note}, nil
 }
@@ -414,7 +415,7 @@ func (p *planner) executeAndVerify(ctx context.Context, sess *model.Session, pla
 	// 一次性核销执行凭据（§5.2）；失败=凭据不可信，拒绝执行并留痕。
 	ok, err := p.d().Gate.ConsumeToken(ctx, approvalID, token)
 	if err != nil || !ok {
-		p.publisher().pub(sess.SessionID, sess.CaseID, &planStepID, eventbus.EventReportViolation, "error",
+		p.Publisher().Pub(sess.SessionID, sess.CaseID, &planStepID, eventbus.EventReportViolation, "error",
 			map[string]any{"error": "执行凭据核销失败", "approval_id": approvalID})
 		return nil, fmt.Errorf("执行凭据核销失败（拒绝执行）: %v", err)
 	}
@@ -431,7 +432,7 @@ func (p *planner) executeAndVerify(ctx context.Context, sess *model.Session, pla
 	}
 	_, _ = repo.TransitionStep(ctx, p.d().DB, execStep.ID, stepCreated, stepRunning)
 	pub := func(typ, level string, payload map[string]any) {
-		p.publisher().pub(sess.SessionID, sess.CaseID, &execStep.ID, typ, level, payload)
+		p.Publisher().Pub(sess.SessionID, sess.CaseID, &execStep.ID, typ, level, payload)
 	}
 	var exec *protocol.Report
 	var snaps []executors.Snapshots
@@ -439,15 +440,15 @@ func (p *planner) executeAndVerify(ctx context.Context, sess *model.Session, pla
 		base, executorName, terr := p.verify().buildExecutor(ctx, sess, approvalID, plan)
 		if terr != nil {
 			_, _ = repo.SetStepError(ctx, p.d().DB, execStep.ID, terr.Error())
-			p.publisher().stepFinished(sess.SessionID, sess.CaseID, execStep.ID, agents.HealExecuteSlug, stepFailed)
+			p.Publisher().StepFinished(sess.SessionID, sess.CaseID, execStep.ID, agents.HealExecuteSlug, stepFailed)
 			return nil, fmt.Errorf("取执行工具失败: %w", terr)
 		}
 		// 操作审计门（spec §5 插点二·执行面）：已批准步骤逐次审计复读（verdict 恒 auto，
 		// 审批+一次性凭据在上游把关）；deny 分支矩阵层不可达（execute_step 恒放行），留痕为审计主语义。
-		inv := runner.WithAuditGate(p.publisher().gate(),
+		inv := runner.WithAuditGate(p.Publisher().Gate(),
 			policy.Op{Type: policy.OpExecuteStep, Mode: policy.Normalize(sess.PolicyMode), Tool: executorShortName(executorName), Mutating: true},
 			func(op policy.Op, dec policy.Decision) {
-				p.publisher().pub(sess.SessionID, sess.CaseID, &execStep.ID, eventbus.EventOperationAudited, "info", map[string]any{
+				p.Publisher().Pub(sess.SessionID, sess.CaseID, &execStep.ID, eventbus.EventOperationAudited, "info", map[string]any{
 					"op_type": "execute_step", "tool": op.Tool, "mode": string(op.Mode),
 					"verdict": string(dec.Verdict), "decider": string(dec.Decider),
 					"rule_id": dec.RuleID, "reason": dec.Reason,
@@ -484,14 +485,14 @@ func (p *planner) executeAndVerify(ctx context.Context, sess *model.Session, pla
 	}
 	if err != nil {
 		_, _ = repo.SetStepError(ctx, p.d().DB, execStep.ID, err.Error())
-		p.publisher().stepFinished(sess.SessionID, sess.CaseID, execStep.ID, agents.HealExecuteSlug, stepFailed)
+		p.Publisher().StepFinished(sess.SessionID, sess.CaseID, execStep.ID, agents.HealExecuteSlug, stepFailed)
 		return nil, fmt.Errorf("执行失败: %w", err)
 	}
 	if raw, jerr := json.Marshal(exec); jerr == nil {
 		_ = repo.SetStepReport(ctx, p.d().DB, execStep.ID, raw)
 	}
 	_, _ = repo.TransitionStep(ctx, p.d().DB, execStep.ID, stepRunning, stepSucceeded)
-	p.publisher().stepFinished(sess.SessionID, sess.CaseID, execStep.ID, agents.HealExecuteSlug, stepSucceeded)
+	p.Publisher().StepFinished(sess.SessionID, sess.CaseID, execStep.ID, agents.HealExecuteSlug, stepSucceeded)
 
 	// 验证环节：change-control → post-verify。
 	if err := p.d().Guard.Assert(agents.ChangeControlSlug, agents.PostVerifySlug, 2); err != nil {
@@ -533,7 +534,7 @@ func (p *planner) executeAndVerify(ctx context.Context, sess *model.Session, pla
 	if _, err := repo.TransitionStep(ctx, p.d().DB, vStep.ID, stepRunning, vStatus); err != nil {
 		return nil, fmt.Errorf("验证环节收敛失败: %w", err)
 	}
-	p.publisher().stepFinished(sess.SessionID, sess.CaseID, vStep.ID, agents.PostVerifySlug, vStatus)
+	p.Publisher().StepFinished(sess.SessionID, sess.CaseID, vStep.ID, agents.PostVerifySlug, vStatus)
 	return verify, nil
 }
 

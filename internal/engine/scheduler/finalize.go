@@ -7,6 +7,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
+	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/queue"
 	"strings"
 
 	"gorm.io/gorm"
@@ -27,8 +29,8 @@ type finalizeCore interface {
 	ctxpack() *compactor
 	d() *Deps
 	logf(format string, args ...any)
-	publisher() *publisher
-	queue() *inputQueue
+	Publisher() contract.Publisher
+	queue() *queue.InputQueue
 	verify() *verifier
 }
 
@@ -47,7 +49,7 @@ func (s *Scheduler) finalize() *finalizer {
 // 停机分支）/ 进程停机（不落终态留给恢复循环）；其余走失败终态 + P1-2 排队重试裁决。
 func (f *finalizer) finalizeTaskError(ctx context.Context, db *gorm.DB, sess *model.Session, err error) (string, error) {
 	switch {
-	case context.Cause(ctx) == ErrSteered && len(f.queue().queuedInputs(ctx, sess.SessionID)) > 0:
+	case context.Cause(ctx) == ErrSteered && len(f.queue().QueuedInputs(ctx, sess.SessionID)) > 0:
 		// 接管：不落终态——写环节摘要后回 created，dispatcher 认领即以接管消息开新一轮
 		//（与自动续跑同一管线；迁移只由本协程执行，无双跑窗口）。detached ctx：编排
 		// ctx 已取消，GORM 会直接中止查询。迁移零行 = 他路已接手：不再写任何东西。
@@ -62,10 +64,10 @@ func (f *finalizer) finalizeTaskError(ctx context.Context, db *gorm.DB, sess *mo
 		dctx, dcancel := detachedCtx()
 		defer dcancel()
 		f.ctxpack().foldHistoryOnOverwrite(db, sess) // 失败说明覆写 FinalReport 前折叠旧结论
-		_ = repo.SetSessionFinal(dctx, db, sess.SessionID, "## 会话被接管后中断\n\n接管消息已在本轮消费，但编排随后中断（无排队条目续跑）。可注入新输入重新触发。"+f.queue().interruptedStepsNote(dctx, db, sess.SessionID, false), nil)
+		_ = repo.SetSessionFinal(dctx, db, sess.SessionID, "## 会话被接管后中断\n\n接管消息已在本轮消费，但编排随后中断（无排队条目续跑）。可注入新输入重新触发。"+f.queue().InterruptedStepsNote(dctx, db, sess.SessionID, false), nil)
 		_, _ = repo.UpdateSessionStatus(dctx, db, sess.SessionID, model.SessionRunning, model.SessionFailed)
-		f.queue().abandonQueue(dctx, db, sess, repo.InputReasonSessionFailed)
-		f.publisher().pub(sess.SessionID, sess.CaseID, nil, eventbus.EventSessionFinished, "error",
+		f.queue().AbandonQueue(dctx, db, sess, repo.InputReasonSessionFailed)
+		f.Publisher().Pub(sess.SessionID, sess.CaseID, nil, eventbus.EventSessionFinished, "error",
 			map[string]any{"error": err.Error(), "steered": true})
 		return model.SessionFailed, err
 	case context.Cause(ctx) == ErrUserCancelled:
@@ -91,24 +93,24 @@ func (f *finalizer) finalizeTaskError(ctx context.Context, db *gorm.DB, sess *mo
 	// P1-2 失败路径排队语义收口：RetryQueuedOnFailure 开启且预算未尽时自动以排队
 	// 输入重开一轮；缺省关=保守取向，排队明示结算（queue_abandoned 事件）不悬挂。
 	if f.d().RetryQueuedOnFailure {
-		if rows := f.queue().queuedInputs(ctx, sess.SessionID); len(rows) > 0 {
-			if reason, okB := f.queue().budgetState(sess); okB {
+		if rows := f.queue().QueuedInputs(ctx, sess.SessionID); len(rows) > 0 {
+			if reason, okB := f.queue().BudgetState(sess); okB {
 				if ok2, _ := repo.UpdateSessionStatus(ctx, db, sess.SessionID, model.SessionRunning, model.SessionCreated); ok2 {
 					_ = repo.AddSessionAutoContinues(ctx, db, sess.SessionID, 1)
-					f.publisher().pub(sess.SessionID, sess.CaseID, nil, eventbus.EventSessionFinished, "warn",
+					f.Publisher().Pub(sess.SessionID, sess.CaseID, nil, eventbus.EventSessionFinished, "warn",
 						map[string]any{"status": model.SessionFailed, "continued": true, "after_failure": true,
 							"continuation_round": sess.AutoContinues + 1, "max_auto_continues": f.d().MaxAutoContinues})
 					return model.SessionCreated, err
 				}
 			} else {
 				_, _ = repo.UpdateSessionStatus(ctx, db, sess.SessionID, model.SessionRunning, model.SessionFailed)
-				return f.queue().finalizeBudgetExhausted(ctx, db, sess, nil, reason)
+				return f.queue().FinalizeBudgetExhausted(ctx, db, sess, nil, reason)
 			}
 		}
 	}
 	_, _ = repo.UpdateSessionStatus(ctx, db, sess.SessionID, model.SessionRunning, model.SessionFailed)
-	f.queue().abandonQueue(ctx, db, sess, repo.InputReasonSessionFailed)
-	f.publisher().pub(sess.SessionID, sess.CaseID, nil, eventbus.EventSessionFinished, "error", map[string]any{"error": err.Error()})
+	f.queue().AbandonQueue(ctx, db, sess, repo.InputReasonSessionFailed)
+	f.Publisher().Pub(sess.SessionID, sess.CaseID, nil, eventbus.EventSessionFinished, "error", map[string]any{"error": err.Error()})
 	return model.SessionFailed, err
 }
 
@@ -136,7 +138,7 @@ func (f *finalizer) finalizeTaskSuccess(ctx context.Context, db *gorm.DB, sess *
 	// 接管消息才是下一轮主语（环节摘要作本轮报告、事件 cancelled+steered+continued），
 	// 不得走下方排队续跑分支。队列已空 = 条目已被本轮消费（消息已处理），按常规成功
 	// 收尾——不再回 created 开空轮。队列读走 dctx（编排 ctx 已取消时读库会失败误判空）。
-	if context.Cause(ctx) == ErrSteered && len(f.queue().queuedInputs(dctx, sess.SessionID)) > 0 {
+	if context.Cause(ctx) == ErrSteered && len(f.queue().QueuedInputs(dctx, sess.SessionID)) > 0 {
 		f.ctxpack().foldHistoryOnOverwrite(db, sess) // 接管摘要覆写 FinalReport 前折叠旧结论
 		return f.finalizeSteered(dctx, db, sess)
 	}
@@ -157,17 +159,17 @@ func (f *finalizer) finalizeTaskSuccess(ctx context.Context, db *gorm.DB, sess *
 	// 坏场景无限重跑）。接管注入若恰在本读取之前落地（接管不迁移状态，只入队 + 取消
 	// 编排 ctx），同样在此命中——自然降级为「排队续跑」，与 InjectInput degraded 语义一致。
 	// 续跑受 P1-4 预算闸约束：达限/禁用改落 needs_review 收敛并明示结算排队。
-	if rows := f.queue().queuedInputs(dctx, sess.SessionID); len(rows) > 0 {
-		if reason, ok := f.queue().budgetState(sess); ok {
+	if rows := f.queue().QueuedInputs(dctx, sess.SessionID); len(rows) > 0 {
+		if reason, ok := f.queue().BudgetState(sess); ok {
 			if ok2, _ := repo.UpdateSessionStatus(dctx, db, sess.SessionID, model.SessionRunning, model.SessionCreated); ok2 {
 				_ = repo.AddSessionAutoContinues(dctx, db, sess.SessionID, 1)
-				f.publisher().pub(sess.SessionID, sess.CaseID, nil, eventbus.EventSessionFinished, "info",
+				f.Publisher().Pub(sess.SessionID, sess.CaseID, nil, eventbus.EventSessionFinished, "info",
 					map[string]any{"status": model.SessionSucceeded, "continued": true,
 						"continuation_round": sess.AutoContinues + 1, "max_auto_continues": f.d().MaxAutoContinues})
 				return model.SessionCreated, nil
 			}
 		} else {
-			return f.queue().finalizeBudgetExhausted(dctx, db, sess, final, reason)
+			return f.queue().FinalizeBudgetExhausted(dctx, db, sess, final, reason)
 		}
 	}
 	// P3-1 目标驻留：队列空且会话绑定 active 目标 → judge 完成验证器裁决，未达成且预算
@@ -177,7 +179,7 @@ func (f *finalizer) finalizeTaskSuccess(ctx context.Context, db *gorm.DB, sess *
 	}
 	// queuedInput 未命中但接管信号恰在读取之后落地：终态写前复查一次（仍有 admitted
 	// 条目才接管收尾），接管收尾优先于成功收尾。
-	if context.Cause(ctx) == ErrSteered && len(f.queue().queuedInputs(dctx, sess.SessionID)) > 0 {
+	if context.Cause(ctx) == ErrSteered && len(f.queue().QueuedInputs(dctx, sess.SessionID)) > 0 {
 		return f.finalizeSteered(dctx, db, sess)
 	}
 	// 用户取消若发生在最后一个 LLM/工具调用之后：流程会"成功"返回（如降级占位报告）——
@@ -198,7 +200,7 @@ func (f *finalizer) finalizeTaskSuccess(ctx context.Context, db *gorm.DB, sess *
 		// 0 行：收尾窗口内状态被他路收敛（用户取消 API 先行迁移 / cluster 他副本认领）——
 		// 按库内现终态补发事件，不谎报 succeeded。
 		if got, gerr := repo.GetSession(dctx, db, sess.SessionID); gerr == nil {
-			f.publisher().pub(sess.SessionID, sess.CaseID, nil, eventbus.EventSessionFinished, "warn",
+			f.Publisher().Pub(sess.SessionID, sess.CaseID, nil, eventbus.EventSessionFinished, "warn",
 				map[string]any{"status": got.Status, "raced": true})
 			return got.Status, nil
 		}
@@ -207,15 +209,15 @@ func (f *finalizer) finalizeTaskSuccess(ctx context.Context, db *gorm.DB, sess *
 	// succeeded 已落库，接管信号仍可能恰在终态写与本检查之间落地：仍有 admitted 条目
 	// 才迁移回 created 续跑（避免「成功 + 待消费注入」僵尸）；队列空 = 接管条目已被
 	// 本轮消费，保持 succeeded 不开空轮。
-	if context.Cause(ctx) == ErrSteered && len(f.queue().queuedInputs(dctx, sess.SessionID)) > 0 {
+	if context.Cause(ctx) == ErrSteered && len(f.queue().QueuedInputs(dctx, sess.SessionID)) > 0 {
 		if ok, _ := repo.UpdateSessionStatus(dctx, db, sess.SessionID, model.SessionSucceeded, model.SessionCreated); ok {
-			f.publisher().pub(sess.SessionID, sess.CaseID, nil, eventbus.EventSessionFinished, "info",
+			f.Publisher().Pub(sess.SessionID, sess.CaseID, nil, eventbus.EventSessionFinished, "info",
 				map[string]any{"status": model.SessionCancelled, "steered": true, "continued": true})
 			return model.SessionCreated, nil
 		}
 	}
 	finished := f.needsReviewOutcome(dctx, db, sess.SessionID, final)
-	f.publisher().pub(sess.SessionID, sess.CaseID, nil, eventbus.EventSessionFinished, "info", finished)
+	f.Publisher().Pub(sess.SessionID, sess.CaseID, nil, eventbus.EventSessionFinished, "info", finished)
 	return model.SessionSucceeded, nil
 }
 
@@ -228,7 +230,7 @@ func (f *finalizer) pubReportSuperseded(sess *model.Session, prevReport, nextMD 
 	if prev == "" || prev == strings.TrimSpace(nextMD) {
 		return
 	}
-	f.publisher().pub(sess.SessionID, sess.CaseID, nil, eventbus.EventReportSuperseded, "info", map[string]any{
+	f.Publisher().Pub(sess.SessionID, sess.CaseID, nil, eventbus.EventReportSuperseded, "info", map[string]any{
 		"previous_head": textutil.TruncEllipsis(prev, 160),
 		"next_head":     textutil.TruncEllipsis(strings.TrimSpace(nextMD), 160),
 	})
@@ -283,7 +285,7 @@ func (f *finalizer) finalizeCancelled(db *gorm.DB, sess *model.Session, extra ma
 	// 取消说明追加不覆写（批次二百追加三）：多轮会话此前轮的有效报告保留在报告卡。
 	stub := "## 会话已取消\n\n用户在编排过程中取消了会话。可注入新输入重新触发。"
 	_ = repo.SetSessionFinal(dctx, db, sess.SessionID,
-		f.keepOrAppendFinal(dctx, db, sess.SessionID, stub)+f.queue().interruptedStepsNote(dctx, db, sess.SessionID, false), nil)
+		f.keepOrAppendFinal(dctx, db, sess.SessionID, stub)+f.queue().InterruptedStepsNote(dctx, db, sess.SessionID, false), nil)
 	// 取消即排队作废（文本仍在 user_input 事件流，下一轮历史上下文不丢）；逐条结算让
 	// 队列管理面/气泡状态可溯源（P1-1）。
 	_, _ = repo.SettleSessionInputs(dctx, db, sess.SessionID, repo.InputCancelled, repo.InputReasonCancelledByUser)
@@ -295,7 +297,7 @@ func (f *finalizer) finalizeCancelled(db *gorm.DB, sess *model.Session, extra ma
 	for k, v := range extra {
 		payload[k] = v
 	}
-	f.publisher().pub(sess.SessionID, sess.CaseID, nil, eventbus.EventSessionFinished, "warn", payload)
+	f.Publisher().Pub(sess.SessionID, sess.CaseID, nil, eventbus.EventSessionFinished, "warn", payload)
 }
 
 // finalizeSteered 接管收尾：流程产出作废为环节摘要（接管消息才是下一轮主语），迁移回
@@ -304,9 +306,9 @@ func (f *finalizer) finalizeSteered(ctx context.Context, db *gorm.DB, sess *mode
 	// P1-3：接管摘要附被中断环节清单——接管消息开新轮时，上一轮结论槽（即本报告）
 	// 让 LLM 知道哪些环节半途而废。
 	_ = repo.SetSessionFinal(ctx, db, sess.SessionID,
-		steeredReport(ctx, db, sess.SessionID)+f.queue().interruptedStepsNote(ctx, db, sess.SessionID, false), nil)
+		steeredReport(ctx, db, sess.SessionID)+f.queue().InterruptedStepsNote(ctx, db, sess.SessionID, false), nil)
 	if ok, _ := repo.UpdateSessionStatus(ctx, db, sess.SessionID, model.SessionRunning, model.SessionCreated); ok {
-		f.publisher().pub(sess.SessionID, sess.CaseID, nil, eventbus.EventSessionFinished, "info",
+		f.Publisher().Pub(sess.SessionID, sess.CaseID, nil, eventbus.EventSessionFinished, "info",
 			map[string]any{"status": model.SessionCancelled, "steered": true, "continued": true})
 		return model.SessionCreated, nil
 	}
@@ -327,7 +329,7 @@ func (f *finalizer) finalizeTimedOut(ctx context.Context, db *gorm.DB, sess *mod
 		// 无降级产物：超时说明追加不覆写（批次二百追加三，同取消说明语义）。
 		report = f.keepOrAppendFinal(ctx, db, sess.SessionID, report)
 	}
-	report += f.queue().interruptedStepsNote(ctx, db, sess.SessionID, false)
+	report += f.queue().InterruptedStepsNote(ctx, db, sess.SessionID, false)
 	_ = repo.SetSessionFinal(ctx, db, sess.SessionID, report, nil)
 	// 迁移起点双状态：超时可能打在编排段（running），也可能打在等待审批段
 	//（waiting_approval——session_timeout 误配为小于审批 TTL 时）；后者不迁移会搁浅到
@@ -342,15 +344,15 @@ func (f *finalizer) finalizeTimedOut(ctx context.Context, db *gorm.DB, sess *mod
 	}
 	if !ok {
 		if got, gerr := repo.GetSession(ctx, db, sess.SessionID); gerr == nil {
-			f.publisher().pub(sess.SessionID, sess.CaseID, nil, eventbus.EventSessionFinished, "warn",
+			f.Publisher().Pub(sess.SessionID, sess.CaseID, nil, eventbus.EventSessionFinished, "warn",
 				map[string]any{"status": got.Status, "raced": true})
 			return got.Status, nil
 		}
 		return "", fmt.Errorf("超时收尾窗口内会话状态已被他路收敛且回读失败: %s", sess.SessionID)
 	}
 	// 超时即排队明示结算（P1-1/P1-2 同语义：不悬挂）。
-	f.queue().abandonQueue(ctx, db, sess, repo.InputReasonSessionFailed)
-	f.publisher().pub(sess.SessionID, sess.CaseID, nil, eventbus.EventSessionFinished, "warn",
+	f.queue().AbandonQueue(ctx, db, sess, repo.InputReasonSessionFailed)
+	f.Publisher().Pub(sess.SessionID, sess.CaseID, nil, eventbus.EventSessionFinished, "warn",
 		map[string]any{"status": model.SessionTimedOut, "error": ErrSessionDeadline.Error()})
 	return model.SessionTimedOut, nil
 }

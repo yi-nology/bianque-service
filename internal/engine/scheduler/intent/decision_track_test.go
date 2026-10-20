@@ -1,6 +1,6 @@
 // 轨道标记测试（批次一百九十六 R3 主件）：无确定性承接落点（generalist/self/websearch/空）
 // =general；其余（领域专家/链/引擎编排面）=deterministic。
-package scheduler
+package intent
 
 import "testing"
 

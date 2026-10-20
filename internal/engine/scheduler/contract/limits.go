@@ -1,4 +1,25 @@
-package scheduler
+package contract
+
+import "github.com/yi-nology/agent-harness/statemachine"
+
+// 环节状态无类型别名（单一事实源 engine/statemachine.StepStatus；批次二十八把
+// 裸字面量收敛于此，statemachine import 无需铺开到每个文件）。
+//
+// 词表进契约包的理由：环节状态被编排、队列、恢复、收尾四个簇共同读写——
+// 放任何一簇都会让另外三个反向依赖它。
+const (
+	StepCreated         = statemachine.StatusCreated
+	StepRunning         = statemachine.StatusRunning
+	StepWaitingApproval = statemachine.StatusWaitingApproval
+	StepApproved        = statemachine.StatusApproved
+	StepRejected        = statemachine.StatusRejected
+	StepExpired         = statemachine.StatusExpired
+	StepSucceeded       = statemachine.StatusSucceeded
+	StepFailed          = statemachine.StatusFailed
+	StepInterrupted     = statemachine.StatusInterrupted
+	StepSkipped         = statemachine.StatusSkipped
+	StepCancelled       = statemachine.StatusCancelled
+)
 
 // 截断链单源（spec 2026-09-21-conversation-uplift P3-3）：此前八处截断阈值散落在
 // scheduler.go/dialogue.go/steer.go/steps.go 各文件字面量，同一思考链在不同视图被不同

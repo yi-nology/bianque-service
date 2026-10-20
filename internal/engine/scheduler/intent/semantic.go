@@ -3,11 +3,11 @@
 // 不再依赖手补词表（历史事故的最大来源：负载曲线/捞 pod 日志/k8s集群诊断 全是词面覆盖
 // 不足的实弹），且命中时省一次 LLM 分类调用。
 //
-// 层序：P0 红线守门之后、LLM 语义面之前（classifyTail 尾段头部）。被禁专家（插拔）在
+// 层序：P0 红线守门之后、LLM 语义面之前（ClassifyTail 尾段头部）。被禁专家（插拔）在
 // 命中判定时过滤——语义面构建时不过闸，SwapPlug 无需重建向量面（en() 每次判定即时生效）。
 // embedding 端点复用 rag.embedding 配置；未装配/构建失败/单次向量化失败一律静默旁路，
 // 确定性链路照常兜底——语义层是加速与覆盖增益件，不是正确性依赖件。
-package scheduler
+package intent
 
 import (
 	"context"
@@ -55,7 +55,7 @@ type semScore struct {
 	score    float64
 }
 
-// semanticRoute 语义层判定（classifyTail 头部调用）。hit=true 时 dec 为最终决策；
+// semanticRoute 语义层判定（ClassifyTail 头部调用）。hit=true 时 dec 为最终决策；
 // 未装配/未过线/失败/显式域词让位返回 false 落后续层。各结局全量留痕（layer=semantic），
 // 观测计数 hit/miss/error/yield 四态——持续性 error 即 embedding 端点异常的告警面。
 func (r *IntentRouter) semanticRoute(ctx context.Context, lower string, en func(string) bool,
@@ -204,16 +204,6 @@ func (r *IntentRouter) SetSemanticFace(embedder rag.Embedder, minScore float64, 
 		entries[i].vec = vecs[i]
 	}
 	r.semFace.Store(&semanticFace{embedder: embedder, entries: entries, minScore: minScore, queryInstr: queryInstr})
-	return nil
-}
-
-// ApplySemanticFace 治理覆盖热应用缝（批次二百；settings 侧经稳定的 *Scheduler 实例
-// 调用——reload 换 Deps 不换实例，d() 即当前路由器，换装后重放不会落到旧路由器）。
-// nil embedder=卸载语义面（旁路）。
-func (a *adjudicator) applySemanticFace(embedder rag.Embedder, minScore float64, queryInstr string) error {
-	if r := a.d().Intent; r != nil {
-		return r.SetSemanticFace(embedder, minScore, queryInstr)
-	}
 	return nil
 }
 

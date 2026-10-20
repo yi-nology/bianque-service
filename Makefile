@@ -18,7 +18,7 @@ BQ_TOOLS_BIN ?= $(CURDIR)/tools/dist/bianque-tools
 # cover-gate 覆盖率阈值（internal/ 业务代码；生成层 biz/ 与 main.go 装配不计）。
 COV_MIN  := 58
 
-.PHONY: run build build-console console-build idl-gen ts-gen vet fmt-check lint test race cover cover-gate pack-lint doctor tools-dist web-test e2e eval-golden release-standalone architecture-check probe-check alert-metrics-check clean
+.PHONY: run build build-console console-build idl-gen ts-gen vet fmt-check lint test race cover cover-gate pack-lint doctor tools-dist web-test e2e eval-golden release-standalone architecture-check probe-check alert-metrics-check scheduler-pkg-check clean
 
 run: ## 本地启动（standalone，默认 -env local；工具面缺 tools/dist 产物时告警降级，make tools-dist 构建）
 	$(EXPORT) BQ_TOOLS_BIN='$(BQ_TOOLS_BIN)' go run . -env $(ENV)
@@ -49,6 +49,9 @@ probe-check: ## 探针语义一致性门禁（自动重启/流量准入探针不
 
 alert-metrics-check: ## 告警指标名一致性门禁（告警规则引用的指标必须在 internal/metrics 真有定义）
 	@$(EXPORT) bash scripts/check-alert-metrics.sh
+
+scheduler-pkg-check: ## 调度器簇包边界门禁（簇子包不得 import 根包；契约包必须 leaf）
+	@$(EXPORT) bash scripts/check-scheduler-pkg-boundary.sh
 
 verify: fmt-check vet lint architecture-check web-test ## 提交前门禁聚合（对标 ZCode verify:pre-push：本地与 CI 同一条命令）
 
@@ -117,7 +120,7 @@ doctor: ## 平台自检（一条命令看全貌：工具面二进制/领域包/�
 
 
 
-check: fmt-check vet lint race cover-gate pack-lint tools-test probe-check alert-metrics-check ## 完成度门禁聚合（DONE_CHECKLIST §2）
+check: fmt-check vet lint race cover-gate pack-lint tools-test probe-check alert-metrics-check scheduler-pkg-check ## 完成度门禁聚合（DONE_CHECKLIST §2）
 
 
 web-test: ## 前端单测（vitest；pnpm 生态；限 worker——全量并发有负载假红形态，批一百四十四/一百六十九在案；testTimeout=15s 裕度在 vite.config test 段〔批二百四十八：CLI 传参不达 vitest，失败清单逐轮漂移+隔离全绿=时序假红〕）

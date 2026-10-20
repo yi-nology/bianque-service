@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
+	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/queue"
 	"runtime/debug"
 	"sync"
 	"time"
@@ -36,8 +38,8 @@ type recoveryCore interface {
 	instanceID() string
 	logf(format string, args ...any)
 	plan() *planner
-	publisher() *publisher
-	queue() *inputQueue
+	Publisher() contract.Publisher
+	queue() *queue.InputQueue
 	verify() *verifier
 }
 
@@ -75,9 +77,9 @@ func (r *recovery) recoverPanic(ctx context.Context, sess *model.Session) {
 	_, _ = repo.UpdateSessionStatus(dctx, r.c.d().DB, sess.SessionID, "", model.SessionFailed)
 	// 轮括号收口（批次二百八十四）：panic 出口的 turn_ended 由本路径关闭（HandleTask 的
 	// defer 对 ("", nil) 返回静默，避免与本处双写）。
-	r.c.publisher().pub(sess.SessionID, sess.CaseID, nil, eventbus.EventTurnEnded, "error",
+	r.c.Publisher().Pub(sess.SessionID, sess.CaseID, nil, eventbus.EventTurnEnded, "error",
 		map[string]any{"status": model.SessionFailed, "closed_by": "panic", "error": perr.Error()})
-	r.c.publisher().pub(sess.SessionID, sess.CaseID, nil, eventbus.EventSessionFinished, "error", map[string]any{"error": perr.Error()})
+	r.c.Publisher().Pub(sess.SessionID, sess.CaseID, nil, eventbus.EventSessionFinished, "error", map[string]any{"error": perr.Error()})
 }
 
 // Cancel 协作式取消运行中的会话：以 ErrUserCancelled 原因触发编排 ctx 中止
@@ -311,7 +313,7 @@ func (r *recovery) recoverBootOrphans(ctx context.Context) error {
 func (r *recovery) reclaimInterrupted(ctx context.Context, sess *model.Session, cause, by string) bool {
 	ok, err := repo.FinalizeSession(ctx, r.c.d().DB, sess.SessionID, model.SessionRunning, model.SessionFailed,
 		"## 会话失败\n\n"+cause+"，按 deny by default 收敛为失败。请重新发起或注入新输入续跑。"+
-			r.c.queue().interruptedStepsNote(ctx, r.c.d().DB, sess.SessionID, true), nil)
+			r.c.queue().InterruptedStepsNote(ctx, r.c.d().DB, sess.SessionID, true), nil)
 	if err != nil || !ok { // 他方已处理
 		return false
 	}
@@ -319,9 +321,9 @@ func (r *recovery) reclaimInterrupted(ctx context.Context, sess *model.Session, 
 	// 时明示结算 admitted 残留——文本仍在 user_input 事件流，重新发起时历史不丢。
 	_, _ = repo.SettleSessionInputs(ctx, r.c.d().DB, sess.SessionID, repo.InputDiscarded, repo.InputReasonSessionResumed)
 	r.settleOrphanRunningSteps(ctx, sess)
-	r.c.publisher().pub(sess.SessionID, sess.CaseID, nil, eventbus.EventTurnEnded, "error",
+	r.c.Publisher().Pub(sess.SessionID, sess.CaseID, nil, eventbus.EventTurnEnded, "error",
 		map[string]any{"status": model.SessionFailed, "closed_by": by})
-	r.c.publisher().pub(sess.SessionID, sess.CaseID, nil, eventbus.EventSessionFinished, "error",
+	r.c.Publisher().Pub(sess.SessionID, sess.CaseID, nil, eventbus.EventSessionFinished, "error",
 		map[string]any{"error": "编排中断恢复：会话按失败收敛（by=" + by + "）"})
 	return true
 }
@@ -340,8 +342,8 @@ func (r *recovery) resumeApproved(ctx context.Context, db *gorm.DB, sess *model.
 	defer r.trackCancel(sess.SessionID, cancel)()
 	// 审批环节行补账（审计连续）：环节迁移 + 补发 decided 事件。
 	_, _ = repo.TransitionStep(ctx, db, a.StepID, stepWaitingApproval, stepApproved)
-	r.c.publisher().stepFinished(sess.SessionID, sess.CaseID, a.StepID, agents.ChangeControlSlug, stepApproved)
-	r.c.publisher().pub(sess.SessionID, sess.CaseID, &a.StepID, eventbus.EventApprovalDecided, "info",
+	r.c.Publisher().StepFinished(sess.SessionID, sess.CaseID, a.StepID, agents.ChangeControlSlug, stepApproved)
+	r.c.Publisher().Pub(sess.SessionID, sess.CaseID, &a.StepID, eventbus.EventApprovalDecided, "info",
 		map[string]any{"approval_id": a.ApprovalID, "status": model.ApprovalApproved, "by": "recovery"})
 
 	var plan protocol.Report
@@ -406,9 +408,9 @@ func (r *recovery) finishRecoveredSession(db *gorm.DB, sess *model.Session, fina
 		r.c.logf("恢复收尾终态落库失败 session=%s: %v", sess.SessionID, ferr)
 	}
 	// 轮括号收口（批次二百八十四）：恢复重入的成功收尾同样关闭原 HandleTask 认领的开放轮。
-	r.c.publisher().pub(sess.SessionID, sess.CaseID, nil, eventbus.EventTurnEnded, "info",
+	r.c.Publisher().Pub(sess.SessionID, sess.CaseID, nil, eventbus.EventTurnEnded, "info",
 		map[string]any{"status": model.SessionSucceeded, "closed_by": "recovery"})
-	r.c.publisher().pub(sess.SessionID, sess.CaseID, nil, eventbus.EventSessionFinished, "info", map[string]any{"status": model.SessionSucceeded})
+	r.c.Publisher().Pub(sess.SessionID, sess.CaseID, nil, eventbus.EventSessionFinished, "info", map[string]any{"status": model.SessionSucceeded})
 }
 
 // finishSessionFailed 恢复路径的失败收敛（与 HandleTask 错误尾段同语义；报告+状态单事务）。
@@ -418,9 +420,9 @@ func (r *recovery) finishSessionFailed(ctx context.Context, sess *model.Session,
 	_, _ = repo.FinalizeSession(ctx, r.c.d().DB, sess.SessionID, model.SessionRunning, model.SessionFailed, "## 会话失败\n\n"+err.Error(), nil)
 	r.settleOrphanRunningSteps(ctx, sess)
 	// 轮括号收口（批次二百八十四）：审批恢复路径的失败收敛同样关闭开放轮。
-	r.c.publisher().pub(sess.SessionID, sess.CaseID, nil, eventbus.EventTurnEnded, "error",
+	r.c.Publisher().Pub(sess.SessionID, sess.CaseID, nil, eventbus.EventTurnEnded, "error",
 		map[string]any{"status": model.SessionFailed, "closed_by": "recovery", "error": err.Error()})
-	r.c.publisher().pub(sess.SessionID, sess.CaseID, nil, eventbus.EventSessionFinished, "error", map[string]any{"error": err.Error()})
+	r.c.Publisher().Pub(sess.SessionID, sess.CaseID, nil, eventbus.EventSessionFinished, "error", map[string]any{"error": err.Error()})
 }
 
 // settleOrphanRunningSteps 会话收敛后把仍处 running 的环节行批量收 failed

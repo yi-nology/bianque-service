@@ -3,7 +3,7 @@
 // 零 LLM。实弹 sess-1010-akyekwwv：一句「你好啊」七层决策树全落空掉进 P5 自答，用户收到
 // 配置键（websearch.base_url/SearXNG）与「P5 自答：引导话术」等内部行话的机械报告，会话还
 // 挂「目标待确认」向道好的人索要主机。判定槽位同 metaQuestionDecision（pre-mode 第三面，
-// 判定次序即正确性）：explore/quick/deep 的模式短路对输入零判定，插进 classifyAll 任何一层
+// 判定次序即正确性）：explore/quick/deep 的模式短路对输入零判定，插进 intent.ClassifyAll 任何一层
 // 都够不着模式短路——寒暄会被巡检语义碾过（元问题实弹 sess-1008-3gfvw7ed 同根源）。
 package scheduler
 

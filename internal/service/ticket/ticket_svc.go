@@ -105,7 +105,7 @@ func (s *TicketSvc) postJira(ctx context.Context, t TicketTarget, p TicketPayloa
 	if strings.TrimSpace(t.BaseURL) == "" || strings.TrimSpace(t.Cred) == "" || strings.TrimSpace(t.IssueKey) == "" {
 		return "", ekiterrors.NewBadRequestError("jira 回写需 base_url/credential/issue_key 三项")
 	}
-	if err := netguard.CheckURL(t.BaseURL, true, t.AllowLoopback); err != nil {
+	if err := netguard.CheckURLWith(t.BaseURL, netguard.Allow{Private: true, Loopback: t.AllowLoopback}); err != nil {
 		return "", ekiterrors.NewBadRequestError("base_url 被出站守卫拒绝: " + err.Error())
 	}
 	body, err := json.Marshal(map[string]string{"body": commentBody(p)})
@@ -149,7 +149,7 @@ func (s *TicketSvc) postPagerDuty(ctx context.Context, t TicketTarget, p TicketP
 	if err != nil {
 		return "", err
 	}
-	if err := netguard.CheckURL(pdURL, true, t.AllowLoopback); err != nil {
+	if err := netguard.CheckURLWith(pdURL, netguard.Allow{Private: true, Loopback: t.AllowLoopback}); err != nil {
 		return "", ekiterrors.NewBadRequestError("pagerduty 端点被出站守卫拒绝: " + err.Error())
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, pdURL, bytes.NewReader(body))
@@ -195,7 +195,7 @@ func (s *TicketSvc) CreateJiraIssue(ctx context.Context, t TicketTarget, project
 		strings.TrimSpace(project) == "" || strings.TrimSpace(issuetype) == "" || strings.TrimSpace(summary) == "" {
 		return "", ekiterrors.NewBadRequestError("jira 创建需 base_url/credential/project/issuetype/summary")
 	}
-	if err := netguard.CheckURL(t.BaseURL, true, t.AllowLoopback); err != nil {
+	if err := netguard.CheckURLWith(t.BaseURL, netguard.Allow{Private: true, Loopback: t.AllowLoopback}); err != nil {
 		return "", ekiterrors.NewBadRequestError("base_url 被出站守卫拒绝: " + err.Error())
 	}
 	desc := textutil.TruncEllipsis(common.PiiRedact(pii.SurfaceOutput, logredact.Redact(description)), 4000)
@@ -241,7 +241,7 @@ func (s *TicketSvc) TransitionJiraIssue(ctx context.Context, t TicketTarget, iss
 		strings.TrimSpace(transitionID) == "" {
 		return ekiterrors.NewBadRequestError("jira 流转需 base_url/credential/issue_key/transition_id")
 	}
-	if err := netguard.CheckURL(t.BaseURL, true, t.AllowLoopback); err != nil {
+	if err := netguard.CheckURLWith(t.BaseURL, netguard.Allow{Private: true, Loopback: t.AllowLoopback}); err != nil {
 		return ekiterrors.NewBadRequestError("base_url 被出站守卫拒绝: " + err.Error())
 	}
 	body, err := json.Marshal(map[string]any{"transition": map[string]string{"id": transitionID}})
@@ -272,7 +272,7 @@ func (s *TicketSvc) SearchJiraIssues(ctx context.Context, t TicketTarget, jql st
 	if strings.TrimSpace(t.BaseURL) == "" || strings.TrimSpace(t.Cred) == "" || strings.TrimSpace(jql) == "" {
 		return nil, ekiterrors.NewBadRequestError("jira 搜索需 base_url/credential/jql")
 	}
-	if err := netguard.CheckURL(t.BaseURL, true, t.AllowLoopback); err != nil {
+	if err := netguard.CheckURLWith(t.BaseURL, netguard.Allow{Private: true, Loopback: t.AllowLoopback}); err != nil {
 		return nil, ekiterrors.NewBadRequestError("base_url 被出站守卫拒绝: " + err.Error())
 	}
 	if maxResults <= 0 || maxResults > 100 {

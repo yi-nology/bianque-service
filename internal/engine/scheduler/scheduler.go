@@ -1,6 +1,10 @@
 package scheduler
 
 import (
+	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/pressure"
+	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/publish"
+	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/queue"
+	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/target"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -22,13 +26,13 @@ type Scheduler struct {
 	flOnce sync.Once // flowEngine 惰性建
 	fl     *flowEngine
 	pbOnce sync.Once // publisher 惰性建
-	pb     *publisher
+	pb     *publish.Publisher
 	tgOnce sync.Once // targetResolver 惰性建
-	tg     *targetResolver
+	tg     *target.TargetResolver
 	rcOnce sync.Once // recovery 惰性建（持取消注册表 + 启动锚点）
 	rc     *recovery
 	pmOnce sync.Once // pressureMonitor 惰性建
-	pm     *pressureMonitor
+	pm     *pressure.PressureMonitor
 	gsOnce sync.Once // generalist 惰性建
 	gs     *generalist
 	fnOnce sync.Once // finalizer 惰性建
@@ -46,7 +50,7 @@ type Scheduler struct {
 	dpOnce sync.Once // dispatcher 惰性建（持能力画像缓存）
 	dp     *dispatcher
 	qOnce  sync.Once // inputQueue 惰性建
-	q      *inputQueue
+	q      *queue.InputQueue
 
 	eventsDropped atomic.Int64 // 事件落库失败累计（审计+SSE 双丢，非零即 DB 面异常；指标面直读）
 }

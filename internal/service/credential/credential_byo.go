@@ -92,7 +92,7 @@ func (s *CredentialSvc) ResolveLLMCredential(ctx context.Context, credName, sess
 	if ferr != nil {
 		return LLMCredTarget{}, ferr
 	}
-	if gerr := netguard.CheckURL(spec.BaseURL, true, true); gerr != nil {
+	if gerr := netguard.CheckURLWith(spec.BaseURL, netguard.Allow{Private: true, Loopback: true}); gerr != nil {
 		return LLMCredTarget{}, fmt.Errorf("自带端点 %s 出站守卫拒绝: %w", credName, gerr)
 	}
 	return LLMCredTarget{Name: row.Name, Model: spec.Model, Key: llmCredCacheKey(row, spec), Spec: spec}, nil

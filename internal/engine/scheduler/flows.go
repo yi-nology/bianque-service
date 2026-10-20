@@ -45,7 +45,7 @@ func (e *flowEngine) faultChain(ctx context.Context, sess *model.Session, input 
 	if err != nil {
 		return nil, err
 	}
-	e.c.publisher().pub(sess.SessionID, sess.CaseID, &diagID, eventbus.EventStepStarted, "info", map[string]any{"agent": agents.HardRuleTarget})
+	e.c.Publisher().Pub(sess.SessionID, sess.CaseID, &diagID, eventbus.EventStepStarted, "info", map[string]any{"agent": agents.HardRuleTarget})
 
 	// 【专项诊断】前缀是 mock 分派嗅探标记（llm/mock.go），不得改动字面。
 	children, _ := e.filterDisabled([]fanoutChild{
@@ -173,7 +173,7 @@ func (e *flowEngine) patrolFlow(ctx context.Context, sess *model.Session, input 
 	for i, c := range children {
 		domainsRun[i] = c.slug
 	}
-	e.c.publisher().pub(sess.SessionID, sess.CaseID, &patrolID, eventbus.EventStepStarted, "info",
+	e.c.Publisher().Pub(sess.SessionID, sess.CaseID, &patrolID, eventbus.EventStepStarted, "info",
 		map[string]any{"agent": "workflow/system-patrol", "domains": domainsRun})
 	results := e.fanoutReports(ctx, sess, &patrolID, "workflow/system-patrol", children)
 
@@ -256,7 +256,7 @@ func (e *flowEngine) patrolAnalyzerFirst(ctx context.Context, sess *model.Sessio
 	for _, d := range domains {
 		modeDomains = append(modeDomains, d.slug)
 	}
-	e.c.publisher().pub(sess.SessionID, sess.CaseID, patrolID, eventbus.EventStepStarted, "info",
+	e.c.Publisher().Pub(sess.SessionID, sess.CaseID, patrolID, eventbus.EventStepStarted, "info",
 		map[string]any{"agent": "workflow/system-patrol", "domains": modeDomains,
 			"mode": "analyzer_first", "groups": groups})
 
@@ -329,7 +329,7 @@ func (e *flowEngine) healthcheckFlow(ctx context.Context, sess *model.Session, i
 	domains := e.basePatrolDomains()
 	// 未声明域如实计入 skipped，不回落 LLM 全量（与 patrolAnalyzerFirst 的整体回落是两种语义）。
 	groups, groupDomain, _, unmapped := e.collectAnalyzerGroups(domains, false)
-	e.c.publisher().pub(sess.SessionID, sess.CaseID, &topID, eventbus.EventStepStarted, "info",
+	e.c.Publisher().Pub(sess.SessionID, sess.CaseID, &topID, eventbus.EventStepStarted, "info",
 		map[string]any{"agent": "workflow/healthcheck", "groups": groups, "unmapped_domains": unmapped})
 
 	rep := &protocol.Report{AgentName: "workflow/healthcheck", Domain: "健康检查",
@@ -345,7 +345,7 @@ func (e *flowEngine) healthcheckFlow(ctx context.Context, sess *model.Session, i
 	findings, analyzersRun, _, err := e.runSysprobeAnalyzers(ctx, req, sess.Host, groups)
 	if err != nil {
 		_, _ = repo.TransitionStep(ctx, e.c.d().DB, topID, stepRunning, stepFailed)
-		e.c.publisher().stepFinished(sess.SessionID, sess.CaseID, topID, "workflow/healthcheck", stepFailed)
+		e.c.Publisher().StepFinished(sess.SessionID, sess.CaseID, topID, "workflow/healthcheck", stepFailed)
 		if pe, ok := err.(*analyzerParseError); ok {
 			return nil, fmt.Errorf("健康检查输出不可解析: %s", pe.detail)
 		}
@@ -395,7 +395,7 @@ func (e *flowEngine) runPackChain(ctx context.Context, sess *model.Session, inpu
 	if err != nil {
 		return nil, err
 	}
-	e.c.publisher().pub(sess.SessionID, sess.CaseID, &topID, eventbus.EventStepStarted, "info",
+	e.c.Publisher().Pub(sess.SessionID, sess.CaseID, &topID, eventbus.EventStepStarted, "info",
 		map[string]any{"agent": ch.Slug, "steps": agents.FlattenChainSteps(ch.Steps)})
 
 	st := &chainRunState{chainSlug: ch.Slug, input: input, seq: 1}

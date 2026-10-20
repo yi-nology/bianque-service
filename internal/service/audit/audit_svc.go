@@ -349,7 +349,7 @@ func (s *AuditSvc) sendWebhook(events []auditWireEvent) error {
 		return err
 	}
 	if !s.SkipOutboundGuard {
-		if err := netguard.CheckURL(s.fwd.WebhookURL, true, false); err != nil {
+		if err := netguard.CheckURLWith(s.fwd.WebhookURL, netguard.Allow{Private: true, Loopback: false}); err != nil {
 			return fmt.Errorf("出站守卫拒绝: %w", err)
 		}
 	}

@@ -112,7 +112,7 @@ modules:
     managed: true
   - id: search
     roots: [internal/search]
-    requires: [] # 检索面：纯 stdlib 叶子层
+    requires: [ext:github.com/oagentkit] # 检索面：叶子层（检索本体委派 oagentkit/tools/websearch；本仓只留热更与工具契约）
     owner: platform
     managed: true
   - id: im
@@ -125,6 +125,12 @@ modules:
     requires: [] # 审批令牌面：纯叶子层
     owner: platform
     managed: true
+  - id: leader
+    roots: [internal/leader]
+    requires: [repo] # 控制面 leader 门：只读实例心跳表（repo.ListInstanceBeats）做确定性选主；不写库、不加表
+    owner: platform
+    managed: true
+    notes: 多副本下只让 leader 跑全局控制面作业；选主口径=心跳新鲜者中 instance_id 字典序最小者（无协调、无新增状态面），心跳表读不到即失败开放（自任 leader）
   - id: engine
     roots: [internal/engine]
     requires: [model, agents, llm, repo, mcpclient, metrics, search, skills, ext:github.com/oagentkit, ext:github.com/oekit, ext:github.com/yi-nology/agent-harness]
@@ -168,7 +174,7 @@ modules:
     managed: true
   - id: obs
     roots: [internal/obs]
-    requires: [conf, ext:github.com/oagentkit] # 观测面
+    requires: [conf, ext:github.com/oagentkit, ext:github.com/oekit] # 观测面（gRPC 导出装配委派 oekit/tracing；http 形态本仓自留）
     owner: platform
     managed: true
   - id: cluster
@@ -213,7 +219,9 @@ modules:
     managed: true
   - id: deploy
     roots: [internal/deploy]
-    requires: [] # 发布面
+    # 发布面：探活的健康响应解析**直接用生产者的类型**（oekit/hertz health.CheckResult
+    # ——不本地再声明一份形状，判据面回到生产者）。
+    requires: [ext:github.com/oekit]
     owner: platform
     managed: true
   - id: license

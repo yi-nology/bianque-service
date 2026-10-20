@@ -3,6 +3,68 @@
 格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)；
 版本节奏随 Phase 里程碑（见 `docs/PHASE*_PLAN.md`），条目按日期倒序。
 
+## [Phase④] - 2026-10-20 · 批次三百六十 · 控制面 leader 门 + 配置面/文档面三件套 + 探针复用上游类型
+
+### Added
+- **`internal/leader` 控制面 leader 门**（多副本下只让 leader 跑**全局**控制面作业）：
+  审批到期清扫 / 事件保留清扫 / 审计外发与清扫 / 定期在线评测 / 知识归档兜底扫描。
+  - **选主口径（确定性 · 无协调 · 零新增状态面）**：候选集 = 心跳新鲜者
+    （`now - last_beat <= TTL`），leader = 候选集里 `instance_id` 字典序最小者。
+    全部副本独立算出同一个 leader → 不需要互斥锁、不需要新增表；复用既有的
+    `bq_instance_heartbeat`（实例存活租约）。
+  - **失败开放**：心跳表读不到 / 无存活候选 → 本副本自任 leader。理由：全局作业
+    幂等，多跑是浪费；控制面**静默停摆**不可恢复——宁可多跑，不可不跑。
+  - 新增 conf 面 `scheduler.control_plane_leader`（三态指针，nil=缺省开 /
+    false=存量语义全副本都跑）；架构 policy 登记 `leader` 模块。
+  - 文档 `docs/CONTROL_PLANE_LEADER.md`（含逐项分类与台账订正）。
+- **`etc/config-standalone-minimal.yaml`**：推荐起点（standalone + SQLite + 零外部
+  依赖，≈15 行）。附三条预期行为（无 LLM key → mock；无 MCP → 平台能起但诊断如实报
+  工具未配置）。
+- **`etc/README.md`**：14 份既有配置的用途索引（起步/本地开发/集群/e2e 沙盘四类）
+  + 写新配置的纪律。
+- **`docs/CONFIG_REFERENCE.md`**（自动生成）+ 生成器 `internal/tooling/configref`
+  （`bianque tool config-ref` / `--check`）。走 **AST** 而非反射——反射拿不到字段
+  注释，而说明是参考文档的主要价值。生成器独立算出的键数 = 209，与台账 §1.3 记的
+  数字互证吻合。
+- **`docs/README.md`**：按**角色**索引 50 篇文档（值班/部署/开发/产品/研究/台账）。
+- **`docs/ENGINEERING.md`**：给新来的人读的导览（系统是什么 / 一次请求的生命周期 /
+  代码地图 / 常见改动的钉子点 / 怎么跑怎么验 / 纪律速查 / 并行会话纪律）——
+  `AGENTS.md` 是 907 行的「教训现场」，缺的是 orientation。
+- **README 术语表（12 词）**：与控制台人话化词表同源。
+
+### Changed
+- **`parseHealth` 直接复用上游类型**：`internal/deploy/probe.go` 的本地
+  `healthCheck` 结构体 → 类型别名 `hertzhealth.CheckResult`
+  （`github.com/oekit/hertz/health`）。上一轮已把字段口径对齐上游，但仍本地再声明
+  一份形状——**生产者形状变了本地副本不会跟着变**，探针会按旧形状解析（字段错位是
+  静默的）。别名让「判据面回到生产者」在编译期成立。
+- **新增门禁：仓内发布的每份 `etc/config-*.yaml` 都必须能解析并通过校验**
+  （`internal/conf/etc_configs_test.go`）。此前**没有任何测试加载过 etc/ 配置**，
+  而顶层配置是严格模式（未知键拒载）——一份写错键的配置会让平台**直接起不来**，
+  且只在部署时才发现。实测 15 份配置全部通过。
+- **新增门禁：配置参考文档与结构体不得漂移**（`internal/tooling/configref` 的
+  **测试**，不是只放 Makefile 目标——Makefile 目标可以被人跳过，测试进
+  `make test`/`make race`，跑不掉）。
+- 订正两处**愿景当事实**的注释：`internal/conf` 里「cluster 模式：timertask Redis
+  后端 / **distlock**」——`distlock` **无任何实现**，是愿景不是现状（已删）。
+
+### Verification
+- `make check` 全绿（exit 0）；`internal/leader` 7 用例、`internal/tooling/configref`
+  3 用例、`internal/conf` 新增 1 组（15 份 etc 配置）全绿；
+- `make architecture-check` 通过（新增 `leader` 模块登记）；
+- `make config-ref-check` 通过。
+
+### Notes
+- **台账订正**：`docs/PRODUCT_EVOLUTION_20261020.md` §4.3 #13 的门控清单与代码事实
+  不符——`event-tail` **不该门控**（每副本的 SSE 补灌桥，门控会让非 leader 副本
+  收不到他副本事件），`knowledge-flywheel` **只门一半**（事件半边每副本、兜底扫描
+  全局）。详见台账 §8.13.1 与 `docs/CONTROL_PLANE_LEADER.md`。
+- **`go mod verify` 的「dir has been modified」结案为非篡改**（台账 §6 #8）：被报的
+  模块与官方 zip 逐文件比对，**多出 0 个 / 内容不同 0 个**；缺失的全是 Go 模块解压
+  会跳过的路径（隐藏目录下的文件 + `.gitmodules`）→ dirhash 必然不等。正确判据是
+  「源码文件逐字节 == 官方 zip」，不是 `go mod verify` 的退出码。本仓**未**把
+  `go mod verify` 设为门禁（否则恒红）——这是对的。
+
 ## [Phase④] - 2026-10-20 · 批次三百五十九 · 上游四家族版本升级 + 死代码清理 + 专家调度簇拆包
 
 ### Changed

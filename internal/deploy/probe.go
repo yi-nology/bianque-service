@@ -8,6 +8,8 @@ import (
 	"net/http"
 	"strings"
 	"time"
+
+	hertzhealth "github.com/oekit/hertz/health"
 )
 
 // ProbeTarget 一次探活的目标。
@@ -31,7 +33,15 @@ type ProbeResult struct {
 	// URL 目标地址。
 	URL string
 	// OK 是否通过。
+	//
+	// 语义：**未声明降级**才算通过。降级项 OK=false（否则报告会拿 ✅ 盖住
+	// 「degraded」字样——那是一句自相矛盾的输出）。
 	OK bool
+	// Degraded 是否为降级项。
+	//
+	// 降级 = HTTP 2xx 但**响应体自称 degraded**：服务可用，软依赖不可用。
+	// 这是生产者的第三种状态（不是 ok 也不是 error），消费方必须认。
+	Degraded bool
 	// Critical 是否为阻断项。
 	Critical bool
 	// Status HTTP 状态码（0=未拿到响应）。
@@ -51,10 +61,24 @@ type Report struct {
 }
 
 // Failed 列出失败的 critical 项。
+//
+// 降级项**不在此列**：降级不是「失败」，它是「可用但不完整」，
+// 单独由 Degraded 列出（两者混列会让运维分不清「彻底不通」与「部分不通」）。
 func (r *Report) Failed() []ProbeResult {
 	out := make([]ProbeResult, 0)
 	for _, res := range r.Results {
-		if !res.OK && res.Critical {
+		if !res.OK && !res.Degraded && res.Critical {
+			out = append(out, res)
+		}
+	}
+	return out
+}
+
+// Degraded 列出降级项（HTTP 2xx 但响应体自称 degraded）。
+func (r *Report) Degraded() []ProbeResult {
+	out := make([]ProbeResult, 0)
+	for _, res := range r.Results {
+		if res.Degraded {
 			out = append(out, res)
 		}
 	}
@@ -78,6 +102,9 @@ func (r *Report) Render() string {
 	for _, res := range r.Results {
 		mark := "✅"
 		switch {
+		case res.Degraded:
+			// 降级不是通过：标 ✅ 会让「status=degraded」这句自相矛盾。
+			mark = "⚠️"
 		case res.OK:
 		case res.Critical:
 			mark = "❌"
@@ -158,52 +185,127 @@ func probeOne(ctx context.Context, client *http.Client, t ProbeTarget) ProbeResu
 		return res
 	}
 	res.OK = true
-	// 健康端点返回 JSON 时把要点摘出来——「status: degraded」比「HTTP 200」信息量大得多。
-	if summary := healthSummary(body); summary != "" {
-		res.Detail = summary
+	// 判定面必须落在**响应体**上，不能只看 HTTP 码。
+	//
+	// 生产者（oekit/hertz health handler）有第三种状态：degraded 也回
+	// HTTP 200（软依赖降级不摘流，见 health.go「仅降级（无硬失败）返回 200
+	// 且 data.status = degraded」）。只看码 → 降级被判成通过 →
+	// 部署验收报「服务健康、已就绪」，而工具面其实降级——**假绿**。
+	if v, ok := parseHealth(body); ok {
+		res.Detail = v.summary()
+		if v.Status == statusDegraded {
+			res.Degraded = true
+			res.OK = false
+		}
+	} else if s := truncate(strings.TrimSpace(string(body)), 120); s != "" {
+		// 非 JSON 正文（如 /metrics 的 Prometheus 文本）：原样摘要，不当错误。
+		res.Detail = s
 	}
 	return res
 }
 
-// healthSummary 从健康响应里摘出要点。
-func healthSummary(body []byte) string {
+// healthCheck 是 /health 深检的单项检查结果（信封 data.checks 数组的元素）。
+//
+// **直接用生产者的类型**（oekit/hertz health.CheckResult，类型别名）——
+// 字段名以生产者为准：**详情在 error 字段**，不是 message（Envelope 的 message 是
+// 顶层消息，与单项详情无关）。
+//
+// 为什么用别名而不是本地再声明一份：生产者的形状变了（加字段/改语义），
+// 本地副本**不会跟着变**——探针就会按旧形状解析，字段错位/丢失是静默的。
+// 别名让「判据面回到生产者」这件事在编译期就成立。
+type healthCheck = hertzhealth.CheckResult
+
+// statusDegraded 生产者的降级态取值。
+//
+// 取值以生产者为准（oekit/hertz health）：ok / degraded / error 三态，
+// 其中 degraded 与 ok **同回 HTTP 200**（软依赖降级不摘流）。
+const statusDegraded = "degraded"
+
+// healthVerdict 健康响应的解析结果。
+type healthVerdict struct {
+	// Status 状态取值（ok / degraded / error / ready / not_ready）。
+	Status string
+	// Message 顶层消息（信封形态的 message）。
+	Message string
+	// Checks 逐项检查结果（信封形态的 data.checks 数组）。
+	Checks []healthCheck
+}
+
+// parseHealth 解析健康响应，返回 (判据, 是否是健康类 JSON)。
+//
+// # 形态由生产者定，不由本仓定
+//
+// 生产者（oekit/hertz health handler）有三种响应：
+//
+//   - /health（深检）：ekit 统一信封
+//     {"code":0,"data":{"status":"degraded","checks":[{"name":"db","status":"ok"}]},"message":"service degraded"}
+//     —— status 与 checks 都在 **data 下**，checks 是**数组**（不是 map），
+//     单项详情在 **error** 字段；
+//   - /readyz、/healthz（就绪/存活）：裸形态 {"status":"ready"}。
+//
+// # 只认一种形态的失效形态是静默的
+//
+// 认错了不报错、不空——只是把另一形态的关键信息整段丢掉：只认裸形态时
+// /health 的 status 与逐项 checks 全丢，报告只剩一句顶层 message
+// （"service degraded"），**看不出是哪一项坏了**；只认信封时 /readyz 的
+// status 同样丢掉。故两种都要认。
+func parseHealth(body []byte) (healthVerdict, bool) {
 	if len(body) == 0 {
-		return ""
+		return healthVerdict{}, false
 	}
 	var payload struct {
-		Status  string          `json:"status"`
-		Checks  json.RawMessage `json:"checks"`
-		Message string          `json:"message"`
+		// 信封形态（/health）：status 与 checks 都在 data 下。
+		Data *struct {
+			Status string        `json:"status"`
+			Checks []healthCheck `json:"checks"`
+		} `json:"data"`
+		// 裸形态（/readyz、/healthz）：status 在顶层。
+		Status  string `json:"status"`
+		Message string `json:"message"`
 	}
 	if err := json.Unmarshal(body, &payload); err != nil {
-		return truncate(strings.TrimSpace(string(body)), 120)
+		return healthVerdict{}, false
 	}
-	parts := make([]string, 0, 3)
-	if payload.Status != "" {
-		parts = append(parts, "status="+payload.Status)
+	v := healthVerdict{Status: payload.Status, Message: payload.Message}
+	if payload.Data != nil {
+		v.Status = payload.Data.Status
+		v.Checks = payload.Data.Checks
 	}
-	if payload.Message != "" {
-		parts = append(parts, payload.Message)
+	return v, true
+}
+
+// summary 把判据渲染成人读摘要（人读层，与判据面分开）。
+func (v healthVerdict) summary() string {
+	parts := make([]string, 0, 4)
+	if v.Status != "" {
+		parts = append(parts, "status="+v.Status)
 	}
-	if len(payload.Checks) > 0 {
-		// 逐项列失败项：健康检查全绿时不必展开，展开反而淹没重点。
-		var checks map[string]struct {
-			Status  string `json:"status"`
-			Message string `json:"message"`
+	// 顶层 message 只在**没别的可报**时才值得占一行："success" 是健康常态，
+	// 不是信息；"service degraded" 已被 status= 与逐项详情覆盖。
+	if v.Message != "" && v.Message != "success" && len(parts) == 0 {
+		parts = append(parts, v.Message)
+	}
+	// 逐项列失败项：健康检查全绿时不必展开，展开反而淹没重点。
+	for _, c := range v.Checks {
+		if c.Status == "" || c.Status == "ok" || c.Status == "pass" || c.Status == "up" {
+			continue
 		}
-		if err := json.Unmarshal(payload.Checks, &checks); err == nil {
-			for name, c := range checks {
-				if c.Status != "" && c.Status != "ok" && c.Status != "pass" && c.Status != "up" {
-					detail := c.Message
-					if detail == "" {
-						detail = c.Status
-					}
-					parts = append(parts, name+": "+detail)
-				}
-			}
+		detail := c.Error
+		if detail == "" {
+			detail = c.Status
 		}
+		parts = append(parts, c.Name+": "+detail)
 	}
 	return strings.Join(parts, "; ")
+}
+
+// healthSummary 从健康响应里摘出要点（人读摘要）。
+func healthSummary(body []byte) string {
+	v, ok := parseHealth(body)
+	if !ok {
+		return truncate(strings.TrimSpace(string(body)), 120)
+	}
+	return v.summary()
 }
 
 // isTimeout 判超时。

@@ -1,0 +1,50 @@
+# bianque 最小起步配置（standalone）
+#
+# 这是**内容最少**的一份配置，不是「可以不配」——配置文件是强制的
+# （-env 选 etc/config-<env>.yaml，读不到即拒启；见 internal/conf.LoadFrom）。
+#
+# 与 etc/config-local.yaml 的差别：本地那份是**全量演示配置**（6 个 MCP server 全开、
+# 知识库/检索/IM 推送全配），适合开发；这份**不带任何外部依赖**，适合第一次上手、
+# 部署验收、写文档配图。
+#
+# 起法：
+#   cp etc/config-standalone-minimal.yaml etc/config-minimal.yaml
+#   make run                    # 或 go run . -env minimal
+#
+# 三条预期行为（先知道，免得当成故障）：
+#   - 不配 LLM key → 自动走 mock：意图走关键词表、专家回复是占位报告，
+#     控制台有常驻 MOCK 横幅。这是预期。
+#   - 不配 mcp.servers → 平台**能起**，但诊断环节会如实报「工具未配置」。
+#     想让第一次诊断有真证据，把下面「加回工具面」那段取消注释。
+#   - 其余配置键缺省值见 docs/CONFIG_REFERENCE.md（自动生成，与代码同源）。
+#
+# 想知道每个键是什么 → docs/CONFIG_REFERENCE.md
+# 想知道每个 etc/config-*.yaml 是干什么的 → etc/README.md
+mode: standalone
+
+server:
+  host: 0.0.0.0
+  port: 8900
+
+storage:
+  mode: sqlite
+  sqlite:
+    path: data/bianque.db
+
+# ── 加回工具面（有真证据的诊断需要）────────────────────────────────────
+# 工具面二进制由本仓 tools/ 提供（make -C tools build → tools/dist/bianque-tools）。
+# make run 会自动注入 BQ_TOOLS_BIN；手动 go run 时须自己 export。
+#
+# mcp:
+#   tool_timeout: 2m
+#   servers:
+#     ask-ops:
+#       enabled: true
+#       command: ["${BQ_TOOLS_BIN}", "ask-ops"]
+#       timeout: 2m
+#       credentials: ['ssh:*']
+#     sysprobe:              # 确定性巡检分析器（只读）
+#       enabled: true
+#       command: ["${BQ_TOOLS_BIN}", "sysprobe"]
+#       timeout: 1m
+#       env: [BQ_SYSPROBE_MOCK]

@@ -266,8 +266,14 @@ func TestProbeNonCriticalFailureDoesNotFailOverall(t *testing.T) {
 func TestProbeExtractsDegradedStatus(t *testing.T) {
 	// 「HTTP 200 + status=degraded」比「HTTP 200」信息量大得多——
 	// 后者会让人以为服务正常。
+	//
+	// 形态取**真实信封**（status 与 checks 都在 data 下、checks 是数组、
+	// 单项详情在 error 字段），与 probe_contract_test.go 里驱动真 handler
+	// 的那条同源。此前这里手写的是扁平形态，解析器与夹具一起错、永远绿。
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_, _ = w.Write([]byte(`{"status":"degraded","checks":{"db":{"status":"down","message":"ping failed"}}}`))
+		_, _ = w.Write([]byte(`{"code":0,"data":{"status":"degraded","checks":[` +
+			`{"name":"db","status":"ok"},{"name":"mcp-url","status":"degraded","error":"url server 超时"}` +
+			`]},"message":"service degraded"}`))
 	}))
 	defer srv.Close()
 	rep := Probe(context.Background(), nil, []ProbeTarget{{Name: "健康", URL: srv.URL, Critical: true}})
@@ -275,7 +281,10 @@ func TestProbeExtractsDegradedStatus(t *testing.T) {
 	if !strings.Contains(res.Detail, "degraded") {
 		t.Fatalf("应摘出 degraded，实际: %q", res.Detail)
 	}
-	if !strings.Contains(res.Detail, "ping failed") {
+	if !strings.Contains(res.Detail, "mcp-url") {
+		t.Fatalf("应摘出失败检查项名 mcp-url，实际: %q", res.Detail)
+	}
+	if !strings.Contains(res.Detail, "url server 超时") {
 		t.Fatalf("应摘出失败检查项详情，实际: %q", res.Detail)
 	}
 }

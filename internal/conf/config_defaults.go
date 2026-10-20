@@ -101,6 +101,11 @@ func applyDefaults(c *Config) {
 	if c.Scheduler.StepTimeout == 0 {
 		c.Scheduler.StepTimeout = Duration(15 * time.Minute)
 	}
+	// 控制面 leader 门缺省开（三态指针：nil=缺省开，false=全副本都跑=存量语义）。
+	if c.Scheduler.ControlPlaneLeader == nil {
+		on := true
+		c.Scheduler.ControlPlaneLeader = &on
+	}
 	if c.LLM.Breaker.Trip == 0 {
 		c.LLM.Breaker.Trip = 3
 	}

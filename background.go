@@ -23,6 +23,7 @@ import (
 	"git.enjoye.top/enjoydream/bianque/internal/conf"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler"
 	"git.enjoye.top/enjoydream/bianque/internal/kbgroup"
+	"git.enjoye.top/enjoydream/bianque/internal/leader"
 	"git.enjoye.top/enjoydream/bianque/internal/metrics"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
@@ -57,9 +58,30 @@ type bgDeps struct {
 	audit        *service.AuditSvc      // 管理操作审计外发/清扫（批次二百六十六；nil=audit 面关闭跳过）
 }
 
+// controlPlaneGate 构造控制面 leader 门。
+//
+// 配置关闭（scheduler.control_plane_leader=false）→ 恒 leader（存量语义：全副本
+// 都跑控制面作业；幂等作业多跑只是浪费，唯在线评测多跑会重复烧 LLM 钱）。
+func (d *bgDeps) controlPlaneGate() *leader.Gate {
+	if d.cfg.Scheduler.ControlPlaneLeader != nil && !*d.cfg.Scheduler.ControlPlaneLeader {
+		return leader.AllowAll()
+	}
+	return leader.New(d.db, d.sched.Deps().InstanceID, d.sched.Deps().LeaseTTL)
+}
+
 // startAll 注册全部后台任务（bootstrap 逆序停机约定下，后台协程随 ctx 取消收敛，
 // 无需单独 resource）。
 func (d *bgDeps) startAll(app *bootstrap.App) {
+	// 控制面 leader 门（多副本下只让 leader 跑**全局**控制面作业）。
+	//
+	// 为什么门在「操作级」而不是「循环级」：后台循环里混着两类作业——
+	//   · 全局作业（对同一份库做同一件事）：多副本各跑一份 = 重复清扫/重复外发/
+	//     重复在线评测（**直接重复烧 LLM 钱**）→ 套门。
+	//   · 每副本作业（服务本副本的连接与事件）：event-tail 的 SSE 补灌桥、
+	//     知识归档的事件半边 → **不套门**（套了会让非 leader 副本的 SSE 收不到
+	//     他副本事件、其编排的会话永不归档——是制造空洞，不是省资源）。
+	// 详见 docs/CONTROL_PLANE_LEADER.md（含逐项分类与台账订正）。
+	cpGate := d.controlPlaneGate()
 	app.GoBackground("dispatcher", func(context.Context) { d.dispatcher.Loop(d.obsCtx) })
 	// 自动化：定时任务消费（re-arm 后阻塞）+ 到期扫描兜底（补住预约丢失的一切窗口）。
 	// 两者多副本可并存：run (automation_id, fire_ts) 唯一约束裁定唯一 winner（spec §4.4）。
@@ -88,7 +110,12 @@ func (d *bgDeps) startAll(app *bootstrap.App) {
 		})
 	})
 	app.GoBackground("approval-sweep", func(ctx context.Context) {
-		loopTicker(ctx, time.Second, func(ctx context.Context) { d.approvals.SweepExpired(ctx) })
+		loopTicker(ctx, time.Second, func(ctx context.Context) {
+			if !cpGate.IsLeader(ctx) { // 全局作业：多副本各跑一份 = 重复到期收敛与结果卡
+				return
+			}
+			d.approvals.SweepExpired(ctx)
+		})
 	})
 	// 审批创建卡片扫描兜底+未决催办（批次二百一十四）：实时推送 fire-and-forget 有静默
 	// 丢失面（send 失败仅日志不重试），审批人漏看时直到超时 deny 才有下一张卡。2min 一扫，
@@ -140,6 +167,9 @@ func (d *bgDeps) startAll(app *bootstrap.App) {
 	if d.cfg.EvalAuto.Enabled && d.evalSvc != nil {
 		app.GoBackground("eval-auto", func(ctx context.Context) {
 			loopTicker(ctx, d.cfg.EvalAuto.Interval.Std(), func(ctx context.Context) {
+				if !cpGate.IsLeader(ctx) { // 全局作业且**烧 LLM 钱**——多副本各跑一份=重复花费
+					return
+				}
 				runs, err := d.evalSvc.ListRuns(ctx, 20)
 				if err != nil {
 					metrics.ObserveEvalAuto("error")
@@ -178,6 +208,9 @@ func (d *bgDeps) startAll(app *bootstrap.App) {
 		}
 		app.GoBackground("event-prune", func(ctx context.Context) {
 			loopTicker(ctx, 10*time.Minute, func(ctx context.Context) {
+				if !cpGate.IsLeader(ctx) { // 全局作业：事件保留清扫是全库范围的
+					return
+				}
 				cut := time.Now().Add(-time.Duration(retention) * 24 * time.Hour)
 				if n, err := repo.PruneOldEvents(ctx, d.db, cut, 5000); err != nil {
 					d.log.Warnf("事件保留清扫失败: %v", err)
@@ -197,6 +230,9 @@ func (d *bgDeps) startAll(app *bootstrap.App) {
 			}
 			app.GoBackground("audit-forward", func(ctx context.Context) {
 				loopTicker(ctx, poll, func(ctx context.Context) {
+					if !cpGate.IsLeader(ctx) { // 全局作业：SIEM 外发游标是全局的
+						return
+					}
 					if _, err := d.audit.ForwardOnce(ctx); err != nil {
 						d.log.Warnf("审计外发失败（游标不推进，下轮重试）: %v", err)
 					}
@@ -205,7 +241,12 @@ func (d *bgDeps) startAll(app *bootstrap.App) {
 		}
 		if ret := d.audit.RetentionDays(); ret > 0 {
 			app.GoBackground("audit-prune", func(ctx context.Context) {
-				loopTicker(ctx, 6*time.Hour, func(ctx context.Context) { d.audit.Prune(ctx, ret) })
+				loopTicker(ctx, 6*time.Hour, func(ctx context.Context) {
+					if !cpGate.IsLeader(ctx) { // 全局作业：审计保留期清扫是全库范围的
+						return
+					}
+					d.audit.Prune(ctx, ret)
+				})
 			})
 		}
 	}
@@ -359,6 +400,7 @@ func (d *bgDeps) startKnowledgeFlywheel(app *bootstrap.App) {
 	if err := os.MkdirAll(d.cfg.Knowledge.Dir+"/cases", 0o755); err != nil {
 		d.log.Warnf("知识 cases 目录创建失败: %v", err)
 	}
+	cpGate := d.controlPlaneGate()
 	archMasker := logredact.NewMasker()
 	// 知识组饱和去重闸（批次二百二十七）：同用户输入反复诊断各归档一份，215 实测
 	// 4441 份仅 259 组、>94% 索引行是重复副本挤占 topK（docs/RAG_ASSESSMENT_20261008.md）
@@ -439,6 +481,11 @@ func (d *bgDeps) startKnowledgeFlywheel(app *bootstrap.App) {
 	// 周期兜底（同通知兜底模式）：总线丢帧/崩溃窗口内的 succeeded 会话永久漏归档、
 	// 无任何信号——扫 succeeded 且归档文件缺失的会话补归档（团队落点按会话 team 现算）。
 	sweep := func(ctx context.Context) {
+		// 兜底扫描是**全局**作业（扫全库 succeeded 会话补归档）→ 套 leader 门；
+		// 事件半边（onEv）是每副本的（只收本副本 bus 的事件）→ 不套门。
+		if !cpGate.IsLeader(ctx) {
+			return
+		}
 		var sessions []model.Session
 		if err := d.db.WithContext(ctx).
 			Where("status = 'succeeded' AND case_id != '' AND final_report != '' AND updated_at >= ?",

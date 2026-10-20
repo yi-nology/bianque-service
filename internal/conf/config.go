@@ -158,7 +158,7 @@ type Config struct {
 	} `yaml:"license"`
 
 	Redis struct {
-		Addr string `yaml:"addr"` // cluster 模式：timertask RedisBackend / distlock（Phase③）
+		Addr string `yaml:"addr"` // cluster 模式：timertask Redis 后端（自动化定时任务的跨副本预约）
 	} `yaml:"redis"`
 
 	NATS struct {
@@ -553,6 +553,17 @@ type Config struct {
 		// 不超过空闲槽位，超出部分留 created 等下一拍——告警风暴/自动化批量触发不再
 		// 无界并发烧 LLM/DB。0=缺省 8；负数=不限（旧行为）。
 		MaxInflight int `yaml:"max_inflight"`
+		// ControlPlaneLeader 控制面 leader 门（多副本下只让 leader 跑**全局**控制面
+		// 作业：审批到期清扫 / 事件保留清扫 / 审计外发与清扫 / 定期在线评测 / 知识归档
+		// 兜底扫描）。选主复用实例心跳表（确定性、无协调、无新增状态面），见
+		// internal/leader 与 docs/CONTROL_PLANE_LEADER.md。
+		// nil=缺省开；false=全副本都跑（存量语义——控制面作业幂等，多跑只是浪费，
+		// 唯在线评测多跑会直接重复烧 LLM 配额）。
+		//
+		// ⚠️ 门控只针对**全局**作业：每副本作业（event-tail 的 SSE 补灌、知识归档的
+		// 事件半边）**不过门**——它们服务本副本的连接与事件，套上 leader 门会让
+		// 非 leader 副本的 SSE 收不到他副本事件、其编排的会话永不归档。
+		ControlPlaneLeader *bool `yaml:"control_plane_leader"`
 	} `yaml:"scheduler"`
 
 	// Events 会话事件面（bq_event）治理：append-only 单调空间（SSE 游标/审计共源），
@@ -862,7 +873,7 @@ func (c *Config) validate() error {
 			return fmt.Errorf("cluster 模式要求 storage.mode=postgres")
 		}
 		if c.Redis.Addr == "" {
-			return fmt.Errorf("cluster 模式要求 redis.addr（timertask/distlock）")
+			return fmt.Errorf("cluster 模式要求 redis.addr（timertask Redis 后端）")
 		}
 		if c.Approval.Secret == "" {
 			return fmt.Errorf("cluster 模式要求 approval.secret（HMAC 跨副本共享）")

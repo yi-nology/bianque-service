@@ -138,6 +138,26 @@ curl -H "Authorization: Bearer $TOKEN" http://127.0.0.1:8900/api/v1/diagnostics/
 | `standalone`（默认） | SQLite（glebarez 纯 Go，无 CGO） | 进程内 | **零依赖**，单文件交叉编译 linux arm64/amd64 | **已实现** |
 | `cluster` | PostgreSQL | timertask RedisBackend + distlock | PG / Redis / NATS（可选）/ worker 选主 | **Phase③ 已实现**（C1/C2 实弹通过；双副本审批语义已单测锁住，进程级实弹记录待补） |
 
+## 术语表（第一次用先看这 12 个词）
+
+> 与控制台的人话化词表同源（`web/src/utils/vocab.ts` 是界面侧的映射单源）。
+> 更完整的文档索引见 [`docs/README.md`](docs/README.md)，工程约定见 [`docs/ENGINEERING.md`](docs/ENGINEERING.md)。
+
+| 词 | 人话 | 平台里的名字 / 落点 |
+|---|---|---|
+| **会话** | 你的一次报障/巡检/提问，从头到尾的编排过程 | `bq_session`（`internal/service/session`） |
+| **环节** | 会话里的一步（调一次专家、跑一次工具、建一次审批） | `bq_case_step`（`internal/engine/scheduler` 的 flow 簇） |
+| **专家** | 干活的 Agent（如「K8s 健康专家」），有提示词、工具白名单、最大迭代数 | `internal/agents`；技能在 `internal/skills` |
+| **专家包** | 一次装一批专家/技能/MCP 的扩展包（平台化分发单元） | 领域包（[docs/PACK_GUIDE.md](docs/PACK_GUIDE.md)） |
+| **决策链 / 工作流** | 多环节串起来的编排（跑链、审批节点、并行分支） | `internal/agents` 的链声明；执行在 scheduler 的 flow 簇 |
+| **故障链** | 平台内置的「诊断 → 方案 → 执行 → 验证」四段式编排 | `workflow/fault-diagnosis` 等内置链 |
+| **审批闸** | 处置类动作的人工闸：批准才执行，超时按拒绝 | `bq_approval`；`internal/service/approval` |
+| **执行凭据** | 审批通过后签发的一次性执行令牌，用完即销 | `ApprovalGate.ConsumeToken`（执行侧逐字校验） |
+| **风险档 L1–L4** | 动作的危险等级；L4（删除类）要人工双确认短语 | `plan.risk_level`；L4 需双确认 |
+| **执行策略** | 四档：执行前需我确认（默认）/ 低风险自动 / 只出方案 / 仅高危需确认 | `policy_mode`（`confirm`/`auto`/`plan`/`full`） |
+| **挂起态** | 会话因缺信息/待审批而暂停，等你回答或决策后接着跑 | `pending`（澄清/目标/术语三类） |
+| **事件** | 编排过程的流水记录（唯一出口，SSE 与回放同源） | `bq_event`（`internal/engine/scheduler/publish`） |
+
 ## Phase③ 已落地能力（详见 [`docs/PHASE3_PLAN.md`](docs/PHASE3_PLAN.md) 与 [`bianque-pending.md`](bianque-pending.md)）
 
 | 能力 | 说明 |

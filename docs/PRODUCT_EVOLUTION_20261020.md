@@ -338,7 +338,7 @@ B 延后到有真实第三方作者再启动；A 不做。**
 | 14 | compose healthcheck 改 `/readyz`；`/health` 留作人工诊断面 | 0.5 d |
 | 15 | **`etc/config-standalone-minimal.yaml`**（≈15 行）+ `etc/README.md`（13 个配置各是什么）+ 自动生成 `docs/CONFIG_REFERENCE.md` | 1.5 d |
 | 16 | **README 术语表（12 词）** + `docs/README.md`（按角色索引 46 篇）+ `docs/ENGINEERING.md`（人读版约定） | 1 d |
-| 17 | 补 `ActivityItemView` 到 `idl/overview.thrift` + `make idl-gen && make ts-gen` 成对跑（ContractKeeper P1） | 0.5 d |
+| 17 | 补 `ActivityItemView` 到 `idl/overview.thrift` + `make idl-gen && make ts-gen` 成对跑（ContractKeeper P1） | 0.5 d | **✅ 本轮已落**（§8.10.3）——但台账设想的**机制改了**：SSE 帧流不是 IDL 可表达的响应体，故端点返回类型改为**中性占位** `common.EmptyResp`（与同仓另一条 SSE 端点同约定），帧形态作为**结构声明面**进 IDL，前端改用生成件，并加**真实链路**的 wire 门禁 |
 | 18 | `client.ts` 的 `post(url, body: unknown)` 加请求体类型参数（138 个请求结构中 68 个无编译期保护） | 1 d |
 | 19 | 成本完备性：未配价模型 → 启动 WARN + `bianque_llm_unpriced_calls_total` 指标 | 1 d |
 
@@ -793,3 +793,786 @@ modules 段补 `internal/license`（**harness 的未登记包兜底当天抓出�
 - 遗留：①`internal/llm/obs.go` 仍未接 `oagentkit/llm.NewUsageHandler`（§8.5 清单第 2 项）；
   ②§3.2 的 #12（hub-inner 来源）与 #1–#4/#6–#10 未处理；
   ③`go mod verify` 的 2 个模块「dir has been modified」仍未追查。
+
+### 8.9 本轮（2026-10-20 10:00–10:50）：探活解析误解信封（静默丢逐项结果）+ 备份清单两处缺口
+
+**本轮一句话**：挖出并修掉一个**静默失效**的运维诊断缺陷——一键部署/验收工具
+（`bianque tool deploy`）解析 `/health` 响应时按**手写扁平形态**解，而真实响应是
+**ekit 统一信封**，于是**逐项失败项整个丢失**，探活报告只剩一句
+`"service degraded"`，**看不出是哪一项坏了**；连带修掉两处文档漂移
+（`deploy/compose/README.md` 的 `/health` 形态、`BACKUP_DR_RUNBOOK` 的附件/向量
+备份缺口），并向上游提 1 条 issue（响应形态无导出面）。
+
+#### 8.9.1 查进展：台账自身的三处失效结论（本轮订正）
+
+- §8.5 把 `internal/tooling/archcheck/`（857 行）列为「接外仓、代价低」——**已由
+  §8.8 推翻并完成切换**（判定执行体整个切到 `agent-harness/archcheck` v0.6.2，
+  宿主瘦身为薄壳）。
+- §8.7.7 遗留 #1「换执行体」**已闭合**（§8.8）；#2 的 `AGENTS.md` web 豁免面数
+  **已由 §8.8.5 订正**。
+- §4.2 第一批（10 项）**已全部落地**（逐条核对：README `make run` + 数字订正 ✓、
+  `vocab.ts` `CONFIDENCE_PLAIN` ✓、未配价显式化 ✓、README 自助排障节 ✓、
+  `make doctor` ✓、简化版控制台提示 ✓、`ALERT_RULES.md` 三处 ✓、
+  `UPGRADE_ROLLBACK_RUNBOOK` 滚动口径 ✓、`DEPLOY.md` §5/§6 ✓）；
+  §4.3 第二批 10 项中 **11（顶层严格模式）/12（连接池）/19（成本口径）已落地**，
+  **13（控制面 leader 门）/15（standalone-minimal + CONFIG_REFERENCE）/
+  16（README 术语表 + docs 索引）/17（ActivityItemView IDL）/18（client.ts 请求体类型）未落**。
+
+#### 8.9.2 落地一：`internal/deploy` 探活解析适配真信封（**实测证**的静默缺陷）
+
+**缺陷本体**（`internal/deploy/probe.go` 的 `healthSummary`）：按手写扁平形态解析
+
+```go
+var payload struct {
+    Status  string          `json:"status"`
+    Checks  json.RawMessage `json:"checks"`
+    Message string          `json:"message"`
+}
+// 旧逻辑还把 checks 当 **map**（name → {status,message}）
+```
+
+而 `/health` 的真实响应（**直接驱动 `oekit/hertz health.NewHealthHandler` 实测产出**，
+非手写）：
+
+```json
+{"code":0,"data":{"checks":[{"name":"db","status":"ok"},{"name":"mcp-tools","status":"degraded","error":"check degraded"}],"status":"degraded"},"message":"service degraded","trace_id":""}
+```
+
+**四个易踩点，导出面一处都没写**：`status` 与 `checks` 都在 **`data` 下**（不在顶层）、
+`checks` 是**数组**（不是 map）、单项详情在 **`error`** 字段（不是 `message`）、
+`status` 三态 `ok`/`degraded`/`error`。
+
+**失效形态是静默的**——JSON 解码对不上的字段只是取不到值，**不报错、不空**：
+顶层 `status` 取空 → 健康状态整个丢失；`checks` 反序列化进 map 失败 → 逐项失败项
+整个丢失。实测（变异前后同一用例）：
+
+| | 探活摘要 | 运维看到什么 |
+|---|---|---|
+| 改前 | `"service degraded"` | 只知「有点降级」，**不知哪一项**——而 db 不通与 MCP 工具面不通是两个完全不同的修法 |
+| 改后 | `"status=degraded; mcp-tools: check degraded"` | 定位到项 |
+
+**为什么会漏掉**：既有单测 `TestProbeExtractsDegradedStatus` 的夹具也是**手写扁平形态**
+——**夹具与解析器一起错，永远绿**。这正是「拿手写夹具当契约」的典型。
+
+**修法（两处）**：
+
+1. `healthSummary` 同时认**两种真实形态**：信封（`/health`：`data.status` +
+   `data.checks` 数组）与裸形态（`/readyz`、`/healthz` 是本仓自建端点，返回
+   `{"status":"ready"}`）——**只认一种的失效形态同样是静默的**（另一种的 status 整段丢失）；
+2. **新增契约测试** `internal/deploy/probe_contract_test.go`：**直接驱动真实的
+   `oekit/hertz` health handler** 产出响应体，形态由**生产者**说了算——
+   上游改形态则用例变红，消费方被迫跟进，而不是静默退化。
+   **纪律：夹具不许手写**——手写夹具等于给错误的判据面发通行证。
+
+**变异验证（证明这组用例能红，不是绿的摆设）**：把 `healthSummary` 改回只认扁平形态
+→ ✅ 红，且红的信息正是生产症状：
+
+```
+应摘出失败项名 mcp-tools，实际: "service degraded"（body={"code":0,"data":{...,"status":"degraded"},...}）
+```
+
+同时把既有的 `TestProbeExtractsDegradedStatus` 夹具改成**真实信封形态**（此前它按
+扁平形态断言，等于替错误实现背书）。
+
+#### 8.9.3 落地二：文档卫生三处（§3.2 的延续）
+
+- **`deploy/compose/README.md` §4 验收**：`curl :8900/health` 仍写
+  `{"status":"ok"}`——**与 `DEPLOY.md` §5 上一轮已订正的口径不一致**（同一件事，
+  两个文件两个说法）。已订正为统一信封形态，并写明**判据是 `data.status`**、
+  `data.checks` 是数组、详情在 `error` 字段；裸形态是 `/healthz`/`/readyz`。
+  **判据**：`DEPLOY.md` 当时已订正但**只改了它自己**——同仓同类文案要一起扫。
+- **`docs/BACKUP_DR_RUNBOOK.md` §1 备份对象清单**（台账 §3.2 #6/#7 仍未处理的两条）：
+  - **附件**（#6）：清单里列了 `data/attachments/`，但**备份命令只拷了密钥与配置**
+    ——附件是**两份数据**（库行在快照里 + 磁盘文件在磁盘上），**漏拷 = 下载 404**。
+    已补备份步（`tar czf … -C data attachments`）、恢复步，并补**一致性快照方法**：
+    序必须是「**先拷文件、后取库快照**」（文件早于库行 → 多出的是孤儿文件，安全；
+    反过来则是「有行无文件」= 404）。
+  - **向量数据**（#7）：清单**无向量**，但 `rag.backend=milvus` 时向量在
+    **Milvus 集合**里（`rag.milvus.collection`，缺省 `agentkit_knowledge`）——
+    **不在本机文件系统**，`cp`/`pg_dump` 都覆盖不到。且「重建」这条路**有前提**：
+    依赖 `rag.embedding` 配齐，而该配置与**意图语义层、记忆语义检索三主共享**
+    （`internal/conf/config.go` `rag.embedding` 注释明写「配置齐即激活语义面」）→
+    embedding 不可用时**重建这条路是断的**，集合导出是唯一退路。已补 §3 向量导出节。
+  - 连带订正 **§4 档位表的「全备」口径**（「全备 = 库 + 密钥/配置 + 附件（+ 向量）」）
+    与**恢复演练验收项**（附件下载得下来、向量能召回——**这两项都不进 health checker**，
+    实测 health 只注册 `db`/`mcp-url`/`mcp-tools` 三项，**只验 `/health` 查不出附件/向量丢失**）。
+- **`DEPLOY.md` §6**（§3.2 #10）：「推荐：docker compose 一键部署」未说明 compose 也是
+  **单副本**——与 §4.2 #9（UPGRADE_ROLLBACK 滚动口径）同款问题，只是上一轮只改了 runbook
+  那侧、**没改这侧**。已订正，并写明：helm 的 `replicas: 1` + `strategy: Recreate` 是
+  **模板里写死的（不是 values 可调项）**，且**扩副本不是改个 `replicas` 就行**——
+  standalone 用 SQLite + 内存预约语义，**直接扩副本会双写 SQLite**（helm 模板自带该
+  告警），须先换外部 PG/Redis 再定副本数与选主策略（控制面 leader 门未落地，见 §4.3 #13）。
+
+#### 8.9.4 提 issue（1 条，带实测复现）
+
+| 仓 | issue | 主题 |
+|---|---|---|
+| oekit/hertz | [#26](https://github.com/oekit/hertz/issues/26) | `[health]` **响应形态无导出面**——消费方须手写信封结构体，猜错则**静默丢掉逐项结果**（`response` 类型未导出、`data` 段内层结构（`status` + `checks` 数组 + `error` 字段）无处可查）；建议导出 `Response`/`Health` 类型或提供 `ParseResponse`，并把 `status` 三态与 `checks` 数组形态写进包文档 |
+
+**提报前的三步核实**（AGENTS.md 纪律）：
+
+1. **查重**：`gh api repos/oekit/hertz/issues?state=all` 逐条看过 25 条历史 issue，
+   既有 4 条 `[health]` 系列（#4 go-redis 根包 / #5 路由跳过 / #6 降级状态位 / #11
+   Redis 助手）**均不涉及响应形态导出面** → 无重复；
+2. **前提核实**（吸取 §8.6「前提不成立就撤回」的教训）：**读完被提仓的源码**——
+   `health/health.go` 全文，确认 `type response struct` 确为**未导出**；
+   再遍历上游全仓 `.go`（`git/trees/main?recursive=1`）搜 `^type (Response|Envelope|…)`
+   与 `^func Parse` → **零命中**（确无导出信封类型/解析器），
+   且 `CheckResult` 虽已导出但**外层信封与 `data` 段仍需手写**；
+3. **版本三步法**：① `go.sum` 的 `oekit/hertz v0.7.1` 校验和在案；
+   ② 官方代理 `proxy.golang.org` **在本沙箱不可达**（`curl` HTTP=000 超时，
+   已用对照请求确认是**传输失败**而非「不存在」——按「批量检查里的『没有』可能是
+   传输失败」纪律处理）；③ 改用可达的权威源核对：**上游 `refs/tags/v0.7.1` 的
+   `health/health.go` 与本仓 `.gomodcache-mavis` 内 v0.7.1 的副本逐字一致**
+   （`diff` 无差异）→ 复现所依据的形态与发布物面同源。
+
+#### 8.9.5 复验（**独立 worktree**，排除并发会话中间态）
+
+并发会话本轮在途面：`internal/engine/scheduler/**`（拆 `intent`/`contract` 子包，
+10:15 后处于**接线未完成的中间态**，全量 build 会红 `undefined: targetResolver` 等）。
+按「红的先归因再算回归」纪律，**在 `git worktree add --detach` 的干净 HEAD 上复验**：
+
+- `go build ./...` → **EXIT=0**；
+- `go test ./...` → **0 条 FAIL**（全量绿）；
+- `go vet ./internal/deploy/...` → 净；`gofmt -l internal/deploy/` → 空；
+- `(cd tools && go build ./...)` → EXIT=0；
+- `go run ./cmd/tool archcheck` → **架构治理检查通过**（EXIT=0）。
+
+> 复验窗口：10:50 测得。本轮**未动前端**（`git status -- web/` 为空），
+> 故 `pnpm test` 无需重跑；本轮改动面为 Go（`internal/deploy/`）+ 文档。
+
+#### 8.9.6 遗留（留给下一轮）
+
+1. **台账 §4.3 第二批仍有 5 项未落**：#13 控制面 leader 门（1 d，cluster 多副本
+   下 event-tail/prune/audit-forward 等控制面循环会**每副本各跑一份**）、
+   #15 `etc/config-standalone-minimal.yaml` + `etc/README.md` + 自动生成
+   `docs/CONFIG_REFERENCE.md`（1.5 d）、#16 README 术语表 + `docs/README.md` 索引 +
+   `docs/ENGINEERING.md`（1 d）、#17 `ActivityItemView` 补进 `idl/overview.thrift`
+   （ContractKeeper P1，0.5 d）、#18 `client.ts` 的 `post(url, body: unknown)` 补**请求体**
+   类型参数（**响应**那一维已泛型化 `post<T>`，缺的是请求体；138 个请求结构中
+   68 个无编译期保护，1 d）。
+2. **§3.2 本轮再收一处**：#10（DEPLOY.md §6「compose 一键部署」未说明 compose 也是
+   **单副本**）——已订正，并写明 helm 的 `replicas: 1` + `strategy: Recreate` 是
+   **模板里写死的、不是 values 可调项**，且扩副本前必须先换外部 PG/Redis
+   （standalone 用 SQLite，**直接扩副本会双写 SQLite**——模板自带该告警）。
+   **仍剩**：#12（hub-inner 来源）。
+   **已复核闭合**：#1/#2（ALERT_RULES 两条空壳指标——现为
+   `bianque_llm_breaker_opens_total` 与 `bianque_audit_forward_failed_total`，
+   文档里已带「此前为空壳」的说明）、#3（抓取配置已改 `/metrics` +
+   blackbox `/probe`，不再直抓 `/readyz`）、#4（UPGRADE_ROLLBACK 滚动口径）、
+   #5/#8/#9（上一轮已修，本轮复核实为真）。
+3. **§6 #8**（`go mod verify` 报 2 个模块「dir has been modified」）仍未追查。
+4. **上游 #26 待跟进**：`oekit/hertz` 若导出响应类型，本仓 `healthSummary` 应改为
+   直接复用上游类型（**判据面回到生产者**，消费方不再手写形态）——
+   这是本轮刻意留下的接缝，不是重复造轮子。
+
+### 8.10 本轮（2026-10-20 12:00–12:30）：探活判据补「降级」态 + 活动流 SSE 契约对齐
+
+**本轮一句话**：把「消费方按自己想象的形态理解上游响应」这一族缺陷再收两处——
+① 部署验收的探活**只认 HTTP 码**，于是生产者明确定义的第三态「降级」
+（degraded 也回 200）被算成通过（**假绿**：验收报「服务健康、已就绪」而工具面在降级）；
+② 活动流（SSE）的帧形态在契约里**没有任何声明面**——IDL 上那个端点声明的是一个
+**与帧毫无关系**的占位类型（`overview.OverviewView`，注释自认「仅占位」），
+前端则**手写**了一份 wire 类型，生产者改字段无人会响。
+
+#### 8.10.1 查进展：台账自身的一处失效结论（订正）
+
+- §4.3 第二批 #17「补 `ActivityItemView` 到 `idl/overview.thrift`」——
+  **前提对、机制错**：实测 `ActivityItemView` 在 IDL 与前端 `types/api/` 里
+  **零命中**（真缺），但台账设想的机制是「IDL 声明 → 生成前端类型」；
+  而**SSE 帧流不是 IDL 可表达的响应体**（同仓另一条 SSE 端点
+  `/sessions/:id/events` 声明的是 `common.EmptyResp` 这个**中性占位**）。
+  故本轮按**既有约定**落地：帧形态进 IDL（作为**结构声明面**），
+  端点返回类型改为**中性占位**（不再声称返回总览视图），前端类型由 IDL 生成。
+- §4.3 第二批其余 4 项状态未变：#13 控制面 leader 门、#15 standalone-minimal +
+  CONFIG_REFERENCE、#16 术语表 + docs 索引、#18 `client.ts` 请求体类型 **仍未落**
+  （本轮无冲突面，但预算不够；#16 是纯文档面，下轮可整块做）。
+- §6 #8（`go mod verify` 两个模块「dir has been modified」）**仍未追查**（本轮未碰）。
+
+#### 8.10.2 落地一：探活判据补「降级」态（`internal/deploy/` + `internal/tooling/deploy/`）
+
+**缺陷本体**：生产者是**三态**，消费方是**两态**。
+
+`oekit/hertz` health handler 的三种结局（`.gomodcache-mavis/github.com/oekit/hertz@v0.7.1/health/health.go:267`
+原文：「全部通过返回 200，任一硬失败返回 503，**仅降级（无硬失败）返回 200**
+且 data.status = degraded」）：
+
+| 生产者状态 | HTTP | 语义 |
+|---|---|---|
+| `ok` | 200 | 全绿 |
+| `degraded` | **200** | 软依赖降级（服务可用、软依赖不可用；不摘流） |
+| `error` | 503 | 硬失败 |
+
+而 `internal/deploy/probe.go:185` 此前是 `res.OK = true`（**只看 HTTP 码**），
+响应体只当装饰品。于是**降级与通过同形**：
+
+- 报告行渲染成 `✅ 健康深检 … status=degraded; mcp-tools: check degraded`
+  ——**✅ 与 degraded 自相矛盾**；
+- `WaitHealthy` 返回 `rep.OK=true` → `bianque tool deploy` 打印
+  **「验收通过：服务健康、已就绪。」** → 工具面在降级却报通过 = **假绿**
+  （与「凭证测试按钮对坏私钥报 ok」同族：假绿比没有这个功能更坏）。
+
+**修法（判据面回到响应体）**：
+
+- `internal/deploy/probe.go`：新增 `ProbeResult.Degraded`；`parseHealth` 抽成
+  **判据面**（返回 status/checks，不只是人读摘要），`probeOne` 据
+  `data.status=degraded` 置 `Degraded=true` 且 `OK=false`；
+  `Report.Degraded()` 与 `Failed()` **分列**（降级不是失败：前者「部分不通」、
+  后者「彻底不通」，混列会让运维分不清）；渲染降级项用 ⚠️ 而非 ✅。
+- `internal/deploy/plan.go:266`：`WaitHealthy` 遇**只降级、无硬失败**时
+  **立即回报**（不轮询到超时——软依赖降级不会自己好，等下去只是白等），
+  错误文案点名降级项。
+- `internal/tooling/deploy/main.go`：验收结论分两种说法——
+  硬失败说「验收失败」；**降级说「验收未通过：服务已就绪，但存在降级项」**
+  （不说「失败」是为了别让运维误以为要回滚；非零退出是为了 CI 能看见）。
+
+**取舍写明（方向与代价）**：降级判为**未通过**（非零退出），比上游
+「软依赖降级不摘流」更严。理由：部署验收问的是「平台能不能干活」，
+而工具面降级直接打掉「首次定位耗时压到分钟级」这个核心价值主张；
+但**平台自身的就绪探针（/readyz）语义不变**（仍是 db 快探），不会被牵连摘流。
+
+**变异验证（证明这组用例能红）**：
+
+| 变异 | 期望 | 实测 |
+|---|---|---|
+| 去掉 `probeOne` 的降级判定（退回「只看 HTTP 码」） | 红 | ✅ 红：`TestDegradedIsNotPassed` + `TestWaitHealthyReportsDegradedImmediately` 双红 |
+| 降级不立即回报（退回「轮询到超时」） | 红 | ✅ 红：`TestWaitHealthyReportsDegradedImmediately` 红且耗时 **30.02s**（正是「白等到超时」的生产症状） |
+| 还原 | 绿 | ✅ 绿 |
+
+**本仓现状（如实记录）**：`internal/mcpclient` 的两个检查器
+（`SelfcheckHealth`/`PingHealth`）目前返回**普通 error**（→ 503），
+**不返回** `health.Degraded`，故 degraded 态在本仓**当下不可达**——
+本轮修的是**消费方对生产者契约的认知缺口**（生产者已明确提供该态，
+消费方此前认不出），不是当下正在发生的线上故障。
+
+#### 8.10.3 落地二：活动流 SSE 契约对齐（IDL + 生成件 + 前端 + 门禁）
+
+**缺陷本体**：同一份帧形态散在**三处**、互不校验：
+
+| 面 | 改前 | 问题 |
+|---|---|---|
+| 生产者 | `internal/repo/repo_overview_insight.go:69` `ActivityRow` | 真正决定线上字节的那一份 |
+| 契约 | `idl/bianque.thrift` 端点声明 `overview.OverviewView` | **与帧毫无关系**（帧是逐条活动记录，不是总览聚合）；注释自认「响应体类型仅占位」——**一句没人校验的占位谎言** |
+| 前端 | `web/src/hooks/useOverviewActivity.ts` **手写** `ActivityItem` | 违反 AGENTS.md「前端 wire 类型是 IDL 生成件，**禁手编**」；与生产者无任何校验关系 |
+
+后果：生产者改字段 → 前端那份手写类型不跟着改 → 控制台活动流**静默**少字段/显空值；
+而 IDL 上那个占位类型让读契约的人以为该端点返回总览视图。
+
+**修法**：
+
+- `idl/overview.thrift:251` 新增 `struct ActivityItemView`（7 字段，与生产者 json 键一一对应）；
+- `idl/bianque.thrift:229` 端点声明改为 **`common.EmptyResp`**（中性占位，
+  与同仓另一条 SSE 端点 `/sessions/:id/events` **同一约定**），注释写明
+  「帧形态见 `overview.ActivityItemView`」；
+- `make idl-gen && make ts-gen` **成对跑**（`hz update` + `go run ./cmd/tool ts-gen`），
+  按仓库既有做法**删掉 hz 每次追的壳**（`bianque_api.go` 里那 10 行 stub，
+  与真身 `overview_extra.go` 重名会撞车——本轮删后该文件与 HEAD **逐字相同**）；
+- 前端改用生成件：`web/src/hooks/useOverviewActivity.ts` + `ActivityFeed.tsx`
+  手写类型删除，改 `import type { ActivityItemView } from '../types/api/overview'`；
+- **新增门禁** `biz/handler/bianque/activity_wire_test.go`：走**真实链路**
+  （真实迁移建表 → 真实插入 → `repo.ListActivityRecent` 真实查询 → 真实序列化），
+  把生产字节与 **IDL 声明面**（`overview.ActivityItemView`，由生成器产出）逐键比对：
+  键集 + 值类型 + **值本身**。
+
+**门禁的强度是被变异验证逼出来的（本轮最值钱的一条）**：
+
+第一版门禁只比「键集 + 值类型」，**变异 B（把 `bq_session.title AS title`
+从 SELECT 里去掉）没有变红**——因为该列没取到时 `Title` 是零值 `""`，
+**键仍在、类型仍是 string**，只是**值恒空**。控制台会显示一行空标题且不报任何错。
+补上「值须与刚插入的源数据一致」的断言后，变异 B 才被抓住，红字直接打出生产症状：
+
+```
+帧键 "title" 的值不对：期望 磁盘写满排查，实际 （生产字节: {"id":1,...,"title":"",...}）
+——多半是查询的 SELECT 少取了这列（键在、值恒空的那种漂移）
+```
+
+| 变异 | 期望 | 实测 |
+|---|---|---|
+| 生产者 `ActivityRow` 多一个字段（IDL 不改） | 红 | ✅ 红：`键 "org"：生产者多吐了（IDL 声明漏了该字段 → 前端类型缺字段）` |
+| 两处 SELECT 都少取 `title` 列 | 红 | ✅ 红（补上值断言后）：见上 |
+| 还原 | 绿 | ✅ 绿 |
+
+> **教训**：「比对两个结构的字段名」不等于「比对线上字节」。
+> 键集一致 + 类型一致，仍可能整列恒空——**判据面必须在值上**。
+
+#### 8.10.4 复验（独立 worktree，隔离并发会话的依赖升级中间态）
+
+**并发会话状态**：本轮全程有一个并发会话在做**依赖升级**
+（`go.mod` 于 12:03:28 被改：oekit/concurrency v0.17.1→v0.18.0、
+metrics v0.1.8→v0.1.9、timertask v0.1.10→v0.2.1、bootstrap v0.6.3→v0.6.4），
+而这些新版本**不在离线模块缓存里**（旧版本在）→ 主工作树此刻
+`GOPROXY=off` 构建**必然失败**（`module lookup disabled by GOPROXY=off`）。
+**这不是本轮改动引入的**，故按「红的先归因再算回归」纪律，
+在 `git worktree add --detach` 的 **HEAD 干净副本**上复验
+（沙箱缓存用绝对路径指向主工作树的 `.gomodcache-mavis`/`.gocache-mavis`）：
+
+- `go build ./...` → **EXIT=0**；
+- `go test ./...` → **EXIT=0，0 条 FAIL**（全量绿）；
+- `go vet ./internal/deploy/... ./internal/tooling/deploy/... ./biz/handler/bianque/...` → 净；
+- `gofmt -l`（按仓库口径只扫本仓源码）→ 空；
+- `go run ./cmd/tool archcheck` → **架构治理检查通过**（14 条规则，EXIT=0）；
+- `web/`：`npx tsc --noEmit` → **EXIT=0**；`pnpm test -- --maxWorkers 4` →
+  **77 文件 / 585 用例全绿**（含本轮改动的 `useOverviewActivity` / `ActivityFeed` 所在文件）。
+
+**回拷**：复验通过后把改动按路径回拷主工作树（**不含 `go.mod`/`go.sum`**——
+那两份是并发会话的），并按纪律**不提交**（工作树有他人大量在途改动：
+`internal/engine/scheduler/**`、`internal/repo/**`、`internal/service/**`、
+`.golangci.yml`、`run_services.go` 等）。
+
+#### 8.10.5 遗留（留给下一轮）
+
+1. **§4.3 第二批仍剩 4 项**：#13 控制面 leader 门、#15 standalone-minimal +
+   `docs/CONFIG_REFERENCE.md`、#16 术语表 + `docs/README.md` 索引 + `docs/ENGINEERING.md`、
+   #18 `client.ts` 请求体类型。**#16 是纯文档面、无冲突面、可整块做**。
+2. **§6 #8**（`go mod verify` 两个模块「dir has been modified」）仍未追查。
+3. **上游 #26 待跟进**：`oekit/hertz` 若导出 `Response`/`Health` 类型，
+   本仓 `parseHealth` 应直接复用上游类型（判据面进一步回到生产者）；
+   本轮已把「形态认知」补齐，但**结构体仍是手写**——这是刻意留下的接缝。
+4. **新门禁的依赖面**：`activity_wire_test.go` 用 `repo.Migrate` 建表，
+   而并发会话本轮正在改 `internal/repo/migrate.go`——**若迁移语义变化，该门禁会红**，
+   届时需按新语义调整（不是回归）。
+5. **本仓的 degraded 态仍不可达**（两个 MCP 检查器返回普通 error → 503）。
+   若日后把「某个 MCP server 不可用」判为**软依赖降级**（这正是上游
+   `health.Degraded` 的设计意图），本轮修好的判据面**立即生效**——
+   在那之前，本仓的降级语义只在**契约层**成立。
+
+### 8.11 本轮（2026-10-20 12:08–12:50）：活动流契约的**消费侧**补强（补 §8.10 留下的半边）
+
+**本轮一句话**：§8.10 把活动流（SSE）帧形态收进了 IDL 并在**生产侧**钉住了
+（`activity_wire_test.go` 走真实链路比对线上字节）——但**消费侧**仍留着
+`JSON.parse(data) as ActivityItemView` 这个**无校验断言**：
+断言是编译期的，对 SSE 帧这种外部输入零运行时保护。后端换字段名、网关/反代改了
+响应体，前端仍照常编译、照常渲染，只是内容**静默**变空（多余字段被丢弃、
+缺失字段变 undefined）——页面不报错，只会「显示不对」。
+
+**这一轮是「同一个问题、独立发现、两个解法」**——如实记录取舍：
+
+| 面 | 并发会话（§8.10）已做 | 本轮（§8.11）补的 |
+|---|---|---|
+| 契约声明面 | ✅ `idl/overview.thrift` 加 `ActivityItemView`；端点声明改 `common.EmptyResp` 中性占位 | 不重复 |
+| 生产侧门禁 | ✅ 驱真实生产者（迁移→插入→查询→序列化）+ 逐键比对**值**（能抓「SELECT 少取一列」导致**键在值空**） | 不重复——**它比我原本的方案强**（我第一版只比键集+值类型，变异「SELECT 少取 title 列」打不红） |
+| **消费侧运行时保护** | ❌ 仍是 `as ActivityItemView` 断言 | ✅ 本轮：`isActivityItem` 形状守卫 + 前端测试 |
+| 前端测试 | ❌ 无 | ✅ 本轮：新增 `useOverviewActivity.test.ts`（12 用例） |
+| 前端编译 | ❌ 留了 `ActivityFeed.tsx` 仍 import 已删除的 `ActivityItem` → **tsc 红** | ✅ 本轮：改引用 `types/api/overview` 的 `ActivityItemView` |
+
+#### 8.11.1 落地：消费侧形状守卫（`web/src/hooks/useOverviewActivity.ts`）
+
+- 新增 `isActivityItem(v): v is ActivityItemView`——判据 = **7 个字段的键在不在
+  + 值类型对不对**（`id:number`，其余 6 项 `string`），与 IDL
+  `ActivityItemView` 逐字对齐。**只查形状，不查业务取值**（`level` 合法性、
+  `type` 是否属 `repo.ActivityTypes` 族由后端负责——前端不该复制那份清单）。
+- `onFrame` 从「`try` 包住断言」改为「`try` 只包 `JSON.parse` + 守卫另判」：
+  坏帧**丢弃**，不再以断言半截接受。
+- `ActivityFeed.tsx` 改 `import type { ActivityItemView } from '../../types/api/overview'`
+  （原先 import 的是 `hooks/useOverviewActivity` 里那个**已删除**的 `ActivityItem`
+  → 并发会话那批改动**遗留了 tsc 编译错误**，本轮收口）。
+
+**为什么必须有守卫（判据面在消费侧）**：契约测试钉的是「**后端吐出的字节** ==
+IDL 声明」——它管后端，管不到「反代/网关改写响应体」「后端线上版本与前端部署
+版本不一致」这两类漂移。而断言对这两类漂移**完全无感**：字段名对不上时，
+多余字段被 `as` 断言静默丢弃、缺失字段变 `undefined`，页面照常渲染出
+一行空标题且不报任何错。
+
+#### 8.11.2 变异验证（打决策点，证明这条防线能红）
+
+| 变异 | 期望 | 实测 |
+|---|---|---|
+| 去掉 `onFrame` 的 `isActivityItem` 守卫（退回 `as` 断言） | 红 | ✅ 红 **2 条**：`坏帧被丢弃、完整帧入列` + `全坏帧：列表恒空且游标不推进` |
+| 还原 | 绿 | ✅ 绿（78 文件 / 593 用例全绿） |
+
+> **用例打的是行为不是辅助函数**：`isActivityItem` 本身的 5 个用例只测「判据对不对」；
+> 真正钉住「坏帧被丢弃」的是 2 条 **hook 级**用例——它们断言**游标不推进**
+> （`after=42` 不出现在重连请求里）。游标是「丢弃 vs 半截接受」的唯一可观测差异：
+> 丢了就意味着该帧永远补不回来（断线续传从 42 之后开始）。变异打不中辅助函数
+> 层面而能打中行为层面，才说明它守在了决策点上。
+
+#### 8.11.3 复验（独立 worktree，隔离并发会话的依赖升级中间态）
+
+**并发会话状态**：全程在做**依赖升级**（`go.mod` 12:03:28 改：
+`oekit/concurrency v0.17.1→v0.18.0`、`metrics v0.1.8→v0.1.9`、
+`timertask v0.1.10→v0.2.1`、`oagentkit/llm v0.13.0→v0.14.1` 等 10+ 模块），
+新版本**不在离线模块缓存**（旧版本在）→ 主工作树 `GOPROXY=off` 构建**必然失败**
+（`module lookup disabled by GOPROXY=off`）。**不是本轮改动引入的**，
+按「红的先归因再算回归」纪律，一律在 `git worktree add --detach` 的
+**HEAD 干净副本**上复验（沙箱缓存用绝对路径指向主工作树的
+`.gomodcache-mavis`/`.gocache-mavis`）：
+
+- `go build ./...` → **EXIT=0**；
+- `go test ./...` → **0 条 FAIL**（全量绿）；
+- `go vet ./...` → 净；`gofmt -l`（按仓库口径只扫本仓源码）→ 空；
+- `go run ./cmd/tool archcheck` → **架构治理检查通过**（EXIT=0）；
+- `web/`：`tsc --noEmit` → **净**；`pnpm test -- --maxWorkers 4` →
+  **78 文件 / 593 用例全绿**；`eslint`（本轮 3 个文件）→ 净。
+
+**主树前端单独复跑**：搬回主树后 `pnpm test -- --maxWorkers 4` → **78/593 全绿**
+（搬回路径：`web/src/hooks/useOverviewActivity.ts`、
+`web/src/hooks/useOverviewActivity.test.ts`、`web/src/components/overview/ActivityFeed.tsx`）。
+
+> **一条归因记录**：变异验证那次全量跑里另有 6 条红（`AuditLogsView.test.tsx`、
+> `ImView.test.tsx` 等，15~17s 超时形态）——**与本轮改动零 import 耦合**
+> （已 grep 确认这两个文件不 import 本轮改动的任何模块），且还原后全量全绿，
+> 符合 AGENTS.md 记的「全量并发负载假红」形态（`testTimeout=15s` 裕度在
+> `vite.config` test 段）。**不是回归**。
+
+#### 8.11.4 遗留（留给下一轮）
+
+1. **§4.3 第二批仍剩 4 项**：#13 控制面 leader 门、#15 standalone-minimal +
+   `docs/CONFIG_REFERENCE.md`、#16 术语表 + `docs/README.md` 索引 +
+   `docs/ENGINEERING.md`、#18 `client.ts` 请求体类型。**#16 是纯文档面、
+   无冲突面、可整块做**。
+2. **§6 #8**（`go mod verify` 两个模块「dir has been modified」）仍未追查。
+3. **上游 #26 待跟进**：`oekit/hertz` 若导出 `Response`/`Health` 类型，
+   本仓 `parseHealth` 应直接复用上游类型（判据面进一步回到生产者）。
+4. **新门禁的依赖面**（承 §8.10.5 第 4 条）：`activity_wire_test.go` 用
+   `repo.Migrate` 建表，而并发会话正在改 `internal/repo/migrate.go` 与依赖面——
+   若迁移语义变化，该门禁会红，届时按新语义调整（不是回归）。
+5. **本轮新门禁的依赖面**：`useOverviewActivity.test.ts` 断言「坏帧不推进游标」，
+   判据是**重连请求的 `after=` 参数**——若将来重连策略改为「不带游标」，
+   该断言会失效（届时需改判据面，不是回归）。
+6. **本仓的 degraded 态仍不可达**（承 §8.10.5 第 5 条）：两个 MCP 检查器返回
+   普通 error → 503，故 `degraded` 语义当下只在**契约层**成立。
+
+### 8.12 本轮（2026-10-20 12:31–13:10）：台账 §8.5「重复实现清单」执行——四处自造实现换框架包
+
+**本轮一句话**：把 §8.5 盘点出的「宿主自造点」前 5 项里的 **#1（archcheck，前批已完成）**
+之外的四项——**#2 用量采集 / #3 OTel 装配 / #4 公开检索客户端 / #5 退避重试**——
+的**机制层**整个交给外仓包，本仓只留**领域语义**（归因字段、定价口径、热更契约、
+工具错误契约）；生产码净减 **75 行**，删掉 3 份与外仓**同形**的自造实现，
+另白拿 2 项此前**没有**的能力。
+
+#### 8.12.1 查进展：一条**环境事实**推翻了上一轮的「阻塞」判断
+
+§8.5 的 #4/#5 当初标着「代价中/低，但缺外仓能力」；本轮先查外仓真相，
+发现**不是能力缺失，是本机取不到**：
+
+- 上轮判「oagentkit/tools 不在 go.mod → 接不了」——实为**本机无网络**；
+- 复核发现 **`proxy.golang.org` 不可达，但 `goproxy.cn` 可达**（HTTP 200），
+  而本仓 `go env GOPROXY` 配的正是 `https://goproxy.cn,direct` →
+  **网络一直可用**，是先前只试了官方代理就下了「无网络」的结论；
+- 于是拉到 `oekit/concurrency@v0.18.0`：**`retry.DoValue[T]` 已存在**
+  （= 批次在 §8.5 提的 oekit/concurrency#48 的诉求，**上游已实现**），
+  `oagentkit/tools@v0.10.0` 也在（`bashguard` + `websearch` 两个子包）。
+
+> **纪律复用**：这正是 AGENTS.md「批量检查里的『没有』可能是传输失败」的同族形态——
+> **先问「是没查到，还是查不成」**。上轮把「本机取不到」写成了「外仓没有」，
+> 差点让三处本可精简的自造实现被长期合理化。
+
+#### 8.12.2 落地四处（机制换框架，领域留下）
+
+| # | 自造点 | 换成 | 生产码 | 保留下来的（本仓语义） |
+|---|---|---|---|---|
+| 2 | `internal/llm/obs.go`（176 行）自造 eino 采集器 | `oagentkit/llm.NewUsageHandler` + `WithUsageLabels` + `WithCallCounter` | 128→106 | 归因（session/case/step/agent）+ **实际模型名口径**（定价用）+ 落库事件类型 |
+| 5 | `internal/llm/retry_model.go`（122 行）自造退避+抖动循环 | `oekit/concurrency/retry.DoValue` | 68→68 | **429 形态判定**（限流重试的唯一闸门）+ 耗尽文案 + 重试留痕钩子 |
+| 4 | `internal/search/`（156 行）自造 SearXNG 客户端 | `oagentkit/tools/websearch`（`Result`/`Service` 用**类型别名**） | 127→79 | **热更契约**（设置页保存即生效、并发安全）+ 工具契约 |
+| 3 | `internal/obs/otel.go`（101 行）自造 OTLP 装配 | `oekit/tracing.Init`（gRPC 形态） | 83→78 | **http 形态**（OTLP/HTTP protobuf + headers → Langfuse/SaaS，上游尚无） |
+
+**四处都守住了同一条纪律**：**能换的是「机制」，不能换的是「口径」**——
+凡是与本仓账本/契约绑定的语义，一律留在本仓（定价按实际模型名、429 判定、
+热更、工具错误契约）。
+
+**如实记录的行为/语义差异**（用框架即接受其语义，但必须写明）：
+
+1. **用量采集**：外仓的归因通道是 `Labels`（map[string]string，**注入时拷贝**），
+   本仓归因是带类型的（`StepID *uint64`）→ 桥接层做一次字符串往返；
+   且**模型回填必须重新注入标签**（`WithAttributionModel` 之后的拷贝不会自动更新）
+   ——这条已写成用例钉住（变异验证：去掉重注入 → 用例红，红字即生产症状）。
+2. **重试抖动**：本仓原为**双侧 ±25%**，上游为**单侧向上** `[d, d*(1+ratio))`
+   （不打散到比计算值更短）——上游语义更稳，打散效果等价。
+   其余（2s/4s/8s/16s/32s 序列、ctx 取消即停、非限流错误原样透传、耗尽文案）不变。
+3. **web_search 错误契约**：本仓原实现把错误抛进框架错误通道（中止整轮），
+   上游返回**可降级文本**（agent 可自行换路）——与本仓 `rag.AsTool` 同一契约，
+   本轮一并对齐（**这是一处修复，不是纯搬迁**）。
+4. **OTel**：上游 `tracing.Init` 在 endpoint 非空时**同时**初始化 OTLP gRPC
+   Metrics（15s 周期 + runtime 指标）——本仓此前只导 traces；
+   并自动安装传播器（B3/OT/W3C/Baggage，本仓此前**一个都没装**）。
+
+**白拿的能力**（此前本仓**没有**，不是搬家是新增）：
+
+- 用量采集的**流式分支**（`OnEndWithStreamOutput`）：本仓当时全链非流式，
+  一旦开流，只注册 OnEnd 的 handler **一条记录都不产生**（静默失明）；
+- **Client 已记账防重标记**（两侧不会双计）；已核实本仓只走
+  `NewOpenAIProvider`/`NewFailoverModel`、**从不构造 `akllm.Client`** →
+  该标记在本仓**永不触发**（不双计、也不误吞记录）；
+- `retry.DoValue` 带返回值维（装饰器型调用方不必自写循环）；
+- 传播器 + MeterProvider（OTel 出口更完整）。
+
+**顺带清掉一个陈旧依赖**：`go mod tidy` 发现 `github.com/oagentkit/obs`
+是**零引用的直接依赖**（全仓 grep 0 命中 + tidy 删除，两个独立证据）——
+本仓的观测面实为自造的 `internal/obs`（本轮已改委派 `oekit/tracing`）。
+
+#### 8.12.3 复验（独立 worktree，与并发会话隔离）
+
+- `go build ./...` → **EXIT=0**；
+- `go test ./...` → **0 条 FAIL**（全量绿）；
+- `go vet` / `gofmt -l` → 净；
+- `go run ./cmd/tool archcheck` → 架构治理检查通过；
+- 三个改动包的测试在**主工作树**（并发会话的新版依赖 oagentkit/llm v0.14.1
+  语境下）**同样全绿**——即不只在新旧两个依赖版本下成立。
+
+**依赖面变更**（并发会话正在改 go.mod，故**只做外科手术式增补**，
+不覆盖其版本选择）：新增直接依赖 `oagentkit/tools v0.10.0`；
+`oekit/tracing` 由 indirect 转直接；`otlptracegrpc` 由直接转 indirect
+（gRPC 导出器已委派上游，本仓只留 http 形态）；
+`oekit/concurrency` 抬到 v0.18.0（**并发会话已抬到同一版本**，无冲突）。
+
+#### 8.12.4 遗留（§8.5 清单剩余项的处置理由）
+
+| # | 项 | 本轮判定 |
+|---|---|---|
+| 6 | `internal/accesslog`（231 行）→ `oekit/middleware.WithAccessLogSink` | **部分接**：上游只有采集层（跳过/脱敏/sink），本仓多出**XFF 采信边界**（上游 `c.ClientIP()` 无条件采信 XFF——直接换掉等于**削弱安全属性**）+ 落库/打码/保留期清扫。**不换** |
+| 7 | `tools/servers/askops/readonly_parse.go`（360 行）→ `oagentkit/tools/bashguard` | **部分接**：结构层可换（上游是**真 shell AST**），但 708 行域白名单是领域资产；且这是**安全敏感的只读命令闸**，换错即放开写操作。**本轮不做**（留给独立批次） |
+| 8 | `internal/conf`（1742 行）→ `oekit/core/config` | **保留自造**：env 优先级语义与 core **相反**（core=yaml>env>default，本仓=env>yaml——改=改安全姿态） |
+| 9 | `internal/service/memory_svc.go`（1019 行）→ `agent-memory/pipeline/*` | **保留自造**：M7-b2 已裁定（域形状 host/cluster/team，持久化面已对齐 `store.Store` 契约） |
+
+**另有一处环境事实值得记**：本机 `proxy.golang.org` 不可达但 `goproxy.cn` 可达
+（`go env GOPROXY` 配的就是后者）——**「无网络」的结论要按代理逐个试**，
+否则会把「取不到」误写成「外仓没有」。
+
+### 8.12 本轮（2026-10-20 12:55–13:40）：前端 API 请求体类型化（台账 §4.3 #18 落地）+ 门禁
+
+**本轮一句话**：台账 §4.3 #18 说的「`client.ts` 的 `post(url, body: unknown)`
+加请求体类型参数」落地——**但落点与台账设想的不同，且台账的一处数字是错的**。
+
+#### 8.12.1 查进展：先实测「138 个请求结构中 68 个无编译期保护」
+
+台账 #18 的数字是**估的**（估「138 个请求结构」对应 IDL 里 139 个 `*Req` 结构）。
+本轮用 AST 逐点统计**实际**的 `post` 调用点（102 个，不含测试）：
+
+| 形态 | 数量 | 说明 |
+|---|---|---|
+| **已有类型标注** | **59** | `const body: XxxReq = {...}` 或形参 `req: XxxReq`——**本来就有编译期保护** |
+| 无保护（对象字面量直传） | 42 | 真正的缺口 |
+| IDL 声明无请求体 | 1 | `POST /experts/reload`（IDL 方法不带 req 参数）——无字段可漂移 |
+
+故台账「68 个无编译期保护」订正为：**真无保护的是 42 个**（41 个可约束 + 1 个无请求体豁免）。
+**59 个已有保护的，本轮刻意不动**——见 8.12.3 的取舍。
+
+#### 8.12.2 落地：请求体用 IDL 生成类型约束（判据面回到生产者）
+
+请求体的**声明面在 IDL**：`idl/<域>.thrift` 的 `*Req` 结构（带 `api.json` 注解）
+→ `make ts-gen` → `web/src/types/api/<域>.ts` 的同名接口。故请求体类型**不必手写**：
+
+```ts
+return post(`${BASE}/sessions`, {
+  input, host, cluster, expert_slug: expertSlug || undefined, ...
+} satisfies Partial<CreateSessionReq>);
+```
+
+**为什么是 `Partial` 而不是直接用 Req 类型**：IDL 的 Req 字段 **93%（257/277）标的是
+非 optional**（Go 侧零值 = 省略该键），而前端实际就是「只传用得到的键、其余传
+`undefined`」——直接用 Req 类型会要求所有键都在，与真实语义不符（实测：用 Req
+类型约束会立刻红一片）。`Partial` 表达的是「**键集与类型须落在 IDL 声明内**」，
+正是漂移检测要的判据。
+
+**为什么不用第二个泛型参数**（`post<TResp, TReq>`）：TS **不允许省略中间类型实参**
+——显式给了 `TReq` 就得显式给 `TResp`，等于把响应类型从「靠返回类型注解反推」
+逼成「每个调用点手写一遍」（102 个调用点）。实测 6 种形态后选定
+`satisfies`：**`post` 签名与响应泛型反推能力完全不变**，零破坏面。
+
+**漂移的失效形态（改前 vs 改后）**：
+
+| | 改前 | 改后 |
+|---|---|---|
+| 后端改字段名（如 `host` → `hosts`） | 前端照常编译、照常发请求 → **后端收到未知字段，行为静默** | `tsc` 报 `TS2561: 'hosts' does not exist in type 'Partial<CreateSessionReq>'. Did you mean 'host'?` |
+
+#### 8.12.3 一处取舍：已带类型标注的 59 处**刻意不加** `satisfies`
+
+批量改造的首版给**全部** 102 个调用点都加了 `satisfies Partial<XxxReq>`。
+复查时发现其中 59 处的 body **本来就有类型标注**（`const body: XxxReq = {...}`），
+而 `Partial<XxxReq>` 比 `XxxReq` **更松**——给已有强约束的 body 加 `Partial` 约束
+= **把强约束改成弱约束**（原本必填的键变成可省）。故**逐条回退这 59 处**，
+只在真正无保护的 42 处加。
+
+> **教训**：批量改造前应先量「已有形态」，否则会用「统一的新形态」覆盖掉
+> 「已有的更强形态」——**改完看起来更规范、实则保护被削弱**。
+> 这与「替换不是覆盖」同族：**新方案不是无条件优于旧形态**。
+
+#### 8.12.4 门禁：AST 判定（不用文本 grep）+ 接入 `make check`
+
+新增 `web/scripts/check-api-body-types.mjs`（走 **TypeScript 编译器 API** 做 AST 判定）：
+
+- **判「受约束」认三种形态**：`satisfies` / 变量声明带类型标注 / 形参带类型标注
+  ——与 8.12.3 的取舍一致（门禁**不得**逼人把强约束改成弱约束）；
+- **豁免表由 IDL 现场解析**（方法不带 req 参数 = 无请求体端点），不手写；
+- **符号解析用 TypeChecker 按声明节点**，不按变量名：同一文件里多个函数各有
+  同名 `body` 变量（`const body = {...}`），按名字索引会**假红**（后声明的覆盖
+  前面）或**假绿**（改成 Set 后任一受约束就全算受约束）——两种都比没有门禁更坏；
+- 接入 `make api-body-types-check`，并挂进 `check` / `verify` 聚合。
+
+**变异验证（三个方向都红）**：
+
+| 变异 | 期望 | 实测 |
+|---|---|---|
+| 去掉某调用点的 `satisfies` | 红 | ✅ 红：`src/api/approvals.ts:28` |
+| 新增一个未约束的 post 调用点（模拟「新增端点的人忘了加」） | 红 | ✅ 红：`src/api/approvals.ts:38` |
+| 把已有类型标注的 body 改成无标注 | 红 | ✅ 红：`src/api/auth.ts:47` |
+| 还原 | 绿 | ✅ 绿 |
+
+#### 8.12.5 顺带修掉上轮交付的**假红**（我自己的缺陷）
+
+上轮（§8.11）新增的 `useOverviewActivity.test.ts` 在**全量并发跑**时偶发红
+（实测两轮：一次红 `SessionList.test.tsx` 15.9s 超时、一次红本文件「全坏帧」
+用例 1057ms），**隔离单跑全绿**——是**时序假红**。
+
+根因（实测）：该用例等「断流后重连」，而**重连退避是 1s 真实定时器**
+（`BASE_BACKOFF_MS`），`waitFor` 的**默认超时也是 1s**——两者赛跑，机器负载
+一高就红。**假红比没有这条断言更坏**（团队会开始绕它），故 4 处 `waitFor`
+全部**显式给 3s 窗口**，不依赖默认值。
+
+> **纪律**：新写的异步断言若依赖真实定时器，**必须显式给窗口**——
+> 默认值与被测时序撞车时，红的是断言不是代码。
+
+#### 8.12.6 复验
+
+- `web/`：`tsc --noEmit` → **净**；`eslint src/api/` → **净**；
+  `pnpm test -- --maxWorkers 4` → **78 文件 / 593 用例全绿**（连跑两轮；
+  第二轮红的 4 条见下方归因）；`node scripts/check-api-body-types.mjs` → **通过**
+  （EXIT=0）；`make api-body-types-check` → **通过**（EXIT=0）；
+- Go 侧：并发会话本轮的依赖升级（`a5b4e0c1`）已提交，主树 `go build ./...` → **EXIT=0**
+  （此前因新版本不在离线缓存而必然红，是**依赖面**问题、非本轮引入）；
+  `go test ./...` → **0 条 FAIL**（全量绿）。
+
+> **一条归因（前端第二轮全量红 4 条）**：第二轮全量并发跑红 4 条
+> （`ImView`/`SessionList`/`MemoryView`/`SettingsView`），**全是我没碰过的文件**，
+> 形态全是 **15~18s 超时**（`testTimeout=15s` 的边界）；**低并发隔离跑 78/593 全绿**。
+> 零耦合已逐条核实：这 4 个文件 import 的 `api/im`/`api/memory`/`api/settings`
+> **本轮未改**（它们本来就有类型标注，改造时已回退恢复原样）；我唯一改的公共面
+> `api/client.ts` 是**纯注释、零代码变更**（已用 `git diff` 排除注释行验证）。
+> 故判为**全量并发负载假红**（AGENTS.md 已记形态：失败清单逐轮漂移 + 隔离全绿
+> = 时序假红），**非本轮回归**。
+
+#### 8.12.7 遗留（留给下一轮）
+
+1. **§4.3 第二批仍剩 3 项**：#13 控制面 leader 门、#15 standalone-minimal +
+   `docs/CONFIG_REFERENCE.md`、#16 术语表 + `docs/README.md` 索引 +
+   `docs/ENGINEERING.md`。**#16 是纯文档面、无冲突面、可整块做**。
+2. **§6 #8**（`go mod verify` 两个模块「dir has been modified」）仍未追查。
+3. **上游 #26 待跟进**：`oekit/hertz` 若导出 `Response`/`Health` 类型，
+   本仓 `parseHealth` 应直接复用上游类型（判据面进一步回到生产者）。
+4. **IDL 的 optional 语义未修**：257/277 个 Req 字段标为非 optional，但业务语义是
+   「空=省略」。本轮用 `Partial` **绕过**了这个不一致（门禁与约束都按
+   `Partial` 走），但**根因在 IDL**——若日后把它订正为 optional，本轮的
+   `Partial` 仍兼容（`Partial<Partial<T>> ≡ Partial<T>`），但 IDL 与 Go 侧
+   零值语义的对应关系值得单独澄清。
+5. **门禁只管 `web/src/api/`**：`post` 在 `web/src/` 其他目录若有调用点（如组件内
+   直调），不在门禁范围。实测当前无此类调用，但门禁的扫描范围是**目录前缀**
+   语义——新增目录需显式纳入。
+6. **`vite.config` 的 `testTimeout=15s` 在全量并发下已不够**（本轮实测：并发跑
+   有 4 条 15~18s 超时红，隔离跑全绿）。AGENTS.md 记过「裕度在 vite.config test
+   段」，**该裕度现已被并发负载吃满**。本轮**未擅自放宽**——放宽全局超时会让
+   所有文件的失败形态判定一起变松（真回归也会被拖到 15s 后才报），属仓级决定。
+   建议下轮单独处理：或按文件分级给 timeout，或把 `isolate: false` 打开
+   （vitest 提示可省约 7.9s 启动时间，见 `pnpm test` 输出）。
+
+### 8.13 本轮（2026-10-20 13:45–14:30）：台账 §8.12.7 遗留项落地（#13 leader 门 / #15 配置面 / #16 文档面）+ 两处台账订正
+
+**本轮一句话**：§8.12.7 遗留清单里可做的四项全部落地，其中 **#13 的门控清单与台账
+原文不一致（1 项不该门控、1 项只门一半）**，已按代码事实订正；**#2 结案为「非篡改」**。
+
+#### 8.13.1 #13 控制面 leader 门（新增 `internal/leader`）
+
+多副本下每个副本都起全套后台循环，其中**对同一份库做同一件事**的那些多跑一份 =
+重复清扫 / 重复外发 / **重复烧 LLM 钱**（在线评测）。
+
+- **选主口径（确定性 · 无协调 · 零新增状态面）**：候选集 = 心跳新鲜者
+  （`now - last_beat <= TTL`），leader = 候选集里 `instance_id` 字典序最小者。
+  全部副本独立算出同一个 leader → **不需要互斥锁、不需要新增表**；复用既有的
+  `bq_instance_heartbeat`（批次一百三十三的实例存活租约）。
+- **失败开放（fail-open）**：心跳表读不到 / 无存活候选 → 本副本自任 leader。
+  理由：全局作业幂等，多跑是浪费；控制面**静默停摆**不可恢复（审计不外发、事件不
+  清理、评测不跑）——**宁可多跑，不可不跑**。
+- 新增 conf 面 `scheduler.control_plane_leader`（三态指针，nil=缺省开 / false=存量
+  语义全副本都跑）+ 架构 policy 登记 `leader` 模块 + `docs/CONTROL_PLANE_LEADER.md`。
+
+**台账订正（§4.3 #13 的清单）**：门控必须落在**操作级**，不是循环级。逐项核实后：
+
+| 台账原文 | 核实结论 | 依据 |
+|---|---|---|
+| `event-tail` 该门控 | **不该门控** | `eventbus.Hub` 是**进程内内存结构**（`run.go:708` `eventbus.NewHub()`），他副本的事件靠**本副本** tail DB 再灌进本地 Hub。门控后非 leader 副本的 SSE 客户端**永远收不到他副本的事件**——是制造空洞，不是省资源 |
+| `knowledge-flywheel` 该门控 | **只门一半** | 事件半边（`onEv`）消费的是**本副本** `bus` 的事件 → 每副本作业，不门；兜底扫描半边（`sweep`）扫全库 → 全局作业，套门 |
+
+最终套门 6 项：`approval-sweep` / `eval-auto` / `event-prune` / `audit-forward` /
+`audit-prune` / 知识归档**兜底扫描**半边。**不套门**且**已天然多副本安全**的：
+`automation-timer`/`automation-sweep`（唯一约束裁定 winner + `outcome_notified_at` 幂等）、
+`identity-watch`（notified 标记）、`approval-notify-sweep`（推送后落标记，at-least-once）。
+
+> **教训**：台账把「哪个循环该门控」列成清单时，要先问「**这个循环里的作业是全局的
+> 还是每副本的**」——同一循环里可能两者都有（flywheel）。门控面搞错，方向就是反的。
+
+#### 8.13.2 #15 配置面三件套（`etc/config-standalone-minimal.yaml` + `etc/README.md` + `docs/CONFIG_REFERENCE.md`）
+
+- **最小配置**（≈15 行）：standalone + SQLite + 零外部依赖。**配置文件是强制的**
+  （`-env` 读 `etc/config-<env>.yaml`，读不到即拒启）——「最小」指内容最少，不是
+  「可以不配」。附三条预期行为（无 LLM key → mock；无 MCP → 平台能起但诊断如实报
+  工具未配置）。
+- **`docs/CONFIG_REFERENCE.md` 自动生成**：新工具 `internal/tooling/configref`
+  （`bianque tool config-ref` / `--check`）。**走 AST 而不是反射**：反射拿不到字段
+  注释，而说明是参考文档的主要价值。生成器独立算出的键数 = **209**，与 §1.3 记的
+  「209 个 yaml 字段」**互证吻合**。
+- **漂移门禁进测试**（`internal/tooling/configref/configref_test.go`）而不是只放
+  Makefile 目标：Makefile 目标**可以被人跳过**（提交前忘了跑就漂了），测试进
+  `make test`/`make race`——**跑不掉**。
+
+**顺带补上一道仓里没有的门禁**：`internal/conf/etc_configs_test.go` ——**仓内发布的每
+一份 `etc/config-*.yaml` 都必须能被解析并通过校验**。此前**没有任何测试加载过
+etc/ 配置**，而顶层配置是严格模式（未知键拒载）——一份手滑写错键的 etc 配置会让
+平台**直接起不来**，且只在「部署时」才被发现。实测 15 份配置全部通过（cluster 档
+需要 `BQ_JWT_SECRET` / `BQ_CREDENTIAL_KEY` 环境注入，测试用占位值补上）。
+
+#### 8.13.3 #16 文档面三件套（`docs/README.md` + `docs/ENGINEERING.md` + README 术语表）
+
+- **`docs/README.md`**：按**角色**索引 50 篇文档（值班/部署/开发/产品/研究/台账），
+  不是按时间——按时间索引等于没有索引。
+- **`docs/ENGINEERING.md`**：**给新来的人读的导览**。`AGENTS.md` 是 907 行的「教训
+  现场」（纪律的权威来源），缺的是 orientation：系统是什么 / 一次请求的生命周期 /
+  代码地图 / 常见改动要碰的钉子点 / 怎么跑怎么验 / 纪律速查 / 并行会话纪律。
+- **README 术语表（12 词）**：与控制台人话化词表同源（`web/src/utils/vocab.ts` 是
+  界面侧映射单源）。
+
+#### 8.13.4 #3 `parseHealth` 直接复用上游类型
+
+`internal/deploy/probe.go` 的本地 `healthCheck` 结构体 → 改为**类型别名**
+`type healthCheck = hertzhealth.CheckResult`（`github.com/oekit/hertz/health`）。
+上一轮已把**字段口径**对齐到上游（注释明写「字段名以 oekit/hertz health.CheckResult
+为准」），但仍**本地再声明了一份形状**——生产者的形状变了（加字段/改语义），本地
+副本不会跟着变，探针就会按旧形状解析（字段错位/丢失是**静默**的）。别名让「判据面
+回到生产者」在**编译期**就成立。
+
+#### 8.13.5 #2 `go mod verify` 的「dir has been modified」：**结案为非篡改**
+
+§6 #8 记的两个模块（jsonschema/v6、swaggo/files）**至今未追查**。本轮查清了：
+
+- **实测**：把 6 个（隔离缓存）+ 3 个（共享缓存）被报「dir has been modified」的模块，
+  与 proxy 的官方 zip **逐文件比对**：
+  - **多出 0 个 / 缺失 1~22 个 / 内容不同 0 个**；
+  - 缺失的**全部**是 **Go 模块解压会跳过的路径**（`.`/`_` 开头的目录下的文件，
+    以及 `.gitmodules`）——Go 的 module 解压按模块 zip 规范跳过这些路径，而 proxy
+    打的 zip 里含它们。
+- **结论**：**不是篡改**。源码文件与官方 zip **逐字节一致**；报错是 **dirhash 的
+  必然不等**（它对目录里所有文件算哈希，而解压时被跳过的文件不在目录里）。**重下缓存
+  修不好**（重下还是跳过）。
+- **正确判据**是「源码文件逐字节 == 官方 zip」（已验：内容不同 0 个），
+  **不是** `go mod verify` 的退出码。
+- **影响面**：仅 `go mod verify` 的报告；构建与测试不受影响（被跳过的都是
+  IDE/编辑器配置，不参与编译）。本仓**没有**把 `go mod verify` 设为门禁
+  （Makefile / CI 均无）——这是对的，**否则会恒红**。
+
+#### 8.13.6 复验
+
+- `make check` 全绿（exit 0）；`internal/leader` 7 用例、`internal/tooling/configref`
+  3 用例、`internal/conf` 新增 1 组（15 份 etc 配置）全绿；
+- `make architecture-check` 通过（新增 `leader` 模块登记）；
+- `make config-ref-check` 通过（参考文档与结构体一致）。
+
+#### 8.13.7 本轮遗留
+
+1. **§4.3 第二批仍剩 2 项**：#13 已落；**#15 已落**；**#16 已落** —— 本轮把
+   §8.12.7 里的 3 项全部做掉。第二批**现已清空**。
+2. **§6 #6**（IDL 的 optional 语义）仍未修：根因在 IDL（257/277 个 Req 字段标为
+   非 optional，业务语义是「空=省略」），本轮的 `Partial` 是绕过而非修复。
+3. **§6 #8 已结案**（见 8.13.5）。
+4. **§8.12.7 #6**（`vite.config` 的 `testTimeout=15s`）**未擅自放宽**——属仓级决定。
+5. **§8.12.7 #5**（门禁只管 `web/src/api/`）仍是**扫描范围是目录前缀语义**的事实：
+   当前无此类调用点，但新增目录需显式纳入。
+6. **scheduler 剩余 9 簇**（flow/plan/verify/clarify/generalist/adjudicate/compact/
+   finalize/recovery）仍在根包——同属那个强连通分量，需逐簇以「消费者侧窄接口」拆出。

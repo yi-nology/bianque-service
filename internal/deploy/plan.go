@@ -241,6 +241,13 @@ func Plan(ctx context.Context, opt Options) (*Result, error) {
 //
 // 超时后**仍返回完整报告**：超时那一刻各项的状态是排障的第一手信息，
 // 只说一句「超时」等于把现场丢掉。
+//
+// # 降级不轮询，立即回报
+//
+// 生产者的降级态（软依赖降级）**不会自己好**：它是「服务可用、软依赖不可用」
+// 的显式声明（上游 health 的 degraded 语义），等下去只是白等到超时。
+// 且降级必须**当场判为未通过**——只看 HTTP 码的话降级与通过同形（都回 200），
+// 于是「验收通过：服务健康、已就绪」与「工具面降级」并存 = 假绿。
 func WaitHealthy(ctx context.Context, baseURL string, timeout time.Duration) (*Report, error) {
 	deadline := time.Now().Add(timeout)
 	var last *Report
@@ -255,6 +262,11 @@ func WaitHealthy(ctx context.Context, baseURL string, timeout time.Duration) (*R
 		if rep.OK {
 			return rep, nil
 		}
+		// 只降级、无硬失败：软依赖降级不自动恢复，立即回报（不等超时）。
+		if len(rep.Failed()) == 0 && len(rep.Degraded()) > 0 {
+			return last, fmt.Errorf("服务已就绪，但存在降级项（软依赖降级不自动恢复）: %s",
+				strings.Join(degradedNames(rep.Degraded()), "、"))
+		}
 		if time.Now().After(deadline) {
 			return last, fmt.Errorf("等待服务健康超时（%s）\n%s", timeout, rep.Render())
 		}
@@ -264,4 +276,17 @@ func WaitHealthy(ctx context.Context, baseURL string, timeout time.Duration) (*R
 		case <-time.After(2 * time.Second):
 		}
 	}
+}
+
+// degradedNames 列出降级项名（用于错误文案）。
+func degradedNames(items []ProbeResult) []string {
+	out := make([]string, 0, len(items))
+	for _, it := range items {
+		name := it.Name
+		if it.Detail != "" {
+			name += "（" + it.Detail + "）"
+		}
+		out = append(out, name)
+	}
+	return out
 }

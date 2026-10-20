@@ -17,14 +17,14 @@ package packlint
 
 import (
 	"bytes"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"flag"
 	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
+
+	"github.com/oekit/pkg/encoding"
 
 	"git.enjoye.top/enjoydream/bianque/internal/agents"
 	"git.enjoye.top/enjoydream/bianque/internal/conf"
@@ -167,8 +167,7 @@ func verifySkillsLock(dir string) int {
 		if err != nil {
 			return fatalf("skills-lock 指向的文件缺失: %s", rel)
 		}
-		sum := sha256.Sum256(data)
-		if hex.EncodeToString(sum[:]) != e.SHA256 {
+		if encoding.Sha256Hex(data) != e.SHA256 {
 			return fatalf("skills-lock 漂移: %s（sha256 不符——seed 被手工改动；跑 bq-markettool seed-sync --hub <hub> --apply 刷新，或同步修锁）", rel)
 		}
 	}

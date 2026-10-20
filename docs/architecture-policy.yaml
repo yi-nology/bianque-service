@@ -122,7 +122,9 @@ modules:
     managed: true
   - id: approvaltoken
     roots: [internal/approvaltoken]
-    requires: [] # 审批令牌面：纯叶子层
+    # 审批令牌面：纯叶子层。ext:github.com/oekit = oekit/pkg/encoding
+    # （sha256 hex 口径单源——批次三百六十四改接，此前自造三行 sha256+hex）。
+    requires: [ext:github.com/oekit]
     owner: platform
     managed: true
   - id: leader
@@ -201,8 +203,10 @@ modules:
     # requires: [agents, conf, engine, kbgroup, service, deploy, tscodegen,
     #            ext:github.com/oagentkit, ext:github.com/yi-nology]
     # tscodegen = TS 代码生成面（ts-gen 工具的实现体就在该模块里）。
+    # ext:github.com/oekit = oekit/pkg/encoding（pack-lint 的 sha256 口径单源，
+    #   批次三百六十四改接，此前自造 sha256+hex）。
     requires: [agents, conf, engine, kbgroup, service, deploy, tscodegen,
-               ext:github.com/oagentkit, ext:github.com/yi-nology]
+               ext:github.com/oagentkit, ext:github.com/yi-nology, ext:github.com/oekit]
     owner: platform
     managed: true
   - id: e2etool

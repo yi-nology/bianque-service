@@ -6,13 +6,12 @@ package repo
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"fmt"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/oekit/pkg/encoding"
 	"gorm.io/gorm"
 
 	"git.enjoye.top/enjoydream/bianque/internal/model"
@@ -40,8 +39,7 @@ func AuditCanonical(row *model.AuditLog) string {
 
 // AuditHashOf canonical 串 → 链哈希（sha256 hex）。
 func AuditHashOf(canonical string) string {
-	sum := sha256.Sum256([]byte(canonical))
-	return hex.EncodeToString(sum[:])
+	return encoding.Sha256(canonical)
 }
 
 // NormalizeAuditTs 入链时间归一：UTC + 微秒截断（双方言读回一致性的前提）。

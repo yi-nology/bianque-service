@@ -18,7 +18,7 @@ BQ_TOOLS_BIN ?= $(CURDIR)/tools/dist/bianque-tools
 # cover-gate 覆盖率阈值（internal/ 业务代码；生成层 biz/ 与 main.go 装配不计）。
 COV_MIN  := 58
 
-.PHONY: run build build-console console-build idl-gen ts-gen vet fmt-check lint test race cover cover-gate pack-lint doctor tools-dist web-test e2e eval-golden release-standalone architecture-check probe-check alert-metrics-check scheduler-pkg-check api-body-types-check config-ref-check clean
+.PHONY: run build build-console console-build idl-gen ts-gen vet fmt-check lint test race cover cover-gate pack-lint doctor tools-dist web-test e2e eval-golden release-standalone architecture-check probe-check alert-metrics-check scheduler-pkg-check api-body-types-check config-ref-check config-check web-lint clean
 
 run: ## 本地启动（standalone，默认 -env local；工具面缺 tools/dist 产物时告警降级，make tools-dist 构建）
 	$(EXPORT) BQ_TOOLS_BIN='$(BQ_TOOLS_BIN)' go run . -env $(ENV)
@@ -56,7 +56,10 @@ scheduler-pkg-check: ## 调度器簇包边界门禁（簇子包不得 import 根
 api-body-types-check: ## 前端 API 请求体类型化门禁（post 的 body 须受 IDL Req 类型约束——防新增端点漏加）
 	@$(EXPORT) cd web && node scripts/check-api-body-types.mjs
 
-verify: fmt-check vet lint architecture-check web-test api-body-types-check ## 提交前门禁聚合（对标 ZCode verify:pre-push：本地与 CI 同一条命令）
+web-lint: ## 前端静态检查（eslint；package.json 早有 lint 脚本，但此前**无门禁调用它**——已提交文件里的未用变量错误因此长期无人拦）
+	@cd web && { [ -d node_modules ] || { echo "web/node_modules 未安装：cd web && pnpm install"; exit 1; }; } && pnpm lint
+
+verify: fmt-check vet lint architecture-check web-test web-lint api-body-types-check ## 提交前门禁聚合（对标 ZCode verify:pre-push：本地与 CI 同一条命令）
 
 idl-gen: ## IDL 变更后重建 biz 层（hz update 增量：新方法 append，已有 handler 体不覆盖；与 ts-gen 成对跑）
 	$(EXPORT) hz update --idl idl/bianque.thrift
@@ -69,6 +72,9 @@ config-ref: ## 生成配置参考文档（internal/conf 结构体 → docs/CONFI
 
 config-ref-check: ## 配置参考文档漂移检查（与结构体不一致即非零退出；门禁也由 go test 兜底）
 	$(EXPORT) go run ./cmd/tool config-ref --conf internal/conf --out docs/CONFIG_REFERENCE.md --check
+
+config-check: ## 配置静态预检（仓内全部配置 vs 当前版本：未知键/结构错误；纯只读，不连 DB 不起服务）
+	$(EXPORT) go run ./cmd/tool config-check -all
 
 fmt-check:
 	# 只扫 **git 跟踪的 .go 文件**。
@@ -129,7 +135,7 @@ doctor: ## 平台自检（一条命令看全貌：工具面二进制/领域包/�
 
 
 
-check: fmt-check vet lint race cover-gate pack-lint tools-test probe-check alert-metrics-check scheduler-pkg-check api-body-types-check config-ref-check ## 完成度门禁聚合（DONE_CHECKLIST §2）
+check: fmt-check vet lint race cover-gate pack-lint tools-test probe-check alert-metrics-check scheduler-pkg-check api-body-types-check config-ref-check config-check web-lint ## 完成度门禁聚合（DONE_CHECKLIST §2）
 
 
 web-test: ## 前端单测（vitest；pnpm 生态；限 worker——全量并发有负载假红形态，批一百四十四/一百六十九在案；testTimeout=15s 裕度在 vite.config test 段〔批二百四十八：CLI 传参不达 vitest，失败清单逐轮漂移+隔离全绿=时序假红〕）

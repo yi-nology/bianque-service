@@ -21,6 +21,7 @@ import (
 	"strings"
 
 	"git.enjoye.top/enjoydream/bianque/internal/tooling/archcheck"
+	"git.enjoye.top/enjoydream/bianque/internal/tooling/configcheck"
 	"git.enjoye.top/enjoydream/bianque/internal/tooling/configref"
 	"git.enjoye.top/enjoydream/bianque/internal/tooling/deploy"
 	"git.enjoye.top/enjoydream/bianque/internal/tooling/kbclean"
@@ -46,6 +47,7 @@ var tools = []tool{
 	{"kbclean", "知识库 e2e/mock 残留清点与清理（含 Milvus 定点删）", kbclean.Main},
 	{"ts-gen", "thrift IDL → 前端 TS 类型生成（--check 只查漂移不落盘）", tsgen.Main},
 	{"config-ref", "配置参考文档生成（从 internal/conf 结构体导出；--check 只查漂移不落盘）", configref.Main},
+	{"config-check", "配置预检（升级前查配置与当前版本兼容性；纯只读，不连 DB 不起服务）", configcheck.Main},
 	{"deploy", "一键部署与自检（渲染配置→生成密钥→拉起→探活验收，验收不过即失败）", deploy.Main},
 }
 

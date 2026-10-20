@@ -15,8 +15,6 @@ package markettool
 
 import (
 	"bytes"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"flag"
 	"fmt"
@@ -25,6 +23,8 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+
+	"github.com/oekit/pkg/encoding"
 )
 
 type syncOp struct {
@@ -147,9 +147,8 @@ func writeSkillsLock(seedRoot string) error {
 		if err != nil {
 			return err
 		}
-		sum := sha256.Sum256(data)
 		out[filepath.ToSlash(rel)] = entry{
-			SHA256: hex.EncodeToString(sum[:]), Size: int64(len(data)),
+			SHA256: encoding.Sha256Hex(data), Size: int64(len(data)),
 		}
 		return nil
 	})

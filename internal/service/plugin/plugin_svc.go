@@ -10,8 +10,6 @@ package plugin
 import (
 	"archive/zip"
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -23,6 +21,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/oekit/pkg/encoding"
 	"gopkg.in/yaml.v3"
 	"gorm.io/gorm"
 
@@ -561,8 +560,7 @@ func fileFingerprint(path string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	sum := sha256.Sum256(raw)
-	return hex.EncodeToString(sum[:]), nil
+	return encoding.Sha256Hex(raw), nil
 }
 
 // readPackVersion 包目录 pack.yaml 的 version（尽力而为；解析失败=空）。

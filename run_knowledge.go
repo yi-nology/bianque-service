@@ -4,8 +4,6 @@ package main
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -18,6 +16,7 @@ import (
 	"github.com/cloudwego/eino/components/tool"
 	"github.com/oagentkit/rag"
 	"github.com/oekit/logx"
+	"github.com/oekit/pkg/encoding"
 
 	"git.enjoye.top/enjoydream/bianque/internal/conf"
 	"git.enjoye.top/enjoydream/bianque/internal/kbgroup"
@@ -298,8 +297,7 @@ const kbIndexStateName = ".milvus-index-state.json"
 // kbContentHash 台账键值：内容 sha256 hex（size+mtime 不可靠——rsync/tar 恢复会改
 // mtime 保内容，备份回滚会改内容保 mtime，内容哈希两头都稳）。
 func kbContentHash(content string) string {
-	sum := sha256.Sum256([]byte(content))
-	return hex.EncodeToString(sum[:])
+	return encoding.Sha256(content)
 }
 
 // kbIndexState 增量索引台账：rel → 已成功入向量面的内容 sha256。缺失/损坏=空台账

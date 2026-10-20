@@ -16,13 +16,12 @@ package repo
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"fmt"
 	"sort"
 	"strconv"
 	"time"
 
+	"github.com/oekit/pkg/encoding"
 	"gorm.io/gorm"
 
 	"git.enjoye.top/enjoydream/bianque/internal/model"
@@ -69,8 +68,7 @@ func init() {
 
 // MigrationChecksum 账本防漂移校验和（version|name 的 sha256）。
 func MigrationChecksum(version int, name string) string {
-	sum := sha256.Sum256([]byte(strconv.Itoa(version) + "|" + name))
-	return hex.EncodeToString(sum[:])
+	return encoding.Sha256(strconv.Itoa(version) + "|" + name)
 }
 
 // RunMigrations 执行全部未应用迁移（Migrate() 尾调用；CLI up 同入口）。

@@ -20,6 +20,7 @@ import (
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
 	"git.enjoye.top/enjoydream/bianque/internal/service/audit"
 	"git.enjoye.top/enjoydream/bianque/internal/service/common"
+	"github.com/oekit/pkg/encoding"
 	ekiterrors "github.com/oekit/pkg/errors"
 	"github.com/yi-nology/agent-harness/eventbus"
 	"github.com/yi-nology/agent-harness/protocol"
@@ -137,9 +138,9 @@ func (s *ApprovalSvc) WithFastTrack(fastTimeout time.Duration, maxRisk int) *App
 	return s
 }
 
+// sha256Hex 委托 oekit/pkg/encoding（本仓自写的那份与上游逐字同形）。
 func sha256Hex(s string) string {
-	sum := sha256.Sum256([]byte(s))
-	return hex.EncodeToString(sum[:])
+	return encoding.Sha256(s)
 }
 
 // signToken HMAC 确定性执行凭据：可由审批行字段无状态复验（Phase③ 多副本共享 secret 即跨副本有效）。

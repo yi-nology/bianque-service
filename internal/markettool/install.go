@@ -23,8 +23,6 @@ package markettool
 
 import (
 	"bytes"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"flag"
 	"fmt"
@@ -38,6 +36,7 @@ import (
 	"time"
 
 	"git.enjoye.top/enjoydream/bianque/internal/service"
+	"github.com/oekit/pkg/encoding"
 	"gopkg.in/yaml.v3"
 )
 
@@ -661,8 +660,7 @@ func verifyLockAt(bundle, packDir string) error {
 		if err != nil {
 			return fmt.Errorf("skills-lock 指向的文件缺失: %s", entry)
 		}
-		sum := sha256.Sum256(data)
-		if hex.EncodeToString(sum[:]) != meta.SHA256 {
+		if encoding.Sha256Hex(data) != meta.SHA256 {
 			return fmt.Errorf("skills-lock 漂移: %s（sha256 不符——远端与锁不一致，拒装；确认 hub 侧 seed-sync 刷新后重试）", entry)
 		}
 		checked++

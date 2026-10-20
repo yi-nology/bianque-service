@@ -14,12 +14,13 @@ import (
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/base64"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
 	"time"
+
+	"github.com/oekit/pkg/encoding"
 )
 
 // Payload 执行凭据载荷（契约文档 §2）。MAC 覆盖 b64url 后载荷串，字段序只在
@@ -40,8 +41,7 @@ func CanonicalCmdHash(cmds []string) string {
 	for i, c := range cmds {
 		trimmed[i] = strings.TrimSpace(c)
 	}
-	sum := sha256.Sum256([]byte(strings.Join(trimmed, "\n")))
-	return hex.EncodeToString(sum[:])
+	return encoding.Sha256(strings.Join(trimmed, "\n"))
 }
 
 // Sign 封装签发（payload.b64url + "." + MAC.b64url）。secret 空串=受审通道未配置，

@@ -1,4 +1,4 @@
-package scheduler
+package finalize
 
 // 接管摘要构建单测（spec 2026-09-13-interrupt-insert §5）：只计 StatusSucceeded 环节，
 // 失败/skipped 环节不计入；畸形 ReportJSON 按空 summary 容错。

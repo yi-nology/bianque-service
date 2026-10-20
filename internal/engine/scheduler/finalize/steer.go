@@ -1,4 +1,4 @@
-package scheduler
+package finalize
 
 // 接管（运行中 takeover 注入）的收尾语义：环节摘要报告构建。
 // spec 2026-09-13-interrupt-insert §5——机械拼接不调 LLM：收尾在 detached ctx 里跑，
@@ -11,16 +11,11 @@ import (
 
 	"gorm.io/gorm"
 
+	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
+
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
 	"github.com/oagentkit/textx/textutil"
 	"github.com/yi-nology/agent-harness/protocol"
-)
-
-// 摘要体量上限（P3-3 截断链单源，limits.go）：单环节 summary 截 150 字、全文截 1200 字
-// （dialogueHistory 的上一轮结论槽截 1600 字，为标题与尾注留余量）。
-const (
-	steerStepSummaryCap = CapSteerStepSummary
-	steerReportCap      = CapSteerReport
 )
 
 // steeredReport 被接管轮的收尾报告：已完成环节（StatusSucceeded）产出摘要。
@@ -34,7 +29,7 @@ func steeredReport(ctx context.Context, db *gorm.DB, sessionID string) string {
 	b.WriteString("## 已按新指令接管\n\n当前编排被用户的新输入中断，已完成环节：\n")
 	n := 0
 	for _, st := range steps {
-		if st.Status != stepSucceeded {
+		if st.Status != contract.StepSucceeded {
 			continue
 		}
 		var rep protocol.Report
@@ -42,12 +37,12 @@ func steeredReport(ctx context.Context, db *gorm.DB, sessionID string) string {
 		b.WriteString("\n- ")
 		b.WriteString(st.AgentSlug)
 		b.WriteString("：")
-		b.WriteString(textutil.TruncEllipsis(strings.TrimSpace(rep.Summary), steerStepSummaryCap))
+		b.WriteString(textutil.TruncEllipsis(strings.TrimSpace(rep.Summary), contract.CapSteerStepSummary))
 		n++
 	}
 	if n == 0 {
 		b.WriteString("（尚未完成任何环节）")
 	}
 	b.WriteString("\n\n未完成部分将结合新指令重新评估。")
-	return textutil.TruncEllipsis(b.String(), steerReportCap)
+	return textutil.TruncEllipsis(b.String(), contract.CapSteerReport)
 }

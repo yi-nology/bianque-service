@@ -110,7 +110,7 @@ func (s *Scheduler) HandleTask(ctx context.Context, sess *model.Session) (finalS
 			dctx, dcancel := detachedCtx()
 			defer dcancel()
 			s.Compactor().FoldHistoryOnOverwrite(db, sess) // 超时报告覆写 FinalReport 前折叠旧结论（续跑轮过期分支）
-			return s.finalize().finalizeTimedOut(dctx, db, sess, nil)
+			return s.finalize().FinalizeTimedOut(dctx, db, sess, nil)
 		}
 	}
 
@@ -121,10 +121,10 @@ func (s *Scheduler) HandleTask(ctx context.Context, sess *model.Session) (finalS
 	// queue-aware 判定兜住）——响亮收敛 failed，不静默空转烧路由/LLM。
 	input, qerr := repo.ConsumeSessionInputs(ctx, db, sess.SessionID)
 	if qerr != nil {
-		return s.finalize().finalizeTaskError(ctx, db, sess, fmt.Errorf("队列消费失败: %w", qerr))
+		return s.finalize().FinalizeTaskError(ctx, db, sess, fmt.Errorf("队列消费失败: %w", qerr))
 	}
 	if strings.TrimSpace(input) == "" {
-		return s.finalize().finalizeTaskError(ctx, db, sess, errors.New("空轮：认领会话无 admitted 输入（输入单源不变式破坏，请排查认领/收尾竞态）"))
+		return s.finalize().FinalizeTaskError(ctx, db, sess, errors.New("空轮：认领会话无 admitted 输入（输入单源不变式破坏，请排查认领/收尾竞态）"))
 	}
 
 	// 会话附件注入（批次八十三）：文本类附件内容拼 flowInput（LLM 面）；input 原样进
@@ -200,9 +200,9 @@ func (s *Scheduler) HandleTask(ctx context.Context, sess *model.Session) (finalS
 	}
 	final, err := s.dispatchFlow(ctx, db, sess, input, flowInput, dec)
 	if err != nil {
-		return s.finalize().finalizeTaskError(ctx, db, sess, err)
+		return s.finalize().FinalizeTaskError(ctx, db, sess, err)
 	}
-	return s.finalize().finalizeTaskSuccess(ctx, db, sess, final)
+	return s.finalize().FinalizeTaskSuccess(ctx, db, sess, final)
 }
 
 // dispatchFlow 路由分派（HandleTask 分段提取，批次二十九）：dec 决定编排流——clarify

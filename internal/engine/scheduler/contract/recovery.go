@@ -56,4 +56,10 @@ type Finalizer interface {
 	FinalizeCancelled(db *gorm.DB, sess *model.Session, extra map[string]any)
 	// FinalizeSteered 接管路径收尾（终态 + 终报 + 排队清算）。
 	FinalizeSteered(ctx context.Context, db *gorm.DB, sess *model.Session) (string, error)
+	// FinalizeTimedOut 超时路径收尾（timed_out 终态，先于停机分支）。
+	FinalizeTimedOut(ctx context.Context, db *gorm.DB, sess *model.Session, final *protocol.Report) (string, error)
+	// FinalizeTaskError 编排失败收尾（按 Cause 四分：接管/取消/超时/停机）。
+	FinalizeTaskError(ctx context.Context, db *gorm.DB, sess *model.Session, err error) (string, error)
+	// FinalizeTaskSuccess 编排成功收尾（终态 + 排队续跑 + 目标驻留 + needs_review 复核）。
+	FinalizeTaskSuccess(ctx context.Context, db *gorm.DB, sess *model.Session, final *protocol.Report) (string, error)
 }

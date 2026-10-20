@@ -83,7 +83,7 @@ func TestFinalizeTimedOutAppendsNotOverwrites(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if _, err := s.finalize().finalizeTimedOut(ctx, db, sess, nil); err != nil {
+	if _, err := s.finalize().FinalizeTimedOut(ctx, db, sess, nil); err != nil {
 		t.Fatalf("finalizeTimedOut: %v", err)
 	}
 

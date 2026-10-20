@@ -6,6 +6,7 @@ import (
 	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/compact"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/experts"
+	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/finalize"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/generalist"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/pressure"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/publish"
@@ -43,7 +44,7 @@ type Scheduler struct {
 	gsOnce sync.Once // contract.Generalist 惰性建
 	gs     *generalist.Generalist
 	fnOnce sync.Once // finalizer 惰性建
-	fn     *finalizer
+	fn     *finalize.Finalizer
 	clOnce sync.Once // contract.Clarifier 惰性建
 	cl     *clarify.Clarifier
 	vfOnce sync.Once // verifier 惰性建

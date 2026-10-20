@@ -70,6 +70,9 @@ func (h host) Queue() contract.Queue { return h.s.queue() }
 // Finalizer 收尾面（供恢复簇的 Core 契约索取：中断路径落终态）。
 func (h host) Finalizer() contract.Finalizer { return h.s.finalize() }
 
+// Compactor 上下文打包面（供收尾簇的 Core 契约索取：折叠旧结论 + 报告增量流）。
+func (h host) Compactor() contract.Compactor { return h.s.Compactor() }
+
 // BootedAt 进程启动锚点（供恢复簇的 Core 契约索取：RecoverBootOrphans 判据零点）。
 func (h host) BootedAt() time.Time { return h.s.bootedAt }
 

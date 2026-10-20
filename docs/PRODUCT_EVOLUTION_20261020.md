@@ -306,7 +306,7 @@ B 延后到有真实第三方作者再启动；A 不做。**
 | **拆掉本地 replace** | `go.mod` 删 `replace github.com/yi-nology/agent-harness => ../agent-harness`；require 从 v0.3.2 抬到 **v0.5.0** | `go build -mod=readonly ./...` 离线 **EXIT=0**；`(cd tools && go build ./...)` EXIT=0；`go list -m` 现在报真话（此前报 v0.3.2，实际编的是工作树） |
 | **可追溯性** | agent-harness v0.5.0 已在 GitHub 发布，proxy `Origin.Hash` = tag commit `9039d2dd27d1` ✅，sumdb 已收录 module 与 /go.mod 两条 h1 ✅ | 按 AGENTS.md 三步法核过：tag 未被移动，校验和面干净 |
 | **行为中性** | 拆 replace 前的 harness 工作树 HEAD = `9039d2dd27d1` = v0.5.0 tag commit，且工作树 clean → 拆前拆后**解析到完全相同的代码** | 实测 `git -C ../agent-harness rev-parse HEAD` + `git status --porcelain` 计数 0 |
-| **向外仓提 issue** | 见 §5 | 5 条已提 + 1 条补证据 |
+| **向外仓提 issue** | 见 §5 | 5 条已提 + 1 条补证据（本轮 §8.21 再提 **4 条新** + **2 条补证据**，台账 §5 现有 17 行） |
 
 > **未提交**：本轮只改了 `go.mod` / `go.sum` 两个文件，**未 commit**——
 > 当前工作树有并发会话的在途重构（`cmd/bq-kbclean` → `internal/tooling/kbclean`、
@@ -379,6 +379,13 @@ B 延后到有真实第三方作者再启动；A 不做。**
 | **yi-nology/agent-harness** | [#11](https://github.com/yi-nology/agent-harness/issues/11) | `forbid_import_regex` 分支**不应用** `negative_follow`——同一字段在两个分支语义不同，豁免静默失效（假红） | 实测复现（可复制程序 + 输出）：同一规则 + 同一夹具，import 分支 `violations=1`（豁免未生效），改写为 `forbid_regex` 后 `violations=0`。根因推断：import 分支走 AST，判据对象是 import 路径，源码行上的 anchor 无从定位；字段语义未在任何文档/注释中标注 |
 | **yi-nology/agent-harness** | [#12](https://github.com/yi-nology/agent-harness/issues/12) | `Rule` 缺 `forbid_call_regex` / `allow_paths`：调用面禁令与路径白名单无法表达，消费方只能改写 policy 绕行 | v0.5.0 与 main 的 `Rule` 字段实测均无此二者；用这两个字段写「只经适配层引入」「web 侧禁裸 fetch」的 policy 在上游自校验里被判「规则无执行体」= 一条都判不了。绕行方案（`forbid_regex` + `scope_exclude`）已由本仓验证可用 |
 | **yi-nology/agent-harness** | [#8 评论](https://github.com/yi-nology/agent-harness/issues/8#issuecomment-6279336987) | **前提已变**：archcheck v0.5.0 已下沉为可导入的包，宿主侧「复制实现」的理由消失 | v0.5.0 包头原文「宿主仓 import 它…**不复制一行实现**」；宿主副本与 harness **函数名逐字同形**（`buildModuleIndex`/`longestPrefix`/`ownerOf`/`dependencyViolations`…），且**缺 `facade.go`（门面包判定）+ `unregistered.go`（未登记包当天即红）** 两条规则 |
+| **oekit/pkg** | [#37](https://github.com/oekit/pkg/issues/37) | [jsonrepair] **数组面缺抽取原语**：多段数组整段作废（对象面有兜底、数组面没有） | 实测（v0.17.0）：对象面多段 → err=nil 取首个；数组面多段 → 解析失败。三个叠加因素：`ExtractJSON` 对数组按**末个** `]` 截取（`extract.go:25`）；`ExtractObject` 对数组文本**返回对象**（`jsonrepair.go:16-53`）；`WithAllowPartialArray` 治**截断**不治**多段**（`unmarshal.go:22`）。失效形态=**静默的数据丢失**（解析失败→上层拿空列表→按「本轮无候选」正常返回） |
+| **oekit/tracing** | [#23](https://github.com/oekit/tracing/issues/23) | `Config` 缺 `Protocol`/`Headers`，OTLP/HTTP 无导出器 —— 下游被迫自写整套装配并漏掉传播器/指标/旧 provider 关闭 | 上游 `Config`（`init.go:44`）字段全集无协议项；`newExportingProviders` 硬编码 `otlptracegrpc`/`otlpmetricgrpc`；全包 grep `otlptracehttp` 零命中。上游 `Init` 的四个全局副作用（`SetTracerProvider`/`SetMeterProvider`/`SetTextMapPropagator`/关闭被替换旧 provider）**只在 gRPC 路径自带** → 换协议=换一整套可观测性语义，**漏传播器时症状是静默的**（链路断但不报错） |
+| **oagentkit/rag** | [#15](https://github.com/oagentkit/rag/issues/15) | `OpenAIEmbedder` 无注入缝：HTTP client / 超时 / 重试全写死（`httpjson` 已有 `DoJSONWithRetry` 但这条路径接不上） | `embedder.go:35-43` 四参构造函数无 Option；`:41` `http.Client{Timeout:30s}` 硬编码；`:95` 用**不带重试**的 `httpjson.DoJSON`——而 `oekit/pkg/httpjson` 已导出 `DoJSONWithRetry`（`httpjson.go:111`）+ `RetryConfig` + `StatusError{Code}`（错误链 `%w` 保留），**能力存在但这条路径接不上** |
+| **agent-memory** | [#10](https://github.com/yi-nology/agent-memory/issues/10) | [recall] 记忆模型**缺记录级归属维度**：`AtomCard`/`AtomFilter` 无归属字段，仅 `Namespace` 整库隔离 | `types/atom.go:25-61` 字段全集无归属项；`Namespace` 是**后端级**（`store/store.go:28-29`）；全模块 grep `tenant`/`TeamID`/`owner` **零命中**。用 namespace 表达「本组事实」会逼全局事实向每组复制（不可行的建模）；下游只能事后手写过滤 → **已见一处口径不一致**（见 §8.21.7） |
+| **agent-memory** | [#11](https://github.com/yi-nology/agent-memory/issues/11) | [recall] 排序**无打分器注入缝** + 向量端口零消费者：`rank()` 权重写死、`AtomCard` 无向量字段 → 走语义轨的下游只能绕开整条链自造 | `rank.go:66-73` 是**包级函数**、权重 `0.6/0.25/0.15` 写死；`Config`/`Pipeline`（`recall.go:135-206`/`297-317`）无打分字段；`ports.Embedder`/`VectorIndex` 全模块**只命中自身定义**（零消费者）；`AtomCard` 无向量字段。**不是要求上游现在就上向量轨**（包注释的判断是对的），是要把缝留出来——否则「定义了却零消费者的导出接口」读起来像能力实际不是 |
+| ~~agent-memory~~ | ~~[#9](https://github.com/yi-nology/agent-memory/issues/9)~~ **改判：上游已具备** | 原提「分桶配额 + 三路丢弃可观测」——**上游 v0.4.2 已交付**（`recall.go:82-90` 的 `DroppedByBudget`/`DroppedByDiversity`/`DroppedByDuplicate` 三路独立计数 + `Result.Empty()`/`Render()`） | **本轮复核改判**：这不是上游缺口，是**宿主采纳缺口**（宿主自造召回里超限直接 `break`、零丢弃计数）。台账 §5 保留该行但标注「上游已具备」 |
+| **oagentkit/llm** | [#26 补证据](https://github.com/oagentkit/llm/issues/26#issuecomment-6290036811) | 补「**文档承诺 vs 实现矛盾**」+ 5 行实测矩阵：上游 `NewPriceTable` 文档注释明写「overrides 的键走与内建表**同一套归一化规则**」，实现却是 `t.table[k] = v` 原样存 | 实测：覆盖键带日期后缀/部署前缀时**只有同名查询能命中**，换名查即**静默用内建价**；且 `Kind` 仍是 `exact`（不是 `normalized`）→ 调用方按「exact ⇒ 用的是我配的价」判断会得错误结论；`WithOverride` 同款失效。内建表键全已是归一形态 → 修法明确（覆盖侧过同一套 `normalizeCandidates`） |
 
 ---
 
@@ -2237,3 +2244,116 @@ schema 迁移不可提前验（迁移是启动时自动跑的，旧二进制在�
    收益低于可读性损失。若上游后续导出「带截断」的变体，再统一接。
 4. **§4.3 剩余** #12（连接池入 conf）/ #15（standalone-minimal + CONFIG_REFERENCE 自动生成
    已有基础）/ #16（README 术语表 + docs 索引）仍是数天级工程项，本轮未铺开。
+
+### 8.21 本轮（2026-10-20 19:30–20:20）：**四外仓能力面缺口盘点** —— 提 4 条新 issue + 2 条补证据（框架侧「不支持」的实测清单）
+
+#### 8.21.1 本轮目标与做法
+
+用户令：「你看看是不是有很多框架侧都不支持 你可以提 issue oekit oagentkit agent-* 这四个你可以提」。
+
+做法（三段，**不跳步**）：
+
+1. **查重先行**：实时拉四个目标仓 + 相关仓的**全部** issue（含 closed）——不是只看 open。
+   覆盖面比上轮更宽：`oekit` org 25 个仓、`oagentkit` org 16 个仓、`yi-nology` 下 `agent-*` 3 个仓。
+   查重结论：`oekit/pkg` 全部 issue **已 closed**、`oekit/tracing` 与 `oagentkit/rag` **零 issue**、
+   `agent-memory` 全部 closed、`oagentkit/llm` 仅 #26 open（+ 已撤回关闭的 #12）。
+2. **两路只读侦察**并行盘点（oekit+oagentkit / agent-harness+agent-memory），产出 **6 条候选**。
+3. **父代理逐条复核**——**侦察结论是线索不是结论**。6 条里 **4 条成立**、**2 条降级**（见 §8.21.4）。
+
+#### 8.21.2 成立的 4 条：已提新 issue
+
+| 仓 | issue | 缺口 | 实测证据 |
+|---|---|---|---|
+| **oekit/pkg** | [#37](https://github.com/oekit/pkg/issues/37) | `jsonrepair` **数组面无抽取原语**：多段数组整段作废 | 见 §8.21.3，**本轮最强的一条**（自写可复跑程序） |
+| **oekit/tracing** | [#23](https://github.com/oekit/tracing/issues/23) | `Config` 缺 `Protocol`/`Headers`，OTLP/HTTP 无导出器 | 上游 `Config`（`init.go:44`）字段全集无协议项；`newExportingProviders` 硬编码 `otlptracegrpc`/`otlpmetricgrpc`；全包 grep `otlptracehttp` 零命中 |
+| **oagentkit/rag** | [#15](https://github.com/oagentkit/rag/issues/15) | `OpenAIEmbedder` 无注入缝（client/超时/重试全写死） | `embedder.go:35-43` 四参构造函数无 Option；`:41` `http.Client{Timeout:30s}` 硬编码；`:95` 用**不带重试**的 `httpjson.DoJSON`——而 `oekit/pkg/httpjson` 已导出 `DoJSONWithRetry`（`httpjson.go:111`）与 `RetryConfig`，**能力存在但这条路径接不上** |
+| **agent-memory** | [#10](https://github.com/yi-nology/agent-memory/issues/10) | 记忆模型**缺记录级归属维度**：`AtomCard`/`AtomFilter` 无归属字段，仅 `Namespace` 整库隔离 | `types/atom.go:25-61` 字段全集无归属项；全模块 grep `tenant`/`TeamID`/`owner` **零命中** |
+| **agent-memory** | [#11](https://github.com/yi-nology/agent-memory/issues/11) | 召回**排序无打分器注入缝** + 向量端口零消费者 | `rank.go:66-73` 是**包级函数**、权重 `0.6/0.25/0.15` 写死；`Config`/`Pipeline`（`recall.go:135-206`/`297-317`）无打分字段；`ports.Embedder`/`VectorIndex` 全模块**只命中自身定义**；`AtomCard` 无向量字段 |
+
+#### 8.21.3 最强的一条：`jsonrepair` 数组面缺口（本轮自测，可复跑）
+
+**口径**：`Unmarshal` 的三级链末级兜底是 `ParseLenient` → `ExtractObject`——**只抽对象，没有对应的抽数组件**。
+于是**对象面与数组面的宽容度不对称**：
+
+| 输入形态 | 对象面 | 数组面 |
+|---|---|---|
+| 多段 JSON | ✅ 取首个 | ❌ **整段作废** |
+| 散文包裹 | ✅ | ✅（散文含 `{` 时 ❌） |
+| 截断 | ✅ | ✅（`WithAllowPartialArray` 能救） |
+
+实测程序输出（`jsonrepair` v0.17.0）：
+
+```
+[object] obj 多段      err=<nil> out=map[action:finish]
+[array]  arr 多段      err=jsonrepair: 输出不可解析为 JSON（严格: invalid character '[' after top-level value；宽容: jsonrepair: 无法解析为 JSON）
+[array]  leniency 多段 err=jsonrepair: 无法解析为 JSON（宽松模式无法闭合出合法 JSON）
+ExtractObject(arrText) = {"assertion":"a"}          ← 抽出来是对象，不是数组
+ExtractJSON(arrText)   = [{"assertion":"a"}]
+[{"assertion":"b"}]                                 ← 贪心到末个 `]` → 两段拼一起 → 非法
+```
+
+**三个叠加因素**（都读到了上游源码行号）：`ExtractJSON` 对数组按**末个** `]` 截取（`extract.go:25`）；
+`ExtractObject` 从首个 `{` 做深度扫描，对数组文本**返回对象**（`jsonrepair.go:16-53`）；
+`WithAllowPartialArray` 处理的是**截断**不是**多段**（`unmarshal.go:22`）。
+
+**失效形态是静默的数据丢失**：解析失败 → 上层拿到空列表 → 按「本轮无候选」正常返回 → 问题要到更下游才暴露。
+
+**与上轮的关系**：上轮（§8.18.5）已实测钉住「数组面无多段兜底」这个边界，但当时的结论是
+「**钉住现状（0）而非假装支持**」——因为本仓**旧实现在该形态同样失败**（非新引入）。
+本轮的变化是：**这个边界对外是个真缺口**，且上游有清晰的对称修法（补 `ExtractArray` 对应件），
+故本轮升级为对外 issue。
+
+#### 8.21.4 降级的 2 条（不成立 / 不按原样提）
+
+| 候选 | 原判 | 复核结论 |
+|---|---|---|
+| `oagentkit/llm` 结构化状态码未导出 | 真缺口（窄） | **降级为「宿主侧可自取」**：上游 `httpjson` 已导出 `StatusError{Code}` 且 `embedder.go:105` 用 `%w` 保链 → 宿主 `errors.As` 就能拿到码，**不需要上游导出**。上游 `llm` 侧另有 `IsRateLimitError`（走 `ClassifyLLMError` 的结构化优先路径）但宿主口径是「仅 `\b429\b` 词边界」——**换过去会回退精度**（上轮已实测钉住），故本轮**不换、不提** |
+| `agent-harness` `guardset` / `commitgate` / `toolname` | 候选缺口 | **不成立**：`toolname` 已被上游内部闭环（`ptc`/`tooldisclose` 共用）；`commitgate` 场景被宿主并行编排结构性规避（并行期零共享写）；`guardset` 宿主无「多拒合成」需求 —— 与上轮 §8.18.4 判定一致，**不重复评估** |
+
+#### 8.21.5 对已有 open issue 补证据（2 条）
+
+| issue | 补的内容 |
+|---|---|
+| [`oagentkit/llm#26`](https://github.com/oagentkit/llm/issues/26) | **补「文档承诺 vs 实现矛盾」+ 5 行实测矩阵**：上游 `NewPriceTable` 文档注释明写「overrides 的键走与内建表**同一套归一化规则**」，但实现是 `t.table[k] = v` **原样存**。实测：覆盖键带日期后缀/部署前缀时，**只有同名查询能命中**，换个名字查就**静默用内建价**；且 `Kind` 仍是 `exact`（不是 `normalized`）→ 调用方若按「exact ⇒ 用的是我配的价」判断，会得到错误结论。`WithOverride` 同款失效 |
+| [`agent-harness#6`](https://github.com/yi-nology/agent-harness/issues/6) | **通报宿主侧接线状态**：本仓 `netguard.CheckURLWith` 引用 **16** 处、`Allow` 16 处、`CheckURL` 2 处；而 **`DialFunc`/`NewTransport`/`NewClient` 各 0 处** → 本 issue 所述 rebinding 窗口在本仓**仍是开的**。同时写明**上游不需要再改**（三件套已导出可用），剩下的是宿主侧接线；并给出接线面的收益判断（**目标可配的出站请求**才需接，平台固定端点无 rebinding 可利用面） |
+
+#### 8.21.6 侦察结论的复核纪律（本轮两次踩到）
+
+1. **「上游有 X 能力」≠「宿主能用 X」**：侦察报 `oekit/tracing` 缺 OTLP/HTTP → 复核发现**上游还有 `httpotel` 子包**（`Transport()`/`WrapTransport()`），宿主同样零引用；但这**不影响**本 issue 的成立——`httpotel` 是**出站 client span 封装**，与本 issue 的**导出协议**是两件事。**差点因为「上游还有相关东西」而误判为不成立**。
+2. **「宿主绕路」≠「上游缺口」**：侦察报 `agent-memory#9`（分桶配额 + 三路丢弃可观测）是缺口 → 复核发现**上游 v0.4.2 早已具备**（`recall.go:82-90` 的 `DroppedByBudget`/`DroppedByDiversity`/`DroppedByDuplicate` 三路计数 + `Result.Render()`）→ 本轮**不重提**，属「宿主采纳缺口」而非上游缺口。**这条本已在台账 §5**，本轮把它从「待上游」改判为「上游已具备」。
+
+#### 8.21.7 顺带发现的一处**宿主侧**口径不一致（未修，留给下一轮）
+
+复核 `agent-memory` 归属维度时，发现本仓**两条记忆读路径的团队口径不一致**：
+
+| 路径 | 归属过滤 | 位置 |
+|---|---|---|
+| 注入面（召回正文进 prompt） | ✅ `a.TeamID == "" \|\| a.TeamID == teamID` | `internal/service/content/memory_svc.go:158-166` |
+| **工具面**（`memory_search` 检索工具） | ❌ **无** | 同文件 `:671-756`（工具闭包签名里根本没有归属参数，取数后不做过滤） |
+
+两处读同一张表、同一个字段，**一处过滤一处不过滤**。失效形态是**静默的**：工具面返回的内容里混着他队的事实卡，
+而**归属字段根本不在输出面上** → 调用方与读输出的模型都看不出那条卡属于谁。
+
+**本轮不修的理由**（不是「没看见」）：
+- `memory_search` 工具闭包**签名里没有归属参数**，而归属是**显式参数**语义（本仓 `teamID` 不走 ctx 隐式上下文——
+  `RecallForTeam`/`MemoryBlock` 都是显式传参，`run.go:909-916` 的召回闭包从 session 行取 team）。
+  要修就得改工具闭包签名 + 装配点 + 两条暴露面（`run.go:804`、`internal/mcpserver/mcpserver.go:265`），
+  属**行为面变更**（工具输出内容会变少），不是纯补洞。
+- `internal/service/content/memory_svc.go` 与 `run.go` 当前**不在并发会话在途面**（在途 51 个文件里没有它们），
+  但 `run.go` 是**全仓装配根**，改动面大——**与并发会话同轮提交会撞**。
+- 且「工具面是否该做归属过滤」本身需要确认**产品语义**（`memory_search` 是面向「本会话诊断上下文」的检索，
+  还是面向「全平台经验」的检索）——**语义未定就改 = 把一种理解固化成代码**。
+
+**下一步建议**：先定语义，再定形态。已把「上游缺记录级归属维度」提成 `agent-memory#10`——
+若上游加了归属维度，宿主侧的手写过滤就能收敛到一处（而不是现在散在两条读路径）。
+
+#### 8.21.8 本轮遗留
+
+0. **并发会话在途面**：本轮期间并发会话持续在途 **51 个文件**（scheduler verify/flow/plan 簇 + web 前端 + IDL + 台账 §8.14–§8.20 段）。
+   本轮**未改任何仓内代码**（全部是只读侦察 + 对外 issue），台账与 `BATCHES.md` 是**唯二**需提交的文件——
+   两者都有并发会话的改动 → 用**部分暂存**（`git hash-object -w` + `git update-index --cacheinfo`）只取本轮增量。
+1. **`memory_search` 归属过滤**（§8.21.7）——待产品语义确认，非纯技术项。
+2. **`agent-harness#13`（archcheck god object 判据）** 仍在 open——本轮复核其判据面**未变**（上一轮已验），
+   不重复提；台账 §5 保持原状。
+3. **台账 §5** 本轮新增 5 行（新 issue 4 条 + 补证据 2 条含 1 条已存在的 `#26` 更新）+ 1 行改判
+   （`agent-memory#9`：从「待上游」改判为「上游已具备」）。

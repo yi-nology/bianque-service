@@ -129,12 +129,60 @@ if [ "${SYNC_EXPERTS}" = "1" ]; then
     || echo "  WARN: 注册表对齐失败（登记元数据漂移——以 215 磁盘 pack.yaml 为准重跑对齐 SQL）"
 fi
 
-# ── 健康验证 ──
-echo "── 健康验证（等 healthcheck）"
-sleep 30
-$SSH "curl -s -m 5 http://127.0.0.1:8900/health | head -c 120; echo; \
-      curl -s -m 5 -o /dev/null -w 'console=%{http_code}\n' http://127.0.0.1:8900/console; \
-      docker ps --format '{{.Names}} {{.Status}}' | grep 'bianque-bianque'"
-echo "── 版本核对"
-$SSH "docker exec bianque-bianque-1 /app/bianque -version"
+# ── 健康验证（真门禁，批次三百八十五）──
+# 此前形态是「sleep 30 → 打印结果 → 无条件输出『部署完成』」：**判定结果从不参与
+# 退出码**。2026-10-21 实弹：容器还在 "health: starting" 时 /health 已 503，脚本
+# 照样打出「部署完成」⇒ 假绿（操作员以为验过了就离场，坏版本在线上跑）。
+#
+# 本版：先等容器 healthy（可配 BQ_DEPLOY_HEALTH_TIMEOUT，默认 180s），再由
+# **判定面**（scripts/lib/deploy-gate.sh，与 check-deploy-gate.sh 同一入口）判定
+# 容器状态 / /health 码 / /console 码 / 版本一致；任一不过 ⇒ 打印失败原因并
+# **非零退出**。
+HEALTH_TMO="${BQ_DEPLOY_HEALTH_TIMEOUT:-180}"
+
+wait_healthy() {
+  local waited=0 st
+  while :; do
+    st="$($SSH "docker inspect -f '{{.State.Health.Status}}' bianque-bianque-1 2>/dev/null" 2>/dev/null || echo unknown)"
+    case "${st}" in
+      healthy) return 0 ;;
+      unhealthy) echo "  容器已 unhealthy（探针连续失败）" >&2; return 1 ;;
+    esac
+    if [ "${waited}" -ge "${HEALTH_TMO}" ]; then
+      echo "  等待 healthy 超时（${HEALTH_TMO}s，现状=${st}）" >&2
+      return 1
+    fi
+    echo "  等待容器 healthy…（${waited}s/${HEALTH_TMO}s，现状=${st}）"
+    sleep 5
+    waited=$((waited + 5))
+  done
+}
+
+echo "── 健康验证（等容器 healthy，≤${HEALTH_TMO}s）"
+GATE_OK=1
+wait_healthy || GATE_OK=0
+
+# 取样（判定在 lib 里）：/health 的「body + HTTP 码」用一次 curl 拿到。
+hout="$($SSH "curl -s -m 8 -w '\n%{http_code}' http://127.0.0.1:8900/health" 2>/dev/null || true)"
+hcode="$(printf '%s' "${hout}" | tail -n1)"
+hbody="$(printf '%s' "${hout}" | sed '$d')"
+ccode="$($SSH "curl -s -m 8 -o /dev/null -w '%{http_code}' http://127.0.0.1:8900/console" 2>/dev/null || echo 000)"
+cstate="$($SSH "docker ps --filter name=bianque-bianque-1 --format '{{.Status}}'" 2>/dev/null || echo unknown)"
+# 版本取 stdout 末行（stderr 有 sonic 的环境告警行，不参与比对）
+gotver="$($SSH "docker exec bianque-bianque-1 /app/bianque -version 2>/dev/null" 2>/dev/null | tail -n1 | tr -d '\r' || true)"
+
+# shellcheck source=scripts/lib/deploy-gate.sh
+source "${ROOT}/scripts/lib/deploy-gate.sh"
+if deploy_gate_verdict "${cstate}" "${hcode}" "${hbody}" "${ccode}" "${gotver}" "${VER}"; then
+  echo "── 版本核对：${gotver}（期望 ${VER}）"
+else
+  GATE_OK=0
+fi
+
+if [ "${GATE_OK}" != "1" ]; then
+  echo "❌ 部署健康闸未通过（版本 ${VER}，模式 ${MODE}）——已上线但未通过验证，勿据此认为发版成功" >&2
+  echo "   排障：ssh ${REMOTE} 'cd ${DIR} && docker logs --tail 200 bianque-bianque-1'" >&2
+  echo "   回滚：cp ${DIR}/bianque-linux-amd64.bak-pre-${VER} ${DIR}/bianque-linux-amd64 && cd ${DIR} && docker compose build bianque && docker compose up -d bianque" >&2
+  exit 1
+fi
 echo "═══ 部署完成：${VER}（${MODE}）═══"

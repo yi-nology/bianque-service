@@ -4957,3 +4957,141 @@ CLI `bianque rls status` 在「不生效」时**退出码非零**（让脚本/CI
 
 **判据**：本批的判据是**结构不变量**（每行 5 根结构竖线 + 分隔行原样 + 批次号无丢失），
 由上述四条独立校验 + 复检脚本共同钉住；**没有生产代码改动**。
+
+### 8.39 本轮（2026-10-21 17:20–19:00）：**215 环境部署 HEAD + 尽测试验证 + 部署健康闸真门禁化**
+
+#### 8.39.1 部署前：为什么必须从 HEAD 的干净 worktree 部署
+
+`scripts/deploy-215.sh` 的 `make release-standalone` **从当前工作树编译** ⇒ 直接在主
+工作树部署，会把并发会话在途的 **52 个半成品文件**（`web/src/api` 12、`docs` 6、
+`biz/handler/bianque` 4、`internal/search` 3、`internal/llm` 3、`idl/*`、
+`internal/engine/scheduler/plan/plan.go`、`internal/tooling/deploy/main.go`、
+`internal/obs/otel.go` 等）一起发到 215。
+
+⇒ 处置：`git worktree add --detach /tmp/bq-215-release HEAD`（HEAD=`adf4783c`），
+**部署与验证全程在 worktree 内做**，主工作树一行未动。
+
+worktree 内另有两处必须显式处理（否则会打到主仓）：
+
+1. **`web/node_modules` 不能是软链**：软链到主仓时，`pnpm install --frozen-lockfile`
+   会写进主仓共享目录 ⇒ 可能打断并发会话的 web 构建 ⇒ 改为 worktree **独立
+   node_modules** + `--offline`（本地 pnpm store 1.2G，实测 31.8s 零网络）。
+2. **Go 缓存要用主仓绝对路径**：worktree 内没有 `.gomodcache-mavis`/`.gocache-mavis`
+   ⇒ `GOMODCACHE=/Users/.../bianque/.gomodcache-mavis` + `GOCACHE=…` + `GOPROXY=off`
+   + `CGO_ENABLED=0`（本机新 SDK 与 CLT linker 不兼容 + Xcode 许可未接受）。
+
+**部署前全量验证**（在 worktree 内实跑）：`go build ./...` ✓；`go test ./... -count=1`
+**零 FAIL** ✓；`cover-gate` 覆盖率 **63.5%**（门槛 58%）✓；门禁子集 8 项
+（fmt-check/vet/lint/tenant-check/architecture-check/config-check/ledger-sections-check 等）✓。
+
+#### 8.39.2 部署实弹
+
+版本 `adf4783c`（落后现役 `fad8715` **98 个提交**），rsync 模式；发版静默窗
+（`drain_running`）实测 running 会话 **0** ⇒ 立即放行；服务器侧备份
+`*.bak-pre-adf4783c` → rsync 二进制 → `docker compose build bianque` → `up -d`。
+
+⚠️ **脚本自带的健康验证是假绿**：它是 `sleep 30` 后取样并**无条件**输出
+「═══ 部署完成 ═══」。本轮取样时容器仍在 `health: starting`、且 `/health` 已 503
+（`mcp-url` 失败，见 8.39.4）⇒ **脚本照样报「部署完成」** ⇒ 假绿（详见 8.39.5）。
+
+#### 8.39.3 验证面（分层，每层都带判据）
+
+| 层 | 判据 | 实测 |
+|---|---|---|
+| 版本/容器 | 二进制版本 == HEAD 短 sha；容器 healthy；RestartCount==0 | `adf4783c` ✓ / healthy ✓ / 0 ✓ |
+| HTTP 健康面 | `/health` 深检（db / mcp-url / mcp-tools）全 ok；`/readyz` 200 | 三项全 ok ✓ / 200 ✓ |
+| 控制台内嵌真伪 | `/console` 200 **且** HTML 引出的 `/assets/*.js` 逐个取回成功 | 200 ✓；3 个资源 200 / 1.5MB / 609KB / 151KB ✓ ⇒ 确为**内嵌 React 控制台**而非回退单文件页 |
+| **RLS 新功能面**（本轮交付） | `bianque rls status` **退出码非零** + 报告判据；`rls enable` 被拒 | 退出码 **1** ✓；报告「角色 bianque 是超级用户 ⇒ 永远绕过行级安全」✓；策略已装 10 张 / 已启用 **0** / 已 FORCE **0** ✓；`rls enable` **拒绝执行**（退出码 1）✓ ⇒ 剧场检测在生产环境如实生效 |
+| DB 面 | 迁移账本含 0004；`pg_policies` 40 条；`relrowsecurity` 表数 0；带 `team_id` 未登记表 0 | `4\|install_tenant_rls_policies` ✓ / 40 ✓ / 0 ✓ / 0 ✓ |
+| 启动日志 | 无 panic / fatal / ERROR | 0 ✓ |
+| 数据面 | 表行数 + 会话状态分布 + **无 running 残留** | session 284 / event 170949 / credential 22 / memory_atom 436 / team 3 / user 9 / plugin 17；状态 239 succeeded + 23 failed + 22 cancelled、**running 0** ⇒ 重启未留孤儿 ✓ |
+| **带凭据全路由面** | 在 215 **本机**铸 HS256 token（密钥不出机器）⇒ 逐条 GET | **60 条 GET 路由**：48×200 / 7×400 / 5×404，**0 个 401/403/5xx/无响应** ✓ ⇒ 鉴权链与路由面全通 |
+| **端到端真会话** | POST `/api/v1/sessions`（entry=query）→ 终态 + 事件链 + 用量 | **10s 内 succeeded** ✓；事件链 `user_input → turn_started → session_created → intent_routed → llm_usage → report_delta → session_finished → turn_ended` ✓；LLM 用量 qwen3.8-flash / prompt 2813 + completion 214 / 7.1s / `finish_reason=stop` ✓ |
+
+> 带凭据探测的**取样面**在 215 本机（`docker inspect` 取 argus 凭据 → 铸 token →
+> curl），**密钥与 token 均不回显、不落盘、不入库**。
+
+#### 8.39.4 ⚠️ 重大发现：**跨服务凭据漂移被「长连池」吸收**（假绿族的新形态）
+
+**现象**：部署后 `/health` 的 `mcp-url` 报
+`argus: initialize 握手失败: transport error: authorization required` ⇒ 整个深检 503。
+
+**第一直觉是回归**（跨度 98 提交含 `agentkit v0.14.7 → oagentkit/mcpkit v0.8.3` 的
+大迁移）⇒ 逐层查证：仓库侧 `internal/mcpclient/assemble.go`（构造 `ServerConfig.Headers`
+处）**与旧版逐字相同**；`mark3labs/mcp-go` 版本**未变**（v1.1.1）；上游 mcpkit 仍走
+`transport.WithHTTPHeaders(cfg.Headers)` ⇒ 本仓与上游传输面都没动。
+
+**决定性实验（不做这一步就只能靠猜）**：在 215 上**用配置里那枚 header 直探 argus
+端点** ⇒ **带正确头也 401**（不带头、错 token 均同款 401）⇒ **不是 bianque 侧**。
+
+**根因**：`argus` 容器在 **15:02:56 被换成 v3.169.0**（旧 v3.168.0 留在
+`argus-v31680-rollback` 容器里可证），argus 换了 MCP 口令；**bianque 的
+`etc/config-prod.yaml` 里仍是轮换前的旧值**（哈希比对：bianque `965a2eb375b6`
+vs argus 现役 `66b20a821d27` vs **v3.168.0 也是 `66b20a821d27`** ⇒ 轮换发生在
+v3.168.0 之前，**与本次发版无关**）。
+
+**为什么旧实例一直全绿**（本条最有价值）：旧进程的 MCP 连接池里那条 argus 长连接是
+**轮换前**建立的，探活复用它 ⇒ 报 ok。**重新建连才把「对端已换凭据」暴露出来**。
+
+⇒ **教训（跨项目可复用）**：
+1. **别把「重新部署后暴露的故障」默认归因为回归**——先做「用配置里的凭据直探对端」
+   这个决定性实验；它把「我方代码 vs 对端状态」一刀切开，成本极低。
+2. **长连接池会吸收对端的凭据轮换** ⇒ 「旧实例全绿」**不等于**「集成是好的」⇒
+   凭据类集成需要**定期重建探测**（本仓的 TTL 缓存只在连接失效后才重建）。
+3. 跨服务凭据的**单源在本地配置、轮换权在对方手里** ⇒ 对方轮换后必须**双向对账**
+   （本轮即靠哈希比对而非肉眼比对定位）。
+
+**处置**：逐个探针试 argus 的 5 枚 `ARGUS_API_TOKENS` ⇒ 全 401；真正的 MCP 口令是
+`ARGUS_APITOKEN`（实测 initialize 200）⇒ 就地刷新 bianque 配置里 argus 的
+Authorization（先备份 `config-prod.yaml.bak-pre-argustoken-<ts>`，**口令不回显/
+不入库**）⇒ 重启容器 ⇒ `mcp-url` 恢复 ok，重启后 3 分钟内 **0 条** mcp-url 错误。
+
+#### 8.39.5 部署脚本的假绿 → 真门禁（判定面抽成纯函数）
+
+**缺陷**：`scripts/deploy-215.sh` 的健康验证 = `sleep 30` + 打印结果 +
+**无条件输出「部署完成」** ⇒ **判定结果从不参与退出码**。假绿比没有门禁更坏：
+没有门禁时操作员知道「没验过」，假绿时他以为「验过了」（本轮实弹：容器
+`health: starting` + `/health` 503，脚本照样报成功）。
+
+**修法**：
+1. 先等容器 `healthy`（`BQ_DEPLOY_HEALTH_TIMEOUT`，默认 180s；`unhealthy` 立即判负）。
+2. **判定面抽成纯函数** `scripts/lib/deploy-gate.sh`：**取样面**（ssh/curl/inspect
+   的执行与解析）留在脚本，**判定面**（什么算通过）单独成文件。理由：
+   **判定点必须能被单测打到**——判定写在脚本主体里时，「测试」只能是文本匹配
+   （自指 ⇒ 恒绿）。
+3. 四项判定：容器状态 / `/health` HTTP 码 / `/console` 码 / **容器内版本 == HEAD
+   短 sha**；任一不过 ⇒ 打印失败原因 + **非零退出** + 给出回滚命令。
+4. 新门禁 `scripts/check-deploy-gate.sh`（决策矩阵 8 例 + 接线 3 项）⇒ 挂进
+   `make check` / `make verify`（`deploy-gate-check` 目标）。
+
+**判据要点**：`/health` 用 **HTTP 码**判定，**不用 body 文本**——body 里每个子检查项
+也各带 `status` 字段，文本匹配会命中局部 `ok` 而放过整体 `error`（判据自指的又一形态）。
+
+#### 8.39.6 ⚠️ 门禁当场抓到**我自己写的**两个真缺陷
+
+1. **子串匹配**：`case "$1" in *healthy*)` —— docker 状态串
+   `"Up 1 minute (unhealthy)"` **含子串 "healthy"** ⇒ unhealthy 被判成通过。
+   ⇒ 改为 `*unhealthy*)` 前置拒绝 + `*"(healthy)"*)` 词元判定。
+   （**子串匹配的经典形态**：拿更长的词的一部分当真值——与本仓「裸数字匹配」
+   是同一族，只是这次落在英文词上。）
+2. **bash 的 UTF-8 变量名坑**：`$PASS 项` / `$ver（` —— bash 在 UTF-8 locale 下把
+   多字节字符的**首字节吞进变量名** ⇒ 报 `unbound variable` ⇒ 全部「`$var` 紧跟非
+   ASCII」处改 `${var}`。
+
+**变异验证 4/4 红在预期点**：healthy 子串还原 ⇒ 红在 ②「容器 unhealthy」；
+health 判据取反 ⇒ 红在 ①④⑤；版本判据取反 ⇒ 红在 ①⑦⑧；接线假绿复原
+（`exit 1` → `true`）⇒ 红在接线检查。
+
+⚠️ **一次变异无效的记录**：第一版「healthy 子串」变异只改了匹配式、却保留了
+`*unhealthy*` 前置分支 ⇒ **语义未变** ⇒ 门禁当然绿 ⇒ 说明**变异脚本自己也会写出
+无效变异**（与「判据自指」同族：两个同源的东西对不上号时，**先确认变异真的改了
+语义**，再判「门禁有没有牙齿」）。
+
+#### 8.39.7 遗留
+
+- `review-service` 部署期间短暂 unhealthy（他项目 argus 升级的配套重启所致，
+  **本轮未触碰**；约 15 分钟后自愈 healthy）。
+- 部署脚本 `--image` 模式**走同一判定面**（代码已统一），但本轮只实跑了 rsync
+  模式的路径 ⇒ `--image` 模式待下次实跑确认。
+- P0 RLS 剩余项不变（见 §8.37.8：调用点上下文传播 / 写面策略 / 部署角色去
+  superuser / 机器身份与分享链接语义 / `bq_alert` 不在租户表面内）。

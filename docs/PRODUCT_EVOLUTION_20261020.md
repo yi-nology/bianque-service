@@ -5667,3 +5667,93 @@ IDL 空闲后再做。
 - **下一轮可做**：① memstore 检索面（**先定接线**，再连口径一起对齐）；
   ② `im` 模块的 `qq.go` 截断（需一次性改 policy + 换齐）；
   ③ `jaccardBigram`（需先补大小写差异对照测试再换）。
+### 8.45 本轮（2026-10-21 22:00–22:20）：**依赖再追一轮 + 立「零 replace」纪律**（批次三百九十一）
+
+#### 8.45.1 用户令与纪律落地
+
+用户令：「**升级相关依赖 不要再用 replace 了**」⇒ 本轮做两件事：① 把家族仓依赖再追一轮
+到当时 latest；② 把「**零 replace**」写成本仓纪律（AGENTS.md + 记忆）。
+
+**先核实现状**（不能凭印象）：
+
+| 检查项 | 结果 |
+|---|---|
+| `go.mod` 的 replace 段 | **无**（历史那行 `=> ../agent-harness` 已于 `964a371c`（2026-09-10）撤除） |
+| `go.work`（workspace 覆盖） | **无** |
+| blank-import 版本钉子文件 | 本仓**无**（`tools.go` 钉子只在上游 agent-harness 仓里） |
+| `GOFLAGS` / `GOPRIVATE` 残留 | `GOFLAGS` 空；`GOPROXY=goproxy.cn,direct` |
+
+⚠️ **AGENTS.md 有 4 处把「历史」写成了「现状」**（读者会照着它做错事）⇒ 本轮订正：
+
+1. 「本仓 `go.mod` 有一行 `replace … => ../agent-harness`」⇒ 改为**历史实况 + 已撤除**
+   （并写明「照着它去改依赖会做错事」）；
+2. 「worktree 必须与本仓同父目录——go.mod 里的 replace 相对解析」⇒ **该前提已不存在**
+   （无 replace ⇒ worktree 放哪都行；那句只在 replace 时期成立）；
+3. 「改路径时本仓 require+**replace** 须同步跟改」⇒ 改为「当前无 replace；有 replace 时还要一起改」；
+4. 「本仓有一行本地 replace … 外仓发布 tag 后删除」⇒ 改为**「版本化引入、零 replace」**
+   并写进新纪律（两种 replace 形态各自破坏什么：本地路径替换 ⇒ **clone 不可独立构建**；
+   固定版本替换 ⇒ **依赖图里的版本是假的**，`go list -m` 会说谎）。
+
+#### 8.45.2 升级 10 个家族仓模块（**零 replace**，`go get` 真 tag + `go mod tidy`）
+
+| 模块 | 前 → 后 | 模块 | 前 → 后 |
+|---|---|---|---|
+| oagentkit/agent | v0.10.2 → **v0.10.4** | oagentkit/skillkit | v0.8.2 → **v0.8.4** |
+| oagentkit/llm | v0.15.0 → **v0.15.2** | oagentkit/toolgate | v0.12.1 → **v0.12.4** |
+| oagentkit/mcpkit | v0.8.4 → **v0.8.5** | oagentkit/tools | v0.10.1 → **v0.10.3** |
+| oagentkit/rag | v0.8.3 → **v0.8.5** | oekit/nns | v0.4.3 → **v0.4.4** |
+| oagentkit/queue | v0.6.2 → **v0.6.3** | oekit/registry | v0.4.2 → **v0.5.0**（跨 minor） |
+
+⚠️ **「查询超时」不等于「没有新版」**（本仓旧教训，本轮再遇一次）：首轮 `go list -m
+-versions` 有 4 个模块（queue / skillkit / toolgate / tools）**查询超时**（代理慢）⇒
+按「批量检查里的『没有』可能是传输失败」重查（45s × 3 次）⇒ **四个全部有新版**
+⇒ 若当时采信「超时=最新」，这 4 个模块会被漏掉。
+
+**breaking 面核查**（读各模块 CHANGELOG，不靠猜）：
+
+- **9 个模块是「纯依赖地板追平」**（各仓**代码零改动**）⇒ 本仓**零代码改动**即可；
+- **oekit/registry v0.5.0** = Nacos 实现拆成嵌套模块 `registry/nacos` +
+  `registry/nacosimpl`（**根仓回归零第三方依赖**：实测 nacos-sdk-go/v2 单独引入就拖
+  63 个第三方模块）⇒ **import 路径不变**，但消费方要在 go.mod 里补 require
+  ⇒ `go get` 已自动补上（`registry/nacos` v0.1.0 direct + `registry/nacosimpl`
+  v0.1.0 indirect）⇒ 本仓**零代码改动**。
+
+⇒ **本仓代码零改动**，只动 `go.mod` / `go.sum`。
+
+#### 8.45.3 顺带订正另一条过期事实：「`go mod tidy` 沙箱下必红」
+
+AGENTS.md 原写「`go mod tidy` 在沙箱下必红（`.gitmodules` 被拦）⇒ 正确做法是**不跑
+tidy**，改用 `go mod edit -droprequire/-require` 手工换依赖 + 手工摘 `// indirect`」。
+
+⚠️ **2026-10-21 实测：`go mod tidy` EXIT=0 且 go.mod 无变化** ⇒ 那个拦截**已不成立**
+⇒ 照旧绕法是在给一个**已消失的问题**打补丁（还把「手工摘 indirect」这条人工债固化下来）
+⇒ 改为「升级走标准流程 `go get` + `go mod tidy`」，并注掉绕法里的 `go mod edit -replace`
+（**已禁用**）。
+
+#### 8.45.4 验证与两个红的归属（**都不是本轮改动引起**）
+
+- `go build ./...` **EXIT=0**；`make architecture-check` **通过**；`go vet` 干净；
+  全量 `go test ./...`：**108 包 ok**，**2 个 FAIL**，逐个定性：
+  1. `TestRouterAnnotationsMatchRuntimeRoutes`（biz/handler/bianque）——
+     失败文件 `router_annotation_test.go` 是**并发会话的新增未跟踪文件** ⇒ **并发在途面**
+     （它测出的漂移是真的：`POST /api/v1/experts/enabled` 缺 @router 注解、
+     `DELETE /api/v1/knowledge/doc` 注解指向不存在的路由 ⇒ **并发会话正在施工的 API 面**，
+     本轮不碰）。
+  2. `TestSetConfigDoesNotLoseReloadDeps`（internal/engine/scheduler）——
+     **单独重跑 3 次全绿** ⇒ **负载 flaky**（全量并行 + 本机 load 高时，CAS 热更
+     竞态测试抢不到时间片；第 40 轮才失败）⇒ 非回归；该面属 `oekit/core` config，
+     **本轮未动 core**。
+- ⚠️ 顺带记：并发会话的新文件 `internal/repo/migrate_subject_page_team_test.go`
+  **未 gofmt** ⇒ 全仓 fmt-check 会红（不在本轮触面，未碰）。
+
+#### 8.45.5 下一轮可做（本轮只记，不动）
+
+- **toolgate v0.12.3 新增 `FailureClass` / `Disposition`**：`mcpkit/mcp.ErrorKind`
+  （协议层）→ `guardx/toolfail.Class`（处置层）的**单源映射表**（未登记分类回落
+  `ClassUnknown`；两层结论不一致取**不可重试**的一侧）⇒ 与本仓 AGENTS.md 反复讲的
+  「错误判定面：先读链、再读文本」是同一件事的上游现成解。
+  ⚠️ 但本仓**不直接** import toolgate（`go.mod` 里是 indirect）⇒ 价值是**间接**的
+  （经 guardx/toolfail 门面）⇒ 接线前先确认本仓的 mcp 错误链是否真带 `ErrorKind`。
+- memstore 检索面口径对齐（先定接线）/ `im/qq.go` 截断（需改 policy）/ `jaccardBigram`。
+
+> **入库说明**：本会话的台账与 BATCHES 采用**部分暂存**（只提交本会话自己的段，并发会话的在途段留在它的工作树）——§8.43 / 批次 389 已由并发会话入库，§8.44（批次 390）与本节（批次 391）为本会话提交 ⇒ 台账章节与批次号**连续无缺口**。

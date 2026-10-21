@@ -799,9 +799,13 @@ pressureMonitor 6 / compactor 6 / publisher 5 / adjudicator 5。Scheduler 余下
 **增长曲线**（本日实测，别再按「每簇加若干方法」估）：6 个新簇的拆包只让方法数
 49 → 51（≈+0.33/簇）——因为严格遵守了「用访问器替代逐方法转发壳」的纪律。
 
-## 并行会话与本地 replace 目录（2026-10-18 批次三百五十二实弹）
+## 并行会话与本地 replace 目录（2026-10-18 批次三百五十二实弹，**该 replace 已撤除**）
 
-本仓 `go.mod` 有一行 `replace github.com/yi-nology/agent-harness => ../agent-harness`，
+> **现状（2026-10-21 核实）**：本仓 `go.mod` **无任何 replace 段**（`964a371c`
+> 已撤除那行本地路径替换）。⇒ 下面这段是**历史实况**：教训仍然有效，但
+> 「本仓有一行 replace」这句话**已不成立**——照着它去改依赖会做错事。
+
+**历史实况**：当时 `go.mod` 有一行 `replace github.com/yi-nology/agent-harness => ../agent-harness`，
 **指向的是工作树不是发布版本**。这意味着：
 
 - **对方一改 `../agent-harness/go.mod`，本仓立刻变成「go.mod 需要更新」**，
@@ -815,7 +819,7 @@ pressureMonitor 6 / compactor 6 / publisher 5 / adjudicator 5。Scheduler 余下
   e2e 脚本会把 `tools/` 单独构建一遍，主模块绿不代表它绿。
 - **e2e 必须最后跑**：对方中途再抬一次版本，e2e 会在某个重建步骤以
   `module lookup disabled by GOPROXY=off` 断掉（症状看着像脚本 bug，实际是依赖没预取）。
-- 反过来，本仓任何 `replace`/依赖面变更也会打断对方——**改依赖前先看 `../agent-harness`
+- 反过来（**replace 时期**），本仓任何 `replace`/依赖面变更也会打断对方——**改依赖前先看 `../agent-harness`
   的 `git status`**，它有未提交改动就说明对方正在发版中，此时别在本仓做依赖面实验。
 
 ## HEAD 独立构建：工作树绿 ≠ HEAD 绿（2026-10-19 实测，**已恢复**）
@@ -838,7 +842,8 @@ checkout HEAD = build 0 + 全量 go test exit 0 + archcheck 10/10。
 没提交的部分 HEAD 看不到。**怎么验 HEAD 到底能不能独立构建**（不要只在工作树里 build）：
 
 ```bash
-# worktree 必须与本仓同父目录——go.mod 里的 replace ../agent-harness 相对解析
+# worktree 放哪都行（当前 go.mod 无 replace ⇒ 无相对路径解析约束；
+# 历史上因为 replace ../agent-harness 相对解析，才必须与本仓同父目录）
 git worktree add ~/my_project/bq-verify HEAD
 cd ~/my_project/bq-verify && GOFLAGS=-mod=mod GOPROXY=off CGO_ENABLED=0 \
   GOMODCACHE=~/my_project/bianque/.gomodcache-mavis go build ./...
@@ -857,15 +862,21 @@ cd ~/my_project/bq-verify && GOFLAGS=-mod=mod GOPROXY=off CGO_ENABLED=0 \
 
 - **存在独立仓** `../agent-harness`（**module path 已于 2026-10-18 迁 GitHub：
   `github.com/yi-nology/agent-harness`**；此前为 `git.enjoye.top/enjoydream/agent-harness`，
-  改路径时本仓 require+replace 须同步跟改，否则断供报
+  改路径时本仓 require 须同步跟改（当前无 replace；有 replace 时还要一起改），否则断供报
   `no required module provides package .../eventbus`）：
   编排内核的通用机制面已从本仓下沉——`protocol` / `eventbus` / `spill` / `pii` /
   `netguard` / `statemachine` / `policy` / `dispatch`（L1 整包搬）+ `ptc` /
   `watchdog` / `delta` / `pending` / `reminder` / `drain`（L2 逐能力抽）。
   **改这些能力必须去 ../agent-harness 改**，本仓只剩适配层
   （`internal/engine/dispatch/guard.go`、`internal/engine/scheduler/harness_facade.go`）。
-- **本仓 `go.mod` 有一行本地 replace** `github.com/yi-nology/agent-harness =>
-  ../agent-harness`——外仓发布 v0.1.0 tag 后删除，回到「版本化引入、零 replace」。
+- **引入方式：版本化引入、零 replace**（⚠️ 2026-10-21 核实：本仓 `go.mod`
+  **已无任何 replace 段**——`964a371c`（2026-09-10）撤除了那行本地路径替换）。
+  **升级依赖一律用真实发布 tag + `go get` + `go mod tidy`，不再使用任何 replace**：
+  ① 本地路径替换（`=> ../邻仓`）让**拿到仓就构建不了**（邻仓不在位即断供）；
+  ② 固定版本替换（`=> <mod> <ver>`）让依赖图里的版本**变成假的**
+  （`go list -m` 读到的不是真地板，审计与门禁都被骗）。
+  ⇒ 顺带自查「replace 的等价物」：`go.work`（workspace 覆盖）、blank-import
+  版本钉子文件、`GOFLAGS`/`GOPRIVATE` 残留——它们一样会替人做版本决策。
 - **拆分的完整设计与验证口径见 `../agent-harness/docs/SPLIT_PLAN.md`**，含一条
   关键结论：L2 机械抽取止于「编排状态模型归谁」——`model.Session` 37 字段带
   `Host`/`Cluster`/`TargetPending`/`Entry`/`PolicyMode` 等纯运维域语义，
@@ -920,11 +931,20 @@ cd ~/my_project/bq-verify && GOFLAGS=-mod=mod GOPROXY=off CGO_ENABLED=0 \
     `no required module provides package github.com/oekit/registry/registry`
     ——**报错完全不提真正原因**（真正原因是包路径重组），连带升 middleware/
     bootstrap/hertz/nns 才通。
-- **基线已追平到矩阵 latest（2026-10-19 批次三百五十四，14 个模块零代码改动）**：
-  agent-harness v0.3.2 + oekit 11 个（metrics v0.1.8 / tracing v0.2.3 /
-  registry v0.4.2 / gormx v0.6.1 / network v0.5.5 / timertask v0.1.10 /
-  middleware v0.12.1 / bootstrap v0.6.3 / bootstrap-nacos v0.3.3 / hertz v0.7.1 /
-  nns v0.4.3）+ oagentkit 3 个（queue v0.6.0 / skillkit v0.8.0 / rag v0.8.0）。
+- **基线（2026-10-21 批次三百九十一，家族仓全部追到当时 latest，**零 replace**）**：
+  agent-harness **v0.8.4** + agent-memory **v0.8.0** +
+  oekit（pkg **v0.20.0** / concurrency v0.19.0 / core v0.11.0 /
+  **registry v0.5.0**（Nacos 拆成子模块 `registry/nacos` + `registry/nacosimpl`，
+  根仓回归零第三方依赖 ⇒ 只消费 SPI 的宿主不再被拖 63 个模块）/ nns v0.4.4 /
+  middleware v0.12.1 / bootstrap v0.6.4 / bootstrap-nacos v0.3.3 /
+  gormx v0.6.1 / hertz v0.7.1 / network v0.5.5 / timertask v0.2.1 /
+  tracing v0.3.0 / logx v0.7.1 / metrics v0.1.9 / kitx v0.2.1）+
+  oagentkit（llm **v0.15.2** / agent v0.10.4 / mcpkit v0.8.5 / rag v0.8.5 /
+  skillkit v0.8.4 / toolgate v0.12.4 / queue v0.6.3 / tools v0.10.3 /
+  textx v0.6.2 / guardx v0.13.1）。
+  ⚠️ **版本号是散文、不受机器管**——核对用
+  `go list -m github.com/oagentkit/llm github.com/yi-nology/agent-harness`，
+  别照抄本段。
   **`agent-harness` 的 require 行此前与实际编译面脱节**：go.mod 写 v0.2.0，但
   `replace => ../agent-harness` 指向本地工作树，实际编的一直是 v0.3.2——
   **声明与事实脱节会让 `go list -m` 说谎**。改 require 版本号时注意：本地 replace
@@ -986,10 +1006,14 @@ unset GOFLAGS        # -mod=mod 会触发模块图重解析 → 需要联网，�
   tidy 要覆盖全导入图，会去解 `github.com/cloudwego/base64x`（sonic 的
   `internal/rt` 在 build tag 之后，`CGO_ENABLED=0` 构建用不到，所以**平时
   `go build`/`go test` 全绿、tidy 才炸**）；该 zip 含 `.gitmembers` → 解包被拦；
-  换 `GOMODCACHE=/tmp/...` 同样 `operation not permitted`。正确做法：**不跑 tidy**，
-  改用 `go mod edit -droprequire/-require/-replace` 精确换依赖，再用 `go list -m all`
+  换 `GOMODCACHE=/tmp/...` 同样 `operation not permitted`。当时的绕法：**不跑 tidy**，
+  改用 `go mod edit -droprequire/-require` 精确换依赖，再用 `go list -m all`
   核依赖图、用 `sed` 手工摘掉 direct 依赖上的 `// indirect` 标记（tidy 失败时
   新加的 require 会一律被标 indirect，误导 review）。
+  ⚠️ **2026-10-21 实测：该拦截已不成立**——本机 `go mod tidy` **EXIT=0 且
+  go.mod 无变化** ⇒ **现在升级依赖走标准流程**（`go get <mod>@<tag>` + `go mod tidy`），
+  **不要**再照旧绕法手工摘 `// indirect`（那是在给一个已消失的问题打补丁）。
+  ⚠️ 另注：绕法里的 `go mod edit -replace` **已禁用**——见上面「零 replace」纪律。
 
 
 ## 会话协作纪律（历史教训）

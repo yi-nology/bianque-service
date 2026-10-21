@@ -19,15 +19,15 @@ require (
 	github.com/mark3labs/mcp-go v1.1.1
 	github.com/milvus-io/milvus-sdk-go/v2 v2.4.2
 	github.com/nats-io/nats.go v1.54.0
-	github.com/oagentkit/agent v0.10.2
+	github.com/oagentkit/agent v0.10.4
 	github.com/oagentkit/guardx v0.13.1
-	github.com/oagentkit/llm v0.15.0
-	github.com/oagentkit/mcpkit v0.8.4
-	github.com/oagentkit/queue v0.6.2
-	github.com/oagentkit/rag v0.8.3
-	github.com/oagentkit/skillkit v0.8.2
+	github.com/oagentkit/llm v0.15.2
+	github.com/oagentkit/mcpkit v0.8.5
+	github.com/oagentkit/queue v0.6.3
+	github.com/oagentkit/rag v0.8.5
+	github.com/oagentkit/skillkit v0.8.4
 	github.com/oagentkit/textx v0.6.2
-	github.com/oagentkit/tools v0.10.1
+	github.com/oagentkit/tools v0.10.3
 	github.com/oekit/bootstrap v0.6.4
 	github.com/oekit/bootstrap/nacos v0.3.5
 	github.com/oekit/concurrency v0.19.0
@@ -39,7 +39,7 @@ require (
 	github.com/oekit/middleware v0.12.1
 	github.com/oekit/network v0.5.5
 	github.com/oekit/pkg v0.20.0
-	github.com/oekit/registry v0.4.2
+	github.com/oekit/registry/nacos v0.1.0
 	github.com/oekit/timertask v0.2.1
 	github.com/oekit/timertask/redis v0.2.1
 	github.com/oekit/tracing v0.3.0
@@ -184,9 +184,11 @@ require (
 	github.com/ncruces/go-strftime v0.1.9 // indirect
 	github.com/nikolalohinski/gonja v1.5.3 // indirect
 	github.com/oagentkit/runtime v0.7.2 // indirect
-	github.com/oagentkit/toolgate v0.12.1 // indirect
+	github.com/oagentkit/toolgate v0.12.4 // indirect
 	github.com/oekit/core v0.11.0 // indirect
-	github.com/oekit/nns v0.4.3 // indirect
+	github.com/oekit/nns v0.4.4 // indirect
+	github.com/oekit/registry v0.5.0 // indirect
+	github.com/oekit/registry/nacosimpl v0.1.0 // indirect
 	github.com/orcaman/concurrent-map v0.0.0-20210501183033-44dafcb38ecc // indirect
 	github.com/pelletier/go-toml/v2 v2.0.9 // indirect
 	github.com/pkg/errors v0.9.1 // indirect

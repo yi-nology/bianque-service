@@ -5490,6 +5490,19 @@ Case/Metrics 类型不外泄）⇒ 「内核依赖只经一个包进入」这条
 - **并发在途面全程未触碰**（只动 `go.mod` / `go.sum` / `internal/memstore/*` /
   `internal/tooling/ragbench/*` / `docs/architecture-policy.yaml` + 台账 + BATCHES；
   `docs/` 的 5 个并发文件与 `deploy/compose/README.md` 未纳入提交）。
+- ⚠️ **生产发版被宿主事件挡住（本轮未完成，零影响）**：`scripts/deploy-215.sh` 的
+  **第一次 SSH**（备份步）即被拒 ⇒ **对 215 零影响**——本轮改动**一行都还没发出去**，
+  运行版本仍是 `22a3dece`（最后一次实测：容器 healthy、/health 三项全 ok）。
+  现象：215 **ICMP 通、全部 TCP 口主动 RST**（22/8900/80/443/5432/… 全拒，RST 0.05s）
+  ⇒ 主机内核活着而**用户面全停**（sshd 与 docker 都不在了）；跳板 235 的 22 同样不通；
+  本机无云厂商 CLI/凭据、跳板机资产表里也没有 215 ⇒ **进 215 只有 SSH 一条路**，
+  本机无法自救。
+  两条已登记的成因线索：① 宿主 **swap 3.9G/4G 98% 满**（§8.40.6，内存大头在邻居）
+  ⇒ OOM/宿主重启面；② `docs/OPS_N8N_ACL_20261005.md` 记着该宿主在做 **ACL 调整**
+  ⇒ 防火墙面也可能是成因（RST 而非超时，更像主动拒绝）。
+  ⇒ **宿主恢复后补发**：干净 worktree 内 `bash scripts/deploy-215.sh`（rsync 路径），
+  门禁自己核对版本与健康；**恢复后先查「sshd/docker 为何不在 + swap 与 OOM 记录」再发**
+  （发版只是恢复后的第一步，不是恢复本身）。
 - **未做**：`--experts` 开关、P0 RLS 两项真活（调用点上下文传播 / 拆非 superuser
   角色）、215 的 swap 与备份保留策略（同 §8.40.6，他项目/运维面）。
 - **下一轮值得看**：① 本仓若引入**幂等键**，`retryplan` 立刻适用（届时评估把

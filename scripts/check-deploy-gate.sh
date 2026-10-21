@@ -87,6 +87,70 @@ else
   fi
 fi
 
+# ── 装配面（镜像模式的产物上下文）──
+# 批次三百八十六实弹：`--image` 模式**从未跑通过**（工具产物路径写成 bin/release/…，
+# 实际在 tools/dist/）⇒ 一跑就 cp 报错。修法 = 产物路径**单源** + 装配面抽成纯函数。
+# 判据：① 装配函数**行为**（四件齐 ⇒ 铺进上下文；缺件 ⇒ 非零并点名）；② 两模式
+# 共用同一份路径变量（结构上不可能再分叉）——这是**结构检查**，但它检查的是
+# 「两个代码路径是否引用同一单源」，不是「某段文本是否等于自己」。
+echo "── 装配面（--image 产物上下文）──"
+CTXLIB="$ROOT/scripts/lib/deploy-context.sh"
+if [ ! -f "$CTXLIB" ]; then
+  FAIL=$((FAIL + 1)); echo "  ❌ 找不到装配面 $CTXLIB" >&2
+else
+  # shellcheck source=scripts/lib/deploy-context.sh
+  source "$CTXLIB"
+  TMPD="$(mktemp -d)"
+  mkdir -p "$TMPD/in"
+  printf 'main\n'   > "$TMPD/in/main.bin"
+  printf 'tools\n'  > "$TMPD/in/tools.bin"
+  printf 'cert\n'   > "$TMPD/in/ca.crt"
+  printf 'zone\n'   > "$TMPD/in/zoneinfo.zip"
+  if deploy_context_assemble "$TMPD/ctx" "$TMPD/in/main.bin" "$TMPD/in/tools.bin" \
+       "$TMPD/in/ca.crt" "$TMPD/in/zoneinfo.zip" >/dev/null 2>&1 && \
+     [ -f "$TMPD/ctx/bianque-linux-amd64" ] && [ -f "$TMPD/ctx/bianque-tools-linux-amd64" ] && \
+     [ -f "$TMPD/ctx/ca-certificates.crt" ] && [ -f "$TMPD/ctx/zoneinfo.zip" ]; then
+    PASS=$((PASS + 1)); echo "  ✅ 装配面：四件产物齐备时铺进上下文（四个文件名正确）"
+  else
+    FAIL=$((FAIL + 1)); echo "  ❌ 装配面：四件齐备时未正确铺进上下文" >&2
+  fi
+  out="$(deploy_context_assemble "$TMPD/ctx2" "$TMPD/in/main.bin" "$TMPD/in/tools.bin" \
+         "$TMPD/in/ca.crt" "$TMPD/in/NOPE.zip" 2>&1)"; rc=$?
+  if [ "$rc" -ne 0 ] && printf '%s' "$out" | grep -q "NOPE.zip"; then
+    PASS=$((PASS + 1)); echo "  ✅ 装配面：缺件时非零退出且点名缺失文件"
+  else
+    FAIL=$((FAIL + 1)); echo "  ❌ 装配面：缺件时未非零退出/未点名（rc=${rc}）" >&2
+  fi
+  # 基镜像渲染：只换 FROM，且**不动源文件**
+  printf 'FROM docker.m.daocloud.io/library/alpine:3.20\nRUN true\n' > "$TMPD/Dockerfile.src"
+  deploy_context_render_dockerfile "$TMPD/Dockerfile.src" "$TMPD/Dockerfile.out" "alpine:3.20"
+  if grep -q "^FROM alpine:3.20" "$TMPD/Dockerfile.out" && \
+     grep -q "docker.m.daocloud.io" "$TMPD/Dockerfile.src"; then
+    PASS=$((PASS + 1)); echo "  ✅ 基镜像渲染：输出换 FROM、源文件零改动"
+  else
+    FAIL=$((FAIL + 1)); echo "  ❌ 基镜像渲染：输出未换 FROM 或源文件被改" >&2
+  fi
+  rm -rf "$TMPD"
+fi
+
+echo "── 产物路径单源（两模式不得各写一份）──"
+if grep -q 'bin/release/bianque-tools' "$DEPLOY"; then
+  FAIL=$((FAIL + 1)); echo "  ❌ deploy-215.sh 仍写字面量 bin/release/bianque-tools…（工具产物实际在 tools/dist/）" >&2
+else
+  PASS=$((PASS + 1)); echo "  ✅ 脚本中无 bin/release/bianque-tools 字面量"
+fi
+n_tools_ref="$(grep -c '"\$TOOLS_BIN"' "$DEPLOY" || true)"
+if [ "${n_tools_ref:-0}" -ge 2 ]; then
+  PASS=$((PASS + 1)); echo "  ✅ 工具产物路径经 \$TOOLS_BIN 单源引用（${n_tools_ref} 处：两模式共用）"
+else
+  FAIL=$((FAIL + 1)); echo "  ❌ 工具产物路径未两模式共用 \${TOOLS_BIN}（命中 ${n_tools_ref:-0} 处）" >&2
+fi
+if grep -q "scripts/lib/deploy-context.sh" "$DEPLOY"; then
+  PASS=$((PASS + 1)); echo "  ✅ deploy-215.sh 引用了装配面文件"
+else
+  FAIL=$((FAIL + 1)); echo "  ❌ deploy-215.sh 未引用装配面文件" >&2
+fi
+
 echo
 if [ "$FAIL" -eq 0 ]; then
   echo "check-deploy-gate: 通过（$PASS 项）"

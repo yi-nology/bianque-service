@@ -5095,3 +5095,149 @@ health 判据取反 ⇒ 红在 ①④⑤；版本判据取反 ⇒ 红在 ①⑦�
   模式的路径 ⇒ `--image` 模式待下次实跑确认。
 - P0 RLS 剩余项不变（见 §8.37.8：调用点上下文传播 / 写面策略 / 部署角色去
   superuser / 机器身份与分享链接语义 / `bq_alert` 不在租户表面内）。
+
+### 8.40 本轮（2026-10-21 19:40–21:40）：**215 环境第二轮验证 + `--image` 发版路径修复**
+
+#### 8.40.1 验证面（12 项，逐项带判据；全部实跑）
+
+| 面 | 判据 | 实测 |
+|---|---|---|
+| 资源/稳定性 | 容器 CPU/内存、PG 连接数、redis 内存、宿主内存与 swap | bianque **382.7MiB / CPU 2.1%**（轻）；PG 6 连接（1 active + 5 idle，池上限 10 内）；redis 1.2MB/1 key；宿主 **swap 3.9G/4G（98% 满）**——大头在邻居（1Panel-windows 2.55G、metersphere 1.8G、jaeger 874M），**非 bianque** |
+| MCP 工具面 | 平台 API 侧 server 清单 + 对端侧逐个 initialize/tools/list | 13 个 server（12 启用、gitlab 禁用）；4 个 url 模式**握手全 200**（argus / k8sgpt / k8sgpt@rd2 / kylin-insight）；**argus 带 session-id 完整协议 19 个工具全可取**（`ask_argus`/`get_report`/`get_capabilities`/`fix_finding`…）⇒ 我刷的 token 不只是能握手，**工具真能调** |
+| 插件注册表漂移 | `bq_plugin` 登记版本/fingerprint ↔ 磁盘 `pack.yaml` 实况 | **17/17 逐字一致**（含此前漂移过的 os-basics 1.9.3）⇒ 批次二百七十四的漂移未复发 |
+| 轮次括号完整性 | 「有 turn_started 无 turn_ended」的会话数 | **0**；另 2 例「多闭合」全是恢复面**主动**闭合（`closed_by=recovery`）⇒ 真不变量成立 |
+| SSE 事件流 | 建会话 → 连 `GET /api/v1/sessions/:id/events` → 收帧 | 9 帧，`turn_started`/`llm_usage`/`report_delta`/`session_finished`/**`turn_ended`** 五类关键事件齐备 |
+| **带工具的真会话** | 钉专家 `imports/argus-review-analyst` → 真调工具 | **3×`tool_call` + 3×`tool_result`**（LLM→argus 工具→返回→推理→报告→`operation_audited`→终态 succeeded）⇒ 工具面端到端通 |
+| 备份/回滚就绪度 | 备份 sha 与现役不同 + 回滚六件套在位 | 备份 `bianque-linux-amd64.bak-pre-6fc4965d`（110MB，sha `0ecb3956…` ≠ 现役 `afa0596f…`）；六件套（主二进制/工具/证书/zoneinfo/Dockerfile/compose）**全在位** ⇒ 回滚可执行 |
+| 崩溃自动恢复 | 真崩溃 → 自动重启 → 启动孤儿对账 | 见 8.40.3 |
+| 工具面故障不拖垮平台 | 深检 503 时平台是否被重启 | 见 8.40.3（由 argus 事件实证覆盖） |
+
+#### 8.40.2 ⚠️ 重大发现：**RLS 在生产 schema 上真咬** ⇒ P0 第 3 项降级为纯运维动作
+
+在 215 库上做**零残留探针**（全部在一个事务内、末尾 `ROLLBACK` ⇒ 角色/授权/`ENABLE ROW LEVEL SECURITY` 全部回滚）：
+
+```sql
+BEGIN;
+CREATE ROLE bq_rls_probe NOSUPERUSER NOBYPASSRLS NOLOGIN;
+GRANT SELECT ON bq_session, bq_team_member, bq_session_share TO bq_rls_probe;
+ALTER TABLE bq_session ENABLE ROW LEVEL SECURITY;
+SET LOCAL ROLE bq_rls_probe;
+-- ①~④ 见下表；⑤ RESET ROLE 对照
+ROLLBACK;
+```
+
+| 场景 | 可见行数 | 判读 |
+|---|---|---|
+| ① 未设租户上下文 | **0** | fail-closed ✓ |
+| ② `app.is_admin=on` | 288（全表） | admin 全见 ✓ |
+| ③ `app.is_admin=off` + `user=admin` | 145 | 只见本人 ✓ |
+| ④ `user=lishanfeng` | 0 | 只见其本人 ✓ |
+| ⑤ **现役 superuser（对照）** | **288** | **绕过 ⇒ 全表可见** |
+
+⇒ **结论（把 §8.37.8 的第 3 项从「设计问题」降为「运维动作」）**：
+**策略侧已完全就位且在生产 schema 上正确生效**；让它失效的**唯一**原因是
+「连接角色是 superuser（且是表 owner）」⇒ 只需拆出**非 superuser、非 owner** 的
+应用角色（FORCE 已由 `EnableTenantRLS` 覆盖），**不需要重写任何策略**。
+⇒ 顺带确认一件危险的事：**若现在就启用 RLS 仍会失效**（现役角色绕过）⇒ 启用
+必须与换角色**同时**做，且必须先做调用点上下文传播（§8.37.8 第 1 项，未做）。
+
+#### 8.40.3 ⚠️ 韧性演练：**两版「杀进程」原语都没真崩**（演练本身差点给出假结论）
+
+| 原语 | 实际发生 | 根因 |
+|---|---|---|
+| `docker kill <容器>` | 容器**停住不自动重启**（须手工拉起） | `docker kill/stop` 是**显式用户动作** ⇒ **绕过 restart 策略**（策略只管非预期退出） |
+| `docker exec <容器> kill -9 1` | **空操作**，进程照活 | 内核拒绝同 PID 命名空间内向 **PID 1** 发致命信号 |
+| **宿主侧 `kill -9 $(docker inspect -f '{{.State.Pid}}' <容器>)`** | ✅ **真崩溃**：容器退出 137 ⇒ `restart: unless-stopped` **2.0s 自动拉起** ⇒ **6.1s healthy** | docker 看到的是「进程意外死亡」⇒ 策略生效 |
+
+⇒ 崩溃演练的正确证据链：**被打断的会话终态 `failed` + `turn_ended {"closed_by":"boot-reconcile"}`
++ 残留 running 会话 0 + 「有 start 无 end」会话 0**（本轮全部命中）⇒
+批次二百八十四的**启动孤儿对账在生产实例上生效**（此前只有本地手工冒烟）。
+
+⚠️ **判据纪律（可复用）**：**别拿「会话最终 failed」当「崩溃生效」的证据**——
+前两版原语下进程根本没死，会话本来就会正常收尾。**先确认「真的打断了吗」**
+（`StartedAt` 是否变、`RestartCount` 是否 +1），再判「恢复机制有没有生效」。
+
+**平台韧性 B 面（工具面故障不拖垮平台）**：本轮 argus 口令漂移事件**顺手实证**了它——
+`/health` 深检 503 持续约 6 分钟，而容器**始终未重启**（compose healthcheck 用
+`/readyz`）、平台照常服务 ⇒ 「依赖故障被放大成平台故障」这个坑在 215 上**没有发生**。
+
+#### 8.40.4 ⚠️ `--image` 发版路径**从未跑通过**（实跑才暴露：三处缺陷）
+
+上一轮只实跑了 rsync 模式，`--image` 模式登记为「待实跑」。本轮实跑 ⇒ **一跑就死**：
+
+1. **产物路径写错 ⇒ 该模式完全不可用**：镜像分支写
+   `cp bin/release/bianque-tools-linux-amd64`，而工具产物实际在 **`tools/dist/`**
+   （rsync 分支写的是对的）⇒ 报错 `cp: … No such file or directory`。
+   **病根：两模式各写一份字面量** ⇒ 分叉。
+2. **镜像丢 curl ⇒ 能力集漂移**：脚本先按 compose Dockerfile（`alpine:latest` + `apk add curl`）
+   建一遍镜像，紧接着又按 `Dockerfile.runtime`（**无 curl**）覆盖同一个 tag ⇒
+   最终镜像**没有 curl** ⇒ 从 rsync 模式切到 `--image` 模式会**静默丢掉 ask-ops 的
+   curl 依赖面**（两条路径产物能力集不一致 ⇒ 换发版方式 = 换运行时）。
+3. **基镜像兜底是空操作**：兜底 `sed -i` 打的模式是 `^FROM alpine:3.20$`，而仓内
+   `Dockerfile.runtime` 早已是 daocloud 源 ⇒ 模式永不匹配 ⇒ 兜底只会在失败时**再失败一次**。
+
+**修法**：
+- 产物路径**单源化**（`REL_BIN` / `TOOLS_BIN` / `CERT_BIN` / `ZONE_BIN` 四个变量，
+  两模式共用）⇒ 从结构上杜绝再分叉；
+- 装配面抽成**纯函数** `scripts/lib/deploy-context.sh`（与判定面 `deploy-gate.sh`
+  **刻意分文件**：判定面=什么算通过，装配面=怎么拼上下文），**缺件即点名退出**，
+  不再留 cryptic 的 cp 报错；
+- 基镜像**候选逐个尝试**（内网源钉版 → Docker Hub），且**渲染到上下文目录**、
+  **不动受版本控制的文件**（旧实现 `sed -i` 改仓内文件再改回来，中途失败会把仓留在脏态）；
+- `Dockerfile.runtime` 补 `RUN apk add --no-cache curl` ⇒ **两条路径能力集对齐**。
+
+**判据**：`scripts/check-deploy-gate.sh` 扩到 **17 项**（判定面 8 + 接线 3 + **装配面 3
+（行为级）+ 产物路径单源 3**）；变异验证：① 路径分叉 ⇒ 红在单源检查 ② 装配输出名错
+⇒ 红在装配行为 ③ 渲染改源文件 ⇒ 红在「源文件零改动」 ④ **强变异**（缺件返回 0）
+⇒ 红在「缺件时未非零退出」；⚠️ 另记一次**无效变异**（只去掉 missing 判定、但 `cp`
+失败仍 `return 1` ⇒ **语义未变** ⇒ 门禁当然绿 ⇒ 变异脚本自己也会写出无效变异，
+必须确认「变异真的改了语义」再判门禁有没有牙齿）。
+
+#### 8.40.5 `--image` 实跑结果：**修复后全链跑通**，且门禁当场抓到一处真问题
+
+修复后从干净 worktree 实跑 `scripts/deploy-215.sh --image`（arm64 Mac 上 amd64 镜像
+靠 qemu 模拟，实测 `docker run --platform linux/amd64 alpine uname -m` → `x86_64` ✓）：
+
+`拼装产物上下文 → 基镜像候选（daocloud 钉版命中）→ buildx → docker save|load →
+retag bianque:local → compose up -d --no-build → 容器 Recreate → healthy(6s) →
+/health 200 → /console 200` ⇒ **该模式首次跑通**；镜像内 `curl 8.14.1` 在位
+⇒ **两条发版路径的运行时能力集已对齐**（此前 `--image` 产物无 curl）。
+
+⚠️ **新门禁当场抓到一处真问题**（上一轮刚建的判定面，第一次在真发版里派上用场）：
+
+```
+❌ 版本核对：容器内 '6fc4965d-dirty' != 期望 '6fc4965d'
+❌ 部署健康闸未通过（版本 6fc4965d，模式 image）——已上线但未通过验证，勿据此认为发版成功
+```
+
+⇒ 根因：`VERSION` 由 `git describe --always --dirty` 取，**worktree 里有未提交改动**
+（正是本轮的修复本身）⇒ 构建物不是纯 HEAD ⇒ 版本串带 `-dirty` ⇒ 门禁拦下。
+
+**这条判据的由来与价值**：上一轮的旧健康验证**只打印版本号、不做比对** ⇒ 旧版面对
+「发出去的不是本次要发的东西」（worktree 指错 / 镜像 tag 错 / rsync 传旧产物）**一律放行**。
+现在版本不一致 ⇒ **非零退出 + 给回滚命令** ⇒ 「部署成功」与「跑的是新版本」从此是同一件事。
+
+⚠️ **纪律**：**先提交、再从干净 worktree 发版**——脏树发版就是「发出去的东西不是
+HEAD」，门禁拦得对，不是门禁误报。
+
+#### 8.40.6 215 环境的两项既有隐患（非本轮引入，只登记）
+
+1. **swap 已用 3.9G / 4G（98%）**：宿主 11GB 内存、可用仅 2.4GB。大头在邻居
+   （1Panel-windows 2.55G、metersphere 1.8G、java 若干、jaeger 874M）⇒ **bianque 自身
+   382MiB（很轻）**，但**余量薄** ⇒ 下一个吃内存的服务（尤其本地 buildx/交叉编译同机时）
+   有 OOM 风险面。处置建议：清理邻居的僵尸容器或给宿主加 swap（**他项目资产，不擅动**）。
+2. **备份文件累积**：主二进制历史备份 **57 份 × ~110MB ≈ 6.3GB**（另有 tools 备份共
+   140 个文件）⇒ 磁盘 116G 可用，暂不告急，但发版脚本**每次都留一份**⇒ 建议加保留策略
+   （如只留最近 10 份）。
+
+#### 8.40.7 遗留
+
+- **`--image` 模式的发版产物来自脏树**（本轮第一次跑时我的修复尚未提交）⇒ 需**先提交
+  再从干净 worktree 重发**，才能让「运行版本 == HEAD」成立（本轮已按此补发）。
+- `deploy-215.sh` 的 **`--experts` 开关**本轮未实跑（会改 215 的 experts 目录与
+  `bq_plugin` 登记行 ⇒ 属内容面变更，需单独安排并先备份）。
+- **P0 RLS 剩余项**（§8.37.8）经 8.40.2 定案后**只剩两项真活**：
+  ① **调用点租户上下文传播**（最大块，启用 RLS 的前置）；
+  ② **拆非 superuser 应用角色**（纯运维动作，策略侧已就位且经生产 schema 实测），
+     且**必须与「启用 RLS」同时做**（现役角色绕过 ⇒ 启用即剧场）。
+  写面策略 / 机器身份与分享链接语义 / `bq_alert` 不在租户表面内 三项仍挂着。

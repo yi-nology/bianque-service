@@ -56,19 +56,22 @@ drain_running() {
 }
 
 # ── 本地构建 ──
+# 构建产物路径**单源**（批次三百八十六实弹修复）：rsync 与 --image 两模式曾各写
+# 一份字面量，镜像模式把工具二进制写成 bin/release/…（实际在 tools/dist/）⇒
+# `--image` 模式**从未跑通过**（一跑就 cp: No such file or directory）。
+# 路径单源化 ⇒ 两模式不可能再分叉。
+REL_BIN="bin/release/bianque-linux-amd64"
+TOOLS_BIN="tools/dist/bianque-tools-linux-amd64"
+CERT_BIN="/etc/ssl/cert.pem"
+ZONE_BIN="$(go env GOROOT)/lib/time/zoneinfo.zip"
+
 echo "── 交叉编译（内嵌控制台 + tools）"
 make release-standalone >/dev/null
-[ -x tools/dist/bianque-tools-linux-amd64 ] || make -C tools cross >/dev/null
+[ -x "$TOOLS_BIN" ] || make -C tools cross >/dev/null
 
-if [ "${MODE}" = "image" ]; then
-  echo "── 本地 buildx 镜像构建（复用 Dockerfile，tag: bianque:${VER}）"
-  CTX="$(mktemp -d)"
-  cp bin/release/bianque-linux-amd64 bin/release/bianque-tools-linux-amd64 "${CTX}/"
-  cp /etc/ssl/cert.pem "${CTX}/ca-certificates.crt"
-  cp "$(go env GOROOT)/lib/time/zoneinfo.zip" "${CTX}/zoneinfo.zip"
-  docker buildx build --platform linux/amd64 -t "bianque:${VER}" "${CTX}" >/dev/null
-  rm -rf "${CTX}"
-fi
+# 装配面（纯函数，与门禁同源）：缺件即点名退出，不留 cryptic 的 cp 报错。
+# shellcheck source=scripts/lib/deploy-context.sh
+source "${ROOT}/scripts/lib/deploy-context.sh"
 
 # ── 服务器侧：备份现役 ──
 echo "── 备份现役（*.bak-pre-${VER}）"
@@ -77,27 +80,40 @@ $SSH "cd $DIR && for f in bianque-linux-amd64 bianque-tools-linux-amd64; do [ -f
 if [ "${MODE}" = "image" ]; then
   echo "── 拼装产物上下文 + buildx（Dockerfile.runtime，tag: bianque:${VER}）"
   CTX="$(mktemp -d)"
-  cp bin/release/bianque-linux-amd64 bin/release/bianque-tools-linux-amd64 "${CTX}/"
-  cp /etc/ssl/cert.pem "${CTX}/ca-certificates.crt"
-  cp "$(go env GOROOT)/lib/time/zoneinfo.zip" "${CTX}/zoneinfo.zip"
-  # 基镜像可用性兜底：Docker Hub 不达时直接引用内网镜像源已缓存的 alpine:3.20
-  if ! docker buildx build --platform linux/amd64 -t "bianque:${VER}" \
-       -f deploy/compose/Dockerfile.runtime "${CTX}" >/dev/null 2>&1; then
-    echo "  alpine:3.20 直连失败，改用 daocloud 镜像源基镜像"
-    sed -i.bak 's|^FROM alpine:3.20$|FROM docker.m.daocloud.io/library/alpine:3.20|' deploy/compose/Dockerfile.runtime
-    docker buildx build --platform linux/amd64 -t "bianque:${VER}" \
-      -f deploy/compose/Dockerfile.runtime "${CTX}" >/dev/null
-    mv deploy/compose/Dockerfile.runtime.bak deploy/compose/Dockerfile.runtime
+  if ! deploy_context_assemble "$CTX" "$REL_BIN" "$TOOLS_BIN" "$CERT_BIN" "$ZONE_BIN"; then
+    echo "❌ 产物上下文装配失败（缺件）——发版中止，未触碰服务器" >&2
+    rm -rf "$CTX"
+    exit 1
   fi
-  rm -rf "${CTX}"
+  # 基镜像候选逐个尝试：内网镜像源已缓存的钉版 → Docker Hub 直连。
+  # 旧实现是 `sed -i` 改受版本控制的 Dockerfile.runtime 再改回来（且模式早已与
+  # 仓内文件不匹配 ⇒ 空操作）⇒ 现在**渲染到上下文目录**，源文件零改动。
+  BUILD_OK=0
+  while IFS= read -r base; do
+    deploy_context_render_dockerfile deploy/compose/Dockerfile.runtime "$CTX/Dockerfile" "$base"
+    echo "  基镜像候选：${base}"
+    if docker buildx build --platform linux/amd64 -t "bianque:${VER}" \
+         -f "$CTX/Dockerfile" "$CTX" >/dev/null 2>&1; then
+      BUILD_OK=1
+      break
+    fi
+    echo "  该基镜像构建失败，换下一个候选"
+  done <<EOF
+$(deploy_context_base_candidates)
+EOF
+  rm -rf "$CTX"
+  if [ "$BUILD_OK" != "1" ]; then
+    echo "❌ 镜像构建失败（所有基镜像候选均不可用）——发版中止，未触碰服务器" >&2
+    exit 1
+  fi
   echo "── 镜像传输（save | load）并 retag 现役名"
   docker save "bianque:${VER}" | $SSH "docker load"
   drain_running
   $SSH "docker tag bianque:${VER} bianque:local && cd $DIR && docker compose up -d --no-build bianque"
 else
   echo "── rsync 二进制 + compose build"
-  rsync bin/release/bianque-linux-amd64 "$REMOTE:${DIR}/bianque-linux-amd64"
-  rsync tools/dist/bianque-tools-linux-amd64 "$REMOTE:${DIR}/bianque-tools-linux-amd64"
+  rsync "$REL_BIN" "$REMOTE:${DIR}/bianque-linux-amd64"
+  rsync "$TOOLS_BIN" "$REMOTE:${DIR}/bianque-tools-linux-amd64"
   drain_running
   $SSH "cd $DIR && docker compose build bianque >/dev/null && docker compose up -d bianque"
 fi

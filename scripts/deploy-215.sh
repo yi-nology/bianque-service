@@ -65,6 +65,16 @@ TOOLS_BIN="tools/dist/bianque-tools-linux-amd64"
 CERT_BIN="/etc/ssl/cert.pem"
 ZONE_BIN="$(go env GOROOT)/lib/time/zoneinfo.zip"
 
+# 运行时定义（Dockerfile + compose）**单源**在 deploy/compose/：rsync 路径把它同步到 215，
+# --image 路径本地构建用同一份 ⇒ 两条发版路径的运行时**逐字节同源**。
+#
+# 批次三百八十七实弹：此前 rsync 路径**只传两个二进制**，215 上构建用的 Dockerfile 与
+# compose 是手工副本 ⇒ 仓库侧任何运行时改动对生产都是**空操作**。实证：仓库 compose 早已
+# 把健康探针从 /health 改成 /readyz（台账 §4.3 记「全部已落」），而 215 上仍是 /health
+# ⇒ **台账那行是假的**。同步面补齐后它才真。
+RUNTIME_DOCKERFILE="deploy/compose/Dockerfile"
+RUNTIME_COMPOSE="deploy/compose/docker-compose.yml"
+
 echo "── 交叉编译（内嵌控制台 + tools）"
 make release-standalone >/dev/null
 [ -x "$TOOLS_BIN" ] || make -C tools cross >/dev/null
@@ -74,24 +84,57 @@ make release-standalone >/dev/null
 source "${ROOT}/scripts/lib/deploy-context.sh"
 
 # ── 服务器侧：备份现役 ──
+# 运行时定义（Dockerfile / compose）也进备份面：它们现在会被同步覆盖 ⇒ 回滚必须能还原。
 echo "── 备份现役（*.bak-pre-${VER}）"
-$SSH "cd $DIR && for f in bianque-linux-amd64 bianque-tools-linux-amd64; do [ -f \$f ] && cp \$f \$f.bak-pre-${VER}; done"
+$SSH "cd $DIR && for f in bianque-linux-amd64 bianque-tools-linux-amd64 Dockerfile docker-compose.yml; do [ -f \$f ] && cp \$f \$f.bak-pre-${VER}; done"
 
 if [ "${MODE}" = "image" ]; then
-  echo "── 拼装产物上下文 + buildx（Dockerfile.runtime，tag: bianque:${VER}）"
+  echo "── 拼装产物上下文 + buildx（${RUNTIME_DOCKERFILE}，tag: bianque:${VER}）"
   CTX="$(mktemp -d)"
   if ! deploy_context_assemble "$CTX" "$REL_BIN" "$TOOLS_BIN" "$CERT_BIN" "$ZONE_BIN"; then
     echo "❌ 产物上下文装配失败（缺件）——发版中止，未触碰服务器" >&2
     rm -rf "$CTX"
     exit 1
   fi
-  # 基镜像候选逐个尝试：内网镜像源已缓存的钉版 → Docker Hub 直连。
-  # 旧实现是 `sed -i` 改受版本控制的 Dockerfile.runtime 再改回来（且模式早已与
-  # 仓内文件不匹配 ⇒ 空操作）⇒ 现在**渲染到上下文目录**，源文件零改动。
+  # 基镜像版本**从 Dockerfile 派生**（不写死字面量）⇒ 候选表与运行时定义不可能分叉。
+  BASE_VER="$(deploy_context_base_version "$RUNTIME_DOCKERFILE" 2>/dev/null || true)"
+  if [ -z "$BASE_VER" ]; then
+    echo "❌ 基镜像版本解析失败（${RUNTIME_DOCKERFILE} 里没有可识别的 alpine FROM）——发版中止" >&2
+    rm -rf "$CTX"
+    exit 1
+  fi
+  echo "  基镜像版本（来自运行时定义）：${BASE_VER}"
+
+  # 基镜像缺失时的唯一可靠来源：**从 215 取同 tag 同 digest**。
+  # 构建机镜像源不可达是常态（实测本机 docker.io 与 daocloud 均不可达）⇒ 靠本地拉取
+  # 只能靠运气；而 215 有 registry mirrors ⇒ 它那份与构建机那份**必然同 digest**
+  # （同一上游 tag、忠实代理）⇒ 这是「两条路径底座一致」的唯一可复现做法。
+  seed_base_from_remote() {
+    local base="$1"
+    echo "  基镜像 ${base} 本地不存在：从 215 取（同 tag 同 digest）"
+    if ! $SSH "docker save ${base}" 2>/dev/null | docker load >/dev/null 2>&1; then
+      echo "  取基镜像失败：${base}" >&2
+      return 1
+    fi
+    docker image inspect "$base" >/dev/null 2>&1 || {
+      echo "  取回的基镜像里没有 ${base}（远端也没有该 tag？）" >&2
+      return 1
+    }
+    return 0
+  }
+
+  # 基镜像候选逐个尝试（候选之间只有镜像源路径不同、版本相同）：本地有就直接用，
+  # 没有就从 215 取，再不行换下一个候选。渲染到上下文目录，源文件零改动。
   BUILD_OK=0
   while IFS= read -r base; do
-    deploy_context_render_dockerfile deploy/compose/Dockerfile.runtime "$CTX/Dockerfile" "$base"
+    if ! deploy_context_render_dockerfile "$RUNTIME_DOCKERFILE" "$CTX/Dockerfile" "$base"; then
+      echo "  基镜像候选渲染失败：${base}"
+      continue
+    fi
     echo "  基镜像候选：${base}"
+    if ! docker image inspect "$base" >/dev/null 2>&1; then
+      seed_base_from_remote "$base" || { echo "  该基镜像不可用，换下一个候选"; continue; }
+    fi
     if docker buildx build --platform linux/amd64 -t "bianque:${VER}" \
          -f "$CTX/Dockerfile" "$CTX" >/dev/null 2>&1; then
       BUILD_OK=1
@@ -99,7 +142,7 @@ if [ "${MODE}" = "image" ]; then
     fi
     echo "  该基镜像构建失败，换下一个候选"
   done <<EOF
-$(deploy_context_base_candidates)
+$(deploy_context_base_candidates "$BASE_VER")
 EOF
   rm -rf "$CTX"
   if [ "$BUILD_OK" != "1" ]; then
@@ -111,9 +154,14 @@ EOF
   drain_running
   $SSH "docker tag bianque:${VER} bianque:local && cd $DIR && docker compose up -d --no-build bianque"
 else
-  echo "── rsync 二进制 + compose build"
+  echo "── rsync 二进制 + 运行时定义 + compose build"
   rsync "$REL_BIN" "$REMOTE:${DIR}/bianque-linux-amd64"
   rsync "$TOOLS_BIN" "$REMOTE:${DIR}/bianque-tools-linux-amd64"
+  # 运行时定义同步（批次三百八十七实弹修复）：215 上构建用的 Dockerfile 与 compose
+  # 必须来自仓库 —— 否则仓库侧的基镜像钉版、healthcheck 探针（/readyz）、curl 依赖面
+  # 对生产全是**空操作**（215 上曾是手工副本：compose 探针还指着 /health 深检）。
+  rsync "$RUNTIME_DOCKERFILE" "$REMOTE:${DIR}/Dockerfile"
+  rsync "$RUNTIME_COMPOSE" "$REMOTE:${DIR}/docker-compose.yml"
   drain_running
   $SSH "cd $DIR && docker compose build bianque >/dev/null && docker compose up -d bianque"
 fi
@@ -198,7 +246,7 @@ fi
 if [ "${GATE_OK}" != "1" ]; then
   echo "❌ 部署健康闸未通过（版本 ${VER}，模式 ${MODE}）——已上线但未通过验证，勿据此认为发版成功" >&2
   echo "   排障：ssh ${REMOTE} 'cd ${DIR} && docker logs --tail 200 bianque-bianque-1'" >&2
-  echo "   回滚：cp ${DIR}/bianque-linux-amd64.bak-pre-${VER} ${DIR}/bianque-linux-amd64 && cd ${DIR} && docker compose build bianque && docker compose up -d bianque" >&2
+  echo "   回滚：cd ${DIR} && for f in bianque-linux-amd64 bianque-tools-linux-amd64 Dockerfile docker-compose.yml; do [ -f \$f.bak-pre-${VER} ] && cp \$f.bak-pre-${VER} \$f; done && docker compose build bianque && docker compose up -d bianque" >&2
   exit 1
 fi
 echo "═══ 部署完成：${VER}（${MODE}）═══"

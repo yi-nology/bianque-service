@@ -17,6 +17,16 @@
 #   ⑦ 版本与期望不符 → 拦（发出去的不是本次要发的东西）
 #   ⑧ 版本为空 → 拦（取样失败不能当通过）
 #   ⑨ 接线检查：deploy-215.sh 必须真的调判定面并据此非零退出（门禁未被接线 = 恒绿）
+#   ⑩ 装配面：四件齐备时铺进上下文；缺件 ⇒ 非零并点名
+#   ⑪ 基镜像渲染：换 FROM 与基镜像指纹、源文件零改动、**与版本无关**（写死某个钉版号
+#      ⇒ 与仓内文件永不匹配 ⇒ 静默空操作）、无 alpine FROM ⇒ 非零
+#   ⑫ 产物路径单源：两模式不得各写一份字面量
+#   ⑬ 运行时定义单源：基镜像钉版（非 latest/edge）、deploy/compose 下**只有一份**
+#      Dockerfile、版本**从 Dockerfile 派生**（脚本/装配面不写死版本字面量）、
+#      仓库 compose 的探针是 /readyz（不是 /health 深检）
+#   ⑭ 发版行为（**行为级**）：用 stub 真跑一遍 rsync 路径，看它**实际**同步了什么——
+#      运行时定义（Dockerfile + compose）必须真的进生产构建面。
+#      「仓库里有」不等于「发版送到了服务器」：这正是批次三百八十七的缺陷本体。
 #
 # 退出码：0=通过；1=有判据被违反。
 set -uo pipefail
@@ -121,14 +131,31 @@ else
   else
     FAIL=$((FAIL + 1)); echo "  ❌ 装配面：缺件时未非零退出/未点名（rc=${rc}）" >&2
   fi
-  # 基镜像渲染：只换 FROM，且**不动源文件**
-  printf 'FROM docker.m.daocloud.io/library/alpine:3.20\nRUN true\n' > "$TMPD/Dockerfile.src"
-  deploy_context_render_dockerfile "$TMPD/Dockerfile.src" "$TMPD/Dockerfile.out" "alpine:3.20"
-  if grep -q "^FROM alpine:3.20" "$TMPD/Dockerfile.out" && \
+  # 基镜像渲染：只换 FROM 与基镜像指纹，且**不动源文件**
+  printf 'FROM docker.m.daocloud.io/library/alpine:3.24.2\nLABEL bq.runtime.base="docker.m.daocloud.io/library/alpine:3.24.2"\nRUN true\n' > "$TMPD/Dockerfile.src"
+  if deploy_context_render_dockerfile "$TMPD/Dockerfile.src" "$TMPD/Dockerfile.out" "alpine:3.24.2" && \
+     grep -q "^FROM alpine:3.24.2" "$TMPD/Dockerfile.out" && \
+     grep -q 'bq.runtime.base="alpine:3.24.2"' "$TMPD/Dockerfile.out" && \
      grep -q "docker.m.daocloud.io" "$TMPD/Dockerfile.src"; then
-    PASS=$((PASS + 1)); echo "  ✅ 基镜像渲染：输出换 FROM、源文件零改动"
+    PASS=$((PASS + 1)); echo "  ✅ 基镜像渲染：输出换 FROM 与基镜像指纹、源文件零改动"
   else
-    FAIL=$((FAIL + 1)); echo "  ❌ 基镜像渲染：输出未换 FROM 或源文件被改" >&2
+    FAIL=$((FAIL + 1)); echo "  ❌ 基镜像渲染：输出未换 FROM/指纹或源文件被改" >&2
+  fi
+  # 渲染必须**与版本无关**：此前匹配写死 `alpine:3.20` ⇒ 与仓内文件永不匹配 ⇒
+  # 静默空操作（旧实现的兜底永远是空操作，失败时只会再失败一次）。
+  printf 'FROM alpine:3.24.2\nRUN true\n' > "$TMPD/Dockerfile.src2"
+  if deploy_context_render_dockerfile "$TMPD/Dockerfile.src2" "$TMPD/Dockerfile.out2" "alpine:3.24.2" && \
+     grep -q "^FROM alpine:3.24.2" "$TMPD/Dockerfile.out2"; then
+    PASS=$((PASS + 1)); echo "  ✅ 基镜像渲染：与版本无关（任意钉版都能渲染）"
+  else
+    FAIL=$((FAIL + 1)); echo "  ❌ 基镜像渲染：换版本后渲染失效（匹配写死了某个版本）" >&2
+  fi
+  # 没有 alpine FROM ⇒ 非零退出（不静默复制原样出去让构建器报错）
+  printf 'FROM scratch\nRUN true\n' > "$TMPD/Dockerfile.src3"
+  if deploy_context_render_dockerfile "$TMPD/Dockerfile.src3" "$TMPD/Dockerfile.out3" "alpine:3.24.2" 2>/dev/null; then
+    FAIL=$((FAIL + 1)); echo "  ❌ 基镜像渲染：源文件无 alpine FROM 时未非零退出（静默放行）" >&2
+  else
+    PASS=$((PASS + 1)); echo "  ✅ 基镜像渲染：源文件无 alpine FROM 时非零退出"
   fi
   rm -rf "$TMPD"
 fi
@@ -150,6 +177,130 @@ if grep -q "scripts/lib/deploy-context.sh" "$DEPLOY"; then
 else
   FAIL=$((FAIL + 1)); echo "  ❌ deploy-215.sh 未引用装配面文件" >&2
 fi
+
+echo "── 运行时定义单源（基镜像钉版 + 唯一 Dockerfile + 版本不写死）──"
+DF="$ROOT/deploy/compose/Dockerfile"
+if [ ! -f "$DF" ]; then
+  FAIL=$((FAIL + 1)); echo "  ❌ 找不到运行时 Dockerfile $DF" >&2
+else
+  # ① 钉版：浮动 tag ⇒ 同一份代码在不同时间部署得到不同 userland（不可复现）
+  if grep -qE '^FROM[[:space:]]+[^[:space:]]*alpine:(latest|edge)([[:space:]]|$)' "$DF"; then
+    FAIL=$((FAIL + 1)); echo "  ❌ 运行时 Dockerfile 用浮动基镜像 tag（latest/edge）⇒ 部署不可复现" >&2
+  else
+    PASS=$((PASS + 1)); echo "  ✅ 运行时 Dockerfile 基镜像钉版（非 latest/edge）"
+  fi
+  # ② 唯一：deploy/compose 下不得再有第二份运行时定义（两份会漂移 ⇒ 换发版方式 = 换运行时）
+  if [ -f "$ROOT/deploy/compose/Dockerfile.runtime" ]; then
+    FAIL=$((FAIL + 1)); echo "  ❌ deploy/compose/Dockerfile.runtime 仍在 ⇒ 两份运行时定义会漂移" >&2
+  else
+    PASS=$((PASS + 1)); echo "  ✅ deploy/compose 下只有一份运行时 Dockerfile"
+  fi
+  # ③ 版本派生（纯函数）：基镜像版本只从运行时定义取
+  if bv="$(deploy_context_base_version "$DF" 2>/dev/null)" && [ -n "$bv" ]; then
+    PASS=$((PASS + 1)); echo "  ✅ 基镜像版本可从运行时定义派生（${bv}）"
+    # ④ 候选表与运行时定义同版本、且非浮动
+    badcand=0
+    while IFS= read -r c; do
+      case "$c" in
+        *":${bv}") ;;
+        *) badcand=1 ;;
+      esac
+      case "$c" in
+        *:latest|*:edge) badcand=1 ;;
+      esac
+    done < <(deploy_context_base_candidates "$bv")
+    if [ "$badcand" -eq 0 ]; then
+      PASS=$((PASS + 1)); echo "  ✅ 基镜像候选表与运行时定义同版本且非浮动"
+    else
+      FAIL=$((FAIL + 1)); echo "  ❌ 基镜像候选表与运行时定义不同版本/含浮动 tag" >&2
+    fi
+    # ⑤ 版本字面量不得散落到脚本与装配面（版本单源在 Dockerfile）
+    if grep -qE 'alpine:[0-9]+\.[0-9]+' "$DEPLOY" "$CTXLIB"; then
+      FAIL=$((FAIL + 1)); echo "  ❌ 发版脚本/装配面里写死了基镜像版本字面量（应从 Dockerfile 派生）" >&2
+    else
+      PASS=$((PASS + 1)); echo "  ✅ 发版脚本/装配面无基镜像版本字面量（版本单源在运行时定义）"
+    fi
+  else
+    FAIL=$((FAIL + 1)); echo "  ❌ 基镜像版本无法从运行时定义派生" >&2
+  fi
+  # ⑥ 仓库 compose 的探针必须是 /readyz（深检 /health 会把依赖故障放大成平台故障）
+  #    只看 healthcheck 的 test 行——注释里出现的 /health 片段（诊断面说明）不是探针。
+  BIQ_BLOCK="$(awk '/^  bianque:/{f=1} f&&/^  [a-z0-9_-]+:/&&!/^  bianque:/{exit} f' \
+                "$ROOT/deploy/compose/docker-compose.yml")"
+  BIQ_TEST="$(printf '%s' "$BIQ_BLOCK" | grep -E '^[[:space:]]*test:' | head -n1)"
+  if printf '%s' "$BIQ_TEST" | grep -q "readyz" && \
+     ! printf '%s' "$BIQ_TEST" | grep -qE '8900/health'; then
+    PASS=$((PASS + 1)); echo "  ✅ 仓库 compose 的 bianque 探针为 /readyz（不是 /health 深检）"
+  else
+    FAIL=$((FAIL + 1)); echo "  ❌ 仓库 compose 的 bianque 探针不是 /readyz（实测：${BIQ_TEST:-未找到 test 行}）" >&2
+  fi
+fi
+
+echo "── 发版行为（rsync 路径实际同步了什么）──"
+# 行为级判据：用 stub 真跑一遍 deploy-215.sh 的 rsync 路径，看它**实际**同步了哪些文件。
+# 「仓库里有 Dockerfile」不等于「发版把它送到了服务器」——这正是本批的缺陷本体
+# （215 上构建用的 Dockerfile/compose 是手工副本 ⇒ 仓库侧运行时改动对生产是空操作）。
+# 判据不 grep 脚本源码（自指=恒绿），而是读 stub 记录的**实际调用**。
+STUB="$(mktemp -d)"
+mkdir -p "$STUB/bin"
+export STUB_LOG="$STUB/calls.log"
+: > "$STUB_LOG"
+cat > "$STUB/bin/make" <<'STUBEOF'
+#!/usr/bin/env bash
+echo "make $*" >> "$STUB_LOG"
+exit 0
+STUBEOF
+cat > "$STUB/bin/rsync" <<'STUBEOF'
+#!/usr/bin/env bash
+echo "rsync $*" >> "$STUB_LOG"
+exit 0
+STUBEOF
+cat > "$STUB/bin/docker" <<'STUBEOF'
+#!/usr/bin/env bash
+echo "docker $*" >> "$STUB_LOG"
+exit 0
+STUBEOF
+cat > "$STUB/bin/ssh" <<'STUBEOF'
+#!/usr/bin/env bash
+echo "ssh $*" >> "$STUB_LOG"
+cmd="$*"
+case "$cmd" in
+  *"SELECT count"*)  echo 0 ;;
+  *"Health.Status"*) echo healthy ;;
+  *"/health"*)       printf '%s\n' '{"code":0,"data":{"checks":[{"name":"db","status":"ok"}],"status":"ok"},"message":"success"}'; echo 200 ;;
+  *"/console"*)      echo 200 ;;
+  *"{{.Status}}"*)   echo "Up 1 minute (healthy)" ;;
+  *"-version"*)      echo "$STUB_EXPECT_VER" ;;
+esac
+exit 0
+STUBEOF
+chmod +x "$STUB/bin"/* 2>/dev/null
+export STUB_EXPECT_VER="$(git -C "$ROOT" rev-parse --short HEAD)"
+# 目标指向不可达地址：万一 stub 失效，真实 ssh/rsync 也够不到 215（安全兜底）
+deploy_out="$(PATH="$STUB/bin:$PATH" \
+  BQ_DEPLOY_REMOTE="deploy-gate-test@127.0.0.1:1" \
+  BQ_DEPLOY_DIR="$STUB/remote" \
+  BQ_DEPLOY_DRAIN_TIMEOUT=0 \
+  bash "$DEPLOY" 2>&1)"; deploy_rc=$?
+if [ "$deploy_rc" -eq 0 ]; then
+  PASS=$((PASS + 1)); echo "  ✅ rsync 路径在 stub 下跑通（健康闸放行）"
+else
+  FAIL=$((FAIL + 1)); echo "  ❌ rsync 路径在 stub 下未跑通（rc=${deploy_rc}）" >&2
+  printf '%s\n' "$deploy_out" | tail -15 | sed 's/^/       /'
+fi
+if grep -qE '^rsync .*Dockerfile ' "$STUB_LOG" && \
+   grep -qE '^rsync .*docker-compose\.yml ' "$STUB_LOG"; then
+  PASS=$((PASS + 1)); echo "  ✅ rsync 路径实际同步了 Dockerfile 与 compose（仓库定义进了生产构建面）"
+else
+  FAIL=$((FAIL + 1)); echo "  ❌ rsync 路径未同步 Dockerfile/compose（仓库侧运行时定义对生产是空操作）" >&2
+fi
+if grep -qE '^rsync .*bianque-linux-amd64 ' "$STUB_LOG" && \
+   grep -qE '^rsync .*bianque-tools-linux-amd64 ' "$STUB_LOG"; then
+  PASS=$((PASS + 1)); echo "  ✅ rsync 路径仍同步两个二进制（既有行为未回归）"
+else
+  FAIL=$((FAIL + 1)); echo "  ❌ rsync 路径未同步二进制（既有行为回归）" >&2
+fi
+rm -rf "$STUB"
 
 echo
 if [ "$FAIL" -eq 0 ]; then

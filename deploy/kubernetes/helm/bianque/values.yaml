@@ -2,7 +2,7 @@
 
 image:
   repository: bianque
-  # tag 对应 deploy-215.sh --image 产出的版本 tag（镜像构建契约见 deploy/compose/Dockerfile.runtime
+  # tag 对应 deploy-215.sh --image 产出的版本 tag（镜像构建契约见 deploy/compose/Dockerfile
   # 头注：上下文=make release-standalone 四件套）。集群内可用 registry 或 node 上 docker load。
   tag: local
   pullPolicy: IfNotPresent

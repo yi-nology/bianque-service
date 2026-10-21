@@ -5241,3 +5241,118 @@ HEAD」，门禁拦得对，不是门禁误报。
   ② **拆非 superuser 应用角色**（纯运维动作，策略侧已就位且经生产 schema 实测），
      且**必须与「启用 RLS」同时做**（现役角色绕过 ⇒ 启用即剧场）。
   写面策略 / 机器身份与分享链接语义 / `bq_alert` 不在租户表面内 三项仍挂着。
+
+### 8.41 本轮（2026-10-21 21:50–23:40）：**运行时定义的「死条文」——仓库声明 ≠ 生产实际**（批次三百八十七）
+
+> 触发：§8.40 把「运行版本 == master HEAD」对齐之后，我继续做**发版面**的验证（而不是
+> 再验一遍功能面）⇒ 结果发现一个前两轮都没看见的缺口：**仓库里的 `deploy/compose/`
+> （运行时定义）与 215 上实际用的那一份，不是同一份**。
+
+#### 8.41.1 三个实测事实（发版第三轮验证才浮出来）
+
+1. **rsync 路径只同步两个二进制**：`scripts/deploy-215.sh` 的 rsync 分支原本只有两条
+   `rsync`（`bianque-linux-amd64` / `bianque-tools-linux-amd64`）⇒ **215 上构建用的
+   `Dockerfile` 与 `docker-compose.yml` 是手工副本**（实测 `/opt/bianque/Dockerfile`、
+   `/opt/bianque/docker-compose.yml`；内容同源但不同步 ⇒ 仓库改它对生产是空操作）。
+2. **仓库的运行时修复在生产上从未生效**：实测 215 的 compose healthcheck 仍是
+   `http://127.0.0.1:8900/health`（**深检**：含 MCP 工具面自检 + url server 探活），
+   而仓库那份早已改成 `/readyz` —— 台账 §4.3 那行写着「compose→/readyz … **全部已落**」
+   ⇒ **那行是假的**（仓库侧的修复从未上过生产）。
+   后果面：/health 深检在工具子进程崩时返回 503 ⇒ compose 标 unhealthy ⇒ 运维与自动
+   探针会把「依赖故障」读成「平台故障」（这正是仓库自己写下的那条教训，却在生产上没落地）。
+3. **两条发版路径的 userland 差 4 个 minor**：
+   - rsync 路径 `FROM alpine:latest` ⇒ 215 实测解析到 **alpine 3.24.2**（curl 8.22.0）；
+   - `--image` 路径 `FROM …alpine:3.20` ⇒ **alpine 3.20**（curl 8.14.1）。
+   ⇒ §8.40 写的「两条路径能力集已对齐」**只对 curl 这一项成立**，底座完全不同；
+   而 `alpine:latest` 是**浮动 tag** ⇒ 同一份代码在不同时间部署得到不同 userland（不可复现）。
+
+⇒ 三条同族：**声明在仓、执行在别处**（与批次三百五十四「policy 的 `requires` 段是死
+条文」同族）。§8.40 把它记成「能力集已对齐」是**精度不足**：查了 curl，没查底座；
+查了仓库，没查服务器。
+
+#### 8.41.2 修法（结构上杜绝再分叉）
+
+1. **运行时定义单源**：`deploy/compose/Dockerfile` 成为**唯一**运行时定义
+   （`Dockerfile.runtime` 删除；k8s 两处文档引用同步改）⇒ 两条发版路径共用它 ⇒
+   「换发版方式 = 换运行时」从根上消掉。
+2. **基镜像钉版 + 版本单源**：`FROM alpine:3.24.2`（实测与 215 当时的 `alpine:latest`
+   **同 digest `294b683cb724`** ⇒ 钉版化对现役是**零运行时变化**，只消灭漂移）；
+   版本**只从 Dockerfile 派生**（`deploy_context_base_version`）⇒ 候选表不再持有版本
+   字面量（此前是三处：两个 Dockerfile 各一份 + 候选表一份）。
+3. **发版脚本把运行时定义送进生产构建面**：rsync 路径新增 `rsync Dockerfile` +
+   `rsync docker-compose.yml` ⇒ 仓库里的运行时定义**真的**参与生产构建。
+   同步前逐行核对过两份 compose 的差异：**仅 4 处**，其中唯一影响在跑栈的行为差异是
+   healthcheck 探针目标（/health → /readyz）；另两处（langfuse-clickhouse 的 `user`、
+   langfuse-web 探针 URL）属**当前未运行**的服务。compose 引用的 4 个变量在 215 的
+   `.env` 里缺，但仓库 compose 侧**都有缺省值**（如 `${POSTGRES_PASSWORD:-bianque}`）
+   ⇒ 解析不会炸（核对只比对键名，不回显值）。
+4. **构建机拿不到基镜像时的唯一可靠来源 = 从 215 取**：`ssh … docker save <base> |
+   docker load` ⇒ 同一上游 tag、忠实代理 ⇒ 与 215 那份**同 digest** ⇒ 两条路径底座
+   逐字节一致。实测本机 `docker.io` 与 `docker.m.daocloud.io` **均不可达**（daemon
+   拉取路径也失败），而 215 有 registry mirrors ⇒ 「靠本地拉取」只能靠运气。
+
+#### 8.41.3 判据（门禁 17 → 28 项）与变异验证
+
+新增「运行时定义单源」6 项 + 「发版行为」3 项（判定面 8 + 接线 3 + 装配面 5 + 产物单源
+3 + 运行时定义 6 + 发版行为 3 = 28）。其中**最强的一条是行为级的**：用 stub（make/rsync/
+ssh/docker 全部替换成记录调用的壳）**真跑一遍 deploy-215.sh 的 rsync 路径**，读它**实际**
+同步了什么 —— 不 grep 脚本源码（自指 = 恒绿）。stub 的远端指向不可达地址
+（`deploy-gate-test@127.0.0.1:1`）⇒ 万一 stub 失效也够不到 215。
+
+⚠️ 判据本身也踩了两个坑（**判据自伤**，比被测对象出错更隐蔽）：
+① 「脚本里不得写死基镜像版本」最初用 `grep 'alpine:3\.[0-9]+'` ⇒ **匹配到注释**里
+   「此前写死的是某个钉版号」这段说明 ⇒ 门禁红了一个**正确实现** ⇒ 改判据（只查代码，
+   注释改写措辞），**不是改实现去迎合判据**；
+② 「compose 探针必须是 /readyz」最初在整个 bianque 块里找 ⇒ **匹配到注释**里的
+   「`curl :8900/health`（诊断面）」⇒ 改判据：只看 `healthcheck.test` 行。
+
+**变异验证（5 条，逐一红在预期点，还原后复绿）**：
+
+| 变异 | 红在哪 |
+|---|---|
+| 删掉 rsync 同步 Dockerfile 那一行 | 「rsync 路径未同步 Dockerfile/compose」 |
+| compose 探针改回 /health | 「bianque 探针不是 /readyz」 |
+| 放回第二份 `Dockerfile.runtime` | 「deploy/compose 下只有一份运行时 Dockerfile」 |
+| 装配面里写死基镜像版本字面量 | 「发版脚本/装配面无基镜像版本字面量」 |
+| 运行时定义用 `alpine:latest` | 「基镜像钉版」+「候选表与运行时定义不同版本/含浮动 tag」 |
+
+#### 8.41.4 发版实弹（两条路径各真跑一遍）
+
+**rsync 路径**（干净 worktree，commit `b3ae530c`）：
+`同步二进制 + Dockerfile + compose → compose build（Image bianque:local Built）→
+Recreate → healthy 6s → /health 200 → /console 200 → 版本核对 b3ae530c == b3ae530c`，
+**EXIT=0**。
+
+**`--image` 路径**（同一份 Dockerfile、同一基镜像、干净 worktree，commit `e8d08864`）：
+`装配 → 基镜像 alpine:3.24.2 本地不存在 → 从 215 取（同 tag 同 digest）→ buildx →
+save|load → retag bianque:local → Recreate → healthy 6s → /health 200 → /console 200 →
+版本核对 e8d08864 == e8d08864`，**EXIT=0**。
+
+⇒ **两条路径的运行时逐项一致（实测值，非推演）**：`/etc/alpine-release` = **3.24.2**、
+`curl` = **8.22.0**、镜像底座层 = `alpine-minirootfs-3.24.2`、镜像 LABEL
+`bq.runtime.base=alpine:3.24.2` ⇒ **换发版方式不再等于换运行时**。
+
+⇒ **生产侧确认**：215 的 `Dockerfile` 已钉 `alpine:3.24.2`、compose 探针已是 `/readyz`、
+**容器实际健康探针**（`docker inspect .Config.Healthcheck.Test`）也已切到 `/readyz`
+⇒ §8.41.1-② 那条「仓库声明是死条文」**已解除**；且底座未变（3.24.2 ⇒ 3.24.2）
+⇒ 钉版化对现役是零运行时变化。
+
+⚠️ **第一次 `--image` 发版被门禁拦下**（`b3ae530c-dirty` != `b3ae530c`）：原因是**我自己**
+在提交之后于 worktree 里 `chmod +x` 了脚本 ⇒ `git apply` 提交时把可执行位记成了 644
+⇒ 工作树变脏 ⇒ 版本串带 `-dirty` ⇒ **门禁拦得对**（不是误报）。
+
+#### 8.41.5 顺带修掉的一个卫生问题（可执行位）
+
+`git apply` / 编辑器写文件会**丢可执行位**：仓里 `scripts/deploy-215.sh` 在 git 里记的是
+`100755`，落盘却成了 `644` ⇒ 文档里 `scripts/deploy-215.sh` 的调用形态在本机直接
+`Permission denied`（本轮实弹踩到）。⇒ **统一用 `bash scripts/deploy-215.sh` 调用**，
+提交前核对 `git diff` 里有没有 `old mode/new mode` 行。
+
+#### 8.41.6 遗留
+
+- **最终发版对齐 HEAD**：本批代码提交（+销号提交）之后，需再从干净 worktree 补发一次，
+  让运行版本 == master HEAD（§8.40.7 同款纪律）。
+- 215 上 `langfuse-web` / `langfuse-worker` / `langfuse-clickhouse` **当前未运行**
+  （compose 同步不影响它们；若日后启用，仓库 compose 与 215 的 `.env` 需再核对一次
+  `LANGFUSE_*` 变量）。
+- 宿主 swap 98% 满、主二进制备份 57 份 ≈ 6.3GB（§8.40.6，**他项目/运维面**，只登记）。

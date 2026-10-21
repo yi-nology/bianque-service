@@ -1,7 +1,7 @@
 # bianque Kubernetes 部署（Helm）
 
 单副本 standalone 形态（SQLite+PVC）；compose 的 PG/Redis 重栈形态仍走
-`deploy/compose/`。镜像构建契约见 `deploy/compose/Dockerfile.runtime` 头注
+`deploy/compose/`。镜像构建契约见 `deploy/compose/Dockerfile` 头注
 （`make release-standalone` 四件套 + `--image` 模式拼装，tag 与 chart `image.tag` 对齐）。
 
 ## 安装（最小）

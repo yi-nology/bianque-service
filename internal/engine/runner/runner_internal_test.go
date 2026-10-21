@@ -101,7 +101,13 @@ func TestMutatingTool(t *testing.T) {
 
 // TestWithTimeoutForExpires 超时包装按时长生效；零值回落缺省 2m 不误伤快调用。
 func TestWithTimeoutForExpires(t *testing.T) {
-	slow := fakeSlowTool{delay: 50 * time.Millisecond}
+	// ⚠️ 工具延迟必须**远大于**超时（这里 500ms vs 10ms）：
+	// `fakeSlowTool` 用 `select { <-ctx.Done(); <-time.After(delay) }`，
+	// 而 Go 的 select 在**多个 case 同时就绪时随机选** ⇒ 若进程在高负载下被挂起，
+	// 恢复时两个定时器**都已到期** ⇒ 偶发选中「完成」分支（err == nil）
+	// ⇒ 用例在 CI 上**随机红**（实测：`make cover-gate` 高负载下必红「10ms 超时未生效」，
+	// 低负载单跑 5 轮全绿）。把延迟拉到 500ms ⇒ 两个定时器不会同时就绪 ⇒ 确定性。
+	slow := fakeSlowTool{delay: 500 * time.Millisecond}
 	inv := WithTimeoutFor(10*time.Millisecond, slow)
 	if _, err := inv.InvokableRun(context.Background(), "{}"); err == nil {
 		t.Fatal("10ms 超时未生效")

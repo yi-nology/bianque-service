@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"git.enjoye.top/enjoydream/bianque/internal/dialect"
 	model "git.enjoye.top/enjoydream/bianque/internal/model"
 	"gorm.io/gorm"
 )
@@ -60,7 +61,7 @@ func (s *Store) Create(ctx context.Context, typ, name string, fields map[string]
 		CreatedAt: time.Now(), UpdatedAt: time.Now(),
 	}
 	if err := s.db.WithContext(ctx).Create(&row).Error; err != nil {
-		if strings.Contains(err.Error(), "UNIQUE") || strings.Contains(err.Error(), "duplicate") {
+		if dialect.IsUniqueViolation(err) {
 			return nil, ErrDuplicate // 预查后并发创建的兜底（sqlite/pg 双方言）
 		}
 		return nil, err

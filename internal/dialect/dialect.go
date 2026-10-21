@@ -1,0 +1,90 @@
+// Package dialect 数据库**方言差异吸收**（纯 stdlib 叶子层，零内部导入）。
+//
+// # 为什么需要它
+//
+// 本仓默认驱动是 SQLite（`github.com/glebarez/sqlite`），PG 部署走
+// `gorm.io/driver/postgres`（pgx）。两者**唯一索引冲突**的错误形态不同：
+//
+//	SQLite: "constraint failed: UNIQUE constraint failed: bq_user.username (2067)"     ← **大写 UNIQUE**
+//	PG:     "duplicate key value violates unique constraint \"...\" (SQLSTATE 23505)"  ← **小写 duplicate**
+//
+// 上层若用文本匹配判定「唯一冲突」，必然**各漏一方方言**——本仓实测两处判据口径
+// **正好相反**：`service/identity` 用小写 ⇒ **SQLite 漏判**（SQLite 是本仓默认驱动！）；
+// `credentials` 用大写 ⇒ **PG 漏判**。同一件事，两处判定面不一致 ⇒ 两条都不可靠。
+//
+// # 为什么落在这一层（而不是 repo 层）
+//
+// repo 层本可以吸收，但 `internal/credentials` 的依赖声明（`docs/architecture-policy.yaml`
+// 的 modules 段）是 `[model, ext:github.com/oekit]`——**零编排层依赖**，不允许它依赖 repo
+// ⇒ 谓词若只在 repo 层，`credentials` 就用不上 ⇒ **单源就落不了地**。
+//
+// 故下沉到**纯 stdlib 叶子包**：`repo` / `service` / `credentials` 都能依赖它，
+// 且**谁都不把驱动耦合进业务层**——本包**零 import 驱动**，只用**鸭子类型**取结构化面。
+//
+// # 判定顺序
+//
+//  1. **类型面**（主路径）：
+//     - SQLite → 错误链里 `Code() int` == 2067（`SQLITE_CONSTRAINT_UNIQUE`）；
+//     - PG → 错误链里 `SQLState() string` == "23505"（`unique_violation`）。
+//
+//     两者都**零 import**（只用接口断言），错误被 `%w` 包装也能取回（`errors.As` 走链）。
+//
+//  2. **文本兜底**：类型面取不到时的最后一道网，**大小写不敏感**
+//     （同时承 SQLite 的 `UNIQUE` 与 PG 的 `duplicate` 两种形态）。
+//
+// 兜底留在本层（不是业务层）⇒ 不把「错误文本长什么样」的债散进上层。
+//
+// # 与「busy 判定」的关系
+//
+// 本仓另有一条**刻意保留**的文本判定：`repo.isBusyErr`（SQLite busy）。
+// 它不在本包，因为 busy **无法在本仓验证等价**（构造「真 busy」需要第二条连接持锁，
+// 实测会挂住）⇒ 误判方向是重试面，宁可保留两个精确稳定的 SQLite 英文文案。
+// 两条判据的处境不同，**不要合并成一个大判定面**。
+package dialect
+
+import (
+	"errors"
+	"strings"
+)
+
+const (
+	// sqliteUniqueCode SQLITE_CONSTRAINT_UNIQUE（SQLite 唯一索引冲突）。
+	//
+	// 为什么只认 2067、不认 1555（PRIMARY KEY 冲突）：本仓的唯一冲突场景全是
+	// **业务唯一索引**（用户名 / team_slug / 邀请码），主键是自增不会撞。
+	sqliteUniqueCode = 2067
+	// pgUniqueViolationState PG unique_violation 的 SQLSTATE。
+	pgUniqueViolationState = "23505"
+)
+
+// sqliteCoder SQLite 驱动的结构化错误面
+// （`github.com/glebarez/go-sqlite.Error` 的 `Code() int`）。
+//
+// **鸭子类型**：本包零 import 驱动（见包注释「为什么落在这一层」）。
+type sqliteCoder interface{ Code() int }
+
+// pgSQLState PG 驱动的结构化错误面
+// （`github.com/jackc/pgx/v5/pgconn.PgError` 的 `SQLState() string`）。
+type pgSQLState interface{ SQLState() string }
+
+// IsUniqueViolation 唯一索引冲突判定（双方言）。
+//
+// 返回 true ⇒ 这次失败是**唯一约束冲突**（可安全地转成 409 之类的业务语义）。
+//
+// 判定面：**类型面优先**（命中类型但码不符 ⇒ 直接 false，不再看文本——
+// 类型面说「不是」时，文本面不该翻案）；类型面取不到 ⇒ **大小写不敏感的文本兜底**。
+func IsUniqueViolation(err error) bool {
+	if err == nil {
+		return false
+	}
+	var sq sqliteCoder
+	if errors.As(err, &sq) {
+		return sq.Code() == sqliteUniqueCode
+	}
+	var pg pgSQLState
+	if errors.As(err, &pg) {
+		return pg.SQLState() == pgUniqueViolationState
+	}
+	msg := strings.ToLower(err.Error())
+	return strings.Contains(msg, "unique") || strings.Contains(msg, "duplicate")
+}

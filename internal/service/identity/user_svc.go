@@ -19,6 +19,7 @@ import (
 	mw "github.com/oekit/middleware/contrib"
 	ekiterrors "github.com/oekit/pkg/errors"
 
+	"git.enjoye.top/enjoydream/bianque/internal/dialect"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
 	"git.enjoye.top/enjoydream/bianque/internal/service/audit"
@@ -842,12 +843,15 @@ func quotaErrf(format string, args ...any) error {
 	return ekiterrors.NewBizErrorWithStatus(429, 429, fmt.Sprintf(format, args...))
 }
 
-// IsDuplicateErr 唯一索引冲突判定（SQLite/PG 方言差异吸收：查错误串关键词，双方言
-// 的唯一冲突文案各含 unique/duplicate 且无公共结构化字段可用）。
+// IsDuplicateErr 唯一索引冲突判定。
+//
+// **方言差异已下沉到 internal/dialect**（批次三百八十 · D1 修复）：本仓默认驱动是
+// SQLite，其唯一冲突文案是**大写** `UNIQUE`（"constraint failed: UNIQUE constraint
+// failed: … (2067)"），而 PG 是**小写** `duplicate` ⇒ 旧实现按小写匹配，
+// 在 **SQLite（本仓默认驱动）上一律判不中** ⇒ 重复入队 / 并发注册 / 并发首启播种
+// 抛裸库错误（500）而不是 409。
+//
+// 判定面单源在 `dialect.IsUniqueViolation`（**类型面优先** + 大小写不敏感兜底）。
 func IsDuplicateErr(err error) bool {
-	if err == nil {
-		return false
-	}
-	msg := err.Error()
-	return strings.Contains(msg, "unique") || strings.Contains(msg, "duplicate")
+	return dialect.IsUniqueViolation(err)
 }

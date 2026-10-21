@@ -61,6 +61,12 @@ var migrations = []Migration{
 		Up:      resignMemoryAtoms,
 		Down:    nil, // 签名是派生列，回滚不还原（重跑本迁移即可）
 	},
+	{
+		Version: 4,
+		Name:    "install_tenant_rls_policies",
+		Up:      installTenantRLSPolicies,
+		Down:    nil, // 策略可幂等重建（install），不提供回滚（回滚=停用 RLS，走 bianque rls disable）
+	},
 }
 
 func init() {
@@ -397,4 +403,20 @@ func resignMemoryAtoms(ctx context.Context, db *gorm.DB) error {
 		}
 		lastID = rows[len(rows)-1].ID
 	}
+}
+
+// installTenantRLSPolicies 安装租户读面策略（批次三百八十三，P0 纵深防御第一步）。
+//
+// **只装不启用**——启用是显式运维动作（bianque rls enable），理由：
+//  1. 策略一旦启用而调用点尚未传播租户上下文 ⇒ 未设上下文的读**读不到行**
+//     （fail-closed）⇒ 直接把应用打瘫；
+//  2. 启用必须是**留痕的运维动作**，不是"启动顺手做掉"——否则没人知道
+//     某次启动把数据面防护的语义改了；
+//  3. 策略本身**不改变任何行为**（未启用即惰性）⇒ 迁移是安全的。
+//
+// 幂等：同名策略走 ALTER POLICY，不存在才 CREATE（不先 DROP 再 CREATE——
+// 那会在两条语句之间留一个无保护窗口）。
+func installTenantRLSPolicies(ctx context.Context, db *gorm.DB) error {
+	_, err := InstallTenantPolicies(ctx, db)
+	return err
 }

@@ -76,7 +76,7 @@ modules:
     managed: true
   - id: repo
     roots: [internal/repo]
-    requires: [model, conf, ext:github.com/oekit, ext:github.com/yi-nology/agent-harness]
+    requires: [model, conf, tenantpolicy, ext:github.com/oekit, ext:github.com/yi-nology/agent-harness]
     owner: platform
     managed: true
   - id: memstore
@@ -171,6 +171,17 @@ modules:
     # 为什么落在叶子层而非 repo 层：credentials 的依赖声明是「零编排层依赖」，不允许它依赖 repo ⇒ 放 repo 层则单源落不了地。
     owner: platform
     managed: true
+  - id: tenantpolicy
+    roots: [internal/tenantpolicy]
+    requires: [] # 租户可见性策略注册表（批次三百八十三，P0 纵深防御第一步）：纯 stdlib 叶子层，零内部导入。
+    # PG 行级安全（RLS）的**逐表可见性形状**单源在此——本仓租户列 team_id 是**字符串**（团队 slug），
+    # 且**空串语义逐表不同**（bq_session 空=个人私有 / bq_memory_atom 空=global / 入口平面七表 空=全局行
+    # 且**读面人人可见**、写面才「仅 admin」/ bq_credential 主判据是 scope 三档）⇒ **均匀策略是灾难性的**
+    # （在 bq_session 上套 "team_id='' OR team_id=本团" ⇒ 全体用户的个人会话互相可见）。
+    # 形状集合闭集（渲染器拼不出更宽松的表达式）；表清单手写登记，由 tooling/tenantcheck 的门禁
+    # 反向核对（含 TeamID 字段的模型必须命中，否则 CI 红）。
+    owner: platform
+    managed: true
   - id: mcpserver
     roots: [internal/mcpserver]
     requires: [model, service, conf, engine, ext:github.com/yi-nology/agent-harness] # MCP Server 形态（批次九十六，G6）：工具面收口在 service，
@@ -227,7 +238,7 @@ modules:
     # tscodegen = TS 代码生成面（ts-gen 工具的实现体就在该模块里）。
     # ext:github.com/oekit = oekit/pkg/encoding（pack-lint 的 sha256 口径单源，
     #   批次三百六十四改接，此前自造 sha256+hex）。
-    requires: [agents, conf, engine, kbgroup, service, deploy, tscodegen,
+    requires: [agents, conf, engine, kbgroup, service, deploy, tscodegen, tenantpolicy,
                ext:github.com/oagentkit, ext:github.com/yi-nology, ext:github.com/oekit]
     owner: platform
     managed: true

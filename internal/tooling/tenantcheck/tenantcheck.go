@@ -34,7 +34,10 @@ import (
 	"path"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
+
+	"git.enjoye.top/enjoydream/bianque/internal/tenantpolicy"
 )
 
 // 三条判据的规则号（Violation.Rule）。
@@ -45,6 +48,14 @@ const (
 	RuleViewerDropped = "viewer-dropped"
 	// RuleSurfaceDrift：登记的共享判定面在代码里不存在。
 	RuleSurfaceDrift = "shared-surface-missing"
+	// RulePolicyMissing：含 TeamID 字段的模型未在租户策略注册表登记
+	// （RLS 纵深防御的覆盖面缺口——该表不受行级安全保护）。
+	RulePolicyMissing = "tenant-policy-missing"
+	// RulePolicyDrift：策略注册表登记的表在模型面已不存在（登记漂移）。
+	RulePolicyDrift = "tenant-policy-drift"
+	// RuleTableNameMissing：含 TeamID 的模型没有 TableName() 方法
+	//（无法确定它对应哪张表 ⇒ 登记核对会漏掉它）。
+	RuleTableNameMissing = "tenant-table-name-missing"
 )
 
 // IsoTag 是「隔离在别处完成」的显式声明标签。格式：`// tenant:iso <理由>`——
@@ -107,6 +118,8 @@ type Report struct {
 	SurfaceCount int
 	// ViewerFuncCount 是带 Viewer 形参的函数总数（判据 2 的覆盖面）。
 	ViewerFuncCount int
+	// TenantTableCount 是推导出的租户表数量（判据 4 的覆盖面）。
+	TenantTableCount int
 }
 
 // Check 扫描仓内服务层租户读面，返回违反三条判据的位置。
@@ -209,6 +222,32 @@ func Check(root string) (Report, error) {
 		}
 	}
 
+	// 判据 4：租户表必须在行级安全策略注册表登记（RLS 纵深防御的覆盖面）。
+	//
+	// **只报「模型有、登记无」这一个方向**；反方向（登记有、模型无 = 登记漂移）
+	// 放在 CheckPolicyDrift —— 那个方向要求「模型集合是全集」（真仓才成立，
+	// 合成夹具只是子集 ⇒ 放在一起会假红一片）。
+	tables, tviols := tenantTables(modelFiles)
+	rep.Violations = append(rep.Violations, tviols...)
+	rep.TenantTableCount = len(tables)
+	registered := map[string]bool{}
+	for _, t := range tenantpolicy.Tables() {
+		registered[t] = true
+	}
+	for _, tt := range tables {
+		if !registered[tt.Table] {
+			rep.Violations = append(rep.Violations, Violation{
+				File: tt.File,
+				Line: tt.Line,
+				Rule: RulePolicyMissing,
+				Msg: fmt.Sprintf("模型 %s（表 %s）含 TeamID 字段但未在 internal/tenantpolicy 策略注册表登记——"+
+					"该表不受租户行级安全保护（RLS 是纵深防御：应用层过滤漏拼时本表没有第二道网）；"+
+					"请在 tenantpolicy 注册表补一行并选定可见性形状（空串语义逐表不同，别照抄别表的）",
+					tt.Type, tt.Table),
+			})
+		}
+	}
+
 	sort.Slice(rep.Violations, func(i, j int) bool {
 		if rep.Violations[i].File != rep.Violations[j].File {
 			return rep.Violations[i].File < rep.Violations[j].File
@@ -219,6 +258,37 @@ func Check(root string) (Report, error) {
 		return rep.Violations[i].Rule < rep.Violations[j].Rule
 	})
 	return rep, nil
+}
+
+// CheckPolicyDrift 策略注册表**漂移**方向的反向核对：注册表登记了表，但模型面
+// 已没有对应的 TeamID 模型。
+//
+// ⚠️ **单独成函数**（不并进 Check）：这个方向要求「模型集合是全集」——真仓成立，
+// 而合成夹具（测试用的最小仓）只是子集 ⇒ 并进去会对夹具假红一片。
+// 真仓门禁（tenantcheck.Main）与真仓测试同时跑两个方向。
+func CheckPolicyDrift(root string) ([]Violation, error) {
+	modelFiles, err := parseTree(root, "internal/model")
+	if err != nil {
+		return nil, fmt.Errorf("解析 internal/model: %w", err)
+	}
+	tables, _ := tenantTables(modelFiles)
+	derived := map[string]bool{}
+	for _, tt := range tables {
+		derived[tt.Table] = true
+	}
+	var out []Violation
+	for _, t := range tenantpolicy.Tables() {
+		if !derived[t] {
+			out = append(out, Violation{
+				File: "internal/tenantpolicy",
+				Line: 1,
+				Rule: RulePolicyDrift,
+				Msg: fmt.Sprintf("策略注册表登记了表 %s，但模型面已没有对应的 TeamID 模型——"+
+					"登记漂移（会装一条指向空表的策略，且真表换了名字也不会被拦住）", t),
+			})
+		}
+	}
+	return out, nil
 }
 
 // parsedFile 是一个已解析的源文件（保留相对路径与包名）。
@@ -284,6 +354,120 @@ func tenantTypes(files []parsedFile) map[string]map[string]bool {
 		})
 	}
 	return out
+}
+
+// tenantTable 一张租户表的推导结果（表名 + 模型位置）。
+type tenantTable struct {
+	// Table 表名（来自模型的 TableName() 方法）。
+	Table string
+	// File 模型所在文件（相对仓根）。
+	File string
+	// Line 模型定义行号。
+	Line int
+	// Type 模型类型名。
+	Type string
+}
+
+// tenantTables 推导「含 TeamID 字段的模型 ⇒ 它对应的表」。
+//
+// 表名来源 = **同文件里 TableName() 方法返回的字符串字面量**（权威源，不猜 gorm 的
+// 复数化规则）。没有 TableName() 的租户模型单独报红——否则它会**静默漏出**登记核对
+// （一条看不见的缺口 = 没有缺口）。
+func tenantTables(files []parsedFile) ([]tenantTable, []Violation) {
+	var out []tenantTable
+	var viols []Violation
+	// TableName() 按**包**汇总（不按文件）——方法与结构体可以分处不同文件
+	// （实测：model.Session 的 TableName() 在 event.go，结构体在 session.go）。
+	tables := map[string]string{}
+	for _, pf := range files {
+		for _, decl := range pf.file.Decls {
+			fn, ok := decl.(*ast.FuncDecl)
+			if !ok || fn.Name.Name != "TableName" || fn.Recv == nil || len(fn.Recv.List) == 0 {
+				continue
+			}
+			recv := recvTypeName(fn.Recv.List[0].Type)
+			if recv == "" {
+				continue
+			}
+			if lit, ok := returnStringLiteral(fn); ok {
+				tables[pf.pkg+"."+recv] = lit
+			}
+		}
+	}
+	for _, pf := range files {
+		ast.Inspect(pf.file, func(n ast.Node) bool {
+			ts, ok := n.(*ast.TypeSpec)
+			if !ok {
+				return true
+			}
+			st, ok := ts.Type.(*ast.StructType)
+			if !ok {
+				return true
+			}
+			for _, fld := range st.Fields.List {
+				if len(fld.Names) == 0 || fld.Names[0].Name != "TeamID" {
+					continue
+				}
+				line := pf.fset.Position(ts.Pos()).Line
+				tbl, has := tables[pf.pkg+"."+ts.Name.Name]
+				if !has {
+					viols = append(viols, Violation{
+						File: pf.rel,
+						Line: line,
+						Rule: RuleTableNameMissing,
+						Msg: fmt.Sprintf("模型 %s 含 TeamID 字段却没有 TableName() 方法——"+
+							"无法确定它对应哪张表，租户策略登记核对会漏掉它；"+
+							"请补 func (%s) TableName() string", ts.Name.Name, ts.Name.Name),
+					})
+					return true
+				}
+				out = append(out, tenantTable{
+					Table: tbl, File: pf.rel, Line: line, Type: ts.Name.Name,
+				})
+				return true
+			}
+			return true
+		})
+	}
+	return out, viols
+}
+
+// recvTypeName 取方法接收者的类型名（只认裸名与 *裸名）。
+func recvTypeName(expr ast.Expr) string {
+	switch t := expr.(type) {
+	case *ast.Ident:
+		return t.Name
+	case *ast.StarExpr:
+		if id, ok := t.X.(*ast.Ident); ok {
+			return id.Name
+		}
+	}
+	return ""
+}
+
+// returnStringLiteral 取函数体里 `return "字面量"` 的字面量值。
+func returnStringLiteral(fn *ast.FuncDecl) (string, bool) {
+	if fn.Body == nil {
+		return "", false
+	}
+	found := ""
+	ok := false
+	ast.Inspect(fn.Body, func(n ast.Node) bool {
+		ret, isRet := n.(*ast.ReturnStmt)
+		if !isRet || len(ret.Results) != 1 {
+			return true
+		}
+		lit, isLit := ret.Results[0].(*ast.BasicLit)
+		if !isLit || lit.Kind != token.STRING {
+			return true
+		}
+		if s, err := strconv.Unquote(lit.Value); err == nil {
+			found = s
+			ok = true
+		}
+		return true
+	})
+	return found, ok
 }
 
 // mentionsTenant 判定类型表达式是否指向租户类型，返回可读的类型名。
@@ -484,9 +668,22 @@ func Main(args []string) int {
 		fmt.Fprintln(os.Stderr, "tenant-check:", err)
 		return 2
 	}
+	// 登记漂移方向（要求模型集合是全集 ⇒ 只在真仓跑，见 CheckPolicyDrift 注释）。
+	drift, err := CheckPolicyDrift(repoRoot)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "tenant-check:", err)
+		return 2
+	}
+	rep.Violations = append(rep.Violations, drift...)
+	sort.Slice(rep.Violations, func(i, j int) bool {
+		if rep.Violations[i].File != rep.Violations[j].File {
+			return rep.Violations[i].File < rep.Violations[j].File
+		}
+		return rep.Violations[i].Line < rep.Violations[j].Line
+	})
 	if len(rep.Violations) == 0 {
-		fmt.Printf("tenant-check: 通过（租户读面 %d 处隔离判定齐备；带 Viewer 形参函数 %d 处）\n",
-			rep.SurfaceCount, rep.ViewerFuncCount)
+		fmt.Printf("tenant-check: 通过（租户读面 %d 处隔离判定齐备；带 Viewer 形参函数 %d 处；租户表 %d 张已登记行级安全策略）\n",
+			rep.SurfaceCount, rep.ViewerFuncCount, rep.TenantTableCount)
 		return 0
 	}
 	fmt.Fprintf(os.Stderr, "tenant-check: %d 处租户隔离缺口\n", len(rep.Violations))

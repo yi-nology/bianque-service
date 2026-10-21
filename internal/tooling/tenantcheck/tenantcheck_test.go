@@ -27,6 +27,9 @@ type Session struct {
 type Plain struct {
 	ID string
 }
+
+// TableName 表名（登记核对的权威源，不猜 gorm 的复数化规则）。
+func (Session) TableName() string { return "bq_session" }
 `)
 	writeFixture(t, root, "internal/service/svc/svc.go", `package svc
 
@@ -319,5 +322,84 @@ func TestCheckFlagsSurfaceDrift(t *testing.T) {
 	}
 	if !hasRule(rep, RuleSurfaceDrift) {
 		t.Fatalf("登记面缺失应报 %s，实际 %v", RuleSurfaceDrift, rulesOf(rep))
+	}
+}
+
+// TestCheckFlagsUnregisteredTenantTable 租户模型未在策略注册表登记 ⇒ 红。
+//
+// 这条是 RLS 纵深防御的**覆盖面门禁**：漏登记 = 该表没有第二道网。
+func TestCheckFlagsUnregisteredTenantTable(t *testing.T) {
+	root := fixtureRepo(t)
+	writeStubSurfaces(t, root)
+	writeFixture(t, root, "internal/model/extra.go", `package model
+
+// Extra 带团队维度但**未在 tenantpolicy 注册**的模型。
+type Extra struct {
+	ID     string
+	TeamID string
+}
+
+func (Extra) TableName() string { return "bq_extra_unregistered" }
+`)
+	rep, err := Check(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !hasRule(rep, RulePolicyMissing) {
+		t.Fatalf("未登记的租户模型应报 %s，实际 %v", RulePolicyMissing, rulesOf(rep))
+	}
+}
+
+// TestCheckAcceptsRegisteredTenantTable 已登记的租户模型 ⇒ 不报登记缺口。
+func TestCheckAcceptsRegisteredTenantTable(t *testing.T) {
+	root := fixtureRepo(t)
+	writeStubSurfaces(t, root)
+	rep, err := Check(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if hasRule(rep, RulePolicyMissing) {
+		t.Fatalf("已登记的租户模型不应报 %s，实际 %v", RulePolicyMissing, rulesOf(rep))
+	}
+}
+
+// TestCheckFlagsMissingTableName 租户模型没有 TableName() ⇒ 红。
+//
+// 理由：无法确定它对应哪张表 ⇒ 登记核对会**静默漏掉**它（一条看不见的缺口 = 没有缺口）。
+func TestCheckFlagsMissingTableName(t *testing.T) {
+	root := fixtureRepo(t)
+	writeStubSurfaces(t, root)
+	writeFixture(t, root, "internal/model/extra.go", `package model
+
+// NoName 带团队维度却没有 TableName() 的模型。
+type NoName struct {
+	ID     string
+	TeamID string
+}
+`)
+	rep, err := Check(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !hasRule(rep, RuleTableNameMissing) {
+		t.Fatalf("缺 TableName 的租户模型应报 %s，实际 %v", RuleTableNameMissing, rulesOf(rep))
+	}
+}
+
+// TestCheckPolicyDriftFlagsStaleRegistration 登记项在模型面已不存在 ⇒ 红。
+func TestCheckPolicyDriftFlagsStaleRegistration(t *testing.T) {
+	root := fixtureRepo(t)
+	// 夹具只建了 bq_session ⇒ 注册表里其余 9 张表都算漂移（本用例只断言"有漂移"）。
+	viols, err := CheckPolicyDrift(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(viols) == 0 {
+		t.Fatal("模型面缺表时登记漂移必须报出")
+	}
+	for _, v := range viols {
+		if v.Rule != RulePolicyDrift {
+			t.Fatalf("规则号应为 %s，实际 %s", RulePolicyDrift, v.Rule)
+		}
 	}
 }

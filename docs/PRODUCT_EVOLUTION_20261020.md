@@ -378,7 +378,7 @@ B 延后到有真实第三方作者再启动；A 不做。**
 
 | 优先级 | 事项 | 类型 | 量 | 为什么排这个位置 |
 |---|---|---|---|---|
-| **P0** | **多租户数据面隔离**（§3.1 #1）：PG RLS / 独立 schema / 租户级连接 | 架构 | 5–8 d | **唯一「一处漏拼即跨租户越权」的口子**；应用层 WHERE 已被实弹证明会漏（`memory_search` 归属过滤曾跨队泄漏，§8.21.7）。但工作量最大 ⇒ **拆两步**，先做 P0-b |
+| **P0** | **多租户数据面隔离**（§3.1 #1）：PG RLS / 独立 schema / 租户级连接 | 架构 | 5–8 d | **唯一「一处漏拼即跨租户越权」的口子**；应用层 WHERE 已被实弹证明会漏（`memory_search` 归属过滤曾跨队泄漏，§8.21.7）。但工作量最大 ⇒ **拆两步**，先做 P0-b ⇒ ✅ **RLS 第一步已落（§8.37）**：基座（`internal/tenantpolicy` 逐表策略注册表 + `internal/repo/rls.go` 上下文/安装/启用/**剧场检测**）+ 迁移 0004（只装不启用）+ `bianque rls` CLI + 门禁双向核对。**三条真 PG 实弹新发现**：① **GUC 必须事务内写**（事务外静默退化为会话级 ⇒ 污染连接池 ⇒ 跨租户泄漏）；② **RLS 启用后无适用策略的命令被直接拒**（不是「不受限」）⇒ 改为逐命令策略；③ **PG 把 SELECT 策略套到 RETURNING** ⇒「只做读面」是假象、写面被反向耦合。**且均匀策略在本仓是灾难性的**（`team_id` 是 slug 字符串、空串**逐表三义**：个人私有/global/全局仅 admin ⇒ 在 `bq_session` 上套全局分支会让全体个人会话互相可见）。⇒ **剩余**：调用点上下文传播（最大块）、写面策略、部署角色去 superuser、机器身份与分享链接语义 |
 | **P0-b** | **租户过滤漏拼门禁**：服务层「面向用户的租户读面」必须有隔离判定证据（共享判定面 / `team_id` 过滤 / 显式声明 `// tenant:iso <理由>`），三者皆无即红 | 门禁 | 1–2 d | **比 RLS 便宜一个数量级，且立刻有牙齿**：把「靠人记得拼」变成「漏了即红」。**它是 P0 的前置网**——先有网，再上 RLS，风险曲线才平。判据面经三次收窄（repo 层 WHERE 谓词 → handler 层 guard → 服务层租户读面）⇒ ✅ **已落（§8.27）** |
 | **P1** | **选主切换移交在飞会话**（§3.1 #2）：区分「回收」与「移交」 | 架构 | 3–5 d | leader 门已落地 ⇒ 控制面治理**做了一半**：门有了，但切换时在飞会话不交接 ⇒ 用户侧「会话莫名失败」。与 P1-b 同簇，先做门 |
 | **P1-b** | **leader 门覆盖检查门禁**（新增）：`background.go` 每个后台循环必须声明「每副本 / 仅 leader」，未声明即红 | 门禁 | 0.5 d | **刚落地的 leader 门没有回归保护**——新增后台循环忘记套门 ⇒ 多副本重复烧 LLM / 重复到期收敛，**静默复发**。成本最低、有牙齿 ⇒ ✅ **已落（§8.26.3）**，且**顺手挖出 3 个真缺口**（§8.26.4） |
@@ -4760,3 +4760,142 @@ UTC 零点的 `"…00:00:00+00:00"` 比较，**字面序恰好成立** ⇒ 巧�
 2. **`repo` 的 PG ↔ SQLite 交叉验证缺口**（§8.35 遗留第 2 条）仍然成立：
    `RowsAffected` 语义、字符串↔时间转换、`LIKE ... ESCAPE` 在双方言下是否同构，未验证。
 3. **`credentials` 的 DB 兜底路径仍无钉子**（§8.35 遗留第 4 条）：该路径需并发窗口才可达。
+
+### 8.37 本轮（2026-10-21 14:30–16:20）：**P0 第一步——租户行级安全（RLS）基座 + 剧场检测**（附三个真 PG 实弹新发现）
+
+#### 8.37.1 侦察先行：**均匀策略在本仓 schema 上是灾难性的**
+
+动手前先查清三件事，结论直接改变了设计：
+
+1. **本仓的租户列 `team_id` 是字符串**（团队 slug = `bq_team.slug`），**不是数字** ⇒
+   策略表达式不能拿整数 GUC 去比。
+2. **空串语义逐表不同**（模型注释 + 应用层代码逐条核对）：
+
+   | 表 | 空串语义 | 依据 |
+   |---|---|---|
+   | `bq_session` | **个人私有**（仅 creator 可见） | 列表过滤 `creator = ? OR team_id IN ?`（`repo/repo_session.go:356`） |
+   | `bq_memory_atom` | **global**（全员可召回） | `team_id IN ('', sess.TeamID)`（`repo/repo_memory.go:143`） |
+   | `bq_chain_template` / `bq_eval_set` / `bq_alert_route` / `bq_webhook_source` / `bq_automation` / `bq_im_channel` / `bq_ticket_source` | **全局行**（读面人人可见） | `identity.TeamRowVisible` = `teamID == "" \|\| mine[teamID]`（`service/identity/team_svc.go:363`） |
+   | `bq_credential` | 由 **scope 三档**决定，team_id 只在 scope=team 时有意义 | `CredentialVisibleTo`（`service/credential/credential_svc.go:374`） |
+
+   ⇒ **均匀策略（照抄 PostgREST 式 `team_id = ctx OR team_id = ''`）在 `bq_session` 上
+   会让全体用户的个人会话互相可见**（个人会话的 team_id 恒为空）。这是本批最贵的
+   一个「不查就会踩」的坑。
+3. ⚠️ **模型注释与读面代码不一致**：注释里的「空=全局仅 admin」说的是**写面**
+   （`EntryTeamWriteAllowed`）语义，**读面是「空=人人可见」** ⇒ **照抄注释写策略
+   会锁死本可见的行**。策略必须**镜像应用层代码**，不是镜像注释。
+
+⇒ 故新建叶子包 `internal/tenantpolicy`：**逐表登记可见性形状**（闭集 4 种：
+`member-or-global` / `session` / `session-team` / `credential-scope`），由形状渲染
+PG 的 USING 表达式；形状闭集 ⇒ 渲染器拼不出更宽松的表达式。
+
+#### 8.37.2 本轮落地
+
+- **`internal/tenantpolicy`**（纯 stdlib 叶子层，零内部导入）：4 种读形状 + 10 表
+  注册表 + 渲染器 + 标识符引号转义。
+- **`internal/repo/rls.go`**：GUC 上下文（`set_config(..., is_local=true)`）+
+  逐命令策略安装（幂等：已存在走 ALTER，不存在才 CREATE）+ 启用/停用 +
+  **剧场检测**（`InspectTenantRLS`）。
+- **迁移 0004**（PG-only）：**只装不启用**（理由见 8.37.6）。
+- **CLI `bianque rls status|install|enable|disable`**（`run_rls.go`，与 `migrate`
+  同款随主二进制分发）。
+- **门禁**：`tenantcheck` 新增两条规则（见 8.37.5）。
+
+#### 8.37.3 ⚠️ 新发现一：**GUC 必须在事务内写**（事务外静默退化为会话级 ⇒ 污染连接池）
+
+PG 的 `set_config(name, value, is_local=true)` 在**事务块外**会**静默退化为会话级
+设置**（只发一条 WARNING，不报错）⇒ 该值留在**连接池的连接**上 ⇒ **被下一个借用者
+读到 = 跨租户泄漏**。这类泄漏不会报错、不会告警，只在「A 租户看到 B 租户数据」时
+才显形。
+
+⇒ 故本包**只导出自带事务的 `InTenantContext`** 作为安全入口（事务边界由它拥有 ⇒
+`SET LOCAL` 一定在事务内生效 ⇒ 提交/回滚时 GUC 自动释放 ⇒ 池不残留租户痕迹）；
+低层 `SetTenantContext` 明确标注「调用方必须自备事务句柄」。提交前还会把上下文
+清成空串（兜底：万一退化成会话级，泄漏面也只到「读不到行」而非「读到别人的行」）。
+
+**判据**：`TestPGTenantRLSBlocksCrossTenantReads` 的第 4 条——带上下文的事务提交后，
+同一连接上的普通查询**读不到行** ⇒ GUC 确为事务级。
+
+#### 8.37.4 ⚠️ 新发现二：**RLS 启用后，某命令若没有适用策略 ⇒ 该命令被拒**（不是「不受限」）
+
+首版设计是「v1 只做读面」⇒ 只装一条 `FOR SELECT` 策略 ⇒ 以为写面不受影响。
+**真 PG 实弹：INSERT 直接失败**（`new row violates row-level security policy`）——
+PG 的规则是「RLS 启用后，**没有适用策略的命令被直接拒绝**」，不是「不限制」。
+
+⇒ 故改为**逐命令策略**：每表四条——SELECT 用可见性表达式；INSERT / UPDATE /
+DELETE 各一条 `true` 放行（写面治理仍归应用层，v1 **不收窄写面** ⇒ 启用不改变任何
+写行为 ⇒ 零回归面）。
+
+#### 8.37.5 ⚠️ 新发现三：**PG 把 SELECT 策略套到 RETURNING** ⇒「只做读面」是假象
+
+即便写面策略是 `true`，**PG 对带 RETURNING 的写命令套用 SELECT 策略**：返回行若
+被读面策略滤掉 ⇒ **整条语句失败**（不是静默少返回一行）。GORM 的 `Create` /
+`Updates` 都走 RETURNING ⇒ **写面被读面策略反向耦合**（写入者必须能看见自己写的行）。
+
+⇒ 结论：RLS **不能**在「只读面、上下文未传播」的状态下启用——那会让写路径炸。
+⇒ 已把该事实钉成契约判据 `TestPGInsertReturningRequiresVisibleRow`（真 PG 实测：
+写入看不见的行必须失败；哪天 PG 行为变了，用例会红并要求重评结论）。
+
+#### 8.37.6 剧场检测：**部署里的角色是 superuser ⇒ RLS 对它是彻底无效的**
+
+`deploy/docker-compose.yml` 与 `deploy/compose/docker-compose.yml` 都用
+`POSTGRES_USER: bianque`，而官方 postgres 镜像给该用户 **SUPERUSER** ⇒
+**superuser 永远绕过 RLS**（`rolbypassrls=t`）⇒ 「启用 RLS」在这套部署里
+**一条策略都不会生效**——典型的「以为有防护、其实没有」，比没有更坏。
+
+⇒ 故 `EnableTenantRLS` **在角色会绕过时直接拒绝执行**（并说明原因与改法）；
+`InspectTenantRLS` 的**剧场检测四问**任一为否即判「策略不会生效」：① 角色绕过？
+② 有没有未登记的租户表？③ 策略装齐了吗？④ 启用了且 FORCE 了吗（表 owner 也受约束）？
+CLI `bianque rls status` 在「不生效」时**退出码非零**（让脚本/CI 看得见）。
+
+#### 8.37.7 判据
+
+**`internal/tenantpolicy`（纯单元，CI 可跑）**：
+- `TestSessionShapeNeverExposesEmptyTeamRows`——**把「均匀策略是灾难性的」钉成
+  可执行断言**：`bq_session` 的策略里**不得**出现 `team_id = ''` 分支（归一之外
+  也不得出现空串字面量）；将来有人"顺手"套上全局分支，用例立刻红。
+- `TestMemoryShapeUsesSessionTeamNotMembership`——记忆面的团队维度来自**会话**
+  （`sess.TeamID`）而非查看者所属团队 ⇒ 策略必须用会话团队 GUC、**不得**用成员关系。
+- `TestCredentialShapeBranchesOnScope` / `TestMemberExistsUsesTeamMemberTable` /
+  `TestOuterColumnsAreTableQualified` / `TestUsingExprRejectsUnknownShape`（闭集）。
+
+**`internal/repo`（SQLite，CI 可跑）**：
+- `TestTenantRLSIsNoopOnSQLite`——SQLite 上全链路空操作（**不搞双方言语义漂移**）。
+- `TestRLSVerdictDetectsTheater`——剧场检测判定链 8 个分支逐条钉（角色绕过 /
+  未登记 / 策略未装齐 / 未启用 / 只启用部分 / 未 FORCE / 全部就位）。
+
+**`internal/repo`（真 PG @15440，独立 schema + 独立非 superuser 角色）**：
+- `TestPGTenantRLSBlocksCrossTenantReads`——**核心实证**：异队他人的会话不可见；
+  本队成员创建的会话可见（成员分支）；**他人创建的个人会话不可见**（个人私有面
+  没被全局化）；**未设上下文读不到行**（fail-closed）；**事务提交后连接池无残留**。
+- `TestPGAdminSeesAll` / `TestPGSuperuserIsDetectedAsBypassingRLS`（superuser 连接
+  必须被判「不生效」且 `enable` 被拒）/ `TestPGAppRoleRLSIsEffective` /
+  `TestPGInstallTenantPoliciesIsIdempotent` / `TestPGEveryTenantTableIsRegistered`
+  （真实 schema 上无未登记表）/ `TestPGInsertReturningRequiresVisibleRow`（8.37.5）。
+
+**门禁（`tenantcheck`，静态、CI 可跑、无 PG 依赖）**：
+- 新增 `tenant-policy-missing`（含 TeamID 的模型未在策略注册表登记 ⇒ 红）、
+  `tenant-table-name-missing`（租户模型缺 `TableName()` ⇒ 红，否则它会**静默漏出**
+  登记核对）、`tenant-policy-drift`（登记项在模型面已不存在 ⇒ 红）。
+- **反向验证实弹**：临时摘掉 `bq_eval_set` 的登记 ⇒ 门禁精准红在
+  `internal/model/eval.go:8`（`tenant-policy-missing`）⇒ 还原复绿。
+
+#### 8.37.8 复验与**本轮遗留（P0 剩余，按依赖顺序）**
+
+**复验（全绿）**：`go build ./...` ✅、`go test ./...` ✅（全仓 0 FAIL）、
+`go vet` ✅、`make lint` 0 issues ✅、**`make cover-gate` ✅**、其余 17 项门禁 ✅
+（含新增的 `tenant-check` 规则）+ 两个脚本门禁 ✅。
+
+**P0 剩余（本批只落了基座，尚未启用；按依赖顺序）**：
+
+1. **调用点的租户上下文传播**（**最大的一块**）：把 `InTenantContext` 接到服务层的
+   租户读面/写面上。当前读面是「应用层过滤」，RLS 启用前必须先让上下文到位，
+   否则未设上下文的读**读不到行**（fail-closed）。
+2. **写面策略**：v1 的写面是 `true` 放行（不收窄）⇒ 写面纵深防御仍未做。
+3. **部署角色改造**：compose 里 `POSTGRES_USER=bianque` 是 superuser ⇒ 要让 RLS
+   真正咬住，需拆出**非 superuser 应用角色**（表 owner 由它持有 ⇒ FORCE 生效）。
+4. **后台任务的身份**：机器身份（`alerts:` / `automation:` / `openai:` 前缀）与
+   分享链接（`app.share_token`）的上下文语义需逐个定案——尤其 8.37.5 的 RETURNING
+   约束要求「写入者能看见自己写的行」。
+5. **`bq_alert`（无 `team_id` 列）不在租户表面内**——它的可见性由 `bq_alert_route`
+   决定，RLS 覆盖不到「告警事件流」这一面，需单独评估。

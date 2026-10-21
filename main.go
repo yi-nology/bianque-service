@@ -90,6 +90,14 @@ func main() {
 		os.Exit(migrateMain(os.Args[2:]))
 	}
 
+	// rls 子命令（批次三百八十三，P0 纵深防御第一步）：租户行级安全
+	// status/install/enable/disable（基座见 internal/repo/rls.go，策略注册表
+	// internal/tenantpolicy）。**启用是显式运维动作**——角色会绕过 RLS 时拒绝
+	// 执行（superuser / BYPASSRLS ⇒ 启用即剧场）。严格 argv[1] 子命令位，migrate 同款。
+	if len(os.Args) > 1 && os.Args[1] == "rls" {
+		os.Exit(rlsMain(os.Args[2:]))
+	}
+
 	// license 子命令（商业化前置 §2.7）：私有化授权的 show/verify/keygen/sign。
 	// 部署机无 Go 工具链，CLI 随主二进制分发（migrate/credentials 同款）。
 	if len(os.Args) > 1 && os.Args[1] == "license" {

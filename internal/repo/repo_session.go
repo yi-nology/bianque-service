@@ -470,12 +470,27 @@ func CopyChainResume(ctx context.Context, db *gorm.DB, fromSessionID, toSessionI
 // CountSessionsByTeamToday 当日（本地时区零点起）挂团会话计数（批次一百二十团队配额
 // 闸：created_at >= 今日零点 AND team_id=X）。
 func CountSessionsByTeamToday(ctx context.Context, db *gorm.DB, teamSlug string) (int64, error) {
-	start := time.Now().Local().Truncate(24 * time.Hour)
+	start := localDayStart(time.Now())
 	var n int64
 	err := db.WithContext(ctx).Model(&model.Session{}).
 		Where("team_id = ? AND created_at >= ?", teamSlug, start).
 		Count(&n).Error
 	return n, err
+}
+
+// localDayStart 该时刻**所在本地日**的零点（本地时区）。
+//
+// # 为什么不能写 time.Now().Local().Truncate(24 * time.Hour)
+//
+// `time.Time.Truncate` 落在**绝对时间**上（Go 的 zero time = 公元 1 年 **UTC** 零点）
+// ⇒ 24h 的整数倍是 **UTC 午夜**，**不是本地午夜**。本仓时区 UTC+8 ⇒ 窗口起点实为
+// **当地 08:00** ⇒ 团队日配额闸漏算当地 00:00–08:00 创建的会话
+// ⇒ 配额实际比规定**松最多 8 小时/天**（非整小时偏移区偏 5.5h；含 DST 的区 23/25 小时日
+// 同样错）。
+//
+// 抽成独立函数还让判据可以**确定性地**钉住它（不依赖运行时刻、不受 SQLite 时间精度影响）。
+func localDayStart(t time.Time) time.Time {
+	return time.Date(t.Year(), t.Month(), t.Day(), 0, 0, 0, 0, t.Location())
 }
 
 // ListRecentHostExperts 同主机近期终态会话的非空粘性专家（批次一百六十一 记忆先读

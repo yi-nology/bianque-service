@@ -10,6 +10,7 @@ import (
 	"time"
 
 	hertzhealth "github.com/oekit/hertz/health"
+	"github.com/oekit/pkg/stringx"
 )
 
 // ProbeTarget 一次探活的目标。
@@ -318,10 +319,24 @@ func isTimeout(err error) bool {
 		strings.Contains(err.Error(), "deadline exceeded")
 }
 
-// truncate 截断。
+// truncate 截断（字节预算 + 省略号）。
+//
+// # 实现交给上游（批次三百八十九）
+//
+// 字节预算截断的**口径单源**是 `oekit/pkg/stringx.TruncBytes`（rune 对齐：预算
+// 落点切进多字节字符时回退到 RuneStart 边界）。
+//
+// 本仓原先是**裸字节切片** `s[:n]` ⇒ 预算落进多字节字符中间时产出**非法 UTF-8**
+// 尾字节，而本函数的输出会直接进 HTTP `Detail` 字段（探活响应体回显）——
+// 非法 UTF-8 在 JSON 响应里会被替换成 U+FFFD，于是「诊断详情」里出现乱码，
+// 而乱码看起来像是**远端返回的内容有问题**，排查方向会完全跑偏。
+// 上游语义与本仓一致（截断到 n 字节、需截断才加省略号），差别只在 rune 对齐。
+//
+// 负预算：原先 `s[:n]` **panic**，上游按「全部截断」处理（空串，不 panic）。
 func truncate(s string, n int) string {
-	if len(s) <= n {
-		return s
+	out, truncated := stringx.TruncBytes(s, n)
+	if truncated {
+		return out + "…"
 	}
-	return s[:n] + "…"
+	return out
 }

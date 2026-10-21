@@ -5510,3 +5510,91 @@ Case/Metrics 类型不外泄）⇒ 「内核依赖只经一个包进入」这条
   「选不到即拒绝、绝不降级」是现成机制（届时先定档位要求，再接后端登记）；
   ③ `agent-memory/ports/vector` + `adapters/mcp`：本仓若要对外暴露记忆工具
   （而非平台能力），可省掉自造门面。
+### 8.44 本轮（2026-10-21 19:55–21:40）：**删掉本仓手搓的通用原语副本**（批次三百九十）
+
+#### 8.44.1 怎么找的（不靠猜）
+
+- **先算差集**：本仓已 import 的 `agent-harness` 包 = **22 个**（上游 24 个里的**全部**）⇒
+  harness 面已吃透 ⇒ 下一批面只可能在 `textx` / `oekit/pkg` / `agent-memory`。
+- **派一路只读侦察**盘点「手搓 vs 上游已有」，得 8 组候选；**逐条自己复核**
+  （AGENTS.md：侦察的产出是**线索**不是结论）⇒ 采纳 6 组、否掉 3 组。
+- ⚠️ **侦察漏报一处，被复核拦下**：报告称 `engine/runner/dispatch_explore.go:131
+  truncateRunes` 是文件私有 ⇒ 我直接删掉 ⇒ **编译红**：
+  `spawn_events.go:65` 也在用 ⇒ 它是**包内共享**。同款在 `service/content` 也发生
+  （`brain_svc.go` 5 处）⇒ 两处都改成**薄壳**（保留包内单入口，实现转发上游）。
+  ⇒ **教训**：「文件私有」这种判断，光看文件内声明是不够的——同名函数常是包级共享。
+
+#### 8.44.2 改了什么（9 处随本批提交，1 处暂缓）
+
+| 面 | 本仓手搓 | 上游单源 | 处置 |
+|---|---|---|---|
+| 自然日零点 ×4 | `repo.localDayStart`、`identity.QuotaDayStart`、`overview_svc` ×2（`time.Date(y,m,d,0,0,0,0,loc)`） | `oekit/pkg/timex.BeginningOfDay`（**与本仓逐字同构**） | 3 处改直调 + 1 处薄壳（`localDayStart` 有判据 `repo_day_start_test.go` 钉行为，不能删） |
+| 字节预算截断 ×2 | `flow.truncateUTF8Bytes`、`deploy.truncate` | `textutil.TruncBytes`（engine）／`oekit/pkg/stringx.TruncBytes`（deploy） | 薄壳转发（deploy 模块未授权 oagentkit 前缀 ⇒ 用 oekit 同款原语） |
+| rune 截断 ×4 | `postverify.truncRunes`、`content.truncateRunes`、`markettool.truncRunes`、`ragbench.truncate` | `textutil.TruncEllipsis`／`textutil.TruncRunes`／`stringx.TruncEllipsis` | 2 薄壳 + 2 直调 |
+
+⚠️ **顺带修掉三个真面**：
+
+1. **`deploy/probe.go` 的裸字节切片** `s[:n]` ⇒ 预算落进多字节字符中间 ⇒ 产出
+   **非法 UTF-8**，而它的输出直接进 HTTP `Detail`（探活响应体回显）⇒ JSON 序列化
+   变 U+FFFD ⇒ 「诊断详情乱码」看着像**远端返回有问题**，排查方向整个跑偏。
+   上游是 rune 对齐 ⇒ 修掉。
+2. **负预算 panic**：`truncateUTF8Bytes`（`s[:max]`）与 `truncateRunes`（`r[:n]`）在
+   负下标时**panic**；上游按「全部截断」处理（空串 + true，不 panic）。
+3. **包内共享函数**（见 8.43.1）：早删会红。
+
+⚠️ **授权纪律：policy 一行未改**。新增 import 全落在**已声明**的 ext 前缀内：
+`repo`/`service`/`engine`/`deploy`/`markettool` 有 `ext:github.com/oekit`；
+`service`/`engine`/`tooling` 有 `ext:github.com/oagentkit`。
+⇒ **不新增依赖方向** ⇒ 不触「先改 policy 再写代码」那条。
+
+⚠️ **`im` 模块没动**：`internal/im` 的 requires = `[model, repo]`（**零第三方**）⇒
+`im/qq.go` 的 `truncateRunes` 若换上游就得给它加 ext 声明 ⇒ 为 1 处副本破一个模块的
+整洁性，不值 ⇒ 记遗留（下一轮若统一收口，一次性改 policy + 一次换齐）。
+
+#### 8.44.3 否掉的三组（复核后的判断，不是「懒得改」）
+
+| 候选 | 否的理由 |
+|---|---|
+| `content/memory_svc.go:591 jaccardBigram`（rune 二元组 Jaccard，阈值 0.5 → 判「疑似矛盾送审」） | 上游 `textutil.BigramSet`/`Jaccard` **口径不同**：上游 ToLower + Fields 去空白（本仓大小写/空白敏感）；单 rune 时上游 1.0（本仓 0.0）；双空集上游 1（本仓 0）⇒ **换过去阈值判定会翻转**，而它直接决定 `needs_review` 晋升 ⇒ 要换必须先补「大小写差异断言」的对照测试 |
+| 围栏剥离 ×2（`service/common.StripYAMLFence`、`runbook.stripFence`） | 本仓取**首尾围栏之间全部**，上游 `StripCodeFence` 只取**首个**围栏块 ⇒ 多段 YAML 输出会变 |
+| `runner/artifacts_view.go:203 truncRunes` | 本仓多两步语义（TrimSpace + `n<=0` 返回 `""`；上游 `TruncEllipsis` 的 `n<=0` 返回 `"…"`）⇒ 换过去 n<=0 的输出变了 |
+
+#### 8.44.4 ⚠️ 顺带挖出的更大一条：**memstore 的检索口径与上游内核分叉**（本轮不动，记账）
+
+- 上游 `agent-memory v0.8.0` 的 `storage/sqlite` 有 **FTS5 权威实现**：`atom_fts`
+  虚表 + 写侧 `indexUpsert` 维护 + 统一查询面 `searchFTS`（namespace 限定 /
+  过滤进 SQL / `ORDER BY rank` / TopK），外加 `store.FTS5Query` 与
+  **`store.FTS5QueryAny`**（查询侧钉子：词元逐个加引号，空格=隐式 AND、` OR ` 连接）。
+- 本仓 `internal/memstore` 的两路检索是 **Go 侧自造**：严格路 = **整串**
+  `strings.Contains`（多词查询要求整串连续）；宽松路 = 任一词元**子串**匹配，且
+  候选池 = `searchScan`（300 条最近更新）⇒ **相关但久未更新的事实永远进不了候选池**
+  （静默漏召回，且症状是「召回变少」——看着像排序问题）。
+- ⚠️ **本轮不动**，三条理由：① **生产读面不走文本检索**
+  （`repo.ListActiveMemoryAtomsForTeam` 按**锚点**取数：subject/team/status +
+  `updated_at DESC`，无关键词匹配）⇒ 改它对生产**零收益**；
+  ② `memstore.Store` 在**生产代码里没有装配点**（全仓 grep `store.AtomStore`
+  零命中）⇒ 改它是给一条**未接线**的适配器加一条**未接线**的检索实现 + 一张
+  **新表** + 迁移 ⇒ **那是加负债不是简化**；
+  ③ 正确顺序是**先决定接线**（内核流水线接不接本仓记忆面是产品决策），接了再把
+  口径一起对齐。
+- **实测留证**（本机 `glebarez/sqlite` 纯 Go 驱动）：FTS5 **可用**（建表 OK）；
+  ⚠️ 但**中文直接 0 命中**——`unicode61` 把连续汉字算**一个**词元，索引侧不切词
+  则「磁盘」永远命中不了「磁盘长期偏小」⇒ 上游口径是**索引侧也切词**
+  （`store.LexicalTokens`：汉字逐字成词元）+ 查询侧 `FTS5Query`/`FTS5QueryAny`
+  ⇒ 实测该口径下 AND / OR / 英文全部正确命中。**这条实测也说明：谁要接 FTS5，
+  索引侧与查询侧必须同一套切法，否则是静默漏命中。**
+
+#### 8.44.5 验证与遗留
+
+- 定向测试 **10 包全绿**（repo / service×3 / engine×3 / deploy / markettool /
+  tooling-ragbench）；`go build ./...` **EXIT=0**（全仓编译面兜底——本轮删过包内
+  共享函数）；`gofmt` 干净；`make architecture-check` **通过**（policy 未改）。
+- ⚠️ **未跑全量测试**（本轮按「纯迭代」执行；改动面 10 个包已定向覆盖）。
+- ⚠️ **1 处暂缓**：`service/content` 的 `truncateRunes` 走上游那一处**未随本批
+  提交**——该文件**同时**被并发会话的「画像/事实卡团队化」改动占用（同文件，
+  且其签名变更跨 `repo/repo_memory.go`、`model/memory.go`）⇒ 路径限定提交会
+  **连带吞掉并发在途工作并让仓库编译不过** ⇒ 改动**已留在工作树**（已验证与
+  并发改动无耦合：textutil 在该文件仅我的两处使用），待并发会话提交后并入。
+- **下一轮可做**：① memstore 检索面（**先定接线**，再连口径一起对齐）；
+  ② `im` 模块的 `qq.go` 截断（需一次性改 policy + 换齐）；
+  ③ `jaccardBigram`（需先补大小写差异对照测试再换）。

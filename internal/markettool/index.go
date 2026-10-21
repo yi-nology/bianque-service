@@ -28,6 +28,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/oekit/pkg/stringx"
 	"gopkg.in/yaml.v3"
 )
 
@@ -299,7 +300,7 @@ func cmdSearch(args []string) error {
 	}
 	fmt.Printf("%-14s %-8s %-4s %-7s %s\n", "包", "版本", "API", "专家数", "说明")
 	for _, e := range matched {
-		fmt.Printf("%-14s %-8s %-4d %-7d %s\n", e.Name, orDash(e.Version), e.APIVersion, len(e.Experts), truncRunes(e.Description, 60))
+		fmt.Printf("%-14s %-8s %-4d %-7d %s\n", e.Name, orDash(e.Version), e.APIVersion, len(e.Experts), stringx.TruncEllipsis(strings.TrimSpace(e.Description), 60))
 	}
 	return nil
 }
@@ -678,11 +679,8 @@ func orDash(s string) string {
 	return s
 }
 
-// truncRunes 按字符截断（中文友好），超长加省略号。
-func truncRunes(s string, n int) string {
-	rs := []rune(strings.TrimSpace(s))
-	if len(rs) <= n {
-		return string(rs)
-	}
-	return string(rs[:n]) + "…"
-}
+// 字符截断（中文友好，超长加省略号）的口径单源是 `oekit/pkg/stringx.TruncEllipsis`
+// （批次三百八十九）：本仓原先自写一份私有副本，语义一致但 n<0 会 panic。
+//
+// ⚠️ 本模块的 requires 只授权 ext:github.com/oekit ⇒ 用 oekit 的原语
+// （textutil 是它的门面，但本模块未获授权引 oagentkit 前缀）。

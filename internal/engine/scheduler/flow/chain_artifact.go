@@ -21,10 +21,10 @@ import (
 	"context"
 	"fmt"
 	"time"
-	"unicode/utf8"
 
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
+	"github.com/oagentkit/textx/textutil"
 
 	ekituidgen "github.com/oekit/kitx/uidgen"
 )
@@ -44,7 +44,7 @@ func (e *Engine) persistToolArtifact(ctx context.Context, sess *model.Session, s
 	if text == "" {
 		return "", false, nil
 	}
-	content, truncated := truncateUTF8Bytes(text, toolArtifactContentMax)
+	content, truncated := textutil.TruncBytes(text, toolArtifactContentMax)
 	title := fmt.Sprintf("链采集原文 %s #%d", tool, seq)
 	head, _, err := repo.UpsertArtifact(ctx, e.c.Deps().DB, &model.Artifact{
 		ArtifactID: ekituidgen.RandomHex(16),
@@ -75,15 +75,16 @@ func (e *Engine) persistToolArtifact(ctx context.Context, sess *model.Session, s
 	return head.ArtifactID, truncated, nil
 }
 
-// truncateUTF8Bytes 按字节上限截断，返回 (截断后内容, 是否发生截断)。截断点
-// 回退到合法 UTF-8 边界（避免半个多字节字符进库导致内容不可解析）。
+// 截断实现交给上游（批次三百八十九）：字节预算截断的**口径单源**是
+// `oagentkit/textx/textutil.TruncBytes`（rune 对齐：预算落点切进多字节字符时
+// 回退到 RuneStart 边界，不产生非法 UTF-8 尾字节）。
+//
+// 本仓原先自写一份逐字节回退的 `truncateUTF8Bytes`——语义与上游一致，但
+// **负预算会 panic**（`s[:max]` 负下标），而上游按「全部截断」处理（返回空串，
+// 不 panic）。同一语义的第二副本 + 一个 panic 面 ⇒ 交给上游。
+//
+// 保留为**薄壳**（判据钉的是行为：字节预算 ≤ N、结果仍是合法 UTF-8、真发生了
+// 截断——不是实现细节）。
 func truncateUTF8Bytes(s string, max int) (string, bool) {
-	if len(s) <= max {
-		return s, false
-	}
-	b := s[:max]
-	for len(b) > 0 && !utf8.ValidString(b) {
-		b = b[:len(b)-1]
-	}
-	return b, true
+	return textutil.TruncBytes(s, max)
 }

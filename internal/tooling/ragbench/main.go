@@ -28,6 +28,7 @@ import (
 
 	"github.com/milvus-io/milvus-sdk-go/v2/client"
 	"github.com/oagentkit/rag"
+	"github.com/oagentkit/textx/textutil"
 
 	"git.enjoye.top/enjoydream/bianque/internal/memstore"
 )
@@ -266,12 +267,13 @@ func fileTitle(path, rel string) string {
 	return truncate(strings.TrimSuffix(filepath.Base(rel), ".md"), 120)
 }
 
+// truncate 按 rune 截断（不加省略号）。
+//
+// 口径单源是 `oagentkit/textx/textutil.TruncRunes`（批次三百八十九）：本仓原先自写
+// 一份（`r[:n]`），语义一致但 n<0 会 panic ⇒ 同一语义的副本交给上游。
 func truncate(s string, n int) string {
-	r := []rune(s)
-	if len(r) <= n {
-		return s
-	}
-	return string(r[:n])
+	out, _ := textutil.TruncRunes(s, n)
+	return out
 }
 
 // strideSample 确定性等距采样（保序）。

@@ -20,6 +20,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
+	"github.com/oagentkit/textx/textutil"
 	"strings"
 
 	"github.com/cloudwego/eino/components/tool"
@@ -114,13 +115,13 @@ func (v *Verifier) alertStillFiring(ctx context.Context, sess *model.Session, ou
 	if firing {
 		out.Evidence = append(out.Evidence, protocol.Evidence{
 			Tool:           "am_alerts",
-			Snippet:        truncRunes("alert "+payload.Fingerprint+" 仍在 firing，指标未恢复", 200),
+			Snippet:        textutil.TruncEllipsis("alert "+payload.Fingerprint+" 仍在 firing，指标未恢复", 200),
 			Interpretation: "恢复确认未通过：告警未解除",
 		})
 	} else {
 		out.Evidence = append(out.Evidence, protocol.Evidence{
 			Tool:           "am_alerts",
-			Snippet:        truncRunes("alert "+payload.Fingerprint+" 不在当前活动告警列表", 200),
+			Snippet:        textutil.TruncEllipsis("alert "+payload.Fingerprint+" 不在当前活动告警列表", 200),
 			Interpretation: "恢复确认通过：告警已解除",
 		})
 	}
@@ -161,7 +162,7 @@ func (v *Verifier) runCuratedVerify(ctx context.Context, sess *model.Session, pl
 	if strings.Contains(body, `"error"`) && !strings.Contains(body, `"results"`) {
 		out.Evidence = append(out.Evidence, protocol.Evidence{
 			Tool:           "run_readonly_commands",
-			Snippet:        truncRunes(body, 200),
+			Snippet:        textutil.TruncEllipsis(body, 200),
 			Interpretation: "恢复确认未通过：编目只读验证被守卫拒绝",
 		})
 		return false
@@ -186,23 +187,19 @@ func (v *Verifier) runCuratedVerify(ctx context.Context, sess *model.Session, pl
 	if passed {
 		out.Evidence = append(out.Evidence, protocol.Evidence{
 			Tool:           "run_readonly_commands",
-			Snippet:        truncRunes(strings.Join(cmds, " ; "), 200),
+			Snippet:        textutil.TruncEllipsis(strings.Join(cmds, " ; "), 200),
 			Interpretation: "恢复确认通过：编目变更后只读验证全部零退出",
 		})
 	} else {
 		out.Evidence = append(out.Evidence, protocol.Evidence{
 			Tool:           "run_readonly_commands",
-			Snippet:        truncRunes(body, 200),
+			Snippet:        textutil.TruncEllipsis(body, 200),
 			Interpretation: "恢复确认未通过：编目变更后只读验证存在非零退出",
 		})
 	}
 	return passed
 }
 
-func truncRunes(s string, n int) string {
-	runes := []rune(s)
-	if len(runes) <= n {
-		return s
-	}
-	return string(runes[:n]) + "…"
-}
+// rune 截断（超长加省略号）的口径单源是 `oagentkit/textx/textutil.TruncEllipsis`
+// （批次三百八十九）：本仓原先自写一份私有副本（im/runner/markettool 各一份，
+// 语义一致但 n<0 会 panic），同一语义的第四份副本 ⇒ 交给上游。

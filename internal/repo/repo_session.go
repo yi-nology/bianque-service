@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"git.enjoye.top/enjoydream/bianque/internal/model"
+	"github.com/oekit/pkg/timex"
 	"gorm.io/gorm"
 )
 
@@ -489,8 +490,15 @@ func CountSessionsByTeamToday(ctx context.Context, db *gorm.DB, teamSlug string)
 // 同样错）。
 //
 // 抽成独立函数还让判据可以**确定性地**钉住它（不依赖运行时刻、不受 SQLite 时间精度影响）。
+//
+// # 实现已交给上游（批次三百八十九）
+//
+// 自然日边界的**口径单源**是 `oekit/pkg/timex.BeginningOfDay`（本地时区零点，
+// 与本函数逐字同构）——本仓另写一份等于把同一口径复制到第二处：上游修了时区
+// 语义而本仓那份不跟着改，差异会以「配额闸算错自然日」的形式出现。
+// 故本函数保留为**薄壳**（语义解释留在这里，判据继续钉行为），实现转发上游。
 func localDayStart(t time.Time) time.Time {
-	return time.Date(t.Year(), t.Month(), t.Day(), 0, 0, 0, 0, t.Location())
+	return timex.BeginningOfDay(t)
 }
 
 // ListRecentHostExperts 同主机近期终态会话的非空粘性专家（批次一百六十一 记忆先读

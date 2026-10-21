@@ -18,6 +18,7 @@ import (
 	bianqueauth "git.enjoye.top/enjoydream/bianque/internal/auth"
 	mw "github.com/oekit/middleware/contrib"
 	ekiterrors "github.com/oekit/pkg/errors"
+	"github.com/oekit/pkg/timex"
 
 	"git.enjoye.top/enjoydream/bianque/internal/dialect"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
@@ -833,9 +834,11 @@ func validateNewUser(username, password string) error {
 func quotaDay() string { return time.Now().Format("20060102") }
 
 // QuotaDayStart 当日零点（token 预算的汇总起点，与 quotaDay 同一自然日语义）。
+//
+// 实现交给上游 `oekit/pkg/timex.BeginningOfDay`（批次三百八十九）：自然日边界
+// 的口径单源在上游，本仓另写一份 `time.Date(...)` 就是同一口径的第二副本。
 func QuotaDayStart() time.Time {
-	n := time.Now()
-	return time.Date(n.Year(), n.Month(), n.Day(), 0, 0, 0, 0, n.Location())
+	return timex.BeginningOfDay(time.Now())
 }
 
 // quotaErrf 429 业务错误（ekit 信封；NewBizErrorWithStatus(biz, http, msg)）。

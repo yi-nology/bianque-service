@@ -19,6 +19,7 @@ import (
 	"git.enjoye.top/enjoydream/bianque/internal/service/expert"
 	"git.enjoye.top/enjoydream/bianque/internal/service/identity"
 	"git.enjoye.top/enjoydream/bianque/internal/service/inventory"
+	"github.com/oekit/pkg/timex"
 )
 
 // Overview 总览聚合结果（handler 层直转视图；洞察面字段见 overview_insight.go）。
@@ -169,7 +170,7 @@ func (s *OverviewSvc) Aggregate(ctx context.Context, creator string, days int) (
 	}
 
 	// ── 窗口用量 + 同环比（上一同长窗口）+ 趋势分桶（应用层按本地时区切日，§6.0）──
-	dayStart := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, now.Location())
+	dayStart := timex.BeginningOfDay(now)
 	since := dayStart.AddDate(0, 0, -(days - 1))
 	prevSince := since.AddDate(0, 0, -days)
 	agg, err := repo.SumSessionUsageBetween(ctx, s.db, since, now, creator)
@@ -309,7 +310,7 @@ func successRateOf(rows []repo.StatusCount) (completed int64, rate float64) {
 // 逐日失败数与诊断时长（终态会话 UpdatedAt-CreatedAt 合计，分钟）从同一批行推导，
 // 不二次查库。creator 非空时仅统计该属主会话（与 Aggregate 视角一致）。
 func buildTrend(ctx context.Context, db *gorm.DB, since, now time.Time, creator string, days int) ([]OverviewTrendPoint, int, int64) {
-	dayStart := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, now.Location())
+	dayStart := timex.BeginningOfDay(now)
 	today := 0
 	var durationMin int64
 	buckets := make(map[string]*OverviewTrendPoint, days)

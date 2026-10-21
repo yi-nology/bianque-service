@@ -19,6 +19,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/oagentkit/textx/textutil"
 	"github.com/yi-nology/agent-harness/protocol"
 )
 
@@ -128,10 +129,17 @@ func renderExploreDigest(topics []string, findings []exploreFinding, dropped int
 	return out
 }
 
+// truncateRunes 按 rune 截断（不追加省略号）。
+//
+// # 实现交给上游（批次三百八十九）
+//
+// rune 截断的**口径单源**是 `oagentkit/textx/textutil.TruncRunes`。本仓原先自写
+// 一份（`r[:n]`）——语义一致，但 **n<0 会 panic**（负下标），而上游按「全部截断」
+// 处理（返回空串 + true，不 panic）。
+//
+// 保留为**薄壳**而非直接删掉：本函数是 runner 包内**共享**的（dispatch_explore 与
+// spawn_events 共用），删掉会把同一语义散成两处直调。
 func truncateRunes(s string, n int) string {
-	r := []rune(s)
-	if len(r) <= n {
-		return s
-	}
-	return string(r[:n])
+	out, _ := textutil.TruncRunes(s, n)
+	return out
 }

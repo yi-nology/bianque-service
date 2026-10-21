@@ -3,14 +3,23 @@
 package experts
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
 	"strings"
+	"syscall"
 	"testing"
+	"testing/fstest"
+
+	"github.com/glebarez/sqlite"
+	mcpgk "github.com/mark3labs/mcp-go/mcp"
+	"gorm.io/gorm"
+	"gorm.io/gorm/logger"
 
 	"git.enjoye.top/enjoydream/bianque/internal/agents"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
+	"github.com/yi-nology/agent-harness/protocol"
 	"github.com/yi-nology/agent-harness/toolfail"
 )
 
@@ -133,3 +142,225 @@ func TestDispatchContextNote(t *testing.T) {
 
 func intPtr(v int) *int    { return &v }
 func boolPtr(v bool) *bool { return &v }
+
+// ── 协议层判定（批次三百九十三）────────────────────────────────────────
+
+// timeoutErr 实现 net.Error 的最小错误。文案里**故意不含** transient 关键词
+// （"dial boom"），便于把「类型压过文案」与「碰巧同结论」区分开。
+type timeoutErr struct{ msg string }
+
+func (e *timeoutErr) Error() string   { return e.msg }
+func (e *timeoutErr) Timeout() bool   { return true }
+func (e *timeoutErr) Temporary() bool { return true }
+
+// notRetryableErr 宿主自报「不可重试」的错误（toolfail.RetryableReporter 形态）。
+type notRetryableErr struct{ err error }
+
+func (e notRetryableErr) Error() string { return e.err.Error() }
+func (e notRetryableErr) Unwrap() error { return e.err }
+func (e notRetryableErr) Retryable() bool {
+	return false
+}
+
+// TestDispatchErrorClassProtocolLayer 协议层类型优先于文案（批次三百九十三）。
+//
+// 钉的是**行为**：MCP 协议层（mcpkit 是 MCP 错误的**产地**）给出的类型，比错误文案
+// 更具体也更稳定——文案会被改写、会被拼进工具输出片段（%.600s），类型不会。
+//
+// 期望值的来源是上游 toolgate/policy 的映射表与本仓两轴映射（见 dispatch.go 注释），
+// 不是从被测实现反推的。
+func TestDispatchErrorClassProtocolLayer(t *testing.T) {
+	// JSON-RPC 哨兵：参数非法 / 方法不存在。
+	// 上游判「不可重试」，但本仓的「重试」是**换专家**——换专家可能构造出正确参数、
+	// 可能改用别的工具 ⇒ 归 other（同域重试一次，不跨域），不是终态。
+	if got := dispatchErrorClass(fmt.Errorf("调用失败: %w", mcpgk.ErrInvalidParams)); got != dispatchOther {
+		t.Fatalf("invalid_params 应为 other，得到 %s", got)
+	}
+	if got := dispatchErrorClass(fmt.Errorf("调用失败: %w", mcpgk.ErrMethodNotFound)); got != dispatchOther {
+		t.Fatalf("method_not_found 应为 other，得到 %s", got)
+	}
+	// 网络层：连接被拒 → 不可达 → transient。**不靠文案里的 refused**——中文文案
+	// 「连接被拒绝」会落 fatal 词表的「拒绝」，只有类型才判得对。
+	if got := dispatchErrorClass(fmt.Errorf("拉取失败: %w", syscall.ECONNREFUSED)); got != dispatchTransient {
+		t.Fatalf("ECONNREFUSED 应为 transient，得到 %s", got)
+	}
+	// 类型压过文案：类型说瞬态、文案说权限 ⇒ 听类型的（文案会被改写，类型不会）。
+	if got := dispatchErrorClass(fmt.Errorf("凭证权限不足: %w", &timeoutErr{msg: "dial boom"})); got != dispatchTransient {
+		t.Fatalf("类型应压过文案，应为 transient，得到 %s", got)
+	}
+}
+
+// TestDispatchErrorClassSelfReportedNotRetryable 宿主自报「不可重试」不得被翻成瞬态。
+//
+// 上游 toolgate/policy.Disposition 的第 2 步就是这个：宿主已否决的失败（自报不可
+// 重试）**不得**回落到协议层映射，否则会把宿主已经否掉的失败重新判成可重试。
+//
+// 判据期望值来自上游那条规则本身（⇒ 不可重试 ⇒ 不落 transient ⇒ 落文本兜底 ⇒
+// 文案无关键词 ⇒ other），不是从实现反推。构造的错误同时具备「自报不可重试」与
+// 「协议层会判 transient」两种特征：若判定面绕过宿主自报，结果会是 transient。
+func TestDispatchErrorClassSelfReportedNotRetryable(t *testing.T) {
+	err := notRetryableErr{err: &timeoutErr{msg: "dial boom"}}
+	if got := dispatchErrorClass(err); got != dispatchOther {
+		t.Fatalf("自报不可重试应为 other（不得被协议层翻成 transient），得到 %s", got)
+	}
+}
+
+// ── 改派行为（批次三百九十三）──────────────────────────────────────────
+
+// fakePublisher 事件出口：只实现关心的两个方法，其余走嵌入接口（未用即 panic）。
+type fakePublisher struct {
+	contract.Publisher
+	stepFinished []string
+}
+
+func (p *fakePublisher) Pub(string, string, *uint64, string, string, map[string]any) {}
+
+func (p *fakePublisher) StepFinished(_, _ string, _ uint64, agent, status string) {
+	p.stepFinished = append(p.stepFinished, agent+":"+status)
+}
+
+// fakeFlow 编排面：只实现 RunAgentStep（记录被调到的专家 slug），其余走嵌入接口。
+type fakeFlow struct {
+	contract.Flow
+	ran []string
+	err error
+}
+
+func (f *fakeFlow) RunAgentStep(_ context.Context, _ *model.Session, _ *uint64, _ int,
+	_, slug, _, _ string, _ int, _ []protocol.Report, _ ...contract.StepOpt) (*model.CaseStep, *protocol.Report, error) {
+	f.ran = append(f.ran, slug)
+	if f.err != nil {
+		return nil, nil, f.err
+	}
+	return nil, &protocol.Report{}, nil
+}
+
+// fakeCore 专家调度簇的宿主面。
+type fakeCore struct {
+	deps *contract.Deps
+	pub  *fakePublisher
+	flow *fakeFlow
+}
+
+func (c *fakeCore) Deps() *contract.Deps          { return c.deps }
+func (c *fakeCore) Logf(string, ...any)           {}
+func (c *fakeCore) LogWarn(string, ...any)        {}
+func (c *fakeCore) Publisher() contract.Publisher { return c.pub }
+func (c *fakeCore) Flow() contract.Flow           { return c.flow }
+
+// dispatchTestRegistry 造一张注册表：os 组两个 llm 专家（同域兄弟）+ net 组一个
+// llm 专家（跨域候选）。llm 专家才进改派候选池（引擎与链顶不经此路径）。
+func dispatchTestRegistry(t *testing.T) *agents.Registry {
+	t.Helper()
+	mf := func(s string) *fstest.MapFile { return &fstest.MapFile{Data: []byte(s)} }
+	fs := fstest.MapFS{
+		"_shared/agents.yaml": mf("api_version: 1\nroute_groups: [os, net]\n"),
+		// 平台执行链必需成员（scheduler 硬编码直派，缺一即校验失败）。
+		"_shared/scheduler.yaml":       mf("slug: workflow/ops-scheduler\nname: 调度\nlayer: primary\nkind: engine\ndispatch_allow: []\n"),
+		"_shared/fault-diagnosis.yaml": mf("slug: workflow/fault-diagnosis\nname: 诊断\nlayer: flow\nkind: engine\npluggable: false\n"),
+		"_shared/heal-plan.yaml":       mf("slug: workflow/heal-plan\nname: 方案\nlayer: flow\nkind: engine\npluggable: false\n"),
+		"_shared/heal-execute.yaml":    mf("slug: workflow/heal-execute\nname: 执行\nlayer: flow\nkind: engine\npluggable: false\n"),
+		"_shared/change-control.yaml":  mf("slug: compliance/change-control\nname: 变更\nlayer: governance\nkind: engine\npluggable: false\n"),
+		"_shared/post-verify.yaml":     mf("slug: compliance/post-verify\nname: 验证\nlayer: governance\nkind: engine\npluggable: false\n"),
+		"_shared/ask-ops.yaml":         mf("slug: platform/ask-ops\nname: 问答\nlayer: support\nkind: engine\npluggable: false\n"),
+		// 路由表校验矩阵要求 P0–P4 每级有覆盖；路由条目不得是 stub。
+		// 这两条是 engine 型（不进改派候选池——候选只收 llm 型专家）。
+		"_shared/security-guard.yaml": mf("slug: specialists/security-guard\nname: 安全\nlayer: expert\nkind: engine\npluggable: false\nroute_priority: P0\nroute_group: os\n"),
+		"_shared/kb.yaml":             mf("slug: specialists/kb\nname: 知识\nlayer: expert\nkind: engine\npluggable: false\nroute_priority: P4\nroute_group: os\n"),
+		"os/pack.yaml":                mf("api_version: 1\nname: os\nversion: 1.0.0\n"),
+		"net/pack.yaml":               mf("api_version: 1\nname: net\nversion: 1.0.0\n"),
+		"os/a/agent.yaml": mf("slug: specialists/os-a\nname: 甲\nlayer: expert\nkind: llm\nmax_iterations: 5\n" +
+			"route_priority: P1\nroute_group: os\nprompt_file: prompt.md\n"),
+		"os/a/prompt.md": mf("# 甲\n"),
+		"os/b/agent.yaml": mf("slug: specialists/os-b\nname: 乙\nlayer: expert\nkind: llm\nmax_iterations: 5\n" +
+			"route_priority: P2\nroute_group: os\nprompt_file: prompt.md\n"),
+		"os/b/prompt.md": mf("# 乙\n"),
+		"net/c/agent.yaml": mf("slug: specialists/net-c\nname: 丙\nlayer: expert\nkind: llm\nmax_iterations: 5\n" +
+			"route_priority: P3\nroute_group: net\nprompt_file: prompt.md\n"),
+		"net/c/prompt.md": mf("# 丙\n"),
+	}
+	out, err := agents.LoadExperts(fs, 5)
+	if err != nil {
+		t.Fatalf("load experts: %v", err)
+	}
+	return out.Reg
+}
+
+// dispatchTestDB 空内存库：本用例的 repo 写点（SetStepError / TransitionStep /
+// 能力画像查询）全部忽略返回值，空库即可（缺表只是写 0 行）。
+func dispatchTestDB(t *testing.T) *gorm.DB {
+	t.Helper()
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{Logger: logger.Discard})
+	if err != nil {
+		t.Fatalf("打开测试库失败: %v", err)
+	}
+	return db
+}
+
+// TestStickyFailoverClassDrivesFailover 改派档位真正驱动改派行为（批次三百九十三）。
+//
+// 钉的是**行为**（不是内部标志）：终态类不跑任何同域兄弟；非终态类仍同域改派；
+// 瞬态类额外允许跨域兜底。
+//
+// 这条承诺自阶段一落地起就写在设计文档（专家调度设计 2026-09-24 §67「权限类错误
+// 不重试，直接终态」）与提交信息（6a2c287b「权限/审批/身份类不换家直接终态」）里，
+// 但实现里同域改派循环**不判类别** ⇒ fatal 与 other 的实际行为完全相同，承诺从未
+// 落地：每次权限类失败都白烧一次同域兄弟的完整 LLM 调用（含工具调用与副作用面）。
+func TestStickyFailoverClassDrivesFailover(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		err  error
+		want []string
+	}{
+		{
+			name: "终态类（凭证权限）不进入任何改派",
+			err:  errors.New("凭证权限不足"),
+			want: nil,
+		},
+		{
+			name: "不确定类仍同域改派一次",
+			err:  errors.New("磁盘空间不足"),
+			want: []string{"specialists/os-b"},
+		},
+		{
+			name: "瞬态类同域耗尽后跨域兜底一次",
+			err:  errors.New("dial tcp: connection refused"),
+			want: []string{"specialists/os-b", "specialists/net-c"},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			reg := dispatchTestRegistry(t)
+			db := dispatchTestDB(t)
+			pub := &fakePublisher{}
+			flow := &fakeFlow{err: errors.New("候选专家也失败")}
+			cross := true
+			core := &fakeCore{
+				deps: &contract.Deps{
+					Reg: reg, Plug: agents.NewPlugboard(reg.Slugs(), nil), DB: db,
+					FailoverCrossDomain: &cross,
+				},
+				pub: pub, flow: flow,
+			}
+			dp := New(core)
+			rep, err := dp.StickyFailover(contract.StepCall{
+				Ctx: context.Background(), Wctx: context.Background(), DB: db,
+				Sess:   &model.Session{SessionID: "s1", CaseID: "c1"},
+				Caller: "user", StepType: "readonly",
+			}, "specialists/os-a", 1, tc.err)
+			if err == nil {
+				t.Fatal("全部候选都失败时应返回原错误")
+			}
+			if rep != nil {
+				t.Fatal("候选都失败时不应返回报告")
+			}
+			if len(flow.ran) != len(tc.want) {
+				t.Fatalf("改派调用序列应=%v，实际=%v", tc.want, flow.ran)
+			}
+			for i, slug := range tc.want {
+				if flow.ran[i] != slug {
+					t.Fatalf("改派调用序列应=%v，实际=%v", tc.want, flow.ran)
+				}
+			}
+		})
+	}
+}

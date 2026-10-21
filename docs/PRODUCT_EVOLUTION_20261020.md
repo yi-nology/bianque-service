@@ -5824,3 +5824,131 @@ team_id 等）导致的必然自实现。
   区分）；
 - 本轮**无生产代码改动**（只订正台账 + 登记 issue）；§8.42.5 的订正**只改说法、
   不改实现**（按「改判据不改实现」的纪律：那是事实订正，不是把实现改成迎合判据）。
+
+### 8.47 本轮（2026-10-21 22:50–23:40）：**改派判定面：分类既更准、也真正生效**（批次三百九十三）
+
+#### 8.47.1 起因：一条落地近两个月从未兑现的承诺
+
+「专家调度设计 2026-09-24」§67（`docs/EXPERT_DISPATCH_DESIGN.md:66-67`）写着：
+
+> 改派策略泛化：同域 N 次（可配，缺省维持 1）+ 瞬态错误（超时/5xx）允许跨域兜底一次
+> + **权限类错误不重试（直接终态）**——对齐主流重试共识。
+
+阶段一的落地提交（`6a2c287b`）自己的 commit message 也写着同款承诺：
+
+> 错误分类对齐主流共识（瞬态=超时/连接类可跨域兜底一次，**权限/审批/身份类不换家
+> 直接终态**）。
+
+⚠️ **但实现里同域改派循环从头到尾没判过类别**（`git show 6a2c287b` 的原始实现即如此）：
+
+```go
+for i := 0; i < sameDomain && i < len(sameCands); i++ {   // ← 不看错误类别
+```
+
+⇒ **fatal 与 other 的实际行为完全相同**（都只同域改派一次、都不跨域）⇒ 三档判定里
+**两档行为一致** ⇒ 「fatal」这一档是**死条文**（与 §8.41「运行时定义的死条文」同族：
+仓库声明 ≠ 生产实际）。
+
+**代价可量化**：每次权限/凭证/审批类失败，都白烧一次同域兄弟的**完整 LLM 调用**
+（含工具调用与副作用面），而换专家对这类失败**结构性无用**——同域兄弟与跨域专家
+共享同一套凭证与权限面。
+
+#### 8.47.2 判定面升级：接上游单源（`toolgate/policy.Disposition`）
+
+三个实证事实叠在一起，才看清这一层的真实形状：
+
+1. **上游有单源，本仓没接**：上游 `toolgate/policy` 提供「协议层失败分类 → 处置层类别」
+   的机械映射（`policy/failclass.go`：`FailureClass` / `Disposition`），§8.45 已记下它的存在，
+   但**全 oagentkit 家族零消费方**（`grep` 全家族仓：连 toolgate 自己都没调它）
+   ⇒ 本仓是**第一个消费方**；
+2. **本仓零生产点发 toolfail 类型**：`toolfail.New` / `ClassifyAs` / 哨兵错误，
+   全仓 `grep` 只命中**单测** ⇒ 批次三百五十三接的那一级「链判定」在**生产里几乎从不命中**
+   ⇒ **生产判定实际全靠文本兜底**（这也解释了为什么文本词表的误判一直没人发现）；
+3. **协议层是生产里唯一拿得到的类型**：`mcpkit/mcp` 是 MCP 错误的**产地**，
+   它给的 JSON-RPC 哨兵分类与网络层分类在错误链上可读。
+
+⇒ 第一级改用上游 `policy.Disposition(err)`（内部顺序：宿主自报类型 → 宿主自报
+「不可重试」⇒ ClassUnknown 且**不得回落协议层** → 否则协议层机械映射），
+**类型优先于文案**：文本只在链与协议层都判不出类型（Unknown）时才兜底
+（此前链级判出 Permanent 也落文本 = 「类型说 A、文案说 B 时听文案」，与「判定面先读链」
+的纪律相反）。
+
+⚠️ **两轴映射必须逐档写明，不能照搬**——上游 `toolfail` 回答的是「**同一次**调用要不要
+原样重发」，本仓回答的是「**换一个专家**再试有没有意义」：
+
+| 上游处置类 | 本仓档 | 换专家有没有意义 |
+|---|---|---|
+| transient / rate_limited / self_reported | transient | 有：基础设施抖动 / 限流在服务端侧，换专家（换 provider）可能通 |
+| permanent | other | 有：「能力不支持这类请求」= 换**能力**（别的专家）可能支持 |
+| authentication | **fatal** | 无：同一套凭证，换专家不刷新凭证 |
+| permission_denied | **fatal** | 无：同一套权限面，需人工放开 |
+| not_found | other | 有：换专家可能指向别的目标 / 用别的工具 |
+| invalid_argument | other | 有：换专家的参数构造不同，可能就对了 |
+| unknown | →文本兜底 | 不可分类 = 保守（不乐观） |
+
+**关键分歧**：上游把 not_found / invalid_argument 判「不可重试」，本仓的「重试」却是
+**换专家**——换专家正是「换构造参数的人 / 换目标对象」⇒ 不终态，只是不跨域。
+
+#### 8.47.3 行为变化逐条列（唯一的收窄只有一条）
+
+| 面 | 改前 | 改后 |
+|---|---|---|
+| **权限/凭证/审批/治理类（fatal）** | 同域改派一次 + 不跨域 | **直接终态，不进任何改派** ← **唯一收窄** |
+| not_found / invalid_argument | fatal 档（但 fatal 与 other 行为等价 ⇒ 实际=同域改派一次） | other 档（**行为不变**） |
+| 永久性失败（permanent） | 落文本兜底 | other（类型优先） |
+| 网络类错误（带 net.Error / ECONNREFUSED 链） | 靠文案里的 "refused"/"timeout" 等词 | **按类型判**（中文「连接被拒绝」不再被 fatal 词表的「拒绝」误吃） |
+| JSON-RPC 哨兵（invalid_params / method_not_found） | 落文本 ⇒ other | other（**不变**，但判定不再靠猜文案） |
+| 其余（生产绝大多数） | 文本兜底 | 文本兜底（**逐字不变**） |
+
+#### 8.47.4 风险排除：为什么 LLM 面零回归
+
+接协议层最大的担心是：**上游把 `net.Error` 一律判成「不可达 ⇒ 可重试」**，若 LLM 供应商的
+HTTP 状态错（如 401 鉴权失败）带着 `*url.Error` 链，权限错就会被翻成瞬态 ⇒ 跨域兜底被
+错误打开。**实测排除**：
+
+- `eino-ext/components/model/openai` 的 `convOrigAPIError`（`types.go:52`）把供应商
+  HTTP 错误转成**新的 `*APIError` 结构体**（Code / Message / HTTPStatusCode），
+  **不保留原始错误链**（无 `%w`、无 `Unwrap`）⇒ 401/429/500 到达判定面时
+  **既不是 net.Error 也不是 JSON-RPC 哨兵** ⇒ 仍落文本兜底 ⇒ **与今天逐字一致**；
+- 只有**真网络错**（连接失败/超时）保留 `*url.Error` 链 ⇒ 判 transient
+  ⇒ 而今天文案里也有 "connection refused"/"timeout" ⇒ **同样判 transient，一致**。
+
+⇒ 本轮对 LLM 面的影响面 = **零**；唯一收窄面是「权限/凭证/审批/治理类不再同域改派」。
+
+#### 8.47.5 判据（行为级 + 变异 3/3 红在预期点）
+
+- **三条行为级**（改派档位真正驱动改派行为，不是内部标志）：终态类不跑任何同域兄弟 /
+  不确定类仍同域改派一次 / 瞬态类同域耗尽后跨域兜底一次。夹具用
+  `agents.LoadExperts` 造注册表（同域两个 llm 专家 + 跨域一个）+ 内存 SQLite +
+  fake Core（**嵌入接口**的标准手法：只实现用到的方法，其余走嵌入接口未用即 panic）；
+- **两条判定级**：协议层类型优先于文案（`syscall.ECONNREFUSED` ⇒ transient，
+  「类型说瞬态、文案说权限」⇒ 听类型）/ 宿主自报「不可重试」不得被协议层翻成 transient
+  （构造的错误**同时**具备两种特征 ⇒ 若判定面绕过宿主自报，结果会是 transient）；
+- **变异 3/3 红在预期点**：摘掉 fatal 终态早退 → 行为级用例红；轴映射把 not_found /
+  invalid_argument 改回 fatal → 协议层用例红；第一级退回 `toolfail.Classify`（去掉协议层）
+  → 协议层用例红；
+- ⚠️ **变异 3 首跑没打中**（去掉 `policy.Disposition` 后 import 失编 ⇒ build failed ⇒
+  看起来「没红」）⇒ 补占位引用重跑才真红 ⇒ **「变异没生效先怀疑变异，再怀疑判据」**
+  （本会话第三次栽在同族问题上）。
+
+#### 8.47.6 顺带记下（本轮**未**修，避免扩面）
+
+- **环节行滞留 running**：`settleAgentStep(from="")` 刻意**不迁移环节行**（历史形态），
+  而无同域候选的失败路径只走它 ⇒ 环节行停在 running（不是 created）⇒ 该注释措辞
+  与实际不符；属**历史形态**、非本轮引入，本轮不扩大范围；
+- **文本兜底里「拒绝」一词有中文歧义**（权限「拒绝」vs 连接「被拒绝」）：本轮靠协议层
+  类型修正了**带类型**的那一类（连接类错误按类型判 transient）；**纯文案**那一类仍在
+  （收窄词表需逐形态推敲，未在本轮动）。
+
+#### 8.47.7 验证
+
+- `go build ./...` EXIT=0；`make architecture-check` 通过；`go vet` 干净；gofmt 干净；
+- 全量 `go test ./...` = **109 包 ok / 1 FAIL**——唯一 FAIL 是
+  `TestRouterAnnotationsMatchRuntimeRoutes`，失败文件 `biz/handler/bianque/router_annotation_test.go`
+  是**并发会话的未跟踪新文件**，测出的是**它自己**的路由注解漂移
+  （`POST /api/v1/experts/enabled` 缺 `@router`、`DELETE /api/v1/knowledge/doc` 注解指向
+  不存在的路由）⇒ 不属本轮触面，不碰；
+- 依赖面唯一变化：`github.com/oagentkit/toolgate` 由 `// indirect` 转**直接依赖**
+  （`go mod tidy` EXIT=0，仍**零 replace**）；`policy` 整包 import 面经查仅
+  `guardx/toolfail` / `mcpkit/mcp` / `guardx/invoke` / `yaml.v3` / eino tool，
+  全部落在 engine 模块**已声明**的 `ext:github.com/oagentkit` 内 ⇒ **policy 一行未改**。

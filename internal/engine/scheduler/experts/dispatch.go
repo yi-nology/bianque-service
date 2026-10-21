@@ -16,6 +16,7 @@ import (
 
 	"git.enjoye.top/enjoydream/bianque/internal/agents"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
+	toolgatepolicy "github.com/oagentkit/toolgate/policy"
 	"github.com/yi-nology/agent-harness/eventbus"
 	"github.com/yi-nology/agent-harness/protocol"
 	"github.com/yi-nology/agent-harness/toolfail"
@@ -95,72 +96,94 @@ var (
 	dispatchFatalStatus     = regexp.MustCompile(`\b(401|403)\b`)
 )
 
-// dispatchErrorClass 改派错误分类（主流重试共识）：transient=瞬态（超时/连接类）可跨域
-// 兜底；fatal=权限/审批/治理类换专家也是白跑，直接终态；other=不确定，仅同域重试。
+// 改派错误分类三档（批次三百九十三）：档名收敛成常量，别再散落字面量。
 //
-// # 判定面：error 链优先，文本兜底（批次三百五十三）
+//	transient 瞬态：可跨域兜底改派（超时/连接类）。
+//	fatal     终态类：换专家也是白跑（权限/凭证/审批/治理类）——直接终态。
+//	other     不确定：仅同域重试，不跨域。
+const (
+	dispatchTransient = "transient"
+	dispatchFatal     = "fatal"
+	dispatchOther     = "other"
+)
+
+// dispatchErrorClass 改派错误分类：transient=瞬态（超时/连接类）可跨域兜底；
+// fatal=权限/凭证/审批/治理类，换专家也是白跑（直接终态）；other=不确定，仅同域重试。
 //
-// 本函数此前**只认文本**（吃 errMsg 字符串），而它的输入是 runner 层用 %w 逐层包裹
-// 过来的错误链——链是完整的，判定却把它拍平了。这正是「生产者没给类型」病根的
-// 消费侧症状：明明有一条链可读，却退回文本匹配，精度受限于上游文案
-// （AGENTS.md「错误文本判定：第二个病根是生产者没给类型」）。
+// # 判定面：上游单源合成（toolfail 链 → MCP 协议层）+ 文本兜底
 //
-// 现在改为两级判定，**顺序不可调换**：
+// 第一级改用上游 toolgate/policy.Disposition：它是「宿主自报类型 → MCP 协议层事实」
+// 两级合成的**唯一**实现（toolfail 链 + mcpkit/mcp 的 JSON-RPC 哨兵与网络层分类）。
+// 本仓此前自己拼映射，且**只有链级、没有协议层**——而本仓**零生产点**发 toolfail
+// 类型（无 toolfail.New / ClassifyAs / 哨兵），故链级在生产里几乎从不命中：
+// 生产判定实际全靠文本兜底。协议层（mcpkit）是 MCP 错误的**产地**，它给的那份类型
+// 才是生产里唯一拿得到的类型。
 //
-//  1. **error 链**（新）：先问 toolfail.Classify(err)。该包**零文本匹配**——只走
-//     errors.As（链上已有的 *Failure / 错误自报 Retryable）与 errors.Is（哨兵集），
-//     判不出才归 ClassUnknown。宿主侧的生产者一旦发出类型，判定立刻从「猜文案」
-//     变成「读类型」；没发类型时逐级回落，行为与此前逐字一致。
-//  2. **文本兜底**（旧逻辑原样保留）：链上判不出类型时的既有路径，一个字没改。
+// # 两轴映射：上游的「原样重试」≠ 本仓的「换专家」
 //
-// # 为什么不能只留链判定
+// 上游 toolfail 回答的是「**同一次**调用要不要原样重发」，本仓回答的是「**换一个
+// 专家**再试有没有意义」——不是同一根轴，故逐档映射而非照搬：
 //
-// 现阶段本仓的传输层错误**大多还没有类型**（生产者多在 mcpkit 等外仓，且
-// errorAsObservation 把业务失败降级成文本观察——业务失败面刻意不落 toolfail，
-// 见 AGENTS.md 推论 3）。只留链判定会让绝大多数真实瞬态落到 ClassUnknown，
-// 跨域兜底整体失效。故文本兜底**必须留**，直到生产者侧普遍给型。
+//	上游处置类          本仓档      换专家有没有意义
+//	transient         transient   有：基础设施抖动，换专家/换 server 可能通
+//	rate_limited      transient   有：限流在服务端侧，换专家（换 provider）可能绕开
+//	self_reported     transient   有：生产者自报可重试
+//	permanent         other       有：「能力不支持这类请求」= 换**能力**（专家）可能支持
+//	authentication    fatal       无：同一套凭证，换专家不刷新凭证
+//	permission_denied fatal       无：同一套权限面，需人工放开
+//	not_found         other       有：换专家可能指向别的目标/用别的工具
+//	invalid_argument  other       有：换专家的参数构造不同，可能就对了
+//	unknown           →文本兜底   不可分类 = 保守（不乐观）
 //
-// # 为什么链判定放在文本之前
+// 关键分歧：上游把 not_found / invalid_argument 判「不可重试」，本仓的「重试」却是
+// **换专家**——换专家正是「换构造参数的人 / 换目标对象」⇒ 不终态，只是不跨域。
+// 反过来 authentication / permission_denied 判终态：同域兄弟与跨域专家共享同一套
+// 凭证与权限面，换谁都是白跑（专家调度设计 2026-09-24 §67「权限类错误不重试，
+// 直接终态」）。
 //
-// 链判定是「生产者已经知道答案」的那一份，比文本更具体也更稳定：文本会被改写、
-// 会被拼进工具输出片段（%.600s）、会被「已同域改派 X 仍失败」这类噪声污染，
-// 链不会。生产者给型时优先用它，是把「已知答案」用上；生产者没给型时文本兜底
-// 保持现状。两级并存不产生新的判定面，故不构成行为面变更。
+// # 类型优先：已知类型不再落文本
+//
+// 文本只在链与协议层都判不出类型（Unknown）时才兜底。此前链级判出 Permanent 也落
+// 文本，等于「类型说了 A、文案说 B 时听文案」——与「判定面先读链」的纪律相反。
 func dispatchErrorClass(err error) string {
 	if err == nil {
-		return "other"
+		return dispatchOther
 	}
-	// 第一级：error 链。toolfail.Classify 全程走 errors.As/errors.Is，不碰文本。
-	switch toolfail.Classify(err) {
+	// 第一级：上游单源（toolfail 链 → MCP 协议层），全程零文本匹配。
+	switch toolgatepolicy.Disposition(err) {
 	case toolfail.ClassTransient, toolfail.ClassRateLimited, toolfail.ClassSelfReported:
-		return "transient"
-	case toolfail.ClassAuthentication, toolfail.ClassNotFound,
-		toolfail.ClassPermissionDenied, toolfail.ClassInvalidArgument:
-		return "fatal"
+		return dispatchTransient
+	case toolfail.ClassAuthentication, toolfail.ClassPermissionDenied:
+		return dispatchFatal
+	case toolfail.ClassPermanent, toolfail.ClassNotFound, toolfail.ClassInvalidArgument:
+		// 「换专家有没有意义」这一问在这三档上都是**有**：
+		// permanent=「能力不支持这类请求」⇒ 换**能力**（别的专家）可能支持；
+		// not_found / invalid_argument=目标或参数本就不该由这个专家来定 ⇒ 换专家可能
+		// 构造出正确的目标与参数。⇒ 归 other（同域重试一次，不跨域）。
+		return dispatchOther
 	}
-	// ClassPermanent 与 ClassUnknown 都落不到上面两档：永久性失败换专家也是白跑，
-	// 但它与「不确定」不同——前者同域重试同样无益，跨域兜底更无益，归 other 即可
-	//（other 的语义就是「不确定，仅同域重试」，不跨域）。
+	// ClassUnknown：链与协议层都判不出类型——生产里的绝大多数（本仓零 toolfail 生产点，
+	// 协议层只覆盖 JSON-RPC 哨兵与网络层）⇒ 落文本兜底。
 	//
 	// 第二级：文本兜底（与批次三百四十六前的实现逐字一致）。
 	l := strings.ToLower(err.Error())
 	for _, m := range []string{"timeout", "deadline", "context canceled", "connection", "connect", "refused", "unavailable", "temporarily"} {
 		if strings.Contains(l, m) {
-			return "transient"
+			return dispatchTransient
 		}
 	}
 	if dispatchTransientStatus.MatchString(l) {
-		return "transient"
+		return dispatchTransient
 	}
 	for _, m := range []string{"权限", "未授权", "unauthorized", "forbidden", "审批", "黑名单", "拒绝", "checksum", "身份校验"} {
 		if strings.Contains(l, m) {
-			return "fatal"
+			return dispatchFatal
 		}
 	}
 	if dispatchFatalStatus.MatchString(l) {
-		return "fatal"
+		return dispatchFatal
 	}
-	return "other"
+	return dispatchOther
 }
 
 // expertCapability 专家能力画像（阶段三）：bq_case_step 聚合的成功率，调度排序用。
@@ -287,7 +310,8 @@ func (dp *Dispatcher) FailoverCandidates(from string, tried map[string]bool, sam
 // 数据化——条目 dispatch > 表级 dispatch_defaults > conf 旋钮 > 代码缺省（同域一次/
 // 不跨域，=存量 a 方案行为）。候选按能力画像（成功率降序，无画像退化表序）排序；错误
 // 分类对齐主流共识：瞬态（超时/连接类）同域耗尽后允许跨域兜底一次，权限/审批类换专家
-// 也是白跑（不跨域）。每个候选自立环节显形；引擎（kind=engine）与链顶不经此路径。
+// 也是白跑——**直接终态，不进任何改派**（批次三百九十三落地；此前只挡了跨域，同域
+// 仍白跑一次）。每个候选自立环节显形；引擎（kind=engine）与链顶不经此路径。
 // 返回 (rep, err)：rep 非 nil=改派成功；rep nil=未改派或全部仍失败，err 为累计错误
 // （无路径=原样返回），调用方据此走降级占位。
 func (dp *Dispatcher) StickyFailover(c contract.StepCall, slug string, stepID uint64, runErr error) (*protocol.Report, error) {
@@ -305,10 +329,21 @@ func (dp *Dispatcher) StickyFailover(c contract.StepCall, slug string, stepID ui
 	// 额外 LLM 调用与配额）。判定面只应看**失败本身**，不该看编排过程。
 	// 改派说明只进事件与最终错误消息（给人看），不进判定面。
 	classErr := runErr
-	if len(sameCands) > 0 || (crossDomain && dispatchErrorClass(classErr) == "transient") {
+	class := dispatchErrorClass(classErr)
+	if len(sameCands) > 0 || (crossDomain && class == dispatchTransient) {
 		_, _ = repo.SetStepError(c.Wctx, c.DB, stepID, runErr.Error())
 		_, _ = repo.TransitionStep(c.Wctx, c.DB, stepID, contract.StepRunning, contract.StepFailed)
 		dp.c.Publisher().StepFinished(sid, cid, stepID, slug, contract.StepFailed)
+	}
+	// 终态类（权限/凭证/审批/治理）：换专家也是白跑——同域兄弟与跨域专家共享同一套
+	// 凭证与权限面，换谁都是白跑（专家调度设计 2026-09-24 §67「权限类错误不重试，
+	// 直接终态」；6a2c287b 提交信息同款承诺「权限/审批/身份类不换家直接终态」）。
+	//
+	// 此前同域改派循环**不判类别**：fatal 与 other 的实际行为完全相同（都只同域改派、
+	// 都不跨域），那句「直接终态」自落地起从未落地——每次权限类失败都白烧一次同域
+	// 兄弟的完整 LLM 调用（含工具调用与副作用面）。
+	if class == dispatchFatal {
+		return nil, runErr
 	}
 	for i := 0; i < sameDomain && i < len(sameCands); i++ {
 		sib := sameCands[i]
@@ -321,7 +356,7 @@ func (dp *Dispatcher) StickyFailover(c contract.StepCall, slug string, stepID ui
 		}
 		runErr = fmt.Errorf("%w（已同域改派 %s 仍失败）", runErr, sib)
 	}
-	if crossDomain && dispatchErrorClass(classErr) == "transient" {
+	if crossDomain && class == dispatchTransient {
 		if cands := dp.FailoverCandidates(slug, tried, false); len(cands) > 0 {
 			sib := cands[0]
 			dp.c.Publisher().Pub(sid, cid, nil, eventbus.EventReportViolation, "warn",

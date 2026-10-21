@@ -27,6 +27,7 @@ require (
 	github.com/oagentkit/rag v0.8.5
 	github.com/oagentkit/skillkit v0.8.4
 	github.com/oagentkit/textx v0.6.2
+	github.com/oagentkit/toolgate v0.12.4
 	github.com/oagentkit/tools v0.10.3
 	github.com/oekit/bootstrap v0.6.4
 	github.com/oekit/bootstrap/nacos v0.3.5
@@ -184,7 +185,6 @@ require (
 	github.com/ncruces/go-strftime v0.1.9 // indirect
 	github.com/nikolalohinski/gonja v1.5.3 // indirect
 	github.com/oagentkit/runtime v0.7.2 // indirect
-	github.com/oagentkit/toolgate v0.12.4 // indirect
 	github.com/oekit/core v0.11.0 // indirect
 	github.com/oekit/nns v0.4.4 // indirect
 	github.com/oekit/registry v0.5.0 // indirect

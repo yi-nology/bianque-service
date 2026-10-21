@@ -19,6 +19,7 @@ import (
 	"fmt"
 	"sort"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/oekit/pkg/encoding"
@@ -66,6 +67,12 @@ var migrations = []Migration{
 		Name:    "install_tenant_rls_policies",
 		Up:      installTenantRLSPolicies,
 		Down:    nil, // 策略可幂等重建（install），不提供回滚（回滚=停用 RLS，走 bianque rls disable）
+	},
+	{
+		Version: 5,
+		Name:    "add_team_to_memory_subject_page",
+		Up:      addTeamToMemorySubjectPage,
+		Down:    nil, // 主键收窄后多队页并存，回滚会丢队页（还原走备份）
 	},
 }
 
@@ -419,4 +426,130 @@ func resignMemoryAtoms(ctx context.Context, db *gorm.DB) error {
 func installTenantRLSPolicies(ctx context.Context, db *gorm.DB) error {
 	_, err := InstallTenantPolicies(ctx, db)
 	return err
+}
+
+// addTeamToMemorySubjectPage 迁移 0005：画像表主键加 team_id（按队分页）。
+//
+// # 为什么必须改主键（而不是只加一列）
+//
+// 画像要「同一锚点每个队各一页」⇒ 键里必须有队 ✓。
+// 而**只加一列不改主键**的话，SQLite 上主键仍是 (subject_kind, subject) ✓
+// ⇒ 第二个队插同一锚点会撞 UNIQUE 约束 ✓ ⇒ 那一队的画像**根本存不下** ✓。
+//
+// ⚠️ 这不是推测，是实测（见 pk_spike 的同款实验）：
+// AutoMigrate 只**加列**、**不动主键** ⇒ DDL 里 PRIMARY KEY 仍是两列 ✓
+// ⇒ 插第二行报 `UNIQUE constraint failed: bq_memory_subject_page.subject_kind,
+// bq_memory_subject_page.subject` ✓ ⇒ 跨队串页 ✓。
+//
+// ⇒ 所以这是「AutoMigrate 表达不了的 DDL」✓ ⇒ 归编号迁移 ✓（框架职责 ✓）。
+//
+// # 存量行怎么归队
+//
+// 归**全局页**（team_id=” ）✓：迁移前的画像是「全量事实的摘要」✓
+// —— 它的内容**跨队** ✓，所以它不是一个干净的队页 ✓，
+// 把它当全局页是最诚实的落法 ✓（读者仍能看到 ✓，不丢内容 ✓）。
+// 真正的队页由**后续重生成**产出 ✓（事实卡变更会建占位行 ✓）。
+//
+// # 幂等
+//
+// 主键里已有 team_id ⇒ 直接跳过 ✓（重跑无副作用 ✓）。
+func addTeamToMemorySubjectPage(ctx context.Context, db *gorm.DB) error {
+	exists, err := tableExists(ctx, db, "bq_memory_subject_page")
+	if err != nil {
+		return err
+	}
+	if !exists {
+		return nil
+	}
+	switch db.Name() {
+	case "sqlite":
+		return rebuildSubjectPageTableSQLite(ctx, db)
+	case "postgres":
+		return addTeamColumnPostgres(ctx, db)
+	default:
+		return nil // 未知方言不越位
+	}
+}
+
+// subjectPagePKHasTeam 主键里是否已经含 team_id（幂等判据）。
+func subjectPagePKHasTeam(ctx context.Context, db *gorm.DB) (bool, error) {
+	switch db.Name() {
+	case "sqlite":
+		var cols string
+		if err := db.WithContext(ctx).Raw(
+			`SELECT group_concat(name, ',') FROM pragma_table_info('bq_memory_subject_page') WHERE pk > 0`).
+			Scan(&cols).Error; err != nil {
+			return false, err
+		}
+		return strings.Contains(cols, "team_id"), nil
+	case "postgres":
+		var cols string
+		if err := db.WithContext(ctx).Raw(
+			`SELECT string_agg(a.attname, ',') FROM pg_index i
+			 JOIN pg_attribute a ON a.attrelid = i.indrelid AND a.attnum = ANY(i.indkey)
+			 WHERE i.indrelid = 'bq_memory_subject_page'::regclass AND i.indisprimary`).
+			Scan(&cols).Error; err != nil {
+			return false, err
+		}
+		return strings.Contains(cols, "team_id"), nil
+	default:
+		return false, nil
+	}
+}
+
+// rebuildSubjectPageTableSQLite：SQLite 改复合主键只能重建表。
+//
+// ⚠️ 顺序有讲究 ✓：先把老表**改名让位** ✓，再用 GORM 按新模型建**同名表**
+// ⇒ 索引名与模型一致 ✓（若先建临时表再改名，索引会带着临时表名 ⇒
+// 后续 AutoMigrate 会再建一个同名索引 ⇒ 两个索引 ✓ 冗余 ✓）。
+//
+// ⚠️ 整段在一个事务里 ✓（repo.Migrate 的单笔迁移事务 ✓）⇒ 半途失败整体回滚 ✓
+// ⇒ 不会留下「表重建了一半」的悬空态 ✓。
+func rebuildSubjectPageTableSQLite(ctx context.Context, db *gorm.DB) error {
+	has, err := subjectPagePKHasTeam(ctx, db)
+	if err != nil {
+		return err
+	}
+	if has {
+		return nil // 已是新主键（幂等）
+	}
+	const old = "bq_memory_subject_page_prev"
+	_ = db.WithContext(ctx).Exec(`DROP TABLE IF EXISTS ` + old).Error
+	if err := db.WithContext(ctx).Exec(
+		`ALTER TABLE bq_memory_subject_page RENAME TO ` + old).Error; err != nil {
+		return err
+	}
+	if err := db.Migrator().CreateTable(&model.MemorySubjectPage{}); err != nil {
+		return err
+	}
+	// 搬数据：存量行归全局页（team_id='' ）✓。
+	if err := db.WithContext(ctx).Exec(
+		`INSERT INTO bq_memory_subject_page
+		 (subject_kind, subject, team_id, content, user_notes, mock, dirty, generated_at, updated_at)
+		 SELECT subject_kind, subject, '', content, user_notes, mock, dirty, generated_at, updated_at
+		 FROM ` + old).Error; err != nil {
+		return err
+	}
+	return db.WithContext(ctx).Exec(`DROP TABLE ` + old).Error
+}
+
+// addTeamColumnPostgres：PG 改主键不用重建表（换约束即可）。
+func addTeamColumnPostgres(ctx context.Context, db *gorm.DB) error {
+	has, err := subjectPagePKHasTeam(ctx, db)
+	if err != nil {
+		return err
+	}
+	if has {
+		return nil
+	}
+	if err := db.WithContext(ctx).Exec(
+		`ALTER TABLE bq_memory_subject_page ADD COLUMN IF NOT EXISTS team_id text NOT NULL DEFAULT ''`).Error; err != nil {
+		return err
+	}
+	if err := db.WithContext(ctx).Exec(
+		`ALTER TABLE bq_memory_subject_page DROP CONSTRAINT IF EXISTS bq_memory_subject_page_pkey`).Error; err != nil {
+		return err
+	}
+	return db.WithContext(ctx).Exec(
+		`ALTER TABLE bq_memory_subject_page ADD PRIMARY KEY (subject_kind, subject, team_id)`).Error
 }

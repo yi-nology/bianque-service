@@ -132,6 +132,7 @@ type Policy struct {
 //
 //	bq_session         creator=我 OR team_id IN 我队 + 活跃分享豁免 → Session
 //	bq_memory_atom     team_id IN ('', **会话的** team)            → SessionTeam
+//	bq_memory_subject_page 同上（画像按队分页，注入面与事实卡**同一口径**）
 //	bq_chain_template  TeamRowVisible：空恒可见 / 挂团限成员       → MemberOrGlobal
 //	bq_eval_set        同上                                        → MemberOrGlobal
 //	bq_alert_route     同上                                        → MemberOrGlobal
@@ -143,6 +144,10 @@ type Policy struct {
 var registry = []Policy{
 	{Table: "bq_session", Shape: ShapeSession},
 	{Table: "bq_memory_atom", Shape: ShapeSessionTeam},
+	// 画像页（批次三百八十九按队分页）：**与事实卡同一口径** ✓ ——
+	// 注入面同时取这两张表 ✓ ⇒ 两面口径必须一致 ✓，
+	// 否则画像会把事实卡那面挡住的队事实带进来 ✓（跨队泄漏 ✓）。
+	{Table: "bq_memory_subject_page", Shape: ShapeSessionTeam},
 	{Table: "bq_chain_template", Shape: ShapeMemberOrGlobal},
 	{Table: "bq_eval_set", Shape: ShapeMemberOrGlobal},
 	{Table: "bq_alert_route", Shape: ShapeMemberOrGlobal},

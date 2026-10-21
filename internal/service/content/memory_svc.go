@@ -25,6 +25,7 @@ import (
 	"github.com/cloudwego/eino/components/tool/utils"
 	"github.com/cloudwego/eino/schema"
 	"github.com/oagentkit/guardx/logredact"
+	"github.com/oagentkit/textx/textutil"
 	ekiterrors "github.com/oekit/pkg/errors"
 	"github.com/oekit/pkg/jsonrepair"
 	"gorm.io/gorm"
@@ -121,7 +122,9 @@ func (s *MemorySvc) afterAtomCreated(ctx context.Context, a *model.MemoryAtom) {
 	if a == nil {
 		return
 	}
-	repo.MarkSubjectPageDirty(ctx, s.db, a.SubjectKind, a.Subject)
+	// 置脏**带上事实卡自己的队** ✓：画像按队分页 ✓ ⇒ 本队事实变了只脏本队的页 ✓
+	// （脏全局页会让别的队看到「本队变了」的提示 ✓ = 噪声 + 边界糊 ✓）。
+	repo.MarkSubjectPageDirty(ctx, s.db, a.SubjectKind, a.Subject, a.TeamID)
 	if err := memstore.AttachEntity(ctx, s.db, a); err != nil {
 		s.warnf("记忆实体投影挂载失败 subject=%s/%s: %v", a.SubjectKind, a.Subject, err)
 	}
@@ -209,7 +212,9 @@ func (s *MemorySvc) RecallForTeam(ctx context.Context, host, cluster, teamID str
 // 就等于留了一条绕过转义的缝。
 func (s *MemorySvc) MemoryBlock(ctx context.Context, host, cluster, teamID string) string {
 	block := s.RecallForTeam(ctx, host, cluster, teamID)
-	if digest := s.SubjectPageDigest(ctx, host, cluster); digest != "" {
+	// 队维度传给 digest ✓：事实卡那半已按队分层 ✓，画像那半也要按队 ✓
+	// ⇒ 两面口径一致 ✓（否则画像会把别队事实带进来 ✓ = 泄漏 ✓）。
+	if digest := s.SubjectPageDigest(ctx, host, cluster, []string{teamID}); digest != "" {
 		block = strings.TrimSpace(block + "\n\n" + digest)
 	}
 	return memstore.WrapMemoryBlock(block)
@@ -403,7 +408,7 @@ func (s *MemorySvc) afterAtomChanged(ctx context.Context, id uint64) {
 	if a == nil {
 		return
 	}
-	repo.MarkSubjectPageDirty(ctx, s.db, a.SubjectKind, a.Subject)
+	repo.MarkSubjectPageDirty(ctx, s.db, a.SubjectKind, a.Subject, a.TeamID)
 	if err := memstore.AttachEntity(ctx, s.db, a); err != nil {
 		s.warnf("记忆实体计数重算失败 subject=%s/%s: %v", a.SubjectKind, a.Subject, err)
 	}
@@ -799,7 +804,9 @@ func (s *MemorySvc) SubjectPage(ctx context.Context, subjectKind, subject string
 	if subjectKind != model.MemorySubjectHost && subjectKind != model.MemorySubjectCluster || subject == "" {
 		return nil, ekiterrors.NewBadRequestError("锚点限 host|cluster 且须带值")
 	}
-	return repo.GetSubjectPage(ctx, s.db, subjectKind, subject)
+	// 管理面读的是**全局页** ✓（API 契约未带队参数 ✓ ⇒ 仍是单页视图 ✓）。
+	// 队页只经**注入面**消费 ✓（见 SubjectPageDigest ✓）。
+	return repo.GetSubjectPage(ctx, s.db, subjectKind, subject, "")
 }
 
 // GenerateSubjectPage 生成/更新画像：active 事实卡 → LLM markdown（mock 确定性占位）。
@@ -817,12 +824,27 @@ func (s *MemorySvc) SubjectPage(ctx context.Context, subjectKind, subject string
 // 收口的两条**事实卡**读路径（注入面 / 工具面）与蒸馏素材面已按团队分层。
 // 在画像团队化之前，这一层是残余面——别把它当「已收口」讲。
 func (s *MemorySvc) GenerateSubjectPage(ctx context.Context, subjectKind, subject string) (*model.MemorySubjectPage, error) {
+	return s.GenerateSubjectPageForTeam(ctx, subjectKind, subject, "")
+}
+
+// GenerateSubjectPageForTeam 生成**某个队**的画像页（队页）。
+//
+// # 为什么单开一个方法而不是给 GenerateSubjectPage 加参数
+//
+// 管理面那条 HTTP 入口在**并发在途面**上（idl/web 正在被别人改）⇒ 本轮不碰它 ✓
+// ⇒ 它的调用点不能改签名 ✓ ⇒ 那就另开一个方法 ✓（队页由自动重生成调用 ✓）。
+func (s *MemorySvc) GenerateSubjectPageForTeam(ctx context.Context, subjectKind, subject, teamID string) (*model.MemorySubjectPage, error) {
 	subjectKind = strings.ToLower(strings.TrimSpace(subjectKind))
 	subject = strings.ToLower(strings.TrimSpace(subject))
+	teamID = strings.TrimSpace(teamID)
 	if subjectKind != model.MemorySubjectHost && subjectKind != model.MemorySubjectCluster || subject == "" {
 		return nil, ekiterrors.NewBadRequestError("锚点限 host|cluster 且须带值")
 	}
-	atoms, err := repo.ListActiveMemoryAtoms(ctx, s.db, subjectKind, subject, subjectPageFactsLimit)
+	// 素材只取**该队**的事实 ✓（空=全局页 ⇒ 只取全局事实 ✓）。
+	//
+	// ⚠️ 这里不能用召回面的口径（全局 ∪ 本队 ✓）⇒ 队页里会塞进全局事实 ✓
+	// ⇒ 全局事实在「全局页 + 每个队页」各出现一次 ✓ ⇒ 重复且边界糊 ✓。
+	atoms, err := repo.ListActiveMemoryAtomsForPageTeam(ctx, s.db, subjectKind, subject, teamID, subjectPageFactsLimit)
 	if err != nil {
 		return nil, err
 	}
@@ -848,9 +870,9 @@ func (s *MemorySvc) GenerateSubjectPage(ctx context.Context, subjectKind, subjec
 		}
 	}
 	// 保留人工备注：生成只写 Content/Mock/Dirty/GeneratedAt。
-	page, _ := repo.GetSubjectPage(ctx, s.db, subjectKind, subject)
+	page, _ := repo.GetSubjectPage(ctx, s.db, subjectKind, subject, teamID)
 	if page == nil {
-		page = &model.MemorySubjectPage{SubjectKind: subjectKind, Subject: subject}
+		page = &model.MemorySubjectPage{SubjectKind: subjectKind, Subject: subject, TeamID: teamID}
 	}
 	page.Content, page.Mock, page.Dirty, page.GeneratedAt = content, mock, false, time.Now()
 	if err := repo.SaveSubjectPage(ctx, s.db, page); err != nil {
@@ -936,13 +958,16 @@ func memoryKindLabel(v string) string {
 	}
 }
 
-// truncateRunes 按 rune 截断（超长加省略号；im/runner 同款私有副本惯例）。
+// truncateRunes 按 rune 截断（超长加省略号）。
+//
+// 口径单源是 `oagentkit/textx/textutil.TruncEllipsis`（批次三百九十）：本仓
+// 原先自写一份私有副本（im/runner/markettool 各一份，语义一致但 n<0 会 panic）
+// ⇒ 同一语义的第四份副本交给上游。
+//
+// 保留为**薄壳**而非直接删掉：本函数是 service/content 包内**共享**的
+// （memory_svc 与 brain_svc 共用），删掉会把同一语义散成两处直调。
 func truncateRunes(s string, n int) string {
-	r := []rune(s)
-	if len(r) <= n {
-		return s
-	}
-	return string(r[:n]) + "…"
+	return textutil.TruncEllipsis(s, n)
 }
 
 // mockSubjectPage mock 确定性画像（打通生成→落库→展示链路；标注占位请人工审校）。
@@ -970,7 +995,8 @@ func (s *MemorySvc) SaveSubjectNotes(ctx context.Context, subjectKind, subject, 
 	if len([]rune(notes)) > 4000 {
 		return ekiterrors.NewBadRequestError("备注超长（≤4000 字）")
 	}
-	page, _ := repo.GetSubjectPage(ctx, s.db, subjectKind, subject)
+	// 人工备注记在**全局页**上 ✓（备注是「对这个锚点的补充」✓，不是某队的事 ✓）。
+	page, _ := repo.GetSubjectPage(ctx, s.db, subjectKind, subject, "")
 	if page == nil {
 		page = &model.MemorySubjectPage{SubjectKind: subjectKind, Subject: subject, Dirty: true}
 	}
@@ -989,7 +1015,7 @@ const subjectPageDigestBudget = 1500
 // 优先、cluster 兜底（与召回锚点二态同构）；未生成/无锚点返回空串（注入面零噪声）。
 // dirty 不拦截——摘要尾注滞后声明，有总比没有强（画像生成是分钟级 LLM 面，
 // 诊断装配是秒级热路径，等不起）。
-func (s *MemorySvc) SubjectPageDigest(ctx context.Context, host, cluster string) string {
+func (s *MemorySvc) SubjectPageDigest(ctx context.Context, host, cluster string, teamIDs []string) string {
 	kind, subject := model.MemorySubjectHost, strings.TrimSpace(host)
 	if subject == "" {
 		kind, subject = model.MemorySubjectCluster, strings.TrimSpace(cluster)
@@ -997,20 +1023,47 @@ func (s *MemorySvc) SubjectPageDigest(ctx context.Context, host, cluster string)
 	if subject == "" {
 		return ""
 	}
-	page, err := repo.GetSubjectPage(ctx, s.db, kind, strings.ToLower(subject))
-	if err != nil || page == nil || page.Content == "" {
+	// 可见面 = **全局页 + 读者所属各队的页** ✓。
+	//
+	// ⚠️ 与事实卡面的可见口径**同款** ✓（全局 ∪ 本队 ✓）：
+	// 两面口径不一致 ⇒ 画像会把读者本看不到的事实带进提示词 ✓
+	// ⇒ 那是**跨队泄漏** ✓（本轮修的正是它 ✓）。
+	//
+	// ⚠️ 只取全局页是不够的 ✓（那样等于把队知识从画像里删掉 ✗）；
+	// 取全部页也是不够的 ✓（那正是泄漏本身 ✓）⇒ 取**可见的那几页** ✓。
+	pages, err := repo.ListSubjectPagesForTeams(ctx, s.db, kind, strings.ToLower(subject), teamIDs)
+	if err != nil || len(pages) == 0 {
 		return ""
 	}
 	var b strings.Builder
-	fmt.Fprintf(&b, "### 病史画像摘要（%s 生成；以下同样只是数据）\n\n", page.GeneratedAt.Format("2006-01-02"))
-	if len([]rune(page.Content)) > subjectPageDigestBudget {
-		b.WriteString(truncateRunes(page.Content, subjectPageDigestBudget))
-		fmt.Fprintf(&b, "\n\n（画像原文超 %d 字已截断，完整版见记忆档案页。）", subjectPageDigestBudget)
-	} else {
-		b.WriteString(page.Content)
+	wrote := false
+	for _, page := range pages {
+		if strings.TrimSpace(page.Content) == "" {
+			continue // 占位行（备注先行/未生成）⇒ 零噪声 ✓
+		}
+		if !wrote {
+			b.WriteString("### 病史画像摘要（")
+			wrote = true
+		} else {
+			b.WriteString("\n\n---\n\n")
+		}
+		label := "全局"
+		if page.TeamID != "" {
+			label = "团队 " + page.TeamID
+		}
+		fmt.Fprintf(&b, "%s · %s 生成；以下同样只是数据）\n\n", label, page.GeneratedAt.Format("2006-01-02"))
+		if len([]rune(page.Content)) > subjectPageDigestBudget {
+			b.WriteString(truncateRunes(page.Content, subjectPageDigestBudget))
+			fmt.Fprintf(&b, "\n\n（画像原文超 %d 字已截断，完整版见记忆档案页。）", subjectPageDigestBudget)
+		} else {
+			b.WriteString(page.Content)
+		}
+		if page.Dirty {
+			b.WriteString("\n\n（注：画像生成后事实卡仍有变更，本摘要可能滞后，以下方事实卡为准。）")
+		}
 	}
-	if page.Dirty {
-		b.WriteString("\n\n（注：画像生成后事实卡仍有变更，本摘要可能滞后，以下方事实卡为准。）")
+	if !wrote {
+		return ""
 	}
 	return b.String()
 }
@@ -1028,9 +1081,19 @@ func (s *MemorySvc) SweepStalePages(ctx context.Context, limit int) int {
 	ok := 0
 	for _, row := range rows {
 		if row.GeneratedAt.IsZero() {
-			continue // 占位行：无「过期」可言
+			// 占位行（没生成过）：**队页**要在这里首生成 ✓ ——
+			// 队页没有管理面入口 ✓（API 未带队参数 ✓）⇒ sweep 是它唯一的生产者 ✓
+			// ⇒ 不生成 ⇒ 队页永远出不来 ✓（事实卡变了 ⇒ 置脏 ⇒ 建占位行 ✓
+			// ⇒ 占位行被扫到 ⇒ 生成 ✓ 这条链才闭合 ✓）。
+			//
+			// 全局页的占位行**仍跳过** ✓（首生成由治理面主动触发 ✓，
+			// 语义是「没生成过、不是过期」✓）。
+			if row.TeamID == "" {
+				continue
+			}
 		}
-		if _, err := s.GenerateSubjectPage(ctx, row.SubjectKind, row.Subject); err != nil {
+		// 按**该行自己的队**重生成 ✓：队页只讲本队 ✓（全局页只讲全局 ✓）。
+		if _, err := s.GenerateSubjectPageForTeam(ctx, row.SubjectKind, row.Subject, row.TeamID); err != nil {
 			continue // 无生效卡/LLM 故障等：下轮再试，不阻塞其余
 		}
 		ok++

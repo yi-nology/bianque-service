@@ -107,14 +107,25 @@ func (MemoryAlias) TableName() string { return "bq_memory_alias" }
 // markdown 摘要，LLM 从 active 事实卡生成（mock 确定性占位）。UserNotes 独列
 // 存储、生成路径永不触碰——比 Octop「重生成须保留用户区」更硬的隔离；事实卡
 // 变更置 Dirty（管理面按需重生成，旧画像保留至新画像成功落库）。
-
+//
+// # TeamID：画像按队分页（批次三百八十九）
+//
+// TeamID 进**复合主键** ⇒ 同一个锚点每个队各有一页 ✓。
+//
+// 为什么必须有它：画像是**事实的摘要** ✓，而事实已按队隔离 ✓
+// ⇒ 摘要若不分视角，就把别队的事实揉进一张**人人能看**的页里 ✓
+// ⇒ 那是**内容泄漏** ✓，不是「少了个字段」✓。
+//
+// 空 = 全局页 ✓（只汇总全局事实 ✓，与内核「全局页只汇总全局事实」同款 ✓）；
+// 非空 = 本队页 ✓（只汇总本队事实 ✓）。
 type MemorySubjectPage struct {
 	SubjectKind string    `gorm:"primaryKey;size:16" json:"subject_kind"`
 	Subject     string    `gorm:"primaryKey;size:128" json:"subject"`
-	Content     string    `gorm:"type:text" json:"content"`    // LLM/占位生成的画像 markdown
-	UserNotes   string    `gorm:"type:text" json:"user_notes"` // 人工备注（生成永不覆写）
-	Mock        bool      `json:"mock"`                        // true=mock 占位画像（供链路验收）
-	Dirty       bool      `gorm:"index" json:"dirty"`          // 事实卡已变、画像待更新
+	TeamID      string    `gorm:"primaryKey;size:64" json:"team_id"` // 空=全局页；非空=本队页
+	Content     string    `gorm:"type:text" json:"content"`          // LLM/占位生成的画像 markdown
+	UserNotes   string    `gorm:"type:text" json:"user_notes"`       // 人工备注（生成永不覆写）
+	Mock        bool      `json:"mock"`                              // true=mock 占位画像（供链路验收）
+	Dirty       bool      `gorm:"index" json:"dirty"`                // 事实卡已变、画像待更新
 	GeneratedAt time.Time `json:"generated_at"`
 	UpdatedAt   time.Time `json:"updated_at"`
 }

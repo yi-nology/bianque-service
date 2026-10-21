@@ -9,9 +9,11 @@ import (
 	"encoding/hex"
 	"errors"
 	"strings"
+	"time"
 
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 // ErrMemoryAtomNotFound 目标事实卡不存在（管理面 404 语义）。
@@ -121,6 +123,35 @@ func ListActiveMemoryAtoms(ctx context.Context, db *gorm.DB, subjectKind, subjec
 func ListActiveMemoryAtomsForTeam(ctx context.Context, db *gorm.DB, subjectKind, subject,
 	teamID string, limit int) ([]model.MemoryAtom, error) {
 	return listActiveMemoryAtoms(ctx, db, subjectKind, subject, teamID, true, limit)
+}
+
+// ListActiveMemoryAtomsForPageTeam 取**画像生成用**的事实卡（**只该队，不含全局**）。
+//
+// # 为什么与 ListActiveMemoryAtomsForTeam 口径不同
+//
+// 那个是**召回面**（读者可见 = 全局 ∪ 本队 ✓）；
+// 这个是**画像摘要面**（一页只该讲一页的事 ✓）⇒ 队页只讲本队 ✓
+// ⇒ 全局事实归全局页 ✓（与内核「全局页只汇总全局事实」同款 ✓）。
+//
+// ⚠️ 混用会怎样：队页里塞进全局事实 ⇒ 全局事实被复制到每个队页 ✓
+// ⇒ 队页的内容随「本队页 + 全局页」两份出现 ⇒ 重复且边界糊了 ✓。
+func ListActiveMemoryAtomsForPageTeam(ctx context.Context, db *gorm.DB, subjectKind, subject,
+	teamID string, limit int) ([]model.MemoryAtom, error) {
+	limit = ClampLimitFallback(limit)
+	var out []model.MemoryAtom
+	q := db.WithContext(ctx).Where("status = ?", model.MemoryAtomActive)
+	switch subjectKind {
+	case model.MemorySubjectHost, model.MemorySubjectCluster:
+		q = q.Where("(subject_kind = ? OR (subject_kind = ? AND subject = ?))",
+			model.MemorySubjectGlobal, subjectKind, subject)
+	default:
+		q = q.Where("subject_kind = ?", model.MemorySubjectGlobal)
+	}
+	q = q.Where("team_id = ?", strings.TrimSpace(teamID))
+	if err := q.Order("updated_at DESC").Limit(limit).Find(&out).Error; err != nil {
+		return nil, err
+	}
+	return out, nil
 }
 
 // listActiveMemoryAtoms 取数实现（团队过滤可选）。
@@ -246,23 +277,93 @@ func ListMemorySubjects(ctx context.Context, db *gorm.DB, limit int) ([]MemorySu
 // ── 患者画像页（批次八十一，bq_memory_subject_page）──
 
 // GetSubjectPage 取锚点画像行；无 → (nil, nil)。
-func GetSubjectPage(ctx context.Context, db *gorm.DB, subjectKind, subject string) (*model.MemorySubjectPage, error) {
+//
+// teamID 进键 ✓：空=全局页 ✓，非空=本队页 ✓。
+func GetSubjectPage(ctx context.Context, db *gorm.DB, subjectKind, subject, teamID string) (*model.MemorySubjectPage, error) {
 	return firstOrNil[model.MemorySubjectPage](ctx, db, func(q *gorm.DB) *gorm.DB {
-		return q.Where("subject_kind = ? AND subject = ?", subjectKind, subject)
+		return q.Where("subject_kind = ? AND subject = ? AND team_id = ?", subjectKind, subject, teamID)
 	})
 }
 
-// SaveSubjectPage 画像行 upsert（复合主键锚定；UserNotes 由调用方决定保留与否）。
-func SaveSubjectPage(ctx context.Context, db *gorm.DB, page *model.MemorySubjectPage) error {
-	return db.WithContext(ctx).Save(page).Error
+// ListSubjectPagesForTeams 取一个锚点的可见画像行（全局页 + 指定各队页）。
+//
+// teamIDs 传空 ⇒ 只取全局页 ✓（读者不属于任何队时看到的就是它 ✓）。
+//
+// 为什么取「多页」而不是一页：读者可能同时属于多个队 ✓，
+// 而每个队各有一页 ✓ ⇒ 可见面就是这几页 ✓
+// ⇒ 与事实卡面的可见口径**同款** ✓（全局 + 本队 ✓），
+// 两面口径不一致的话，注入面就会漏出或多吃 ✓。
+func ListSubjectPagesForTeams(ctx context.Context, db *gorm.DB, subjectKind, subject string,
+	teamIDs []string) ([]model.MemorySubjectPage, error) {
+	var out []model.MemorySubjectPage
+	q := db.WithContext(ctx).Where("subject_kind = ? AND subject = ? AND team_id = ''", subjectKind, subject)
+	if len(teamIDs) > 0 {
+		ph := make([]string, 0, len(teamIDs))
+		args := make([]any, 0, len(teamIDs))
+		for _, t := range teamIDs {
+			if strings.TrimSpace(t) == "" {
+				continue
+			}
+			ph = append(ph, "?")
+			args = append(args, strings.TrimSpace(t))
+		}
+		if len(ph) > 0 {
+			q = q.Or("(subject_kind = ? AND subject = ? AND team_id IN ("+strings.Join(ph, ",")+"))",
+				append([]any{subjectKind, subject}, args...)...)
+		}
+	}
+	if err := q.Order("team_id ASC").Find(&out).Error; err != nil {
+		return nil, err
+	}
+	return out, nil
 }
 
-// MarkSubjectPageDirty 事实卡变更置脏（行不存在时静默无操作——首张画像生成时
-// 自然覆盖最新事实卡，无需预建占位行）。
-func MarkSubjectPageDirty(ctx context.Context, db *gorm.DB, subjectKind, subject string) {
-	_ = db.WithContext(ctx).Model(&model.MemorySubjectPage{}).
-		Where("subject_kind = ? AND subject = ?", subjectKind, subject).
-		Update("dirty", true).Error
+// SaveSubjectPage 画像行 upsert（复合主键锚定；UserNotes 由调用方决定保留与否）。
+//
+// ⚠️ **不能用 db.Save** ✓：GORM 的 Save 靠「主键有没有值」判断 insert/update ✓，
+// 而本表的复合主键里有一列是**队** ✓ ⇒ 全局页的 team_id 是**空串** ✓
+// ⇒ GORM 认定「主键不全」⇒ 每次都走 INSERT ⇒ 第二次保存就撞
+// `UNIQUE constraint failed: ...subject_kind, ...subject, ...team_id` ✓
+// ⇒ 症状是「唯一键冲突」，而真因是「upsert 写成了 insert」⇒ 离题很远 ⇒ 难归因 ✓。
+//
+// ⇒ 这里显式写 upsert ✓（OnConflict 按复合主键冲突则更新列 ✓）。
+func SaveSubjectPage(ctx context.Context, db *gorm.DB, page *model.MemorySubjectPage) error {
+	return db.WithContext(ctx).Clauses(clause.OnConflict{
+		Columns: []clause.Column{
+			{Name: "subject_kind"}, {Name: "subject"}, {Name: "team_id"},
+		},
+		DoUpdates: clause.AssignmentColumns([]string{
+			"content", "user_notes", "mock", "dirty", "generated_at", "updated_at",
+		}),
+	}).Create(page).Error
+}
+
+// MarkSubjectPageDirty 事实卡变更置脏（行不存在时**建占位行**——见下）。
+//
+// # 为什么改成「不存在就建」而不是静默无操作
+//
+// 事实卡变了 ⇒ 该队的画像该重生成 ✓；而行不存在 ⇒ 压根不会被重生成循环扫到 ✓
+// ⇒ 那一队的画像**永远出不来** ✓（鸡生蛋：没行就不脏、不脏就不生成 ✓）。
+//
+// ⇒ 所以这里**建占位行** ✓（content 空 ✓、dirty=true ✓）✓
+// ⇒ 循环扫到它 ⇒ 按该队事实生成 ✓。
+//
+// ⚠️ 建行会多出空画像行 ✓（content 空 ⇒ 注入面跳过空内容 ✓ ⇒ 不产噪声 ✓）。
+func MarkSubjectPageDirty(ctx context.Context, db *gorm.DB, subjectKind, subject, teamID string) {
+	now := time.Now().UTC()
+	// ⚠️ 必须带 Model(...) ✓：只给 Where + Updates 的话，GORM 不知道往哪张表写 ✓
+	// ⇒ 语句不成立 ✓ ⇒ 而错误被 `_ =` 吞掉 ✓ ⇒ **静默失效** ✓
+	// ⇒ 症状是「置脏没生效、页面永远不刷新」✓（离真因很远 ✓）。
+	res := db.WithContext(ctx).Model(&model.MemorySubjectPage{}).
+		Where("subject_kind = ? AND subject = ? AND team_id = ?", subjectKind, subject, teamID).
+		Updates(map[string]any{"dirty": true, "updated_at": now})
+	if res.Error != nil || res.RowsAffected == 0 {
+		// 没有行 ⇒ 建占位行 ⇒ 让队页能被扫到 ⇒ 首生成 ✓（否则队页永远出不来 ✓）。
+		_ = db.WithContext(ctx).Create(&model.MemorySubjectPage{
+			SubjectKind: subjectKind, Subject: subject, TeamID: teamID,
+			Dirty: true, UpdatedAt: now,
+		}).Error
+	}
 }
 
 // ListDirtySubjectPages 自动重生成扫描（批次二百二十）：置脏的画像行，limit 限

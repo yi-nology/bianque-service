@@ -333,10 +333,10 @@ func TestSubjectPageDigest(t *testing.T) {
 	s := NewMemorySvc(db, nil)
 	yes := true
 	s.mockOverride = &yes
-	if s.SubjectPageDigest(ctx, "h1", "") != "" {
+	if s.SubjectPageDigest(ctx, "h1", "", nil) != "" {
 		t.Fatal("无画像应返回空串（注入面零噪声）")
 	}
-	if s.SubjectPageDigest(ctx, "", "") != "" {
+	if s.SubjectPageDigest(ctx, "", "", nil) != "" {
 		t.Fatal("无锚点应返回空串")
 	}
 	for _, a := range []model.MemoryAtom{
@@ -353,16 +353,16 @@ func TestSubjectPageDigest(t *testing.T) {
 	if _, err := s.GenerateSubjectPage(ctx, "cluster", "cl1"); err != nil {
 		t.Fatalf("cluster 画像生成失败: %v", err)
 	}
-	digest := s.SubjectPageDigest(ctx, "h1", "cl1")
+	digest := s.SubjectPageDigest(ctx, "h1", "cl1", nil)
 	if !strings.Contains(digest, "病史画像摘要") || !strings.Contains(digest, "该机已扩容至 64G") {
 		t.Fatalf("host 优先注入: %q", digest)
 	}
-	if s.SubjectPageDigest(ctx, "", "cl1") == "" {
+	if s.SubjectPageDigest(ctx, "", "cl1", nil) == "" {
 		t.Fatal("cluster 兜底应可注入")
 	}
 	// dirty 滞后声明。
-	repo.MarkSubjectPageDirty(ctx, db, model.MemorySubjectHost, "h1")
-	if d := s.SubjectPageDigest(ctx, "h1", ""); !strings.Contains(d, "可能滞后") {
+	repo.MarkSubjectPageDirty(ctx, db, model.MemorySubjectHost, "h1", "")
+	if d := s.SubjectPageDigest(ctx, "h1", "", nil); !strings.Contains(d, "可能滞后") {
 		t.Fatalf("dirty 应附滞后声明: %q", d)
 	}
 	// 超长截断：直写超预算正文。
@@ -371,7 +371,7 @@ func TestSubjectPageDigest(t *testing.T) {
 	if err := repo.SaveSubjectPage(ctx, db, big); err != nil {
 		t.Fatal(err)
 	}
-	if d := s.SubjectPageDigest(ctx, "big", ""); !strings.Contains(d, "已截断") || len([]rune(d)) > subjectPageDigestBudget+100 {
+	if d := s.SubjectPageDigest(ctx, "big", "", nil); !strings.Contains(d, "已截断") || len([]rune(d)) > subjectPageDigestBudget+100 {
 		t.Fatalf("超长应截断并标注: len=%d", len([]rune(d)))
 	}
 }
@@ -399,16 +399,16 @@ func TestSweepStalePages(t *testing.T) {
 	if err := s.SaveSubjectNotes(ctx, "host", "h2", "备注先行"); err != nil {
 		t.Fatal(err)
 	}
-	repo.MarkSubjectPageDirty(ctx, db, model.MemorySubjectHost, "h3") // 无行 no-op
-	repo.MarkSubjectPageDirty(ctx, db, model.MemorySubjectHost, "h1")
+	repo.MarkSubjectPageDirty(ctx, db, model.MemorySubjectHost, "h3", "") // 无行 no-op
+	repo.MarkSubjectPageDirty(ctx, db, model.MemorySubjectHost, "h1", "")
 	if got := s.SweepStalePages(ctx, 10); got != 1 {
 		t.Fatalf("仅 h1 应重生成成功: %d", got)
 	}
-	page, _ := repo.GetSubjectPage(ctx, db, model.MemorySubjectHost, "h1")
+	page, _ := repo.GetSubjectPage(ctx, db, model.MemorySubjectHost, "h1", "")
 	if page.Dirty {
 		t.Fatal("h1 重生成后应清脏")
 	}
-	page2, _ := repo.GetSubjectPage(ctx, db, model.MemorySubjectHost, "h2")
+	page2, _ := repo.GetSubjectPage(ctx, db, model.MemorySubjectHost, "h2", "")
 	if page2 == nil || !page2.Dirty || page2.Content != "" {
 		t.Fatalf("占位行应原样保留: %+v", page2)
 	}

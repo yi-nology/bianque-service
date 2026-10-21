@@ -5350,8 +5350,11 @@ save|load → retag bianque:local → Recreate → healthy 6s → /health 200 �
 
 #### 8.41.6 遗留
 
-- **最终发版对齐 HEAD**：本批代码提交（+销号提交）之后，需再从干净 worktree 补发一次，
-  让运行版本 == master HEAD（§8.40.7 同款纪律）。
+- **最终发版对齐 HEAD**：销号提交后已从干净 worktree 补发（rsync 路径）⇒ 运行版本 ==
+  master HEAD（§8.40.7 同款纪律，本轮已按此补发）。终态实测：容器 healthy、
+  `/health` 200（db/mcp-url/mcp-tools 全 ok）、`/readyz` 200、`/console` 200、
+  **实际健康探针已是 `/readyz`**、底座 alpine 3.24.2 + curl 8.22.0、redis 崩溃计数
+  冻结在 1749（未复发）。
 - 215 上 `langfuse-web` / `langfuse-worker` / `langfuse-clickhouse` **当前未运行**
   （compose 同步不影响它们；若日后启用，仓库 compose 与 215 的 `.env` 需再核对一次
   `LANGFUSE_*` 变量）。

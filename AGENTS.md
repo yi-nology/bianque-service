@@ -885,13 +885,18 @@ cd ~/my_project/bq-verify && GOFLAGS=-mod=mod GOPROXY=off CGO_ENABLED=0 \
   `thresholds.max_methods_per_type`（当前 60，`god_object_scan_roots` 排除
   hz 生成码——`biz/` 里单个 client 接口就挂 190 方法，不排除真信号会被淹没）。
   `Scheduler` 是手写码唯一超限类型（165 方法），由 `make architecture-check` 持续监控。
-- **已勘察但刻意不引的 5 个包（2026-10-18 批次三百四十六，勿重复调研）**：harness 有
-  21 个包，本仓已引 16 个；剩下 `budget` / `offload` / `tooldisclose` / `toolfail` /
-  `checkpoint` 经逐项对位后判定**不是本仓的重复实现，而是尚未激活的新能力**——硬引
-  会让代码更复杂而非更简单。逐条理由：
-  > **⚠️ 标题订正（2026-10-20 第 3 轮）**：`toolfail` **已接**（见下条），故
-  > **不引的实为 4 个包**（budget/offload/tooldisclose/checkpoint）——本标题写「5 个」
-  > 是订正前的遗留，与下方 `toolfail` 条目「本轮已接」自相矛盾。**别再按「5 个」计数**。
+- **已勘察但刻意不引的 4 个包（2026-10-18 批次三百四十六起，勿重复调研）**：
+  > **⚠️ 计数订正（2026-10-22 实测重数）**：harness 的包数与本仓引用数都变了，
+  > 原标题「5 个」与正文「4 个」都已作废——**当前口径**：harness 登记 **29 个**模块
+  > （`agent-harness/architecture-policy.yaml` 的 `modules` 段），本仓生产代码引用
+  > **18 个**（其中 `archcheck` 是门禁执行体、非运行时 ⇒ 运行时 **17 个**）。
+  > 引用数按 import 路径逐包统计（生产代码，排除 `_test.go`）；
+  > **统计时务必排除仓内模块缓存目录**（`.gomodcache-mavis/` 等）——缓存里是 harness
+  > 自己的源码，它的 import 会把计数**整体抬高**（本轮就踩过一次：`grep -rho`
+  > 不带文件名，过滤失效，读到的是缓存而非本仓）。
+  > 已勘察且判定**不引**的实为 **4 个**（`budget`/`offload`/`tooldisclose`/`checkpoint`）——
+  > 它们**不是本仓的重复实现，而是尚未激活的新能力**，硬引会让代码更复杂而非更简单。
+  > 逐条理由：
   - `tooldisclose`：与本仓重叠面仅 `dedupTools` 一个 12 行去重函数，且 Catalog 存纯
     数据、去重对象是活 `tool.BaseTool`，换不掉；渐进披露要新增失败模式与 prompt 纪律。
   - `budget`：唯一真重叠是 `pressure.go` 的窗口/压力判定，但 `Classify` 与本仓三处
@@ -911,6 +916,23 @@ cd ~/my_project/bq-verify && GOFLAGS=-mod=mod GOPROXY=off CGO_ENABLED=0 \
     `BuildPlan` 立论是「续跑而非重放」。
   - 但**判定式可以单独借**：`AnomalyDoneNotInGraph`（已完成项不在图内）已落地到
     `chain_resume.go` 的陈旧锚点裁剪，复用本仓既有的 `walkChainPaths` 走全量 path。
+- **harness 新增 4 个包，尚未勘察（2026-10-21 harness v0.9.0–v0.11.0 新增）**：
+  > 上面那条「勿重复调研」只覆盖**已勘察**的 4 个。这 4 个是**新到**的，
+  > 结论**未知**——别把它们算进「刻意不引」，也别当缺口清单直接开单。
+  - `sideeffect`（幂等键 + 租约 + 栅栏）：**副作用只做一次**的机制面。
+    本仓的审批装饰链与改派链路各自实现了幂等吗——这是接之前要先核的问题
+    （重合面可能与 `commitgate`/`checkpoint` 的判定混在一起）。
+  - `sidetest`（共享契约测试套件）：给「本仓自己的实现是否满足契约」一份验收标准。
+    本仓若接了 `sideeffect`，`sidetest` 是配套的验收面（只给判据，不给实现）。
+  - `retryplan`（重试处置决策）：「该不该重试 / 能不能原样重发 / 要不要走幂等键」
+    三问的组合判定。本仓的 `toolfail` 分类 + 改派链可能与之**语义重叠**——
+    接之前先对位口径（重叠即本仓已有，不该硬引第二份）。
+  - `gatecheck`（审批层 × 沙箱层的联合判据）：**与本轮刚接的登记簿路径直接相关**。
+    本仓 `run_program` 已改走 `sandbox.Execute`（档位下限与预算可兑现性由此强制），
+    但**审批门那一层仍未接**——`gatecheck.Managed` 未被使用。
+    ⇒ 这是当前最值得勘察的一个：它补的正是「档位有了、人审没有」那一层。
+    接线形态与代价见 harness 的 `docs/USAGE.md` §3.11 与
+    `docs/SANDBOX-DESIGN-20261021.md`（§八 P3-候选：本仓那半已落地，宿主那半待接线）。
 
 ## 依赖矩阵：oekit + oagentkit 双矩阵对齐（2026-10-18，版本基线 2026-10-19 更新）
 

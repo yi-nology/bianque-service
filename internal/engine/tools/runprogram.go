@@ -25,7 +25,20 @@ import (
 	"github.com/cloudwego/eino/components/tool/utils"
 
 	"github.com/yi-nology/agent-harness/ptc"
+	"github.com/yi-nology/agent-harness/sandbox"
 )
+
+// runProgramMinLevel run_program 的执行档位下限。
+//
+// 如实取 LevelProcess：本仓唯一的执行后端是**进程内 goja 解释器**
+// （agent-harness 的 ptc.Provider.Level() 亦为 LevelProcess，登记在
+// agent-harness 的 architecture-policy.yaml sandbox_providers 段）。
+//
+// 档位下限写错的方向都是灾难：写成比实际**弱**的值 = 声明说谎
+// （声明了强度却跑在更弱的执行面上）；写成比实际**强**的值 = 拒绝执行
+// （功能直接不可用）。故此处按后端实际能力如实取值；要更强就把更强的
+// 后端注册进登记簿、把这里抬上去——那时登记簿的 Resolve 会自动选它。
+const runProgramMinLevel = sandbox.LevelProcess
 
 // RunProgramArgs 入参（schema 自动推导）。
 type RunProgramArgs struct {
@@ -63,7 +76,43 @@ func NewRunProgram(opts ptc.Options) (tool.InvokableTool, error) {
 				b, _ := toolFailJSON("无可用绑定（本环节工具表未快照或为空），无法执行程序")
 				return b, nil
 			}
-			res := ptc.Run(ctx, program, bindings, opts)
+			// 执行走 sandbox 登记簿，不直调 ptc.Run。
+			//
+			// 为什么：直调 ptc.Run 会**同时**跳过三层强制——档位下限
+			// （Registry.Resolve 选不到满足要求的后端就拒绝）、预算可兑现性
+			// （兜不住内存的后端不被选中）、以及将来接上的审批门（gatecheck
+			// Managed）。声明还在、强制没了，而**门禁全绿**。
+			//
+			// 这条纪律由 agent-harness/archcheck 的执行路径门禁机械保证
+			// （harness-sandbox-execution-path）：本仓裸调用 ptc.Run 会被它报出来。
+			reg := sandbox.NewRegistry()
+			if rerr := reg.Register(ptc.Provider{
+				Bindings: bindings,
+				Discover: opts.Discover,
+				Stages:   opts.Stages,
+			}); rerr != nil {
+				b, _ := toolFailJSON("执行后端登记失败: %s", rerr.Error())
+				return b, nil
+			}
+			execOutcome, xerr := sandbox.Execute(ctx, reg, runProgramMinLevel, sandbox.Request{
+				Program: program,
+				Budget: sandbox.Budget{
+					WallClock: opts.Timeout,
+					MaxCalls:  opts.MaxCalls,
+					MaxBytes:  opts.MaxBytes,
+				},
+			})
+			if xerr != nil {
+				// 只有「登记簿选不出满足要求的后端」会走到这里——**拒绝执行**，
+				// 绝不退回一个弱后端继续跑（降级 = 声明与实际不一致）。
+				b, _ := toolFailJSON("执行后端不可用: %s", xerr.Error())
+				return b, nil
+			}
+			res, ok := execOutcome.Detail.(ptc.Result)
+			if !ok {
+				b, _ := toolFailJSON("执行后端未回传结果")
+				return b, nil
+			}
 			if env.OnRun != nil {
 				env.OnRun(res) // ptc_run 明细事件（调用清单/预算余量/中断原因）
 			}

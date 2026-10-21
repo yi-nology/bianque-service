@@ -304,6 +304,28 @@ dependency_direction:
     - github.com/oagentkit
     - github.com/yi-nology
 
+# ── 执行路径：执行必须经 sandbox 登记簿 ──
+#
+# 直调 ptc.Run 会**同时**跳过三层强制：档位下限（Registry.Resolve 选不到满足
+# 要求的后端就拒绝）、预算可兑现性（兜不住内存的后端不被选中）、以及将来接上的
+# 审批门（gatecheck Managed）。声明还在、强制没了，而门禁全绿——说谎的不是
+# 档位表，是**执行路径**。
+#
+# 这条由 agent-harness/archcheck 的执行路径门禁机械保证
+# （harness-sandbox-execution-path，执行体在 agent-harness/archcheck，
+# 本仓复用同一份——判据只有一份，不各写一遍）。
+#
+# 本仓的裸执行入口（agent-harness 的 ptc.Run）登记在**上游判据执行体的内置表**
+# 里，本仓无需重复登记；下面这段登记的是**本仓自己**的裸执行入口。
+execution_paths:
+  enabled: true
+  severity: error
+  desc: 执行必须经 sandbox 登记簿（sandbox.Execute），不得直接调用裸执行入口
+  ignore_dirs: [biz, cmd, tools]
+  # 本仓自己的裸执行入口：暂无（run_program 已改走 sandbox.Execute）。
+  # 将来若有（如自研执行面绕开登记簿），在此登记 {package_name, symbol}。
+  raw_entries: []
+
 # ── 可执行规则（cmd/archcheck 逐条执行；ignore_test = 跳过 _test.go）──
 rules:
   - id: model-zero-internal

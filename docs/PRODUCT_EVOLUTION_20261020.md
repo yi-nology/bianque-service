@@ -387,7 +387,7 @@ B 延后到有真实第三方作者再启动；A 不做。**
 | **P2-c** | **Runbook 命令可执行性门禁**：文档里的 `bianque <subcmd>` 必须在 `main.go` 已注册 | 门禁 | 0.5 d | 防 runbook 教用户敲不存在的命令（§8.16 已证「文档端点门禁无牙」的教训延伸）⇒ ✅ **已落（§8.28）**：判据面收窄为「用户照着敲的文档」，注册集从代码解析（单源） |
 | **P3** | **SQLite→PG 形态切换工具**（§3.1 #3） | 工具 | 3–5 d | 升 cluster 的必经之路；当前只能手工导，漏字段/漏附件/漏向量无法发现 |
 | **P3-b** | **`cover-gate` 覆盖率回归**（§8.25.5）：原需 **+373** 条覆盖语句 | 债务 | 多批次 | CI 当前红；**只能靠真测试补**——改阈值/改分母是掩盖（实测捷径存在，明确不走）⇒ ✅ **第一批已落（§8.29）：`scheduler/contract` 0→100% + `scheduler/recovery` 0→99.2%，`internal/` 57.54%→58.64%，`cover-gate` 由红转绿**；余量（`scheduler/plan` 248 / `queue` 116 / `e2etool/fakeoidc`+`fakeidp` 109 …）按 §8.25.5 顺序继续铺 |
-| **P3-c** | **`FinalizeSession` 终报写入未入 CAS**（§8.29.6，已探针复核）——条件迁移**零行**（调用方判「他方已处理」）时，**终报仍被无条件覆写** | 缺陷 | 0.5–1 d | 多副本竞态下 loser 覆写 winner 的终报；`finishSessionFailed`（failed 报告）与 `finishRecoveredSession`（succeeded 报告）撞车 ⇒ 可能留下「**status=succeeded 但终报写着「## 会话失败」**」的不一致态。修法：终报写入并入 `from` 条件的同一条 UPDATE，或零行时回滚报告写入。**改的是 repo 层终态写语义（全仓收尾路径都走它）⇒ 须单独复验窗口** |
+| **P3-c** | **`FinalizeSession` 终报写入未入 CAS**（§8.29.6 探针复核；**§8.30 已落**）——条件迁移**零行**（调用方判「他方已处理」）时，**终报仍被无条件覆写** | 缺陷 | 0.5–1 d | 多副本竞态下 loser 覆写 winner 的终报；`finishSessionFailed`（failed 报告）与 `finishRecoveredSession`（succeeded 报告）撞车 ⇒ 可能留下「**status=succeeded 但终报写着「## 会话失败」**」的不一致态。⇒ ✅ **已落（§8.30）**：终报两列与 `status` 并入**同一条带 `from` 条件的 UPDATE**（终报写进入 CAS 之内，事务边界与 `ok` 语义不变）；三个生产调用方**全是 CAS 用法**；判据三条形态各钉一条用例 + 真 PG 双方言验证 + 变异 2/2 红在预期点 |
 | **外部** | §4.4 #20–#24（成本实测 / 影子计费 / 交付证据 / license 机制 / 客户工单基线） | 商务 | — | **需要外部条件**（MaaS 订阅、资质、客户现场），仓内无法闭环 ⇒ 与代码批次解耦推进 |
 
 **批次建议（按「成本 / 牙齿 / 落点」排序，一批只做一件）**：
@@ -3820,3 +3820,119 @@ db.Transaction(func(tx) error {
    `internal/engine/scheduler/recovery/recovery_test.go`、`scripts/check-scheduler-pkg-boundary.sh`、
    台账、`BATCHES.md`；`internal/engine/scheduler/plan/plan.go`、`internal/llm/*`、
    `internal/search/*`、`web/*`、`idl/*` 等在途文件一律未动。
+
+### 8.30 本轮（2026-10-21 10:15–10:55）：**P3-c `FinalizeSession` 终报写脱离 CAS**（§4.6 P3-c 落地）——多副本竞态下 loser 覆写 winner 终报
+
+#### 8.30.1 缺陷本体：**终报写无条件、状态迁移有条件**
+
+上一批（§8.29）为 `scheduler/recovery` 补测试时，子代理报了一处可疑语义，**本轮按纪律
+亲自探针复核**（不据报告改代码）——缺陷成立：
+
+```go
+// 修复前：internal/repo/repo_session.go FinalizeSession
+db.Transaction(func(tx) error {
+    updateFinalColumns(tx, sessionID, report, reportJSON)  // ← 终报写**无条件**
+    q := tx.Where("session_id = ?", sessionID)
+    if from != "" { q = q.Where("status = ?", from) }        // ← 状态迁移**有条件**
+    ok = q.Update("status", to).RowsAffected > 0            //   零行 = 他方已处理
+    return nil                                               // ← 事务照样提交
+})
+```
+
+**探针实测**：先以 winner 路径收敛（`running→failed` + 「WINNER 文案」），再以 `from="running"`
+调用（条件迁移必然零行）⇒ **`ok=false`（调用方据此判定「他方已处理」并放弃后续动作），
+但 `final_report` 已被 LOSER 文案覆写**（`status` 仍是 `failed`）。
+
+**语义错位**：调用方普遍把「条件迁移零行」当 **CAS** 用（**零行 = 他方已赢，我方收手**），
+**但终报写不在这个 CAS 里** ⇒ **loser 覆写 winner 的终报**。
+零行本意是「我没抢到，不该留下痕迹」，实现却是「我没抢到，但还是留了痕迹」。
+
+#### 8.30.2 影响面：三个调用方**全是** CAS 用法
+
+`repo.FinalizeSession` 的生产调用方**只有 3 处，全在 `scheduler/recovery`**（全仓 grep 核对）：
+
+| 调用点 | 形态 | 零行时的正确语义 |
+|---|---|---|
+| `reclaimInterrupted`（`recovery.go:312`） | `running→failed` | 他方已收敛 ⇒ 不发事件、不改状态、**不写终报** |
+| `finishRecoveredSession`（`:405`） | `running→succeeded` | 他方已收敛 ⇒ **不写终报** |
+| `finishSessionFailed`（`:418`） | `running→failed` | 他方已收敛 ⇒ **不写终报** |
+
+三处**都靠 `ok=false` 来「收手」** ⇒ 修法必须让**终报写进入 CAS 之内**，否则「收手」只收了一半。
+**真正有风险的是 failed 报告与 succeeded 报告撞车**：`finishSessionFailed`（写 failed 报告）
+与 `finishRecoveredSession`（写 succeeded 报告）若同时命中同一会话 ⇒ 可能留下
+「**status=succeeded 但终报写着「## 会话失败」**」的不一致态（用户面看到成功、报告是失败文案）。
+`reclaimInterrupted` 两侧文案近乎相同（影响轻微），但**不一致态本身是终态语义问题**，不能靠
+「文案差不多」兜。
+
+#### 8.30.3 修法：终报两列与 `status` 并入**同一条带 `from` 条件的 UPDATE**
+
+```go
+// 修复后
+cols := finalColumns(report, reportJSON)   // 终报两列（写边界单源，与 SetSessionFinal 共用）
+cols["status"] = to
+q := tx.Model(&model.Session{}).Where("session_id = ?", sessionID)
+if from != "" { q = q.Where("status = ?", from) }
+res := q.Updates(cols)                     // ← 终报与终态同生共死
+ok = res.RowsAffected > 0
+```
+
+**为什么是「同一条 UPDATE」而不是「先迁状态、再按 ok 决定写不写报告」**：
+① 事务边界不变（单事务 ⇒ crash 不会落在「状态已改、终报未写」的中间态——**这是原设计的
+核心不变式，不能为了修 CAS 把它拆开**）；② `ok` 的语义**逐字不变**（仍是「条件迁移是否命中」，
+仍由同一条 `WHERE status = from` 的 UPDATE 决定）；③ 零行 ⇒ **终报与终态都没写** ⇒ CAS 完整。
+**顺带把「终报列集合」提到 `finalColumns` 单源**（`SetSessionFinal` 与 `FinalizeSession` 共用）
+⇒ 两处不会漂移（原来的 `updateFinalColumns` 内联列名，本仓「写边界单源」纪律的延续）。
+
+**不改 `SetSessionFinal`**：它是「只刷报告列、绝不顺带动终态」的普通写边界，语义正确、不在缺陷面内。
+
+#### 8.30.4 判据面：三条形态**各自**钉住（不是一条用例盖三种形态）
+
+| 判据 | 用例 | 钉住的行为 |
+|---|---|---|
+| **CAS 零行** | `TestFinalizeSessionZeroRowsKeepsWinnerReport`（repo） | 零行 ⇒ 终报**不被覆写**、协议投影**不被写**、状态**不被改** |
+| **CAS 零行（编排面）** | `TestReclaimInterruptedAbortsWhenAlreadyFinalized`（recovery，**已加强**） | 他方已收敛 ⇒ 放弃收敛，且**他方终报活下来**（修复前会被覆写 ⇒ 该用例当时会红） |
+| **同值只刷报告列** | `TestFinalizeSessionSameStatusRefreshesReportOnly` | `from==to` ⇒ 报告列与投影被刷、**终态不动**（既有形态不被本次修复伤） |
+| **无条件模式** | `TestFinalizeSessionUnconditionalFromWritesReport` | `from=""` ⇒ 终报与终态无条件落库（该 API 形态语义不变） |
+
+**加强既有用例**而不是新写一条：`TestReclaimInterruptedAbortsWhenAlreadyFinalized` 原本只断言
+「状态不变 + 不发事件」，**没断言终报** ⇒ 缺陷在它眼皮底下跑绿。补上「他方终报活下来」的断言
+后，它就成了这条缺陷在**编排面的回归面**（子代理写的用例当时是绿的——**用例覆盖了分支，
+却没覆盖住分支的副作用**）。
+
+#### 8.30.5 双方言必跑：**真 PostgreSQL** 上验过（不只 SQLite）
+
+`internal/repo/pg_smoke_test.go` 原只验「条件 UPDATE 命中/零行」；本轮把 **CAS 终报语义**
+也加进 PG smoke ⇒ 用 `BQ_PG_DSN` 打**真 PG 容器**（`postgres:15-alpine` @ 15440）实测：
+`FinalizeSession` 命中 ⇒ 零行 ⇒ **零行方不得覆写终报**（PG 与 SQLite 双方言同义）。
+**为什么值得单独验**：本修复依赖「`RowsAffected` = 匹配行数」这一方言语义——
+SQLite 的 `changes()` 与 PG 的 `UPDATE` 都计**匹配行**（而非「值变化的行」），
+故「条件命中」与「零行」的判定在两种方言上同义；**这在只跑 SQLite 的仓里是隐含假设**。
+
+#### 8.30.6 变异验证：2/2 红在预期点（含一次「编译先拦了」）
+
+| 变异 | 预期变红 | 结果 |
+|---|---|---|
+| **回退旧实现**（终报写脱离 CAS：先无条件写报告 + 再条件迁状态） | repo 层 CAS 回归用例 **+** recovery 层放弃收敛用例 | ✅ 两处都红（**红点正确**：证明这两条用例真的钉住了缺陷，而不是顺带绿） |
+| **过度收紧**（凡 `from` 非空即不写终报） | 同值只刷报告列用例 | ✅ 红（**防我自己的修法过头**：CAS 收紧不能把「只刷报告列」这条既有形态打死） |
+
+⚠️ 变异 B 的**第一版又是编译先拦了**（我构造的变异文本漏了 `q`/`res` 两行 ⇒ `undefined: res`
+⇒ 用例根本没执行）——**这是本轮第三次撞上「红了但没红在预期点上」**（§8.29.5 一次、本轮两次）。
+**规律**：变异脚本必须**先 `assert` 替换后的文本能编译**（或至少人工核对结构完整性），
+否则「build failed」会被误读成「用例抓到了」。
+
+#### 8.30.7 复验与本轮遗留
+
+**复验（全绿）**：`go build ./...` ✅、`go test ./...` ✅（全仓无 FAIL）、
+**真 PG smoke ✅**（CAS 终报语义在 PG 上成立）、`go vet` / `make lint`（0 issues）/
+`make cover-gate` / 其余门禁 ✅。
+
+**本轮遗留**：
+
+1. **本批是「补测试的副产品」**：`FinalizeSession` 的缺陷**是 `scheduler/recovery` 补测试时
+   被撞出来的**（子代理在钉「放弃收敛」分支时发现终报被覆写）——
+   **既有测试全绿的情况下，一个跨层语义缺陷仍然活着**。这条经验对「覆盖率」这条线的意义：
+   **补真测试的收益不止是覆盖率数字**，它会顺带把「跨层契约」照出来。
+   下一批 P3-b（`scheduler/plan` 248 条）按此继续。
+2. **P3-b 余量仍只有 0.6pp**（§8.29.7）：并发会话持续抬高分母 ⇒ 继续铺包不是可选项。
+3. **`FinalizeSession` 的 `from=""` 形态无生产调用方**（只有 API 语义与用例）——
+   保留即可（`SetSessionFinal` 同款「只刷列不动终态」的兄弟形态），但**别把它当已验证路径**。

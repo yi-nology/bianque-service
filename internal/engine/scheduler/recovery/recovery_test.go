@@ -1561,6 +1561,11 @@ func TestReclaimInterruptedAbortsWhenAlreadyFinalized(t *testing.T) {
 	if err := repo.CreateSession(ctx, db, sess); err != nil {
 		t.Fatal(err)
 	}
+	// 他方留下的终报（winner 文案）：本副本放弃收敛时**不得覆写**它
+	// （批次三百七十四 P3-c 缺陷修复的回归面：终报写此前在 CAS 之外）。
+	if err := repo.SetSessionFinal(ctx, db, sess.SessionID, "## 会话失败\n\nWINNER 文案", nil); err != nil {
+		t.Fatal(err)
+	}
 
 	ok := r.reclaimInterrupted(ctx, sess, "编排中断", "recovery")
 
@@ -1576,6 +1581,9 @@ func TestReclaimInterruptedAbortsWhenAlreadyFinalized(t *testing.T) {
 	got := getSession(t, db, sess.SessionID)
 	if got.Status != model.SessionFailed {
 		t.Fatalf("放弃收敛不应改状态: %s", got.Status)
+	}
+	if got.FinalReport != "## 会话失败\n\nWINNER 文案" {
+		t.Fatalf("放弃收敛不得覆写他方终报: %q", got.FinalReport)
 	}
 }
 

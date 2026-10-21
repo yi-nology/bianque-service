@@ -93,20 +93,28 @@ func SetSessionModelProfile(ctx context.Context, db *gorm.DB, sessionID, profile
 		Update("model_profile", profile).Error
 }
 
-// FinalizeSession 收敛会话终态：终报（含协议投影）+ 状态迁移单事务落库（crash 落在两写
-// 之间不再产生 "succeeded 却无报告"的中间态）。from 空 = 不限前置态；返回迁移是否命中。
+// FinalizeSession 收敛会话终态：终报（含协议投影）+ 状态迁移**同一条 UPDATE**落库
+// （终报与终态同生共死：条件迁移零行 ⇒ 终报也不写）。
+//
+// from 空 = 不限前置态；返回迁移是否命中（false = 前置态不匹配 = 他方已处理）。
 // reportJSON 语义与 SetSessionFinal 同契约（nil=文案轮清投影/非 nil=协议轮双写）。
+//
+// ⚠️ 批次三百七十四（P3-c 缺陷修复，2026-10-21）：此前终报写入**无条件**、状态迁移
+// **有条件** ⇒ 调用方把「条件迁移零行」当 CAS 用时，**loser 仍会覆写 winner 的终报**
+// （实测：status 仍 failed，而 final_report 已被换成 loser 文案；failed 报告与 succeeded
+// 报告撞车可留下「status=succeeded 但终报写着『## 会话失败』」的不一致态）。
+// 修法：终报两列与 status 并入**同一条带 from 条件的 UPDATE** ⇒ 终报写进入 CAS 之内。
+// 事务边界不变（单事务 ⇒ crash 不会落在「状态已改、终报未写」的中间态）。
 func FinalizeSession(ctx context.Context, db *gorm.DB, sessionID, from, to, report string, reportJSON *string) (bool, error) {
 	var ok bool
 	err := db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if err := updateFinalColumns(tx, sessionID, report, reportJSON); err != nil {
-			return err
-		}
+		cols := finalColumns(report, reportJSON)
+		cols["status"] = to
 		q := tx.Model(&model.Session{}).Where("session_id = ?", sessionID)
 		if from != "" {
 			q = q.Where("status = ?", from)
 		}
-		res := q.Update("status", to)
+		res := q.Updates(cols)
 		ok = res.RowsAffected > 0
 		return res.Error
 	})
@@ -126,16 +134,22 @@ func SetSessionFinal(ctx context.Context, db *gorm.DB, sessionID, report string,
 	return updateFinalColumns(db.WithContext(ctx), sessionID, report, reportJSON)
 }
 
-// updateFinalColumns 终报两列的唯一更新构造（写边界单源）：nil 投影清空、非 nil 双写。
-// 新写点一律经 SetSessionFinal / FinalizeSession，禁直写 final_report 列。
-func updateFinalColumns(exec *gorm.DB, sessionID, report string, reportJSON *string) error {
+// finalColumns 终报两列的写值构造（**写边界单源**）：nil 投影清空、非 nil 双写。
+// SetSessionFinal 与 FinalizeSession 共用 ⇒ 两处的列集合不会漂移。
+func finalColumns(report string, reportJSON *string) map[string]any {
 	jsonValue := ""
 	if reportJSON != nil {
 		jsonValue = *reportJSON
 	}
+	return map[string]any{"final_report": report, "final_report_json": jsonValue}
+}
+
+// updateFinalColumns 终报两列的普通更新（**不**动 status）：nil 投影清空、非 nil 双写。
+// 新写点一律经 SetSessionFinal / FinalizeSession，禁直写 final_report 列。
+func updateFinalColumns(exec *gorm.DB, sessionID, report string, reportJSON *string) error {
 	return exec.Model(&model.Session{}).
 		Where("session_id = ?", sessionID).
-		Updates(map[string]any{"final_report": report, "final_report_json": jsonValue}).Error
+		Updates(finalColumns(report, reportJSON)).Error
 }
 
 // SetSessionPendingAsk 目标/标准化反问待确认卡数据（批次一百三十八）：question 空=清除

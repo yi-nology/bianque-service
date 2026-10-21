@@ -41,6 +41,26 @@ func TestPostgresDialectSmoke(t *testing.T) {
 	if ok, err := repo.UpdateSessionStatus(ctx, db, sess.SessionID, "created", "running"); err != nil || ok {
 		t.Fatalf("重复迁移应零行: ok=%v err=%v", ok, err)
 	}
+
+	// FinalizeSession 的 CAS 语义（批次三百七十四 P3-c 缺陷修复）：**零行迁移不得覆写
+	// 既有终报**——PG 与 SQLite 双方言必跑（RowsAffected 在两边都是「匹配行数」，
+	// 故「条件命中」与「零行」的判定在两种方言上同义）。
+	if ok, err := repo.FinalizeSession(ctx, db, sess.SessionID, "running", "succeeded", "## WINNER", nil); err != nil || !ok {
+		t.Fatalf("Finalize 条件迁移应命中: ok=%v err=%v", ok, err)
+	}
+	if ok, err := repo.FinalizeSession(ctx, db, sess.SessionID, "running", "failed", "## LOSER", nil); err != nil || ok {
+		t.Fatalf("零行迁移应返回 false: ok=%v err=%v", ok, err)
+	}
+	row, err := repo.GetSession(ctx, db, sess.SessionID)
+	if err != nil {
+		t.Fatalf("读会话失败: %v", err)
+	}
+	if row.FinalReport != "## WINNER" {
+		t.Fatalf("零行迁移方不得覆写终报(PG): %q", row.FinalReport)
+	}
+	if row.Status != "succeeded" {
+		t.Fatalf("零行迁移不得改终态(PG): %s", row.Status)
+	}
 }
 
 func openPostgres(dsn string) (*gorm.DB, error) {

@@ -238,7 +238,10 @@ modules:
     # tscodegen = TS 代码生成面（ts-gen 工具的实现体就在该模块里）。
     # ext:github.com/oekit = oekit/pkg/encoding（pack-lint 的 sha256 口径单源，
     #   批次三百六十四改接，此前自造 sha256+hex）。
-    requires: [agents, conf, engine, kbgroup, service, deploy, tscodegen, tenantpolicy,
+    # memstore = 记忆内核依赖的**唯一入口**（agent-memory-single-entry）：检索对拍
+    #   基准的判分要用内核的 evaluation 包（口径单源），而内核只经 memstore 进入
+    #   ⇒ 本模块经 memstore 取判分面，不直接引内核。
+    requires: [agents, conf, engine, kbgroup, memstore, service, deploy, tscodegen, tenantpolicy,
                ext:github.com/oagentkit, ext:github.com/yi-nology, ext:github.com/oekit]
     owner: platform
     managed: true

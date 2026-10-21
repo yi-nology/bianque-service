@@ -2,6 +2,7 @@ package ragbench
 
 import (
 	"bytes"
+	"math"
 	"os"
 	"os/exec"
 	"strings"
@@ -120,5 +121,87 @@ func TestStrideSample(t *testing.T) {
 	}
 	if same := strideSample(docs, 20); len(same) != len(docs) {
 		t.Errorf("n 大于样本数时应原样返回，实际 %d", len(same))
+	}
+}
+
+// legacyScore 复刻改造前的**手搓判分**，仅用于等价性反向验证。
+//
+// 为什么留一份旧实现：这份报告是「向量面开闸/去留」的决策依据 ⇒ 换判分实现
+// （改走上游 agent-memory/evaluation）**不得让报告里的数字变样**。断言必须来自
+// 独立路径（旧算式 vs 新算式），而不是拿新实现自己生成期望值——那是判据自指，
+// 绿得毫无意义。
+func legacyScore(target string, groups []string) (hit1, hitK bool, mrr float64) {
+	rank := 0
+	for i, g := range groups {
+		if g == target {
+			rank = i + 1
+			break
+		}
+	}
+	if rank > 0 {
+		hitK = true
+		mrr = 1.0 / float64(rank)
+		if rank == 1 {
+			hit1 = true
+		}
+	}
+	return
+}
+
+// TestScoreGroupMatchesLegacyMetrics 判分改造的等价性反向验证。
+//
+// 覆盖到手的边界：首位命中 / 中位命中 / 未命中 / 空返回 / 重复命中 / 未映射文件
+// （组为空串）/ 目标组为空串。
+func TestScoreGroupMatchesLegacyMetrics(t *testing.T) {
+	cases := []struct {
+		name   string
+		target string
+		groups []string
+	}{
+		{"首位命中", "g1", []string{"g1", "g2"}},
+		{"中位命中", "g1", []string{"g2", "g3", "g1"}},
+		{"未命中", "g1", []string{"g2", "g3"}},
+		{"空返回", "g1", nil},
+		{"重复命中（上游按首次计）", "g1", []string{"g1", "g1"}},
+		{"未映射文件组为空串", "g1", []string{"", "g1"}},
+		{"目标组为空串", "", []string{"", "g2"}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			q := qcase{Family: "title", Query: "q", Target: tc.target}
+			hit1, hitK, mrr, _, rank := scoreGroup(q, tc.groups, 5)
+			l1, lK, lmrr := legacyScore(tc.target, tc.groups)
+			if hit1 != l1 {
+				t.Fatalf("hit@1 不一致：新=%v 旧=%v（groups=%v）", hit1, l1, tc.groups)
+			}
+			if hitK != lK {
+				t.Fatalf("hit@k 不一致：新=%v 旧=%v（groups=%v）", hitK, lK, tc.groups)
+			}
+			if math.Abs(mrr-lmrr) > 1e-9 {
+				t.Fatalf("MRR 不一致：新=%v 旧=%v（groups=%v）", mrr, lmrr, tc.groups)
+			}
+			// 命中位也要一致：旧算式直接给出，新算式由 MRR 反解（不另算一遍口径）。
+			wantRank := 0
+			if lmrr > 0 {
+				wantRank = int(math.Round(1 / lmrr))
+			}
+			if rank != wantRank {
+				t.Fatalf("命中位不一致：新=%d 旧=%d（groups=%v）", rank, wantRank, tc.groups)
+			}
+		})
+	}
+}
+
+// TestQualityHeaderFollowsTopK 报告表头的 hit@k 必须跟随实际 topK。
+//
+// 写死「hit@5」是**说谎**：指标实际是「前 k 内命中」，而 -topk 改了 k 之后标签
+// 仍称 5 ⇒ 读报告的人会把不同口径的数字并排比。
+func TestQualityHeaderFollowsTopK(t *testing.T) {
+	h := qualityHeader(7)
+	if !strings.Contains(h, "hit@7") {
+		t.Fatalf("表头未跟随 topK：%q", h)
+	}
+	if strings.Contains(h, "hit@5") {
+		t.Fatalf("表头仍写死 hit@5：%q", h)
 	}
 }

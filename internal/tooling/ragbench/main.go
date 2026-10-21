@@ -28,6 +28,8 @@ import (
 
 	"github.com/milvus-io/milvus-sdk-go/v2/client"
 	"github.com/oagentkit/rag"
+
+	"git.enjoye.top/enjoydream/bianque/internal/memstore"
 )
 
 // Main 是命令行入口：解析参数并执行，返回进程退出码（0=成功，1=失败）。
@@ -512,12 +514,38 @@ func genOneParaphrase(userInput, head, llmURL, model, key string) (string, error
 }
 
 // agg 单方法×单查询族聚合。
+//
+// 指标口径不在这里算：hit@1/hit@k/MRR/nDCG 由 agent-memory 的 evaluation 包
+// 逐用例算出（口径单源，见 scoreGroup），本结构只做**聚合**（计数与宏平均）。
 type agg struct {
-	n     int
-	h1    int
-	h5    int
-	rrSum float64
-	lat   []float64 // ms
+	n       int
+	h1      int
+	hk      int
+	rrSum   float64
+	ndcgSum float64
+	lat     []float64 // ms
+}
+
+// scoreGroup 组级命中的逐用例判分。
+//
+// 判分数学**不落在本包**：记忆内核的判分包（evaluation）只经 internal/memstore
+// 进入（架构门禁 agent-memory-single-entry 强制），故本包调 memstore 暴露的
+// 宿主形状判分面（memstore.ScoreGroup）——本仓不再自己算一遍 hit/MRR：
+// 手写一份的口径迟早与别处漂移，而漂了之后的数字仍然「看起来正常」。
+//
+// 相关集合 = 目标知识组；返回序列 = 各返回块所属知识组（组级命中：同输入多案例
+// 是归档语料常态，doc 级判定会误伤）。
+func scoreGroup(q qcase, groups []string, k int) (hit1, hitK bool, mrr, ndcg float64, rank int) {
+	return memstore.ScoreGroup(q.Target, groups, k)
+}
+
+// qualityHeader 检索质量表头。
+//
+// hit@k 的 k **跟随实际 topK**：写死「hit@5」会在 -topk 改成别的值时让报告说谎
+// （指标其实是「前 k 内命中」，标签却恒称 5）。
+func qualityHeader(k int) string {
+	return fmt.Sprintf("| 查询族 | 方法 | n | hit@1 | hit@%d | MRR | nDCG@%d | p50 ms | p95 ms |\n|---|---|---|---|---|---|---|---|---|",
+		k, k)
 }
 
 // evaluate 全量评测并产出 markdown 报告（组级命中：fileGroup 把返回文件映射到
@@ -557,24 +585,23 @@ func evaluate(ctx context.Context, methods map[string]rag.KnowledgeService, quer
 			}
 			a.n++
 			a.lat = append(a.lat, ms)
-			rank := 0
-			for i, c := range chunks {
-				if fileGroup[c.Metadata["file"]] == q.Target {
-					rank = i + 1
-					break
-				}
-			}
-			if rank > 0 {
-				a.h5++
-				a.rrSum += 1.0 / float64(rank)
-				if rank == 1 {
-					a.h1++
-				}
-			}
+			// 组级命中判分（口径单源在 agent-memory/evaluation）：相关集合=目标组，
+			// 返回序列=各返回块所属组。
+			groups := make([]string, 0, len(chunks))
 			files := make([]string, 0, len(chunks))
 			for _, c := range chunks {
 				files = append(files, c.Metadata["file"])
+				groups = append(groups, fileGroup[c.Metadata["file"]])
 			}
+			hit1, hitK, mrr, ndcg, rank := scoreGroup(q, groups, topK)
+			if hit1 {
+				a.h1++
+			}
+			if hitK {
+				a.hk++
+			}
+			a.rrSum += mrr
+			a.ndcgSum += ndcg
 			details = append(details, map[string]any{
 				"method": m, "family": q.Family, "query": q.Query, "target": q.Target,
 				"rank": rank, "returned": files, "ms": ms,
@@ -613,8 +640,7 @@ func evaluate(ctx context.Context, methods map[string]rag.KnowledgeService, quer
 	fmt.Fprintf(&b, "| 索引错误样本（前 10） | %s |\n\n", strings.Join(idx.errSamples, "；"))
 
 	fmt.Fprintf(&b, "## 检索质量（topK=%d，组级命中=返回块所属知识组==目标组）\n\n", topK)
-	fmt.Fprintf(&b, "| 查询族 | 方法 | n | hit@1 | hit@5 | MRR | p50 ms | p95 ms |\n")
-	fmt.Fprintf(&b, "|---|---|---|---|---|---|---|---|\n")
+	b.WriteString(qualityHeader(topK))
 	families := []string{"title", "paraphrase"}
 	for _, fam := range families {
 		for _, m := range names {
@@ -625,8 +651,9 @@ func evaluate(ctx context.Context, methods map[string]rag.KnowledgeService, quer
 			sort.Float64s(a.lat)
 			p50 := a.lat[len(a.lat)/2]
 			p95 := a.lat[int(float64(len(a.lat))*0.95)]
-			fmt.Fprintf(&b, "| %s | %s | %d | %d（%.1f%%） | %d（%.1f%%） | %.3f | %.0f | %.0f |\n",
-				fam, m, a.n, a.h1, pct(a.h1, a.n), a.h5, pct(a.h5, a.n), a.rrSum/float64(a.n), p50, p95)
+			fmt.Fprintf(&b, "| %s | %s | %d | %d（%.1f%%） | %d（%.1f%%） | %.3f | %.3f | %.0f | %.0f |\n",
+				fam, m, a.n, a.h1, pct(a.h1, a.n), a.hk, pct(a.hk, a.n),
+				a.rrSum/float64(a.n), a.ndcgSum/float64(a.n), p50, p95)
 		}
 	}
 
@@ -635,10 +662,11 @@ func evaluate(ctx context.Context, methods map[string]rag.KnowledgeService, quer
 	hd := aggs[key{"dense", "paraphrase"}]
 	hh := aggs[key{"hybrid", "paraphrase"}]
 	if hs != nil && hd != nil && hs.n > 0 {
-		fmt.Fprintf(&b, "- 改写族 hit@5：sparse=%.1f%% dense=%.1f%%",
-			pct(hs.h5, hs.n), pct(hd.h5, hd.n))
+		// k 跟随实际 topK：写死 hit@5 会在 -topk 改了值时让结论行说谎。
+		fmt.Fprintf(&b, "- 改写族 hit@%d：sparse=%.1f%% dense=%.1f%%", topK,
+			pct(hs.hk, hs.n), pct(hd.hk, hd.n))
 		if hh != nil && hh.n > 0 {
-			fmt.Fprintf(&b, " hybrid=%.1f%%", pct(hh.h5, hh.n))
+			fmt.Fprintf(&b, " hybrid=%.1f%%", pct(hh.hk, hh.n))
 		}
 		b.WriteString("\n")
 	}

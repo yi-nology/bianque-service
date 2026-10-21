@@ -5359,3 +5359,141 @@ save|load → retag bianque:local → Recreate → healthy 6s → /health 200 �
   （compose 同步不影响它们；若日后启用，仓库 compose 与 215 的 `.env` 需再核对一次
   `LANGFUSE_*` 变量）。
 - 宿主 swap 98% 满、主二进制备份 57 份 ≈ 6.3GB（§8.40.6，**他项目/运维面**，只登记）。
+
+### 8.42 本轮（2026-10-21 23:50–次日 01:10）：**用最新上游简化本仓**（批次三百八十八）
+
+> 触发：用户令「使用最新的 agent-harness 和 agent-memory 你来弄吧 来简化现有的代码」。
+> 做法分两步：**① 依赖地板追平**（家族仓默认追最新，承前轮定案）；**② 找本仓
+> 手搓而上游已有的面，替掉它**——不是「升级了就算简化」，而是**真删掉本仓的重复实现**。
+
+#### 8.42.1 依赖地板追平（本仓落后两个 minor）
+
+| 依赖 | 追平前 | 追平后 |
+|---|---|---|
+| `github.com/yi-nology/agent-harness` | v0.6.5 | **v0.8.4** |
+| `github.com/yi-nology/agent-memory` | v0.6.0 | **v0.8.0** |
+| `github.com/oagentkit/guardx` | v0.8.2 | **v0.13.1**（MVS 被动抬升） |
+| `github.com/oagentkit/llm` | v0.14.2 | v0.15.0 |
+| `github.com/oagentkit/mcpkit` | v0.8.3 | v0.8.4 |
+| `github.com/oagentkit/agent` | v0.10.0 | v0.10.2 |
+| `github.com/oagentkit/textx` | v0.6.1 | v0.6.2 |
+| `github.com/oagentkit/toolgate` | v0.12.0 | v0.12.1 |
+| `github.com/oagentkit/runtime` | v0.7.1 | v0.7.2 |
+| `github.com/oagentkit/obs` | v0.9.3 | v0.9.4 |
+| `github.com/oekit/pkg` | v0.18.0 | **v0.20.0** |
+| `github.com/oekit/concurrency` | v0.18.0 | v0.19.0 |
+| `github.com/oekit/core` | v0.10.0 | v0.11.0 |
+
+⚠️ **guardx 跨了 5 个 minor**（v0.8.2 → v0.13.1）⇒ 重点核查面是本仓重度依赖的
+`toolfail`（判定面、错误链、Retryable 语义）。实测：v0.13.x 的 `toolfail` 公开 API
+（`Classify` / `As` / `PolicyOf` / `New` / `Class` / `Policy`）**未变**，本仓
+`dispatchErrorClass`（错误链优先、文本兜底）**未动一行**⇒ 全量测试 110 包全绿。
+
+#### 8.42.2 真简化：ragbench 的判分数学交给上游
+
+**发现**：`internal/tooling/ragbench`（24.5KB）**手搓**了 hit@1 / hit@k / MRR 三个
+指标（自写「首个命中位 → 计数与倒数」），而 `agent-memory v0.8.0` **新增了
+`evaluation` 包**：Recall@k / Precision@k / nDCG@k / MRR / HitRate 的口径写死在上游
+一处（跨实现可比），且对召回实现**零耦合**（只要求「给一条查询 → 回一串有序标识」）。
+
+**口径核对**（本仓组级命中 vs 上游）：
+
+| 指标 | 本仓手搓 | 上游 evaluation | 结论 |
+|---|---|---|---|
+| hit@1 | 首位命中计数 | `Precision@1==1`（单相关项时） | **等价** |
+| hit@k | 前 k 内命中计数 | `Recall@k==1`（单相关项时） | **等价** |
+| MRR | `Σ(1/rank)/n`（宏平均） | `Metrics.MRR`（宏平均） | **等价** |
+| 重复命中 | 首次命中位即算 | 重复按**首次**计（更严） | 上游更严，**不冲突** |
+
+⇒ **修法**：本仓不再自己算判分，改走上游口径（`memstore.ScoreGroup` 转译成**宿主
+形状** bool/float，内核类型不外泄）；顺带**白拿** Recall@k / Precision@k / nDCG@k。
+
+**判据**（等价性反向验证，期望值来自**独立路径**——旧算式 vs 新算式，不是新实现自证）：
+
+- `TestScoreGroupMatchesLegacyMetrics`：7 个用例（首位命中 / 中位命中 / 未命中 /
+  空返回 / **重复命中** / **未映射文件组为空串** / **目标组为空串**）逐条断言
+  hit@1 / hit@k / MRR / 命中位四项**完全一致**；
+- `TestQualityHeaderFollowsTopK`：表头的 `hit@k` 必须跟随实际 topK。
+
+⚠️ **顺带修掉一处口径说谎**：报告表头与结论要点**写死「hit@5」**，而 `-topk` 是
+可配参数 ⇒ 改 k 之后标签仍称 5，指标实为「前 k 内命中」⇒ 读报告的人会把不同口径的
+数字并排比。⇒ 表头与结论行改为跟随 topK，并新增 `nDCG@k` 列（排序质量的细粒度刻画，
+比 MRR 更能区分「首位命中」与「第五位命中」）。
+
+#### 8.42.3 ⚠️ 架构门禁当场拦下我的改法（判据比实现更值钱）
+
+第一版改法让 `internal/tooling/ragbench` **直接** import `agent-memory/evaluation`
+⇒ 架构门禁精准拦下：
+
+```
+agent-memory-single-entry internal/tooling/ragbench/main.go:32:
+  import "github.com/yi-nology/agent-memory/evaluation"（禁止的依赖路径）
+```
+
+⇒ 规则原文：**记忆内核的依赖只经 `internal/memstore` 进入**（policy
+`agent-memory-single-entry`，scope_exclude 只放行 memstore 一个目录）。
+
+⚠️ **绕不过去的三条**（都试过）：
+① 放宽 `scope_exclude` 加 ragbench 目录 ⇒ 该目录即可引**整棵** agent-memory 树
+   （含 types/store/ports）⇒ 把「内核概念面不得渗进业务层」这条本意**静默放宽**；
+② 改 `forbid_import_regex` 为「逐个包名列白」⇒ 上游新增一个包就会**静默放行**
+   （「一条被静默放宽的声明等于没有声明」）；
+③ harness v0.8.4 的 `Rule` 结构**没有** import 例外字段（只有目录级 scope_exclude）
+   ⇒ 上游也没给出精细例外的机制。
+
+⇒ **正解**：让**判分也经 `internal/memstore` 这个唯一入口**（新增
+`internal/memstore/score.go`：`memstore.ScoreGroup` 是宿主形状的转译，内核的
+Case/Metrics 类型不外泄）⇒ 「内核依赖只经一个包进入」这条不变式**字面成立**，
+且 policy 只需登记一条普通依赖（`tooling → memstore`），**不动**那条安全规则。
+
+⇒ 这条拦得对：它拦住的是「为方便绕开一条架构不变式而开的后门」，而那正是本仓
+**最贵的那类债**（声明在仓、执行在别处；或者反过来——规则在仓、被绕开而无人知）。
+
+#### 8.42.4 上游 v0.8.x 新包对本仓的适配性评估（**不接入**，逐条记理由）
+
+| 新包 | 是什么 | 本仓适配性 | 结论 |
+|---|---|---|---|
+| `sandbox` | guardx/sandbox 的**门面**：保住 `sandbox.Level`/`Provider`/`Registry` 调用路径稳定；档位序即强弱，**选不到满足档位的后端即拒绝、绝不降级** | 本仓已用 ptc 9 处；「档位要求」是**宿主按自己风险面声明**的判断题（本仓尚未声明隔离档位） | **不接入**：它是「为调用路径不动」而存在的门面，接入 = 新增能力，不是简化 |
+| `sideeffect` | 幂等键 + 至多一次的执行器（Runner/Store：失败不记账、闸必释放、存储故障原样透出） | 本仓的审批链（approvaltoken + 审计门）**不是**同一件事；本仓目前**没有幂等键**机制 | **不接入**：接入要新增存储与接线，是新能力 |
+| `retryplan` | 把「该不该重试」与「重试会不会重复施加」合成一条决策（Path none/direct/**replayed**） | 本仓 `dispatchErrorClass` 判的是**跨域兜底改派**（改派到别的域 vs 就地失败），与「同一调用直发 vs 幂等键重放」**不同轴** | **不适用**：现在接会把「改派」与「重试」混成一档；待本仓有幂等键后再看 |
+| `sidetest` | 上游自己的副作用判定测试面 | 本仓不实现上游内部 | **不接入** |
+| `agent-memory/evaluation` | 召回质量判据（Recall/Precision/nDCG/MRR/HitRate + 数据集 + 合成集） | 本仓 ragbench 正手搓同一批指标 | **接入**（见 8.42.2） |
+| `agent-memory/ports/{vector,semantic,rerank,metrics}` + `adapters/{bridge,cli,llm,mcp}` | 向量/语义/融合端口与多门面适配 | 本仓的检索面走 `oagentkit/rag`（向量路），记忆面走 memstore 适配层 | **不接入**：本仓没有对应的第二套门面需求（`adapters/mcp` 与本仓 `internal/mcpserver` 语义不同：前者暴露记忆内核四工具，后者暴露平台能力） |
+
+#### 8.42.5 ⚠️ 上游 v0.8.0 的**破坏性变更**（本仓适配层要补的那一片）
+
+`agent-memory v0.8.0` 的 `store.AtomStore` 接口**新增** `SearchAtomsLoose`
+（宽松词法检索：命中**任一**词元即算，OR 匹配）⇒ 本仓 `internal/memstore` 的编译期
+契约自证（`_ store.AtomStore = (*Store)(nil)`）**当场红**。
+
+⇒ **实现**（上游只给了接口声明、后端未落地，故由本仓适配层实现）：
+- 词元切分**走上游钉子** `store.LexicalTokens`（= textx 的 `textutil.Tokens`：汉字
+  逐字成词元、拉丁按空白与标点切词、只产裸词元）⇒ **不在本层另写一套切法**（两套
+  切法会让「同一串查询在两个后端给出不同结果」）；
+- 过滤条件与严格路**完全一致**且**同一次求值**（归属/实体/状态/重要度/时间窗一律
+  **进 SQL**：后置过滤的话，别队的事实已经占掉了取数配额，「该给我的那条」根本没进
+  候选池）⇒ 顺手把两条检索路共用的过滤块抽成 `atomQuery`（口径单源，少一份重复）；
+- 判据 `Test宽松检索命中任一词`：钉它**不能是严格路的空实现**（接口在、行为没变 ⇒
+  上游的 RRF 融合两路名次完全一样 ⇒ 融合等于没做，而症状是「Recall 上不去」且看不出
+  原因），顺带钉住「宽松**不等于**放宽归属」与「纯标点查询 ⇒ 空命中集而非报错」。
+
+⚠️ **写这条测试时我先写错了预期**：以为「无 Scope 时别队事实不该进命中集」——
+实测内核契约是「**空归属 = 不过滤**」，本仓更紧的口径在**自己的读面**
+（`repo.ListActiveMemoryAtomsForTeam`：无团队只看 global），两者别混。⇒ 按契约改
+断言（显式给归属），**不是改实现去迎合我的错误预期**。
+
+#### 8.42.6 验证与遗留
+
+- **全量测试 EXIT=0**（110 包全绿，含架构门禁的 `TestUpstreamRunClean`）；
+- 门禁链：fmt / vet / lint / architecture-check / ledger-sections / makefile-refs /
+  deploy-gate 全绿；
+- **并发在途面全程未触碰**（只动 `go.mod` / `go.sum` / `internal/memstore/*` /
+  `internal/tooling/ragbench/*` / `docs/architecture-policy.yaml` + 台账 + BATCHES；
+  `docs/` 的 5 个并发文件与 `deploy/compose/README.md` 未纳入提交）。
+- **未做**：`--experts` 开关、P0 RLS 两项真活（调用点上下文传播 / 拆非 superuser
+  角色）、215 的 swap 与备份保留策略（同 §8.40.6，他项目/运维面）。
+- **下一轮值得看**：① 本仓若引入**幂等键**，`retryplan` 立刻适用（届时评估把
+  「跨域改派」与「同调用重试」分轴）；② 本仓若要声明**隔离档位**，`sandbox` 的
+  「选不到即拒绝、绝不降级」是现成机制（届时先定档位要求，再接后端登记）；
+  ③ `agent-memory/ports/vector` + `adapters/mcp`：本仓若要对外暴露记忆工具
+  （而非平台能力），可省掉自造门面。

@@ -355,8 +355,96 @@ func (s *Store) SearchAtoms(ctx context.Context, ns store.Namespace, query strin
 	if q == "" {
 		return nil, nil
 	}
+	dbq, limit, err := s.atomQuery(ctx, f)
+	if err != nil {
+		return nil, err
+	}
+	if dbq == nil {
+		return nil, nil
+	}
+	var rows []model.MemoryAtom
+	if err := dbq.Order("updated_at DESC").Limit(searchScan).Find(&rows).Error; err != nil {
+		return nil, err
+	}
+	out := make([]*types.AtomCard, 0, limit)
+	for i := range rows {
+		r := &rows[i]
+		if !strings.Contains(strings.ToLower(r.Assertion), q) &&
+			!strings.Contains(strings.ToLower(r.Quote), q) {
+			continue
+		}
+		out = append(out, atomToCard(r))
+		if len(out) >= limit {
+			break
+		}
+	}
+	return out, nil
+}
+
+// SearchAtomsLoose **宽松**词法检索：命中**任一**词元即算（OR 匹配）。
+//
+// # 为什么要有它（内核 v0.8.0 新增的一片）
+//
+// 严格路是**词的合取**（每个词都得在正文里出现）。后果是「多话题查询」几乎
+// 打不中：「磁盘 内存 清理」里只要有一条事实没有同时含这三个词，它就不在
+// 命中集里——而它对这条查询明明是相关的。上游的解法不是把 AND 改成 OR
+// （噪声会一次性灌进候选池，而池内排序只能靠打分器救，打分器又是词面重叠，
+// 于是「命中任一词」与「词面重叠高」高度相关，噪声反而排前面），而是
+// **另加一路**宽松检索，再由 RRF 融合两路名次：严格命中在两路都出现
+// （融合分最高），部分匹配的那些在宽松路里排后面。
+//
+// # 词元切分走上游的钉子
+//
+// 用 store.LexicalTokens（= oagentkit/textx 的 textutil.Tokens：汉字逐字成词元、
+// 拉丁与数字按空白与标点切词、只产裸词元），**不在本层另写一套切法**：两套
+// 切法会让「同一串查询在两个后端给出不同结果」——而那正是上游把切法收到
+// store.LexicalTokens 一处要防的事。
+//
+// # 过滤条件与 SearchAtoms 完全一致
+//
+// 归属/实体/状态/重要度/时间窗在**取数层**生效（见 atomQuery 的理由），
+// 且与严格路**同一次求值**：两路的 TopK 配额不该被对方的过滤口径吃掉。
+func (s *Store) SearchAtomsLoose(ctx context.Context, ns store.Namespace, query string,
+	f store.AtomFilter) ([]*types.AtomCard, error) {
+	if err := s.checkNS(ns); err != nil {
+		return nil, err
+	}
+	toks := store.LexicalTokens(query)
+	if len(toks) == 0 {
+		return nil, nil
+	}
+	dbq, limit, err := s.atomQuery(ctx, f)
+	if err != nil {
+		return nil, err
+	}
+	if dbq == nil {
+		return nil, nil
+	}
+	var rows []model.MemoryAtom
+	if err := dbq.Order("updated_at DESC").Limit(searchScan).Find(&rows).Error; err != nil {
+		return nil, err
+	}
+	out := make([]*types.AtomCard, 0, limit)
+	for i := range rows {
+		r := &rows[i]
+		if !matchesAnyToken(r, toks) {
+			continue
+		}
+		out = append(out, atomToCard(r))
+		if len(out) >= limit {
+			break
+		}
+	}
+	return out, nil
+}
+
+// atomQuery 按 AtomFilter 造取数查询（检索两路共用 ⇒ 过滤口径单源）。
+//
+// 返回的 dbq 为 nil 表示「命中集必为空」（给了实体却一个都解析不出）——
+// 此时**不放宽成「全部」**：放宽的话，调用方拿到的是一整库事实。
+func (s *Store) atomQuery(ctx context.Context, f store.AtomFilter) (*gorm.DB, int, error) {
 	limit := repo.ClampLimitFallback(f.Limit)
-	dbq := s.db.WithContext(ctx)
+	dbq := s.db.WithContext(ctx).Model(&model.MemoryAtom{})
 	if f.ActiveOnly {
 		dbq = dbq.Where("status = ?", model.MemoryAtomActive)
 	}
@@ -379,30 +467,33 @@ func (s *Store) SearchAtoms(ctx context.Context, ns store.Namespace, query strin
 	if len(f.EntityIDs) > 0 {
 		conds, cerr := s.entityConditions(ctx, f.EntityIDs)
 		if cerr != nil {
-			return nil, cerr
+			return nil, 0, cerr
 		}
 		if len(conds) == 0 {
-			return nil, nil // 给了实体却一个都解析不出 → 命中集为空，不放宽成「全部」
+			return nil, 0, nil // 给了实体却一个都解析不出 → 命中集为空，不放宽成「全部」
 		}
 		dbq = dbq.Where(conds[0], conds[1:]...)
 	}
-	var rows []model.MemoryAtom
-	if err := dbq.Order("updated_at DESC").Limit(searchScan).Find(&rows).Error; err != nil {
-		return nil, err
-	}
-	out := make([]*types.AtomCard, 0, limit)
-	for i := range rows {
-		r := &rows[i]
-		if !strings.Contains(strings.ToLower(r.Assertion), q) &&
-			!strings.Contains(strings.ToLower(r.Quote), q) {
+	return dbq, limit, nil
+}
+
+// matchesAnyToken 正文（断言 + 引语）是否含**任一**词元。
+//
+// 匹配在 Go 侧做（与 searchScan 的理由同款）：SQL LIKE 的通配符语义会把用户
+// 输入里的 % 变成通配符，把匹配范围悄悄放大。
+func matchesAnyToken(r *model.MemoryAtom, toks []string) bool {
+	assertion := strings.ToLower(r.Assertion)
+	quote := strings.ToLower(r.Quote)
+	for _, t := range toks {
+		t = strings.ToLower(t)
+		if t == "" {
 			continue
 		}
-		out = append(out, atomToCard(r))
-		if len(out) >= limit {
-			break
+		if strings.Contains(assertion, t) || strings.Contains(quote, t) {
+			return true
 		}
 	}
-	return out, nil
+	return false
 }
 
 // SupersedeAtom 软退役（被继任者推翻）。

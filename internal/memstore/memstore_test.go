@@ -666,3 +666,81 @@ func Test来源映射(t *testing.T) {
 		}
 	}
 }
+
+// Test宽松检索命中任一词 宽松路是 OR 匹配：只含查询里**一个**词的那条事实也进候选。
+//
+// # 为什么钉它
+//
+// 严格路是词的合取 ⇒ 多话题查询（「磁盘 内存 清理」）几乎打不中——上游 v0.8.0 起
+// store.AtomStore 多了一片宽松路专门补这个洞（两路名次再由 RRF 融合）。
+// 本层若把它实现成「和严格路一样」，那这一片就是**空实现**：接口在、行为没变，
+// 上游融合器拿到的两路名次完全一样 ⇒ 融合等于没做，而症状是「Recall 上不去」
+// 且看不出原因。
+//
+// # 顺带钉住两件事
+//
+// ① 宽松**不等于**放宽归属：别队的事实仍进不来（过滤在取数层生效）；
+// ② 切不出词元的查询（纯标点）⇒ 命中集为空而不是报错。
+func Test宽松检索命中任一词(t *testing.T) {
+	ctx := context.Background()
+	db := newTestDB(t)
+	s := New(db, DefaultNamespace)
+	ns := DefaultNamespace
+
+	ent := &types.Entity{EntityType: types.EntityType(model.MemorySubjectHost), CanonicalName: "web-03"}
+	if err := s.SaveEntity(ctx, ns, ent); err != nil {
+		t.Fatalf("存实体失败: %v", err)
+	}
+	// 本队事实：只含「磁盘」，不含「内存」「清理」。
+	mine := &types.AtomCard{EntityID: ent.ID, Assertion: "磁盘长期偏小",
+		Scope: types.Scope("t1"), Importance: types.ImportanceHigh}
+	if err := s.SaveAtom(ctx, ns, mine); err != nil {
+		t.Fatalf("存卡失败: %v", err)
+	}
+	// 别队事实：含「内存」——若归属过滤失效，它会混进命中集。
+	other := &types.AtomCard{EntityID: ent.ID, Assertion: "内存占用偏高",
+		Scope: types.Scope("t2"), Importance: types.ImportanceHigh}
+	if err := s.SaveAtom(ctx, ns, other); err != nil {
+		t.Fatalf("存卡失败: %v", err)
+	}
+
+	// 严格路：整串匹配 ⇒ 「磁盘 内存 清理」打不中只含一个词的那条。
+	strict, err := s.SearchAtoms(ctx, ns, "磁盘 内存 清理", store.AtomFilter{Limit: 10, Scope: types.Scope("t1")})
+	if err != nil {
+		t.Fatalf("严格检索失败: %v", err)
+	}
+	if len(strict) != 0 {
+		t.Fatalf("严格路不该命中只含一个词的卡: %d", len(strict))
+	}
+
+	// 宽松路：命中任一词 ⇒ 本队那条进候选（别队那条被归属过滤挡掉——两件事在
+	// 同一条查询里一起钉，避免只钉了 OR 却漏了归属）。
+	loose, err := s.SearchAtomsLoose(ctx, ns, "磁盘 内存 清理", store.AtomFilter{Limit: 10, Scope: types.Scope("t1")})
+	if err != nil {
+		t.Fatalf("宽松检索失败: %v", err)
+	}
+	if len(loose) != 1 {
+		t.Fatalf("宽松路应只命中本队那条: %d", len(loose))
+	}
+	if loose[0].Assertion != mine.Assertion {
+		t.Fatalf("宽松路命中的应是本队那条: %q", loose[0].Assertion)
+	}
+
+	// 查别队：宽松路能命中它（OR 匹配生效），但不含本队那条。
+	scoped, err := s.SearchAtomsLoose(ctx, ns, "内存", store.AtomFilter{Limit: 10, Scope: types.Scope("t2")})
+	if err != nil {
+		t.Fatalf("宽松检索失败: %v", err)
+	}
+	if len(scoped) != 1 || scoped[0].Assertion != other.Assertion {
+		t.Fatalf("查别队应只命中别队那条: %d", len(scoped))
+	}
+
+	// 切不出词元（纯标点）⇒ 空命中集，不是报错。
+	none, err := s.SearchAtomsLoose(ctx, ns, "!!!", store.AtomFilter{Limit: 10})
+	if err != nil {
+		t.Fatalf("纯标点查询不该报错: %v", err)
+	}
+	if len(none) != 0 {
+		t.Fatalf("纯标点查询应无命中: %d", len(none))
+	}
+}

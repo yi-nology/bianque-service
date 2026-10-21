@@ -382,11 +382,12 @@ B 延后到有真实第三方作者再启动；A 不做。**
 | **P0-b** | **租户过滤漏拼门禁**：服务层「面向用户的租户读面」必须有隔离判定证据（共享判定面 / `team_id` 过滤 / 显式声明 `// tenant:iso <理由>`），三者皆无即红 | 门禁 | 1–2 d | **比 RLS 便宜一个数量级，且立刻有牙齿**：把「靠人记得拼」变成「漏了即红」。**它是 P0 的前置网**——先有网，再上 RLS，风险曲线才平。判据面经三次收窄（repo 层 WHERE 谓词 → handler 层 guard → 服务层租户读面）⇒ ✅ **已落（§8.27）** |
 | **P1** | **选主切换移交在飞会话**（§3.1 #2）：区分「回收」与「移交」 | 架构 | 3–5 d | leader 门已落地 ⇒ 控制面治理**做了一半**：门有了，但切换时在飞会话不交接 ⇒ 用户侧「会话莫名失败」。与 P1-b 同簇，先做门 |
 | **P1-b** | **leader 门覆盖检查门禁**（新增）：`background.go` 每个后台循环必须声明「每副本 / 仅 leader」，未声明即红 | 门禁 | 0.5 d | **刚落地的 leader 门没有回归保护**——新增后台循环忘记套门 ⇒ 多副本重复烧 LLM / 重复到期收敛，**静默复发**。成本最低、有牙齿 ⇒ ✅ **已落（§8.26.3）**，且**顺手挖出 3 个真缺口**（§8.26.4） |
+| **P1-c** | **事件面脱敏缺「键名面」层**（§8.31.7，已探针复核）——`publish.Pub` 只有**值模式**脱敏（`logredact` + `pii`），**没有键名面**：map 裸值 `{"password":"x"}` 与散文形态 `password is x` **原样通过** ⇒ 进 `bq_event`（**永久留存**）+ SSE 回放 | 纵深防御 | 0.5–1 d | **同族先例本仓已有**：审计链 `audit_svc.go` 的 `auditSensitiveKeyRe` + `redactAuditDetail`（命中敏感**键名**即整值打码），其注释自认「审计链永久留存+外发 SIEM，脱敏必须比过程日志更严」——而事件面威胁模型是同一句 ⇒ **两个永久留存出口脱敏深度不一致**。**实测今天没有活的口子**（96 处 `Pub(` 调用点无 map 形态敏感键；现役载荷是字符串，值模式命中）⇒ **潜在缺口非现网泄漏**。修法：键名规则**下沉复用**到两个出口 |
 | **P2** | **热重载锁内回调检查门禁**：三条规则（共享互斥注入 / 同锁重入 / 持锁调注入回调须声明） | 门禁 | 1 d | AGENTS.md 已记**实弹自锁死 deadlock**（持本锁调注入回调 → 自锁死）；判据面经探针实测收窄（原设想「持锁调注入回调」全仓 14 处、大半是时钟/拨号叶子缝 ⇒ 假红面大）⇒ ✅ **已落（§8.28）** |
 | **P2-b** | **迁移兼容矩阵门禁**：禁 `DROP COLUMN` / `ALTER … TYPE` / `ADD COLUMN … NOT NULL` 无默认 | 门禁 | 0.5–1 d | 防「升级炸库」；白名单式实现即可，判据明确 ⇒ ✅ **已落（§8.28，与 P2/P2-c 同批共用一套 AST 基础设施）** |
 | **P2-c** | **Runbook 命令可执行性门禁**：文档里的 `bianque <subcmd>` 必须在 `main.go` 已注册 | 门禁 | 0.5 d | 防 runbook 教用户敲不存在的命令（§8.16 已证「文档端点门禁无牙」的教训延伸）⇒ ✅ **已落（§8.28）**：判据面收窄为「用户照着敲的文档」，注册集从代码解析（单源） |
 | **P3** | **SQLite→PG 形态切换工具**（§3.1 #3） | 工具 | 3–5 d | 升 cluster 的必经之路；当前只能手工导，漏字段/漏附件/漏向量无法发现 |
-| **P3-b** | **`cover-gate` 覆盖率回归**（§8.25.5）：原需 **+373** 条覆盖语句 | 债务 | 多批次 | CI 当前红；**只能靠真测试补**——改阈值/改分母是掩盖（实测捷径存在，明确不走）⇒ ✅ **第一批已落（§8.29）：`scheduler/contract` 0→100% + `scheduler/recovery` 0→99.2%，`internal/` 57.54%→58.64%，`cover-gate` 由红转绿**；余量（`scheduler/plan` 248 / `queue` 116 / `e2etool/fakeoidc`+`fakeidp` 109 …）按 §8.25.5 顺序继续铺 |
+| **P3-b** | **`cover-gate` 覆盖率回归**（§8.25.5）：原需 **+373** 条覆盖语句 | 债务 | 多批次 | CI 当前红；**只能靠真测试补**——改阈值/改分母是掩盖（实测捷径存在，明确不走）⇒ ✅ **第一批已落（§8.29）**：`scheduler/contract` 0→100% + `scheduler/recovery` 0→99.2%；**第二批已落（§8.31）**：`scheduler/publish` 0→100% + `scheduler/queue` 0→99.1% + `e2etool/fakeoidc` 0→93.1% + `e2etool/fakeidp` 0→98.0%。⇒ `internal/` **57.54% → 59.54%**（+575 条覆盖语句，分母几乎未动），**`cover-gate` 转绿且余量 0.6pp → 1.54pp**；余量仍被并发会话持续侵蚀 ⇒ **继续铺包不是可选项** |
 | **P3-c** | **`FinalizeSession` 终报写入未入 CAS**（§8.29.6 探针复核；**§8.30 已落**）——条件迁移**零行**（调用方判「他方已处理」）时，**终报仍被无条件覆写** | 缺陷 | 0.5–1 d | 多副本竞态下 loser 覆写 winner 的终报；`finishSessionFailed`（failed 报告）与 `finishRecoveredSession`（succeeded 报告）撞车 ⇒ 可能留下「**status=succeeded 但终报写着「## 会话失败」**」的不一致态。⇒ ✅ **已落（§8.30）**：终报两列与 `status` 并入**同一条带 `from` 条件的 UPDATE**（终报写进入 CAS 之内，事务边界与 `ok` 语义不变）；三个生产调用方**全是 CAS 用法**；判据三条形态各钉一条用例 + 真 PG 双方言验证 + 变异 2/2 红在预期点 |
 | **外部** | §4.4 #20–#24（成本实测 / 影子计费 / 交付证据 / license 机制 / 客户工单基线） | 商务 | — | **需要外部条件**（MaaS 订阅、资质、客户现场），仓内无法闭环 ⇒ 与代码批次解耦推进 |
 
@@ -398,9 +399,14 @@ B 延后到有真实第三方作者再启动；A 不做。**
 4. **之后**：**P0**（RLS）与 **P1**（移交）两个架构项，各自单独一批（都触碰核心路径，需单独复验窗口）；
 5. **并行铺**：**P3-b** 覆盖率按 §8.25.5 的推荐顺序逐包推进（`scheduler/contract` → `scheduler/recovery` → `e2etool/fakeoidc`+`fakeidp` → `scheduler/queue`/`publish` → flow 节点执行器）——
    **每批只做一个包，钉行为判定（panic 收敛 / 取消原因分流 / 孤儿回收判据），不写空断言凑数**。
-   ⇒ ~~`scheduler/contract`~~ ✅ **已落（§8.29，0%→100%）**、~~`scheduler/recovery`~~ ✅ **已落（§8.29，0%→99.2%）**：
-   **两包合计 +316 条覆盖语句 ⇒ `internal/` 57.54%→58.64%，`cover-gate` 转绿**；
-   下一批建议 **`scheduler/plan`**（248 条，仍整包 0%）或 `e2etool/fakeoidc`+`fakeidp`（109 条，假 IdP 夹具——AGENTS.md 已记「绑定失败被吞→空错误串假红」的在案缺陷）。
+   ⇒ ~~`scheduler/contract`~~ ✅ **已落（§8.29，0%→100%）**、~~`scheduler/recovery`~~ ✅ **已落（§8.29，0%→99.2%）**、
+   ~~`scheduler/publish`~~ ✅ **已落（§8.31，0%→100%）**、~~`scheduler/queue`~~ ✅ **已落（§8.31，0%→99.1%）**、
+   ~~`e2etool/fakeoidc`~~ ✅ **已落（§8.31，0%→93.1%）**、~~`e2etool/fakeidp`~~ ✅ **已落（§8.31，0%→98.0%）**：
+   **两批合计 +575 条覆盖语句 ⇒ `internal/` 57.54%→59.54%，`cover-gate` 转绿且余量 0.6pp→1.54pp**。
+   **下一批建议**：`e2etool/mcpcall`（74）+ `tooling/archcheck`（35）；
+   `scheduler/plan`（248）与 `tooling/deploy`（82）**被并发在途占用**，解冻后各拿一批。
+   ⚠️ **本批的额外收获**：补真测试顺带抓出**一个脱敏纵深缺口**（事件面缺键名面，§8.31.7）与
+   **五处夹具语义风险**（§8.31.8）⇒ **补测试的收益不止覆盖率数字**。
 
 > **本节与 §8.x 进展段的关系**：§8 是**追加型历史**（段号连续，门禁 `scripts/check-ledger-sections.sh` 校验），
 > 不可删；本节（§3/§4/§5/§6）是**当前真相**，每轮据实重排。
@@ -3936,3 +3942,149 @@ SQLite 的 `changes()` 与 PG 的 `UPDATE` 都计**匹配行**（而非「值变
 2. **P3-b 余量仍只有 0.6pp**（§8.29.7）：并发会话持续抬高分母 ⇒ 继续铺包不是可选项。
 3. **`FinalizeSession` 的 `from=""` 形态无生产调用方**（只有 API 语义与用例）——
    保留即可（`SetSessionFinal` 同款「只刷列不动终态」的兄弟形态），但**别把它当已验证路径**。
+
+### 8.31 本轮（2026-10-21 10:20–11:05）：**P3-b 覆盖率补齐第二批：四个包并行铺** —— 58.64% → **59.54%**（余量 0.6pp → **1.54pp**）
+
+#### 8.31.1 为什么必须继续铺：**余量只有 0.6pp，而并发会话持续抬高分母**
+
+上一批把 `cover-gate` 推过线时留了一句提醒：**余量 0.64pp（≈184 条语句）**。
+本轮开工前实测读到 **58.6%**（比提交时那次的 58.7% 掉了 0.1pp）⇒ **分母在漂**：
+并发会话往 `internal/` 加代码，**分母与分子同时变**，而新加的代码多数还没测试 ⇒ **净掉覆盖率**。
+**推论**：`cover-gate` 刚转绿就可能被并发提交推回红 ⇒ **继续铺包不是可选项，是必须项**。
+
+#### 8.31.2 选包与分工：四个**整包 0%** 的包，**266 条**，两条并行线
+
+| 线 | 包 | 未覆盖语句 | 性质 |
+|---|---|---|---|
+| **生产路径线** | `internal/engine/scheduler/publish` | 41 | 事件发布面（**脱敏 → 落库 → 总线 → Hub**，三出口同源） |
+| **生产路径线** | `internal/engine/scheduler/queue` | 116 | 排队输入消费面 + 自动续跑预算 |
+| **夹具线** | `internal/e2etool/fakeoidc` | 58 | e2e 假 OIDC IdP（PKCE S256 + RS256） |
+| **夹具线** | `internal/e2etool/fakeidp` | 51 | e2e 假 IdP（一个进程四角色） |
+
+**为什么这四个值得先做**：`publish` 与 `queue` 是**生产路径**——发布面决定**载荷是否脱敏**
+（脱敏失效 = 凭据进 `bq_event` **永久留存** + SSE 回放），队列面决定**排队输入是否被消费 /
+预算是否够 / 续跑是否被拒**；两个夹具则是 AGENTS.md 有在案缺陷记录的那类
+（「绑定失败被吞 → 空错误串假红」），把夹具语义钉住能挡住 e2e 的假红。
+**被并发占用的包主动跳过**：`scheduler/plan`（248 条，`plan.go` 在途）与 `tooling/deploy`
+（82 条，`main.go` 在途）——**不碰在途文件**是硬纪律 ⇒ 本批不取这两块。
+
+#### 8.31.3 `scheduler/publish`：0% → **100%**（41/41，9 个用例）
+
+判据全在**行为**上，最有价值的一条是**脱敏**：
+- **脱敏在落库与广播前生效**（`logredact.RedactValue` + `pii.ApplyValue(pii.SurfaceOutput,…)`），
+  且**不回写调用方载荷**（调用方的 map 不被就地改写）；
+- **脱敏形态逐字相等断言**（不是「不含明文」这种弱断言）。实测形态：
+  `"password: hunter2secret"` → `"password=****"`；
+  `"postgres://admin:s3cret@10.0.0.1:5432/app"` → `"postgres://admin:****@…"`；
+  `"sk-abcdefghijklmnopqrstuvwxyz"` → `"****"`；
+  `"我的手机号是 13812345678"` → `"我的手机号是 138****5678"`（pii 保长打码）；
+  **普通文本原样（不误伤）**；
+- `pii` 是**全局策略** ⇒ 测试里**显式钉住策略**（开 + 三面全开 + mask），
+  **不靠「进程恰好是缺省值」断言形态**（否则换个装配就假红/假绿）；
+- 三出口同源：`bq_event` 一行（type/level/session/case/step_id/payload 对得上）+ 总线广播
+  （**事件 ID = 落库自增号**）+ Hub 直投；**`Hub == nil` 时不 panic**（跳过直投）；
+- **落库失败 ⇒ `Dropped()` 计数 + 留痕（含累计数）+ 不广播**（丢事件不进 SSE/审计）；
+- `StepFinished` / `Publish` / `PublishOperationAudited` 的事件类型、级别、载荷逐字段；
+- `Gate()`：已装配 ⇒ 返回**同一个指针**；未装配 ⇒ 返回非 nil 兜底门（confirm 语义）。
+
+#### 8.31.4 `scheduler/queue`：0% → **99.1%**（115/116，24 个用例）
+
+- **预算判定四分支**（`BudgetState`）：负值⇒禁用 / 轮数达上限 / token 预算耗尽 /
+  **零值上限 = 不限**（存量行为，**不当缺陷**）；
+- **排队结算的三种结局**（`AbandonQueue`）：无排队 ⇒ **不发事件**；结算出错 ⇒ **不发事件**
+  （读面正常/写面故障分离注入）；成功 ⇒ 发 `queue_abandoned`/warn（载荷含 reason/count/previews）；
+- **预算尽收敛的四条出路**（`FinalizeBudgetExhausted`）：有产物 ⇒ 正文含 `protocol.Render`
+  内容且**协议投影写入**；无产物 ⇒ 文案轮**清空投影**；迁移零行 ⇒ **不谎报**（回读库内现终态、
+  事件带 `raced:true`、**不置 needs_review、不结算排队**）；零行且回读失败 ⇒ 返回 error；
+- **中断环节清单**（`InterruptedStepsNote`）：缺省只列 interrupted；**`includeRunning=true`
+  额外列 running**（恢复收敛路径的差异，源码注释写明「只认 interrupted 会漏列」）；错误详情为空
+  ⇒ 「无产出」；**中断前已完成 N 次工具调用** + 逐条 `tool=片段`；一个都没有 ⇒ 空串；读失败 ⇒ 降级空串；
+- **工具产出抢救**（`interruptedToolTrail`）：按 step_id 计次；**每环节只留末尾至多
+  `MaxInterruptedTools` 条**；无 step_id 跳过；**坏载荷计次但不产条目**；
+- **跨副本取消监视**（`watchOnce` / `WatchCancelRequests`）：只处理 `session_cancel_requested`、
+  空 session_id 跳过、其余按 `ErrUserCancelled` 取消、**游标推进且二次扫描幂等**；
+  `WatchCancelRequests` 用短 interval + 可取消 ctx 断言**能退出**（不挂住测试）。
+
+#### 8.31.5 `e2etool/fakeoidc`：0% → **93.1%**（54/58，17 个用例）
+
+- **PKCE S256 用 RFC 7636 官方向量钉死**：`oidcS256("dBjft…EjXk") == "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM"`，
+  且**无 `=+/` padding**、长度 43；
+- **id_token 真验签**：RS256 + `kid=k1`，**用 JWKS 的 n/e 还原公钥验签通过、换一把公钥必须验不过**；
+  claims 齐备（iss/aud/sub/preferred_username/nonce/exp-iat==3600/iat≈now）；
+- **授权码一次性**：第二次核销 ⇒ 400；**PKCE 严格对账**：错 verifier ⇒ 400，
+  且**「核销先于对账」——失败尝试同样作废授权码**（后续正确 verifier 也换不到）；
+- authorize 六项形参逐个缺/错 ⇒ 400 + **不签发授权码**；成功 ⇒ 302 + state 原样回显；
+- `Main` 用「**先占端口再启动**」钉住 `ListenAndServe` 错误分支 ⇒ 退出码 1；
+  另用 goroutine 跑 `Main` 走完 discovery→jwks→authorize→token→验签**全链**（真 HTTP、随机端口）。
+
+#### 8.31.6 `e2etool/fakeidp`：0% → **98.0%**（50/51，12 个用例）
+
+- `/mcp`：无头/错 token ⇒ **401 且响应体空**；正确 ⇒ 200 + JSON-RPC Initialize
+  （`capabilities.tools` 是**空对象 `{}` 而非 null**）；
+- `/authorize`：**分隔符分支**（`redirect_uri` 不含 `?` 用 `?`、已含用 `&`）+ **state 走 URL 转义**
+  （与 fakeoidc 的「原样回显」**形态不同**，两边各自钉住）；
+- `/token`：**非 POST ⇒ 404**（不是 405）、grant_type 错/缺 ⇒ 400 `invalid_grant`、成功 ⇒ 200；
+- 兜底路径 ⇒ 404 `{"error":"not_found"}`。
+
+#### 8.31.7 🐛 途中抓到的**脱敏缺口**（已探针复核，**本轮未修**）：发布面**缺键名面**
+
+`publish.Pub` 的脱敏只有**值模式**一层（`logredact.RedactValue` + `pii.ApplyValue`），
+**没有键名面**。**探针实测**（本轮亲自跑，探针已删）：
+
+| 输入 | 值模式输出 | 结论 |
+|---|---|---|
+| `{"password":"hunter2secret"}` | **原样** | ❌ map 裸值不命中 |
+| `{"auth":"password: hunter2secret"}` | `{"auth":"password=****"}` | ✅ 值形态命中 |
+| `{"note":"my password is hunter2secret"}` | **原样** | ❌ 散文形态不命中 |
+| 字符串 `"{\"password\":\"hunter2secret\"}"` | `"{\"password=****}"` | ✅ 字符串形态命中 |
+
+**同族先例（本仓已有，事件面没有）**：`internal/service/audit/audit_svc.go` 的
+`auditSensitiveKeyRe` + `redactAuditDetail`（**命中敏感键名即整值打 `"***"`**，嵌套下探），
+其注释原文写着：「`RedactValue` 只打码 `password=xxx` 类字符串形态，map 裸值 `{"password":"x"}`
+不含模式无从命中——**审计链永久留存+外发 SIEM，脱敏必须比过程日志更严**」。
+**而事件发布面的威胁模型是同一句**（源码注释：「`bq_event` 永久留存 + SSE 回放」）
+⇒ **两个永久留存出口的脱敏深度不一致**。
+
+**是「缺口」还是「现网泄漏」？本轮实测判定为「潜在缺口」**：全仓 96 处 `Pub(` 调用点，
+**逐个核对无 map 形态的敏感键名载荷**（调度器现役发布点的载荷值都是**字符串**，
+而字符串与内嵌 JSON 串形态**都命中**值模式）⇒ **今天没有活的口子**。
+**风险在未来**：任何以 map 形态下发的敏感值会**静默裸奔**进永久留存面。
+**建议修法**（未实施）：把审计链那层键名规则**下沉复用**（提到两处共用的位置，或在 publish 侧
+同形实现），使两个永久留存出口的脱敏深度一致；另可评估 `credential-kv` 是否该收「散文形态」。
+**登记为独立批次**（§4.6 **P1-c**）——**不在覆盖率批次里改发布面的脱敏语义**。
+
+#### 8.31.8 夹具语义风险 5 条（**照实现钉住，未改任何生产代码**）
+
+1. **fakeoidc 授权码「核销先于对账」**：一次错 verifier 的尝试就烧掉授权码 ⇒ 若 e2e 脚本有
+   「先用错 verifier 探一下再重试」的写法，会静默失败。
+2. **两夹具 `/token` 形态不一致**：fakeoidc **不限方法**（GET 也能换令牌，`ParseForm` 会解析 query），
+   fakeidp **只认 POST**（否则 404）。
+3. **fakeoidc `/authorize` 不转义 state**：`state` 含 `&`/`#` 会产出畸形 Location
+   （fakeidp 用了 `url.QueryEscape`）⇒ 建议统一。
+4. **fakeidp 文档与实现不符**：包注释写「`/token`：校验 code+code_verifier 存在」，
+   实现**只校验 grant_type 与 code 非空**——`code_verifier` 根本不校验，授权码也不一次性。
+5. **fakeidp `/authorize` 的 client_id 校验是哨兵形态**：只拒 `__missing__`，其余（含空串）全放行。
+
+**处置**：全部**按实现钉住**（测试锁住当前行为 = 夹具语义变更时能被看见），
+**不改夹具**——夹具语义变更会影响 e2e 脚本与 CI 基线，属独立批次。
+
+#### 8.31.9 复验与本轮遗留
+
+**复验（全绿）**：`go build ./...` ✅、`go test ./...` ✅（全仓无 FAIL）、
+`go vet` ✅、**`make lint` 0 issues** ✅、**`make cover-gate` ✅「internal 覆盖率: 59.6%」**、
+其余 16 项门禁 ✅（`scheduler-pkg-check` / `architecture-check` / `ledger-sections-check` 等）。
+**覆盖率**：`internal/` **58.64%（16875/28776）→ 59.54%（17134/28777）**，**+259 条覆盖语句**，
+分母只动了 1 条（并发会话同期改动）⇒ **本批是净增益**。**余量 0.6pp → 1.54pp（443 条语句）**。
+
+**本轮遗留**：
+
+1. **P1-c：事件面脱敏缺键名层**（§8.31.7，已探针复核）——**独立批次**（改发布面脱敏语义 +
+   与审计链共用规则，须单独复验窗口）。
+2. **夹具语义 5 条**（§8.31.8）——统一形态 / 改文档注释 / 决定 code 一次性，属独立批次。
+3. **剩余整包 0% 大户**：`scheduler/plan` 248（**被并发在途占用**）、`tooling/deploy` 82（**同上**）、
+   `e2etool/mcpcall` 74、`tooling/archcheck` 35。**plan/deploy 解冻后可各拿一批**。
+4. **P3-b 仍未完**：下一批建议 `e2etool/mcpcall`（74）+ `tooling/archcheck`（35），
+   或解冻后的 `scheduler/plan`（248）。
+5. **并发在途面未触碰**：本轮只动了四个包的测试文件 + 台账 + `BATCHES.md`；
+   `internal/engine/scheduler/plan/plan.go`、`internal/tooling/deploy/main.go`、
+   `internal/llm/*`、`internal/search/*`、`web/*`、`idl/*` 等在途文件一律未动。

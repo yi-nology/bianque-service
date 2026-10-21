@@ -36,24 +36,39 @@ func TestAuditRecordRedactAndChain(t *testing.T) {
 	svc.Record(AuditEntry{Actor: "admin", Action: AuditSettingsGovUpdate,
 		ResourceType: "setting", ResourceID: "governance.overrides",
 		Detail: map[string]any{"password": "s3cret", "api_key": "ak-1", "ok_field": 1}})
+	// 子串口径的**独占形态**（批次三百七十六）：键名迁移到 internal/redact 后，
+	// 审计面保留子串匹配（迁移前的正则未加锚点 ⇒ 复合键名也命中）。
+	// 这条断言是「迁移零行为变化」的**可测**证据：若把审计面误改成精确口径，
+	// 本条会红（"db_password" 不在精确集合里）。
+	svc.Record(AuditEntry{Actor: "admin", Action: AuditSettingsGovUpdate,
+		ResourceType: "setting", ResourceID: "db.credentials",
+		Detail: map[string]any{"db_password": "db-pw", "token_count": 7, "ok_field": 1}})
 	svc.Record(AuditEntry{Actor: "boss", Action: AuditApprovalSettle,
 		ResourceType: "approval", ResourceID: "ap-1", Detail: map[string]any{"status": "approved"}})
 
 	rows, err := svc.List(context.Background(), repo.AuditLogFilter{})
-	if err != nil || len(rows) != 2 {
-		t.Fatalf("应落 2 条: %d %v", len(rows), err)
+	if err != nil || len(rows) != 3 {
+		t.Fatalf("应落 3 条: %d %v", len(rows), err)
 	}
-	// logredact 脱敏：敏感键值不得以原文入链。
-	body := string(rows[0].Detail) // 新→旧：rows[0]=第二条
-	if strings.Contains(body, "s3cret") || strings.Contains(string(rows[1].Detail), "s3cret") {
-		t.Fatalf("password 明文入链: %s / %s", body, rows[1].Detail)
+	// 行序：新→旧 ⇒ rows[0]=第 3 条(boss)、rows[1]=第 2 条(db.credentials)、rows[2]=第 1 条(password)
+	// logredact 脱敏：敏感键值不得以原文入链（**任何一行**都不得含明文）。
+	for i, r := range rows {
+		if strings.Contains(string(r.Detail), "s3cret") || strings.Contains(string(r.Detail), "ak-1") {
+			t.Fatalf("凭据明文入链(rows[%d]): %s", i, string(r.Detail))
+		}
 	}
-	if strings.Contains(string(rows[1].Detail), "ak-1") {
-		t.Fatalf("api_key 明文入链: %s", rows[1].Detail)
+	// 子串口径：复合键名（db_password）必须被整值打码（精确口径打不到 ⇒ 这条钉住口径）
+	if strings.Contains(string(rows[1].Detail), "db-pw") {
+		t.Fatalf("db_password 明文入链（子串口径失效）: %s", rows[1].Detail)
+	}
+	// 子串口径也会命中 token_count —— 这是审计面刻意更严的取舍（载荷里无计量字段），
+	// 但它必须**显式可见**：把口径改动暴露在用例里，而不是悄悄发生。
+	if !strings.Contains(string(rows[1].Detail), "***") {
+		t.Fatalf("子串口径应打码 token_count: %s", rows[1].Detail)
 	}
 
 	res, err := svc.Verify(context.Background(), 0, true)
-	if err != nil || !res.OK || res.Checked != 2 {
+	if err != nil || !res.OK || res.Checked != 3 {
 		t.Fatalf("链校验应过: %+v %v", res, err)
 	}
 	if !svc.GenesisAnchored() {

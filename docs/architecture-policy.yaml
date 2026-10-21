@@ -141,18 +141,23 @@ modules:
     notes: 多副本下只让 leader 跑全局控制面作业；选主口径=心跳新鲜者中 instance_id 字典序最小者（无协调、无新增状态面），心跳表读不到即失败开放（自任 leader）
   - id: engine
     roots: [internal/engine]
-    requires: [model, agents, llm, repo, mcpclient, metrics, search, skills, egress, ext:github.com/oagentkit, ext:github.com/oekit, ext:github.com/yi-nology/agent-harness]
+    requires: [model, agents, llm, repo, mcpclient, metrics, search, skills, egress, redact, ext:github.com/oagentkit, ext:github.com/oekit, ext:github.com/yi-nology/agent-harness]
     owner: platform
     managed: true
     notes: engine 不得依赖 service（测试文件反向导入豁免，Go 外部测试包语义）；executors/runner/scheduler/dispatch 是 engine 的子模块，内部互引允许
   - id: service
     roots: [internal/service]
-    requires: [model, repo, memstore, conf, agents, engine, llm, credentials, auth, accesslog, mcpclient, metrics, im, approvaltoken, skills, egress, ext:github.com/oagentkit, ext:github.com/oekit, ext:github.com/yi-nology/agent-harness]
+    requires: [model, repo, memstore, conf, agents, engine, llm, credentials, auth, accesslog, mcpclient, metrics, im, approvaltoken, skills, egress, redact, ext:github.com/oagentkit, ext:github.com/oekit, ext:github.com/yi-nology/agent-harness]
     owner: platform
     managed: true
   - id: kbgroup
     roots: [internal/kbgroup]
     requires: [] # 知识组键单源（批次二百二十七）：纯 stdlib 叶子层，根包飞轮饱和去重与 cmd/bq-kbclean --dedupe 共用键语义
+    owner: platform
+    managed: true
+  - id: redact
+    roots: [internal/redact]
+    requires: [] # 敏感载荷键名面脱敏（批次三百七十六）：纯 stdlib 叶子层。两个永久留存出口共用一条规则——事件面（bq_event 永久留存 + SSE 回放，engine/scheduler/publish）与审计链（bq_audit 永久留存 + 外发 SIEM，service/audit）。此前只有审计链有键名面，事件面只走 logredact 值模式 ⇒ map 裸值 {"password":"x"} 原样落库并广播。引擎不得依赖 service（红线）⇒ 规则下沉到本层，两侧各传自己的匹配口径与掩码字面量，规则单源
     owner: platform
     managed: true
   - id: mcpserver

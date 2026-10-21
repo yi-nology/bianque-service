@@ -22,7 +22,6 @@ import (
 	"net"
 	"net/http"
 	"os"
-	"regexp"
 	"strconv"
 	"time"
 
@@ -33,6 +32,7 @@ import (
 
 	"git.enjoye.top/enjoydream/bianque/internal/egress"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
+	"git.enjoye.top/enjoydream/bianque/internal/redact"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
 	"git.enjoye.top/enjoydream/bianque/internal/service/common"
 	"github.com/yi-nology/agent-harness/pii"
@@ -82,36 +82,12 @@ const (
 // AuditForwardCursorKey 外发游标的 bq_setting 键（多副本共享、重启续传）。
 const AuditForwardCursorKey = "audit.forward.cursor"
 
-// auditSensitiveKeyRe 敏感键名面（logredact 值模式之外的第二层纵深防御：
-// RedactValue 只打码 "password=xxx" 类字符串形态，map 裸值 {"password":"x"}
-// 不含模式无从命中——审计链永久留存+外发 SIEM，脱敏必须比过程日志更严）。
-var auditSensitiveKeyRe = regexp.MustCompile(
-	`(?i)(password|passwd|secret|token|api_?key|access_?key|private_?key|credential)`)
-
-// redactAuditDetail 递归键名脱敏：命中敏感键即整值打码（值形态无关），嵌套
-// map/slice 下探。与 logredact.RedactValue（值模式）叠加使用。
-func redactAuditDetail(v any) any {
-	switch t := v.(type) {
-	case map[string]any:
-		out := make(map[string]any, len(t))
-		for k, vv := range t {
-			if auditSensitiveKeyRe.MatchString(k) {
-				out[k] = "***"
-				continue
-			}
-			out[k] = redactAuditDetail(vv)
-		}
-		return out
-	case []any:
-		out := make([]any, len(t))
-		for i, vv := range t {
-			out[i] = redactAuditDetail(vv)
-		}
-		return out
-	default:
-		return v
-	}
-}
+// 第二层键名面（脱敏纵深）下沉到 internal/redact（批次三百七十六）：
+// 事件面（bq_event 永久留存 + SSE 回放）与审计链（bq_audit 永久留存 + 外发 SIEM）
+// 是仓内两个永久留存出口，威胁模型同款 ⇒ 规则单源。
+// 本处用**子串**口径（`redact.LooseKey`）：命中面与迁移前的正则
+// `(?i)(password|passwd|secret|token|api_?key|access_?key|private_?key|credential)`
+// **逐字一致** ⇒ 迁移零行为变化；事件面用精确口径（避免打掉计量字段）。
 
 // AuditEntry 一条审计记录的业务面（ID/链哈希由 repo 追加时补齐）。
 type AuditEntry struct {
@@ -208,7 +184,7 @@ func (s *AuditSvc) Record(e AuditEntry) {
 		redacted = map[string]any{}
 	}
 	// 第二层：键名脱敏（logredact 值模式打不到的 map 裸值形态）。
-	redacted, _ = redactAuditDetail(redacted).(map[string]any)
+	redacted, _ = redact.RedactKeys(redacted, "***", redact.LooseKey).(map[string]any)
 	// 第三层：PII 价值面（批次二百七十八）——手机号/身份证与键名无关，价值模式
 	// 直接命中；审计链永久留存+SIEM 外发，个人信息必须比过程日志更严。
 	// 面=出口面（留痕+外发，给人看）；blocked 信号的处置理由见 pii_redact.go。

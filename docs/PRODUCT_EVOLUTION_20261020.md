@@ -382,7 +382,8 @@ B 延后到有真实第三方作者再启动；A 不做。**
 | **P0-b** | **租户过滤漏拼门禁**：服务层「面向用户的租户读面」必须有隔离判定证据（共享判定面 / `team_id` 过滤 / 显式声明 `// tenant:iso <理由>`），三者皆无即红 | 门禁 | 1–2 d | **比 RLS 便宜一个数量级，且立刻有牙齿**：把「靠人记得拼」变成「漏了即红」。**它是 P0 的前置网**——先有网，再上 RLS，风险曲线才平。判据面经三次收窄（repo 层 WHERE 谓词 → handler 层 guard → 服务层租户读面）⇒ ✅ **已落（§8.27）** |
 | **P1** | **选主切换移交在飞会话**（§3.1 #2）：区分「回收」与「移交」 | 架构 | 3–5 d | leader 门已落地 ⇒ 控制面治理**做了一半**：门有了，但切换时在飞会话不交接 ⇒ 用户侧「会话莫名失败」。与 P1-b 同簇，先做门 |
 | **P1-b** | **leader 门覆盖检查门禁**（新增）：`background.go` 每个后台循环必须声明「每副本 / 仅 leader」，未声明即红 | 门禁 | 0.5 d | **刚落地的 leader 门没有回归保护**——新增后台循环忘记套门 ⇒ 多副本重复烧 LLM / 重复到期收敛，**静默复发**。成本最低、有牙齿 ⇒ ✅ **已落（§8.26.3）**，且**顺手挖出 3 个真缺口**（§8.26.4） |
-| **P1-c** | **事件面脱敏缺「键名面」层**（§8.31.7，已探针复核）——`publish.Pub` 只有**值模式**脱敏（`logredact` + `pii`），**没有键名面**：map 裸值 `{"password":"x"}` 与散文形态 `password is x` **原样通过** ⇒ 进 `bq_event`（**永久留存**）+ SSE 回放 | 纵深防御 | 0.5–1 d | **同族先例本仓已有**：审计链 `audit_svc.go` 的 `auditSensitiveKeyRe` + `redactAuditDetail`（命中敏感**键名**即整值打码），其注释自认「审计链永久留存+外发 SIEM，脱敏必须比过程日志更严」——而事件面威胁模型是同一句 ⇒ **两个永久留存出口脱敏深度不一致**。**实测今天没有活的口子**（96 处 `Pub(` 调用点无 map 形态敏感键；现役载荷是字符串，值模式命中）⇒ **潜在缺口非现网泄漏**。修法：键名规则**下沉复用**到两个出口 |
+| **P1-c** | **事件面脱敏缺「键名面」层**（§8.31.7，已探针复核）——`publish.Pub` 只有**值模式**脱敏（`logredact` + `pii`），**没有键名面**：map 裸值 `{"password":"x"}` 与散文形态 `password is x` **原样通过** ⇒ 进 `bq_event`（**永久留存**）+ SSE 回放 | 纵深防御 | 0.5–1 d | **同族先例本仓已有**：审计链 `audit_svc.go` 的 `auditSensitiveKeyRe` + `redactAuditDetail`（命中敏感**键名**即整值打码），其注释自认「审计链永久留存+外发 SIEM，脱敏必须比过程日志更严」——而事件面威胁模型是同一句 ⇒ **两个永久留存出口脱敏深度不一致**。**实测今天没有活的口子**（96 处 `Pub(` 调用点无 map 形态敏感键；现役载荷是字符串，值模式命中）⇒ **潜在缺口非现网泄漏**。⇒ ✅ **已落（§8.32）**：键名规则**下沉到叶子包 `internal/redact`**（**词元表单源**，两出口共用一份规则）；两出口各传自己的**匹配口径**——**事件面 = 精确匹配**（子串匹配会把 `prompt_tokens`/`total_tokens` 等**计量字段**全打成掩码 ⇒ **比漏打更坏的数据损坏**）、**审计链 = 子串匹配**（沿用其迁移前正则口径，命中面**逐字不变**，并由**旧正则黄金样本用例**钉成可执行契约）；变异 **5/5 红在预期点** |
+| **P1-d** | **入站 webhook 留痕面零脱敏**（§8.32.8，探针实测）——`bq_webhook_event.payload` 存**入站请求体原文快照**（截 2000 字），`payloadSnap` **零脱敏**：值模式 / 键名面 / PII **三层全无** ⇒ 外部系统推来的 `{"password":"x"}` 与手机号**明文进库** | 纵深防御 | 0.5 d | **本轮盘点第三个永久留存面时挖出的同族缺口**（P1-c 顺手盘出来的）。与 P1-c 的关键差别：**窗口 7 天**（`webhookEventsRetentionDays`，启动清扫）⇒ **不是永久留存**，但 7 天窗口内是明文、且 `ListEvents` 可查 ⇒ 仍属「明文凭据留存面」。修法方向（**未实施**）：`redact` 包已就位 ⇒ 载荷快照**先脱敏（值模式 + 键名面，JSON 解析失败回落值模式）再截断**——**顺序不能反**：先截断会让 JSON 不完整 ⇒ 键名面失效，而明文已写入 |
 | **P2** | **热重载锁内回调检查门禁**：三条规则（共享互斥注入 / 同锁重入 / 持锁调注入回调须声明） | 门禁 | 1 d | AGENTS.md 已记**实弹自锁死 deadlock**（持本锁调注入回调 → 自锁死）；判据面经探针实测收窄（原设想「持锁调注入回调」全仓 14 处、大半是时钟/拨号叶子缝 ⇒ 假红面大）⇒ ✅ **已落（§8.28）** |
 | **P2-b** | **迁移兼容矩阵门禁**：禁 `DROP COLUMN` / `ALTER … TYPE` / `ADD COLUMN … NOT NULL` 无默认 | 门禁 | 0.5–1 d | 防「升级炸库」；白名单式实现即可，判据明确 ⇒ ✅ **已落（§8.28，与 P2/P2-c 同批共用一套 AST 基础设施）** |
 | **P2-c** | **Runbook 命令可执行性门禁**：文档里的 `bianque <subcmd>` 必须在 `main.go` 已注册 | 门禁 | 0.5 d | 防 runbook 教用户敲不存在的命令（§8.16 已证「文档端点门禁无牙」的教训延伸）⇒ ✅ **已落（§8.28）**：判据面收窄为「用户照着敲的文档」，注册集从代码解析（单源） |
@@ -4086,5 +4087,176 @@ SQLite 的 `changes()` 与 PG 的 `UPDATE` 都计**匹配行**（而非「值变
 4. **P3-b 仍未完**：下一批建议 `e2etool/mcpcall`（74）+ `tooling/archcheck`（35），
    或解冻后的 `scheduler/plan`（248）。
 5. **并发在途面未触碰**：本轮只动了四个包的测试文件 + 台账 + `BATCHES.md`；
+   `internal/engine/scheduler/plan/plan.go`、`internal/tooling/deploy/main.go`、
+   `internal/llm/*`、`internal/search/*`、`web/*`、`idl/*` 等在途文件一律未动。
+
+### 8.32 本轮（2026-10-21 11:10–12:05）：**P1-c 落地** —— 键名面脱敏规则**下沉到叶子包 `internal/redact`**，两个永久留存出口各取自己的口径（+ 顺手盘出第三个留痕面 ⇒ 登记 P1-d）
+
+#### 8.32.1 缺口本体：同一条威胁模型，两条脱敏深度
+
+| 出口 | 落点 | 值模式 | **键名面** | PII |
+|---|---|---|---|---|
+| **事件面** `publish.Pub` | `bq_event`（永久留存）+ SSE 回放 | ✅ `logredact.RedactValue` | ❌ **无** | ✅ `pii.ApplyValue` |
+| **审计链** `audit_svc.Record` | `bq_audit_log`（永久留存）+ 外发 SIEM | ✅ | ✅ `auditSensitiveKeyRe` + `redactAuditDetail` | ✅ |
+
+两边的源码注释写的是**同一句威胁模型**（审计链：「审计链永久留存+外发 SIEM，脱敏必须比过程日志更严」；
+事件面：「`bq_event` 永久留存 + SSE 回放」）⇒ **同款威胁模型下脱敏深度不一致**，
+且不一致的方向是「更严的那个只有一半出口有」。
+
+**本轮不是救火**：上轮 §8.31.7 已实测「今天没有活的口子」（96 处 `Pub(` 调用点逐个核对，
+无 map 形态的敏感键名载荷）⇒ 事件面是**潜在缺口**。本轮做的是**把纵深补齐**，
+让「未来任何以 map 形态下发的敏感值」不再静默裸奔。
+
+#### 8.32.2 规则为什么不能住在审计包里：引擎不得依赖 service
+
+`publish` 在 `internal/engine/scheduler/publish`，审计在 `internal/service/audit`。
+规则若留在审计包里，只有三条出路，**每条都错**：
+
+1. **engine → service 依赖** ⇒ 撞架构红线（`docs/architecture-policy.yaml` 的依赖方向规则）；
+2. **两边各抄一份** ⇒ 规则**双源**，迟早漂移（且漂移方向是「一边严一边松」，极难发现）；
+3. **把规则搬到上层公共包** ⇒ 若那个包再依赖 service/service 的依赖，红线原地复现。
+
+⇒ **下沉到纯 stdlib 叶子包 `internal/redact`**（`requires: []`，零内部导入）：
+`docs/architecture-policy.yaml` 的 `modules` 段登记新模块（`roots: [internal/redact]`），
+并把 `redact` 加进 **engine 与 service** 的 `requires`。
+**判据源单一化**：两出口共用**一份** `sensitiveTokens` 词元表，差异只体现在「传哪个匹配口径」。
+
+#### 8.32.3 口径选择：**事件面精确 / 审计链子串**——子串会把用量数据全打死
+
+发布载荷里有大量**计量字段**：`prompt_tokens` / `completion_tokens` / `cached_tokens` /
+`reasoning_tokens` / `total_tokens` / `window_tokens` / `pressure_tokens` / `before_tokens` / `after_tokens`。
+
+若事件面沿用审计链的**子串**口径，词元 `token` 会把这**全部**打成掩码 ⇒
+`bq_event` 里的用量数据被毁 ⇒ **计价与评测读到掩码** ⇒
+**这是比漏打更坏的数据损坏**（漏打是「多留了明文」，误打是「把好数据毁了」，后者不可逆且无人报警）。
+
+⇒ **两口径各按其载荷实况定，不按「哪个更严」定**：
+
+| 口径 | 匹配 | 用在哪 | 为什么 |
+|---|---|---|---|
+| `ExactKey` | 键名**恰等于**敏感名 | 事件面 | 载荷有计量字段 ⇒ 只能精确 |
+| `LooseKey` | 键名**包含**敏感词元 | 审计链 | 载荷无计量字段 + 它自认「必须更严」⇒ 沿用迁移前口径（**命中面逐字不变**） |
+
+精确集合**额外**收录规范化复合名：`passphrase` / `credentials` / `client_secret` / `secret_key` /
+`auth_token` / `access_token` / `refresh_token` / `id_token` / `bearer`——
+它们**不会**与计量字段撞名（计量字段是复数形态 `*_tokens`，精确匹配碰不到）。
+
+**残余缺口显式登记**：`db_password` 这类复合名在精确口径下打不到 ⇒
+需要时在 `exactSensitiveKeys` **显式登记**（登记动作可见），不靠「以后再说」。
+
+#### 8.32.4 `internal/redact` 的形状：23 条语句、**100% 覆盖**
+
+- `ExactKey` / `LooseKey`：两个谓词，各自一个口径，**共用** `sensitiveTokens`；
+- `RedactKeys(v, mask, match)`：递归下探 `map[string]any` 与 `[]any`，命中即**整值**替换为掩码；
+  **不改调用方输入**（返回新结构）——事件面要求「不回写调用方载荷」；`match == nil` 回落精确；
+- **已知边界**（写进注释，不假装没有）：只下探两种容器形态（与审计链迁移前一致，
+  避免顺带改它的命中面）；掩码字面量由各出口自传（事件面 `****`、审计链 `***`，
+  **沿用各自既有字面量** ⇒ 对外可见形态不变）。
+
+#### 8.32.5 「迁移零行为变化」怎么从注释变成**可执行契约**
+
+审计链迁移前的正则是
+`(?i)(password|passwd|secret|token|api_?key|access_?key|private_?key|credential)`（**未加锚点** ⇒ 子串命中）。
+新词元表与它**逐项对应**（`api_?key` 这类「下划线可选」的写法拆成 `apikey` + `api_key` 两个词元，
+精确与子串两种口径才能共用同一份表）。
+
+但「逐项对应」写在注释里 = **不可验**。⇒ **把旧正则逐字复制进测试包当黄金样本**：
+
+```go
+var legacyAuditSensitiveKeyRe = regexp.MustCompile(
+    `(?i)(password|passwd|secret|token|api_?key|access_?key|private_?key|credential)`)
+// 遍历 30 个键名（含大小写变体、带前缀复合名、相似但不该命中的普通键）
+// 断言 LooseKey(k) == legacyAuditSensitiveKeyRe.MatchString(k)
+```
+
+⇒ 任何人改动词元表导致**审计链命中面漂移**，用例立刻红。
+**「迁移零行为变化」从此是可执行契约，不是声明。**
+
+**顺带把口径差异显式化**：审计链的子串口径**必然**会打码 `token_count`
+（这是「更严」的代价，也是它自己选的）⇒ 用例里**明写**这条取舍
+（`db_password` 被打码 ⇒ 钉住子串口径；`token_count` 也被打码 ⇒ 把取舍暴露在用例里），
+**不让口径差异悄悄发生**。
+
+#### 8.32.6 两出口接入点与判据
+
+| 出口 | 接入 | 掩码 | 判据 |
+|---|---|---|---|
+| 事件面 | `publish.Pub`：`logredact.RedactValue` **之后**加 `redact.RedactKeys(payload, "****", redact.ExactKey)` | `****` | map 裸值 `{"password":"x"}` 打码；`auth_token` 打码；**`prompt_tokens`/`total_tokens` 不被误伤**；广播同源；**不回写调用方载荷** |
+| 审计链 | `audit_svc.Record`：删私有 `auditSensitiveKeyRe` + `redactAuditDetail`，改 `redact.RedactKeys(redacted, "***", redact.LooseKey)` | `***` | 任一行不含明文；`db_password` 被打码（钉子串口径）；`token_count` 也被打码（口径取舍可见） |
+
+事件面的键名层**放在值模式之后**：值模式先吃掉 `"password=xxx"` 这类**值形态**，
+键名层再兜住**值形态打不到的形态**（map 裸值）——两层职责不重叠，顺序不敏感，
+但固定成「值 → 键名 → PII」三层纵深（审计链现已是同一顺序）。
+
+#### 8.32.7 变异验证 5/5 —— 其中一条的首版是**假红**
+
+| # | 变异 | 红在预期点 |
+|---|---|---|
+| M1 | 发布面退回「只有值模式」（键名层匹配器恒假） | ✅ `RedactsSensitiveKeyNames` |
+| M2 | 发布面口径错用子串（会打坏计量字段） | ✅ 同上（计量字段被误伤） |
+| M3 | 审计面口径错用精确（命中面漂移） | ✅ `TestAuditRecordRedactAndChain` |
+| M4 | 词元表删掉 `credential`（审计面命中面漂移） | ✅ `TestLooseKeyEqualsLegacyAuditRegex` |
+| M5 | 键名面命中时不整值打码 | ✅ `TestRedactKeysMasksWholeValueOnSensitiveKey` |
+
+**M1 的首版是假红，值得记**：变异最初写成「**删掉** `redact.RedactKeys(...)` 调用」⇒
+`redact` import 失用 ⇒ **编译器先拦**（`imported and not used`）⇒ **根本没跑到行为判据**。
+若只看「红了」，会误判成「判据有牙齿」——实际是编译器在拦。
+**修法**：变异改成「**匹配器恒假**」形态（`func(string) bool { return false }`）：
+键名层仍在但不生效 ≡ 退回「只有值模式」，且 import 仍被使用 ⇒ 编译过 ⇒ **行为红**。
+⇒ 脚本现在**先 `go build ./...` 判编译、再判红点**，编译先拦一律记作 `[FALSE-RED]` 而非通过。
+（**第三次**印证同一条纪律：变异里「红了」≠「红在你要的点上」。）
+
+#### 8.32.8 顺手盘出**第三个留痕面**：webhook 留痕零脱敏（⇒ 登记 §4.6 **P1-d**）
+
+补 P1-c 时顺手盘了「哪些表存的是载荷」，发现第三张：
+**`bq_webhook_event.payload` = 入站 webhook 的请求体原文快照**（截 2000 字），
+来源 `payloadSnap(body)`（`internal/service/webhook/webhook_svc.go`）——
+**`Ingest` 的第一行就是它**，随后原文进 `bq_webhook_event`。
+
+**探针实测**（临时探针，跑完即删，未留生产改动）：
+推 `{"password":"p@ssw0rd","phone":"13812345678","alert":"disk full"}` ⇒
+落库 payload = **原文明文**（密码与手机号都在）⇒ **值模式 / 键名面 / PII 三层全无**。
+
+**与 P1-c 的差别（降一档但不是零）**：这张表**有 TTL 清理**
+（`webhookEventsRetentionDays = 7`，启动清扫）⇒ **不是永久留存**；
+但 7 天窗口内是明文、且 `ListEvents` 可查 ⇒ 仍属「明文凭据留存面」。
+
+**处置**：**不在本批修**（一批只做一件；修法含「脱敏与截断的先后」决策）⇒
+**登记为 §4.6 P1-d**，修法方向写进该行：**先脱敏再截断**——
+**顺序不能反**（先截断 ⇒ JSON 不完整 ⇒ 键名面失效，而明文已经写进去了）。
+
+**另两条已盘的面不需要动**：`bq_session_input.content`（纯文本用户输入，键名面不适用，
+其面是值模式/PII）、`bq_memory_atom` / `bq_artifact_version`（文本内容，非结构化载荷）。
+
+
+#### 8.32.9 复验与本轮遗留
+
+**复验（全绿）**：`go build ./...` ✅、`go test ./...` ✅（全仓 **0 FAIL**）、
+`go vet` ✅、**`make lint` 0 issues** ✅、**`make cover-gate` ✅**（**60.0%**（门槛 58%））、
+其余 16 项门禁 ✅（`architecture-check` / `scheduler-pkg-check` / `ledger-sections-check` /
+`config-check` / `fmt-check` 等）+ 两个脚本门禁 ✅（`check-ledger-sections.sh` /
+`check-scheduler-pkg-boundary.sh`）。
+
+**覆盖率说明（避免把别人的账算进本批）**：本批**不是铺包批次**（改的是脱敏语义）⇒
+`internal/` 读数的增量主要来自**并发在途的 worker 产物**
+（`internal/e2etool/mcpcall` 0→98.6% + `internal/tooling/archcheck` 0→97.1%，
+**下一批入库**）⇒ **本批新增代码自身**的覆盖是 `internal/redact` **23 条语句 100%**
+（新包自带判据自证，见 §8.32.4）。
+
+**本轮遗留**：
+
+1. **P1-d**（§8.32.8）：入站 webhook 留痕面零脱敏 ⇒ **7 天窗口内的明文凭据留存**。
+   修法方向已定（**先脱敏再截断**，顺序不能反）⇒ 独立批次。
+2. **精确口径的残余缺口**（**已显式登记**，不假装没有）：`db_password` 这类复合名
+   在精确口径下打不到 ⇒ 需要时在 `internal/redact` 的 `exactSensitiveKeys` **显式登记**
+   （登记动作可见）。审计链不受影响（子串口径本就命中）。
+3. **散文形态仍未收**：`password is x` 这类**非 `key=value`** 形态，两个出口都打不到
+   （值模式层的固有限制）⇒ 需单独评估（上轮已记，仍未做）。
+4. **未改的既有面**（已盘、不需要动）：`bq_session_input.content`（用户输入原文，
+   脱敏面是值模式/PII）、`bq_memory_atom` / `bq_artifact_version`（文本内容，非结构化载荷）。
+5. **P3-b 继续**：下一批入库 `e2etool/mcpcall`（74）+ `tooling/archcheck`（35）；
+   `scheduler/plan`（248）与 `tooling/deploy`（82）**仍被并发在途占用** ⇒ 主动跳过。
+6. **并发在途面全程未触碰**：本批只动了 `internal/redact`（新包）+ 两个出口的
+   脱敏调用 + `docs/architecture-policy.yaml`（登记新模块）+ 台账 + `BATCHES.md`；
    `internal/engine/scheduler/plan/plan.go`、`internal/tooling/deploy/main.go`、
    `internal/llm/*`、`internal/search/*`、`web/*`、`idl/*` 等在途文件一律未动。

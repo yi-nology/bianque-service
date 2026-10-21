@@ -443,3 +443,57 @@ func TestGateFallsBackToConfirmSemantics(t *testing.T) {
 		t.Fatalf("兜底门裁决理由须点明 confirm 模式：%q", dec.Reason)
 	}
 }
+
+// TestPubRedactsSensitiveKeyNamesWithoutDamagingUsageFields 键名面（第二层纵深，
+// 批次三百七十六）：值模式打不到的 **map 裸值形态**（{"password":"x"}）由键名面兜住；
+// 而**计量字段不得被误伤**（prompt_tokens / total_tokens 原样留存）——
+// 子串匹配「token」会把它们全打成 ****，那是比漏打更坏的数据损坏（用量数据被毁）。
+func TestPubRedactsSensitiveKeyNamesWithoutDamagingUsageFields(t *testing.T) {
+	pinPIIPolicy(t)
+	p, _, db, bus, _ := newPublisher(t, true)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	ch, unsub := bus.Subscribe(ctx)
+	defer unsub()
+
+	payload := map[string]any{
+		"password":      "hunter2secret",
+		"auth_token":    "at-abcdef123456",
+		"prompt_tokens": 1234,
+		"total_tokens":  1801,
+		"keep":          "普通文本",
+	}
+	p.Pub("s-keyname", "c1", nil, eventbus.EventToolCall, "info", payload)
+
+	row := oneEvent(t, db, "s-keyname", eventbus.EventToolCall)
+	stored := payloadOf(t, row)
+	for _, k := range []string{"password", "auth_token"} {
+		if stored[k] != "****" {
+			t.Fatalf("敏感键 %q 应整值打码: %v", k, stored[k])
+		}
+	}
+	if strings.Contains(string(row.Payload), "hunter2secret") ||
+		strings.Contains(string(row.Payload), "at-abcdef123456") {
+		t.Fatalf("凭据明文进了落库载荷: %s", string(row.Payload))
+	}
+	// 计量字段必须原样留存（JSON 往返后是 float64）
+	if stored["prompt_tokens"] != float64(1234) {
+		t.Fatalf("计量字段 prompt_tokens 被误伤: %v", stored["prompt_tokens"])
+	}
+	if stored["total_tokens"] != float64(1801) {
+		t.Fatalf("计量字段 total_tokens 被误伤: %v", stored["total_tokens"])
+	}
+	if stored["keep"] != "普通文本" {
+		t.Fatalf("非敏感值被改: %v", stored["keep"])
+	}
+	// 广播出去的载荷同样脱敏（三个出口同源）
+	ev := recvEvent(t, ch)
+	bp := ev.Payload
+	if bp["password"] != "****" || bp["auth_token"] != "****" {
+		t.Fatalf("广播载荷未脱敏: %v", bp)
+	}
+	// 不回写调用方载荷
+	if payload["password"] != "hunter2secret" {
+		t.Fatalf("调用方载荷被就地改写: %v", payload["password"])
+	}
+}

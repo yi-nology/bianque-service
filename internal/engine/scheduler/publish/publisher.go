@@ -19,6 +19,7 @@ import (
 
 	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
+	"git.enjoye.top/enjoydream/bianque/internal/redact"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
 	"github.com/oagentkit/guardx/logredact"
 	"github.com/yi-nology/agent-harness/eventbus"
@@ -56,6 +57,16 @@ func (p *Publisher) Pub(sessionID, caseID string, stepID *uint64, typ, level str
 	// 全开 + mask 缺省），故处置形态与原调用逐字节相同。
 	redacted, _ := pii.ApplyValue(pii.SurfaceOutput, payload)
 	payload, _ = redacted.(map[string]any)
+	// 键名面（第二层纵深防御，批次三百七十六）：值模式打不到的 **map 裸值形态**
+	// （`{"password":"x"}` 不含值形态 ⇒ logredact 无从命中）⇒ 命中敏感**键名**即整值打码。
+	//
+	// 为什么用**精确**匹配而非子串：发布载荷里有大量计量字段（prompt_tokens /
+	// completion_tokens / cached_tokens / total_tokens …）⇒ 子串匹配「token」会把
+	// 用量数据全打成 ****（比漏打更坏的数据损坏：bq_event 的用量被毁 ⇒ 计价与评测
+	// 读到掩码）。审计链那条子串口径留在审计面（它的载荷里没有计量字段）。
+	//
+	// 规则单源在 internal/redact（引擎不得依赖 service ⇒ 规则不能住在审计包里）。
+	payload, _ = redact.RedactKeys(payload, "****", redact.ExactKey).(map[string]any)
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	row := model.Event{

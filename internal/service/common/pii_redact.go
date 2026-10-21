@@ -14,7 +14,9 @@ import "github.com/yi-nology/agent-harness/pii"
 // # 面的选择（调用方按数据流向显式指定）
 //
 //   - pii.SurfaceOutput：给人看的出口面——审计链留痕（永久留存 + SIEM 外发）、
-//     事件面（bq_event 留存 + SSE 回放）、工单回写 / Jira 建单、告警回推文案。
+//     事件面（bq_event 留存 + SSE 回放）、工单回写 / Jira 建单、告警回推文案、
+//     **入站 webhook 留痕**（bq_webhook_event.payload：窗口 7 天 + ListEvents 可查，
+//     批次三百七十八登记）。
 //   - pii.SurfaceInput：进模型面——记忆事实卡（召回时进 system prompt，
 //     runner/assemble.go 把召回块拼进 system）。
 //

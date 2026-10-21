@@ -22,11 +22,15 @@ import (
 	"time"
 
 	"git.enjoye.top/enjoydream/bianque/internal/model"
+	"git.enjoye.top/enjoydream/bianque/internal/redact"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
+	"github.com/oagentkit/guardx/logredact"
 	"github.com/oekit/concurrency/ratelimit"
 	ekituidgen "github.com/oekit/kitx/uidgen"
+	"github.com/yi-nology/agent-harness/pii"
 	"gorm.io/gorm"
 
+	"git.enjoye.top/enjoydream/bianque/internal/service/common"
 	"git.enjoye.top/enjoydream/bianque/internal/service/content"
 	"git.enjoye.top/enjoydream/bianque/internal/service/identity"
 	"git.enjoye.top/enjoydream/bianque/internal/service/session"
@@ -246,9 +250,61 @@ func (s *WebhookSvc) allowRate(name string, perMin int) bool {
 	return cur.sw.Allow()
 }
 
-// payloadSnap 载荷快照（留痕截断）。
+// payloadSnap 载荷快照（留痕截断 + 三层脱敏，批次三百七十八）。
+//
+// # 为什么必须脱敏（缺口本体，台账 §8.32.8）
+//
+// 快照是**入站请求体原文**，而 Ingest 的**第一行**就取它 ⇒ 任何分支
+// （未知源 / 停用 / 鉴权失败 / 限频 / 坏载荷）都会把 body 落进
+// bq_webhook_event.payload。此前**零脱敏** ⇒ 外部系统推来的凭据与手机号
+// **明文进库**（探针实测：`{"password":"p@ssw0rd","phone":"13812345678"}`
+// 原样落库）。该表保留窗口 7 天（启动清扫）且 `ListEvents` 可查。
+//
+// # 三层与顺序（与事件面 publish.Pub / 审计链 audit_svc.Record 同构）
+//
+// 值模式（logredact）→ 键名面（internal/redact）→ PII（pii）。
+//
+// **先脱敏再截断**（顺序不能反）：截断在前 ⇒ JSON 变得不完整 ⇒ 键名面
+// 无从命中（只能回落文本级值模式）。
+// **实测校正**（探针，见台账 §8.34）：文本级值模式**能**覆盖 JSON 文本形态
+// （`"password":"x"` → `"password=****"`）⇒ 对**字符串值**而言顺序不敏感；
+// 但**只有键名面能覆盖的形态**（敏感键的**值是对象/数组** ⇒ 文本级值模式
+// 打不到内层明文）会漏 ⇒ 顺序一旦倒置，这类载荷的明文就留在快照里。
+//
+// # 凭据打码**不依赖 PII 开关**
+//
+// 值模式与键名面是无条件的（logredact / redact 都不看 pii 的全局开关）⇒
+// 即使生产把 PII 关掉（`run.go` 的 `pii.SetEnabled(cfg.PIIValueMaskOn())`），
+// **凭据也不会明文入库**；PII 只决定手机号/身份证这类**个人信息**打不打码。
+//
+// # 键名面用**子串**口径（`redact.LooseKey`）
+//
+// webhook 载荷由**外部系统**决定，键空间不可控 ⇒ 取严（同审计链取舍：
+// 留痕里少一个计量数字的代价，远小于留明文凭据）。
+//
+// # 形态变化（已知且刻意）
+//
+// JSON body 脱敏后**重新序列化** ⇒ 快照不再逐字等于原 body（键序按
+// json.Marshal 稳定、空白消失），但**语义等价**；非 JSON body 保留原文本
+// （只过值模式 + PII）。快照的第一用途是**排障**（看清请求体里有什么），
+// 不是「逐字回放」⇒ 语义等价足够。
 func payloadSnap(body []byte) string {
-	return string(body[:min(len(body), webhookPayloadCap)])
+	snap := string(body)
+	var obj any
+	if err := json.Unmarshal(body, &obj); err != nil {
+		// 非 JSON（坏载荷分支也会留痕）：回落字符串级值模式 + PII。
+		snap = logredact.Redact(snap)
+		snap = common.PiiRedact(pii.SurfaceOutput, snap)
+	} else {
+		// 结构化 body：三层脱敏后重新序列化。
+		out := logredact.RedactValue(obj)
+		out = redact.RedactKeys(out, "***", redact.LooseKey)
+		out = common.PiiRedactValue(pii.SurfaceOutput, out)
+		if b, err := json.Marshal(out); err == nil {
+			snap = string(b)
+		}
+	}
+	return snap[:min(len(snap), webhookPayloadCap)]
 }
 
 // verifySignature HMAC-SHA256 验签：头形态 `sha256=<hex hex小写>`，对原始 body 计算。

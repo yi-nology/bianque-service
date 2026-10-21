@@ -388,7 +388,7 @@ B 延后到有真实第三方作者再启动；A 不做。**
 | **P2-b** | **迁移兼容矩阵门禁**：禁 `DROP COLUMN` / `ALTER … TYPE` / `ADD COLUMN … NOT NULL` 无默认 | 门禁 | 0.5–1 d | 防「升级炸库」；白名单式实现即可，判据明确 ⇒ ✅ **已落（§8.28，与 P2/P2-c 同批共用一套 AST 基础设施）** |
 | **P2-c** | **Runbook 命令可执行性门禁**：文档里的 `bianque <subcmd>` 必须在 `main.go` 已注册 | 门禁 | 0.5 d | 防 runbook 教用户敲不存在的命令（§8.16 已证「文档端点门禁无牙」的教训延伸）⇒ ✅ **已落（§8.28）**：判据面收窄为「用户照着敲的文档」，注册集从代码解析（单源） |
 | **P3** | **SQLite→PG 形态切换工具**（§3.1 #3） | 工具 | 3–5 d | 升 cluster 的必经之路；当前只能手工导，漏字段/漏附件/漏向量无法发现 |
-| **P3-b** | **`cover-gate` 覆盖率回归**（§8.25.5）：原需 **+373** 条覆盖语句 | 债务 | 多批次 | CI 当前红；**只能靠真测试补**——改阈值/改分母是掩盖（实测捷径存在，明确不走）⇒ ✅ **第一批已落（§8.29）**：`scheduler/contract` 0→100% + `scheduler/recovery` 0→99.2%；**第二批已落（§8.31）**：`scheduler/publish` 0→100% + `scheduler/queue` 0→99.1% + `e2etool/fakeoidc` 0→93.1% + `e2etool/fakeidp` 0→98.0%。⇒ `internal/` **57.54% → 59.54%**（+575 条覆盖语句，分母几乎未动），**`cover-gate` 转绿且余量 0.6pp → 1.54pp**；余量仍被并发会话持续侵蚀 ⇒ **继续铺包不是可选项** |
+| **P3-b** | **`cover-gate` 覆盖率回归**（§8.25.5）：原需 **+373** 条覆盖语句 | 债务 | 多批次 | CI 当前红；**只能靠真测试补**——改阈值/改分母是掩盖（实测捷径存在，明确不走）⇒ ✅ **第一批已落（§8.29）**：`scheduler/contract` 0→100% + `scheduler/recovery` 0→99.2%；**第二批已落（§8.31）**：`scheduler/publish` 0→100% + `scheduler/queue` 0→99.1% + `e2etool/fakeoidc` 0→93.1% + `e2etool/fakeidp` 0→98.0%；**第三批已落（§8.33）**：`e2etool/mcpcall` 0→98.6% + `tooling/archcheck` 0→97.1%（**架构门禁本体** + e2e MCP 客户端 ⇒ 退出码契约漂移会让门禁/e2e 判定口径静默失效）。⇒ `internal/` **57.54% → 59.96%**（**+711 条覆盖语句**，分母几乎未动），**`cover-gate` 转绿且余量 0.6pp → 1.96pp**；余量仍被并发会话持续侵蚀 ⇒ **继续铺包不是可选项** |
 | **P3-c** | **`FinalizeSession` 终报写入未入 CAS**（§8.29.6 探针复核；**§8.30 已落**）——条件迁移**零行**（调用方判「他方已处理」）时，**终报仍被无条件覆写** | 缺陷 | 0.5–1 d | 多副本竞态下 loser 覆写 winner 的终报；`finishSessionFailed`（failed 报告）与 `finishRecoveredSession`（succeeded 报告）撞车 ⇒ 可能留下「**status=succeeded 但终报写着「## 会话失败」**」的不一致态。⇒ ✅ **已落（§8.30）**：终报两列与 `status` 并入**同一条带 `from` 条件的 UPDATE**（终报写进入 CAS 之内，事务边界与 `ok` 语义不变）；三个生产调用方**全是 CAS 用法**；判据三条形态各钉一条用例 + 真 PG 双方言验证 + 变异 2/2 红在预期点 |
 | **外部** | §4.4 #20–#24（成本实测 / 影子计费 / 交付证据 / license 机制 / 客户工单基线） | 商务 | — | **需要外部条件**（MaaS 订阅、资质、客户现场），仓内无法闭环 ⇒ 与代码批次解耦推进 |
 
@@ -404,8 +404,8 @@ B 延后到有真实第三方作者再启动；A 不做。**
    ~~`scheduler/publish`~~ ✅ **已落（§8.31，0%→100%）**、~~`scheduler/queue`~~ ✅ **已落（§8.31，0%→99.1%）**、
    ~~`e2etool/fakeoidc`~~ ✅ **已落（§8.31，0%→93.1%）**、~~`e2etool/fakeidp`~~ ✅ **已落（§8.31，0%→98.0%）**：
    **两批合计 +575 条覆盖语句 ⇒ `internal/` 57.54%→59.54%，`cover-gate` 转绿且余量 0.6pp→1.54pp**。
-   **下一批建议**：`e2etool/mcpcall`（74）+ `tooling/archcheck`（35）；
-   `scheduler/plan`（248）与 `tooling/deploy`（82）**被并发在途占用**，解冻后各拿一批。
+   ~~`e2etool/mcpcall`~~ ✅ **已落（§8.33，0→98.6%）**、~~`tooling/archcheck`~~ ✅ **已落（§8.33，0→97.1%）**：
+   **下一批建议**：`scheduler/plan`（248，**调度计划面**）+ `tooling/deploy`（82，**部署工具面**）——**两者仍被并发在途占用**，解冻后各拿一批（都比本批两个包更靠生产路径）。
    ⚠️ **本批的额外收获**：补真测试顺带抓出**一个脱敏纵深缺口**（事件面缺键名面，§8.31.7）与
    **五处夹具语义风险**（§8.31.8）⇒ **补测试的收益不止覆盖率数字**。
 
@@ -4260,3 +4260,120 @@ var legacyAuditSensitiveKeyRe = regexp.MustCompile(
    脱敏调用 + `docs/architecture-policy.yaml`（登记新模块）+ 台账 + `BATCHES.md`；
    `internal/engine/scheduler/plan/plan.go`、`internal/tooling/deploy/main.go`、
    `internal/llm/*`、`internal/search/*`、`web/*`、`idl/*` 等在途文件一律未动。
+
+### 8.33 本轮（2026-10-21 12:10–12:50）：**P3-b 覆盖率补齐第三批：两个门禁/夹具包** —— `e2etool/mcpcall` 0→98.6% + `tooling/archcheck` 0→97.1%，`internal/` **59.54% → 59.96%**（28803 语句 / 已覆盖 17270，`cover-gate` 报 60.0%）
+
+#### 8.33.1 为什么还值得铺这两个包：它们是**门禁本体**与**e2e 客户端**
+
+上批结论是「余量 1.54pp，��发会话持续抬高分母 ⇒ 继续铺包不是可选项」。
+本轮取的两个包**不是随便挑的零覆盖包**：
+
+- **`internal/tooling/archcheck`** —— **架构门禁的宿主侧薄壳**（判定执行体已下沉到
+  `agent-harness/archcheck`，宿主只做「定位仓根 + 加载 policy + 渲染报告」）。
+  它是**门禁本体**：`make architecture-check` 直接调它 ⇒ 它的退出码语义一旦漂移，
+  **整仓的架构治理静默失效**（门禁自己红了没人看，或门禁自己绿了但判据没跑）。
+- **`internal/e2etool/mcpcall`** —— e2e/devtools 的 MCP 客户端（`bianque e2e mcpcall …`）。
+  它的**退出码契约**被 e2e 脚本断言（`tools/list` 输出工具名数组、`tools/call` 输出结果原文）
+  ⇒ 退出码或输出形态漂移 ⇒ **e2e 判定口径漂移**（可能把「工具报错」读成「工具返回空」）。
+
+#### 8.33.2 `e2etool/mcpcall`：0% → **98.6%**（15 个用例）
+
+**退出码契约是这包的核心**（子代理先用探针实测出真值，再写断言——**不是照源码猜**）：
+
+| 场景 | 退出码 | stdout | stderr |
+|---|---|---|---|
+| 缺位置参数 | 2 | 空 | 用法提示 |
+| 未知 method | 2 | 空 | `未知 method: tools/bogus` |
+| `tools/call` 缺 `-name` | 2 | 空 | `tools/call 需 -name` |
+| `-args` 非法 JSON | 2 | 空 | `args JSON 非法: …` |
+| 非法 flag（子进程） | 2 | 空 | flag 包用法输出 |
+| `-h`（子进程） | **0** | 空 | flag 包用法输出 |
+| `tools/list` 成功 | 0 | `["echo","empty","image"]` | 空 |
+| `tools/call` 成功 | 0 | `echo:hi`（**结果原文**，非 JSON 包裹） | 空 |
+| `tools/call` 非文本内容 | 0 | JSON 数组 | 空 |
+| **空结果** | **1** | 空 | `空结果` |
+| 目标不可达 | 1 | 空 | `initialize: …` |
+| **非法 port** | **1** | 空 | `client: … invalid port` |
+| 服务端失败 | 1 | 空 | `tools/list:` / `tools/call:` 起头 |
+
+**两条被实测纠正的认知**（都是「照源码猜会猜错」的地方）：
+
+1. **非法 port ⇒ 退出码 1，不是 2**——它在 `client.NewStreamableHttpClient` 的 URL 解析就炸
+   （`client:` 分支），**根本走不到方法分发**；退出码 2 只属于「参数面错误」这一类。
+2. **所有错误分支一律落 stderr、stdout 保持空**——这条「落点契约」本身被逐条钉住
+   （不是「有错误就行」）。
+
+**其余判据**：`-token` ⇒ 请求头 `Authorization: Bearer tok-1`；`tools/call` 调不存在的工具 ⇒ 退出码 1
+且 stderr 以 `tools/call:` 起头。
+
+#### 8.33.3 `tooling/archcheck`：0% → **97.1%**（10 个用例，`Main` 100%）
+
+全部用 `t.TempDir()` 小夹具（**不扫本仓**⇒ 判据不依赖本仓现状 ⇒ 不会随本仓演进而假红）：
+
+- **违反 `requires`** ⇒ 退出码 1，报告含**文件路径 + import 路径 + 模块 id**，末行是未通过结论行；
+- **合规依赖** ⇒ 退出码 0 + 末行「通过」；
+- **fail-closed 三态**（这包的关键性质）：
+  `requires` 引用**未登记模块 id** ⇒ 退出码 **2** 且 stderr 点名该 id、
+  且**不得输出「通过」**；policy 缺失 ⇒ 退出码 2 + `加载 policy`；找不到 go.mod ⇒ 退出码 2 + `未找到 go.mod`；
+- **报告写失败 ⇒ 退出码 2**（**不许拿残缺报告当结论**）；
+- **warn 级违规 ⇒ 退出码 0**（警告级不阻断）+ 结论行写明「警告级…不阻断」；
+- `--report` 全量 vs 默认截断：11 条违规时默认档截断 10 条 + `另有 1 处`，`--report` 出全量 11 条；
+- `repoRoot()` 从**子目录**向上找**最近的** go.mod（不是仓根第一层）。
+
+#### 8.33.4 父代理的独立复核（不直接采信子代理结论）
+
+1. **覆盖率实测一致**：`mcpcall` 98.6% / `archcheck` 97.1%，与子代理报告**逐字相符**；
+2. **抽查断言方向**（记忆里那条教训：「断言写反的用例照样绿」）：
+   `TestMainInvalidAddrIsClientError` 断的是 `code != 1 ⇒ Fatalf`（**放行/失败方向正确**）；
+   `TestMainUnregisteredModuleIDFailsClosed` 断的是 `code != 2` **且** `strings.Contains(out, "架构治理检查通过") ⇒ Error`
+   （**fail-closed 的「不得输出通过」也被钉住**）——**两处方向都对，不是红着好看**；
+3. **子代理报告的生产代码观察**（**本轮未改任何生产代码**）：
+   `mcpcall/main.go:32-34` 的 `fs.Parse` 错误分支**不可达**（flag 面用 `ExitOnError`，
+   非法 flag 由 flag 包自己 `os.Exit(2)`）⇒ 是**死代码**不是缺陷；
+   `-addr` 无形态校验（非法端口一路走到 URL 解析才炸）⇒ **退出码非 0、诊断落 stderr、契约自洽**，
+   不是 bug。两处都属**行为面变更**，需先定案再动 ⇒ 登记为待办，不在本批改。
+
+#### 8.33.5 变异验证 8/8 —— 其中两条的首版又是**编译先拦的假红**
+
+| # | 变异 | 红在预期点 |
+|---|---|---|
+| M1 | mcpcall 缺位置参数 ⇒ 退出码 2（改 0） | ✅ `TestMainNoPositionalArgPrintsUsage` |
+| M2 | mcpcall 空结果 ⇒ 退出码 **1**（改 0 ⇒ **假绿**） | ✅ `TestMainToolsCallEmptyResultRejected` |
+| M3 | mcpcall token 应发 `Bearer` 头（去前缀） | ✅ `TestMainTokenSentAsBearer` |
+| M4 | mcpcall `tools/call` 应打印结果原文（文本分支改为不命中） | ✅ `TestMainToolsCallPrintsRawText` |
+| M5 | archcheck policy 加载失败 ⇒ fail-closed 退出码 2（改 0） | ✅ `TestMainUnregisteredModuleIDFailsClosed` |
+| M6 | archcheck 阻断违规 ⇒ 退出码 1（改 0） | ✅ `TestMainReportsRequiresViolation` |
+| M7 | archcheck `--report` 应出全量清单（永远截断） | ✅ `TestMainReportFlagListsAllViolations` |
+| M8 | archcheck 仓库根应按**最近的** go.mod 定位（只看当前目录） | ✅ `TestRepoRootFindsNearestGoMod` |
+
+**M7 / M8 的首版是假红**（**本轮第五次**撞上「红了≠红在预期点上」）：
+- M7 首版把 `Full: reportOnly` 改成 `Full: false` ⇒ `reportOnly` 变成**未使用变量** ⇒ 编译器先拦；
+- M8 首版用「一次性 for 条件」实现「只看当前目录」⇒ 编译器判 `missing return` 先拦。
+
+⇒ 两处都改成**仍能编译、但语义确实变了的**形态：
+`Full: reportOnly && false`（变量仍被使用）；
+M8 改成**一次替换两处**（引入 `start` 变量 + 父目录判据加 `dir == start` 短路）——
+**分开改会各自编译失败**（`start` 未使用 / 未定义）⇒ 编译先拦 = 假红。
+⇒ **本轮教训再添一条**：一个变异若需要改**多处**，必须**一次替换到位**，
+否则「改一半」的中间态编译不过，会被误读成「判据有牙齿」。
+
+#### 8.33.6 复验与本轮遗留
+
+**复验（全绿）**：`go build ./...` ✅、`go test ./...` ✅（全仓 **0 FAIL**）、`go vet` ✅、
+**`make lint` 0 issues** ✅、**`make cover-gate` ✅「internal 覆盖率: 60.0%」**、其余 16 项门禁 ✅
+（`architecture-check` / `scheduler-pkg-check` / `ledger-sections-check` / `fmt-check` 等）
++ 两个脚本门禁 ✅（`check-ledger-sections.sh` / `check-scheduler-pkg-boundary.sh`）。
+**覆盖率**：`internal/` **59.54%（17134/28777）→ 59.96%（17270/28803）**，**+136 条覆盖语句**；
+分母 +26 条（**本批新增生产代码 0 条**——只加测试文件 ⇒ 分子是纯增益；
+分母的 +26 来自本批新增的 `internal/redact` 23 条 + 并发会话同期 3 条）。
+⇒ **余量 1.54pp → 1.96pp（≈565 条语句）**。
+
+**本轮遗留**：
+
+1. **`mcpcall/main.go:32-34` 死代码**（`fs.Parse` 的错误分支不可达）——
+   修法二选一（删掉这 3 行 / 改成 `flag.ContinueOnError` 自处理），
+   **但后者会改变 `-h` 的退出语义**（现在由 flag 包给 0）⇒ **属行为面变更，先定案再动**；
+2. **`-addr` 无形态校验**（非法端口的诊断是 Go 的 `invalid port … after host`）——
+   同属行为面变更，本批不动；
+3. **P3-b 剩余大户**：`scheduler/plan`（248）与 `tooling/deploy`（82）**仍被并发在途占用** ⇒ 主动跳过；
+   解冻后建议各拿一批（`plan` 是**调度计划面**，`deploy` 是**部署工具面**，都比本批两个包更靠生产路径）。

@@ -118,7 +118,12 @@ func (f *Finalizer) FinalizeTaskError(ctx context.Context, db *gorm.DB, sess *mo
 // 以「受影响行数 + Cause 复查」裁决；随后依次：排队续跑（P1-4 预算闸）→ 目标驻留续跑
 // （P3-1）→ succeeded 终态 + needs_review 复核 + SSE 打字机分片。
 func (f *Finalizer) FinalizeTaskSuccess(ctx context.Context, db *gorm.DB, sess *model.Session, final *protocol.Report) (string, error) {
-	dctx, dcancel := contract.DetachedCtx()
+	// 终态落库用**宽裕的独立 ctx**（30s，contract.DetachedFinalizeCtx）：
+	// 本函数的写序列（终报 → 续跑判定 → 终态 UPDATE → 回读）共数次 DB RTT，
+	// 且终态 UPDATE 必须与「展示面」彻底解耦（SSE 报告分片下发是其中最慢的一环）。
+	// 详见 contract.DetachedFinalizeCtx 的注释（2026-10-22 215 生产实弹：
+	// 5 秒预算被分片下发吃光 ⇒ 终态 UPDATE 静默 0 行 ⇒ 会话永久滞留 running）。
+	dctx, dcancel := contract.DetachedFinalizeCtx()
 	defer dcancel()
 	// 终报双源一次成形（批次一百三十七）：Markdown 用户面 + 协议 JSON 机器面（final_report_json，
 	// 下游自动化/工单回写消费）同源落库；序列化失败降级纯 Markdown 不阻塞收尾。
@@ -187,13 +192,32 @@ func (f *Finalizer) FinalizeTaskSuccess(ctx context.Context, db *gorm.DB, sess *
 		return model.SessionCancelled, nil
 	}
 	_ = repo.SetSessionFinal(dctx, db, sess.SessionID, finalMD, &finalJSON)
-	// SSE 真打字机：定稿报告分片节奏化下发（走编排 ctx，取消/停机即停发——余量由
-	// 上面的 FinalReport 落库与 REST 报告端点兜底，绝不阻塞收尾簿记）。
-	f.Compactor().StreamReportDeltas(ctx, sess.SessionID, sess.CaseID, finalMD)
+	// ⚠️ **终态落库必须在 SSE 分片下发之前**（2026-10-22 215 生产实弹修复）。
+	//
+	// 原顺序是「先分片下发 → 再落终态」，与本段注释宣称的「绝不阻塞收尾簿记」
+	// **恰好相反**：`StreamReportDeltas` 按 40ms/片节拍逐片下发（报告越大越久），
+	// 29490 字符 ≈ 169 片 ≈ **6.8 秒** ⇒ 而 `dctx` 是 `DetachedCtx()`（**5 秒超时**）
+	// ⇒ 分片下发完 dctx 已过期 ⇒ 随后的 `UpdateSessionStatus` 被 ctx 取消
+	// ⇒ **静默 0 行**（`context deadline exceeded`）⇒ 随后的回读同样失败
+	// ⇒ 报「收尾窗口内会话状态已被他路收敛且回读失败」⇒
+	// **会话永久滞留在 running**（DB 与事件不一致：终报已落、终态未落、
+	// 无 `session_finished` 事件、turn_ended 的 status 谎报 failed）。
+	//
+	// 生产实弹证据（215，sess-1022-4bxbnew2）：
+	//   成功收尾终态落库失败 session=sess-1022-4bxbnew2: context deadline exceeded
+	//   SELECT * FROM "bq_session" ... err=context deadline exceeded
+	//
+	// 教训：**展示面（分片下发）不得排在状态收敛面之前**——它可能慢、可能失败、
+	// 可能拖过 ctx 预算；而状态收敛是**数据面的一致性承诺**，必须先落。
+	// 分片下发放到终态落库之后：它走编排 ctx（取消/停机即停发），
+	// 慢或中断都不影响已落的终态；REST 报告端点仍是兜底。
 	ok, ferr := repo.UpdateSessionStatus(dctx, db, sess.SessionID, model.SessionRunning, model.SessionSucceeded)
 	if ferr != nil {
 		f.Logf("成功收尾终态落库失败 session=%s: %v", sess.SessionID, ferr)
 	}
+	// SSE 真打字机：定稿报告分片节奏化下发（走编排 ctx，取消/停机即停发——余量由
+	// 上面的 FinalReport 落库与 REST 报告端点兜底，**不阻塞收尾簿记**：终态已落）。
+	f.Compactor().StreamReportDeltas(ctx, sess.SessionID, sess.CaseID, finalMD)
 	if !ok {
 		// 0 行：收尾窗口内状态被他路收敛（用户取消 API 先行迁移 / cluster 他副本认领）——
 		// 按库内现终态补发事件，不谎报 succeeded。

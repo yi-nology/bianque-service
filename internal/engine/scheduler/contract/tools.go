@@ -44,6 +44,27 @@ func DetachedCtx() (context.Context, context.CancelFunc) {
 	return context.WithTimeout(context.Background(), 5*time.Second)
 }
 
+// DetachedFinalizeCtx 终态落库专用上下文（比 DetachedCtx 宽裕）。
+//
+// ⚠️ **为什么终态落库要更宽**（2026-10-22 215 生产实弹）：`DetachedCtx` 的 5 秒
+// 对**短报告**够用，但成功收尾的写序列是「终报落库 → 排队/目标续跑判定 →
+// 终态 UPDATE → 回读」共数次 DB RTT；且本轮曾把 **SSE 报告分片下发**（40ms/片，
+// 29490 字符 ≈ 169 片 ≈ 6.8 秒）排在终态落库**之前** ⇒ 5 秒预算被展示面吃光
+// ⇒ 终态 UPDATE 被 ctx 取消（`context deadline exceeded`）⇒ **会话永久滞留
+// running**（终报已落、终态未落、无 session_finished 事件）。
+//
+// 修法是**双管**（缺一不可）：
+//  1. **顺序**：终态落库排在分片下发**之前**（展示面不得排在状态收敛面之前）；
+//  2. **预算**：终态落库用本函数（30 秒）——即使前序写序列本身较慢，
+//     收敛面也不该被一个固定小预算卡住。
+//
+// 30 秒的取舍：它是**上限**而非常态耗时（正常终态落库是毫秒级），
+// 作用是给「DB 慢 / 竞争激烈」留余量；不影响会话级时限（另由
+// `contract.ErrSessionDeadline` 与 shared wall-clock 锚点管）。
+func DetachedFinalizeCtx() (context.Context, context.CancelFunc) {
+	return context.WithTimeout(context.Background(), 30*time.Second)
+}
+
 // ApprovalGateSpec 审批闸门环节参数（plan 提审与链内人工闸门共用同一生命周期骨架，
 // 路径差异全部显式在此）。
 //

@@ -110,3 +110,49 @@ func TestChainMigrateIsIdempotent(t *testing.T) {
 		t.Fatalf("幂等重跑后 spec 应逐字不变:\n%s\n---\n%s", first, second)
 	}
 }
+
+// ── --status：v2 存量盘点 + 退役前置判定 ─────────────────────────────────
+
+// v3Spec 一条已是图模型的模板 spec。
+const v3Spec = `slug: workflow/custom/v3
+version: 3
+nodes:
+  - {id: n1, type: agent, agent: specialists/memory-analysis, instruction: x}
+edges: []
+`
+
+// TestChainMigrateStatusReportsV2Residue DB 侧还有 v2 模板 ⇒ 退役未就绪（非零退出）。
+//
+// 这是「v2 执行路径退役」的**闸门**：删 v2 路径前必须先迁完，否则用户自建模板会
+// **静默失效**（解析失败的行被跳过+告警，不报错——工作流「悄悄不跑了」）。
+func TestChainMigrateStatusReportsV2Residue(t *testing.T) {
+	db := fixture(t)
+	if code := runStatus(context.Background(), db); code != 1 {
+		t.Fatalf("有 v2 模板时 status 应非零退出（退役未就绪），实际 %d", code)
+	}
+}
+
+// TestChainMigrateStatusReadyWhenAllV3 全部迁完后 ⇒ 退役就绪（零退出）。
+func TestChainMigrateStatusReadyWhenAllV3(t *testing.T) {
+	db := fixture(t)
+	if err := db.Model(&model.ChainTemplate{}).Where("id = ?", "cht-1").
+		Update("spec", v3Spec).Error; err != nil {
+		t.Fatalf("更新 spec 失败: %v", err)
+	}
+	if code := runStatus(context.Background(), db); code != 0 {
+		t.Fatalf("无 v2 模板时 status 应零退出（退役就绪），实际 %d", code)
+	}
+}
+
+// TestChainMigrateStatusCountsUnparsableAsV2 解析不了的 spec 计入 v2 残留
+// （它要么是坏的 v2，要么是坏了的 v3——两种都得人工看，不能当"已迁移"）。
+func TestChainMigrateStatusCountsUnparsableAsV2(t *testing.T) {
+	db := fixture(t)
+	if err := db.Model(&model.ChainTemplate{}).Where("id = ?", "cht-1").
+		Update("spec", "::: 坏 YAML :::").Error; err != nil {
+		t.Fatalf("更新 spec 失败: %v", err)
+	}
+	if code := runStatus(context.Background(), db); code != 1 {
+		t.Fatalf("解析不了的 spec 应计入残留（非零退出），实际 %d", code)
+	}
+}

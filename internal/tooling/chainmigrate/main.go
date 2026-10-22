@@ -42,6 +42,7 @@ func Main(args []string) int {
 	fs := flag.NewFlagSet("chainmigrate", flag.ContinueOnError)
 	fs.SetOutput(os.Stderr)
 	apply := fs.Bool("apply", false, "真正写库（缺省只出清点报告）")
+	status := fs.Bool("status", false, "只盘点 v2 存量并给出「v2 执行路径退役前置」判定")
 	env := fs.String("env", "", "配置环境名（缺省走 conf.Load 的默认）")
 	dbPath := fs.String("db", "", "直接指定 SQLite 库路径（覆盖配置；PG 部署不适用）")
 	if err := fs.Parse(args); err != nil {
@@ -56,6 +57,9 @@ func Main(args []string) int {
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "开库失败: %v\n", err)
 		return 1
+	}
+	if *status {
+		return runStatus(context.Background(), db)
 	}
 	return run(context.Background(), db, *apply)
 }
@@ -145,6 +149,58 @@ func run(ctx context.Context, db *gorm.DB, apply bool) int {
 		return 1
 	}
 	return 0
+}
+
+// runStatus v2 存量盘点 + 「v2 执行路径退役前置」判定。
+//
+// 为什么要有这个面：**退役 v2 代码路径的前提是「DB 侧没有 v2 模板了」**——
+// 而这个前提**不在代码里、不在文档里**，只在运行库的状态里 ⇒ 靠人记必然漏。
+// 本命令把它变成**可查、可判**的事实：
+//
+//   - DB 侧还有 v2 模板 ⇒ 退役未就绪（模板是用户自建内容，删 v2 路径会让它们
+//     **静默失效**：EnabledChainDefs 对解析失败的行是跳过+告警，不报错——用户的工作流
+//     会「悄悄不跑了」，这是最危险的形态）；
+//   - DB 侧 v2 = 0 ⇒ 退役就绪（可下一批删 execChainSteps/ChainStep 树面/parallel）。
+//
+// 包侧不在阻塞面：v2 包链在**装载期自动迁移**成图（internal/agents/packs_load.go），
+// 且仓内可提交的 chain.yaml 由 guardcheck 的 chain-spec-v3 规则强制 v3。
+func runStatus(ctx context.Context, db *gorm.DB) int {
+	var rows []model.ChainTemplate
+	if err := db.Find(&rows).Error; err != nil {
+		fmt.Fprintf(os.Stderr, "读链模板失败: %v\n", err)
+		return 1
+	}
+	var v2, v3 int
+	var v2Slugs []string
+	for _, r := range rows {
+		def, err := agents.ParseChainDefYAML([]byte(r.Spec))
+		if err != nil {
+			v2++ // 解析不了的行按 v2 计（退役前必须人工看：它要么已被迁成 v3 但坏了，要么是 v2）
+			v2Slugs = append(v2Slugs, r.Slug+"（解析失败：不可自动迁移，需人工处理）")
+			continue
+		}
+		if def.IsGraph() {
+			v3++
+			continue
+		}
+		v2++
+		v2Slugs = append(v2Slugs, r.Slug)
+	}
+	fmt.Println("=== 工作流编排 v2 存量盘点 ===")
+	fmt.Printf("DB 侧（bq_chain_template）：v3 图模型 %d 条 / v2 树模型 %d 条\n", v3, v2)
+	for _, s := range v2Slugs {
+		fmt.Printf("  v2 待迁：%s\n", s)
+	}
+	fmt.Println()
+	fmt.Println("=== v2 执行路径退役前置 ===")
+	if v2 == 0 {
+		fmt.Println("✅ DB 侧无 v2 模板 ⇒ 退役就绪（下一批可删 v2 执行路径）")
+		return 0
+	}
+	fmt.Printf("❌ DB 侧仍有 %d 条 v2 模板 ⇒ 退役未就绪\n", v2)
+	fmt.Println("   迁移命令：bianque tool chain-migrate --apply")
+	fmt.Println("   （删 v2 路径前必须先迁完：模板是用户自建内容，v2 路径一删，它们会**静默失效**）")
+	return 1
 }
 
 // countTreeSteps v2 树的扁平节点数（清点用）。

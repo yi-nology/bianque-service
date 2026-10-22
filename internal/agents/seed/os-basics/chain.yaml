@@ -1,15 +1,28 @@
 # 主机快查链（社区版新增）：安全基线 + 内存/进程事实两步收口。
 # 与 system-patrol 全域巡检（P1）错位：快查链只做单主机轻量两步，不给巡检报告；
 # 路由词刻意避开「巡检/体检」域词，防止劫持全域入口。
+#
+# v3 图模型（spec 2026-10-22 §5.1）：节点 + 边。节点 id 稳定（画布/事件/续跑锚点
+# 同一口径）；边=控制流（n1 → n2 串联）。模板变量 {{input}}/{{host}}/{{summary}}
+# 仍是 v2 兼容占位（图模型推荐用 {{sys.input}} 等显式系统变量）。
 slug: workflow/host-quick-audit
 name: 主机快查链
+version: 3
 route_priority: P3
 route_group: system
 route_keywords: [快查链, 主机快查, 安全快查]
 symptoms: [快查]
 route_desc: 单主机轻量两步快查（安全基线 + 内存进程事实），不产出全域巡检报告；全面体检请走系统巡检入口
-steps:
-  - agent: specialists/security-assistant
+nodes:
+  - id: n1
+    type: agent
+    title: 安全基线快查
+    agent: specialists/security-assistant
     instruction: "对目标主机做安全基线快查（SSH 攻击/root 登录/sudo 提权/可疑进程四路核查）：{{input}}"
-  - agent: specialists/memory-analysis
+  - id: n2
+    type: agent
+    title: 内存与进程事实
+    agent: specialists/memory-analysis
     instruction: "基于上一步安全结论与用户诉求，核查目标主机内存与进程事实（占用 TOP/异常增长/OOM 线索）：{{input}}"
+edges:
+  - {from: n1, to: n2}

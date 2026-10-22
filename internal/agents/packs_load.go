@@ -249,9 +249,14 @@ func (l *packLoader) synthesizeChainDefs() error {
 		}
 		l.packOf[slug] = ch.pack
 		pluggable := true
+		// 链→步骤叶子的派发权限边（Guard 校验用）——统一遍历面：
+		// 图模型下 ch.Steps 为空（单表示），按 Steps 取会**静默丢掉全部派发边**
+		// ⇒ 链顶派发到叶子被 Guard 拒（not_allowed），且症状是「链跑不出专家」。
 		allow := make([]string, 0, len(ch.Steps))
-		for _, st := range ch.Steps {
-			allow = append(allow, st.Agent) // 链→步骤叶子的派发权限边（Guard 校验用）
+		for _, v := range chainNodeViews(ch) {
+			if v.Type == "agent" && v.Agent != "" {
+				allow = append(allow, v.Agent)
+			}
 		}
 		l.defs = append(l.defs, &AgentDef{Slug: slug, Name: ch.Name, Layer: "flow", Kind: KindEngine,
 			Pluggable: &pluggable, DispatchAllow: allow, baseDir: ch.Dir})
@@ -293,27 +298,27 @@ func (l *packLoader) checkChainSkills(out *LoadOutcome, skillLib *skills.Library
 			break
 		}
 		ch := l.chains[slug]
-		WalkChainSteps(ch.Steps, func(st ChainStep) {
-			if skillErr != nil || st.Skill == nil || ChainStepType(st) != "agent" {
-				return
+		for _, v := range chainNodeViews(ch) {
+			if skillErr != nil || v.Skill == nil || v.Type != "agent" {
+				continue
 			}
 			var attached []string
-			if def := bySlug[st.Agent]; def != nil {
+			if def := bySlug[v.Agent]; def != nil {
 				attached = def.Skills
 				if attached == nil {
 					attached = []string{} // 专家在册但零技能=空集检查（nil 哨兵=专家不在册跳过）
 				}
 			}
-			p := ChainSkillProblem(skillLib, attached, *st.Skill)
+			p := ChainSkillProblem(skillLib, attached, *v.Skill)
 			if p == "" {
-				return
+				continue
 			}
 			if strings.HasPrefix(p, "⚠ ") {
-				out.Warn(DiagChainSkillUnattached, ch.pack, "链 %s 步骤 %s:%s", slug, st.Agent, strings.TrimPrefix(p, "⚠"))
+				out.Warn(DiagChainSkillUnattached, ch.pack, "链 %s 步骤 %s:%s", slug, v.Agent, strings.TrimPrefix(p, "⚠"))
 			} else {
-				skillErr = fmt.Errorf("链 %s 步骤 %s: %s", slug, st.Agent, p)
+				skillErr = fmt.Errorf("链 %s 步骤 %s: %s", slug, v.Agent, p)
 			}
-		})
+		}
 	}
 	return skillErr
 }
@@ -556,26 +561,54 @@ func loadPackChain(fsys fs.FS, pack string, chains map[string]*ChainDef) error {
 	if err != nil {
 		return nil
 	}
-	chain := &ChainDef{}
-	if err := yaml.Unmarshal(raw, chain); err != nil {
+	// 版本分派（spec 2026-10-22 §5.9）：包链可以是 v2 树模型或 v3 图模型。
+	chain, err := ParseChainDefYAML(raw)
+	if err != nil {
 		return fmt.Errorf("chain.yaml 解析: %w", err)
 	}
 	chain.Dir, chain.pack = pack, pack
 	if !strings.HasPrefix(chain.Slug, "workflow/") {
 		return fmt.Errorf("chain slug %q 必须 workflow/ 前缀（链是编排入口，命名空间归平台）", chain.Slug)
 	}
-	if len(chain.Steps) == 0 {
-		return fmt.Errorf("chain %s 无步骤", chain.Slug)
+	if !chain.IsGraph() {
+		// v2 节点规则与控制台模板同源（chain_v2.go）：包作者写 condition/approval/notify
+		// 也走同一套校验——两源一条法律（spec 2026-09-18-chain-v2-workflow §3）。
+		//
+		// **先按 v2 原样校验再迁移**：包作者写的是 v2，错误文案要保持他熟悉的那些
+		// （图级文案对他没有参照物）。
+		if len(chain.Steps) == 0 {
+			return fmt.Errorf("chain %s 无步骤", chain.Slug)
+		}
+		if probs := ValidateChainSteps(chain.Slug, chain.Steps); len(probs) > 0 {
+			return fmt.Errorf("chain %s 步骤校验失败: %s", chain.Slug, strings.Join(probs, "; "))
+		}
+		// **v2 存量在装载期自动迁移成图**：包内容单源在上游仓（bianque-hub），本仓
+		// 不能逐包改内容；而图模型让包链也拿到变量池/节点级错误策略/node_id 留痕。
+		// 迁移是确定性且幂等的（节点 id 由路径派生）⇒ 同一份包每次装载得到同一张图。
+		g, probs := MigrateChainToGraph(chain)
+		if len(probs) > 0 {
+			return fmt.Errorf("chain %s 迁移到图模型失败: %s", chain.Slug, strings.Join(probs, "; "))
+		}
+		chain.Graph = g
+		chain.Version = g.Version
+		chain.Steps = nil // 单表示：图模型下不保留树（否则两处表示各算各的）
 	}
-	for _, st := range chain.Steps {
-		if strings.HasPrefix(st.Agent, "workflow/") {
-			return fmt.Errorf("chain %s 步骤 %s 非法：链步骤只能是叶子专家（治理闭环由平台衔接）", chain.Slug, st.Agent)
+	if ChainNodeCount(chain) == 0 {
+		return fmt.Errorf("chain %s 无节点", chain.Slug)
+	}
+	// 叶子专家约束（链步骤只能是叶子专家，治理闭环由平台衔接）——统一遍历面，
+	// v2 树与 v3 图同一套规则。
+	for _, v := range chainNodeViews(chain) {
+		if v.Type == "agent" && strings.HasPrefix(v.Agent, "workflow/") {
+			return fmt.Errorf("chain %s 步骤 %s 非法：链步骤只能是叶子专家（治理闭环由平台衔接）", chain.Slug, v.Agent)
 		}
 	}
-	// v2 节点规则与控制台模板同源（chain_v2.go）：包作者写 condition/approval/notify
-	// 也走同一套校验——两源一条法律（spec 2026-09-18-chain-v2-workflow §3）。
-	if probs := ValidateChainSteps(chain.Slug, chain.Steps); len(probs) > 0 {
-		return fmt.Errorf("chain %s 步骤校验失败: %s", chain.Slug, strings.Join(probs, "; "))
+	if chain.IsGraph() {
+		// 图级校验（环/悬空边/单入口/变量引用/预算）——迁移结果自带校验，
+		// 这里是 v3 原生包链（包作者直接写图模型）的入口校验。
+		if probs := ValidateGraph(chain.Graph); len(probs) > 0 {
+			return fmt.Errorf("chain %s 图校验失败: %s", chain.Slug, strings.Join(probs, "; "))
+		}
 	}
 	if chain.RoutePriority == "" {
 		return fmt.Errorf("chain %s 缺 route_priority（链入口须可路由）", chain.Slug)

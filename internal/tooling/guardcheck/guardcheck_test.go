@@ -363,3 +363,55 @@ func TestUnknownRunbookCommand(t *testing.T) {
 		t.Fatalf("报错应分别指向一级与二级未注册命令，实际：%s", joined)
 	}
 }
+
+// ── 规则 ⑥：链声明版本面 ────────────────────────────────────────────────
+
+// TestChainSpecV3Detected v2 树模型链声明 ⇒ 红（仓内链声明必须是 v3 图模型）。
+func TestChainSpecV3Detected(t *testing.T) {
+	root := fixtureRepo(t)
+	writeFile(t, root, "internal/agents/seed/p/chain.yaml",
+		"slug: workflow/p-chain\nname: P\nroute_priority: P3\nsteps:\n  - agent: specialists/x\n    instruction: y\n")
+	rep, err := Check(root)
+	if err != nil {
+		t.Fatalf("扫描失败: %v", err)
+	}
+	if !hasRule(rep, RuleChainSpecV3) {
+		t.Fatalf("v2 链声明应触发 chain-spec-v3: %+v", rep.Violations)
+	}
+	if rep.Scanned[RuleChainSpecV3] != 1 {
+		t.Fatalf("判据面应为 1 个链声明，实际 %d", rep.Scanned[RuleChainSpecV3])
+	}
+}
+
+// TestChainSpecV3Accepted v3 图模型链声明 ⇒ 不红。
+func TestChainSpecV3Accepted(t *testing.T) {
+	root := fixtureRepo(t)
+	writeFile(t, root, "internal/agents/seed/p/chain.yaml",
+		"slug: workflow/p-chain\nname: P\nversion: 3\nroute_priority: P3\nnodes:\n  - id: n1\n    type: agent\n    agent: specialists/x\n    instruction: y\nedges: []\n")
+	rep, err := Check(root)
+	if err != nil {
+		t.Fatalf("扫描失败: %v", err)
+	}
+	if hasRule(rep, RuleChainSpecV3) {
+		t.Fatalf("v3 链声明不应触发 chain-spec-v3: %+v", rep.Violations)
+	}
+}
+
+// TestChainSpecV3SkipsRuntimeDirs 运行时目录（experts/，内容单源在 hub）不在判据面内。
+//
+// 它装的扩展包若是 v2，由**装载期自动迁移**兜住——本仓只对自己的 seed 声明立纪律。
+func TestChainSpecV3SkipsRuntimeDirs(t *testing.T) {
+	root := fixtureRepo(t)
+	writeFile(t, root, "experts/ext/chain.yaml",
+		"slug: workflow/ext-chain\nname: E\nroute_priority: P3\nsteps:\n  - agent: specialists/x\n    instruction: y\n")
+	rep, err := Check(root)
+	if err != nil {
+		t.Fatalf("扫描失败: %v", err)
+	}
+	if hasRule(rep, RuleChainSpecV3) {
+		t.Fatalf("运行时目录不应进判据面: %+v", rep.Violations)
+	}
+	if rep.Scanned[RuleChainSpecV3] != 0 {
+		t.Fatalf("判据面应为空，实际 %d", rep.Scanned[RuleChainSpecV3])
+	}
+}

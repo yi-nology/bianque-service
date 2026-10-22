@@ -764,6 +764,28 @@ func WalkChainStepPaths(prefix string, steps []ChainStep, fn func(ChainStep, str
 	}
 }
 
+// ChainNodeCount 链的节点数（v2 树=扁平节点数；v3 图=顶点数）。
+//
+// **单源**：控制台节点数、事件载荷的 steps 计数等面都走它——两套模型各写一份
+// 计数会在图模型下静默变成 0（`FlattenChainSteps(nil)` = 0），界面上「节点数 0」
+// 而实际有节点，是最难查的一类偏差。
+func ChainNodeCount(def *ChainDef) int {
+	if def == nil {
+		return 0
+	}
+	if def.IsGraph() {
+		return len(def.Graph.Nodes)
+	}
+	return FlattenChainSteps(def.Steps)
+}
+
+// chainNodeViews 收集链定义的全部节点视图（v2 树 / v3 图统一口径）。
+func chainNodeViews(def *ChainDef) []ChainNodeView {
+	var out []ChainNodeView
+	WalkChainNodes(def, func(v ChainNodeView) { out = append(out, v) })
+	return out
+}
+
 // WalkChainNodes 遍历链定义的全部节点（v2 树 / v3 图统一口径）。
 func WalkChainNodes(def *ChainDef, fn func(ChainNodeView)) {
 	if def == nil {

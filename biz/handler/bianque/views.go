@@ -270,7 +270,9 @@ func toAutomationViews(list []model.Automation) []*automation.AutomationView {
 func toChainView(t *model.ChainTemplate) *chain.ChainTemplateView {
 	nodeCount := int64(0)
 	if def, err := service.ParseChainSpec(t.Slug, t.Spec); err == nil {
-		nodeCount = int64(agents.FlattenChainSteps(def.Steps))
+		// 节点数单源（v2 树=扁平节点数 / v3 图=顶点数）——图模型下按树算会得 0，
+		// 列表页显示「0 个节点」而实际有节点。
+		nodeCount = int64(agents.ChainNodeCount(def))
 	}
 	return &chain.ChainTemplateView{
 		ID: t.ID, Slug: t.Slug, Name: t.Name, Description: t.Description,

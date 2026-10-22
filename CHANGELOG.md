@@ -3,6 +3,41 @@
 格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)；
 版本节奏随 Phase 里程碑（见 `docs/PHASE*_PLAN.md`），条目按日期倒序。
 
+## [Phase④] - 2026-10-23 · 批次四百一十五 · 工作流编排 v2 退役闸门 + 包链装载期自动迁移
+
+### Added
+- **包链装载期自动迁移**（`internal/agents/packs_load.go`）：v2 树模型的 `chain.yaml`
+  在**装载期**自动迁成 v3 图。理由三条：①**不破内容单源纪律**——扩展包内容单源在上游仓
+  bianque-hub，本仓不能逐包改，而装载期迁移让 hub 继续发 v2 也能工作；②存量包**零改动
+  获得新能力**（变量池 / 节点级错误策略 / `node_id` 事件留痕）；③迁移**确定性且幂等**
+  （节点 id 由路径派生）。顺序上**先按 v2 原样校验再迁移**——包作者写的是 v2，错误文案
+  保持他熟悉的那套。
+- **退役闸门（静态面）**：`guardcheck` 新增规则 ⑥「链声明版本面」——仓内**可提交**的
+  `chain.yaml` 必须是 v3 图模型（`version ≥ 3`）。判据面排除运行时目录 `experts/`
+  （内容单源在 hub，由装载期自动迁移兜住）——本仓只对自己的 seed 声明立纪律。
+- **退役闸门（运行时面）**：`bianque tool chain-migrate --status` 盘点 v2 存量并给出
+  **「v2 执行路径退役前置」判定**（DB 侧 v2 模板 = 0 ⇒ 就绪；否则非零退出 + 迁移命令）。
+  退役前提只在运行库状态里、不在代码也不在文档里 ⇒ 靠人记必然漏；而删 v2 路径会让
+  存量模板**静默失效**（解析失败的行是跳过 + 告警，不报错）。
+
+### Fixed
+- **「双表示」静默偏差四处**（图模型下 `ChainDef.Steps` 为空，而四处代码仍按 Steps 取）：
+  ①`synthesizeChainDefs` 派发边 ⇒ **链顶丢掉全部叶子专家派发边**（Guard 拒派发 ⇒
+  「链跑不出专家」）；②`checkChainSkills` 钉技能校验 ⇒ 图链的技能引用不再校验；
+  ③`run_chains.go` 专家→链引用清单 ⇒ 专家页少列；④链列表节点数 ⇒ 显示「0 个节点」。
+  全部改走统一遍历面 `agents.WalkChainNodes` + 节点数单源 `agents.ChainNodeCount`。
+- **包链序列化空壳**：`ChainDef.Graph` 带 `yaml:"-"` ⇒ 直接 Marshal 得「`steps: []`」
+  ⇒ **包链在控制台链页显示为空链**（node_count=0、编辑面拿不到任何节点）。已加单源
+  序列化 `chainSpecYAML`（v2 按 steps / v3 按 nodes+edges），三处序列化点统一走它。
+
+### Changed
+- `internal/agents/seed/{os-basics,chain-starter}/chain.yaml` 迁成 v3（人读友好写法，
+  保留 `{{input}}/{{host}}/{{summary}}/{{followups}}` 兼容占位并补图模型推荐写法注释）。
+
+### Notes
+- v2 **代码路径**仍未退役——按闸门判定，等生产库迁移完（`chain-migrate --apply`）且
+  `--status` 判「就绪」后再删（次序反了会让存量模板静默失效）。
+
 ## [Phase④] - 2026-10-23 · 批次四百一十四 · 工作流编排续：迁移端点（消除双份实现）+ 图模型 e2e 真跑
 
 ### Added

@@ -222,7 +222,7 @@ func (s *ChainSvc) PackDefYAML(slug string) (string, error) {
 	if def == nil {
 		return "", nil
 	}
-	raw, err := yaml.Marshal(def)
+	raw, err := chainSpecYAML(def)
 	if err != nil {
 		return "", fmt.Errorf("包链 %s def 序列化失败: %w", slug, err)
 	}
@@ -368,7 +368,7 @@ func (s *ChainSvc) List(ctx context.Context, v identity.Viewer) ([]model.ChainTe
 	}
 	now := time.Now()
 	for slug, def := range s.packChains() {
-		raw, err := yaml.Marshal(def)
+		raw, err := chainSpecYAML(def)
 		if err != nil {
 			continue
 		}
@@ -391,7 +391,7 @@ func (s *ChainSvc) packChainTemplate(id string) *model.ChainTemplate {
 	if !ok {
 		return nil
 	}
-	raw, err := yaml.Marshal(def)
+	raw, err := chainSpecYAML(def)
 	if err != nil {
 		return nil
 	}
@@ -594,6 +594,21 @@ func (s *ChainSvc) validateServiceRules(def *agents.ChainDef) []string {
 		})
 	}
 	return probs
+}
+
+// chainSpecYAML 链定义 → spec YAML 文本（v2 树按 steps；v3 图按 nodes/edges）。
+//
+// **必须分派**：ChainDef.Graph 带 `yaml:"-"`（不进 YAML）⇒ 直接 Marshal 一个图模型
+// 链会得到「steps: []」的空壳 ⇒ 控制台链页显示空链、node_count=0、编辑面拿不到
+// 任何节点（「双表示」的典型坑：内存里是图，序列化出来是树）。
+func chainSpecYAML(def *agents.ChainDef) ([]byte, error) {
+	if def == nil {
+		return nil, fmt.Errorf("链定义为空")
+	}
+	if def.IsGraph() {
+		return yaml.Marshal(def.Graph)
+	}
+	return yaml.Marshal(def)
 }
 
 // MigrateSpec v2 树模型 spec → v3 图模型 spec（**不落库**；控制台的「升级为图模型」走这里）。

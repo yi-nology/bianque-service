@@ -426,3 +426,48 @@ func TestChainRunsGlobalAcrossSlugs(t *testing.T) {
 func adminViewerOf() identity.Viewer {
 	return identity.Viewer{Identity: "tester", Role: bianqueauth.RoleAdmin}
 }
+
+// TestChainSvcPackChainGraphSpecNotEmpty 包链（图模型）在链列表里**不能是空壳**。
+//
+// 回归本体：ChainDef.Graph 带 `yaml:"-"`（不进 YAML）⇒ 直接 Marshal 图模型链得到
+// 「steps: []」⇒ 控制台链页显示空链、node_count=0、编辑面拿不到任何节点。
+// 症状是「装了包链在链页找不到内容」——能力黑洞的另一种形态。
+func TestChainSvcPackChainGraphSpecNotEmpty(t *testing.T) {
+	svc, _ := chainSvcFixture(t)
+	ctx := context.Background()
+	g := &agents.GraphDef{
+		Slug: "workflow/graph-pack-chain", Name: "图包链", Version: agents.GraphVersion,
+		Nodes: []agents.GraphNode{{ID: "n1", Type: agents.GraphNodeAgent, Agent: "specialists/io-analysis", Instruction: "分析 {{input}}"}},
+	}
+	svc.SetPackChains(func() map[string]*agents.ChainDef {
+		return map[string]*agents.ChainDef{
+			"workflow/system-patrol": {Slug: "workflow/system-patrol", Name: "系统巡检",
+				Steps: []agents.ChainStep{{Agent: "specialists/io-analysis", Instruction: "{{input}}"}}},
+			"workflow/graph-pack-chain": {Slug: "workflow/graph-pack-chain", Name: "图包链", Graph: g},
+		}
+	})
+	rows, err := svc.List(ctx, identity.Viewer{Identity: "boss", Role: bianqueauth.RoleAdmin})
+	if err != nil {
+		t.Fatalf("列链失败: %v", err)
+	}
+	var found *model.ChainTemplate
+	for i := range rows {
+		if rows[i].Slug == "workflow/graph-pack-chain" {
+			found = &rows[i]
+		}
+	}
+	if found == nil {
+		t.Fatalf("包链未出现在链列表: %+v", rows)
+	}
+	spec := string(found.Spec)
+	if !strings.Contains(spec, "version: 3") {
+		t.Fatalf("包链 spec 应是 v3 图模型（含 version: 3），实际: %s", spec)
+	}
+	if !strings.Contains(spec, "id: n1") {
+		t.Fatalf("包链 spec 应含节点（不能是空壳），实际: %s", spec)
+	}
+	// 节点数也必须非零（列表页直显规模）。
+	if n := agents.ChainNodeCount(&agents.ChainDef{Slug: "workflow/graph-pack-chain", Graph: g}); n != 1 {
+		t.Fatalf("图包链节点数应为 1，实际 %d", n)
+	}
+}

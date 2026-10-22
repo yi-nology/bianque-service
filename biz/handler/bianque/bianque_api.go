@@ -5543,4 +5543,3 @@ func ProbeMcpServer(ctx context.Context, c *app.RequestContext) {
 	}
 	mw.SuccessResp(c, view)
 }
-

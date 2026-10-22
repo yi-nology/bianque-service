@@ -15,17 +15,19 @@ import (
 func chainRefsFunc(rootCtx context.Context, chainsSvc *service.ChainSvc) func() map[string][]string {
 	return func() map[string][]string {
 		out := map[string][]string{}
+		// 统一遍历面（v2 树 / v3 图）：图模型下 ch.Steps 为空（单表示），
+		// 按 Steps 取会**静默丢链** ⇒ 专家页「被哪些链引用」少列。
 		for slug, ch := range snapStore.Load().Chains {
-			agents.WalkChainSteps(ch.Steps, func(st agents.ChainStep) {
-				if agents.ChainStepType(st) == "agent" && st.Agent != "" {
-					out[st.Agent] = append(out[st.Agent], slug)
+			agents.WalkChainNodes(ch, func(v agents.ChainNodeView) {
+				if v.Type == "agent" && v.Agent != "" {
+					out[v.Agent] = append(out[v.Agent], slug)
 				}
 			})
 		}
 		for slug, ch := range chainsSvc.EnabledChainDefs(rootCtx) {
-			agents.WalkChainSteps(ch.Steps, func(st agents.ChainStep) {
-				if agents.ChainStepType(st) == "agent" && st.Agent != "" {
-					out[st.Agent] = append(out[st.Agent], slug)
+			agents.WalkChainNodes(ch, func(v agents.ChainNodeView) {
+				if v.Type == "agent" && v.Agent != "" {
+					out[v.Agent] = append(out[v.Agent], slug)
 				}
 			})
 		}

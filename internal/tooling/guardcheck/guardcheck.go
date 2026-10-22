@@ -31,6 +31,20 @@
 // `DROP COLUMN` / `ALTER COLUMN … TYPE` / `ADD COLUMN … NOT NULL` 无默认。
 // 例外须显式声明 `// ddl: breaking-ok <理由>`（裁定「老版本不再支持」时用）。
 //
+// # ⑥ 链声明版本面（批次四百一十五，spec 2026-10-22 §5.9）
+//
+// 工作流编排已换代到 **v3 图模型**（nodes+edges）。v2 树模型包链在**装载期会被
+// 自动迁移**成图（internal/agents/packs_load.go）——所以新写一个 v2 chain.yaml
+// **不会报错**，它会被兜底迁移。
+//
+// 兜底是安全网，不是目标：包作者按 v2 写，能力面（变量池 / 节点级错误策略 /
+// node_id 事件留痕）拿不到自己预期的语义（v2 无变量池、路径寻址随插删漂）。
+// ⇒ 仓内**可提交**的 chain.yaml 必须是 v3（version ≥ 3）。
+//
+// 判据面 = 仓内可提交的 chain.yaml。运行时目录（experts/，内容单源在上游仓
+// bianque-hub，同步进来的是扩展包）**不在判据面内**——它们的 v2 由装载期自动
+// 迁移兜住；本仓只对自己的 seed 声明立纪律。
+//
 // # ③ 文档命令可执行（P2-c）
 //
 // runbook 教用户敲不存在的命令 = 事故现场的第一个动作就失败。判据面 = **用户照着敲
@@ -53,15 +67,20 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"io/fs"
 	"os"
 	"path"
 	"path/filepath"
 	"regexp"
 	"sort"
 	"strings"
+
+	"gopkg.in/yaml.v3"
+
+	"git.enjoye.top/enjoydream/bianque/internal/agents"
 )
 
-// 五条规则的规则号。
+// 六条规则的规则号。
 const (
 	// RuleSharedMutex：互斥锁作为形参注入（共享互斥的唯一实现形态）。
 	RuleSharedMutex = "shared-mutex-injection"
@@ -73,6 +92,8 @@ const (
 	RuleBreakingDDL = "breaking-ddl"
 	// RuleUnknownCommand：runbook 里的命令未注册。
 	RuleUnknownCommand = "unknown-runbook-command"
+	// RuleChainSpecV3：仓内链声明（chain.yaml）不是 v3 图模型。
+	RuleChainSpecV3 = "chain-spec-v3"
 )
 
 // 三个声明标签（豁免必须写理由，空标签不算声明——否则「为什么安全」无人可查）。
@@ -108,7 +129,7 @@ type Report struct {
 	Files int
 }
 
-// Check 扫描仓内，返回违反五条规则的位置。root 须是仓根（含 go.mod）。
+// Check 扫描仓内，返回违反六条规则的位置。root 须是仓根（含 go.mod）。
 func Check(root string) (Report, error) {
 	rep := Report{Scanned: map[string]int{}}
 
@@ -129,6 +150,10 @@ func Check(root string) (Report, error) {
 	checkBreakingDDL(files, &rep)
 	// ⑤ runbook 命令可执行性
 	if err := checkRunbookCommands(root, &rep); err != nil {
+		return rep, err
+	}
+	// ⑥ 链声明版本面（仓内 chain.yaml 必须是 v3 图模型）
+	if err := checkChainSpecVersion(root, &rep); err != nil {
 		return rep, err
 	}
 
@@ -871,6 +896,73 @@ func runbookFiles(root string) ([]string, error) {
 	return out, nil
 }
 
+// ── 链声明版本面（规则 ⑥）────────────────────────────────────────────────
+
+// chainSpecSkipDirs 链声明扫描时跳过的目录（见包注释规则 ⑥ 的判据面说明）。
+var chainSpecSkipDirs = map[string]bool{
+	".git": true, "node_modules": true, "experts": true, "_trash": true,
+	"data": true, "dist": true, "vendor": true,
+}
+
+// chainSpecFiles 仓内可提交的 chain.yaml（相对路径，排序）。
+func chainSpecFiles(root string) ([]string, error) {
+	var out []string
+	err := filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return nil
+		}
+		if d.IsDir() {
+			base := d.Name()
+			if base == "." {
+				return nil
+			}
+			if chainSpecSkipDirs[base] || strings.HasPrefix(base, "data-e2e-") || strings.HasPrefix(base, ".gomodcache") {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if d.Name() == "chain.yaml" {
+			if rel, rerr := filepath.Rel(root, p); rerr == nil {
+				out = append(out, rel)
+			}
+		}
+		return nil
+	})
+	sort.Strings(out)
+	return out, err
+}
+
+// checkChainSpecVersion 仓内 chain.yaml 必须是 v3 图模型（version ≥ 3）。
+//
+// 解析失败不在本规则判据面内（YAML 坏了归包校验/装载期 fail-fast 报）——
+// 本规则只判**版本面**。
+func checkChainSpecVersion(root string, rep *Report) error {
+	files, err := chainSpecFiles(root)
+	if err != nil {
+		return err
+	}
+	for _, rel := range files {
+		raw, err := os.ReadFile(filepath.Join(root, rel))
+		if err != nil {
+			continue
+		}
+		var doc struct {
+			Version int `yaml:"version"`
+		}
+		if err := yaml.Unmarshal(raw, &doc); err != nil {
+			continue
+		}
+		if doc.Version < agents.GraphVersion {
+			rep.Violations = append(rep.Violations, Violation{
+				File: rel, Line: 1, Rule: "chain-spec-v3",
+				Msg: fmt.Sprintf("链声明必须是 v3 图模型（version ≥ %d），当前 version=%d——v2 树模型虽在装载期被自动迁移兜住，但拿不到变量池/节点级错误策略/node_id 留痕", agents.GraphVersion, doc.Version),
+			})
+		}
+	}
+	rep.Scanned[RuleChainSpecV3] = len(files)
+	return nil
+}
+
 // ── 声明标签解析 ─────────────────────────────────────────────────────────
 
 // declTag 查函数上的声明标签（文档注释或函数体内注释），返回理由。
@@ -971,7 +1063,7 @@ func Main(args []string) int {
 func scannedSummary(rep Report) string {
 	parts := make([]string, 0, len(rep.Scanned)+1)
 	parts = append(parts, fmt.Sprintf("files=%d", rep.Files))
-	for _, r := range []string{RuleSharedMutex, RuleMutexReentry, RuleLockCallback, RuleBreakingDDL, RuleUnknownCommand} {
+	for _, r := range []string{RuleSharedMutex, RuleMutexReentry, RuleLockCallback, RuleBreakingDDL, RuleUnknownCommand, RuleChainSpecV3} {
 		parts = append(parts, fmt.Sprintf("%s=%d", r, rep.Scanned[r]))
 	}
 	return strings.Join(parts, " ")

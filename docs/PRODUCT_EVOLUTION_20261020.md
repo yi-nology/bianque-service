@@ -7086,3 +7086,74 @@ callbacks 用量面板）⇒ 那条路**有**耗时 ⇒ 本机事件里 `duratio
 - ⚠️ **本轮未上线**：改动是**配置示例 + 新增判据 + 台账 + 新增脚本**，
   未触碰生产代码路径 ⇒ 无需发版；§8.54.6 的生产配价**待 215 复通**
   （脚本已就绪：`scripts/set-pricing-215.sh --apply`）。
+
+### 8.55 本轮（2026-10-22 16:05–16:45）：**失败面统一成框（octop errorMessageBox）**（批次四百零一）
+
+承接 §8.50（octop 对标）的剩余形态缺口，本轮补**失败面**这一块——它是运维台最高频的
+界面形态，却此前散在三种形态里。
+
+#### 8.55.1 缺口：失败面没有统一心智模型
+
+| 失败场景 | 此前形态 |
+|---|---|
+| 会话详情加载失败（服务不可达/会话被删） | **裸 antd `Empty`** + 一个重试钮（无边框、无标题、无分类信息） |
+| 会话以失败终态结束 | **失败只混在时间线里**——没有「这个会话失败了」的显式面板 |
+| 各类卡片内失败 | 散落的 antd `Alert`（形态又不一样） |
+
+⇒ 运维看失败时**没有统一的心智模型**：三种失败长得不一样，且都**不给出分类信息**
+（这是「连接超时」还是「权限被拒」还是「LLM 报错」，只能从文案里猜）。
+
+#### 8.55.2 修法：共享 `ErrorPanel`（octop errorMessageBox 形态）
+
+新增 `web/src/components/shared/ErrorPanel.tsx`，按 octop `chatMessages.partial.less`
+的 errorMessageBox + errorDebugTag 形态：
+
+```
+⚠ 图标 + 标题（危险色 13px/600）
+错误正文（等宽字体，便于读 trace_id/路径）
+debug 标签行：code: xxx / source: xxx / HTTP 429 / retryable  ← 10px 圆角标签
+操作区：重试 / 去配置 / 定位失败环节
+```
+
+接入两处：
+1. **会话详情加载失败**（`App.tsx`）：裸 Empty → ErrorPanel（带 session_id 标签 + 重试动作）；
+2. **失败终态会话**（`EventTimeline.tsx`）：在对话流末尾追加一块 ErrorPanel（**独立成框，
+   不混进正文**），并落在引擎行（扁鹊头像在左）——与 octop「错误不走气泡」一致。
+
+**失败原因三级降级抽取**（`failureReasonOf`）：①倒扫事件找 `level=error` 的说明文本
+（依次试 text/message/reason/error/detail/summary）→ ②退到失败环节的 `error` 字段
+→ ③通用文案「会话以失败终态结束，未取到具体失败原因。」
+**宁可粗也不空**：空正文 = 看不出出了什么事 = 等于没报。
+
+**判据**（`ErrorPanel.test.tsx` 3 条）：各区按传入渲染；**缺项不留空壳**（没正文/
+没标签/没操作区各不渲染对应块——空框比没框更糟：看着像有内容其实没有）；
+标签逐个渲染成 `key: value`。
+
+#### 8.55.3 并发在途工作统一落库（用户令「全都提交」）
+
+用户令「全都提交」⇒ 把并行会话在本仓的在途改动（总览成本/模型维均耗时与活动流、
+LLM 可观测与重试、search/otel 面、部署工具、文档与门禁脚本）一次性入库。
+**入库存前先验整树是绿的**，否则 HEAD 即红：
+
+- 整树 `go build ./...` + `go vet ./...` + **`go test ./...` 0 FAIL** ✅
+  + 前端 build + **608 用例/80 文件全绿** ✅ + tsc ✅ + lint 0 error ✅
+  + architecture-check / ledger-sections-check / makefile-refs-check / api-body-types-check /
+  alert-metrics-check / config-check(15 份) / probe-check / scheduler-pkg-check / deploy-gate-check 全绿 ✅
+- 跑整树时抓到 **1 条红**：`TestRouterAnnotationsMatchRuntimeRoutes`（并发会话新写的门禁）
+  ——它自己报出**路由注解面 ↔ 运行时注册面**的真漂移 3 处：
+  `DELETE /api/v1/knowledge/doc`（实为 `POST /api/v1/knowledge/doc/delete`）、
+  `POST /api/v1/experts/:slug/enabled`（实为 `POST /api/v1/experts/enabled`）。
+  ⇒ 改**注解**（纯注释，不动路由注册）⇒ 门禁转绿。**注解面这份人读索引不再指错端点**——
+  否则照注解调接口必然 404。
+- 另把 `knowledge/.milvus-index-state.json` 纳入 gitignore（运行时产物，每次本地起实例重建）。
+
+#### 8.55.4 本轮推论
+
+- **「失败面」是一等界面形态，不是异常分支**：三处失败长得不一样 ⇒ 运维要建三次心智模型。
+  统一成一块框之后，**分类信息（debug 标签行）才有一处可落**——此前无处安放。
+- **错误正文宁可粗也不空**：通用文案（「未取到具体失败原因」）也是信息——
+  它告诉运维「不是没查，是真的没取到」，比一个空白框诚实。
+- **并发工作入库前先验整树**：「全都提交」的代价是**把别人的半成品固化成历史**⇒
+  先跑整树测试；红的那条若是**门禁自己报出的真漂移**，顺手修掉再入库（HEAD 必须绿）。
+- **注解/文档面与运行时面的漂移要靠门禁自动暴露**：本轮的路由注解漂移就是并发会话新写的
+  门禁自己抓出来的——**门禁的价值在它第一次响的时候**，而不是它一直绿。

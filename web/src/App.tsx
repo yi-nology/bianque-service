@@ -1,6 +1,6 @@
 // 扁鹊控制台布局壳（ChatGPT 式）：常驻可折叠左侧栏（导航+会话历史）/ 细顶栏 / 居中内容列。
 // 业务状态全部在 store，本文件只做组装与全局副作用（深链、401 回调）。
-import { App as AntApp, Button, Empty, Layout, Skeleton } from 'antd';
+import { App as AntApp, Layout, Skeleton } from 'antd';
 import { useCallback, useEffect, useState } from 'react';
 import type { ReactNode } from 'react';
 import { getApproval } from './api/approvals';
@@ -19,6 +19,7 @@ import { CreateSessionModal } from './components/session/CreateSessionModal';
 import { Welcome } from './components/session/Welcome';
 import { SessionHeader } from './components/session/SessionHeader';
 import { ErrorBoundary } from './components/shared/ErrorBoundary';
+import { ErrorPanel, ErrorPanelActions } from './components/shared/ErrorPanel';
 import { isTerminalStatus } from './utils/sessionStatus';
 import { McpView } from './components/mcp/McpView';
 import { CredentialsView } from './components/credentials/CredentialsView';
@@ -244,13 +245,18 @@ export default function App() {
               onAdvanced={() => openCreate()}
             />
           ) : !session ? (
-            <div style={{ flex: 1, display: 'grid', placeItems: 'center' }}>
+            <div style={{ flex: 1, display: 'grid', placeItems: 'center', padding: 24 }}>
               {detailError ? (
-                <Empty description="会话详情加载失败（服务不可达或会话已删除）">
-                  <Button type="primary" onClick={() => retryDetail()}>
-                    重试
-                  </Button>
-                </Empty>
+                /* octop 对标：失败面独立成框（errorMessageBox 形态）——此前是裸 Empty，
+                   与会话内其它失败面形态不一致 ⇒ 运维看失败时没有统一心智模型。 */
+                <div style={{ width: 'min(560px, 100%)' }}>
+                  <ErrorPanel
+                    title="会话详情加载失败"
+                    detail="服务不可达，或会话已被删除。"
+                    tags={[{ key: 'session_id', value: selectedId ?? '—' }]}
+                    actions={<ErrorPanelActions onRetry={() => retryDetail()} />}
+                  />
+                </div>
               ) : (
                 // 加载骨架屏（批三百，octop 对标）：会话形状的占位（头行+对话行+输入条）
                 // 替代心电插画+单行「加载会话详情…」——等待期给「将要出现什么」而非空态插画。

@@ -2283,3 +2283,68 @@ body.sider-resizing .ant-layout-sider {
   width: 28px;
   height: 24px;
 }
+
+/* ── 统一错误框（octop errorMessageBox）──
+   失败面独立成框（不混进正文、不走气泡）：边框 + 危险色图标 + 标题 + 正文 +
+   debug 标签行 + 操作区。 */
+.error-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 14px 16px;
+  border: 1px solid color-mix(in srgb, var(--fn-color-danger) 28%, transparent);
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--fn-color-danger) 6%, var(--fn-bg-primary));
+}
+
+.error-panel-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.error-panel-icon {
+  font-size: 14px;
+  line-height: 1;
+  color: var(--fn-color-danger);
+}
+
+.error-panel-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--fn-color-danger);
+}
+
+.error-panel-detail {
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--fn-text-primary);
+  word-break: break-word;
+  white-space: pre-wrap;
+}
+
+/* debug 标签行（octop .errorDebugTag）：10px / radius 999 / 危险色字 */
+.error-panel-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.error-panel-tag {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--fn-border-secondary);
+  background: var(--fn-bg-secondary);
+  color: var(--fn-color-danger);
+  font-size: 10px;
+  line-height: 1.4;
+  user-select: text;
+}
+
+.error-panel-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}

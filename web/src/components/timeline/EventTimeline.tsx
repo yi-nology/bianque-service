@@ -22,7 +22,8 @@ import { nlDraftChain, promoteDraftChain } from '../../api/chains';
 import { injectInput } from '../../api/sessions';
 import { errMsg } from '../../api/client';
 import { parseChainSpec } from '../../utils/chainGraph';
-import type { ChartSpecVM, TimelineItem } from '../../types/domain';
+import type { ChartSpecVM, TimelineItem, WireEvent } from '../../types/domain';
+import type { StepView } from '../../types/api/sessions';
 import { collectChartsFromSteps, currentRoundSteps } from '../../utils/planReport';
 import { buildExecTimeline } from '../../utils/execTimeline';
 import { buildRounds, buildTimeline, findTextOf, type RoundSegment } from '../../utils/timeline';
@@ -49,6 +50,7 @@ const SUBSTANTIVE = new Set(['intent', 'step', 'step-group', 'approval', 'report
 const VIEW_PREF_KEY = 'bq.timeline.view';
 // 选择器未订阅时的稳定空值（引用相等 → zustand 不触发重渲染）
 const EMPTY_DELTAS: Record<string, DeltaBucket> = {};
+import { ErrorPanel, ErrorPanelActions } from '../shared/ErrorPanel';
 import { StepNode } from './StepNode';
 import { StepTree } from './StepTree';
 import { ThoughtStream } from './ThoughtStream';
@@ -333,6 +335,25 @@ function toTimelineItem(
   }
 }
 
+// 失败原因抽取（octop 错误框的正文位）：三级降级——①倒扫事件找 level=error 的说明文本
+// ②退到失败环节的 error 字段 ③通用文案（宁可粗也不空：空正文=看不出出了什么事）。
+function failureReasonOf(events: WireEvent[], steps: StepView[]): string {
+  for (let i = events.length - 1; i >= 0; i--) {
+    const ev = events[i];
+    if (ev.level !== 'error') continue;
+    const p = ev.payload ?? {};
+    for (const k of ['text', 'message', 'reason', 'error', 'detail', 'summary']) {
+      const v = p[k];
+      if (typeof v === 'string' && v.trim()) return v.trim();
+    }
+  }
+  for (let i = steps.length - 1; i >= 0; i--) {
+    const s = steps[i];
+    if (s.status === 'failed' && s.error?.trim()) return `${s.agent_slug} · ${s.error.trim()}`;
+  }
+  return '会话以失败终态结束，未取到具体失败原因。';
+}
+
 export function EventTimeline({ readonly = false }: { readonly?: boolean }) {
   const { message } = AntApp.useApp();
   const navigate = useAssetNav((s) => s.navigate);
@@ -355,6 +376,16 @@ export function EventTimeline({ readonly = false }: { readonly?: boolean }) {
     setView(v);
     lsSetString(VIEW_PREF_KEY, v);
   }, []);
+
+  // 失败环节（供失败终态错误框的「定位失败环节」动作）：终态失败会话里最后一个失败环节。
+  const failedStepId = useMemo(() => {
+    if (session?.status !== 'failed') return null;
+    for (let i = steps.length - 1; i >= 0; i--) {
+      const s = steps[i];
+      if (s.status === 'failed' || s.status === 'rejected' || s.status === 'expired') return s.id;
+    }
+    return null;
+  }, [session?.status, steps]);
 
   // 草稿入口语义三分（批三百零四分流）：「沉淀为工作流」=环节序列确定性抽取（诊断
   // 会话的走法）；「生成工作流草稿」=评估报告改法建议→nl-draft 预填（通用顾问评估会话
@@ -1009,6 +1040,30 @@ export function EventTimeline({ readonly = false }: { readonly?: boolean }) {
                 </div>
               );
             })}
+          </div>
+        )}
+        {/* 失败终态独立成框（octop errorMessageBox）：此前失败只混在时间线里，
+            与「会话加载失败」等其它失败面形态各异 ⇒ 运维看失败没有统一心智模型。 */}
+        {session?.status === 'failed' && (
+          <div className="chat-msg-row chat-msg-row--engine">
+            <div className="chat-msg-avatar" aria-hidden>
+              <BianqueMark size={20} plain />
+            </div>
+            <div className="chat-msg-body">
+              <ErrorPanel
+                title="本会话以失败终态结束"
+                detail={failureReasonOf(events, steps)}
+                tags={[
+                  { key: 'status', value: 'failed' },
+                  { key: 'case_id', value: session.case_id },
+                ]}
+                actions={
+                  failedStepId ? (
+                    <ErrorPanelActions onRetry={() => jumpToStep(failedStepId)} retryLabel="定位失败环节" />
+                  ) : undefined
+                }
+              />
+            </div>
           </div>
         )}
         <LiveOutputStream />

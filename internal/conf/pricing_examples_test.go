@@ -80,6 +80,16 @@ var vendorShadowPrice = []shadowPrice{
 		Source: "阿里云百炼模型定价页（华北2北京，DeepSeek 第三方模型）",
 	},
 	{
+		Model: "qwen3.8-flash",
+		// 百炼按量价 ¥0.8/¥2.7 每百万 token（0<Token≤1M，**无峰谷分档**）；
+		// 0.8 × 0.1495 = 0.120，2.7 × 0.1495 = 0.404。
+		// ⚠ 生产实际在用的两个模型之一（另一个是 deepseek-v4.1-flash）⇒ 必须收进真相源，
+		// 否则 scripts/set-pricing-215.sh 配价时无处交叉核对（会拒绝写）。
+		InputPerM: 0.12, OutputPerM: 0.40,
+		CNYPerMInput: 0.8, CNYPerMOut: 2.7,
+		Source: "阿里云百炼模型定价页（华北2北京，qwen3.8-flash，0<Token≤1M）",
+	},
+	{
 		Model: "mimo-v2.5-pro",
 		// MiMo 官方美元 list price $1/$3 每百万 token（百炼转售价 ¥7/¥21 ≈ $1.05/$3.14，
 		// 量级一致）⇒ 影子价取官方美元价。**厂商本就以美元报价** ⇒ CNY 原值留 0

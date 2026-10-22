@@ -6092,8 +6092,23 @@ SELECT * FROM "bq_session" ... err=context deadline exceeded
 | 路由 | 78 条 GET（带凭据） | 77 正常；唯一 500 是 `/api/v1/teams/<不存在的 slug>` ⇒ **错误码映射瑕疵**（见 §8.48.7） |
 | 鉴权 | 匿名 / 带 token | 匿名 401 ✓；`Bearer` 放行 200 ✓（**必须用 `-env prod` 铸 token**，`-env auth` 签的密钥与服务端不符 ⇒ 全 401） |
 | 事件 | SSE 事件流 | user_input / turn_started / session_created / llm_usage / tool_call / tool_result / operation_audited / report_delta / turn_ended 等 **20 类**真实产出 ✓ |
-| 端到端 | 真会话 | 建会话 → 7 专家全部 succeeded → 终报 29490 字符 → 制品面 200 ✓（**终态未落 = 事故二，已修待复验**） |
+| 端到端 | 真会话 | 建会话 → 7 专家全部 succeeded → 终报 29490 字符 → 制品面 200 ✓（**终态未落 = 事故二**） |
 | 工具面 | 13 个 MCP server | **逐一真调** 12 个拉起成功（connected）；gitlab 配置显式 disabled ✓ |
+
+#### 8.48.6.1 修复后复验（发版 `99c129ad` 后重跑端到端真会话）
+
+同形态巡检会话 `sess-1022-v43vtgcm`（修复后重建）：
+
+| 项 | 事故前（`ab8e1e51`） | 修复后（`99c129ad`） |
+|---|---|---|
+| 环节行 | 7 个全 succeeded | 8 个全 succeeded（含 `workflow/verdict-judge`）✓ |
+| 库内终态 | **永久 running** | **`succeeded`** ✓ |
+| 终报 | 29490 字符已落，**10 分钟后被恢复循环覆盖丢失** | **19894 字符完整保留** ✓ |
+| `session_finished` 事件 | **无** | **有**（payload `status=succeeded`）✓ |
+| `turn_ended` payload | 谎报 `failed`（附「被他路收敛且回读失败」） | 正常 ✓ |
+| 收尾耗时 | — | 终态在收尾瞬间落（裁决器完成 03:39:08 → 终态 03:42:06，分片下发在**其后**）✓ |
+
+⇒ **事故二已闭环**：状态面与事件面一致、产物不再被恢复循环覆盖。
 
 #### 8.48.7 三条实测发现（本轮顺手记下，均**未**在本轮修）
 

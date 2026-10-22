@@ -732,7 +732,35 @@ type Config struct {
 		// ——关闭仅豁免 PII 价值面，logredact 凭据模式与审计键名脱敏不受影响）。
 		// env BQ_PII_VALUE_MASK。
 		PIIValueMask *bool `yaml:"pii_value_mask"`
+		// AllowExampleSecrets 允许沿用仓库内的示例密钥（2026-10-23 安全评测）。
+		//
+		// 缺省**拒启**（auth 启用时）：示例密钥公开 = 任何拿到仓库的人可自签 admin
+		// token / 伪造告警，而角色对账对「查无此人」是 fail-open（角色照 JWT claim 走）
+		// ⇒ 一旦密钥公开即完全接管。
+		//
+		// 只有本地联调/e2e 形态才需要它（auth 关着时本就只告警，不阻断）。
+		// 显式开这个开关 = 明知故犯。
+		// env BQ_ALLOW_EXAMPLE_SECRETS。
+		AllowExampleSecrets bool `yaml:"allow_example_secrets"`
 	} `yaml:"security"`
+}
+
+// ExampleSecretLeaks 检出配置里沿用的**仓库示例密钥**（公开在仓内 ⇒ 等于无密钥）。
+//
+// 返回人类可读的条目列表（空=干净）。检测口径与 run.go 的旧告警同源，收进配置包：
+// 判定属于「配置事实」，不该散在装配层。
+func (c *Config) ExampleSecretLeaks() []string {
+	var out []string
+	if c.Approval.Secret == "bianque-cluster-secret" {
+		out = append(out, "approval.secret 使用仓库示例值（可伪造审批签名）")
+	}
+	if strings.HasPrefix(c.Auth.JWTSecret, "e2e-only-") {
+		out = append(out, "auth.jwt_secret 使用仓库 e2e 示例值（可自签 admin token）")
+	}
+	if c.Alert.WebhookToken == "e2e-local-alert-token" {
+		out = append(out, "alert.webhook_token 使用仓库示例值（可伪造告警触发诊断链）")
+	}
+	return out
 }
 
 // AuthEnabled 鉴权总闸（nil=缺省开，secure by default）。

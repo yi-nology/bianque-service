@@ -357,6 +357,18 @@ func TestWebhookSourceTeamScope(t *testing.T) {
 	if ok, _ := svc.Delete(ctx, "glb-src", alice); ok {
 		t.Fatal("成员删全局源应拒")
 	}
+	// 写守卫（**降级方向**，2026-10-23 安全评测补的缺口）：成员不得把本队源改成全局。
+	// 缺陷形态：Update 先按**旧** team_id 判写权（成员在队内 ⇒ 通过），再拿可为空的新
+	// team_id 走 EntryTeamClaimable——而该原语对「空」直接放行（其不变式「空=回全局仅
+	// admin 达此分支，调用方保证」只写在注释里，调用方没保证）⇒ 成员把本队源降级成全局
+	// ⇒ 读侧 TeamRowVisible("") 恒真 ⇒ 全体登录用户可读。修法：降级闸收进原语。
+	if _, err := svc.Update(ctx, "sre-src", WebhookSourceInput{Name: "sre-src", Entry: "query"}, alice); err == nil {
+		t.Fatal("成员把本队源降级为全局应拒")
+	}
+	// 降级被拒后作用域仍是本队（未被悄悄改成全局）
+	if row, err := repo.GetWebhookSource(ctx, db, "sre-src"); err != nil || row.TeamID != "sre" {
+		t.Fatalf("作用域应仍为本队: %+v %v", row, err)
+	}
 	// Ingest 产出会话随源落团（stamp）：本队源走通鉴权与建会话，验会话行 team_id
 	sess, err := svc.sessions.Create(ctx, "query", "事件探针", "localhost", "", "", "", "",
 		model.CreatorWebhook+"seed", identity.Viewer{}) // 伪装基线：确认 SessionSvc 可用

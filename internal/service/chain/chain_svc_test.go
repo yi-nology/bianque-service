@@ -385,12 +385,24 @@ func TestChainRunsGlobalAcrossSlugs(t *testing.T) {
 	svc := NewChainSvc(db, nil, nil)
 	ctx := context.Background()
 
-	got, err := svc.ChainRuns(ctx, "", 20)
+	// admin 视角：全量（链运行视图是管理面读，归属过滤在非 admin 侧生效——
+	// 2026-10-23 安全评测补的跨租户读缺口）。
+	got, err := svc.ChainRuns(ctx, identity.Viewer{Identity: "boss", Role: bianqueauth.RoleAdmin}, "", 20)
 	if err != nil {
 		t.Fatalf("全局链运行: %v", err)
 	}
 	if len(got) != 2 {
 		t.Fatalf("空 slug 应返回全部 entry=chain 会话（2 条），got %d", len(got))
+	}
+	// 非 admin：只见自己建的链运行（此前该端点零过滤 ⇒ 任意登录用户读到全平台历史）。
+	mine, err := svc.ChainRuns(ctx, identity.Viewer{Identity: "alice", Role: bianqueauth.RoleUser}, "", 20)
+	if err != nil {
+		t.Fatalf("非 admin 链运行: %v", err)
+	}
+	for _, r := range mine {
+		if r.Creator != "" && r.Creator != "alice" {
+			t.Fatalf("非 admin 不应看到他人链运行: %+v", r)
+		}
 	}
 	if got[0].SessionID != "s2" || got[1].SessionID != "s1" {
 		t.Fatalf("应按 id 倒序: %v, %v", got[0], got[1])
@@ -402,7 +414,7 @@ func TestChainRunsGlobalAcrossSlugs(t *testing.T) {
 		t.Fatalf("全局视图应透出触发来源 Creator: %q", got[0].Creator)
 	}
 
-	single, err := svc.ChainRuns(ctx, "workflow/custom/a", 20)
+	single, err := svc.ChainRuns(ctx, identity.Viewer{Identity: "boss", Role: bianqueauth.RoleAdmin}, "workflow/custom/a", 20)
 	if err != nil {
 		t.Fatalf("单链运行: %v", err)
 	}

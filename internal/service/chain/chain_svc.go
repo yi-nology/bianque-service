@@ -629,11 +629,21 @@ func (s *ChainSvc) emitAudit(ctx context.Context, typ string, t *model.ChainTemp
 }
 
 // ChainRuns 链运行历史（entry=chain 会话，新→旧；limit 缺省 20 上限 50）。
-func (s *ChainSvc) ChainRuns(ctx context.Context, slug string, limit int) ([]repo.SessionSummary, error) {
+func (s *ChainSvc) ChainRuns(ctx context.Context, v identity.Viewer, slug string, limit int) ([]repo.SessionSummary, error) {
 	if limit <= 0 || limit > 50 {
 		limit = 20
 	}
-	return repo.ListChainRunSummaries(ctx, s.db, slug, limit)
+	// 归属过滤（2026-10-23 安全评测补）：非 admin 一律按归属收口（creator=本人 OR
+	// 本队），**即使团队域未注入也仍按 creator 收**（fail-closed：teams=nil 时不
+	// 退化为全量）；admin 全量。
+	owner, teamSlugs := "", []string(nil)
+	if !v.Admin() {
+		owner = v.Identity
+		if s.teams != nil && v.LoggedIn() {
+			teamSlugs = s.teams.SlugsOf(ctx, v.Identity)
+		}
+	}
+	return repo.ListChainRunSummaries(ctx, s.db, slug, limit, owner, teamSlugs)
 }
 
 // PreviewSpec 保存前校验+结构回显（不落库）：复用 ValidateSpec 全量校验（含专家注册/

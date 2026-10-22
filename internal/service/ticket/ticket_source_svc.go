@@ -112,7 +112,7 @@ func (s *TicketSourceSvc) Create(ctx context.Context, in TicketSourceInput, v id
 	if !identity.EntryTeamWriteAllowed(v, in.TeamID, mine) {
 		return nil, ekiterrors.NewForbiddenError("全局取单源仅管理员可建；团队源须挂本队")
 	}
-	if err := identity.EntryTeamClaimable(ctx, s.db, s.teams, v, in.TeamID, mine); err != nil {
+	if err := identity.EntryTeamClaimable(ctx, s.db, s.teams, v, "", in.TeamID, mine); err != nil {
 		return nil, err
 	}
 	if err := in.Validate(); err != nil {
@@ -163,7 +163,7 @@ func (s *TicketSourceSvc) Update(ctx context.Context, slug string, in TicketSour
 	if !identity.EntryTeamWriteAllowed(v, row.TeamID, mine) {
 		return nil, ekiterrors.NewForbiddenError("仅管理员或本队成员可改该取单源")
 	}
-	if err := identity.EntryTeamClaimable(ctx, s.db, s.teams, v, in.TeamID, mine); err != nil {
+	if err := identity.EntryTeamClaimable(ctx, s.db, s.teams, v, row.TeamID, in.TeamID, mine); err != nil {
 		return nil, err
 	}
 	if err := in.Validate(); err != nil {

@@ -1977,6 +1977,12 @@ func toGovernanceView(v *service.GovSettings) *settings.GovernanceSettingsView {
 // ListChainRuns .
 // @router /api/v1/chains/runs [GET]
 func ListChainRuns(ctx context.Context, c *app.RequestContext) {
+	// 登录闸（2026-10-23 安全评测补）：本端点此前**零守卫**——路由中间件是空壳
+	// （_listchainrunsMw 返回 nil），handler 体内也没有任何校验 ⇒ 任意登录用户
+	// 读到全平台链运行历史（他人 session_id/host/token 用量/成本/用户名）。
+	if !requireLogin(ctx, c) {
+		return
+	}
 	var req chain.ChainRunsReq
 	if err := c.BindAndValidate(&req); err != nil {
 		mw.ErrorResp(c, 400, "请求参数非法: "+err.Error())
@@ -1991,7 +1997,7 @@ func ListChainRuns(ctx context.Context, c *app.RequestContext) {
 	if req.Slug != nil {
 		slug = *req.Slug
 	}
-	rows, err := deps.Chains.ChainRuns(ctx, slug, limit)
+	rows, err := deps.Chains.ChainRuns(ctx, viewerOf(c), slug, limit)
 	if err != nil {
 		mw.Fail(ctx, c, err)
 		return

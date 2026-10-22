@@ -169,7 +169,7 @@ func (s *AutomationSvc) Create(ctx context.Context, a *model.Automation, v ident
 	if !identity.EntryTeamWriteAllowed(v, a.TeamID, mine) {
 		return nil, ekiterrors.NewForbiddenError("全局规则仅管理员可建；团队规则须挂本队")
 	}
-	if err := identity.EntryTeamClaimable(ctx, s.db, s.teams, v, a.TeamID, mine); err != nil {
+	if err := identity.EntryTeamClaimable(ctx, s.db, s.teams, v, "", a.TeamID, mine); err != nil {
 		return nil, err
 	}
 	if err := normalizeSpec(a, true); err != nil {
@@ -225,7 +225,7 @@ func (s *AutomationSvc) Update(ctx context.Context, id string, in *model.Automat
 		return nil, ekiterrors.NewForbiddenError("仅管理员或本队成员可改该规则")
 	}
 	if in.TeamID != "" {
-		if err := identity.EntryTeamClaimable(ctx, s.db, s.teams, v, in.TeamID, mine); err != nil {
+		if err := identity.EntryTeamClaimable(ctx, s.db, s.teams, v, a.TeamID, in.TeamID, mine); err != nil {
 			return nil, err
 		}
 		a.TeamID = in.TeamID

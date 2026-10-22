@@ -90,7 +90,7 @@ func (s *AlertRouteSvc) Create(ctx context.Context, in AlertRouteInput, v identi
 	if !identity.EntryTeamWriteAllowed(v, in.TeamID, mine) {
 		return nil, ekiterrors.NewForbiddenError("全局路由仅管理员可建；团队路由须挂本队")
 	}
-	if err := identity.EntryTeamClaimable(ctx, s.db, s.teams, v, in.TeamID, mine); err != nil {
+	if err := identity.EntryTeamClaimable(ctx, s.db, s.teams, v, "", in.TeamID, mine); err != nil {
 		return nil, err
 	}
 	if err := in.validateRoute(); err != nil {
@@ -119,7 +119,7 @@ func (s *AlertRouteSvc) Update(ctx context.Context, id uint64, in AlertRouteInpu
 	if !identity.EntryTeamWriteAllowed(v, row.TeamID, mine) {
 		return nil, ekiterrors.NewForbiddenError("仅管理员或本队成员可改该路由")
 	}
-	if err := identity.EntryTeamClaimable(ctx, s.db, s.teams, v, in.TeamID, mine); err != nil {
+	if err := identity.EntryTeamClaimable(ctx, s.db, s.teams, v, row.TeamID, in.TeamID, mine); err != nil {
 		return nil, err
 	}
 	if err := in.validateRoute(); err != nil {

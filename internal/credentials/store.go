@@ -135,7 +135,40 @@ func (s *Store) Get(ctx context.Context, name string) (*model.Credential, error)
 func (s *Store) List(ctx context.Context) ([]model.Credential, error) {
 	var out []model.Credential
 	err := s.db.WithContext(ctx).Order("name ASC").Find(&out).Error
-	return out, err
+	if err != nil {
+		return out, err
+	}
+	// 自愈存量掩码视图（2026-10-23 安全评测）：masked 是**存列**（seal 时算好落库），
+	// 故类型声明改了字段的密文性后，**存量行的 masked 仍是旧形态（明文）**——
+	// 而 masked 正是凭证页/API 的直出内容 ⇒ 存量明文会一直被人读到。
+	// 这里按当前类型声明重算并回写（凭证行数少、读面低频）；解密失败保留原值，
+	// 不清空（免得把可用信息变成不可用）。
+	for i := range out {
+		s.repairMasked(ctx, &out[i])
+	}
+	return out, nil
+}
+
+// repairMasked 按当前类型声明重算掩码视图并回写（与存量不一致时）。
+func (s *Store) repairMasked(ctx context.Context, row *model.Credential) {
+	t, ok := s.reg.Get(row.Type)
+	if !ok || t == nil {
+		return // 类型不在册（包已卸）：无从重算，保留原值
+	}
+	fields, err := s.DecryptFields(ctx, row)
+	if err != nil {
+		return // 解密失败（密钥轮换中/类型不符）：保留原 masked
+	}
+	mj, err := json.Marshal(maskFields(t, fields))
+	if err != nil {
+		return
+	}
+	if string(mj) == row.Masked {
+		return
+	}
+	row.Masked = string(mj)
+	_ = s.db.WithContext(ctx).Model(&model.Credential{}).
+		Where("name = ?", row.Name).Update("masked", row.Masked).Error
 }
 
 // SetEnabled 启停（页面闸门；staging-at-boot 语义下重启后生效，spec §7.2）。
@@ -314,6 +347,32 @@ func (s *Store) checkFields(ctx context.Context, t *CredentialType, fields map[s
 	return nil
 }
 
+// sensitiveNameTokens 敏感字段名词元（掩码兜底用）。
+//
+// 为什么需要兜底：掩码规则按**类型声明的 kind** 判定，而声明是人写的——wecom 的
+// 回调 token 曾被声明成 kind: string ⇒ 它的**明文**进了 masked 列（存列）并经
+// GET /api/v1/credentials 回显给**任意登录用户**（global 档对全体可见）。
+// 声明改对只能修住**新**行；存量行与**下一个**再声明错的类型仍会漏。
+// ⇒ 字段名命中敏感词元 ⇒ 即使 kind 写成非密文也照样打码。
+//
+// 词元选取避开了已知非密文字段（auth_type / header_name / username / app_id /
+// corp_id / client_id / bucket / url …）——它们在凭证页要给人看。
+var sensitiveNameTokens = []string{
+	"token", "secret", "password", "passwd", "passphrase",
+	"apikey", "api_key", "access_key", "private_key", "signing_key", "aes_key",
+}
+
+// sensitiveFieldName 字段名是否命中敏感词元（大小写不敏感的子串）。
+func sensitiveFieldName(name string) bool {
+	l := strings.ToLower(name)
+	for _, t := range sensitiveNameTokens {
+		if strings.Contains(l, t) {
+			return true
+		}
+	}
+	return false
+}
+
 // maskFields 掩码视图（spec §6.4）：fingerprint 模式取 SHA256 前 12 位，其余 ******；
 // 空值字段不出现。
 func maskFields(t *CredentialType, fields map[string]string) map[string]string {
@@ -325,7 +384,9 @@ func maskFields(t *CredentialType, fields map[string]string) map[string]string {
 		}
 		// 仅密文 kind 走掩码（spec §6.4 掩码表只覆盖 password/私钥类）；
 		// address/port/username 等非密文字段明文展示——否则用户在凭证页看不到自己存的目标。
-		if f.Kind != "secret" && f.Kind != "secret_multiline" {
+		// ⚠️ 但**字段名命中敏感词元**时一律走掩码：kind 是人写的，写错就是明文泄漏
+		// （2026-10-23 安全评测 P0：wecom.token 曾声明成 string）。
+		if f.Kind != "secret" && f.Kind != "secret_multiline" && !sensitiveFieldName(f.Name) {
 			out[f.Name] = v
 			continue
 		}

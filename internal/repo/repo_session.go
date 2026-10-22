@@ -372,11 +372,21 @@ func SetSessionTeamID(ctx context.Context, db *gorm.DB, sessionID, teamSlug stri
 // ListChainRunSummaries 链运行历史（entry=chain；新→旧）。链会话由 ChainSvc.Run 经
 // sessionCreator 把链 slug 落在 expertSlug 位（PinnedExpert 列），该列即「这条会话属于
 // 哪条链」的查询键。批次一百七十四：空 slug=跳过该过滤（全工作流运行统一视图）。
-func ListChainRunSummaries(ctx context.Context, db *gorm.DB, slug string, limit int) ([]SessionSummary, error) {
+func ListChainRunSummaries(ctx context.Context, db *gorm.DB, slug string, limit int, owner string, teamSlugs []string) ([]SessionSummary, error) {
 	var out []SessionSummary
 	q := db.WithContext(ctx).Model(&model.Session{}).Where("entry = ?", "chain")
 	if slug != "" {
 		q = q.Where("pinned_expert = ?", slug)
+	}
+	// 归属过滤（2026-10-23 安全评测补）：此前本查询**只按 entry 过滤** ⇒ 任意登录用户
+	// 拿到全平台链运行历史（他人 session_id/host/token 用量/成本/用户名）。
+	// 与 ListSessionSummaries 同款：owner 非空时只取本人 + 本队共享。
+	if owner != "" {
+		if len(teamSlugs) > 0 {
+			q = q.Where("creator = ? OR team_id IN ?", owner, teamSlugs)
+		} else {
+			q = q.Where("creator = ?", owner)
+		}
 	}
 	err := q.Select("session_id", "case_id", "status", "title", "host",
 		"prompt_tokens", "completion_tokens", "llm_calls", "cost_usd", "updated_at", "pinned_expert", "creator").

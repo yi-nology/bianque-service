@@ -205,7 +205,7 @@ func (s *ImSvc) CreateChannel(ctx context.Context, in ChannelInput, v identity.V
 	if !identity.EntryTeamWriteAllowed(v, in.TeamID, mine) {
 		return ekiterrors.NewForbiddenError("全局通道仅管理员可建；团队通道须挂本队")
 	}
-	if err := identity.EntryTeamClaimable(ctx, s.db, s.teams, v, in.TeamID, mine); err != nil {
+	if err := identity.EntryTeamClaimable(ctx, s.db, s.teams, v, "", in.TeamID, mine); err != nil {
 		return err
 	}
 	if err := validateChannelInput(&in); err != nil {
@@ -241,7 +241,7 @@ func (s *ImSvc) UpdateChannel(ctx context.Context, slug string, in ChannelInput,
 	if in.Slug != "" && in.Slug != slug {
 		return ekiterrors.NewBadRequestError("slug 建后不可改（进会话绑定键；如需更名请新建后删除）")
 	}
-	if err := identity.EntryTeamClaimable(ctx, s.db, s.teams, v, in.TeamID, mine); err != nil {
+	if err := identity.EntryTeamClaimable(ctx, s.db, s.teams, v, row.TeamID, in.TeamID, mine); err != nil {
 		return err
 	}
 	if err := validateChannelInput(&ChannelInput{Slug: slug, Kind: in.Kind, CredentialRef: in.CredentialRef, GroupRouting: in.GroupRouting}); err != nil {

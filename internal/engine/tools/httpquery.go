@@ -34,8 +34,11 @@ type HTTPQueryTarget struct {
 // Lookup 凭证实例 → 查询目标（组合根闭包：未注册/禁用/缺 base_url 字段=错误）。
 type Lookup func(ctx context.Context, instance string) (HTTPQueryTarget, error)
 
-// URLGuard 出站守卫缝（组合根注入 netguard.CheckURL；nil=不设防——仅测试装配）。
-type URLGuard func(u string) error
+// 出站守卫由组合根注入**一个 egress.Policy 值**（不是两个独立入口）：
+// 写面校验与拨号层守卫都从同一个 Policy 派生——
+// 「写面判 URL、拨号层判连接」若各拿一份放行值，就会出现
+// 「校验层拒、拨号层放行」的安全侧不一致（egress 包存在的全部理由就是防这个）。
+type URLGuard = egress.Policy
 
 // HTTPQueryMap 容错查询参数表：LLM 常把 per_page/page 等写成 JSON 数字或布尔——
 // 标准 unmarshal 对 map[string]string 硬失败会炸掉整轮工具调用（实弹 2026-10-08
@@ -93,15 +96,15 @@ const (
 )
 
 // NewHTTPQuery 构造 http_query 工具（eino InvokableTool，schema 自动推导）。
-func NewHTTPQuery(lookup Lookup, guard URLGuard) (tool.InvokableTool, error) {
+func NewHTTPQuery(lookup Lookup, policy URLGuard) (tool.InvokableTool, error) {
 	return utils.InferTool("http_query",
 		"用已配置的服务凭证做只读 HTTP GET 查询（目标钉死该凭证的 base_url，只能追加路径与查询参数）。适用于 GitLab/Grafana 等已在凭证页录入的服务实例；非 2xx 时照实返回状态码与响应体（401=凭证无效，404=路径不存在）。返回 JSON：{ok, status, latency_ms, content_type, body(≤64KB), truncated}。",
 		func(ctx context.Context, args HTTPQueryArgs) (string, error) {
-			return httpQueryRun(ctx, lookup, guard, args)
+			return httpQueryRun(ctx, lookup, policy, args)
 		})
 }
 
-func httpQueryRun(ctx context.Context, lookup Lookup, guard URLGuard, args HTTPQueryArgs) (string, error) {
+func httpQueryRun(ctx context.Context, lookup Lookup, policy URLGuard, args HTTPQueryArgs) (string, error) {
 	res := httpQueryResult{Credential: args.Credential}
 	fail := func(format string, a ...any) (string, error) {
 		res.Error = fmt.Sprintf(format, a...)
@@ -133,10 +136,9 @@ func httpQueryRun(ctx context.Context, lookup Lookup, guard URLGuard, args HTTPQ
 		}
 		u.RawQuery = q.Encode()
 	}
-	if guard != nil {
-		if gerr := guard(u.String()); gerr != nil {
-			return fail("目标被出站守卫拒绝: %v", gerr)
-		}
+	// 写面校验（配置/目标面判 URL）——与下面的拨号层守卫同源同一个 Policy。
+	if gerr := policy.Check(u.String()); gerr != nil {
+		return fail("目标被出站守卫拒绝: %v", gerr)
 	}
 	ctx, cancel := context.WithTimeout(ctx, httpQueryTimeout)
 	defer cancel()
@@ -149,9 +151,9 @@ func httpQueryRun(ctx context.Context, lookup Lookup, guard URLGuard, args HTTPQ
 		t.Auth(req)
 	}
 	start := time.Now()
-	// 拨号层守卫（SSRF）：与上面注入的写面守卫（URLGuard）同口径——
-	// 写面判 URL、拨号层判连接，两层共用 egress.Probe 这一份放行面。
-	resp, derr := egress.Probe.MustClient(&http.Client{
+	// 拨号层守卫（SSRF，唯一能闭合 DNS rebinding 窗口的关卡）：
+	// 与上面写面校验共用**同一个 Policy 值**——结构上没法各判一套。
+	resp, derr := policy.MustClient(&http.Client{
 		Timeout: httpQueryTimeout,
 		// 不跟随重定向：跟随会把钉死的 host 悄悄换掉（开放代理面）+ SSRF 守卫被绕过。
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },

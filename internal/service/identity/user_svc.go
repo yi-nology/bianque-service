@@ -665,7 +665,9 @@ func (s *UserSvc) ResolveRole(username, claimRole string) string {
 	case err == nil:
 		role = u.Role
 	case errors.Is(err, gorm.ErrRecordNotFound):
-		// 查无此人：墓碑（erased 匿名化）→ anonymous；否则 claim fail-open。
+		// 查无此人：墓碑（erased 匿名化）→ anonymous；否则 claim fail-open
+		//（CLI -mint 签发的运维 token 从未在用户表落行——262 A24 形态实弹，
+		//  改 fail-closed 会把运维面误杀）。
 		if names, nerr := repo.ErasedUsers(ctx, s.db); nerr == nil {
 			for _, n := range names {
 				if n == username {
@@ -677,6 +679,14 @@ func (s *UserSvc) ResolveRole(username, claimRole string) string {
 	default:
 		// DB 故障 fail-open（对账不可得不让抖动全员掉线）——不缓存，下轮重查。
 		return claimRole
+	}
+	// claim 本身就是 anonymous 的（分享 JWT：sub=固定串 share-reader、role=anonymous）
+	// **不得被 DB 里的同名账号升格**（2026-10-23 安全评测）：否则恰好存在一个名为
+	// share-reader 的 admin 账号时，分享 token 会被升格成 admin。
+	// 「claim 说匿名 ⇒ 终态匿名」是安全方向的收敛：DB 角色只用于把 claim 往下压，
+	// 不用于把它往上抬（登录流程签发的 token 自带真实角色，不受此条影响）。
+	if claimRole == bianqueauth.RoleAnonymous {
+		role = bianqueauth.RoleAnonymous
 	}
 	s.roleMu.Lock()
 	s.roleCache[username] = roleCacheEntry{role: role, at: time.Now()}

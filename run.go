@@ -7,6 +7,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"os"
@@ -824,7 +825,10 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 	// 被对话使用——专家拿实例名查 API，不再每系统一个专属 server（datasources 六源硬编码
 	// 的泛化面）。凭证解密/类型判定/鉴权装配闭包在组合根（engine 不依赖 credentials——
 	// policy 红线）；目标 URL 钉死实例 base_url（工具只能追加 path=变不成开放代理）；
-	// 出站守卫与凭证连通性测试同参（拒回环/云元数据，私网放行=内网自建是本能力目的）。
+	// 出站守卫 = egress.UserDriven（**公网only**）：本面目标 URL 出自用户填的
+	// base_url 字段且响应体原样回灌模型，故私网与回环都拒（云元数据恒拒由上游保证）。
+	// 与凭证连通性测试**不同面**（那个是盲探测、私网自建是正当目的，用
+	// egress.PrivateNoLoopback）——此前两者混用 egress.Probe，是口径漂移的根源。
 	// 授予面：seed experts/_shared/generalist.yaml（server: platform allow: [http_query]）。
 	// 凭证使用面闸（批次二百四十一，评估拍板 P1）：http_query 是 LLM 可点名实例的
 	// 入口——team 档须会话挂同队、user 档须会话创建者本人（判定单源
@@ -907,7 +911,12 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 			// 无 query_auth 且非泛型的类型（rag 等含 base_url 字段）：匿名 GET，401 语义由响应体如实回传。
 			return target, nil
 		},
-		func(u string) error { return egress.Probe.Check(u) },
+		// 出站守卫面 = **用户可写目标**（base_url 出自用户填的凭证字段）⇒
+		// 公网only：私网与回环都拒（响应体原样回灌模型，回环/私网可读即等于
+		// 把平台变成任意登录者的内网读取器）。
+		// ⚠️ 口径漂移教训：本行此前写的是 egress.Probe（放行私网+回环），
+		// 而同文件注释却写「拒回环」——注释与接线分叉，评测据此差点误判。
+		egress.UserDriven,
 	)
 	if err != nil {
 		return fmt.Errorf("http_query 装配失败: %w", err)
@@ -1013,7 +1022,9 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 	if instanceID == "" {
 		instanceID, _ = os.Hostname()
 	}
-	warnInsecureSecrets(cfg, log)
+	if err := checkInsecureSecrets(cfg, log); err != nil {
+		return err
+	}
 	warnMemoryHint(cfg, log)
 	warnEvalAuto(cfg, log)
 	pricing := buildPricing(cfg)       // 定价表：llm_usage 计价并累加会话 cost_usd（run_services.go）
@@ -1630,18 +1641,29 @@ func warnLLMPricing(ctx context.Context, settingsSvc *service.SettingsSvc, log l
 	log.Warnf("llm 定价未覆盖在用模型 %v：这些模型的调用成本将记 0（价格未知≠免费）——补 llm.pricing 键或设置页「模型定价」", missing)
 }
 
-// warnInsecureSecrets 示例密钥同源告警（2026-09-22 安全批：仓库里的 e2e 示例值被原样
-// 带上生产，等于把 JWT 伪造/告警伪造能力公开）。
-func warnInsecureSecrets(cfg *conf.Config, log logx.Logger) {
-	if cfg.Approval.Secret == "bianque-cluster-secret" {
-		log.Warnf("approval.secret 使用仓库示例值：仅限本机联调；生产部署必须经 BQ_APPROVAL_SECRET 环境变量注入真实密钥")
+// checkInsecureSecrets 示例密钥同源闸（2026-09-22 安全批 → 2026-10-23 升级为**阻断**）。
+//
+// 此前只 WARN：仓库里的 e2e 示例值被原样带上生产，等于把「自签 admin token / 伪造告警」
+// 的能力公开。而角色对账对「查无此人」是 fail-open（角色照 JWT claim 走）⇒ 密钥一旦
+// 公开，伪造者自签 {"sub":"nobody","role":"admin"} 即完全接管，**没有第二道闸**。
+//
+// 处置：**auth 启用时拒启**；auth 关着（本地单机形态 API 全放行）时签名密钥不参与
+// 任何校验 ⇒ 仅告警。e2e 验收实例（config-auth.yaml）显式豁免。
+func checkInsecureSecrets(cfg *conf.Config, log logx.Logger) error {
+	leaks := cfg.ExampleSecretLeaks()
+	if len(leaks) == 0 {
+		return nil
 	}
-	if strings.HasPrefix(cfg.Auth.JWTSecret, "e2e-only-") {
-		log.Warnf("auth.jwt_secret 使用仓库 e2e 示例值：任何拿到仓库的人可自签 admin token；生产必须经 BQ_JWT_SECRET 注入真实密钥")
+	msg := "配置沿用了仓库内的示例密钥：" + strings.Join(leaks, "；") +
+		" —— 任何拿到仓库的人都能自签 admin token / 伪造告警（生产须经环境变量注入真实密钥）"
+	// 拒启条件 = **auth 启用**（此时密钥是承重的）：auth 关着时签名密钥不参与任何
+	// 校验（本地单机形态 API 全放行），示例值不构成风险面，只告警。
+	// auth 开着 + 沿用示例密钥 = 任何拿到仓库的人可自签 admin token ⇒ 拒启。
+	if cfg.AuthEnabled() && !cfg.Security.AllowExampleSecrets {
+		return errors.New(msg + "；鉴权开启时拒绝启动（确认要用可显式置 security.allow_example_secrets=true）")
 	}
-	if cfg.Alert.WebhookToken == "e2e-local-alert-token" {
-		log.Warnf("alert.webhook_token 使用仓库 e2e 示例值：任何拿到仓库的人可伪造告警触发诊断链；生产必须注入真实 token")
-	}
+	log.Warnf("%s", msg+"（当前仅告警）")
+	return nil
 }
 
 // schedulerStepTimeoutOverrides conf 时长映射 → 引擎 Deps 时长（批次一百八十动态超时）。

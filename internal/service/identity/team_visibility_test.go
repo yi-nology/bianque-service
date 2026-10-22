@@ -106,30 +106,40 @@ func TestEntryTeamClaimable(t *testing.T) {
 	mine := map[string]bool{"alpha": true}
 
 	// 空 slug → 回全局，放行（不查库）。
-	if err := EntryTeamClaimable(ctx, db, svc, bobV, "", mine); err != nil {
+	if err := EntryTeamClaimable(ctx, db, svc, bobV, "", "", mine); err != nil {
 		t.Fatalf("空 slug 应放行: %v", err)
 	}
+	// 降级闸（2026-10-23 安全评测 P0）：非 admin 不得把 team 行降为全局
+	// （此前「空=回全局仅 admin 达此分支」只写在注释里，Update 路径没保证 ⇒
+	//  成员能把本队资产改成全局，全体登录用户可读）。
+	if err := EntryTeamClaimable(ctx, db, svc, bobV, "alpha", "", mine); err == nil || httpStatus(t, err) != 403 {
+		t.Fatalf("成员把 team 行降为全局应 403, got %v", err)
+	}
+	// admin 降级放行（全局面是 admin 的特权）
+	if err := EntryTeamClaimable(ctx, db, svc, adminV, "alpha", "", mine); err != nil {
+		t.Fatalf("admin 降级应放行: %v", err)
+	}
 	// 团队不存在 → 400（不是 403——先判存在性）。
-	err := EntryTeamClaimable(ctx, db, svc, bobV, "ghost", mine)
+	err := EntryTeamClaimable(ctx, db, svc, bobV, "", "ghost", mine)
 	if err == nil || httpStatus(t, err) != 400 {
 		t.Fatalf("不存在的团队应 400, got %v", err)
 	}
 	// 非本队成员 → 403（mine 集不含该队：mine 是调用方按身份算好的本队集）。
-	err = EntryTeamClaimable(ctx, db, svc, carolV, "alpha", map[string]bool{})
+	err = EntryTeamClaimable(ctx, db, svc, carolV, "", "alpha", map[string]bool{})
 	if err == nil || httpStatus(t, err) != 403 {
 		t.Fatalf("非本队成员挂团应 403, got %v", err)
 	}
 	// 本队成员 → 放行。
-	if err := EntryTeamClaimable(ctx, db, svc, bobV, "alpha", mine); err != nil {
+	if err := EntryTeamClaimable(ctx, db, svc, bobV, "", "alpha", mine); err != nil {
 		t.Fatalf("本队成员挂本队应放行: %v", err)
 	}
 	// admin 挂任意存在的队 → 放行（即便不是成员）。
-	if err := EntryTeamClaimable(ctx, db, svc, adminV, "alpha", mine); err != nil {
+	if err := EntryTeamClaimable(ctx, db, svc, adminV, "", "alpha", mine); err != nil {
 		t.Fatalf("admin 挂团应放行: %v", err)
 	}
 	// 匿名挂团 → 403（mine 空集）。
 	anonV := Viewer{Identity: "anon:c1", Role: bianqueauth.RoleAnonymous}
-	err = EntryTeamClaimable(ctx, db, svc, anonV, "alpha", map[string]bool{})
+	err = EntryTeamClaimable(ctx, db, svc, anonV, "", "alpha", map[string]bool{})
 	if err == nil || httpStatus(t, err) != 403 {
 		t.Fatalf("匿名挂团应 403, got %v", err)
 	}

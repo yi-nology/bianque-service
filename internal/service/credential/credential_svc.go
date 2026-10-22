@@ -643,9 +643,13 @@ func (s *CredentialSvc) runHTTPTest(ctx context.Context, row *model.Credential, 
 		}
 	}
 	url := credentials.Interpolate(h.URL, row.Name, fields, "")
-	// 探测目标出站守卫（SSRF）：字段插值后的 URL 可能被凭证字段值改写 host——拒回环/
-	// 链路本地（云元数据），私网放行（探测内网服务是本能力的目的；写面已收 admin）。
-	if err := egress.Probe.Check(url); err != nil {
+	// 探测目标出站守卫（SSRF）：字段插值后的 URL 可能被凭证字段值改写 host——
+	// 链路本地（云元数据）恒拒；**回环拒**（平台自己与旁路容器跑在回环段，
+	// 这是最不该被打到的地方）；私网放行（探测内网自建服务是本能力的目的）。
+	// 面选择：egress.PrivateNoLoopback（不是 Probe——Probe 放行回环）。
+	// ⚠️ 口径漂移教训：本段注释此前写「拒回环」，而接线用的是 egress.Probe
+	// （放行回环）——注释说拒、实际放行，评测据此差点漏判。
+	if err := egress.PrivateNoLoopback.Check(url); err != nil {
 		res.LatencyMS = time.Since(start).Milliseconds()
 		res.Reason = "探测目标被出站守卫拒绝: " + err.Error()
 		return res
@@ -671,7 +675,7 @@ func (s *CredentialSvc) runHTTPTest(ctx context.Context, row *model.Credential, 
 	if h.InsecureSkip {
 		transport.TLSClientConfig = &tls.Config{InsecureSkipVerify: true} //nolint:gosec // 自签证书的本地集成场景显式声明
 	}
-	probeClient := egress.Probe.MustClient(&http.Client{Transport: transport, Timeout: 10 * time.Second, CheckRedirect: common.NoRedirect})
+	probeClient := egress.PrivateNoLoopback.MustClient(&http.Client{Transport: transport, Timeout: 10 * time.Second, CheckRedirect: common.NoRedirect})
 	resp, err := probeClient.Do(req)
 	res.LatencyMS = time.Since(start).Milliseconds()
 	if err != nil {

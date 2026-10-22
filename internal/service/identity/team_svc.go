@@ -411,17 +411,31 @@ func EntryTeamWriteAllowed(v Viewer, rowTeam string, mine map[string]bool) bool 
 	return v.LoggedIn() && rowTeam != "" && mine[rowTeam]
 }
 
-// EntryTeamClaimable 建/改时挂团队合法性（批次一百零四）：空=回全局（仅 admin 达
-// 此分支，调用方保证）；团队须存在；非 admin 须本队。返回语义错误文案。
-func EntryTeamClaimable(ctx context.Context, db *gorm.DB, teams *TeamSvc, v Viewer, teamSlug string, mine map[string]bool) error {
-	if teamSlug == "" {
+// EntryTeamClaimable 建/改时挂团队合法性（批次一百零四）：团队须存在；非 admin 须本队。
+// 返回语义错误文案。
+//
+// # oldTeam = 变更**前**的作用域（新建时为空串）
+//
+// 为什么必须带 oldTeam：本函数此前对「空 teamSlug」直接 return nil，注释写
+// 「空=回全局（仅 admin 达此分支，**调用方保证**）」——但调用方没保证：
+// Update 路径先按**旧** team_id 判写权（成员在队内 ⇒ 通过），再拿**可为空**的
+// in.TeamID 走本函数 ⇒ **成员能把本队资产降级成全局**（读侧 TeamRowVisible("")
+// 恒真 ⇒ 全体登录用户可读；同仓 Create 路径是严的，故这是笔误不是意图）。
+//
+// 把降级闸收进本函数 ⇒ 四个服务的 Update 路径不必各自记得判（不变式进代码不进注释）。
+func EntryTeamClaimable(ctx context.Context, db *gorm.DB, teams *TeamSvc, v Viewer, oldTeam, newTeam string, mine map[string]bool) error {
+	// 降级闸：非 admin 不得把 team 行降为全局（空=全局是**更宽**的可见面，不是更窄）。
+	if newTeam == "" {
+		if oldTeam != "" && !v.Admin() {
+			return ekiterrors.NewForbiddenError("非管理员不可将资产改为全局作用域（全局作用域对全体登录用户可见）")
+		}
 		return nil
 	}
-	if _, err := repo.GetTeam(ctx, db, teamSlug); err != nil {
-		return ekiterrors.NewBadRequestError(fmt.Sprintf("团队不存在: %s", teamSlug))
+	if _, err := repo.GetTeam(ctx, db, newTeam); err != nil {
+		return ekiterrors.NewBadRequestError(fmt.Sprintf("团队不存在: %s", newTeam))
 	}
-	if !v.Admin() && !mine[teamSlug] {
-		return ekiterrors.NewForbiddenError(fmt.Sprintf("非团队成员不可挂团队 %s", teamSlug))
+	if !v.Admin() && !mine[newTeam] {
+		return ekiterrors.NewForbiddenError(fmt.Sprintf("非团队成员不可挂团队 %s", newTeam))
 	}
 	return nil
 }

@@ -62,3 +62,9 @@ auth:
   jwt_secret: "e2e-only-jwt-secret-0123456789abcdef"   # 仅供自动化测试；生产必须经 BQ_JWT_SECRET 注入
   token_ttl: 12h
   user: operator
+
+# e2e 专用豁免：本配置刻意沿用仓内示例密钥（自动化测试需要可复现的签名），
+# 且只在 e2e 实例（auth enabled: true + 固定密钥）里使用。
+# 生产部署若沿用示例密钥将**拒绝启动**（可自签 admin token ⇒ 完全接管）。
+security:
+  allow_example_secrets: true

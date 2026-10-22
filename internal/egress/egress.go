@@ -77,6 +77,25 @@ var (
 	//
 	// 回环不放行（与写面同口径）。
 	Search = Policy{Allow: netguard.Allow{Private: true, Loopback: false}}
+
+	// UserDriven 用户可写目标的出站面：通用 HTTP 凭证查询（http_query）。
+	//
+	// **只放行公网**（私网与回环都拒）：这个面的目标地址**完全由用户填的凭证字段
+	// 决定**（http_api 的 base_url 无任何格式/网段约束），而且**响应体原样回灌
+	// 模型上下文**——沿用 Probe 的「私网+回环放行」等于把平台变成任意登录者的
+	// 内网读取器（普通账号 → 读回环/内网任意服务的响应）。
+	//
+	// 内网自建系统的正当接入走 admin 配置的 datasources / MCP server（平台自管
+	// 目标，URL 不由普通用户填），不走这条用户可写的通用查询面。
+	UserDriven = Policy{Allow: netguard.Allow{Private: false, Loopback: false}}
+
+	// PrivateNoLoopback 私网放行、回环拒：用户/配置驱动的**内网探测面**
+	// （凭证连通性测试、datasources 自建监控面）。
+	//
+	// 与 Callback 同口径——「内网自建服务是本能力的目的」这类面放行 RFC1918，
+	// 但「DNS 改口到 127.0.0.1」这种 rebinding 必须在拨号层被拒：回环段里
+	// 跑着平台自己与旁路容器，是这类面最不该打到的地方。
+	PrivateNoLoopback = Policy{Allow: netguard.Allow{Private: true, Loopback: false}}
 )
 
 // Ticket 工单回写面：放行面里的回环位**跟随配置开关**（工单 base_url 是外部

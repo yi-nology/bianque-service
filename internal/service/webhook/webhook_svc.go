@@ -511,7 +511,7 @@ func (s *WebhookSvc) Create(ctx context.Context, in WebhookSourceInput, v identi
 	if !identity.EntryTeamWriteAllowed(v, in.TeamID, mine) {
 		return nil, ekiterrors.NewForbiddenError("全局事件源仅管理员可建；团队源须挂本队")
 	}
-	if err := identity.EntryTeamClaimable(ctx, s.db, s.teams, v, in.TeamID, mine); err != nil {
+	if err := identity.EntryTeamClaimable(ctx, s.db, s.teams, v, "", in.TeamID, mine); err != nil {
 		return nil, err
 	}
 	in, err := validateSource(in)
@@ -561,7 +561,7 @@ func (s *WebhookSvc) Update(ctx context.Context, name string, in WebhookSourceIn
 	if !identity.EntryTeamWriteAllowed(v, row.TeamID, mine) {
 		return nil, ekiterrors.NewForbiddenError("仅管理员或本队成员可改该事件源")
 	}
-	if err := identity.EntryTeamClaimable(ctx, s.db, s.teams, v, in.TeamID, mine); err != nil {
+	if err := identity.EntryTeamClaimable(ctx, s.db, s.teams, v, row.TeamID, in.TeamID, mine); err != nil {
 		return nil, err
 	}
 	if in.ExpertSlug != "" && in.ExpertSlug != row.ExpertSlug && s.sessions != nil {

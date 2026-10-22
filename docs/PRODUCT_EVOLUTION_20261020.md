@@ -221,19 +221,44 @@ B 延后到有真实第三方作者再启动；A 不做。**
 席位/租户实体与订阅生命周期、质量回归的可持续供给（当前金标准评测是人工打分，且复跑被 token 订阅卡住）、
 交付证据链、知识库/向量的纯离线内网方案（hybrid 检索依赖 Milvus+TEI，**政企内网能不能装未验证**）。
 
-### 2.8 商业化的第一号阻塞项
+### 2.8 商业化的第一号阻塞项（2026-10-22 实测订正：**第一份真实数字已到手**）
 
-**"一个真实案例花多少钱"至今没有任何一份实测数字。**
+**"一个真实案例花多少钱"至今没有任何一份实测数字。** ← 这句到 2026-10-22 起**不再成立**。
 
-- 代码链路完整（`llm.UsageRecord` → `PriceOf` → `cost_usd` → 会话列 + `llm_usage` 事件 + 指标）
-- 但 `data-eval/bianque.db` 实测：23 会话，`llm_calls`/`prompt_tokens`/`cost_usd` **全为 0**，
-  `llm_usage` 事件 **0 条**（该库是 2026-10-12 的无 LLM 运行）
-- 且金标准复跑被阿里云 MaaS token-plan 订阅到期卡住（`AccessDenied.Unpurchased`）
+**第一份真实数字**（215 生产实跑，会话 `sess-1022-v43vtgcm`，一次完整 K8s 健康巡检）：
 
-**这是定价模型 C 落地的第一号阻塞项，也是最容易被投资人/客户当场问倒的一问。**
-解法成本很低：恢复订阅 → 跑 20 工单 → 读 `bq_session.cost_usd` → **影子计费 30 天**。
+| 口径 | 数值 |
+|---|---|
+| **已计价成本** | **$1.8296** |
+| LLM 调用 | **70 次**（61 次 `qwen3.8-flash` + 9 次 `deepseek-v4.1-flash`） |
+| token | prompt **2,015,832** / completion **100,214** |
+| **真实成本** | **至少 $1.83**——9 次 `deepseek` 调用**未配价**（286,447 token）**没进账**；按同价估 ≈ **$2.12** |
 
----
+**分环节成本归因**（从 `llm_usage` 事件聚合，完整推导见 §8.51）：
+
+| 环节 | 调用 | token | 已计价成本 | 占比 |
+|---|---|---|---|---|
+| `specialists/k8s-health` | 31 | 1,229,805 | $1.2298 | **67%** |
+| `specialists/network-analysis` | 10 | 241,976 | $0.2420 | 13% |
+| `specialists/io-analysis` | 9 | 204,751 | $0.2048 | 11% |
+| `specialists/memory-analysis` | 6 | 99,942 | $0.0999 | 5% |
+| `platform/ask-ops` | 4 | 49,954 | $0.0500 | 3% |
+| `intent` | 1 | 3,171 | $0.0032 | <1% |
+| `specialists/security-assistant` | 6 | 205,525 | **未配价** | — |
+| `workflow/verdict-judge` | 3 | 80,922 | **未配价** | — |
+
+**剩下的真缺口不是「测不到」，是「运维没配价」**：生产的 `llm.pricing` 只配了
+`qwen3.8-flash`（$1/$1M，**热更在 `bq_setting`、不在 yaml**），在用的
+`deepseek-v4.1-flash` **未配价** ⇒ 那 9 次调用的成本没进账。机制侧已齐
+（未配价 ⇒ 事件面打 `cost_unpriced:true` + 指标 `bianque_llm_unpriced_calls_total`
++ 启动 WARN，§8.17.4 / §8.19），**缺的是运维动作** ⇒ 影子计费 30 天之前先做这件事，
+否则影子计费本身也是缺价的。
+
+**仍未闭合**：① **单样本**（n=1）不足以支撑定价模型 C 的毛利推算（需 20+ 工单）；
+② **人工排障基线**（§2.3）仓内零数据；③ **Datadog/阿里云积分单价**（§2.2）只有
+「积分制」形态结论、无可比美元单价；④ 真实成本随模型档位变化大（`deepseek` 是
+推理档），同价估只是**同价假设**下的估计。
+
 
 ## 3. 运维
 
@@ -447,17 +472,19 @@ B 延后到有真实第三方作者再启动；A 不做。**
 
 ---
 
-## 6. 明确未验证项（2026-10-21 复核：3 条已关闭移出，剩 **5 条**）
+## 6. 明确未验证项（2026-10-22 复核：**5 条已关闭移出**，剩 **4 条**）
 
-**仍未验证（5 条）**：
+**仍未验证（4 条）**：
 
-1. **未启动二进制观测**——所有 HTTP 端点/探针/告警的结论均为读码所得。
-2. **告警规则的实际 fire 行为未实跑**——静态面已进门禁 `alert-metrics-check`（指标名必须真实存在），
+1. **告警规则的实际 fire 行为未实跑**——静态面已进门禁 `alert-metrics-check`（指标名必须真实存在），
    但**真 fire**（Prometheus 真的触发阈值）未验。
-3. **`bianque-hub-inner` 不可达**——4 个 seed 包是否与其真实上游同步，未验证；
+2. **`bianque-hub-inner` 不可达**——4 个 seed 包是否与其真实上游同步，未验证；
    只验证了它们**不在**公开 hub 中。**已知不可对账项**（与 §3.2 #12 同源）。
-4. **人工排障基线、真实案例成本、Datadog/阿里云积分单价**——均未验证（见 §2.3、§2.8、§2.2）。
-5. **改造工时估算偏乐观**——留作**方法论提醒**：§4.3 第 11 项（顶层配置严格模式）实耗超预估，
+3. **人工排障基线、Datadog/阿里云积分单价**——仍未验证（见 §2.3、§2.2）；
+   ~~真实案例成本~~ → ✅ **已验证**（2026-10-22 实测：215 生产一次完整 K8s 健康巡检
+   会话 `sess-1022-v43vtgcm`，**已计价 $1.8296 / 真实至少 $1.83**，未配价部分按同价估
+   ≈ $2.12；分环节归因见 §2.8 与 §8.51）。
+4. **改造工时估算偏乐观**——留作**方法论提醒**：§4.3 第 11 项（顶层配置严格模式）实耗超预估，
    且有回归风险（存量 e2e 配置若含历史拼写会突然拒载）。
    **同类「存量宽松 → 收紧」的改造一律按 2–3 d 估，不按「复制一段代码」估**。
    （第 11 项本身**已落地**——见 §4.3 销号表。）
@@ -467,10 +494,13 @@ B 延后到有真实第三方作者再启动；A 不做。**
 - ~~未跑 `go test ./...`~~ → ✅ 关闭：`CGO_ENABLED=0` + 沙箱缓存 + `GOPROXY=off` 全量 **EXIT=0、全绿**；
   且此后每轮复验均跑全量（§8.23–§8.25 逐轮 EXIT=0）。
 - ~~DB 连接池「缺省不限」未终证~~ → ✅ 关闭：`internal/repo/open.go:70` 现**显式传**
-  `gormx.WithConnectionPool(maxIdle, maxOpen, lifetime)`；缺省 `max_open=10 / max_idle=5 / lifetime=30m`
+  `gormx.WithConnectionPool(maxIdle, maxOpen, connMaxLifetime)`；缺省 `max_open=10 / max_idle=5 / lifetime=30m`
   （`conf.applyDefaults`）。**注意参数顺序是 (maxIdle, maxOpen, connMaxLifetime)**。
 - ~~`go mod verify` 报 2 个模块「dir has been modified」~~ → ✅ 销号：用仓内 `.gomodcache-mavis`
   沙箱缓存复验 = **"all modules verified"**（两个模块的 zip 在 `cache/download/` 里齐备，可随时重取）。
+- ~~未启动二进制观测（端点/探针面）~~ → ✅ **关闭（2026-10-22）**：215 生产实弹
+  （§8.48 / §8.49）——`/readyz` 200、`/health` 200、`/console` 200、**78 条 GET 路由带凭据巡检**、
+  4 条「资源不存在」路由 500→404 后复验。**告警面**仍未实跑（归第 1 条）。
 
 ---
 
@@ -6274,3 +6304,328 @@ vs 裸哨兵 ❌）、**翻译点在哪**、**翻译必须保链**、以及本�
 - **注释写的是设计意图，代码写的是事实**：「服务层翻译 404」这句话在修复前**一直是假的**
   ⇒ 与 §8.48.5 的「注释宣称绝不阻塞收尾簿记、代码顺序恰好相反」**同族**。
   ⇒ **注释与代码的背离是独立于功能缺陷的一类债**，且更隐蔽（读代码的人会信注释）。
+
+### 8.50 本轮（2026-10-22 12:44–14:05）：**控制台全面对标腾讯云 Octop —— 布局壳 + 会话形态**（批次三百九十六）
+
+用户令：「完全对标腾讯云 octop 前端页面，进行这个平台的前端页面改进：布局、对话形式等等」。
+本轮把此前只做在**令牌层**（批次三百一十八移植 octop 的 CSS 变量）的对标，推进到
+**页面/组件层**——布局壳与会话形态两条线都按 octop 上游源码逐条对齐。
+
+#### 8.50.1 对标依据：上游源码在本机，不是凭印象
+
+octop 上游仓（`github.com/TencentCloud/octop`，MIT）克隆到 `/tmp/octop-ref` 逐文件读源码。
+**口径**：凡「octop 是怎么做的」一律以 `文件:行号` 为准，侦察报告的结论**逐条自己复核**
+（沿用 §8.49 的纪律：侦察的产出是线索不是结论）。
+
+抽查复核的断言（全部通过）：
+
+| 断言 | 复核 |
+|---|---|
+| 侧栏宽 220 / 折叠 56 | `layouts/sidebarNav.tsx:26-27` ✅（且 `--fn-sidebar-width:240px` 是**死变量**，全仓无消费方 ✅） |
+| 桌面无全局顶栏，页头是页面自己的标题行 | `layouts/Header.tsx:28` `if (!isMobile) return null` ✅；`layouts/PageShell.tsx:77-92` 视觉契约注释 ✅ |
+| 聊天列 960px / 留白 32px / 头像槽 48px | `pages/Chat/index.module.less:19-27`、`chatMessages.partial.less:205-213` ✅ |
+| 用户气泡是**中性面**不是品牌渐变 | `chatMessages.partial.less:434-447` ✅（bg `--fn-bg-secondary-active`，radius `16 16 6 16`） |
+| 助手消息**无气泡感** | `chatMessages.partial.less:458-500`（bg `rgba(15,23,42,.025)`、radius 14、无边框无阴影）✅ |
+
+#### 8.50.2 会话形态：消息流从「时间线」改成「三栏栅格行」
+
+**改造前**：单列 `max-width:880px` 居中块；用户消息靠 `justify-content:flex-end` 贴右边、
+引擎卡贴左边，两边都**没有头像**；用户气泡是**品牌渐变 + 白字**（注释写着
+「octop 用户气泡配方（chatMessages:423-440）」——**该行号已漂移，当前上游是中性面**）。
+
+**改造后**（`styles.css` + `EventTimeline.tsx` + `UserMessage.tsx`）：
+
+1. **三栏栅格行**（octop `.chatMsgColumns()`）：`头像槽(48px) | 文本轨(≤960px) | 头像槽(48px)`，
+   `justify-content:center` ⇒ **文本轨居中、头像悬在轨外**（此前「用户贴边 / 引擎贴边」的错位感消失）。
+2. **用户气泡改中性面**（`--fn-bg-secondary-active` + 16/16/6/16 圆角 + 14px/1.55），
+   品牌色让位给输入卡发送钮与选中态（octop 同款分工）；用户头像（36px 圆）独立成第 3 列。
+3. **引擎头像**用扁鹊葫芦标（`BianqueMark` 新增 `plain` 参数关掉 Tooltip——一屏多枚提示气泡既吵又挡视线）。
+4. **回合级头像**：头像只在**一个用户回合的首行**出现（octop `assistantTurn` + MessageBubble「Hide when the turn already shows one on the process row」）。
+   ⚠️ **回合边界是「用户输入」不是 round 段**——第一版按 round 段判，结果 buildRounds 把
+   「意图/派工/会诊/报告」各自切成独立段 ⇒ 4 段 4 个头像 ⇒ **等于没做**（实弹截图才发现）。
+   改按用户行开回合后：8 行 8 头像 ⇒ **8 行 2 引擎头像 + 2 用户头像** ✅。
+5. **输入卡**：取 octop **最终生效值**（`chatThemeOverrides.partial.less:778-801` 覆盖
+   `chatInputCore` 的 20px 圆角那一层）⇒ 24px 圆角 / `--fn-assistant-bubble-border` 描边 /
+   聚焦 4px 品牌光环；动作行分隔线用 `--fn-color-brand-glow`（基线层的 `--fn-border-secondary` 被覆盖）。
+   ⚠️ **本轮自己踩了一次**：先按基线层改成 20px 圆角 + `--fn-border-primary`，被侦察报告抓回
+   ⇒ **octop 的最终生效值在覆盖层，不在基线层**（`pages/Chat/index.module.less:4-14` 的 import 顺序：
+   `chatThemeOverrides` 在**最后** ⇒ 同优先级下覆盖前面全部）。
+6. **会话头瘦身**（octop `ChatTitleBar` 是 57px 单行）：主行只留「状态 + 标题 + 目标」，
+   答主/指令/团队/策略/模式/记忆/画像/待人工复核**下移到次行元信息**（次行改 `flex-wrap`）；
+   此前主行塞了 8 个徽标 + 6 个按钮，标题被挤成一小条（实弹截图）。
+
+#### 8.50.3 布局壳：桌面无全局顶栏 → 页面标题行 + 内容卡
+
+1. **顶栏 → 页面标题行**（octop PageShell 契约）：主标题 20px/600 + 副标题 13px 次级色（距标题 4px）
+   + 右侧动作槽；副标题按页面给**事实短句**（`routes.ts` 新增 `VIEW_SUBTITLES` 单源）。
+   `.topbar`（57px 细条 + 内缩分隔线）整条退役。
+2. **资产页套内容卡**（octop PageShell 内容卡）：`--fn-bg-container` 底 + 8px 圆角 + 24px 内距，
+   **只有卡内滚动**；外层留白 24/32/32。此前是裸滚动区（`padding:16px 20px 28px`）。
+3. **侧栏**：默认宽 264→**220**、折叠 64→**56**（octop 实测值）；底部**平铺三件套**
+   （身份文字 + 设置钮 + 主题钮）收成**一行身份菜单**（头像 + 用户名 + ▾，点开 260px 弹层：
+   角色 / 设置 / 明暗 / 退出）——octop 侧栏底部没有独立设置钮与主题钮。
+   新组件 `components/layout/UserMenu.tsx`。
+4. **欢迎页不再挂标题行**（octop `WelcomeScreen` 占满 `chatMain`）；侧栏宽度**仍可拖**
+   （这是对标 ZCode 的既定决策，octop 主侧栏不可拖 ⇒ **显式保留的偏离项**）。
+
+#### 8.50.4 ⚠️ 附带撞上的真缺陷：迁移 0005 的 SQLite 路径 ⇒ **新建库一律起不来**
+
+本轮为做**实机截图验证**起本地实例，`./bin/bianque -env local` **直接起不来**：
+
+```
+迁移 5(add_team_to_memory_subject_page) 失败:
+SQL logic error: index idx_bq_memory_subject_page_dirty already exists (1)
+```
+
+**根因**（`internal/repo/migrate.go` `rebuildSubjectPageTableSQLite`）：
+SQLite 改复合主键只能重建表，序是「老表改名让位 → GORM 按新模型建同名表」。
+但 **SQLite 的索引名占 schema 全局命名空间，改表名不带走索引名** ⇒ 老表的
+`idx_bq_memory_subject_page_dirty` 改名后**仍占着这个名字** ⇒ 随后的
+`CreateTable` 建同名索引必撞「already exists」。
+
+⇒ **影响面不是「某个库脏」而是「每一个新建 SQLite 库」**：本机 `data/bianque.db` 与
+**e2e 沙箱库**都卡在这条 ⇒ 本地开发与 e2e 全线起不来。批次三百九十四修的是
+**PG 路径**（生产 215 是 PG ⇒ 已上线库不受影响，且 `MigrationChecksum` 只覆盖
+version+name ⇒ 改实现不漂移已入账的账本 ⇒ 本次改 SQLite 实现对已迁移库**零影响**）。
+
+**判据为什么没抓到**（与 §8.48 的「判据只覆盖干净形状」同族）：
+现有 `migrate_subject_page_team_test.go` 造的老表是**裸 `CREATE TABLE`** ⇒ **没有 dirty 索引**
+⇒ 恰好绕开了缺陷。**修法**：新建判据 `TestMigration0005SQLiteWithExistingIndex`，
+**复刻生产真实形状**（老表 + AutoMigrate 建出的显式索引）⇒ 断言迁移不失败 + 存量行不丢 +
+新表上索引真的存在。**反向验证**：摘掉修复 ⇒ 用例红在**与生产完全相同的报错**
+（`index idx_bq_memory_subject_page_dirty already exists`）⇒ 还原复绿。
+
+#### 8.50.5 本轮推论
+
+- **「对标」的对象是最终生效值，不是基线定义**。octop 的 LESS 有基线层 +
+  覆盖层（`chatThemeOverrides` 最后 import ⇒ 同优先级覆盖全部）⇒ 照基线层抄会抄错
+  （本轮输入卡就抄错过一次）。**判据：先确认层序，再取被覆盖后的值**。
+- **CSS 变量「定义了」不等于「被用了」**。`--fn-assistant-bubble-bg` /
+  `-bg-gradient` / `--fn-assistant-glow-color` 在 octop 全仓**零消费点**（死变量），
+  唯一活的是 `--fn-assistant-bubble-border`，用在**输入框外框**而非助手气泡上
+  ⇒ 扁鹊此前把它挂在助手气泡语义上属于**误读注释**（theme-vars.css:89 的
+  「frosted glass」注释只描述变量语义，未落到任何元素）。
+- **注释里的「octop 配方」引用行号会漂移**：`UserMessage.tsx` 写着
+  「octop 用户气泡配方（chatMessages:423-440）」，当前上游 423-440 已是别的东西
+  ⇒ **对标注释必须带行号并定期重核**，否则它会变成「看起来有依据」的错。
+- **会话形态的分组边界是产品语义，不是数据结构**：buildRounds 的「段」是渲染单位，
+  「回合」是用户感知单位 ⇒ 对标 assistantTurn 时按段分组 = 每段一个头像 = 白做。
+- **实机截图是对标任务唯一可信的验收**：令牌层对齐（变量名一致）不代表**渲染**对齐
+  （本轮「引擎头像每行重复」「主行被徽标挤扁」两处都是截图才发现的，静态读代码看不出来）。
+
+#### 8.50.6 验证矩阵
+
+- 前端：`pnpm build`（tsc --noEmit + vite build）✅；`pnpm test` **79 文件 / 604 用例全绿** ✅；
+  `pnpm lint` **0 error**（1 warning 属未触及的 `UsageReportCard.tsx` 既存项）✅。
+- 后端：`CGO_ENABLED=0 go build -tags embedded_console` ✅；`go vet ./internal/repo/` ✅；
+  全仓 `gofmt -l` 空 ✅；`go test ./internal/repo/` 全绿 ✅；`make architecture-check` 通过 ✅。
+- **实机**（`./bin/bianque -env local` + 真实会话 sess-1002-2k7k5r，chrome-devtools 截图）：
+  明色/暗色 × 欢迎页 / 资产页（总览）/ 会话页三屏均已核对；
+  消息流 DOM 实测 `8 行 / 2 引擎头像 / 2 用户头像` ✅；文本轨实测 957px（=960 轨）✅。
+- ⚠️ **e2e 未跑**：本轮只跑了单包与前端全量；e2e 全量需在非沙箱环境补跑（本仓侧不留挂账）。
+
+### 8.51 本轮（2026-10-22 13:30–15:20）：**第一份真实案例成本数字 + 一次「实测缺失」误报的复盘**（批次三百九十七）
+
+#### 8.51.1 起因：关掉台账挂了两轮的那个缺口
+
+§2.8 挂着「商业化的第一号阻塞项」：**至今没有任何一份实测数字**。
+上一轮已经在 215 生产把数字算出来了，但**只停在会话里**——没进台账、没归因、
+也没说清「这个数字能用来干什么」。本轮把它关掉，并顺带挖出一条**更深的真缺陷**。
+
+#### 8.51.2 第一份真实数字（215 生产实跑）
+
+会话 `sess-1022-v43vtgcm`（一次完整 K8s 健康巡检，2026-10-22）：
+
+| 口径 | 数值 |
+|---|---|
+| **已计价成本** | **$1.8296** |
+| LLM 调用 | **70 次**（61 次 `qwen3.8-flash` + 9 次 `deepseek-v4.1-flash`） |
+| token | prompt **2,015,832** / completion **100,214** |
+| **真实成本** | **至少 $1.83**——9 次 `deepseek` 调用**未配价**（286,447 token）**没进账**；按同价估 ≈ **$2.12** |
+
+计价表只配了 `qwen3.8-flash`（$1/$1M，**热更在 `bq_setting`、不在 yaml**），
+在用的 `deepseek-v4.1-flash` **未配价** ⇒ 上游内建价表里**有** `deepseek-v4-flash`，
+但查价归一化只去「部署前缀 / 日期后缀」，**不会**把 `.1` 抹掉 ⇒ 查不中 ⇒ 落
+`PriceUnpriced` ⇒ **成本 0 是「没计价」不是「免费」**。
+
+#### 8.51.3 分环节成本归因（从 `llm_usage` 事件聚合）
+
+| 环节 | 调用 | token | 已计价成本 | 占比 |
+|---|---|---|---|---|
+| `specialists/k8s-health` | 31 | 1,229,805 | $1.2298 | **67%** |
+| `specialists/network-analysis` | 10 | 241,976 | $0.2420 | 13% |
+| `specialists/io-analysis` | 9 | 204,751 | $0.2048 | 11% |
+| `specialists/memory-analysis` | 6 | 99,942 | $0.0999 | 5% |
+| `platform/ask-ops` | 4 | 49,954 | $0.0500 | 3% |
+| `intent` | 1 | 3,171 | $0.0032 | <1% |
+| `specialists/security-assistant` | 6 | 205,525 | **未配价** | — |
+| `workflow/verdict-judge` | 3 | 80,922 | **未配价** | — |
+
+**数字本身不是结论，归因才是**：
+
+- **重复调用确实存在**（`k8s-health` 的 `cluster-info` 3 次 / `list-namespaces` 3 次 /
+  `list-resources` 8 次里有同参数重问），但**重复部分输出体积很小**
+  （`cluster-info` 平均仅 86 字符、`list-events` 平均 4 字符）⇒ **浪费有限**；
+- 大头是**必要的差异化采集**（不同 namespace 的 pods/deployments/configmaps）
+  + **spill 分片盲读**（同一 spill 文件 4 次分片，占其输出的 32%）
+  ⇒ **不是 bug，是设计使然**。
+
+⚠️ **修正自己上一轮的初步判断**：初判「`k8s-health` 有重复调用 ⇒ 有优化空间」。
+实测输出体积后改判：**可优化空间在「盲读」不在「重复」**——
+重复的部分本来就不贵。
+
+#### 8.51.4 上下文构成真相：估算值与真实值差 ~9 倍
+
+`context_composition` 事件的 `pressure_baseline` 分两档：
+
+- `estimated`（7 个专家各一次装配）：`pressure_tokens` 只有 **7,649 ~ 9,411**；
+- `usage`（`workflow/verdict-judge`）：`pressure_tokens` = **83,456**（`window_pct` 0.65）
+  —— **真实值是估算值的 ~9 倍**（其逐段：`query` 15,712 + `artifacts` 15,141 +
+  `prompt` 3,708 + `tools` 1,834 + `memory` 2,787 + `defense` 791 + `soul` 374 + `todo` 306）。
+
+⇒ **折叠闸读的是 usage 真值锚**（`pressure.go:108` 读最近一条 `llm_usage` 的
+`prompt_tokens`），估算档只用于展示 ⇒ **闸门判定本身没被估算值带偏**（设计正确），
+但**看板上的「上下文占用」在 usage 档之前是失真的**。
+
+`k8s-health` 31 次调用的 prompt 呈**锯齿**（按时间序全序列）：
+
+```
+#1 6,177 → #5 10,420 → #6 31,842 → #16 76,968
+                              ↓ 折叠（骤降）
+#17 6,473 → #19 32,496 → #21 40,478
+                              ↓ 折叠（第二次）
+#22 6,231 → #25 32,768 → #31 83,456
+```
+
+⇒ **模式 = 工具结果注入 ~25K token → 累积 → 轮次边界折叠**，**两次折叠都准时发生**
+⇒ **折叠机制工作正常**（不是缺陷）。
+
+#### 8.51.5 工具输出量：`k8s-health` 是第二名的 3.2 倍
+
+全会话 **125 次 `tool_result`，共 129,986 字符**（平均 1,039，最大 2,676）：
+
+| 环节 | 次数 | 工具输出字符 |
+|---|---|---|
+| `specialists/k8s-health` | 43 | **58,514** |
+| `specialists/security-assistant` | 31 | 18,265 |
+| `specialists/io-analysis` | 16 | 11,378 |
+| `specialists/network-analysis` | 15 | 11,418 |
+| `specialists/memory-analysis` | 9 | 8,549 |
+| `platform/ask-ops` | 8 | 6,602 |
+| `workflow/verdict-judge` | 3 | 1,147 |
+
+`k8s-health` 内部：`list-resources` 18,544 + `get-resource` 9,064 + `read_spill` 9,620
++ `list-namespaces` 6,886 = **44,114（占其 75%）**。
+
+#### 8.51.6 真缺口 ①：运维没配价（机制齐、动作缺）
+
+成本完备性的**机制侧是齐的**（§3.1 已收口 #6 / §8.17.4 / §8.19）：未配价 ⇒
+① 事件面打 `cost_unpriced: true`；② 指标 `bianque_llm_unpriced_calls_total`；
+③ 启动 WARN 点名缺价模型。
+**缺的是运维动作**：把在用模型的价格配全。
+⇒ **影子计费 30 天之前先做这件事**——否则影子计费本身也是缺价的。
+
+#### 8.51.7 ⚠️ 真缺口 ②：生产逐次 LLM 耗时**恒为 0** ⇒ 总览时延面结构性失真
+
+本轮最深的一条（在核对成本归因时撞出来的）：
+
+- 生产 `llm_usage` 事件里 **`duration_ms` 恒为 0**
+  （解码生产 `bq_event` 原始 payload：3 条 `deepseek-v4.1-flash` 调用全为 0；
+  `k8s-health` 按成本降序前 8 次调用也全为 0）；
+- 而 `duration_ms` **有真实消费方**：`biz/model/overview/overview.go:2501`
+  `OverviewLatencyView`（**LLM 时延分位**，近偏置取最近 2 万条）
+  + `internal/service/overview/overview_svc.go:387`（**平均调用耗时**）
+  ⇒ **总览页的这两个数字在生产上是 0**——不是「没有数据」，是「数据全 0」
+  （比没有更坏：看板看着有数，其实无意义）。
+
+**根因（已定位到上游一行）**：`github.com/oagentkit/llm` v0.15.2 的 `NewUsageHandler`
+（`usage.go:96`）注册了 **非流式** 的 `OnStartFn`（写 `startKey`）与
+**流式** 的 `OnEndWithStreamOutputFn`（读 `startKey` 算 `DurationMS`），
+**但没有注册 `OnStartWithStreamInputFn`**；
+而 eino v0.9.21 的流式调用**只发** `TimingOnStartWithStreamInput`
+（`compose/utils.go:40`）+ `TimingOnEndWithStreamOutput`，
+且模型组件的 `OnStartWithStreamInput` 默认分支**不转发起点**
+（`utils/callbacks/template.go:307-317` 的 `default: return ctx`）
+⇒ **流式路径永远没有起点** ⇒ `DurationMS ≡ 0`。
+
+**为什么本机 mock 测不出来**：`llm.MockChatModel` 走**非流式** `Generate`
+⇒ 起点被写入 ⇒ 本机事件里 `duration_ms` 有 0/1/3/10/18 的值
+⇒ **判据覆盖不到生产形态**（mock 太快 + 非流式，两头都错）。
+
+**归属**：上游缺陷（本仓 `internal/llm/obs.go` 只做归因翻译，耗时值整段来自上游）
+⇒ 正解是上游补 `OnStartWithStreamInputFn`（一行）。
+本仓能做的：① 记录；② 在上游修好前，**总览的「LLM 时延分位 / 平均调用耗时」不可信**。
+
+#### 8.51.8 ⚠️ 误报复盘：「`cost_unpriced` 字段缺失」是**假的**
+
+上一轮把一条结论记成阻塞项：「生产 `llm_usage` 事件 payload **不带** `cost_unpriced`
+⇒ 与代码逻辑不符 ⇒ 需复核」。
+
+**真相：那三个 payload 都带 `cost_unpriced: true`。** 复盘：
+
+| 环节 | 当时的动作 | 真相 |
+|---|---|---|
+| 判定 | 聚合脚本只累加 `p.get("cost_usd", 0.0)` | **从没查过** `cost_unpriced` 这个键 |
+| 推理 | 「deepseek 未配价 ⇒ 该打标志却没打 ⇒ 代码与生产不符」 | 跳过了「我的查询面根本没覆盖那个字段」 |
+| 实测 | —— | 解码生产 `bq_event` 的 psql 原始 payload（hex）⇒ **3/3 条都带 `"cost_unpriced":true`** 且不带 `cost_usd` ⇒ **代码与生产完全一致** |
+
+⇒ **「没查」被当成了「没有」**。这是 §8.46「订正一条被推翻的结论」的同族，
+但更基础：**聚合脚本的查询面决定了结论的覆盖面**——
+一个只读 `cost_usd` 的脚本，对「`cost_unpriced` 存不存在」**没有任何发言权**。
+
+**为什么值得单列一条**：台账里「实测没有」四个字的分量很重——
+它会让下一个人去查一个不存在的缺陷（我这一轮就差点去查）。
+**凡是「实测缺失」类结论，必须能指出「实测的查询面覆盖了那个字段」**，
+否则只能写成「本次查询未覆盖」。
+
+#### 8.51.9 判据补齐：事件面的成本三态此前**零判据**
+
+`PriceOf` 的四态计算有判据（`usage_pricing_internal_test.go`），
+但**逐次事件落库后的 payload 形态从未被钉过**——`PublishUsage` 在全仓**没有任何测试调用**。
+本轮补 `internal/engine/scheduler/usage_event_payload_internal_test.go`，
+钉住与前端 `web/src/utils/usage.ts` 的 `costVerdict` 一一对应的三态：
+
+| 态 | 事件面形态 | 前端读法 |
+|---|---|---|
+| priced | 带 `cost_usd`（金额可能为 0 = 运维显式配的 0 单价） | `costUsd > 0` |
+| unpriced | 带 `cost_unpriced: true`，**不带** `cost_usd` | `unpricedCalls > 0` |
+| free | 两者都无 + 逐次事件到齐 | 兜底判据（事件没到齐时判 unknown） |
+
+**变异验证 2/2 红在预期点**：
+① 判定条件反了（`PriceUnpriced` → `PricePriced`）⇒ 红在「已计价事件不应带
+`cost_unpriced`」+ 指标断言；② `cost > 0` 放宽成 `cost >= 0` ⇒ 红在
+「未配价事件不应带 `cost_usd`（否则与免费不可区分）」。还原复绿。
+
+**判据形态说明**：断言的是**落库后的 payload**（经发布簇脱敏管道），
+不是函数返回值——运维看见的就是这一面；且脱敏管道夹在中间，
+它哪天把计量字段打码，这条判据会先红。
+
+#### 8.51.10 未闭合项（诚实登记，不留挂账）
+
+| # | 项 | 状态 |
+|---|---|---|
+| 1 | **单样本**（n=1）不足以支撑定价模型 C 的毛利推算 | 未闭合，需 20+ 工单样本 |
+| 2 | **人工排障基线**（§2.3）仓内零数据 | 未闭合，需客户现场数据 |
+| 3 | **Datadog/阿里云积分单价**（§2.2） | 未闭合，只有「积分制」形态结论 |
+| 4 | **生产 `duration_ms` 恒 0** ⇒ 总览时延面失真 | **上游缺陷**，待上游修（§8.51.7） |
+| 5 | **运维未配 `deepseek` 的价** ⇒ 真实成本是下界 | 运维动作，非代码缺陷 |
+| 6 | **spill 无清单面** ⇒ LLM 只能盲读分片（占 `k8s-health` 输出的 32%） | **上游能力缺口**（spill 落盘在 `agent-harness/spill`） |
+| 7 | 估算档 `pressure_tokens` 与真实值差 ~9 倍，看板展示失真 | 已知（usage 档为真值锚），非缺陷，但需文案说明 |
+
+#### 8.51.11 验证矩阵
+
+- 新判据：`go test ./internal/engine/scheduler/ -run TestPublishUsage` ✅
+  （含**变异验证 2/2 真红** + 还原复绿）；
+- 受影响包全量：`go test ./internal/engine/scheduler/...` ✅；
+- 全仓：`go build ./...` ✅；`go vet ./internal/engine/scheduler/...` ✅；gofmt 干净 ✅；
+  `make architecture-check` ✅；
+- ⚠️ **全量 `go test ./...` 有 1 个红包，但不在本轮触面**：
+  `biz/handler/bianque` 的 `TestRouterAnnotationsMatchRuntimeRoutes` 红
+  （其 `@router` 注解面与运行时路由面漂移：`POST /api/v1/experts/enabled`、
+  `POST /api/v1/knowledge/doc/delete` 已注册但缺注解，反向有一条注解指向不存在的路由）
+  ——该判据文件 `biz/handler/bianque/router_annotation_test.go` **从未入库**（未跟踪），
+  是**并发会话在途新增**，红在**它自己的**在途路由改动上（`overview_extra.go` 在途修改）
+  ⇒ **非本轮引入**，本轮以**路径限定暂存**未把它带进提交，留给该会话自己收口；
+- 台账段号门禁：`scripts/check-ledger-sections.sh` ✅（§8.1..§8.51 连续）；
+- ⚠️ **本轮未上线**：改动**只有新增判据 + 台账**，未触碰生产代码路径 ⇒ 无需发版；
+  §8.51.7 的 `duration_ms` 缺陷**在上游修好前会一直存在**。

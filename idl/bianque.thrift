@@ -436,6 +436,7 @@ service BianqueAPI {
 
     // 保存前校验+结构回显（不落库；复用 ValidateSpec 全量清单）
     chain.ChainValidateView ValidateChainSpec(1: chain.ChainValidateReq req) (api.post="/api/v1/chains/validate")
+    chain.ChainMigrateView MigrateChain(1: chain.ChainMigrateReq req) (api.post="/api/v1/chains/migrate")
 
     // 自然语言草稿：工作流编排生成（LLM 产 YAML→ValidateSpec 全量校验不落库；ok 走 DAG 编辑器预填人工审阅）
     chain.ChainNlDraftView NlChainDraft(1: chain.ChainNlDraftReq req) (api.post="/api/v1/chains/nl-draft")

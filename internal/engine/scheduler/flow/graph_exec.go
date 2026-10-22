@@ -553,6 +553,10 @@ func (e *Engine) runGraphNodeOnce(ctx context.Context, sess *model.Session, topI
 		out.unresolved = append(out.unresolved, unresolved...)
 		out.ports = []string{caseID}
 		vars.SetCase(node.ID, caseID)
+		// 条件节点也要发 chain_node 事件：画布按 node_id 高亮节点状态——
+		// v2 的 runConditionNode 有这一发，图模型分支初版漏了 ⇒ 画布高亮不到
+		// 条件节点（e2e GR-3 实弹抓到：事件面缺 n3 的 node_id 留痕）。
+		e.pubChainNode(sess, nst, node.ID, "condition", "succeeded", map[string]any{"branch": caseID})
 	case agents.GraphNodeApproval:
 		ok, err := e.runApprovalNode(ctx, sess, topID, nst, step, node.ID)
 		if err != nil {

@@ -2101,6 +2101,100 @@ echo "$K_DL" | grep -q '"path":"e2e-kb-create.md"' && pass "K2b delete（删盘+
 
 rm -f "$BQ_KNOWLEDGE_DIR"/cases/e2e-kb-probe.md
 
+# ═══ 图工作流 v3（spec 2026-10-22-workflow-orchestration-v3-design §5.6）：图模型真跑 ═══
+# 图模型=节点+边的真图。本段的判据盯四件**只有真跑才能验**的事：
+#   ① 事件按 **node_id** 留痕（不是 v2 的层级 path）；
+#   ② condition **按变量池**判定（引用 n1.output.confidence，不是固定三域）；
+#   ③ AND 汇聚：上游分支没激活 ⇒ 下游节点不跑（而不是照跑）；
+#   ④ 迁移端点在线可用（规则单源在服务端，前端不再自己复刻一份）。
+# mock 报告固定 confidence=high + recommendation.action=none（与 CH 段同源）。
+GR_SPEC='slug: workflow/custom/e2e-graph
+name: E2E 图工作流
+description: e2e 沙盘图链
+version: 3
+nodes:
+  - id: n1
+    type: agent
+    title: 内存采集
+    agent: specialists/memory-analysis
+    instruction: "内存分析 {{sys.input}}"
+  - id: n2
+    type: agent
+    title: IO 采集
+    agent: specialists/io-analysis
+    instruction: "IO 分析 {{sys.input}}"
+  - id: n3
+    type: condition
+    title: 置信度闸
+    cases:
+      - id: high
+        when: {field: "n1.output.confidence", op: eq, value: high}
+      - id: default
+  - id: n4
+    type: notify
+    title: 完成通知
+    message: "图工作流完成：{{n1.output.summary}}"
+edges:
+  - {from: n1, to: n2}
+  - {from: n1, to: n3}
+  - {from: n3, port: high, to: n4}
+  - {from: n2, to: n4}
+'
+printf '%s\n' "$GR_SPEC" > /tmp/gr-spec-e2e.yaml
+
+say "GR-1 多入口图创建被拒（入口必须唯一 → 400 清单）"
+GR_BAD=$(curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/chains/create" \
+  -d '{"slug":"workflow/custom/e2e-graph-bad","name":"坏图","spec_yaml":"slug: workflow/custom/e2e-graph-bad\nversion: 3\nnodes:\n  - {id: n1, type: agent, agent: specialists/memory-analysis, instruction: x}\n  - {id: n2, type: agent, agent: specialists/memory-analysis, instruction: x}\nedges: []\n"}')
+echo "$GR_BAD" | grep -q '入口节点' && pass "GR-1 多入口图 400 逐条清单" || fail "GR-1 应拒绝多入口图: $GR_BAD"
+
+say "GR-2 合法图创建（默认停用）→ 启用 → 手动运行"
+GR_JSON=$("$JX_BIN" obj slug=workflow/custom/e2e-graph name='E2E 图工作流' description='e2e 沙盘图链' spec_yaml=@/tmp/gr-spec-e2e.yaml)
+GR_ID=$(curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/chains/create" -d "$GR_JSON" | jget "data.chain.id")
+[ -n "$GR_ID" ] && pass "GR-2 图模板创建成功" || fail "GR-2 图模板创建失败"
+GR_EN=$(curl -s -m 5 "$BASE/api/v1/chains/get?chain_id=$GR_ID" | jget "data.enabled")
+[ "$GR_EN" = "False" ] && pass "GR-2 新建默认停用" || fail "GR-2 应默认停用: got $GR_EN"
+curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/chains/enabled" -d "{\"chain_id\":\"$GR_ID\",\"enabled\":true}" > /dev/null
+GR_SID=$(curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/chains/run" -d "{\"chain_id\":\"$GR_ID\",\"input\":\"e2e 图工作流输入\"}" | jget "data.session_id")
+[ -n "$GR_SID" ] && pass "GR-2 图运行建会话" || fail "GR-2 图运行失败"
+[ "$(wait_session "$GR_SID" 90)" = "succeeded" ] && pass "GR-2 图会话 succeeded" || fail "GR-2 图会话未收敛"
+
+say "GR-3 图级事件与 node_id 留痕"
+[ "$(events "$GR_SID" "type='chain_graph_started'")" -ge 1 ] && pass "GR-3 chain_graph_started 事件" || fail "GR-3 缺 chain_graph_started"
+[ "$(events "$GR_SID" "type='chain_graph_completed'")" -ge 1 ] && pass "GR-3 chain_graph_completed 事件" || fail "GR-3 缺 chain_graph_completed"
+sqlite3 "$ROOT/$E2E_DATA/bianque.db" "SELECT COUNT(*) FROM bq_event WHERE session_id='$GR_SID' AND type='chain_node' AND payload LIKE '%\"node_id\":\"n1\"%'" | grep -qv '^0' \
+  && pass "GR-3 chain_node 事件带 node_id（画布按 node_id 对齐）" || fail "GR-3 chain_node 缺 node_id"
+sqlite3 "$ROOT/$E2E_DATA/bianque.db" "SELECT COUNT(*) FROM bq_event WHERE session_id='$GR_SID' AND type='chain_node' AND payload LIKE '%\"node_id\":\"n3\"%'" | grep -qv '^0' \
+  && pass "GR-3 condition 节点按 node_id 留痕" || fail "GR-3 condition 节点缺 node_id 留痕"
+
+say "GR-4 condition 按变量池判定（引用 n1.output.confidence）"
+sqlite3 "$ROOT/$E2E_DATA/bianque.db" "SELECT payload FROM bq_event WHERE session_id='$GR_SID' AND type='chain_condition' LIMIT 1" | grep -q '"case":"high"' \
+  && pass "GR-4 变量路径判定命中 high（mock confidence=high）" || fail "GR-4 应命中 high: $(sqlite3 "$ROOT/$E2E_DATA/bianque.db" "SELECT payload FROM bq_event WHERE session_id='$GR_SID' AND type='chain_condition' LIMIT 1")"
+[ "$(events "$GR_SID" "type='chain_node_var_unresolved'")" -eq 0 ] \
+  && pass "GR-4 无未解析变量留痕" || fail "GR-4 有未解析变量（变量池没生效）"
+
+say "GR-5 AND 汇聚：条件命中 ⇒ 汇聚节点真跑（notify_skipped=跑到了但 webhook 未配置）"
+[ "$(events "$GR_SID" "type='notify_skipped'")" -ge 1 ] \
+  && pass "GR-5 汇聚节点 n4 真跑（走到 notify 但未配置 webhook）" || fail "GR-5 n4 未跑到（AND 汇聚判掉了？）"
+
+say "GR-6 迁移端点：v2 树 → v3 图（规则单源在服务端）+ 幂等"
+GR_MV=$(curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/chains/migrate" \
+  -d '{"slug":"workflow/custom/e2e-migrate","spec_yaml":"slug: workflow/custom/e2e-migrate\nsteps:\n  - agent: specialists/memory-analysis\n    instruction: \"内存分析 {{input}}\"\n  - type: notify\n    message: \"完成\"\n"}')
+echo "$GR_MV" | grep -q '"migrated":true' && pass "GR-6 迁移端点返回 migrated=true" || fail "GR-6 迁移端点异常: $GR_MV"
+# ⚠️ 断言形态：端点回的 spec_yaml 是 **YAML 文本**（嵌在 JSON 字符串里，引号被转义），
+# 故按 YAML 形态 grep（"version: 3" 带空格），别按 JSON 形态 grep（"version":3）。
+echo "$GR_MV" | grep -q 'version: 3' && pass "GR-6 迁移结果是 v3 图模型" || fail "GR-6 迁移结果缺 version:3"
+echo "$GR_MV" | grep -q 'nodes:' && echo "$GR_MV" | grep -q 'edges:' \
+  && pass "GR-6 迁移结果含 nodes+edges" || fail "GR-6 迁移结果结构不对"
+GR_MV2=$(curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/chains/migrate" \
+  -d '{"slug":"workflow/custom/e2e-migrate","spec_yaml":"slug: workflow/custom/e2e-migrate\nversion: 3\nnodes:\n  - {id: n1, type: agent, agent: specialists/memory-analysis, instruction: x}\nedges: []\n"}')
+echo "$GR_MV2" | grep -q '已是 v3' && pass "GR-6 已是 v3 再迁 → 明确回绝（幂等语义）" || fail "GR-6 已是 v3 应回绝: $GR_MV2"
+
+say "GR-7 图模板停用与清理"
+curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/chains/enabled" -d "{\"chain_id\":\"$GR_ID\",\"enabled\":false}" > /dev/null
+curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/chains/delete" -d "{\"chain_id\":\"$GR_ID\"}" > /dev/null
+[ "$(curl -s -m 5 "$BASE/api/v1/chains/get?chain_id=$GR_ID" | jget "data.chain.id")" = "" ] \
+  && pass "GR-7 图模板已清理" || fail "GR-7 图模板未清理"
+
 # ══════ A70-A75：对话引擎面（真队列/续跑预算/思考档位/目标驻留/历史压缩+手动压缩，
 # spec 2026-09-21-conversation-uplift + 批次三十六；主实例默认预算 5）══════
 # A70/A71 用独立实例 8940：BQ_LLM_MOCK_DELAY_MS=1000 拉长单轮编排（主实例 250ms 下

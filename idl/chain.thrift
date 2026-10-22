@@ -152,3 +152,14 @@ struct ChainNodeProbeReq {
 struct ChainNodeProbeView {
     1: string output (api.json="output")   // 工具输出或失败/拦截文案（失败也 200 呈现）
 }
+
+struct ChainMigrateReq {
+    1: required string slug      (api.json="slug")      // 目标 slug（迁移不改 slug，只校验一致）
+    2: required string spec_yaml (api.json="spec_yaml") // v2 树模型 spec YAML（迁入）
+}
+
+struct ChainMigrateView {
+    1: bool migrated (api.json="migrated")       // 是否迁移通过（false=看 issues）
+    2: string spec_yaml (api.json="spec_yaml")  // 迁移后的 v3 图模型 YAML（通过时）
+    3: list<string> issues (api.json="issues")  // 问题清单（空=迁移通过）
+}

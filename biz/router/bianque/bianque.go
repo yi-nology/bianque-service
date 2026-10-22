@@ -58,6 +58,7 @@ func Register(r *server.Hertz) {
 			_chains.POST("/delete", append(_deletechainMw(), bianque.DeleteChain)...)
 			_chains.POST("/enabled", append(_setchainenabledMw(), bianque.SetChainEnabled)...)
 			_chains.GET("/get", append(_getchainMw(), bianque.GetChain)...)
+			_chains.POST("/migrate", append(_migratechainMw(), bianque.MigrateChain)...)
 			_chains.POST("/nl-draft", append(_nlchaindraftMw(), bianque.NlChainDraft)...)
 			_chains.POST("/node-probe", append(_probechainnodeMw(), bianque.ProbeChainNode)...)
 			_chains.POST("/promote-draft", append(_promotechaindraftMw(), bianque.PromoteChainDraft)...)

@@ -144,103 +144,11 @@ export function graphNodePorts(node: GraphNodeVM): string[] {
 //
 // 注意：v2 允许 parallel 出现在首位（多根），迁移后会出现多入口——图模型要求入口唯一，
 // 该问题由校验清单报出（不在迁移里偷偷改结构）。
-interface MigratePort {
-  from: string;
-  port?: string;
-}
-
-function graphNodeFromStep(step: ChainStepVM, id: string): GraphNodeVM {
-  const t = stepType(step);
-  const n: GraphNodeVM = { id, type: t };
-  if (t === 'agent') {
-    if (step.agent !== undefined) n.agent = step.agent;
-    if (step.instruction !== undefined) n.instruction = step.instruction;
-    if (step.skill !== undefined) {
-      n.skill = step.skill;
-      if (step.skill_version !== undefined) n.skill_version = step.skill_version;
-    }
-  } else if (t === 'tool') {
-    if (step.tool !== undefined) n.tool = step.tool;
-    if (step.args !== undefined) n.args = { ...step.args };
-  } else if (t === 'condition') {
-    // 后端迁移器同口径：有 when 才落 then case（v2 condition 必带 when，缺省是防御）。
-    const cases: GraphCaseVM[] = [];
-    if (step.when) cases.push({ id: 'then', when: { field: step.when.field, op: step.when.op, value: step.when.value } });
-    cases.push({ id: GRAPH_CASE_DEFAULT });
-    n.cases = cases;
-  } else if (t === 'approval') {
-    if (step.prompt !== undefined) n.prompt = step.prompt;
-  } else if (t === 'notify') {
-    if (step.message !== undefined) n.message = step.message;
-  } else if (t === 'execute') {
-    if (step.reason !== undefined) n.reason = step.reason;
-    if (step.steps !== undefined) n.steps = [...step.steps];
-    if (step.rollback !== undefined) n.rollback = step.rollback;
-  }
-  return n;
-}
-
-function migrateSequence(
-  steps: ChainStepVM[],
-  idFor: (index: number) => string,
-  out: { nodes: GraphNodeVM[]; edges: GraphEdgeVM[] },
-): { entry: string[]; exits: MigratePort[] } {
-  const entry: string[] = [];
-  let pending: MigratePort[] = [];
-  steps.forEach((step, i) => {
-    const id = idFor(i);
-    const t = stepType(step);
-    // parallel 不落节点：各分支首节点由前驱多出边指向（发散），各分支末节点多出边
-    // 指向后继（汇聚）——并行语义由「多条出边」表达。
-    if (t === 'parallel') {
-      const branches = (step.branches ?? [])
-        .map((br, bi) => migrateSequence(br.steps ?? [], (k) => `${id}_branch_${bi + 1}_${k + 1}`, out))
-        .filter((br) => br.entry.length > 0);
-      if (branches.length === 0) return; // 全空分支 ⇒ 透传（与后端迁移器同口径）
-      for (const p of pending) {
-        for (const br of branches) {
-          for (const e of br.entry) migrateAddEdge(out, p.from, e, p.port);
-        }
-      }
-      pending = branches.flatMap((br) => br.exits);
-      if (entry.length === 0) entry.push(...branches.flatMap((br) => br.entry));
-      return;
-    }
-    // 两个分支都空的 condition ⇒ 透传（v2 语义=无条件通过）：图模型里落一个
-    // 无出边的 condition 会把链截断（与 v2 的「继续」语义相反）。
-    if (t === 'condition' && (step.then ?? []).length === 0 && (step.else ?? []).length === 0) return;
-    const node = graphNodeFromStep(step, id);
-    out.nodes.push(node);
-    if (entry.length === 0) entry.push(id);
-    for (const p of pending) migrateAddEdge(out, p.from, id, p.port);
-    pending = [];
-    if (t === 'condition') {
-      const thenSeq = migrateSequence(step.then ?? [], (k) => `${id}_then_${k + 1}`, out);
-      const elseSeq = migrateSequence(step.else ?? [], (k) => `${id}_else_${k + 1}`, out);
-      for (const e of thenSeq.entry) migrateAddEdge(out, id, e, 'then');
-      for (const e of elseSeq.entry) migrateAddEdge(out, id, e, GRAPH_CASE_DEFAULT);
-      pending = [...thenSeq.exits, ...elseSeq.exits];
-      // 空 else（v2 语义=未命中直通下一步）：default 端口直接挂到下一步
-      if (elseSeq.entry.length === 0) pending.push({ from: id, port: GRAPH_CASE_DEFAULT });
-    } else {
-      pending = [{ from: id }];
-    }
-  });
-  return { entry, exits: pending };
-}
-
-// 加边（去重：同一对节点同一端口只留一条——与后端迁移器 addEdge 同口径）。
-function migrateAddEdge(out: { nodes: GraphNodeVM[]; edges: GraphEdgeVM[] }, from: string, to: string, port?: string): void {
-  if (!from || !to) return;
-  if (out.edges.some((e) => e.from === from && e.to === to && (e.port ?? '') === (port ?? ''))) return;
-  out.edges.push(port ? { from, to, port } : { from, to });
-}
-
-export function migrateTreeToGraph(steps: ChainStepVM[]): { nodes: GraphNodeVM[]; edges: GraphEdgeVM[] } {
-  const out: { nodes: GraphNodeVM[]; edges: GraphEdgeVM[] } = { nodes: [], edges: [] };
-  migrateSequence(steps ?? [], (i) => `n${i + 1}`, out);
-  return out;
-}
+// ── v2 树 → v3 图 的迁移**不在前端实现** ──
+// 迁移规则单源在服务端（internal/agents.MigrateChainToGraph + /api/v1/chains/migrate）：
+// 前端曾经在这里复刻过一份映射，两份规则必然漂——迁移规则漂的后果是「用户改了一版
+// 图、引擎跑的是另一版语义」，且极难发现（界面看着对，跑起来不是那回事）。
+// 现改为：编辑器调端点拿回 v3 YAML，再按同一份 YAML 解析器落到画布。
 
 // ═══════════════ v2 树模型遗留算子（存量模板路径，一行不改）═══════════════
 

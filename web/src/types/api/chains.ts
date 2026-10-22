@@ -194,3 +194,19 @@ export interface ChainNodeProbeView {
   output: string;
 }
 
+export interface ChainMigrateReq {
+  // 目标 slug（迁移不改 slug，只校验一致）
+  slug: string;
+  // v2 树模型 spec YAML（迁入）
+  spec_yaml: string;
+}
+
+export interface ChainMigrateView {
+  // 是否迁移通过（false=看 issues）
+  migrated: boolean;
+  // 迁移后的 v3 图模型 YAML（通过时）
+  spec_yaml: string;
+  // 问题清单（空=迁移通过）
+  issues: string[];
+}
+

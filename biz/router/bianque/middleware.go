@@ -1312,3 +1312,8 @@ func _probemcpserverMw() []app.HandlerFunc {
 	// your code...
 	return nil
 }
+
+func _migratechainMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}

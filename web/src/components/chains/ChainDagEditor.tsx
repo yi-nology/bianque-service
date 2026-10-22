@@ -43,7 +43,6 @@ import {
   insertAfter,
   appendBranch,
   appendIntoBranch,
-  migrateTreeToGraph,
   moveStep,
   newGraphNode,
   newStep,
@@ -60,6 +59,7 @@ import {
   issuePathOf,
   isGraphSpec,
 } from '../../utils/chainGraph';
+import { upgradeSpecToGraph } from './upgrade';
 import type { ChainNodeType, ChainSpecVM, ChainStepVM, GraphEdgeVM, GraphNodeVM, GraphOpResult } from '../../utils/chainGraph';
 import { ChainCanvas } from './ChainCanvas';
 import type { ChainCanvasHandle } from './ChainCanvas';
@@ -302,10 +302,17 @@ export function ChainDagEditor({ open, creating, chain, initialSpec, onClose, on
     setSelectedEdge(null);
   };
 
-  // v2 树 → v3 图 迁移（spec §5.9 映射规则的前端实现）：一次性把存量树拆成节点+边。
-  const upgradeToGraph = (): void => {
-    const { nodes, edges } = migrateTreeToGraph(spec.steps);
-    setSpec((prev) => ({ ...prev, version: GRAPH_VERSION, nodes, edges, steps: [] }));
+  // v2 树 → v3 图 迁移：**服务端做迁移**（规则单源 internal/agents.MigrateChainToGraph）。
+  // 前端曾自己复刻过一份映射——两份规则必然漂，而迁移规则漂的后果是「用户改了一版
+  // 图、引擎跑的是另一版语义」，且极难发现（界面看着对，跑起来不是那回事）。
+  const upgradeToGraph = async (): Promise<void> => {
+    const yaml = dumpChainSpec(spec);
+    const res = await upgradeSpecToGraph(spec.slug, yaml);
+    if (!res.ok || !res.spec) {
+      message.error(`升级为图模型失败：${res.issues.join('；') || '未知原因'}`);
+      return; // 画布保持原样——失败时改画布会丢用户的编辑
+    }
+    setSpec(res.spec);
     setSelected(null);
     setSelectedEdge(null);
     message.success('已迁成图模型（v3）：请在画布核对边与入口（入口必须唯一）');

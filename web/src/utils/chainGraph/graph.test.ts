@@ -15,7 +15,6 @@ import {
   graphIssueNodeId,
   graphNodePorts,
   isGraphSpec,
-  migrateTreeToGraph,
   nextGraphNodeId,
   parseChainSpec,
   removeGraphNode,
@@ -435,19 +434,4 @@ describe('图编辑算子', () => {
     expect(g.edges[0].from).toBe('n1');
   });
 
-  it('v2 树 → v3 图迁移（spec §5.9 映射：顺序节点成链，condition 拆 case 分支）', () => {
-    const spec = parseChainSpec(V2_YAML);
-    const { nodes, edges } = migrateTreeToGraph(spec.steps);
-    expect(nodes.map((n) => n.id)).toEqual(['n1', 'n2', 'n2_then_1', 'n3']);
-    expect(nodes[1].type).toBe('condition');
-    expect(nodes[1].cases?.[0]).toEqual({ id: 'then', when: { field: 'confidence', op: 'eq', value: 'low' } });
-    expect(nodes[1].cases?.[1]).toEqual({ id: 'default' });
-    // then 子树接 condition 的 then 端口；else 为空 ⇒ default 端口直通下一步
-    expect(edges).toContainEqual({ from: 'n1', to: 'n2' });
-    expect(edges).toContainEqual({ from: 'n2', port: 'then', to: 'n2_then_1' });
-    expect(edges).toContainEqual({ from: 'n2', port: 'default', to: 'n3' });
-    expect(edges).toContainEqual({ from: 'n2_then_1', to: 'n3' });
-    // 迁出来的图自身合法（单入口、无环；v2 短名判定域是 sugar 不是节点 id）
-    expect(validateGraph(nodes, edges)).toEqual([]);
-  });
 });

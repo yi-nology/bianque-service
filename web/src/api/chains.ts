@@ -3,6 +3,7 @@
 // 类型单源：IDL 生成件（types/api，idl/chain.thrift）——本模块只 re-export + 请求体锚 IDL Req。
 import type {
   ChainIDReq,
+  ChainMigrateReq,
   ChainNlDraftReq,
   ChainNodeProbeReq,
   ChainPromoteDraftReq,
@@ -13,13 +14,14 @@ import type {
   UpdateChainReq,
 } from '../types/api';
 import type {
-  ChainAlertRoutesView, ChainDefGetView, ChainNlDraftView, ChainNodeProbeView, ChainPromoteDraftView, ChainRunsView, ChainTemplateView, ChainValidateView, CreateChainView, ListChainsView, RunChainView,
+  ChainAlertRoutesView, ChainDefGetView, ChainMigrateView, ChainNlDraftView, ChainNodeProbeView, ChainPromoteDraftView, ChainRunsView, ChainTemplateView, ChainValidateView, CreateChainView, ListChainsView, RunChainView,
 } from '../types/api';
 import { BASE, get, post } from './client';
 
 export type {
   ChainAlertRoutesView,
   ChainDefGetView,
+  ChainMigrateView,
   ChainNodeProbeView,
   ChainRunsView,
   ChainTemplateView,
@@ -76,6 +78,16 @@ export function getChainRuns(slug = '', limit = 20): Promise<ChainRunsView> {
 export function validateChain(slug: string, spec_yaml: string): Promise<ChainValidateView> {
   const body: ChainValidateReq = { slug, spec_yaml };
   return post(`${BASE}/chains/validate`, body);
+}
+
+// v2 树模型 → v3 图模型 迁移（不落库；返回迁移后的 YAML 与问题清单）。
+//
+// **迁移规则单源在服务端**（internal/agents.MigrateChainToGraph）：前端不再自己
+// 实现一份映射——两份规则必然漂，而迁移规则漂的后果是「用户改了一版图、引擎跑
+// 的是另一版语义」，且极难发现。
+export function migrateChain(slug: string, spec_yaml: string): Promise<ChainMigrateView> {
+  const body: ChainMigrateReq = { slug, spec_yaml };
+  return post(`${BASE}/chains/migrate`, body);
 }
 
 // 包声明链 def 只读面（运行时拓扑按 slug 寻结构；slug 不在包链集合 → spec_yaml 空串）。

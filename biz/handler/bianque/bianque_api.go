@@ -750,6 +750,14 @@ func GetSkillContent(ctx context.Context, c *app.RequestContext) {
 // ListMcp .
 // @router /api/v1/mcp [GET]
 func ListMcp(ctx context.Context, c *app.RequestContext) {
+	// 管理面闸（2026-10-23 安全评测补）：同族写面（SetMcpEnabled / ProbeMcpServer /
+	// SetMcpGovernance）本就是 requireAdmin，唯独**读面**没挂 ⇒ 任意登录用户（含
+	// viewer 只读档）读到全部 MCP server 的**启动命令行**与**在途 OAuth 授权 URL
+	//（含 state=）**——后者泄露 = 授权流可被抢先完成（非 admin 用自己的 IdP 账号换
+	// code，回调把 token 绑到服务端 MCP server 上）。
+	if !requireAdmin(ctx, c) {
+		return
+	}
 	rows, err := deps.Inventory.MCPServers(ctx)
 	if err != nil {
 		mw.Fail(ctx, c, err)
@@ -2014,6 +2022,21 @@ func ListChainRuns(ctx context.Context, c *app.RequestContext) {
 	mw.SuccessResp(c, resp)
 }
 
+// MigrateChain v2 树模型 spec → v3 图模型 spec（不落库；返回迁移后的 YAML 与问题清单）。
+// @router /api/v1/chains/migrate [POST]
+func MigrateChain(ctx context.Context, c *app.RequestContext) {
+	var req chain.ChainMigrateReq
+	if !bindReq(c, &req, "请求体非法") {
+		return
+	}
+	specYAML, issues := deps.Chains.MigrateSpec(req.Slug, req.SpecYaml)
+	mw.SuccessResp(c, &chain.ChainMigrateView{
+		Migrated: len(issues) == 0,
+		SpecYaml: specYAML,
+		Issues:   issues,
+	})
+}
+
 // ValidateChainSpec .
 // @router /api/v1/chains/validate [POST]
 func ValidateChainSpec(ctx context.Context, c *app.RequestContext) {
@@ -2777,7 +2800,7 @@ func GetChainAlertRoutes(ctx context.Context, c *app.RequestContext) {
 	if blockedShareReader(ctx, c) {
 		return
 	}
-	routes, err := deps.Chains.AlertRoutes(ctx)
+	routes, err := deps.Chains.AlertRoutes(ctx, viewerOf(c))
 	if err != nil {
 		mw.Fail(ctx, c, err)
 		return
@@ -4544,6 +4567,12 @@ func PromoteChainDraft(ctx context.Context, c *app.RequestContext) {
 // 桶让「跟同类会话比正常吗」跨浏览器/跨人可比。登录态共享；样本只有分布计数无载荷内容。
 // @router /api/v1/brain/baselines [GET]
 func GetBrainBaselines(ctx context.Context, c *app.RequestContext) {
+	// 登录闸（2026-10-23 安全评测补）：本端点此前**无守卫**（路由中间件是空壳）⇒
+	// 匿名可读部署内全部脑区基线桶（含他人 session_id）。桶本身按产品意图登录态共享
+	// （只有分布计数无载荷内容），但**登录是前提**。
+	if !requireLogin(ctx, c) {
+		return
+	}
 	target := strings.TrimSpace(string(c.QueryArgs().Peek("target")))
 	if target == "" {
 		mw.ErrorResp(c, 400, "target 必填")
@@ -4572,6 +4601,16 @@ func SaveBrainBaseline(ctx context.Context, c *app.RequestContext) {
 	var req brain.SaveBrainBaselineReq
 	if err := c.BindAndValidate(&req); err != nil {
 		c.String(consts.StatusBadRequest, err.Error())
+		return
+	}
+	// 会话归属校验（2026-10-23 安全评测补）：此前**无归属校验** ⇒ 任意登录用户可
+	// 携带任意他人的 session_id 写入共享基线桶（污染他人会话的「参照系」）。
+	// 与 CompareBrainSessions 的逐 id CanView 判据同款。
+	if ok, err := deps.Sessions.CanView(ctx, req.SessionID, viewerOf(c)); err != nil {
+		mw.Fail(ctx, c, err)
+		return
+	} else if !ok {
+		mw.ErrorResp(c, 403, "无权为该会话写入基线样本")
 		return
 	}
 	n, err := deps.Brain.SaveBaseline(ctx, req.Target, req.SessionID, req.Dist)
@@ -5504,3 +5543,4 @@ func ProbeMcpServer(ctx context.Context, c *app.RequestContext) {
 	}
 	mw.SuccessResp(c, view)
 }
+

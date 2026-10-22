@@ -69,7 +69,6 @@ export {
   wouldCreateCycle,
   upstreamNodeIds,
   graphNodePorts,
-  migrateTreeToGraph,
   // 树模型遗留算子（v2）
   getStep,
   insertAfter,

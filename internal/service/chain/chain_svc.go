@@ -152,10 +152,18 @@ type ChainRouteView struct {
 // bq_alert_route——事件源页管理为唯一规则源（conf seed 形态与 conf 只读视图已退役）。
 // 此前本视图只读 conf 规则，控制台建的 DB 路由上不了工作流触发器视图=真缺口，一并修正。
 // Status：disabled=规则停用 / enabled=启用模板 / pack=包链 / missing=缺失（命中回落缺省映射）。
-func (s *ChainSvc) AlertRoutes(ctx context.Context) ([]ChainRouteView, error) {
+func (s *ChainSvc) AlertRoutes(ctx context.Context, v identity.Viewer) ([]ChainRouteView, error) {
 	routes, err := repo.ListAlertRoutes(ctx, s.db)
 	if err != nil {
 		return nil, err
+	}
+	// 团队过滤（2026-10-23 安全评测）：bq_alert_route 是**已登记的租户表**
+	//（tenantpolicy ShapeMemberOrGlobal），本读路径此前**无过滤** ⇒ 任意登录用户
+	// 读到所有团队的告警路由（severity/source/labels/chain 映射面）。
+	// 与 AlertRouteSvc.List 复用同一判据（TeamRowVisible 单源）。
+	if !v.Admin() && s.teams != nil {
+		routes = identity.TeamRowsVisible(routes, identity.MineTeamsOf(ctx, s.teams, v),
+			func(r model.AlertRoute) string { return r.TeamID })
 	}
 	if len(routes) == 0 {
 		return nil, nil
@@ -521,8 +529,36 @@ func (s *ChainSvc) ValidateSpec(slug string, specYAML []byte) (*agents.ChainDef,
 	} else {
 		probs = append(probs, agents.ValidateChainSteps(slug, def.Steps)...)
 	}
-	// 专家注册 / 钉技能 / 工具存在性：v2 树与 v3 图**同一套规则**——用统一遍历面
-	// （agents.WalkChainNodes）走，不分两处写（两处写必然漂）。
+	// 专家注册 / 钉技能 / 工具存在性：v2 树与 v3 图**同一套规则**（见 validateServiceRules）。
+	probs = append(probs, s.validateServiceRules(def)...)
+	if def.RoutePriority != "" {
+		if def.RoutePriority == "P0" {
+			probs = append(probs, "route_priority 禁用 P0（红线是专家域，链入口从 P1 起）")
+		} else if !agents.ValidRoutePriority(def.RoutePriority) {
+			probs = append(probs, fmt.Sprintf("route_priority 非法: %q（P1-P6 或留空=不入路由表）", def.RoutePriority))
+		}
+		if len(def.RouteKeywords) == 0 {
+			probs = append(probs, "声明 route_priority 必须有非空 route_keywords（否则词表与 LLM 菜单均不可发现）")
+		}
+	}
+	if s.packChains != nil {
+		if pack := s.packChains(); pack != nil && pack[def.Slug] != nil {
+			probs = append(probs, "slug 与包声明链冲突（包链优先，请换 slug）: "+def.Slug)
+		}
+	}
+	return def, probs
+}
+
+// validateServiceRules 服务层的三套节点规则：**专家注册 / 钉技能 / 工具存在性**。
+//
+// 抽成独立方法的原因：这三个检查对 **v2 树模型、v3 图模型、v2→v3 迁移后的结果**
+// 是**同一套规则**——分三处写必然漂。用统一遍历面（agents.WalkChainNodes）走，
+// 一次实现三处复用。
+//
+// 工具存在性是 ⚠ 建议级（不阻断）：工具面是运行时动态拉取面，server 未装配/页面
+// 禁用/工具名漂移只警告——运行期降级留痕兜底（审计 D2 欠账）。
+func (s *ChainSvc) validateServiceRules(def *agents.ChainDef) []string {
+	var probs []string
 	if s.registered != nil {
 		agents.WalkChainNodes(def, func(v agents.ChainNodeView) {
 			if v.Type == "agent" && !s.registered(v.Agent) {
@@ -542,24 +578,6 @@ func (s *ChainSvc) ValidateSpec(slug string, specYAML []byte) (*agents.ChainDef,
 			}
 		})
 	}
-	if def.RoutePriority != "" {
-		if def.RoutePriority == "P0" {
-			probs = append(probs, "route_priority 禁用 P0（红线是专家域，链入口从 P1 起）")
-		} else if !agents.ValidRoutePriority(def.RoutePriority) {
-			probs = append(probs, fmt.Sprintf("route_priority 非法: %q（P1-P6 或留空=不入路由表）", def.RoutePriority))
-		}
-		if len(def.RouteKeywords) == 0 {
-			probs = append(probs, "声明 route_priority 必须有非空 route_keywords（否则词表与 LLM 菜单均不可发现）")
-		}
-	}
-	if s.packChains != nil {
-		if pack := s.packChains(); pack != nil && pack[def.Slug] != nil {
-			probs = append(probs, "slug 与包声明链冲突（包链优先，请换 slug）: "+def.Slug)
-		}
-	}
-	// 工具存在性（⚠ 建议级，不阻断）：工具面是运行时动态拉取面，server 未装配/页面
-	// 禁用/工具名漂移只警告——此前保存期零校验（落地偏差，审计 D2 欠账），运行期降级
-	// 留痕兜底不变。
 	if s.toolExists != nil {
 		seen := map[string]bool{}
 		agents.WalkChainNodes(def, func(v agents.ChainNodeView) {
@@ -575,7 +593,40 @@ func (s *ChainSvc) ValidateSpec(slug string, specYAML []byte) (*agents.ChainDef,
 			}
 		})
 	}
-	return def, probs
+	return probs
+}
+
+// MigrateSpec v2 树模型 spec → v3 图模型 spec（**不落库**；控制台的「升级为图模型」走这里）。
+//
+// **为什么在线迁移要有一个端点**：迁移规则必须**单源**（internal/agents 的
+// MigrateChainToGraph）。前端若自己再实现一份本地迁移，两份规则必然漂——而迁移
+// 规则漂的后果是「用户改了一版图，引擎跑的是另一版语义」，且极难发现。
+//
+// 返回（迁移后的 v3 YAML, 问题清单）：清单非空 ⇒ 迁移未通过（不产出 YAML）。
+// 迁移后**再跑一遍服务层三套规则**（专家注册/钉技能/工具存在性）：v2 spec 通过
+// 不代表 v3 结果通过（迁移会摊平结构，节点集合与引用面都会变）。
+func (s *ChainSvc) MigrateSpec(slug, specYAML string) (string, []string) {
+	def, err := ParseChainSpec(slug, []byte(specYAML))
+	if err != nil {
+		return "", []string{err.Error()}
+	}
+	if def.IsGraph() {
+		return "", []string{"已是 v3 图模型，无需迁移"}
+	}
+	g, probs := agents.MigrateChainToGraph(def)
+	if len(probs) > 0 {
+		return "", probs
+	}
+	// 服务层三套规则在**迁移后的图**上再跑一次（与 ValidateSpec 同一份实现）。
+	graphDef := &agents.ChainDef{Slug: slug, Graph: g}
+	if extra := s.validateServiceRules(graphDef); len(extra) > 0 {
+		return "", extra
+	}
+	raw, err := yaml.Marshal(g)
+	if err != nil {
+		return "", []string{"迁移结果序列化失败: " + err.Error()}
+	}
+	return string(raw), nil
 }
 
 // ParseChainSpec YAML 文本 → ChainDef（slug 一致性在解析层兜住：spec 内 slug 与模板行

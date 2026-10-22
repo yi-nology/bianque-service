@@ -5466,7 +5466,7 @@ Case/Metrics 类型不外泄）⇒ 「内核依赖只经一个包进入」这条
 （宽松词法检索：命中**任一**词元即算，OR 匹配）⇒ 本仓 `internal/memstore` 的编译期
 契约自证（`_ store.AtomStore = (*Store)(nil)`）**当场红**。
 
-⇒ **实现**（上游只给了接口声明、后端未落地，故由本仓适配层实现）：
+⇒ **实现**（⚠️ **2026-10-21 订正**：原文「上游只给了接口声明、后端未落地」**说错了**——上游 **sqlite/postgres 后端均已落地**（`storage/sqlite/atom.go:358`、`storage/postgres/atom.go:338`，另有 `storage/parity/parity_search_loose.go` 的跨后端一致性用例）⇒ **不是上游缺口**；本仓要自己实现是因为**表结构自有**（`bq_memory_atom` + team_id 等），不是上游没给实现。⇒ 但**欠账是真的**：上游口径是**索引侧 `store.LexicalTokens` 切词入库 + 查询侧 `store.FTS5Query`/`FTS5QueryAny`（FTS5 词元级）**，而本轮只把**词元切分**接上了上游钉子，**检索路径仍是 Go 侧子串匹配**（严格路=整串 Contains、宽松路=词元子串 + 300 条 scan 截断）⇒ **与上游口径分叉**，欠账待清（见 §8.46.3））：
 - 词元切分**走上游钉子** `store.LexicalTokens`（= textx 的 `textutil.Tokens`：汉字
   逐字成词元、拉丁按空白与标点切词、只产裸词元）⇒ **不在本层另写一套切法**（两套
   切法会让「同一串查询在两个后端给出不同结果」）；
@@ -5667,6 +5667,7 @@ IDL 空闲后再做。
 - **下一轮可做**：① memstore 检索面（**先定接线**，再连口径一起对齐）；
   ② `im` 模块的 `qq.go` 截断（需一次性改 policy + 换齐）；
   ③ `jaccardBigram`（需先补大小写差异对照测试再换）。
+
 ### 8.45 本轮（2026-10-21 22:00–22:20）：**依赖再追一轮 + 立「零 replace」纪律**（批次三百九十一）
 
 #### 8.45.1 用户令与纪律落地
@@ -5757,6 +5758,7 @@ tidy**，改用 `go mod edit -droprequire/-require` 手工换依赖 + 手工摘 
 - memstore 检索面口径对齐（先定接线）/ `im/qq.go` 截断（需改 policy）/ `jaccardBigram`。
 
 > **入库说明**：本会话的台账与 BATCHES 采用**部分暂存**（只提交本会话自己的段，并发会话的在途段留在它的工作树）——§8.43 / 批次 389 已由并发会话入库，§8.44（批次 390）与本节（批次 391）为本会话提交 ⇒ 台账章节与批次号**连续无缺口**。
+
 ### 8.46 本轮（2026-10-21 22:35–22:50）：**上游不满足处提 issue + 订正一条被推翻的结论**（批次三百九十二）
 
 #### 8.46.1 用户授权与做法
@@ -5952,3 +5954,173 @@ HTTP 状态错（如 401 鉴权失败）带着 `*url.Error` 链，权限错就�
   （`go mod tidy` EXIT=0，仍**零 replace**）；`policy` 整包 import 面经查仅
   `guardx/toolfail` / `mcpkit/mcp` / `guardx/invoke` / `yaml.v3` / eino tool，
   全部落在 engine 模块**已声明**的 `ext:github.com/oagentkit` 内 ⇒ **policy 一行未改**。
+
+### 8.48 本轮（2026-10-22 10:40–12:10）：**215 生产发版实弹——两处真事故：平台不可用 + 会话永久滞留 running**（批次三百九十四）
+
+#### 8.48.1 起因与背景
+
+用户令：「215 环境部署测试」。承接 §8.47（批次三百九十三已入库但**未上线**）。
+
+起点是**宿主失联**（§8.40 记的 215 整机静默：TCP timeout + ICMP 100% 丢包）。
+本轮先把它定性：**宿主未重启（`up 2 days`）、dmesg 的 OOM 全是邻居容器 memcg 内被杀
+（`ptc-verify2`/`ptc-evidence2`/`ptc-v3`/`eat-linux`）、宿主自身无 OOM**
+⇒ **外部链路中断，与本仓无关**；宿主恢复后 TCP 22/80/443 OPEN（有线 `enp3s0` 直连）。
+
+另一条前置决策：**宿主不可构建**（swap 3969/4095M = 96.8%、available 仅 2733M，
+内存大头在邻居：jaeger 1.6G / windows 1.4G / java 1.7G，本仓仅 254M）
+⇒ 走 `--image` 模式（本地构建、宿主只 `docker load`）。
+
+#### 8.48.2 事故一：迁移 0005 的 PG 路径缺陷 ⇒ **平台不可用**
+
+**发版实跑**：镜像传输 + `compose up` 均成功 ⇒ **容器起来即 unhealthy → Restarting 循环**
+⇒ 健康闸四项全红并以非零退出 ⇒ **闸门正确拦下，没报假绿**（§8.39 假绿教训的正面兑现）。
+
+**根因**（容器日志逐字）：
+
+```
+迁移 5(add_team_to_memory_subject_page) 失败: ERROR: column "team_id" of relation
+"bq_memory_subject_page" contains null values (SQLSTATE 23502)
+```
+
+`addTeamColumnPostgres` 的第一句
+`ALTER TABLE … ADD COLUMN IF NOT EXISTS team_id text NOT NULL DEFAULT ''`
+在列**已存在**时是**空操作**——不改列定义、不回填存量行。生产实况（实测）：
+该列已由 AutoMigrate 建出（**可空、无 default**），存量 **3 行 team_id 为 NULL**
+⇒ 整句空转 ⇒ 随后的 `ADD PRIMARY KEY (subject_kind, subject, team_id)` 撞 23502
+⇒ 迁移失败 ⇒ 容器起不来。
+
+**为什么能漏到生产**：判据**只覆盖 SQLite**（重建表路径，天然把存量行抄成
+`team_id=''` ⇒ 永不撞 23502），**PG 路径零判据**。
+
+**为什么不是「库坏了」**：迁移在事务内**原子失败** ⇒ 旧主键仍在、表结构完好
+（`\d` 实证：PK 仍为 (subject_kind, subject)，team_id nullable、3 行全 NULL）
+⇒ 回滚路径可用；账本 `bq_schema_migrations` 只到 4（0005 未入账）
+⇒ `MigrationChecksum` 只覆盖 version+name（**不含实现**）⇒ 改实现不漂移账本。
+
+**修法**：回填 → 设 default → 收紧 not null → 再换主键，语义与 SQLite 方言**同构**
+（那边把存量行抄成 ''，即「归全局页」，是既定意图而非权宜）。
+**不手工改生产 schema**：修代码让迁移自己完成回填，避免「库与代码不一致」的暗账。
+
+**判据**（新增 `internal/repo/migrate_subject_page_team_pg_test.go`，真 PG）：
+复刻**生产真实形状**（列已存在 + 可空 + 无 default + 存量 NULL + 旧两列主键），
+而非「列不存在」的干净形状（后者恰好绕开缺陷）；断言 5 条（迁移能过 / 存量行归全局页
+且不丢 / 两队同锚点各存一行 / 列被收紧 / 幂等）。
+
+**反向验证**：摘掉回填 ⇒ 判据红在**与生产事故完全相同的 23502** ⇒ 还原复绿。
+
+#### 8.48.3 判据自己成了事故源（第一版自伤，本轮最该记的一条）
+
+判据**第一版**用 `DROP TABLE` + `defer DROP` 直接动**共享 public 表**
+⇒ 把表重建成 postgres 独占 ⇒ **丢了 `bq_rls_app` 授权** ⇒ 连累同包的真 PG 用例
+⇒ 报「relation bq_memory_subject_page does not exist」⇒ **判据自己成了事故源**。
+
+⚠️ **PG 对无权访问的表也报 does not exist** ⇒ 症状与「对象真没建」完全一样
+⇒ 排查方向被带偏（我第一反应就是"授权丢了"）。
+
+**现形态**：事务内 `CREATE SCHEMA migrate_probe` + `SET LOCAL search_path`
+⇒ 迁移的裸表名解析到探针表（`'…'::regclass` 同理随 search_path 解析）
+⇒ **public 面零接触**；末尾 ROLLBACK ⇒ **连 schema 都不留**（PG 的 DDL 事务性）⇒
+零痕迹、可反复跑。
+
+**判据纪律（新增）**：**判据不得动共享面**。要碰真实对象就自己建 schema + 局部
+search_path；共享表只读。要 DROP 的表，先问「别的用例依赖它吗」。
+
+#### 8.48.4 顺带修：RLS 真库用例 6 条全红（master 既存缺陷，非本轮引入）
+
+`internal/tenantpolicy` 注册表加了 `bq_memory_subject_page`（批次三百八十九画像按队分页），
+但 `rls_pg_test.go` 的探针建表清单**没加** ⇒ 探针 schema 里没这张表
+⇒ `EnableTenantRLS` 执行 `ALTER TABLE … ENABLE ROW LEVEL SECURITY` 报
+「relation does not exist」⇒ 真 PG 用例全红。
+
+**症状像「授权丢了」，真因是「对象没建」**（同 §8.48.3 的歧义族）。
+修法：探针清单补 `&model.MemorySubjectPage{}`。
+
+**反向验证**：撤掉本轮改动后该用例**仍红** ⇒ 确认是既存缺陷、非本轮引入。
+
+#### 8.48.5 事故二：终态落库排在 SSE 分片下发之后 ⇒ **会话永久滞留 running + 产物被丢**
+
+发版成功、健康闸四项全绿后做**端到端真会话**验证，发现一个**更隐蔽也更严重**的缺陷。
+
+**实况**（215，真实巡检会话 `sess-1022-4bxbnew2`）：7 个专家环节**全部 succeeded**、
+终报 **29490 字符已落库**、SSE 分片下发 169 片全部发出，但会话 **永久滞留在 running**。
+
+**破坏性比"卡住"更重**：10 分钟后恢复循环判死（"事件静默超过 10m0s"），
+把状态收敛成 `failed` 并**用"编排中断"文案覆盖了 29490 字符的真实巡检报告** ⇒ **产物丢失**。
+
+**根因**（容器日志逐字）：
+
+```
+成功收尾终态落库失败 session=sess-1022-4bxbnew2: context deadline exceeded
+SELECT * FROM "bq_session" ... err=context deadline exceeded
+```
+
+成功收尾的写序列里，**SSE 报告分片下发排在终态落库之前**（40ms/片 × 169 片
+≈ **6.8 秒**），而 `dctx` 是 `DetachedCtx()`（**5 秒超时**）⇒ 分片下发完预算已耗尽
+⇒ 随后的 `UpdateSessionStatus(running→succeeded)` 被 ctx 取消
+⇒ **静默 0 行**（GORM 在 ctx 取消时不一定带 error）⇒ 随后的回读同样失败
+⇒ 报「收尾窗口内会话状态被他路收敛且回读失败」⇒ 终态永落不下去。
+
+⚠️ **原注释宣称「绝不阻塞收尾簿记」，代码顺序恰好与宣称相反**——
+注释写的是设计意图，代码写的是相反的事实，而**没人跑过长报告**。
+
+**修法（双管，缺一不可）**：
+1. **顺序**：终态落库移到分片下发**之前**；
+2. **预算**：新增 `contract.DetachedFinalizeCtx()`（30s）供终态落库专用
+   （不改既有 `DetachedCtx()` 的 5 秒语义，避免波及其他调用点）。
+
+**判据**（新增 `finalize_order_test.go`）：
+- **决策点断言**：分片下发发生的**那一刻**，库里 status 必须**已经是** succeeded
+  （钉在决策点，不是辅助函数 ⇒ 变异「把两段调换回来」立刻变红）；
+  形态不靠"等 6.8 秒"复现（慢且脆），而是 fake Compactor 在分片时刻**读一次库**；
+- **预算断言**：终态落库 ctx 预算必须宽于分片最坏耗时（169 片 × 40ms = 6.76s，
+  用生产算式，不真等）。
+
+**变异验证 2/2 红在预期点**：调回原顺序 ⇒ 红在"分片时刻 status=running"
+（错误信息直接复述生产事故链）；预算 30s→3s ⇒ 红在"预算必须宽于分片最坏耗时"。
+
+#### 8.48.6 本轮验证矩阵（215 生产，§8.39.3 分层）
+
+| 层 | 项 | 结果 |
+|---|---|---|
+| 容器 | 状态 / 镜像 | `Up (healthy)`，`bianque:local` = `99c129ad` |
+| 迁移 | 账本 | 0005 **已入账**（`add_team_to_memory_subject_page`） |
+| 迁移 | 表结构 | `team_id` **NOT NULL + DEFAULT ''**、PK = (subject_kind, subject, team_id) ✓ |
+| 迁移 | 存量 3 行 | 全部归全局页（`team_id=''`）、内容无损 ✓ |
+| 就绪 | `/readyz` | 200 `{"status":"ready"}` ✓ |
+| 健康 | `/health` | 200，三项检查全 ok（db / mcp-url / mcp-tools）✓ |
+| 控制台 | `/console` | 200，**真 HTML**（853 字节、含资源引用，非空壳）✓ |
+| 路由 | 78 条 GET（带凭据） | 77 正常；唯一 500 是 `/api/v1/teams/<不存在的 slug>` ⇒ **错误码映射瑕疵**（见 §8.48.7） |
+| 鉴权 | 匿名 / 带 token | 匿名 401 ✓；`Bearer` 放行 200 ✓（**必须用 `-env prod` 铸 token**，`-env auth` 签的密钥与服务端不符 ⇒ 全 401） |
+| 事件 | SSE 事件流 | user_input / turn_started / session_created / llm_usage / tool_call / tool_result / operation_audited / report_delta / turn_ended 等 **20 类**真实产出 ✓ |
+| 端到端 | 真会话 | 建会话 → 7 专家全部 succeeded → 终报 29490 字符 → 制品面 200 ✓（**终态未落 = 事故二，已修待复验**） |
+| 工具面 | 13 个 MCP server | **逐一真调** 12 个拉起成功（connected）；gitlab 配置显式 disabled ✓ |
+
+#### 8.48.7 三条实测发现（本轮顺手记下，均**未**在本轮修）
+
+1. **stdio 型 MCP server 是懒连接**：`status=unknown` + `tool_count=0` **不是连不上**，
+   而是**按需拉起**。实测 `sysprobe.list_analyzers` 调用前 unknown/0，调用后
+   connected/2 ⇒ **判活必须真调一次**，看 status 字段会误判成 6 个 server 全挂。
+2. **MCP 新协议要 `server/discover`**：`zentao-mini-mcp` 只支持 MCP 2026-07-28，
+   裸 `tools/list` 报「missing io.modelcontextprotocol/protocolVersion in params._meta」
+   ⇒ 探工具清单须按新协议发 `server/discover`。
+3. **`/api/v1/teams/<不存在的 slug>` 返回 500 而非 404**：业务错误「团队不存在」
+   被映射成 `internal server error`（日志 `middleware-fail err=团队不存在`）
+   ⇒ 真实 slug 返回 200，路由与数据面都正常 ⇒ 属**错误码映射瑕疵**，不影响可用性。
+
+#### 8.48.8 本轮推论（可复用）
+
+- **展示面不得排在状态收敛面之前**。展示面（分片下发、动画、广播）可能慢、可能失败、
+  可能拖过 ctx 预算；而状态收敛是**数据面的一致性承诺**，必须先落。
+  注释写的是**设计意图**，代码写的是**事实**——两者不一致时，**长报告是照妖镜**
+  （短报告永远走不到那个分支）。
+- **固定小 ctx 预算 + 慢操作 = 静默数据面损坏**。GORM 在 ctx 取消时可能返回
+  **0 行而无 error** ⇒ 上层把它当"他路收敛"⇒ 报一个**误导性的错**（"被他路收敛"）
+  ⇒ 真实原因（超时）被埋掉。**凡"影响行数"的写操作，都要能区分「条件不匹配」
+  与「执行被取消」**。
+- **恢复循环的"兜底收敛"会覆盖真实产物**。它把滞留 running 的会话收敛成 failed
+  并**用"编排中断"文案覆盖终报** ⇒ 一次状态面的小错 ⇒ **产物丢失**。
+  ⇒ 状态面缺陷的代价会被恢复面放大，**不能按"小 bug"对待**。
+- **判据不得动共享面**（§8.48.3）。PG 对无权访问的表报 does not exist ⇒
+  症状与"对象没建"一样 ⇒ 排查方向被带偏。
+- **PG 的 `ADD COLUMN IF NOT EXISTS` 是空操作**（列已存在时）⇒ 任何"加列 + 收紧
+  属性"的迁移，都必须**显式回填 + 显式收紧**，不能依赖 ADD COLUMN 的定义。

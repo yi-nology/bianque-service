@@ -214,12 +214,14 @@ export default function App() {
         view={view}
         onNavigate={(v) => navigate(v)}
         onCreate={() => openWelcome()}
-        onRefreshSessions={refresh}
-        showHistory={view !== 'sessions'}
         onToggleRail={toggleRail}
         railOpen={railOpen}
       />
-      {view === 'sessions' && railOpen && (
+      {/* 会话历史栏（octop chat history rail 形态）**在所有页面都渲染**：扁鹊的会话历史
+          是全视图入口（批次一百二十三），而 octop 的应用导航 rail 在所有页面长得**一样**
+          ⇒ 侧栏只留纯导航、会话历史独立成第二列 ⇒ 两个页面结构完全一致
+          （此前会话页没有历史栏、其它页历史栏在侧栏里 ⇒ 同一套导航项一个贴顶一个沉底）。 */}
+      {railOpen && (
         <aside className="chat-rail" aria-label="会话历史">
           <div className="side-history">
             <SessionHistory refresh={refresh} />

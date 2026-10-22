@@ -17,7 +17,6 @@ import type { AssetView } from '../../store/assetNavStore';
 import { useSessionStore } from '../../store/sessionStore';
 import { lsGetString, lsSetString } from '../../utils/localStorage';
 import { BianqueMark } from '../shared/BianqueMark';
-import { SessionHistory } from './SessionList';
 import { NAV_ICONS } from './navIcons';
 import { UserMenu } from './UserMenu';
 
@@ -53,22 +52,11 @@ export function SideNav(props: {
   view: AssetView;
   onNavigate: (v: AssetView) => void;
   onCreate: () => void;
-  onRefreshSessions: () => void;
-  /** 会话历史是否驻留侧栏（octop 对标：会话视图下它独立成栏，见 chat history rail）。 */
-  showHistory?: boolean;
   /** 会话历史栏开合（octop 侧栏「会话」项右侧的 ⇄ 开关）。 */
   onToggleRail?: () => void;
   railOpen?: boolean;
 }) {
-  const {
-    view,
-    onNavigate,
-    onCreate,
-    onRefreshSessions,
-    showHistory = true,
-    onToggleRail,
-    railOpen = false,
-  } = props;
+  const { view, onNavigate, onCreate, onToggleRail, railOpen = false } = props;
   const [collapsed, setCollapsed] = useState(() => lsGetString(COLLAPSE_KEY) === '1');
   const toggleCollapsed = () =>
     setCollapsed((c) => {
@@ -274,13 +262,9 @@ export function SideNav(props: {
       </div>
 
       <div className="side-body">
-        {/* 会话历史常驻块：非会话视图时驻留侧栏（octop 的 minimal records 位置）；
-            会话视图下它独立成栏（chat history rail）⇒ 此处让位，showHistory=false。 */}
-        {showHistory && !collapsed && (
-          <div className="side-history">
-            <SessionHistory refresh={onRefreshSessions} />
-          </div>
-        )}
+        {/* 侧栏只留**纯导航**（octop 应用导航 rail 的角色）：会话历史已独立成第二列
+            （chat history rail）且**所有页面都在** ⇒ 侧栏结构在每个页面完全一致
+            （此前会话页无历史栏、其它页历史栏在侧栏里 ⇒ 同一套导航项一个贴顶一个沉底）。 */}
         <div className="side-scroll">
           {/* 平台/管理组已收编进设置页（批次一百二十五）：入口=底部齿轮 */}
           {!collapsed && <div className="side-section-label">工作台</div>}

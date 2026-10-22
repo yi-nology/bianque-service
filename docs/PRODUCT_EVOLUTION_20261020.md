@@ -7608,3 +7608,44 @@ Dify 工作流内核（`api/core/workflow/`，分层 `graph_engine → graph_eve
 - ⚠️ **v2 执行路径本轮**不**退役**：删它的前提是「生产库里的存量模板已迁完」，而迁移器要先部署才能跑——**先删路径会造出「模板解析失败 ⇒ 链被静默跳过」的窗口**（`EnabledChainDefs` 对解析失败的行是跳过并告警，不报错）。正确次序：部署本批 → 在生产库跑 `bianque tool chain-migrate --apply` → 确认「剩余 v2 模板 = 0」→ **下一批**删 v2 执行路径（`execChainSteps`/`ChainStep` 树形分支/`parallel` 节点/`validateChainWhen` 的树面用法）。
 - 路线 R5（条件回边/重试环）**未动**：它要求破 DAG 无环性，与本轮「严格无环的图内核」冲突，另起批次。
 - 控制台侧由 worker 并行实施，产物与本仓 Go 侧 DSL 的**逐条对照**见其报告（父代理已复核）。
+
+#### 8.62.7 控制台（worker 并行实施）+ 父代理独立复核
+
+产物：`web/src/utils/chainGraph/`（types/spec/layout/index + `treeOps.ts`→`graphOps.ts`）、
+`web/src/components/chains/`（ChainCanvas 双模渲染 / ChainDagEditor 图模式工具条与
+属性面板 / ChainTopologyDrawer 按 node_id 对齐 / editor/PropPanels 的
+`GraphNodePropPanel` + 变量选择器）、`chainGraph/graph.test.ts`（30 用例）。**v2 树模式
+原样保留可用**（存量模板在迁移完成前仍可编辑）。
+
+⭐ **父代理独立复核（不采信子代理结论）**：
+- `npx tsc --noEmit` **0 错误**、`npm run lint` **0 error**（1 个预存 warning 在
+  `components/overview/UsageReportCard.tsx`，非本批文件）、`npx vitest run` 全绿。
+- ⭐ **Go/TS 图校验「行为对拍」**（父代理新做，临时产物已删）：把 **11 张图**（合法图/
+  有环/悬空边/多入口/缺 default case/端口未命中 case/变量引用不存在节点/变量引用非上游/
+  节点字段缺失/非法 on_error/id 重复与非法）喂给两侧（Go `agents.ValidateGraph` 与 TS
+  `validateGraph`），**问题清单逐条一致**（唯一差异是 Go nil slice 序列化成 JSON
+  `null` vs TS `[]`）。
+  **这比字符串比对强**：文案骨架相同但**顺序/条数/触发条件**不同也能被抓出来——
+  而「两源一条法律」真正要保的是后者。
+- **禁改区未触碰核对**：`App.tsx` / `components/skills/**` / `styles.css` /
+  `workflows/**` / `types/api/**` 的 mtime 全部早于 worker 会话（22:20–22:39）⇒
+  确未被碰（并发会话自己的在途改动不算）。
+- `make console-build` + `CGO_ENABLED=0 go build ./...` **成对**通过（控制台 embed 进
+  二进制，只跑一边=跑旧产物）。
+- **提交快照独立验证**：`git archive HEAD` + `git diff --cached | git apply` 到临时目录，
+  在快照里跑 tsc + vitest（**84 文件/648 用例全绿**——84/648 是快照口径，不含并发
+  会话那两个新测试文件；工作树口径 86/656 亦全绿）。Go 侧同法验证：编译通过 +
+  `./internal/... ./cmd/...` 全量测试无红。
+  ⚠️ **首轮快照验证抓到一个真问题**：分 hunk 暂存时，hunk 头的新文件行号**依赖被丢弃
+  的其它 hunk**（偏移累积）⇒ conf 的新字段落进了**上一个 struct** ⇒ 提交快照编译不过。
+  **「工作树能编译」不等于「提交能编译」**——这道检查不是形式主义。
+
+#### 8.62.8 本批两个提交
+
+- `c1ef284c` feat(workflow)：后端图内核 + 图执行器 + 变量池 + 错误策略 + 迁移器 + 判据（30 文件）
+- `a422940a` feat(console)：控制台图模型编辑（13 文件）
+
+**并发面处理**：另一会话（决策模型·四百零九）在 `config.go` / `run.go` /
+`architecture-policy.yaml` / `BATCHES.md` / `CHANGELOG.md` 有在途改动 ⇒ 本批
+**只暂存自己的改动**（`git apply --cached` 分 hunk 过滤 + 「反向撤除外来 hunk 后
+用 `hash-object`+`update-index` 写索引」两步法），不把他在途改动卷进提交。

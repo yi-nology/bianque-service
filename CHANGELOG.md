@@ -26,9 +26,6 @@
   不做错误文本匹配。链节点执行器改为**回传原始错误**（此前被降级报告包成文本，判瞬态只剩文本匹配）。
 - **一次性迁移器** `bianque tool chain-migrate`：v2 树模板 → v3 图模板；**幂等可重跑**、
   缺省 dry-run、转换结果必过图级校验否则不写库、写前回读自检。
-- **控制台图编辑**：`chainGraph` 改图模型、真图编辑（连边/断边/防环）、变量选择器、
-  节点错误策略面板；v2 树模式保留可用。
-
 ### Changed
 - 断点续跑锚点从「层级 path」改为 **`node_id`**（图模型）：中间插一个节点不再让后续锚点全废。
 - `chain_node` 事件增 `node_id` 字段；新增 `chain_graph_started` / `chain_graph_completed` /
@@ -41,8 +38,55 @@
   （Dify/n8n/Coze 的执行是置信驱动、无人工安全闸门），引入任意代码/HTTP 节点会抹掉它。
 - **v2 执行路径本批不退役**：退役的前提是「生产库存量模板已迁完」，而迁移器要先部署才能跑——
   先删会造出「模板解析失败 ⇒ 链被静默跳过」的窗口。次序：部署 → 跑迁移器 → 确认剩余 v2 = 0 → 再删。
+- **控制台图编辑**：`chainGraph` 改图模型、真图编辑（连边/断边/防环）、变量选择器、
+  节点错误策略面板、运行态按 node_id 对齐；v2 树模式保留可用（新增 30 个 vitest 用例）。
+  ⭐ **Go/TS 图校验行为对拍**：11 张图喂两侧，Go `ValidateGraph` 与 TS `validateGraph`
+  的**问题清单逐条一致**——「两源一条法律」保的是**触发条件与顺序**，不只是文案。
+
+### Notes（补）
 - 设计记录：`docs/superpowers/specs/2026-10-22-workflow-orchestration-v3-design.md`；
   台账 `docs/PRODUCT_EVOLUTION_20261020.md` §8.62。
+
+## [Phase④] - 2026-10-22 · 批次四百零九 · 决策模型（Jev / Laya 等非自回归决策模型）接入面
+
+### Added
+- **`internal/decision`：System One 协议决策模型客户端**（叶子包，零内部导入、零外部依赖）。
+  决策模型**不是 chat 模型**——它不生成散文、不接 messages，只做三原语判定
+  （`choice` 选候选 / `score` 打有序档位 / `noul` 是否），**一次前向 pass 答完全部题**，
+  每题带概率分布与**校准置信度**。协议单源：TypeSafe 托管的 Jev 与自托管的 Laya
+  （`pip install "laya[serve]"`）**同协议同载荷**（Laya 官方明言 answer payload 与
+  Jev schema-identical），故只实现一套协议，换端点即换模型。客户端**不吞错**：
+  端点不可达/超时/非 2xx 一律返错，回落策略是调用方的义务。
+- **`tools/servers/decisionx`：`decide` 工具面**（MCP，1 工具，只读）。专家可把
+  「告警/工单/日志片段」交给决策模型做分诊、归类、门控，一次调用答完所有题；
+  出参带 `uncertain` 清单（低于门槛的题）——**置信度衡量分布集中度，不保证结论正确**，
+  低置信须按「未决」处理。配置经平台注入子进程 env（`BQ_DECISION_BASE_URL` 等）。
+- **意图分类快路径（decision-first）**：`internal/engine/scheduler/intent` 新增决策面，
+  **先问决策模型**，路由题置信度达门槛即采纳（省一次 LLM 分类调用），未达门槛 /
+  端点故障 / 影子模式**一律回落 LLM 面**（fail-open——决策模型是加速件，不得阻断主链）。
+  候选路由与 LLM 面**同源**（同一份 RoutingTable 派生，不另造路由表）；槽位
+  （plan/target/task/standard）只在**该题置信度达标**时填，**不猜**；词表槽位恒优先。
+- **配置面**：`decision:` 段（`base_url` / `api_key_env` / `model` / `timeout` /
+  `min_confidence` / `mode`）+ `BQ_DECISION_*` env 覆盖。**三态模式**：
+  `off`（缺省，不调用）/ `shadow`（调用但只记不采，行为面零变更，用于上线前量一致率
+  与延迟）/ `active`（达门槛即采）。启动期校验：模式非法 / 门槛越界 / 开了却没端点 ⇒
+  **拒启动**（不静默假生效）。
+- **可观测**：`bianque_decision_total{result=hit|shadow|low|error|off}`、
+  `bianque_decision_latency_seconds`、`bianque_decision_state{state=active|shadow|off|unconfigured}`。
+
+### Notes
+- **决策模型 ≠ chat 模型**：接不进 eino 的 `BaseChatModel` 链（它没有 messages 概念），
+  故独立成 `internal/decision` 包 + 独立工具面，而不是硬塞进 `internal/llm`。
+- **先量后切**：决策面动的是**路由行为面**，故留 `shadow` 模式——照常调用、照常留痕、
+  只记不采，用指标对比一致率与延迟后再切 `active`。
+- **协议事实核查**（不是推测）：请求 `POST {base}/v1/systemone`，请求体
+  `{state, questions{<name>:{type,instructions,criteria}}}`，响应体
+  `{model, answers{<name>:{type,choice|noul|score,confidence,probabilities,legend}}, usage}`；
+  鉴权 `Authorization: Bearer`。`noul` 无 `confidence` 字段，有效置信度取 `|2p−1|`
+  （二选一退化下的同一公式）。
+- **六钉子点同步**：`decisionx` 的 catalog 登记 / 描述黄金指纹 / manifest 工具数 /
+  selfcheck 项 / `outputSchema` 注册表 / 契约文档（`tool-envelope.md`）全部补齐，
+  `decide` 出参 schema 与真实载荷**双向对拍**（正例过、反例拒——schema 不得是活条文）。
 
 ## [Phase④] - 2026-10-21 · 批次三百六十四 · 全仓重复实现单源化（工具失败回包 / ctx 元数据 / 链工具引用 / 可信反代判定）
 

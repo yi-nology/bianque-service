@@ -40,9 +40,18 @@ const (
 )
 
 // rlsProbeModels 探针 schema 里要建的表（= 注册表覆盖的租户表 + 策略引用到的依赖表）。
+//
+// ⚠️ **这份清单必须与 `internal/tenantpolicy` 的注册表同步**（批次三百八十九漏项的
+// 教训）：注册表加了 `bq_memory_subject_page`（画像按队分页）而这里没建 ⇒
+// `EnableTenantRLS` 对它执行 `ALTER TABLE … ENABLE ROW LEVEL SECURITY` ⇒
+// **「relation does not exist」** ⇒ 真 PG 的 6 条 RLS 用例全红。
+//
+// 症状像「授权丢了」（PG 对无权访问的表也报 does not exist），但真因是**对象没建**
+// ⇒ 排查方向容易被带偏。**清单缺项 = 注册表与探针脱节**，不是权限问题。
 func rlsProbeModels() []interface{} {
 	return []interface{}{
-		&model.Session{}, &model.MemoryAtom{}, &model.ChainTemplate{}, &model.EvalSet{},
+		&model.Session{}, &model.MemoryAtom{}, &model.MemorySubjectPage{},
+		&model.ChainTemplate{}, &model.EvalSet{},
 		&model.AlertRoute{}, &model.WebhookSource{}, &model.Automation{},
 		&model.ImChannel{}, &model.TicketSource{}, &model.Credential{},
 		&model.TeamMember{}, &model.SessionShare{},

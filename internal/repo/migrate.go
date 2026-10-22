@@ -546,6 +546,28 @@ func addTeamColumnPostgres(ctx context.Context, db *gorm.DB) error {
 		`ALTER TABLE bq_memory_subject_page ADD COLUMN IF NOT EXISTS team_id text NOT NULL DEFAULT ''`).Error; err != nil {
 		return err
 	}
+	// ⚠️ ADD COLUMN IF NOT EXISTS 在**列已存在**时是**空操作**：不改列定义、也不回填存量行。
+	// 生产实况（2026-10-22 发版实弹）：该列已由 AutoMigrate 建出（**可空、无 default**），
+	// 存量 3 行 team_id 为 NULL ⇒ 上一句整句空转 ⇒ 随后的 ADD PRIMARY KEY 撞
+	// SQLSTATE 23502（column "team_id" contains null values）⇒ 迁移失败 ⇒
+	// 容器起不来 ⇒ **平台不可用**（健康闸正确拦下，没报假绿）。
+	//
+	// 故先回填再收紧，语义与 SQLite 方言的重建路径**同构**（那边把存量行抄成 team_id=''，
+	// 即「归全局页」）。
+	if err := db.WithContext(ctx).Exec(
+		`UPDATE bq_memory_subject_page SET team_id = '' WHERE team_id IS NULL`).Error; err != nil {
+		return err
+	}
+	// DEFAULT ''：列原本无 default ⇒ 后续**不显式带 team_id** 的 INSERT 会写 NULL
+	// ⇒ 又撞 23502（这次是运行期而非迁移期，更难查）。
+	if err := db.WithContext(ctx).Exec(
+		`ALTER TABLE bq_memory_subject_page ALTER COLUMN team_id SET DEFAULT ''`).Error; err != nil {
+		return err
+	}
+	if err := db.WithContext(ctx).Exec(
+		`ALTER TABLE bq_memory_subject_page ALTER COLUMN team_id SET NOT NULL`).Error; err != nil {
+		return err
+	}
 	if err := db.WithContext(ctx).Exec(
 		`ALTER TABLE bq_memory_subject_page DROP CONSTRAINT IF EXISTS bq_memory_subject_page_pkey`).Error; err != nil {
 		return err

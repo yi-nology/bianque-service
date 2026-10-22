@@ -97,7 +97,7 @@ rag:
 # 同分），启用会导致语义层乱接管——换真 embedding 服务后再开。接入步骤：
 #   1. 换 rag.embedding 到真端点（OpenAI 兼容 /v1/embeddings；如硅基流动 bge-m3、
 #      阿里 dashscope text-embedding-v3、自建 TEI）；
-#   2. 跑校准选阈值：go run ./cmd/bq-routecheck -semantic -env local
+#   2. 跑校准选阈值：go run ./cmd/tool routecheck -semantic -env local
 #      （负类零误接管档位再留 0.05 安全边）；校准结论只对该 embedding 服务有效；
 #   3. 打开下面开关重启（层故障自动旁路，不影响路由可用性）。
 # intent:

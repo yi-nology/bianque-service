@@ -6,7 +6,7 @@
 > 生成器：`internal/tooling/configref`（AST 读取声明处注释，故说明与代码同源）。
 > 未在此列出的键**会被拒载**（顶层配置严格模式：未知键启动即失败）。
 
-共 217 个配置键。
+共 218 个配置键。
 
 ## access_log
 
@@ -132,7 +132,7 @@
 |---|---|---|
 | `decision.api_key_env` | `string` | APIKeyEnv 密钥所在环境变量名（空=无密钥；Laya 自托管未开 LAYA_API_KEY 时合法）。 |
 | `decision.base_url` | `string` | BaseURL 端点根地址（不含 /v1/systemone）。空=决策面未配置。 |
-| `decision.min_confidence` | `float64` | MinConfidence 采纳门槛（0-1 闭区间）。低于门槛不采纳该次决策结果。 |
+| `decision.min_confidence` | `float64` | MinConfidence 采纳门槛（0-1 闭区间）。低于门槛不采纳该次决策结果。 **0=未配置**（装配时用缺省 0.5，勿当「门槛为零」）。 |
 | `decision.mode` | `string` | Mode 生效模式：off（缺省）\| shadow \| active。 |
 | `decision.model` | `string` | Model 默认模型/检查点名（空=服务端自选；Laya 侧可给 english/multilingual/typed-decisions）。 |
 | `decision.timeout` | `Duration` | Timeout 单次请求超时（0=默认 10s）。 |
@@ -186,14 +186,14 @@
 |---|---|---|
 | `intent.memory_hint.enabled` | `bool` | 总闸（缺省 false） |
 | `intent.memory_hint.min_sessions` | `int` | 经验成立下限（0=缺省 2） |
-| `intent.min_confidence` | `float64` | MinConfidence LLM 分类置信度门槛（0-1 开区间；0=缺省 0.6）。校准方法： golden 路由集（internal/engine/scheduler/testdata/golden_routing.yaml）+ go run ./cmd/bq-routecheck，在真实 LLM 档上扫阈值取召回/误派平衡点。 |
+| `intent.min_confidence` | `float64` | MinConfidence LLM 分类置信度门槛（0-1 开区间；0=缺省 0.6）。校准方法： golden 路由集（internal/engine/scheduler/testdata/golden_routing.yaml）+ go run ./cmd/tool routecheck，在真实 LLM 档上扫阈值取召回/误派平衡点。 |
 | `intent.semantic.embedding.api_key_env` | `string` |  |
 | `intent.semantic.embedding.base_url` | `string` |  |
 | `intent.semantic.embedding.dim` | `int` |  |
 | `intent.semantic.embedding.model` | `string` |  |
 | `intent.semantic.enabled` | `*bool` | 总闸（缺省 true；embedding 未配=事实关闭） |
 | `intent.semantic.min_score` | `float64` | cosine 近邻下限（0-1；0=缺省 0.5） |
-| `intent.semantic.query_instruction` | `string` | QueryInstruction 查询侧 instruction 前缀（批次二百二十九）：指令感知模型 （Qwen3-Embedding 类）官方用法=query 侧带任务指令、条目侧不带——只拼在 用户输入向量化之前，条目向量化与词面/LLM 面零触碰。空=不加（bge 类非 指令模型须保持空，前缀会稀释原始语义）。校准：bq-routecheck -semantic -semantic-instruction。 |
+| `intent.semantic.query_instruction` | `string` | QueryInstruction 查询侧 instruction 前缀（批次二百二十九）：指令感知模型 （Qwen3-Embedding 类）官方用法=query 侧带任务指令、条目侧不带——只拼在 用户输入向量化之前，条目向量化与词面/LLM 面零触碰。空=不加（bge 类非 指令模型须保持空，前缀会稀释原始语义）。校准：cmd/tool routecheck -semantic -semantic-instruction。 |
 
 ## knowledge
 
@@ -383,6 +383,7 @@
 
 | 键 | 类型 | 说明 |
 |---|---|---|
+| `security.allow_example_secrets` | `bool` | AllowExampleSecrets 允许沿用仓库内的示例密钥（2026-10-23 安全评测）。 |
 | `security.anon_ip_rate_per_min` | `*int` | AnonIPRatePerMin 匿名端点预鉴权 per-IP 限流（批次一百六十四；指针三态： nil=缺省 600 次/分，显式 0=关）。覆盖 auth（login/register/oidc）/hooks/ alerts webhook/shares resolve 四族——鉴权前就有 bcrypt/DB/验签成本的面。 未声明 trusted_proxies 的反代部署全站共享反代桶；正常机器流量远低于阈值。 |
 | `security.metrics_token` | `string` | MetricsToken /metrics 抓取令牌（批次一百六十二攻击面收敛；缺省空=匿名可抓 现行不变）。设置后 Prometheus 侧配 bearer_token，匿名抓取一律 401——指标面 含模型名/调用量/成本/熔断态等运营情报，公网可达部署建议启用。 env BQ_METRICS_TOKEN。 |
 | `security.pii_value_mask` | `*bool` | PIIValueMask 个人信息价值面脱敏（批次二百七十八，对标 octop-harness PIIMiddleware）：logredact 凭据类值模式之外，补大陆手机号/18 位居民 身份证的价值检测（四重校验防误伤），覆盖审计链、事件面（bq_event/SSE） 与工单/告警外发文案。三态：nil=缺省开；显式 false=关（启动 WARN 显性化 ——关闭仅豁免 PII 价值面，logredact 凭据模式与审计键名脱敏不受影响）。 env BQ_PII_VALUE_MASK。 |

@@ -48,10 +48,10 @@ docker rm -f tei-embedding && docker run -d --name tei-embedding --restart unles
 ## 校准与开闸（每次换 embedding 服务/模型后必做）
 
 ```bash
-go build -o bq-routecheck-linux ./cmd/bq-routecheck && scp bq-routecheck-linux 215:/opt/bianque/
+go build -o bq-tool-linux ./cmd/tool && scp bq-tool-linux 215:/opt/bianque/
 scp internal/engine/scheduler/testdata/golden_routing.yaml 215:/opt/bianque/internal/engine/scheduler/testdata/
 ssh 215 'cd /opt/bianque && export BQ_CREDENTIAL_KEY=$(grep ^BQ_CREDENTIAL_KEY= .env | cut -d= -f2-) && \
-  ./bq-routecheck -semantic -env prod'
+  ./bq-tool-linux routecheck -semantic -env prod'
 ```
 
 - 报告=逐用例 top-1 相似度 + 阈值扫描（路由类正确/负类误接管）+ **自混淆审计**

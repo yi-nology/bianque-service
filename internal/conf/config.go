@@ -245,7 +245,7 @@ type Config struct {
 	Intent struct {
 		// MinConfidence LLM 分类置信度门槛（0-1 开区间；0=缺省 0.6）。校准方法：
 		// golden 路由集（internal/engine/scheduler/testdata/golden_routing.yaml）+
-		// go run ./cmd/bq-routecheck，在真实 LLM 档上扫阈值取召回/误派平衡点。
+		// go run ./cmd/tool routecheck，在真实 LLM 档上扫阈值取召回/误派平衡点。
 		MinConfidence float64 `yaml:"min_confidence"`
 		// Semantic embedding 语义路由层：条目路由描述向量化后与输入近邻匹配，过线即
 		// 路由（layer=semantic）——同义改写不再依赖手补词表，且命中时省一次 LLM 分类
@@ -257,7 +257,7 @@ type Config struct {
 			// QueryInstruction 查询侧 instruction 前缀（批次二百二十九）：指令感知模型
 			// （Qwen3-Embedding 类）官方用法=query 侧带任务指令、条目侧不带——只拼在
 			// 用户输入向量化之前，条目向量化与词面/LLM 面零触碰。空=不加（bge 类非
-			// 指令模型须保持空，前缀会稀释原始语义）。校准：bq-routecheck -semantic
+			// 指令模型须保持空，前缀会稀释原始语义）。校准：cmd/tool routecheck -semantic
 			// -semantic-instruction。
 			QueryInstruction string `yaml:"query_instruction"`
 			// Embedding 语义层独立 embedding 端点（批次二百二十九）：与 rag.embedding
@@ -739,11 +739,11 @@ type Config struct {
 		PIIValueMask *bool `yaml:"pii_value_mask"`
 		// AllowExampleSecrets 允许沿用仓库内的示例密钥（2026-10-23 安全评测）。
 		//
-		// 缺省**拒启**（auth 启用时）：示例密钥公开 = 任何拿到仓库的人可自签 admin
+		// 缺省**拒启**（cluster 模式）：示例密钥公开 = 任何拿到仓库的人可自签 admin
 		// token / 伪造告警，而角色对账对「查无此人」是 fail-open（角色照 JWT claim 走）
 		// ⇒ 一旦密钥公开即完全接管。
 		//
-		// 只有本地联调/e2e 形态才需要它（auth 关着时本就只告警，不阻断）。
+		// 只有本地联调/e2e 形态才需要它（standalone 模式本就只告警，不阻断）。
 		// 显式开这个开关 = 明知故犯。
 		// env BQ_ALLOW_EXAMPLE_SECRETS。
 		AllowExampleSecrets bool `yaml:"allow_example_secrets"`

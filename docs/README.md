@@ -58,6 +58,7 @@
 | [HARNESS_MEMORY_COMPOSITION_20261020.md](HARNESS_MEMORY_COMPOSITION_20261020.md) | **两个内核的配合面**（agent-harness × agent-memory）：平级关系、已接/未接的包、单入口门禁、接入清单 |
 | [PACK_GUIDE.md](PACK_GUIDE.md) | **写领域包**（专家包 / 技能包）的契约 |
 | [ROUTING_DESIGN.md](ROUTING_DESIGN.md) | 路由表设计规范：关键词、优先级、置信度、仲裁 |
+| [SYSTEM_ONE_TWO_DESIGN.md](SYSTEM_ONE_TWO_DESIGN.md) | **双系统分工契约**：S1（判定，Jev/Laya 等非自回归决策模型）↔ S2（生成，LLM 链）的边界、置信口径、升级/回落规则、逐面归属、标定门禁与分期路线 |
 | [TOOL_PERMISSION_AUDIT_20261010.md](TOOL_PERMISSION_AUDIT_20261010.md) | 工具权限标注与 Linux 能力专家审计 |
 | [MCP_UPLIFT_DESIGN.md](MCP_UPLIFT_DESIGN.md) | MCP 面改进设计（A/B/C 已全量实施） |
 | [PTC_RUNTIME_DESIGN_20261011.md](PTC_RUNTIME_DESIGN_20261011.md) | 程序化工具编排（PTC）设计 |

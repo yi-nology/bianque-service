@@ -133,7 +133,7 @@ func buildIntentRouter(models *llm.ModelRouter, tbl *agents.RoutingTable,
 			// 未显式配置阈值=未走校准（SetSemanticFace 以缺省 0.5 兜底）。端点向量质量
 			// 未知时语义层会乱接管（2026-10-04 假 embedding 实弹：调试假服务致 e2e 23 红）。
 			log.Warnf("意图语义层已装配但 intent.semantic.min_score 未配置（缺省 %.2f 兜底）——"+
-				"请 go run ./cmd/bq-routecheck -semantic 校准后显式配置，或 intent.semantic.enabled=false 关闸",
+				"请 go run ./cmd/tool routecheck -semantic 校准后显式配置，或 intent.semantic.enabled=false 关闸",
 				scheduler.DefaultSemanticMinScore)
 			metrics.SetIntentSemanticState("uncalibrated")
 		} else {
@@ -1648,8 +1648,9 @@ func warnLLMPricing(ctx context.Context, settingsSvc *service.SettingsSvc, log l
 // 的能力公开。而角色对账对「查无此人」是 fail-open（角色照 JWT claim 走）⇒ 密钥一旦
 // 公开，伪造者自签 {"sub":"nobody","role":"admin"} 即完全接管，**没有第二道闸**。
 //
-// 处置：**auth 启用时拒启**；auth 关着（本地单机形态 API 全放行）时签名密钥不参与
-// 任何校验 ⇒ 仅告警。e2e 验收实例（config-auth.yaml）显式豁免。
+// 处置：**cluster 模式（部署形态）拒启**；standalone（本地单机/零依赖）保留告警
+// ——e2e 验收套件与本地联调合法地用示例值（scripts/e2e-acceptance.sh 的 config-auth
+// 实例即用 e2e-only- 前缀密钥）。明知故犯可显式开 security.allow_example_secrets。
 func checkInsecureSecrets(cfg *conf.Config, log logx.Logger) error {
 	leaks := cfg.ExampleSecretLeaks()
 	if len(leaks) == 0 {

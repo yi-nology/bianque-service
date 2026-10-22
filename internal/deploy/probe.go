@@ -293,7 +293,9 @@ func (v healthVerdict) summary() string {
 		}
 		detail := c.Error
 		if detail == "" {
-			detail = c.Status
+			// hertz v0.8.0 起 CheckResult.Status 由 string 改为 health.Status（BREAKING：
+			// 赋给 string 变量需显式转换）——探针文案面要的是文本，故显式转回 string。
+			detail = string(c.Status)
 		}
 		parts = append(parts, c.Name+": "+detail)
 	}

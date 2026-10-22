@@ -473,20 +473,34 @@ func (r *Runner) buildAgentRunConfig(def *agents.AgentDef, system string,
 			if !ok || att.SessionID == "" {
 				return // 无归因（旁路调用）：静默跳过
 			}
-			r.usageSink(llm.UsageRecord{
-				SessionID: att.SessionID, CaseID: att.CaseID, StepID: att.StepID,
-				Agent: att.Agent, Model: att.Model,
-				PromptTokens:     u.PromptTokens,
-				CachedTokens:     u.CachedTokens,
-				CompletionTokens: u.CompletionTokens,
-				ReasoningTokens:  u.ReasoningTokens,
-				TotalTokens:      u.TotalTokens,
-				FinishReason:     u.FinishReason,
-				Iteration:        atomic.AddInt64(&calls, 1),
-			})
+			r.usageSink(usageRecordFromAgent(att, u, atomic.AddInt64(&calls, 1)))
 		}
 	}
 	return cfg
+}
+
+// usageRecordFromAgent：上游 agentrun.Usage → 本仓 llm.UsageRecord 的归因映射。
+//
+// 抽成纯函数（而非内联闭包）是为了**可单测**：透传字段（尤其 DurationMS）一旦被
+// 漏掉，线上是「有数但全 0」这种静默劣化，没有单测就会一直挂着
+// （DurationMS 的来龙去脉见台账 §8.51~§8.53）。
+func usageRecordFromAgent(att llm.Attribution, u agentrun.Usage, iteration int64) llm.UsageRecord {
+	return llm.UsageRecord{
+		SessionID: att.SessionID, CaseID: att.CaseID, StepID: att.StepID,
+		Agent: att.Agent, Model: att.Model,
+		PromptTokens:     u.PromptTokens,
+		CachedTokens:     u.CachedTokens,
+		CompletionTokens: u.CompletionTokens,
+		ReasoningTokens:  u.ReasoningTokens,
+		TotalTokens:      u.TotalTokens,
+		FinishReason:     u.FinishReason,
+		// DurationMS：上游 oagentkit/agent v0.10.5 起 agentrun.Usage 补了这个字段
+		// （此前载荷里没有 duration，消费方无从填起 ⇒ 流式调用耗时在消费侧恒为 0，
+		// 实录见台账 §8.51~§8.53）。上游补字段只是**一半**——宿主不把它填进
+		// UsageRecord，修复照样到不了生产 ⇒ 此处显式透传。
+		DurationMS: u.DurationMS,
+		Iteration:  iteration,
+	}
 }
 
 // stepToolsetMutating 本步骤工具集经注解校正后是否仍含变更类工具（目录 hints.ReadOnly

@@ -7372,3 +7372,71 @@ markdown 报告卡被反复解析重排（长报告是最大头）。
   只钉前一条，会把**陈旧 UI** 伪装成优化。
 - **浏览器原生能力优先于换库**：`content-visibility` 零依赖、零结构改动 ⇒
   「不换滚动容器」本身就是一个性能与正确性的双重收益。
+
+### 8.60 本轮（2026-10-22 19:45–20:20）：**oekit / oagentkit 依赖地板追最新 —— 并销掉 §8.53.6 的挂账**（批次四百零六）
+
+用户令：「oekit oagentkit 升级最新版本」。本轮 10 个家族模块升到各自最新发布版
+（多数是 10-21/10-22 刚发的）。
+
+#### 8.60.1 升级清单（真实发布版本，**零 replace**）
+
+| 模块 | 从 | 到 | 上游变更性质 |
+|---|---|---|---|
+| oekit/pkg | v0.20.0 | **v0.22.0** | 新增原语（SanitizeFileName / MatchGlob / IsSafeFileName / SplitCSVNonEmpty）——零破坏 |
+| oekit/hertz | v0.7.1 | **v0.8.1** | v0.8.0 **BREAKING**（见下）+ 新增 /health 导出面 |
+| oekit/middleware | v0.12.1 | **v0.13.1** | 新增 accesslog 静默/改道（opt-in，行为逐字不变）——零破坏 |
+| oekit/concurrency | v0.19.0 | **v0.20.1** | 新增 `Gate.TryAcquire`（即拒语义）+ KeyedGate 释放幂等改 atomic CAS（**修并发 bug**） |
+| oekit/kitx | v0.2.1 | **v0.3.0** | 新增 ULID 原语——零破坏 |
+| oekit/core | v0.11.0 | **v0.12.0** | 新增 env 命名策略（前缀 + 逐字段覆盖）——零破坏 |
+| oekit/logx/hlog | v0.1.1 | **v0.1.4** | 地板对齐 |
+| oagentkit/agent | v0.10.4 | **v0.10.5** | **Usage 补 DurationMS**（§8.51~§8.53 的上游根因，本轮上游修了） |
+| oagentkit/guardx | v0.13.1 | **v0.14.0** | permgate 只读档「问」改「禁」（语义修正）——**本仓不用 permgate**（只用 logredact）⇒ 不受影响 |
+| oagentkit/obs | v0.9.5 | **v0.9.6** | 补丁 |
+
+`go.mod` **零 replace 段**（沿用「一律真实发布版本」纪律）⇒ 升级后 `go build` 验的就是
+真实发布件，不是本地替身。
+
+#### 8.60.2 破坏性变更：CHANGELOG 提前指出了唯一的编译断点
+
+`oekit/hertz` v0.8.0：`CheckResult.Status` 由 `string` 改为 `health.Status`
+（**BREAKING**：赋给 string 变量的调用点需显式转换）。本仓命中一处：
+`internal/deploy/probe.go:296` 的 `detail = c.Status` ⇒ 改 `string(c.Status)`。
+
+⇒ **一次命中**：CHANGELOG 先报了断点位置，再改代码；盲升会先撞编译再回头翻 CHANGELOG。
+
+#### 8.60.3 ⭐ 销账：§8.53.6 的挂账落地，缺陷链闭合
+
+§8.53 定的根因是「上游 `agentrun.Usage` 载荷缺 duration 字段」，并给宿主侧留了挂账：
+「`cfg.OnUsage` 映射闭包要把 `u.DurationMS` 填进 `llm.UsageRecord.DurationMS`」。
+本轮上游 **v0.10.5 真的补上了** `Usage.DurationMS` ⇒ 本轮把映射闭包**抽成纯函数**
+`usageRecordFromAgent(att, u, iteration)` 并补 `DurationMS: u.DurationMS`。
+
+⇒ 缺陷链**整条闭合**：
+
+```
+agentrun.Usage.DurationMS（上游 v0.10.5 新增）
+  → llm.UsageRecord.DurationMS（宿主映射，本轮补）
+  → llm_usage 事件 payload["duration_ms"]（PublishUsage 早已带字段）
+  → GenAI 时延指标（ObserveGenAIUsage）
+  → 总览「模型维均耗时」（分母已按 duration_ms>0 的有效样本数计）
+```
+
+**判据**（新增 `runner_usage_map_test.go` 2 条）：逐字段透传（含 DurationMS）；**未采到耗时
+必须透传 0 而不是编造非 0 值**（「没采到」与「真的是 0」在面板上长得一样，正是这条缺陷
+难查的原因）。
+
+#### 8.60.4 验证
+
+整树 `go test ./...` **0 FAIL** ✅ + `go build ./...` ✅ + `go vet` ✅ + gofmt 空 ✅ +
+architecture-check ✅ + ledger-sections-check ✅ + api-body-types-check ✅ + config-check ✅。
+
+#### 8.60.5 本轮推论
+
+- **上游补字段只是修复的一半**：宿主不把它填进自己的记录，修复照样到不了生产 ⇒
+  「等上游修」的挂账必须**同时**留一条宿主侧判据，否则上游发版后仍是 0。
+- **依赖升级先读 CHANGELOG 再 `go get`**：本轮 CHANGELOG 提前指出了唯一的编译断点，
+  一次命中；反过来（先升后翻）会先撞一堆编译错、再回头找是哪条 breaking。
+- **零 replace 纪律让升级可验证**：`go build` 验的是真实发布件；一旦引入本地替身，
+  「升级后能不能编过」就变成对替身的断言，对生产无效。
+- **读 CHANGELOG 还要读「我们用不用得到」**：guardx v0.14.0 的 permgate 语义修正是
+  真实变更，但本仓只用 logredact ⇒ 不受影响 ⇒ **不读就白紧张，读了才知道影响面为零**。

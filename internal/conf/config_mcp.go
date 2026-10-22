@@ -11,6 +11,12 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
+// 决策端点的子进程环境变量名（与 tools/servers/decisionx 的读取侧同名）。
+const (
+	decisionEnvBaseURL = "BQ_DECISION_BASE_URL"
+	decisionEnvModel   = "BQ_DECISION_MODEL"
+)
+
 // MCPServer 对应 agentkit mcp.ServerConfig 的装配输入。
 type MCPServer struct {
 	Enabled *bool    `yaml:"enabled"` // 缺省 true；本机未部署该 server 时置 false
@@ -169,6 +175,20 @@ func expandMCPRefs(c *Config) {
 			for _, e := range sc.Env {
 				k, v, hasEq := strings.Cut(e, "=")
 				if !hasEq {
+					// 决策端点自动注入：声明了 BQ_DECISION_BASE_URL 白名单（纯名）
+					// 的 server（如 decisionx 工具面）在**进程 env 没有该变量**时，
+					// 改用平台配置的 decision.base_url 注入 —— 同一个端点不必在
+					// conf 段与子进程 env 各配一次（两处配不一致 ⇒ 工具面问的端点
+					// 与路由用的端点不是同一个，属最难查的一类漂移）。
+					// 进程 env 里已显式设过 ⇒ 以运维显式值为准，不覆盖。
+					if e == decisionEnvBaseURL && os.Getenv(decisionEnvBaseURL) == "" && c.Decision.DecisionConfigured() {
+						env = append(env, decisionEnvBaseURL+"="+c.Decision.BaseURL)
+						continue
+					}
+					if e == decisionEnvModel && os.Getenv(decisionEnvModel) == "" && c.Decision.Model != "" {
+						env = append(env, decisionEnvModel+"="+c.Decision.Model)
+						continue
+					}
 					env = append(env, e)
 					continue
 				}

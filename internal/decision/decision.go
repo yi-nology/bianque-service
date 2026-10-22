@@ -38,6 +38,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"os"
 	"sort"
 	"strconv"
 	"strings"
@@ -398,6 +399,10 @@ func (c *Client) Decide(ctx context.Context, req Request) (*Result, error) {
 			return nil, fmt.Errorf("decision: 题目 %q 题型非法: %q", name, q.Type)
 		}
 	}
+	if mockEnabled() {
+		// mock 模式：不发网络请求，本地合成答案（验接线用）。
+		return &Result{Model: "mock", Answers: mockAnswers(req), Usage: Usage{InputTokens: 32}}, nil
+	}
 	body := req
 	if body.Model == "" {
 		body.Model = c.model
@@ -449,4 +454,72 @@ func (c *Client) Warmup(ctx context.Context) error {
 		},
 	})
 	return err
+}
+
+// MockEnv 开关：置 "1" 时客户端**不发网络请求**，本地合成固定答案。
+//
+// 用途与边界（与 llm 的 BQ_LLM_MOCK 同款纪律）：mock 验的是**接线**（决策面
+// 装上了吗？快路径真会接管吗？出参形态对吗？），**不是模型质量**——决策质量由
+// 真机用例（build tag decision_live）背书。别拿 mock 的准确率说事。
+const MockEnv = "BQ_DECISION_MOCK"
+
+// mockEnabled mock 模式是否开启。
+func mockEnabled() bool {
+	v := strings.TrimSpace(os.Getenv(MockEnv))
+	return v == "1" || strings.EqualFold(v, "true")
+}
+
+// mockAnswers 本地合成答案：choice 取候选集首个（题名为 route 时优先取
+// "fault-diagnosis"——种子路由表里的确定性条目，让 e2e 断言稳定）；
+// score 给中间档；noul 给 0.95。
+func mockAnswers(req Request) map[string]Answer {
+	out := make(map[string]Answer, len(req.Questions))
+	for name, q := range req.Questions {
+		switch q.Type {
+		case TypeChoice:
+			pick := firstCandidate(q.Criteria)
+			if name == "route" {
+				if _, ok := q.Criteria.(map[string]string)["fault-diagnosis"]; ok {
+					pick = "fault-diagnosis"
+				}
+			}
+			probs := map[string]float64{}
+			if pick != "" {
+				probs[pick] = 1.0
+			}
+			conf := 1.0
+			out[name] = Answer{Type: TypeChoice, Choice: pick, Confidence: &conf, Probabilities: probs}
+		case TypeScore:
+			levels, _ := q.Criteria.([]string)
+			mid := float64(len(levels) / 2)
+			probs := map[string]float64{}
+			for i := range levels {
+				probs[strconv.Itoa(i)] = 0.0
+			}
+			conf := 0.6
+			out[name] = Answer{Type: TypeScore, Score: &mid, Confidence: &conf, Probabilities: probs}
+		case TypeNoul:
+			p := 0.95
+			out[name] = Answer{Type: TypeNoul, Noul: &p, Confidence: &p}
+		}
+	}
+	return out
+}
+
+// firstCandidate 取候选集首个标签（choice 的 criteria 是 map[string]string；
+// 判据可省，故按 map 键序取首个稳定项）。
+func firstCandidate(criteria any) string {
+	m, ok := criteria.(map[string]string)
+	if !ok {
+		return ""
+	}
+	keys := make([]string, 0, len(m))
+	for k := range m {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	if len(keys) == 0 {
+		return ""
+	}
+	return keys[0]
 }

@@ -56,6 +56,19 @@ const (
 // 覆盖端点冷启动；配了 conf decision.timeout 则以配置为准。
 const DefaultDecisionTimeout = 30 * time.Second
 
+// DefaultDecisionMinConfidence 决策面**缺省采纳门槛**（conf decision.min_confidence
+// 未配置时用这个；0=未配置，不是「门槛为零」）。
+//
+// 为什么需要缺省：conf 的 min_confidence 是 0 值字段（未配置即 0），而装配侧若把 0
+// 当非法值拒掉，就会出现**「配了 base_url + mode 却完全不生效」**——只留一行 WARN，
+// 而用户看到的是「决策模型配好了，路由一点没变」（静默假生效的典型形态）。
+//
+// 为什么是 0.5：门槛比的是 Jev 口径的分布集中度，**候选越多、同一 p_top 折出的
+// 置信度越低**——意图路由面候选≈数十个专家，0.5 门槛约等于「p_top > 53%」
+// （公式 (N·p_top−1)/(N−1)=0.5、N=20 反解）。比 LLM 面的缺省 0.6 略宽，因为
+// 决策模型的候选集天然更大、折算后置信度天然更低。
+const DefaultDecisionMinConfidence = 0.5
+
 // decisionFaceSpec 决策快路径装配参数（由装配层从 conf 映射）。
 type DecisionFaceSpec struct {
 	// Client 决策模型客户端（nil=不装配决策面）。
@@ -95,8 +108,12 @@ func (r *IntentRouter) SetDecisionFace(spec DecisionFaceSpec) error {
 		return errors.New("decision 模式已开但未装配客户端（base_url 未配？）")
 	}
 	minConf := spec.MinConfidence
-	if minConf <= 0 || minConf > 1 {
-		return fmt.Errorf("decision.min_confidence 非法: %v（0-1 闭区间）", spec.MinConfidence)
+	if minConf < 0 || minConf > 1 {
+		return fmt.Errorf("decision.min_confidence 非法: %v（0-1 闭区间；0=未配置，用缺省 %.2f）",
+			spec.MinConfidence, DefaultDecisionMinConfidence)
+	}
+	if minConf == 0 {
+		minConf = DefaultDecisionMinConfidence // 未配置 ⇒ 缺省门槛（不是「门槛为零」）
 	}
 	timeout := spec.Timeout
 	if timeout <= 0 {

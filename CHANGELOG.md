@@ -47,6 +47,41 @@
 - 设计记录：`docs/superpowers/specs/2026-10-22-workflow-orchestration-v3-design.md`；
   台账 `docs/PRODUCT_EVOLUTION_20261020.md` §8.62。
 
+## [Phase④] - 2026-10-23 · 批次四百一十一 · 决策面「配了却不生效」两处漏洞修补
+
+### Fixed
+- **决策面门槛未配置 ⇒ 整条面静默失效**：`decision.min_confidence` 是 0 值字段
+  （未配置即 0），而装配侧把 0 判成非法值直接拒装配 ⇒ 用户只配了
+  `decision.base_url` + `decision.mode` 就**完全看不到效果**（只有一行 WARN，
+  现象是「配了决策模型但路由一点没变」——本仓反复治理的**静默假生效**形态）。
+  修法：0 = **未配置**（装配时用缺省 `DefaultDecisionMinConfidence = 0.5`），
+  负值/大于 1 仍是拼错 → 拒装配（两者语义不同，不能一并当非法）。
+  - 缺省取 0.5 的理由：门槛比的是 Jev 口径的**分布集中度**，候选越多、同一
+    p_top 折出的置信度越低——意图路由面候选≈数十个专家，0.5 门槛约等于
+    「p_top > 53%」；比 LLM 面的缺省 0.6 略宽（决策模型候选集天然更大）。
+- **同一个决策端点要配两处**：平台侧的意图快路径读 `decision.base_url`（conf 段），
+  而 `decisionx` 工具面读子进程 env（`BQ_DECISION_BASE_URL`）——两处配不一致就是
+  「工具面问的端点与路由用的端点不是同一个」，属最难查的一类漂移。修法：
+  **声明了 `BQ_DECISION_BASE_URL` 白名单（纯名）的 server 自动注入平台配置的端点**
+  （进程 env 里已显式设过 ⇒ 以运维显式值为准，不覆盖；平台未配端点 ⇒ 不注入，
+  工具面如实报未配置而不是拿到空串）。
+
+### Added
+- 配套测试：conf 3 条（自动注入 / 显式值优先 / 未配端点不注入）+ intent 2 条
+  （未配门槛 ⇒ 缺省 0.5 生效；越界门槛仍拒装配）。
+- **决策面 mock 模式**（`BQ_DECISION_MOCK=1`，与 `BQ_LLM_MOCK` 同款纪律）：客户端
+  **不发网络请求**、本地合成固定答案（route 取确定性条目、noul 0.95、score 中间档）。
+  用途是**验接线**（e2e / 本地演示在无端点时也能验证决策面装上了、快路径真会接管、
+  出参形态对），**不是模型质量**——决策质量由真机用例（build tag `decision_live`）背书。
+
+### 平台内实弹（自建实例，mock 决策端点）
+真二进制 + `decision.mode=active` 起实例后：日志「决策面已装配 / 决策端点预热完成」，
+一条真实会话的 `intent_routed` 事件 **`source=decision`**、决策树留痕
+`决策面 → fault-diagnosis conf=1.00`，**槽位来源三层各司其职**
+（`plan=decision`、`standard_symptom=rule`（词面治本）、`target_kind/task_nature=llm`
+（LLM 面补齐））；指标面 `bianque_intents_total{source="decision"}`、
+`bianque_decision_state{active}`、`bianque_decision_total{hit,warmup}` 均落地。
+
 ## [Phase④] - 2026-10-22 · 批次四百零九 · 决策模型（Jev / Laya 等非自回归决策模型）接入面
 
 ### Added

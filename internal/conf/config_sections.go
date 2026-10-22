@@ -98,6 +98,7 @@ type DecisionConfig struct {
 	// Timeout 单次请求超时（0=默认 10s）。
 	Timeout Duration `yaml:"timeout"`
 	// MinConfidence 采纳门槛（0-1 闭区间）。低于门槛不采纳该次决策结果。
+	// **0=未配置**（装配时用缺省 0.5，勿当「门槛为零」）。
 	//
 	// 口径说明（**不是 p_top**）：门槛比的是 Jev 口径的「分布集中度」——选择题按
 	// (N·p_top−1)/(N−1) 折算，**候选数 N 越多，同一 p_top 折出的置信度越低**

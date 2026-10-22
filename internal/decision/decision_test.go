@@ -329,3 +329,49 @@ func TestEffectiveConfidenceLocalFormula(t *testing.T) {
 
 // ptrF 浮点指针助手。
 func ptrF(v float64) *float64 { return &v }
+
+// TestMockMode mock 模式（BQ_DECISION_MOCK=1）：不发网络请求、本地合成答案。
+// 验的是**接线**（决策面装上了吗、出参形态对吗），**不是模型质量**。
+func TestMockMode(t *testing.T) {
+	t.Setenv(MockEnv, "1")
+	// 端点故意指向不可达地址：mock 模式下不该发出任何请求。
+	c, err := New(Config{BaseURL: "http://127.0.0.1:1", Timeout: time.Second})
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := c.Decide(context.Background(), Request{
+		State: "anything",
+		Questions: map[string]Question{
+			"route": {Type: TypeChoice, Criteria: map[string]string{"fault-diagnosis": "", "other": ""}},
+			"plan":  {Type: TypeNoul},
+			"risk":  {Type: TypeScore, Criteria: []string{"low", "mid", "high"}},
+		},
+	})
+	if err != nil {
+		t.Fatalf("mock 模式不应发网络请求: %v", err)
+	}
+	if res.Model != "mock" {
+		t.Errorf("model = %q, want mock", res.Model)
+	}
+	if a, _ := res.Answer("route"); a.Choice != "fault-diagnosis" {
+		t.Errorf("route 答案 = %q, want fault-diagnosis（mock 固定取确定性条目）", a.Choice)
+	}
+	if a, _ := res.Answer("plan"); a.Noul == nil || *a.Noul != 0.95 {
+		t.Errorf("plan 答案 = %#v", a)
+	}
+	if a, _ := res.Answer("risk"); a.Score == nil {
+		t.Errorf("risk 答案 = %#v", a)
+	}
+}
+
+// TestMockModeOff mock 关闭时仍走真实端点（不可达 ⇒ 返错）。
+func TestMockModeOff(t *testing.T) {
+	t.Setenv(MockEnv, "0")
+	c, _ := New(Config{BaseURL: "http://127.0.0.1:1", Timeout: 500 * time.Millisecond})
+	if _, err := c.Decide(context.Background(), Request{
+		State:     "x",
+		Questions: map[string]Question{"a": {Type: TypeNoul}},
+	}); err == nil {
+		t.Fatal("mock 关闭时不可达端点应返错")
+	}
+}

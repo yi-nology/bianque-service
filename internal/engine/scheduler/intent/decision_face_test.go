@@ -189,3 +189,49 @@ func TestDecisionFaceBadMode(t *testing.T) {
 		t.Error("越界门槛应拒绝装配")
 	}
 }
+
+// TestDecisionFaceDefaultThreshold min_confidence **未配置**（0）⇒ 用缺省门槛，
+// 不能当成非法值拒掉。
+//
+// 为什么钉这条：conf 的 min_confidence 是 0 值字段（未配置即 0）。装配侧若把 0
+// 判非法 → 装配失败 → **「配了 base_url + mode 却完全不生效」**，只留一行 WARN。
+// 这正是本仓反复治理的「静默假生效」形态。
+//
+// 判据用概率分布构造出**恰好 0.505** 的本地口径置信度（3 选 1，p_top=0.67 ⇒
+// (3×0.67−1)/2=0.505）：> 缺省 0.5（采纳）、< 0.6（若缺省被写成 0.6 则不采纳）——
+// 两条口径都能被这条用例区分。
+func TestDecisionFaceDefaultThreshold(t *testing.T) {
+	srv := fakeDecisionServer(t, http.StatusOK,
+		`{"route":{"type":"choice","choice":"fault-diagnosis","probabilities":{"fault-diagnosis":0.67,"other":0.2,"third":0.13}}}`)
+	r, _ := decisionRouter(t, "active", 0, srv) // 0 = 未配置
+	dec := r.Classify(context.Background(), "服务有点不对劲")
+	if dec.Source != "decision" {
+		t.Fatalf("未配门槛时应走缺省 0.5（本地口径 0.505 达线）并接管: %+v", dec)
+	}
+}
+
+// TestDecisionFaceRejectsOutOfRange 越界门槛仍须拒（负值/大于 1 是拼错，不是「未配置」）。
+func TestDecisionFaceRejectsOutOfRange(t *testing.T) {
+	out, err := agents.LoadExperts(agents.SeedFS(), 5)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, err := intent.NewIntentRouter(nil, out.Reg.Routing())
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := fakeDecisionServer(t, http.StatusOK, `{}`)
+	client, err := decision.New(decision.Config{BaseURL: srv.URL})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := r.SetDecisionFace(intent.DecisionFaceSpec{Client: client, Mode: "active", MinConfidence: -0.1}); err == nil {
+		t.Error("负门槛应拒绝装配")
+	}
+	if err := r.SetDecisionFace(intent.DecisionFaceSpec{Client: client, Mode: "active", MinConfidence: 1.5}); err == nil {
+		t.Error("大于 1 的门槛应拒绝装配")
+	}
+	if err := r.SetDecisionFace(intent.DecisionFaceSpec{Client: client, Mode: "active", MinConfidence: 0}); err != nil {
+		t.Errorf("0（未配置）应被接受并用缺省: %v", err)
+	}
+}

@@ -125,4 +125,6 @@ var (
 	DefaultSemanticMinScore = intent.DefaultSemanticMinScore
 	// DefaultDecisionTimeout 决策快路径缺省超时（覆盖端点冷加载；仍小于 LLM 面 60s）。
 	DefaultDecisionTimeout = intent.DefaultDecisionTimeout
+	// DefaultDecisionMinConfidence 决策快路径缺省采纳门槛（conf 未配 min_confidence 时用）。
+	DefaultDecisionMinConfidence = intent.DefaultDecisionMinConfidence
 )

@@ -1,23 +1,38 @@
 // 链画布节点属性面板分面：按节点类型的纯 props→JSX 展示件（agent/tool/condition/
 // approval/notify/execute）+ 面板注册表 TYPE_PANELS + 节点图标表 TYPE_ICONS。
 // 编辑器状态（useState 群）与保存/校验编排仍在 ChainDagEditor 主文件。
-import { App as AntApp, Button, Input, Select, Space, Switch, Typography } from 'antd';
+//
+// 两套面板共存：StepPropPanel = v2 树模型（存量路径，一字不改）；
+// GraphNodePropPanel = v3 图模型（新增：稳定 id / 错误策略 / 重试超时 / case 分支 /
+// 变量选择器——变量只能引上游节点的产出，见 spec §5.3）。
+import { App as AntApp, Button, Input, InputNumber, Popconfirm, Select, Space, Switch, Typography } from 'antd';
 import {
   AimOutlined,
   ApartmentOutlined,
   BellOutlined,
+  DeleteOutlined,
   ForkOutlined,
   PlusOutlined,
   QuestionCircleOutlined,
   ThunderboltOutlined,
   UserSwitchOutlined,
 } from '@ant-design/icons';
-import { useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import * as chainsApi from '../../../api/chains';
 import { errMsg } from '../../../api/client';
 import type { ExpertView, McpServerView } from '../../../types/api';
-import type { ChainNodeType, ChainStepVM } from '../../../utils/chainGraph';
+import {
+  GRAPH_CASE_DEFAULT,
+  GRAPH_NODE_ID_RE,
+  GRAPH_ON_ERRORS,
+  chainTypeMeta,
+  graphEffectiveOnError,
+  graphNodeType,
+  upstreamNodeIds,
+} from '../../../utils/chainGraph';
+import type { ChainNodeType, ChainStepVM, GraphCaseVM, GraphEdgeVM, GraphNodeVM, GraphWhenVM } from '../../../utils/chainGraph';
 import { tryParse } from './helpers';
+import { GRAPH_TYPE_OPTIONS } from './constants';
 
 interface PanelProps {
   step: ChainStepVM;
@@ -320,3 +335,493 @@ export const TYPE_ICONS: Record<ChainNodeType, JSX.Element> = {
   execute: <AimOutlined />,
   parallel: <ApartmentOutlined />,
 };
+
+// ═══════════════ v3 图模型属性面板 ═══════════════
+
+// 变量可选键（spec §5.3 产出键位）：按上游节点类型给可引用的键。
+const GRAPH_VAR_KEYS: Record<string, string[]> = {
+  agent: ['output', 'output.summary', 'output.confidence', 'output.conclusion', 'output.evidence', 'output.has_exec_advice'],
+  tool: ['output', 'output.snippet', 'output.artifact_id'],
+  condition: ['output.case'],
+  approval: ['output'],
+  notify: ['output'],
+  execute: ['output'],
+};
+
+// 系统变量（spec §5.3）+ v2 兼容占位（单段名不带节点作用域）。
+const GRAPH_SYS_VARS = ['sys.input', 'sys.host', 'sys.session_id', 'sys.chain', 'sys.now'];
+const GRAPH_LEGACY_VARS = ['input', 'host', 'summary', 'followups'];
+
+const ON_ERROR_LABELS: Record<string, string> = {
+  terminate: 'terminate（终止整条链）',
+  'continue-on-error': 'continue-on-error（降级继续）',
+  'default-value': 'default-value（用默认值继续）',
+  'fail-branch': 'fail-branch（走 fail 分支）',
+};
+
+const WHEN_OPS = [
+  { value: 'eq', label: 'eq 等于' },
+  { value: 'ne', label: 'ne 不等于' },
+  { value: 'in', label: 'in 属于' },
+  { value: 'contains', label: 'contains 包含' },
+];
+
+// 判定 op 候选：field 含 "." ⇒ 通用词表；不含 ⇒ v2 短名 sugar 的受限词表
+// （与 Go ValidateGraphWhen 同款分界——不让受限词表被悄悄放宽）。
+function whenOpOptions(field: string): { value: string; label: string }[] {
+  if (field.includes('.')) return WHEN_OPS;
+  switch (field) {
+    case 'confidence':
+      return WHEN_OPS.filter((o) => o.value !== 'contains');
+    case 'has_exec_advice':
+      return WHEN_OPS.filter((o) => o.value === 'eq');
+    case 'keyword':
+      return WHEN_OPS.filter((o) => o.value === 'contains');
+    default:
+      return WHEN_OPS;
+  }
+}
+
+// 取输入框 DOM 节点（antd Input/TextArea 的 ref 形状各版本不同，逐个兜底）。
+function domNodeOf(ref: { current: any }): HTMLInputElement | HTMLTextAreaElement | null {
+  const r = ref.current as
+    | (HTMLInputElement & { inputElement?: HTMLInputElement; resizableTextArea?: { textArea?: HTMLTextAreaElement } })
+    | null;
+  if (!r) return null;
+  if (typeof HTMLInputElement !== 'undefined' && r instanceof HTMLInputElement) return r;
+  if (typeof HTMLTextAreaElement !== 'undefined' && r instanceof HTMLTextAreaElement) return r;
+  return r.inputElement ?? r.resizableTextArea?.textArea ?? null;
+}
+
+// 变量选择器：从「上游节点产出 + 系统变量」里选，插入 {{...}} 到目标字段。
+function VarPicker({
+  value,
+  onChange,
+  upstream,
+  inputRef,
+}: {
+  value: string;
+  onChange: (next: string) => void;
+  upstream: GraphNodeVM[];
+  inputRef: { current: any };
+}): JSX.Element {
+  const groups = useMemo(() => {
+    const nodeGroups = upstream.map((n) => ({
+      label: `${n.id}（${chainTypeMeta(graphNodeType(n))?.label ?? graphNodeType(n)}）`,
+      options: (GRAPH_VAR_KEYS[graphNodeType(n)] ?? ['output']).map((k) => ({
+        value: `{{${n.id}.${k}}}`,
+        label: `{{${n.id}.${k}}}`,
+      })),
+    }));
+    return [
+      ...nodeGroups,
+      {
+        label: '系统变量',
+        options: [...GRAPH_SYS_VARS, ...GRAPH_LEGACY_VARS].map((v) => ({ value: `{{${v}}}`, label: `{{${v}}}` })),
+      },
+    ];
+  }, [upstream]);
+
+  const insert = (token: string): void => {
+    const el = domNodeOf(inputRef);
+    const start = el?.selectionStart ?? value.length;
+    const end = el?.selectionEnd ?? start;
+    const next = `${value.slice(0, start)}${token}${value.slice(end)}`;
+    onChange(next);
+    const caret = start + token.length;
+    requestAnimationFrame(() => {
+      const node = domNodeOf(inputRef);
+      node?.setSelectionRange(caret, caret);
+      node?.focus();
+    });
+  };
+
+  return (
+    <Select
+      size="small"
+      style={{ width: '100%' }}
+      value={null}
+      placeholder="插入变量（上游节点产出 / 系统变量）"
+      options={groups}
+      onChange={(v) => insert(String(v))}
+      popupMatchSelectWidth={false}
+    />
+  );
+}
+
+// 图模型节点属性面板的对外 props（编辑器传这些）。
+export interface GraphNodePanelProps {
+  node: GraphNodeVM;
+  nodes: GraphNodeVM[];
+  edges: GraphEdgeVM[];
+  experts: ExpertView[];
+  mcps: McpServerView[];
+  onChange: (patch: Partial<GraphNodeVM>) => void;
+  onRename: (newId: string) => void;
+}
+
+// 内部分面 props：多带一个 upstream（变量选择器的候选来源，面板内部算好传下去）。
+interface GraphPanelProps extends GraphNodePanelProps {
+  upstream: GraphNodeVM[]; // 上游节点（变量只能引上游产出）
+}
+
+function GraphAgentPanel({ node, experts, upstream, onChange }: GraphPanelProps): JSX.Element {
+  const expertOptions = experts
+    .filter((e) => !e.slug.startsWith('workflow/') && e.slug !== 'ops-scheduler')
+    .map((e) => ({ value: e.slug, label: `${e.name}（${e.slug}）` }));
+  const ex = experts.find((e) => e.slug === node.agent);
+  const skillOptions = (ex?.skills ?? []).map((sk) => ({
+    value: sk.name,
+    label: `${sk.name}${sk.version && sk.version !== '0.0.0' ? `@${sk.version}` : ''}`,
+  }));
+  const instrRef = useRef<any>(null);
+  return (
+    <>
+      <Select
+        showSearch
+        optionFilterProp="label"
+        placeholder="选择叶子专家（禁 workflow/ 前缀）"
+        value={node.agent || undefined}
+        options={expertOptions}
+        onChange={(v) => onChange({ agent: v })}
+      />
+      <Select
+        showSearch
+        allowClear
+        optionFilterProp="label"
+        placeholder="钉扎技能（可选）"
+        value={node.skill || undefined}
+        options={skillOptions}
+        onChange={(v) => onChange(v ? { skill: v } : { skill: undefined, skill_version: undefined })}
+      />
+      {node.skill && (
+        <Input
+          placeholder='版本区间（可选，如 ">=1.0.0 <2.0.0"）'
+          value={node.skill_version ?? ''}
+          onChange={(e) => onChange({ skill_version: e.target.value })}
+        />
+      )}
+      <VarPicker value={node.instruction ?? ''} onChange={(v) => onChange({ instruction: v })} upstream={upstream} inputRef={instrRef} />
+      <Input.TextArea
+        ref={instrRef}
+        rows={3}
+        placeholder={node.skill ? '补充指令（可选；已钉技能时技能正文即指令）' : '委派指令模板，{{sys.input}} 占位用户输入'}
+        value={node.instruction ?? ''}
+        onChange={(e) => onChange({ instruction: e.target.value })}
+      />
+    </>
+  );
+}
+
+function GraphToolPanel({ node, mcps, upstream, onChange }: GraphPanelProps): JSX.Element {
+  const toolOptions = mcps.flatMap((s) =>
+    s.tools.map((tool) => ({ value: tool, label: `${tool}（${s.name}）`, disabled: !s.enabled })),
+  );
+  const args = node.args ?? {};
+  const entries = Object.entries(args);
+  const setArg = (oldKey: string, newKey: string, value: string): void => {
+    const next: Record<string, unknown> = {};
+    for (const [k, v] of entries) {
+      if (k === oldKey) next[newKey || k] = tryParse(value, v);
+      else next[k] = v;
+    }
+    onChange({ args: next });
+  };
+  return (
+    <>
+      <Select
+        showSearch
+        optionFilterProp="label"
+        placeholder="选择只读 MCP 工具（真名）"
+        value={node.tool || undefined}
+        options={toolOptions}
+        onChange={(v) => onChange({ tool: v })}
+      />
+      {entries.map(([k, v]) => (
+        <ArgRow key={k} argKey={k} value={v} upstream={upstream} onChange={(nk, nv) => setArg(k, nk, nv)} />
+      ))}
+      <Button size="small" block icon={<PlusOutlined />} onClick={() => onChange({ args: { ...args, [`arg${entries.length + 1}`]: '' } })}>
+        添加参数
+      </Button>
+      <ToolProbeButton tool={node.tool} args={node.args} />
+    </>
+  );
+}
+
+// 单个参数行（值支持模板变量 + 变量选择器）。
+function ArgRow({
+  argKey,
+  value,
+  upstream,
+  onChange,
+}: {
+  argKey: string;
+  value: unknown;
+  upstream: GraphNodeVM[];
+  onChange: (newKey: string, newValue: string) => void;
+}): JSX.Element {
+  const valRef = useRef<any>(null);
+  const text = typeof value === 'string' ? value : value === undefined ? '' : JSON.stringify(value);
+  return (
+    <>
+      <Space.Compact block>
+        <Input style={{ width: '38%' }} defaultValue={argKey} placeholder="参数名" onBlur={(e) => onChange(e.target.value.trim(), text)} />
+        <Input ref={valRef} defaultValue={text} placeholder="值（支持 {{sys.input}} 等变量）" onBlur={(e) => onChange(argKey, e.target.value)} />
+      </Space.Compact>
+      <VarPicker value={text} onChange={(v) => onChange(argKey, v)} upstream={upstream} inputRef={valRef} />
+    </>
+  );
+}
+
+function GraphConditionPanel({ node, upstream, onChange }: GraphPanelProps): JSX.Element {
+  const cases = node.cases ?? [];
+  const setCase = (idx: number, patch: Partial<GraphCaseVM>): void => {
+    onChange({ cases: cases.map((c, i) => (i === idx ? { ...c, ...patch } : c)) });
+  };
+  const setWhen = (idx: number, patch: Partial<GraphWhenVM>): void => {
+    const cur = cases[idx]?.when ?? { field: '', op: 'eq', value: '' };
+    setCase(idx, { when: { ...cur, ...patch } });
+  };
+  return (
+    <>
+      <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+        分支判定：case id 即出边端口名；必有 default 兜底分支（校验会拦）。判定对象可以是任意上游节点产出。
+      </Typography.Text>
+      {cases.map((c, i) => {
+        const field = c.when?.field ?? '';
+        const op = c.when?.op ?? 'eq';
+        const valText = Array.isArray(c.when?.value)
+          ? c.when.value.join(',')
+          : c.when?.value === undefined
+            ? ''
+            : String(c.when.value);
+        return (
+          <div key={i} style={{ border: '1px solid var(--border)', borderRadius: 6, padding: 6, marginTop: 6 }}>
+            <Space.Compact block>
+              <Input
+                value={c.id}
+                placeholder="case id（= 出边端口名）"
+                onChange={(e) => setCase(i, { id: e.target.value })}
+                disabled={c.id === GRAPH_CASE_DEFAULT}
+              />
+              <Popconfirm title="删除该 case？" onConfirm={() => onChange({ cases: cases.filter((_, k) => k !== i) })}>
+                <Button danger icon={<DeleteOutlined />} />
+              </Popconfirm>
+            </Space.Compact>
+            {c.id !== GRAPH_CASE_DEFAULT && (
+              <>
+                <Input
+                  style={{ marginTop: 4 }}
+                  value={field}
+                  placeholder="判定域（如 n1.output.confidence）"
+                  onChange={(e) => setWhen(i, { field: e.target.value })}
+                />
+                <Space.Compact block style={{ marginTop: 4 }}>
+                  <Select
+                    style={{ width: 120 }}
+                    value={op}
+                    options={whenOpOptions(field)}
+                    onChange={(v) => setWhen(i, { op: v })}
+                  />
+                  <Input
+                    value={valText}
+                    placeholder="值（in/contains 用逗号分隔）"
+                    onChange={(e) =>
+                      setWhen(i, {
+                        value:
+                          op === 'in' || op === 'contains'
+                            ? e.target.value
+                              .split(/[,，]/)
+                              .map((s) => s.trim())
+                              .filter((s) => s !== '')
+                            : e.target.value,
+                      })
+                    }
+                  />
+                </Space.Compact>
+                <VarPicker value={valText} onChange={(v) => setWhen(i, { value: v })} upstream={upstream} inputRef={{ current: null }} />
+              </>
+            )}
+          </div>
+        );
+      })}
+      <Button
+        size="small"
+        block
+        style={{ marginTop: 6 }}
+        icon={<PlusOutlined />}
+        onClick={() => onChange({ cases: [...cases, { id: `case${cases.length + 1}`, when: { field: '', op: 'eq', value: '' } }] })}
+      >
+        添加 case
+      </Button>
+    </>
+  );
+}
+
+function GraphApprovalPanel({ node, upstream, onChange }: GraphPanelProps): JSX.Element {
+  const ref = useRef<any>(null);
+  return (
+    <>
+      <VarPicker value={node.prompt ?? ''} onChange={(v) => onChange({ prompt: v })} upstream={upstream} inputRef={ref} />
+      <Input.TextArea
+        ref={ref}
+        rows={3}
+        placeholder="闸门问语（批准=继续跑链，不是命令执行）"
+        value={node.prompt ?? ''}
+        onChange={(e) => onChange({ prompt: e.target.value })}
+      />
+    </>
+  );
+}
+
+function GraphNotifyPanel({ node, upstream, onChange }: GraphPanelProps): JSX.Element {
+  const ref = useRef<any>(null);
+  return (
+    <>
+      <VarPicker value={node.message ?? ''} onChange={(v) => onChange({ message: v })} upstream={upstream} inputRef={ref} />
+      <Input.TextArea
+        ref={ref}
+        rows={3}
+        placeholder="通知文案模板"
+        value={node.message ?? ''}
+        onChange={(e) => onChange({ message: e.target.value })}
+      />
+    </>
+  );
+}
+
+function GraphExecutePanel({ node, upstream, onChange }: GraphPanelProps): JSX.Element {
+  const ref = useRef<any>(null);
+  return (
+    <>
+      <Input
+        placeholder="处置理由（审批卡/审计人读）"
+        value={node.reason ?? ''}
+        onChange={(e) => onChange({ reason: e.target.value })}
+      />
+      <VarPicker value={node.reason ?? ''} onChange={(v) => onChange({ reason: v })} upstream={upstream} inputRef={ref} />
+      <Input.TextArea
+        rows={3}
+        placeholder="预置命令（每行一条；执行期逐条过黑名单/审批闸门）"
+        value={(node.steps ?? []).join('\n')}
+        onChange={(e) => onChange({ steps: e.target.value.split('\n') })}
+      />
+      <Input placeholder="回退说明（可选）" value={node.rollback ?? ''} onChange={(e) => onChange({ rollback: e.target.value })} />
+    </>
+  );
+}
+
+// 节点 id 字段（改名走 onRename——边上的 from/to 要同步改）。
+function GraphIdField({ node, onRename }: { node: GraphNodeVM; onRename: (id: string) => void }): JSX.Element {
+  const [draft, setDraft] = useState(node.id);
+  useEffect(() => setDraft(node.id), [node.id]);
+  const commit = (): void => {
+    const v = draft.trim();
+    if (!v) {
+      setDraft(node.id);
+      return;
+    }
+    if (v !== node.id) onRename(v);
+  };
+  return (
+    <Input
+      addonBefore="id"
+      value={draft}
+      status={GRAPH_NODE_ID_RE.test(draft.trim()) ? undefined : 'error'}
+      onChange={(e) => setDraft(e.target.value)}
+      onBlur={commit}
+      onPressEnter={commit}
+    />
+  );
+}
+
+// 图模型节点属性面板（v3）：通用字段 + 类型专属字段 + 错误策略/重试/超时。
+export function GraphNodePropPanel(props: GraphNodePanelProps): JSX.Element {
+  const { node, nodes, edges, onChange, onRename } = props;
+  // 上游集合走 chainGraph 单源（传递闭包；只看直接前驱会把「隔一层的上游」漏掉）。
+  const upstream = useMemo(() => {
+    const anc = new Set(upstreamNodeIds(nodes, edges, node.id));
+    return nodes.filter((n) => anc.has(n.id));
+  }, [nodes, edges, node.id]);
+  const t = graphNodeType(node);
+  const eff = graphEffectiveOnError(node);
+
+  const changeType = (type: string): void => {
+    // 换型保留新类型同样暴露的已填字段；skill 仅 agent 支持（带走即报「skill 仅 agent 节点支持」）。
+    const patch: Partial<GraphNodeVM> = { type };
+    if (type !== 'agent') patch.skill = undefined;
+    onChange(patch);
+  };
+
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+      <GraphIdField node={node} onRename={onRename} />
+      <Input
+        addonBefore="标题"
+        placeholder="人读名（画布/事件标题）"
+        value={node.title ?? ''}
+        onChange={(e) => onChange({ title: e.target.value })}
+      />
+      <Select
+        style={{ width: '100%' }}
+        value={t}
+        options={GRAPH_TYPE_OPTIONS}
+        onChange={changeType}
+      />
+
+      {t === 'agent' && <GraphAgentPanel {...props} upstream={upstream} />}
+      {t === 'tool' && <GraphToolPanel {...props} upstream={upstream} />}
+      {t === 'condition' && <GraphConditionPanel {...props} upstream={upstream} />}
+      {t === 'approval' && <GraphApprovalPanel {...props} upstream={upstream} />}
+      {t === 'notify' && <GraphNotifyPanel {...props} upstream={upstream} />}
+      {t === 'execute' && <GraphExecutePanel {...props} upstream={upstream} />}
+
+      <Typography.Text strong style={{ fontSize: 12, marginTop: 4 }}>
+        错误策略与重试
+      </Typography.Text>
+      <Select
+        style={{ width: '100%' }}
+        allowClear
+        placeholder={`缺省（${eff}）`}
+        value={node.on_error ?? undefined}
+        options={GRAPH_ON_ERRORS.map((o) => ({ value: o, label: ON_ERROR_LABELS[o] ?? o }))}
+        onChange={(v) => onChange({ on_error: v })}
+      />
+      {eff === 'default-value' && (
+        <Input
+          addonBefore="默认值"
+          placeholder="失败时写进变量池的值"
+          value={typeof node.default_value === 'string' ? node.default_value : node.default_value === undefined ? '' : JSON.stringify(node.default_value)}
+          onChange={(e) => onChange({ default_value: e.target.value })}
+        />
+      )}
+      <Space.Compact block>
+        <InputNumber
+          style={{ width: '55%' }}
+          addonBefore="重试次数"
+          min={1}
+          max={5}
+          value={node.retry?.max_attempts ?? 1}
+          onChange={(v) => onChange({ retry: { max_attempts: Number(v ?? 1), backoff_ms: node.retry?.backoff_ms ?? 0 } })}
+        />
+        <InputNumber
+          style={{ width: '45%' }}
+          addonBefore="退避ms"
+          min={0}
+          value={node.retry?.backoff_ms ?? 0}
+          onChange={(v) => onChange({ retry: { max_attempts: node.retry?.max_attempts ?? 1, backoff_ms: Number(v ?? 0) } })}
+        />
+      </Space.Compact>
+      <InputNumber
+        style={{ width: '100%' }}
+        addonBefore="超时秒"
+        min={0}
+        value={node.timeout_sec ?? 0}
+        onChange={(v) => onChange({ timeout_sec: Number(v ?? 0) })}
+      />
+      <Typography.Text type="secondary" style={{ fontSize: 11 }}>
+        缺省策略：agent/tool/notify=continue-on-error，condition/approval/execute=terminate（与后端同口径）。
+      </Typography.Text>
+    </div>
+  );
+}

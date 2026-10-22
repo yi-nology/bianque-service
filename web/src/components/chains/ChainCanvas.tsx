@@ -1,8 +1,11 @@
 // 链画布只读渲染层（编辑器与会话页运行时拓扑共用）：视图变换（平移/缩放/适应）、
 // 边几何（含 bypass 侧弧与箭头）、节点/列头/端点渲染、运行态叠加（states）。
 // 结构编辑与属性面板归 ChainDagEditor；这里不持有业务状态，states 由调用方折叠注入。
+//
+// 两套模型共用一张画布：v2 树模型（buildChainGraph）与 v3 图模型（buildGraphDag）——
+// 分派口径 = 顶层 version ≥ 3（isGraphSpec），与后端解析分派一致。
 import { forwardRef, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
-import { buildChainGraph, chainTypeMeta } from '../../utils/chainGraph';
+import { buildChainGraph, buildGraphDag, chainTypeMeta, isGraphSpec } from '../../utils/chainGraph';
 import type { ChainSpecVM, DagEdgeVM } from '../../utils/chainGraph';
 import type { ChainNodeRunState } from '../../utils/chainRuntime';
 
@@ -18,6 +21,11 @@ export interface ChainCanvasProps {
   states?: Record<string, ChainNodeRunState>;
   selected?: string | null;
   onSelect?: (path: string | null) => void;
+  /** 图模型：选中边（边 id = e{下标}）；给了 onSelectEdge 画布上的边即可点选。 */
+  selectedEdge?: string | null;
+  onSelectEdge?: (edgeId: string | null) => void;
+  /** 图模型：连线模式下的源节点 id（画布上高亮提示「下一步点目标节点」）。 */
+  connecting?: string | null;
   fitKey?: string | number; // 变化时重新自动适应画布（打开/切换链）
   emptyHint?: string;
 }
@@ -66,14 +74,21 @@ function zoomAt(v: View, mx: number, my: number, factor: number): View {
 }
 
 export const ChainCanvas = forwardRef<ChainCanvasHandle, ChainCanvasProps>(function ChainCanvas(
-  { spec, expertNames, problems, states, selected, onSelect, fitKey, emptyHint },
+  { spec, expertNames, problems, states, selected, onSelect, selectedEdge, onSelectEdge, connecting, fitKey, emptyHint },
   ref,
 ) {
   const [view, setView] = useState<View>({ x: 40, y: 24, k: 1 });
   const containerRef = useRef<HTMLDivElement | null>(null);
   const panRef = useRef<{ sx: number; sy: number; vx: number; vy: number } | null>(null);
 
-  const graph = useMemo(() => buildChainGraph(spec, { expertNames, problems }), [spec, expertNames, problems]);
+  const graphMode = isGraphSpec(spec);
+  const graph = useMemo(
+    () =>
+      graphMode
+        ? buildGraphDag(spec.nodes ?? [], spec.edges ?? [], { expertNames, problems })
+        : buildChainGraph(spec, { expertNames, problems }),
+    [graphMode, spec, expertNames, problems],
+  );
   const byId = useMemo(() => Object.fromEntries(graph.nodes.map((n) => [n.id, n])), [graph]);
 
   const fit = (): void => {
@@ -181,9 +196,26 @@ export const ChainCanvas = forwardRef<ChainCanvasHandle, ChainCanvasProps>(funct
             const d = edgePath(e);
             if (!d) return null;
             const mid = edgeMid(e);
+            const edgeId = e.id ?? `e${i}`;
+            const isSel = selectedEdge === edgeId;
+            // 边状态用内联样式覆盖（CSS 类定常态色）：校验命中=红、选中=紫。
+            // 不改 styles.css——那是并发会话的在途文件。
+            const stroke = e.invalid ? '#ff4d4f' : isSel ? '#9254de' : undefined;
             return (
-              <g key={i} className={`dag-edge dag-edge--${e.cls}`}>
-                <path d={d} markerEnd={`url(#dag-arrow-${e.cls})`} />
+              <g
+                key={i}
+                className={`dag-edge dag-edge--${e.cls}`}
+                style={onSelectEdge ? { pointerEvents: 'auto', cursor: 'pointer' } : undefined}
+                onClick={
+                  onSelectEdge
+                    ? (ev) => {
+                        ev.stopPropagation();
+                        onSelectEdge(isSel ? null : edgeId);
+                      }
+                    : undefined
+                }
+              >
+                <path d={d} markerEnd={`url(#dag-arrow-${e.cls})`} style={stroke ? { stroke, strokeWidth: 2.4 } : undefined} />
                 {e.label && mid && (
                   <text x={mid.x} y={mid.y} textAnchor="middle">
                     {e.label}
@@ -217,6 +249,7 @@ export const ChainCanvas = forwardRef<ChainCanvasHandle, ChainCanvasProps>(funct
           }
           const st = states?.[n.id];
           const vis = st ? RUN_STATE_VISUAL[st.status] : undefined;
+          const isSel = selected === n.id || connecting === n.id;
           return (
             <div
               key={n.id}
@@ -224,7 +257,7 @@ export const ChainCanvas = forwardRef<ChainCanvasHandle, ChainCanvasProps>(funct
                 'dag-node',
                 `dag-node--${n.kind}`,
                 n.invalid ? 'dag-node--invalid' : '',
-                selected === n.id ? 'dag-node--selected' : '',
+                isSel ? 'dag-node--selected' : '',
                 st ? `dag-node--st-${st.status}` : '',
               ]
                 .filter(Boolean)
@@ -232,6 +265,7 @@ export const ChainCanvas = forwardRef<ChainCanvasHandle, ChainCanvasProps>(funct
               style={{ left: n.x, top: n.y, width: n.w, height: n.h, ['--dag-c' as string]: chainTypeMeta(n.kind)?.color }}
               onMouseDown={(e) => e.stopPropagation()}
               onClick={() => onSelect?.(n.id)}
+              title={connecting === n.id ? '已选为连线源节点——点击目标节点完成连线' : n.title}
             >
               {vis && (
                 <span
@@ -251,7 +285,10 @@ export const ChainCanvas = forwardRef<ChainCanvasHandle, ChainCanvasProps>(funct
           );
         })}
       </div>
-      {spec.steps.length === 0 && <div className="dag-hint">{emptyHint ?? '空链：用左上「添加节点」放入第一个步骤'}</div>}
+      {graphMode
+        ? (spec.nodes ?? []).length === 0 && <div className="dag-hint">{emptyHint ?? '空图：用左上「添加节点」放入第一个节点'}</div>
+        : spec.steps.length === 0 && <div className="dag-hint">{emptyHint ?? '空链：用左上「添加节点」放入第一个步骤'}</div>}
+
     </div>
   );
 });

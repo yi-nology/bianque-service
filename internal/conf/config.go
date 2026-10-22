@@ -399,6 +399,11 @@ type Config struct {
 	// 热更新时合并于此。
 	LLM LLMConfig `yaml:"llm"`
 
+	// Decision 决策模型服务（System One 协议：Jev 托管 / Laya 自托管同协议）。
+	// 决策模型不是 chat 模型——它只做 choice/score/noul 三原语判定，不接
+	// eino 的 BaseChatModel 链，故独立成段。缺省 mode=off（不调用）。
+	Decision DecisionConfig `yaml:"decision"`
+
 	Approval struct {
 		Timeout Duration `yaml:"timeout"` // 审批超时（deny by default）；测试可配 30s
 		// AskUserTimeout ask_user 提问卡挂起窗口（批次二百五十一，缺省 5m）：轮内等待
@@ -926,6 +931,20 @@ func (c *Config) validate() error {
 	case "", "confirm", "auto", "plan", "full": // 空=confirm 缺省（applyDefaults 会补齐；手工构造配置直调 validate 也合法）
 	default:
 		return fmt.Errorf("approval.default_mode 非法: %q（confirm|auto|plan|full）", c.Approval.DefaultMode)
+	}
+	// 决策模型段（System One 协议）：模式非法 / 门槛越界 / 开了却没端点 ⇒ 拒启动。
+	// 理由同「配置齐即激活须显性化」：mode=active 却没有 base_url 时若放行，
+	// 运行期表现为「配了决策模型但路由一点没变」——静默假生效最难排。
+	switch strings.ToLower(strings.TrimSpace(c.Decision.Mode)) {
+	case "", DecisionModeOff, DecisionModeShadow, DecisionModeActive:
+	default:
+		return fmt.Errorf("decision.mode 非法: %q（off|shadow|active）", c.Decision.Mode)
+	}
+	if c.Decision.MinConfidence < 0 || c.Decision.MinConfidence > 1 {
+		return fmt.Errorf("decision.min_confidence 非法: %v（0-1 闭区间）", c.Decision.MinConfidence)
+	}
+	if c.Decision.DecisionOn() && !c.Decision.DecisionConfigured() {
+		return fmt.Errorf("decision.mode=%s 需要 decision.base_url（System One 端点，如 Laya 自托管 http://127.0.0.1:8000）", c.Decision.DecisionMode())
 	}
 	// 审计面（批次二百六十六）：负保留天数无意义（0=永保留是显式语义）；syslog
 	// 网络词表锁死，配错拒启动而非运行期静默不发。

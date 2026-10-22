@@ -26,6 +26,7 @@ var outputSchemas = map[string]string{
 	"ask-ops/run_readonly_commands":       SchemaRunReadonlyBatch,
 	"ask-ops/run_approved_command":        SchemaRunApproved,
 	"ask-ops/run_approved_commands":       SchemaRunApprovedBatch,
+	"decisionx/decide":                    SchemaDecide,
 }
 
 // OutputSchema 查工具的声明 schema。无声明（ok=false）= 消费侧不校验——合法态，

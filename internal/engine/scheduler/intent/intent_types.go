@@ -60,6 +60,7 @@ type llmFace struct {
 // plug 插拔视图（平台化）：nil=全启用；各层命中判定前先过闸，被禁条目 miss 留痕 layer=plug。
 type IntentRouter struct {
 	face         atomic.Pointer[llmFace]      // LLM 语义面快照（nil=确定性模式）
+	decFace      atomic.Pointer[decisionFace] // 决策模型快路径快照（nil=未装配；与 LLM 面独立）
 	semFace      atomic.Pointer[semanticFace] // embedding 语义面快照（nil=层旁路，A 项）
 	table        *agents.RoutingTable
 	chatModel    model.BaseChatModel // SwapPlug 重建 LLM 候选面用

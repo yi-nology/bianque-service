@@ -24,6 +24,7 @@ import (
 	"git.enjoye.top/enjoydream/bianque/tools/servers/askops"
 	"git.enjoye.top/enjoydream/bianque/tools/servers/browserops"
 	"git.enjoye.top/enjoydream/bianque/tools/servers/datasources"
+	"git.enjoye.top/enjoydream/bianque/tools/servers/decisionx"
 	"git.enjoye.top/enjoydream/bianque/tools/servers/kbx"
 	"git.enjoye.top/enjoydream/bianque/tools/servers/scriptx"
 	"git.enjoye.top/enjoydream/bianque/tools/servers/securityx"
@@ -114,6 +115,20 @@ var all = []Spec{
 					return true, "none"
 				}
 				return true, strings.Join(srcs, ",")
+			}},
+		},
+	},
+	{
+		Name:        "decisionx",
+		APIVersion:  "0.1.0",
+		Description: "决策模型 MCP Server - System One 协议（Jev 托管 / Laya 自托管等非自回归决策模型）的 choice/score/noul 三原语判定：一次前向 pass 答完所有题，带概率分布与校准置信度（BQ_DECISION_BASE_URL 声明；未配置=工具报未配置）",
+		Register:    decisionx.Register,
+		SelfChecks: []Check{
+			// health 语义：端点是否已配置只进 detail，ok 恒 true（未配置合法，工具调用时如实报）。
+			// **不谎报可达**：端口通 ≠ 凭证可用——端点可用性要真调用才知道，自检不做假绿。
+			{Name: "decision_configured", Run: func() (bool, string) {
+				_, detail := decisionx.Configured()
+				return true, detail
 			}},
 		},
 	},

@@ -216,7 +216,7 @@ func (r *IntentRouter) classifyFollowupFace(ctx context.Context, input, lower, h
 	// stay/链/专家三类目标同构；concept 走概念类仲裁分支。
 	switch dec.Route {
 	case followupStayRouteName:
-		if d, arbitrated := r.closeLLMWin(lower, en, trace, "stay", pinned, r.pinnedPriority(pinned),
+		if d, arbitrated := r.closeLLMWin(lower, en, trace, "llm", "stay", pinned, r.pinnedPriority(pinned),
 			dec.Confidence, "保持当前绑定专家", true, llmSlots, kwSlots); arbitrated {
 			return d, true
 		}
@@ -225,7 +225,7 @@ func (r *IntentRouter) classifyFollowupFace(ctx context.Context, input, lower, h
 			Reason: fmt.Sprintf("追问轮编排器选路：stay（conf=%.2f），保持粘性", dec.Confidence),
 			Source: "llm", Trace: *trace}, true
 	case "concept":
-		if d, arbitrated := r.closeLLMWin(lower, en, trace, "concept", TargetSelf, "P5",
+		if d, arbitrated := r.closeLLMWin(lower, en, trace, "llm", "concept", TargetSelf, "P5",
 			dec.Confidence, "概念类", true, nil, kwSlots); arbitrated {
 			return d, true
 		}
@@ -233,7 +233,7 @@ func (r *IntentRouter) classifyFollowupFace(ctx context.Context, input, lower, h
 			Reason: fmt.Sprintf("追问轮编排器选路：概念类（conf=%.2f）", dec.Confidence), Source: "llm", Trace: *trace}, true
 	default:
 		if t, ok := byPath[dec.Route]; ok {
-			if d, arbitrated := r.closeLLMWin(lower, en, trace, dec.Route, t.slug, t.priority,
+			if d, arbitrated := r.closeLLMWin(lower, en, trace, "llm", dec.Route, t.slug, t.priority,
 				dec.Confidence, dec.Reason, true, llmSlots, kwSlots); arbitrated {
 				return d, true
 			}

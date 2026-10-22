@@ -11,6 +11,7 @@ const SOURCE_LABEL: Record<string, string> = {
   'keyword-hard': '硬关键词',
   disambig: '消歧',
   llm: 'LLM 语义',
+  decision: '决策模型',
   semantic: '语义向量',
   fallback: '兜底',
   pinned: '粘性直派',

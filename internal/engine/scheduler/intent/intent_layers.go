@@ -172,14 +172,27 @@ func (r *IntentRouter) ClassifyTail(ctx context.Context, input, lower string,
 		}
 	}
 
+	// 选路输入（历史 + 本轮）：决策面与 LLM 面**同口径**拼装（同一份 llmFaceInput）。
+	var hist string
+	if len(history) > 0 {
+		hist = history[0]
+	}
+	llmInput := llmFaceInput(hist, input)
+
+	// 决策快路径（System One 协议决策模型）：**先问决策模型**，路由题置信度达标
+	// 即采纳（省一次 LLM 分类调用）；不达标/端点故障/影子模式一律回落下面的
+	// LLM 面——决策模型是加速件，不得阻断主链（fail-open）。
+	//
+	// 刻意**不**挂在「LLM 面存在」的分支里：决策模型不依赖 LLM（它自己就是分类器），
+	// 挂在里面会让它随「没配 LLM」一起变成死代码（mock/确定性模式下静默失效，
+	// 且 e2e 无法验证这条面）。现在：LLM 面在不在都先问决策模型。
+	if d, ok := r.classifyDecisionFace(ctx, llmInput, lower, en, kwSlots, trace); ok {
+		return d
+	}
+
 	// LLM 语义选路：agentkit Classify 自守门槛——低置信/未知名（含 none）/解析失败均返回
 	// 错误，此处 err != nil 一律落确定性兜底路径。多轮时把对话历史带进选路上下文。
 	if face := r.face.Load(); !llmTried && face != nil && face.router != nil {
-		var hist string
-		if len(history) > 0 {
-			hist = history[0]
-		}
-		llmInput := llmFaceInput(hist, input)
 		lctx, cancel := context.WithTimeout(ctx, llmClassifyTimeout)
 		dec, err := face.router.Classify(lctx, llmInput)
 		cancel()
@@ -227,7 +240,7 @@ func (r *IntentRouter) ClassifyTail(ctx context.Context, input, lower string,
 				// 高优先级词（P1/P2 复合词、方案词）是更强的显式意图信号，LLM 偏向语义相近
 				// 的描述型专家（实弹：负载曲线被 LLM 判进巡检兜底）。同级冲突仍信 LLM
 				//（既定拍板：LLM 面优先于同级词表层），分歧全量留痕供复盘。
-				if d, arbitrated := r.closeLLMWin(lower, en, trace, dec.Route, t.slug, t.priority,
+				if d, arbitrated := r.closeLLMWin(lower, en, trace, "llm", dec.Route, t.slug, t.priority,
 					dec.Confidence, dec.Reason, false, llmSlots, kwSlots); arbitrated {
 					return d
 				}
@@ -238,7 +251,7 @@ func (r *IntentRouter) ClassifyTail(ctx context.Context, input, lower string,
 			if dec.Route == "concept" {
 				// 概念类同走仲裁：显式方案词/处置词在场时 P5 自答不合适（「给个修复方案」
 				// 被 LLM 判成概念类 → 词表 P1/P2 仲裁翻案进故障链）。
-				if d, arbitrated := r.closeLLMWin(lower, en, trace, "concept", TargetSelf, "P5",
+				if d, arbitrated := r.closeLLMWin(lower, en, trace, "llm", "concept", TargetSelf, "P5",
 					dec.Confidence, "概念类", false, nil, kwSlots); arbitrated {
 					return d
 				}
@@ -375,8 +388,14 @@ func (r *IntentRouter) ClassifyTail(ctx context.Context, input, lower string,
 // 「严格更高优先级词表翻案」仲裁。arbitrated=false 时 LLM 节点为唯一 winner（d 零值，
 // 调用方按原样返回 LLM 决策）；true 时 LLM 节点翻为被抢跑（winner=false），词表胜出
 // 节点恰一个 winner，d 为仲裁决策——保证决策树 winner 恰一个的渲染契约。
-func (r *IntentRouter) closeLLMWin(lower string, en func(string) bool, trace *[]TraceNode,
+func (r *IntentRouter) closeLLMWin(lower string, en func(string) bool, trace *[]TraceNode, layer string,
 	route, slug, prio string, conf float64, reason string, sticky bool, llmSlots, kwSlots Slots) (Decision, bool) {
+	// layer 是**语义面来源**（"llm" / "decision"）：留痕必须能区分"谁选的路"——
+	// 决策树里把决策模型的判定写成 LLM 是谎报（复盘会照着错的归因走）。
+	winner := "LLM"
+	if layer != "llm" {
+		winner = "决策面"
+	}
 	sups := r.suppressedKeywordHits(lower, en)
 	// 域词短路一致性（P0 配套）：LLM 命中的条目被输入显式点名（route_keyword 包含）
 	// 时，其他域词不得仲裁翻案——显式点名优先于优先级（k8s 集群诊断 不被「检查健康」P1 压制）。
@@ -412,22 +431,22 @@ func (r *IntentRouter) closeLLMWin(lower string, en func(string) bool, trace *[]
 		llmTarget = TargetSelf
 	}
 	if best == nil {
-		*trace = append(*trace, TraceNode{Layer: "llm", Label: "LLM → " + route, Hit: true, Winner: true,
+		*trace = append(*trace, TraceNode{Layer: layer, Label: winner + " → " + route, Hit: true, Winner: true,
 			Target: llmTarget, Detail: llmDetail})
 		for _, s := range sups {
 			*trace = append(*trace, TraceNode{Layer: "keyword", Label: "「" + s.kw + "」→ " + s.slug,
-				Hit: true, Target: s.slug, Detail: "被 LLM 抢跑（" + s.prio + "）"})
+				Hit: true, Target: s.slug, Detail: "被 " + winner + " 抢跑（" + s.prio + "）"})
 		}
 		return Decision{}, false
 	}
-	*trace = append(*trace, TraceNode{Layer: "llm", Label: "LLM → " + route, Hit: true, Target: llmTarget,
+	*trace = append(*trace, TraceNode{Layer: layer, Label: winner + " → " + route, Hit: true, Target: llmTarget,
 		Detail: llmDetail + "；被词表仲裁推翻"})
 	for _, s := range sups {
 		if s.slug == best.slug && s.kw == best.kw {
 			continue // 仲裁胜出者单独记 winner 节点，不重复记抢跑
 		}
 		*trace = append(*trace, TraceNode{Layer: "keyword", Label: "「" + s.kw + "」→ " + s.slug,
-			Hit: true, Target: s.slug, Detail: "被 LLM 抢跑（" + s.prio + "）"})
+			Hit: true, Target: s.slug, Detail: "被 " + winner + " 抢跑（" + s.prio + "）"})
 	}
 	*trace = append(*trace, TraceNode{Layer: "keyword", Label: "「" + best.kw + "」→ " + best.slug,
 		Hit: true, Winner: true, Target: best.slug,

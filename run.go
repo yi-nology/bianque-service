@@ -158,6 +158,7 @@ func buildIntentRouter(models *llm.ModelRouter, tbl *agents.RoutingTable,
 	if mc := cfg.Intent.MinConfidence; mc > 0 && mc < 1 {
 		_ = intent.SetMinConfidence(mc) // 阈值已过范围闸，set 恒成功（错误无处置面）
 	}
+	setDecisionFace(intent, cfg, log)
 	return intent, nil
 }
 

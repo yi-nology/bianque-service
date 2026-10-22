@@ -108,6 +108,12 @@ modules:
     owner: platform
     managed: true
     notes: 模型层装饰器（熔断/并发治理/观测）；不得依赖 engine/service/repo——注意 engine/executors 是 engine 的子模块，本模块不得引它
+  - id: decision
+    roots: [internal/decision]
+    requires: [] # 决策模型面（System One 协议客户端）：纯叶子——零内部导入、零外部依赖（只用 stdlib）。conf 与装配层负责把配置映射成 Config
+    owner: platform
+    managed: true
+    notes: 决策模型（Jev 托管 / Laya 自托管等非自回归决策模型）客户端面。刻意与 llm 分立：决策模型不是 chat 模型，不接 eino BaseChatModel 链，只做 choice/score/noul 三原语判定
   - id: mcpclient
     roots: [internal/mcpclient]
     requires: [conf, credentials, repo, ext:github.com/oagentkit, ext:github.com/oekit] # MCP 客户端装配面
@@ -143,7 +149,7 @@ modules:
     notes: 多副本下只让 leader 跑全局控制面作业；选主口径=心跳新鲜者中 instance_id 字典序最小者（无协调、无新增状态面），心跳表读不到即失败开放（自任 leader）
   - id: engine
     roots: [internal/engine]
-    requires: [model, agents, llm, repo, mcpclient, metrics, search, skills, egress, redact, ext:github.com/oagentkit, ext:github.com/oekit, ext:github.com/yi-nology/agent-harness]
+    requires: [model, agents, llm, decision, repo, mcpclient, metrics, search, skills, egress, redact, ext:github.com/oagentkit, ext:github.com/oekit, ext:github.com/yi-nology/agent-harness]
     owner: platform
     managed: true
     notes: engine 不得依赖 service（测试文件反向导入豁免，Go 外部测试包语义）；executors/runner/scheduler/dispatch 是 engine 的子模块，内部互引允许
@@ -241,7 +247,7 @@ modules:
     # memstore = 记忆内核依赖的**唯一入口**（agent-memory-single-entry）：检索对拍
     #   基准的判分要用内核的 evaluation 包（口径单源），而内核只经 memstore 进入
     #   ⇒ 本模块经 memstore 取判分面，不直接引内核。
-    # model + repo = 链模板模型迁移工具（chain-migrate，批次四百一十）：要读
+    # model + repo = 链模板模型迁移工具（chain-migrate，批次四百零九）：要读
     #   bq_chain_template 行并写回迁移后的 spec ⇒ 经 repo 走数据层、经 model 取
     #   行结构。工具面读业务库是既有形态（kbclean 亦然），不新开方向。
     requires: [agents, conf, engine, kbgroup, memstore, service, deploy, tscodegen, tenantpolicy,
@@ -299,7 +305,8 @@ dependency_direction:
   #           逐个登记 35 个 biz/model/* 目录只为让门禁闭嘴，等于用噪音换噪音；
   #   cmd/    可执行面（工具入口），不参与内部模块依赖拓扑；
   #   tools/  工具面（独立职责域，自带 Makefile 与构建，20+ 子包），只 import
-  #           internal 两处，不参与内部模块依赖拓扑。
+  #           internal 三处（approvaltoken 审批令牌 / decision 决策模型客户端），
+  #           不参与内部模块依赖拓扑。
   # 三者都是**显式**豁免——harness 侧新增的「未登记包目录」兜底会让隐式豁免
   # （未登记即不扫）变成显式违规，故豁免必须写在这里，不能靠"没登记"蒙混。
   ignore_dirs: [biz, cmd, tools]

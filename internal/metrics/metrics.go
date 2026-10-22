@@ -43,7 +43,7 @@ var (
 
 	intentTotal = promauto.With(ekitmetrics.Registry).NewCounterVec(prometheus.CounterOpts{
 		Name: "bianque_intents_total",
-		Help: "意图路由决策计数（source=keyword|keyword-hard|disambig|fallback|llm；priority=P0-P6；target=agent slug 或 self）",
+		Help: "意图路由决策计数（source=keyword|keyword-hard|disambig|fallback|llm|decision；priority=P0-P6；target=agent slug 或 self；decision=决策模型快路径）",
 	}, []string{"source", "priority", "target"})
 
 	// intentTrack 轨道分布计数（批次二百四十一，批 196 R3 track 字段的 Prometheus 面）：
@@ -209,6 +209,29 @@ var (
 		Name: "bianque_verdict_trigger_total",
 		Help: "合议触发门分布（action_conflict/confidence_split/low_confidence/semantic_conflict/benign_conflict/no_conflict_signal/actionable_no_conflict/single_source；批次一百二十八/一百二十九/一百三十）",
 	}, []string{"trigger"})
+
+	// decisionCalls 决策模型（System One 协议：Jev 托管 / Laya 自托管）调用计数。
+	// result 五态：hit=达门槛采纳|shadow=影子模式只记不采|low=置信度不足回落|
+	// error=端点失败回落|off=未启用（连调用都没有）。**持续为 off=配了不用或没配**。
+	decisionCalls = promauto.With(ekitmetrics.Registry).NewCounterVec(prometheus.CounterOpts{
+		Name: "bianque_decision_total",
+		Help: "决策模型调用计数（result=hit 达门槛采纳|shadow 影子模式只记不采|low 置信不足回落|error 端点失败回落|warmup 预热成功|warmup_error 预热失败|off 未启用）",
+	}, []string{"result"})
+
+	// decisionLatency 决策模型调用耗时（秒）——决策模型本地跑是毫秒级，
+	// 耗时分布是「端点退化成串行慢服务」的最早信号。
+	decisionLatency = promauto.With(ekitmetrics.Registry).NewHistogramVec(prometheus.HistogramOpts{
+		Name:    "bianque_decision_latency_seconds",
+		Help:    "决策模型调用耗时（秒；本地 Laya 毫秒级，托管 Jev 百毫秒级）",
+		Buckets: []float64{0.01, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10},
+	}, []string{"result"})
+
+	// decisionState 决策面装配态（四态互斥 gauge，恒一为 1）——「配了决策模型但
+	// 路由一点没变」靠 state{off/unconfigured} 与 decision_total{off} 两面自证。
+	decisionState = promauto.With(ekitmetrics.Registry).NewGaugeVec(prometheus.GaugeOpts{
+		Name: "bianque_decision_state",
+		Help: "决策面装配态（state=active 生效|shadow 影子|off 已关|unconfigured 开了却没端点；四态互斥恒一为 1）",
+	}, []string{"state"})
 )
 
 // SetBusDropped 暴露事件总线丢弃计数（此前 Dropped() 无任何消费点，丢帧不可见）。
@@ -479,3 +502,15 @@ func VerdictDeltaInc(delta string) { verdictDeltaTotal.WithLabelValues(delta).In
 // VerdictTriggerInc 合议触发门分布计数（批次一百二十八；run/skip 各路径统一计数——
 // 回答「线上冲突来自哪类门」「语义冲突盲区有多大」）。
 func VerdictTriggerInc(trigger string) { verdictTriggerTotal.WithLabelValues(trigger).Inc() }
+
+// ObserveDecision 决策模型调用观测（result 见 decisionCalls 的五态口径）。
+func ObserveDecision(result string, seconds float64) {
+	decisionCalls.WithLabelValues(result).Inc()
+	decisionLatency.WithLabelValues(result).Observe(seconds)
+}
+
+// SetDecisionState 决策面装配态四态互斥 gauge（state ∈ {active,shadow,off,unconfigured}）。
+func SetDecisionState(state string) {
+	decisionState.Reset()
+	decisionState.WithLabelValues(state).Set(1)
+}

@@ -708,7 +708,10 @@ func (d *bgDeps) observeEvent(ctx context.Context, ev eventbus.Event) {
 		if source == "clarify" {
 			metrics.ObserveIntentClarify("resolved")
 		}
-		if source == "llm" {
+		// 语义面有两张脸：LLM 分类与决策模型（System One）快路径——**两者都参与
+		// 同一套词表仲裁**，故分歧观测面必须同时认它们（只认 llm 会让决策面上
+		// 的分歧静默不计数，指标看起来"没有分歧"，实则没看）。
+		if source == "llm" || source == "decision" {
 			if trace, ok := ev.Payload["trace"].([]scheduler.TraceNode); ok {
 				for _, n := range trace {
 					if n.Layer == "keyword" && n.Hit && !n.Winner && n.Target != "" && n.Target != target {
@@ -721,7 +724,7 @@ func (d *bgDeps) observeEvent(ctx context.Context, ev eventbus.Event) {
 			// from = 被推翻的 LLM 分类落点（trace llm 节点携带），to = 仲裁落点（payload.target）。
 			if trace, ok := ev.Payload["trace"].([]scheduler.TraceNode); ok {
 				for _, n := range trace {
-					if n.Layer == "llm" && n.Target != "" {
+					if (n.Layer == "llm" || n.Layer == "decision") && n.Target != "" {
 						metrics.ObserveIntentArbitration(n.Target, target)
 						break
 					}

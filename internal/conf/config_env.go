@@ -134,6 +134,27 @@ func applyEnvOverrides(c *Config) {
 	if v := os.Getenv("BQ_RAG_BACKEND"); v != "" {
 		c.RAG.Backend = v // e2e 沙盘强制 local：不把测试文档灌进共享 Milvus 集合
 	}
+	// 决策模型段（System One 协议：Jev 托管 / Laya 自托管同端点语义）。
+	// 密钥**不**走这里——密钥只经 api_key_env 指向的环境变量注入（与 llm 段同纪律）。
+	if v := os.Getenv("BQ_DECISION_BASE_URL"); v != "" {
+		c.Decision.BaseURL = v
+	}
+	if v := os.Getenv("BQ_DECISION_MODEL"); v != "" {
+		c.Decision.Model = v
+	}
+	if v := os.Getenv("BQ_DECISION_MODE"); v != "" {
+		c.Decision.Mode = v
+	}
+	if v := os.Getenv("BQ_DECISION_TIMEOUT"); v != "" {
+		if d, err := time.ParseDuration(v); err == nil && d > 0 {
+			c.Decision.Timeout = Duration(d)
+		}
+	}
+	if v := os.Getenv("BQ_DECISION_MIN_CONFIDENCE"); v != "" {
+		if f, err := strconv.ParseFloat(v, 64); err == nil && f >= 0 && f <= 1 {
+			c.Decision.MinConfidence = f
+		}
+	}
 	if v := os.Getenv("BQ_CHAIN_ALLOW_EXECUTE"); v == "1" || strings.EqualFold(v, "true") {
 		c.Chain.AllowExecute = true // 链内 execute 节点总闸（缺省关；e2e 正路径用）
 	}

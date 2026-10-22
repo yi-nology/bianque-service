@@ -23,6 +23,9 @@
 - `run_readonly_command` / `run_readonly_commands`（askops）→ `SchemaRunReadonly` / `SchemaRunReadonlyBatch`（裸载荷 ∪ 裸错误 dict）。
 - `run_approved_command` / `run_approved_commands`（askops）→ `SchemaRunApproved` / `SchemaRunApprovedBatch`（多恒在 approval_id）。
 - `terminal_session`（terminalx）→ `SchemaTerminalSession`（_ok/_err 信封，data 按 action 三形态 anyOf）。
+- `decide`（decisionx）→ `SchemaDecide`（成功面 {model?, answers, usage, min_confidence?, uncertain?} ∪ 裸错误 dict；answers 题名是动态键，题内字段受约束）。
+  - `uncertain` 的判读口径（勿当装饰字段）：列的是**有效置信度低于门槛**的题——choice/score 取 API 的 `confidence`，noul 取 `|2p−1|`。置信度衡量分布集中度，**不保证结论正确**；低置信=分布没收敛，消费方应视为「未决」而非「低分答案」。
+  - 决策模型（System One 协议：Jev 托管 / Laya 自托管）**不生成文本**，故 `usage.output_tokens` 恒为 0，判读时勿把它当「没干活」。
 
 ### 两个探活面的分工（别互相顶替）
 

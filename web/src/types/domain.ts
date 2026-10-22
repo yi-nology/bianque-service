@@ -241,7 +241,7 @@ export interface RouteTraceNode {
 }
 
 // 意图槽位视图（intent_routed payload.slots[key]，后端 scheduler.Slot 镜像）：
-// value=槽位值；source=填充来源（keyword-hard|keyword|llm|disambig）；evidence=命中词。
+// value=槽位值；source=填充来源（keyword-hard|keyword|llm|decision|disambig）；evidence=命中词。
 export interface IntentSlotView {
   value: string;
   source: string;

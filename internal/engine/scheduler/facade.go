@@ -113,6 +113,7 @@ const (
 // 意图路由面再导出（路由实现已独立成 intent 包；本包只保留门面名）。
 type (
 	IntentRouter       = intent.IntentRouter
+	DecisionFaceSpec   = intent.DecisionFaceSpec
 	ChainRoute         = intent.ChainRoute
 	SemanticConfusable = intent.SemanticConfusable
 )
@@ -122,4 +123,6 @@ var (
 	NewIntentRouter = intent.NewIntentRouter
 	// DefaultSemanticMinScore cosine 近邻缺省下限（语义层加速件的过线阈值）。
 	DefaultSemanticMinScore = intent.DefaultSemanticMinScore
+	// DefaultDecisionTimeout 决策快路径缺省超时（覆盖端点冷加载；仍小于 LLM 面 60s）。
+	DefaultDecisionTimeout = intent.DefaultDecisionTimeout
 )

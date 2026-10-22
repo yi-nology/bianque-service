@@ -55,6 +55,7 @@ func TestAllServersManifest(t *testing.T) {
 		"sysprobe":           {"0.1.0", 2},
 		"datasources":        {"0.1.0", 10},
 		"browser-ops":        {"0.1.0", 8},
+		"decisionx":          {"0.1.0", 1},
 	}
 	if len(want) != len(catalog.All()) {
 		t.Fatalf("catalog server 数=%d，want 表未同步（新增 server 须补本表）", len(catalog.All()))

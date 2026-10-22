@@ -89,7 +89,7 @@ func Main(args []string) int {
 	days := fs.Int("days", 30, "收割回溯窗口（天）")
 	limit := fs.Int("limit", 200, "收割上限（条）")
 	includeAutonomy := fs.Bool("include-autonomy", false, "包含自主面调整样本（memory_hint/clarify_auto 非标准分诊）")
-	source := fs.String("source", "", "按决策来源过滤（keyword|llm|pinned|...；空=全部）")
+	source := fs.String("source", "", "按决策来源过滤（keyword|llm|decision|pinned|...；空=全部）")
 	target := fs.String("target", "", "按观测 target 过滤（空=全部）")
 	if err := fs.Parse(args); err != nil {
 		return 2

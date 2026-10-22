@@ -6,7 +6,7 @@
 > 生成器：`internal/tooling/configref`（AST 读取声明处注释，故说明与代码同源）。
 > 未在此列出的键**会被拒载**（顶层配置严格模式：未知键启动即失败）。
 
-共 211 个配置键。
+共 217 个配置键。
 
 ## access_log
 
@@ -125,6 +125,17 @@
 |---|---|---|
 | `credentials.key_command` | `string` | KeyCommand KMS 对接命令（批次二百七十六 密钥治理；env BQ_CREDENTIAL_KEY_COMMAND）： 执行取 stdout 的 32 字节 hex/base64 密钥（Vault/云 KMS CLI 直对接）。加载链 env → command → file → 生成；command 按空白切 argv 直 exec 不过 sh -c。 |
 | `credentials.master_key_env` | `string` | 缺省 BQ_CREDENTIAL_KEY（internal/credentials DefaultKeyEnv）；未配置时自动生成 data/credentials.key |
+
+## decision
+
+| 键 | 类型 | 说明 |
+|---|---|---|
+| `decision.api_key_env` | `string` | APIKeyEnv 密钥所在环境变量名（空=无密钥；Laya 自托管未开 LAYA_API_KEY 时合法）。 |
+| `decision.base_url` | `string` | BaseURL 端点根地址（不含 /v1/systemone）。空=决策面未配置。 |
+| `decision.min_confidence` | `float64` | MinConfidence 采纳门槛（0-1 闭区间）。低于门槛不采纳该次决策结果。 |
+| `decision.mode` | `string` | Mode 生效模式：off（缺省）\| shadow \| active。 |
+| `decision.model` | `string` | Model 默认模型/检查点名（空=服务端自选；Laya 侧可给 english/multilingual/typed-decisions）。 |
+| `decision.timeout` | `Duration` | Timeout 单次请求超时（0=默认 10s）。 |
 
 ## eval_auto
 

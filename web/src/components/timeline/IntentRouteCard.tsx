@@ -33,11 +33,12 @@ const LAYER_NAMES: Record<string, string> = {
   memory: '记忆先读',
 };
 
-// 路由依据人话化（与后端 IntentRoute.Source 词表同源：keyword|keyword-hard|disambig|fallback|llm|clarify|pinned）。
+// 路由依据人话化（与后端 IntentRoute.Source 词表同源：keyword|keyword-hard|disambig|fallback|llm|decision|clarify|pinned）。
 const SOURCE_PLAIN: Record<string, string> = {
   keyword: '依据症状关键词',
   'keyword-hard': '依据症状关键词',
   llm: '依据语义理解',
+  decision: '依据决策模型判定',
   semantic: '依据语义向量匹配',
   disambig: '经追问确认',
   clarify: '经追问确认',

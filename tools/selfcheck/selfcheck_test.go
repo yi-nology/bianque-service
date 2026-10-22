@@ -24,6 +24,23 @@ func TestChecksAskOpsPublicItems(t *testing.T) {
 	}
 }
 
+// TestChecksDecisionXConfiguredItem 决策面自检项：只报"配了"（health 语义，
+// ok 恒 true）——**不谎报端点可达**（端口通 ≠ 凭证可用）。
+func TestChecksDecisionXConfiguredItem(t *testing.T) {
+	found := false
+	for _, c := range Checks("decisionx") {
+		if c.Name == "decision_configured" {
+			found = true
+			if !c.OK {
+				t.Fatal("decision_configured 是 health 语义，ok 恒 true")
+			}
+		}
+	}
+	if !found {
+		t.Fatal("decisionx 缺 decision_configured 检查项")
+	}
+}
+
 func TestChecksKnowledgeBaseHasAPIKeyHealthItem(t *testing.T) {
 	found := false
 	for _, c := range Checks("knowledge-base") {

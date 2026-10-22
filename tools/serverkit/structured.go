@@ -305,3 +305,82 @@ const SchemaTerminalSession = `{
     }
   ]
 }`
+
+// SchemaDecide decide 出参契约（决策模型面）：
+// 成功面 = {model?, answers, usage, min_confidence?, uncertain?}；失败面 = 裸错误
+// {error}（工具面不包装 result.OK —— 与 readonly 系同款裸载荷语义）。
+//
+// answers 是**动态键**（题名由调用方给），故 answers 本身声明为
+// additionalProperties=answer schema（题名不约束、题内字段约束）；
+// probabilities 同理（键=候选名/档位索引）。
+//
+// uncertain 语义（判读口径，勿当装饰字段）：列的是**有效置信度低于门槛**的题。
+// 置信度衡量分布集中度，**不保证结论正确**；低置信=分布没收敛，消费方应视为
+// "未决"而非"低分答案"。
+//   - **置信度口径在我方**（internal/decision.EffectiveConfidence）：按 Jev 公开公式
+//
+// 从概率分布本地算（choice=(N·p_top−1)/(N−1)；score=max(0,1−Σpᵢ|i−m|/MAD)；
+// noul=|2p−1|）。**不直接用端点给的 confidence**——真机实测两后端口径不一
+// （Laya 的 choice 用自有公式、noul 直接给 p；Jev 的 noul 是 |2p−1|）：同一门槛在
+// 两后端上含义会漂移。分布缺失时才回落端点值。
+//   - `legend` 真机是**对象**（索引→档位），官方文档样例写成数组——数组形态会解析
+//
+// 失败（实测），故以真机为准。
+//   - `answer_confidence` / `x_jev_confidence` / `action` 是 Laya 专有字段（Jev 侧
+//
+// 无此键），缺失合法。
+const SchemaDecide = `{
+  "type": "object",
+  "anyOf": [
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["answers", "usage"],
+      "properties": {
+        "model": {"type": "string"},
+        "answers": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["type"],
+            "properties": {
+              "type": {"type": "string", "enum": ["choice", "score", "noul"]},
+              "choice": {"type": "string"},
+              "noul": {"type": "number"},
+              "score": {"type": "number"},
+              "confidence": {"type": "number"},
+              "answer_confidence": {"type": "number"},
+              "x_jev_confidence": {"type": "number"},
+              "action": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["act_probability"],
+                "properties": {"act_probability": {"type": "number"}}
+              },
+              "probabilities": {"type": "object", "additionalProperties": {"type": "number"}},
+              "legend": {"type": "object", "additionalProperties": {"type": "string"}}
+            }
+          }
+        },
+        "usage": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["input_tokens", "output_tokens"],
+          "properties": {
+            "input_tokens": {"type": "integer"},
+            "output_tokens": {"type": "integer"}
+          }
+        },
+        "min_confidence": {"type": "number"},
+        "uncertain": {"type": "array", "items": {"type": "string"}}
+      }
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["error"],
+      "properties": {"error": {"type": "string"}}
+    }
+  ]
+}`

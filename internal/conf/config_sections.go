@@ -65,6 +65,79 @@ type VerdictJudgeConfig struct {
 // JudgeOn 合议层总开关（nil=缺省开；yaml 显式 false 才关——applyDefaults 不再强写）。
 func (v VerdictJudgeConfig) JudgeOn() bool { return v.Enabled == nil || *v.Enabled }
 
+// 决策面生效模式（三态，缺省 off）。
+const (
+	// DecisionModeOff 不调用决策模型（缺省）。决策面是**行为面变更**（意图路由），
+	// 缺省不动既有链路——「配置齐即激活」纪律在这里表现为显式模式开关。
+	DecisionModeOff = "off"
+	// DecisionModeShadow 影子模式：照常调用决策模型，但**只记不采**（结果进指标与
+	// 留痕，不参与路由）。用于上线前测一致率与延迟——行为面零变更。
+	DecisionModeShadow = "shadow"
+	// DecisionModeActive 生效模式：决策模型达门槛即采纳，未达门槛/不可用一律回落
+	// 原有 LLM 面（fail-open：决策模型不得阻断主链）。
+	DecisionModeActive = "active"
+)
+
+// DecisionConfig 决策模型配置（System One 协议）。
+//
+// 协议单源：TypeSafe 托管的 Jev 与自托管的 Laya（pip install "laya[serve]"，
+// 默认 :8000）**同协议同载荷**——Laya 官方明言「answer payload is already
+// schema-identical to what Jev returns」。故本段只配端点，换端点即换模型：
+//
+//	Jev 托管     base_url=https://<host>          api_key_env=BQ_DECISION_API_KEY
+//	Laya 自托管  base_url=http://127.0.0.1:8000   api_key_env=（可空，未开 key 时）
+//
+// 密钥不落配置文件（与 llm 段同纪律）：api_key_env 写**环境变量名**，值经环境注入。
+type DecisionConfig struct {
+	// BaseURL 端点根地址（不含 /v1/systemone）。空=决策面未配置。
+	BaseURL string `yaml:"base_url"`
+	// APIKeyEnv 密钥所在环境变量名（空=无密钥；Laya 自托管未开 LAYA_API_KEY 时合法）。
+	APIKeyEnv string `yaml:"api_key_env"`
+	// Model 默认模型/检查点名（空=服务端自选；Laya 侧可给 english/multilingual/typed-decisions）。
+	Model string `yaml:"model"`
+	// Timeout 单次请求超时（0=默认 10s）。
+	Timeout Duration `yaml:"timeout"`
+	// MinConfidence 采纳门槛（0-1 闭区间）。低于门槛不采纳该次决策结果。
+	//
+	// 口径说明（**不是 p_top**）：门槛比的是 Jev 口径的「分布集中度」——选择题按
+	// (N·p_top−1)/(N−1) 折算，**候选数 N 越多，同一 p_top 折出的置信度越低**
+	// （意图路由面 N≈数十个专家 ⇒ 0.6 门槛约需 p_top≈0.66）。调门槛前先看这个。
+	MinConfidence float64 `yaml:"min_confidence"`
+	// Mode 生效模式：off（缺省）| shadow | active。
+	Mode string `yaml:"mode"`
+}
+
+// DecisionMode 归一后的生效模式（未配/非法 ⇒ off；**非法值不静默放行**——
+// 拼错的模式名等同"配了但不生效"，落 off 并由 boot WARN 显性化）。
+func (d DecisionConfig) DecisionMode() string {
+	switch strings.ToLower(strings.TrimSpace(d.Mode)) {
+	case DecisionModeShadow:
+		return DecisionModeShadow
+	case DecisionModeActive:
+		return DecisionModeActive
+	default:
+		return DecisionModeOff
+	}
+}
+
+// DecisionOn 是否会发起决策模型调用（off=false ⇒ 链路上完全不碰决策面）。
+func (d DecisionConfig) DecisionOn() bool { return d.DecisionMode() != DecisionModeOff }
+
+// DecisionShadow 是否影子模式（调用但不采纳）。
+func (d DecisionConfig) DecisionShadow() bool { return d.DecisionMode() == DecisionModeShadow }
+
+// DecisionConfigured 端点是否已配（未配时即便 mode=active 也无对象可调——
+// 装配面据此 WARN，不静默假装生效）。
+func (d DecisionConfig) DecisionConfigured() bool { return strings.TrimSpace(d.BaseURL) != "" }
+
+// DecisionAPIKeyEnv 密钥环境变量名（缺省 BQ_DECISION_API_KEY）。
+func (d DecisionConfig) DecisionAPIKeyEnv() string {
+	if v := strings.TrimSpace(d.APIKeyEnv); v != "" {
+		return v
+	}
+	return "BQ_DECISION_API_KEY"
+}
+
 // GuardOn 身份守卫开关（nil=缺省开；yaml 显式 false 才关——applyDefaults 不强写）。
 func (c Config) GuardOn() bool { return c.IdentityGuard.Enable == nil || *c.IdentityGuard.Enable }
 

@@ -16,8 +16,8 @@ import (
 	"testing"
 
 	"git.enjoye.top/enjoydream/bianque/internal/agents"
-	"git.enjoye.top/enjoydream/bianque/internal/decision"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/intent"
+	"github.com/oagentkit/llm/decision"
 )
 
 // fakeDecisionServer 假 System One 端点（协议同 Jev/Laya）。

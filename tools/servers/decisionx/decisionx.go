@@ -34,8 +34,8 @@ import (
 	"sync"
 	"time"
 
-	"git.enjoye.top/enjoydream/bianque/internal/decision"
 	"git.enjoye.top/enjoydream/bianque/tools/serverkit"
+	"github.com/oagentkit/llm/decision"
 
 	"github.com/mark3labs/mcp-go/mcp"
 	"github.com/mark3labs/mcp-go/server"

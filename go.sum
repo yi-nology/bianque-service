@@ -652,12 +652,12 @@ github.com/nikolalohinski/gonja v1.5.3/go.mod h1:RmjwxNiXAEqcq1HeK5SSMmqFJvKOfTf
 github.com/nxadm/tail v1.4.8 h1:nPr65rt6Y5JFSKQO7qToXr7pePgD6Gwiw05lkbyAQTE=
 github.com/nxadm/tail v1.4.8/go.mod h1:+ncqLTQzXmGhMZNUePPaPqPvBxHAIsmXswZKocGu+AU=
 github.com/nyaruka/phonenumbers v1.0.55/go.mod h1:sDaTZ/KPX5f8qyV9qN+hIm+4ZBARJrupC6LuhshJq1U=
-github.com/oagentkit/agent v0.10.5 h1:GW9G/PjcvzbPTz5Tw0WuOlSMJLJlxIiY6KrRSI62HtY=
-github.com/oagentkit/agent v0.10.5/go.mod h1:r5KXfJMphl4bW+AIzZbekM6zgLrJ5KgfK71L92zBuWc=
+github.com/oagentkit/agent v0.10.6 h1:Azd/CTtivdP1ZalfVJ66rUalCOMC5iziCK2dueI6m5o=
+github.com/oagentkit/agent v0.10.6/go.mod h1:Gb1MQ672V+6NpIOVWVpom4S/nG3VWnmc4taAwLGk9Y8=
 github.com/oagentkit/guardx v0.14.0 h1:F8lw9/+DHCU1ixCuCzudDhK+tlKf/7NjZi2TFNBCUYw=
 github.com/oagentkit/guardx v0.14.0/go.mod h1:vP5TRV0Muxtb8w5cpCnNhX80Lm/b9FX5el6lBuh5Ays=
-github.com/oagentkit/llm v0.15.2 h1:V9YKsR5KhTsnXFzlPiMJNqaCszNW69tRasKWj3C1vXQ=
-github.com/oagentkit/llm v0.15.2/go.mod h1:aUxZna4Cr1R8gEqXwIpSNeXmfD0qlUkmsgUN54m9vvk=
+github.com/oagentkit/llm v0.16.0 h1:6O86UXpG+h8czIz1XWqSeMTeR7/pukwN8FIAAbHx+wo=
+github.com/oagentkit/llm v0.16.0/go.mod h1:zDQXPFsbQ7xNtSrlcFezb+Twbu6u1sov0p/2EycMkXo=
 github.com/oagentkit/mcpkit v0.8.5 h1:zpRSfhlhvTeYAJHHVlHLeOMEgq0uD0WJNJvs+OMgWTk=
 github.com/oagentkit/mcpkit v0.8.5/go.mod h1:PKER94ui7uP0eI3/twdd7fD2m0cJxXFpONWiVoHsEVs=
 github.com/oagentkit/queue v0.6.3 h1:zwz3We19BckY2wK4689tSWtQZONhCoyKuXCAFA5pFRs=
@@ -921,8 +921,8 @@ github.com/xordataexchange/crypt v0.0.3-0.20170626215501-b2862e3d0a77/go.mod h1:
 github.com/yalp/jsonpath v0.0.0-20180802001716-5cc68e5049a0/go.mod h1:/LWChgwKmvncFJFHJ7Gvn9wZArjbV5/FppcK2fKk/tI=
 github.com/yargevad/filepathx v1.0.0 h1:SYcT+N3tYGi+NvazubCNlvgIPbzAk7i7y2dwg3I5FYc=
 github.com/yargevad/filepathx v1.0.0/go.mod h1:BprfX/gpYNJHJfc35GjRRpVcwWXS89gGulUIU5tK3tA=
-github.com/yi-nology/agent-harness v0.11.0 h1:DX5Ab/wq5JxqEO2L/4zyGMorO+MqghkE/xU5cVvfRZM=
-github.com/yi-nology/agent-harness v0.11.0/go.mod h1:A3ZxrdfOIBKus/TAH8eaiUqQGqqq3MSMVn29boB0RP8=
+github.com/yi-nology/agent-harness v0.12.0 h1:/2RoY+qQ3yw4+kwZEOf9duk8GEyNc6LL7GSjemmzy2o=
+github.com/yi-nology/agent-harness v0.12.0/go.mod h1:dzX+wrahYSGZGIXGLRUK12h0lXHsNYu4RYRw71/B8jA=
 github.com/yi-nology/agent-memory v0.8.0 h1:M+L08VXu8nyz3GNyc15XYfPUUh+5UPcTzkzJPwDVlSs=
 github.com/yi-nology/agent-memory v0.8.0/go.mod h1:cv8n4oNXWIFuxh8tnshxHmIHgV4tgyv9PxmxNkuWkaw=
 github.com/yosida95/uritemplate/v3 v3.0.2 h1:Ed3Oyj9yrmi9087+NczuL5BwkIc4wvTb5zIM+UJPGz4=

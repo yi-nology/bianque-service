@@ -21,8 +21,8 @@ import (
 	"time"
 
 	"git.enjoye.top/enjoydream/bianque/internal/agents"
-	"git.enjoye.top/enjoydream/bianque/internal/decision"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/intent"
+	"github.com/oagentkit/llm/decision"
 )
 
 // liveDecisionRouter 装一个「决策面真接 + LLM 桩」的路由器。

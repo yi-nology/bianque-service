@@ -317,7 +317,8 @@ const SchemaTerminalSession = `{
 // uncertain 语义（判读口径，勿当装饰字段）：列的是**有效置信度低于门槛**的题。
 // 置信度衡量分布集中度，**不保证结论正确**；低置信=分布没收敛，消费方应视为
 // "未决"而非"低分答案"。
-//   - **置信度口径在我方**（internal/decision.EffectiveConfidence）：按 Jev 公开公式
+//   - **置信度口径单源**（上游 github.com/oagentkit/llm/decision 的
+//     Answer.EffectiveConfidence）：按 Jev 公开公式
 //
 // 从概率分布本地算（choice=(N·p_top−1)/(N−1)；score=max(0,1−Σpᵢ|i−m|/MAD)；
 // noul=|2p−1|）。**不直接用端点给的 confidence**——真机实测两后端口径不一

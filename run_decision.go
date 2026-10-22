@@ -12,9 +12,9 @@ import (
 	"github.com/oekit/logx"
 
 	"git.enjoye.top/enjoydream/bianque/internal/conf"
-	"git.enjoye.top/enjoydream/bianque/internal/decision"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler"
 	"git.enjoye.top/enjoydream/bianque/internal/metrics"
+	"github.com/oagentkit/llm/decision"
 )
 
 // setDecisionFace 装配决策模型快路径（System One 协议：Jev 托管 / Laya 自托管）。

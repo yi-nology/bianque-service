@@ -3,6 +3,35 @@
 格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)；
 版本节奏随 Phase 里程碑（见 `docs/PHASE*_PLAN.md`），条目按日期倒序。
 
+## [Phase④] - 2026-10-23 · 批次四百一十六 · 决策面下沉上游：本仓客户端删除，改用上游包
+
+### Changed
+- **删除本仓 `internal/decision`（System One 协议客户端 + 校准置信口径 + mock + 预热）**，
+  改用上游 **`github.com/oagentkit/llm/decision`（v0.16.0）** ⇒ 消掉**第二份实现**
+  （harness AGENTS.md 明令「与上游并存第二份实现」是重复面）。
+  口径公式（choice `(N·p_top−1)/(N−1)`、score `max(0,1−Σpᵢ|i−m|/MAD)`、noul `|2p−1|`）
+  与 mock/预热**逐字搬上游**；本地算法与后端 `x_jev_confidence` 逐位一致（实测
+  0.9712 / 0.6769）⇒ 公式被后端实现交叉验证过这件事由上游文档承载。
+- **依赖地板跟到发版时刻的最新**：oagentkit/agent v0.10.5→**v0.10.6**（router 决策面）、
+  oagentkit/llm v0.15.2→**v0.16.0**（decision 子包）、yi-nology/agent-harness
+  v0.11.0→**v0.12.0**（判定面契约），oagentkit/obs v0.9.5→v0.9.6（间接地板）。
+  **下游若同步升级：跑 `go mod tidy`**（地板抬高对下游是隐式破坏性变更）。
+- **架构 policy 撤登记**：`internal/decision` 模块（roots/requires/owner）从
+  `modules` 段移除（包已不存在——留登记等于给门禁一个空模块），`engine` 的 requires
+  去掉 `decision`；`tools/` 的注释同步（它现在只 import internal 一处 approvaltoken，
+  决策面客户端是外部依赖，不在 modules 段登记）。
+
+### Notes
+- **编排留宿主、协议与口径下沉上游**（分层理由写进代码注释）：本仓意图路由是**六层
+  决策链**（硬规则→消歧→P0→语义层→决策面→LLM 面→词表→兜底），且**mock/确定性
+  模式下根本没有 LLM 面**（`chatModel=nil` ⇒ 上游 router 实例不存在）——快路径必须
+  能在没有 LLM 时独立成立（e2e 与本地演示都跑 mock 档）。上游 router 的决策面是
+  单层组件，直接套用会**让快路径在 mock 档变成死代码**。
+- **接口不重造**：本仓的适配器实现上游 `agentkitrouter.DecisionFace` 窄接口 ⇒ 同一份
+  实现既能接本仓六层链，也能插进上游 router（其它宿主直接复用）。
+- **行为零变化**：决策面的判定语义（门槛/回落/影子/留痕/指标）逐条保持；变化只在
+  「同一段代码住在哪个仓」。
+
 ## [Phase④] - 2026-10-23 · 批次四百一十五 · 工作流编排 v2 退役闸门 + 包链装载期自动迁移
 
 ### Added

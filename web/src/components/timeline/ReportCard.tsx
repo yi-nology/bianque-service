@@ -12,7 +12,7 @@
 import { App as AntApp, Button, Card, Collapse, Segmented, Space, Tag, Typography } from 'antd';
 import { ApartmentOutlined, FileSearchOutlined, ForkOutlined, PrinterOutlined, ThunderboltOutlined } from '@ant-design/icons';
 import { Sources } from '@ant-design/x';
-import { Suspense, lazy, useMemo, useState } from 'react';
+import { Suspense, lazy, memo, useMemo, useState } from 'react';
 import { useTypewriter } from '../../hooks/useTypewriter';
 import { registerArtifact } from '../../api/artifacts';
 import { errMsg } from '../../api/client';
@@ -42,7 +42,7 @@ function useSanitizedReport(markdown: string) {
   return { clean, main, evidence: split.evidence, evidenceCount: split.evidenceCount };
 }
 
-export function ReportCard({
+export const ReportCard = memo(function ReportCard({
   sessionID,
   markdown,
   animate,
@@ -268,4 +268,4 @@ export function ReportCard({
       {!typing && sessionID && <FeedbackBlock sessionId={sessionID} />}
     </Card>
   );
-}
+});

@@ -8,7 +8,7 @@
 // 走 useInjectInput 统一通道（运行中自动排队、终态开新轮语义与 Composer 发送同源），
 // 历史事件照旧不改；只读分享态与系统合成消息不出操作。
 import { Button, Tag, Tooltip, Typography } from 'antd';
-import { useEffect, useRef, useState } from 'react';
+import { memo, useEffect, useRef, useState } from 'react';
 import { fmtClock } from '../../utils/datetime';
 import { AimOutlined, EditOutlined, PaperClipOutlined, ReloadOutlined } from '@ant-design/icons';
 import { downloadFile, humanSize } from '../../api/files';
@@ -68,7 +68,7 @@ function CollapsibleMessageBody({ text }: { text: string }) {
   );
 }
 
-export function UserMessage({
+export const UserMessage = memo(function UserMessage({
   text,
   queued,
   consumed,
@@ -180,4 +180,4 @@ export function UserMessage({
       </div>
     </div>
   );
-}
+});

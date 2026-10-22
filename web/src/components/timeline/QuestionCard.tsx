@@ -5,7 +5,7 @@
 // 分享只读态展示问题与结局不给按钮；pending 态由 EventTimeline 折叠保护/定位闪烁
 // 免费继承（待响应卡族单源）。
 import { App as AntApp, Badge, Button, Card, Input, Space, Tag, Tooltip, Typography } from 'antd';
-import { useState } from 'react';
+import { memo, useState } from 'react';
 import * as approvalsApi from '../../api/approvals';
 import { errMsg } from '../../api/client';
 import { useSessionStore } from '../../store/sessionStore';
@@ -35,7 +35,7 @@ function parseAsk(planReport?: string): AskPayload {
   return { question: planReport };
 }
 
-export function QuestionCard({ approval: a, readonly = false }: { approval: ApprovalView; readonly?: boolean }) {
+export const QuestionCard = memo(function QuestionCard({ approval: a, readonly = false }: { approval: ApprovalView; readonly?: boolean }) {
   const { message } = AntApp.useApp();
   const upsertApproval = useSessionStore((s) => s.upsertApproval);
   const payload = parseAsk(a.plan_report);
@@ -152,4 +152,4 @@ export function QuestionCard({ approval: a, readonly = false }: { approval: Appr
       </Space>
     </Card>
   );
-}
+});

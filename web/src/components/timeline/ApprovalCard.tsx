@@ -3,7 +3,7 @@
 import { App as AntApp, Badge, Button, Card, Collapse, Input, Radio, Space, Tag, Tooltip, Typography } from 'antd';
 import { fmtDateTime } from '../../utils/datetime';
 import { DesktopOutlined } from '@ant-design/icons';
-import { useState } from 'react';
+import { memo, useState } from 'react';
 import * as approvalsApi from '../../api/approvals';
 import { errMsg } from '../../api/client';
 import { useSessionStore } from '../../store/sessionStore';
@@ -22,7 +22,7 @@ function useCountdown(expiresAt: string, active: boolean): number | null {
   return Number.isFinite(remain) ? Math.max(0, Math.floor(remain)) : null;
 }
 
-export function ApprovalCard({ approval: a, onDecided, readonly = false }: { approval: ApprovalView; onDecided?: (fresh: ApprovalView) => void; readonly?: boolean }) {
+export const ApprovalCard = memo(function ApprovalCard({ approval: a, onDecided, readonly = false }: { approval: ApprovalView; onDecided?: (fresh: ApprovalView) => void; readonly?: boolean }) {
   const { message } = AntApp.useApp();
   const upsertApproval = useSessionStore((s) => s.upsertApproval);
   const sessionHost = useSessionStore((s) => s.session?.host || '');
@@ -192,4 +192,4 @@ export function ApprovalCard({ approval: a, onDecided, readonly = false }: { app
       </Space>
     </Card>
   );
-}
+});

@@ -2392,3 +2392,18 @@ body.sider-resizing .ant-layout-sider {
   color: var(--fn-text-tertiary);
   font-size: 11px;
 }
+
+/* ── 浏览器原生虚拟化（content-visibility）──
+   屏外子树跳过布局与绘制（浏览器自带的虚拟化）⇒ 长会话里屏外的卡片不再参与
+   布局/绘制成本（markdown 报告卡是大头）。
+
+   ⚠️ **不换滚动容器、不动 DOM 结构** —— 这是选它而不选虚拟列表库的理由：
+   换库（如 react-virtuoso）要重做四套既有机制——sticky 视图切换条 / 查找锚点定位 /
+   流式自动吸底 / 前插保位；而 content-visibility 让这四套**原样保留**。
+
+   contain-intrinsic-size: auto <h> —— `auto` 记住上次渲染的真实尺寸（首次用估值），
+   屏外占位高度贴近真实高度 ⇒ 滚动条长度与 ⌘F 定位都不跑偏。 */
+.chat-msg-row {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 96px;
+}

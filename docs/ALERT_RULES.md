@@ -42,6 +42,17 @@ groups:
 
   - name: bianque-llm
     rules:
+      # **LLM 限流重试耗尽**（该模型在退避重试后仍失败：凭证/额度/网关故障）。
+      # 为什么必须是这条而不是别的（2026-10-22 215 实弹）：整场 LLM 不可用的故障在
+      # 事件面（只有 attempt_retried 与报告正文）、指标面（llm_calls 只在**成功**时
+      # 自增 ⇒ 一次都没成功就完全不出现；单一模型无备时 failovers/breaker 也不出现）、
+      # 告警面（215 无 Prometheus 抓取）**三处全静默**——只有「重试耗尽」这个失败
+      # 定型点能直接表达「LLM 不可用」。
+      - alert: BianqueLLMRetryExhausted
+        expr: increase(bianque_llm_retry_exhausted_total[10m]) > 0
+        for: 5m
+        labels: {severity: critical}
+
       # 模型熔断打开（该模型持续不可用，已切备——观察恢复）。
       - alert: BianqueLLMBreakerOpen
         expr: bianque_llm_breaker_opens_total > 0

@@ -358,7 +358,9 @@ export function Composer(props: {
 
   // 模式切换：会话级档位即时生效（进行中的轮按已读模式跑完，下一轮走新流程）
   const switchMode = (m: ConvMode) => {
-    if (!sessionID || m === (convMode ?? 'auto')) return;
+    // 服务端「未设模式」回的是**空串**（非 null/undefined）⇒ 兜底必须用 || 而不是 ??
+    // （?? 不兜空串 ⇒ 切到 auto 时判不出「已是 auto」，多打一次 API；提示里模式名也会整段空掉）。
+    if (!sessionID || m === (convMode || 'auto')) return;
     setSwitching(true);
     void setSessionMode(sessionID, m)
       .then(() => {
@@ -531,7 +533,7 @@ export function Composer(props: {
               <ModePicker
                 icon={<BranchesOutlined />}
                 label="对话模式"
-                value={convMode ?? 'auto'}
+                value={convMode || 'auto'}
                 options={CONV_MODE_OPTIONS}
                 onChange={(v) => switchMode(v as ConvMode)}
                 disabled={switching}
@@ -545,7 +547,7 @@ export function Composer(props: {
                 disabled={policySwitching}
               />
               <span className="composer-mode-hint">
-                {CONV_MODE_OPTIONS.find((o) => o.value === (convMode ?? 'auto'))?.label}
+                {CONV_MODE_OPTIONS.find((o) => o.value === (convMode || 'auto'))?.label}
                 {' · '}
                 {policyModePlain(policyMode)?.label ?? policyMode}
               </span>

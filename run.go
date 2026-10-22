@@ -1542,6 +1542,14 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 		log.Errorf("模型熔断打开（冷却期内直接切备）: model=%s lastErr=%s", modelName, lastErr)
 		metrics.ObserveLLMBreakerOpen(modelName)
 	}
+	// LLM 限流重试耗尽（2026-10-22 215 实弹补）：耗尽 = 失败**定型**。
+	// 此前这条面在事件/指标/告警三处都看不见 ⇒ 215 上「LLM 凭证失效 ⇒ 每个域降级 ⇒
+	// 会话仍 succeeded」整场故障静默了约 10 小时（llm_calls 一次都没成功、单一模型
+	// 无主备切换、告警无 Prometheus 抓取）⇒ 这里补一条直接信号 + 一条日志。
+	llm.OnLLMRetryExhausted = func(model string, attempts int) {
+		log.Errorf("LLM 限流重试耗尽（该模型本次调用失败）: model=%s attempts=%d", model, attempts)
+		metrics.ObserveLLMRetryExhausted(model)
+	}
 
 	// 后台任务统一注册（dispatcher/自动化/审批/恢复/飞轮/镜像/指标，见 background.go）。
 	(&bgDeps{

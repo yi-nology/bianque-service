@@ -7440,3 +7440,74 @@ architecture-check ✅ + ledger-sections-check ✅ + api-body-types-check ✅ + 
   「升级后能不能编过」就变成对替身的断言，对生产无效。
 - **读 CHANGELOG 还要读「我们用不用得到」**：guardx v0.14.0 的 permgate 语义修正是
   真实变更，但本仓只用 logredact ⇒ 不受影响 ⇒ **不读就白紧张，读了才知道影响面为零**。
+
+### 8.61 本轮（2026-10-22 21:19–21:50）：**215 部署 + 10 轮长对话实弹 —— 挖出「LLM 全挂却全静默」**（批次四百零七）
+
+用户令：「部署 215 进行长对话测试，看看有什么问题」。
+
+#### 8.61.1 部署
+
+`scripts/deploy-215.sh`（rsync 模式，外层零改）→ 版本 **5b6aa70a**：交叉编译（内嵌控制台 +
+tools）→ 备份现役 → rsync 二进制与运行时定义 → compose build/up → 发版静默窗（running
+会话排水）→ 健康验证（容器 healthy / `/health` 200 / `/console` 200 / 版本核对一致）✅。
+
+#### 8.61.2 长对话实弹（10 轮，同一会话连续注入）
+
+| 口径 | 结果 |
+|---|---|
+| 轮次 | 10 轮全部 `status=succeeded` |
+| 每轮耗时 | **62.1s**（首轮 2.0s）——全耗在退避重试上 |
+| 事件总数 | 226（user_input/turn_started/session_created/intent_routed/step_started/memory_recalled/context_composition/step_finished/report_delta/session_finished/turn_ended 各 10；`attempt_retried` **66**；`report_violation` **10**） |
+| `llm_usage` 事件 | **0 条** |
+| error 级事件 | **0 条** |
+
+#### 8.61.3 ⭐ 根因：215 的 LLM 凭证无模型权益（与本次部署无关）
+
+服务端日志逐字：`429 Too Many Requests … Your token-plan quota has been exhausted`；
+**用 215 的 key 直调 MaaS 独立复核** ⇒ `{"code":"AccessDenied.Unpurchased","message":"Access to model denied…"}`。
+同 key 探测其它模型：`deepseek-v3.2` 同样 403 无权益，其余模型 404 不存在 ⇒
+**该 key 没有任何可用模型** ⇒ 平台侧改配置无解，需账号侧开通。
+
+**与部署无关的证据**：215 库里最后一次 `llm_usage` 是 11:41（部署在 21:30）⇒
+**部署前 10 小时就没有成功的 LLM 调用**；11:30 的会话有 70 条 llm_usage ⇒ 权益是在那之后失效的。
+
+#### 8.61.4 「假成功」链条：为什么故障全程看不见
+
+1. LLM 无权益 ⇒ 每个调用 429；2. 退避重试 5 次耗尽（62s/轮）；
+3. 域 agent 失败 ⇒ 出「该域 agent 失败/未确认」的**兜底占位报告**；
+4. 报告契约校验不通过（`report_violation` 每轮 1 次）⇒ 再转一轮 ⇒ 仍是兜底；
+5. 轮次以 **succeeded** 收口 ⇒ 会话状态「成功」（头部有「待人工复核」徽标，但会话状态是成功）；
+6. **事件面 0 条 error**（失败只写在报告正文里）；7. **指标面 0 条 LLM 指标**
+   （`llm_calls` 只在**成功**时自增 ⇒ 一次都没成功就完全不出现；单一模型无主备 ⇒
+   `llm_failovers`/`llm_breaker_opens` 也不出现）；
+8. **传输面无人消费**：215 上**没有 Prometheus**（告警规则是 Prometheus rules 包，无人抓取），
+   OTel collector 只配了 **traces** 流水线（metrics/logs 是配置里明写的「挂账」）⇒
+   指标既到不了 collector，也到不了告警引擎。
+
+⇒ **「LLM 全挂」这个最该告警的故障，在 215 上事件/指标/告警三处全静默**（已持续约 10 小时）。
+
+#### 8.61.5 本轮落地的修复（两条）
+
+1. **「LLM 限流重试耗尽」指标 + 告警规则**（`bianque_llm_retry_exhausted_total{model}` +
+   `BianqueLLMRetryExhausted` 规则）：耗尽是失败**定型**的那个点（此前的 attempt 只是
+   「还要再试」）⇒ 它的计数是唯一能直接表达「LLM 不可用」的信号。
+   接线：`llm.OnLLMRetryExhausted` 钩子（`internal/llm/obs.go`）→ `RetryModel` 耗尽分支
+   （`retry_model.go`）→ `run.go` 装配（指标 + ERROR 日志）⇒ **失败当场留痕**。
+   判据 `TestRetryModelOnLLMRetryExhausted` 3 条（耗尽回调 1 次 / 重试后成功零回调 /
+   非 429 零回调）；`make alert-metrics-check` 通过（规则引用的指标确有定义）。
+2. **输入卡中段提示的模式名空串兜底**（生产实弹发现）：服务端对「未设模式」回的是
+   **空串**（非 null/undefined）⇒ `convMode ?? 'auto'` **不兜空串** ⇒ 提示里模式名整段空掉
+   （实弹显示「 · 执行前需我确认」），且「切到 auto」会多打一次 API ⇒ 改 `||`。
+
+#### 8.61.6 本轮推论
+
+- **「会话成功」不等于「工作成功」**：域 agent 全降级时轮次仍以 succeeded 收口 ⇒
+  状态面必须能表达「降级完成」才不至于骗人（头部「待人工复核」是现有的一点信号，
+  但事件/指标面没有）。
+- **指标要在「成功路径」之外留失败信号**：只记成功调用的指标（llm_calls/llm_tokens）
+  在「全挂」时**一次都不出现**——0 与「没跑过」不可区分 ⇒ 必须有一条在**失败定型点**
+  自增的计数。
+- **告警规则要有数据源**：规则包齐了、指标也定义了，但 215 上没有 Prometheus 抓取、
+  collector 又只有 traces 流水线 ⇒ 「指标存在」不等于「告警会 fire」（no data = no fire）。
+- **独立复核比日志更硬**：日志说「quota exhausted」，直调网关说「Unpurchased」——
+  两个词指向不同的处置（等恢复 vs 去开通）⇒ 排障必须有一次独立请求确认。

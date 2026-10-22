@@ -178,3 +178,46 @@ func TestIsThrottled(t *testing.T) {
 		t.Error("nil 不应判限流")
 	}
 }
+
+// TestRetryModelOnLLMRetryExhausted 2026-10-22（215 实弹补）：限流重试**耗尽**必须
+// 回调 OnLLMRetryExhausted —— 耗尽是失败**定型**的那个点，也是唯一能直接表达
+// 「LLM 不可用」的信号（llm_calls 只在成功时自增；单一模型无主备时 failovers/breaker
+// 同样不出现 ⇒ 215 那场「整场 LLM 全挂」在事件/指标/告警三处全静默）。
+//
+// 三条：① 耗尽回调 1 次；② 重试后成功零回调（还在重试 ≠ 不可用）；③ 非 429 零回调。
+func TestRetryModelOnLLMRetryExhausted(t *testing.T) {
+	var got []string
+	old := OnLLMRetryExhausted
+	OnLLMRetryExhausted = func(model string, attempts int) { got = append(got, model) }
+	defer func() { OnLLMRetryExhausted = old }()
+
+	// ① 耗尽：回调一次。
+	inner := &fakeThrottleModel{failN: 99, scriptErr: errors.New("429")}
+	m := newFastRetry(inner)
+	if _, err := m.Generate(context.Background(), []*schema.Message{{Content: "hi"}}); err == nil {
+		t.Fatal("耗尽应报错")
+	}
+	if len(got) != 1 {
+		t.Fatalf("耗尽应回调 1 次: %v", got)
+	}
+
+	// ② 重试后成功：零回调（还在重试不等于不可用）。
+	got = nil
+	inner = &fakeThrottleModel{failN: 2, scriptErr: errors.New("429")}
+	m = newFastRetry(inner)
+	if _, err := m.Generate(context.Background(), []*schema.Message{{Content: "hi"}}); err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 0 {
+		t.Fatalf("重试后成功不该回调: %v", got)
+	}
+
+	// ③ 非 429 透传：零回调。
+	got = nil
+	inner = &fakeThrottleModel{failN: 99, scriptErr: errors.New("500")}
+	m = newFastRetry(inner)
+	_, _ = m.Generate(context.Background(), []*schema.Message{{Content: "hi"}})
+	if len(got) != 0 {
+		t.Fatalf("非 429 不该回调: %v", got)
+	}
+}

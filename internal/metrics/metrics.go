@@ -157,6 +157,18 @@ var (
 		Help: "LLM 主模型熔断打开计数（model=模型名；非零=主模型持续故障，failover 已由熔断直切备模型）",
 	}, []string{"model"})
 
+	// llmRetryExhausted LLM 限流重试**耗尽**计数（2026-10-22 215 实弹补）。
+	//
+	// 为什么必须单独一条：llm_calls/llm_tokens 只在**调用成功**时自增 ⇒ LLM 整体不可用时
+	// 它们一次都不出现（0 与「没跑过」不可区分）；llm_failovers/llm_breaker_opens 只在
+	// 「主备切换/熔断打开」时自增 ⇒ 单一模型无备、或未配熔断时同样不出现。
+	// ⇒ 「限流重试耗尽」是失败**定型**的那个点，它的计数是唯一能直接表达
+	// 「LLM 不可用」的指标（215 实弹：整场故障在事件/指标/告警三处全静默）。
+	llmRetryExhausted = promauto.With(ekitmetrics.Registry).NewCounterVec(prometheus.CounterOpts{
+		Name: "bianque_llm_retry_exhausted_total",
+		Help: "LLM 限流重试耗尽计数（model=模型名；非零=该模型的调用在退避重试后仍失败，LLM 不可用/额度不足/网关故障）",
+	}, []string{"model"})
+
 	chainNodes = promauto.With(ekitmetrics.Registry).NewCounterVec(prometheus.CounterOpts{
 		Name: "bianque_chain_nodes_total",
 		Help: "诊断链节点执行计数（type=agent|tool|condition|approval|notify|execute；outcome=succeeded|skipped|degraded|rejected|expired|gate_wait；spec 2026-09-18-chain-v2-workflow §6）",
@@ -327,6 +339,13 @@ func ObserveLLMFailover(from, to, _ string) {
 // ObserveLLMBreakerOpen LLM 主模型熔断打开（llm.OnModelBreakerOpen 钩子驱动）。
 func ObserveLLMBreakerOpen(modelName string) {
 	llmBreakerOpens.WithLabelValues(modelName).Inc()
+}
+
+// ObserveLLMRetryExhausted LLM 限流重试耗尽（llm.OnLLMRetryExhausted 钩子驱动）。
+// 非零 = 该模型在退避重试后仍失败 ⇒ LLM 不可用/额度不足/网关故障（**唯一**能直接
+// 表达「LLM 全挂」的指标：llm_calls 只在成功时自增，单模型无备时 failovers/breaker 也不出现）。
+func ObserveLLMRetryExhausted(modelName string) {
+	llmRetryExhausted.WithLabelValues(modelName).Inc()
 }
 
 // ObserveNegationHit 词表否定守门作废（agentkit/router.OnNegationHit 钩子驱动）。

@@ -6538,22 +6538,19 @@ version+name ⇒ 改实现不漂移已入账的账本 ⇒ 本次改 SQLite 实�
   ⇒ **总览页的这两个数字在生产上是 0**——不是「没有数据」，是「数据全 0」
   （比没有更坏：看板看着有数，其实无意义）。
 
-**根因（已定位到上游一行）**：`github.com/oagentkit/llm` v0.15.2 的 `NewUsageHandler`
-（`usage.go:96`）注册了 **非流式** 的 `OnStartFn`（写 `startKey`）与
-**流式** 的 `OnEndWithStreamOutputFn`（读 `startKey` 算 `DurationMS`），
-**但没有注册 `OnStartWithStreamInputFn`**；
-而 eino v0.9.21 的流式调用**只发** `TimingOnStartWithStreamInput`
-（`compose/utils.go:40`）+ `TimingOnEndWithStreamOutput`，
-且模型组件的 `OnStartWithStreamInput` 默认分支**不转发起点**
-（`utils/callbacks/template.go:307-317` 的 `default: return ctx`）
-⇒ **流式路径永远没有起点** ⇒ `DurationMS ≡ 0`。
+**根因归属**：⚠️ **本节原先写的根因（归给 `oagentkit/llm` 的 `NewUsageHandler`
+缺 `OnStartWithStreamInputFn`）是错的，已在 §8.53 订正**——
+真根因是**上游 `oagentkit/agent` 的 `agentrun.Usage` 载荷里没有 duration 字段**
+（生产走的是 agentkit 的 OnUsage 通道，不是 llm 侧那条）。
+**现象描述（恒 0）与消费方影响（总览时延面失真）不变**，错的只是根因归属。
 
-**为什么本机 mock 测不出来**：`llm.MockChatModel` 走**非流式** `Generate`
-⇒ 起点被写入 ⇒ 本机事件里 `duration_ms` 有 0/1/3/10/18 的值
-⇒ **判据覆盖不到生产形态**（mock 太快 + 非流式，两头都错）。
+**为什么本机 mock 测不出来**：mock 走**非 agentrun 直连**路径（llm 侧 eino
+callbacks 用量面板）⇒ 那条路**有**耗时 ⇒ 本机事件里 `duration_ms` 有
+0/1/3/10/18 的值 ⇒ **判据覆盖不到生产形态**（生产走 agentrun 流式通道）。
 
-**归属**：上游缺陷（本仓 `internal/llm/obs.go` 只做归因翻译，耗时值整段来自上游）
-⇒ 正解是上游补 `OnStartWithStreamInputFn`（一行）。
+**归属**：上游缺陷（`oagentkit/agent` 的载荷面；本仓 `internal/llm/obs.go` 与
+`internal/engine/runner/runner.go` 只做归因翻译/映射，耗时值整段来自上游载荷）
+⇒ 已向上游提 issue（§8.53.4）。
 本仓能做的：① 记录；② 在上游修好前，**总览的「LLM 时延分位 / 平均调用耗时」不可信**。
 
 #### 8.51.8 ⚠️ 误报复盘：「`cost_unpriced` 字段缺失」是**假的**
@@ -6709,3 +6706,81 @@ version+name ⇒ 改实现不漂移已入账的账本 ⇒ 本次改 SQLite 实�
   （并发会话在途面：其未跟踪新判据 `router_annotation_test.go` 对自己的在途路由
   改动报红，**非本轮引入**，本轮路径限定暂存未带入）；
 - 台账段号门禁：`scripts/check-ledger-sections.sh` ✅（§8.1..§8.52 连续）。
+
+### 8.53 本轮（2026-10-22 16:20–16:55）：**订正 §8.51.7 的根因归属——真根因在上游 `agent` 仓，不在 `llm` 仓**（批次三百九十九）
+
+#### 8.53.1 起因：提 issue 前的复核，推翻了上一节自己写的根因
+
+用户授权向上游提 issue。提之前按纪律逐层复核（**上游 issue 是对外可见动作，
+错了就是公开的错误结论，还会让上游按错的方向改代码**）——
+复核链路上翻出：§8.51.7 自己写的根因**不成立**。
+
+#### 8.53.2 错在哪：把「流式路径没有起点」当成了根因
+
+§8.51.7 写的是：`oagentkit/llm` 的 `NewUsageHandler` 注册了非流式 `OnStartFn`
+而没注册 `OnStartWithStreamInputFn` ⇒ 流式路径没有起点 ⇒ `DurationMS ≡ 0`。
+
+复核三步：
+
+| 步骤 | 结论 |
+|---|---|
+| ① eino 的流式调用到底触发哪个 timing | `compose/utils.go:140` 的 `streamWithCallbacks` = `runWithCallbacks(s, onStart[I], onEndWithStreamOutput[O], onError)` ⇒ **流式也发非流式的 `OnStart`**（`TimingOnStart`）⇒ 上游的 `OnStartFn` **会被触发** ⇒ 起点打得上 ⇒ §8.51.7 的前提不成立 |
+| ② 那生产为什么还是 0 | **生产的事件根本不来自 llm 那条通道**：`run_services.go:93-97` 写明「agentrun（ReAct）开流后走 runner 的 **OnUsage 通道**（`WithUsageSink` 同一 sink）——流式 OnEnd 拿不到 StreamReader 用量，两路互斥不双计」⇒ 生产走的是 **agentkit 的 OnUsage 通道** |
+| ③ 那条通道的载荷长什么样 | `oagentkit/agent` v0.10.4 `agentrun/agentrun.go:89` 的 `Usage` = prompt / cached / completion / reasoning / total / finish_reason —— **没有 duration 字段** ⇒ 消费方（`internal/engine/runner/runner.go:476` 的 `cfg.OnUsage` 映射闭包）**无从填起** ⇒ `llm.UsageRecord.DurationMS` 恒 0 |
+
+⇒ **真根因：`agentrun.Usage` 载荷缺 duration 字段**（上游 `oagentkit/agent`），
+**不是** `oagentkit/llm` 的 handler 缺陷。
+
+#### 8.53.3 决定性佐证：同一会话里两条通道，一条有耗时一条恒 0
+
+| 通道 | 调用 | `duration_ms` |
+|---|---|---|
+| **agentrun 流式**（`cfg.OnUsage`） | 69 次专家/合议调用 | **0**（逐条抽样 + 8 个环节聚合，全为 0） |
+| **非 agentrun 直连**（llm 侧 eino callbacks 用量面板） | 1 次意图路由调用 | **10469**（10.5s，真实值） |
+
+⇒ 同一进程、同一模型、同一张事件表 ⇒ **只有 agentrun 那条通道丢耗时**。
+若根因真是 llm 侧起点缺失，则**两条通道都该是 0**（直连那条也走 llm 侧 handler）⇒ 反例成立。
+
+#### 8.53.4 已向上游提 issue
+
+**`oagentkit/agent#22`**（https://github.com/oagentkit/agent/issues/22）——
+标题「agentrun.Usage 缺 duration 字段 ⇒ 流式调用的耗时在消费侧恒为 0
+（"没采到" 与 "零耗时" 不可区分）」。正文含：现象、下游症状（看板时延面结构性失真）、
+**两条通道的对照证据**、根因（载荷面缺字段）、**建议的最小改动**
+（`Usage` 加 `DurationMS int64` + 两个测量点候选：reactHandler 侧测 /
+复用 eino callbacks 的起点——eino 在 compose 层对流式调用同样触发非流式 `OnStart`，
+起点在上游侧拿得到）、以及**顺带排除 `oagentkit/llm`**（避免上游误改另一仓）。
+
+⚠️ **提 issue 前必须复核**：本轮差点把「没注册 `OnStartWithStreamInputFn`」发出去
+——是「提之前再走一遍调用链 + 找一个反例」救回来的。
+
+#### 8.53.5 推论（可复用的三条）
+
+1. **「现象对」不等于「根因对」**：§8.51.7 的现象（恒 0）与消费方影响（总览时延面
+   失真）**完全正确**，错的只是根因归属 ⇒ 订正时**只改根因段、保留现象段**
+   （否则读者会以为现象也被推翻了）。
+2. **归因要先问「生产实际走的是哪条路」**：同一个字段（`duration_ms`）由**两条通道**
+   分别产出（llm 侧 callbacks / agentkit 侧 OnUsage）⇒ 只读**其中一条**的实现
+   就会得出片面根因。**先问「生产走哪条」，再读那条的代码**。
+3. **对外结论要过一遍「反例检验」**：本轮的判别式是「若根因是 llm 侧起点缺失，
+   则直连那条通道也该是 0」⇒ 实测直连是 10469 ⇒ **原根因被推翻**。
+   这比「多读几遍代码」有效得多。
+
+#### 8.53.6 本仓侧：修复面不受影响 + 下一步挂账
+
+- §8.52 的**均耗时除数**修复**不受影响**（除数错是本仓自己的口径问题，
+  与「耗时从哪来」正交）⇒ 照常已入库（`6533f23e`）。
+- 本仓能做的：① 记录（§8.51.7 现象段 + 本节订正）；② 上游修好前，
+  **总览的「LLM 时延分位 / 平均调用耗时」不可信**——但两处都能兜住
+  （模型维 `avg_ms == 0 → '—'`、分位面因暴露 `Samples` 而判 0 有效样本）
+  ⇒ 现状下是「显示为无」而非「显示为错」，这是能做的最好结果。
+- ⚠️ **上游修好后必须配套补本仓那一跳**：`internal/engine/runner/runner.go` 的
+  `cfg.OnUsage` 映射闭包要把 `u.DurationMS` 填进 `llm.UsageRecord.DurationMS`
+  ⇒ **这是上游修好后的下一跳，别忘**（字段不存在时本仓无法编译引用，故本轮不能先写）。
+
+#### 8.53.7 验证矩阵
+
+- 根因复核：三步走查（eino 的 timing 配对 → 本仓生产走哪条通道 → 该通道载荷字段）
+  全部逐条自己读源码确认，**不依赖任何二手结论**；
+- issue 已发：`https://github.com/oagentkit/agent/issues/22` ✅（含对照证据与最小改动建议）；
+- 台账段号门禁：`scripts/check-ledger-sections.sh` ✅（§8.1..§8.53 连续）。

@@ -515,6 +515,20 @@ func (s *OverviewSvc) UsageReport(ctx context.Context, days int, teamSlug string
 		return nil, err
 	}
 	models := map[string]*UsageModelRow{}
+	// 有效耗时样本数（duration_ms>0 的调用数）：**均值的分母必须是有效样本数**，
+	// 不是总调用数。
+	//
+	// 为什么：`duration_ms=0` 不是「耗时 0 毫秒」，是「**没采到耗时**」——
+	// 上游流式路径缺起点（台账 §8.51.7）⇒ 生产侧逐次耗时恒为 0。累加时已跳过
+	// 这类样本，但若求均值时仍除以总调用数 ⇒ 每一次「没采到」都把均值往下摊
+	// ⇒ 均值被**系统性低估**，而且数字看着正常（察觉不到）。
+	//
+	// 何时会显形：上游修好后的**过渡窗口**里，统计窗内同时存在修前（0）与
+	// 修后（真值）的调用——正是混合样本形态。
+	//
+	// 与分位面同口径：`latencyStats` 早就跳 0 样本并暴露样本数 ⇒ 两个面对同一份
+	// 数据必须是同一个口径（否则同一个数两个说法）。
+	durSamples := map[string]int64{}
 	for _, ev := range events {
 		var p struct {
 			Model            string  `json:"model"`
@@ -537,11 +551,12 @@ func (s *OverviewSvc) UsageReport(ctx context.Context, days int, teamSlug string
 		m.CostUSD += p.CostUSD
 		if p.DurationMS > 0 {
 			m.AvgMS += p.DurationMS
+			durSamples[p.Model]++
 		}
 	}
 	for _, m := range models {
-		if m.Calls > 0 {
-			m.AvgMS /= int64(m.Calls)
+		if n := durSamples[m.Model]; n > 0 {
+			m.AvgMS /= n
 		}
 		rep.ByModel = append(rep.ByModel, *m)
 	}

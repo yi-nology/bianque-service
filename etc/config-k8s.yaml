@@ -111,10 +111,11 @@ llm:
   # breaker:                      # 主模型熔断（缺省开，仅在配了 fallback_model 时生效）：
   #   trip: 3                     #   连续失败 N 次开熔断，冷却期主模型秒败直接切备
   #   cooldown: 2m                #   冷却期满半开探测，成功闭合失败重开
-  # pricing:                      # 可选：单模型定价（USD / 1M tokens，键=模型名精确匹配）——
+  # pricing:                      # 可选：单模型定价（**USD** / 1M tokens，键=模型名精确匹配）——
   #   deepseek-v4.1-flash:              # 配了控制台才显示成本估算（llm_usage 落库时计价累加 cost_usd）
-  #     input_per_m: 2.0
-  #     output_per_m: 8.0
+  #     input_per_m: 0.30               # 影子单价：百炼按量价忙时 ¥2/1M（闲时 ¥1）÷ 6.69 CNY/USD（2026-10-22 汇率）
+  #     output_per_m: 1.20              # 同上：忙时 ¥8/1M（闲时 ¥4）。⚠ 厂商按**人民币**报价，此处必须已折成美元——
+  #                                     # 直接填 ¥2/¥8 会高估 6.69 倍（成本账虚高，业务结论失真）。
 approval:
   timeout: 30m # 超时 deny by default；联调可临时改 30s
   # require_separate_approver: true  # 审批人≠提审人：人为会话强制 confirm（默认关；防自选 auto 自提自批）

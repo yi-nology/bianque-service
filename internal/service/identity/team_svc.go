@@ -5,6 +5,7 @@ package identity
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"regexp"
 	"strings"
@@ -324,9 +325,33 @@ func (s *TeamSvc) Get(ctx context.Context, slug string) (*model.Team, error) {
 }
 
 // GetWithMembers 单团队名册行（GetTeam 端点装配；含逐人角色，批次二百四十五）。
+//
+// ⚠️ **哨兵在此翻译成 404**（2026-10-22 215 生产实弹修）：`repo.GetTeam` 返的是**裸哨兵**
+// `repo.ErrTeamNotFound`（`errors.New`，**不是** `*ekiterrors.BizError`）⇒ handler 的
+// `mw.Fail` 用 `errors.As(err, &bizErr)` **匹配不上** ⇒ 落兜底 **500**（不是 404）。
+//
+// 生产实弹：`GET /api/v1/teams/<不存在的 slug>` 返回 500（日志 `middleware-fail err=团队不存在`），
+// 而同文件 `Update`/`Delete` 因为**显式包了** `ekiterrors.NewNotFoundError` ⇒ 返回 404。
+// ⇒ **同一个 service 里两套写法**，断链只发生在「直接透传」的那几处。
+//
+// 修在此处（而不是 `Get`）的理由：`Get` 的哨兵语义被**内部判定面**依赖
+// （`requireTeamManager` 等处按「取不到 ⇒ 不许操作」用，不判错误类型），
+// 而 `GetWithMembers` 的**全部**调用点（3 处 handler）都**直达 `mw.Fail`** ⇒
+// 在此翻译 = 一次修好 3 个断链点 + 零内部契约影响。
+//
+// 与 `repo_team.go` 的注释契约对齐：那边写的是「域内哨兵（**服务层翻译 404**）」
+// ——此前**服务层没翻译**，契约是死条文（与台账 §8.41「仓库声明 ≠ 生产实际」同族）。
 func (s *TeamSvc) GetWithMembers(ctx context.Context, slug string) (*TeamWithMembers, error) {
 	t, err := s.Get(ctx, slug)
 	if err != nil {
+		if errors.Is(err, repo.ErrTeamNotFound) {
+			// WrapBizErrorWithStatus（不是 NewNotFoundError）：前者带 `Cause` 且实现 Unwrap
+			// ⇒ **保住底层哨兵链**（errors.Is 仍能判出 repo.ErrTeamNotFound；
+			// repo_team_test.go 的哨兵契约不被破坏），同时显式落 HTTPCode=404。
+			// 用 NewNotFoundError 会**丢链** ⇒ 哨兵不可判 ⇒ 是「修一个断三个」的改法。
+			return nil, ekiterrors.WrapBizErrorWithStatus(404, 404,
+				fmt.Sprintf("团队不存在: %s", slug), err)
+		}
 		return nil, err
 	}
 	row := s.withMembers(ctx, *t)

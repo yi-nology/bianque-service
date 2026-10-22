@@ -12,7 +12,24 @@ import (
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 )
 
-// ErrTeamNotFound / ErrTeamMemberNotFound 域内哨兵（服务层翻译 404）。
+// ErrTeamNotFound 域内哨兵（**服务层翻译 404**）。
+//
+// ⚠️ **翻译点是 service 层，不是这里**（2026-10-22 订正）：本仓的 repo 层有**两套**错误构造风格——
+//
+//	✅ getOr404 → notFoundf → *ekiterrors.BizError（自带 HTTPCode=404，handler 直落 404）
+//	❌ 裸哨兵 errors.New（**不是** BizError ⇒ handler 的 mw.Fail 用 errors.As 匹配不上
+//	   ⇒ 落兜底 500）
+//
+// 本哨兵属第二种 ⇒ **必须由 service 层翻译**才能落 404。翻译时**必须保链**
+// （`ekiterrors.WrapBizErrorWithStatus(404, 404, msg, err)`：带 Cause 且实现 Unwrap），
+// 否则 `errors.Is(err, ErrTeamNotFound)` 失效 ⇒ repo_team_test.go 的哨兵契约被打破。
+//
+// 翻译点：`TeamSvc.GetWithMembers`（2026-10-22 修；此前「服务层翻译 404」是**死条文**——
+// 只有 Update/Delete 翻译，GetWithMembers 直接透传 ⇒ `GET /api/v1/teams/:slug`
+// 对不存在的团队返 **500** 而非 404，2026-10-22 215 生产实弹）。
+//
+// ⚠️ `ErrTeamMemberNotFound` **无生产者**（全仓无 `return ErrTeamMemberNotFound`）⇒ 死声明；
+// 保留只为不破坏潜在的 `errors.Is` 判定 ⇒ **不是**「已覆盖」的证据。
 var (
 	ErrTeamNotFound       = errors.New("团队不存在")
 	ErrTeamMemberNotFound = errors.New("团队成员不存在")

@@ -8,6 +8,7 @@ package eval
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"sync"
@@ -210,6 +211,11 @@ func (s *EvalSvc) ListSets(ctx context.Context, v identity.Viewer) ([]model.Eval
 func (s *EvalSvc) GetSetCases(ctx context.Context, id uint64) ([]evalCase, error) {
 	set, err := repo.GetEvalSet(ctx, s.db, id)
 	if err != nil {
+		// 同 GetRun：裸哨兵须翻译成 404 BizError（否则 mw.Fail 落兜底 500）。
+		if errors.Is(err, repo.ErrEvalSetNotFound) {
+			return nil, ekiterrors.WrapBizErrorWithStatus(404, 404,
+				fmt.Sprintf("评测案例集不存在: %d", id), err)
+		}
 		return nil, err
 	}
 	var cases []evalCase
@@ -227,9 +233,24 @@ func (s *EvalSvc) ListRuns(ctx context.Context, limit int) ([]model.EvalRun, err
 	return repo.ListEvalRuns(ctx, s.db, limit)
 }
 
+// GetRun 运行详情（run + 逐案结果）。
+//
+// ⚠️ **哨兵在此翻译成 404**（2026-10-22 215 生产实弹修，与 team_svc 同族）：
+// `repo.GetEvalRun` 返的是**裸哨兵** `repo.ErrEvalRunNotFound`（`errors.New`，**不是**
+// `*ekiterrors.BizError`）⇒ handler 的 `mw.Fail` 用 `errors.As` **匹配不上**
+// ⇒ 落兜底 **500**（不是 404）。
+//
+// 同文件的 `CancelRun`（`:395` 附近）**显式包了** `NewNotFoundError` ⇒ 404 正常；
+// 这里**直接透传** ⇒ 500 ⇒ **同一个 service 里两套写法**。
+// 修法与 team_svc 同款：`WrapBizErrorWithStatus` 带 `Cause` 且实现 `Unwrap`
+// ⇒ 既落 404，又保住 `errors.Is(err, repo.ErrEvalRunNotFound)` 的哨兵可判性。
 func (s *EvalSvc) GetRun(ctx context.Context, id uint64) (*model.EvalRun, []model.EvalCaseResult, error) {
 	run, err := repo.GetEvalRun(ctx, s.db, id)
 	if err != nil {
+		if errors.Is(err, repo.ErrEvalRunNotFound) {
+			return nil, nil, ekiterrors.WrapBizErrorWithStatus(404, 404,
+				fmt.Sprintf("评测运行不存在: %d", id), err)
+		}
 		return nil, nil, err
 	}
 	cases, err := repo.ListEvalCaseResults(ctx, s.db, id)

@@ -6139,3 +6139,124 @@ SELECT * FROM "bq_session" ... err=context deadline exceeded
   症状与"对象没建"一样 ⇒ 排查方向被带偏。
 - **PG 的 `ADD COLUMN IF NOT EXISTS` 是空操作**（列已存在时）⇒ 任何"加列 + 收紧
   属性"的迁移，都必须**显式回填 + 显式收紧**，不能依赖 ADD COLUMN 的定义。
+
+### 8.49 本轮（2026-10-22 12:20–13:10）：**「资源不存在」的错误码断链——404 落成 500**（批次三百九十五）
+
+#### 8.49.1 起因：从上一轮的生产巡检里捡到的一个 500
+
+§8.48 的 215 生产分层验证里，78 条 GET 路由带凭据巡检出现**唯一一个 500**：
+`GET /api/v1/teams/<不存在的 slug>` ⇒ 500（应 404）。服务端日志逐字：
+
+```
+internal error component=middleware-fail err=团队不存在
+```
+
+真实 slug 返回 200 ⇒ 路由与数据面都正常 ⇒ 纯**错误码映射面**。
+上一轮把它记成「错误码映射瑕疵，不影响可用性」——本轮深挖后确认：**它是一个有明确根因、
+可测、可修的真缺陷**，且**同族面不止这一处**。
+
+#### 8.49.2 根因：错误链上「没有类型」，不是「类型不对」
+
+`mw.Fail`（`github.com/oekit/middleware`）的三层判定（`fail.go:65` 起）：
+
+1. `errors.As(err, &bizErr)` 命中 `*ekiterrors.BizError` ⇒ 按 `HTTPCode` 落码；
+2. 命中 `NotFoundErrChecker` ⇒ 404；
+3. 其余 ⇒ **兜底 500**（并打 `internal error` 噪声日志）。
+
+而 `internal/repo/repo_team.go` 的 `GetTeam` 返回的是**裸哨兵** `repo.ErrTeamNotFound`
+（`errors.New`，**不是** `*BizError`）⇒ 第 1 层匹配不上；宿主**未配**
+`mw.WithNotFoundChecker`（且上游那个 `atomic.Pointer` **没有导出 setter**，
+`StackConfig` 也无该字段 ⇒ 全局闸只能改外仓）⇒ 第 2 层不生效 ⇒ **落 500**。
+
+⚠️ **同一个 service 里两套写法**（这才是它能活到生产的原因）：
+`TeamSvc.Update` / `Delete` **显式包了** `ekiterrors.NewNotFoundError` ⇒ 404 正常；
+`TeamSvc.GetWithMembers` **直接透传**哨兵 ⇒ 500。
+
+而 `internal/repo/repo_team.go:15` 的注释写着「域内哨兵（**服务层翻译 404**）」
+⇒ **契约声明了 404、服务层没翻译** ⇒ 死条文（与 §8.41「仓库声明 ≠ 生产实际」同族）。
+
+#### 8.49.3 普查：不止一处（7 个 repo 哨兵逐个核实）
+
+派一路只读侦察做普查，**结论逐条自己复核**（侦察的产出是线索不是结论）。
+
+| 哨兵 | 状态 |
+|---|---|
+| `ErrTeamNotFound` | **断链**（`GetWithMembers` 透传 ⇒ 3 条路由落 500） |
+| `ErrEvalRunNotFound` | **断链**（`EvalSvc.GetRun` 透传 ⇒ `GET /api/v1/evals/runs/:id` 落 500） |
+| `ErrEvalSetNotFound` | **潜伏**（`GetSetCases` 同款透传，但该函数当前**无调用点** ⇒ 零路由面） |
+| `ErrTicketSourceNotFound` | 通（service 三处都显式包了 `NewNotFoundError`） |
+| `ErrMemoryAtomNotFound` | 通（service 判哨兵后包 404） |
+| `ErrTeamMemberNotFound` | **死声明**（全仓无 `return ErrTeamMemberNotFound`） |
+| `ErrImBindingNotFound` | **死声明**（`GetImBinding` 走 `firstOrNil`，未命中返 `(nil, nil)`） |
+
+侦察另报两个疑似点，**复核后排除**（都**不是** 500 断链）：
+- plugin「未登记」用 `fmt.Errorf`（非 BizError），但 handler 用 `mw.ErrorResp(c, 400, …)`
+  而非 `mw.Fail` ⇒ 落 400；
+- 凭证域裸哨兵 `credentials.ErrNotFound` 原样透传，但有独立 404 映射层
+  （`writeCredentialErr`）⇒ 通。
+
+#### 8.49.4 修法：service 层翻译，且**必须保链**
+
+**改 repo 层是错的**（实测会红）：repo 层哨兵被 `repo_team_test.go` / `repo_eval_test.go`
+等 8 处 `errors.Is` / 等值判定钉着；把哨兵换成 `*BizError` ⇒ **每次调用新分配指针**
+⇒ `errors.Is` 走指针相等 ⇒ 断言全红；且 `NewNotFoundError` 的 `Cause` 为 nil ⇒
+`Unwrap()` 返回 nil ⇒ 哨兵链彻底断 ⇒ 是「**修一个断三个**」的改法。
+
+正解 = service 层用 `ekiterrors.WrapBizErrorWithStatus(404, 404, msg, err)`
+（`oekit/pkg/errors/biz_error.go:95`）：它带 `Cause` 且实现 `Unwrap`
+⇒ ① `errors.As` 命中 ⇒ `mw.Fail` 落 **HTTPCode=404**；
+② `errors.Is(err, repo.ErrXNotFound)` **仍为真** ⇒ 8 处既有判定点全部不受影响。
+
+⚠️ **第一版用了 `NewNotFoundError` ⇒ 被自己的判据打红**（哨兵链断了）
+⇒ 才换成保链构造器。**教训**：改错误映射时，「码对了」不等于「链对了」——
+`errors.Is` 的判定面和 HTTP 码的判定面是**两条独立的轴**。
+
+**翻译点选 `GetWithMembers` 而非 `Get`**：`Get` 的另外 3 个消费点
+（`bianque_api.go:1522/3910/4778`）**丢弃错误自建 400** ⇒ `Get` 本身不是断链；
+`GetWithMembers` 是唯一把它送进 `mw.Fail` 的出口 ⇒ 在此翻译 = 一次修好 3 条路由
++ 零内部契约影响。
+
+#### 8.49.5 判据（跨层联动，钉的是**链路**不是内部函数）
+
+新增两个判据文件，结构同构：
+
+- **service 层**：不存在的资源 ⇒ 错误是 `*ekiterrors.BizError` 且 `HTTPCode==404`
+  + 文案可读 + **哨兵仍可判**（`errors.Is` 能判出底层哨兵）；
+- **链路层**：把该错误喂给**真实的** `mw.Fail`（`&app.RequestContext{}`）
+  ⇒ 响应状态码必须是 **404**（不是 500），且响应体不含兜底文案。
+
+⚠️ **为什么必须有链路层**：service 层对但链路断时（handler 换写法 / mw 换判定层），
+service 层判据仍绿 ⇒ 钉不住真实行为面。
+另加一条**对照面**：裸哨兵喂给 `mw.Fail` **必须**落 500 ⇒
+若哪天 mw 的判定层变了，这条会红 ⇒ 提醒复核「service 层翻译」这条契约是否还必要
+（而不是默默保留死代码）。
+
+**变异验证 3/3 红在预期点**：
+- 撤掉翻译（保留 import）⇒ 红在「错误类型是 `*errors.errorString`」+「经 mw.Fail 落 **500**」
+  （**与生产实弹逐字一致**）；
+- 换成不保链的 `NewNotFoundError` ⇒ 红在哨兵链断言；
+- ⚠️ **首个变异没打中**（直接删 `if` 块 ⇒ `errors` import 失编 ⇒ build failed，
+  看着像「没红」）⇒ 补占位引用重跑才真红 ⇒ **「变异没生效先怀疑变异，再怀疑判据」**
+  （§8.47 已栽过一次，同族问题第三次）。
+
+#### 8.49.6 顺带订正：把死条文改准
+
+`internal/repo/repo_team.go` 的哨兵注释原文「域内哨兵（服务层翻译 404）」
+⇒ 改为**写明两套错误构造风格的区别**（`getOr404`→`notFoundf`→`*BizError` ✅
+vs 裸哨兵 ❌）、**翻译点在哪**、**翻译必须保链**、以及本轮修掉的 500 实证；
+并标注 `ErrTeamMemberNotFound` 是**无生产者的死声明**（保留只为不破坏潜在判定点
+⇒ **不是**「已覆盖」的证据）。
+
+#### 8.49.7 本轮推论
+
+- **错误映射是「两条独立的轴」**：HTTP 码面（`*BizError` + `HTTPCode`）与
+  判定面（`errors.Is` 的哨兵链）。只修一条会**修坏另一条**——
+  本轮第一版就是「码对了、链断了」被自己的判据打红。
+- **同一个 service 里两套写法 = 契约未兑现的信号**：`Update`/`Delete` 包了、
+  `GetWithMembers` 没包 ⇒ 不是「忘了」，是**没统一**⇒ 判据没覆盖到那一条。
+  ⇒ **同类域要逐个核对**，不能只看主路径。
+- **兜底 500 会掩盖「资源不存在」**：前端拿到 500 会当服务端故障重试，
+  而真实语义是 404（不该重试）⇒ **重试放大**。
+- **注释写的是设计意图，代码写的是事实**：「服务层翻译 404」这句话在修复前**一直是假的**
+  ⇒ 与 §8.48.5 的「注释宣称绝不阻塞收尾簿记、代码顺序恰好相反」**同族**。
+  ⇒ **注释与代码的背离是独立于功能缺陷的一类债**，且更隐蔽（读代码的人会信注释）。

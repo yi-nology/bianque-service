@@ -32,6 +32,11 @@ import (
 // （succeeded/failed/skipped）+ 闸门扩展（running/waiting/approved/rejected/expired/blocked）。
 func (e *Engine) pubChainNode(sess *model.Session, st *contract.ChainRunState, path, nodeType, status string, extra map[string]any) {
 	payload := map[string]any{"chain": st.ChainSlug, "path": path, "node_type": nodeType, "status": status}
+	// 图模型（spec 2026-10-22 §5.7）：path 段即 node_id —— 增补 node_id 字段，
+	// 让消费方不必猜「path 是不是节点 id」（v2 树模型的 path 是层级路径）。
+	if st.Graph {
+		payload["node_id"] = path
+	}
 	for k, v := range extra {
 		payload[k] = v
 	}
@@ -65,14 +70,14 @@ func (e *Engine) execChainSteps(ctx context.Context, sess *model.Session, topID 
 			// 模板渲染带 sess.Host：与并行分支/execute/approval 同一 {{host}} 语义
 			//（此前主干传空串，模板作者在主干用 {{host}} 会拿到残句——2026-09-21 审计）。
 			// 续跑记录是主干专属策略：成功报告回传后落 resume。
-			if rep := e.runAgentNode(ctx, sess, topID, st, node, path, st.Chain, "链步骤失败"); rep != nil {
+			if rep, _ := e.runAgentNode(ctx, sess, topID, st, node, path, st.Chain, "链步骤失败"); rep != nil {
 				e.recordChainResume(sess, st, path, node.Agent, rep)
 			}
 		case "tool":
 			if e.ResumeReplay(sess, st, path, node.Tool, "tool") {
 				continue
 			}
-			rep := e.runToolNode(ctx, sess, topID, st, node, path)
+			rep, _ := e.runToolNode(ctx, sess, topID, st, node, path)
 			st.Append(rep)
 			if !adjudicate.IsPlaceholder(*rep) { // 失败降级占位不作续跑进度（deny-by-default）
 				e.recordChainResume(sess, st, path, node.Tool, rep)
@@ -106,7 +111,7 @@ func (e *Engine) execChainSteps(ctx context.Context, sess *model.Session, topID 
 // 只读快照）；degradedWhy=降级文案前缀。续跑复用/记录是主干专属策略，留在调用侧：
 // 返回 nil=失败降级（占位已入账），非 nil=成功报告。
 func (e *Engine) runAgentNode(ctx context.Context, sess *model.Session, topID *uint64,
-	st *contract.ChainRunState, node agents.ChainStep, path string, arts []protocol.Report, degradedWhy string) *protocol.Report {
+	st *contract.ChainRunState, node agents.ChainStep, path string, arts []protocol.Report, degradedWhy string) (*protocol.Report, error) {
 	instruction := chainRender(node.Instruction, st, sess.Host)
 	// 钉扎技能（spec 2026-09-30-chain-skill-pin）：钉了=该步强制 static 注入技能全文；
 	// instruction 留空时兜底一句按技能执行（RunRequest.Instruction 非空是协议基线）。
@@ -128,12 +133,15 @@ func (e *Engine) runAgentNode(ctx context.Context, sess *model.Session, topID *u
 		st.Append(&dr)
 		e.pubChainNode(sess, st, path, "agent", "failed", nil)
 		metrics.ObserveChainNode("agent", "degraded")
-		return nil
+		// 回传原始错误：图模型的节点级重试要按 error 链判瞬态（toolfail 分类），
+		// 拿到的是 error 而不是被降级报告包过的文本——文本判定的误伤代价是
+		// 白等一轮退避（≈62s 串行卡死）。
+		return nil, err
 	}
 	st.Append(rep)
 	e.pubChainNode(sess, st, path, "agent", "succeeded", pubExtra)
 	metrics.ObserveChainNode("agent", "succeeded")
-	return rep
+	return rep, nil
 }
 
 // append 记录节点产出（报告类节点更新 last 判定域；tool/notify 也产报告供聚合）。
@@ -316,9 +324,10 @@ func (e *Engine) runParallelNode(ctx context.Context, sess *model.Session, topID
 			case "agent":
 				// 渲染/钉扎/留痕/指标与主干同一执行器（runAgentNode）：artifacts=并行前
 				// 只读快照；续跑记录不作（分支内失败按 degraded 占位不阻塞他支）。
-				e.runAgentNode(ctx, sess, topID, bst, n, npath, arts, "并行分支步骤失败")
+				_, _ = e.runAgentNode(ctx, sess, topID, bst, n, npath, arts, "并行分支步骤失败")
 			case "tool":
-				bst.Append(e.runToolNode(ctx, sess, topID, bst, n, npath))
+				trep, _ := e.runToolNode(ctx, sess, topID, bst, n, npath)
+				bst.Append(trep)
 			}
 		}
 		return bst.Chain

@@ -108,7 +108,19 @@ type ChainDef struct {
 	Steps         []ChainStep `yaml:"steps"`
 	Dir           string      `yaml:"-"`
 	pack          string      `yaml:"-"`
+
+	// Version spec 版本号：0/缺省=v2 树模型；≥3=图模型（spec 2026-10-22 §5.1）。
+	Version int `yaml:"version"`
+	// Graph 图模型（version≥3 时由解析层填入；v2 树模型恒 nil）。
+	//
+	// 为什么图模型不直接顶替 Steps：路由条目合成、链顶 def 合成、Registry 注册等
+	// 下游消费方只认 ChainDef 的扁平字段——把图塞进 Steps 会让「图的边」在
+	// 「步骤数组」里失去类型表达的余地。改成挂指针，v2 路径零改动。
+	Graph *GraphDef `yaml:"-"`
 }
+
+// IsGraph 图模型链（version≥3 且图已解析）。
+func (c *ChainDef) IsGraph() bool { return c != nil && c.Graph != nil }
 
 // Pack 来源包名（消费方禁读私有字段；custom 链为 "custom"）。
 func (c *ChainDef) Pack() string { return c.pack }

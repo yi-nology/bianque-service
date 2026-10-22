@@ -1047,10 +1047,12 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 			}
 			return out
 		},
-		Chains:            agents.MergeChainDefs(snap.Chains, chainsSvc.EnabledChainDefs(rootCtx)), // 包链+启用自定义链（包链优先）
-		ChainNotify:       notify.ChainNotify,                                                      // 链 notify 节点推送缝
-		ChainAllowExecute: cfg.Chain.AllowExecute,                                                  // 链内 execute 节点总闸（缺省关，spec §14）
-		Log:               log, InstanceID: instanceID, Pricing: pricing, IntentModel: models.ModelName("intent"),
+		Chains:             agents.MergeChainDefs(snap.Chains, chainsSvc.EnabledChainDefs(rootCtx)), // 包链+启用自定义链（包链优先）
+		ChainNotify:        notify.ChainNotify,                                                      // 链 notify 节点推送缝
+		ChainAllowExecute:  cfg.Chain.AllowExecute,                                                  // 链内 execute 节点总闸（缺省关，spec §14）
+		ChainMaxGraphNodes: cfg.Chain.MaxGraphNodes,                                                 // 图模型节点预算（0=缺省 64，spec 2026-10-22 §5.6）
+		ChainMaxGraphDepth: cfg.Chain.MaxGraphDepth,                                                 // 图模型层数预算（0=缺省 16）
+		Log:                log, InstanceID: instanceID, Pricing: pricing, IntentModel: models.ModelName("intent"),
 		StepTimeout:                time.Duration(cfg.Scheduler.StepTimeout),
 		StepTimeoutOverrides:       schedulerStepTimeoutOverrides(cfg.Scheduler.StepTimeoutOverrides),
 		RecoverStall:               time.Duration(cfg.Cluster.RecoverStall),

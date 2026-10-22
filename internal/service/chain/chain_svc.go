@@ -514,22 +514,30 @@ func (s *ChainSvc) ValidateSpec(slug string, specYAML []byte) (*agents.ChainDef,
 	if s.registered != nil && s.registered(slug) {
 		probs = append(probs, "slug 与已注册专家同名：该专家的路由与粘性直派会被本链劫持，请换 slug")
 	}
-	probs = append(probs, agents.ValidateChainSteps(slug, def.Steps)...)
+	if def.IsGraph() {
+		// 图模型：图级校验（环/悬空边/多入口/变量引用/预算…，spec 2026-10-22 §5.2）
+		// + 节点字段规则（agents.ValidateGraph 内含，与 v2 同款逐字文案）。
+		probs = append(probs, agents.ValidateGraph(def.Graph)...)
+	} else {
+		probs = append(probs, agents.ValidateChainSteps(slug, def.Steps)...)
+	}
+	// 专家注册 / 钉技能 / 工具存在性：v2 树与 v3 图**同一套规则**——用统一遍历面
+	// （agents.WalkChainNodes）走，不分两处写（两处写必然漂）。
 	if s.registered != nil {
-		agents.WalkChainSteps(def.Steps, func(st agents.ChainStep) {
-			if agents.ChainStepType(st) == "agent" && !s.registered(st.Agent) {
-				probs = append(probs, "步骤专家未注册（包未加载或已下线）: "+st.Agent)
+		agents.WalkChainNodes(def, func(v agents.ChainNodeView) {
+			if v.Type == "agent" && !s.registered(v.Agent) {
+				probs = append(probs, "步骤专家未注册（包未加载或已下线）: "+v.Agent)
 			}
 		})
 	}
 	// 钉技能库联动（spec 2026-09-30-chain-skill-pin §2.2）：存在性/版本区间=阻断（坏
 	// 引用不让进视图）；未挂专家技能集=⚠ 建议（钉扎执行注入不依赖挂摘，页面可对齐）。
 	if s.skillCheck != nil {
-		agents.WalkChainSteps(def.Steps, func(st agents.ChainStep) {
-			if agents.ChainStepType(st) != "agent" || st.Skill == nil {
+		agents.WalkChainNodes(def, func(v agents.ChainNodeView) {
+			if v.Type != "agent" || v.Skill == nil {
 				return
 			}
-			if p := s.skillCheck(st.Agent, *st.Skill); p != "" {
+			if p := s.skillCheck(v.Agent, *v.Skill); p != "" {
 				probs = append(probs, p)
 			}
 		})
@@ -554,16 +562,16 @@ func (s *ChainSvc) ValidateSpec(slug string, specYAML []byte) (*agents.ChainDef,
 	// 留痕兜底不变。
 	if s.toolExists != nil {
 		seen := map[string]bool{}
-		agents.WalkChainSteps(def.Steps, func(st agents.ChainStep) {
-			if agents.ChainStepType(st) != "tool" || seen[st.Tool] {
+		agents.WalkChainNodes(def, func(v agents.ChainNodeView) {
+			if v.Type != "tool" || seen[v.Tool] {
 				return
 			}
-			seen[st.Tool] = true
-			if server, name, ok := agents.SplitChainToolRef(st.Tool); !ok {
+			seen[v.Tool] = true
+			if server, name, ok := agents.SplitChainToolRef(v.Tool); !ok {
 				// 引用形态非法是硬问题（与运行期同判）
-				probs = append(probs, "tool 节点引用非法（须 server.tool 形式）: "+st.Tool)
+				probs = append(probs, "tool 节点引用非法（须 server.tool 形式）: "+v.Tool)
 			} else if !s.toolExists(server, name) {
-				probs = append(probs, "\u26a0 工具未在 MCP 面发现（server 未装配/被禁用或工具名漂移）: "+st.Tool)
+				probs = append(probs, "\u26a0 工具未在 MCP 面发现（server 未装配/被禁用或工具名漂移）: "+v.Tool)
 			}
 		})
 	}
@@ -572,10 +580,13 @@ func (s *ChainSvc) ValidateSpec(slug string, specYAML []byte) (*agents.ChainDef,
 
 // ParseChainSpec YAML 文本 → ChainDef（slug 一致性在解析层兜住：spec 内 slug 与模板行
 // 不一致直接拒绝，防「改了模板 slug 忘改 spec」的漂移）。
+//
+// 版本分派在 agents.ParseChainDefYAML：顶层 version ≥ 3 ⇒ 图模型（nodes/edges），
+// 否则 v2 树模型（steps）。分派单源于模型层——服务层只管「解析出来的东西对不对」。
 func ParseChainSpec(expectSlug string, specYAML []byte) (*agents.ChainDef, error) {
-	var def agents.ChainDef
-	if err := yaml.Unmarshal(specYAML, &def); err != nil {
-		return nil, fmt.Errorf("spec YAML 解析: %w", err)
+	def, err := agents.ParseChainDefYAML(specYAML)
+	if err != nil {
+		return nil, err
 	}
 	if def.Slug == "" {
 		def.Slug = expectSlug
@@ -583,10 +594,16 @@ func ParseChainSpec(expectSlug string, specYAML []byte) (*agents.ChainDef, error
 	if def.Slug != expectSlug {
 		return nil, fmt.Errorf("spec 内 slug %q 与模板 slug %q 不一致", def.Slug, expectSlug)
 	}
+	if def.IsGraph() {
+		if len(def.Graph.Nodes) == 0 {
+			return nil, fmt.Errorf("链 %s 无节点", expectSlug)
+		}
+		return def, nil
+	}
 	if len(def.Steps) == 0 {
 		return nil, fmt.Errorf("链 %s 无步骤", expectSlug)
 	}
-	return &def, nil
+	return def, nil
 }
 
 // newChainTemplateID 模板主键（照 newAutomationID 惯例）。
@@ -628,7 +645,70 @@ func (s *ChainSvc) PreviewSpec(slug, specYAML string) (bool, string, []string) {
 	if len(issues) > 0 {
 		return false, "", issues
 	}
+	if def.IsGraph() {
+		return true, graphOutline(def.Graph), nil
+	}
 	return true, chainOutline(def.Steps, 0), nil
+}
+
+// graphOutline 图模型只读结构回显（保存前预览；与 chainOutline 同一用途的两种形态）。
+//
+// 形态：每行一个节点（id + 类型 + 标题 + 专属摘要），边单列成 "边" 段——
+// 树的缩进表达不了「谁指向谁」。
+func graphOutline(g *agents.GraphDef) string {
+	var b strings.Builder
+	for _, n := range g.Nodes {
+		b.WriteString(n.ID)
+		b.WriteString(" [")
+		b.WriteString(n.GraphNodeType())
+		b.WriteString("]")
+		if n.Title != "" {
+			b.WriteString(" ")
+			b.WriteString(n.Title)
+		}
+		switch n.GraphNodeType() {
+		case agents.GraphNodeAgent:
+			b.WriteString(" → " + n.Agent)
+		case agents.GraphNodeTool:
+			b.WriteString(" → " + n.Tool)
+		case agents.GraphNodeCondition:
+			var ids []string
+			for _, c := range n.Cases {
+				ids = append(ids, c.ID)
+			}
+			b.WriteString(" cases: " + strings.Join(ids, ", "))
+		case agents.GraphNodeApproval:
+			b.WriteString(" prompt: " + chainOutlineSummary(n.Prompt))
+		case agents.GraphNodeNotify:
+			b.WriteString(" message: " + chainOutlineSummary(n.Message))
+		case agents.GraphNodeExecute:
+			b.WriteString(" reason: " + chainOutlineSummary(n.Reason))
+		}
+		if p := n.EffectiveOnError(); p != agents.ErrPolicyContinueOnError {
+			b.WriteString(" on_error=" + p)
+		}
+		b.WriteString("\n")
+	}
+	if len(g.Edges) > 0 {
+		b.WriteString("边:\n")
+		for _, e := range g.Edges {
+			b.WriteString("  " + e.From)
+			if e.Port != "" && e.Port != agents.GraphPortOut {
+				b.WriteString(" [" + e.Port + "]")
+			}
+			b.WriteString(" → " + e.To + "\n")
+		}
+	}
+	return b.String()
+}
+
+// chainOutlineSummary 摘要化长文本（outline 用；截断单源在 chainOutline 内）。
+func chainOutlineSummary(s string) string {
+	s = strings.TrimSpace(s)
+	if len([]rune(s)) > 40 {
+		return string([]rune(s)[:40]) + "…"
+	}
+	return s
 }
 
 // chainOutline 只读缩进结构（condition/parallel 分支缩进一层；approval/execute 摘要化）。

@@ -1,0 +1,703 @@
+package flow
+
+// 图模型执行器（spec 2026-10-22-workflow-orchestration-v3-design §5.4–§5.6）。
+//
+// 与 v2 树执行器的根本差别：v2 是**递归下降**（execChainSteps 先序走树，condition 的
+// then/else 是子节点）；v3 是**波次调度**（拓扑分层，层内并发，层间串行），
+// 分支表达在**边**上而不是节点嵌套里。
+//
+// 三条语义决策（与 Dify 有意不同，理由在注释里）：
+//
+//  1. **AND 汇聚**：一个节点只有在它**全部入边**都被激活时才运行；任一入边未激活
+//     ⇒ 该节点跳过。Dify 是「任一入边激活即跑」——那会让「条件选了另一条分支」
+//     的下游节点照样运行，与作者的意图相反（条件分流形同虚设）。
+//     代价：作者想表达「任一分支有结果就跑」必须显式加一个 condition 节点。
+//  2. **单入口**：图有且只有一个无入边节点（v2 的 steps[0]）。多入口 = 图不连通，
+//     校验期即拒（见 agents.ValidateGraph）。
+//  3. **错误策略节点级**：v2 只有一种全局语义（失败降级占位继续），作者写不出
+//     「这步失败就终止」或「失败走另一条路」；v3 四种策略见 agents.ErrPolicy*。
+
+import (
+	"context"
+	"fmt"
+	"sort"
+	"strings"
+	"time"
+
+	syncx "github.com/oekit/concurrency/syncx"
+	"github.com/yi-nology/agent-harness/toolfail"
+
+	"git.enjoye.top/enjoydream/bianque/internal/agents"
+	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/adjudicate"
+	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
+	"git.enjoye.top/enjoydream/bianque/internal/metrics"
+	"git.enjoye.top/enjoydream/bianque/internal/model"
+	"github.com/yi-nology/agent-harness/eventbus"
+	"github.com/yi-nology/agent-harness/protocol"
+)
+
+// 图级事件类型。
+//
+// 为什么本地定义而不并入 harness eventbus 常量表：新增上游常量要等上游发版 +
+// 抬依赖（跨仓两跳），而图级事件是本仓自产的编排语义——先本地定义，
+// 上游补齐后再并入（AGENTS.md 纪律：能力能下沉优先，但不等它）。
+const (
+	// EventChainGraphStarted 图开始执行（对标 Dify GraphRunStartedEvent）。
+	EventChainGraphStarted = "chain_graph_started"
+	// EventChainGraphCompleted 图执行完成（对标 Dify GraphRunCompletedEvent）。
+	EventChainGraphCompleted = "chain_graph_completed"
+	// EventChainNodeVarUnresolved 节点模板引用了未解析的变量（不静默——空串与「值就是空」
+	// 在界面上长得一样，这是最难查的一类缺陷）。
+	EventChainNodeVarUnresolved = "chain_node_var_unresolved"
+	// EventChainNodeRetried 节点级重试发生（瞬态错误；只报 warn——重试成功是常态）。
+	EventChainNodeRetried = "chain_node_retried"
+)
+
+// 图执行预算缺省值（conf chain.max_graph_nodes / chain.max_graph_depth 可覆盖；
+// 0=走缺省）。
+const (
+	graphMaxNodesDefault = 64
+	graphMaxDepthDefault = 16
+)
+
+// graphEdgeRef 编译后的出边。
+type graphEdgeRef struct {
+	to   string
+	port string
+}
+
+// graphPlan 编译后的执行图（不可变；执行期只读）。
+type graphPlan struct {
+	nodes   map[string]*agents.GraphNode
+	out     map[string][]graphEdgeRef
+	inCount map[string]int
+	roots   []string
+}
+
+// compileGraph 图模型 → 执行图（邻接表 + 入度）。
+//
+// 环在编译期即拒（Kahn 分层放不下的节点即环上的节点）——运行期再发现环就晚了：
+// 波次调度会死等一个永远不就绪的节点。
+func compileGraph(g *agents.GraphDef) (*graphPlan, error) {
+	if g == nil {
+		return nil, fmt.Errorf("图模型为空")
+	}
+	p := &graphPlan{
+		nodes:   make(map[string]*agents.GraphNode, len(g.Nodes)),
+		out:     make(map[string][]graphEdgeRef, len(g.Nodes)),
+		inCount: make(map[string]int, len(g.Nodes)),
+	}
+	for i := range g.Nodes {
+		n := &g.Nodes[i]
+		if _, dup := p.nodes[n.ID]; dup {
+			return nil, fmt.Errorf("节点 id %q 重复", n.ID)
+		}
+		p.nodes[n.ID] = n
+		// 入度先补零：根节点（无入边）也必须在表里，否则分层时找不到它，
+		// 「放不下的节点即环上节点」会把整张图误判成环。
+		p.inCount[n.ID] = 0
+	}
+	for _, e := range g.Edges {
+		if _, ok := p.nodes[e.From]; !ok {
+			return nil, fmt.Errorf("边源节点 %q 不存在", e.From)
+		}
+		if _, ok := p.nodes[e.To]; !ok {
+			return nil, fmt.Errorf("边目标节点 %q 不存在", e.To)
+		}
+		port := e.Port
+		if port == "" {
+			port = agents.GraphPortOut
+		}
+		p.out[e.From] = append(p.out[e.From], graphEdgeRef{to: e.To, port: port})
+		p.inCount[e.To]++
+	}
+	for id, d := range p.inCount {
+		if d == 0 {
+			p.roots = append(p.roots, id)
+		}
+	}
+	sort.Strings(p.roots)
+	// 环检测：分层放不下的节点即环上节点。
+	//
+	// 用 done 集合标记已分层节点，**不从 indeg 里删**——删了之后 `indeg[ed.to]--`
+	// 会把已处理的节点重新建出来（值 -1），既分层不完又误报成环。
+	indeg := make(map[string]int, len(p.inCount))
+	for k, v := range p.inCount {
+		indeg[k] = v
+	}
+	done := make(map[string]bool, len(p.nodes))
+	placed := 0
+	for {
+		var layer []string
+		for id, d := range indeg {
+			if d == 0 && !done[id] {
+				layer = append(layer, id)
+			}
+		}
+		if len(layer) == 0 {
+			break
+		}
+		sort.Strings(layer)
+		placed += len(layer)
+		for _, id := range layer {
+			done[id] = true
+			for _, ed := range p.out[id] {
+				indeg[ed.to]--
+			}
+		}
+	}
+	if placed != len(p.nodes) {
+		return nil, fmt.Errorf("图存在环（节点 %d/%d 无法分层）", len(p.nodes)-placed, len(p.nodes))
+	}
+	return p, nil
+}
+
+// graphNodeOutcome 单个节点的执行结果。
+type graphNodeOutcome struct {
+	nodeID string
+	status string // succeeded|degraded|failed|skipped
+	err    error
+	// fatal 该错误是否**编排级**（编排被取消/停机）——只有这类错误才上抛终止
+	// 整次图执行。节点级失败（降级/策略处置）不是 fatal：它们由错误策略处置，
+	// 上抛会让「一个节点失败」变成「整条链失败」，与 v2 语义相反。
+	fatal bool
+	// abort 节点要求终止整图的原因（空=不终止）。图模型里每个节点有独立运行态，
+	// 节点态上的 Aborted 必须回传主状态，否则终止信号会丢（审批驳回就止不住链）。
+	abort string
+	// ports 本节点激活的出边端口（普通节点=out；condition=命中的 case id；
+	// fail-branch 策略= fail）。
+	ports []string
+	// reports 本节点产出的报告（并入链 artifacts）。
+	reports []protocol.Report
+	// resumeRef/resumeRep 只读节点成功后的续跑凭据（由主协程串行落库——并行期
+	// 写同一行会竞态）。
+	resumeRef string
+	resumeRep *protocol.Report
+	// caseID condition 节点命中的 case id。
+	caseID string
+	// unresolved 未解析的模板引用（留痕用）。
+	unresolved []string
+}
+
+// graphNodeRunner 节点执行器（可注入）。
+//
+// 为什么抽成参数而不是写死 e.runGraphNode：调度语义（波次、AND 汇聚、跳过级联、
+// 错误策略、预算闸）是**纯逻辑**，而节点执行要碰 DB 与 LLM。两者不拆开就只能
+// 靠 e2e 覆盖调度语义——而调度语义恰恰是最容易写错、又最难从端到端现象里
+// 定位的部分（分支走错一条线，表面上只是「结论不对」）。
+type graphNodeRunner func(ctx context.Context, sess *model.Session, topID *uint64,
+	nst *contract.ChainRunState, node *agents.GraphNode, arts []protocol.Report, vars *graphVars, wave int) graphNodeOutcome
+
+// execGraph 图模型执行（波次调度）。
+//
+// 返回 error 只在「编排被取消/停机」时非空（与 v2 execChainSteps 同语义：这类错误
+// 上抛给 RunPackChain 按既有错误路径收口，续跑锚点必须保留）。
+func (e *Engine) execGraph(ctx context.Context, sess *model.Session, topID *uint64,
+	ch *agents.ChainDef, st *contract.ChainRunState) error {
+	return e.execGraphWith(ctx, sess, topID, ch, st, e.runGraphNode)
+}
+
+// execGraphWith 图模型执行（可注入节点执行器——测试用假实现覆盖调度语义）。
+func (e *Engine) execGraphWith(ctx context.Context, sess *model.Session, topID *uint64,
+	ch *agents.ChainDef, st *contract.ChainRunState, runner graphNodeRunner) error {
+	plan, err := compileGraph(ch.Graph)
+	if err != nil {
+		return err
+	}
+	vars := newGraphVars()
+	vars.SetSys("input", st.Input)
+	vars.SetSys("host", sess.Host)
+	vars.SetSys("session_id", sess.SessionID)
+	vars.SetSys("chain", ch.Slug)
+	// 兼容占位（v2 语义）：{{input}}/{{host}} 取会话面；{{summary}}/{{followups}} 取
+	// 「最近一份报告」——波起点状态（层内节点看到的上游产出，确定性可重放）。
+	vars.legacy = func(name string) (any, bool) {
+		switch name {
+		case "input":
+			return st.Input, true
+		case "host":
+			return sess.Host, true
+		case "summary":
+			return summaryOf(st.Last), true
+		case "followups":
+			return followupsOf(st.Last), true
+		}
+		return nil, false
+	}
+
+	maxNodes, maxDepth := e.graphBudget()
+	e.c.Publisher().Pub(sess.SessionID, sess.CaseID, topID, EventChainGraphStarted, "info",
+		map[string]any{"chain": ch.Slug, "node_count": len(plan.nodes), "edge_count": len(ch.Graph.Edges)})
+
+	pending := make(map[string]bool, len(plan.nodes))
+	alive := len(plan.nodes) // 存活计数：pending 是 map，处理完只置 value=false，
+	// key 仍在 ⇒ len(pending) 永不减少，不能拿它当循环条件（会空转报「停滞」）。
+	for id := range plan.nodes {
+		pending[id] = true
+	}
+	resolved := make(map[string]int, len(plan.nodes))  // 已解析入边数
+	activated := make(map[string]int, len(plan.nodes)) // 已激活入边数
+	executed := 0
+	skipped := 0
+	wave := 0
+	var graphErr error
+
+	for alive > 0 {
+		if st.Aborted != "" {
+			break
+		}
+		wave++
+		if wave > maxDepth {
+			st.Aborted = fmt.Sprintf("图执行超出层数预算（%d 层）", maxDepth)
+			break
+		}
+		// 就绪节点：全部入边都已解析（激活或未激活都算「已解析」）。
+		var ready []string
+		for id, alive := range pending {
+			if !alive {
+				continue // 已在本波或前波处理过
+			}
+			if resolved[id] >= plan.inCount[id] {
+				ready = append(ready, id)
+			}
+		}
+		if len(ready) == 0 {
+			// 理论上不可达（编译期已判环）：兜底终止，不死等。
+			st.Aborted = "图调度停滞（存在未就绪节点且无可推进者）"
+			break
+		}
+		sort.Strings(ready)
+		// AND 汇聚（spec §5.6 决策 1）：全部入边都被激活才运行；任一入边未激活
+		// ⇒ 该节点跳过。跳过的节点仍要解析自己的出边（未激活）——否则下游会
+		// 永远等不到「已解析」，调度死等。
+		var runnable []string
+		var skipNow []string
+		for _, id := range ready {
+			if activated[id] >= plan.inCount[id] {
+				runnable = append(runnable, id)
+			} else {
+				skipNow = append(skipNow, id)
+			}
+		}
+		// 节点预算闸：超出即截断本波并在波后终止。
+		// 先判「已用尽」——否则截断下标为负会 panic（切片越界）。
+		truncated := false
+		if executed >= maxNodes {
+			st.Aborted = fmt.Sprintf("图执行超出节点预算（%d 节点）", maxNodes)
+			break
+		}
+		if executed+len(runnable) > maxNodes {
+			runnable = runnable[:maxNodes-executed]
+			truncated = true
+		}
+		// 本波起点状态快照（层内节点看到的上游产出；legacy 占位与 artifacts 视野）。
+		arts := append([]protocol.Report(nil), st.Chain...)
+		lastBefore := st.Last
+		seqBase := st.Seq
+
+		// 层内并发（同一波内节点彼此无依赖）。
+		results := syncx.FanIn(len(runnable), func(i int) graphNodeOutcome {
+			nodeID := runnable[i]
+			node := plan.nodes[nodeID]
+			nst := &contract.ChainRunState{
+				ChainSlug: st.ChainSlug,
+				Input:     st.Input,
+				Seq:       seqBase + i, // 本节点的序号槽（NextSeq() 返回 seqBase+i+1）
+				Last:      lastBefore,
+				Resume:    st.Resume,
+				ResumeRow: st.ResumeRow,
+				Graph:     true,
+			}
+			return e.graphRunWithRetry(ctx, sess, topID, nst, node, arts, vars, runner, wave)
+		})
+
+		// 合并（按节点 id 序，确定性）：报告入链、续跑凭据串行落库、出边解析。
+		for i, res := range results {
+			nodeID := runnable[i]
+			pending[nodeID] = false
+			alive--
+			for _, rep := range res.reports {
+				st.Append(&rep)
+			}
+			if res.resumeRep != nil {
+				e.recordChainResume(sess, st, nodeID, res.resumeRef, res.resumeRep)
+			}
+			if len(res.unresolved) > 0 {
+				e.c.Publisher().Pub(sess.SessionID, sess.CaseID, nil, EventChainNodeVarUnresolved, "warn",
+					map[string]any{"chain": ch.Slug, "node_id": nodeID, "vars": res.unresolved})
+			}
+			// 出边解析：激活则计入 activated，未激活计入 resolved。
+			for _, ed := range plan.out[nodeID] {
+				resolved[ed.to]++
+				if graphPortActivated(res.ports, ed.port) {
+					activated[ed.to]++
+				}
+			}
+			switch res.status {
+			case "skipped":
+				skipped++
+			default:
+				executed++
+			}
+			if res.err != nil && res.fatal && graphErr == nil {
+				graphErr = res.err
+			}
+			// 节点态的终止要求回传主状态（审批驳回/terminate 策略都靠它止链）。
+			if res.abort != "" && st.Aborted == "" {
+				st.Aborted = res.abort
+			}
+		}
+		// 本波被 AND 汇聚判掉的节点：skip 留痕（审计可数「没走哪条路」），
+		// 并把自己的出边解析为「未激活」——否则下游永远等不到已解析，调度死等。
+		for _, id := range skipNow {
+			node := plan.nodes[id]
+			nst := &contract.ChainRunState{
+				ChainSlug: st.ChainSlug, Input: st.Input, Seq: st.Seq, Last: st.Last, Graph: true,
+			}
+			e.skipGraphNode(ctx, sess, topID, nst, node, vars)
+			st.Seq = nst.Seq
+			pending[id] = false
+			alive--
+			skipped++
+			for _, ed := range plan.out[id] {
+				resolved[ed.to]++
+			}
+		}
+		// 序号推进：本波节点各占一个序号槽（condition 节点不建行 ⇒ 槽位空出，
+		// 序号有洞但单调——seq 只作排序用，不要求连续）。
+		if seqBase+len(runnable) > st.Seq {
+			st.Seq = seqBase + len(runnable)
+		}
+		if truncated {
+			st.Aborted = fmt.Sprintf("图执行超出节点预算（%d 节点）", maxNodes)
+			break
+		}
+	}
+	// 余下节点（终止/预算耗尽）：逐个 skip 留痕（审计可数「没走哪条路」）。
+	if alive > 0 {
+		var rest []string
+		for id, on := range pending {
+			if on {
+				rest = append(rest, id)
+			}
+		}
+		sort.Strings(rest)
+		for _, id := range rest {
+			node := plan.nodes[id]
+			nst := &contract.ChainRunState{ChainSlug: st.ChainSlug, Input: st.Input, Seq: st.Seq, Last: st.Last, Graph: true}
+			e.skipGraphNode(ctx, sess, topID, nst, node, vars)
+			st.Seq = nst.Seq
+			skipped++
+		}
+	}
+	e.c.Publisher().Pub(sess.SessionID, sess.CaseID, topID, EventChainGraphCompleted, "info",
+		map[string]any{"chain": ch.Slug, "executed": executed, "skipped": skipped,
+			"waves": wave, "aborted": st.Aborted})
+	return graphErr
+}
+
+// graphPortActivated 端口是否被激活。
+//
+// 普通节点成功 ⇒ 激活 "out"；condition ⇒ 激活命中的 case id；fail-branch ⇒ 激活 "fail"。
+// "out" 是所有普通出边的缺省端口，故节点激活 out 即激活其全部 out 边。
+func graphPortActivated(ports []string, port string) bool {
+	for _, p := range ports {
+		if p == port {
+			return true
+		}
+	}
+	return false
+}
+
+// graphBudget 图执行预算（conf 覆盖，0=缺省）。
+func (e *Engine) graphBudget() (maxNodes, maxDepth int) {
+	maxNodes, maxDepth = graphMaxNodesDefault, graphMaxDepthDefault
+	if d := e.c.Deps(); d != nil {
+		if d.ChainMaxGraphNodes > 0 {
+			maxNodes = d.ChainMaxGraphNodes
+		}
+		if d.ChainMaxGraphDepth > 0 {
+			maxDepth = d.ChainMaxGraphDepth
+		}
+	}
+	return maxNodes, maxDepth
+}
+
+// graphRunWithRetry 节点级重试循环。
+//
+// **重试是调度职责，不在节点执行器里**——放在执行器里，注入假执行器的测试就
+// 绕过了它（判据够不着被测逻辑＝假绿）。故重试循环独立成函数：生产路径与
+// 测试路径共用同一条法律。
+//
+// 只在瞬态错误上重试（瞬态判定走 error 链，见 graphTransientErr）；次数与退避
+// 由节点声明（retry.max_attempts / retry.backoff_ms）。缺省 1 次=不重试。
+func (e *Engine) graphRunWithRetry(ctx context.Context, sess *model.Session, topID *uint64,
+	nst *contract.ChainRunState, node *agents.GraphNode, arts []protocol.Report, vars *graphVars,
+	runner graphNodeRunner, wave int) graphNodeOutcome {
+	attempts, backoff := 1, 0
+	if node.Retry != nil {
+		if node.Retry.MaxAttempts > 1 {
+			attempts = node.Retry.MaxAttempts
+		}
+		backoff = node.Retry.BackoffMS
+	}
+	var out graphNodeOutcome
+	for i := 0; i < attempts; i++ {
+		out = runner(ctx, sess, topID, nst, node, arts, vars, wave)
+		if out.status != "failed" || out.fatal || i == attempts-1 {
+			return out
+		}
+		if !graphTransientErr(out.err) {
+			return out // 永久失败重试无意义（重试代价是白等一轮退避）
+		}
+		if backoff > 0 {
+			timer := time.NewTimer(time.Duration(backoff) * time.Millisecond)
+			select {
+			case <-ctx.Done():
+				timer.Stop()
+				return out
+			case <-timer.C:
+			}
+		}
+		metrics.ObserveChainNode(node.GraphNodeType(), "retried")
+		e.c.Publisher().Pub(sess.SessionID, sess.CaseID, nil, EventChainNodeRetried, "warn",
+			map[string]any{"chain": nst.ChainSlug, "node_id": node.ID, "attempt": i + 1, "max_attempts": attempts})
+	}
+	return out
+}
+
+// runGraphNode 单节点执行（生产实现；波次内并发调用；本函数不碰共享可变状态——
+// 节点自己的产出写进局部状态与变量池，共享状态的合并由主协程做）。
+func (e *Engine) runGraphNode(ctx context.Context, sess *model.Session, topID *uint64,
+	nst *contract.ChainRunState, node *agents.GraphNode, arts []protocol.Report, vars *graphVars, _ int) graphNodeOutcome {
+	return e.runGraphNodeOnce(ctx, sess, topID, nst, node, arts, vars)
+}
+
+// graphTransientErr 节点级重试的瞬态判定。
+//
+// **走 error 链，零文本匹配**：toolfail.Classify 的四级判据（*Failure → 错误自报
+// Retryable() → 哨兵 → unknown）全是类型面。本仓的 LLM 限流耗尽错误自报可重试
+// （internal/llm 的 throttleExhausted），因此这里能判出瞬态而无需匹配 "429"。
+//
+// 判不出的（ClassUnknown）一律**不重试**——保守侧：误判成瞬态的代价是白等一轮
+// 退避（此前实测 ≈62s 串行卡死会话）。
+func graphTransientErr(err error) bool {
+	if err == nil {
+		return false
+	}
+	return toolfail.Retryable(err)
+}
+
+// runGraphNodeOnce 单次节点执行。
+func (e *Engine) runGraphNodeOnce(ctx context.Context, sess *model.Session, topID *uint64,
+	nst *contract.ChainRunState, node *agents.GraphNode, arts []protocol.Report, vars *graphVars) graphNodeOutcome {
+	out := graphNodeOutcome{nodeID: node.ID, status: "succeeded"}
+	// 节点级超时（只对 agent/tool 生效）：
+	//   - approval 节点等的是**人工决策**，不是计算——套超时会把「等审批」变成
+	//     「审批超时」，语义不同（前者是人在等，后者是闸门 deny-by-default）；
+	//   - notify/execute 是本机快操作，超时无意义。
+	if node.TimeoutSec > 0 {
+		switch node.GraphNodeType() {
+		case agents.GraphNodeAgent, agents.GraphNodeTool:
+			cctx, cancel := context.WithTimeout(ctx, time.Duration(node.TimeoutSec)*time.Second)
+			defer cancel()
+			ctx = cctx
+		}
+	}
+
+	// 模板渲染（节点执行前一次性渲染：渲染后交给 v2 节点执行器，它内部的
+	// chainRender 对已渲染文本是空操作——六类节点执行器一行不改即复用）。
+	step := node.GraphNodeToStep()
+	out.unresolved = vars.renderStep(&step)
+
+	switch node.GraphNodeType() {
+	case agents.GraphNodeAgent:
+		// 断点续跑复用：path+ref 双重比对（图模型 path=node_id，锚点稳定不随插删漂）。
+		if e.ResumeReplay(sess, nst, node.ID, node.Agent, "agent") {
+			out.ports = []string{agents.GraphPortOut}
+			out.reports = append(out.reports, nst.Chain...)
+			if nst.Last != nil {
+				vars.SetReport(node.ID, nst.Last)
+			}
+			return out
+		}
+		rep, execErr := e.runAgentNode(ctx, sess, topID, nst, step, node.ID, arts, "链步骤失败")
+		out.reports = append(out.reports, nst.Chain...)
+		if rep == nil {
+			// 降级占位（runAgentNode 内部已落 degraded 报告与节点事件）。
+			out.status = "failed"
+			out.err = fmt.Errorf("agent 节点 %s 降级: %w", node.ID, execErr)
+		} else {
+			vars.SetReport(node.ID, rep)
+			out.resumeRef, out.resumeRep = node.Agent, rep
+		}
+	case agents.GraphNodeTool:
+		if e.ResumeReplay(sess, nst, node.ID, node.Tool, "tool") {
+			out.ports = []string{agents.GraphPortOut}
+			out.reports = append(out.reports, nst.Chain...)
+			return out
+		}
+		rep, execErr := e.runToolNode(ctx, sess, topID, nst, step, node.ID)
+		nst.Append(rep)
+		out.reports = append(out.reports, nst.Chain...)
+		if !adjudicate.IsPlaceholder(*rep) {
+			vars.SetTool(node.ID, rep.Conclusion, "")
+			out.resumeRef, out.resumeRep = node.Tool, rep
+		} else {
+			out.status = "failed"
+			out.err = fmt.Errorf("tool 节点 %s 降级: %w", node.ID, execErr)
+		}
+	case agents.GraphNodeCondition:
+		caseID, unresolved := e.evalGraphCondition(sess, node, nst, vars)
+		out.caseID = caseID
+		out.unresolved = append(out.unresolved, unresolved...)
+		out.ports = []string{caseID}
+		vars.SetCase(node.ID, caseID)
+	case agents.GraphNodeApproval:
+		ok, err := e.runApprovalNode(ctx, sess, topID, nst, step, node.ID)
+		if err != nil {
+			// 闸门等待失败=编排被取消/停机 → 编排级错误（上抛，锚点保留待续跑）。
+			out.status = "failed"
+			out.err = err
+			out.fatal = true
+			return out
+		}
+		out.reports = append(out.reports, nst.Chain...)
+		if !ok {
+			// 驳回/超时：runApprovalNode 已置 nst.Aborted（链终止语义）——回传给主状态。
+			out.status = "failed"
+			out.err = fmt.Errorf("approval 节点 %s 未通过", node.ID)
+			out.abort = nst.Aborted
+			return out
+		}
+	case agents.GraphNodeNotify:
+		e.runNotifyNode(ctx, sess, topID, nst, step, node.ID)
+		out.reports = append(out.reports, nst.Chain...)
+	case agents.GraphNodeExecute:
+		if err := e.runExecuteNode(ctx, sess, topID, nst, step, node.ID); err != nil {
+			out.status = "failed"
+			out.err = err
+			return out
+		}
+		out.reports = append(out.reports, nst.Chain...)
+	default:
+		out.status = "failed"
+		out.err = fmt.Errorf("未知节点类型 %q", node.Type)
+		return out
+	}
+
+	// 错误策略裁决（节点级）。
+	if out.status == "failed" {
+		action, ports, abortReason := graphErrPolicy(node, out.err)
+		switch action {
+		case graphErrTerminate:
+			out.ports = nil
+			nst.Aborted = abortReason
+			out.abort = nst.Aborted
+			return out
+		case graphErrDefault:
+			vars.SetDefault(node.ID, node.DefaultValue)
+			out.status = "degraded"
+			out.ports = []string{agents.GraphPortOut}
+		case graphErrFailBranch:
+			out.ports = ports
+			if len(ports) == 0 {
+				// 无 fail 端口 ⇒ 退化为 terminate（不留悬空语义）。
+				nst.Aborted = fmt.Sprintf("节点 %s 失败且无 fail 分支：%v", node.ID, out.err)
+				return out
+			}
+		default: // continue-on-error
+			out.status = "degraded"
+			out.ports = []string{agents.GraphPortOut}
+		}
+	} else if len(out.ports) == 0 {
+		out.ports = []string{agents.GraphPortOut}
+	}
+	return out
+}
+
+// sess2 续跑复用的会话参数占位（保持调用点可读；nodeID 版的 ResumeReplay 语义同 v2）。
+func sess2(st *contract.ChainRunState) *contract.ChainRunState { return st }
+
+// graphErrAction 节点失败后的处置动作。
+type graphErrAction int
+
+const (
+	graphErrContinue   graphErrAction = iota // 降级继续（= v2 现状语义）
+	graphErrTerminate                        // 终止整图
+	graphErrDefault                          // 用默认值继续
+	graphErrFailBranch                       // 走 fail 端口
+)
+
+// graphErrPolicy 节点级错误策略裁决：返回（动作, 激活端口, 终止原因）。
+//
+// 生产路径（runGraphNode）与测试夹具共用这一条法律——夹具自己复刻一份策略逻辑，
+// 就会出现「改了生产策略、判据却全绿」的假绿（AGENTS.md：夹具不得依赖被测实现，
+// 也不得重实现被测实现）。
+func graphErrPolicy(node *agents.GraphNode, err error) (graphErrAction, []string, string) {
+	switch node.EffectiveOnError() {
+	case agents.ErrPolicyTerminate:
+		return graphErrTerminate, nil, fmt.Sprintf("节点 %s 失败并按 on_error=terminate 终止：%v", node.ID, err)
+	case agents.ErrPolicyDefaultValue:
+		return graphErrDefault, nil, ""
+	case agents.ErrPolicyFailBranch:
+		return graphErrFailBranch, []string{agents.GraphPortFail}, ""
+	default:
+		return graphErrContinue, nil, ""
+	}
+}
+
+// evalGraphCondition condition 节点判定：返回命中的 case id。
+//
+// 判定域两路：
+//   - 含 "." ⇒ 变量路径（取自变量池，如 n1.output.confidence）；
+//   - 不含 "." ⇒ v2 短名 sugar（confidence/has_exec_advice/keyword，按「最近一份
+//     报告」判定）。
+//
+// 变量未解析 ⇒ 该 case 不命中（走 default），并留痕——不静默：拼错的变量路径
+// 在保存期会被 ValidateGraph 拦（引用不存在的节点），运行期未解析说明上游没产出
+// 那个值，留痕比静默走 default 强。
+func (e *Engine) evalGraphCondition(sess *model.Session, node *agents.GraphNode,
+	nst *contract.ChainRunState, vars *graphVars) (string, []string) {
+	var unresolved []string
+	for _, c := range node.Cases {
+		if c.ID == agents.GraphCaseDefault {
+			continue
+		}
+		if c.When == nil {
+			continue
+		}
+		if strings.Contains(c.When.Field, ".") {
+			got, ok := vars.lookup(strings.Split(c.When.Field, "."))
+			if !ok {
+				unresolved = append(unresolved, c.When.Field)
+				continue
+			}
+			if agents.CompareGraphValue(c.When.Op, got, c.When.Value) {
+				e.pubGraphCondition(sess, nst, node, c, c.When.Field, c.When.Op, c.When.Value)
+				return c.ID, unresolved
+			}
+			continue
+		}
+		if evalChainWhen(*c.When, nst.Input, nst.Last) {
+			e.pubGraphCondition(sess, nst, node, c, c.When.Field, c.When.Op, c.When.Value)
+			return c.ID, unresolved
+		}
+	}
+	return agents.GraphCaseDefault, unresolved
+}
+
+// pubGraphCondition condition 节点判定留痕（与 v2 chain_condition 事件同款载荷）。
+func (e *Engine) pubGraphCondition(sess *model.Session, nst *contract.ChainRunState,
+	node *agents.GraphNode, c agents.GraphCase, field, op string, value any) {
+	e.c.Publisher().Pub(sess.SessionID, sess.CaseID, nil, eventbus.EventChainCondition, "info",
+		map[string]any{"chain": nst.ChainSlug, "node_id": node.ID, "case": c.ID,
+			"field": field, "op": op, "value": value, "branch": c.ID})
+}
+
+// skipGraphNode 未执行节点的 skip 留痕行。
+func (e *Engine) skipGraphNode(ctx context.Context, sess *model.Session, topID *uint64,
+	nst *contract.ChainRunState, node *agents.GraphNode, vars *graphVars) {
+	step := node.GraphNodeToStep()
+	e.skipChainNode(ctx, sess, topID, nst, step, node.ID)
+}

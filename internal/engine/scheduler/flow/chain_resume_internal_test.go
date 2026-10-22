@@ -129,7 +129,7 @@ func TestChainResumeProgressKeptOnError(t *testing.T) {
 	sess := &model.Session{SessionID: "s1", CaseID: "c1", Status: model.SessionRunning}
 	// 直接调 load+record 的进度语义：模拟节点 0 完成后进程死亡
 	st := &contract.ChainRunState{ChainSlug: chainResumeSlug, Input: "x"}
-	st.Resume, st.ResumeRow = s.loadChainResume(ctx, db, "s1", chainResumeSlug, "输入A", s.c.Deps().Chains[chainResumeSlug].Steps)
+	st.Resume, st.ResumeRow = s.loadChainResume(ctx, db, "s1", chainResumeSlug, "输入A", liveChainPaths(s.c.Deps().Chains[chainResumeSlug].Steps))
 	if len(st.Resume) != 0 || st.ResumeRow == nil || len(repo.ChainResumeNodes(st.ResumeRow)) != 0 {
 		t.Fatal("无锚点应返回空复用表+未落库的从零记行")
 	}
@@ -141,7 +141,7 @@ func TestChainResumeProgressKeptOnError(t *testing.T) {
 		t.Fatalf("节点完成应落锚点行: %v %+v", err, row)
 	}
 	// 换输入 → 锚点重置
-	if st.Resume, st.ResumeRow = s.loadChainResume(ctx, db, "s1", chainResumeSlug, "输入B", s.c.Deps().Chains[chainResumeSlug].Steps); len(st.Resume) != 0 {
+	if st.Resume, st.ResumeRow = s.loadChainResume(ctx, db, "s1", chainResumeSlug, "输入B", liveChainPaths(s.c.Deps().Chains[chainResumeSlug].Steps)); len(st.Resume) != 0 {
 		t.Fatal("换输入不应复用")
 	}
 	if row, _ := repo.GetChainResume(ctx, db, "s1"); row != nil {
@@ -164,7 +164,7 @@ func TestChainResumePrunesStalePaths(t *testing.T) {
 	})
 	_ = repo.SaveChainResume(ctx, db, row)
 
-	resume, got := s.loadChainResume(ctx, db, "s1", chainResumeSlug, "同一输入", steps)
+	resume, got := s.loadChainResume(ctx, db, "s1", chainResumeSlug, "同一输入", liveChainPaths(steps))
 	if len(resume) != 1 {
 		t.Fatalf("复用表应只留链图内的活条目 1 条，实得 %d: %+v", len(resume), resume)
 	}
@@ -199,7 +199,7 @@ func TestChainResumeReadFailureKeepsAnchor(t *testing.T) {
 	if err := db.Migrator().DropTable(&model.ChainResume{}); err != nil {
 		t.Fatalf("删表造故障失败: %v", err)
 	}
-	resume, got := s.loadChainResume(ctx, db, "s1", chainResumeSlug, "同一输入", s.c.Deps().Chains[chainResumeSlug].Steps)
+	resume, got := s.loadChainResume(ctx, db, "s1", chainResumeSlug, "同一输入", liveChainPaths(s.c.Deps().Chains[chainResumeSlug].Steps))
 	if len(resume) != 0 {
 		t.Fatalf("读失败不应给出可复用条目: %+v", resume)
 	}

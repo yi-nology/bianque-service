@@ -3,6 +3,47 @@
 格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)；
 版本节奏随 Phase 里程碑（见 `docs/PHASE*_PLAN.md`），条目按日期倒序。
 
+## [Phase④] - 2026-10-22 · 批次四百一十 · 工作流编排 v3 重做（对标 Dify 的图编排内核）
+
+### Added
+- **图模型 DSL v3**（`internal/agents/graph_v3.go`）：工作流从**嵌套树**（`steps[].then/else/branches`）
+  升级为**真图**（`nodes[] + edges[]`）。节点类型沿用七类语义（`agent|tool|condition|approval|notify|execute`，
+  `parallel` 容器退役——并行改由「多条出边」表达）；新增节点级 **错误策略**
+  （`terminate` / `continue-on-error` / `default-value` / `fail-branch`）、节点级 **重试**
+  （`retry.max_attempts` / `backoff_ms`）与 **超时**（`timeout_sec`）。**DB 与 IDL 零变更**
+  （`bq_chain_template.spec` 存 YAML 文本，版本由顶层 `version: 3` 闸）。
+- **图级校验**（`agents.ValidateGraph`）：环检测（Kahn）、悬空边、**单入口**、不可达、
+  变量引用可解析且必须是**上游**、节点预算 20。装载期与保存期共用同一条法律。
+- **运行时变量池**（`internal/engine/scheduler/flow/graph_vars.go`）：命名空间 = `node_id`
+  （对标 Dify VariablePool）。下游可引用**指定上游**的产出（`{{n1.output.confidence}}`）——
+  此前只有 `{{input}}/{{host}}/{{summary}}/{{followups}}` 四个固定占位且后两个语义随执行顺序漂。
+  未解析引用**不静默**（发 `chain_node_var_unresolved`）。
+- **图执行器**（`graph_exec.go`）：波次调度（拓扑分层，层内并发）+ **AND 汇聚**
+  （全入边激活才跑；与 Dify 的 OR 汇聚有意不同——否则「条件选了另一条分支」的下游照样运行）
+  + 跳过级联 + 执行预算（`chain.max_graph_nodes` 64 / `chain.max_graph_depth` 16）。
+- **节点级重试走 error 链**：`internal/llm` 的限流耗尽错误改为**自报可重试**
+  （实现 `Retryable() bool`，错误文案**逐字不变**），图节点按 `toolfail.Retryable` 判瞬态——
+  不做错误文本匹配。链节点执行器改为**回传原始错误**（此前被降级报告包成文本，判瞬态只剩文本匹配）。
+- **一次性迁移器** `bianque tool chain-migrate`：v2 树模板 → v3 图模板；**幂等可重跑**、
+  缺省 dry-run、转换结果必过图级校验否则不写库、写前回读自检。
+- **控制台图编辑**：`chainGraph` 改图模型、真图编辑（连边/断边/防环）、变量选择器、
+  节点错误策略面板；v2 树模式保留可用。
+
+### Changed
+- 断点续跑锚点从「层级 path」改为 **`node_id`**（图模型）：中间插一个节点不再让后续锚点全废。
+- `chain_node` 事件增 `node_id` 字段；新增 `chain_graph_started` / `chain_graph_completed` /
+  `chain_node_retried` / `chain_node_var_unresolved`。
+- 服务层 `ParseChainSpec` 按版本分派；`ValidateSpec` 增图模型分支；专家注册 / 钉技能 /
+  工具存在性三套检查改用统一遍历面（`agents.WalkChainNodes`）走 v2/v3 同一套规则。
+
+### Notes
+- **不扩节点类型**是刻意决策：本仓的「审批治理语义 + 只读铁律」是对通用平台的**差异化领先项**
+  （Dify/n8n/Coze 的执行是置信驱动、无人工安全闸门），引入任意代码/HTTP 节点会抹掉它。
+- **v2 执行路径本批不退役**：退役的前提是「生产库存量模板已迁完」，而迁移器要先部署才能跑——
+  先删会造出「模板解析失败 ⇒ 链被静默跳过」的窗口。次序：部署 → 跑迁移器 → 确认剩余 v2 = 0 → 再删。
+- 设计记录：`docs/superpowers/specs/2026-10-22-workflow-orchestration-v3-design.md`；
+  台账 `docs/PRODUCT_EVOLUTION_20261020.md` §8.62。
+
 ## [Phase④] - 2026-10-21 · 批次三百六十四 · 全仓重复实现单源化（工具失败回包 / ctx 元数据 / 链工具引用 / 可信反代判定）
 
 ### Fixed

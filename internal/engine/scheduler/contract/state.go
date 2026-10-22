@@ -44,6 +44,14 @@ type ChainRunState struct {
 	// resumeRow=锚点行（首个只读节点成功时才落库，崩溃后保留供同链同输入重跑复用）。
 	Resume    map[string]*repo.ChainResumeNode
 	ResumeRow *model.ChainResume
+
+	// Graph 图模型模式（spec 2026-10-22 §5.1）：true ⇒ 本运行的 path 段即 node_id
+	// （事件、续跑锚点、画布节点 id 同一口径；v2 树模型的 path 是层级路径）。
+	//
+	// 为什么加这个标志而不改 pubChainNode 的载荷：同一事件类型要同时服务两种模型
+	// ——v2 树的 path 是层级路径（图模型的 node_id 在那里没有意义），v3 图的 path
+	// 是 node_id。标志位让载荷按模型增补 node_id 字段，两面都不失真。
+	Graph bool
 }
 
 // NextSeq 节点序号自增（链内序号单源）。

@@ -6,7 +6,7 @@
 > 生成器：`internal/tooling/configref`（AST 读取声明处注释，故说明与代码同源）。
 > 未在此列出的键**会被拒载**（顶层配置严格模式：未知键启动即失败）。
 
-共 209 个配置键。
+共 211 个配置键。
 
 ## access_log
 
@@ -106,6 +106,8 @@
 | 键 | 类型 | 说明 |
 |---|---|---|
 | `chain.allow_execute` | `bool` | AllowExecute 链内 execute 节点总闸，缺省关：关闭时 execute 节点一律降级留痕 不执行——平台不开闸，模板写了也不跑。开启后仍必经审批闸门/黑名单/safety 门。 |
+| `chain.max_graph_depth` | `int` | MaxGraphDepth 图模型单次执行的层数预算（0=缺省 16）。层数=拓扑深度。 |
+| `chain.max_graph_nodes` | `int` | MaxGraphNodes 图模型单次执行的节点预算（spec 2026-10-22 §5.6；0=缺省 64）。 预算耗尽即终止并留痕——防「图写太多节点把一次会话拖死」。 |
 
 ## cluster
 

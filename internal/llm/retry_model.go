@@ -99,6 +99,25 @@ func isThrottled(err error) bool {
 	return err != nil && throttleRe.MatchString(err.Error())
 }
 
+// throttleExhausted 限流退避耗尽的错误包装。
+//
+// **自报可重试**：实现 `Retryable() bool`（toolfail 的 RetryableReporter 契约，
+// 鸭子类型——本包不需要 import 任何分类包）。于是下游（链节点的节点级重试）能
+// 按**类型**判瞬态（toolfail.Classify 走 errors.As 链捡自报），而不是去匹配错误
+// 文本——AGENTS.md 的纪律：出现新的错误文本判定点时先问「生产者能不能给类型」。
+//
+// 错误文案**逐字不变**（Error() 原样返回底层错误）——运维读到的还是
+// 「llm: <模型> 限流重试耗尽（N 次）: <原始错误>」，只是多了一条类型通道。
+type throttleExhausted struct{ err error }
+
+func (e *throttleExhausted) Error() string { return e.err.Error() }
+
+// Unwrap 保留底层错误链（errors.Is/As 仍能穿透到原始错误）。
+func (e *throttleExhausted) Unwrap() error { return e.err }
+
+// Retryable 自报：限流退避耗尽是瞬态形态的失败，原样重试有意义。
+func (e *throttleExhausted) Retryable() bool { return true }
+
 // Stream 透传（扁鹊全链非流式；流式限流重试待流式真正启用时再做——流中途失败的重试
 // 语义=已消费分片作废，不能套用 Generate 的整调重试）。
 func (m *RetryModel) Stream(ctx context.Context, input []*schema.Message, opts ...einomodel.Option) (*schema.StreamReader[*schema.Message], error) {
@@ -140,7 +159,7 @@ func (m *RetryModel) Generate(ctx context.Context, input []*schema.Message, opts
 		if OnLLMRetryExhausted != nil {
 			OnLLMRetryExhausted(m.name, m.maxRetries+1)
 		}
-		return nil, fmt.Errorf("llm: %s 限流重试耗尽（%d 次）: %w", m.name, m.maxRetries, err)
+		return nil, fmt.Errorf("llm: %s 限流重试耗尽（%d 次）: %w", m.name, m.maxRetries, &throttleExhausted{err: err})
 	}
 	return msg, err
 }

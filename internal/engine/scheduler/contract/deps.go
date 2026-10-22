@@ -149,6 +149,10 @@ type Deps struct {
 	// 链内 execute 节点总闸（spec §14；conf chain.allow_execute，env BQ_CHAIN_ALLOW_EXECUTE）：
 	// false（缺省）= execute 节点一律降级留痕不执行——平台不开闸，模板写了也不跑。
 	ChainAllowExecute bool
+	// 图模型执行预算（spec 2026-10-22 §5.6；conf chain.max_graph_nodes / chain.max_graph_depth）：
+	// 0=走缺省（64 节点 / 16 层）。超限即终止并留痕。
+	ChainMaxGraphNodes int
+	ChainMaxGraphDepth int
 	// 专家调度面（专家调度设计 2026-09-24 阶段一/二）：改派策略 conf 全局旋钮（条目/表级
 	// 声明优先，未声明字段由旋钮覆盖）+ Supervisor-lite 门控与模型。
 	FailoverSameDomain  *int                    // 同域改派次数全局覆盖；nil=条目/表级/代码缺省（1）

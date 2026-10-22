@@ -52,20 +52,11 @@ func (e *Engine) markBranchSkipped(ctx context.Context, sess *model.Session, top
 }
 
 // walkChainPaths 带路径先序遍历（skip 留痕需要与画布同构的节点路径）。
+//
+// 路径约定单源于 agents.WalkChainStepPaths（模型面）——引擎侧不另写一份：
+// 两份遍历约定必然漂（路径一漂，画布高亮/事件/续跑锚点三面同时失准）。
 func walkChainPaths(prefix string, steps []agents.ChainStep, fn func(agents.ChainStep, string)) {
-	for i, n := range steps {
-		p := prefix + fmt.Sprintf("%d", i)
-		fn(n, p)
-		switch agents.ChainStepType(n) {
-		case "condition":
-			walkChainPaths(p+"/then/", n.Then, fn)
-			walkChainPaths(p+"/else/", n.Else, fn)
-		case "parallel":
-			for bi, br := range n.Branches {
-				walkChainPaths(fmt.Sprintf("%s/branch/%d/", p, bi), br.Steps, fn)
-			}
-		}
-	}
+	agents.WalkChainStepPaths(prefix, steps, fn)
 }
 
 // settleChainNode 链节点终态收口（批次三百四十七）。agent/tool/condition/execute/notify
@@ -120,31 +111,35 @@ func (e *Engine) skipChainNode(ctx context.Context, sess *model.Session, topID *
 // runToolNode MCP 只读工具直调（不经 LLM）：结果原文截断后作报告进链 artifacts。
 // 工具引用形如 server.tool（server 名即 conf mcp.servers 键）；任何失败降级占位不阻塞。
 func (e *Engine) runToolNode(ctx context.Context, sess *model.Session, topID *uint64,
-	st *contract.ChainRunState, node agents.ChainStep, path string) *protocol.Report {
+	st *contract.ChainRunState, node agents.ChainStep, path string) (*protocol.Report, error) {
 	seq := st.NextSeq()
 	step, createErr, startErr := e.startChainStep(ctx, sess, topID, seq, node.Tool, "readonly")
 	if createErr != nil {
 		dr := rpt.DegradedReport(node.Tool, fmt.Errorf("工具节点建行失败: %v", createErr))
-		return &dr
+		return &dr, createErr
 	}
 	stepID := step.ID
 	if startErr != nil {
 		e.c.Logf("工具节点启动迁移失败: %v", startErr)
 	}
 	e.pubChainNode(sess, st, path, "tool", "running", nil)
-	fail := func(reason string) *protocol.Report {
+	// fail 收敛失败路径并回传原始错误（图模型节点级重试要按 error 链判瞬态）。
+	fail := func(reason string, cause error) (*protocol.Report, error) {
 		// 环节行收敛 failed，画布同词；指标按 degraded 上报（降级占位不阻塞他支）。
 		e.settleChainNode(ctx, sess, st, stepID, path, "tool",
 			stepRunning, stepFailed, node.Tool, reason, "degraded", "")
 		dr := rpt.DegradedReport(node.Tool, fmt.Errorf("%s", reason))
-		return &dr
+		if cause == nil {
+			cause = fmt.Errorf("%s", reason)
+		}
+		return &dr, cause
 	}
 	server, name, ok := agents.SplitChainToolRef(node.Tool)
 	if !ok {
-		return fail("工具引用非法（须 server.tool 形式）: " + node.Tool)
+		return fail("工具引用非法（须 server.tool 形式）: "+node.Tool, nil)
 	}
 	if e.c.Deps().Runner == nil {
-		return fail("Runner 未装配（测试直构场景）")
+		return fail("Runner 未装配（测试直构场景）", nil)
 	}
 	args := map[string]any{}
 	for k, v := range node.Args {
@@ -160,7 +155,7 @@ func (e *Engine) runToolNode(ctx context.Context, sess *model.Session, topID *ui
 		// Cluster 随带（批次三百四十）：链 tool 节点的集群变体解析与 LLM 面同语义。
 	}, server, name, string(raw))
 	if err != nil {
-		return fail("工具执行失败: " + err.Error())
+		return fail("工具执行失败: "+err.Error(), err)
 	}
 	text := protocol.UnwrapMCPText(out)
 	// 原文落产物（证据层）：报告体是渲染层（截断给人看），原文完整留底——
@@ -197,5 +192,5 @@ func (e *Engine) runToolNode(ctx context.Context, sess *model.Session, topID *ui
 		Confidence: protocol.ConfidenceHigh,
 		Summary:    "工具节点采集：" + node.Tool,
 		Scope:      "in",
-	}
+	}, nil
 }

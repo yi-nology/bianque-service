@@ -1,0 +1,987 @@
+package agents
+
+// 工作流编排 v3（图模型）——spec 2026-10-22-workflow-orchestration-v3-design §5。
+//
+// 与 v2（诊断链树模型）的根本差别：v2 的结构是**嵌套树**（ChainStep.Then/Else/Branches
+// 递归内嵌），v3 的结构是**图**（GraphNode 顶点 + GraphEdge 边）。这条差别不是改名，
+// 它解开三个此前写不出来的编排能力：
+//
+//  1. 多上游汇聚一个节点（v2 的树只能线性往下走，parallel 容器内还禁汇聚）；
+//  2. 任意上游节点的产出可被下游引用（v2 只有 {{input}}/{{host}}/{{summary}}/{{followups}}
+//     四个固定占位，且后两个都指向「最近一份报告」——执行顺序一变语义就漂）；
+//  3. 节点级错误策略（v2 只有一种全局语义：失败降级占位继续，作者无法表达
+//     「这步失败就终止」或「失败走另一条路」）。
+//
+// 对标 Dify（api/core/workflow/）：DAG + VariablePool（node_id 命名空间）+ 节点级
+// error_strategy + 图校验 + 执行预算。本文件承载**模型与语法**（纯函数、零运行时状态）；
+// 运行时状态（变量池、图执行器）在引擎侧 internal/engine/scheduler/flow。
+//
+// 分层纪律：本文件属 agents 模块（requires: conf/skills/外部库），**零引擎/服务层依赖**
+// ——引擎（engine）依赖 agents，方向合法；反向不成立。
+
+import (
+	"fmt"
+	"regexp"
+	"sort"
+	"strconv"
+	"strings"
+
+	"gopkg.in/yaml.v3"
+)
+
+// ── 版本与预算 ──
+
+const (
+	// GraphVersion 图模型版本号。spec YAML 顶层 version ≥ 3 走图内核；缺省走 v2 树内核。
+	GraphVersion = 3
+	// GraphNodeMax 图模型节点预算上限。v2 树模型是 12（图模型节点更碎：一条汇聚边
+	// 拆成两个节点 + 边），图模型下放宽到 20——节点预算的作用是挡「无限画布」，
+	// 不是限制正常运维诊断链的复杂度。
+	GraphNodeMax = 20
+)
+
+// ── 节点类型 ──
+
+const (
+	GraphNodeAgent     = "agent"     // 叶子专家委派（只读）
+	GraphNodeTool      = "tool"      // MCP 只读工具直调
+	GraphNodeCondition = "condition" // 确定性分支判定（多 case）
+	GraphNodeApproval  = "approval"  // 人工闸门（批准=继续跑链，不是执行命令）
+	GraphNodeNotify    = "notify"    // 有损通知（失败不阻塞）
+	GraphNodeExecute   = "execute"   // 预置处置（必过平台治理闭环）
+)
+
+// ── 节点级错误策略 ──
+
+const (
+	// ErrPolicyTerminate 失败即终止整条链（余下节点全 skipped 留痕）。
+	ErrPolicyTerminate = "terminate"
+	// ErrPolicyContinueOnError 失败降级占位继续（= v2 现状语义）。
+	ErrPolicyContinueOnError = "continue-on-error"
+	// ErrPolicyDefaultValue 失败时用 default_value 写进变量池继续（下游拿到确定值）。
+	ErrPolicyDefaultValue = "default-value"
+	// ErrPolicyFailBranch 失败走 port=fail 的出边；无该边退化为 terminate。
+	ErrPolicyFailBranch = "fail-branch"
+)
+
+// ── 端口 ──
+
+const (
+	// GraphPortOut 普通节点的默认出边端口。
+	GraphPortOut = "out"
+	// GraphPortFail 错误分支端口（on_error=fail-branch 时使用）。
+	GraphPortFail = "fail"
+	// GraphCaseDefault 兜底 case id（condition 节点必须存在）。
+	GraphCaseDefault = "default"
+)
+
+// graphNodeIDRe 节点 id 字符集：稳定 id 会被拼进事件载荷、变量路径与续跑锚点，
+// 字符集收紧到「字母数字下划线连字符」——路径寻址与 shell 友好。
+var graphNodeIDRe = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
+
+// GraphCase 条件节点的一个分支。When 为 nil 表示兜底 case（GraphCaseDefault）。
+type GraphCase struct {
+	ID   string     `yaml:"id"`
+	When *ChainWhen `yaml:"when,omitempty"`
+}
+
+// GraphRetry 节点级重试（瞬态才重试；瞬态判定走 error 链，禁文本匹配——与
+// llm/retry_model.go、scheduler/dispatch.go 已收紧的纪律同源）。
+type GraphRetry struct {
+	MaxAttempts int `yaml:"max_attempts"`
+	BackoffMS   int `yaml:"backoff_ms"`
+}
+
+// GraphNode 图模型节点（顶点）。
+//
+// 字段按节点类型分工，但结构体统一：**一个节点一个结构体**——这样边可以指向任意
+// 节点类型、变量池可以按 node_id 统一寻址、事件可以按 node_id 统一留痕。
+// 不按类型拆结构体是刻意的：拆了就会出现「多态节点」在边/变量/事件三面都要写
+// 类型分支，反而更乱。
+type GraphNode struct {
+	ID    string `yaml:"id"`    // 稳定 id：画布节点 id、事件、续跑锚点同一口径
+	Type  string `yaml:"type"`  // agent|tool|condition|approval|notify|execute
+	Title string `yaml:"title"` // 人读名（画布节点标题/事件标题）
+
+	// agent 节点
+	Agent       string    `yaml:"agent"`
+	Instruction string    `yaml:"instruction"`
+	Skill       *SkillRef `yaml:"skill,omitempty"`
+
+	// tool 节点
+	Tool string         `yaml:"tool"`
+	Args map[string]any `yaml:"args"`
+
+	// condition 节点
+	Cases []GraphCase `yaml:"cases"`
+
+	// approval / notify / execute 节点
+	Prompt   string   `yaml:"prompt"`
+	Message  string   `yaml:"message"`
+	Reason   string   `yaml:"reason"`
+	Steps    []string `yaml:"steps"`
+	Rollback string   `yaml:"rollback"`
+
+	// 通用：错误策略 / 重试 / 超时
+	OnError      string      `yaml:"on_error"`
+	DefaultValue any         `yaml:"default_value"`
+	Retry        *GraphRetry `yaml:"retry,omitempty"`
+	TimeoutSec   int         `yaml:"timeout_sec"`
+}
+
+// GraphEdge 图模型边（控制流）。Port 缺省 = out（普通节点可多条 out 边 ⇒ 并行发散）。
+// condition 节点的边必须带 port，port 命中某个 case id。
+type GraphEdge struct {
+	From string `yaml:"from"`
+	To   string `yaml:"to"`
+	Port string `yaml:"port"`
+}
+
+// GraphDef 图模型工作流文档（spec YAML 顶层 = 本结构）。
+//
+// 路由字段（route_priority 等）与 v2 ChainDef 同源同义：**链入口是否可路由**与
+// **链内部长什么样**是两件事，前者不变，后者换成图。
+type GraphDef struct {
+	Slug          string      `yaml:"slug"`
+	Name          string      `yaml:"name"`
+	Description   string      `yaml:"description"`
+	Version       int         `yaml:"version"`
+	RoutePriority string      `yaml:"route_priority"`
+	RouteGroup    string      `yaml:"route_group"`
+	RouteKeywords []string    `yaml:"route_keywords"`
+	Symptoms      []string    `yaml:"symptoms"`
+	RouteDesc     string      `yaml:"route_desc"`
+	Nodes         []GraphNode `yaml:"nodes"`
+	Edges         []GraphEdge `yaml:"edges"`
+}
+
+// GraphNodeType 归一节点类型（type 缺省 agent，与 v2 同口径）。
+func (n GraphNode) GraphNodeType() string {
+	if n.Type == "" {
+		return GraphNodeAgent
+	}
+	return n.Type
+}
+
+// EffectiveOnError 节点实际生效的错误策略：显式声明优先；缺省按节点类型给
+// （与 v2 现状语义对齐——存量模板迁过来行为不变）。
+//
+// 缺省表：agent/tool/notify = continue-on-error（v2 语义：降级不阻塞）；
+// condition/approval/execute = terminate。
+// 后三类的理由：判定失败没有「降级继续」的业务语义；闸门等待失败/超时是
+// deny by default；写操作失败不得默认继续。
+func (n GraphNode) EffectiveOnError() string {
+	if n.OnError != "" {
+		return n.OnError
+	}
+	switch n.GraphNodeType() {
+	case GraphNodeCondition, GraphNodeApproval, GraphNodeExecute:
+		return ErrPolicyTerminate
+	default:
+		return ErrPolicyContinueOnError
+	}
+}
+
+// GraphNodeToStep 图节点 → 执行面形状（ChainStep）。
+//
+// 这是 v3 复用 v2 全部节点执行器的关键：六类节点的执行逻辑（agent 委派、tool 直调、
+// 审批闸门、通知、预置处置）一行不改，只是「喂进来的形状」从树节点变成图节点。
+// 转换是**单向投影**——图模型没有 Then/Else/Branches 字段，投影后这些字段恒空，
+// 而条件节点的分支选择由图调度层（按 case → port → 边）负责，不走 v2 的
+// execChainSteps 递归。
+func (n GraphNode) GraphNodeToStep() ChainStep {
+	// Args 必须深拷贝一层：map 是引用语义，直接透传会让渲染（渲染会写回 map）
+	// 污染 ChainDef 里的原始模板——那会让「同一份图跑两次，第二次的模板已被
+	// 上一次的渲染结果替换」成为可能。
+	var args map[string]any
+	if n.Args != nil {
+		args = make(map[string]any, len(n.Args))
+		for k, v := range n.Args {
+			args[k] = v
+		}
+	}
+	return ChainStep{
+		Type:        n.GraphNodeType(),
+		Agent:       n.Agent,
+		Instruction: n.Instruction,
+		Skill:       n.Skill,
+		Tool:        n.Tool,
+		Args:        args,
+		Prompt:      n.Prompt,
+		Message:     n.Message,
+		Reason:      n.Reason,
+		Steps:       n.Steps,
+		Rollback:    n.Rollback,
+	}
+}
+
+// ── 解析 ──
+
+// ParseChainDefYAML 链 spec YAML → ChainDef（装载期与保存期共用一条法律）。
+//
+// 版本分派：顶层 version ≥ GraphVersion ⇒ 图模型（nodes/edges，填入 ChainDef.Graph）；
+// 否则 ⇒ v2 树模型（steps）。路由字段在两种模型下同源同义，图模型从 GraphDef 拷回
+// ChainDef 顶层（下游路由条目合成只认 ChainDef，改它会牵动路由表）。
+func ParseChainDefYAML(data []byte) (*ChainDef, error) {
+	var probe struct {
+		Version int `yaml:"version"`
+	}
+	if err := yaml.Unmarshal(data, &probe); err != nil {
+		return nil, fmt.Errorf("spec YAML 解析: %w", err)
+	}
+	if probe.Version >= GraphVersion {
+		var g GraphDef
+		if err := yaml.Unmarshal(data, &g); err != nil {
+			return nil, fmt.Errorf("图模型 spec YAML 解析: %w", err)
+		}
+		if g.Version < GraphVersion {
+			g.Version = probe.Version
+		}
+		return &ChainDef{
+			Slug:          g.Slug,
+			Name:          g.Name,
+			RoutePriority: g.RoutePriority,
+			RouteGroup:    g.RouteGroup,
+			RouteKeywords: g.RouteKeywords,
+			Symptoms:      g.Symptoms,
+			RouteDesc:     g.RouteDesc,
+			Version:       g.Version,
+			Graph:         &g,
+		}, nil
+	}
+	var def ChainDef
+	if err := yaml.Unmarshal(data, &def); err != nil {
+		return nil, fmt.Errorf("spec YAML 解析: %w", err)
+	}
+	return &def, nil
+}
+
+// ── 图级校验 ──
+
+// ValidateGraph 图模型全量校验，返回问题清单（空=合法）。清单式失败给控制台逐条回显。
+//
+// 装载期（包链）与保存期（控制台模板）共用本函数——两源一条法律，漂移无处藏身。
+// 规则清单见 spec §5.2。
+func ValidateGraph(g *GraphDef) []string {
+	var probs []string
+	if g == nil {
+		return []string{"图模型为空"}
+	}
+	// 节点索引
+	byID := make(map[string]GraphNode, len(g.Nodes))
+	for i, n := range g.Nodes {
+		at := fmt.Sprintf("nodes[%d]", i)
+		if n.ID == "" {
+			probs = append(probs, at+": 节点缺 id")
+			continue
+		}
+		if !graphNodeIDRe.MatchString(n.ID) {
+			probs = append(probs, fmt.Sprintf("%s: 节点 id %q 非法（只允许字母数字下划线连字符，1~64 字符）", at, n.ID))
+		}
+		if _, dup := byID[n.ID]; dup {
+			probs = append(probs, fmt.Sprintf("%s: 节点 id %q 重复", at, n.ID))
+			continue
+		}
+		byID[n.ID] = n
+	}
+	// 节点字段
+	for i, n := range g.Nodes {
+		at := fmt.Sprintf("nodes[%d]", i)
+		if n.ID != "" {
+			at = fmt.Sprintf("nodes[%d](%s)", i, n.ID)
+		}
+		probs = append(probs, validateGraphNode(n, at)...)
+	}
+	// 边：悬空边
+	inDeg := map[string]int{}
+	outDeg := map[string]int{}
+	portEdges := map[string]map[string]int{} // nodeID → port → 边数
+	for i, e := range g.Edges {
+		at := fmt.Sprintf("edges[%d]", i)
+		if e.From == "" || e.To == "" {
+			probs = append(probs, at+": 边缺 from/to")
+			continue
+		}
+		if _, ok := byID[e.From]; !ok {
+			probs = append(probs, fmt.Sprintf("%s: 边源节点 %q 不存在", at, e.From))
+		}
+		if _, ok := byID[e.To]; !ok {
+			probs = append(probs, fmt.Sprintf("%s: 边目标节点 %q 不存在", at, e.To))
+		}
+		if e.From == e.To {
+			probs = append(probs, fmt.Sprintf("%s: 边自环（%q → %q）", at, e.From, e.To))
+		}
+		outDeg[e.From]++
+		inDeg[e.To]++
+		port := e.Port
+		if port == "" {
+			port = GraphPortOut
+		}
+		if portEdges[e.From] == nil {
+			portEdges[e.From] = map[string]int{}
+		}
+		portEdges[e.From][port]++
+	}
+	// 端口合法性：condition 节点的边 port 必须命中某个 case id
+	for i, n := range g.Nodes {
+		if n.GraphNodeType() != GraphNodeCondition {
+			continue
+		}
+		at := fmt.Sprintf("nodes[%d](%s)", i, n.ID)
+		caseIDs := map[string]bool{}
+		for _, c := range n.Cases {
+			caseIDs[c.ID] = true
+		}
+		for port := range portEdges[n.ID] {
+			if port == GraphPortOut || port == GraphPortFail {
+				continue // out/fail 是通用端口，不要求命中 case
+			}
+			if !caseIDs[port] {
+				probs = append(probs, fmt.Sprintf("%s: 出边端口 %q 未命中任何 case（可用 case: %s）", at, port, strings.Join(graphCaseIDs(n.Cases), ", ")))
+			}
+		}
+	}
+	// 环检测（Kahn 拓扑）
+	if cyc := graphCycleNodes(g); len(cyc) > 0 {
+		probs = append(probs, fmt.Sprintf("图存在环：%s（链不接受回边——条件回边/重试环见路线 R5 独立批次）", strings.Join(cyc, " → ")))
+	}
+	// 入口节点：必须唯一。
+	//
+	// 为什么改判：早先允许多根（多根并发起步），但那样一来「不可达」与「孤立节点」
+	// 两条检查在 DAG 里**恒不触发**（无入边者即根，根必可达；非根必有入边）——
+	// 永远不会响的规则等于没有规则（与「写错的判定永远为真」同族的死规则）。
+	// 改判为单入口后，「图不连通」这件事有唯一且有牙齿的表达：多根即报。
+	roots := graphRoots(g, byID)
+	if len(roots) == 0 {
+		probs = append(probs, "图无入口节点（至少要有一个无入边的节点）")
+	} else if len(roots) > 1 {
+		probs = append(probs, fmt.Sprintf("图有 %d 个入口节点（必须唯一）：%s", len(roots), strings.Join(roots, ", ")))
+	}
+	reachable := graphReachable(g, byID, roots)
+	for i, n := range g.Nodes {
+		if n.ID == "" {
+			continue
+		}
+		if !reachable[n.ID] {
+			probs = append(probs, fmt.Sprintf("nodes[%d](%s): 节点不可达（与入口不连通）", i, n.ID))
+		}
+	}
+	// 变量引用可解析
+	probs = append(probs, validateGraphVarRefs(g, byID)...)
+	// 节点预算
+	if len(g.Nodes) > GraphNodeMax {
+		probs = append(probs, fmt.Sprintf("节点总数 %d 超上限 %d", len(g.Nodes), GraphNodeMax))
+	}
+	return probs
+}
+
+// validateGraphNode 单节点字段校验（与 v2 ValidateChainSteps 同款规则、逐字同款文案）。
+func validateGraphNode(n GraphNode, at string) []string {
+	var probs []string
+	t := n.GraphNodeType()
+	if t != GraphNodeAgent && n.Skill != nil {
+		probs = append(probs, at+": skill 仅 agent 节点支持（钉扎技能须有执行者）")
+	}
+	switch t {
+	case GraphNodeAgent:
+		if n.Agent == "" {
+			probs = append(probs, at+": agent 节点缺 agent")
+		} else if p := chainAgentTargetProblem(n.Agent); p != "" {
+			probs = append(probs, at+": "+p)
+		}
+		if n.Instruction == "" && n.Skill == nil {
+			probs = append(probs, at+": agent 节点缺 instruction")
+		}
+		if n.Skill != nil && n.Skill.Name == "" {
+			probs = append(probs, at+": agent 节点 skill 缺 name")
+		}
+	case GraphNodeTool:
+		if n.Tool == "" {
+			probs = append(probs, at+": tool 节点缺 tool（MCP 工具真名）")
+		}
+	case GraphNodeCondition:
+		if len(n.Cases) == 0 {
+			probs = append(probs, at+": condition 缺 cases（至少一条判定分支）")
+		}
+		hasDefault := false
+		seen := map[string]bool{}
+		for _, c := range n.Cases {
+			if c.ID == "" {
+				probs = append(probs, at+": condition 存在缺 id 的 case")
+				continue
+			}
+			if seen[c.ID] {
+				probs = append(probs, fmt.Sprintf("%s: condition case id %q 重复", at, c.ID))
+			}
+			seen[c.ID] = true
+			if c.ID == GraphCaseDefault {
+				hasDefault = true
+				continue
+			}
+			if c.When == nil {
+				probs = append(probs, fmt.Sprintf("%s: condition case %q 缺 when", at, c.ID))
+				continue
+			}
+			if p := ValidateGraphWhen(*c.When); p != "" {
+				probs = append(probs, fmt.Sprintf("%s: case %q: %s", at, c.ID, p))
+			}
+		}
+		if len(n.Cases) > 0 && !hasDefault {
+			probs = append(probs, at+": condition 缺 default case（必须有兜底分支，否则条件不命中时无路可走）")
+		}
+	case GraphNodeApproval:
+		if n.Prompt == "" {
+			probs = append(probs, at+": approval 缺 prompt（闸门问语）")
+		}
+	case GraphNodeNotify:
+		if n.Message == "" {
+			probs = append(probs, at+": notify 缺 message")
+		}
+	case GraphNodeExecute:
+		if strings.TrimSpace(n.Reason) == "" {
+			probs = append(probs, at+": execute 缺 reason（处置理由，审批卡/审计人读）")
+		}
+		if len(n.Steps) == 0 {
+			probs = append(probs, at+": execute 缺 steps（预置命令至少一条）")
+		}
+		for j, cmd := range n.Steps {
+			if strings.TrimSpace(cmd) == "" {
+				probs = append(probs, fmt.Sprintf("%s: steps[%d] 为空命令", at, j))
+			}
+		}
+	default:
+		probs = append(probs, fmt.Sprintf("%s: 非法节点类型 %q（agent|tool|condition|approval|notify|execute）", at, n.Type))
+	}
+	// 错误策略与重试
+	switch n.EffectiveOnError() {
+	case ErrPolicyTerminate, ErrPolicyContinueOnError, ErrPolicyDefaultValue, ErrPolicyFailBranch:
+	default:
+		probs = append(probs, fmt.Sprintf("%s: 非法 on_error %q（terminate|continue-on-error|default-value|fail-branch）", at, n.OnError))
+	}
+	if n.EffectiveOnError() == ErrPolicyDefaultValue && n.DefaultValue == nil {
+		probs = append(probs, at+": on_error=default-value 但缺 default_value")
+	}
+	if n.Retry != nil {
+		if n.Retry.MaxAttempts < 1 {
+			probs = append(probs, at+": retry.max_attempts 至少 1")
+		}
+		if n.Retry.MaxAttempts > 5 {
+			probs = append(probs, at+": retry.max_attempts 上限 5（再多是配置事故不是容错设计）")
+		}
+		if n.Retry.BackoffMS < 0 {
+			probs = append(probs, at+": retry.backoff_ms 不能为负")
+		}
+	}
+	if n.TimeoutSec < 0 {
+		probs = append(probs, at+": timeout_sec 不能为负")
+	}
+	return probs
+}
+
+// graphCaseIDs case id 列表（校验文案用）。
+func graphCaseIDs(cases []GraphCase) []string {
+	out := make([]string, 0, len(cases))
+	for _, c := range cases {
+		out = append(out, c.ID)
+	}
+	sort.Strings(out)
+	return out
+}
+
+// chainAgentTargetProblem agent 节点目标合法性（v2/v3 共用一条法律）。
+func chainAgentTargetProblem(agent string) string {
+	if strings.HasPrefix(agent, "workflow/") || agent == "ops-scheduler" {
+		return "链步骤只能是叶子专家（禁 engine/workflow/ 前缀，治理闭环由平台衔接）"
+	}
+	return ""
+}
+
+// graphRoots 入口节点（无入边者）。多根合法（多根并发起步）。
+func graphRoots(g *GraphDef, byID map[string]GraphNode) []string {
+	inDeg := map[string]int{}
+	for _, e := range g.Edges {
+		inDeg[e.To]++
+	}
+	var roots []string
+	for id := range byID {
+		if inDeg[id] == 0 {
+			roots = append(roots, id)
+		}
+	}
+	sort.Strings(roots)
+	return roots
+}
+
+// graphReachable 从入口节点出发的可达集。
+func graphReachable(g *GraphDef, byID map[string]GraphNode, roots []string) map[string]bool {
+	adj := map[string][]string{}
+	for _, e := range g.Edges {
+		adj[e.From] = append(adj[e.From], e.To)
+	}
+	reach := map[string]bool{}
+	queue := append([]string(nil), roots...)
+	for _, r := range roots {
+		reach[r] = true
+	}
+	for len(queue) > 0 {
+		cur := queue[0]
+		queue = queue[1:]
+		for _, nxt := range adj[cur] {
+			if !reach[nxt] {
+				reach[nxt] = true
+				queue = append(queue, nxt)
+			}
+		}
+	}
+	return reach
+}
+
+// graphCycleNodes 环检测（Kahn 拓扑）；返回环上的节点序列（空=无环）。
+func graphCycleNodes(g *GraphDef) []string {
+	indeg := map[string]int{}
+	adj := map[string][]string{}
+	for _, n := range g.Nodes {
+		indeg[n.ID] = 0
+	}
+	for _, e := range g.Edges {
+		if _, ok := indeg[e.From]; !ok {
+			continue
+		}
+		if _, ok := indeg[e.To]; !ok {
+			continue
+		}
+		adj[e.From] = append(adj[e.From], e.To)
+		indeg[e.To]++
+	}
+	queue := []string{}
+	for id, d := range indeg {
+		if d == 0 {
+			queue = append(queue, id)
+		}
+	}
+	sort.Strings(queue)
+	seen := 0
+	for len(queue) > 0 {
+		cur := queue[0]
+		queue = queue[1:]
+		seen++
+		for _, nxt := range adj[cur] {
+			indeg[nxt]--
+			if indeg[nxt] == 0 {
+				queue = append(queue, nxt)
+				sort.Strings(queue)
+			}
+		}
+	}
+	if seen == len(indeg) {
+		return nil
+	}
+	// 有环：报出参与环的节点（残余入度 > 0 者）
+	var cyc []string
+	for id, d := range indeg {
+		if d > 0 {
+			cyc = append(cyc, id)
+		}
+	}
+	sort.Strings(cyc)
+	return cyc
+}
+
+// graphLegacyVars 兼容占位与遗留判定域（v2 语义）：单段名，不带节点作用域。
+//
+//   - 模板占位：{{input}}/{{host}} 取会话面；{{summary}}/{{followups}} 取「最近一份
+//     产出报告」——语义随执行顺序漂移是它们的历史包袱，图模型推荐改用
+//     {{nX.output.summary}}。
+//   - 判定域：confidence/has_exec_advice/keyword 是 v2 的三个固定判定对象
+//     （恒为「最近一份报告」）——图模型把它们当 sugar 保留（不与变量路径混淆：
+//     变量路径必含点）。
+//
+// 这两族都**不是节点 id**——判定域校验里必须先排除它们，否则「confidence」会被
+// 当成「引用了不存在的节点 confidence」。
+var graphLegacyVars = map[string]bool{
+	"input": true, "host": true, "summary": true, "followups": true,
+	"confidence": true, "has_exec_advice": true, "keyword": true,
+}
+
+// validateGraphVarRefs 变量引用可解析性校验。
+//
+// 规则：引用的首段若是节点 id，则该节点必须存在，且必须是**引用者的上游**
+// （存在 被引用节点 → 引用者 的路径）——只有祖先节点的产出在引用者执行时保证已就绪。
+// 并行分支之间的互引（既非祖先也非后代）一律拒绝：它依赖调度顺序，是不确定的，
+// 作者应经汇聚节点取值。
+func validateGraphVarRefs(g *GraphDef, byID map[string]GraphNode) []string {
+	var probs []string
+	anc := graphAncestors(g, byID)
+	for i, n := range g.Nodes {
+		at := fmt.Sprintf("nodes[%d](%s)", i, n.ID)
+		for _, ref := range graphNodeVarRefs(n) {
+			head := ref.Path[0]
+			if head == "" || head == "sys" || graphLegacyVars[head] {
+				continue
+			}
+			if _, ok := byID[head]; !ok {
+				probs = append(probs, fmt.Sprintf("%s: 变量 {{%s}} 引用了不存在的节点 %q", at, ref.Raw, head))
+				continue
+			}
+			if head == n.ID {
+				probs = append(probs, fmt.Sprintf("%s: 变量 {{%s}} 引用了节点自身（自引用无意义）", at, ref.Raw))
+				continue
+			}
+			if !anc[n.ID][head] {
+				probs = append(probs, fmt.Sprintf("%s: 变量 {{%s}} 引用了非上游节点 %q（并行分支之间不可直接引用，请经汇聚节点取值）", at, ref.Raw, head))
+			}
+		}
+		for _, c := range n.Cases {
+			if c.When == nil || c.When.Field == "" {
+				continue
+			}
+			head := strings.SplitN(c.When.Field, ".", 2)[0]
+			if head == "" || head == "sys" || graphLegacyVars[head] {
+				continue
+			}
+			if _, ok := byID[head]; !ok {
+				probs = append(probs, fmt.Sprintf("%s: case %q 判定域 %q 引用了不存在的节点 %q", at, c.ID, c.When.Field, head))
+				continue
+			}
+			if !anc[n.ID][head] {
+				probs = append(probs, fmt.Sprintf("%s: case %q 判定域 %q 引用了非上游节点 %q", at, c.ID, c.When.Field, head))
+			}
+		}
+	}
+	return probs
+}
+
+// graphNodeVarRefs 节点内全部模板引用（instruction/message/prompt/reason/rollback/args）。
+func graphNodeVarRefs(n GraphNode) []VarRef {
+	var refs []VarRef
+	refs = append(refs, ParseVarRefs(n.Instruction)...)
+	refs = append(refs, ParseVarRefs(n.Message)...)
+	refs = append(refs, ParseVarRefs(n.Prompt)...)
+	refs = append(refs, ParseVarRefs(n.Reason)...)
+	refs = append(refs, ParseVarRefs(n.Rollback)...)
+	for _, v := range n.Args {
+		if s, ok := v.(string); ok {
+			refs = append(refs, ParseVarRefs(s)...)
+		}
+	}
+	return refs
+}
+
+// graphAncestors 每个节点的祖先集（自身不算）。
+func graphAncestors(g *GraphDef, byID map[string]GraphNode) map[string]map[string]bool {
+	adj := map[string][]string{}
+	for _, e := range g.Edges {
+		adj[e.From] = append(adj[e.From], e.To)
+	}
+	anc := map[string]map[string]bool{}
+	for id := range byID {
+		anc[id] = map[string]bool{}
+	}
+	// 反向传播：每个节点的祖先 = 所有前驱的祖先 ∪ 前驱自身
+	// 用不动点迭代（环图下结果无意义——环已被单独报错，不依赖本结果）。
+	for changed := true; changed; {
+		changed = false
+		for _, e := range g.Edges {
+			target, ok := anc[e.To]
+			if !ok {
+				continue
+			}
+			if !target[e.From] {
+				target[e.From] = true
+				changed = true
+			}
+			for a := range anc[e.From] {
+				if !target[a] {
+					target[a] = true
+					changed = true
+				}
+			}
+		}
+	}
+	return anc
+}
+
+// ValidateGraphWhen 图模型条件判定域合法性。
+//
+// 与 v2 的 ValidateChainWhen 的差别：v2 的判定域是**固定三域**（confidence /
+// has_exec_advice / keyword），对象恒为「最近一份产出报告」；图模型的判定对象是
+// **变量池里的任意上游节点产出**（`n1.output.confidence` 这类路径），故：
+//
+//   - field 含 "." ⇒ 变量路径：op 走通用词表（eq/ne/in/contains）；
+//   - field 不含 "." ⇒ v2 短名 sugar（按「最近一份报告」判定）：op 仍走受限词表。
+//
+// 两条路的分界放在**是否含点**上——不引入第三套写法，也不让 v2 的受限 op
+// 词表悄悄放宽（那会让「confidence 只支持 eq/ne/in」这条既有约束失效）。
+func ValidateGraphWhen(w ChainWhen) string {
+	if w.Field == "" {
+		return "判定域缺 field"
+	}
+	if !strings.Contains(w.Field, ".") {
+		return ValidateChainWhen(w)
+	}
+	switch w.Op {
+	case "eq", "ne", "in", "contains":
+		return ""
+	default:
+		return fmt.Sprintf("变量路径判定域只支持 eq/ne/in/contains（实际 %q）", w.Op)
+	}
+}
+
+// ── 遍历：v2 树与 v3 图统一口径 ──
+
+// ChainNodeView 统一节点视图（v2 树 / v3 图共用）。
+//
+// 为什么要有这层：服务层的校验（专家是否注册、技能是否挂对、工具是否存在）
+// 对两种模型**是同一套规则**，若分两处写，规则迟早漂——「两源一条法律」的要求
+// 落在遍历面上。
+type ChainNodeView struct {
+	// Path 定位串：v2 树=层级路径（"2/then/0"）；v3 图=node_id。
+	Path  string
+	Type  string
+	Agent string
+	Tool  string
+	Skill *SkillRef
+}
+
+// WalkChainStepPaths 路径先序遍历（v2 树模型；路径约定与画布节点 id 同构：
+// "2"=主干第 3 步、"2/then/0"=条件命中分支、"3/branch/0/1"=并行分支）。
+//
+// 放在 agents 包：路径约定是**模型面**的（画布/事件/续跑锚点都按它寻址），
+// 引擎与控制台各写一份遍历必然漂。
+func WalkChainStepPaths(prefix string, steps []ChainStep, fn func(ChainStep, string)) {
+	for i, n := range steps {
+		p := prefix + fmt.Sprintf("%d", i)
+		fn(n, p)
+		switch ChainStepType(n) {
+		case "condition":
+			WalkChainStepPaths(p+"/then/", n.Then, fn)
+			WalkChainStepPaths(p+"/else/", n.Else, fn)
+		case "parallel":
+			for bi, br := range n.Branches {
+				WalkChainStepPaths(fmt.Sprintf("%s/branch/%d/", p, bi), br.Steps, fn)
+			}
+		}
+	}
+}
+
+// WalkChainNodes 遍历链定义的全部节点（v2 树 / v3 图统一口径）。
+func WalkChainNodes(def *ChainDef, fn func(ChainNodeView)) {
+	if def == nil {
+		return
+	}
+	if def.IsGraph() {
+		for _, n := range def.Graph.Nodes {
+			fn(ChainNodeView{
+				Path:  n.ID,
+				Type:  n.GraphNodeType(),
+				Agent: n.Agent,
+				Tool:  n.Tool,
+				Skill: n.Skill,
+			})
+		}
+		return
+	}
+	WalkChainStepPaths("", def.Steps, func(st ChainStep, path string) {
+		fn(ChainNodeView{
+			Path:  path,
+			Type:  ChainStepType(st),
+			Agent: st.Agent,
+			Tool:  st.Tool,
+			Skill: st.Skill,
+		})
+	})
+}
+
+// ── 模板变量语法 ──
+// varRefRe 模板变量引用：{{ 路径 }}。路径段以点分隔。
+var varRefRe = regexp.MustCompile(`\{\{([^{}]+)\}\}`)
+
+// VarRef 模板中的一个变量引用。
+type VarRef struct {
+	Raw  string   // 原始内文（去空白）
+	Path []string // 点分路径段
+}
+
+// ParseVarRefs 提取模板中的全部变量引用（按出现顺序，可重复）。
+func ParseVarRefs(tpl string) []VarRef {
+	matches := varRefRe.FindAllStringSubmatch(tpl, -1)
+	out := make([]VarRef, 0, len(matches))
+	for _, m := range matches {
+		raw := strings.TrimSpace(m[1])
+		if raw == "" {
+			continue
+		}
+		segs := strings.Split(raw, ".")
+		for i := range segs {
+			segs[i] = strings.TrimSpace(segs[i])
+		}
+		out = append(out, VarRef{Raw: raw, Path: segs})
+	}
+	return out
+}
+
+// RenderTemplate 渲染模板：把 {{...}} 换成 lookup 取到的值。
+//
+// 返回（渲染结果, 未解析引用列表）。**未解析不静默**——静默空串会让「模板写错」
+// 与「值就是空」在界面上长得一样，是最难查的一类缺陷（判据落消费点）。
+//
+// lookup 由调用方注入（引擎侧注入变量池 + 系统变量 + 兼容占位的解析器）——本包
+// 只管**语法**（提取/切分/替换），不管**数据**（值从哪来）。这条边界让校验层
+// （agents）与执行层（engine）能共用同一条语法法律。
+func RenderTemplate(tpl string, lookup func(path []string) (any, bool)) (string, []string) {
+	if lookup == nil {
+		return tpl, nil
+	}
+	var unresolved []string
+	out := varRefRe.ReplaceAllStringFunc(tpl, func(m string) string {
+		inner := strings.TrimSpace(strings.TrimSuffix(strings.TrimPrefix(m, "{{"), "}}"))
+		if inner == "" {
+			return m
+		}
+		segs := strings.Split(inner, ".")
+		for i := range segs {
+			segs[i] = strings.TrimSpace(segs[i])
+		}
+		v, ok := lookup(segs)
+		if !ok {
+			unresolved = append(unresolved, inner)
+			return ""
+		}
+		return VarValueToString(v)
+	})
+	return out, unresolved
+}
+
+// VarValueToString 变量值 → 字符串（渲染面）。数字/布尔按字面量，其它走 fmt。
+func VarValueToString(v any) string {
+	switch t := v.(type) {
+	case nil:
+		return ""
+	case string:
+		return t
+	case bool:
+		return strconv.FormatBool(t)
+	case int:
+		return strconv.Itoa(t)
+	case int64:
+		return strconv.FormatInt(t, 10)
+	case float64:
+		return strconv.FormatFloat(t, 'f', -1, 64)
+	default:
+		return fmt.Sprintf("%v", t)
+	}
+}
+
+// CompareGraphValue 图模型判定比较（任意类型值）。
+//
+// op 词表与 v2 when 一致（eq/ne/in/contains），但比较面从「字符串」扩到「任意类型」：
+// 图模型的判定对象是变量池里的值（布尔/数字/字符串/列表），不是只有报告摘要。
+func CompareGraphValue(op string, got any, want any) bool {
+	switch op {
+	case "eq":
+		return graphValueEq(got, want)
+	case "ne":
+		return !graphValueEq(got, want)
+	case "in":
+		return graphValueIn(got, want)
+	case "contains":
+		return graphValueContains(got, want)
+	default:
+		return false
+	}
+}
+
+// graphValueEq 值相等（数字跨类型比较：int/float 互认，避免 YAML 写的 1 与运行时 1.0 不等）。
+func graphValueEq(got, want any) bool {
+	if gf, ok := graphToFloat(got); ok {
+		if wf, ok := graphToFloat(want); ok {
+			return gf == wf
+		}
+	}
+	if gb, ok := got.(bool); ok {
+		if wb, ok := want.(bool); ok {
+			return gb == wb
+		}
+		return false
+	}
+	return VarValueToString(got) == VarValueToString(want)
+}
+
+// graphValueIn got ∈ want（want 为列表；也支持 got 是列表时「want 元素在 got 里」）。
+func graphValueIn(got, want any) bool {
+	if list, ok := graphToList(want); ok {
+		for _, w := range list {
+			if graphValueEq(got, w) {
+				return true
+			}
+		}
+		return false
+	}
+	if list, ok := graphToList(got); ok {
+		for _, g := range list {
+			if graphValueEq(g, want) {
+				return true
+			}
+		}
+		return false
+	}
+	return graphValueEq(got, want)
+}
+
+// graphValueContains got 含 want（字符串包含；列表包含元素）。
+func graphValueContains(got, want any) bool {
+	if gs, ok := got.(string); ok {
+		if list, ok := graphToList(want); ok {
+			for _, w := range list {
+				if strings.Contains(gs, VarValueToString(w)) {
+					return true
+				}
+			}
+			return false
+		}
+		return strings.Contains(gs, VarValueToString(want))
+	}
+	if list, ok := graphToList(got); ok {
+		for _, g := range list {
+			if graphValueEq(g, want) {
+				return true
+			}
+		}
+		return false
+	}
+	return false
+}
+
+// graphToFloat 数值归一（int/int64/float64/float32）。
+func graphToFloat(v any) (float64, bool) {
+	switch t := v.(type) {
+	case int:
+		return float64(t), true
+	case int32:
+		return float64(t), true
+	case int64:
+		return float64(t), true
+	case float32:
+		return float64(t), true
+	case float64:
+		return t, true
+	default:
+		return 0, false
+	}
+}
+
+// graphToList 值 → 列表（[]any/[]string 及其它切片经反射不展开——YAML 只产出这两种）。
+func graphToList(v any) ([]any, bool) {
+	switch t := v.(type) {
+	case []any:
+		return t, true
+	case []string:
+		out := make([]any, 0, len(t))
+		for _, s := range t {
+			out = append(out, s)
+		}
+		return out, true
+	default:
+		return nil, false
+	}
+}

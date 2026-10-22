@@ -480,6 +480,11 @@ type Config struct {
 		// AllowExecute 链内 execute 节点总闸，缺省关：关闭时 execute 节点一律降级留痕
 		// 不执行——平台不开闸，模板写了也不跑。开启后仍必经审批闸门/黑名单/safety 门。
 		AllowExecute bool `yaml:"allow_execute"`
+		// MaxGraphNodes 图模型单次执行的节点预算（spec 2026-10-22 §5.6；0=缺省 64）。
+		// 预算耗尽即终止并留痕——防「图写太多节点把一次会话拖死」。
+		MaxGraphNodes int `yaml:"max_graph_nodes"`
+		// MaxGraphDepth 图模型单次执行的层数预算（0=缺省 16）。层数=拓扑深度。
+		MaxGraphDepth int `yaml:"max_graph_depth"`
 	} `yaml:"chain"`
 
 	// Notify 审批 IM 推送（WP-N1）：url 空 = 不推送。channel 对应群机器人契约

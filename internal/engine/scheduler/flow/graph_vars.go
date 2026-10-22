@@ -1,0 +1,213 @@
+package flow
+
+// 图模型运行时变量池（spec 2026-10-22-workflow-orchestration-v3-design §5.3）。
+//
+// 对标 Dify 的 VariablePool：命名空间 = node_id，节点把自己的产出写进自己名下，
+// 下游按路径寻址（`{{n1.output.confidence}}`）。这是 v3 相对 v2 最大的能力增量——
+// v2 只有 {{input}}/{{host}}/{{summary}}/{{followups}} 四个固定占位，且后两个都指向
+// 「最近一份报告」，执行顺序一变语义就漂（并行时是木桶最低者）。
+//
+// 分层纪律：本文件属 engine 模块（编排执行面），**不依赖 agents 之外的任何模块**；
+// 模板语法（提取/切分/替换）在 agents 包，两侧共用同一条语法法律。
+
+import (
+	"strings"
+	"sync"
+
+	"git.enjoye.top/enjoydream/bianque/internal/agents"
+	"github.com/yi-nology/agent-harness/protocol"
+)
+
+// graphVars 图模型变量池。
+//
+// 并发面：同一波（wave）内的节点并发执行，各写各的命名空间——但池是共享对象，
+// 故读写都要加锁。锁粒度是「一次 map 操作」，不是「一个节点」——刻意做细：
+// 图模型里节点并发度高，粗粒度锁会把并行退化成串行。
+type graphVars struct {
+	mu    sync.RWMutex
+	sys   map[string]any            // 系统变量（sys.*）
+	nodes map[string]map[string]any // node_id → 键 → 值
+	// legacy 兼容占位解析器（{{input}}/{{host}}/{{summary}}/{{followups}}）：
+	// 语义是 v2 的「最近一份报告」——随执行顺序漂，是历史包袱；图模型推荐改用
+	// {{nX.output.*}}。legacy 由执行器注入（它才知道会话与运行态）。
+	legacy func(name string) (any, bool)
+}
+
+func newGraphVars() *graphVars {
+	return &graphVars{
+		sys:   map[string]any{},
+		nodes: map[string]map[string]any{},
+	}
+}
+
+// SetSys 写系统变量。
+func (v *graphVars) SetSys(key string, val any) {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	v.sys[key] = val
+}
+
+// SetNode 写节点命名空间下的键值。
+func (v *graphVars) SetNode(nodeID, key string, val any) {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	m := v.nodes[nodeID]
+	if m == nil {
+		m = map[string]any{}
+		v.nodes[nodeID] = m
+	}
+	m[key] = val
+}
+
+// SetReport 写节点产出（agent 节点：一份报告）。
+//
+// 同时写「平铺键」（output.summary 等）与「整包键」（output）。平铺键让
+// `{{n1.output.confidence}}` 一次命中；整包键让 `{{n1.output}}` 也能拿到结构。
+func (v *graphVars) SetReport(nodeID string, rep *protocol.Report) {
+	if rep == nil {
+		return
+	}
+	m := map[string]any{
+		"summary":         rep.Summary,
+		"conclusion":      rep.Conclusion,
+		"confidence":      rep.Confidence,
+		"domain":          rep.Domain,
+		"symptom":         rep.Symptom,
+		"scope":           rep.Scope,
+		"agent":           rep.AgentName,
+		"has_exec_advice": rep.Recommendation != nil && rep.Recommendation.Action != protocol.ActionNone,
+	}
+	if rep.Recommendation != nil {
+		m["exec_action"] = string(rep.Recommendation.Action)
+	}
+	v.SetNode(nodeID, "output", m)
+	for k, val := range m {
+		v.SetNode(nodeID, "output."+k, val)
+	}
+}
+
+// SetTool 写节点产出（tool 节点：工具原文摘要与产物登记号）。
+func (v *graphVars) SetTool(nodeID, snippet, artifactID string) {
+	v.SetNode(nodeID, "output", snippet)
+	v.SetNode(nodeID, "output.snippet", snippet)
+	v.SetNode(nodeID, "output.artifact_id", artifactID)
+}
+
+// SetCase 写节点产出（condition 节点：命中的 case id）。
+func (v *graphVars) SetCase(nodeID, caseID string) {
+	v.SetNode(nodeID, "output", caseID)
+	v.SetNode(nodeID, "output.case", caseID)
+}
+
+// SetDefault 写节点产出（on_error=default-value：把默认值写进变量池，让下游拿到
+// 确定值而不是空）。
+func (v *graphVars) SetDefault(nodeID string, val any) {
+	v.SetNode(nodeID, "output", val)
+	v.SetNode(nodeID, "output.default", val)
+}
+
+// lookup 变量寻址（模板渲染的注入点）。
+//
+// 解析顺序：
+//  1. sys.* → 系统变量；
+//  2. 单段且是 v2 兼容名 → 兼容解析器；
+//  3. 首段是节点 id → 节点命名空间：先试平铺键（"output.confidence"），
+//     再逐段走嵌套 map，最后退到整包键。
+func (v *graphVars) lookup(path []string) (any, bool) {
+	if len(path) == 0 {
+		return nil, false
+	}
+	head := path[0]
+	switch {
+	case head == "sys":
+		if len(path) == 1 {
+			return nil, false
+		}
+		val, ok := v.sys[strings.Join(path[1:], ".")]
+		return val, ok
+	case len(path) == 1 && v.legacy != nil:
+		if val, ok := v.legacy(head); ok {
+			return val, true
+		}
+		return nil, false
+	}
+	v.mu.RLock()
+	defer v.mu.RUnlock()
+	m, ok := v.nodes[head]
+	if !ok {
+		return nil, false
+	}
+	segs := path[1:]
+	if len(segs) == 0 {
+		return m, true
+	}
+	// 平铺键优先（"output.confidence"）。
+	if val, ok := m[strings.Join(segs, ".")]; ok {
+		return val, true
+	}
+	// 逐段走嵌套 map（"output" → map → "confidence"）。
+	cur, ok := m[segs[0]]
+	if !ok {
+		return nil, false
+	}
+	for _, seg := range segs[1:] {
+		nm, ok := cur.(map[string]any)
+		if !ok {
+			return nil, false
+		}
+		cur, ok = nm[seg]
+		if !ok {
+			return nil, false
+		}
+	}
+	return cur, true
+}
+
+// render 渲染节点模板（instruction/message/prompt/reason/rollback/args 值）。
+//
+// 返回（渲染结果, 未解析引用）。未解析不静默：调用方发 chain_node_var_unresolved
+// 事件留痕——静默空串会让「模板写错」与「值就是空」长得一样。
+func (v *graphVars) render(tpl string) (string, []string) {
+	return agents.RenderTemplate(tpl, v.lookup)
+}
+
+// renderValue 渲染任意值（args 值可能是非字符串——非字符串原样返回）。
+func (v *graphVars) renderValue(val any) (any, []string) {
+	s, ok := val.(string)
+	if !ok {
+		return val, nil
+	}
+	out, unresolved := v.render(s)
+	return out, unresolved
+}
+
+// renderStep 渲染节点的全部模板字段（instruction/message/prompt/reason/rollback/args）。
+//
+// 渲染**在节点执行前一次性做完**：渲染后交给 v2 节点执行器，它内部再调 chainRender
+// 时已无占位符 ⇒ 空操作 ⇒ 六类节点执行器一行不改即复用图模型的变量能力。
+//
+// 返回未解析引用列表（调用方留痕，不静默）。
+func (v *graphVars) renderStep(step *agents.ChainStep) []string {
+	var unresolved []string
+	step.Instruction, unresolved = v.renderInto(step.Instruction, unresolved)
+	step.Message, unresolved = v.renderInto(step.Message, unresolved)
+	step.Prompt, unresolved = v.renderInto(step.Prompt, unresolved)
+	step.Reason, unresolved = v.renderInto(step.Reason, unresolved)
+	step.Rollback, unresolved = v.renderInto(step.Rollback, unresolved)
+	if len(step.Args) > 0 {
+		rendered := make(map[string]any, len(step.Args))
+		for k, val := range step.Args {
+			out, un := v.renderValue(val)
+			rendered[k] = out
+			unresolved = append(unresolved, un...)
+		}
+		step.Args = rendered
+	}
+	return unresolved
+}
+
+// renderInto 渲染一个模板并把未解析引用并进累积清单。
+func (v *graphVars) renderInto(tpl string, acc []string) (string, []string) {
+	out, unresolved := v.render(tpl)
+	return out, append(acc, unresolved...)
+}

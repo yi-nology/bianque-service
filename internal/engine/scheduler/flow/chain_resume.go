@@ -45,6 +45,21 @@ func liveChainPaths(steps []agents.ChainStep) map[string]struct{} {
 	return out
 }
 
+// liveGraphNodeIDs 图模型当前定义里存在的全部节点 id（spec 2026-10-22 §5.1）。
+//
+// 图模型的续跑锚点是 node_id（稳定，不随节点增删漂移）——这是图模型相对 v2 层级
+// path 的一处实打实的改进：v2 里在中间插一个节点，后面所有 path 全变，锚点全部作废。
+func liveGraphNodeIDs(g *agents.GraphDef) map[string]struct{} {
+	out := make(map[string]struct{})
+	if g == nil {
+		return out
+	}
+	for _, n := range g.Nodes {
+		out[n.ID] = struct{}{}
+	}
+	return out
+}
+
 // loadChainResume 链启动时调：取会话锚点并裁决——行存在且 chain+hash 双匹配 → 返回
 // path→节点凭据 复用表；行存在但不匹配（换了链或换了输入）→ 删旧行从零记；无行 → 本轮
 // 从零记（首个节点完成时才建行，避免空行噪音）。
@@ -61,7 +76,7 @@ func liveChainPaths(steps []agents.ChainStep) map[string]struct{} {
 // 进度**——告警只在日志里，存量锚点就此丢失。故读失败时返回 nil 行（recordChainResume
 // 见 nil 即不落库），本轮照常执行、只是没有续跑面，锚点原样留在库里等下次重跑接上。
 func (e *Engine) loadChainResume(ctx context.Context, db *gorm.DB, sessionID,
-	chainSlug, rawInput string, steps []agents.ChainStep) (map[string]*repo.ChainResumeNode, *model.ChainResume) {
+	chainSlug, rawInput string, live map[string]struct{}) (map[string]*repo.ChainResumeNode, *model.ChainResume) {
 	hash := chainInputHash(rawInput)
 	row, err := repo.GetChainResume(ctx, db, sessionID)
 	if err != nil {
@@ -79,7 +94,6 @@ func (e *Engine) loadChainResume(ctx context.Context, db *gorm.DB, sessionID,
 		return map[string]*repo.ChainResumeNode{}, row
 	}
 	nodes := repo.ChainResumeNodes(row)
-	live := liveChainPaths(steps)
 	out := make(map[string]*repo.ChainResumeNode)
 	kept := make([]repo.ChainResumeNode, 0, len(nodes))
 	var dropped []string

@@ -81,7 +81,7 @@ func ValidateChainSteps(slug string, steps []ChainStep) []string {
 			case "condition":
 				if s.When == nil {
 					probs = append(probs, at+": condition 缺 when")
-				} else if p := validateChainWhen(*s.When); p != "" {
+				} else if p := ValidateChainWhen(*s.When); p != "" {
 					probs = append(probs, at+": "+p)
 				}
 				if len(s.Then) == 0 {
@@ -137,7 +137,8 @@ func ValidateChainSteps(slug string, steps []ChainStep) []string {
 	return probs
 }
 
-func validateChainWhen(w ChainWhen) string {
+// ValidateChainWhen 条件判定域合法性（v2 树模型与 v3 图模型共用一条法律）。
+func ValidateChainWhen(w ChainWhen) string {
 	switch w.Field {
 	case "confidence":
 		switch w.Op {
@@ -212,9 +213,9 @@ func ChainTopDef(def *ChainDef) *AgentDef {
 		Pluggable: ptrx.Of(true),
 		baseDir:   def.Dir,
 	}
-	WalkChainSteps(def.Steps, func(st ChainStep) {
-		if ChainStepType(st) == "agent" && st.Agent != "" {
-			edges[st.Agent] = true
+	WalkChainNodes(def, func(v ChainNodeView) {
+		if v.Type == "agent" && v.Agent != "" {
+			edges[v.Agent] = true
 		}
 	})
 	edges[JudgeWorkflowSlug] = true

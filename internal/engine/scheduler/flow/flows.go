@@ -398,16 +398,36 @@ func (e *Engine) RunPackChain(ctx context.Context, sess *model.Session, input, r
 	if err != nil {
 		return nil, err
 	}
+	// 节点总数：树模型=扁平节点数；图模型=顶点数（spec 2026-10-22 §5.1）。
+	nodeCount := agents.FlattenChainSteps(ch.Steps)
+	if ch.IsGraph() {
+		nodeCount = len(ch.Graph.Nodes)
+	}
 	e.c.Publisher().Pub(sess.SessionID, sess.CaseID, &topID, eventbus.EventStepStarted, "info",
-		map[string]any{"agent": ch.Slug, "steps": agents.FlattenChainSteps(ch.Steps)})
+		map[string]any{"agent": ch.Slug, "steps": nodeCount})
 
 	st := &contract.ChainRunState{ChainSlug: ch.Slug, Input: input, Seq: 1}
 	// 断点续跑面（批次三十八）：rawInput 的 hash 是断点身份（flowInput 含历史会漂移）。
 	// 首个只读节点成功才建行；跑完/闸门终止即删行；编排被取消/停机打断则行保留，
 	// 等用户以同链+同输入显式重跑时按 path+ref 复用已完成节点。
-	st.Resume, st.ResumeRow = e.loadChainResume(ctx, e.c.Deps().DB, sess.SessionID, ch.Slug, rawInput, ch.Steps)
-	if err := e.execChainSteps(ctx, sess, &topID, ch.Steps, st, ""); err != nil {
-		return nil, err // 取消/停机：锚点行保留，用户显式重跑时续
+	//
+	// 锚点口径分两代：v2 树模型用层级 path（"2/then/0"），图模型用 node_id（稳定，
+	// 不随节点增删漂移）——见 liveGraphNodeIDs 注释。
+	st.Graph = ch.IsGraph()
+	live := liveChainPaths(ch.Steps)
+	if ch.IsGraph() {
+		live = liveGraphNodeIDs(ch.Graph)
+	}
+	st.Resume, st.ResumeRow = e.loadChainResume(ctx, e.c.Deps().DB, sess.SessionID, ch.Slug, rawInput, live)
+	// 执行面分派：图模型走波次调度（分支表达在边上），树模型走递归下降。
+	var execErr error
+	if ch.IsGraph() {
+		execErr = e.execGraph(ctx, sess, &topID, ch, st)
+	} else {
+		execErr = e.execChainSteps(ctx, sess, &topID, ch.Steps, st, "")
+	}
+	if execErr != nil {
+		return nil, execErr // 取消/停机：锚点行保留，用户显式重跑时续
 	}
 	// 跑完（含人工闸门终止——重跑需重新触发，不沿用旧进度）：删锚点。
 	// ctx 已取消时不删：接管/取消/停机下链会带降级报告快速走完余下节点并"正常"返回，

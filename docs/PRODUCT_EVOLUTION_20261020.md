@@ -7545,3 +7545,66 @@ bianque_llm_retry_exhausted_total{model="deepseek-v4.1-flash"} 1
 
 ⚠️ 遗留：3 个测试会话（sess-1022-68xpdq3b / g5g4k38a / sdz5bqwj，creator=admin）
 留在生产库里（均为终态，不会卡排水窗）——**测试产物未清**。
+
+### 8.62 本轮（2026-10-22 22:49–次日）：**工作流编排 v3 重做 —— 对标 Dify 的图编排内核**（批次四百一十）
+
+用户令：「**好好地重新做一下工作流编排这块 请你学习参考dify**」。
+
+设计记录：`docs/superpowers/specs/2026-10-22-workflow-orchestration-v3-design.md`（决策单源）。
+
+#### 8.62.1 ⭐ 诊断：现状是「一棵树伪装成图」
+
+| # | 问题 | 事实锚点 | 后果 |
+|---|---|---|---|
+| D1 | **模型是树不是图** | `internal/agents/packs_types.go` `ChainStep.Then/Else/Branches` 递归嵌套 | 「多上游汇入一个节点」写不出来；画布叫 `ChainDagEditor` 但数据是树（`web/src/utils/chainGraph/layout.ts` 把树排成图形状） |
+| D2 | **数据流只有 4 个固定占位** | `internal/engine/scheduler/flow/chain_eval.go` `chainRender` 硬编码 `{{input}}/{{host}}/{{summary}}/{{followups}}`，后两个都指向「最近一份报告」 | 下游**引用不了指定上游的产出**；`{{summary}}` 语义随执行顺序漂（并行时是木桶最低者） |
+| D3 | **条件判定域硬编码 3 个** | `chain_eval.go` `evalChainWhen` 只认 `confidence`/`has_exec_advice`/`keyword` | 想按「某工具的输出」分支必须改 Go 代码 |
+| D4 | **错误策略只有一种** | `chain_nodes.go` 各节点失败一律降级占位继续 | 作者**写不出**「这步失败就终止」或「失败走另一条路」——运维诊断最需要的能力 |
+| D5 | **无节点级重试/超时** | 链执行面无 retry 概念 | 瞬态失败直接降级 |
+| D6 | **无图级校验** | `chain_v2.go` `ValidateChainSteps` 只做单节点 + 扁平数 ≤ 12 | 无环检测/可达性/悬空边/孤岛 |
+| D7 | **路径寻址不稳定** | `chain_nodes.go` `path := prefix + fmt.Sprintf("%d", i)` | 中间插一个节点 ⇒ 后面所有 path 全变 ⇒ 断点续跑锚点与画布高亮全漂 |
+| D8 | **并行只能是容器内** | `parallel` 节点内 `branches[].steps`，分支内**禁 condition** | 「A/B 并行都完成后汇到 C」写不出来 |
+
+⚠️ **既有战略结论已漂移**：`docs/OPEN_SOURCE_GAP_20261002.md` §4 仍写「**不必做**：可视化画布低代码（Dify/n8n/Coze 已卷死）」——但画布（`ChainDagEditor.tsx` 29KB）**事实上早已在仓**，spec §9「不做画布」也早已漂移。本轮据实更新该结论。
+
+#### 8.62.2 对标 Dify：取什么 / 不取什么
+
+Dify 工作流内核（`api/core/workflow/`，分层 `graph_engine → graph_events → graph → nodes → node_events → entities`）：
+
+- ✅ **取**：DAG（nodes+edges）/ **VariablePool（node_id 命名空间寻址）** / **节点级 error_strategy**（fail-branch·default-value·continue-on-error·terminate）/ 节点级 retry / 执行预算层 / 图校验（环·可达）/ 节点事件族。
+- ❌ **不取**：25 类节点（Code·HTTP·Knowledge·Iteration·Loop…）、ReactFlow 栈、队列式分布式执行、**任意循环/条件回边**（与本仓治理闭环冲突，路线 R5 另做）。
+- ❌ **不扩节点类型**是刻意决策：`docs/OPEN_SOURCE_GAP_20261002.md` §4 把「审批治理语义 + 只读铁律」列为扁鹊的**差异化领先项**（Dify/n8n/Coze 的执行是置信驱动、**无人工安全闸门**）；引任意代码/HTTP 节点会直接抹掉这条差异化并新增注入面。
+
+#### 8.62.3 落地（本轮）
+
+- **图模型 DSL v3**（`internal/agents/graph_v3.go`）：`GraphDef{version,nodes,edges}`；`GraphNode`（含 `cases`/`on_error`/`default_value`/`retry`/`timeout_sec`）；`GraphEdge{from,to,port}`。**DB 零变更**（`bq_chain_template.spec` 存 YAML 文本），IDL 零变更（`spec_yaml` 全量透传）。
+- **图级校验** `agents.ValidateGraph`：环（Kahn）/悬空边/**单入口**/不可达/变量引用可解析且必须上游/节点预算 20/节点字段规则（与 v2 逐字同文案）。
+- **运行时变量池**（`internal/engine/scheduler/flow/graph_vars.go`）：命名空间 = `node_id`；产出键位 `output.summary|confidence|conclusion|has_exec_advice|artifact_id|case`；系统变量 `sys.input|host|session_id|chain`；**未解析引用不静默**（发 `chain_node_var_unresolved`）。
+- **图执行器**（`graph_exec.go`）：波次调度（拓扑分层，层内并发，层间串行）+ **AND 汇聚**（全入边激活才跑，任一未激活则跳过）+ 跳过级联 + 执行预算（`chain.max_graph_nodes` 64 / `chain.max_graph_depth` 16）+ 节点级错误策略四态。
+- **节点级重试**：只在**瞬态**上重试，瞬态判定**走 error 链**（`toolfail.Retryable`）——为此在 `internal/llm` 让限流耗尽错误**自报可重试**（实现 `Retryable() bool`，错误文案**逐字不变**）。**节点执行器改为回传原始错误**（v2 的降级报告把错误包成了文本，判瞬态就只剩文本匹配——那正是本仓明令禁止的病根）。
+- **节点 id 稳定**（图模型 path 段 = `node_id`）：断点续跑锚点从「层级 path」换成「node_id」——插删节点不再让后续锚点全废。
+- **服务层接线**：`ParseChainSpec` 版本分派；`ValidateSpec` 图分支；专家注册/钉技能/工具存在性三套检查**用统一遍历面**（`agents.WalkChainNodes`）走 v2/v3 同一套规则。
+- **一次性迁移器**（`internal/tooling/chainmigrate`，注册为 `bianque tool chain-migrate`）：v2 树 → v3 图（`agents.MigrateChainToGraph`）；**幂等可重跑**、缺省 dry-run、**转换结果必过图级校验否则不写库**、写前**回读自检**。
+- **控制台**（并行 worker 实施）：`chainGraph` 改图模型 + 真图编辑（连边/断边/防环）+ 变量选择器 + 错误策略面板；v2 树模式保留可用。
+
+#### 8.62.4 三条与 Dify 有意不同的语义（写进代码注释）
+
+1. **AND 汇聚**（Dify 是 OR）：Dify「任一入边激活即跑」会让「条件选了另一条分支」的下游节点照样运行 ⇒ 条件分流形同虚设。代价：作者想表达「任一分支有结果就跑」须显式加 condition 节点。
+2. **单入口**（Dify 是显式 start 节点）：图有且只有一个无入边节点。**理由是判据有效性**——早先允许多根时，「不可达」与「孤立节点」两条检查在 DAG 里**恒不触发**（无入边者即根、根必可达）＝永远不会响的规则等于没有规则。
+3. **不落 `parallel` 节点**：并行由「多条出边」表达（`parallel` 容器在图模型里退役）。
+
+#### 8.62.5 判据与变异验证（本仓纪律：判据要有牙齿）
+
+- 新增判据：图模型校验 14 条、图执行器 12 条、变量池 2 条、迁移器 8 条、迁移工具 3 条、LLM 类型通道 4 条。
+- **变异验证：26/26 全杀**（回退实现 ⇒ 对应判据变红）。过程中抓到 4 个**真缺陷**：
+  1. `compileGraph` 的环检测把根节点误判成环（`inCount` 未给无入边节点补零）；
+  2. 环检测里 `delete(indeg, id)` 与 `indeg[to]--` 打架 ⇒ 整图误报环；
+  3. 波次循环拿 `len(pending)`（map 的 key 数不随 value=false 减少）当条件 ⇒ 空转报「调度停滞」；
+  4. **夹具重实现了被测逻辑**（测试里的假执行器自己复刻了一份错误策略）⇒ 改生产策略判据仍全绿——**假绿**。已改为夹具复用生产函数 `graphErrPolicy`。
+- 另抓到一处**断言写反**（级联跳过测试要求 `Aborted != ""`，而正确期望是 `== ""`）——正是 AGENTS.md 记的「断言写反的用例照样绿」。
+
+#### 8.62.6 遗留与下一步
+
+- ⚠️ **v2 执行路径本轮**不**退役**：删它的前提是「生产库里的存量模板已迁完」，而迁移器要先部署才能跑——**先删路径会造出「模板解析失败 ⇒ 链被静默跳过」的窗口**（`EnabledChainDefs` 对解析失败的行是跳过并告警，不报错）。正确次序：部署本批 → 在生产库跑 `bianque tool chain-migrate --apply` → 确认「剩余 v2 模板 = 0」→ **下一批**删 v2 执行路径（`execChainSteps`/`ChainStep` 树形分支/`parallel` 节点/`validateChainWhen` 的树面用法）。
+- 路线 R5（条件回边/重试环）**未动**：它要求破 DAG 无环性，与本轮「严格无环的图内核」冲突，另起批次。
+- 控制台侧由 worker 并行实施，产物与本仓 Go 侧 DSL 的**逐条对照**见其报告（父代理已复核）。

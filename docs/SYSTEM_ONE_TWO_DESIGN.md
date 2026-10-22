@@ -253,11 +253,12 @@ S1 单次 165-211ms 且几乎免费，LLM 分类秒级且按 token 计费 ⇒ �
 
 | 件 | 位置 |
 |---|---|
-| S1 客户端（System One 协议） | `internal/decision/decision.go` |
+| S1 客户端（System One 协议） | **上游** `github.com/oagentkit/llm/decision`（v0.16.0 起；本仓原 `internal/decision` 已于批次四百一十六删除，避免第二份实现） |
 | 置信度口径（本地算） | `internal/decision/decision.go:157` |
 | 工具面 `decide` | `tools/servers/decisionx/decisionx.go` |
-| 意图快路径 | `internal/engine/scheduler/intent/decision_face.go:202` |
+| 意图快路径 | `internal/engine/scheduler/intent/decision_face.go`（编排留宿主：**mock/确定性模式下无 LLM 面**，快路径必须能独立成立） |
 | 配置面（三态模式） | `internal/conf/config_sections.go`（`DecisionConfig`） |
-| 装配面（conf → 客户端 → 路由器） | `run_decision.go` |
+| 装配面（conf → 客户端 → 路由器） | `run_decision.go`（客户端来自上游包） |
+| 判定面公共契约（来源词表/置信语义/升级回落事件） | **上游** `github.com/yi-nology/agent-harness` v0.12.0（`protocol/decision.go` + `eventbus`） |
 | 指标 | `internal/metrics/metrics.go`（`bianque_decision_*`） |
 | 真机验收用例 | `internal/decision/decision_live_test.go`、`internal/engine/scheduler/intent/decision_face_live_test.go`（build tag `decision_live`） |

@@ -916,30 +916,59 @@ cd ~/my_project/bq-verify && GOFLAGS=-mod=mod GOPROXY=off CGO_ENABLED=0 \
     `BuildPlan` 立论是「续跑而非重放」。
   - 但**判定式可以单独借**：`AnomalyDoneNotInGraph`（已完成项不在图内）已落地到
     `chain_resume.go` 的陈旧锚点裁剪，复用本仓既有的 `walkChainPaths` 走全量 path。
-- **harness 新增 4 个包，尚未勘察（2026-10-21 harness v0.9.0–v0.11.0 新增）**：
-  > 上面那条「勿重复调研」只覆盖**已勘察**的 4 个。这 4 个是**新到**的，
-  > 结论**未知**——别把它们算进「刻意不引」，也别当缺口清单直接开单。
-  - `sideeffect`（幂等键 + 租约 + 栅栏）：**副作用只做一次**的机制面。
-    本仓的审批装饰链与改派链路各自实现了幂等吗——这是接之前要先核的问题
-    （重合面可能与 `commitgate`/`checkpoint` 的判定混在一起）。
-  - `sidetest`（共享契约测试套件）：给「本仓自己的实现是否满足契约」一份验收标准。
-    本仓若接了 `sideeffect`，`sidetest` 是配套的验收面（只给判据，不给实现）。
-  - `retryplan`（重试处置决策）：「该不该重试 / 能不能原样重发 / 要不要走幂等键」
-    三问的组合判定。本仓的 `toolfail` 分类 + 改派链可能与之**语义重叠**——
-    接之前先对位口径（重叠即本仓已有，不该硬引第二份）。
-  - `gatecheck`（审批层 × 沙箱层的联合判据）：**与本轮刚接的登记簿路径直接相关**。
-    本仓 `run_program` 已改走 `sandbox.Execute`（档位下限与预算可兑现性由此强制），
-    但**审批门那一层仍未接**——`gatecheck.Managed` 未被使用。
-    ⇒ 这是当前最值得勘察的一个：它补的正是「档位有了、人审没有」那一层。
-    接线形态与代价见 harness 的 `docs/USAGE.md` §3.11 与
-    `docs/SANDBOX-DESIGN-20261021.md`（§八 P3-候选：本仓那半已落地，宿主那半待接线）。
-
-## 依赖矩阵：oekit + oagentkit 双矩阵对齐（2026-10-18，版本基线 2026-10-19 更新）
-
-两份机器可读清单是依赖面的**权威版本源**，改依赖前先查它们，别凭记忆：
-`https://oekit.github.io/versions.json` / `https://oagentkit.github.io/versions.json`
-（各自 llms.txt 是人读版，含 breakingIndex）。
-
+- **harness 新增 4 个包，已勘察（2026-10-22 定案，harness v0.9.0–v0.11.0 新增）**：
+  > 逐条对位结论见下。**接与不接都有依据**，别再重复调研。
+  - `retryplan`：**不接**（重复实现）。本仓 `runWithProtocolRetry` 已实现同一判定
+    ——「变更类工具已被调用 ⇒ 跳过整体重试（防副作用重复）」，且其变更类工具判定内核
+    **已消费上游 `agentrun` 的单源实现**（`IsMutatingTool` + `MutatingVerbs` +
+    `SideEffectTracker`，agentrun v0.9.4 起）。`retryplan` 的三档路径里
+    `PathReplayed`（走幂等键重放）需要 `sideeffect`，本仓尚无幂等键机制 ⇒ 那条路
+    对本仓也不存在 ⇒ **增量为零**。
+  - `sidetest`：**随 `sideeffect` 一并定**（它是 `sideeffect.Store` 的验收面，
+    本仓不实现 `sideeffect` 就没有可验收的对象）。
+  - `sideeffect`：**待需求触发**（机制面已就绪，本仓无缺口之外的阻碍）。本仓当前
+    **无通用幂等机制**——全仓「幂等」只命中两处非注释用法：告警 fingerprint
+    （域内去重锚点）与一处 mock 文案；而重试侧靠「不重试」**保守规避**重复施加。
+    ⇒ 接 `sideeffect` 的前提是本仓**想开启「已产生副作用后的安全重试」**
+    （而不是现在的「不重试」）。触发条件：出现「变更已落地但需要重跑」的实弹需求。
+    届时 `sideeffect` + `sidetest` + `retryplan` 三件配套接入。
+  - `gatecheck`：**当前形态不接**（冗余）。查证结论：本仓 `run_program` 走
+    `sandbox.Execute`（档位下限与预算可兑现性由此强制），**审批门那一层也已有着落**——
+    程序**内部**的每次绑定调用都逐笔过审计门（工具表快照取自已包装的审计门工具，
+    见 `runner.go` 的 `ptcTableFrom(tools)`）。故联合判据的两层各有归属：
+    「档位不足不降级」由登记簿强制，「要不要人审」由工具层逐笔审。
+    ⇒ 再叠 `gatecheck` 只会**重复审批**（同一个问题问两次）。
+    ⇒ 它的增量出现在两个**本仓当前没有**的场景：① 程序执行要求**强于进程级**的档位
+    （此时「档位不足 ⇒ 不必问人、直接拒绝」这条次序纪律才有意义）；② 执行**不来自工具调用**
+    （后台/定时/API 触发）。那时再接。接线形态见 harness 的 `docs/USAGE.md` §3.11；
+    注意**登记簿要分两个**：真后端进内层登记簿（供 `Check` 判「环境能否满足档位/预算」），
+    受管版单独进执行用登记簿——两者混在一个登记簿里，`Resolve` 会按「选最弱满足者」
+    先挑中真后端，**受管版永远轮不到**（判据被绕过）。
+- **`commitgate` / `guardset`：2026-10-22 补勘察（此前一直挂着「待决」）**：
+  - `commitgate`：**不接**，但它指向的那个缺口在**本仓有一处更便宜的修法**。
+    本仓 `repo.TransitionStep` 已是**带守卫的 CAS**（`WHERE id=? AND status=?`）
+    ⇒ 「同一环节终态只允许迁移一次」**已经有着落**（第二次迁移 0 行、返回 false）。
+    ⇒ 与 `commitgate` 的差别只剩一处：`flow.FinalizeStepReport` **丢弃了
+    `TransitionStep` 的返回值**（`_, _ =`）⇒ 独占失败（第二次迁移 0 行）时
+    **仍照发** `step_finished` 与 `validated` 事件 ⇒ **终态事件可能重复**
+    （审计面不一致）。
+    ⚠️ **可达性未证实（2026-10-22 实查）**：`generalist_flow.go` 的三处
+    `FinalizeStepReport` 在**互斥分支**（各自 return），迭代勘探续轮也只在
+    循环结束后收尾一次 ⇒ **本轮没构造出同一 stepID 被收尾两次的路径**。
+    ⇒ 故这是**潜在风险**（守门员少了一道），**不是已证实的缺陷**——修它之前
+    先确认「重复终态事件」到底会不会发生；确不会，则补一条断言把这个不变式钉住
+    （**把不变式钉住比修一个不存在的问题更值**）。
+    ⇒ 若确认会发生，修法是**一行级**的：拿返回值决定发不发事件；**不必**接
+    `commitgate`（那要把收尾路径整体重写成租约形态，代价远大于收益）。
+  - `guardset`：**不接（暂）**——但它指向的痛点是**真的**。
+    本仓工具链是**装饰器式短路**（identity → schema → timeout → audit → budget →
+    injection scan，每个装饰器独立拒、第一个拒就收口）⇒ 模型**一轮只听得到一个
+    理由**，修完再撞下一个 ⇒ N 轮往返。`guardset` 的「一并求值 + 拒绝合成一条」
+    正是补这个。
+    ⇒ 但接入**不能直接照搬**：本仓链里**守卫与变换混在一起**——identity/schema/audit
+    是纯判定（可当 guard），而 output budget/mask/injection scan 是**变换**
+    （改输入改输出、有副作用，**不是** guardset 那种「无副作用、彼此独立」的判定）。
+    ⇒ 接入的前提是**先把链拆成「守卫」与「变换」两类** ⇒ 中等偏大改造 ⇒ **待排期**。
 - **⚠️ 矩阵的 `breakingIndex` 不可信（2026-10-19 批次三百五十四实测）**：
   - oekit 侧：**24 个模块里 5 个模块、15 条** CHANGELOG 已标注的 Breaking **没进
     breakingIndex**（registry v0.4.0 的包路径重组、nns v0.4.0 的包提升、tracing

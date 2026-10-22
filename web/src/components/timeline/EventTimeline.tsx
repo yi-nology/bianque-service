@@ -185,6 +185,28 @@ function diagnosingItem(since: number): TimelineItemProps {
   return { color: 'blue', children: <DiagnosingPane since={since} /> };
 }
 
+// 生成指示槽（octop .generatingSlot，chatMessages.partial.less:615-637）：固定高度
+// 36px 的**底部**指示条——「有内容/无内容」切换不引起布局跳动（octop 特意做固定高度）。
+//
+// ⚠️ 扁鹊特色保留：octop 此处是**通用三点脉冲**，扁鹊一律用**心电跳**（我们的标识）——
+// 对标是抹平形态，不是抹平标识。
+// 空态（一条内容都还没有）仍走上面那张大等待屏（插画 + 轮换话术），那是扁鹊自己的面。
+function GeneratingSlot({ since }: { since: number }) {
+  const [, setTick] = useState(0);
+  useEffect(() => {
+    const t = setInterval(() => setTick((n) => n + 1), 1000);
+    return () => clearInterval(t);
+  }, []);
+  const elapsed = Math.max(0, Math.round((Date.now() - since) / 1000));
+  return (
+    <div className="chat-generating-slot" role="status">
+      <BianquePulse size={24} height={12} />
+      <span className="chat-generating-text">正在诊断…</span>
+      <span className="chat-generating-elapsed mono">{elapsed}s</span>
+    </div>
+  );
+}
+
 // 观测 → 查找文本 / 会话内查找的条目文本提取：已拆到 utils/timeline/findText（流式与
 // 树形共用同一套映射，见该文件头注），此处只 import 使用。
 
@@ -647,6 +669,8 @@ export function EventTimeline({ readonly = false }: { readonly?: boolean }) {
   const diagnosing =
     session && (session.status === 'running' || session.status === 'created') &&
     !roundTail.some((i) => SUBSTANTIVE.has(i.kind));
+  // 会话在跑（不管本轮有没有实质内容）⇒ 底部常驻生成指示槽（octop generatingSlot）。
+  const sessionRunning = !!session && (session.status === 'running' || session.status === 'created');
   // 计时基准：会话起点事件时间（稳定，不随重渲染漂移）。
   const waitingSince = useMemo(() => {
     const first = items.find((i) => i.kind === 'session-start');
@@ -1042,6 +1066,9 @@ export function EventTimeline({ readonly = false }: { readonly?: boolean }) {
             })}
           </div>
         )}
+        {/* 生成指示槽（octop generatingSlot）：有内容且会话在跑时，底部常驻一条
+            固定高度指示；空态走上面那张大等待屏。 */}
+        {sessionRunning && items.length > 0 && <GeneratingSlot since={waitingSince} />}
         {/* 失败终态独立成框（octop errorMessageBox）：此前失败只混在时间线里，
             与「会话加载失败」等其它失败面形态各异 ⇒ 运维看失败没有统一心智模型。 */}
         {session?.status === 'failed' && (

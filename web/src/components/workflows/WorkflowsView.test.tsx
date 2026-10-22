@@ -18,8 +18,18 @@ vi.mock('../../api/automations', () => ({
 }));
 
 import { WorkflowsView } from './WorkflowsView';
+import { usePageHeaderStore } from '../../store/pageHeaderStore';
 
 const flush = () => new Promise((r) => setTimeout(r, 0));
+
+// Tab 切换器已上移到**页面标题行**（octop PageShell 的 pathTabs 槽）⇒ 视图自身不再
+// 渲染它，改为发布到标题行槽。测试要把发布出来的那份挂出来再点——
+// 断言意图不变（切 Tab 写 hash + 换 Tab 体），只是「点谁」变了。
+function mountHeaderActions() {
+  const actions = usePageHeaderStore.getState().actions;
+  if (!actions) throw new Error('视图未向标题行发布 Tab 切换器');
+  render(<>{actions}</>);
+}
 
 beforeEach(() => {
   // antd 响应式观察器在 jsdom 缺 matchMedia（同 SettingsView.test 垫法）
@@ -44,9 +54,16 @@ describe('WorkflowsView', () => {
     expect(screen.queryByText('新建定时任务')).toBeNull();
   });
 
+  it('Tab 切换器发布到页面标题行槽（octop pathTabs 槽——桌面页头右侧）', async () => {
+    render(<WorkflowsView />);
+    await flush();
+    expect(usePageHeaderStore.getState().actions).toBeTruthy();
+  });
+
   it('切「定时任务」写 hash ?tab=schedules 并挂载定时任务 Tab 体', async () => {
     render(<WorkflowsView />);
     await flush();
+    mountHeaderActions();
     fireEvent.click(screen.getByText('定时任务'));
     await flush();
     expect(window.location.hash).toBe('#/workflows?tab=schedules');
@@ -57,6 +74,7 @@ describe('WorkflowsView', () => {
   it('切「运行」写 hash ?tab=runs 并挂载统一运行视图（批次一百七十四）', async () => {
     render(<WorkflowsView />);
     await flush();
+    mountHeaderActions();
     fireEvent.click(screen.getByText('运行'));
     expect(window.location.hash).toBe('#/workflows?tab=runs');
     await flush();

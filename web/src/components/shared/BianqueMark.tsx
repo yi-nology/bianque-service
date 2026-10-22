@@ -39,12 +39,14 @@ export function BianqueMark({ size = 22, live = false, plain = false }: { size?:
 }
 
 // 运行心电条：仅电路线的迷你条，挂在会话状态 Tag 旁，运行中实时跳动。
-export function BianquePulse() {
+// size 可调（扁鹊特色件的可复用位）：octop 在这类「正在生成」位用**通用三点脉冲**，
+// 扁鹊一律换成**心电跳**（我们的标识）——对标是抹平形态，不是抹平标识。
+export function BianquePulse({ size = 32, height = 16 }: { size?: number; height?: number }) {
   const ecg = 'M1 8 H8 L11.5 2.5 L16 13.5 L19.5 8 H31';
   return (
     <svg
-      width={32}
-      height={16}
+      width={size}
+      height={height}
       viewBox="0 0 32 16"
       fill="none"
       aria-hidden

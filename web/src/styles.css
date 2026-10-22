@@ -2348,3 +2348,47 @@ body.sider-resizing .ant-layout-sider {
   align-items: center;
   gap: 8px;
 }
+
+/* ── 独立资产页：内容卡 + 列布局（octop PageShell 内容卡）──
+   .page--column：内容卡里放列布局（Tab 条已上移到标题行，内容区只留内容体）。 */
+.page--column {
+  display: flex;
+  flex-direction: column;
+  padding: 0;
+  overflow: hidden;
+}
+
+.page--column-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  padding: 16px;
+}
+
+/* 设置页内嵌的资产视图：内容卡外壳保留（= octop 设置页「菜单 + 内容卡」），
+   但去掉外边距——设置壳自身已有 16px 留白。 */
+.settings-embed .page {
+  margin: 0;
+}
+
+/* ── 生成指示槽（octop .generatingSlot）──
+   固定高度 36px 的底部指示条：有内容/无内容切换不引起布局跳动。
+   扁鹊特色：心跳用**心电跳**（octop 此处是通用三点脉冲）——对标抹平形态，不抹平标识。 */
+.chat-generating-slot {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 36px;
+  padding: 4px 4px 8px;
+  font-size: 12px;
+}
+
+.chat-generating-text {
+  color: var(--fn-color-brand);
+}
+
+.chat-generating-elapsed {
+  color: var(--fn-text-tertiary);
+  font-size: 11px;
+}

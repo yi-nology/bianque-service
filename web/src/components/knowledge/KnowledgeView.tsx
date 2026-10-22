@@ -25,6 +25,7 @@ import { errMsg } from '../../api/client';
 import { fmtDateTime } from '../../utils/datetime';
 import { BianqueEmpty } from '../shared/BianqueEmpty';
 import { toTeamOptions, useTeamInfos } from '../../hooks/useTeamInfos';
+import { usePageHeaderStore } from '../../store/pageHeaderStore';
 import Markdown from '../timeline/Markdown';
 
 // 后端形态徽标（与 run_knowledge.go boot 日志口径同源；disabled 红）
@@ -36,6 +37,9 @@ const BACKEND_META: Record<string, { label: string; color: string }> = {
 };
 
 const fmtSize = (n: number) => (n < 1024 ? `${n} B` : `${(n / 1024).toFixed(1)} KB`);
+
+// 标题行槽的 owner 令牌（本视图独占；换视图时旧 owner 的清理不碰新 owner 的内容）。
+const KNOWLEDGE_HEADER_OWNER = 'knowledge';
 
 export function KnowledgeView() {
   const { message, modal } = AntApp.useApp();
@@ -49,6 +53,10 @@ export function KnowledgeView() {
   // 状态显形面
   const [status, setStatus] = useState<KnowledgeStatusView | null>(null);
   const [tab, setTab] = useState<'recall' | 'docs'>('recall');
+  // Tab 切换器发布到**页面标题行右侧**（octop PageShell 的 pathTabs 槽）——此前它长在
+  // 内容区里（检索卡下方），与工作流页同款改造。
+  const publish = usePageHeaderStore((s) => s.publish);
+  const clear = usePageHeaderStore((s) => s.clear);
 
   // 召回测试面
   const [q, setQ] = useState('');
@@ -82,6 +90,24 @@ export function KnowledgeView() {
       .catch(() => message.error('文档清单加载失败'))
       .finally(() => setDocsLoading(false));
   };
+  // Tab 切换器发布到**页面标题行右侧**（octop PageShell 的 pathTabs 槽）——此前它长在
+  // 内容区里（检索卡下方），与工作流页同款改造。放在 docs 声明之后（标签里的文档数
+  // 取自 docs.length）。
+  useEffect(() => {
+    publish(
+      KNOWLEDGE_HEADER_OWNER,
+      <Segmented
+        size="small"
+        value={tab}
+        onChange={(v) => setTab(v as 'recall' | 'docs')}
+        options={[
+          { label: '召回测试', value: 'recall' },
+          { label: `文档管理 ${docs.length > 0 ? `(${docs.length})` : ''}`, value: 'docs' },
+        ]}
+      />,
+    );
+    return () => clear(KNOWLEDGE_HEADER_OWNER);
+  }, [tab, docs.length, publish, clear]);
   useEffect(() => {
     refreshStatus();
     refreshDocs();
@@ -159,7 +185,7 @@ export function KnowledgeView() {
   const backend = BACKEND_META[status?.backend ?? ''] ?? BACKEND_META.local;
 
   return (
-    <div style={{ flex: 1, overflowY: 'auto', padding: 16 }}>
+    <div className="page">
       {/* 状态显形面：后端形态/语料构成/飞轮治理（对标 Dify 知识库设置概要） */}
       <Card size="small">
         <Space wrap size={16} align="center">
@@ -178,17 +204,6 @@ export function KnowledgeView() {
           </Typography.Text>
         )}
       </Card>
-
-      <div style={{ marginTop: 12, marginBottom: 12 }}>
-        <Segmented
-          value={tab}
-          onChange={(v) => setTab(v as 'recall' | 'docs')}
-          options={[
-            { label: '召回测试', value: 'recall' },
-            { label: `文档管理 ${docs.length > 0 ? `(${docs.length})` : ''}`, value: 'docs' },
-          ]}
-        />
-      </div>
 
       {tab === 'recall' && (
         <>

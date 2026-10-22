@@ -12,6 +12,7 @@ import { Think } from '@ant-design/x';
 import { useSessionStore } from '../../store/sessionStore';
 import { isReportShaped } from '../../utils/timeline';
 import { stabilizeStreamingMarkdown } from '../../utils/markdownStabilize';
+import { BianquePulse } from '../shared/BianqueMark';
 import type { DeltaBucket } from '../../store/sessionStore';
 
 // XMarkdown 懒加载边界：与终态报告 Markdown.tsx 同纪律——流式渲染器不进首屏 chunk，
@@ -103,9 +104,9 @@ export function LiveOutputStream({ stepId }: { stepId?: number }) {
       }}
     >
       <div className="live-stream-head">
-        <span className="bq-dots" aria-hidden="true">
-          <span /><span /><span />
-        </span>
+        {/* 扁鹊特色：正在生成位用心电跳（octop 此处是通用三点脉冲）——对标抹平形态，
+            不抹平标识。 */}
+        <BianquePulse size={24} height={12} />
         <span style={{ color: 'var(--fn-color-brand)' }}>
           {writing ? '正在撰写报告' : isText ? '正在输出' : '正在思考'}
           <ElapsedSec />

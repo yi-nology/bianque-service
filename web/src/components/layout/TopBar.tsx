@@ -5,8 +5,9 @@
 // SSE 断连指示随选中会话挂在 SessionHeader；此处只在无选中场景兜底展示资产页断连。
 import { Button, Tag, Tooltip } from 'antd';
 import { useEffect, useState } from 'react';
-import { routeLabel, SETTINGS_TAB_KEYS, VIEW_SUBTITLES } from '../../routes';
+import { routeLabel, SETTINGS_TAB_KEYS, VIEW_SUBTITLES, visibleSettingsTabs } from '../../routes';
 import { useAuthStore } from '../../store/authStore';
+import { usePageHeaderStore } from '../../store/pageHeaderStore';
 import { ConnectionChip } from '../shared/ConnectionChip';
 import type { AssetView } from '../../store/assetNavStore';
 
@@ -26,17 +27,22 @@ export function TopBar({ view, showDisconnect }: { view: AssetView; showDisconne
   const setLoginOpen = useAuthStore((s) => s.setLoginOpen);
   const logout = useAuthStore((s) => s.logout);
   const loggedIn = role === 'admin' || role === 'user';
-  const [settingsTabLabel, setSettingsTabLabel] = useState<string | null>(readSettingsTabLabel);
+  const headerActions = usePageHeaderStore((s) => s.actions);
+  const [rawTab, setRawTab] = useState<string | null>(readSettingsTabLabel);
   useEffect(() => {
-    const onHash = () => setSettingsTabLabel(readSettingsTabLabel());
+    const onHash = () => setRawTab(readSettingsTabLabel());
     window.addEventListener('hashchange', onHash);
     return () => window.removeEventListener('hashchange', onHash);
   }, []);
+  // 角色钳制与 useSettingsTab 同源（visibleSettingsTabs）：深链到当前角色**不可见**的
+  // 资产段时，设置页内容会回落「外观」，而标题若照 hash 写就会与内容打架
+  // （标题「设置 · 记忆档案」/ 内容「外观」——实弹）。
+  const settingsTabLabel = rawTab && visibleSettingsTabs(role).includes(rawTab as AssetView) ? rawTab : null;
   const title =
     view === 'sessions'
       ? '会话'
       : view === 'settings' && settingsTabLabel
-        ? `设置 · ${settingsTabLabel}`
+        ? `设置 · ${routeLabel(settingsTabLabel as AssetView)}`
         : routeLabel(view);
   const subtitle = view === 'settings' && settingsTabLabel ? '平台配置' : VIEW_SUBTITLES[view];
 
@@ -50,6 +56,9 @@ export function TopBar({ view, showDisconnect }: { view: AssetView; showDisconne
         {subtitle && <div className="page-subtitle">{subtitle}</div>}
       </div>
       <div className="page-title-actions">
+        {/* 视图发布的标题行动作（octop PageShell 的 pathTabs/actions 槽）：工作流页的
+            Tab 切换器等在这里渲染——octop 桌面端的页头就是「标题 + 右侧动作」一行。 */}
+        {headerActions}
         {loggedIn ? (
           <>
             {role === 'admin' && <Tag color="gold">ADMIN</Tag>}

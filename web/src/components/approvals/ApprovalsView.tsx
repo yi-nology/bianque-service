@@ -73,7 +73,7 @@ export function ApprovalsView() {
   };
 
   return (
-    <div style={{ flex: 1, overflowY: 'auto', padding: 16 }}>
+    <div className="page">
       <Tabs
         activeKey={tab}
         onChange={(k) => setTab(k)}

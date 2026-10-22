@@ -13,6 +13,14 @@ import {
   type KnowledgeStatusView,
 } from '../../api/knowledge';
 import { useAuthStore } from '../../store/authStore';
+import { usePageHeaderStore } from '../../store/pageHeaderStore';
+
+// Tab 切换器上移到页面标题行后，视图自身不再渲染它——测试要把发布出来的那份挂出来再点。
+function mountHeaderActions() {
+  const actions = usePageHeaderStore.getState().actions;
+  if (!actions) throw new Error('视图未向标题行发布 Tab 切换器');
+  render(<>{actions}</>);
+}
 
 beforeAll(() => {
   // antd 响应式栅格在 jsdom 无 matchMedia（同 OverviewView.test 约定）
@@ -106,6 +114,9 @@ describe('KnowledgeView', () => {
   it('文档管理表：来源徽标+匿名无写面', async () => {
     vi.mocked(getKnowledgeStatus).mockResolvedValue(hybridStatus);
     render(<KnowledgeView />);
+    // Tab 切换器已上移到**页面标题行**（octop PageShell 的 pathTabs 槽）⇒ 视图自身
+    // 不再渲染它，改为发布到标题行槽；测试要把发布出来的那份挂出来再点。
+    mountHeaderActions();
     fireEvent.click(await screen.findByRole('radio', { name: /文档管理/ }));
     await waitFor(() => expect(screen.getByText('OOM 排查手册')).toBeTruthy());
     expect(screen.getByText('飞轮案例')).toBeTruthy();
@@ -116,6 +127,7 @@ describe('KnowledgeView', () => {
     vi.mocked(getKnowledgeStatus).mockResolvedValue(hybridStatus);
     useAuthStore.setState({ role: 'admin' });
     render(<KnowledgeView />);
+    mountHeaderActions();
     fireEvent.click(await screen.findByRole('radio', { name: /文档管理/ }));
     await waitFor(() => expect(screen.getByText('新建')).toBeTruthy());
     fireEvent.click(await screen.findByText('OOM 排查手册'));

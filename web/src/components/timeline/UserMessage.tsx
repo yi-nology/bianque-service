@@ -10,7 +10,7 @@
 import { Button, Tag, Tooltip, Typography } from 'antd';
 import { useEffect, useRef, useState } from 'react';
 import { fmtClock } from '../../utils/datetime';
-import { AimOutlined, EditOutlined, PaperClipOutlined, ReloadOutlined, UserOutlined } from '@ant-design/icons';
+import { AimOutlined, EditOutlined, PaperClipOutlined, ReloadOutlined } from '@ant-design/icons';
 import { downloadFile, humanSize } from '../../api/files';
 import { CopyButton } from '../shared/CopyButton';
 import { useComposerDraftStore } from '../../store/composerDraftStore';
@@ -131,33 +131,13 @@ export function UserMessage({
     );
   }
   return (
-    <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
-      <div
-        className="user-msg-bubble"
-        style={{
-          // octop 用户气泡配方（chatMessages:423-440）：品牌渐变+白字+右下小角
-          maxWidth: 'min(75%, 600px)',
-          background: 'linear-gradient(135deg, var(--fn-color-brand), var(--fn-color-brand-soft))',
-          color: '#fff',
-          border: 'none',
-          borderRadius: '16px 16px 6px 16px',
-          padding: '10px 14px',
-          fontSize: 14,
-          lineHeight: 1.55,
-          animation: 'bq-msg-in 0.25s ease both',
-        }}
-      >
-        <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 2 }}>
-          <UserOutlined style={{ fontSize: 12, color: 'rgba(255,255,255,0.85)' }} />
-          <Typography.Text style={{ fontSize: 12, color: 'var(--fn-color-brand)' }}>你</Typography.Text>
+    <div className="user-msg-bubble-wrap">
+      <div className="user-msg-bubble">
+        <div className="user-msg-meta">
           {stateTag}
-          {time && (
-            <Typography.Text type="secondary" style={{ fontSize: 11 }}>
-              {time}
-            </Typography.Text>
-          )}
+          {time && <span>{time}</span>}
           {!readonly && (
-            <span className="user-msg-actions" style={{ marginLeft: 2, display: 'inline-flex', gap: 2 }}>
+            <span className="user-msg-actions">
               <CopyButton text={text} tip="复制这条输入" />
               <Tooltip title="编辑重发（预填输入台，发不发由你定；不改历史事件）">
                 <Button

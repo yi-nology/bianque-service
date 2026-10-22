@@ -15,6 +15,7 @@ import { useComposerDraftStore } from '../../store/composerDraftStore';
 import { useChainDraftStore } from '../../store/chainDraftStore';
 import { useAssetNav } from '../../store/assetNavStore';
 import { useSessionStore } from '../../store/sessionStore';
+import { useAuthStore } from '../../store/authStore';
 import type { DeltaBucket } from '../../store/sessionStore';
 import { liveReportText } from '../../store/sessionStore';
 import { nlDraftChain, promoteDraftChain } from '../../api/chains';
@@ -32,7 +33,7 @@ import { ApprovalCard } from './ApprovalCard';
 import { QuestionCard } from './QuestionCard';
 import { AutomationSuggestCard } from './AutomationSuggestCard';
 import { BianqueEmpty } from '../shared/BianqueEmpty';
-import { BianquePulse } from '../shared/BianqueMark';
+import { BianquePulse, BianqueMark } from '../shared/BianqueMark';
 import { IntentRouteCard } from './IntentRouteCard';
 import { LiveOutputStream } from './LiveOutputStream';
 import { NoticeNode } from './NoticeNode';
@@ -70,6 +71,17 @@ function jumpKeyOf(it: TimelineItem): string | undefined {
   if (it.kind === 'step') return `step-${it.node.step.id}`;
   if (it.kind === 'step-group' && it.steps.length > 0) return `step-${it.steps[0].step.id}`;
   return undefined;
+}
+
+// ── octop 对标：消息行角色（chatMessages.partial.less:205-327 三栏栅格）──
+// user 行：气泡右对齐（justify-self:end）+ 用户头像在第 3 列；
+// engine 行：引擎内容占第 2 列 + 扁鹊头像在第 1 列。
+// 目标续跑是系统合成消息（紫色虚线卡），语义属引擎侧——走 engine 行（头像在左）。
+type RowRole = 'user' | 'engine';
+
+function roleOfItem(item: TimelineItem): RowRole {
+  if (item.kind === 'user-msg') return item.goalContinuation === undefined ? 'user' : 'engine';
+  return 'engine';
 }
 
 
@@ -327,6 +339,8 @@ export function EventTimeline({ readonly = false }: { readonly?: boolean }) {
   const session = useSessionStore((s) => s.session);
   const steps = useSessionStore((s) => s.steps);
   const events = useSessionStore((s) => s.events);
+  // 用户头像槽取当前身份首字母（octop msgUserAvatar：头像独立成列，不塞进气泡内）
+  const identity = useAuthStore((s) => s.identity);
   const approvals = useSessionStore((s) => s.approvals);
   const report = useSessionStore((s) => s.report);
   const reportDeltas = useSessionStore((s) => s.reportDeltas);
@@ -652,14 +666,46 @@ export function EventTimeline({ readonly = false }: { readonly?: boolean }) {
   const flat = useMemo(() => {
     const props: TimelineItemProps[] = [];
     const texts: string[] = [];
-    const push = (p: TimelineItemProps, text: string, jump?: string) => {
+    const roles: RowRole[] = [];
+    // 头像只在**一个助手回合的首行**出现（octop assistantTurn:223-232 + MessageBubble.tsx:103
+    // 「Hide when the turn already shows one on the process row」）——回合内后续的过程卡
+    // 不重复挂头像，否则一轮下来 5 个同款葫芦排成一列（实弹截图）。
+    //
+    // ⚠️ 回合的边界是**用户输入**，不是 round 段：buildRounds 把「意图/派工/会诊/报告」
+    // 各自切成独立段（实弹：一次提问产出 4 段）⇒ 按段判会变成每段一个头像 ⇒ 等于没做。
+    // ⇒ 判据：遇到用户行即开新回合，回合内第一行引擎内容带头像，其余不带。
+    const avatars: boolean[] = [];
+    let turnAvatarUsed = false;
+    const push = (
+      p: TimelineItemProps,
+      text: string,
+      jump?: string,
+      role: RowRole = 'engine',
+      avatar = true,
+    ) => {
       const idx = props.length;
       texts.push(text);
+      roles.push(role);
+      avatars.push(role === 'user' ? false : avatar);
       props.push({ ...p, children: <div data-find={idx} data-jump={jump}>{p.children}</div> });
+    };
+    // 回合内引擎行的头像闸：首行放行，之后关掉。
+    const engineRow = (avatar: boolean) => {
+      const show = !turnAvatarUsed && avatar;
+      turnAvatarUsed = true;
+      return show;
     };
     for (const seg of rounds) {
       if (seg.kind === 'item' && seg.item) {
-        push(toTimelineItem(seg.item, verdicts, reportCharts, readonly), findTextOf(seg.item), jumpKeyOf(seg.item));
+        const role = roleOfItem(seg.item);
+        if (role === 'user') turnAvatarUsed = false; // 新回合从用户输入开始
+        push(
+          toTimelineItem(seg.item, verdicts, reportCharts, readonly),
+          findTextOf(seg.item),
+          jumpKeyOf(seg.item),
+          role,
+          role === 'user' ? false : engineRow(true),
+        );
         continue;
       }
       // live/failed/interrupted 恒展开；含待审批卡的组由 buildRounds 置 collapsible=false
@@ -669,13 +715,26 @@ export function EventTimeline({ readonly = false }: { readonly?: boolean }) {
       if (!forceOpen && !roundExpanded[seg.key]) {
         props.push(roundSummaryItem(seg, () => setRoundExpanded((m) => ({ ...m, [seg.key]: true }))));
         texts.push('');
+        roles.push('engine');
+        avatars.push(engineRow(true)); // 折叠态整轮只剩这一行 ⇒ 回合头像归它
         continue;
       }
-      for (const it of seg.items ?? []) push(toTimelineItem(it, verdicts, reportCharts, readonly), findTextOf(it), jumpKeyOf(it));
+      for (const it of seg.items ?? []) {
+        const role = roleOfItem(it);
+        push(
+          toTimelineItem(it, verdicts, reportCharts, readonly),
+          findTextOf(it),
+          jumpKeyOf(it),
+          role,
+          role === 'user' ? false : engineRow(true),
+        );
+      }
       if (seg.collapsible) {
         const collapseProps = roundCollapseItem(seg, () => setRoundExpanded((m) => ({ ...m, [seg.key]: false })));
         props.push(collapseProps);
         texts.push('');
+        roles.push('engine');
+        avatars.push(false); // 收尾行不重复头像
       }
     }
     // 实况报告卡（SSE 真打字机）：delta 流到达即开卡，边收边渲染；权威报告到达后
@@ -689,12 +748,15 @@ export function EventTimeline({ readonly = false }: { readonly?: boolean }) {
           ),
         },
         liveMarkdown,
+        undefined,
+        'engine',
+        engineRow(true),
       );
     }
-    if (awaitingTail) push(awaitingTail, '');
-    if (diagnosingNode) push(diagnosingNode, '');
-    if (pendingReport && !liveMarkdown) push(pendingReport, report ?? '');
-    return { props, texts };
+    if (awaitingTail) push(awaitingTail, '', undefined, 'engine', false);
+    if (diagnosingNode) push(diagnosingNode, '', undefined, 'engine', false);
+    if (pendingReport && !liveMarkdown) push(pendingReport, report ?? '', undefined, 'engine', engineRow(true));
+    return { props, texts, roles, avatars };
   }, [rounds, verdicts, roundExpanded, awaitingTail, diagnosingNode, pendingReport, report, liveMarkdown, reportCharts, session?.session_id, readonly]);
 
   // ── ⌘F 三视图文本源与锚点（批次四十二在流式打底，本轮补齐树形/思维流）──
@@ -781,14 +843,11 @@ export function EventTimeline({ readonly = false }: { readonly?: boolean }) {
       {/* 回到底部悬浮钮（批次三十七，对标 ZCode ConversationTimeline）：用户上翻脱离
           跟随权后出现，点击恢复吸底——流式推送不再把人从历史位置拽走 */}
       {!pinned && (
-        <Button className="back-to-bottom"
-          type="primary"
-          shape="circle"
-          icon={<DownOutlined />}
-          onClick={stickToBottom}
-          aria-label="回到底部"
-          style={{ position: 'absolute', right: 24, bottom: 16, zIndex: 5, boxShadow: 'var(--shadow, 0 4px 12px rgba(0,0,0,0.15))' }}
-        />
+        /* octop 对标：居中毛玻璃药丸（带文案），此前是右下角圆形钮。 */
+        <Button className="back-to-bottom" onClick={stickToBottom} aria-label="回到底部">
+          <DownOutlined />
+          <span>回到底部</span>
+        </Button>
       )}
       {findOpen && (
         <div
@@ -911,12 +970,46 @@ export function EventTimeline({ readonly = false }: { readonly?: boolean }) {
           />
         ) : items.length === 0 ? (
           diagnosing ? (
-            <Timeline items={[diagnosingItem(waitingSince)]} />
+            <div className="chat-msg-row chat-msg-row--engine">
+              <div className="chat-msg-avatar" aria-hidden>
+                <BianqueMark size={20} plain />
+              </div>
+              <div className="chat-msg-body">{diagnosingItem(waitingSince).children}</div>
+            </div>
           ) : (
             <Empty description="暂无事件：等待引擎推进或 SSE 回放" style={{ marginTop: 48 }} />
           )
         ) : (
-          <Timeline items={flat.props} />
+          /* octop 对标：消息流改为三栏栅格行（头像槽 | 文本轨 | 头像槽）。
+             原 antd Timeline 的点线脊柱已在 .chat-wrap CSS 里隐去——保留它只是为拿行间距，
+             现在行距由 .chat-msg-row 的 margin-bottom 承担，栅格得自己排。 */
+          <div className="chat-msg-list">
+            {flat.props.map((p, i) => {
+              const role = flat.roles[i] ?? 'engine';
+              const showAvatar = flat.avatars[i] !== false;
+              return (
+                <div key={i} className={`chat-msg-row chat-msg-row--${role}`}>
+                  {role === 'user' ? (
+                    <>
+                      <div className="chat-msg-body">{p.children}</div>
+                      <div className="chat-msg-avatar chat-msg-avatar--user" aria-hidden title={identity}>
+                        {(identity || '?').slice(0, 1).toUpperCase()}
+                      </div>
+                    </>
+                  ) : (
+                    <>
+                      {showAvatar && (
+                        <div className="chat-msg-avatar" aria-hidden>
+                          <BianqueMark size={20} plain />
+                        </div>
+                      )}
+                      <div className="chat-msg-body">{p.children}</div>
+                    </>
+                  )}
+                </div>
+              );
+            })}
+          </div>
         )}
         <LiveOutputStream />
       </div>

@@ -11,7 +11,7 @@ import { useSessionStore } from '../../store/sessionStore';
 import { useAuthStore } from '../../store/authStore';
 import { useAssetNav } from '../../store/assetNavStore';
 import { useExpertsStore } from '../../store/expertsStore';
-import { displayUsage, formatTokens } from '../../utils/usage';
+import { costVerdict, displayUsage, formatTokens } from '../../utils/usage';
 import { isTerminalStatus } from '../../utils/sessionStatus';
 import { policyModePlain } from '../../utils/vocab';
 import { expertFallbackName, useExpertNames } from '../../hooks/useExpertNames';
@@ -40,6 +40,10 @@ function TokenBar({ session }: { session: SessionView }) {
   const events = useSessionStore((s) => s.usage);
   const server = useSessionStore((s) => s.serverUsage);
   const usage = displayUsage(events, server);
+  // 成本口径四态：priced/unpriced/free/unknown（utils/usage.ts 的 costVerdict）。
+  // 「没配价」与「免费」必须分开：运维显式配 0 单价的免费模型不是账目缺口，
+  // 混报成「未配置定价」会让运维白跑一趟去补价表（台账 §8.17.6 #3）。
+  const verdict = costVerdict(events, server);
   const total = usage.promptTokens + usage.completionTokens;
   if (usage.llmCalls === 0 && session.llm_calls === 0) return null;
 
@@ -56,16 +60,37 @@ function TokenBar({ session }: { session: SessionView }) {
         {cachedLabel && <div>{cachedLabel}</div>}
       </div>
       {/* 成本：token 用了但成本是 0，多半是「模型单价没配」而不是真的免费。
-          静默隐藏会让运维以为没花钱；显式说明才能让人去补价表（设置 → LLM）。 */}
-      {usage.costUsd > 0 ? (
-        <div className="mono" style={{ marginTop: 4 }}>成本 ≈ ${usage.costUsd.toFixed(4)}</div>
-      ) : usage.promptTokens > 0 ? (
+          静默隐藏会让运维以为没花钱；显式说明才能让人去补价表（设置 → LLM）。
+          四态而非两态：priced/unpriced/free/unknown——「免费」（运维显式配 0 单价）
+          是明确意图，报成「未配置定价」是误报；unknown 是判据不全，不能硬猜。 */}
+      {verdict === 'priced' ? (
+        <div className="mono" style={{ marginTop: 4 }}>
+          成本 ≈ ${usage.costUsd.toFixed(4)}
+          {usage.unpricedCalls > 0 && `（另有 ${usage.unpricedCalls} 次调用未配价，未计入）`}
+        </div>
+      ) : verdict === 'unpriced' ? (
         <div
           className="mono"
           style={{ marginTop: 4 }}
           title="模型单价未配置：token 已消耗但成本记 0。到「设置 → LLM」按模型名精确填入输入/输出单价后即显示真实成本"
         >
-          成本：未配置定价（token 已消耗，成本暂记 0）
+          成本：未配置定价（{usage.unpricedCalls} 次调用缺单价，成本暂记 0）
+        </div>
+      ) : verdict === 'free' ? (
+        <div
+          className="mono"
+          style={{ marginTop: 4 }}
+          title="模型单价被显式配为 0（免费模型）——这是明确意图，不是账目缺口"
+        >
+          成本 $0（模型单价配为 0）
+        </div>
+      ) : usage.promptTokens > 0 ? (
+        <div
+          className="mono"
+          style={{ marginTop: 4 }}
+          title="未取得逐次调用的计价信息（服务端汇总列不带单价信号）——无法判定是「免费」还是「没配价」"
+        >
+          成本：未知（未取得计价信息）
         </div>
       ) : null}
       {usage.reasoningTokens > 0 && <div className="mono">推理 token {formatTokens(usage.reasoningTokens)}</div>}
@@ -75,6 +100,7 @@ function TokenBar({ session }: { session: SessionView }) {
           {models.map(([model, u]) => (
             <div key={model} className="mono">
               {model}: {formatTokens(u.prompt)}+{formatTokens(u.completion)} tok × {u.calls}
+              {(u.unpricedCalls ?? 0) > 0 && ' · 未配价'}
             </div>
           ))}
         </div>
@@ -236,13 +262,6 @@ export function SessionHeader({ session, readonly = false }: { session: SessionV
       <div className="session-topbar">
         <div className="session-topbar-main">
           <SessionStatusTag status={session.status} />
-          {needsReview && (
-            <Tooltip title="链路存在失败/降级环节，或处置验证低置信：方案已执行，结果需人工复核后再采信">
-              <Tag color="orange" style={{ cursor: 'default' }}>
-                待人工复核
-              </Tag>
-            </Tooltip>
-          )}
           {session.status === 'running' && (
             <Tooltip title="任务在诊 · 事件实时推送中">
               <BianquePulse />
@@ -273,6 +292,38 @@ export function SessionHeader({ session, readonly = false }: { session: SessionV
                 </Tag>
               </Tooltip>
             )
+          )}
+          <div style={{ flex: 1 }} />
+          {/* 只读分享页不渲染任何操作面（队列/速答/设目标/分享/提炼/链拓扑）：匿名点了只会 401 */}
+          {!readonly && (
+            <>
+              <SessionControls session={session} />
+              <ShareButton session={session} />
+            </>
+          )}
+          {!readonly && canDistill && (
+            <Tooltip title="把本次会话提炼为可复用的 Runbook 技能草稿">
+              <Button size="small" loading={distilling} onClick={doDistill}>
+                提炼 Runbook
+              </Button>
+            </Tooltip>
+          )}
+          {!readonly && <ChainTopologyButton session={session} />}
+          <BrainButton />
+          <HistoryReportsButton />
+        </div>
+        <div className="session-topbar-meta">
+          {/* 断连指示放次行元信息首位：不挤主行行动按钮群，出现/消失不再推移「提炼/链拓扑」 */}
+          {!connected && <ConnectionChip />}
+          {/* 身份类徽标下移到次行（octop ChatTitleBar 对标：主行只留「状态 + 标题 + 目标」，
+              身份/策略/模式/记忆等归次行元信息）——主行此前塞了 8 个徽标 + 6 个按钮，
+              一屏里标题被挤成一小条（实弹截图）。 */}
+          {needsReview && (
+            <Tooltip title="链路存在失败/降级环节，或处置验证低置信：方案已执行，结果需人工复核后再采信">
+              <Tag color="orange" style={{ cursor: 'default' }}>
+                待人工复核
+              </Tag>
+            </Tooltip>
           )}
           {!readonly && role === 'admin' && subjectProfileTarget && (
             <Tooltip title="查看该目标的患者画像：历史事实卡综合的病史档案（记忆档案页）">
@@ -320,28 +371,6 @@ export function SessionHeader({ session, readonly = false }: { session: SessionV
             </Tooltip>
           )}
           <MemoryTag session={session} readonly={readonly} />
-          <div style={{ flex: 1 }} />
-          {/* 只读分享页不渲染任何操作面（队列/速答/设目标/分享/提炼/链拓扑）：匿名点了只会 401 */}
-          {!readonly && (
-            <>
-              <SessionControls session={session} />
-              <ShareButton session={session} />
-            </>
-          )}
-          {!readonly && canDistill && (
-            <Tooltip title="把本次会话提炼为可复用的 Runbook 技能草稿">
-              <Button size="small" loading={distilling} onClick={doDistill}>
-                提炼 Runbook
-              </Button>
-            </Tooltip>
-          )}
-          {!readonly && <ChainTopologyButton session={session} />}
-          <BrainButton />
-          <HistoryReportsButton />
-        </div>
-        <div className="session-topbar-meta">
-          {/* 断连指示放次行元信息首位：不挤主行行动按钮群，出现/消失不再推移「提炼/链拓扑」 */}
-          {!connected && <ConnectionChip />}
           <Typography.Text code copyable={{ tooltips: ['复制 case_id', '已复制'] }} className="mono" style={{ fontSize: 11 }}>
             {session.case_id}
           </Typography.Text>

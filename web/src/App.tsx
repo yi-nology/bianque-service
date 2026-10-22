@@ -1,7 +1,7 @@
 // 扁鹊控制台布局壳（ChatGPT 式）：常驻可折叠左侧栏（导航+会话历史）/ 细顶栏 / 居中内容列。
 // 业务状态全部在 store，本文件只做组装与全局副作用（深链、401 回调）。
 import { App as AntApp, Button, Empty, Layout, Skeleton } from 'antd';
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import type { ReactNode } from 'react';
 import { getApproval } from './api/approvals';
 import { setUnauthorizedHandler, errMsg } from './api/client';
@@ -10,7 +10,9 @@ import { cancelSession } from './api/sessions';
 import { useInjectInput } from './hooks/useInjectInput';
 import { CommandPalette } from './components/layout/CommandPalette';
 import { SideNav } from './components/layout/SideNav';
+import { SessionHistory } from './components/layout/SessionList';
 import { TopBar } from './components/layout/TopBar';
+import { lsGetString, lsSetString } from './utils/localStorage';
 import { Composer } from './components/session/Composer';
 import { TargetPendingCard } from './components/session/TargetPendingCard';
 import { CreateSessionModal } from './components/session/CreateSessionModal';
@@ -52,6 +54,9 @@ import { useAssetNav } from './store/assetNavStore';
 import type { AssetView } from './store/assetNavStore';
 
 const { Content } = Layout;
+
+// 会话历史栏开合偏好（octop chat history rail 的折叠态存 localStorage）。
+const RAIL_KEY = 'bq.console.chatRailOpen';
 
 // 页面映射表：key 来自 routes.ts 注册表，Record 穷尽性由编译器保证——
 // ROUTES 新增页面而此处漏配会直接编译失败。
@@ -187,6 +192,16 @@ export default function App() {
     }
   };
 
+  // 会话历史栏开合（octop chat history rail：会话视图下独立成第二竖栏，主侧栏「会话」
+  // 项右侧的 ⇄ 开关控制；非会话视图时列表仍驻留侧栏——octop 的 minimal records 同款）。
+  const [railOpen, setRailOpen] = useState(() => lsGetString(RAIL_KEY) !== '0');
+  const toggleRail = useCallback(() => {
+    setRailOpen((v) => {
+      lsSetString(RAIL_KEY, v ? '0' : '1');
+      return !v;
+    });
+  }, []);
+
   if (shareToken) {
     return <ShareView token={shareToken} />;
   }
@@ -199,7 +214,17 @@ export default function App() {
         onNavigate={(v) => navigate(v)}
         onCreate={() => openWelcome()}
         onRefreshSessions={refresh}
+        showHistory={view !== 'sessions'}
+        onToggleRail={toggleRail}
+        railOpen={railOpen}
       />
+      {view === 'sessions' && railOpen && (
+        <aside className="chat-rail" aria-label="会话历史">
+          <div className="side-history">
+            <SessionHistory refresh={refresh} />
+          </div>
+        </aside>
+      )}
       <Layout>
         <Content style={{ display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
           {view !== 'sessions' ? (
@@ -208,17 +233,16 @@ export default function App() {
               {VIEW_PANES[view]}
             </>
           ) : !selectedId ? (
-            <>
-              <TopBar view="sessions" showDisconnect={false} />
-              <Welcome
-                onCreated={(id) => {
-                  refreshSessions();
-                  selectSession(id);
-                  message.success('已发起，正在分诊');
-                }}
-                onAdvanced={() => openCreate()}
-              />
-            </>
+            /* octop 对标：空态欢迎页不挂标题行（octop WelcomeScreen 占满 chatMain，
+               标题/副标题在欢迎区自身）——旧形态是一条 57px 细顶栏 + 居中欢迎盒。 */
+            <Welcome
+              onCreated={(id) => {
+                refreshSessions();
+                selectSession(id);
+                message.success('已发起，正在分诊');
+              }}
+              onAdvanced={() => openCreate()}
+            />
           ) : !session ? (
             <div style={{ flex: 1, display: 'grid', placeItems: 'center' }}>
               {detailError ? (

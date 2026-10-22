@@ -503,6 +503,13 @@ func subjectPagePKHasTeam(ctx context.Context, db *gorm.DB) (bool, error) {
 // ⇒ 索引名与模型一致 ✓（若先建临时表再改名，索引会带着临时表名 ⇒
 // 后续 AutoMigrate 会再建一个同名索引 ⇒ 两个索引 ✓ 冗余 ✓）。
 //
+// ⚠️ **改名不会带走索引名** ✓：SQLite 的索引名占 schema 全局命名空间 ✓，
+// 老表的 `idx_bq_memory_subject_page_dirty` 随表改名后**仍占着这个名字** ✓
+// ⇒ 随后的 CreateTable 建同名索引必撞「index ... already exists」✓
+// ⇒ **新建 SQLite 库一律起不来** ✓（迁移 5 失败 ⇒ 平台不可用 ✓）。
+// 实弹 2026-10-22：本机 data/bianque.db 与 e2e 沙箱库都卡在这条 ✓。
+// ⇒ 修法：建新表**前**先把老表上那些显式索引删掉 ✓（新表建好时 GORM 按模型重建同名索引 ✓）。
+//
 // ⚠️ 整段在一个事务里 ✓（repo.Migrate 的单笔迁移事务 ✓）⇒ 半途失败整体回滚 ✓
 // ⇒ 不会留下「表重建了一半」的悬空态 ✓。
 func rebuildSubjectPageTableSQLite(ctx context.Context, db *gorm.DB) error {
@@ -519,6 +526,11 @@ func rebuildSubjectPageTableSQLite(ctx context.Context, db *gorm.DB) error {
 		`ALTER TABLE bq_memory_subject_page RENAME TO ` + old).Error; err != nil {
 		return err
 	}
+	// 索引名腾位：删掉老表上的显式索引（sqlite_autoindex% 是主键/唯一约束的自动索引，
+	// 随表存在，不占显式名，且改名后已随表改名 ⇒ 不必动）。
+	if err := dropExplicitSQLiteIndexes(ctx, db, old); err != nil {
+		return err
+	}
 	if err := db.Migrator().CreateTable(&model.MemorySubjectPage{}); err != nil {
 		return err
 	}
@@ -531,6 +543,27 @@ func rebuildSubjectPageTableSQLite(ctx context.Context, db *gorm.DB) error {
 		return err
 	}
 	return db.WithContext(ctx).Exec(`DROP TABLE ` + old).Error
+}
+
+// dropExplicitSQLiteIndexes：删掉挂在 table 上的显式索引（跳过 sqlite_autoindex%）。
+//
+// 用途只有一个：表重建前把索引名腾出来——SQLite 的索引名占 schema 全局命名空间，
+// 改表名不带走索引名 ⇒ 新表建同名索引必撞「already exists」。
+func dropExplicitSQLiteIndexes(ctx context.Context, db *gorm.DB, table string) error {
+	var names []string
+	if err := db.WithContext(ctx).Table("sqlite_master").
+		Where("type = 'index' AND tbl_name = ? AND name NOT LIKE 'sqlite_autoindex%'", table).
+		Pluck("name", &names).Error; err != nil {
+		return err
+	}
+	for _, n := range names {
+		// 索引名来自 schema（不是外部输入），仍按标识符规则转义引号。
+		quoted := `"` + strings.ReplaceAll(n, `"`, `""`) + `"`
+		if err := db.WithContext(ctx).Exec(`DROP INDEX IF EXISTS ` + quoted).Error; err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // addTeamColumnPostgres：PG 改主键不用重建表（换约束即可）。

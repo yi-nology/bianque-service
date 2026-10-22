@@ -90,6 +90,14 @@ var (
 		Help: "审计外发失败计数（sink=webhook|syslog；持续非零=外发游标停摆，事件在堆积）",
 	}, []string{"sink"})
 
+	// auditPersistFailed 审计**落库**失败计数（2026-10-22 实弹补点）：管理动作写审计链
+	// 失败时只留一条 WARN 日志 ⇒ 链上缺一行但 verify 仍报 ok（链自洽，缺口不可见）
+	// ⇒ 「管理动作有没有留痕」这件事在面板上完全看不出来。补点后缺口才有暴露面。
+	auditPersistFailed = promauto.With(ekitmetrics.Registry).NewCounterVec(prometheus.CounterOpts{
+		Name: "bianque_audit_persist_failed_total",
+		Help: "审计落库失败计数（action=管理动作名；持续非零=审计链存在缺口，verify 不会报出来）",
+	}, []string{"action"})
+
 	automationTotal = promauto.With(ekitmetrics.Registry).NewCounterVec(prometheus.CounterOpts{
 		Name: "bianque_automations_total",
 		Help: "自动化拍触发计数（result=created|skipped_overlap|failed）",
@@ -210,6 +218,10 @@ func SetAccessLogDropped(dropped, flushFailed int64) {
 // 告警规则 docs/ALERT_RULES.md 引用本指标——指标不存在时那条告警是永不触发的
 // 空壳（no data = no fire），补点后告警才真正可用。
 func ObserveAuditForwardFailed(sink string) { auditForwardFailed.WithLabelValues(sink).Inc() }
+
+// ObserveAuditPersistFailed 审计落库失败计数（action 维度）。
+// 落库失败只留 WARN 日志 ⇒ 链缺行但 verify 自洽（报 ok）⇒ 缺口不可见 ⇒ 必须有指标。
+func ObserveAuditPersistFailed(action string) { auditPersistFailed.WithLabelValues(action).Inc() }
 
 // ObserveAutomation 自动化拍触发结果。
 func ObserveAutomation(result string) { automationTotal.WithLabelValues(result).Inc() }

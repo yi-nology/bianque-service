@@ -139,7 +139,7 @@ export function OverviewView() {
   };
 
   return (
-    <div style={{ flex: 1, overflowY: 'auto', padding: 16 }}>
+    <div className="page">
       <SystemStatusLine mock={!!llm?.mock} model={llm?.model} degraded={a.degraded ?? []} />
 
       {/* 窗口切换器 + 手动刷新（30s 轮询外的即时一拍） */}

@@ -81,6 +81,14 @@ function latestComposition(events: WireEvent[]): { segs: Record<string, number>;
   return null;
 }
 
+// useContextReading：会话最新一次上下文构成读数（段位 + 窗口压力）。
+// 导出供 ContextWindowRing 复用——两个面（头部堆叠条 / 输入条环形）**同一份读数**，
+// 禁止各自扫事件（两处扫 = 两个真相源 = 会漂移）。
+export function useContextReading(): { segs: Record<string, number>; pressure: PressureReading | null } | null {
+  const events = useSessionStore((s) => s.events);
+  return latestComposition(events);
+}
+
 // pressureTone 窗口占比三档色：≥85%（后端高水位同源）红、≥70% 橙、其余次级文本色。
 function pressureTone(pct: number): string {
   if (pct >= 0.85) return '#ff4d4f';
@@ -88,49 +96,62 @@ function pressureTone(pct: number): string {
   return 'var(--text-secondary)';
 }
 
-export function ContextCompositionBar() {
-  const events = useSessionStore((s) => s.events);
-  const reading = latestComposition(events);
-  if (!reading) return null;
-  const { segs, pressure } = reading;
+// 上下文构成明细面板（头部堆叠条与输入条环形**共用同一份面板**——同源渲染，避免两处
+// 措辞漂移）。宽度 280px（octop .contextUsagePanel）。
+export function ContextUsagePanel(props: {
+  segs: Record<string, number>;
+  pressure: PressureReading | null;
+}) {
+  const { segs, pressure } = props;
   const rows = SEGMENTS.filter((m) => (segs[m.key] ?? 0) > 0);
   const total = rows.reduce((acc, m) => acc + segs[m.key], 0);
-  if (total <= 0 || rows.length === 0) return null;
-
-  const content = (
-    <div style={{ maxWidth: 320 }}>
+  return (
+    <div className="context-usage-panel">
+      <div className="context-usage-title">上下文构成</div>
+      <div className="context-usage-hint">最近一次环节装配的画像——上下文被什么吃了</div>
       {rows.map((m) => {
         const v = segs[m.key];
         const pct = ((v / total) * 100).toFixed(1);
         return (
-          <div key={m.key} style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12, padding: '2px 0' }}>
-            <span style={{ width: 8, height: 8, borderRadius: 2, background: m.color, flex: 'none' }} />
-            <span style={{ flex: 1 }}>{m.label}</span>
-            <span style={{ color: 'var(--text-secondary)' }}>
+          <div key={m.key} className="context-usage-row">
+            <span className="context-usage-swatch" style={{ background: m.color }} />
+            <span className="context-usage-label">{m.label}</span>
+            <span className="context-usage-value">
               {v.toLocaleString()} 字 · {pct}%
             </span>
           </div>
         );
       })}
-      <div style={{ borderTop: '1px solid var(--border)', marginTop: 6, paddingTop: 6, fontSize: 12, color: 'var(--text-secondary)' }}>
-        合计约 {total.toLocaleString()} 字符（最近一次环节装配）
-      </div>
+      {total > 0 && (
+        <div className="context-usage-total">合计约 {total.toLocaleString()} 字符</div>
+      )}
       {pressure && (
-        <div style={{ borderTop: '1px solid var(--border)', marginTop: 4, paddingTop: 4, fontSize: 12 }}>
-          <span>请求压力 ≈{pressure.tokens.toLocaleString()} tokens / 窗口 {pressure.window.toLocaleString()}</span>
+        <div className="context-usage-pressure">
+          <span>
+            请求压力 ≈{pressure.tokens.toLocaleString()} tokens / 窗口 {pressure.window.toLocaleString()}
+          </span>
           <span style={{ color: pressureTone(pressure.pct), marginLeft: 8 }}>
             （{(pressure.pct * 100).toFixed(0)}%{pressure.pct >= 0.85 ? ' · 高水位' : ''}）
           </span>
-          <div style={{ color: 'var(--text-secondary)', fontSize: 11, marginTop: 2 }}>
+          <div className="context-usage-baseline">
             基线：{pressure.baseline === 'usage' ? 'provider 真值锚定（上次调用实际用量）' : '启发式估算（装配段字符折算）'}
           </div>
         </div>
       )}
     </div>
   );
+}
+
+export function ContextCompositionBar() {
+  const reading = useContextReading();
+  if (!reading) return null;
+  const { segs, pressure } = reading;
+  const rows = SEGMENTS.filter((m) => (segs[m.key] ?? 0) > 0);
+  const total = rows.reduce((acc, m) => acc + segs[m.key], 0);
+  if (total <= 0 || rows.length === 0) return null;
 
   return (
-    <Popover content={content} title="上下文构成" trigger="click" placement="bottomLeft">
+    <Popover content={<ContextUsagePanel segs={segs} pressure={pressure} />} title="上下文构成" trigger="click" placement="bottomLeft">
       <Space size={4} style={{ cursor: 'pointer', borderRadius: 4 }}>
         <Space size={0} style={{ borderRadius: 4, overflow: 'hidden', border: '1px solid #e5e5e5' }}>
           {rows.map((m) => (

@@ -1,10 +1,11 @@
-// 细顶栏（ChatGPT 式布局壳）：导航已上收左侧栏，顶栏只留当前页名 + 全局异常提示 +
-// 身份徽标（spec 2026-09-21：匿名额度可视 / 登录用户名 / ADMIN 徽标 + 登录·退出入口）。
-// 会话选中态不渲染本栏——SessionHeader 即该视图的顶栏（标题+元信息一体，不重复占行），
+// 页面标题行（octop PageShell 标题行契约，PageShell.tsx:77-92 / :139-172）：
+// 桌面端**没有全局顶栏**——页头是每个页面自己的标题行：主标题 20px/600 + 副标题
+// 13px 次级色（距标题 4px），右侧是动作槽（身份徽标 / 退出 / 登录）。
+// 会话选中态不渲染本行——SessionHeader 即该视图的页头（标题+元信息一体，不重复占行），
 // SSE 断连指示随选中会话挂在 SessionHeader；此处只在无选中场景兜底展示资产页断连。
 import { Button, Tag, Tooltip } from 'antd';
 import { useEffect, useState } from 'react';
-import { routeLabel, SETTINGS_TAB_KEYS } from '../../routes';
+import { routeLabel, SETTINGS_TAB_KEYS, VIEW_SUBTITLES } from '../../routes';
 import { useAuthStore } from '../../store/authStore';
 import { ConnectionChip } from '../shared/ConnectionChip';
 import type { AssetView } from '../../store/assetNavStore';
@@ -37,15 +38,18 @@ export function TopBar({ view, showDisconnect }: { view: AssetView; showDisconne
       : view === 'settings' && settingsTabLabel
         ? `设置 · ${settingsTabLabel}`
         : routeLabel(view);
+  const subtitle = view === 'settings' && settingsTabLabel ? '平台配置' : VIEW_SUBTITLES[view];
 
   return (
-    <div className="topbar">
-      {/* 断连指示贴标题走左簇：此前是 space-between 中间子元素，会被顶到栏中央悬着 */}
-      <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 }}>
-        <div className="topbar-title">{title}</div>
-        {showDisconnect && <ConnectionChip />}
+    <div className="page-title-row">
+      <div className="page-title-block">
+        <div className="page-title-head">
+          <h1 className="page-title">{title}</h1>
+          {showDisconnect && <ConnectionChip />}
+        </div>
+        {subtitle && <div className="page-subtitle">{subtitle}</div>}
       </div>
-      <div style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: 8 }}>
+      <div className="page-title-actions">
         {loggedIn ? (
           <>
             {role === 'admin' && <Tag color="gold">ADMIN</Tag>}
@@ -54,7 +58,7 @@ export function TopBar({ view, showDisconnect }: { view: AssetView; showDisconne
                 <Tag color="red">默认口令</Tag>
               </Tooltip>
             )}
-            <span style={{ fontSize: 13, color: 'var(--text-secondary)' }}>{identity}</span>
+            <span className="page-title-identity">{identity}</span>
             <Button size="small" onClick={() => logout()}>
               退出
             </Button>

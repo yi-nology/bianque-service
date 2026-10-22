@@ -185,6 +185,14 @@ body {
   --code-number: #ffa657;
   --code-func: #79c0ff;
   --code-comment: #8b949e;
+  /* ── octop 聊天列度（chatPage:19-27 / messageListInner:156-173 移植）──
+     文本轨 960px 居中 + 两侧 48px 头像槽位（头像悬在轨外，不挤文本轨）。
+     窄屏（≤767px）按 octop 惯例收窄留白并缩头像槽（见 .chat-wrap 媒体查询）。 */
+  --fn-chat-column-max: 960px;
+  --fn-chat-column-pad-x: 32px;
+  --fn-chat-column-pad-x-narrow: 12px;
+  --fn-chat-msg-avatar-slot: 48px;
+  --fn-chat-msg-gutter: 8px;
 }
 
 [data-theme='light'] {
@@ -471,6 +479,112 @@ body {
   white-space: nowrap;
 }
 
+/* 侧栏底部身份菜单（octop AvatarDropdown 形态）：
+   触发器一行 = 头像(32px/圆角10) + 用户名(13px/600) + 下拉箭头；点开是 260px 菜单。
+   设置 / 明暗 / 退出全在菜单里——侧栏底部不再平铺图标钮。 */
+.side-user {
+  width: 100%;
+}
+
+.side-user-trigger {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 8px 10px;
+  border: none;
+  border-radius: var(--fn-radius-md);
+  background: transparent;
+  color: inherit;
+  font-family: inherit;
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color var(--fn-transition);
+}
+
+.side-user-trigger:hover {
+  background: var(--fn-sidebar-item-hover);
+}
+
+.side-user-avatar {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  flex-shrink: 0;
+  border-radius: 10px;
+  background: var(--fn-color-brand-bg);
+  color: var(--fn-color-brand);
+  font-weight: 700;
+  font-size: 14px;
+}
+
+.side-user-name {
+  flex: 1;
+  min-width: 0;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.side-user-caret {
+  flex-shrink: 0;
+  font-size: 11px;
+  color: var(--fn-text-tertiary);
+}
+
+.user-menu {
+  width: 260px;
+  padding: 6px 0;
+}
+
+.user-menu-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 16px;
+}
+
+.user-menu-name {
+  font-size: 15px;
+  font-weight: 700;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.user-menu-sep {
+  height: 1px;
+  margin: 6px 0;
+  background: var(--fn-border-secondary);
+}
+
+.user-menu-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 10px 16px;
+  border: none;
+  background: transparent;
+  color: inherit;
+  font-family: inherit;
+  font-size: 14px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.user-menu-item:hover {
+  background: var(--fn-fill-hover);
+}
+
+.user-menu-item--danger {
+  color: var(--fn-color-danger);
+}
+
 /* ── 设置页左 Tab 双栏（批次一百零五）：左菜单固定宽，右内容列内部滚动 ── */
 .settings-shell {
   flex: 1;
@@ -503,46 +617,79 @@ body {
   min-height: 100%;
 }
 
-/* 细顶栏：仅页名 + 全局异常提示，导航已上收侧栏（ChatGPT 式布局） */
-.topbar {
+/* 页面标题行（octop PageShell 标题行契约，PageShell.tsx:77-92 / :139-172）：
+   桌面端无全局顶栏——页头即本页标题行：主标题 20px/600，副标题 13px 次级色（距标题
+   4px），右侧动作槽。分隔靠下方内容卡的边界，不画满宽边线（旧 .topbar::after 形态）。 */
+.page-title-row {
   flex: none;
-  height: var(--fn-chat-chrome-height);
-  position: relative;
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   justify-content: space-between;
-  gap: 16px;
-  padding: 0 20px;
-  border-bottom: none;
-}
-/* 分隔线左右内缩 8px（octop ::after 画法——满宽边线显廉价） */
-.topbar::after {
-  content: '';
-  position: absolute;
-  left: var(--fn-chat-chrome-divider-inset);
-  right: var(--fn-chat-chrome-divider-inset);
-  bottom: 0;
-  height: 1px;
-  background: var(--fn-chat-divider);
+  gap: 12px;
+  padding: 24px 32px 0;
 }
 
-.topbar-title {
+.page-title-block {
+  min-width: 0;
+}
+
+.page-title-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.page-title {
+  margin: 0;
+  font-size: 20px;
   font-weight: 600;
-  font-size: 14px;
+  line-height: 28px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
+.page-subtitle {
+  margin-top: 4px;
+  font-size: 13px;
+  color: var(--fn-text-secondary);
+}
+
+.page-title-actions {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding-top: 2px;
+}
+
+.page-title-identity {
+  font-size: 13px;
+  color: var(--fn-text-secondary);
+}
+
 /* 资产页通用容器（IM 通道/记忆档案/邀请码/访问日志等 className="page" 的视图）：
-   占满顶栏以下剩余高度、超高内部滚动+统一留白。此前该类无任何样式——内容怼着
-   侧栏边、超出视口被 Content 的 overflow:hidden 静默裁死（对齐设置/审批页的
-   flex:1 + overflowY + padding 形态）。 */
+   octop PageShell 内容卡形态——容器底 + 8px 圆角 + 24px 内距，只有卡内滚动
+   （此前是裸滚动区：内容怼着侧栏边、超出视口被 Content 的 overflow:hidden 静默裁死）。 */
 .page {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
-  padding: 16px 20px 28px;
+  margin: 24px 32px 32px;
+  padding: 24px;
+  background: var(--fn-bg-container);
+  border-radius: 8px;
+}
+
+@media (max-width: 767px) {
+  .page-title-row {
+    padding: 12px 12px 0;
+  }
+  .page {
+    margin: 12px;
+    padding: 12px;
+  }
 }
 
 /* 时间线对话化：去点线脊柱（诊断语义由节点卡面承载），节点全宽成对话流——
@@ -571,11 +718,30 @@ body {
   overflow-y: auto;
 }
 
+/* 会话内容居中列（octop messageListInner:156-173）：容器满宽 + 左右 32px 留白，
+   文本轨（960px）居中由「每行三栏栅格」承担——头像悬在轨外，不挤文本轨。
+   此前是 max-width:880 的整体居中块，头像无处安放、文本轨与输入卡也不同宽。 */
 .chat-wrap {
   width: 100%;
-  max-width: 880px;
   margin: 0 auto;
-  padding: 4px 20px 16px;
+  padding: 4px var(--fn-chat-column-pad-x) 16px;
+}
+
+@media (max-width: 767px) {
+  .chat-wrap,
+  .composer-dock {
+    padding-left: var(--fn-chat-column-pad-x-narrow);
+    padding-right: var(--fn-chat-column-pad-x-narrow);
+  }
+}
+
+/* 文本轨容器（octop messageListInner 的 960px 轨）：非消息行的附属内容
+   （视图切换条、实时输出流）挂这条类，与消息文本轨同轴线。 */
+.chat-track {
+  width: 100%;
+  max-width: var(--fn-chat-column-max);
+  margin-left: auto;
+  margin-right: auto;
 }
 
 /* 滚动条出现/消失不再引起居中列横跳 */
@@ -583,19 +749,147 @@ body {
   scrollbar-gutter: stable;
 }
 
+/* ── octop 三栏消息栅格（chatMessages.partial.less:205-327）──
+   列序：头像槽(48px) | 文本轨(minmax(0,960px)) | 头像槽(48px)。
+   助手内容占 1-2 列、头像在左；用户内容占 2-3 列、气泡右对齐 + 头像在右。 */
+.chat-msg-row {
+  display: grid;
+  grid-template-columns:
+    var(--fn-chat-msg-avatar-slot)
+    minmax(0, var(--fn-chat-column-max))
+    var(--fn-chat-msg-avatar-slot);
+  column-gap: var(--fn-chat-msg-gutter);
+  justify-content: center;
+  align-items: start;
+  width: 100%;
+  margin-bottom: 16px;
+}
+
+@media (max-width: 767px) {
+  .chat-msg-row {
+    grid-template-columns:
+      var(--fn-chat-msg-avatar-slot)
+      minmax(0, var(--fn-chat-column-max))
+      var(--fn-chat-msg-avatar-slot);
+  }
+}
+
+.chat-msg-row--engine .chat-msg-avatar {
+  grid-column: 1;
+  justify-self: center;
+}
+
+.chat-msg-row--engine .chat-msg-body {
+  grid-column: 2;
+  min-width: 0;
+}
+
+.chat-msg-row--user .chat-msg-avatar {
+  grid-column: 3;
+  justify-self: center;
+}
+
+.chat-msg-row--user .chat-msg-body {
+  grid-column: 2;
+  justify-self: end;
+  max-width: min(75%, 600px);
+  min-width: 0;
+}
+
+/* 头像槽：36px 圆形（octop msgUserAvatar:374-397 / botAvatar:405-423） */
+.chat-msg-avatar {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  width: 36px;
+  height: 36px;
+  border-radius: var(--fn-radius-full);
+  background: var(--fn-bg-primary);
+  border: 1px solid var(--fn-border-secondary);
+  overflow: hidden;
+  flex-shrink: 0;
+  user-select: none;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--fn-color-brand);
+}
+
+.chat-msg-avatar--user {
+  color: var(--fn-text-secondary);
+  background: var(--fn-bg-secondary);
+}
+
+/* 助手散文气泡（octop assistantText:458-500）：极淡面底、无边框无阴影、14px 圆角。
+   工具/审批/步骤等结构化卡不走气泡底（octop 侧对应 inlineToolBlock 独立块）。 */
+.chat-assistant-text {
+  background: rgba(15, 23, 42, 0.025);
+  padding: 10px 14px;
+  border-radius: 14px;
+  font-size: 15px;
+  line-height: 1.7;
+  color: var(--fn-text-primary);
+  word-break: break-word;
+  box-shadow: none;
+  border: none;
+}
+
+html[data-theme='dark'] .chat-assistant-text {
+  background: rgba(255, 255, 255, 0.04);
+}
+
+/* 用户气泡（octop userText:434-447）：中性面 + 品牌色圆角缺口，中性底而非品牌渐变——
+   品牌色留给输入卡发送钮与选中态（octop 同款分工）。 */
+.user-msg-bubble-wrap {
+  display: flex;
+  justify-content: flex-end;
+  width: 100%;
+}
+
+.user-msg-bubble {
+  background: var(--fn-bg-secondary-active);
+  color: var(--fn-text-primary);
+  padding: 10px 14px;
+  border-radius: 16px 16px 6px 16px;
+  font-size: 14px;
+  line-height: 1.55;
+  white-space: pre-wrap;
+  word-break: break-word;
+  animation: bq-msg-in 0.25s ease both;
+}
+
+/* 气泡外的元信息行（时间/排队态/悬停动作）：中性面上需可读——用次级文字色，
+   不再是品牌底上的白字。 */
+.user-msg-meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 4px;
+  font-size: 11px;
+  color: var(--fn-text-secondary);
+}
+
 .composer-dock {
   flex: none;
   width: 100%;
-  max-width: 880px;
-  margin: 0 auto;
-  padding: 6px 20px 14px;
+  /* octop .chatInput 最终生效值（chatThemeOverrides:751-766）：上 10 / 下 18 / 左右随列 */
+  padding: 10px var(--fn-chat-column-pad-x) 18px;
 }
 
-/* 输入台卡片化：圆角浮起，贴 ChatGPT 输入框气质。
-   （勘误：X v2 组件类名走 antd getPrefixCls=ant-*，此前 .ant-x-sender 从未匹配过） */
+/* 输入卡本体限宽 960 居中（与消息文本轨同轴线，octop inputWrapper:78-101） */
 .composer-dock .ant-sender,
 .welcome-box .ant-sender {
-  border-radius: 24px; /* octop 输入卡圆角（移动 20） */
+  max-width: var(--fn-chat-column-max);
+  margin: 0 auto;
+}
+
+/* 输入台卡片化：圆角浮起，贴 octop 输入框气质。
+   （勘误：X v2 组件类名走 antd getPrefixCls=ant-*，此前 .ant-x-sender 从未匹配过）
+   配方取 octop 最终生效值（chatThemeOverrides.partial.less:778-801 覆盖 chatInputCore
+   的 20px 圆角那一层）：24px 圆角 / --fn-assistant-bubble-border 描边（该变量在上游
+   唯一活的消费点就是输入框外框，不是助手气泡）/ 聚焦 4px 品牌光环。 */
+.composer-dock .ant-sender,
+.welcome-box .ant-sender {
+  border-radius: 24px;
   background: var(--fn-bg-primary);
   border: 1px solid var(--fn-assistant-bubble-border);
   box-shadow: 0 3px 10px rgba(15, 23, 42, 0.05);
@@ -607,6 +901,137 @@ body {
   box-shadow:
     0 0 0 4px var(--fn-color-brand-glow),
     0 22px 46px var(--fn-color-brand-shadow);
+}
+/* 输入卡内的动作行分隔线（octop actionsRow 最终生效值 chatThemeOverrides:813-822）：
+   上边框用品牌微光色 + 8px 上下留白（基线层的 --fn-border-secondary 被覆盖）。 */
+.composer-dock .ant-sender-footer,
+.welcome-box .ant-sender-footer {
+  border-top: 1px solid var(--fn-color-brand-glow);
+  margin-top: 8px;
+  padding-top: 8px;
+}
+
+/* 动作行三段式（octop chatInputCore.partial.less:109-234）：
+   左=圆形图标钮，中=当前档位文字（modeHint），右=计数/停止/接管。 */
+.composer-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+}
+
+.composer-actions-left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex: 0 1 auto;
+}
+
+.composer-actions-right {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+  flex: 0 0 auto;
+}
+
+/* 圆形图标钮（octop .secondaryBtn / .newChatBtn：36px 圆形 + 品牌微光边 + 次级底） */
+.composer-mode-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  flex-shrink: 0;
+  padding: 0;
+  border-radius: var(--fn-radius-full);
+  border: 1px solid var(--fn-color-brand-glow);
+  background: var(--fn-bg-secondary);
+  color: var(--fn-text-secondary);
+  font-size: 15px;
+  cursor: pointer;
+  transition: background var(--fn-transition-fast), color var(--fn-transition-fast),
+    box-shadow var(--fn-transition-fast), border-color var(--fn-transition-fast);
+}
+
+.composer-mode-btn:hover:not(:disabled) {
+  background: var(--fn-color-brand-bg);
+  color: var(--fn-color-brand);
+  border-color: color-mix(in srgb, var(--fn-color-brand) 35%, transparent);
+}
+
+.composer-mode-btn:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+
+.composer-mode-btn:focus-visible {
+  outline: 2px solid var(--fn-color-brand);
+  outline-offset: 2px;
+}
+
+/* 当前档位文字（octop .modeHint：12px tertiary、ellipsis、不可选） */
+.composer-mode-hint {
+  margin-left: 8px;
+  display: inline-flex;
+  align-items: center;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--fn-text-quaternary);
+  font-size: 12px;
+  line-height: 1.3;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  user-select: none;
+}
+
+/* 档位菜单：项高 40px、标题 + 释义两行（octop 弹层菜单项 min-height 40px） */
+.composer-mode-menu {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 220px;
+}
+
+.composer-mode-item {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 1px;
+  width: 100%;
+  padding: 7px 10px;
+  border: none;
+  border-radius: var(--fn-radius-md);
+  background: transparent;
+  color: inherit;
+  font-family: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.composer-mode-item:hover {
+  background: var(--fn-fill-hover);
+}
+
+.composer-mode-item.active {
+  background: var(--fn-color-brand-bg);
+}
+
+.composer-mode-item-label {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--fn-text-primary);
+}
+
+.composer-mode-item.active .composer-mode-item-label {
+  color: var(--fn-color-brand);
+}
+
+.composer-mode-item-hint {
+  font-size: 11px;
+  color: var(--fn-text-tertiary);
 }
 /* 发送钮：38px/12 圆角/品牌渐变底/悬停放大（octop chatInputCore:495-539 配方） */
 .ant-sender-actions-btn.ant-btn {
@@ -654,7 +1079,9 @@ body {
 .session-topbar-meta {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 10px;
+  row-gap: 4px;
   font-size: 11px;
   color: var(--text-secondary);
 }
@@ -686,8 +1113,12 @@ body {
 
 /* 欢迎台场景建议卡（@ant-design/x Prompts）：限宽两行网格，卡片底色跟面板变量，
    悬停上浮 1px 提示可点（X 组件 token 走 XProvider 主题，此处只管布局与底色） */
+/* 欢迎区（octop chatWelcome.partial.less:3-15 / :207-221）：快捷卡 2 列网格、
+   整体与输入卡同一条 960 轴——此前快捷卡与输入卡都限宽 680px，与会话页的
+   960 文本轨**不同轴**，切页时输入框宽度会跳。 */
 .welcome-prompts {
-  max-width: 680px;
+  width: 100%;
+  max-width: var(--fn-chat-column-max);
   margin-bottom: 18px;
 }
 .welcome-prompts .ant-prompts-item {
@@ -700,9 +1131,22 @@ body {
   border-color: var(--fn-color-brand);
 }
 
+/* 快捷卡 2 列（octop .quickCards grid-template-columns: repeat(2,1fr)）；
+   antd Prompts wrap 默认是 flex 换行——改 grid 才能真正分两列。 */
+.welcome-prompts .ant-prompts-list {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+@media (max-width: 479px) {
+  .welcome-prompts .ant-prompts-list {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
 .welcome-box {
   width: 100%;
-  max-width: 680px;
+  max-width: var(--fn-chat-column-max);
 }
 
 .welcome-chips {
@@ -1160,6 +1604,10 @@ body.sider-resizing .ant-layout-sider {
   align-items: center;
   gap: 8px;
   padding: 4px 8px;
+  /* 与消息文本轨同轴（octop 附属条随主列居中，不顶到视口两边） */
+  width: 100%;
+  max-width: var(--fn-chat-column-max);
+  margin: 0 auto;
   background: linear-gradient(
     to bottom,
     color-mix(in srgb, var(--chart-bg) 90%, transparent) 78%,
@@ -1519,11 +1967,26 @@ body.sider-resizing .ant-layout-sider {
   animation: bq-blink 0.8s steps(2) infinite;
 }
 
-/* 回到底部：毛玻璃药丸（blur 8+88% 半透明底+radius 999，octop chatMessages:53-154） */
+/* 回到底部：居中毛玻璃药丸（blur 8 + 88% 半透明底 + radius 999 + 文案，
+   octop chatMessages.partial.less:53-154——此前是右下角圆形钮，位置与形态都不同）。 */
 .back-to-bottom.ant-btn {
+  position: absolute;
+  left: 50%;
+  bottom: 20px;
+  transform: translateX(-50%);
+  z-index: 20;
+  height: auto;
+  padding: 6px 12px 6px 10px;
   border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
   backdrop-filter: blur(8px);
   background: color-mix(in srgb, var(--fn-bg-elevated) 88%, transparent);
+  border: 1px solid var(--fn-border-secondary);
+  color: var(--fn-text-secondary);
+  font-size: 12px;
+  font-weight: 500;
   box-shadow: 0 2px 8px rgba(0, 0, 0, 0.12);
   transition: transform var(--fn-transition-spring), box-shadow var(--fn-transition);
 }
@@ -1531,13 +1994,18 @@ body.sider-resizing .ant-layout-sider {
   color: var(--fn-color-brand);
   border-color: color-mix(in srgb, var(--fn-color-brand) 35%, transparent);
   background: color-mix(in srgb, var(--fn-color-brand) 8%, var(--fn-bg-elevated));
+  transform: translateX(-50%) translateY(-1px);
 }
 
-/* 用户气泡 hover 操作浮现（opacity 0→1 仍占位可点，octop chatMessages:1419-1460） */
+/* 用户气泡 hover 操作浮现（opacity 0→1 仍占位可点，octop chatMessages:1419-1460）
+   —— 挂在气泡上而不是消息行上：树形视图里消息没有行壳，气泡是唯一稳定的锚。 */
 .user-msg-actions {
+  display: inline-flex;
+  gap: 2px;
   opacity: 0;
   transition: opacity var(--fn-transition-fast);
 }
+
 .user-msg-bubble:hover .user-msg-actions,
 .user-msg-actions:focus-within {
   opacity: 1;
@@ -1624,4 +2092,194 @@ body.sider-resizing .ant-layout-sider {
 }
 .report-octop .ant-card-body {
   padding: 4px 16px 16px;
+}
+
+/* ── 上下文窗口环（octop ContextWindowRing 形态）──
+   32px 环形进度 + 中心百分比。几何照抄上游：viewBox 32 / r=13 / stroke 3 / rotate(-90)
+   从 12 点起画（ContextWindowRing.tsx:308-330）。环答「窗口还剩多少」，头部堆叠条答
+   「上下文被什么吃了」⇒ 两个面各答一问，读数同源。 */
+.context-ring {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  flex-shrink: 0;
+  padding: 0;
+  border: none;
+  background: transparent;
+  cursor: pointer;
+}
+
+.context-ring:hover .context-ring-track {
+  stroke: var(--fn-border-strong);
+}
+
+.context-ring:focus-visible {
+  outline: 2px solid var(--fn-color-brand);
+  outline-offset: 2px;
+}
+
+.context-ring-svg {
+  width: 32px;
+  height: 32px;
+  display: block;
+}
+
+.context-ring-track {
+  stroke: var(--fn-border-secondary);
+}
+
+.context-ring-progress {
+  transition: stroke-dashoffset var(--fn-transition);
+}
+
+.context-ring-label {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 9px;
+  font-weight: 600;
+  line-height: 1;
+  color: var(--fn-text-secondary);
+  pointer-events: none;
+}
+
+/* 上下文用量面板（头部堆叠条与输入条环共用；宽度 280px，octop .contextUsagePanel） */
+.context-usage-panel {
+  width: 280px;
+  padding: 14px 16px;
+}
+
+.context-usage-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--fn-text-secondary);
+  margin-bottom: 2px;
+}
+
+.context-usage-hint {
+  font-size: 11px;
+  line-height: 1.4;
+  color: var(--fn-text-tertiary);
+  margin-bottom: 8px;
+}
+
+.context-usage-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  padding: 2px 0;
+}
+
+.context-usage-swatch {
+  width: 8px;
+  height: 8px;
+  border-radius: 2px;
+  flex: none;
+}
+
+.context-usage-label {
+  flex: 1;
+}
+
+.context-usage-value {
+  color: var(--fn-text-secondary);
+}
+
+.context-usage-total {
+  border-top: 1px solid var(--fn-border-secondary);
+  margin-top: 6px;
+  padding-top: 6px;
+  font-size: 12px;
+  color: var(--fn-text-secondary);
+}
+
+.context-usage-pressure {
+  border-top: 1px solid var(--fn-border-secondary);
+  margin-top: 4px;
+  padding-top: 4px;
+  font-size: 12px;
+}
+
+.context-usage-baseline {
+  color: var(--fn-text-secondary);
+  font-size: 11px;
+  margin-top: 2px;
+}
+
+/* ── 会话历史栏（octop chat history rail：主侧栏右侧的第二竖栏）──
+   octop 宽 248px（chatSidebar.partial.less:11-13），挂在 MainLayout 主侧栏右侧；
+   扁鹊把它从主侧栏「搬」到会话视图旁边 ⇒ 会话页是「导航栏 | 历史栏 | 对话区」三列，
+   非会话视图时历史仍驻留主侧栏（octop minimal records 同款位置）。
+   宽度比 octop 略宽（280）：扁鹊的会话行带状态/目标标签，248 会折行。 */
+.chat-rail {
+  flex: none;
+  width: 280px;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow: hidden;
+  background: var(--fn-sidebar-bg);
+  border-right: 1px solid var(--fn-border-secondary);
+}
+
+.chat-rail .side-history {
+  flex: 1;
+  min-height: 0;
+  padding: 8px 6px 0;
+}
+
+/* 侧栏「会话」项 + ⇄ 开关的容器（octop .chatRailExpandBtn 同款：28×28 图标钮）。 */
+.nav-item-wrap {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.nav-item-wrap .nav-item {
+  flex: 1;
+  min-width: 0;
+}
+
+.nav-rail-toggle.ant-btn {
+  width: 28px;
+  height: 28px;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  font-size: 14px;
+  color: var(--fn-text-tertiary);
+}
+
+.nav-rail-toggle.ant-btn:hover {
+  color: var(--fn-color-brand);
+  background: var(--fn-sidebar-item-hover);
+}
+
+@media (max-width: 992px) {
+  /* 窄屏：历史栏占位过宽 ⇒ 侧栏同款折叠，主侧栏内可见。 */
+  .chat-rail {
+    display: none;
+  }
+}
+
+/* 侧栏折叠态下的会话历史栏开关（单独一行，图标 + Tooltip）。
+   缺这一行 ⇒ 「侧栏折叠 + 历史栏收起」时两个入口都没有 ⇒ 用户看不到会话列表。 */
+.nav-item-collapsed-wrap {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+}
+
+.nav-rail-toggle--collapsed.ant-btn {
+  width: 28px;
+  height: 24px;
 }

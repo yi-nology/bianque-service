@@ -1033,7 +1033,64 @@ cd ~/my_project/bq-verify && GOFLAGS=-mod=mod GOPROXY=off CGO_ENABLED=0 \
   `git ls-files -co --exclude-standard` 才准。同理 `make fmt-check` 的 `gofmt -l .`
   在沙箱下会扫进缓存报假红，等价口径是排除 `.gomodcache-mavis`/`.gocache-mavis`。
 
+## 对标上游外观：抄「最终生效值」，不抄「基线定义」（2026-10-22 批次三百九十六实弹）
+
+本轮把 octop 对标从**令牌层**（批次三百一十八）推到**页面/组件层**。抄上游外观时踩到的
+四条纪律（octop 仓在 `/tmp/octop-ref`，MIT，clone 后逐文件读）：
+
+1. **对标对象是最终生效值，不是基线定义**。octop 的 LESS 有基线层 + 覆盖层
+   （`pages/Chat/index.module.less:4-14` 按序 import 11 个 partial，
+   `chatThemeOverrides.partial.less` 在**最后** ⇒ 同优先级下覆盖前面全部）。
+   本轮输入卡就抄错过一次：按基线层（`chatInputCore`）改成 20px 圆角 + `--fn-border-primary`，
+   实际生效值（覆盖层 `:778-801`）是 **24px 圆角 + `--fn-assistant-bubble-border` + 聚焦 4px 光环**
+   ⇒ **先确认层序，再取被覆盖后的值**。
+2. **CSS 变量「定义了」≠「被用了」**。octop 的 `--fn-assistant-bubble-bg` /
+   `-bg-gradient` / `--fn-assistant-glow-color` 全仓**零消费点**（死变量，唯一活的是
+   `-border`，且用在**输入框外框**而非助手气泡）。theme-vars.css:89 的「frosted glass」
+   只是**变量语义注释**，没落到任何元素 ⇒ 照注释实现等于自造。
+   **判据：grep 消费点，别读变量定义处的注释**。
+3. **对标注释要带行号并定期重核**。本仓 `UserMessage.tsx` 写着「octop 用户气泡配方
+   （chatMessages:423-440）」——当前上游 423-440 已是别的东西（真配方在 434-447，
+   是**中性面**不是品牌渐变）⇒ **行号会漂移**，不重核就变成「看起来有依据」的错。
+4. **实机截图是对标任务唯一可信的验收**。令牌层对齐（变量名一致）不代表**渲染**对齐：
+   本轮「引擎头像每行重复」「主行被 8 个徽标挤扁」两处都是截图才发现的，读代码看不出来。
+   做法：`pnpm dev` + 真实会话 + chrome-devtools 截图（别只看 CSS）。
+5. **「CSS 里已有配方」≠「已对齐」**：`.back-to-bottom` 的药丸配方早就在样式里，
+   但按钮本体还是右下角圆形钮 ⇒ **形态要在 DOM 层核对**（`shape="circle"` 之类）。
+6. **宽度轴要跨页核**：欢迎页快捷卡/输入卡限宽 680px 而会话页输入卡 960px ⇒
+   单看任一页都正常，**切页时输入框宽度会跳** ⇒ 对标类改造必须做「同轴检查」
+   （量 `getBoundingClientRect().width/left`，别目测）。
+
+## SQLite 改主键只能重建表：改名让位会撞索引名（2026-10-22 实弹，已修）
+
+迁移 0005（画像表主键加 team_id）的 **SQLite 路径**用「老表改名让位 → GORM 按新模型建
+同名表」。**SQLite 的索引名占 schema 全局命名空间，改表名不带走索引名** ⇒ 老表的
+`idx_bq_memory_subject_page_dirty` 改名后**仍占着这个名字** ⇒ 随后的 `CreateTable`
+建同名索引必撞「already exists」⇒ **每一个新建 SQLite 库都起不来**（本机库 + e2e 沙箱库全卡）。
+修法：建新表**前**先删老表上的显式索引（跳过 `sqlite_autoindex%`）。
+
+**为什么判据没抓到**：既有判据造的老表是**裸 `CREATE TABLE`** ⇒ **没有 dirty 索引**
+⇒ 恰好绕开缺陷。**修法**：判据要**复刻生产真实形状**（老表 + AutoMigrate 建出的显式索引），
+并做反向验证（摘掉修复 ⇒ 判据红在**与生产完全相同的报错**）。
+与批次三百九十四（PG 路径 23502）同族：**同一条迁移的两条方言路径，两种失败形态**。
+
+## 新增「事务内先读后写」的写路径：一律套 `busyRetry`（2026-10-22 实弹）
+
+SQLite 写锁竞态是本仓**高复发**面，且**退避骨架早已存在**（`repo_session_input.go:37-51`
+的 `busyRetry` = `ekitretry.Do` + 既有 `isBusyErr`）——但**新写的写路径不会自动用上它**。
+
+实弹（2026-10-22 e2e EP 段）：`AppendAuditLog` 事务内「读链尾 → INSERT」=
+**先读后写**，而 gorm 默认 `BEGIN DEFERRED` ⇒ 他连接持写锁时**读→写升级立即
+SQLITE_BUSY**（`busy_timeout` 管不着这类升级冲突）⇒ 审计动作**零留痕**，
+而链**自洽** ⇒ `verify` 仍报 ok ⇒ **缺口在面板上完全看不出来**。
+
+**纪律**：本仓新增「事务内先读后写」的写路径时，**一律套 `busyRetry`**；
+写路径失败若被降级成 WARN，**必须同时有指标面**（否则缺口不可见＝等于没记）。
+另：重试前要**重置自增态**（`row.ID = 0`）——上次尝试若在 Create 成功后失败，
+旧 ID 会被带进重试 ⇒ 写出错 ID 的行 ⇒ 链分叉。
+
 ## 本机构建环境（沙箱内会话必读，2026-10-17 实测踩平）
+
 
 普通 shell 里 `go build` 直接跑即可；**代理沙箱会话必须显式指定工作区缓存**：
 

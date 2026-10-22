@@ -23,9 +23,9 @@ import (
 //
 // # 用例钉三件事
 //
-//  ① **迁移后主键含 team_id** ⇒ 两队同锚点能各存一行；
-//  ② **存量行不丢** ⇒ 迁移前写的行还在（且归全局页）；
-//  ③ **幂等** ⇒ 重跑无副作用（不重复搬、不报错）。
+//	① **迁移后主键含 team_id** ⇒ 两队同锚点能各存一行；
+//	② **存量行不丢** ⇒ 迁移前写的行还在（且归全局页）；
+//	③ **幂等** ⇒ 重跑无副作用（不重复搬、不报错）。
 func TestMigration0005AddsTeamToSubjectPage(t *testing.T) {
 	ctx := context.Background()
 	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{Logger: logger.Discard})
@@ -84,6 +84,72 @@ func TestMigration0005AddsTeamToSubjectPage(t *testing.T) {
 	}
 	if cnt != 3 {
 		t.Fatalf("重跑后行数应仍是 3（存量 + 两队），实际 %d", cnt)
+	}
+}
+
+// 迁移 0005 的 **生产真实形状**：老表带着 AutoMigrate 建出来的显式索引
+// （`idx_bq_memory_subject_page_dirty`）。
+//
+// # 为什么这条必须单列（上面那条为什么没抓到）
+//
+// 上面那条判据造的老表是**裸 CREATE TABLE** ⇒ 没有 dirty 索引 ⇒ 恰好绕开了缺陷。
+// 而生产实况是 AutoMigrate 先建过表 ⇒ `dirty` 列带显式索引 ⇒ 迁移时：
+//
+//	① ALTER TABLE ... RENAME TO ..._prev ⇒ **索引名仍占着**（SQLite 索引名在 schema
+//	   全局命名空间里，改表名不带走索引名）；
+//	② CreateTable 建同名索引 ⇒ 撞「index idx_bq_memory_subject_page_dirty already exists」
+//	   ⇒ 迁移 5 失败 ⇒ **新建 SQLite 库一律起不来**（平台不可用）。
+//
+// 判据纪律：**复刻生产真实形状**（列已存在 + 索引已存在），不是干净形状。
+func TestMigration0005SQLiteWithExistingIndex(t *testing.T) {
+	ctx := context.Background()
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{Logger: logger.Discard})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// 老形状表 + AutoMigrate 留下的显式索引（生产真实形状）。
+	if err := db.WithContext(ctx).Exec(`CREATE TABLE bq_memory_subject_page (
+		subject_kind text NOT NULL, subject text NOT NULL, content text,
+		user_notes text, mock numeric, dirty numeric, generated_at datetime, updated_at datetime,
+		PRIMARY KEY (subject_kind, subject))`).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.WithContext(ctx).Exec(
+		`CREATE INDEX idx_bq_memory_subject_page_dirty ON bq_memory_subject_page(dirty)`).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.WithContext(ctx).Exec(
+		`INSERT INTO bq_memory_subject_page (subject_kind, subject, content, mock, dirty)
+		 VALUES ('host', 'h1', '存量画像', 1, 0)`).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	// 迁移不得因索引重名失败。
+	if err := addTeamToMemorySubjectPage(ctx, db); err != nil {
+		t.Fatalf("迁移失败（索引重名？）: %v", err)
+	}
+
+	// 存量行不丢，且归全局页。
+	var legacy model.MemorySubjectPage
+	if err := db.WithContext(ctx).
+		Where("subject_kind = ? AND subject = ? AND team_id = ''", "host", "h1").
+		Take(&legacy).Error; err != nil {
+		t.Fatalf("存量行丢了: %v", err)
+	}
+	if legacy.Content != "存量画像" {
+		t.Errorf("存量行内容不对: %q", legacy.Content)
+	}
+
+	// 新表上索引要真的建起来（删老索引腾位不是为了把索引删没了）。
+	var idx int64
+	if err := db.WithContext(ctx).Table("sqlite_master").
+		Where("type = 'index' AND name = ?", "idx_bq_memory_subject_page_dirty").
+		Count(&idx).Error; err != nil {
+		t.Fatal(err)
+	}
+	if idx != 1 {
+		t.Fatalf("dirty 索引应在新表上存在（1 个），实际 %d", idx)
 	}
 }
 

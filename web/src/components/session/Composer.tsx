@@ -14,10 +14,11 @@
 // 通道），不进 LLM 不进路由；Enter 精确匹配即执行，未匹配按普通文本发送（slash 前缀
 // 对分诊无害）。草稿持久化（同批）：会话级 localStorage——切会话不丢长故障描述，
 // 发送成功即清，外部预填（快捷应答）优先。
-import { DeleteOutlined, PauseCircleOutlined, PaperClipOutlined } from '@ant-design/icons';
+import { BranchesOutlined, DeleteOutlined, PauseCircleOutlined, PaperClipOutlined, SafetyCertificateOutlined } from '@ant-design/icons';
 import { Attachments, Sender } from '@ant-design/x';
-import { App as AntApp, Button, Divider, Popconfirm, Segmented, Space, Tag, Tooltip, Typography, Upload } from 'antd';
+import { App as AntApp, Button, Popconfirm, Popover, Tag, Tooltip, Typography, Upload } from 'antd';
 import { useEffect, useMemo, useRef, useState } from 'react';
+import type { ReactNode } from 'react';
 import { setSessionMode, setSessionPinned, setSessionPolicyMode } from '../../api/sessions';
 import { listExperts, type ExpertView } from '../../api/experts';
 import { uploadFile, type UploadFileView } from '../../api/files';
@@ -25,6 +26,7 @@ import { errMsg } from '../../api/client';
 import { useComposerDraftStore } from '../../store/composerDraftStore';
 import { useSessionStore } from '../../store/sessionStore';
 import { policyModePlain } from '../../utils/vocab';
+import { ContextWindowRing } from './ContextWindowRing';
 
 type ConvMode = 'auto' | 'quick' | 'deep' | 'general' | 'explore';
 type PolicyMode = 'confirm' | 'auto' | 'plan' | 'full';
@@ -53,6 +55,67 @@ const SLASH_CMDS: SlashCmdDef[] = [
 ];
 
 const DRAFT_KEY = (sid: string) => `bq-composer-draft:${sid}`;
+
+// 对话模式 / 执行策略的档位表（动作行选择器的数据源；文案与语义不变，只换承载形态）。
+const CONV_MODE_OPTIONS: { value: ConvMode; label: string; hint: string }[] = [
+  { value: 'auto', label: '智能分诊', hint: '词表+意图分类自动选流' },
+  { value: 'quick', label: '快答', hint: '跳过分诊直派问答专家（秒级）' },
+  { value: 'deep', label: '深诊', hint: '绑定链 > 绑定专家 > 强制故障链' },
+  { value: 'general', label: '通用', hint: '锁只读通用顾问（配置/内容/评估）' },
+  { value: 'explore', label: '探索', hint: '多域只读体检' },
+];
+
+const POLICY_MODE_OPTIONS: { value: PolicyMode; label: string; hint: string }[] = [
+  { value: 'confirm', label: '确认', hint: '执行类方案出审批单等你批' },
+  { value: 'auto', label: '自动', hint: '低风险系统代批，中高仍审批' },
+  { value: 'plan', label: '计划', hint: '只出方案不执行（获批后可转执行）' },
+  { value: 'full', label: '全放', hint: '仅高危需确认（L4 不豁免）' },
+];
+
+// 动作行的档位选择器（octop ChatInputActionsRow + .secondaryBtn:824-830 配方）：
+// 36px 圆形图标钮 + 弹出单选列表；当前档位在动作行中段以文字给出（octop .modeHint），
+// 取代此前两个占满半行的 Segmented（5+4 项文字按钮把输入卡撑成两排——最不像 octop 的一处）。
+function ModePicker(props: {
+  icon: ReactNode;
+  label: string;
+  value: string;
+  options: { value: string; label: string; hint: string }[];
+  onChange: (v: string) => void;
+  disabled?: boolean;
+}) {
+  const { icon, label, value, options, onChange, disabled } = props;
+  const [open, setOpen] = useState(false);
+  return (
+    <Popover
+      open={open}
+      onOpenChange={setOpen}
+      trigger="click"
+      placement="topLeft"
+      content={
+        <div className="composer-mode-menu">
+          {options.map((o) => (
+            <button
+              key={o.value}
+              type="button"
+              className={`composer-mode-item${o.value === value ? ' active' : ''}`}
+              onClick={() => {
+                setOpen(false);
+                onChange(o.value);
+              }}
+            >
+              <span className="composer-mode-item-label">{o.label}</span>
+              <span className="composer-mode-item-hint">{o.hint}</span>
+            </button>
+          ))}
+        </div>
+      }
+    >
+      <button type="button" className="composer-mode-btn" disabled={disabled} aria-label={label} title={label}>
+        {icon}
+      </button>
+    </Popover>
+  );
+}
 
 // 输入历史（批三百，octop 对标 ↑/↓ 翻查）：会话级 localStorage——发出的输入按序入史
 //（相邻重复去重，封顶 50 条）；空输入 ↑ 回翻最近一条、继续 ↑ 更早、↓ 前翻，翻过
@@ -461,44 +524,36 @@ export function Composer(props: {
           </>
         }
         footer={
-          <Space size={8} align="center" style={{ display: 'flex', justifyContent: 'space-between', width: '100%' }}>
-            <Space size={8} align="center">
-              <Tooltip
-                title="对话模式（谁来答）：智能分诊=词表+意图分类自动选流；快答=跳过分诊直派问答专家（秒级）；深诊=绑定链>绑定专家>强制故障链；通用=锁通用轨只读顾问（配置/内容/评估类任务，域词不劫持）；探索=多域只读体检。切换即时生效，下一轮编排走新流程。"
-              >
-                <Segmented
-                  size="small"
-                  value={convMode ?? 'auto'}
-                  onChange={(v) => switchMode(v as ConvMode)}
-                  disabled={switching}
-                  options={[
-                    { label: '智能分诊', value: 'auto' },
-                    { label: '快答', value: 'quick' },
-                    { label: '深诊', value: 'deep' },
-                    { label: '通用', value: 'general' },
-                    { label: '探索', value: 'explore' },
-                  ]}
-                />
-              </Tooltip>
-              <Divider type="vertical" style={{ margin: 0 }} />
-              <Tooltip
-                title={`执行策略（多大胆做）：确认=执行类方案出审批单等你批；自动=低风险系统代批中高仍审批；计划=只出方案不执行（获批后点终报「按计划执行」转执行）；全放=仅高危需确认。灾难命令黑名单与 L4 双确认任何档不豁免；切换下一轮生效。${policyModePlain(policyMode)?.detail ?? ''}`}
-              >
-                <Segmented
-                  size="small"
-                  value={(policyMode || 'confirm') as PolicyMode}
-                  onChange={(v) => switchPolicy(v as PolicyMode)}
-                  disabled={policySwitching}
-                  options={[
-                    { label: '确认', value: 'confirm' },
-                    { label: '自动', value: 'auto' },
-                    { label: '计划', value: 'plan' },
-                    { label: '全放', value: 'full' },
-                  ]}
-                />
-              </Tooltip>
-            </Space>
-            <Space size={8} align="center">
+          /* octop 动作行三段式（chatInputCore.partial.less:109-234）：左=圆形图标钮，
+             中=当前档位文字（modeHint），右=计数/停止/接管。上方分隔线用品牌微光色。 */
+          <div className="composer-actions">
+            <div className="composer-actions-left">
+              <ModePicker
+                icon={<BranchesOutlined />}
+                label="对话模式"
+                value={convMode ?? 'auto'}
+                options={CONV_MODE_OPTIONS}
+                onChange={(v) => switchMode(v as ConvMode)}
+                disabled={switching}
+              />
+              <ModePicker
+                icon={<SafetyCertificateOutlined />}
+                label="执行策略"
+                value={policyMode || 'confirm'}
+                options={POLICY_MODE_OPTIONS}
+                onChange={(v) => switchPolicy(v as PolicyMode)}
+                disabled={policySwitching}
+              />
+              <span className="composer-mode-hint">
+                {CONV_MODE_OPTIONS.find((o) => o.value === (convMode ?? 'auto'))?.label}
+                {' · '}
+                {policyModePlain(policyMode)?.label ?? policyMode}
+              </span>
+            </div>
+            <div className="composer-actions-right">
+              {/* 上下文窗口环（octop ContextWindowRing）：回答「还剩多少」；头部堆叠条
+                  回答「被什么吃了」⇒ 两个面各答一问，数据同源。 */}
+              <ContextWindowRing />
               {/* 字数提示（批三百）：非空即显，长文临界不靠估 */}
               {value.length > 0 && (
                 <Typography.Text type="secondary" style={{ fontSize: 11 }}>
@@ -525,8 +580,8 @@ export function Composer(props: {
                   </Tooltip>
                 </>
               )}
-            </Space>
-          </Space>
+            </div>
+          </div>
         }
       />
     </div>

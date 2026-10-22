@@ -7,27 +7,19 @@
 // （折叠态靠 Tooltip 辨识，会话块随之隐藏）。待审批徽标与审批中心同源（pending 总数
 // 10s 轮询，决策后即时归零）。导航结构唯一事实源在 routes.ts。
 import { Badge, Button, Tooltip } from 'antd';
-import {
-  MenuFoldOutlined,
-  MenuUnfoldOutlined,
-  MoonOutlined,
-  PlusOutlined,
-  SettingOutlined,
-  SunOutlined,
-} from '@ant-design/icons';
+import { MenuFoldOutlined, MenuUnfoldOutlined, PlusOutlined, SwapOutlined } from '@ant-design/icons';
 import { useEffect, useRef, useState } from 'react';
 import { Layout } from 'antd';
 import { listApprovals } from '../../api/approvals';
 import { HIDDEN_NAV, ROUTES } from '../../routes';
 import type { RouteGroup } from '../../routes';
 import type { AssetView } from '../../store/assetNavStore';
-import { useAuthStore } from '../../store/authStore';
 import { useSessionStore } from '../../store/sessionStore';
-import { useThemeStore } from '../../store/themeStore';
 import { lsGetString, lsSetString } from '../../utils/localStorage';
 import { BianqueMark } from '../shared/BianqueMark';
 import { SessionHistory } from './SessionList';
 import { NAV_ICONS } from './navIcons';
+import { UserMenu } from './UserMenu';
 
 const BADGE_POLL_MS = 10_000;
 
@@ -36,8 +28,11 @@ const COLLAPSE_KEY = 'bq.console.siderCollapsed';
 
 // 拖宽（对标 ZCode 侧栏 ResizablePanel）：范围钳制 + 主区保底宽（拖不进红线，
 // 等价 ZCode「主区过窄自动收侧栏」的防护语义），持久化到 localStorage。
+// 默认宽 220 / 折叠宽 56 = octop 侧栏实测值（sidebarNav.tsx:26-27 EXPANDED_WIDTH/
+// COLLAPSED_WIDTH）。octop 主侧栏**不可拖宽**，拖宽是扁鹊对标 ZCode 的既定决策，
+// 保留但把默认档位对齐 octop——保留项与偏离项在 AGENTS.md 有登记。
 const WIDTH_KEY = 'bq.console.siderWidth';
-const WIDTH_DEFAULT = 264;
+const WIDTH_DEFAULT = 220;
 const WIDTH_MIN = 200;
 const WIDTH_MAX = 420;
 const MAIN_MIN_WIDTH = 640;
@@ -59,8 +54,21 @@ export function SideNav(props: {
   onNavigate: (v: AssetView) => void;
   onCreate: () => void;
   onRefreshSessions: () => void;
+  /** 会话历史是否驻留侧栏（octop 对标：会话视图下它独立成栏，见 chat history rail）。 */
+  showHistory?: boolean;
+  /** 会话历史栏开合（octop 侧栏「会话」项右侧的 ⇄ 开关）。 */
+  onToggleRail?: () => void;
+  railOpen?: boolean;
 }) {
-  const { view, onNavigate, onCreate, onRefreshSessions } = props;
+  const {
+    view,
+    onNavigate,
+    onCreate,
+    onRefreshSessions,
+    showHistory = true,
+    onToggleRail,
+    railOpen = false,
+  } = props;
   const [collapsed, setCollapsed] = useState(() => lsGetString(COLLAPSE_KEY) === '1');
   const toggleCollapsed = () =>
     setCollapsed((c) => {
@@ -110,12 +118,8 @@ export function SideNav(props: {
     window.addEventListener('pointerup', onUp);
   };
   const hasRunning = useSessionStore((s) => s.sessions.some((x) => x.status === 'running'));
-  const themeMode = useThemeStore((s) => s.mode);
-  // 导航角色过滤（adminOnly / 未登录隐藏平台组）的唯一事实源
-  const role = useAuthStore((s) => s.role);
-  const identity = useAuthStore((s) => s.identity);
-  const setLoginOpen = useAuthStore((s) => s.setLoginOpen);
-  const toggleTheme = useThemeStore((s) => s.toggle);
+  // 身份 / 主题 / 退出登录三件事已收进底部身份菜单（octop AvatarDropdown 形态），
+  // 侧栏本体不再持有这三份状态——UserMenu 里各取一次，避免两处订阅漂移。
 
   // 窄窗口自动折叠（<992px）：只收不扩、不写 localStorage——手动折叠的持久化语义不被
   // 媒体查询覆盖；宽屏恢复用户存储偏好。首帧 apply 一次（onBreakpoint 挂载即触发的坑由此规避）。
@@ -154,40 +158,78 @@ export function SideNav(props: {
   // 管理组收编进 SettingsView 菜单（visibleSettingsTabs 同源规则），此处不再判角色。
   const renderGroup = (group: RouteGroup) =>
     ROUTES.filter((r) => r.group === group && !HIDDEN_NAV.includes(r.key)).map((r) => {
-      const active = view === r.key;
-      const item = (
-        <button
-          type="button"
-          className={`nav-item${active ? ' active' : ''}`}
-          onClick={() => onNavigate(r.key)}
-          aria-current={active ? 'page' : undefined}
-        >
-          <span style={{ display: 'inline-flex', fontSize: 15 }}>
-            {r.key === 'approvals' ? (
-              <Badge count={waitingCount} size="small" offset={[2, -2]}>
-                {NAV_ICONS[r.key]}
-              </Badge>
-            ) : (
-              NAV_ICONS[r.key]
-            )}
-          </span>
-          {!collapsed && <span className="nav-label">{r.label}</span>}
-        </button>
-      );
-      return collapsed ? (
-        <Tooltip key={r.key} title={r.label} placement="right">
+    const active = view === r.key;
+    const isSessions = r.key === 'sessions';
+    const item = (
+      <button
+        type="button"
+        className={`nav-item${active ? ' active' : ''}`}
+        onClick={() => onNavigate(r.key)}
+        aria-current={active ? 'page' : undefined}
+      >
+        <span style={{ display: 'inline-flex', fontSize: 15 }}>
+          {r.key === 'approvals' ? (
+            <Badge count={waitingCount} size="small" offset={[2, -2]}>
+              {NAV_ICONS[r.key]}
+            </Badge>
+          ) : (
+            NAV_ICONS[r.key]
+          )}
+        </span>
+        {!collapsed && <span className="nav-label">{r.label}</span>}
+      </button>
+    );
+    // 会话项右侧的 ⇄ 开关（octop Sidebar.tsx:234-248 的 chatRailExpandBtn）：
+    // 切会话视图时开合「会话历史栏」（octop 的 chat history rail 独立竖栏）。
+    // 侧栏折叠态：开关单独占一行（图标 + Tooltip）——否则「侧栏折叠 + 历史栏收起」
+    // ⇒ 会话列表**两个入口都没有** ⇒ 用户被卡死在看不见会话的状态（octop 侧
+    // 折叠态有 RailEdgeControl 同款边缘按钮兜底）。
+    const railToggleBtn = (cls: string) => (
+      <Button
+        type="text"
+        size="small"
+        className={cls}
+        icon={<SwapOutlined />}
+        onClick={onToggleRail}
+        aria-label={railOpen ? '收起会话历史栏' : '展开会话历史栏'}
+      />
+    );
+    if (isSessions && onToggleRail) {
+      if (collapsed) {
+        return (
+          <div key={r.key} className="nav-item-collapsed-wrap">
+            <Tooltip title={r.label} placement="right">
+              {item}
+            </Tooltip>
+            <Tooltip title={railOpen ? '收起会话历史栏' : '展开会话历史栏'} placement="right">
+              {railToggleBtn('nav-rail-toggle nav-rail-toggle--collapsed')}
+            </Tooltip>
+          </div>
+        );
+      }
+      return (
+        <div key={r.key} className="nav-item-wrap">
           {item}
-        </Tooltip>
-      ) : (
-        item
+          <Tooltip title={railOpen ? '收起会话历史栏' : '展开会话历史栏'} placement="right">
+            {railToggleBtn('nav-rail-toggle')}
+          </Tooltip>
+        </div>
       );
-    });
+    }
+    return collapsed ? (
+      <Tooltip key={r.key} title={r.label} placement="right">
+        {item}
+      </Tooltip>
+    ) : (
+      item
+    );
+  });
 
   return (
     <Layout.Sider
       className="console-sider"
       width={width}
-      collapsedWidth={64}
+      collapsedWidth={56}
       collapsed={collapsed}
       collapsible
       trigger={null}
@@ -232,8 +274,9 @@ export function SideNav(props: {
       </div>
 
       <div className="side-body">
-        {/* 会话历史常驻块：全视图单源（同位置同形态），折叠态卸载；导航组随之移到列表下方 */}
-        {!collapsed && (
+        {/* 会话历史常驻块：非会话视图时驻留侧栏（octop 的 minimal records 位置）；
+            会话视图下它独立成栏（chat history rail）⇒ 此处让位，showHistory=false。 */}
+        {showHistory && !collapsed && (
           <div className="side-history">
             <SessionHistory refresh={onRefreshSessions} />
           </div>
@@ -246,38 +289,10 @@ export function SideNav(props: {
       </div>
 
       <div className="side-footer" style={{ alignItems: collapsed ? 'center' : 'stretch' }}>
-        {/* 身份与 TopBar 徽标同源（authStore）：匿名态给一键登录入口（打开会话详情时
-            TopBar 被隐藏，这里是唯一的常驻登录入口）；登录后展示用户名。D-2 时代的手工
-            JWT「鉴权」弹窗已撤——token 只经登录/注册面签发（2026-10-01）。 */}
-        {!collapsed &&
-          (role === 'anonymous' ? (
-            <Button type="text" size="small" onClick={() => setLoginOpen(true)}>
-              未登录 · 点此登录
-            </Button>
-          ) : (
-            <div className="side-operator">{identity}</div>
-          ))}
-        <div style={{ display: 'flex', gap: 4, justifyContent: collapsed ? 'center' : 'flex-end' }}>
-          {/* 设置入口全员可见（个人段无需 admin）；平台段页内再按角色分层 */}
-          <Tooltip title="设置" placement="top">
-            <Button
-              type="text"
-              size="small"
-              icon={<SettingOutlined />}
-              onClick={() => onNavigate('settings')}
-              aria-label="打开设置"
-            />
-          </Tooltip>
-          <Tooltip title={themeMode === 'dark' ? '切换为明亮模式' : '切换为暗黑模式'}>
-            <Button
-              type="text"
-              size="small"
-              icon={themeMode === 'dark' ? <SunOutlined /> : <MoonOutlined />}
-              onClick={toggleTheme}
-              aria-label="切换主题"
-            />
-          </Tooltip>
-        </div>
+        {/* 身份与设置/主题/退出全收进这一行菜单（octop AvatarDropdown 形态）：
+            侧栏底部不再平铺身份文字 + 设置钮 + 主题钮三个元素。登录后展示头像与
+            用户名；匿名态给一键登录入口（这里与顶栏动作槽是同一条通道）。 */}
+        <UserMenu collapsed={collapsed} onOpenSettings={() => onNavigate('settings')} />
       </div>
 
       {!collapsed && (

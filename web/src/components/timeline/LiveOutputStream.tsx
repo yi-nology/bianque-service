@@ -94,7 +94,7 @@ export function LiveOutputStream({ stepId }: { stepId?: number }) {
 
   return (
     <div
-      className="fade-up"
+      className="fade-up chat-track"
       data-testid="live-output"
       style={{
         marginTop: 8, padding: '8px 12px',

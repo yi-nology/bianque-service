@@ -50,10 +50,22 @@ func NormalizeAuditTs(t time.Time) time.Time {
 // AppendAuditLog 哈希链追加（事务内：PG 咨询锁串行化 → 读链尾 → INSERT 拿自增 ID →
 // 算 Hash 回填）。canonical 含 ID，而自增 ID 只有 INSERT 后才可知——故 Create 先行、
 // 哈希同事务回填（外部读者永远看不到 hash 空的中间态；「append-only 无 UPDATE」
-// 纪律指提交后的行不可改，同事务内的补齐不违背）。row 需已填好业务字段与 Ts
-// （调用方经 NormalizeAuditTs）；返回后 row 含最终 ID 与哈希（外发/回读共用）。
+// 纪律指提交后的行不可改，同事务内的补齐不违背）。
+//
+// ⚠️ **写锁退避（2026-10-22 实弹）**：本函数在事务内是「先读后写」（读链尾 → INSERT），
+// 而 gorm 默认 BEGIN DEFERRED ⇒ 他连接持写锁时**读→写升级**立即 SQLITE_BUSY（不是等
+// busy_timeout 的那类）。实弹（e2e EP 段 2026-10-22）：`team.create` 的审计 INSERT
+// 撞 `database is locked (5) (SQLITE_BUSY)` ⇒ **管理动作被静默丢弃**（只留一条 WARN）
+// ⇒ 审计链漏记一条真实管理动作 ⇒ e2e EP-1/EP-2/EP-5 三条断言红。
+// ⇒ 修法：套 busyRetry（仓内既有退避骨架，SQLite 写锁竞态的标准处置，见
+// repo_session_input.go:37-51）——不新造 busy 判定（沿用 isBusyErr 的既有口径）。
 func AppendAuditLog(ctx context.Context, db *gorm.DB, row *model.AuditLog) error {
-	return db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+	return busyRetry(ctx, db, func(tx *gorm.DB) error {
+		// 每次尝试重置自增态：上一次尝试若在 Create 成功后失败（事务已回滚 ⇒ 库中无行），
+		// 但 row.ID/row.Hash 已被 GORM 填上 ⇒ 带旧 ID 重试会写出**错 ID 的行**（甚至撞主键）。
+		// ⇒ 重置后每次尝试都是一次干净的 append（末次尝试的值即最终值）。
+		row.ID = 0
+		row.Hash = ""
 		if tx.Name() == "postgres" {
 			// xact 级咨询锁：事务提交/回滚自动释放；并发副本在此排队，链不分叉。
 			if err := tx.Exec(`SELECT pg_advisory_xact_lock(?)`, auditChainLockKey).Error; err != nil {

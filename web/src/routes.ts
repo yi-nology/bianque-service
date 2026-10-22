@@ -81,3 +81,28 @@ export function visibleSettingsTabs(role: 'admin' | 'user' | 'anonymous'): reado
     return r ? !isAdminOnly(r) || role === 'admin' : false;
   });
 }
+
+// 页面副标题（octop PageShell 标题行契约：标题 20px/600 + 副标题 13px 次级色）。
+// 写「这一页管什么」的事实短句，不写形容词——副标题是导航信息不是文案位。
+export const VIEW_SUBTITLES: Partial<Record<AssetView, string>> = {
+  overview: '平台运行态与近期会话',
+  approvals: '执行审批队列与决策留痕',
+  workflows: '编排链路与执行记录',
+  knowledge: '知识库与检索索引',
+  experts: '专家名册与分诊路由',
+  skills: '技能包与调用记录',
+  mcp: 'MCP 服务与工具面',
+  plugins: '插件包与扩展能力',
+  memory: '记忆档案与事实卡',
+  im: 'IM 通道与消息接入',
+  webhooks: '事件源与回调投递',
+  tickets: '工单源与同步记录',
+  credentials: '凭证引用与密钥轮换',
+  accesslogs: '访问日志',
+  auditlogs: '管理动作哈希链',
+  users: '账号与角色',
+  invites: '邀请码与注册',
+  teams: '团队与成员',
+  evals: '评测集与运行',
+  settings: '平台配置',
+};

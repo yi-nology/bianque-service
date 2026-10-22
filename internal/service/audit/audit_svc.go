@@ -206,6 +206,10 @@ func (s *AuditSvc) Record(e AuditEntry) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	if err := repo.AppendAuditLog(ctx, s.db, row); err != nil {
+		// 落库失败 ⇒ 这条管理动作**没有留痕**（链缺行，但链本身自洽 ⇒ verify 仍报 ok
+		// ⇒ 缺口在面板上看不出来）⇒ 除 WARN 日志外必须打点（ObserveAuditPersistFailed），
+		// 否则「管理动作有没有入链」不可观测（与「配置项静默丢弃」同族：两种状态长得一样）。
+		metrics.ObserveAuditPersistFailed(e.Action)
 		s.warn("审计落库失败: action=%s actor=%s err=%v", e.Action, e.Actor, err)
 	}
 }

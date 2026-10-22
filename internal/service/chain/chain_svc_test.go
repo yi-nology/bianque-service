@@ -220,7 +220,7 @@ func TestChainSvcSlugRuleAndExpertCollision(t *testing.T) {
 func TestChainSvcAlertRoutes(t *testing.T) {
 	svc, _ := chainSvcFixture(t)
 	ctx := context.Background()
-	if got, _ := svc.AlertRoutes(ctx); got != nil {
+	if got, _ := svc.AlertRoutes(ctx, identity.Viewer{Identity: "boss", Role: bianqueauth.RoleAdmin}); got != nil {
 		t.Fatalf("无路由 DB 行应返回 nil")
 	}
 	// 建一条启用链 + 一条停用链；路由行指向 启用/停用/包链/缺失 四态（批次二百零三 DB 形态）
@@ -246,7 +246,7 @@ func TestChainSvcAlertRoutes(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	routes, err := svc.AlertRoutes(ctx)
+	routes, err := svc.AlertRoutes(ctx, identity.Viewer{Identity: "boss", Role: bianqueauth.RoleAdmin})
 	if err != nil {
 		t.Fatal(err)
 	}

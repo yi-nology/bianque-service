@@ -3,6 +3,33 @@
 格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)；
 版本节奏随 Phase 里程碑（见 `docs/PHASE*_PLAN.md`），条目按日期倒序。
 
+## [Phase④] - 2026-10-23 · 批次四百一十四 · 工作流编排续：迁移端点（消除双份实现）+ 图模型 e2e 真跑
+
+### Added
+- **`POST /api/v1/chains/migrate`**（IDL `ChainMigrateReq`/`ChainMigrateView`）：v2 树模型 spec →
+  v3 图模型 spec 的**在线迁移**（不落库），返回迁移后的 YAML 与问题清单。
+  **迁移规则单源在服务端**（`internal/agents.MigrateChainToGraph`）——控制台侧原本**自己
+  复刻过一份**映射（98 行），两份规则必然漂；而迁移规则漂的后果不是「界面不好看」，是
+  「用户改了一版图、引擎跑的是另一版语义」，且极难发现。
+  迁移后**再跑一遍服务层三套规则**（专家注册/钉技能/工具存在性）：v2 spec 通过不代表
+  v3 结果通过（迁移会摊平结构）——为此把那三套规则从 `ValidateSpec` 抽出成
+  `validateServiceRules`，v2/v3/迁移后共用同一份实现。
+- **e2e GR 段**（`scripts/e2e-acceptance.sh`，15 条断言）：图模型**真跑**——事件按
+  `node_id` 留痕、condition **按变量池**判定（`n1.output.confidence`）、AND 汇聚
+  （条件命中⇒汇聚节点真跑）、迁移端点在线可用。段**自带独立实例**（8984 + 空夹具），
+  不依赖环境里的 mock 状态——依赖环境状态的段是顺序依赖的。
+
+### Changed
+- 控制台「升级为图模型 v3」改走端点（`components/chains/upgrade.ts`）：删掉本地迁移实现，
+  失败时**画布保持原样**（失败也返回一份 spec 是这类动作最危险的形态——改画布会丢用户的编辑）。
+- 图模型的 condition 节点补发 `chain_node` 事件（v2 有、图模型初版漏）⇒ 控制台画布能
+  高亮条件节点状态。
+
+### Fixed
+- **`hz update` 补桩致编译不过**：`GetOverviewActivity` 的真实现住在
+  `biz/handler/bianque/overview_extra.go`，而 hz **只在主 handler 文件里找实现** ⇒ 补了
+  一个同名桩 ⇒ 重复声明 ⇒ 整个项目编译不过。已删桩。
+
 ## [Phase④] - 2026-10-22 · 批次四百一十 · 工作流编排 v3 重做（对标 Dify 的图编排内核）
 
 ### Added

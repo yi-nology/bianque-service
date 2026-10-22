@@ -7649,3 +7649,128 @@ Dify 工作流内核（`api/core/workflow/`，分层 `graph_engine → graph_eve
 `architecture-policy.yaml` / `BATCHES.md` / `CHANGELOG.md` 有在途改动 ⇒ 本批
 **只暂存自己的改动**（`git apply --cached` 分 hunk 过滤 + 「反向撤除外来 hunk 后
 用 `hash-object`+`update-index` 写索引」两步法），不把他在途改动卷进提交。
+
+### 8.63 本轮（2026-10-23 00:30–02:40）：**工作流编排续：迁移端点（消除双份实现）+ 图模型 e2e 真跑**（批次四百一十四）
+
+承接 §8.62（工作流编排 v3 重做）。本轮补两处**真实能力缺口**，并修一个自己捅出来的坑。
+
+#### 8.63.1 ⭐ 缺口一：前后端两份迁移实现（违反「两源一条法律」）
+
+§8.62 控制台那轮，控制台侧实现了一份**本地迁移**（`chainGraph/graphOps.ts` 的
+`migrateTreeToGraph`/`migrateSequence`/`migrateAddEdge`，98 行），后端侧同时有权威实现
+（`internal/agents.MigrateChainToGraph`）。worker 自己在交付报告里标了这条存疑点
+（「未走 /chains/migrate 端点」），但它**是真实技术债**：迁移规则漂的后果不是「界面
+不好看」，而是「用户改了一版图、引擎跑的是另一版语义」——且极难发现（界面看着对，
+跑起来不是那回事）。
+
+**修法**（不是「加个端点」，是**删掉那份复刻**）：
+- 新增 `POST /api/v1/chains/migrate`（IDL `ChainMigrateReq`/`ChainMigrateView` + service
+  `ChainSvc.MigrateSpec` + handler + 路由）；迁移规则**单源在服务端**，端点返回迁移后的
+  v3 YAML 与问题清单（不落库）。
+- 迁移后**再跑一遍服务层三套规则**（专家注册/钉技能/工具存在性）：v2 spec 通过不代表
+  v3 结果通过（迁移会摊平结构，节点集合与引用面都变）——为此把那三套规则从
+  `ValidateSpec` 里抽成 `validateServiceRules`，**v2/v3/迁移后共用同一份实现**。
+- 前端：`chainGraph/graphOps.ts` 删掉 98 行本地实现；编辑器「升级为图模型 v3」改为调
+  端点拿回 v3 YAML，再按**与服务端同源的 YAML 解析器**落画布；升级动作抽成
+  `components/chains/upgrade.ts`（可测），判据覆盖「**失败时画布保持原样**」
+  （失败也返回一份 spec 是这类动作最危险的形态——改画布会丢用户的编辑）。
+
+#### 8.63.2 缺口二：图模型缺真实端到端验证
+
+§8.62 的图执行器判据用的是**注入的假节点执行器**——调度语义（波次/AND 汇聚/跳过
+级联/预算）验到了，但**真实链路**（agent 真调 LLM、condition 真按变量池判定、事件真
+按 node_id 留痕）没跑过。纪律要求「必须有一层真实环境验证」。
+
+新增 e2e **GR 段**（`scripts/e2e-acceptance.sh`），断言盯四件**只有真跑才能验**的事：
+- **事件按 node_id 留痕**（不是 v2 的层级 path）：`chain_node` 事件带 `node_id`；
+- **condition 按变量池判定**：`when: {field: "n1.output.confidence", op: eq, value: high}`
+  命中 `high` case（mock 报告 confidence=high）⇒ **变量池生效**；
+- **AND 汇聚**：条件命中 ⇒ 汇聚节点真跑（判别点是 `notify_skipped` 事件——「跑到但
+  webhook 未配置」与「被 AND 汇聚判掉」在节点终态上**都是 skipped**，只有前者有
+  `notify_skipped` 事件）；
+- **迁移端点在线可用**：v2 → v3 YAML（含 nodes+edges）、已是 v3 再迁明确回绝（幂等）。
+
+#### 8.63.3 ⚠️ 自己捅出来的坑：`hz update` 会在主 handler 文件补桩
+
+加迁移端点要跑 `make idl-gen`（`hz update`）。它**只在主 handler 文件
+（`biz/handler/bianque/bianque_api.go`）里找已有实现**——而 `GetOverviewActivity` 的真
+实现住在 `biz/handler/bianque/overview_extra.go` ⇒ hz 没认出来 ⇒ **在主文件里补了个
+同名桩** ⇒ 重复声明 ⇒ **整个项目编译不过**。
+
+- **症状**：HEAD 快照 `go build ./...` 报 `GetOverviewActivity redeclared in this block`。
+- **修法**：删桩（真实现留在 overview_extra.go）。
+- **教训**：**改 IDL 前先查「同名实现在别的文件」的存量**——hz 的桩生成只看主 handler
+  文件，跨文件的同名实现会被判为「未实现」而补桩。这类坑**不报错在改的地方**，
+  报在编译期，且会被误判成「别人改坏了」。
+
+#### 8.63.4 ⚠️ 并发会话的两次踩踏（都记下来）
+
+1. **我的暂存被并发会话的提交卷走**：另一会话（决策模型·四百一十一/412/413）在我
+   暂存之后跑了 `git commit`——**`git commit` 提交的是整个索引**，于是我的 18 个文件
+   （迁移端点全套 + 前端改造 + e2e GR 段）被卷进了他们的 `ce4e985d`（一个标题写着
+   「docs(ledger): 记批次四百一十三」的提交）。
+   ⇒ **暂存区不是私有领地**：只要有并发会话在同一个工作树里暂存 + 提交，你的改动
+   就可能被别人的提交号带走。**判据**：提交前先 `git log --oneline -3` 看 HEAD 有没有
+   被别人推走，再 `git diff --cached --stat` 核对自己的文件还在不在。
+2. **`git add <file>` 会把别人的在途改动一起带上**：我的 `bianque_api.go` 暂存里带着
+   并发会话的**半成品**改动（含那个重复声明）⇒ 快照编译不过。
+   ⇒ 共享文件必须**逐 hunk 隔离**（反向撤除外来 hunk + `hash-object`/`update-index`
+   写索引），不能整文件 `git add`。
+
+#### 8.63.5 本轮改动清单
+
+- **IDL**：`idl/chain.thrift` 加 `ChainMigrateReq`/`ChainMigrateView`；`idl/bianque.thrift`
+  加 `MigrateChain` service 声明（**路由与 mw 由 hz 生成**——`/chains` 路由在**主 IDL**
+  的 service 块里，不在 `chain.thrift`）。
+- **后端**：`ChainSvc.MigrateSpec`；`validateServiceRules` 抽取（v2/v3/迁移后共用）；
+  handler `MigrateChain`；路由 `/api/v1/chains/migrate`。
+- **前端**：`api/chains.ts` 加 `migrateChain`；删 `graphOps.ts` 的本地迁移（98 行）；
+  `components/chains/upgrade.ts` + `upgrade.test.ts`（4 条判据）；编辑器改走端点。
+- **e2e**：GR 段 15 条断言（`scripts/e2e-acceptance.sh`）。
+- **生成件**：`biz/model/{chain,bianque}`、`biz/router/bianque/*`、`web/src/types/api/chains.ts`
+  （`make idl-gen` + `make ts-gen` 成对跑；`ts-gen` 因并发会话的坏包编译不过，改用
+  直接调 `internal/tooling/tsgen` 的临时 main 绕过——**顺带发现 `make ts-gen` 被无关包
+  的编译状态绑住**，是条真脆弱性，记此待改）。
+
+#### 8.63.6 e2e GR 段首跑：3 红 ⇒ 抓到 1 个真缺陷 + 2 条断言形态错
+
+首跑（完整套件）GR 段 15 条断言里 3 条红，逐条查：
+
+- ✅ **GR-3 condition 节点缺 node_id 留痕** = **真缺陷**：图模型的 condition 分支**没发
+  `chain_node` 事件**（v2 的 `runConditionNode` 有这一发，图模型初版漏了）⇒
+  **控制台画布高亮不到条件节点**（节点状态回填少一个面）。已补。
+  ⇒ **这条只有真跑能抓到**：单测里 condition 走的是假执行器，事件面压根没被断言。
+- ⚠️ **GR-6 迁移结果缺 version:3 / 结构不对** = **断言形态错**（端点本身正常）：
+  端点回的 `spec_yaml` 是 **YAML 文本**（嵌在 JSON 字符串里，引号被转义），我却按
+  JSON 形态 grep `"version":3`——YAML 实际是 `version: 3`（冒号后有空格）。
+  ⇒ **断言脆 = 假红**：真端点返回正确却被判失败。已按 YAML 形态改断言。
+  ⇒ **教训**：断言一个「嵌在字符串里的文档」时，grep 形态必须与**被嵌文档**的
+  序列化形态一致（YAML vs JSON），否则端点对了也红。
+
+#### 8.63.7 ⚠️ GR 段一度「顺序依赖」：链会话卡 waiting_approval
+
+首跑裁剪版（只留 GR 段）时 GR-2「图会话未收敛」——会话卡在 `waiting_approval`：
+链节点全跑完（步骤 1-3 ✓、notify ✓），但**平台治理闭环**接管了：
+`workflow/heal-plan` → `compliance/change-control` → `plan_submit` → 等人工审批。
+
+根因：**链的聚合报告带了执行建议** ⇒ `hasExec` ⇒ 平台自动衔接治理闭环
+（这是**设计**，治理零旁路）。而带执行建议的 mock 来自 `BQ_MOCK_PLAN` 夹具——
+**主实例的 mock 由上一个段的夹具决定**（重启是**继承**不是洗掉；只有不带 `$1`
+的重启才真洗掉）。
+
+⚠️ **脚本 2026-10-04 的注释里已经记过同一个根因**：「CH 全族 43 红（会话卡
+waiting_approval）同根因」——我这次是**第二次踩同一个坑**。
+
+**修法（顺序无关）**：GR 段**自己起独立实例**（8984 端口 + 空夹具 ⇒ 缺省 mock
+无执行建议 ⇒ 链不接治理闭环），不再依赖「主实例当前状态恰好干净」。
+⇒ **判据段要么自带实例，要么自带夹具**——依赖环境状态的段是**顺序依赖**的，
+谁挪一下段序就红。
+（保留端口清单同步加 8984：段内固定端口须登记，供并行会话避开。）
+
+#### 8.63.8 顺带发现（并发会话的回归，非本批）
+
+完整 e2e 首跑唯一一条红：**A64 探针失败**——`探测目标被出站守卫拒绝: 回环地址
+127.0.0.1`。A64 段的监控数据源夹具目标正是 `http://127.0.0.1:18940`，
+而并发会话的出网守卫（提交 `5e8cbf81`「P0 五条——出站面分权」）**拒绝回环地址**
+⇒ 该段回归。**与本批无关**（本批只动链/工作流面），但需其会话修：要么守卫给
+显式允许的回环目标开口子，要么 A64 夹具改用非回环地址。

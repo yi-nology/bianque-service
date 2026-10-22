@@ -8,8 +8,8 @@
 // 纪律：图算子全部是**纯函数 + 原地改传入数组**（调用方负责 clone → mutate → set），
 // 与既有树算子同款；返回 {ok, reason} 的操作失败时不改数据（半截写入比拒绝更坏）。
 import { newStep } from './spec';
-import { GRAPH_CASE_DEFAULT, GRAPH_PORT_FAIL, GRAPH_PORT_OUT, graphNodeType, stepType } from './types';
-import type { ChainStepVM, GraphCaseVM, GraphEdgeVM, GraphNodeVM } from './types';
+import { GRAPH_PORT_FAIL, GRAPH_PORT_OUT, graphNodeType, stepType } from './types';
+import type { ChainStepVM, GraphEdgeVM, GraphNodeVM } from './types';
 
 // ═══════════════ v3 图模型算子 ═══════════════
 

@@ -18,7 +18,7 @@ BASE="http://127.0.0.1:${PORT}"
 # 被杀且无人重启，其后 A97/A98 主实例/CH 全线空错误串假红）。保留段=段内 start_bianque_at/
 # kill_port/固定 PORT= 的硬编码清单；夹具 18940/18944（A64/A86）、假 IdP 18949（A92）。
 # 撞上即显式 FATAL 退出——宁可起跑即失败，不许静默互踩打完整轮假红。安全外层区：8977+。
-RESERVED_PORTS="8934 8935 8936 8937 8938 8940 8942 8943 8962 8964 8965 8966 8970 8971 8972 8973 8974 8975 8976 8978 8979 18940 18944 18949"
+RESERVED_PORTS="8934 8935 8936 8937 8938 8940 8942 8943 8962 8964 8965 8966 8970 8971 8972 8973 8974 8975 8976 8978 8979 8984 18940 18944 18949"
 for _rp in $RESERVED_PORTS; do
   if [ "$PORT" = "$_rp" ]; then
     echo "FATAL: BQ_E2E_PORT=${PORT} 撞段内固定实例端口（保留段：${RESERVED_PORTS}）——外层请选 8977+（如 8980）" >&2
@@ -2142,6 +2142,16 @@ edges:
 '
 printf '%s\n' "$GR_SPEC" > /tmp/gr-spec-e2e.yaml
 
+# ⚠️ **独立实例 + 干净 mock**（不是「主实例当前状态恰好干净」）：
+# 链的聚合报告若带**执行建议**（recommendation.action != none）⇒ 平台治理闭环接管
+# ⇒ 会话进 waiting_approval 等人工 ⇒ 永不收敛（脚本 2026-10-04 注释记的同根因：
+# 「CH 全族 43 红（会话卡 waiting_approval）」）。
+# 主实例的 mock 由**上一个段的夹具**决定（重启是继承不是洗掉——只有不带 $1 的
+# 重启才真洗掉），⇒ 本段若依赖环境状态就是**顺序依赖**：谁挪一下段序就红。
+# 故：独立实例 8984 + 空夹具（缺省 mock 无执行建议 ⇒ 链不接治理闭环）。
+say "GR-0 独立实例（干净 mock：链会话不接治理闭环）"
+start_bianque_at 8984 local ""
+
 say "GR-1 多入口图创建被拒（入口必须唯一 → 400 清单）"
 GR_BAD=$(curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/chains/create" \
   -d '{"slug":"workflow/custom/e2e-graph-bad","name":"坏图","spec_yaml":"slug: workflow/custom/e2e-graph-bad\nversion: 3\nnodes:\n  - {id: n1, type: agent, agent: specialists/memory-analysis, instruction: x}\n  - {id: n2, type: agent, agent: specialists/memory-analysis, instruction: x}\nedges: []\n"}')
@@ -2194,6 +2204,7 @@ curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/chains/en
 curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/chains/delete" -d "{\"chain_id\":\"$GR_ID\"}" > /dev/null
 [ "$(curl -s -m 5 "$BASE/api/v1/chains/get?chain_id=$GR_ID" | jget "data.chain.id")" = "" ] \
   && pass "GR-7 图模板已清理" || fail "GR-7 图模板未清理"
+finish_bianque_at
 
 # ══════ A70-A75：对话引擎面（真队列/续跑预算/思考档位/目标驻留/历史压缩+手动压缩，
 # spec 2026-09-21-conversation-uplift + 批次三十六；主实例默认预算 5）══════

@@ -594,7 +594,7 @@ func ListExperts(ctx context.Context, c *app.RequestContext) {
 }
 
 // SetExpertEnabled .
-// @router /api/v1/experts/:slug/enabled [POST]
+// @router /api/v1/experts/enabled [POST]
 func SetExpertEnabled(ctx context.Context, c *app.RequestContext) {
 	if !requireAdmin(ctx, c) {
 		return
@@ -4823,7 +4823,7 @@ func CreateKnowledgeDoc(ctx context.Context, c *app.RequestContext) {
 // 按 file 字段，同 bq-kbclean 语义）+词料路单路重建——不走全量 Rescan（hybrid 下会触发
 // 全目录重 embedding，生产实测 22 分钟，删除面不需要）。团队档文档（批次二百三十九）
 // admin 或本队 owner 可删，全局档 admin。
-// @router /api/v1/knowledge/doc [DELETE]
+// @router /api/v1/knowledge/doc/delete [POST]
 func DeleteKnowledgeDoc(ctx context.Context, c *app.RequestContext) {
 	if blockedShareReader(ctx, c) {
 		return

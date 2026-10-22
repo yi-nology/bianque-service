@@ -3,7 +3,9 @@
 // 类型单源：IDL 生成件（types/api，idl/chain.thrift）——本模块只 re-export + 请求体锚 IDL Req。
 import type {
   ChainIDReq,
+  ChainNlDraftReq,
   ChainNodeProbeReq,
+  ChainPromoteDraftReq,
   ChainValidateReq,
   CreateChainReq,
   RunChainReq,
@@ -93,14 +95,14 @@ export function getChainAlertRoutes(): Promise<ChainAlertRoutesView> {
 export function nlDraftChain(text: string, sessionId?: string): Promise<ChainNlDraftView> {
   // sessionId 非空=评估报告→链草稿预填（批三百零四，R7「交接」件）：素材=服务端
   // 终报机读面直读（不回传前端再上传）；text 仅作补充指示。
-  return post(`${BASE}/chains/nl-draft`, sessionId ? { text, session_id: sessionId } : { text }, 120_000);
+  return post(`${BASE}/chains/nl-draft`, (sessionId ? { text, session_id: sessionId } : { text }) satisfies Partial<ChainNlDraftReq>, 120_000);
 }
 
 // 会话沉淀草稿（批次二百零三，spec 2026-10-07-promotion-channel-generalexec §2）：
 // 环节序列确定性抽取（LLM 零参与，秒级返回），复用 nl-draft 草稿确认制——ok 走
 // DAG 编辑器预填，人工修剪确认才落库。
 export function promoteDraftChain(sessionId: string): Promise<ChainPromoteDraftView> {
-  return post(`${BASE}/chains/promote-draft`, { session_id: sessionId });
+  return post(`${BASE}/chains/promote-draft`, { session_id: sessionId } satisfies Partial<ChainPromoteDraftReq>);
 }
 
 // 工具节点试调（单节点 dry-run）：只读直调一次；变异工具被审计门拦成待批文案。

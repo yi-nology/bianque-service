@@ -128,6 +128,23 @@ export function get<T>(url: string): Promise<T> {
 // POST 必须带 JSON Content-Type（hz 绑定层依赖）。timeoutMs 供长耗时端点放宽
 //（NL 生成走真 LLM 实测 10~54s，10s 缺省必断——215 实弹 openresty 499 三连在案：
 // 客户端到点弃单，服务端 200 被整份丢弃，用户看到「生成失败」）。
+//
+// # 请求体类型参数（批次三百五十九）
+//
+// body 此前是 `unknown`——**任何对象都能传**，字段名打错、类型写错都编译不出来。
+// 而请求体的**声明面在 IDL**（`idl/<域>.thrift` 的 `*Req` 结构 → `make ts-gen`
+// 生成 `web/src/types/api/<域>.ts` 的同名接口），故请求体类型不必手写：
+// 调用点用 `satisfies Partial<XxxReq>` 约束即可，**判据面回到生产者**。
+//
+// 为什么是 `Partial` 而不是直接用 Req 类型：IDL 的 Req 字段 93% 标的是
+// **非 optional**（Go 侧零值 = 省略该键），而前端实际就是「只传用得到的键、
+// 其余传 undefined」——直接用 Req 类型会要求所有键都在，与真实语义不符。
+// `Partial` 表达的是「键集与类型须落在 IDL 声明内」，正是漂移检测要的判据。
+//
+// 为什么不用第二个泛型参数（`post<TResp, TReq>`）：TS **不允许省略中间类型实参**
+// ——显式给了 TReq 就得显式给 TResp，等于把响应类型从「靠返回类型注解反推」
+// 逼成「每个调用点手写一遍」（实测 102 个调用点），得不偿失。故类型约束放在
+// 调用点的 `satisfies` 上，`post` 签名与响应泛型反推能力**完全不变**。
 export function post<T>(url: string, body: unknown, timeoutMs: number = TIMEOUT_MS): Promise<T> {
   return request<T>(
     url,

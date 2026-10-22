@@ -4,11 +4,13 @@
 import type {
   CreateSkillReq,
   CreateSkillView,
+  DistillSessionReq,
   ListMcpView,
   ListSkillsView,
   McpProbeReq,
   McpProbeView,
   McpToolDetailView,
+  SetMcpEnabledReq,
   SetMcpGovernanceReq,
   SetSkillContentReq,
   SetSkillModeReq,
@@ -55,14 +57,14 @@ export function getSkillContent(name: string): Promise<SkillContentView> {
 
 // MCP server 运行时启停：禁用=派发时工具不可见（Pool 进程不杀）；conf 层禁用不可运行时启用。
 export function setMcpEnabled(name: string, enabled: boolean): Promise<{ name: string; enabled: boolean }> {
-  return post(`${BASE}/mcp/enabled`, { name, enabled });
+  return post(`${BASE}/mcp/enabled`, { name, enabled } satisfies Partial<SetMcpEnabledReq>);
 }
 
 // MCP 主动探测（批次三百二十四，对标 octop probe 调试闭环）：真实建连 + tools/list，
 // 返回连接态/耗时/错误分类/授权 URL + 工具明细（描述/风险级/输入 schema）。
 // 服务端 20s 预算（stdio 慢启 server npx 冷缓存实测 10s+）——客户端超时同步放宽 25s。
 export function probeMcp(name: string): Promise<McpProbeView> {
-  const body: McpProbeReq = { name };
+  const body = { name } satisfies Partial<McpProbeReq>;
   return post(`${BASE}/mcp/probe`, body, 25_000);
 }
 
@@ -85,7 +87,7 @@ export function setSkillContent(name: string, body: string): Promise<SkillConten
 
 // 会话提炼草稿（mock 模式返回确定性占位草稿，前端黄条提示）。
 export function distillSession(sessionId: string): Promise<SkillDraftView> {
-  return post(`${BASE}/sessions/${encodeURIComponent(sessionId)}/distill`, {});
+  return post(`${BASE}/sessions/${encodeURIComponent(sessionId)}/distill`, {} satisfies Partial<DistillSessionReq>);
 }
 
 export function createSkill(payload: CreateSkillReq): Promise<CreateSkillView> {

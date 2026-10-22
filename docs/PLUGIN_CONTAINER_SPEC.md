@@ -130,12 +130,24 @@ func LoadExperts(fsys fs.FS, maxDepth int) (*LoadOutcome, error)
 - **卸载**：仅 `source=market` 可卸（core 拒绝）；目录移入 `experts/.trash/<name>-<ts>`
   （可手工找回）+ bq_plugin 删行 + reload。
 - **API**（idl/plugin.thrift 扩展）：`GET /api/v1/plugins`（+source/origin/enabled）、
+  `GET /api/v1/plugins/admin`（管理面总览）、
   `POST /api/v1/plugins/install`（{path} 服务端本地 bundle；web 上传走 multipart 落临时）、
-  `POST /api/v1/plugins/{name}/upgrade`、`DELETE /api/v1/plugins/{name}`、
-  `POST /api/v1/plugins/{name}/enable|disable`、`GET /api/v1/market/entries`
-  （读 market/mirror/index.json，缺文件返回空列表——215 部署无 mirror 时优雅降级）。
-- **前端**：PluginsView 只读总览 → 市场/管理页（来源徽标/版本/包级开关/安装/
-  升级/卸载 + mirror 浏览安装列表）。
+  `POST /api/v1/plugins/{name}/upgrade`、
+  `POST /api/v1/plugins/{name}/uninstall`（**POST**，非 DELETE）、
+  `POST /api/v1/plugins/{name}/enable`（请求体 `{enabled}` 布尔——**启停二合一**，
+  停用即 enabled=false，没有独立的 `/disable` 路由）。
+  > **订正（2026-10-20）**：本节原写 `DELETE /api/v1/plugins/{name}`、
+  > `POST /api/v1/plugins/{name}/enable|disable`、`GET /api/v1/market/entries`
+  > （读 market/mirror/index.json，缺文件返回空列表）——**三条均与实现不符**：
+  > 卸载走 `POST /uninstall`、启停走 `enable` 的 enabled 字段；
+  > 而 `/api/v1/market/entries` 的路由+handler+IDL 路由链与 web 死客户端
+  > 已于**批次一百三十七**（oo-devops 平台侧退役）整体删除，见
+  > `docs/OO_DEVOPS_MIGRATION_RUNBOOK.md` §平台侧退役——**该端点已不存在**。
+  > 路由面以 `biz/router/bianque` 运行时注册表为准（`@router` 注解面与之一致，
+  > 由 `biz/handler/bianque/router_annotation_test.go` 双向门禁）。
+- **前端**：PluginsView 只读总览 → 管理页（来源徽标/版本/包级开关/安装/
+  升级/卸载；`source=market` 仅作来源徽标展示，**无 mirror 市场浏览**——
+  镜像面随批次一百三十七一并退役）。
 
 ### 2.5 单锁与快照（P6）
 

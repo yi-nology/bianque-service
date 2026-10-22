@@ -7,10 +7,8 @@ import (
 	"context"
 	"fmt"
 	"net/url"
-	"time"
 
 	"go.opentelemetry.io/otel"
-	"go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracegrpc"
 	"go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracehttp"
 	"go.opentelemetry.io/otel/sdk/resource"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
@@ -18,11 +16,33 @@ import (
 	"go.opentelemetry.io/otel/trace"
 	noopTrace "go.opentelemetry.io/otel/trace/noop"
 
+	"github.com/oekit/tracing"
+
 	"git.enjoye.top/enjoydream/bianque/internal/conf"
 )
 
 // InitOTel 按 conf 装配全局 TracerProvider，返回 shutdown（noop 配置下为空操作）。
 // 导出失败不 panic：OTLP 建连是惰性的（后台重试），endpoint 不可达只影响导出不影响业务。
+//
+// # gRPC 形态委派 oekit/tracing
+//
+// exporter/采样/resource 的装配此前在本仓自造一份，与上游 oekit/tracing 的 init.go
+// 同形。上游另带两样本仓此前**没有**的东西：
+//
+//   - **传播器**（B3 + OpenTracing + W3C TraceContext + Baggage）：本仓此前一个都没装；
+//   - **MeterProvider + Go runtime 指标**（endpoint 非空时）：OTel 出口更完整。
+//
+// 如实记录两处**行为差异**（用框架即接受其语义）：
+//
+//  1. endpoint 非空时上游会**同时**初始化 OTLP gRPC Metrics（15s 周期 + runtime 指标）
+//     ——本仓此前只导 traces。collector 侧多一条 metrics 流（非致命）；
+//  2. 上游会自动关闭被替换的旧 provider（重复 Init 场景）。
+//
+// # http 形态保留本仓实现
+//
+// 上游 tracing.Init 只有 gRPC OTLP 导出器；本仓的 http 形态（OTLP/HTTP protobuf，
+// endpoint=完整 URL、headers 生效——Langfuse/SaaS 后端通用入口，批次一百八十八 R6b）
+// 上游尚不支持，故该分支仍在本仓。
 func InitOTel(ctx context.Context, c conf.OTelConfig) (func(context.Context) error, error) {
 	noop := func(context.Context) error { return nil }
 	if !c.Enable || c.Endpoint == "" {
@@ -30,32 +50,29 @@ func InitOTel(ctx context.Context, c conf.OTelConfig) (func(context.Context) err
 		return noop, nil
 	}
 
-	opts := []otlptracegrpc.Option{
-		otlptracegrpc.WithEndpoint(c.Endpoint),
-		otlptracegrpc.WithTimeout(10 * time.Second),
+	// 导出协议分支（批次一百八十八 R6b 观测出口）：grpc=存量 collector 形态（走上游）；
+	// http=OTLP/HTTP protobuf（Langfuse/SaaS 后端通用入口，endpoint=完整 URL，
+	// headers 生效——Langfuse Basic Auth 走 conf 展开后的 otel.headers）。
+	if c.Protocol != "http" {
+		p, err := tracing.Init(tracing.Config{
+			ServiceName: "bianque",
+			Endpoint:    c.Endpoint,
+			Insecure:    c.OTelInsecureOn(),
+			SampleRate:  c.SampleRatio,
+		})
+		if err != nil {
+			return noop, err
+		}
+		return p.Shutdown, nil
 	}
-	if c.OTelInsecureOn() {
-		opts = append(opts, otlptracegrpc.WithInsecure())
+
+	hopts, err := httpExporterOpts(c)
+	if err != nil {
+		return noop, err
 	}
-	// 导出协议分支（批次一百八十八 R6b 观测出口）：grpc=存量 collector 形态；http=
-	// OTLP/HTTP protobuf（Langfuse/SaaS 后端通用入口，endpoint=完整 URL，headers 生效
-	//——Langfuse Basic Auth 走 conf 展开后的 otel.headers）。
-	var exp sdktrace.SpanExporter
-	if c.Protocol == "http" {
-		hopts, err := httpExporterOpts(c)
-		if err != nil {
-			return noop, err
-		}
-		exp, err = otlptracehttp.New(ctx, hopts...)
-		if err != nil {
-			return noop, err
-		}
-	} else {
-		var err error
-		exp, err = otlptracegrpc.New(ctx, opts...)
-		if err != nil {
-			return noop, err
-		}
+	exp, err := otlptracehttp.New(ctx, hopts...)
+	if err != nil {
+		return noop, err
 	}
 	ratio := c.SampleRatio
 	if ratio <= 0 || ratio > 1 {

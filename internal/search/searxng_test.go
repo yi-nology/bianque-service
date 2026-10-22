@@ -23,7 +23,7 @@ func TestSearxngSearchParse(t *testing.T) {
 			`{"title":"LVM 指南","url":"https://lvm.example","content":"逻辑卷"}`)))
 	}))
 	defer srv.Close()
-	s := NewSearxng(srv.URL, time.Second)
+	s := NewSearxng(srv.URL, time.Second, WithTestFixture())
 	got, err := s.Search(context.Background(), "什么是容器编排", 2)
 	if err != nil {
 		t.Fatalf("检索不应失败: %v", err)
@@ -39,7 +39,7 @@ func TestSearxngSearchEmptyAndErrors(t *testing.T) {
 		_, _ = w.Write([]byte(`{"results":[]}`))
 	}))
 	defer srv.Close()
-	got, err := NewSearxng(srv.URL, time.Second).Search(context.Background(), "q", 5)
+	got, err := NewSearxng(srv.URL, time.Second, WithTestFixture()).Search(context.Background(), "q", 5)
 	if err != nil || len(got) != 0 {
 		t.Fatalf("空结果应 nil error，得到: %v %+v", err, got)
 	}
@@ -49,7 +49,7 @@ func TestSearxngSearchEmptyAndErrors(t *testing.T) {
 		_, _ = w.Write([]byte("<html>search page</html>"))
 	}))
 	defer srv2.Close()
-	if _, err := NewSearxng(srv2.URL, time.Second).Search(context.Background(), "q", 5); err == nil {
+	if _, err := NewSearxng(srv2.URL, time.Second, WithTestFixture()).Search(context.Background(), "q", 5); err == nil {
 		t.Fatal("HTML 响应应报错（提示检查 format=json）")
 	}
 
@@ -58,12 +58,12 @@ func TestSearxngSearchEmptyAndErrors(t *testing.T) {
 		w.WriteHeader(http.StatusInternalServerError)
 	}))
 	defer srv3.Close()
-	if _, err := NewSearxng(srv3.URL, time.Second).Search(context.Background(), "q", 5); err == nil {
+	if _, err := NewSearxng(srv3.URL, time.Second, WithTestFixture()).Search(context.Background(), "q", 5); err == nil {
 		t.Fatal("HTTP 500 应报错")
 	}
 
 	// 空 query 拒绝
-	if _, err := NewSearxng(srv.URL, time.Second).Search(context.Background(), "  ", 5); err == nil {
+	if _, err := NewSearxng(srv.URL, time.Second, WithTestFixture()).Search(context.Background(), "  ", 5); err == nil {
 		t.Fatal("空 query 应报错")
 	}
 }
@@ -79,7 +79,7 @@ func TestSearxngAsTool(t *testing.T) {
 		_, _ = w.Write([]byte(searxngJSON(`{"title":"条目A","url":"https://a.example","content":"要点A"}`)))
 	}))
 	defer srv.Close()
-	s := NewSearxng(srv.URL, time.Second)
+	s := NewSearxng(srv.URL, time.Second, WithTestFixture())
 	inv, ok := s.AsTool().(tool.InvokableTool)
 	if !ok {
 		t.Fatal("AsTool 应返回 InvokableTool")

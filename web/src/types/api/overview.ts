@@ -285,3 +285,29 @@ export interface OverviewBrainExtView {
   counts: Record<string, number>;
 }
 
+// ActivityItemView 总览实时活动流（SSE）的**单帧数据形态**。
+// # 为什么它在这里
+// 活动流的帧原先**在契约里没有任何声明面**：IDL 上该端点声明的是
+// overview.OverviewView（一个**与实际帧毫无关系**的占位类型），而前端
+// 自己在 web/src/hooks/useOverviewActivity.ts 里**手写**了一份 wire 类型。
+// 于是同一份帧形态散在两处、互不校验：生产者（repo.ActivityRow）改字段，
+// 前端那份手写类型不跟着改 → 控制台的活动流静默少字段/显空值。
+// 本结构是帧形态的**声明面**：前端类型由 IDL 生成（不再手编），
+// 字段集与生产者的对齐由 biz/handler/bianque/activity_wire_test.go 钉住。
+// 改任一侧 → 那条用例变红。
+export interface ActivityItemView {
+  // 事件 id（= SSE id 游标）
+  id: number;
+  session_id: string;
+  // repo.ActivityTypes 族（生命周期/告警/审批/…）
+  type: string;
+  // info / warn / error
+  level: string;
+  // 会话标题
+  title: string;
+  // 属主（非 admin 只收自己会话的事件）
+  creator: string;
+  // RFC3339
+  created_at: string;
+}
+

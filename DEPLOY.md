@@ -77,6 +77,18 @@ bianque tool deploy --dir /opt/bianque --check-only
 三依赖最小参考 deploy/docker-compose.yml（PG+Redis+NATS）；
 systemd 同理多副本：各自 -env cluster-a/cluster-b（不同端口与 instance_id）。
 双副本下审批中断恢复与过期收敛由各副本 15s 周期扫描接手（条件迁移保证不双跑）。
+
+> **可用性口径（2026-10-20 订正）**：compose 是**单副本**形态——`docker-compose.yml`
+> 只有一个 `bianque` 服务，**没有副本数机制**（`docker compose up --scale bianque=N`
+> 会与同机端口/数据目录冲突），helm chart 亦为 `replicas: 1` + `strategy: Recreate`
+> （写在 `templates/deployment.yaml` 里，**不是 values 可调项**）。
+> 故「compose 一键部署」= **单副本 = 升级期有停机窗口**（与 `UPGRADE_ROLLBACK_RUNBOOK`
+> §2 的口径一致），**不是**零停机。真正的多副本形态走 **systemd 段**
+> （`cluster-a`/`cluster-b` 各一份进程）或自备多副本编排。
+>
+> ⚠️ **扩副本不是改个 `replicas` 就行**：helm 模板自带告警——standalone 用 SQLite +
+> 内存预约语义，**直接扩副本会双写 SQLite**；cluster 形态须先改外部 PG/Redis，
+> 再定副本数**与选主策略**（控制面循环的 leader 门尚未落地，见台账 §4.3 #13）。
 **凭证主密钥必须显式注入且全副本一致**（如 `export BQ_CREDENTIAL_KEY=<32字节hex>`）：
 bq_credential 全副本共享，缺省本地生成会让各副本钥匙分叉、跨副本凭证全部「解密失败」；
 未注入时启动直接拒绝（fail-fast，2026-09-14 审计修复）。

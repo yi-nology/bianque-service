@@ -107,7 +107,11 @@ ssh 215 'cd /opt/bianque && docker compose up -d --build'
 
 ## 4. 验收
 
-- `curl http://<host>:8900/health` → `{"status":"ok"}`（MCP server 拉起约需 6s+）
+- `curl http://<host>:8900/health` → **ekit 统一信封**（MCP server 拉起约需 6s+）：
+  `{"code":0,"data":{"status":"ok","checks":[{"name":"db","status":"ok"}]},"message":"success","trace_id":"..."}`。
+  **判据是 `data.status`**（`ok` / `degraded` / `error`），不是顶层——顶层只有
+  `code`/`message`；逐项结果在 `data.checks` **数组**里，详情在单项的 `error` 字段。
+  裸 `{"status":"ok"}` 是 `/healthz`（存活）与 `/readyz`（就绪）的形态。
 - 控制台 `http://<host>:8900/console`；指标 `:8900/metrics`
 - `docker compose ps` 四服务 healthy/running；`docker compose logs bianque | grep -i error`
 - knowledge-base/datasources 首次部署在 health 里报「未配置」属预期（未接 RAGFlow/数据源实例）

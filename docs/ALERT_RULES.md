@@ -60,6 +60,16 @@ groups:
         for: 1h
         labels: {severity: warning}
 
+      # 成本账目缺口：有 LLM 调用**没配单价**（运维没在「设置 → LLM」按模型名配
+      # 输入/输出单价）→ 该调用成本恒记 0。「价格未知」≠「免费」：不告警则账单
+      # 空着没人知道（这正是 §3.1 阻塞项 #6「成本漏配静默记 0」的观测面）。
+      # 与启动 WARN（run.go 的 warnLLMPricing）互补：那个只在**启动时**点名在用
+      # 模型，这个盯**运行期**实际发生的未配价调用（含启动后才切过去的模型）。
+      - alert: BianqueLLMUnpricedCalls
+        expr: increase(bianque_llm_unpriced_calls_total[30m]) > 0
+        for: 5m
+        labels: {severity: warning}
+
   - name: bianque-intent
     rules:
       # 语义层状态非 ok（off/failed/uncalibrated——路由退化到确定性兜底）。
@@ -97,6 +107,10 @@ groups:
 > 2026-10-20 两者均已修：文档改正指标名，审计外发失败计数补点
 > （`internal/metrics` + `internal/service/audit_svc.go` 埋点）。新增规则引用的
 > 指标若未落地，`make alert-metrics-check` 会红（防再犯）。
+>
+> 2026-10-20 补 `BianqueLLMUnpricedCalls`（成本账目缺口面）：`bianque_llm_unpriced_calls_total`
+> 是「价格未知≠免费」的**唯一**信号面（台账 §4.3 #19），指标此前**只落地未被盯**——
+> 指标在 `/metrics` 里躺着却没规则消费，等于「账有洞但没人知道」。
 
 ## 配套抓取配置要点
 

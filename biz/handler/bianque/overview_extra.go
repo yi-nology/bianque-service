@@ -162,6 +162,7 @@ func usageReportRespOf(rep *service.UsageReport) *usageReportResp {
 // bq_event 高信号族（repo.ActivityTypes：生命周期/告警/审批/合议/违规/降级/追问/队列弃单/MCP 池）
 // DB 尾随 SSE——Hub 按会话键控无全局总线，全局 feed 走 2s 尾随（与后台 event-tail 同成本形态，
 // 连接数受 sseAcquire 同一上限约束）。after 游标断线续传；非 admin 仅收自己会话事件（与总览聚合同视角）。
+// @router /api/v1/overview/activity [GET]
 func GetOverviewActivity(ctx context.Context, c *app.RequestContext) {
 	// 分享 token 不配看活动流（批次一百六十）：anonymous 角色走 creator 空分支=全平台事件。
 	if blockedShareReader(ctx, c) {

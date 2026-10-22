@@ -1,12 +1,13 @@
 // 凭证管理页（凭证平面，spec 2026-09-11 §11）：实例卡片（掩码视图/启停/测试/删除）
 // + 按类型 schema 动态表单 + 审计轨迹。
 // 语义提醒：凭证在 MCP server 进程启动时装载（staging-at-boot），修改需重启生效。
-import { App as AntApp, Alert, Button, Card, Empty, Input, Modal, Segmented, Space, Spin, Switch, Table, Tabs, Tag, Typography } from 'antd';
+import { App as AntApp, Alert, Button, Card, Empty, Input, Modal, Segmented, Space, Spin, Switch, Table, Tabs, Tag, Tooltip, Typography } from 'antd';
 import { fmtDateTime, fmtRelative } from '../../utils/datetime';
-import { PlusOutlined, ReloadOutlined, SearchOutlined } from '@ant-design/icons';
+import { PlusOutlined, ReloadOutlined, SearchOutlined, SyncOutlined } from '@ant-design/icons';
 import { Fragment, useEffect, useMemo, useState } from 'react';
 import * as credApi from '../../api/credentials';
-import type { AuditItemView, CredentialTypeView, CredentialView } from '../../types/api';
+import type { AuditItemView, CredentialResyncView, CredentialTypeView, CredentialView } from '../../types/api';
+import { useAuthStore } from '../../store/authStore';
 
 // 配置中心领域分组标签（对应 defs yaml 的 category 字段；空=未分组归「其他」）。
 const CATEGORY_LABEL: Record<string, string> = {
@@ -33,8 +34,20 @@ import { CredentialFormModal } from './CredentialFormModal';
 import { errMsg } from '../../api/client';
 import { confirmOnDisable } from '../shared/confirmOnDisable';
 
+// 生效时机提示（口径源：docs/CREDENTIALS_GUIDE.md §3.3「staging 与生效时机」+ §4
+// 「即时生效」条 + internal/service/credential 的 restageAll 注释）：
+//   - 写操作（创建/修改/启停/删除）**已自动重物化 staging**（写-后-剪）；
+//   - ssh 类消费端每次建连重读 staging → **保存即生效，无需重启**；
+//   - env 绑定具体实例路径型（kubeconfig）路径在进程启动时解析 → **仍需重启 MCP server**。
+// 改动落库 ≠ 生效——此前控制台只报「已更新/已创建」，不说何时生效，运维无从判断
+// 该不该重启（台账 §1.5「凭证保存后的生效说明」）。此处把口径**贴在动作发生的瞬间**。
+const effectHint = (type?: string) =>
+  type === 'ssh' ? 'ssh 类：保存即生效（消费端每次建连重读），无需重启' : '需重启 MCP server 后生效';
+
 export function CredentialsView() {
   const { message, modal } = AntApp.useApp();
+  // 重物化是 admin-only（后端 requireAdmin 强制）——非 admin 不给入口，避免点了吃 403。
+  const isAdmin = useAuthStore((s) => s.role) === 'admin';
   const [rows, setRows] = useState<CredentialView[]>([]);
   const [types, setTypes] = useState<CredentialTypeView[]>([]);
   const [audit, setAudit] = useState<AuditItemView[]>([]);
@@ -53,6 +66,10 @@ export function CredentialsView() {
   // 配置中心分组筛选（领域分组；全部=不过滤）+ 名称搜索
   const [catFilter, setCatFilter] = useState<string>('all');
   const [search, setSearch] = useState('');
+  // 重物化（resync）结果态：逐 server 的 staged/skipped 由后端如实返回。
+  const [resyncing, setResyncing] = useState(false);
+  const [resyncOpen, setResyncOpen] = useState(false);
+  const [resyncRows, setResyncRows] = useState<CredentialResyncView[]>([]);
 
   const categoryOf = (r: CredentialView) => types.find((t) => t.name === r.type)?.category || 'other';
   const kw = search.trim().toLowerCase();
@@ -137,7 +154,12 @@ export function CredentialsView() {
       : credApi.createCredential({ name: values.name, type: formType.name, fields: values.fields, labels: values.labels, scope: values.scope, team_id: values.team_id });
     void req
       .then(() => {
-        message.success(editing ? `已更新 ${values.name}` : `已创建 ${values.name}`);
+        // 改动落库 ≠ 生效：把「何时生效」贴在保存动作上（台账 §1.5）。
+        // 类型口径取本次落库的那个（编辑看原类型，新建看表单选的类型）。
+        const tName = editing ? editing.type : formType.name;
+        message.success(
+          `${editing ? '已更新' : '已创建'} ${values.name}（${effectHint(tName)}）`,
+        );
         done();
       })
       .catch((e) => {
@@ -151,7 +173,11 @@ export function CredentialsView() {
       void credApi
         .setCredentialEnabled(r.name, enabled)
         .then(() => {
-          message.success(enabled ? `已启用 ${r.name}` : `已禁用 ${r.name}（重启 MCP server 后生效）`);
+          // 启停同样受「装载发生在进程启动时」约束——此前只有禁用分支说了这件事，
+          // 启用分支不说 = 用户以为启用了就已经生效（不对称即误导）。
+          message.success(
+            enabled ? `已启用 ${r.name}（${effectHint(r.type)}）` : `已禁用 ${r.name}（${effectHint(r.type)}）`,
+          );
           fetchList();
           fetchAudit();
         })
@@ -162,6 +188,30 @@ export function CredentialsView() {
       content: staged.length > 0 ? `当前已装载于 ${staged.join('、')}；禁用后下次启动不再装载。` : '禁用后下次启动不再装载。',
       okText: '禁用',
     }, apply);
+  };
+
+  // 重物化（resync）：**手动**重物化 staging。注意写操作（创建/修改/启停/删除）已各自
+  // restage 过一次——本入口用于 staging 漂移、上次物化失败重试、或显式重刷全部绑定 server。
+  // 判据全在后端（restageAll 逐 server 返回 staged/skipped）——界面只如实转述，
+  // 不自行推断「哪个生效了」：env 路径绑定型（kubeconfig）即使重物化也要进程重启，
+  // 这件事只有后端知道。
+  const runResync = () => {
+    setResyncing(true);
+    void credApi
+      .resyncCredentials()
+      .then((r) => {
+        const servers = r.servers ?? [];
+        setResyncRows(servers);
+        setResyncOpen(true);
+        const staged = servers.reduce((n, s) => n + (s.staged?.length ?? 0), 0);
+        const skipped = servers.reduce((n, s) => n + (s.skipped?.length ?? 0), 0);
+        if (skipped > 0) message.warning(`重物化完成：${staged} 项生效，${skipped} 项未生效（见明细）`);
+        else message.success(`重物化完成：${staged} 项已生效（kubeconfig 等路径绑定型仍需重启 MCP server）`);
+        fetchList();
+        fetchAudit();
+      })
+      .catch((e) => message.error(errMsg(e, '重物化失败')))
+      .finally(() => setResyncing(false));
   };
 
   const runTest = (r: CredentialView) => {
@@ -269,7 +319,7 @@ export function CredentialsView() {
         <Alert
           type="info"
           showIcon
-          message="配置中心（集成平面）：凭据/连接/服务类集成配置，密文字段加密存储（AES-256-GCM）、任何接口不回传明文；装载发生在 MCP server 启动时（ssh 类可用「resync」免重启），修改后需重启生效。SSH 实例名须与目标机别名一致。"
+          message="配置中心（集成平面）：凭据/连接/服务类集成配置，密文字段加密存储（AES-256-GCM）、任何接口不回传明文；凭证写操作会立即重物化 staging——ssh 类消费端每次建连重读，保存即生效、无需重启；kubeconfig 等路径绑定型需重启 MCP server。SSH 实例名须与目标机别名一致。"
         />
         {/* 用一句话创建（批次一百八十三，与工作流/定时任务侧 nl-draft 同构统一：
             草稿不落库，回填新建表单人工确认后才保存；token 类密钥永远在表单里粘贴，
@@ -323,6 +373,13 @@ export function CredentialsView() {
           <Button icon={<ReloadOutlined />} onClick={() => { fetchList(); fetchAudit(); }}>
             刷新
           </Button>
+          {isAdmin && (
+            <Tooltip title="手动重物化 staging：保存/启停时已自动物化过一次，此处用于 staging 漂移、上次物化失败重试，或显式重刷全部绑定 server（逐 server 返回已生效/未生效）。ssh 类消费端每次建连重读，kubeconfig 等路径绑定型仍需重启 MCP server。">
+              <Button icon={<SyncOutlined />} loading={resyncing} onClick={runResync}>
+                重物化
+              </Button>
+            </Tooltip>
+          )}
           <Segmented value={catFilter} onChange={(v) => setCatFilter(v as string)} options={catOptions} />
           <Input
             allowClear
@@ -504,6 +561,58 @@ export function CredentialsView() {
           }}
         />
       )}
+
+      {/* 重物化结果（逐 server）：判据全在后端返回——界面不自行推断哪个生效了。 */}
+      <Modal
+        title="重物化结果"
+        open={resyncOpen}
+        footer={null}
+        onCancel={() => setResyncOpen(false)}
+        width={720}
+      >
+        {resyncRows.length === 0 ? (
+          <Typography.Text type="secondary">无已绑定 server 的凭证——没有可重物化的 staging 面。</Typography.Text>
+        ) : (
+          <Table<CredentialResyncView>
+            size="small"
+            rowKey="server"
+            pagination={false}
+            dataSource={resyncRows}
+            columns={[
+              { title: 'Server', dataIndex: 'server', width: 180 },
+              {
+                title: '绑定凭证',
+                dataIndex: 'refs',
+                render: (v: string[]) => (v?.length ? v.join('、') : '—'),
+              },
+              {
+                title: '已生效',
+                dataIndex: 'staged',
+                render: (v: string[]) => (v?.length ? v.join('、') : '—'),
+              },
+              {
+                title: '未生效',
+                dataIndex: 'skipped',
+                render: (v: string[]) =>
+                  v?.length ? (
+                    <Space size={4} wrap>
+                      {v.map((s) => (
+                        <Tag key={s} color="orange" title={s}>
+                          {s}
+                        </Tag>
+                      ))}
+                    </Space>
+                  ) : (
+                    '—'
+                  ),
+              },
+            ]}
+          />
+        )}
+        <Typography.Text type="secondary" style={{ fontSize: 11 }}>
+          「已生效」= staging 已重物化，ssh 类消费端下次建连即读到新值；kubeconfig 等路径绑定型新增实例仍需重启 MCP server。
+        </Typography.Text>
+      </Modal>
     </div>
   );
 }

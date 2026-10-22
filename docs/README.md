@@ -55,6 +55,7 @@
 |---|---|
 | [ARCHITECTURE.md](ARCHITECTURE.md) | 架构梳理：模块边界与数据流 |
 | [ARCHITECTURE_REVIEW_20261017.md](ARCHITECTURE_REVIEW_20261017.md) | 架构深度评估（找问题用） |
+| [HARNESS_MEMORY_COMPOSITION_20261020.md](HARNESS_MEMORY_COMPOSITION_20261020.md) | **两个内核的配合面**（agent-harness × agent-memory）：平级关系、已接/未接的包、单入口门禁、接入清单 |
 | [PACK_GUIDE.md](PACK_GUIDE.md) | **写领域包**（专家包 / 技能包）的契约 |
 | [ROUTING_DESIGN.md](ROUTING_DESIGN.md) | 路由表设计规范：关键词、优先级、置信度、仲裁 |
 | [TOOL_PERMISSION_AUDIT_20261010.md](TOOL_PERMISSION_AUDIT_20261010.md) | 工具权限标注与 Linux 能力专家审计 |

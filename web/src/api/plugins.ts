@@ -1,8 +1,12 @@
 // 插件域端点：只读总览（组成聚合）+ 管理面（批次五十三市场运行时；市场镜像浏览随管线退役摘除）。
 import type {
+  InstallPluginReq,
   ListPluginsView,
   PluginAdminView,
+  PluginNameReq,
   PluginOpView,
+  SetPluginEnabledReq,
+  UpgradePluginReq,
 } from '../types/api';
 import { BASE, get, post, postForm } from './client';
 
@@ -18,19 +22,19 @@ export function listPluginAdmin(): Promise<{ plugins: PluginAdminView[] }> {
 
 // 管理面操作者身份服务端取自 JWT 上下文（operatorOf），请求体不再上报 operator。
 export function installPlugin(path: string): Promise<PluginOpView> {
-  return post(`${BASE}/plugins/install`, { path });
+  return post(`${BASE}/plugins/install`, { path } satisfies Partial<InstallPluginReq>);
 }
 
 export function upgradePlugin(name: string, path: string): Promise<PluginOpView> {
-  return post(`${BASE}/plugins/${encodeURIComponent(name)}/upgrade`, { path });
+  return post(`${BASE}/plugins/${encodeURIComponent(name)}/upgrade`, { path } satisfies Partial<UpgradePluginReq>);
 }
 
 export function uninstallPlugin(name: string): Promise<PluginOpView> {
-  return post(`${BASE}/plugins/${encodeURIComponent(name)}/uninstall`, {});
+  return post(`${BASE}/plugins/${encodeURIComponent(name)}/uninstall`, {} satisfies Partial<PluginNameReq>);
 }
 
 export function setPluginEnabled(name: string, enabled: boolean): Promise<PluginOpView> {
-  return post(`${BASE}/plugins/${encodeURIComponent(name)}/enable`, { enabled });
+  return post(`${BASE}/plugins/${encodeURIComponent(name)}/enable`, { enabled } satisfies Partial<SetPluginEnabledReq>);
 }
 
 // ── 按值上传通道（批次一百四十 G1）──

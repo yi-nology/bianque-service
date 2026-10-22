@@ -89,7 +89,10 @@ YAML **不含模板引擎/脚本**，只有三种能力：
 ### 3.3 staging 与生效时机
 
 - 布局：`data/run/credentials/<instance_id>/<server>/`（ssh_config.d/、keys/、kubeconfig/），文件 0600、目录 0700。
-- **装载发生在 MCP server 进程启动时**：凭证的创建/修改/启停不影响已运行进程，重启后生效；停机自动清理，boot 清扫残留。
+- **MCP server 进程的装载发生在其启动时**：运行中的 server 不会重新读 conf。**但凭证的每次写操作
+  （创建/修改/启停/删除）都会立即重物化 staging**（写-后-剪，见
+  `internal/service/credential` 的 `restageAll`）——因此「改完没生效」多数**不是**要重启，
+  而是消费端读不读 staging 的问题（见 §4 的 resync 条）。停机自动清理，boot 清扫残留。
 - conf 引用未声明类型 → 启动失败（配置错误）；引用的实例不存在/禁用 → warn 跳过（运行数据不阻塞启动）。
 
 ### 3.4 审计事件
@@ -105,7 +108,10 @@ ask-ops 读取环境变量 `BQ_SSH_CONFIG_DIR`：存在则加载目录内全部 
 ## 4. P2/P3 能力现状
 
 - **SSH 密码认证**：ssh 类型 `password` 字段 → staging `passwords/<别名>` → ask-ops 密码认证（公钥→密码回退链；probe 的 TCP 裸连不受影响）。
-- **即时生效（resync）**：`POST /api/v1/credentials/resync` 重物化 staging——ssh 类消费端每次建连重读，进程不重启即生效；env 绑定具体实例路径型（kubeconfig）新增实例仍需进程重启。
+- **即时生效**：ssh 类消费端**每次建连重读 staging**，而写操作已自动重物化 → **保存即生效，无需重启**；
+  env 绑定具体实例路径型（kubeconfig）路径在进程启动时解析 → **仍需进程重启**。
+  `POST /api/v1/credentials/resync` 是**手动重物化**入口（admin-only，逐 server 返回
+  `staged`/`skipped`）：用于 staging 漂移、上次物化失败重试，或显式重刷全部绑定 server。
 - **pack 分发类型**：`<pack>/credentials/*.yaml` 随领域包分发，experts reload 热替换（内建同名拒绝覆盖；跨包同名字典序首个生效）；pack.yaml `requires_credentials: [类型]` 缺 enabled 实例 → reload 警告。
 - **used_by 血缘**：凭证卡展示引用该类型的领域包（requires_credentials 反查）。
 - **自带推理端点**：`llm_api` 类型直连平台模型链（非 MCP 注入物，见 §6，批次二百五十七）。

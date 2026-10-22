@@ -2,20 +2,22 @@
 // 改密/邀请码管理/访问日志查询。token 落 localStorage 与手动 JWT 同通道（client.token）。
 // 类型单源：IDL 生成件（types/api，idl/auth.thrift + idl/accesslog.thrift）。
 import type {
-  ListUsersView,
   AccessLogListView,
   ChangePasswordReq,
   CreateInviteReq,
   InviteCodeView,
   InviteListView,
   ListAccessLogsReq,
+  ListUsersView,
   LoginReq,
   LoginResultView,
   MeView,
   OidcStatusView,
   RegisterReq,
   RevokeInviteReq,
+  SetUserRoleReq,
   SetUserRoleView,
+  UserDataEraseReq,
   UserDataEraseView,
   UserDataExportView,
 } from '../types/api';
@@ -97,7 +99,7 @@ export function oidcStatus(): Promise<OidcStatusView> {
 // setUserRole 全局角色变更（admin-only；守卫链在服务层：词表/不可改自己/最后一个
 // admin 不可降级）。生效时点=目标用户下次签发 token（批267 语义）。
 export function setUserRole(username: string, role: string): Promise<SetUserRoleView> {
-  return post(`${BASE}/users/${encodeURIComponent(username)}/role`, { role });
+  return post(`${BASE}/users/${encodeURIComponent(username)}/role`, { role } satisfies Partial<SetUserRoleReq>);
 }
 
 // exportUserData 数据主体导出（admin 或本人）：bundle=全量个人数据 JSON 字符串。
@@ -108,5 +110,5 @@ export function exportUserData(username: string): Promise<UserDataExportView> {
 // eraseUserData 数据主体删除（admin-only）：级联硬删+user 行匿名化保留；
 // 豁免面（audit/approval）不删——语义单源 repo/repo_userdata.go 头注。
 export function eraseUserData(username: string): Promise<UserDataEraseView> {
-  return post(`${BASE}/users/${encodeURIComponent(username)}/erase`, { username });
+  return post(`${BASE}/users/${encodeURIComponent(username)}/erase`, { username } satisfies Partial<UserDataEraseReq>);
 }

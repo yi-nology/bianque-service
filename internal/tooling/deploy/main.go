@@ -89,8 +89,15 @@ func Main(args []string) int {
 	defer stop()
 
 	if *checkOnly {
-		if err := checkOnly_(ctx, *baseURL, *timeout); err != nil {
-			fmt.Fprintln(os.Stderr, "验收失败:", err)
+		report, err := checkOnly_(ctx, *baseURL, *timeout)
+		if err != nil {
+			// 降级**不是**「服务没起来」——分开说，否则运维会误以为要回滚。
+			if report != nil && len(report.Degraded()) > 0 {
+				fmt.Fprintln(os.Stderr, "验收未通过：服务已就绪，但存在降级项：")
+				fmt.Fprintln(os.Stderr, " ", err)
+			} else {
+				fmt.Fprintln(os.Stderr, "验收失败:", err)
+			}
 			return 1
 		}
 		fmt.Println("验收通过：服务健康、已就绪。")
@@ -116,7 +123,13 @@ func Main(args []string) int {
 		}
 	}
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "部署失败:", err)
+		// 部署本身（容器起来、配置落盘）已成功，失败的是**验收**——
+		// 降级场景下要说清「别回滚，是软依赖降级」，否则运维会做错动作。
+		if res != nil && res.Report != nil && len(res.Report.Degraded()) > 0 {
+			fmt.Fprintln(os.Stderr, "部署已完成，验收未通过（服务已就绪，存在降级项）:", err)
+		} else {
+			fmt.Fprintln(os.Stderr, "部署失败:", err)
+		}
 		return 1
 	}
 
@@ -133,12 +146,15 @@ func Main(args []string) int {
 }
 
 // checkOnly_ 只做健康验收。
-func checkOnly_(ctx context.Context, baseURL string, timeout time.Duration) error {
+//
+// 返回报告与错误两件：调用方要靠报告区分「彻底失败」与「降级」，
+// 两者的处置动作完全不同（前者查进程/依赖，后者查软依赖）。
+func checkOnly_(ctx context.Context, baseURL string, timeout time.Duration) (*core.Report, error) {
 	report, err := core.WaitHealthy(ctx, baseURL, timeout)
 	if report != nil {
 		fmt.Print(report.Render())
 	}
-	return err
+	return report, err
 }
 
 // parseSecrets 解析 KEY=VALUE 列表。

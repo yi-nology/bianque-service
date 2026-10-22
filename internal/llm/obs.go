@@ -1,18 +1,38 @@
-// obs.go — LLM 用量采集（DeepSeek harness 式可观测的数据地基）：
-// eino callbacks.Handler 在每次 ChatModel 调用结束时拿到完整 Message + TokenUsage
-// （含 CachedTokens/ReasoningTokens/FinishReason——obsx v0.10.12 前的五数字 OnUsage
-// 回调拿不到的都在这，现为本仓记账唯一出口），
-// 归因（session/step/agent）由编排链路经 ctx 注入，无归因的调用静默跳过（mock/admin 路径零影响）。
-// 不改 agentkit：eino callbacks 是公开扩展点，两条调用路径（llm.Client 与 ReAct RawModel 旁路）都拦截得到。
+// obs.go — LLM 用量采集：**采集机制委派 oagentkit/llm，本仓只留「归因语义」**。
+//
+// # 为什么要委派
+//
+// 采集机制（eino callbacks 时机、usage 提取、耗时/轮次计数、防重）曾在本仓
+// 自造一份（130 行），与 oagentkit/llm 的 usage.go 逐条同形（同款 OnStart 起点
+// 不覆盖、同款「只认带 RunInfo 的 OnEnd」、同款 ResponseMeta.Usage 兜底），
+// 但**少了两样上游有的东西**：
+//
+//   - **流式分支**（OnEndWithStreamOutput）：本仓当时全链非流式，一旦开流，
+//     只注册 OnEnd 的 handler **一条记录都不产生**（静默失明）；
+//   - **Client 已记账防重标记**：Client 侧配了 OnUsage 时，callbacks 侧自动跳过，
+//     两侧不会双计。
+//
+// 故采集机制整个交给上游；本仓保留的是**领域语义**（归因字段、模型名口径、
+// 落库事件的类型），那是本仓自己的账本口径，不该由框架决定。
+//
+// # 归因怎么过桥
+//
+// 上游的归因通道是 Labels（map[string]string，**注入时拷贝**），
+// 本仓的归因是**带类型**的结构（StepID 是 *uint64）。故本仓在注入归因时
+// 同步注入上游标签，回调侧再解回带类型结构——标签键由本仓定义（领域键）。
+//
+// 归因里的 **Model 是实际模型名**（ModelRouter.ModelName，与选链同源），
+// 用于定价与展示；上游 UsageRecord.Model 是 eino RunInfo.Type（组件类型标识）。
+// 两者口径不同，故 Model 以本仓归因为准，缺省才回退上游口径——
+// 定价按组件类型标识算会**恒算不出价**（所有模型同价 = 定价失效）。
 package llm
 
 import (
 	"context"
-	"sync/atomic"
-	"time"
+	"strconv"
 
 	"github.com/cloudwego/eino/callbacks"
-	"github.com/cloudwego/eino/components/model"
+	akllm "github.com/oagentkit/llm"
 )
 
 // Attribution 用量归因（ctx 携带，随编排链路下沉到 eino Generate）。
@@ -26,9 +46,21 @@ type Attribution struct {
 
 type attributionKey struct{}
 
+// 归因标签键（上游 Labels 通道的键名；领域键由本仓定义）。
+const (
+	labelSessionID = "session_id"
+	labelCaseID    = "case_id"
+	labelStepID    = "step_id"
+	labelAgent     = "agent"
+	labelModel     = "model"
+)
+
 // WithAttribution ctx 注入归因；不注入 = 不产 llm_usage 事件。
+//
+// 同时注入上游标签（采集器从那里读归因）——两处注入保持同一份语义。
 func WithAttribution(ctx context.Context, a Attribution) context.Context {
-	return context.WithValue(ctx, attributionKey{}, a)
+	ctx = context.WithValue(ctx, attributionKey{}, a)
+	return akllm.WithUsageLabels(ctx, attributionLabels(a))
 }
 
 // WithAttributionModel 覆写已注入归因的模型名（runner P2-4：思考档位解析在 assemble 后
@@ -37,7 +69,10 @@ func WithAttribution(ctx context.Context, a Attribution) context.Context {
 func WithAttributionModel(ctx context.Context, model string) context.Context {
 	if a, ok := attributionFrom(ctx); ok {
 		a.Model = model
-		return context.WithValue(ctx, attributionKey{}, a)
+		ctx = context.WithValue(ctx, attributionKey{}, a)
+		// 上游标签是**注入时的拷贝**，故模型回填必须重新注入一次——
+		// 否则采集侧读到回填前的空模型名，定价回退到组件类型标识（恒算不出价）。
+		ctx = akllm.WithUsageLabels(ctx, attributionLabels(a))
 	}
 	return ctx
 }
@@ -52,12 +87,25 @@ func attributionFrom(ctx context.Context) (Attribution, bool) {
 	return a, ok
 }
 
-// callCounter 单环节 LLM 调用轮次计数（可变结构挂 ctx；重试与 ReAct 多轮共用，原子递增）。
-type callCounter struct{ n atomic.Int64 }
-
-type counterKey struct{}
+// attributionLabels 把带类型的归因摊成上游标签。
+func attributionLabels(a Attribution) map[string]string {
+	labels := map[string]string{
+		labelSessionID: a.SessionID,
+		labelCaseID:    a.CaseID,
+		labelAgent:     a.Agent,
+		labelModel:     a.Model,
+	}
+	if a.StepID != nil {
+		labels[labelStepID] = strconv.FormatUint(*a.StepID, 10)
+	}
+	return labels
+}
 
 // WithCallCounter ctx 挂轮次计数器（每个 agent 运行作用域一个，iteration 由此而来）。
+func WithCallCounter(ctx context.Context) context.Context {
+	return akllm.WithCallCounter(ctx)
+}
+
 // OnRetryAttempt LLM 调用级重试留痕钩子（批三百零七，挂账清偿轮；attempt_retried
 // 事件此前只覆盖协议级重试——429 退避在 RetryModel 内静默，排障把两段近似重复输出
 // 误读为模型重复劳动）：每次退避等待结束真要重试时回调（attempt=物理尝试序号 ≥2、
@@ -67,17 +115,16 @@ type counterKey struct{}
 // 真实重试面是本包 429 退避装饰），随本仓发版不随 agentkit 节奏。
 var OnRetryAttempt func(a Attribution, attempt int, lastErr error)
 
-func WithCallCounter(ctx context.Context) context.Context {
-	return context.WithValue(ctx, counterKey{}, &callCounter{})
-}
-
 // UsageRecord 单次 LLM 调用的用量记录（llm_usage 事件的 payload 源）。
+//
+// 保持本仓自有的**带类型**结构：落库侧（scheduler.PublishUsage）按字段取
+// session/case/step/agent 与模型名，泛化成 map 会把类型化保证丢掉。
 type UsageRecord struct {
 	SessionID        string
 	CaseID           string
 	StepID           *uint64
 	Agent            string
-	Model            string // 实际执行的模型标识（eino RunInfo.Type）
+	Model            string // 实际执行的模型标识（归因注入的实际模型名）
 	PromptTokens     int
 	CachedTokens     int
 	CompletionTokens int
@@ -91,86 +138,44 @@ type UsageRecord struct {
 // Sink 用量出口（main 装配为 scheduler.PublishUsage：发 llm_usage 事件 + 会话汇总列累加）。
 type Sink func(UsageRecord)
 
-type startKey struct{}
-
-// NewUsageHandler 构建 eino callbacks.Handler（非流式 OnStart/OnEnd 两时机；本项目全链非流式）。
+// NewUsageHandler 构建 eino callbacks.Handler。
+//
+// 采集机制（时机、流式分支、usage 提取、耗时/轮次、防重）全部在上游
+// oagentkit/llm；本包只做**归因语义翻译**：上游记录 → 本仓带类型的 UsageRecord。
+//
+// 无归因（session 为空：admin 探测等）静默跳过——与旧实现同语义。
 func NewUsageHandler(onRecord Sink) callbacks.Handler {
-	return callbacks.NewHandlerBuilder().
-		OnStartFn(func(ctx context.Context, _ *callbacks.RunInfo, _ callbacks.CallbackInput) context.Context {
-			// 已有起点（adk/compose 嵌套包装会二次触发 OnStart）不覆盖：保留最外层起点，
-			// 保证每次真实调用的耗时从调用进入算起。
-			if _, ok := ctx.Value(startKey{}).(time.Time); ok {
-				return ctx
+	return akllm.NewUsageHandler(func(r akllm.UsageRecord) {
+		if onRecord == nil {
+			return
+		}
+		rec := UsageRecord{
+			SessionID:        r.Labels[labelSessionID],
+			CaseID:           r.Labels[labelCaseID],
+			Agent:            r.Labels[labelAgent],
+			Model:            r.Labels[labelModel],
+			PromptTokens:     r.PromptTokens,
+			CachedTokens:     r.CachedTokens,
+			CompletionTokens: r.CompletionTokens,
+			ReasoningTokens:  r.ReasoningTokens,
+			TotalTokens:      r.TotalTokens,
+			DurationMS:       r.DurationMS,
+			FinishReason:     r.FinishReason,
+			Iteration:        r.Iteration,
+		}
+		// 归因未带模型名（如旁路调用）时退回组件类型标识（上游口径）。
+		if rec.Model == "" {
+			rec.Model = r.Model
+		}
+		// 无归因（admin 探测等）：静默跳过，不产事件。
+		if rec.SessionID == "" {
+			return
+		}
+		if s := r.Labels[labelStepID]; s != "" {
+			if v, err := strconv.ParseUint(s, 10, 64); err == nil {
+				rec.StepID = &v
 			}
-			return context.WithValue(ctx, startKey{}, time.Now())
-		}).
-		OnEndFn(func(ctx context.Context, info *callbacks.RunInfo, output callbacks.CallbackOutput) context.Context {
-			// 同一次调用会冒出两次 OnEnd：带 RunInfo 的（graph/compose 节点）与不带 RunInfo 的
-			// 杂散包装层回调。只认带 RunInfo 的，否则 token 双计、iteration 虚增（mock 冒烟实测）。
-			if info == nil || info.Type == "" {
-				return ctx
-			}
-			out := model.ConvCallbackOutput(output)
-			if out == nil {
-				return ctx
-			}
-			usage := out.TokenUsage
-			if usage == nil && out.Message != nil && out.Message.ResponseMeta != nil {
-				// compose 图节点对裸 ChatModel 只透传 Message（组件自身不构造 CallbackOutput）——
-				// 从 ResponseMeta.Usage 兜底（mock 桩 / 自实现模型走这条路）。
-				if u := out.Message.ResponseMeta.Usage; u != nil {
-					usage = &model.TokenUsage{
-						PromptTokens:            u.PromptTokens,
-						PromptTokenDetails:      model.PromptTokenDetails{CachedTokens: u.PromptTokenDetails.CachedTokens},
-						CompletionTokens:        u.CompletionTokens,
-						TotalTokens:             u.TotalTokens,
-						CompletionTokensDetails: model.CompletionTokensDetails{ReasoningTokens: u.CompletionTokensDetails.ReasoningTokens},
-					}
-				}
-			}
-			if usage == nil {
-				return ctx // 无用量：不产事件
-			}
-			att, ok := attributionFrom(ctx)
-			if !ok || att.SessionID == "" {
-				return ctx // 无归因（admin 探测等）：静默跳过
-			}
-			rec := UsageRecord{
-				SessionID:        att.SessionID,
-				CaseID:           att.CaseID,
-				StepID:           att.StepID,
-				Agent:            att.Agent,
-				Model:            att.Model,
-				PromptTokens:     usage.PromptTokens,
-				CachedTokens:     usage.PromptTokenDetails.CachedTokens,
-				CompletionTokens: usage.CompletionTokens,
-				ReasoningTokens:  usage.CompletionTokensDetails.ReasoningTokens,
-				TotalTokens:      usage.TotalTokens,
-			}
-			if rec.Model == "" {
-				rec.Model = modelOf(info) // 归因未带模型名（如旁路调用）时退回组件类型标识
-			}
-			if start, ok := ctx.Value(startKey{}).(time.Time); ok && !start.IsZero() {
-				rec.DurationMS = time.Since(start).Milliseconds()
-			}
-			if c, ok := ctx.Value(counterKey{}).(*callCounter); ok {
-				rec.Iteration = c.n.Add(1)
-			}
-			if out.Message != nil && out.Message.ResponseMeta != nil {
-				rec.FinishReason = out.Message.ResponseMeta.FinishReason
-			}
-			if onRecord != nil {
-				onRecord(rec)
-			}
-			return ctx
-		}).
-		Build()
-}
-
-// modelOf 实际执行模型标识（RunInfo.Type）。
-func modelOf(info *callbacks.RunInfo) string {
-	if info == nil {
-		return ""
-	}
-	return info.Type
+		}
+		onRecord(rec)
+	})
 }

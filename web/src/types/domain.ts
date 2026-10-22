@@ -195,6 +195,7 @@ export interface UsageDigest {
   cached?: number; // prompt 缓存命中 token（未上报缺省）
   reasoning?: number; // 推理 token（reasoning_content 思维链消耗；未上报缺省）
   costUsd?: number; // conf llm.pricing 计价；未配价缺省
+  unpricedCalls?: number; // 「价格未知」的调用数（运维没配该模型单价）；缺省=0
 }
 
 // 会话用量账本（store 增量累计——事件窗口 MAX_EVENTS 会丢老事件，统计不能事后聚合）。
@@ -205,6 +206,7 @@ export interface UsageTally {
   reasoningTokens: number;
   llmCalls: number;
   costUsd: number;
+  unpricedCalls: number; // 「价格未知」的调用数——「没配价」≠「免费」，两者要分开显示
   byAgent: Record<string, UsageDigest>;
   byModel: Record<string, UsageDigest>; // 按实际模型名分解（定价/缓存画像用）
 }

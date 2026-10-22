@@ -2,8 +2,6 @@ package plan
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
@@ -15,6 +13,7 @@ import (
 	"git.enjoye.top/enjoydream/bianque/internal/engine/runner"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
+	"github.com/oekit/pkg/encoding"
 	"github.com/yi-nology/agent-harness/eventbus"
 	"github.com/yi-nology/agent-harness/policy"
 	"github.com/yi-nology/agent-harness/protocol"
@@ -575,6 +574,5 @@ func (p *Planner) ConsumeSessionGrant(ctx context.Context, sess *model.Session, 
 // planHash 方案快照哈希（防驳回后原样重提，§5.1）。
 func planHash(plan *protocol.Report) string {
 	raw, _ := json.Marshal(plan)
-	sum := sha256.Sum256(raw)
-	return hex.EncodeToString(sum[:])
+	return encoding.Sha256Hex(raw)
 }

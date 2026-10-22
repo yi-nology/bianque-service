@@ -1,11 +1,11 @@
 // 总览实时活动流卡（洞察面中卡）：SSE 连接状态点 + 事件行列表，行点击直达会话。
 import { Card, Col, List, Tooltip } from 'antd';
 import { fmtRelative } from '../../utils/datetime';
-import type { ActivityItem } from '../../hooks/useOverviewActivity';
+import type { ActivityItemView } from '../../types/api/overview';
 import { ACTIVITY_LABELS } from './overviewConstants';
 
 // 活动流行：级别色点 + 类型标签 + 会话标题 + 相对时间，行点击直达会话。
-function ActivityRowView({ e, onOpen }: { e: ActivityItem; onOpen: (id: string) => void }) {
+function ActivityRowView({ e, onOpen }: { e: ActivityItemView; onOpen: (id: string) => void }) {
   const levelColor = e.level === 'error' ? '#ff4d4f' : e.level === 'warn' ? '#d48806' : '#52c41a';
   return (
     <List.Item style={{ padding: '4px 0', cursor: e.session_id ? 'pointer' : 'default' }} onClick={() => e.session_id && onOpen(e.session_id)}>
@@ -22,7 +22,7 @@ function ActivityRowView({ e, onOpen }: { e: ActivityItem; onOpen: (id: string) 
 }
 
 // 实时活动卡：connected 点亮 SSE 状态点；items=活动事件，onOpen=行点击跳会话时间线。
-export function ActivityFeed(props: { items: ActivityItem[]; connected: boolean; onOpen: (id: string) => void }) {
+export function ActivityFeed(props: { items: ActivityItemView[]; connected: boolean; onOpen: (id: string) => void }) {
   const { items, connected, onOpen } = props;
   return (
     <Col xs={24} md={10}>

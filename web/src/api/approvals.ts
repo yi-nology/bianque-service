@@ -1,5 +1,10 @@
 // 审批端点：详情 / 决策（L4 需 confirm_phrase 双确认）/ 列表（跨会话审批中心）。
-import type { ApprovalListView, ApprovalView, DecideView } from '../types/api';
+import type {
+  ApprovalListView,
+  ApprovalView,
+  DecideReq,
+  DecideView,
+} from '../types/api';
 import { BASE, get, post } from './client';
 
 export function getApproval(approvalID: string): Promise<ApprovalView> {
@@ -25,5 +30,5 @@ export function decide(
     note,
     confirm_phrase: confirmPhrase,
     scope: scope || '',
-  });
+  } satisfies Partial<DecideReq>);
 }

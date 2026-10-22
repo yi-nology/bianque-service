@@ -30,6 +30,8 @@ web/dist/
 
 # 知识飞轮运行时归档（会话成功后自动写入，属运行时数据）
 knowledge/cases/
+# Milvus 索引状态（运行时产物：每次本地起实例都会重建 ⇒ 不入库否则 git status 长期冒头）
+knowledge/.milvus-index-state.json
 
 # 本机构建产物与调试运行数据（不入库）
 /bianque

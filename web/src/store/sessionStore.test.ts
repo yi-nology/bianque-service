@@ -71,7 +71,7 @@ describe('sessionStore.applyEvent', () => {
     expect(st.usage.llmCalls).toBe(1);
     expect(st.usage.promptTokens).toBe(100);
     expect(st.usage.costUsd).toBeCloseTo(0.001, 10);
-    expect(st.usage.byAgent['a']).toEqual({ prompt: 100, completion: 10, calls: 1, cached: 0, reasoning: 0, costUsd: 0.001 });
+    expect(st.usage.byAgent['a']).toEqual({ prompt: 100, completion: 10, calls: 1, cached: 0, reasoning: 0, costUsd: 0.001, unpricedCalls: 0 });
   });
 
   it('重复帧幂等：事件不重复入列，账本不重复计费', () => {

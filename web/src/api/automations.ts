@@ -2,11 +2,12 @@
 // 类型单源：IDL 生成件（types/api，idl/automation.thrift）——本模块只 re-export + 请求体锚 IDL Req。
 import type {
   AutomationIDReq,
+  AutomationNlDraftReq,
+  AutomationNlDraftView,
   AutomationSpecReq,
   AutomationView,
-  AutomationNlDraftView,
-  CronPreviewView,
   CreateAutomationView,
+  CronPreviewView,
   ListAutomationRunsView,
   ListAutomationsView,
   SetAutomationEnabledReq,
@@ -43,7 +44,7 @@ export function updateAutomation(
   automationId: string,
   spec: Partial<Omit<UpdateAutomationReq, 'automation_id'>>,
 ): Promise<AutomationView> {
-  return post(`${BASE}/automations/update`, { automation_id: automationId, ...spec });
+  return post(`${BASE}/automations/update`, { automation_id: automationId, ...spec } satisfies Partial<UpdateAutomationReq>);
 }
 
 export function setAutomationEnabled(automationId: string, enabled: boolean): Promise<AutomationView> {
@@ -72,7 +73,7 @@ export function listAutomationRuns(automationId = '', limit = 50, offset = 0): P
 // 自然语言创建草稿（批次一百七十九）：LLM 抽取不落库——回填新建抽屉人工确认。
 // LLM 实测可超 10s 全站缺省超时（批次一百八十二实弹 499 在案），宽限 120s 同 chains 侧。
 export function nlDraftAutomation(text: string): Promise<AutomationNlDraftView> {
-  return post(`${BASE}/automations/nl-draft`, { text }, 120_000);
+  return post(`${BASE}/automations/nl-draft`, { text } satisfies Partial<AutomationNlDraftReq>, 120_000);
 }
 
 export function previewCron(expr: string): Promise<CronPreviewView> {

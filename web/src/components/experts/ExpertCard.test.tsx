@@ -1,7 +1,7 @@
 // ExpertCard 组件测试（jsdom，批次三百二十五）：工具级授权正查——grants 芯片带
 // 白名单计数、hover Popover 展开 allow 明细 / unlimited 显式语义。
 // @vitest-environment jsdom
-import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { ExpertCard } from './ExpertCard';
 import type { ExpertView } from '../../types/api';

@@ -6,7 +6,6 @@ package llm
 
 import (
 	"context"
-	"sync"
 	"testing"
 
 	"github.com/cloudwego/eino/callbacks"
@@ -161,15 +160,47 @@ func TestUsageHandler_IterationAndStartNotOverwritten(t *testing.T) {
 	}
 }
 
-func TestCallCounter_Concurrent(t *testing.T) {
-	var c callCounter
-	var wg sync.WaitGroup
-	for i := 0; i < 50; i++ {
-		wg.Add(1)
-		go func() { defer wg.Done(); c.n.Add(1) }()
+// TestUsageHandler_ModelFallbackToComponentType 归因**未带**模型名时，
+// 模型口径回退到组件类型标识（eino RunInfo.Type）。
+//
+// 口径理由：归因带的是实际模型名（定价用），缺省时无定价依据，
+// 回退组件标识与旧实现同语义。
+func TestUsageHandler_ModelFallbackToComponentType(t *testing.T) {
+	var recs []UsageRecord
+	h := NewUsageHandler(func(r UsageRecord) { recs = append(recs, r) })
+
+	// 只注 SessionID，不注 Model（等价于环节外调用/旁路）。
+	ctx := WithAttribution(context.Background(), Attribution{SessionID: "s1"})
+	ctx = driveStart(h, ctx)
+	driveEnd(h, ctx, msgOut(10, 1))
+
+	if len(recs) != 1 {
+		t.Fatalf("应产出 1 条记录: got %d", len(recs))
 	}
-	wg.Wait()
-	if c.n.Load() != 50 {
-		t.Fatalf("并发计数不符: %d", c.n.Load())
+	if recs[0].Model != "TestModel" {
+		t.Fatalf("缺省模型口径应回退组件类型标识 TestModel，实际 %q", recs[0].Model)
+	}
+}
+
+// TestUsageHandler_ModelBackfillAfterInjection 模型名回填（WithAttributionModel）
+// 必须在采集侧生效——上游归因标签是**注入时的拷贝**，回填若不重新注入，
+// 采集侧读到的仍是回填前的空模型名 → 定价回退到组件标识（恒算不出价）。
+//
+// 这条是「委派后语义没漂」的钉子：桥接层最容易在这里悄悄丢字段。
+func TestUsageHandler_ModelBackfillAfterInjection(t *testing.T) {
+	var recs []UsageRecord
+	h := NewUsageHandler(func(r UsageRecord) { recs = append(recs, r) })
+
+	// 先注归因骨架（无模型名），选链完成后回填模型名。
+	ctx := WithAttribution(context.Background(), Attribution{SessionID: "s1", Agent: "platform/ask-ops"})
+	ctx = WithAttributionModel(ctx, "deepseek-chat")
+	ctx = driveStart(h, ctx)
+	driveEnd(h, ctx, msgOut(10, 1))
+
+	if len(recs) != 1 {
+		t.Fatalf("应产出 1 条记录: got %d", len(recs))
+	}
+	if recs[0].Model != "deepseek-chat" {
+		t.Fatalf("回填后的模型名应生效，实际 %q（回填未过桥？标签是注入时的拷贝）", recs[0].Model)
 	}
 }

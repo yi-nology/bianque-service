@@ -218,9 +218,15 @@ service BianqueAPI {
     // 平台总览聚合（控制台仪表盘；单面聚合失败降级不 500）
     overview.OverviewView GetOverview() (api.get="/api/v1/overview")
 
-    // 总览实时活动流（SSE 直写；批次一百五十八手挂路由，一百六十补契约注解收口
-    // 契约测试漂移——返回流非 IDL 可表达，响应体类型仅占位）
-    overview.OverviewView GetOverviewActivity() (api.get="/api/v1/overview/activity")
+    // 总览实时活动流（SSE 直写；handler 体手写，不经生成 resp 序列化）。
+    // 响应体类型是**占位**：SSE 帧流不是 IDL 可表达的响应体，故与
+    // /sessions/:id/events 同一约定声明 common.EmptyResp。
+    // 此前此处声明的是 overview.OverviewView——那个类型与实际帧**毫无关系**
+    // （帧是逐条活动记录，不是总览聚合），是一句**没人校验的占位谎言**：
+    // 读 IDL 的人会以为该端点返回总览视图。
+    // **帧的数据形态见 overview.ActivityItemView**（字段集与生产者
+    // repo.ActivityRow 的逐字段对齐由 activity_wire_test.go 钉住）。
+    common.EmptyResp GetOverviewActivity() (api.get="/api/v1/overview/activity")
 
     // 知识检索（K2：rag 后端 local/hybrid/milvus，与 platform/knowledge-base 工具同源；KB 未配置=enabled:false）
     knowledge.KnowledgeSearchView SearchKnowledge(1: knowledge.KnowledgeSearchReq req) (api.get="/api/v1/knowledge/search")

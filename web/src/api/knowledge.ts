@@ -2,6 +2,8 @@
 // 类型单源：IDL 生成件（types/api，idl/knowledge.thrift）——本模块只 re-export。
 import type {
   KnowledgeDocContentView,
+  KnowledgeDocCreateReq,
+  KnowledgeDocDeleteReq,
   KnowledgeDocDeleteView,
   KnowledgeDocListView,
   KnowledgeSearchView,
@@ -41,10 +43,10 @@ export function getKnowledgeDoc(path: string): Promise<KnowledgeDocContentView> 
 
 export function createKnowledgeDoc(name: string, content: string, teamSlug = ''): Promise<KnowledgeDocContentView> {
   // team_slug 空=全局档（admin）；非空=团队档（admin 或本队团队长，批次二百三十九）
-  return post(`${BASE}/knowledge/doc`, { name, content, team_slug: teamSlug });
+  return post(`${BASE}/knowledge/doc`, { name, content, team_slug: teamSlug } satisfies Partial<KnowledgeDocCreateReq>);
 }
 
 // POST 带 body 形态（credentials/delete 先例）：client.del 不带 body 且 DELETE body 有代理剥体风险。
 export function deleteKnowledgeDoc(path: string): Promise<KnowledgeDocDeleteView> {
-  return post(`${BASE}/knowledge/doc/delete`, { path });
+  return post(`${BASE}/knowledge/doc/delete`, { path } satisfies Partial<KnowledgeDocDeleteReq>);
 }

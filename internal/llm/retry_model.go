@@ -3,11 +3,24 @@ package llm
 // RetryModel 429 退避重试装饰模型（批次二百二十九，e2e --real 限流毒跑在案）：
 // 配额型供应商（token plan）在突发下返回 429/Throttling——此前一次失败即硬错
 // （会话未收敛级联，552 次 429 实证）。本装饰对 429 形态错误做指数退避重试
-// （2s/4s/8s/16s/32s 共 5 次，±25% 抖动；ctx 取消即停），其余错误原样透传
+// （2s/4s/8s/16s/32s 共 5 次，抖动；ctx 取消即停），其余错误原样透传
 // （breaker/failover 语义不变）。抖动是并行扇出刚需：故障链多专家同拍撞
 // BurstRate 时，无抖动的等比退避会整队同步重撞（实弹 2026-10-10 Docker 被测体
 // 三轮 429 灭三专家，14s 退避窗不够阿里突发限流恢复）。
 // 包装位=并发治理（GovernorModel）之外：退避等待不占在飞令牌，重试重入时重新排队。
+//
+// # 退避机制委派 oekit/concurrency/retry
+//
+// 退避+抖动的算法此前在本文件自造（#48 的根因：同一个仓里两份实现，早晚会漏）。
+// 现交给 retry.DoValue：指数退避/抖动/封顶/ctx 取消只有一份实现。
+// 本文件保留的是**领域判断**（429 形态判定 = 限流重试的唯一闸门）——
+// 那是本仓的账本口径（重试耗尽要留痕、错误文案要对运维可读），不该由框架决定。
+//
+// 语义差异（如实记录）：本仓原抖动是**双侧 ±25%**，上游是**单侧向上**
+// （[d, d*(1+ratio))，不打散到比计算值更短）——上游语义更稳（退避不会短于
+// 承诺值），打散效果等价。其余（2s/4s/8s/16s/32s 序列、ctx 取消即停、
+// 非限流错误原样透传、耗尽文案）保持不变。
+//
 // 429 判定=错误串的**限流形态**（状态码邻接 HTTP 上下文词，或命中 rate_limit 词族；
 // agentkit 把 HTTP 状态包进错误串，无结构化码可用）。此前用裸 Contains("429") 并把
 // 误伤判为「语义无害」——不无害，退避 2+4+8+16+32≈62s 串行，误判一次卡满一分钟；
@@ -16,12 +29,12 @@ package llm
 import (
 	"context"
 	"fmt"
-	"math/rand/v2"
 	"regexp"
 	"time"
 
 	einomodel "github.com/cloudwego/eino/components/model"
 	"github.com/cloudwego/eino/schema"
+	"github.com/oekit/concurrency/retry"
 )
 
 // 限流重试参数（全链通用常量；429 重试对生产同样是无害自愈，不做配置面）。
@@ -29,6 +42,9 @@ const (
 	retryMaxRetries = 5
 	retryBaseDelay  = 2 * time.Second
 )
+
+// retryJitterRatio 抖动比例（上游 retry 的比例抖动：单侧向上 [d, d*(1+ratio))）。
+const retryJitterRatio = 0.25
 
 type RetryModel struct {
 	inner      einomodel.BaseChatModel
@@ -89,34 +105,36 @@ func (m *RetryModel) Stream(ctx context.Context, input []*schema.Message, opts .
 	return m.inner.Stream(ctx, input, opts...)
 }
 
+// retryConfig 退避参数（委派上游 retry 的单一实现）。
+func (m *RetryModel) retryConfig() retry.Config {
+	return retry.Config{
+		Attempts:    m.maxRetries + 1, // 总尝试次数（含首次）：5 次重试 = 6 次尝试
+		Delay:       m.baseDelay,
+		Exponential: true, // Delay*2^(n-1)：2s/4s/8s/16s/32s
+		JitterRatio: retryJitterRatio,
+		// 只有限流形态才重试；其余错误原样透传（与旧实现同语义）。
+		Retryable: isThrottled,
+	}
+}
+
 // Generate 限流退避透传。
 func (m *RetryModel) Generate(ctx context.Context, input []*schema.Message, opts ...einomodel.Option) (*schema.Message, error) {
 	var lastErr error
-	for attempt := 0; attempt <= m.maxRetries; attempt++ {
-		if attempt > 0 {
-			delay := m.baseDelay << (attempt - 1) // 2s/4s/8s/16s/32s
-			// ±25% 抖动：并行扇出的多分支退避不同拍，重入不再整队同步重撞。
-			if jitter := delay / 4; jitter > 0 {
-				delay += time.Duration(rand.Int64N(int64(jitter)*2+1)) - jitter
-			}
-			select {
-			case <-ctx.Done():
-				return nil, ctx.Err()
-			case <-time.After(delay):
-			}
-			// 重试留痕（批三百零七）：退避等待已结束、重试调用即将发生——留痕「确实
-			// 重试了」而非「决定重试」（等待期 ctx 取消时不谎报）。归因零值=旁路调用，
-			// 交接线侧静默。
-			if OnRetryAttempt != nil {
-				a, _ := AttributionFrom(ctx)
-				OnRetryAttempt(a, attempt+1, lastErr)
-			}
+	msg, err := retry.DoValue(ctx, m.retryConfig(), func(attempt int) (*schema.Message, error) {
+		// 重试留痕（批三百零七）：上游的退避等待已在上一次尝试后结束，
+		// 此刻正是「重试调用即将发生」——留痕「确实重试了」而非「决定重试」
+		// （等待期 ctx 取消时不谎报）。归因零值=旁路调用，交接线侧静默。
+		if attempt > 1 && OnRetryAttempt != nil {
+			a, _ := AttributionFrom(ctx)
+			OnRetryAttempt(a, attempt, lastErr)
 		}
-		msg, err := m.inner.Generate(ctx, input, opts...)
-		if !isThrottled(err) {
-			return msg, err
-		}
-		lastErr = err
+		out, gerr := m.inner.Generate(ctx, input, opts...)
+		lastErr = gerr
+		return out, gerr
+	})
+	if err != nil && isThrottled(err) {
+		// 限流重试耗尽：文案对运维可读（框架只给最后一次错误）。
+		return nil, fmt.Errorf("llm: %s 限流重试耗尽（%d 次）: %w", m.name, m.maxRetries, err)
 	}
-	return nil, fmt.Errorf("llm: %s 限流重试耗尽（%d 次）: %w", m.name, m.maxRetries, lastErr)
+	return msg, err
 }

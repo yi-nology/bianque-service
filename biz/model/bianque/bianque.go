@@ -180,9 +180,15 @@ type BianqueAPI interface {
 	ListApprovals(ctx context.Context, req *approval.ListApprovalsReq) (r *approval.ApprovalListView, err error)
 	// 平台总览聚合（控制台仪表盘；单面聚合失败降级不 500）
 	GetOverview(ctx context.Context) (r *overview.OverviewView, err error)
-	// 总览实时活动流（SSE 直写；批次一百五十八手挂路由，一百六十补契约注解收口
-	// 契约测试漂移——返回流非 IDL 可表达，响应体类型仅占位）
-	GetOverviewActivity(ctx context.Context) (r *overview.OverviewView, err error)
+	// 总览实时活动流（SSE 直写；handler 体手写，不经生成 resp 序列化）。
+	// 响应体类型是**占位**：SSE 帧流不是 IDL 可表达的响应体，故与
+	// /sessions/:id/events 同一约定声明 common.EmptyResp。
+	// 此前此处声明的是 overview.OverviewView——那个类型与实际帧**毫无关系**
+	// （帧是逐条活动记录，不是总览聚合），是一句**没人校验的占位谎言**：
+	// 读 IDL 的人会以为该端点返回总览视图。
+	// **帧的数据形态见 overview.ActivityItemView**（字段集与生产者
+	// repo.ActivityRow 的逐字段对齐由 activity_wire_test.go 钉住）。
+	GetOverviewActivity(ctx context.Context) (r *common.EmptyResp, err error)
 	// 知识检索（K2：rag 后端 local/hybrid/milvus，与 platform/knowledge-base 工具同源；KB 未配置=enabled:false）
 	SearchKnowledge(ctx context.Context, req *knowledge.KnowledgeSearchReq) (r *knowledge.KnowledgeSearchView, err error)
 	// 知识库状态元信息（批次二百三十四状态显形面：后端形态/向量面/语料构成/飞轮治理）
@@ -1065,7 +1071,7 @@ func (p *BianqueAPIClient) GetOverview(ctx context.Context) (r *overview.Overvie
 	}
 	return _result.GetSuccess(), nil
 }
-func (p *BianqueAPIClient) GetOverviewActivity(ctx context.Context) (r *overview.OverviewView, err error) {
+func (p *BianqueAPIClient) GetOverviewActivity(ctx context.Context) (r *common.EmptyResp, err error) {
 	var _args BianqueAPIGetOverviewActivityArgs
 	var _result BianqueAPIGetOverviewActivityResult
 	if err = p.Client_().Call(ctx, "GetOverviewActivity", &_args, &_result); err != nil {
@@ -5604,7 +5610,7 @@ func (p *bianqueAPIProcessorGetOverviewActivity) Process(ctx context.Context, se
 	iprot.ReadMessageEnd()
 	var err2 error
 	result := BianqueAPIGetOverviewActivityResult{}
-	var retval *overview.OverviewView
+	var retval *common.EmptyResp
 	if retval, err2 = p.handler.GetOverviewActivity(ctx); err2 != nil {
 		x := thrift.NewTApplicationException(thrift.INTERNAL_ERROR, "Internal error processing GetOverviewActivity: "+err2.Error())
 		oprot.WriteMessageBegin("GetOverviewActivity", thrift.EXCEPTION, seqId)
@@ -30634,7 +30640,7 @@ func (p *BianqueAPIGetOverviewActivityArgs) String() string {
 }
 
 type BianqueAPIGetOverviewActivityResult struct {
-	Success *overview.OverviewView `thrift:"success,0,optional"`
+	Success *common.EmptyResp `thrift:"success,0,optional"`
 }
 
 func NewBianqueAPIGetOverviewActivityResult() *BianqueAPIGetOverviewActivityResult {
@@ -30644,9 +30650,9 @@ func NewBianqueAPIGetOverviewActivityResult() *BianqueAPIGetOverviewActivityResu
 func (p *BianqueAPIGetOverviewActivityResult) InitDefault() {
 }
 
-var BianqueAPIGetOverviewActivityResult_Success_DEFAULT *overview.OverviewView
+var BianqueAPIGetOverviewActivityResult_Success_DEFAULT *common.EmptyResp
 
-func (p *BianqueAPIGetOverviewActivityResult) GetSuccess() (v *overview.OverviewView) {
+func (p *BianqueAPIGetOverviewActivityResult) GetSuccess() (v *common.EmptyResp) {
 	if !p.IsSetSuccess() {
 		return BianqueAPIGetOverviewActivityResult_Success_DEFAULT
 	}
@@ -30718,7 +30724,7 @@ ReadStructEndError:
 }
 
 func (p *BianqueAPIGetOverviewActivityResult) ReadField0(iprot thrift.TProtocol) error {
-	_field := overview.NewOverviewView()
+	_field := common.NewEmptyResp()
 	if err := _field.Read(iprot); err != nil {
 		return err
 	}

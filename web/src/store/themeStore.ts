@@ -7,7 +7,6 @@ import { create } from 'zustand';
 import { lsGetString, lsSetString } from '../utils/localStorage';
 import {
   DEFAULT_CUSTOM_COLOR,
-  DEFAULT_PALETTE,
   PALETTE_STORAGE_KEY,
   customPaletteCssVars,
   isCuratedPalette,

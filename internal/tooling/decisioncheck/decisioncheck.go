@@ -45,7 +45,23 @@ import (
 
 // goldenFile golden 决策集文件形态。
 type goldenFile struct {
-	Cases []goldenCase `yaml:"cases"`
+	// Question 可选：**自带问法**（缺省=路由问法：choice over 当前路由表候选集）。
+	//
+	// 为什么要有它：实测（2026-10-23）决策模型的判定质量**由问法决定**，而不是由
+	// 任务决定——同一个二分类任务，criteria 描述写成「动作指令」（「可以直接回答
+	// 的…」/「需要派专家的…」）时模型恒选同一个标签（准确率 12.7%，退化常量输出）；
+	// 写成「类别特征」（「询问概念、原理、定义…」/「描述故障、异常、容量、性能…」）
+	// 时准确率 81.0% 且顺序无关 ⇒ **描述写法必须可复现、可版本化**，不能藏在
+	// 调用点代码里。
+	Question *goldenQuestion `yaml:"question"`
+	Cases    []goldenCase    `yaml:"cases"`
+}
+
+// goldenQuestion golden 文件自带的问题规格（题型 + 问法 + 候选）。
+type goldenQuestion struct {
+	Type         string            `yaml:"type"`
+	Instructions string            `yaml:"instructions"`
+	Criteria     map[string]string `yaml:"criteria"`
 }
 
 // goldenCase 一条用例：输入 → 期望路由（**路由名**= RouteTail(slug)）。
@@ -161,7 +177,7 @@ func Main(args []string) int {
 		return fatalf("门槛档位解析失败: %v", err)
 	}
 
-	results := replay(client, routes, gf.Cases)
+	results := replay(client, routes, gf.Cases, gf.Question)
 	stats := sweep(results, ts)
 
 	// 全部用例判定失败 ⇒ **无数据**：标定不出任何东西，直接失败（比出一份零覆盖的
@@ -205,27 +221,39 @@ func Main(args []string) int {
 	} else {
 		fmt.Println("推荐门槛 = 无（各档都有误接管——先看逐用例判定，候选集描述或问法可能需要调整）")
 	}
+	// 次要口径：最高准确率档。**不是推荐**（零误派那条才是）——只是把「若业务愿意
+	// 接受 N 条误接管，最优档在哪」摆在明面上，避免人自己从表里猜。
+	if best, ok := bestAccuracy(stats); ok {
+		fmt.Printf("最高准确率档 = %.2f（准确率 %.1f%%，覆盖 %d 条，误接管 %d 条；是否接受误接管由业务定）\n",
+			best.Threshold, best.Accuracy*100, best.Covered, best.Misroute)
+	}
 	return 0
 }
 
-// replay 用真实端点重放全部用例。
-func replay(client *decision.Client, routes map[string]string, cases []goldenCase) []result {
+// replay 用真实端点重放全部用例。q 非 nil 时用 golden 自带问法，否则用路由问法。
+func replay(client *decision.Client, routes map[string]string, cases []goldenCase, q *goldenQuestion) []result {
 	criteria := make(map[string]string, len(routes))
 	for name, desc := range routes {
 		criteria[name] = desc
+	}
+	question := decision.Question{
+		Type:         decision.TypeChoice,
+		Instructions: "用户这句话应该由哪个专家/链承接？只从候选清单里选一个。",
+		Criteria:     criteria,
+	}
+	if q != nil {
+		question = decision.Question{
+			Type:         decision.QuestionType(q.Type),
+			Instructions: q.Instructions,
+			Criteria:     q.Criteria,
+		}
 	}
 	out := make([]result, 0, len(cases))
 	for _, c := range cases {
 		start := time.Now()
 		res, err := client.Decide(context.Background(), decision.Request{
-			State: c.Input,
-			Questions: map[string]decision.Question{
-				"route": {
-					Type:         decision.TypeChoice,
-					Instructions: "用户这句话应该由哪个专家/链承接？只从候选清单里选一个。",
-					Criteria:     criteria,
-				},
-			},
+			State:     c.Input,
+			Questions: map[string]decision.Question{"route": question},
 		})
 		r := result{Case: c, Elapsed: time.Since(start)}
 		if err != nil {
@@ -293,6 +321,21 @@ func recommend(stats []thresholdStats) (thresholdStats, bool) {
 			continue
 		}
 		if !ok || s.Covered > best.Covered || (s.Covered == best.Covered && s.Threshold > best.Threshold) {
+			best, ok = s, true
+		}
+	}
+	return best, ok
+}
+
+// bestAccuracy 最高准确率档（覆盖为 0 的档位不参与——它没有准确率可言）。
+func bestAccuracy(stats []thresholdStats) (thresholdStats, bool) {
+	best, ok := thresholdStats{}, false
+	for _, s := range stats {
+		if s.Covered == 0 {
+			continue
+		}
+		if !ok || s.Accuracy > best.Accuracy ||
+			(s.Accuracy == best.Accuracy && s.Covered > best.Covered) {
 			best, ok = s, true
 		}
 	}

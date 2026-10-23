@@ -135,8 +135,11 @@ func (a *decisionFaceAdapter) Classify(ctx context.Context, state string,
 		switch s.Name {
 		case contract.SlotPlan:
 			questions[s.Name] = decision.Question{
-				Type:         decision.TypeNoul,
-				Instructions: "用户是否要求产出方案/处置/修复/执行变更动作？纯咨询、查询现状、解释概念为否。",
+				Type: decision.TypeNoul,
+				// 问法按「类别特征」写（不是动作指令）——实测：动作指令式问法会让
+				// 决策模型把标签读成「要执行的动作」从而退化常量输出（准确率
+				// 12.7%）；类别特征式则 81%+（详见 decisioncheck 的二分类 golden 集）。
+				Instructions: "这句话的诉求属于哪一类：要求产出方案/处置/修复/执行变更动作（是），还是纯咨询/查询现状/解释概念（否）？",
 			}
 		case contract.SlotTarget:
 			questions[s.Name] = decision.Question{

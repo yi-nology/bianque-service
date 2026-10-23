@@ -75,6 +75,22 @@ func TestRecommend(t *testing.T) {
 	}
 }
 
+// TestBestAccuracy 最高准确率档：覆盖为 0 的档位不参与（没有准确率可言）。
+func TestBestAccuracy(t *testing.T) {
+	stats := []thresholdStats{
+		{Threshold: 0.3, Covered: 10, Hit: 7, Misroute: 3, Accuracy: 0.7},
+		{Threshold: 0.6, Covered: 5, Hit: 5, Misroute: 0, Accuracy: 1.0},
+		{Threshold: 0.9, Covered: 0, Hit: 0, Misroute: 0},
+	}
+	best, ok := bestAccuracy(stats)
+	if !ok {
+		t.Fatal("应给出最高准确率档")
+	}
+	if best.Threshold != 0.6 {
+		t.Errorf("最高准确率档 = %v, want 0.6", best.Threshold)
+	}
+}
+
 // TestParseThresholds 档位解析与越界拒。
 func TestParseThresholds(t *testing.T) {
 	ts, err := parseThresholds("0.3, 0.5 ,0.7")

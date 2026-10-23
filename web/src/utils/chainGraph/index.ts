@@ -66,6 +66,8 @@ export {
   removeGraphNode,
   connectGraphEdge,
   disconnectGraphEdge,
+  reconnectGraphEdge,
+  reconnectCandidates,
   wouldCreateCycle,
   upstreamNodeIds,
   graphNodePorts,
@@ -82,5 +84,43 @@ export {
 } from './graphOps';
 export type { GraphOpResult } from './graphOps';
 
-export type { DagNodeVM, DagEdgeVM, DagGraphVM } from './layout';
-export { DAG_NODE_W, DAG_NODE_H, stepBadgeText, problemNodePaths, buildChainGraph, buildGraphDag } from './layout';
+// 撤销/重做历史栈（快照式；编辑器用）
+export {
+  HISTORY_LIMIT,
+  HISTORY_COALESCE_MS,
+  createHistory,
+  historyCanUndo,
+  historyCanRedo,
+  pushHistory,
+  undoHistory,
+  redoHistory,
+} from './history';
+export type { HistoryEntry, HistoryState, HistoryPushOptions } from './history';
+
+// 编辑辅助纯函数（变量插入 / when.value 文本↔值 / default_value 类型化）
+export {
+  DEFAULT_VALUE_KINDS,
+  DEFAULT_VALUE_KIND_LABELS,
+  insertVarToken,
+  whenValueToText,
+  whenValueFromText,
+  whenFromText,
+  defaultValueKind,
+  defaultValueToText,
+  defaultValueFromText,
+  convertDefaultValue,
+} from './edit';
+export type { CaretRange, DefaultValueKind } from './edit';
+
+export type { DagNodeVM, DagEdgeVM, DagGraphVM, EdgeCurveVM } from './layout';
+export {
+  DAG_NODE_W,
+  DAG_NODE_H,
+  EDGE_BOW_MAX,
+  EDGE_LONG_DX,
+  stepBadgeText,
+  problemNodePaths,
+  buildChainGraph,
+  buildGraphDag,
+  edgeCurve,
+} from './layout';

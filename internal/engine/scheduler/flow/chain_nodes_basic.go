@@ -12,52 +12,8 @@ import (
 	"git.enjoye.top/enjoydream/bianque/internal/metrics"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
-	"github.com/yi-nology/agent-harness/eventbus"
 	"github.com/yi-nology/agent-harness/protocol"
 )
-
-// runConditionNode 确定性分支：判定+选路+未选分支 skip 留痕。无报告产出，不进聚合。
-func (e *Engine) runConditionNode(ctx context.Context, sess *model.Session, topID *uint64, st *contract.ChainRunState, node agents.ChainStep, path string) {
-	take := evalChainWhen(*node.When, st.Input, st.Last)
-	branch := "else"
-	chosen := node.Else
-	skipped := node.Then
-	if take {
-		chosen, skipped, branch = node.Then, node.Else, "then"
-	}
-	// 未命中分支整枝 skip 留痕（扁平遍历，每个节点一行——审计可数「没走哪条路」）
-	skippedPrefix := path + "/then/"
-	if branch == "then" {
-		skippedPrefix = path + "/else/"
-	}
-	e.markBranchSkipped(ctx, sess, topID, st, skipped, skippedPrefix)
-	metrics.ObserveChainNode("condition", "succeeded")
-	e.c.Publisher().Pub(sess.SessionID, sess.CaseID, nil, eventbus.EventChainCondition, "info", map[string]any{
-		"chain": st.ChainSlug, "path": path, "field": node.When.Field, "op": node.When.Op, "value": node.When.Value,
-		"branch": branch, "confidence": confidenceString(st.Last),
-	})
-	e.pubChainNode(sess, st, path, "condition", "succeeded", map[string]any{"branch": branch})
-	if len(chosen) > 0 {
-		_ = e.execChainSteps(ctx, sess, topID, chosen, st, path+"/"+branch+"/") // 递归：分支节点与主干同一父环节
-	}
-}
-
-// markBranchSkipped 未命中分支的节点逐个落 skipped 环节行（created→skipped 合法迁移）。
-// prefix 为分支容器前缀（与画布节点 id 同构），skip 留痕与执行留痕同一套路径。
-func (e *Engine) markBranchSkipped(ctx context.Context, sess *model.Session, topID *uint64,
-	st *contract.ChainRunState, branch []agents.ChainStep, prefix string) {
-	walkChainPaths(prefix, branch, func(node agents.ChainStep, path string) {
-		e.skipChainNode(ctx, sess, topID, st, node, path)
-	})
-}
-
-// walkChainPaths 带路径先序遍历（skip 留痕需要与画布同构的节点路径）。
-//
-// 路径约定单源于 agents.WalkChainStepPaths（模型面）——引擎侧不另写一份：
-// 两份遍历约定必然漂（路径一漂，画布高亮/事件/续跑锚点三面同时失准）。
-func walkChainPaths(prefix string, steps []agents.ChainStep, fn func(agents.ChainStep, string)) {
-	agents.WalkChainStepPaths(prefix, steps, fn)
-}
 
 // settleChainNode 链节点终态收口（批次三百四十七）。agent/tool/condition/execute/notify
 // 五类节点各自内联同一套收尾——「写错误 → 迁移终态 → 环节事件 → 画布节点事件 → 节点

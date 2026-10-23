@@ -61,6 +61,43 @@ export function stepBadgeText(kind: string): string {
   return chainTypeMeta(kind)?.label ?? kind;
 }
 
+// ── 边曲线几何（长边视觉：直线穿节点 ⇒ 改成中点偏移的曲线）──
+//
+// 短边（横向跨度小）：保持竖向 S 形三次贝塞尔（两列之间的常规落线）。
+// 长边（横向跨度大）：控制点 = 中点 + 法向偏移 ⇒ 曲线**中点明显偏离直线**，
+// 从两列之间横穿时绕开中间的节点行。低成本视觉改善，不做完备边路由。
+export const EDGE_LONG_DX = 140; // 横向跨度超过它算长边
+export const EDGE_BOW_MAX = 160; // 弓出上限（再大就飘出画布了）
+
+export interface EdgeCurveVM {
+  d: string; // SVG path
+  mid: { x: number; y: number }; // 曲线中点（标签落点）
+}
+
+export function edgeCurve(x1: number, y1: number, x2: number, y2: number): EdgeCurveVM {
+  const dx = x2 - x1;
+  const dy = y2 - y1;
+  if (Math.abs(dx) <= EDGE_LONG_DX) {
+    const d = Math.max(24, (y2 - y1) / 2);
+    return {
+      d: `M ${x1} ${y1} C ${x1} ${y1 + d}, ${x2} ${y2 - d}, ${x2} ${y2}`,
+      mid: { x: (x1 + x2) / 2, y: (y1 + y2) / 2 },
+    };
+  }
+  // 法向（垂直于走向）偏移：弓向行进方向的左侧，长短边读图一致。
+  const len = Math.hypot(dx, dy) || 1;
+  const nx = -dy / len;
+  const ny = dx / len;
+  const bow = Math.min(len * 0.18, EDGE_BOW_MAX);
+  const cx = (x1 + x2) / 2 + nx * bow;
+  const cy = (y1 + y2) / 2 + ny * bow;
+  return {
+    d: `M ${x1} ${y1} Q ${cx} ${cy} ${x2} ${y2}`,
+    // 二次贝塞尔 t=0.5：0.25·P0 + 0.5·C + 0.25·P2
+    mid: { x: 0.25 * x1 + 0.5 * cx + 0.25 * x2, y: 0.25 * y1 + 0.5 * cy + 0.25 * y2 },
+  };
+}
+
 function stepTexts(s: ChainStepVM, expertNames?: Record<string, string>): { title: string; sub: string } {
   const t = stepType(s);
   switch (t) {

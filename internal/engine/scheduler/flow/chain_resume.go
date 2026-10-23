@@ -33,18 +33,6 @@ func chainInputHash(raw string) string {
 	return encoding.Sha256(raw)
 }
 
-// liveChainPaths 当前链定义里存在的全部节点路径（与画布节点 id 同构，含 condition
-// 的 then/else 与 parallel 的 branch/N 子图）。判定式借自 harness/checkpoint 的
-// 「已完成项不在图内」一致性异常——本仓链是含并行分支的 DAG，checkpoint 的线性前缀
-// 模型整体不可替代，但这条判定式本身可以直接借。
-func liveChainPaths(steps []agents.ChainStep) map[string]struct{} {
-	out := make(map[string]struct{})
-	walkChainPaths("", steps, func(_ agents.ChainStep, path string) {
-		out[path] = struct{}{}
-	})
-	return out
-}
-
 // liveGraphNodeIDs 图模型当前定义里存在的全部节点 id（spec 2026-10-22 §5.1）。
 //
 // 图模型的续跑锚点是 node_id（稳定，不随节点增删漂移）——这是图模型相对 v2 层级

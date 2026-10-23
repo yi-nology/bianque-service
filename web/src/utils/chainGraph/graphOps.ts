@@ -126,6 +126,46 @@ export function disconnectGraphEdge(edges: GraphEdgeVM[], index: number): GraphO
   return { ok: true };
 }
 
+// 边重连：改这条边的**终点**（源与端口不动）——选错目标时改接，不必删了重连。
+//
+// 防环判据与连边同款，但要先「摘掉这条边再判」：边本身在图里，
+// 直接拿原图判会把「自己」当成通路（改接到自己下游＝自己到自己，成环）。
+// 判据 = 摘边后 from→newTo 是否成环（newTo 已是 from 的上游 ⇒ 闭环）。
+export function reconnectGraphEdge(
+  nodes: GraphNodeVM[],
+  edges: GraphEdgeVM[],
+  index: number,
+  newTo: string,
+): GraphOpResult {
+  if (index < 0 || index >= edges.length) return { ok: false, reason: '边不存在' };
+  const edge = edges[index];
+  if (!newTo) return { ok: false, reason: '目标节点不能为空' };
+  if (!nodes.some((n) => n.id === newTo)) return { ok: false, reason: `目标节点 ${newTo} 不存在` };
+  if (edge.from === newTo) return { ok: false, reason: '不能连到自身（自环）' };
+  // 摘边后的图：判环不能把这条边自己算进去
+  const rest = edges.filter((_, i) => i !== index);
+  if (wouldCreateCycle(nodes, rest, edge.from, newTo))
+    return { ok: false, reason: `会形成环：${newTo} 已是 ${edge.from} 的上游（链不接受回边）` };
+  const port = edge.port || GRAPH_PORT_OUT;
+  // 重复边：同源同端口已有一条指向 newTo 的边 ⇒ 拒（两条同语义边会让执行面二义）
+  if (rest.some((e) => e.from === edge.from && e.to === newTo && (e.port || GRAPH_PORT_OUT) === port))
+    return { ok: false, reason: '已存在同样的一条边' };
+  edge.to = newTo;
+  return { ok: true };
+}
+
+// 边重连的候选终点（面板下拉用）：排除源节点自身。
+// **不预过滤会成环的目标**——成环的拒绝发生在提交时（带原因文案提示），
+// 提前藏起来只会让用户以为「那个节点不能连」而不知道原因。
+export function reconnectCandidates(nodes: GraphNodeVM[], edges: GraphEdgeVM[], index: number): string[] {
+  const edge = edges[index];
+  if (!edge) return [];
+  return nodes
+    .map((n) => n.id)
+    .filter((id) => id !== edge.from)
+    .sort();
+}
+
 // 节点可用的出边端口：condition 节点 = case id（+ 通用 out/fail）；其它节点 = out（+ fail）。
 // fail 端口是 on_error=fail-branch 的错误分支口（Go GraphPortFail，通用端口）。
 export function graphNodePorts(node: GraphNodeVM): string[] {

@@ -39,11 +39,17 @@ func chainSvcFixture(t *testing.T) (*ChainSvc, *[]string) {
 	return svc, &refreshed
 }
 
+// chainSpecOK **v3 图模型**（spec 2026-10-22 §5.9：v2 树模型已退役，新建模板
+// 必须是 v3——「存得进、跑不了」是最坏的形态）。
 const chainSpecOK = `slug: workflow/custom/a
 name: A 链
-steps:
-  - agent: specialists/io-analysis
+version: 3
+nodes:
+  - id: n1
+    type: agent
+    agent: specialists/io-analysis
     instruction: "分析 {{input}}"
+edges: []
 `
 
 // TestChainSvcPinnedSkillCheck 钉技能校验缝（spec 2026-09-30-chain-skill-pin §2.2）：
@@ -51,7 +57,7 @@ steps:
 func TestChainSvcPinnedSkillCheck(t *testing.T) {
 	svc, _ := chainSvcFixture(t)
 	ctx := context.Background()
-	pinnedSpec := "slug: workflow/custom/pin\nname: 钉技能链\nsteps:\n  - agent: specialists/io-analysis\n    skill: disk-sop\n    instruction: 可选补充\n"
+	pinnedSpec := "slug: workflow/custom/pin\nname: 钉技能链\nversion: 3\nnodes:\n  - id: n1\n    type: agent\n    agent: specialists/io-analysis\n    skill: disk-sop\n    instruction: 可选补充\nedges: []\n"
 
 	// 缝未装配：仅结构层把门（可创建）
 	if _, err := svc.Create(ctx, "workflow/custom/pin", "", "", pinnedSpec, "u1", ""); err != nil {
@@ -61,14 +67,14 @@ func TestChainSvcPinnedSkillCheck(t *testing.T) {
 	svc.SetSkillCheck(func(slug string, ref agents.SkillRef) string {
 		return "钉扎技能 ghost 不存在（包未加载或已下线）"
 	})
-	if _, err := svc.Create(ctx, "workflow/custom/pin2", "", "", "slug: workflow/custom/pin2\nsteps:\n  - agent: specialists/io-analysis\n    skill: disk-sop\n", "u1", ""); err == nil || !strings.Contains(err.Error(), "不存在") {
+	if _, err := svc.Create(ctx, "workflow/custom/pin2", "", "", "slug: workflow/custom/pin2\nversion: 3\nnodes:\n  - id: n1\n    type: agent\n    agent: specialists/io-analysis\n    skill: disk-sop\nedges: []\n", "u1", ""); err == nil || !strings.Contains(err.Error(), "不存在") {
 		t.Fatalf("缺失技能应拒绝: %v", err)
 	}
 	// 建议级（⚠ 前缀）：不阻断创建
 	svc.SetSkillCheck(func(slug string, ref agents.SkillRef) string {
 		return "⚠ 钉扎技能 disk-sop 未挂在该专家技能集"
 	})
-	if _, err := svc.Create(ctx, "workflow/custom/pin2", "", "", "slug: workflow/custom/pin2\nsteps:\n  - agent: specialists/io-analysis\n    skill: disk-sop\n", "u1", ""); err != nil {
+	if _, err := svc.Create(ctx, "workflow/custom/pin2", "", "", "slug: workflow/custom/pin2\nversion: 3\nnodes:\n  - id: n1\n    type: agent\n    agent: specialists/io-analysis\n    skill: disk-sop\nedges: []\n", "u1", ""); err != nil {
 		t.Fatalf("⚠ 建议级不应阻断: %v", err)
 	}
 	// Outline：agent 行显示钉扎技能（缝放行态）
@@ -119,7 +125,8 @@ func TestChainSvcLifecycle(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := svc.EnabledChainDefs(ctx)
-	if len(got) != 1 || got["workflow/custom/a"] == nil || len(got["workflow/custom/a"].Steps) != 1 {
+	// 节点数走单源（v3 图=顶点数，v2 树=扁平节点数）——别查 Steps（图模型下为空）。
+	if len(got) != 1 || got["workflow/custom/a"] == nil || agents.ChainNodeCount(got["workflow/custom/a"]) != 1 {
 		t.Fatalf("启用后视图缺链: %+v", got)
 	}
 	if len(*refreshed) != 1 {
@@ -187,7 +194,7 @@ func TestParseChainSpec(t *testing.T) {
 		t.Fatalf("slug 漂移应拒绝: %v", err)
 	}
 	def, err := ParseChainSpec("workflow/custom/a", []byte(chainSpecOK))
-	if err != nil || def.Slug != "workflow/custom/a" || len(def.Steps) != 1 {
+	if err != nil || def.Slug != "workflow/custom/a" || agents.ChainNodeCount(def) != 1 {
 		t.Fatalf("合法 spec 解析失败: %v %+v", err, def)
 	}
 	// spec 内 v2 节点 YAML 往返（then/else 嵌套结构）
@@ -224,14 +231,14 @@ func TestChainSvcAlertRoutes(t *testing.T) {
 		t.Fatalf("无路由 DB 行应返回 nil")
 	}
 	// 建一条启用链 + 一条停用链；路由行指向 启用/停用/包链/缺失 四态（批次二百零三 DB 形态）
-	ok, err := svc.Create(ctx, "workflow/custom/on", "", "", "slug: workflow/custom/on\nsteps:\n  - agent: specialists/io-analysis\n    instruction: x {{input}}\n", "u1", "")
+	ok, err := svc.Create(ctx, "workflow/custom/on", "", "", "slug: workflow/custom/on\nversion: 3\nnodes:\n  - id: n1\n    type: agent\n    agent: specialists/io-analysis\n    instruction: x {{input}}\nedges: []\n", "u1", "")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if _, err := svc.SetEnabled(ctx, ok.ID, true); err != nil {
 		t.Fatal(err)
 	}
-	off, _ := svc.Create(ctx, "workflow/custom/off", "", "", "slug: workflow/custom/off\nsteps:\n  - agent: specialists/io-analysis\n    instruction: x {{input}}\n", "u1", "")
+	off, _ := svc.Create(ctx, "workflow/custom/off", "", "", "slug: workflow/custom/off\nversion: 3\nnodes:\n  - id: n1\n    type: agent\n    agent: specialists/io-analysis\n    instruction: x {{input}}\nedges: []\n", "u1", "")
 	_ = off
 	rows := []model.AlertRoute{
 		{Name: "r1", Severity: "critical", Labels: `{"host":"db-01"}`, Chain: "workflow/custom/on", Enabled: true},
@@ -285,7 +292,7 @@ func TestChainSvcToolWarnNonBlocking(t *testing.T) {
 	svc, _ := chainSvcFixture(t)
 	ctx := context.Background()
 	svc.SetToolExists(func(server, tool string) bool { return server == "sysprobe" })
-	spec := "slug: workflow/custom/tw\nsteps:\n  - type: tool\n    tool: sysprobe.disk_usage\n  - type: tool\n    tool: ghost.nothing\n"
+	spec := "slug: workflow/custom/tw\nversion: 3\nnodes:\n  - id: n1\n    type: tool\n    tool: sysprobe.disk_usage\n  - id: n2\n    type: tool\n    tool: ghost.nothing\nedges:\n  - {from: n1, to: n2}\n"
 	_, probs := svc.ValidateSpec("workflow/custom/tw", []byte(spec))
 	warn, block := 0, 0
 	for _, p := range probs {
@@ -469,5 +476,65 @@ func TestChainSvcPackChainGraphSpecNotEmpty(t *testing.T) {
 	// 节点数也必须非零（列表页直显规模）。
 	if n := agents.ChainNodeCount(&agents.ChainDef{Slug: "workflow/graph-pack-chain", Graph: g}); n != 1 {
 		t.Fatalf("图包链节点数应为 1，实际 %d", n)
+	}
+}
+
+// ── v2 树模型退役判据（spec 2026-10-22 §5.9）────────────────────────────────
+
+// TestValidateSpecV2Retired v2 spec ⇒ 清单同时含「结构问题」与「已退役」。
+//
+// **退役 ≠ 不再校验**：用户写的 v2 若同时有结构缺陷，两条都要看见——
+// 让「已退役」把结构问题盖掉，用户迁移完才发现还有别的问题，来回两轮。
+func TestValidateSpecV2Retired(t *testing.T) {
+	svc, _ := chainSvcFixture(t)
+	v2Bad := "slug: workflow/custom/old\nsteps:\n  - agent: specialists/io-analysis\n"
+	_, issues := svc.ValidateSpec("workflow/custom/old", []byte(v2Bad))
+	joined := strings.Join(issues, "\n")
+	if !strings.Contains(joined, "已退役") {
+		t.Fatalf("v2 spec 清单应含「已退役」: %v", issues)
+	}
+	if !strings.Contains(joined, "缺 instruction") {
+		t.Fatalf("v2 spec 的结构问题仍要报（退役 ≠ 不再校验）: %v", issues)
+	}
+}
+
+// TestMigrateSpecStillAcceptsV2 **退役不能把迁移器废掉**。
+//
+// 迁移器要读 v2 才能把存量模板转成图——若退役时把 v2 的解析面一起删了，
+// 存量模板就永远迁不了 ⇒ 变成死结（模板跑不了、也迁不了）。
+func TestMigrateSpecStillAcceptsV2(t *testing.T) {
+	svc, _ := chainSvcFixture(t)
+	v2Spec := "slug: workflow/custom/old\nsteps:\n  - agent: specialists/io-analysis\n    instruction: \"分析 {{input}}\"\n"
+	out, issues := svc.MigrateSpec("workflow/custom/old", v2Spec)
+	if len(issues) > 0 {
+		t.Fatalf("v2 spec 应能迁移: %v", issues)
+	}
+	if !strings.Contains(out, "version: 3") {
+		t.Fatalf("迁移结果应是 v3 图模型: %s", out)
+	}
+	if !strings.Contains(out, "id: n1") {
+		t.Fatalf("迁移结果应含节点: %s", out)
+	}
+	// 迁移产出应是**人读形态**（零值字段不写出去）——控制台链页/编辑面直接用它。
+	if strings.Contains(out, `tool: ""`) || strings.Contains(out, "cases: []") {
+		t.Fatalf("迁移产出应是人读形态（零值省略）: %s", out)
+	}
+}
+
+// TestEnabledChainDefsSkipsV2 存量 v2 模板不进引擎视图（它跑不了）。
+func TestEnabledChainDefsSkipsV2(t *testing.T) {
+	svc, _ := chainSvcFixture(t)
+	ctx := context.Background()
+	if _, err := svc.Create(ctx, "workflow/custom/v2", "", "", "slug: workflow/custom/v2\nversion: 3\nnodes:\n  - {id: n1, type: agent, agent: specialists/io-analysis, instruction: x}\nedges: []\n", "u1", ""); err != nil {
+		t.Fatalf("建 v3 模板失败: %v", err)
+	}
+	// 直接把 spec 改成 v2（模拟退役前留下的存量行）。
+	if err := svc.db.Model(&model.ChainTemplate{}).Where("slug = ?", "workflow/custom/v2").
+		Update("spec", "slug: workflow/custom/v2\nsteps:\n  - agent: specialists/io-analysis\n    instruction: x\n").Error; err != nil {
+		t.Fatalf("改 spec 失败: %v", err)
+	}
+	got := svc.EnabledChainDefs(ctx)
+	if _, ok := got["workflow/custom/v2"]; ok {
+		t.Fatalf("v2 模板不应进引擎视图（它跑不了）: %+v", got)
 	}
 }

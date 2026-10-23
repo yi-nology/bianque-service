@@ -17,6 +17,8 @@ import {
   isGraphSpec,
   nextGraphNodeId,
   parseChainSpec,
+  reconnectCandidates,
+  reconnectGraphEdge,
   removeGraphNode,
   renameGraphNode,
   upstreamNodeIds,
@@ -432,6 +434,47 @@ describe('图编辑算子', () => {
     c.edges[0].from = 'zzz';
     expect(g.nodes[0].id).toBe('n1');
     expect(g.edges[0].from).toBe('n1');
+  });
+
+  it('边重连：改终点成功（源与端口不动）', () => {
+    const g = base();
+    const res = reconnectGraphEdge(g.nodes, g.edges, 0, 'n3');
+    expect(res).toEqual({ ok: true });
+    expect(g.edges[0]).toEqual({ from: 'n1', to: 'n3' });
+  });
+
+  it('边重连：自环/悬空/越界拒（数据不变）', () => {
+    const g = base();
+    expect(reconnectGraphEdge(g.nodes, g.edges, 0, 'n1').ok).toBe(false); // 自环
+    expect(reconnectGraphEdge(g.nodes, g.edges, 0, 'nX').ok).toBe(false); // 目标不存在
+    expect(reconnectGraphEdge(g.nodes, g.edges, 5, 'n2').ok).toBe(false); // 边不存在
+    expect(g.edges[0].to).toBe('n2');
+  });
+
+  it('边重连：防环（改接到自己的上游即闭环）', () => {
+    // n3→n1 ⇒ n1 的上游含 n3；把 n1 的出边改接到 n3 ⇒ n3→n1→n3 成环
+    const nodes = [node('n1', 'agent'), node('n2', 'agent'), node('n3', 'agent')];
+    const edges: GraphEdgeVM[] = [
+      { from: 'n3', to: 'n1' },
+      { from: 'n1', to: 'n2' },
+    ];
+    const res = reconnectGraphEdge(nodes, edges, 1, 'n3');
+    expect(res.ok).toBe(false);
+    expect(res.reason).toContain('会形成环');
+    expect(edges[1].to).toBe('n2');
+  });
+
+  it('边重连：重复边拒（同源同端口已有同目标）', () => {
+    const g = base();
+    connectGraphEdge(g.nodes, g.edges, 'n1', 'n3');
+    const res = reconnectGraphEdge(g.nodes, g.edges, 0, 'n3');
+    expect(res.ok).toBe(false);
+    expect(g.edges[0].to).toBe('n2');
+  });
+
+  it('边重连候选：排除源节点自身，其余按 id 排序', () => {
+    const g = base();
+    expect(reconnectCandidates(g.nodes, g.edges, 0)).toEqual(['n2', 'n3']);
   });
 
 });

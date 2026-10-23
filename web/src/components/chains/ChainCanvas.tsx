@@ -5,7 +5,7 @@
 // 两套模型共用一张画布：v2 树模型（buildChainGraph）与 v3 图模型（buildGraphDag）——
 // 分派口径 = 顶层 version ≥ 3（isGraphSpec），与后端解析分派一致。
 import { forwardRef, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
-import { buildChainGraph, buildGraphDag, chainTypeMeta, isGraphSpec } from '../../utils/chainGraph';
+import { buildChainGraph, buildGraphDag, chainTypeMeta, edgeCurve, isGraphSpec } from '../../utils/chainGraph';
 import type { ChainSpecVM, DagEdgeVM } from '../../utils/chainGraph';
 import type { ChainNodeRunState } from '../../utils/chainRuntime';
 
@@ -26,6 +26,10 @@ export interface ChainCanvasProps {
   onSelectEdge?: (edgeId: string | null) => void;
   /** 图模型：连线模式下的源节点 id（画布上高亮提示「下一步点目标节点」）。 */
   connecting?: string | null;
+  /** 图模型：多选（框选）中的节点 id 集合——画布上高亮显示。 */
+  multiSelected?: string[];
+  /** 图模型：Shift+拖拽框选回调（给 ids = 命中的节点 id 集合）。 */
+  onBoxSelect?: (ids: string[]) => void;
   fitKey?: string | number; // 变化时重新自动适应画布（打开/切换链）
   emptyHint?: string;
 }
@@ -74,12 +78,18 @@ function zoomAt(v: View, mx: number, my: number, factor: number): View {
 }
 
 export const ChainCanvas = forwardRef<ChainCanvasHandle, ChainCanvasProps>(function ChainCanvas(
-  { spec, expertNames, problems, states, selected, onSelect, selectedEdge, onSelectEdge, connecting, fitKey, emptyHint },
+  { spec, expertNames, problems, states, selected, onSelect, selectedEdge, onSelectEdge, connecting, multiSelected, onBoxSelect, fitKey, emptyHint },
   ref,
 ) {
   const [view, setView] = useState<View>({ x: 40, y: 24, k: 1 });
   const containerRef = useRef<HTMLDivElement | null>(null);
   const panRef = useRef<{ sx: number; sy: number; vx: number; vy: number } | null>(null);
+  // 框选矩形（画布坐标）：起点 + 当前位置。
+  const [box, setBox] = useState<{ x0: number; y0: number; x1: number; y1: number } | null>(null);
+  const boxRef = useRef<{ x0: number; y0: number } | null>(null);
+  // 视图变换的 ref 镜像：window 级事件回调读现状（不随渲染重建闭包）。
+  const viewRef = useRef<View>(view);
+  viewRef.current = view;
 
   const graphMode = isGraphSpec(spec);
   const graph = useMemo(
@@ -90,6 +100,11 @@ export const ChainCanvas = forwardRef<ChainCanvasHandle, ChainCanvasProps>(funct
     [graphMode, spec, expertNames, problems],
   );
   const byId = useMemo(() => Object.fromEntries(graph.nodes.map((n) => [n.id, n])), [graph]);
+  const multiSet = useMemo(() => new Set(multiSelected ?? []), [multiSelected]);
+  // 节点几何的 ref 镜像：window 级 mouseup 回调只注册一次，必须读**当前**布局，
+  // 否则框选命中的是首帧的节点位置（编辑后框选会选错/选空）。
+  const nodesRef = useRef(graph.nodes);
+  nodesRef.current = graph.nodes;
 
   const fit = (): void => {
     const el = containerRef.current;
@@ -118,15 +133,28 @@ export const ChainCanvas = forwardRef<ChainCanvasHandle, ChainCanvasProps>(funct
 
   useEffect(() => {
     const onMove = (e: MouseEvent): void => {
-      if (!panRef.current) return;
-      setView((v) => ({
-        ...v,
-        x: panRef.current!.vx + e.clientX - panRef.current!.sx,
-        y: panRef.current!.vy + e.clientY - panRef.current!.sy,
-      }));
+      if (panRef.current) {
+        setView((v) => ({
+          ...v,
+          x: panRef.current!.vx + e.clientX - panRef.current!.sx,
+          y: panRef.current!.vy + e.clientY - panRef.current!.sy,
+        }));
+        return;
+      }
+      if (boxRef.current) {
+        const p = toGraphPoint(e.clientX, e.clientY);
+        setBox({ x0: boxRef.current.x0, y0: boxRef.current.y0, x1: p.x, y1: p.y });
+      }
     };
-    const onUp = (): void => {
+    const onUp = (e: MouseEvent): void => {
       panRef.current = null;
+      const start = boxRef.current;
+      if (!start) return;
+      boxRef.current = null;
+      const p = toGraphPoint(e.clientX, e.clientY);
+      const rect = { x0: start.x0, y0: start.y0, x1: p.x, y1: p.y };
+      setBox(null);
+      onBoxSelect?.(nodesInBox(rect));
     };
     window.addEventListener('mousemove', onMove);
     window.addEventListener('mouseup', onUp);
@@ -134,6 +162,7 @@ export const ChainCanvas = forwardRef<ChainCanvasHandle, ChainCanvasProps>(funct
       window.removeEventListener('mousemove', onMove);
       window.removeEventListener('mouseup', onUp);
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   // fitKey 变化（打开/切换链）后自动适应；等容器完成布局再量尺寸
@@ -145,6 +174,7 @@ export const ChainCanvas = forwardRef<ChainCanvasHandle, ChainCanvasProps>(funct
   }, [fitKey]);
 
   // ── 边渲染几何（svg 与节点同处变换容器内，直接用图坐标）──
+  // 长边走「中点偏移」曲线（edgeCurve）：横穿两列时弓出绕开中间节点行。
   const edgePath = (e: DagEdgeVM): string => {
     const a = byId[e.from];
     const b = byId[e.to];
@@ -158,8 +188,7 @@ export const ChainCanvas = forwardRef<ChainCanvasHandle, ChainCanvasProps>(funct
       const my = (y1 + y2) / 2;
       return `M ${x1} ${y1} Q ${bx} ${my}, ${x2} ${y2}`;
     }
-    const dy = Math.max(24, (y2 - y1) / 2);
-    return `M ${x1} ${y1} C ${x1} ${y1 + dy}, ${x2} ${y2 - dy}, ${x2} ${y2}`;
+    return edgeCurve(x1, y1, x2, y2).d;
   };
   const edgeMid = (e: DagEdgeVM): { x: number; y: number } | null => {
     const a = byId[e.from];
@@ -169,7 +198,28 @@ export const ChainCanvas = forwardRef<ChainCanvasHandle, ChainCanvasProps>(funct
       // 二次贝塞尔 t=0.5 点：0.25·P0 + 0.5·P1 + 0.25·P2
       return { x: (a.x + a.w / 2 + b.x + b.w / 2) / 2 + e.bend / 2, y: (a.y + a.h + b.y) / 2 };
     }
-    return { x: (a.x + a.w / 2 + b.x + b.w / 2) / 2, y: (a.y + a.h + b.y) / 2 };
+    return edgeCurve(a.x + a.w / 2, a.y + a.h, b.x + b.w / 2, b.y).mid;
+  };
+
+  // ── 框选（Shift+拖拽）：屏幕坐标 → 画布坐标 ──
+  const toGraphPoint = (clientX: number, clientY: number): { x: number; y: number } => {
+    const el = containerRef.current;
+    if (!el) return { x: 0, y: 0 };
+    const rect = el.getBoundingClientRect();
+    const v = viewRef.current;
+    return { x: (clientX - rect.left - v.x) / v.k, y: (clientY - rect.top - v.y) / v.k };
+  };
+
+  // 落在框内的节点（**整块**在框内才算选中；端点胶囊/分支列头不是可编辑节点，不参与）。
+  const nodesInBox = (rect: { x0: number; y0: number; x1: number; y1: number }): string[] => {
+    const minX = Math.min(rect.x0, rect.x1);
+    const maxX = Math.max(rect.x0, rect.x1);
+    const minY = Math.min(rect.y0, rect.y1);
+    const maxY = Math.max(rect.y0, rect.y1);
+    return nodesRef.current
+      .filter((n) => n.kind !== 'start' && n.kind !== 'end' && n.kind !== 'branch-label')
+      .filter((n) => n.x >= minX && n.x + n.w <= maxX && n.y >= minY && n.y + n.h <= maxY)
+      .map((n) => n.id);
   };
 
   return (
@@ -177,10 +227,16 @@ export const ChainCanvas = forwardRef<ChainCanvasHandle, ChainCanvasProps>(funct
       ref={containerRef}
       className="dag-canvas"
       onMouseDown={(e) => {
-        if (e.target === e.currentTarget) {
-          panRef.current = { sx: e.clientX, sy: e.clientY, vx: view.x, vy: view.y };
-          onSelect?.(null);
+        if (e.target !== e.currentTarget) return;
+        // Shift+拖拽 = 框选（多选）；普通拖拽 = 平移画布。
+        if (e.shiftKey && onBoxSelect) {
+          const p = toGraphPoint(e.clientX, e.clientY);
+          boxRef.current = { x0: p.x, y0: p.y };
+          setBox({ x0: p.x, y0: p.y, x1: p.x, y1: p.y });
+          return;
         }
+        panRef.current = { sx: e.clientX, sy: e.clientY, vx: view.x, vy: view.y };
+        onSelect?.(null);
       }}
     >
       <div style={{ position: 'absolute', inset: 0, transformOrigin: '0 0', transform: `translate(${view.x}px, ${view.y}px) scale(${view.k})` }}>
@@ -225,6 +281,20 @@ export const ChainCanvas = forwardRef<ChainCanvasHandle, ChainCanvasProps>(funct
             );
           })}
         </svg>
+        {box && (
+          <div
+            style={{
+              position: 'absolute',
+              left: Math.min(box.x0, box.x1),
+              top: Math.min(box.y0, box.y1),
+              width: Math.abs(box.x1 - box.x0),
+              height: Math.abs(box.y1 - box.y0),
+              border: '1px dashed var(--fn-color-brand)',
+              background: 'rgba(91, 143, 246, 0.12)',
+              pointerEvents: 'none',
+            }}
+          />
+        )}
         {graph.nodes.map((n) => {
           if (n.kind === 'start' || n.kind === 'end') {
             return (
@@ -249,7 +319,7 @@ export const ChainCanvas = forwardRef<ChainCanvasHandle, ChainCanvasProps>(funct
           }
           const st = states?.[n.id];
           const vis = st ? RUN_STATE_VISUAL[st.status] : undefined;
-          const isSel = selected === n.id || connecting === n.id;
+          const isSel = selected === n.id || connecting === n.id || multiSet.has(n.id);
           return (
             <div
               key={n.id}

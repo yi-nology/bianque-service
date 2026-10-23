@@ -398,11 +398,18 @@ func (e *Engine) RunPackChain(ctx context.Context, sess *model.Session, input, r
 	if err != nil {
 		return nil, err
 	}
-	// 节点总数：树模型=扁平节点数；图模型=顶点数（spec 2026-10-22 §5.1）。
-	nodeCount := agents.FlattenChainSteps(ch.Steps)
-	if ch.IsGraph() {
-		nodeCount = len(ch.Graph.Nodes)
+	// ⭐ **v2 树模型已退役**（spec 2026-10-22 §5.9）：执行路径只保留图模型。
+	//
+	// 退役的形态是**响亮失败**而不是静默失效：v2 模板（存量）若还在库里，
+	// 删掉树执行器后它本来会「解析得到但跑不了」——若这里也悄悄跳过，用户的工作流
+	// 会「点了没反应」，是最难诊断的形态。故：**明确报错 + 给出修法**。
+	//
+	// 解析面（agents 侧 v2 解析/校验）**故意保留**：一次性迁移器要靠它把存量模板
+	// 转成图（`bianque tool chain-migrate`）。
+	if !ch.IsGraph() {
+		return nil, fmt.Errorf("工作流 %s 是 v2 树模型，已退役：请先用迁移接口（/api/v1/chains/migrate）或 `bianque tool chain-migrate` 转成 v3 图模型", ch.Slug)
 	}
+	nodeCount := agents.ChainNodeCount(ch)
 	e.c.Publisher().Pub(sess.SessionID, sess.CaseID, &topID, eventbus.EventStepStarted, "info",
 		map[string]any{"agent": ch.Slug, "steps": nodeCount})
 
@@ -413,19 +420,11 @@ func (e *Engine) RunPackChain(ctx context.Context, sess *model.Session, input, r
 	//
 	// 锚点口径分两代：v2 树模型用层级 path（"2/then/0"），图模型用 node_id（稳定，
 	// 不随节点增删漂移）——见 liveGraphNodeIDs 注释。
-	st.Graph = ch.IsGraph()
-	live := liveChainPaths(ch.Steps)
-	if ch.IsGraph() {
-		live = liveGraphNodeIDs(ch.Graph)
-	}
+	st.Graph = true
+	live := liveGraphNodeIDs(ch.Graph)
 	st.Resume, st.ResumeRow = e.loadChainResume(ctx, e.c.Deps().DB, sess.SessionID, ch.Slug, rawInput, live)
-	// 执行面分派：图模型走波次调度（分支表达在边上），树模型走递归下降。
-	var execErr error
-	if ch.IsGraph() {
-		execErr = e.execGraph(ctx, sess, &topID, ch, st)
-	} else {
-		execErr = e.execChainSteps(ctx, sess, &topID, ch.Steps, st, "")
-	}
+	// 执行面：图模型波次调度（分支表达在边上）。
+	execErr := e.execGraph(ctx, sess, &topID, ch, st)
 	if execErr != nil {
 		return nil, execErr // 取消/停机：锚点行保留，用户显式重跑时续
 	}

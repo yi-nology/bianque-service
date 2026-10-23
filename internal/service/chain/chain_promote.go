@@ -321,16 +321,31 @@ func promoteSlugPart(s string) string {
 	return out
 }
 
-// renderPromoteYAML 草稿 YAML（专用发射器，非 yaml.Marshal）：agent/parallel/skill(裸串)
-// 三形态的手写级最小输出——零值字段不打键（ChainStep 零值面大，Marshal 会把 args: {}/
-// when: null 全带出来，草稿是给人改的，噪声即伤害）；字符串经 yaml 标量编码安全引号。
+// renderPromoteYAML 草稿 YAML（v3 图模型，spec 2026-10-22 §5.1）。
+//
+// 做法：抽出的会话环节本来就是一棵 **v2 树** ⇒ 直接复用**已验证的迁移规则**
+// （agents.MigrateChainToGraph）转成图再输出——**不另写一份映射**（两份映射必然漂；
+// 迁移规则漂的后果是「沉淀出来的草稿跑起来不是那回事」）。
+//
+// 输出用 yaml.Marshal（零值字段已带 omitempty ⇒ 不打空键），字符串经 yaml 标量
+// 编码安全引号。
 func renderPromoteYAML(slug, name string, steps []agents.ChainStep) string {
-	var b strings.Builder
-	b.WriteString("slug: " + promoteYScalar(slug) + "\n")
-	b.WriteString("name: " + promoteYScalar(name) + "\n")
-	b.WriteString("steps:\n")
-	promoteWriteSteps(&b, steps, "  ")
-	return b.String()
+	g, probs := agents.MigrateChainToGraph(&agents.ChainDef{Slug: slug, Name: name, Steps: steps})
+	if len(probs) > 0 {
+		// 迁不动（多入口等）⇒ 退回 v2 树输出并让上层带着问题清单（草稿是给人改的，
+		// 半份图比一份旧树更难懂）。调用方会再跑一次 ValidateSpec 把问题显形。
+		var b strings.Builder
+		b.WriteString("slug: " + promoteYScalar(slug) + "\n")
+		b.WriteString("name: " + promoteYScalar(name) + "\n")
+		b.WriteString("steps:\n")
+		promoteWriteSteps(&b, steps, "  ")
+		return b.String()
+	}
+	raw, err := yaml.Marshal(g)
+	if err != nil {
+		return ""
+	}
+	return string(raw)
 }
 
 func promoteWriteSteps(b *strings.Builder, steps []agents.ChainStep, ind string) {

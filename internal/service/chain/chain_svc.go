@@ -463,6 +463,12 @@ func (s *ChainSvc) EnabledChainDefs(ctx context.Context) map[string]*agents.Chai
 			s.warnf("链模板 %s 解析失败，跳过: %v", r.Slug, err)
 			continue
 		}
+		if !def.IsGraph() {
+			// v2 树模型模板：**显式告警**而不是无声跳过——它跑不了（执行面已退役），
+			// 用户需要知道「这个工作流待迁移」而不是「它怎么不见了」。
+			s.warnf("链模板 %s 是 v2 树模型（已退役，待迁移）：该模板不进入引擎视图，运行时会报「请先迁移」", r.Slug)
+			continue
+		}
 		out[r.Slug] = def
 	}
 	return out
@@ -527,7 +533,14 @@ func (s *ChainSvc) ValidateSpec(slug string, specYAML []byte) (*agents.ChainDef,
 		// + 节点字段规则（agents.ValidateGraph 内含，与 v2 同款逐字文案）。
 		probs = append(probs, agents.ValidateGraph(def.Graph)...)
 	} else {
+		// v2 树模型：**结构问题照报**（退役 ≠ 不再校验——用户写的 v2 若同时有结构
+		// 缺陷，两条都要看见，不能让「已退役」把结构问题盖掉），**另加退役闸门**：
+		// 执行面只剩图模型，新建/保存 v2 模板 = 造一个「存得进、跑不了」的工作流。
+		//
+		// 存量 v2 模板的迁移走**迁移接口**（/api/v1/chains/migrate）或
+		// `bianque tool chain-migrate`——它们不走本函数（故不受此闸门拦）。
 		probs = append(probs, agents.ValidateChainSteps(slug, def.Steps)...)
+		probs = append(probs, "v2 树模型已退役：请先迁移为 v3 图模型（/api/v1/chains/migrate 或 bianque tool chain-migrate）")
 	}
 	// 专家注册 / 钉技能 / 工具存在性：v2 树与 v3 图**同一套规则**（见 validateServiceRules）。
 	probs = append(probs, s.validateServiceRules(def)...)
@@ -745,6 +758,9 @@ func graphOutline(g *agents.GraphDef) string {
 		switch n.GraphNodeType() {
 		case agents.GraphNodeAgent:
 			b.WriteString(" → " + n.Agent)
+			if n.Skill != nil && n.Skill.Name != "" {
+				b.WriteString(" · 技能: " + n.Skill.Name)
+			}
 		case agents.GraphNodeTool:
 			b.WriteString(" → " + n.Tool)
 		case agents.GraphNodeCondition:

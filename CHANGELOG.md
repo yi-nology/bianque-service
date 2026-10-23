@@ -73,6 +73,50 @@
 - **行为零变化**：决策面的判定语义（门槛/回落/影子/留痕/指标）逐条保持；变化只在
   「同一段代码住在哪个仓」。
 
+## [Phase④] - 2026-10-23 · 批次四百一十七 · v2 执行路径退役 + 控制台编辑器能力补齐
+
+### Removed
+- **v2 树模型执行面**（`internal/engine/scheduler/flow/`）：`execChainSteps`（树递归执行）、
+  `runParallelNode`（parallel 容器）、`runConditionNode`（树面）、`markBranchSkipped`、
+  `walkChainPaths`、`liveChainPaths`、`chainBranchSlug`、`branchNames`。
+  ⭐ **保留 v2 的解析/迁移面**（`ChainStep`/`ChainBranch`/`ValidateChainSteps`/
+  `WalkChainSteps`/parse 的 v2 分支/迁移器）——**退役不能把迁移器废掉**：存量模板要靠它
+  转成图，删了就是死结（跑不了、也迁不了）。
+
+### Changed
+- **非图链显式报错**（`RunPackChain`）：v2 链返回「已退役，请先迁移」+ 修法——
+  删掉执行器后若不报错，存量 v2 模板会「解析得到、装载进视图、点运行没反应」，
+  用户无从判断是模板坏了还是平台坏了。
+- **`ValidateSpec` 对 v2 既报结构问题又报退役**（退役 ≠ 不再校验；只报退役会让用户
+  迁移完才发现还有别的问题）。
+- **`EnabledChainDefs` 跳过存量 v2 模板但显式告警**「待迁移」（不是无声跳过）。
+- **图模型 yaml 零值省略**（`omitempty`，id/slug 除外；`default_value` 是 any ⇒ 非 nil
+  就不算零值）：迁移器产出与包作者手写的 v3 **同形态**（此前满屏 `tool: ""`/`cases: []`）。
+- **e2e CH 段 8 条链连断言一起迁 v3**：v2 的层级 path 断言（`"path":"1/else/0"`）与
+  `branch:"then"` 在图模型下不成立 ⇒ 改 `node_id`/`case` 口径；`parallel` 容器退役 ⇒
+  改成发散边 + 汇聚。
+- **判据随实现一起迁**：flow 续跑判据改图模型（锚点 path→node_id）、service 成功路径
+  spec 改 v3、v2 口径的节点数断言改 `agents.ChainNodeCount`（图模型下 `Steps` 为空）。
+
+### Added
+- **控制台编辑器能力补齐**：撤销/重做（**快照式历史栈** + 连续编辑 coalesce——图是纯数据，
+  快照即「一次编辑前的完整状态」，差分式要维护每个算子的逆操作，漏写就是撤销出静默错误）、
+  边重连（带防环）、框选/多选 + 批量删除、`when.value` 的变量选择器（光标处插入）、
+  类型化 `default_value` 面板、长边曲线。新增 6 个测试文件 / 46 个用例。
+
+### Notes
+- **215 生产迁移本轮做不了**：`ping`/`ssh` 均超时、tailnet 无该节点 ⇒ 物理不可达。
+  交付为一条命令：215 部署后 `bianque tool chain-migrate --apply` → `--status` 判
+  「就绪」。本批二进制**仍带迁移器**（可继续迁漏网的模板）——删迁移器是最后一步。
+- 本机库已迁完（v2 = 0，`--status` 判「退役就绪」）。
+- 退役判据 7 条、**变异 5/5 全杀**；前端 tsc 0 错、eslint 0 错、vitest 91 文件/697
+  用例全绿（基线 85/651）。
+- **e2e CH 段 8 条链连断言一起迁 v3**，且**段自带独立实例**（8986 + 空夹具）——CH 段
+  此前依赖主实例的 mock 状态（带 `BQ_MOCK_PLAN` 夹具 ⇒ agent 产执行建议 ⇒ 治理闭环
+  接管 ⇒ 会话卡 waiting_approval ⇒ 7 条红），属**顺序依赖**（与 GR 段同款病灶）。
+  修后 **CH+GR 段实跑 PASS=173 FAIL=0**。
+  ⇒ **纪律**：e2e 段要么自带实例、要么自带夹具——依赖环境状态的段是顺序依赖的。
+
 ## [Phase④] - 2026-10-23 · 批次四百一十五 · 工作流编排 v2 退役闸门 + 包链装载期自动迁移
 
 ### Added

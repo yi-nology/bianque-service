@@ -214,10 +214,15 @@ func TestFaultChainJudgeRejectBlocksApproval(t *testing.T) {
 func perfChainDefs() map[string]*agents.ChainDef {
 	return map[string]*agents.ChainDef{
 		"workflow/perf-tuning": {
+			// v3 图模型（spec 2026-10-22 §5.9：v2 树执行面已退役）。
 			Slug: "workflow/perf-tuning", Name: "性能调优链",
-			Steps: []agents.ChainStep{
-				{Agent: "specialists/memory-analysis", Instruction: "【专项诊断】针对 {{input}} 做内存域专项检查"},
-				{Agent: "specialists/io-analysis", Instruction: "对 {{input}} 做 IO 域协查"},
+			Graph: &agents.GraphDef{
+				Version: agents.GraphVersion,
+				Nodes: []agents.GraphNode{
+					{ID: "n1", Type: agents.GraphNodeAgent, Agent: "specialists/memory-analysis", Instruction: "【专项诊断】针对 {{input}} 做内存域专项检查"},
+					{ID: "n2", Type: agents.GraphNodeAgent, Agent: "specialists/io-analysis", Instruction: "对 {{input}} 做 IO 域协查"},
+				},
+				Edges: []agents.GraphEdge{{From: "n1", To: "n2"}},
 			},
 		},
 	}

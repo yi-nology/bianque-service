@@ -18,7 +18,7 @@ BASE="http://127.0.0.1:${PORT}"
 # 被杀且无人重启，其后 A97/A98 主实例/CH 全线空错误串假红）。保留段=段内 start_bianque_at/
 # kill_port/固定 PORT= 的硬编码清单；夹具 18940/18944（A64/A86）、假 IdP 18949（A92）。
 # 撞上即显式 FATAL 退出——宁可起跑即失败，不许静默互踩打完整轮假红。安全外层区：8977+。
-RESERVED_PORTS="8934 8935 8936 8937 8938 8940 8942 8943 8962 8964 8965 8966 8970 8971 8972 8973 8974 8975 8976 8978 8979 8984 18940 18944 18949"
+RESERVED_PORTS="8934 8935 8936 8937 8938 8940 8942 8943 8962 8964 8965 8966 8970 8971 8972 8973 8974 8975 8976 8978 8979 8984 8986 18940 18944 18949"
 for _rp in $RESERVED_PORTS; do
   if [ "$PORT" = "$_rp" ]; then
     echo "FATAL: BQ_E2E_PORT=${PORT} 撞段内固定实例端口（保留段：${RESERVED_PORTS}）——外层请选 8977+（如 8980）" >&2
@@ -1694,9 +1694,18 @@ for SLUG in e2e-wecom e2e-qq e2e-wecom-aibot; do
 done
 finish_bianque_at
 
-# ═══ 诊断链模板 v2（spec 2026-09-18-chain-v2-workflow §11）：节点五类/三入口/治理零旁路 ═══
-# mock 报告固定 confidence=high + recommendation.action=none → condition has_exec_advice eq false
-# 确定性命中 then（notify），else（io-analysis）整枝 skip 留痕；webhook 未配置 → notify 降级留痕。
+# ═══ 诊断链 v3 图模型（spec 2026-10-22 §5.1/§5.6）：节点+边/变量池/AND 汇聚/三入口/治理零旁路 ═══
+# ⚠️ **本段自带独立实例（8986 + 空夹具）**：CH 段的判定域假设「mock 报告
+# recommendation.action=none」（⇒ condition 命中 noadvice 分支）。若本段跑在**带
+# BQ_MOCK_PLAN 夹具**的实例上，agent 会产出**可执行建议** ⇒ 链的聚合报告带执行建议
+# ⇒ **平台治理闭环接管** ⇒ 会话卡 waiting_approval 等人工 ⇒ 「会话不收敛 +
+# 无 condition 事件」。
+# 那是**顺序依赖**（主实例的 mock 由上一个段的夹具决定，重启是继承不是洗掉），
+# 与本段用例无关——但会让整段 43 红。⇒ 独立实例 + 干净 mock（缺省 action=none），
+# 段不再依赖环境状态。与 GR 段同款处理（两段各自自带实例，互不干扰）。
+say "CH-0 独立实例（干净 mock：agent 不产执行建议 ⇒ 链不进治理闭环）"
+start_bianque_at 8986 local ""
+
 CH_SPEC='slug: workflow/custom/e2e-chain
 name: E2E 分诊链
 description: e2e 沙盘链
@@ -1704,17 +1713,29 @@ route_priority: P6
 route_group: system
 route_keywords: [e2e分诊]
 route_desc: E2E 分诊诊断链（专用词零碰撞）
-steps:
-  - agent: specialists/memory-analysis
+version: 3
+nodes:
+  - id: n1
+    type: agent
+    agent: specialists/memory-analysis
     instruction: "内存分析 {{input}}"
-  - type: condition
-    when: {field: has_exec_advice, op: eq, value: false}
-    then:
-      - type: notify
-        message: "E2E 链完成：{{summary}}"
-    else:
-      - agent: specialists/io-analysis
-        instruction: "补充 IO 分析 {{input}}"
+  - id: n2
+    type: condition
+    cases:
+      - id: noadvice
+        when: {field: has_exec_advice, op: eq, value: false}
+      - id: default
+  - id: n3
+    type: notify
+    message: "E2E 链完成：{{n1.output.summary}}"
+  - id: n4
+    type: agent
+    agent: specialists/io-analysis
+    instruction: "补充 IO 分析 {{input}}"
+edges:
+  - {from: n1, to: n2}
+  - {from: n2, port: noadvice, to: n3}
+  - {from: n2, port: default, to: n4}
 '
 printf '%s\n' "$CH_SPEC" > /tmp/ch-spec-e2e.yaml
 
@@ -1744,13 +1765,13 @@ steps_of "$CH_SID" | grep -q "specialists/memory-analysis succeeded" && pass "CH
 steps_of "$CH_SID" | grep -q "specialists/io-analysis skipped" && pass "CH-4 condition else 分支 skip 留痕" || fail "CH-4 else 分支应 skip"
 steps_of "$CH_SID" | grep -q "skipped" && pass "CH-4 notify 降级留痕（webhook 未配置）" || fail "CH-4 notify 应降级"
 [ "$(events "$CH_SID" "type='chain_condition'")" -ge 1 ] && pass "CH-4 condition 判定留痕" || fail "CH-4 无 condition 事件"
-sqlite3 "$ROOT/$E2E_DATA/bianque.db" "SELECT payload FROM bq_event WHERE session_id='$CH_SID' AND type='chain_condition' LIMIT 1" | grep -q '"branch":"then"' \
-  && pass "CH-4 判定命中 then（mock action=none）" || fail "CH-4 应命中 then 分支"
+sqlite3 "$ROOT/$E2E_DATA/bianque.db" "SELECT payload FROM bq_event WHERE session_id='$CH_SID' AND type='chain_condition' LIMIT 1" | grep -q '"case":"noadvice"' \
+  && pass "CH-4 判定命中 noadvice case（mock action=none）" || fail "CH-4 应命中 noadvice 分支"
 [ "$(events "$CH_SID" "type='notify_skipped'")" -ge 1 ] && pass "CH-4 notify_skipped 事件留痕" || fail "CH-4 无 notify_skipped"
 [ "$(events "$CH_SID" "type='chain_node'")" -ge 5 ] && pass "CH-4 chain_node 节点级留痕（画布同构路径）" || fail "CH-4 chain_node 事件不足"
-sqlite3 "$ROOT/$E2E_DATA/bianque.db" "SELECT COUNT(*) FROM bq_event WHERE session_id='$CH_SID' AND type='chain_node' AND payload LIKE '%\"path\":\"1/else/0\"%'" | grep -qv '^0' \
-  && pass "CH-4 未命中分支 skip 带画布路径（1/else/0）" || fail "CH-4 画布路径缺失"
-sqlite3 "$ROOT/$E2E_DATA/bianque.db" "SELECT payload FROM bq_event WHERE session_id='$CH_SID' AND type='chain_node' AND payload LIKE '%\"branch\":\"then\"%' LIMIT 1" | grep -q '"branch":"then"' \
+sqlite3 "$ROOT/$E2E_DATA/bianque.db" "SELECT COUNT(*) FROM bq_event WHERE session_id='$CH_SID' AND type='chain_node' AND payload LIKE '%\"node_id\":\"n4\"%'" | grep -qv '^0' \
+  && pass "CH-4 未命中分支 skip 带 node_id（n4）" || fail "CH-4 node_id 缺失"
+sqlite3 "$ROOT/$E2E_DATA/bianque.db" "SELECT payload FROM bq_event WHERE session_id='$CH_SID' AND type='chain_node' AND payload LIKE '%\"branch\":\"noadvice\"%' LIMIT 1" | grep -q '"branch":"noadvice"' \
   && pass "CH-4 condition 节点事件带命中分支" || fail "CH-4 condition 事件缺 branch"
 
 say "CH-4b 路由词表并入：自然语言命中链入口（spec §13.1）"
@@ -1764,14 +1785,20 @@ steps_of "$CH_RSID" | grep -q "specialists/memory-analysis" && pass "CH-4b 链�
 say "CH-4c execute 节点：预置处置经审批闸门真实执行（spec §14 正路径）"
 CH_X_SPEC='slug: workflow/custom/e2e-exec
 name: E2E 预置处置链
-steps:
-  - agent: specialists/memory-analysis
+version: 3
+nodes:
+  - id: n1
+    type: agent
+    agent: specialists/memory-analysis
     instruction: "内存分析 {{input}}"
-  - type: execute
+  - id: n2
+    type: execute
     reason: "e2e 预置处置：执行标记命令"
     steps:
       - "echo BIANQUE-CHAIN-EXEC-OK"
     rollback: "无需回退"
+edges:
+  - {from: n1, to: n2}
 '
 printf '%s\n' "$CH_X_SPEC" > /tmp/ch-exec-e2e.yaml
 CH_X_JSON=$("$JX_BIN" obj slug=workflow/custom/e2e-exec name='E2E 预置处置链' description='execute 节点正路径' spec_yaml=@/tmp/ch-exec-e2e.yaml)
@@ -1795,31 +1822,46 @@ fi
 say "CH-4d 并行子图 + 嵌套条件（spec §15）：两分支并发、内层 condition 命中 notify"
 CH_P_SPEC='slug: workflow/custom/e2e-parallel
 name: E2E 并行链
-steps:
-  - type: parallel
-    branches:
-      - name: 内存
-        steps:
-          - agent: specialists/memory-analysis
-            instruction: "内存 {{input}}"
-      - name: 磁盘
-        steps:
-          - agent: specialists/io-analysis
-            instruction: "磁盘 {{input}}"
-  - type: condition
-    when: {field: has_exec_advice, op: eq, value: false}
-    then:
-      - type: condition
+version: 3
+nodes:
+  - id: n1
+    type: agent
+    agent: specialists/memory-analysis
+    instruction: "内存 {{input}}"
+  - id: n2
+    type: agent
+    agent: specialists/io-analysis
+    instruction: "磁盘 {{input}}"
+  - id: n3
+    type: condition
+    cases:
+      - id: noadvice
+        when: {field: has_exec_advice, op: eq, value: false}
+      - id: default
+  - id: n4
+    type: condition
+    cases:
+      - id: kw
         when: {field: keyword, op: contains, value: [磁盘]}
-        then:
-          - type: notify
-            message: "嵌套命中：{{summary}}"
-        else:
-          - agent: specialists/network-analysis
-            instruction: "网络 {{input}}"
-    else:
-      - type: notify
-        message: "有执行建议"
+      - id: default
+  - id: n5
+    type: notify
+    message: "嵌套命中：{{n1.output.summary}}"
+  - id: n6
+    type: agent
+    agent: specialists/network-analysis
+    instruction: "网络 {{input}}"
+  - id: n7
+    type: notify
+    message: "有执行建议"
+edges:
+  - {from: n1, to: n2}
+  - {from: n1, to: n3}
+  - {from: n2, to: n3}
+  - {from: n3, port: noadvice, to: n4}
+  - {from: n3, port: default, to: n7}
+  - {from: n4, port: kw, to: n5}
+  - {from: n4, port: default, to: n6}
 '
 printf '%s\n' "$CH_P_SPEC" > /tmp/ch-parallel-e2e.yaml
 CH_P_JSON=$("$JX_BIN" obj slug=workflow/custom/e2e-parallel name='E2E 并行链' description='parallel+嵌套 condition' spec_yaml=@/tmp/ch-parallel-e2e.yaml)
@@ -1837,11 +1879,18 @@ name: E2E 断点续跑链
 route_priority: P3
 route_keywords:
   - 断点续跑
-steps:
-  - agent: specialists/memory-analysis
+version: 3
+nodes:
+  - id: n1
+    type: agent
+    agent: specialists/memory-analysis
     instruction: "内存分析 {{input}}"
-  - agent: specialists/io-analysis
+  - id: n2
+    type: agent
+    agent: specialists/io-analysis
     instruction: "IO 分析 {{input}}"
+edges:
+  - {from: n1, to: n2}
 '
 printf '%s\n' "$CH_R_SPEC" > /tmp/ch-resume-e2e.yaml
 CH_R_JSON=$("$JX_BIN" obj slug=workflow/custom/e2e-resume name='E2E 断点续跑链' description='断点续跑验证' spec_yaml=@/tmp/ch-resume-e2e.yaml)
@@ -1850,10 +1899,10 @@ CH_R_ID=$(curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1
 curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/chains/enabled" -d "{\"chain_id\":\"$CH_R_ID\",\"enabled\":true}" > /dev/null
 CH_R_SID=$(curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/chains/run" -d "{\"chain_id\":\"$CH_R_ID\",\"input\":\"帮我做断点续跑的e2e诊断\"}" | jget "data.session_id")
 [ -n "$CH_R_SID" ] && pass "CH-R 运行建会话" || fail "CH-R 运行失败"
-# 等节点 0 完成留痕（path "0" succeeded），再以同文接管 → ErrSteered → 同输入重跑
+# 等节点 n1 完成留痕（node_id "n1" succeeded），再以同文接管 → ErrSteered → 同输入重跑
 CH_R_READY=0
 for _ in $(seq 1 100); do
-  CNT=$(sqlite3 "$ROOT/$E2E_DATA/bianque.db" "SELECT COUNT(*) FROM bq_event WHERE session_id='$CH_R_SID' AND type='chain_node' AND CAST(payload AS TEXT) LIKE '%\"path\":\"0\"%' AND CAST(payload AS TEXT) LIKE '%succeeded%'")
+  CNT=$(sqlite3 "$ROOT/$E2E_DATA/bianque.db" "SELECT COUNT(*) FROM bq_event WHERE session_id='$CH_R_SID' AND type='chain_node' AND CAST(payload AS TEXT) LIKE '%\"node_id\":\"n1\"%' AND CAST(payload AS TEXT) LIKE '%succeeded%'")
   [ "${CNT:-0}" -ge 1 ] && { CH_R_READY=1; break; }
   sleep 0.2
 done
@@ -1865,7 +1914,7 @@ if [ "$CH_R_READY" = "1" ]; then
   [ "$(sqlite3 "$ROOT/$E2E_DATA/bianque.db" "SELECT COUNT(*) FROM bq_chain_resume WHERE session_id='$CH_R_SID'")" = "0" ] \
     && pass "CH-R 跑完锚点已删" || fail "CH-R 锚点残留"
 else
-  fail "CH-R 未捕捉节点 0 完成窗口——续跑用例跳过"
+  fail "CH-R 未捕捉节点 n1 完成窗口——续跑用例跳过"
   wait_session "$CH_R_SID" 60 > /dev/null
 fi
 steps_of "$CH_PSID" | grep -q "specialists/io-analysis succeeded" && pass "CH-4d 磁盘分支执行" || fail "CH-4d 磁盘分支缺失"
@@ -1914,11 +1963,17 @@ echo "$CH_PLAIN" | grep -q 'workflow/custom' && pass "CH-8 非 custom slug 创�
 # chain_gate 审批键：approval 首节点链 → 审批行 request_type=chain_gate → 批准续链
 CH_GSPEC='slug: workflow/custom/e2e-gate
 name: E2E 闸门链
-steps:
-  - type: approval
+version: 3
+nodes:
+  - id: n1
+    type: approval
     prompt: "E2E 闸门：批准继续"
-  - agent: specialists/memory-analysis
+  - id: n2
+    type: agent
+    agent: specialists/memory-analysis
     instruction: "过闸后分析 {{input}}"
+edges:
+  - {from: n1, to: n2}
 '
 printf '%s\n' "$CH_GSPEC" > /tmp/ch-gate-e2e.yaml
 CH_GJSON=$("$JX_BIN" obj slug=workflow/custom/e2e-gate name='E2E 闸门链' spec_yaml=@/tmp/ch-gate-e2e.yaml)
@@ -1945,9 +2000,13 @@ curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/chains/de
 say "CH-9 链追问出域改派 + 工具试调 + 存在性警告"
 CH_ESPEC='slug: workflow/custom/e2e-escape
 name: E2E 出域链
-steps:
-  - agent: specialists/memory-analysis
+version: 3
+nodes:
+  - id: n1
+    type: agent
+    agent: specialists/memory-analysis
     instruction: "内存分析 {{input}}"
+edges: []
 '
 printf '%s\n' "$CH_ESPEC" > /tmp/ch-escape-e2e.yaml
 CH_EJSON=$("$JX_BIN" obj slug=workflow/custom/e2e-escape name='E2E 出域链' spec_yaml=@/tmp/ch-escape-e2e.yaml)
@@ -1975,7 +2034,7 @@ echo "$CH_PB2" | grep -q '试调失败' && pass "CH-9 ghost 工具失败文案 2
 CH_PB3=$(curl -s -m 15 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/chains/node-probe" -d '{"tool":"sysprobe.run_analyzers","args_json":"{}"}')
 echo "$CH_PB3" | grep -q '"code":0' && echo "$CH_PB3" | grep -qv '试调失败' && pass "CH-9 只读工具试调出结果" || fail "CH-9 run_analyzers 试调异常: $CH_PB3"
 # ⚠ 存在性警告非阻断：validate 提示 ghost 工具；create 同 spec 照样成功
-CH_TW='slug: workflow/custom/e2e-toolwarn\nsteps:\n  - type: tool\n    tool: ghost.nothing\n'
+CH_TW='slug: workflow/custom/e2e-toolwarn\nversion: 3\nnodes:\n  - {id: n1, type: tool, tool: ghost.nothing}\nedges: []\n'
 CH_TWV=$(curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/chains/validate" -d "{\"slug\":\"workflow/custom/e2e-toolwarn\",\"spec_yaml\":\"$CH_TW\"}")
 echo "$CH_TWV" | grep -q '⚠' && pass "CH-9 存在性 ⚠ 警告呈现" || fail "CH-9 validate 应含 ⚠: $CH_TWV"
 CH_TWC=$(curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/chains/create" -d "{\"slug\":\"workflow/custom/e2e-toolwarn\",\"name\":\"TW\",\"spec_yaml\":\"$CH_TW\"}")
@@ -1991,10 +2050,14 @@ say "CH-10 链钉技能（spec 2026-09-30-chain-skill-pin）：创建/运行/注
 # 挂摘在位零警告；钉扎执行时强制全文注入（skills_pinned 段）。
 CH_PSPEC='slug: workflow/custom/e2e-pin
 name: E2E 钉技能链
-steps:
-  - agent: specialists/security-assistant
+version: 3
+nodes:
+  - id: n1
+    type: agent
+    agent: specialists/security-assistant
     skill: security-ssh-attack
     instruction: "按技能流程检查 {{input}}"
+edges: []
 '
 printf '%s\n' "$CH_PSPEC" > /tmp/ch-pin-e2e.yaml
 CH_PJSON=$("$JX_BIN" obj slug=workflow/custom/e2e-pin name='E2E 钉技能链' spec_yaml=@/tmp/ch-pin-e2e.yaml)
@@ -2028,6 +2091,8 @@ curl -s -m 5 "$BASE/api/v1/experts" | grep -q 'workflow/custom/e2e-pin' \
 sqlite3 "$ROOT/$E2E_DATA/bianque.db" "DELETE FROM bq_session WHERE session_id='$CH_P_SID'" > /dev/null
 curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/chains/enabled" -d "{\"chain_id\":\"$CH_P_ID\",\"enabled\":false}" > /dev/null
 curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/chains/delete" -d "{\"chain_id\":\"$CH_P_ID\"}" > /dev/null
+# 收 CH 段自带的独立实例（还原主实例上下文给后续段）。
+finish_bianque_at
 
 say "K2 知识检索 API（飞轮归档→Rescan→search 命中）"
 mkdir -p "$BQ_KNOWLEDGE_DIR"/cases

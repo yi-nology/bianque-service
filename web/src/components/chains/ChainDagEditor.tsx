@@ -13,9 +13,11 @@ import {
   DeleteOutlined,
   DeploymentUnitOutlined,
   PlusOutlined,
+  RedoOutlined,
   ReloadOutlined,
   SafetyOutlined,
   StopOutlined,
+  UndoOutlined,
 } from '@ant-design/icons';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import * as chainsApi from '../../api/chains';
@@ -32,6 +34,7 @@ import {
   cloneGraph,
   cloneSteps,
   connectGraphEdge,
+  createHistory,
   disconnectGraphEdge,
   dumpChainSpec,
   flattenCount,
@@ -40,6 +43,8 @@ import {
   graphIssueNodeId,
   graphNodePorts,
   graphNodeType,
+  historyCanRedo,
+  historyCanUndo,
   insertAfter,
   appendBranch,
   appendIntoBranch,
@@ -48,19 +53,32 @@ import {
   newStep,
   nextGraphNodeId,
   parseChainSpec,
+  pushHistory,
+  reconnectCandidates,
+  reconnectGraphEdge,
+  redoHistory,
   removeBranch,
   removeGraphNode,
   removeStep,
   renameGraphNode,
   replaceStep,
   templateChainSpec,
+  undoHistory,
   validateChainSteps,
   validateGraphSpec,
   issuePathOf,
   isGraphSpec,
 } from '../../utils/chainGraph';
 import { upgradeSpecToGraph } from './upgrade';
-import type { ChainNodeType, ChainSpecVM, ChainStepVM, GraphEdgeVM, GraphNodeVM, GraphOpResult } from '../../utils/chainGraph';
+import type {
+  ChainNodeType,
+  ChainSpecVM,
+  ChainStepVM,
+  GraphEdgeVM,
+  GraphNodeVM,
+  GraphOpResult,
+  HistoryState,
+} from '../../utils/chainGraph';
 import { ChainCanvas } from './ChainCanvas';
 import type { ChainCanvasHandle } from './ChainCanvas';
 import { useExpertOptions } from '../../hooks/useExpertNames';
@@ -93,7 +111,10 @@ export function ChainDagEditor({ open, creating, chain, initialSpec, onClose, on
   const isAdmin = useAuthStore((s) => s.role) === 'admin';
   const [teamId, setTeamId] = useState<string | undefined>(undefined);
   const teamOptions = toTeamOptions(useTeamInfos(open && creating));
-  const [spec, setSpec] = useState<ChainSpecVM>(() => templateChainSpec('', '', ''));
+  // 文档状态 = 撤销栈的 current（快照式历史：past/future 存「编辑前」的整份 spec）。
+  // 编辑一律经 applySpec 提交（自动入栈 ⇒ 可撤销）；保存/运行不改 spec ⇒ 不入栈。
+  const [history, setHistory] = useState<HistoryState>(() => createHistory(templateChainSpec('', '', '')));
+  const spec = history.current;
   const [yamlText, setYamlText] = useState('');
   const [selected, setSelected] = useState<string | null>(null);
   // 图模型编辑态（v3）：选中边 / 连线模式 / 连线源节点 / 连线端口。
@@ -101,6 +122,8 @@ export function ChainDagEditor({ open, creating, chain, initialSpec, onClose, on
   const [connectMode, setConnectMode] = useState(false);
   const [connectFrom, setConnectFrom] = useState<string | null>(null);
   const [connectPort, setConnectPort] = useState(GRAPH_PORT_OUT);
+  // 框选多选（v3）：Shift+拖拽命中的节点 id 集合（批量删除用）。
+  const [multiSelected, setMultiSelected] = useState<string[]>([]);
   const { experts, bySlug: expertNames } = useExpertOptions();
   const [mcps, setMcps] = useState<McpServerView[]>([]);
   const [saving, setSaving] = useState(false);
@@ -119,6 +142,8 @@ export function ChainDagEditor({ open, creating, chain, initialSpec, onClose, on
   useEffect(() => {
     if (!open) return;
     setSelected(null);
+    setSelectedEdge(null);
+    setMultiSelected([]);
     setMode('canvas');
     setNlText('');
     setNlIssues(null);
@@ -127,14 +152,14 @@ export function ChainDagEditor({ open, creating, chain, initialSpec, onClose, on
         setSlug(initialSpec.slug || 'workflow/custom/');
         setName(initialSpec.name ?? '');
         setDescription(initialSpec.description ?? '');
-        setSpec(initialSpec);
+        setHistory(createHistory(initialSpec));
         setYamlText('');
       } else {
         setSlug('workflow/custom/');
         setName('');
         setDescription('');
         const s = templateChainSpec('', '我的工作流', '示例：内存分析 → 低置信转人工闸门');
-        setSpec(s);
+        setHistory(createHistory(s));
         setYamlText('');
       }
     } else if (chain) {
@@ -143,9 +168,9 @@ export function ChainDagEditor({ open, creating, chain, initialSpec, onClose, on
       setDescription(chain.description);
       setYamlText(chain.spec_yaml);
       try {
-        setSpec(parseChainSpec(chain.spec_yaml));
+        setHistory(createHistory(parseChainSpec(chain.spec_yaml)));
       } catch {
-        setSpec(templateChainSpec(chain.slug, chain.name, chain.description));
+        setHistory(createHistory(templateChainSpec(chain.slug, chain.name, chain.description)));
         setMode('yaml');
         message.warning('存量 spec_yaml 解析失败，请在 YAML 面修复后保存');
       }
@@ -186,6 +211,9 @@ export function ChainDagEditor({ open, creating, chain, initialSpec, onClose, on
   const removeSelectionRef = useRef<() => void>(() => {});
   const selectedEdgeRef = useRef<string | null>(null);
   selectedEdgeRef.current = selectedEdge;
+  const multiSelectedRef = useRef<string[]>([]);
+  multiSelectedRef.current = multiSelected;
+  const undoRedoRef = useRef<{ undo: () => void; redo: () => void }>({ undo: () => {}, redo: () => {} });
   useHotkeys(
     {
       id: 'ChainDagEditor',
@@ -194,7 +222,8 @@ export function ChainDagEditor({ open, creating, chain, initialSpec, onClose, on
       when: () => hotkeyStateRef.current.open && hotkeyStateRef.current.mode === 'canvas',
       handler: (e: KeyboardEvent) => {
         e.preventDefault();
-        if (keyRef.current.selected || selectedEdgeRef.current) removeSelectionRef.current();
+        if (keyRef.current.selected || selectedEdgeRef.current || multiSelectedRef.current.length > 0)
+          removeSelectionRef.current();
       },
     },
     {
@@ -205,18 +234,43 @@ export function ChainDagEditor({ open, creating, chain, initialSpec, onClose, on
       handler: () => {
         setSelected(null);
         setSelectedEdge(null);
+        setMultiSelected([]);
+      },
+    },
+    {
+      id: 'ChainDagEditor',
+      // 撤销/重做：⌘Z / Ctrl+Z 撤销，⇧⌘Z 重做。快捷键中心不区分 shift，
+      // 所以只注册一条 'mod+z'，由 handler 看 e.shiftKey 分流（注册两条的话
+      // 'mod+z' 会先命中并吃掉 shift+z —— 组合键匹配不带修饰位是既定行为）。
+      // 输入框聚焦时快捷键整体让位（浏览器原生文本撤销优先）；离开输入框后，
+      // 属性面板里逐字输入的内容按「连续编辑合并」一次性撤销。
+      keys: ['mod+z'],
+      desc: '撤销（⇧⌘Z 重做）',
+      when: () => hotkeyStateRef.current.open && hotkeyStateRef.current.mode === 'canvas',
+      handler: (e: KeyboardEvent) => {
+        if (e.shiftKey) undoRedoRef.current.redo();
+        else undoRedoRef.current.undo();
       },
     },
   );
 
   // ── 结构编辑（clone → mutate → set）──
-  const mutate = (fn: (steps: ChainStepVM[]) => string | null): void => {
-    setSpec((prev) => {
-      const steps = cloneSteps(prev.steps);
-      const np = fn(steps);
-      if (np !== null) setSelected(np);
-      return { ...prev, steps };
+  //
+  // 提交面唯一：applySpec 把新状态压进历史栈（⇒ 可撤销）。
+  // coalesceKey 相同且在时间窗内的连续编辑合成一次撤销（属性面板逐字输入不会
+  // 把撤销栈打成逐字符）；结构性编辑不带 key ⇒ 永远独立成步。
+  const applySpec = (next: ChainSpecVM | ((prev: ChainSpecVM) => ChainSpecVM), opts?: { coalesceKey?: string }): void => {
+    setHistory((h) => {
+      const nxt = typeof next === 'function' ? next(h.current) : next;
+      return pushHistory(h, nxt, opts);
     });
+  };
+
+  const mutate = (fn: (steps: ChainStepVM[]) => string | null): void => {
+    const steps = cloneSteps(spec.steps);
+    const np = fn(steps);
+    if (np !== null) setSelected(np);
+    applySpec({ ...spec, steps });
   };
 
   // ── 图模型编辑（v3）：增删节点 / 连边 / 断边 / 改 id ──
@@ -227,7 +281,7 @@ export function ChainDagEditor({ open, creating, chain, initialSpec, onClose, on
     const { nodes, edges } = cloneGraph(spec.nodes ?? [], spec.edges ?? []);
     const res = fn(nodes, edges);
     if (res === undefined || res.ok) {
-      setSpec((prev) => ({ ...prev, version: prev.version ?? GRAPH_VERSION, nodes, edges }));
+      applySpec({ ...spec, version: spec.version ?? GRAPH_VERSION, nodes, edges });
     }
     return res;
   };
@@ -269,6 +323,24 @@ export function ChainDagEditor({ open, creating, chain, initialSpec, onClose, on
     setSelectedEdge(null);
   };
 
+  // 边重连：改这条边的终点（源与端口不动）。防环判据在算子里（摘边后判），
+  // 成环即拒并提示原因——与连边同款纪律。
+  const reconnectEdgeTo = (newTo: string): void => {
+    if (selectedEdgeIdx < 0) return;
+    const res = mutateGraph((nodes, edges) => reconnectGraphEdge(nodes, edges, selectedEdgeIdx, newTo));
+    if (res && !res.ok) {
+      message.warning(res.reason ?? '改终点失败');
+      return;
+    }
+    message.success(`边终点已改为 ${newTo}`);
+  };
+
+  // 边重连的候选终点（排除源节点自身）。
+  const reconnectTargetOptions = useMemo(() => {
+    if (!graphMode || selectedEdgeIdx < 0) return [];
+    return reconnectCandidates(spec.nodes ?? [], spec.edges ?? [], selectedEdgeIdx);
+  }, [graphMode, selectedEdgeIdx, spec.nodes, spec.edges]);
+
   const startConnect = (from: string): void => {
     const node = (spec.nodes ?? []).find((n) => n.id === from);
     const ports = node ? graphNodePorts(node) : [GRAPH_PORT_OUT];
@@ -300,6 +372,17 @@ export function ChainDagEditor({ open, creating, chain, initialSpec, onClose, on
     }
     setSelected(id);
     setSelectedEdge(null);
+    // 单选与框选互斥：点节点即退出多选（否则 Delete 会连着框选一起删）。
+    setMultiSelected([]);
+  };
+
+  // 框选（Shift+拖拽）：多选集合；单选态清空。
+  const onBoxSelect = (ids: string[]): void => {
+    setMultiSelected(ids);
+    if (ids.length > 0) {
+      setSelected(null);
+      setSelectedEdge(null);
+    }
   };
 
   // v2 树 → v3 图 迁移：**服务端做迁移**（规则单源 internal/agents.MigrateChainToGraph）。
@@ -312,9 +395,11 @@ export function ChainDagEditor({ open, creating, chain, initialSpec, onClose, on
       message.error(`升级为图模型失败：${res.issues.join('；') || '未知原因'}`);
       return; // 画布保持原样——失败时改画布会丢用户的编辑
     }
-    setSpec(res.spec);
+    const upgraded = res.spec;
+    setHistory((h) => pushHistory(h, upgraded));
     setSelected(null);
     setSelectedEdge(null);
+    setMultiSelected([]);
     message.success('已迁成图模型（v3）：请在画布核对边与入口（入口必须唯一）');
   };
 
@@ -360,12 +445,10 @@ export function ChainDagEditor({ open, creating, chain, initialSpec, onClose, on
 
   const renameBranchAt = (bi: number, branchName: string): void => {
     if (!selected) return;
-    setSpec((prev) => {
-      const steps = cloneSteps(prev.steps);
-      const node = getStep(steps, selected);
-      if (node?.branches?.[bi]) node.branches[bi] = { ...node.branches[bi], name: branchName.trim() || undefined };
-      return { ...prev, steps };
-    });
+    const steps = cloneSteps(spec.steps);
+    const node = getStep(steps, selected);
+    if (node?.branches?.[bi]) node.branches[bi] = { ...node.branches[bi], name: branchName.trim() || undefined };
+    applySpec({ ...spec, steps }, { coalesceKey: `step:${selected}:branch${bi}` });
   };
 
   const changeType = (type: string): void => {
@@ -392,23 +475,20 @@ export function ChainDagEditor({ open, creating, chain, initialSpec, onClose, on
 
   const updateSelected = (patch: Partial<ChainStepVM>): void => {
     if (!selected) return;
-    setSpec((prev) => {
-      const steps = cloneSteps(prev.steps);
-      const node = getStep(steps, selected);
-      if (node) Object.assign(node, patch);
-      return { ...prev, steps };
-    });
+    const steps = cloneSteps(spec.steps);
+    const node = getStep(steps, selected);
+    if (node) Object.assign(node, patch);
+    applySpec({ ...spec, steps }, { coalesceKey: `step:${selected}:${Object.keys(patch).join(',')}` });
   };
 
   // 图模型节点属性改写（v3）：只改选中节点，id 变更走 onRename（要同步边）。
   const updateGraphNode = (patch: Partial<GraphNodeVM>): void => {
     if (!selected) return;
-    setSpec((prev) => {
-      const nodes = cloneGraph(prev.nodes ?? [], prev.edges ?? []).nodes;
-      const node = nodes.find((n) => n.id === selected);
-      if (node) Object.assign(node, patch);
-      return { ...prev, nodes };
-    });
+    const nodes = cloneGraph(spec.nodes ?? [], spec.edges ?? []).nodes;
+    const node = nodes.find((n) => n.id === selected);
+    if (!node) return;
+    Object.assign(node, patch);
+    applySpec({ ...spec, nodes }, { coalesceKey: `node:${selected}:${Object.keys(patch).join(',')}` });
   };
 
   // 改节点 id：id 是事件/续跑/变量引用的锚点，边上的 from/to 必须同步改。
@@ -440,8 +520,31 @@ export function ChainDagEditor({ open, creating, chain, initialSpec, onClose, on
   const keyRef = useRef<{ selected: string | null; remove: () => void }>({ selected: null, remove: () => {} });
   keyRef.current = { selected, remove: removeSelected };
 
-  // 图模型：Delete 优先删选中边（边选中态与节点选中态互斥）
+  // 框选批量删除（v3）：一次编辑 ⇒ 一次撤销（整批一起回来）。
+  const removeMultiSelected = (): void => {
+    if (!graphMode || multiSelected.length === 0) return;
+    const { nodes, edges } = cloneGraph(spec.nodes ?? [], spec.edges ?? []);
+    let removed = 0;
+    for (const id of multiSelected) {
+      if (removeGraphNode(nodes, edges, id).ok) removed++;
+    }
+    if (removed === 0) {
+      setMultiSelected([]);
+      return;
+    }
+    applySpec({ ...spec, version: spec.version ?? GRAPH_VERSION, nodes, edges });
+    setMultiSelected([]);
+    setSelected(null);
+    setSelectedEdge(null);
+    message.success(`已删除 ${removed} 个节点（可撤销）`);
+  };
+
+  // 图模型：Delete 优先删选中边（边选中态与节点选中态互斥）；框选多选优先批量删。
   const removeSelection = (): void => {
+    if (graphMode && multiSelected.length > 0) {
+      removeMultiSelected();
+      return;
+    }
     if (graphMode && selectedEdge) {
       removeSelectedEdge();
       return;
@@ -449,6 +552,32 @@ export function ChainDagEditor({ open, creating, chain, initialSpec, onClose, on
     removeSelected();
   };
   removeSelectionRef.current = removeSelection;
+
+  // 撤销/重做：改的是 spec 内容（保存/运行不改 spec ⇒ 不进历史）。
+  const undoSpec = (): void => {
+    setHistory((h) => (historyCanUndo(h) ? undoHistory(h) : h));
+  };
+  const redoSpec = (): void => {
+    setHistory((h) => (historyCanRedo(h) ? redoHistory(h) : h));
+  };
+  undoRedoRef.current = { undo: undoSpec, redo: redoSpec };
+
+  // 选中态自愈：撤销/删节点后，选中的节点/边可能已不存在 ⇒ 清除悬空选中。
+  useEffect(() => {
+    if (graphMode) {
+      if (selected && !(spec.nodes ?? []).some((n) => n.id === selected)) setSelected(null);
+      if (selectedEdge) {
+        const m = /^e(\d+)$/.exec(selectedEdge);
+        if (!m || !(spec.edges ?? [])[Number(m[1])]) setSelectedEdge(null);
+      }
+      if (multiSelected.length > 0) {
+        const alive = multiSelected.filter((id) => (spec.nodes ?? []).some((n) => n.id === id));
+        if (alive.length !== multiSelected.length) setMultiSelected(alive);
+      }
+    } else if (selected && !getStep(spec.steps, selected)) {
+      setSelected(null);
+    }
+  }, [spec, graphMode, selected, selectedEdge, multiSelected]);
 
   const moveSelected = (delta: -1 | 1): void => {
     if (!selected) return;
@@ -475,11 +604,14 @@ export function ChainDagEditor({ open, creating, chain, initialSpec, onClose, on
     }
     try {
       const s = parseChainSpec(yamlText);
-      setSpec(s);
+      // YAML 面回画布 = 一次内容替换（可撤销：退回上一版画布内容）
+      applySpec(s);
       if (s.slug) setSlug(s.slug);
       if (s.name) setName(s.name);
       if (s.description) setDescription(s.description);
       setSelected(null);
+      setSelectedEdge(null);
+      setMultiSelected([]);
       setMode('canvas');
     } catch (e) {
       message.error(errMsg(e, 'YAML 解析失败'));
@@ -526,9 +658,11 @@ export function ChainDagEditor({ open, creating, chain, initialSpec, onClose, on
       setSlug(parsed.slug || 'workflow/custom/');
       setName(parsed.name ?? '');
       setDescription(parsed.description ?? '');
-      setSpec(parsed);
+      applySpec(parsed);
       setYamlText('');
       setSelected(null);
+      setSelectedEdge(null);
+      setMultiSelected([]);
       setNlIssues(null);
       setMode('canvas');
       message.success('草稿已预填画布——审阅修改后再保存');
@@ -760,6 +894,29 @@ export function ChainDagEditor({ open, creating, chain, initialSpec, onClose, on
                   </>
                 )}
                 <span style={{ flex: 1 }} />
+                {graphMode && multiSelected.length > 0 && (
+                  <>
+                    <Tag color="blue">已框选 {multiSelected.length} 个节点</Tag>
+                    <Popconfirm title={`删除这 ${multiSelected.length} 个节点（连带摘掉它们的出入边，可撤销）？`} onConfirm={removeMultiSelected}>
+                      <Button size="small" danger icon={<DeleteOutlined />}>
+                        批量删除
+                      </Button>
+                    </Popconfirm>
+                    <Button size="small" onClick={() => setMultiSelected([])}>
+                      取消框选
+                    </Button>
+                  </>
+                )}
+                <Tooltip title="撤销（⌘Z / Ctrl+Z；⇧⌘Z 重做）">
+                  <Button size="small" icon={<UndoOutlined />} disabled={!historyCanUndo(history)} onClick={undoSpec}>
+                    撤销
+                  </Button>
+                </Tooltip>
+                <Tooltip title="重做（⇧⌘Z / Ctrl+Shift+Z）">
+                  <Button size="small" icon={<RedoOutlined />} disabled={!historyCanRedo(history)} onClick={redoSpec}>
+                    重做
+                  </Button>
+                </Tooltip>
                 <Tag color={nodeCount > nodeBudget ? 'red' : 'default'}>
                   {graphMode ? '节点' : '扁平节点'} {nodeCount}/{nodeBudget}
                 </Tag>
@@ -793,6 +950,8 @@ export function ChainDagEditor({ open, creating, chain, initialSpec, onClose, on
                 selectedEdge={graphMode ? selectedEdge : undefined}
                 onSelectEdge={graphMode ? setSelectedEdge : undefined}
                 connecting={graphMode ? connectFrom : undefined}
+                multiSelected={graphMode ? multiSelected : undefined}
+                onBoxSelect={graphMode ? onBoxSelect : undefined}
                 fitKey={open ? (creating ? 'new' : chain?.id ?? '') : 'closed'}
               />
             </div>
@@ -862,6 +1021,18 @@ export function ChainDagEditor({ open, creating, chain, initialSpec, onClose, on
                       {selectedEdgeVM.from} → {selectedEdgeVM.to}
                       {selectedEdgeVM.port ? `（端口 ${selectedEdgeVM.port}）` : '（端口 out）'}
                     </Typography.Text>
+                    <Typography.Text type="secondary" style={{ fontSize: 12, display: 'block', marginTop: 6 }}>
+                      改终点：重新连到别的节点（成环会被拒绝并说明原因）。
+                    </Typography.Text>
+                    <Select
+                      style={{ width: '100%', marginTop: 4 }}
+                      showSearch
+                      placeholder="选择新的终点节点"
+                      value={null}
+                      options={reconnectTargetOptions.map((id) => ({ value: id, label: id }))}
+                      onChange={(v) => reconnectEdgeTo(String(v))}
+                      popupMatchSelectWidth={false}
+                    />
                     <Button size="small" danger icon={<StopOutlined />} style={{ marginTop: 8 }} onClick={removeSelectedEdge}>
                       删除这条边
                     </Button>
@@ -870,7 +1041,7 @@ export function ChainDagEditor({ open, creating, chain, initialSpec, onClose, on
                   <>
                     <Typography.Text strong>节点属性</Typography.Text>
                     <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-                      点击画布节点编辑；点画布上的边可断边；「连线模式」用来连边。
+                      点击画布节点编辑；点画布上的边可断边/改终点；「连线模式」用来连边；Shift+拖拽可框选多个节点。
                     </Typography.Text>
                   </>
                 )

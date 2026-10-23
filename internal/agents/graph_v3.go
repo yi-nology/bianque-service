@@ -98,35 +98,40 @@ type GraphRetry struct {
 // 节点类型、变量池可以按 node_id 统一寻址、事件可以按 node_id 统一留痕。
 // 不按类型拆结构体是刻意的：拆了就会出现「多态节点」在边/变量/事件三面都要写
 // 类型分支，反而更乱。
+// **yaml 标签一律 omitempty（id/slug 除外）**：spec 是**人读 + 机读**双面的文档——
+// 零值字段不写出去，迁移器产出与包作者手写的 v3 形态一致（否则控制台链页/编辑面
+// 满屏 `tool: ""` / `cases: []` / `default_value: null`）。
+// ⚠️ `default_value` 是 any：接口非 nil 就不算零值 ⇒ 显式写的空串仍会被写出
+// （on_error=default-value 时它必须存在）。
 type GraphNode struct {
-	ID    string `yaml:"id"`    // 稳定 id：画布节点 id、事件、续跑锚点同一口径
-	Type  string `yaml:"type"`  // agent|tool|condition|approval|notify|execute
-	Title string `yaml:"title"` // 人读名（画布节点标题/事件标题）
+	ID    string `yaml:"id"`              // 稳定 id：画布节点 id、事件、续跑锚点同一口径
+	Type  string `yaml:"type,omitempty"`  // agent|tool|condition|approval|notify|execute
+	Title string `yaml:"title,omitempty"` // 人读名（画布节点标题/事件标题）
 
 	// agent 节点
-	Agent       string    `yaml:"agent"`
-	Instruction string    `yaml:"instruction"`
+	Agent       string    `yaml:"agent,omitempty"`
+	Instruction string    `yaml:"instruction,omitempty"`
 	Skill       *SkillRef `yaml:"skill,omitempty"`
 
 	// tool 节点
-	Tool string         `yaml:"tool"`
-	Args map[string]any `yaml:"args"`
+	Tool string         `yaml:"tool,omitempty"`
+	Args map[string]any `yaml:"args,omitempty"`
 
 	// condition 节点
-	Cases []GraphCase `yaml:"cases"`
+	Cases []GraphCase `yaml:"cases,omitempty"`
 
 	// approval / notify / execute 节点
-	Prompt   string   `yaml:"prompt"`
-	Message  string   `yaml:"message"`
-	Reason   string   `yaml:"reason"`
-	Steps    []string `yaml:"steps"`
-	Rollback string   `yaml:"rollback"`
+	Prompt   string   `yaml:"prompt,omitempty"`
+	Message  string   `yaml:"message,omitempty"`
+	Reason   string   `yaml:"reason,omitempty"`
+	Steps    []string `yaml:"steps,omitempty"`
+	Rollback string   `yaml:"rollback,omitempty"`
 
 	// 通用：错误策略 / 重试 / 超时
-	OnError      string      `yaml:"on_error"`
-	DefaultValue any         `yaml:"default_value"`
+	OnError      string      `yaml:"on_error,omitempty"`
+	DefaultValue any         `yaml:"default_value,omitempty"`
 	Retry        *GraphRetry `yaml:"retry,omitempty"`
-	TimeoutSec   int         `yaml:"timeout_sec"`
+	TimeoutSec   int         `yaml:"timeout_sec,omitempty"`
 }
 
 // GraphEdge 图模型边（控制流）。Port 缺省 = out（普通节点可多条 out 边 ⇒ 并行发散）。
@@ -134,7 +139,7 @@ type GraphNode struct {
 type GraphEdge struct {
 	From string `yaml:"from"`
 	To   string `yaml:"to"`
-	Port string `yaml:"port"`
+	Port string `yaml:"port,omitempty"`
 }
 
 // GraphDef 图模型工作流文档（spec YAML 顶层 = 本结构）。
@@ -143,16 +148,16 @@ type GraphEdge struct {
 // **链内部长什么样**是两件事，前者不变，后者换成图。
 type GraphDef struct {
 	Slug          string      `yaml:"slug"`
-	Name          string      `yaml:"name"`
-	Description   string      `yaml:"description"`
+	Name          string      `yaml:"name,omitempty"`
+	Description   string      `yaml:"description,omitempty"`
 	Version       int         `yaml:"version"`
-	RoutePriority string      `yaml:"route_priority"`
-	RouteGroup    string      `yaml:"route_group"`
-	RouteKeywords []string    `yaml:"route_keywords"`
-	Symptoms      []string    `yaml:"symptoms"`
-	RouteDesc     string      `yaml:"route_desc"`
+	RoutePriority string      `yaml:"route_priority,omitempty"`
+	RouteGroup    string      `yaml:"route_group,omitempty"`
+	RouteKeywords []string    `yaml:"route_keywords,omitempty"`
+	Symptoms      []string    `yaml:"symptoms,omitempty"`
+	RouteDesc     string      `yaml:"route_desc,omitempty"`
 	Nodes         []GraphNode `yaml:"nodes"`
-	Edges         []GraphEdge `yaml:"edges"`
+	Edges         []GraphEdge `yaml:"edges,omitempty"`
 }
 
 // GraphNodeType 归一节点类型（type 缺省 agent，与 v2 同口径）。

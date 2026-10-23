@@ -22,15 +22,32 @@ import * as chainsApi from '../../../api/chains';
 import { errMsg } from '../../../api/client';
 import type { ExpertView, McpServerView } from '../../../types/api';
 import {
+  DEFAULT_VALUE_KINDS,
+  DEFAULT_VALUE_KIND_LABELS,
   GRAPH_CASE_DEFAULT,
   GRAPH_NODE_ID_RE,
   GRAPH_ON_ERRORS,
   chainTypeMeta,
+  convertDefaultValue,
+  defaultValueFromText,
+  defaultValueKind,
+  defaultValueToText,
   graphEffectiveOnError,
   graphNodeType,
+  insertVarToken,
   upstreamNodeIds,
+  whenValueFromText,
+  whenValueToText,
 } from '../../../utils/chainGraph';
-import type { ChainNodeType, ChainStepVM, GraphCaseVM, GraphEdgeVM, GraphNodeVM, GraphWhenVM } from '../../../utils/chainGraph';
+import type {
+  ChainNodeType,
+  ChainStepVM,
+  DefaultValueKind,
+  GraphCaseVM,
+  GraphEdgeVM,
+  GraphNodeVM,
+  GraphWhenVM,
+} from '../../../utils/chainGraph';
 import { tryParse } from './helpers';
 import { GRAPH_TYPE_OPTIONS } from './constants';
 
@@ -382,15 +399,31 @@ function whenOpOptions(field: string): { value: string; label: string }[] {
   }
 }
 
-// 取输入框 DOM 节点（antd Input/TextArea 的 ref 形状各版本不同，逐个兜底）。
-function domNodeOf(ref: { current: any }): HTMLInputElement | HTMLTextAreaElement | null {
+// 取输入框 DOM 节点（antd 的 ref 形状逐版本不同，逐个兜底）。
+//
+// antd v5 的形状：Input ref 暴露 `.input`（DOM 节点），TextArea ref 暴露
+// `.resizableTextArea.textArea`；老形状是 `.inputElement` / `.resizableTextArea.textArea`。
+// **漏了 `.input` 就没有光标位置**——变量选择器会退化成「追加到末尾」（此前的老毛病）。
+// 导出供单测钉住（形状判错 ⇒ 变量只能追加到末尾，用户看不出差别）。
+export function domNodeOf(ref: { current: any }): HTMLInputElement | HTMLTextAreaElement | null {
   const r = ref.current as
-    | (HTMLInputElement & { inputElement?: HTMLInputElement; resizableTextArea?: { textArea?: HTMLTextAreaElement } })
+    | (HTMLInputElement & {
+        inputElement?: HTMLInputElement;
+        resizableTextArea?: { textArea?: HTMLTextAreaElement };
+      })
+    | {
+        input?: HTMLInputElement | null;
+        inputElement?: unknown;
+        resizableTextArea?: { textArea?: HTMLTextAreaElement };
+      }
     | null;
   if (!r) return null;
   if (typeof HTMLInputElement !== 'undefined' && r instanceof HTMLInputElement) return r;
   if (typeof HTMLTextAreaElement !== 'undefined' && r instanceof HTMLTextAreaElement) return r;
-  return r.inputElement ?? r.resizableTextArea?.textArea ?? null;
+  const cand = (r as { input?: HTMLInputElement | null }).input ?? r.resizableTextArea?.textArea ?? null;
+  if (typeof HTMLInputElement !== 'undefined' && cand instanceof HTMLInputElement) return cand;
+  if (typeof HTMLTextAreaElement !== 'undefined' && cand instanceof HTMLTextAreaElement) return cand;
+  return null;
 }
 
 // 变量选择器：从「上游节点产出 + 系统变量」里选，插入 {{...}} 到目标字段。
@@ -426,12 +459,12 @@ function VarPicker({
     const el = domNodeOf(inputRef);
     const start = el?.selectionStart ?? value.length;
     const end = el?.selectionEnd ?? start;
-    const next = `${value.slice(0, start)}${token}${value.slice(end)}`;
-    onChange(next);
-    const caret = start + token.length;
+    // 插到光标处（拿不到光标才退化成追加到末尾）——纯函数在 chainGraph/edit.ts。
+    const next = insertVarToken(value, token, { start, end });
+    onChange(next.text);
     requestAnimationFrame(() => {
       const node = domNodeOf(inputRef);
-      node?.setSelectionRange(caret, caret);
+      node?.setSelectionRange(next.caret, next.caret);
       node?.focus();
     });
   };
@@ -575,12 +608,19 @@ function ArgRow({
 
 function GraphConditionPanel({ node, upstream, onChange }: GraphPanelProps): JSX.Element {
   const cases = node.cases ?? [];
+  // 每个 case 的 value 输入框 ref（变量选择器要拿光标位置 ⇒ 必须真 ref，不是空壳）。
+  const valRefs = useRef<{ current: any }[]>([]);
   const setCase = (idx: number, patch: Partial<GraphCaseVM>): void => {
     onChange({ cases: cases.map((c, i) => (i === idx ? { ...c, ...patch } : c)) });
   };
   const setWhen = (idx: number, patch: Partial<GraphWhenVM>): void => {
     const cur = cases[idx]?.when ?? { field: '', op: 'eq', value: '' };
     setCase(idx, { when: { ...cur, ...patch } });
+  };
+  // value 的文本形态：in/contains 是列表（逗号分隔一行编辑），其余是标量。
+  const setValueText = (idx: number, text: string): void => {
+    const cur = cases[idx]?.when ?? { field: '', op: 'eq', value: '' };
+    setWhen(idx, { value: whenValueFromText(cur.op, text) });
   };
   return (
     <>
@@ -590,11 +630,8 @@ function GraphConditionPanel({ node, upstream, onChange }: GraphPanelProps): JSX
       {cases.map((c, i) => {
         const field = c.when?.field ?? '';
         const op = c.when?.op ?? 'eq';
-        const valText = Array.isArray(c.when?.value)
-          ? c.when.value.join(',')
-          : c.when?.value === undefined
-            ? ''
-            : String(c.when.value);
+        const valText = whenValueToText(c.when?.value);
+        const holder = valRefs.current[i] ?? (valRefs.current[i] = { current: null });
         return (
           <div key={i} style={{ border: '1px solid var(--border)', borderRadius: 6, padding: 6, marginTop: 6 }}>
             <Space.Compact block>
@@ -624,22 +661,16 @@ function GraphConditionPanel({ node, upstream, onChange }: GraphPanelProps): JSX
                     onChange={(v) => setWhen(i, { op: v })}
                   />
                   <Input
+                    ref={(el) => {
+                      holder.current = el;
+                    }}
                     value={valText}
                     placeholder="值（in/contains 用逗号分隔）"
-                    onChange={(e) =>
-                      setWhen(i, {
-                        value:
-                          op === 'in' || op === 'contains'
-                            ? e.target.value
-                              .split(/[,，]/)
-                              .map((s) => s.trim())
-                              .filter((s) => s !== '')
-                            : e.target.value,
-                      })
-                    }
+                    onChange={(e) => setValueText(i, e.target.value)}
                   />
                 </Space.Compact>
-                <VarPicker value={valText} onChange={(v) => setWhen(i, { value: v })} upstream={upstream} inputRef={{ current: null }} />
+                {/* 变量选择器接到 when.value：可选上游节点产出，插到光标处 */}
+                <VarPicker value={valText} onChange={(v) => setValueText(i, v)} upstream={upstream} inputRef={holder} />
               </>
             )}
           </div>
@@ -735,6 +766,71 @@ function GraphIdField({ node, onRename }: { node: GraphNodeVM; onRename: (id: st
   );
 }
 
+// default_value 字段（Go 侧 DefaultValue 是 any：字符串/数字/布尔都合法）。
+// 面板给类型选择 + 对应输入框，回写时按类型序列化（YAML 里是标量，不是字符串）。
+function DefaultValueField({
+  nodeId,
+  value,
+  onChange,
+}: {
+  nodeId: string;
+  value: unknown;
+  onChange: (v: unknown) => void;
+}): JSX.Element {
+  // 类型选择是**面板态**（不从值反推——用户刚切到「数字」还没输入时值仍是字符串，
+  // 反推会把选择弹回去）。换节点时按值重置（依赖写全，但只在换节点那一刻生效）。
+  const [kind, setKind] = useState<DefaultValueKind>(() => defaultValueKind(value));
+  const prevNodeRef = useRef(nodeId);
+  useEffect(() => {
+    if (prevNodeRef.current === nodeId) return;
+    prevNodeRef.current = nodeId;
+    setKind(defaultValueKind(value));
+  }, [nodeId, value]);
+  const pickKind = (k: DefaultValueKind): void => {
+    setKind(k);
+    onChange(convertDefaultValue(value, k));
+  };
+  return (
+    <Space.Compact block>
+      <Select
+        style={{ width: 110 }}
+        value={kind}
+        options={DEFAULT_VALUE_KINDS.map((k) => ({ value: k, label: DEFAULT_VALUE_KIND_LABELS[k] }))}
+        onChange={(v) => pickKind(v as DefaultValueKind)}
+      />
+      {kind === 'number' && (
+        <InputNumber
+          style={{ width: '60%' }}
+          placeholder="失败时写进变量池的数字"
+          value={typeof value === 'number' ? value : undefined}
+          onChange={(v) => onChange(v === null ? undefined : v)}
+        />
+      )}
+      {kind === 'boolean' && (
+        <Select
+          style={{ width: '60%' }}
+          allowClear
+          placeholder="true / false"
+          value={typeof value === 'boolean' ? value : undefined}
+          options={[
+            { value: true, label: 'true' },
+            { value: false, label: 'false' },
+          ]}
+          onChange={(v) => onChange(v === undefined ? undefined : v)}
+        />
+      )}
+      {kind === 'string' && (
+        <Input
+          style={{ width: '60%' }}
+          placeholder="失败时写进变量池的值"
+          value={defaultValueToText(value)}
+          onChange={(e) => onChange(defaultValueFromText('string', e.target.value))}
+        />
+      )}
+    </Space.Compact>
+  );
+}
+
 // 图模型节点属性面板（v3）：通用字段 + 类型专属字段 + 错误策略/重试/超时。
 export function GraphNodePropPanel(props: GraphNodePanelProps): JSX.Element {
   const { node, nodes, edges, onChange, onRename } = props;
@@ -788,12 +884,12 @@ export function GraphNodePropPanel(props: GraphNodePanelProps): JSX.Element {
         onChange={(v) => onChange({ on_error: v })}
       />
       {eff === 'default-value' && (
-        <Input
-          addonBefore="默认值"
-          placeholder="失败时写进变量池的值"
-          value={typeof node.default_value === 'string' ? node.default_value : node.default_value === undefined ? '' : JSON.stringify(node.default_value)}
-          onChange={(e) => onChange({ default_value: e.target.value })}
-        />
+        <>
+          <Typography.Text type="secondary" style={{ fontSize: 11 }}>
+            default_value（失败时写进变量池；后端接受任意 YAML 标量）
+          </Typography.Text>
+          <DefaultValueField nodeId={node.id} value={node.default_value} onChange={(v) => onChange({ default_value: v })} />
+        </>
       )}
       <Space.Compact block>
         <InputNumber

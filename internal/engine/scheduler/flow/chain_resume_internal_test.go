@@ -47,9 +47,15 @@ func chainResumeFixture(t *testing.T) (*Engine, *gorm.DB, *atomic.Int64) {
 		calls.Add(1)
 		return llm.MockReplyText()
 	}
-	ch := &agents.ChainDef{Slug: chainResumeSlug, Steps: []agents.ChainStep{
-		{Agent: "specialists/memory-analysis", Instruction: "内存分析 {{input}}"},
-		{Agent: "specialists/io-analysis", Instruction: "IO 分析 {{input}}"},
+	// 图模型链（v3）：v2 树执行面已退役（spec 2026-10-22 §5.9），依赖它的判据
+	// 一并迁到图模型——**续跑锚点从层级 path 变成 node_id**（稳定，不随插删节点漂）。
+	ch := &agents.ChainDef{Slug: chainResumeSlug, Graph: &agents.GraphDef{
+		Version: agents.GraphVersion,
+		Nodes: []agents.GraphNode{
+			{ID: "n1", Type: agents.GraphNodeAgent, Agent: "specialists/memory-analysis", Instruction: "内存分析 {{input}}"},
+			{ID: "n2", Type: agents.GraphNodeAgent, Agent: "specialists/io-analysis", Instruction: "IO 分析 {{input}}"},
+		},
+		Edges: []agents.GraphEdge{{From: "n1", To: "n2"}},
 	}}
 	// 链顶合成 def 并入注册表喂 Guard（与 run.go「可派发不可路由」同语义）。双注册表：
 	// WithExtraDefs 产出的合并表丢失 assets（既有装配问题，与本批无关），Runner 仍持
@@ -72,7 +78,7 @@ func TestChainResumeReuse(t *testing.T) {
 
 	// 锚点：节点 0 已完成（同链+同输入）
 	row := &model.ChainResume{SessionID: "s1", ChainSlug: chainResumeSlug, InputSHA: chainInputHash("同一输入")}
-	repo.SetChainResumeNodes(row, []repo.ChainResumeNode{{Path: "0", Ref: "specialists/memory-analysis",
+	repo.SetChainResumeNodes(row, []repo.ChainResumeNode{{Path: "n1", Ref: "specialists/memory-analysis",
 		Report: `{"agent_name":"specialists/memory-analysis","domain":"内存","symptom":"x","conclusion":"上轮内存结论：RSS 峰值 92%","confidence":"high","summary":"上轮内存分析已完成","scope":"in"}`}})
 	_ = repo.SaveChainResume(ctx, db, row)
 
@@ -105,7 +111,7 @@ func TestChainResumeInputMismatchResets(t *testing.T) {
 	ctx := context.Background()
 	_ = repo.CreateSession(ctx, db, &model.Session{SessionID: "s1", CaseID: "c1", Status: model.SessionCreated})
 	row := &model.ChainResume{SessionID: "s1", ChainSlug: chainResumeSlug, InputSHA: chainInputHash("旧输入")}
-	repo.SetChainResumeNodes(row, []repo.ChainResumeNode{{Path: "0", Ref: "specialists/memory-analysis",
+	repo.SetChainResumeNodes(row, []repo.ChainResumeNode{{Path: "n1", Ref: "specialists/memory-analysis",
 		Report: `{"agent_name":"specialists/memory-analysis","domain":"内存","symptom":"x","conclusion":"旧结论","confidence":"high","summary":"旧","scope":"in"}`}})
 	_ = repo.SaveChainResume(ctx, db, row)
 
@@ -129,11 +135,11 @@ func TestChainResumeProgressKeptOnError(t *testing.T) {
 	sess := &model.Session{SessionID: "s1", CaseID: "c1", Status: model.SessionRunning}
 	// 直接调 load+record 的进度语义：模拟节点 0 完成后进程死亡
 	st := &contract.ChainRunState{ChainSlug: chainResumeSlug, Input: "x"}
-	st.Resume, st.ResumeRow = s.loadChainResume(ctx, db, "s1", chainResumeSlug, "输入A", liveChainPaths(s.c.Deps().Chains[chainResumeSlug].Steps))
+	st.Resume, st.ResumeRow = s.loadChainResume(ctx, db, "s1", chainResumeSlug, "输入A", liveGraphNodeIDs(s.c.Deps().Chains[chainResumeSlug].Graph))
 	if len(st.Resume) != 0 || st.ResumeRow == nil || len(repo.ChainResumeNodes(st.ResumeRow)) != 0 {
 		t.Fatal("无锚点应返回空复用表+未落库的从零记行")
 	}
-	s.recordChainResume(sess, st, "0", "specialists/memory-analysis", &protocol.Report{AgentName: "specialists/memory-analysis", Domain: "内存",
+	s.recordChainResume(sess, st, "n1", "specialists/memory-analysis", &protocol.Report{AgentName: "specialists/memory-analysis", Domain: "内存",
 		Symptom: "检测对象：localhost。", Conclusion: "上轮内存结论", Confidence: protocol.ConfidenceHigh,
 		Summary: "上轮内存分析", Scope: "in"})
 	row, err := repo.GetChainResume(ctx, db, "s1")
@@ -141,7 +147,7 @@ func TestChainResumeProgressKeptOnError(t *testing.T) {
 		t.Fatalf("节点完成应落锚点行: %v %+v", err, row)
 	}
 	// 换输入 → 锚点重置
-	if st.Resume, st.ResumeRow = s.loadChainResume(ctx, db, "s1", chainResumeSlug, "输入B", liveChainPaths(s.c.Deps().Chains[chainResumeSlug].Steps)); len(st.Resume) != 0 {
+	if st.Resume, st.ResumeRow = s.loadChainResume(ctx, db, "s1", chainResumeSlug, "输入B", liveGraphNodeIDs(s.c.Deps().Chains[chainResumeSlug].Graph)); len(st.Resume) != 0 {
 		t.Fatal("换输入不应复用")
 	}
 	if row, _ := repo.GetChainResume(ctx, db, "s1"); row != nil {
@@ -155,21 +161,21 @@ func TestChainResumePrunesStalePaths(t *testing.T) {
 	s, db, _ := chainResumeFixture(t)
 	ctx := context.Background()
 	_ = repo.CreateSession(ctx, db, &model.Session{SessionID: "s1", CaseID: "c1", Status: model.SessionCreated})
-	steps := s.c.Deps().Chains[chainResumeSlug].Steps // 夹具链 2 个节点 → 活路径仅 "0" 与 "1"
+	// 夹具链 2 个节点 → 活锚点仅 "n1" 与 "n2"（node_id 口径）
 	row := &model.ChainResume{SessionID: "s1", ChainSlug: chainResumeSlug, InputSHA: chainInputHash("同一输入")}
 	repo.SetChainResumeNodes(row, []repo.ChainResumeNode{
-		{Path: "0", Ref: "specialists/memory-analysis", Report: `{"agent_name":"a","domain":"d","symptom":"x","conclusion":"活条目","confidence":"high","summary":"活","scope":"in"}`},
-		{Path: "7", Ref: "specialists/deleted-node", Report: `{"agent_name":"b","domain":"d","symptom":"x","conclusion":"陈旧条目","confidence":"high","summary":"旧","scope":"in"}`},
-		{Path: "3/branch/1/0", Ref: "specialists/deleted-branch", Report: `{"agent_name":"c","domain":"d","symptom":"x","conclusion":"陈旧分支条目","confidence":"high","summary":"旧","scope":"in"}`},
+		{Path: "n1", Ref: "specialists/memory-analysis", Report: `{"agent_name":"a","domain":"d","symptom":"x","conclusion":"活条目","confidence":"high","summary":"活","scope":"in"}`},
+		{Path: "gone", Ref: "specialists/deleted-node", Report: `{"agent_name":"b","domain":"d","symptom":"x","conclusion":"陈旧条目","confidence":"high","summary":"旧","scope":"in"}`},
+		{Path: "old-branch", Ref: "specialists/deleted-branch", Report: `{"agent_name":"c","domain":"d","symptom":"x","conclusion":"陈旧分支条目","confidence":"high","summary":"旧","scope":"in"}`},
 	})
 	_ = repo.SaveChainResume(ctx, db, row)
 
-	resume, got := s.loadChainResume(ctx, db, "s1", chainResumeSlug, "同一输入", liveChainPaths(steps))
+	resume, got := s.loadChainResume(ctx, db, "s1", chainResumeSlug, "同一输入", liveGraphNodeIDs(s.c.Deps().Chains[chainResumeSlug].Graph))
 	if len(resume) != 1 {
 		t.Fatalf("复用表应只留链图内的活条目 1 条，实得 %d: %+v", len(resume), resume)
 	}
-	if n, ok := resume["0"]; !ok || n.Ref != "specialists/memory-analysis" {
-		t.Fatalf("活条目 path=0 应保留: %+v", resume)
+	if n, ok := resume["n1"]; !ok || n.Ref != "specialists/memory-analysis" {
+		t.Fatalf("活条目 path=n1 应保留（node_id 口径）: %+v", resume)
 	}
 	if _, ok := resume["7"]; ok {
 		t.Fatal("已删节点的陈旧条目不应进复用表")
@@ -179,7 +185,7 @@ func TestChainResumePrunesStalePaths(t *testing.T) {
 	}
 	// 落库行同步裁剪（recordChainResume 按行增量覆写，不裁就会一直带着陈旧条目落库）
 	nodes := repo.ChainResumeNodes(got)
-	if len(nodes) != 1 || nodes[0].Path != "0" {
+	if len(nodes) != 1 || nodes[0].Path != "n1" {
 		t.Fatalf("锚点行应只留活条目 1 条: %+v", nodes)
 	}
 }
@@ -191,7 +197,7 @@ func TestChainResumeReadFailureKeepsAnchor(t *testing.T) {
 	ctx := context.Background()
 	_ = repo.CreateSession(ctx, db, &model.Session{SessionID: "s1", CaseID: "c1", Status: model.SessionCreated})
 	row := &model.ChainResume{SessionID: "s1", ChainSlug: chainResumeSlug, InputSHA: chainInputHash("同一输入")}
-	repo.SetChainResumeNodes(row, []repo.ChainResumeNode{{Path: "0", Ref: "specialists/memory-analysis",
+	repo.SetChainResumeNodes(row, []repo.ChainResumeNode{{Path: "n1", Ref: "specialists/memory-analysis",
 		Report: `{"agent_name":"a","domain":"d","symptom":"x","conclusion":"存量进度","confidence":"high","summary":"存","scope":"in"}`}})
 	_ = repo.SaveChainResume(ctx, db, row)
 
@@ -199,7 +205,7 @@ func TestChainResumeReadFailureKeepsAnchor(t *testing.T) {
 	if err := db.Migrator().DropTable(&model.ChainResume{}); err != nil {
 		t.Fatalf("删表造故障失败: %v", err)
 	}
-	resume, got := s.loadChainResume(ctx, db, "s1", chainResumeSlug, "同一输入", liveChainPaths(s.c.Deps().Chains[chainResumeSlug].Steps))
+	resume, got := s.loadChainResume(ctx, db, "s1", chainResumeSlug, "同一输入", liveGraphNodeIDs(s.c.Deps().Chains[chainResumeSlug].Graph))
 	if len(resume) != 0 {
 		t.Fatalf("读失败不应给出可复用条目: %+v", resume)
 	}

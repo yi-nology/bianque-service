@@ -9,12 +9,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/adjudicate"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
-	"runtime/debug"
 	"strings"
-
-	syncx "github.com/oekit/concurrency/syncx"
 
 	"git.enjoye.top/enjoydream/bianque/internal/agents"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/executors"
@@ -41,68 +37,6 @@ func (e *Engine) pubChainNode(sess *model.Session, st *contract.ChainRunState, p
 		payload[k] = v
 	}
 	e.c.Publisher().Pub(sess.SessionID, sess.CaseID, nil, eventbus.EventChainNode, "info", payload)
-}
-
-// execChainSteps 先序执行一段节点（condition 命中分支递归，嵌套 condition 自二期三批
-// 解禁——引擎本就递归）；返回是否出错（闸门驳回不算错——记入 st.Aborted 由调用方收口）。
-// prefix 为本段节点的路径前缀（""=主干；"1/then/"=节点 1 命中分支；"3/branch/0/"=并行分支）。
-func (e *Engine) execChainSteps(ctx context.Context, sess *model.Session, topID *uint64,
-	steps []agents.ChainStep, st *contract.ChainRunState, prefix string) error {
-	for i, node := range steps {
-		path := prefix + fmt.Sprintf("%d", i)
-		if st.Aborted != "" { // 链已终止：余下节点（含分支/并行子图内）逐个 skip 留痕
-			if agents.ChainStepType(node) == "parallel" {
-				for bi, br := range node.Branches {
-					e.markBranchSkipped(ctx, sess, topID, st, br.Steps, fmt.Sprintf("%s/branch/%d/", path, bi))
-				}
-			} else {
-				e.skipChainNode(ctx, sess, topID, st, node, path)
-			}
-			continue
-		}
-		switch agents.ChainStepType(node) {
-		case "agent":
-			// 断点续跑复用（批次三十八）：path+ref 双重比对命中 → 直接采信上一轮报告，
-			// 不建环节行不烧 LLM；画布以 reused 标记留痕。
-			if e.ResumeReplay(sess, st, path, node.Agent, "agent") {
-				continue
-			}
-			// 模板渲染带 sess.Host：与并行分支/execute/approval 同一 {{host}} 语义
-			//（此前主干传空串，模板作者在主干用 {{host}} 会拿到残句——2026-09-21 审计）。
-			// 续跑记录是主干专属策略：成功报告回传后落 resume。
-			if rep, _ := e.runAgentNode(ctx, sess, topID, st, node, path, st.Chain, "链步骤失败"); rep != nil {
-				e.recordChainResume(sess, st, path, node.Agent, rep)
-			}
-		case "tool":
-			if e.ResumeReplay(sess, st, path, node.Tool, "tool") {
-				continue
-			}
-			rep, _ := e.runToolNode(ctx, sess, topID, st, node, path)
-			st.Append(rep)
-			if !adjudicate.IsPlaceholder(*rep) { // 失败降级占位不作续跑进度（deny-by-default）
-				e.recordChainResume(sess, st, path, node.Tool, rep)
-			}
-		case "condition":
-			e.runConditionNode(ctx, sess, topID, st, node, path)
-		case "parallel":
-			e.runParallelNode(ctx, sess, topID, st, node, path)
-		case "approval":
-			if _, err := e.runApprovalNode(ctx, sess, topID, st, node, path); err != nil {
-				return err // 取消/停机等：上抛给 runPackChain 按既有错误路径收口
-			}
-			// 驳回/超时：st.Aborted 已置，下一轮循环按其统一 skip 余下节点
-		case "execute":
-			if err := e.runExecuteNode(ctx, sess, topID, st, node, path); err != nil {
-				return err
-			}
-		case "notify":
-			e.runNotifyNode(ctx, sess, topID, st, node, path)
-		default: // 校验层已拦；防御兜底按降级记
-			dr := rpt.DegradedReport(st.ChainSlug, fmt.Errorf("未知节点类型 %q", node.Type))
-			st.Append(&dr)
-		}
-	}
-	return nil
 }
 
 // runAgentNode agent 节点共用执行器（主干与并行分支此前两处逐字复制，仅降级文案与
@@ -281,90 +215,6 @@ func (e *Engine) runExecuteNode(ctx context.Context, sess *model.Session, topID 
 	return nil
 }
 
-// runParallelNode 并行子图（spec §15.1）：goroutine+WaitGroup 并发跑各分支（照 faultChain
-// 「按 index 写结果免锁」）；序号预分配（主状态 seq 一次性推进 ∑分支节点数，各分支在
-// 预分配段内落行——并行期零共享写）；分支内仅 agent/tool（校验层把门），失败按 degraded
-// 占位不阻塞他支。合并：分支报告按分支序追加；last=合并集中置信度最低者（木桶，平手取
-// 分支序靠前者——后续 condition 判定域确定性可重放）。
-func (e *Engine) runParallelNode(ctx context.Context, sess *model.Session, topID *uint64,
-	st *contract.ChainRunState, node agents.ChainStep, path string) {
-	e.pubChainNode(sess, st, path, "parallel", "running", nil)
-	sizes := make([]int, len(node.Branches))
-	total := 0
-	for i, br := range node.Branches {
-		sizes[i] = agents.FlattenChainSteps(br.Steps)
-		total += sizes[i]
-	}
-	base := st.Seq + 1
-	st.Seq += total                                     // 预分配序号段
-	arts := append([]protocol.Report(nil), st.Chain...) // 并行期 artifacts 只读快照
-	// 按 index 写结果免锁的扇出骨架单源 syncx.FanIn。
-	results := syncx.FanIn(len(node.Branches), func(i int) (out []protocol.Report) {
-		br := node.Branches[i]
-		// 分支 panic 就地收敛（与 runFanoutChild 同口径）：recoverPanic 只护 HandleTask
-		// 主协程，分支协程里 SDK 回调/事件载荷的 panic 不接住会打死进程；oekit
-		// concurrency v0.4.0 的 FanIn 内部 GoSafe 兜底会把整支变空槽静默缺失——
-		// 收敛为 degraded 占位保链完整，panic 值留痕（批三百四十三）。
-		defer func() {
-			if r := recover(); r != nil {
-				e.c.Logf("chain=%s 并行分支 %d panic 就地收敛: %v\n%s", st.ChainSlug, i, r, debug.Stack())
-				out = append(out, rpt.DegradedReport(chainBranchSlug(br, i),
-					fmt.Errorf("并行分支 panic: %v", r)))
-			}
-		}()
-		// 分支本地状态：seq 从本分支预分配段起点递进；chain/last 均为分支私有，
-		// FanIn 收齐后由主协程统一合并（并行期对主状态零写）。
-		bst := &contract.ChainRunState{ChainSlug: st.ChainSlug, Input: st.Input, Seq: base - 1}
-		for k := 0; k < i; k++ {
-			bst.Seq += sizes[k]
-		}
-		for j, n := range br.Steps {
-			npath := fmt.Sprintf("%s/branch/%d/%d", path, i, j)
-			switch agents.ChainStepType(n) {
-			case "agent":
-				// 渲染/钉扎/留痕/指标与主干同一执行器（runAgentNode）：artifacts=并行前
-				// 只读快照；续跑记录不作（分支内失败按 degraded 占位不阻塞他支）。
-				_, _ = e.runAgentNode(ctx, sess, topID, bst, n, npath, arts, "并行分支步骤失败")
-			case "tool":
-				trep, _ := e.runToolNode(ctx, sess, topID, bst, n, npath)
-				bst.Append(trep)
-			}
-		}
-		return bst.Chain
-	})
-
-	// 主协程合并：分支序追加 + last=木桶最低（确定性）。
-	var merged []protocol.Report
-	for _, rs := range results {
-		merged = append(merged, rs...)
-	}
-	for i := range merged {
-		st.Append(&merged[i])
-	}
-	if low := chainLowest(merged); low != nil {
-		st.Last = low
-	}
-	metrics.ObserveChainNode("parallel", "succeeded")
-	e.pubChainNode(sess, st, path, "parallel", "succeeded", nil)
-	e.c.Publisher().Pub(sess.SessionID, sess.CaseID, nil, eventbus.EventChainParallel, "info", map[string]any{
-		"chain": st.ChainSlug, "branches": branchNames(node.Branches),
-	})
-}
-
-// chainBranchSlug 并行分支 panic 占位报告的标识 slug：分支首个 agent 节点，回退分支
-// Name，再回退序号（degradedReport 只用于标识与聚合占位，不影响判定语义）。
-func chainBranchSlug(br agents.ChainBranch, i int) string {
-	for _, n := range br.Steps {
-		if n.Agent != "" {
-			return n.Agent
-		}
-	}
-	if br.Name != "" {
-		return br.Name
-	}
-	return fmt.Sprintf("branch-%d", i)
-}
-
 // chainLowest 报告集中置信度最低者（high>medium>low；白名单外的值按最低档兜底——
 // 木桶语义下「未知」绝不能冒充最高；平手取先出现者——分支序）。
 func chainLowest(reports []protocol.Report) *protocol.Report {
@@ -383,14 +233,6 @@ func chainLowest(reports []protocol.Report) *protocol.Report {
 		}
 	}
 	return low
-}
-
-func branchNames(brs []agents.ChainBranch) []string {
-	out := make([]string, 0, len(brs))
-	for _, b := range brs {
-		out = append(out, b.Name)
-	}
-	return out
 }
 
 // runNotifyNode 通知节点：有损推送——未配置/失败一律降级留痕，绝不阻塞链。

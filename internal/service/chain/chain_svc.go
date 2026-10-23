@@ -58,7 +58,18 @@ type ChainSvc struct {
 	// 变异工具由审计门按 confirm 策略拦截（返回待批不执行）——试调天然只读兜底。
 	toolInvoker func(ctx context.Context, server, name, argsJSON, host string) (string, error)
 	teams       *identity.TeamSvc // 团队域（批次一百一十六链资产团队化；可 nil=全量退化）
+	// graphBudget 图模型校验预算（批次四百二十；SetGraphBudget 注入，零值=缺省）。
+	//
+	// ⭐ 为什么校验期也要预算（此前只有执行期有）：校验期写死常量、执行期读配置
+	// ⇒ 两个上限互不知情 ⇒「配大了保存无效 / 配小了保存全绿运行腰斩 / 层数这条
+	// 真正会腰斩的限制保存期完全隐形」。现在两侧**共用同一份预算** ⇒ 用户在保存期
+	// 看到的上限与运行期的上限必然一致。
+	graphBudget agents.GraphBudget
 }
+
+// SetGraphBudget 注入图模型校验预算（生产=conf chain.max_graph_nodes/max_graph_depth；
+// 零值=用 agents 包的缺省常量）。校验期与执行期共用同一份口径。
+func (s *ChainSvc) SetGraphBudget(b agents.GraphBudget) { s.graphBudget = b }
 
 // NewChainSvc 构造；sessions 为空则 Run 不可用（400 收口）。
 func NewChainSvc(db *gorm.DB, bus *eventbus.Bus, sessions *session.SessionSvc) *ChainSvc {
@@ -531,7 +542,7 @@ func (s *ChainSvc) ValidateSpec(slug string, specYAML []byte) (*agents.ChainDef,
 	if def.IsGraph() {
 		// 图模型：图级校验（环/悬空边/多入口/变量引用/预算…，spec 2026-10-22 §5.2）
 		// + 节点字段规则（agents.ValidateGraph 内含，与 v2 同款逐字文案）。
-		probs = append(probs, agents.ValidateGraph(def.Graph)...)
+		probs = append(probs, agents.ValidateGraphWithBudget(def.Graph, s.graphBudget)...)
 	} else {
 		// v2 树模型：**结构问题照报**（退役 ≠ 不再校验——用户写的 v2 若同时有结构
 		// 缺陷，两条都要看见，不能让「已退役」把结构问题盖掉），**另加退役闸门**：

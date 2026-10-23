@@ -316,7 +316,13 @@ func setupDomainPacks(ctx context.Context, cfg *conf.Config, db *gorm.DB,
 		packOff[n] = true
 	}
 	out, err := agents.LoadExperts(os.DirFS(cfg.Experts.Dir), cfg.Scheduler.MaxDepth,
-		agents.WithDisabledPacks(packOff))
+		agents.WithDisabledPacks(packOff),
+		// 图模型校验预算（批次四百二十）：包链装载期与控制台保存期、引擎执行期
+		// 共用同一份口径（conf chain.max_graph_nodes/max_graph_depth）。
+		agents.WithGraphBudget(agents.GraphBudget{
+			MaxNodes: cfg.Chain.MaxGraphNodes,
+			MaxDepth: cfg.Chain.MaxGraphDepth,
+		}))
 	if err != nil {
 		return nil, nil, err
 	}
@@ -617,6 +623,12 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 	// 启用模板的合成链顶 def 在 Guard 构建点并入（可派发不可路由：只喂 Guard，不动
 	// 路由表/名册/插拔视图）；Run 缝待 sessions 就绪回填，bus 就绪后补挂广播。
 	chainsSvc := service.NewChainSvc(db, nil, nil)
+	// 图模型校验预算（批次四百二十）：校验期与执行期**共用同一份**（conf 驱动）。
+	// 此前校验期写死常量 20、执行期读配置 ⇒ 配大了保存无效、配小了保存全绿运行腰斩。
+	chainsSvc.SetGraphBudget(agents.GraphBudget{
+		MaxNodes: cfg.Chain.MaxGraphNodes,
+		MaxDepth: cfg.Chain.MaxGraphDepth,
+	})
 	chainsSvc.SetRegistered(func(slug string) bool {
 		_, ok := snapStore.Load().Reg.Get(slug)
 		return ok

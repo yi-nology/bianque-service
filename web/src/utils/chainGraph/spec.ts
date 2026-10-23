@@ -11,6 +11,7 @@ import {
   CHAIN_NODE_MAX,
   GRAPH_CASE_DEFAULT,
   GRAPH_NODE_ID_RE,
+  GRAPH_DEPTH_MAX,
   GRAPH_NODE_MAX,
   GRAPH_NODE_TYPES,
   GRAPH_ON_ERRORS,
@@ -621,6 +622,44 @@ function graphCycleNodes(nodes: GraphNodeVM[], edges: GraphEdgeVM[]): string[] {
   return [...indeg.entries()].filter(([, d]) => d > 0).map(([id]) => id).sort();
 }
 
+// 图的层数（拓扑深度）= 从入口到最深节点的**最长路径**节点数（Go graphDepth）。
+//
+// ⚠️ 环图上无定义（最长路径不存在）⇒ 返回 0（由环检测单独报错，深度不重复报）。
+// 口径与执行期的波次调度一致（wave 逐层推进 ⇒ 层数 = 最长路径）——两侧口径必须
+// 一致，否则「保存说 16 层、运行按 5 层腰斩」。
+function graphDepth(nodes: GraphNodeVM[], edges: GraphEdgeVM[]): number {
+  const indeg = new Map<string, number>();
+  const adj = new Map<string, string[]>();
+  for (const n of nodes) indeg.set(n.id, 0);
+  for (const e of edges) {
+    if (!indeg.has(e.from)) continue;
+    if (!indeg.has(e.to)) continue;
+    const list = adj.get(e.from) ?? [];
+    list.push(e.to);
+    adj.set(e.from, list);
+    indeg.set(e.to, (indeg.get(e.to) ?? 0) + 1);
+  }
+  let queue = [...indeg.entries()].filter(([, d]) => d === 0).map(([id]) => id).sort();
+  let removed = 0;
+  let depth = 0;
+  while (queue.length > 0) {
+    depth++;
+    const next: string[] = [];
+    for (const cur of queue) {
+      removed++;
+      for (const nxt of adj.get(cur) ?? []) {
+        const d = (indeg.get(nxt) ?? 0) - 1;
+        indeg.set(nxt, d);
+        if (d === 0) next.push(nxt);
+      }
+    }
+    next.sort();
+    queue = next;
+  }
+  if (removed !== indeg.size) return 0; // 有环 ⇒ 深度无定义
+  return depth;
+}
+
 // 入口节点（Go graphRoots：无入边者，按 id 排序）。
 function graphRoots(edges: GraphEdgeVM[], byID: Map<string, GraphNodeVM>): string[] {
   const inDeg = new Map<string, number>();
@@ -799,6 +838,14 @@ export function validateGraph(nodes: GraphNodeVM[], edges: GraphEdgeVM[]): strin
         probs.push(`${at}: 出边端口 ${goQuote(port)} 未命中任何 case（可用 case: ${graphCaseIDs(n.cases ?? []).join(', ')}）`);
     }
   });
+  // 死边族校验（批次四百二十，Go 侧 validateGraphDeadEdges 镜像）：
+  // 运行期永不激活的边 ⇒ AND 汇聚不满足 ⇒ 下游 skip ⇒ **链静默截断**
+  // （没有 error、没有 abort、终报显示「跑完了」）。三类：
+  //   1. on_error=fail-branch 的节点没有 fail 出边；
+  //   2. condition 的某个 case 没有出边；
+  //   3. 端口写错（非 condition 节点带 case 端口 / condition 节点带 out 端口）。
+  // 文案带边下标（edges[i]）——控制台靠这个前缀把问题定位到具体那条边。
+  probs.push(...validateGraphDeadEdges(nodes, edges, portEdges));
   // 环检测（Kahn 拓扑）
   const cyc = graphCycleNodes(nodes, edges);
   if (cyc.length > 0)
@@ -817,6 +864,11 @@ export function validateGraph(nodes: GraphNodeVM[], edges: GraphEdgeVM[]): strin
   probs.push(...validateGraphVarRefs(nodes, edges, byID));
   // 节点预算
   if (nodes.length > GRAPH_NODE_MAX) probs.push(`节点总数 ${nodes.length} 超上限 ${GRAPH_NODE_MAX}`);
+  // 层数（拓扑深度）预算（批次四百二十，Go 侧镜像）：校验期此前完全没有 ⇒
+  // 一张 17 层的合法图能存能过校验、运行到第 17 波才被腰斩（「保存零提示、
+  // 运行被腰斩」的隐形失败）。
+  const depth = graphDepth(nodes, edges);
+  if (depth > GRAPH_DEPTH_MAX) probs.push(`图层数（最长路径）${depth} 超上限 ${GRAPH_DEPTH_MAX}`);
   return probs;
 }
 
@@ -857,6 +909,77 @@ function validateGraphVarRefs(
       }
       if (!anc.get(n.id)?.has(head))
         probs.push(`${at}: case ${goQuote(c.id)} 判定域 ${goQuote(c.when.field)} 引用了非上游节点 ${goQuote(head)}`);
+    }
+  });
+  return probs;
+}
+
+// 死边族校验（批次四百二十）——Go 侧 validateGraphDeadEdges 的镜像。
+//
+// 死边 = **运行期永不激活的边**：分支表达在边上（edge.port），端口没人监听
+// ⇒ 该边永不激活 ⇒ AND 汇聚判定不满足 ⇒ 下游节点被 skip ⇒ 链**静默截断**
+// （没有 error、没有 abort、终报显示「跑完了」）。
+//
+// ⭐ 校验期该拦的没拦，等于把一个当场就能说清的问题推到运行期变成「什么都没发生」。
+// 三类：fail-branch 无 fail 出边 / case 无出边 / 端口写错。
+//
+// 文案与 Go 侧**逐字一致**（两源一条法律：Go internal/agents/graph_v3.go
+// 的 validateGraphDeadEdges）——文案漂了没人知道，故判据逐字比对。
+function validateGraphDeadEdges(
+  nodes: GraphNodeVM[],
+  edges: GraphEdgeVM[],
+  portEdges: Map<string, Map<string, number>>,
+): string[] {
+  const probs: string[] = [];
+  // 端口 → 边下标（端口非法类问题要点名「哪条边」）。
+  const portEdgeIdx = new Map<string, Map<string, number>>();
+  edges.forEach((e, i) => {
+    if (!e.from) return;
+    const port = e.port || GRAPH_PORT_OUT;
+    const byPort = portEdgeIdx.get(e.from) ?? new Map<string, number>();
+    if (!byPort.has(port)) byPort.set(port, i);
+    portEdgeIdx.set(e.from, byPort);
+  });
+  nodes.forEach((n, i) => {
+    if (!n.id) return;
+    const at = `nodes[${i}](${n.id})`;
+    const ports = portEdges.get(n.id);
+    const isCond = graphNodeType(n) === 'condition';
+    const idxOf = (port: string): number => portEdgeIdx.get(n.id)?.get(port) ?? 0;
+
+    // 规则 3a：非 condition 节点的端口只能是 out / fail。
+    if (!isCond && ports) {
+      for (const port of [...ports.keys()].sort()) {
+        if (port === GRAPH_PORT_OUT || port === GRAPH_PORT_FAIL) continue;
+        probs.push(
+          `edges[${idxOf(port)}]: ${at} 不是 condition 节点，出边端口 ${goQuote(port)} 永远不会被激活（可用端口: out、fail）`,
+        );
+      }
+    }
+
+    // 规则 1：fail-branch 节点必须有 fail 出边。
+    if (graphEffectiveOnError(n) === 'fail-branch' && (ports?.get(GRAPH_PORT_FAIL) ?? 0) === 0) {
+      probs.push(
+        `${at}: on_error=fail-branch 但没有 fail 出边（该分支运行期无人监听，链会静默截断；请补一条 port=fail 的出边或改用其他错误策略）`,
+      );
+    }
+
+    // 规则 2：condition 的每个 case 至少一条出边。
+    if (isCond) {
+      for (const c of n.cases ?? []) {
+        if (!c.id) continue;
+        if ((ports?.get(c.id) ?? 0) === 0) {
+          probs.push(
+            `${at}: case ${goQuote(c.id)} 无出边（该分支运行期无人监听，链会静默截断；请补一条 port=${c.id} 的出边）`,
+          );
+        }
+      }
+      // 规则 3b：condition 节点不能用 out 端口（运行期只激活命中的 case id）。
+      if ((ports?.get(GRAPH_PORT_OUT) ?? 0) > 0) {
+        probs.push(
+          `edges[${idxOf(GRAPH_PORT_OUT)}]: ${at} 是 condition 节点，出边端口 ${goQuote(GRAPH_PORT_OUT)} 永远不会被激活（condition 按命中的 case id 出边；可用端口: 各 case id）`,
+        );
+      }
     }
   });
   return probs;

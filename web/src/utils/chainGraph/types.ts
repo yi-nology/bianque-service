@@ -150,6 +150,12 @@ export interface GraphEdgeVM {
 export const GRAPH_VERSION = 3;
 // 图模型节点预算上限（Go agents.GraphNodeMax）：v2 树模型仍是 12，两套并存。
 export const GRAPH_NODE_MAX = 20;
+// 图模型层数（拓扑深度）预算上限（Go agents.GraphDepthMax）。
+//
+// ⭐ 与节点上限**同源同义**（批次四百二十）：执行期一直有深度闸，校验期此前
+// **完全没有** ⇒ 一张 17 层的合法图能存能过校验、运行到第 17 波才被腰斩
+// （「保存零提示、运行被腰斩」的隐形失败）。现在校验期也查。
+export const GRAPH_DEPTH_MAX = 16;
 // 节点 id 字符集（Go graphNodeIDRe）：[A-Za-z0-9_-]{1,64}
 export const GRAPH_NODE_ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
 // 图模型节点类型全集（Go GraphNode* 常量；parallel 在 v3 退役）。

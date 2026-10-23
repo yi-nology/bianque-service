@@ -80,7 +80,7 @@ func newGraphFixture(t *testing.T, g *agents.GraphDef) *graphFixture {
 
 // runner 假节点执行器：按 behavior 表产出结果，并记录波次。
 func (f *graphFixture) runner(ctx context.Context, sess *model.Session, topID *uint64,
-	nst *contract.ChainRunState, node *agents.GraphNode, arts []protocol.Report, vars *graphVars, wave int) graphNodeOutcome {
+	nst *contract.ChainRunState, node *agents.GraphNode, arts []protocol.Report, vars *graphVars, wave int, hasFailEdge bool) graphNodeOutcome {
 	beh := f.behavior[node.ID]
 	out := graphNodeOutcome{nodeID: node.ID, status: "succeeded"}
 	f.mu.Lock()
@@ -106,7 +106,7 @@ func (f *graphFixture) runner(ctx context.Context, sess *model.Session, topID *u
 		out.err = fmt.Errorf("假失败: %s", node.ID)
 		// 错误策略裁决复用**生产函数** graphErrPolicy —— 夹具自己复刻一份策略逻辑，
 		// 就会出现「改了生产策略、判据却全绿」的假绿。
-		action, ports, abortReason := graphErrPolicy(node, out.err)
+		action, ports, abortReason := graphErrPolicy(node, out.err, hasFailEdge)
 		switch action {
 		case graphErrTerminate:
 			out.ports = nil
@@ -430,7 +430,7 @@ func TestGraphErrPolicy(t *testing.T) {
 	}
 	for _, c := range cases {
 		n := &agents.GraphNode{ID: "n", Type: agents.GraphNodeAgent, OnError: c.policy}
-		got, _, _ := graphErrPolicy(n, fmt.Errorf("x"))
+		got, _, _ := graphErrPolicy(n, fmt.Errorf("x"), true)
 		if got != c.want {
 			t.Fatalf("策略 %s 应映射到动作 %v，实际 %v", c.policy, c.want, got)
 		}

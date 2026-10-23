@@ -84,6 +84,7 @@ func LoadExperts(fsys fs.FS, maxDepth int, opts ...LoadOption) (*LoadOutcome, er
 	sort.Strings(packs)
 
 	l := newPackLoader()
+	l.graphBudget = o.graphBudget
 	if err := l.loadAllPacks(fsys, packs, o.disabledPacks); err != nil {
 		return nil, err
 	}
@@ -199,6 +200,9 @@ type packLoader struct {
 	changeOwner map[string]string  // 变更块 slug → 首登包（跨包唯一）
 	changeDefs  map[string]*ChangeDef
 	dgs         *diagSink
+	// graphBudget 图模型校验预算（批次四百二十）：包链装载期与控制台保存期、
+	// 引擎执行期共用同一份口径（零值=缺省常量）。
+	graphBudget GraphBudget
 }
 
 // newPackLoader 构造装载累积器。
@@ -220,7 +224,7 @@ func (l *packLoader) loadAllPacks(fsys fs.FS, packs []string, disabledPacks map[
 		if disabledPacks[pack] { // 包级禁用（bq_plugin.disabled）：整包跳过加载
 			continue
 		}
-		meta, err := loadPack(fsys, pack, &l.defs, &l.entries, &l.disamb, l.packOf, l.kwOwner, l.disambOwner, l.dgs, &l.chains)
+		meta, err := loadPack(fsys, pack, &l.defs, &l.entries, &l.disamb, l.graphBudget, l.packOf, l.kwOwner, l.disambOwner, l.dgs, &l.chains)
 		if err != nil {
 			return fmt.Errorf("包 %s: %w", pack, err)
 		}
@@ -424,7 +428,7 @@ func (l *packLoader) checkPromptAssets(fsys fs.FS, reg *Registry) error {
 // loadPack 解析单领域包：pack.yaml（api_version 门）→ 专家子目录（agent.yaml+ui.yaml）
 // → disambiguation.yaml。逐词做跨包冲突分层判定；provenance.json 判定包来源
 // （存在=market，Origin 取 base_url 域名；缺省 core）。
-func loadPack(fsys fs.FS, pack string, defs *[]*AgentDef, entries *[]*RouteEntry, disamb *[]DisambigRule,
+func loadPack(fsys fs.FS, pack string, defs *[]*AgentDef, entries *[]*RouteEntry, disamb *[]DisambigRule, budget GraphBudget,
 	packOf map[string]string, kwOwner map[string]kwFirst, disambOwner map[string]string, dgs *diagSink,
 	chains *map[string]*ChainDef) (*PackMeta, error) {
 	manifest, err := readYAML[PackManifest](fsys, path.Join(pack, "pack.yaml"))
@@ -450,7 +454,7 @@ func loadPack(fsys fs.FS, pack string, defs *[]*AgentDef, entries *[]*RouteEntry
 	}
 
 	// chain.yaml 可选：包声明的诊断链。workflow/ 保留命名空间的白名单=平台已知链 + 本包链声明。
-	if err := loadPackChain(fsys, pack, *chains); err != nil {
+	if err := loadPackChain(fsys, pack, *chains, budget); err != nil {
 		return nil, err
 	}
 	// analyzers.yaml 可选（A1/A7 检查面）：解析与组内判重在子函数。
@@ -556,7 +560,7 @@ func loadPack(fsys fs.FS, pack string, defs *[]*AgentDef, entries *[]*RouteEntry
 
 // loadPackChain 解析包内可选 chain.yaml（缺失即无链，读失败同缺省语义）。workflow/ 保留
 // 命名空间校验、v2 节点规则（与控制台模板同源，两源一条法律）与链入口可路由校验在此。
-func loadPackChain(fsys fs.FS, pack string, chains map[string]*ChainDef) error {
+func loadPackChain(fsys fs.FS, pack string, chains map[string]*ChainDef, budget GraphBudget) error {
 	raw, err := fs.ReadFile(fsys, path.Join(pack, "chain.yaml"))
 	if err != nil {
 		return nil
@@ -585,7 +589,7 @@ func loadPackChain(fsys fs.FS, pack string, chains map[string]*ChainDef) error {
 		// **v2 存量在装载期自动迁移成图**：包内容单源在上游仓（bianque-hub），本仓
 		// 不能逐包改内容；而图模型让包链也拿到变量池/节点级错误策略/node_id 留痕。
 		// 迁移是确定性且幂等的（节点 id 由路径派生）⇒ 同一份包每次装载得到同一张图。
-		g, probs := MigrateChainToGraph(chain)
+		g, probs := MigrateChainToGraphWithBudget(chain, budget)
 		if len(probs) > 0 {
 			return fmt.Errorf("chain %s 迁移到图模型失败: %s", chain.Slug, strings.Join(probs, "; "))
 		}
@@ -606,7 +610,7 @@ func loadPackChain(fsys fs.FS, pack string, chains map[string]*ChainDef) error {
 	if chain.IsGraph() {
 		// 图级校验（环/悬空边/单入口/变量引用/预算）——迁移结果自带校验，
 		// 这里是 v3 原生包链（包作者直接写图模型）的入口校验。
-		if probs := ValidateGraph(chain.Graph); len(probs) > 0 {
+		if probs := ValidateGraphWithBudget(chain.Graph, budget); len(probs) > 0 {
 			return fmt.Errorf("chain %s 图校验失败: %s", chain.Slug, strings.Join(probs, "; "))
 		}
 	}

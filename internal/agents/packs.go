@@ -23,6 +23,14 @@ import (
 // loadOpts LoadExperts 装载选项（variadic 保持既有调用点零改动）。
 type loadOpts struct {
 	disabledPacks map[string]bool // 包级禁用（批次五十三市场运行时）：整包跳过加载
+	graphBudget   GraphBudget     // 图模型校验预算（批次四百二十；零值=缺省常量）
+}
+
+// WithGraphBudget 图模型校验预算（批次四百二十）：包链装载期的图级校验与控制台
+// 模板保存期、引擎执行期**共用同一份**预算（conf chain.max_graph_nodes/
+// max_graph_depth）。零值=用 agents 包缺省常量。
+func WithGraphBudget(b GraphBudget) LoadOption {
+	return func(o *loadOpts) { o.graphBudget = b }
 }
 
 // LoadOption 装载选项函数。

@@ -55,9 +55,14 @@ const (
 
 // 图执行预算缺省值（conf chain.max_graph_nodes / chain.max_graph_depth 可覆盖；
 // 0=走缺省）。
+//
+// ⭐ 缺省值与**校验期同源**（批次四百二十）：此前执行期缺省 64、校验期写死 20
+// ⇒ 两个上限互不知情（合法图 ≤20 ⇒ 64 这档永远够不着；而配小了就出现
+// 「保存全绿、运行腰斩」）。现在两侧共用 agents 包的缺省常量 ⇒ 配置不配时
+// 两侧口径也一致。
 const (
-	graphMaxNodesDefault = 64
-	graphMaxDepthDefault = 16
+	graphMaxNodesDefault = agents.GraphNodeMax
+	graphMaxDepthDefault = agents.GraphDepthMax
 )
 
 // graphEdgeRef 编译后的出边。
@@ -186,7 +191,7 @@ type graphNodeOutcome struct {
 // 靠 e2e 覆盖调度语义——而调度语义恰恰是最容易写错、又最难从端到端现象里
 // 定位的部分（分支走错一条线，表面上只是「结论不对」）。
 type graphNodeRunner func(ctx context.Context, sess *model.Session, topID *uint64,
-	nst *contract.ChainRunState, node *agents.GraphNode, arts []protocol.Report, vars *graphVars, wave int) graphNodeOutcome
+	nst *contract.ChainRunState, node *agents.GraphNode, arts []protocol.Report, vars *graphVars, wave int, hasFailEdge bool) graphNodeOutcome
 
 // execGraph 图模型执行（波次调度）。
 //
@@ -299,6 +304,16 @@ func (e *Engine) execGraphWith(ctx context.Context, sess *model.Session, topID *
 		results := syncx.FanIn(len(runnable), func(i int) graphNodeOutcome {
 			nodeID := runnable[i]
 			node := plan.nodes[nodeID]
+			// 本节点是否真有 fail 出边（批次四百二十）：错误策略裁决要用它判断
+			// 「on_error=fail-branch 但没连 fail 边 ⇒ 退化为 terminate」。
+			// 在调度层算（plan 在这里可见），随 runner 回调传下去。
+			hasFailEdge := false
+			for _, ed := range plan.out[nodeID] {
+				if ed.port == agents.GraphPortFail {
+					hasFailEdge = true
+					break
+				}
+			}
 			nst := &contract.ChainRunState{
 				ChainSlug: st.ChainSlug,
 				Input:     st.Input,
@@ -308,7 +323,7 @@ func (e *Engine) execGraphWith(ctx context.Context, sess *model.Session, topID *
 				ResumeRow: st.ResumeRow,
 				Graph:     true,
 			}
-			return e.graphRunWithRetry(ctx, sess, topID, nst, node, arts, vars, runner, wave)
+			return e.graphRunWithRetry(ctx, sess, topID, nst, node, arts, vars, runner, wave, hasFailEdge)
 		})
 
 		// 合并（按节点 id 序，确定性）：报告入链、续跑凭据串行落库、出边解析。
@@ -433,7 +448,7 @@ func (e *Engine) graphBudget() (maxNodes, maxDepth int) {
 // 由节点声明（retry.max_attempts / retry.backoff_ms）。缺省 1 次=不重试。
 func (e *Engine) graphRunWithRetry(ctx context.Context, sess *model.Session, topID *uint64,
 	nst *contract.ChainRunState, node *agents.GraphNode, arts []protocol.Report, vars *graphVars,
-	runner graphNodeRunner, wave int) graphNodeOutcome {
+	runner graphNodeRunner, wave int, hasFailEdge bool) graphNodeOutcome {
 	attempts, backoff := 1, 0
 	if node.Retry != nil {
 		if node.Retry.MaxAttempts > 1 {
@@ -443,7 +458,7 @@ func (e *Engine) graphRunWithRetry(ctx context.Context, sess *model.Session, top
 	}
 	var out graphNodeOutcome
 	for i := 0; i < attempts; i++ {
-		out = runner(ctx, sess, topID, nst, node, arts, vars, wave)
+		out = runner(ctx, sess, topID, nst, node, arts, vars, wave, hasFailEdge)
 		if out.status != "failed" || out.fatal || i == attempts-1 {
 			return out
 		}
@@ -469,8 +484,8 @@ func (e *Engine) graphRunWithRetry(ctx context.Context, sess *model.Session, top
 // runGraphNode 单节点执行（生产实现；波次内并发调用；本函数不碰共享可变状态——
 // 节点自己的产出写进局部状态与变量池，共享状态的合并由主协程做）。
 func (e *Engine) runGraphNode(ctx context.Context, sess *model.Session, topID *uint64,
-	nst *contract.ChainRunState, node *agents.GraphNode, arts []protocol.Report, vars *graphVars, _ int) graphNodeOutcome {
-	return e.runGraphNodeOnce(ctx, sess, topID, nst, node, arts, vars)
+	nst *contract.ChainRunState, node *agents.GraphNode, arts []protocol.Report, vars *graphVars, _ int, hasFailEdge bool) graphNodeOutcome {
+	return e.runGraphNodeOnce(ctx, sess, topID, nst, node, arts, vars, hasFailEdge)
 }
 
 // graphTransientErr 节点级重试的瞬态判定。
@@ -490,7 +505,7 @@ func graphTransientErr(err error) bool {
 
 // runGraphNodeOnce 单次节点执行。
 func (e *Engine) runGraphNodeOnce(ctx context.Context, sess *model.Session, topID *uint64,
-	nst *contract.ChainRunState, node *agents.GraphNode, arts []protocol.Report, vars *graphVars) graphNodeOutcome {
+	nst *contract.ChainRunState, node *agents.GraphNode, arts []protocol.Report, vars *graphVars, hasFailEdge bool) graphNodeOutcome {
 	out := graphNodeOutcome{nodeID: node.ID, status: "succeeded"}
 	// 节点级超时（只对 agent/tool 生效）：
 	//   - approval 节点等的是**人工决策**，不是计算——套超时会把「等审批」变成
@@ -592,7 +607,15 @@ func (e *Engine) runGraphNodeOnce(ctx context.Context, sess *model.Session, topI
 
 	// 错误策略裁决（节点级）。
 	if out.status == "failed" {
-		action, ports, abortReason := graphErrPolicy(node, out.err)
+		// ⭐ 死边防护（批次四百二十）：fail-branch 的「无 fail 边 ⇒ 退化为 terminate」
+		// 在此**真正生效**——判据是「本节点是否真有 fail 出边」（调度层算好后
+		// 随 runner 回调传入），而不是「策略裁决返回的端口列表是否为空」
+		//（后者恒非空 ⇒ 该分支是死分支）。
+		//
+		// 为什么执行面还要这一层（校验期已拦）：校验期拦的是**保存/装载**；
+		// 运行期这一层防的是**绕过校验的图**（DB 直改 / 遗留行 / 其他写路径）
+		// ⇒ 两层同一条法律（都有牙齿），任一层失效另一层还兜着。
+		action, ports, abortReason := graphErrPolicy(node, out.err, hasFailEdge)
 		switch action {
 		case graphErrTerminate:
 			out.ports = nil
@@ -638,13 +661,23 @@ const (
 // 生产路径（runGraphNode）与测试夹具共用这一条法律——夹具自己复刻一份策略逻辑，
 // 就会出现「改了生产策略、判据却全绿」的假绿（AGENTS.md：夹具不得依赖被测实现，
 // 也不得重实现被测实现）。
-func graphErrPolicy(node *agents.GraphNode, err error) (graphErrAction, []string, string) {
+//
+// hasFailEdge：本节点是否**真有** fail 出边（批次四百二十）。
+// ⭐ 这个参数是「死分支」修复的落点：此前 fail-branch 恒返回 [fail] ⇒ 执行面的
+// 「无 fail 边 ⇒ 退化为 terminate」分支**永不成立** ⇒ 忘连 fail 边的图会
+// **静默截断**（没有 error、没有 abort、终报显示跑完了）。
+// 现在按**实际有没有 fail 出边**裁决：没有 ⇒ 真的退化为 terminate。
+func graphErrPolicy(node *agents.GraphNode, err error, hasFailEdge bool) (graphErrAction, []string, string) {
 	switch node.EffectiveOnError() {
 	case agents.ErrPolicyTerminate:
 		return graphErrTerminate, nil, fmt.Sprintf("节点 %s 失败并按 on_error=terminate 终止：%v", node.ID, err)
 	case agents.ErrPolicyDefaultValue:
 		return graphErrDefault, nil, ""
 	case agents.ErrPolicyFailBranch:
+		if !hasFailEdge {
+			// 无 fail 出边 ⇒ 退化为 terminate（DSL 承诺的语义；不留悬空语义）。
+			return graphErrTerminate, nil, fmt.Sprintf("节点 %s 失败且无 fail 分支（on_error=fail-branch 但未连 fail 出边）：%v", node.ID, err)
+		}
 		return graphErrFailBranch, []string{agents.GraphPortFail}, ""
 	default:
 		return graphErrContinue, nil, ""

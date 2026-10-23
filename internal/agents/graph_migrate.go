@@ -60,6 +60,15 @@ type graphMigrator struct {
 // 返回（转换结果, 问题清单）。问题清单非空 ⇒ 转换结果不可用（调用方应拒写库）。
 // 已是图模型的链（def.IsGraph()）原样返回（幂等：迁移器可重跑）。
 func MigrateChainToGraph(def *ChainDef) (*GraphDef, []string) {
+	return MigrateChainToGraphWithBudget(def, GraphBudget{})
+}
+
+// MigrateChainToGraphWithBudget v2 树模型链 → v3 图模型链（带校验预算）。
+//
+// ⭐ 为什么要带预算（批次四百二十）：迁移结果要过图级校验，而校验期与执行期
+// **共用同一份预算** ⇒ 迁移器也得用同一份——否则「迁移器按 20 拒、运行按 64 跑」
+// 两套口径并存，或「运行配小了却能迁出超限的图」。
+func MigrateChainToGraphWithBudget(def *ChainDef, budget GraphBudget) (*GraphDef, []string) {
 	if def == nil {
 		return nil, []string{"链定义为空"}
 	}
@@ -101,7 +110,7 @@ func MigrateChainToGraph(def *ChainDef) (*GraphDef, []string) {
 			len(roots), strings.Join(roots, ", ")))
 	}
 	// 转换结果必须自洽（图级校验走同一条法律）。
-	m.probs = append(m.probs, ValidateGraph(m.g)...)
+	m.probs = append(m.probs, ValidateGraphWithBudget(m.g, budget)...)
 	if len(m.probs) > 0 {
 		return nil, m.probs
 	}
@@ -112,27 +121,45 @@ func MigrateChainToGraph(def *ChainDef) (*GraphDef, []string) {
 // convertSeq 转换一串步骤，返回（入口节点集, 出口节点集）。
 func (m *graphMigrator) convertSeq(steps []ChainStep, pathPrefix string) (heads, tails []string) {
 	pending := []string{} // 待连接的上游出口（空=本段是链首）
+	// defaultPending：上一节点留下的「default 分支待连」请求（批次四百二十）。
+	// 连向的是**本轮的下一个节点**——它此刻还没转换出来 ⇒ 转换完再补。
+	var defaultPending []deferredEdge
 	for i, s := range steps {
 		path := fmt.Sprintf("%s%d", pathPrefix, i)
-		h, t := m.convertStep(s, path, pending)
+		h, t, deferred := m.convertStep(s, path, pending)
+		// 上一节点留下的 default 请求 ⇒ 连到本节点入口（v2 else 空 = 继续往下走）。
+		for _, d := range defaultPending {
+			for _, x := range h {
+				m.addEdge(d.from, x, d.port)
+			}
+		}
+		defaultPending = deferred
 		if len(heads) == 0 {
 			heads = h
 		}
 		pending = t
 	}
+	// 收尾：链尾的 default 请求没有后继可连 ⇒ 留给 ValidateGraph 报
+	// 「case 无出边」（**响亮失败**优于静默截断）。
 	return heads, pending
 }
 
-// convertStep 转换单个步骤（含其子树），返回（入口节点集, 出口节点集）。
+// deferredEdge 延后补边请求（批次四百二十）：{from, port} —— 待连到**后续节点**。
+type deferredEdge struct {
+	from string
+	port string
+}
+
+// convertStep 转换单个步骤（含其子树），返回（入口节点集, 出口节点集, 延后补边请求）。
 // incoming 是待连接的上游出口。
-func (m *graphMigrator) convertStep(s ChainStep, path string, incoming []string) (heads, tails []string) {
+func (m *graphMigrator) convertStep(s ChainStep, path string, incoming []string) (heads, tails []string, deferred []deferredEdge) {
 	switch ChainStepType(s) {
 	case "condition":
 		// 两个分支都空 ⇒ 透传（v2 语义：条件不产生任何效果，链继续往下走）。
 		// 不落节点：图模型里一个无出边的 condition 会把链截断（分支走完就停），
 		// 与 v2 的「继续」语义相反。
 		if len(s.Then) == 0 && len(s.Else) == 0 {
-			return incoming, incoming
+			return incoming, incoming, nil
 		}
 		id := migrateNodeID(path)
 		cases := []GraphCase{}
@@ -158,8 +185,18 @@ func (m *graphMigrator) convertStep(s ChainStep, path string, incoming []string)
 				m.addEdge(id, x, GraphCaseDefault)
 			}
 			exits = append(exits, t...)
+		} else {
+			// ⭐ else 为空 ⇒ v2 语义是「条件不成立 ⇒ 跳过 then ⇒ 继续往下走」
+			// （批次四百二十）。图模型里 default case 必须有出边（否则该 case 命中
+			// 时无人监听 ⇒ **链静默截断**：没有 error、没有 abort、终报说跑完了）。
+			// 「往下走」指向尚未转换的后续节点 ⇒ 延后补边（由 convertSeq 在下一
+			// 节点转换完成后连上）。
+			//
+			// ⚠️ 若 condition 在链尾 ⇒ 没有后续节点可连 ⇒ 留给 ValidateGraph 报
+			// 「case 无出边」——**响亮失败**优于静默截断。
+			deferred = append(deferred, deferredEdge{from: id, port: GraphCaseDefault})
 		}
-		return []string{id}, exits
+		return []string{id}, exits, deferred
 	case "parallel":
 		// parallel 节点本身不落节点：并行语义由「多条出边」表达。
 		var in, exits []string
@@ -178,9 +215,9 @@ func (m *graphMigrator) convertStep(s ChainStep, path string, incoming []string)
 		}
 		if len(exits) == 0 {
 			// 全空分支 ⇒ 透传（与空 condition 同理）。
-			return incoming, incoming
+			return incoming, incoming, nil
 		}
-		return in, exits
+		return in, exits, nil
 	default:
 		id := migrateNodeID(path)
 		m.addNode(GraphNode{
@@ -200,7 +237,7 @@ func (m *graphMigrator) convertStep(s ChainStep, path string, incoming []string)
 		for _, p := range incoming {
 			m.addEdge(p, id, "")
 		}
-		return []string{id}, []string{id}
+		return []string{id}, []string{id}, nil
 	}
 }
 

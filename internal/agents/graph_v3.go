@@ -34,11 +34,52 @@ import (
 const (
 	// GraphVersion 图模型版本号。spec YAML 顶层 version ≥ 3 走图内核；缺省走 v2 树内核。
 	GraphVersion = 3
-	// GraphNodeMax 图模型节点预算上限。v2 树模型是 12（图模型节点更碎：一条汇聚边
-	// 拆成两个节点 + 边），图模型下放宽到 20——节点预算的作用是挡「无限画布」，
-	// 不是限制正常运维诊断链的复杂度。
+	// GraphNodeMax 图模型节点预算上限（**校验期缺省**）。v2 树模型是 12（图模型节点
+	// 更碎：一条汇聚边拆成两个节点 + 边），图模型下放宽到 20——节点预算的作用是
+	// 挡「无限画布」，不是限制正常运维诊断链的复杂度。
+	//
+	// ⚠️ 这是**缺省**，不是唯一口径（批次四百二十）：真实上限由运行配置决定
+	// （conf chain.max_graph_nodes / chain.max_graph_depth），经 GraphBudget 传入。
+	// 此前校验期写死这个常量、执行期读配置 ⇒ **两个上限互不知情**：
+	//  ① 配大了对保存面**无效**（校验期仍按 20 拒）；
+	//  ② 配小了 ⇒ 保存全绿、运行到一半被腰斩，且报错里的数字与保存期说的对不上。
+	// ⇒ 校验期与执行期现在**共用同一份预算**（见 ValidateGraphWithBudget）。
 	GraphNodeMax = 20
+	// GraphDepthMax 图模型层数（拓扑深度）预算上限（**校验期缺省**）。
+	//
+	// ⭐ 为什么校验期也要有（批次四百二十）：执行期一直有深度闸（`max_graph_depth`
+	// 缺省 16），但校验期**完全没有**⇒ 一张 17 层的合法图能存能过校验，运行到
+	// 第 17 波才被腰斩（用户看到「图执行超出层数预算（16 层）」，但图本身合法）。
+	// 「保存零提示、运行被腰斩」是典型的**隐形失败**。
+	GraphDepthMax = 16
 )
+
+// GraphBudget 图模型执行预算（校验期与执行期**同一份**口径）。
+//
+// ⭐ 为什么要有这个类型（批次四百二十）：此前「校验期写死常量 20 / 执行期读配置
+// 64」是两套互不知情的口径 ⇒ 配置项在保存面形同虚设，且配小时出现
+// 「保存全绿、运行腰斩」。现在预算**由配置决定、两侧共用**：
+// 校验期用它判「这张图存不存得进」，执行期用它判「这张图跑不跑得完」——
+// 两个数字必然一致（否则用户看到的报错会自相矛盾）。
+//
+// 零值 = 缺省（MaxNodes 取 GraphNodeMax，MaxDepth 取 GraphDepthMax）。
+type GraphBudget struct {
+	// MaxNodes 节点数上限（0=缺省 GraphNodeMax）。
+	MaxNodes int
+	// MaxDepth 层数（拓扑深度）上限（0=缺省 GraphDepthMax）。
+	MaxDepth int
+}
+
+// Normalize 归一（0 → 缺省常量）。
+func (b GraphBudget) Normalize() GraphBudget {
+	if b.MaxNodes <= 0 {
+		b.MaxNodes = GraphNodeMax
+	}
+	if b.MaxDepth <= 0 {
+		b.MaxDepth = GraphDepthMax
+	}
+	return b
+}
 
 // ── 节点类型 ──
 
@@ -267,7 +308,21 @@ func ParseChainDefYAML(data []byte) (*ChainDef, error) {
 //
 // 装载期（包链）与保存期（控制台模板）共用本函数——两源一条法律，漂移无处藏身。
 // 规则清单见 spec §5.2。
+// ValidateGraph 图级校验（**缺省预算**）。
+//
+// ⭐ 预算口径（批次四百二十）：本函数用**缺省预算**（GraphNodeMax=20 /
+// GraphDepthMax=16）。运行配置驱动的校验走 ValidateGraphWithBudget——
+// 校验期与执行期**共用同一份预算**（否则「配小了保存全绿、运行腰斩」）。
 func ValidateGraph(g *GraphDef) []string {
+	return ValidateGraphWithBudget(g, GraphBudget{})
+}
+
+// ValidateGraphWithBudget 图级校验（带预算）。
+//
+// 预算 = 节点数上限 + 层数（拓扑深度）上限。零值字段取缺省常量。
+// 校验期与执行期共用同一份预算 ⇒ 用户在保存期看到的上限与运行期的上限**必然一致**。
+func ValidateGraphWithBudget(g *GraphDef, budget GraphBudget) []string {
+	budget = budget.Normalize()
 	var probs []string
 	if g == nil {
 		return []string{"图模型为空"}
@@ -346,6 +401,27 @@ func ValidateGraph(g *GraphDef) []string {
 			}
 		}
 	}
+	// ── 死边族校验（批次四百二十）──────────────────────────────────────────
+	//
+	// 死边 = **运行期永不激活的边**。分支表达在边上（edge.port），端口没人监听
+	// ⇒ 该边永不激活 ⇒ AND 汇聚判定不满足 ⇒ 下游节点被 skip ⇒ **链静默截断**
+	// （没有 error、没有 abort、终报显示「跑完了」）。
+	//
+	// ⭐ 为什么必须在**校验期**拦（而不是让运行期退化）：静默截断是本仓最该消灭
+	// 的失败形态。校验期该拦的没拦，等于把一个**当场就能说清**的问题推到运行期
+	// 变成「什么都没发生」。
+	//
+	// 三类死边：
+	//  1. `on_error=fail-branch` 的节点没有 fail 出边 ⇒ DSL 承诺「退化为 terminate」
+	//     在运行期是**死分支**（graphErrPolicy 恒返回 [fail] ⇒ 执行面的空端口分支
+	//     永不成立）⇒ 现象同样是静默截断。
+	//  2. condition 的某个 case 没有出边 ⇒ 该 case 命中时无人监听。
+	//  3. 端口写错：非 condition 节点带 case 端口（运行期只激活 out/fail）、
+	//     condition 节点带 out 端口（运行期只激活命中的 case id）。
+	//
+	// 文案带**边下标**（edges[i]）——控制台靠这个前缀把问题定位到具体那条边
+	// （web/src/utils/chainGraph/spec.ts 的 graphIssueEdgeIndex 只认该前缀）。
+	probs = append(probs, validateGraphDeadEdges(g, byID, portEdges)...)
 	// 环检测（Kahn 拓扑）
 	if cyc := graphCycleNodes(g); len(cyc) > 0 {
 		probs = append(probs, fmt.Sprintf("图存在环：%s（链不接受回边——条件回边/重试环见路线 R5 独立批次）", strings.Join(cyc, " → ")))
@@ -373,9 +449,147 @@ func ValidateGraph(g *GraphDef) []string {
 	}
 	// 变量引用可解析
 	probs = append(probs, validateGraphVarRefs(g, byID)...)
-	// 节点预算
-	if len(g.Nodes) > GraphNodeMax {
-		probs = append(probs, fmt.Sprintf("节点总数 %d 超上限 %d", len(g.Nodes), GraphNodeMax))
+	// 节点预算（用**传入的**预算 ⇒ 与执行期同源）
+	if len(g.Nodes) > budget.MaxNodes {
+		probs = append(probs, fmt.Sprintf("节点总数 %d 超上限 %d", len(g.Nodes), budget.MaxNodes))
+	}
+	// 层数（拓扑深度）预算（批次四百二十）：校验期此前**完全没有**⇒ 一张 17 层的
+	// 合法图能存能过校验，运行到第 17 波才被腰斩（「保存零提示、运行被腰斩」的
+	// 隐形失败）。现在保存期就报。
+	//
+	// ⚠️ 深度按**最长路径**算（不是节点数）——执行期的波次调度也是按最长路径
+	// 分层（graph_exec 的 wave 逐层推进），两侧口径必须一致。
+	if d := graphDepth(g); d > budget.MaxDepth {
+		probs = append(probs, fmt.Sprintf("图层数（最长路径）%d 超上限 %d", d, budget.MaxDepth))
+	}
+	return probs
+}
+
+// graphDepth 图的层数（拓扑深度）= 从入口到最深节点的**最长路径**节点数。
+//
+// ⚠️ 环图上无定义（最长路径不存在）⇒ 返回 0（由环检测单独报错，深度不重复报）。
+// 口径与执行期的波次调度一致（wave 逐层推进 ⇒ 层数 = 最长路径）。
+func graphDepth(g *GraphDef) int {
+	// 邻接表（只保留两端都存在的边）。
+	adj := map[string][]string{}
+	indeg := map[string]int{}
+	for _, n := range g.Nodes {
+		indeg[n.ID] = 0
+	}
+	for _, e := range g.Edges {
+		if _, ok := indeg[e.From]; !ok {
+			continue
+		}
+		if _, ok := indeg[e.To]; !ok {
+			continue
+		}
+		adj[e.From] = append(adj[e.From], e.To)
+		indeg[e.To]++ // ⚠️ 入度必须累加（漏了这一行 ⇒ 所有节点入度恒 0 ⇒ 深度恒 1）
+	}
+	// Kahn 分层：逐层剥掉入度为 0 的节点，层数 = 剥离轮数。
+	queue := []string{}
+	for id, d := range indeg {
+		if d == 0 {
+			queue = append(queue, id)
+		}
+	}
+	sort.Strings(queue) // 确定性（与 graphCycleNodes 同款）
+	removed := 0
+	depth := 0
+	for len(queue) > 0 {
+		depth++
+		next := []string{}
+		for _, id := range queue {
+			removed++
+			for _, to := range adj[id] {
+				indeg[to]--
+				if indeg[to] == 0 {
+					next = append(next, to)
+				}
+			}
+		}
+		sort.Strings(next)
+		queue = next
+	}
+	if removed != len(indeg) {
+		return 0 // 有环 ⇒ 深度无定义（环检测已单独报错）
+	}
+	return depth
+}
+
+// validateGraphDeadEdges 死边族校验（批次四百二十）：报出**运行期永不激活**的边。
+//
+// 参数：
+//   - g：图
+//   - byID：节点索引
+//   - portEdges：nodeID → port → 边数（由 ValidateGraph 的边遍历累积）
+//
+// 三类死边（详见 ValidateGraph 内的说明）：
+//  1. fail-branch 节点没有 fail 出边；
+//  2. condition 的某个 case 没有出边；
+//  3. 端口写错（非 condition 节点带 case 端口 / condition 节点带 out 端口）。
+func validateGraphDeadEdges(g *GraphDef, byID map[string]GraphNode, portEdges map[string]map[string]int) []string {
+	var probs []string
+	// 端口→边的下标（端口非法类问题要点名「哪条边」）。
+	portEdgeIdx := map[string]map[string]int{} // nodeID → port → 边下标
+	for i, e := range g.Edges {
+		if e.From == "" {
+			continue
+		}
+		port := e.Port
+		if port == "" {
+			port = GraphPortOut
+		}
+		if portEdgeIdx[e.From] == nil {
+			portEdgeIdx[e.From] = map[string]int{}
+		}
+		// 同端口多条边时取第一条（问题文案只需定位到一条代表性边）。
+		if _, dup := portEdgeIdx[e.From][port]; !dup {
+			portEdgeIdx[e.From][port] = i
+		}
+	}
+	for i, n := range g.Nodes {
+		if n.ID == "" {
+			continue
+		}
+		at := fmt.Sprintf("nodes[%d](%s)", i, n.ID)
+		ports := portEdges[n.ID]
+		isCond := n.GraphNodeType() == GraphNodeCondition
+
+		// 规则 3a：非 condition 节点的端口只能是 out / fail。
+		// （普通节点运行期只激活 out；fail 仅在 on_error=fail-branch 时激活。）
+		if !isCond {
+			for port := range ports {
+				if port == GraphPortOut || port == GraphPortFail {
+					continue
+				}
+				probs = append(probs, fmt.Sprintf("edges[%d]: %s 不是 condition 节点，出边端口 %q 永远不会被激活（可用端口: out、fail）",
+					portEdgeIdx[n.ID][port], at, port))
+			}
+		}
+
+		// 规则 1：fail-branch 节点必须有 fail 出边。
+		if n.EffectiveOnError() == ErrPolicyFailBranch && ports[GraphPortFail] == 0 {
+			probs = append(probs, fmt.Sprintf("%s: on_error=fail-branch 但没有 fail 出边（该分支运行期无人监听，链会静默截断；请补一条 port=fail 的出边或改用其他错误策略）", at))
+		}
+
+		// 规则 2：condition 的每个 case 至少一条出边。
+		if isCond {
+			for _, c := range n.Cases {
+				if c.ID == "" {
+					continue
+				}
+				if ports[c.ID] == 0 {
+					probs = append(probs, fmt.Sprintf("%s: case %q 无出边（该分支运行期无人监听，链会静默截断；请补一条 port=%s 的出边）",
+						at, c.ID, c.ID))
+				}
+			}
+			// 规则 3b：condition 节点不能用 out 端口（运行期只激活命中的 case id）。
+			if ports[GraphPortOut] > 0 {
+				probs = append(probs, fmt.Sprintf("edges[%d]: %s 是 condition 节点，出边端口 %q 永远不会被激活（condition 按命中的 case id 出边；可用端口: 各 case id）",
+					portEdgeIdx[n.ID][GraphPortOut], at, GraphPortOut))
+			}
+		}
 	}
 	return probs
 }

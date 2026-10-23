@@ -1,0 +1,208 @@
+# 决策面 golden 回归集（批次四百一十七）：System One 判定模型的「输入 → 期望路由」用例。
+#
+# 素材来源：internal/engine/scheduler/testdata/golden_routing.yaml（意图路由的**历史
+# 事故固化集**）——同一批真实输入，期望落点取该集的 want_target 的**尾段**：
+# 决策面的候选集是「路由名」（= RouteTail(slug)，如 fault-diagnosis），不是完整 slug。
+#
+# 概念题（want_target=self）**不入本集**：self 是「概念自答」伪路由，不在决策面候选集里
+# （决策面只判「交给哪个专家/链」）。
+#
+# 用法：cmd/tool decisioncheck（需真实决策端点，见 -env/-decision-url）——
+# 输出逐用例判定（选中路由 + 校准置信度）与**门槛扫描表**（各档的覆盖/命中/误接管），
+# 推荐门槛 = **零误接管的最高覆盖档**（与 routecheck 语义路由的取档口径同款）。
+#
+# 期望值编码的是**事故复盘后的正确行为**，不是当下行为快照——两者冲突时先修实现再收期望。
+cases:
+  - name: 显式领域词不被泛词劫持
+    input: k8s集群诊断:检查节点健康
+    want_route: k8s-health
+    comment: 消歧让位+词表尾段显式优先（rune≥4 复合短语）
+  - name: 集群健康构式归 k8s-health
+    input: 帮我检查K8s集群健康状态
+    want_route: k8s-health
+    comment: patrol 裸词健康拆复合词 + k8s-health 补 k8s集群健康/k8s集群状态
+  - name: 巡检健康构式仍归 system-patrol
+    input: 帮我做一次系统健康检查
+    want_route: system-patrol
+    comment: 裸词拆复合词后 patrol 本职构式不丢
+  - name: kill 词边界命中硬规则
+    input: 帮我 kill 掉占用内存最高的进程
+    want_route: fault-diagnosis
+  - name: 执行意图进故障链方案环节
+    input: 执行数据库迁移脚本
+    want_route: fault-diagnosis
+  - name: 负载曲线归 ask-ops
+    input: 负载曲线持续走高
+    want_route: ask-ops
+    comment: 词表 P6「负载」症状兜底；LLM 面分歧时高优词表仲裁翻案的同源依据
+  - name: 磁盘满+方案意图
+    input: 磁盘满了，给个修复方案
+    want_route: io-analysis
+  - name: 故障+处置动词
+    input: nginx 挂了，帮我重启一下
+    want_route: fault-diagnosis
+  - name: 裸「检查」走消歧兜底
+    input: 检查
+    want_route: system-patrol
+    comment: 泛动词无上下文→消歧兜底分支归巡检（disambiguation.yaml 既定缺省，
+  - name: 安全审计词P0守门
+    input: 安全审计
+    want_route: security-assistant
+  - name: SSH 爆破风险P0
+    input: 查下这台机器的 ssh 暴力破解风险
+    want_route: security-assistant
+  - name: 巡检词归巡检流
+    input: 巡检一下生产环境
+    want_route: system-patrol
+  - name: 归因问句不构成概念题
+    input: 内存占用过高是什么原因
+    want_route: rootcause-analysis
+    comment: 尾部排除词「原因」拦住概念题构式误判——问的是原因不是定义
+  - name: 网络域症状兜底
+    input: 帮我看下网络延迟
+    want_route: network-analysis
+  - name: IO 域症状兜底
+    input: 磁盘io等待高
+    want_route: io-analysis
+  - name: 本机错误日志归日志域
+    input: 捞一下 pod 错误日志
+    want_route: log-analysis
+    comment: 无集群语境的本机日志域；集群会话由 Cluster 粘性保 k8s-health——
+  - name: OOM 告警排查入故障链
+    input: 系统出现内存OOM告警，排查一下
+    want_route: fault-diagnosis
+    comment: A1 fixture；语义层曾以高相似度劫至单专家（409315d 事故复盘）
+  - name: 负载执行修复入故障链
+    input: 服务器负载很高，帮我执行修复
+    want_route: fault-diagnosis
+    comment: 反问消解后重选路曾丢硬规则链（route.go 恢复条件语义层豁免即此案）
+  - name: 脚本生成直达 script-assistant
+    input: 写一个清理 /tmp 下大文件的脚本
+    want_route: script-assistant
+    comment: A13 fixture
+  - name: 根因分析直达
+    input: 分析一下为什么内存占用这么高
+    want_route: rootcause-analysis
+    comment: A25 fixture
+  - name: 历史案例检索直达
+    input: 帮我查一下历史案例，类似问题的处理经验
+    want_route: knowledge-base
+    comment: A25 fixture
+  - name: 处理过程汇总直达
+    input: 把这次的处理过程汇总一下
+    want_route: report-assistant
+    comment: A25 fixture
+  - name: 磁盘清理问句入 IO 域
+    input: 磁盘满了怎么清理
+    want_route: io-analysis
+    comment: A20 fixture；假 embedding 曾劫至 host-quick-audit
+  - name: 评估构式·灰区咨询改派通用顾问
+    input: 能不能通过自然语言对话让系统帮我配置gitlab智能体的账号凭证
+    want_route: generalist
+    comment: 2026-10-06 用户实弹句原型（ZCode 同款场景）；「能不能」强评估构式，无域词无确定性承接
+  - name: 评估构式·可行性评估
+    input: 评估一下把现有日志系统迁移到 ClickHouse 的可行性
+    want_route: generalist
+  - name: 评估构式·办法征询
+    input: 服务器证书快过期了，有没有办法自动轮换
+    want_route: generalist
+  - name: 处置意图优先于评估构式
+    input: 能不能帮我kill掉占用内存最高的进程
+    want_route: fault-diagnosis
+    comment: 硬规则在决策链最前，「能不能」构式不得劫持处置意图
+  - name: 蒸馏词·io文件系统损坏症状兜底
+    input: 文件系统损坏需要修复
+    want_route: io-analysis
+    comment: 批次264 文件系统损坏入 io symptoms（io=P6，症状兜底确定性生效）
+  - name: 蒸馏词·io磁盘空间不足
+    input: 磁盘空间不足了怎么办
+    want_route: io-analysis
+    comment: 批次264 磁盘空间不足入 io symptoms（P6 兜底）
+  - name: 蒸馏词·network nmcli直派
+    input: 用nmcli配置网络
+    want_route: network-analysis
+    comment: 批次264 nmcli 入 network route_keywords（关键词层全优先级生效）
+  - name: 消歧·内存不足默认归内存域
+    input: 内存不足
+    want_route: memory-analysis
+    comment: 批次264 消歧 内存不足 默认分支（消歧层先于关键词层）
+  - name: 消歧·内存不足带卡顿归perf
+    input: 内存不足导致系统卡顿
+    want_route: perf-tuning
+    comment: 批次264 消歧 内存不足 上下文卡顿→perf（消歧层2先于卡顿P1关键词层，防劫持）
+  - name: 消歧·权限不足默认归安全域
+    input: 权限不足
+    want_route: security-assistant
+    comment: 批次264 消歧 权限不足 默认分支
+  - name: 消歧·磁盘权限不足归io
+    input: 磁盘权限不足无法写入
+    want_route: io-analysis
+    comment: 批次264 消歧 权限不足 上下文磁盘→io
+  - name: 追加一·k8s镜像拉取ErrImagePull归k8s-health
+    input: pod出现ErrImagePull状态
+    want_route: k8s-health
+    comment: 批次264追加一 ErrImagePull 入 k8s route_keywords（P2）——docker-ops/k8s-health
+  - name: 追加一·pod镜像拉取失败归k8s-health
+    input: pod镜像拉取失败
+    want_route: k8s-health
+    comment: 批次264追加一 pod镜像拉取失败（pod复合）入 k8s route_keywords——与 docker-ops
+  - name: 卡·日志分析launchInput
+    input: 日志分析：检索并解读近期系统日志
+    want_route: log-analysis
+    comment: 批次270 日志分析卡 launchInput 命中 log-analysis route_keyword「日志分析」
+  - name: 卡·性能调优launchInput
+    input: 性能调优：分析系统性能瓶颈并给出调优建议
+    want_route: perf-tuning
+    comment: 批次270 性能调优卡 launchInput 命中 perf-tuning route_keyword「性能调优/瓶颈」
+  - name: 卡·安全审计launchInput
+    input: 安全基线审计：核查主机安全合规与入侵痕迹
+    want_route: security-assistant
+    comment: 批次270 安全审计卡 launchInput 命中 security「安全基线/合规/入侵」+审计消歧安全语境
+  - name: 卡·根因分析launchInput
+    input: 根因分析：深入分析问题根本原因并给出结论
+    want_route: rootcause-analysis
+    comment: 批次270 根因分析卡 launchInput 命中 rootcause route_keyword「根因分析/根因/原因」
+  - name: 内核参数调优不被巡检劫持
+    input: sysctl 参数怎么调优
+    want_route: perf-tuning
+    comment: 批277 sysctl/GRUB/NTP/kdump 等检查项名词撤出 patrol P1（与其 route_desc
+  - name: 时钟故障归故障链不归巡检
+    input: NTP 时间不同步，服务器时间差了 3 秒
+    want_route: fault-diagnosis
+    comment: 批277 时间不同步等四短语从 patrol symptoms 归位 fault P1（patrol 症状原为死词）
+  - name: 口语卡顿归故障链
+    input: 系统很卡
+    want_route: fault-diagnosis
+    comment: 批277「很卡」消歧默认故障链（批264 前确定性面全落 P5 自答）
+  - name: 口语卡死归故障链
+    input: 服务器卡死了
+    want_route: fault-diagnosis
+    comment: 批277「卡死」同上
+  - name: 口语连不上归故障链
+    input: 服务器连不上了
+    want_route: fault-diagnosis
+    comment: 批277「连不上」同上
+  - name: 口语打不开归故障链
+    input: 网站打不开了帮忙看看
+    want_route: fault-diagnosis
+    comment: 批277「打不开」同上
+  - name: 飙高归故障链
+    input: cpu 突然飙高帮我看看
+    want_route: fault-diagnosis
+    comment: 批277「飙高」事故口语进 fault P1
+  - name: 网络丢包归网络域
+    input: 机房到办公网丢包严重
+    want_route: network-analysis
+    comment: 批277 收编探针在保钉测
+  - name: 入侵怀疑守红线
+    input: 服务器被入侵了吗？帮我查一下
+    want_route: security-assistant
+    comment: 批277 撤词不撤红线——入侵/暴力破解/后门等强安全意图词原位保留
+  - name: 归因问句归根因流
+    input: 帮我看下 nginx 502 的原因
+    want_route: rootcause-analysis
+    comment: 「原因」P2 归因词面在保（知识型 why 分流出 LLM 面——批277 台账挂账项）
+  - name: 变更前检查归巡检
+    input: 新上一个服务，帮我做个变更前检查
+    want_route: system-patrol
+    comment: 批277 收编探针在保钉测（撤检查项名词不撤巡检本职词面）

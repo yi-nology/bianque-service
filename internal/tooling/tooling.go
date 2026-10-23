@@ -24,6 +24,7 @@ import (
 	"git.enjoye.top/enjoydream/bianque/internal/tooling/chainmigrate"
 	"git.enjoye.top/enjoydream/bianque/internal/tooling/configcheck"
 	"git.enjoye.top/enjoydream/bianque/internal/tooling/configref"
+	"git.enjoye.top/enjoydream/bianque/internal/tooling/decisioncheck"
 	"git.enjoye.top/enjoydream/bianque/internal/tooling/deploy"
 	"git.enjoye.top/enjoydream/bianque/internal/tooling/guardcheck"
 	"git.enjoye.top/enjoydream/bianque/internal/tooling/kbclean"
@@ -46,6 +47,7 @@ var tools = []tool{
 	{"archcheck", "架构治理门禁（消费 docs/architecture-policy.yaml，判据复用 agent-harness）", archcheck.Main},
 	{"pack-lint", "领域包静态校验（与 reload 同一矩阵；只读，不改文件/不触 DB）", packlint.Main},
 	{"routecheck", "路由 golden 回归检查（重放 golden_routing.yaml，可指向运行时 experts/）", routecheck.Main},
+	{"decisioncheck", "决策面门槛标定（重放 golden_decision.yaml，扫门槛档位给推荐值；需真实决策端点）", decisioncheck.Main},
 	{"ragbench", "知识检索对拍基准（sparse TF-IDF vs dense Milvus vs hybrid RRF）", ragbench.Main},
 	{"kbclean", "知识库 e2e/mock 残留清点与清理（含 Milvus 定点删）", kbclean.Main},
 	{"chain-migrate", "链模板模型迁移（v2 树 → v3 图；缺省 dry-run，--apply 才写库；幂等可重跑）", chainmigrate.Main},

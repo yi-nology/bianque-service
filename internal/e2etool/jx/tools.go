@@ -126,15 +126,29 @@ func cmdMcpcall() int {
 }
 
 func cmdServejson() int {
-	// servejson PORT path=file [path=file…]：常驻假上游（任意 GET 按路径回固定
+	// servejson [--bind=ADDR] PORT path=file [path=file…]：常驻假上游（任意 GET 按路径回固定
 	// JSON 文件内容；路径前缀匹配）。e2e 假 Prometheus/Loki/ES 用。
-	if len(jxArgs) < 4 {
-		return die("servejson PORT path=file…")
+	//
+	// --bind 绑定地址（缺省 127.0.0.1，保持既有调用形态不变）。
+	//
+	// ⭐ 为什么需要它：出站守卫**刻意拒回环**（egress.PrivateNoLoopback 面——
+	// 「平台自己与旁路容器跑在回环段，是最不该被打到的地方」），而假上游若绑回环，
+	// 走**凭证探针面**的 e2e 段（A64/A86）会被守卫当场拒 ⇒ 段以「探测不可达」假红。
+	// 修法在**夹具侧**：假源绑本机**非回环**地址（私网放行、回环拒 ⇒ 放行）。
+	// ⚠️ 不得改守卫放行面来迁就夹具——那是把安全收窄倒回去（真回环探测也会被放行）。
+	bind := "127.0.0.1"
+	rest := jxArgs[2:]
+	if len(rest) > 0 && strings.HasPrefix(rest[0], "--bind=") {
+		bind = strings.TrimPrefix(rest[0], "--bind=")
+		rest = rest[1:]
 	}
-	port := jxArgs[2]
+	if len(rest) < 2 {
+		return die("servejson [--bind=ADDR] PORT path=file…")
+	}
+	port := rest[0]
 	type route struct{ prefix, file string }
 	var routes []route
-	for _, kv := range jxArgs[3:] {
+	for _, kv := range rest[1:] {
 		parts := strings.SplitN(kv, "=", 2)
 		if len(parts) != 2 {
 			return die("路由形态 path=file: %q", kv)
@@ -163,6 +177,6 @@ func cmdServejson() int {
 	})
 	// 原为 log.Fatalf（打印后 os.Exit(1)）；可导入包不自行终结进程——打印文案
 	// 逐字不变，退出决策交族门面。
-	log.Printf("servejson: %v", http.ListenAndServe("127.0.0.1:"+port, mux))
+	log.Printf("servejson: %v", http.ListenAndServe(bind+":"+port, mux))
 	return 1
 }

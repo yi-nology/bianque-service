@@ -1127,20 +1127,30 @@ curl -s -m 10 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/experts/
 curl -s -m 5 "$BASE/api/v1/experts" | grep -q 'platform/monitoring' \
   && pass "A64 monitoring 专家已注册" || fail "A64 monitoring 未注册"
 # 假 Prometheus：固定 42.5（jx servejson；段末回收）
+#
+# ⭐ 绑定地址取本机**非回环私网 IP**（不是 127.0.0.1）：凭证探针面走
+# egress.PrivateNoLoopback（**刻意拒回环**——「平台自己与旁路容器跑在回环段，
+# 是最不该被打到的地方」；见 5e8cbf81 安全 P0-1），假源绑回环 ⇒ 探针必被守卫当场拒
+# ⇒ 段以「探测不可达」假红。修法在**夹具侧**（私网放行、回环拒 ⇒ 私网 IP 合法），
+# **不得**改守卫放行面来迁就夹具（那是把安全收窄倒回去）。
+# IP 取法沿用 A99 段既有写法（ifconfig 过滤 127.0.0.1 + 私网段正则）。
+E2E_LAN_IP=$(ifconfig -a 2>/dev/null | grep "inet " | grep -v 127.0.0.1 | awk '{print $2}' | grep -E "^(10\.|172\.(1[6-9]|2[0-9]|3[01])\.|192\.168\.)" | head -1)
+if [ -z "${E2E_LAN_IP}" ]; then
+  fail "A64 假源需绑本机非回环私网 IP（本机无私网地址，探针面拒回环 ⇒ 本段不可跑）"
+else
 printf '%s' '{"status":"success","data":{"result":[{"metric":{"__name__":"up"},"value":[0,"42.5"]}]}}' > /tmp/e2e-prom-fix.json
-"$JX_BIN" servejson 18940 /=/tmp/e2e-prom-fix.json >/dev/null 2>&1 &
-FAKEPROM_PID=$!
+"$JX_BIN" servejson --bind="${E2E_LAN_IP}" 18940 /=/tmp/e2e-prom-fix.json >/dev/null 2>&1 &
 FAKEPROM_PID=$!
 # 脱离作业表：段末 kill 时 bash 作业控制会把整段 heredoc 命令当终止通知打进 stdout（纯噪音）
 disown "$FAKEPROM_PID" 2>/dev/null || true
 sleep 1
 A64_CREATE=$(curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/credentials/create" \
-  -d '{"name":"e2e-prom","type":"datasources","fields":{"prometheus_url":"http://127.0.0.1:18940","alertmanager_url":"http://127.0.0.1:18940"}}')
+  -d "{\"name\":\"e2e-prom\",\"type\":\"datasources\",\"fields\":{\"prometheus_url\":\"http://${E2E_LAN_IP}:18940\",\"alertmanager_url\":\"http://${E2E_LAN_IP}:18940\"}}")
 echo "$A64_CREATE" | grep -q '"code":0' && pass "A64 凭证实例创建" || fail "A64 凭证实例创建失败: $A64_CREATE"
 A64_TEST=$(curl -s -m 15 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/credentials/test" -d '{"name":"e2e-prom"}')
 echo "$A64_TEST" | grep -q '"ok":true' && pass "A64 http 探针连通（假源）" || fail "A64 探针失败: $A64_TEST"
 A64_FILE=$(find "$ROOT/$E2E_DATA/run/credentials" -name "e2e-prom.yaml" 2>/dev/null | head -1)
-if [ -n "$A64_FILE" ] && grep -q "prometheus:" "$A64_FILE" && grep -q "url: http://127.0.0.1:18940" "$A64_FILE"; then
+if [ -n "$A64_FILE" ] && grep -q "prometheus:" "$A64_FILE" && grep -q "url: http://${E2E_LAN_IP}:18940" "$A64_FILE"; then
   pass "A64 声明 YAML 渲染物化"
 else
   fail "A64 物化文件缺失或内容不符: $A64_FILE"
@@ -1151,6 +1161,7 @@ TOOLBIN="$(ls "$ROOT"/tools/dist/bianque-tools-* 2>/dev/null | head -1)"
 A64_MCP=$("$JX_BIN" mcpcall "$TOOLBIN" datasources "BQ_DATASOURCES_CONFIG=$A64_FILE" -- prom_query '{"expr":"up"}')
 echo "$A64_MCP" | grep -q '42.5' && pass "A64 datasources 工具经 MCP 出数（假源 42.5）" || fail "A64 MCP 工具调用失败: $A64_MCP"
 kill $FAKEPROM_PID 2>/dev/null
+fi
 
 say "A65 告警会话绑定 platform/monitoring（enrich 粘性，决策点 3）"
 # 夹具标题刻意含「告警」强词：机器绑定会话首轮直派修复后（classifyFor 机器身份豁免出域），

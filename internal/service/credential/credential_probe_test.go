@@ -16,6 +16,7 @@ import (
 
 	bianqueauth "git.enjoye.top/enjoydream/bianque/internal/auth"
 	"git.enjoye.top/enjoydream/bianque/internal/credentials"
+	"git.enjoye.top/enjoydream/bianque/internal/egress"
 	model "git.enjoye.top/enjoydream/bianque/internal/model"
 	identity "git.enjoye.top/enjoydream/bianque/internal/service/identity"
 	"github.com/glebarez/sqlite"
@@ -74,7 +75,35 @@ func newProbeSvc(t *testing.T, defYAML string) *CredentialSvc {
 		t.Fatal(err)
 	}
 	store := credentials.NewStore(db, key, reg)
-	return NewCredentialSvc(db, nil, reg, store, key, nil)
+	svc := NewCredentialSvc(db, nil, reg, store, key, nil)
+	// 测试夹具缝：探测目标是 httptest 假服务器（127.0.0.1），而生产面按
+	// 「回环=危险」**刻意拒回环**（防 DNS 改口到 127.0.0.1 的 rebinding）
+	// ⇒ 不开缝，探测必以「探测不可达」的形式**假红**。
+	// ⚠️ 这个缝**只开在测试里**：生产装配不调它（判据见 TestProbePolicyDefaultsToNoLoopback）。
+	svc.SetProbeFixture(true)
+	return svc
+}
+
+// TestProbePolicyDefaultsToNoLoopback 钉住「生产面仍拒回环」这条不变量。
+//
+// ⭐ 这条判据是本缝的**牙齿**：它断言的是「默认（不显式开缝）时探针面拒回环」，
+// 而**不是**「测试能通」——后者只证明缝开着，不能证明缝没被误开到生产。
+// 变异验证：把 probePolicy() 里的 fixture 分支去掉 / 把默认值改成 TestFixture
+// ⇒ 本用例变红（探针打回环目标被判「被出站守卫拒绝」）。
+func TestProbePolicyDefaultsToNoLoopback(t *testing.T) {
+	svc := &CredentialSvc{}
+	if svc.probePolicy() != egress.PrivateNoLoopback {
+		t.Fatalf("生产面放行面必须是 PrivateNoLoopback（拒回环），实得 %+v", svc.probePolicy())
+	}
+	// 开缝后放行面放宽（但守卫仍在——云元数据/链路本地段仍恒拒）。
+	svc.SetProbeFixture(true)
+	if svc.probePolicy() != egress.TestFixture() {
+		t.Fatalf("测试缝放行面必须是 TestFixture，实得 %+v", svc.probePolicy())
+	}
+	// 缝放开回环，但**云元数据恒拒**这条不变量不受影响。
+	if err := svc.probePolicy().Check("http://169.254.169.254/latest/meta-data/"); err == nil {
+		t.Fatal("测试缝也不该放行云元数据地址")
+	}
 }
 
 func TestCredentialHTTPProbeMethodHeaders(t *testing.T) {

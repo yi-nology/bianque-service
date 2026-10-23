@@ -98,6 +98,17 @@ type CredentialSvc struct {
 	// audit 管理操作审计（批次二百六十六；SetAudit 注入，nil=no-op）。凭证面此前
 	// 留痕只进 bq_event（会被保留清扫）——长期审计面要求凭证操作不可清扫。
 	audit *audit.AuditSvc
+	// probeFixture 探针出站守卫的**测试夹具缝**（SetProbeFixture 注入，缺省 false）。
+	//
+	// 存在理由：HTTP 探测面（runHTTPTest）打的是 httptest 假服务器（127.0.0.1），
+	// 而生产面按「回环=危险」**刻意拒回环**（防 DNS 改口到 127.0.0.1 的 rebinding，
+	// 回环段跑着平台自己与旁路容器）⇒ 守卫不开缝，测试必以「探测不可达」的形式
+	// **假红**（与 agent-harness issue #6 坑 1 同族：httptest 撞严格拨号守卫）。
+	//
+	// 语义与 internal/search 的 WithTestFixture 同一款：**守卫仍在**，只把放行面
+	// 从 PrivateNoLoopback 放宽到 TestFixture（云元数据/链路本地段仍恒拒）。
+	// 生产装配**不得**开这个缝——它等于在这个面上打开出站防线。
+	probeFixture bool
 }
 
 // SetAudit 注入审计面（run.go 装配）。
@@ -114,6 +125,25 @@ func NewCredentialSvc(db *gorm.DB, bus *eventbus.Bus, reg *credentials.Registry,
 
 // SetStager 注入 staging 反查（删除提示 staged_servers；可省——单测场景）。
 func (s *CredentialSvc) SetStager(st *credentials.Stager) { s.stager = st }
+
+// SetProbeFixture 打开 HTTP 探测面的**测试夹具缝**（放行回环）。
+//
+// 生产装配**不得**调用：它等于把出站防线在这个面上打开（DNS 改口到 127.0.0.1 的
+// rebinding 会被放行）。仅供打 httptest 假服务器的单测使用——守卫仍在，
+// 云元数据/链路本地段仍恒拒。
+func (s *CredentialSvc) SetProbeFixture(on bool) { s.probeFixture = on }
+
+// probePolicy 探测面当前的出站放行面（生产面恒为 PrivateNoLoopback）。
+//
+// ⭐ 这是「生产面拒回环」这条不变量的**唯一判据点**：探针的写面校验与拨号层
+// 必须取**同一份** Policy（两层各判一套 ⇒ 中间留 DNS rebinding 窗口），
+// 因此两者都从这里取，不得在别处另写一份字面量。
+func (s *CredentialSvc) probePolicy() egress.Policy {
+	if s.probeFixture {
+		return egress.TestFixture()
+	}
+	return egress.PrivateNoLoopback
+}
 
 // SetPoolProvider 注入活池 provider（批次一百八十七治理热换面；非 nil 时连通性测试
 // 优先走活池——治理激活新 server 后测试立即可用，不用等重启）。
@@ -649,7 +679,10 @@ func (s *CredentialSvc) runHTTPTest(ctx context.Context, row *model.Credential, 
 	// 面选择：egress.PrivateNoLoopback（不是 Probe——Probe 放行回环）。
 	// ⚠️ 口径漂移教训：本段注释此前写「拒回环」，而接线用的是 egress.Probe
 	// （放行回环）——注释说拒、实际放行，评测据此差点漏判。
-	if err := egress.PrivateNoLoopback.Check(url); err != nil {
+	// ⭐ 取面走 probePolicy()（唯一判据点）：写面校验与拨号层必须同源同一份
+	// Policy——两层各判一套 ⇒ 中间留 DNS rebinding 窗口。
+	policy := s.probePolicy()
+	if err := policy.Check(url); err != nil {
 		res.LatencyMS = time.Since(start).Milliseconds()
 		res.Reason = "探测目标被出站守卫拒绝: " + err.Error()
 		return res
@@ -675,7 +708,7 @@ func (s *CredentialSvc) runHTTPTest(ctx context.Context, row *model.Credential, 
 	if h.InsecureSkip {
 		transport.TLSClientConfig = &tls.Config{InsecureSkipVerify: true} //nolint:gosec // 自签证书的本地集成场景显式声明
 	}
-	probeClient := egress.PrivateNoLoopback.MustClient(&http.Client{Transport: transport, Timeout: 10 * time.Second, CheckRedirect: common.NoRedirect})
+	probeClient := policy.MustClient(&http.Client{Transport: transport, Timeout: 10 * time.Second, CheckRedirect: common.NoRedirect})
 	resp, err := probeClient.Do(req)
 	res.LatencyMS = time.Since(start).Milliseconds()
 	if err != nil {

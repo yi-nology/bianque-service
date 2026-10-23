@@ -17,9 +17,24 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 REMOTE="${BQ_DEPLOY_REMOTE:-root@10.44.129.215}"   # 直连（235 跳板 22 口不通，绕开 ProxyJump）
 DIR="${BQ_DEPLOY_DIR:-/opt/bianque}"
-SSH="ssh -o ProxyJump=none -o ConnectTimeout=15 ${REMOTE}"
-# RSYNC_RSH 环境变量携带 ssh 参数（-e 拼多参数会被 rsync 当源路径，实弹在案）
-export RSYNC_RSH="ssh -o ProxyJump=none"
+# BQ_DEPLOY_JUMP：可选跳板（如 root@100.64.0.6）。缺省=直连（行为不变）。
+#
+# ⭐ 为什么需要它：215 在 10.44 段，而**开发机所在网段没有该段的路由**（本机
+# `netstat -rn` 只有 default）⇒ 直连必超时。但「本机直连不通」≠「215 不可达」：
+# tailnet 的**子网路由器**（如 bridge-work，宣告 10.10.40.0/24）本身就是到 10.44 段的
+# 下一跳（它经 10.10.40.254 路由该段）⇒ 经跳板可达。
+# ⇒ 纪律：「不可达」是**相对某条路径**的结论；发版脚本要能表达**多条路径**。
+JUMP="${BQ_DEPLOY_JUMP:-}"
+if [ -n "${JUMP}" ]; then
+  SSH="ssh -o ProxyJump=${JUMP} -o ConnectTimeout=15 ${REMOTE}"
+  # RSYNC_RSH 环境变量携带 ssh 参数（-e 拼多参数会被 rsync 当源路径，实弹在案）
+  export RSYNC_RSH="ssh -o ProxyJump=${JUMP}"
+  echo "── 跳板：${JUMP}"
+else
+  SSH="ssh -o ProxyJump=none -o ConnectTimeout=15 ${REMOTE}"
+  # RSYNC_RSH 环境变量携带 ssh 参数（-e 拼多参数会被 rsync 当源路径，实弹在案）
+  export RSYNC_RSH="ssh -o ProxyJump=none"
+fi
 
 MODE="rsync"; SYNC_EXPERTS=0
 for a in "$@"; do

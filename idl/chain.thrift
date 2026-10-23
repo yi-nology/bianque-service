@@ -131,6 +131,18 @@ struct ChainDefGetView {
     2: string spec_yaml (api.json="spec_yaml")     // ChainDef YAML 文本；slug 不在包链集合为空串
 }
 
+// 变量键表（批次四百二十一）：**下游可引用的产出键**权威表。
+//
+// 为什么要有这个端点：变量键表此前只有**前端手抄**的一份 ⇒ 与后端实际写入面
+// 双向漂移（前端给的键后端不写、后端写的键前端给不出）⇒ 用户在控制台插进去的
+// 变量**运行期可能恒为空**。现在由**后端导出**（单一事实源 = agents.GraphVarKeys），
+// 控制台消费它 ⇒ 不再手抄。
+struct ChainVarKeysView {
+    1: map<string,list<string>> node_keys (api.json="node_keys") // 节点类型 → 可引用的产出键
+    2: list<string> sys_vars   (api.json="sys_vars")   // 系统变量键（sys.*）
+    3: list<string> legacy_vars (api.json="legacy_vars") // v2 兼容占位键
+}
+
 struct ChainAlertRouteView {
     1: string severity (api.json="severity")       // 空=任意档
     2: string source   (api.json="source")         // 空=任意源

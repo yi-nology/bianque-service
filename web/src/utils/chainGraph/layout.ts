@@ -23,6 +23,14 @@ export interface DagEdgeVM {
   to: string;
   label: string;
   cls: 'flow' | 'then' | 'else' | 'branch' | 'join' | 'bypass';
+  /**
+   * 边的**端口**（图模型 edge.port；空=普通 out 边）。
+   *
+   * ⭐ 为什么留着（批次四百二十一）：`cls` 是 port 的**视觉映射**（fail→branch、
+   * default→else、其它 case→then、out→flow）⇒ **从 cls 推不出原 port**
+   * （多个 case id 都映射成 'then'）⇒ 运行态「哪条边被激活」需要原 port 才能判。
+   */
+  port?: string;
   bend?: number; // bypass 旁路边的横向弯曲偏移（绕开分支子块，防共线穿节点）
   id?: string; // 边 id（图模型：e{下标}，供选中/删除定位）
   invalid?: boolean; // 校验清单命中此边
@@ -548,6 +556,7 @@ export function buildGraphDag(
       to: e.to,
       label: port && port !== 'out' ? port : '',
       cls: port === 'fail' ? 'branch' : port === 'default' ? 'else' : port && port !== 'out' ? 'then' : 'flow',
+      port: port || undefined,
       invalid: invalidEdges.has(i),
     });
   });

@@ -14,7 +14,7 @@ import type {
   UpdateChainReq,
 } from '../types/api';
 import type {
-  ChainAlertRoutesView, ChainDefGetView, ChainMigrateView, ChainNlDraftView, ChainNodeProbeView, ChainPromoteDraftView, ChainRunsView, ChainTemplateView, ChainValidateView, CreateChainView, ListChainsView, RunChainView,
+  ChainAlertRoutesView, ChainDefGetView, ChainMigrateView, ChainNlDraftView, ChainNodeProbeView, ChainPromoteDraftView, ChainVarKeysView, ChainRunsView, ChainTemplateView, ChainValidateView, CreateChainView, ListChainsView, RunChainView,
 } from '../types/api';
 import { BASE, get, post } from './client';
 
@@ -35,6 +35,17 @@ export type {
 
 export function listChains(): Promise<ListChainsView> {
   return get(`${BASE}/chains`);
+}
+
+/**
+ * 变量键表（权威）：下游可引用的产出键 + 系统变量 + v2 兼容占位。
+ *
+ * ⭐ **不要在前端手抄键表**（批次四百二十一）：此前手抄的一份与后端实际写入面双向漂移
+ * ⇒ 用户插进去的变量运行期可能恒为空。现在由后端导出（单一事实源 agents.GraphVarKeys），
+ * 控制台消费它。
+ */
+export function getChainVarKeys(): Promise<ChainVarKeysView> {
+  return get(`${BASE}/chains/var-keys`);
 }
 
 export function createChain(spec: CreateChainReq): Promise<CreateChainView> {

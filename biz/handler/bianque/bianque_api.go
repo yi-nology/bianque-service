@@ -2175,6 +2175,23 @@ func SetSessionThinking(ctx context.Context, c *app.RequestContext) {
 	mw.SuccessResp(c, &session.SetThinkingView{SessionID: sess.SessionID, Mode: sess.Thinking})
 }
 
+// GetChainVarKeys 变量键表（批次四百二十一）：下游可引用的产出键权威表。
+//
+// ⭐ 为什么要有这个只读端点：变量键表此前只有**前端手抄**的一份 ⇒ 与后端实际
+// 写入面双向漂移（前端给的键后端不写、后端写的键前端给不出）⇒ 用户在控制台
+// 插进去的变量运行期可能恒为空。现在由后端导出（单一事实源 = agents.GraphVarKeys），
+// 控制台消费它 ⇒ 不再手抄。
+//
+// @router /api/v1/chains/var-keys [GET]
+func GetChainVarKeys(ctx context.Context, c *app.RequestContext) {
+	view := deps.Chains.VarKeys()
+	mw.SuccessResp(c, &chain.ChainVarKeysView{
+		NodeKeys:   view.NodeKeys,
+		SysVars:    view.SysVars,
+		LegacyVars: view.LegacyVars,
+	})
+}
+
 // GetChainDef 包声明链 def 只读面（运行时拓扑按 slug 寻结构；自定义链走模板表）。
 // slug 不在包链集合 → spec_yaml 空串（前端据此回落「模板已被删」提示）。
 // @router /api/v1/chains/def [GET]
@@ -5543,3 +5560,12 @@ func ProbeMcpServer(ctx context.Context, c *app.RequestContext) {
 	}
 	mw.SuccessResp(c, view)
 }
+
+// GetOverviewActivity 的**真实实现**在 overview_extra.go（批次一百七十 regen 收编为
+// 生成路由：总览实时活动流 SSE）。
+//
+// ⭐ 这里**刻意不重复生成**：`hz update` 会从 IDL 的路由注解再生成一份**空壳**
+// （`common.EmptyResp` 占位），与 overview_extra.go 的 SSE 实现**同名冲突**
+// ⇒ 整个 biz 包编译不过（HEAD 之所以能编译，是因为没人重跑 idl-gen）。
+// ⇒ 生成面与手写面撞名时，**保留手写实现、删掉生成空壳**（本文件由 idl-gen 产出，
+// 下次重跑会再次带回这个空壳 ⇒ 需要时重复此修法，或把该路由从 IDL 注解里摘掉）。

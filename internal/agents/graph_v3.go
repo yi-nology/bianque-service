@@ -81,6 +81,107 @@ func (b GraphBudget) Normalize() GraphBudget {
 	return b
 }
 
+// ── 变量键表（单一事实源，批次四百二十一）────────────────────────────
+//
+// ⭐ 这份表是「**哪些变量键可被下游引用**」的**唯一事实源**：
+//   - 执行面（internal/engine/scheduler/flow/graph_vars.go）**按它写**变量池；
+//   - 导出面（/api/v1/chains/var-keys）**导出它**给控制台；
+//   - 控制台变量选择器**消费它**（不再手抄一份）。
+//
+// # 为什么此前要单源（实测出来的漂移，不是假设）
+//
+// 修复前前端手抄了一份键表（web/src/components/chains/editor/PropPanels.tsx 的
+// GRAPH_VAR_KEYS / GRAPH_SYS_VARS），与后端实际写入面**双向漂移**：
+//
+//	前端给了、后端不写：`output.evidence`（Report.Evidence 明明存在，只是没导出）、
+//	                    `sys.now`（后端从不写时间戳）；
+//	后端写了、前端给不出：`output.domain` / `output.symptom` / `output.scope` /
+//	                    `output.agent` / `output.exec_action`；
+//	两边都错：approval / notify / execute 三类节点**不写任何变量**，前端却给了 `output`；
+//	          `default-value` 策略写的是 `output.default`，前端键表里没有。
+//
+// ⇒ 用户在控制台点变量选择器插进去的键，**运行期可能恒为空**（静默空串），
+// 而该给的键反而选不到。**两份手抄 ⇒ 必然漂移**。
+//
+// # 形态
+//
+// 按**上游节点类型**给可引用的键（下游只能引用上游的产出，命名空间 = node_id）。
+
+// GraphVarKeys 节点类型 → 可引用的产出键（下游按 `{{n1.output.<key>}}` 寻址）。
+//
+// ⚠️ 键名与执行面的**写入面逐字对应**——新增/删除键必须同时改这里与
+// graph_vars.go 的 Set* 函数（**由判据钉住**，见 graph_v3_varkeys_test.go）。
+var GraphVarKeys = map[string][]string{
+	GraphNodeAgent: {
+		"output",
+		"output.summary",
+		"output.conclusion",
+		"output.confidence",
+		"output.domain",
+		"output.symptom",
+		"output.scope",
+		"output.agent",
+		"output.evidence",
+		"output.has_exec_advice",
+		"output.exec_action",
+	},
+	GraphNodeTool: {
+		"output",
+		"output.snippet",
+		"output.artifact_id",
+	},
+	GraphNodeCondition: {
+		"output.case",
+	},
+	// approval / notify / execute 三类节点**不写任何变量**（无产出可引用）⇒
+	// 键表**不提供** output——此前前端给了 `output` ⇒ 用户插进去恒为空。
+	GraphNodeApproval: {},
+	GraphNodeNotify:   {},
+	GraphNodeExecute:  {},
+}
+
+// GraphSysVars 系统变量键（`sys.` 前缀）。
+//
+// ⚠️ 与执行面写入面逐字对应（graph_exec.go 的 vars.SetSys 调用）。
+// `sys.now` **本批补上了实现**（此前设计稿 §5.3 与前端都声明了它、后端从不写
+// ⇒ 恒为空）。
+var GraphSysVars = []string{
+	"sys.input",
+	"sys.host",
+	"sys.session_id",
+	"sys.chain",
+	"sys.now",
+}
+
+// GraphLegacyVars v2 兼容占位（单段名、不带节点作用域；语义=「最近一份报告」，
+// 随执行顺序漂，是历史包袱；图模型推荐 {{nX.output.*}}）。
+var GraphLegacyVars = []string{"input", "host", "summary", "followups"}
+
+// GraphVarKeysView 变量键表的对外视图（API 载荷形态）。
+type GraphVarKeysView struct {
+	// NodeKeys 节点类型 → 可引用的产出键。
+	NodeKeys map[string][]string `json:"node_keys"`
+	// SysVars 系统变量键。
+	SysVars []string `json:"sys_vars"`
+	// LegacyVars v2 兼容占位键。
+	LegacyVars []string `json:"legacy_vars"`
+}
+
+// NewGraphVarKeysView 组装对外视图（**导出即导出这份表**，不另写一份）。
+func NewGraphVarKeysView() GraphVarKeysView {
+	nodeKeys := make(map[string][]string, len(GraphVarKeys))
+	for typ, keys := range GraphVarKeys {
+		cp := make([]string, len(keys))
+		copy(cp, keys)
+		nodeKeys[typ] = cp
+	}
+	sys := make([]string, len(GraphSysVars))
+	copy(sys, GraphSysVars)
+	legacy := make([]string, len(GraphLegacyVars))
+	copy(legacy, GraphLegacyVars)
+	return GraphVarKeysView{NodeKeys: nodeKeys, SysVars: sys, LegacyVars: legacy}
+}
+
 // ── 节点类型 ──
 
 const (

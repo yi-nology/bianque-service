@@ -66,13 +66,18 @@ func (e *Engine) skipChainNode(ctx context.Context, sess *model.Session, topID *
 
 // runToolNode MCP 只读工具直调（不经 LLM）：结果原文截断后作报告进链 artifacts。
 // 工具引用形如 server.tool（server 名即 conf mcp.servers 键）；任何失败降级占位不阻塞。
+// ⭐ 第三个返回值 = 产物登记号（artifact id，空串=未落库）。
+//
+// 批次四百二十一：此前 `output.artifact_id` 在变量池里**恒为空串**（调用方写死
+// `SetTool(..., "")`）⇒ 控制台变量选择器给的这个键取不到值。aid 在本函数内部生成
+// （persistToolArtifact），不回传就出不来 ⇒ 这里显式回传。
 func (e *Engine) runToolNode(ctx context.Context, sess *model.Session, topID *uint64,
-	st *contract.ChainRunState, node agents.ChainStep, path string) (*protocol.Report, error) {
+	st *contract.ChainRunState, node agents.ChainStep, path string) (*protocol.Report, string, error) {
 	seq := st.NextSeq()
 	step, createErr, startErr := e.startChainStep(ctx, sess, topID, seq, node.Tool, "readonly")
 	if createErr != nil {
 		dr := rpt.DegradedReport(node.Tool, fmt.Errorf("工具节点建行失败: %v", createErr))
-		return &dr, createErr
+		return &dr, "", createErr
 	}
 	stepID := step.ID
 	if startErr != nil {
@@ -80,7 +85,7 @@ func (e *Engine) runToolNode(ctx context.Context, sess *model.Session, topID *ui
 	}
 	e.pubChainNode(sess, st, path, "tool", "running", nil)
 	// fail 收敛失败路径并回传原始错误（图模型节点级重试要按 error 链判瞬态）。
-	fail := func(reason string, cause error) (*protocol.Report, error) {
+	fail := func(reason string, cause error) (*protocol.Report, string, error) {
 		// 环节行收敛 failed，画布同词；指标按 degraded 上报（降级占位不阻塞他支）。
 		e.settleChainNode(ctx, sess, st, stepID, path, "tool",
 			stepRunning, stepFailed, node.Tool, reason, "degraded", "")
@@ -88,7 +93,7 @@ func (e *Engine) runToolNode(ctx context.Context, sess *model.Session, topID *ui
 		if cause == nil {
 			cause = fmt.Errorf("%s", reason)
 		}
-		return &dr, cause
+		return &dr, "", cause
 	}
 	server, name, ok := agents.SplitChainToolRef(node.Tool)
 	if !ok {
@@ -122,15 +127,7 @@ func (e *Engine) runToolNode(ctx context.Context, sess *model.Session, topID *ui
 	if artErr != nil {
 		e.c.Logf("链工具节点采集原文落库失败: tool=%s err=%v", node.Tool, artErr)
 	}
-	artifactNote := ""
-	switch {
-	case artErr != nil:
-		artifactNote = "；原文未落库（产物登记失败）"
-	case artTruncated:
-		artifactNote = fmt.Sprintf("；原文超长已截断并落产物 %s", aid)
-	default:
-		artifactNote = fmt.Sprintf("；完整原文见产物 %s", aid)
-	}
+	artifactNote := artifactNoteOf(aid, artTruncated, artErr)
 	// 报告体先落库再收口：两处写库都在事件发布之前完成，事件流与原实现逐字一致。
 	rawRep, _ := json.Marshal(map[string]any{
 		"tool": node.Tool, "snippet": firstLineN(text, 400),
@@ -148,5 +145,5 @@ func (e *Engine) runToolNode(ctx context.Context, sess *model.Session, topID *ui
 		Confidence: protocol.ConfidenceHigh,
 		Summary:    "工具节点采集：" + node.Tool,
 		Scope:      "in",
-	}, nil
+	}, aid, nil
 }

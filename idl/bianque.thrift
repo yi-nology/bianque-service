@@ -226,7 +226,14 @@ service BianqueAPI {
     // 读 IDL 的人会以为该端点返回总览视图。
     // **帧的数据形态见 overview.ActivityItemView**（字段集与生产者
     // repo.ActivityRow 的逐字段对齐由 activity_wire_test.go 钉住）。
-    common.EmptyResp GetOverviewActivity() (api.get="/api/v1/overview/activity")
+    // ⚠️ 本路由**刻意不在 IDL 声明**（批次四百二十一）：
+    // 真实实现是**手写的 SSE 流**（biz/handler/bianque/overview_extra.go 的
+    // GetOverviewActivity：after 游标断线续传 + 非 admin 只收自己会话事件），
+    // 而 IDL 里的声明只能是 common.EmptyResp 占位（帧是逐条活动记录，不是总览视图）。
+    // ⇒ 在 IDL 声明它会让 `hz update` 生成一份**同名空壳**（EmptyResp）⇒ 与手写
+    // 实现**函数重名冲突** ⇒ 整个 biz 包编译不过（此前 HEAD 之所以能编译，是因为
+    // 没人重跑 idl-gen）。
+    // ⇒ 改由**契约门禁的手写路由例外清单**登记（见 biz/handler/bianque/contract_test.go）。
 
     // 知识检索（K2：rag 后端 local/hybrid/milvus，与 platform/knowledge-base 工具同源；KB 未配置=enabled:false）
     knowledge.KnowledgeSearchView SearchKnowledge(1: knowledge.KnowledgeSearchReq req) (api.get="/api/v1/knowledge/search")
@@ -440,6 +447,9 @@ service BianqueAPI {
 
     // 自然语言草稿：工作流编排生成（LLM 产 YAML→ValidateSpec 全量校验不落库；ok 走 DAG 编辑器预填人工审阅）
     chain.ChainNlDraftView NlChainDraft(1: chain.ChainNlDraftReq req) (api.post="/api/v1/chains/nl-draft")
+
+    // 变量键表（批次四百二十一）：下游可引用的产出键权威表（后端单一事实源导出，控制台消费）
+    chain.ChainVarKeysView GetChainVarKeys() (api.get="/api/v1/chains/var-keys")
 
     // 会话沉淀草稿（批次二百零三，spec 2026-10-07-promotion-channel-generalexec §2）：诊断会话环节序列确定性抽取成链草稿（LLM 零参与），复用 nl-draft 草稿确认制
     chain.ChainPromoteDraftView PromoteChainDraft(1: chain.ChainPromoteDraftReq req) (api.post="/api/v1/chains/promote-draft")

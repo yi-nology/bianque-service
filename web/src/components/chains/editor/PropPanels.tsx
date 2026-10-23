@@ -48,6 +48,7 @@ import type {
   GraphNodeVM,
   GraphWhenVM,
 } from '../../../utils/chainGraph';
+import { useVarKeys } from '../../../utils/chainGraph/varKeysContext';
 import { tryParse } from './helpers';
 import { GRAPH_TYPE_OPTIONS } from './constants';
 
@@ -355,19 +356,10 @@ export const TYPE_ICONS: Record<ChainNodeType, JSX.Element> = {
 
 // ═══════════════ v3 图模型属性面板 ═══════════════
 
-// 变量可选键（spec §5.3 产出键位）：按上游节点类型给可引用的键。
-const GRAPH_VAR_KEYS: Record<string, string[]> = {
-  agent: ['output', 'output.summary', 'output.confidence', 'output.conclusion', 'output.evidence', 'output.has_exec_advice'],
-  tool: ['output', 'output.snippet', 'output.artifact_id'],
-  condition: ['output.case'],
-  approval: ['output'],
-  notify: ['output'],
-  execute: ['output'],
-};
-
-// 系统变量（spec §5.3）+ v2 兼容占位（单段名不带节点作用域）。
-const GRAPH_SYS_VARS = ['sys.input', 'sys.host', 'sys.session_id', 'sys.chain', 'sys.now'];
-const GRAPH_LEGACY_VARS = ['input', 'host', 'summary', 'followups'];
+// ⭐ 变量键表**不再手抄**（批次四百二十一）：此前本地一份 GRAPH_VAR_KEYS/GRAPH_SYS_VARS
+// 与后端实际写入面**双向漂移** ⇒ 用户插进去的变量运行期可能恒为空（静默空串），
+// 而该给的键反而选不到。现在由**后端导出**（单一事实源 agents.GraphVarKeys，
+// 端点 GET /api/v1/chains/var-keys），前端经 VarKeysProvider 消费 ⇒ 三处一份。
 
 const ON_ERROR_LABELS: Record<string, string> = {
   terminate: 'terminate（终止整条链）',
@@ -438,10 +430,15 @@ function VarPicker({
   upstream: GraphNodeVM[];
   inputRef: { current: any };
 }): JSX.Element {
+  // 键表来自后端导出（Context）；无 Provider / 加载中 ⇒ 空表（选择器不列任何键）。
+  const varKeys = useVarKeys();
   const groups = useMemo(() => {
     const nodeGroups = upstream.map((n) => ({
       label: `${n.id}（${chainTypeMeta(graphNodeType(n))?.label ?? graphNodeType(n)}）`,
-      options: (GRAPH_VAR_KEYS[graphNodeType(n)] ?? ['output']).map((k) => ({
+      // ⭐ 该节点类型的键**以权威表为准**；表里没有 ⇒ **不给键**（不猜）。
+      // 此前对未知类型兜底给 ['output'] ⇒ 对 approval/notify/execute（不写任何变量）
+      // 也会给 output ⇒ 用户插进去恒为空。
+      options: (varKeys.nodeKeys[graphNodeType(n)] ?? []).map((k) => ({
         value: `{{${n.id}.${k}}}`,
         label: `{{${n.id}.${k}}}`,
       })),
@@ -450,10 +447,10 @@ function VarPicker({
       ...nodeGroups,
       {
         label: '系统变量',
-        options: [...GRAPH_SYS_VARS, ...GRAPH_LEGACY_VARS].map((v) => ({ value: `{{${v}}}`, label: `{{${v}}}` })),
+        options: [...varKeys.sysVars, ...varKeys.legacyVars].map((v) => ({ value: `{{${v}}}`, label: `{{${v}}}` })),
       },
     ];
-  }, [upstream]);
+  }, [upstream, varKeys]);
 
   const insert = (token: string): void => {
     const el = domNodeOf(inputRef);

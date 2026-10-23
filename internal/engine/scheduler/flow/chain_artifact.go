@@ -20,14 +20,70 @@ package flow
 import (
 	"context"
 	"fmt"
+	"strings"
 	"time"
 
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
 	"github.com/oagentkit/textx/textutil"
+	"github.com/yi-nology/agent-harness/protocol"
 
 	ekituidgen "github.com/oekit/kitx/uidgen"
 )
+
+// artifactNotePrefix 产物登记号在报告里的**结构化前缀**（批次四百二十一）。
+//
+// ⭐ 为什么要结构化：artifact id 需要在**续跑**时回到变量池（`output.artifact_id`），
+// 而续跑只复用「报告 JSON」⇒ id 必须在报告里有承载面。此前它只出现在
+// `artifact_note` 的**散文**里（「；完整原文见产物 xxx」）⇒ 要取回来只能解析散文
+// （脆：文案一改就断）。
+// ⇒ 改为**固定前缀 + 散文**：前缀是机器可解析的契约，散文仍给人读。
+// 写入与解析在**同一对函数**里（artifactNoteOf / artifactIDFromNote）⇒ 不会分叉。
+const artifactNotePrefix = "[artifact_id="
+
+// artifactNoteOf 产物登记说明（写入侧）。
+//
+// 三种形态：未落库 / 截断 / 完整。带 id 时**前置结构化前缀**（供续跑回填解析），
+// 其后仍是给人读的散文（既有文案逐字不变 ⇒ 报告观感零变化）。
+func artifactNoteOf(aid string, truncated bool, err error) string {
+	switch {
+	case err != nil:
+		return "；原文未落库（产物登记失败）"
+	case truncated:
+		return fmt.Sprintf("；原文超长已截断并落产物 %s%s", aid, artifactNotePrefix+aid+"]")
+	default:
+		return fmt.Sprintf("；完整原文见产物 %s%s", aid, artifactNotePrefix+aid+"]")
+	}
+}
+
+// artifactIDFromNote 从产物说明里取回登记号（解析侧；空串=无/未落库）。
+//
+// ⭐ 只认本包的固定前缀（不解析散文）⇒ 文案调整不会误伤。
+func artifactIDFromNote(note string) string {
+	i := strings.Index(note, artifactNotePrefix)
+	if i < 0 {
+		return ""
+	}
+	rest := note[i+len(artifactNotePrefix):]
+	j := strings.Index(rest, "]")
+	if j < 0 {
+		return ""
+	}
+	return rest[:j]
+}
+
+// artifactIDFromReport 从报告的证据解释里取回产物登记号（续跑回填用）。
+func artifactIDFromReport(rep *protocol.Report) string {
+	if rep == nil {
+		return ""
+	}
+	for _, ev := range rep.Evidence {
+		if aid := artifactIDFromNote(ev.Interpretation); aid != "" {
+			return aid
+		}
+	}
+	return ""
+}
 
 // toolArtifactContentMax 采集原文入库上限（字节）。与产物面 artifactContentMax
 // 同档（256KB）；超限按字节截断并回退到合法 UTF-8 边界，截断事实写进产物

@@ -214,6 +214,11 @@ func (e *Engine) execGraphWith(ctx context.Context, sess *model.Session, topID *
 	vars.SetSys("host", sess.Host)
 	vars.SetSys("session_id", sess.SessionID)
 	vars.SetSys("chain", ch.Slug)
+	// sys.now：图运行的时刻（RFC3339）。此前设计稿 §5.3 与控制台变量选择器都声明了
+	// 它、后端**从不写** ⇒ 用户插 `{{sys.now}}` 恒为空（批次四百二十一补上）。
+	// 取「运行开始时刻」而非每次渲染时刻——同一张图多次引用要一致（否则同一次运行里
+	// 两个引用点拿到不同时刻，产出不可复现）。
+	vars.SetSys("now", time.Now().Format(time.RFC3339))
 	// 兼容占位（v2 语义）：{{input}}/{{host}} 取会话面；{{summary}}/{{followups}} 取
 	// 「最近一份报告」——波起点状态（层内节点看到的上游产出，确定性可重放）。
 	vars.legacy = func(name string) (any, bool) {
@@ -550,13 +555,22 @@ func (e *Engine) runGraphNodeOnce(ctx context.Context, sess *model.Session, topI
 		if e.ResumeReplay(sess, nst, node.ID, node.Tool, "tool") {
 			out.ports = []string{agents.GraphPortOut}
 			out.reports = append(out.reports, nst.Chain...)
+			// ⭐ 续跑复用时**回填变量池**（批次四百二十一）：变量池每次运行都从空池
+			// 新建（graph_exec.go 的 newGraphVars），完全依赖「重放节点回填」才
+			// 有上游产出。此前 **agent 节点回填了、tool 节点没回填** ⇒ 下游写
+			// `{{n_tool.output.snippet}}` 时：首跑有值、续跑变空串 ⇒
+			// **同一张图两次运行给模型不同指令**（续跑不可复现）。
+			// ⭐ 与 agent 分支同款：取重放出来的报告写回池里。
+			if nst.Last != nil {
+				vars.SetTool(node.ID, nst.Last.Conclusion, artifactIDFromReport(nst.Last))
+			}
 			return out
 		}
-		rep, execErr := e.runToolNode(ctx, sess, topID, nst, step, node.ID)
+		rep, artifactID, execErr := e.runToolNode(ctx, sess, topID, nst, step, node.ID)
 		nst.Append(rep)
 		out.reports = append(out.reports, nst.Chain...)
 		if !adjudicate.IsPlaceholder(*rep) {
-			vars.SetTool(node.ID, rep.Conclusion, "")
+			vars.SetTool(node.ID, rep.Conclusion, artifactID)
 			out.resumeRef, out.resumeRep = node.Tool, rep
 		} else {
 			out.status = "failed"

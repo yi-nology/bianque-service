@@ -254,9 +254,18 @@ export const ChainCanvas = forwardRef<ChainCanvasHandle, ChainCanvasProps>(funct
             const mid = edgeMid(e);
             const edgeId = e.id ?? `e${i}`;
             const isSel = selectedEdge === edgeId;
-            // 边状态用内联样式覆盖（CSS 类定常态色）：校验命中=红、选中=紫。
+            // ⭐ 命中边高亮（批次四百二十一）：v3 的分支表达在**边上**（edge.port），
+            // condition 节点命中哪个 case ⇒ 哪条出边被激活。此前画布只显示「节点绿了」，
+            // **看不出走了哪条边** ⇒ v3 最有辨识度的能力在运行态不可见。
+            // 判据：边的 (from, port) 命中某个 condition 节点的 states[].branch。
+            const isHit = e.port
+              ? Object.entries(states ?? {}).some(
+                  ([nid, st]) => nid === e.from && st.branch === e.port,
+                )
+              : false;
+            // 边状态用内联样式覆盖（CSS 类定常态色）：校验命中=红、选中=紫、**运行命中=绿**。
             // 不改 styles.css——那是并发会话的在途文件。
-            const stroke = e.invalid ? '#ff4d4f' : isSel ? '#9254de' : undefined;
+            const stroke = e.invalid ? '#ff4d4f' : isSel ? '#9254de' : isHit ? '#52c41a' : undefined;
             return (
               <g
                 key={i}

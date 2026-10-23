@@ -51,7 +51,8 @@ export function graphRunStates(events: WireEvent[]): Record<string, ChainNodeRun
     const status = typeof p.status === 'string' ? p.status : null;
     if (!id || !status) continue;
     const st: ChainNodeRunState = { status: status as ChainNodeRunState['status'], at: ev.id };
-    if (p.branch === 'then' || p.branch === 'else') st.branch = p.branch;
+    // ⭐ 同 chainRuntime.ts：保留任意分支标识（v3 图模型下是 case id）。
+    if (typeof p.branch === 'string' && p.branch) st.branch = p.branch;
     if (typeof p.approval_id === 'string' && p.approval_id) st.approvalId = p.approval_id;
     const prev = out[id];
     if (!prev || prev.at <= ev.id) out[id] = st;

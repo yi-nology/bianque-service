@@ -8247,3 +8247,128 @@ v2 的 condition **else 为空**是现实形态（生产存量模板与迁移夹
    `enabled = true`）⇒ NULL 行**不进引擎视图**、不会被调度 ⇒ 插探针不污染生产运行。
    插之前**必须先 `pg_dump -t bq_chain_template` 备份**（迁移写的是用户自建内容，
    代码回滚救不回来）。
+
+---
+
+### 8.67 本轮（2026-10-23 21:00–22:00）：**变量键表单源化 + 续跑回填 + 运行态可见**（批次四百二十一）
+
+承接 §8.66（死边族 + 预算口径）。用户令「继续」。
+
+本轮主线仍是同一族：**「声明面 ≠ 运行时面」的最后一族**——用户以为能用的能力，
+其实**不能用或不可见**。三条都是**实测复核过的真缺口**（不是侦察推断）。
+
+#### 8.67.1 ⭐ 变量键表：前端手抄的那份与后端写入面**双向漂移**
+
+变量键表（「下游可引用的产出键」）此前**只有前端手抄**的一份
+（`PropPanels.tsx` 的 `GRAPH_VAR_KEYS` / `GRAPH_SYS_VARS`）⇒ 与后端实际写入面
+双向漂移：
+
+| 漂移方向 | 具体键 | 后果 |
+|---|---|---|
+| 前端给了、后端不写 | `output.evidence`、`sys.now` | 用户选中 ⇒ **运行期恒为空**（静默空串） |
+| 后端写了、前端给不出 | `output.domain` / `output.symptom` / `output.scope` / `output.agent` / `output.exec_action` | 用户**选不到**该键（能力缺失） |
+| 两边都错 | approval / notify / execute 的 `output` | 这三类节点**不写任何变量**，前端却给了 |
+| 两边都错 | `output.default`（default-value 策略写的） | 键表里没有 |
+
+**⭐ 诊断的一个转折**：`output.evidence` 此前被判定为「后端没有这个键」——
+**错了**：`protocol.Report.Evidence []Evidence`（Tool/Snippet/Interpretation/ID）
+**一直存在**，只是 `SetReport` **没导出**它 ⇒ 是**实现漏了**，不是键不存在。
+⇒ 修法从「删键」变成「**补实现**」。
+
+**修法（三处一份）**：
+1. **单一事实源落在模型层**：`agents.GraphVarKeys` / `GraphSysVars` / `GraphLegacyVars`
+   （`internal/agents/graph_v3.go`）——执行面按它写、导出面导出它、控制台消费它。
+   ⚠️ 为什么落在 `agents` 而非 `flow`：`flow` 依赖 `agents`（不是反向）⇒ 模型层是
+   唯一能被三方共同引用的位置；且**不需要**让 `agents` 依赖 `protocol`
+   （键名表是**契约**，不是 Report 的映射）。
+2. **补实现**：`SetReport` 导出 `evidence`（可读摘要串「工具: 片段（解读）」，
+   空列表⇒空串而非 `[]`）；执行器写 `sys.now`（运行开始时刻，**同一次运行内一致**
+   ⇒ 产出可复现）；`SetDefault` 在 `default_value` 是 map 时**覆盖平铺族**
+   （此前只写 `output`/`output.default` ⇒ 下游 `{{n1.output.confidence}}` 仍空）。
+3. **导出 + 消费**：新端点 `GET /api/v1/chains/var-keys`（IDL 声明 + 手写 handler）
+   ⇒ 控制台经 `VarKeysProvider`（Context）消费，**删掉前端手抄的键表**。
+   后端不可达 ⇒ 回落**保守**兜底表（只给确定存在的键）⇒ 编辑器不会因辅助接口
+   不可达就打不开。
+
+#### 8.67.2 ⭐ tool 节点续跑**不回填变量池** ⇒ 同图两次运行给模型不同指令
+
+变量池每次运行都**从空池新建** ⇒ 完全依赖「重放节点回填」才有上游产出。
+此前 **agent 节点回填了、tool 节点没回填** ⇒ 下游写 `{{n_tool.output.snippet}}` 时
+**首跑有值、续跑变空串** ⇒ **续跑不可复现**。
+
+**修法**：tool 的续跑复用分支补 `vars.SetTool`（与 agent 分支同款）。
+顺带修 `output.artifact_id` **恒为空串**（调用方写死 `""`）：`runToolNode` 改为
+**回传**真实产物号；产物号进报告的**结构化前缀**（`[artifact_id=xxx]`，
+写入与解析是**同一对函数** ⇒ 散文文案调整不会误伤）。
+
+#### 8.67.3 ⭐ 运行态：condition 命中的 **case id 被静默丢弃**
+
+图模型把分支表达在**边上**（`edge.port`），命中的是 **case id**（形如 `low`/`default`）；
+而前端两处折叠器都只认 `'then' | 'else'` ⇒ **case id 被扔掉**
+⇒ 用户看到「condition 节点绿了」，**看不出走的是哪条边**（v3 最有辨识度的能力
+在运行态不可见）。
+
+**修法**：折叠器保留**任意**分支标识（类型放宽为 `string`）+ 画布给**命中边**描绿
+（判据：边的 `(from, port)` 命中某 condition 节点的 `states[].branch`）。
+⚠️ 边的 `port` 需要单独带（`DagEdgeVM` 原先只有 `cls`——它是 port 的**视觉映射**，
+多个 case id 都映射成 `'then'` ⇒ 从 cls 推不出原 port）。
+
+#### 8.67.4 ⭐ 新建链默认落 v2 ⇒ 「客户端全绿、服务端必拒 400」的死路
+
+`templateChainSpec` 产 v2 树模型，而 v2 执行面已在批次四百一十八退役 ⇒
+服务端 `ValidateSpec` 对 v2 **阻断**（文案无 `⚠` 前缀 ⇒ `blockingProbs` 判为阻断），
+而前端校验**无退役闸门** ⇒ 清单显示「✓ 无问题」、保存按钮可点 ⇒ **点保存必 400**。
+（这是 §8.66.5 里「推翻 2」那条**代码为真**的缺口，本轮处置。）
+
+**修法**：新建链出厂模板改用**已实现但闲置**的 `templateGraphSpec`（v3 最小图）。
+⚠️ 顺带发现：模板里 agent 节点的 `agent` 是空串 ⇒ 校验报「agent 节点缺 agent」
+⇒ **新建仍存不进去** ⇒ 填 `platform/generalist`（`_shared` 包，平台自带、生产必有；
+`specialists/io-analysis` 在 `os-basics` **扩展包**里 ⇒ 生产不一定有，不可用）。
+
+#### 8.67.5 ⚠️ 顺带根治：「`hz update` 会生成同名空壳」的结构性冲突
+
+跑 `make idl-gen` 时暴露：`biz/handler/bianque/overview_extra.go`（手写的
+`GetOverviewActivity` SSE 实现）与 **IDL 里 `common.EmptyResp` 占位声明**生成的
+**同名空壳**冲突 ⇒ **整个 biz 包编译不过**（HEAD 之所以能编译，是因为没人重跑
+idl-gen）。
+
+**根治**（不是「再删一次」）：
+- IDL 里**移除**该占位声明（真实实现是手写 SSE，IDL 无法表达；注释本就写明
+  「是占位谎言」）；
+- 契约门禁（`biz/handler/bianque/contract_test.go`）新增**手写路由例外清单**
+  （`handWrittenRoutes`：显式登记 + 每条写清「为何不能进 IDL」）。
+  ⇒ 漂移检查**不减**，只是换了登记处。
+- ⚠️ `hz update` 是**增量**（不删已生成的方法）⇒ 已生成的 model/handler 里的
+  旧空壳仍需**手删一次**（本次已删；之后 IDL 无该路由 ⇒ 不会再生成）。
+
+#### 8.67.6 判据与变异（**全杀**）
+
+- **Go 侧**：键表单源 3 条（`graph_varkeys_test.go`）+ 执行面一致性 4 条
+  （`graph_varkeys_test.go`）+ 续跑回填 1 条 + 产物号往返 1 条（`graph_resume_test.go`）。
+- **TS 侧**：键表消费 4 条（含**结构性判据**：读源码断言「不再有手抄键表」）+
+  出厂模板 2 条 + case id 保留 3 条（`varKeys.test.ts` / `defaults.test.ts`）。
+- **变异**：Go 侧 3 条（去掉 tool 续跑回填 / 不导出 evidence / default-value 不覆盖
+  平铺族）、TS 侧 2 条 ⇒ **5/5 全杀**。
+  ⚠️ 变异 3 首跑**没杀红**——判据只断言 `lookup` 结果，而 `lookup` 的**嵌套走查**
+  在 map 形态下**也能命中** ⇒ 弱判据 ⇒ 加 `graphVars.flat()`（只查平铺键本身）
+  后杀红。**教训**：`lookup` 的双路径（平铺键优先 + 嵌套走查）让「结果相等」掩盖
+  「实现不同」⇒ 判据必须查**机制**（平铺键本身），不只查结果。
+
+#### 8.67.7 纪律（本轮新增）
+
+1. ⭐ **「同一语义两份手抄」必然漂移** ⇒ 键表这类**契约**要落在**模型层**一份，
+   由执行面/导出面/消费面共同引用（前端不再手抄）。
+2. ⭐ **判据要查机制，不只查结果**：同一求值路径有多条分支时（平铺键 vs 嵌套走查），
+   「结果相等」掩盖「实现不同」⇒ 弱判据。
+3. ⭐ **代码生成器的增量语义会留残留**：`hz update` 只加不删 ⇒ 「从 IDL 移除声明」
+   **不会**自动清掉已生成的代码 ⇒ 需一次性手删 + 后续不再生成。
+4. ⭐ **占位声明是「没人校验的谎言」**：IDL 里写 `common.EmptyResp` 占位、真实实现
+   在别处 ⇒ 生成器必然产出同名空壳 ⇒ 冲突。宁可**不在 IDL 声明** + 例外清单登记。
+
+#### 8.67.8 留账（下一批候选）
+
+- **execute 节点治理语义**：审批**驳回不终止图**、被拦记 `succeeded`（现有注释与
+  spec §5.4 口径矛盾 ⇒ 需拍板）。
+- **图级事件前端零消费**：`chain_graph_started`/`completed` 已发但前端不收。
+- **键表的下一层**：变量值进 instruction 时的「数据不是指令」标注（spec §7 承诺，
+  未落地）；notify/approval 文案出站前过 `logredact`（spec §7 承诺，未落地）。

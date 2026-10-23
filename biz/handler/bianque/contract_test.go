@@ -42,6 +42,20 @@ func parseIDLRoutes(t *testing.T) map[string]bool {
 	return routes
 }
 
+// handWrittenRoutes **手写路由例外清单**（批次四百二十一）。
+//
+// ⭐ 为什么需要它：某些路由的**真实实现是手写的**（SSE 流、文件下载等无法用 thrift
+// view 表达的形态），若同时在 IDL 里声明，`hz update` 会生成一份**同名空壳**
+// ⇒ 与手写实现函数重名冲突 ⇒ 整个 biz 包编译不过。
+// ⇒ 这类路由**不在 IDL 声明**，改在此登记（契约门禁仍然要求它「已注册」，
+// 只是不要求「契约声明」——**漂移检查不减，只是换了个登记处**）。
+//
+// ⚠️ 纪律：清单要**短且每条有理由**——它是「契约外的例外」，不是「不想被检查的地方」。
+// 新增条目时必须写清「为何不能进 IDL」。
+var handWrittenRoutes = map[string]string{
+	"get /api/v1/overview/activity": "总览实时活动流：SSE 逐条推送（帧是活动记录不是总览视图）⇒ IDL 无法表达；实现见 overview_extra.go",
+}
+
 // TestContractRoutesRegistered IDL 契约与生成 router 运行时注册路由双向一致
 // （多、少、改任何一侧都算漂移并报错）。
 func TestContractRoutesRegistered(t *testing.T) {
@@ -61,6 +75,10 @@ func TestContractRoutesRegistered(t *testing.T) {
 	orphan := []string{}  // 已注册但契约缺失
 	for r := range registered {
 		if !idl[r] {
+			// 手写路由例外：不要求 IDL 声明（见 handWrittenRoutes 的注释）。
+			if _, ok := handWrittenRoutes[r]; ok {
+				continue
+			}
 			orphan = append(orphan, r)
 		}
 	}

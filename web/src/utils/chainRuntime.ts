@@ -17,9 +17,17 @@ export type ChainNodeRunStatus =
 
 export interface ChainNodeRunState {
   status: ChainNodeRunStatus;
-  branch?: 'then' | 'else'; // condition 节点命中分支
+  /**
+   * condition 节点命中的分支标识。
+   *
+   * ⭐ v2 树模型下只有 'then' / 'else' 两个分支；**v3 图模型下分支表达在边上**
+   * （edge.port），命中的是**case id**（形如 low / default）⇒ 类型放宽为 string。
+   * 此前两处折叠器都只认 'then'/'else' ⇒ 图模型的 case id 被**静默丢弃**
+   * （批次四百二十一）⇒ 用户看到「condition 节点绿了」，但看不出走的是哪条边。
+   */
+  branch?: string;
   approvalId?: string; // approval 节点等待/裁决的审批单
-  at: number; // 事件 id（时序基准，后者覆盖前者）
+  at: number; // 事件 id（时序基准，后者覆盖后者）
 }
 
 export function chainRunStates(events: WireEvent[]): Record<string, ChainNodeRunState> {
@@ -31,7 +39,9 @@ export function chainRunStates(events: WireEvent[]): Record<string, ChainNodeRun
     const status = typeof p.status === 'string' ? p.status : null;
     if (!path || !status) continue;
     const st: ChainNodeRunState = { status: status as ChainNodeRunStatus, at: ev.id };
-    if (p.branch === 'then' || p.branch === 'else') st.branch = p.branch;
+    // ⭐ 保留**任意**分支标识（v3 图模型下是 case id，不只是 then/else）——
+    // 只认 then/else ⇒ 图模型的命中分支被静默丢弃（批次四百二十一）。
+    if (typeof p.branch === 'string' && p.branch) st.branch = p.branch;
     if (typeof p.approval_id === 'string' && p.approval_id) st.approvalId = p.approval_id;
     const prev = out[path];
     if (!prev || prev.at <= ev.id) out[path] = st;

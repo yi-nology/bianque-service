@@ -107,6 +107,65 @@
 - **行为零变化**：决策面的判定语义（门槛/回落/影子/留痕/指标）逐条保持；变化只在
   「同一段代码住在哪个仓」。
 
+## [Phase④] - 2026-10-23 · 批次四百二十一 · 变量键表单源化 + 续跑回填 + 运行态可见
+
+### Fixed
+- ⭐ **变量键表：前端手抄的那份与后端写入面双向漂移** ⇒ 用户在控制台插入的变量
+  **运行期可能恒为空**（静默空串），该给的键反而选不到：
+  - 前端给了后端不写：`output.evidence`（**`protocol.Report.Evidence` 一直存在，
+    只是 `SetReport` 没导出** ⇒ 是实现漏了、不是键不存在）、`sys.now`；
+  - 后端写了前端给不出：`output.domain` / `output.symptom` / `output.scope` /
+    `output.agent` / `output.exec_action`；
+  - 两边都错：approval / notify / execute **不写任何变量**前端却给了 `output`；
+    `default-value` 写的 `output.default` 键表里没有。
+  - 修法**三处一份**：单一事实源落模型层（`agents.GraphVarKeys` / `GraphSysVars` /
+    `GraphLegacyVars`）⇒ 执行面按它写、导出面导出它、控制台消费它；**删掉前端手抄的
+    键表**。新端点 `GET /api/v1/chains/var-keys`；控制台经 `VarKeysProvider` 消费；
+    后端不可达 ⇒ 回落**保守**兜底表（只给确定存在的键）⇒ 编辑器不因辅助接口挂掉而打不开。
+- ⭐ **补齐缺失的实现**：`SetReport` 导出 `evidence`（可读摘要串，空列表⇒空串而非
+  `[]`）；执行器写 `sys.now`（**运行开始时刻**，同一次运行内一致 ⇒ 产出可复现）；
+  `SetDefault` 在 `default_value` 是 map 时**覆盖平铺族**（此前只写 `output`/
+  `output.default` ⇒ 下游 `{{n1.output.confidence}}` 仍为空串）。
+- ⭐ **tool 节点续跑不回填变量池** ⇒ 同图两次运行给模型不同指令（**续跑不可复现**）：
+  变量池每次运行从空池新建，完全依赖「重放节点回填」；此前 agent 回填了、tool 没有。
+  修法：tool 续跑复用分支补 `vars.SetTool`。顺带修 `output.artifact_id` 恒为空串
+  （`runToolNode` 改为回传真实产物号；产物号进报告的**结构化前缀**
+  `[artifact_id=xxx]`，写入与解析是同一对函数 ⇒ 散文调整不误伤）。
+- ⭐ **运行态：condition 命中的 case id 被静默丢弃** ⇒ 用户看到「condition 节点绿了」
+  但**看不出走的是哪条边**（v3 最有辨识度的能力在运行态不可见）：图模型分支表达在
+  **边上**（`edge.port`），命中的是 case id，而前端两处折叠器都只认 `'then'|'else'`。
+  修法：折叠器保留**任意**分支标识 + 画布给**命中边**描绿（边上带 `port` 原值——
+  `cls` 只是它的视觉映射，多个 case id 都映射成 `'then'` ⇒ 推不出原 port）。
+- ⭐ **新建链默认落 v2 ⇒ 「客户端全绿、服务端必拒 400」的死路**：v2 执行面已退役，
+  服务端 `ValidateSpec` 对 v2 **阻断**，而前端校验无退役闸门 ⇒ 清单显示「✓ 无问题」、
+  保存可点、点必 400。修法：出厂模板改用**已实现但闲置**的 `templateGraphSpec`
+  （v3 最小图）；顺带补上模板里空的 `agent`（填 `platform/generalist`，`_shared`
+  包平台自带、生产必有）。
+
+### Added
+- **`GET /api/v1/chains/var-keys`**：变量键表权威导出（IDL 声明 + 手写 handler +
+  `ChainSvc.VarKeys()` 只读方法）。
+- **前端 `VarKeysProvider` + `utils/chainGraph/varKeys.ts`**：键表加载/缓存/兜底
+  （Context 承载 ⇒ 6 处变量选择器调用点零改动）。
+
+### Fixed（工具面）
+- ⭐ **根治「`hz update` 生成同名空壳」的结构性冲突**：`overview_extra.go` 里手写的
+  `GetOverviewActivity`（SSE 流）与 IDL 里 `common.EmptyResp` **占位声明**生成的
+  空壳同名冲突 ⇒ **整个 biz 包编译不过**（HEAD 能编译只因没人重跑 idl-gen）。
+  修法：IDL **移除**该占位声明（真实实现是手写 SSE，IDL 无法表达）+ 契约门禁新增
+  **手写路由例外清单**（显式登记 + 每条写清「为何不能进 IDL」）⇒ 漂移检查不减，
+  只换登记处。⚠️ `hz update` 是**增量**（不删已生成代码）⇒ 旧空壳需手删一次
+  （本次已删；IDL 已无该路由 ⇒ 不会再生成）。
+
+### Notes
+- **判据**：Go 侧 9 条（键表单源 3 + 执行面一致性 4 + 续跑回填 1 + 产物号往返 1）、
+  TS 侧 9 条（含**结构性判据**：读源码断言「不再有手抄键表」）；**变异 5/5 全杀**。
+  ⚠️ 一条变异首跑**没杀红**——判据只断言 `lookup` 结果，而 `lookup` 的**嵌套走查**
+  在 map 形态下也能命中 ⇒ 弱判据 ⇒ 加 `graphVars.flat()`（只查平铺键本身）后杀红。
+  **教训**：判据要查**机制**不只查结果。
+- **前端 tsc 0 错 / eslint 0 错 / vitest 93 文件 713 用例全绿**（基线 91/697）；
+  **后端 go test 113 包 0 FAIL**；`make architecture-check` 通过。
+
 ## [Phase④] - 2026-10-23 · 批次四百二十 · 图模型「死边族」+ 预算口径对齐
 
 ### Fixed

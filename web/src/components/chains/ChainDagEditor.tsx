@@ -62,7 +62,7 @@ import {
   removeStep,
   renameGraphNode,
   replaceStep,
-  templateChainSpec,
+  templateGraphSpec,
   undoHistory,
   validateChainSteps,
   validateGraphSpec,
@@ -88,6 +88,7 @@ import { toTeamOptions, useTeamInfos } from '../../hooks/useTeamInfos';
 import { CUSTOM_SLUG_RE, TYPE_OPTIONS, GRAPH_TYPE_OPTIONS } from './editor/constants';
 import { GraphNodePropPanel, StepPropPanel, TYPE_ICONS } from './editor/PropPanels';
 import { joinPath, siblingInsert } from './editor/helpers';
+import { VarKeysProvider } from '../../utils/chainGraph/varKeysContext';
 
 // ── 主编辑器 ──
 
@@ -113,7 +114,9 @@ export function ChainDagEditor({ open, creating, chain, initialSpec, onClose, on
   const teamOptions = toTeamOptions(useTeamInfos(open && creating));
   // 文档状态 = 撤销栈的 current（快照式历史：past/future 存「编辑前」的整份 spec）。
   // 编辑一律经 applySpec 提交（自动入栈 ⇒ 可撤销）；保存/运行不改 spec ⇒ 不入栈。
-  const [history, setHistory] = useState<HistoryState>(() => createHistory(templateChainSpec('', '', '')));
+  // ⭐ 初始历史用 **v3 图模板**（批次四百二十一，与新建路径一致 ⇒ 打开编辑器就是
+  // 可保存的 v3 图，而不是「v2 骨架 + 保存必 400」的死路）。
+  const [history, setHistory] = useState<HistoryState>(() => createHistory(templateGraphSpec('', '', '')));
   const spec = history.current;
   const [yamlText, setYamlText] = useState('');
   const [selected, setSelected] = useState<string | null>(null);
@@ -158,7 +161,14 @@ export function ChainDagEditor({ open, creating, chain, initialSpec, onClose, on
         setSlug('workflow/custom/');
         setName('');
         setDescription('');
-        const s = templateChainSpec('', '我的工作流', '示例：内存分析 → 低置信转人工闸门');
+        // ⭐ 新建链出厂模板给 **v3 图模型**（批次四百二十一）：此前给 v2 树模型，
+        // 而 v2 执行面已在批次四百一十八退役 ⇒ 服务端 ValidateSpec 对 v2 **阻断**
+        // （文案无 ⚠ 前缀 ⇒ blockingProbs 判为阻断）⇒ 前端清单却显示「✓ 无问题」
+        // （前端校验无退役闸门）、保存按钮可点 ⇒ **点保存必 400**：新建工作流的
+        // 主路径是个死路。
+        // templateGraphSpec 早已实现（4 节点 4 边、单入口、每个 case 有出边 ⇒ 满足
+        // 批次四百二十新增的死边规则）却全仓无调用点 —— 现在接上。
+        const s = templateGraphSpec('', '我的工作流', '示例：内存分析 → 低置信转人工闸门');
         setHistory(createHistory(s));
         setYamlText('');
       }
@@ -170,7 +180,7 @@ export function ChainDagEditor({ open, creating, chain, initialSpec, onClose, on
       try {
         setHistory(createHistory(parseChainSpec(chain.spec_yaml)));
       } catch {
-        setHistory(createHistory(templateChainSpec(chain.slug, chain.name, chain.description)));
+        setHistory(createHistory(templateGraphSpec(chain.slug, chain.name, chain.description)));
         setMode('yaml');
         message.warning('存量 spec_yaml 解析失败，请在 YAML 面修复后保存');
       }
@@ -653,7 +663,9 @@ export function ChainDagEditor({ open, creating, chain, initialSpec, onClose, on
     const touched =
       name.trim() !== '' ||
       slug.trim() !== 'workflow/custom/' ||
-      JSON.stringify(spec.steps) !== JSON.stringify(templateChainSpec('', '', '').steps);
+      // ⭐ 判「用户没动过出厂模板」：v3 图模型下看 nodes+edges（v2 的 steps 恒空）
+      JSON.stringify(spec.nodes ?? []) !== JSON.stringify(templateGraphSpec('', '', '').nodes ?? []) ||
+      JSON.stringify(spec.edges ?? []) !== JSON.stringify(templateGraphSpec('', '', '').edges ?? []);
     const fill = (): void => {
       setSlug(parsed.slug || 'workflow/custom/');
       setName(parsed.name ?? '');
@@ -740,6 +752,7 @@ export function ChainDagEditor({ open, creating, chain, initialSpec, onClose, on
   };
 
   return (
+    <VarKeysProvider>
     <Drawer
       title={creating ? '新建工作流（画布）' : `编辑工作流：${chain?.slug ?? ''}`}
       width={Math.min(1180, window.innerWidth - 48)}
@@ -1194,5 +1207,6 @@ export function ChainDagEditor({ open, creating, chain, initialSpec, onClose, on
         )}
       </div>
     </Drawer>
+    </VarKeysProvider>
   );
 }

@@ -63,6 +63,12 @@ func (v *graphVars) SetNode(nodeID, key string, val any) {
 //
 // 同时写「平铺键」（output.summary 等）与「整包键」（output）。平铺键让
 // `{{n1.output.confidence}}` 一次命中；整包键让 `{{n1.output}}` 也能拿到结构。
+//
+// ⭐ 键名与 **agents.GraphVarKeys**（变量键表的单一事实源）逐字对应——
+// 批次四百二十一：此前前端手抄了一份键表，与本函数的写入面**双向漂移**
+// （前端给的 `output.evidence` 后端不写；后端写的 `output.domain` 等前端给不出）
+// ⇒ 用户插进去的变量可能恒为空。现在：**执行面按那份表写、导出面导出那份表、
+// 前端消费那份表** ⇒ 三处一份。
 func (v *graphVars) SetReport(nodeID string, rep *protocol.Report) {
 	if rep == nil {
 		return
@@ -80,10 +86,43 @@ func (v *graphVars) SetReport(nodeID string, rep *protocol.Report) {
 	if rep.Recommendation != nil {
 		m["exec_action"] = string(rep.Recommendation.Action)
 	}
+	// evidence：Report.Evidence 一直存在，但此前**没有导出** ⇒ 设计稿 §5.3 与前端
+	// 键表都声明了 `output.evidence` 而运行期恒为空（批次四百二十一补上）。
+	//
+	// 形态选择：导出**可读摘要串**（每条一行「工具: 片段（解读）」）而不是原始
+	// 结构体数组——变量池的值最终会被渲染进下游 instruction，LLM 读文本比读
+	// Go 字面量强；原始数组形态在整包键 `output` 里仍可拿到。
+	m["evidence"] = formatEvidence(rep.Evidence)
 	v.SetNode(nodeID, "output", m)
 	for k, val := range m {
 		v.SetNode(nodeID, "output."+k, val)
 	}
+}
+
+// formatEvidence 证据列表 → 可读摘要串（一行一条）。
+//
+// 空列表 ⇒ 空串（不是 "[]"——空串对 LLM 是「没有证据」，"[]" 是噪声）。
+func formatEvidence(evs []protocol.Evidence) string {
+	if len(evs) == 0 {
+		return ""
+	}
+	var b strings.Builder
+	for i, e := range evs {
+		if i > 0 {
+			b.WriteString("; ")
+		}
+		b.WriteString(strings.TrimSpace(e.Tool))
+		if sn := strings.TrimSpace(e.Snippet); sn != "" {
+			b.WriteString(": ")
+			b.WriteString(sn)
+		}
+		if it := strings.TrimSpace(e.Interpretation); it != "" {
+			b.WriteString("（")
+			b.WriteString(it)
+			b.WriteString("）")
+		}
+	}
+	return b.String()
 }
 
 // SetTool 写节点产出（tool 节点：工具原文摘要与产物登记号）。
@@ -101,9 +140,39 @@ func (v *graphVars) SetCase(nodeID, caseID string) {
 
 // SetDefault 写节点产出（on_error=default-value：把默认值写进变量池，让下游拿到
 // 确定值而不是空）。
+//
+// ⭐ 平铺族覆盖（批次四百二十一）：此前只写 `output` / `output.default` 两个键，
+// 而 lookup 的**平铺键优先**分支查的是 `output.confidence` 这类键 ⇒ 下游写
+// `{{n1.output.confidence}}` 仍解析不到（行为还随 default_value 的 YAML 类型漂移：
+// 写成 map 时恰好能命中、写成标量时不能）。
+// 现在：**default_value 是 map 时，把它的各字段也写成平铺键**（`output.<字段>`），
+// 下游按平铺键引用能直接命中 ⇒ 与 spec §5.4「下游拿到确定值，不是空」一致。
 func (v *graphVars) SetDefault(nodeID string, val any) {
 	v.SetNode(nodeID, "output", val)
 	v.SetNode(nodeID, "output.default", val)
+	// map ⇒ 平铺族（output.<字段> = 值）。只处理一层（默认值本就是「一个值」，
+	// 嵌套 map 由 lookup 的嵌套走查兜底）。
+	if m, ok := val.(map[string]any); ok {
+		for k, mv := range m {
+			v.SetNode(nodeID, "output."+k, mv)
+		}
+	}
+}
+
+// flat 取**平铺键**本身（不经嵌套走查）：节点命名空间下的 "output.confidence" 键。
+//
+// ⭐ 为什么需要这个面（批次四百二十一）：lookup 的解析顺序是「平铺键优先 → 嵌套
+// 走查」⇒ 两者的结果在 map 形态下**可能相同**（嵌套走查也能命中）⇒ 只断言
+// lookup 结果**分不出**「平铺键写没写」。本方法只查平铺键 ⇒ 判据才有牙齿。
+func (v *graphVars) flat(nodeID, key string) (any, bool) {
+	v.mu.RLock()
+	defer v.mu.RUnlock()
+	m, ok := v.nodes[nodeID]
+	if !ok {
+		return nil, false
+	}
+	val, ok := m[key]
+	return val, ok
 }
 
 // lookup 变量寻址（模板渲染的注入点）。

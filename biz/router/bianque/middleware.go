@@ -456,6 +456,11 @@ func _getchaindefMw() []app.HandlerFunc {
 	return nil
 }
 
+func _getchainvarkeysMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
 func _deletesessionMw() []app.HandlerFunc {
 	// your code...
 	return nil

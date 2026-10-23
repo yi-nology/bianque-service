@@ -162,6 +162,20 @@ export interface ChainDefGetView {
   spec_yaml: string;
 }
 
+// 变量键表（批次四百二十一）：**下游可引用的产出键**权威表。
+// 为什么要有这个端点：变量键表此前只有**前端手抄**的一份 ⇒ 与后端实际写入面
+// 双向漂移（前端给的键后端不写、后端写的键前端给不出）⇒ 用户在控制台插进去的
+// 变量**运行期可能恒为空**。现在由**后端导出**（单一事实源 = agents.GraphVarKeys），
+// 控制台消费它 ⇒ 不再手抄。
+export interface ChainVarKeysView {
+  // 节点类型 → 可引用的产出键
+  node_keys: Record<string, string[]>;
+  // 系统变量键（sys.*）
+  sys_vars: string[];
+  // v2 兼容占位键
+  legacy_vars: string[];
+}
+
 export interface ChainAlertRouteView {
   // 空=任意档
   severity: string;

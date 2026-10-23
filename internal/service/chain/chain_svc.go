@@ -225,6 +225,18 @@ func (s *ChainSvc) SetLog(l scheduler.Logger) { s.log = l }
 // PackDefYAML 包声明链 def 只读面（链 yaml 原样序列化）：会话页运行时拓扑按 slug
 // 寻结构（自定义链走模板表 List，包链走这里——同名时模板优先，与引擎视图合并序一致）。
 // slug 不在包链集合返回空串（不报错——「没有这个包链」是合法查询结果）。
+// VarKeys 变量键表（**权威**：下游可引用的产出键 + 系统变量 + v2 兼容占位）。
+//
+// ⭐ 单一事实源（批次四百二十一）：此前键表只有**前端手抄**的一份 ⇒ 与后端实际
+// 写入面**双向漂移**（前端给的键后端不写、后端写的键前端给不出）⇒ 用户在控制台
+// 插进去的变量**运行期可能恒为空**（静默空串）。
+//
+// 现在：执行面按 agents.GraphVarKeys 写、本方法导出它、控制台消费它 ⇒ 三处一份。
+// ⭐ 本方法**只读**（不碰 DB）⇒ 可安全用于控制台加载期。
+func (s *ChainSvc) VarKeys() agents.GraphVarKeysView {
+	return agents.NewGraphVarKeysView()
+}
+
 func (s *ChainSvc) PackDefYAML(slug string) (string, error) {
 	if s.packChains == nil {
 		return "", nil

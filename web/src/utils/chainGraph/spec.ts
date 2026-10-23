@@ -394,7 +394,11 @@ export function templateGraphSpec(slug: string, name: string, description: strin
     symptoms: [],
     route_desc: '',
     nodes: [
-      { id: 'n1', type: 'agent', agent: '', instruction: '针对 {{sys.input}} 做分析' },
+      // ⚠️ agent 必须**有值**：空 agent 会被校验判「agent 节点缺 agent」⇒
+      // 新建链点保存仍被拒（批次四百二十一）。给平台自带的通用专家
+      // （platform/generalist 在 _shared 包里 ⇒ 生产必有）⇒ 出厂模板**零问题**、
+      // 新建即可保存；用户可自行改成别的专家。
+      { id: 'n1', type: 'agent', agent: 'platform/generalist', instruction: '针对 {{sys.input}} 做分析' },
       {
         id: 'n2',
         type: 'condition',

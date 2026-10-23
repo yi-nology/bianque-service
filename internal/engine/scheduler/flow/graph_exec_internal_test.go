@@ -38,6 +38,8 @@ type graphFixture struct {
 	behavior map[string]graphFakeBehavior
 	// attempts 节点 id → 被调用次数（判重试用）。
 	attempts map[string]int
+	// st 本次运行的状态（夹具可注入续跑凭据 ⇒ 判据能造「续跑」场景）。
+	st *contract.ChainRunState
 }
 
 // graphFakeBehavior 假节点行为。
@@ -147,6 +149,11 @@ func (f *graphFixture) run(t *testing.T, g *agents.GraphDef) (*contract.ChainRun
 	t.Helper()
 	ch := &agents.ChainDef{Slug: "workflow/custom/graph-test", Graph: g}
 	st := &contract.ChainRunState{ChainSlug: ch.Slug, Input: "输入", Seq: 1, Graph: true}
+	if f.st != nil {
+		// 夹具注入了状态（续跑凭据等）⇒ 以它为准（覆盖默认字段）。
+		st = f.st
+		st.ChainSlug = ch.Slug
+	}
 	var topID uint64
 	err := f.engine.execGraphWith(context.Background(), f.sess, &topID, ch, st, f.runner)
 	return st, err

@@ -9757,6 +9757,20 @@ return toolfail.PolicyOf(toolfailpolicy.Disposition(err)).Retryable
   3. 顺带：**本端两台路由器查不到路由表**（`10.10.10.254` / `10.10.30.254`
      的 22 口 refused，`10.10.10.250` 公钥被拒；堡垒机通道本轮超时）⇒
      「本地是否还有静态路由」这一层**在本机不可判**，需要站点侧或 IDC 侧看。
+- ⭐ **发版快照「预构建 + 预验」——站点一恢复即可直接发（2026-10-25 04:46）**：
+  第五次复检仍全红（`last seen` 推进到 4h ⇒ 连续中断约 5 小时）⇒ 站点恢复前**没有可
+  执行的发版动作**，于是把「发版前最后一步」的失败风险**提前消掉**：
+  1. `git -C /tmp/bq-437w reset --hard 13a7766f`（发版快照归位到当前 HEAD，工作树干净）；
+  2. `make release-standalone` **EXIT=0**（控制台 vite 构建 7835 模块通过 + linux/amd64
+     与 linux/arm64 双平台交叉编译通过，版本戳 `13a7766f`）；
+  3. `make -C tools cross` 预建 tools 二进制（12 MB，发版必需件，**此前缺失**）；
+  4. `deploy_context_assemble` **装配预验通过**（四件齐备：主二进制 112 MB + tools 12 MB
+     + `ca-certificates.crt` + `zoneinfo.zip`）⇒ 发版脚本的「缺件即停」闸已提前验过；
+  5. ⭐ **代码等同性证明**：`git diff dbb74019 13a7766f` **只差台账 88 行**（1 个文件）
+     ⇒ **本次预构建的产物 == §8.83.9 记「113 包 0 FAIL + 架构通过 + e2e 474 PASS」的
+     那同一份代码**（无代码变更）⇒ 不需要重跑全量测试。
+  ⇒ **恢复后只剩服务器侧动作**（rsync → compose build → up -d → 健康闸 → 真机验证），
+    **本地侧零构建风险**；`make deploy-gate-check` 亦 28 项全绿。
 
 ### 8.83 本轮（2026-10-25 00:50–01:30）：**图节点退避收编到 oekit/concurrency/retry**（批次四百三十九）
 

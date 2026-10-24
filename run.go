@@ -229,10 +229,10 @@ func applySemanticGov(ctx context.Context, cfg *conf.Config, sched *scheduler.Sc
 // 手写版的 time.Duration(2*(1<<attempt)) 实际是 4s/8s（与注释不符）。
 func setSemanticFaceRetry(ctx context.Context, set func() error, log logx.Logger) error {
 	return ekitretry.Do(ctx, ekitretry.Config{
-		Attempts:   3,
-		Delay:      2 * time.Second,
+		Attempts:    3,
+		Delay:       2 * time.Second,
 		Exponential: true,
-		Retryable:  isTransientEmbedErr,
+		Retryable:   isTransientEmbedErr,
 	}, func(attempt int) error {
 		err := set()
 		if err == nil {

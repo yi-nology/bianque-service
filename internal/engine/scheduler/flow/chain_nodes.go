@@ -95,7 +95,7 @@ func (e *Engine) runApprovalNode(ctx context.Context, sess *model.Session, topID
 	// 已落库但 API 报错）；补上后 chain_gate 自成授权键，同类闸门可一键放行。
 	gatePlan := &protocol.Report{
 		AgentName: st.ChainSlug, Domain: "人工闸门",
-		Symptom:     SymptomLine(sess.Host, st.Input),
+		Symptom: SymptomLine(sess.Host, st.Input),
 		// ⭐ 出站脱敏（批次四百三十五，兑现 spec §5.7「出站文案前过 logredact」）：
 		// 闸门文案进审批单（= 出站到 IM/控制台），而它可能内联了上游变量值
 		// （工具输出/模型文本里可能含凭据）⇒ 不脱敏就是密钥外泄面。
@@ -182,7 +182,7 @@ func (e *Engine) runExecuteNode(ctx context.Context, sess *model.Session, topID 
 	// change-control 只升不降/MCP safety 门兜底。命令文本已随审批固化，不经 LLM。
 	plan := &protocol.Report{
 		AgentName: st.ChainSlug, Domain: "链预置处置",
-		Symptom:    SymptomLine(sess.Host, st.Input),
+		Symptom: SymptomLine(sess.Host, st.Input),
 		// ⭐ 出站脱敏（同上：处置理由进审批单，可能内联上游变量值）。
 		Conclusion: redactOutbound(chainRender(node.Reason, st, sess.Host)),
 		Recommendation: &protocol.Rec{Action: protocol.ActionTune,

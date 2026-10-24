@@ -9545,3 +9545,110 @@ condition 的分支表达在**边上**（`edge.port` 指向 case id）⇒ 改/�
   `knowledge/cases`）⇒ **无需 `--apply`**；临时目录、worktree、日志已回收
   （`mavis-trash` 可恢复删除；worktree 用 `git worktree remove --force` + `prune`）。
   ⇒ 未动**其他并发会话**的 `data-e2e-*` / `bin/bianque-e2e-*`（它们在用）。
+
+### 8.81 本轮（2026-10-24 23:55–00:40）：**图节点重试的瞬态判定接上 MCP 协议层**（批次四百三十七）
+
+承接 §8.80。用户令「你继续来弄」。
+
+本轮仍是「**声明面 ≠ 运行时面**」族，但切面是**容错面**：spec §5.5 明写「节点级重试…
+**瞬态判定必须走 error 链**（`errors.As` + `errors.Is` 哨兵），**禁文本匹配**」，
+而实现面**只走了一半**。
+
+#### 8.81.1 缺陷：图里的 **tool 节点**在传输层瞬态失败时**不重试**
+
+- 修前 `graphTransientErr`（`internal/engine/scheduler/flow/graph_exec.go`）只调
+  `toolfail.Retryable(err)` = `PolicyOf(Classify(err)).Retryable` ⇒ 判据面只有
+  toolfail 链的四级（`*Failure` → 错误自报 `Retryable()` → 哨兵 → unknown），
+  **没有 MCP 协议层**。
+- ⭐ **同仓兄弟路径早就是两级**：`scheduler/experts.dispatchErrorClass` 用的是
+  上游单源 `toolgatepolicy.Disposition(err)` = **toolfail 链 → MCP 协议层**（+ 文本
+  兜底）⇒ 同一仓里两条路径对「同一个错误」给出**不同答案**。
+- 后果：**图里的 tool 节点**经 `Runner.InvokeTool` 打 MCP，MCP 传输层失败
+  （连不上 / 连接重置 / 超时）⇒ mcpkit 判 `KindUnreachable`（**协议层事实**）⇒
+  应属瞬态、**该重试**；但本仓只到链 ⇒ 落 `ClassUnknown` ⇒ **不重试** ⇒ 用户在
+  节点上写的 `retry: {max_attempts: 3}` **白写**。
+- ⇒ spec §5.5 的承诺只兑现了一半：**「不该重试的不重试」有了**（保守侧正确），
+  **「该重试的要重试」没兑现**（声明面写了 max_attempts，运行面当没看见）。
+- ⚠️ **为什么 LLM 侧幸免**（别误以为「全链路都坏了」）：`internal/llm` 的限流耗尽
+  错误**自报**可重试（`throttleExhausted.Retryable()`）⇒ toolfail 链捡得到 ⇒
+  agent 节点的 LLM 429 **本来就会重试**。缺口只在**协议层事实**这一路上。
+
+#### 8.81.2 修法：改用**上游单源**（零新增文本匹配）
+
+```go
+// 修前
+return toolfail.Retryable(err)
+// 修后
+return toolfail.PolicyOf(toolfailpolicy.Disposition(err)).Retryable
+```
+
+- ⭐ **零新增文本匹配**（spec §5.5「禁文本匹配」仍然成立）：协议层判据是
+  `errors.Is` 哨兵 + `errors.As` 错误链类型（`net.Error` / `syscall.*` /
+  `context.DeadlineExceeded` / `*os.PathError`），**不是文案**。
+  ⇒ 与批次三百四十七的教训一致：**精度提升是假的，漏判是真的**——这次是「漏判
+  瞬态」，方向上偏保守。
+- ⭐ **三条「不新增误判面」的性质**（换单源不换口径的证明）：
+  1. **只增不减**：`Disposition` 第 1 步「链上判出非 unknown 就以链为准」⇒ 链的既有
+     判定**一条都不变**；新增的只是「链上判不出、协议层判得出」那部分。
+  2. **自报不可重试 ⇒ 不翻案**：`Disposition` 第 2 步专门拦这条（生产者已否决的失败
+     不得回落到协议层映射）⇒ 少这一步就会把「自报永久」翻成可重试 ⇒ 对永久失败
+     死等退避。
+  3. **协议层永久类不翻案**：工具不存在（`KindToolMissing`）/ 参数错
+     （`KindInvalidArgs`）/ 协议错（`KindProtocol`）⇒ 永久 ⇒ 不重试。
+- ⚠️ **一处行为变更（要显性化）**：`context.DeadlineExceeded` 按协议层事实算**瞬态**
+  ⇒ 声明了 `retry` 的节点**超时会重试**（每次重试各自拿一份新超时）。这是「超时是
+  典型瞬态」的标准口径，但要写出来，别让它是「悄悄变的」。
+
+#### 8.81.3 配套闸门：**只读**节点才允许节点级重试（治理面不重跑）
+
+- ⭐ **这是本批自己挖出来的第二个坑**：把瞬态判定放宽后，`execute` 节点也会被判成
+  瞬态 ⇒ 重试 = **重跑节点** = **重复提审**（`runExecuteNode` 会再调一次
+  `SubmitForApproval`）⇒ 与 spec §6.4「**不改审批治理语义**」直接冲突。
+- 修法：加**独立的一道闸** `graphNodeRetryable(node)`（纯函数）——只有
+  **agent / tool**（只读；spec §7「图节点永不直接产生写操作」）可重试；
+  `approval`（等的是人工决策）、`execute`（必过治理闭环）、`condition`、
+  `notify`（有损通知会真发出去，且它的失败本就不阻塞、不进重试路径）**一律不重试**。
+- ⭐ 闸门与瞬态判定是**两道独立的闸**：前者管「**能不能重跑**」，后者管「**该不该
+  重试**」。只做后者会踩治理面，只做前者会让「该重试的不重试」。
+
+#### 8.81.4 判据与变异（**4/4 杀红**）
+
+- **Go 侧 7 条新**（`internal/engine/scheduler/flow/graph_transient_test.go`）：
+  协议层瞬态（dial refused / ECONNRESET / context deadline ⇒ 瞬态）与协议层永久
+  （工具不存在 / 参数错 ⇒ 不重试）；**链优先**（链上 `*Failure` 判永久 ⇒ 协议层不得
+  翻案，反向亦然）；**自报不可重试 ⇒ 不翻案**；**端到端** tool 节点传输层失败 ⇒
+  真的重试（calls==2）；**端到端** 永久失败 ⇒ 不重试（calls==1）；闸门逐类型（6 类
+  节点）；**端到端** execute 节点即便瞬态也不重试（calls==1）。
+- ⭐ **判据打真实形态**：用 `net.OpError{...ECONNREFUSED}`、`mcpsdk.ErrMethodNotFound`、
+  `toolfail.New(ClassPermanent, ...)` 等**协议层认得出的类型**，**不自己复刻判定
+  逻辑**（自己复刻 ⇒ 改生产代码不会红 ⇒ **假绿**）。
+- **变异 2 组全杀**：
+  - **M1**（判定面退回纯链 `toolfail.Retryable`）⇒ 杀红 **2 条**（协议层瞬态判定 +
+    端到端重试）；⚠️ 首跑**没杀红**是变异**本身没生效**——改完 import 变 unused ⇒
+    **编译错**（`build failed ≠ 判据红`，AGENTS.md 已记的坑）⇒ 删掉 import 重做。
+  - **M2**（闸门恒真）⇒ 杀红 **2 条**（逐类型闸门 + execute 端到端；变异日志里
+    `chain_node_retried` 事件出现 ⇒ 可见 execute 真的重跑了 3 次）。
+  - 另 4 条在两种变异下**仍绿**是**预期**：它们钉的是「不许翻案」的安全性质
+    （两种实现下都该成立）⇒ **安全网不是杀红靶子**。
+
+#### 8.81.5 顺带修掉一条**真红**的仓级门禁（`fmt-check`）
+
+- 跑全量门禁时 `make fmt-check` **红** ⇒ 排查发现 **5 个 HEAD 已提交但未格式化**的文件
+  （`experts/dispatch.go`、`flow/chain_nodes.go`、`flow/graph_exec.go`、`run.go`、
+  `run_knowledge.go`）——**与并发会话的在途改动无关**（4 个工作树干净，是提交进去的）。
+- 按 AGENTS.md 的三问逐一排除：① 扫描范围**不含**非本仓代码（门禁用
+  `git ls-files` 驱动）；② 豁免正则不适用；③ 失败形态是**恒红** ⇒ **真红**，不是假红。
+  且 `go.mod` 声明 `go 1.27` ⇒ 本仓格式化器就是 go1.27 的 gofmt ⇒ **不是版本错配**。
+- 修法：`gofmt -w` 五个文件（差异各 2–6 行，纯 import 序/对齐/注释空行，
+  **无语义变更**）⇒ 仓级 `fmt-check` **复绿**。
+- ⇒ 纪律：**「绕过的门禁等于没有门禁」**——一条恒红的门禁，团队迟早开始 `nolint`
+  绕它；**修门禁比绕过门禁便宜**。且**改之前先问「是不是我的改动弄红的」**：
+  本例的答案是「不是，而且它早就在红」。
+
+#### 8.81.6 留账（下一批候选）
+
+- **退避 jitter**（沿用 §8.80.5）：spec 未要求；加它会让「等多久」不可判定。
+- **`backoff_ms` 无上界**（本轮顺带发现）：`max_attempts` 有上界（≤5），但
+  `backoff_ms` 只校验了「非负」⇒ `backoff_ms: 60000` 时退避序列是 1/2/4/8 分钟
+  （合计 15 分钟静默等待）。属**配置事故**面，补上界是收口、不改语义 ⇒ 待做。
+- **变量池写入前脱敏**（沿用 §8.80.5）：超出 spec §7 承诺，待拍板。

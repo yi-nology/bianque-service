@@ -24,6 +24,7 @@ import (
 	"strings"
 	"time"
 
+	toolgatepolicy "github.com/oagentkit/toolgate/policy"
 	syncx "github.com/oekit/concurrency/syncx"
 	"github.com/yi-nology/agent-harness/toolfail"
 
@@ -456,7 +457,10 @@ func (e *Engine) graphRunWithRetry(ctx context.Context, sess *model.Session, top
 	runner graphNodeRunner, wave int, hasFailEdge bool) graphNodeOutcome {
 	attempts, backoff := 1, 0
 	if node.Retry != nil {
-		if node.Retry.MaxAttempts > 1 {
+		// ⭐ 只有**只读**节点才允许节点级重试（闸门见 graphNodeRetryable）：
+		// 重试 = 重跑节点，治理面（approval/execute）重跑=重复提审 ⇒ 违反 spec §6.4
+		// 「不改审批治理语义」。
+		if node.Retry.MaxAttempts > 1 && graphNodeRetryable(node) {
 			attempts = node.Retry.MaxAttempts
 		}
 		backoff = node.Retry.BackoffMS
@@ -503,6 +507,7 @@ func (e *Engine) graphRunWithRetry(ctx context.Context, sess *model.Session, top
 // 语义（spec 2026-10-22 §5.4「节点级 retry（指数退避）」）：
 //   - attempt=0（第 1 次重试）⇒ base；
 //   - attempt=1（第 2 次重试）⇒ base×2；依此类推。
+//
 // - base ≤ 0 ⇒ 不等待（不重试退避）。
 //
 // ⚠️ 未加 jitter：jitter 会让「等多久」不可判定（判据要断言区间）⇒ 本轮先兑现 spec
@@ -526,11 +531,49 @@ func (e *Engine) runGraphNode(ctx context.Context, sess *model.Session, topID *u
 	return e.runGraphNodeOnce(ctx, sess, topID, nst, node, arts, vars, hasFailEdge)
 }
 
+// graphNodeRetryable 该节点类型**允许**被节点级重试（纯函数，便于判据直接钉）。
+//
+// ⭐ 为什么要有这道闸门（批次四百三十七）：节点级重试 = **重跑节点**，只有**只读**
+// 节点重跑才安全：
+//   - agent / tool：只读（spec §7「图节点永不直接产生写操作」）⇒ 重跑无副作用。
+//   - approval：等的是**人工决策**——重跑 = 再等一次人 / 重复提审。
+//   - execute：预置处置**必过平台治理闭环**——重跑 = **重复提审**；而 spec §6.4 明写
+//     「不改审批治理语义」⇒ 治理面不得被节点级重试改写。
+//   - condition：确定性分支判定，不发外部调用。
+//   - notify：有损通知会**真的发出去**——且它的失败本就不阻塞（不进重试路径）。
+//
+// ⇒ 治理面（approval/execute）**一律不重试**，哪怕节点声明了 retry、哪怕错误被判成
+// 瞬态。闸门与瞬态判定是**两道独立的闸**：前者管「能不能重跑」，后者管「该不该重试」。
+func graphNodeRetryable(node *agents.GraphNode) bool {
+	switch node.GraphNodeType() {
+	case agents.GraphNodeAgent, agents.GraphNodeTool:
+		return true
+	}
+	return false
+}
+
 // graphTransientErr 节点级重试的瞬态判定。
 //
-// **走 error 链，零文本匹配**：toolfail.Classify 的四级判据（*Failure → 错误自报
-// Retryable() → 哨兵 → unknown）全是类型面。本仓的 LLM 限流耗尽错误自报可重试
-// （internal/llm 的 throttleExhausted），因此这里能判出瞬态而无需匹配 "429"。
+// ⭐ 走**上游单源** `toolgatepolicy.Disposition`（toolfail 链 → MCP 协议层），
+// 零文本匹配：
+//   - toolfail 链：*Failure → 错误自报 Retryable() → 哨兵 → unknown；
+//   - MCP 协议层（链上判不出时兜底）：`mcp.ClassifyError` 按 **errors.Is 哨兵 +
+//     errors.As 错误链类型**（net.Error / syscall / context）判「连不上」等协议层事实。
+//
+// ⭐ 为什么必须接上协议层（批次四百三十七）：同仓兄弟路径
+// `scheduler/experts.dispatchErrorClass` 用的就是同一个上游单源（链 + 协议层 +
+// 文本兜底），而本函数此前**只到链** ⇒ 图里的 **tool 节点**在 MCP 传输层瞬态失败
+// （连不上/超时/服务不可用）时落 ClassUnknown ⇒ **不重试** ⇒ 用户在节点上声明的
+// `retry: {max_attempts: 3}` 白声明 ⇒ spec §5.5「瞬态判定走 error 链」的**另一半**
+// （「瞬态要能重试」）名存实亡（LLM 限流那侧因 internal/llm 自报可重试而幸免）。
+//
+// ⭐ 换成上游单源**不新增误判面**（三条性质）：
+//  1. **只增不减**：链上判出非 unknown 时 Disposition 直接以链为准 ⇒ 链的既有判定
+//     一条都不变；新增的只是「链上判不出、协议层判得出」那部分。
+//  2. **自报不可重试 ⇒ 不翻案**：Disposition 第 2 步专门拦这一条（生产者已否决的
+//     失败不得回落到协议层映射）——否则「自报永久」会被协议层翻成可重试。
+//  3. **零新增文本匹配**：协议层判据是哨兵与错误链类型，不是文案 ⇒ 符合 spec
+//     §5.5「禁文本匹配」。
 //
 // 判不出的（ClassUnknown）一律**不重试**——保守侧：误判成瞬态的代价是白等一轮
 // 退避（此前实测 ≈62s 串行卡死会话）。
@@ -538,7 +581,7 @@ func graphTransientErr(err error) bool {
 	if err == nil {
 		return false
 	}
-	return toolfail.Retryable(err)
+	return toolfail.PolicyOf(toolgatepolicy.Disposition(err)).Retryable
 }
 
 // runGraphNodeOnce 单次节点执行。

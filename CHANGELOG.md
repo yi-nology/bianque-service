@@ -107,6 +107,56 @@
 - **行为零变化**：决策面的判定语义（门槛/回落/影子/留痕/指标）逐条保持；变化只在
   「同一段代码住在哪个仓」。
 
+## [Phase④] - 2026-10-25 · 批次四百三十七 · 图节点重试的瞬态判定接上 MCP 协议层
+
+### Fixed
+- ⭐ **图里的 tool 节点在 MCP 传输层瞬态失败时**不**重试**（spec §5.5 承诺只兑现一半）：
+  节点级重试的瞬态判定此前只走 toolfail 链（`*Failure` → 错误自报 → 哨兵 → unknown），
+  **没有 MCP 协议层**；而同仓兄弟路径 `scheduler/experts.dispatchErrorClass` 早就是
+  两级（上游单源 `toolgatepolicy.Disposition` = 链 → 协议层）⇒ **同一仓里两条路径对
+  同一个错误给出不同答案**。后果：tool 节点经 `InvokeTool` 打 MCP，传输层失败
+  （连不上/连接重置/超时）⇒ mcpkit 判 `KindUnreachable`（协议层事实）⇒ 本该重试，
+  实际落 `ClassUnknown` ⇒ **不重试** ⇒ 用户写的 `retry: {max_attempts: 3}` 白写。
+  ⇒ spec §5.5 的「不该重试的不重试」有了，**「该重试的要重试」没兑现**。
+  （LLM 429 那侧**幸免**：`internal/llm` 的限流耗尽错误自报可重试，链捡得到。）
+- ⭐ **配套闸门：只读节点才允许节点级重试**（治理面不重跑）。把瞬态判定放宽后，
+  `execute` 节点也会被判成瞬态 ⇒ 重试 = 重跑节点 = **重复提审**
+  （`runExecuteNode` 会再调一次 `SubmitForApproval`）⇒ 与 spec §6.4「不改审批治理
+  语义」直接冲突。修法：加独立的一道闸 `graphNodeRetryable`（纯函数）——只有
+  **agent / tool**（只读）可重试；`approval`（等人工决策）、`execute`（必过治理闭环）、
+  `condition`、`notify`（有损通知会真发出去）一律不重试。闸门与瞬态判定是**两道独立的
+  闸**：前者管「能不能重跑」，后者管「该不该重试」。
+
+### Changed
+- 节点级重试的瞬态判定改用**上游单源** `toolgatepolicy.Disposition(err)` +
+  `toolfail.PolicyOf(...).Retryable`——**零新增文本匹配**（协议层判据是 `errors.Is`
+  哨兵 + `errors.As` 错误链类型，不是文案）⇒ spec §5.5「禁文本匹配」仍成立。
+  换单源**不换口径**：① 链上判出非 unknown 就以链为准 ⇒ 链的既有判定一条都不变
+  （只增不减）；② 自报「不可重试」不得被协议层翻案；③ 协议层永久类（工具不存在/
+  参数错/协议错）不翻案。
+- ⚠️ **一处行为变更（显性化）**：`context.DeadlineExceeded` 按协议层事实算**瞬态**
+  ⇒ 声明了 `retry` 的节点**超时会重试**（每次重试各自拿一份新超时）。
+- **顺带修掉一条真红的仓级门禁**：`make fmt-check` 恒红——**5 个 HEAD 已提交但未格式化**
+  的文件（`experts/dispatch.go`、`flow/chain_nodes.go`、`flow/graph_exec.go`、`run.go`、
+  `run_knowledge.go`），**与并发会话在途改动无关**（4 个工作树干净）。三问排除：扫描
+  范围不含非本仓代码、豁免不适用、失败形态是恒红 ⇒ **真红**；且 `go.mod` 声明
+  `go 1.27` ⇒ 不是版本错配。`gofmt -w` 后仓级门禁**复绿**（纯 import 序/对齐/注释
+  空行，无语义变更）。⇒ 纪律：**绕过的门禁等于没有门禁**。
+
+### Notes
+- **判据**：Go 侧 7 条新（协议层瞬态/永久、链优先、自报不翻案、端到端 tool 重试、
+  端到端永久不重试、闸门逐类型、端到端 execute 不重试）。
+  ⭐ 判据打**真实形态**（`net.OpError{...ECONNREFUSED}`、`mcpsdk.ErrMethodNotFound`、
+  `toolfail.New(ClassPermanent, ...)`），**不自己复刻判定逻辑**（自己复刻 ⇒ 改生产
+  代码不会红 ⇒ 假绿）。
+- **变异 2 组全杀**：M1（判定面退回纯链）杀红 2 条；M2（闸门恒真）杀红 2 条。⚠️ M1
+  首跑**没杀红**是变异**本身没生效**——改完 import 变 unused ⇒ **编译错**
+  （`build failed ≠ 判据红`）⇒ 删 import 重做。另 4 条在两种变异下仍绿是**预期**：
+  它们钉的是「不许翻案」的安全性质（两种实现下都该成立）⇒ **安全网不是杀红靶子**。
+- **留账**：`backoff_ms` 无上界（`max_attempts` 有 ≤5 上界，但 `backoff_ms` 只校验
+  非负 ⇒ 设 60000 时退避序列 1/2/4/8 分钟，合计 15 分钟静默等待）；退避 jitter；
+  变量池写入前脱敏（超出 spec §7 承诺，待拍板）。
+
 ## [Phase④] - 2026-10-24 · 批次四百三十六 · 改 case 联动边端口 + 终止归因保真
 
 ### Fixed

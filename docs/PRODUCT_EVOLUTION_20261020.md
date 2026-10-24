@@ -9513,3 +9513,35 @@ condition 的分支表达在**边上**（`edge.port` 指向 case id）⇒ 改/�
 - **变量池写入前脱敏**（工具输出里的凭据形态会经变量池进模型上下文）：spec §7 只承诺
   「出站前过 logredact」⇒ 补它**超出 spec 承诺**且会**改变模型看到的事实** ⇒ 待拍板。
 - **退避 jitter**（spec 未要求；加它会让「等多久」不可判定 ⇒ 判据要改为断言区间）。
+
+#### 8.80.6 215 生产部署与真机验证（`d9680fcc`）
+
+- **提交**：`67a511d5`（代码+文档）→ `d9680fcc`（补记提交号）；部署版本 = `d9680fcc`。
+- **纯净构建**：工作树有并发会话的在途改动 ⇒ **就地构建必失败** ⇒ 本轮用
+  `git worktree add --detach` 建**纯净 worktree** 发版（不是 `git archive` 快照——
+  快照没有 `.git`，脚本里的 `git rev-parse --short HEAD` 会挂）；前端依赖在 worktree
+  内 `pnpm install --frozen-lockfile`（store 已温，**6.8s**），**不动主仓 node_modules**
+  （并发会话正在用它跑 vitest，被 pnpm 重写会连累别人）。
+- **健康闸全绿**（脚本自带）：容器 `healthy` / `/health` 深检 200 / `/console` 200 /
+  **版本核对 `d9680fcc` 与期望一致**；发版静默窗确认「在途 running 会话已清零」。
+- **真机验证**：
+  - `/health` 200、**`/readyz` 200**、`/console` 200；
+  - 启动后 **ERROR 计数 0**；
+  - 链模板 **5 条**（4 启用 + 1 停用）不变；
+  - `bianque tool chain-migrate --status` 判「**v3 图模型 5 条 / v2 树模型 0 条 ⇒ 退役就绪**」；
+  - **二进制含本轮逻辑**：字节级 grep 两个新算子的中文串（`default 分支不可删除（服务端要求必有兜底分支）`
+    / `分支 id 不能为空`）⇒ 生产 `/app/bianque` **各 1 处命中**；
+  - ⭐**负对照**（证明判据有牙齿）：上一版备份 `bianque-linux-amd64.bak-pre-d9680fcc`
+    对同两串 **0 处命中** ⇒ 确证二进制**真的换了**，不是「grep 总能命中」的假判据；
+  - **线上实际服务的控制台资源**也含新逻辑：`/console` 的 index.html 指向
+    `/assets/index-EkfnHtBj.js`（671 KB），抓下来 grep 同两串 **各 1 处命中**。
+- ⚠️**一个判据面的坑（记下来防重复踩）**：**前端函数名在压缩产物里被 mangle** ⇒
+  用 `renameGraphCase` / `removeGraphCase` 这类**标识符**去 grep 生产二进制
+  **必然 0 命中**——连**早已上线**的 `renameGraphNode` 也是 0 ⇒ 会被误判成
+  「控制台没更新」。**可用的判据是中文串**（或产物 hash）：中文串不参与 mangle。
+  ⇒ 纪律：**验「前端产物是否更新」要用内容串或 hash，不要用函数名**。
+- **清理**：e2e 沙箱与二进制都建在临时目录内（未污染主仓）；`kbclean` **dry-run**
+  判「**e2e 起源 0 / 无可清理项**」⇒ 证实沙盘化有效（2026-10-01 起 e2e 不再进本机
+  `knowledge/cases`）⇒ **无需 `--apply`**；临时目录、worktree、日志已回收
+  （`mavis-trash` 可恢复删除；worktree 用 `git worktree remove --force` + `prune`）。
+  ⇒ 未动**其他并发会话**的 `data-e2e-*` / `bin/bianque-e2e-*`（它们在用）。

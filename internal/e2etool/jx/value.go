@@ -7,6 +7,8 @@ import (
 	"os"
 	"strconv"
 	"strings"
+
+	"github.com/oekit/pkg/convert"
 )
 
 type val struct {
@@ -74,7 +76,7 @@ func (v val) toAny() any {
 	case 'b':
 		return v.b
 	case 'd':
-		n, _ := strconv.ParseFloat(v.num, 64)
+		n := convert.Str2Float64(v.num, 0)
 		return n
 	case 's':
 		return v.str

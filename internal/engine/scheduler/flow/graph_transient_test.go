@@ -2,6 +2,7 @@ package flow
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net"
@@ -206,5 +207,57 @@ func TestGraphExecuteNodeNotRetried(t *testing.T) {
 	}
 	if calls != 1 {
 		t.Fatalf("execute 节点不应重试（重跑=重复提审），实际调用 %d 次", calls)
+	}
+}
+
+// TestGraphRetriedEventPayload：**重试事件**的载荷与条数（事件面判据）。
+//
+// ⭐ 为什么钉它：批次四百三十九把退避收编到上游后，事件的**发报时机**变了
+// （旧实现：等完退避才发 ⇒ 8s 退避时事件晚 8s 到；新实现：在「判定要重试」时发
+// ⇒ 立即可见）⇒ 事件面必须钉住，否则收编可能悄悄改掉事件语义。
+//
+// ⭐ 载荷里的 backoff_ms / max_delay_ms 是本轮新增的可观测面（退避基数与封顶值）——
+// 用户能据此算出「这个节点最多会等多久」，不必猜。
+func TestGraphRetriedEventPayload(t *testing.T) {
+	g := &agents.GraphDef{Version: agents.GraphVersion,
+		Nodes: []agents.GraphNode{{ID: "n1", Type: agents.GraphNodeAgent, Agent: "specialists/io-analysis"}},
+	}
+	f := newGraphFixture(t, g)
+	calls := 0
+	runner := func(ctx context.Context, sess *model.Session, topID *uint64,
+		nst *contract.ChainRunState, node *agents.GraphNode, arts []protocol.Report, vars *graphVars, wave int, hasFailEdge bool) graphNodeOutcome {
+		calls++
+		if calls == 1 {
+			return graphNodeOutcome{nodeID: node.ID, status: "failed", err: dialRefused()}
+		}
+		return graphNodeOutcome{nodeID: node.ID, status: "succeeded"}
+	}
+	node := g.Nodes[0]
+	node.Retry = &agents.GraphRetry{MaxAttempts: 2, BackoffMS: 40}
+	f.engine.graphRunWithRetry(context.Background(), f.sess, nil,
+		&contract.ChainRunState{ChainSlug: "workflow/custom/t", Input: "x", Graph: true}, &node, nil, newGraphVars(), runner, 1, false)
+
+	var rows []model.Event
+	if err := f.db.Where("type = ?", EventChainNodeRetried).Find(&rows).Error; err != nil {
+		t.Fatalf("查重试事件失败: %v", err)
+	}
+	if len(rows) != 1 {
+		t.Fatalf("1 次重试应留 1 条 chain_node_retried 事件，实际 %d 条", len(rows))
+	}
+	var payload map[string]any
+	if err := json.Unmarshal(rows[0].Payload, &payload); err != nil {
+		t.Fatalf("事件载荷不是合法 JSON: %v", err)
+	}
+	if got := payload["attempt"]; got != float64(1) {
+		t.Fatalf("事件 attempt 应为 1（第一次失败即重试），实际 %v", got)
+	}
+	if got := payload["max_attempts"]; got != float64(2) {
+		t.Fatalf("事件 max_attempts 应为 2，实际 %v", got)
+	}
+	if got := payload["backoff_ms"]; got != float64(40) {
+		t.Fatalf("事件 backoff_ms 应为配置的退避基数 40，实际 %v", got)
+	}
+	if _, ok := payload["max_delay_ms"]; !ok {
+		t.Fatal("事件缺 max_delay_ms（单次退避封顶）——用户无法据此判断「最多等多久」")
 	}
 }

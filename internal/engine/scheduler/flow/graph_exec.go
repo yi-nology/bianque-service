@@ -25,6 +25,7 @@ import (
 	"time"
 
 	toolgatepolicy "github.com/oagentkit/toolgate/policy"
+	ekitretry "github.com/oekit/concurrency/retry"
 	syncx "github.com/oekit/concurrency/syncx"
 	"github.com/yi-nology/agent-harness/toolfail"
 
@@ -452,10 +453,16 @@ func (e *Engine) graphBudget() (maxNodes, maxDepth int) {
 //
 // 只在瞬态错误上重试（瞬态判定走 error 链，见 graphTransientErr）；次数与退避
 // 由节点声明（retry.max_attempts / retry.backoff_ms）。缺省 1 次=不重试。
+//
+// ⭐ **退避骨架收编到 oekit/concurrency/retry**（批次四百三十九）：退避序列/指数/
+// MaxDelay 封顶/比例抖动/可重试门/ctx 取消，全部只有一份实现。此前本函数**手搓了
+// 一份退避**（graphBackoff）⇒ 与 llm 层（internal/llm）、语义面装配、milvus 重索引
+// 的 oekit/concurrency/retry 是**同一机制的两份实现** ⇒ 退避口径迟早漂移
+// （典型漂移：llm 层有抖动与 MaxDelay 语义，图层没有）。
 func (e *Engine) graphRunWithRetry(ctx context.Context, sess *model.Session, topID *uint64,
 	nst *contract.ChainRunState, node *agents.GraphNode, arts []protocol.Report, vars *graphVars,
 	runner graphNodeRunner, wave int, hasFailEdge bool) graphNodeOutcome {
-	attempts, backoff := 1, 0
+	attempts, backoffMS := 1, 0
 	if node.Retry != nil {
 		// ⭐ 只有**只读**节点才允许节点级重试（闸门见 graphNodeRetryable）：
 		// 重试 = 重跑节点，治理面（approval/execute）重跑=重复提审 ⇒ 违反 spec §6.4
@@ -463,66 +470,91 @@ func (e *Engine) graphRunWithRetry(ctx context.Context, sess *model.Session, top
 		if node.Retry.MaxAttempts > 1 && graphNodeRetryable(node) {
 			attempts = node.Retry.MaxAttempts
 		}
-		backoff = node.Retry.BackoffMS
+		backoffMS = node.Retry.BackoffMS
 	}
-	var out graphNodeOutcome
-	for i := 0; i < attempts; i++ {
-		prev := out
-		out = runner(ctx, sess, topID, nst, node, arts, vars, wave, hasFailEdge)
+
+	// 收编后的状态捕获：上游 DoValue **失败时返回零值**（契约：失败那次的中间结果
+	// 不可用）⇒ 本函数需要的「最后一次 outcome」必须自己在闭包里留住。
+	var (
+		last        graphNodeOutcome
+		merged      []string
+		lastAttempt int
+	)
+	cfg := ekitretry.Config{
+		Attempts: attempts,
+		Delay:    time.Duration(backoffMS) * time.Millisecond,
+		// 指数退避（spec §5.4）：Delay*2^(n-1)——与 llm 层同口径。
+		Exponential: true,
+		// ⭐ 单次退避封顶（见 graphRetryMaxDelay 的理由）。
+		MaxDelay: graphRetryMaxDelay,
+		// 比例抖动（单侧向上 [d, d*(1+ratio))）——与 llm 层同口径（0.25）：
+		// 图里多节点同刻撞同一个限流时，抖动把它们错开（惊群缓解）。
+		JitterRatio: graphRetryJitterRatio,
+		Retryable: func(err error) bool {
+			// ⭐ fatal（编排级错误：取消/停机）不重试。
+			if last.fatal {
+				return false
+			}
+			if !graphTransientErr(err) {
+				return false // 永久失败重试无意义（重试代价是白等一轮退避）
+			}
+			// ⭐ 上游只在「**会重试**」时问 Retryable ⇒ 事件与指标在这里发就等于
+			// 「确实要重试了」（旧实现是等完退避才发 ⇒ 8s 退避时事件晚 8s 才到）。
+			metrics.ObserveChainNode(node.GraphNodeType(), "retried")
+			e.c.Publisher().Pub(sess.SessionID, sess.CaseID, nil, EventChainNodeRetried, "warn",
+				map[string]any{"chain": nst.ChainSlug, "node_id": node.ID, "attempt": lastAttempt,
+					"max_attempts": attempts, "backoff_ms": backoffMS,
+					"max_delay_ms": graphRetryMaxDelay.Milliseconds()})
+			return true
+		},
+	}
+	_, _ = ekitretry.DoValue(ctx, cfg, func(attempt int) (graphNodeOutcome, error) {
+		out := runner(ctx, sess, topID, nst, node, arts, vars, wave, hasFailEdge)
 		// ⭐ 重试**不吞**上一轮的未解析变量留痕（批次四百二十二）：首轮失败时发现
 		// 「模板引用了不存在的变量」是最值钱的线索；若被后一轮覆盖 ⇒ 重试成功后
 		// 这条线索永久丢失（用户看到「跑通了」却不知道模板本来写错过）。
-		if len(prev.unresolved) > 0 {
-			out.unresolved = append(append([]string{}, prev.unresolved...), out.unresolved...)
+		if len(merged) > 0 {
+			out.unresolved = append(append([]string{}, merged...), out.unresolved...)
 		}
-		if out.status != "failed" || out.fatal || i == attempts-1 {
-			return out
+		merged = out.unresolved
+		last, lastAttempt = out, attempt
+		if out.status != "failed" {
+			return out, nil
 		}
-		if !graphTransientErr(out.err) {
-			return out // 永久失败重试无意义（重试代价是白等一轮退避）
+		if out.err == nil {
+			// failed 必须带错误：否则上游看不到失败、不会重试（且错误链断了）。
+			out.err = fmt.Errorf("节点 %s 失败（无错误详情）", node.ID)
+			last.err = out.err
 		}
-		// 指数退避（spec §5.4）：第 n 次重试等 base×2^n（纯函数算，口径可判）。
-		if d := graphBackoff(backoff, i); d > 0 {
-			timer := time.NewTimer(d)
-			select {
-			case <-ctx.Done():
-				timer.Stop()
-				return out
-			case <-timer.C:
-			}
-		}
-		metrics.ObserveChainNode(node.GraphNodeType(), "retried")
-		e.c.Publisher().Pub(sess.SessionID, sess.CaseID, nil, EventChainNodeRetried, "warn",
-			map[string]any{"chain": nst.ChainSlug, "node_id": node.ID, "attempt": i + 1, "max_attempts": attempts})
-	}
-	return out
+		return out, out.err
+	})
+	return last
 }
 
-// graphBackoff 节点级重试的**指数退避**时长（纯函数，便于判据直接验口径）。
+// graphRetryMaxDelay 节点级重试的**单次退避上限**（上游 retry 的 MaxDelay 语义）。
 //
-// ⭐ 为什么必须是纯函数：退避是「等多久」的**时间**——若只能在执行器里等真实时间，
-// 判据就只能靠「等 500ms 看是否等了 1s」⇒ 慢且脆。抽成纯函数后，判据直接
-// 断言「第 n 次重试等了 base×2^n」。
+// ⭐ 为什么需要它（批次四百三十九）：`retry.max_attempts` 有上界（≤5），但
+// `retry.backoff_ms` **原先只校验了非负** ⇒ 用户写 `backoff_ms: 60000` 时退避序列
+// 是 1/2/4/8 分钟（单节点合计 15 分钟静默等待），而**链级没有任何总超时兜底**
+// ⇒ 一条链能静默挂住一刻钟，用户只看到「没反应」（没有报错、没有进度）。
 //
-// 语义（spec 2026-10-22 §5.4「节点级 retry（指数退避）」）：
-//   - attempt=0（第 1 次重试）⇒ base；
-//   - attempt=1（第 2 次重试）⇒ base×2；依此类推。
+// ⭐ 为什么是**运行时封顶**而不是**保存期拒收**：拒收会让**存量模板**（可能已写了
+// 大的 backoff_ms）**加载即失败** ⇒ 存量链直接跑不起来 ⇒ 一次配置收紧变成生产事故。
+// 运行时封顶是**优雅降级**（等得短一点，但跑得起来）⇒ 零存量风险。
+// ⇒ 封顶 30s：单节点重试总等待 ≤ 4×30s×1.25（抖动在封顶之后叠加）≈ 2.5 分钟，
+// 有界且在运维可接受范围。
 //
-// - base ≤ 0 ⇒ 不等待（不重试退避）。
+// ⭐ 声明为 **var**（不是 const）：判据要能在毫秒级验证「封顶真的生效」（const 只能
+// 改源码才能改值 ⇒ 判据要么等 30s、要么只能验文案）。测试用 defer 还原。
+var graphRetryMaxDelay = 30 * time.Second
+
+// graphRetryJitterRatio 退避的**比例抖动**（单侧向上 [d, d*(1+ratio))）——与
+// internal/llm 的 retryJitterRatio **同值同语义**（0.25）。
 //
-// ⚠️ 未加 jitter：jitter 会让「等多久」不可判定（判据要断言区间）⇒ 本轮先兑现 spec
-// 声明的「指数」；惊群风险（多节点同刻重试）在节点预算闸（≤64 节点）下可接受，
-// 后续若要加 jitter，改这一处纯函数即可（判据改为断言区间）。
-func graphBackoff(baseMS int, attempt int) time.Duration {
-	if baseMS <= 0 || attempt < 0 {
-		return 0
-	}
-	// 防溢出：attempt 上界受 retry.max_attempts ≤ 5 约束，但纯函数不假设调用方。
-	if attempt > 16 {
-		attempt = 16
-	}
-	return time.Duration(baseMS<<attempt) * time.Millisecond
-}
+// ⭐ 上一轮台账写「加 jitter 会让『等多久』不可判定 ⇒ 不加」——**那条理由已过期**：
+// 不可判定的前提是「自己实现抖动」；上游的比例抖动是**有界**的（≤1.25 倍）⇒ 判据
+// 断言**区间**即可判定。且 llm 层早已启用 ⇒ 图层不同步才是漂移。
+var graphRetryJitterRatio = 0.25
 
 // runGraphNode 单节点执行（生产实现；波次内并发调用；本函数不碰共享可变状态——
 // 节点自己的产出写进局部状态与变量池，共享状态的合并由主协程做）。

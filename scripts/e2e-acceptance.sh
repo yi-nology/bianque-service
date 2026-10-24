@@ -2197,6 +2197,15 @@ rm -f "$BQ_KNOWLEDGE_DIR"/cases/e2e-kb-probe.md
 #   ③ AND 汇聚：上游分支没激活 ⇒ 下游节点不跑（而不是照跑）；
 #   ④ 迁移端点在线可用（规则单源在服务端，前端不再自己复刻一份）。
 # mock 报告固定 confidence=high + recommendation.action=none（与 CH 段同源）。
+#
+# ⚠️ `default` case **必须有出边**（批次四百二十「死边族」规则，批次四百二十六补）：
+# 本 fixture 原先只有 `port: high` 一条 n3 出边 ⇒ `default` case 无人监听 ⇒
+# 校验期报「case "default" 无出边（该分支运行期无人监听，链会静默截断）」⇒
+# **图模板创建直接被拒** ⇒ 本段 GR-2..GR-7 十来条断言连锁红。
+# 实测（ValidateGraph 直接跑这份 fixture）：唯一问题就是这一条；补上
+# `port: default` 出边后 **0 条问题**。
+# ⇒ 这不是「把断言改松」，是**夹具跟上平台口径演进**（新规则是对的：case 无出边
+# = 运行期静默截断，必须在保存期拒）。
 GR_SPEC='slug: workflow/custom/e2e-graph
 name: E2E 图工作流
 description: e2e 沙盘图链
@@ -2227,6 +2236,7 @@ edges:
   - {from: n1, to: n2}
   - {from: n1, to: n3}
   - {from: n3, port: high, to: n4}
+  - {from: n3, port: default, to: n4}
   - {from: n2, to: n4}
 '
 printf '%s\n' "$GR_SPEC" > /tmp/gr-spec-e2e.yaml

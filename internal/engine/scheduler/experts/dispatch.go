@@ -6,16 +6,17 @@ package experts
 import (
 	"context"
 	"fmt"
-	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
 	"regexp"
 	"strings"
-	"sync"
+	"sync/atomic"
 	"time"
 
 	"gorm.io/gorm"
 
 	"git.enjoye.top/enjoydream/bianque/internal/agents"
+	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
+	"github.com/oekit/pkg/cache"
 	toolgatepolicy "github.com/oagentkit/toolgate/policy"
 	"github.com/yi-nology/agent-harness/eventbus"
 	"github.com/yi-nology/agent-harness/protocol"
@@ -44,16 +45,33 @@ type Core interface {
 const (
 	defaultSameDomainFailover = 1
 	capabilityCacheTTL        = 30 * time.Second
+	// capabilityCacheKey 画像快照缓存键（单槽缓存，键固定）。
+	capabilityCacheKey = "expert-capabilities"
 )
 
 type Dispatcher struct {
 	c Core
 
-	mu  sync.Mutex // cap 缓存锁
-	cap *capabilityCache
+	// cap 能力画像快照缓存（pkg/cache 收编）：30s TTL 单槽缓存，
+	// SingleFlightCache 装饰器把过期瞬间的并发派发合并为一次回源查询
+	// （收编前并发窗口内每个派发各查一次库）。
+	cap *cache.SingleFlightCache[map[string]expertCapability]
+	// capLastGood 最近一次**成功**查询得到的画像快照。
+	// 回源失败时沿用它（DB 故障期不再产出错误画像，排序退化为表序）。
+	capLastGood atomic.Pointer[map[string]expertCapability]
 }
 
-func New(c Core) *Dispatcher { return &Dispatcher{c: c} }
+func New(c Core) *Dispatcher {
+	dp := &Dispatcher{c: c}
+	dp.cap = cache.NewSingleFlightCache(cache.NewLocalCache[map[string]expertCapability](
+		cache.LocalConfig[map[string]expertCapability]{
+			TTL:               capabilityCacheTTL,
+			MaxSize:           1,
+			NoBackgroundSweep: true,
+		},
+	))
+	return dp
+}
 
 // dispatch 惰性访问器：零值 Scheduler 也可用（sync.Once 零值即就绪）。
 // resolveDispatchPolicy 解析专家调度策略：条目 dispatch > conf 覆盖 > 表级 dispatch_defaults
@@ -192,51 +210,36 @@ type expertCapability struct {
 	SuccessRate float64
 }
 
-// capabilityCache 画像快照（TTL 缓存；查询失败沿用旧快照，无快照时排序退化为表序）。
-type capabilityCache struct {
-	at      time.Time
-	cap     map[string]expertCapability
-	queried bool
-}
-
+// capabilities 能力画像快照（TTL 缓存；查询失败沿用旧快照，无快照时排序退化为表序）。
+//
+// 回源失败时返回最近一次成功快照（没有则返回空画像）并由上游按 TTL 回填——
+// 失败后一个 TTL 内不再打库，与收编前的「queried 标记 + 顺延 TTL」语义一致。
 func (dp *Dispatcher) capabilities(ctx context.Context, db *gorm.DB) map[string]expertCapability {
-	dp.mu.Lock()
-	if dp.cap != nil && dp.cap.queried && time.Since(dp.cap.at) < capabilityCacheTTL {
-		defer dp.mu.Unlock()
-		return dp.cap.cap
-	}
-	dp.mu.Unlock()
-
 	if db == nil { // 直构 Scheduler（tests）无 DB：无画像，排序退化表序
-		dp.mu.Lock()
-		defer dp.mu.Unlock()
-		if dp.cap == nil {
-			dp.cap = &capabilityCache{}
+		return nil
+	}
+
+	v, err := dp.cap.GetOrLoadWithSource(ctx, capabilityCacheKey, func(ctx context.Context, _ string) (*map[string]expertCapability, error) {
+		stats, err := repo.ListExpertCapabilities(ctx, db)
+		if err != nil {
+			dp.c.Logf("能力画像查询失败（沿用旧快照/表序）: %v", err)
+			if last := dp.capLastGood.Load(); last != nil {
+				return last, nil
+			}
+			empty := map[string]expertCapability{}
+			return &empty, nil
 		}
-		return dp.cap.cap
+		m := make(map[string]expertCapability, len(stats))
+		for _, c := range stats {
+			m[c.Slug] = expertCapability{Runs: int(c.Runs), SuccessRate: c.SuccessRate}
+		}
+		dp.capLastGood.Store(&m)
+		return &m, nil
+	})
+	if err != nil || v == nil {
+		return nil
 	}
-
-	// 查询在锁外做：TTL 过期后的首个触发者承担查询耗时，其余派发请求不再在锁上排队
-	// （结果覆盖写，并发窗口内多查一次可接受）。
-	stats, err := repo.ListExpertCapabilities(ctx, db)
-
-	dp.mu.Lock()
-	defer dp.mu.Unlock()
-	if dp.cap == nil {
-		dp.cap = &capabilityCache{}
-	}
-	dp.cap.queried = true
-	dp.cap.at = time.Now()
-	if err != nil {
-		dp.c.Logf("能力画像查询失败（沿用旧快照/表序）: %v", err)
-		return dp.cap.cap
-	}
-	m := make(map[string]expertCapability, len(stats))
-	for _, c := range stats {
-		m[c.Slug] = expertCapability{Runs: int(c.Runs), SuccessRate: c.SuccessRate}
-	}
-	dp.cap.cap = m
-	return m
+	return *v
 }
 
 // FailoverCandidates 改派候选（有序）：sameDomain=true 限同 route_group；false=跨域

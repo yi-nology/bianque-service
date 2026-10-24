@@ -2204,6 +2204,18 @@ rm -f "$BQ_KNOWLEDGE_DIR"/cases/e2e-kb-probe.md
 # **图模板创建直接被拒** ⇒ 本段 GR-2..GR-7 十来条断言连锁红。
 # 实测（ValidateGraph 直接跑这份 fixture）：唯一问题就是这一条；补上
 # `port: default` 出边后 **0 条问题**。
+#
+# ⭐⭐ **补出边时必须让不同 case 汇入「不同下游」**（批次四百二十六）：
+#   第一版补法是 `{from: n3, port: default, to: n4}`（与 `high` 同汇入 n4）⇒
+#   **校验期全绿，但运行期 n4 永远跑不到** ⇒ GR-5「AND 汇聚」红。
+#   原因（spec §5.1 + 死边族规则合起来的语义）：
+#     · 节点**多条入边 = AND 汇聚**（等**全部**上游完成）；
+#     · **未被激活的 case 的出边永不激活**（死边族：case 命中才激活对应出边）；
+#     ⇒ `high` 命中时，`default` 那条入边**永不完成** ⇒ 汇入同一下游 = **死等**。
+#   ⇒ 正确形态：**每个 case 指向自己的下游**（本夹具：`high`→n4、`default`→n5），
+#     汇聚只在**同一分支内**发生。
+#   ⇒ 这条「AND 汇聚 × case 出边」的组合坑 spec 未明写，已记台账 §8.72 留账。
+#
 # ⇒ 这不是「把断言改松」，是**夹具跟上平台口径演进**（新规则是对的：case 无出边
 # = 运行期静默截断，必须在保存期拒）。
 GR_SPEC='slug: workflow/custom/e2e-graph
@@ -2232,11 +2244,15 @@ nodes:
     type: notify
     title: 完成通知
     message: "图工作流完成：{{n1.output.summary}}"
+  - id: n5
+    type: notify
+    title: 兜底通知
+    message: "图工作流走默认分支"
 edges:
   - {from: n1, to: n2}
   - {from: n1, to: n3}
   - {from: n3, port: high, to: n4}
-  - {from: n3, port: default, to: n4}
+  - {from: n3, port: default, to: n5}
   - {from: n2, to: n4}
 '
 printf '%s\n' "$GR_SPEC" > /tmp/gr-spec-e2e.yaml

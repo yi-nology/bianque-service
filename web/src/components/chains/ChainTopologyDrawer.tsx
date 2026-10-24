@@ -13,6 +13,7 @@ import { useSessionStore } from '../../store/sessionStore';
 import { isGraphSpec, parseChainSpec } from '../../utils/chainGraph';
 import type { ChainSpecVM } from '../../utils/chainGraph';
 import { chainRunStates, flattenChainPaths } from '../../utils/chainRuntime';
+import { graphRunSummary } from '../../utils/chainGraph/graphRun';
 import type { ChainNodeRunState } from '../../utils/chainRuntime';
 import type { WireEvent } from '../../types/domain';
 import { CopyButton } from '../shared/CopyButton';
@@ -182,6 +183,9 @@ export function ChainTopologyDrawer({ open, slug, sessionId, onClose }: {
   const expertNames = useExpertOptions().bySlug;
 
   const states = useMemo(() => (spec && isGraphSpec(spec) ? graphRunStates(events) : chainRunStates(events)), [events, spec]);
+  // ⭐ 图级事件概览（批次四百二十二）：图开始/结束（含 aborted 原因）、**变量未解析**
+  // （模板写错的唯一显式信号）、节点重试。此前这三类事件前端零消费 ⇒ 用户看不到。
+  const runSummary = useMemo(() => graphRunSummary(events), [events]);
   const rail = useMemo(() => {
     if (!spec) return [];
     if (isGraphSpec(spec)) {
@@ -250,6 +254,60 @@ export function ChainTopologyDrawer({ open, slug, sessionId, onClose }: {
               );
             })}
           </div>
+          {/* 图级运行概览（批次四百二十二）：图开始/结束 + 变量未解析 + 重试 */}
+          {runSummary.started || runSummary.completed || runSummary.unresolved.length > 0 || runSummary.retried.length > 0 ? (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+              <Space size={4} wrap>
+                {runSummary.started ? (
+                  <Tag color="blue" style={{ margin: 0 }}>
+                    图开始 · {runSummary.started.nodeCount} 节点 / {runSummary.started.edgeCount} 边
+                  </Tag>
+                ) : null}
+                {runSummary.completed ? (
+                  <Tag color={runSummary.completed.aborted ? 'red' : 'green'} style={{ margin: 0 }}>
+                    {runSummary.completed.aborted
+                      ? `图被中止：${runSummary.completed.aborted}`
+                      : `图完成 · 执行 ${runSummary.completed.executed} / 跳过 ${runSummary.completed.skipped} · ${runSummary.completed.waves} 层`}
+                  </Tag>
+                ) : null}
+              </Space>
+              {/* ⚠️ 变量未解析：模板写错的唯一显式信号（不静默空串）——点击定位节点 */}
+              {runSummary.unresolved.length > 0 ? (
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4, alignItems: 'center' }}>
+                  <Typography.Text type="warning" style={{ fontSize: 12 }}>
+                    ⚠ 以下节点引用了未解析的变量（下游拿到空串）：
+                  </Typography.Text>
+                  {runSummary.unresolved.map((u) => (
+                    <Tag
+                      key={u.nodeId}
+                      color="orange"
+                      style={{ margin: 0, cursor: 'pointer' }}
+                      onClick={() => setSelected(u.nodeId)}
+                    >
+                      {u.nodeId}：{u.vars.join('、')}
+                    </Tag>
+                  ))}
+                </div>
+              ) : null}
+              {runSummary.retried.length > 0 ? (
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4, alignItems: 'center' }}>
+                  <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                    重试过（瞬态错误）：
+                  </Typography.Text>
+                  {runSummary.retried.map((r, i) => (
+                    <Tag
+                      key={`${r.nodeId}-${i}`}
+                      color="gold"
+                      style={{ margin: 0, cursor: 'pointer' }}
+                      onClick={() => setSelected(r.nodeId)}
+                    >
+                      {r.nodeId} 第 {r.attempt}/{r.maxAttempts} 次
+                    </Tag>
+                  ))}
+                </div>
+              ) : null}
+            </div>
+          ) : null}
           <ChainCanvas
             spec={spec}
             expertNames={expertNames}

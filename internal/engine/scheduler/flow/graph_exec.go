@@ -463,15 +463,23 @@ func (e *Engine) graphRunWithRetry(ctx context.Context, sess *model.Session, top
 	}
 	var out graphNodeOutcome
 	for i := 0; i < attempts; i++ {
+		prev := out
 		out = runner(ctx, sess, topID, nst, node, arts, vars, wave, hasFailEdge)
+		// ⭐ 重试**不吞**上一轮的未解析变量留痕（批次四百二十二）：首轮失败时发现
+		// 「模板引用了不存在的变量」是最值钱的线索；若被后一轮覆盖 ⇒ 重试成功后
+		// 这条线索永久丢失（用户看到「跑通了」却不知道模板本来写错过）。
+		if len(prev.unresolved) > 0 {
+			out.unresolved = append(append([]string{}, prev.unresolved...), out.unresolved...)
+		}
 		if out.status != "failed" || out.fatal || i == attempts-1 {
 			return out
 		}
 		if !graphTransientErr(out.err) {
 			return out // 永久失败重试无意义（重试代价是白等一轮退避）
 		}
-		if backoff > 0 {
-			timer := time.NewTimer(time.Duration(backoff) * time.Millisecond)
+		// 指数退避（spec §5.4）：第 n 次重试等 base×2^n（纯函数算，口径可判）。
+		if d := graphBackoff(backoff, i); d > 0 {
+			timer := time.NewTimer(d)
 			select {
 			case <-ctx.Done():
 				timer.Stop()
@@ -484,6 +492,31 @@ func (e *Engine) graphRunWithRetry(ctx context.Context, sess *model.Session, top
 			map[string]any{"chain": nst.ChainSlug, "node_id": node.ID, "attempt": i + 1, "max_attempts": attempts})
 	}
 	return out
+}
+
+// graphBackoff 节点级重试的**指数退避**时长（纯函数，便于判据直接验口径）。
+//
+// ⭐ 为什么必须是纯函数：退避是「等多久」的**时间**——若只能在执行器里等真实时间，
+// 判据就只能靠「等 500ms 看是否等了 1s」⇒ 慢且脆。抽成纯函数后，判据直接
+// 断言「第 n 次重试等了 base×2^n」。
+//
+// 语义（spec 2026-10-22 §5.4「节点级 retry（指数退避）」）：
+//   - attempt=0（第 1 次重试）⇒ base；
+//   - attempt=1（第 2 次重试）⇒ base×2；依此类推。
+// - base ≤ 0 ⇒ 不等待（不重试退避）。
+//
+// ⚠️ 未加 jitter：jitter 会让「等多久」不可判定（判据要断言区间）⇒ 本轮先兑现 spec
+// 声明的「指数」；惊群风险（多节点同刻重试）在节点预算闸（≤64 节点）下可接受，
+// 后续若要加 jitter，改这一处纯函数即可（判据改为断言区间）。
+func graphBackoff(baseMS int, attempt int) time.Duration {
+	if baseMS <= 0 || attempt < 0 {
+		return 0
+	}
+	// 防溢出：attempt 上界受 retry.max_attempts ≤ 5 约束，但纯函数不假设调用方。
+	if attempt > 16 {
+		attempt = 16
+	}
+	return time.Duration(baseMS<<attempt) * time.Millisecond
 }
 
 // runGraphNode 单节点执行（生产实现；波次内并发调用；本函数不碰共享可变状态——

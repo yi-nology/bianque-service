@@ -64,6 +64,10 @@ export const EVENT_TYPES = [
   'alert_received', // 外部告警接入留痕（A2 告警驱动面，spec 2026-09-14）
   'verdict_judged', // 结论合议裁决留痕（spec 2026-09-15-verdict-judge-design §8）
   'chain_node', // 链节点执行留痕（path/节点类型/状态；path 与画布节点 id 同构，运行时拓扑数据源）
+  'chain_graph_started', // 图模型：图开始执行（node_count/edge_count）——批次四百二十二前端消费
+  'chain_graph_completed', // 图模型：图执行完成（executed/skipped/waves/aborted：被中止的原因）
+  'chain_node_var_unresolved', // 图模型：节点模板引用了**未解析**的变量（不静默——模板写错的唯一显式信号）
+  'chain_node_retried', // 图模型：节点级重试发生（瞬态错误；attempt/max_attempts）
   'chain_condition', // 链内 condition 节点判定留痕（field/op/value/命中分支）
   'chain_gate_requested', // 链内 approval 节点提请人工闸门
   'chain_parallel', // 并行子图起跑标记

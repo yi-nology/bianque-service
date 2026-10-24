@@ -117,14 +117,16 @@ func TestChainSourceExists(t *testing.T) {
 	}
 }
 
-// TestRenderPromoteYAMLChainHeadParallelFailsLoudly 链首并行 ⇒ **响亮失败**，不退回 v2。
+// TestRenderPromoteYAMLChainHeadParallelProducesMultiRootGraph 链首并行 ⇒ 迁成**多入口图**。
 //
-// ⚠️ 这条用例**改写过**：原断言是「链首 parallel ⇒ 产出 v2 树草稿」——那与 v2
-// 退役闸门（批次四百一十八）**矛盾**：产出即被平台拒绝（用户看到的归因还是错的：
-// 仿佛「你的存量 v2 没迁移」）。旧断言把这条**死路回退钉成了期望行为**，
-// 于是「沉淀通道对 fault 链（首节点并行）100% 不可用」长期无人发现。
-// 现在钉的是：**迁移失败 ⇒ 带真因失败，且绝不产出 v2 草稿**。
-func TestRenderPromoteYAMLChainHeadParallelFailsLoudly(t *testing.T) {
+// ⚠️ 这条用例**两次改写**（平台规则演进 ⇒ 判据必须跟着演进，否则会加固错误）：
+//   · 第一次（批次二百零三）：断言「链首 parallel ⇒ 产出 v2 树草稿」——那把**死路
+//     回退**钉成了期望行为 ⇒ 沉淀通道对任何多专家会话不可用长期无人发现（§8.69）。
+//   · 第二次（批次四百二十四）：断言「迁移失败 ⇒ 响亮失败 + 不产出 YAML」——治好了
+//     误导性归因，但功能仍不可用（归因指向「链首并行需单入口」）。
+//   · 第三次（批次四百三十一，用户拍板方案 B）：**多入口 = 并行起跑** ⇒ 链首并行
+//     迁得动 ⇒ 沉淀通道**恢复可用** ⇒ 判据钉「成功产出多入口图」。
+func TestRenderPromoteYAMLChainHeadParallelProducesMultiRootGraph(t *testing.T) {
 	steps := extractDraftNodes([]promoteEv{
 		promoteEvOf(evStep(1, 10, "workflow/fault-diagnosis", "诊断编排")),
 		promoteEvOf(evStep(2, 11, "specialists/memory-analysis", "内存维度")),
@@ -132,14 +134,22 @@ func TestRenderPromoteYAMLChainHeadParallelFailsLoudly(t *testing.T) {
 		promoteEvOf(evStep(4, 12, "specialists/io-analysis", "")),
 	})
 	yamlStr, probs := renderPromoteYAML("workflow/custom/promote-sess-1007-ab12", "内存沉淀链", steps)
-	if len(probs) == 0 {
-		t.Fatalf("链首并行（多入口）应迁移失败并给出问题清单，实际产出了 YAML:\n%s", yamlStr)
+	if len(probs) > 0 {
+		t.Fatalf("链首并行应迁成多入口图（并行起跑），实际问题清单: %v", probs)
 	}
-	if yamlStr != "" {
-		t.Fatalf("迁移失败时**不得**产出 v2 草稿（v2 已退役 ⇒ 产出即被拒）:\n%s", yamlStr)
+	if yamlStr == "" {
+		t.Fatalf("应产出图模型草稿 YAML")
 	}
-	if !strings.Contains(strings.Join(probs, ";"), "入口") {
-		t.Fatalf("问题清单应点名「入口」（真因），实际: %v", probs)
+	def, err := ParseChainSpec("workflow/custom/promote-sess-1007-ab12", []byte(yamlStr))
+	if err != nil {
+		t.Fatalf("草稿应能回解: %v\n%s", err, yamlStr)
+	}
+	if !def.IsGraph() {
+		t.Fatalf("产出应是 v3 图模型，实际回解为非图: %+v", def.Steps)
+	}
+	if len(def.Graph.Nodes) != 2 {
+		t.Fatalf("图节点数应为 2（两个专家环节各成入口），实际 %d: %+v",
+			len(def.Graph.Nodes), def.Graph.Nodes)
 	}
 }
 

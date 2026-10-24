@@ -83,13 +83,16 @@ func (s *ChainSvc) PromoteDraft(ctx context.Context, sessionID string) (ChainPro
 		// ⇒ 退回的是一份**注定被自己平台拒绝**的草稿（ValidateSpec 会以
 		// 「v2 树模型已退役」拒掉）⇒ 用户看到的归因是**错的**：仿佛是「你的存量 v2
 		// 没迁移」，实际是「沉淀通道自己产的草稿迁不动」。
-		// ⇒ 现在把真因（迁移器的问题清单）直接透出，并附人工修复指引。
+		// ⇒ 现在把真因（迁移器的问题清单）直接透出。
+		//
+		// ⚠️ 文案随批次四百三十一改写：「链首并行需单入口」已**不成立**（多入口
+		// = 并行起跑，链首并行现在迁得动）⇒ 提示改为「让清单说话」，不再硬指
+		// 某个已废止的成因（否则会**误导**到错误的方向）。
 		return ChainPromoteDraft{
 			Issues: append([]string{
-				"抽取结果无法表达为当前工作流模型（图模型要求单入口，而本链的**链首是并行分支**）——" +
-					"请在会话环节里把并行分支收敛为单一入口后重试，或手工建图模型工作流",
+				"抽取结果无法迁移为当前工作流模型（图模型）——以下问题需人工处理：",
 			}, migProbs...),
-			Message: "抽取结果无法迁移为图模型（链首并行需单入口）"}, nil
+			Message: "抽取结果无法迁移为图模型"}, nil
 	}
 	if _, issues := s.ValidateSpec(slug, []byte(specYAML)); len(issues) > 0 {
 		return ChainPromoteDraft{Issues: issues,

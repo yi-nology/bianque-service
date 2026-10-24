@@ -181,19 +181,32 @@ func TestMigrateIsReplayable(t *testing.T) {
 	}
 }
 
-// TestMigrateLeadingParallelReportsMultiRoot 链首是 parallel → 多入口，报问题。
+// TestMigrateLeadingParallelProducesMultiRootGraph 链首是 parallel ⇒ 迁成**多入口图**。
 //
-// 图模型要求单入口（v2 的「链首并行起跑」在图里是多根）。转换器**如实报出**
-// 而不是硬转（硬转只能靠改语义来凑）。
-func TestMigrateLeadingParallelReportsMultiRoot(t *testing.T) {
-	_, probs := MigrateChainToGraph(&ChainDef{Slug: "workflow/custom/m", Steps: []ChainStep{
+// ⚠️ 这条用例**改写过**：原断言是「链首 parallel ⇒ 报『入口节点不唯一』」——
+// 那条规则挡住了沉淀通道（草稿必然被自家退役闸门拒 ⇒ 功能对任何多专家会话不可用，
+// 见台账 §8.69）。批次四百三十一（用户拍板方案 B）后：多入口 = 并行起跑，是
+// v2「链首并行」的**图模型表达** ⇒ 迁得动，且迁移结果必过图级校验。
+func TestMigrateLeadingParallelProducesMultiRootGraph(t *testing.T) {
+	g, probs := MigrateChainToGraph(&ChainDef{Slug: "workflow/custom/m", Steps: []ChainStep{
 		{Type: "parallel", Branches: []ChainBranch{
 			{Steps: []ChainStep{{Type: "tool", Tool: "ask-ops.get_disk"}}},
 			{Steps: []ChainStep{{Type: "tool", Tool: "ask-ops.get_mem"}}},
 		}},
 	}})
-	if !hasIssueContaining(probs, "入口节点") {
-		t.Fatalf("应报出入口节点不唯一，实际: %v", probs)
+	if len(probs) > 0 {
+		t.Fatalf("链首 parallel 应迁成多入口图（并行起跑），实际: %v", probs)
+	}
+	if g == nil || len(g.Nodes) != 2 {
+		t.Fatalf("应迁出 2 个节点（两个分支首节点），实际: %+v", g)
+	}
+	byID := map[string]GraphNode{}
+	for _, n := range g.Nodes {
+		byID[n.ID] = n
+	}
+	roots := graphRoots(g, byID)
+	if len(roots) != 2 {
+		t.Fatalf("两个分支首节点应各自成为入口（并行起跑），实际 roots=%v", roots)
 	}
 }
 

@@ -523,21 +523,26 @@ func ValidateGraphWithBudget(g *GraphDef, budget GraphBudget) []string {
 	// 文案带**边下标**（edges[i]）——控制台靠这个前缀把问题定位到具体那条边
 	// （web/src/utils/chainGraph/spec.ts 的 graphIssueEdgeIndex 只认该前缀）。
 	probs = append(probs, validateGraphDeadEdges(g, byID, portEdges)...)
+	// 「不同 case 汇入同一节点」校验（批次四百三十一）：AND 汇聚死等的根因。
+	probs = append(probs, validateGraphCaseMerge(g, byID)...)
 	// 环检测（Kahn 拓扑）
 	if cyc := graphCycleNodes(g); len(cyc) > 0 {
 		probs = append(probs, fmt.Sprintf("图存在环：%s（链不接受回边——条件回边/重试环见路线 R5 独立批次）", strings.Join(cyc, " → ")))
 	}
-	// 入口节点：必须唯一。
+	// 入口节点：⚠️ **允许多个**（批次四百三十一，用户拍板方案 B）。
 	//
-	// 为什么改判：早先允许多根（多根并发起步），但那样一来「不可达」与「孤立节点」
-	// 两条检查在 DAG 里**恒不触发**（无入边者即根，根必可达；非根必有入边）——
-	// 永远不会响的规则等于没有规则（与「写错的判定永远为真」同族的死规则）。
-	// 改判为单入口后，「图不连通」这件事有唯一且有牙齿的表达：多根即报。
+	// 语义：多个无入边节点 = **并行起跑**（这正是 v2「链首 parallel」的图模型表达
+	// ⇒ 沉淀通道不再迁不动，见 §8.69）。
+	//
+	// ⭐ **牙口没有削弱**：从「入口必须唯一」换成「**每个节点都必须从某个入口
+	// 可达**」——孤立节点/不可达分支照样报。早先「多根即报」的理由是「多根时
+	// 『不可达』『孤立节点』两条检查恒不触发」（那是因为可达性只从**唯一**入口
+	// 出发）；现在可达性从**全部**入口出发（graphReachable 本就接受多 roots）
+	// ⇒ 多根时另一个根的分支**不再被误判为不可达**，而真正孤立的节点仍被报。
+	// ⇒ 「图不连通」这件事仍有唯一且有牙齿的表达：**不被任何入口覆盖即报**。
 	roots := graphRoots(g, byID)
 	if len(roots) == 0 {
 		probs = append(probs, "图无入口节点（至少要有一个无入边的节点）")
-	} else if len(roots) > 1 {
-		probs = append(probs, fmt.Sprintf("图有 %d 个入口节点（必须唯一）：%s", len(roots), strings.Join(roots, ", ")))
 	}
 	reachable := graphReachable(g, byID, roots)
 	for i, n := range g.Nodes {
@@ -545,7 +550,7 @@ func ValidateGraphWithBudget(g *GraphDef, budget GraphBudget) []string {
 			continue
 		}
 		if !reachable[n.ID] {
-			probs = append(probs, fmt.Sprintf("nodes[%d](%s): 节点不可达（与入口不连通）", i, n.ID))
+			probs = append(probs, fmt.Sprintf("nodes[%d](%s): 节点不可达（与任何入口都不连通）", i, n.ID))
 		}
 	}
 	// 变量引用可解析
@@ -629,6 +634,66 @@ func graphDepth(g *GraphDef) int {
 //  1. fail-branch 节点没有 fail 出边；
 //  2. condition 的某个 case 没有出边；
 //  3. 端口写错（非 condition 节点带 case 端口 / condition 节点带 out 端口）。
+// validateGraphCaseMerge 「不同 case 的出边不得汇入同一节点」校验（批次四百三十一）。
+//
+// ⭐ 为什么这条必须存在（三条规则叠出来的**死等**，spec 未明写）：
+//
+//  1. 节点**多条入边 = AND 汇聚**（等**全部**上游激活）——spec §5.1 模型要点 2；
+//  2. **未被激活的 case，其出边永不激活**（case 命中才激活对应出边）——死边族；
+//  3. ⇒ 同一节点若被**两个不同 case** 的出边指向 ⇒ 这两条入边里**至少一条永不
+//     激活** ⇒ 该节点**永远等不齐** ⇒ 运行期被 skip ⇒ **静默截断**（无 error、
+//     无 abort、终报仍显示「跑完了」）。
+//
+// ⇒ **校验期拦**（而不是让运行期退化）：静默截断是本仓最该消灭的失败形态；
+// 校验期该拦的没拦，等于把一个**当场就能说清**的问题推到运行期变成「什么都没发生」。
+//
+// **互斥口径**：**(condition 节点, case id) 是一个「激活组」**——同组的多条出边会
+// 一起激活（安全）；**不同组互斥**（一个 condition 只会命中一个 case；不同
+// condition 也各自命中自己的 case）⇒ 不同组汇入同一下游 = 死等。
+//
+// ⚠️ **普通节点的 out 边不参与**本规则：普通边在上游激活时总会激活，而「上游是否
+// 激活」正是 AND 汇聚要表达的**条件分流**（未命中就不走那条路）⇒ 那不是缺陷。
+// ⚠️ **fail 端口不参与**：它是错误分支（激活与否取决于错误策略），与 case 分流
+// 不是同一维度。
+func validateGraphCaseMerge(g *GraphDef, byID map[string]GraphNode) []string {
+	var probs []string
+	// 目标节点 → 激活组集合（"condID/caseID"）
+	groups := map[string]map[string]bool{}
+	for _, e := range g.Edges {
+		from, ok := byID[e.From]
+		if !ok || from.GraphNodeType() != GraphNodeCondition {
+			continue
+		}
+		port := e.Port
+		if port == "" || port == GraphPortOut || port == GraphPortFail {
+			continue // 非 case 端口（out/fail）不参与互斥判定
+		}
+		if groups[e.To] == nil {
+			groups[e.To] = map[string]bool{}
+		}
+		groups[e.To][e.From+"/"+port] = true
+	}
+	reported := map[string]bool{}
+	for i, e := range g.Edges {
+		gs := groups[e.To]
+		if len(gs) < 2 || reported[e.To] {
+			continue
+		}
+		keys := make([]string, 0, len(gs))
+		for k := range gs {
+			keys = append(keys, k)
+		}
+		sort.Strings(keys)
+		reported[e.To] = true
+		probs = append(probs, fmt.Sprintf(
+			"edges[%d](%s→%s): 不同 case 的出边汇入同一节点 %s（激活组 %s 与 %s）——"+
+				"AND 汇聚要求全部入边激活，而未命中的 case 的出边永不激活 ⇒ 该节点永远等不齐"+
+				"（静默截断）；请让每个 case 指向各自的下游",
+			i, e.From, e.To, e.To, keys[0], keys[1]))
+	}
+	return probs
+}
+
 func validateGraphDeadEdges(g *GraphDef, byID map[string]GraphNode, portEdges map[string]map[string]int) []string {
 	var probs []string
 	// 端口→边的下标（端口非法类问题要点名「哪条边」）。

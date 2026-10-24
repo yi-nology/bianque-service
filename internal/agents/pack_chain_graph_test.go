@@ -121,12 +121,14 @@ steps:
 	}
 }
 
-// TestPackChainLeadingParallelRejected 链首是 parallel ⇒ 迁不成单入口图 ⇒ 清晰报错。
+// TestPackChainLeadingParallelAccepted 链首是 parallel ⇒ 迁成多入口图 ⇒ **装载成功**。
 //
-// v2 允许「链首并行起步」，但图模型要求**单入口**（多入口 ⇒ 「图不连通」没有唯一
-// 且有牙齿的表达）。迁移器如实报出，不硬转（硬转只能靠改语义来凑）。
-func TestPackChainLeadingParallelRejected(t *testing.T) {
-	bad := `slug: workflow/k8s-diagnosis
+// ⚠️ 这条用例**改写过**：原断言是「链首并行（多入口）应拒绝装载」——那条规则挡住
+// 了沉淀通道（同族：v2 的链首并行在图模型里是多根，而「入口必须唯一」把它拒了）。
+// 批次四百三十一（用户拍板方案 B）后：多入口 = **并行起跑**，是 v2「链首并行」的
+// 图模型表达 ⇒ 迁得动 ⇒ 包链也能装载（存量包零改动获得新能力）。
+func TestPackChainLeadingParallelAccepted(t *testing.T) {
+	parallelChain := `slug: workflow/k8s-diagnosis
 name: K8s链
 route_priority: P1
 route_group: container
@@ -141,12 +143,19 @@ steps:
           - agent: specialists/disk
             instruction: x
 `
-	_, err := LoadExperts(packChainFS(bad), 8)
-	if err == nil {
-		t.Fatalf("链首并行（多入口）应拒绝装载")
+	out, err := LoadExperts(packChainFS(parallelChain), 8)
+	if err != nil {
+		t.Fatalf("链首并行（多入口 = 并行起跑）应装载成功: %v", err)
 	}
-	if !strings.Contains(err.Error(), "迁移到图模型失败") && !strings.Contains(err.Error(), "入口节点") {
-		t.Fatalf("错误应点名迁移/入口问题，实际: %v", err)
+	ch := out.Chains["workflow/k8s-diagnosis"]
+	if ch == nil {
+		t.Fatalf("包链未入视图: %+v", out.Chains)
+	}
+	if !ch.IsGraph() {
+		t.Fatalf("应被装载期迁成图模型")
+	}
+	if n := ChainNodeCount(ch); n != 2 {
+		t.Fatalf("节点数应为 2（两个分支首节点各自成入口），实际 %d", n)
 	}
 }
 

@@ -20,7 +20,6 @@ package agents
 
 import (
 	"fmt"
-	"sort"
 	"strconv"
 	"strings"
 )
@@ -93,22 +92,16 @@ func MigrateChainToGraphWithBudget(def *ChainDef, budget GraphBudget) (*GraphDef
 		m.probs = append(m.probs, "转换后无节点（链内容为空或全是空分支）")
 		return nil, m.probs
 	}
-	// 单入口校验：图模型要求恰好一个无入边节点。
-	inDeg := map[string]int{}
-	for _, e := range m.g.Edges {
-		inDeg[e.To]++
-	}
-	var roots []string
-	for _, n := range m.g.Nodes {
-		if inDeg[n.ID] == 0 {
-			roots = append(roots, n.ID)
-		}
-	}
-	sort.Strings(roots)
-	if len(roots) > 1 {
-		m.probs = append(m.probs, fmt.Sprintf("转换后有 %d 个入口节点（%s）：图模型要求单入口——链首若是 parallel 节点（多分支并发起步），需人工改为单入口",
-			len(roots), strings.Join(roots, ", ")))
-	}
+	// ⚠️ **不再校验「单入口」**（批次四百三十一，用户拍板方案 B）：多个无入边节点 =
+	// 并行起跑，正是 v2「链首 parallel」的图模型表达 ⇒ 链首并行现在**迁得动**
+	// （沉淀通道因此恢复可用，见 §8.69）。
+	//
+	// 此前这里报「转换后有 N 个入口节点……需人工改为单入口」⇒ 沉淀通道产出的草稿
+	// 必然被自家退役闸门拒（死路回退）⇒ 功能对任何多专家会话不可用。
+	//
+	// ⇒ 「图不连通」现在由**图级校验**的「每个节点都必须从某个入口可达」表达
+	// （牙口未削弱：孤立节点照样报）。
+	//
 	// 转换结果必须自洽（图级校验走同一条法律）。
 	m.probs = append(m.probs, ValidateGraphWithBudget(m.g, budget)...)
 	if len(m.probs) > 0 {

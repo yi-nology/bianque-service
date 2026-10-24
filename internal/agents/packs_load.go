@@ -608,7 +608,7 @@ func loadPackChain(fsys fs.FS, pack string, chains map[string]*ChainDef, budget 
 		}
 	}
 	if chain.IsGraph() {
-		// 图级校验（环/悬空边/单入口/变量引用/预算）——迁移结果自带校验，
+		// 图级校验（环/悬空边/入口覆盖/变量引用/预算）——迁移结果自带校验，
 		// 这里是 v3 原生包链（包作者直接写图模型）的入口校验。
 		if probs := ValidateGraphWithBudget(chain.Graph, budget); len(probs) > 0 {
 			return fmt.Errorf("chain %s 图校验失败: %s", chain.Slug, strings.Join(probs, "; "))

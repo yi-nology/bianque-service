@@ -850,19 +850,25 @@ export function validateGraph(nodes: GraphNodeVM[], edges: GraphEdgeVM[]): strin
   //   3. 端口写错（非 condition 节点带 case 端口 / condition 节点带 out 端口）。
   // 文案带边下标（edges[i]）——控制台靠这个前缀把问题定位到具体那条边。
   probs.push(...validateGraphDeadEdges(nodes, edges, portEdges));
+  // 「不同 case 汇入同一节点」校验（批次四百三十一，Go 侧 validateGraphCaseMerge
+  // 镜像）：AND 汇聚要求**全部**入边激活，而**未命中的 case 的出边永不激活**
+  // ⇒ 两 case 汇入同一下游 ⇒ 该节点永远等不齐 ⇒ 运行期**静默截断**。
+  probs.push(...validateGraphCaseMerge(nodes, edges, byID));
   // 环检测（Kahn 拓扑）
   const cyc = graphCycleNodes(nodes, edges);
   if (cyc.length > 0)
     probs.push(`图存在环：${cyc.join(' → ')}（链不接受回边——条件回边/重试环见路线 R5 独立批次）`);
-  // 入口节点：必须唯一
+  // 入口节点：⚠️ **允许多个**（批次四百三十一，用户拍板方案 B）：多个无入边节点 =
+  // 并行起跑，正是 v2「链首 parallel」的图模型表达。
+  // ⭐ 牙口未削弱：从「入口必须唯一」换成「**每个节点都必须从某个入口可达**」
+  // （可达性本就从**全部** roots 出发）⇒ 孤立节点/不可达分支照样报。
   const roots = graphRoots(edges, byID);
   if (roots.length === 0) probs.push('图无入口节点（至少要有一个无入边的节点）');
-  else if (roots.length > 1) probs.push(`图有 ${roots.length} 个入口节点（必须唯一）：${roots.join(', ')}`);
   // 可达性
   const reachable = graphReachable(edges, roots);
   nodes.forEach((n, i) => {
     if (!n.id) return;
-    if (!reachable.has(n.id)) probs.push(`nodes[${i}](${n.id}): 节点不可达（与入口不连通）`);
+    if (!reachable.has(n.id)) probs.push(`nodes[${i}](${n.id}): 节点不可达（与任何入口都不连通）`);
   });
   // 变量引用可解析
   probs.push(...validateGraphVarRefs(nodes, edges, byID));
@@ -929,6 +935,51 @@ function validateGraphVarRefs(
 //
 // 文案与 Go 侧**逐字一致**（两源一条法律：Go internal/agents/graph_v3.go
 // 的 validateGraphDeadEdges）——文案漂了没人知道，故判据逐字比对。
+// 「不同 case 的出边不得汇入同一节点」校验（批次四百三十一；Go 侧
+// validateGraphCaseMerge 镜像）。
+//
+// ⭐ 判据：节点**多条入边 = AND 汇聚**（等**全部**上游激活）+ **未命中的 case
+// 其出边永不激活** ⇒ 同一节点被两个不同 case 指向 ⇒ 至少一条入边永不激活 ⇒
+// 该节点永远等不齐 ⇒ 运行期被 skip ⇒ **静默截断**。
+//
+// 互斥口径：**(condition 节点, case id) 是一个「激活组」**——同组多条出边一起
+// 激活（安全）；不同组互斥（一个 condition 只命中一个 case）。
+// ⚠️ 普通节点的 out 边不参与（那表达的是条件分流，不是缺陷）；fail 端口同理。
+function validateGraphCaseMerge(
+  nodes: GraphNodeVM[],
+  edges: GraphEdgeVM[],
+  byID: Map<string, GraphNodeVM>,
+): string[] {
+  const probs: string[] = [];
+  // 目标节点 → 激活组集合（"condID/caseID"）
+  const groups = new Map<string, Set<string>>();
+  edges.forEach((e) => {
+    const from = byID.get(e.from);
+    if (!from || graphNodeType(from) !== 'condition') return;
+    const port = e.port || GRAPH_PORT_OUT;
+    if (port === GRAPH_PORT_OUT || port === GRAPH_PORT_FAIL) return; // 非 case 端口
+    let g = groups.get(e.to);
+    if (!g) {
+      g = new Set<string>();
+      groups.set(e.to, g);
+    }
+    g.add(`${e.from}/${port}`);
+  });
+  const reported = new Set<string>();
+  edges.forEach((e, i) => {
+    const g = groups.get(e.to);
+    if (!g || g.size < 2 || reported.has(e.to)) return;
+    const keys = [...g].sort();
+    reported.add(e.to);
+    probs.push(
+      `edges[${i}](${e.from}→${e.to}): 不同 case 的出边汇入同一节点 ${e.to}（激活组 ${keys[0]} 与 ${keys[1]}）——` +
+        `AND 汇聚要求全部入边激活，而未命中的 case 的出边永不激活 ⇒ 该节点永远等不齐` +
+        `（静默截断）；请让每个 case 指向各自的下游`,
+    );
+  });
+  return probs;
+}
+
 function validateGraphDeadEdges(
   nodes: GraphNodeVM[],
   edges: GraphEdgeVM[],

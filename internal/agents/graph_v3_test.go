@@ -56,6 +56,71 @@ func TestValidateGraphAcceptsValidGraph(t *testing.T) {
 }
 
 // 图级校验必须能抓到「环」——这是树模型下不存在的缺陷面（树天然无环）。
+// TestValidateGraphDetectsCaseMergeIntoSameNode 「不同 case 的出边汇入同一节点」⇒ 报。
+//
+// ⭐ 这是批次四百三十一新增的规则（用户拍板「规则化」）：AND 汇聚要求**全部**入边
+// 激活，而**未命中的 case 的出边永不激活** ⇒ 两 case 汇入同一下游 ⇒ 该节点永远
+// 等不齐 ⇒ 运行期**静默截断**（无 error、无 abort、终报仍说「跑完了」）。
+// 校验期必须拦：当场能说清的问题，不要推到运行期变成「什么都没发生」。
+func TestValidateGraphDetectsCaseMergeIntoSameNode(t *testing.T) {
+	g := validGraph()
+	// 把 default case 的出边改指 n4 ⇒ low 与 default 两个 case 汇入同一节点。
+	for i := range g.Edges {
+		if g.Edges[i].From == "n3" && g.Edges[i].Port == GraphCaseDefault {
+			g.Edges[i].To = "n4"
+		}
+	}
+	probs := ValidateGraph(g)
+	// ⭐ 文案**逐字**钉住（TS 侧 web/src/utils/chainGraph/entryRules.test.ts
+	// 断言同一串）⇒ 两侧漂移时必有一侧红（先例：deadedge.test.ts 的跨语言对拍）。
+	if len(probs) != 1 {
+		t.Fatalf("应恰好报 1 条（不同 case 汇入同一节点），实际 %d 条: %v", len(probs), probs)
+	}
+	want := "edges[2](n3→n4): 不同 case 的出边汇入同一节点 n4（激活组 n3/default 与 n3/low）——" +
+		"AND 汇聚要求全部入边激活，而未命中的 case 的出边永不激活 ⇒ 该节点永远等不齐" +
+		"（静默截断）；请让每个 case 指向各自的下游"
+	if probs[0] != want {
+		t.Fatalf("文案应逐字等于 TS 侧同串；\n Go: %s\nwant: %s", probs[0], want)
+	}
+}
+
+// TestValidateGraphAllowsSameCaseMultipleEdges 同一 case 的多条出边指向同一下游 ⇒ 安全。
+//
+// 「同一激活组」内的多条出边会**一起**激活 ⇒ 不产生死等 ⇒ 不得误报。
+func TestValidateGraphAllowsSameCaseMultipleEdges(t *testing.T) {
+	g := validGraph()
+	// n3 的 low case 再加一条同端口出边（仍指 n4）⇒ 同一激活组内两条边。
+	g.Edges = append(g.Edges, GraphEdge{From: "n3", Port: "low", To: "n4"})
+	if probs := ValidateGraph(g); hasIssueContaining(probs, "不同 case") {
+		t.Fatalf("同一 case 的多条出边不应误报，实际: %v", probs)
+	}
+}
+
+// TestValidateGraphDetectsCaseMergeAcrossConditions 不同 condition 的 case 汇入同一下游 ⇒ 报。
+//
+// 两个 condition 各自只会命中**自己**的一个 case ⇒ 两个 case 互斥 ⇒ 汇入同一下游
+// 同样是死等。
+func TestValidateGraphDetectsCaseMergeAcrossConditions(t *testing.T) {
+	g := validGraph()
+	g.Nodes = append(g.Nodes, GraphNode{
+		ID: "n6", Type: GraphNodeCondition,
+		Cases: []GraphCase{
+			{ID: "low", When: &ChainWhen{Field: "n1.output.confidence", Op: "eq", Value: "low"}},
+			{ID: GraphCaseDefault},
+		},
+	})
+	// n6 的 low case 也指向 n4 ⇒ 与 n3 的 low case（不同 condition）汇入同一下游。
+	g.Edges = append(g.Edges,
+		GraphEdge{From: "n1", To: "n6"},
+		GraphEdge{From: "n6", Port: "low", To: "n4"},
+	)
+	probs := ValidateGraph(g)
+	if !hasIssueContaining(probs, "不同 case") {
+		t.Fatalf("不同 condition 的 case 汇入同一节点应报错，实际: %v", probs)
+	}
+}
+
+// 图级校验必须能抓到「环」——这是树模型下不存在的缺陷面（树天然无环）。
 func TestValidateGraphDetectsCycle(t *testing.T) {
 	g := validGraph()
 	g.Edges = append(g.Edges, GraphEdge{From: "n5", To: "n4"})
@@ -74,16 +139,32 @@ func TestValidateGraphDetectsDanglingEdge(t *testing.T) {
 	}
 }
 
-// 图必须单入口：多根 = 图不连通（有一个与入口无关的分支）。
+// 多入口**合法**（批次四百三十一，用户拍板方案 B）：多个无入边节点 = 并行起跑，
+// 正是 v2「链首 parallel」的图模型表达。
 //
-// 这条规则取代了早先的「不可达」「孤立节点」两条检查——在允许多根的模型下，
-// 那两条在 DAG 里恒不触发（永远不会响的规则等于没有规则）。
-func TestValidateGraphDetectsMultipleRoots(t *testing.T) {
+// ⚠️ 这条用例**改写过**：原断言是「多根 ⇒ 报『入口节点不唯一』」。该规则挡住了
+// 沉淀通道（链首 parallel 迁不动 ⇒ 草稿必然被自家退役闸门拒 ⇒ 功能对任何多专家
+// 会话不可用，见台账 §8.69）。
+//
+// ⭐ **牙口未削弱**：从「入口必须唯一」换成「**每个节点都必须从某个入口可达**」——
+// 孤立节点/不可达分支照样报（见 TestValidateGraphDetectsUnreachableComponent）。
+// ⇒ 「图不连通」仍有唯一且有牙齿的表达：**不被任何入口覆盖即报**。
+func TestValidateGraphAllowsMultipleRoots(t *testing.T) {
 	g := validGraph()
 	g.Nodes = append(g.Nodes, GraphNode{ID: "n6", Type: GraphNodeNotify, Message: "另一个起点"})
 	probs := ValidateGraph(g)
-	if !hasIssueContaining(probs, "入口节点") {
-		t.Fatalf("应报出入口节点不唯一，实际: %v", probs)
+	if len(probs) > 0 {
+		t.Fatalf("多入口（并行起跑）应合法，实际: %v", probs)
+	}
+	// 牙口：真正的孤立节点（与任何入口都不连通）仍必须报。
+	iso := validGraph()
+	iso.Nodes = append(iso.Nodes,
+		GraphNode{ID: "n7", Type: GraphNodeNotify, Message: "环岛 a"},
+		GraphNode{ID: "n8", Type: GraphNodeNotify, Message: "环岛 b"},
+	)
+	iso.Edges = append(iso.Edges, GraphEdge{From: "n7", To: "n8"}, GraphEdge{From: "n8", To: "n7"})
+	if !hasIssueContaining(ValidateGraph(iso), "不可达") {
+		t.Fatalf("孤立分支（不被任何入口覆盖）仍应报不可达")
 	}
 }
 

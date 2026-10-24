@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"testing"
 	"time"
@@ -15,7 +16,7 @@ func TestSetSemanticFaceRetry(t *testing.T) {
 
 	// 瞬态→第 3 次成功（2s/4s 退避仅第一跳即成：第 2 次成功以控测试时长）
 	calls := 0
-	err := setSemanticFaceRetry(func() error {
+	err := setSemanticFaceRetry(context.Background(), func() error {
 		calls++
 		if calls < 2 {
 			return errors.New("语义路由面向量化失败（层关闭）: embedding: 请求失败: Post \"http://x/v1/embeddings\": EOF")
@@ -28,7 +29,7 @@ func TestSetSemanticFaceRetry(t *testing.T) {
 
 	// 永久错误不重试
 	calls = 0
-	err = setSemanticFaceRetry(func() error {
+	err = setSemanticFaceRetry(context.Background(), func() error {
 		calls++
 		return errors.New("向量化失败: HTTP 413: `inputs` must have less than 512 tokens")
 	}, log)
@@ -39,7 +40,7 @@ func TestSetSemanticFaceRetry(t *testing.T) {
 	// 瞬态耗尽返回末次错误（3 次尝试=2s+4s 退避，测试等 ~6s 可接受）
 	calls = 0
 	start := time.Now()
-	err = setSemanticFaceRetry(func() error {
+	err = setSemanticFaceRetry(context.Background(), func() error {
 		calls++
 		return errors.New("embedding: dial tcp: connect: connection refused")
 	}, log)

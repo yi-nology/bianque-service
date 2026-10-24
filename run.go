@@ -25,6 +25,7 @@ import (
 	agentkitmcp "github.com/oagentkit/mcpkit/mcp"
 	"github.com/oagentkit/rag"
 	"github.com/oekit/bootstrap"
+	ekitretry "github.com/oekit/concurrency/retry"
 	"github.com/oekit/logx"
 
 	bianquehandlers "git.enjoye.top/enjoydream/bianque/biz/handler/bianque"
@@ -114,7 +115,7 @@ func builtinURLServers(servers map[string]conf.MCPServer) map[string]bool {
 // buildIntentRouter 意图路由构造唯一出口（boot 与 reload-rebuild 共用）：构造 + 插拔视图
 // 注入（路由各层闸门 + LLM 候选面）+ embedding 语义层装配（批次一百一十八 A 项；embedding
 // 未配置=层旁路，构建失败=告警不阻断——语义层是覆盖增益件不是正确性依赖件）。
-func buildIntentRouter(models *llm.ModelRouter, tbl *agents.RoutingTable,
+func buildIntentRouter(ctx context.Context, models *llm.ModelRouter, tbl *agents.RoutingTable,
 	plug *agents.Plugboard, cfg *conf.Config, log logx.Logger) (*scheduler.IntentRouter, error) {
 	intent, err := scheduler.NewIntentRouter(intentModel(models), tbl)
 	if err != nil {
@@ -126,7 +127,7 @@ func buildIntentRouter(models *llm.ModelRouter, tbl *agents.RoutingTable,
 	if emb := semanticEmbedder(cfg); emb != nil {
 		minScore := cfg.Intent.Semantic.MinScore
 		instr := cfg.Intent.Semantic.QueryInstruction
-		if err := setSemanticFaceRetry(func() error { return intent.SetSemanticFace(emb, minScore, instr) }, log); err != nil {
+		if err := setSemanticFaceRetry(ctx, func() error { return intent.SetSemanticFace(emb, minScore, instr) }, log); err != nil {
 			log.Warnf("意图语义层装配失败（旁路兜底，不影响路由正确性）: %v", err)
 			metrics.SetIntentSemanticState("failed") // 配置在但构建失败=静默降级（215 实弹：514-token 条目 413 打死 boot，层关数日仅 WARN）
 		} else if minScore <= 0 {
@@ -190,7 +191,7 @@ func newSemanticEmbedder(cfg *conf.Config) rag.Embedder {
 // 实例，落点恒为当前路由器。装配带瞬态退避重试（setSemanticFaceRetry，批次二百四十九），
 // 终态落 gauge（与 boot 同口径四态——此前 gov 路径不写 state，gauge 只反映 boot 终值，
 // 热更失败静默）。
-func applySemanticGov(cfg *conf.Config, sched *scheduler.Scheduler, enabled bool, minScore float64, log logx.Logger) {
+func applySemanticGov(ctx context.Context, cfg *conf.Config, sched *scheduler.Scheduler, enabled bool, minScore float64, log logx.Logger) {
 	if sched == nil {
 		return
 	}
@@ -204,7 +205,7 @@ func applySemanticGov(cfg *conf.Config, sched *scheduler.Scheduler, enabled bool
 		metrics.SetIntentSemanticState("off")
 		return
 	}
-	if err := setSemanticFaceRetry(func() error { return sched.ApplySemanticFace(emb, minScore, instr) }, log); err != nil {
+	if err := setSemanticFaceRetry(ctx, func() error { return sched.ApplySemanticFace(emb, minScore, instr) }, log); err != nil {
 		log.Warnf("语义面治理热更失败（旁路兜底，不影响路由正确性）: %v", err)
 		metrics.SetIntentSemanticState("failed")
 	} else if minScore <= 0 {
@@ -219,25 +220,34 @@ func applySemanticGov(cfg *conf.Config, sched *scheduler.Scheduler, enabled bool
 // （10-08 514-token 413 属永久错、10-09 TEI 重启撞 EOF 属瞬态错后者本可自愈但当时无重试）。
 // 瞬态错误退避 2s/4s 共 3 次尝试（与 milvus 重索引同款纪律）；永久错误（413 超长/维度
 // 条数不符）不重试直接上抛——重试只拖慢启动且结论不变。返回末次错误（nil=成功）。
-func setSemanticFaceRetry(set func() error, log logx.Logger) error {
-	var err error
-	for attempt := 0; attempt < 3; attempt++ {
-		if attempt > 0 {
-			time.Sleep(time.Duration(2*(1<<attempt)) * time.Second) // 2s/4s
-		}
-		err = set()
+//
+// 退避骨架走 oekit/concurrency/retry（与本仓 crypto.go / retry_model.go / busyRetry
+// 同一原语）：手写循环此前是本仓第四份重试实现，且退避用 time.Sleep 不感知 ctx——
+// 关停窗口内的重试会拖住进程退出。
+//
+// 注：退避节奏由指数退避给出（Delay×2^(attempt-1) ⇒ 2s/4s），与注释与测试断言一致；
+// 手写版的 time.Duration(2*(1<<attempt)) 实际是 4s/8s（与注释不符）。
+func setSemanticFaceRetry(ctx context.Context, set func() error, log logx.Logger) error {
+	return ekitretry.Do(ctx, ekitretry.Config{
+		Attempts:   3,
+		Delay:      2 * time.Second,
+		Exponential: true,
+		Retryable:  isTransientEmbedErr,
+	}, func(attempt int) error {
+		err := set()
 		if err == nil {
-			if attempt > 0 {
-				log.Infof("意图语义层退避重试后装配成功（第 %d 次尝试）", attempt+1)
+			if attempt > 1 {
+				log.Infof("意图语义层退避重试后装配成功（第 %d 次尝试）", attempt)
 			}
 			return nil
 		}
 		if !isTransientEmbedErr(err) {
+			// 永久错：不重试，直接上抛（由 Config.Retryable 门控兑现）。
 			return err
 		}
-		log.Warnf("语义面向量化瞬态失败（第 %d 次尝试，退避重试）: %v", attempt+1, err)
-	}
-	return err
+		log.Warnf("语义面向量化瞬态失败（第 %d 次尝试，退避重试）: %v", attempt, err)
+		return err
+	})
 }
 
 // embedPermanentRe 装配失败的**永久**形态（否决自愈重试）：413 超长校验与端点侧的
@@ -1016,7 +1026,7 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 		WithSpawnSink(spawnSink).                 // spawn 生命周期事件面（批次二百四十一）
 		WithBYO(byoResolver, byoCache, log.Warnf) // 自带端点执行期装配（批次二百五十七）
 
-	intent, err := buildIntentRouter(models, mergeTable(reg.Routing()), snap.Plug, cfg, log)
+	intent, err := buildIntentRouter(rootCtx, models, mergeTable(reg.Routing()), snap.Plug, cfg, log)
 	if err != nil {
 		return err
 	}
@@ -1241,7 +1251,7 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 	experts.SetRebuild(func(next *agents.Snapshot) error {
 		ngrd := dispatch.NewGuard(mergeReg(next.Reg), cfg.Scheduler.MaxDepth)
 		nrnr := buildRunner(next.Reg, mcpState.pool.Load(), models, next.Skills, next.SkillsOverride, cfg, builtinRegistry, builtinURLServers(mcpState.effView()), policyGate, auditEmit, todoStore, memoryRecall).WithUsageSink(usageSink).WithSpawnSink(spawnSink).WithBYO(byoResolver, byoCache, log.Warnf)
-		nintent, err := buildIntentRouter(models, mergeTable(next.Table), next.Plug, cfg, log)
+		nintent, err := buildIntentRouter(rootCtx, models, mergeTable(next.Table), next.Plug, cfg, log)
 		if err != nil {
 			return err
 		}

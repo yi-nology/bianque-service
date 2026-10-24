@@ -383,7 +383,7 @@ func attachSettingsRuntime(rootCtx context.Context, settingsSvc *service.Setting
 	intent *scheduler.IntentRouter, cfg *conf.Config, websearchSvc search.Service, log logx.Logger) {
 	settingsSvc.AttachRoutingControls(
 		func(enabled bool, minScore float64) {
-			applySemanticGov(cfg, sched, enabled, minScore, log)
+			applySemanticGov(rootCtx, cfg, sched, enabled, minScore, log)
 		},
 		func(baseURL string, topK int) {
 			if hc, ok := websearchSvc.(interface {

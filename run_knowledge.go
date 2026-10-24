@@ -15,6 +15,7 @@ import (
 
 	"github.com/cloudwego/eino/components/tool"
 	"github.com/oagentkit/rag"
+	ekitretry "github.com/oekit/concurrency/retry"
 	"github.com/oekit/logx"
 	"github.com/oekit/pkg/encoding"
 
@@ -484,18 +485,17 @@ func rescanMilvusIndex(ms milvusIndexer, dir string, maxFiles int, st *kbIndexSt
 				return
 			}
 			var ierr error
-			for attempt := 0; attempt < 3; attempt++ {
-				if attempt > 0 {
-					time.Sleep(time.Duration(500*(1<<attempt)) * time.Millisecond) // 1s/2s 退避
-				}
-				ierr = ms.IndexQuiet(context.Background(), c.rel, string(content))
-				if ierr == nil {
-					break
-				}
-				if !transientIndexErr(ierr) {
-					break // 非瞬态错误不重试
-				}
-			}
+			// 退避骨架走 oekit/concurrency/retry（本仓其余重试同一原语）：手写
+			// time.Sleep 算式曾与注释漂移——同批的语义面装配那段写「2s/4s」实跑
+			// 4s/8s。指数退避按 Delay×2^(attempt-1) 给出 1s/2s，与注释一致。
+			ierr = ekitretry.Do(context.Background(), ekitretry.Config{
+				Attempts:   3,
+				Delay:      1 * time.Second,
+				Exponential: true,
+				Retryable:  transientIndexErr,
+			}, func(attempt int) error {
+				return ms.IndexQuiet(context.Background(), c.rel, string(content))
+			})
 			if ierr != nil {
 				log.Warnf("milvus 重索引失败: file=%s err=%v", c.rel, ierr)
 				mu.Lock()

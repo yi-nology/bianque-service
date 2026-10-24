@@ -925,6 +925,8 @@ github.com/yi-nology/agent-harness v0.12.0 h1:/2RoY+qQ3yw4+kwZEOf9duk8GEyNc6LL7G
 github.com/yi-nology/agent-harness v0.12.0/go.mod h1:dzX+wrahYSGZGIXGLRUK12h0lXHsNYu4RYRw71/B8jA=
 github.com/yi-nology/agent-memory v0.8.0 h1:M+L08VXu8nyz3GNyc15XYfPUUh+5UPcTzkzJPwDVlSs=
 github.com/yi-nology/agent-memory v0.8.0/go.mod h1:cv8n4oNXWIFuxh8tnshxHmIHgV4tgyv9PxmxNkuWkaw=
+github.com/yi-nology/agent-memory v0.9.0 h1:Ufkuxe8NpL2JDd0m0PGLDnO3u+hRMlBcJd+uwyEQKes=
+github.com/yi-nology/agent-memory v0.9.0/go.mod h1:hCCt3W3X/u3zFSIAalH8PDbuchMV5FfhA4aMukroEMs=
 github.com/yosida95/uritemplate/v3 v3.0.2 h1:Ed3Oyj9yrmi9087+NczuL5BwkIc4wvTb5zIM+UJPGz4=
 github.com/yosida95/uritemplate/v3 v3.0.2/go.mod h1:ILOh0sOhIJR3+L/8afwt/kE++YT040gmv5BQTMR2HP4=
 github.com/yudai/gojsondiff v1.0.0/go.mod h1:AY32+k2cwILAkW1fbgxQ5mUmMiZFgLIV+FBNExI05xg=

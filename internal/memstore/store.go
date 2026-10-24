@@ -26,10 +26,17 @@ import (
 //
 // 内核自己把存储拆成小接口正是为了这个：「阶段只允许碰哪些表在类型上可见」。
 // 本层只实现实际有的三片：事实卡面、归一面、元数据面。
+//
+// ⚠️ 另有一片是**可选能力**（内核 v0.9.0 起）：宽松词面检索。
+// 它**不在** store.AtomStore 里了——上游把它撤出契约面，正是为了不再让
+// 仓外实现者「升级当天编译失败」（上游 issue #12）。故这行断言不是必需，
+// 而是**主动认领**：本层实现了它 ⇒ 内核探测得到就会用（宽松路真的开着）；
+// 将来上游改了这片能力的签名 ⇒ 这行当场红，而不是等到召回悄悄退化。
 var (
-	_ store.AtomStore = (*Store)(nil)
-	_ store.MetaStore = (*Store)(nil)
-	_ entity.Store    = (*Store)(nil)
+	_ store.AtomStore         = (*Store)(nil)
+	_ store.MetaStore         = (*Store)(nil)
+	_ entity.Store            = (*Store)(nil)
+	_ store.AtomLooseSearcher = (*Store)(nil)
 )
 
 // DefaultNamespace 扁鹊记忆面的默认命名空间。

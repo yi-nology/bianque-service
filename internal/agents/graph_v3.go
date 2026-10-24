@@ -634,6 +634,7 @@ func graphDepth(g *GraphDef) int {
 //  1. fail-branch 节点没有 fail 出边；
 //  2. condition 的某个 case 没有出边；
 //  3. 端口写错（非 condition 节点带 case 端口 / condition 节点带 out 端口）。
+//
 // validateGraphCaseMerge 「不同 case 的出边不得汇入同一节点」校验（批次四百三十一）。
 //
 // ⭐ 为什么这条必须存在（三条规则叠出来的**死等**，spec 未明写）：

@@ -120,12 +120,13 @@ func TestChainSourceExists(t *testing.T) {
 // TestRenderPromoteYAMLChainHeadParallelProducesMultiRootGraph 链首并行 ⇒ 迁成**多入口图**。
 //
 // ⚠️ 这条用例**两次改写**（平台规则演进 ⇒ 判据必须跟着演进，否则会加固错误）：
-//   · 第一次（批次二百零三）：断言「链首 parallel ⇒ 产出 v2 树草稿」——那把**死路
-//     回退**钉成了期望行为 ⇒ 沉淀通道对任何多专家会话不可用长期无人发现（§8.69）。
-//   · 第二次（批次四百二十四）：断言「迁移失败 ⇒ 响亮失败 + 不产出 YAML」——治好了
-//     误导性归因，但功能仍不可用（归因指向「链首并行需单入口」）。
-//   · 第三次（批次四百三十一，用户拍板方案 B）：**多入口 = 并行起跑** ⇒ 链首并行
-//     迁得动 ⇒ 沉淀通道**恢复可用** ⇒ 判据钉「成功产出多入口图」。
+//
+//	· 第一次（批次二百零三）：断言「链首 parallel ⇒ 产出 v2 树草稿」——那把**死路
+//	  回退**钉成了期望行为 ⇒ 沉淀通道对任何多专家会话不可用长期无人发现（§8.69）。
+//	· 第二次（批次四百二十四）：断言「迁移失败 ⇒ 响亮失败 + 不产出 YAML」——治好了
+//	  误导性归因，但功能仍不可用（归因指向「链首并行需单入口」）。
+//	· 第三次（批次四百三十一，用户拍板方案 B）：**多入口 = 并行起跑** ⇒ 链首并行
+//	  迁得动 ⇒ 沉淀通道**恢复可用** ⇒ 判据钉「成功产出多入口图」。
 func TestRenderPromoteYAMLChainHeadParallelProducesMultiRootGraph(t *testing.T) {
 	steps := extractDraftNodes([]promoteEv{
 		promoteEvOf(evStep(1, 10, "workflow/fault-diagnosis", "诊断编排")),

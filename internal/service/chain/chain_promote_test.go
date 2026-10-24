@@ -117,27 +117,79 @@ func TestChainSourceExists(t *testing.T) {
 	}
 }
 
-func TestRenderPromoteYAMLRoundTrip(t *testing.T) {
+// TestRenderPromoteYAMLChainHeadParallelFailsLoudly 链首并行 ⇒ **响亮失败**，不退回 v2。
+//
+// ⚠️ 这条用例**改写过**：原断言是「链首 parallel ⇒ 产出 v2 树草稿」——那与 v2
+// 退役闸门（批次四百一十八）**矛盾**：产出即被平台拒绝（用户看到的归因还是错的：
+// 仿佛「你的存量 v2 没迁移」）。旧断言把这条**死路回退钉成了期望行为**，
+// 于是「沉淀通道对 fault 链（首节点并行）100% 不可用」长期无人发现。
+// 现在钉的是：**迁移失败 ⇒ 带真因失败，且绝不产出 v2 草稿**。
+func TestRenderPromoteYAMLChainHeadParallelFailsLoudly(t *testing.T) {
 	steps := extractDraftNodes([]promoteEv{
 		promoteEvOf(evStep(1, 10, "workflow/fault-diagnosis", "诊断编排")),
 		promoteEvOf(evStep(2, 11, "specialists/memory-analysis", "内存维度")),
 		promoteEvOf(evSkill(3, 11, "diagnosis-sop")),
 		promoteEvOf(evStep(4, 12, "specialists/io-analysis", "")),
 	})
-	yamlStr := renderPromoteYAML("workflow/custom/promote-sess-1007-ab12", "内存沉淀链", steps)
+	yamlStr, probs := renderPromoteYAML("workflow/custom/promote-sess-1007-ab12", "内存沉淀链", steps)
+	if len(probs) == 0 {
+		t.Fatalf("链首并行（多入口）应迁移失败并给出问题清单，实际产出了 YAML:\n%s", yamlStr)
+	}
+	if yamlStr != "" {
+		t.Fatalf("迁移失败时**不得**产出 v2 草稿（v2 已退役 ⇒ 产出即被拒）:\n%s", yamlStr)
+	}
+	if !strings.Contains(strings.Join(probs, ";"), "入口") {
+		t.Fatalf("问题清单应点名「入口」（真因），实际: %v", probs)
+	}
+}
+
+// TestRenderPromoteYAMLLinearProducesGraph 单专家环节 ⇒ 迁成 v3 图（单入口）⇒ 产出图 YAML。
+//
+// ⚠️ 注意「线性」的真实含义：抽取器把**同一壳下 ≥2 个连续叶子环节折叠成一个
+// parallel 节点**（chain_promote.go 的 fanout 规则）⇒ **两专家以上的会话一律
+// 抽成 parallel** ⇒ 迁移必因多入口失败。⇒ 本用例只能用**单个**专家环节。
+func TestRenderPromoteYAMLLinearProducesGraph(t *testing.T) {
+	steps := extractDraftNodes([]promoteEv{
+		promoteEvOf(evStep(1, 10, "specialists/memory-analysis", "内存维度")),
+		promoteEvOf(evSkill(2, 10, "diagnosis-sop")),
+	})
+	yamlStr, probs := renderPromoteYAML("workflow/custom/promote-sess-2007-cd34", "线性沉淀链", steps)
+	if len(probs) > 0 {
+		t.Fatalf("单环节链应迁移成功，实际问题清单: %v", probs)
+	}
 	if strings.Contains(yamlStr, `type: ""`) {
 		t.Fatalf("agent 节点不应打出空 type 键:\n%s", yamlStr)
 	}
-	def, err := ParseChainSpec("workflow/custom/promote-sess-1007-ab12", []byte(yamlStr))
+	def, err := ParseChainSpec("workflow/custom/promote-sess-2007-cd34", []byte(yamlStr))
 	if err != nil {
 		t.Fatalf("草稿应能回解: %v\n%s", err, yamlStr)
 	}
-	if len(def.Steps) != 1 || def.Steps[0].Type != "parallel" {
-		t.Fatalf("回解形态不符: %+v", def.Steps)
+	if !def.IsGraph() {
+		t.Fatalf("产出应是 v3 图模型，实际回解为非图: %+v", def.Steps)
 	}
-	b0 := def.Steps[0].Branches[0].Steps[0]
-	if b0.Agent != "specialists/memory-analysis" || b0.Skill == nil || b0.Skill.Name != "diagnosis-sop" {
-		t.Fatalf("分支专家/技能钉扎回解不符: %+v", b0)
+	if len(def.Graph.Nodes) != 1 {
+		t.Fatalf("图节点数应为 1，实际 %d: %+v", len(def.Graph.Nodes), def.Graph.Nodes)
+	}
+	n0 := def.Graph.Nodes[0]
+	if n0.Agent != "specialists/memory-analysis" {
+		t.Fatalf("节点专家不符: %+v", n0)
+	}
+	if n0.Skill == nil || n0.Skill.Name != "diagnosis-sop" {
+		t.Fatalf("技能钉扎未带进图节点: %+v", n0)
+	}
+}
+
+// TestExtractDraftNodesMultiExpertBecomesParallel 钉住「≥2 专家 ⇒ 折叠成 parallel」这一事实。
+//
+// 这条是**沉淀通道不可用面的判据**：折叠 ⇒ 链首 parallel ⇒ 迁移多入口失败 ⇒
+// 「会话沉淀」对任何多专家诊断会话都产不出可用的图模型草稿。
+func TestExtractDraftNodesMultiExpertBecomesParallel(t *testing.T) {
+	steps := extractDraftNodes([]promoteEv{
+		promoteEvOf(evStep(1, 10, "specialists/memory-analysis", "内存维度")),
+		promoteEvOf(evStep(2, 11, "specialists/io-analysis", "")),
+	})
+	if len(steps) != 1 || steps[0].Type != "parallel" || len(steps[0].Branches) != 2 {
+		t.Fatalf("两个连续专家环节应折叠为一个 2 分支 parallel 节点，实际: %+v", steps)
 	}
 }
 

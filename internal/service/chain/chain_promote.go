@@ -75,7 +75,22 @@ func (s *ChainSvc) PromoteDraft(ctx context.Context, sessionID string) (ChainPro
 			Message: "抽取结果为空"}, nil
 	}
 	slug, name, desc := promoteIdent(sess, sessionID)
-	specYAML := renderPromoteYAML(slug, name, steps)
+	specYAML, migProbs := renderPromoteYAML(slug, name, steps)
+	if len(migProbs) > 0 {
+		// ⭐ **迁移失败即响亮失败**，不退回 v2（批次四百二十四）。
+		//
+		// 此前本函数在迁移失败时**退回 v2 树输出**，而 v2 已于批次四百一十八退役
+		// ⇒ 退回的是一份**注定被自己平台拒绝**的草稿（ValidateSpec 会以
+		// 「v2 树模型已退役」拒掉）⇒ 用户看到的归因是**错的**：仿佛是「你的存量 v2
+		// 没迁移」，实际是「沉淀通道自己产的草稿迁不动」。
+		// ⇒ 现在把真因（迁移器的问题清单）直接透出，并附人工修复指引。
+		return ChainPromoteDraft{
+			Issues: append([]string{
+				"抽取结果无法表达为当前工作流模型（图模型要求单入口，而本链的**链首是并行分支**）——" +
+					"请在会话环节里把并行分支收敛为单一入口后重试，或手工建图模型工作流",
+			}, migProbs...),
+			Message: "抽取结果无法迁移为图模型（链首并行需单入口）"}, nil
+	}
 	if _, issues := s.ValidateSpec(slug, []byte(specYAML)); len(issues) > 0 {
 		return ChainPromoteDraft{Issues: issues,
 			Message: "抽取的草稿未过平台校验（会话环节含当前平台不可编排形态）"}, nil
@@ -329,53 +344,18 @@ func promoteSlugPart(s string) string {
 //
 // 输出用 yaml.Marshal（零值字段已带 omitempty ⇒ 不打空键），字符串经 yaml 标量
 // 编码安全引号。
-func renderPromoteYAML(slug, name string, steps []agents.ChainStep) string {
+//
+// ⭐ **迁移失败不退回 v2**（批次四百二十四）：v2 已退役，退回的是一份**注定被平台
+// 拒绝**的草稿（归因还会误导成「你的存量 v2 没迁移」）⇒ 失败即返问题清单，
+// 由上层带着真因显形。**死路回退是「改了一半」的典型**：闸门改了、生产路径没改。
+func renderPromoteYAML(slug, name string, steps []agents.ChainStep) (string, []string) {
 	g, probs := agents.MigrateChainToGraph(&agents.ChainDef{Slug: slug, Name: name, Steps: steps})
 	if len(probs) > 0 {
-		// 迁不动（多入口等）⇒ 退回 v2 树输出并让上层带着问题清单（草稿是给人改的，
-		// 半份图比一份旧树更难懂）。调用方会再跑一次 ValidateSpec 把问题显形。
-		var b strings.Builder
-		b.WriteString("slug: " + promoteYScalar(slug) + "\n")
-		b.WriteString("name: " + promoteYScalar(name) + "\n")
-		b.WriteString("steps:\n")
-		promoteWriteSteps(&b, steps, "  ")
-		return b.String()
+		return "", probs
 	}
 	raw, err := yaml.Marshal(g)
 	if err != nil {
-		return ""
+		return "", []string{"图模型序列化失败: " + err.Error()}
 	}
-	return string(raw)
-}
-
-func promoteWriteSteps(b *strings.Builder, steps []agents.ChainStep, ind string) {
-	for _, st := range steps {
-		pad := ind + "  "
-		if st.Type == "parallel" {
-			b.WriteString(ind + "- type: parallel\n")
-			b.WriteString(pad + "branches:\n")
-			for _, br := range st.Branches {
-				b.WriteString(pad + "  - name: " + promoteYScalar(br.Name) + "\n")
-				b.WriteString(pad + "    steps:\n")
-				promoteWriteSteps(b, br.Steps, pad+"      ")
-			}
-			continue
-		}
-		b.WriteString(ind + "- agent: " + promoteYScalar(st.Agent) + "\n")
-		if st.Instruction != "" {
-			b.WriteString(pad + "instruction: " + promoteYScalar(st.Instruction) + "\n")
-		}
-		if st.Skill != nil && st.Skill.Name != "" {
-			b.WriteString(pad + "skill: " + promoteYScalar(st.Skill.Name) + "\n")
-		}
-	}
-}
-
-// promoteYScalar 字符串的 YAML 标量安全形态（{{input}} 起花括号/中文冒号等交 yaml 定夺）。
-func promoteYScalar(s string) string {
-	b, err := yaml.Marshal(s)
-	if err != nil {
-		return `""`
-	}
-	return strings.TrimSuffix(string(b), "\n")
+	return string(raw), nil
 }

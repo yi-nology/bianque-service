@@ -171,22 +171,28 @@ describe('validateGraph（Go ValidateGraph 镜像）', () => {
     expect(probs).toContain('图存在环：n1 → n2（链不接受回边——条件回边/重试环见路线 R5 独立批次）');
   });
 
-  it('入口：必须唯一（多入口报 N 个；无入口也报）', () => {
+  it('入口：多入口合法（并行起跑）；无入口仍报', () => {
+    // ⚠️ 用例**改写过**（批次四百三十二）：原断言「多入口报 N 个」钉的是**旧规则**
+    // （入口必须唯一）⇒ 规则改判后（多入口 = 并行起跑，是 v2「链首 parallel」的
+    // 图模型表达）它不再被报 ⇒ 断言必然红 ⇒ 断言必须跟着平台规则演进。
+    // ⭐ **牙口未削弱**：无入口仍报；「不被任何入口覆盖」仍报不可达（见下一条）。
+    // ⚠️ 本文件的 node() **不补 agent/instruction**（那是 entryRules.test.ts 的 helper）⇒
+    //   这里只断言「**不再报多入口**」，不钉整张图零问题（否则会被节点字段规则干扰）。
     const multi = validateGraph([node('n1', 'agent'), node('n2', 'agent')], []);
-    expect(multi).toContain('图有 2 个入口节点（必须唯一）：n1, n2');
+    expect(multi.some((p) => p.includes('入口节点'))).toBe(false);
     const none = validateGraph([node('n1', 'agent')], [{ from: 'n1', to: 'n1' }]);
     expect(none).toContain('图无入口节点（至少要有一个无入边的节点）');
   });
 
   it('不可达：与入口不连通的节点报出', () => {
-    // 入口唯一时，无环的断开分量自带入口（⇒报多入口，不报不可达）；
-    // 「不可达」真正命中的形态：有入边却不在入口可达集内（环上的节点即是）。
+    // 无环的断开分量**自带入口**（多入口下它本身就是入口 ⇒ 可达 ⇒ 不报不可达）；
+    // 「不可达」真正命中的形态：有入边却不在**任何**入口的可达集内（环上的节点即是）。
     const probs = validateGraph([node('n1', 'agent'), node('n2', 'agent'), node('n3', 'agent')], [
       { from: 'n2', to: 'n3' },
       { from: 'n3', to: 'n2' },
     ]);
-    expect(probs).toContain('nodes[1](n2): 节点不可达（与入口不连通）');
-    expect(probs).toContain('nodes[2](n3): 节点不可达（与入口不连通）');
+    expect(probs).toContain('nodes[1](n2): 节点不可达（与任何入口都不连通）');
+    expect(probs).toContain('nodes[2](n3): 节点不可达（与任何入口都不连通）');
     // 正常链路（含断开分量）不报不可达
     const ok = validateGraph([node('n1', 'agent'), node('n2', 'agent')], [{ from: 'n1', to: 'n2' }]);
     expect(ok.some((p) => p.includes('不可达'))).toBe(false);

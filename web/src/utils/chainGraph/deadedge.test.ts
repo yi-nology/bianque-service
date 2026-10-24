@@ -112,6 +112,9 @@ describe('validateGraph：死边族（Go 侧 validateGraphDeadEdges 镜像）', 
   });
 
   it('合法图零问题（死边族不得误伤）', () => {
+    // ⚠️ 夹具**改过**（批次四百三十二）：原夹具让 n2 的 low/default **都指向 n3**
+    // ⇒ 触发批次四百三十一新增的规则「不同 case 不得汇入同一节点」（AND 汇聚死等）
+    // ⇒ 本用例测的是「死边族不误伤」，不该被**别的**规则命中 ⇒ default 改指 n4。
     const probs = validateGraph(
       [
         node('n1', 'agent'),
@@ -120,11 +123,12 @@ describe('validateGraph：死边族（Go 侧 validateGraphDeadEdges 镜像）', 
           { id: 'default' },
         ]),
         node('n3', 'agent'),
+        node('n4', 'agent'),
       ],
       [
         { from: 'n1', to: 'n2' },
         { from: 'n2', port: 'low', to: 'n3' },
-        { from: 'n2', port: 'default', to: 'n3' },
+        { from: 'n2', port: 'default', to: 'n4' },
       ],
     );
     expect(probs).toEqual([]);
@@ -152,14 +156,15 @@ describe('validateGraph：死边族（Go 侧 validateGraphDeadEdges 镜像）', 
         { from: 'n2', port: 'out', to: 'n3' },
       ],
     );
-    // Go 侧同一张图的产出（含多入口这条副作用——它是夹具形态，不是死边族文案）。
+    // Go 侧同一张图的产出。
+    // ⚠️ 原清单含「图有 2 个入口节点（必须唯一）：n1, n2」一条（批次四百三十二
+    // **多入口合法**后不再报 ⇒ 该条删除；多入口是**并行起跑**，不是缺陷）。
     const goProbs = [
       'edges[0]: nodes[0](n1) 不是 condition 节点，出边端口 "low_conf" 永远不会被激活（可用端口: out、fail）',
       'nodes[0](n1): on_error=fail-branch 但没有 fail 出边（该分支运行期无人监听，链会静默截断；请补一条 port=fail 的出边或改用其他错误策略）',
       'nodes[1](n2): case "low" 无出边（该分支运行期无人监听，链会静默截断；请补一条 port=low 的出边）',
       'nodes[1](n2): case "default" 无出边（该分支运行期无人监听，链会静默截断；请补一条 port=default 的出边）',
       'edges[1]: nodes[1](n2) 是 condition 节点，出边端口 "out" 永远不会被激活（condition 按命中的 case id 出边；可用端口: 各 case id）',
-      '图有 2 个入口节点（必须唯一）：n1, n2',
     ];
     expect([...probs].sort()).toEqual([...goProbs].sort());
   });

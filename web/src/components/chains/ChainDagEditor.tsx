@@ -60,6 +60,8 @@ import {
   removeBranch,
   removeGraphNode,
   removeStep,
+  removeGraphCase,
+  renameGraphCase,
   renameGraphNode,
   replaceStep,
   templateGraphSpec,
@@ -511,6 +513,26 @@ export function ChainDagEditor({ open, creating, chain, initialSpec, onClose, on
       return;
     }
     setSelected(trimmed);
+  };
+
+  // 改 case id：case id 即**出边端口名** ⇒ 改名必须**同步改边**，
+  // 否则边的端口指向不存在的 case ⇒ 服务端校验报「出边端口未命中任何 case」
+  // ⇒ **用户改个名字就存不进去**（批次四百三十六）。
+  const renameGraphCaseById = (nodeId: string, oldCaseId: string, newCaseId: string): void => {
+    const trimmed = newCaseId.trim();
+    if (!trimmed || trimmed === oldCaseId) return;
+    const res = mutateGraph((nodes, edges) => renameGraphCase(nodes, edges, nodeId, oldCaseId, trimmed));
+    if (res && !res.ok) {
+      message.warning(res.reason ?? '改分支 id 失败');
+    }
+  };
+
+  // 删 case：连带摘掉指向它的边（留着就是悬空端口 ⇒ 保存被拒）。
+  const removeGraphCaseById = (nodeId: string, caseId: string): void => {
+    const res = mutateGraph((nodes, edges) => removeGraphCase(nodes, edges, nodeId, caseId));
+    if (res && !res.ok) {
+      message.warning(res.reason ?? '删除分支失败');
+    }
   };
 
   const removeSelected = (): void => {
@@ -1018,6 +1040,10 @@ export function ChainDagEditor({ open, creating, chain, initialSpec, onClose, on
                       mcps={mcps}
                       onChange={updateGraphNode}
                       onRename={(newId) => renameGraphNodeById(selectedGraphNode.id, newId)}
+                      onRenameCase={(oldCaseId, newCaseId) =>
+                        renameGraphCaseById(selectedGraphNode.id, oldCaseId, newCaseId)
+                      }
+                      onRemoveCase={(caseId) => removeGraphCaseById(selectedGraphNode.id, caseId)}
                     />
                     <Space size={4} style={{ marginTop: 8 }} wrap>
                       <Popconfirm title="删除该节点（连带摘掉它的出入边）？" onConfirm={() => removeGraphNodeById(selectedGraphNode.id)}>

@@ -8,7 +8,7 @@
 // 纪律：图算子全部是**纯函数 + 原地改传入数组**（调用方负责 clone → mutate → set），
 // 与既有树算子同款；返回 {ok, reason} 的操作失败时不改数据（半截写入比拒绝更坏）。
 import { newStep } from './spec';
-import { GRAPH_PORT_FAIL, GRAPH_PORT_OUT, graphNodeType, stepType } from './types';
+import { GRAPH_CASE_DEFAULT, GRAPH_PORT_FAIL, GRAPH_PORT_OUT, graphNodeType, stepType } from './types';
 import type { ChainStepVM, GraphEdgeVM, GraphNodeVM } from './types';
 
 // ═══════════════ v3 图模型算子 ═══════════════
@@ -50,6 +50,63 @@ export function renameGraphNode(nodes: GraphNodeVM[], edges: GraphEdgeVM[], oldI
   for (const e of edges) {
     if (e.from === oldId) e.from = newId;
     if (e.to === oldId) e.to = newId;
+  }
+  return { ok: true };
+}
+
+// renameGraphCase 改 condition 节点的 case id（**同步改边的端口**）。
+//
+// ⭐ 为什么必须联动（批次四百三十六）：condition 的分支表达在**边上**（edge.port
+// 指向 case id）⇒ 改 case id 而不同步边 ⇒ 边的端口指向不存在的 case ⇒
+// 服务端校验报「出边端口 %q 未命中任何 case」⇒ **用户改个名字就存不进去**
+// （「改不动」比「改错」更难察觉：红字指向端口，用户看不出是自己刚改的名字）。
+//
+// ⭐ 与 renameGraphNode 同款纪律：改 id 时**连带改所有引用点**，不留给用户手工对齐。
+export function renameGraphCase(
+  nodes: GraphNodeVM[],
+  edges: GraphEdgeVM[],
+  nodeId: string,
+  oldCaseId: string,
+  newCaseId: string,
+): GraphOpResult {
+  if (!newCaseId) return { ok: false, reason: '分支 id 不能为空' };
+  if (oldCaseId === newCaseId) return { ok: true };
+  const node = nodes.find((n) => n.id === nodeId);
+  if (!node) return { ok: false, reason: `节点 ${nodeId} 不存在` };
+  const cases = node.cases ?? [];
+  if (!cases.some((c) => c.id === oldCaseId)) return { ok: false, reason: `分支 ${oldCaseId} 不存在` };
+  if (cases.some((c) => c.id === newCaseId)) return { ok: false, reason: `分支 id ${newCaseId} 已存在` };
+  for (const c of cases) {
+    if (c.id === oldCaseId) c.id = newCaseId;
+  }
+  // 边的端口同步（只改本节点的出边端口——别的节点的同名字段不是 case 引用）。
+  for (const e of edges) {
+    if (e.from === nodeId && e.port === oldCaseId) e.port = newCaseId;
+  }
+  return { ok: true };
+}
+
+// removeGraphCase 删 condition 节点的某个 case（**连带摘掉指向它的边**）。
+//
+// ⭐ 为什么必须摘边：留着指向已删 case 的边 ⇒ 端口悬空 ⇒ 保存被服务端拒（同上）。
+// 与 removeGraphNode「连带摘出入边」同款纪律。
+export function removeGraphCase(
+  nodes: GraphNodeVM[],
+  edges: GraphEdgeVM[],
+  nodeId: string,
+  caseId: string,
+): GraphOpResult {
+  const node = nodes.find((n) => n.id === nodeId);
+  if (!node) return { ok: false, reason: `节点 ${nodeId} 不存在` };
+  const cases = node.cases ?? [];
+  if (!cases.some((c) => c.id === caseId)) return { ok: false, reason: `分支 ${caseId} 不存在` };
+  // ⚠️ default case 不允许删（服务端要求必有 default）——失败即不改数据。
+  if (caseId === GRAPH_CASE_DEFAULT) {
+    return { ok: false, reason: 'default 分支不可删除（服务端要求必有兜底分支）' };
+  }
+  node.cases = cases.filter((c) => c.id !== caseId);
+  for (let i = edges.length - 1; i >= 0; i--) {
+    if (edges[i].from === nodeId && edges[i].port === caseId) edges.splice(i, 1);
   }
   return { ok: true };
 }

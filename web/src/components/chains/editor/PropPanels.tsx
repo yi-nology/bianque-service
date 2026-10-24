@@ -488,6 +488,10 @@ export interface GraphNodePanelProps {
   mcps: McpServerView[];
   onChange: (patch: Partial<GraphNodeVM>) => void;
   onRename: (newId: string) => void;
+  // ⭐ 改/删 case id 走这两个回调（批次四百三十六）：case id 即**出边端口名** ⇒
+  // 改名/删除必须**联动边**（否则悬空端口 ⇒ 服务端校验拒 ⇒ 用户「改不动」）。
+  onRenameCase?: (oldCaseId: string, newCaseId: string) => void;
+  onRemoveCase?: (caseId: string) => void;
 }
 
 // 内部分面 props：多带一个 upstream（变量选择器的候选来源，面板内部算好传下去）。
@@ -603,10 +607,17 @@ function ArgRow({
   );
 }
 
-function GraphConditionPanel({ node, upstream, onChange }: GraphPanelProps): JSX.Element {
+function GraphConditionPanel({ node, upstream, onChange, onRenameCase, onRemoveCase }: GraphPanelProps): JSX.Element {
   const cases = node.cases ?? [];
   // 每个 case 的 value 输入框 ref（变量选择器要拿光标位置 ⇒ 必须真 ref，不是空壳）。
   const valRefs = useRef<{ current: any }[]>([]);
+  // case id 的**草稿**（按 case id 存，不用索引——删分支会让索引漂移）。
+  //
+  // ⭐ 为什么是「草稿 + 提交」而不是「每次击键就改」（批次四百三十六）：
+  // case id 改名要**联动边的端口** ⇒ 边到边同步 ⇒ 逐字符击键会把中间态
+  // （如清空、只打了一半）也同步到边上 ⇒ 边被改坏。节点 id 改名已是同款形态
+  // （GraphIdField：draft + onBlur/onPressEnter 提交）⇒ 这里保持一致。
+  const [caseDrafts, setCaseDrafts] = useState<Record<string, string>>({});
   const setCase = (idx: number, patch: Partial<GraphCaseVM>): void => {
     onChange({ cases: cases.map((c, i) => (i === idx ? { ...c, ...patch } : c)) });
   };
@@ -633,12 +644,35 @@ function GraphConditionPanel({ node, upstream, onChange }: GraphPanelProps): JSX
           <div key={i} style={{ border: '1px solid var(--border)', borderRadius: 6, padding: 6, marginTop: 6 }}>
             <Space.Compact block>
               <Input
-                value={c.id}
+                value={caseDrafts[c.id] ?? c.id}
                 placeholder="case id（= 出边端口名）"
-                onChange={(e) => setCase(i, { id: e.target.value })}
+                onChange={(e) => setCaseDrafts({ ...caseDrafts, [c.id]: e.target.value })}
+                onBlur={() => {
+                  const v = (caseDrafts[c.id] ?? c.id).trim();
+                  if (v === c.id) return;
+                  // ⭐ 改名**联动边的端口**（case id 即端口名）——不改则服务端校验拒
+                  // （出边端口未命中任何 case ⇒ 用户改个名字就存不进去）。
+                  if (onRenameCase) onRenameCase(c.id, v);
+                  else onChange({ cases: cases.map((x, k) => (k === i ? { ...x, id: v } : x)) });
+                  // ⭐ **删掉**这条草稿（不是置空串）：取值是 `caseDrafts[c.id] ?? c.id`
+                  // ⇒ 置空串会被取到（空串不是 null）⇒ 改名后输入框显示空。
+                  setCaseDrafts((prev) => {
+                    const next = { ...prev };
+                    delete next[c.id];
+                    return next;
+                  });
+                }}
+                onPressEnter={(e) => (e.target as HTMLInputElement).blur()}
                 disabled={c.id === GRAPH_CASE_DEFAULT}
               />
-              <Popconfirm title="删除该 case？" onConfirm={() => onChange({ cases: cases.filter((_, k) => k !== i) })}>
+              <Popconfirm
+                title="删除该 case？（连带摘掉指向它的出边）"
+                onConfirm={() => {
+                  // ⭐ 删 case 必须**摘掉指向它的边**——留着就是悬空端口 ⇒ 保存被拒。
+                  if (onRemoveCase) onRemoveCase(c.id);
+                  else onChange({ cases: cases.filter((_, k) => k !== i) });
+                }}
+              >
                 <Button danger icon={<DeleteOutlined />} />
               </Popconfirm>
             </Space.Compact>

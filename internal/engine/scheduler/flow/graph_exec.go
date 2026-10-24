@@ -666,7 +666,7 @@ func (e *Engine) runGraphNodeOnce(ctx context.Context, sess *model.Session, topI
 		switch action {
 		case graphErrTerminate:
 			out.ports = nil
-			nst.Aborted = abortReason
+			nst.Aborted = graphAbortReason(nst.Aborted, abortReason)
 			out.abort = nst.Aborted
 			return out
 		case graphErrDefault:
@@ -702,6 +702,25 @@ const (
 	graphErrDefault                          // 用默认值继续
 	graphErrFailBranch                       // 走 fail 端口
 )
+
+// graphAbortReason 终止原因取舍（批次四百三十六）。
+//
+// ⭐ 已有更具体的原因就**保留它**：人工闸门驳回/超时、预置处置被驳回时，节点
+// 执行器已写了「人工闸门驳回，链终止（余下节点未执行）」这种**带语义**的原因；
+// 而错误策略派发给的策略文案是**泛化**的「节点 X 失败并按 on_error=terminate
+// 终止」⇒ 用它覆盖等于**把人工归因说成普通失败**（终报说「节点失败」，真实
+// 原因是「审批被驳回」⇒ 用户按错方向查）。
+//
+// ⇒ 已有原因 ⇒ 保留；没有 ⇒ 用策略文案兜底（终止不能没有原因）。
+//
+// ⭐ 抽成纯函数是为了**判据够得着**：写在派发处内联的话，判据只能自己复刻一份
+// ⇒ 改生产代码它不会红（假绿）。
+func graphAbortReason(existing, policyReason string) string {
+	if existing != "" {
+		return existing
+	}
+	return policyReason
+}
 
 // graphErrPolicy 节点级错误策略裁决：返回（动作, 激活端口, 终止原因）。
 //

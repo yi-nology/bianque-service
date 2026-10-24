@@ -63,6 +63,8 @@ export {
   // 图模型算子（v3）
   cloneGraph,
   nextGraphNodeId,
+  removeGraphCase,
+  renameGraphCase,
   renameGraphNode,
   removeGraphNode,
   connectGraphEdge,

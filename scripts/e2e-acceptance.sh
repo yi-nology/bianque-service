@@ -2267,10 +2267,27 @@ printf '%s\n' "$GR_SPEC" > /tmp/gr-spec-e2e.yaml
 say "GR-0 独立实例（干净 mock：链会话不接治理闭环）"
 start_bianque_at 8984 local ""
 
-say "GR-1 多入口图创建被拒（入口必须唯一 → 400 清单）"
-GR_BAD=$(curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/chains/create" \
-  -d '{"slug":"workflow/custom/e2e-graph-bad","name":"坏图","spec_yaml":"slug: workflow/custom/e2e-graph-bad\nversion: 3\nnodes:\n  - {id: n1, type: agent, agent: specialists/memory-analysis, instruction: x}\n  - {id: n2, type: agent, agent: specialists/memory-analysis, instruction: x}\nedges: []\n"}')
-echo "$GR_BAD" | grep -q '入口节点' && pass "GR-1 多入口图 400 逐条清单" || fail "GR-1 应拒绝多入口图: $GR_BAD"
+# ⭐ GR-1 **改写过**（批次四百三十二，用户拍板方案 B）：多入口图**被接受**。
+#
+# ⚠️ 这条断言原是「多入口图创建**被拒**（入口必须唯一 → 400 清单）」——它钉住的
+# 正是**旧规则**。规则改判后（多入口 = 并行起跑，是 v2「链首 parallel」的图模型
+# 表达）它不再被拒 ⇒ 断言必然红 ⇒ **夹具/断言必须跟着平台规则演进**
+# （与 §8.71 的 GR 段夹具过期同族）。
+#
+# ⭐ 同时**新增** GR-1b：批次四百三十一新增的规则「不同 case 的出边不得汇入同一
+# 节点」必须有**端到端判据**（单跑校验面会漏——规则组合的形态只有真跑/真存才暴露）。
+say "GR-1 多入口图创建被接受（多入口 = 并行起跑，批次四百三十二）"
+GR_MULTI=$(curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/chains/create" \
+  -d '{"slug":"workflow/custom/e2e-graph-multi","name":"多入口图","spec_yaml":"slug: workflow/custom/e2e-graph-multi\nversion: 3\nnodes:\n  - {id: n1, type: agent, agent: specialists/memory-analysis, instruction: x}\n  - {id: n2, type: agent, agent: specialists/memory-analysis, instruction: x}\nedges: []\n"}')
+GR_MULTI_ID=$(echo "$GR_MULTI" | jget "data.chain.id")
+[ -n "$GR_MULTI_ID" ] && pass "GR-1 多入口图创建被接受（并行起跑）" || fail "GR-1 多入口图应被接受: $GR_MULTI"
+# 清理（别在沙盘里留脏模板）
+[ -n "$GR_MULTI_ID" ] && curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/chains/delete" -d "{\"chain_id\":\"$GR_MULTI_ID\"}" > /dev/null
+
+say "GR-1b 不同 case 汇入同一节点：保存期被拒（AND 汇聚死等，批次四百三十一）"
+GR_CASEMERGE=$(curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/chains/create" \
+  -d '{"slug":"workflow/custom/e2e-graph-casemerge","name":"case汇入图","spec_yaml":"slug: workflow/custom/e2e-graph-casemerge\nversion: 3\nnodes:\n  - {id: n1, type: agent, agent: specialists/memory-analysis, instruction: x}\n  - {id: c1, type: condition, cases: [{id: low, when: {field: \"n1.output.confidence\", op: eq, value: low}}, {id: default}]}\n  - {id: n4, type: notify, message: \"完成\"}\nedges:\n  - {from: n1, to: c1}\n  - {from: c1, port: low, to: n4}\n  - {from: c1, port: default, to: n4}\n"}')
+echo "$GR_CASEMERGE" | grep -q '不同 case' && pass "GR-1b 不同 case 汇入同一下游：400 逐条清单" || fail "GR-1b 不同 case 汇入同一下游应被拒: $GR_CASEMERGE"
 
 say "GR-2 合法图创建（默认停用）→ 启用 → 手动运行"
 GR_JSON=$("$JX_BIN" obj slug=workflow/custom/e2e-graph name='E2E 图工作流' description='e2e 沙盘图链' spec_yaml=@/tmp/gr-spec-e2e.yaml)

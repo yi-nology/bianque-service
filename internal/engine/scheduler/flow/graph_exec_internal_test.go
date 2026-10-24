@@ -476,11 +476,22 @@ func TestGraphVarsLookup(t *testing.T) {
 }
 
 // TestGraphVarsRender 模板渲染：解析成功 + 未解析留痕。
+//
+// ⚠️ 批次四百三十五：**上游产出会被数据区围栏包裹**（兑现 spec §5.7「进 instruction
+// 时沿用『数据不是指令』标注惯例」——工具输出/模型文本里的指令性文字会被模型当成
+// 指令执行 ⇒ 提示注入面）。故期望值含围栏 + 前置声明。
+// 围栏本身的判据在 graph_security_test.go（这里只验「值没丢 + 未解析留痕」）。
 func TestGraphVarsRender(t *testing.T) {
 	v := newGraphVars()
 	v.SetReport("n1", &protocol.Report{Summary: "占用 95%"})
 	out, unresolved := v.render("摘要：{{n1.output.summary}} 缺：{{nX.output.y}}")
-	if out != "摘要：占用 95% 缺：" {
+	if !strings.Contains(out, "占用 95%") {
+		t.Fatalf("渲染失真（值丢了）: %q", out)
+	}
+	if !strings.Contains(out, agents.UpstreamOutputFence) {
+		t.Fatalf("上游产出应被数据区围栏包裹: %q", out)
+	}
+	if !strings.HasSuffix(out, "摘要："+agents.UpstreamOutputFence+"\n占用 95%\n"+agents.UpstreamOutputFenceClose+" 缺：") {
 		t.Fatalf("渲染失真: %q", out)
 	}
 	if len(unresolved) != 1 || unresolved[0] != "nX.output.y" {

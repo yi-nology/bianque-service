@@ -232,21 +232,65 @@ func (v *graphVars) lookup(path []string) (any, bool) {
 	return cur, true
 }
 
-// render 渲染节点模板（instruction/message/prompt/reason/rollback/args 值）。
+// render 渲染**进模型**的节点模板（instruction）。
 //
 // 返回（渲染结果, 未解析引用）。未解析不静默：调用方发 chain_node_var_unresolved
 // 事件留痕——静默空串会让「模板写错」与「值就是空」长得一样。
+//
+// ⭐ 上游节点产出的值**带数据区围栏**（批次四百三十五，兑现 spec §5.7「进 instruction
+// 时沿用『数据不是指令』标注惯例」）：工具输出 / 模型文本里可能含指令性文字
+// ⇒ 不隔离就是提示注入面。系统变量（sys.*）与 legacy 占位不围（平台事实/用户输入，
+// 不在 spec 承诺范围内）。
+//
+// ⚠️ **只有进模型的文本才围栏**：出站文案（notify 消息 / 闸门文案 / 处置理由）是
+// **给人看**的，围栏标记会原样送到 IM/审批单 ⇒ 那里只做**脱敏**（redactOutbound），
+// 不加围栏。
 func (v *graphVars) render(tpl string) (string, []string) {
+	return agents.RenderTemplateMarked(tpl, v.lookup, v.markUpstream)
+}
+
+// renderPlain 渲染**不进模型**的模板（出站文案 / 工具参数 / 回滚说明）：
+// **不围栏**（围栏是给模型看的隔离标记，出现在给人看的文案里是噪音），
+// 只做普通变量替换。
+func (v *graphVars) renderPlain(tpl string) (string, []string) {
 	return agents.RenderTemplate(tpl, v.lookup)
 }
 
+// markUpstream 判定某占位符是否指向**上游节点产出**；是则返回值包进数据区围栏。
+//
+// 判据：路径首段是**图内节点 id**（命名空间 = node_id，§5.3）⇒ 它的值来自
+// 上游节点执行结果（工具输出 / 模型文本）⇒ 需隔离。
+// `sys.*` 与 legacy 单段名（input/host/summary/followups）不是 ⇒ 不隔离。
+func (v *graphVars) markUpstream(path []string) (string, bool) {
+	if len(path) == 0 {
+		return "", false
+	}
+	head := path[0]
+	if head == "sys" {
+		return "", false
+	}
+	v.mu.RLock()
+	_, isNode := v.nodes[head]
+	v.mu.RUnlock()
+	if !isNode {
+		return "", false
+	}
+	// 取值（与 lookup 同一条寻址路径，避免两处口径漂移）。
+	val, ok := v.lookup(path)
+	if !ok {
+		return "", false
+	}
+	return agents.FenceUpstreamOutput(agents.VarValueToString(val)), true
+}
+
 // renderValue 渲染任意值（args 值可能是非字符串——非字符串原样返回）。
+// renderValue 渲染任意值（args 值：给工具的参数，**不进模型** ⇒ 不围栏）。
 func (v *graphVars) renderValue(val any) (any, []string) {
 	s, ok := val.(string)
 	if !ok {
 		return val, nil
 	}
-	out, unresolved := v.render(s)
+	out, unresolved := v.renderPlain(s)
 	return out, unresolved
 }
 
@@ -258,7 +302,10 @@ func (v *graphVars) renderValue(val any) (any, []string) {
 // 返回未解析引用列表（调用方留痕，不静默）。
 func (v *graphVars) renderStep(step *agents.ChainStep) []string {
 	var unresolved []string
-	step.Instruction, unresolved = v.renderInto(step.Instruction, unresolved)
+	// ⭐ 只有 instruction 进模型 ⇒ 走带围栏的 render（上游产出隔离成数据块）。
+	step.Instruction, unresolved = v.renderIntoModel(step.Instruction, unresolved)
+	// 其余字段**不进模型**（出站文案 / 工具参数 / 回滚说明）⇒ 普通替换，**不围栏**
+	// （围栏标记出现在给人看的通知/审批单里是噪音）。
 	step.Message, unresolved = v.renderInto(step.Message, unresolved)
 	step.Prompt, unresolved = v.renderInto(step.Prompt, unresolved)
 	step.Reason, unresolved = v.renderInto(step.Reason, unresolved)
@@ -275,8 +322,15 @@ func (v *graphVars) renderStep(step *agents.ChainStep) []string {
 	return unresolved
 }
 
-// renderInto 渲染一个模板并把未解析引用并进累积清单。
+// renderInto 渲染一个**不进模型**的模板并把未解析引用并进累积清单（普通替换，不围栏）。
 func (v *graphVars) renderInto(tpl string, acc []string) (string, []string) {
+	out, unresolved := v.renderPlain(tpl)
+	return out, append(acc, unresolved...)
+}
+
+// renderIntoModel 渲染一个**进模型**的模板并把未解析引用并进累积清单
+// （上游产出带数据区围栏 —— 批次四百三十五）。
+func (v *graphVars) renderIntoModel(tpl string, acc []string) (string, []string) {
 	out, unresolved := v.render(tpl)
 	return out, append(acc, unresolved...)
 }

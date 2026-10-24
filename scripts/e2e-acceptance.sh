@@ -58,6 +58,18 @@ export BQ_KNOWLEDGE_DIR="${BQ_E2E_KNOWLEDGE:-$ROOT/$E2E_DATA/knowledge}"
 export E2E_EXPERTS
 export BQ_SQLITE_PATH="$ROOT/$E2E_DATA/bianque.db"
 E2E_LOG="/tmp/bianque-e2e-$PORT.log"
+
+# E2E_LAN_IP 本机**非回环私网 IP**（A64/A86 的假上游用它绑地址）。
+#
+# ⭐ 为什么不用 127.0.0.1：datasources 工具的出站守卫**拒回环**
+# （egress.PrivateNoLoopback——「平台自己与旁路容器跑在回环段」）⇒ 假源绑回环
+# 会被当场拒（loki_query_range / es_search 报「数据源地址被出站守卫拒绝」）。
+# 修法在**夹具侧**（私网放行、回环拒 ⇒ 私网 IP 合法）；**不得**改守卫放行面迁就夹具。
+#
+# ⭐ 放在**变量区**（不在 A64 段内）：A64 与 A86 都要用，而裁剪跑单段时
+# 变量必须已在（否则「未定义变量」把夹具段直接打断）。
+# IP 取法沿用 A99 段既有写法（ifconfig 过滤 127.0.0.1 + 私网段正则）。
+E2E_LAN_IP=$(ifconfig -a 2>/dev/null | grep "inet " | grep -v 127.0.0.1 | awk '{print $2}' | grep -E "^(10\.|172\.(1[6-9]|2[0-9]|3[01])\.|192\.168\.)" | head -1)
 # 输出模式（2026-10-02 token 瘦身）：非 TTY（代理/CI 管道）缺省安静——段头保留、
 # 逐条 ✅ 折叠进 RUN_LOG、❌ 恒全文打印；618 条断言的全量输出从 ~30KB 收敛到 ~3KB，
 # 套件覆盖与断言零改动。TTY（人肉终端）缺省保持旧逐条形态；BQ_E2E_QUIET=0/1 强制覆盖。
@@ -1147,7 +1159,6 @@ curl -s -m 5 "$BASE/api/v1/experts" | grep -q 'platform/monitoring' \
 # ⇒ 段以「探测不可达」假红。修法在**夹具侧**（私网放行、回环拒 ⇒ 私网 IP 合法），
 # **不得**改守卫放行面来迁就夹具（那是把安全收窄倒回去）。
 # IP 取法沿用 A99 段既有写法（ifconfig 过滤 127.0.0.1 + 私网段正则）。
-E2E_LAN_IP=$(ifconfig -a 2>/dev/null | grep "inet " | grep -v 127.0.0.1 | awk '{print $2}' | grep -E "^(10\.|172\.(1[6-9]|2[0-9]|3[01])\.|192\.168\.)" | head -1)
 if [ -z "${E2E_LAN_IP}" ]; then
   fail "A64 假源需绑本机非回环私网 IP（本机无私网地址，探针面拒回环 ⇒ 本段不可跑）"
 else
@@ -1194,12 +1205,19 @@ say "A86 数据源五源：loki/elastic 渲染物化 + 三新工具出数"
 printf '%s' '{"status":"success","data":["job","host"]}' > /tmp/e2e-loki-labels.json
 printf '%s' '{"status":"success","data":{"resultType":"streams","result":[{"stream":{"job":"varlogs"},"values":[["1700000000000000000","oom kill detected host-a"]]}]}}' > /tmp/e2e-loki-range.json
 printf '%s' '{"took":3,"hits":{"total":{"value":1},"hits":[{"_index":"logs-2026.10","_source":{"message":"OOMKill in host-a"}}]}}' > /tmp/e2e-es-search.json
-"$JX_BIN" servejson 18944 /loki/api/v1/labels=/tmp/e2e-loki-labels.json /loki/api/v1/query_range=/tmp/e2e-loki-range.json '~_search=/tmp/e2e-es-search.json' >/dev/null 2>&1 &
+# ⭐ 绑本机**非回环私网 IP**（与 A64 同款，批次四百三十五）：datasources 工具的出站
+# 守卫**拒回环**（egress.PrivateNoLoopback——「平台自己与旁路容器跑在回环段」）⇒
+# 假源绑回环会被当场拒（本段 loki_query_range / es_search 红，根因同 A64）。
+# 修法在**夹具侧**（私网放行、回环拒 ⇒ 私网 IP 合法）；**不得**改守卫放行面迁就夹具。
+if [ -z "${E2E_LAN_IP}" ]; then
+  fail "A86 假源需绑本机非回环私网 IP（本机无私网地址，守卫拒回环 ⇒ 本段不可跑）"
+fi
+"$JX_BIN" servejson --bind="${E2E_LAN_IP}" 18944 /loki/api/v1/labels=/tmp/e2e-loki-labels.json /loki/api/v1/query_range=/tmp/e2e-loki-range.json '~_search=/tmp/e2e-es-search.json' >/dev/null 2>&1 &
 FAKELOKI_PID=$!
 disown "${FAKELOKI_PID}" 2>/dev/null || true
 sleep 1
 A86_CREATE=$(curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/credentials/create" \
-  -d '{"name":"e2e-ds5","type":"datasources","fields":{"prometheus_url":"http://127.0.0.1:18944","loki_url":"http://127.0.0.1:18944","loki_token":"lk-tok","es_url":"http://127.0.0.1:18944"}}')
+  -d "{\"name\":\"e2e-ds5\",\"type\":\"datasources\",\"fields\":{\"prometheus_url\":\"http://${E2E_LAN_IP}:18944\",\"loki_url\":\"http://${E2E_LAN_IP}:18944\",\"loki_token\":\"lk-tok\",\"es_url\":\"http://${E2E_LAN_IP}:18944\"}}")
 echo "${A86_CREATE}" | grep -q '"code":0' && pass "A86 五源凭证实例创建" || fail "A86 凭证实例创建失败: ${A86_CREATE}"
 A86_FILE=$(find "${ROOT}/${E2E_DATA}/run/credentials" -name "e2e-ds5.yaml" 2>/dev/null | head -1)
 if [ -n "${A86_FILE}" ] && grep -q "loki:" "${A86_FILE}" && grep -q "elastic:" "${A86_FILE}" && grep -q "token: lk-tok" "${A86_FILE}"; then

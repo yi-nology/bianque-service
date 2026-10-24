@@ -18,6 +18,7 @@ import (
 	"git.enjoye.top/enjoydream/bianque/internal/metrics"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
+	"github.com/oagentkit/guardx/logredact"
 	"github.com/yi-nology/agent-harness/eventbus"
 	"github.com/yi-nology/agent-harness/protocol"
 )
@@ -95,7 +96,10 @@ func (e *Engine) runApprovalNode(ctx context.Context, sess *model.Session, topID
 	gatePlan := &protocol.Report{
 		AgentName: st.ChainSlug, Domain: "人工闸门",
 		Symptom:     SymptomLine(sess.Host, st.Input),
-		Conclusion:  chainRender(node.Prompt, st, sess.Host),
+		// ⭐ 出站脱敏（批次四百三十五，兑现 spec §5.7「出站文案前过 logredact」）：
+		// 闸门文案进审批单（= 出站到 IM/控制台），而它可能内联了上游变量值
+		// （工具输出/模型文本里可能含凭据）⇒ 不脱敏就是密钥外泄面。
+		Conclusion:  redactOutbound(chainRender(node.Prompt, st, sess.Host)),
 		Confidence:  protocol.ConfidenceMedium,
 		Summary:     "链内人工闸门：批准=继续跑链（不执行任何命令）",
 		Scope:       "in",
@@ -179,7 +183,8 @@ func (e *Engine) runExecuteNode(ctx context.Context, sess *model.Session, topID 
 	plan := &protocol.Report{
 		AgentName: st.ChainSlug, Domain: "链预置处置",
 		Symptom:    SymptomLine(sess.Host, st.Input),
-		Conclusion: chainRender(node.Reason, st, sess.Host),
+		// ⭐ 出站脱敏（同上：处置理由进审批单，可能内联上游变量值）。
+		Conclusion: redactOutbound(chainRender(node.Reason, st, sess.Host)),
 		Recommendation: &protocol.Rec{Action: protocol.ActionTune,
 			Steps: protocol.StringList(node.Steps), RequiresExecution: true, RequiresApproval: true},
 		RequestType: "tune",
@@ -245,7 +250,8 @@ func (e *Engine) runNotifyNode(ctx context.Context, sess *model.Session, topID *
 		return
 	}
 	stepID := step.ID
-	text := chainRender(node.Message, st, sess.Host)
+	// ⭐ 出站脱敏（同上：通知文案推 webhook = 真出站到外部系统）。
+	text := redactOutbound(chainRender(node.Message, st, sess.Host))
 	sent := false
 	if e.c.Deps().ChainNotify != nil {
 		sent = e.c.Deps().ChainNotify(st.ChainSlug, text)
@@ -267,6 +273,24 @@ func (e *Engine) runNotifyNode(ctx context.Context, sess *model.Session, topID *
 		map[string]any{"chain": st.ChainSlug, "reason": "webhook 未配置或发送失败"})
 	e.settleChainNode(ctx, sess, st, stepID, path, "notify",
 		stepCreated, stepSkipped, "", "通知未发送（webhook 未配置或发送失败）", "degraded", "")
+}
+
+// redactOutbound 出站文案脱敏（批次四百三十五）。
+//
+// ⭐ 为什么在**节点执行器这一层**做（而不是各调用点各自脱敏）：
+// 出站点有三条（approval 文案 / execute 理由 / notify 消息），漏一条就是漏一个
+// 密钥外泄面 ⇒ 收成一个助手，三处**同款调用**（口径一致，将来加出站点只需加一行）。
+//
+// ⭐ 为什么用模式化 `logredact.Redact`（而非 `RedactSecrets` 需已知确切值）：
+// 出站文案里的凭据形态**未知**（来自上游工具输出/模型文本）⇒ 只能按模式打码。
+//
+// 范围：只动**出站**文案；进模型（instruction）走的是数据区围栏（不是脱敏——
+// 脱敏会改变模型看到的事实，而围栏只隔离「是不是指令」）。两者职责不同，别混。
+func redactOutbound(s string) string {
+	if s == "" {
+		return s
+	}
+	return logredact.Redact(s)
 }
 
 // ─── 判定与渲染 ───

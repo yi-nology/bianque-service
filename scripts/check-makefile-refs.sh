@@ -43,10 +43,21 @@ cd "$ROOT" || exit 1
 MAKEFILE="Makefile"
 
 # 已知豁免（未入库的引用）：登记的是**仓内真实路径**，原因必须写清楚，豁免本身也是一份声明。
+#
+# ⚠️ 当前为空——**第一条豁免已于 2026-10-24 退休**（批次四百二十三）：
 #   web/scripts/check-api-body-types.mjs —— 批次三百六十（并发会话）的门禁脚本，
-#   产物已在工作树但未提交；其 Makefile 目标已改为「存在才跑、否则明确 WARN」。
-#   该脚本入库后请从本列表移除（移除即恢复严判）。
-EXEMPT_UNTRACKED="web/scripts/check-api-body-types.mjs"
+#   当时产物在工作树但未入库，故登记豁免；其 Makefile 目标同期被改成
+#   「存在才跑、否则明确 WARN」（脚本缺失 ⇒ 门禁面静默消失且无人知）。
+#   该脚本已于 **070d0eea**（2026-10-22「并发会话在途工作统一落库」）入库 ⇒
+#   豁免的两个前提（① 未入库 ② 目标为 WARN 守卫）**同时失效**：
+#     - 豁免继续留着 ⇒ 本门禁**恒红**（豁免退休检查命中「已入库却仍登记」），
+#       从 070d0eea 起红了 **37 个提交**无人知（CI 不跑本门禁，见
+#       scripts/check-ci-gate-parity.sh 与批次四百二十三台账）；
+#     - WARN 守卫继续留着 ⇒ 脚本若被误删，门禁面**静默消失**（假绿）。
+#   ⇒ 本轮两处一并退休：豁免清空（恢复严判）+ Makefile 守卫改成「缺失即红」。
+#   机制保留（空列表 ⇒ is_exempt 永不命中 ⇒ 严判生效），将来若再出现
+#   「已知未入库」的引用，按同样格式登记并写清退休条件。
+EXEMPT_UNTRACKED=""
 
 [ -f "$MAKEFILE" ] || { echo "makefile-refs-check: 找不到 $MAKEFILE" >&2; exit 1; }
 
@@ -112,7 +123,42 @@ for tok in $tokens; do
   checked=$((checked + 1))
 done
 
+# --- 直接执行的脚本必须有可执行位（批次四百二十三）--------------------------
+# 形态：Makefile / CI 里以 `./scripts/x.sh` **直接执行**（区别于 `bash scripts/x.sh`）
+#   ⇒ 该文件在 git 里必须记为 100755，否则执行时 Permission denied。
+#
+# 真实踩中（2026-10-24）：`scripts/e2e-acceptance.sh` 在 git 里一直是 **100644**
+#   （可读不可执行），而 `make e2e`（Makefile）与 CI 的 e2e 步骤**都直接执行它**
+#   ⇒ 那一步不是「跑了红」，是**根本没跑成**（Permission denied）——
+#   618 条断言的验收面长期从未在 CI 上生效。
+#   ⚠️ 本地不易发现：用 `bash scripts/e2e-acceptance.sh` 就能跑（bash 只需可读），
+#   只有「直接执行」这条路径才暴露 ⇒ 门禁必须查 **git 记录的 mode**，不是工作树权限。
+CI_FILE=".gitea/workflows/ci.yml"
+exec_targets="$(
+  {
+    sed -E 's/#.*$//' "$MAKEFILE"
+    if [ -f "$CI_FILE" ]; then sed -E 's/#.*$//' "$CI_FILE"; fi
+  } | grep -oE '\./scripts/[A-Za-z0-9_.-]+\.sh' | sed 's|^\./||' | sort -u || true
+)"
+
+exec_checked=0
+for t in $exec_targets; do
+  mode="$(git ls-files -s -- "$t" | awk 'NR==1{print $1}')"
+  if [ -z "$mode" ]; then
+    echo "makefile-refs-check: 直接执行的 '$t' 未被 git 跟踪（mode 无从判定）" >&2
+    RC=1
+    continue
+  fi
+  if [ "$mode" != "100755" ]; then
+    echo "makefile-refs-check: 直接执行的 '$t' 在 git 里是 ${mode}（非 100755）——执行时 Permission denied" >&2
+    echo "  判据：以 ./scripts/x.sh 形态直接执行的脚本必须可执行（修法：chmod +x 后 git add）" >&2
+    RC=1
+    continue
+  fi
+  exec_checked=$((exec_checked + 1))
+done
+
 if [ "$RC" = "0" ]; then
-  echo "makefile-refs-check: 通过（$MAKEFILE 引用的 $checked 个非豁免脚本路径均存在且已入库）"
+  echo "makefile-refs-check: 通过（$MAKEFILE 引用的 $checked 个非豁免脚本路径均存在且已入库；$exec_checked 个直接执行的脚本可执行位正确）"
 fi
 exit $RC

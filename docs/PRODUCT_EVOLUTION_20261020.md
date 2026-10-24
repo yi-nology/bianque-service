@@ -8372,3 +8372,161 @@ idl-gen）。
 - **图级事件前端零消费**：`chain_graph_started`/`completed` 已发但前端不收。
 - **键表的下一层**：变量值进 instruction 时的「数据不是指令」标注（spec §7 承诺，
   未落地）；notify/approval 文案出站前过 `logredact`（spec §7 承诺，未落地）。
+
+### 8.68 本轮（2026-10-24 08:15–10:00）：**CI 门禁面单源化 + 恒红门禁止血**（批次四百二十三）
+
+用户令「深度去优化迭代 你去主动发现问题」。本轮主线是**「声明面 ≠ 执行体」的
+最后一族**——不是某个功能坏，是**「门禁声明了但没人执行它」**。
+
+#### 8.68.1 ⭐ 发现 A：CI 门禁面 ≪ 本地门禁面（结构性，且无人知）
+
+三处事实叠加才看清，缺一不可：
+
+1. **check 与 verify 互为盲区**（此前一直如此）：
+   - `check` = fmt-check vet lint **race cover-gate pack-lint tenant-check
+     guard-check tools-test probe-check alert-metrics-check scheduler-pkg-check
+     api-body-types-check ledger-sections-check makefile-refs-check
+     doctor-env-check deploy-gate-check config-ref-check config-check web-lint**
+     —— **无 architecture-check、无 web-test**；
+   - `verify` = fmt-check vet lint architecture-check **web-test** web-lint
+     api-body-types-check ledger-sections-check makefile-refs-check
+     doctor-env-check deploy-gate-check —— **无 race/cover-gate/tenant-check/
+     guard-check/probe-check/alert-metrics-check/scheduler-pkg-check/config-***。
+   ⇒ 「本地跑的那套」与「本地另一个目标跑的那套」**从来不是同一套**。
+2. **CI（`.gitea/workflows/ci.yml`）只跑自己手搓的 6 步**：gofmt / vet /
+   golangci-lint / `go test -race` / `make cover-gate` / e2e。
+   ⇒ 仓内 **20 道门禁一道都不进 CI**：architecture-check、web-test（前端 713
+   用例）、web-lint、api-body-types-check、ledger-sections-check、
+   makefile-refs-check、doctor-env-check、deploy-gate-check、tenant-check、
+   guard-check、probe-check、alert-metrics-check、scheduler-pkg-check、
+   config-ref-check、config-check、pack-lint……
+3. **门禁恒红可以长期无人知**——这不是推测，是**实测**：
+   `make makefile-refs-check` **红了 37 个提交**（`070d0eea` 2026-10-22 入库
+   一个脚本 ⇒ 豁免登记过期 ⇒ 门禁恒红），期间本地无人跑全量 `make check`
+   （只跑了 architecture-check），CI 又不跑它 ⇒ **无人知**。
+
+**根因不是「忘了跑」，是「没有机制让二者对齐」**——与 §8.67 的
+「占位声明是没人校验的谎言」同族：**声明面**（Makefile 里写着门禁）与
+**执行面**（CI 实际跑什么）之间**没有任何对拍**。
+
+#### 8.68.2 ⭐ 发现 B：豁免登记未退休 ⇒ 恒红；退休后 Makefile 守卫成死分支 ⇒ 假绿
+
+`scripts/check-makefile-refs.sh` 的豁免名单登记着
+`web/scripts/check-api-body-types.mjs`（「已知未入库」，批次三百六十）。
+该脚本已在 `070d0eea` 入库 ⇒ 豁免的两个前提**同时失效**：
+
+- 豁免继续留着 ⇒ 门禁**恒红**（该门禁自带的「豁免退休检查」会红）；
+- 同一事实的另一面：批次三百六十同期把 Makefile 的目标改成
+  「**存在才跑、否则明确 WARN**」⇒ 脚本若被误删，门禁面**静默消失**
+  （**假绿**：CI 绿、门禁没跑）。
+
+⇒ 本轮两处一并退休：豁免清空（恢复严判，判据面反而变强：非豁免脚本
+10 → 11）+ Makefile 守卫改成「**缺失即红**」。
+⚠️ 教训：**豁免登记必须有退休条件**；「已入库却仍登记」这种红是**自愈提示**，
+不是缺陷——但前提是**有人看得见它**，而 §8.68.1 证明没人看得见。
+
+#### 8.68.3 修法：门禁清单的**单一事实源** = Makefile 的 `ci-verify` 依赖行
+
+- **Makefile**：新增 `ci-verify`（20 道门禁）；`verify: ci-verify lint`；
+  `check: ci-verify race tools-test`。三处聚合目标**共用同一份清单**。
+  `ci-verify` **刻意不含**三项且写明理由：`lint`（CI 用 golangci-lint
+  action 承担，判据源是 `.golangci.yml`，版本钉 `v2.14.0` 与本地一致）、
+  `race`（CI 单独一步）、`tools-test`（已被 `go test ./...` 覆盖，**并行
+  双跑会引入竞态**——`01500ce8`「双跑竞态」在案）。
+- **CI**：删掉手搓的 gofmt/vet/cover-gate 步，改为 `make ci-verify`；
+  补 node/pnpm 环境（`corepack`，不引第三方 action）；e2e 改走 `make e2e`，
+  端口改安全外层区 `8980`。
+- **CI 里的死配置清理**：`PRIVATE_MODULE_NETRC` 步骤已无意义——本仓
+  go.mod **全为公开路径且零 replace**（本轮核实）⇒ 私有模块依赖面已消失，
+  配置还在。**「依赖面没了但配置还在」是同一族死配置**（与 §8.68.2 的死守卫同源）。
+
+#### 8.68.4 ⭐ 新门禁 `scripts/check-ci-gate-parity.sh`（防再次分叉）
+
+七条判据，每条独立可杀红：J1 CI 必须调 `make ci-verify`；J2 CI 里每个
+`make <target>` 必须在 Makefile 有同名目标（防 typo 静默跑空）；J3 CI 不得
+**直接调** `./scripts/*.sh`（必须经由 make，否则两条执行路径）；J4 CI 不得有
+「静默跳过」形态（`::warning::` + 跳过）；J5 `verify` 必须依赖 `ci-verify`；
+J6 `ci-verify` 每个依赖须有定义且**依赖数 ≥ 10**（清单被掏空 = 门禁空转）；
+J7 含前端门禁时 CI 必须装前端依赖。
+
+**⚠️ 变异验证首版就踩了「变异没打在决策点上」的坑**：M6 原设计是「改
+ci-verify 那一行」⇒ 但依赖行是**跨行续行**的，后面还有 16 个依赖 ⇒
+依赖总数没变 ⇒ **门禁照绿**（判据无牙）。⇒ 变异改成「整块替换成 3 个
+依赖」才杀红。**教训：变异必须打在判据真正读取的那个量上**（判据读的是
+「整个依赖集的规模」，不是「那一行长什么样」）。
+
+**变异 9/9 全杀**（M0 正对照 + M1–M8），每条都核过「红在断言上而非崩溃」
+（bash 变量名边界/命令未找到都会以 exit 1 冒充「红」，必须区分）。
+
+#### 8.68.5 顺带修：e2e 的「缺工具静默跳过」= 门禁空转
+
+CI 侧原为 `if command -v python3 && sqlite3; then … else echo "::warning:: … 跳过"`。
+⇒ 618 条断言的验收面在 CI 上可以**静默消失**，而 CI 表面是绿的
+（「绿」与「没跑过」在界面上长得一模一样）。修法两处：脚本开头加前置
+工具自检（缺 ⇒ 一条清晰消息 exit 2，而不是让上百条断言逐条炸出误导性
+fail）；CI 侧删掉兜底分支。
+
+#### 8.68.6 本轮**没有**动的（留账）
+
+- **并行会话在制品**：`internal/agents/changes.go`（+34 行）使
+  `internal/agents` **2 条测试红**。用**干净 HEAD worktree 受控对比**判定：
+  HEAD 版 `TestChangeRender*` **绿** ⇒ 红是**在制品自相矛盾**，不是真缺陷 ⇒
+  **不碰**（同 §8.67 纪律：共享工作区不做 stash 式的破坏性对比）。
+  另：`web/src/types/domain.ts` 的在制品注释引用了「批次四百二十二」，
+  而 `BATCHES.md` 里**四百二十二尚未领用** ⇒ 本轮**避让**领四百二十三。
+- **`make check` 的 `race`/`tools-test` 仍不进 CI**：CI 只跑 `make race`
+  （不跑 tools-test，避免与 `go test ./...` 双跑竞态）。
+
+#### 8.68.7 纪律（本轮新增）
+
+1. ⭐ **「门禁声明了」≠「门禁被执行了」**：判定门禁是否真的在跑，要看
+   **执行面**（CI 实际跑什么），不是看声明面（Makefile 里有没有写）。
+   本仓的实例是**恒红 37 个提交无人知**——若只看声明，会误判「门禁都在」。
+2. ⭐ **聚合目标之间互为盲区，是「清单抄了 N 遍」的必然结果**：
+   `check`/`verify`/`CI` 三份清单 ⇒ 三份都会漂 ⇒ 修法不是「再抄一遍对齐」，
+   而是**收敛到一份**（`ci-verify`）让其余引用它。
+3. ⭐ **豁免登记必须写退休条件**；退休检查的红是自愈提示，但**前提是有人
+   看得见**——所以「看得见」本身要由别的机制保证（这里是 CI 收敛 + 对拍门禁）。
+4. ⭐ **门禁空转的三种形态**：① 静默跳过（`::warning::` + 跳过）；
+   ② 清单被掏空（依赖集为空/过少）；③ 脚本缺失走「存在才跑」分支。
+   本轮三条各配一条判据。
+5. ⭐ **变异必须打在判据真正读取的量上**（续行依赖行 ⇒ 改一行不等于改了规模）。
+
+#### 8.68.8 ⭐ 发现 C（补记）：**执行体不可执行**——CI 的 e2e 步骤从未跑成
+
+前面两处是「声明了但没人执行」。第三处更硬：**声明了、也真去执行了，但执行体
+根本跑不起来**。
+
+- `scripts/e2e-acceptance.sh` 在 **git 里一直是 100644**（可读不可执行）；
+- 而 `Makefile` 的 `e2e:` 目标与 CI 的 e2e 步骤**都直接执行它**
+  （`./scripts/e2e-acceptance.sh`）⇒ **Permission denied**。
+
+⇒ 那一步不是「跑了红」，是**根本没跑成** ⇒ 618 条断言的验收面**长期从未在 CI
+上生效**（本轮之前 CI 的 e2e 步骤**从未跑通过**）。
+
+**为什么本地不容易发现**：`bash scripts/e2e-acceptance.sh` 也能跑（bash 只需
+可读）⇒ 只有「直接执行」这条路径才暴露；而本地习惯用 `bash` 调脚本 ⇒
+**本地全绿 ≠ CI 能跑**。
+
+⇒ **门禁必须查 git 记录的 mode，不是工作树权限**（工作树 chmod 不会改索引，
+只有 `git add` 才更新 mode —— 查工作树会给出假的安心感）。
+
+**已加判据**：`scripts/check-makefile-refs.sh` 新增一段——凡以 `./scripts/x.sh`
+形态**直接执行**的脚本（Makefile 与 CI 两个来源都扫），其 git mode 必须为
+100755。**变异 M9**：`git update-index --chmod=-x scripts/e2e-acceptance.sh`
+⇒ 门禁红在「非 100755——执行时 Permission denied」⇒ 还原即绿。
+
+#### 8.68.9 纪律补记（本轮又踩）
+
+1. ⭐ **新增的错误路径必须单独实测**：本轮给 e2e 加的「缺工具 ⇒ 响亮失败」
+   分支，因为**工具都装着**而从未被跑到 ⇒ 里面藏着一个 `$_tool（未安装）`
+   （`$var` 后紧跟全角括号）——bash 把全角括号吸进变量名 ⇒ `set -u` 下
+   **崩溃**（unbound variable）而不是给出清晰消息。
+   ⇒ 用**假 PATH**（只软链 dirname/mkdir/pkill 等必要工具，**不放**
+   sqlite3/python3）实测两个分支：均输出清晰消息 + **exit 2**。
+   **「错误路径没被跑过」= 没被验证过**（新增的错误分支默认是未验证的）。
+2. ⭐ **bash 变量名边界**：`$var` 后紧跟**多字节字符**会被吸进变量名
+   （AGENTS.md 已有此坑，本轮在**自己新写的代码**里又踩一次）⇒ 一律写 `${var}`。
+   ⚠️ 这个坑的隐蔽处：它崩在**报错路径**上 ⇒ 门禁「红了」但归因是崩溃，
+   会被误判成「门禁有判据面」（本轮新门禁首跑就撞上，靠变异验证时核对
+   「红在断言上而非崩溃」才发现——**这正是那条自检存在的理由**）。

@@ -18,7 +18,7 @@ BQ_TOOLS_BIN ?= $(CURDIR)/tools/dist/bianque-tools
 # cover-gate 覆盖率阈值（internal/ 业务代码；生成层 biz/ 与 main.go 装配不计）。
 COV_MIN  := 58
 
-.PHONY: run build build-console console-build idl-gen ts-gen vet fmt-check lint test race cover cover-gate pack-lint doctor tools-dist web-test e2e eval-golden release-standalone architecture-check probe-check alert-metrics-check scheduler-pkg-check api-body-types-check ledger-sections-check makefile-refs-check doctor-env-check deploy-gate-check config-ref-check config-check web-lint clean
+.PHONY: run build build-console console-build idl-gen ts-gen vet fmt-check lint test race cover cover-gate pack-lint doctor tools-dist web-test e2e eval-golden release-standalone architecture-check probe-check alert-metrics-check scheduler-pkg-check api-body-types-check ledger-sections-check makefile-refs-check ci-gate-parity-check doctor-env-check deploy-gate-check config-ref-check config-check web-lint ci-verify verify check clean
 
 run: ## 本地启动（standalone，默认 -env local；工具面缺 tools/dist 产物时告警降级，make tools-dist 构建）
 	$(EXPORT) BQ_TOOLS_BIN='$(BQ_TOOLS_BIN)' go run . -env $(ENV)
@@ -54,17 +54,21 @@ scheduler-pkg-check: ## 调度器簇包边界门禁（簇子包不得 import 根
 	@$(EXPORT) bash scripts/check-scheduler-pkg-boundary.sh
 
 api-body-types-check: ## 前端 API 请求体类型化门禁（post 的 body 须受 IDL Req 类型约束——防新增端点漏加）
-	@if [ -f web/scripts/check-api-body-types.mjs ]; then \
-		cd web && node scripts/check-api-body-types.mjs; \
-	else \
-		echo "WARN: web/scripts/check-api-body-types.mjs 尚未入库（批次三百六十的产物，未提交）——本门禁本次未执行"; \
-	fi
+	@test -f web/scripts/check-api-body-types.mjs || { \
+		echo "api-body-types-check: 门禁脚本 web/scripts/check-api-body-types.mjs 缺失 —— 本门禁本次未执行"; \
+		echo "  判据：脚本已随 070d0eea 入库，缺失即仓库损坏，不是「可以跳过」的理由（批次四百二十三）"; \
+		exit 1; \
+	}
+	@cd web && node scripts/check-api-body-types.mjs
 
 ledger-sections-check: ## 台账段号连续性门禁（§8.N 无缺口、无未登记重复——防并发部分暂存丢段落）
 	@$(EXPORT) bash scripts/check-ledger-sections.sh
 
 makefile-refs-check: ## Makefile 引用面一致性门禁（引用的仓内脚本须存在且已入库——防 fresh clone 必红）
 	@$(EXPORT) bash scripts/check-makefile-refs.sh
+
+ci-gate-parity-check: ## CI 门禁面一致性门禁（CI 声明面 ≡ Makefile 聚合面——防本地/CI 再次分叉）
+	@$(EXPORT) bash scripts/check-ci-gate-parity.sh
 
 doctor-env-check: ## doctor 运行期解析门禁（doctor 传给子进程的 BQ_TOOLS_BIN 须与 `make run` 同源——防 doctor 假红/无牙）
 	@$(EXPORT) bash scripts/check-doctor-env.sh
@@ -75,7 +79,32 @@ deploy-gate-check: ## 部署后健康闸判定面门禁（deploy-215.sh 的「�
 web-lint: ## 前端静态检查（eslint；package.json 早有 lint 脚本，但此前**无门禁调用它**——已提交文件里的未用变量错误因此长期无人拦）
 	@cd web && { [ -d node_modules ] || { echo "web/node_modules 未安装：cd web && pnpm install"; exit 1; }; } && pnpm lint
 
-verify: fmt-check vet lint architecture-check web-test web-lint api-body-types-check ledger-sections-check makefile-refs-check doctor-env-check deploy-gate-check ## 提交前门禁聚合（对标 ZCode verify:pre-push：本地与 CI 同一条命令）
+# ── 门禁清单的**单一事实源**（批次四百二十三）─────────────────────────────
+# 本仓的门禁清单只写在**一处**：ci-verify 的依赖行。
+#   本地提交前：make verify     = ci-verify + lint
+#   CI         ：make ci-verify + golangci-lint action（lint 判据源 = .golangci.yml）
+#   ⇒ 新增门禁只改这一行；本地与 CI 不会再分叉。
+#
+# ⚠️ 此前 **check 与 verify 互为盲区**（check 有 race/cover-gate/tenant-check/
+#    guard-check/probe-check/alert-metrics-check/scheduler-pkg-check/config-*，
+#    却无 architecture-check/web-test；verify 反之）⇒「本地跑的那套」与
+#    「CI 跑的那套」从来不是同一套。而 CI 又**只跑自己手搓的 6 步**，
+#    仓内门禁一个都不进 CI ⇒ 门禁恒红无人知（makefile-refs-check 从
+#    070d0eea 起红了 37 个提交即其实例）。详见 scripts/check-ci-gate-parity.sh。
+#
+# ci-verify **刻意不含**的三项及理由（都是有意排除，不是漏项）：
+#   - lint        → CI 用 golangci-lint action 承担（判据源是 .golangci.yml，
+#                   不是命令行；版本钉 v2.14.0 与本地一致，见 .gitea/workflows/ci.yml）。
+#   - race        → CI 单独一步 `make race`（全仓 -race 很慢，与 cover-gate
+#                   的 internal/... 覆盖重叠，拆开跑更清晰）。
+#   - tools-test  → 已被 CI 的 `go test ./...` 覆盖；**并行双跑会引入竞态**
+#                   （01500ce8「双跑竞态」在案）。
+ci-verify: fmt-check vet architecture-check web-test web-lint api-body-types-check \
+	ledger-sections-check makefile-refs-check doctor-env-check deploy-gate-check \
+	cover-gate tenant-check guard-check probe-check alert-metrics-check \
+	scheduler-pkg-check config-ref-check config-check pack-lint ci-gate-parity-check ## CI 门禁聚合（判据源单一：本地 make verify 与 CI 跑同一份清单）
+
+verify: ci-verify lint ## 提交前门禁聚合（本地；= CI 门禁面 + lint；lint 判据源 .golangci.yml）
 
 idl-gen: ## IDL 变更后重建 biz 层（hz update 增量：新方法 append，已有 handler 体不覆盖；与 ts-gen 成对跑）
 	$(EXPORT) hz update --idl idl/bianque.thrift
@@ -159,7 +188,7 @@ doctor: ## 平台自检（一条命令看全貌：工具面二进制/领域包/�
 
 
 
-check: fmt-check vet lint race cover-gate pack-lint tenant-check guard-check tools-test probe-check alert-metrics-check scheduler-pkg-check api-body-types-check ledger-sections-check makefile-refs-check doctor-env-check deploy-gate-check config-ref-check config-check web-lint ## 完成度门禁聚合（DONE_CHECKLIST §2）
+check: ci-verify race tools-test ## 完成度门禁聚合（DONE_CHECKLIST §2；门禁清单源 = ci-verify）
 
 
 web-test: ## 前端单测（vitest；pnpm 生态；限 worker——全量并发有负载假红形态，批一百四十四/一百六十九在案；testTimeout=15s 裕度在 vite.config test 段〔批二百四十八：CLI 传参不达 vitest，失败清单逐轮漂移+隔离全绿=时序假红〕）

@@ -1,6 +1,17 @@
 # bianque CI（Gitea Actions / act 兼容）。
-# 前置：仓库需配置 secret PRIVATE_MODULE_NETRC（机器账号 netrc：machine git.enjoye.top login <user> password <token>）
-# 用于拉取私有模块 ekit/agentkit；agentkit 的 replace 撤除后此 secret 仍需保留（ekit 为私有模块）。
+#
+# ⚠️ 门禁清单的**单一事实源是 Makefile 的 ci-verify 目标**（批次四百二十三）——
+# 本文件只负责「准备环境 + 调用它」，**不手抄门禁清单**。
+#   此前本文件手搓 6 步（gofmt/vet/lint/test/coverage/e2e），而仓内 20 道门禁
+#   （architecture-check / web-test / web-lint / api-body-types-check /
+#     ledger-sections-check / makefile-refs-check / doctor-env-check /
+#     deploy-gate-check / tenant-check / guard-check / probe-check /
+#     alert-metrics-check / scheduler-pkg-check / config-ref-check /
+#     config-check / pack-lint …）**一个都不进 CI**。
+#   ⇒ 门禁恒红可以长期无人知（实例：makefile-refs-check 从 070d0eea 起
+#     红了 37 个提交，本地无人跑全量 check，CI 又不跑它）。
+#   现在「新增一道门禁」只需改 Makefile 一行，本地与 CI 同时生效。
+#   分叉由 scripts/check-ci-gate-parity.sh 机械拦住。
 name: ci
 
 on:
@@ -16,33 +27,37 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version: 'stable'
-      - name: 私有模块凭据
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      # pnpm 走 corepack（node 自带）：不引第三方 action —— Gitea 上第三方
+      # action 的拉取/兼容是额外风险，而 corepack 只多一行。
+      - name: pnpm
         run: |
-          if [ -n "${{ secrets.PRIVATE_MODULE_NETRC }}" ]; then
-            echo "${{ secrets.PRIVATE_MODULE_NETRC }}" > ~/.netrc
-            chmod 600 ~/.netrc
-          fi
-      - name: gofmt
-        run: test -z "$(gofmt -l .)" || { gofmt -l .; exit 1; }
-      - name: vet
-        run: go vet ./...
+          corepack enable
+          corepack prepare pnpm@11 --activate
+          pnpm --version
+      # 本仓当前**无私有模块依赖**：go.mod 全为公开路径（github.com/…）且**零 replace**
+      # （批次四百二十三核实）⇒ 不再需要 netrc 凭据。此前这一步挂着
+      # PRIVATE_MODULE_NETNC secret，是「依赖面已消失但配置还在」的死配置。
+      # 若将来重新引入私有模块，在此恢复 netrc 步骤并设 GOPRIVATE。
+      - name: 前端依赖
+        run: cd web && pnpm install --frozen-lockfile
+      # lint 由 action 承担（判据源是 .golangci.yml；版本钉 v2.14.0 与本地一致，
+      # 免得「CI 用 latest / 本地用 brew」⇒ 同一份配置两套判据）。
       - name: lint
         uses: golangci/golangci-lint-action@v6
         with:
-          args: --timeout 5m
+          version: v2.14.0
+      # 仓内门禁聚合（= Makefile ci-verify 的依赖行，与本地 make verify 同一份清单）
+      - name: 仓内门禁聚合
+        run: make ci-verify
       - name: test (race)
-        run: go test ./... -race -count=1
-      - name: coverage gate
-        # 判据源单一化（2026-10-21）：此前本步**自抄**了一遍阈值 `58` 与求和算式，
-        # 与 Makefile 的 `cover-gate`（COV_MIN := 58）**各说各话**——改 Makefile 的
-        # COV_MIN 不会改这里（CI 继续按 58 判），改这里也不会改本地（本地按 Makefile 判）。
-        # 同一判据两处硬编码 = 与「同一事实两个真相源」同族（批次三百六十七 doctor 假红同源）。
-        # 故改为**直接调门禁目标**：阈值只在 Makefile 一处，CI 与本地跑同一条命令。
-        run: make cover-gate
+        run: make race
       - name: e2e
-        run: |
-          if command -v python3 >/dev/null && command -v sqlite3 >/dev/null; then
-            ./scripts/e2e-acceptance.sh
-          else
-            echo "::warning::缺 python3/sqlite3，e2e 跳过（建议在 runner 镜像补齐）"
-          fi
+        # 端口走安全外层区（8977+）：8900 在多会话并行时会互踩（AGENTS.md 在案）。
+        # 缺 python3/sqlite3 时**响亮失败**——此前是「::warning:: 跳过」，
+        # 那让 618 条断言的验收面在 CI 上**静默消失**（门禁空转 = 门禁没跑）。
+        env:
+          BQ_E2E_PORT: '8980'
+        run: make e2e

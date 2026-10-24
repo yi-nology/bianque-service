@@ -7,6 +7,19 @@ cd "$(dirname "$0")/.." || exit 1
 ROOT=$(pwd)
 # 任何退出路径都回收测试进程（此前依赖脚本尾部手动 pkill，中途失败会泄漏后台服务）
 trap 'pkill -f "${E2E_BIN:-__e2e_bin_undef__}" 2>/dev/null' EXIT
+# 前置工具自检（批次四百二十三）：缺 python3/sqlite3 时**响亮失败**。
+#
+# 此前 CI 侧是 `if command -v python3 && command -v sqlite3; then … else echo "::warning:: 跳过"`。
+# 那是**门禁空转**的经典形态：618 条断言的验收面在 CI 上可以**静默消失**，
+# 而 CI 表面是绿的——「绿」与「没跑过」在界面上长得一模一样。
+# 脚本侧补这道自检 ⇒ 缺工具时一条清晰消息退出（exit 2），而不是让上百条断言
+# 逐条炸出误导性的 fail（每条都「看起来像业务回归」）。
+for _tool in python3 sqlite3; do
+  command -v "$_tool" >/dev/null 2>&1 || {
+    echo "FATAL: e2e 验收需要 ${_tool}（未安装）——请先安装再跑（Debian/Ubuntu: apt-get install -y sqlite3 python3）" >&2
+    exit 2
+  }
+done
 # 端口可配：并行跑 e2e / 本地已有 8900 服务时避免互抢（默认保持原值兼容 CI）
 # 报告增量流直发（0=无节拍）：e2e 断言按事件类型查询不受影响，但省掉每成功会话
 # 约 0.5-1.5s 的分片节拍尾巴，套件整体提速。

@@ -19,16 +19,16 @@ require (
 	github.com/mark3labs/mcp-go v1.1.1
 	github.com/milvus-io/milvus-sdk-go/v2 v2.4.2
 	github.com/nats-io/nats.go v1.54.0
-	github.com/oagentkit/agent v0.10.6
-	github.com/oagentkit/guardx v0.14.0
-	github.com/oagentkit/llm v0.16.0
-	github.com/oagentkit/mcpkit v0.8.5
+	github.com/oagentkit/agent v0.11.0
+	github.com/oagentkit/guardx v0.15.0
+	github.com/oagentkit/llm v0.17.1
+	github.com/oagentkit/mcpkit v0.8.6
 	github.com/oagentkit/queue v0.6.3
 	github.com/oagentkit/rag v0.8.5
-	github.com/oagentkit/skillkit v0.8.4
+	github.com/oagentkit/skillkit v0.8.5
 	github.com/oagentkit/textx v0.6.2
-	github.com/oagentkit/toolgate v0.12.4
-	github.com/oagentkit/tools v0.10.3
+	github.com/oagentkit/toolgate v0.12.5
+	github.com/oagentkit/tools v0.10.4
 	github.com/oekit/bootstrap v0.6.5
 	github.com/oekit/bootstrap/nacos v0.3.7
 	github.com/oekit/concurrency v0.20.4

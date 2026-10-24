@@ -10,10 +10,10 @@ package llm
 
 import (
 	"context"
-	"sync"
 	"time"
 
 	einomodel "github.com/cloudwego/eino/components/model"
+	"github.com/oekit/pkg/cache"
 
 	"git.enjoye.top/enjoydream/bianque/internal/conf"
 )
@@ -24,50 +24,50 @@ const byoTTL = 30 * time.Minute
 // byoMaxEntries 硬顶：32 个并存自带端点足够，超顶逐出最旧（防异常刷键膨胀）。
 const byoMaxEntries = 32
 
-type byoEntry struct {
+// byoChain 缓存值：装好的装饰链 + 其名（两值同源同生命周期，故收成一个结构体）。
+type byoChain struct {
 	model einomodel.BaseChatModel
 	name  string
-	built time.Time
 }
 
 // BYOCache 自带端点链缓存（组合根单实例注入 runner；并发安全）。
+//
+// 缓存本体用 oekit/pkg/cache.LocalCache：TTL 判定、过期条目的惰性删除、
+// 硬顶逐出都只有一份实现，不在本文件再手写一遍 map+TTL+淘汰。
+//
+// 语义与旧的手搓实现逐条对齐：
+//   - TTL 从**写入**时起算（30min），读命中不续期；
+//   - 硬顶 32 条，超顶逐出最旧（写序 FIFO + 重写提升——与旧实现「按 built
+//     时间逐出最旧」同口径）；
+//   - 装配失败**不落缓存**（装配错误不粘滞，下次仍尝试）。
 type BYOCache struct {
-	base    conf.LLMConfig
-	mu      sync.Mutex
-	entries map[string]byoEntry
+	base  conf.LLMConfig
+	cache *cache.LocalCache[byoChain]
 }
 
 // NewBYOCache 构造：全局 llm 配置（并发/熔断参数与平台链同源）。
 func NewBYOCache(base conf.LLMConfig) *BYOCache {
-	return &BYOCache{base: base, entries: map[string]byoEntry{}}
+	return &BYOCache{
+		base: base,
+		cache: cache.NewLocalCache(cache.LocalConfig[byoChain]{
+			TTL:     byoTTL,
+			MaxSize: byoMaxEntries,
+			// 不起后台清扫协程：本仓纪律是「不引入宿主看不见的常驻件」——
+			// 过期条目由读路径惰性删除回收（硬顶逐出本就兜住了条目数）。
+			NoBackgroundSweep: true,
+		}),
+	}
 }
 
 // Chain 取/装链：spec 不可用或装配报错不落缓存（下次重试，装配错误不粘滞）。
 func (c *BYOCache) Chain(ctx context.Context, cacheKey string, spec RoleSpec) (einomodel.BaseChatModel, string, error) {
-	c.mu.Lock()
-	if e, ok := c.entries[cacheKey]; ok && time.Since(e.built) < byoTTL {
-		c.mu.Unlock()
-		return e.model, e.name, nil
+	if v, ok, _ := c.cache.GetEx(ctx, cacheKey); ok && v != nil {
+		return v.model, v.name, nil
 	}
-	c.mu.Unlock()
 	m, name, err := BuildSpecChain(ctx, c.base, spec)
 	if err != nil {
 		return nil, "", err
 	}
-	c.mu.Lock()
-	if len(c.entries) >= byoMaxEntries {
-		var oldestK string
-		var oldest time.Time
-		for k, e := range c.entries {
-			if oldestK == "" || e.built.Before(oldest) {
-				oldestK, oldest = k, e.built
-			}
-		}
-		if oldestK != "" {
-			delete(c.entries, oldestK)
-		}
-	}
-	c.entries[cacheKey] = byoEntry{model: m, name: name, built: time.Now()}
-	c.mu.Unlock()
+	_ = c.cache.Set(ctx, cacheKey, &byoChain{model: m, name: name})
 	return m, name, nil
 }

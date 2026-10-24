@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	einoschema "github.com/cloudwego/eino/schema"
+	"github.com/oagentkit/guardx/logredact"
 	"github.com/oekit/pkg/jsonrepair"
 
 	"git.enjoye.top/enjoydream/bianque/internal/credentials"
@@ -83,9 +84,14 @@ func (s *CredentialSvc) NlDraft(ctx context.Context, text string) (CredentialNlD
 	}
 	mdl := s.nlLLM.For(credentialNlModelSlug)
 	sys := fmt.Sprintf(credentialNlPrompt, strings.Join(roster, "\n"))
+	// 输入侧脱敏（2026-10-23 安全评测 P1）：用户在描述里**粘贴的密钥**（token/密码/
+	// 私钥片段）会随 text 原样出网到 LLM 提供方——与本仓「secret 红线：不进 LLM 上下文」
+	// 相悖（输出侧确实强制剥离了 secret 字段，输入侧此前没有）。
+	// 脱敏后 LLM 看到的是打码文本，密钥仍由用户在确认表单里粘贴（输出面不变）。
+	safeText := logredact.Redact(text)
 	resp, err := mdl.Generate(ctx, []*einoschema.Message{
 		{Role: einoschema.System, Content: sys},
-		{Role: einoschema.User, Content: text},
+		{Role: einoschema.User, Content: safeText},
 	})
 	if err != nil {
 		return CredentialNlDraft{}, fmt.Errorf("生成失败（LLM 调用）: %w", err)
@@ -95,7 +101,7 @@ func (s *CredentialSvc) NlDraft(ctx context.Context, text string) (CredentialNlD
 		// 自修一轮（批次一百八十二同形态）：修复轮 LLM 失败则保留首稿清单回显。
 		if repaired, rerr := mdl.Generate(ctx, []*einoschema.Message{
 			{Role: einoschema.System, Content: sys},
-			{Role: einoschema.User, Content: fmt.Sprintf(credentialNlRepairUser, text, draft.raw, strings.Join(issues, "\n"))},
+			{Role: einoschema.User, Content: fmt.Sprintf(credentialNlRepairUser, safeText, draft.raw, strings.Join(issues, "\n"))},
 		}); rerr == nil {
 			draft2, issues2 := s.nlValidate(common.StripYAMLFence(repaired.Content))
 			if len(issues2) == 0 {

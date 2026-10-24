@@ -12,6 +12,8 @@ import (
 	"git.enjoye.top/enjoydream/bianque/internal/dialect"
 	model "git.enjoye.top/enjoydream/bianque/internal/model"
 	"gorm.io/gorm"
+
+	"github.com/oagentkit/guardx/logredact"
 )
 
 // 实例级错误（handler 层据此映射 404/409/400；spec §10 错误语义）。
@@ -257,7 +259,11 @@ func (s *Store) UpdateTestResult(ctx context.Context, name string, at *time.Time
 	if err != nil {
 		return nil, err
 	}
-	row.LastTestAt, row.LastTestOK, row.LastTestReason = at, ok, reason
+	// reason 是**被测目标的错误原文**（远端常见形态 "invalid token: ghp_XXXX" /
+	// "authentication failed for key sk-proj-…"）⇒ 落库前过一遍值模式脱敏
+	// （2026-10-23 安全评测 P1：last_test_reason 长期留存且经 API 回显，
+	// 此前**零脱敏**——值模式只覆盖常见前缀，漏掉的形态就是明文）。
+	row.LastTestAt, row.LastTestOK, row.LastTestReason = at, ok, logredact.Redact(reason)
 	row.UpdatedAt = time.Now()
 	if err := s.db.WithContext(ctx).Save(row).Error; err != nil {
 		return nil, err

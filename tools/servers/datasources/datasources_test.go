@@ -12,9 +12,20 @@ import (
 	"time"
 
 	"github.com/mark3labs/mcp-go/mcp"
+
+	"git.enjoye.top/enjoydream/bianque/internal/egress"
 )
 
 // 测试策略：handler 构造器直调 + httptest 假上游（断言 URL/头/透传/错误信封）。
+
+// TestMain 切到测试夹具放行面：本包的假上游都跑在 httptest（127.0.0.1），
+// 生产放行面（回环拒）会让全部用例假红——与 internal/search 的 WithTestFixture
+// 同一缝（egress.TestFixture：放行回环，链路本地/云元数据/保留段仍拒）。
+func TestMain(m *testing.M) {
+	policy = egress.TestFixture()
+	httpClient = policy.MustClient(&http.Client{Timeout: 30 * time.Second})
+	os.Exit(m.Run())
+}
 
 func callReq(name string, args map[string]any) mcp.CallToolRequest {
 	return mcp.CallToolRequest{Params: mcp.CallToolParams{Name: name, Arguments: args}}
@@ -293,6 +304,21 @@ func TestN8nExplicitHeaderWinsAndUnconfigured(t *testing.T) {
 	res, herr := makeN8nWorkflowsHandler()(context.Background(), callReq("n8n_list_workflows", nil))
 	if txt := textOf(t, res, herr); !strings.Contains(txt, "未配置") {
 		t.Fatalf("未配置应报信封: %s", txt)
+	}
+}
+
+// TestProductionPolicyPins 钉住**生产**放行面（egress.PrivateNoLoopback）：
+// 回环拒、私网放行、链路本地/云元数据恒拒。夹具面放行回环，故此断言直接用生产
+// Policy 值、不经包级变量——防止有人把生产口径一并放宽。
+func TestProductionPolicyPins(t *testing.T) {
+	if err := egress.PrivateNoLoopback.Check("http://127.0.0.1:9090"); err == nil {
+		t.Fatal("生产放行面应拒回环")
+	}
+	if err := egress.PrivateNoLoopback.Check("http://169.254.169.254/latest/meta-data/"); err == nil {
+		t.Fatal("生产放行面应拒云元数据")
+	}
+	if err := egress.PrivateNoLoopback.Check("http://10.1.2.3:9090"); err != nil {
+		t.Fatalf("生产放行面应放行私网（自建监控面在内网）: %v", err)
 	}
 }
 

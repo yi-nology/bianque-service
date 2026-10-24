@@ -20,6 +20,7 @@ import (
 
 	"gopkg.in/yaml.v3"
 
+	"git.enjoye.top/enjoydream/bianque/internal/egress"
 	"git.enjoye.top/enjoydream/bianque/tools/result"
 	"git.enjoye.top/enjoydream/bianque/tools/serverkit"
 
@@ -46,7 +47,22 @@ type config struct {
 	} `yaml:"datasources"`
 }
 
-var httpClient = &http.Client{Timeout: 30 * time.Second}
+// policy 本面的放行面（URL 面策略单源）。
+//
+// 写面校验与拨号层守卫都从**这一个** Policy 值派生——口径一致不靠「记得两边填
+// 一样」（与 internal/egress 的同一条纪律）。测试夹具把它换成
+// egress.TestFixture()（放行回环，让 httptest 假上游可达；守卫其余部分仍在）。
+var policy = egress.PrivateNoLoopback
+
+// httpClient 出站客户端（带拨号层守卫）。
+//
+// 守卫口径 = egress.PrivateNoLoopback：自建监控面（Prometheus/Loki/ES 都在内网，
+// 私网放行是本能力目的），但**回环拒**（平台自己与旁路容器跑在回环段）；
+// 链路本地/云元数据（169.254.169.254）由上游 netguard **恒拒**，与放行位无关。
+//
+// 为什么必须有：数据源 URL 出自**用户可建的 datasources 凭证** ⇒ 平台级 server
+// 成了任意用户选定的出网代理（2026-10-23 安全评测 P1）。
+var httpClient = policy.MustClient(&http.Client{Timeout: 30 * time.Second})
 
 // loadConfig 读数据源声明；缺文件返回空配置（零数据源合法）。
 func loadConfig() (*config, error) {
@@ -78,6 +94,10 @@ func getJSON(ctx context.Context, src *Source, path string) string {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, trimSlash(src.URL)+path, nil)
 	if err != nil {
 		return result.Marshal(map[string]string{"error": err.Error()})
+	}
+	// 写面校验（与拨号层同源同一个 Policy）：URL 出自用户可写的凭证字段 ⇒ 必过。
+	if gerr := policy.Check(req.URL.String()); gerr != nil {
+		return result.Marshal(map[string]string{"error": "数据源地址被出站守卫拒绝: " + gerr.Error()})
 	}
 	for k, v := range src.Headers {
 		req.Header.Set(k, v)

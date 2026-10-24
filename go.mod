@@ -29,17 +29,17 @@ require (
 	github.com/oagentkit/textx v0.6.2
 	github.com/oagentkit/toolgate v0.12.4
 	github.com/oagentkit/tools v0.10.3
-	github.com/oekit/bootstrap v0.6.4
-	github.com/oekit/bootstrap/nacos v0.3.5
-	github.com/oekit/concurrency v0.20.1
+	github.com/oekit/bootstrap v0.6.5
+	github.com/oekit/bootstrap/nacos v0.3.7
+	github.com/oekit/concurrency v0.20.4
 	github.com/oekit/gormx v0.6.1
-	github.com/oekit/hertz v0.8.1
-	github.com/oekit/kitx v0.3.0
+	github.com/oekit/hertz v0.8.2
+	github.com/oekit/kitx v0.3.1
 	github.com/oekit/logx v0.7.1
 	github.com/oekit/metrics v0.1.9
-	github.com/oekit/middleware v0.13.1
-	github.com/oekit/network v0.5.5
-	github.com/oekit/pkg v0.22.0
+	github.com/oekit/middleware v0.13.2
+	github.com/oekit/network v0.5.6
+	github.com/oekit/pkg v0.23.1
 	github.com/oekit/registry/nacos v0.1.0
 	github.com/oekit/timertask v0.2.1
 	github.com/oekit/timertask/redis v0.2.1

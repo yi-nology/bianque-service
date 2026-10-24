@@ -50,10 +50,7 @@ func TestBYOCacheSemantics(t *testing.T) {
 	if _, _, err := c.Chain(ctx, "bad", RoleSpec{}); err == nil {
 		t.Fatal("不可用 spec 应报错")
 	}
-	c.mu.Lock()
-	_, hasBad := c.entries["bad"]
-	c.mu.Unlock()
-	if hasBad {
+	if _, hasBad, _ := c.cache.GetEx(ctx, "bad"); hasBad {
 		t.Fatal("装配失败不得入缓存")
 	}
 }

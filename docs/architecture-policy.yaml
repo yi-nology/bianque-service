@@ -87,7 +87,7 @@ modules:
     notes: 唯一引 agent-memory 的模块（门禁 agent-memory-single-entry 强制）；内核类型不越过本层——业务层只看到宿主形状与纯字符串标识
   - id: credentials
     roots: [internal/credentials]
-    requires: [model, dialect, ext:github.com/oekit] # 凭据面：密封/解封 + 凭证存取，零编排层依赖
+    requires: [model, dialect, ext:github.com/oekit, ext:github.com/oagentkit] # 凭据面：密封/解封 + 凭证存取，零编排层依赖（oagentkit = guardx/logredact 值模式脱敏）
     # dialect 是**纯 stdlib 叶子层**（不是编排层）⇒ 不违反「零编排层依赖」；
     # 唯一冲突判定必须单源（批次三百八十）：本处原先按**大写 UNIQUE** 匹配 ⇒ 漏 PG 方言
     owner: platform

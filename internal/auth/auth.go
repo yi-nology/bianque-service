@@ -11,6 +11,7 @@ package auth
 
 import (
 	"context"
+	"net/http"
 	"strings"
 	"time"
 
@@ -113,6 +114,57 @@ func (a *Authenticator) MintWithRole(user, role string) (string, error) {
 	return jwtmw.JWTGenerateToken(claims)
 }
 
+// shareReaderAllowPrefixes 分享 token 的**只读白名单**（路径前缀）。
+//
+// 为什么在中间件层收口（2026-10-23 安全评测 P1）：分享 token 的范围此前靠 handler 里
+// 30 处 `blockedShareReader` **逐个 opt-in** 拦——**新增端点默认漏**（实测 21 个端点
+// 既无该 opt-in、也无 requireLogin/requireAdmin；分享 token 在中间件里是完全合法的
+// Bearer，签名/exp/sub 都过 ⇒ 分享链接持有者能读到平台面数据）。
+//
+// 下沉到中间件 ⇒ 白名单**默认拒绝**（不在清单内一律 403）；handler 层的 30 处 opt-in
+// 保留作纵深。白名单只含「被分享的会话及其附属读面」：会话详情/事件/产物/溢出存档、
+// 案例报告、钉住该会话的审批单、分享 resolve 自身。
+var shareReaderAllowPrefixes = []string{
+	"/api/v1/sessions/",
+	"/api/v1/cases/",
+	"/api/v1/approvals/",
+	"/api/v1/shares/",
+}
+
+// shareReaderPathAllowed 分享 token 可否访问该路径（**只读**）。
+//
+// 方法白名单 = GET/HEAD：写面（注入/取消/改模式/决策审批…）一律拒——「分享可见≠可写」
+// 的授权语义在 manageGuard（CanManage 不豁免分享）里也有一道，这里是路径面。
+func shareReaderPathAllowed(path, method string) bool {
+	switch method {
+	case http.MethodGet, http.MethodHead, http.MethodOptions:
+	default:
+		return false
+	}
+	for _, pre := range shareReaderAllowPrefixes {
+		if path == pre || strings.HasPrefix(path, pre) {
+			return true
+		}
+	}
+	return false
+}
+
+// shareReaderBlocked 分享 token 越界 → 403。
+func shareReaderBlocked(c *app.RequestContext) bool {
+	// hertz v0.10.6 的 RequestContext.Get 返回 (value, exists) 两个值——单值断言
+	// 编译不过（多次值表达式不能作类型断言的操作数），拆成两步。
+	v, _ := c.Get(ShareSessionContextKey)
+	ss, _ := v.(string)
+	if ss == "" {
+		return false // 非分享主体
+	}
+	if shareReaderPathAllowed(string(c.Request.URI().Path()), string(c.Request.Method())) {
+		return false
+	}
+	mw.ErrorResp(c, 403, "分享链接只读：仅可读取被分享的会话")
+	return true
+}
+
 // Middleware 返回认证中间件（disabled 时透传但宽容解析 Bearer 注入身份；enabled 时
 // 匿名前缀放行，其余强制 Bearer JWT）。校验在 bianque 侧自行完成（ekit JWTParse 同一
 // secret 同一语义）：校验通过即把 sub/role 注入上下文，handler 不再依赖 hertz-contrib
@@ -130,6 +182,9 @@ func (a *Authenticator) Middleware() app.HandlerFunc {
 						setShareSession(c, claims)
 					}
 				}
+			}
+			if shareReaderBlocked(c) {
+				return
 			}
 			c.Next(ctx)
 		}
@@ -170,6 +225,9 @@ func (a *Authenticator) Middleware() app.HandlerFunc {
 		c.Set(OperatorContextKey, sub)
 		c.Set(RoleContextKey, a.resolveRole(sub, roleOf(claims, a.user)))
 		setShareSession(c, claims)
+		if shareReaderBlocked(c) {
+			return
+		}
 		c.Next(ctx)
 	}
 }

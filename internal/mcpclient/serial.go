@@ -11,10 +11,12 @@ import (
 	"sync"
 
 	"github.com/cloudwego/eino/components/tool"
+
+	"github.com/oekit/pkg/container"
 )
 
 // urlLocks server → 锁对象（每 server 一个，首用注册；mode 以注册时为准）。
-var urlLocks sync.Map
+var urlLocks = container.NewMap[string, *urlLock]()
 
 type urlLock struct {
 	mu   sync.RWMutex
@@ -31,7 +33,7 @@ func acquireURL(server, mode string, safe bool) func() {
 		return func() {}
 	}
 	c, _ := urlLocks.LoadOrStore(server, &urlLock{mode: mode})
-	l := c.(*urlLock)
+	l := c
 	if l.mode == "serial" || !safe {
 		l.mu.Lock()
 		return l.mu.Unlock

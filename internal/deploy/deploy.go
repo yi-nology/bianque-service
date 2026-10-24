@@ -34,6 +34,8 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+
+	"github.com/oekit/pkg/slicex"
 )
 
 // Placeholder 配置模板里的占位符。
@@ -310,14 +312,5 @@ func WriteFileSecure(path string, content []byte) error {
 
 // dedupe 去重并保持首次出现顺序。
 func dedupe(in []string) []string {
-	seen := make(map[string]bool, len(in))
-	out := make([]string, 0, len(in))
-	for _, s := range in {
-		if seen[s] {
-			continue
-		}
-		seen[s] = true
-		out = append(out, s)
-	}
-	return out
+	return slicex.Unique(in)
 }

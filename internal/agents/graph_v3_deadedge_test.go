@@ -1,6 +1,9 @@
 package agents
 
 import (
+	"encoding/json"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -189,5 +192,77 @@ func TestValidateGraphDeadEdgeMessagesPointAtEdgeIndex(t *testing.T) {
 	}
 	if !found {
 		t.Fatalf("端口非法类问题应带边下标（edges[0]）以便控制台定位，实际: %v", probs)
+	}
+}
+
+// TestValidateGraphDeadEdgeParityWithTS 跨语言对拍：读**共享期望单源**
+// （web/src/utils/chainGraph/graphDeadEdgeParity.json），与前端
+// deadedge.test.ts 的同一条对拍用例读**同一个文件**。
+//
+// ⭐ **为什么必须单源**（批次四百三十三）：此前两侧**各自写死一份**期望清单 ⇒
+// 那不是对拍，只是两份会各自漂移的副本——实测：Go 侧改了文案，前端那份只是
+// 「过时的副本」，前端测试**根本不知道 Go 侧变了** ⇒ 漂移无人拦。
+// ⇒ 期望清单抽成**一个 JSON**，两侧都读它 ⇒ 任一侧改了文案而没改这里 ⇒
+// **两侧同时红** ⇒ 才是真双向对拍。
+//
+// ⚠️ 口径 = **集合相等**（逐条包含 + 条数相等），不依赖排序实现：两侧校验流程
+// 顺序本来不同；且中文按字节序（Go sort.Strings）与按 UTF-16 码元序（JS
+// Array.sort）排序结果可能不同 ⇒ 排序比较会引入跨语言假红。
+func TestValidateGraphDeadEdgeParityWithTS(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join("..", "..", "web", "src", "utils", "chainGraph", "graphDeadEdgeParity.json"))
+	if err != nil {
+		t.Fatalf("读共享期望单源失败: %v", err)
+	}
+	var parity struct {
+		Graph struct {
+			Nodes []struct {
+				ID    string `json:"id"`
+				Type  string `json:"type"`
+				Agent string `json:"agent"`
+				Instr string `json:"instruction"`
+				OnErr string `json:"on_error"`
+				Cases []struct {
+					ID   string `json:"id"`
+					When *struct {
+						Field string `json:"field"`
+						Op    string `json:"op"`
+						Value string `json:"value"`
+					} `json:"when"`
+				} `json:"cases"`
+			} `json:"nodes"`
+			Edges []struct {
+				From string `json:"from"`
+				To   string `json:"to"`
+				Port string `json:"port"`
+			} `json:"edges"`
+		} `json:"graph"`
+		Problems []string `json:"problems"`
+	}
+	if err := json.Unmarshal(raw, &parity); err != nil {
+		t.Fatalf("解析共享期望单源失败: %v", err)
+	}
+	g := &GraphDef{Slug: "workflow/custom/demo", Name: "demo", Version: GraphVersion}
+	for _, n := range parity.Graph.Nodes {
+		gn := GraphNode{ID: n.ID, Type: n.Type, Agent: n.Agent, Instruction: n.Instr, OnError: n.OnErr}
+		for _, c := range n.Cases {
+			gc := GraphCase{ID: c.ID}
+			if c.When != nil {
+				gc.When = &ChainWhen{Field: c.When.Field, Op: c.When.Op, Value: c.When.Value}
+			}
+			gn.Cases = append(gn.Cases, gc)
+		}
+		g.Nodes = append(g.Nodes, gn)
+	}
+	for _, e := range parity.Graph.Edges {
+		g.Edges = append(g.Edges, GraphEdge{From: e.From, To: e.To, Port: e.Port})
+	}
+	probs := ValidateGraph(g)
+	if len(probs) != len(parity.Problems) {
+		t.Fatalf("问题条数应与共享期望一致（%d），实际 %d: %v", len(parity.Problems), len(probs), probs)
+	}
+	for _, w := range parity.Problems {
+		if !hasIssueContaining(probs, w) {
+			t.Fatalf("缺少与共享期望逐字相同的问题：%s\n实际清单: %v", w, probs)
+		}
 	}
 }

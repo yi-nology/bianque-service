@@ -1,0 +1,29 @@
+{
+  "_comment": "跨语言对拍的**期望单源**（批次四百三十三）。Go 侧 internal/agents/graph_v3_deadedge_test.go 与前端 web/src/utils/chainGraph/deadedge.test.ts 读**同一份**清单 ⇒ 任一侧改了文案而没改这里 ⇒ **两侧同时红**。⚠️ 此前两侧各自写死一份期望 ⇒ 那不是对拍，只是两份会各自漂移的副本（实测：Go 侧改文案，前端那份只是过时副本，前端测试仍绿 ⇒ 漂移无人拦）。⚠️ 口径 = **集合相等**（逐条包含 + 条数相等），不依赖排序实现：两侧校验流程顺序本来不同，且中文按字节序（Go sort.Strings）与按 UTF-16 码元序（JS Array.sort）排序结果可能不同 ⇒ 排序比较会引入跨语言假红。",
+  "graph": {
+    "_comment": "两侧必须用**同一张图**（节点顺序/边顺序一致）：n1=带 fail-branch 的 agent、n2=condition(low/default)、n3=agent；边 n1:low_conf→n3、n2:out→n3。",
+    "nodes": [
+      { "id": "n1", "type": "agent", "agent": "specialists/x", "instruction": "干活", "on_error": "fail-branch" },
+      {
+        "id": "n2",
+        "type": "condition",
+        "cases": [
+          { "id": "low", "when": { "field": "confidence", "op": "eq", "value": "low" } },
+          { "id": "default" }
+        ]
+      },
+      { "id": "n3", "type": "agent", "agent": "specialists/x", "instruction": "干活" }
+    ],
+    "edges": [
+      { "from": "n1", "port": "low_conf", "to": "n3" },
+      { "from": "n2", "port": "out", "to": "n3" }
+    ]
+  },
+  "problems": [
+    "edges[0]: nodes[0](n1) 不是 condition 节点，出边端口 \"low_conf\" 永远不会被激活（可用端口: out、fail）",
+    "nodes[0](n1): on_error=fail-branch 但没有 fail 出边（该分支运行期无人监听，链会静默截断；请补一条 port=fail 的出边或改用其他错误策略）",
+    "nodes[1](n2): case \"low\" 无出边（该分支运行期无人监听，链会静默截断；请补一条 port=low 的出边）",
+    "nodes[1](n2): case \"default\" 无出边（该分支运行期无人监听，链会静默截断；请补一条 port=default 的出边）",
+    "edges[1]: nodes[1](n2) 是 condition 节点，出边端口 \"out\" 永远不会被激活（condition 按命中的 case id 出边；可用端口: 各 case id）"
+  ]
+}

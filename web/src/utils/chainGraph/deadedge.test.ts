@@ -9,6 +9,11 @@
 import { describe, expect, it } from 'vitest';
 
 import { validateGraph } from './index';
+// ⭐ 跨语言对拍的**期望单源**（批次四百三十三）：与 Go 侧
+// internal/agents/graph_v3_deadedge_test.go 读**同一个文件** ⇒ 任一侧改了文案
+// 而没改它 ⇒ **两侧同时红**。此前两侧各自写死一份期望 ⇒ 那不是对拍，只是两份
+// 会各自漂移的副本（Go 侧改文案时前端那份只是过时副本，前端测试仍绿 ⇒ 无人拦）。
+import parity from './graphDeadEdgeParity.json';
 import type { GraphNodeVM } from './index';
 
 // agent 节点必须带 agent + instruction（否则会撞节点字段校验，与被测规则无关）。
@@ -156,16 +161,10 @@ describe('validateGraph：死边族（Go 侧 validateGraphDeadEdges 镜像）', 
         { from: 'n2', port: 'out', to: 'n3' },
       ],
     );
-    // Go 侧同一张图的产出。
-    // ⚠️ 原清单含「图有 2 个入口节点（必须唯一）：n1, n2」一条（批次四百三十二
-    // **多入口合法**后不再报 ⇒ 该条删除；多入口是**并行起跑**，不是缺陷）。
-    const goProbs = [
-      'edges[0]: nodes[0](n1) 不是 condition 节点，出边端口 "low_conf" 永远不会被激活（可用端口: out、fail）',
-      'nodes[0](n1): on_error=fail-branch 但没有 fail 出边（该分支运行期无人监听，链会静默截断；请补一条 port=fail 的出边或改用其他错误策略）',
-      'nodes[1](n2): case "low" 无出边（该分支运行期无人监听，链会静默截断；请补一条 port=low 的出边）',
-      'nodes[1](n2): case "default" 无出边（该分支运行期无人监听，链会静默截断；请补一条 port=default 的出边）',
-      'edges[1]: nodes[1](n2) 是 condition 节点，出边端口 "out" 永远不会被激活（condition 按命中的 case id 出边；可用端口: 各 case id）',
-    ];
-    expect([...probs].sort()).toEqual([...goProbs].sort());
+    // 期望清单来自**共享单源**（graphDeadEdgeParity.json）⇒ 不在本文件写死文案。
+    // 图也按该文件的 graph 段构造（节点顺序/边顺序一致）。
+    const goProbs = parity.problems;
+    expect(probs.length).toBe(goProbs.length);
+    for (const w of goProbs) expect(probs).toContain(w);
   });
 });

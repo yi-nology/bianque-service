@@ -37,7 +37,12 @@ func newUserSvcFull(t *testing.T) (*UserSvc, *gorm.DB) {
 	return svc, db
 }
 
-// TestUserListFilter 用户名册过滤：停用账号不回、按 username 升序。
+// TestUserListFilter 活跃账号名册：按 username 升序、**停用账号不回**（既有语义）。
+//
+// ⚠️ 批次四百三十八 起名册**分面**：本方法（List）仍是「只回未停用」——它是**团队加
+// 成员选择器**的数据源（不能把停用账号列进候选）；账号生命周期管理台用 ListAll
+// （含停用，见 TestListAllIncludesDisabled）。一个名册端点服务两个需求相反的消费面
+// ⇒ 显式分面，而不是让一个语义同时满足两个相反要求。
 func TestUserListFilter(t *testing.T) {
 	db := openUserSvcDBFull(t)
 	ctx := context.Background()
@@ -56,10 +61,21 @@ func TestUserListFilter(t *testing.T) {
 		t.Fatalf("列名册失败: %v", err)
 	}
 	if len(users) != 2 {
-		t.Fatalf("停用账号不应回显, got %d", len(users))
+		t.Fatalf("停用账号不应回显（成员选择器语义）, got %d", len(users))
 	}
 	if users[0].Username != "alice" || users[1].Username != "carol" {
 		t.Fatalf("应按 username 升序: %+v", users)
+	}
+	// 分面：全量名册（含停用）——账号生命周期管理台的数据源。
+	all, err := svc.ListAll(ctx)
+	if err != nil {
+		t.Fatalf("列全量名册失败: %v", err)
+	}
+	if len(all) != 3 {
+		t.Fatalf("全量名册应含停用账号, got %d", len(all))
+	}
+	if all[1].Username != "bob" || all[1].DisabledAt == nil {
+		t.Fatalf("bob 应在全量名册里且带停用态: %+v", all)
 	}
 }
 

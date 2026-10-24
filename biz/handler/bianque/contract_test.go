@@ -93,3 +93,34 @@ func TestContractRoutesRegistered(t *testing.T) {
 		t.Errorf("契约漂移：已注册但契约缺失 %v；契约声明但未注册 %v", orphan, missing)
 	}
 }
+
+// TestHandWrittenRoutesRegistered 手写路由例外清单里的每一条都**必须真在注册表里**
+// （批次四百三十八）。
+//
+// ⭐ 为什么必须有这条：例外清单此前只**豁免**「已注册但契约缺失」的孤儿报错——
+// 它**不要求**例外路由真的在注册表里 ⇒ `hz update` 把手写路由行删掉时（生成器
+// 只认 IDL 声明 ⇒ 生成文件里的手写路由行**必被删**），契约门禁**一声不吭**。
+// 实弹：本批跑 `make idl-gen` 时 `/api/v1/overview/activity` 被静默删除，而门禁全绿
+// ⇒ 例外清单退化成「永远不报警的活规则」。
+//
+// ⇒ 本条把例外清单变成**双向**：既豁免契约缺失，又**强制它在场**。
+func TestHandWrittenRoutesRegistered(t *testing.T) {
+	h := server.New()
+	router.Register(h)
+	registered := map[string]bool{}
+	for _, r := range h.Routes() {
+		registered[strings.ToLower(r.Method)+" "+r.Path] = true
+	}
+	missing := []string{}
+	for r := range handWrittenRoutes {
+		if !registered[r] {
+			missing = append(missing, r)
+		}
+	}
+	if len(missing) > 0 {
+		sort.Strings(missing)
+		t.Errorf("手写路由未注册：%v（`hz update` 只认 IDL 声明 ⇒ 会删掉生成文件里的"+
+			"手写路由行；必须手工补回 biz/router/bianque/bianque.go。补不回就把它移出"+
+			"例外清单并改走 IDL 声明）", missing)
+	}
+}

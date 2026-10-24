@@ -1,0 +1,432 @@
+// Package rbaccheck 是「权限矩阵不得退化为装饰品」门禁的判定实现（批次四百三十八）。
+//
+// 为什么要有这个门禁：internal/auth/rbac.go 自称「全局角色权限矩阵**单源**」，
+// 并在文件头承诺「安全评审对照本表即可穷举角色能力」——但**这此前是假的**：矩阵里
+// 的 8 条能力词在生产代码里**零消费**（只有 rbac_test.go 引用它）。真实执行面是
+// 另外三套并行机制（requireAdmin 的角色字面量比较 / requireLogin 的角色字面量
+// 比较 / viewerWriteBlocked 的硬编码档位闸）。
+//
+// ⇒ **矩阵与执行面之间没有任何连线**：新增一条能力词 ⇒ 零效果；把端点从 admin 面
+// 挪走 ⇒ 表不变 ⇒ 安全评审看不出来。这正是本仓反复记录的「声明面 ≠ 执行面」族的
+// 权限面实例，也是**死条文**的典型形态：可以任意漂移而不报警。
+//
+// 本批把矩阵接上执行体（requireAdmin/requireLogin/Viewer.Admin/Viewer.LoggedIn/
+// viewerWriteBlocked/各域 requirePerm 全部走矩阵），并用本门禁把「接上了」这件事
+// **变成可执行断言**——否则下一个批次加回一条裸角色判定、或新增一条无人消费的能力
+// 词，门禁都看不见。
+//
+// 五条判据：
+//
+//  1. rbac-permission-unconsumed——每条能力词常量必须在**生产代码**（排除
+//     rbac.go 自身与全部 _test.go）有 ≥1 引用点。声明处不算消费（否则矩阵自证
+//     合格）；测试不算消费（否则「加一条只写进测试的能力词」即可骗过门禁）。
+//  2. rbac-matrix-non-monotonic——单调性 admin ⊇ user ⊇ viewer。
+//  3. rbac-role-vocab-drift——矩阵的角色 key 集合恰为 {admin,user,viewer,anonymous}；
+//     且 ValidGlobalRole 允许的集合 == 矩阵 key 集合减去 anonymous（anonymous 是
+//     不可指派的收敛值，不是可授予档位）。
+//  4. rbac-permission-orphaned——每条能力词至少被一个角色持有（无人持有 = 该能力
+//     永远不生效 = 装饰词，与判据 1 互为另一侧）。
+//  5. rbac-bare-role-compare——handler 层不得出现对全局角色常量的**比较**表达式
+//     （`role == auth.RoleAdmin` 形态）：能力判定必须走矩阵，否则矩阵与执行面
+//     又会分家。赋值（如受信网络模式下把角色升格为 admin）不在此列。
+//
+// 真相源纪律：矩阵语义（单调性/词表/持档）**直接消费 internal/auth 包**，
+// 本门禁不自造一份矩阵副本；AST 只用于「声明面与引用面」的机械核对。
+package rbaccheck
+
+import (
+	"flag"
+	"fmt"
+	"go/ast"
+	"go/parser"
+	"go/token"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+
+	"git.enjoye.top/enjoydream/bianque/internal/auth"
+)
+
+// 五条判据的规则号（Violation.Rule）。
+const (
+	// RuleUnconsumed：能力词无生产代码消费点（装饰权限）。
+	RuleUnconsumed = "rbac-permission-unconsumed"
+	// RuleNonMonotonic：矩阵单调性破坏。
+	RuleNonMonotonic = "rbac-matrix-non-monotonic"
+	// RuleVocabDrift：角色词表漂移。
+	RuleVocabDrift = "rbac-role-vocab-drift"
+	// RuleOrphaned：能力词无角色持有（装饰词）。
+	RuleOrphaned = "rbac-permission-orphaned"
+	// RuleBareCompare：handler 层裸角色比较。
+	RuleBareCompare = "rbac-bare-role-compare"
+)
+
+// matrixFile 能力矩阵的声明面（相对仓根）。
+const matrixFile = "internal/auth/rbac.go"
+
+// scanRoots 生产代码扫描根（相对仓根）。**显式列举**而非全树遍历——仓内存在
+// .gomodcache-mavis/.gocache-mavis 等离线缓存目录（gitignore 管不住 go/ast），
+// 全树遍历会把缓存里的第三方源码算进「消费点」，判据失真。
+var scanRoots = []string{"internal", "biz", "cmd", "tools"}
+
+// handlerRoot 裸角色比较的扫描根（handler 层是「端点能力判定」的汇聚点）。
+const handlerRoot = "biz/handler"
+
+// globalRoleConsts 全局角色常量名（判据 5 的比对目标）。
+// 团队角色（model.TeamRoleAdmin 等）不在此列——那是**队内角色**维度，与全局矩阵
+// 正交（internal/auth/rbac.go 文件头边界声明）。
+var globalRoleConsts = map[string]bool{
+	"RoleAdmin": true, "RoleUser": true, "RoleViewer": true,
+}
+
+// Violation 是一条门禁违反。
+type Violation struct {
+	// File 是相对仓根的文件路径。
+	File string
+	// Line 是行号（1 起）。
+	Line int
+	// Rule 是规则号。
+	Rule string
+	// Msg 是人读说明（必须可操作：说清缺什么、怎么补）。
+	Msg string
+}
+
+func (v Violation) String() string {
+	return fmt.Sprintf("%s:%d [%s] %s", v.File, v.Line, v.Rule, v.Msg)
+}
+
+// Report 是一次扫描的结论。
+type Report struct {
+	// Violations 是全部违反（空 = 通过）。
+	Violations []Violation
+	// PermissionCount 是能力词条数（判据覆盖面）。
+	PermissionCount int
+	// ScannedFiles 是扫描过的生产代码文件数。
+	ScannedFiles int
+}
+
+// permDecl 一条能力词声明（常量名 + 字面值）。
+type permDecl struct {
+	Name  string
+	Value string
+	Line  int
+}
+
+// Check 扫描仓内权限矩阵与执行面，返回违反五条判据的位置。
+//
+// root 是仓根目录（须含 internal/auth/rbac.go 与 go.mod）。
+func Check(root string) (Report, error) {
+	var rep Report
+
+	decls, err := parsePermissionDecls(filepath.Join(root, matrixFile))
+	if err != nil {
+		return rep, err
+	}
+	rep.PermissionCount = len(decls)
+
+	// 判据 1：生产代码消费点。
+	used, scanned, err := scanProductionIdents(root)
+	if err != nil {
+		return rep, err
+	}
+	rep.ScannedFiles = scanned
+	for _, d := range decls {
+		if !used[d.Name] {
+			rep.Violations = append(rep.Violations, Violation{
+				File: matrixFile, Line: d.Line, Rule: RuleUnconsumed,
+				Msg: fmt.Sprintf("能力词 %s（%q）在生产代码无任何消费点——矩阵条形同虚设（装饰权限）："+
+					"要么把它接到一个守卫上（requirePerm/Can），要么从词表删除", d.Name, d.Value),
+			})
+		}
+	}
+
+	// 判据 2/3/4：矩阵语义（直接消费 internal/auth，不自造副本）。
+	for _, v := range checkMatrixSemantics() {
+		rep.Violations = append(rep.Violations, v)
+	}
+
+	// 判据 5：handler 层裸角色比较。
+	bare, err := scanBareRoleCompares(root)
+	if err != nil {
+		return rep, err
+	}
+	rep.Violations = append(rep.Violations, bare...)
+
+	sort.Slice(rep.Violations, func(i, j int) bool {
+		if rep.Violations[i].File != rep.Violations[j].File {
+			return rep.Violations[i].File < rep.Violations[j].File
+		}
+		return rep.Violations[i].Line < rep.Violations[j].Line
+	})
+	return rep, nil
+}
+
+// checkMatrixSemantics 判据 2/3/4：单调性、角色词表闭合、能力词有人持有。
+func checkMatrixSemantics() []Violation {
+	var out []Violation
+
+	// 判据 2：单调性 admin ⊇ user ⊇ viewer。
+	for _, p := range auth.AllPermissions() {
+		if auth.Can(auth.RoleUser, p) && !auth.Can(auth.RoleAdmin, p) {
+			out = append(out, Violation{File: matrixFile, Rule: RuleNonMonotonic,
+				Msg: fmt.Sprintf("单调性破坏：user 有 %s 而 admin 无", p)})
+		}
+		if auth.Can(auth.RoleViewer, p) && !auth.Can(auth.RoleUser, p) {
+			out = append(out, Violation{File: matrixFile, Rule: RuleNonMonotonic,
+				Msg: fmt.Sprintf("单调性破坏：viewer 有 %s 而 user 无", p)})
+		}
+	}
+
+	// 判据 3：角色词表闭合。
+	roles := []string{auth.RoleAdmin, auth.RoleUser, auth.RoleViewer, auth.RoleAnonymous}
+	snap := auth.MatrixSnapshot()
+	for _, r := range roles {
+		if _, ok := snap[r]; !ok {
+			out = append(out, Violation{File: matrixFile, Rule: RuleVocabDrift,
+				Msg: fmt.Sprintf("矩阵缺角色 %q 的条目（词表漂移：矩阵与角色常量各说各话）", r)})
+		}
+	}
+	for r := range snap {
+		known := false
+		for _, k := range roles {
+			if r == k {
+				known = true
+				break
+			}
+		}
+		if !known {
+			out = append(out, Violation{File: matrixFile, Rule: RuleVocabDrift,
+				Msg: fmt.Sprintf("矩阵含词表外角色 %q（角色常量与矩阵漂移）", r)})
+		}
+	}
+	// anonymous 是「无身份」的收敛值，不可被授予 ⇒ ValidGlobalRole 必须拒它。
+	if auth.ValidGlobalRole(auth.RoleAnonymous) {
+		out = append(out, Violation{File: matrixFile, Rule: RuleVocabDrift,
+			Msg: "ValidGlobalRole 允许 anonymous（anonymous 是收敛值，不可指派）"})
+	}
+	for _, r := range []string{auth.RoleAdmin, auth.RoleUser, auth.RoleViewer} {
+		if !auth.ValidGlobalRole(r) {
+			out = append(out, Violation{File: matrixFile, Rule: RuleVocabDrift,
+				Msg: fmt.Sprintf("ValidGlobalRole 拒了可授予档位 %q（词表漂移）", r)})
+		}
+	}
+
+	// 判据 4：每条能力词至少被一个角色持有。
+	for _, p := range auth.AllPermissions() {
+		held := false
+		for _, r := range roles {
+			if auth.Can(r, p) {
+				held = true
+				break
+			}
+		}
+		if !held {
+			out = append(out, Violation{File: matrixFile, Rule: RuleOrphaned,
+				Msg: fmt.Sprintf("能力词 %q 无任何角色持有（永远不生效 = 装饰词）", p)})
+		}
+	}
+	return out
+}
+
+// parsePermissionDecls 解析矩阵声明面，抽出能力词常量（名 + 字面值）。
+func parsePermissionDecls(path string) ([]permDecl, error) {
+	fset := token.NewFileSet()
+	f, err := parser.ParseFile(fset, path, nil, parser.SkipObjectResolution)
+	if err != nil {
+		return nil, fmt.Errorf("解析 %s: %w", path, err)
+	}
+	var out []permDecl
+	for _, decl := range f.Decls {
+		gd, ok := decl.(*ast.GenDecl)
+		if !ok || gd.Tok != token.CONST {
+			continue
+		}
+		for _, spec := range gd.Specs {
+			vs, ok := spec.(*ast.ValueSpec)
+			if !ok {
+				continue
+			}
+			for i, name := range vs.Names {
+				if !strings.HasPrefix(name.Name, "Perm") {
+					continue
+				}
+				val := ""
+				if i < len(vs.Values) {
+					if lit, ok := vs.Values[i].(*ast.BasicLit); ok {
+						val = strings.Trim(lit.Value, `"`)
+					}
+				}
+				out = append(out, permDecl{Name: name.Name, Value: val,
+					Line: fset.Position(name.Pos()).Line})
+			}
+		}
+	}
+	return out, nil
+}
+
+// scanProductionIdents 扫生产代码，收集被引用的标识符名（排除矩阵声明面自身与
+// 全部 _test.go——声明处不算消费、测试不算消费）。
+func scanProductionIdents(root string) (map[string]bool, int, error) {
+	used := map[string]bool{}
+	scanned := 0
+	for _, rel := range scanRoots {
+		dir := filepath.Join(root, rel)
+		if _, err := os.Stat(dir); err != nil {
+			continue
+		}
+		err := filepath.Walk(dir, func(p string, info os.FileInfo, err error) error {
+			if err != nil {
+				return err
+			}
+			if info.IsDir() {
+				if info.Name() == "testdata" || strings.HasPrefix(info.Name(), ".") {
+					return filepath.SkipDir
+				}
+				return nil
+			}
+			if !strings.HasSuffix(p, ".go") || strings.HasSuffix(p, "_test.go") {
+				return nil
+			}
+			abs, aerr := filepath.Abs(p)
+			if aerr != nil {
+				return aerr
+			}
+			mabs, _ := filepath.Abs(filepath.Join(root, matrixFile))
+			if abs == mabs {
+				return nil // 矩阵声明面自身不算消费点
+			}
+			fset := token.NewFileSet()
+			f, perr := parser.ParseFile(fset, p, nil, parser.SkipObjectResolution)
+			if perr != nil {
+				return fmt.Errorf("解析 %s: %w", p, perr)
+			}
+			scanned++
+			ast.Inspect(f, func(n ast.Node) bool {
+				if id, ok := n.(*ast.Ident); ok {
+					used[id.Name] = true
+				}
+				return true
+			})
+			return nil
+		})
+		if err != nil {
+			return nil, scanned, err
+		}
+	}
+	return used, scanned, nil
+}
+
+// scanBareRoleCompares 判据 5：handler 层不得比较全局角色常量。
+func scanBareRoleCompares(root string) ([]Violation, error) {
+	var out []Violation
+	dir := filepath.Join(root, handlerRoot)
+	if _, err := os.Stat(dir); err != nil {
+		return nil, nil
+	}
+	err := filepath.Walk(dir, func(p string, info os.FileInfo, err error) error {
+		if err != nil {
+			return err
+		}
+		if info.IsDir() {
+			if info.Name() == "testdata" || strings.HasPrefix(info.Name(), ".") {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if !strings.HasSuffix(p, ".go") || strings.HasSuffix(p, "_test.go") {
+			return nil
+		}
+		fset := token.NewFileSet()
+		f, perr := parser.ParseFile(fset, p, nil, parser.SkipObjectResolution)
+		if perr != nil {
+			return fmt.Errorf("解析 %s: %w", p, perr)
+		}
+		rel, _ := filepath.Rel(root, p)
+		ast.Inspect(f, func(n ast.Node) bool {
+			be, ok := n.(*ast.BinaryExpr)
+			if !ok {
+				return true
+			}
+			if be.Op != token.EQL && be.Op != token.NEQ {
+				return true
+			}
+			for _, side := range []ast.Expr{be.X, be.Y} {
+				sel, ok := side.(*ast.SelectorExpr)
+				if !ok {
+					continue
+				}
+				if !globalRoleConsts[sel.Sel.Name] {
+					continue
+				}
+				// 仅限「全局角色常量」：选择器宿主必须是 auth / bianqueauth 包别名
+				//（团队角色常量在 model 包，名字也不同，此处自然不命中）。
+				if x, ok := sel.X.(*ast.Ident); !ok || (x.Name != "auth" && x.Name != "bianqueauth") {
+					continue
+				}
+				out = append(out, Violation{
+					File: rel, Line: fset.Position(be.Pos()).Line, Rule: RuleBareCompare,
+					Msg: fmt.Sprintf("handler 层出现裸全局角色比较（%s）——能力判定必须走矩阵"+
+						"（auth.Can(role, auth.PermXxx)），否则矩阵与执行面分家", sel.Sel.Name),
+				})
+			}
+			return true
+		})
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// findRepoRoot 从 start 向上找 go.mod。
+func findRepoRoot(start string) (string, error) {
+	dir, err := filepath.Abs(start)
+	if err != nil {
+		return "", err
+	}
+	for {
+		if _, err := os.Stat(filepath.Join(dir, "go.mod")); err == nil {
+			return dir, nil
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			return "", fmt.Errorf("从 %s 向上找不到 go.mod（请用 --root 指定仓根）", start)
+		}
+		dir = parent
+	}
+}
+
+// Main 是命令行入口（`go run ./cmd/tool rbac-check`）：退出码 0=通过，1=有缺口。
+func Main(args []string) int {
+	fs := flag.NewFlagSet("rbac-check", flag.ContinueOnError)
+	root := fs.String("root", "", "仓根目录（默认从当前目录向上找 go.mod）")
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+	repoRoot := *root
+	if repoRoot == "" {
+		var err error
+		repoRoot, err = findRepoRoot(".")
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "rbac-check:", err)
+			return 2
+		}
+	}
+	rep, err := Check(repoRoot)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "rbac-check:", err)
+		return 2
+	}
+	if len(rep.Violations) == 0 {
+		fmt.Printf("rbac-check: 通过（能力词 %d 条全部有生产消费点；矩阵单调、词表闭合、无装饰词；"+
+			"handler 层无裸角色比较；扫描生产文件 %d 个）\n", rep.PermissionCount, rep.ScannedFiles)
+		return 0
+	}
+	fmt.Fprintf(os.Stderr, "rbac-check: %d 处权限矩阵缺口\n", len(rep.Violations))
+	for _, v := range rep.Violations {
+		fmt.Fprintln(os.Stderr, "  "+v.String())
+	}
+	return 1
+}

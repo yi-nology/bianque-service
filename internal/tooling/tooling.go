@@ -30,6 +30,7 @@ import (
 	"git.enjoye.top/enjoydream/bianque/internal/tooling/kbclean"
 	"git.enjoye.top/enjoydream/bianque/internal/tooling/packlint"
 	"git.enjoye.top/enjoydream/bianque/internal/tooling/ragbench"
+	"git.enjoye.top/enjoydream/bianque/internal/tooling/rbaccheck"
 	"git.enjoye.top/enjoydream/bianque/internal/tooling/routecheck"
 	"git.enjoye.top/enjoydream/bianque/internal/tooling/tenantcheck"
 	"git.enjoye.top/enjoydream/bianque/internal/tooling/tsgen"
@@ -56,6 +57,7 @@ var tools = []tool{
 	{"config-check", "配置预检（升级前查配置与当前版本兼容性；纯只读，不连 DB 不起服务）", configcheck.Main},
 	{"tenant-check", "租户过滤漏拼门禁（服务层租户读面须有共享判定面或显式声明；漏拼即红）", tenantcheck.Main},
 	{"guard-check", "纪律门禁（锁纪律 / 迁移兼容 / runbook 命令可执行性；批次三百七十二）", guardcheck.Main},
+	{"rbac-check", "权限矩阵反漂移门禁（能力词须有生产消费点；矩阵单调/词表闭合；handler 禁裸角色比较）", rbaccheck.Main},
 	{"deploy", "一键部署与自检（渲染配置→生成密钥→拉起→探活验收，验收不过即失败）", deploy.Main},
 }
 

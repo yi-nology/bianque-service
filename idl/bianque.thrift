@@ -93,11 +93,17 @@ service BianqueAPI {
     common.EmptyResp TransferOwnership(1: team.TransferOwnershipReq req) (api.post="/api/v1/teams/:slug/transfer")
     team.TeamView UpdateTeam(1: team.UpdateTeamReq req) (api.post="/api/v1/teams/:slug/update")
     common.EmptyResp DeleteTeam(1: team.TeamSlugReq req) (api.post="/api/v1/teams/:slug/delete")
-    // 用户名册（批次二百四十九：团队加成员选择器数据源；admin 面，停用不回）
-    auth.ListUsersView ListUsers() (api.get="/api/v1/users")
+    // 用户名册（批次二百四十九：团队加成员选择器数据源；admin 面）。
+    // 批次四百三十八：加 include_disabled 开关——管理台含停用账号（账号生命周期闭环），
+    // 成员选择器仍只列未停用账号（缺省语义不变）。
+    auth.ListUsersView ListUsers(1: auth.ListUsersReq req) (api.get="/api/v1/users")
 
     // 全局角色变更（批次二百六十七；admin-only，viewer 只读档指派入口）
     auth.SetUserRoleView SetUserRole(1: auth.SetUserRoleReq req) (api.post="/api/v1/users/:username/role")
+
+    // 账号启停（批次四百三十八；admin-only）：企业级账号生命周期闭环的控制面。
+    // enabled=false=停用（存量 token 即刻作废，不等 JWT TTL）；true=恢复启用。
+    auth.SetUserEnabledView SetUserEnabled(1: auth.SetUserEnabledReq req) (api.post="/api/v1/users/:username/enabled")
 
     // 数据主体权利面（批次二百六十八；export=admin 或本人，erase=admin-only）
     auth.UserDataExportView ExportUserData(1: auth.UserDataEraseReq req) (api.get="/api/v1/users/:username/export")
@@ -375,6 +381,11 @@ service BianqueAPI {
 
     // 包级启停（禁用=加载期整包跳过；core 拒绝禁用——治理铁律）
     plugin.PluginOpView SetPluginEnabled(1: plugin.SetPluginEnabledReq req) (api.post="/api/v1/plugins/:name/enable")
+
+    // 回滚到最近一个历史版本（批次四百三十八）：升级/接管后旧版留在 experts/_trash/
+    // 此前**无任何入口能装回去** ⇒ 装到坏包只能手工搬目录。当前版本亦退场进 _trash
+    // ⇒ 回滚可再回滚。
+    plugin.PluginOpView RollbackPlugin(1: plugin.PluginNameReq req) (api.post="/api/v1/plugins/:name/rollback")
 
     // 市场浏览（mirror index.json；无 mirror 部署返回空列表）
 

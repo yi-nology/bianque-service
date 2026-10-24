@@ -41,6 +41,22 @@ const (
 	RoleAnonymous = "anonymous"
 )
 
+// RoleDisabled 停用档（批次四百三十八）：**账号被管理员停用后的终态标记**。
+//
+// 它不是能力档位（不在 rbac.go 的矩阵里 ⇒ 矩阵查表恒 false ⇒ 无任何能力），
+// 而是「这个身份已作废」的显式信号——让停用**即刻生效**而不必等 JWT TTL 到期：
+// 停用前签发的 token 在下一次请求被角色对账（service.UserSvc.ResolveRole）改写
+// 成该档 ⇒ 中间件直接 401。
+//
+// ⚠️ 为什么不让停用账号收敛成 anonymous：anonymous 是**公开档**（匿名可建会话、
+// 走 anon 配额）⇒ 停用账号的存量 token 仍能以匿名身份继续用平台（身份被抹掉但
+// 通行还在）。停用必须等于「这个 token 作废」⇒ 单独一档 + 中间件硬拒。
+//
+// ⚠️ **不可被授予**：roleOf 只认 claim 里的四个既有值，伪造 role=disabled 的 token
+// 解析成 anonymous（无能力）；ValidGlobalRole 亦拒它（只有 admin|user|viewer
+// 可被指派）。
+const RoleDisabled = "disabled"
+
 // anonymousPrefixes 免鉴权前缀（控制台页面与静态资源匿名；探活/指标供基础设施抓取）。
 // /favicon.ico：浏览器隐式请求不带 JWT，401 只会在控制台刷噪音（控制台 HTML 未引用图标）。
 // /api/v1/alerts/webhook：自带凭据的机器面（Bearer webhook_token，handler 常量时间比对），
@@ -177,8 +193,14 @@ func (a *Authenticator) Middleware() app.HandlerFunc {
 				if claims, err := jwtmw.JWTParse(token); err == nil && claims["exp"] != nil {
 					sub, _ := claims["sub"].(string)
 					if sub != "" {
+						role := a.resolveRole(sub, roleOf(claims, a.user))
+						// 停用档：账号已作废 ⇒ token 即刻失效（不等 TTL）。
+						if role == RoleDisabled {
+							unauthorized(c, "账户已停用")
+							return
+						}
 						c.Set(OperatorContextKey, sub)
-						c.Set(RoleContextKey, a.resolveRole(sub, roleOf(claims, a.user)))
+						c.Set(RoleContextKey, role)
 						setShareSession(c, claims)
 					}
 				}
@@ -222,8 +244,14 @@ func (a *Authenticator) Middleware() app.HandlerFunc {
 		if sub == "" {
 			sub = a.user
 		}
+		role := a.resolveRole(sub, roleOf(claims, a.user))
+		// 停用档：账号已作废 ⇒ token 即刻失效（不等 TTL；批次四百三十八）。
+		if role == RoleDisabled {
+			unauthorized(c, "账户已停用")
+			return
+		}
 		c.Set(OperatorContextKey, sub)
-		c.Set(RoleContextKey, a.resolveRole(sub, roleOf(claims, a.user)))
+		c.Set(RoleContextKey, role)
 		setShareSession(c, claims)
 		if shareReaderBlocked(c) {
 			return

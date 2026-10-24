@@ -1,12 +1,13 @@
 // 用户管理页（批次二百七十一，admin-only；消费批267 SetRole + 批268 GDPR 双面）。
-// 名册数据源 listUsers（停用账号不回）；角色变更守卫链在服务层（不可改自己/最后一个
+// 名册数据源 listUsers(true)（**含停用账号**——账号生命周期闭环：看得见才能恢复）；
+// 角色变更守卫链在服务层（不可改自己/最后一个
 // admin 不可降级），前端只做禁用态与确认框。导出=浏览器下载 bundle JSON；删除=
 // 级联硬删+匿名化保留（豁免面 audit/approval 不删——Popconfirm 文案明示）。
 import { Button, Dropdown, Popconfirm, Space, Table, Tag, App as AntApp } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
 import { useEffect, useState } from 'react';
 import { errMsg } from '../../api/client';
-import { eraseUserData, exportUserData, listUsers, setUserRole } from '../../api/auth';
+import { eraseUserData, exportUserData, listUsers, setUserEnabled, setUserRole } from '../../api/auth';
 import type { UserSummaryView } from '../../types/api';
 import { useAuthStore } from '../../store/authStore';
 
@@ -37,7 +38,8 @@ export function UsersView() {
   const load = async () => {
     setLoading(true);
     try {
-      const res = await listUsers();
+      // include_disabled=true：管理台要看得见停用账号（否则无从恢复启用）。
+      const res = await listUsers(true);
       setUsers(res.users ?? []);
     } catch (e) {
       setUsers([]);
@@ -91,6 +93,23 @@ export function UsersView() {
     }
   };
 
+  const doEnableToggle = async (username: string, enabled: boolean) => {
+    setBusy(username);
+    try {
+      await setUserEnabled(username, enabled);
+      message.success(
+        enabled
+          ? `${username} 已恢复启用（重新登录即可使用）`
+          : `${username} 已停用（其存量登录态即刻失效，无需等待令牌过期）`,
+      );
+      await load();
+    } catch (e) {
+      message.error(errMsg(e, enabled ? '启用失败' : '停用失败'));
+    } finally {
+      setBusy('');
+    }
+  };
+
   const columns: ColumnsType<UserSummaryView> = [
     { title: '用户名', dataIndex: 'username', ellipsis: true },
     {
@@ -103,8 +122,26 @@ export function UsersView() {
       },
     },
     {
+      // 批次四百三十八：停用态进名册（账号生命周期闭环——看不到被停用的账号就无从恢复）。
+      title: '状态',
+      dataIndex: 'disabled',
+      width: 90,
+      render: (disabled: boolean) =>
+        disabled ? <Tag color="default">已停用</Tag> : <Tag color="green">正常</Tag>,
+    },
+    {
+      title: '最近登录',
+      dataIndex: 'last_login_at',
+      width: 180,
+      render: (v: string) => (
+        <span style={{ color: 'var(--ant-color-text-tertiary, #999)', fontSize: 12 }}>
+          {v ? new Date(v).toLocaleString() : '从未登录'}
+        </span>
+      ),
+    },
+    {
       title: '操作',
-      width: 320,
+      width: 400,
       render: (_, r) => {
         const isSelf = r.username === me;
         return (
@@ -122,6 +159,30 @@ export function UsersView() {
                 {isSelf ? '角色（本人不可改）' : '变更角色'}
               </Button>
             </Dropdown>
+            {r.disabled ? (
+              <Button
+                size="small"
+                loading={busy === r.username}
+                disabled={isSelf}
+                onClick={() => void doEnableToggle(r.username, true)}
+              >
+                恢复启用
+              </Button>
+            ) : (
+              <Popconfirm
+                title={`停用 ${r.username}？`}
+                description="停用后该账号立即无法登录，其已签发的登录态即刻失效；可在名册中恢复启用。"
+                okText="停用"
+                okButtonProps={{ danger: true }}
+                cancelText="取消"
+                disabled={busy === r.username}
+                onConfirm={() => void doEnableToggle(r.username, false)}
+              >
+                <Button size="small" danger disabled={isSelf || busy === r.username}>
+                  停用
+                </Button>
+              </Popconfirm>
+            )}
             <Button size="small" loading={busy === r.username} onClick={() => void doExport(r.username)}>
               导出数据
             </Button>
@@ -149,7 +210,7 @@ export function UsersView() {
       <Space style={{ marginBottom: 12 }}>
         <Button onClick={() => void load()}>刷新</Button>
         <span style={{ color: 'var(--ant-color-text-tertiary, #999)', fontSize: 12 }}>
-          角色变更生效于目标用户下次登录；停用账号不在名册。
+          角色变更生效于目标用户下次登录；停用即刻使该账号的登录态失效，账号行仍留在名册中可恢复。
         </span>
       </Space>
       <Table size="small" rowKey="username" loading={loading} columns={columns} dataSource={users} pagination={{ pageSize: 50, showSizeChanger: false }} />

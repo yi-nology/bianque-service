@@ -74,6 +74,10 @@ type PluginSvc struct {
 
 	// audit 管理操作审计（批次二百六十六；SetAudit 注入，nil=no-op）。
 	audit *audit.AuditSvc
+	// trashRetentionDays 历史版本保留期（批次四百三十八；conf plugin.trash_retention_days；
+	// 0=缺省 7，负数=永保留）。历史版本落在 experts/_trash/（可回滚找回），
+	// 此前无任何清理路径 ⇒ 每次升级留一份完整包 ⇒ 磁盘泄漏。
+	trashRetentionDays int
 }
 
 // SetAudit 注入审计面（run.go 装配；包装卸/启停是专家能力面变更，必须长期留痕）。
@@ -153,9 +157,16 @@ func (s *PluginSvc) List(ctx context.Context) ([]PluginAdminView, error) {
 
 // Install 安装 bundle（目录或 zip——zip 内为单个包目录或直接是包内容）。
 // 同名已存在即拒绝（升级走 Upgrade）；reload 校验失败自动回滚。
-func (s *PluginSvc) Install(ctx context.Context, src, operator string) (*PluginAdminView, error) {
+//
+// expectedFingerprint：**供应链完整性期望值**（批次四百三十八）——非空则逐字比对
+// 包内容 pack.yaml 的 sha256，不符即拒（首装无已知哈希时留空 = TOFU 语义不变）。
+func (s *PluginSvc) Install(ctx context.Context, src, expectedFingerprint, operator string) (*PluginAdminView, error) {
 	name, staged, err := s.stagePack(ctx, src)
 	if err != nil {
+		return nil, err
+	}
+	if err := verifyFingerprint(staged, expectedFingerprint); err != nil {
+		_ = os.RemoveAll(staged)
 		return nil, err
 	}
 	target := filepath.Join(s.expertsDir, name)
@@ -187,7 +198,7 @@ func (s *PluginSvc) Install(ctx context.Context, src, operator string) (*PluginA
 // provenance.json（市场来源标记）时，允许 core→market 原位接管——内置包被社区
 // 上游版替换、登记翻为 market（此后可正常升级/卸载；卸载后 `--init-experts`
 // 补缺即还原内置版）。无来源标记的匿名 bundle 仍不得动 core 包（铁律不破）。
-func (s *PluginSvc) Upgrade(ctx context.Context, name, src, operator string) (*PluginAdminView, error) {
+func (s *PluginSvc) Upgrade(ctx context.Context, name, src, expectedFingerprint, operator string) (*PluginAdminView, error) {
 	row, err := repo.GetPlugin(ctx, s.db, name)
 	if err != nil {
 		return nil, err
@@ -197,6 +208,10 @@ func (s *PluginSvc) Upgrade(ctx context.Context, name, src, operator string) (*P
 	}
 	newName, staged, err := s.stagePack(ctx, src)
 	if err != nil {
+		return nil, err
+	}
+	if err := verifyFingerprint(staged, expectedFingerprint); err != nil {
+		_ = os.RemoveAll(staged)
 		return nil, err
 	}
 	if newName != name {

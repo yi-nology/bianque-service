@@ -104,7 +104,7 @@ web-lint: ## 前端静态检查（eslint；package.json 早有 lint 脚本，但
 #                   （01500ce8「双跑竞态」在案）。
 ci-verify: fmt-check vet architecture-check web-test web-lint api-body-types-check \
 	ledger-sections-check makefile-refs-check doctor-env-check deploy-gate-check \
-	cover-gate tenant-check guard-check probe-check alert-metrics-check \
+	cover-gate tenant-check rbac-check guard-check probe-check alert-metrics-check \
 	scheduler-pkg-check config-ref-check config-check pack-lint ci-gate-parity-check \
 	shell-var-boundary-check ## CI 门禁聚合（判据源单一：本地 make verify 与 CI 跑同一份清单）
 
@@ -181,6 +181,9 @@ guard-check: ## 纪律门禁（锁纪律 / 迁移兼容 / runbook 命令可执�
 
 tenant-check: ## 租户过滤漏拼门禁（服务层租户读面须有共享判定面或显式声明；漏拼即红）
 	$(EXPORT) go run ./cmd/tool tenant-check
+
+rbac-check: ## 权限矩阵反漂移门禁（能力词须有生产消费点；矩阵单调/词表闭合；handler 层禁裸角色比较；批次四百三十八）
+	$(EXPORT) go run ./cmd/tool rbac-check
 
 pack-lint: ## 领域包静态校验（与 reload 同一矩阵；./experts 优先，缺目录回退内嵌 seed）
 	go run ./cmd/tool pack-lint

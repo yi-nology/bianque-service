@@ -50,6 +50,23 @@ func UpdateUserPassword(ctx context.Context, db *gorm.DB, id uint64, hash string
 
 // ── 邀请码 ──
 
+// SetUserDisabled 账号启停（批次四百三十八）：写 disabled_at（停用=置当前时刻，
+// 启用=清空）。
+//
+// 语义：disabled_at 非空 = 账号停用。停用的账号**不能登录**（登录面已强制执行），
+// 且其**存量 token 即刻作废**（角色对账收敛成 auth.RoleDisabled ⇒ 中间件 401）。
+//
+// ⚠️ 启用必须走 map 形态显式置 NULL：GORM 的 Update 传 nil 会跳过该列（不会清空）。
+func SetUserDisabled(ctx context.Context, db *gorm.DB, id uint64, disabled bool) error {
+	if disabled {
+		now := time.Now()
+		return db.WithContext(ctx).Model(&model.User{}).Where("id = ?", id).
+			Update("disabled_at", &now).Error
+	}
+	return db.WithContext(ctx).Model(&model.User{}).Where("id = ?", id).
+		Updates(map[string]any{"disabled_at": nil}).Error
+}
+
 // CreateInvite 登记邀请码（code 由服务层生成）。
 func CreateInvite(ctx context.Context, db *gorm.DB, code, createdBy string) error {
 	return db.WithContext(ctx).Create(&model.InviteCode{Code: code, CreatedBy: createdBy, CreatedAt: time.Now()}).Error

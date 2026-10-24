@@ -1322,3 +1322,13 @@ func _migratechainMw() []app.HandlerFunc {
 	// your code...
 	return nil
 }
+
+func _setuserenabledMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _rollbackpluginMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}

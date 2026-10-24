@@ -55,6 +55,8 @@ const (
 	AuditUserRoleSet      = "user.role.set" // 批次二百六十七
 	AuditUserExport       = "user.export"   // 批次二百六十八
 	AuditUserErase        = "user.erase"    // 批次二百六十八
+	AuditUserDisable      = "user.disable"  // 批次四百三十八（账号停用：存量 token 即时作废）
+	AuditUserEnable       = "user.enable"   // 批次四百三十八（账号恢复启用）
 
 	AuditCredentialCreate = "credential.create"
 	AuditCredentialUpdate = "credential.update"
@@ -70,6 +72,7 @@ const (
 	AuditPluginUninstall = "plugin.uninstall"
 	AuditPluginEnable    = "plugin.enable"
 	AuditPluginDisable   = "plugin.disable"
+	AuditPluginRollback  = "plugin.rollback" // 批次四百三十八（回滚到历史版本）
 
 	AuditTeamCreate     = "team.create"
 	AuditTeamUpdate     = "team.update"

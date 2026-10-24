@@ -40,13 +40,18 @@ type Viewer struct {
 }
 
 func (v Viewer) Anonymous() bool { return v.Role == bianqueauth.RoleAnonymous }
-func (v Viewer) Admin() bool     { return v.Role == bianqueauth.RoleAdmin }
-func (v Viewer) LoggedIn() bool {
-	// viewer（批次二百六十七只读档）是登录身份：读面（团队可见性/凭证列表/配额）
-	// 与 user 同权，写面由全局写闸拦（run_http viewerWriteBlocked），不在此分叉。
-	return v.Role == bianqueauth.RoleAdmin || v.Role == bianqueauth.RoleUser ||
-		v.Role == bianqueauth.RoleViewer
-}
+
+// Admin 是否持有管理面能力（**矩阵派生**，批次四百三十八：此前是角色字面量比较——
+// 能力判定与 internal/auth 的能力矩阵各说各话，矩阵因此退化为装饰品）。
+// 语义等价性：admin 是唯一持 PermAdminManage 的档位 ⇒ 与旧「role==admin」逐字一致。
+func (v Viewer) Admin() bool { return bianqueauth.Can(v.Role, bianqueauth.PermAdminManage) }
+
+// LoggedIn 是否持有平台读面能力（**矩阵派生**，同上）。
+//
+// viewer（批次二百六十七只读档）是登录身份：读面（团队可见性/凭证列表/配额）
+// 与 user 同权，写面由全局写闸拦（run_http viewerWriteBlocked），不在此分叉。
+// 语义等价性：admin|user|viewer 恰是 PermPlatformRead 的持档集合。
+func (v Viewer) LoggedIn() bool { return bianqueauth.Can(v.Role, bianqueauth.PermPlatformRead) }
 
 // AnonIdentity 匿名身份合成：clientID 空（非浏览器客户端）回落按 IP 锚定——隔离与
 // 配额依然成立（同一出口 IP 共享一份额度，XFF 可轮换的对抗面留给登录闸门）。
@@ -100,8 +105,12 @@ type UserSvc struct {
 	// roleMu/roleCache 角色对账 TTL 缓存（批次二百七十二 即时吊销面）：authn 中间件
 	// 每请求对账 DB 角色覆盖 JWT claim，缓存吸收 DB 压力——SetRole 本副本即刻失效，
 	// 跨副本收敛 ≤ roleCacheTTL。
+	//
+	// ⚠️ **两级键（用户名 → claimRole → 条目）**，批次四百三十八：对账结果依赖
+	// claimRole（「claim 说匿名 ⇒ 终态匿名」），单键会让不同 claim 共用一条缓存
+	// ⇒ 缓存命中绕过全部规则（详见 ResolveRole 注释）。
 	roleMu    sync.Mutex
-	roleCache map[string]roleCacheEntry
+	roleCache map[string]map[string]roleCacheEntry
 }
 
 // roleCacheEntry 角色缓存行。
@@ -120,7 +129,7 @@ func (s *UserSvc) SetAudit(a *audit.AuditSvc) *UserSvc { s.audit = a; return s }
 // NewUserSvc 构造（ttl=签发 token 有效期；配额与播种经 Set* 注入）。
 func NewUserSvc(db *gorm.DB, ttl time.Duration) *UserSvc {
 	return &UserSvc{db: db, ttl: ttl, loginFails: map[string]*loginFailState{}, ipFails: map[string]*loginFailState{},
-		roleCache: map[string]roleCacheEntry{},
+		roleCache: map[string]map[string]roleCacheEntry{},
 		anonDaily: 0, anonIPDaily: 0, userDaily: 0, regIPDaily: 0, oidcAutoLink: true}
 }
 
@@ -591,10 +600,86 @@ func (s *UserSvc) checkTokenBudget(ctx context.Context, v Viewer) error {
 
 // List 用户名册（批次二百四十九：团队加成员选择器数据源；admin 面——handler 守卫，
 // 非特权身份不做用户枚举）。停用账号不回（不可入队）。
+// List 活跃账号名册（**停用账号不回**；成员选择器的数据源）。
+//
+// ⚠️ 与 ListAll 分面（批次四百三十八）：同一个名册端点服务两个**需求相反**的消费面
+// ——账号生命周期管理台要**看得见**停用账号（否则无从恢复），而团队加成员选择器
+// **不该**列出停用账号（不能把停用账号加进团队）。⇒ 两个方法分面，各按需取用，
+// 不让一个语义同时满足两个相反要求。
 func (s *UserSvc) List(ctx context.Context) ([]model.User, error) {
 	var out []model.User
 	err := s.db.WithContext(ctx).Where("disabled_at IS NULL").Order("username ASC").Find(&out).Error
 	return out, err
+}
+
+// ListAll 全量账号名册（**含停用账号**；账号生命周期管理台的数据源）。
+//
+// 批次四百三十八：此前停用是**不可达的能力**（执行面齐备、控制面缺失），本方法
+// 与 SetEnabled 一同补齐闭环——管理台看得见停用态，才能恢复启用。
+func (s *UserSvc) ListAll(ctx context.Context) ([]model.User, error) {
+	var out []model.User
+	err := s.db.WithContext(ctx).Order("username ASC").Find(&out).Error
+	return out, err
+}
+
+// SetEnabled 账号启停（批次四百三十八，企业级账号生命周期闭环）。
+//
+// ⚠️ **此前该能力只有执行面没有控制面**：`bq_user.disabled_at` 列存在、登录面
+// 强制执行（停用账号拒登录）、名册过滤停用账号、SetRole 的降级守卫还按「未停用
+// admin」计数——但**全仓无任何写 disabled_at 的路径** ⇒ 停用是一个**不可达的能力**
+// （典型的「声明面 ≠ 执行面」镜像形态：执行侧齐备、控制侧缺失）。
+//
+// 守卫链（与 SetRole 同款纪律）：
+//   - 词表/目标存在；
+//   - **不可停用自己**（防自锁，转让语义走另一 admin）；
+//   - **最后一个未停用 admin 不可停用**（平台失管恢复成本远高于单点风险）；
+//   - 写 disabled_at → 清角色对账缓存（即时吊销：本副本下次请求即生效）→ 审计留痕。
+//
+// 生效时点：停用后该账号的**存量 JWT 即刻作废**（角色对账收敛成 auth.RoleDisabled
+// ⇒ 中间件 401），不等 TTL；启用后重新登录即恢复。
+func (s *UserSvc) SetEnabled(ctx context.Context, operator, username string, enabled bool) (*model.User, error) {
+	u, err := repo.GetUserByUsername(ctx, s.db, username)
+	if err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, ekiterrors.NewNotFoundError(fmt.Sprintf("账号不存在: %s", username))
+		}
+		return nil, err
+	}
+	disabled := !enabled
+	if disabled && operator == username {
+		return nil, ekiterrors.NewBadRequestError("不可停用自己（由另一管理员操作）")
+	}
+	if disabled && u.Role == bianqueauth.RoleAdmin {
+		n, cerr := repo.CountAdmins(ctx, s.db)
+		if cerr != nil {
+			return nil, cerr
+		}
+		if n <= 1 {
+			return nil, ekiterrors.NewBadRequestError("最后一个管理员不可停用（平台须保留至少一名可用 admin）")
+		}
+	}
+	if err := repo.SetUserDisabled(ctx, s.db, u.ID, disabled); err != nil {
+		return nil, err
+	}
+	if disabled {
+		now := time.Now()
+		u.DisabledAt = &now
+	} else {
+		u.DisabledAt = nil
+	}
+	// 即时吊销（批272 同款）：清本副本的角色对账缓存 —— 停用后存量 token 下次请求
+	// 即被改写成停用档（不等 30s 缓存 TTL）。
+	s.roleMu.Lock()
+	delete(s.roleCache, username)
+	s.roleMu.Unlock()
+	action := audit.AuditUserEnable
+	if disabled {
+		action = audit.AuditUserDisable
+	}
+	s.audit.Record(audit.AuditEntry{Actor: operator, Role: bianqueauth.RoleAdmin, Action: action,
+		ResourceType: "user", ResourceID: username,
+		Detail: map[string]any{"enabled": enabled}})
+	return u, nil
 }
 
 // SetRole 全局角色变更（批次二百六十七；admin-only 由 handler 守卫）。
@@ -647,23 +732,36 @@ func (s *UserSvc) SetRole(ctx context.Context, operator, username, role string) 
 // 不在墓碑（CLI -mint 签发的运维 token 等从未有行身份）=按 claim fail-open（运维面
 // 不被误杀——262 A24 形态实弹）；DB 故障同 fail-open。detached 2s 超时+全路径缓存
 // （含负结果，CLI token 高频命中零 DB 跳）。
+//
+// ⚠️ **缓存键必须含 claimRole**（批次四百三十八修复的真实缺陷）：对账结果**依赖
+// claimRole**——「claim 说匿名 ⇒ 终态匿名」这条安全规则（2026-10-23 安全评测）
+// 只有在 claimRole=anonymous 时才成立。此前缓存按**用户名单键**，⇒ 缓存命中直接
+// 返回缓存值、**跳过全部规则** ⇒ 同一账号的「浏览器登录 token（claim=admin）」与
+// 「分享 token / CLI -mint token（claim=anonymous）」共用一条缓存 ⇒ 后者会拿到前者
+// 的 DB 角色 ⇒ **DB 角色被用来「往上抬」匿名 claim**（恰是那条规则要防的形态）。
+// ⇒ 缓存改为「用户名 → claimRole → 条目」两级：语义正确的隔离，SetRole/SetEnabled
+// 的失效仍按用户名整档清空。
 func (s *UserSvc) ResolveRole(username, claimRole string) string {
 	if s == nil || username == "" {
 		return claimRole
 	}
 	s.roleMu.Lock()
-	if e, ok := s.roleCache[username]; ok && time.Since(e.at) < roleCacheTTL {
-		s.roleMu.Unlock()
-		return e.role
+	if m, ok := s.roleCache[username]; ok {
+		if e, ok2 := m[claimRole]; ok2 && time.Since(e.at) < roleCacheTTL {
+			s.roleMu.Unlock()
+			return e.role
+		}
 	}
 	s.roleMu.Unlock()
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
 	role := claimRole
 	u, err := repo.GetUserByUsername(ctx, s.db, username)
+	disabled := false
 	switch {
 	case err == nil:
 		role = u.Role
+		disabled = u.DisabledAt != nil
 	case errors.Is(err, gorm.ErrRecordNotFound):
 		// 查无此人：墓碑（erased 匿名化）→ anonymous；否则 claim fail-open
 		//（CLI -mint 签发的运维 token 从未在用户表落行——262 A24 形态实弹，
@@ -688,8 +786,22 @@ func (s *UserSvc) ResolveRole(username, claimRole string) string {
 	if claimRole == bianqueauth.RoleAnonymous {
 		role = bianqueauth.RoleAnonymous
 	}
+	// 停用账号收敛成停用档（批次四百三十八）：**存量 token 即刻作废**——不等 JWT
+	// TTL（12h）。停用档在能力矩阵里无任何能力（矩阵查表恒 false）⇒ 写面/读面/
+	// 管理面全拒，且中间件对该档直接 401（auth.Middleware）。
+	//
+	// ⚠️ 放在「claim 说匿名 ⇒ 终态匿名」**之后**：分享 JWT（role=anonymous）的
+	// 主体不是账号行，不该被账号的停用态影响（分享链接是 URL 凭据，不是身份）。
+	if disabled && role != bianqueauth.RoleAnonymous {
+		role = bianqueauth.RoleDisabled
+	}
 	s.roleMu.Lock()
-	s.roleCache[username] = roleCacheEntry{role: role, at: time.Now()}
+	m, ok := s.roleCache[username]
+	if !ok {
+		m = map[string]roleCacheEntry{}
+		s.roleCache[username] = m
+	}
+	m[claimRole] = roleCacheEntry{role: role, at: time.Now()}
 	s.roleMu.Unlock()
 	return role
 }

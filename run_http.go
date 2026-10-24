@@ -205,12 +205,18 @@ var viewerWriteExempt = []string{
 	"/api/v1/auth/oidc/",
 }
 
-// viewerWriteBlocked viewer 只读闸谓词（批次二百六十七；纯函数独立于装配便于钉测）：
-// 仅 role=viewer 且写方法（非 GET/HEAD/OPTIONS）且不在豁免表时拦截。anonymous 不拦
-// （匿名提问=建会话是 isolation 既有产品语义）；admin/user 不拦（写面分档由
-// requireAdmin/requireLogin/团队守卫既有语义承担，权限矩阵单源 internal/auth/rbac.go）。
+// viewerWriteBlocked 只读档写闸谓词（批次二百六十七；**批次四百三十八：档位判定改
+// 矩阵派生**）。纯函数独立于装配便于钉测：
+//
+//   - 档位判定：只读档（**能力集不含任何写类能力**——由 internal/auth 的能力矩阵
+//     推导，不再硬编码「role==viewer」）⇒ 写面全禁；
+//   - 匿名档豁免（匿名写面由 anon 配额闸治理，见 auth.WriteBlocked）；
+//   - 写方法 = 非 GET/HEAD/OPTIONS；豁免前缀表让只读账户仍能走身份流程（重新登录/
+//     改自己口令/OIDC 流转——否则 viewer 一旦 token 过期即被永久锁死在系统外）。
+//
+// 语义等价性：矩阵下唯一「零写类能力」的档位就是 viewer ⇒ 与旧实现逐字一致。
 func viewerWriteBlocked(role, method, path string) bool {
-	if role != bianqueauth.RoleViewer {
+	if !bianqueauth.WriteBlocked(role) {
 		return false
 	}
 	switch method {

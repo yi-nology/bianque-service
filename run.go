@@ -1322,9 +1322,19 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 	// reload 直连 experts.Reload（校验矩阵+引擎热替换单点；安装失败由 PluginSvc 回滚目录）。
 	plugins := service.NewPluginSvc(db, &snapStore, cfg.Experts.Dir)
 	plugins.SetAudit(auditSvc)
+	plugins.SetTrashRetention(cfg.Plugin.TrashRetentionDays)
 	plugins.SetReload(func(ctx context.Context) error { _, _, err := experts.Reload(ctx); return err })
 	if err := plugins.SeedCore(rootCtx); err != nil {
 		return fmt.Errorf("core 插件播种失败: %w", err)
+	}
+	// 历史版本清扫（批次四百三十八）：升级/卸载把旧版留在 experts/_trash/（可回滚找回），
+	// 此前**无任何清理路径** ⇒ 每次升级留一份完整包 ⇒ 磁盘泄漏。启动时清一次
+	// （保留期默认 7 天，conf plugin.trash_retention_days 可调；负数=永保留）。
+	// ⚠️ 清扫失败**不阻启动**（ housekeeping 失败不该拖垮平台）——只记日志。
+	if n, gcErr := plugins.GCTrash(rootCtx); gcErr != nil {
+		log.Warnf("插件历史版本清扫失败（不阻启动）: %v", gcErr)
+	} else if n > 0 {
+		log.Infof("插件历史版本清扫：清理 %d 个过期条目（保留期 %d 天）", n, cfg.Plugin.TrashRetentionDays)
 	}
 	// 可观测 callbacks + cluster leader 选举（见 run_services.go setupObservability）。
 	obsCtx, isLeader, err := setupObservability(rootCtx, cfg, app, log, sqlDB, instanceID, usageSink)

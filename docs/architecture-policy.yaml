@@ -244,8 +244,11 @@ modules:
     # model + repo = 链模板模型迁移工具（chain-migrate，批次四百零九）：要读
     #   bq_chain_template 行并写回迁移后的 spec ⇒ 经 repo 走数据层、经 model 取
     #   行结构。工具面读业务库是既有形态（kbclean 亦然），不新开方向。
+    # auth = 权限矩阵反漂移门禁（rbac-check，批次四百三十八）：门禁要消费
+    #   internal/auth 的能力矩阵**事实源**（单调性/词表/持档判定不自造副本——
+    #   自造副本 = 第二个事实源 = 漂移），故登记该内部依赖方向。
     requires: [agents, conf, engine, kbgroup, memstore, service, deploy, tscodegen, tenantpolicy,
-               model, repo,
+               model, repo, auth,
                ext:github.com/oagentkit, ext:github.com/yi-nology, ext:github.com/oekit]
     owner: platform
     managed: true

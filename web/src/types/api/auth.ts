@@ -79,11 +79,26 @@ export interface RevokeInviteReq {
   code: string;
 }
 
-// UserSummaryView 用户名册行（批次二百四十九：团队加成员选择器数据源；admin 面，
-// 停用账号不回）。
+// UserSummaryView 用户名册行（批次二百四十九：团队加成员选择器数据源；admin 面）。
 export interface UserSummaryView {
   username: string;
   role: string;
+  // 批次四百三十八：账号停用态
+  disabled: boolean;
+  // 批次四百三十八：最近登录时刻（空=从未登录）
+  last_login_at: string;
+  // 批次四百三十八：账号创建时刻
+  created_at: string;
+}
+
+// ListUsersReq 名册查询参数（批次四百三十八）。
+// ⚠️ **同一个名册端点服务两个需求相反的消费面**：账号生命周期管理台要**看得见**
+// 停用账号（否则无从恢复），而团队加成员选择器**不该**列出停用账号（不能把停用
+// 账号加进团队）⇒ 用显式开关分面，而不是让一个语义同时满足两个相反要求。
+// 缺省（不传）= 只回未停用账号（**既有语义不变**）。
+export interface ListUsersReq {
+  // true=含停用账号（管理台）；缺省=只回未停用
+  include_disabled?: boolean;
 }
 
 export interface ListUsersView {
@@ -101,6 +116,20 @@ export interface SetUserRoleReq {
 export interface SetUserRoleView {
   username: string;
   role: string;
+}
+
+// 账号启停（批次四百三十八）：企业级账号生命周期闭环的**控制面**（此前只有执行面：
+// disabled_at 列存在且登录面强制执行，却无任何写路径 ⇒ 停用不可达）。
+// 语义：enabled=false=停用（存量 token 即刻作废，不等 JWT TTL）；true=恢复启用。
+// 守卫链在 service.UserSvc.SetEnabled（不可停用自己 / 最后一个 admin 不可停用）。
+export interface SetUserEnabledReq {
+  username: string;
+  enabled: boolean;
+}
+
+export interface SetUserEnabledView {
+  username: string;
+  enabled: boolean;
 }
 
 // 数据主体权利面（批次二百六十八，GDPR 导出/删除）。bundle/report 为 JSON 字符串

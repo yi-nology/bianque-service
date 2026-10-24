@@ -76,6 +76,8 @@ export interface ListPluginAdminView {
 export interface InstallPluginReq {
   // bundle（目录或 zip；zip 顶层为包内容或单层包目录）
   path: string;
+  // 批次四百三十八：供应链完整性期望值（pack.yaml sha256；非空即校验，不符即拒；空=TOFU 语义不变）
+  expected_fingerprint?: string;
 }
 
 export interface PluginOpView {
@@ -89,6 +91,8 @@ export interface UpgradePluginReq {
   name: string;
   // 新版 bundle
   path: string;
+  // 批次四百三十八：供应链完整性期望值（pack.yaml sha256）
+  expected_fingerprint?: string;
 }
 
 export interface PluginNameReq {

@@ -1,0 +1,191 @@
+// 插件生命周期治理判据（批次四百三十八）：历史版本清扫 + 回滚 + 供应链完整性校验。
+//
+// 三条判据各打**真实形态**（不自己复刻实现逻辑——自己复刻 ⇒ 改生产代码不会红 ⇒ 假绿）：
+//   - 清扫：造一个「时间戳在名里的真历史版本目录」与一个保留期内的，判只有过期的被清；
+//   - 回滚：真升级一次（⇒ 旧版真进 _trash）再回滚，判目录内容与登记行都回到旧版；
+//   - 完整性：拿真 pack.yaml 算 sha256，判期望值不符即拒、期望值相符即过。
+package plugin
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+// writePack 造一个最小包目录（pack.yaml 带指定版本）。
+func writePack(t *testing.T, dir, name, version string) {
+	t.Helper()
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	body := "api_version: 1\nname: " + name + "\nversion: " + version + "\n"
+	if err := os.WriteFile(filepath.Join(dir, "pack.yaml"), []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// TestGCTrashRemovesOnlyExpired 历史版本清扫：过期的清掉、保留期内的留下。
+func TestGCTrashRemovesOnlyExpired(t *testing.T) {
+	svc, root, _ := pluginFixture(t)
+	svc.SetTrashRetention(7)
+	trashDir := filepath.Join(root, "_trash")
+	old := filepath.Join(trashDir, "demo-"+time.Now().Add(-30*24*time.Hour).Format("20060102-150405.000000000"))
+	fresh := filepath.Join(trashDir, "demo-"+time.Now().Format("20060102-150405.000000000"))
+	for _, d := range []string{old, fresh} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// 暂存残留：mtime 很旧 ⇒ 该清；mtime 很新 ⇒ 不该清。
+	stale := filepath.Join(root, "_staging", "bundle-1")
+	freshStage := filepath.Join(root, "_staging", "bundle-2")
+	for _, d := range []string{stale, freshStage} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	oldTime := time.Now().Add(-30 * 24 * time.Hour)
+	if err := os.Chtimes(stale, oldTime, oldTime); err != nil {
+		t.Fatal(err)
+	}
+
+	n, err := svc.GCTrash(context.Background())
+	if err != nil {
+		t.Fatalf("GC: %v", err)
+	}
+	if n != 2 {
+		t.Fatalf("应清 2 个（1 历史版本 + 1 暂存残留），实得 %d", n)
+	}
+	if _, err := os.Stat(old); err == nil {
+		t.Fatal("过期历史版本应被清")
+	}
+	if _, err := os.Stat(fresh); err != nil {
+		t.Fatal("保留期内历史版本不该被清")
+	}
+	if _, err := os.Stat(stale); err == nil {
+		t.Fatal("过期暂存残留应被清")
+	}
+	if _, err := os.Stat(freshStage); err != nil {
+		t.Fatal("新暂存残留不该被清（并发安装面）")
+	}
+}
+
+// TestGCTrashKeepsAllWhenNeverExpire 保留期=永保留（负数）⇒ 一律不清。
+func TestGCTrashKeepsAllWhenNeverExpire(t *testing.T) {
+	svc, root, _ := pluginFixture(t)
+	svc.SetTrashRetention(-1)
+	old := filepath.Join(root, "_trash", "demo-"+time.Now().Add(-365*24*time.Hour).Format("20060102-150405.000000000"))
+	if err := os.MkdirAll(old, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	n, err := svc.GCTrash(context.Background())
+	if err != nil {
+		t.Fatalf("GC: %v", err)
+	}
+	if n != 0 {
+		t.Fatalf("永保留期不该清任何东西，实得 %d", n)
+	}
+	if _, err := os.Stat(old); err != nil {
+		t.Fatal("永保留期下历史版本不该被清")
+	}
+}
+
+// TestRollbackRestoresPreviousVersion 回滚：目录与登记行都回到旧版。
+func TestRollbackRestoresPreviousVersion(t *testing.T) {
+	svc, root, _ := pluginFixture(t)
+	ctx := context.Background()
+
+	// 先装 v1（正路：bundle → 安装 → 登记行 v1）。
+	bundleV1 := mkBundle(t, t.TempDir(), "demo")
+	if err := os.WriteFile(filepath.Join(bundleV1, "demo", "pack.yaml"),
+		[]byte("api_version: 1\nname: demo\nversion: 1.0.0\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.Install(ctx, filepath.Join(bundleV1, "demo"), "", "t"); err != nil {
+		t.Fatalf("安装 v1: %v", err)
+	}
+	bundleV2 := mkBundle(t, t.TempDir(), "demo")
+	if err := os.WriteFile(filepath.Join(bundleV2, "demo", "pack.yaml"),
+		[]byte("api_version: 1\nname: demo\nversion: 2.0.0\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.Upgrade(ctx, "demo", filepath.Join(bundleV2, "demo"), "", "t"); err != nil {
+		t.Fatalf("升级 v2: %v", err)
+	}
+	// 当前是 v2，旧版 v1 在 _trash。
+	raw, err := os.ReadFile(filepath.Join(root, "demo", "pack.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(raw), "2.0.0") {
+		t.Fatalf("升级后应是 v2，得到 %s", raw)
+	}
+	// 回滚。
+	view, err := svc.Rollback(ctx, "demo", "t")
+	if err != nil {
+		t.Fatalf("回滚: %v", err)
+	}
+	raw, err = os.ReadFile(filepath.Join(root, "demo", "pack.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(raw), "1.0.0") {
+		t.Fatalf("回滚后目录应回到 v1，得到 %s", raw)
+	}
+	if view.Version != "1.0.0" {
+		t.Fatalf("回滚后登记行版本应回 v1，得到 %s", view.Version)
+	}
+	// 当前版本（v2）也应被保留在 _trash（回滚可再回滚）。
+	found := false
+	entries, _ := os.ReadDir(filepath.Join(root, "_trash"))
+	for _, e := range entries {
+		if e.IsDir() && len(e.Name()) > len("demo-") && e.Name()[:len("demo-")] == "demo-" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatal("回滚后当前版本应留在 _trash（回滚可再回滚）")
+	}
+}
+
+// TestRollbackWithoutHistory 无历史版本 ⇒ 明确报错（不是静默成功）。
+func TestRollbackWithoutHistory(t *testing.T) {
+	svc, _, _ := pluginFixture(t)
+	ctx := context.Background()
+	if _, err := svc.Install(ctx, filepath.Join(mkBundle(t, t.TempDir(), "demo"), "demo"), "", "t"); err != nil {
+		t.Fatalf("安装: %v", err)
+	}
+	if _, err := svc.Rollback(ctx, "demo", "t"); err == nil {
+		t.Fatal("无历史版本应报错")
+	}
+}
+
+// TestInstallRejectsMismatchedFingerprint 供应链完整性：期望指纹不符即拒。
+func TestInstallRejectsMismatchedFingerprint(t *testing.T) {
+	svc, root, _ := pluginFixture(t)
+	ctx := context.Background()
+	bundle := mkBundle(t, t.TempDir(), "demo")
+
+	// 期望值不符 ⇒ 拒，且**不得落盘**（原子性：失败不留半装状态）。
+	if _, err := svc.Install(ctx, filepath.Join(bundle, "demo"), "deadbeef", "t"); err == nil {
+		t.Fatal("指纹不符应拒")
+	}
+	if _, err := os.Stat(filepath.Join(root, "demo")); err == nil {
+		t.Fatal("指纹不符时不得激活包目录")
+	}
+	// 期望值相符 ⇒ 过。
+	fp, err := fileFingerprint(filepath.Join(bundle, "demo", "pack.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.Install(ctx, filepath.Join(bundle, "demo"), fp, "t"); err != nil {
+		t.Fatalf("指纹相符应过: %v", err)
+	}
+	// 期望值大小写不敏感（hex 大小写不该成为拒绝理由）。
+	if _, err := svc.Upgrade(ctx, "demo", filepath.Join(bundle, "demo"), strings.ToUpper(fp), "t"); err != nil {
+		t.Fatalf("指纹大小写不敏感: %v", err)
+	}
+}

@@ -6034,3 +6034,73 @@ obsx 追踪贯穿。详见 `docs/PHASE2_PLAN.md` 与 git 历史（48d6940 收官
 
 ### Verification
 - go vet / golangci-lint 0 issues；单测全绿；e2e 352/352 PASS（BQ_E2E_PORT=8933 隔离）。
+
+## [Phase④] - 2026-10-25 · 批次四百三十八 · 用户 / 权限 / 服务插件三面的企业级收口
+
+### Fixed
+- ⭐ **权限矩阵此前是「装饰性单源」**（`internal/auth/rbac.go`）：8 条能力词在生产代码
+  **零消费**（只有单测引用它），真实执行面是另外三套并行机制（`requireAdmin` /
+  `requireLogin` 的角色字面量比较 + `viewerWriteBlocked` 的硬编码档位闸）⇒ 文件头
+  承诺的「安全评审对照本表即可穷举角色能力」**此前是假的**——表与执行面之间没有任何
+  连线（新增能力词零效果、端点挪档表不变）＝**死条文**的典型形态。
+  ⇒ **接上执行体**：`requireAdmin` / `requireLogin` / `Viewer.Admin()` /
+  `Viewer.LoggedIn()` / `viewerWriteBlocked` 全部改为**矩阵派生**；新增域级守卫
+  `requirePerm` 把 23 个管理面端点按域接到精确能力词（用户面/插件面/凭证管辖面/
+  设置面/审计面）。只读档的判定由矩阵**推导**（能力集不含任何写类权限 ⇒ 写面全禁），
+  不再硬编码 `role == viewer`。
+- ⭐ **账号停用此前是「不可达的能力」**（镜像形态）：`bq_user.disabled_at` 列存在、
+  登录面**强制执行**、名册过滤停用账号、`SetRole` 的降级守卫还按「未停用 admin」计数，
+  但**全仓无任何写 `disabled_at` 的路径** ⇒ 停用只能看不能做。
+  ⇒ 新增 `POST /api/v1/users/:username/enabled` + `UserSvc.SetEnabled`（admin 面，
+  守卫链：不可停用自己 / 最后一个未停用 admin 不可停用）；**存量 token 即刻作废**
+  （不等 JWT TTL 12h——角色对账收敛成新档 `auth.RoleDisabled`，矩阵里无任何能力，
+  中间件 401）。⚠️ 不让停用账号收敛成 `anonymous`：anonymous 是公开档（可匿名建会话），
+  收敛成它等于「身份被抹掉但通行还在」。
+- ⭐ **角色对账缓存键缺陷**（本轮挖出）：缓存此前按**用户名单键** ⇒ 缓存命中**跳过全部
+  规则** ⇒ 同一账号的「浏览器登录 token（claim=admin）」与「分享 / CLI token
+  （claim=anonymous）」共用一条缓存 ⇒ **DB 角色被用来把匿名 claim 往上抬**（恰是
+  2026-10-23 安全评测那条「claim 说匿名 ⇒ 终态匿名」要防的形态）⇒ 改为两级键
+  （用户名 → claimRole → 条目）。
+- ⭐ **插件历史版本无限堆积**（磁盘泄漏）：每次升级/卸载把旧版移入 `experts/_trash/`，
+  全仓**无任何清理路径** ⇒ 每次升级留一份完整包（领域包可达数十 MB）⇒ 新增
+  `GCTrash`（启动时清一次，`plugin.trash_retention_days` 可调，缺省 7 天，负数=永保留）。
+- ⭐ **插件升级无回退面**：旧版躺在 `_trash/` 里但没有任何入口能装回去 ⇒ 装到坏包只能
+  手工搬目录 ⇒ 新增 `POST /api/v1/plugins/:name/rollback`（当前版本亦退场 ⇒ 回滚可再
+  回滚；校验矩阵不过即双向还原）。
+- ⭐ **`hz update` 会静默删掉手写路由**（`/api/v1/overview/activity`，SSE，刻意不进
+  IDL）：生成器只认 IDL 声明 ⇒ 该路由行被删；而既有契约门禁对这条**无牙**（例外清单只
+  豁免孤儿报错、**不要求**例外路由真在注册表里 ⇒ 路由被删时门禁一声不吭）⇒ 补
+  `TestHandWrittenRoutesRegistered`：例外清单每条**必须真在注册表里**。
+
+### Added
+- **门禁 `rbac-check`**（`internal/tooling/rbaccheck`，已进 `ci-verify`）：五条判据——
+  无装饰权限（声明处与测试都**不算**消费点）、矩阵单调、角色词表闭合、无「无人持有的
+  能力词」、**handler 层禁裸全局角色比较**。真相源纪律：矩阵语义**直接消费
+  `internal/auth` 包**（不自造副本——自造 = 第二个事实源 = 漂移）。
+- **供应链完整性校验**：安装/升级可携带 `expected_fingerprint`（pack.yaml sha256），
+  不符即拒 ⇒ 完整性从事后「看」变成事前「卡」（此前登记 fingerprint 只写不校 = 纯 TOFU）。
+- **账号启停前端入口**：用户管理页加「状态」列（正常/已停用）、「最近登录」列、
+  停用 / 恢复启用按钮（停用走二次确认）。
+- **插件回滚前端入口**：插件卡片「…」菜单加「回滚到上一版本」+ 指纹短哈希展示。
+
+### Changed
+- **能力矩阵按现实订正三处「注释与实现分家」**：`PermTeamManage` 旧注释写 admin 独占而
+  实现是 `requireLogin`（登录档即可建团）⇒ 按现实登记 admin|user（**零行为变更**）；
+  `anonymous` 旧注释写「空集」而实现是「匿名可建会话」（isolation 产品语义）⇒ 按事实
+  登记 `session.write`——**矩阵要陈述事实**；凭证「自建」与「管辖他人凭证」**拆成两条**
+  （合并会让「user 可写凭证」被读成「user 可管他人凭证」）。
+- **名册分面**：同一个名册端点服务两个**需求相反**的消费面——账号生命周期管理台要
+  **看得见**停用账号（否则无从恢复），团队加成员选择器**不该**列出停用账号（不能把
+  停用账号加进团队）⇒ 显式开关 `include_disabled`（缺省 = 只回未停用，**既有语义不变**），
+  服务层分 `List` / `ListAll`。
+- 配置文件新增 `plugin.trash_retention_days`（`docs/CONFIG_REFERENCE.md` 已同步）。
+
+### Verification
+- 反向验证三组真仓实弹：注入装饰权限 + 裸角色比较 ⇒ 门禁精准红在两处；角色对账缓存
+  退回单键 ⇒ 「匿名 claim 不得被缓存升格」红；还原全部复绿。
+- 门禁：架构门禁（policy 先登记 `tooling → auth` 依赖方向）、fmt、vet、`rbac-check`、
+  ci-gate-parity（22 道）、makefile-refs、config-check、config-ref、前端 vitest
+  743 条 + eslint 0 error。
+- ⚠️ `internal/agents` 两条红来自**另一会话未提交的在途改动**（`changes.go` /
+  `changes_test.go`），已用干净 worktree 实证 HEAD 036de9cb 上该包全绿 ⇒ 与本轮无关，
+  不动他人领地。

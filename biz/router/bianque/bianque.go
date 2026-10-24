@@ -55,7 +55,6 @@ func Register(r *server.Hertz) {
 			_chains := _v1.Group("/chains", _chainsMw()...)
 			_chains.POST("/create", append(_createchainMw(), bianque.CreateChain)...)
 			_chains.GET("/def", append(_getchaindefMw(), bianque.GetChainDef)...)
-			_chains.GET("/var-keys", append(_getchainvarkeysMw(), bianque.GetChainVarKeys)...)
 			_chains.POST("/delete", append(_deletechainMw(), bianque.DeleteChain)...)
 			_chains.POST("/enabled", append(_setchainenabledMw(), bianque.SetChainEnabled)...)
 			_chains.GET("/get", append(_getchainMw(), bianque.GetChain)...)
@@ -68,6 +67,7 @@ func Register(r *server.Hertz) {
 			_chains.GET("/runs", append(_listchainrunsMw(), bianque.ListChainRuns)...)
 			_chains.POST("/update", append(_updatechainMw(), bianque.UpdateChain)...)
 			_chains.POST("/validate", append(_validatechainspecMw(), bianque.ValidateChainSpec)...)
+			_chains.GET("/var-keys", append(_getchainvarkeysMw(), bianque.GetChainVarKeys)...)
 			_v1.GET("/credential-types", append(_listcredentialtypesMw(), bianque.ListCredentialTypes)...)
 			_v1.GET("/credentials", append(_listcredentialsMw(), bianque.ListCredentials)...)
 			_credentials := _v1.Group("/credentials", _credentialsMw()...)
@@ -113,6 +113,15 @@ func Register(r *server.Hertz) {
 			_v1.GET("/models", append(_listmodelsMw(), bianque.ListModels)...)
 			_v1.GET("/overview", append(_getoverviewMw(), bianque.GetOverview)...)
 			_overview := _v1.Group("/overview", _overviewMw()...)
+			// ⚠️ **手写路由**（批次四百二十一）：本路由**刻意不在 IDL 声明**——真实实现
+			// 是手写的 SSE 流（biz/handler/bianque/overview_extra.go 的 GetOverviewActivity），
+			// IDL 只能给出 common.EmptyResp 占位 ⇒ hz update 会生成同名空壳 ⇒ 函数重名冲突
+			// ⇒ 整个 biz 包编译不过。⇒ 改由 biz/router/bianque/middleware.go 的
+			// _getoverviewactivityMw 提供装饰链，**路由行在此手写**。
+			// ⚠️ **`hz update` 会把本行删掉**（生成器只认 IDL 声明）⇒ 每次跑 make idl-gen
+			// 必须手工补回本行；漏补时 biz/handler/bianque/contract_test.go 的
+			// TestHandWrittenRoutesRegistered 会精准变红（例外清单必须**真在注册表里**，
+			// 否则例外清单就成了「永远不报警的活规则」）。
 			_overview.GET("/activity", append(_getoverviewactivityMw(), bianque.GetOverviewActivity)...)
 			_overview.GET("/usage-report", append(_getusagereportMw(), bianque.GetUsageReport)...)
 			_v1.GET("/plugins", append(_listpluginsMw(), bianque.ListPlugins)...)
@@ -122,6 +131,7 @@ func Register(r *server.Hertz) {
 			{
 				_name := _plugins.Group("/:name", _nameMw()...)
 				_name.POST("/enable", append(_setpluginenabledMw(), bianque.SetPluginEnabled)...)
+				_name.POST("/rollback", append(_rollbackpluginMw(), bianque.RollbackPlugin)...)
 				_name.POST("/uninstall", append(_uninstallpluginMw(), bianque.UninstallPlugin)...)
 				_name.POST("/upgrade", append(_upgradepluginMw(), bianque.UpgradePlugin)...)
 			}
@@ -196,6 +206,7 @@ func Register(r *server.Hertz) {
 			_users := _v1.Group("/users", _usersMw()...)
 			{
 				_username0 := _users.Group("/:username", _username0Mw()...)
+				_username0.POST("/enabled", append(_setuserenabledMw(), bianque.SetUserEnabled)...)
 				_username0.POST("/erase", append(_eraseuserdataMw(), bianque.EraseUserData)...)
 				_username0.GET("/export", append(_exportuserdataMw(), bianque.ExportUserData)...)
 				_username0.POST("/role", append(_setuserroleMw(), bianque.SetUserRole)...)

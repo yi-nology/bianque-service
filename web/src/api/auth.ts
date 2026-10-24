@@ -15,6 +15,8 @@ import type {
   OidcStatusView,
   RegisterReq,
   RevokeInviteReq,
+  SetUserEnabledReq,
+  SetUserEnabledView,
   SetUserRoleReq,
   SetUserRoleView,
   UserDataEraseReq,
@@ -66,9 +68,13 @@ export function createInvite(): Promise<InviteCodeView> {
   return post(`${BASE}/invites`, body);
 }
 
-// 用户名册（批次二百四十九：团队加成员选择器数据源；admin 面，停用账号不回）
-export function listUsers(): Promise<ListUsersView> {
-  return get(`${BASE}/users`);
+// 用户名册（批次二百四十九：团队加成员选择器数据源；admin 面）。
+//
+// ⚠️ **分面**（批次四百三十八）：includeDisabled=true ⇒ 含停用账号（账号生命周期
+// 管理台：看得见才能恢复）；缺省 ⇒ 只回未停用账号（成员选择器语义不变——不能把
+// 停用账号列进候选）。同一端点服务两个需求相反的消费面 ⇒ 显式开关分面。
+export function listUsers(includeDisabled = false): Promise<ListUsersView> {
+  return get(`${BASE}/users${includeDisabled ? '?include_disabled=true' : ''}`);
 }
 
 export function listInvites(): Promise<InviteListView> {
@@ -100,6 +106,13 @@ export function oidcStatus(): Promise<OidcStatusView> {
 // admin 不可降级）。生效时点=目标用户下次签发 token（批267 语义）。
 export function setUserRole(username: string, role: string): Promise<SetUserRoleView> {
   return post(`${BASE}/users/${encodeURIComponent(username)}/role`, { role } satisfies Partial<SetUserRoleReq>);
+}
+
+// setUserEnabled 账号启停（admin-only；批次四百三十八）：enabled=false=停用
+// （**存量 token 即刻作废**，不等 JWT TTL）；true=恢复启用。守卫链在服务层
+// （不可停用自己 / 最后一个 admin 不可停用）。
+export function setUserEnabled(username: string, enabled: boolean): Promise<SetUserEnabledView> {
+  return post(`${BASE}/users/${encodeURIComponent(username)}/enabled`, { enabled } satisfies Partial<SetUserEnabledReq>);
 }
 
 // exportUserData 数据主体导出（admin 或本人）：bundle=全量个人数据 JSON 字符串。

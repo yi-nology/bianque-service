@@ -2663,6 +2663,8 @@ func (p *ListPluginAdminView) String() string {
 type InstallPluginReq struct {
 	// bundle（目录或 zip；zip 顶层为包内容或单层包目录）
 	Path string `thrift:"path,1" form:"path" json:"path" query:"path"`
+	// 批次四百三十八：供应链完整性期望值（pack.yaml sha256；非空即校验，不符即拒；空=TOFU 语义不变）
+	ExpectedFingerprint *string `thrift:"expected_fingerprint,2,optional" form:"expected_fingerprint" json:"expected_fingerprint,omitempty" query:"expected_fingerprint"`
 }
 
 func NewInstallPluginReq() *InstallPluginReq {
@@ -2676,8 +2678,22 @@ func (p *InstallPluginReq) GetPath() (v string) {
 	return p.Path
 }
 
+var InstallPluginReq_ExpectedFingerprint_DEFAULT string
+
+func (p *InstallPluginReq) GetExpectedFingerprint() (v string) {
+	if !p.IsSetExpectedFingerprint() {
+		return InstallPluginReq_ExpectedFingerprint_DEFAULT
+	}
+	return *p.ExpectedFingerprint
+}
+
 var fieldIDToName_InstallPluginReq = map[int16]string{
 	1: "path",
+	2: "expected_fingerprint",
+}
+
+func (p *InstallPluginReq) IsSetExpectedFingerprint() bool {
+	return p.ExpectedFingerprint != nil
 }
 
 func (p *InstallPluginReq) Read(iprot thrift.TProtocol) (err error) {
@@ -2702,6 +2718,14 @@ func (p *InstallPluginReq) Read(iprot thrift.TProtocol) (err error) {
 		case 1:
 			if fieldTypeId == thrift.STRING {
 				if err = p.ReadField1(iprot); err != nil {
+					goto ReadFieldError
+				}
+			} else if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		case 2:
+			if fieldTypeId == thrift.STRING {
+				if err = p.ReadField2(iprot); err != nil {
 					goto ReadFieldError
 				}
 			} else if err = iprot.Skip(fieldTypeId); err != nil {
@@ -2747,6 +2771,17 @@ func (p *InstallPluginReq) ReadField1(iprot thrift.TProtocol) error {
 	p.Path = _field
 	return nil
 }
+func (p *InstallPluginReq) ReadField2(iprot thrift.TProtocol) error {
+
+	var _field *string
+	if v, err := iprot.ReadString(); err != nil {
+		return err
+	} else {
+		_field = &v
+	}
+	p.ExpectedFingerprint = _field
+	return nil
+}
 
 func (p *InstallPluginReq) Write(oprot thrift.TProtocol) (err error) {
 	var fieldId int16
@@ -2756,6 +2791,10 @@ func (p *InstallPluginReq) Write(oprot thrift.TProtocol) (err error) {
 	if p != nil {
 		if err = p.writeField1(oprot); err != nil {
 			fieldId = 1
+			goto WriteFieldError
+		}
+		if err = p.writeField2(oprot); err != nil {
+			fieldId = 2
 			goto WriteFieldError
 		}
 	}
@@ -2791,6 +2830,25 @@ WriteFieldBeginError:
 	return thrift.PrependError(fmt.Sprintf("%T write field 1 begin error: ", p), err)
 WriteFieldEndError:
 	return thrift.PrependError(fmt.Sprintf("%T write field 1 end error: ", p), err)
+}
+
+func (p *InstallPluginReq) writeField2(oprot thrift.TProtocol) (err error) {
+	if p.IsSetExpectedFingerprint() {
+		if err = oprot.WriteFieldBegin("expected_fingerprint", thrift.STRING, 2); err != nil {
+			goto WriteFieldBeginError
+		}
+		if err := oprot.WriteString(*p.ExpectedFingerprint); err != nil {
+			return err
+		}
+		if err = oprot.WriteFieldEnd(); err != nil {
+			goto WriteFieldEndError
+		}
+	}
+	return nil
+WriteFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 2 begin error: ", p), err)
+WriteFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 2 end error: ", p), err)
 }
 
 func (p *InstallPluginReq) String() string {
@@ -3044,6 +3102,8 @@ type UpgradePluginReq struct {
 	Name string `thrift:"name,1" json:"name" path:"name"`
 	// 新版 bundle
 	Path string `thrift:"path,2" form:"path" json:"path" query:"path"`
+	// 批次四百三十八：供应链完整性期望值（pack.yaml sha256）
+	ExpectedFingerprint *string `thrift:"expected_fingerprint,3,optional" form:"expected_fingerprint" json:"expected_fingerprint,omitempty" query:"expected_fingerprint"`
 }
 
 func NewUpgradePluginReq() *UpgradePluginReq {
@@ -3061,9 +3121,23 @@ func (p *UpgradePluginReq) GetPath() (v string) {
 	return p.Path
 }
 
+var UpgradePluginReq_ExpectedFingerprint_DEFAULT string
+
+func (p *UpgradePluginReq) GetExpectedFingerprint() (v string) {
+	if !p.IsSetExpectedFingerprint() {
+		return UpgradePluginReq_ExpectedFingerprint_DEFAULT
+	}
+	return *p.ExpectedFingerprint
+}
+
 var fieldIDToName_UpgradePluginReq = map[int16]string{
 	1: "name",
 	2: "path",
+	3: "expected_fingerprint",
+}
+
+func (p *UpgradePluginReq) IsSetExpectedFingerprint() bool {
+	return p.ExpectedFingerprint != nil
 }
 
 func (p *UpgradePluginReq) Read(iprot thrift.TProtocol) (err error) {
@@ -3096,6 +3170,14 @@ func (p *UpgradePluginReq) Read(iprot thrift.TProtocol) (err error) {
 		case 2:
 			if fieldTypeId == thrift.STRING {
 				if err = p.ReadField2(iprot); err != nil {
+					goto ReadFieldError
+				}
+			} else if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		case 3:
+			if fieldTypeId == thrift.STRING {
+				if err = p.ReadField3(iprot); err != nil {
 					goto ReadFieldError
 				}
 			} else if err = iprot.Skip(fieldTypeId); err != nil {
@@ -3152,6 +3234,17 @@ func (p *UpgradePluginReq) ReadField2(iprot thrift.TProtocol) error {
 	p.Path = _field
 	return nil
 }
+func (p *UpgradePluginReq) ReadField3(iprot thrift.TProtocol) error {
+
+	var _field *string
+	if v, err := iprot.ReadString(); err != nil {
+		return err
+	} else {
+		_field = &v
+	}
+	p.ExpectedFingerprint = _field
+	return nil
+}
 
 func (p *UpgradePluginReq) Write(oprot thrift.TProtocol) (err error) {
 	var fieldId int16
@@ -3165,6 +3258,10 @@ func (p *UpgradePluginReq) Write(oprot thrift.TProtocol) (err error) {
 		}
 		if err = p.writeField2(oprot); err != nil {
 			fieldId = 2
+			goto WriteFieldError
+		}
+		if err = p.writeField3(oprot); err != nil {
+			fieldId = 3
 			goto WriteFieldError
 		}
 	}
@@ -3217,6 +3314,25 @@ WriteFieldBeginError:
 	return thrift.PrependError(fmt.Sprintf("%T write field 2 begin error: ", p), err)
 WriteFieldEndError:
 	return thrift.PrependError(fmt.Sprintf("%T write field 2 end error: ", p), err)
+}
+
+func (p *UpgradePluginReq) writeField3(oprot thrift.TProtocol) (err error) {
+	if p.IsSetExpectedFingerprint() {
+		if err = oprot.WriteFieldBegin("expected_fingerprint", thrift.STRING, 3); err != nil {
+			goto WriteFieldBeginError
+		}
+		if err := oprot.WriteString(*p.ExpectedFingerprint); err != nil {
+			return err
+		}
+		if err = oprot.WriteFieldEnd(); err != nil {
+			goto WriteFieldEndError
+		}
+	}
+	return nil
+WriteFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 3 begin error: ", p), err)
+WriteFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 3 end error: ", p), err)
 }
 
 func (p *UpgradePluginReq) String() string {

@@ -6,7 +6,7 @@
 > 生成器：`internal/tooling/configref`（AST 读取声明处注释，故说明与代码同源）。
 > 未在此列出的键**会被拒载**（顶层配置严格模式：未知键启动即失败）。
 
-共 218 个配置键。
+共 219 个配置键。
 
 ## access_log
 
@@ -328,6 +328,12 @@
 | 键 | 类型 | 说明 |
 |---|---|---|
 | `patrol.analyzer_first` | `bool` |  |
+
+## plugin
+
+| 键 | 类型 | 说明 |
+|---|---|---|
+| `plugin.trash_retention_days` | `int` | TrashRetentionDays 历史版本保留天数：0=缺省 7；负数=永保留（显式语义， 非未配置）；>0 按天清扫（启动时清一次）。 |
 
 ## ptc
 

@@ -61,7 +61,7 @@ func TestPluginInstallRollbackAndRegister(t *testing.T) {
 	bundle := mkBundle(t, filepath.Join(os.TempDir(), "bqtest-bundle", time.Now().Format("150405.000000000")), "demo")
 	defer func() { _ = os.RemoveAll(filepath.Dir(bundle)) }()
 
-	if _, err := svc.Install(context.Background(), bundle, "tester"); err != nil {
+	if _, err := svc.Install(context.Background(), bundle, "", "tester"); err != nil {
 		t.Fatalf("install: %v", err)
 	}
 	// 目录激活 + reload 调用 + 登记 market。
@@ -90,7 +90,7 @@ func TestPluginInstallReloadFailRollsBack(t *testing.T) {
 	defer func() { _ = os.RemoveAll(filepath.Dir(bundle)) }()
 	svc.SetReload(func(ctx context.Context) error { return errReloadDenied{} })
 
-	if _, err := svc.Install(context.Background(), bundle, "tester"); err == nil {
+	if _, err := svc.Install(context.Background(), bundle, "", "tester"); err == nil {
 		t.Fatal("reload 失败应报错")
 	}
 	// 回滚：目录撤出 + 无登记。
@@ -136,7 +136,7 @@ func TestPluginUninstallMovesToTrash(t *testing.T) {
 	ctx := context.Background()
 	bundle := mkBundle(t, filepath.Join(os.TempDir(), "bqtest-bundle3", time.Now().Format("150405.000000000")), "demo")
 	defer func() { _ = os.RemoveAll(filepath.Dir(bundle)) }()
-	if _, err := svc.Install(ctx, bundle, "t"); err != nil {
+	if _, err := svc.Install(ctx, bundle, "", "t"); err != nil {
 		t.Fatal(err)
 	}
 	*calls = (*calls)[:0]
@@ -163,7 +163,7 @@ func TestPluginInstallFromZip(t *testing.T) {
 	if err := makeZip(zipPath, src); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := svc.Install(context.Background(), zipPath, "t"); err != nil {
+	if _, err := svc.Install(context.Background(), zipPath, "", "t"); err != nil {
 		t.Fatalf("zip install: %v", err)
 	}
 }
@@ -246,7 +246,7 @@ func TestPluginCoreTakeover(t *testing.T) {
 	// 匿名 bundle（无 provenance）：拒绝——stagePack 同名冲突闸门或 ErrCorePlugin
 	// 均为合法拦截（铁律=匿名 bundle 不得动 core 包）。
 	anon := mkBundle(t, t.TempDir(), "os-basics")
-	if _, err := svc.Upgrade(ctx, "os-basics", filepath.Join(anon, "demo"), "t"); err == nil {
+	if _, err := svc.Upgrade(ctx, "os-basics", filepath.Join(anon, "demo"), "", "t"); err == nil {
 		t.Fatal("无 provenance 的 core 升级应被拒绝")
 	} else if err != ErrCorePlugin && !strings.Contains(err.Error(), "core 包冲突") {
 		t.Fatalf("拦截错误应为 ErrCorePlugin 或同名冲突闸门，得到 %v", err)
@@ -258,7 +258,7 @@ func TestPluginCoreTakeover(t *testing.T) {
 		[]byte(`{"base_url":"https://github.com/yi-nology/bianque-hub","pack":"os-basics"}`), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	view, err := svc.Upgrade(ctx, "os-basics", filepath.Join(comm, "demo"), "t")
+	view, err := svc.Upgrade(ctx, "os-basics", filepath.Join(comm, "demo"), "", "t")
 	if err != nil {
 		t.Fatal(err)
 	}

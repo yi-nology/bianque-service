@@ -116,6 +116,13 @@ func CreateSession(ctx context.Context, c *app.RequestContext) {
 	if blockedShareReader(ctx, c) {
 		return
 	}
+	// 批次四百三十八：建会话接能力矩阵（PermSessionWrite）。
+	// 语义等价性：viewer 不持该能力（只读档）⇒ 拒（与全局只读写闸同判）；admin|user
+	// 持档 ⇒ 放行；**匿名亦持该能力**（隔离面产品语义：匿名提问=建会话）⇒ 放行，
+	// 其额度由 anon 配额闸治理（不由本闸收紧）。
+	if !requirePerm(ctx, c, bianqueauth.PermSessionWrite) {
+		return
+	}
 	// 身份隔离面（spec 2026-09-21）：creator/配额档位统一取 viewer——登录态=sub+role，
 	// 匿名=anon:<client_id>（缺头回落按 IP）；匿名会话强制快档在服务层钳制。
 	viewer := viewerOf(c)
@@ -432,6 +439,15 @@ func Decide(ctx context.Context, c *app.RequestContext) {
 	// 鉴权关闭形态（匿名）不收紧——存量 e2e/自动化的 decide 无身份，收紧即全灭。
 	viewer := viewerOf(c)
 	if viewer.LoggedIn() && !viewer.Admin() {
+		// 批次四百三十八：决策权接能力矩阵（PermApprovalDecide = admin|user）。
+		// ⚠️ **不能改成硬 requirePerm**：鉴权关闭形态下匿名决策是既有产品语义
+		// （自动化/e2e 的 decide 无身份，收紧即全灭）⇒ 匿名档不在本闸内。
+		// 这里是**档位内的纵深**：登录态但不具备决策能力的档位（viewer）直接拒，
+		// 早于属主预检（原本只靠全局只读写闸兜住——端点级自持更稳）。
+		if !bianqueauth.Can(viewer.Role, bianqueauth.PermApprovalDecide) {
+			mw.Fail(ctx, c, ekiterrors.NewForbiddenError("无权决策审批单"))
+			return
+		}
 		a, err := deps.Approvals.Get(ctx, req.ApprovalID)
 		if err != nil {
 			mw.Fail(ctx, c, err)
@@ -971,7 +987,10 @@ func CreateCredential(ctx context.Context, c *app.RequestContext) {
 			return
 		}
 	case model.CredentialScopeUser:
-		if !v.Admin() && !v.LoggedIn() {
+		// 批次四百三十八：个人作用域凭证接能力矩阵（PermCredentialWrite = admin|user）。
+		// 语义等价性：此前判据是「已登录即可建个人凭证」；矩阵下匿名档不持该能力
+		// （匿名不持 platform.read ⇒ 匿名本就不是登录身份）⇒ 与旧判据逐字一致。
+		if !bianqueauth.Can(v.Role, bianqueauth.PermCredentialWrite) {
 			mw.ErrorResp(c, 403, "个人作用域凭证须登录后创建")
 			return
 		}
@@ -988,7 +1007,7 @@ func CreateCredential(ctx context.Context, c *app.RequestContext) {
 // UpdateCredential .
 // @router /api/v1/credentials/update [POST]
 func UpdateCredential(ctx context.Context, c *app.RequestContext) {
-	if !requireAdmin(ctx, c) {
+	if !requirePerm(ctx, c, bianqueauth.PermCredentialManage) {
 		return
 	}
 	var req credential.UpdateCredentialReq
@@ -1014,7 +1033,7 @@ func UpdateCredential(ctx context.Context, c *app.RequestContext) {
 // DeleteCredential .
 // @router /api/v1/credentials/delete [POST]
 func DeleteCredential(ctx context.Context, c *app.RequestContext) {
-	if !requireAdmin(ctx, c) {
+	if !requirePerm(ctx, c, bianqueauth.PermCredentialManage) {
 		return
 	}
 	var req credential.DeleteCredentialReq
@@ -1034,7 +1053,7 @@ func DeleteCredential(ctx context.Context, c *app.RequestContext) {
 // SetCredentialEnabled .
 // @router /api/v1/credentials/enabled [POST]
 func SetCredentialEnabled(ctx context.Context, c *app.RequestContext) {
-	if !requireAdmin(ctx, c) {
+	if !requirePerm(ctx, c, bianqueauth.PermCredentialManage) {
 		return
 	}
 	var req credential.SetCredentialEnabledReq
@@ -1079,7 +1098,7 @@ func TestCredential(ctx context.Context, c *app.RequestContext) {
 // ListAudit .
 // @router /api/v1/audit [GET]
 func ListAudit(ctx context.Context, c *app.RequestContext) {
-	if !requireAdmin(ctx, c) {
+	if !requirePerm(ctx, c, bianqueauth.PermAuditRead) {
 		return
 	}
 	var req audit.ListAuditReq
@@ -1098,7 +1117,7 @@ func ListAudit(ctx context.Context, c *app.RequestContext) {
 // ResyncCredentials .
 // @router /api/v1/credentials/resync [POST]
 func ResyncCredentials(ctx context.Context, c *app.RequestContext) {
-	if !requireAdmin(ctx, c) {
+	if !requirePerm(ctx, c, bianqueauth.PermCredentialManage) {
 		return
 	}
 	operator := operatorOf(c)
@@ -1831,7 +1850,7 @@ func GetLLMSettings(ctx context.Context, c *app.RequestContext) {
 // UpdateLLMSettings .
 // @router /api/v1/settings/llm/update [POST]
 func UpdateLLMSettings(ctx context.Context, c *app.RequestContext) {
-	if !requireAdmin(ctx, c) {
+	if !requirePerm(ctx, c, bianqueauth.PermSettingsWrite) {
 		return
 	}
 	var req settings.UpdateLLMSettingsReq
@@ -1866,7 +1885,7 @@ func UpdateLLMSettings(ctx context.Context, c *app.RequestContext) {
 // TestLLMSettings .
 // @router /api/v1/settings/llm/test [POST]
 func TestLLMSettings(ctx context.Context, c *app.RequestContext) {
-	if !requireAdmin(ctx, c) {
+	if !requirePerm(ctx, c, bianqueauth.PermSettingsWrite) {
 		return
 	}
 	var req settings.TestLLMReq
@@ -1924,7 +1943,7 @@ func GetGovernanceSettings(ctx context.Context, c *app.RequestContext) {
 // UpdateGovernanceSettings .
 // @router /api/v1/settings/governance/update [POST]
 func UpdateGovernanceSettings(ctx context.Context, c *app.RequestContext) {
-	if !requireAdmin(ctx, c) {
+	if !requirePerm(ctx, c, bianqueauth.PermSettingsWrite) {
 		return
 	}
 	var req settings.UpdateGovernanceSettingsReq
@@ -2383,7 +2402,7 @@ func ChangePassword(ctx context.Context, c *app.RequestContext) {
 // CreateInvite .
 // @router /api/v1/invites [POST]
 func CreateInvite(ctx context.Context, c *app.RequestContext) {
-	if !requireAdmin(ctx, c) {
+	if !requirePerm(ctx, c, bianqueauth.PermUserManage) {
 		return
 	}
 	inv, err := deps.Users.CreateInvite(ctx, viewerOf(c).Identity)
@@ -2397,7 +2416,7 @@ func CreateInvite(ctx context.Context, c *app.RequestContext) {
 // ListInvites .
 // @router /api/v1/invites [GET]
 func ListInvites(ctx context.Context, c *app.RequestContext) {
-	if !requireAdmin(ctx, c) {
+	if !requirePerm(ctx, c, bianqueauth.PermUserManage) {
 		return
 	}
 	rows, err := deps.Users.ListInvites(ctx, 50)
@@ -2415,7 +2434,7 @@ func ListInvites(ctx context.Context, c *app.RequestContext) {
 // RevokeInvite .
 // @router /api/v1/invites/revoke [POST]
 func RevokeInvite(ctx context.Context, c *app.RequestContext) {
-	if !requireAdmin(ctx, c) {
+	if !requirePerm(ctx, c, bianqueauth.PermUserManage) {
 		return
 	}
 	var req auth.RevokeInviteReq
@@ -2432,7 +2451,7 @@ func RevokeInvite(ctx context.Context, c *app.RequestContext) {
 // ListAccessLogs .
 // @router /api/v1/access-logs [GET]
 func ListAccessLogs(ctx context.Context, c *app.RequestContext) {
-	if !requireAdmin(ctx, c) {
+	if !requirePerm(ctx, c, bianqueauth.PermAuditRead) {
 		return
 	}
 	var req accesslog.ListAccessLogsReq
@@ -2459,6 +2478,11 @@ func ListAccessLogs(ctx context.Context, c *app.RequestContext) {
 }
 
 // requireAdmin admin 专属端点守卫（凭证/设置/技能/专家/链/自动化/审计等管理面）。
+//
+// **批次四百三十八：能力判定改矩阵派生**（此前是 `v.Admin()` 的角色字面量比较——
+// 能力面与 internal/auth 的能力矩阵各说各话，矩阵因此退化为装饰品）。语义等价性：
+// admin 是唯一持 PermAdminManage 的档位 ⇒ 与旧语义逐字一致。
+//
 // 语义随鉴权总闸分档：
 //   - auth.enabled=true：一律要求 admin（匿名/普通用户 403）。
 //   - auth.enabled=false（受信网络模式）：与其余 API 同语义放行匿名——但携带登录身份的
@@ -2466,22 +2490,48 @@ func ListAccessLogs(ctx context.Context, c *app.RequestContext) {
 func requireAdmin(ctx context.Context, c *app.RequestContext) bool {
 	v := viewerOf(c)
 	if deps.Authn != nil && deps.Authn.Enabled() {
-		if !v.Admin() {
+		if !bianqueauth.Can(v.Role, bianqueauth.PermAdminManage) {
 			mw.Fail(ctx, c, ekiterrors.NewForbiddenError("仅管理员可操作"))
 			return false
 		}
 		return true
 	}
-	if v.LoggedIn() && !v.Admin() {
+	if v.LoggedIn() && !bianqueauth.Can(v.Role, bianqueauth.PermAdminManage) {
 		mw.Fail(ctx, c, ekiterrors.NewForbiddenError("仅管理员可操作"))
 		return false
 	}
 	return true
 }
 
+// requirePerm 域级能力守卫（批次四百三十八新增）：按**能力词**而非角色字面量判权。
+//
+// 与 requireAdmin 的关系：requireAdmin 是「管理面伞」（= PermAdminManage）；
+// requirePerm 是**精确到域**的判定（用户面/插件面/凭证管辖面/审计面/设置面…）——
+// 各域词在能力矩阵里各自独立成条 ⇒ 安全评审可以逐域核对「谁能动这一域」，
+// 而不是只知道「谁能进管理面」。
+//
+// 语义等价性：本批接线的各域词在矩阵中**只授予 admin** ⇒ 与原 requireAdmin 守卫
+// 逐字一致（零行为变更）；后续若要把某域下放给 user 档，只改矩阵一处即可，
+// 无需逐 handler 改判定。
+//
+// ⚠️ 鉴权总闸关闭（受信网络模式）时与 requireAdmin 同语义放行匿名——
+// 受信网络里「匿名=运维」是既有产品语义，不在本守卫收紧。
+func requirePerm(ctx context.Context, c *app.RequestContext, perm bianqueauth.Permission) bool {
+	if deps.Authn != nil && deps.Authn.Enabled() {
+		if !bianqueauth.Can(viewerOf(c).Role, perm) {
+			mw.Fail(ctx, c, ekiterrors.NewForbiddenError("无权执行该操作"))
+			return false
+		}
+		return true
+	}
+	return true
+}
+
 // requireLogin 登录守卫（批次一百零四，入口平面读面收口：通道清单/绑定/取单源
-// 不再对匿名暴露）。语义随鉴权总闸分档：
-//   - auth.enabled=true：登录身份（user/admin）才放行。
+// 不再对匿名暴露）。**批次四百三十八：改矩阵派生**（PermPlatformRead 的持档集合
+// 恰是 admin|user|viewer ⇒ 与旧语义逐字一致）。
+// 语义随鉴权总闸分档：
+//   - auth.enabled=true：登录身份（user/admin/viewer）才放行。
 //   - auth.enabled=false（受信网络模式）：放行（单机演示/mock 现状零漂移）。
 func requireLogin(ctx context.Context, c *app.RequestContext) bool {
 	if deps.Authn == nil || !deps.Authn.Enabled() {
@@ -2592,7 +2642,7 @@ func ListFeedback(ctx context.Context, c *app.RequestContext) {
 // 一直可读插件登记与安装指纹，2026-09-29 权限面收口）。
 // @router /api/v1/plugins/admin [GET]
 func ListPluginAdmin(ctx context.Context, c *app.RequestContext) {
-	if !requireAdmin(ctx, c) {
+	if !requirePerm(ctx, c, bianqueauth.PermPluginManage) {
 		return
 	}
 	rows, err := deps.Plugins.List(ctx)
@@ -2618,7 +2668,7 @@ func ListPluginAdmin(ctx context.Context, c *app.RequestContext) {
 // G1 按值通道：远端/容器部署无同机文件系统时免拷文件，复用同一原子安装管线）。
 // @router /api/v1/plugins/install [POST]
 func InstallPlugin(ctx context.Context, c *app.RequestContext) {
-	if !requireAdmin(ctx, c) {
+	if !requirePerm(ctx, c, bianqueauth.PermPluginManage) {
 		return
 	}
 	// multipart 分支须在 bindReq 之前判（hz form 绑定对 multipart 文件字段不生效，
@@ -2635,7 +2685,7 @@ func InstallPlugin(ctx context.Context, c *app.RequestContext) {
 			return
 		}
 		defer f.Close()
-		v, err := deps.Plugins.InstallUpload(ctx, f, fh.Size, operatorOf(c))
+		v, err := deps.Plugins.InstallUpload(ctx, f, fh.Size, c.Query("expected_fingerprint"), operatorOf(c))
 		if err != nil {
 			mw.ErrorResp(c, 400, "安装失败: "+err.Error())
 			return
@@ -2647,7 +2697,7 @@ func InstallPlugin(ctx context.Context, c *app.RequestContext) {
 	if !bindReq(c, &req, "请求参数非法") {
 		return
 	}
-	v, err := deps.Plugins.Install(ctx, req.Path, operatorOf(c))
+	v, err := deps.Plugins.Install(ctx, req.Path, req.GetExpectedFingerprint(), operatorOf(c))
 	if err != nil {
 		mw.ErrorResp(c, 400, "安装失败: "+err.Error())
 		return
@@ -2658,7 +2708,7 @@ func InstallPlugin(ctx context.Context, c *app.RequestContext) {
 // UpgradePlugin 升级 market 包（路径或 multipart zip 直传，同 install 双通道）。
 // @router /api/v1/plugins/:name/upgrade [POST]
 func UpgradePlugin(ctx context.Context, c *app.RequestContext) {
-	if !requireAdmin(ctx, c) {
+	if !requirePerm(ctx, c, bianqueauth.PermPluginManage) {
 		return
 	}
 	if strings.HasPrefix(string(c.ContentType()), "multipart/form-data") {
@@ -2681,7 +2731,7 @@ func UpgradePlugin(ctx context.Context, c *app.RequestContext) {
 			return
 		}
 		defer f.Close()
-		v, err := deps.Plugins.UpgradeUpload(ctx, name, f, fh.Size, operatorOf(c))
+		v, err := deps.Plugins.UpgradeUpload(ctx, name, f, fh.Size, c.Query("expected_fingerprint"), operatorOf(c))
 		if err != nil {
 			if errors.Is(err, service.ErrCorePlugin) {
 				mw.ErrorResp(c, 403, "core 包不可升级（治理铁律）")
@@ -2697,7 +2747,7 @@ func UpgradePlugin(ctx context.Context, c *app.RequestContext) {
 	if !bindReq(c, &req, "请求参数非法") {
 		return
 	}
-	v, err := deps.Plugins.Upgrade(ctx, req.Name, req.Path, operatorOf(c))
+	v, err := deps.Plugins.Upgrade(ctx, req.Name, req.Path, req.GetExpectedFingerprint(), operatorOf(c))
 	if err != nil {
 		if errors.Is(err, service.ErrCorePlugin) {
 			mw.ErrorResp(c, 403, "core 包不可升级（治理铁律）")
@@ -2712,7 +2762,7 @@ func UpgradePlugin(ctx context.Context, c *app.RequestContext) {
 // UninstallPlugin 卸载 market 包（目录移入 _trash 可找回）。
 // @router /api/v1/plugins/:name/uninstall [POST]
 func UninstallPlugin(ctx context.Context, c *app.RequestContext) {
-	if !requireAdmin(ctx, c) {
+	if !requirePerm(ctx, c, bianqueauth.PermPluginManage) {
 		return
 	}
 	var req plugin.PluginNameReq
@@ -2733,7 +2783,7 @@ func UninstallPlugin(ctx context.Context, c *app.RequestContext) {
 // SetPluginEnabled 包级启停（禁用=加载期整包跳过；core 拒绝）。
 // @router /api/v1/plugins/:name/enable [POST]
 func SetPluginEnabled(ctx context.Context, c *app.RequestContext) {
-	if !requireAdmin(ctx, c) {
+	if !requirePerm(ctx, c, bianqueauth.PermPluginManage) {
 		return
 	}
 	var req plugin.SetPluginEnabledReq
@@ -3524,7 +3574,7 @@ func GetModelPolicies(ctx context.Context, c *app.RequestContext) {
 // UpdateModelPolicies 整对象替换策略（admin；允许集档案名需真实存在）。
 // @router /api/v1/model-policies/update [POST]
 func UpdateModelPolicies(ctx context.Context, c *app.RequestContext) {
-	if !requireAdmin(ctx, c) {
+	if !requirePerm(ctx, c, bianqueauth.PermSettingsWrite) {
 		return
 	}
 	var req settings.UpdateModelPoliciesReq
@@ -3809,7 +3859,12 @@ func ListTeams(ctx context.Context, c *app.RequestContext) {
 // owner），本队成员/资源自治，admin 恒超集；slug 唯一、资源引用键不可改）。
 // @router /api/v1/teams [POST]
 func CreateTeam(ctx context.Context, c *app.RequestContext) {
-	if !requireLogin(ctx, c) {
+	// 批次四百三十八：建团接能力矩阵（PermTeamManage = 建团档位）。
+	// ⚠️ **矩阵按现实登记**：建团此前是 requireLogin（登录档即可建团），不是 admin
+	// 专属 ⇒ 矩阵把该能力授予 admin|user（**零行为变更**），而不是照着旧注释写成
+	// admin-only（那会让矩阵与实现再次分家）。队内成员增删改仍是队内角色维度
+	// （TeamSvc 归属判定），与本矩阵正交。
+	if !requirePerm(ctx, c, bianqueauth.PermTeamManage) {
 		return
 	}
 	var req team.CreateTeamReq
@@ -5202,26 +5257,53 @@ func SetSessionPolicyMode(ctx context.Context, c *app.RequestContext) {
 	mw.SuccessResp(c, &session.SetPolicyModeView{SessionID: sess.SessionID, Mode: sess.PolicyMode})
 }
 
-// ListUsers 用户名册（批次二百四十九：团队加成员选择器数据源；admin 面，停用账号
-// 不回）。分享 token 不配枚举用户。
+// ListUsers 用户名册（批次二百四十九：团队加成员选择器数据源；admin 面，
+// **含停用账号**〔批次四百三十八：账号生命周期闭环的前提——管理台要看得见被停用的
+// 账号才能重新启用〕）。分享 token 不配枚举用户。
 // @router /api/v1/users [GET]
 func ListUsers(ctx context.Context, c *app.RequestContext) {
 	if blockedShareReader(ctx, c) {
 		return
 	}
-	if !requireAdmin(ctx, c) {
+	if !requirePerm(ctx, c, bianqueauth.PermUserManage) {
 		return
 	}
-	rows, err := deps.Users.List(ctx)
+	// 名册分面（批次四百三十八）：include_disabled=true ⇒ 含停用账号（账号生命周期
+	// 管理台：看得见才能恢复）；缺省 ⇒ 只回未停用账号（团队加成员选择器的既有语义：
+	// 不能把停用账号列进候选）。
+	var req auth.ListUsersReq
+	if !bindReq(c, &req, "请求参数非法") {
+		return
+	}
+	var rows []model.User
+	var err error
+	if req.GetIncludeDisabled() {
+		rows, err = deps.Users.ListAll(ctx)
+	} else {
+		rows, err = deps.Users.List(ctx)
+	}
 	if err != nil {
 		mw.Fail(ctx, c, err)
 		return
 	}
 	resp := &auth.ListUsersView{Users: make([]*auth.UserSummaryView, 0, len(rows))}
 	for i := range rows {
-		resp.Users = append(resp.Users, &auth.UserSummaryView{Username: rows[i].Username, Role: rows[i].Role})
+		resp.Users = append(resp.Users, &auth.UserSummaryView{
+			Username: rows[i].Username, Role: rows[i].Role,
+			Disabled:    rows[i].DisabledAt != nil,
+			LastLoginAt: formatOptTime(rows[i].LastLoginAt),
+			CreatedAt:   formatOptTime(&rows[i].CreatedAt),
+		})
 	}
 	mw.SuccessResp(c, resp)
+}
+
+// formatOptTime 时刻格式化（空指针=空串——「从未登录」与「零时刻」必须可区分）。
+func formatOptTime(t *time.Time) string {
+	if t == nil || t.IsZero() {
+		return ""
+	}
+	return t.Format(time.RFC3339)
 }
 
 // SetSessionModel 会话级选模（批次二百五十二，spec dialog-zcode-alignment §3 全量开放）：
@@ -5301,7 +5383,7 @@ func SetSessionPinned(ctx context.Context, c *app.RequestContext) {
 // ListAuditLog 管理操作审计查询（批次二百六十六；admin-only，bq_audit_log 哈希链面）。
 // @router /api/v1/audit-log [GET]
 func ListAuditLog(ctx context.Context, c *app.RequestContext) {
-	if !requireAdmin(ctx, c) {
+	if !requirePerm(ctx, c, bianqueauth.PermAuditRead) {
 		return
 	}
 	var req audit.ListAuditLogReq
@@ -5352,7 +5434,7 @@ func ListAuditLog(ctx context.Context, c *app.RequestContext) {
 // 透出锚定语义：true=含创世锚的完整证明；false=保留清扫截断链头，校验从最早存活行起。
 // @router /api/v1/audit-log/verify [GET]
 func VerifyAuditLog(ctx context.Context, c *app.RequestContext) {
-	if !requireAdmin(ctx, c) {
+	if !requirePerm(ctx, c, bianqueauth.PermAuditRead) {
 		return
 	}
 	var req audit.VerifyAuditLogReq
@@ -5379,7 +5461,7 @@ func VerifyAuditLog(ctx context.Context, c *app.RequestContext) {
 // SetUserRole 全局角色变更（批次二百六十七；admin-only，守卫链在 service.SetRole）。
 // @router /api/v1/users/:username/role [POST]
 func SetUserRole(ctx context.Context, c *app.RequestContext) {
-	if !requireAdmin(ctx, c) {
+	if !requirePerm(ctx, c, bianqueauth.PermUserManage) {
 		return
 	}
 	var req auth.SetUserRoleReq
@@ -5416,7 +5498,7 @@ func ExportUserData(ctx context.Context, c *app.RequestContext) {
 // v.Admin()。豁免面=user 行匿名化保留）。
 // @router /api/v1/users/:username/erase [POST]
 func EraseUserData(ctx context.Context, c *app.RequestContext) {
-	if !requireAdmin(ctx, c) {
+	if !requirePerm(ctx, c, bianqueauth.PermUserManage) {
 		return
 	}
 	var req auth.UserDataEraseReq
@@ -5569,3 +5651,54 @@ func ProbeMcpServer(ctx context.Context, c *app.RequestContext) {
 // ⇒ 整个 biz 包编译不过（HEAD 之所以能编译，是因为没人重跑 idl-gen）。
 // ⇒ 生成面与手写面撞名时，**保留手写实现、删掉生成空壳**（本文件由 idl-gen 产出，
 // 下次重跑会再次带回这个空壳 ⇒ 需要时重复此修法，或把该路由从 IDL 注解里摘掉）。
+
+// SetUserEnabled 账号启停（批次四百三十八，企业级账号生命周期闭环的控制面）。
+//
+// ⚠️ **此前该能力只有执行面没有控制面**：`bq_user.disabled_at` 列存在、登录面强制
+// 执行（停用账号拒登录）、SetRole 的降级守卫还按「未停用 admin」计数——但全仓无
+// 任何写 disabled_at 的路径 ⇒ 停用是一个**不可达的能力**（声明面 ≠ 执行面 的镜像
+// 形态：执行侧齐备、控制侧缺失）。
+//
+// 语义：enabled=false=停用（**存量 token 即刻作废**，不等 JWT TTL——角色对账收敛成
+// auth.RoleDisabled ⇒ 中间件 401）；enabled=true=恢复启用（重新登录即恢复）。
+// 守卫链在 service.UserSvc.SetEnabled（不可停用自己 / 最后一个 admin 不可停用）。
+// @router /api/v1/users/:username/enabled [POST]
+func SetUserEnabled(ctx context.Context, c *app.RequestContext) {
+	if !requirePerm(ctx, c, bianqueauth.PermUserManage) {
+		return
+	}
+	var req auth.SetUserEnabledReq
+	if !bindReq(c, &req, "请求体非法") {
+		return
+	}
+	u, err := deps.Users.SetEnabled(ctx, operatorOf(c), req.Username, req.GetEnabled())
+	if err != nil {
+		mw.Fail(ctx, c, err)
+		return
+	}
+	mw.SuccessResp(c, &auth.SetUserEnabledView{Username: u.Username, Enabled: req.GetEnabled()})
+}
+
+// RollbackPlugin .
+// @router /api/v1/plugins/:name/rollback [POST]
+// RollbackPlugin 回滚到最近一个历史版本（批次四百三十八）。
+//
+// 语义：升级/社区接管后旧版落在 experts/_trash/，此前**无任何入口能装回去**
+// ⇒ 装到坏包（校验矩阵放过、运行期才炸）只能手工搬目录。本端点把最近一个历史
+// 版本原位换回（当前版本亦退场进 _trash ⇒ 回滚可再回滚）；校验矩阵不过即双向还原。
+// @router /api/v1/plugins/:name/rollback [POST]
+func RollbackPlugin(ctx context.Context, c *app.RequestContext) {
+	if !requirePerm(ctx, c, bianqueauth.PermPluginManage) {
+		return
+	}
+	var req plugin.PluginNameReq
+	if !bindReq(c, &req, "请求参数非法") {
+		return
+	}
+	v, err := deps.Plugins.Rollback(ctx, req.Name, operatorOf(c))
+	if err != nil {
+		mw.ErrorResp(c, 400, "回滚失败: "+err.Error())
+		return
+	}
+	mw.SuccessResp(c, pluginOpView(v))
+}

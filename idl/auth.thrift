@@ -70,11 +70,23 @@ struct RevokeInviteReq {
     1: string code (api.body="code")
 }
 
-// UserSummaryView 用户名册行（批次二百四十九：团队加成员选择器数据源；admin 面，
-// 停用账号不回）。
+// UserSummaryView 用户名册行（批次二百四十九：团队加成员选择器数据源；admin 面）。
 struct UserSummaryView {
     1: string username (api.json="username")
     2: string role     (api.json="role")
+    3: bool disabled     (api.json="disabled")       // 批次四百三十八：账号停用态
+    4: string last_login_at (api.json="last_login_at") // 批次四百三十八：最近登录时刻（空=从未登录）
+    5: string created_at    (api.json="created_at")    // 批次四百三十八：账号创建时刻
+}
+
+// ListUsersReq 名册查询参数（批次四百三十八）。
+//
+// ⚠️ **同一个名册端点服务两个需求相反的消费面**：账号生命周期管理台要**看得见**
+// 停用账号（否则无从恢复），而团队加成员选择器**不该**列出停用账号（不能把停用
+// 账号加进团队）⇒ 用显式开关分面，而不是让一个语义同时满足两个相反要求。
+// 缺省（不传）= 只回未停用账号（**既有语义不变**）。
+struct ListUsersReq {
+    1: optional bool include_disabled (api.query="include_disabled") // true=含停用账号（管理台）；缺省=只回未停用
 }
 
 struct ListUsersView {
@@ -91,6 +103,20 @@ struct SetUserRoleReq {
 struct SetUserRoleView {
     1: string username (api.json="username")
     2: string role     (api.json="role")
+}
+
+// 账号启停（批次四百三十八）：企业级账号生命周期闭环的**控制面**（此前只有执行面：
+// disabled_at 列存在且登录面强制执行，却无任何写路径 ⇒ 停用不可达）。
+// 语义：enabled=false=停用（存量 token 即刻作废，不等 JWT TTL）；true=恢复启用。
+// 守卫链在 service.UserSvc.SetEnabled（不可停用自己 / 最后一个 admin 不可停用）。
+struct SetUserEnabledReq {
+    1: required string username (api.path="username")
+    2: bool enabled    (api.body="enabled")
+}
+
+struct SetUserEnabledView {
+    1: string username (api.json="username")
+    2: bool enabled    (api.json="enabled")
 }
 
 // 数据主体权利面（批次二百六十八，GDPR 导出/删除）。bundle/report 为 JSON 字符串

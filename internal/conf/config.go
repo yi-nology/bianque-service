@@ -298,6 +298,15 @@ type Config struct {
 		Dir string `yaml:"dir"`
 	} `yaml:"experts"`
 
+	// Plugin 插件市场运行时治理（批次四百三十八）：安装/升级/卸载产生的**历史版本**
+	// 落在 experts/_trash/（设计上是「可回滚找回」），此前**无任何清理路径** ⇒
+	// 每次升级留一份完整包（领域包可达数十 MB）⇒ 长期运行必然吃满磁盘。
+	Plugin struct {
+		// TrashRetentionDays 历史版本保留天数：0=缺省 7；负数=永保留（显式语义，
+		// 非未配置）；>0 按天清扫（启动时清一次）。
+		TrashRetentionDays int `yaml:"trash_retention_days"`
+	} `yaml:"plugin"`
+
 	// Skills 技能上下文预算（批次五十三，对标 ZCode 渐进披露预算）：清单超限确定性
 	// 降级、use_skill 全文截断。0=缺省（list 20000 / cap 100000）；负数=显式不限。
 	Skills struct {

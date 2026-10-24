@@ -66,6 +66,7 @@ struct ListPluginAdminView {
 
 struct InstallPluginReq {
     1: string path     (api.json="path")     // bundle（目录或 zip；zip 顶层为包内容或单层包目录）
+    2: optional string expected_fingerprint (api.json="expected_fingerprint") // 批次四百三十八：供应链完整性期望值（pack.yaml sha256；非空即校验，不符即拒；空=TOFU 语义不变）
 }
 
 struct PluginOpView {
@@ -77,6 +78,7 @@ struct PluginOpView {
 struct UpgradePluginReq {
     1: string name     (api.path="name")
     2: string path     (api.json="path")   // 新版 bundle
+    3: optional string expected_fingerprint (api.json="expected_fingerprint") // 批次四百三十八：供应链完整性期望值（pack.yaml sha256）
 }
 
 struct PluginNameReq {

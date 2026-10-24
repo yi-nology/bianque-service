@@ -93,6 +93,17 @@ export function PluginsView() {
       })
       .catch((e) => message.error(errMsg(e, '卸载失败')));
 
+  // doRollback 回滚到最近一个历史版本（批次四百三十八）：升级/接管后旧版留在
+  // experts/_trash/，此前无任何入口能装回去 ⇒ 装到坏包只能手工搬目录。
+  const doRollback = (name: string) =>
+    pluginsApi
+      .rollbackPlugin(name)
+      .then(() => {
+        message.success(`已回滚 ${name}（当前版本已存入历史版本目录，可再回滚）`);
+        refetchAll();
+      })
+      .catch((e) => message.error(errMsg(e, '回滚失败')));
+
   const doToggle = (name: string, next: boolean) =>
     pluginsApi
       .setPluginEnabled(name, next)
@@ -217,6 +228,7 @@ export function PluginsView() {
                             menu={{
                               items: [
                                 { key: 'upgrade', label: '升级…' },
+                                { key: 'rollback', label: '回滚到上一版本' },
                                 { key: 'uninstall', label: '卸载', danger: true },
                               ],
                               onClick: ({ key }) => {
@@ -225,6 +237,14 @@ export function PluginsView() {
                                   setInstallFile(null);
                                   setUpgradeName(p.name);
                                   setInstallOpen(true);
+                                } else if (key === 'rollback') {
+                                  modal.confirm({
+                                    title: `回滚 ${p.name}？`,
+                                    content: '换回最近一个历史版本；当前版本存入历史版本目录（回滚可再回滚）。校验不通过将自动还原。',
+                                    okText: '回滚',
+                                    cancelText: '取消',
+                                    onOk: () => doRollback(p.name),
+                                  });
                                 } else {
                                   modal.confirm({
                                     title: `卸载 ${p.name}？`,
@@ -249,6 +269,7 @@ export function PluginsView() {
                     <Typography.Text type="secondary" style={{ fontSize: 12 }}>
                       {meta}
                       {p.origin ? (meta ? ' · ' : '') + p.origin : ''}
+                      {p.fingerprint ? (meta || p.origin ? ' · ' : '') + '指纹 ' + p.fingerprint.slice(0, 12) : ''}
                     </Typography.Text>
                     {missingCreds.length > 0 && (
                       <div style={{ marginTop: 6 }}>

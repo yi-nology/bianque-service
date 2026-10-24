@@ -21,12 +21,15 @@ export function listPluginAdmin(): Promise<{ plugins: PluginAdminView[] }> {
 }
 
 // 管理面操作者身份服务端取自 JWT 上下文（operatorOf），请求体不再上报 operator。
-export function installPlugin(path: string): Promise<PluginOpView> {
-  return post(`${BASE}/plugins/install`, { path } satisfies Partial<InstallPluginReq>);
+//
+// expectedFingerprint：**供应链完整性期望值**（批次四百三十八）——非空则服务端逐字
+// 比对包内容 pack.yaml 的 sha256，不符即拒（首装无已知哈希时留空 = TOFU 语义不变）。
+export function installPlugin(path: string, expectedFingerprint?: string): Promise<PluginOpView> {
+  return post(`${BASE}/plugins/install`, { path, expected_fingerprint: expectedFingerprint } satisfies Partial<InstallPluginReq>);
 }
 
-export function upgradePlugin(name: string, path: string): Promise<PluginOpView> {
-  return post(`${BASE}/plugins/${encodeURIComponent(name)}/upgrade`, { path } satisfies Partial<UpgradePluginReq>);
+export function upgradePlugin(name: string, path: string, expectedFingerprint?: string): Promise<PluginOpView> {
+  return post(`${BASE}/plugins/${encodeURIComponent(name)}/upgrade`, { path, expected_fingerprint: expectedFingerprint } satisfies Partial<UpgradePluginReq>);
 }
 
 export function uninstallPlugin(name: string): Promise<PluginOpView> {
@@ -35,6 +38,12 @@ export function uninstallPlugin(name: string): Promise<PluginOpView> {
 
 export function setPluginEnabled(name: string, enabled: boolean): Promise<PluginOpView> {
   return post(`${BASE}/plugins/${encodeURIComponent(name)}/enable`, { enabled } satisfies Partial<SetPluginEnabledReq>);
+}
+
+// rollbackPlugin 回滚到最近一个历史版本（批次四百三十八）：升级/接管后旧版留在
+// experts/_trash/，此前无任何入口能装回去 ⇒ 装到坏包只能手工搬目录。
+export function rollbackPlugin(name: string): Promise<PluginOpView> {
+  return post(`${BASE}/plugins/${encodeURIComponent(name)}/rollback`, {} satisfies Partial<PluginNameReq>);
 }
 
 // ── 按值上传通道（批次一百四十 G1）──

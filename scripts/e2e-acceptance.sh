@@ -3154,17 +3154,23 @@ curl -s -m 5 "${BASE}/metrics" | grep -q 'bianque_intent_track_total{track=' && 
 
 # ══════ BR 诊断大脑端点面（批次二百二十八收编：基线云桶/对比直方图/AI 叙述守卫）══════
 say "BR 诊断大脑端点面：基线上云往返+幂等+对比直方图+无链叙述"
+# ⚠️ 基线上报**按真实会话 id 归属**（repo 层校验会话存在，缺失即 404
+# 「repo: 会话 xxx 不存在」）⇒ 夹具**不能**用硬编码的伪造 id。
+# 此前本段用写死的 'e2e-brain-s1' ⇒ BR-1..BR-4 四条红（批次四百二十九）。
+# ⇒ 改用真实会话（与 BR-6 同款 create_session 口径），断言里的 id 也跟着走变量。
+BR_SID="$(create_session "BR 基线探针：本机负载一句话" query localhost)"
+[ -n "${BR_SID}" ] && pass "BR-0 基线归属会话建立 (${BR_SID})" || fail "BR-0 基线归属会话未建立"
 BR_SAVE=$(curl -s -m 5 -X POST -H "Content-Type: application/json" "${BASE}/api/v1/brain/baselines" \
-  -d '{"target":"e2e-brain","session_id":"e2e-brain-s1","dist":[1,0,0,0,0,0,0,2,0]}')
+  -d "{\"target\":\"e2e-brain\",\"session_id\":\"${BR_SID}\",\"dist\":[1,0,0,0,0,0,0,2,0]}")
 echo "${BR_SAVE}" | grep -q '"code":0' && pass "BR-1 基线上报（新表 upsert）" || fail "BR-1 基线上报失败: $(echo "${BR_SAVE}" | head -c 120)"
 echo "${BR_SAVE}" | grep -q '"samples":1' && pass "BR-2 桶内样本数回显" || fail "BR-2 样本数异常: $(echo "${BR_SAVE}" | head -c 120)"
 BR_GET=$(curl -s -m 5 "${BASE}/api/v1/brain/baselines?target=e2e-brain")
-echo "${BR_GET}" | grep -q 'e2e-brain-s1' && echo "${BR_GET}" | grep -q '"dist":\[1,0,0,0,0,0,0,2,0\]' && pass "BR-3 基线读取往返保真" || fail "BR-3 读取缺失: $(echo "${BR_GET}" | head -c 120)"
+echo "${BR_GET}" | grep -q "${BR_SID}" && echo "${BR_GET}" | grep -q '"dist":\[1,0,0,0,0,0,0,2,0\]' && pass "BR-3 基线读取往返保真" || fail "BR-3 读取缺失: $(echo "${BR_GET}" | head -c 120)"
 BR_UPS=$(curl -s -m 5 -X POST -H "Content-Type: application/json" "${BASE}/api/v1/brain/baselines" \
-  -d '{"target":"e2e-brain","session_id":"e2e-brain-s1","dist":[9,9,9,9,9,9,9,9,9]}')
+  -d "{\"target\":\"e2e-brain\",\"session_id\":\"${BR_SID}\",\"dist\":[9,9,9,9,9,9,9,9,9]}")
 echo "${BR_UPS}" | grep -q '"samples":1' && pass "BR-4 同会话重报幂等（upsert 不增行）" || fail "BR-4 幂等破坏: $(echo "${BR_UPS}" | head -c 120)"
-BR_CMP=$(curl -s -m 5 "${BASE}/api/v1/brain/compare?ids=e2e-brain-s1")
-echo "${BR_CMP}" | grep -q '"code":0' && echo "${BR_CMP}" | grep -q 'e2e-brain-s1' && pass "BR-5 对比直方图回包（零事件=空 counts 占位）" || fail "BR-5 对比失败: $(echo "${BR_CMP}" | head -c 120)"
+BR_CMP=$(curl -s -m 5 "${BASE}/api/v1/brain/compare?ids=${BR_SID}")
+echo "${BR_CMP}" | grep -q '"code":0' && echo "${BR_CMP}" | grep -q "${BR_SID}" && pass "BR-5 对比直方图回包（零事件=空 counts 占位）" || fail "BR-5 对比失败: $(echo "${BR_CMP}" | head -c 120)"
 BR_SESS=$(create_session "BR 探针：本机负载一句话" query localhost)
 [ -n "${BR_SESS}" ] && pass "BR-6 叙述探针会话建立 (${BR_SESS})" || fail "BR-6 探针会话未建立"
 BR_NAR=$(curl -s -m 10 "${BASE}/api/v1/sessions/${BR_SESS}/brain-narrative")

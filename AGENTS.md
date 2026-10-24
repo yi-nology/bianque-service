@@ -927,9 +927,15 @@ cd ~/my_project/bq-verify && GOFLAGS=-mod=mod GOPROXY=off CGO_ENABLED=0 \
     **改派分类**这一个消费点。
   - `offload`：附件 consumed 一次性语义已实现等效卸载（批次二百八十一已定性），落点要
     等多模态图片进上下文那天。
-  - `checkpoint`：本仓链是**含并行分支的 DAG**，`BuildPlan` 的「线性连续前缀可信」模型
-    不成立；且恢复语义相反——本仓 deny-by-default（重跑会产生重复环节与二次审批），
-    `BuildPlan` 立论是「续跑而非重放」。
+  - `checkpoint`：**仍不接，但原理由之一已失效（2026-10-23 订正）**。
+    ⚠️ **订正**：原记「本仓链是**含并行分支的 DAG**，`BuildPlan` 的「线性连续前缀
+    可信」模型不成立」——**这一条已解除**：harness PR #20 给 `StepDef` 加了依赖声明
+    （`DependsOn` / `Isolated`），`BuildPlan` 的可信边界从「连续已完成前缀」推广为
+    **按依赖判定** ⇒ 并行分支（含乱序完成的 fan-out）现在有判据了
+    （**零值语义与旧口径逐字不变**）。
+    ⇒ **剩下的不接理由只有一条**：恢复语义相反——本仓 deny-by-default（重跑会产生
+    重复环节与二次审批），`BuildPlan` 立论是「续跑而非重放」。这是**定位差异，
+    不是能力缺口**，别再当缺口重复调研。
   - 但**判定式可以单独借**：`AnomalyDoneNotInGraph`（已完成项不在图内）已落地到
     `chain_resume.go` 的陈旧锚点裁剪，复用本仓既有的 `walkChainPaths` 走全量 path。
 - **harness 新增 4 个包，已勘察（2026-10-22 定案，harness v0.9.0–v0.11.0 新增）**：
@@ -968,14 +974,20 @@ cd ~/my_project/bq-verify && GOFLAGS=-mod=mod GOPROXY=off CGO_ENABLED=0 \
     `TransitionStep` 的返回值**（`_, _ =`）⇒ 独占失败（第二次迁移 0 行）时
     **仍照发** `step_finished` 与 `validated` 事件 ⇒ **终态事件可能重复**
     （审计面不一致）。
-    ⚠️ **可达性未证实（2026-10-22 实查）**：`generalist_flow.go` 的三处
+    ⚠️ **可达性已排除（2026-10-24 实查）**：`generalist_flow.go` 的三处
     `FinalizeStepReport` 在**互斥分支**（各自 return），迭代勘探续轮也只在
-    循环结束后收尾一次 ⇒ **本轮没构造出同一 stepID 被收尾两次的路径**。
-    ⇒ 故这是**潜在风险**（守门员少了一道），**不是已证实的缺陷**——修它之前
-    先确认「重复终态事件」到底会不会发生；确不会，则补一条断言把这个不变式钉住
-    （**把不变式钉住比修一个不存在的问题更值**）。
-    ⇒ 若确认会发生，修法是**一行级**的：拿返回值决定发不发事件；**不必**接
-    `commitgate`（那要把收尾路径整体重写成租约形态，代价远大于收益）。
+    循环结束后收尾一次；且 `evalID` 每次调用由 `OpenFlowStep` **新开** step 行
+    ⇒ **同一 stepID 至多收尾一次**。
+    ⇒ 按「把不变式钉住比修一个不存在的问题更值」：**已补守门员用例**
+    （`internal/engine/scheduler/finalize_terminal_cas_internal_test.go`：
+    二次收尾不改写行终态 + `TransitionStep` 的条件 UPDATE 是 CAS）。
+    钉的是**闸**（可机械验）不是**症状**（不可达、验不了）——风险恰在闸被拆时
+    才从「潜在」变「已证实」；已做反向验证（拆掉 CAS 前置态条件 ⇒ 用例变红）。
+    ⇒ **事件侧仍不与行状态严格一致**（条件迁移失败时事件照发），这是**有意不改**：
+    改它会把「事件与行矛盾」换成「行永久 running 且无事件」（DB 抖动场景），
+    两者都不是纯改善。若该路径将来变为可达，修法是**一行级**的：拿返回值决定
+    发不发事件；**不必**接 `commitgate`（那要把收尾路径整体重写成租约形态，
+    代价远大于收益）。
   - `guardset`：**不接（暂）**——但它指向的痛点是**真的**。
     本仓工具链是**装饰器式短路**（identity → schema → timeout → audit → budget →
     injection scan，每个装饰器独立拒、第一个拒就收口）⇒ 模型**一轮只听得到一个

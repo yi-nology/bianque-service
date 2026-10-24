@@ -10,6 +10,9 @@
     "test": "vitest run",
     "lint": "eslint src"
   },
+  "engines": {
+    "node": ">=22"
+  },
   "dependencies": {
     "@ant-design/icons": "^5.5.1",
     "@ant-design/x": "^2.5.0",

@@ -8,10 +8,10 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
-	"sync"
 	"time"
 
 	einoschema "github.com/cloudwego/eino/schema"
+	"github.com/oekit/pkg/cache"
 	ekiterrors "github.com/oekit/pkg/errors"
 	"gorm.io/gorm"
 
@@ -250,7 +250,10 @@ func brainChainHops(events []model.Event) []BrainChainHop {
 }
 
 // brainNarrativeCache 终态会话叙述缓存（进程内；重启即失，重生成成本一次 LLM 调用可接受）。
-var brainNarrativeCache sync.Map // session_id -> string
+// TTL=0 ⇒ 永不过期，且不引入后台清扫 goroutine（与原 sync.Map 无常驻协程一致）。
+var brainNarrativeCache = cache.NewSingleFlightCache(cache.NewLocalCache[string](cache.LocalConfig[string]{
+	NullTTL: -1, // 本缓存只存终态叙述、无「查不到」语义；显式禁用空值缓存，杜绝「查不到」被误当缓存事实
+}))
 
 const brainNarrativePrompt = `你是运维诊断平台的复盘助手。下面是一次 AI 诊断会话中发生异常的事件链（按时间序）：把链节串成 2~3 句中文白话归因叙述，讲清「哪里先出的事、怎么传导、最后怎么收场」。只使用链节里给出的事实，不要推测、不要编造、不要建议，不要 markdown 格式，直接输出叙述正文。
 
@@ -380,12 +383,12 @@ func brainProcessDigest(events []model.Event) []string {
 // Narrative AI 叙述：有链=病灶归因叙述；空链且终态=过程解读（「这次会话干了什么」，
 // brainProcessPrompt）；空链非终态/摘要为空=空串；LLM 未装配=明示错误。终态结果缓存。
 func (s *BrainSvc) Narrative(ctx context.Context, sessionID string) (string, error) {
-	if c, ok := brainNarrativeCache.Load(sessionID); ok {
+	if cached, cerr := brainNarrativeCache.Get(ctx, sessionID); cerr == nil && cached != nil {
 		// 续跑失效（二百二十七）：终态缓存在会话复活后是旧账——命中时核状态，非终态即弃
 		if sess, err := repo.GetSession(ctx, s.db, sessionID); err == nil && sess != nil && !isTerminalSessionStatus(sess.Status) {
-			brainNarrativeCache.Delete(sessionID)
+			_ = brainNarrativeCache.Del(ctx, sessionID)
 		} else {
-			return c.(string), nil
+			return *cached, nil
 		}
 	}
 	if s.nlLLM == nil {
@@ -438,16 +441,16 @@ func (s *BrainSvc) Narrative(ctx context.Context, sessionID string) (string, err
 		return "", nil
 	}
 	if sess != nil && isTerminalSessionStatus(sess.Status) {
-		brainNarrativeCache.Store(sessionID, out)
+		_ = brainNarrativeCache.Set(ctx, sessionID, &out)
 	}
 	return out, nil
 }
 
 // NarrativeIsCached 叙述缓存命中观测（handler 响应 cached 字段；与 Narrative 的进程内
-// sync.Map 对读——二百二十四实弹抓的漏字段：缓存工作但响应恒 false）。
+// 缓存对读——二百二十四实弹抓的漏字段：缓存工作但响应恒 false）。
 func (s *BrainSvc) NarrativeIsCached(sessionID string) bool {
-	_, ok := brainNarrativeCache.Load(sessionID)
-	return ok
+	cached, _ := brainNarrativeCache.Get(context.Background(), sessionID)
+	return cached != nil
 }
 
 func isTerminalSessionStatus(st string) bool {

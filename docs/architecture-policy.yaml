@@ -204,7 +204,7 @@ modules:
     managed: true
   - id: console
     roots: [internal/console]
-    requires: [] # 控制台装配面
+    requires: [ext:github.com/oekit] # 控制台装配面：静态资产 gzip 缓存用 oekit/pkg/cache
     owner: platform
     managed: true
   - id: obs

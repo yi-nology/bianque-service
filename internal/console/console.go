@@ -10,11 +10,11 @@ import (
 	"embed"
 	"io/fs"
 	"strings"
-	"sync"
 
 	"github.com/cloudwego/hertz/pkg/app"
 	"github.com/cloudwego/hertz/pkg/app/server"
 	"github.com/cloudwego/hertz/pkg/protocol"
+	"github.com/oekit/pkg/cache"
 )
 
 //go:embed index.html
@@ -22,7 +22,12 @@ var indexFS embed.FS
 
 // gzipCache 文本类资产的一次性压缩缓存（key=文件名）：静态内容压缩结果恒定，
 // 首请求压缩后复用，规避每请求 gzip 的 CPU 开销（自挖优化 2026-09-12）。
-var gzipCache sync.Map
+// 单飞去重：并发首访同一资产只压一次，其余请求共享同一压缩结果。
+//
+// TTL=0 ⇒ 永不过期，且不引入后台清扫 goroutine（与原 sync.Map 无常驻协程一致）。
+var gzipCache = cache.NewSingleFlightCache(cache.NewLocalCache[[]byte](cache.LocalConfig[[]byte]{
+	NullTTL: -1, // 压缩失败走 err 分支本就不写 null marker；显式禁用空值缓存，杜绝「查不到」被误当缓存事实
+}))
 
 // Register 挂 /console 页面；dist 非 nil 时同时伺服 /assets/*（vite 产物）。
 func Register(h *server.Hertz, dist fs.FS) {
@@ -66,18 +71,22 @@ func Register(h *server.Hertz, dist fs.FS) {
 		c.Header("Cache-Control", "public, max-age=31536000, immutable")
 		payload := data
 		if acceptsGzip(c) && compressible(name) {
-			if cached, ok := gzipCache.Load(name); ok {
-				payload = cached.([]byte)
-			} else {
+			cached, cerr := gzipCache.GetOrLoadWithSource(ctx, name, func(_ context.Context, _ string) (*[]byte, error) {
 				var buf bytes.Buffer
 				zw := gzip.NewWriter(&buf)
 				_, _ = zw.Write(data)
 				_ = zw.Close()
-				payload = buf.Bytes()
-				gzipCache.Store(name, payload)
+				payload := buf.Bytes()
+				return &payload, nil
+			})
+			if cerr != nil || cached == nil {
+				// 压缩不可用：退回原始字节，且不打 Content-Encoding（否则客户端会按 gzip 解原始字节）。
+				payload = data
+			} else {
+				payload = *cached
+				c.Header("Content-Encoding", "gzip")
+				c.Header("Vary", "Accept-Encoding")
 			}
-			c.Header("Content-Encoding", "gzip")
-			c.Header("Vary", "Accept-Encoding")
 		}
 		c.Data(200, contentType(name), payload)
 	})

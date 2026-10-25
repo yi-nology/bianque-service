@@ -13,6 +13,7 @@ import (
 	"git.enjoye.top/enjoydream/bianque/internal/conf"
 	"github.com/oagentkit/mcpkit/mcp"
 	"github.com/oekit/logx"
+	"github.com/oekit/pkg/shellx"
 )
 
 // log 装配期告警（与 main.go 同款 logx 实例）。
@@ -82,9 +83,9 @@ func BuildServerConfig(name string, sc conf.MCPServer, envExtra []string, oauth 
 		cmd := command
 		if sc.CWD != "" {
 			// 有 CWD：sh -c 包装（agentkit ServerConfig 无 CWD 字段）。
-			// 行为增强：原 main.go 未对 CWD 转义（cd %s 直拼），现补 shellQuote——
-			// CWD 含空格/引号/shell 元字符时不再逃逸 sh -c 包装；参数经 joinArgs 全转义。
-			cmd = []string{"/bin/sh", "-c", fmt.Sprintf("cd %s && exec %s", shellQuote(sc.CWD), joinArgs(command))}
+			// 行为增强：原 main.go 未对 CWD 转义（cd %s 直拼），现补 shell 转义——
+			// CWD 含空格/引号/shell 元字符时不再逃逸 sh -c 包装；参数经 shellx.QuoteArgv 全转义。
+			cmd = []string{"/bin/sh", "-c", fmt.Sprintf("cd %s && exec %s", shellx.Quote(sc.CWD), shellx.QuoteArgv(command...))}
 		}
 		return mcp.ServerConfig{
 			Name: name, Command: cmd,
@@ -100,19 +101,4 @@ func timeoutOr(d conf.Duration, def time.Duration) time.Duration {
 		return d.Std()
 	}
 	return def
-}
-
-// shellQuote 单引号包裹 + 内嵌单引号转义（'\”），用于 CWD 等单个字符串的 sh 转义。
-func shellQuote(s string) string {
-	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
-}
-
-// joinArgs 将参数列表拼接为可交给 sh -c 的串（每段经 shellQuote 单源转义——
-// 此前转义逻辑在本函数内联抄了一份，两处漂移风险）。
-func joinArgs(args []string) string {
-	parts := make([]string, len(args))
-	for i, a := range args {
-		parts[i] = shellQuote(a)
-	}
-	return strings.Join(parts, " ")
 }

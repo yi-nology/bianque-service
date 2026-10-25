@@ -26,6 +26,7 @@ import (
 
 	"github.com/mark3labs/mcp-go/mcp"
 	"github.com/mark3labs/mcp-go/server"
+	"github.com/oekit/pkg/pagination"
 )
 
 // Source 单个数据源声明。
@@ -302,14 +303,16 @@ func makeESHandler() server.ToolHandlerFunc {
 
 // clampLimit 工具侧数值钳制（结果体另有 4MB 读取上限兜底；超限回退不是报错——LLM 传参
 // 宽容语义同 ask-ops timeout 数字宽容）。
+//
+// 口径（默认条数 / 上限 / 超限钳到上限）改由 oekit pagination.Policy 统一表达，
+// 各数据源只声明自己的两个数字，不再各写一份钳位逻辑。
 func clampLimit(n, max, def int) int {
-	if n <= 0 {
-		return def
+	policy := pagination.Policy{
+		DefaultPageSize: def,
+		MaxPageSize:     max,
+		OverMax:         pagination.OverMaxClamp,
 	}
-	if n > max {
-		return max
-	}
-	return n
+	return policy.NormalizeLimit(n)
 }
 
 // ── n8n 源（公共 API /api/v1，认证 X-N8N-API-KEY 头：声明侧仍用 token 字段承载，

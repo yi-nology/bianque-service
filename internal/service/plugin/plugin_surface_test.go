@@ -7,6 +7,9 @@ package plugin
 
 import (
 	"context"
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 
 	"git.enjoye.top/enjoydream/bianque/internal/agents"
@@ -101,5 +104,58 @@ func TestToolSurfacePackageNotInstalled(t *testing.T) {
 	}
 	if !surface.Empty() {
 		t.Fatalf("未装包应为空面: %+v", surface)
+	}
+}
+
+// TestInstallGatesDestructiveToolGrants 供应链闸（批次四百四十三）：包带入**变更面
+// （破坏性）工具授权** ⇒ 装之前拦，并说清带进来的是什么。
+//
+// ⭐ 为什么这道闸值得有：「装包 = 放开一批工具」——管理员必须**知情同意**。
+// 之前只有**展示面**（装完才看得到），没有**预防面**（装之前就得知道）。
+func TestInstallGatesDestructiveToolGrants(t *testing.T) {
+	svc, root, _ := pluginFixture(t)
+	ctx := context.Background()
+
+	// 造一个授权了变更面工具的包（ask-ops/run_approved_command 是变更面工具，
+	// 判定单源 = common.DestructiveTools）。
+	bundle := mkBundle(t, t.TempDir(), "demo")
+	agentYAML := "slug: specialists/demo-pod\nname: Pod\nlayer: expert\nkind: stub\n" +
+		"tools:\n  - server: ask-ops\n    allow:\n      - run_approved_command\n"
+	if err := os.WriteFile(filepath.Join(bundle, "demo", "pod", "agent.yaml"), []byte(agentYAML), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	// 未确认 ⇒ 拒，并点名带进来的变更面工具；且**不得落盘**。
+	_, err := svc.Install(ctx, filepath.Join(bundle, "demo"), "", false, false, "t")
+	if err == nil {
+		t.Fatal("带入变更面工具授权时应拒（知情同意闸）")
+	}
+	if !strings.Contains(err.Error(), "run_approved_command") {
+		t.Fatalf("拒绝信息应点名变更面工具: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(root, "demo")); err == nil {
+		t.Fatal("被闸拦下时不得激活包目录")
+	}
+	// 知情同意（allow_destructive_tools）⇒ 放行。
+	if _, err := svc.Install(ctx, filepath.Join(bundle, "demo"), "", false, true, "t"); err != nil {
+		t.Fatalf("确认后应放行: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(root, "demo")); err != nil {
+		t.Fatal("确认后应激活包目录")
+	}
+}
+
+// TestInstallAllowsReadOnlyToolGrants 只读授权的包**不该**被闸拦（不误伤）。
+func TestInstallAllowsReadOnlyToolGrants(t *testing.T) {
+	svc, _, _ := pluginFixture(t)
+	ctx := context.Background()
+	bundle := mkBundle(t, t.TempDir(), "demo")
+	agentYAML := "slug: specialists/demo-pod\nname: Pod\nlayer: expert\nkind: stub\n" +
+		"tools:\n  - server: ask-ops\n    allow:\n      - probe_host\n"
+	if err := os.WriteFile(filepath.Join(bundle, "demo", "pod", "agent.yaml"), []byte(agentYAML), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.Install(ctx, filepath.Join(bundle, "demo"), "", false, false, "t"); err != nil {
+		t.Fatalf("只读授权不该被闸拦: %v", err)
 	}
 }

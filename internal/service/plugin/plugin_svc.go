@@ -183,7 +183,7 @@ func (s *PluginSvc) List(ctx context.Context) ([]PluginAdminView, error) {
 //
 // expectedFingerprint：**供应链完整性期望值**（批次四百三十八）——非空则逐字比对
 // 包内容 pack.yaml 的 sha256，不符即拒（首装无已知哈希时留空 = TOFU 语义不变）。
-func (s *PluginSvc) Install(ctx context.Context, src, expectedFingerprint string, allowMissingDeps bool, operator string) (*PluginAdminView, error) {
+func (s *PluginSvc) Install(ctx context.Context, src, expectedFingerprint string, allowMissingDeps, allowDestructiveTools bool, operator string) (*PluginAdminView, error) {
 	name, staged, err := s.stagePack(ctx, src)
 	if err != nil {
 		return nil, err
@@ -198,6 +198,13 @@ func (s *PluginSvc) Install(ctx context.Context, src, expectedFingerprint string
 	if missing := s.missingDependencies(staged, allowMissingDeps); len(missing) > 0 {
 		_ = os.RemoveAll(staged)
 		return nil, fmt.Errorf("包 %s 的环境前提未满足：%s（确认要强制安装请带 allow_missing_deps）", name, strings.Join(missing, "；"))
+	}
+	// 供应链闸（批次四百四十三）：包**带入变更面（破坏性）工具授权** ⇒ 装之前拦，
+	// 并说清带进来的是什么——「装包 = 放开一批工具」是必须知情同意的动作。
+	if surface := s.stagedToolSurface(staged); surface != nil && len(surface.Destructive) > 0 && !allowDestructiveTools {
+		_ = os.RemoveAll(staged)
+		return nil, fmt.Errorf("包 %s 带入变更面（破坏性）工具授权：%s（确认要安装请带 allow_destructive_tools）",
+			name, strings.Join(surface.Destructive, "、"))
 	}
 	target := filepath.Join(s.expertsDir, name)
 	if _, err := os.Stat(target); err == nil {
@@ -230,7 +237,7 @@ func (s *PluginSvc) Install(ctx context.Context, src, expectedFingerprint string
 // provenance.json（市场来源标记）时，允许 core→market 原位接管——内置包被社区
 // 上游版替换、登记翻为 market（此后可正常升级/卸载；卸载后 `--init-experts`
 // 补缺即还原内置版）。无来源标记的匿名 bundle 仍不得动 core 包（铁律不破）。
-func (s *PluginSvc) Upgrade(ctx context.Context, name, src, expectedFingerprint string, allowMissingDeps bool, operator string) (*PluginAdminView, error) {
+func (s *PluginSvc) Upgrade(ctx context.Context, name, src, expectedFingerprint string, allowMissingDeps, allowDestructiveTools bool, operator string) (*PluginAdminView, error) {
 	row, err := repo.GetPlugin(ctx, s.db, name)
 	if err != nil {
 		return nil, err
@@ -249,6 +256,12 @@ func (s *PluginSvc) Upgrade(ctx context.Context, name, src, expectedFingerprint 
 	if missing := s.missingDependencies(staged, allowMissingDeps); len(missing) > 0 {
 		_ = os.RemoveAll(staged)
 		return nil, fmt.Errorf("包 %s 的环境前提未满足：%s（确认要强制升级请带 allow_missing_deps）", name, strings.Join(missing, "；"))
+	}
+	// 供应链闸（批次四百四十三）：同 Install——升级同样可能带入变更面工具授权。
+	if surface := s.stagedToolSurface(staged); surface != nil && len(surface.Destructive) > 0 && !allowDestructiveTools {
+		_ = os.RemoveAll(staged)
+		return nil, fmt.Errorf("包 %s 带入变更面（破坏性）工具授权：%s（确认要升级请带 allow_destructive_tools）",
+			name, strings.Join(surface.Destructive, "、"))
 	}
 	if newName != name {
 		_ = os.RemoveAll(staged)

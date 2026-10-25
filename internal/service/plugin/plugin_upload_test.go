@@ -27,7 +27,7 @@ func TestPluginInstallUpload(t *testing.T) {
 		t.Fatal(err)
 	}
 	// operator 用 "tester"：repoGetPlugin 助手回填 UpdatedBy 硬编码 tester（见其注释性）。
-	if _, err := svc.InstallUpload(context.Background(), bytes.NewReader(raw), int64(len(raw)), "", false, "tester"); err != nil {
+	if _, err := svc.InstallUpload(context.Background(), bytes.NewReader(raw), int64(len(raw)), "", false, false, "tester"); err != nil {
 		t.Fatalf("upload install: %v", err)
 	}
 	if _, err := os.Stat(filepath.Join(root, "demo")); err != nil {
@@ -58,10 +58,10 @@ func TestPluginUpgradeUpload(t *testing.T) {
 		t.Fatal(err)
 	}
 	// 未登记先升级=报错（Upgrade 既有口径，通道不放大语义）。
-	if _, err := svc.UpgradeUpload(context.Background(), "demo", bytes.NewReader(raw), int64(len(raw)), "", false, "u"); err == nil {
+	if _, err := svc.UpgradeUpload(context.Background(), "demo", bytes.NewReader(raw), int64(len(raw)), "", false, false, "u"); err == nil {
 		t.Fatal("未登记包升级应报错")
 	}
-	if _, err := svc.InstallUpload(context.Background(), bytes.NewReader(raw), int64(len(raw)), "", false, "u"); err != nil {
+	if _, err := svc.InstallUpload(context.Background(), bytes.NewReader(raw), int64(len(raw)), "", false, false, "u"); err != nil {
 		t.Fatal(err)
 	}
 	// 改版本重打包升级。
@@ -74,7 +74,7 @@ func TestPluginUpgradeUpload(t *testing.T) {
 		t.Fatal(err)
 	}
 	raw2, _ := os.ReadFile(zipPath2)
-	if _, err := svc.UpgradeUpload(context.Background(), "demo", bytes.NewReader(raw2), int64(len(raw2)), "", false, "u"); err != nil {
+	if _, err := svc.UpgradeUpload(context.Background(), "demo", bytes.NewReader(raw2), int64(len(raw2)), "", false, false, "u"); err != nil {
 		t.Fatalf("upload upgrade: %v", err)
 	}
 	if row, err := repoGetPlugin(t, svc, "demo"); err != nil || row.Version != "2.0.0" {

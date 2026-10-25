@@ -79,6 +79,7 @@ struct InstallPluginReq {
     1: string path     (api.json="path")     // bundle（目录或 zip；zip 顶层为包内容或单层包目录）
     2: optional string expected_fingerprint (api.json="expected_fingerprint") // 批次四百三十八：供应链完整性期望值（pack.yaml sha256；非空即校验，不符即拒；空=TOFU 语义不变）
     3: optional bool allow_missing_deps (api.json="allow_missing_deps")       // 批次四百四十二：强制安装（跳过未满足的环境前提 depends_on；默认=缺前提即拒）
+    4: optional bool allow_destructive_tools (api.json="allow_destructive_tools") // 批次四百四十三：知情同意（包带入变更面/破坏性工具授权时须显式确认；默认=即拒）
 }
 
 struct PluginOpView {
@@ -92,6 +93,7 @@ struct UpgradePluginReq {
     2: string path     (api.json="path")   // 新版 bundle
     3: optional string expected_fingerprint (api.json="expected_fingerprint") // 批次四百三十八：供应链完整性期望值（pack.yaml sha256）
     4: optional bool allow_missing_deps (api.json="allow_missing_deps")       // 批次四百四十二：强制升级（跳过未满足的环境前提 depends_on）
+    5: optional bool allow_destructive_tools (api.json="allow_destructive_tools") // 批次四百四十三：知情同意（升级带入变更面/破坏性工具授权时须显式确认）
 }
 
 struct PluginNameReq {

@@ -28,11 +28,13 @@ export function installPlugin(
   path: string,
   expectedFingerprint?: string,
   allowMissingDeps = false,
+  allowDestructiveTools = false,
 ): Promise<PluginOpView> {
   return post(`${BASE}/plugins/install`, {
     path,
     expected_fingerprint: expectedFingerprint,
     allow_missing_deps: allowMissingDeps,
+    allow_destructive_tools: allowDestructiveTools,
   } satisfies Partial<InstallPluginReq>);
 }
 
@@ -41,11 +43,13 @@ export function upgradePlugin(
   path: string,
   expectedFingerprint?: string,
   allowMissingDeps = false,
+  allowDestructiveTools = false,
 ): Promise<PluginOpView> {
   return post(`${BASE}/plugins/${encodeURIComponent(name)}/upgrade`, {
     path,
     expected_fingerprint: expectedFingerprint,
     allow_missing_deps: allowMissingDeps,
+    allow_destructive_tools: allowDestructiveTools,
   } satisfies Partial<UpgradePluginReq>);
 }
 
@@ -68,16 +72,31 @@ export function rollbackPlugin(name: string): Promise<PluginOpView> {
 // 分流，服务端落 _staging 临时 zip 后复用同一原子安装/升级管线（50MB 上限）。
 // allowMissingDeps 强制安装（跳过未满足的环境前提）：multipart 通道没有 JSON body
 // ⇒ 走 query 参数（服务端读 query 上的同名键）。
-export function installPluginUpload(file: File, allowMissingDeps = false): Promise<PluginOpView> {
+export function installPluginUpload(
+  file: File,
+  allowMissingDeps = false,
+  allowDestructiveTools = false,
+): Promise<PluginOpView> {
   const form = new FormData();
   form.append('file', file);
-  const q = allowMissingDeps ? '?allow_missing_deps=true' : '';
-  return postForm(`${BASE}/plugins/install${q}`, form);
+  const q = new URLSearchParams();
+  if (allowMissingDeps) q.set('allow_missing_deps', 'true');
+  if (allowDestructiveTools) q.set('allow_destructive_tools', 'true');
+  const qs = q.toString();
+  return postForm(`${BASE}/plugins/install${qs ? `?${qs}` : ''}`, form);
 }
 
-export function upgradePluginUpload(name: string, file: File, allowMissingDeps = false): Promise<PluginOpView> {
+export function upgradePluginUpload(
+  name: string,
+  file: File,
+  allowMissingDeps = false,
+  allowDestructiveTools = false,
+): Promise<PluginOpView> {
   const form = new FormData();
   form.append('file', file);
-  const q = allowMissingDeps ? '?allow_missing_deps=true' : '';
-  return postForm(`${BASE}/plugins/${encodeURIComponent(name)}/upgrade${q}`, form);
+  const q = new URLSearchParams();
+  if (allowMissingDeps) q.set('allow_missing_deps', 'true');
+  if (allowDestructiveTools) q.set('allow_destructive_tools', 'true');
+  const qs = q.toString();
+  return postForm(`${BASE}/plugins/${encodeURIComponent(name)}/upgrade${qs ? `?${qs}` : ''}`, form);
 }

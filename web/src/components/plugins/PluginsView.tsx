@@ -55,25 +55,73 @@ export function PluginsView() {
     refetchAll();
   };
 
-  const doInstall = (path: string, name: string | null, allowMissingDeps = false) => {
+  // doInstall 安装/升级（批次四百四十三：两处「知情同意」闸的交互闭环）。
+  //
+  // ⚠️ 闸触发时**不直接报错**⇒ 弹「知情同意」确认（把服务端说的带进来的是什么原样
+  // 呈给管理员）⇒ 确认后带 allow_* 标记重试。直接报错的话，管理员只能看到一句
+  // 拒绝 ⇒ 既不知道能做什么，也没有出口。
+  const doInstall = (
+    path: string,
+    name: string | null,
+    allowMissingDeps = false,
+    allowDestructiveTools = false,
+  ) => {
     const op =
       name === null
-        ? () => pluginsApi.installPlugin(path, undefined, allowMissingDeps)
-        : () => pluginsApi.upgradePlugin(name, path, undefined, allowMissingDeps);
+        ? () => pluginsApi.installPlugin(path, undefined, allowMissingDeps, allowDestructiveTools)
+        : () => pluginsApi.upgradePlugin(name, path, undefined, allowMissingDeps, allowDestructiveTools);
     return op()
       .then((r) => afterInstall(r, name === null ? '安装' : '升级'))
-      .catch((e) => message.error(errMsg(e, name === null ? '安装失败' : '升级失败')));
+      .catch((e) => {
+        const msg = errMsg(e, name === null ? '安装失败' : '升级失败');
+        if (!allowDestructiveTools && msg.includes('变更面（破坏性）工具授权')) {
+          modal.confirm({
+            title: '该包带入了变更面（破坏性）工具授权',
+            content: (
+              <div>
+                <p style={{ marginBottom: 6 }}>{msg}</p>
+                <p style={{ color: 'var(--ant-color-text-tertiary, #999)', fontSize: 12 }}>
+                  「装包 = 放开一批工具」——确认知情后再继续。
+                </p>
+              </div>
+            ),
+            okText: '知情确认，继续安装',
+            cancelText: '取消',
+            onOk: () => doInstall(path, name, allowMissingDeps, true),
+          });
+          return;
+        }
+        message.error(msg);
+      });
   };
 
   // zip 直传（批次一百四十 G1 按值通道）：远端/容器部署免同机拷文件。
-  const doInstallUpload = (file: File, name: string | null, allowMissingDeps = false) => {
+  const doInstallUpload = (
+    file: File,
+    name: string | null,
+    allowMissingDeps = false,
+    allowDestructiveTools = false,
+  ) => {
     const op =
       name === null
-        ? () => pluginsApi.installPluginUpload(file, allowMissingDeps)
-        : () => pluginsApi.upgradePluginUpload(name, file, allowMissingDeps);
+        ? () => pluginsApi.installPluginUpload(file, allowMissingDeps, allowDestructiveTools)
+        : () => pluginsApi.upgradePluginUpload(name, file, allowMissingDeps, allowDestructiveTools);
     return op()
       .then((r) => afterInstall(r, name === null ? '安装' : '升级'))
-      .catch((e) => message.error(errMsg(e, name === null ? '安装失败' : '升级失败')));
+      .catch((e) => {
+        const msg = errMsg(e, name === null ? '安装失败' : '升级失败');
+        if (!allowDestructiveTools && msg.includes('变更面（破坏性）工具授权')) {
+          modal.confirm({
+            title: '该包带入了变更面（破坏性）工具授权',
+            content: <p style={{ marginBottom: 6 }}>{msg}</p>,
+            okText: '知情确认，继续安装',
+            cancelText: '取消',
+            onOk: () => doInstallUpload(file, name, allowMissingDeps, true),
+          });
+          return;
+        }
+        message.error(msg);
+      });
   };
 
   const doReload = () => {

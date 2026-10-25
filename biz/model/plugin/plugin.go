@@ -3067,6 +3067,8 @@ type InstallPluginReq struct {
 	ExpectedFingerprint *string `thrift:"expected_fingerprint,2,optional" form:"expected_fingerprint" json:"expected_fingerprint,omitempty" query:"expected_fingerprint"`
 	// 批次四百四十二：强制安装（跳过未满足的环境前提 depends_on；默认=缺前提即拒）
 	AllowMissingDeps *bool `thrift:"allow_missing_deps,3,optional" form:"allow_missing_deps" json:"allow_missing_deps,omitempty" query:"allow_missing_deps"`
+	// 批次四百四十三：知情同意（包带入变更面/破坏性工具授权时须显式确认；默认=即拒）
+	AllowDestructiveTools *bool `thrift:"allow_destructive_tools,4,optional" form:"allow_destructive_tools" json:"allow_destructive_tools,omitempty" query:"allow_destructive_tools"`
 }
 
 func NewInstallPluginReq() *InstallPluginReq {
@@ -3098,10 +3100,20 @@ func (p *InstallPluginReq) GetAllowMissingDeps() (v bool) {
 	return *p.AllowMissingDeps
 }
 
+var InstallPluginReq_AllowDestructiveTools_DEFAULT bool
+
+func (p *InstallPluginReq) GetAllowDestructiveTools() (v bool) {
+	if !p.IsSetAllowDestructiveTools() {
+		return InstallPluginReq_AllowDestructiveTools_DEFAULT
+	}
+	return *p.AllowDestructiveTools
+}
+
 var fieldIDToName_InstallPluginReq = map[int16]string{
 	1: "path",
 	2: "expected_fingerprint",
 	3: "allow_missing_deps",
+	4: "allow_destructive_tools",
 }
 
 func (p *InstallPluginReq) IsSetExpectedFingerprint() bool {
@@ -3110,6 +3122,10 @@ func (p *InstallPluginReq) IsSetExpectedFingerprint() bool {
 
 func (p *InstallPluginReq) IsSetAllowMissingDeps() bool {
 	return p.AllowMissingDeps != nil
+}
+
+func (p *InstallPluginReq) IsSetAllowDestructiveTools() bool {
+	return p.AllowDestructiveTools != nil
 }
 
 func (p *InstallPluginReq) Read(iprot thrift.TProtocol) (err error) {
@@ -3150,6 +3166,14 @@ func (p *InstallPluginReq) Read(iprot thrift.TProtocol) (err error) {
 		case 3:
 			if fieldTypeId == thrift.BOOL {
 				if err = p.ReadField3(iprot); err != nil {
+					goto ReadFieldError
+				}
+			} else if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		case 4:
+			if fieldTypeId == thrift.BOOL {
+				if err = p.ReadField4(iprot); err != nil {
 					goto ReadFieldError
 				}
 			} else if err = iprot.Skip(fieldTypeId); err != nil {
@@ -3217,6 +3241,17 @@ func (p *InstallPluginReq) ReadField3(iprot thrift.TProtocol) error {
 	p.AllowMissingDeps = _field
 	return nil
 }
+func (p *InstallPluginReq) ReadField4(iprot thrift.TProtocol) error {
+
+	var _field *bool
+	if v, err := iprot.ReadBool(); err != nil {
+		return err
+	} else {
+		_field = &v
+	}
+	p.AllowDestructiveTools = _field
+	return nil
+}
 
 func (p *InstallPluginReq) Write(oprot thrift.TProtocol) (err error) {
 	var fieldId int16
@@ -3234,6 +3269,10 @@ func (p *InstallPluginReq) Write(oprot thrift.TProtocol) (err error) {
 		}
 		if err = p.writeField3(oprot); err != nil {
 			fieldId = 3
+			goto WriteFieldError
+		}
+		if err = p.writeField4(oprot); err != nil {
+			fieldId = 4
 			goto WriteFieldError
 		}
 	}
@@ -3307,6 +3346,25 @@ WriteFieldBeginError:
 	return thrift.PrependError(fmt.Sprintf("%T write field 3 begin error: ", p), err)
 WriteFieldEndError:
 	return thrift.PrependError(fmt.Sprintf("%T write field 3 end error: ", p), err)
+}
+
+func (p *InstallPluginReq) writeField4(oprot thrift.TProtocol) (err error) {
+	if p.IsSetAllowDestructiveTools() {
+		if err = oprot.WriteFieldBegin("allow_destructive_tools", thrift.BOOL, 4); err != nil {
+			goto WriteFieldBeginError
+		}
+		if err := oprot.WriteBool(*p.AllowDestructiveTools); err != nil {
+			return err
+		}
+		if err = oprot.WriteFieldEnd(); err != nil {
+			goto WriteFieldEndError
+		}
+	}
+	return nil
+WriteFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 4 begin error: ", p), err)
+WriteFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 4 end error: ", p), err)
 }
 
 func (p *InstallPluginReq) String() string {
@@ -3564,6 +3622,8 @@ type UpgradePluginReq struct {
 	ExpectedFingerprint *string `thrift:"expected_fingerprint,3,optional" form:"expected_fingerprint" json:"expected_fingerprint,omitempty" query:"expected_fingerprint"`
 	// 批次四百四十二：强制升级（跳过未满足的环境前提 depends_on）
 	AllowMissingDeps *bool `thrift:"allow_missing_deps,4,optional" form:"allow_missing_deps" json:"allow_missing_deps,omitempty" query:"allow_missing_deps"`
+	// 批次四百四十三：知情同意（升级带入变更面/破坏性工具授权时须显式确认）
+	AllowDestructiveTools *bool `thrift:"allow_destructive_tools,5,optional" form:"allow_destructive_tools" json:"allow_destructive_tools,omitempty" query:"allow_destructive_tools"`
 }
 
 func NewUpgradePluginReq() *UpgradePluginReq {
@@ -3599,11 +3659,21 @@ func (p *UpgradePluginReq) GetAllowMissingDeps() (v bool) {
 	return *p.AllowMissingDeps
 }
 
+var UpgradePluginReq_AllowDestructiveTools_DEFAULT bool
+
+func (p *UpgradePluginReq) GetAllowDestructiveTools() (v bool) {
+	if !p.IsSetAllowDestructiveTools() {
+		return UpgradePluginReq_AllowDestructiveTools_DEFAULT
+	}
+	return *p.AllowDestructiveTools
+}
+
 var fieldIDToName_UpgradePluginReq = map[int16]string{
 	1: "name",
 	2: "path",
 	3: "expected_fingerprint",
 	4: "allow_missing_deps",
+	5: "allow_destructive_tools",
 }
 
 func (p *UpgradePluginReq) IsSetExpectedFingerprint() bool {
@@ -3612,6 +3682,10 @@ func (p *UpgradePluginReq) IsSetExpectedFingerprint() bool {
 
 func (p *UpgradePluginReq) IsSetAllowMissingDeps() bool {
 	return p.AllowMissingDeps != nil
+}
+
+func (p *UpgradePluginReq) IsSetAllowDestructiveTools() bool {
+	return p.AllowDestructiveTools != nil
 }
 
 func (p *UpgradePluginReq) Read(iprot thrift.TProtocol) (err error) {
@@ -3660,6 +3734,14 @@ func (p *UpgradePluginReq) Read(iprot thrift.TProtocol) (err error) {
 		case 4:
 			if fieldTypeId == thrift.BOOL {
 				if err = p.ReadField4(iprot); err != nil {
+					goto ReadFieldError
+				}
+			} else if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		case 5:
+			if fieldTypeId == thrift.BOOL {
+				if err = p.ReadField5(iprot); err != nil {
 					goto ReadFieldError
 				}
 			} else if err = iprot.Skip(fieldTypeId); err != nil {
@@ -3738,6 +3820,17 @@ func (p *UpgradePluginReq) ReadField4(iprot thrift.TProtocol) error {
 	p.AllowMissingDeps = _field
 	return nil
 }
+func (p *UpgradePluginReq) ReadField5(iprot thrift.TProtocol) error {
+
+	var _field *bool
+	if v, err := iprot.ReadBool(); err != nil {
+		return err
+	} else {
+		_field = &v
+	}
+	p.AllowDestructiveTools = _field
+	return nil
+}
 
 func (p *UpgradePluginReq) Write(oprot thrift.TProtocol) (err error) {
 	var fieldId int16
@@ -3759,6 +3852,10 @@ func (p *UpgradePluginReq) Write(oprot thrift.TProtocol) (err error) {
 		}
 		if err = p.writeField4(oprot); err != nil {
 			fieldId = 4
+			goto WriteFieldError
+		}
+		if err = p.writeField5(oprot); err != nil {
+			fieldId = 5
 			goto WriteFieldError
 		}
 	}
@@ -3849,6 +3946,25 @@ WriteFieldBeginError:
 	return thrift.PrependError(fmt.Sprintf("%T write field 4 begin error: ", p), err)
 WriteFieldEndError:
 	return thrift.PrependError(fmt.Sprintf("%T write field 4 end error: ", p), err)
+}
+
+func (p *UpgradePluginReq) writeField5(oprot thrift.TProtocol) (err error) {
+	if p.IsSetAllowDestructiveTools() {
+		if err = oprot.WriteFieldBegin("allow_destructive_tools", thrift.BOOL, 5); err != nil {
+			goto WriteFieldBeginError
+		}
+		if err := oprot.WriteBool(*p.AllowDestructiveTools); err != nil {
+			return err
+		}
+		if err = oprot.WriteFieldEnd(); err != nil {
+			goto WriteFieldEndError
+		}
+	}
+	return nil
+WriteFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 5 begin error: ", p), err)
+WriteFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 5 end error: ", p), err)
 }
 
 func (p *UpgradePluginReq) String() string {

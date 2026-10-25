@@ -106,7 +106,7 @@ func TestRollbackRestoresPreviousVersion(t *testing.T) {
 		[]byte("api_version: 1\nname: demo\nversion: 1.0.0\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := svc.Install(ctx, filepath.Join(bundleV1, "demo"), "", false, "t"); err != nil {
+	if _, err := svc.Install(ctx, filepath.Join(bundleV1, "demo"), "", false, false, "t"); err != nil {
 		t.Fatalf("安装 v1: %v", err)
 	}
 	bundleV2 := mkBundle(t, t.TempDir(), "demo")
@@ -114,7 +114,7 @@ func TestRollbackRestoresPreviousVersion(t *testing.T) {
 		[]byte("api_version: 1\nname: demo\nversion: 2.0.0\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := svc.Upgrade(ctx, "demo", filepath.Join(bundleV2, "demo"), "", false, "t"); err != nil {
+	if _, err := svc.Upgrade(ctx, "demo", filepath.Join(bundleV2, "demo"), "", false, false, "t"); err != nil {
 		t.Fatalf("升级 v2: %v", err)
 	}
 	// 当前是 v2，旧版 v1 在 _trash。
@@ -157,7 +157,7 @@ func TestRollbackRestoresPreviousVersion(t *testing.T) {
 func TestRollbackWithoutHistory(t *testing.T) {
 	svc, _, _ := pluginFixture(t)
 	ctx := context.Background()
-	if _, err := svc.Install(ctx, filepath.Join(mkBundle(t, t.TempDir(), "demo"), "demo"), "", false, "t"); err != nil {
+	if _, err := svc.Install(ctx, filepath.Join(mkBundle(t, t.TempDir(), "demo"), "demo"), "", false, false, "t"); err != nil {
 		t.Fatalf("安装: %v", err)
 	}
 	if _, err := svc.Rollback(ctx, "demo", "t"); err == nil {
@@ -172,7 +172,7 @@ func TestInstallRejectsMismatchedFingerprint(t *testing.T) {
 	bundle := mkBundle(t, t.TempDir(), "demo")
 
 	// 期望值不符 ⇒ 拒，且**不得落盘**（原子性：失败不留半装状态）。
-	if _, err := svc.Install(ctx, filepath.Join(bundle, "demo"), "deadbeef", false, "t"); err == nil {
+	if _, err := svc.Install(ctx, filepath.Join(bundle, "demo"), "deadbeef", false, false, "t"); err == nil {
 		t.Fatal("指纹不符应拒")
 	}
 	if _, err := os.Stat(filepath.Join(root, "demo")); err == nil {
@@ -183,11 +183,11 @@ func TestInstallRejectsMismatchedFingerprint(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := svc.Install(ctx, filepath.Join(bundle, "demo"), fp, false, "t"); err != nil {
+	if _, err := svc.Install(ctx, filepath.Join(bundle, "demo"), fp, false, false, "t"); err != nil {
 		t.Fatalf("指纹相符应过: %v", err)
 	}
 	// 期望值大小写不敏感（hex 大小写不该成为拒绝理由）。
-	if _, err := svc.Upgrade(ctx, "demo", filepath.Join(bundle, "demo"), strings.ToUpper(fp), false, "t"); err != nil {
+	if _, err := svc.Upgrade(ctx, "demo", filepath.Join(bundle, "demo"), strings.ToUpper(fp), false, false, "t"); err != nil {
 		t.Fatalf("指纹大小写不敏感: %v", err)
 	}
 }
@@ -222,7 +222,7 @@ func TestInstallRejectsMissingDeps(t *testing.T) {
 	}
 
 	// 缺前提 ⇒ 拒，且**不得落盘**（原子性：失败不留半装状态）。
-	_, err := svc.Install(ctx, filepath.Join(bundle, "demo"), "", false, "t")
+	_, err := svc.Install(ctx, filepath.Join(bundle, "demo"), "", false, false, "t")
 	if err == nil {
 		t.Fatal("依赖未满足应拒")
 	}
@@ -234,7 +234,7 @@ func TestInstallRejectsMissingDeps(t *testing.T) {
 	}
 
 	// 强装（allow_missing_deps）⇒ 放行。
-	if _, err := svc.Install(ctx, filepath.Join(bundle, "demo"), "", true, "t"); err != nil {
+	if _, err := svc.Install(ctx, filepath.Join(bundle, "demo"), "", true, false, "t"); err != nil {
 		t.Fatalf("强装应放行: %v", err)
 	}
 	if _, err := os.Stat(filepath.Join(root, "demo")); err != nil {
@@ -252,7 +252,7 @@ func TestInstallAllowsWhenDepsSatisfied(t *testing.T) {
 		[]byte("api_version: 1\nname: demo\nversion: 1.0.0\ndepends_on:\n  skills:\n    - ok-sop\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := svc.Install(ctx, filepath.Join(bundle, "demo"), "", false, "t"); err != nil {
+	if _, err := svc.Install(ctx, filepath.Join(bundle, "demo"), "", false, false, "t"); err != nil {
 		t.Fatalf("前提满足应放行: %v", err)
 	}
 }
@@ -266,7 +266,7 @@ func TestInstallWithoutCheckerPasses(t *testing.T) {
 		[]byte("api_version: 1\nname: demo\nversion: 1.0.0\ndepends_on:\n  skills:\n    - ghost-sop\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := svc.Install(ctx, filepath.Join(bundle, "demo"), "", false, "t"); err != nil {
+	if _, err := svc.Install(ctx, filepath.Join(bundle, "demo"), "", false, false, "t"); err != nil {
 		t.Fatalf("未装配判定面不应拦（直构单测/极简部署）: %v", err)
 	}
 }

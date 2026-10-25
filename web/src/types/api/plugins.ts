@@ -96,6 +96,8 @@ export interface InstallPluginReq {
   expected_fingerprint?: string;
   // 批次四百四十二：强制安装（跳过未满足的环境前提 depends_on；默认=缺前提即拒）
   allow_missing_deps?: boolean;
+  // 批次四百四十三：知情同意（包带入变更面/破坏性工具授权时须显式确认；默认=即拒）
+  allow_destructive_tools?: boolean;
 }
 
 export interface PluginOpView {
@@ -113,6 +115,8 @@ export interface UpgradePluginReq {
   expected_fingerprint?: string;
   // 批次四百四十二：强制升级（跳过未满足的环境前提 depends_on）
   allow_missing_deps?: boolean;
+  // 批次四百四十三：知情同意（升级带入变更面/破坏性工具授权时须显式确认）
+  allow_destructive_tools?: boolean;
 }
 
 export interface PluginNameReq {

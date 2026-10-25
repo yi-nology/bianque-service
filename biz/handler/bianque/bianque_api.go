@@ -2699,7 +2699,7 @@ func InstallPlugin(ctx context.Context, c *app.RequestContext) {
 		}
 		defer f.Close()
 		v, err := deps.Plugins.InstallUpload(ctx, f, fh.Size, c.Query("expected_fingerprint"),
-			c.Query("allow_missing_deps") == "true", operatorOf(c))
+			c.Query("allow_missing_deps") == "true", c.Query("allow_destructive_tools") == "true", operatorOf(c))
 		if err != nil {
 			mw.ErrorResp(c, 400, "安装失败: "+err.Error())
 			return
@@ -2712,7 +2712,7 @@ func InstallPlugin(ctx context.Context, c *app.RequestContext) {
 		return
 	}
 	v, err := deps.Plugins.Install(ctx, req.Path, req.GetExpectedFingerprint(),
-		req.GetAllowMissingDeps(), operatorOf(c))
+		req.GetAllowMissingDeps(), req.GetAllowDestructiveTools(), operatorOf(c))
 	if err != nil {
 		mw.ErrorResp(c, 400, "安装失败: "+err.Error())
 		return
@@ -2747,7 +2747,7 @@ func UpgradePlugin(ctx context.Context, c *app.RequestContext) {
 		}
 		defer f.Close()
 		v, err := deps.Plugins.UpgradeUpload(ctx, name, f, fh.Size, c.Query("expected_fingerprint"),
-			c.Query("allow_missing_deps") == "true", operatorOf(c))
+			c.Query("allow_missing_deps") == "true", c.Query("allow_destructive_tools") == "true", operatorOf(c))
 		if err != nil {
 			if errors.Is(err, service.ErrCorePlugin) {
 				mw.ErrorResp(c, 403, "core 包不可升级（治理铁律）")
@@ -2764,7 +2764,7 @@ func UpgradePlugin(ctx context.Context, c *app.RequestContext) {
 		return
 	}
 	v, err := deps.Plugins.Upgrade(ctx, req.Name, req.Path, req.GetExpectedFingerprint(),
-		req.GetAllowMissingDeps(), operatorOf(c))
+		req.GetAllowMissingDeps(), req.GetAllowDestructiveTools(), operatorOf(c))
 	if err != nil {
 		if errors.Is(err, service.ErrCorePlugin) {
 			mw.ErrorResp(c, 403, "core 包不可升级（治理铁律）")

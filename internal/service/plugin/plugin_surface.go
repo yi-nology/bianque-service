@@ -19,9 +19,11 @@ package plugin
 import (
 	"context"
 	"fmt"
+	"os"
 	"sort"
 	"strings"
 
+	"git.enjoye.top/enjoydream/bianque/internal/agents"
 	"git.enjoye.top/enjoydream/bianque/internal/service/common"
 )
 
@@ -69,29 +71,42 @@ func (s *PluginSvc) ToolSurface(ctx context.Context, name string) (*ToolSurface,
 			break
 		}
 	}
-	out := &ToolSurface{}
-	servers := map[string]bool{}
-	tools := map[string]bool{}
-	destr := map[string]bool{}
+	var grants []agents.PackToolGrant
 	for _, slug := range experts {
 		def, ok := snap.Reg.Get(slug)
 		if !ok {
 			continue
 		}
-		for _, g := range def.Tools {
+		if len(def.Tools) == 0 {
+			continue
+		}
+		grants = append(grants, agents.PackToolGrant{Expert: slug, Tools: def.Tools})
+	}
+	return aggregateToolSurface(grants), nil
+}
+
+// aggregateToolSurface 把「专家 × 工具授权」聚合成包级授权面（**两个入口共用**：
+// 已装包走快照、暂存包走目录扫描 ⇒ 口径单源）。
+//
+// ⚠️ `allow` 空 = 该 server **全量授予**（registry 契约）⇒ 工具不可枚举 ⇒ 记
+// `server/*`；若该 server 含变更面工具 ⇒ **按最坏**记入变更面（不假装能列全）。
+func aggregateToolSurface(grants []agents.PackToolGrant) *ToolSurface {
+	out := &ToolSurface{}
+	servers := map[string]bool{}
+	tools := map[string]bool{}
+	destr := map[string]bool{}
+	for _, gr := range grants {
+		for _, g := range gr.Tools {
 			out.Grants++
 			servers[g.Server] = true
-			allow := g.Allow
-			if len(allow) == 0 {
-				// allow 空 = 该 server **全量授予**（registry 契约）⇒ 工具不可枚举，
-				// 记 `server/*`；若该 server 含变更面工具 ⇒ 按最坏记入变更面。
+			if len(g.Allow) == 0 {
 				tools[g.Server+"/*"] = true
 				if len(common.DestructiveTools[g.Server]) > 0 {
 					destr[g.Server+"/*"] = true
 				}
 				continue
 			}
-			for _, t := range allow {
+			for _, t := range g.Allow {
 				full := g.Server + "/" + t
 				tools[full] = true
 				if common.DestructiveTools[g.Server][t] {
@@ -103,7 +118,20 @@ func (s *PluginSvc) ToolSurface(ctx context.Context, name string) (*ToolSurface,
 	out.Servers = sortedKeys(servers)
 	out.Tools = sortedKeys(tools)
 	out.Destructive = sortedKeys(destr)
-	return out, nil
+	return out
+}
+
+// stagedToolSurface **暂存包**的工具授权面（装之前；批次四百四十三）。
+//
+// 口径与已装包**同一聚合函数**（aggregateToolSurface）⇒ 两个入口不漂移。
+// 解析失败 ⇒ 返回 nil（**不拦安装**）：本面是**加强面**，解析不了时不该把安装流堵死
+// （真装上去后 reload 的校验矩阵仍会按包的实际内容把关）。
+func (s *PluginSvc) stagedToolSurface(packDir string) *ToolSurface {
+	grants, err := agents.PackToolGrants(os.DirFS(packDir), ".")
+	if err != nil {
+		return nil
+	}
+	return aggregateToolSurface(grants)
 }
 
 // sortedKeys 升序取键（视图与审计的稳定输出；map 迭代序随机 ⇒ 必须排）。

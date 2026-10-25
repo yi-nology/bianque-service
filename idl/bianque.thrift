@@ -248,8 +248,9 @@ service BianqueAPI {
     // 知识库状态元信息（批次二百三十四状态显形面：后端形态/向量面/语料构成/飞轮治理）
     knowledge.KnowledgeStatusView KnowledgeStatus() (api.get="/api/v1/knowledge/status")
 
-    // 知识文档清单（批次二百三十四文档管理面：路径/来源/组键/大小/更新时间，updated_at 降序）
-    knowledge.KnowledgeDocListView ListKnowledgeDocs() (api.get="/api/v1/knowledge/docs")
+    // 知识文档清单（批次二百三十四文档管理面：路径/来源/组键/大小/更新时间，updated_at 降序；
+    // 批次四百四十九补分页与过滤——生产 5998 篇时全量直返 5.5s/1.4MB 已不可用）
+    knowledge.KnowledgeDocListView ListKnowledgeDocs(1: knowledge.KnowledgeDocListReq req) (api.get="/api/v1/knowledge/docs")
 
     // 知识文档内容+切块只读预览（切块与索引侧同源状态机）
     knowledge.KnowledgeDocContentView GetKnowledgeDoc(1: knowledge.KnowledgeDocQueryReq req) (api.get="/api/v1/knowledge/doc")
@@ -260,6 +261,19 @@ service BianqueAPI {
     // 删除知识文档（删盘+milvus 定点删除+词料路重建；防穿越校验；POST 带 body 形态
     // 对齐 credentials/delete 先例——DELETE+body 有代理剥体风险且 client.del 不带 body）
     knowledge.KnowledgeDocDeleteView DeleteKnowledgeDoc(1: knowledge.KnowledgeDocDeleteReq req) (api.post="/api/v1/knowledge/doc/delete")
+
+    // 检索观测（批次四百四十九 A1）：文档热度榜/零命中查询榜/检索趋势。
+    // 数据源=bq_event 中 tool=search_knowledge 的调用对（现算，不做汇总表）。
+    knowledge.KnowledgeInsightsView KnowledgeInsights(1: knowledge.KnowledgeInsightsReq req) (api.get="/api/v1/knowledge/insights")
+
+    // 知识组治理台（批次四百四十九 A2）：组键/案例数/饱和度/最新更新（组键单源 internal/kbgroup）
+    knowledge.KnowledgeGroupListView KnowledgeGroups() (api.get="/api/v1/knowledge/groups")
+
+    // 组折叠（批次四百四十九 A2 写面）：保最新 keep 条删其余（复用删除通道：文件删除+向量面定点删除+词料路重扫）
+    knowledge.KnowledgeGroupCollapseView CollapseKnowledgeGroup(1: knowledge.KnowledgeGroupCollapseReq req) (api.post="/api/v1/knowledge/groups/collapse")
+
+    // 案例提升为手册（批次四百四十九 A3）：复制案例到 knowledge 根成手册（脚手架剥除由服务端做）
+    knowledge.KnowledgeDocPromoteView PromoteKnowledgeDoc(1: knowledge.KnowledgeDocPromoteReq req) (api.post="/api/v1/knowledge/doc/promote")
 
     // 审批决策（L4 需 confirm_phrase 两次）
     approval.DecideView Decide(1: approval.DecideReq req) (api.post="/api/v1/approvals/:approval_id/decide")

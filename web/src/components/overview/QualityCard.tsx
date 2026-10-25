@@ -7,7 +7,7 @@ export function QualityCard(props: { quality: OverviewQualityView }) {
   const { quality } = props;
   return (
     <Col xs={24} md={8}>
-      <Card size="small" title="合议质量">
+      <Card size="small" title="合议质量" style={{ height: '100%' }}>
         {quality.total === 0 ? (
           <Typography.Text type="secondary">窗口内无合议记录（多专家诊断自动触发）</Typography.Text>
         ) : (

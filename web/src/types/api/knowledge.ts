@@ -83,10 +83,23 @@ export interface KnowledgeDocView {
 }
 
 export interface KnowledgeDocListView {
-  // 全量文档数（docs 数组同值；量级 ~10^3 全量直返）
+  // 文档总数（筛选后；docs 数组是当页子集）
   total: number;
   // updated_at 降序
   docs: KnowledgeDocView[];
+}
+
+// 知识文档清单查询参数（批次四百四十九：补分页——生产语料已长到 5998 篇，
+// 全量直返实测 5.5s/1.4MB ⇒ 文档管理页实际不可用；YAGNI 的「量级 ~10^3」假设已失效）。
+export interface KnowledgeDocListReq {
+  // 页码（1 起；0=缺省=不分页，全量直返，兼容旧调用）
+  page: number;
+  // 每页条数（0=缺省 50）
+  page_size: number;
+  // 过滤词（名称/标题/组键；服务端过滤——5998 篇前端过滤要全量下载）
+  filter: string;
+  // 团队档过滤（空=不限；团队详情抽屉用——否则要全量下载再本地筛）
+  team_slug: string;
 }
 
 export interface KnowledgeDocQueryReq {
@@ -125,5 +138,156 @@ export interface KnowledgeDocDeleteView {
   path: string;
   // 向量面定点删除是否执行（无向量面=false，词料路重扫兜底）
   vector_removed: boolean;
+}
+
+// ---------------------------------------------------------------------------
+// 批次四百四十九：知识平面治理闭环（A1 检索观测 / A2 知识组治理台 / A3 案例提升）
+// ---------------------------------------------------------------------------
+// 检索观测查询参数。
+export interface KnowledgeInsightsReq {
+  // 统计窗口天数（0=缺省 7；上限 30）
+  days: number;
+}
+
+// 检索观测总览（设计稿 KNOWLEDGE_PLANE_P2_DESIGN_20261008.md A1）：
+// 数据源=bq_event 中 tool=search_knowledge 的调用对（tool_call 存 query，
+// tool_result 按 call_id 配对存结果文本）。现算（量级 ~10^3 事件，不做汇总表）。
+export interface KnowledgeInsightsView {
+  // 窗口内检索调用数
+  total_calls: number;
+  // 零命中调用数（配对结果为空串）
+  zero_hit_calls: number;
+  // 文档热度榜（被引用次数降序）
+  doc_heat: KnowledgeDocHeatView[];
+  // 零命中查询榜
+  zero_hit_queries: KnowledgeZeroHitView[];
+  // 检索趋势（按周，时间升序）
+  trend: KnowledgeTrendView[];
+  // 实际统计窗口天数
+  window_days: number;
+  // 未配到结果的调用数（工具异常/超时；≠零命中）
+  unpaired: number;
+}
+
+// 文档热度条目（被 agent 引用次数——「手册 vs 案例谁真在被用」的证据面）。
+export interface KnowledgeDocHeatView {
+  // 文档相对路径（knowledge 根下）
+  doc: string;
+  // 被引用次数
+  hits: number;
+  // 最近一次被引用时刻（RFC3339）
+  last_at: string;
+}
+
+// 零命中查询条目（语料缺口清单：用户在问什么而库里没有）。
+export interface KnowledgeZeroHitView {
+  // 检索词原文（落库时已过出口脱敏）
+  query: string;
+  // 零命中次数
+  count: number;
+  // 最近一次时刻（RFC3339）
+  last_at: string;
+}
+
+// 检索趋势点（一周）。
+export interface KnowledgeTrendView {
+  // 周起始日（YYYY-MM-DD，周一为首日）
+  week: string;
+  // 该周检索调用数
+  calls: number;
+  // 该周零命中数
+  zero_hits: number;
+}
+
+// 知识组治理台（A2）：组视图。组键语义单源 internal/kbgroup（与飞轮饱和闸同口径）。
+export interface KnowledgeGroupView {
+  // 组键（归一化：去空白+小写）
+  key: string;
+  // 组内最新案例的标题
+  title: string;
+  // 组内案例数
+  cases: number;
+  // 飞轮同组饱和上限（0=闸关闭）
+  cap: number;
+  // 是否已达/超上限（闸会拦截新归档）
+  saturated: boolean;
+  // 可折叠数（保最新一条后应删的数量）
+  redundant: number;
+  // 最近更新时刻（RFC3339）
+  last_at: string;
+  // 组内案例（updated_at 降序）
+  docs: KnowledgeGroupDocView[];
+}
+
+// 组内一份案例文档。
+export interface KnowledgeGroupDocView {
+  // 相对 knowledge 根（删除面寻址键）
+  path: string;
+  // 文件名
+  name: string;
+  // 文档标题
+  title: string;
+  // 更新时间（unix 秒）
+  updated_at: number;
+  // 团队档归属（空=global）
+  team_slug: string;
+}
+
+// 组治理台总览。
+export interface KnowledgeGroupListView {
+  // 组列表（案例数降序）
+  groups: KnowledgeGroupView[];
+  // 组总数
+  total_groups: number;
+  // 案例文档总数
+  total_cases: number;
+  // 飞轮同组饱和上限
+  cap: number;
+}
+
+// 组折叠请求（A2 写面）：保最新 keep 条，删其余。
+export interface KnowledgeGroupCollapseReq {
+  // 组键（internal/kbgroup 口径）
+  group_key: string;
+  // 保留条数（0=缺省 1；至少保留一条）
+  keep: number;
+}
+
+// 组折叠结果。
+export interface KnowledgeGroupCollapseView {
+  // 组键
+  group_key: string;
+  // 保留条数
+  kept: number;
+  // 删除条数
+  removed: number;
+  // 已删路径
+  removed_paths: string[];
+  // 向量面定点删除是否执行
+  vector_removed: boolean;
+}
+
+// 案例提升为手册（A3）：复制案例到 knowledge 根成手册（脚手架剥除由服务端做）。
+export interface KnowledgeDocPromoteReq {
+  // 源案例路径（相对 knowledge 根）
+  path: string;
+  // 目标手册名（.md 缺省补；禁止路径分隔符）
+  name: string;
+  // 手册正文（空=取案例正文剥脚手架）
+  content: string;
+  // 是否同时删除源案例（默认否）
+  delete_source: boolean;
+}
+
+// 案例提升结果。
+export interface KnowledgeDocPromoteView {
+  // 新建的手册路径
+  path: string;
+  // 源案例路径
+  source: string;
+  // 落盘字节数
+  bytes: number;
+  // 源案例是否已删
+  source_deleted: boolean;
 }
 

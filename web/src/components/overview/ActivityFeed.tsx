@@ -25,9 +25,10 @@ function ActivityRowView({ e, onOpen }: { e: ActivityItemView; onOpen: (id: stri
 export function ActivityFeed(props: { items: ActivityItemView[]; connected: boolean; onOpen: (id: string) => void }) {
   const { items, connected, onOpen } = props;
   return (
-    <Col xs={24} md={10}>
+    <Col xs={24} md={9}>
       <Card
         size="small"
+        style={{ height: '100%' }}
         title={
           <span>
             实时活动

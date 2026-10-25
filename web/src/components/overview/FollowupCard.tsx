@@ -7,7 +7,7 @@ export function FollowupCard(props: { followups: OverviewFollowupView }) {
   const { followups } = props;
   return (
     <Col xs={24} md={8}>
-      <Card size="small" title="跟进率">
+      <Card size="small" title="跟进率" style={{ height: '100%' }}>
         {followups.total === 0 ? (
           <Typography.Text type="secondary">窗口内无成功会话（有终报口径）</Typography.Text>
         ) : (

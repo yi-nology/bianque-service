@@ -7,8 +7,8 @@ import { FAILURE_LABELS } from './overviewConstants';
 export function FailureAttributionCard(props: { failures: OverviewFailuresView; onOpenSessions: () => void }) {
   const { failures, onOpenSessions } = props;
   return (
-    <Col xs={24} md={8}>
-      <Card size="small" title="失败归因" hoverable onClick={onOpenSessions}>
+    <Col xs={24} md={7}>
+      <Card size="small" title="失败归因" hoverable onClick={onOpenSessions} style={{ height: '100%' }}>
         {failures.total === 0 ? (
           <Typography.Text type="secondary">窗口内无失败会话</Typography.Text>
         ) : (

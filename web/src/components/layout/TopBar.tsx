@@ -21,12 +21,10 @@ function readSettingsTabLabel(): string | null {
 }
 
 export function TopBar({ view, showDisconnect }: { view: AssetView; showDisconnect: boolean }) {
-  const identity = useAuthStore((s) => s.identity);
   const role = useAuthStore((s) => s.role);
   const remaining = useAuthStore((s) => s.remaining);
   const defaultPassword = useAuthStore((s) => s.defaultPassword);
   const setLoginOpen = useAuthStore((s) => s.setLoginOpen);
-  const logout = useAuthStore((s) => s.logout);
   const loggedIn = role === 'admin' || role === 'user';
   const headerActions = usePageHeaderStore((s) => s.actions);
   const [rawTab, setRawTab] = useState<string | null>(readSettingsTabLabel);
@@ -64,23 +62,17 @@ export function TopBar({ view, showDisconnect }: { view: AssetView; showDisconne
             Tab 切换器等在这里渲染——octop 桌面端的页头就是「标题 + 右侧动作」一行。 */}
         {headerActions}
         {loggedIn ? (
-          <>
-            {role === 'admin' && <Tag color="gold">ADMIN</Tag>}
-            {defaultPassword && (
-              <Tooltip title="当前为初始口令，服务端已强制改密（其余 API 暂不可用）——点这里改">
-                <Tag color="red" style={{ cursor: 'pointer' }} onClick={() => setPwdOpen(true)}>
-                  默认口令
-                </Tag>
-              </Tooltip>
-            )}
-            <span className="page-title-identity">{identity}</span>
-            <Button size="small" onClick={() => setPwdOpen(true)}>
-              修改密码
-            </Button>
-            <Button size="small" onClick={() => logout()}>
-              退出
-            </Button>
-          </>
+          // 登录态：身份/角色/改密/退出**全部收进侧栏底部用户菜单**（批次四百四十九：
+          // 顶栏那组与侧栏菜单功能重复 ⇒ 整块删除；改密入口随之迁到菜单里）。
+          // 这里只留「默认口令」红标——初始口令治理的**强制**提示与服务端强制改密的
+          // 紧急出口（服务端对除改密面外的 API 一律 403 ⇒ 这个红标不能删）。
+          defaultPassword && (
+            <Tooltip title="当前为初始口令，服务端已强制改密（其余 API 暂不可用）——点这里改">
+              <Tag color="red" style={{ cursor: 'pointer' }} onClick={() => setPwdOpen(true)}>
+                默认口令
+              </Tag>
+            </Tooltip>
+          )
         ) : (
           <>
             <Tooltip title="匿名身份按浏览器锚定，会话仅自己可见；每日提问有额度限制，登录后不限">

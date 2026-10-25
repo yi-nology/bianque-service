@@ -53,8 +53,17 @@ struct KnowledgeDocView {
 }
 
 struct KnowledgeDocListView {
-    1: i64 total                        (api.json="total")  // 全量文档数（docs 数组同值；量级 ~10^3 全量直返）
+    1: i64 total                        (api.json="total")  // 文档总数（筛选后；docs 数组是当页子集）
     2: list<KnowledgeDocView> docs      (api.json="docs")   // updated_at 降序
+}
+
+// 知识文档清单查询参数（批次四百四十九：补分页——生产语料已长到 5998 篇，
+// 全量直返实测 5.5s/1.4MB ⇒ 文档管理页实际不可用；YAGNI 的「量级 ~10^3」假设已失效）。
+struct KnowledgeDocListReq {
+    1: i32 page    (api.query="page")    // 页码（1 起；0=缺省=不分页，全量直返，兼容旧调用）
+    2: i32 page_size (api.query="page_size") // 每页条数（0=缺省 50）
+    3: string filter (api.query="filter")  // 过滤词（名称/标题/组键；服务端过滤——5998 篇前端过滤要全量下载）
+    4: string team_slug (api.query="team_slug") // 团队档过滤（空=不限；团队详情抽屉用——否则要全量下载再本地筛）
 }
 
 struct KnowledgeDocQueryReq {
@@ -82,4 +91,107 @@ struct KnowledgeDocDeleteReq {
 struct KnowledgeDocDeleteView {
     1: string path             (api.json="path")             // 已删路径
     2: bool vector_removed     (api.json="vector_removed")   // 向量面定点删除是否执行（无向量面=false，词料路重扫兜底）
+}
+
+// ---------------------------------------------------------------------------
+// 批次四百四十九：知识平面治理闭环（A1 检索观测 / A2 知识组治理台 / A3 案例提升）
+// ---------------------------------------------------------------------------
+
+// 检索观测查询参数。
+struct KnowledgeInsightsReq {
+    1: i32 days (api.query="days") // 统计窗口天数（0=缺省 7；上限 30）
+}
+
+// 检索观测总览（设计稿 KNOWLEDGE_PLANE_P2_DESIGN_20261008.md A1）：
+// 数据源=bq_event 中 tool=search_knowledge 的调用对（tool_call 存 query，
+// tool_result 按 call_id 配对存结果文本）。现算（量级 ~10^3 事件，不做汇总表）。
+struct KnowledgeInsightsView {
+    1: i64 total_calls                      (api.json="total_calls")   // 窗口内检索调用数
+    2: i64 zero_hit_calls                   (api.json="zero_hit_calls")// 零命中调用数（配对结果为空串）
+    3: list<KnowledgeDocHeatView> doc_heat (api.json="doc_heat")     // 文档热度榜（被引用次数降序）
+    4: list<KnowledgeZeroHitView> zero_hit_queries (api.json="zero_hit_queries") // 零命中查询榜
+    5: list<KnowledgeTrendView> trend      (api.json="trend")         // 检索趋势（按周，时间升序）
+    6: i32 window_days                      (api.json="window_days")   // 实际统计窗口天数
+    7: i64 unpaired                         (api.json="unpaired")      // 未配到结果的调用数（工具异常/超时；≠零命中）
+}
+
+// 文档热度条目（被 agent 引用次数——「手册 vs 案例谁真在被用」的证据面）。
+struct KnowledgeDocHeatView {
+    1: string doc      (api.json="doc")       // 文档相对路径（knowledge 根下）
+    2: i64 hits        (api.json="hits")      // 被引用次数
+    3: string last_at  (api.json="last_at")   // 最近一次被引用时刻（RFC3339）
+}
+
+// 零命中查询条目（语料缺口清单：用户在问什么而库里没有）。
+struct KnowledgeZeroHitView {
+    1: string query    (api.json="query")     // 检索词原文（落库时已过出口脱敏）
+    2: i64 count       (api.json="count")     // 零命中次数
+    3: string last_at  (api.json="last_at")   // 最近一次时刻（RFC3339）
+}
+
+// 检索趋势点（一周）。
+struct KnowledgeTrendView {
+    1: string week      (api.json="week")     // 周起始日（YYYY-MM-DD，周一为首日）
+    2: i64 calls        (api.json="calls")    // 该周检索调用数
+    3: i64 zero_hits    (api.json="zero_hits")// 该周零命中数
+}
+
+// 知识组治理台（A2）：组视图。组键语义单源 internal/kbgroup（与飞轮饱和闸同口径）。
+struct KnowledgeGroupView {
+    1: string key        (api.json="key")         // 组键（归一化：去空白+小写）
+    2: string title      (api.json="title")       // 组内最新案例的标题
+    3: i32 cases         (api.json="cases")       // 组内案例数
+    4: i32 cap           (api.json="cap")         // 飞轮同组饱和上限（0=闸关闭）
+    5: bool saturated    (api.json="saturated")   // 是否已达/超上限（闸会拦截新归档）
+    6: i32 redundant     (api.json="redundant")   // 可折叠数（保最新一条后应删的数量）
+    7: string last_at    (api.json="last_at")     // 最近更新时刻（RFC3339）
+    8: list<KnowledgeGroupDocView> docs (api.json="docs") // 组内案例（updated_at 降序）
+}
+
+// 组内一份案例文档。
+struct KnowledgeGroupDocView {
+    1: string path       (api.json="path")       // 相对 knowledge 根（删除面寻址键）
+    2: string name       (api.json="name")       // 文件名
+    3: string title      (api.json="title")      // 文档标题
+    4: i64 updated_at    (api.json="updated_at")  // 更新时间（unix 秒）
+    5: string team_slug  (api.json="team_slug")  // 团队档归属（空=global）
+}
+
+// 组治理台总览。
+struct KnowledgeGroupListView {
+    1: list<KnowledgeGroupView> groups (api.json="groups") // 组列表（案例数降序）
+    2: i32 total_groups                (api.json="total_groups") // 组总数
+    3: i32 total_cases                 (api.json="total_cases")  // 案例文档总数
+    4: i32 cap                         (api.json="cap")      // 飞轮同组饱和上限
+}
+
+// 组折叠请求（A2 写面）：保最新 keep 条，删其余。
+struct KnowledgeGroupCollapseReq {
+    1: string group_key (api.json="group_key") // 组键（internal/kbgroup 口径）
+    2: i32 keep        (api.json="keep")       // 保留条数（0=缺省 1；至少保留一条）
+}
+
+// 组折叠结果。
+struct KnowledgeGroupCollapseView {
+    1: string group_key    (api.json="group_key")     // 组键
+    2: i32 kept            (api.json="kept")          // 保留条数
+    3: i32 removed         (api.json="removed")       // 删除条数
+    4: list<string> removed_paths (api.json="removed_paths") // 已删路径
+    5: bool vector_removed (api.json="vector_removed") // 向量面定点删除是否执行
+}
+
+// 案例提升为手册（A3）：复制案例到 knowledge 根成手册（脚手架剥除由服务端做）。
+struct KnowledgeDocPromoteReq {
+    1: string path    (api.json="path")     // 源案例路径（相对 knowledge 根）
+    2: string name    (api.json="name")     // 目标手册名（.md 缺省补；禁止路径分隔符）
+    3: string content (api.json="content")  // 手册正文（空=取案例正文剥脚手架）
+    4: bool delete_source (api.json="delete_source") // 是否同时删除源案例（默认否）
+}
+
+// 案例提升结果。
+struct KnowledgeDocPromoteView {
+    1: string path         (api.json="path")          // 新建的手册路径
+    2: string source       (api.json="source")        // 源案例路径
+    3: i32 bytes           (api.json="bytes")         // 落盘字节数
+    4: bool source_deleted (api.json="source_deleted") // 源案例是否已删
 }

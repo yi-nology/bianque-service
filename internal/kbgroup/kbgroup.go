@@ -43,6 +43,21 @@ func TeamSlugOf(rel string) string {
 // 之后为用户输入段，无全角冒号退化尝试半角——旧格式文件整行成组）。非案例格式/
 // 不可读返回 ""（调用方按无组处理，不参与饱和判定）。
 func KeyFromDoc(path string) string {
+	t := InputFromDoc(path)
+	if t == "" {
+		return ""
+	}
+	return KeyFromTitle(t)
+}
+
+// InputFromDoc 从案例文件标题行提取**用户输入段**（人读形态，未归一化）：
+// 「# 案例 <caseID>：<用户输入>」⇒ 取冒号后的输入段。非案例格式/不可读返回 ""。
+//
+// 为什么与 KeyFromDoc 同处且共用解析规则：组键是输入段的**归一化**形态
+// （去空白+小写），两者必须同源——若各持一份冒号解析规则，标题行格式一变
+// （全角冒号 ↔ 半角）就会出现「键算得出、输入取不出」的分叉。
+// 治理台展示的是**输入**（用户当时说了什么），不是归一化后的键。
+func InputFromDoc(path string) string {
 	f, err := os.Open(path)
 	if err != nil {
 		return ""
@@ -57,17 +72,30 @@ func KeyFromDoc(path string) string {
 		if !strings.HasPrefix(line, "# ") {
 			return ""
 		}
-		t := strings.TrimPrefix(line, "# ")
-		for _, sep := range []string{"：", ": "} {
-			if i := strings.Index(t, sep); i >= 0 {
-				t = t[i+len(sep):]
-				break
-			}
-		}
-		if strings.TrimSpace(t) == "" {
-			return ""
-		}
-		return KeyFromTitle(t)
+		return InputFromTitleLine(line)
 	}
 	return ""
+}
+
+// InputFromTitleLine 从**标题行文本**提取用户输入段（纯函数，无 IO）。
+//
+// 为什么与 InputFromDoc 分开：调用方往往已经读过文件（如扫描语料时），
+// 再让它按路径重开一次就是重复 IO（5994 案例 × 3 次打开 = 2.7s 实测）。
+// ⇒ IO 面（InputFromDoc）与解析面（InputFromTitleLine）分开，解析规则**只有一份**
+// （InputFromDoc 内部也调它——同源不分叉）。
+//
+// 入参须是「# 」开头的标题行；非标题行返回 ""（调用方按无输入处理）。
+func InputFromTitleLine(titleLine string) string {
+	line := strings.TrimSpace(titleLine)
+	if !strings.HasPrefix(line, "# ") {
+		return ""
+	}
+	t := strings.TrimPrefix(line, "# ")
+	for _, sep := range []string{"：", ": "} {
+		if i := strings.Index(t, sep); i >= 0 {
+			t = t[i+len(sep):]
+			break
+		}
+	}
+	return strings.TrimSpace(t)
 }

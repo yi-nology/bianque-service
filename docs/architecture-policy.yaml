@@ -149,7 +149,7 @@ modules:
     notes: engine 不得依赖 service（测试文件反向导入豁免，Go 外部测试包语义）；executors/runner/scheduler/dispatch 是 engine 的子模块，内部互引允许
   - id: service
     roots: [internal/service]
-    requires: [model, repo, memstore, conf, agents, engine, llm, credentials, auth, accesslog, mcpclient, metrics, im, approvaltoken, skills, egress, redact, dialect, ext:github.com/oagentkit, ext:github.com/oekit, ext:github.com/yi-nology/agent-harness]
+    requires: [model, repo, memstore, conf, agents, engine, llm, credentials, auth, accesslog, mcpclient, metrics, im, approvaltoken, skills, egress, redact, dialect, kbgroup, ext:github.com/oagentkit, ext:github.com/oekit, ext:github.com/yi-nology/agent-harness]
     owner: platform
     managed: true
   - id: kbgroup

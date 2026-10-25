@@ -15,7 +15,6 @@ import (
 	"os"
 	"path"
 	"path/filepath"
-	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -53,6 +52,7 @@ import (
 	team "git.enjoye.top/enjoydream/bianque/biz/model/team"
 	ticket "git.enjoye.top/enjoydream/bianque/biz/model/ticket"
 	webhook "git.enjoye.top/enjoydream/bianque/biz/model/webhook"
+	kbsvc "git.enjoye.top/enjoydream/bianque/internal/service/knowledge"
 	"github.com/cloudwego/hertz/pkg/app"
 	"github.com/oagentkit/rag"
 	"github.com/oagentkit/textx/textutil"
@@ -4835,12 +4835,23 @@ func KnowledgeStatus(ctx context.Context, c *app.RequestContext) {
 }
 
 // ListKnowledgeDocs 知识文档清单（批次二百三十四文档管理面）：路径/来源/组键/大小/
-// 更新时间，updated_at 降序。量级 ~10^3 全量直返（无分页——YAGNI，前端本地过滤）。
+// 更新时间，updated_at 降序。
+//
 // 团队分片（批次二百三十九）：非 admin 只见 global 语料+本队文档（与检索工具的
 // 会话作用域同构，admin 全量）。
+//
+// ⚠️ **分页与过滤（批次四百四十九补）**：原实现「量级 ~10^3 全量直返（无分页——
+// YAGNI）」——生产语料实长到 **5998 篇**（实测全量直返 **5.5s / 1.4MB**）⇒ 文档管理
+// 页实际**不可用**（浏览器渲染 5998 行直接崩页）。⇒ 补服务端分页 + 服务端过滤：
+// 前端不再下载全量再本地过滤。
+// 兼容：**page=0 且 page_size=0 ⇒ 全量直返**（旧调用方语义不变）。
 // @router /api/v1/knowledge/docs [GET]
 func ListKnowledgeDocs(ctx context.Context, c *app.RequestContext) {
 	if blockedShareReader(ctx, c) {
+		return
+	}
+	var req knowledge.KnowledgeDocListReq
+	if !bindReq(c, &req, "请求参数非法") {
 		return
 	}
 	listing := listKnowledgeDocs(deps.KBDir)
@@ -4859,10 +4870,65 @@ func ListKnowledgeDocs(ctx context.Context, c *app.RequestContext) {
 		}
 		listing = visible
 	}
+	listing = filterKnowledgeDocs(listing, req.Filter, req.TeamSlug)
 	resp := knowledge.NewKnowledgeDocListView()
 	resp.Total = int64(len(listing))
-	resp.Docs = append(resp.Docs, listing...)
+	page, pageSize := int(req.Page), int(req.PageSize)
+	if page <= 0 || pageSize <= 0 {
+		// 不分页：全量直返（旧调用方语义）。
+		resp.Docs = append(resp.Docs, listing...)
+		mw.SuccessResp(c, resp)
+		return
+	}
+	resp.Docs = append(resp.Docs, pageKnowledgeDocs(listing, page, pageSize)...)
 	mw.SuccessResp(c, resp)
+}
+
+// filterKnowledgeDocs 服务端过滤（名称/标题/组键 + 团队档），纯函数。
+//
+// 为什么放服务端：生产 5998 篇时前端本地过滤要先下载 1.4MB 全量（实测 5.5s）
+// ⇒ 文档管理页实际不可用。口径与既有前端本地过滤一致（大小写不敏感）。
+//
+// teamSlug 非空 ⇒ 只回该团队档的文档（global 档**不含**——调用方要的是「本队资产」）。
+func filterKnowledgeDocs(listing []*knowledge.KnowledgeDocView, filter, teamSlug string) []*knowledge.KnowledgeDocView {
+	kw := strings.ToLower(strings.TrimSpace(filter))
+	ts := strings.TrimSpace(teamSlug)
+	if kw == "" && ts == "" {
+		return listing
+	}
+	out := make([]*knowledge.KnowledgeDocView, 0, len(listing))
+	for _, d := range listing {
+		if ts != "" && d.TeamSlug != ts {
+			continue
+		}
+		if kw != "" &&
+			!strings.Contains(strings.ToLower(d.Name), kw) &&
+			!strings.Contains(strings.ToLower(d.Title), kw) &&
+			!strings.Contains(strings.ToLower(d.Group), kw) {
+			continue
+		}
+		out = append(out, d)
+	}
+	return out
+}
+
+// pageKnowledgeDocs 取当页子集（纯函数；page_size 上限 200，超范围页返回空）。
+func pageKnowledgeDocs(listing []*knowledge.KnowledgeDocView, page, pageSize int) []*knowledge.KnowledgeDocView {
+	if pageSize > 200 {
+		pageSize = 200
+	}
+	if pageSize <= 0 || page <= 0 {
+		return listing
+	}
+	start := (page - 1) * pageSize
+	if start >= len(listing) {
+		return nil
+	}
+	end := start + pageSize
+	if end > len(listing) {
+		end = len(listing)
+	}
+	return listing[start:end]
 }
 
 // GetKnowledgeDoc 知识文档内容+切块只读预览（批次二百三十四）：切块走 agentkit
@@ -5130,46 +5196,21 @@ func kbTeamWriteAllowed(ctx context.Context, c *app.RequestContext, teamSlug str
 // cases/ 前缀=飞轮归档（含 teams/<slug>/cases/ 团队归档），其余=manual。组键单源
 // internal/kbgroup（仅案例格式有键）；团队归属派生自 teams/<slug>/ 路径（批次二百三十九）。
 func listKnowledgeDocs(dir string) []*knowledge.KnowledgeDocView {
-	var out []*knowledge.KnowledgeDocView
-	if dir == "" {
-		return out
-	}
-	_ = filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
-		if err != nil || d.IsDir() {
-			return nil //nolint:nilerr // 单文件不可读跳过继续
-		}
-		ext := strings.ToLower(filepath.Ext(d.Name()))
-		if ext != ".md" && ext != ".markdown" {
-			return nil
-		}
-		rel, rerr := filepath.Rel(dir, p)
-		if rerr != nil {
-			return nil //nolint:nilerr
-		}
-		rel = filepath.ToSlash(rel)
-		teamSlug := kbgroup.TeamSlugOf(rel)
-		scoped := rel
-		if teamSlug != "" {
-			scoped = strings.TrimPrefix(rel, "teams/"+teamSlug+"/")
-		}
+	out := []*knowledge.KnowledgeDocView{}
+	// 缓存版：语料扫描（5998 篇 = 5998 次文件读）不该每次请求重做
+	// （实测全量 5.5s ⇒ 浏览器渲染直接崩页）。
+	for _, d := range kbsvc.ListDocsCached(dir) {
 		view := knowledge.NewKnowledgeDocView()
-		view.Name = path.Base(rel)
-		view.Path = rel
-		view.Source = "manual"
-		if strings.HasPrefix(scoped, "cases/") {
-			view.Source = "cases"
-		}
-		view.TeamSlug = teamSlug
-		view.Group = kbgroup.KeyFromDoc(p)
-		if info, ierr := d.Info(); ierr == nil {
-			view.SizeBytes = info.Size()
-			view.UpdatedAt = info.ModTime().Unix()
-		}
-		view.Title = knowledgeDocTitle(p)
+		view.Name = d.Name
+		view.Path = d.Path
+		view.Source = d.Source
+		view.TeamSlug = d.TeamSlug
+		view.Group = d.Group
+		view.SizeBytes = d.SizeBytes
+		view.UpdatedAt = d.UpdatedAt
+		view.Title = d.Title
 		out = append(out, view)
-		return nil
-	})
-	sort.Slice(out, func(i, j int) bool { return out[i].UpdatedAt > out[j].UpdatedAt })
+	}
 	return out
 }
 
@@ -5785,4 +5826,277 @@ func GetResourceGraph(ctx context.Context, c *app.RequestContext) {
 		})
 	}
 	mw.SuccessResp(c, resp)
+}
+
+// KnowledgeInsights 检索观测（批次四百四十九 A1）：文档热度榜/零命中查询榜/
+// 检索趋势。数据源=bq_event 中 tool=search_knowledge 的调用对（现算，不做汇总表）。
+//
+// 可见性：非 admin 只看**自己会话**的检索行为（creator 过滤）——检索词里可能含
+// 用户输入的具体内容（运维现场的机器名/工单号），不跨用户泄露。admin 看全量。
+// @router /api/v1/knowledge/insights [GET]
+func KnowledgeInsights(ctx context.Context, c *app.RequestContext) {
+	if blockedShareReader(ctx, c) {
+		return
+	}
+	var req knowledge.KnowledgeInsightsReq
+	if !bindReq(c, &req, "请求参数非法") {
+		return
+	}
+	if deps.DB == nil {
+		mw.ErrorResp(c, 503, "检索观测面未装配（数据库未就绪）")
+		return
+	}
+	creator := ""
+	if !entryViewerOf(c).Admin() {
+		creator = operatorOf(c)
+	}
+	ins, err := kbsvc.InsightsOf(ctx, deps.DB, kbsvc.InsightsQuery{Days: int(req.Days), Creator: creator})
+	if err != nil {
+		mw.Fail(ctx, c, err)
+		return
+	}
+	resp := knowledge.NewKnowledgeInsightsView()
+	resp.TotalCalls = ins.TotalCalls
+	resp.ZeroHitCalls = ins.ZeroHitCalls
+	resp.WindowDays = int32(ins.WindowDays)
+	resp.Unpaired = ins.Unpaired
+	for _, d := range ins.DocHeat {
+		resp.DocHeat = append(resp.DocHeat, &knowledge.KnowledgeDocHeatView{
+			Doc: d.Doc, Hits: d.Hits, LastAt: d.LastAt,
+		})
+	}
+	for _, z := range ins.ZeroHitQueries {
+		resp.ZeroHitQueries = append(resp.ZeroHitQueries, &knowledge.KnowledgeZeroHitView{
+			Query: z.Query, Count: z.Count, LastAt: z.LastAt,
+		})
+	}
+	for _, t := range ins.Trend {
+		resp.Trend = append(resp.Trend, &knowledge.KnowledgeTrendView{
+			Week: t.Week, Calls: t.Calls, ZeroHits: t.ZeroHits,
+		})
+	}
+	mw.SuccessResp(c, resp)
+}
+
+// KnowledgeGroups 知识组治理台（批次四百四十九 A2）：组键/案例数/饱和度/最新
+// 更新。组键单源 internal/kbgroup（与飞轮饱和闸同口径）。
+//
+// 可见性：非 admin 只见 global 语料 + 本队文档（与文档清单面同构）。
+// @router /api/v1/knowledge/groups [GET]
+func KnowledgeGroups(ctx context.Context, c *app.RequestContext) {
+	if blockedShareReader(ctx, c) {
+		return
+	}
+	if deps.KBDir == "" {
+		mw.ErrorResp(c, 503, "知识库未配置（knowledge.dir 空）")
+		return
+	}
+	cap := 0
+	if deps.KBPlane != nil {
+		cap = deps.KBPlane.FlywheelCap
+	}
+	view := kbsvc.GroupsOfCached(deps.KBDir, cap)
+	// 非 admin：过滤掉他队案例（组内混队时按文档逐条过滤后重算组）。
+	if !entryViewerOf(c).Admin() {
+		mine := map[string]bool{}
+		if deps.Teams != nil {
+			for _, s := range deps.Teams.SlugsOf(ctx, operatorOf(c)) {
+				mine[s] = true
+			}
+		}
+		view = filterGroupsByTeam(view, mine)
+	}
+	resp := knowledge.NewKnowledgeGroupListView()
+	resp.Cap = int32(view.Cap)
+	resp.TotalGroups = int32(view.TotalGroups)
+	resp.TotalCases = int32(view.TotalCases)
+	for _, g := range view.Groups {
+		gv := &knowledge.KnowledgeGroupView{
+			Key: g.Key, Title: g.Title, Cases: int32(g.Cases), Cap: int32(g.Cap),
+			Saturated: g.Saturated, Redundant: int32(g.Redundant), LastAt: g.LastAt,
+		}
+		for _, d := range g.Docs {
+			gv.Docs = append(gv.Docs, &knowledge.KnowledgeGroupDocView{
+				Path: d.Path, Name: d.Name, Title: d.Title,
+				UpdatedAt: d.UpdatedAt, TeamSlug: d.TeamSlug,
+			})
+		}
+		resp.Groups = append(resp.Groups, gv)
+	}
+	mw.SuccessResp(c, resp)
+}
+
+// CollapseKnowledgeGroup 组折叠（批次四百四十九 A2 写面）：保最新 keep 条删其余。
+//
+// 复用既有删除通道（文件删除 + 向量面定点删除 + 词料路重建）——不另写删除路径，
+// 避免「两条删除路径语义漂移」（删了文件没删向量行 ⇒ 旧行仍参与检索挤占 topK）。
+//
+// 权限：全局组 admin；团队组 admin 或本队团队长（与文档删除面同款判定）。
+// @router /api/v1/knowledge/groups/collapse [POST]
+func CollapseKnowledgeGroup(ctx context.Context, c *app.RequestContext) {
+	if blockedShareReader(ctx, c) {
+		return
+	}
+	if !knowledgeWriteGuard(ctx, c) {
+		return
+	}
+	var req knowledge.KnowledgeGroupCollapseReq
+	if !bindReq(c, &req, "请求参数非法") {
+		return
+	}
+	groupKey := strings.TrimSpace(req.GroupKey)
+	if groupKey == "" {
+		mw.ErrorResp(c, 400, "group_key 为空")
+		return
+	}
+	cap := 0
+	if deps.KBPlane != nil {
+		cap = deps.KBPlane.FlywheelCap
+	}
+	view := kbsvc.GroupsOfCached(deps.KBDir, cap)
+	var target *kbsvc.Group
+	for i := range view.Groups {
+		if view.Groups[i].Key == groupKey {
+			target = &view.Groups[i]
+			break
+		}
+	}
+	if target == nil {
+		mw.ErrorResp(c, 404, "知识组不存在: "+groupKey)
+		return
+	}
+	// 权限：组内含他队案例时，整组需 admin（不能只凭本队一条就折叠掉别队的）。
+	for _, d := range target.Docs {
+		if d.TeamSlug != "" && !kbTeamWriteAllowed(ctx, c, d.TeamSlug) {
+			mw.ErrorResp(c, 403, "无权折叠含他队文档的知识组")
+			return
+		}
+	}
+	keep := int(req.Keep)
+	_, removed := kbsvc.CollapsePlan(*target, keep)
+	if len(removed) == 0 {
+		mw.SuccessResp(c, &knowledge.KnowledgeGroupCollapseView{
+			GroupKey: groupKey, Kept: int32(len(target.Docs)), Removed: 0,
+		})
+		return
+	}
+	removedPaths := []string{}
+	vectorRemoved := false
+	for _, d := range removed {
+		full, err := safeKnowledgeDocPath(deps.KBDir, d.Path)
+		if err != nil {
+			continue // 路径失效（已被并发删除）⇒ 跳过，不阻断整组
+		}
+		if err := os.Remove(full); err != nil {
+			continue
+		}
+		if deps.KBPlane != nil && deps.KBPlane.Milvus != nil {
+			if deps.KBPlane.Milvus.DeleteFile(ctx, d.Path) == nil {
+				vectorRemoved = true
+			}
+		}
+		removedPaths = append(removedPaths, d.Path)
+	}
+	// 词料路重建：批量删完后一次性重扫（逐条重建=毫秒级×N 的浪费）。
+	if deps.KBPlane != nil && deps.KBPlane.LocalRescan != nil {
+		deps.KBPlane.LocalRescan()
+	} else if deps.KBPlane != nil && deps.KBPlane.Rescan != nil && deps.KBPlane.Milvus == nil {
+		deps.KBPlane.Rescan()
+	}
+	// 语料已变 ⇒ 组视图缓存立即失效（不让用户「折叠完立刻看到旧数据」）。
+	kbsvc.InvalidateGroups(deps.KBDir)
+	mw.SuccessResp(c, &knowledge.KnowledgeGroupCollapseView{
+		GroupKey: groupKey, Kept: int32(len(target.Docs) - len(removedPaths)),
+		Removed: int32(len(removedPaths)), RemovedPaths: removedPaths,
+		VectorRemoved: vectorRemoved,
+	})
+}
+
+// PromoteKnowledgeDoc 案例提升为手册（批次四百四十九 A3）：复制案例到 knowledge
+// 根成手册（脚手架剥除在服务端做——手册是给人读的，案例脚手架是给 agent 检索的）。
+// @router /api/v1/knowledge/doc/promote [POST]
+func PromoteKnowledgeDoc(ctx context.Context, c *app.RequestContext) {
+	if blockedShareReader(ctx, c) {
+		return
+	}
+	if !knowledgeWriteGuard(ctx, c) {
+		return
+	}
+	var req knowledge.KnowledgeDocPromoteReq
+	if !bindReq(c, &req, "请求参数非法") {
+		return
+	}
+	// 源案例作用域判定：团队档需 admin 或本队团队长；全局档 admin。
+	docs := kbsvc.ListDocs(deps.KBDir)
+	var src *kbsvc.DocEntry
+	for i := range docs {
+		if docs[i].Path == req.Path {
+			src = &docs[i]
+			break
+		}
+	}
+	if src == nil {
+		mw.ErrorResp(c, 404, "源文档不存在: "+req.Path)
+		return
+	}
+	if !kbTeamWriteAllowed(ctx, c, src.TeamSlug) {
+		mw.ErrorResp(c, 403, "无权提升该作用域文档（全局档 admin 限定；团队档 admin 或本队团队长）")
+		return
+	}
+	res, err := kbsvc.PromoteCase(deps.KBDir, req.Path, req.Name, req.Content)
+	if err != nil {
+		mw.ErrorResp(c, 400, err.Error())
+		return
+	}
+	// 新手册进索引（增量；local 形态走全量重扫）。
+	indexKnowledgeDoc(res.Path)
+	// 可选删除源案例（复用删除通道：向量面定点删除 + 词料路重建）。
+	sourceDeleted := false
+	if req.DeleteSource {
+		full, ferr := safeKnowledgeDocPath(deps.KBDir, req.Path)
+		if ferr == nil && os.Remove(full) == nil {
+			sourceDeleted = true
+			if deps.KBPlane != nil && deps.KBPlane.Milvus != nil {
+				deps.KBPlane.Milvus.DeleteFile(ctx, req.Path)
+			}
+			if deps.KBPlane != nil && deps.KBPlane.LocalRescan != nil {
+				deps.KBPlane.LocalRescan()
+			}
+		}
+	}
+	// 语料已变（新增手册/删源案例）⇒ 组视图缓存立即失效。
+	kbsvc.InvalidateGroups(deps.KBDir)
+	mw.SuccessResp(c, &knowledge.KnowledgeDocPromoteView{
+		Path: res.Path, Source: res.Source, Bytes: int32(res.Bytes), SourceDeleted: sourceDeleted,
+	})
+}
+
+// filterGroupsByTeam 按可见团队过滤组（他队案例剔除后重算案例数/可折叠数）。
+//
+// 为什么不能只按组键过滤：同一组键可能同时含 global 与多队案例（用户输入相同
+// 时各队各诊断一次）——组是跨作用域的概念，可见性必须落到**文档**粒度。
+func filterGroupsByTeam(view *kbsvc.GroupView, mine map[string]bool) *kbsvc.GroupView {
+	out := &kbsvc.GroupView{Groups: []kbsvc.Group{}, Cap: view.Cap, TotalCases: view.TotalCases}
+	for _, g := range view.Groups {
+		docs := make([]kbsvc.GroupDoc, 0, len(g.Docs))
+		for _, d := range g.Docs {
+			if d.TeamSlug == "" || mine[d.TeamSlug] {
+				docs = append(docs, d)
+			}
+		}
+		if len(docs) == 0 {
+			continue
+		}
+		ng := g
+		ng.Docs = docs
+		ng.Cases = len(docs)
+		ng.Redundant = len(docs) - 1
+		if ng.Redundant < 0 {
+			ng.Redundant = 0
+		}
+		ng.Saturated = g.Cap > 0 && ng.Cases >= g.Cap
+		out.Groups = append(out.Groups, ng)
+	}
+	out.TotalGroups = len(out.Groups)
+	return out
 }

@@ -26,7 +26,7 @@ export function RouteObserveCard(props: { route: OverviewRouteStatsView }) {
   const r = props.route;
   return (
     <Col xs={24} md={8}>
-      <Card size="small" title="路由观察">
+      <Card size="small" title="路由观察" style={{ height: '100%' }}>
         {r.total === 0 ? (
           <Typography.Text type="secondary">窗口内无路由记录</Typography.Text>
         ) : (

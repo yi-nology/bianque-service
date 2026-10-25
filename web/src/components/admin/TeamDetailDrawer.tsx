@@ -47,13 +47,13 @@ export function TeamDetailDrawer({ team, open, onClose }: { team: TeamView | nul
         })),
       )
       .catch(() => fail('credentials'));
-    void listKnowledgeDocs()
+    // 团队档文档走**服务端团队过滤**（批次四百四十九）：全量下载 5998 篇再本地筛
+    // 实测 5.5s/1.4MB ⇒ 抽屉打不开。
+    void listKnowledgeDocs(0, 0, '', slug)
       .then((r) =>
         setAssets((s) => ({
           ...(s ?? {}),
-          docs: (r.docs ?? [])
-            .filter((d) => d.team_slug === slug)
-            .map((d) => ({ title: d.title || d.name, path: d.path })),
+          docs: (r.docs ?? []).map((d) => ({ title: d.title || d.name, path: d.path })),
         })),
       )
       .catch(() => fail('docs'));

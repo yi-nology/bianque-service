@@ -206,8 +206,9 @@ type BianqueAPI interface {
 	SearchKnowledge(ctx context.Context, req *knowledge.KnowledgeSearchReq) (r *knowledge.KnowledgeSearchView, err error)
 	// 知识库状态元信息（批次二百三十四状态显形面：后端形态/向量面/语料构成/飞轮治理）
 	KnowledgeStatus(ctx context.Context) (r *knowledge.KnowledgeStatusView, err error)
-	// 知识文档清单（批次二百三十四文档管理面：路径/来源/组键/大小/更新时间，updated_at 降序）
-	ListKnowledgeDocs(ctx context.Context) (r *knowledge.KnowledgeDocListView, err error)
+	// 知识文档清单（批次二百三十四文档管理面：路径/来源/组键/大小/更新时间，updated_at 降序；
+	// 批次四百四十九补分页与过滤——生产 5998 篇时全量直返 5.5s/1.4MB 已不可用）
+	ListKnowledgeDocs(ctx context.Context, req *knowledge.KnowledgeDocListReq) (r *knowledge.KnowledgeDocListView, err error)
 	// 知识文档内容+切块只读预览（切块与索引侧同源状态机）
 	GetKnowledgeDoc(ctx context.Context, req *knowledge.KnowledgeDocQueryReq) (r *knowledge.KnowledgeDocContentView, err error)
 	// 新建知识文档（粘贴文本/前端读本地文件直传文本；写盘+milvus 增量索引+词料路重建）
@@ -215,6 +216,15 @@ type BianqueAPI interface {
 	// 删除知识文档（删盘+milvus 定点删除+词料路重建；防穿越校验；POST 带 body 形态
 	// 对齐 credentials/delete 先例——DELETE+body 有代理剥体风险且 client.del 不带 body）
 	DeleteKnowledgeDoc(ctx context.Context, req *knowledge.KnowledgeDocDeleteReq) (r *knowledge.KnowledgeDocDeleteView, err error)
+	// 检索观测（批次四百四十九 A1）：文档热度榜/零命中查询榜/检索趋势。
+	// 数据源=bq_event 中 tool=search_knowledge 的调用对（现算，不做汇总表）。
+	KnowledgeInsights(ctx context.Context, req *knowledge.KnowledgeInsightsReq) (r *knowledge.KnowledgeInsightsView, err error)
+	// 知识组治理台（批次四百四十九 A2）：组键/案例数/饱和度/最新更新（组键单源 internal/kbgroup）
+	KnowledgeGroups(ctx context.Context) (r *knowledge.KnowledgeGroupListView, err error)
+	// 组折叠（批次四百四十九 A2 写面）：保最新 keep 条删其余（复用删除通道：文件删除+向量面定点删除+词料路重扫）
+	CollapseKnowledgeGroup(ctx context.Context, req *knowledge.KnowledgeGroupCollapseReq) (r *knowledge.KnowledgeGroupCollapseView, err error)
+	// 案例提升为手册（批次四百四十九 A3）：复制案例到 knowledge 根成手册（脚手架剥除由服务端做）
+	PromoteKnowledgeDoc(ctx context.Context, req *knowledge.KnowledgeDocPromoteReq) (r *knowledge.KnowledgeDocPromoteView, err error)
 	// 审批决策（L4 需 confirm_phrase 两次）
 	Decide(ctx context.Context, req *approval.DecideReq) (r *approval.DecideView, err error)
 	// 案例报告（Markdown 直出——custom handler 体）
@@ -1122,8 +1132,9 @@ func (p *BianqueAPIClient) KnowledgeStatus(ctx context.Context) (r *knowledge.Kn
 	}
 	return _result.GetSuccess(), nil
 }
-func (p *BianqueAPIClient) ListKnowledgeDocs(ctx context.Context) (r *knowledge.KnowledgeDocListView, err error) {
+func (p *BianqueAPIClient) ListKnowledgeDocs(ctx context.Context, req *knowledge.KnowledgeDocListReq) (r *knowledge.KnowledgeDocListView, err error) {
 	var _args BianqueAPIListKnowledgeDocsArgs
+	_args.Req = req
 	var _result BianqueAPIListKnowledgeDocsResult
 	if err = p.Client_().Call(ctx, "ListKnowledgeDocs", &_args, &_result); err != nil {
 		return
@@ -1153,6 +1164,41 @@ func (p *BianqueAPIClient) DeleteKnowledgeDoc(ctx context.Context, req *knowledg
 	_args.Req = req
 	var _result BianqueAPIDeleteKnowledgeDocResult
 	if err = p.Client_().Call(ctx, "DeleteKnowledgeDoc", &_args, &_result); err != nil {
+		return
+	}
+	return _result.GetSuccess(), nil
+}
+func (p *BianqueAPIClient) KnowledgeInsights(ctx context.Context, req *knowledge.KnowledgeInsightsReq) (r *knowledge.KnowledgeInsightsView, err error) {
+	var _args BianqueAPIKnowledgeInsightsArgs
+	_args.Req = req
+	var _result BianqueAPIKnowledgeInsightsResult
+	if err = p.Client_().Call(ctx, "KnowledgeInsights", &_args, &_result); err != nil {
+		return
+	}
+	return _result.GetSuccess(), nil
+}
+func (p *BianqueAPIClient) KnowledgeGroups(ctx context.Context) (r *knowledge.KnowledgeGroupListView, err error) {
+	var _args BianqueAPIKnowledgeGroupsArgs
+	var _result BianqueAPIKnowledgeGroupsResult
+	if err = p.Client_().Call(ctx, "KnowledgeGroups", &_args, &_result); err != nil {
+		return
+	}
+	return _result.GetSuccess(), nil
+}
+func (p *BianqueAPIClient) CollapseKnowledgeGroup(ctx context.Context, req *knowledge.KnowledgeGroupCollapseReq) (r *knowledge.KnowledgeGroupCollapseView, err error) {
+	var _args BianqueAPICollapseKnowledgeGroupArgs
+	_args.Req = req
+	var _result BianqueAPICollapseKnowledgeGroupResult
+	if err = p.Client_().Call(ctx, "CollapseKnowledgeGroup", &_args, &_result); err != nil {
+		return
+	}
+	return _result.GetSuccess(), nil
+}
+func (p *BianqueAPIClient) PromoteKnowledgeDoc(ctx context.Context, req *knowledge.KnowledgeDocPromoteReq) (r *knowledge.KnowledgeDocPromoteView, err error) {
+	var _args BianqueAPIPromoteKnowledgeDocArgs
+	_args.Req = req
+	var _result BianqueAPIPromoteKnowledgeDocResult
+	if err = p.Client_().Call(ctx, "PromoteKnowledgeDoc", &_args, &_result); err != nil {
 		return
 	}
 	return _result.GetSuccess(), nil
@@ -2301,6 +2347,10 @@ func NewBianqueAPIProcessor(handler BianqueAPI) *BianqueAPIProcessor {
 	self.AddToProcessorMap("GetKnowledgeDoc", &bianqueAPIProcessorGetKnowledgeDoc{handler: handler})
 	self.AddToProcessorMap("CreateKnowledgeDoc", &bianqueAPIProcessorCreateKnowledgeDoc{handler: handler})
 	self.AddToProcessorMap("DeleteKnowledgeDoc", &bianqueAPIProcessorDeleteKnowledgeDoc{handler: handler})
+	self.AddToProcessorMap("KnowledgeInsights", &bianqueAPIProcessorKnowledgeInsights{handler: handler})
+	self.AddToProcessorMap("KnowledgeGroups", &bianqueAPIProcessorKnowledgeGroups{handler: handler})
+	self.AddToProcessorMap("CollapseKnowledgeGroup", &bianqueAPIProcessorCollapseKnowledgeGroup{handler: handler})
+	self.AddToProcessorMap("PromoteKnowledgeDoc", &bianqueAPIProcessorPromoteKnowledgeDoc{handler: handler})
 	self.AddToProcessorMap("Decide", &bianqueAPIProcessorDecide{handler: handler})
 	self.AddToProcessorMap("GetCaseReport", &bianqueAPIProcessorGetCaseReport{handler: handler})
 	self.AddToProcessorMap("ProbeHost", &bianqueAPIProcessorProbeHost{handler: handler})
@@ -5820,7 +5870,7 @@ func (p *bianqueAPIProcessorListKnowledgeDocs) Process(ctx context.Context, seqI
 	var err2 error
 	result := BianqueAPIListKnowledgeDocsResult{}
 	var retval *knowledge.KnowledgeDocListView
-	if retval, err2 = p.handler.ListKnowledgeDocs(ctx); err2 != nil {
+	if retval, err2 = p.handler.ListKnowledgeDocs(ctx, args.Req); err2 != nil {
 		x := thrift.NewTApplicationException(thrift.INTERNAL_ERROR, "Internal error processing ListKnowledgeDocs: "+err2.Error())
 		oprot.WriteMessageBegin("ListKnowledgeDocs", thrift.EXCEPTION, seqId)
 		x.Write(oprot)
@@ -5975,6 +6025,198 @@ func (p *bianqueAPIProcessorDeleteKnowledgeDoc) Process(ctx context.Context, seq
 		result.Success = retval
 	}
 	if err2 = oprot.WriteMessageBegin("DeleteKnowledgeDoc", thrift.REPLY, seqId); err2 != nil {
+		err = err2
+	}
+	if err2 = result.Write(oprot); err == nil && err2 != nil {
+		err = err2
+	}
+	if err2 = oprot.WriteMessageEnd(); err == nil && err2 != nil {
+		err = err2
+	}
+	if err2 = oprot.Flush(ctx); err == nil && err2 != nil {
+		err = err2
+	}
+	if err != nil {
+		return
+	}
+	return true, err
+}
+
+type bianqueAPIProcessorKnowledgeInsights struct {
+	handler BianqueAPI
+}
+
+func (p *bianqueAPIProcessorKnowledgeInsights) Process(ctx context.Context, seqId int32, iprot, oprot thrift.TProtocol) (success bool, err thrift.TException) {
+	args := BianqueAPIKnowledgeInsightsArgs{}
+	if err = args.Read(iprot); err != nil {
+		iprot.ReadMessageEnd()
+		x := thrift.NewTApplicationException(thrift.PROTOCOL_ERROR, err.Error())
+		oprot.WriteMessageBegin("KnowledgeInsights", thrift.EXCEPTION, seqId)
+		x.Write(oprot)
+		oprot.WriteMessageEnd()
+		oprot.Flush(ctx)
+		return false, err
+	}
+
+	iprot.ReadMessageEnd()
+	var err2 error
+	result := BianqueAPIKnowledgeInsightsResult{}
+	var retval *knowledge.KnowledgeInsightsView
+	if retval, err2 = p.handler.KnowledgeInsights(ctx, args.Req); err2 != nil {
+		x := thrift.NewTApplicationException(thrift.INTERNAL_ERROR, "Internal error processing KnowledgeInsights: "+err2.Error())
+		oprot.WriteMessageBegin("KnowledgeInsights", thrift.EXCEPTION, seqId)
+		x.Write(oprot)
+		oprot.WriteMessageEnd()
+		oprot.Flush(ctx)
+		return true, err2
+	} else {
+		result.Success = retval
+	}
+	if err2 = oprot.WriteMessageBegin("KnowledgeInsights", thrift.REPLY, seqId); err2 != nil {
+		err = err2
+	}
+	if err2 = result.Write(oprot); err == nil && err2 != nil {
+		err = err2
+	}
+	if err2 = oprot.WriteMessageEnd(); err == nil && err2 != nil {
+		err = err2
+	}
+	if err2 = oprot.Flush(ctx); err == nil && err2 != nil {
+		err = err2
+	}
+	if err != nil {
+		return
+	}
+	return true, err
+}
+
+type bianqueAPIProcessorKnowledgeGroups struct {
+	handler BianqueAPI
+}
+
+func (p *bianqueAPIProcessorKnowledgeGroups) Process(ctx context.Context, seqId int32, iprot, oprot thrift.TProtocol) (success bool, err thrift.TException) {
+	args := BianqueAPIKnowledgeGroupsArgs{}
+	if err = args.Read(iprot); err != nil {
+		iprot.ReadMessageEnd()
+		x := thrift.NewTApplicationException(thrift.PROTOCOL_ERROR, err.Error())
+		oprot.WriteMessageBegin("KnowledgeGroups", thrift.EXCEPTION, seqId)
+		x.Write(oprot)
+		oprot.WriteMessageEnd()
+		oprot.Flush(ctx)
+		return false, err
+	}
+
+	iprot.ReadMessageEnd()
+	var err2 error
+	result := BianqueAPIKnowledgeGroupsResult{}
+	var retval *knowledge.KnowledgeGroupListView
+	if retval, err2 = p.handler.KnowledgeGroups(ctx); err2 != nil {
+		x := thrift.NewTApplicationException(thrift.INTERNAL_ERROR, "Internal error processing KnowledgeGroups: "+err2.Error())
+		oprot.WriteMessageBegin("KnowledgeGroups", thrift.EXCEPTION, seqId)
+		x.Write(oprot)
+		oprot.WriteMessageEnd()
+		oprot.Flush(ctx)
+		return true, err2
+	} else {
+		result.Success = retval
+	}
+	if err2 = oprot.WriteMessageBegin("KnowledgeGroups", thrift.REPLY, seqId); err2 != nil {
+		err = err2
+	}
+	if err2 = result.Write(oprot); err == nil && err2 != nil {
+		err = err2
+	}
+	if err2 = oprot.WriteMessageEnd(); err == nil && err2 != nil {
+		err = err2
+	}
+	if err2 = oprot.Flush(ctx); err == nil && err2 != nil {
+		err = err2
+	}
+	if err != nil {
+		return
+	}
+	return true, err
+}
+
+type bianqueAPIProcessorCollapseKnowledgeGroup struct {
+	handler BianqueAPI
+}
+
+func (p *bianqueAPIProcessorCollapseKnowledgeGroup) Process(ctx context.Context, seqId int32, iprot, oprot thrift.TProtocol) (success bool, err thrift.TException) {
+	args := BianqueAPICollapseKnowledgeGroupArgs{}
+	if err = args.Read(iprot); err != nil {
+		iprot.ReadMessageEnd()
+		x := thrift.NewTApplicationException(thrift.PROTOCOL_ERROR, err.Error())
+		oprot.WriteMessageBegin("CollapseKnowledgeGroup", thrift.EXCEPTION, seqId)
+		x.Write(oprot)
+		oprot.WriteMessageEnd()
+		oprot.Flush(ctx)
+		return false, err
+	}
+
+	iprot.ReadMessageEnd()
+	var err2 error
+	result := BianqueAPICollapseKnowledgeGroupResult{}
+	var retval *knowledge.KnowledgeGroupCollapseView
+	if retval, err2 = p.handler.CollapseKnowledgeGroup(ctx, args.Req); err2 != nil {
+		x := thrift.NewTApplicationException(thrift.INTERNAL_ERROR, "Internal error processing CollapseKnowledgeGroup: "+err2.Error())
+		oprot.WriteMessageBegin("CollapseKnowledgeGroup", thrift.EXCEPTION, seqId)
+		x.Write(oprot)
+		oprot.WriteMessageEnd()
+		oprot.Flush(ctx)
+		return true, err2
+	} else {
+		result.Success = retval
+	}
+	if err2 = oprot.WriteMessageBegin("CollapseKnowledgeGroup", thrift.REPLY, seqId); err2 != nil {
+		err = err2
+	}
+	if err2 = result.Write(oprot); err == nil && err2 != nil {
+		err = err2
+	}
+	if err2 = oprot.WriteMessageEnd(); err == nil && err2 != nil {
+		err = err2
+	}
+	if err2 = oprot.Flush(ctx); err == nil && err2 != nil {
+		err = err2
+	}
+	if err != nil {
+		return
+	}
+	return true, err
+}
+
+type bianqueAPIProcessorPromoteKnowledgeDoc struct {
+	handler BianqueAPI
+}
+
+func (p *bianqueAPIProcessorPromoteKnowledgeDoc) Process(ctx context.Context, seqId int32, iprot, oprot thrift.TProtocol) (success bool, err thrift.TException) {
+	args := BianqueAPIPromoteKnowledgeDocArgs{}
+	if err = args.Read(iprot); err != nil {
+		iprot.ReadMessageEnd()
+		x := thrift.NewTApplicationException(thrift.PROTOCOL_ERROR, err.Error())
+		oprot.WriteMessageBegin("PromoteKnowledgeDoc", thrift.EXCEPTION, seqId)
+		x.Write(oprot)
+		oprot.WriteMessageEnd()
+		oprot.Flush(ctx)
+		return false, err
+	}
+
+	iprot.ReadMessageEnd()
+	var err2 error
+	result := BianqueAPIPromoteKnowledgeDocResult{}
+	var retval *knowledge.KnowledgeDocPromoteView
+	if retval, err2 = p.handler.PromoteKnowledgeDoc(ctx, args.Req); err2 != nil {
+		x := thrift.NewTApplicationException(thrift.INTERNAL_ERROR, "Internal error processing PromoteKnowledgeDoc: "+err2.Error())
+		oprot.WriteMessageBegin("PromoteKnowledgeDoc", thrift.EXCEPTION, seqId)
+		x.Write(oprot)
+		oprot.WriteMessageEnd()
+		oprot.Flush(ctx)
+		return true, err2
+	} else {
+		result.Success = retval
+	}
+	if err2 = oprot.WriteMessageBegin("PromoteKnowledgeDoc", thrift.REPLY, seqId); err2 != nil {
 		err = err2
 	}
 	if err2 = result.Write(oprot); err == nil && err2 != nil {
@@ -31696,6 +31938,7 @@ func (p *BianqueAPIKnowledgeStatusResult) String() string {
 }
 
 type BianqueAPIListKnowledgeDocsArgs struct {
+	Req *knowledge.KnowledgeDocListReq `thrift:"req,1"`
 }
 
 func NewBianqueAPIListKnowledgeDocsArgs() *BianqueAPIListKnowledgeDocsArgs {
@@ -31705,7 +31948,22 @@ func NewBianqueAPIListKnowledgeDocsArgs() *BianqueAPIListKnowledgeDocsArgs {
 func (p *BianqueAPIListKnowledgeDocsArgs) InitDefault() {
 }
 
-var fieldIDToName_BianqueAPIListKnowledgeDocsArgs = map[int16]string{}
+var BianqueAPIListKnowledgeDocsArgs_Req_DEFAULT *knowledge.KnowledgeDocListReq
+
+func (p *BianqueAPIListKnowledgeDocsArgs) GetReq() (v *knowledge.KnowledgeDocListReq) {
+	if !p.IsSetReq() {
+		return BianqueAPIListKnowledgeDocsArgs_Req_DEFAULT
+	}
+	return p.Req
+}
+
+var fieldIDToName_BianqueAPIListKnowledgeDocsArgs = map[int16]string{
+	1: "req",
+}
+
+func (p *BianqueAPIListKnowledgeDocsArgs) IsSetReq() bool {
+	return p.Req != nil
+}
 
 func (p *BianqueAPIListKnowledgeDocsArgs) Read(iprot thrift.TProtocol) (err error) {
 
@@ -31724,8 +31982,20 @@ func (p *BianqueAPIListKnowledgeDocsArgs) Read(iprot thrift.TProtocol) (err erro
 		if fieldTypeId == thrift.STOP {
 			break
 		}
-		if err = iprot.Skip(fieldTypeId); err != nil {
-			goto SkipFieldTypeError
+
+		switch fieldId {
+		case 1:
+			if fieldTypeId == thrift.STRUCT {
+				if err = p.ReadField1(iprot); err != nil {
+					goto ReadFieldError
+				}
+			} else if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		default:
+			if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
 		}
 		if err = iprot.ReadFieldEnd(); err != nil {
 			goto ReadFieldEndError
@@ -31740,8 +32010,10 @@ ReadStructBeginError:
 	return thrift.PrependError(fmt.Sprintf("%T read struct begin error: ", p), err)
 ReadFieldBeginError:
 	return thrift.PrependError(fmt.Sprintf("%T read field %d begin error: ", p, fieldId), err)
-SkipFieldTypeError:
-	return thrift.PrependError(fmt.Sprintf("%T skip field type %d error", p, fieldTypeId), err)
+ReadFieldError:
+	return thrift.PrependError(fmt.Sprintf("%T read field %d '%s' error: ", p, fieldId, fieldIDToName_BianqueAPIListKnowledgeDocsArgs[fieldId]), err)
+SkipFieldError:
+	return thrift.PrependError(fmt.Sprintf("%T field %d skip type %d error: ", p, fieldId, fieldTypeId), err)
 
 ReadFieldEndError:
 	return thrift.PrependError(fmt.Sprintf("%T read field end error", p), err)
@@ -31749,11 +32021,25 @@ ReadStructEndError:
 	return thrift.PrependError(fmt.Sprintf("%T read struct end error: ", p), err)
 }
 
+func (p *BianqueAPIListKnowledgeDocsArgs) ReadField1(iprot thrift.TProtocol) error {
+	_field := knowledge.NewKnowledgeDocListReq()
+	if err := _field.Read(iprot); err != nil {
+		return err
+	}
+	p.Req = _field
+	return nil
+}
+
 func (p *BianqueAPIListKnowledgeDocsArgs) Write(oprot thrift.TProtocol) (err error) {
+	var fieldId int16
 	if err = oprot.WriteStructBegin("ListKnowledgeDocs_args"); err != nil {
 		goto WriteStructBeginError
 	}
 	if p != nil {
+		if err = p.writeField1(oprot); err != nil {
+			fieldId = 1
+			goto WriteFieldError
+		}
 	}
 	if err = oprot.WriteFieldStop(); err != nil {
 		goto WriteFieldStopError
@@ -31764,10 +32050,29 @@ func (p *BianqueAPIListKnowledgeDocsArgs) Write(oprot thrift.TProtocol) (err err
 	return nil
 WriteStructBeginError:
 	return thrift.PrependError(fmt.Sprintf("%T write struct begin error: ", p), err)
+WriteFieldError:
+	return thrift.PrependError(fmt.Sprintf("%T write field %d error: ", p, fieldId), err)
 WriteFieldStopError:
 	return thrift.PrependError(fmt.Sprintf("%T write field stop error: ", p), err)
 WriteStructEndError:
 	return thrift.PrependError(fmt.Sprintf("%T write struct end error: ", p), err)
+}
+
+func (p *BianqueAPIListKnowledgeDocsArgs) writeField1(oprot thrift.TProtocol) (err error) {
+	if err = oprot.WriteFieldBegin("req", thrift.STRUCT, 1); err != nil {
+		goto WriteFieldBeginError
+	}
+	if err := p.Req.Write(oprot); err != nil {
+		return err
+	}
+	if err = oprot.WriteFieldEnd(); err != nil {
+		goto WriteFieldEndError
+	}
+	return nil
+WriteFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 1 begin error: ", p), err)
+WriteFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 1 end error: ", p), err)
 }
 
 func (p *BianqueAPIListKnowledgeDocsArgs) String() string {
@@ -32805,6 +33110,1119 @@ func (p *BianqueAPIDeleteKnowledgeDocResult) String() string {
 		return "<nil>"
 	}
 	return fmt.Sprintf("BianqueAPIDeleteKnowledgeDocResult(%+v)", *p)
+
+}
+
+type BianqueAPIKnowledgeInsightsArgs struct {
+	Req *knowledge.KnowledgeInsightsReq `thrift:"req,1"`
+}
+
+func NewBianqueAPIKnowledgeInsightsArgs() *BianqueAPIKnowledgeInsightsArgs {
+	return &BianqueAPIKnowledgeInsightsArgs{}
+}
+
+func (p *BianqueAPIKnowledgeInsightsArgs) InitDefault() {
+}
+
+var BianqueAPIKnowledgeInsightsArgs_Req_DEFAULT *knowledge.KnowledgeInsightsReq
+
+func (p *BianqueAPIKnowledgeInsightsArgs) GetReq() (v *knowledge.KnowledgeInsightsReq) {
+	if !p.IsSetReq() {
+		return BianqueAPIKnowledgeInsightsArgs_Req_DEFAULT
+	}
+	return p.Req
+}
+
+var fieldIDToName_BianqueAPIKnowledgeInsightsArgs = map[int16]string{
+	1: "req",
+}
+
+func (p *BianqueAPIKnowledgeInsightsArgs) IsSetReq() bool {
+	return p.Req != nil
+}
+
+func (p *BianqueAPIKnowledgeInsightsArgs) Read(iprot thrift.TProtocol) (err error) {
+
+	var fieldTypeId thrift.TType
+	var fieldId int16
+
+	if _, err = iprot.ReadStructBegin(); err != nil {
+		goto ReadStructBeginError
+	}
+
+	for {
+		_, fieldTypeId, fieldId, err = iprot.ReadFieldBegin()
+		if err != nil {
+			goto ReadFieldBeginError
+		}
+		if fieldTypeId == thrift.STOP {
+			break
+		}
+
+		switch fieldId {
+		case 1:
+			if fieldTypeId == thrift.STRUCT {
+				if err = p.ReadField1(iprot); err != nil {
+					goto ReadFieldError
+				}
+			} else if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		default:
+			if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		}
+		if err = iprot.ReadFieldEnd(); err != nil {
+			goto ReadFieldEndError
+		}
+	}
+	if err = iprot.ReadStructEnd(); err != nil {
+		goto ReadStructEndError
+	}
+
+	return nil
+ReadStructBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T read struct begin error: ", p), err)
+ReadFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T read field %d begin error: ", p, fieldId), err)
+ReadFieldError:
+	return thrift.PrependError(fmt.Sprintf("%T read field %d '%s' error: ", p, fieldId, fieldIDToName_BianqueAPIKnowledgeInsightsArgs[fieldId]), err)
+SkipFieldError:
+	return thrift.PrependError(fmt.Sprintf("%T field %d skip type %d error: ", p, fieldId, fieldTypeId), err)
+
+ReadFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T read field end error", p), err)
+ReadStructEndError:
+	return thrift.PrependError(fmt.Sprintf("%T read struct end error: ", p), err)
+}
+
+func (p *BianqueAPIKnowledgeInsightsArgs) ReadField1(iprot thrift.TProtocol) error {
+	_field := knowledge.NewKnowledgeInsightsReq()
+	if err := _field.Read(iprot); err != nil {
+		return err
+	}
+	p.Req = _field
+	return nil
+}
+
+func (p *BianqueAPIKnowledgeInsightsArgs) Write(oprot thrift.TProtocol) (err error) {
+	var fieldId int16
+	if err = oprot.WriteStructBegin("KnowledgeInsights_args"); err != nil {
+		goto WriteStructBeginError
+	}
+	if p != nil {
+		if err = p.writeField1(oprot); err != nil {
+			fieldId = 1
+			goto WriteFieldError
+		}
+	}
+	if err = oprot.WriteFieldStop(); err != nil {
+		goto WriteFieldStopError
+	}
+	if err = oprot.WriteStructEnd(); err != nil {
+		goto WriteStructEndError
+	}
+	return nil
+WriteStructBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write struct begin error: ", p), err)
+WriteFieldError:
+	return thrift.PrependError(fmt.Sprintf("%T write field %d error: ", p, fieldId), err)
+WriteFieldStopError:
+	return thrift.PrependError(fmt.Sprintf("%T write field stop error: ", p), err)
+WriteStructEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write struct end error: ", p), err)
+}
+
+func (p *BianqueAPIKnowledgeInsightsArgs) writeField1(oprot thrift.TProtocol) (err error) {
+	if err = oprot.WriteFieldBegin("req", thrift.STRUCT, 1); err != nil {
+		goto WriteFieldBeginError
+	}
+	if err := p.Req.Write(oprot); err != nil {
+		return err
+	}
+	if err = oprot.WriteFieldEnd(); err != nil {
+		goto WriteFieldEndError
+	}
+	return nil
+WriteFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 1 begin error: ", p), err)
+WriteFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 1 end error: ", p), err)
+}
+
+func (p *BianqueAPIKnowledgeInsightsArgs) String() string {
+	if p == nil {
+		return "<nil>"
+	}
+	return fmt.Sprintf("BianqueAPIKnowledgeInsightsArgs(%+v)", *p)
+
+}
+
+type BianqueAPIKnowledgeInsightsResult struct {
+	Success *knowledge.KnowledgeInsightsView `thrift:"success,0,optional"`
+}
+
+func NewBianqueAPIKnowledgeInsightsResult() *BianqueAPIKnowledgeInsightsResult {
+	return &BianqueAPIKnowledgeInsightsResult{}
+}
+
+func (p *BianqueAPIKnowledgeInsightsResult) InitDefault() {
+}
+
+var BianqueAPIKnowledgeInsightsResult_Success_DEFAULT *knowledge.KnowledgeInsightsView
+
+func (p *BianqueAPIKnowledgeInsightsResult) GetSuccess() (v *knowledge.KnowledgeInsightsView) {
+	if !p.IsSetSuccess() {
+		return BianqueAPIKnowledgeInsightsResult_Success_DEFAULT
+	}
+	return p.Success
+}
+
+var fieldIDToName_BianqueAPIKnowledgeInsightsResult = map[int16]string{
+	0: "success",
+}
+
+func (p *BianqueAPIKnowledgeInsightsResult) IsSetSuccess() bool {
+	return p.Success != nil
+}
+
+func (p *BianqueAPIKnowledgeInsightsResult) Read(iprot thrift.TProtocol) (err error) {
+
+	var fieldTypeId thrift.TType
+	var fieldId int16
+
+	if _, err = iprot.ReadStructBegin(); err != nil {
+		goto ReadStructBeginError
+	}
+
+	for {
+		_, fieldTypeId, fieldId, err = iprot.ReadFieldBegin()
+		if err != nil {
+			goto ReadFieldBeginError
+		}
+		if fieldTypeId == thrift.STOP {
+			break
+		}
+
+		switch fieldId {
+		case 0:
+			if fieldTypeId == thrift.STRUCT {
+				if err = p.ReadField0(iprot); err != nil {
+					goto ReadFieldError
+				}
+			} else if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		default:
+			if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		}
+		if err = iprot.ReadFieldEnd(); err != nil {
+			goto ReadFieldEndError
+		}
+	}
+	if err = iprot.ReadStructEnd(); err != nil {
+		goto ReadStructEndError
+	}
+
+	return nil
+ReadStructBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T read struct begin error: ", p), err)
+ReadFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T read field %d begin error: ", p, fieldId), err)
+ReadFieldError:
+	return thrift.PrependError(fmt.Sprintf("%T read field %d '%s' error: ", p, fieldId, fieldIDToName_BianqueAPIKnowledgeInsightsResult[fieldId]), err)
+SkipFieldError:
+	return thrift.PrependError(fmt.Sprintf("%T field %d skip type %d error: ", p, fieldId, fieldTypeId), err)
+
+ReadFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T read field end error", p), err)
+ReadStructEndError:
+	return thrift.PrependError(fmt.Sprintf("%T read struct end error: ", p), err)
+}
+
+func (p *BianqueAPIKnowledgeInsightsResult) ReadField0(iprot thrift.TProtocol) error {
+	_field := knowledge.NewKnowledgeInsightsView()
+	if err := _field.Read(iprot); err != nil {
+		return err
+	}
+	p.Success = _field
+	return nil
+}
+
+func (p *BianqueAPIKnowledgeInsightsResult) Write(oprot thrift.TProtocol) (err error) {
+	var fieldId int16
+	if err = oprot.WriteStructBegin("KnowledgeInsights_result"); err != nil {
+		goto WriteStructBeginError
+	}
+	if p != nil {
+		if err = p.writeField0(oprot); err != nil {
+			fieldId = 0
+			goto WriteFieldError
+		}
+	}
+	if err = oprot.WriteFieldStop(); err != nil {
+		goto WriteFieldStopError
+	}
+	if err = oprot.WriteStructEnd(); err != nil {
+		goto WriteStructEndError
+	}
+	return nil
+WriteStructBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write struct begin error: ", p), err)
+WriteFieldError:
+	return thrift.PrependError(fmt.Sprintf("%T write field %d error: ", p, fieldId), err)
+WriteFieldStopError:
+	return thrift.PrependError(fmt.Sprintf("%T write field stop error: ", p), err)
+WriteStructEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write struct end error: ", p), err)
+}
+
+func (p *BianqueAPIKnowledgeInsightsResult) writeField0(oprot thrift.TProtocol) (err error) {
+	if p.IsSetSuccess() {
+		if err = oprot.WriteFieldBegin("success", thrift.STRUCT, 0); err != nil {
+			goto WriteFieldBeginError
+		}
+		if err := p.Success.Write(oprot); err != nil {
+			return err
+		}
+		if err = oprot.WriteFieldEnd(); err != nil {
+			goto WriteFieldEndError
+		}
+	}
+	return nil
+WriteFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 0 begin error: ", p), err)
+WriteFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 0 end error: ", p), err)
+}
+
+func (p *BianqueAPIKnowledgeInsightsResult) String() string {
+	if p == nil {
+		return "<nil>"
+	}
+	return fmt.Sprintf("BianqueAPIKnowledgeInsightsResult(%+v)", *p)
+
+}
+
+type BianqueAPIKnowledgeGroupsArgs struct {
+}
+
+func NewBianqueAPIKnowledgeGroupsArgs() *BianqueAPIKnowledgeGroupsArgs {
+	return &BianqueAPIKnowledgeGroupsArgs{}
+}
+
+func (p *BianqueAPIKnowledgeGroupsArgs) InitDefault() {
+}
+
+var fieldIDToName_BianqueAPIKnowledgeGroupsArgs = map[int16]string{}
+
+func (p *BianqueAPIKnowledgeGroupsArgs) Read(iprot thrift.TProtocol) (err error) {
+
+	var fieldTypeId thrift.TType
+	var fieldId int16
+
+	if _, err = iprot.ReadStructBegin(); err != nil {
+		goto ReadStructBeginError
+	}
+
+	for {
+		_, fieldTypeId, fieldId, err = iprot.ReadFieldBegin()
+		if err != nil {
+			goto ReadFieldBeginError
+		}
+		if fieldTypeId == thrift.STOP {
+			break
+		}
+		if err = iprot.Skip(fieldTypeId); err != nil {
+			goto SkipFieldTypeError
+		}
+		if err = iprot.ReadFieldEnd(); err != nil {
+			goto ReadFieldEndError
+		}
+	}
+	if err = iprot.ReadStructEnd(); err != nil {
+		goto ReadStructEndError
+	}
+
+	return nil
+ReadStructBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T read struct begin error: ", p), err)
+ReadFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T read field %d begin error: ", p, fieldId), err)
+SkipFieldTypeError:
+	return thrift.PrependError(fmt.Sprintf("%T skip field type %d error", p, fieldTypeId), err)
+
+ReadFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T read field end error", p), err)
+ReadStructEndError:
+	return thrift.PrependError(fmt.Sprintf("%T read struct end error: ", p), err)
+}
+
+func (p *BianqueAPIKnowledgeGroupsArgs) Write(oprot thrift.TProtocol) (err error) {
+	if err = oprot.WriteStructBegin("KnowledgeGroups_args"); err != nil {
+		goto WriteStructBeginError
+	}
+	if p != nil {
+	}
+	if err = oprot.WriteFieldStop(); err != nil {
+		goto WriteFieldStopError
+	}
+	if err = oprot.WriteStructEnd(); err != nil {
+		goto WriteStructEndError
+	}
+	return nil
+WriteStructBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write struct begin error: ", p), err)
+WriteFieldStopError:
+	return thrift.PrependError(fmt.Sprintf("%T write field stop error: ", p), err)
+WriteStructEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write struct end error: ", p), err)
+}
+
+func (p *BianqueAPIKnowledgeGroupsArgs) String() string {
+	if p == nil {
+		return "<nil>"
+	}
+	return fmt.Sprintf("BianqueAPIKnowledgeGroupsArgs(%+v)", *p)
+
+}
+
+type BianqueAPIKnowledgeGroupsResult struct {
+	Success *knowledge.KnowledgeGroupListView `thrift:"success,0,optional"`
+}
+
+func NewBianqueAPIKnowledgeGroupsResult() *BianqueAPIKnowledgeGroupsResult {
+	return &BianqueAPIKnowledgeGroupsResult{}
+}
+
+func (p *BianqueAPIKnowledgeGroupsResult) InitDefault() {
+}
+
+var BianqueAPIKnowledgeGroupsResult_Success_DEFAULT *knowledge.KnowledgeGroupListView
+
+func (p *BianqueAPIKnowledgeGroupsResult) GetSuccess() (v *knowledge.KnowledgeGroupListView) {
+	if !p.IsSetSuccess() {
+		return BianqueAPIKnowledgeGroupsResult_Success_DEFAULT
+	}
+	return p.Success
+}
+
+var fieldIDToName_BianqueAPIKnowledgeGroupsResult = map[int16]string{
+	0: "success",
+}
+
+func (p *BianqueAPIKnowledgeGroupsResult) IsSetSuccess() bool {
+	return p.Success != nil
+}
+
+func (p *BianqueAPIKnowledgeGroupsResult) Read(iprot thrift.TProtocol) (err error) {
+
+	var fieldTypeId thrift.TType
+	var fieldId int16
+
+	if _, err = iprot.ReadStructBegin(); err != nil {
+		goto ReadStructBeginError
+	}
+
+	for {
+		_, fieldTypeId, fieldId, err = iprot.ReadFieldBegin()
+		if err != nil {
+			goto ReadFieldBeginError
+		}
+		if fieldTypeId == thrift.STOP {
+			break
+		}
+
+		switch fieldId {
+		case 0:
+			if fieldTypeId == thrift.STRUCT {
+				if err = p.ReadField0(iprot); err != nil {
+					goto ReadFieldError
+				}
+			} else if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		default:
+			if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		}
+		if err = iprot.ReadFieldEnd(); err != nil {
+			goto ReadFieldEndError
+		}
+	}
+	if err = iprot.ReadStructEnd(); err != nil {
+		goto ReadStructEndError
+	}
+
+	return nil
+ReadStructBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T read struct begin error: ", p), err)
+ReadFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T read field %d begin error: ", p, fieldId), err)
+ReadFieldError:
+	return thrift.PrependError(fmt.Sprintf("%T read field %d '%s' error: ", p, fieldId, fieldIDToName_BianqueAPIKnowledgeGroupsResult[fieldId]), err)
+SkipFieldError:
+	return thrift.PrependError(fmt.Sprintf("%T field %d skip type %d error: ", p, fieldId, fieldTypeId), err)
+
+ReadFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T read field end error", p), err)
+ReadStructEndError:
+	return thrift.PrependError(fmt.Sprintf("%T read struct end error: ", p), err)
+}
+
+func (p *BianqueAPIKnowledgeGroupsResult) ReadField0(iprot thrift.TProtocol) error {
+	_field := knowledge.NewKnowledgeGroupListView()
+	if err := _field.Read(iprot); err != nil {
+		return err
+	}
+	p.Success = _field
+	return nil
+}
+
+func (p *BianqueAPIKnowledgeGroupsResult) Write(oprot thrift.TProtocol) (err error) {
+	var fieldId int16
+	if err = oprot.WriteStructBegin("KnowledgeGroups_result"); err != nil {
+		goto WriteStructBeginError
+	}
+	if p != nil {
+		if err = p.writeField0(oprot); err != nil {
+			fieldId = 0
+			goto WriteFieldError
+		}
+	}
+	if err = oprot.WriteFieldStop(); err != nil {
+		goto WriteFieldStopError
+	}
+	if err = oprot.WriteStructEnd(); err != nil {
+		goto WriteStructEndError
+	}
+	return nil
+WriteStructBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write struct begin error: ", p), err)
+WriteFieldError:
+	return thrift.PrependError(fmt.Sprintf("%T write field %d error: ", p, fieldId), err)
+WriteFieldStopError:
+	return thrift.PrependError(fmt.Sprintf("%T write field stop error: ", p), err)
+WriteStructEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write struct end error: ", p), err)
+}
+
+func (p *BianqueAPIKnowledgeGroupsResult) writeField0(oprot thrift.TProtocol) (err error) {
+	if p.IsSetSuccess() {
+		if err = oprot.WriteFieldBegin("success", thrift.STRUCT, 0); err != nil {
+			goto WriteFieldBeginError
+		}
+		if err := p.Success.Write(oprot); err != nil {
+			return err
+		}
+		if err = oprot.WriteFieldEnd(); err != nil {
+			goto WriteFieldEndError
+		}
+	}
+	return nil
+WriteFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 0 begin error: ", p), err)
+WriteFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 0 end error: ", p), err)
+}
+
+func (p *BianqueAPIKnowledgeGroupsResult) String() string {
+	if p == nil {
+		return "<nil>"
+	}
+	return fmt.Sprintf("BianqueAPIKnowledgeGroupsResult(%+v)", *p)
+
+}
+
+type BianqueAPICollapseKnowledgeGroupArgs struct {
+	Req *knowledge.KnowledgeGroupCollapseReq `thrift:"req,1"`
+}
+
+func NewBianqueAPICollapseKnowledgeGroupArgs() *BianqueAPICollapseKnowledgeGroupArgs {
+	return &BianqueAPICollapseKnowledgeGroupArgs{}
+}
+
+func (p *BianqueAPICollapseKnowledgeGroupArgs) InitDefault() {
+}
+
+var BianqueAPICollapseKnowledgeGroupArgs_Req_DEFAULT *knowledge.KnowledgeGroupCollapseReq
+
+func (p *BianqueAPICollapseKnowledgeGroupArgs) GetReq() (v *knowledge.KnowledgeGroupCollapseReq) {
+	if !p.IsSetReq() {
+		return BianqueAPICollapseKnowledgeGroupArgs_Req_DEFAULT
+	}
+	return p.Req
+}
+
+var fieldIDToName_BianqueAPICollapseKnowledgeGroupArgs = map[int16]string{
+	1: "req",
+}
+
+func (p *BianqueAPICollapseKnowledgeGroupArgs) IsSetReq() bool {
+	return p.Req != nil
+}
+
+func (p *BianqueAPICollapseKnowledgeGroupArgs) Read(iprot thrift.TProtocol) (err error) {
+
+	var fieldTypeId thrift.TType
+	var fieldId int16
+
+	if _, err = iprot.ReadStructBegin(); err != nil {
+		goto ReadStructBeginError
+	}
+
+	for {
+		_, fieldTypeId, fieldId, err = iprot.ReadFieldBegin()
+		if err != nil {
+			goto ReadFieldBeginError
+		}
+		if fieldTypeId == thrift.STOP {
+			break
+		}
+
+		switch fieldId {
+		case 1:
+			if fieldTypeId == thrift.STRUCT {
+				if err = p.ReadField1(iprot); err != nil {
+					goto ReadFieldError
+				}
+			} else if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		default:
+			if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		}
+		if err = iprot.ReadFieldEnd(); err != nil {
+			goto ReadFieldEndError
+		}
+	}
+	if err = iprot.ReadStructEnd(); err != nil {
+		goto ReadStructEndError
+	}
+
+	return nil
+ReadStructBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T read struct begin error: ", p), err)
+ReadFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T read field %d begin error: ", p, fieldId), err)
+ReadFieldError:
+	return thrift.PrependError(fmt.Sprintf("%T read field %d '%s' error: ", p, fieldId, fieldIDToName_BianqueAPICollapseKnowledgeGroupArgs[fieldId]), err)
+SkipFieldError:
+	return thrift.PrependError(fmt.Sprintf("%T field %d skip type %d error: ", p, fieldId, fieldTypeId), err)
+
+ReadFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T read field end error", p), err)
+ReadStructEndError:
+	return thrift.PrependError(fmt.Sprintf("%T read struct end error: ", p), err)
+}
+
+func (p *BianqueAPICollapseKnowledgeGroupArgs) ReadField1(iprot thrift.TProtocol) error {
+	_field := knowledge.NewKnowledgeGroupCollapseReq()
+	if err := _field.Read(iprot); err != nil {
+		return err
+	}
+	p.Req = _field
+	return nil
+}
+
+func (p *BianqueAPICollapseKnowledgeGroupArgs) Write(oprot thrift.TProtocol) (err error) {
+	var fieldId int16
+	if err = oprot.WriteStructBegin("CollapseKnowledgeGroup_args"); err != nil {
+		goto WriteStructBeginError
+	}
+	if p != nil {
+		if err = p.writeField1(oprot); err != nil {
+			fieldId = 1
+			goto WriteFieldError
+		}
+	}
+	if err = oprot.WriteFieldStop(); err != nil {
+		goto WriteFieldStopError
+	}
+	if err = oprot.WriteStructEnd(); err != nil {
+		goto WriteStructEndError
+	}
+	return nil
+WriteStructBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write struct begin error: ", p), err)
+WriteFieldError:
+	return thrift.PrependError(fmt.Sprintf("%T write field %d error: ", p, fieldId), err)
+WriteFieldStopError:
+	return thrift.PrependError(fmt.Sprintf("%T write field stop error: ", p), err)
+WriteStructEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write struct end error: ", p), err)
+}
+
+func (p *BianqueAPICollapseKnowledgeGroupArgs) writeField1(oprot thrift.TProtocol) (err error) {
+	if err = oprot.WriteFieldBegin("req", thrift.STRUCT, 1); err != nil {
+		goto WriteFieldBeginError
+	}
+	if err := p.Req.Write(oprot); err != nil {
+		return err
+	}
+	if err = oprot.WriteFieldEnd(); err != nil {
+		goto WriteFieldEndError
+	}
+	return nil
+WriteFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 1 begin error: ", p), err)
+WriteFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 1 end error: ", p), err)
+}
+
+func (p *BianqueAPICollapseKnowledgeGroupArgs) String() string {
+	if p == nil {
+		return "<nil>"
+	}
+	return fmt.Sprintf("BianqueAPICollapseKnowledgeGroupArgs(%+v)", *p)
+
+}
+
+type BianqueAPICollapseKnowledgeGroupResult struct {
+	Success *knowledge.KnowledgeGroupCollapseView `thrift:"success,0,optional"`
+}
+
+func NewBianqueAPICollapseKnowledgeGroupResult() *BianqueAPICollapseKnowledgeGroupResult {
+	return &BianqueAPICollapseKnowledgeGroupResult{}
+}
+
+func (p *BianqueAPICollapseKnowledgeGroupResult) InitDefault() {
+}
+
+var BianqueAPICollapseKnowledgeGroupResult_Success_DEFAULT *knowledge.KnowledgeGroupCollapseView
+
+func (p *BianqueAPICollapseKnowledgeGroupResult) GetSuccess() (v *knowledge.KnowledgeGroupCollapseView) {
+	if !p.IsSetSuccess() {
+		return BianqueAPICollapseKnowledgeGroupResult_Success_DEFAULT
+	}
+	return p.Success
+}
+
+var fieldIDToName_BianqueAPICollapseKnowledgeGroupResult = map[int16]string{
+	0: "success",
+}
+
+func (p *BianqueAPICollapseKnowledgeGroupResult) IsSetSuccess() bool {
+	return p.Success != nil
+}
+
+func (p *BianqueAPICollapseKnowledgeGroupResult) Read(iprot thrift.TProtocol) (err error) {
+
+	var fieldTypeId thrift.TType
+	var fieldId int16
+
+	if _, err = iprot.ReadStructBegin(); err != nil {
+		goto ReadStructBeginError
+	}
+
+	for {
+		_, fieldTypeId, fieldId, err = iprot.ReadFieldBegin()
+		if err != nil {
+			goto ReadFieldBeginError
+		}
+		if fieldTypeId == thrift.STOP {
+			break
+		}
+
+		switch fieldId {
+		case 0:
+			if fieldTypeId == thrift.STRUCT {
+				if err = p.ReadField0(iprot); err != nil {
+					goto ReadFieldError
+				}
+			} else if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		default:
+			if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		}
+		if err = iprot.ReadFieldEnd(); err != nil {
+			goto ReadFieldEndError
+		}
+	}
+	if err = iprot.ReadStructEnd(); err != nil {
+		goto ReadStructEndError
+	}
+
+	return nil
+ReadStructBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T read struct begin error: ", p), err)
+ReadFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T read field %d begin error: ", p, fieldId), err)
+ReadFieldError:
+	return thrift.PrependError(fmt.Sprintf("%T read field %d '%s' error: ", p, fieldId, fieldIDToName_BianqueAPICollapseKnowledgeGroupResult[fieldId]), err)
+SkipFieldError:
+	return thrift.PrependError(fmt.Sprintf("%T field %d skip type %d error: ", p, fieldId, fieldTypeId), err)
+
+ReadFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T read field end error", p), err)
+ReadStructEndError:
+	return thrift.PrependError(fmt.Sprintf("%T read struct end error: ", p), err)
+}
+
+func (p *BianqueAPICollapseKnowledgeGroupResult) ReadField0(iprot thrift.TProtocol) error {
+	_field := knowledge.NewKnowledgeGroupCollapseView()
+	if err := _field.Read(iprot); err != nil {
+		return err
+	}
+	p.Success = _field
+	return nil
+}
+
+func (p *BianqueAPICollapseKnowledgeGroupResult) Write(oprot thrift.TProtocol) (err error) {
+	var fieldId int16
+	if err = oprot.WriteStructBegin("CollapseKnowledgeGroup_result"); err != nil {
+		goto WriteStructBeginError
+	}
+	if p != nil {
+		if err = p.writeField0(oprot); err != nil {
+			fieldId = 0
+			goto WriteFieldError
+		}
+	}
+	if err = oprot.WriteFieldStop(); err != nil {
+		goto WriteFieldStopError
+	}
+	if err = oprot.WriteStructEnd(); err != nil {
+		goto WriteStructEndError
+	}
+	return nil
+WriteStructBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write struct begin error: ", p), err)
+WriteFieldError:
+	return thrift.PrependError(fmt.Sprintf("%T write field %d error: ", p, fieldId), err)
+WriteFieldStopError:
+	return thrift.PrependError(fmt.Sprintf("%T write field stop error: ", p), err)
+WriteStructEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write struct end error: ", p), err)
+}
+
+func (p *BianqueAPICollapseKnowledgeGroupResult) writeField0(oprot thrift.TProtocol) (err error) {
+	if p.IsSetSuccess() {
+		if err = oprot.WriteFieldBegin("success", thrift.STRUCT, 0); err != nil {
+			goto WriteFieldBeginError
+		}
+		if err := p.Success.Write(oprot); err != nil {
+			return err
+		}
+		if err = oprot.WriteFieldEnd(); err != nil {
+			goto WriteFieldEndError
+		}
+	}
+	return nil
+WriteFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 0 begin error: ", p), err)
+WriteFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 0 end error: ", p), err)
+}
+
+func (p *BianqueAPICollapseKnowledgeGroupResult) String() string {
+	if p == nil {
+		return "<nil>"
+	}
+	return fmt.Sprintf("BianqueAPICollapseKnowledgeGroupResult(%+v)", *p)
+
+}
+
+type BianqueAPIPromoteKnowledgeDocArgs struct {
+	Req *knowledge.KnowledgeDocPromoteReq `thrift:"req,1"`
+}
+
+func NewBianqueAPIPromoteKnowledgeDocArgs() *BianqueAPIPromoteKnowledgeDocArgs {
+	return &BianqueAPIPromoteKnowledgeDocArgs{}
+}
+
+func (p *BianqueAPIPromoteKnowledgeDocArgs) InitDefault() {
+}
+
+var BianqueAPIPromoteKnowledgeDocArgs_Req_DEFAULT *knowledge.KnowledgeDocPromoteReq
+
+func (p *BianqueAPIPromoteKnowledgeDocArgs) GetReq() (v *knowledge.KnowledgeDocPromoteReq) {
+	if !p.IsSetReq() {
+		return BianqueAPIPromoteKnowledgeDocArgs_Req_DEFAULT
+	}
+	return p.Req
+}
+
+var fieldIDToName_BianqueAPIPromoteKnowledgeDocArgs = map[int16]string{
+	1: "req",
+}
+
+func (p *BianqueAPIPromoteKnowledgeDocArgs) IsSetReq() bool {
+	return p.Req != nil
+}
+
+func (p *BianqueAPIPromoteKnowledgeDocArgs) Read(iprot thrift.TProtocol) (err error) {
+
+	var fieldTypeId thrift.TType
+	var fieldId int16
+
+	if _, err = iprot.ReadStructBegin(); err != nil {
+		goto ReadStructBeginError
+	}
+
+	for {
+		_, fieldTypeId, fieldId, err = iprot.ReadFieldBegin()
+		if err != nil {
+			goto ReadFieldBeginError
+		}
+		if fieldTypeId == thrift.STOP {
+			break
+		}
+
+		switch fieldId {
+		case 1:
+			if fieldTypeId == thrift.STRUCT {
+				if err = p.ReadField1(iprot); err != nil {
+					goto ReadFieldError
+				}
+			} else if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		default:
+			if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		}
+		if err = iprot.ReadFieldEnd(); err != nil {
+			goto ReadFieldEndError
+		}
+	}
+	if err = iprot.ReadStructEnd(); err != nil {
+		goto ReadStructEndError
+	}
+
+	return nil
+ReadStructBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T read struct begin error: ", p), err)
+ReadFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T read field %d begin error: ", p, fieldId), err)
+ReadFieldError:
+	return thrift.PrependError(fmt.Sprintf("%T read field %d '%s' error: ", p, fieldId, fieldIDToName_BianqueAPIPromoteKnowledgeDocArgs[fieldId]), err)
+SkipFieldError:
+	return thrift.PrependError(fmt.Sprintf("%T field %d skip type %d error: ", p, fieldId, fieldTypeId), err)
+
+ReadFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T read field end error", p), err)
+ReadStructEndError:
+	return thrift.PrependError(fmt.Sprintf("%T read struct end error: ", p), err)
+}
+
+func (p *BianqueAPIPromoteKnowledgeDocArgs) ReadField1(iprot thrift.TProtocol) error {
+	_field := knowledge.NewKnowledgeDocPromoteReq()
+	if err := _field.Read(iprot); err != nil {
+		return err
+	}
+	p.Req = _field
+	return nil
+}
+
+func (p *BianqueAPIPromoteKnowledgeDocArgs) Write(oprot thrift.TProtocol) (err error) {
+	var fieldId int16
+	if err = oprot.WriteStructBegin("PromoteKnowledgeDoc_args"); err != nil {
+		goto WriteStructBeginError
+	}
+	if p != nil {
+		if err = p.writeField1(oprot); err != nil {
+			fieldId = 1
+			goto WriteFieldError
+		}
+	}
+	if err = oprot.WriteFieldStop(); err != nil {
+		goto WriteFieldStopError
+	}
+	if err = oprot.WriteStructEnd(); err != nil {
+		goto WriteStructEndError
+	}
+	return nil
+WriteStructBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write struct begin error: ", p), err)
+WriteFieldError:
+	return thrift.PrependError(fmt.Sprintf("%T write field %d error: ", p, fieldId), err)
+WriteFieldStopError:
+	return thrift.PrependError(fmt.Sprintf("%T write field stop error: ", p), err)
+WriteStructEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write struct end error: ", p), err)
+}
+
+func (p *BianqueAPIPromoteKnowledgeDocArgs) writeField1(oprot thrift.TProtocol) (err error) {
+	if err = oprot.WriteFieldBegin("req", thrift.STRUCT, 1); err != nil {
+		goto WriteFieldBeginError
+	}
+	if err := p.Req.Write(oprot); err != nil {
+		return err
+	}
+	if err = oprot.WriteFieldEnd(); err != nil {
+		goto WriteFieldEndError
+	}
+	return nil
+WriteFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 1 begin error: ", p), err)
+WriteFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 1 end error: ", p), err)
+}
+
+func (p *BianqueAPIPromoteKnowledgeDocArgs) String() string {
+	if p == nil {
+		return "<nil>"
+	}
+	return fmt.Sprintf("BianqueAPIPromoteKnowledgeDocArgs(%+v)", *p)
+
+}
+
+type BianqueAPIPromoteKnowledgeDocResult struct {
+	Success *knowledge.KnowledgeDocPromoteView `thrift:"success,0,optional"`
+}
+
+func NewBianqueAPIPromoteKnowledgeDocResult() *BianqueAPIPromoteKnowledgeDocResult {
+	return &BianqueAPIPromoteKnowledgeDocResult{}
+}
+
+func (p *BianqueAPIPromoteKnowledgeDocResult) InitDefault() {
+}
+
+var BianqueAPIPromoteKnowledgeDocResult_Success_DEFAULT *knowledge.KnowledgeDocPromoteView
+
+func (p *BianqueAPIPromoteKnowledgeDocResult) GetSuccess() (v *knowledge.KnowledgeDocPromoteView) {
+	if !p.IsSetSuccess() {
+		return BianqueAPIPromoteKnowledgeDocResult_Success_DEFAULT
+	}
+	return p.Success
+}
+
+var fieldIDToName_BianqueAPIPromoteKnowledgeDocResult = map[int16]string{
+	0: "success",
+}
+
+func (p *BianqueAPIPromoteKnowledgeDocResult) IsSetSuccess() bool {
+	return p.Success != nil
+}
+
+func (p *BianqueAPIPromoteKnowledgeDocResult) Read(iprot thrift.TProtocol) (err error) {
+
+	var fieldTypeId thrift.TType
+	var fieldId int16
+
+	if _, err = iprot.ReadStructBegin(); err != nil {
+		goto ReadStructBeginError
+	}
+
+	for {
+		_, fieldTypeId, fieldId, err = iprot.ReadFieldBegin()
+		if err != nil {
+			goto ReadFieldBeginError
+		}
+		if fieldTypeId == thrift.STOP {
+			break
+		}
+
+		switch fieldId {
+		case 0:
+			if fieldTypeId == thrift.STRUCT {
+				if err = p.ReadField0(iprot); err != nil {
+					goto ReadFieldError
+				}
+			} else if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		default:
+			if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		}
+		if err = iprot.ReadFieldEnd(); err != nil {
+			goto ReadFieldEndError
+		}
+	}
+	if err = iprot.ReadStructEnd(); err != nil {
+		goto ReadStructEndError
+	}
+
+	return nil
+ReadStructBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T read struct begin error: ", p), err)
+ReadFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T read field %d begin error: ", p, fieldId), err)
+ReadFieldError:
+	return thrift.PrependError(fmt.Sprintf("%T read field %d '%s' error: ", p, fieldId, fieldIDToName_BianqueAPIPromoteKnowledgeDocResult[fieldId]), err)
+SkipFieldError:
+	return thrift.PrependError(fmt.Sprintf("%T field %d skip type %d error: ", p, fieldId, fieldTypeId), err)
+
+ReadFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T read field end error", p), err)
+ReadStructEndError:
+	return thrift.PrependError(fmt.Sprintf("%T read struct end error: ", p), err)
+}
+
+func (p *BianqueAPIPromoteKnowledgeDocResult) ReadField0(iprot thrift.TProtocol) error {
+	_field := knowledge.NewKnowledgeDocPromoteView()
+	if err := _field.Read(iprot); err != nil {
+		return err
+	}
+	p.Success = _field
+	return nil
+}
+
+func (p *BianqueAPIPromoteKnowledgeDocResult) Write(oprot thrift.TProtocol) (err error) {
+	var fieldId int16
+	if err = oprot.WriteStructBegin("PromoteKnowledgeDoc_result"); err != nil {
+		goto WriteStructBeginError
+	}
+	if p != nil {
+		if err = p.writeField0(oprot); err != nil {
+			fieldId = 0
+			goto WriteFieldError
+		}
+	}
+	if err = oprot.WriteFieldStop(); err != nil {
+		goto WriteFieldStopError
+	}
+	if err = oprot.WriteStructEnd(); err != nil {
+		goto WriteStructEndError
+	}
+	return nil
+WriteStructBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write struct begin error: ", p), err)
+WriteFieldError:
+	return thrift.PrependError(fmt.Sprintf("%T write field %d error: ", p, fieldId), err)
+WriteFieldStopError:
+	return thrift.PrependError(fmt.Sprintf("%T write field stop error: ", p), err)
+WriteStructEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write struct end error: ", p), err)
+}
+
+func (p *BianqueAPIPromoteKnowledgeDocResult) writeField0(oprot thrift.TProtocol) (err error) {
+	if p.IsSetSuccess() {
+		if err = oprot.WriteFieldBegin("success", thrift.STRUCT, 0); err != nil {
+			goto WriteFieldBeginError
+		}
+		if err := p.Success.Write(oprot); err != nil {
+			return err
+		}
+		if err = oprot.WriteFieldEnd(); err != nil {
+			goto WriteFieldEndError
+		}
+	}
+	return nil
+WriteFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 0 begin error: ", p), err)
+WriteFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 0 end error: ", p), err)
+}
+
+func (p *BianqueAPIPromoteKnowledgeDocResult) String() string {
+	if p == nil {
+		return "<nil>"
+	}
+	return fmt.Sprintf("BianqueAPIPromoteKnowledgeDocResult(%+v)", *p)
 
 }
 

@@ -28,3 +28,34 @@ describe('TopBar 断连胶囊布局', () => {
     expect(document.querySelector('.conn-chip')).toBeNull();
   });
 });
+
+// 批次四百四十九：顶栏身份区（ADMIN / 用户名 / 修改密码 / 退出）整块删除——
+// 它与侧栏底部用户菜单（设置 / 明暗 / 退出登录）功能重复。判据钉住两件事：
+//  1. 顶栏**不再**渲染那组（避免有人「顺手加回来」造成重复入口）；
+//  2. 「默认口令」红标**仍在**（服务端强制改密时它是紧急出口，删了会锁死管理员）。
+describe('TopBar 身份区已删除（批次四百四十九）', () => {
+  afterEach(() => {
+    cleanup();
+    useAuthStore.setState({ identity: 'admin', role: 'admin', remaining: -1, defaultPassword: false });
+  });
+
+  it('登录态：顶栏不渲染 ADMIN 徽标 / 用户名 / 修改密码 / 退出按钮', () => {
+    render(<TopBar view="overview" showDisconnect={false} />);
+    expect(screen.queryByText('ADMIN')).toBeNull();
+    expect(screen.queryByRole('button', { name: '修改密码' })).toBeNull();
+    expect(screen.queryByRole('button', { name: '退出' })).toBeNull();
+    // 侧栏底部已有同名入口（UserMenu）⇒ 顶栏这组是重复。
+  });
+
+  it('登录态：匿名态的「登录 / 注册」入口不受影响', () => {
+    useAuthStore.setState({ role: 'anonymous' });
+    render(<TopBar view="overview" showDisconnect={false} />);
+    expect(screen.getByRole('button', { name: /登录 \/ 注册/ })).toBeTruthy();
+  });
+
+  it('初始口令红标仍在（强制改密的紧急出口不能删）', () => {
+    useAuthStore.setState({ defaultPassword: true });
+    render(<TopBar view="overview" showDisconnect={false} />);
+    expect(screen.getByText('默认口令')).toBeTruthy();
+  });
+});

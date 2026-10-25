@@ -1337,3 +1337,28 @@ func _getresourcegraphMw() []app.HandlerFunc {
 	// your code...
 	return nil
 }
+
+func _promoteknowledgedocMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _groupsMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _knowledgegroupsMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _collapseknowledgegroupMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _knowledgeinsightsMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}

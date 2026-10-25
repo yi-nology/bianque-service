@@ -6,7 +6,7 @@
 // ③文档管理（清单/详情+切块只读预览/新建/删除；切块与索引侧同源状态机 agentkit
 //   ChunkPreview，预览与实际索引不分叉）。写面 admin 限定（后端 requireAdmin 同源）。
 import { App as AntApp, Alert, Button, Card, Collapse, Drawer, Empty, Input, List, Modal, Segmented, Select, Space, Table, Tag, Typography, Upload } from 'antd';
-import { CloudUploadOutlined, PlusOutlined, ReloadOutlined, SearchOutlined } from '@ant-design/icons';
+import { CloudUploadOutlined, FileTextOutlined, PlusOutlined, ReloadOutlined, SearchOutlined } from '@ant-design/icons';
 import { useEffect, useState } from 'react';
 import {
   createKnowledgeDoc,
@@ -14,6 +14,7 @@ import {
   getKnowledgeDoc,
   getKnowledgeStatus,
   listKnowledgeDocs,
+  promoteKnowledgeDoc,
   searchKnowledge,
   type KnowledgeDocContentView,
   type KnowledgeDocView,
@@ -27,6 +28,8 @@ import { BianqueEmpty } from '../shared/BianqueEmpty';
 import { toTeamOptions, useTeamInfos } from '../../hooks/useTeamInfos';
 import { usePageHeaderStore } from '../../store/pageHeaderStore';
 import Markdown from '../timeline/Markdown';
+import { KnowledgeInsightsView } from './KnowledgeInsightsView';
+import { KnowledgeGroupsView } from './KnowledgeGroupsView';
 
 // 后端形态徽标（与 run_knowledge.go boot 日志口径同源；disabled 红）
 const BACKEND_META: Record<string, { label: string; color: string }> = {
@@ -52,7 +55,9 @@ export function KnowledgeView() {
 
   // 状态显形面
   const [status, setStatus] = useState<KnowledgeStatusView | null>(null);
-  const [tab, setTab] = useState<'recall' | 'docs'>('recall');
+  const [tab, setTab] = useState<'recall' | 'docs' | 'insights' | 'groups'>('recall');
+  // 文档管理面内的视图切换：清单（逐篇）/ 按组聚合（治理台，批次四百四十九 A2）
+  const [docsView, setDocsView] = useState<'list' | 'groups'>('list');
   // Tab 切换器发布到**页面标题行右侧**（octop PageShell 的 pathTabs 槽）——此前它长在
   // 内容区里（检索卡下方），与工作流页同款改造。
   const publish = usePageHeaderStore((s) => s.publish);
@@ -70,6 +75,10 @@ export function KnowledgeView() {
   // 文档管理面
   const [docs, setDocs] = useState<KnowledgeDocView[]>([]);
   const [docsLoading, setDocsLoading] = useState(false);
+  const [docsTotal, setDocsTotal] = useState(0);
+  const [page, setPage] = useState(1);
+  // 每页条数固定（批次四百四十九：服务端分页；页大小可调会再增一个交互位，此处不必要）
+  const pageSize = 20;
   const [filter, setFilter] = useState('');
   const [detail, setDetail] = useState<KnowledgeDocContentView | null>(null);
   const [detailOpen, setDetailOpen] = useState(false);
@@ -79,14 +88,27 @@ export function KnowledgeView() {
   const [newContent, setNewContent] = useState('');
   const [newTeam, setNewTeam] = useState('');
   const [submitting, setSubmitting] = useState(false);
+  // 案例提升为手册（批次四百四十九 A3）：详情抽屉里的提升弹窗
+  const [promoteOpen, setPromoteOpen] = useState(false);
+  const [promoteName, setPromoteName] = useState('');
+  const [promoteContent, setPromoteContent] = useState('');
+  const [promoteDeleteSrc, setPromoteDeleteSrc] = useState(false);
+  const [promoting, setPromoting] = useState(false);
+  // 当前详情文档对应的源案例路径（提升面用）
+  const [promoteSource, setPromoteSource] = useState('');
 
   const refreshStatus = () => {
     void getKnowledgeStatus().then(setStatus).catch(() => undefined);
   };
+  // 文档清单走**服务端分页 + 服务端过滤**（批次四百四十九）：生产 5998 篇时
+  // 全量直返 5.5s/1.4MB ⇒ 浏览器渲染 5998 行直接崩页。
   const refreshDocs = () => {
     setDocsLoading(true);
-    void listKnowledgeDocs()
-      .then((r) => setDocs(r.docs ?? []))
+    void listKnowledgeDocs(page, pageSize, filter.trim())
+      .then((r) => {
+        setDocs(r.docs ?? []);
+        setDocsTotal(r.total ?? 0);
+      })
       .catch(() => message.error('文档清单加载失败'))
       .finally(() => setDocsLoading(false));
   };
@@ -99,15 +121,17 @@ export function KnowledgeView() {
       <Segmented
         size="small"
         value={tab}
-        onChange={(v) => setTab(v as 'recall' | 'docs')}
+        onChange={(v) => setTab(v as 'recall' | 'docs' | 'insights' | 'groups')}
         options={[
           { label: '召回测试', value: 'recall' },
-          { label: `文档管理 ${docs.length > 0 ? `(${docs.length})` : ''}`, value: 'docs' },
+          { label: `文档管理 ${docsTotal > 0 ? `(${docsTotal})` : ''}`, value: 'docs' },
+          { label: '检索观测', value: 'insights' },
+          { label: '知识组', value: 'groups' },
         ]}
       />,
     );
     return () => clear(KNOWLEDGE_HEADER_OWNER);
-  }, [tab, docs.length, publish, clear]);
+  }, [tab, docsTotal, publish, clear]);
   useEffect(() => {
     refreshStatus();
     refreshDocs();
@@ -118,6 +142,14 @@ export function KnowledgeView() {
       .then(setData)
       .catch(() => undefined);
   }, [role]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // 过滤词/页码变化 ⇒ 重新拉当页（服务端过滤+分页；批次四百四十九）。
+  // 过滤词做 300ms 去抖（打字即请求会打满 5998 篇扫描）。
+  useEffect(() => {
+    if (tab !== 'docs') return;
+    const t = setTimeout(() => refreshDocs(), filter.trim() ? 300 : 0);
+    return () => clearTimeout(t);
+  }, [page, pageSize, filter, tab]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const runSearch = (query: string, k: number, m: string = mode) => {
     if (!query.trim()) return;
@@ -178,11 +210,50 @@ export function KnowledgeView() {
     });
   };
 
-  const kw = filter.trim().toLowerCase();
-  const visibleDocs = docs.filter(
-    (d) => !kw || d.name.toLowerCase().includes(kw) || d.title.toLowerCase().includes(kw) || d.group.includes(kw),
-  );
+  // 文档已由**服务端**过滤+分页（批次四百四十九）⇒ 前端不再本地过滤。
+  const visibleDocs = docs;
   const backend = BACKEND_META[status?.backend ?? ''] ?? BACKEND_META.local;
+
+  // 「提升为手册」（批次四百四十九 A3）：案例内容预填进弹窗（可编辑）→ 落
+  // knowledge 根成手册。预填内容由服务端剥脚手架（case 详情正文）——前端只负责
+  // 展示与可编辑，不自己剥（脚手架口径单源在后端）。
+  const openPromote = (path: string, content: string) => {
+    setPromoteSource(path);
+    setPromoteName('');
+    setPromoteContent(content);
+    setPromoteDeleteSrc(false);
+    setPromoteOpen(true);
+  };
+
+  const doPromote = async () => {
+    if (!promoteName.trim()) {
+      message.warning('给手册起个名字');
+      return;
+    }
+    setPromoting(true);
+    try {
+      const r = await promoteKnowledgeDoc(promoteSource, promoteName.trim(), promoteContent, promoteDeleteSrc);
+      message.success(`已提升为手册「${r.path}」`);
+      setPromoteOpen(false);
+      setDetailOpen(false);
+      refreshStatus();
+      refreshDocs();
+    } catch (e) {
+      message.error(errMsg(e, '提升失败'));
+    } finally {
+      setPromoting(false);
+    }
+  };
+
+  // 零命中补料（批次四百四十九 A1）：query 预填进新建弹窗当素材。
+  const prefillCreate = (query: string) => {
+    setTab('docs');
+    setDocsView('list');
+    setCreateOpen(true);
+    setNewName('');
+    setNewContent(`# ${query}\n\n> 来源：检索零命中（${query}）\n\n`);
+    setNewTeam('');
+  };
 
   return (
     <div className="page">
@@ -311,12 +382,23 @@ export function KnowledgeView() {
         </>
       )}
 
-      {tab === 'docs' && (
+      {tab === 'docs' && docsView === 'groups' && <KnowledgeGroupsView canWrite={canWrite} />}
+
+      {tab === 'docs' && docsView === 'list' && (
         <Card
           size="small"
           title={`文档清单（案例 ${status?.cases_docs ?? 0} · 手册 ${status?.manual_docs ?? 0}）`}
           extra={
             <Space>
+              <Segmented
+                size="small"
+                value={docsView}
+                onChange={(v) => setDocsView(v as 'list' | 'groups')}
+                options={[
+                  { label: '逐篇清单', value: 'list' },
+                  { label: '按组聚合', value: 'groups' },
+                ]}
+              />
               <Input
                 size="small"
                 allowClear
@@ -324,7 +406,11 @@ export function KnowledgeView() {
                 placeholder="过滤名称/标题/组"
                 style={{ width: 200 }}
                 value={filter}
-                onChange={(e) => setFilter(e.target.value)}
+                // 过滤走服务端 ⇒ 改词回第 1 页（否则可能停在不存在的页码上）
+                onChange={(e) => {
+                  setFilter(e.target.value);
+                  setPage(1);
+                }}
               />
               <Button size="small" icon={<ReloadOutlined />} onClick={refreshDocs} />
               {canWrite && (
@@ -343,7 +429,14 @@ export function KnowledgeView() {
               rowKey="path"
               loading={docsLoading}
               dataSource={visibleDocs}
-              pagination={{ pageSize: 20, showSizeChanger: false, showTotal: (n) => `共 ${n} 篇` }}
+              pagination={{
+                current: page,
+                pageSize,
+                total: docsTotal,
+                showSizeChanger: false,
+                showTotal: (n) => `共 ${n} 篇`,
+                onChange: (p) => setPage(p),
+              }}
               columns={[
                 {
                   title: '标题',
@@ -383,13 +476,24 @@ export function KnowledgeView() {
                 {
                   title: '操作',
                   key: 'ops',
-                  width: 130,
+                  width: 190,
                   render: (_, d) =>
                     isAdmin || (d.team_slug && teams.some((t) => t.slug === d.team_slug)) ? (
-                      <Space>
+                      <Space size={0}>
                         <Button size="small" type="link" onClick={() => openDetail(d.path)}>
                           查看
                         </Button>
+                        {/* 提升为手册（批次四百四十九 A3）：只对飞轮案例开放——手册提升手册无意义 */}
+                        {d.source === 'cases' && (
+                          <Button
+                            size="small"
+                            type="link"
+                            icon={<FileTextOutlined />}
+                            onClick={() => openPromote(d.path, d.title)}
+                          >
+                            提升
+                          </Button>
+                        )}
                         <Button size="small" type="link" danger onClick={() => doDelete(d)}>
                           删除
                         </Button>
@@ -401,6 +505,10 @@ export function KnowledgeView() {
           )}
         </Card>
       )}
+
+      {tab === 'insights' && <KnowledgeInsightsView onCreateDoc={prefillCreate} />}
+
+      {tab === 'groups' && <KnowledgeGroupsView canWrite={canWrite} />}
 
       {/* 文档详情：内容预览+切块只读预览（切块与索引侧同源，预览=实际检索单元） */}
       <Drawer
@@ -448,6 +556,46 @@ export function KnowledgeView() {
           </>
         )}
       </Drawer>
+
+      {/* 提升为手册（批次四百四十九 A3）：案例内容预填（可编辑）→ 落 knowledge 根成手册。
+          正文留空时服务端取案例正文并剥掉会话脚手架——脚手架口径单源在后端。 */}
+      <Modal
+        title="提升为手册"
+        open={promoteOpen}
+        onCancel={() => setPromoteOpen(false)}
+        onOk={() => void doPromote()}
+        confirmLoading={promoting}
+        okText="提升"
+        width={640}
+      >
+        <Space direction="vertical" style={{ width: '100%' }} size={12}>
+          <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+            飞轮案例是给 agent 检索的原料（含会话脚手架），手册是给人读的成品。
+            提升后落 knowledge 根，可继续编辑；同名手册不会被覆盖。
+          </Typography.Text>
+          <Input
+            placeholder="手册名（缺省补 .md）"
+            value={promoteName}
+            onChange={(e) => setPromoteName(e.target.value)}
+          />
+          <Input.TextArea
+            rows={10}
+            placeholder="手册正文（留空=自动取案例正文并剥掉会话脚手架）"
+            value={promoteContent}
+            onChange={(e) => setPromoteContent(e.target.value)}
+          />
+          <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12 }}>
+            <input
+              type="checkbox"
+              checked={promoteDeleteSrc}
+              onChange={(e) => setPromoteDeleteSrc(e.target.checked)}
+            />
+            <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+              同时删除源案例（手册已成型，案例可清理）
+            </Typography.Text>
+          </label>
+        </Space>
+      </Modal>
 
       {/* 新建：粘贴文本或选本地 .md（前端读文本直传，同 JSON 端点） */}
       <Modal

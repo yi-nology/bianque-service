@@ -3,11 +3,13 @@
 // @vitest-environment jsdom
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { cleanup, render, screen, waitFor, fireEvent } from '@testing-library/react';
+import { App as AntApp } from 'antd';
 import { KnowledgeView } from './KnowledgeView';
 import {
   getKnowledgeDoc,
   getKnowledgeStatus,
   listKnowledgeDocs,
+  promoteKnowledgeDoc,
   searchKnowledge,
   type KnowledgeSearchView,
   type KnowledgeStatusView,
@@ -52,6 +54,15 @@ vi.mock('../../api/knowledge', () => ({
   })),
   createKnowledgeDoc: vi.fn(),
   deleteKnowledgeDoc: vi.fn(),
+  promoteKnowledgeDoc: vi.fn(async () => ({
+    path: 'oom-manual.md', source: 'cases/0908-a.md', bytes: 120, source_deleted: false,
+  })),
+  getKnowledgeInsights: vi.fn(async () => ({
+    total_calls: 0, zero_hit_calls: 0, unpaired: 0, window_days: 7,
+    doc_heat: [], zero_hit_queries: [], trend: [],
+  })),
+  listKnowledgeGroups: vi.fn(async () => ({ groups: [], total_groups: 0, total_cases: 0, cap: 5 })),
+  collapseKnowledgeGroup: vi.fn(),
 }));
 
 import { searchKnowledge as sk } from '../../api/knowledge';
@@ -72,7 +83,7 @@ afterEach(() => {
 
 describe('KnowledgeView', () => {
   it('状态显形面：hybrid 形态徽标+语料构成+飞轮治理（替代硬编码 TF-IDF 文案）', async () => {
-    render(<KnowledgeView />);
+    render(<AntApp><KnowledgeView /></AntApp>);
     await waitFor(() => expect(screen.getByText(/hybrid 检索/)).toBeTruthy());
     await waitFor(() => expect(screen.getByText(/文档 136 篇（案例 132 · 手册 4）/)).toBeTruthy());
     await waitFor(() => expect(screen.getByText(/知识组 107/)).toBeTruthy());
@@ -91,7 +102,7 @@ describe('KnowledgeView', () => {
             hits: [{ doc: 'cases/0919.md', snippet: 'OOM 处理经验：先看 dmesg', score: 0.87, heading: '内存排查' }],
           },
     );
-    render(<KnowledgeView />);
+    render(<AntApp><KnowledgeView /></AntApp>);
     const input = await screen.findByPlaceholderText(/检索运维知识/);
     fireEvent.change(input, { target: { value: 'OOM' } });
     fireEvent.keyDown(input, { key: 'Enter', code: 'Enter' });
@@ -107,13 +118,13 @@ describe('KnowledgeView', () => {
       enabled: false, backend: 'disabled', embedding_model: '', embedding_dim: 0,
       total_docs: 0, cases_docs: 0, manual_docs: 0, group_count: 0, flywheel_cap: 0, dir: '',
     });
-    render(<KnowledgeView />);
+    render(<AntApp><KnowledgeView /></AntApp>);
     await waitFor(() => expect(screen.getByText('知识库未启用')).toBeTruthy());
   });
 
   it('文档管理表：来源徽标+匿名无写面', async () => {
     vi.mocked(getKnowledgeStatus).mockResolvedValue(hybridStatus);
-    render(<KnowledgeView />);
+    render(<AntApp><KnowledgeView /></AntApp>);
     // Tab 切换器已上移到**页面标题行**（octop PageShell 的 pathTabs 槽）⇒ 视图自身
     // 不再渲染它，改为发布到标题行槽；测试要把发布出来的那份挂出来再点。
     mountHeaderActions();
@@ -126,7 +137,7 @@ describe('KnowledgeView', () => {
   it('文档管理表：admin 显新建写面+详情抽屉拉切块预览', async () => {
     vi.mocked(getKnowledgeStatus).mockResolvedValue(hybridStatus);
     useAuthStore.setState({ role: 'admin' });
-    render(<KnowledgeView />);
+    render(<AntApp><KnowledgeView /></AntApp>);
     mountHeaderActions();
     fireEvent.click(await screen.findByRole('radio', { name: /文档管理/ }));
     await waitFor(() => expect(screen.getByText('新建')).toBeTruthy());
@@ -134,5 +145,35 @@ describe('KnowledgeView', () => {
     await waitFor(() => expect(getKnowledgeDoc).toHaveBeenCalledWith('oom-triage.md'));
     await waitFor(() => expect(screen.getByText(/切块预览（2 块）/)).toBeTruthy());
     expect(screen.getByText(/【手册】内容/)).toBeTruthy();
+  });
+
+  it('案例行显「提升」入口（手册行不显——手册提升手册无意义）', async () => {
+    vi.mocked(getKnowledgeStatus).mockResolvedValue(hybridStatus);
+    useAuthStore.setState({ role: 'admin' });
+    render(<AntApp><KnowledgeView /></AntApp>);
+    mountHeaderActions();
+    fireEvent.click(await screen.findByRole('radio', { name: /文档管理/ }));
+    await waitFor(() => expect(screen.getByText('新建')).toBeTruthy());
+    // 飞轮案例行有提升入口；手册行没有（一个「提升」按钮）。
+    const promoteBtns = await screen.findAllByText('提升');
+    expect(promoteBtns.length).toBe(1);
+  });
+
+  it('提升为手册：填名后调提升端点（源案例路径透传）', async () => {
+    vi.mocked(getKnowledgeStatus).mockResolvedValue(hybridStatus);
+    useAuthStore.setState({ role: 'admin' });
+    render(<AntApp><KnowledgeView /></AntApp>);
+    mountHeaderActions();
+    fireEvent.click(await screen.findByRole('radio', { name: /文档管理/ }));
+    await waitFor(() => expect(screen.getByText('新建')).toBeTruthy());
+    fireEvent.click((await screen.findAllByText('提升'))[0]);
+    await waitFor(() => expect(screen.getByPlaceholderText(/手册名/)).toBeTruthy());
+    fireEvent.change(screen.getByPlaceholderText(/手册名/), { target: { value: 'oom-manual' } });
+    // 弹窗主按钮带图标，按 class 定位（可访问名受 icon 影响，role+name 查询不稳）。
+    await waitFor(() => expect(document.querySelectorAll('.ant-modal .ant-btn-primary').length).toBeGreaterThan(0));
+    fireEvent.click(document.querySelector('.ant-modal .ant-btn-primary') as HTMLElement);
+    await waitFor(() =>
+      expect(promoteKnowledgeDoc).toHaveBeenCalledWith('cases/0908-a.md', 'oom-manual', expect.any(String), false),
+    );
   });
 });

@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"git.enjoye.top/enjoydream/bianque/biz/model/knowledge"
 )
 
 func TestSafeKnowledgeDocPath(t *testing.T) {
@@ -98,6 +100,80 @@ func TestListKnowledgeDocs(t *testing.T) {
 	// 目录缺失=空
 	if got := listKnowledgeDocs(filepath.Join(dir, "nope")); len(got) != 0 {
 		t.Fatalf("缺失目录应返回空")
+	}
+}
+
+// TestFilterKnowledgeDocs 服务端过滤（批次四百四十九）：生产 5998 篇时前端本地
+// 过滤要先下载 1.4MB 全量 ⇒ 过滤必须落服务端。
+func TestFilterKnowledgeDocs(t *testing.T) {
+	mk := func(path, name, title, group, team string) *knowledge.KnowledgeDocView {
+		v := knowledge.NewKnowledgeDocView()
+		v.Path = path
+		v.Name = name
+		v.Title = title
+		v.Group = group
+		v.TeamSlug = team
+		return v
+	}
+	docs := []*knowledge.KnowledgeDocView{
+		mk("cases/oom.md", "oom.md", "案例 0908：OOM 排查", "oom排查", ""),
+		mk("cases/ssh.md", "ssh.md", "案例 0909：SSH 审计", "ssh审计", ""),
+		mk("teams/alpha/o.md", "o.md", "团队手册", "团队手册", "alpha"),
+	}
+	// 名称/标题/组键任一命中（大小写不敏感）。
+	if got := filterKnowledgeDocs(docs, "oom", ""); len(got) != 1 || got[0].Path != "cases/oom.md" {
+		t.Fatalf("按名称过滤应命中 1 条: %+v", got)
+	}
+	if got := filterKnowledgeDocs(docs, "SSH", ""); len(got) != 1 || got[0].Path != "cases/ssh.md" {
+		t.Fatalf("按标题过滤（大小写不敏感）应命中 1 条: %+v", got)
+	}
+	if got := filterKnowledgeDocs(docs, "审计", ""); len(got) != 1 {
+		t.Fatalf("按组键过滤应命中 1 条: %+v", got)
+	}
+	// 团队档过滤：只回该团队（global 档不含）。
+	got := filterKnowledgeDocs(docs, "", "alpha")
+	if len(got) != 1 || got[0].TeamSlug != "alpha" {
+		t.Fatalf("团队过滤应只回该团队: %+v", got)
+	}
+	// 空过滤 ⇒ 原样返回（不复制、不丢）。
+	if got := filterKnowledgeDocs(docs, "", ""); len(got) != 3 {
+		t.Fatalf("空过滤应原样返回: %d", len(got))
+	}
+	// 无命中 ⇒ 空（不是 nil 之外的怪东西）。
+	if got := filterKnowledgeDocs(docs, "zzz", ""); len(got) != 0 {
+		t.Fatalf("无命中应为空: %+v", got)
+	}
+}
+
+// TestPageKnowledgeDocs 服务端分页（批次四百四十九）：页码/页大小/越界。
+func TestPageKnowledgeDocs(t *testing.T) {
+	var docs []*knowledge.KnowledgeDocView
+	for i := 0; i < 25; i++ {
+		v := knowledge.NewKnowledgeDocView()
+		v.Path = string(rune('a'+i)) + ".md"
+		docs = append(docs, v)
+	}
+	// 第 1 页前 10 条。
+	got := pageKnowledgeDocs(docs, 1, 10)
+	if len(got) != 10 || got[0].Path != "a.md" {
+		t.Fatalf("第 1 页应=前 10 条: %d %v", len(got), got[0].Path)
+	}
+	// 第 3 页 = 第 21~25 条（尾页不足整页）。
+	got = pageKnowledgeDocs(docs, 3, 10)
+	if len(got) != 5 || got[0].Path != "u.md" {
+		t.Fatalf("第 3 页应=21~25 条: %d %v", len(got), got[0].Path)
+	}
+	// 越界页 ⇒ 空。
+	if got := pageKnowledgeDocs(docs, 99, 10); len(got) != 0 {
+		t.Fatalf("越界页应为空: %d", len(got))
+	}
+	// page_size 上限 200（防一次要 5998 条）。
+	if got := pageKnowledgeDocs(docs, 1, 9999); len(got) != 25 {
+		t.Fatalf("page_size 应被钳到 200（≥总数即全给）: %d", len(got))
+	}
+	// page<=0 ⇒ 全量（兼容旧调用）。
+	if got := pageKnowledgeDocs(docs, 0, 10); len(got) != 25 {
+		t.Fatalf("page=0 应全量: %d", len(got))
 	}
 }
 

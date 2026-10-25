@@ -161,13 +161,16 @@ export function OverviewView() {
       </div>
 
       <Row gutter={[12, 12]}>
+        {/* 快速发起（批次四百四十九布局修）：说明文案缩短——md=4（1/6 宽）放不下
+            长句，antd 会在窄列里把中文逐字竖排（目视复核在案：「很难看」）。
+            ⇒ 文案压到 8 字内，竖排退化不成问题。 */}
         <Col xs={24} md={4}>
-          <Card size="small" title="快速发起">
+          <Card size="small" title="快速发起" style={{ height: '100%' }}>
             <Button type="primary" icon={<AlertOutlined />} onClick={() => openWelcome()} block>
               对话
             </Button>
             <Typography.Text type="secondary" style={{ fontSize: 11, display: 'block', marginTop: 6 }}>
-              描述现象即可：分诊与目标识别自动完成
+              描述现象即可
             </Typography.Text>
           </Card>
         </Col>
@@ -243,6 +246,8 @@ export function OverviewView() {
             size="small"
             title="最近会话"
             extra={<Typography.Link onClick={() => navigate('sessions')}>全部</Typography.Link>}
+            // 撑满行高：会话少时卡体不再半截（下方露白——目视复核在案）
+            style={{ height: '100%' }}
           >
             <List
               size="small"
@@ -275,6 +280,7 @@ export function OverviewView() {
           <Card
             size="small"
             title={`${days} 日趋势`}
+            style={{ height: '100%' }}
             extra={
               <Segmented
                 size="small"

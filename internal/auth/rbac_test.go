@@ -61,6 +61,22 @@ func TestRBACMatrixMonotonic(t *testing.T) {
 			t.Fatalf("user 不应有管理面 %s", p)
 		}
 	}
+	// 域能力（批次四百四十）：全部 admin 专属——「分域」是为了让安全评审能逐域回答
+	// 「谁能改技能库 / 谁能读诊断包」，**不是**为了下放（今天全 admin 专属）。
+	// ⚠️ 将来若要把某域下放给 user 档，只改矩阵这一处即可，**不改 handler**。
+	for _, p := range []Permission{
+		PermExpertManage, PermSkillManage, PermMcpManage, PermMemoryManage,
+		PermEvalManage, PermLoopbackManage, PermCredentialOAuth, PermProbeExecute,
+		PermSettingsRead, PermFeedbackRead, PermWebhookRead, PermTeamRead,
+		PermDiagnosticsRead,
+	} {
+		if !Can(RoleAdmin, p) {
+			t.Fatalf("admin 应有域能力 %s", p)
+		}
+		if Can(RoleUser, p) || Can(RoleViewer, p) || Can(RoleAnonymous, p) {
+			t.Fatalf("域能力 %s 今天应 admin 专属", p)
+		}
+	}
 }
 
 // TestRBACWriteClassSubset 写类词表是全集的子集，且每条写类能力至少被一个角色持有

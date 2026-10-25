@@ -177,3 +177,68 @@ func TestMatrixSemanticsAreGreen(t *testing.T) {
 		t.Fatalf("真仓矩阵语义判据应全绿，实得：%v", vs)
 	}
 }
+
+// TestUmbrellaExceptionIsRequired 管理面伞必须登记理由（判据 6 方向一）。
+//
+// 坏实现会红：新增一个用伞的管理面端点而不登记例外 ⇒ 门禁必须抓住它——
+// 否则「谁能改 XX」的问题在评审时又塌缩成一句「admin 能」，且无人察觉。
+func TestUmbrellaExceptionIsRequired(t *testing.T) {
+	root := fakeRepo(t, matrixBody, map[string]string{
+		"biz/handler/x.go": `package handler
+
+func Bad(c *app.RequestContext) bool {
+	return !requireAdmin(c)
+}
+`,
+	})
+	rep, err := Check(root)
+	if err != nil {
+		t.Fatalf("Check: %v", err)
+	}
+	if countRule(rep, RuleUmbrellaUnregistered) != 1 {
+		t.Fatalf("未登记的伞使用应红，实得 %d", countRule(rep, RuleUmbrellaUnregistered))
+	}
+	// 登记后即绿（例外清单是显式豁免，不是「不想被检查的地方」）。
+	old := UmbrellaExceptions["Bad"]
+	UmbrellaExceptions["Bad"] = "测试用例外：登记了就不该红"
+	defer func() { UmbrellaExceptions["Bad"] = old }()
+	rep2, err := Check(root)
+	if err != nil {
+		t.Fatalf("Check: %v", err)
+	}
+	if countRule(rep2, RuleUmbrellaUnregistered) != 0 {
+		t.Fatalf("登记后不应报未登记：%v", rep2.Violations)
+	}
+}
+
+// TestUmbrellaStaleIsRed 例外清单的失效项必须变红（判据 6 方向二）。
+//
+// 清单不腐化成「永不报警的活规则」：登记了但代码里已不存在 ⇒ 红。
+func TestUmbrellaStaleIsRed(t *testing.T) {
+	root := fakeRepo(t, matrixBody, map[string]string{
+		"biz/handler/x.go": `package handler
+
+func Other(c *app.RequestContext) bool {
+	return true
+}
+`,
+	})
+	old := UmbrellaExceptions["GhostEndpoint"]
+	UmbrellaExceptions["GhostEndpoint"] = "已不存在的端点"
+	defer func() { UmbrellaExceptions["GhostEndpoint"] = old }()
+	rep, err := Check(root)
+	if err != nil {
+		t.Fatalf("Check: %v", err)
+	}
+	// ⭐ 断言点名而不是数条数：真实登记项在本仓存在、在**假仓**里不存在 ⇒ 假仓上
+	// 也会报「失效」⇒ 数条数会被无关项干扰 ⇒ 断言必须落到「本条登记被点名」。
+	hit := false
+	for _, v := range rep.Violations {
+		if v.Rule == RuleUmbrellaStale && strings.Contains(v.Msg, "GhostEndpoint") {
+			hit = true
+		}
+	}
+	if !hit {
+		t.Fatalf("失效的例外登记应被点名变红，实得：%v", rep.Violations)
+	}
+}

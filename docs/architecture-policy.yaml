@@ -254,7 +254,14 @@ modules:
     managed: true
   - id: e2etool
     roots: [internal/e2etool]
-    requires: [] # e2e 夹具面：纯标准库 + eino 之外无内部依赖（jx 是纯 stdlib 解析器）
+    # e2e 夹具面：纯标准库 + eino 之外无内部依赖（jx 是纯 stdlib 解析器）。
+    # ⚠️ 批次四百四十补登记：jx 的数值解析已收编到 **oekit/pkg/convert**
+    # （commit c0fd7434 引入 `github.com/oekit/pkg/convert`）⇒ 跨仓依赖必须在本段
+    # 登记 `ext:` 前缀，否则**上游 harness 判据**（agent-harness/archcheck，与宿主
+    # 同一份 policy 同一套判据面）会判「未登记的外部包面」⇒ `TestUpstreamRunClean` 红。
+    # ⇒ 纪律：收编上游原语（哪怕只是一个数值解析）**也是一条新的依赖方向**，
+    # 先改 policy 再写代码（与「新依赖方向先改 policy」同款）。
+    requires: [ext:github.com/oekit]
     owner: platform
     managed: true
   - id: evaltool

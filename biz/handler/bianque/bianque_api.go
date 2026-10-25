@@ -557,7 +557,7 @@ func CancelSession(ctx context.Context, c *app.RequestContext) {
 // ProbeHost .
 // @router /api/v1/hosts/probe [GET]
 func ProbeHost(ctx context.Context, c *app.RequestContext) {
-	if !requireAdmin(ctx, c) {
+	if !requirePerm(ctx, c, bianqueauth.PermProbeExecute) {
 		return
 	}
 	var req session.HostProbeReq
@@ -612,7 +612,7 @@ func ListExperts(ctx context.Context, c *app.RequestContext) {
 // SetExpertEnabled .
 // @router /api/v1/experts/enabled [POST]
 func SetExpertEnabled(ctx context.Context, c *app.RequestContext) {
-	if !requireAdmin(ctx, c) {
+	if !requirePerm(ctx, c, bianqueauth.PermExpertManage) {
 		return
 	}
 	var req expert.SetExpertEnabledReq
@@ -667,7 +667,7 @@ func impactViews(impact []service.Impact) []*expert.ReloadImpactView {
 // SetExpertSkills .
 // @router /api/v1/experts/skills [POST]
 func SetExpertSkills(ctx context.Context, c *app.RequestContext) {
-	if !requireAdmin(ctx, c) {
+	if !requirePerm(ctx, c, bianqueauth.PermExpertManage) {
 		return
 	}
 	var req expert.SetExpertSkillsReq
@@ -727,7 +727,7 @@ func ListSkills(ctx context.Context, c *app.RequestContext) {
 // SetSkillMode .
 // @router /api/v1/skills/mode [POST]
 func SetSkillMode(ctx context.Context, c *app.RequestContext) {
-	if !requireAdmin(ctx, c) {
+	if !requirePerm(ctx, c, bianqueauth.PermSkillManage) {
 		return
 	}
 	var req skill.SetSkillModeReq
@@ -771,7 +771,7 @@ func ListMcp(ctx context.Context, c *app.RequestContext) {
 	// viewer 只读档）读到全部 MCP server 的**启动命令行**与**在途 OAuth 授权 URL
 	//（含 state=）**——后者泄露 = 授权流可被抢先完成（非 admin 用自己的 IdP 账号换
 	// code，回调把 token 绑到服务端 MCP server 上）。
-	if !requireAdmin(ctx, c) {
+	if !requirePerm(ctx, c, bianqueauth.PermMcpManage) {
 		return
 	}
 	rows, err := deps.Inventory.MCPServers(ctx)
@@ -815,7 +815,7 @@ func ListMcp(ctx context.Context, c *app.RequestContext) {
 // SetSkillContent .
 // @router /api/v1/skills/content [POST]
 func SetSkillContent(ctx context.Context, c *app.RequestContext) {
-	if !requireAdmin(ctx, c) {
+	if !requirePerm(ctx, c, bianqueauth.PermSkillManage) {
 		return
 	}
 	var req skill.SetSkillContentReq
@@ -843,7 +843,7 @@ func SetSkillContent(ctx context.Context, c *app.RequestContext) {
 // SetMcpEnabled .
 // @router /api/v1/mcp/enabled [POST]
 func SetMcpEnabled(ctx context.Context, c *app.RequestContext) {
-	if !requireAdmin(ctx, c) {
+	if !requirePerm(ctx, c, bianqueauth.PermMcpManage) {
 		return
 	}
 	var req mcp.SetMcpEnabledReq
@@ -1349,7 +1349,7 @@ func DistillSession(ctx context.Context, c *app.RequestContext) {
 // CreateSkill 新建技能文件并热生效（重复名 409）。
 // @router /api/v1/skills [POST]
 func CreateSkill(ctx context.Context, c *app.RequestContext) {
-	if !requireAdmin(ctx, c) {
+	if !requirePerm(ctx, c, bianqueauth.PermSkillManage) {
 		return
 	}
 	var req skill.CreateSkillReq
@@ -1836,7 +1836,7 @@ func countKnowledgeDocs(dir string) int64 {
 // 治理面仅 admin，与设置页导航 adminOnly 同口径（2026-09-29 权限面收口）。
 // @router /api/v1/settings/llm [GET]
 func GetLLMSettings(ctx context.Context, c *app.RequestContext) {
-	if !requireAdmin(ctx, c) {
+	if !requirePerm(ctx, c, bianqueauth.PermSettingsRead) {
 		return
 	}
 	v, err := deps.Settings.GetLLM(ctx)
@@ -1929,7 +1929,7 @@ func toLLMSettingsView(v *service.LLMSettings) *settings.LLMSettingsView {
 // GetGovernanceSettings 治理策略读取（治理面仅 admin，与设置页 adminOnly 同口径）。
 // @router /api/v1/settings/governance [GET]
 func GetGovernanceSettings(ctx context.Context, c *app.RequestContext) {
-	if !requireAdmin(ctx, c) {
+	if !requirePerm(ctx, c, bianqueauth.PermSettingsRead) {
 		return
 	}
 	v, err := deps.Settings.GetGovernance(ctx)
@@ -2615,7 +2615,7 @@ func CreateFeedback(ctx context.Context, c *app.RequestContext) {
 // ListFeedback .
 // @router /api/v1/feedback [GET]
 func ListFeedback(ctx context.Context, c *app.RequestContext) {
-	if !requireAdmin(ctx, c) {
+	if !requirePerm(ctx, c, bianqueauth.PermFeedbackRead) {
 		return
 	}
 	var req feedback.ListFeedbackReq
@@ -2887,7 +2887,7 @@ func ProbeChainNode(ctx context.Context, c *app.RequestContext) {
 	// admin 闸（批次一百六十）：试调=对任意已注册 MCP 工具在任意 host 发起真实执行
 	// 并取回输出，与 hosts/probe 同保护水平——此前两层（handler/svc）均无角色校验，
 	// 任意 JWT（含分享 token）可驱动工具执行。
-	if !requireAdmin(ctx, c) {
+	if !requirePerm(ctx, c, bianqueauth.PermProbeExecute) {
 		return
 	}
 	var req chain.ChainNodeProbeReq
@@ -3021,7 +3021,7 @@ func ListMemorySubjects(ctx context.Context, c *app.RequestContext) {
 // DeprecateMemoryAtom .
 // @router /api/v1/memory/atoms/:id/deprecate [POST]
 func DeprecateMemoryAtom(ctx context.Context, c *app.RequestContext) {
-	if !requireAdmin(ctx, c) {
+	if !requirePerm(ctx, c, bianqueauth.PermMemoryManage) {
 		return
 	}
 	var err error
@@ -3041,7 +3041,7 @@ func DeprecateMemoryAtom(ctx context.Context, c *app.RequestContext) {
 // ResolveMemoryAtom .
 // @router /api/v1/memory/atoms/:id/resolve [POST]
 func ResolveMemoryAtom(ctx context.Context, c *app.RequestContext) {
-	if !requireAdmin(ctx, c) {
+	if !requirePerm(ctx, c, bianqueauth.PermMemoryManage) {
 		return
 	}
 	var err error
@@ -3100,7 +3100,7 @@ func memorySubjectPageView(p *model.MemorySubjectPage) *memory.MemorySubjectPage
 // GenerateMemorySubjectPage .
 // @router /api/v1/memory/subjects/:kind/:subject/page/generate [POST]
 func GenerateMemorySubjectPage(ctx context.Context, c *app.RequestContext) {
-	if !requireAdmin(ctx, c) {
+	if !requirePerm(ctx, c, bianqueauth.PermMemoryManage) {
 		return
 	}
 	var err error
@@ -3121,7 +3121,7 @@ func GenerateMemorySubjectPage(ctx context.Context, c *app.RequestContext) {
 // SaveMemorySubjectNotes .
 // @router /api/v1/memory/subjects/:kind/:subject/page/notes [POST]
 func SaveMemorySubjectNotes(ctx context.Context, c *app.RequestContext) {
-	if !requireAdmin(ctx, c) {
+	if !requirePerm(ctx, c, bianqueauth.PermMemoryManage) {
 		return
 	}
 	var err error
@@ -3188,7 +3188,7 @@ func ListImBindings(ctx context.Context, c *app.RequestContext) {
 // LoopbackInject .
 // @router /api/v1/im/loopback/inject [POST]
 func LoopbackInject(ctx context.Context, c *app.RequestContext) {
-	if !requireAdmin(ctx, c) {
+	if !requirePerm(ctx, c, bianqueauth.PermLoopbackManage) {
 		return
 	}
 	var req im.LoopbackInjectReq
@@ -3210,7 +3210,7 @@ func LoopbackInject(ctx context.Context, c *app.RequestContext) {
 // @router /api/v1/im/loopback/outbox [GET]
 func ListLoopbackOutbox(ctx context.Context, c *app.RequestContext) {
 	// 回执是完整定稿诊断报告——与写面同档收紧（审查 P2-3）。
-	if !requireAdmin(ctx, c) {
+	if !requirePerm(ctx, c, bianqueauth.PermLoopbackManage) {
 		return
 	}
 	var err error
@@ -3434,7 +3434,7 @@ func ResetWebhookSecret(ctx context.Context, c *app.RequestContext) {
 // ListWebhookEvents 源最近触发留痕（admin；rejected 带原因可溯源）。
 // @router /api/v1/webhook-sources/:name/events [GET]
 func ListWebhookEvents(ctx context.Context, c *app.RequestContext) {
-	if !requireAdmin(ctx, c) {
+	if !requirePerm(ctx, c, bianqueauth.PermWebhookRead) {
 		return
 	}
 	var req webhook.ListWebhookEventsReq
@@ -3560,7 +3560,7 @@ func policyViewOf(set service.ModelPolicySet) *settings.ModelPolicySetView {
 // GetModelPolicies 角色模型策略（admin；换装守门的允许集编选）。
 // @router /api/v1/model-policies [GET]
 func GetModelPolicies(ctx context.Context, c *app.RequestContext) {
-	if !requireAdmin(ctx, c) {
+	if !requirePerm(ctx, c, bianqueauth.PermSettingsRead) {
 		return
 	}
 	set, err := deps.Settings.GetModelPolicies(ctx)
@@ -3840,7 +3840,7 @@ func requireTeamManager(ctx context.Context, c *app.RequestContext, teamSlug str
 // ListTeams 团队名册（admin；成员名平铺）。
 // @router /api/v1/teams [GET]
 func ListTeams(ctx context.Context, c *app.RequestContext) {
-	if !requireAdmin(ctx, c) {
+	if !requirePerm(ctx, c, bianqueauth.PermTeamRead) {
 		return
 	}
 	rows, err := deps.Teams.List(ctx)
@@ -4074,7 +4074,7 @@ func CreateEvalSet(ctx context.Context, c *app.RequestContext) {
 // ListEvalRuns 运行名册（admin）。
 // @router /api/v1/evals/runs [GET]
 func ListEvalRuns(ctx context.Context, c *app.RequestContext) {
-	if !requireAdmin(ctx, c) {
+	if !requirePerm(ctx, c, bianqueauth.PermEvalManage) {
 		return
 	}
 	rows, err := deps.Evals.ListRuns(ctx, 50)
@@ -4092,7 +4092,7 @@ func ListEvalRuns(ctx context.Context, c *app.RequestContext) {
 // CreateEvalRun 发起运行（admin；真实 LLM 消耗额度——串行单飞，冲突 409）。
 // @router /api/v1/evals/runs [POST]
 func CreateEvalRun(ctx context.Context, c *app.RequestContext) {
-	if !requireAdmin(ctx, c) {
+	if !requirePerm(ctx, c, bianqueauth.PermEvalManage) {
 		return
 	}
 	var req eval.CreateEvalRunReq
@@ -4110,7 +4110,7 @@ func CreateEvalRun(ctx context.Context, c *app.RequestContext) {
 // GetEvalRun 运行详情（run + 逐案结果）。
 // @router /api/v1/evals/runs/:id [GET]
 func GetEvalRun(ctx context.Context, c *app.RequestContext) {
-	if !requireAdmin(ctx, c) {
+	if !requirePerm(ctx, c, bianqueauth.PermEvalManage) {
 		return
 	}
 	var req eval.EvalRunIdReq
@@ -4132,7 +4132,7 @@ func GetEvalRun(ctx context.Context, c *app.RequestContext) {
 // CancelEvalRun 取消在途运行（当前案例跑完即停）。
 // @router /api/v1/evals/runs/:id/cancel [POST]
 func CancelEvalRun(ctx context.Context, c *app.RequestContext) {
-	if !requireAdmin(ctx, c) {
+	if !requirePerm(ctx, c, bianqueauth.PermEvalManage) {
 		return
 	}
 	var req eval.EvalRunIdReq
@@ -4527,7 +4527,7 @@ func NlCredentialDraft(ctx context.Context, c *app.RequestContext) {
 // Popconfirm 确认后才到本端点；conf 原生条目激活归 conf（服务端拒，ErrConfDisabled 同族）。
 // @router /api/v1/mcp/governance [POST]
 func SetMcpGovernance(ctx context.Context, c *app.RequestContext) {
-	if !requireAdmin(ctx, c) {
+	if !requirePerm(ctx, c, bianqueauth.PermMcpManage) {
 		return
 	}
 	var req mcp.SetMcpGovernanceReq
@@ -4557,7 +4557,7 @@ func SetMcpGovernance(ctx context.Context, c *app.RequestContext) {
 // URL（state/PKCE 服务端持有）；token 密封落库恒不进响应体。
 // @router /api/v1/credentials/oauth/authorize [POST]
 func CredOAuthAuthorize(ctx context.Context, c *app.RequestContext) {
-	if !requireAdmin(ctx, c) {
+	if !requirePerm(ctx, c, bianqueauth.PermCredentialOAuth) {
 		return
 	}
 	var req credential.CredOAuthAuthorizeReq
@@ -5525,7 +5525,7 @@ func EraseUserData(ctx context.Context, c *app.RequestContext) {
 // bundle 为全量诊断 JSON 字符串（脱敏红线见 service/diag_svc.go）。
 // @router /api/v1/diagnostics/bundle [GET]
 func GetDiagnosticsBundle(ctx context.Context, c *app.RequestContext) {
-	if !requireAdmin(ctx, c) {
+	if !requirePerm(ctx, c, bianqueauth.PermDiagnosticsRead) {
 		return
 	}
 	if deps.Diag == nil {
@@ -5616,7 +5616,7 @@ func GetSessionSpillContent(ctx context.Context, c *app.RequestContext) {
 // 超时 ctx——stdio 慢启 server（npx 冷缓存实测 10s+）留足余量；前端 post 同步放宽。
 // @router /api/v1/mcp/probe [POST]
 func ProbeMcpServer(ctx context.Context, c *app.RequestContext) {
-	if !requireAdmin(ctx, c) {
+	if !requirePerm(ctx, c, bianqueauth.PermMcpManage) {
 		return
 	}
 	var req mcp.McpProbeReq

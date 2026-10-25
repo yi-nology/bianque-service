@@ -60,7 +60,28 @@ const (
 	RuleOrphaned = "rbac-permission-orphaned"
 	// RuleBareCompare：handler 层裸角色比较。
 	RuleBareCompare = "rbac-bare-role-compare"
+	// RuleUmbrellaUnregistered：管理面端点用了伞（requireAdmin）却未登记理由。
+	RuleUmbrellaUnregistered = "rbac-umbrella-unregistered"
+	// RuleUmbrellaStale：伞例外清单登记的项在代码里已不存在（清单漂移）。
+	RuleUmbrellaStale = "rbac-umbrella-stale"
 )
+
+// UmbrellaExceptions **管理面伞的例外清单**（键 = handler 函数名；值 = 理由，必填）。
+//
+// 背景（批次四百四十）：矩阵接上执行体后，handler 层的管理面端点被**逐个接到精确
+// 域能力词**（skill.manage / mcp.manage / memory.manage / settings.read …）⇒
+// 「谁能改技能库」「谁能读诊断包」变成可逐域回答的问题，而不是一句「admin 能」。
+// 剩下**天然跨域**的端点（一键诊断包 = 会话/事件/工具/主机跨域聚合）才用伞
+// （`requireAdmin` ⇒ `PermAdminManage`）。
+//
+// ⭐ **本清单是双向的**（与「例外清单必须真在注册表里」同纪律）：
+//   - 方向一：用伞而**未登记** ⇒ 红（新增端点不得无声地用伞）；
+//   - 方向二：登记了但**代码里已不存在** ⇒ 红（清单不腐化成永不报警的活规则）。
+//
+// ⚠️ 纪律：清单要**短且每条有理由**——它是「跨域豁免」，不是「不想被检查的地方」。
+var UmbrellaExceptions = map[string]string{
+	"ReloadExperts": "全量重载领域包 = 专家/技能/MCP 声明**三域同时**生效，无单一域词可表 ⇒ 用伞（一键诊断包已有专属词 diagnostics.read）",
+}
 
 // matrixFile 能力矩阵的声明面（相对仓根）。
 const matrixFile = "internal/auth/rbac.go"
@@ -152,6 +173,13 @@ func Check(root string) (Report, error) {
 		return rep, err
 	}
 	rep.Violations = append(rep.Violations, bare...)
+
+	// 判据 6：管理面伞的例外清单（双向）。
+	umbrella, err := scanUmbrellaCalls(root)
+	if err != nil {
+		return rep, err
+	}
+	rep.Violations = append(rep.Violations, umbrella...)
 
 	sort.Slice(rep.Violations, func(i, j int) bool {
 		if rep.Violations[i].File != rep.Violations[j].File {
@@ -376,6 +404,88 @@ func scanBareRoleCompares(root string) ([]Violation, error) {
 	})
 	if err != nil {
 		return nil, err
+	}
+	return out, nil
+}
+
+// scanUmbrellaCalls 判据 6：handler 层的管理面伞使用点与例外清单双向核对。
+//
+// 方向一：用了 requireAdmin（伞）但**未在例外清单登记** ⇒ 红。
+// 方向二：清单登记的函数名在代码里**已不存在** ⇒ 红（清单漂移）。
+func scanUmbrellaCalls(root string) ([]Violation, error) {
+	var out []Violation
+	dir := filepath.Join(root, handlerRoot)
+	if _, err := os.Stat(dir); err != nil {
+		return nil, nil
+	}
+	used := map[string]bool{}
+	err := filepath.Walk(dir, func(p string, info os.FileInfo, err error) error {
+		if err != nil {
+			return err
+		}
+		if info.IsDir() {
+			if info.Name() == "testdata" || strings.HasPrefix(info.Name(), ".") {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if !strings.HasSuffix(p, ".go") || strings.HasSuffix(p, "_test.go") {
+			return nil
+		}
+		fset := token.NewFileSet()
+		f, perr := parser.ParseFile(fset, p, nil, parser.SkipObjectResolution)
+		if perr != nil {
+			return fmt.Errorf("解析 %s: %w", p, perr)
+		}
+		rel, _ := filepath.Rel(root, p)
+		for _, decl := range f.Decls {
+			fd, ok := decl.(*ast.FuncDecl)
+			if !ok || fd.Body == nil {
+				continue
+			}
+			hit := false
+			ast.Inspect(fd.Body, func(n ast.Node) bool {
+				call, ok := n.(*ast.CallExpr)
+				if !ok {
+					return true
+				}
+				id, ok := call.Fun.(*ast.Ident)
+				if !ok || id.Name != "requireAdmin" {
+					return true
+				}
+				hit = true
+				return true
+			})
+			if hit {
+				used[fd.Name.Name] = true
+				if reason, ok := UmbrellaExceptions[fd.Name.Name]; !ok {
+					out = append(out, Violation{
+						File: rel, Line: fset.Position(fd.Pos()).Line, Rule: RuleUmbrellaUnregistered,
+						Msg: fmt.Sprintf("管理面端点 %s 用了伞判定（requireAdmin）却未登记例外理由——"+
+							"单域端点必须声明自己的域能力词（skill.manage/mcp.manage/…）", fd.Name.Name),
+					})
+				} else if strings.TrimSpace(reason) == "" {
+					out = append(out, Violation{
+						File: rel, Line: fset.Position(fd.Pos()).Line, Rule: RuleUmbrellaUnregistered,
+						Msg: fmt.Sprintf("管理面端点 %s 的伞例外理由为空（空理由等于没声明）", fd.Name.Name),
+					})
+				}
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	// 方向二：登记项在代码里已不存在 ⇒ 清单漂移（永不报警的活规则）。
+	for name := range UmbrellaExceptions {
+		if !used[name] {
+			out = append(out, Violation{
+				File: "internal/tooling/rbaccheck/rbaccheck.go", Rule: RuleUmbrellaStale,
+				Msg: fmt.Sprintf("伞例外清单登记的 %s 在 handler 层已不存在（清单漂移）——"+
+					"要么该端点改用域能力词，要么删掉这条登记", name),
+			})
+		}
 	}
 	return out, nil
 }

@@ -6104,3 +6104,49 @@ obsx 追踪贯穿。详见 `docs/PHASE2_PLAN.md` 与 git 历史（48d6940 收官
 - ⚠️ `internal/agents` 两条红来自**另一会话未提交的在途改动**（`changes.go` /
   `changes_test.go`），已用干净 worktree 实证 HEAD 036de9cb 上该包全绿 ⇒ 与本轮无关，
   不动他人领地。
+
+## [Phase④] - 2026-10-25 · 批次四百四十 · 权限矩阵覆盖补齐到全表面 + 伞例外清单门禁
+
+### Changed
+- ⭐ **权限矩阵覆盖补齐到全表面**（承接批次四百三十八）：上轮只接了 23 个管理面端点，
+  剩下 30 个仍走**伞判定**（`requireAdmin` ⇒ `PermAdminManage`）⇒「谁能改技能库 /
+  谁能改 MCP 启停 / 谁能读诊断包 / 谁能跑评测」仍塌缩成一句「admin 能」——
+  文件头那句「安全评审对照本表即可穷举角色能力」未完全兑现。
+  ⇒ 新增 **13 条域能力词**（读 5 + 变更 8），全部 admin 专属（**零行为变更**）：
+  `expert.manage` / `skill.manage` / `mcp.manage` / `memory.manage` / `eval.manage` /
+  `loopback.manage` / `credential.oauth` / `probe.execute` / `settings.read` /
+  `feedback.read` / `webhook.read` / `team.read` / `diagnostics.read`。
+  分域不是为了下放（今天全 admin 专属），而是让「将来可下放单域」**只改矩阵一处、
+  不改 handler**。
+- ⭐ **两条分词判据**：① `probe.execute` 单独成词——探针**对真实系统产生动作**
+  （批次一百六十的安全评测据此把「试调」提到 admin 面）⇒ 与「读」不同级，混进读面词
+  等于把实调面降级；② `credential.oauth` 与 `credential.manage` 分开——授权发起=
+  **对外发起一次第三方授权流**（产出在途授权 URL），与「改删启停凭证条目」不同性质。
+- **一键诊断包没有留在伞下**：它虽是跨域聚合，但**产物是单一物件** ⇒ 该有自己的词
+  （`diagnostics.read`）——判据是「有没有单一域词可表」，不是「跨不跨域」。
+
+### Added
+- **门禁判据 6：管理面伞的例外清单**（双向，`internal/tooling/rbaccheck`，已进
+  `ci-verify`）：**方向一**用伞但**未登记理由** ⇒ 红（新增端点不得无声地用伞 ⇒
+  覆盖率单调递增、不可倒退）；**方向二**登记了但**代码里已不存在** ⇒ 红（清单不
+  腐化成永不报警的活规则）。端点级粒度到位后，伞只剩一个天然跨域用例
+  （`ReloadExperts`＝全量重载跨专家/技能/MCP 三域，无单一域词可表）。
+- **矩阵侧判据**：「域能力今天 admin 专属」逐词钉住 13 条域能力词——将来若要下放某域
+  给 user 档，由该判据显式放行。
+
+### Fixed
+- ⭐ **并发会话遗留的一条真红仓级门禁**：`internal/tooling/archcheck` 的
+  `TestUpstreamRunClean` 红——并发会话提交 `c0fd7434`（jx 数值解析收编
+  `oekit/pkg/convert`）引入跨仓依赖，却**未在 policy 登记 `ext:` 前缀** ⇒ 上游
+  harness 判据（与宿主同一份 policy、同一套判据面）判「未登记的外部包面」⇒ 补
+  `e2etool` 模块的 `ext:github.com/oekit` 登记。⇒ **纪律：收编上游原语（哪怕只是
+  一个数值解析）也是一条新的依赖方向，先改 policy 再写代码。**
+- **「加能力词」与「接线」必须同批完成**：扩词表后第一次跑门禁即红
+  （`diagnostics.read` 无消费点——诊断包当时还留在伞上）⇒ 「无装饰权限」判据当场
+  抓住「新增词却没接线」，而不是等评审时才发现矩阵里有一条永远不生效的词。
+
+### Verification
+- 真仓反向验证：① 注入一个用伞但未登记的管理面端点 ⇒ 门禁红在**精确位置**并点名
+  该端点；② 撤掉登记 ⇒ 同样变红；③ 还原复绿。
+- 门禁：rbac-check（24 条能力词全部有生产消费点）、架构门禁 + 上游契约测试、fmt、
+  vet、ci-gate-parity（22 道）、台账段号（§8.1..§8.84 连续）、config-ref。

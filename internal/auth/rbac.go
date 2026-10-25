@@ -79,7 +79,62 @@ const (
 	// PermAdminManage 管理面伞（requireAdmin 的执行面 = 全部管理面）。
 	// 持档：admin。⚠️ 单列一条「伞」而不是让 requireAdmin 比对角色字面量，是为了让
 	// 「管理面」也进矩阵——否则矩阵与执行面之间仍然缺一条连线（伞权限是那根线）。
+	//
+	// ⚠️ **伞只给「天然跨域」的端点**（如一键诊断包 = 会话/事件/工具/主机跨域聚合）。
+	// 单域端点必须声明**自己的域能力词**——否则「谁能改技能库」「谁能读诊断包」
+	// 全部塌缩成一句「admin 能」，安全评审就问不出更细的问题。批次四百四十补齐
+	// 30 个管理面端点的域能力词后，伞在 handler 层的使用被**例外清单**钉死
+	// （internal/tooling/rbaccheck 的 umbrella 判据）：新增端点用伞必须登记理由。
 	PermAdminManage Permission = "admin.manage"
+
+	// ── 域能力（批次四百四十：把剩余 30 个管理面端点按域接到精确能力词）──
+	//
+	// 为什么分域：矩阵的价值是**单源可审计**——安全评审要能问出「谁能改技能库 /
+	// 谁能改 MCP 启停 / 谁能读诊断包 / 谁能跑评测」，而不是只得到一句「admin 能」。
+	// 全部 admin 专属域**今天同档**（admin），但**词必须分开**——分词是「将来可
+	// 下放单域」（如给平台运维 skill.manage 而非全 admin）的前提。
+	//
+	// 读面分两类：**平台读**（PermPlatformRead，登录档可见）与**管理面读**
+	// （settings.read / feedback.read / webhook.read / team.read / diagnostics.read，
+	// admin 专属）。其余读面（团队过滤/凭证可见性/隔离面）由资源归属判定承担，
+	// 不入矩阵——矩阵重复表达只会制造第二个事实源。
+	//
+	// 「manage」= 该域的**管理面**（含其读面，与 PermUserManage 同款约定）；
+	// 「read」= 纯读面（该域只读，不含任何变更动作）。
+
+	// PermExpertManage 专家管理面（启停/技能绑定/全量重载）。持档：admin。
+	PermExpertManage Permission = "expert.manage"
+	// PermSkillManage 技能管理面（模式/内容/生成）。持档：admin。
+	PermSkillManage Permission = "skill.manage"
+	// PermMcpManage MCP 管理面（server 清单/启停/治理/探针）。持档：admin。
+	PermMcpManage Permission = "mcp.manage"
+	// PermMemoryManage 记忆管理面（事实卡裁决/画像生成/画像笔记）。持档：admin。
+	PermMemoryManage Permission = "memory.manage"
+	// PermEvalManage 评测管理面（运行集增删查/取消）。持档：admin。
+	PermEvalManage Permission = "eval.manage"
+	// PermLoopbackManage IM 回环自测面（注入/出箱读）。持档：admin。
+	PermLoopbackManage Permission = "loopback.manage"
+	// PermCredentialOAuth 凭证 OAuth 授权发起面（第三方 IdP 授权 URL 的签发）。
+	// 持档：admin。⚠️ 与 PermCredentialManage 分开：授权发起=对外发起一次
+	// 第三方授权流（会产出在途授权 URL），与「改删启停凭证条目」不同性质。
+	PermCredentialOAuth Permission = "credential.oauth"
+	// PermProbeExecute 实调探针面（对真实主机/链节点发起真实执行并取回输出）。
+	// 持档：admin。⚠️ 单列一条：探针**会对真实系统产生动作**（批次一百六十的
+	// 安全评测据此把「试调」提到 admin 面）——与「读」不同级，不能混进读面词。
+	PermProbeExecute Permission = "probe.execute"
+	// PermSettingsRead 设置读面（LLM 配置/治理阈值/模型策略）。持档：admin。
+	// ⚠️ 与 PermSettingsWrite 分开：读设置面会看到**模型凭据形态的配置**
+	// （base_url/模型名/供应商），与「改设置」不同性质。
+	PermSettingsRead Permission = "settings.read"
+	// PermFeedbackRead 反馈读面（诊断质量反馈）。持档：admin。
+	PermFeedbackRead Permission = "feedback.read"
+	// PermWebhookRead 事件源读面（webhook 事件记录）。持档：admin。
+	PermWebhookRead Permission = "webhook.read"
+	// PermTeamRead 团队名册读面（全团队列表）。持档：admin。
+	PermTeamRead Permission = "team.read"
+	// PermDiagnosticsRead 售后诊断包读面（跨域快照）。持档：admin。
+	// ⚠️ 诊断包含主机/工具/会话信息 ⇒ 敏感度高于普通读面，故单列。
+	PermDiagnosticsRead Permission = "diagnostics.read"
 )
 
 // allPermissions 词表全集（钉测遍历用；新增权限必须入集）。
@@ -87,6 +142,11 @@ var allPermissions = []Permission{
 	PermPlatformRead, PermSessionWrite, PermApprovalDecide, PermSettingsWrite,
 	PermCredentialWrite, PermCredentialManage, PermTeamManage, PermUserManage,
 	PermPluginManage, PermAuditRead, PermAdminManage,
+	// 域能力（批次四百四十）
+	PermExpertManage, PermSkillManage, PermMcpManage, PermMemoryManage,
+	PermEvalManage, PermLoopbackManage, PermCredentialOAuth, PermProbeExecute,
+	PermSettingsRead, PermFeedbackRead, PermWebhookRead, PermTeamRead,
+	PermDiagnosticsRead,
 }
 
 // writePermissions 写类能力词表（allPermissions 的子集声明）。
@@ -100,6 +160,10 @@ var writePermissions = []Permission{
 	PermSessionWrite, PermApprovalDecide, PermSettingsWrite, PermCredentialWrite,
 	PermCredentialManage, PermTeamManage, PermUserManage, PermPluginManage,
 	PermAdminManage,
+	// 域能力里的**变更面**（批次四百四十）；「read」类不在本表
+	// ——只读档的判定=能力集不含本表任一项 ⇒ 写面全禁。
+	PermExpertManage, PermSkillManage, PermMcpManage, PermMemoryManage,
+	PermEvalManage, PermLoopbackManage, PermCredentialOAuth, PermProbeExecute,
 }
 
 // rolePermissions 角色→能力矩阵（单源）。缺省拒绝：未列出的 (role,perm) 一律 false。

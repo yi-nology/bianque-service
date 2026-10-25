@@ -70,7 +70,8 @@ type Deps struct {
 	Log  logx.Logger
 	// Authn 鉴权器（requireAdmin 分档语义依赖其 Enabled 态；测试直构可为 nil=视同关闭）。
 	Authn *auth.Authenticator
-	// TrustedProxies 可信反代网段（XFF 采信边界；CIDR 形态；nil/空=一律不信任 X-Forwarded-For）。
+	// TrustedProxies 可信反代网段（XFF 采信边界；CIDR 或裸 IP 形态，裸 IP 由上游
+	// 归一为单主机网段；nil/空=一律不信任 X-Forwarded-For）。
 	TrustedProxies []string
 }
 
@@ -128,15 +129,14 @@ func operatorOf(c *app.RequestContext) string {
 // XFF 缺失时回退对端地址。缺省不信任代理头：伪造 XFF 可重置匿名 IP 配额
 // （2026-09-22 安全批收口）；反代部署须在 conf security.trusted_proxies 声明反代地址。
 //
-// **不采信 X-Real-IP**（显式传空）：本仓部署在集群内 Higress(Envoy) 网关之后，
-// 网关默认不写 X-Real-IP 但会**原样透传**客户端自带的该头 ⇒ 采信它等于让客户端
-// 任意改写自己的客户端 IP（重置匿名 IP 配额 / 改写审计归因）。上游该缺口已记录
-// 在 oekit/pkg#106。
+// **不采信 X-Real-IP**：本仓部署在集群内 Higress(Envoy) 网关之后，网关默认不写
+// X-Real-IP 但会**原样透传**客户端自带的该头 ⇒ 采信它等于让客户端任意改写自己的
+// 客户端 IP（重置匿名 IP 配额 / 改写审计归因）。上游 oekit/pkg v0.26.0 起默认
+// 同样不采信（#106），此处不再需要显式传空占位。
 func clientIP(c *app.RequestContext) string {
 	return convert.ResolveClientIP(
 		c.RemoteAddr().String(),
 		string(c.GetHeader("X-Forwarded-For")),
-		"",
 		deps.TrustedProxies,
 	)
 }

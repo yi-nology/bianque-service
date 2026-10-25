@@ -191,13 +191,13 @@ func (l *Logger) RunCleaner(ctx context.Context, retentionDays int) {
 // 采信规则（上游口径）：仅当 TCP 对端落在可信反代网段内才采信 XFF；XFF 从右向左
 // 扫描取第一个非可信跳；XFF 缺失时回退对端地址。RemoteIP 列恒记对端，供甄别。
 //
-// 不采信 X-Real-IP（显式传空）——网关会原样透传客户端自带的该头，采信它等于让
-// 客户端任意改写自己的客户端 IP（上游缺口记录在 oekit/pkg#106）。
+// 不采信 X-Real-IP——网关会原样透传客户端自带的该头，采信它等于让客户端任意改写
+// 自己的客户端 IP（上游 oekit/pkg v0.26.0 起默认同样不采信，#106），此处不再需要
+// 显式传空占位。
 func (l *Logger) clientIP(c *app.RequestContext) string {
 	return trunc(convert.ResolveClientIP(
 		c.RemoteAddr().String(),
 		string(c.GetHeader("X-Forwarded-For")),
-		"",
 		l.trusted,
 	), 64)
 }

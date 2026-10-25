@@ -4,7 +4,6 @@ package conf
 import (
 	"flag"
 	"fmt"
-	"net"
 	"os"
 	"strings"
 	"time"
@@ -794,29 +793,6 @@ func (c *Config) ExampleSecretLeaks() []string {
 
 // AuthEnabled 鉴权总闸（nil=缺省开，secure by default）。
 func (c *Config) AuthEnabled() bool { return c.Auth.Enabled == nil || *c.Auth.Enabled }
-
-// TrustedProxyCIDRs 可信反代网段（CIDR 形态；裸 IP 归一为 /32）。
-//
-// 形态是 CIDR 字符串而非 net.IPNet：客户端 IP 解析收编到上游
-// oekit/pkg/convert.ResolveClientIP 后，可信代理清单以 CIDR 字符串入参。
-//
-// 解析失败的项跳过——配置错误不拦启动，只降级为不信任。
-func (c *Config) TrustedProxyCIDRs() []string {
-	var out []string
-	for _, s := range c.Security.TrustedProxies {
-		s = strings.TrimSpace(s)
-		if s == "" {
-			continue
-		}
-		if !strings.Contains(s, "/") {
-			s += "/32"
-		}
-		if _, _, err := net.ParseCIDR(s); err == nil {
-			out = append(out, s)
-		}
-	}
-	return out
-}
 
 // IsolationEnabled 会话隔离开关（nil=缺省开）。
 func (c *Config) IsolationEnabled() bool { return c.Auth.Isolation == nil || *c.Auth.Isolation }

@@ -139,12 +139,17 @@ func setupAuthn(cfg *conf.Config, log logx.Logger) (*bianqueauth.Authenticator, 
 	if !cfg.AuthEnabled() {
 		log.Warnf("auth.enabled=false：API 无鉴权（含凭证/设置/链执行等管理面），仅限本机或受信网络使用")
 	}
-	trustedCIDRs := cfg.TrustedProxyCIDRs()
+	// 可信反代网段清单原样交给上游 oekit/pkg/convert 的解析入口：裸 IP 归一为
+	// 单主机网段（IPv4 /32、IPv6 /128）、非法条目降级为不信任，都在解析侧完成。
+	//
+	// 本仓此前自持一份归一逻辑（conf.TrustedProxyCIDRs），把裸 IP 一律拼 "/32"
+	// ——IPv6 裸 IP 因此被归一成 /32 网段、永不匹配（配置不生效且无告警）。
+	trustedProxies := cfg.Security.TrustedProxies
 	authn := bianqueauth.New(bianqueauth.Config{
 		Enabled: cfg.AuthEnabled(), JWTSecret: jwtSecret,
 		TokenTTL: cfg.Auth.TokenTTL.Std(), User: cfg.Auth.User,
 	})
-	return authn, trustedCIDRs, nil
+	return authn, trustedProxies, nil
 }
 
 // newAttachmentSvc 会话附件面（批次八十三，spec COMPETENCE_UPLIFT_SPEC §2）：conf 翻译为

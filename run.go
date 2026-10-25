@@ -1429,6 +1429,9 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 		// 口令策略（批次四百四十二）：注册与改密**同源**校验（conf auth.password_policy；
 		// 缺省 8/64，硬封顶 72=bcrypt 语义上限）。
 		SetPasswordPolicy(cfg.Auth.PasswordPolicy.MinLength, cfg.Auth.PasswordPolicy.MaxLength).
+		// 初始口令治理（批次四百四十三）：播种账号强制改密（conf auth.force_password_change；
+		// 缺省关——开发形态 admin/admin 会被整个挡住）。
+		SetForcePasswordChange(cfg.Auth.ForcePasswordChange).
 		SetAudit(auditSvc)
 	// 数据主体删除的附件文件闭包（批次二百六十八）：行删除在 repo，磁盘文件
 	// best-effort（孤儿文件由 unbound 清扫与备份策略兜底，不阻塞删除主语义）。
@@ -1453,6 +1456,12 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 	// 角色对账（批次二百七十二 即时吊销面）：authn 的 JWT claim 角色自此被 DB 真相源
 	// 覆盖——SetRole 后旧 token 不再吃 TTL 窗口（本副本即刻失效，跨副本 ≤ roleCacheTTL）。
 	authn.SetRoleOverride(users.ResolveRole)
+	// 令牌代次对账（批次四百四十三：全量吊销面）：改密/停用/恢复启用递增代次 ⇒ 该
+	// 账号**所有**存量 JWT 一次性作废（不等 TTL；企业标准：改密后其它设备须重新登录）。
+	authn.SetTokenRevokedChecker(users.IsTokenRevoked)
+	// 初始口令治理（批次四百四十三）：账号仍持**众所周知默认口令**时，除改密面外一律
+	// 403——此前只是前端提示（登录响应的 default_password 标记），API 侧不强制。
+	authn.SetMustChangeChecker(users.MustChangePassword)
 
 	evalsSvc := service.NewEvalSvc(db, sessions)
 	teamsSvc := service.NewTeamSvc(db)
@@ -1508,6 +1517,14 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 	if users.SeededNew() && users.SeedGenerated() {
 		log.Warnf("首启播种管理员 %s，随机口令：%s（仅此次启动打印，请立即登录并修改密码）",
 			cfg.Auth.AdminUser, users.SeedPassword())
+	}
+	// 初始口令治理的**启动 WARN**（批次四百四十三）：播种口令若是**众所周知默认值**
+	// （admin/admin）且未开启强制改密 ⇒ 显性提示（否则「默认口令可一直用」这件事只有
+	// 登录响应里的一个标记，运维看不到）。
+	if users.SeededNew() && cfg.Auth.AdminPassword == "admin" && !cfg.Auth.ForcePasswordChange {
+		log.Warnf("⚠️ 播种口令为众所周知默认值（%s/%s）且未开启 auth.force_password_change——"+
+			"该口令可一直使用；建议开启强制改密（改密前除改密面外一律 403）",
+			cfg.Auth.AdminUser, "admin")
 	}
 	sessions.SetIsolation(cfg.IsolationEnabled())
 	sessions.SetAnonForceFast(cfg.AnonForceFastOn())

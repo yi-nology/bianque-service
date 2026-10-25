@@ -98,6 +98,9 @@ type UserSvc struct {
 	// pwdMinLen/pwdMaxLen 口令策略长度档（批次四百四十二；conf auth.password_policy；
 	// 0=缺省（8/64）；注册与改密**同源**校验）。
 	pwdMinLen, pwdMaxLen int
+	// forcePasswordChange 播种账号强制改密（批次四百四十三；conf auth.force_password_change；
+	// 缺省 false——开发/演示形态 admin/admin 会被整个挡住 ⇒ 显式开关）。
+	forcePasswordChange bool
 	// registerDisabled 注册面关闭闸（批次一百六十二攻击面收敛；缺省 false=现行）。
 	registerDisabled bool
 	// audit 管理操作审计（批次二百六十六；SetAudit 注入，nil=留痕降级 no-op）。
@@ -114,12 +117,18 @@ type UserSvc struct {
 	// ⇒ 缓存命中绕过全部规则（详见 ResolveRole 注释）。
 	roleMu    sync.Mutex
 	roleCache map[string]map[string]roleCacheEntry
+	// epochCache 令牌代次缓存（键=用户名）：代次是**用户属性**（与 claim 无关）⇒
+	// 单独一格，角色对账与代次对账两个 hook 共用同一次 DB 命中。
+	epochCache map[string]roleCacheEntry
 }
 
-// roleCacheEntry 角色缓存行。
+// roleCacheEntry 角色缓存行（**角色 + 令牌代次**同存——同一次 DB 命中同时给出两样，
+// 避免两个 hook 各查一次库）。
 type roleCacheEntry struct {
-	role string
-	at   time.Time
+	role       string
+	epoch      int64
+	mustChange bool // 仍持初始口令 ⇒ 强制改密（批次四百四十三）
+	at         time.Time
 }
 
 // roleCacheTTL 角色对账缓存 TTL（包级变量仅为测试可缩短）。30s=跨副本吊销延迟上限；
@@ -132,8 +141,9 @@ func (s *UserSvc) SetAudit(a *audit.AuditSvc) *UserSvc { s.audit = a; return s }
 // NewUserSvc 构造（ttl=签发 token 有效期；配额与播种经 Set* 注入）。
 func NewUserSvc(db *gorm.DB, ttl time.Duration) *UserSvc {
 	return &UserSvc{db: db, ttl: ttl, loginFails: map[string]*loginFailState{}, ipFails: map[string]*loginFailState{},
-		roleCache: map[string]map[string]roleCacheEntry{},
-		anonDaily: 0, anonIPDaily: 0, userDaily: 0, regIPDaily: 0, oidcAutoLink: true}
+		roleCache:  map[string]map[string]roleCacheEntry{},
+		epochCache: map[string]roleCacheEntry{},
+		anonDaily:  0, anonIPDaily: 0, userDaily: 0, regIPDaily: 0, oidcAutoLink: true}
 }
 
 // SetOidc 注入 OIDC 账号解析策略（autoLink：同名本地账号自动绑定 sub；缺省开——
@@ -200,10 +210,14 @@ func (s *UserSvc) SeedAdmin(ctx context.Context) error {
 		return err
 	}
 	err = repo.CreateUser(ctx, s.db, &model.User{
-		Username:  s.seedAdminUser,
-		PwdHash:   string(hash),
-		Role:      bianqueauth.RoleAdmin,
-		CreatedAt: time.Now(),
+		Username: s.seedAdminUser,
+		PwdHash:  string(hash),
+		Role:     bianqueauth.RoleAdmin,
+		// 初始口令治理（批次四百四十三）：播种口令来自**日志或配置文件**（不是人选的）
+		// ⇒ 开启强制改密时标记「必须改密」⇒ 除改密面外一律 403（此前只是前端提示，
+		// API 侧不强制）。⚠️ 缺省关（开发形态 admin/admin 会被整个挡住 ⇒ 显式开关）。
+		MustChangePassword: s.forcePasswordChange,
+		CreatedAt:          time.Now(),
 	})
 	if err != nil && IsDuplicateErr(err) {
 		return nil // 并发首启：对端副本已播种
@@ -292,7 +306,7 @@ func (s *UserSvc) recordAuthFail(username, ip, reason string) {
 // finalizeLogin 登录收编公共尾（批次九十二重构抽取：本地口令/OIDC/注册三态共用）——
 // 签发带角色 JWT → 刷登录时刻 → 收编匿名期会话 → 统一响应形态。
 func (s *UserSvc) finalizeLogin(ctx context.Context, u *model.User, clientID string) (*LoginResult, error) {
-	tok, err := s.mint(u.Username, u.Role)
+	tok, err := s.mint(u.Username, u.Role, u.TokenEpoch)
 	if err != nil {
 		return nil, err
 	}
@@ -510,6 +524,21 @@ func (s *UserSvc) ChangePassword(ctx context.Context, username, oldPass, newPass
 	if err := repo.UpdateUserPassword(ctx, s.db, u.ID, string(hash)); err != nil {
 		return err
 	}
+	// 令牌代次递增（批次四百四十三）：**改密 ⇒ 该账号所有存量 token 一次性作废**
+	// （企业标准：改密后其它设备必须重新登录；此前其它设备的旧 token 仍可用到
+	// TTL 12h —— 真实的吊销缺口）。
+	if err := repo.BumpTokenEpoch(ctx, s.db, u.ID); err != nil {
+		return err
+	}
+	// 改密完成 ⇒ 解除「必须改密」标志（初始口令治理；批次四百四十三）。
+	if err := repo.ClearMustChangePassword(ctx, s.db, u.ID); err != nil {
+		return err
+	}
+	// 代次变了 ⇒ 角色对账缓存里的代次作废（否则 30s 内仍按旧代次判定）。
+	s.roleMu.Lock()
+	delete(s.epochCache, username)
+	delete(s.roleCache, username)
+	s.roleMu.Unlock()
 	s.audit.Record(audit.AuditEntry{Actor: username, Role: u.Role, Action: audit.AuditAuthPasswordChange,
 		ResourceType: "user", ResourceID: username})
 	return nil
@@ -690,6 +719,11 @@ func (s *UserSvc) SetEnabled(ctx context.Context, operator, username string, ena
 	if err := repo.SetUserDisabled(ctx, s.db, u.ID, disabled); err != nil {
 		return nil, err
 	}
+	// 令牌代次递增（批次四百四十三）：停用/恢复启用都递增 ⇒ **重新启用后旧 token 也不
+	// 复活**（否则「停用→启用」会让停用前签发的 token 重新有效——那等于停用没发生过）。
+	if err := repo.BumpTokenEpoch(ctx, s.db, u.ID); err != nil {
+		return nil, err
+	}
 	if disabled {
 		now := time.Now()
 		u.DisabledAt = &now
@@ -697,9 +731,10 @@ func (s *UserSvc) SetEnabled(ctx context.Context, operator, username string, ena
 		u.DisabledAt = nil
 	}
 	// 即时吊销（批272 同款）：清本副本的角色对账缓存 —— 停用后存量 token 下次请求
-	// 即被改写成停用档（不等 30s 缓存 TTL）。
+	// 即被改写成停用档（不等 30s 缓存 TTL）；代次缓存同步清（代次已变）。
 	s.roleMu.Lock()
 	delete(s.roleCache, username)
+	delete(s.epochCache, username)
 	s.roleMu.Unlock()
 	action := audit.AuditUserEnable
 	if disabled {
@@ -785,11 +820,13 @@ func (s *UserSvc) ResolveRole(username, claimRole string) string {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
 	role := claimRole
+	var epoch int64
 	u, err := repo.GetUserByUsername(ctx, s.db, username)
 	disabled := false
 	switch {
 	case err == nil:
 		role = u.Role
+		epoch = u.TokenEpoch
 		disabled = u.DisabledAt != nil
 	case errors.Is(err, gorm.ErrRecordNotFound):
 		// 查无此人：墓碑（erased 匿名化）→ anonymous；否则 claim fail-open
@@ -830,9 +867,75 @@ func (s *UserSvc) ResolveRole(username, claimRole string) string {
 		m = map[string]roleCacheEntry{}
 		s.roleCache[username] = m
 	}
-	m[claimRole] = roleCacheEntry{role: role, at: time.Now()}
+	m[claimRole] = roleCacheEntry{role: role, epoch: epoch, at: time.Now()}
+	s.epochCache[username] = roleCacheEntry{role: role, epoch: epoch, at: time.Now()}
 	s.roleMu.Unlock()
 	return role
+}
+
+// MustChangePassword 强制改密判定（批次四百四十三：初始口令治理；鉴权侧注入点）。
+//
+// 语义：账号行仍带 must_change_password 标志 ⇒ 除改密面外的 API 一律 403
+// （「提示用户改密」≠「强制用户改密」）。
+//
+// 三档边界：查无此人 ⇒ 假（fail-open，与 ResolveRole/IsTokenRevoked 同款口径）；
+// DB 故障 ⇒ 假（对账不可得不让抖动全员掉线）；匿名档主体不参与（分享 token 不是身份）。
+func (s *UserSvc) MustChangePassword(username string) bool {
+	if username == "" {
+		return false
+	}
+	s.roleMu.Lock()
+	if e, ok := s.epochCache[username]; ok && time.Since(e.at) < roleCacheTTL {
+		s.roleMu.Unlock()
+		return e.mustChange
+	}
+	s.roleMu.Unlock()
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	u, err := repo.GetUserByUsername(ctx, s.db, username)
+	if err != nil {
+		return false // 查无此人 / DB 故障 ⇒ 不拦（fail-open）
+	}
+	s.roleMu.Lock()
+	s.epochCache[username] = roleCacheEntry{
+		role: u.Role, epoch: u.TokenEpoch, mustChange: u.MustChangePassword, at: time.Now(),
+	}
+	s.roleMu.Unlock()
+	return u.MustChangePassword
+}
+
+// IsTokenRevoked 令牌作废判定（批次四百四十三：全量吊销面；鉴权侧注入点）。
+//
+// 语义：claim 代次 ≠ DB 行的代次 ⇒ 该 token 已作废——改密 / 停用 / 恢复启用等**安全
+// 事件**发生时递增代次 ⇒ 该账号**所有**存量 JWT 一次性作废（不等 TTL 到期；企业
+// 标准：改密后其它设备必须重新登录）。
+//
+// 三档边界：
+//   - claim 是**匿名档**（分享 token / CLI mint）⇒ 不作废（不是身份凭据；否则恰好
+//     存在同名账号会把分享链接误杀）；
+//   - 用户**查无此人**（从未落行）⇒ 不作废（fail-open：CLI mint 的运维 token 从未
+//     有行身份，改 fail-closed 会把运维面误杀——与 ResolveRole 同款口径）；
+//   - **DB 故障** ⇒ 不作废（对账不可得不让抖动全员掉线——与 ResolveRole 同款）。
+func (s *UserSvc) IsTokenRevoked(username, claimRole string, claimEpoch int64) bool {
+	if username == "" || claimRole == bianqueauth.RoleAnonymous {
+		return false
+	}
+	s.roleMu.Lock()
+	if e, ok := s.epochCache[username]; ok && time.Since(e.at) < roleCacheTTL {
+		s.roleMu.Unlock()
+		return e.epoch != claimEpoch
+	}
+	s.roleMu.Unlock()
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	u, err := repo.GetUserByUsername(ctx, s.db, username)
+	if err != nil {
+		return false // 查无此人 / DB 故障 ⇒ 不作废（fail-open）
+	}
+	s.roleMu.Lock()
+	s.epochCache[username] = roleCacheEntry{role: u.Role, epoch: u.TokenEpoch, at: time.Now()}
+	s.roleMu.Unlock()
+	return u.TokenEpoch != claimEpoch
 }
 
 // ── 数据主体权利面（批次二百六十八，GDPR 导出/删除）──
@@ -948,8 +1051,12 @@ func (s *UserSvc) RevokeInvite(ctx context.Context, code, operator string) error
 // ── 内部件 ──
 
 // mint 签发带角色 JWT（走 ekit 全局态，auth.New 已无条件初始化）。
-func (s *UserSvc) mint(username, role string) (string, error) {
-	return mw.JWTGenerateToken(jwt.MapClaims{"sub": username, "role": role})
+// mint 签发 token（**写入令牌代次** claim——批次四百四十三：全量吊销面）。
+//
+// ⚠️ claim 缺省=0（存量 token 无此 claim）⇒ 首次升级不误杀；DB 代次为 0 时相等
+// ⇒ 有效。递增后（改密/停用）claim 0 ≠ DB N ⇒ 全部存量 token 作废。
+func (s *UserSvc) mint(username, role string, epoch int64) (string, error) {
+	return mw.JWTGenerateToken(jwt.MapClaims{"sub": username, "role": role, "epoch": epoch})
 }
 
 // claimAnonSessions 匿名会话收编：登录/注册成功时把该浏览器匿名期创建的会话归属
@@ -992,6 +1099,14 @@ const (
 	// ⇒ 策略必须封顶（这是 bcrypt 语义的事实，不是我们的选择）。
 	bcryptMaxLen = 72
 )
+
+// SetForcePasswordChange 注入「播种账号强制改密」开关（conf auth.force_password_change）。
+//
+// 开启后：播种的 admin 除改密面外一律 403，直到改密（播种口令来自日志/配置 ⇒ 必须换）。
+func (s *UserSvc) SetForcePasswordChange(v bool) *UserSvc {
+	s.forcePasswordChange = v
+	return s
+}
 
 // SetPasswordPolicy 注入口令策略（conf auth.password_policy：min/max 长度）。
 // min<=0 ⇒ 缺省 8；max<=0 ⇒ 缺省 64；**max 硬封顶 72**（bcrypt 语义上限）。

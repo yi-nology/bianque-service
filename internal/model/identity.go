@@ -17,7 +17,23 @@ type User struct {
 	OidcSub     *string    `gorm:"size:128;uniqueIndex" json:"-"`
 	DisabledAt  *time.Time `json:"disabled_at,omitempty"`
 	LastLoginAt *time.Time `json:"last_login_at,omitempty"`
-	CreatedAt   time.Time  `json:"created_at"`
+	// TokenEpoch 令牌代次（批次四百四十三：企业级「全量吊销」面）。
+	//
+	// 签发时把当前代次写进 JWT claim；鉴权时与 DB 行对账 ⇒ **不匹配即作废**。
+	// 用途：改密 / 停用 / 恢复启用等**安全事件**发生时递增代次 ⇒ 该账号**所有**存量
+	// token 一次性作废（不必等 TTL 到期）——企业标准做法（对标「改密后其它设备需重新
+	// 登录」）。⚠️ 存量 token 无 epoch claim ⇒ 读作 0 ⇒ 首次升级不误杀（DB 代次为 0
+	// 时相等 ⇒ 有效）；而用户一旦改过密（代次>0）⇒ 改密前的 token（claim 0）全部作废
+	// ⇒ 正是期望语义。
+	TokenEpoch int64 `json:"token_epoch,omitempty"`
+	// MustChangePassword 是否**必须**先改口令（批次四百四十三：企业级初始口令治理）。
+	//
+	// 此前只有「前端提示」（登录响应的 default_password 标记）⇒ **API 侧不强制**
+	// ⇒ 播种的众所周知默认口令（admin/admin）可以一直用下去 ⇒ 真实的企业级缺口
+	// （「首次登录必须改密」是基线要求）。
+	// 置位时机=播种了**众所周知默认口令**时；改密后自动清除。
+	MustChangePassword bool      `json:"must_change_password,omitempty"`
+	CreatedAt          time.Time `json:"created_at"`
 }
 
 func (User) TableName() string { return "bq_user" }

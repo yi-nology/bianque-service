@@ -9,6 +9,7 @@ import { routeLabel, SETTINGS_TAB_KEYS, VIEW_SUBTITLES, visibleSettingsTabs } fr
 import { useAuthStore } from '../../store/authStore';
 import { usePageHeaderStore } from '../../store/pageHeaderStore';
 import { ConnectionChip } from '../shared/ConnectionChip';
+import { ChangePasswordModal } from './ChangePasswordModal';
 import type { AssetView } from '../../store/assetNavStore';
 
 // 设置页资产段标题（批次一百二十五）：资产 Tab 只变 hash 不变 view（assetNav 停在
@@ -29,6 +30,9 @@ export function TopBar({ view, showDisconnect }: { view: AssetView; showDisconne
   const loggedIn = role === 'admin' || role === 'user';
   const headerActions = usePageHeaderStore((s) => s.actions);
   const [rawTab, setRawTab] = useState<string | null>(readSettingsTabLabel);
+  // 改密弹窗（批次四百四十三）：初始口令治理的前端出口——服务端强制改密时，**没有这个
+  // 弹窗就等于把用户锁在门外**（除改密面外一律 403）。
+  const [pwdOpen, setPwdOpen] = useState(false);
   useEffect(() => {
     const onHash = () => setRawTab(readSettingsTabLabel());
     window.addEventListener('hashchange', onHash);
@@ -63,11 +67,16 @@ export function TopBar({ view, showDisconnect }: { view: AssetView; showDisconne
           <>
             {role === 'admin' && <Tag color="gold">ADMIN</Tag>}
             {defaultPassword && (
-              <Tooltip title="当前为初始口令，请尽快修改密码">
-                <Tag color="red">默认口令</Tag>
+              <Tooltip title="当前为初始口令，服务端已强制改密（其余 API 暂不可用）——点这里改">
+                <Tag color="red" style={{ cursor: 'pointer' }} onClick={() => setPwdOpen(true)}>
+                  默认口令
+                </Tag>
               </Tooltip>
             )}
             <span className="page-title-identity">{identity}</span>
+            <Button size="small" onClick={() => setPwdOpen(true)}>
+              修改密码
+            </Button>
             <Button size="small" onClick={() => logout()}>
               退出
             </Button>
@@ -85,6 +94,8 @@ export function TopBar({ view, showDisconnect }: { view: AssetView; showDisconne
           </>
         )}
       </div>
+      {/* 改密弹窗（批次四百四十三）：初始口令治理的前端出口。 */}
+      <ChangePasswordModal open={pwdOpen} onClose={() => setPwdOpen(false)} />
     </div>
   );
 }

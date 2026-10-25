@@ -2659,9 +2659,22 @@ func ListPluginAdmin(ctx context.Context, c *app.RequestContext) {
 			// 专家级迷你包血缘与源包漂移（服务层从 provenance.json 装配；nil=无/未知）。
 			DerivedFrom:  mapDerivedFrom(r.DerivedFrom),
 			DerivedStale: r.DerivedStale,
+			// 包级工具授权面（批次四百四十三，供应链透明面；nil=无工具授权/取不到）。
+			ToolSurface: mapToolSurface(r.ToolSurface),
 		})
 	}
 	mw.SuccessResp(c, resp)
+}
+
+// mapToolSurface 服务层工具面 → 视图（nil=无授权面/取不到）。
+func mapToolSurface(s *service.ToolSurface) *plugin.PluginToolSurfaceView {
+	if s == nil || s.Empty() {
+		return nil
+	}
+	return &plugin.PluginToolSurfaceView{
+		Servers: s.Servers, Tools: s.Tools, Destructive: s.Destructive,
+		Grants: int32(s.Grants),
+	}
 }
 
 // InstallPlugin 安装 bundle（目录或 zip 路径；multipart 直传 zip——批次一百四十

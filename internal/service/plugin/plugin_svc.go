@@ -54,6 +54,10 @@ type PluginAdminView struct {
 	// DerivedStale 血缘漂移：源包当前在位版本 ≠ 派生时版本（源包升级后未重派生）。
 	// 源包不在位无法判定，nil=未知不提示。
 	DerivedStale *bool `json:"derived_stale,omitempty"`
+	// ToolSurface 包级**工具授权面**（批次四百四十三，供应链透明面）：这个包整体
+	// 放开了哪些 server/工具、其中多少是变更面（破坏性）工具。
+	// nil=无工具授权（纯技能包）或快照未就绪（取不到不报错误）。
+	ToolSurface *ToolSurface `json:"tool_surface,omitempty"`
 }
 
 // PluginDerivedFrom 专家级迷你包的派生血缘（bq-markettool install --expert 写入
@@ -152,6 +156,11 @@ func (s *PluginSvc) List(ctx context.Context) ([]PluginAdminView, error) {
 			DirPresent: true}
 		if m, ok := metas[r.Name]; ok {
 			v.Experts = m.Experts
+			// 工具授权面（批次四百四十三）：包级聚合（per-expert 的最小权限 lint
+			// 看单个专家，包级聚合面此前没有）。取不到（快照未就绪）⇒ 留 nil 不报错。
+			if surface, serr := s.ToolSurface(ctx, r.Name); serr == nil {
+				v.ToolSurface = surface
+			}
 			// 血缘装配：迷你包 provenance.json 的 derived_from + 源包版本漂移判定
 			// （源包=内置 core 时几乎恒在位，提示最有效；源包不在位=未知不提示）。
 			if df := readDerivedFrom(filepath.Join(s.expertsDir, r.Name, "provenance.json")); df != nil {
@@ -208,7 +217,9 @@ func (s *PluginSvc) Install(ctx context.Context, src, expectedFingerprint string
 	}
 	s.audit.Record(audit.AuditEntry{Actor: operator, Action: audit.AuditPluginInstall,
 		ResourceType: "plugin", ResourceID: name,
-		Detail: map[string]any{"source": src, "version": readPackVersion(target)}})
+		Detail: map[string]any{"source": src, "version": readPackVersion(target),
+			// 工具授权面摘要（批次四百四十三）：事后可查「装它那一刻放开了什么」。
+			"tool_surface": s.surfaceSummaryOf(name)}})
 	return s.viewOf(ctx, name)
 }
 
@@ -287,7 +298,9 @@ func (s *PluginSvc) Upgrade(ctx context.Context, name, src, expectedFingerprint 
 	}
 	s.audit.Record(audit.AuditEntry{Actor: operator, Action: audit.AuditPluginUpgrade,
 		ResourceType: "plugin", ResourceID: name,
-		Detail: map[string]any{"source": src, "takeover": takeover, "version": readPackVersion(target)}})
+		Detail: map[string]any{"source": src, "takeover": takeover, "version": readPackVersion(target),
+			// 工具授权面摘要（批次四百四十三）。
+			"tool_surface": s.surfaceSummaryOf(name)}})
 	return s.viewOf(ctx, name)
 }
 

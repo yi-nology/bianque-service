@@ -279,6 +279,22 @@ export function PluginsView() {
                       {p.origin ? (meta ? ' · ' : '') + p.origin : ''}
                       {p.fingerprint ? (meta || p.origin ? ' · ' : '') + '指纹 ' + p.fingerprint.slice(0, 12) : ''}
                     </Typography.Text>
+                    {/* 包级工具授权面（批次四百四十三，供应链透明面）：「装这个包 = 放开了
+                        这些工具」的如实呈现——per-expert 的最小权限 lint 看单个专家，
+                        这里看**包整体**放开了什么（尤其变更面工具）。 */}
+                    {p.tool_surface && p.tool_surface.grants > 0 && (
+                      <div style={{ marginTop: 6 }}>
+                        <Tag color={p.tool_surface.destructive?.length ? 'orange' : 'default'} style={{ marginRight: 0 }}>
+                          工具面 {p.tool_surface.servers?.length ?? 0} server / {p.tool_surface.grants} 授权
+                          {p.tool_surface.destructive?.length
+                            ? ` / ${p.tool_surface.destructive.length} 变更面`
+                            : ''}
+                        </Tag>
+                        {p.tool_surface.destructive?.slice(0, 3).map((d) => (
+                          <Tag key={d} color="red" style={{ marginRight: 0 }}>{d}</Tag>
+                        ))}
+                      </div>
+                    )}
                     {missingCreds.length > 0 && (
                       <div style={{ marginTop: 6 }}>
                         {missingCreds.map((r) => (

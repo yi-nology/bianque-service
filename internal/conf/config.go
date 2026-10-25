@@ -629,6 +629,13 @@ type Config struct {
 		// 双空缺省 admin/admin——登录响应带 default_password 标记引导改密。
 		AdminUser     string `yaml:"admin_user"`
 		AdminPassword string `yaml:"admin_password"`
+		// ForcePasswordChange 播种账号**强制改密**（批次四百四十三，企业级初始口令治理）。
+		//
+		// 语义：播种口令来自**日志或配置文件**（不是人选的）⇒ 开启后该账号除改密面外
+		// 一律 403，直到改密。⚠️ **缺省 false**：开发/演示形态（admin/admin）会被这
+		// 个闸整个挡住 ⇒ 属显式开关而非默认行为（与「新能力须显性化」同纪律）。
+		// 生产部署建议开启（口令既已出现在日志/配置里 ⇒ 必须换掉）。
+		ForcePasswordChange bool `yaml:"force_password_change"`
 		// PasswordPolicy 口令策略（批次四百四十二，企业级账号治理；注册与改密**同源**）。
 		PasswordPolicy struct {
 			// MinLength 最小长度：0=缺省 8。

@@ -149,6 +149,9 @@ type OverviewUsage = overview.OverviewUsage
 type PluginAdminView = plugin.PluginAdminView
 type PluginDerivedFrom = plugin.PluginDerivedFrom
 type PluginSvc = plugin.PluginSvc
+
+// ToolSurface 包级工具授权面（批次四百四十三，供应链透明面）。
+type ToolSurface = plugin.ToolSurface
 type PluginView = inventory.PluginView
 type ProfileView = settings.ProfileView
 type RegisterInput = content.RegisterInput

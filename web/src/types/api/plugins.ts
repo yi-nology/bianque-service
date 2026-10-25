@@ -39,6 +39,20 @@ export interface ListPluginsView {
 }
 
 // ── 管理面（批次五十三市场运行时）──
+// PluginToolSurfaceView 包级工具授权面（批次四百四十三，供应链透明面）。
+// 「装这个包 = 放开了这些工具」的如实呈现（per-expert 的最小权限 lint 看单个专家，
+// 包级聚合面此前没有）。
+export interface PluginToolSurfaceView {
+  // 涉及的 MCP server
+  servers: string[];
+  // 授权条目数（专家 × server）
+  grants: number;
+  // 具体授权（server/tool；server/* = 全量授予）
+  tools: string[];
+  // 变更面（破坏性）工具
+  destructive: string[];
+}
+
 export interface PluginAdminView {
   name: string;
   // core|market
@@ -59,6 +73,8 @@ export interface PluginAdminView {
   derived_from?: PluginDerivedFrom;
   // 源包在位版本 ≠ 派生时版本（源包升级后未重派生）
   derived_stale?: boolean;
+  // 批次四百四十三：包级工具授权面（供应链透明）
+  tool_surface?: PluginToolSurfaceView;
 }
 
 // 专家级迷你包派生血缘（bq-markettool install --expert 写入 provenance.json；

@@ -365,3 +365,34 @@ func TestAnonymousPrefixesOAuthCallbacks(t *testing.T) {
 		}
 	}
 }
+
+// TestMustChangeBlocked 强制改密闸（批次四百四十三：初始口令治理）。
+//
+// 钉住的是**路径白名单**与「无判定面时不拦」两件事：
+//   - 账号仍持初始口令时，除改密面（/api/v1/auth/password）与查身份（/api/v1/auth/me）
+//     外一律拒（提示改密 ≠ 强制改密）；
+//   - 判定面缺席（nil）⇒ 不拦（零开销 + 直构测试零漂移）。
+func TestMustChangeBlocked(t *testing.T) {
+	a := &Authenticator{}
+	// 判定面缺席 ⇒ 永不拦。
+	if a.mustChangeBlocked("alice", "/api/v1/sessions") {
+		t.Fatal("无判定面不应拦")
+	}
+	a.SetMustChangeChecker(func(username string) bool { return username == "alice" })
+	// 允许路径放行。
+	for _, p := range []string{"/api/v1/auth/password", "/api/v1/auth/me"} {
+		if a.mustChangeBlocked("alice", p) {
+			t.Fatalf("允许路径不应拦: %s", p)
+		}
+	}
+	// 其余 API 一律拦。
+	for _, p := range []string{"/api/v1/sessions", "/api/v1/plugins", "/api/v1/users"} {
+		if !a.mustChangeBlocked("alice", p) {
+			t.Fatalf("强制改密期间应拦: %s", p)
+		}
+	}
+	// 判定为假（已改过密）⇒ 不拦。
+	if a.mustChangeBlocked("bob", "/api/v1/sessions") {
+		t.Fatal("非目标账号不应拦")
+	}
+}

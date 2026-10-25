@@ -6,7 +6,7 @@
 > 生成器：`internal/tooling/configref`（AST 读取声明处注释，故说明与代码同源）。
 > 未在此列出的键**会被拒载**（顶层配置严格模式：未知键启动即失败）。
 
-共 221 个配置键。
+共 222 个配置键。
 
 ## access_log
 
@@ -75,6 +75,7 @@
 | `auth.anon_quota.daily_questions` | `*int` |  |
 | `auth.anon_quota.ip_daily` | `*int` |  |
 | `auth.enabled` | `*bool` | Enabled 鉴权总闸（指针三态；nil=缺省 true——2026-09-22 安全批起 secure by default：无 auth 段的新部署强制登录。存量开发/e2e 配置须显式 enabled: false）。 env BQ_AUTH_ENABLED=0 可临时回到无鉴权模式。 |
+| `auth.force_password_change` | `bool` | ForcePasswordChange 播种账号**强制改密**（批次四百四十三，企业级初始口令治理）。 |
 | `auth.isolation` | `*bool` | Isolation 会话数据隔离开关（spec 2026-09-21-identity-isolation-accesslog）： true（缺省）=会话按归属隔离（匿名按 client_id、登录按用户名、admin 全见、分享豁免）； false=维持旧「全员全见」行为（e2e 主实例/不想隔离的存量部署兜底）。 |
 | `auth.jwt_secret` | `string` | HS256 签名密钥（enabled 时必填） |
 | `auth.oidc.auto_link` | `*bool` | 同名本地账号自动绑定（缺省 true；false=冲突即拒） |

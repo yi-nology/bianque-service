@@ -11,6 +11,7 @@ package auth
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"strings"
 	"time"
@@ -98,6 +99,14 @@ type Authenticator struct {
 	// JWT role claim 只是签发时刻快照（TTL 12h），以 DB 行为真相源改写——SetRole 后
 	// 旧 token 不再吃 TTL 窗口。nil=原语义零开销。
 	roleOverride func(username, claimRole string) string
+	// tokenRevoked 令牌作废判定（批次四百四十三：全量吊销面；SetTokenRevokedChecker
+	// 注入）：claim 代次与 DB 行不匹配 ⇒ 该 token 已作废（改密/停用等安全事件触发）。
+	// nil=不检查（零开销）。
+	tokenRevoked func(username, claimRole string, claimEpoch int64) bool
+	// mustChangePwd 强制改密判定（批次四百四十三：初始口令治理；SetMustChangeChecker
+	// 注入）：账号仍持初始口令 ⇒ 除改密面外的 API 一律拒（403）。
+	// nil=不检查（零开销）。
+	mustChangePwd func(username string) bool
 }
 
 // New 构造并初始化 ekit 全局 JWT 状态（签发与中间件校验共用同一 secret）。
@@ -193,10 +202,21 @@ func (a *Authenticator) Middleware() app.HandlerFunc {
 				if claims, err := jwtmw.JWTParse(token); err == nil && claims["exp"] != nil {
 					sub, _ := claims["sub"].(string)
 					if sub != "" {
-						role := a.resolveRole(sub, roleOf(claims, a.user))
+						claimRole := roleOf(claims, a.user)
+						role := a.resolveRole(sub, claimRole)
 						// 停用档：账号已作废 ⇒ token 即刻失效（不等 TTL）。
 						if role == RoleDisabled {
 							unauthorized(c, "账户已停用")
+							return
+						}
+						// 令牌代次对账（批次四百四十三）：改密/停用等安全事件递增代次 ⇒
+						// 该账号**所有**存量 token 一次性作废（不等 TTL 到期）。
+						if a.tokenRevoked != nil && a.tokenRevoked(sub, claimRole, claimEpochOf(claims)) {
+							unauthorized(c, "登录态已失效（凭据或权限已变更，请重新登录）")
+							return
+						}
+						if a.mustChangeBlocked(sub, string(c.Request.URI().Path())) {
+							mw.ErrorResp(c, 403, "必须先修改初始密码")
 							return
 						}
 						c.Set(OperatorContextKey, sub)
@@ -244,10 +264,21 @@ func (a *Authenticator) Middleware() app.HandlerFunc {
 		if sub == "" {
 			sub = a.user
 		}
-		role := a.resolveRole(sub, roleOf(claims, a.user))
+		claimRole := roleOf(claims, a.user)
+		role := a.resolveRole(sub, claimRole)
 		// 停用档：账号已作废 ⇒ token 即刻失效（不等 TTL；批次四百三十八）。
 		if role == RoleDisabled {
 			unauthorized(c, "账户已停用")
+			return
+		}
+		// 令牌代次对账（批次四百四十三）：改密/停用等安全事件递增代次 ⇒ 该账号**所有**
+		// 存量 token 一次性作废（不等 TTL 到期）。
+		if a.tokenRevoked != nil && a.tokenRevoked(sub, claimRole, claimEpochOf(claims)) {
+			unauthorized(c, "登录态已失效（凭据或权限已变更，请重新登录）")
+			return
+		}
+		if a.mustChangeBlocked(sub, string(c.Request.URI().Path())) {
+			mw.ErrorResp(c, 403, "必须先修改初始密码")
 			return
 		}
 		c.Set(OperatorContextKey, sub)
@@ -284,6 +315,56 @@ func roleOf(claims jwt.MapClaims, fallbackUser string) string {
 // SetRoleOverride 注入角色对账覆盖（批次二百七十二 即时吊销面；run.go 装配期一次）。
 func (a *Authenticator) SetRoleOverride(fn func(username, claimRole string) string) {
 	a.roleOverride = fn
+}
+
+// SetTokenRevokedChecker 注入令牌作废判定（批次四百四十三：全量吊销面）。
+//
+// 入参含 claimRole：匿名 claim（分享 token / CLI mint）**不参与**代次对账——分享链接
+// 是 URL 凭据不是身份，若也查代次，则「恰好存在一个同名账号」会把分享链接误杀。
+func (a *Authenticator) SetTokenRevokedChecker(fn func(username, claimRole string, claimEpoch int64) bool) {
+	a.tokenRevoked = fn
+}
+
+// SetMustChangeChecker 注入强制改密判定（批次四百四十三：初始口令治理）。
+//
+// 判定面在服务层（账号行有 must_change_password 标志）；nil=不检查。
+func (a *Authenticator) SetMustChangeChecker(fn func(username string) bool) {
+	a.mustChangePwd = fn
+}
+
+// mustChangeAllowedPaths 强制改密期间**允许**的路径（改密自身 + 查自己身份）。
+// 其余 API 一律 403——「提示用户改密」不等于「强制用户改密」。
+var mustChangeAllowedPaths = []string{
+	"/api/v1/auth/password",
+	"/api/v1/auth/me",
+}
+
+// mustChangeBlocked 强制改密判定（路径面 + 角色面）：命中允许路径 ⇒ 放行。
+func (a *Authenticator) mustChangeBlocked(username, path string) bool {
+	if a.mustChangePwd == nil || username == "" {
+		return false
+	}
+	for _, p := range mustChangeAllowedPaths {
+		if path == p || strings.HasPrefix(path, p+"/") {
+			return false
+		}
+	}
+	return a.mustChangePwd(username)
+}
+
+// claimEpochOf 读 token 的代次 claim（缺省 0——存量 token 无此 claim）。
+func claimEpochOf(claims jwt.MapClaims) int64 {
+	switch v := claims["epoch"].(type) {
+	case float64:
+		return int64(v)
+	case int64:
+		return v
+	case json.Number:
+		n, _ := v.Int64()
+		return n
+	default:
+		return 0
+	}
 }
 
 // resolveRole 角色解析收口（两条中间件路径共用）：claim 词表校验后过覆盖对账。

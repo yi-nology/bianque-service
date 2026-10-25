@@ -37,6 +37,16 @@ struct ListPluginsView {
 
 // ── 管理面（批次五十三市场运行时）──
 
+// PluginToolSurfaceView 包级工具授权面（批次四百四十三，供应链透明面）。
+// 「装这个包 = 放开了这些工具」的如实呈现（per-expert 的最小权限 lint 看单个专家，
+// 包级聚合面此前没有）。
+struct PluginToolSurfaceView {
+    1: list<string> servers (api.json="servers")     // 涉及的 MCP server
+    2: i32 grants (api.json="grants")                 // 授权条目数（专家 × server）
+    3: list<string> tools (api.json="tools")           // 具体授权（server/tool；server/* = 全量授予）
+    4: list<string> destructive (api.json="destructive") // 变更面（破坏性）工具
+}
+
 struct PluginAdminView {
     1: string name        (api.json="name")
     2: string source      (api.json="source")      // core|market
@@ -50,6 +60,7 @@ struct PluginAdminView {
     10: bool dir_present  (api.json="dir_present") // experts/ 目录在位（漂移可见）
     11: optional PluginDerivedFrom derived_from (api.json="derived_from") // 专家级迷你包血缘（子集安装产物，2026-10-05 批）
     12: optional bool derived_stale (api.json="derived_stale") // 源包在位版本 ≠ 派生时版本（源包升级后未重派生）
+    13: optional PluginToolSurfaceView tool_surface (api.json="tool_surface") // 批次四百四十三：包级工具授权面（供应链透明）
 }
 
 // 专家级迷你包派生血缘（bq-markettool install --expert 写入 provenance.json；

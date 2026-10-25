@@ -68,6 +68,26 @@ func SetUserDisabled(ctx context.Context, db *gorm.DB, id uint64, disabled bool)
 		Updates(map[string]any{"disabled_at": nil}).Error
 }
 
+// BumpTokenEpoch 递增令牌代次（批次四百四十三：全量吊销面）。
+//
+// 递增 ⇒ 该账号**所有**存量 JWT 一次性作废（鉴权时 claim 代次与 DB 行对账不匹配即
+// 拒）——用于改密 / 停用 / 恢复启用等安全事件。
+//
+// ⚠️ 用 SQL 表达式自增（gorm.Expr）而非「读出来 +1 写回」——并发下两个事件各自
+// 读到同一个旧值就会**丢一次递增**（其中一个事件的吊销面失效）。
+func BumpTokenEpoch(ctx context.Context, db *gorm.DB, id uint64) error {
+	return db.WithContext(ctx).Model(&model.User{}).Where("id = ?", id).
+		Update("token_epoch", gorm.Expr("token_epoch + 1")).Error
+}
+
+// ClearMustChangePassword 解除「必须改密」标志（批次四百四十三：初始口令治理）。
+//
+// 改密成功即调用——改完就是新口令，初始口令治理的目的已达成。
+func ClearMustChangePassword(ctx context.Context, db *gorm.DB, id uint64) error {
+	return db.WithContext(ctx).Model(&model.User{}).Where("id = ?", id).
+		Update("must_change_password", false).Error
+}
+
 // ── 账号目录分页（批次四百四十二：企业级规模面）──
 
 // 用户目录分页档位（0=缺省时取此；上限防「一页拉全量」绕过分页）。

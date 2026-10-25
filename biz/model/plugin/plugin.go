@@ -1574,6 +1574,351 @@ func (p *ListPluginsView) String() string {
 }
 
 // ── 管理面（批次五十三市场运行时）──
+// PluginToolSurfaceView 包级工具授权面（批次四百四十三，供应链透明面）。
+// 「装这个包 = 放开了这些工具」的如实呈现（per-expert 的最小权限 lint 看单个专家，
+// 包级聚合面此前没有）。
+type PluginToolSurfaceView struct {
+	// 涉及的 MCP server
+	Servers []string `thrift:"servers,1,default,list<string>" form:"servers" json:"servers" query:"servers"`
+	// 授权条目数（专家 × server）
+	Grants int32 `thrift:"grants,2" form:"grants" json:"grants" query:"grants"`
+	// 具体授权（server/tool；server/* = 全量授予）
+	Tools []string `thrift:"tools,3,default,list<string>" form:"tools" json:"tools" query:"tools"`
+	// 变更面（破坏性）工具
+	Destructive []string `thrift:"destructive,4,default,list<string>" form:"destructive" json:"destructive" query:"destructive"`
+}
+
+func NewPluginToolSurfaceView() *PluginToolSurfaceView {
+	return &PluginToolSurfaceView{}
+}
+
+func (p *PluginToolSurfaceView) InitDefault() {
+}
+
+func (p *PluginToolSurfaceView) GetServers() (v []string) {
+	return p.Servers
+}
+
+func (p *PluginToolSurfaceView) GetGrants() (v int32) {
+	return p.Grants
+}
+
+func (p *PluginToolSurfaceView) GetTools() (v []string) {
+	return p.Tools
+}
+
+func (p *PluginToolSurfaceView) GetDestructive() (v []string) {
+	return p.Destructive
+}
+
+var fieldIDToName_PluginToolSurfaceView = map[int16]string{
+	1: "servers",
+	2: "grants",
+	3: "tools",
+	4: "destructive",
+}
+
+func (p *PluginToolSurfaceView) Read(iprot thrift.TProtocol) (err error) {
+
+	var fieldTypeId thrift.TType
+	var fieldId int16
+
+	if _, err = iprot.ReadStructBegin(); err != nil {
+		goto ReadStructBeginError
+	}
+
+	for {
+		_, fieldTypeId, fieldId, err = iprot.ReadFieldBegin()
+		if err != nil {
+			goto ReadFieldBeginError
+		}
+		if fieldTypeId == thrift.STOP {
+			break
+		}
+
+		switch fieldId {
+		case 1:
+			if fieldTypeId == thrift.LIST {
+				if err = p.ReadField1(iprot); err != nil {
+					goto ReadFieldError
+				}
+			} else if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		case 2:
+			if fieldTypeId == thrift.I32 {
+				if err = p.ReadField2(iprot); err != nil {
+					goto ReadFieldError
+				}
+			} else if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		case 3:
+			if fieldTypeId == thrift.LIST {
+				if err = p.ReadField3(iprot); err != nil {
+					goto ReadFieldError
+				}
+			} else if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		case 4:
+			if fieldTypeId == thrift.LIST {
+				if err = p.ReadField4(iprot); err != nil {
+					goto ReadFieldError
+				}
+			} else if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		default:
+			if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		}
+		if err = iprot.ReadFieldEnd(); err != nil {
+			goto ReadFieldEndError
+		}
+	}
+	if err = iprot.ReadStructEnd(); err != nil {
+		goto ReadStructEndError
+	}
+
+	return nil
+ReadStructBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T read struct begin error: ", p), err)
+ReadFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T read field %d begin error: ", p, fieldId), err)
+ReadFieldError:
+	return thrift.PrependError(fmt.Sprintf("%T read field %d '%s' error: ", p, fieldId, fieldIDToName_PluginToolSurfaceView[fieldId]), err)
+SkipFieldError:
+	return thrift.PrependError(fmt.Sprintf("%T field %d skip type %d error: ", p, fieldId, fieldTypeId), err)
+
+ReadFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T read field end error", p), err)
+ReadStructEndError:
+	return thrift.PrependError(fmt.Sprintf("%T read struct end error: ", p), err)
+}
+
+func (p *PluginToolSurfaceView) ReadField1(iprot thrift.TProtocol) error {
+	_, size, err := iprot.ReadListBegin()
+	if err != nil {
+		return err
+	}
+	_field := make([]string, 0, size)
+	for i := 0; i < size; i++ {
+
+		var _elem string
+		if v, err := iprot.ReadString(); err != nil {
+			return err
+		} else {
+			_elem = v
+		}
+
+		_field = append(_field, _elem)
+	}
+	if err := iprot.ReadListEnd(); err != nil {
+		return err
+	}
+	p.Servers = _field
+	return nil
+}
+func (p *PluginToolSurfaceView) ReadField2(iprot thrift.TProtocol) error {
+
+	var _field int32
+	if v, err := iprot.ReadI32(); err != nil {
+		return err
+	} else {
+		_field = v
+	}
+	p.Grants = _field
+	return nil
+}
+func (p *PluginToolSurfaceView) ReadField3(iprot thrift.TProtocol) error {
+	_, size, err := iprot.ReadListBegin()
+	if err != nil {
+		return err
+	}
+	_field := make([]string, 0, size)
+	for i := 0; i < size; i++ {
+
+		var _elem string
+		if v, err := iprot.ReadString(); err != nil {
+			return err
+		} else {
+			_elem = v
+		}
+
+		_field = append(_field, _elem)
+	}
+	if err := iprot.ReadListEnd(); err != nil {
+		return err
+	}
+	p.Tools = _field
+	return nil
+}
+func (p *PluginToolSurfaceView) ReadField4(iprot thrift.TProtocol) error {
+	_, size, err := iprot.ReadListBegin()
+	if err != nil {
+		return err
+	}
+	_field := make([]string, 0, size)
+	for i := 0; i < size; i++ {
+
+		var _elem string
+		if v, err := iprot.ReadString(); err != nil {
+			return err
+		} else {
+			_elem = v
+		}
+
+		_field = append(_field, _elem)
+	}
+	if err := iprot.ReadListEnd(); err != nil {
+		return err
+	}
+	p.Destructive = _field
+	return nil
+}
+
+func (p *PluginToolSurfaceView) Write(oprot thrift.TProtocol) (err error) {
+	var fieldId int16
+	if err = oprot.WriteStructBegin("PluginToolSurfaceView"); err != nil {
+		goto WriteStructBeginError
+	}
+	if p != nil {
+		if err = p.writeField1(oprot); err != nil {
+			fieldId = 1
+			goto WriteFieldError
+		}
+		if err = p.writeField2(oprot); err != nil {
+			fieldId = 2
+			goto WriteFieldError
+		}
+		if err = p.writeField3(oprot); err != nil {
+			fieldId = 3
+			goto WriteFieldError
+		}
+		if err = p.writeField4(oprot); err != nil {
+			fieldId = 4
+			goto WriteFieldError
+		}
+	}
+	if err = oprot.WriteFieldStop(); err != nil {
+		goto WriteFieldStopError
+	}
+	if err = oprot.WriteStructEnd(); err != nil {
+		goto WriteStructEndError
+	}
+	return nil
+WriteStructBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write struct begin error: ", p), err)
+WriteFieldError:
+	return thrift.PrependError(fmt.Sprintf("%T write field %d error: ", p, fieldId), err)
+WriteFieldStopError:
+	return thrift.PrependError(fmt.Sprintf("%T write field stop error: ", p), err)
+WriteStructEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write struct end error: ", p), err)
+}
+
+func (p *PluginToolSurfaceView) writeField1(oprot thrift.TProtocol) (err error) {
+	if err = oprot.WriteFieldBegin("servers", thrift.LIST, 1); err != nil {
+		goto WriteFieldBeginError
+	}
+	if err := oprot.WriteListBegin(thrift.STRING, len(p.Servers)); err != nil {
+		return err
+	}
+	for _, v := range p.Servers {
+		if err := oprot.WriteString(v); err != nil {
+			return err
+		}
+	}
+	if err := oprot.WriteListEnd(); err != nil {
+		return err
+	}
+	if err = oprot.WriteFieldEnd(); err != nil {
+		goto WriteFieldEndError
+	}
+	return nil
+WriteFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 1 begin error: ", p), err)
+WriteFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 1 end error: ", p), err)
+}
+
+func (p *PluginToolSurfaceView) writeField2(oprot thrift.TProtocol) (err error) {
+	if err = oprot.WriteFieldBegin("grants", thrift.I32, 2); err != nil {
+		goto WriteFieldBeginError
+	}
+	if err := oprot.WriteI32(p.Grants); err != nil {
+		return err
+	}
+	if err = oprot.WriteFieldEnd(); err != nil {
+		goto WriteFieldEndError
+	}
+	return nil
+WriteFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 2 begin error: ", p), err)
+WriteFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 2 end error: ", p), err)
+}
+
+func (p *PluginToolSurfaceView) writeField3(oprot thrift.TProtocol) (err error) {
+	if err = oprot.WriteFieldBegin("tools", thrift.LIST, 3); err != nil {
+		goto WriteFieldBeginError
+	}
+	if err := oprot.WriteListBegin(thrift.STRING, len(p.Tools)); err != nil {
+		return err
+	}
+	for _, v := range p.Tools {
+		if err := oprot.WriteString(v); err != nil {
+			return err
+		}
+	}
+	if err := oprot.WriteListEnd(); err != nil {
+		return err
+	}
+	if err = oprot.WriteFieldEnd(); err != nil {
+		goto WriteFieldEndError
+	}
+	return nil
+WriteFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 3 begin error: ", p), err)
+WriteFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 3 end error: ", p), err)
+}
+
+func (p *PluginToolSurfaceView) writeField4(oprot thrift.TProtocol) (err error) {
+	if err = oprot.WriteFieldBegin("destructive", thrift.LIST, 4); err != nil {
+		goto WriteFieldBeginError
+	}
+	if err := oprot.WriteListBegin(thrift.STRING, len(p.Destructive)); err != nil {
+		return err
+	}
+	for _, v := range p.Destructive {
+		if err := oprot.WriteString(v); err != nil {
+			return err
+		}
+	}
+	if err := oprot.WriteListEnd(); err != nil {
+		return err
+	}
+	if err = oprot.WriteFieldEnd(); err != nil {
+		goto WriteFieldEndError
+	}
+	return nil
+WriteFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 4 begin error: ", p), err)
+WriteFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 4 end error: ", p), err)
+}
+
+func (p *PluginToolSurfaceView) String() string {
+	if p == nil {
+		return "<nil>"
+	}
+	return fmt.Sprintf("PluginToolSurfaceView(%+v)", *p)
+
+}
+
 type PluginAdminView struct {
 	Name string `thrift:"name,1" form:"name" json:"name" query:"name"`
 	// core|market
@@ -1594,6 +1939,8 @@ type PluginAdminView struct {
 	DerivedFrom *PluginDerivedFrom `thrift:"derived_from,11,optional" form:"derived_from" json:"derived_from,omitempty" query:"derived_from"`
 	// 源包在位版本 ≠ 派生时版本（源包升级后未重派生）
 	DerivedStale *bool `thrift:"derived_stale,12,optional" form:"derived_stale" json:"derived_stale,omitempty" query:"derived_stale"`
+	// 批次四百四十三：包级工具授权面（供应链透明）
+	ToolSurface *PluginToolSurfaceView `thrift:"tool_surface,13,optional" form:"tool_surface" json:"tool_surface,omitempty" query:"tool_surface"`
 }
 
 func NewPluginAdminView() *PluginAdminView {
@@ -1661,6 +2008,15 @@ func (p *PluginAdminView) GetDerivedStale() (v bool) {
 	return *p.DerivedStale
 }
 
+var PluginAdminView_ToolSurface_DEFAULT *PluginToolSurfaceView
+
+func (p *PluginAdminView) GetToolSurface() (v *PluginToolSurfaceView) {
+	if !p.IsSetToolSurface() {
+		return PluginAdminView_ToolSurface_DEFAULT
+	}
+	return p.ToolSurface
+}
+
 var fieldIDToName_PluginAdminView = map[int16]string{
 	1:  "name",
 	2:  "source",
@@ -1674,6 +2030,7 @@ var fieldIDToName_PluginAdminView = map[int16]string{
 	10: "dir_present",
 	11: "derived_from",
 	12: "derived_stale",
+	13: "tool_surface",
 }
 
 func (p *PluginAdminView) IsSetDerivedFrom() bool {
@@ -1682,6 +2039,10 @@ func (p *PluginAdminView) IsSetDerivedFrom() bool {
 
 func (p *PluginAdminView) IsSetDerivedStale() bool {
 	return p.DerivedStale != nil
+}
+
+func (p *PluginAdminView) IsSetToolSurface() bool {
+	return p.ToolSurface != nil
 }
 
 func (p *PluginAdminView) Read(iprot thrift.TProtocol) (err error) {
@@ -1794,6 +2155,14 @@ func (p *PluginAdminView) Read(iprot thrift.TProtocol) (err error) {
 		case 12:
 			if fieldTypeId == thrift.BOOL {
 				if err = p.ReadField12(iprot); err != nil {
+					goto ReadFieldError
+				}
+			} else if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		case 13:
+			if fieldTypeId == thrift.STRUCT {
+				if err = p.ReadField13(iprot); err != nil {
 					goto ReadFieldError
 				}
 			} else if err = iprot.Skip(fieldTypeId); err != nil {
@@ -1969,6 +2338,14 @@ func (p *PluginAdminView) ReadField12(iprot thrift.TProtocol) error {
 	p.DerivedStale = _field
 	return nil
 }
+func (p *PluginAdminView) ReadField13(iprot thrift.TProtocol) error {
+	_field := NewPluginToolSurfaceView()
+	if err := _field.Read(iprot); err != nil {
+		return err
+	}
+	p.ToolSurface = _field
+	return nil
+}
 
 func (p *PluginAdminView) Write(oprot thrift.TProtocol) (err error) {
 	var fieldId int16
@@ -2022,6 +2399,10 @@ func (p *PluginAdminView) Write(oprot thrift.TProtocol) (err error) {
 		}
 		if err = p.writeField12(oprot); err != nil {
 			fieldId = 12
+			goto WriteFieldError
+		}
+		if err = p.writeField13(oprot); err != nil {
+			fieldId = 13
 			goto WriteFieldError
 		}
 	}
@@ -2256,6 +2637,25 @@ WriteFieldBeginError:
 	return thrift.PrependError(fmt.Sprintf("%T write field 12 begin error: ", p), err)
 WriteFieldEndError:
 	return thrift.PrependError(fmt.Sprintf("%T write field 12 end error: ", p), err)
+}
+
+func (p *PluginAdminView) writeField13(oprot thrift.TProtocol) (err error) {
+	if p.IsSetToolSurface() {
+		if err = oprot.WriteFieldBegin("tool_surface", thrift.STRUCT, 13); err != nil {
+			goto WriteFieldBeginError
+		}
+		if err := p.ToolSurface.Write(oprot); err != nil {
+			return err
+		}
+		if err = oprot.WriteFieldEnd(); err != nil {
+			goto WriteFieldEndError
+		}
+	}
+	return nil
+WriteFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 13 begin error: ", p), err)
+WriteFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 13 end error: ", p), err)
 }
 
 func (p *PluginAdminView) String() string {

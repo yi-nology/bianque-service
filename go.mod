@@ -31,7 +31,7 @@ require (
 	github.com/oagentkit/tools v0.10.4
 	github.com/oekit/bootstrap v0.6.5
 	github.com/oekit/bootstrap/nacos v0.3.7
-	github.com/oekit/concurrency v0.21.0
+	github.com/oekit/concurrency v0.22.0
 	github.com/oekit/gormx v0.6.1
 	github.com/oekit/hertz v0.8.5
 	github.com/oekit/kitx v0.3.1
@@ -186,7 +186,7 @@ require (
 	github.com/nikolalohinski/gonja v1.5.3 // indirect
 	github.com/oagentkit/runtime v0.7.2 // indirect
 	github.com/oekit/core v0.12.0 // indirect
-	github.com/oekit/nns v0.4.4 // indirect
+	github.com/oekit/nns v0.5.0 // indirect
 	github.com/oekit/registry v0.5.0 // indirect
 	github.com/oekit/registry/nacosimpl v0.1.0 // indirect
 	github.com/orcaman/concurrent-map v0.0.0-20210501183033-44dafcb38ecc // indirect

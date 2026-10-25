@@ -13,6 +13,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"git.enjoye.top/enjoydream/bianque/internal/agents"
 )
 
 // writePack 造一个最小包目录（pack.yaml 带指定版本）。
@@ -104,7 +106,7 @@ func TestRollbackRestoresPreviousVersion(t *testing.T) {
 		[]byte("api_version: 1\nname: demo\nversion: 1.0.0\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := svc.Install(ctx, filepath.Join(bundleV1, "demo"), "", "t"); err != nil {
+	if _, err := svc.Install(ctx, filepath.Join(bundleV1, "demo"), "", false, "t"); err != nil {
 		t.Fatalf("安装 v1: %v", err)
 	}
 	bundleV2 := mkBundle(t, t.TempDir(), "demo")
@@ -112,7 +114,7 @@ func TestRollbackRestoresPreviousVersion(t *testing.T) {
 		[]byte("api_version: 1\nname: demo\nversion: 2.0.0\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := svc.Upgrade(ctx, "demo", filepath.Join(bundleV2, "demo"), "", "t"); err != nil {
+	if _, err := svc.Upgrade(ctx, "demo", filepath.Join(bundleV2, "demo"), "", false, "t"); err != nil {
 		t.Fatalf("升级 v2: %v", err)
 	}
 	// 当前是 v2，旧版 v1 在 _trash。
@@ -155,7 +157,7 @@ func TestRollbackRestoresPreviousVersion(t *testing.T) {
 func TestRollbackWithoutHistory(t *testing.T) {
 	svc, _, _ := pluginFixture(t)
 	ctx := context.Background()
-	if _, err := svc.Install(ctx, filepath.Join(mkBundle(t, t.TempDir(), "demo"), "demo"), "", "t"); err != nil {
+	if _, err := svc.Install(ctx, filepath.Join(mkBundle(t, t.TempDir(), "demo"), "demo"), "", false, "t"); err != nil {
 		t.Fatalf("安装: %v", err)
 	}
 	if _, err := svc.Rollback(ctx, "demo", "t"); err == nil {
@@ -170,7 +172,7 @@ func TestInstallRejectsMismatchedFingerprint(t *testing.T) {
 	bundle := mkBundle(t, t.TempDir(), "demo")
 
 	// 期望值不符 ⇒ 拒，且**不得落盘**（原子性：失败不留半装状态）。
-	if _, err := svc.Install(ctx, filepath.Join(bundle, "demo"), "deadbeef", "t"); err == nil {
+	if _, err := svc.Install(ctx, filepath.Join(bundle, "demo"), "deadbeef", false, "t"); err == nil {
 		t.Fatal("指纹不符应拒")
 	}
 	if _, err := os.Stat(filepath.Join(root, "demo")); err == nil {
@@ -181,11 +183,90 @@ func TestInstallRejectsMismatchedFingerprint(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := svc.Install(ctx, filepath.Join(bundle, "demo"), fp, "t"); err != nil {
+	if _, err := svc.Install(ctx, filepath.Join(bundle, "demo"), fp, false, "t"); err != nil {
 		t.Fatalf("指纹相符应过: %v", err)
 	}
 	// 期望值大小写不敏感（hex 大小写不该成为拒绝理由）。
-	if _, err := svc.Upgrade(ctx, "demo", filepath.Join(bundle, "demo"), strings.ToUpper(fp), "t"); err != nil {
+	if _, err := svc.Upgrade(ctx, "demo", filepath.Join(bundle, "demo"), strings.ToUpper(fp), false, "t"); err != nil {
 		t.Fatalf("指纹大小写不敏感: %v", err)
+	}
+}
+
+// TestInstallRejectsMissingDeps 环境前提未满足 ⇒ 装之前即拒（批次四百四十二）。
+//
+// 缺陷形态：包声明 depends_on（技能 / MCP），但**装的时候不核**⇒ 装上去的是
+// 「专家链断、工具不可用」的半残包，而用户要等到**运行期**才看得出来
+// （控制台上包是「已安装」、专家在、但一调就缺工具）。
+// ⇒ 装之前拦，并说清缺什么；确认要强装则走 allow_missing_deps（审计留痕）。
+func TestInstallRejectsMissingDeps(t *testing.T) {
+	svc, root, _ := pluginFixture(t)
+	ctx := context.Background()
+
+	// 判定面：报「技能 ghost-sop 不存在」。
+	svc.SetDependencyChecker(func(deps *agents.PackDepends) []string {
+		if deps == nil {
+			return nil
+		}
+		var missing []string
+		for _, ref := range deps.Skills {
+			missing = append(missing, "技能 "+ref.Name+" 不存在（未安装或已下线）")
+		}
+		return missing
+	})
+
+	// 造一个声明 depends_on.skills=[ghost-sop] 的包。
+	bundle := mkBundle(t, t.TempDir(), "demo")
+	if err := os.WriteFile(filepath.Join(bundle, "demo", "pack.yaml"),
+		[]byte("api_version: 1\nname: demo\nversion: 1.0.0\ndepends_on:\n  skills:\n    - ghost-sop\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	// 缺前提 ⇒ 拒，且**不得落盘**（原子性：失败不留半装状态）。
+	_, err := svc.Install(ctx, filepath.Join(bundle, "demo"), "", false, "t")
+	if err == nil {
+		t.Fatal("依赖未满足应拒")
+	}
+	if !strings.Contains(err.Error(), "ghost-sop") {
+		t.Fatalf("拒绝信息应说清缺什么: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(root, "demo")); err == nil {
+		t.Fatal("依赖未满足时不得激活包目录")
+	}
+
+	// 强装（allow_missing_deps）⇒ 放行。
+	if _, err := svc.Install(ctx, filepath.Join(bundle, "demo"), "", true, "t"); err != nil {
+		t.Fatalf("强装应放行: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(root, "demo")); err != nil {
+		t.Fatal("强装应激活包目录")
+	}
+}
+
+// TestInstallAllowsWhenDepsSatisfied 前提满足 ⇒ 放行（不误伤）。
+func TestInstallAllowsWhenDepsSatisfied(t *testing.T) {
+	svc, _, _ := pluginFixture(t)
+	ctx := context.Background()
+	svc.SetDependencyChecker(func(deps *agents.PackDepends) []string { return nil })
+	bundle := mkBundle(t, t.TempDir(), "demo")
+	if err := os.WriteFile(filepath.Join(bundle, "demo", "pack.yaml"),
+		[]byte("api_version: 1\nname: demo\nversion: 1.0.0\ndepends_on:\n  skills:\n    - ok-sop\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.Install(ctx, filepath.Join(bundle, "demo"), "", false, "t"); err != nil {
+		t.Fatalf("前提满足应放行: %v", err)
+	}
+}
+
+// TestInstallWithoutCheckerPasses 未装配判定面 ⇒ 一律放行（加强面不堵死安装流）。
+func TestInstallWithoutCheckerPasses(t *testing.T) {
+	svc, _, _ := pluginFixture(t)
+	ctx := context.Background()
+	bundle := mkBundle(t, t.TempDir(), "demo")
+	if err := os.WriteFile(filepath.Join(bundle, "demo", "pack.yaml"),
+		[]byte("api_version: 1\nname: demo\nversion: 1.0.0\ndepends_on:\n  skills:\n    - ghost-sop\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.Install(ctx, filepath.Join(bundle, "demo"), "", false, "t"); err != nil {
+		t.Fatalf("未装配判定面不应拦（直构单测/极简部署）: %v", err)
 	}
 }

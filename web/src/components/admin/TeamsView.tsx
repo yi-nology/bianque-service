@@ -66,17 +66,26 @@ export function TeamsView() {
     // 在选择器里就消失，不再靠提交后 409 学经验。非 admin 保守持用户名输入（不做
     // 用户枚举，隐私边界）。
     if (isAdmin) {
-      try {
-        const [u] = await Promise.all([listUsers()]);
-        const taken = new Set([...(team.members ?? []), ...(team.owners ?? []), team.created_by]);
-        setUserOptions(
-          (u.users ?? [])
-            .filter((x) => !taken.has(x.username))
-            .map((x) => ({ label: `${x.username}（${x.role === 'admin' ? '管理员' : '成员'}）`, value: x.username })),
-        );
-      } catch {
-        setUserOptions([]);
-      }
+      await loadMemberOptions(team, '');
+    }
+  };
+
+  // loadMemberOptions 成员候选（**服务端搜索**，批次四百四十二）。
+  //
+  // ⚠️ 名册端点现在**服务端分页**（万级账号全量返回撑不住）⇒ 选择器的搜索必须是
+  // **服务端**的：客户端过滤只能看已加载的一页 ⇒ 用户搜不在本页的账号就搜不到。
+  // ⇒ Select 关掉客户端过滤（filterOption=false），改由 onSearch 回服务端查。
+  const loadMemberOptions = async (team: TeamView, keyword: string) => {
+    try {
+      const u = await listUsers(false, keyword, 0, 200);
+      const taken = new Set([...(team.members ?? []), ...(team.owners ?? []), team.created_by]);
+      setUserOptions(
+        (u.users ?? [])
+          .filter((x) => !taken.has(x.username))
+          .map((x) => ({ label: `${x.username}（${x.role === 'admin' ? '管理员' : '成员'}）`, value: x.username })),
+      );
+    } catch {
+      setUserOptions([]);
     }
   };
 
@@ -379,7 +388,10 @@ export function TeamsView() {
                 showSearch
                 placeholder="搜索并选择账号"
                 options={userOptions}
-                optionFilterProp="label"
+                filterOption={false}
+                onSearch={(kw) => {
+                  if (memberTarget) void loadMemberOptions(memberTarget, kw.trim());
+                }}
                 notFoundContent="无候选账号（都已在队或平台无其他账号）"
               />
             ) : (

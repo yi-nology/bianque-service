@@ -2685,7 +2685,8 @@ func InstallPlugin(ctx context.Context, c *app.RequestContext) {
 			return
 		}
 		defer f.Close()
-		v, err := deps.Plugins.InstallUpload(ctx, f, fh.Size, c.Query("expected_fingerprint"), operatorOf(c))
+		v, err := deps.Plugins.InstallUpload(ctx, f, fh.Size, c.Query("expected_fingerprint"),
+			c.Query("allow_missing_deps") == "true", operatorOf(c))
 		if err != nil {
 			mw.ErrorResp(c, 400, "安装失败: "+err.Error())
 			return
@@ -2697,7 +2698,8 @@ func InstallPlugin(ctx context.Context, c *app.RequestContext) {
 	if !bindReq(c, &req, "请求参数非法") {
 		return
 	}
-	v, err := deps.Plugins.Install(ctx, req.Path, req.GetExpectedFingerprint(), operatorOf(c))
+	v, err := deps.Plugins.Install(ctx, req.Path, req.GetExpectedFingerprint(),
+		req.GetAllowMissingDeps(), operatorOf(c))
 	if err != nil {
 		mw.ErrorResp(c, 400, "安装失败: "+err.Error())
 		return
@@ -2731,7 +2733,8 @@ func UpgradePlugin(ctx context.Context, c *app.RequestContext) {
 			return
 		}
 		defer f.Close()
-		v, err := deps.Plugins.UpgradeUpload(ctx, name, f, fh.Size, c.Query("expected_fingerprint"), operatorOf(c))
+		v, err := deps.Plugins.UpgradeUpload(ctx, name, f, fh.Size, c.Query("expected_fingerprint"),
+			c.Query("allow_missing_deps") == "true", operatorOf(c))
 		if err != nil {
 			if errors.Is(err, service.ErrCorePlugin) {
 				mw.ErrorResp(c, 403, "core 包不可升级（治理铁律）")
@@ -2747,7 +2750,8 @@ func UpgradePlugin(ctx context.Context, c *app.RequestContext) {
 	if !bindReq(c, &req, "请求参数非法") {
 		return
 	}
-	v, err := deps.Plugins.Upgrade(ctx, req.Name, req.Path, req.GetExpectedFingerprint(), operatorOf(c))
+	v, err := deps.Plugins.Upgrade(ctx, req.Name, req.Path, req.GetExpectedFingerprint(),
+		req.GetAllowMissingDeps(), operatorOf(c))
 	if err != nil {
 		if errors.Is(err, service.ErrCorePlugin) {
 			mw.ErrorResp(c, 403, "core 包不可升级（治理铁律）")
@@ -5275,18 +5279,19 @@ func ListUsers(ctx context.Context, c *app.RequestContext) {
 	if !bindReq(c, &req, "请求参数非法") {
 		return
 	}
-	var rows []model.User
-	var err error
-	if req.GetIncludeDisabled() {
-		rows, err = deps.Users.ListAll(ctx)
-	} else {
-		rows, err = deps.Users.List(ctx)
-	}
+	// 服务端分页 + 关键字过滤（批次四百四十二：账号目录是企业级规模面——万级账号
+	// 一次性全量返回在内存/传输/渲染三处都撑不住）。
+	rows, total, err := deps.Users.ListPage(ctx, service.UserQuery{
+		IncludeDisabled: req.GetIncludeDisabled(),
+		Keyword:         req.GetKeyword(),
+		Page:            int(req.GetPage()),
+		PageSize:        int(req.GetPageSize()),
+	})
 	if err != nil {
 		mw.Fail(ctx, c, err)
 		return
 	}
-	resp := &auth.ListUsersView{Users: make([]*auth.UserSummaryView, 0, len(rows))}
+	resp := &auth.ListUsersView{Users: make([]*auth.UserSummaryView, 0, len(rows)), Total: total}
 	for i := range rows {
 		resp.Users = append(resp.Users, &auth.UserSummaryView{
 			Username: rows[i].Username, Role: rows[i].Role,

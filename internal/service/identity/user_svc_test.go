@@ -128,7 +128,7 @@ func TestRegisterFlow(t *testing.T) {
 	// 匿名期会话（client_id=c9）。
 	db.Create(&model.Session{SessionID: "s-anon", Creator: "anon:c9", Status: "succeeded"})
 
-	res, err := svc.Register(ctx, "alice", "pass123", inv.Code, "c9", "1.2.3.4")
+	res, err := svc.Register(ctx, "alice", "pass1234", inv.Code, "c9", "1.2.3.4")
 	if err != nil {
 		t.Fatalf("注册失败: %v", err)
 	}
@@ -142,7 +142,7 @@ func TestRegisterFlow(t *testing.T) {
 	}
 
 	// 同码二用 → 拒绝且不留号；重名 → 冲突。
-	if _, err := svc.Register(ctx, "bob", "pass123", inv.Code, "", "1.2.3.5"); err == nil {
+	if _, err := svc.Register(ctx, "bob", "pass1234", inv.Code, "", "1.2.3.5"); err == nil {
 		t.Fatal("已用码应拒绝")
 	}
 	var bn int64
@@ -150,12 +150,12 @@ func TestRegisterFlow(t *testing.T) {
 	if bn != 0 {
 		t.Fatal("码失效注册应回滚建号")
 	}
-	if _, err := svc.Register(ctx, "alice", "pass123", mustInvite(t, svc, ctx), "", "1.2.3.6"); err == nil || httpStatus(t, err) != 409 {
+	if _, err := svc.Register(ctx, "alice", "pass1234", mustInvite(t, svc, ctx), "", "1.2.3.6"); err == nil || httpStatus(t, err) != 409 {
 		t.Fatalf("重名应 409, got %v", err)
 	}
 
 	// 无码 → 400。
-	if _, err := svc.Register(ctx, "carol", "pass123", "", "", "1.2.3.7"); err == nil || httpStatus(t, err) != 400 {
+	if _, err := svc.Register(ctx, "carol", "pass1234", "", "", "1.2.3.7"); err == nil || httpStatus(t, err) != 400 {
 		t.Fatalf("无码应 400, got %v", err)
 	}
 
@@ -163,11 +163,11 @@ func TestRegisterFlow(t *testing.T) {
 	svc3 := NewUserSvc(db, time.Hour).SetSeed("boss", "seedpass").SetQuotas(0, 0, 0, 2)
 	code1 := mustInvite(t, svc3, ctx)
 	code2 := mustInvite(t, svc3, ctx)
-	if _, err := svc3.Register(ctx, "dave", "pass123", code1, "", "9.9.9.9"); err != nil {
+	if _, err := svc3.Register(ctx, "dave", "pass1234", code1, "", "9.9.9.9"); err != nil {
 		t.Fatalf("限频内注册不应失败: %v", err)
 	}
-	_, _ = svc3.Register(ctx, "edgar", "pass123", "bogus-code", "", "9.9.9.9") // 消耗第 2 次尝试
-	if _, err := svc3.Register(ctx, "frank", "pass123", code2, "", "9.9.9.9"); err == nil || httpStatus(t, err) != 429 {
+	_, _ = svc3.Register(ctx, "edgar", "pass1234", "bogus-code", "", "9.9.9.9") // 消耗第 2 次尝试
+	if _, err := svc3.Register(ctx, "frank", "pass1234", code2, "", "9.9.9.9"); err == nil || httpStatus(t, err) != 429 {
 		t.Fatalf("超限注册应 429, got %v", err)
 	}
 }
@@ -314,7 +314,7 @@ func TestRegisterDisabledGate(t *testing.T) {
 	_ = db
 	svc.SetRegisterDisabled(true)
 	ctx := context.Background()
-	_, err := svc.Register(ctx, "eve", "pass123", "any-invite", "c1", "9.9.9.9")
+	_, err := svc.Register(ctx, "eve", "pass1234", "any-invite", "c1", "9.9.9.9")
 	if err == nil || httpStatus(t, err) != 403 {
 		t.Fatalf("注册关闭应 403, got %v", err)
 	}

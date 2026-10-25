@@ -4,6 +4,7 @@ package repo
 import (
 	"context"
 	"errors"
+	"strings"
 	"time"
 
 	"gorm.io/gorm"
@@ -65,6 +66,51 @@ func SetUserDisabled(ctx context.Context, db *gorm.DB, id uint64, disabled bool)
 	}
 	return db.WithContext(ctx).Model(&model.User{}).Where("id = ?", id).
 		Updates(map[string]any{"disabled_at": nil}).Error
+}
+
+// ── 账号目录分页（批次四百四十二：企业级规模面）──
+
+// 用户目录分页档位（0=缺省时取此；上限防「一页拉全量」绕过分页）。
+const (
+	userPageSizeDefault = 50
+	userPageSizeMax     = 200
+)
+
+// ListUsersPage 账号目录分页查询（批次四百四十二）：返回**当页行 + 命中总数**
+// （两者同一 WHERE ⇒ 两数一致；分页面必须给 total，否则前端算不出总页数）。
+//
+// 参数：includeDisabled=是否含停用账号；keyword=用户名模糊匹配（字面匹配，通配符
+// 已转义）；page=页码（1 起，≤1 视作首页）；pageSize=每页条数（≤0 取缺省，
+// 超上限钳到上限）。
+func ListUsersPage(ctx context.Context, db *gorm.DB, includeDisabled bool, keyword string, page, pageSize int) ([]model.User, int64, error) {
+	q := db.WithContext(ctx).Model(&model.User{})
+	if !includeDisabled {
+		q = q.Where("disabled_at IS NULL")
+	}
+	if kw := strings.TrimSpace(keyword); kw != "" {
+		// 通配符转义复用 repo/like.go 的 escapeLike（单源，2026-09-22 安全批）：
+		// 用户输入里的 %/_ 按**字面**匹配，否则搜 "%" 命中全部账号（分页被绕掉）。
+		q = q.Where(`username LIKE ? ESCAPE '\'`, "%"+escapeLike(kw)+"%")
+	}
+	var total int64
+	if err := q.Count(&total).Error; err != nil {
+		return nil, 0, err
+	}
+	if page < 1 {
+		page = 1
+	}
+	if pageSize <= 0 {
+		pageSize = userPageSizeDefault
+	}
+	if pageSize > userPageSizeMax {
+		pageSize = userPageSizeMax
+	}
+	var out []model.User
+	err := q.Order("username ASC").Limit(pageSize).Offset((page - 1) * pageSize).Find(&out).Error
+	if err != nil {
+		return nil, 0, err
+	}
+	return out, total, nil
 }
 
 // CreateInvite 登记邀请码（code 由服务层生成）。

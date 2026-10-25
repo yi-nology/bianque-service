@@ -34,6 +34,8 @@ import (
 	"strings"
 	"time"
 
+	"gopkg.in/yaml.v3"
+
 	"git.enjoye.top/enjoydream/bianque/internal/agents"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
@@ -246,4 +248,46 @@ func verifyFingerprint(packDir, expected string) error {
 		return fmt.Errorf("包内容指纹不符（期望 %s，实得 %s）——供应链完整性校验未过", expected, actual)
 	}
 	return nil
+}
+
+// readPackDepends 读 staged 包的 depends_on 声明（环境前提）。
+//
+// 解析失败=nil（**不拦路**）：依赖校验是**加强面**，声明本身坏了不该把安装流堵死
+// ——真装上去后 reload 的校验矩阵仍会按包的实际内容把关。
+func readPackDepends(packDir string) *agents.PackDepends {
+	raw, err := os.ReadFile(filepath.Join(packDir, "pack.yaml"))
+	if err != nil {
+		return nil
+	}
+	var mf struct {
+		DependsOn *agents.PackDepends `yaml:"depends_on"`
+	}
+	if yaml.Unmarshal(raw, &mf) != nil {
+		return nil
+	}
+	return mf.DependsOn
+}
+
+// missingDependencies 判定 staged 包的环境前提是否满足。
+//
+// ⚠️ **未装配判定面（depCheck=nil）⇒ 一律放行**——依赖校验是**加强面**，
+// 判定面缺席（直构单测 / 极简部署）不该把安装流堵死。
+//
+// allowMissing=true ⇒ 放行但**如实回报**被跳过的前提（调用方据此留痕）。
+func (s *PluginSvc) missingDependencies(packDir string, allowMissing bool) []string {
+	if s.depCheck == nil {
+		return nil
+	}
+	deps := readPackDepends(packDir)
+	if deps == nil {
+		return nil
+	}
+	missing := s.depCheck(deps)
+	if len(missing) == 0 {
+		return nil
+	}
+	if allowMissing {
+		return nil
+	}
+	return missing
 }

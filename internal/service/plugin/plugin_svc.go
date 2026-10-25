@@ -78,7 +78,21 @@ type PluginSvc struct {
 	// 0=缺省 7，负数=永保留）。历史版本落在 experts/_trash/（可回滚找回），
 	// 此前无任何清理路径 ⇒ 每次升级留一份完整包 ⇒ 磁盘泄漏。
 	trashRetentionDays int
+	// depCheck 包环境前提的判定面（批次四百四十二；SetDependencyChecker 注入）。
+	// nil=不校验（直构单测 / 未装配判据面的部署）。判定面在**装配根**（run.go）
+	// 注入——本服务不直接引技能库/MCP 配置（依赖方向：service 不上探装配面）。
+	depCheck DependencyChecker
 }
+
+// DependencyChecker 包环境前提判定面（注入缝；批次四百四十二）。
+//
+// 入参 = 包声明的 depends_on；返回 = **未满足**的前提描述列表（空 = 全部满足）。
+// 判定面在装配根注入（run.go：技能库 + 有效 MCP server 集），本服务只负责
+// 「读出声明 → 问判定面 → 按结果放行或拒绝」。
+type DependencyChecker func(deps *agents.PackDepends) []string
+
+// SetDependencyChecker 注入环境前提判定面（run.go 装配）。
+func (s *PluginSvc) SetDependencyChecker(fn DependencyChecker) { s.depCheck = fn }
 
 // SetAudit 注入审计面（run.go 装配；包装卸/启停是专家能力面变更，必须长期留痕）。
 func (s *PluginSvc) SetAudit(a *audit.AuditSvc) { s.audit = a }
@@ -160,7 +174,7 @@ func (s *PluginSvc) List(ctx context.Context) ([]PluginAdminView, error) {
 //
 // expectedFingerprint：**供应链完整性期望值**（批次四百三十八）——非空则逐字比对
 // 包内容 pack.yaml 的 sha256，不符即拒（首装无已知哈希时留空 = TOFU 语义不变）。
-func (s *PluginSvc) Install(ctx context.Context, src, expectedFingerprint, operator string) (*PluginAdminView, error) {
+func (s *PluginSvc) Install(ctx context.Context, src, expectedFingerprint string, allowMissingDeps bool, operator string) (*PluginAdminView, error) {
 	name, staged, err := s.stagePack(ctx, src)
 	if err != nil {
 		return nil, err
@@ -168,6 +182,13 @@ func (s *PluginSvc) Install(ctx context.Context, src, expectedFingerprint, opera
 	if err := verifyFingerprint(staged, expectedFingerprint); err != nil {
 		_ = os.RemoveAll(staged)
 		return nil, err
+	}
+	// 环境前提校验（批次四百四十二）：声明的依赖未满足 ⇒ 装上去也是「专家链断、工具
+	// 不可用」，而用户要等到运行期才看得出来 ⇒ **装之前**拦，并说清缺什么。
+	// allowMissingDeps=true ⇒ 强制装（审计留痕被跳过的前提）。
+	if missing := s.missingDependencies(staged, allowMissingDeps); len(missing) > 0 {
+		_ = os.RemoveAll(staged)
+		return nil, fmt.Errorf("包 %s 的环境前提未满足：%s（确认要强制安装请带 allow_missing_deps）", name, strings.Join(missing, "；"))
 	}
 	target := filepath.Join(s.expertsDir, name)
 	if _, err := os.Stat(target); err == nil {
@@ -198,7 +219,7 @@ func (s *PluginSvc) Install(ctx context.Context, src, expectedFingerprint, opera
 // provenance.json（市场来源标记）时，允许 core→market 原位接管——内置包被社区
 // 上游版替换、登记翻为 market（此后可正常升级/卸载；卸载后 `--init-experts`
 // 补缺即还原内置版）。无来源标记的匿名 bundle 仍不得动 core 包（铁律不破）。
-func (s *PluginSvc) Upgrade(ctx context.Context, name, src, expectedFingerprint, operator string) (*PluginAdminView, error) {
+func (s *PluginSvc) Upgrade(ctx context.Context, name, src, expectedFingerprint string, allowMissingDeps bool, operator string) (*PluginAdminView, error) {
 	row, err := repo.GetPlugin(ctx, s.db, name)
 	if err != nil {
 		return nil, err
@@ -213,6 +234,10 @@ func (s *PluginSvc) Upgrade(ctx context.Context, name, src, expectedFingerprint,
 	if err := verifyFingerprint(staged, expectedFingerprint); err != nil {
 		_ = os.RemoveAll(staged)
 		return nil, err
+	}
+	if missing := s.missingDependencies(staged, allowMissingDeps); len(missing) > 0 {
+		_ = os.RemoveAll(staged)
+		return nil, fmt.Errorf("包 %s 的环境前提未满足：%s（确认要强制升级请带 allow_missing_deps）", name, strings.Join(missing, "；"))
 	}
 	if newName != name {
 		_ = os.RemoveAll(staged)

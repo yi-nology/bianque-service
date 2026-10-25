@@ -3,7 +3,7 @@
 // 角色变更守卫链在服务层（不可改自己/最后一个
 // admin 不可降级），前端只做禁用态与确认框。导出=浏览器下载 bundle JSON；删除=
 // 级联硬删+匿名化保留（豁免面 audit/approval 不删——Popconfirm 文案明示）。
-import { Button, Dropdown, Popconfirm, Space, Table, Tag, App as AntApp } from 'antd';
+import { Button, Dropdown, Input, Popconfirm, Space, Table, Tag, App as AntApp } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
 import { useEffect, useState } from 'react';
 import { errMsg } from '../../api/client';
@@ -32,17 +32,25 @@ export function UsersView() {
   const { message } = AntApp.useApp();
   const me = useAuthStore((s) => s.identity);
   const [users, setUsers] = useState<UserSummaryView[]>([]);
+  const [total, setTotal] = useState(0);
+  const [keyword, setKeyword] = useState('');
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(50);
   const [loading, setLoading] = useState(false);
   const [busy, setBusy] = useState('');
 
-  const load = async () => {
+  // load 拉名册（**服务端分页 + 关键字过滤**，批次四百四十二：账号目录是企业级
+  // 规模面——万级账号一次性全量返回在内存/传输/渲染三处都撑不住）。
+  const load = async (kw = keyword, pg = page, ps = pageSize) => {
     setLoading(true);
     try {
       // include_disabled=true：管理台要看得见停用账号（否则无从恢复启用）。
-      const res = await listUsers(true);
+      const res = await listUsers(true, kw, pg, ps);
       setUsers(res.users ?? []);
+      setTotal(res.total ?? (res.users ?? []).length);
     } catch (e) {
       setUsers([]);
+      setTotal(0);
       message.error(errMsg(e, '用户名册加载失败'));
     } finally {
       setLoading(false);
@@ -207,13 +215,43 @@ export function UsersView() {
 
   return (
     <div className="page">
-      <Space style={{ marginBottom: 12 }}>
+      <Space style={{ marginBottom: 12 }} wrap>
         <Button onClick={() => void load()}>刷新</Button>
+        <Input.Search
+          allowClear
+          placeholder="按用户名搜索"
+          style={{ width: 240 }}
+          defaultValue={keyword}
+          onSearch={(v) => {
+            const kw = v.trim();
+            setKeyword(kw);
+            setPage(1);
+            void load(kw, 1, pageSize);
+          }}
+        />
         <span style={{ color: 'var(--ant-color-text-tertiary, #999)', fontSize: 12 }}>
           角色变更生效于目标用户下次登录；停用即刻使该账号的登录态失效，账号行仍留在名册中可恢复。
         </span>
       </Space>
-      <Table size="small" rowKey="username" loading={loading} columns={columns} dataSource={users} pagination={{ pageSize: 50, showSizeChanger: false }} />
+      <Table
+        size="small"
+        rowKey="username"
+        loading={loading}
+        columns={columns}
+        dataSource={users}
+        pagination={{
+          current: page,
+          pageSize,
+          total,
+          showSizeChanger: true,
+          pageSizeOptions: [20, 50, 100, 200],
+          onChange: (pg, ps) => {
+            setPage(pg);
+            setPageSize(ps);
+            void load(keyword, pg, ps);
+          },
+        }}
+      />
     </div>
   );
 }

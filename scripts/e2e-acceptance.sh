@@ -1368,7 +1368,7 @@ A94_AH="Authorization: Bearer ${A94_ADMIN}"
 # 建号三枚：alice/bob 入队，carol 队外（邀请码注册闸门照走）
 for u in alice bob carol; do
   A94_INV=$(curl -s -m 5 -X POST -H "${A94_AH}" -H 'Content-Type: application/json' "${A94_BASE}/api/v1/invites" -d '{}' | jget "data.code")
-  curl -s -m 5 -X POST -H 'Content-Type: application/json' "${A94_BASE}/api/v1/auth/register" -d "{\"username\":\"a94-$u\",\"password\":\"pass123\",\"invite_code\":\"${A94_INV}\",\"client_id\":\"a94-$u\"}" > /dev/null
+  curl -s -m 5 -X POST -H 'Content-Type: application/json' "${A94_BASE}/api/v1/auth/register" -d "{\"username\":\"a94-$u\",\"password\":\"pass1234\",\"invite_code\":\"${A94_INV}\",\"client_id\":\"a94-$u\"}" > /dev/null
 done
 A94_TEAM=$(curl -s -m 5 -X POST -H "${A94_AH}" -H 'Content-Type: application/json' "${A94_BASE}/api/v1/teams" -d '{"slug":"e2e-team-a","name":"沙盘平台组"}')
 echo "${A94_TEAM}" | grep -q '"slug":"e2e-team-a"' && pass "A94 建团队" || fail "A94 建团队失败: ${A94_TEAM}"
@@ -1376,7 +1376,7 @@ curl -s -m 5 -X POST -H "${A94_AH}" -H 'Content-Type: application/json' "${A94_B
   && pass "A94 加成员 alice" || fail "A94 加 alice 失败"
 curl -s -m 5 -X POST -H "${A94_AH}" -H 'Content-Type: application/json' "${A94_BASE}/api/v1/teams/e2e-team-a/members" -d '{"username":"a94-bob"}' | grep -q '"code":0' \
   && pass "A94 加成员 bob" || fail "A94 加 bob 失败"
-a94_login() { curl -s -m 5 -X POST -H 'Content-Type: application/json' "${A94_BASE}/api/v1/auth/login" -d "{\"username\":\"$1\",\"password\":\"pass123\",\"client_id\":\"a94\"}" | jget "data.token"; }
+a94_login() { curl -s -m 5 -X POST -H 'Content-Type: application/json' "${A94_BASE}/api/v1/auth/login" -d "{\"username\":\"$1\",\"password\":\"pass1234\",\"client_id\":\"a94\"}" | jget "data.token"; }
 A94_ALICE=$(a94_login a94-alice)
 A94_BOB=$(a94_login a94-bob)
 A94_CAROL=$(a94_login a94-carol)
@@ -1503,7 +1503,7 @@ A94C_STEAM=$(sqlite3 "${ROOT}/data-e2e-8972/bianque.db" "SELECT team_id FROM bq_
 # ── A94e 团队长角色（批次一百一十四）：登录自助建团（建团者=owner）+本队成员自治+
 # 非 owner 拒+owner 端点放宽（改名/成员/删空队）──
 A94E_INV=$(curl -s -m 5 -X POST -H "${A94_AH}" -H 'Content-Type: application/json' "${A94_BASE}/api/v1/invites" -d '{}' | jget "data.code")
-curl -s -m 5 -X POST -H 'Content-Type: application/json' "${A94_BASE}/api/v1/auth/register" -d "{\"username\":\"a94-dave\",\"password\":\"pass123\",\"invite_code\":\"${A94E_INV}\",\"client_id\":\"a94-dave\"}" > /dev/null
+curl -s -m 5 -X POST -H 'Content-Type: application/json' "${A94_BASE}/api/v1/auth/register" -d "{\"username\":\"a94-dave\",\"password\":\"pass1234\",\"invite_code\":\"${A94E_INV}\",\"client_id\":\"a94-dave\"}" > /dev/null
 A94E_DAVE=$(a94_login a94-dave)
 [ -n "${A94E_DAVE}" ] && pass "A94e dave 注册登录" || fail "A94e dave 登录失败"
 A94E_TEAM=$(curl -s -m 5 -X POST -H "Authorization: Bearer ${A94E_DAVE}" -H 'Content-Type: application/json' "${A94_BASE}/api/v1/teams" -d '{"slug":"e2e-dave-team","name":"dave 自治队"}')
@@ -2526,11 +2526,11 @@ echo "$A76_ME_Q" | jget "data.remaining" | grep -q "^2$" && pass "A76 匿名 me 
 # 邀请码 + 注册收编：admin 建码 → 匿名 iso-a 注册 e2e-alice → 原会话归属迁移
 A76_INV=$(curl -s -m 5 -X POST -H "Authorization: Bearer $A76_TOK" -H 'Content-Type: application/json' "$BASE/api/v1/invites" -d '{}' | jget "data.code")
 [ -n "$A76_INV" ] && [ "$A76_INV" != "null" ] && pass "A76 admin 生成邀请码" || fail "A76 邀请码生成失败"
-A76_REG=$(curl -s -m 5 -X POST -H 'Content-Type: application/json' -H "$A76_ANON_A" "$BASE/api/v1/auth/register" -d "{\"username\":\"e2e-alice\",\"password\":\"pass123\",\"invite_code\":\"$A76_INV\",\"client_id\":\"iso-a\"}")
+A76_REG=$(curl -s -m 5 -X POST -H 'Content-Type: application/json' -H "$A76_ANON_A" "$BASE/api/v1/auth/register" -d "{\"username\":\"e2e-alice\",\"password\":\"pass1234\",\"invite_code\":\"$A76_INV\",\"client_id\":\"iso-a\"}")
 A76_ALICE_TOK=$(echo "$A76_REG" | jget "data.token")
 echo "$A76_REG" | jget "data.role" | grep -q "user" && pass "A76 邀请码注册 role=user" || fail "A76 注册角色异常: $A76_REG"
 curl -s -m 5 -H "Authorization: Bearer $A76_ALICE_TOK" "$BASE/api/v1/sessions" | grep -q "$A76_SID" && pass "A76 注册收编匿名会话" || fail "A76 收编失败（alice 看不到原会话）"
-CODE_B2=$(curl -s -m 5 -o /dev/null -w '%{http_code}' -X POST -H 'Content-Type: application/json' "$BASE/api/v1/auth/register" -d "{\"username\":\"e2e-bob\",\"password\":\"pass123\",\"invite_code\":\"$A76_INV\",\"client_id\":\"iso-b\"}")
+CODE_B2=$(curl -s -m 5 -o /dev/null -w '%{http_code}' -X POST -H 'Content-Type: application/json' "$BASE/api/v1/auth/register" -d "{\"username\":\"e2e-bob\",\"password\":\"pass1234\",\"invite_code\":\"$A76_INV\",\"client_id\":\"iso-b\"}")
 [ "$CODE_B2" = "400" ] && pass "A76 邀请码一次性" || fail "A76 同码二次注册应 400: got [$CODE_B2]"
 
 # 分享写旁路收口（2026-09-22 安全批）：分享豁免只覆盖读——活跃分享使 B 可读，但

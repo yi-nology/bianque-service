@@ -64,7 +64,39 @@ const (
 	RuleUmbrellaUnregistered = "rbac-umbrella-unregistered"
 	// RuleUmbrellaStale：伞例外清单登记的项在代码里已不存在（清单漂移）。
 	RuleUmbrellaStale = "rbac-umbrella-stale"
+	// RuleTeamJudgmentUnregistered：队内角色判定点未在登记表登记。
+	RuleTeamJudgmentUnregistered = "rbac-team-judgment-unregistered"
+	// RuleTeamJudgmentStale：队内判定登记表登记的项在代码里已不存在。
+	RuleTeamJudgmentStale = "rbac-team-judgment-stale"
 )
+
+// TeamJudgmentRegistry **队内角色判定面的登记处**（键 = handler 函数名；值 = 理由）。
+//
+// ⭐ 为什么需要它（批次四百四十二）：全局能力矩阵（internal/auth/rbac.go）只管**全局
+// 档**（admin|user|viewer|anonymous）；**队内角色**（owner|admin|member）的判定单源在
+// `service.TeamSvc`（IsOwner/IsTeamAdmin/IsMember）——两层**正交**（矩阵文件头已声明
+// 这个边界）。但正交不等于**可审计**：队内判定点散落在 handler 各处，**没有任何门禁**
+// ⇒ 新增队作用域端点时漏挂归属判定（漏挂 = 越权读写他人队资源）无人拦。
+//
+// ⇒ 本表把**第二套权限面**也变成显式可枚举的：每个队内判定点都在册，理由必填。
+// 方向一：出现**未登记**的队内判定 ⇒ 红（不得无声地新增判定点）；
+// 方向二：登记项在代码里**已不存在** ⇒ 红（表不腐化成永不报警的活规则）。
+//
+// ⚠️ 纪律：表要**短且每条有理由**——它是「判定点清单」，不是「不想被检查的地方」。
+var TeamJudgmentRegistry = map[string]string{
+	"requireTeamManager": "团队管理标准守卫（owner 档）——队内治理判定的单源入口",
+	"requireTeamAdmin":   "成员管理标准守卫（队内 admin 档）——队内治理判定的单源入口",
+	"CreateChain":        "建链落到队作用域：须本队成员",
+	"GetChain":           "读队作用域链模板：队内成员或 admin",
+	"chainManageGuard":   "链模板管理：队内成员可管本队链模板（队作用域资源归属）",
+	"CreateMemoryAtom":   "写队作用域记忆：须本队成员",
+	"CreateCredential":   "队作用域凭证：本队成员即可建（批次二百四十一下放口径）",
+	"evalTeamGuard":      "评测运行落到队作用域：须本队成员",
+	"GetTeam":            "读队详情：队内成员或队主",
+	"GetUsageReport":     "队级用量报表：仅队主（owner）可见",
+	"GetKnowledgeDoc":    "读队作用域知识文档：队内成员或队主",
+	"kbTeamWriteAllowed": "写队作用域知识文档：仅队主",
+}
 
 // UmbrellaExceptions **管理面伞的例外清单**（键 = handler 函数名；值 = 理由，必填）。
 //
@@ -180,6 +212,13 @@ func Check(root string) (Report, error) {
 		return rep, err
 	}
 	rep.Violations = append(rep.Violations, umbrella...)
+
+	// 判据 7：队内角色判定面的登记（双向）。
+	team, err := scanTeamJudgments(root)
+	if err != nil {
+		return rep, err
+	}
+	rep.Violations = append(rep.Violations, team...)
 
 	sort.Slice(rep.Violations, func(i, j int) bool {
 		if rep.Violations[i].File != rep.Violations[j].File {
@@ -484,6 +523,102 @@ func scanUmbrellaCalls(root string) ([]Violation, error) {
 				File: "internal/tooling/rbaccheck/rbaccheck.go", Rule: RuleUmbrellaStale,
 				Msg: fmt.Sprintf("伞例外清单登记的 %s 在 handler 层已不存在（清单漂移）——"+
 					"要么该端点改用域能力词，要么删掉这条登记", name),
+			})
+		}
+	}
+	return out, nil
+}
+
+// teamJudgmentFuncs 队内角色判定函数（service.TeamSvc 的判定面）。
+var teamJudgmentFuncs = map[string]bool{
+	"IsMember": true, "IsOwner": true, "IsTeamAdmin": true,
+}
+
+// scanTeamJudgments 判据 7：队内角色判定点与登记表双向核对。
+//
+// 方向一：handler 层出现队内判定调用（deps.Teams.IsMember/IsOwner/IsTeamAdmin）但
+// **未在登记表登记** ⇒ 红（第二套权限面不得无声 sprawl）。
+// 方向二：登记项在代码里**已不存在** ⇒ 红（表不腐化成永不报警的活规则）。
+func scanTeamJudgments(root string) ([]Violation, error) {
+	var out []Violation
+	dir := filepath.Join(root, handlerRoot)
+	if _, err := os.Stat(dir); err != nil {
+		return nil, nil
+	}
+	used := map[string]bool{}
+	err := filepath.Walk(dir, func(p string, info os.FileInfo, err error) error {
+		if err != nil {
+			return err
+		}
+		if info.IsDir() {
+			if info.Name() == "testdata" || strings.HasPrefix(info.Name(), ".") {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if !strings.HasSuffix(p, ".go") || strings.HasSuffix(p, "_test.go") {
+			return nil
+		}
+		fset := token.NewFileSet()
+		f, perr := parser.ParseFile(fset, p, nil, parser.SkipObjectResolution)
+		if perr != nil {
+			return fmt.Errorf("解析 %s: %w", p, perr)
+		}
+		rel, _ := filepath.Rel(root, p)
+		for _, decl := range f.Decls {
+			fd, ok := decl.(*ast.FuncDecl)
+			if !ok || fd.Body == nil {
+				continue
+			}
+			hit := false
+			ast.Inspect(fd.Body, func(n ast.Node) bool {
+				call, ok := n.(*ast.CallExpr)
+				if !ok {
+					return true
+				}
+				sel, ok := call.Fun.(*ast.SelectorExpr)
+				if !ok || !teamJudgmentFuncs[sel.Sel.Name] {
+					return true
+				}
+				// 必须是 deps.Teams.<判定面> 形态（避免误伤同名方法）。
+				if x, ok := sel.X.(*ast.SelectorExpr); !ok {
+					return true
+				} else if id, ok := x.X.(*ast.Ident); !ok || id.Name != "deps" || x.Sel.Name != "Teams" {
+					return true
+				}
+				hit = true
+				return true
+			})
+			if !hit {
+				continue
+			}
+			used[fd.Name.Name] = true
+			reason, ok := TeamJudgmentRegistry[fd.Name.Name]
+			if !ok {
+				out = append(out, Violation{
+					File: rel, Line: fset.Position(fd.Pos()).Line, Rule: RuleTeamJudgmentUnregistered,
+					Msg: fmt.Sprintf("队内角色判定点 %s 未在登记表登记——第二套权限面（队内角色）"+
+						"必须显式可枚举：要么走标准守卫（requireTeamManager/requireTeamAdmin），"+
+						"要么在 TeamJudgmentRegistry 登记理由", fd.Name.Name),
+				})
+			} else if strings.TrimSpace(reason) == "" {
+				out = append(out, Violation{
+					File: rel, Line: fset.Position(fd.Pos()).Line, Rule: RuleTeamJudgmentUnregistered,
+					Msg: fmt.Sprintf("队内角色判定点 %s 的登记理由为空（空理由等于没声明）", fd.Name.Name),
+				})
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	for name := range TeamJudgmentRegistry {
+		if !used[name] {
+			out = append(out, Violation{
+				File: "internal/tooling/rbaccheck/rbaccheck.go", Rule: RuleTeamJudgmentStale,
+				Msg: fmt.Sprintf("队内判定登记表登记的 %s 在 handler 层已不存在（清单漂移）——"+
+					"要么该判定点改了写法（登记同步），要么删掉这条登记", name),
 			})
 		}
 	}

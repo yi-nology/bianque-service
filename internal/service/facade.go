@@ -182,6 +182,9 @@ type UsageReport = overview.UsageReport
 type UsageTeamRow = overview.UsageTeamRow
 type UserSvc = identity.UserSvc
 type Viewer = identity.Viewer
+
+// UserQuery 账号目录查询条件（批次四百四十二：服务端分页 + 关键字过滤）。
+type UserQuery = identity.UserQuery
 type WebhookFilter = webhook.WebhookFilter
 type WebhookSourceInput = webhook.WebhookSourceInput
 type WebhookSvc = webhook.WebhookSvc

@@ -24,12 +24,29 @@ export function listPluginAdmin(): Promise<{ plugins: PluginAdminView[] }> {
 //
 // expectedFingerprint：**供应链完整性期望值**（批次四百三十八）——非空则服务端逐字
 // 比对包内容 pack.yaml 的 sha256，不符即拒（首装无已知哈希时留空 = TOFU 语义不变）。
-export function installPlugin(path: string, expectedFingerprint?: string): Promise<PluginOpView> {
-  return post(`${BASE}/plugins/install`, { path, expected_fingerprint: expectedFingerprint } satisfies Partial<InstallPluginReq>);
+export function installPlugin(
+  path: string,
+  expectedFingerprint?: string,
+  allowMissingDeps = false,
+): Promise<PluginOpView> {
+  return post(`${BASE}/plugins/install`, {
+    path,
+    expected_fingerprint: expectedFingerprint,
+    allow_missing_deps: allowMissingDeps,
+  } satisfies Partial<InstallPluginReq>);
 }
 
-export function upgradePlugin(name: string, path: string, expectedFingerprint?: string): Promise<PluginOpView> {
-  return post(`${BASE}/plugins/${encodeURIComponent(name)}/upgrade`, { path, expected_fingerprint: expectedFingerprint } satisfies Partial<UpgradePluginReq>);
+export function upgradePlugin(
+  name: string,
+  path: string,
+  expectedFingerprint?: string,
+  allowMissingDeps = false,
+): Promise<PluginOpView> {
+  return post(`${BASE}/plugins/${encodeURIComponent(name)}/upgrade`, {
+    path,
+    expected_fingerprint: expectedFingerprint,
+    allow_missing_deps: allowMissingDeps,
+  } satisfies Partial<UpgradePluginReq>);
 }
 
 export function uninstallPlugin(name: string): Promise<PluginOpView> {
@@ -49,14 +66,18 @@ export function rollbackPlugin(name: string): Promise<PluginOpView> {
 // ── 按值上传通道（批次一百四十 G1）──
 // multipart zip 直传：远端/容器部署无同机文件系统时免拷文件；同端点按 Content-Type
 // 分流，服务端落 _staging 临时 zip 后复用同一原子安装/升级管线（50MB 上限）。
-export function installPluginUpload(file: File): Promise<PluginOpView> {
+// allowMissingDeps 强制安装（跳过未满足的环境前提）：multipart 通道没有 JSON body
+// ⇒ 走 query 参数（服务端读 query 上的同名键）。
+export function installPluginUpload(file: File, allowMissingDeps = false): Promise<PluginOpView> {
   const form = new FormData();
   form.append('file', file);
-  return postForm(`${BASE}/plugins/install`, form);
+  const q = allowMissingDeps ? '?allow_missing_deps=true' : '';
+  return postForm(`${BASE}/plugins/install${q}`, form);
 }
 
-export function upgradePluginUpload(name: string, file: File): Promise<PluginOpView> {
+export function upgradePluginUpload(name: string, file: File, allowMissingDeps = false): Promise<PluginOpView> {
   const form = new FormData();
   form.append('file', file);
-  return postForm(`${BASE}/plugins/${encodeURIComponent(name)}/upgrade`, form);
+  const q = allowMissingDeps ? '?allow_missing_deps=true' : '';
+  return postForm(`${BASE}/plugins/${encodeURIComponent(name)}/upgrade${q}`, form);
 }

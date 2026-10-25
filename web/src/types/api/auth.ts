@@ -91,18 +91,31 @@ export interface UserSummaryView {
   created_at: string;
 }
 
-// ListUsersReq 名册查询参数（批次四百三十八）。
+// ListUsersReq 名册查询参数（批次四百三十八 / 四百四十二）。
 // ⚠️ **同一个名册端点服务两个需求相反的消费面**：账号生命周期管理台要**看得见**
 // 停用账号（否则无从恢复），而团队加成员选择器**不该**列出停用账号（不能把停用
 // 账号加进团队）⇒ 用显式开关分面，而不是让一个语义同时满足两个相反要求。
 // 缺省（不传）= 只回未停用账号（**既有语义不变**）。
+// 分页与搜索（批次四百四十二）：账号目录是**企业级规模**面（万级账号）⇒
+// 一次性全量返回不可用（内存 + 传输 + 前端渲染三处都撑不住）⇒ 服务端分页 +
+// 关键字过滤（按用户名模糊匹配）。page=0 缺省=首页；page_size=0 缺省=50，
+// 上限 200（防「一页拉全量」绕过分页）。
 export interface ListUsersReq {
   // true=含停用账号（管理台）；缺省=只回未停用
   include_disabled?: boolean;
+  // 用户名模糊匹配（空=不过滤）
+  keyword?: string;
+  // 页码（1 起；0=缺省首页）
+  page?: number;
+  // 每页条数（0=缺省 50，上限 200）
+  page_size?: number;
 }
 
+// ListUsersView 用户名册（批次四百四十二：带 total 供服务端分页）。
 export interface ListUsersView {
   users: UserSummaryView[];
+  // 命中总数（分页用；不限分页时=返回条数）
+  total: number;
 }
 
 // SetUserRoleReq 全局角色变更（批次二百六十七；admin-only，守卫链见 service.SetRole：

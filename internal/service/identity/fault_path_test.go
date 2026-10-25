@@ -38,7 +38,7 @@ func TestLoginDBFaultNotUnauthorized(t *testing.T) {
 	if err := db.Migrator().DropTable(&model.User{}); err != nil {
 		t.Fatal(err)
 	}
-	_, err := svc.Login(context.Background(), "alice", "pass123", "", "1.2.3.4")
+	_, err := svc.Login(context.Background(), "alice", "pass1234", "", "1.2.3.4")
 	assertNotBizCode(t, err, 401, "登录查库故障")
 }
 
@@ -216,7 +216,7 @@ func TestRegisterGateFaults(t *testing.T) {
 	if err := db.Migrator().DropTable(&model.QuotaUsage{}); err != nil {
 		t.Fatal(err)
 	}
-	_, err := svc.Register(ctx, "alice", "pass123", "some-code", "", "1.2.3.4")
+	_, err := svc.Register(ctx, "alice", "pass1234", "some-code", "", "1.2.3.4")
 	assertNotBizCode(t, err, 400, "注册 IP 限频故障")
 
 	// ② 账号查询故障（用户表缺失）——限频层关掉（0=不限，不落库）。
@@ -225,7 +225,7 @@ func TestRegisterGateFaults(t *testing.T) {
 	if err := db2.Migrator().DropTable(&model.User{}); err != nil {
 		t.Fatal(err)
 	}
-	_, err = svc2.Register(ctx, "alice", "pass123", "some-code", "", "1.2.3.4")
+	_, err = svc2.Register(ctx, "alice", "pass1234", "some-code", "", "1.2.3.4")
 	assertNotBizCode(t, err, 409, "注册账号查询故障")
 
 	// ③ 邀请码核销故障（邀请码表缺失）——建号已成功，核销报错须冒泡（不得报成
@@ -235,7 +235,7 @@ func TestRegisterGateFaults(t *testing.T) {
 	if err := db3.Migrator().DropTable(&model.InviteCode{}); err != nil {
 		t.Fatal(err)
 	}
-	_, err = svc3.Register(ctx, "alice", "pass123", "some-code", "", "1.2.3.4")
+	_, err = svc3.Register(ctx, "alice", "pass1234", "some-code", "", "1.2.3.4")
 	assertNotBizCode(t, err, 400, "注册邀请码核销故障")
 }
 

@@ -160,27 +160,45 @@ func ValidateChainWhen(w ChainWhen) string {
 	return ""
 }
 
+// skillRefProblem 技能引用的满足判定（存在 + 版本区间）——**判定面单源**。
+//
+// 链钉扎（ChainSkillProblem）与包级依赖（PackSkillDepProblem）共用它——
+// 两者的判据本就同款（技能在不在、版本区间满不满足），只是措辞的语境不同。
+// notFoundMsg 由调用方给（"钉扎技能 X 不存在" vs "技能 X 不存在"）。
+func skillRefProblem(lib *skills.Library, ref SkillRef, notFoundMsg string) string {
+	if lib == nil || ref.Name == "" {
+		return ""
+	}
+	if !lib.Has(ref.Name) {
+		return notFoundMsg
+	}
+	if ref.Version != "" {
+		v := lib.Describe(ref.Name).Version
+		if ok, err := skills.VersionInRange(v, ref.Version); err != nil || !ok {
+			return fmt.Sprintf("技能 %s 版本 %s 不满足声明区间 %q", ref.Name, v, ref.Version)
+		}
+	}
+	return ""
+}
+
+// PackSkillDepProblem 包级技能依赖的满足判定（批次四百四十二：装包前置校验）。
+//
+// 返回问题描述（空 = 满足）。与 ChainSkillProblem 共用同一套判定（skillRefProblem），
+// 只是措辞是「依赖」语境——**判据单源，措辞分层**。
+func PackSkillDepProblem(lib *skills.Library, ref SkillRef) string {
+	return skillRefProblem(lib, ref, fmt.Sprintf("技能 %s 不存在（未安装或已下线）", ref.Name))
+}
+
 // ChainSkillProblem 链钉技能单条裁定（spec 2026-09-30-chain-skill-pin §2.2）：技能库
 // 存在性/版本区间=error 级（阻断文案）；attached 为步骤专家的有效技能名集（nil=跳过
 // 挂摘检查）。未挂=⚠ 前缀建议级（调用方按 ⚠ 前缀约定过滤阻断——与 tool 节点存在性
 // 警告同法）。包链装载与自定义链保存两调用点共用本裁定，两源一条法律。
 func ChainSkillProblem(lib *skills.Library, attached []string, ref SkillRef) string {
-	if lib == nil || ref.Name == "" {
-		return ""
-	}
-	if !lib.Has(ref.Name) {
-		return fmt.Sprintf("钉扎技能 %s 不存在（包未加载或已下线）", ref.Name)
-	}
-	if ref.Version != "" {
-		v := lib.Describe(ref.Name).Version
-		if ok, err := skills.VersionInRange(v, ref.Version); err != nil || !ok {
-			return fmt.Sprintf("钉扎技能 %s 版本 %s 不满足声明区间 %q", ref.Name, v, ref.Version)
-		}
-	}
-	if attached != nil && !slicex.Contains(attached, ref.Name) {
+	p := skillRefProblem(lib, ref, fmt.Sprintf("钉扎技能 %s 不存在（包未加载或已下线）", ref.Name))
+	if p == "" && attached != nil && !slicex.Contains(attached, ref.Name) {
 		return "⚠ 钉扎技能 " + ref.Name + " 未挂在该专家技能集（本步仍会注入执行，建议挂摘对齐）"
 	}
-	return ""
+	return p
 }
 
 // WalkChainSteps 先序遍历全部节点（含 condition 分支与 parallel 分支内）；校验/注册检查

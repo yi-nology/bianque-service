@@ -629,6 +629,14 @@ type Config struct {
 		// 双空缺省 admin/admin——登录响应带 default_password 标记引导改密。
 		AdminUser     string `yaml:"admin_user"`
 		AdminPassword string `yaml:"admin_password"`
+		// PasswordPolicy 口令策略（批次四百四十二，企业级账号治理；注册与改密**同源**）。
+		PasswordPolicy struct {
+			// MinLength 最小长度：0=缺省 8。
+			MinLength int `yaml:"min_length"`
+			// MaxLength 最大长度：0=缺省 64；**硬封顶 72 字节**——bcrypt 只校验口令
+			// 前 72 字节，超出部分不参与校验 ⇒ 超长口令会让「两个不同口令等价」。
+			MaxLength int `yaml:"max_length"`
+		} `yaml:"password_policy"`
 		// Oidc OIDC 登录（批次九十二，G2a；authorization code + PKCE + RS256 JWKS 验签）。
 		// 三要素（issuer/client_id/client_secret）任一空=整体关闭（零行为：端点 404、
 		// 登录页无 SSO 入口，现网形态不变）。账号解析三级：sub 绑定 → 同名 auto_link →

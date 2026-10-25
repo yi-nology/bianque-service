@@ -2920,15 +2920,26 @@ func (p *UserSummaryView) String() string {
 
 }
 
-// ListUsersReq 名册查询参数（批次四百三十八）。
+// ListUsersReq 名册查询参数（批次四百三十八 / 四百四十二）。
 //
 // ⚠️ **同一个名册端点服务两个需求相反的消费面**：账号生命周期管理台要**看得见**
 // 停用账号（否则无从恢复），而团队加成员选择器**不该**列出停用账号（不能把停用
 // 账号加进团队）⇒ 用显式开关分面，而不是让一个语义同时满足两个相反要求。
 // 缺省（不传）= 只回未停用账号（**既有语义不变**）。
+//
+// 分页与搜索（批次四百四十二）：账号目录是**企业级规模**面（万级账号）⇒
+// 一次性全量返回不可用（内存 + 传输 + 前端渲染三处都撑不住）⇒ 服务端分页 +
+// 关键字过滤（按用户名模糊匹配）。page=0 缺省=首页；page_size=0 缺省=50，
+// 上限 200（防「一页拉全量」绕过分页）。
 type ListUsersReq struct {
 	// true=含停用账号（管理台）；缺省=只回未停用
 	IncludeDisabled *bool `thrift:"include_disabled,1,optional" json:"include_disabled,omitempty" query:"include_disabled"`
+	// 用户名模糊匹配（空=不过滤）
+	Keyword *string `thrift:"keyword,2,optional" json:"keyword,omitempty" query:"keyword"`
+	// 页码（1 起；0=缺省首页）
+	Page *int32 `thrift:"page,3,optional" json:"page,omitempty" query:"page"`
+	// 每页条数（0=缺省 50，上限 200）
+	PageSize *int32 `thrift:"page_size,4,optional" json:"page_size,omitempty" query:"page_size"`
 }
 
 func NewListUsersReq() *ListUsersReq {
@@ -2947,12 +2958,54 @@ func (p *ListUsersReq) GetIncludeDisabled() (v bool) {
 	return *p.IncludeDisabled
 }
 
+var ListUsersReq_Keyword_DEFAULT string
+
+func (p *ListUsersReq) GetKeyword() (v string) {
+	if !p.IsSetKeyword() {
+		return ListUsersReq_Keyword_DEFAULT
+	}
+	return *p.Keyword
+}
+
+var ListUsersReq_Page_DEFAULT int32
+
+func (p *ListUsersReq) GetPage() (v int32) {
+	if !p.IsSetPage() {
+		return ListUsersReq_Page_DEFAULT
+	}
+	return *p.Page
+}
+
+var ListUsersReq_PageSize_DEFAULT int32
+
+func (p *ListUsersReq) GetPageSize() (v int32) {
+	if !p.IsSetPageSize() {
+		return ListUsersReq_PageSize_DEFAULT
+	}
+	return *p.PageSize
+}
+
 var fieldIDToName_ListUsersReq = map[int16]string{
 	1: "include_disabled",
+	2: "keyword",
+	3: "page",
+	4: "page_size",
 }
 
 func (p *ListUsersReq) IsSetIncludeDisabled() bool {
 	return p.IncludeDisabled != nil
+}
+
+func (p *ListUsersReq) IsSetKeyword() bool {
+	return p.Keyword != nil
+}
+
+func (p *ListUsersReq) IsSetPage() bool {
+	return p.Page != nil
+}
+
+func (p *ListUsersReq) IsSetPageSize() bool {
+	return p.PageSize != nil
 }
 
 func (p *ListUsersReq) Read(iprot thrift.TProtocol) (err error) {
@@ -2977,6 +3030,30 @@ func (p *ListUsersReq) Read(iprot thrift.TProtocol) (err error) {
 		case 1:
 			if fieldTypeId == thrift.BOOL {
 				if err = p.ReadField1(iprot); err != nil {
+					goto ReadFieldError
+				}
+			} else if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		case 2:
+			if fieldTypeId == thrift.STRING {
+				if err = p.ReadField2(iprot); err != nil {
+					goto ReadFieldError
+				}
+			} else if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		case 3:
+			if fieldTypeId == thrift.I32 {
+				if err = p.ReadField3(iprot); err != nil {
+					goto ReadFieldError
+				}
+			} else if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		case 4:
+			if fieldTypeId == thrift.I32 {
+				if err = p.ReadField4(iprot); err != nil {
 					goto ReadFieldError
 				}
 			} else if err = iprot.Skip(fieldTypeId); err != nil {
@@ -3022,6 +3099,39 @@ func (p *ListUsersReq) ReadField1(iprot thrift.TProtocol) error {
 	p.IncludeDisabled = _field
 	return nil
 }
+func (p *ListUsersReq) ReadField2(iprot thrift.TProtocol) error {
+
+	var _field *string
+	if v, err := iprot.ReadString(); err != nil {
+		return err
+	} else {
+		_field = &v
+	}
+	p.Keyword = _field
+	return nil
+}
+func (p *ListUsersReq) ReadField3(iprot thrift.TProtocol) error {
+
+	var _field *int32
+	if v, err := iprot.ReadI32(); err != nil {
+		return err
+	} else {
+		_field = &v
+	}
+	p.Page = _field
+	return nil
+}
+func (p *ListUsersReq) ReadField4(iprot thrift.TProtocol) error {
+
+	var _field *int32
+	if v, err := iprot.ReadI32(); err != nil {
+		return err
+	} else {
+		_field = &v
+	}
+	p.PageSize = _field
+	return nil
+}
 
 func (p *ListUsersReq) Write(oprot thrift.TProtocol) (err error) {
 	var fieldId int16
@@ -3031,6 +3141,18 @@ func (p *ListUsersReq) Write(oprot thrift.TProtocol) (err error) {
 	if p != nil {
 		if err = p.writeField1(oprot); err != nil {
 			fieldId = 1
+			goto WriteFieldError
+		}
+		if err = p.writeField2(oprot); err != nil {
+			fieldId = 2
+			goto WriteFieldError
+		}
+		if err = p.writeField3(oprot); err != nil {
+			fieldId = 3
+			goto WriteFieldError
+		}
+		if err = p.writeField4(oprot); err != nil {
+			fieldId = 4
 			goto WriteFieldError
 		}
 	}
@@ -3070,6 +3192,63 @@ WriteFieldEndError:
 	return thrift.PrependError(fmt.Sprintf("%T write field 1 end error: ", p), err)
 }
 
+func (p *ListUsersReq) writeField2(oprot thrift.TProtocol) (err error) {
+	if p.IsSetKeyword() {
+		if err = oprot.WriteFieldBegin("keyword", thrift.STRING, 2); err != nil {
+			goto WriteFieldBeginError
+		}
+		if err := oprot.WriteString(*p.Keyword); err != nil {
+			return err
+		}
+		if err = oprot.WriteFieldEnd(); err != nil {
+			goto WriteFieldEndError
+		}
+	}
+	return nil
+WriteFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 2 begin error: ", p), err)
+WriteFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 2 end error: ", p), err)
+}
+
+func (p *ListUsersReq) writeField3(oprot thrift.TProtocol) (err error) {
+	if p.IsSetPage() {
+		if err = oprot.WriteFieldBegin("page", thrift.I32, 3); err != nil {
+			goto WriteFieldBeginError
+		}
+		if err := oprot.WriteI32(*p.Page); err != nil {
+			return err
+		}
+		if err = oprot.WriteFieldEnd(); err != nil {
+			goto WriteFieldEndError
+		}
+	}
+	return nil
+WriteFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 3 begin error: ", p), err)
+WriteFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 3 end error: ", p), err)
+}
+
+func (p *ListUsersReq) writeField4(oprot thrift.TProtocol) (err error) {
+	if p.IsSetPageSize() {
+		if err = oprot.WriteFieldBegin("page_size", thrift.I32, 4); err != nil {
+			goto WriteFieldBeginError
+		}
+		if err := oprot.WriteI32(*p.PageSize); err != nil {
+			return err
+		}
+		if err = oprot.WriteFieldEnd(); err != nil {
+			goto WriteFieldEndError
+		}
+	}
+	return nil
+WriteFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 4 begin error: ", p), err)
+WriteFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 4 end error: ", p), err)
+}
+
 func (p *ListUsersReq) String() string {
 	if p == nil {
 		return "<nil>"
@@ -3078,8 +3257,11 @@ func (p *ListUsersReq) String() string {
 
 }
 
+// ListUsersView 用户名册（批次四百四十二：带 total 供服务端分页）。
 type ListUsersView struct {
 	Users []*UserSummaryView `thrift:"users,1,default,list<UserSummaryView>" form:"users" json:"users" query:"users"`
+	// 命中总数（分页用；不限分页时=返回条数）
+	Total int64 `thrift:"total,2" form:"total" json:"total" query:"total"`
 }
 
 func NewListUsersView() *ListUsersView {
@@ -3093,8 +3275,13 @@ func (p *ListUsersView) GetUsers() (v []*UserSummaryView) {
 	return p.Users
 }
 
+func (p *ListUsersView) GetTotal() (v int64) {
+	return p.Total
+}
+
 var fieldIDToName_ListUsersView = map[int16]string{
 	1: "users",
+	2: "total",
 }
 
 func (p *ListUsersView) Read(iprot thrift.TProtocol) (err error) {
@@ -3119,6 +3306,14 @@ func (p *ListUsersView) Read(iprot thrift.TProtocol) (err error) {
 		case 1:
 			if fieldTypeId == thrift.LIST {
 				if err = p.ReadField1(iprot); err != nil {
+					goto ReadFieldError
+				}
+			} else if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		case 2:
+			if fieldTypeId == thrift.I64 {
+				if err = p.ReadField2(iprot); err != nil {
 					goto ReadFieldError
 				}
 			} else if err = iprot.Skip(fieldTypeId); err != nil {
@@ -3176,6 +3371,17 @@ func (p *ListUsersView) ReadField1(iprot thrift.TProtocol) error {
 	p.Users = _field
 	return nil
 }
+func (p *ListUsersView) ReadField2(iprot thrift.TProtocol) error {
+
+	var _field int64
+	if v, err := iprot.ReadI64(); err != nil {
+		return err
+	} else {
+		_field = v
+	}
+	p.Total = _field
+	return nil
+}
 
 func (p *ListUsersView) Write(oprot thrift.TProtocol) (err error) {
 	var fieldId int16
@@ -3185,6 +3391,10 @@ func (p *ListUsersView) Write(oprot thrift.TProtocol) (err error) {
 	if p != nil {
 		if err = p.writeField1(oprot); err != nil {
 			fieldId = 1
+			goto WriteFieldError
+		}
+		if err = p.writeField2(oprot); err != nil {
+			fieldId = 2
 			goto WriteFieldError
 		}
 	}
@@ -3228,6 +3438,23 @@ WriteFieldBeginError:
 	return thrift.PrependError(fmt.Sprintf("%T write field 1 begin error: ", p), err)
 WriteFieldEndError:
 	return thrift.PrependError(fmt.Sprintf("%T write field 1 end error: ", p), err)
+}
+
+func (p *ListUsersView) writeField2(oprot thrift.TProtocol) (err error) {
+	if err = oprot.WriteFieldBegin("total", thrift.I64, 2); err != nil {
+		goto WriteFieldBeginError
+	}
+	if err := oprot.WriteI64(p.Total); err != nil {
+		return err
+	}
+	if err = oprot.WriteFieldEnd(); err != nil {
+		goto WriteFieldEndError
+	}
+	return nil
+WriteFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 2 begin error: ", p), err)
+WriteFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 2 end error: ", p), err)
 }
 
 func (p *ListUsersView) String() string {

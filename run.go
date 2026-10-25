@@ -1324,6 +1324,37 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 	plugins.SetAudit(auditSvc)
 	plugins.SetTrashRetention(cfg.Plugin.TrashRetentionDays)
 	plugins.SetReload(func(ctx context.Context) error { _, _, err := experts.Reload(ctx); return err })
+	// 环境前提判定面（批次四百四十二）：装包前核 depends_on（技能 + MCP）。
+	// ⚠️ **判定面在装配根注入**——插件服务不直接引技能库/MCP 配置（依赖方向：service
+	// 不上探装配面；本服务只负责「读出声明 → 问判定面 → 放行或拒绝」）。
+	plugins.SetDependencyChecker(func(deps *agents.PackDepends) []string {
+		var missing []string
+		snap := snapStore.Load()
+		if snap == nil {
+			return nil // 快照未就绪 ⇒ 不可核验 ⇒ 不拦（不是「依赖不满足」）
+		}
+		for _, ref := range deps.Skills {
+			if snap.Skills == nil {
+				missing = append(missing, fmt.Sprintf("技能 %s 不可用（技能库为空）", ref.Name))
+				continue
+			}
+			if msg := agents.PackSkillDepProblem(snap.Skills, ref); msg != "" {
+				missing = append(missing, msg)
+			}
+		}
+		for _, d := range deps.MCP {
+			sc, ok := effectiveMCP[d.Name]
+			switch {
+			case !ok:
+				missing = append(missing, fmt.Sprintf("MCP server %s 未配置", d.Name))
+			case !sc.IsEnabled():
+				missing = append(missing, fmt.Sprintf("MCP server %s 未启用", d.Name))
+			}
+			// ⚠️ min_version **不拦**：conf.MCPServer 无版本源 ⇒ 不可核验 ⇒
+			// 不可核验不拦路（与「判据不可得时 fail-open」同纪律）。
+		}
+		return missing
+	})
 	if err := plugins.SeedCore(rootCtx); err != nil {
 		return fmt.Errorf("core 插件播种失败: %w", err)
 	}
@@ -1395,6 +1426,9 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 		SetUserTokenBudget(int64(cfg.Auth.UserTokenBudget)).
 		SetOidc(cfg.Auth.Oidc.AutoLink == nil || *cfg.Auth.Oidc.AutoLink).
 		SetRegisterDisabled(cfg.Auth.RegisterDisabled).
+		// 口令策略（批次四百四十二）：注册与改密**同源**校验（conf auth.password_policy；
+		// 缺省 8/64，硬封顶 72=bcrypt 语义上限）。
+		SetPasswordPolicy(cfg.Auth.PasswordPolicy.MinLength, cfg.Auth.PasswordPolicy.MaxLength).
 		SetAudit(auditSvc)
 	// 数据主体删除的附件文件闭包（批次二百六十八）：行删除在 repo，磁盘文件
 	// best-effort（孤儿文件由 unbound 清扫与备份策略兜底，不阻塞删除主语义）。

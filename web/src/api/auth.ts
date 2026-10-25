@@ -73,8 +73,23 @@ export function createInvite(): Promise<InviteCodeView> {
 // ⚠️ **分面**（批次四百三十八）：includeDisabled=true ⇒ 含停用账号（账号生命周期
 // 管理台：看得见才能恢复）；缺省 ⇒ 只回未停用账号（成员选择器语义不变——不能把
 // 停用账号列进候选）。同一端点服务两个需求相反的消费面 ⇒ 显式开关分面。
-export function listUsers(includeDisabled = false): Promise<ListUsersView> {
-  return get(`${BASE}/users${includeDisabled ? '?include_disabled=true' : ''}`);
+// listUsers 用户名册（**服务端分页 + 关键字过滤**，批次四百四十二）。
+//
+// includeDisabled：含停用账号（管理台要看得见才能恢复；成员选择器不要）。
+// keyword/page/pageSize：分页与过滤（缺省=首页、每页 50；上限 200）。
+export function listUsers(
+  includeDisabled = false,
+  keyword = '',
+  page = 0,
+  pageSize = 0,
+): Promise<ListUsersView> {
+  const q = new URLSearchParams();
+  if (includeDisabled) q.set('include_disabled', 'true');
+  if (keyword) q.set('keyword', keyword);
+  if (page > 0) q.set('page', String(page));
+  if (pageSize > 0) q.set('page_size', String(pageSize));
+  const qs = q.toString();
+  return get(`${BASE}/users${qs ? `?${qs}` : ''}`);
 }
 
 export function listInvites(): Promise<InviteListView> {

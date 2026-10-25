@@ -23,23 +23,23 @@ const installMaxUpload = 50 << 20
 
 // InstallUpload zip 直传安装：读 r（预期 size 字节）落临时 zip 后走 Install。
 // expectedFingerprint：供应链完整性期望值（批次四百三十八；空=TOFU 语义不变）。
-func (s *PluginSvc) InstallUpload(ctx context.Context, r io.Reader, size int64, expectedFingerprint, operator string) (*PluginAdminView, error) {
+func (s *PluginSvc) InstallUpload(ctx context.Context, r io.Reader, size int64, expectedFingerprint string, allowMissingDeps bool, operator string) (*PluginAdminView, error) {
 	path, cleanup, err := s.stageUpload(r, size)
 	if err != nil {
 		return nil, err
 	}
 	defer cleanup()
-	return s.Install(ctx, path, expectedFingerprint, operator)
+	return s.Install(ctx, path, expectedFingerprint, allowMissingDeps, operator)
 }
 
 // UpgradeUpload zip 直传升级：同 InstallUpload，走 Upgrade（core 接管闸门在 Upgrade 内）。
-func (s *PluginSvc) UpgradeUpload(ctx context.Context, name string, r io.Reader, size int64, expectedFingerprint, operator string) (*PluginAdminView, error) {
+func (s *PluginSvc) UpgradeUpload(ctx context.Context, name string, r io.Reader, size int64, expectedFingerprint string, allowMissingDeps bool, operator string) (*PluginAdminView, error) {
 	path, cleanup, err := s.stageUpload(r, size)
 	if err != nil {
 		return nil, err
 	}
 	defer cleanup()
-	return s.Upgrade(ctx, name, path, expectedFingerprint, operator)
+	return s.Upgrade(ctx, name, path, expectedFingerprint, allowMissingDeps, operator)
 }
 
 // stageUpload 把上传字节落 _staging/upload-<ts>.zip。size>0 时先拒绝超限请求；

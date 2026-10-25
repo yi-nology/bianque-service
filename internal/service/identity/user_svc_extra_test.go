@@ -129,7 +129,7 @@ func TestRevokeInviteBlocksRegistration(t *testing.T) {
 		t.Fatalf("作废应成功: %v", err)
 	}
 	// 作废码不可注册。
-	if _, err := svc.Register(ctx, "alice", "pass123", inv.Code, "", "1.2.3.4"); err == nil || httpStatus(t, err) != 400 {
+	if _, err := svc.Register(ctx, "alice", "pass1234", inv.Code, "", "1.2.3.4"); err == nil || httpStatus(t, err) != 400 {
 		t.Fatalf("作废码应不可注册, got %v", err)
 	}
 	// 幂等：重复作废不报错。
@@ -145,7 +145,7 @@ func TestRevokeInviteBlocksRegistration(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := svc.Register(ctx, "alice", "pass123", inv2.Code, "", "1.2.3.4"); err != nil {
+	if _, err := svc.Register(ctx, "alice", "pass1234", inv2.Code, "", "1.2.3.4"); err != nil {
 		t.Fatalf("有效码应可注册: %v", err)
 	}
 }
@@ -252,28 +252,60 @@ func TestViewerRolePredicates(t *testing.T) {
 	}
 }
 
-// TestValidateNewUserGuards 注册入参校验：用户名 3-32 字符且仅字母/数字/._-；
-// 密码 ≥6 位。
+// TestValidateNewUserGuards 用户名校验：3-32 字符且仅字母/数字/._-。
+//
+// ⚠️ **口令校验已移出**（批次四百四十二）：口令走 `validatePassword`（实例方法，
+// 读 conf 策略）——此前口令校验在注册与改密两处各写死 6 位（两个数、两套口径）。
 func TestValidateNewUserGuards(t *testing.T) {
-	if err := validateNewUser("ab", "pass123"); err == nil {
+	if err := validateNewUser("ab"); err == nil {
 		t.Fatal("用户名过短应拒")
 	}
-	if err := validateNewUser(strings.Repeat("a", 33), "pass123"); err == nil {
+	if err := validateNewUser(strings.Repeat("a", 33)); err == nil {
 		t.Fatal("用户名过长应拒")
 	}
 	for _, bad := range []string{"al ice", "al/ice", "al@ice", "用户"} {
-		if err := validateNewUser(bad, "pass123"); err == nil {
+		if err := validateNewUser(bad); err == nil {
 			t.Fatalf("非法用户名 %q 应拒", bad)
 		}
 	}
-	if err := validateNewUser("al.ice_1-2", "pass123"); err != nil {
+	if err := validateNewUser("al.ice_1-2"); err != nil {
 		t.Fatalf("合法用户名应放行: %v", err)
 	}
-	if err := validateNewUser("alice", "12345"); err == nil {
-		t.Fatal("密码短于 6 位应拒")
+}
+
+// TestValidatePasswordPolicy 口令策略（批次四百四十二）：长度下/上界 + 不得含用户名。
+func TestValidatePasswordPolicy(t *testing.T) {
+	svc := NewUserSvc(nil, 0)
+	// 缺省档：最少 8 位。
+	if err := svc.validatePassword("alice", "1234567"); err == nil {
+		t.Fatal("口令短于最小长度应拒")
 	}
-	if err := validateNewUser("alice", "123456"); err != nil {
-		t.Fatalf("合法入参应放行: %v", err)
+	if err := svc.validatePassword("alice", "12345678"); err != nil {
+		t.Fatalf("合规口令应放行: %v", err)
+	}
+	// 超上限应拒（缺省 64）。
+	if err := svc.validatePassword("alice", strings.Repeat("x", 65)); err == nil {
+		t.Fatal("超长口令应拒")
+	}
+	// **硬封顶 72 字节**（bcrypt 语义上限）：策略配再大也封在 72。
+	svc2 := NewUserSvc(nil, 0).SetPasswordPolicy(8, 999)
+	if err := svc2.validatePassword("alice", strings.Repeat("x", 73)); err == nil {
+		t.Fatal("超过 bcrypt 72 字节上限的口令应拒")
+	}
+	if err := svc2.validatePassword("alice", strings.Repeat("x", 72)); err != nil {
+		t.Fatalf("恰好 72 字节应放行: %v", err)
+	}
+	// 口令不得包含用户名（大小写不敏感）。
+	if err := svc.validatePassword("alice", "ALICE-2026!"); err == nil {
+		t.Fatal("口令含用户名应拒")
+	}
+	// 可配档：min=12 ⇒ 12 位以下拒。
+	svc3 := NewUserSvc(nil, 0).SetPasswordPolicy(12, 64)
+	if err := svc3.validatePassword("alice", "12345678901"); err == nil {
+		t.Fatal("低于配置最小长度应拒")
+	}
+	if err := svc3.validatePassword("alice", "123456789012"); err != nil {
+		t.Fatalf("满足配置最小长度应放行: %v", err)
 	}
 }
 
@@ -282,7 +314,7 @@ func TestValidateNewUserGuards(t *testing.T) {
 func TestRegisterRejectsInvalidInput(t *testing.T) {
 	svc, _ := newUserSvc(t)
 	ctx := context.Background()
-	_, err := svc.Register(ctx, "ab", "pass123", "", "", "1.2.3.4")
+	_, err := svc.Register(ctx, "ab", "pass1234", "", "", "1.2.3.4")
 	if err == nil || httpStatus(t, err) != 400 {
 		t.Fatalf("非法用户名应 400, got %v", err)
 	}
@@ -331,7 +363,7 @@ func TestChangePasswordGuards(t *testing.T) {
 	if shortErr == nil || httpStatus(t, shortErr) != 400 {
 		t.Fatalf("新口令过短应 400, got %v", shortErr)
 	}
-	if !strings.Contains(shortErr.Error(), "6 位") {
+	if !strings.Contains(shortErr.Error(), "位") {
 		t.Fatalf("文案应点明长度下限: %v", shortErr)
 	}
 }

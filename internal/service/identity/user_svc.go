@@ -95,6 +95,9 @@ type UserSvc struct {
 	userTokenBudget int64
 	// oidcAutoLink OIDC 同名账号自动绑定（批次九十二；缺省 true——存量账号零迁移上 SSO）。
 	oidcAutoLink bool
+	// pwdMinLen/pwdMaxLen 口令策略长度档（批次四百四十二；conf auth.password_policy；
+	// 0=缺省（8/64）；注册与改密**同源**校验）。
+	pwdMinLen, pwdMaxLen int
 	// registerDisabled 注册面关闭闸（批次一百六十二攻击面收敛；缺省 false=现行）。
 	registerDisabled bool
 	// audit 管理操作审计（批次二百六十六；SetAudit 注入，nil=留痕降级 no-op）。
@@ -426,7 +429,11 @@ func (s *UserSvc) Register(ctx context.Context, username, password, invite, clie
 	if s.registerDisabled {
 		return nil, ekiterrors.NewForbiddenError("注册已关闭（请联系管理员开通账户）")
 	}
-	if err := validateNewUser(username, password); err != nil {
+	if err := validateNewUser(username); err != nil {
+		return nil, err
+	}
+	// 口令策略（批次四百四十二；与改密同源）。
+	if err := s.validatePassword(username, password); err != nil {
 		return nil, err
 	}
 	if invite == "" {
@@ -491,8 +498,10 @@ func (s *UserSvc) ChangePassword(ctx context.Context, username, oldPass, newPass
 	if bcrypt.CompareHashAndPassword([]byte(u.PwdHash), []byte(oldPass)) != nil {
 		return ekiterrors.NewUnauthorizedError("旧密码错误")
 	}
-	if len(newPass) < 6 {
-		return ekiterrors.NewBadRequestError("新密码至少 6 位")
+	// 口令策略（批次四百四十二；与注册**同源**——此前这里是写死的 6 位，与注册的
+	// 6 位是两处独立数字 ⇒ 改密比注册宽松的口径漂移）。
+	if err := s.validatePassword(username, newPass); err != nil {
+		return err
 	}
 	hash, err := bcrypt.GenerateFromPassword([]byte(newPass), bcrypt.DefaultCost)
 	if err != nil {
@@ -616,10 +625,30 @@ func (s *UserSvc) List(ctx context.Context) ([]model.User, error) {
 //
 // 批次四百三十八：此前停用是**不可达的能力**（执行面齐备、控制面缺失），本方法
 // 与 SetEnabled 一同补齐闭环——管理台看得见停用态，才能恢复启用。
+//
+// ⚠️ **全量拉取，仅用于小规模场景**（成员选择器等）；账号目录（管理台）走 ListPage
+// （服务端分页 + 关键字过滤）——万级账号一次性全量返回在内存/传输/渲染三处都撑不住。
 func (s *UserSvc) ListAll(ctx context.Context) ([]model.User, error) {
 	var out []model.User
 	err := s.db.WithContext(ctx).Order("username ASC").Find(&out).Error
 	return out, err
+}
+
+// UserQuery 账号目录查询条件（批次四百四十二：服务端分页 + 关键字过滤）。
+type UserQuery struct {
+	// IncludeDisabled 是否含停用账号（管理台=含；成员选择器=不含）。
+	IncludeDisabled bool
+	// Keyword 用户名模糊匹配（空=不过滤；通配符按字面匹配）。
+	Keyword string
+	// Page 页码（1 起；≤1 视作首页）。
+	Page int
+	// PageSize 每页条数（≤0 取缺省 50；超上限钳到 200）。
+	PageSize int
+}
+
+// ListPage 账号目录（服务端分页 + 关键字过滤）：返回当页行 + 命中总数。
+func (s *UserSvc) ListPage(ctx context.Context, q UserQuery) ([]model.User, int64, error) {
+	return repo.ListUsersPage(ctx, s.db, q.IncludeDisabled, q.Keyword, q.Page, q.PageSize)
 }
 
 // SetEnabled 账号启停（批次四百三十八，企业级账号生命周期闭环）。
@@ -934,8 +963,11 @@ func (s *UserSvc) claimAnonSessions(ctx context.Context, username, clientID stri
 		Update("creator", username)
 }
 
-// validateNewUser 注册入参校验：用户名 3-32 字符（字母数字._-）、密码 ≥6 位。
-func validateNewUser(username, password string) error {
+// validateNewUser 注册入参校验：用户名 3-32 字符（字母数字._-）。
+// ⚠️ **口令不在这里判**（批次四百四十二）：口令走 `validatePassword`（实例方法，
+// 读 conf 策略）——此前口令校验在**注册**与**改密**两处各写死 6 位（两个数、两套
+// 口径），且注册那条与策略无关 ⇒ 改密比注册宽松 ⇒ 两条路径漂移。
+func validateNewUser(username string) error {
 	username = strings.TrimSpace(username)
 	if len(username) < 3 || len(username) > 32 {
 		return ekiterrors.NewBadRequestError("用户名须 3-32 个字符")
@@ -946,8 +978,69 @@ func validateNewUser(username, password string) error {
 			return ekiterrors.NewBadRequestError("用户名仅允许字母/数字/._-")
 		}
 	}
-	if len(password) < 6 {
-		return ekiterrors.NewBadRequestError("密码至少 6 位")
+	return nil
+}
+
+// 口令策略档位（批次四百四十二：企业级账号治理；conf auth.password_policy 可配）。
+const (
+	// defaultPwdMinLength 缺省最小长度（conf 未配时取此）。
+	defaultPwdMinLength = 8
+	// defaultPwdMaxLength 缺省最大长度（conf 未配时取此）。
+	defaultPwdMaxLength = 64
+	// bcryptMaxLen **bcrypt 的硬上限**：口令超过 72 **字节**的部分**不参与校验**
+	// （golang.org/x/crypto/bcrypt 的既有行为）⇒ 超长口令会让「两个不同的口令等价」
+	// ⇒ 策略必须封顶（这是 bcrypt 语义的事实，不是我们的选择）。
+	bcryptMaxLen = 72
+)
+
+// SetPasswordPolicy 注入口令策略（conf auth.password_policy：min/max 长度）。
+// min<=0 ⇒ 缺省 8；max<=0 ⇒ 缺省 64；**max 硬封顶 72**（bcrypt 语义上限）。
+func (s *UserSvc) SetPasswordPolicy(minLen, maxLen int) *UserSvc {
+	if minLen <= 0 {
+		minLen = defaultPwdMinLength
+	}
+	if maxLen <= 0 {
+		maxLen = defaultPwdMaxLength
+	}
+	if maxLen > bcryptMaxLen {
+		maxLen = bcryptMaxLen
+	}
+	if minLen > maxLen {
+		minLen = maxLen
+	}
+	s.pwdMinLen, s.pwdMaxLen = minLen, maxLen
+	return s
+}
+
+// validatePassword 口令策略校验（**注册与改密同源**——批次四百四十二）。
+//
+// 三条：
+//  1. 长度 ≥ min（缺省 8，可配）；
+//  2. 长度 ≤ max（缺省 64，可配；**硬封顶 72 字节**=bcrypt 语义上限）——超长口令
+//     超出部分不参与校验 ⇒ 必须显式拒，而不是让用户以为「更长的更安全」；
+//  3. **口令不得包含用户名**（大小写不敏感）——挡「adminadmin」这类一眼可猜的口令。
+func (s *UserSvc) validatePassword(username, password string) error {
+	minLen, maxLen := s.pwdMinLen, s.pwdMaxLen
+	if minLen <= 0 {
+		minLen = defaultPwdMinLength
+	}
+	if maxLen <= 0 {
+		maxLen = defaultPwdMaxLength
+	}
+	if maxLen > bcryptMaxLen {
+		maxLen = bcryptMaxLen
+	}
+	if len(password) < minLen {
+		return ekiterrors.NewBadRequestError(fmt.Sprintf("密码至少 %d 位", minLen))
+	}
+	if len(password) > maxLen {
+		return ekiterrors.NewBadRequestError(fmt.Sprintf("密码过长（上限 %d 位）", maxLen))
+	}
+	if len(password) > bcryptMaxLen {
+		return ekiterrors.NewBadRequestError("密码过长（bcrypt 只校验前 72 字节，超出部分不参与校验）")
+	}
+	if username != "" && strings.Contains(strings.ToLower(password), strings.ToLower(username)) {
+		return ekiterrors.NewBadRequestError("密码不得包含用户名")
 	}
 	return nil
 }

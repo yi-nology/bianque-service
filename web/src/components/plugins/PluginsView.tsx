@@ -1,7 +1,7 @@
 // 插件市场（批次九十二 UI 收敛）：大标题+搜索+已安装单列表卡片网格。管理动作（启停/
 // 升级/卸载/安装 bundle）收敛进卡片与「…」菜单；点图标/卡片标题开详情抽屉（装配图）。
 // 市场镜像收割线随 bianque-hub 上游化退役——hub 是包内容唯一来源，镜像浏览恒空已摘。
-import { App as AntApp, Button, Card, Drawer, Dropdown, Empty, Input, Modal, Space, Spin, Switch, Tabs, Tag, Typography, Upload } from 'antd';
+import { App as AntApp, Button, Card, Checkbox, Drawer, Dropdown, Empty, Input, Modal, Space, Spin, Switch, Tabs, Tag, Typography, Upload } from 'antd';
 import { EllipsisOutlined, ReloadOutlined, SearchOutlined, UploadOutlined } from '@ant-design/icons';
 import { useMemo, useState } from 'react';
 import * as pluginsApi from '../../api/plugins';
@@ -32,6 +32,9 @@ export function PluginsView() {
   const [installOpen, setInstallOpen] = useState(false);
   const [installPath, setInstallPath] = useState('');
   const [installFile, setInstallFile] = useState<File | null>(null);
+  // 强制安装（跳过未满足的环境前提 depends_on；批次四百四十二）：
+  // 默认关 —— 缺前提即拒（装上去也是半残包）；强装是**明确的例外动作**。
+  const [allowMissingDeps, setAllowMissingDeps] = useState(false);
   const [upgradeName, setUpgradeName] = useState<string | null>(null);
 
   const refetchAll = () => {
@@ -52,17 +55,22 @@ export function PluginsView() {
     refetchAll();
   };
 
-  const doInstall = (path: string, name: string | null) => {
-    const op = name === null ? () => pluginsApi.installPlugin(path) : () => pluginsApi.upgradePlugin(name, path);
+  const doInstall = (path: string, name: string | null, allowMissingDeps = false) => {
+    const op =
+      name === null
+        ? () => pluginsApi.installPlugin(path, undefined, allowMissingDeps)
+        : () => pluginsApi.upgradePlugin(name, path, undefined, allowMissingDeps);
     return op()
       .then((r) => afterInstall(r, name === null ? '安装' : '升级'))
       .catch((e) => message.error(errMsg(e, name === null ? '安装失败' : '升级失败')));
   };
 
   // zip 直传（批次一百四十 G1 按值通道）：远端/容器部署免同机拷文件。
-  const doInstallUpload = (file: File, name: string | null) => {
+  const doInstallUpload = (file: File, name: string | null, allowMissingDeps = false) => {
     const op =
-      name === null ? () => pluginsApi.installPluginUpload(file) : () => pluginsApi.upgradePluginUpload(name, file);
+      name === null
+        ? () => pluginsApi.installPluginUpload(file, allowMissingDeps)
+        : () => pluginsApi.upgradePluginUpload(name, file, allowMissingDeps);
     return op()
       .then((r) => afterInstall(r, name === null ? '安装' : '升级'))
       .catch((e) => message.error(errMsg(e, name === null ? '安装失败' : '升级失败')));
@@ -142,7 +150,7 @@ export function PluginsView() {
         </div>
         <Space size={8}>
           <Button icon={<ReloadOutlined />} onClick={doReload} title="重载全部领域包" />
-          <Button icon={<UploadOutlined />} onClick={() => { setInstallPath(''); setInstallFile(null); setUpgradeName(null); setInstallOpen(true); }}>
+          <Button icon={<UploadOutlined />} onClick={() => { setInstallPath(''); setInstallFile(null); setUpgradeName(null); setAllowMissingDeps(false); setInstallOpen(true); }}>
             安装 bundle
           </Button>
         </Space>
@@ -298,7 +306,7 @@ export function PluginsView() {
         onCancel={closeInstall}
         onOk={() => {
           if (installFile) {
-            void doInstallUpload(installFile, upgradeName);
+            void doInstallUpload(installFile, upgradeName, allowMissingDeps);
             return;
           }
           const p = installPath.trim();
@@ -306,7 +314,7 @@ export function PluginsView() {
             message.warning('请上传 zip 或填写 bundle 路径');
             return;
           }
-          void doInstall(p, upgradeName);
+          void doInstall(p, upgradeName, allowMissingDeps);
         }}
         okText={upgradeName === null ? '安装' : '升级'}
         cancelText="取消"
@@ -332,6 +340,12 @@ export function PluginsView() {
             value={installPath}
             onChange={(e) => setInstallPath(e.target.value)}
           />
+          <Checkbox
+            checked={allowMissingDeps}
+            onChange={(e) => setAllowMissingDeps(e.target.checked)}
+          >
+            强制安装（忽略未满足的环境前提：缺依赖时装上去是半残包，运行时才暴露）
+          </Checkbox>
         </Space>
       </Modal>
 

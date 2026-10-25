@@ -6,7 +6,7 @@
 > 生成器：`internal/tooling/configref`（AST 读取声明处注释，故说明与代码同源）。
 > 未在此列出的键**会被拒载**（顶层配置严格模式：未知键启动即失败）。
 
-共 219 个配置键。
+共 221 个配置键。
 
 ## access_log
 
@@ -88,6 +88,8 @@
 | `auth.oidc.team_sync.group_prefix` | `string` |  |
 | `auth.oidc.team_sync.prune` | `*bool` | 双向回收（批次二百四十五）：true=登录 groups 差集回收 oidc 来源成员（manual/owner 行恒豁免；缺省 false=只增不删） |
 | `auth.oidc.username_claim` | `string` | 账号映射 claim（缺省 preferred_username，回落 email→sub） |
+| `auth.password_policy.max_length` | `int` | MaxLength 最大长度：0=缺省 64；**硬封顶 72 字节**——bcrypt 只校验口令 前 72 字节，超出部分不参与校验 ⇒ 超长口令会让「两个不同口令等价」。 |
+| `auth.password_policy.min_length` | `int` | MinLength 最小长度：0=缺省 8。 |
 | `auth.reg_ip_daily` | `*int` | RegIPDaily 注册端点按 IP 每日尝试上限（缺省 5；显式 0=不限，防脚本批量注册）。 |
 | `auth.register_disabled` | `bool` | RegisterDisabled 注册面关闭闸（批次一百六十二攻击面收敛；缺省 false=现行 邀请码注册面在线）。邀请码+IP 日限是注册面的既有门槛，本闸是部署级 kill switch：收敛后注册端点一律 403，新成员走 admin 邀请码之外再无自助入口—— 互联网可达的部署建议关闭。env BQ_AUTH_REGISTER_DISABLED=1。 |
 | `auth.token_ttl` | `Duration` | 默认 12h |

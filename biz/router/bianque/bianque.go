@@ -120,8 +120,7 @@ func Register(r *server.Hertz) {
 			// _getoverviewactivityMw 提供装饰链，**路由行在此手写**。
 			// ⚠️ **`hz update` 会把本行删掉**（生成器只认 IDL 声明）⇒ 每次跑 make idl-gen
 			// 必须手工补回本行；漏补时 biz/handler/bianque/contract_test.go 的
-			// TestHandWrittenRoutesRegistered 会精准变红（例外清单必须**真在注册表里**，
-			// 否则例外清单就成了「永远不报警的活规则」）。
+			// TestHandWrittenRoutesRegistered 会精准变红。
 			_overview.GET("/activity", append(_getoverviewactivityMw(), bianque.GetOverviewActivity)...)
 			_overview.GET("/usage-report", append(_getusagereportMw(), bianque.GetUsageReport)...)
 			_v1.GET("/plugins", append(_listpluginsMw(), bianque.ListPlugins)...)

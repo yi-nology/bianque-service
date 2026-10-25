@@ -1343,7 +1343,7 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 	}
 
 	// 身份面 + XFF 可信网段（见 run_services.go setupAuthn）。
-	authn, trustedNets, err := setupAuthn(cfg, log)
+	authn, trustedCIDRs, err := setupAuthn(cfg, log)
 	if err != nil {
 		return err
 	}
@@ -1378,7 +1378,7 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 
 	// ── HTTP ──（hertz 构造/中间件栈/安全头/鉴权/访问日志/健康检查见 run_http.go；
 	// 逆序关停契约的 AddResource 注册仍在下方原位。）
-	h, accessLogger := buildHTTPServer(rootCtx, cfg, log, authn, trustedNets, db, sqlDB, effectiveMCP, pool)
+	h, accessLogger := buildHTTPServer(rootCtx, cfg, log, authn, trustedCIDRs, db, sqlDB, effectiveMCP, pool)
 	// 总览页 LLM 形态动态查询：模型链热换装后总览页即时跟随（不再吃构造期快照）。
 	overviewSvc := service.NewOverviewSvc(db, experts, inventory, credSvc, autoSvc,
 		service.OverviewLLM{Mock: models.Mock(), Model: models.ModelName("")})
@@ -1549,7 +1549,7 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 		Files: attSvc, Webhooks: webhookSvc, Artifacts: artifactSvc, SpillDir: cfg.MCP.SpillDir,
 		Teams: teamsSvc, Evals: evalsSvc, TicketSources: ticketSrcSvc, AlertRoutes: alertRouteSvc,
 		OAuth: oauthMgr, Oidc: oidcClient,
-		Authn: authn, TrustedProxies: trustedNets,
+		Authn: authn, TrustedProxies: trustedCIDRs,
 	})
 	bianqueapi.GeneratedRegister(h)
 

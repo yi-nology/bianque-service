@@ -10,7 +10,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
-	"net"
 	"sort"
 	"strings"
 	"time"
@@ -125,7 +124,7 @@ func setupObservability(rootCtx context.Context, cfg *conf.Config, app *bootstra
 // cluster 模式仍要求显式共享密钥（conf.validate）。
 // XFF 可信反代网段：clientIP/accesslog 共用（缺省空=不信任 X-Forwarded-For，直连场景
 // 伪造 XFF 可重置匿名 IP 配额；反代部署在 conf security.trusted_proxies 声明反代地址）。
-func setupAuthn(cfg *conf.Config, log logx.Logger) (*bianqueauth.Authenticator, []*net.IPNet, error) {
+func setupAuthn(cfg *conf.Config, log logx.Logger) (*bianqueauth.Authenticator, []string, error) {
 	jwtSecret := cfg.Auth.JWTSecret
 	if jwtSecret == "" {
 		buf := make([]byte, 32)
@@ -140,12 +139,12 @@ func setupAuthn(cfg *conf.Config, log logx.Logger) (*bianqueauth.Authenticator, 
 	if !cfg.AuthEnabled() {
 		log.Warnf("auth.enabled=false：API 无鉴权（含凭证/设置/链执行等管理面），仅限本机或受信网络使用")
 	}
-	trustedNets := cfg.TrustedProxyNets()
+	trustedCIDRs := cfg.TrustedProxyCIDRs()
 	authn := bianqueauth.New(bianqueauth.Config{
 		Enabled: cfg.AuthEnabled(), JWTSecret: jwtSecret,
 		TokenTTL: cfg.Auth.TokenTTL.Std(), User: cfg.Auth.User,
 	})
-	return authn, trustedNets, nil
+	return authn, trustedCIDRs, nil
 }
 
 // newAttachmentSvc 会话附件面（批次八十三，spec COMPETENCE_UPLIFT_SPEC §2）：conf 翻译为

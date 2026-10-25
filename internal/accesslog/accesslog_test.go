@@ -2,6 +2,7 @@ package accesslog
 
 import (
 	"context"
+	"io"
 	"net"
 	"sync"
 	"testing"
@@ -14,6 +15,35 @@ import (
 
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 )
+
+// fakeAddr 是可控的对端地址。
+type fakeAddr struct {
+	s string
+}
+
+func (a fakeAddr) Network() string { return "tcp" }
+func (a fakeAddr) String() string  { return a.s }
+
+// fakeConn 只为把 RequestContext 的对端地址设成可控值——XFF 采信判定取决于
+// 对端是否落在可信反代网段内。其余方法本用例不会触达。
+type fakeConn struct {
+	net.Conn
+	remote net.Addr
+}
+
+func (c *fakeConn) RemoteAddr() net.Addr                  { return c.remote }
+func (c *fakeConn) LocalAddr() net.Addr                   { return fakeAddr{s: "0.0.0.0:0"} }
+func (c *fakeConn) Peek(n int) ([]byte, error)            { return nil, io.EOF }
+func (c *fakeConn) Skip(n int) error                      { return io.EOF }
+func (c *fakeConn) Release() error                        { return nil }
+func (c *fakeConn) Len() int                              { return 0 }
+func (c *fakeConn) ReadByte() (byte, error)               { return 0, io.EOF }
+func (c *fakeConn) ReadBinary(n int) ([]byte, error)      { return nil, io.EOF }
+func (c *fakeConn) Malloc(n int) ([]byte, error)          { return nil, io.EOF }
+func (c *fakeConn) WriteBinary(b []byte) (int, error)     { return len(b), nil }
+func (c *fakeConn) Flush() error                          { return nil }
+func (c *fakeConn) SetReadTimeout(t time.Duration) error  { return nil }
+func (c *fakeConn) SetWriteTimeout(t time.Duration) error { return nil }
 
 func openLogDB(t *testing.T) *gorm.DB {
 	t.Helper()
@@ -78,13 +108,13 @@ func TestMiddlewareCapture(t *testing.T) {
 	}
 }
 
-// T6b：可信反代网段内才采信 XFF（取最右一跳=最贴近反代追加的真实客户端）。
+// T6b：可信反代网段内才采信 XFF（上游口径：XFF 从右向左扫描、取第一个非可信跳；
+// 整条链都落在可信网段内时回退到最左端=原始发起方）。
 func TestXFFTrustedProxy(t *testing.T) {
 	db := openLogDB(t)
 	var mu sync.Mutex
 	var captured []model.AccessLog
-	_, trustAll, _ := net.ParseCIDR("0.0.0.0/0")
-	l := New(db, []*net.IPNet{trustAll})
+	l := New(db, []string{"0.0.0.0/0"})
 	l.probe = func(r model.AccessLog) {
 		mu.Lock()
 		captured = append(captured, r)
@@ -105,8 +135,76 @@ func TestXFFTrustedProxy(t *testing.T) {
 	if len(captured) != 1 {
 		t.Fatalf("应采集 1 条, got %d", len(captured))
 	}
-	if row := captured[0]; row.IP != "10.0.0.1" {
-		t.Fatalf("可信代理下应取 XFF 最右一跳 10.0.0.1, got %q", row.IP)
+	// 整条链都在可信网段内（trust-all）⇒ 回退到最左端的原始发起方
+	if row := captured[0]; row.IP != "203.0.113.7" {
+		t.Fatalf("整链可信时应取 XFF 最左端原始发起方 203.0.113.7, got %q", row.IP)
+	}
+}
+
+// T6c：多反代链下取最右起的第一个非可信跳——中间代理地址不再被当成客户端 IP。
+func TestXFFTrustedProxySkipsTrustedHops(t *testing.T) {
+	db := openLogDB(t)
+	var mu sync.Mutex
+	var captured []model.AccessLog
+	l := New(db, []string{"10.0.0.0/8"})
+	l.probe = func(r model.AccessLog) {
+		mu.Lock()
+		captured = append(captured, r)
+		mu.Unlock()
+	}
+	defer l.Stop()
+
+	h := l.Middleware()
+	c := app.NewContext(1)
+	// 对端是内网地址（可信反代）
+	c.SetConn(&fakeConn{remote: fakeAddr{s: "10.0.0.9:12345"}})
+	c.Request.Header.SetMethod("GET")
+	c.Request.Header.Set("X-Forwarded-For", "203.0.113.7, 10.0.0.1")
+	c.Request.URI().SetPath("/api/v1/sessions/sess-1")
+	h(context.Background(), c)
+
+	time.Sleep(50 * time.Millisecond)
+	mu.Lock()
+	defer mu.Unlock()
+	if len(captured) != 1 {
+		t.Fatalf("应采集 1 条, got %d", len(captured))
+	}
+	// 从右向左：10.0.0.1 是可信代理⇒跳过；203.0.113.7 非可信⇒取它
+	if row := captured[0]; row.IP != "203.0.113.7" {
+		t.Fatalf("应取最右起第一个非可信跳 203.0.113.7, got %q", row.IP)
+	}
+}
+
+// T6d：对端不在可信反代网段内 ⇒ 代理头一律不采信（直连方不能靠伪造 XFF 换 IP）。
+func TestXFFUntrustedPeerIgnored(t *testing.T) {
+	db := openLogDB(t)
+	var mu sync.Mutex
+	var captured []model.AccessLog
+	l := New(db, []string{"10.0.0.0/8"})
+	l.probe = func(r model.AccessLog) {
+		mu.Lock()
+		captured = append(captured, r)
+		mu.Unlock()
+	}
+	defer l.Stop()
+
+	h := l.Middleware()
+	c := app.NewContext(1)
+	// 对端是公网地址（不可信）
+	c.SetConn(&fakeConn{remote: fakeAddr{s: "203.0.113.200:12345"}})
+	c.Request.Header.SetMethod("GET")
+	c.Request.Header.Set("X-Forwarded-For", "1.2.3.4")
+	c.Request.URI().SetPath("/api/v1/sessions/sess-1")
+	h(context.Background(), c)
+
+	time.Sleep(50 * time.Millisecond)
+	mu.Lock()
+	defer mu.Unlock()
+	if len(captured) != 1 {
+		t.Fatalf("应采集 1 条, got %d", len(captured))
+	}
+	if row := captured[0]; row.IP != "203.0.113.200" {
+		t.Fatalf("不可信对端应记直连地址 203.0.113.200, got %q", row.IP)
 	}
 }
 

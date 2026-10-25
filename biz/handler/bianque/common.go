@@ -7,8 +7,6 @@ package bianque
 import (
 	"context"
 	"encoding/json"
-	"git.enjoye.top/enjoydream/bianque/internal/conf"
-	"net"
 	"strings"
 
 	"github.com/cloudwego/hertz/pkg/app"
@@ -16,6 +14,7 @@ import (
 	"gorm.io/gorm"
 
 	mw "github.com/oekit/middleware"
+	"github.com/oekit/pkg/convert"
 	ekiterrors "github.com/oekit/pkg/errors"
 
 	"github.com/oagentkit/rag"
@@ -71,8 +70,8 @@ type Deps struct {
 	Log  logx.Logger
 	// Authn 鉴权器（requireAdmin 分档语义依赖其 Enabled 态；测试直构可为 nil=视同关闭）。
 	Authn *auth.Authenticator
-	// TrustedProxies 可信反代网段（XFF 采信边界；nil/空=一律不信任 X-Forwarded-For）。
-	TrustedProxies []*net.IPNet
+	// TrustedProxies 可信反代网段（XFF 采信边界；CIDR 形态；nil/空=一律不信任 X-Forwarded-For）。
+	TrustedProxies []string
 }
 
 // deps 包级依赖；Init 必须在任何请求到达前调用（main 里先于 router 注册）。
@@ -119,33 +118,27 @@ func operatorOf(c *app.RequestContext) string {
 	return "anonymous"
 }
 
-// clientIP 客户端 IP：仅当 TCP 对端落在 deps.TrustedProxies 清单内才采信 X-Forwarded-For
-// （取最右一跳——最贴近的可信反代追加的即真实客户端）；否则一律用直连地址。缺省不信任
-// XFF：伪造 XFF 可重置匿名 IP 配额（2026-09-22 安全批收口）；反代部署须在 conf
-// security.trusted_proxies 声明反代地址。
+// clientIP 客户端 IP：采信判定与 XFF 解析都委托上游 oekit/pkg/convert.ResolveClientIP
+// ——与 net/http 侧同一份实现。此前 biz/handler 与 internal/accesslog 各抄了一份
+// 判定逻辑，两份实现漂移的后果是「一处采信 X-Forwarded-For、另一处记直连地址」，
+// 即访问日志与风控看到的是两个不同的客户端 IP；收编后两侧共用同一份实现。
+//
+// 采信规则（上游口径）：仅当 TCP 对端落在 deps.TrustedProxies 清单内才采信代理头；
+// XFF 从右向左扫描、取第一个非可信跳（多反代链下中间代理地址不再被当成客户端 IP）；
+// XFF 缺失时回退对端地址。缺省不信任代理头：伪造 XFF 可重置匿名 IP 配额
+// （2026-09-22 安全批收口）；反代部署须在 conf security.trusted_proxies 声明反代地址。
+//
+// **不采信 X-Real-IP**（显式传空）：本仓部署在集群内 Higress(Envoy) 网关之后，
+// 网关默认不写 X-Real-IP 但会**原样透传**客户端自带的该头 ⇒ 采信它等于让客户端
+// 任意改写自己的客户端 IP（重置匿名 IP 配额 / 改写审计归因）。上游该缺口已记录
+// 在 oekit/pkg#106。
 func clientIP(c *app.RequestContext) string {
-	remote := remoteIP(c)
-	if xff := string(c.GetHeader("X-Forwarded-For")); xff != "" && ipTrusted(remote) {
-		if i := strings.LastIndexByte(xff, ','); i >= 0 {
-			xff = xff[i+1:]
-		}
-		return strings.TrimSpace(xff)
-	}
-	return remote
-}
-
-// remoteIP TCP 对端地址（去端口）。
-func remoteIP(c *app.RequestContext) string {
-	addr := c.RemoteAddr().String()
-	if i := strings.LastIndexByte(addr, ':'); i > 0 {
-		addr = addr[:i]
-	}
-	return strings.Trim(addr, "[]")
-}
-
-// ipTrusted 对端地址是否落在可信反代网段内。
-func ipTrusted(remote string) bool {
-	return conf.TrustedProxyContains(deps.TrustedProxies, remote)
+	return convert.ResolveClientIP(
+		c.RemoteAddr().String(),
+		string(c.GetHeader("X-Forwarded-For")),
+		"",
+		deps.TrustedProxies,
+	)
 }
 
 // viewerOf 请求查看者（身份隔离面单源）：登录态取 JWT sub+role；匿名以 X-Client-ID

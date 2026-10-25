@@ -3,7 +3,6 @@ package bianque
 
 import (
 	"context"
-	"net"
 	"testing"
 
 	"github.com/cloudwego/hertz/pkg/app"
@@ -27,7 +26,7 @@ func TestAnonIPRateGuard(t *testing.T) {
 		t.Fatal("perMin<=0 应返回 nil（显式关）")
 	}
 
-	deps.TrustedProxies = []*net.IPNet{{IP: net.IPv4zero, Mask: net.CIDRMask(0, 32)}}
+	deps.TrustedProxies = []string{"0.0.0.0/0"}
 	defer func() { deps.TrustedProxies = nil }()
 
 	h := AnonIPRateGuard(3)

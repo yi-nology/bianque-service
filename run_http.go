@@ -7,7 +7,6 @@ import (
 	"crypto/subtle"
 	"database/sql"
 	"fmt"
-	"net"
 	"strings"
 	"time"
 
@@ -39,7 +38,7 @@ import (
 // 须挂 auth 之后（身份取自其上下文注入）；异步批量落库——AddResource 注册在调用方
 // （hertz/db 之后，逆序关停 = hertz 排空在途请求 → flush 尾批 → 才关 DB）。
 func buildHTTPServer(rootCtx context.Context, cfg *conf.Config, log logx.Logger, authn *bianqueauth.Authenticator,
-	trustedNets []*net.IPNet, db *gorm.DB, sqlDB *sql.DB,
+	trustedCIDRs []string, db *gorm.DB, sqlDB *sql.DB,
 	effectiveMCP map[string]conf.MCPServer, pool *agentkitmcp.Pool) (*server.Hertz, *accesslog.Logger) {
 	h := server.Default(
 		server.WithHostPorts(fmt.Sprintf("%s:%d", cfg.Server.Host, cfg.Server.Port)),
@@ -114,7 +113,7 @@ func buildHTTPServer(rootCtx context.Context, cfg *conf.Config, log logx.Logger,
 	}
 	var accessLogger *accesslog.Logger
 	if cfg.AccessLogOn() {
-		accessLogger = accesslog.New(db, trustedNets)
+		accessLogger = accesslog.New(db, trustedCIDRs)
 		accessLogger.RunCleaner(rootCtx, cfg.AccessLog.RetentionDays)
 		h.Use(accessLogger.Middleware())
 		log.Infof("访问行为日志已启用（保留 %d 天）", cfg.AccessLog.RetentionDays)

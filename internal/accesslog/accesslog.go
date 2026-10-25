@@ -5,15 +5,14 @@ package accesslog
 
 import (
 	"context"
-	"git.enjoye.top/enjoydream/bianque/internal/conf"
 	"log"
-	"net"
 	"regexp"
 	"strings"
 	"sync/atomic"
 	"time"
 
 	"github.com/cloudwego/hertz/pkg/app"
+	"github.com/oekit/pkg/convert"
 	"gorm.io/gorm"
 
 	bianqueauth "git.enjoye.top/enjoydream/bianque/internal/auth"
@@ -32,8 +31,8 @@ type Logger struct {
 	fail  atomic.Int64 // flush 失败计数（DB 抖动/关停时序异常；配合日志定位缺口）
 	done  chan struct{}
 	probe func(model.AccessLog) // 测试钩子（nil=仅落库）
-	// trusted 可信反代网段（XFF 采信边界；nil=不信任 X-Forwarded-For，IP 记直连地址）。
-	trusted []*net.IPNet
+	// trusted 可信反代网段（XFF 采信边界；CIDR 形态；nil=不信任 X-Forwarded-For，IP 记直连地址）。
+	trusted []string
 }
 
 // 频道与批量参数：chan 1024 条余量（突发不丢）、批 64 条或 500ms flush 一次。
@@ -48,7 +47,7 @@ var skipPrefixes = []string{"/health", "/ping", "/metrics", "/assets", "/console
 
 // New 构造并启动异步落库 worker（Stop 收尾）。trusted 为可信反代网段（可 nil=不信任
 // X-Forwarded-For，IP 列记直连地址）。
-func New(db *gorm.DB, trusted []*net.IPNet) *Logger {
+func New(db *gorm.DB, trusted []string) *Logger {
 	l := &Logger{db: db, ch: make(chan model.AccessLog, chanSize), done: make(chan struct{}), trusted: trusted}
 	go l.worker()
 	return l
@@ -185,22 +184,22 @@ func (l *Logger) RunCleaner(ctx context.Context, retentionDays int) {
 	}()
 }
 
-// clientIP 客户端 IP：仅当 TCP 对端落在可信反代网段内才采信 X-Forwarded-For（取最右
-// 一跳，与 handler 层 clientIP 同语义）；否则直连地址。RemoteIP 列恒记对端，供甄别。
+// clientIP 客户端 IP：与 handler 层共用上游 oekit/pkg/convert.ResolveClientIP
+// （同一份实现——此前两侧各抄一份判定逻辑，漂移的后果是「一处采信
+// X-Forwarded-For、另一处记直连地址」，即访问日志与风控看到两个客户端 IP）。
+//
+// 采信规则（上游口径）：仅当 TCP 对端落在可信反代网段内才采信 XFF；XFF 从右向左
+// 扫描取第一个非可信跳；XFF 缺失时回退对端地址。RemoteIP 列恒记对端，供甄别。
+//
+// 不采信 X-Real-IP（显式传空）——网关会原样透传客户端自带的该头，采信它等于让
+// 客户端任意改写自己的客户端 IP（上游缺口记录在 oekit/pkg#106）。
 func (l *Logger) clientIP(c *app.RequestContext) string {
-	remote := remoteIP(c)
-	if xff := string(c.GetHeader("X-Forwarded-For")); xff != "" && l.ipTrusted(remote) {
-		if i := strings.LastIndexByte(xff, ','); i >= 0 {
-			xff = xff[i+1:]
-		}
-		return trunc(strings.TrimSpace(xff), 64)
-	}
-	return trunc(remote, 64)
-}
-
-// ipTrusted 对端是否在可信反代网段内。
-func (l *Logger) ipTrusted(remote string) bool {
-	return conf.TrustedProxyContains(l.trusted, remote)
+	return trunc(convert.ResolveClientIP(
+		c.RemoteAddr().String(),
+		string(c.GetHeader("X-Forwarded-For")),
+		"",
+		l.trusted,
+	), 64)
 }
 
 // remoteIP 直连地址（去端口）。

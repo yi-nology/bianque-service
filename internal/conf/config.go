@@ -780,9 +780,14 @@ func (c *Config) ExampleSecretLeaks() []string {
 // AuthEnabled 鉴权总闸（nil=缺省开，secure by default）。
 func (c *Config) AuthEnabled() bool { return c.Auth.Enabled == nil || *c.Auth.Enabled }
 
-// TrustedProxyNets 可信反代网段（解析失败的项跳过——配置错误不拦启动，只降级为不信任）。
-func (c *Config) TrustedProxyNets() []*net.IPNet {
-	var out []*net.IPNet
+// TrustedProxyCIDRs 可信反代网段（CIDR 形态；裸 IP 归一为 /32）。
+//
+// 形态是 CIDR 字符串而非 net.IPNet：客户端 IP 解析收编到上游
+// oekit/pkg/convert.ResolveClientIP 后，可信代理清单以 CIDR 字符串入参。
+//
+// 解析失败的项跳过——配置错误不拦启动，只降级为不信任。
+func (c *Config) TrustedProxyCIDRs() []string {
+	var out []string
 	for _, s := range c.Security.TrustedProxies {
 		s = strings.TrimSpace(s)
 		if s == "" {
@@ -791,33 +796,11 @@ func (c *Config) TrustedProxyNets() []*net.IPNet {
 		if !strings.Contains(s, "/") {
 			s += "/32"
 		}
-		if _, ipnet, err := net.ParseCIDR(s); err == nil {
-			out = append(out, ipnet)
+		if _, _, err := net.ParseCIDR(s); err == nil {
+			out = append(out, s)
 		}
 	}
 	return out
-}
-
-// TrustedProxyContains 判定某远端地址是否落在可信反代网段内（XFF 采信边界）。
-//
-// 为什么与 TrustedProxyNets 放在一起：**解析与判定必须同源**。此前 biz/handler
-// （XFF 采信）与 internal/accesslog（访问日志记 IP）各抄了一份判定逻辑——
-// 两份实现漂移的后果是「一处采信 X-Forwarded-For、另一处记直连地址」，
-// 即访问日志与风控看到的是两个不同的客户端 IP。
-func TrustedProxyContains(nets []*net.IPNet, remote string) bool {
-	if len(nets) == 0 {
-		return false
-	}
-	ip := net.ParseIP(remote)
-	if ip == nil {
-		return false
-	}
-	for _, n := range nets {
-		if n.Contains(ip) {
-			return true
-		}
-	}
-	return false
 }
 
 // IsolationEnabled 会话隔离开关（nil=缺省开）。

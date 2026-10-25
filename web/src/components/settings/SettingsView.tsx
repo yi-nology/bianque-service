@@ -21,6 +21,7 @@ import { MemoryView } from '../memory/MemoryView';
 import { CredentialsView } from '../credentials/CredentialsView';
 import { AccessLogsView } from '../admin/AccessLogsView';
 import { AuditLogsView } from '../admin/AuditLogsView';
+import { DiagnosticsView } from '../admin/DiagnosticsView';
 import { UsersView } from '../admin/UsersView';
 import { InvitesView } from '../admin/InvitesView';
 import { TeamsView } from '../admin/TeamsView';
@@ -49,6 +50,7 @@ const ASSET_PANES: Record<string, ComponentType> = {
   invites: InvitesView,
   teams: TeamsView,
   evals: EvalsView,
+  diagnostics: DiagnosticsView,
 };
 
 // 治理/通知提交载荷（数值 0/空串=回落文件基座）。

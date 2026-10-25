@@ -34,6 +34,7 @@ import { KnowledgeView } from './components/knowledge/KnowledgeView';
 import { SettingsView } from './components/settings/SettingsView';
 import { AccessLogsView } from './components/admin/AccessLogsView';
 import { AuditLogsView } from './components/admin/AuditLogsView';
+import { DiagnosticsView } from './components/admin/DiagnosticsView';
 import { UsersView } from './components/admin/UsersView';
 import { InvitesView } from './components/admin/InvitesView';
 import { TeamsView } from './components/admin/TeamsView';
@@ -82,6 +83,7 @@ const VIEW_PANES: Record<Exclude<AssetView, 'sessions'>, ReactNode> = {
   settings: <SettingsView />,
   accesslogs: <AccessLogsView />,
   auditlogs: <AuditLogsView />,
+  diagnostics: <DiagnosticsView />,
   users: <UsersView />,
   invites: <InvitesView />,
   teams: <TeamsView />,

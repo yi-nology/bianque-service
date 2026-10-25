@@ -11,7 +11,9 @@ const SESSION_COLORS: Record<string, string> = {
   cancelled: 'default',
 };
 
-const SESSION_LABELS: Record<string, string> = {
+// 会话状态标签词表（**导出**：非标签面（命令面板等纯文本位）也用人话，不再直出
+// 英文枚举——批次四百四十七）。未知取值原样透出（协议新增档位不会显示空白）。
+export const SESSION_LABELS: Record<string, string> = {
   created: '已创建',
   running: '运行中',
   waiting_approval: '待审批',
@@ -44,6 +46,12 @@ const STEP_LABELS: Record<string, string> = {
   failed: '失败',
   interrupted: '已中断',
 };
+
+// sessionStatusPlain 会话状态的人话（纯文本位用；标签位用 SessionStatusTag）。
+export function sessionStatusPlain(status?: string | null, fallback = ''): string {
+  if (!status) return fallback;
+  return SESSION_LABELS[status] ?? status;
+}
 
 export function SessionStatusTag({ status }: { status: string }) {
   return (

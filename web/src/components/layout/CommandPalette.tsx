@@ -24,6 +24,7 @@ import { useSessionStore } from '../../store/sessionStore';
 import type { SessionSummaryView } from '../../types/api';
 import { lsGetJSON, lsRemove, lsSetJSON } from '../../utils/localStorage';
 import { isTerminalStatus } from '../../utils/sessionStatus';
+import { sessionStatusPlain } from '../shared/StatusTag';
 
 const HISTORY_KEY = 'bianque:cmdk-history';
 const HISTORY_MAX = 12;
@@ -211,7 +212,8 @@ export function CommandPalette() {
           <span style={{ flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
             <HighlightText text={s.title || s.case_id} query={effectiveText} />
             <Typography.Text type="secondary" style={{ fontSize: 11, marginLeft: 8 }}>
-              {s.status}
+              {/* 批次四百四十七：状态走人话词表（此前直出英文枚举，运维要自己翻译） */}
+              {sessionStatusPlain(s.status, s.status)}
             </Typography.Text>
           </span>
           <Tag style={{ marginRight: 0 }}>会话</Tag>

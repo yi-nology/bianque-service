@@ -8,6 +8,7 @@ import { useEffect, useState } from 'react';
 import type { SessionView } from '../../types/api';
 import type { WireEvent } from '../../types/domain';
 import { useSessionStore } from '../../store/sessionStore';
+import { SessionElapsedChip } from './SessionElapsedChip';
 import { useAuthStore } from '../../store/authStore';
 import { useAssetNav } from '../../store/assetNavStore';
 import { useExpertsStore } from '../../store/expertsStore';
@@ -267,6 +268,9 @@ export function SessionHeader({ session, readonly = false }: { session: SessionV
               <BianquePulse />
             </Tooltip>
           )}
+          {/* 耗时构成（批次四百四十七）：端到端 = 执行 + 审批等待——只显示总耗时会把
+              「人工审批的 7 分钟」误读成「平台慢 8 分钟」（台账 §2.3）。 */}
+          <SessionElapsedChip />
           <b className="session-topbar-title">{session.title || session.case_id}</b>
           {session.cluster ? (
             <Tooltip title="K8s 诊断目标集群（kubeconfig 凭证名）：经 k8sgpt 面做集群只读诊断">

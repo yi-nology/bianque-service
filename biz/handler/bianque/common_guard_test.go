@@ -66,3 +66,43 @@ func TestShareApprovalReadAllowed(t *testing.T) {
 		}
 	}
 }
+
+// TestRequirePermAuthOffSemantics requirePerm 的 **auth-off（受信网络模式）**语义
+// （批次四百四十六：e2e 实弹抓出来的真实回归）。
+//
+// ⭐ 回归本体：requirePerm 初版在鉴权总闸关闭时**一律放行** ⇒ **user 档在受信网络
+// 模式下能碰管理面**（A76 段「访问日志 user 应 403」红）。
+// ⇒ 正确语义（与 requireAdmin 同款）：
+//   - 总闸开：无该能力 ⇒ 拒（不论角色）；
+//   - 总闸关：**登录身份**但无该能力 ⇒ 仍拒（低权账户不得因总闸关闭而获得管理面）；
+//     匿名 ⇒ 放行（受信网络里匿名=运维）。
+func TestRequirePermAuthOffSemantics(t *testing.T) {
+	mk := func(role string) *app.RequestContext {
+		c := &app.RequestContext{}
+		if role != "" {
+			c.Set(auth.OperatorContextKey, "alice")
+			c.Set(auth.RoleContextKey, role)
+		}
+		return c
+	}
+	oldAuthn := deps.Authn
+	defer func() { deps.Authn = oldAuthn }()
+
+	// ① 总闸开：user 无审计读能力 ⇒ 拒；admin ⇒ 放行。
+	deps.Authn = auth.New(auth.Config{Enabled: true, JWTSecret: "perm-guard-secret-0123456789"})
+	if requirePerm(context.Background(), mk(auth.RoleUser), auth.PermAuditRead) {
+		t.Fatal("总闸开：user 不该有审计读能力")
+	}
+	if !requirePerm(context.Background(), mk(auth.RoleAdmin), auth.PermAuditRead) {
+		t.Fatal("总闸开：admin 应有审计读能力")
+	}
+	// ② 总闸关（受信网络模式）：**登录身份**但无该能力 ⇒ 仍拒（回归点）。
+	deps.Authn = auth.New(auth.Config{Enabled: false, JWTSecret: "perm-guard-secret-0123456789"})
+	if requirePerm(context.Background(), mk(auth.RoleUser), auth.PermAuditRead) {
+		t.Fatal("总闸关：登录的 user 仍不该获得管理面（回归点）")
+	}
+	// ③ 总闸关 + 匿名 ⇒ 放行（受信网络里匿名=运维）。
+	if !requirePerm(context.Background(), mk(""), auth.PermAuditRead) {
+		t.Fatal("总闸关：匿名应放行（受信网络形态）")
+	}
+}

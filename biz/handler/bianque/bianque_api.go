@@ -2520,12 +2520,25 @@ func requireAdmin(ctx context.Context, c *app.RequestContext) bool {
 // ⚠️ 鉴权总闸关闭（受信网络模式）时与 requireAdmin 同语义放行匿名——
 // 受信网络里「匿名=运维」是既有产品语义，不在本守卫收紧。
 func requirePerm(ctx context.Context, c *app.RequestContext, perm bianqueauth.Permission) bool {
+	v := viewerOf(c)
 	if deps.Authn != nil && deps.Authn.Enabled() {
-		if !bianqueauth.Can(viewerOf(c).Role, perm) {
+		if !bianqueauth.Can(v.Role, perm) {
 			mw.Fail(ctx, c, ekiterrors.NewForbiddenError("无权执行该操作"))
 			return false
 		}
 		return true
+	}
+	// ⚠️ **auth-off（受信网络模式）必须与 requireAdmin 同语义**（批次四百四十六修复）：
+	// 登录身份但**不具备该能力** ⇒ 仍拒（低权账户不得因总闸关闭而获得管理面）；
+	// 匿名 ⇒ 放行（受信网络里匿名=运维）。
+	//
+	// ⭐ 这条是 **e2e 实弹抓出来的真实回归**：本函数初版在 auth-off 下一律放行
+	// ⇒ user 档在受信网络模式下能碰管理面（A76 段「访问日志 user 应 403」红）。
+	// ⇒ **纪律：把 requireAdmin 换成 requirePerm 时，必须逐条搬语义**——
+	// 「矩阵派生」的改写最容易在这里漏掉**鉴权总闸关闭**这一档。
+	if v.LoggedIn() && !bianqueauth.Can(v.Role, perm) {
+		mw.Fail(ctx, c, ekiterrors.NewForbiddenError("无权执行该操作"))
+		return false
 	}
 	return true
 }

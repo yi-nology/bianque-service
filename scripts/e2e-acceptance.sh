@@ -3262,7 +3262,15 @@ EP_VTOK=$(curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1
 EP_VH="Authorization: Bearer ${EP_VTOK}"
 [ "$(curl -s -m 5 -o /dev/null -w '%{http_code}' -X POST -H "${EP_VH}" -H 'Content-Type: application/json' "$BASE/api/v1/sessions" -d '{"input":"EP写闸探针","entry":"query","host":"localhost"}')" = "403" ] && pass "EP-9 viewer 写闸 403（建会话拦）" || fail "EP-9 viewer 写闸失效"
 [ "$(curl -s -m 5 -o /dev/null -w '%{http_code}' -H "${EP_VH}" "$BASE/api/v1/sessions")" = "200" ] && pass "EP-10 viewer 读面放行" || fail "EP-10 viewer 读面被误拦"
-[ "$(curl -s -m 5 -o /dev/null -w '%{http_code}' -X POST -H "${EP_VH}" -H 'Content-Type: application/json' "$BASE/api/v1/auth/password" -d '{"old_password":"ep-pass-123","new_password":"ep-pass-456"}')" = "200" ] && pass "EP-11 身份流程豁免（改密不被写闸拦）" || fail "EP-11 豁免面失效"
+# 改密响应**带续发 token**（批次四百四十五）：改密会递增令牌代次 ⇒ 该账号**所有**
+# 存量登录态作废（企业标准：改密后其它设备须重新登录）⇒ **调用方自己也必须换用新
+# token**（服务端在响应里回发一枚）。⇒ 本段后续断言一律用新 token。
+EP_PW_RESP=$(curl -s -m 5 -X POST -H "${EP_VH}" -H 'Content-Type: application/json' "$BASE/api/v1/auth/password" -d '{"old_password":"ep-pass-123","new_password":"ep-pass-456"}')
+EP_PW_CODE=$(echo "${EP_PW_RESP}" | jget "code")
+EP_NEWTOK=$(echo "${EP_PW_RESP}" | jget "data.token")
+[ "${EP_PW_CODE}" = "0" ] && pass "EP-11 身份流程豁免（改密不被写闸拦）" || fail "EP-11 豁免面失效: $(echo "${EP_PW_RESP}" | head -c 120)"
+[ -n "${EP_NEWTOK}" ] && pass "EP-11b 改密续发 token（代次递增后调用方原地续用）" || fail "EP-11b 改密未续发 token（调用方会被登出）"
+[ -n "${EP_NEWTOK}" ] && EP_VH="Authorization: Bearer ${EP_NEWTOK}"
 [ "$(curl -s -m 5 -o /dev/null -w '%{http_code}' -X POST -H "${EP_VH}" -H 'Content-Type: application/json' "$BASE/api/v1/users/ep-viewer/role" -d '{"role":"user"}')" = "403" ] && pass "EP-12 viewer 触管理面 403" || fail "EP-12 viewer 越权"
 
 # ③ 数据主体权利面：导出三档+删除匿名化+豁免面

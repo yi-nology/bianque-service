@@ -33,7 +33,7 @@ require (
 	github.com/oekit/bootstrap/nacos v0.3.7
 	github.com/oekit/concurrency v0.21.0
 	github.com/oekit/gormx v0.6.1
-	github.com/oekit/hertz v0.8.4
+	github.com/oekit/hertz v0.8.5
 	github.com/oekit/kitx v0.3.1
 	github.com/oekit/logx v0.7.1
 	github.com/oekit/metrics v0.1.9

@@ -53,7 +53,7 @@ type BianqueAPI interface {
 	// OIDC 回调：code 换 token → 验签 → 账号 link → 302 <console_redirect>?token=…（错误 ?error=…）
 	OidcCallback(ctx context.Context, req *auth.OidcCallbackReq) (r *common.EmptyResp, err error)
 	// 改密（登录态）
-	ChangePassword(ctx context.Context, req *auth.ChangePasswordReq) (r *common.EmptyResp, err error)
+	ChangePassword(ctx context.Context, req *auth.ChangePasswordReq) (r *auth.ChangePasswordView, err error)
 	// 生成邀请码（admin）
 	CreateInvite(ctx context.Context, req *auth.CreateInviteReq) (r *auth.InviteCodeView, err error)
 	// 邀请码列表（admin）
@@ -549,7 +549,7 @@ func (p *BianqueAPIClient) OidcCallback(ctx context.Context, req *auth.OidcCallb
 	}
 	return _result.GetSuccess(), nil
 }
-func (p *BianqueAPIClient) ChangePassword(ctx context.Context, req *auth.ChangePasswordReq) (r *common.EmptyResp, err error) {
+func (p *BianqueAPIClient) ChangePassword(ctx context.Context, req *auth.ChangePasswordReq) (r *auth.ChangePasswordView, err error) {
 	var _args BianqueAPIChangePasswordArgs
 	_args.Req = req
 	var _result BianqueAPIChangePasswordResult
@@ -2733,7 +2733,7 @@ func (p *bianqueAPIProcessorChangePassword) Process(ctx context.Context, seqId i
 	iprot.ReadMessageEnd()
 	var err2 error
 	result := BianqueAPIChangePasswordResult{}
-	var retval *common.EmptyResp
+	var retval *auth.ChangePasswordView
 	if retval, err2 = p.handler.ChangePassword(ctx, args.Req); err2 != nil {
 		x := thrift.NewTApplicationException(thrift.INTERNAL_ERROR, "Internal error processing ChangePassword: "+err2.Error())
 		oprot.WriteMessageBegin("ChangePassword", thrift.EXCEPTION, seqId)
@@ -13427,7 +13427,7 @@ func (p *BianqueAPIChangePasswordArgs) String() string {
 }
 
 type BianqueAPIChangePasswordResult struct {
-	Success *common.EmptyResp `thrift:"success,0,optional"`
+	Success *auth.ChangePasswordView `thrift:"success,0,optional"`
 }
 
 func NewBianqueAPIChangePasswordResult() *BianqueAPIChangePasswordResult {
@@ -13437,9 +13437,9 @@ func NewBianqueAPIChangePasswordResult() *BianqueAPIChangePasswordResult {
 func (p *BianqueAPIChangePasswordResult) InitDefault() {
 }
 
-var BianqueAPIChangePasswordResult_Success_DEFAULT *common.EmptyResp
+var BianqueAPIChangePasswordResult_Success_DEFAULT *auth.ChangePasswordView
 
-func (p *BianqueAPIChangePasswordResult) GetSuccess() (v *common.EmptyResp) {
+func (p *BianqueAPIChangePasswordResult) GetSuccess() (v *auth.ChangePasswordView) {
 	if !p.IsSetSuccess() {
 		return BianqueAPIChangePasswordResult_Success_DEFAULT
 	}
@@ -13511,7 +13511,7 @@ ReadStructEndError:
 }
 
 func (p *BianqueAPIChangePasswordResult) ReadField0(iprot thrift.TProtocol) error {
-	_field := common.NewEmptyResp()
+	_field := auth.NewChangePasswordView()
 	if err := _field.Read(iprot); err != nil {
 		return err
 	}

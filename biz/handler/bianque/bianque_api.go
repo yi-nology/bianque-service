@@ -2392,11 +2392,14 @@ func ChangePassword(ctx context.Context, c *app.RequestContext) {
 	if !bindReq(c, &req, "请求体非法") {
 		return
 	}
-	if err := deps.Users.ChangePassword(ctx, viewerOf(c).Identity, req.OldPassword, req.NewPassword); err != nil {
+	// 改密返回**续发 token**（批次四百四十四）：改密递增令牌代次 ⇒ 调用方自己那枚
+	// 也会作废 ⇒ 不续发就是「改完密码当场被登出」（引入代次机制时的行为回归）。
+	tok, err := deps.Users.ChangePassword(ctx, viewerOf(c).Identity, req.OldPassword, req.NewPassword)
+	if err != nil {
 		mw.Fail(ctx, c, err)
 		return
 	}
-	mw.SuccessResp(c, new(common.EmptyResp))
+	mw.SuccessResp(c, &auth.ChangePasswordView{Token: tok})
 }
 
 // CreateInvite .

@@ -347,19 +347,19 @@ func TestChangePasswordGuards(t *testing.T) {
 	if err := svc.SeedAdmin(ctx); err != nil {
 		t.Fatal(err)
 	}
-	err := svc.ChangePassword(ctx, "ghost", "oldpass", "newpass1")
+	_, err := svc.ChangePassword(ctx, "ghost", "oldpass", "newpass1")
 	if err == nil || httpStatus(t, err) != 401 {
 		t.Fatalf("账号不存在应 401, got %v", err)
 	}
 	// 旧口令错 → 401，且不得改口令。
-	wrongErr := svc.ChangePassword(ctx, "boss", "wrongpass", "newpass1")
+	_, wrongErr := svc.ChangePassword(ctx, "boss", "wrongpass", "newpass1")
 	if wrongErr == nil || httpStatus(t, wrongErr) != 401 {
 		t.Fatalf("旧口令错应 401, got %v", wrongErr)
 	}
 	if _, err := svc.Login(ctx, "boss", "seedpass", "", "1.2.3.4"); err != nil {
 		t.Fatalf("旧口令错后原口令应仍有效: %v", err)
 	}
-	shortErr := svc.ChangePassword(ctx, "boss", "seedpass", "12345")
+	_, shortErr := svc.ChangePassword(ctx, "boss", "seedpass", "12345")
 	if shortErr == nil || httpStatus(t, shortErr) != 400 {
 		t.Fatalf("新口令过短应 400, got %v", shortErr)
 	}

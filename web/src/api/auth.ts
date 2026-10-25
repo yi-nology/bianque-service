@@ -4,6 +4,7 @@
 import type {
   AccessLogListView,
   ChangePasswordReq,
+  ChangePasswordView,
   CreateInviteReq,
   InviteCodeView,
   InviteListView,
@@ -31,6 +32,7 @@ export type { AccessLogItemView } from '../types/api';
 export type {
   AccessLogListView,
   ChangePasswordReq,
+  ChangePasswordView,
   CreateInviteReq,
   InviteCodeView,
   InviteListView,
@@ -58,7 +60,9 @@ export function me(): Promise<MeView> {
   return get(`${BASE}/auth/me`);
 }
 
-export function changePassword(oldPassword: string, newPassword: string): Promise<void> {
+// changePassword 改密；返回**续发 token**（批次四百四十四）——服务端在改密时递增令牌
+// 代次（⇒ 所有存量登录态作废，含本机那一枚）⇒ 必须用新 token 续上，否则改完即登出。
+export function changePassword(oldPassword: string, newPassword: string): Promise<ChangePasswordView> {
   const body: ChangePasswordReq = { old_password: oldPassword, new_password: newPassword };
   return post(`${BASE}/auth/password`, body);
 }

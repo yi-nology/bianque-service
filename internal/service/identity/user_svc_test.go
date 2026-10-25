@@ -226,10 +226,10 @@ func TestChangePassword(t *testing.T) {
 	ctx := context.Background()
 	_ = svc.SeedAdmin(ctx)
 
-	if err := svc.ChangePassword(ctx, "boss", "wrong", "newpass1"); err == nil || httpStatus(t, err) != 401 {
+	if _, err := svc.ChangePassword(ctx, "boss", "wrong", "newpass1"); err == nil || httpStatus(t, err) != 401 {
 		t.Fatalf("旧口令错应 401, got %v", err)
 	}
-	if err := svc.ChangePassword(ctx, "boss", "seedpass", "newpass1"); err != nil {
+	if _, err := svc.ChangePassword(ctx, "boss", "seedpass", "newpass1"); err != nil {
 		t.Fatalf("改密失败: %v", err)
 	}
 	if _, err := svc.Login(ctx, "boss", "newpass1", "", "9.9.9.9"); err != nil {

@@ -6,7 +6,7 @@
 // ⇒ 强制面与出口必须同批落地（先有路，再设卡）。
 import { App as AntApp, Form, Input, Modal } from 'antd';
 import { useState } from 'react';
-import { errMsg } from '../../api/client';
+import { errMsg, setToken } from '../../api/client';
 import { changePassword } from '../../api/auth';
 import { useAuthStore } from '../../store/authStore';
 
@@ -20,7 +20,10 @@ export function ChangePasswordModal({ open, onClose }: { open: boolean; onClose:
     const v = await form.validateFields();
     setBusy(true);
     try {
-      await changePassword(v.old_password, v.new_password);
+      const res = await changePassword(v.old_password, v.new_password);
+      // ⭐ **换上新 token**（批次四百四十四）：服务端在改密时递增令牌代次 ⇒ 本机这枚
+      // 也作废了 ⇒ 不换就是「改完密码当场被登出」。
+      if (res?.token) setToken(res.token);
       // 改密完成 ⇒ 解除「初始口令」标记（与服务端 ClearMustChangePassword 同语义；
       // 服务端还递增了令牌代次 ⇒ 其它设备的存量登录态一并作废）。
       setDefaultPassword(false);

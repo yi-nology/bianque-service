@@ -57,7 +57,7 @@ func TestChangePasswordRevokesAllTokens(t *testing.T) {
 	}
 
 	// 改密 ⇒ 代次递增 ⇒ 旧 token 作废。
-	if err := svc.ChangePassword(ctx, "alice", "seedpass123", "newpass1234"); err != nil {
+	if _, err := svc.ChangePassword(ctx, "alice", "seedpass123", "newpass1234"); err != nil {
 		t.Fatalf("改密应成功: %v", err)
 	}
 	if !svc.IsTokenRevoked("alice", bianqueauth.RoleUser, 0) {
@@ -109,7 +109,7 @@ func TestIsTokenRevokedBoundaries(t *testing.T) {
 	if err := db.Model(&model.User{}).Where("username = ?", "alice").Update("pwd_hash", hash).Error; err != nil {
 		t.Fatal(err)
 	}
-	if err := svc.ChangePassword(ctx, "alice", "seedpass123", "newpass1234"); err != nil {
+	if _, err := svc.ChangePassword(ctx, "alice", "seedpass123", "newpass1234"); err != nil {
 		t.Fatalf("改密应成功: %v", err)
 	}
 	if !svc.IsTokenRevoked("alice", bianqueauth.RoleUser, 0) {
@@ -190,7 +190,7 @@ func TestMustChangePasswordFlag(t *testing.T) {
 	if err := db2.Model(&model.User{}).Where("id = ?", row.ID).Update("pwd_hash", mustHash(t, "admin")).Error; err != nil {
 		t.Fatal(err)
 	}
-	if err := svc2.ChangePassword(ctx, "admin", "admin", "Str0ng-Passw0rd!"); err != nil {
+	if _, err := svc2.ChangePassword(ctx, "admin", "admin", "Str0ng-Passw0rd!"); err != nil {
 		t.Fatalf("改密应成功: %v", err)
 	}
 	row, err = repo.GetUserByUsername(ctx, db2, "admin")
@@ -210,4 +210,47 @@ func mustHash(t *testing.T, p string) string {
 		t.Fatal(err)
 	}
 	return h
+}
+
+// TestChangePasswordReissuesToken 改密**续发** token（批次四百四十四）。
+//
+// ⭐ 为什么必须有：改密递增令牌代次 ⇒ 调用方自己那枚也作废 ⇒ 不续发就是「改完密码
+// 当场被登出」（**引入代次机制时的行为回归**，不是设计意图）。
+// ⇒ 续发一枚带**新代次**的 token：调用方原地续用，其它设备的存量 token 仍作废。
+func TestChangePasswordReissuesToken(t *testing.T) {
+	db := servicetest.OpenIsoDB(t)
+	if err := db.AutoMigrate(&model.User{}, &model.AuditLog{}, &model.Setting{}); err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	bianqueauth.New(bianqueauth.Config{Enabled: false, JWTSecret: "reissue-test-secret-0123456789", TokenTTL: time.Hour})
+	if err := servicetest.CreateLocalUser(ctx, db, "alice"); err != nil {
+		t.Fatal(err)
+	}
+	svc := NewUserSvc(db, 0)
+	hash, err := bcryptHash("seedpass123")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Model(&model.User{}).Where("username = ?", "alice").Update("pwd_hash", hash).Error; err != nil {
+		t.Fatal(err)
+	}
+	tok, err := svc.ChangePassword(ctx, "alice", "seedpass123", "newpass1234")
+	if err != nil {
+		t.Fatalf("改密应成功: %v", err)
+	}
+	if tok == "" {
+		t.Fatal("改密必须续发 token（否则调用方被登出 = 行为回归）")
+	}
+	row, err := repo.GetUserByUsername(ctx, db, "alice")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// 旧代次作废、新代次有效。
+	if !svc.IsTokenRevoked("alice", bianqueauth.RoleUser, 0) {
+		t.Fatal("改密前的代次应作废")
+	}
+	if svc.IsTokenRevoked("alice", bianqueauth.RoleUser, row.TokenEpoch) {
+		t.Fatal("续发 token 的代次应有效")
+	}
 }

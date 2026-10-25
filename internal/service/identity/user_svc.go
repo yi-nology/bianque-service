@@ -504,35 +504,41 @@ func invitePrefix(code string) string {
 }
 
 // ChangePassword 登录用户改密（旧口令核验；admin 改自己的也走此入口）。
-func (s *UserSvc) ChangePassword(ctx context.Context, username, oldPass, newPass string) error {
+// ChangePassword 改密；返回**续发的新 token**（批次四百四十四）。
+//
+// ⭐ 为什么必须续发：改密会递增令牌代次 ⇒ **调用方自己的 token 也会作废**（这正是
+// 「全量吊销」的本意：改密后所有存量登录态失效）⇒ 若不续发，用户改完密码当场被登出
+// （**这是引入代次机制带来的行为回归**，不是设计意图）。
+// ⇒ 续发一枚带**新代次**的 token：调用方原地续用，其它设备的存量 token 仍作废。
+func (s *UserSvc) ChangePassword(ctx context.Context, username, oldPass, newPass string) (string, error) {
 	u, err := repo.GetUserByUsername(ctx, s.db, username)
 	if err != nil {
-		return ekiterrors.NewUnauthorizedError("请先登录")
+		return "", ekiterrors.NewUnauthorizedError("请先登录")
 	}
 	if bcrypt.CompareHashAndPassword([]byte(u.PwdHash), []byte(oldPass)) != nil {
-		return ekiterrors.NewUnauthorizedError("旧密码错误")
+		return "", ekiterrors.NewUnauthorizedError("旧密码错误")
 	}
 	// 口令策略（批次四百四十二；与注册**同源**——此前这里是写死的 6 位，与注册的
 	// 6 位是两处独立数字 ⇒ 改密比注册宽松的口径漂移）。
 	if err := s.validatePassword(username, newPass); err != nil {
-		return err
+		return "", err
 	}
 	hash, err := bcrypt.GenerateFromPassword([]byte(newPass), bcrypt.DefaultCost)
 	if err != nil {
-		return err
+		return "", err
 	}
 	if err := repo.UpdateUserPassword(ctx, s.db, u.ID, string(hash)); err != nil {
-		return err
+		return "", err
 	}
 	// 令牌代次递增（批次四百四十三）：**改密 ⇒ 该账号所有存量 token 一次性作废**
 	// （企业标准：改密后其它设备必须重新登录；此前其它设备的旧 token 仍可用到
 	// TTL 12h —— 真实的吊销缺口）。
 	if err := repo.BumpTokenEpoch(ctx, s.db, u.ID); err != nil {
-		return err
+		return "", err
 	}
 	// 改密完成 ⇒ 解除「必须改密」标志（初始口令治理；批次四百四十三）。
 	if err := repo.ClearMustChangePassword(ctx, s.db, u.ID); err != nil {
-		return err
+		return "", err
 	}
 	// 代次变了 ⇒ 角色对账缓存里的代次作废（否则 30s 内仍按旧代次判定）。
 	s.roleMu.Lock()
@@ -541,7 +547,12 @@ func (s *UserSvc) ChangePassword(ctx context.Context, username, oldPass, newPass
 	s.roleMu.Unlock()
 	s.audit.Record(audit.AuditEntry{Actor: username, Role: u.Role, Action: audit.AuditAuthPasswordChange,
 		ResourceType: "user", ResourceID: username})
-	return nil
+	// 续发：带**新代次**的 token（代次已递增 ⇒ 旧 token 全部作废，这一枚是新身份）。
+	row, err := repo.GetUserByUsername(ctx, s.db, username)
+	if err != nil {
+		return "", err
+	}
+	return s.mint(username, row.Role, row.TokenEpoch)
 }
 
 // Me 当前 viewer 概要（前端刷新恢复态；匿名附剩余额度）。

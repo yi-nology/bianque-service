@@ -49,6 +49,15 @@ struct ChangePasswordReq {
     2: string new_password (api.body="new_password")
 }
 
+// ChangePasswordView 改密响应（批次四百四十四）。
+//
+// ⭐ **带续发 token**：改密会递增令牌代次（⇒ 所有存量登录态作废，含调用方自己那一枚）
+// ⇒ 不续发的话用户改完密码当场被登出（**引入代次机制时的行为回归**）⇒ 这里续发一枚
+// 带新代次的 token：调用方原地续用，其它设备的存量 token 仍作废。
+struct ChangePasswordView {
+    1: string token (api.json="token")
+}
+
 struct InviteCodeView {
     1: string code       (api.json="code")
     2: string created_by (api.json="created_by")

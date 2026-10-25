@@ -60,7 +60,7 @@ service BianqueAPI {
     common.EmptyResp OidcCallback(1: auth.OidcCallbackReq req) (api.get="/api/v1/auth/oidc/callback")
 
     // 改密（登录态）
-    common.EmptyResp ChangePassword(1: auth.ChangePasswordReq req) (api.post="/api/v1/auth/password")
+    auth.ChangePasswordView ChangePassword(1: auth.ChangePasswordReq req) (api.post="/api/v1/auth/password")
 
     // 生成邀请码（admin）
     auth.InviteCodeView CreateInvite(1: auth.CreateInviteReq req) (api.post="/api/v1/invites")

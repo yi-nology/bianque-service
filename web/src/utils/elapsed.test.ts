@@ -82,6 +82,11 @@ describe('formatElapsed', () => {
     expect(formatElapsed(63 * 60_000 + 5_000)).toBe('1h03m');
     expect(formatElapsed(50 * 3600_000)).toBe('2d02h');
   });
+  it('不足 1 秒 ⇒ 「<1s」（不显「0s」——像故障）', () => {
+    expect(formatElapsed(0)).toBe('<1s');
+    expect(formatElapsed(999)).toBe('<1s');
+    expect(formatElapsed(1000)).toBe('1s');
+  });
   it('非法/负值 ⇒ 破折号（不显 0 秒）', () => {
     expect(formatElapsed(-1)).toBe('—');
     expect(formatElapsed(Number.NaN)).toBe('—');

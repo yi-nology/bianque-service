@@ -22,6 +22,24 @@ import { getDiagnosticsBundle } from '../../api/diagnostics';
 
 type Bundle = Record<string, unknown>;
 
+/** 近 24h 会话摘要的人话化（已知键位翻成「新建 1 · 成功 1」；未知结构回退原文）。 */
+function sessionSummary(sessions: Record<string, unknown>): string {
+  const known: [string, string][] = [
+    ['created_24h', '新建'],
+    ['succeeded_24h', '成功'],
+    ['failed_24h', '失败'],
+    ['running_24h', '运行'],
+    ['cancelled_24h', '取消'],
+  ];
+  const parts = known
+    .filter(([k]) => typeof sessions[k] === 'number')
+    .map(([k, label]) => `${label} ${sessions[k]}`);
+  if (parts.length === 0) {
+    return Object.keys(sessions).length ? JSON.stringify(sessions) : '—';
+  }
+  return parts.join(' · ');
+}
+
 export function DiagnosticsView() {
   const { message } = AntApp.useApp();
   const [busy, setBusy] = useState(false);
@@ -127,7 +145,9 @@ export function DiagnosticsView() {
             </Descriptions.Item>
             <Descriptions.Item label="迁移账本">{migrations.length} 条</Descriptions.Item>
             <Descriptions.Item label="近 24h 会话">
-              {Object.keys(sessions).length ? str(sessions) : '—'}
+              {/* ⚠️ **不要直接吐 JSON 串**（实测目视：{"cancelled_24h":0,...} 对运维是噪音）
+                  ⇒ 已知键位翻成人话（新建/成功/失败/运行/取消），未知结构才回退原文。 */}
+              {sessionSummary(sessions)}
             </Descriptions.Item>
           </Descriptions>
         </Card>

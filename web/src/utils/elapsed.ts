@@ -127,6 +127,9 @@ export function computeSessionTiming(
  */
 export function formatElapsed(ms: number): string {
   if (!Number.isFinite(ms) || ms < 0) return '—';
+  // ⚠️ **不足 1 秒显「<1s」而不是「0s」**：mock/缓存命中的快路径会算出 0 毫秒，
+  // 「耗时 0s」在运维眼里像故障（像「计时器坏了」），而「<1s」是如实的。
+  if (ms < 1000) return '<1s';
   const total = Math.floor(ms / 1000);
   if (total < 60) return `${total}s`;
   const m = Math.floor(total / 60);

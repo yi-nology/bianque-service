@@ -42,6 +42,24 @@ import { AuditCollapse } from './AuditCollapse';
 
 const POLL_MS = 30_000;
 
+// KPI_BODY KPI 卡的**等高 + 卡内基线对齐**（批次四百四五十）：卡体等高后，**卡内**
+// 基线仍不齐——各卡内容行数不同（1 行 vs 3 行）⇒ 说明文字浮在中间、底部留白。
+// ⇒ 说明文字 `marginTop:'auto'` 贴底 ⇒ 主数字同一水平线、说明同一底线。
+//
+// ⚠️ **两个坑（都是实弹踩出来的）**：
+//  ① `styles` 是**语义化插槽**（root/header/body/…），不是任意 CSS 容器 ⇒ 必须写成
+//     `{ root: {...}, body: {...} }`（写成扁平对象 TS 报 TS2559）。
+//  ② body **不能**用 `height:100%`——Card 是 head+body 结构，body 占 100% 会连 head
+//     一起超出卡体高度 ⇒ 内容被裁（实弹：说明文字直接消失）。⇒ 正确形态是
+//     **root 纵向 flex + body `flex:1`**（占满 head 之外的剩余高度）。
+// ⚠️ **antd Card 的语义插槽没有 `root`**（只有 header/body/extra/actions/title/cover，
+//    见 antd/es/card/Card.d.ts 的 SemanticName）⇒ `styles.root` 既是 TS 错误、运行时
+//    也被忽略 ⇒ **根元素的 flex 只能走 `style`**（style 落在 Card 根 div 上）。
+const KPI_ROOT = { display: 'flex', flexDirection: 'column' } as const;
+const KPI_BODY = {
+  body: { flex: 1, display: 'flex', flexDirection: 'column' },
+} as const;
+
 export function OverviewView() {
   const navigate = useAssetNav((s) => s.navigate);
   const openSession = useAssetNav((s) => s.openSession);
@@ -160,16 +178,21 @@ export function OverviewView() {
         </Tooltip>
       </div>
 
-      <Row gutter={[12, 12]}>
+      {/* ⚠️ `align="stretch"`（批次四百四五十）：antd Row 的 Col 是 `display:block`
+          （实测）⇒ **不 stretch** ⇒ 每个 Col 高度 = 自身内容高度 ⇒ Card 的
+          `height:100%` 没有参照物 ⇒ 同排卡片**仍然不等高**（实测 118 vs 161）。
+          ⇒ Row 必须显式 `align="stretch"`（默认 start），Col 才被拉到行高，
+          Card 的 100% 才有意义。 */}
+      <Row gutter={[12, 12]} align="stretch">
         {/* 快速发起（批次四百四十九布局修）：说明文案缩短——md=4（1/6 宽）放不下
             长句，antd 会在窄列里把中文逐字竖排（目视复核在案：「很难看」）。
             ⇒ 文案压到 8 字内，竖排退化不成问题。 */}
         <Col xs={24} md={4}>
-          <Card size="small" title="快速发起" style={{ height: '100%' }}>
+          <Card size="small" title="快速发起" style={{ height: '100%', ...KPI_ROOT }} styles={KPI_BODY}>
             <Button type="primary" icon={<AlertOutlined />} onClick={() => openWelcome()} block>
               对话
             </Button>
-            <Typography.Text type="secondary" style={{ fontSize: 11, display: 'block', marginTop: 6 }}>
+            <Typography.Text type="secondary" style={{ fontSize: 11, display: 'block', marginTop: 'auto', paddingTop: 6 }}>
               描述现象即可
             </Typography.Text>
           </Card>
@@ -179,7 +202,8 @@ export function OverviewView() {
             size="small"
             hoverable
             onClick={() => navigate('approvals')}
-            style={{ height: '100%', ...(data.approvals_pending > 0 ? { borderColor: '#d48806' } : {}) }}
+            style={{ height: '100%', ...KPI_ROOT, ...(data.approvals_pending > 0 ? { borderColor: '#d48806' } : {}) }}
+            styles={KPI_BODY}
           >
             <Statistic
               title="待审批"
@@ -187,20 +211,20 @@ export function OverviewView() {
               valueStyle={data.approvals_pending > 0 ? { color: '#d48806' } : undefined}
               prefix={data.approvals_pending > 0 ? <ExclamationCircleFilled /> : undefined}
             />
-            <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+            <Typography.Text type="secondary" style={{ fontSize: 12, marginTop: 'auto' }}>
               {data.approvals_pending > 0 ? '点击进入审批中心' : '无挂起审批单'}
             </Typography.Text>
           </Card>
         </Col>
         <Col xs={12} md={5}>
-          <Card size="small" hoverable onClick={() => navigate('sessions')} style={{ height: '100%' }}>
+          <Card size="small" hoverable onClick={() => navigate('sessions')} style={{ height: '100%', ...KPI_ROOT }} styles={KPI_BODY}>
             <Statistic
               title="会话动态"
               value={ses.today}
               suffix={<Typography.Text type="secondary" style={{ fontSize: 12 }}>今日</Typography.Text>}
             />
             <Sparkline points={data.trend.map((t) => t.sessions)} />
-            <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+            <Typography.Text type="secondary" style={{ fontSize: 12, marginTop: 'auto' }}>
               {days} 日成功率 {successRateLabel}
               {sesExt && sesExt.completed > 0 && <DeltaBadge cur={sesExt.success_rate} prev={sesExt.success_rate_prev} />}
             </Typography.Text>
@@ -210,26 +234,26 @@ export function OverviewView() {
           </Card>
         </Col>
         <Col xs={12} md={4}>
-          <Card size="small" style={{ height: '100%' }}>
+          <Card size="small" style={{ height: '100%', ...KPI_ROOT }} styles={KPI_BODY}>
             <Statistic
               title="LLM 时延"
               value={latency && latency.samples > 0 ? latency.p50_ms : '—'}
               suffix={latency && latency.samples > 0 ? <Typography.Text type="secondary" style={{ fontSize: 12 }}>ms p50</Typography.Text> : undefined}
             />
-            <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+            <Typography.Text type="secondary" style={{ fontSize: 12, marginTop: 'auto' }}>
               {latency && latency.samples > 0 ? `p95 ${latency.p95_ms} ms · ${latency.samples} 样本` : '窗口内无 LLM 调用'}
             </Typography.Text>
           </Card>
         </Col>
         <Col xs={12} md={7}>
-          <Card size="small" style={{ height: '100%' }}>
+          <Card size="small" style={{ height: '100%', ...KPI_ROOT }} styles={KPI_BODY}>
             <Statistic
               title={`${days} 日成本`}
               value={fmtCost(u.cost_usd)}
               suffix={uExt && <DeltaBadge cur={u.cost_usd} prev={uExt.cost_usd_prev} betterWhen="down" />}
             />
             <Sparkline points={data.trend.map((t) => t.cost_usd)} color="#d48806" />
-            <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+            <Typography.Text type="secondary" style={{ fontSize: 12, marginTop: 'auto' }}>
               今日 {fmtCost(todayCost)} · 日均 {fmtCost(u.cost_usd / days)} · {u.sessions_7d} 会话 ·{' '}
               {(u.prompt_tokens + u.completion_tokens).toLocaleString()} tokens
             </Typography.Text>
@@ -240,7 +264,7 @@ export function OverviewView() {
         </Col>
       </Row>
 
-      <Row gutter={[12, 12]} style={{ marginTop: 12 }}>
+      <Row gutter={[12, 12]} align="stretch" style={{ marginTop: 12 }}>
         <Col xs={24} md={14}>
           <Card
             size="small"
@@ -301,7 +325,7 @@ export function OverviewView() {
       </Row>
 
       {/* 洞察面三卡（全角色，属主口径；nil=取数失败整卡隐藏） */}
-      <Row gutter={[12, 12]} style={{ marginTop: 12 }}>
+      <Row gutter={[12, 12]} align="stretch" style={{ marginTop: 12 }}>
         {failures && <FailureAttributionCard failures={failures} onOpenSessions={() => navigate('sessions')} />}
         <ActivityFeed items={activity} connected={activityConnected} onOpen={openSession} />
         {quality && <QualityCard quality={quality} />}

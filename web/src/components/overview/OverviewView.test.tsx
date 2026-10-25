@@ -146,6 +146,63 @@ describe('OverviewView', () => {
     expect(screen.getByText('io-analysis')).toBeTruthy();
   });
 
+  it('资产健康子卡等高 + 说明文字贴底（批次四百四五十：大小不一致的修复）', async () => {
+    // 卡体不撑满行高 ⇒ 高度随文案行数变化 ⇒ 五张子卡高低不齐（用户指画在案）。
+    // ⇒ 判据钉住两个**结构契约**（jsdom 无布局 ⇒ 不能断言像素高度）：
+    //   ① 每张子卡 Card 带 `height:100%`；
+    //   ② body 是 flex 列且说明文字 `marginTop:auto`（贴底 ⇒ 数字同一线、说明同一底线）。
+    useAuthStore.setState({ role: 'admin' });
+    const { container } = render(<OverviewView />);
+    await screen.findByText('资产健康');
+    const cards = Array.from(container.querySelectorAll('.ant-card-bordered')) as HTMLElement[];
+    // 资产健康区的 5 张子卡（外层「资产健康」卡不含 ant-card-bordered 子级）
+    const sub = cards.filter((c) => c.querySelector('.ant-card-head-title') === null);
+    expect(sub.length).toBeGreaterThanOrEqual(5);
+    for (const c of sub) {
+      expect(c.style.height).toBe('100%');
+    }
+    // 说明文字贴底：至少一张子卡的说明带 marginTop:auto
+    const autos = Array.from(container.querySelectorAll('.ant-card-body .ant-typography[style*="margin-top"]'));
+    expect(autos.length).toBeGreaterThan(0);
+  });
+
+  it('等高卡的根是纵向 flex + body 用 flex:1（防内容被裁）', async () => {
+    // ⚠️ **body 不能用 `height:100%`**——Card 是 head+body 结构，body 占 100% 会连
+    // head 一起超出卡体 ⇒ **内容被裁**（实弹：说明文字直接消失，而上面那条判据
+    // 仍全绿——它只查 height 与 marginTop，查不出裁切）。
+    // ⇒ 正确形态：Card **根**纵向 flex（走 `style`，因 antd Card 的语义插槽没有
+    // `root`）+ body `flex:1`（占满 head 之外的剩余高度）。
+    useAuthStore.setState({ role: 'admin' });
+    const { container } = render(<OverviewView />);
+    await screen.findByText('资产健康');
+    const cards = Array.from(container.querySelectorAll('.ant-card-bordered')) as HTMLElement[];
+    const sub = cards.filter((c) => c.querySelector('.ant-card-head-title') === null);
+    for (const c of sub) {
+      // 根：纵向 flex
+      expect(c.style.display).toBe('flex');
+      expect(c.style.flexDirection).toBe('column');
+      // body：flex:1（不是 height:100%）
+      const body = c.querySelector('.ant-card-body') as HTMLElement;
+      expect(body).toBeTruthy();
+      expect(body.style.flex).toBe('1 1 0%');
+      expect(body.style.height).not.toBe('100%');
+    }
+  });
+
+  it('等高行的 Row 必须 align=stretch（antd Col 是 display:block ⇒ 不 stretch）', async () => {
+    // ⚠️ **这是「卡体 height:100% 却仍然不等高」的根因**（实弹 CDP 实测：
+    // KPI 五卡 118 vs 161px）——antd 的 Col 是 `display:block`，**不随行高拉伸**
+    // ⇒ Card 的 100% 没有参照物 ⇒ Row 必须显式 `align="stretch"`（缺省是 start）。
+    // ⇒ 判据钉住 Row 的 align 属性（不钉住就会退化回「看起来差不多」的 start）。
+    useAuthStore.setState({ role: 'admin' });
+    const { container } = render(<OverviewView />);
+    await screen.findByText('资产健康');
+    const rows = Array.from(container.querySelectorAll('.ant-row')) as HTMLElement[];
+    // 至少三行带等高卡（KPI 行 / 最近会话+趋势行 / 洞察行）都应 stretch
+    const stretchRows = rows.filter((r) => r.className.includes('ant-row-stretch'));
+    expect(stretchRows.length).toBeGreaterThanOrEqual(3);
+  });
+
   it('最近会话行渲染相对时间（store 数据直落，批次一百五十二）', async () => {
     useSessionStore.setState({
       sessions: [

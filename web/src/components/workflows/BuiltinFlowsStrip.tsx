@@ -73,19 +73,28 @@ export function BuiltinFlowsStrip({
         </Typography.Text>
       }
     >
-      <Row gutter={[8, 8]}>
+      {/* align="stretch"：antd Col 是 display:block ⇒ 不 stretch ⇒ 卡高随描述行数
+          变化（底部按钮行错位，批次四百四五十）。 */}
+      <Row gutter={[8, 8]} align="stretch">
         {BUILT_IN_FLOWS.map((f) => {
           const schedules = automations.filter((a) => a.entry === f.entry && a.enabled).length;
           return (
             <Col xs={12} md={6} key={f.entry}>
-              <Card size="small" style={{ height: '100%' }}>
+              {/* 等高 + 底部按钮行对齐（批次四百四五十）：各内置流程的描述长短不一
+                  （有的两行、有的三行）⇒ 卡体等高后底部按钮行错位 ⇒ body 撑满 +
+                  按钮行 `marginTop:'auto'` 贴底。 */}
+              <Card
+                size="small"
+                style={{ height: '100%', display: 'flex', flexDirection: 'column' }}
+                styles={{ body: { flex: 1, display: 'flex', flexDirection: 'column' } }}
+              >
                 <Space direction="vertical" size={4} style={{ width: '100%' }}>
                   <Space size={6}>
                     <b style={{ fontSize: 13 }}>{f.name}</b>
                     <Tag color="default" style={{ marginInlineEnd: 0, fontSize: 11, lineHeight: '16px' }}>内置 · 代码流</Tag>
                   </Space>
                   <Typography.Text type="secondary" style={{ fontSize: 11 }}>{f.desc}</Typography.Text>
-                  <Space size={8} wrap>
+                  <Space size={8} wrap style={{ marginTop: 'auto' }}>
                     <Button
                       size="small"
                       type="link"

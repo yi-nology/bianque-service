@@ -72,12 +72,15 @@ export function UsageReportCard({ isAdmin: adminProp }: { isAdmin: boolean }) {
   const [teamSlug, setTeamSlug] = useState<string>('');
 
   const canView = isAdmin || teams.length > 0;
+  // 依赖**派生值**而非 teams 数组身份：数组身份随每次渲染变化 ⇒ 直接依赖它会让
+  // effect 反复重拉（eslint exhaustive-deps 报的正是这个）。
+  const scopeSlug = isAdmin ? teamSlug : teamSlug || teams[0]?.slug || '';
   useEffect(() => {
     if (!canView) return;
-    void getUsageReport(7, isAdmin ? teamSlug : teamSlug || teams[0]?.slug || '')
+    void getUsageReport(7, scopeSlug)
       .then(setReport)
       .catch(() => setFailed(true)); // 非投影面失败静默（卡不出现即是语义）
-  }, [canView, isAdmin, teamSlug, teams.length]);
+  }, [canView, scopeSlug]);
 
   if (!canView || failed) return null;
 

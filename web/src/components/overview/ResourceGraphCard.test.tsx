@@ -12,7 +12,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 //
 // ⚠️ mock 的签名要与被 mock 的导出**同型**（否则 `pnpm build` 的 tsc 报 TS2556
 // 展开参数类型不匹配——`npx tsc -p tsconfig.json` 不含测试文件，**抓不到**这处）。
-const { graph, getResourceGraph } = vi.hoisted(() => {
+const { getResourceGraph } = vi.hoisted(() => {
   const g = {
     nodes: [
       { id: 'host:web-01', kind: 'host', label: 'web-01', sessions: 3, failed: 1, last_at: '' },
@@ -28,7 +28,7 @@ const { graph, getResourceGraph } = vi.hoisted(() => {
     sessions: 4,
     truncated: false,
   };
-  return { graph: g, getResourceGraph: vi.fn(async (_days?: number) => g) };
+  return { getResourceGraph: vi.fn(async (_days?: number) => g) };
 });
 
 vi.mock('../../api/resourceGraph', () => ({ getResourceGraph }));

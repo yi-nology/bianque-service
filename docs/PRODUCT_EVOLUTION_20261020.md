@@ -10701,3 +10701,106 @@ return toolfail.PolicyOf(toolfailpolicy.Disposition(err)).Retryable
   「模型档案与角色分配」区每个档案一行（档案名/接口地址/模型名/API Key/Key 环境变量名/
   备份模型），「添加模型档案」可增档案；档案名就是**角色分配**三个槽（快速模型（切片）/
   深度思考模型/裁决模型（结论合议））下拉里的引用名。
+
+### 8.93 本轮（2026-10-26 00:20–02:10）：**外部接入面：工作流 × 可嵌入聊天挂件**（批次四百五十一）
+
+> 用户令「添加一个外部接入 能快速的嵌入其他程序 然后能复用我现在的一些工作流 然后基于工作流进行二次提问等等」，
+> 追加「外观有点像智能客服 点击一个小气泡 然后弹出右侧一个对话框之类的 你好好设计下 并实现」。
+> 落点：新增 `internal/extapi`（REST+SSE）+ `internal/extapi/assets`（挂件）+ `sdk/bianque`（零依赖客户端）。
+
+#### 8.93.1 ⭐ 先把缺口盘清楚：引擎侧早就有能力，缺的只是**对外一层薄壳 + 一个能看见的界面**
+
+仓内已有三块对外形态，逐一核对（**不凭印象**）：
+
+| 形态 | 面向 | 核对结论（逐行读实现） |
+|---|---|---|
+| `mcpserver`（MCP 六工具） | AI 客户端编排 | `create_session` 的 `entry` 白名单是 incident/patrol/query/healthcheck ⇒ **跑不了工作流（链）**；`append_input` 只是往任意会话排队，没有「基于工作流结论」的语义面 |
+| `openaicompat`（OpenAI chat） | OpenAI SDK / IDE | **无状态**：`handleChatCompletions` 每个请求建一次性会话 ⇒ 没有 run 句柄 ⇒ 同一工作流上下文里追问**做不到** |
+| `acp`（stdio 桥） | IDE | 钉死单专家、单轮 |
+
+而引擎侧能力**早齐了**：`chain.ChainSvc.Run` 建 `entry=chain` 的会话（粘性列钉链 slug）、
+`session.SessionSvc.InjectInput` 三路准入（终态续跑 / 排队 / 接管）——**缺的不是引擎，是壳**。
+⇒ 本轮只做壳，不改编排语义（改动面越小，能被验证的边界越清楚）。
+
+#### 8.93.2 二次提问的语义**钉死**：同会话续跑 ≠ 新建会话
+
+`POST /v1/runs/{id}/questions` 走 `InjectInput`（同会话续跑）：工作流此前采集到的事实、
+链的节点历史、记忆召回**全在同一会话里** ⇒ 问的是「基于这次工作流结论」。
+⚠️ 另起会话的实现会让上下文全丢——那不是「二次提问」，是「重新问一遍」，两者不可混用。
+⚠️ 连带一个**判据面**的坑：终态续跑**不清** `final_report`（`ReopenTerminalSession` 只改
+status/owner）⇒ 若不比对提问前后的报告快照，**会把上一轮的旧报告当成本轮答复返回**
+⇒ 判据里显式取「提问前报告」快照，只认**变化过的**那份为本轮产出。
+
+#### 8.93.3 治理口径与既有形态对齐（装包≠开洞）
+
+缺省硬关（`ext_api.enabled=false` ⇒ 零监听零行为）/ token 必填（enabled 而 token 空 ⇒ 启动失败）/
+机器身份（新增 `model.CreatorExtAPI="extapi:"`，进 `IsMachineCreator` ⇒ 不进配额、不置目标反问，
+派发优先级按人工交互档——同步客户端在等回复）/ **policy 钉 plan**（外部程序没有审批面 ⇒
+confirm 类工具只出方案不执行；钉 confirm 会把会话永远卡在 `waiting_approval`，
+钉 full/auto 等于给外部程序开直执行后门 ⇒ plan 是唯一自洽档）/ **CORS 缺省不放行**
+（跨源嵌入须显式登记 `allowed_origins`）。
+
+#### 8.93.4 ⭐ 路由面踩坑：**工作流 slug 含斜杠**，Go 路由通配符只吃一段
+
+slug 形如 `workflow/custom/x` ⇒ `POST /v1/workflows/{slug}/runs` 里 `{slug}` 匹配不到多段路径
+（实测：未编码 ⇒ 404/405；`%2F` 编码 ⇒ Go 1.22 的 ServeMux 确实按单段解出来，202 正常）。
+⇒ **主推「工作流放请求体」的 `POST /v1/runs`**（body 带 `workflow`），路径形态保留为 REST 别名。
+**纪律**：设计对外路径前先问「标识符里有没有斜杠」——本仓的工作流/专家 slug 都有。
+
+#### 8.93.5 ⭐⭐ 目视复核抓到三个**判据抓不到**的真缺陷（界面交付前必须目视）
+
+起临时假服务端 + 真浏览器实跑（气泡 → 面板 → 流式 → 追问）：
+
+1. **宿主样式漏进挂件 ⇒ 图标消失**：宿主页一句 `button { padding: 0 18px }` 漏进挂件，
+   把发送按钮内容盒压成 0 ⇒ SVG 被 flex 挤成 0 宽 ⇒ **看起来像「图标没画出来」**。
+   ⚠️ 类名前缀挡不住这个（宿主可以写 `button {}` / `* {}`）⇒ 改挂 **Shadow DOM**
+   （宿主样式进不来、挂件样式出不去），并让 CSS 自带 `box-sizing` 与控件 padding 复位
+   （万一有人把样式单独拷进非 shadow 环境也不塌）。
+2. **空态没在首条消息时移除**：空态是垂直居中布局（`margin:auto`）⇒ 消息被顶到**折叠线以下**
+   ⇒ 面板里只看得见空态、看不见对话（纯函数判据与后端用例都验不出来）。
+3. **副标题停在「运行中」**：轮跑完后标题不改 ⇒ 人以为还在跑。
+
+⇒ 纪律再确认一次：**界面交付前必须目视一次**——单测验「算得对不对」，验不了「看起来是不是坏了」。
+
+#### 8.93.6 验证
+
+- 后端 10 条用例（鉴权三态 / 静态件免鉴权 / 挂件静态件在二进制里 / 工作流清单 / 启动运行的
+  **治理口径落库可查**（entry=chain、粘性列=链 slug、creator=extapi:server、policy=plan）/
+  参数闸 / **二次提问的同会话语义**（会话数恒 1、追问进输入队列、终态重开为 created）/
+  同步提问拿本轮新报告 / 事件流回放与游标 / CORS 三态 + 预检 204）；
+- SDK 7 条用例（对着 httptest 假服务端钉契约：路径/方法/请求体/解析/SSE 帧与游标/错误体转 error/等待超时）；
+- 门禁：`go build ./...` ✅、`go vet` ✅、gofmt ✅、**全量 go test 零失败**
+  （首跑红一处：新增 `ext_api` 配置段让 `docs/CONFIG_REFERENCE.md` 漂移 ⇒ `make config-ref` 重新生成后复绿）、
+  `make architecture-check` ✅（新增 `extapi`/`sdk` 两个模块登记）、台账段号门禁 ✅；
+- 目视：明暗两套主题各截一张（气泡、面板、流式答复、追问、未读角标）——三个缺陷即由目视抓出。
+
+#### 8.92.9 ⭐⭐ 用户指画「资产健康卡大小不一致」⇒ 挖出**三处**根因（第一处是误判）
+
+用户指画：总览页「资产健康」区五张子卡（专家/技能/MCP/凭证/定时任务）**高低不齐**。
+
+- ⭐⭐ **第一轮我改错了地方**：我看到「卡体没撑满行高」就给 Card 加 `height:100%` +
+  body flex —— **但这不是根因**。用 **headless Chrome + CDP 实测渲染尺寸**（不用截图猜）：
+  `uniqSubH:[78]`（子卡其实等高）而 KPI 行 `uniqKpiH:[118,161]`（**那行不等高**）。
+  ⇒ **纪律：布局问题先量尺寸再改代码**——截图只能说「看起来不齐」，量得出「哪一行不齐、
+  差多少」，才能定位到真正的容器。
+- ⭐⭐ **真正的根因（两层，都是 antd 的隐性行为）**：
+  1. **antd 的 `Col` 是 `display:block`**（实测 `colDisplay:"block"`）⇒ **不随行高拉伸**
+     ⇒ 每个 Col 高度 = 自身内容高度 ⇒ Card 的 `height:100%` **没有参照物**。
+     ⇒ Row 必须显式 **`align="stretch"`**（缺省是 `start`）。
+  2. **`styles` 是语义化插槽**（antd Card 只有 `header/body/extra/actions/title/cover`，
+     **没有 `root`**）⇒ 根元素的 flex 只能走 `style`；且 body **不能用 `height:100%`**
+     ——Card 是 head+body 结构，body 占 100% 会连 head 一起超出卡体 ⇒ **内容被裁**
+     （实弹：「描述现象即可」整段消失，而只查 `height` 与 `marginTop` 的判据**全绿**）。
+     ⇒ 正确形态：**根 `style` 纵向 flex + body `styles.body` 用 `flex:1`**。
+- ⇒ **三条纪律**：
+  1. **antd 栅格等高 = Row 的 `align="stretch"` + Col 内 Card 的 `height:100%`**，两者
+     缺一不可（只有后者无效）；`styles` 里**没有 `root`** ⇒ 根样式走 `style`。
+  2. **body 撑满用 `flex:1` 不用 `height:100%`**（后者含 head 高度 ⇒ 溢出裁切）。
+  3. **布局判据要钉「结构性契约」**（根 flex / body flex:1 / Row align），
+     jsdom 无布局 ⇒ 不能断言像素高度；**像素高度用 CDP 实测**（headless Chrome
+     + `Runtime.evaluate` 取 `getBoundingClientRect`）——比截图硬，且能复现。
+- **同源修正**：KPI 五卡、洞察三卡、「最近会话+趋势」、工作流内置流程条（四处同排多卡）
+  一并按上述形态改齐；资产健康子卡的说明文字贴底（数字同一线、说明同一底线）。
+- **判据**：新增 3 条（子卡等高契约 / 根 flex + body flex:1 / Row 必须 align=stretch），
+  **反向验证实跑**：去掉 `height:100%` ⇒ 红；`body` 改回 `height:100%` ⇒ 红；
+  移除全部 `align="stretch"` ⇒ 红。

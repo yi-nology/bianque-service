@@ -3,6 +3,42 @@
 格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)；
 版本节奏随 Phase 里程碑（见 `docs/PHASE*_PLAN.md`），条目按日期倒序。
 
+## [Phase④] - 2026-10-26 · 批次四百五十一 · 外部接入面：工作流 × 可嵌入聊天挂件
+
+把扁鹊的**工作流**以「智能客服」形态暴露给别的程序：右下角小气泡 → 点开右侧对话面板
+→ 背后是工作流运行与**同工作流二次提问**。挂件零构建零依赖（一个 JS + 一份 CSS），
+任何程序一个 `<script>` 挂上；Go 程序另有零依赖 SDK。
+
+### Added
+- **外部接入面** `internal/extapi`（独立端口，缺省硬关，Bearer 鉴权）：
+  - `GET /v1/workflows` 工作流清单（平台全局链 + 包声明链）；
+  - `POST /v1/runs` 启动工作流运行（`{"workflow":"workflow/custom/x","input":"…"}`）；
+  - `GET /v1/runs/{id}` 运行快照（状态/环节/报告/用量成本）、`GET /v1/runs/{id}/report`
+    报告全文、`GET /v1/runs/{id}/events?after=N` 事件流（SSE，带游标）；
+  - `POST /v1/runs/{id}/questions` **二次提问**：走 `session.InjectInput` **同会话续跑**
+    ⇒ 问的是「基于这次工作流已有结论」（链节点历史/采集事实/记忆召回都在同一会话）。
+- **可嵌入聊天挂件**（`internal/extapi/assets/`，`go:embed` 进二进制）：右下角小气泡 →
+  右侧对话面板（工作流选择器、流式答复、追问、未读角标）；与控制台令牌同源
+  （玫瑰品牌色、12·18px 圆角、明暗双套、线性 SVG 图标，**不用 emoji**）。
+  ⚠️ 挂 **Shadow DOM**：宿主页面全局样式（如 `button{padding}`）会漏进挂件并把图标挤没。
+- **Go SDK** `sdk/bianque`：零第三方依赖，`Workflows / Run / Wait / Get / Report / Ask / Events`。
+- 文档 `docs/EXTERNAL_INTEGRATION.md`（嵌入片段、REST 契约、治理口径、边界取舍）。
+
+### Fixed
+- `chain.ChainSvc` 新增 `RunWith`（带目标与执行策略档）；`Run` 委托它，行为逐字不变。
+  外部接入面需要指定**集群目标**（host/cluster 互斥）并把策略钉在 **plan**。
+- `chain.ChainSvc.RunWith` 支持**用 slug 触发**（此前只认模板 id；自定义链 id 是 32 位短码、
+  slug 才是用户句柄 ⇒ 拿 slug 触发会 404）。包声明链 id==slug，语义不变。
+- `model` 新增 `CreatorExtAPI`（机器身份前缀 `extapi:`）⇒ 外部调用不进配额、不置目标反问。
+
+### Notes
+- ⚠️ **工作流标识放请求体，不放路径**：slug 形如 `workflow/custom/x`（**含斜杠**），
+  Go 路由通配符只吃一段 ⇒ 主推 `POST /v1/runs`；`POST /v1/workflows/{slug}/runs`
+  保留为 REST 别名（需 `%2F` 编码）。
+- 治理口径（装包≠开洞）：缺省硬关 / token 必填 / 机器身份 / **policy 钉 plan**
+  （外部程序无审批面，confirm 类工具只出方案不执行）/ **CORS 缺省不放行**
+  （跨源嵌入须显式登记 `ext_api.allowed_origins`）。
+
 ## [Phase④] - 2026-10-26 · 批次四百四十九 · 知识平面治理闭环（A1 检索观测 / A2 知识组治理台 / A3 案例→手册）
 
 依据 `docs/KNOWLEDGE_PLANE_P2_DESIGN_20261008.md`（知识平面二期设计，推荐 A1+A2+A3+B1）。
@@ -79,6 +115,20 @@ agentkit 上游 + milvus 全量重索引，跨仓且依赖部署，节奏独立�
 - **架构门禁抓到未登记的内部依赖**：`internal/service/knowledge` 依赖
   `internal/kbgroup`（组键单源）而 service 模块的 `requires` 未登记 ⇒ 补
   `docs/architecture-policy.yaml`（**先改 policy 再写代码**）。
+- ⭐⭐ **总览页「卡片大小不一致」的根因是 antd 栅格的隐性行为**（用户指画「资产健康」区
+  五张子卡高低不齐）：**antd 的 `Col` 是 `display:block`（实测）⇒ 不随行高拉伸** ⇒
+  Card 的 `height:100%` **没有参照物** ⇒ 同排卡片仍然不等高。
+  ⇒ 修法 = Row 显式 **`align="stretch"`**（缺省 `start`）+ Col 内 Card `height:100%`。
+  ⇒ 另有第二个坑：**`styles` 是语义化插槽，antd Card 没有 `root`**（只有
+  header/body/extra/actions/title/cover）⇒ 根元素 flex 只能走 `style`；且 body
+  **不能用 `height:100%`**（Card 是 head+body 结构，body 占 100% 会连 head 一起超出
+  卡体 ⇒ **内容被裁**，实弹「描述现象即可」整段消失）⇒ 正确形态是
+  **根 `style` 纵向 flex + body `styles.body` 用 `flex:1`**。
+  ⇒ 同源修正：KPI 五卡 / 洞察三卡 / 最近会话+趋势 / 工作流内置流程条（四处同排多卡）。
+  ⇒ **验证方式改为量尺寸而非看截图**：headless Chrome + CDP `Runtime.evaluate` 取
+  `getBoundingClientRect`（实测 KPI 五卡 118 vs 161 → 修后全 181；资产健康五卡全 98）。
+  ⇒ **纪律：布局问题先量尺寸再改代码**——截图只能说「看起来不齐」，量得出「哪一行不齐、
+  差多少」。
 
 ## [Phase④] - 2026-10-23 · 批次四百一十九 · 形态 B 可行性实测 + 「题面规范」下沉上游
 

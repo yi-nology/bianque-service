@@ -133,6 +133,11 @@ func (r *stageResolver) get(name string) (*model.Credential, error) {
 	return e.row, e.getErr
 }
 
+// isGlobalScope 是否全局档（缺省空串同义——存量行没有 scope 列值）。
+func isGlobalScope(scope string) bool {
+	return scope == "" || scope == model.CredentialScopeGlobal
+}
+
 // resolveFields 取实例行+解密字段（解密结果缓存）。
 func (r *stageResolver) resolveFields(name string) (*model.Credential, map[string]string, error) {
 	row, err := r.get(name)
@@ -179,7 +184,11 @@ func (st *Stager) resolveRoots(res *stageResolver, refs []string, out *Staged) (
 				return nil, err
 			}
 			for _, row := range rows {
-				if row.Type == typ && row.Enabled {
+				// type:* 展开**只取全局档**（2026-10-23 安全评测 P1）：物化进平台级
+				// MCP server 的配置是**平台面**（该 server 以平台身份出网），把个人档/
+				// 团队档实例展开进来 = 让任意用户的凭证变成平台级出网目标
+				// （user 档 datasources 实例的 URL 由平台代打，响应体回灌模型）。
+				if row.Type == typ && row.Enabled && isGlobalScope(row.Scope) {
 					roots = append(roots, row.Name)
 				}
 			}

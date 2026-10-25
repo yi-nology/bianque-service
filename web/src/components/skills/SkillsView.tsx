@@ -135,24 +135,45 @@ export function SkillsView() {
             rowKey="name"
             dataSource={sortedRows}
             pagination={false}
+            // 列宽下限：窄屏时表格横向滚动，而不是把某列压成 0 宽（0 宽 + 无省略
+            // ⇒ 长技能名冲出单元格、压到邻列文字上——批次四百零八实弹）。
+            scroll={{ x: 1240 }}
             locale={{ emptyText: <BianqueEmpty /> }}
             rowClassName={(r) => (r.name === focused ? 'asset-focus' : '')}
             columns={[
               {
                 title: '技能',
                 dataIndex: 'name',
+                width: 220,
                 render: (v: string, r) => (
-                  <Space direction="vertical" size={2}>
-                    <Space size={8}>
-                      <Button type="link" size="small" style={{ padding: 0 }} onClick={() => viewContent(r)}>
-                        ⚡{v}
+                  <Space direction="vertical" size={2} style={{ maxWidth: '100%' }}>
+                    {/* 这里不用 <Space>：它给每个子项套一层 .ant-space-item（min-width:auto），
+                        该层不肯收缩 ⇒ 按钮保持 max-content 宽、长技能名冲出单元格压到描述列。
+                        直接用 flex 容器，让「谁收缩」显式可控（批次四百零八实弹）。 */}
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 8, maxWidth: '100%', minWidth: 0 }}>
+                      <Button
+                        type="link"
+                        size="small"
+                        style={{ padding: 0, flex: '1 1 auto', minWidth: 0, overflow: 'hidden' }}
+                        onClick={() => viewContent(r)}
+                      >
+                        {/* 省略号落在块级子元素上：.ant-btn 是 inline-flex，
+                            text-overflow 直接挂按钮不生效（文字是匿名 flex 项）。 */}
+                        <Typography.Text ellipsis={{ tooltip: v }} style={{ maxWidth: '100%' }}>
+                          ⚡{v}
+                        </Typography.Text>
                       </Button>
                       <Tooltip title="装配血缘：谁引用该技能、技能依赖哪些 MCP（1/2 跳焦点子图）">
-                        <Button type="link" size="small" style={{ padding: 0, fontSize: 11 }} onClick={() => setLineageFocus(r.name)}>
+                        <Button
+                          type="link"
+                          size="small"
+                          style={{ padding: 0, fontSize: 11, flexShrink: 0 }}
+                          onClick={() => setLineageFocus(r.name)}
+                        >
                           血缘
                         </Button>
                       </Tooltip>
-                    </Space>
+                    </div>
                     {deprecationBanner(r)}
                   </Space>
                 ),
@@ -161,7 +182,7 @@ export function SkillsView() {
               {
                 title: '版本/成熟度',
                 dataIndex: 'version',
-                width: 170,
+                width: 140,
                 render: (_: string, r) => (
                   <Space size={4} wrap>
                     <Typography.Text type="secondary" style={{ fontSize: 11 }}>
@@ -178,7 +199,7 @@ export function SkillsView() {
               {
                 title: 'provides',
                 dataIndex: 'provides',
-                width: 170,
+                width: 140,
                 render: (v?: string[], _r?: SkillView) =>
                   v?.length ? (
                     <Space size={4} wrap>
@@ -201,7 +222,7 @@ export function SkillsView() {
               {
                 title: 'MCP 依赖',
                 dataIndex: 'requires_mcp',
-                width: 200,
+                width: 180,
                 ellipsis: true,
                 render: (v?: SkillView['requires_mcp']) =>
                   v?.length ? (
@@ -229,7 +250,7 @@ export function SkillsView() {
               {
                 title: '注入模式',
                 dataIndex: 'mode',
-                width: 160,
+                width: 140,
                 render: (m: string, r) => (
                   <Space size={6}>
                     <Tag color={m === 'on_demand' ? 'purple' : 'blue'} style={{ marginRight: 0 }}>
@@ -247,12 +268,13 @@ export function SkillsView() {
               {
                 title: '来源',
                 dataIndex: 'source',
-                width: 110,
+                width: 90,
                 render: (v: string) => <Tag style={{ marginRight: 0 }}>{v}</Tag>,
               },
               {
                 title: '被引用专家',
                 dataIndex: 'used_by',
+                width: 140,
                 ellipsis: true,
                 render: (v: string[]) =>
                   v.length ? (

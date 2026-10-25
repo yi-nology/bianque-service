@@ -13,6 +13,7 @@ import { SideNav } from './components/layout/SideNav';
 import { SessionHistory } from './components/layout/SessionList';
 import { TopBar } from './components/layout/TopBar';
 import { lsGetString, lsSetString } from './utils/localStorage';
+import { resolveChatRailDefaultOpen } from './utils/chatRail';
 import { Composer } from './components/session/Composer';
 import { TargetPendingCard } from './components/session/TargetPendingCard';
 import { CreateSessionModal } from './components/session/CreateSessionModal';
@@ -193,9 +194,18 @@ export default function App() {
     }
   };
 
-  // 会话历史栏开合（octop chat history rail：会话视图下独立成第二竖栏，主侧栏「会话」
-  // 项右侧的 ⇄ 开关控制；非会话视图时列表仍驻留侧栏——octop 的 minimal records 同款）。
-  const [railOpen, setRailOpen] = useState(() => lsGetString(RAIL_KEY) !== '0');
+  // 会话历史栏开合（octop chat history rail：独立成第二竖栏，主侧栏「会话」项右侧的
+  // ⇄ 开关控制）。初值按 octop resolveChatSidebarDefaultOpen 同款口径：显式偏好优先，
+  // 无偏好时只有宽视口（≥1200px）才默认展开。
+  // ⚠️ 默认展开的代价是实测过的：1024px 视口下侧栏(220)+历史栏(280)把主区压到 524px
+  // ⇒ 会话头动作区整排溢出屏外 ⇒「大脑」按钮既看不见也点不到（2026-10-22 实弹）。
+  // 窄视口因此默认收起（列表仍是独立栏，⇄ 随时可开）——这正是 octop 的解法。
+  const [railOpen, setRailOpen] = useState(() =>
+    resolveChatRailDefaultOpen(
+      lsGetString(RAIL_KEY),
+      typeof window === 'undefined' ? 0 : window.innerWidth,
+    ),
+  );
   const toggleRail = useCallback(() => {
     setRailOpen((v) => {
       lsSetString(RAIL_KEY, v ? '0' : '1');

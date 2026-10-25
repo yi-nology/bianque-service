@@ -1,7 +1,7 @@
 // 路由 golden 回归门禁（批次一百一十八 B 项）：../testdata/golden_routing.yaml 的历史事故
 // 用例在**确定性模式**（无 LLM）下全量重放——词面/路由 YAML/pack 变更破坏任何一条已拍板
 // 的路由行为即红。用例语义见 YAML 头注；LLM 面与语义层的在线行为由 e2e 与
-// cmd/bq-routecheck 补充，此处只锁确定性契约（可重放、零外部依赖）。
+// cmd/tool routecheck 补充，此处只锁确定性契约（可重放、零外部依赖）。
 package intent_test
 
 import (

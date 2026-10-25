@@ -191,6 +191,15 @@ func ParseWecomMessage(payloadJSON string) *InboundMessage {
 	}
 }
 
+// scrubSecret 从错误文案里抹掉 corpsecret（**错误文案是数据出口**，不是日志——
+// 它会经 IM 通道测试的 detail 回显进 API 响应）。
+func (w *WecomChannel) scrubSecret(msg string) string {
+	if w.secret == "" {
+		return msg
+	}
+	return strings.ReplaceAll(msg, w.secret, "***")
+}
+
 // Probe 凭证探活：gettoken 一次（corpid+corpsecret）。
 func (w *WecomChannel) Probe() error {
 	if w.corpID == "" || w.secret == "" {
@@ -199,7 +208,12 @@ func (w *WecomChannel) Probe() error {
 	url := fmt.Sprintf("%s/cgi-bin/gettoken?corpid=%s&corpsecret=%s", wecomAPIBase, w.corpID, w.secret)
 	resp, err := w.http.Get(url)
 	if err != nil {
-		return fmt.Errorf("钉钉不可达: %w", err)
+		// 错误文案脱敏：Go 的 url.Error 只遮蔽 URL **userinfo 里的密码**，**不遮蔽
+		// query 参数** ⇒ corpsecret 会原样进错误文案，而该文案经
+		// im_channel_svc 的 detail **回显进 API 响应**（2026-10-23 安全评测 P1）。
+		// 协议侧无法把 secret 移出 query（企微 gettoken 的官方形态就是 query），
+		// 故在**错误文案源头**抹掉。
+		return fmt.Errorf("企微 API 不可达: %s", w.scrubSecret(err.Error()))
 	}
 	defer resp.Body.Close()
 	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
@@ -259,7 +273,8 @@ func (w *WecomChannel) accessToken() (string, error) {
 	url := fmt.Sprintf("%s/cgi-bin/gettoken?corpid=%s&corpsecret=%s", wecomAPIBase, w.corpID, w.secret)
 	resp, err := w.http.Get(url)
 	if err != nil {
-		return "", err
+		// 同 Probe：错误文案含整条 URL（corpsecret 明文）⇒ 出栈前抹掉。
+		return "", fmt.Errorf("企微 API 不可达: %s", w.scrubSecret(err.Error()))
 	}
 	defer resp.Body.Close()
 	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))

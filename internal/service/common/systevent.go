@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"git.enjoye.top/enjoydream/bianque/internal/model"
+	"git.enjoye.top/enjoydream/bianque/internal/redact"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
 	"github.com/oagentkit/guardx/logredact"
 	"github.com/yi-nology/agent-harness/eventbus"
@@ -29,6 +30,12 @@ func PublishEvent(db *gorm.DB, bus *eventbus.Bus, sessionID, caseID string, step
 		payload = map[string]any{}
 	}
 	payload, _ = logredact.RedactValue(payload).(map[string]any)
+	// 键名面脱敏（2026-10-23 安全评测 P1）：本出口此前**只有值模式**一层——
+	// 而 logredact.RedactValue 对 map 只递归**值**、**不看键名**（裸值
+	// {"password":"p@ssw0rd"} 的值匹配不上任何值模式 ⇒ 明文落库 + 广播）。
+	// 引擎侧出口（scheduler/publish）有这一层、审计链与 webhook 快照也有，
+	// 只有服务侧事件出口漏了 ⇒ 补齐（同参同掩码字面量，规则单源在 internal/redact）。
+	payload, _ = redact.RedactKeys(payload, "****", redact.ExactKey).(map[string]any)
 	// PII 价值面（批次二百七十八）：手机号/身份证价值模式打码。注意 dialogueHistory
 	// 以 user_input 事件重建历史——历史轮重建文本为打码后形态（当轮输入原文直达
 	// LLM 不经此出口，仅留存面收敛），scheduler.pub 同语义。

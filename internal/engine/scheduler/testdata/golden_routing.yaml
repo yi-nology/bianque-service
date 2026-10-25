@@ -1,6 +1,6 @@
 # 路由 golden 回归集（批次一百一十八 B 项）：历史实弹事故的「输入→期望路由」固化门禁。
 # 词面/路由 YAML/pack 任何变更后必过（go test ./internal/engine/scheduler -run Golden；
-# 或 go run ./cmd/bq-routecheck -dir experts 针对运行时目录补检）。新增事故 = 补一条带
+# 或 go run ./cmd/tool routecheck -dir experts 针对运行时目录补检）。新增事故 = 补一条带
 # 出处 comment 的 case，勿改断言语义；期望值编码的是「事故复盘后的正确行为」，不是当下
 # 行为快照——两者冲突时先修路由再收期望。
 cases:

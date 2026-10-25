@@ -1066,6 +1066,11 @@ html[data-theme='dark'] .chat-assistant-text {
   display: flex;
   align-items: center;
   gap: 8px;
+  row-gap: 4px;
+  /* 放不下就换行，**绝不允许溢出屏外**：主区被侧栏(220)+历史栏(280)压窄时，
+     动作区（队列/自动/设目标/分享/提炼/大脑）会整排溢出到视口右侧 ⇒ 「大脑」按钮
+     既看不见也点不到（2026-10-22 实弹：1024px 下按钮 right=1269 > 视口 1024）。 */
+  flex-wrap: wrap;
   min-width: 0;
 }
 

@@ -30,7 +30,8 @@ var DomainOf = map[string]string{
 	"eval": "evals", "expert": "experts",
 	"feedback": "feedback", "file": "file", "im": "im", "knowledge": "knowledge",
 	"lineage": "lineage", "mcp": "mcp", "memory": "memory", "overview": "overview",
-	"plugin": "plugins", "session": "sessions", "settings": "settings", "skill": "skills",
+	"resourcegraph": "resourcegraph", // 批次四百四十八：被诊断资源知识图谱域
+	"plugin":        "plugins", "session": "sessions", "settings": "settings", "skill": "skills",
 	"team": "teams", "ticket": "tickets", "webhook": "webhooks",
 }
 

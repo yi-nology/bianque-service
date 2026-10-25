@@ -45,6 +45,7 @@ import (
 	"git.enjoye.top/enjoydream/bianque/internal/service/inventory"
 	"git.enjoye.top/enjoydream/bianque/internal/service/overview"
 	"git.enjoye.top/enjoydream/bianque/internal/service/plugin"
+	"git.enjoye.top/enjoydream/bianque/internal/service/resourcegraph"
 	"git.enjoye.top/enjoydream/bianque/internal/service/runbook"
 	"git.enjoye.top/enjoydream/bianque/internal/service/session"
 	"git.enjoye.top/enjoydream/bianque/internal/service/settings"
@@ -188,6 +189,23 @@ type Viewer = identity.Viewer
 
 // UserQuery 账号目录查询条件（批次四百四十二：服务端分页 + 关键字过滤）。
 type UserQuery = identity.UserQuery
+
+// 被诊断资源知识图谱（批次四百四十八）：节点=被诊断资源（机器/集群）+ 用过它们的
+// 专家；边=「在这个资源上跑过这个专家」。
+type (
+	// ResourceGraphNode 图谱节点。
+	ResourceGraphNode = resourcegraph.Node
+	// ResourceGraphEdge 图谱边（资源 → 专家）。
+	ResourceGraphEdge = resourcegraph.Edge
+	// ResourceGraph 图谱聚合结果。
+	ResourceGraph = resourcegraph.Graph
+	// ResourceGraphSvc 被诊断资源图谱服务。
+	ResourceGraphSvc = resourcegraph.Svc
+)
+
+// NewResourceGraphSvc 构造被诊断资源图谱服务。
+var NewResourceGraphSvc = resourcegraph.New
+
 type WebhookFilter = webhook.WebhookFilter
 type WebhookSourceInput = webhook.WebhookSourceInput
 type WebhookSvc = webhook.WebhookSvc

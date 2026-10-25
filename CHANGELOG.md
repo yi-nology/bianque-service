@@ -6407,3 +6407,36 @@ obsx 追踪贯穿。详见 `docs/PHASE2_PLAN.md` 与 git 历史（48d6940 收官
   path 绿不等于判据有牙。
 - 门禁：前端 vitest **101 文件 755 用例**（+12）全绿、eslint 0 error、tsc 通过、
   `pnpm build` 通过、**控制台 embed 构建通过**（改 web/ 后与 go build 成对）。
+
+## [Phase④] - 2026-10-25 · 批次四百四十八 · 被诊断资源知识图谱
+
+### Added
+- ⭐ **被诊断资源知识图谱**（`GET /api/v1/resource-graph` + 总览页「被诊断资源」卡）：
+  左列=被诊断过的**机器/集群**，右列=在这些资源上跑过的**专家**，节点带**大盘信息**
+  （诊断会话数 / 失败数 / 最近一次）；复用报告里的拓扑渲染（`TopologyChart`：分组列排 +
+  hover 邻接高亮）；失败数>0 的资源节点标**黄**（不标红——red 在本仓语义里=节点不可用，
+  而「有失败」≠「机器坏了」）。
+  ⇒ 与**装配血缘**（/api/v1/lineage）**正交**：血缘=「这个专家会什么」（静态装配面），
+  本图=「这个专家在哪些机器上用过」（动态使用面）。
+  ⚠️ 空态与失败态分开：显「暂无被诊断资源（平台还没诊断过机器/集群）」——「没诊断过」与
+  「图挂了」必须可区分；取数失败显错误（不静默）。
+
+### Fixed
+- ⭐ **跨方言真缺陷**（判据当场抓到，与仓内 2026-09-10 同一个坑）：SQLite 的**聚合函数
+  绕过驱动的时间转换** ⇒ `MAX(created_at)` 以**字符串**返回 ⇒ 直接扫 `*time.Time` 报
+  `unsupported Scan`（`repo_event.go` 的 LastEventAt 已实弹过一次：恢复循环因此永远
+  continue 跳过、搁浅会话永不回收）。⇒ 聚合时间列走 `flexTime`（实现 `sql.Scanner`
+  **与 `driver.Valuer`**，两方言都收；只实现 Scanner 不够——gorm 会把该字段当关系字段
+  报「invalid field found for struct's field」）。
+
+### Verification
+- 后端判据 4 条（节点/边/计数、creator 口径、窗口钳制、窗口外不进图谱）+ 前端判据 3 条
+  （有数据同图+事实、无数据显空态、取数失败显错误）。
+- ⭐ **目视复核抓到两处判据抓不到的**：① 卡**没渲染**——重建 embed 时**没先重建前端**
+  ⇒ embed 里还是旧产物（单测却全绿）⇒ **纪律：改 web/ 后验证顺序 = `pnpm build` →
+  `go build -tags embedded_console` → 再起实例**；② **`pnpm build` 的 tsc 比
+  `npx tsc -p tsconfig.json` 严**（含测试文件）⇒ 抓到 mock 签名问题（TS2556）与
+  `vi.mock` 工厂的**提升 TDZ** ⇒ 改用 `vi.hoisted` ⇒ **`npx tsc` 通过 ≠ 能构建**，
+  前端门禁以 `pnpm build` 为准。
+- 门禁：全量 `go test ./...` 零失败；前端 vitest 102 文件 759 用例、eslint 0 error、
+  `pnpm build` 通过、embed 构建通过；架构门禁/fmt/vet/台账段号（§8.1..§8.91 连续）。

@@ -134,6 +134,7 @@ func Register(r *server.Hertz) {
 				_name.POST("/uninstall", append(_uninstallpluginMw(), bianque.UninstallPlugin)...)
 				_name.POST("/upgrade", append(_upgradepluginMw(), bianque.UpgradePlugin)...)
 			}
+			_v1.GET("/resource-graph", append(_getresourcegraphMw(), bianque.GetResourceGraph)...)
 			_v1.GET("/sessions", append(_listsessionsMw(), bianque.ListSessions)...)
 			_sessions := _v1.Group("/sessions", _sessionsMw()...)
 			_sessions.GET("/:session_id", append(_getsessionMw(), bianque.GetSession)...)

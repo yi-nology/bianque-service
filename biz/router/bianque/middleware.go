@@ -1332,3 +1332,8 @@ func _rollbackpluginMw() []app.HandlerFunc {
 	// your code...
 	return nil
 }
+
+func _getresourcegraphMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}

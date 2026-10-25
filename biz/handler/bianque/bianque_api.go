@@ -46,6 +46,7 @@ import (
 	memory "git.enjoye.top/enjoydream/bianque/biz/model/memory"
 	overview "git.enjoye.top/enjoydream/bianque/biz/model/overview"
 	plugin "git.enjoye.top/enjoydream/bianque/biz/model/plugin"
+	resourcegraph "git.enjoye.top/enjoydream/bianque/biz/model/resourcegraph"
 	session "git.enjoye.top/enjoydream/bianque/biz/model/session"
 	settings "git.enjoye.top/enjoydream/bianque/biz/model/settings"
 	skill "git.enjoye.top/enjoydream/bianque/biz/model/skill"
@@ -5735,4 +5736,53 @@ func RollbackPlugin(ctx context.Context, c *app.RequestContext) {
 		return
 	}
 	mw.SuccessResp(c, pluginOpView(v))
+}
+
+// GetResourceGraph 被诊断资源知识图谱（批次四百四十八）。
+//
+// 回答运维的下一个问题：「**这台机器/集群上到底发生过什么、谁诊断过它、最近一次是
+// 什么时候**」——此前诊断目标只落在会话行的 host/cluster 列上，终端里查不到聚合
+// 视图（只能逐条会话翻）。
+//
+// ⚠️ 口径与总览面同款：**admin 看全量，非 admin 只看本人会话**（creator 过滤）。
+// @router /api/v1/resource-graph [GET]
+func GetResourceGraph(ctx context.Context, c *app.RequestContext) {
+	// 分享 token 不配看资源图谱（批次一百六十同款：分享是 URL 凭据不是身份）。
+	if blockedShareReader(ctx, c) {
+		return
+	}
+	var req resourcegraph.GetResourceGraphReq
+	if !bindReq(c, &req, "请求参数非法") {
+		return
+	}
+	viewer := viewerOf(c)
+	creator := ""
+	if viewer.LoggedIn() && !viewer.Admin() {
+		creator = viewer.Identity
+	}
+	g, err := deps.ResourceGraph.Build(ctx, creator, int(req.Days))
+	if err != nil {
+		mw.Fail(ctx, c, err)
+		return
+	}
+	resp := &resourcegraph.ResourceGraphView{
+		Nodes:      make([]*resourcegraph.ResourceGraphNodeView, 0, len(g.Nodes)),
+		Edges:      make([]*resourcegraph.ResourceGraphEdgeView, 0, len(g.Edges)),
+		WindowDays: int32(g.WindowDays),
+		Resources:  g.Resources,
+		Sessions:   g.Sessions,
+		Truncated:  g.Truncated,
+	}
+	for _, n := range g.Nodes {
+		resp.Nodes = append(resp.Nodes, &resourcegraph.ResourceGraphNodeView{
+			ID: n.ID, Kind: n.Kind, Label: n.Label,
+			Sessions: n.Sessions, Failed: n.Failed, LastAt: n.LastAt,
+		})
+	}
+	for _, e := range g.Edges {
+		resp.Edges = append(resp.Edges, &resourcegraph.ResourceGraphEdgeView{
+			From: e.From, To: e.To, Sessions: e.Sessions, Failed: e.Failed,
+		})
+	}
+	mw.SuccessResp(c, resp)
 }

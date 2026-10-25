@@ -37,6 +37,7 @@ import { RouteObserveCard } from './RouteObserveCard';
 import { AlertsCard } from './AlertsCard';
 import { RegionLoadCard } from './RegionLoadCard';
 import { AssetHealthCard } from './AssetHealthCard';
+import { ResourceGraphCard } from './ResourceGraphCard';
 import { AuditCollapse } from './AuditCollapse';
 
 const POLL_MS = 30_000;
@@ -333,6 +334,10 @@ export function OverviewView() {
       {isAdmin && data.brain && <RegionLoadCard brain={data.brain} />}
 
       {isAdmin && <AssetHealthCard assets={a} degradedFaces={a.degraded ?? []} onOpenAsset={(v, t) => navigate(v, undefined, t)} />}
+
+      {/* 被诊断资源图谱（批次四百四十八）：机器/集群大盘 + 「谁诊断过它」——
+          admin 视角（非 admin 的资源图谱按本人会话口径，留在会话列表侧更合适）。 */}
+      {isAdmin && <ResourceGraphCard days={days} />}
 
       {isAdmin && (
         <AuditCollapse

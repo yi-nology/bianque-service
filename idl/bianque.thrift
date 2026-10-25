@@ -16,6 +16,7 @@ include "expert.thrift"
 include "skill.thrift"
 include "mcp.thrift"
 include "lineage.thrift"
+include "resourcegraph.thrift"
 include "credential.thrift"
 include "audit.thrift"
 include "diagnostics.thrift"
@@ -369,6 +370,10 @@ service BianqueAPI {
 
     // 插件管理（批次五十三市场运行时）：登记 × 装配态（来源/版本/包级启停/漂移）
     plugin.ListPluginAdminView ListPluginAdmin() (api.get="/api/v1/plugins/admin")
+
+    // 被诊断资源知识图谱（批次四百四十八）：平台诊断过哪些机器/集群、每个资源被哪些
+    // 专家覆盖过（与装配血缘正交：血缘=会什么，本图=在哪些机器上用过）。
+    resourcegraph.ResourceGraphView GetResourceGraph(1: resourcegraph.GetResourceGraphReq req) (api.get="/api/v1/resource-graph")
 
     // 安装 bundle（目录或 zip；同名已存在 409 语义=报错提示走升级；reload 校验失败自动回滚）
     plugin.PluginOpView InstallPlugin(1: plugin.InstallPluginReq req) (api.post="/api/v1/plugins/install")

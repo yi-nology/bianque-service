@@ -24,6 +24,7 @@ export * from './mcp';
 export * from './memory';
 export * from './overview';
 export * from './plugins';
+export * from './resourcegraph';
 export * from './sessions';
 export * from './settings';
 export * from './skills';

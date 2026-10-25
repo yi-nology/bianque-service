@@ -51,12 +51,15 @@ type Deps struct {
 	TicketSources *service.TicketSourceSvc // 工单双向取单（批次一百零二：取单源 CRUD/启停）
 	AlertRoutes   *service.AlertRouteSvc   // 告警路由规则（批次一百一十二 DB 化：守卫/seed/匹配单源）
 	Plugins       *service.PluginSvc       // 插件市场运行时（批次五十三：安装/升级/卸载/包级启停+市场浏览）
-	Files         *service.AttachmentSvc   // 会话附件面（批次八十三：上传/下载/绑定，spec COMPETENCE_UPLIFT_SPEC §2）
-	Webhooks      *service.WebhookSvc      // 通用 webhook 事件源（批次八十四：接入管道+源 CRUD，spec §3）
-	Artifacts     *service.ArtifactSvc     // 会话产物面（批次八十六：版本化交付物登记/下载，spec §5）
-	KB            rag.KnowledgeService     // 知识检索（K2 控制台知识页；nil=knowledge.dir 未配置/不可用；实现=rag.Local 或 rag.MilvusStore，rag.backend 选择）
-	KBDir         string                   // knowledge 目录（索引文档计数展示用）
-	SpillDir      string                   // 溢出存档根目录（批三百零一，控制台取回面；conf mcp.spill_dir 归一化值）
+	// ResourceGraph 被诊断资源知识图谱（批次四百四十八：平台诊断过哪些机器/集群、
+	// 每个资源被哪些专家覆盖过）。
+	ResourceGraph *service.ResourceGraphSvc
+	Files         *service.AttachmentSvc // 会话附件面（批次八十三：上传/下载/绑定，spec COMPETENCE_UPLIFT_SPEC §2）
+	Webhooks      *service.WebhookSvc    // 通用 webhook 事件源（批次八十四：接入管道+源 CRUD，spec §3）
+	Artifacts     *service.ArtifactSvc   // 会话产物面（批次八十六：版本化交付物登记/下载，spec §5）
+	KB            rag.KnowledgeService   // 知识检索（K2 控制台知识页；nil=knowledge.dir 未配置/不可用；实现=rag.Local 或 rag.MilvusStore，rag.backend 选择）
+	KBDir         string                 // knowledge 目录（索引文档计数展示用）
+	SpillDir      string                 // 溢出存档根目录（批三百零一，控制台取回面；conf mcp.spill_dir 归一化值）
 	// KBPlane 知识文档管理面（批次二百三十四，行业对标 Dify/FastGPT 文档管理）：文档
 	// CRUD 的文件/向量双面操作缝。nil=旧形态（仅检索面），写端点 503 明示而非静默。
 	KBPlane *KBMeta

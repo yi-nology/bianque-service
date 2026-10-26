@@ -1,0 +1,284 @@
+package extapi
+
+import (
+	"context"
+	"encoding/json"
+	"io"
+	"net/http"
+	"strconv"
+	"strings"
+	"time"
+
+	"git.enjoye.top/enjoydream/bianque/internal/model"
+	"git.enjoye.top/enjoydream/bianque/internal/repo"
+	"github.com/yi-nology/agent-harness/eventbus"
+)
+
+// maxReportChars 运行视图里的报告裁剪上限（字符）；完整报告走 /report 端点。
+// 裁剪**必须**同时置 ReportTruncated——静默截断=调用方误以为拿到了全文。
+const maxReportChars = 32000
+
+// heartbeatInterval SSE 心跳注释帧周期（防中间层空闲超时掐流）。
+const heartbeatInterval = 15 * time.Second
+
+// handleRun 运行态快照（状态 / 当前环节 / 环节清单 / 报告 / 用量成本）。
+func (s *Server) handleRun(w http.ResponseWriter, r *http.Request) {
+	id := strings.TrimSpace(r.PathValue("id"))
+	if id == "" {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "缺少 run id"})
+		return
+	}
+	sess, steps, err := s.sessions.Get(r.Context(), id)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, s.buildView(sess, steps))
+}
+
+// handleReport 定稿报告（全文；不受运行视图的裁剪上限约束）。
+func (s *Server) handleReport(w http.ResponseWriter, r *http.Request) {
+	id := strings.TrimSpace(r.PathValue("id"))
+	if id == "" {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "缺少 run id"})
+		return
+	}
+	sess, _, err := s.sessions.Get(r.Context(), id)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"run_id": sess.SessionID,
+		"status": sess.Status,
+		"report": sess.FinalReport,
+	})
+}
+
+// handleEvents 事件流（SSE，带游标 after）。
+//
+// 游标语义：after=上次收到的最大事件 ID ⇒ 挂件在**同一运行**上追问时不必重放
+// 上一轮的正文（否则二次提问的答复会与上一轮答复粘在一起）。
+//
+// 跨副本注意：eventbus.Hub 是**进程内**广播 ⇒ 本副本之外的编排事件收不到；
+// 因此「终态」以 REST 对账（会话状态）为准，事件流只管正文增量。
+func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request) {
+	id := strings.TrimSpace(r.PathValue("id"))
+	if id == "" {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "缺少 run id"})
+		return
+	}
+	// 存在性校验：不存在就 404，别挂一条永远空的流（调用方会一直等）。
+	if _, _, err := s.sessions.Get(r.Context(), id); err != nil {
+		writeErr(w, err)
+		return
+	}
+	after := uint64(0)
+	if v := strings.TrimSpace(r.URL.Query().Get("after")); v != "" {
+		n, err := strconv.ParseUint(v, 10, 64)
+		if err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "after 不是合法的事件游标"})
+			return
+		}
+		after = n
+	}
+	fl, ok := w.(http.Flusher)
+	if !ok {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "流式输出需要 ResponseWriter 支持 Flusher"})
+		return
+	}
+	w.Header().Set("Content-Type", "text/event-stream; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-cache")
+	w.Header().Set("Connection", "keep-alive")
+	w.Header().Set("X-Accel-Buffering", "no")
+	w.WriteHeader(http.StatusOK)
+	fl.Flush()
+
+	ch, unsub := s.hub.Subscribe(id)
+	defer unsub()
+
+	write := func(raw string) bool {
+		if _, err := io.WriteString(w, raw); err != nil {
+			return false
+		}
+		fl.Flush()
+		return true
+	}
+	emit := func(ev eventbus.Event) bool {
+		frame := toFrame(ev)
+		if frame == nil {
+			return true
+		}
+		b, err := json.Marshal(frame)
+		if err != nil {
+			return true
+		}
+		return write("id: " + strconv.FormatUint(ev.ID, 10) + "\nevent: " + frame.Type +
+			"\ndata: " + string(b) + "\n\n")
+	}
+
+	// 回放补窗口（订阅先于回放、按事件 ID 去重——建流前的漏帧由回放补齐）。
+	lastID := after
+	if rows, err := repo.ListEvents(r.Context(), s.db, id, after, 500); err == nil {
+		for _, row := range rows {
+			ev, err := toBusEvent(row)
+			if err != nil || ev.ID <= lastID {
+				continue
+			}
+			lastID = ev.ID
+			if !emit(ev) {
+				return
+			}
+		}
+	}
+
+	ticker := time.NewTicker(heartbeatInterval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-r.Context().Done(): // 客户端断连
+			return
+		case <-ticker.C:
+			if !write(": keepalive\n\n") {
+				return
+			}
+		case ev, ok := <-ch:
+			if !ok {
+				return
+			}
+			if ev.ID <= lastID { // 回放已发过（幂等去重）
+				continue
+			}
+			lastID = ev.ID
+			if !emit(ev) {
+				return
+			}
+		}
+	}
+}
+
+// buildView 运行视图（会话 + 环节 → 线上格式）。
+func (s *Server) buildView(sess *model.Session, steps []model.CaseStep) RunView {
+	if sess == nil {
+		return RunView{}
+	}
+	v := RunView{
+		RunID:            sess.SessionID,
+		CaseID:           sess.CaseID,
+		Workflow:         sess.PinnedExpert,
+		Status:           sess.Status,
+		CurrentStep:      sess.CurrentStep,
+		Title:            sess.Title,
+		Host:             sess.Host,
+		Cluster:          sess.Cluster,
+		PromptTokens:     sess.PromptTokens,
+		CompletionTokens: sess.CompletionTokens,
+		LLMCalls:         sess.LLMCalls,
+		CostUSD:          sess.CostUSD,
+	}
+	if !sess.CreatedAt.IsZero() {
+		v.CreatedAt = sess.CreatedAt.UTC().Format(time.RFC3339)
+		v.ElapsedMS = sess.UpdatedAt.Sub(sess.CreatedAt).Milliseconds()
+		if v.ElapsedMS < 0 {
+			v.ElapsedMS = 0
+		}
+	}
+	if !sess.UpdatedAt.IsZero() {
+		v.UpdatedAt = sess.UpdatedAt.UTC().Format(time.RFC3339)
+	}
+	if sess.FinalReport != "" {
+		r := sess.FinalReport
+		if len(r) > maxReportChars {
+			r = r[:maxReportChars]
+			v.ReportTruncated = true
+		}
+		v.Report = r
+	}
+	for _, st := range steps {
+		sv := StepView{
+			Seq:    st.Seq,
+			Agent:  st.AgentSlug,
+			Type:   st.StepType,
+			Status: st.Status,
+			Error:  st.Error,
+		}
+		if st.StartedAt != nil {
+			sv.StartedAt = st.StartedAt.UTC().Format(time.RFC3339)
+		}
+		if st.FinishedAt != nil {
+			sv.FinishedAt = st.FinishedAt.UTC().Format(time.RFC3339)
+		}
+		v.Steps = append(v.Steps, sv)
+	}
+	return v
+}
+
+// waitRunView 同步等待运行到终态（轮询对账：跨副本也能收敛——事件流是进程内广播，
+// 终态判定一律走会话状态）。
+//
+// 返回 (视图, 是否到终态)。到终态=false 时视图仍是当前态（调用方可拿 run_id 续看）。
+func (s *Server) waitRunView(ctx context.Context, sessionID string, timeout time.Duration) (RunView, bool) {
+	deadline := s.now().Add(timeout)
+	for {
+		sess, steps, err := s.sessions.Get(ctx, sessionID)
+		if err == nil && sess != nil {
+			if model.IsSessionTerminal(sess.Status) {
+				return s.buildView(sess, steps), true
+			}
+		}
+		if !s.now().Before(deadline) {
+			if sess == nil {
+				return RunView{RunID: sessionID}, false
+			}
+			return s.buildView(sess, steps), false
+		}
+		select {
+		case <-ctx.Done():
+			return RunView{RunID: sessionID}, false
+		case <-time.After(400 * time.Millisecond):
+		}
+	}
+}
+
+// toFrame 事件 → 线上帧（**白名单**：只放行正文与状态类事件）。
+//
+// 刻意不外放 tool_call/tool_result：工具原始输出可能含主机细节与采集数据，
+// 外部接入面是「工作流结论」面，不是「原始工具日志」面。
+func toFrame(ev eventbus.Event) *EventFrame {
+	switch ev.Type {
+	case eventbus.EventTurnStarted:
+		return &EventFrame{Type: ev.Type}
+	case eventbus.EventTextDelta, eventbus.EventReportDelta:
+		return &EventFrame{Type: ev.Type, Text: payloadText(ev.Payload, "text"), Agent: payloadText(ev.Payload, "agent")}
+	case eventbus.EventStepFinished:
+		return &EventFrame{Type: ev.Type, Agent: payloadText(ev.Payload, "agent"), StepStatus: payloadText(ev.Payload, "status")}
+	case eventbus.EventTurnEnded:
+		return &EventFrame{Type: ev.Type, Status: payloadText(ev.Payload, "status")}
+	}
+	return nil
+}
+
+// payloadText 载荷取文本（缺键/非字符串=空串）。
+func payloadText(payload map[string]any, key string) string {
+	if payload == nil {
+		return ""
+	}
+	if v, ok := payload[key].(string); ok {
+		return v
+	}
+	return ""
+}
+
+// toBusEvent 事件行 → 事件（载荷 JSON 解包）。
+func toBusEvent(row model.Event) (eventbus.Event, error) {
+	var payload map[string]any
+	if len(row.Payload) > 0 {
+		if err := json.Unmarshal(row.Payload, &payload); err != nil {
+			return eventbus.Event{}, err
+		}
+	}
+	return eventbus.Event{
+		ID: row.ID, SessionID: row.SessionID, CaseID: row.CaseID, StepID: row.StepID,
+		Type: row.Type, Level: row.Level, Payload: payload, OccurredAt: row.CreatedAt,
+	}, nil
+}

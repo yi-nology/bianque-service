@@ -209,4 +209,29 @@ func applyEnvOverrides(c *Config) {
 	if v := os.Getenv("BQ_OPENAI_COMPAT_ADDR"); v != "" {
 		c.OpenAICompat.Addr = v
 	}
+	// 外部接入面（批次四百四十九）：缺省硬关的显式开启面（mcpserver/openai 同款）。
+	if os.Getenv("BQ_EXT_API_ENABLED") == "1" || strings.EqualFold(os.Getenv("BQ_EXT_API_ENABLED"), "true") {
+		c.ExtAPI.Enabled = true
+	}
+	if v := os.Getenv("BQ_EXT_API_TOKEN"); v != "" {
+		c.ExtAPI.Token = v
+	}
+	if v := os.Getenv("BQ_EXT_API_ADDR"); v != "" {
+		c.ExtAPI.Addr = v
+	}
+	if v := os.Getenv("BQ_EXT_API_ALLOWED_ORIGINS"); v != "" {
+		c.ExtAPI.AllowedOrigins = splitOrigins(v)
+	}
+}
+
+// splitOrigins 逗号分隔的来源列表（去空白、去空项）。
+func splitOrigins(v string) []string {
+	parts := strings.Split(v, ",")
+	out := make([]string, 0, len(parts))
+	for _, p := range parts {
+		if p = strings.TrimSpace(p); p != "" {
+			out = append(out, p)
+		}
+	}
+	return out
 }

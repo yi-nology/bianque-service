@@ -1,0 +1,375 @@
+package extapi
+
+// 外部接入面单测（批次四百四十九）：鉴权三态 + 挂件静态件 + 工作流清单 +
+// 启动运行（治理口径落库可查）+ 二次提问（同会话语义）+ 事件流（游标）+ CORS。
+//
+// 夹具口径：内存 SQLite + 真 service 层（chain/session）+ 引擎侧链视图塞一条
+// workflow/custom/t（**没有它 ValidateExpertSlug 会拒**——链会话的粘性列是链 slug，
+// 必须落在引擎链视图里才算「存在或已停用」的另一侧）。
+
+import (
+	"context"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/glebarez/sqlite"
+	"gorm.io/gorm"
+	"gorm.io/gorm/logger"
+
+	"git.enjoye.top/enjoydream/bianque/internal/agents"
+	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler"
+	"git.enjoye.top/enjoydream/bianque/internal/model"
+	"git.enjoye.top/enjoydream/bianque/internal/service"
+	"github.com/yi-nology/agent-harness/eventbus"
+)
+
+// chainSlug 测试链 slug（custom 形态：agents.ValidCustomChainSlug 认这个前缀）。
+const chainSlug = "workflow/custom/t"
+
+func newFixture(t *testing.T) (*Server, *gorm.DB) {
+	t.Helper()
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{Logger: logger.Discard})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sqlDB, _ := db.DB()
+	sqlDB.SetMaxOpenConns(1) // 内存库必须单连接（多连接=多份库）
+	if err := db.AutoMigrate(&model.Session{}, &model.SessionInput{}, &model.SessionTarget{},
+		&model.Event{}, &model.CaseStep{}, &model.ChainTemplate{}, &model.MemoryAtom{},
+		&model.MemorySubjectPage{}); err != nil {
+		t.Fatal(err)
+	}
+	bus := eventbus.New()
+	sched := scheduler.New(scheduler.Deps{DB: db, Bus: bus,
+		Chains: map[string]*agents.ChainDef{
+			chainSlug: {Slug: chainSlug, Name: "测试链"},
+		}})
+	sessions := service.NewSessionSvc(db, sched, nil)
+	chains := service.NewChainSvc(db, bus, sessions)
+	if err := db.Create(&model.ChainTemplate{
+		ID: "tpl0000000000000000000000000001", Slug: chainSlug, Name: "测试链",
+		Spec: []byte("{}"), Enabled: true, CreatedBy: "admin",
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+	return New(sessions, chains, eventbus.NewHub(), db, Config{Token: "tok-1"}), db
+}
+
+// do 发起一次带/不带 token 的请求。
+func do(t *testing.T, s *Server, method, path, token string, body string) *httptest.ResponseRecorder {
+	t.Helper()
+	var rdr io.Reader
+	if body != "" {
+		rdr = strings.NewReader(body)
+	}
+	req := httptest.NewRequest(method, path, rdr)
+	if body != "" {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
+	rec := httptest.NewRecorder()
+	s.Handler().ServeHTTP(rec, req)
+	return rec
+}
+
+// TestAuthThreeStates 鉴权三态：无 token/错 token=401；对 token=200。
+// 静态件（挂件脚本/演示页）免鉴权——宿主页面必须先取到脚本才谈填 token。
+func TestAuthThreeStates(t *testing.T) {
+	s, _ := newFixture(t)
+	if rec := do(t, s, http.MethodGet, "/v1/workflows", "", ""); rec.Code != http.StatusUnauthorized {
+		t.Fatalf("无 token 应 401，得 %d", rec.Code)
+	}
+	if rec := do(t, s, http.MethodGet, "/v1/workflows", "bad", ""); rec.Code != http.StatusUnauthorized {
+		t.Fatalf("错 token 应 401，得 %d", rec.Code)
+	}
+	if rec := do(t, s, http.MethodGet, "/v1/workflows", "tok-1", ""); rec.Code != http.StatusOK {
+		t.Fatalf("对 token 应 200，得 %d（%s）", rec.Code, rec.Body.String())
+	}
+	if rec := do(t, s, http.MethodGet, "/widget.js", "", ""); rec.Code != http.StatusOK {
+		t.Fatalf("挂件脚本应免鉴权，得 %d", rec.Code)
+	}
+	if rec := do(t, s, http.MethodGet, "/", "", ""); rec.Code != http.StatusOK {
+		t.Fatalf("演示页应免鉴权，得 %d", rec.Code)
+	}
+}
+
+// TestWidgetAssetsEmbedded 挂件静态件必须真在二进制里（go:embed 漏文件=线上白屏，
+// 而编译期不会报错 ⇒ 用例钉住）。
+func TestWidgetAssetsEmbedded(t *testing.T) {
+	fs := assetsFS()
+	for _, name := range []string{"assets/widget.js", "assets/widget.css", "assets/demo.html"} {
+		b, err := fs.Open(name)
+		if err != nil {
+			t.Fatalf("挂件静态件缺失 %s: %v", name, err)
+		}
+		_ = b.Close()
+	}
+	js, _ := fs.Open("assets/widget.js")
+	defer js.Close()
+	raw, _ := io.ReadAll(js)
+	for _, mark := range []string{"bq-bubble", "bq-panel", "/v1/workflows", "/questions", "isComposing"} {
+		if !strings.Contains(string(raw), mark) {
+			t.Fatalf("挂件脚本缺关键标记 %q", mark)
+		}
+	}
+}
+
+// TestWorkflowsList 工作流清单：自建链可见（slug/名称/启用/source）。
+func TestWorkflowsList(t *testing.T) {
+	s, _ := newFixture(t)
+	rec := do(t, s, http.MethodGet, "/v1/workflows", "tok-1", "")
+	var out WorkflowList
+	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+		t.Fatal(err)
+	}
+	if len(out.Workflows) != 1 {
+		t.Fatalf("工作流应恰有一条，得 %d（%+v）", len(out.Workflows), out.Workflows)
+	}
+	w := out.Workflows[0]
+	if w.Slug != chainSlug || !w.Enabled || w.Source != "custom" {
+		t.Fatalf("工作流视图不对: %+v", w)
+	}
+}
+
+// TestCreateRun 启动运行：202 + 会话落库 + **治理口径**（entry=chain / 粘性列=链 slug
+// / creator=extapi:server / policy=plan）——治理口径错了，外部接入面就绕开了平台
+// 的审批与审计面。
+func TestCreateRun(t *testing.T) {
+	s, db := newFixture(t)
+	rec := do(t, s, http.MethodPost, "/v1/runs", "tok-1",
+		`{"workflow":"`+chainSlug+`","input":"看下内存","host":"10.0.0.9"}`)
+	if rec.Code != http.StatusAccepted {
+		t.Fatalf("启动应 202，得 %d（%s）", rec.Code, rec.Body.String())
+	}
+	var view RunView
+	if err := json.Unmarshal(rec.Body.Bytes(), &view); err != nil {
+		t.Fatal(err)
+	}
+	if view.RunID == "" || view.Workflow != chainSlug {
+		t.Fatalf("运行视图不对: %+v", view)
+	}
+	var sess model.Session
+	if err := db.Where("session_id = ?", view.RunID).First(&sess).Error; err != nil {
+		t.Fatal(err)
+	}
+	if sess.Entry != "chain" {
+		t.Fatalf("entry 应为 chain，得 %q", sess.Entry)
+	}
+	if sess.PinnedExpert != chainSlug {
+		t.Fatalf("粘性列应钉链 slug，得 %q", sess.PinnedExpert)
+	}
+	if sess.Creator != "extapi:server" {
+		t.Fatalf("creator 应为机器身份 extapi:server，得 %q", sess.Creator)
+	}
+	if sess.PolicyMode != "plan" {
+		t.Fatalf("外部接入面应钉 policy=plan（无审批面），得 %q", sess.PolicyMode)
+	}
+	if sess.Host != "10.0.0.9" {
+		t.Fatalf("目标机应落库，得 %q", sess.Host)
+	}
+}
+
+// TestCreateRunRejectsBadInput 参数闸：空 input / host 与 cluster 同传。
+func TestCreateRunRejectsBadInput(t *testing.T) {
+	s, _ := newFixture(t)
+	if rec := do(t, s, http.MethodPost, "/v1/runs", "tok-1", `{"workflow":"`+chainSlug+`","input":"  "}`); rec.Code != http.StatusBadRequest {
+		t.Fatalf("空 input 应 400，得 %d", rec.Code)
+	}
+	if rec := do(t, s, http.MethodPost, "/v1/runs", "tok-1",
+		`{"workflow":"`+chainSlug+`","input":"x","host":"h","cluster":"c"}`); rec.Code != http.StatusBadRequest {
+		t.Fatalf("host+cluster 同传应 400，得 %d", rec.Code)
+	}
+	if rec := do(t, s, http.MethodPost, "/v1/runs", "tok-1",
+		`{"workflow":"workflow/custom/ghost","input":"x"}`); rec.Code != http.StatusNotFound {
+		t.Fatalf("不存在的工作流应 404，得 %d（%s）", rec.Code, rec.Body.String())
+	}
+}
+
+// TestQuestionSameSession 二次提问的**语义**钉死：走的是同会话续跑
+// （InjectInput），不是新建会话——会话 ID 不变、输入进队列、状态被重开。
+func TestQuestionSameSession(t *testing.T) {
+	s, db := newFixture(t)
+	rec := do(t, s, http.MethodPost, "/v1/runs", "tok-1", `{"workflow":"`+chainSlug+`","input":"看下内存"}`)
+	var view RunView
+	_ = json.Unmarshal(rec.Body.Bytes(), &view)
+
+	// 先把会话收敛成终态（模拟引擎跑完）——终态才能续跑。
+	if err := db.Model(&model.Session{}).Where("session_id = ?", view.RunID).
+		Updates(map[string]any{"status": model.SessionSucceeded, "final_report": "首轮结论"}).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	rec = do(t, s, http.MethodPost, "/v1/runs/"+view.RunID+"/questions", "tok-1",
+		`{"question":"哪个进程最吃内存？","wait":false}`)
+	if rec.Code != http.StatusAccepted {
+		t.Fatalf("提问应 202，得 %d（%s）", rec.Code, rec.Body.String())
+	}
+	// 会话仍是**同一个**（没有另起 run）。
+	var sess model.Session
+	if err := db.Where("session_id = ?", view.RunID).First(&sess).Error; err != nil {
+		t.Fatal(err)
+	}
+	if sess.Status != model.SessionCreated {
+		t.Fatalf("终态续跑应把会话重开为 created，得 %q", sess.Status)
+	}
+	var cnt int64
+	if err := db.Model(&model.Session{}).Where("session_id = ?", view.RunID).Count(&cnt).Error; err != nil {
+		t.Fatal(err)
+	}
+	if cnt != 1 {
+		t.Fatalf("二次提问不得新建会话（应恒 1 条），得 %d", cnt)
+	}
+	// 追问文本进输入队列（会话输入单源）。
+	var inputs []model.SessionInput
+	if err := db.Where("session_id = ?", view.RunID).Find(&inputs).Error; err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, in := range inputs {
+		if strings.Contains(in.Content, "哪个进程最吃内存") {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("追问文本应进会话输入队列，得 %+v", inputs)
+	}
+}
+
+// TestQuestionWaitAnswers 同步提问：等本轮终态后拿到答复（本轮新报告 ≠ 上一轮旧报告）。
+func TestQuestionWaitAnswers(t *testing.T) {
+	s, db := newFixture(t)
+	rec := do(t, s, http.MethodPost, "/v1/runs", "tok-1", `{"workflow":"`+chainSlug+`","input":"看下内存"}`)
+	var view RunView
+	_ = json.Unmarshal(rec.Body.Bytes(), &view)
+	if err := db.Model(&model.Session{}).Where("session_id = ?", view.RunID).
+		Updates(map[string]any{"status": model.SessionSucceeded, "final_report": "首轮结论"}).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	// 模拟引擎在本轮产出新终报（后台 goroutine，与等待循环并发）。
+	go func() {
+		time.Sleep(250 * time.Millisecond)
+		db.Model(&model.Session{}).Where("session_id = ?", view.RunID).
+			Updates(map[string]any{"status": model.SessionSucceeded, "final_report": "本轮结论：kworker 占 18%",
+				"updated_at": time.Now()})
+	}()
+
+	rec = do(t, s, http.MethodPost, "/v1/runs/"+view.RunID+"/questions", "tok-1",
+		`{"question":"哪个进程最吃内存？","wait":true,"timeout_seconds":5}`)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("同步提问应 200，得 %d（%s）", rec.Code, rec.Body.String())
+	}
+	var ans AnswerView
+	if err := json.Unmarshal(rec.Body.Bytes(), &ans); err != nil {
+		t.Fatal(err)
+	}
+	if ans.Status != model.SessionSucceeded {
+		t.Fatalf("本轮终态应回传 succeeded，得 %q", ans.Status)
+	}
+	if ans.Report != "本轮结论：kworker 占 18%" {
+		t.Fatalf("本轮报告应回传新产出，得 %q", ans.Report)
+	}
+	if ans.Answer == "" {
+		t.Fatalf("答复不应为空（无流式文本时应回落本轮报告）")
+	}
+}
+
+// TestEventsStreamCursor 事件流：回放 + 游标（after）——追问时不得重放上一轮正文。
+func TestEventsStreamCursor(t *testing.T) {
+	s, db := newFixture(t)
+	rec := do(t, s, http.MethodPost, "/v1/runs", "tok-1", `{"workflow":"`+chainSlug+`","input":"x"}`)
+	var view RunView
+	_ = json.Unmarshal(rec.Body.Bytes(), &view)
+
+	if err := db.Create(&model.Event{SessionID: view.RunID, CaseID: view.CaseID, Type: eventbus.EventTextDelta,
+		Level: "info", Payload: []byte(`{"text":"首段"}`)}).Error; err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	req, _ := http.NewRequestWithContext(ctx, http.MethodGet,
+		"/v1/runs/"+view.RunID+"/events?after=0", nil)
+	req.Header.Set("Authorization", "Bearer tok-1")
+	rec2 := httptest.NewRecorder()
+	s.Handler().ServeHTTP(rec2, req)
+	body := rec2.Body.String()
+	if !strings.Contains(body, "text_delta") || !strings.Contains(body, "首段") {
+		t.Fatalf("事件流应回放已落库事件，得 %q", body)
+	}
+	if !strings.Contains(body, "id: ") {
+		t.Fatalf("事件帧应带游标 id（追问靠它续订），得 %q", body)
+	}
+}
+
+// TestCORSAllowedOrigins CORS：缺省不放行（跨源=浏览器拦）；显式登记才发头；预检 204。
+func TestCORSAllowedOrigins(t *testing.T) {
+	s, _ := newFixture(t)
+	rec := do(t, s, http.MethodGet, "/v1/workflows", "tok-1", "")
+	if got := rec.Header().Get("Access-Control-Allow-Origin"); got != "" {
+		t.Fatalf("缺省不应放行跨源，得 %q", got)
+	}
+
+	s2, _ := newFixture(t)
+	s2.origins = []string{"http://host.example"}
+	req := httptest.NewRequest(http.MethodGet, "/v1/workflows", nil)
+	req.Header.Set("Authorization", "Bearer tok-1")
+	req.Header.Set("Origin", "http://host.example")
+	rec = httptest.NewRecorder()
+	s2.Handler().ServeHTTP(rec, req)
+	if got := rec.Header().Get("Access-Control-Allow-Origin"); got != "http://host.example" {
+		t.Fatalf("登记来源应放行，得 %q", got)
+	}
+
+	// 未登记来源不放行。
+	req = httptest.NewRequest(http.MethodGet, "/v1/workflows", nil)
+	req.Header.Set("Authorization", "Bearer tok-1")
+	req.Header.Set("Origin", "http://evil.example")
+	rec = httptest.NewRecorder()
+	s2.Handler().ServeHTTP(rec, req)
+	if got := rec.Header().Get("Access-Control-Allow-Origin"); got != "" {
+		t.Fatalf("未登记来源不应放行，得 %q", got)
+	}
+
+	// 预检：不带 Authorization 头 ⇒ 不能被鉴权拦（否则跨源嵌入必挂）。
+	req = httptest.NewRequest(http.MethodOptions, "/v1/workflows", nil)
+	req.Header.Set("Origin", "http://host.example")
+	rec = httptest.NewRecorder()
+	s2.Handler().ServeHTTP(rec, req)
+	if rec.Code != http.StatusNoContent {
+		t.Fatalf("预检应 204，得 %d", rec.Code)
+	}
+}
+
+// TestCreateRunPathAlias REST 形态别名：路径段里的 slug 必须 %2F 编码（Go 路由
+// 通配符只吃一段；未编码会被当成多段 ⇒ 404）。
+func TestCreateRunPathAlias(t *testing.T) {
+	s, _ := newFixture(t)
+	rec := do(t, s, http.MethodPost, "/v1/workflows/workflow%2Fcustom%2Ft/runs", "tok-1", `{"input":"x"}`)
+	if rec.Code != http.StatusAccepted {
+		t.Fatalf("%%2F 编码的路径形态应 202，得 %d（%s）", rec.Code, rec.Body.String())
+	}
+	// 未编码 = 多段路径 ⇒ 不匹配（这是路由事实，不是本包的判定）：
+	// 判据只钉「没有创建成功」，不钉具体状态码（Go mux 给 404 还是 405 随注册面变）。
+	rec = do(t, s, http.MethodPost, "/v1/workflows/workflow/custom/t/runs", "tok-1", `{"input":"x"}`)
+	if rec.Code == http.StatusAccepted {
+		t.Fatalf("未编码的多段路径不应创建成功（主推请求体形态），得 %d", rec.Code)
+	}
+}
+
+// TestMachineIdentityQuotaExempt 机器身份不进配额（外部程序是平台机器身份，
+// 不冒充真人）：零 Viewer 的 Role 为空 ⇒ 配额闸不扣。
+func TestMachineIdentityQuotaExempt(t *testing.T) {
+	if !model.IsMachineCreator(machineCreator()) {
+		t.Fatalf("extapi creator 应是机器身份: %q", machineCreator())
+	}
+	if got := model.SessionPriorityFor(machineCreator()); got != model.SessionPriorityHuman {
+		t.Fatalf("外部接入面按人工交互档抢派（同步客户端等回复），得 %d", got)
+	}
+}

@@ -202,6 +202,16 @@ modules:
     requires: [ext:github.com/oekit] # ACP 入站桥：只做协议桥，不引业务面
     owner: platform
     managed: true
+  - id: extapi
+    roots: [internal/extapi]
+    requires: [model, service, repo, ext:github.com/oekit, ext:github.com/yi-nology/agent-harness] # 外部接入面（批次四百四十九）：工作流 REST + 可嵌入聊天挂件
+    owner: platform                  # 工作流/会话能力收口在 service（chain.ChainSvc.RunWith + session.InjectInput）；事件流只取正文帧
+    managed: true                    # （mcpserver/openaicompat 同治理口径）；不得上溯 engine/llm/agents（装配仅 run.go/run_http.go）
+  - id: sdk
+    roots: [sdk/bianque]
+    requires: [] # 外部接入 SDK（批次四百四十九）：纯 stdlib 客户端，零内部依赖（外部程序直接 import，不得拖平台入宿主二进制）
+    owner: platform
+    managed: true
   - id: console
     roots: [internal/console]
     requires: [ext:github.com/oekit] # 控制台装配面：静态资产 gzip 缓存用 oekit/pkg/cache

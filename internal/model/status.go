@@ -136,6 +136,7 @@ const (
 	CreatorTicket     = "ticket:" // 工单取单源（批次一百零二）：机器身份前缀（ticket:<slug>）
 	CreatorEval       = "eval:"   // 评测运行（批次九十七）：机器身份前缀（eval:run:<id>）
 	CreatorOpenAI     = "openai:" // OpenAI 兼容 chat 形态（批次二百八十二）：机器身份前缀（openai:server）
+	CreatorExtAPI     = "extapi:" // 外部接入面（批次四百四十九）：机器身份前缀（extapi:server）
 )
 
 // SessionGrantKeyAll 会话全放行授权的 grant_key 通配值（批次八十一，对标 Octop
@@ -149,7 +150,8 @@ const SessionGrantKeyAll = "*"
 func IsMachineCreator(creator string) bool {
 	return strings.HasPrefix(creator, CreatorAlerts) || strings.HasPrefix(creator, CreatorAutomation) ||
 		strings.HasPrefix(creator, CreatorIM) || strings.HasPrefix(creator, CreatorWebhook) ||
-		strings.HasPrefix(creator, CreatorTicket) || strings.HasPrefix(creator, CreatorOpenAI)
+		strings.HasPrefix(creator, CreatorTicket) || strings.HasPrefix(creator, CreatorOpenAI) ||
+		strings.HasPrefix(creator, CreatorExtAPI)
 }
 
 // 会话派发优先级（批次一百九十三 R12）：数值小者先被 dispatcher 认领——告警风暴
@@ -173,9 +175,10 @@ func SessionPriorityFor(creator string) int {
 		return SessionPriorityHuman
 	case strings.HasPrefix(creator, CreatorIM), strings.HasPrefix(creator, CreatorTicket):
 		return SessionPriorityChannel
-	case strings.HasPrefix(creator, CreatorOpenAI):
-		// OpenAI chat 形态（批次二百八十二）：同步客户端等回复，按人工交互档抢派——
-		// 机器身份（免反问/免配额）与交互优先级正交（IsMachineCreator 语义≠降优先级）。
+	case strings.HasPrefix(creator, CreatorOpenAI), strings.HasPrefix(creator, CreatorExtAPI):
+		// OpenAI chat 形态（批次二百八十二）/ 外部接入面（批次四百四十九）：同步客户端
+		// 等回复，按人工交互档抢派——机器身份（免反问/免配额）与交互优先级正交
+		// （IsMachineCreator 语义≠降优先级）。
 		return SessionPriorityHuman
 	case strings.HasPrefix(creator, CreatorAlerts):
 		return SessionPriorityAlert

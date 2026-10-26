@@ -430,8 +430,27 @@ func (s *ChainSvc) Get(ctx context.Context, id string) (*model.ChainTemplate, er
 
 // Run 手动触发：entry=chain 建会话（粘性列携带链 slug），治理链零旁路——P0 红线/
 // 审计门/输入标准化全程生效（与告警/自动化同一入口）。
+//
+// 缺省目标=本机、缺省策略档=平台缺省；外部接入面要指定集群目标并把策略钉在 plan
+// ⇒ 那条路走 RunWith（同一份逻辑，不另开一条）。
 func (s *ChainSvc) Run(ctx context.Context, id, input, host, by string) (*model.Session, error) {
+	return s.RunWith(ctx, id, input, host, "", "", by)
+}
+
+// RunWith 手动触发（带目标与执行策略档）。
+//
+// cluster 与 host 互斥（单机目标 or 集群目标）；policyMode 空=平台缺省档
+// （conf approval.default_mode），外部接入面传 "plan"（外部程序无审批面 ⇒
+// confirm 类工具只出方案不执行，详见 internal/extapi 包头）。
+func (s *ChainSvc) RunWith(ctx context.Context, id, input, host, cluster, policyMode, by string) (*model.Session, error) {
 	tpl, err := repo.GetChainTemplate(ctx, s.db, id)
+	if err != nil {
+		// 标识可能是 **slug**（自定义链的 id 是 32 位短码、slug 才是用户句柄；
+		// 包声明链 id==slug）⇒ 按 slug 再试一次，别让「拿 slug 触发」永远 404。
+		if bySlug, slugErr := repo.GetChainTemplateBySlug(ctx, s.db, id); slugErr == nil {
+			tpl, err = bySlug, nil
+		}
+	}
 	if err != nil {
 		// 包声明链不在 DB（id=slug）；文件定义即启用，无独立启停位。
 		tpl = s.packChainTemplate(id)
@@ -460,7 +479,7 @@ func (s *ChainSvc) Run(ctx context.Context, id, input, host, by string) (*model.
 	// 附带一处事实澄清：身份前缀是 `anon:`（见 service.AnonIdentity），
 	// 全仓没有任何地方用 `user:` 前缀——那是个凭空加上的、只此一处的前缀。
 	// 机器身份前缀是另一套单源（model.CreatorAlerts 等），不含 user:。
-	sess, err := s.sessionCreator(ctx, "chain", input, host, "", tpl.Slug, "", by)
+	sess, err := s.sessionCreator(ctx, "chain", input, host, cluster, tpl.Slug, policyMode, by)
 	if err != nil {
 		return nil, err
 	}

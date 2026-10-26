@@ -1500,6 +1500,13 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 		return err
 	}
 
+	// 外部接入面（批次四百四十九）：工作流以「可嵌入聊天挂件 + REST」暴露给别的
+	// 程序——挂件右下角小气泡，右侧对话面板，背后是工作流运行与同工作流二次提问。
+	// 同治理口径：缺省硬关+token 必填+机器身份+policy 钉 plan。
+	if _, err := startExtAPIForm(cfg, app, log, sessions, chainsSvc, hub, db); err != nil {
+		return err
+	}
+
 	// OIDC 登录客户端（批次九十二；三要素缺一=零行为）。AutoLink 指针三态：nil=缺省开。
 	oidcClient := bianqueauth.NewOidcClient(bianqueauth.OidcConfig{
 		Issuer: cfg.Auth.Oidc.Issuer, ClientID: cfg.Auth.Oidc.ClientID,

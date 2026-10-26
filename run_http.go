@@ -25,6 +25,7 @@ import (
 	bianqueauth "git.enjoye.top/enjoydream/bianque/internal/auth"
 	"git.enjoye.top/enjoydream/bianque/internal/conf"
 	bianqueconsole "git.enjoye.top/enjoydream/bianque/internal/console"
+	"git.enjoye.top/enjoydream/bianque/internal/extapi"
 	"git.enjoye.top/enjoydream/bianque/internal/mcpclient"
 	mcpserver "git.enjoye.top/enjoydream/bianque/internal/mcpserver"
 	"git.enjoye.top/enjoydream/bianque/internal/openaicompat"
@@ -278,6 +279,35 @@ func startOpenAICompatForm(cfg *conf.Config, app *bootstrap.App, log logx.Logger
 		log.Warnf("OpenAI 兼容 chat 形态已开启，监听 %s（POST /v1/chat/completions，token 鉴权，policy=plan）", addr)
 		if err := srv.Start(); err != nil {
 			log.Errorf("OpenAI 兼容形态退出: %v（端口占用/配置变化后需重启）", err)
+		}
+	})
+	return srv, nil
+}
+
+// startExtAPIForm 外部接入面（批次四百四十九）：mcpserver/openai 同治理口径——缺省
+// 硬关；enabled 而 token 空=启动失败（裸奔=任意内网程序可建会话烧 token）。
+//
+// 挂件脚本与 REST **同源同端口**（挂件从本服务取 ⇒ 宿主页面零 CORS 配置即可用；
+// 跨源嵌入才需 ext_api.allowed_origins）。policy 钉 plan（外部程序无审批面）。
+func startExtAPIForm(cfg *conf.Config, app *bootstrap.App, log logx.Logger,
+	sessions *service.SessionSvc, chains *service.ChainSvc, hub *eventbus.Hub, db *gorm.DB) (*extapi.Server, error) {
+	if !cfg.ExtAPI.Enabled {
+		return nil, nil
+	}
+	if cfg.ExtAPI.Token == "" {
+		return nil, fmt.Errorf("ext_api.enabled 但 token 为空（裸奔外部接入面拒绝启动；配置 ext_api.token 或 BQ_EXT_API_TOKEN）")
+	}
+	addr := cfg.ExtAPI.Addr
+	if addr == "" {
+		addr = extapi.DefaultAddr
+	}
+	srv := extapi.New(sessions, chains, hub, db, extapi.Config{
+		Token: cfg.ExtAPI.Token, Addr: addr, AllowedOrigins: cfg.ExtAPI.AllowedOrigins,
+	})
+	app.GoBackground("ext-api", func(ctx context.Context) {
+		log.Warnf("外部接入面已开启，监听 %s（挂件 /widget.js + 工作流 REST，token 鉴权，policy=plan）", addr)
+		if err := srv.Start(); err != nil {
+			log.Errorf("外部接入面退出: %v（端口占用/配置变化后需重启）", err)
 		}
 	})
 	return srv, nil

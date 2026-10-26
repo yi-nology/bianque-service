@@ -394,6 +394,21 @@ type Config struct {
 		Token   string `yaml:"token"` // Bearer 凭据（常量时间比对）；空=enabled 拒启
 	} `yaml:"openai_compat"`
 
+	// ExtAPI 外部接入面（批次四百四十九）：把工作流以「**可嵌入聊天挂件 + REST**」
+	// 暴露给别的程序——右下角小气泡 → 右侧对话面板 → 背后是工作流（链）运行与
+	// 同工作流二次提问。**缺省硬关**（装包≠开洞同纪律）；enabled 时 token 必填
+	// （空 token 启动即失败——裸奔=任意内网程序可建会话烧 token）。env
+	// BQ_EXT_API_ENABLED/TOKEN/ADDR/ALLOWED_ORIGINS。
+	ExtAPI struct {
+		Enabled bool   `yaml:"enabled"`
+		Addr    string `yaml:"addr"`  // 缺省 127.0.0.1:8990（独立端口：REST+SSE，非主服务面）
+		Token   string `yaml:"token"` // Bearer 凭据（常量时间比对）；空=enabled 拒启
+		// AllowedOrigins 跨源嵌入放行的来源（浏览器同源策略）。空=只同源可用
+		// （挂件与 API 同源时零配置即可用）；"*"=全放行（慎用：等于把 token 的
+		// 可达面扩到任意站点）。
+		AllowedOrigins []string `yaml:"allowed_origins"`
+	} `yaml:"ext_api"`
+
 	// Credentials 凭证平面（spec 2026-09-11-credential-plane-design §12）：目前仅主密钥来源。
 	Credentials struct {
 		MasterKeyEnv string `yaml:"master_key_env"` // 缺省 BQ_CREDENTIAL_KEY（internal/credentials DefaultKeyEnv）；未配置时自动生成 data/credentials.key

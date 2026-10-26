@@ -1051,6 +1051,22 @@ cd ~/my_project/bq-verify && GOFLAGS=-mod=mod GOPROXY=off CGO_ENABLED=0 \
 - **oekit 侧本轮零改动**：13 个在用模块均已是矩阵最新版，`pkg/uidgen`→`kitx/uidgen`
   拆分（批次三百四十二）早已完成。注：`versions.json` 记 pkg latest=v0.13.0，
   本仓实际用 v0.14.0（矩阵生成器滞后于发版），以本地 go.mod 为准。
+- **⚠️ `oekit/pkg` v0.26.0 是 BREAKING，本仓有两处必须同步改**（2026-10-25 上游发布，
+  本仓当前钉 v0.25.2 ⇒ **尚未断**；触发时机 = 依赖地板抬到 v0.26.0 时）：
+  `convert.ResolveClientIP` **去掉 xri 入参**，`GetClientIP`/`GetClientIPWithProxies`
+  **不再采信 X-Real-IP**（上游 pkg#106 收口：XRI 是**单跳头**，无法区分「代理写的」与
+  「客户端自带的」；网关默认不写该头但原样透传客户端自带的 ⇒ 客户端可任意改写自己的
+  客户端 IP ⇒ 限流/锁定计数桶绕过 + 审计 IP 可改写）。
+  ⇒ 本仓 `biz/handler/bianque/common.go` 与 `internal/accesslog/accesslog.go`
+  **两处「显式传空串」的写法要删掉那个实参**——此前是为绕开上游缺口而做的**下游兜底**，
+  现已由上游单源兜住：
+  ```go
+  // 改前（下游兜底）：convert.ResolveClientIP(remote, xff, "", trusted)
+  // 改后（上游单源）：convert.ResolveClientIP(remote, xff, trusted)
+  ```
+  ⚠️ **不要**改用 `ResolveClientIPWithXRI` 变体——那等于把同一个洞请回来（本仓部署在
+  集群内 Higress(Envoy) 网关之后，网关原样透传客户端自带的 XRI）。
+  ⇒ 上游 CHANGELOG 的 v0.26.0 段已写明这条配方（下游判升版只读那一段）。
 - **别被 llms.txt 的「progress 撞名」误导本仓**：那条讲 `oekit/concurrency/progress`
   （阶段进度追踪器）与 `oagentkit/runtime/progress`（事件总线）语义相反；
   本仓两者都没引（曾疑似引 agentkit/progress，核实是模块缓存里的 agentkit 自身

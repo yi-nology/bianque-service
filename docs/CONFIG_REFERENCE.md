@@ -6,7 +6,7 @@
 > 生成器：`internal/tooling/configref`（AST 读取声明处注释，故说明与代码同源）。
 > 未在此列出的键**会被拒载**（顶层配置严格模式：未知键启动即失败）。
 
-共 222 个配置键。
+共 226 个配置键。
 
 ## access_log
 
@@ -159,6 +159,15 @@
 | 键 | 类型 | 说明 |
 |---|---|---|
 | `experts.dir` | `string` |  |
+
+## ext_api
+
+| 键 | 类型 | 说明 |
+|---|---|---|
+| `ext_api.addr` | `string` | 缺省 127.0.0.1:8990（独立端口：REST+SSE，非主服务面） |
+| `ext_api.allowed_origins` | `[]string` | AllowedOrigins 跨源嵌入放行的来源（浏览器同源策略）。空=只同源可用 （挂件与 API 同源时零配置即可用）；"*"=全放行（慎用：等于把 token 的 可达面扩到任意站点）。 |
+| `ext_api.enabled` | `bool` |  |
+| `ext_api.token` | `string` | Bearer 凭据（常量时间比对）；空=enabled 拒启 |
 
 ## generalist
 

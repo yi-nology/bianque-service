@@ -3,6 +3,25 @@
 格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)；
 版本节奏随 Phase 里程碑（见 `docs/PHASE*_PLAN.md`），条目按日期倒序。
 
+## [Phase④] - 2026-10-26 · 批次四百五十二 · markettool 装包闸参数透传（装包闸的客户端最后一公里）
+
+### Added
+- **`bq-markettool install/update --allow-missing-deps / --allow-destructive-tools`**：
+  批次四百四十二 depends_on 闸与四百四十四知情同意闸的客户端出口。缺省不传（闸照常
+  拦——**同意是管理员的显式动作，不是工具的缺省**）；服务端拒装文案里的 API 字段名
+  在 CLI 错误里追加一行翻译成 `--allow-*` 旗标名（不翻一层，管理员要二次猜）。
+- **expected_fingerprint 客户端现算恒传**：`apiInstall` 对解析完成的包现算 pack.yaml
+  sha256 逐字透传——路径通道服务端读同一文件、按值通道 zip 同一目录，字节恒一致
+  ⇒ 把「装上的是本地解析过的那个包」钉进协议：zip 传输损坏/暂存被换显形为 400 拒装
+  而非静默入包。读不到 pack.yaml 传空=服务端 TOFU 语义不变。
+
+### Changed
+- wire 逐字对齐 IDL plugin.thrift：JSON 路径通道三字段恒在（零值与缺席同义），
+  multipart 按值通道同名 query 参数（服务端判 `== "true"`，false 不传）。整包 /
+  `--expert` 迷你包 / update 批量升级三条调用路径共用同一 `apiInstall` 出口。
+- 判据：`TestAPIInstallConsentWire`（httptest 捕获双通道请求钉 wire：fingerprint
+  现算、旗标零值恒在/显式透传、false 不传、拒装文案保留原文+旗标翻译）。
+
 ## [Phase④] - 2026-10-26 · 批次四百五十一 · 外部接入面：工作流 × 可嵌入聊天挂件
 
 把扁鹊的**工作流**以「智能客服」形态暴露给别的程序：右下角小气泡 → 点开右侧对话面板

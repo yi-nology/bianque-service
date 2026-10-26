@@ -103,6 +103,9 @@ func cmdUpdate(args []string) error {
 	pass := fs.String("pass", "", "API 登录口令（缺省回落 "+envPass+"）")
 	upload := fs.Bool("upload", false, "按值通道直传（远端部署免同机拷文件，同 install --upload）")
 	dryRun := fs.Bool("dry-run", false, "只打印计划不执行")
+	allowMissingDeps := fs.Bool("allow-missing-deps", false, "缺依赖时强制升级（平台装包闸核 depends_on 环境前提，缺即拒；勾选=明知升的是半残包）")
+	allowDestructive := fs.Bool("allow-destructive-tools", false, "知情同意：包带入变更面（破坏性）工具授权时放行升级（平台闸缺省即拒，如 web-ops 的 browser 执行档）")
+	consent := consentOpts{allowMissingDeps: *allowMissingDeps, allowDestructiveTools: *allowDestructive}
 	fs.Parse(args)
 	hubURL, usedDefault := resolveHubURL(*srcURL)
 	if usedDefault {
@@ -177,7 +180,7 @@ func cmdUpdate(args []string) error {
 			failed++
 			continue
 		}
-		if err := apiInstall(tgt.API, tok, usr, pwd, packDir, a.Name, *upload); err != nil {
+		if err := apiInstall(tgt.API, tok, usr, pwd, packDir, a.Name, *upload, consent); err != nil {
 			fmt.Printf("失败 %s：%v\n", a.Name, err)
 			failed++
 		}

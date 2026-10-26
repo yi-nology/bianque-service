@@ -75,13 +75,13 @@ func usage() {
   —— 凭据可走环境变量常设，不落命令行历史。
 
 用法:
-  bq-markettool install     [PACK] [-ref TAG] [--expert DIR|--expert-all] [--upload|--force] [--api HOST [--token|--user/--pass] | --dest EXPERTS_DIR]
+  bq-markettool install     [PACK] [-ref TAG] [--expert DIR|--expert-all] [--upload|--force] [--allow-missing-deps|--allow-destructive-tools] [--api HOST [--token|--user/--pass] | --dest EXPERTS_DIR]
   bq-markettool experts     [PACK] [-ref TAG]                              （列包内专家+闭包摘要，装机前发现面）
   bq-markettool search      [-ref TAG] [关键词...]                        （检索 hub 包：缺省官方 hub 索引面）
   bq-markettool info        PACK [-ref TAG]                               （单包详情：构成/专家闭包/凭证前提）
   bq-markettool outdated    [(-api HOST | -dest EXPERTS_DIR)] [-ref TAG]  （已装包 vs hub 版本对照；缺省自动探测本机实例）
   bq-markettool list        [(-api HOST | -dest EXPERTS_DIR)]             （已装包速览：版本/启停/专家/血缘/漂移）
-  bq-markettool update      [--api HOST] [--dry-run]                      （把落后整包逐个探测升级；缺省自动探测本机实例）
+  bq-markettool update      [--api HOST] [--dry-run] [--allow-missing-deps|--allow-destructive-tools]（把落后整包逐个探测升级；缺省自动探测本机实例）
   bq-markettool index-gen   -hub HUB_DIR                                  （生成 hub/index.json 索引，hub 侧提交+validator 对账）
   bq-markettool pack-expert -pack NAME -expert DIR --out ZIP（出迷你包 zip，控制台上传路径；--url 缺省官方 hub）
   bq-markettool uninstall   NAME... [--api HOST [--token|--user/--pass] | --dest EXPERTS_DIR]（卸载：目录入 _trash 可找回；core 拒）
@@ -99,7 +99,10 @@ func usage() {
   install     安装或升级领域包：--api 走插件市场 API 原子安装（已存在自动转升级，
               core 包遇带 provenance 的 bundle=社区接管）；--dest 直接落盘
               （已存在加 --force 覆盖，旧版移入 _trash/）；包名可位置参；
-              --expert/--expert-all 逐专家独立安装，与整包安装互斥
+              --expert/--expert-all 逐专家独立安装，与整包安装互斥；
+              装包闸（缺依赖/变更面授权）缺省即拒——--allow-missing-deps/
+              --allow-destructive-tools 显式放行；expected_fingerprint 客户端
+              现算恒传（装上的=本地解析过的那个包）
   search/info hub 包检索与详情（索引面；hub 仓根 index.json 由 index-gen 维护）
   outdated    已装 vs hub 远端版本对照（整包按名对；迷你包按血缘对源包版本）
   list        已装包速览（登记面：启停/目录漂移/血缘 staleness；落盘面：现读目录）

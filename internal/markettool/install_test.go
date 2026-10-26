@@ -5,8 +5,10 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	neturl "net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -218,5 +220,111 @@ func TestCmdInstallExpertPrecheckAPI(t *testing.T) {
 	}
 	if !precheckHit {
 		t.Fatal("预检应探测登记面")
+	}
+}
+
+// TestAPIInstallConsentWire 装包闸透传 wire 钉测（批次四百五十二，对齐四四二/四四四）：
+// ①JSON 路径通道恒传 expected_fingerprint（=客户端现算 pack.yaml sha256）与两个
+// 同意旗标（缺省零值恒在——服务端零值同义，不因缺省省字段）；②旗标显式时透传 true；
+// ③multipart 按值通道走同名 query 参数（false 不传=服务端 c.Query 判 "true" 同义）；
+// ④服务端拒装文案里的 API 字段名在 CLI 错误里翻译成 --allow-* 旗标名。
+func TestAPIInstallConsentWire(t *testing.T) {
+	packDir := writeMiniPack(t, t.TempDir(), "demo")
+	wantFP := sha256.Sum256([]byte("api_version: 1\nname: demo\nversion: 0.1.0\n"))
+	wantFPHex := hex.EncodeToString(wantFP[:])
+
+	newSrv := func(t *testing.T, onInstall func(r *http.Request)) *httptest.Server {
+		t.Helper()
+		return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			switch r.URL.Path {
+			case "/api/v1/plugins/admin": // 登记面空 ⇒ 走 install 分支
+				w.Header().Set("Content-Type", "application/json")
+				fmt.Fprintf(w, `{"code":0,"data":{"plugins":[]}}`)
+			case "/api/v1/plugins/install":
+				onInstall(r)
+				w.Header().Set("Content-Type", "application/json")
+				fmt.Fprintf(w, `{"code":0,"data":{}}`)
+			default:
+				t.Errorf("未预期的请求路径 %s", r.URL.Path)
+				http.NotFound(w, r)
+			}
+		}))
+	}
+
+	// ① 缺省旗标：fingerprint 现算 + 两布尔恒在场（零值）
+	var jreq struct {
+		Path        string `json:"path"`
+		FP          string `json:"expected_fingerprint"`
+		Deps        bool   `json:"allow_missing_deps"`
+		Destructive bool   `json:"allow_destructive_tools"`
+	}
+	srv := newSrv(t, func(r *http.Request) {
+		raw, _ := io.ReadAll(r.Body)
+		if err := json.Unmarshal(raw, &jreq); err != nil {
+			t.Errorf("JSON 请求体解析: %v", err)
+		}
+	})
+	if err := apiInstall(srv.URL, "tok", "", "", packDir, "demo", false, consentOpts{}); err != nil {
+		t.Fatalf("缺省安装应成功: %v", err)
+	}
+	srv.Close()
+	if jreq.FP != wantFPHex {
+		t.Fatalf("expected_fingerprint 应为客户端现算 sha256：%q ≠ %q", jreq.FP, wantFPHex)
+	}
+	if jreq.Deps || jreq.Destructive {
+		t.Fatalf("缺省旗标应零值：deps=%v destructive=%v", jreq.Deps, jreq.Destructive)
+	}
+	if !strings.HasSuffix(jreq.Path, "demo") || jreq.Path == "demo" {
+		t.Fatalf("path 应为解析后的绝对路径: %q", jreq.Path)
+	}
+
+	// ② 显式旗标透传 true
+	srv = newSrv(t, func(r *http.Request) {
+		raw, _ := io.ReadAll(r.Body)
+		if err := json.Unmarshal(raw, &jreq); err != nil {
+			t.Errorf("JSON 请求体解析: %v", err)
+		}
+	})
+	if err := apiInstall(srv.URL, "tok", "", "", packDir, "demo", false,
+		consentOpts{allowMissingDeps: true, allowDestructiveTools: true}); err != nil {
+		t.Fatalf("旗标安装应成功: %v", err)
+	}
+	srv.Close()
+	if !jreq.Deps || !jreq.Destructive {
+		t.Fatalf("显式旗标应透传 true：deps=%v destructive=%v", jreq.Deps, jreq.Destructive)
+	}
+
+	// ③ multipart 按值通道：同名 query 参数（false 不传）
+	var gotQ neturl.Values
+	srv = newSrv(t, func(r *http.Request) { gotQ = r.URL.Query() })
+	if err := apiInstall(srv.URL, "tok", "", "", packDir, "demo", true,
+		consentOpts{allowDestructiveTools: true}); err != nil {
+		t.Fatalf("按值安装应成功: %v", err)
+	}
+	srv.Close()
+	if got := gotQ.Get("expected_fingerprint"); got != wantFPHex {
+		t.Fatalf("query expected_fingerprint 应恒传：%q ≠ %q", got, wantFPHex)
+	}
+	if got := gotQ.Get("allow_destructive_tools"); got != "true" {
+		t.Fatalf("query allow_destructive_tools 应为 true：%q", got)
+	}
+	if _, hit := gotQ["allow_missing_deps"]; hit {
+		t.Fatalf("false 旗标不应传 query（服务端判 == \"true\"，零值同义）：%v", gotQ)
+	}
+
+	// ④ 拒装文案的旗标名翻译
+	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/v1/plugins/admin" {
+			fmt.Fprintf(w, `{"code":0,"data":{"plugins":[]}}`)
+			return
+		}
+		w.WriteHeader(http.StatusBadRequest)
+		fmt.Fprintf(w, `{"message":"包 demo 带入变更面（破坏性）工具授权：browser-ops/browser_eval（确认要安装请带 allow_destructive_tools）"}`)
+	}))
+	defer srv.Close()
+	err := apiInstall(srv.URL, "tok", "", "", packDir, "demo", false, consentOpts{})
+	if err == nil || !strings.Contains(err.Error(), "allow_destructive_tools") ||
+		!strings.Contains(err.Error(), "--allow-destructive-tools") {
+		t.Fatalf("拒装错误应保留服务端文案并附 CLI 旗标提示: %v", err)
 	}
 }

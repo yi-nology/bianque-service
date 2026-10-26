@@ -10804,3 +10804,44 @@ slug 形如 `workflow/custom/x` ⇒ `POST /v1/workflows/{slug}/runs` 里 `{slug}
 - **判据**：新增 3 条（子卡等高契约 / 根 flex + body flex:1 / Row 必须 align=stretch），
   **反向验证实跑**：去掉 `height:100%` ⇒ 红；`body` 改回 `height:100%` ⇒ 红；
   移除全部 `align="stretch"` ⇒ 红。
+
+### 8.94 本轮（2026-10-26 17:20–17:45）：**markettool 装包闸参数透传——装包闸的客户端最后一公里**（批次四百五十二）
+
+#### 8.94.1 缺口：闸在服务端建齐了，唯一官方客户端却传不进去
+
+批次四百四十二/四百四十四把装包闸建齐（depends_on 环境前提 + 变更面授权知情同意），
+但 `bq-markettool`（**装机主力通道**：容器/215 部署机没有同机文件系统，全走 API）的
+`apiInstall` 只发 `{path, operator}` 两个字段 ⇒：
+
+- 装 web-ops（browser 执行档三件是设计内能力，hub 侧已登记豁免保留）**必被 400 拒**，
+  且工具没有出口——服务端说「请带 allow_destructive_tools」，工具根本没有地方带；
+- expected_fingerprint（四百三十八）无人传 ⇒ 供应链完整性校验在主力通道整条空转。
+
+#### 8.94.2 修法：两个显式旗标 + fingerprint 客户端恒传
+
+- **`--allow-missing-deps` / `--allow-destructive-tools`**（install/update 两命令同
+  旗标）：缺省不传（布尔零值）⇒ 闸照常拦——**同意是管理员的显式动作，不是工具的
+  缺省**（装包≠开洞的客户端侧延伸）。服务端拒装文案里说的是 API 字段名，CLI 错误
+  里追加一行翻译成 `--allow-*` 旗标名（不翻一层，管理员要二次猜）。
+- **expected_fingerprint 客户端现算恒传**（不给旗标）：`apiInstall` 对解析完成的
+  packDir 现算 pack.yaml sha256——路径通道服务端读同一文件、按值通道 zip 同一目录，
+  **字节恒一致** ⇒ 等于把「装上的是我本地解析过的那个包」钉进协议：zip 传输损坏/
+  服务端暂存被换在此显形为 400 拒装而非静默入包（与 verifyLockAt 同一供应链纪律的
+  延伸；读不到 pack.yaml 传空=服务端 TOFU 语义不变）。
+- 两通道 wire 逐字对齐 IDL：JSON 路径通道 `expected_fingerprint`/`allow_missing_deps`/
+  `allow_destructive_tools` 三字段恒在（零值 false 与缺席服务端同义）；multipart 按值
+  通道同名 query 参数（服务端 `c.Query(…) == "true"` 判定 ⇒ false 不传）。
+- 覆盖三条调用路径：整包 install、专家迷你包 install（`--expert` 循环）、update 批量
+  升级——同一个 `apiInstall` 出口，无第二份组装逻辑。
+
+#### 8.94.3 判据与验证
+
+- `TestAPIInstallConsentWire`（httptest 捕获双通道请求）：fingerprint=客户端现算
+  sha256、缺省旗标零值恒在、显式旗标透传 true、multipart false 不传、拒装文案保留
+  服务端原文 + 附 CLI 旗标提示——五条断言全过。
+- 门禁：`go build`/`go vet`/gofmt ✅、全量 go test 零失败、make ci-verify ✅、
+  台账段号门禁 ✅。
+- hub 侧同日先行收口（bianque-hub f7893f3）：oo-devops 1.3.0 授权面显式化 +
+  validator 两层装包闸对账——包侧破坏面授权（除登记豁免）在 hub CI 就红，真要装
+  带破坏面的包（如 web-ops）才需要走到 `--allow-destructive-tools`；此前「web-ops
+  走 API 模式必 400」的挂账本批清偿。

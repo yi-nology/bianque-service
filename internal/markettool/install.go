@@ -23,12 +23,15 @@ package markettool
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"flag"
 	"fmt"
 	"io"
 	"mime/multipart"
 	"net/http"
+	neturl "net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -70,6 +73,9 @@ func cmdInstall(args []string) error {
 	dest := fs.String("dest", "", "落盘模式：experts 目录路径（服务没起时用；长期用请走 --api）")
 	upload := fs.Bool("upload", false, "API 模式下 zip 打包按值直传（multipart）——远端/容器部署免同机拷文件；--dest 不适用")
 	force := fs.Bool("force", false, "落盘模式覆盖已存在的包（旧版移入 <dest>/_trash/ 后重装；仅 --dest 模式）")
+	allowMissingDeps := fs.Bool("allow-missing-deps", false, "缺依赖时强制装（平台装包闸核 depends_on 环境前提，缺即拒；勾选=明知装的是半残包）")
+	allowDestructive := fs.Bool("allow-destructive-tools", false, "知情同意：包带入变更面（破坏性）工具授权时放行装/升级（平台闸缺省即拒，如 web-ops 的 browser 执行档）")
+	consent := consentOpts{allowMissingDeps: *allowMissingDeps, allowDestructiveTools: *allowDestructive}
 	var experts expertFlags
 	fs.Var(&experts, "expert", "专家目录名（可重复/逗号分隔；须与包名同用）——按闭包合成迷你包逐个独立安装")
 	expertAll := fs.Bool("expert-all", false, "包内全部专家各自安装为独立插件（与 --expert 互斥）")
@@ -193,7 +199,7 @@ func cmdInstall(args []string) error {
 			}
 			fmt.Printf("专家迷你包就绪：%s（自 %s 闭包派生）\n", dname, name)
 			if tgt.API != "" {
-				if err := apiInstall(tgt.API, tok, usr, pwd, dir, dname, *upload); err != nil {
+				if err := apiInstall(tgt.API, tok, usr, pwd, dir, dname, *upload, consent); err != nil {
 					dcleanup()
 					return fmt.Errorf("专家 %s 安装失败: %w", e, err)
 				}
@@ -208,7 +214,7 @@ func cmdInstall(args []string) error {
 		return nil
 	}
 	if tgt.API != "" {
-		return apiInstall(tgt.API, tok, usr, pwd, packDir, name, *upload)
+		return apiInstall(tgt.API, tok, usr, pwd, packDir, name, *upload, consent)
 	}
 	return destInstall(tgt.Dest, packDir, name, hubURL, *force)
 }
@@ -299,12 +305,56 @@ func readPackMeta(packDir string) (string, string, int, error) {
 	return m.Name, m.Version, m.APIVersion, nil
 }
 
+// consentOpts 装包闸透传（批次四百四十二 depends_on 闸 + 四百四十四知情同意闸的
+// 客户端面）。平台在 Install/Upgrade 暂存后、激活前判定，不满足即拒并删暂存：
+// 缺依赖 ⇒ allow_missing_deps 才放行（缺依赖装上去的是「专家链断、工具不可用」的
+// 半残包，须管理员明示）；变更面（破坏性）工具授权 ⇒ allow_destructive_tools 知情
+// 同意才放行。CLI 缺省不传（布尔零值，闸照常拦）——同意是管理员的显式动作，
+// 不是工具的缺省。
+type consentOpts struct {
+	allowMissingDeps      bool
+	allowDestructiveTools bool
+}
+
+// packFingerprint 客户端现算 pack.yaml sha256 hex（expected_fingerprint 透传值，
+// 批次四百三十八）。路径通道服务端读同一文件、按值通道 zip 同一目录，字节恒一致
+// ⇒ 等于把「装上的是我本地解析过的那个包」钉进协议：zip 传输损坏/服务端暂存被
+// 换在此显形为 400 拒装，而非静默入包。读不到 pack.yaml 返回空=不校验（服务端
+// TOFU 语义不变；缺 pack.yaml 本身会在装载矩阵红）。
+func packFingerprint(packDir string) string {
+	raw, err := os.ReadFile(filepath.Join(packDir, "pack.yaml"))
+	if err != nil {
+		return ""
+	}
+	sum := sha256.Sum256(raw)
+	return hex.EncodeToString(sum[:])
+}
+
+// withConsentHint 服务端装包闸拒装文案里说的是 API 字段名，CLI 旗标名多一层
+// 前缀差——不翻一层，管理员要二次猜。
+func withConsentHint(body []byte) []byte {
+	s := string(body)
+	var hints []string
+	if strings.Contains(s, "allow_destructive_tools") {
+		hints = append(hints, "CLI 重跑加 --allow-destructive-tools")
+	}
+	if strings.Contains(s, "allow_missing_deps") {
+		hints = append(hints, "CLI 重跑加 --allow-missing-deps")
+	}
+	if len(hints) == 0 {
+		return body
+	}
+	return append(body, []byte("\n（bq-markettool："+strings.Join(hints, "；")+"）")...)
+}
+
 // apiInstall 经插件市场 API 安装：**探测式决策**（读插件登记面按在位状态直接选
 // install/upgrade，不靠错误文案匹配——文案会变，登记面是契约）。core 包升级=
 // 带 provenance 的社区接管（服务端闸门）。reload 在服务端同步做，超时放宽。
 // upload=true 走 multipart 按值通道（zipDir 打包直传，服务端同一原子管线）；
-// 缺省路径通道（POST 本地路径，须与服务器同机）。
-func apiInstall(base, token, user, pass, packDir, name string, upload bool) error {
+// 缺省路径通道（POST 本地路径，须与服务器同机）。consent 透传装包闸参数
+// （批次四百四十二/四百四十四）；expected_fingerprint 恒传（本地现算，见
+// packFingerprint）。
+func apiInstall(base, token, user, pass, packDir, name string, upload bool, consent consentOpts) error {
 	base = normalizeAPIBase(base)
 	if token == "" && user != "" {
 		t, err := apiLogin(base, user, pass)
@@ -333,8 +383,24 @@ func apiInstall(base, token, user, pass, packDir, name string, upload bool) erro
 	if op == "upgrade" {
 		url = fmt.Sprintf("%s/api/v1/plugins/%s/upgrade", base, name)
 	}
+	fp := packFingerprint(packDir)
 	var req *http.Request
 	if upload {
+		// query 透传（服务端 c.Query 布尔判 == "true" ⇒ false 不传=零值同义；
+		// 字段名逐字对齐 IDL plugin.thrift api.json 注记）。
+		q := neturl.Values{}
+		if fp != "" {
+			q.Set("expected_fingerprint", fp)
+		}
+		if consent.allowMissingDeps {
+			q.Set("allow_missing_deps", "true")
+		}
+		if consent.allowDestructiveTools {
+			q.Set("allow_destructive_tools", "true")
+		}
+		if len(q) > 0 {
+			url += "?" + q.Encode()
+		}
 		body, ct, err := buildUploadBody(packDir, name)
 		if err != nil {
 			return err
@@ -346,7 +412,13 @@ func apiInstall(base, token, user, pass, packDir, name string, upload bool) erro
 		if err != nil {
 			return err
 		}
-		payload, _ := json.Marshal(map[string]string{"path": abs, "operator": "bq-markettool"})
+		payload, _ := json.Marshal(map[string]any{
+			"path":                    abs,
+			"operator":                "bq-markettool",
+			"expected_fingerprint":    fp,
+			"allow_missing_deps":      consent.allowMissingDeps,
+			"allow_destructive_tools": consent.allowDestructiveTools,
+		})
 		req, _ = http.NewRequest(http.MethodPost, url, bytes.NewReader(payload))
 		req.Header.Set("Content-Type", "application/json")
 	}
@@ -360,7 +432,7 @@ func apiInstall(base, token, user, pass, packDir, name string, upload bool) erro
 	defer resp.Body.Close()
 	raw, _ := io.ReadAll(resp.Body)
 	if resp.StatusCode/100 != 2 {
-		return &apiError{status: resp.StatusCode, body: raw}
+		return &apiError{status: resp.StatusCode, body: withConsentHint(raw)}
 	}
 	fmt.Printf("完成：%s\n", compactJSON(raw))
 	fmt.Println("插件页可见（市场来源）；后续更新重复执行本命令即可。")

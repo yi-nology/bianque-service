@@ -10845,3 +10845,161 @@ slug 形如 `workflow/custom/x` ⇒ `POST /v1/workflows/{slug}/runs` 里 `{slug}
   validator 两层装包闸对账——包侧破坏面授权（除登记豁免）在 hub CI 就红，真要装
   带破坏面的包（如 web-ops）才需要走到 `--allow-destructive-tools`；此前「web-ops
   走 API 模式必 400」的挂账本批清偿。
+
+### 8.95 本轮（2026-10-26 15:45–18:10）：**Laya 决策模型面上生产（compose 同栈 + shadow 档）**（批次四百五十三）
+
+用户令「在 215 环境重新部署下，把一些配套东西全都部署上，比如 laya 啥的，也帮我配置上」。
+本轮把**决策模型面（S1 判定面）**的配套服务部署到 215 生产并配置好平台侧。
+
+#### 8.95.1 先把决策面的现状盘清楚（否则会配错档）
+
+决策面在本仓是**「HTTP 端点」形态**：平台只当客户端（`oagentkit/llm/decision`，
+协议 `POST {base}/v1/systemone`），**Laya 是独立服务、不在本仓 compose 里**
+（Jev 是 TypeSafe 托管端点；Laya 是 Apache-2.0 自托管）。本轮补的正是这段配套。
+
+三态模式（`decision.mode`）：`off`（不调用）｜`shadow`（调用但**只记不采**）｜
+`active`（达门槛即采）。⚠️ **shadow 的行为面零变更**——实测代码路径
+（`internal/engine/scheduler/intent/decision_face.go:369-375`）在 shadow 分支
+`return Decision{}, false`：判定结果被丢弃、调用方回落 LLM 面，只留指标与决策树留痕。
+
+⚠️ **为什么不能直接上 active**（本仓真机标定，批次四百一十七/四百一十九）：
+- 形态 A（路由直答，**本仓唯一有生产接线的形态**）在 **51 条真实事故集**上准确率
+  只有 **55~60%**，各门槛档都有误接管（门槛 0.6 档：覆盖 13 / 命中 8 / **误接管 5**）
+  ⇒ 直接接管会**派错专家**。
+- 形态 B（二分类门控）实测可行（门槛 0.6 准确率 92.7%），但**本仓只有 golden 集与
+  标定器，没有生产调用点** ⇒ 不是「配一下就能用」。
+⇒ 用户拍板 **shadow**：先把配套部署到位、拿生产真实命中率与延迟，误接管确认为 0
+  后再谈升 active。
+
+#### 8.95.2 配套形态：进 compose（profile 缺省关），不裸进程
+
+新增 `deploy/compose/Dockerfile.laya` + compose 服务段 `laya`（`profiles: ["decision"]`）。
+口径与既有 `milvus` 一致：「装包≠开洞」的基础设施版——**不配 `decision` 段时平台
+照旧走 LLM 面**。`docker compose --profile decision up -d laya` 显式启用。
+
+- **不并入 bianque 主镜像**：主镜像是 alpine + 静态 Go 二进制；Laya 是 Python +
+  torch（构建链、基础镜像、升级节奏全不同）⇒ 合成一个镜像会让「重建决策面」变成
+  「重建整个平台」。
+- **端口不对宿主暴露**（无 `ports` 段）：它是**平台内部的判定面**，只该由 bianque
+  容器经容器网络访问（`decision.base_url=http://laya:8000`）⇒ 对外暴露等于把一个
+  「会改变路由判定」的端点挂到公网卡上。（对外那一层是 `extapi`，它有独立鉴权与
+  治理口径。）
+- **模型放独立卷，不烘进镜像**（见 8.95.4 第三坑）。
+
+#### 8.95.3 ⭐ 三个真踩到的坑（都是「看着像配置问题、实际不是」）
+
+**坑一：hf-mirror 不代理 xet 协议面 ⇒ 构建期 401 Unauthorized**
+- 现象：`RuntimeError: File reconstruction error: CAS Client Error: HTTP status
+  client error (401 Unauthorized), domain: https://cas-server.xethub.hf.co/v2/...`
+- 真因：`huggingface_hub` 默认走 **xet** 协议，文件分块从 `cas-server.xethub.hf.co`
+  取——**那个域名与 HF 官方同域，hf-mirror 只代理了文件面、没代理分块协议面**；
+  而 hf-mirror 的**传统 resolve 路径是通的**（实测 `model.safetensors` 200、26MB 正常）。
+- 修法：`HF_HUB_DISABLE_XET=1`。
+- ⇒ **纪律**：报「401 Unauthorized」看着像凭证问题，真因是**端点覆盖不完整**——
+  代理只代理了文件面、没代理协议面。**先量「哪条路径通」再配，不要照着报错猜凭证。**
+- 环境事实：215 上 `huggingface.co` **不可达**（超时），但 `hf-mirror.com` 与
+  `www.modelscope.cn` 可达 ⇒ 模型源走 `HF_ENDPOINT=https://hf-mirror.com`。
+
+**坑二：laya 声明 `transformers>=4.48.0`（无上界）⇒ pip 装到 5.20.2 ⇒ import 期就炸**
+- 现象：容器起不来，日志 `transformers/integrations/accelerate.py:65` →
+  `NameError: name 'nn' is not defined`（transformers 5.x 依赖 torch 的**新** API，
+  配 torch 2.5.1 不兼容）。
+- 修法：钉 `transformers==4.57.6`（满足 laya 的 `>=4.48.0` 且与 torch 2.5.1 配套）。
+- ⇒ **纪律**：**上界缺失的依赖要自己钉**——「装得上」≠「import 得动」，
+  pip 的依赖解析不保证跨大版本组合可用。
+- 同批附带：`pip` 重试次数放大到 `--retries 20 --timeout 120`——215 到 aliyun 的
+  链路会瞬时中断（`Network is unreachable`），pip 缺省 5 次重试 ⇒ 一次抖动就让整个
+  镜像构建失败（exit 2）。**网络抖动是常态，不是配置错误。**
+
+**坑三：⭐⭐ 模型烘进镜像 ⇒ 改任何 pip 依赖都要重下 3.7G**
+- 现象：最初把权重烘进镜像（build 期 `snapshot_download` + `HF_HUB_OFFLINE=1`）——
+  改一层 pip 依赖就让**模型层的 buildkit 缓存失效** ⇒ 每次调依赖重下 3.7G
+  （实测下载 2MB/s ⇒ 单这一层 ~30 分钟，本轮实际撞了 3 次）。
+- 修法：模型是**数据**不是镜像的一部分 ⇒ 放**独立卷**，由**运行期**首次拉取
+  （`laya-entrypoint.sh`：卷内已有模型 ⇒ 纯离线启动；缺 ⇒ 先拉齐再起服务）。
+  依赖层随便重建都不影响它。
+- ⇒ 收益实测：镜像 **9.07GB → 1.62GB**；模型卷跨镜像版本存活。
+- 配套纪律：拉取失败必须**响亮失败**（非零退出），不能「失败也照样起服务」——
+  否则现象是「容器 healthy 但每个请求 500」，是本仓反复治理的**静默假生效**形态。
+
+#### 8.95.4 ⭐⭐ 215 的真实资源约束：3G 会被 OOM kill，4G 才稳
+
+215 实测：无 GPU、12 核、**11G 内存但可用仅 ~2.4G**（1Panel 的 8 个业务容器占着，
+**swap 4G 已 100% 用尽**）。laya 的 english checkpoint 权重 **2.26GB（FP32）**。
+
+- **3G 上限 ⇒ OOM**：`dmesg` 实锤 `Memory cgroup out of memory: Killed process
+  laya-serve`（RSS 涨到 3.1G）⇒ 容器被反复重启，**永远起不来**。
+- **4G 上限 ⇒ 稳定**：实测峰值 RSS **1.9G**（中文输入会自动路由到 multilingual
+  checkpoint），服务正常起、协议正常通。
+- ⇒ **纪律**：内存限值不能只按「当前可用内存」拍，要留 **~2 倍峰值**的余量；
+  且**限值本身是必需的**——不限的话这个服务能把同宿主 8 个服务一起拖垮。
+- ⚠️ 宿主 swap 已满 ⇒ 内存压力下 OOM 会来得更早，限值宁宽勿紧。
+
+#### 8.95.5 协议自检（真打端点，不是看日志）
+
+`POST /v1/systemone`（形态 A 路由问法，`state` = 「系统出现内存OOM告警，排查一下」，
+二选一：`k8s-health` / `fault-diagnosis`）：
+
+```
+{"model":"laya-rl-agent","answers":{"target":{"type":"choice","choice":"k8s-health",
+ "probabilities":{"k8s-health":0.8694,"fault-diagnosis":0.1306},"confidence":0.4408,
+ "answer_confidence":0.8694,"action":{"act_probability":1.0},"x_jev_confidence":0.7388}},
+ "routing":{"model":"multilingual","repo":"convaiinnovations/laya/multilingual",
+ "reason":"non-Latin script (han, 80% of letters); the English checkpoint cannot read it"}}
+```
+
+三条实弹事实：
+1. **协议与本仓客户端同构**（`/v1/systemone` + choice/score/noul + 概率分布）⇒
+   Jev↔Laya 换端点即换模型成立。
+2. ⚠️ **中文必须用 multilingual checkpoint**：路由自报「English checkpoint cannot
+   read it」（脚本检测 han 80%）⇒ `decision.model` 配 `multilingual`。
+3. ⚠️ **两端口径不一致的实弹复现**：本端点 `confidence=0.4408`（自有公式）vs
+   `x_jev_confidence=0.7388`（Jev 口径）⇒ **置信口径必须单源在我方**（本仓客户端
+   本地按 Jev 公式重算，与 `x_jev_confidence` 逐位一致）——这条已在上游包里落地。
+4. ⚠️ 加载 typed-decisions 时 laya 侧有一条告警：`this checkpoint ships invalid
+   temperatures ... Treat confidence from the affected entries as uncalibrated`
+   ⇒ **部分条目的 confidence 不可信** ⇒ 再次支持「先 shadow 观测」的选择。
+
+#### 8.95.6 平台侧配置（shadow 档）
+
+`etc/config-prod.yaml` 追加顶层 `decision` 段（已备份 `config-prod.yaml.bak-pre-decision-20261026`）：
+
+```yaml
+decision:
+  base_url: "http://laya:8000"
+  api_key_env: "BQ_DECISION_API_KEY"   # 端点未开鉴权时留空即可
+  model: "multilingual"                 # 中文诉求走多语种 checkpoint
+  timeout: 30s
+  min_confidence: 0.5
+  mode: shadow
+```
+
+- **门槛 0.5** 用的是仓内缺省口径（`min_confidence` **0=未配置**，装配时取 0.5）⇒
+  这里显式写出来是为了让「配了什么」在配置文件里可见，而不是依赖缺省。
+- shadow 下门槛只影响**指标分档**（`hit`/`shadow` vs `low`），不影响路由。
+- 观察口径：`bianque_decision_total{result=shadow|low|error|hit}` /
+  `bianque_decision_latency_seconds` / `bianque_decision_state{shadow}`。
+- 装配面 fail-open：端点故障/超时一律回落 LLM 面（决策面是**加速件**，不得阻断主链）；
+  但**不静默**——`decision_state` 落 `unconfigured` + boot WARN，值班能看出
+  「模式开了却没端点」与「有意关掉」的区别。
+
+#### 8.95.7 验证与交付
+
+- 镜像构建 ✅（1.62GB）；模型下载 ✅（3.7G 落独立卷）；容器 healthy ✅
+- 协议自检 ✅（HTTP 200 + 真实判定，见 8.95.5）
+- `config-check` ✅（15 份配置全通过）
+- 平台侧生效待观察项：`bianque_decision_state{shadow}` 与 `bianque_decision_total`
+  在真实会话后出现非零值（首启有端点预热，冷加载数十秒）。
+- 交付物：`deploy/compose/Dockerfile.laya`、`deploy/compose/laya-entrypoint.sh`、
+  `deploy/compose/docker-compose.yml`（laya 服务段）、`deploy/compose/.env.example`
+  （`LAYA_API_KEY` 说明）。
+
+#### 8.95.8 三条可复用的纪律
+
+1. **「装得上」≠「import 得动」≠「跑得动」**：三个坑分别在**装**（xet 401）、
+   **导**（transformers 5.x NameError）、**跑**（3G OOM）三层——每层都要单独实测，
+   不能用上一层的成功推断下一层。
+2. **模型是数据不是镜像**：烘进镜像 ⇒ 改依赖即重下（N MB × 每次构建）；独立卷 ⇒
+   依赖层与数据层解耦，且镜像瘦到 1/5。
+3. **代理/镜像源的覆盖可能不完整**：hf-mirror 代理了文件面、没代理 xet 协议面 ⇒
+   报的是 401（像凭证错）。**先量「哪条路径通」**（curl 传统 resolve 路径）再配。

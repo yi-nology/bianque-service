@@ -253,6 +253,7 @@ curl -H "Authorization: Bearer $TOKEN" http://127.0.0.1:8900/api/v1/diagnostics/
 |---|---|
 | **工作流编排 v3（图编排内核）** | 从「一棵树伪装成图」重做为**真图**（`nodes[] + edges[]`，DB/IDL 零变更）：节点级错误策略四态（terminate / continue-on-error / default-value / fail-branch）+ 节点级重试（`retry.max_attempts`/`backoff_ms`）+ 节点级超时（`timeout_sec`）；**运行时变量池**（命名空间 = `node_id`，可引用指定上游产出 `{{n1.output.confidence}}`，未解析引用**不静默**）；**波次调度 + AND 汇聚**（全入边激活才跑——与 Dify 的 OR 汇聚有意不同，否则「条件选了另一条分支」的下游照样运行）；图级校验（环/悬空边/**多入口**〔批次四百三十一拍板：允许多入口，但每个节点仍须从**某个**入口可达——「不可达」这条检查仍有牙〕/变量须上游）+ **「死边族」**三条规则（fail-branch 必须有 fail 出边 / condition 每个 case 至少一条出边 / 端口合法性）；**「不同 case 不得汇入同一节点」规则化**（批次四百三十一）；**校验期与执行期共用同一份预算**（`chain.max_graph_nodes`/`max_graph_depth`，深度按最长路径算）；断点续跑锚点 path → `node_id`（插删节点不再让后续锚点全废）；迁移器 `bianque tool chain-migrate`（幂等、缺省 dry-run、结果必过图级校验否则不写库）；**v2 树执行路径已退役** |
 | **决策面下沉与标定** | 决策模型客户端**下沉上游**（本仓自造实现删除，改用上游包）；门槛标定三件套（golden 决策集 + `bianque tool decisioncheck` + 门槛回归门禁）；补「配了却不生效」两处漏洞（`min_confidence` 未配置 ⇒ 整条面静默失效；决策端点需配两处 ⇒ 声明 `BQ_DECISION_BASE_URL` 白名单的 server 自动注入平台配置端点）；决策面 mock 模式（`BQ_DECISION_MOCK=1`，验接线不验质量）。分工契约见 [`docs/SYSTEM_ONE_TWO_DESIGN.md`](docs/SYSTEM_ONE_TWO_DESIGN.md) |
+| **决策面配套（Laya 自托管）** | 决策面是 **HTTP 端点**形态（`POST {base}/v1/systemone`；Jev 托管与 Laya 自托管**同协议同载荷**）⇒ 配套服务独立于本仓。`deploy/compose/Dockerfile.laya` + compose 服务段 `laya`（`profiles: ["decision"]` 缺省关，**不对宿主暴露端口**——内部判定面只该容器网络内可达，对外那层是 `extapi`）；模型走独立卷（**数据不是镜像的一部分**⇒ 改依赖不重下 3.7G，镜像 9.07GB→1.62GB）；**215 生产已以 `mode: shadow` 启用**（只记不采 ⇒ 路由行为零变更）。⚠️ 生产配置里 `decision.model` 须配 `multilingual`（english checkpoint 读不了汉字）；观察 `bianque_decision_total{result=shadow\|low\|error}` / `bianque_decision_state{shadow}`。⚠️ **形态 A（路由直答）实测准确率仅 55~60%、各门槛档都有误接管 ⇒ 不贸然升 `active`** |
 | **权限矩阵接上执行体** | `internal/auth/rbac.go` 的能力矩阵此前是「装饰性单源」（能力词生产零消费）⇒ 四处接线 + 域级守卫 `requirePerm` 把 57 个管理面端点接到精确能力词（能力词共 24 条：平台级 11 + 域级 13〔变更 8 + 读 5〕，全 admin 专属）；**伞例外清单门禁** `rbac-check`（禁 handler 裸角色比较 / 能力词须有生产消费点 / 矩阵单调 / 词表闭合）；**队内角色判定面**亦纳入可审计范围；**令牌代次（epoch）全量吊销**——改密/停用/恢复启用使该账号所有存量 JWT 一次性作废（存量无 epoch claim 读作 0 ⇒ 首次升级不误杀；匿名分享 token 不参与对账）；**初始口令强制改密**（改密入口迁入侧栏菜单，顶栏只留「默认口令」红标） |
 | **插件供应链闸（防半边）** | 包带入**变更面（破坏性）工具授权**时，装之前即拦并点名到工具一级（`ask-ops/run_approved_command`），知情同意标记 `allow_destructive_tools` 缺省即拒、确认后放行；装包前的工具面来自 `agents.PackToolGrants`（只解析 agent.yaml 的 tools 段，不经全量装载）与已装包快照**共用同一聚合函数** ⇒ 口径不漂移；配套**插件依赖校验**（`depends_on` 缺失/冲突即拒装） |
 | **知识平面治理闭环** | A1 **检索观测**（`GET /api/v1/knowledge/insights`：文档热度榜 / 零命中查询榜 / 检索趋势；「未配对」单列——工具异常 ≠ 语料缺口）；A2 **知识组治理台**（`GET /knowledge/groups` + `POST /knowledge/groups/collapse`，折叠=保最新删其余、复用既有删除通道、保留数可配）；A3 **案例→手册提升**（`POST /knowledge/doc/promote`，会话脚手架服务端剥除，同名拒绝）；`/knowledge/docs` 补服务端分页与过滤（生产 5998 篇 ⇒ 原「量级 ~10^3 无需分页」假设失效，5.5s/1.4MB 直接崩页）；语料扫描合并单次读 + 短 TTL 缓存 + 单飞（1.8 万次 open ⇒ 2.7s → 0.043s） |
@@ -282,6 +283,9 @@ internal/
 ├── tooling/       # 工具面族实现（各工具导出 Main(args) int；门面 tooling.go 分发，子命令表是单一事实源）
 ├── console/       # 控制台页面伺服（embedded_console 嵌入 web/dist，缺省回退单文件页）
 └── conf/          # 配置
+deploy/compose/    # 生产运行时定义（**单源**：rsync 与 --image 两条发版路径共用同一份）
+                   #   Dockerfile.laya  决策模型（Laya）运行时：CPU torch + 模型走独立卷
+                   #   laya-entrypoint.sh  模型齐⇒离线起；缺⇒先拉齐（失败响亮退出）
 experts/           # 运行时领域包目录（gitignore；首次启动自动落盘种子：_shared + 6 个领域包
                    #   os-basics / argus-review / chain-starter / kylin-insight / om-gitlab-ci / zentao-mini）
                    #   ——专家的唯一事实源，格式见 docs/PACK_GUIDE.md；

@@ -86,6 +86,57 @@ services:
     volumes:
       - natsdata:/data
 
+  # ── Laya 决策模型（可选，System One 判定面）──
+  # 契约：POST {base}/v1/systemone（与 Jev 托管端同协议同载荷）⇒ 换端点即换模型。
+  # 本仓侧配置在 etc/config-prod.yaml 的 decision 段（base_url/min_confidence/mode）。
+  #
+  # 缺省**不拉起**（profiles: decision）——与 milvus 同款口径：「装包≠开洞」的
+  # 基础设施版：决策面是**加速件**，不配 decision 段时平台照旧走 LLM 面。
+  #   docker compose --profile decision up -d laya
+  #
+  # ⚠️ **端口不对宿主暴露**（无 ports 段）——它是**平台内部的判定面**，
+  #   只该由 bianque 容器经容器网络访问（decision.base_url=http://laya:8000）。
+  #   对外暴露等于把一个「会改变路由判定」的端点挂到公网卡上。
+  #   （外部接入面 extapi 才是对外的那一层，它有独立的鉴权与治理口径。）
+  #
+  # 资源档位（215 实测约束）：宿主无 GPU、可用内存约 2.4G ⇒ 容器限 4G、
+  #   LAYA_MAX_LOADED=1（只常驻一个 checkpoint）、LAYA_THREADS=4（宿主 12 核，留余量）。
+  #   ⚠️ **mem_limit 是必需的**：这个服务是 OOM 的头号候选（torch + 2.26GB FP32 权重，
+  #   实测加载后 RSS ~1.9G、加载峰值更高），不限的话它能把同宿主 8 个服务一起拖垮。
+  #   ⚠️ 限值不能只按「当前可用内存」拍：215 实测 **3G 会被 OOM kill**
+  #   （dmesg: `Memory cgroup out of memory: Killed process laya-serve`，RSS 涨到 3.1G），
+  #   而 4G 实测稳定（峰值 1.9G）⇒ 留 ~2 倍峰值的余量。
+  laya:
+    build:
+      context: .
+      dockerfile: Dockerfile.laya
+    image: bianque-laya:local
+    restart: unless-stopped
+    profiles: ["decision"]
+    environment:
+      # 端点鉴权：置位则 /v1/systemone 需 Bearer。⚠️ 与平台侧必须同源配置
+      # （平台读 decision.api_key_env 指的环境变量，值 = 这里的 LAYA_API_KEY）。
+      # 缺省不设 = 端点无鉴权 ⇒ **只在容器网络内可达的前提下**才可接受
+      # （本段不暴露宿主端口正是这个前提）。
+      LAYA_API_KEY: ${LAYA_API_KEY:-}
+    mem_limit: 4g
+    # CPU 推理：不限核数会抢宿主（12 核的盒子同时跑 8 个服务）。
+    cpus: 4.0
+    volumes:
+      # 模型缓存持久化：容器重建时不必重下 3 个 checkpoint（~2GB）⇒ 冷启从分钟级回落到秒级。
+      - layahf:/models/hf
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8000/openapi.json"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      # 首次启动要拉模型（~3.7G，215 实测下载 ~2MB/s ⇒ 约 30 分钟）+ 加载 checkpoint
+      # （CPU 上数十秒~数分钟）⇒ 探针宽限期给足，否则容器会在就绪前被标 unhealthy
+      # 并被 restart 打断（模型下载重来 ⇒ 永远起不来）。
+      # ⚠️ 这个数字是**实测推出来的**，不是拍的：宽限期短于「拉模型+加载」耗时
+      # ⇒ restart: unless-stopped 会把一次慢启动放大成永远起不来。
+      start_period: 3600s
+
   # ── Milvus 向量库（可选，单容器形态）──
   # 现状：知识检索=TF-IDF 本地面（rag.KnowledgeService 预留 MilvusStore 形态，
   # bianque-pending「Milvus 可插拔」暂缓关账）——本段是基础设施预留：应用侧尚未
@@ -280,6 +331,7 @@ volumes:
   redisdata:
   natsdata:
   milvusdata:
+  layahf:
   langfuse_clickhouse_data:
     driver: local
   langfuse_clickhouse_logs:

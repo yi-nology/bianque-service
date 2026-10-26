@@ -3252,7 +3252,7 @@ M5 是门禁 B 的核心价值点：它把「工作树有、clone 无」这个**
 |---|---|---|
 | **Missing**（授权了但实际没注册） | ✅ 报 | 专家调用它**必然失败**——这是真缺陷 |
 | **Extra**（实际有但没人显式授权） | ❌ 不报 | 探活面（`probe_credential`）、审批执行面（`run_approved_command(s)`，运行时按审批动态授予）、按站点启用的数据源工具（`n8n_*`）都是**有意不授权**；且「空 allow = 全量授予」使该 server 的 Extra 本就无意义。Extra 侧的真风险（超授破坏性工具）由**第 ② 面**负责，那里的判据更贴近风险 |
-| **外部 server**（argus / kylin-insight / zentao-mini / k8sgpt） | ⏭️ 整段跳过 | 实际面在**远端**，本仓无从判定；不跳过 ⇒ 这 4 个 server 声明的 **77 个工具会整片报成「缺失」= 整片假红** |
+| **外部 server**（argus / obs-insight / zentao-mini / k8sgpt） | ⏭️ 整段跳过 | 实际面在**远端**，本仓无从判定；不跳过 ⇒ 这 4 个 server 声明的 **77 个工具会整片报成「缺失」= 整片假红** |
 
 **「空 allow = 全量授予」的 server 不参与 Missing 判定**（声明面不可枚举，
 逐名比对会把未列名的工具全报成缺失）；`platform`（平台内置工具注册表，非 MCP server）同样跳过。
@@ -3265,7 +3265,7 @@ Extra   = 8        ← ask-ops 3（probe_credential / run_approved_command / run
                     ← datasources 4（n8n_get_execution / n8n_get_workflow /
                                     n8n_list_executions / n8n_list_workflows）
                     ← security-assistant 1（collect_storage，无人显式授权）
-外部跳过 = argus 14 / k8sgpt 10 / kylin-insight 39 / zentao-mini 14（声明工具数，合计 77）
+外部跳过 = argus 14 / k8sgpt 10 / obs-insight 39 / zentao-mini 14（声明工具数，合计 77）
 ```
 
 #### 8.25.3 落地三层：service 纯函数 → CLI 注入 → Go 门禁
@@ -5143,7 +5143,7 @@ health 判据取反 ⇒ 红在 ①④⑤；版本判据取反 ⇒ 红在 ①⑦�
 | 面 | 判据 | 实测 |
 |---|---|---|
 | 资源/稳定性 | 容器 CPU/内存、PG 连接数、redis 内存、宿主内存与 swap | bianque **382.7MiB / CPU 2.1%**（轻）；PG 6 连接（1 active + 5 idle，池上限 10 内）；redis 1.2MB/1 key；宿主 **swap 3.9G/4G（98% 满）**——大头在邻居（1Panel-windows 2.55G、metersphere 1.8G、jaeger 874M），**非 bianque** |
-| MCP 工具面 | 平台 API 侧 server 清单 + 对端侧逐个 initialize/tools/list | 13 个 server（12 启用、gitlab 禁用）；4 个 url 模式**握手全 200**（argus / k8sgpt / k8sgpt@rd2 / kylin-insight）；**argus 带 session-id 完整协议 19 个工具全可取**（`ask_argus`/`get_report`/`get_capabilities`/`fix_finding`…）⇒ 我刷的 token 不只是能握手，**工具真能调** |
+| MCP 工具面 | 平台 API 侧 server 清单 + 对端侧逐个 initialize/tools/list | 13 个 server（12 启用、gitlab 禁用）；4 个 url 模式**握手全 200**（argus / k8sgpt / k8sgpt@rd2 / obs-insight）；**argus 带 session-id 完整协议 19 个工具全可取**（`ask_argus`/`get_report`/`get_capabilities`/`fix_finding`…）⇒ 我刷的 token 不只是能握手，**工具真能调** |
 | 插件注册表漂移 | `bq_plugin` 登记版本/fingerprint ↔ 磁盘 `pack.yaml` 实况 | **17/17 逐字一致**（含此前漂移过的 os-basics 1.9.3）⇒ 批次二百七十四的漂移未复发 |
 | 轮次括号完整性 | 「有 turn_started 无 turn_ended」的会话数 | **0**；另 2 例「多闭合」全是恢复面**主动**闭合（`closed_by=recovery`）⇒ 真不变量成立 |
 | SSE 事件流 | 建会话 → 连 `GET /api/v1/sessions/:id/events` → 收帧 | 9 帧，`turn_started`/`llm_usage`/`report_delta`/`session_finished`/**`turn_ended`** 五类关键事件齐备 |
@@ -9734,11 +9734,11 @@ return toolfail.PolicyOf(toolfailpolicy.Disposition(err)).Retryable
      `10.10.40.1` / `10.10.40.254` 全部 ping FAIL + TCP 22 closed（5s 超时，
      两个出口各验一遍）⇒ 站点网关本身不通 ⇒ **「只重启 bridge-work 虚机」大概率无效**，
      恢复动作应指向**站点电源/边缘路由器 + 电信专线状态**。
-  4. ⭐ **公网没有入口**（免得下次再走这条弯路）：`kylin.me` 顶级域解析到
+  4. ⭐ **公网没有入口**（免得下次再走这条弯路）：`example.com` 顶级域解析到
      `107.161.23.204` / `198.251.81.30`，**只开 80 且只做通配 302**
-     （`Location: http://bianque.kylin.me`，跟随后根路径 **403**）⇒ 是**域名跳转机，
+     （`Location: http://bianque.example.com`，跟随后根路径 **403**）⇒ 是**域名跳转机，
      不承载应用**；443 / 8900 / 3210 / 22 **全闭**（本机与 bridge-home 两个视角一致）。
-     且 `bianque.kylin.me` / `jaeger.kylin.me` / `zentao.kylin.me` **均无 A 记录**
+     且 `bianque.example.com` / `jaeger.example.com` / `zentao.example.com` **均无 A 记录**
      （只在 215 的 1Panel 站点目录里当内部名用）⇒ **公网侧无法部署、无法验证**。
   ⇒ **处置口径修正**：阻塞面 = 「该远端站点整体不可达」，修复动作在**用户侧**
     （查站点电源/边缘路由器 + 电信专线），不是仓内可解；发版与真机验证继续等恢复。
@@ -11003,3 +11003,52 @@ decision:
    依赖层与数据层解耦，且镜像瘦到 1/5。
 3. **代理/镜像源的覆盖可能不完整**：hf-mirror 代理了文件面、没代理 xet 协议面 ⇒
    报的是 401（像凭证错）。**先量「哪条路径通」**（curl 传统 resolve 路径）再配。
+
+#### 8.95.9 ⛔ 收尾时点：215 宿主**用户态僵死**（外部故障，仓外）——部署物已就位，只差「重启使 shadow 生效」
+
+本轮部署物**已全部落到 215 磁盘并验证过**（镜像/模型/容器/配置/协议自检，见 8.95.7），
+但**最后一步「重启 bianque 容器使 `decision` 段生效」没做成**——215 在收尾阶段失联。
+
+**实测证据（分层定位，不是笼统的「连不上」）**：
+- **ICMP 通**（76ms）⇒ 主机**活着**、网络栈正常 ⇒ **不是宕机**；
+- **全部 TCP 端口拒连**（22 / 8900 / 80 / 10086 / 9443 / 18080）⇒ **用户态整体僵死**
+  （sshd 不响应 ⇒ 容器网络自然也不响应）;
+- **跳板 bridge-work 同步反复离线**（tailnet 报 `active` 又 `offline`，relay 走 hkg）
+  ⇒ 与本仓台账 §8.76.9d 等处记载的「215 站点段级存活扫描：整站熄火，非个别主机宕机」
+  **同族**；
+- **四条备选路径全试过**（tnode10 `100.64.0.1` / bridge-home `100.64.0.3` /
+  tnode8 `100.64.0.4` / tnode3 `100.64.0.5`）——**都有到 10.44 段的路由**
+  （`ip route get 10.44.129.215` 各自给出下一跳），但**全部 TCP 不通**
+  ⇒ 排除「只是 bridge-work 一台跳板的问题」，**215 侧确实整体不可达**。
+
+⚠️ **与本轮已知的资源压力的关联（待查，非结论）**：215 实测 11G 内存可用仅 ~2.4G、
+**swap 4G 已 100% 用尽**，宿主同时跑着 1Panel 的 8 个业务容器（metersphere 2G /
+windows 1.4G / jenkins / openresty / minio / mysql / postgres / cloudbeaver）
++ 本仓 8 个容器。**内存枯竭 ⇒ 内核回收 ⇒ 用户态进程被压制/杀不掉** 是**待验证**的
+假设（本轮无法登机取证）。⇒ 挂账：**站点恢复后先查 `dmesg | grep -i oom` 与
+`free -m`**，确认是不是 OOM 把 sshd 与容器全带走了；若是，本轮这个「配套服务上生产」
+的动作就暴露了一个**容量前提**：215 这台机器**当前扛不住再加一个 2.26GB 权重的模型服务**。
+
+⇒ **遗留动作（一行命令，站点恢复即执行）**：
+```
+ssh root@10.44.129.215 'cd /opt/bianque && docker compose restart bianque'
+```
+（`etc/config-prod.yaml` 是 `./etc:/app/etc:ro` 挂载 ⇒ **改宿主文件即生效**，
+只需重启容器，**不需要重新构建镜像、不需要重装模型**。）
+
+⇒ **恢复后的验收口径**（别只看「容器起来了」）：
+1. `docker exec bianque-bianque-1 /app/bianque -version` 版本不变（配置改动不该动版本）；
+2. 启动日志出现 `决策面已装配: mode=shadow base_url=http://laya:8000`；
+3. `curl :8900/metrics | grep bianque_decision_state` ⇒ `bianque_decision_state{state="shadow"} 1`；
+4. 真实会话后 `bianque_decision_total{result="shadow"}` 非零（首启有端点预热，
+   冷加载数十秒⇒**别在预热完成前就下结论「没生效」**）。
+
+⇒ **三条纪律**（本轮外部故障段的收获）：
+1. **「连不上」要分层定位**：ICMP（主机层）→ 路由（路径层）→ TCP（服务层）。
+   本轮 ICMP 通 + 全端口拒连 ⇒ 结论是「用户态僵死」而非「宕机」或「路径断了」
+   ——**三种结论的处置完全不同**（宕机=等开机；路径断=换跳板；用户态僵死=要登机查
+   OOM/进程组）。
+2. **备选路径要真的探测，不能只看路由表**：四个节点 `ip route get` 都有下一跳，
+   但 TCP 全不通 ⇒ **「有路由」≠「可达」**（路由是转发决策，通不通还得握手）。
+3. **部署要能在「中途失联」后低成本续上**：本轮的设计（配置走 ro 挂载、模型走独立卷、
+   镜像独立）恰好让恢复后的收尾**只需一条 restart**——这正是「配套件分层」的额外收益。

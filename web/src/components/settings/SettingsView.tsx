@@ -18,6 +18,7 @@ import { ImView } from '../im/ImView';
 import { WebhooksView } from '../admin/WebhooksView';
 import { TicketsView } from '../admin/TicketsView';
 import { MemoryView } from '../memory/MemoryView';
+import { ExtApiView } from '../admin/ExtApiView';
 import { CredentialsView } from '../credentials/CredentialsView';
 import { AccessLogsView } from '../admin/AccessLogsView';
 import { AuditLogsView } from '../admin/AuditLogsView';
@@ -43,6 +44,7 @@ const ASSET_PANES: Record<string, ComponentType> = {
   webhooks: WebhooksView,
   tickets: TicketsView,
   memory: MemoryView,
+  extapi: ExtApiView,
   credentials: CredentialsView,
   accesslogs: AccessLogsView,
   auditlogs: AuditLogsView,

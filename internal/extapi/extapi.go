@@ -158,12 +158,19 @@ func (s *Server) Handler() http.Handler {
 	})
 }
 
-// publicPath 免鉴权路径（静态件：挂件脚本与演示页——页面必须先加载脚本，
+// publicPath 免鉴权路径（静态件：挂件脚本/样式与演示页——页面必须先加载脚本，
 // 才有地方填 token；数据面一律要鉴权）。
+//
+// ⭐ 单一来源在 assets 目录（见 assetsRouteOf）：**路由注册与白名单都从它派生**
+// ⇒ 「加了静态件却忘了登记免鉴权」这类静默失效不可能发生。
+// 此前 `/widget.css` 只注册了路由、没进白名单 ⇒ 挂件的样式表是 `<link>` 加载的
+// （不带 Authorization 头）⇒ 401 ⇒ **挂件在外部页上无样式地裸奔**；
+// 而当时的用例只钉了 `/widget.js` 与 `/`，漏掉了这一条（见 TestAssetsHavePublicRoutes）。
 func publicPath(path string) bool {
-	switch path {
-	case "/", "/widget.js", "/favicon.ico":
-		return true
+	for _, p := range publicAssetPaths() {
+		if p == path {
+			return true
+		}
 	}
 	return false
 }

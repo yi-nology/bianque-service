@@ -20,6 +20,7 @@ export const ROUTES = [
   { key: 'webhooks', label: '事件源', group: 'settings', sub: '集成', adminOnly: true },
   { key: 'tickets', label: '工单源', group: 'settings', sub: '集成', adminOnly: true }, // 批次一百一十七补页（端点九十二起）
   { key: 'memory', label: '记忆档案', group: 'settings', sub: '集成', adminOnly: true },
+  { key: 'extapi', label: '外部接入', group: 'settings', sub: '集成', adminOnly: true }, // 批次四百五十四：工作流 → 可嵌入小气泡（网关挂件 + REST + SSE）
   { key: 'credentials', label: '凭证', group: 'settings', sub: '管理' },
   { key: 'accesslogs', label: '访问日志', group: 'settings', sub: '管理', adminOnly: true },
   { key: 'auditlogs', label: '审计日志', group: 'settings', sub: '管理', adminOnly: true }, // 批次二百七十一：管理动作哈希链面（批266 端点消费）

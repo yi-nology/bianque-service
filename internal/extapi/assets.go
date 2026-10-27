@@ -67,3 +67,36 @@ func (s *Server) handleMeta(w http.ResponseWriter, _ *http.Request) {
 
 // assetsFS 静态件只读视图（测试用：确认嵌入件齐全）。
 func assetsFS() fs.FS { return assets }
+
+// assetsRouteOf 静态件文件名 → 免鉴权路由路径。
+//
+// ⭐ 约定（单一来源）：`assets/widget.js` ⇒ `/widget.js`；`assets/demo.html`
+// ⇒ `/`（演示页是首页）。**路由注册与免鉴权白名单都从这里派生**
+// ⇒ 「加了静态件却忘了登记免鉴权」不可能发生。
+func assetsRouteOf(name string) string {
+	if name == "demo.html" {
+		return "/"
+	}
+	return "/" + name
+}
+
+// publicAssetPaths 免鉴权静态件路由清单（从 assets 目录派生，不手写）。
+//
+// 为什么必须派生：挂件的 **CSS 是 `<link>` 加载的（不带 Authorization 头）**
+// ⇒ 样式表若不在免鉴权面，外部页上的挂件就是「无样式裸奔」；
+// 而这类失效**不报错、不 500，只是看起来很破** ⇒ 靠人记白名单必然漏。
+func publicAssetPaths() []string {
+	entries, err := fs.ReadDir(assets, "assets")
+	if err != nil {
+		// embed 编译期保证可读；走到这里=构建产物被破坏 ⇒ 退化为最小集（不 panic）。
+		return []string{"/", "/widget.js", "/widget.css"}
+	}
+	out := make([]string, 0, len(entries))
+	for _, e := range entries {
+		if e.IsDir() {
+			continue
+		}
+		out = append(out, assetsRouteOf(e.Name()))
+	}
+	return out
+}

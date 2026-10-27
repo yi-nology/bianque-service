@@ -29,6 +29,7 @@ import { SkillsView } from './components/skills/SkillsView';
 import { ExpertsView } from './components/experts/ExpertsView';
 import { WorkflowsView } from './components/workflows/WorkflowsView';
 import { MemoryView } from './components/memory/MemoryView';
+import { ExtApiView } from './components/admin/ExtApiView';
 import { ImView } from './components/im/ImView';
 import { KnowledgeView } from './components/knowledge/KnowledgeView';
 import { SettingsView } from './components/settings/SettingsView';
@@ -76,6 +77,7 @@ const VIEW_PANES: Record<Exclude<AssetView, 'sessions'>, ReactNode> = {
   plugins: <PluginsView />,
   workflows: <WorkflowsView />,
   memory: <MemoryView />,
+  extapi: <ExtApiView />,
   im: <ImView />,
   webhooks: <WebhooksView />,
   tickets: <TicketsView />,

@@ -11,6 +11,7 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"io/fs"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -97,6 +98,77 @@ func TestAuthThreeStates(t *testing.T) {
 	}
 	if rec := do(t, s, http.MethodGet, "/", "", ""); rec.Code != http.StatusOK {
 		t.Fatalf("演示页应免鉴权，得 %d", rec.Code)
+	}
+}
+
+// TestAssetsHavePublicRoutes ⭐ **结构性守卫**：assets 目录里的**每一个**静态件都必须
+// 有免鉴权路由（路由注册了没进白名单 ⇒ 401 ⇒ 挂件静默半残）。
+//
+// 为什么要有这道：挂件的样式表是 `<link>` 加载的（**不带 Authorization 头**）⇒
+// 漏登记 `/widget.css` 的表现是「挂件在外部页上无样式地裸奔」——不报错、不 500、
+// 只是个看起来很破的气泡。此前真的漏过（`/widget.css` 只注册了路由、没进白名单），
+// 而当时用例只钉了 `/widget.js` 与 `/` ⇒ 漏过去了。
+//
+// ⇒ 判据打在**「assets 目录的内容」**上（而不是手写白名单）：新增静态件忘了登记
+// ⇒ 这里红；删了白名单条目但文件还在 ⇒ 也红。
+func TestAssetsHavePublicRoutes(t *testing.T) {
+	s, _ := newFixture(t)
+	entries, err := fs.ReadDir(assetsFS(), "assets")
+	if err != nil {
+		t.Fatalf("读 assets 目录失败: %v", err)
+	}
+	if len(entries) == 0 {
+		t.Fatal("assets 目录为空（挂件静态件全丢）")
+	}
+	for _, e := range entries {
+		if e.IsDir() {
+			continue
+		}
+		route := assetsRouteOf(e.Name())
+		if route == "" {
+			t.Errorf("静态件 %s 没有可用路由（assetsRouteOf 返回空）", e.Name())
+			continue
+		}
+		if !publicPath(route) {
+			t.Errorf("静态件 %s 的路由 %s 未登记免鉴权 ⇒ 外部页加载它会 401", e.Name(), route)
+			continue
+		}
+		rec := do(t, s, http.MethodGet, route, "", "")
+		if rec.Code != http.StatusOK {
+			t.Errorf("静态件 %s 的路由 %s 无 token 应 200（免鉴权），得 %d（路由没注册？）",
+				e.Name(), route, rec.Code)
+		}
+	}
+}
+
+// TestPublicAssetPathsDerived 免鉴权清单必须与 assets 目录**同源**（派生而非手写）。
+//
+// 钉住「单一来源」这个结构：清单是派生的 ⇒ 新增静态件自动进白名单；
+// 反向验证（改坏会红）：把派生结果改成空清单 ⇒ publicPath 全 false ⇒
+// 上面的守卫立刻红（这说明守卫有牙，不是摆设）。
+func TestPublicAssetPathsDerived(t *testing.T) {
+	got := publicAssetPaths()
+	if len(got) == 0 {
+		t.Fatal("免鉴权清单为空（派生断了）")
+	}
+	seen := map[string]bool{}
+	for _, p := range got {
+		if seen[p] {
+			t.Errorf("免鉴权清单有重复项 %s", p)
+		}
+		seen[p] = true
+	}
+	// 必备三件（演示页 / 脚本 / 样式）——少一件即挂件半残。
+	for _, want := range []string{"/", "/widget.js", "/widget.css"} {
+		if !seen[want] {
+			t.Errorf("免鉴权清单缺 %s（派生漏了）", want)
+		}
+	}
+	// 数据面绝不能出现在免鉴权面。
+	for _, p := range []string{"/v1/workflows", "/v1/meta", "/v1/runs"} {
+		if publicPath(p) {
+			t.Errorf("数据面 %s 不该免鉴权", p)
+		}
 	}
 }
 

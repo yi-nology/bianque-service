@@ -135,7 +135,7 @@ export function ChainEmbedModal({
             type="info"
             showIcon
             style={{ marginTop: 12 }}
-            message="嵌入前要确认的两件事"
+            message="嵌入前要确认的三件事"
             description={
               <Space direction="vertical" size={2}>
                 <Text style={{ fontSize: 12.5 }}>

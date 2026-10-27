@@ -347,6 +347,7 @@
         var wfList = $("wf-list");
         var copyMsg = $("copy-msg");
         var mounted = false;
+        var mountedToken = "";
         var workflows = [];
         var selected = "";
 
@@ -355,9 +356,10 @@
 
         function mountWidget(token) {
           if (mounted) {
-            return;
+            return false;
           }
           mounted = true;
+          mountedToken = token;
           var s = document.createElement("script");
           s.src = SCRIPT_URL;
           s.setAttribute("data-token", token);
@@ -367,8 +369,8 @@
           }
           s.setAttribute("data-title", "扁鹊助手");
           document.body.appendChild(s);
-          setup.classList.add("hide");
           setupMsg.textContent = "";
+          return true;
         }
 
         function renderSnippet(token) {
@@ -414,9 +416,15 @@
           });
         }
 
+        // 读工作流清单；成功返回 true（并在清单可读时挂载挂件）。
+        //
+        // ⭐ **顺序很关键**：先确认 token 有效（清单能读出来），**再挂载挂件**。
+        // 反过来（先挂载后校验）的失效形态：token 错了 ⇒ 挂件照挂、面板里报「工作流读取
+        // 失败（HTTP 401）」，而**接入 token 的卡片已经被藏起来了** ⇒ 用户看不到错在哪、
+        // 也改不了 token（挂件在挂载时就把 token 固定住了）⇒ 只能刷新页面重来。
         function loadWorkflows(token) {
           wfList.innerHTML = '<div class="hint">正在读取工作流清单…</div>';
-          fetch(API_BASE + "/v1/workflows", {
+          return fetch(API_BASE + "/v1/workflows", {
             headers: { Accept: "application/json", Authorization: "Bearer " + token },
           })
             .then(function (r) {
@@ -428,10 +436,21 @@
             .then(function (data) {
               workflows = (data && data.workflows) || [];
               renderWorkflows();
+              if (!mounted) {
+                mountWidget(token);
+              }
+              setup.classList.add("hide");
+              setupMsg.textContent = "";
+              setupMsg.className = "hint";
+              return true;
             })
             .catch(function (e) {
               wfList.innerHTML =
-                '<div class="hint err">读取工作流清单失败（' + e.message + "）——token 不对或服务端未开。</div>";
+                '<div class="hint err">读取工作流清单失败（' + e.message +
+                "）——token 不对、服务端未开，或该 token 下没有可见工作流。</div>";
+              setupMsg.textContent = "token 未通过校验：请核对后重试（挂件未挂载）。";
+              setupMsg.className = "hint err";
+              return false;
             });
         }
 
@@ -446,10 +465,20 @@
             setupMsg.className = "hint err";
             return;
           }
+          // 已挂载且 token 变了 ⇒ 挂件在挂载时固定了 token，只能刷新页面重挂
+          // （否则用户会看到「token 换了但挂件还在用旧的」⇒ 又是一个静默半残）。
+          if (mounted && v !== mountedToken) {
+            localStorage.setItem(KEY, v);
+            setupMsg.textContent = "token 已更新，正在刷新页面让挂件重新挂载…";
+            setupMsg.className = "hint ok";
+            setTimeout(function () {
+              location.reload();
+            }, 700);
+            return;
+          }
           localStorage.setItem(KEY, v);
           renderSnippet(v);
           loadWorkflows(v);
-          mountWidget(v);
         });
 
         $("forget").addEventListener("click", function () {

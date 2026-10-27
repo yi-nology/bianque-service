@@ -30,7 +30,13 @@ import {
   Typography,
 } from 'antd';
 import { useEffect, useState } from 'react';
-import { extapiBase, extapiDemoUrl, probeExtApi, type ExtApiProbe } from '../../api/extapi';
+import {
+  extapiBase,
+  extapiDemoUrl,
+  extapiEmbedSnippet,
+  probeExtApi,
+  type ExtApiProbe,
+} from '../../api/extapi';
 
 const { Paragraph, Text } = Typography;
 
@@ -38,7 +44,8 @@ const CONF_SNIPPET = `# 215 宿主：/opt/bianque/etc/config-prod.yaml
 ext_api:
   enabled: true
   token: "<接入 token>"        # 或用环境变量 BQ_EXT_API_TOKEN（不要写进仓库）
-  addr: "127.0.0.1:8990"       # 只监听本机 ⇒ 对外由 nginx 反代
+  addr: "0.0.0.0:8990"        # ⚠️ 不能写 127.0.0.1：compose 发布了 8990 端口，
+                              #    docker 的端口转发进的是容器网卡 ⇒ 绑回环会收不到
   allowed_origins:            # 接入方站点来源（逗号分隔）；同源部署可留空
     - "https://your-site.example.com"`;
 
@@ -80,7 +87,8 @@ export function ExtApiView() {
   };
 
   const base = extapiBase();
-  const snippet = `<script src="${base}widget.js"\n        data-api="${base}"\n        data-token="YOUR_TOKEN"></script>`;
+  // 片段由 api 层生成（可测：判据钉在真正拼出来的字符串上，见 api/extapi.test.ts）。
+  const snippet = extapiEmbedSnippet();
 
   const statusTag = () => {
     if (loading) return <Tag>探测中…</Tag>;

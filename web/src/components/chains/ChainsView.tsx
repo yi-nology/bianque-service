@@ -4,7 +4,7 @@
 // + 触发器抽屉（定时触发/告警路由收拢）+ 运行记录（失败可重跑，admin 有评测回归入口）。
 // 语义提醒：工作流可派发不可路由——触发只有手动 run / 定时触发器(entry=chain) / 告警路由。
 import { App as AntApp, Button, Collapse, Drawer, Input, Popconfirm, Space, Switch, Table, Tag, Tooltip, Typography } from 'antd';
-import { ApartmentOutlined, CaretRightOutlined, ClockCircleOutlined, ExperimentOutlined, HistoryOutlined, PlusOutlined, RedoOutlined, ReloadOutlined, ThunderboltOutlined } from '@ant-design/icons';
+import { ApartmentOutlined, CaretRightOutlined, ClockCircleOutlined, CodeOutlined, ExperimentOutlined, HistoryOutlined, PlusOutlined, RedoOutlined, ReloadOutlined, ThunderboltOutlined } from '@ant-design/icons';
 import { useCallback, useEffect, useState } from 'react';
 import * as chainsApi from '../../api/chains';
 import * as autoApi from '../../api/automations';
@@ -25,6 +25,8 @@ import { useListResource } from '../../hooks/useListResource';
 import { ChainDagEditor } from './ChainDagEditor';
 import { ChainTopologyDrawer } from './ChainTopologyDrawer';
 import { ChainTriggersDrawer } from './ChainTriggersDrawer';
+import { ChainEmbedModal } from './ChainEmbedModal';
+import { chainEmbeddable } from '../../utils/extapiEmbed';
 import { BuiltinFlowsStrip } from '../workflows/BuiltinFlowsStrip';
 import { switchWorkflowTab } from '../workflows/workflowTab';
 
@@ -86,6 +88,7 @@ export function ChainsView() {
   // 不切页——工作流页保持挂载，抽屉关掉可继续看记录或「打开」进时间线。
   const [topoFor, setTopoFor] = useState<{ slug: string; sessionId: string } | null>(null);
   const [triggersFor, setTriggersFor] = useState<ChainTemplateView | null>(null);
+  const [embedFor, setEmbedFor] = useState<ChainTemplateView | null>(null);
   const selectSession = useSessionStore((s) => s.selectSession);
   const openSession = useAssetNav((s) => s.openSession);
   const navigate = useAssetNav((s) => s.navigate);
@@ -299,6 +302,22 @@ export function ChainsView() {
                   <Button size="small" icon={<HistoryOutlined />} onClick={() => openRuns(t)}>
                     记录
                   </Button>
+                  <Tooltip
+                    title={
+                      chainEmbeddable(t.team_id)
+                        ? '把这条工作流以可嵌入小气泡交给外部程序'
+                        : '团队私有链不对外暴露（外部接入面只看得到平台全局链与包声明链）'
+                    }
+                  >
+                    <Button
+                      size="small"
+                      icon={<CodeOutlined />}
+                      disabled={!chainEmbeddable(t.team_id)}
+                      onClick={() => setEmbedFor(t)}
+                    >
+                      嵌入
+                    </Button>
+                  </Tooltip>
                   {!isPackChain(t) && (
                     <>
                       <Button size="small" onClick={() => openEdit(t)}>
@@ -339,6 +358,8 @@ export function ChainsView() {
           onChanged={refetchTriggers}
         />
       )}
+
+      <ChainEmbedModal chain={embedFor} onClose={() => setEmbedFor(null)} />
 
       <Drawer
         title={`运行记录：${runsFor?.slug ?? ''}`}

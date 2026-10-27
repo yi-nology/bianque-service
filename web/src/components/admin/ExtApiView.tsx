@@ -160,6 +160,22 @@ export function ExtApiView() {
       </Card>
 
       <Card title="接入向导">
+        <Alert
+          type="info"
+          showIcon
+          style={{ marginBottom: 12 }}
+          message="逐条工作流的嵌入入口在工作流页"
+          description={
+            <span style={{ fontSize: 13 }}>
+              要把**某一条**工作流嵌给外部程序 ⇒ 走
+              <Text strong>工作流 → 操作列 →「嵌入」</Text>：那里直接给出这条工作流的
+              嵌入片段（已带 <Text code>data-workflow</Text>）、一键「试一试」，
+              并会对**团队私有链**直接禁用（对外不可见，嵌了必然失败）。
+              <br />
+              本页管的是**全局面**：要不要开、token、来源登记。
+            </span>
+          }
+        />
         <Steps
           direction="vertical"
           size="small"

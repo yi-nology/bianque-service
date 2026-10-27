@@ -456,6 +456,12 @@
 
         var saved = localStorage.getItem(KEY) || "";
         tokenInput.value = saved;
+        // ⭐ 深链预选：控制台「工作流 → 嵌入 → 试一试」会带 ?workflow=<slug> 过来
+        // ⇒ 接入方打开演示页就直接看到**那一条**工作流被选中、片段里也带着它。
+        var preset = new URLSearchParams(location.search).get("workflow") || "";
+        if (preset) {
+          selected = preset;
+        }
         renderSnippet(saved);
 
         $("save").addEventListener("click", function () {
@@ -513,8 +519,9 @@
         });
 
         if (saved) {
+          // ⭐ 只调 loadWorkflows（**它在校验通过后才挂载挂件**）⇒ token 过期时不挂半残的挂件，
+          // 而是保留配置卡 + 明确错误，让人换 token（挂件挂载时 token 就固定了）。
           loadWorkflows(saved);
-          mountWidget(saved);
         }
       })();
     </script>

@@ -378,7 +378,10 @@
           if (selected) {
             attrs += ' data-workflow="' + selected + '"';
           }
-          snippet.textContent = "<script " + attrs + "></script>";
+          // ⚠️ 闭合的 script 标签必须写成「<\/script>」：**字面量会提前闭合 HTML 的 script 块**
+          // ⇒ 浏览器把 JS 截断 ⇒ 整页脚本语法错误（表现为「页面看着正常、点啥都没反应」）。
+          // 这是 script 标签内嵌字符串的经典坑，仓库里有守卫钉住（TestDemoInlineScriptParseable）。
+          snippet.textContent = "<script " + attrs + "><\/script>";
         }
 
         function renderWorkflows() {

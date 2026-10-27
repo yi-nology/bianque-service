@@ -445,3 +445,45 @@ func TestMachineIdentityQuotaExempt(t *testing.T) {
 		t.Fatalf("外部接入面按人工交互档抢派（同步客户端等回复），得 %d", got)
 	}
 }
+
+// TestDemoInlineScriptParseable ⭐ 演示页的**内联脚本**必须真的能被浏览器解析。
+//
+// 为什么要有这道：HTML 的 script 块按「第一个字面量 </script>」结束 ⇒ 脚本里写
+// `"</script>"`（哪怕在字符串里）会把 JS **截断**，浏览器随后报
+// `Uncaught SyntaxError` ⇒ **页面看着完全正常（HTML 是静态的），但所有交互都死了**
+// （按钮点了没反应、字段不填、工作流清单永远空白）。
+// ⇒ 这个失效形态极隐蔽：没有任何 HTTP 错误、没有 5xx，只有「点了没反应」。
+//
+// 判据：内联脚本体内**不得出现字面量 `</script`**（正确写法是 `<\/script>`，
+// JS 语义相同但 HTML 解析器看不见）。
+func TestDemoInlineScriptParseable(t *testing.T) {
+	b, err := assets.ReadFile("assets/demo.html")
+	if err != nil {
+		t.Fatalf("读演示页失败: %v", err)
+	}
+	html := string(b)
+	const openTag = "<script>"
+	const closeTag = "</script>"
+	start := strings.Index(html, openTag)
+	if start < 0 {
+		t.Fatal("演示页没有内联脚本块")
+	}
+	start += len(openTag)
+	end := strings.Index(html[start:], closeTag)
+	if end < 0 {
+		t.Fatal("演示页的内联脚本没有闭合")
+	}
+	inline := html[start : start+end]
+	if strings.Contains(inline, closeTag) {
+		t.Fatal("内联脚本体内出现字面量 </script> ⇒ 浏览器会提前闭合脚本块（整页 JS 语法错误、交互全死）")
+	}
+	// 反向自查：闭合标签必须真的只有一个（多一个说明 HTML 层面就已错位）。
+	if n := strings.Count(html, closeTag); n != 1 {
+		t.Fatalf("演示页的 </script> 数量 = %d（应为 1；多出来的说明脚本块被字面量提前闭合了）", n)
+	}
+	// 片段模板必须给出**闭合**的 script 标签（否则接入方复制过去是残标签）。
+	// Go 的反引号原始字符串里 `\` 是字面量一个反斜杠 ⇒ 这里写 `<\/script>`。
+	if !strings.Contains(inline, `<\/script>`) {
+		t.Error("片段模板未使用转义写法 <\\/script>（JS 里等价，HTML 解析器安全）")
+	}
+}

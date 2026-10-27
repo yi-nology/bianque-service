@@ -150,7 +150,7 @@ extapi 是**独立端口的独立服务**，默认只听本机；对外由 1Pane
 ```nginx
 # /opt/1panel/www/sites/bianque.kylin.me/proxy/10-extapi.conf
 location ^~ /extapi/ {
-    proxy_pass http://127.0.0.1:8990/;   # 尾斜杠 = 剥掉 /extapi 前缀
+    proxy_pass http://10.44.129.215:8990/;   # 尾斜杠 = 剥掉 /extapi 前缀
     proxy_set_header Host $host;
     proxy_set_header X-Real-IP $remote_addr;
     proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
@@ -164,6 +164,20 @@ location ^~ /extapi/ {
     proxy_read_timeout 3600s;   # 长链运行可达数分钟
 }
 ```
+
+> 为什么上游写 **宿主 IP + 已发布端口**（而不是容器 IP 或 `127.0.0.1`）：
+> ① 1Panel nginx 跑在**另一个** docker 网络里 ⇒ 到本机的路径就是「宿主 IP + 已发布端口」
+> （既有 `root.conf` 反代 `10.44.129.215:8900` 正是这条）；
+> ② 容器 IP 随 recreate 变，不能写进配置文件；
+> ③ `127.0.0.1:8990` 指的是 **nginx 容器自己的**回环，宿主的回环它够不着。
+>
+> ⇒ 配套：compose 的 `bianque` 服务发布 `8990:8990`，且 `ext_api.addr` 要绑
+> `0.0.0.0:8990`（容器内绑回环则 docker 的端口转发进不去）。
+> 暴露面本身可控：数据面 `/v1/*` 全部要 Bearer token，公开的只有挂件静态件。
+>
+> **要更紧的形态**：把 `/extapi/` 反代到**主服务面**（Go 侧加一段反代到
+> `127.0.0.1:8990`）⇒ 零新增宿主端口、且挂件与控制台同源；代价是主服务面的鉴权
+> 白名单要放行 `/extapi` 前缀（那条路径由 extapi 自己的 token 鉴权）。
 
 三个要点：
 

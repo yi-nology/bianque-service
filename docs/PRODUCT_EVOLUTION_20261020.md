@@ -11121,3 +11121,58 @@ deploy/nav/*` 的索引移除、`kylin-insight` → `obs-insight` 的整树重�
 ⇒ **推论**：`git add X && git commit` 这个写法在**多人共用同一工作区**时是**危险的**
 ——它提交的不是「我改的」，而是「我此刻索引里的全部」。**pathspec 形式
 （`git commit <path>`）才是「只提交我这条」的正确写法**。
+
+#### 8.95.11 🚀 批次 453 的正式发版：`d52cb902` 上 215（**并带出一条发版纪律**）
+
+**发版前先算清「这次发版到底会动生产的什么」**（不是「HEAD 到 215 差了几个提交」）：
+
+| 面 | 会变吗 | 依据 |
+|---|---|---|
+| 平台二进制 | ✅ 变（版本 9686aaac → d52cb902） | 内嵌 seed + 批次 452 的 `internal/markettool`（**根包 `go list -deps .` 命中 markettool ⇒ 它确实进平台二进制**，此前我误以为只在 CLI 里） |
+| `experts/` 目录（运行时装配面） | ❌ **不变** | 内嵌 seed 只在**首启 init 落盘**（`internal/agents/registry.go` 注释：「首次启动 init 落盘源；运行时装配不读它」），发版不同步 `experts/`（`--experts` 才发）⇒ **`kylin-insight` → `obs-insight` 的改名在生产上是惰性的**（实测 215 的 `experts/` 仍是 `kylin-insight`，无 `obs-insight` 残留）——**打消了「发版会把别人半成品包迁上生产」的担心** |
+| compose / Dockerfile | ❌ 不变 | 215 的 `/opt/bianque/docker-compose.yml` 与仓库 `deploy/compose/docker-compose.yml` **md5 逐字节相同**（`c227bf1dee8f60984f0b4b8e44361faa`）⇒ 批次 453 的 laya 服务段**已是生产现役**，不是「手改的影子副本」 |
+| 工具面 | ✅ 重建 | 纪律：脚本里 `[ -x "$TOOLS_BIN" ] || make -C tools cross` 是**存在性短路** ⇒ **手工先跑** `make -C tools cross`（本次产物 12034208B，与上一版同尺寸） |
+
+⇒ ⭐⭐ **本轮最值钱的一条发版纪律：工作区脏时发版 ⇒ 从「干净 worktree」构建，别在主工作区构建**
+
+**背景**：主工作区有**并发会话的在途改动**（`internal/agents/seed/obs-insight/*`、
+`skills-lock.json`、`web/src/components/credentials/CredentialFormModal.tsx` 等，
+最近改动时间 10-26 20:46，**近 60 分钟无人再动**）。若直接在主工作区跑
+`scripts/deploy-215.sh`：
+1. **版本闸必拦**——`VERSION ?= $(shell git describe --tags --always --dirty)` ⇒ 脏树
+   打出 `-dirty`，与脚本 `VER=$(git rev-parse --short HEAD)` 不一致 ⇒ 健康闸版本核对
+   必红（**这是闸门在正确工作**，不是故障）；
+2. **更糟的是它会先构建**：Go 编译读的是**工作区文件**（不是索引、更不是 HEAD）
+   ⇒ 别人的在途内容会被**打进生产二进制**——`go build` 不会拦你。
+
+⇒ **做法**（本次实跑）：
+```
+git worktree add /tmp/bq-rel-d52cb902 d52cb902      # 干净 worktree ⇒ 无 -dirty
+cd /tmp/bq-rel-d52cb902 && make -C tools cross        # 纪律：手工先编工具面
+BQ_DEPLOY_JUMP=root@100.64.0.6 scripts/deploy-215.sh  # 跳板（直连路由仍不通）
+```
+（`web/node_modules` 用符号链接指回主工作区，避开 `pnpm install` 重装；
+worktree 里的 `web/` 内容与 HEAD 一致，而主工作区的 `web/` 是脏的 ⇒ **必须用
+worktree 那份**，否则控制台也会带上别人的在途改动。）
+
+⇒ **发版结果（脚本健康闸 + 独立复核）**：
+- 脚本闸：`容器 healthy` / `/health 200`（深检）/ `/console 200` /
+  **`版本核对：d52cb902（期望 d52cb902）`** ⇒ 全绿；
+- 独立复核：远端 `/app/bianque` sha256 前 16 位 `798912ec27ca49c6`；
+  带 token 抽查 `/api/v1/resource-graph` / `/api/v1/knowledge/groups` / `/api/v1/experts`
+  **全 200**（不带 token 是 **401 鉴权**、不是故障——别把 401 当成部署坏了）；
+  重启后**零 panic/fatal**；回滚点四件齐全
+  （`Dockerfile` / `bianque-linux-amd64` / `bianque-tools-linux-amd64` / `docker-compose.yml`
+  的 `.bak-pre-d52cb902`）；
+- **决策面在发版后仍装配**（容器被 recreate ⇒ 配置走 ro 挂载 ⇒ 重新装配）：
+  `决策面已装配: mode=shadow …` + `决策端点预热完成（384ms，第 1 次尝试）`
+  （模型已驻留 ⇒ 预热从上一轮的 3.75s 降到 384ms）+
+  `bianque_decision_state{state="shadow"} 1`；
+- **真实会话复测**：`sess-1027-qnykgxp3` ⇒ `bianque_decision_total{result="shadow"} 1`
+  **在第 90 秒读到**（30s/60s 两次都没读到）⇒ 与 §8.95.9 的 61 秒同款时序
+  （**决策面在链的第 5 层，前面任一层短路就轮不到它**）⇒ 再次印证
+  **「指标早读早下结论」是错法**。
+
+⇒ **推论（可复用）**：多人共用一个工作区时，**「发版」这个动作本身需要一个
+「干净构建源」**。`git worktree` 比 stash/切分支都安全——**不碰别人的在途改动**，
+也不动主工作区的状态。⇒ 纪律落点：发版前先问一句「**这次构建读的源码，是谁的工作区状态？**」

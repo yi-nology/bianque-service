@@ -5,17 +5,22 @@
 // 浏览器历史。octop 就是这么做的（`useTerminal.ts` 的 `params.set("token", …)`）。
 // 本仓改用**一次性短时票据**：前端先用正常 Bearer 鉴权换一张 60s 的票，WS 握手
 // 只带票；票用过即焚 ⇒ 抓到 URL 的人也用不了。
+//
+// ⭐ 票据机制本身**已下沉到 agent-harness 的 `ticket` 包**（批次四百五十九）：
+// 本仓此前自写了一份（随机 id + 单次消费 + TTL + 用途绑定）——与上游机制包
+// 各写一套必然漂（上游修好了自己那份兜底就得撤）。现在本仓只留**策略面**
+// （谁能签、TTL 多长、票据用于终端面），机制面走 harness 共享原语。
 package terminal
 
 import (
 	"context"
-	"crypto/rand"
 	"encoding/hex"
 	"errors"
 	"sync"
 	"time"
 
 	"github.com/oekit/logx"
+	harnessticket "github.com/yi-nology/agent-harness/ticket"
 
 	"git.enjoye.top/enjoydream/bianque/internal/auth"
 )
@@ -50,66 +55,11 @@ var ErrTooManySessions = errors.New("terminal: 终端会话数已达上限")
 // ErrBadTicket 票据无效/已过期/已使用。
 var ErrBadTicket = errors.New("terminal: 终端票据无效或已过期")
 
-// ticket 一张一次性票据。
-type ticket struct {
-	user      string
-	expiresAt time.Time
-	// target 会话目标：TargetLocal=本机；其余=目标主机地址（**服务端解析**，见 HostResolver）。
-	target string
-}
+// ticketPurpose 票据的用途标识（本仓策略面：这张票只用于终端面）。
+const ticketPurpose = "terminal"
 
-// ticketStore 票据存储（进程内；重启即失效——可接受，票据只活 60s）。
-type ticketStore struct {
-	mu  sync.Mutex
-	m   map[string]ticket
-	now func() time.Time
-}
-
-func newTicketStore() *ticketStore {
-	return &ticketStore{m: map[string]ticket{}, now: time.Now}
-}
-
-func (t *ticketStore) issue(user, target string, ttl time.Duration) (string, time.Time) {
-	raw := make([]byte, 24)
-	if _, err := rand.Read(raw); err != nil {
-		// 随机源失败属基础设施异常；此处退化为时间派生（票据仍一次性+短时，
-		// 强度下降但不至于让整个终端面不可用）。
-		return fallbackID(), t.now().Add(ttl)
-	}
-	id := hex.EncodeToString(raw)
-	exp := t.now().Add(ttl)
-	t.mu.Lock()
-	t.m[id] = ticket{user: user, expiresAt: exp, target: target}
-	t.mu.Unlock()
-	return id, exp
-}
-
-// consume 校验并**原子消费**票据（用过即焚）。返回主体与目标。
-func (t *ticketStore) consume(id string) (string, string, bool) {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	tk, ok := t.m[id]
-	if !ok {
-		return "", "", false
-	}
-	delete(t.m, id)
-	if t.now().After(tk.expiresAt) {
-		return "", "", false
-	}
-	return tk.user, tk.target, true
-}
-
-func (t *ticketStore) gc() {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	now := t.now()
-	for id, tk := range t.m {
-		if now.After(tk.expiresAt) {
-			delete(t.m, id)
-		}
-	}
-}
-
+// fallbackID 随机源不可用时的退化 id（**仅会话 id**用；票据 id 不用它——
+// 票据 id 一旦可预测，单次消费就没有意义了，故 harness 侧直接报错）。
 func fallbackID() string {
 	return hex.EncodeToString([]byte(time.Now().Format(time.RFC3339Nano)))
 }
@@ -122,7 +72,7 @@ type Manager struct {
 	mu       sync.Mutex
 	sessions map[string]*Session
 
-	tickets *ticketStore
+	tickets *harnessticket.Store
 	now     func() time.Time
 
 	// authn 鉴权器（装配面注入）：判定「鉴权总闸是否开启」。
@@ -151,7 +101,7 @@ func New(cfg Config, log logx.Logger) *Manager {
 		cfg:      cfg,
 		log:      log,
 		sessions: map[string]*Session{},
-		tickets:  newTicketStore(),
+		tickets:  harnessticket.New(),
 		now:      time.Now,
 	}
 }
@@ -214,17 +164,28 @@ func (m *Manager) IssueTicket(ctx context.Context, user, sessionID, identity, ro
 		}
 		resolved = host
 	}
-	id, exp := m.tickets.issue(user, resolved, m.cfg.TicketTTL)
+	// ⭐ 机制面走 harness 共享原语（单次消费 + TTL + 用途绑定）；本仓只留策略面
+	// （谁能签、TTL 多长、用于终端面）。随机源不可用/空间已满 ⇒ **显式报错**
+	// （此前本地实现退化成时间派生的可预测 id ⇒ 票据可被伪造，单次消费失效）。
+	id, exp, err := m.tickets.Issue(harnessticket.Binding{
+		Subject: user, Purpose: ticketPurpose, Target: resolved,
+	}, m.cfg.TicketTTL)
+	if err != nil {
+		return "", time.Time{}, "", err
+	}
 	return id, exp, resolved, nil
 }
 
 // ConsumeTicket 校验并消费票据（返回主体与目标）。
 func (m *Manager) ConsumeTicket(id string) (string, string, error) {
-	user, target, ok := m.tickets.consume(id)
+	b, ok := m.tickets.Consume(id)
 	if !ok {
 		return "", "", ErrBadTicket
 	}
-	return user, target, nil
+	if b.Purpose != ticketPurpose {
+		return "", "", ErrBadTicket
+	}
+	return b.Subject, b.Target, nil
 }
 
 // Open 开启一条会话（受并发上限约束）。
@@ -292,7 +253,7 @@ func (m *Manager) ReapIdle() int {
 		m.log.Warnf("terminal: 会话空闲超时回收 id=%s（阈值 %s）", id, m.cfg.IdleTimeout)
 		m.Close(id)
 	}
-	m.tickets.gc()
+	m.tickets.GC()
 	return len(stale)
 }
 

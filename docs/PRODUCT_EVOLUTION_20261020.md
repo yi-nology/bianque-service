@@ -11866,3 +11866,50 @@ Agent 调 file_manager write(path)
 **门禁**：全量 go test 零失败 · architecture-check ✅ · rbac-check ✅ ·
 config-ref ✅（新配置段已进 docs/CONFIG_REFERENCE.md）· 前端 vitest 全绿 ·
 eslint 0 error · tsc 通过 · console-build + go build 成对 · **ci-verify 22 道全绿**。
+
+#### 8.97.16 上游下沉盘点：这轮的能力哪些该进 agent-harness / agent-memory
+
+文档：`docs/UPSTREAM_SINK_PROPOSALS_20261028.md`（判据沿用
+`docs/HARNESS_MEMORY_COMPOSITION_20261020.md` 已立的边界：**harness 管「这一轮里」、
+memory 管「这一轮之外」**）。
+
+**该下沉到 agent-harness（4 项）**：
+1. ⭐ **执行轨迹投影器**（强）：harness 事件面**已有全部语义原语**——`EventToolCall/Result`
+   （配对）、`EventToolPairingLeak`（配对不变量，watchdog 在用）、`EventStepStarted/Finished`、
+   `EventTurnStarted/Ended`、93 个事件类型——**只缺「投影」这一步**。于是 Octop 写了一份
+   （Python projector）、扁鹊写了一份（TS）⇒ **两份已经漂移**（Octop 的 duration 模式
+   时长是按 payload 体积**估算**的、且它 utils 里已有的 `"actual"` 并发模式**从不被
+   暴露**；扁鹊改成了真时间轴）。⇒ 口径单源后「并发工具调用能否看出并行」一次解决
+   ——它是配对 + 时间戳的函数，只有拥有配对语义的那侧才算得对。
+2. **一次性短时授权票据原语**（强）：harness **无任何票据原语**（grep 只命中 vendored
+   缓存）⇒ 本轮在扁鹊做的「随机 id + 单次消费 + TTL + 用途绑定」是一般件（Octop 把
+   长期 JWT 塞 query 是缺陷）。**策略留宿主**（谁能签/签给谁）。
+3. **工具副作用留痕口**（中）：`contract.StepSink` 只覆盖**编排推进**，不覆盖「工具对
+   外部系统做了什么」⇒ 本轮的「文件改写前留痕改前内容」只是其中一个形态。
+   ⚠️ **不要塞进 `offload`**：offload 是**输入侧上下文计量**（内容寻址 + 占位文本 +
+   模型可取回）；改前内容归档是**副作用留痕**——**模型根本不需要旧内容**（它要的是
+   「写成功」）⇒ 无占位文本、无取回往返、非内容寻址、按会话+时间组织。
+4. **交互式远端会话接口**（中，抽取成本高）：`tools/sshx` 的 `Conn.NewShell`
+   （PTY+shell+resize）是运维型宿主的通用需求，但 sshx 依赖扁鹊**凭证面**
+   （`BQ_SSH_CONFIG_DIR` + staging 注入）⇒ 抽不出干净边界 ⇒ **harness 先定接口
+   （`exec.Session`），实现留宿主**。
+
+**该下沉到 agent-memory（1 项，条件式）**：轨迹事件作为 raw event 的一类——
+`types/raw.go` 已有 `EventToolResult`（高危来源，脱敏面主要针对它）+ `OriginKind`
++ `Provenance`（来源是治理判据）⇒ 宿主要「跨会话回忆某次诊断的执行过程」时现成可用。
+但 ⭐ **默认不接**：agent-memory 定位是「跨会话的长期记忆内核」，而**执行轨迹是
+「这一轮里」的流水**。⚠️ **审计事件存储明确不能下沉**：扁鹊 `bq_event` 同时是审计面
+（append-only、SSE 与审计的共同事件源、禁止 UPDATE）⇒ 留存期/导出/治理是平台责任。
+
+**明确不下沉**：改前内容的存储形态（审计治理面，宿主私有）· 前端工作台/轨迹渲染/
+行级 diff（宿主私有，**harness 不得长出领域知识**）· SSH 凭据面（平台私有）·
+终端票据**策略**（治理决策，只有机制面下沉）。
+
+**⭐⭐ 意外发现（改变了 issue #28/#30 的处置顺序）**：
+harness `contract.ToolBinder` 的注释**逐字固化了 mcpkit 那个危险缺省**——
+「**allow 为空 = 取该 server 全部工具**」（= issue #28），且同一段注释里**已经写下
+了正确判据**「该 server 级失败必须显式报错，不得静默返回空面」（= issue #30 的
+诉求）⇒ **契约面已有正确判据，缺的是 mcpkit 的实现能力**。
+⇒ 正解路径不是「等 mcpkit 有人接」，而是 **harness 契约面先改口径 → mcpkit 实现面
+跟上 → 下游扁鹊回收兜底**（单改 mcpkit 会让契约与实现再次分家）。
+⇒ agent-harness 现有 open issue **0 条**（不重复提）。

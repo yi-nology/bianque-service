@@ -45,21 +45,21 @@
       "sha256": "9189111fc8be7e115d7893a9abd572b1894fde4373e2017e50ddb909d30dd5f1",
       "size": 436
     },
-    "kylin-insight/kylin-insight-analyst/agent.yaml": {
-      "sha256": "ea319341fe4a9780f1c4ead8e88cb346f34205ee873354a3ed192f009bb66353",
-      "size": 1176
+    "obs-insight/obs-insight-analyst/agent.yaml": {
+      "sha256": "c95faa0e7b57b6deefdc531174a97bdf6cb066e28897dfd99bee99c1dc6ce2b8",
+      "size": 1173
     },
-    "kylin-insight/pack.yaml": {
-      "sha256": "818e701e46ccfdd45b6389212fa843215d4a5bfed1e656b72296bd099b610464",
-      "size": 623
+    "obs-insight/pack.yaml": {
+      "sha256": "b09bad8d5df136e196cc654ce97604b477b277aa5c628ac7ac3cf64642805438",
+      "size": 617
     },
-    "kylin-insight/skills/kylin-insight-diagnosis/SKILL.md": {
-      "sha256": "823081cf2856f08134752a3921dc76abc961f5164b54b5d903d86cc9c74cdd01",
-      "size": 6584
+    "obs-insight/skills/mcp-gateway-usage/SKILL.md": {
+      "sha256": "b5e83c8655601998a5f35d80d05680c514c2180ebb26ad3cf8deba8fb934fb6f",
+      "size": 8363
     },
-    "kylin-insight/skills/mcp-gateway-usage/SKILL.md": {
-      "sha256": "906e262be76686d86474bd362d52a98c2f2c99cc5ba3d489c6e75b7c03310d86",
-      "size": 8368
+    "obs-insight/skills/obs-insight-diagnosis/SKILL.md": {
+      "sha256": "1f3d79de6de932c82581b69538a02f0317f5bdfd6dde52e53ea95c64cf7be45c",
+      "size": 6578
     },
     "om-gitlab-ci/om-gitlab-ci-analyst/agent.yaml": {
       "sha256": "6b55193511e59c569b259da9dfddea0acd2a6b15ebbc53337fb71f2e86c72bcb",

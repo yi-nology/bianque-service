@@ -1,14 +1,14 @@
-# kylin-insight — Kylin Insights 查询与诊断包（v0.1.3）
+# obs-insight — 可观测平台查询与诊断包（v0.1.3）
 
-让扁鹊通过独立 MCP Gateway 消费 Insights 查询和诊断能力。一包内分两类职责：mcp-gateway-usage 负责调用规则，kylin-insight-diagnosis 负责业务方法；专家将二者组合。无 Gateway/Querier/Server 程序代码，不复制后端引擎。
+让扁鹊通过独立 MCP Gateway 消费 Insights 查询和诊断能力。一包内分两类职责：mcp-gateway-usage 负责调用规则，obs-insight-diagnosis 负责业务方法；专家将二者组合。无 Gateway/Querier/Server 程序代码，不复制后端引擎。
 
 ## 构成
 
-- pack.yaml：包清单，提供 imports/kylin-insight-analyst 和两技能。
-- mcp/kylin-insight.yaml：十三工具编目，HTTP 连接定义，默认 enabled:false。
-- kylin-insight-analyst/：agent.yaml 授权与路由，prompt.md 统一报告及职责边界。
+- pack.yaml：包清单，提供 imports/obs-insight-analyst 和两技能。
+- mcp/obs-insight.yaml：十三工具编目，HTTP 连接定义，默认 enabled:false。
+- obs-insight-analyst/：agent.yaml 授权与路由，prompt.md 统一报告及职责边界。
 - skills/mcp-gateway-usage/：调用规则及 references/tools.json 实测工具 Schema。
-- skills/kylin-insight-diagnosis/：目标发现、趋势、分诊、链路下钻和证据判读。
+- skills/obs-insight-diagnosis/：目标发现、趋势、分诊、链路下钻和证据判读。
 
 ## 最新十三工具
 
@@ -24,9 +24,9 @@
 
 ## 安装与激活（站点操作）
 
-1. 从内网 hub 安装：`bianque markettool install kylin-insight --url <内部仓路径>`；或在控制台“安装 bundle”上传整个包目录的 ZIP。ZIP 保留 kylin-insight/ 根目录，内含 pack.yaml，不包裹整个仓库。页面安装器对 ZIP 的具体兼容性尚待在线实例验证。
-2. 在扁鹊服务器上核查到 Gateway 的网络，再设置同名 mcp.servers.kylin-insight。包默认 URL 是结构参考用的本机地址，**在线扁鹊不能用它访问你电脑**。站点须覆盖为可达的 Gateway HTTP /mcp 地址；内网入口以环境映射检查记录为准，集群内入口须确认同集群和 DNS。
-3. 由部署管理员向**扁鹊服务进程**安全提供 KYLIN_INSIGHTS_MCP_TOKEN；它是 Gateway Bearer 凭证，非 GitLab PAT 或模型密钥。HTTP 模式不使用 credentials 引用，控制台凭证绑定不能假定会自动覆盖 HTTP 请求头。
+1. 从内网 hub 安装：`bianque markettool install obs-insight --url <内部仓路径>`；或在控制台“安装 bundle”上传整个包目录的 ZIP。ZIP 保留 obs-insight/ 根目录，内含 pack.yaml，不包裹整个仓库。页面安装器对 ZIP 的具体兼容性尚待在线实例验证。
+2. 在扁鹊服务器上核查到 Gateway 的网络，再设置同名 mcp.servers.obs-insight。包默认 URL 是结构参考用的本机地址，**在线扁鹊不能用它访问你电脑**。站点须覆盖为可达的 Gateway HTTP /mcp 地址；内网入口以环境映射检查记录为准，集群内入口须确认同集群和 DNS。
+3. 由部署管理员向**扁鹊服务进程**安全提供 OBS_INSIGHT_MCP_TOKEN；它是 Gateway Bearer 凭证，非 GitLab PAT 或模型密钥。HTTP 模式不使用 credentials 引用，控制台凭证绑定不能假定会自动覆盖 HTTP 请求头。
 4. 服务定义/环境变更按平台部署机制加载；运行时再于治理面激活 server。包内 agent.yaml 已授权同名 server 的十三工具；自建专家需另外授予。
 5. 验证连接与运行时工具清单，然后选本专家发起一次明确目标的只读查询。安装成功、连接成功、业务查询成功、完整诊断验证是不同验收层级。
 
@@ -35,11 +35,11 @@
 ```yaml
 mcp:
   servers:
-    kylin-insight:
+    obs-insight:
       enabled: true
       url: https://gateway.example.com/mcp
       headers:
-        Authorization: "Bearer ${KYLIN_INSIGHTS_MCP_TOKEN}"
+        Authorization: "Bearer ${OBS_INSIGHT_MCP_TOKEN}"
 ```
 
 上例为参照现有 Argus 声明的配置形状；配置版本、tool_timeout、环境展开和热加载方式须由当前扁鹊部署文档确认。综合诊断预算须覆盖后端实际耗时；不要把包 definition.timeout 当作可无限延长的工具执行预算。

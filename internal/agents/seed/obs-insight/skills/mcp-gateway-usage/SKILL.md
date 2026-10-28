@@ -1,21 +1,21 @@
 ---
 name: mcp-gateway-usage
-description: Kylin Insights MCP Gateway 十三工具调用方法：核对契约、按工具填写身份和时间参数、遵守受控过滤、区分调用错误与业务状态、保留缺口和截断，不承担业务根因推断或平台部署修改。
+description: 可观测平台 MCP Gateway 十三工具调用方法：核对契约、按工具填写身份和时间参数、遵守受控过滤、区分调用错误与业务状态、保留缺口和截断，不承担业务根因推断或平台部署修改。
 mode: on_demand
 version: 0.1.2
 maturity: experimental
 requires_mcp:
-  - server: kylin-insight
+  - server: obs-insight
     tools: [search_k8s_targets, get_service_backends, resolve_pod, get_pod_runtime_status, get_pod_network_summary, get_pod_application_summary, get_abnormal_requests, trace_request, compare_pod_with_peers, diagnose_pod, query_metrics, search_traces, get_trace]
 ---
 
 ## 触发条件
 
-使用 Insights MCP 工具前，或遇到参数、鉴权、超时、业务状态、数据缺口等调用问题时应用。本技能规定怎样调用；业务查询与诊断选路交 kylin-insight-diagnosis。Gateway 部署、网络开通或密钥配发只提出站点侧核查事项，不代操作。
+使用 Insights MCP 工具前，或遇到参数、鉴权、超时、业务状态、数据缺口等调用问题时应用。本技能规定怎样调用；业务查询与诊断选路交 obs-insight-diagnosis。Gateway 部署、网络开通或密钥配发只提出站点侧核查事项，不代操作。
 
 ## 数据来源
 
-唯一通道是 kylin-insight MCP server。十三工具和输入 JSON Schema 的实测快照在 [references/tools.json](references/tools.json)，捕获于 2026-10-10；快照用于核对，不替代运行时 Schema。工具名称和全部十三项必须对齐，无额外写工具。
+唯一通道是 obs-insight MCP server。十三工具和输入 JSON Schema 的实测快照在 [references/tools.json](references/tools.json)，捕获于 2026-10-10；快照用于核对，不替代运行时 Schema。工具名称和全部十三项必须对齐，无额外写工具。
 
 | 工具组 | 工具 | 后端与作用 |
 | --- | --- | --- |

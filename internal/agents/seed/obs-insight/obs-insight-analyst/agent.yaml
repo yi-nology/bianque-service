@@ -1,5 +1,5 @@
-slug: imports/kylin-insight-analyst
-name: Kylin Insights 查询诊断专家
+slug: imports/obs-insight-analyst
+name: 可观测平台查询诊断专家
 layer: expert
 kind: llm
 temperature: 0.2
@@ -7,15 +7,15 @@ max_iterations: 24
 prompt_file: prompt.md
 skills:
   - mcp-gateway-usage
-  - kylin-insight-diagnosis
+  - obs-insight-diagnosis
 tools:
-  - server: kylin-insight
+  - server: obs-insight
     allow: [search_k8s_targets, get_service_backends, resolve_pod, get_pod_runtime_status, get_pod_network_summary, get_pod_application_summary, get_abnormal_requests, trace_request, compare_pod_with_peers, diagnose_pod, query_metrics, search_traces, get_trace]
 dispatch_allow: []
 route_priority: P3
 route_group: tooling
-route_keywords: [Kylin Insights查询, Kylin Insights诊断, Insights链路分析, Insights网络分析, Insights应用分析, Insights指标趋势, Insights服务后端查询, Insights MCP调用问题]
+route_keywords: [可观测平台查询, 可观测平台诊断, Insights链路分析, Insights网络分析, Insights应用分析, Insights指标趋势, Insights服务后端查询, Insights MCP调用问题]
 symptoms: [Insights查询数据缺失, Insights诊断证据不足, Insights服务响应变慢]
-route_desc: 经 Kylin Insights MCP Gateway 十三只读工具消费平台资源、指标、请求和诊断证据；解析目标后按需下钻，区分事实、根因候选、数据缺口与未知新鲜度；平台部署故障和直接修改资源归相应运维领域。
+route_desc: 经 可观测平台 MCP Gateway 十三只读工具消费平台资源、指标、请求和诊断证据；解析目标后按需下钻，区分事实、根因候选、数据缺口与未知新鲜度；平台部署故障和直接修改资源归相应运维领域。
 target_scope: none
 pluggable: true

@@ -1,21 +1,21 @@
 ---
-name: kylin-insight-diagnosis
-description: Kylin Insights 十三工具支持的业务查询与证据诊断：目标消歧、Service 候选后端定位、指标趋势、Pod 应用与网络分诊、异常请求与 Trace 下钻、同伴比较和规则结论复核；区分事实、根因候选、数据缺口及无法证明的归属。
+name: obs-insight-diagnosis
+description: 可观测平台十三工具支持的业务查询与证据诊断：目标消歧、Service 候选后端定位、指标趋势、Pod 应用与网络分诊、异常请求与 Trace 下钻、同伴比较和规则结论复核；区分事实、根因候选、数据缺口及无法证明的归属。
 mode: on_demand
 version: 0.1.2
 maturity: experimental
 requires_mcp:
-  - server: kylin-insight
+  - server: obs-insight
     tools: [search_k8s_targets, get_service_backends, resolve_pod, get_pod_runtime_status, get_pod_network_summary, get_pod_application_summary, get_abnormal_requests, trace_request, compare_pod_with_peers, diagnose_pod, query_metrics, search_traces, get_trace]
 ---
 
 ## 触发条件
 
-用户明确要求使用 Kylin Insights 查询服务/Pod、分析错误率或延迟、检查应用/网络证据、追踪慢请求、比较副本或解释已有诊断。仅问资源清单就只答清单，不自动扩展全量诊断。平台自身部署故障、K8s 控制面实时排障和任何变更执行归对应运维领域。
+用户明确要求使用 可观测平台查询服务/Pod、分析错误率或延迟、检查应用/网络证据、追踪慢请求、比较副本或解释已有诊断。仅问资源清单就只答清单，不自动扩展全量诊断。平台自身部署故障、K8s 控制面实时排障和任何变更执行归对应运维领域。
 
 ## 数据来源
 
-十三工具均经 kylin-insight MCP server 调用；参数和响应约束应用 mcp-gateway-usage。目标资源来自 Server 资源清单，Pod 诊断和指标/Trace 来自 Querier。Agent 只消费已有查询与诊断能力，不直接访问数据库，不重写规则引擎。
+十三工具均经 obs-insight MCP server 调用；参数和响应约束应用 mcp-gateway-usage。目标资源来自 Server 资源清单，Pod 诊断和指标/Trace 来自 Querier。Agent 只消费已有查询与诊断能力，不直接访问数据库，不重写规则引擎。
 
 ## 方法论（固定顺序）
 

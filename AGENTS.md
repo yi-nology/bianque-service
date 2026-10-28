@@ -62,7 +62,7 @@ docs/ 各 spec；本文件只收「代理容易踩」的硬纪律。
 - **hub 13 包 vs 内嵌 seed 6 包：这是设计，不是缺口（2026-10-20 核实）**：
   hub 有 13 包（chain-starter/cicd-ops/db-ops/docker-ops/gitlab-ops/k8s-ops/
   mw-ops/n8n-ops/nginx-ops/obs-ops/oo-devops/os-basics/web-ops），而内嵌
-  `internal/agents/seed/` 只有 6 包（argus-review/chain-starter/kylin-insight/
+  `internal/agents/seed/` 只有 6 包（argus-review/chain-starter/obs-insight/
   om-gitlab-ci/os-basics/zentao-mini——后 4 个是**主仓专属**，hub 反而没有）。
   差集 11 包 = **扩展包**（经 markettool / seed-sync 落到运行时 `experts/`，
   不是内嵌种子的一部分）。所以：**别把它当「同步漏了」去补仓**——那会把

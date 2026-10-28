@@ -1,8 +1,8 @@
 # 工具描述由 2026-10-10 K8s tools/list 快照提取；Schema 见技能 references/tools.json。
 # HTTP 模式禁 credentials 引用。默认禁用；URL 必须由站点覆盖，token 由扁鹊进程环境提供。
-name: kylin-insight
+name: obs-insight
 version: 0.1.3
-description: Kylin Insights MCP Gateway：十三只读工具，HTTP MCP + Bearer；站点覆盖地址并激活。
+description: 可观测平台 MCP Gateway：十三只读工具，HTTP MCP + Bearer；站点覆盖地址并激活。
 tools:
 - name: compare_pod_with_peers
   desc: 【返回事实】将目标 Pod 与同 Workload 其他副本对比指定指标（时延/错误率/重传/RTT），判断异常是单实例、单节点还是全局性。只返回事实，不做归因。
@@ -53,7 +53,7 @@ tools:
 definition:
   url: http://127.0.0.1:8888/mcp
   headers:
-    Authorization: Bearer ${KYLIN_INSIGHTS_MCP_TOKEN}
+    Authorization: Bearer ${OBS_INSIGHT_MCP_TOKEN}
   selfcheck: false
   timeout: 30s
 enabled: false

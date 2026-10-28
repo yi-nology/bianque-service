@@ -103,6 +103,35 @@ source "${ROOT}/scripts/lib/deploy-context.sh"
 echo "── 备份现役（*.bak-pre-${VER}）"
 $SSH "cd $DIR && for f in bianque-linux-amd64 bianque-tools-linux-amd64 Dockerfile docker-compose.yml; do [ -f \$f ] && cp \$f \$f.bak-pre-${VER}; done"
 
+# ⭐ 备份保留策略（2026-10-28 实弹）：发版每次留一份备份，**从不清理** ⇒ 215 堆积
+# 498 份 / 9.1 GB（84 份 109 MB 二进制 + 25 份 Dockerfile），把根分区吃到 69%。
+# 回滚价值只集中在最近几份 ⇒ 每族保留最新 N 份（缺省 3），其余清掉。
+# 只清 `*.bak-pre-*` 这一族（发版备份）：DB/Redis/plugin 备份命名不同，不在此模式内，
+# 不会被误删。
+#
+# ⭐ 按「族」分组而不是按文件：`for pat in *.bak-pre-*` 迭代到的是**文件名**（glob 已展开）
+# ⇒ 逐文件判「同族份数」永远得 1 ⇒ 一份都不删（本地演练当场抓到的坑）。
+# 正确形态：先取 `f%%.bak-pre-*` 的族前缀去重，再对每族按 mtime 排序保留前 N 份。
+BAK_KEEP="${BQ_DEPLOY_BAK_KEEP:-3}"
+echo "── 清理旧备份（每族保留最新 ${BAK_KEEP} 份）"
+$SSH "cd $DIR && BAK_KEEP=$BAK_KEEP bash -s" <<'REMOTE_PRUNE'
+set -uo pipefail
+# ⚠️ 不在此处 cd：远端命令行已经 `cd $DIR`；`$DIR` 是**本地**变量，远端未定义
+# （`set -u` 会直接报 unbound variable 退出——远端演练当场抓到的坑）。
+for f in *.bak-pre-*; do
+  [ -e "$f" ] || continue
+  echo "${f%%.bak-pre-*}"
+done | sort -u | while read -r base; do
+  [ -n "$base" ] || continue
+  n=$(ls -1d -- ${base}.bak-pre-* 2>/dev/null | wc -l)
+  [ "$n" -gt "$BAK_KEEP" ] || continue
+  ls -1dt -- ${base}.bak-pre-* 2>/dev/null | tail -n +$((BAK_KEEP + 1)) | while read -r p; do
+    rm -rf -- "$p"
+  done
+  echo "  ${base}: 保留最新 ${BAK_KEEP} 份，清掉 $((n - BAK_KEEP)) 份"
+done
+REMOTE_PRUNE
+
 if [ "${MODE}" = "image" ]; then
   echo "── 拼装产物上下文 + buildx（${RUNTIME_DOCKERFILE}，tag: bianque:${VER}）"
   CTX="$(mktemp -d)"

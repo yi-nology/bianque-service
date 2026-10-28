@@ -11,6 +11,7 @@ import type {
   WireEvent,
 } from '../../types/domain';
 import { num, prettyMultiline, str } from '../coerce';
+import { isToolNamed } from '../toolName';
 
 export function levelOf(ev: WireEvent): 'info' | 'warn' | 'error' {
   return ev.level === 'error' ? 'error' : ev.level === 'warn' ? 'warn' : 'info';
@@ -53,7 +54,12 @@ export function spillHintOf(output: string): { locator?: string; truncated: bool
 // run_program 程序体解析（批三百零八，程序卡）：参数 JSON 的 program 字段单独出面——
 // 通用 args 原文展示对多行 JS 是噪音。仅 run_program 且解析出非空字符串才给值。
 export function programOf(tool: string, args: string): string | undefined {
-  if (tool !== 'run_program' || !args) return undefined;
+  // ⭐ 兼容带 server 命名空间的暴露名（mcpkit v0.9.0 起，MCP 工具的暴露名
+  // 带 server 前缀）。注：run_program 当前是**平台内置工具**（不经 MCP 池）⇒
+  // 名字本就不变；此处改成兼容形态是为了「该判据不依赖工具的归属面」——
+  // 万一它日后改为 MCP 工具，这里不会静默失效（静默失效的形态是：
+  // 不报错，只是再也提不出程序名）。
+  if (!isToolNamed(tool, 'run_program') || !args) return undefined;
   try {
     const parsed = JSON.parse(args) as { program?: unknown };
     const p = parsed.program;

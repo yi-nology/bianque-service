@@ -130,11 +130,11 @@ func TestLooksBinary(t *testing.T) {
 
 func TestListChanges与ReadChange读侧(t *testing.T) {
 	root := t.TempDir()
-	m := New(nil, nil, logx.NewStdLogger("workspace-test"), root)
+	m := New(nil, nil, logx.Nop(), root)
 
 	// 未开启（root 空）⇒ 返回空且 enabled=false（控制台据此显示「未开启」，
 	// 而不是「没有改动」——两者含义完全不同）。
-	m2 := New(nil, nil, logx.NewStdLogger("workspace-test"), "")
+	m2 := New(nil, nil, logx.Nop(), "")
 	changes, on, err := m2.ListChanges("s1")
 	if err != nil || on || len(changes) != 0 {
 		t.Fatalf("未开启应返回空+enabled=false：changes=%d on=%v err=%v", len(changes), on, err)
@@ -166,7 +166,7 @@ func TestListChanges与ReadChange读侧(t *testing.T) {
 
 func TestReadChange拒绝非法引用(t *testing.T) {
 	root := t.TempDir()
-	m := New(nil, nil, logx.NewStdLogger("workspace-test"), root)
+	m := New(nil, nil, logx.Nop(), root)
 	if _, _, err := m.ReadChange("s1", "../../etc/passwd"); err == nil {
 		t.Fatal("非法引用应被拒（目录穿越面）")
 	}

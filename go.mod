@@ -24,7 +24,7 @@ require (
 	github.com/oagentkit/agent v0.11.0
 	github.com/oagentkit/guardx v0.15.0
 	github.com/oagentkit/llm v0.17.1
-	github.com/oagentkit/mcpkit v0.8.6
+	github.com/oagentkit/mcpkit v0.9.0
 	github.com/oagentkit/queue v0.6.3
 	github.com/oagentkit/rag v0.8.5
 	github.com/oagentkit/skillkit v0.8.5
@@ -33,11 +33,11 @@ require (
 	github.com/oagentkit/tools v0.10.4
 	github.com/oekit/bootstrap v0.6.5
 	github.com/oekit/bootstrap/nacos v0.3.7
-	github.com/oekit/concurrency v0.22.0
+	github.com/oekit/concurrency v0.22.1
 	github.com/oekit/gormx v0.6.1
 	github.com/oekit/hertz v0.8.5
 	github.com/oekit/kitx v0.3.1
-	github.com/oekit/logx v0.7.1
+	github.com/oekit/logx v0.8.0
 	github.com/oekit/metrics v0.1.9
 	github.com/oekit/middleware v0.13.2
 	github.com/oekit/network v0.5.6

@@ -39,7 +39,7 @@ func startTestServer(t *testing.T, m *Manager) (string, func()) {
 		c.Set(auth.OperatorContextKey, "admin")
 		c.Next(ctx)
 	})
-	Register(h, m, logx.NewStdLogger("terminal-test"))
+	Register(h, m, logx.Nop())
 	go h.Spin()
 	// 等端口就绪。
 	deadline := time.Now().Add(3 * time.Second)
@@ -55,7 +55,7 @@ func startTestServer(t *testing.T, m *Manager) (string, func()) {
 }
 
 func Test端到端_换票_连WS_执行命令_收到输出(t *testing.T) {
-	m := New(Config{Enabled: true}, logx.NewStdLogger("terminal-test"))
+	m := New(Config{Enabled: true}, logx.Nop())
 	addr, stop := startTestServer(t, m)
 	defer stop()
 
@@ -112,7 +112,7 @@ func Test端到端_换票_连WS_执行命令_收到输出(t *testing.T) {
 }
 
 func Test端到端_票据用过即焚_二次握手被拒(t *testing.T) {
-	m := New(Config{Enabled: true}, logx.NewStdLogger("terminal-test"))
+	m := New(Config{Enabled: true}, logx.Nop())
 	addr, stop := startTestServer(t, m)
 	defer stop()
 
@@ -148,7 +148,7 @@ func httpGet(url string) (int, error) {
 }
 
 func Test端到端_缺省关闭时票据接口拒绝(t *testing.T) {
-	m := New(Config{}, logx.NewStdLogger("terminal-test"))
+	m := New(Config{}, logx.Nop())
 	addr, stop := startTestServer(t, m)
 	defer stop()
 

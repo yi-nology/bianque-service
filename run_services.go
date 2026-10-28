@@ -248,7 +248,7 @@ func setupInventory(rootCtx context.Context, cfg *conf.Config, db *gorm.DB, bus 
 			return res
 		}
 		// 工具明细：connected 才列举（失败面已由探测带回，不再叠加目录错误）。
-		tr, terr := p.Tools(ctx, []agentkitmcp.ToolSpec{{Server: server}})
+		tr, terr := p.Tools(ctx, []agentkitmcp.ToolSpec{mcpclient.ToolSpecAllFor(server)})
 		if terr != nil {
 			return res // 调用方取消类错误：状态面已足够，明细放弃
 		}

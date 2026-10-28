@@ -7,6 +7,7 @@ package mcpclient_test
 
 import (
 	"context"
+	"git.enjoye.top/enjoydream/bianque/internal/mcpclient"
 	"os"
 	"strings"
 	"testing"
@@ -44,7 +45,9 @@ func TestAskOpsRealSmoke(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
 
-	res, err := pool.Tools(ctx, []agentkitmcp.ToolSpec{{Server: "ask-ops"}})
+	// ⭐ 显式 AllowAll：mcpkit v0.9.0 起「空 allow = 不授予任何工具」（缺省拒绝），
+	// 而本测试的意图是「这个 server 暴露了哪些工具」⇒ 意图面就是全部。
+	res, err := pool.Tools(ctx, []agentkitmcp.ToolSpec{mcpclient.ToolSpecAllFor("ask-ops")})
 	if err != nil {
 		t.Fatalf("MCP 建连/取工具失败: %v", err)
 	}
@@ -62,7 +65,8 @@ func TestAskOpsRealSmoke(t *testing.T) {
 			continue
 		}
 		names = append(names, info.Name)
-		if info.Name == "ask-ops_get_performance_snapshot" || info.Name == "get_performance_snapshot" {
+		// ⭐ 暴露名带 server 命名空间（mcpkit v0.9.0）⇒ 兼容裸名与全名两种形态。
+		if mcpclient.ToolNameMatches(info.Name, "get_performance_snapshot") {
 			snapshot = it
 		}
 	}

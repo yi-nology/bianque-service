@@ -172,7 +172,26 @@ type ToolBinder interface {
   ⇒ 正解是 mcpkit 加 `Pool.Tool(ctx, spec)`，让实现面能兑现契约面已有的要求。
 
 ⇒ **这改变了 issue #28/#30 的处置顺序**：不是「等 mcpkit 有人接」，而是
-**harness 契约面先改口径 → mcpkit 实现面跟上 → 下游扁鹊回收兜底**。
+**mcpkit 实现面先改（已改，见下）→ 下游扁鹊配套适配**。
+
+#### ⭐ 修正（2026-10-28 实跑后）：harness 契约面**不必**改口径
+
+初版本文写的是「harness 契约面先改口径」，实跑 mcpkit v0.9.0 + 适配扁鹊后
+**判定该结论过于武断**。理由：两处的「allow 空」**不在同一层**：
+
+| | 语义层 | 「空」的含义 | 该不该一致 |
+|---|---|---|---|
+| `contract.ToolBinder.Tools(ctx, server, allow)` | **编排意图面**（我要这个 server 的这些工具） | 全部工具 | — |
+| `mcpkit.ToolSpec.Allow` | **装配缺省面**（这个 server 的目录里哪些要装配出来） | v0.9.0 起=不授予任何 | — |
+
+⇒ 契约面说的「空 = 全部工具」是**编排意图**，由实现方负责翻译成装配语义
+（`AllowAll: true`）——**这正是 `ToolBinder` 抽象的用意**（「编排侧只说我要什么，
+不关心工具从哪来」）。⇒ **契约面不改**（改了就反而把「意图面」与「装配面」焊死）。
+
+⭐ 但**风险仍真实存在**，只是落点不同：危险不在契约，而在**配置层**——
+「`allow: []` 看起来像没限制，实际是全给破坏性工具」这件事**在配置里不可见**。
+⇒ 真正的收敛是**把 pack 里的「全给」写成显式白名单**（内容单源在 hub 仓），
+而 mcpkit v0.9.0 的缺省拒绝正是**逼出这件事**的机制（不改配置就会被拒 ⇒ 可见）。
 
 ---
 
@@ -180,8 +199,9 @@ type ToolBinder interface {
 
 | 序 | 动作 | 仓 | 依赖 |
 |---|---|---|---|
-| 1 | 契约面改 `allow` 空值语义（缺省拒绝）+ 记入 CHANGELOG | agent-harness | — |
-| 2 | mcpkit 实现面跟上：`Allow` 空=不授予 + `Pool.Tool(ctx, spec)` + 可选工具名命名空间（#29） | oagentkit/mcpkit | 1 |
+| 1 | ~~契约面改 `allow` 空值语义~~ ⇒ **已撤销**（两处不在同一层，见 §五修正） | agent-harness | — |
+| 2 | mcpkit 实现面：`Allow` 空=不授予（#31）+ 工具名带命名空间（#32）+ `Pool.Tool`（#33） | oagentkit/mcpkit | ✅ 已完成 v0.9.0 |
+| 2b | **扁鹊配套适配**（把编排意图面翻译成装配面 + 工具名判据兼容） | bianque | ✅ 已完成 |
 | 3 | harness 新增 `trajectory` 包（事件流 → 轨迹行）+ `ticket` 包 | agent-harness | — |
 | 4 | 扁鹊消费：轨迹投影改吃 harness 输出；票据换用 harness 原语；回收本地兜底 | bianque | 2,3 |
 | 5 | harness `contract` 增副作用留痕口 + `exec.Session` 接口 | agent-harness | — |

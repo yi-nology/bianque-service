@@ -83,7 +83,7 @@ func PingHealth(pool *mcp.Pool, servers []string, ttl time.Duration, now func() 
 		var problems []string
 		for _, name := range servers {
 			ctxRun, cancel := context.WithTimeout(ctx, 15*time.Second)
-			res, err := pool.Tools(ctxRun, []mcp.ToolSpec{{Server: name}})
+			res, err := pool.Tools(ctxRun, []mcp.ToolSpec{ToolSpecAllFor(name)})
 			cancel()
 			if err != nil {
 				problems = append(problems, fmt.Sprintf("%s: %v", name, err))

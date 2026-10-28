@@ -215,7 +215,7 @@ func (r *Runner) toolsFor(ctx context.Context, def *agents.AgentDef, req RunRequ
 		}
 		// agentkit v0.11：Pool.Tools 返回 ToolsResult{Tools; Failed}——被容忍的
 		// server 级失败程序化可见（旧口径靠 len==0 间接推断）。
-		res, err := r.pool.Tools(ctx, []agentkitmcp.ToolSpec{{Server: srv, Allow: t.Allow}})
+		res, err := r.pool.Tools(ctx, []agentkitmcp.ToolSpec{mcpclient.ToolSpecFor(srv, t.Allow)})
 		// 池出口已含 errorAsObservation + 自愈双层（agentkit v0.10.19 目录缓存），
 		// 这里不再二次包裹——bianque 旧副本双层包装已摘除。
 		if err != nil {

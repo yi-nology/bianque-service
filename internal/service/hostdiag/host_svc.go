@@ -73,24 +73,29 @@ func ValidHost(host string) bool {
 // 共用，批次二十八收敛「照 HostSvc.Probe 范式」的手写拷贝）：取工具→空判→InvokableTool
 // 断言→调用+计时。失败返回 reason 文案（opLabel 区分「探测/测试」前缀）；argsJSON 由
 // 调用方序列化（两路入参构造与序列化错误文案各异）；nil pool 由调用方前置守卫。
+//
+// ⭐ **按 server + 名字取单个工具**（mcpkit v0.9.0 的 `Pool.Tool`）：此前只能写
+// `res.Tools[0]` 这种**位置假设**——Allow 给多个工具时取到的可能是**另一个**工具，
+// server 列举部分失败时同样可能取错，而这两种失效都是**静默**的（调用成功、调的是
+// 别的工具）。`Pool.Tool` 的「取不到」是**显式错误**。
 func InvokeMCPTool(ctx context.Context, pool *agentkitmcp.Pool, opLabel, server, name, argsJSON string) (out string, latencyMS int64, reason string) {
 	// 请求侧上下文（批次五十六 B）：自检面调用同样带 caller 进 _meta（审计可辨来源）。
 	ctx = mcpclient.WithRequestMeta(ctx, map[string]any{mcpclient.MetaCaller: "selfcheck"})
-	res, err := pool.Tools(ctx, []agentkitmcp.ToolSpec{{Server: server, Allow: []string{name}}})
-	if err != nil {
-		return "", 0, opLabel + "服务不可用: " + err.Error()
+	// ⚠️ 显式 AllowAll：白名单给了一个名字时不需要 AllowAll（Allow 非空即按名取），
+	// 但**空 allow 在 mcpkit v0.9.0 起 = 不授予任何工具**——这里给的是具体名字，
+	// 故用 ToolSpecFor（Allow 非空 ⇒ AllowAll=false，语义不变）。
+	inv0, terr := pool.Tool(ctx, server, name)
+	if terr != nil {
+		// 取不到：区分「server 级失败」与「工具不存在」——两者处置不同（前者是
+		// 连不上，后者是没装/没开）。
+		return "", 0, opLabel + "取工具失败: " + terr.Error()
 	}
-	if ferr, ok := res.Failed[server]; ok { // agentkit v0.11：server 级被容忍失败显式透出
-		return "", 0, opLabel + "服务不可用: " + ferr.Error()
-	}
-	if len(res.Tools) == 0 {
-		return "", 0, server + " 未启用或缺少 " + name + " 工具"
-	}
-	inv, ok := res.Tools[0].(tool.InvokableTool)
+	inv, ok := inv0.(tool.InvokableTool)
 	if !ok {
 		return "", 0, name + " 不可调用"
 	}
 	start := time.Now()
+	var err error
 	out, err = inv.InvokableRun(ctx, argsJSON)
 	latencyMS = time.Since(start).Milliseconds()
 	if err != nil {

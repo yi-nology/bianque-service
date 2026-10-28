@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
 	rpt "git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/report"
+	"git.enjoye.top/enjoydream/bianque/internal/mcpclient"
 	"runtime/debug"
 	"strings"
 	"sync/atomic"
@@ -288,7 +289,7 @@ func (e *Engine) ToolsForServer(ctx context.Context, server string, allow []stri
 	if e.c.Deps().Pool == nil {
 		return nil, fmt.Errorf("MCP 池未装配")
 	}
-	specs := []agentkitmcp.ToolSpec{{Server: server, Allow: allow}}
+	specs := []agentkitmcp.ToolSpec{mcpclient.ToolSpecFor(server, allow)}
 	res, err := e.c.Deps().Pool.Tools(ctx, specs)
 	if err != nil {
 		return nil, err

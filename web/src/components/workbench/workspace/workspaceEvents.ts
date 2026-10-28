@@ -12,6 +12,7 @@
 // **静默漏判**；② 读文件后多刷一次树，代价只是一次目录列举，**误失效远优于漏失效**。
 import type { WireEvent } from '../../../types/domain';
 import { str } from '../../../utils/coerce';
+import { isToolNamed } from '../../../utils/toolName';
 
 /**
  * 会改写目标机文件系统的工具（原始 MCP 工具名）。
@@ -32,5 +33,11 @@ export function isWorkspaceMutatingCall(ev: WireEvent): boolean {
   if (ev.type !== 'tool_call') return false;
   const tool = str(ev.payload?.tool);
   if (!tool) return false;
-  return WORKSPACE_MUTATING_TOOLS.has(tool);
+  // ⭐ 兼容带 server 命名空间的暴露名（mcpkit v0.9.0：事件面落的是
+  // 'terminal-assistant.file_manager' 这类全名）——只认裸名会让失效信号
+  // **静默失效**（树永远不自动刷新，而界面看不出任何异常）。
+  for (const raw of WORKSPACE_MUTATING_TOOLS) {
+    if (isToolNamed(tool, raw)) return true;
+  }
+  return false;
 }

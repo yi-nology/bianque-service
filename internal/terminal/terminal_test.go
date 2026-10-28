@@ -68,7 +68,7 @@ func TestUTF8Stream空输入(t *testing.T) {
 }
 
 func Test票据一次性(t *testing.T) {
-	m := New(Config{Enabled: true}, logx.NewStdLogger("terminal-test"))
+	m := New(Config{Enabled: true}, logx.Nop())
 	id, exp, _, err := m.IssueTicket(context.Background(), "admin", "", "admin", "admin", TargetLocal)
 	if err != nil {
 		t.Fatalf("签发失败：%v", err)
@@ -93,7 +93,7 @@ func Test票据一次性(t *testing.T) {
 }
 
 func Test票据过期后不可用(t *testing.T) {
-	m := New(Config{Enabled: true, TicketTTL: time.Millisecond}, logx.NewStdLogger("terminal-test"))
+	m := New(Config{Enabled: true, TicketTTL: time.Millisecond}, logx.Nop())
 	id, _, _, err := m.IssueTicket(context.Background(), "admin", "", "admin", "admin", TargetLocal)
 	if err != nil {
 		t.Fatalf("签发失败：%v", err)
@@ -105,7 +105,7 @@ func Test票据过期后不可用(t *testing.T) {
 }
 
 func Test缺省硬关时不签发票据(t *testing.T) {
-	m := New(Config{}, logx.NewStdLogger("terminal-test"))
+	m := New(Config{}, logx.Nop())
 	if m.Enabled() {
 		t.Fatal("缺省应关闭")
 	}
@@ -115,7 +115,7 @@ func Test缺省硬关时不签发票据(t *testing.T) {
 }
 
 func Test票据目标由服务端解析_客户端不能指定主机(t *testing.T) {
-	m := New(Config{Enabled: true}, logx.NewStdLogger("terminal-test"))
+	m := New(Config{Enabled: true}, logx.Nop())
 	// 解析器只认一个固定主机 ⇒ 客户端传别的目标也会被解析成它。
 	m.SetHostResolver(func(_ context.Context, sessionID, identity, role string) (string, error) {
 		if sessionID != "s1" {
@@ -137,7 +137,7 @@ func Test票据目标由服务端解析_客户端不能指定主机(t *testing.T
 }
 
 func Test会话上限(t *testing.T) {
-	m := New(Config{Enabled: true, MaxSessions: 1}, logx.NewStdLogger("terminal-test"))
+	m := New(Config{Enabled: true, MaxSessions: 1}, logx.Nop())
 	// 上限判定不依赖真起 PTY（起 shell 成本高且依赖平台）——直接测 Manager 的闸。
 	m.mu.Lock()
 	m.sessions["fake"] = &Session{}
@@ -148,7 +148,7 @@ func Test会话上限(t *testing.T) {
 }
 
 func Test空闲回收(t *testing.T) {
-	m := New(Config{Enabled: true, IdleTimeout: time.Millisecond}, logx.NewStdLogger("terminal-test"))
+	m := New(Config{Enabled: true, IdleTimeout: time.Millisecond}, logx.Nop())
 	m.mu.Lock()
 	m.sessions["stale"] = &Session{lastUsed: time.Now().Add(-time.Hour)}
 	m.mu.Unlock()
@@ -187,7 +187,7 @@ func Test本地与远端会话分派(t *testing.T) {
 
 func TestAuthorize语义与requirePerm同款三态(t *testing.T) {
 	// 鉴权开启：仅 admin 持 console.terminal。
-	m := New(Config{Enabled: true}, logx.NewStdLogger("terminal-test"))
+	m := New(Config{Enabled: true}, logx.Nop())
 	m.SetAuthn(authnEnabled())
 	if !m.Authorize(auth.RoleAdmin) {
 		t.Fatal("admin 应可用终端面")
@@ -202,7 +202,7 @@ func TestAuthorize语义与requirePerm同款三态(t *testing.T) {
 func TestAuthorize鉴权关闭时匿名放行但低权登录角色仍拒(t *testing.T) {
 	// ⭐ 与 biz/handler 的 requirePerm 同语义：受信网络里「匿名=运维」放行，
 	// 但**登录的低权角色仍拒**（低权账户不得因总闸关闭而拿到服务端 shell）。
-	m := New(Config{Enabled: true}, logx.NewStdLogger("terminal-test"))
+	m := New(Config{Enabled: true}, logx.Nop())
 	m.SetAuthn(authnDisabled())
 	if !m.Authorize("") {
 		t.Fatal("鉴权关闭时匿名应放行（受信网络里匿名=运维）")

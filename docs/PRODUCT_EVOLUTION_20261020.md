@@ -11913,3 +11913,52 @@ harness `contract.ToolBinder` 的注释**逐字固化了 mcpkit 那个危险缺�
 ⇒ 正解路径不是「等 mcpkit 有人接」，而是 **harness 契约面先改口径 → mcpkit 实现面
 跟上 → 下游扁鹊回收兜底**（单改 mcpkit 会让契约与实现再次分家）。
 ⇒ agent-harness 现有 open issue **0 条**（不重复提）。
+
+#### 8.97.17 上游修复审阅 + 下游适配（mcpkit v0.9.0 / logx v0.8.0）
+
+**审阅结论：上游三条修复的设计都成立**，且有两处细节做得到位：
+- ⭐ **暴露名与传输名分离**：暴露名（给模型看、事件面落的是它）带 server 命名空间
+  （`ask-ops.get_performance_snapshot`），**发往 server 的仍是原始名**
+  （`invokableTool.wireName`）——server 那边登记的是原始名，发全名过去会被拒。
+  ⇒ 兼容两种形态的判据是必需的，而不是多余的。
+- ⭐ **白名单两种写法都命中**（原始名 / 带 server 的全名）⇒ 下游配置里两种写法
+  都常见，不必强制改配置。
+- ⭐ `Pool.Tool` 的「取不到」是**显式错误**，且能识别「匹配到 N 个」异常
+  （工具名应唯一）——正是我 issue #30 要的「别让调用方靠位置假设」。
+
+**⭐ 但这是三条破坏性变更，扁鹊必须配套适配**（否则升级即炸）。实跑暴露面清单：
+
+| # | 破面 | 性质 | 处置 |
+|---|---|---|---|
+| 1 | **5 处「空 Allow = 全给」**（专家工具面 / 链节点派发 / 状态探测 / server 自检 / 工具明细） | ⭐⭐ **最严重**：mcpkit v0.9.0 起空 = 不授予 ⇒ **专家包 allow 为空 ⇒ 工具面全空**（空 allow 是常态路径：本仓 rbaccheck 长期挂着几十条「空 allow 全量授予」告警） | 新增 `internal/mcpclient/toolspec.go` 单源翻译层：`ToolSpecFor`（空 ⇒ `AllowAll:true`）/ `ToolSpecAllFor`（探测类显式全给） |
+| 2 | `res.Tools[0]` **位置假设** | 静默调错工具 | 改用 `pool.Tool(ctx, server, name)`（issue #33 的正解） |
+| 3 | 工具**暴露名**带命名空间 ⇒ 按裸名判的判据失效 | 静默漏判 | 新增 `mcpclient.ToolNameMatches` + `web/src/utils/toolName.ts` 的 `isToolNamed`（裸名/全名都命中） |
+| 4 | `insights_svc.go` 的 `search_knowledge` 过滤 | ⭐ **生产行为**：检索统计会**静默变空** | 改用 `ToolNameMatches` |
+| 5 | 前端 `workspaceEvents.ts` 的 `'file_manager'` | ⭐ **我上一轮亲手写的**失效信号会**静默失效**（树永远不自动刷新，界面看不出异常） | 改用 `isToolNamed` |
+
+**⭐ 三处「我一度误判、实跑后确认安全」的**（写下来防后人重复踩）：
+- `run_program` / `use_skill` 是**平台内置工具**（不经 MCP 池）⇒ 暴露名不变 ⇒
+  `programOf` 与 `chain_promote` 的裸名判断**不受影响**（我仍把 `programOf` 改成
+  兼容形态——判据不依赖工具归属面更稳健，但注释写清了「它现在其实不受影响」）。
+- 声明面 vs 实际面对账（`service/common/surface.go`）：两侧都是**原始名**
+  （实际面来自各 server 自己的 `manifest.Tools()`）⇒ 同形，不受影响。
+- 凭证测试面：走 `hostdiag.InvokeMCPTool` ⇒ 原始名仍被 `Pool.Tool` 接受 ⇒ 安全
+  （**一个入口修一次、全链路受益**的收益）。
+
+**⭐ 被测试逮到的破面**（证明判据有牙）：`TestAskOpsRealSmoke` 实跑报
+「ask-ops 暴露工具 **0 个**」——正是破面 #1。改翻译层后 15 个工具全回。
+
+**⭐ 同时兑现上游 logx #41**（issue #41 的下游消费）：logx 升 v0.8.0，测试里的
+`logx.NewStdLogger("terminal-test")` 换成 **`logx.Nop()`** ⇒ 测试输出零噪音
+（此前 INFO 行淹没断言失败信息）。
+
+**⭐ 修正我上一轮文档里的武断判断**（`docs/UPSTREAM_SINK_PROPOSALS_20261028.md`
+§五已改）：初版写「harness 契约面先改 `allow` 口径」——**过于武断**。
+两处「allow 空」**不在同一层**：契约面是**编排意图面**（空=全部，由实现方翻译），
+mcpkit 是**装配缺省面**（空=不授予）⇒ 契约面**不必**改（改了反而把两层焊死）。
+真正的收敛在**配置层**：pack 里的「全给」应写成显式白名单（内容单源在 hub 仓），
+而 mcpkit v0.9.0 的缺省拒绝**正是逼出这件事的机制**（不改配置就会被拒 ⇒ 可见）。
+
+**判据**：`internal/mcpclient/toolspec_test.go` 4 条（空 allow ⇒ 显式 AllowAll /
+非空 allow ⇒ 按名取且**不**置 AllowAll（否则白名单被忽略 ⇒ 破坏性工具被授予）/
+探测面显式全给 / 工具名两种形态）+ `web/src/utils/toolName.test.ts` 5 条。

@@ -29,6 +29,7 @@ package knowledge
 import (
 	"context"
 	"encoding/json"
+	"git.enjoye.top/enjoydream/bianque/internal/mcpclient"
 	"sort"
 	"strconv"
 	"strings"
@@ -173,7 +174,10 @@ func normalizeToolEvents(evs []model.Event) []toolEvent {
 		if err := json.Unmarshal(ev.Payload, &p); err != nil {
 			continue // payload 非法：非本面事件/历史脏数据，跳过（不影响其他行）
 		}
-		if p.Tool != SearchToolName {
+		// ⭐ 兼容带 server 命名空间的暴露名（mcpkit v0.9.0：事件面落的是
+		// "knowledge-base.search_knowledge" 这类全名）——只认裸名会让检索
+		// 统计**静默变空**（事件照收、那一条永远匹配不上）。
+		if !mcpclient.ToolNameMatches(p.Tool, SearchToolName) {
 			continue // 只认检索工具（web_search 等不混入检索统计）
 		}
 		step := "-"

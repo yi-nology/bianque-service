@@ -82,7 +82,7 @@ func ProbeServerStatusDial(ctx context.Context, pool *agentkitmcp.Pool, server s
 	}
 	// agentkit v0.11：Pool.Tools 返回 ToolsResult——被容忍的 server 级失败进
 	// Failed（err 只剩调用方取消类），探测面须两者并判，否则死 server 误报 connected。
-	res, err := pool.Tools(ctx, []agentkitmcp.ToolSpec{{Server: server}})
+	res, err := pool.Tools(ctx, []agentkitmcp.ToolSpec{ToolSpecAllFor(server)})
 	probeErr := err
 	if probeErr == nil {
 		if ferr, ok := res.Failed[server]; ok {

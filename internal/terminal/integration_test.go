@@ -60,7 +60,7 @@ func Test端到端_换票_连WS_执行命令_收到输出(t *testing.T) {
 	defer stop()
 
 	// ① 换票（HTTP + Bearer 语义由测试中间件代替）。
-	tk, _, err := m.IssueTicket("admin")
+	tk, _, _, err := m.IssueTicket(context.Background(), "admin", "", "admin", "admin", TargetLocal)
 	if err != nil {
 		t.Fatalf("换票失败：%v", err)
 	}
@@ -116,7 +116,7 @@ func Test端到端_票据用过即焚_二次握手被拒(t *testing.T) {
 	addr, stop := startTestServer(t, m)
 	defer stop()
 
-	tk, _, err := m.IssueTicket("admin")
+	tk, _, _, err := m.IssueTicket(context.Background(), "admin", "", "admin", "admin", TargetLocal)
 	if err != nil {
 		t.Fatalf("换票失败：%v", err)
 	}

@@ -7,6 +7,8 @@
 package terminal
 
 import (
+	"context"
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -65,34 +67,37 @@ func TestUTF8Stream空输入(t *testing.T) {
 
 func Test票据一次性(t *testing.T) {
 	m := New(Config{Enabled: true}, logx.NewStdLogger("terminal-test"))
-	id, exp, err := m.IssueTicket("admin")
+	id, exp, _, err := m.IssueTicket(context.Background(), "admin", "", "admin", "admin", TargetLocal)
 	if err != nil {
 		t.Fatalf("签发失败：%v", err)
 	}
 	if exp.Before(time.Now()) {
 		t.Fatal("票据过期时间应在未来")
 	}
-	user, err := m.ConsumeTicket(id)
+	user, target, err := m.ConsumeTicket(id)
 	if err != nil {
 		t.Fatalf("首次消费应成功：%v", err)
+	}
+	if target != TargetLocal {
+		t.Fatalf("票据目标应为 local，实得 %q", target)
 	}
 	if user != "admin" {
 		t.Fatalf("票据主体不符：期望 admin，实得 %q", user)
 	}
 	// ⭐ 一次性：用过即焚（票据落进 URL/日志，抓到也用不了）。
-	if _, err := m.ConsumeTicket(id); err == nil {
+	if _, _, err := m.ConsumeTicket(id); err == nil {
 		t.Fatal("票据二次消费应失败（用过即焚）")
 	}
 }
 
 func Test票据过期后不可用(t *testing.T) {
 	m := New(Config{Enabled: true, TicketTTL: time.Millisecond}, logx.NewStdLogger("terminal-test"))
-	id, _, err := m.IssueTicket("admin")
+	id, _, _, err := m.IssueTicket(context.Background(), "admin", "", "admin", "admin", TargetLocal)
 	if err != nil {
 		t.Fatalf("签发失败：%v", err)
 	}
 	time.Sleep(5 * time.Millisecond)
-	if _, err := m.ConsumeTicket(id); err == nil {
+	if _, _, err := m.ConsumeTicket(id); err == nil {
 		t.Fatal("过期票据应不可用")
 	}
 }
@@ -102,8 +107,30 @@ func Test缺省硬关时不签发票据(t *testing.T) {
 	if m.Enabled() {
 		t.Fatal("缺省应关闭")
 	}
-	if _, _, err := m.IssueTicket("admin"); err == nil {
+	if _, _, _, err := m.IssueTicket(context.Background(), "admin", "", "admin", "admin", TargetLocal); err == nil {
 		t.Fatal("缺省关闭时不应签发票据")
+	}
+}
+
+func Test票据目标由服务端解析_客户端不能指定主机(t *testing.T) {
+	m := New(Config{Enabled: true}, logx.NewStdLogger("terminal-test"))
+	// 解析器只认一个固定主机 ⇒ 客户端传别的目标也会被解析成它。
+	m.SetHostResolver(func(_ context.Context, sessionID, identity, role string) (string, error) {
+		if sessionID != "s1" {
+			return "", errors.New("会话不存在")
+		}
+		return "10.10.30.71", nil
+	})
+	_, _, target, err := m.IssueTicket(context.Background(), "admin", "s1", "admin", "admin", "10.0.0.1")
+	if err != nil {
+		t.Fatalf("签发失败：%v", err)
+	}
+	if target != "10.10.30.71" {
+		t.Fatalf("目标应由服务端解析器决定（客户端注入的应被忽略），实得 %q", target)
+	}
+	// 解析器报错 ⇒ 签发失败（不签票）。
+	if _, _, _, err := m.IssueTicket(context.Background(), "admin", "bad", "admin", "admin", "host"); err == nil {
+		t.Fatal("会话解析失败时不应签发票据")
 	}
 }
 
@@ -113,7 +140,7 @@ func Test会话上限(t *testing.T) {
 	m.mu.Lock()
 	m.sessions["fake"] = &Session{}
 	m.mu.Unlock()
-	if _, err := m.Open("x", "admin", 80, 24, nil, nil); err == nil {
+	if _, err := m.Open("x", "admin", TargetLocal, 80, 24, nil, nil); err == nil {
 		t.Fatal("超过会话上限应拒绝")
 	}
 }
@@ -128,5 +155,30 @@ func Test空闲回收(t *testing.T) {
 	}
 	if m.Sessions() != 0 {
 		t.Fatalf("回收后会话数应为 0，实际 %d", m.Sessions())
+	}
+}
+
+func Test远端目标不可达时快速失败不挂住(t *testing.T) {
+	// 目标主机不可达 ⇒ 会话建立失败并**快速返回**（不能挂住占着会话槽位）。
+	// 用一个本机必不通的地址（127.0.0.1:1 连接会被拒）。
+	start := time.Now()
+	_, err := startRemoteShell("s1", "127.0.0.1", 80, 24, nil, nil)
+	if err == nil {
+		t.Fatal("不可达主机应返回错误")
+	}
+	if time.Since(start) > 20*time.Second {
+		t.Fatalf("不可达主机应快速失败，实际耗时 %s", time.Since(start))
+	}
+}
+
+func Test本地与远端会话分派(t *testing.T) {
+	// TargetLocal ⇒ 本机 PTY（能起）；其余 ⇒ 远端 SSH（不可达时报错而不是静默起本机）。
+	s, err := startLocalPTY("s1", "/bin/sh", 80, 24, nil, nil)
+	if err != nil {
+		t.Skipf("本机 PTY 不可用（平台差异）：%v", err)
+	}
+	defer s.Close()
+	if s.shell == nil {
+		t.Fatal("本机会话应有 shell")
 	}
 }

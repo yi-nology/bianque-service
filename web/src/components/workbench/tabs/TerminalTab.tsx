@@ -2,16 +2,24 @@
 //
 // ⭐ 渲染层（TerminalView）与会话层（useTerminalSession）分离：前者只认
 // onInput/onResize/onReady，**不知道 WebSocket 存在**——传输层换成本机 PTY /
-// 目标主机 SSH 时，渲染层零改动。
+// 目标主机 SSH 时，渲染层零改动（阶段四即靠这条）。
+//
+// ⭐ 目标二选一：**本机**（扁鹊服务端 shell）/ **目标主机**（会话诊断目标）。
+// 目标主机的地址由**服务端从会话解析**（客户端只传「目标种类」）——客户端不能
+// 指定任意主机，那��横向移动面。
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Button, Space, Tooltip } from 'antd';
+import { Button, Segmented, Space, Tooltip } from 'antd';
 import { DisconnectOutlined, PlayCircleOutlined } from '@ant-design/icons';
 import { TerminalView } from '../terminal/TerminalView';
 import { useTerminalSession } from '../terminal/useTerminalSession';
+import { useSessionStore } from '../../../store/sessionStore';
+import type { TerminalTarget } from '../../../api/terminal';
 
 export function TerminalTab({ sessionId }: { sessionId: string }) {
-  const term = useTerminalSession();
+  const host = useSessionStore((s) => s.session?.host ?? '');
+  const term = useTerminalSession(sessionId);
   const [ready, setReady] = useState(false);
+  const [target, setTarget] = useState<TerminalTarget>('local');
   const sinkRef = useRef<((text: string) => void) | null>(null);
 
   // 渲染层就绪 → 把写出口交给会话层（会话层只管「收到 output 帧就写出去」）。
@@ -28,13 +36,6 @@ export function TerminalTab({ sessionId }: { sessionId: string }) {
     return () => term.setSink(null);
   }, [term]);
 
-  // 首次就绪即连（不自动连：用户没点「连接」就开 shell 是错的默认值）。
-  useEffect(() => {
-    if (!ready) return;
-    term.connect();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [ready]);
-
   const st = term.session.status;
   const running = st === 'connected' || st === 'connecting' || st === 'reconnecting';
 
@@ -42,11 +43,26 @@ export function TerminalTab({ sessionId }: { sessionId: string }) {
     <div className="terminal-pane">
       <div className="terminal-bar">
         <Space size={6}>
+          <Segmented
+            size="small"
+            value={target}
+            onChange={(v) => {
+              const nt = v as TerminalTarget;
+              if (nt === 'host' && !host) return;
+              // 换目标 ⇒ 先断开（当前连接属于旧目标）。
+              if (running) term.disconnect();
+              setTarget(nt);
+            }}
+            options={[
+              { label: '本机', value: 'local' },
+              { label: '目标主机', value: 'host', disabled: !host },
+            ]}
+          />
           <Button
             size="small"
             type={running ? 'default' : 'primary'}
             icon={running ? <DisconnectOutlined /> : <PlayCircleOutlined />}
-            onClick={running ? term.disconnect : term.connect}
+            onClick={running ? term.disconnect : () => term.connect(target)}
             disabled={!ready}
           >
             {running ? '断开' : '连接'}
@@ -69,7 +85,7 @@ export function TerminalTab({ sessionId }: { sessionId: string }) {
           )}
         </Space>
         <span className="terminal-hint mono">
-          {sessionId ? `会话 ${sessionId}` : '未选择会话'}
+          {target === 'host' ? `目标 ${host}` : '本机'} · {sessionId ? `会话 ${sessionId}` : '未选择会话'}
         </span>
       </div>
       {term.session.error && (
@@ -78,15 +94,13 @@ export function TerminalTab({ sessionId }: { sessionId: string }) {
         </div>
       )}
       <div className="terminal-body">
-        <TerminalView
-          onInput={term.sendInput}
-          onResize={term.sendResize}
-          onReady={handleReady}
-        />
+        <TerminalView onInput={term.sendInput} onResize={term.sendResize} onReady={handleReady} />
       </div>
       <div className="terminal-foot">
         <Tooltip title="终端面缺省关闭，需在服务端配置 console.terminal.enabled 且以 admin 身份访问">
-          <span className="mono">本机 PTY · admin 专属 · 缺省关闭</span>
+          <span className="mono">
+            {target === 'host' ? '目标主机 SSH 交互式 shell' : '本机 PTY'} · admin 专属 · 缺省关闭
+          </span>
         </Tooltip>
       </div>
     </div>

@@ -14,12 +14,27 @@ export interface TerminalTicket {
   /** 过期时刻（unix 秒）。 */
   expires_at: number;
   ws_path: string;
+  /** 服务端解析后的目标：'local'=本机，其余=目标主机地址。 */
+  target: string;
   ttl_ms: number;
 }
 
-/** 换一张一次性终端票据（需 admin 角色；终端面缺省关闭时服务端 403）。 */
-export function issueTerminalTicket(): Promise<TerminalTicket> {
-  return get<TerminalTicket>(`${BASE}/console/terminal/ticket`);
+/** 终端目标：local=本机（扁鹊服务端 shell），host=会话诊断目标主机。 */
+export type TerminalTarget = 'local' | 'host';
+
+/**
+ * 换一张一次性终端票据（需 admin 角色；终端面缺省关闭时服务端 403）。
+ *
+ * @param target 'host' 时服务端从 session_id 解析目标主机——**客户端不能指定
+ *               任意主机**（那是横向移动面），故这里只传目标种类。
+ */
+export function issueTerminalTicket(
+  sessionID: string,
+  target: TerminalTarget,
+): Promise<TerminalTicket> {
+  const q = new URLSearchParams({ target });
+  if (target === 'host' && sessionID) q.set('session_id', sessionID);
+  return get<TerminalTicket>(`${BASE}/console/terminal/ticket?${q.toString()}`);
 }
 
 /** 由票据拼出 WebSocket URL（同源；https 页面用 wss）。 */

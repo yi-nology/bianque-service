@@ -232,6 +232,13 @@ modules:
     # github.com/hertz-contrib/websocket、github.com/creack/pty 按本文件既有口径
     # **默认放行**（hertz 是横切全仓的基础设施：auth/accesslog/console 也在用；
     # 把整个受管面扩进来会牵动四个模块的 requires，且它们都是无方向含义的叶子依赖）。
+    #
+    # ⚠️ 本模块另复用 **tools/sshx**（阶段四：目标主机交互式 shell）。tools/ 在
+    # ignore_dirs 里（不参与模块拓扑判定），但仍登记在此备查：
+    #   · sshx 是**零仓内导入的叶子库**（无 internal 依赖 ⇒ 不构成层级反向链）；
+    #   · 复用而非重写的理由：交互式 shell 与「跑一条命令」共用同一套凭据解析、
+    #     跳板/ProxyCommand/密钥认证——另起一套等于把这些全重写且必然漏。
+    #   · 若日后 tools/ 纳入模块拓扑治理，本条需同步登记（届时按「叶子库」处理）。
   - id: obs
     roots: [internal/obs]
     requires: [conf, ext:github.com/oagentkit, ext:github.com/oekit] # 观测面（gRPC 导出装配委派 oekit/tracing；http 形态本仓自留）

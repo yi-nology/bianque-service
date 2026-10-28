@@ -8,6 +8,7 @@
 package terminal
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
@@ -51,6 +52,8 @@ var ErrBadTicket = errors.New("terminal: 终端票据无效或已过期")
 type ticket struct {
 	user      string
 	expiresAt time.Time
+	// target 会话目标：TargetLocal=本机；其余=目标主机地址（**服务端解析**，见 HostResolver）。
+	target string
 }
 
 // ticketStore 票据存储（进程内；重启即失效——可接受，票据只活 60s）。
@@ -64,7 +67,7 @@ func newTicketStore() *ticketStore {
 	return &ticketStore{m: map[string]ticket{}, now: time.Now}
 }
 
-func (t *ticketStore) issue(user string, ttl time.Duration) (string, time.Time) {
+func (t *ticketStore) issue(user, target string, ttl time.Duration) (string, time.Time) {
 	raw := make([]byte, 24)
 	if _, err := rand.Read(raw); err != nil {
 		// 随机源失败属基础设施异常；此处退化为时间派生（票据仍一次性+短时，
@@ -74,24 +77,24 @@ func (t *ticketStore) issue(user string, ttl time.Duration) (string, time.Time) 
 	id := hex.EncodeToString(raw)
 	exp := t.now().Add(ttl)
 	t.mu.Lock()
-	t.m[id] = ticket{user: user, expiresAt: exp}
+	t.m[id] = ticket{user: user, expiresAt: exp, target: target}
 	t.mu.Unlock()
 	return id, exp
 }
 
-// consume 校验并**原子消费**票据（用过即焚）。
-func (t *ticketStore) consume(id string) (string, bool) {
+// consume 校验并**原子消费**票据（用过即焚）。返回主体与目标。
+func (t *ticketStore) consume(id string) (string, string, bool) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	tk, ok := t.m[id]
 	if !ok {
-		return "", false
+		return "", "", false
 	}
 	delete(t.m, id)
 	if t.now().After(tk.expiresAt) {
-		return "", false
+		return "", "", false
 	}
-	return tk.user, true
+	return tk.user, tk.target, true
 }
 
 func (t *ticketStore) gc() {
@@ -119,6 +122,11 @@ type Manager struct {
 
 	tickets *ticketStore
 	now     func() time.Time
+
+	// hostResolver 由装配面注入：从会话取诊断目标主机。
+	// ⭐ **依赖注入而非 import service**（internal/terminal 不引 service ⇒ 模块
+	// 依赖面保持最小，policy 的 requires 不必扩大）。注入点在 run.go。
+	hostResolver func(ctx context.Context, sessionID, identity, role string) (string, error)
 }
 
 // New 构造管理器。
@@ -147,26 +155,53 @@ func (m *Manager) Enabled() bool { return m.cfg.Enabled }
 // IdleTimeout 空闲回收时限（供装配面打日志）。
 func (m *Manager) IdleTimeout() time.Duration { return m.cfg.IdleTimeout }
 
-// IssueTicket 签发一次性票据。
-func (m *Manager) IssueTicket(user string) (string, time.Time, error) {
-	if !m.cfg.Enabled {
-		return "", time.Time{}, ErrDisabled
-	}
-	id, exp := m.tickets.issue(user, m.cfg.TicketTTL)
-	return id, exp, nil
+// SetHostResolver 注入会话→主机解析器（装配面）。
+//
+// ⭐ 解析器同时承担**会话可见性校验**（装配面在解析器里先 CanView 再取 host）
+// ⇒ 终端模块自己不引 service、也不自己判权限。
+func (m *Manager) SetHostResolver(fn func(ctx context.Context, sessionID, identity, role string) (string, error)) {
+	m.hostResolver = fn
 }
 
-// ConsumeTicket 校验并消费票据。
-func (m *Manager) ConsumeTicket(id string) (string, error) {
-	user, ok := m.tickets.consume(id)
-	if !ok {
-		return "", ErrBadTicket
+// IssueTicket 签发一次性票据。
+//
+// @param target 会话目标：TargetLocal=本机；否则由 hostResolver 从 sessionID 解析
+//               （**客户端不能指定任意主机**——那是横向移动面）。
+func (m *Manager) IssueTicket(ctx context.Context, user, sessionID, identity, role, target string) (string, time.Time, string, error) {
+	if !m.cfg.Enabled {
+		return "", time.Time{}, "", ErrDisabled
 	}
-	return user, nil
+	resolved := target
+	if target != TargetLocal {
+		if m.hostResolver == nil {
+			return "", time.Time{}, "", errors.New("terminal: 主机解析器未装配")
+		}
+		host, err := m.hostResolver(ctx, sessionID, identity, role)
+		if err != nil {
+			return "", time.Time{}, "", err
+		}
+		if host == "" {
+			return "", time.Time{}, "", errors.New("terminal: 会话无目标主机")
+		}
+		resolved = host
+	}
+	id, exp := m.tickets.issue(user, resolved, m.cfg.TicketTTL)
+	return id, exp, resolved, nil
+}
+
+// ConsumeTicket 校验并消费票据（返回主体与目标）。
+func (m *Manager) ConsumeTicket(id string) (string, string, error) {
+	user, target, ok := m.tickets.consume(id)
+	if !ok {
+		return "", "", ErrBadTicket
+	}
+	return user, target, nil
 }
 
 // Open 开启一条会话（受并发上限约束）。
-func (m *Manager) Open(id, user string, cols, rows int, onOutput func(string), onExit func(int)) (*Session, error) {
+//
+// @param target TargetLocal=本机；其余=目标主机地址（SSH 交互式 shell）。
+func (m *Manager) Open(id, user, target string, cols, rows int, onOutput func(string), onExit func(int)) (*Session, error) {
 	if !m.cfg.Enabled {
 		return nil, ErrDisabled
 	}
@@ -177,7 +212,13 @@ func (m *Manager) Open(id, user string, cols, rows int, onOutput func(string), o
 	}
 	m.mu.Unlock()
 
-	s, err := startPTY(id, m.cfg.Shell, cols, rows, onOutput, onExit)
+	var s *Session
+	var err error
+	if target == TargetLocal || target == "" {
+		s, err = startLocalPTY(id, m.cfg.Shell, cols, rows, onOutput, onExit)
+	} else {
+		s, err = startRemoteShell(id, target, cols, rows, onOutput, onExit)
+	}
 	if err != nil {
 		return nil, err
 	}

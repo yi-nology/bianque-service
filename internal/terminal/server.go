@@ -82,9 +82,19 @@ func Register(h *server.Hertz, m *Manager, log logx.Logger) {
 		if user == "" {
 			user = role
 		}
-		id, exp, err := m.IssueTicket(user)
+		// 目标：local=本机；host=会话诊断目标主机（**服务端解析**，客户端不能指定）。
+		sessionID := string(c.Query("session_id"))
+		target := string(c.Query("target"))
+		if target == "" {
+			target = TargetLocal
+		}
+		if target != TargetLocal && sessionID == "" {
+			mw.ErrorResp(c, consts.StatusBadRequest, "目标主机终端需要 session_id")
+			return
+		}
+		id, exp, resolved, err := m.IssueTicket(ctx, user, sessionID, user, role, target)
 		if err != nil {
-			mw.ErrorResp(c, consts.StatusInternalServerError, err.Error())
+			mw.ErrorResp(c, consts.StatusBadRequest, err.Error())
 			return
 		}
 		// 标准信封（前端 api 客户端按 {code,message,data} 解包）
@@ -92,6 +102,7 @@ func Register(h *server.Hertz, m *Manager, log logx.Logger) {
 			"ticket":     id,
 			"expires_at": exp.Unix(),
 			"ws_path":    WSPath,
+			"target":     resolved,
 			"ttl_ms":     m.cfg.TicketTTL.Milliseconds(),
 		})
 	})
@@ -102,20 +113,20 @@ func Register(h *server.Hertz, m *Manager, log logx.Logger) {
 			mw.ErrorResp(c, consts.StatusUnauthorized, "缺少票据")
 			return
 		}
-		user, err := m.ConsumeTicket(ticketID)
+		user, target, err := m.ConsumeTicket(ticketID)
 		if err != nil {
 			// 票据用过即焚 ⇒ 重复握手拿到的是「已使用」，直接 401。
 			mw.ErrorResp(c, consts.StatusUnauthorized, "票据无效或已使用")
 			return
 		}
 		_ = upgrader.Upgrade(c, func(conn *websocket.Conn) {
-			serveWS(m, conn, user, log)
+			serveWS(m, conn, user, target, log)
 		})
 	})
 }
 
 // serveWS 一条 WS 连接的桥接：WS ⇄ PTY。
-func serveWS(m *Manager, conn *websocket.Conn, user string, log logx.Logger) {
+func serveWS(m *Manager, conn *websocket.Conn, user, target string, log logx.Logger) {
 
 	// 写侧串行化：输出泵与退出回调都写同一连接 ⇒ 必须加锁（否则帧交错）。
 	var writeMu sync.Mutex
@@ -153,7 +164,7 @@ func serveWS(m *Manager, conn *websocket.Conn, user string, log logx.Logger) {
 	}()
 
 	sessionID := newSessionID()
-	session, err := m.Open(sessionID, user, 80, 24, func(text string) {
+	session, err := m.Open(sessionID, user, target, 80, 24, func(text string) {
 		write(serverFrame{Type: frameOutput, Data: text})
 	}, func(code int) {
 		write(serverFrame{Type: frameExit, Code: &code})

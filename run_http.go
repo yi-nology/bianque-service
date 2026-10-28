@@ -41,7 +41,8 @@ import (
 // （hertz/db 之后，逆序关停 = hertz 排空在途请求 → flush 尾批 → 才关 DB）。
 func buildHTTPServer(rootCtx context.Context, cfg *conf.Config, log logx.Logger, authn *bianqueauth.Authenticator,
 	trustedCIDRs []string, db *gorm.DB, sqlDB *sql.DB,
-	effectiveMCP map[string]conf.MCPServer, pool *agentkitmcp.Pool) (*server.Hertz, *accesslog.Logger) {
+	effectiveMCP map[string]conf.MCPServer, pool *agentkitmcp.Pool,
+	sessions *service.SessionSvc) (*server.Hertz, *accesslog.Logger) {
 	h := server.Default(
 		server.WithHostPorts(fmt.Sprintf("%s:%d", cfg.Server.Host, cfg.Server.Port)),
 		server.WithReadTimeout(30*time.Second),
@@ -131,6 +132,25 @@ func buildHTTPServer(rootCtx context.Context, cfg *conf.Config, log logx.Logger,
 		IdleTimeout: time.Duration(cfg.Console.Terminal.IdleTimeout),
 		MaxSessions: cfg.Console.Terminal.MaxSessions,
 	}, log)
+	// 目标主机解析（依赖注入）：先校验会话可见性，再取诊断目标主机。
+	// ⭐ 客户端**不能指定任意主机**（那��横向移动面）——目标由服务端从会话解析。
+	terminalMgr.SetHostResolver(func(ctx context.Context, sessionID, identity, role string) (string, error) {
+		ok, err := sessions.CanView(ctx, sessionID, service.Viewer{Identity: identity, Role: role})
+		if err != nil {
+			return "", err
+		}
+		if !ok {
+			return "", fmt.Errorf("无权访问该会话")
+		}
+		sess, _, err := sessions.Get(ctx, sessionID)
+		if err != nil {
+			return "", err
+		}
+		if sess == nil {
+			return "", fmt.Errorf("会话不存在")
+		}
+		return sess.Host, nil
+	})
 	terminal.Register(h, terminalMgr, log)
 	if cfg.Console.Terminal.Enabled {
 		terminalMgr.StartReaper(rootCtx.Done(), time.Minute)

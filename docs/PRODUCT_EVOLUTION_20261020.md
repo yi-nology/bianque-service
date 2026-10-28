@@ -11690,3 +11690,43 @@ mime 猜测；二进制判定）。
 **门禁**：architecture-check ✅ · rbac-check ✅（26 条能力词全部有生产消费点）·
 api-body-types-check ✅ · 全量 go test 零失败（含 biz 层路由登记门禁）· 前端 vitest
 109 文件 809 测试绿 · eslint 0 error · tsc 通过 · **console-build + go build 成对**通过。
+
+#### 8.97.12 阶段四实况：页面终端·目标主机 SSH（交互式 shell）已落地
+
+**形态**：终端面板的目标二选一——**本机**（扁鹊服务端 PTY）/ **目标主机**
+（会话诊断目标，SSH 交互式 shell）。⭐ **渲染层零改动**：前端 `TerminalView`
+仍只认 onInput/onResize/onReady ⇒ 「渲染层不认传输层」这条分层纪律的红利兑现
+（换传输层不用碰渲染代码）。
+
+- ⭐ **交互式 shell 能力加在 `tools/sshx`**（新增 `shell.go`：`Conn.NewShell`）。
+  为什么加在那里：sshx 是本仓的 **SSH 执行内核**（terminal-assistant 的执行核心
+  就是它）。交互式会话（开 PTY + 起 shell + 改窗口大小）与它已有的「跑一条命令」
+  共用同一套连接、凭据解析、跳板/ProxyCommand/密钥认证——**另起一套等于把这些
+  全重写一遍且必然漏**（尤其跳板）。sshx 保持**零仓内导入**（叶子库 ⇒ 被
+  internal/terminal 复用不构成层级反向链）。
+- ⭐ **目标主机地址由服务端解析**（客户端只传「目标种类」）：票据签发时用
+  **依赖注入**的 HostResolver 从会话取主机（装配面在解析器里先 `CanView` 再取
+  host）⇒ **客户端不能指定任意主机**（那是横向移动面），且终端模块**不引
+  service**（依赖注入 ⇒ policy 的 requires 不必扩大）。
+- ⭐ **真协议验证**（不 mock）：`tools/sshx/shell_test.go` 在测试内起一个
+  **x/crypto/ssh 服务端**（同一套协议库），验证「开 PTY + shell 请求 + 双向
+  数据 + 窗口尺寸变更」全通。交互式 shell 的真坑全在协议细节里（pty-req 的
+  行列参数顺序、shell 请求时序、window-change 回传、stderr 是否并入 PTY），
+  mock 掉就等于没测。
+  ⚠️ 实弹踩到两点：① `ssh.RequestPty(term, h, w, modes)` 的 **h=行数、w=列数**
+  （与直觉相反）；② sshx 的配置目录**只认 `*.conf` 后缀**（平台注入的凭证文件
+  命名口径，写成 `config` 会被当「目录内无 *.conf」而回落 `~/.ssh/config`）。
+- ⭐ **stderr 刻意不单独取管道**：分配了 PTY 时对端把 stderr 并进同一 PTY ⇒
+  读 stdout 即得全部输出（与真终端一致）；若单独取 stderr 管道，交互式提示信息
+  会走另一条通道、前端只读 stdout 就会丢提示。
+- ⭐ **会话层抽象成 `shellConn`**：本机 PTY 与远端 SSH shell 是同一套会话语义
+  （Read/Write/Resize/Close）⇒ 远程实现只多一个 Resize 适配（`pty.Setsize`
+  走 ioctl TIOCSWINSZ / SSH 走 window-change）。
+
+**判据**：`tools/sshx/shell_test.go` 3 条（真 SSH 服务端：数据双向通 / 窗口尺寸
+变更 / 未连接报错）+ `internal/terminal/terminal_test.go` 新增 3 条（票据目标由
+服务端解析·客户端注入被忽略 / 远端不可达**快速失败不挂住** / 本地与远端分派）。
+
+**门禁**：architecture-check ✅（policy 备注登记 tools/sshx 复用口径）· rbac-check ✅ ·
+全量 go test 零失败 · 前端 vitest 109 文件 809 测试绿 · eslint 0 error · tsc 通过 ·
+console-build + go build 成对通过。

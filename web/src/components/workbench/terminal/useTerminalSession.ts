@@ -7,6 +7,7 @@
 // （「票据无效或已使用」）。所以重连流程是「换票 → 连」，不是「拿旧票连」。
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { issueTerminalTicket, terminalWsURL } from '../../../api/terminal';
+import type { TerminalTarget } from '../../../api/terminal';
 import { errMsg } from '../../../api/client';
 
 export type TerminalStatus = 'idle' | 'connecting' | 'connected' | 'reconnecting' | 'closed' | 'error';
@@ -22,7 +23,7 @@ export interface TerminalSession {
 export interface UseTerminalSession {
   session: TerminalSession;
   /** 启动连接（幂等：已在连接则忽略）。 */
-  connect: () => void;
+  connect: (target?: TerminalTarget) => void;
   /** 主动断开（不再自动重连）。 */
   disconnect: () => void;
   /** 发送输入。 */
@@ -36,7 +37,7 @@ export interface UseTerminalSession {
 const BASE_BACKOFF_MS = 1000;
 const MAX_BACKOFF_MS = 15_000;
 
-export function useTerminalSession(): UseTerminalSession {
+export function useTerminalSession(sessionID: string): UseTerminalSession {
   const [status, setStatus] = useState<TerminalStatus>('idle');
   const [error, setError] = useState<string | null>(null);
   const [exitCode, setExitCode] = useState<number | null>(null);
@@ -47,9 +48,12 @@ export function useTerminalSession(): UseTerminalSession {
   const timerRef = useRef<number | null>(null);
   const manualCloseRef = useRef(false);
   const aliveRef = useRef(true);
+  // 会话 id 走 ref：换会话时重连要用新的（票据按会话解析目标主机）。
+  const sessionIDRef = useRef(sessionID);
+  sessionIDRef.current = sessionID;
   // connect 自身在 onclose 里被调用（自引用）⇒ 走 ref，避免依赖数组自引用
   // （eslint exhaustive-deps 会要求把 connect 放进 deps ⇒ useCallback 依赖自变 ⇒ 重建）。
-  const connectRef = useRef<() => void>(() => {});
+  const connectRef = useRef<(t?: TerminalTarget) => void>(() => {});
 
   const setSink = useCallback((sink: ((text: string) => void) | null) => {
     sinkRef.current = sink;
@@ -71,14 +75,14 @@ export function useTerminalSession(): UseTerminalSession {
     [send],
   );
 
-  const connect = useCallback(() => {
+  const connect = useCallback((target: TerminalTarget = 'local') => {
     if (!aliveRef.current) return;
     if (wsRef.current && wsRef.current.readyState <= WebSocket.OPEN) return;
     manualCloseRef.current = false;
     setStatus(retryRef.current > 0 ? 'reconnecting' : 'connecting');
     setError(null);
 
-    void issueTerminalTicket()
+    void issueTerminalTicket(sessionIDRef.current, target)
       .then((tk) => {
         if (!aliveRef.current) return;
         const ws = new WebSocket(terminalWsURL(tk.ticket));

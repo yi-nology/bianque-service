@@ -14,6 +14,8 @@ import (
 	"time"
 
 	"github.com/oekit/logx"
+
+	"git.enjoye.top/enjoydream/bianque/internal/auth"
 )
 
 func TestUTF8Stream跨块多字节不乱码(t *testing.T) {
@@ -181,4 +183,45 @@ func Test本地与远端会话分派(t *testing.T) {
 	if s.shell == nil {
 		t.Fatal("本机会话应有 shell")
 	}
+}
+
+func TestAuthorize语义与requirePerm同款三态(t *testing.T) {
+	// 鉴权开启：仅 admin 持 console.terminal。
+	m := New(Config{Enabled: true}, logx.NewStdLogger("terminal-test"))
+	m.SetAuthn(authnEnabled())
+	if !m.Authorize(auth.RoleAdmin) {
+		t.Fatal("admin 应可用终端面")
+	}
+	for _, r := range []string{auth.RoleUser, auth.RoleViewer, auth.RoleAnonymous, ""} {
+		if m.Authorize(r) {
+			t.Fatalf("角色 %q 不应可用终端面", r)
+		}
+	}
+}
+
+func TestAuthorize鉴权关闭时匿名放行但低权登录角色仍拒(t *testing.T) {
+	// ⭐ 与 biz/handler 的 requirePerm 同语义：受信网络里「匿名=运维」放行，
+	// 但**登录的低权角色仍拒**（低权账户不得因总闸关闭而拿到服务端 shell）。
+	m := New(Config{Enabled: true}, logx.NewStdLogger("terminal-test"))
+	m.SetAuthn(authnDisabled())
+	if !m.Authorize("") {
+		t.Fatal("鉴权关闭时匿名应放行（受信网络里匿名=运维）")
+	}
+	if !m.Authorize(auth.RoleAnonymous) {
+		t.Fatal("鉴权关闭时 anonymous 角色应放行")
+	}
+	for _, r := range []string{auth.RoleUser, auth.RoleViewer} {
+		if m.Authorize(r) {
+			t.Fatalf("鉴权关闭时登录的低权角色 %q 仍应被拒", r)
+		}
+	}
+}
+
+// authnEnabled/Disabled 构造启用/关闭的鉴权器（仅本测试用）。
+func authnEnabled() *auth.Authenticator {
+	return auth.New(auth.Config{Enabled: true, JWTSecret: "test-secret"})
+}
+
+func authnDisabled() *auth.Authenticator {
+	return auth.New(auth.Config{Enabled: false, JWTSecret: "test-secret"})
 }

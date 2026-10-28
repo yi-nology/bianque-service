@@ -16,6 +16,8 @@ import (
 	"time"
 
 	"github.com/oekit/logx"
+
+	"git.enjoye.top/enjoydream/bianque/internal/auth"
 )
 
 // Config 终端面配置（缺省硬关：Enabled 缺省 false）。
@@ -123,6 +125,11 @@ type Manager struct {
 	tickets *ticketStore
 	now     func() time.Time
 
+	// authn 鉴权器（装配面注入）：判定「鉴权总闸是否开启」。
+	// ⭐ 终端面与平台其余部分**同语义**：auth-off（受信网络模式）下匿名=运维、放行；
+	// 但登录的低权角色**仍拒**（低权账户不得因总闸关闭而拿到服务端 shell）。
+	authn *auth.Authenticator
+
 	// hostResolver 由装配面注入：从会话取诊断目标主机。
 	// ⭐ **依赖注入而非 import service**（internal/terminal 不引 service ⇒ 模块
 	// 依赖面保持最小，policy 的 requires 不必扩大）。注入点在 run.go。
@@ -154,6 +161,27 @@ func (m *Manager) Enabled() bool { return m.cfg.Enabled }
 
 // IdleTimeout 空闲回收时限（供装配面打日志）。
 func (m *Manager) IdleTimeout() time.Duration { return m.cfg.IdleTimeout }
+
+// SetAuthn 注入鉴权器（装配面）。
+func (m *Manager) SetAuthn(a *auth.Authenticator) { m.authn = a }
+
+// Authorize 判定该角色能否用终端面。
+//
+// ⭐ 与 biz/handler 的 requirePerm **同语义**（批次四百四十六修复的同款口径）：
+//
+//	· 鉴权开启 ⇒ 按能力词矩阵判（console.terminal 仅 admin）；
+//	· 鉴权关闭（受信网络模式）⇒ **匿名放行**（受信网络里匿名=运维），
+//	  但**登录的低权角色仍拒**（低权账户不得因总闸关闭而获得服务端 shell）。
+func (m *Manager) Authorize(role string) bool {
+	authOn := m.authn != nil && m.authn.Enabled()
+	if authOn {
+		return auth.Can(role, auth.PermConsoleTerminal)
+	}
+	if role == "" || role == auth.RoleAnonymous {
+		return true
+	}
+	return auth.Can(role, auth.PermConsoleTerminal)
+}
 
 // SetHostResolver 注入会话→主机解析器（装配面）。
 //

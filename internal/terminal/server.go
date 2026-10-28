@@ -74,7 +74,7 @@ func Register(h *server.Hertz, m *Manager, log logx.Logger) {
 		}
 		// 能力词闸：终端面给的是**服务端 shell**，只持 admin。
 		role := c.GetString(auth.RoleContextKey)
-		if !auth.Can(role, auth.PermConsoleTerminal) {
+		if !m.Authorize(role) {
 			mw.ErrorResp(c, consts.StatusForbidden, "无终端面权限（需 admin）")
 			return
 		}

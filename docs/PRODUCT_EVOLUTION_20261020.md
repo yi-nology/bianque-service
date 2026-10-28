@@ -11758,3 +11758,50 @@ console-build + go build 成对通过。
 **门禁**：**ci-verify 22 道门禁全绿（exit 0）**（含 architecture-check / rbac-check /
 api-body-types-check / 全量 go test / 前端 vitest 109 文件 809 测试 / eslint / tsc /
 config-ref / 台账段号 / CI 门禁面一致性等）。
+
+#### 8.97.14 ⭐ 真二进制实跑：抓到 auth-off 语义偏离（已修）+ 上游 issue 四条
+
+**为什么还要实跑**：前面的端到端测试用的是**裸 hertz**（只挂了测试中间件），
+**没经过生产中间件栈**（metrics / 安全响应头 / auth / accesslog）。⇒「WS 能不能
+穿过生产栈握手」这件事**没被验证过**。于是起真二进制实跑（临时目录 + 临时配置
+`console.terminal.enabled: true`，不动仓内配置与本机数据）。
+
+**实跑结果**：
+- 票据端点（过 auth + accesslog + metrics 全栈）⇒ **HTTP 200** ✅
+- WS 握手（过全栈 + hertz hijack）⇒ **成功** ✅（生产中间件栈不破坏 WS 升级）
+- 发命令 → PTY 回显 → 收到输出 ✅
+- 票据二次使用 ⇒ 被拒 ✅（用过即焚）；无票据的 WS ⇒ 被拒 ✅
+
+**⭐ 但真跑逮到一个真缺陷**：**auth-off（受信网络/开发档）下票据端点 403**。
+根因：终端面的权限判定写成 `auth.Can(role, PermConsoleTerminal)`，而 auth 关闭时
+中间件**不注入角色**（role 为空）⇒ 查表恒 false。
+
+⚠️ 这**偏离了平台既有语义**：`biz/handler` 的 `requirePerm` 明写「auth-off 必须与
+requireAdmin 同语义——受信网络里『匿名=运维』是既有产品语义」，且其注释还记着
+一次 e2e 实弹回归（批次四百四十六：初版在 auth-off 下一律放行 ⇒ user 档在受信
+网络模式下能碰管理面）。
+
+**修法**：`Manager.Authorize(role)` 与 `requirePerm` **同款三态**——
+鉴权开启 ⇒ 按能力词矩阵判（`console.terminal` 仅 admin）；鉴权关闭 ⇒ **匿名放行**
+（受信网络里匿名=运维），但**登录的低权角色仍拒**（低权账户不得因总闸关闭而拿到
+服务端 shell）。另：终端面比平台其余部分**多一道闸**——`console.terminal.enabled`
+缺省硬关，管理员须显式开启（受信网络部署也不豁免这一道）。
+
+**教训**：⭐ **端到端测试用裸 hertz 时，要显式确认「生产中间件栈会不会改变行为」**
+——中间件不是透明管道（auth 会决定角色是否存在、accesslog 会在 handler 返回后写响应）。
+本轮若只跑单测，这两条（auth-off 语义 / 全栈握手）都不会被发现。
+
+**上游 issue（本轮提，四条）**：
+| 仓 | issue | 主题 |
+|---|---|---|
+| `oagentkit/mcpkit` | #28 | `Allow` 空列表 = 全量授予工具（含破坏性工具）——缺省拒绝被反转 |
+| `oagentkit/mcpkit` | #29 | 工具名不带 server 命名空间 ⇒ 跨 server 同名工具在模型侧歧义 |
+| `oagentkit/mcpkit` | #30 | `Pool.Tools` 跨 server 扁平列表 ⇒ 取指定工具只能靠位置假设 |
+| `oekit/logx` | #41 | 缺静默 logger（Nop/Discard）与「关闭」档 |
+
+每条都**用 upstream main 的源码行号钉死**（`catalog.go:107` / `:145` /
+`pool.go:215` / `base.go:31`），并附**下游实测证据**（不是印象）：
+#28 附 bianque `rbaccheck` 的几十条「空 allow 全量授予」实跑告警；#29 附
+`ask-ops` 与 `upgrade-assessor` **4 组完全同名工具**的实测清单（两个 server 都在
+工具注册表里、可同时启用）；#30 附下游唯一调用骨架里的 `res.Tools[0]` 位置假设；
+#41 附「下游试过自造替代品但没造」（grep 零命中 ⇒ 大家都绕开而不是各造一份）。

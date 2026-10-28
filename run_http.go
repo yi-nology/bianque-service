@@ -132,6 +132,7 @@ func buildHTTPServer(rootCtx context.Context, cfg *conf.Config, log logx.Logger,
 		IdleTimeout: time.Duration(cfg.Console.Terminal.IdleTimeout),
 		MaxSessions: cfg.Console.Terminal.MaxSessions,
 	}, log)
+	terminalMgr.SetAuthn(authn)
 	// 目标主机解析（依赖注入）：先校验会话可见性，再取诊断目标主机。
 	// ⭐ 客户端**不能指定任意主机**（那��横向移动面）——目标由服务端从会话解析。
 	terminalMgr.SetHostResolver(func(ctx context.Context, sessionID, identity, role string) (string, error) {

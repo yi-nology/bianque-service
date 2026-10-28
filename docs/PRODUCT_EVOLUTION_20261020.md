@@ -12063,3 +12063,68 @@ chain.yaml + k8s-health/prompt.md）**拆不开**——`skills-lock.json` 是整
 **留在本机未上生产的**：① `experts/oo-devops` 已升 1.3.0（31 专家授权面显式化，
 本机生效、下次启动加载），生产待下次带 `--experts` 同步；② 内嵌 seed 的 2 项
 （os-basics/chain.yaml 等）因链声明 v3/v2 纪律差异**刻意不降级同步**（见 §8.97.18）。
+
+#### 8.97.21 oo-devops 1.3.0 上生产 + 门禁红归因（master 半改名 seed）
+
+**一、oo-devops 1.3.0 定向同步到 215（补上 §8.97.20 的挂账）**
+
+§8.97.20 刻意不加 `--experts`（带删除语义 ⇒ 会清空 215 的 20 个包），代价是
+`oo-devops` 的授权面收敛没跟着上生产。⭐ 本轮**只动这一个包**、不带删除语义：
+
+- 同步前备份：`/opt/bianque/oo-devops-bak-pre-1.3.0-<ts>.tgz`（可回滚）；
+- 同步内容：本地 `experts/oo-devops/` → 215 `/opt/bianque/experts/oo-devops/`；
+  两端**文件集合本就一致**（287 个文件，rsync 空跑无新增/无删除）⇒ 无需删除语义；
+- 生效方式：容器**重启**（experts 目录无 fsnotify 监听，只有 admin 重载接口或重启
+  才重新装载；重启比走 admin 令牌面更少副作用）；
+- 验证：两端树校验和**逐字一致**；重启后 `/readyz` 200、`/health` 200（三项深检
+  db/mcp-url/mcp-tools 全 ok）、新启动日志**零** error/fatal/panic、在役二进制版本
+  仍为 `d30a21a3`。
+
+⭐ **一个测量工具层面的坑**：首轮两端树校验和**不一致**，按内容差异排查了半天，
+实际是 **`sort` 的排序规则不同**（macOS BSD sort 大小写不敏感 vs GNU sort 字节序）
+⇒ 校验和清单的行序不同 ⇒ 汇总 md5 不同。改用 `LC_ALL=C` 双端统一排序后逐字一致。
+**判据**：跨机比对前先固定排序规则，否则「不一致」可能只是量具不同。
+
+**二、master 门禁红 = 另一会话的半改名 seed（与本轮交付面无关）**
+
+`d30a21a3` 之后补跑完整 `make ci-verify`（22 道），在**干净快照 worktree** 里红在
+`cover-gate`：**13 个包失败**，根因同一处——内嵌 seed 的 `kylin-insight` →
+`obs-insight` **改名只做了一半**：
+
+- 包内**目录名**已改（`obs-insight-analyst/`、`obs-insight-diagnosis/`），
+- 但**内容里的名字**还是旧的：`pack.yaml` 仍 `name: kylin-insight`、仍提供
+  `imports/kylin-insight-analyst` 与技能 `kylin-insight-diagnosis`，
+  `skills-lock.json` 路径仍指向 `kylin-insight/...`
+  ⇒ 装载校验报「引用的技能 kylin-insight-diagnosis 不存在」。
+
+⭐ **归因用「换料重跑」而不是「猜」**：把该会话**工作树里的** seed 内容覆盖进
+scratch worktree 后重跑 ⇒ 13 个失败包中 **11 个当场转绿**；剩下 1 个
+（`internal/agents`）失败于 committed 测试 `TestLoadExpertsSeedReal` 仍断言旧专家名
+`imports/kylin-insight-analyst`——而该测试**正在他们的工作树里被改**。补上该测试
+文件后同样转绿。⇒ **红全部归属于他们的在途改名**，本轮交付面（控制台工作台六阶段
++ 部署 + 台账）无一处涉及 seed。
+
+⭐ **不卷入**：该会话的 43 个在途文件**一个都没**被本轮提交或部署（提交面只有台账
+一个文件）——多会话共用 master 时，「谁的责任」与「谁去改」是两件事。
+
+**三、生产影响判定（这一条才是要紧的）**
+
+`main.go:seedExperts` 的落盘语义：**目录非空且无 `--init-experts` ⇒ 直接返回，
+不落盘**。据此判定：
+
+| 场景 | 影响 | 依据 |
+|---|---|---|
+| 215 现役（experts 目录非空） | **安全**——坏 seed 永不落盘，重启不受影响 | `seedExperts` 早退 |
+| 空目录的**新实例**（首启落盘） | **起不来**——落进坏 seed ⇒ `LoadExperts` fail-fast 治理铁律 ⇒ 启动中止 | `run.go:328` + fail-fast 语义 |
+
+⇒ 该半改名**必须**由其属主在其在途改动里收口（改 `pack.yaml` 名字面 + 技能名 +
+`skills-lock.json` 路径 + `packs_test.go` 断言），否则「用当前 master 构建的二进制
+部署一台新实例」会直接起不来。⭐ 已部署到 215 的二进制内嵌的就是这份 seed，
+但因上表第一行，**215 现役不受影响**。
+
+⭐ **而且它不是纯文件改名，还带配置耦合**：215 `etc/config-prod.yaml:84` 按**名**
+映射 `mcp.servers.kylin-insight`（Kylin Insights MCP Gateway 消费面，rd2 集群
+NodePort 30890）。包内 MCP server 名若随包改成 `obs-insight`，该映射即失配
+⇒ 改名是「seed + 仓内配置 + 生产配置」三处协同，不能当纯文件改名就地收口；
+⇒ 更不能由本轮顺带把它发上生产（那会把别人的在途改名替他们定了名）。
+本轮**刻意未**动生产配置里的这个名字。

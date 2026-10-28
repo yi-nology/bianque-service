@@ -219,7 +219,7 @@ modules:
     managed: true
   - id: terminal
     roots: [internal/terminal]
-    requires: [auth, ext:github.com/oekit]
+    requires: [auth, ext:github.com/oekit, ext:github.com/yi-nology/agent-harness] # 票据机制面走 agent-harness 的 ticket 原语（批次四百五十九：上游修好了，本地兜底撤回）
     owner: platform
     managed: true
     # 控制台页面终端面（批次四百五十五）：本机 PTY + WebSocket。

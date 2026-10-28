@@ -113,6 +113,7 @@ func Register(r *server.Hertz) {
 			_v1.GET("/models", append(_listmodelsMw(), bianque.ListModels)...)
 			_v1.GET("/overview", append(_getoverviewMw(), bianque.GetOverview)...)
 			_overview := _v1.Group("/overview", _overviewMw()...)
+			_overview.GET("/usage-report", append(_getusagereportMw(), bianque.GetUsageReport)...)
 			// ⚠️ **手写路由**（批次四百二十一）：本路由**刻意不在 IDL 声明**——真实实现
 			// 是手写的 SSE 流（biz/handler/bianque/overview_extra.go 的 GetOverviewActivity），
 			// IDL 只能给出 common.EmptyResp 占位 ⇒ hz update 会生成同名空壳 ⇒ 函数重名冲突
@@ -122,7 +123,6 @@ func Register(r *server.Hertz) {
 			// 必须手工补回本行；漏补时 biz/handler/bianque/contract_test.go 的
 			// TestHandWrittenRoutesRegistered 会精准变红。
 			_overview.GET("/activity", append(_getoverviewactivityMw(), bianque.GetOverviewActivity)...)
-			_overview.GET("/usage-report", append(_getusagereportMw(), bianque.GetUsageReport)...)
 			_v1.GET("/plugins", append(_listpluginsMw(), bianque.ListPlugins)...)
 			_plugins := _v1.Group("/plugins", _pluginsMw()...)
 			_plugins.GET("/admin", append(_listpluginadminMw(), bianque.ListPluginAdmin)...)
@@ -170,6 +170,11 @@ func Register(r *server.Hertz) {
 			_spills.GET("/content", append(_getsessionspillcontentMw(), bianque.GetSessionSpillContent)...)
 			_session_id.POST("/team", append(_setsessionteamMw(), bianque.SetSessionTeam)...)
 			_session_id.POST("/thinking", append(_setsessionthinkingMw(), bianque.SetSessionThinking)...)
+			{
+				_workspace := _session_id.Group("/workspace", _workspaceMw()...)
+				_workspace.GET("/file", append(_readworkspacefileMw(), bianque.ReadWorkspaceFile)...)
+				_workspace.GET("/files", append(_listworkspacefilesMw(), bianque.ListWorkspaceFiles)...)
+			}
 			_v1.POST("/sessions", append(_createsessionMw(), bianque.CreateSession)...)
 			_v1.GET("/skills", append(_listskillsMw(), bianque.ListSkills)...)
 			_skills := _v1.Group("/skills", _skillsMw()...)

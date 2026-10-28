@@ -95,6 +95,18 @@ const (
 	// 就塌缩成同一句话，安全评审问不出更细的问题。
 	PermConsoleTerminal Permission = "console.terminal"
 
+	// PermConsoleWorkspace 控制台**工作区**面（批次四百五十五）：浏览会话诊断
+	// 目标主机的文件系统（目录列举 + 文件只读）。
+	// 持档：admin|user（**不含 viewer**）。
+	//
+	// ⭐ 为什么单列一条而不是并进 PermPlatformRead：并进去的话，「谁能看平台
+	// 数据」与「谁能看目标机文件」塌缩成同一句话，安全评审问不出更细的问题。
+	// 为什么不给 viewer：viewer 的语义是「只看平台数据，不碰运维对象」——
+	// 主机文件浏览属于探查运维对象。
+	//
+	// ⚠️ 本能力是**只读**能力（浏览/读文件），不列入写类能力词表。
+	PermConsoleWorkspace Permission = "console.workspace"
+
 	// ── 域能力（批次四百四十：把剩余 30 个管理面端点按域接到精确能力词）──
 	//
 	// 为什么分域：矩阵的价值是**单源可审计**——安全评审要能问出「谁能改技能库 /
@@ -157,6 +169,8 @@ var allPermissions = []Permission{
 	PermDiagnosticsRead,
 	// 控制台终端面（批次四百五十五）：admin 专属（服务端 shell 权限）。
 	PermConsoleTerminal,
+	// 控制台工作区面（批次四百五十五）：admin|user（主机文件只读浏览）。
+	PermConsoleWorkspace,
 }
 
 // writePermissions 写类能力词表（allPermissions 的子集声明）。
@@ -194,6 +208,8 @@ var rolePermissions = map[string][]Permission{
 	RoleUser: {
 		PermPlatformRead, PermSessionWrite, PermApprovalDecide, PermCredentialWrite,
 		PermTeamManage,
+		// 控制台工作区面（批次四百五十五）：主机文件只读浏览（admin 独占的 shell 面不给）。
+		PermConsoleWorkspace,
 	},
 	RoleViewer:    {PermPlatformRead},
 	RoleAnonymous: {PermSessionWrite},

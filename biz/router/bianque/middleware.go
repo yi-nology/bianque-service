@@ -1362,3 +1362,18 @@ func _knowledgeinsightsMw() []app.HandlerFunc {
 	// your code...
 	return nil
 }
+
+func _workspaceMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _readworkspacefileMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _listworkspacefilesMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}

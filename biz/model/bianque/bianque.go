@@ -35,6 +35,7 @@ import (
 	"git.enjoye.top/enjoydream/bianque/biz/model/team"
 	"git.enjoye.top/enjoydream/bianque/biz/model/ticket"
 	"git.enjoye.top/enjoydream/bianque/biz/model/webhook"
+	"git.enjoye.top/enjoydream/bianque/biz/model/workspace"
 	"github.com/apache/thrift/lib/go/thrift"
 )
 
@@ -457,6 +458,11 @@ type BianqueAPI interface {
 	ListSessionArtifacts(ctx context.Context, req *artifact.ListSessionArtifactsReq) (r *artifact.ArtifactListView, err error)
 	// 版本下载（体直写例外：裸流+Content-Disposition；归属随会话 CanView；?version=N 缺省最新）
 	DownloadArtifact(ctx context.Context, req *artifact.DownloadArtifactReq) (r *common.EmptyResp, err error)
+	// 控制台工作区面（批次四百五十五，spec docs/CONSOLE_WORKBENCH_DESIGN.md §7）：
+	// 目标主机目录列举（只读；能力词 console.workspace；目标主机取自会话）
+	ListWorkspaceFiles(ctx context.Context, req *workspace.ListWorkspaceFilesReq) (r *workspace.ListWorkspaceFilesView, err error)
+	// 目标主机文件读取（只读；内容上限服务端钳制，超限截断并显式标注）
+	ReadWorkspaceFile(ctx context.Context, req *workspace.ReadWorkspaceFileReq) (r *workspace.ReadWorkspaceFileView, err error)
 	// ─── 模型策略+用量报表（批次八十七，spec docs/COMPETENCE_UPLIFT_SPEC.md §6）───
 	// 角色模型策略（admin；换装守门的允许集编选）
 	GetModelPolicies(ctx context.Context) (r *settings.GetModelPoliciesView, err error)
@@ -2146,6 +2152,24 @@ func (p *BianqueAPIClient) DownloadArtifact(ctx context.Context, req *artifact.D
 	}
 	return _result.GetSuccess(), nil
 }
+func (p *BianqueAPIClient) ListWorkspaceFiles(ctx context.Context, req *workspace.ListWorkspaceFilesReq) (r *workspace.ListWorkspaceFilesView, err error) {
+	var _args BianqueAPIListWorkspaceFilesArgs
+	_args.Req = req
+	var _result BianqueAPIListWorkspaceFilesResult
+	if err = p.Client_().Call(ctx, "ListWorkspaceFiles", &_args, &_result); err != nil {
+		return
+	}
+	return _result.GetSuccess(), nil
+}
+func (p *BianqueAPIClient) ReadWorkspaceFile(ctx context.Context, req *workspace.ReadWorkspaceFileReq) (r *workspace.ReadWorkspaceFileView, err error) {
+	var _args BianqueAPIReadWorkspaceFileArgs
+	_args.Req = req
+	var _result BianqueAPIReadWorkspaceFileResult
+	if err = p.Client_().Call(ctx, "ReadWorkspaceFile", &_args, &_result); err != nil {
+		return
+	}
+	return _result.GetSuccess(), nil
+}
 func (p *BianqueAPIClient) GetModelPolicies(ctx context.Context) (r *settings.GetModelPoliciesView, err error) {
 	var _args BianqueAPIGetModelPoliciesArgs
 	var _result BianqueAPIGetModelPoliciesResult
@@ -2458,6 +2482,8 @@ func NewBianqueAPIProcessor(handler BianqueAPI) *BianqueAPIProcessor {
 	self.AddToProcessorMap("RegisterSessionArtifact", &bianqueAPIProcessorRegisterSessionArtifact{handler: handler})
 	self.AddToProcessorMap("ListSessionArtifacts", &bianqueAPIProcessorListSessionArtifacts{handler: handler})
 	self.AddToProcessorMap("DownloadArtifact", &bianqueAPIProcessorDownloadArtifact{handler: handler})
+	self.AddToProcessorMap("ListWorkspaceFiles", &bianqueAPIProcessorListWorkspaceFiles{handler: handler})
+	self.AddToProcessorMap("ReadWorkspaceFile", &bianqueAPIProcessorReadWorkspaceFile{handler: handler})
 	self.AddToProcessorMap("GetModelPolicies", &bianqueAPIProcessorGetModelPolicies{handler: handler})
 	self.AddToProcessorMap("UpdateModelPolicies", &bianqueAPIProcessorUpdateModelPolicies{handler: handler})
 	self.AddToProcessorMap("GetUsageReport", &bianqueAPIProcessorGetUsageReport{handler: handler})
@@ -11353,6 +11379,102 @@ func (p *bianqueAPIProcessorDownloadArtifact) Process(ctx context.Context, seqId
 		result.Success = retval
 	}
 	if err2 = oprot.WriteMessageBegin("DownloadArtifact", thrift.REPLY, seqId); err2 != nil {
+		err = err2
+	}
+	if err2 = result.Write(oprot); err == nil && err2 != nil {
+		err = err2
+	}
+	if err2 = oprot.WriteMessageEnd(); err == nil && err2 != nil {
+		err = err2
+	}
+	if err2 = oprot.Flush(ctx); err == nil && err2 != nil {
+		err = err2
+	}
+	if err != nil {
+		return
+	}
+	return true, err
+}
+
+type bianqueAPIProcessorListWorkspaceFiles struct {
+	handler BianqueAPI
+}
+
+func (p *bianqueAPIProcessorListWorkspaceFiles) Process(ctx context.Context, seqId int32, iprot, oprot thrift.TProtocol) (success bool, err thrift.TException) {
+	args := BianqueAPIListWorkspaceFilesArgs{}
+	if err = args.Read(iprot); err != nil {
+		iprot.ReadMessageEnd()
+		x := thrift.NewTApplicationException(thrift.PROTOCOL_ERROR, err.Error())
+		oprot.WriteMessageBegin("ListWorkspaceFiles", thrift.EXCEPTION, seqId)
+		x.Write(oprot)
+		oprot.WriteMessageEnd()
+		oprot.Flush(ctx)
+		return false, err
+	}
+
+	iprot.ReadMessageEnd()
+	var err2 error
+	result := BianqueAPIListWorkspaceFilesResult{}
+	var retval *workspace.ListWorkspaceFilesView
+	if retval, err2 = p.handler.ListWorkspaceFiles(ctx, args.Req); err2 != nil {
+		x := thrift.NewTApplicationException(thrift.INTERNAL_ERROR, "Internal error processing ListWorkspaceFiles: "+err2.Error())
+		oprot.WriteMessageBegin("ListWorkspaceFiles", thrift.EXCEPTION, seqId)
+		x.Write(oprot)
+		oprot.WriteMessageEnd()
+		oprot.Flush(ctx)
+		return true, err2
+	} else {
+		result.Success = retval
+	}
+	if err2 = oprot.WriteMessageBegin("ListWorkspaceFiles", thrift.REPLY, seqId); err2 != nil {
+		err = err2
+	}
+	if err2 = result.Write(oprot); err == nil && err2 != nil {
+		err = err2
+	}
+	if err2 = oprot.WriteMessageEnd(); err == nil && err2 != nil {
+		err = err2
+	}
+	if err2 = oprot.Flush(ctx); err == nil && err2 != nil {
+		err = err2
+	}
+	if err != nil {
+		return
+	}
+	return true, err
+}
+
+type bianqueAPIProcessorReadWorkspaceFile struct {
+	handler BianqueAPI
+}
+
+func (p *bianqueAPIProcessorReadWorkspaceFile) Process(ctx context.Context, seqId int32, iprot, oprot thrift.TProtocol) (success bool, err thrift.TException) {
+	args := BianqueAPIReadWorkspaceFileArgs{}
+	if err = args.Read(iprot); err != nil {
+		iprot.ReadMessageEnd()
+		x := thrift.NewTApplicationException(thrift.PROTOCOL_ERROR, err.Error())
+		oprot.WriteMessageBegin("ReadWorkspaceFile", thrift.EXCEPTION, seqId)
+		x.Write(oprot)
+		oprot.WriteMessageEnd()
+		oprot.Flush(ctx)
+		return false, err
+	}
+
+	iprot.ReadMessageEnd()
+	var err2 error
+	result := BianqueAPIReadWorkspaceFileResult{}
+	var retval *workspace.ReadWorkspaceFileView
+	if retval, err2 = p.handler.ReadWorkspaceFile(ctx, args.Req); err2 != nil {
+		x := thrift.NewTApplicationException(thrift.INTERNAL_ERROR, "Internal error processing ReadWorkspaceFile: "+err2.Error())
+		oprot.WriteMessageBegin("ReadWorkspaceFile", thrift.EXCEPTION, seqId)
+		x.Write(oprot)
+		oprot.WriteMessageEnd()
+		oprot.Flush(ctx)
+		return true, err2
+	} else {
+		result.Success = retval
+	}
+	if err2 = oprot.WriteMessageBegin("ReadWorkspaceFile", thrift.REPLY, seqId); err2 != nil {
 		err = err2
 	}
 	if err2 = result.Write(oprot); err == nil && err2 != nil {
@@ -64424,6 +64546,594 @@ func (p *BianqueAPIDownloadArtifactResult) String() string {
 		return "<nil>"
 	}
 	return fmt.Sprintf("BianqueAPIDownloadArtifactResult(%+v)", *p)
+
+}
+
+type BianqueAPIListWorkspaceFilesArgs struct {
+	Req *workspace.ListWorkspaceFilesReq `thrift:"req,1"`
+}
+
+func NewBianqueAPIListWorkspaceFilesArgs() *BianqueAPIListWorkspaceFilesArgs {
+	return &BianqueAPIListWorkspaceFilesArgs{}
+}
+
+func (p *BianqueAPIListWorkspaceFilesArgs) InitDefault() {
+}
+
+var BianqueAPIListWorkspaceFilesArgs_Req_DEFAULT *workspace.ListWorkspaceFilesReq
+
+func (p *BianqueAPIListWorkspaceFilesArgs) GetReq() (v *workspace.ListWorkspaceFilesReq) {
+	if !p.IsSetReq() {
+		return BianqueAPIListWorkspaceFilesArgs_Req_DEFAULT
+	}
+	return p.Req
+}
+
+var fieldIDToName_BianqueAPIListWorkspaceFilesArgs = map[int16]string{
+	1: "req",
+}
+
+func (p *BianqueAPIListWorkspaceFilesArgs) IsSetReq() bool {
+	return p.Req != nil
+}
+
+func (p *BianqueAPIListWorkspaceFilesArgs) Read(iprot thrift.TProtocol) (err error) {
+
+	var fieldTypeId thrift.TType
+	var fieldId int16
+
+	if _, err = iprot.ReadStructBegin(); err != nil {
+		goto ReadStructBeginError
+	}
+
+	for {
+		_, fieldTypeId, fieldId, err = iprot.ReadFieldBegin()
+		if err != nil {
+			goto ReadFieldBeginError
+		}
+		if fieldTypeId == thrift.STOP {
+			break
+		}
+
+		switch fieldId {
+		case 1:
+			if fieldTypeId == thrift.STRUCT {
+				if err = p.ReadField1(iprot); err != nil {
+					goto ReadFieldError
+				}
+			} else if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		default:
+			if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		}
+		if err = iprot.ReadFieldEnd(); err != nil {
+			goto ReadFieldEndError
+		}
+	}
+	if err = iprot.ReadStructEnd(); err != nil {
+		goto ReadStructEndError
+	}
+
+	return nil
+ReadStructBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T read struct begin error: ", p), err)
+ReadFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T read field %d begin error: ", p, fieldId), err)
+ReadFieldError:
+	return thrift.PrependError(fmt.Sprintf("%T read field %d '%s' error: ", p, fieldId, fieldIDToName_BianqueAPIListWorkspaceFilesArgs[fieldId]), err)
+SkipFieldError:
+	return thrift.PrependError(fmt.Sprintf("%T field %d skip type %d error: ", p, fieldId, fieldTypeId), err)
+
+ReadFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T read field end error", p), err)
+ReadStructEndError:
+	return thrift.PrependError(fmt.Sprintf("%T read struct end error: ", p), err)
+}
+
+func (p *BianqueAPIListWorkspaceFilesArgs) ReadField1(iprot thrift.TProtocol) error {
+	_field := workspace.NewListWorkspaceFilesReq()
+	if err := _field.Read(iprot); err != nil {
+		return err
+	}
+	p.Req = _field
+	return nil
+}
+
+func (p *BianqueAPIListWorkspaceFilesArgs) Write(oprot thrift.TProtocol) (err error) {
+	var fieldId int16
+	if err = oprot.WriteStructBegin("ListWorkspaceFiles_args"); err != nil {
+		goto WriteStructBeginError
+	}
+	if p != nil {
+		if err = p.writeField1(oprot); err != nil {
+			fieldId = 1
+			goto WriteFieldError
+		}
+	}
+	if err = oprot.WriteFieldStop(); err != nil {
+		goto WriteFieldStopError
+	}
+	if err = oprot.WriteStructEnd(); err != nil {
+		goto WriteStructEndError
+	}
+	return nil
+WriteStructBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write struct begin error: ", p), err)
+WriteFieldError:
+	return thrift.PrependError(fmt.Sprintf("%T write field %d error: ", p, fieldId), err)
+WriteFieldStopError:
+	return thrift.PrependError(fmt.Sprintf("%T write field stop error: ", p), err)
+WriteStructEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write struct end error: ", p), err)
+}
+
+func (p *BianqueAPIListWorkspaceFilesArgs) writeField1(oprot thrift.TProtocol) (err error) {
+	if err = oprot.WriteFieldBegin("req", thrift.STRUCT, 1); err != nil {
+		goto WriteFieldBeginError
+	}
+	if err := p.Req.Write(oprot); err != nil {
+		return err
+	}
+	if err = oprot.WriteFieldEnd(); err != nil {
+		goto WriteFieldEndError
+	}
+	return nil
+WriteFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 1 begin error: ", p), err)
+WriteFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 1 end error: ", p), err)
+}
+
+func (p *BianqueAPIListWorkspaceFilesArgs) String() string {
+	if p == nil {
+		return "<nil>"
+	}
+	return fmt.Sprintf("BianqueAPIListWorkspaceFilesArgs(%+v)", *p)
+
+}
+
+type BianqueAPIListWorkspaceFilesResult struct {
+	Success *workspace.ListWorkspaceFilesView `thrift:"success,0,optional"`
+}
+
+func NewBianqueAPIListWorkspaceFilesResult() *BianqueAPIListWorkspaceFilesResult {
+	return &BianqueAPIListWorkspaceFilesResult{}
+}
+
+func (p *BianqueAPIListWorkspaceFilesResult) InitDefault() {
+}
+
+var BianqueAPIListWorkspaceFilesResult_Success_DEFAULT *workspace.ListWorkspaceFilesView
+
+func (p *BianqueAPIListWorkspaceFilesResult) GetSuccess() (v *workspace.ListWorkspaceFilesView) {
+	if !p.IsSetSuccess() {
+		return BianqueAPIListWorkspaceFilesResult_Success_DEFAULT
+	}
+	return p.Success
+}
+
+var fieldIDToName_BianqueAPIListWorkspaceFilesResult = map[int16]string{
+	0: "success",
+}
+
+func (p *BianqueAPIListWorkspaceFilesResult) IsSetSuccess() bool {
+	return p.Success != nil
+}
+
+func (p *BianqueAPIListWorkspaceFilesResult) Read(iprot thrift.TProtocol) (err error) {
+
+	var fieldTypeId thrift.TType
+	var fieldId int16
+
+	if _, err = iprot.ReadStructBegin(); err != nil {
+		goto ReadStructBeginError
+	}
+
+	for {
+		_, fieldTypeId, fieldId, err = iprot.ReadFieldBegin()
+		if err != nil {
+			goto ReadFieldBeginError
+		}
+		if fieldTypeId == thrift.STOP {
+			break
+		}
+
+		switch fieldId {
+		case 0:
+			if fieldTypeId == thrift.STRUCT {
+				if err = p.ReadField0(iprot); err != nil {
+					goto ReadFieldError
+				}
+			} else if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		default:
+			if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		}
+		if err = iprot.ReadFieldEnd(); err != nil {
+			goto ReadFieldEndError
+		}
+	}
+	if err = iprot.ReadStructEnd(); err != nil {
+		goto ReadStructEndError
+	}
+
+	return nil
+ReadStructBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T read struct begin error: ", p), err)
+ReadFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T read field %d begin error: ", p, fieldId), err)
+ReadFieldError:
+	return thrift.PrependError(fmt.Sprintf("%T read field %d '%s' error: ", p, fieldId, fieldIDToName_BianqueAPIListWorkspaceFilesResult[fieldId]), err)
+SkipFieldError:
+	return thrift.PrependError(fmt.Sprintf("%T field %d skip type %d error: ", p, fieldId, fieldTypeId), err)
+
+ReadFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T read field end error", p), err)
+ReadStructEndError:
+	return thrift.PrependError(fmt.Sprintf("%T read struct end error: ", p), err)
+}
+
+func (p *BianqueAPIListWorkspaceFilesResult) ReadField0(iprot thrift.TProtocol) error {
+	_field := workspace.NewListWorkspaceFilesView()
+	if err := _field.Read(iprot); err != nil {
+		return err
+	}
+	p.Success = _field
+	return nil
+}
+
+func (p *BianqueAPIListWorkspaceFilesResult) Write(oprot thrift.TProtocol) (err error) {
+	var fieldId int16
+	if err = oprot.WriteStructBegin("ListWorkspaceFiles_result"); err != nil {
+		goto WriteStructBeginError
+	}
+	if p != nil {
+		if err = p.writeField0(oprot); err != nil {
+			fieldId = 0
+			goto WriteFieldError
+		}
+	}
+	if err = oprot.WriteFieldStop(); err != nil {
+		goto WriteFieldStopError
+	}
+	if err = oprot.WriteStructEnd(); err != nil {
+		goto WriteStructEndError
+	}
+	return nil
+WriteStructBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write struct begin error: ", p), err)
+WriteFieldError:
+	return thrift.PrependError(fmt.Sprintf("%T write field %d error: ", p, fieldId), err)
+WriteFieldStopError:
+	return thrift.PrependError(fmt.Sprintf("%T write field stop error: ", p), err)
+WriteStructEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write struct end error: ", p), err)
+}
+
+func (p *BianqueAPIListWorkspaceFilesResult) writeField0(oprot thrift.TProtocol) (err error) {
+	if p.IsSetSuccess() {
+		if err = oprot.WriteFieldBegin("success", thrift.STRUCT, 0); err != nil {
+			goto WriteFieldBeginError
+		}
+		if err := p.Success.Write(oprot); err != nil {
+			return err
+		}
+		if err = oprot.WriteFieldEnd(); err != nil {
+			goto WriteFieldEndError
+		}
+	}
+	return nil
+WriteFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 0 begin error: ", p), err)
+WriteFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 0 end error: ", p), err)
+}
+
+func (p *BianqueAPIListWorkspaceFilesResult) String() string {
+	if p == nil {
+		return "<nil>"
+	}
+	return fmt.Sprintf("BianqueAPIListWorkspaceFilesResult(%+v)", *p)
+
+}
+
+type BianqueAPIReadWorkspaceFileArgs struct {
+	Req *workspace.ReadWorkspaceFileReq `thrift:"req,1"`
+}
+
+func NewBianqueAPIReadWorkspaceFileArgs() *BianqueAPIReadWorkspaceFileArgs {
+	return &BianqueAPIReadWorkspaceFileArgs{}
+}
+
+func (p *BianqueAPIReadWorkspaceFileArgs) InitDefault() {
+}
+
+var BianqueAPIReadWorkspaceFileArgs_Req_DEFAULT *workspace.ReadWorkspaceFileReq
+
+func (p *BianqueAPIReadWorkspaceFileArgs) GetReq() (v *workspace.ReadWorkspaceFileReq) {
+	if !p.IsSetReq() {
+		return BianqueAPIReadWorkspaceFileArgs_Req_DEFAULT
+	}
+	return p.Req
+}
+
+var fieldIDToName_BianqueAPIReadWorkspaceFileArgs = map[int16]string{
+	1: "req",
+}
+
+func (p *BianqueAPIReadWorkspaceFileArgs) IsSetReq() bool {
+	return p.Req != nil
+}
+
+func (p *BianqueAPIReadWorkspaceFileArgs) Read(iprot thrift.TProtocol) (err error) {
+
+	var fieldTypeId thrift.TType
+	var fieldId int16
+
+	if _, err = iprot.ReadStructBegin(); err != nil {
+		goto ReadStructBeginError
+	}
+
+	for {
+		_, fieldTypeId, fieldId, err = iprot.ReadFieldBegin()
+		if err != nil {
+			goto ReadFieldBeginError
+		}
+		if fieldTypeId == thrift.STOP {
+			break
+		}
+
+		switch fieldId {
+		case 1:
+			if fieldTypeId == thrift.STRUCT {
+				if err = p.ReadField1(iprot); err != nil {
+					goto ReadFieldError
+				}
+			} else if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		default:
+			if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		}
+		if err = iprot.ReadFieldEnd(); err != nil {
+			goto ReadFieldEndError
+		}
+	}
+	if err = iprot.ReadStructEnd(); err != nil {
+		goto ReadStructEndError
+	}
+
+	return nil
+ReadStructBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T read struct begin error: ", p), err)
+ReadFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T read field %d begin error: ", p, fieldId), err)
+ReadFieldError:
+	return thrift.PrependError(fmt.Sprintf("%T read field %d '%s' error: ", p, fieldId, fieldIDToName_BianqueAPIReadWorkspaceFileArgs[fieldId]), err)
+SkipFieldError:
+	return thrift.PrependError(fmt.Sprintf("%T field %d skip type %d error: ", p, fieldId, fieldTypeId), err)
+
+ReadFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T read field end error", p), err)
+ReadStructEndError:
+	return thrift.PrependError(fmt.Sprintf("%T read struct end error: ", p), err)
+}
+
+func (p *BianqueAPIReadWorkspaceFileArgs) ReadField1(iprot thrift.TProtocol) error {
+	_field := workspace.NewReadWorkspaceFileReq()
+	if err := _field.Read(iprot); err != nil {
+		return err
+	}
+	p.Req = _field
+	return nil
+}
+
+func (p *BianqueAPIReadWorkspaceFileArgs) Write(oprot thrift.TProtocol) (err error) {
+	var fieldId int16
+	if err = oprot.WriteStructBegin("ReadWorkspaceFile_args"); err != nil {
+		goto WriteStructBeginError
+	}
+	if p != nil {
+		if err = p.writeField1(oprot); err != nil {
+			fieldId = 1
+			goto WriteFieldError
+		}
+	}
+	if err = oprot.WriteFieldStop(); err != nil {
+		goto WriteFieldStopError
+	}
+	if err = oprot.WriteStructEnd(); err != nil {
+		goto WriteStructEndError
+	}
+	return nil
+WriteStructBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write struct begin error: ", p), err)
+WriteFieldError:
+	return thrift.PrependError(fmt.Sprintf("%T write field %d error: ", p, fieldId), err)
+WriteFieldStopError:
+	return thrift.PrependError(fmt.Sprintf("%T write field stop error: ", p), err)
+WriteStructEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write struct end error: ", p), err)
+}
+
+func (p *BianqueAPIReadWorkspaceFileArgs) writeField1(oprot thrift.TProtocol) (err error) {
+	if err = oprot.WriteFieldBegin("req", thrift.STRUCT, 1); err != nil {
+		goto WriteFieldBeginError
+	}
+	if err := p.Req.Write(oprot); err != nil {
+		return err
+	}
+	if err = oprot.WriteFieldEnd(); err != nil {
+		goto WriteFieldEndError
+	}
+	return nil
+WriteFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 1 begin error: ", p), err)
+WriteFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 1 end error: ", p), err)
+}
+
+func (p *BianqueAPIReadWorkspaceFileArgs) String() string {
+	if p == nil {
+		return "<nil>"
+	}
+	return fmt.Sprintf("BianqueAPIReadWorkspaceFileArgs(%+v)", *p)
+
+}
+
+type BianqueAPIReadWorkspaceFileResult struct {
+	Success *workspace.ReadWorkspaceFileView `thrift:"success,0,optional"`
+}
+
+func NewBianqueAPIReadWorkspaceFileResult() *BianqueAPIReadWorkspaceFileResult {
+	return &BianqueAPIReadWorkspaceFileResult{}
+}
+
+func (p *BianqueAPIReadWorkspaceFileResult) InitDefault() {
+}
+
+var BianqueAPIReadWorkspaceFileResult_Success_DEFAULT *workspace.ReadWorkspaceFileView
+
+func (p *BianqueAPIReadWorkspaceFileResult) GetSuccess() (v *workspace.ReadWorkspaceFileView) {
+	if !p.IsSetSuccess() {
+		return BianqueAPIReadWorkspaceFileResult_Success_DEFAULT
+	}
+	return p.Success
+}
+
+var fieldIDToName_BianqueAPIReadWorkspaceFileResult = map[int16]string{
+	0: "success",
+}
+
+func (p *BianqueAPIReadWorkspaceFileResult) IsSetSuccess() bool {
+	return p.Success != nil
+}
+
+func (p *BianqueAPIReadWorkspaceFileResult) Read(iprot thrift.TProtocol) (err error) {
+
+	var fieldTypeId thrift.TType
+	var fieldId int16
+
+	if _, err = iprot.ReadStructBegin(); err != nil {
+		goto ReadStructBeginError
+	}
+
+	for {
+		_, fieldTypeId, fieldId, err = iprot.ReadFieldBegin()
+		if err != nil {
+			goto ReadFieldBeginError
+		}
+		if fieldTypeId == thrift.STOP {
+			break
+		}
+
+		switch fieldId {
+		case 0:
+			if fieldTypeId == thrift.STRUCT {
+				if err = p.ReadField0(iprot); err != nil {
+					goto ReadFieldError
+				}
+			} else if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		default:
+			if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		}
+		if err = iprot.ReadFieldEnd(); err != nil {
+			goto ReadFieldEndError
+		}
+	}
+	if err = iprot.ReadStructEnd(); err != nil {
+		goto ReadStructEndError
+	}
+
+	return nil
+ReadStructBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T read struct begin error: ", p), err)
+ReadFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T read field %d begin error: ", p, fieldId), err)
+ReadFieldError:
+	return thrift.PrependError(fmt.Sprintf("%T read field %d '%s' error: ", p, fieldId, fieldIDToName_BianqueAPIReadWorkspaceFileResult[fieldId]), err)
+SkipFieldError:
+	return thrift.PrependError(fmt.Sprintf("%T field %d skip type %d error: ", p, fieldId, fieldTypeId), err)
+
+ReadFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T read field end error", p), err)
+ReadStructEndError:
+	return thrift.PrependError(fmt.Sprintf("%T read struct end error: ", p), err)
+}
+
+func (p *BianqueAPIReadWorkspaceFileResult) ReadField0(iprot thrift.TProtocol) error {
+	_field := workspace.NewReadWorkspaceFileView()
+	if err := _field.Read(iprot); err != nil {
+		return err
+	}
+	p.Success = _field
+	return nil
+}
+
+func (p *BianqueAPIReadWorkspaceFileResult) Write(oprot thrift.TProtocol) (err error) {
+	var fieldId int16
+	if err = oprot.WriteStructBegin("ReadWorkspaceFile_result"); err != nil {
+		goto WriteStructBeginError
+	}
+	if p != nil {
+		if err = p.writeField0(oprot); err != nil {
+			fieldId = 0
+			goto WriteFieldError
+		}
+	}
+	if err = oprot.WriteFieldStop(); err != nil {
+		goto WriteFieldStopError
+	}
+	if err = oprot.WriteStructEnd(); err != nil {
+		goto WriteStructEndError
+	}
+	return nil
+WriteStructBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write struct begin error: ", p), err)
+WriteFieldError:
+	return thrift.PrependError(fmt.Sprintf("%T write field %d error: ", p, fieldId), err)
+WriteFieldStopError:
+	return thrift.PrependError(fmt.Sprintf("%T write field stop error: ", p), err)
+WriteStructEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write struct end error: ", p), err)
+}
+
+func (p *BianqueAPIReadWorkspaceFileResult) writeField0(oprot thrift.TProtocol) (err error) {
+	if p.IsSetSuccess() {
+		if err = oprot.WriteFieldBegin("success", thrift.STRUCT, 0); err != nil {
+			goto WriteFieldBeginError
+		}
+		if err := p.Success.Write(oprot); err != nil {
+			return err
+		}
+		if err = oprot.WriteFieldEnd(); err != nil {
+			goto WriteFieldEndError
+		}
+	}
+	return nil
+WriteFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 0 begin error: ", p), err)
+WriteFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 0 end error: ", p), err)
+}
+
+func (p *BianqueAPIReadWorkspaceFileResult) String() string {
+	if p == nil {
+		return "<nil>"
+	}
+	return fmt.Sprintf("BianqueAPIReadWorkspaceFileResult(%+v)", *p)
 
 }
 

@@ -52,6 +52,7 @@ import (
 	team "git.enjoye.top/enjoydream/bianque/biz/model/team"
 	ticket "git.enjoye.top/enjoydream/bianque/biz/model/ticket"
 	webhook "git.enjoye.top/enjoydream/bianque/biz/model/webhook"
+	workspace "git.enjoye.top/enjoydream/bianque/biz/model/workspace"
 	kbsvc "git.enjoye.top/enjoydream/bianque/internal/service/knowledge"
 	"github.com/cloudwego/hertz/pkg/app"
 	"github.com/oagentkit/rag"
@@ -6099,4 +6100,68 @@ func filterGroupsByTeam(view *kbsvc.GroupView, mine map[string]bool) *kbsvc.Grou
 	}
 	out.TotalGroups = len(out.Groups)
 	return out
+}
+
+// ListWorkspaceFiles .
+// @router /api/v1/sessions/:session_id/workspace/files [GET]
+func ListWorkspaceFiles(ctx context.Context, c *app.RequestContext) {
+	var req workspace.ListWorkspaceFilesReq
+	if !bindReq(c, &req, "请求参数非法") {
+		return
+	}
+	// 双闸：会话可见（归属/团队/分享）+ 能力词（console.workspace：admin|user）。
+	// ⚠️ 只加会话闸不够——分享链接的访客也能看会话，但**不该**因此获得主机文件浏览面。
+	if !sessGuard(ctx, c, req.SessionID) {
+		return
+	}
+	if !requirePerm(ctx, c, bianqueauth.PermConsoleWorkspace) {
+		return
+	}
+	if deps.Workspace == nil {
+		mw.ErrorResp(c, 503, "工作区面未装配")
+		return
+	}
+	res, err := deps.Workspace.List(ctx, req.SessionID, req.GetPath())
+	if err != nil {
+		mw.Fail(ctx, c, err)
+		return
+	}
+	entries := make([]*workspace.WorkspaceEntry, 0, len(res.Entries))
+	for _, e := range res.Entries {
+		entries = append(entries, &workspace.WorkspaceEntry{
+			Name: e.Name, Path: e.Path, Type: e.Type, Size: e.Size, Mode: e.Mode,
+			Owner: e.Owner, Group: e.Group, ModifiedAt: e.ModifiedAt, Hidden: e.Hidden,
+		})
+	}
+	mw.SuccessResp(c, &workspace.ListWorkspaceFilesView{
+		Path: res.Path, Host: res.Host, Entries: entries, Note: res.Note,
+	})
+}
+
+// ReadWorkspaceFile .
+// @router /api/v1/sessions/:session_id/workspace/file [GET]
+func ReadWorkspaceFile(ctx context.Context, c *app.RequestContext) {
+	var req workspace.ReadWorkspaceFileReq
+	if !bindReq(c, &req, "请求参数非法") {
+		return
+	}
+	if !sessGuard(ctx, c, req.SessionID) {
+		return
+	}
+	if !requirePerm(ctx, c, bianqueauth.PermConsoleWorkspace) {
+		return
+	}
+	if deps.Workspace == nil {
+		mw.ErrorResp(c, 503, "工作区面未装配")
+		return
+	}
+	res, err := deps.Workspace.Read(ctx, req.SessionID, req.GetPath(), int(req.GetMaxBytes()))
+	if err != nil {
+		mw.Fail(ctx, c, err)
+		return
+	}
+	mw.SuccessResp(c, &workspace.ReadWorkspaceFileView{
+		Path: res.Path, Content: res.Content, Truncated: res.Truncated,
+		Size: res.Size, Mime: res.Mime, Binary: res.Binary,
+	})
 }

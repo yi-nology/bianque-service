@@ -3091,3 +3091,109 @@ body.sider-resizing .ant-layout-sider {
   font-size: 11px;
   color: var(--fn-text-quaternary);
 }
+
+/* ── 远端文件树 + 预览（批次四百五十五）── */
+.ws-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.ws-head-hint {
+  font-size: 11px;
+  color: var(--fn-text-quaternary);
+}
+.ws-remote {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+}
+.ws-remote-tree {
+  flex: 0 0 46%;
+  min-width: 0;
+  overflow: auto;
+  border-right: 1px solid var(--fn-border);
+}
+.ws-remote-preview {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.ws-tree {
+  padding: 4px 0;
+  font-size: 12px;
+}
+.ws-tree-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 8px;
+  cursor: pointer;
+  color: var(--fn-text-primary);
+}
+.ws-tree-row:hover {
+  background: var(--fn-bg-hover);
+}
+.ws-tree-row.is-selected {
+  background: var(--fn-bg-selected);
+  box-shadow: inset 2px 0 0 var(--fn-color-brand);
+}
+.ws-tree-icon {
+  color: var(--fn-text-quaternary);
+  flex: 0 0 auto;
+}
+.ws-tree-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ws-tree-meta {
+  flex: 0 0 auto;
+  font-size: 10px;
+  color: var(--fn-text-quaternary);
+}
+.ws-tree-children {
+  padding-left: 14px;
+}
+.ws-tree-empty {
+  padding: 2px 8px;
+  font-size: 11px;
+  color: var(--fn-text-quaternary);
+}
+.ws-preview-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--fn-border);
+  flex: 0 0 auto;
+  font-size: 12px;
+}
+.ws-preview-path {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--fn-text-primary);
+}
+.ws-preview-meta {
+  font-size: 10px;
+  color: var(--fn-text-quaternary);
+  white-space: nowrap;
+}
+.ws-preview-body {
+  flex: 1;
+  min-height: 0;
+  margin: 0;
+  padding: 8px 10px;
+  overflow: auto;
+  font-size: 11px;
+  line-height: 1.6;
+  white-space: pre-wrap;
+  word-break: break-all;
+  background: var(--fn-bg-code);
+}

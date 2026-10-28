@@ -51,6 +51,7 @@ import (
 	"git.enjoye.top/enjoydream/bianque/internal/service/settings"
 	"git.enjoye.top/enjoydream/bianque/internal/service/ticket"
 	"git.enjoye.top/enjoydream/bianque/internal/service/webhook"
+	"git.enjoye.top/enjoydream/bianque/internal/service/workspace"
 )
 
 // ── 类型别名（编译期同一类型）──
@@ -100,6 +101,9 @@ type FeedbackSvc = session.FeedbackSvc
 type GovSettings = settings.GovSettings
 type HostProbe = hostdiag.HostProbe
 type HostSvc = hostdiag.HostSvc
+
+// WorkspaceSvc 控制台工作区面（批次四百五十五）：会话目标主机的远端只读文件视图。
+type WorkspaceSvc = workspace.Svc
 type ImSvc = im.ImSvc
 type Impact = content.Impact
 type IngestResult = webhook.IngestResult
@@ -247,6 +251,9 @@ var NewEvalSvc = eval.NewEvalSvc
 var NewExpertSvc = expert.NewExpertSvc
 var NewFeedbackSvc = session.NewFeedbackSvc
 var NewHostSvc = hostdiag.NewHostSvc
+
+// NewWorkspaceSvc 工作区服务构造器（批次四百五十五）。
+var NewWorkspaceSvc = workspace.New
 var NewImSvc = im.NewImSvc
 var NewInventorySvc = inventory.NewInventorySvc
 var NewLineageHub = content.NewLineageHub

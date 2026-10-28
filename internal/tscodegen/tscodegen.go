@@ -33,6 +33,7 @@ var DomainOf = map[string]string{
 	"resourcegraph": "resourcegraph", // 批次四百四十八：被诊断资源知识图谱域
 	"plugin":        "plugins", "session": "sessions", "settings": "settings", "skill": "skills",
 	"team": "teams", "ticket": "tickets", "webhook": "webhooks",
+	"workspace": "workspace", // 批次四百五十五：控制台工作区面（目标主机远端文件视图）
 }
 
 // EnvelopeFile 手写保留件（Envelope 是 ekit 中间件包壳概念，IDL 不覆盖）——barrel

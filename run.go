@@ -1539,6 +1539,9 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 	// 主机探测走活池（批次一百八十七：治理激活后 probe_host 立即可用）
 	hostsSvc := service.NewHostSvc(mcpState.pool.Load())
 	hostsSvc.SetPoolProvider(mcpState.pool.Load)
+	// 工作区面（批次四百五十五）：会话目标主机的远端只读文件视图；走活池
+	// （治理热换面后立即用新池——与 HostSvc 同款）。
+	workspaceSvc := service.NewWorkspaceSvc(sessions, mcpState.pool.Load, log)
 	// IM 入站通道平面（批次八十二出站连接型；批次九十三 DB 化；装配细节见 run_im.go）。
 	// 团队域注入（批次一百零四入口平面团队化）：通道/取单源挂团队+守卫单源 TeamSvc。
 	imSvc := setupIMPlane(rootCtx, cfg, app, db, sessions, attSvc, credStore, bus, log)
@@ -1607,6 +1610,7 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 		Overview: overviewSvc,
 		Alerts:   alertSvc, Settings: settingsSvc, Users: users, Feedback: service.NewFeedbackSvc(db), KB: kb, KBDir: cfg.Knowledge.Dir, KBPlane: kbPlane, Bus: bus, Hub: hub, Log: log,
 		Files: attSvc, Webhooks: webhookSvc, Artifacts: artifactSvc, SpillDir: cfg.MCP.SpillDir,
+		Workspace: workspaceSvc,
 		Teams: teamsSvc, Evals: evalsSvc, TicketSources: ticketSrcSvc, AlertRoutes: alertRouteSvc,
 		OAuth: oauthMgr, Oidc: oidcClient,
 		Authn: authn, TrustedProxies: trustedCIDRs,

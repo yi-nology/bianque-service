@@ -38,6 +38,7 @@ include "artifact.thrift"
 include "team.thrift"
 include "eval.thrift"
 include "brain.thrift"
+include "workspace.thrift"
 
 service BianqueAPI {
     // ── 身份面（spec 2026-09-21-identity-isolation-accesslog）──
@@ -586,6 +587,13 @@ service BianqueAPI {
 
     // 版本下载（体直写例外：裸流+Content-Disposition；归属随会话 CanView；?version=N 缺省最新）
     common.EmptyResp DownloadArtifact(1: artifact.DownloadArtifactReq req) (api.get="/api/v1/artifacts/:artifact_id")
+
+    // 控制台工作区面（批次四百五十五，spec docs/CONSOLE_WORKBENCH_DESIGN.md §7）：
+    // 目标主机目录列举（只读；能力词 console.workspace；目标主机取自会话）
+    workspace.ListWorkspaceFilesView ListWorkspaceFiles(1: workspace.ListWorkspaceFilesReq req) (api.get="/api/v1/sessions/:session_id/workspace/files")
+
+    // 目标主机文件读取（只读；内容上限服务端钳制，超限截断并显式标注）
+    workspace.ReadWorkspaceFileView ReadWorkspaceFile(1: workspace.ReadWorkspaceFileReq req) (api.get="/api/v1/sessions/:session_id/workspace/file")
 
     // ─── 模型策略+用量报表（批次八十七，spec docs/COMPETENCE_UPLIFT_SPEC.md §6）───
     // 角色模型策略（admin；换装守门的允许集编选）

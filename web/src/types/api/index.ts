@@ -31,4 +31,5 @@ export * from './skills';
 export * from './teams';
 export * from './tickets';
 export * from './webhooks';
+export * from './workspace';
 export * from './envelope';

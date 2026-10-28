@@ -11643,3 +11643,50 @@ panic = **整进程崩**（不只是这条连接挂掉）。
 | 运行轨迹 | 六件套抽屉；**duration 模式是瀑布图且时长是编的**；账本零虚拟化 | ✅ 真时间轴 + 虚拟滚动账本 + 单源指标口径；**与对话流同源同游标** |
 | 改动 diff | **无 diff 视图（只有路径清单）** | ✅ 产物版本 diff（自实现行级 LCS + 可还原性质判据）；目标机侧待做 |
 | 工作区 | 目录树 + 预览；**不随 Agent 写文件自动刷新** | ◐ 产物区已落地；远端树待做；**失效信号已设计**（复用 SSE，零新端点） |
+
+#### 8.97.11 阶段五实况：远端文件树（目标主机文件系统视图）已落地
+
+**新增域** `idl/workspace.thrift`（工作区域）+ 根 IDL include + 两个只读端点：
+`GET /api/v1/sessions/:session_id/workspace/files`（列目录）与
+`GET /api/v1/sessions/:session_id/workspace/file`（读文件）。前端 wire 类型由
+`make ts-gen` 生成（`web/src/types/api/workspace.ts`）。
+
+- ⭐ **新域文件须先在 `DomainOf` 登记**（`internal/tscodegen/tscodegen.go`）：
+  未登记直接跑 `make ts-gen` 会报「idl/workspace.thrift 未在 DomainOf 登记 TS 域名」——
+  这道闸的用意是**防手滑把临时 IDL 冲进前端类型面**，本轮正面撞上（先跑 ts-gen
+  被拦 ⇒ 补登记 ⇒ 重跑）。登记面只有一行，但它把「新域进入前端契约面」变成
+  一个**显式动作**而不是副作用。
+- ⭐ **执行面复用 terminal-assistant 的 `file_manager`**（经 `mcpclient` 走 MCP 协议
+  边界，**不直接 import `tools/sshx`**——那是 service→tools 的反向链，门禁看不见的
+  隐性债）。复用而非重写的理由：terminalx 已有会话池 / 危险命令闸 / 审计 /
+  ShellQuote，自己重写等于把这些安全面绕过去。
+  ⭐ **只读面只调 action=list/read**（两者在 terminalx 风险分级里是 **RiskLow**，不走
+  确认闸）；**写面不走本域**——远端写仍走 terminalx 的受审闸门（RiskMedium/High），
+  与 LLM 侧同一道闸。
+- ⭐ **ls 解析自实现**（`internal/service/workspace/lsparse.go`）：**不复用 securityx 的
+  `ParseLSLong`**——它在 `tools/servers/securityx/parsers` 下（service→tools 反向链）
+  且返回 securityx 专用的 `*KV` 键值袋；本域要的是结构化条目（前端直接渲染）。
+  切分口径：**前 8 个字段固定、其余整段是文件名**（文件名可能含空格——用
+  `strings.Fields` 整体切会把 "my report file.txt" 切两半）。
+- ⭐ **新能力词 `console.workspace`**（admin|user，**不含 viewer**）：单列而不并进
+  `platform.read`（并进去则「谁能看平台数据」与「谁能看目标机文件」塌缩成同一句，
+  安全评审问不出更细的问题）；不给 viewer（其语义是「只看平台数据，不碰运维对象」）。
+  端点**双闸**：会话可见（`sessGuard`）+ 能力词（`requirePerm`）——只加会话闸不够，
+  分享链接的访客也能看会话，但不该因此获得主机文件浏览面。
+- ⭐ **截断不吐半个字符**：按字节截后用 `utf8.DecodeLastRune` 退掉尾部不完整序列。
+  ⚠️ **第一版实现有 bug**（按「往前找起始字节」判断）⇒ **完整的多字节串也被裁掉**
+  （"扁鹊诊断" 末字节是续字节，往前碰到起始字节就误判成半个字符）——单测直接
+  抓到（"完整串不应被裁"）。修法：只有尾部**真的解不出完整 rune** 时才退字节。
+- ⭐⭐ **`hz update` 冲掉了手写路由行**（`GET /api/v1/overview/activity`）：生成器只认
+  IDL 声明 ⇒ 每次跑 `make idl-gen` 都会删掉那行。**门禁精准抓出**
+  （`TestHandWrittenRoutesRegistered` 报「手写路由未注册」）⇒ 手工补回。
+  ⭐ 这是**周期性的坑**：每次改 IDL 都会再犯一次，而它**不报错、只少一条路由**
+  （SSE 总览活动流直接 404）。补回时连注释一起恢复（注释里本就写明了这条纪律）。
+
+**判据**：`internal/service/workspace/workspace_svc_test.go` 8 条（ls 解析：基本
+字段/文件名含空格不被切半/跳过汇总行与非法行/隐藏文件标记；路径归一；UTF-8 截断；
+mime 猜测；二进制判定）。
+
+**门禁**：architecture-check ✅ · rbac-check ✅（26 条能力词全部有生产消费点）·
+api-body-types-check ✅ · 全量 go test 零失败（含 biz 层路由登记门禁）· 前端 vitest
+109 文件 809 测试绿 · eslint 0 error · tsc 通过 · **console-build + go build 成对**通过。

@@ -1611,7 +1611,7 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 		Alerts:   alertSvc, Settings: settingsSvc, Users: users, Feedback: service.NewFeedbackSvc(db), KB: kb, KBDir: cfg.Knowledge.Dir, KBPlane: kbPlane, Bus: bus, Hub: hub, Log: log,
 		Files: attSvc, Webhooks: webhookSvc, Artifacts: artifactSvc, SpillDir: cfg.MCP.SpillDir,
 		Workspace: workspaceSvc,
-		Teams: teamsSvc, Evals: evalsSvc, TicketSources: ticketSrcSvc, AlertRoutes: alertRouteSvc,
+		Teams:     teamsSvc, Evals: evalsSvc, TicketSources: ticketSrcSvc, AlertRoutes: alertRouteSvc,
 		OAuth: oauthMgr, Oidc: oidcClient,
 		Authn: authn, TrustedProxies: trustedCIDRs,
 	})

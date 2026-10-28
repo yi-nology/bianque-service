@@ -11730,3 +11730,31 @@ api-body-types-check ✅ · 全量 go test 零失败（含 biz 层路由登记�
 **门禁**：architecture-check ✅（policy 备注登记 tools/sshx 复用口径）· rbac-check ✅ ·
 全量 go test 零失败 · 前端 vitest 109 文件 809 测试绿 · eslint 0 error · tsc 通过 ·
 console-build + go build 成对通过。
+
+#### 8.97.13 阶段五收口：工作区失效信号（补 octop 的缺口）已落地
+
+**octop 的缺口**（台账 §8.97.1 实测）：全仓 `workspace_changed` 类信号 **0 命中**
+⇒ agent 写完文件，工作区树**必须手动刷新**才可见。
+
+本仓补上，且⭐ **不新增后端事件类型**——改为**复用已有的 `tool_call` 事件**（它本来
+就带工具名）：
+
+- **为什么不上 `bq_event` 新事件类型**：事件词表单源于**上游 agent-harness**
+  （`eventbus.go`）⇒ 本仓新增事件类型要么走上游发版（版本地板 + 发版流程），
+  要么在本地私开一套词表（⇒ 两个事实源）。复用已有事件的**工具名**是零成本等价物。
+- **判定面单源**：`components/workbench/workspace/workspaceEvents.ts` 的
+  `WORKSPACE_MUTATING_TOOLS` 集合（哪些工具会改写目标机文件系统）——
+  新增此类工具**只改这一处**。
+- ⭐ **不解析 args**：只要工具命中即失效（读文件也失效）。理由：① args 在事件面被
+  截断（`CapToolArgs=500B`）⇒ 解析 action 可能被切掉而**静默漏判**；
+  ② 读文件后多刷一次树，代价只是一次目录列举 ⇒ **误失效远优于漏失效**。
+- **树失效动作**：清空已加载的子节点 + 重载根目录（展开时按需重新拉）；
+  另配**手动刷新按钮**兜底（自动化之外的可靠通道）。
+
+**判据**：`components/workbench/workspace/workspaceEvents.test.ts` 6 条（文件工具命中
+/ 非文件工具不判 / 非 tool_call 不判 / 缺工具名不判 / **截断的 args 仍命中**
+（钉住「不解析 args」这条设计）/ 集合非空且含 file_manager）。
+
+**门禁**：**ci-verify 22 道门禁全绿（exit 0）**（含 architecture-check / rbac-check /
+api-body-types-check / 全量 go test / 前端 vitest 109 文件 809 测试 / eslint / tsc /
+config-ref / 台账段号 / CI 门禁面一致性等）。

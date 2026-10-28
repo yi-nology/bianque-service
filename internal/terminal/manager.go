@@ -166,7 +166,8 @@ func (m *Manager) SetHostResolver(fn func(ctx context.Context, sessionID, identi
 // IssueTicket 签发一次性票据。
 //
 // @param target 会话目标：TargetLocal=本机；否则由 hostResolver 从 sessionID 解析
-//               （**客户端不能指定任意主机**——那是横向移动面）。
+//
+//	（**客户端不能指定任意主机**——那是横向移动面）。
 func (m *Manager) IssueTicket(ctx context.Context, user, sessionID, identity, role, target string) (string, time.Time, string, error) {
 	if !m.cfg.Enabled {
 		return "", time.Time{}, "", ErrDisabled

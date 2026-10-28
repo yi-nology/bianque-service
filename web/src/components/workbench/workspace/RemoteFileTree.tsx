@@ -3,17 +3,20 @@
 // ⭐ 懒加载：后端只提供**单层列目录**（`ls -la`），前端按需展开⇒组装成树
 // （与 octop 同款：后端保持简单，树的组装在前端）。
 // ⭐ 路径安全在服务端（ShellQuote + 主机归属）；前端**不拼 shell 片段**。
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Spin, Tooltip } from 'antd';
 import {
   FileOutlined,
   FolderOpenOutlined,
   FolderOutlined,
   LinkOutlined,
+  ReloadOutlined,
 } from '@ant-design/icons';
 import { listWorkspaceFiles } from '../../../api/workspace';
 import type { WorkspaceEntry } from '../../../api/workspace';
 import { errMsg } from '../../../api/client';
+import { useSessionStore } from '../../../store/sessionStore';
+import { isWorkspaceMutatingCall } from './workspaceEvents';
 
 interface TreeNode {
   key: string;
@@ -39,6 +42,8 @@ export function RemoteFileTree({ sessionId, onOpenFile }: RemoteFileTreeProps) {
   const [err, setErr] = useState<string | null>(null);
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
   const [selected, setSelected] = useState<string | null>(null);
+  // version 失效计数：Agent 改写文件后自增 ⇒ 树重载（补 octop 的手动刷新缺口）。
+  const [version, setVersion] = useState(0);
 
   const load = useCallback(
     (path: string): Promise<WorkspaceEntry[]> =>
@@ -78,7 +83,23 @@ export function RemoteFileTree({ sessionId, onOpenFile }: RemoteFileTreeProps) {
     return () => {
       alive = false;
     };
-  }, [load, sessionId]);
+  }, [load, sessionId, version]);
+
+  // ⭐ 失效信号：Agent 改写目标机文件（tool_call 命中文件工具）⇒ 树重载。
+  // 见 workspaceEvents.ts 的判据说明（不解析 args ⇒ 无截断漏判面）。
+  const events = useSessionStore((s) => s.events);
+  const seenToolCallID = useRef(0);
+  useEffect(() => {
+    for (const ev of events) {
+      if (ev.type !== 'tool_call') continue;
+      if (ev.id <= seenToolCallID.current) continue;
+      seenToolCallID.current = ev.id;
+      if (!isWorkspaceMutatingCall(ev)) continue;
+      // 失效：清空已加载的子节点（标未加载）⇒ 展开时重新拉。
+      setRoots((prev) => clearLoaded(prev));
+      setVersion((v) => v + 1);
+    }
+  }, [events]);
 
   // 展开一个目录：按需拉单层。
   const toggle = useCallback(
@@ -133,10 +154,36 @@ export function RemoteFileTree({ sessionId, onOpenFile }: RemoteFileTreeProps) {
   }
 
   return (
-    <div className="ws-tree">
-      {renderNodes(roots, expanded, selected, toggle, openFile)}
+    <div className="ws-tree-wrap">
+      <div className="ws-tree-head">
+        <span className="ws-tree-head-label mono">目标主机文件</span>
+        <Tooltip title="重新列举目录">
+          <button
+            type="button"
+            className="ws-tree-refresh"
+            onClick={() => {
+              setRoots((prev) => clearLoaded(prev));
+              setVersion((v) => v + 1);
+            }}
+            aria-label="刷新目录"
+          >
+            <ReloadOutlined />
+          </button>
+        </Tooltip>
+      </div>
+      <div className="ws-tree">{renderNodes(roots, expanded, selected, toggle, openFile)}</div>
     </div>
   );
+}
+
+/** clearLoaded 把所有已加载的子节点标记为未加载（下次展开重新拉）。 */
+function clearLoaded(nodes: TreeNode[]): TreeNode[] {
+  return nodes.map((n) => ({
+    ...n,
+    loaded: false,
+    loading: false,
+    children: n.children ? clearLoaded(n.children) : undefined,
+  }));
 }
 
 /** 就地把某节点标成加载中。 */

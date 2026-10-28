@@ -1,8 +1,10 @@
 // PTY / 远端 shell 会话（批次四百五十五）。
 //
 // ⭐ 两种传输、同一套会话语义：
-//   · 本机：creack/pty 起一个本地 shell；
-//   · 目标主机：sshx 连过去开一条交互式 shell（等价 `ssh -t host`）。
+//
+//	· 本机：creack/pty 起一个本地 shell；
+//	· 目标主机：sshx 连过去开一条交互式 shell（等价 `ssh -t host`）。
+//
 // 渲染层（前端 TerminalView）**完全不变**——这正是「渲染层不认传输层」这条
 // 分层纪律的红利。
 //

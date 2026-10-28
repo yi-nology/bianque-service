@@ -60,9 +60,9 @@ type Deps struct {
 	// Workspace 工作区面（批次四百五十五）：会话目标主机的远端只读文件视图
 	// （目录列举 + 文件读取；走 terminal-assistant 的 file_manager）。
 	Workspace *service.WorkspaceSvc
-	KB            rag.KnowledgeService   // 知识检索（K2 控制台知识页；nil=knowledge.dir 未配置/不可用；实现=rag.Local 或 rag.MilvusStore，rag.backend 选择）
-	KBDir         string                 // knowledge 目录（索引文档计数展示用）
-	SpillDir      string                 // 溢出存档根目录（批三百零一，控制台取回面；conf mcp.spill_dir 归一化值）
+	KB        rag.KnowledgeService // 知识检索（K2 控制台知识页；nil=knowledge.dir 未配置/不可用；实现=rag.Local 或 rag.MilvusStore，rag.backend 选择）
+	KBDir     string               // knowledge 目录（索引文档计数展示用）
+	SpillDir  string               // 溢出存档根目录（批三百零一，控制台取回面；conf mcp.spill_dir 归一化值）
 	// KBPlane 知识文档管理面（批次二百三十四，行业对标 Dify/FastGPT 文档管理）：文档
 	// CRUD 的文件/向量双面操作缝。nil=旧形态（仅检索面），写端点 503 明示而非静默。
 	KBPlane *KBMeta

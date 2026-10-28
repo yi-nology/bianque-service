@@ -135,18 +135,33 @@ func cmdInstall(args []string) error {
 	if err != nil {
 		return err
 	}
+	// ⭐ 装前把包**复制到临时副本**，在副本上落 provenance 账——**绝不写源目录**。
+	//
+	// 修复的根因（hub 侧 2026-10-28 记录在案、那边只能「剔除回滚」，markettool 侧
+	// 待修）：旧实现直接对 packDir（= **源包目录**）写 provenance.json ⇒
+	// `--url <本地目录>` 时**把用户的源仓改了**（base_url 变成本地路径、
+	// resolved_commit/ref 被改写）⇒ 装包动作污染了源仓。
+	//
+	// 修法：复制到临时副本 → 副本上落账 → 全流程用副本（API 模式上传副本、
+	// 落盘模式拷副本、迷你包从副本派生）⇒ **源目录零写入**。
+	// 锁校验仍针对 hub 原件（verifyLockAt 在此之前，校验的是原件）。
+	stagedPack, stagedCleanup, err := stagePackCopy(packDir)
+	if err != nil {
+		return err
+	}
+	defer stagedCleanup()
 	// 版本落账（批次一百三十九，G3）：装前把 resolved ref/commit 与源包版本写进
 	// provenance.json——装完可回答「装的是哪个 commit」，outdated/血缘漂移提示消费
 	// 该账。须在 verifyLockAt 之后（锁校验针对 hub 原件，落账是其上的客户端增强）；
 	// 派生迷你包经 deriveExpertPack 承接同字段。
-	if err := enrichProvenance(packDir, hubURL, *ref, bundleCommit, name, packVer); err != nil {
+	if err := enrichProvenance(stagedPack, hubURL, *ref, bundleCommit, name, packVer); err != nil {
 		return err
 	}
 	if ver != packAPIVersion {
 		return fmt.Errorf("包 %s api_version=%d 与平台契约 %d 不兼容", name, ver, packAPIVersion)
 	}
 	if *expertAll {
-		sums, err := packExperts(packDir)
+		sums, err := packExperts(stagedPack)
 		if err != nil {
 			return err
 		}
@@ -193,7 +208,7 @@ func cmdInstall(args []string) error {
 
 	if len(experts) > 0 {
 		for _, e := range experts {
-			dir, dname, dcleanup, err := deriveExpertPack(packDir, e, hubURL)
+			dir, dname, dcleanup, err := deriveExpertPack(stagedPack, e, hubURL)
 			if err != nil {
 				return err
 			}
@@ -214,9 +229,9 @@ func cmdInstall(args []string) error {
 		return nil
 	}
 	if tgt.API != "" {
-		return apiInstall(tgt.API, tok, usr, pwd, packDir, name, *upload, consent)
+		return apiInstall(tgt.API, tok, usr, pwd, stagedPack, name, *upload, consent)
 	}
-	return destInstall(tgt.Dest, packDir, name, hubURL, *force)
+	return destInstall(tgt.Dest, stagedPack, name, hubURL, *force)
 }
 
 // resolveBundle 本地路径直接用；URL 走 git 浅克隆到临时目录。
@@ -239,7 +254,7 @@ func resolveBundle(url, ref string) (string, func(), error) {
 	cmd := exec.Command("git", args...)
 	if out, err := cmd.CombinedOutput(); err != nil {
 		os.RemoveAll(tmp)
-		return "", nil, fmt.Errorf("git clone 失败: %v\n%s", err, out)
+		return "", nil, fmt.Errorf("git clone 失败: %v\n%s%s", err, out, cloneErrorHint(url))
 	}
 	return tmp, func() { os.RemoveAll(tmp) }, nil
 }
@@ -678,6 +693,49 @@ func enrichProvenance(packDir, srcURL, ref, commit, packName, packVersion string
 		return err
 	}
 	return os.WriteFile(filepath.Join(packDir, "provenance.json"), append(out, '\n'), 0o644)
+}
+
+// cloneErrorHint 克隆失败时的可诊断提示。
+//
+// ⭐ 「exit status 128」极难自查：最常见的根因是**本机 git 的 URL 改写规则**
+// （`url.<x>.insteadOf`）把 HTTPS 悄悄改成了 SSH ⇒ 端口/凭据/网络路径全变。
+// 实测（2026-10-28）：本机配了 `url.git@github.com:.insteadOf https://github.com/`，
+// 而 ~/.ssh/config 又把 github.com 指到 ssh.github.com:443 ⇒ 443 入口不通 ⇒
+// 报「exit status 128 / Connection to 20.205.243.160 port 443 timed out」——
+// 没人会从这行字联想到「你的 URL 被改写了」。
+//
+// ⇒ 失败时把**实际生效的改写规则**摊开，用户一眼能看出自己请求的 URL 去了哪。
+func cloneErrorHint(url string) string {
+	out, err := exec.Command("git", "config", "--get-regexp", `^url\..*\.insteadof$`).Output()
+	if err != nil || len(out) == 0 {
+		return ""
+	}
+	var b strings.Builder
+	b.WriteString("\n—— 诊断：本机 git 配置了 URL 改写规则（insteadOf），实际克隆目标已被改写：\n")
+	for _, line := range strings.Split(strings.TrimSpace(string(out)), "\n") {
+		b.WriteString("   " + line + "\n")
+	}
+	b.WriteString(fmt.Sprintf("   你请求的 URL：%s\n", url))
+	b.WriteString("   想绕过改写：显式用 SSH/直连地址，或临时清空该规则（git -c url.<x>.insteadOf=）。\n")
+	return b.String()
+}
+
+// stagePackCopy 把包目录复制到临时副本（装前落账用）。
+//
+// ⭐ 存在的理由：装包动作**不得写源目录**——源可能是用户的源仓（--url <本地目录>）
+// 或 hub 克隆；写它就是把「装」变成了「改源」。
+func stagePackCopy(packDir string) (string, func(), error) {
+	tmp, err := os.MkdirTemp("", "bq-pack-*")
+	if err != nil {
+		return "", func() {}, err
+	}
+	cleanup := func() { _ = os.RemoveAll(tmp) }
+	staged := filepath.Join(tmp, "pack")
+	if err := copyTree(packDir, staged); err != nil {
+		cleanup()
+		return "", func() {}, err
+	}
+	return staged, cleanup, nil
 }
 
 func copyTree(src, dst string) error {

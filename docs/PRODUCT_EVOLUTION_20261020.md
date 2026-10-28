@@ -11962,3 +11962,45 @@ mcpkit 是**装配缺省面**（空=不授予）⇒ 契约面**不必**改（改
 **判据**：`internal/mcpclient/toolspec_test.go` 4 条（空 allow ⇒ 显式 AllowAll /
 非空 allow ⇒ 按名取且**不**置 AllowAll（否则白名单被忽略 ⇒ 破坏性工具被授予）/
 探测面显式全给 / 工具名两种形态）+ `web/src/utils/toolName.test.ts` 5 条。
+
+#### 8.97.18 工具授权面收敛：hub 侧早已做完，本仓欠同步 + 顺带修掉一个真 bug
+
+**先纠正上一轮的建议**：我说「起 hub 侧清理清单」⇒ 实跑发现**前提不成立**：
+hub 侧**早已全部收敛完**——`0f5ca15`（十包最小权限清扫：cicd-ops/db-ops/docker-ops/
+gitlab-ops/k8s-ops/mw-ops/n8n-ops/nginx-ops/obs-ops/web-ops 十一分析专家 + web-inspector
+显式 8 工具白名单）与 `f7893f3`（oo-devops 31 专家显式化，hub 侧 1.3.0）。
+⇒ **本仓欠的是同步**，不是清理。
+
+**同步前的分歧点查清（避免把「改内容」做成「改快照」）**：
+- `bq-markettool outdated` ⇒ **只有 `oo-devops` 落后**（本地 1.2.0 → hub 1.3.0），
+  其余十包**已一致**（0f5ca15 那次已同步过）⇒ 本轮要做的只有这一个包。
+- 收敛效果实跑验证：pack-lint 的「最小权限」告警 **34 → 3**；剩的 3 条是
+  `web-inspector` **显式**授予 browser-ops 执行档三件套（click/type/eval）——hub
+  侧明写这是**刻意保留**的设计（技能钉扎的执行档；browser-ops server 治理缺省硬关，
+  装包≠开洞）⇒ 属设计内、非债。⭐ 但告警面**目前不区分「刻意保留」与「真超授」**
+  ⇒ 长期挂着会稀释告警效力（狼来了效应）——后续可给 hub 侧加显式标记分级。
+
+**⭐ 顺带修掉 hub 侧点名的那个 markettool 待修 bug**（「install --url <本地目录>
+会把 provenance.json 回写源仓」）：
+- 根因：装前直接对 `packDir`（= **源包目录**）写 provenance.json ⇒
+  `--url <本地目录>` 时**把用户的源仓改了**（base_url 变本地路径、resolved_ref/commit
+  被改写）⇒ 装包动作污染了源。
+- 修法：**装前把包复制到临时副本**，在副本上落账，全流程用副本（API 模式上传
+  副本 / 落盘模式拷副本 / 迷你包从副本派生）⇒ **源目录零写入**。
+- 实测证据：装前后 hub 的 `packs/oo-devops/provenance.json` **sha256 逐字节不变**
+  且 `git status` 干净；目标侧落账完整（pack_version 1.3.0 + resolved_ref/commit）。
+- 判据：`install_provenance_test.go` 3 条（落账只落在副本上·源逐字节不变 /
+  副本含源全部文件且不同目录 / clone 失败提示含请求 URL 与改写规则）。
+
+**⭐ 顺带补一条「exit status 128」的可诊断性**：克隆失败常因**本机 git 的 URL 改写
+规则**（`url.<x>.insteadOf`）把 HTTPS 悄悄改成 SSH ⇒ 端口/凭据/网络路径全变。
+本机实测：`url.git@github.com:.insteadOf https://github.com/` + `~/.ssh/config` 把
+github.com 指到 ssh.github.com:443 ⇒ **443 入口不通**（22 口同样不通）⇒ 报
+「Connection to 20.205.243.160 port 443 timed out」——没人会联想到「你的 URL 被改写」。
+⇒ 失败时把**实际生效的改写规则**与请求的 URL 摊开。
+
+**⚠️ 挂账（本轮不提交）**：`seed-sync` 对内嵌 seed 的 2 项同步（os-basics 的
+chain.yaml + k8s-health/prompt.md）**拆不开**——`skills-lock.json` 是整份
+内容寻址文件，而工作树里**另有并发会话**正在做包替换（kylin-insight → obs-insight）
+⇒ 提交锁就必然把别人的在途替换一并提交；不提交锁则锁与内容漂移（CI 红）。
+⭐ **不做部分暂存**（那正是 §8.14-8.16 事故的成因）⇒ 两项随那个包替换一并提交。

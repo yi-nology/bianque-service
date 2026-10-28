@@ -11999,6 +11999,35 @@ github.com 指到 ssh.github.com:443 ⇒ **443 入口不通**（22 口同样不�
 「Connection to 20.205.243.160 port 443 timed out」——没人会联想到「你的 URL 被改写」。
 ⇒ 失败时把**实际生效的改写规则**与请求的 URL 摊开。
 
+#### 8.97.19 ⭐ 更正上一轮总结的误判：阶段六**已完整**（不是「目标机侧待做」）
+
+上一轮（§8.97.15）我把阶段六写成「◐ 产物版本 diff 已落地；**目标机改动待做**」——
+**这是误判**。实跑核对后确认**目标机侧早已随 §8.97.15 的归档一起落地**：
+
+```
+Agent 调 file_manager write(path)
+  ├─ terminalx：写前 head -c(max+1) 读旧字节 → 落 <root>/<session>/<ref>.old + .meta.json
+  │     （meta 记 path / host / session_id / changed_at / size / truncated）
+  └─ 控制台「改动」tab · 目标机改动子视图
+        listWorkspaceChanges → readWorkspaceChange（改前内容）+ readWorkspaceFile（现读新内容）
+        → diffLines（行级 diff）
+```
+
+⭐ 也就是说：**「改动归档」本来就是「改动 diff」的改前内容来源**——同一份设施，
+两个用途（工作区树失效信号 + 改动 diff 的旧侧）。我上一轮把后者当成「还要再做」
+⇒ 属于「做过的当成没做」的错误，与本轮反复出现的另一类错误（**没做的当成做过**）
+互为镜像，一并记下来：**盘点阶段状态时要逐条对着代码核，不靠记忆下结论。**
+
+四段链路**各有一段判据**（不是端到端一段）：
+| 段 | 判据 | 位置 |
+|---|---|---|
+| 捕获（真跑远端执行面） | 4 条 | `tools/servers/terminalx/archive_test.go` |
+| 落盘格式 | 8 条 | `tools/workspacearchive/archive_test.go` |
+| 读侧（列/读改前内容） | 2 条 | `internal/service/workspace/workspace_svc_test.go` |
+| 行级 diff（可还原性质为主判据） | 9 条 | `web/src/components/workbench/diff/diffLines.test.ts` |
+
+⇒ **六阶段至此全部落地**（阶段一~六，见 §8.97.1~§8.97.15 各段）。
+
 **⚠️ 挂账（本轮不提交）**：`seed-sync` 对内嵌 seed 的 2 项同步（os-basics 的
 chain.yaml + k8s-health/prompt.md）**拆不开**——`skills-lock.json` 是整份
 内容寻址文件，而工作树里**另有并发会话**正在做包替换（kylin-insight → obs-insight）

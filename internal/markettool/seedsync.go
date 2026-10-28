@@ -25,6 +25,9 @@ import (
 	"strings"
 
 	"github.com/oekit/pkg/encoding"
+	"gopkg.in/yaml.v3"
+
+	"git.enjoye.top/enjoydream/bianque/internal/agents"
 )
 
 type syncOp struct {
@@ -75,11 +78,14 @@ func cmdSeedSync(args []string) error {
 			return fmt.Errorf("hub 包 %s 缺 pack.yaml：%s", name, src)
 		}
 		dst := filepath.Join(seedRoot, name)
-		plan, err := planDirSync(src, dst)
+		plan, skipped, err := planDirSync(src, dst)
 		if err != nil {
 			return err
 		}
 		ops = append(ops, plan...)
+		for _, rel := range skipped {
+			fmt.Printf("  跳过（链声明不降级：仓内已是 v3 图模型，hub 侧 v2 由装载期自动迁移兜住）: %s/%s\n", name, rel)
+		}
 	}
 	// 平台速查矩阵：hub knowledge/ → seed _shared/prompts（存在才同步）。
 	if km := filepath.Join(*hub, "knowledge", "platform-matrix.md"); fileExists(km) {
@@ -162,12 +168,45 @@ func writeSkillsLock(seedRoot string) error {
 	return os.WriteFile(filepath.Join(seedRoot, "skills-lock.json"), append(blob, '\n'), 0o644)
 }
 
+// chainSpecWouldDowngrade 这次同步会不会把链声明从 v3 降回 v2。
+//
+// 口径与纪律门禁同源（internal/tooling/guardcheck 的 checkChainSpecVersion）：
+// 顶层 `version` 字段 < agents.GraphVersion 即为 v2。
+func chainSpecWouldDowngrade(src, dst string) bool {
+	srcVer, ok := chainSpecVersion(src)
+	if !ok {
+		return false // 源侧解析不出来 ⇒ 不在此判据面（YAML 坏了归包校验/装载期 fail-fast）
+	}
+	dstVer, ok := chainSpecVersion(dst)
+	if !ok {
+		return false
+	}
+	return dstVer >= agents.GraphVersion && srcVer < agents.GraphVersion
+}
+
+// chainSpecVersion 读链声明的顶层 version 字段（解析失败 ⇒ ok=false）。
+func chainSpecVersion(path string) (int, bool) {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return 0, false
+	}
+	var doc struct {
+		Version int `yaml:"version"`
+	}
+	if err := yaml.Unmarshal(raw, &doc); err != nil {
+		return 0, false
+	}
+	return doc.Version, true
+}
+
 // planDirSync 对齐 dst ≡ src（strip：provenance.json 不进 seed；dst 里的 strip 文件
 // 若存在则删除）。DEL 只允许出现在被替换的包目录内。
-func planDirSync(src, dst string) ([]syncOp, error) {
+func planDirSync(src, dst string) ([]syncOp, []string, error) {
 	strip := func(rel string) bool { return rel == "provenance.json" }
 	srcFiles := map[string]bool{}
 	var ops []syncOp
+	// skipped 记录「因纪律不降级而跳过」的文件（要在计划里显形，不能静默）。
+	var skipped []string
 	err := filepath.WalkDir(src, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
@@ -188,12 +227,21 @@ func planDirSync(src, dst string) ([]syncOp, error) {
 		if !fileExists(target) {
 			ops = append(ops, syncOp{kind: "ADD", src: p, dst: target})
 		} else if !sameFile(p, target) {
+			// ⭐ 链声明**不降级**：仓内 chain.yaml 已按本仓纪律升到 v3 图模型，
+			// 而 hub 侧仍是 v2 树模型（hub 侧由**装载期自动迁移**兜住，那边不需要改）。
+			// 若照常同步 ⇒ 仓内被降回 v2 ⇒ 破本仓的 chain-spec-v3 纪律门禁
+			// （实测：sync 后 guardcheck 立刻报「链声明必须是 v3 图模型」）。
+			// ⇒ 源侧 v2 且目标侧已 v3 ⇒ 跳过该文件（内容差异是**设计内**的）。
+			if rel == "chain.yaml" && chainSpecWouldDowngrade(p, target) {
+				skipped = append(skipped, rel)
+				return nil
+			}
 			ops = append(ops, syncOp{kind: "MOD", src: p, dst: target})
 		}
 		return nil
 	})
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	// dst 有 src 没有的（含 strip 文件）→ 删除对齐。
 	if fileExists(dst) {
@@ -212,11 +260,11 @@ func planDirSync(src, dst string) ([]syncOp, error) {
 			return nil
 		})
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 	}
 	sort.Slice(ops, func(i, j int) bool { return ops[i].dst < ops[j].dst })
-	return ops, nil
+	return ops, skipped, nil
 }
 
 func applySync(ops []syncOp) error {

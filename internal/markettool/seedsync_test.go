@@ -38,7 +38,7 @@ func TestPlanDirSync(t *testing.T) {
 		"provenance.json":  "{}", // seed 侧残留（strip 集）→ DEL 对齐
 	})
 
-	ops, err := planDirSync(hub, seed)
+	ops, _, err := planDirSync(hub, seed)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -69,7 +69,7 @@ func TestPlanDirSync(t *testing.T) {
 	if err := applySync(ops); err != nil {
 		t.Fatal(err)
 	}
-	after, err := planDirSync(hub, seed)
+	after, _, err := planDirSync(hub, seed)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -121,5 +121,60 @@ func TestCmdSeedSyncDryRunNoTouch(t *testing.T) {
 	// 保留名拒绝。
 	if err := cmdSeedSync([]string{"-hub", hubRoot, "-repo", repo, "-packs", "_shared"}); err == nil {
 		t.Fatal("保留名应拒绝")
+	}
+}
+
+// TestSeedSync链声明不降级：仓内 chain.yaml 已是 v3（按本仓纪律升级过），
+// hub 侧仍是 v2（那边由装载期自动迁移兜住）⇒ 同步**不得**把它降回 v2。
+func TestSeedSync链声明不降级(t *testing.T) {
+	hub := t.TempDir()
+	seed := t.TempDir()
+	// hub 侧：v2 树模型（无 version 字段 ⇒ version=0）。
+	if err := os.WriteFile(filepath.Join(hub, "chain.yaml"), []byte("slug: workflow/x\nsteps:\n  - agent: a\n"), 0o644); err != nil {
+		t.Fatalf("写 hub chain.yaml 失败：%v", err)
+	}
+	// 仓内侧：v3 图模型。
+	if err := os.WriteFile(filepath.Join(seed, "chain.yaml"), []byte("slug: workflow/x\nversion: 3\nnodes: []\n"), 0o644); err != nil {
+		t.Fatalf("写仓内 chain.yaml 失败：%v", err)
+	}
+	ops, skipped, err := planDirSync(hub, seed)
+	if err != nil {
+		t.Fatalf("规划失败：%v", err)
+	}
+	for _, op := range ops {
+		if filepath.Base(op.dst) == "chain.yaml" {
+			t.Fatal("链声明被排入同步动作（会降级 v3→v2，破 chain-spec-v3 纪律）")
+		}
+	}
+	found := false
+	for _, rel := range skipped {
+		if rel == "chain.yaml" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("chain.yaml 应被显式跳过（要在计划里显形，不能静默）：skipped=%v", skipped)
+	}
+}
+
+// TestChainSpecWouldDowngrade 判据本体：只在「目标已 v3 且源未 v3」时为真。
+func TestChainSpecWouldDowngrade(t *testing.T) {
+	dir := t.TempDir()
+	v2 := filepath.Join(dir, "v2.yaml")
+	v3 := filepath.Join(dir, "v3.yaml")
+	if err := os.WriteFile(v2, []byte("slug: x\nsteps: []\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(v3, []byte("slug: x\nversion: 3\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if !chainSpecWouldDowngrade(v2, v3) {
+		t.Fatal("v2 → v3 目标应判为降级")
+	}
+	if chainSpecWouldDowngrade(v3, v2) {
+		t.Fatal("v3 → v2 目标不是降级（是升级）")
+	}
+	if chainSpecWouldDowngrade(v2, v2) {
+		t.Fatal("同版本不是降级")
 	}
 }

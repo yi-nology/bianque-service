@@ -37,3 +37,28 @@ func ToolNameMatches(exposed, raw string) bool {
 	}
 	return strings.HasSuffix(exposed, "."+raw)
 }
+
+// RawToolName 暴露名 → **原始工具名**（剥掉 server 命名空间前缀）。
+//
+// ⭐ 为什么需要它（批次四百五十六实测）：mcpkit v0.9.0 起 `tool.Info().Name` 是
+// **暴露名**（`server.原始名`），而本仓多处判据要按**原始名**的语义跑：
+//
+//	· 动词启发式（`agentrun.IsMutatingTool` 按 `_` 分段找 "run"/"delete"…）
+//	  —— 暴露名里动词段被 server 前缀粘住（"ask-ops.run_approved_command" 的
+//	  首段是 "ask-ops.run"）⇒ **变更类工具被判成只读**（实测：裸名 true / 暴露名 false）；
+//	· 只读白名单（`schedulerReadonlyTools` 等）按**裸名**建键。
+//
+// ⇒ 拿暴露名直接判 ⇒ **静默判不出来**（不报错、闸门照过），是比报错更坏的形态。
+//
+// ⭐ 切分规则：按**第一个点**切。server 名来自 `mcp.servers` 的键（平台内均为
+// DNS 标签形态，不含点）；工具名**可以**含点，但它的点在其**后**，不受影响
+// （"ask-ops.foo.bar" ⇒ 原始名 "foo.bar"）。
+func RawToolName(exposed string) string {
+	if exposed == "" {
+		return ""
+	}
+	if i := strings.Index(exposed, "."); i >= 0 && i+1 < len(exposed) {
+		return exposed[i+1:]
+	}
+	return exposed
+}

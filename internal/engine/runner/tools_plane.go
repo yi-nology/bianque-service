@@ -387,7 +387,10 @@ func (r *Runner) InvokeTool(ctx context.Context, req RunRequest, server, name, a
 	}
 	var found tool.InvokableTool
 	for _, t := range res.Tools {
-		if it, ok := t.(tool.InvokableTool); ok && toolName(t) == name {
+		// ⭐ 按「server + 裸名」精确比较（批次四百五十六）：mcpkit v0.9.0 起
+		// Info().Name 是**暴露名**（server.裸名）⇒ 拿裸名直接比**永不成立**
+		// ⇒ 编排面直调恒「工具不可用」（实测）。
+		if it, ok := t.(tool.InvokableTool); ok && toolIsRaw(toolName(t), server, name) {
 			found = it
 			break
 		}
@@ -455,11 +458,27 @@ func (r *Runner) ToolAvailable(server, name string) bool {
 		return false
 	}
 	for _, t := range res.Tools {
-		if _, ok := t.(tool.InvokableTool); ok && toolName(t) == name {
+		// ⭐ 同上：按「server + 裸名」精确比较（暴露名 ≠ 裸名，批次四百五十六）。
+		if _, ok := t.(tool.InvokableTool); ok && toolIsRaw(toolName(t), server, name) {
 			return true
 		}
 	}
 	return false
+}
+
+// toolIsRaw 工具的暴露名是否就是「该 server 的裸名」。
+//
+// ⭐ 形态：暴露名 = server + "." + 裸名（mcpkit v0.9.0 起）。server 已知时
+// **精确比较**最准（不依赖后缀猜测，工具名本身含点时也不误判）。
+// 兼容旧形态（暴露名 == 裸名，无命名空间）⇒ 两种都认。
+func toolIsRaw(exposed, server, raw string) bool {
+	if exposed == "" || raw == "" {
+		return false
+	}
+	if exposed == raw {
+		return true
+	}
+	return exposed == server+"."+raw
 }
 
 // schedulerReadonlyTools 编排面可直调的只读工具白名单（A1 sysprobe / A5 datasources /

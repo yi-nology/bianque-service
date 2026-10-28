@@ -506,9 +506,15 @@ func usageRecordFromAgent(att llm.Attribution, u agentrun.Usage, iteration int64
 // stepToolsetMutating 本步骤工具集经注解校正后是否仍含变更类工具（目录 hints.ReadOnly
 // + 编排面白名单双豁免，与审计门 Mutating 判定同口径）。false=纯只读工具集——
 // agentrun 内部重试守卫放行（重跑不可能重复副作用）。
+//
+// ⭐ 必须按**裸名**判（批次四百五十六）：工具的 Info().Name 是**暴露名**
+// （server.裸名），而动词启发式按 `_` 分段找 "run"/"delete"… ⇒ 暴露名里动词段被
+// server 前缀粘住（"ask-ops.run_approved_command" 首段是 "ask-ops.run"）
+// ⇒ **变更类工具被判成只读** ⇒ 重试守卫放行 ⇒ 已执行过的破坏性命令被**再跑一遍**。
+// 实测：裸名 IsMutating=true / 暴露名 false。只读白名单同样按裸名建键 ⇒ 一并还原。
 func stepToolsetMutating(tools []tool.BaseTool, readonlyTools map[string]bool) bool {
 	for _, t := range tools {
-		name := toolName(t)
+		name := mcpclient.RawToolName(toolName(t))
 		if name == "" {
 			continue
 		}

@@ -157,7 +157,7 @@ func TestSeedSync链声明不降级(t *testing.T) {
 	}
 }
 
-// TestChainSpecWouldDowngrade 判据本体：只在「目标已 v3 且源未 v3」时为真。
+// TestChainSpecWouldDowngrade 判据本体：纯版本比较（目标版本更高 ⇒ 会降级）。
 func TestChainSpecWouldDowngrade(t *testing.T) {
 	dir := t.TempDir()
 	v2 := filepath.Join(dir, "v2.yaml")
@@ -168,11 +168,12 @@ func TestChainSpecWouldDowngrade(t *testing.T) {
 	if err := os.WriteFile(v3, []byte("slug: x\nversion: 3\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
+	// 语义：同步会把 dst（仓内）**覆盖成** src（hub 侧）⇒ src 版本更低才是降级。
 	if !chainSpecWouldDowngrade(v2, v3) {
-		t.Fatal("v2 → v3 目标应判为降级")
+		t.Fatal("src=v2 覆盖 dst=v3 是降级（应判 true）")
 	}
 	if chainSpecWouldDowngrade(v3, v2) {
-		t.Fatal("v3 → v2 目标不是降级（是升级）")
+		t.Fatal("src=v3 覆盖 dst=v2 是升级（应判 false）")
 	}
 	if chainSpecWouldDowngrade(v2, v2) {
 		t.Fatal("同版本不是降级")

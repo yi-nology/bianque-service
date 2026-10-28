@@ -26,8 +26,6 @@ import (
 
 	"github.com/oekit/pkg/encoding"
 	"gopkg.in/yaml.v3"
-
-	"git.enjoye.top/enjoydream/bianque/internal/agents"
 )
 
 type syncOp struct {
@@ -168,10 +166,17 @@ func writeSkillsLock(seedRoot string) error {
 	return os.WriteFile(filepath.Join(seedRoot, "skills-lock.json"), append(blob, '\n'), 0o644)
 }
 
-// chainSpecWouldDowngrade 这次同步会不会把链声明从 v3 降回 v2。
+// chainSpecWouldDowngrade 这次同步会不会把声明**降级**。
 //
-// 口径与纪律门禁同源（internal/tooling/guardcheck 的 checkChainSpecVersion）：
-// 顶层 `version` 字段 < agents.GraphVersion 即为 v2。
+// ⭐ 判据是**纯版本比较**（目标侧 version > 源侧 version ⇒ 是降级），**不引用
+// 平台纪律常量**（agents.GraphVersion）：seed-sync 是内容工具面，不该知道
+// 「链模型第几版算合规」这种平台细节——那是纪律门禁（guardcheck）的事。
+// 纯比较还更通用：任何「声明里有版本号」的同步都能用同一条判据。
+//
+// ⭐ 事实源辨析（别搞反）：**仓内**的 chain.yaml 已按平台纪律升到 v3 图模型，
+// 而 **hub 侧仍是 v2** —— hub 侧**合法**（那边由装载期自动迁移兜住，纪律门禁的
+// 判据面明确排除内容仓）。⇒ 「内容单源」是**内容语义单源**，不是**文件逐字单源**：
+// 平台有纪律时，内嵌快照承载的是「已适配本仓纪律的版本」。
 func chainSpecWouldDowngrade(src, dst string) bool {
 	srcVer, ok := chainSpecVersion(src)
 	if !ok {
@@ -181,7 +186,7 @@ func chainSpecWouldDowngrade(src, dst string) bool {
 	if !ok {
 		return false
 	}
-	return dstVer >= agents.GraphVersion && srcVer < agents.GraphVersion
+	return dstVer > srcVer
 }
 
 // chainSpecVersion 读链声明的顶层 version 字段（解析失败 ⇒ ok=false）。

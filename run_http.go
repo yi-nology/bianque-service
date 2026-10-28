@@ -30,6 +30,7 @@ import (
 	mcpserver "git.enjoye.top/enjoydream/bianque/internal/mcpserver"
 	"git.enjoye.top/enjoydream/bianque/internal/openaicompat"
 	"git.enjoye.top/enjoydream/bianque/internal/service"
+	"git.enjoye.top/enjoydream/bianque/internal/terminal"
 	"github.com/yi-nology/agent-harness/eventbus"
 )
 
@@ -120,6 +121,22 @@ func buildHTTPServer(rootCtx context.Context, cfg *conf.Config, log logx.Logger,
 		log.Infof("访问行为日志已启用（保留 %d 天）", cfg.AccessLog.RetentionDays)
 	}
 	bianqueconsole.Register(h, webDist())
+	// 控制台页面终端面（批次四百五十五）：本机 PTY + WebSocket。
+	// ⭐ 缺省硬关（console.terminal.enabled 缺省 false）——开启即等于把服务端
+	// shell 交给浏览器用户，判定权在管理员手里。端点**恒注册**（缺省时返回明确
+	// 的 403「未开启」而不是 404——404 会让人以为是路径写错）。
+	terminalMgr := terminal.New(terminal.Config{
+		Enabled:     cfg.Console.Terminal.Enabled,
+		Shell:       cfg.Console.Terminal.Shell,
+		IdleTimeout: time.Duration(cfg.Console.Terminal.IdleTimeout),
+		MaxSessions: cfg.Console.Terminal.MaxSessions,
+	}, log)
+	terminal.Register(h, terminalMgr, log)
+	if cfg.Console.Terminal.Enabled {
+		terminalMgr.StartReaper(rootCtx.Done(), time.Minute)
+		log.Warnf("控制台页面终端面已开启（本机 PTY；仅 admin 角色可用；空闲 %s 回收）",
+			terminalMgr.IdleTimeout())
+	}
 	// 健康检查：db 基础项 + 工具面（mcp-tools：command 模式 server 逐个跑本地 selfcheck，
 	// TTL 缓存；url 模式/disabled 跳过）——工具面坏了在 /health 直接显形，不必等首次诊断调用踩雷。
 	// selfcheck:false（第三方 MCP 二进制如 k8sgpt serve --mcp 无 selfcheck 子命令）在此

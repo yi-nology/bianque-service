@@ -10,10 +10,12 @@ require (
 	github.com/cloudwego/eino-ext/components/model/openai v0.1.13
 	github.com/cloudwego/hertz v0.10.6
 	github.com/cloudwego/thriftgo v0.4.5
+	github.com/creack/pty v1.1.24
 	github.com/glebarez/sqlite v1.11.0
 	github.com/golang-jwt/jwt/v4 v4.5.2
 	github.com/google/uuid v1.6.0
 	github.com/gorilla/websocket v1.5.3 // 钉版清 GO-2026-6278（lark SDK 声明 v1.5.0）；批次一百四十三 QQ 通道转直接消费
+	github.com/hertz-contrib/websocket v0.0.1
 	github.com/jackc/pgx/v5 v5.11.0
 	github.com/larksuite/oapi-sdk-go/v3 v3.12.2
 	github.com/mark3labs/mcp-go v1.1.1
@@ -158,7 +160,6 @@ require (
 	github.com/hertz-contrib/requestid v1.1.0 // indirect
 	github.com/hertz-contrib/reverseproxy v1.0.6 // indirect
 	github.com/hertz-contrib/sessions v1.0.3 // indirect
-	github.com/hertz-contrib/websocket v0.0.1 // indirect
 	github.com/jackc/pgpassfile v1.0.0 // indirect
 	github.com/jackc/pgservicefile v0.0.0-20240606120523-5a60cdf6a761 // indirect
 	github.com/jackc/puddle/v2 v2.2.2 // indirect

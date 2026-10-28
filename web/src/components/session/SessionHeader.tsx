@@ -30,6 +30,7 @@ import { SessionControls } from './SessionControls';
 import { ContextCompositionBar } from './ContextCompositionBar';
 import { BrainView } from './BrainView';
 import { HistoryReportsButton } from './HistoryReportsButton';
+import { WorkbenchButton } from '../workbench/WorkbenchButton';
 import { errMsg } from '../../api/client';
 
 // 大脑入口失败红点色（与 utils/brain STATUS_COLORS.error 同值——错误色单源在那边）
@@ -315,6 +316,9 @@ export function SessionHeader({ session, readonly = false }: { session: SessionV
           {!readonly && <ChainTopologyButton session={session} />}
           <BrainButton />
           <HistoryReportsButton />
+          {/* 工作台入口（批次四百五十五）：终端/轨迹/工作区/改动都是**这个会话的
+              上下文**⇒ 入口跟着会话走，不做全局入口、不收进设置页。 */}
+          {!readonly && <WorkbenchButton />}
         </div>
         <div className="session-topbar-meta">
           {/* 断连指示放次行元信息首位：不挤主行行动按钮群，出现/消失不再推移「提炼/链拓扑」 */}

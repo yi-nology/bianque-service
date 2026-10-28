@@ -44,3 +44,16 @@ export function humanSize(n: number): string {
   if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)}KB`;
   return `${(n / 1024 / 1024).toFixed(1)}MB`;
 }
+
+/**
+ * 取某版本的内容**文本**（不触发下载）。
+ *
+ * ⭐ 与 downloadArtifact 的区别：那个走 `<a download>` 会弹浏览器保存框；
+ * 差异视图要的是「读回来算 diff」，不能弹框。同一端点（体直写 + Content-Disposition）
+ * 用 getBlob 取回后转文本即可——**不改后端契约、不加 IDL 端点**。
+ */
+export async function fetchArtifactContent(artifactID: string, version?: number): Promise<string> {
+  const q = version ? `?version=${version}` : '';
+  const blob = await getBlob(`${BASE}/artifacts/${encodeURIComponent(artifactID)}${q}`);
+  return blob.text();
+}

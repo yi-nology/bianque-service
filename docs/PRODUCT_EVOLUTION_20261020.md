@@ -11350,3 +11350,296 @@ token（挂件在**挂载时**就把 token 固定住了）⇒ 只能刷新页面
    与服务端同一份口径）。
 4. **演示页支持 `?workflow=` 预选** ⇒ 「试一试」直达那一条；
    同时启动路径改为**校验 token 通过后才挂载挂件**（原先先挂载再校验 ⇒ 半残挂件先行）。
+
+### 8.97 本轮（2026-10-28 09:15–10:40）：**控制台运维工作台：停靠面板 + 运行轨迹 + 页面终端 + 工作区 + 改动 diff**（批次四百五十五）
+
+> 起点是用户一句「拉下 tencent-octop 代码，学习他的页面终端、运行轨迹、修改文件、
+> 工作区展示那块布局」，随后「全部都规划弄，落文档，写台账，然后进行」。
+> ⇒ 本轮先做**对标侦察 + 落文档 + 落台账**，再按阶段实施。
+>
+> ⚠️ 批次号：**四百五十四已被 §8.96 占用**（2026-10-27「外部接入面在 215 上
+> 生产」批次，其 BATCHES.md 条目尚未落库）⇒ 本批取 **四百五十五**。
+> **纪律**：多会话并行共用 master，**领号前必须同时查台账与 BATCHES.md**
+> （只查 BATCHES.md 会漏掉「台账已用、批次表未登记」的号）。
+
+#### 8.97.1 对标侦察：Octop 四块能力的实读结论（**含三条「它也没有」的缺口**）
+
+Octop 源码已克隆到 `/Users/zhangyi/my_project/Octop`（`TencentCloud/Octop`，MIT；
+Python/FastAPI 后端 + `dashboard/` React18+TS+Vite+antd 前端）。三路只读侦察 +
+主会话复核，结论如下（**关键项均已实读复核，非仅信侦察报告**）：
+
+1. **四块不在同一页面，靠三层布局宿主串起来**：`MainLayout`（keep-alive 手动
+   挂载，路由 `element: null` 不进 React Router 树）→ `Workbench`（browser/
+   terminal 并列 tab）→ Chat 页右侧 `ChatDock`（files/workspace/browser/terminal/
+   knowledge/toolUi **7 种 tab**，可 right/bottom/popup 三模式）。
+   ⇒ **最关键的认知**：终端/工作区/文件/浏览器是**同一面板体系的不同 tab**，
+   不是四个页面各塞一块。
+2. **页面终端三层零重叠**：`Terminal/index.tsx`（壳）→ `TerminalView.tsx`
+   （xterm 渲染层，**完全不知道 WebSocket 存在**）→ `useTerminal.ts`（会话层，
+   进程级单例 store + `useSyncExternalStore`）。硬证据：`RemoteAndroid/AdbShellPanel`
+   复用同一个 `TerminalView` 只换传输层 ⇒ 分层是真的。
+3. **运行轨迹六件套**：`TrajectoryDrawer`（唯一状态持有者）→ Toolbar / Timeline
+   （三泳道）/ Ledger / Inspector / MetricsBar；数据源是 `trajectory_events`
+   表 + SSE 增量（**REST 一次性 + SSE**，不是 WS、不是轮询）。
+   值得抄的是 `useTrajectorySession` 的**代数值守卫**（`sessionGenRef` 单调递增，
+   异步回调先比对代数再丢弃）⇒ 切线程与在途请求彻底解耦。
+4. ⭐ **Octop 自身的三处缺口（本批不能照抄成「范式」）**：
+   - **无 diff 视图**：`package.json` 无任何 diff 库、全仓无 `DiffEditor`
+     ⇒「改了文件」只是路径清单（`edited_files` → dock 的 files tab），**用户
+     看不到改了什么**。
+   - **工作区树不随 Agent 写文件自动刷新**：全仓 `workspace_changed` /
+     `file_changed` / `files_changed` **0 命中**（无 SSE、无轮询、无失效信号）
+     ⇒ agent 写完文件必须手动点刷新才出现在树里。
+   - **轨迹时间轴默认是瀑布图不是真时间轴**：`duration` 模式下 `cursor = end`
+     累加 ⇒ span **永不重叠**；且**时长是按 payload 体积估算的**
+     （assistant = `120 + size*2` ms），**不是测量** ⇒ 不可当性能数据。
+     utils 里已有用真实 `ts` 的 `"actual"` 并发模式，**但 Drawer 从不暴露**
+     （`mode = durationOn ? "duration" : "sequence"`）。
+5. ⭐ **Octop 的终端输出有 CJK 乱码缺陷**：服务端逐块独立
+   `data.decode("utf-8", errors="replace")`（`terminal.py:360`），**全仓无增量
+   解码器** ⇒ 3 字节 CJK 字符被读边界切开就变 `U+FFFD`。
+   ⇒ 本仓实现必须用增量解码器 + 单测钉住。
+6. **另两条必须避开的**：Autopilot 超时被静默吞掉（i18n 有 `autopilotTimeout`
+   文案但**全仓零引用**＝有文案没实现）；Autopilot **无人值守执行 LLM 生成的
+   命令**（无确认、无审批、无 dry-run）。
+
+#### 8.97.2 ⭐ 落点决策：形态照 Octop，落点改扁鹊（用户拍板三项全要）
+
+Octop 的终端/工作区是**本机**语义，扁鹊是**远程诊断**平台（专家跑在目标主机上）。
+三个决策点由用户拍板：**终端本机先做、目标主机后续；工作区远端树 + 产物区
+两个子视图；diff 两侧都做**。据此定的分期与判据：
+
+| 阶段 | 内容 | 后端改动 |
+|---|---|---|
+| 一 | 停靠面板骨架（宿主 + 4 个空壳 tab） | 无 |
+| 二 | 运行轨迹（时间轴 + 账本 + 检视 + 指标条） | **无**（复用已有事件流） |
+| 三 | 页面终端·本机 PTY | 新模块 `internal/terminal` |
+| 四 | 页面终端·目标主机 SSH | 同上（复用 terminalx 会话池 + 危险命令闸门） |
+| 五 | 工作区（远端树 + 产物区） | 新端点（走 terminalx `file_manager`） |
+| 六 | 改动 diff（artifact 版本 + 目标机文件改动） | 目标机改动需留痕 |
+
+#### 8.97.3 ⭐ 扁鹊侧地基盘点：**比预期好，阶段二可以零新端点**
+
+对标前先盘本仓（否则会照抄 Octop 形态而重复造已有能力）：
+
+1. **事件流已完备** ⇒ 阶段二**零新端点**：`GET /api/v1/sessions/{id}/events
+   ?format=json&after={cursor}&limit=500`（回填，`EVENT_PAGE_SIZE=500`、
+   `EVENT_PAGE_CAP=10`）+ SSE `/events`（`?after=` 续传 + 指数退避重连
+   1s→8s 封顶）。`web/src/hooks/useSessionEvents.ts` 已在消费。
+   ⇒ **轨迹与对话流必须同源同游标**（否则出现「对话里已见工具调用、轨迹里还
+   没有」的双源不一致）⇒ 轨迹面板订阅 `sessionStore` 已有事件，**不自建流**。
+2. **事件面比 Octop 的 trajectory 还丰富**：`bq_event` 既有 step 生命周期
+   （`step_started`/`step_finished`，含 `latency_ms`）也有审批
+   （`approval_requested`/`decided`/`expired`）、链节点拓扑
+   （`chain_node`/`chain_graph_*`）、`tool_call`/`tool_result`（带 `CallID` 可配对）、
+   `llm_usage`/`model_fallback`/`todo_updated` ⇒ 轨迹的 kind 分类直接落在
+   已有事件类型上，**不需要新事件类型**（除阶段五的 `workspace_changed`）。
+3. **SSH 侧能力已齐**：`tools/servers/terminalx` 有**会话池**（`pool.go`，TTL
+   1800s）、**危险命令闸门**（`safety.go`/`safety_rules.go`）、**审计**
+   （`audit.go`）、**`file_manager`**（read/write/delete/list/chmod，写走
+   `printf %s '<base64>' | base64 -d > path` 的 stdin 编码）⇒ 阶段四/五
+   **不重写 SSH**。
+4. **`ls -la` 长格式解析器已存在**：`tools/servers/securityx/parsers/complex.go`
+   的 `ParseLSLong` ⇒ 远端文件树不重写解析。
+5. **产物面端点已存在**：`idl/artifact.thrift` 有 `ListSessionArtifacts` /
+   `DownloadArtifact`（按 version 取）⇒ 产物区与 artifact 版本 diff **零新增 IDL**。
+6. **WS 依赖已在**：`github.com/gorilla/websocket v1.5.3` 已是直接依赖
+   （企微通道在用）⇒ 阶段三/四**不引入新的 WS 依赖**。
+7. ⭐ **架构红线对阶段四有实质影响**：`internal/service` 若直接 import
+   `tools/sshx` 会形成 service→tools 的反向链（`tools` 未登记为 policy 模块，
+   门禁看不见 ⇒ **隐性债**）。⇒ 正解是终端能力收口在 `internal/service/terminal`
+   （经 `mcpclient` 调 terminalx 的 MCP 工具，与 `hostdiag` 探针同款），
+   **不直接 import `tools/sshx`**。本机 PTY 则是独立模块 `internal/terminal`
+   （PTY fd / WS 连接是**系统资源面**，且**缺省硬关**——独立成模块让
+   「关掉它」在装配面一眼可见）。
+
+#### 8.97.4 落文档
+
+- 新增 `docs/CONSOLE_WORKBENCH_DESIGN.md`（实现契约，非愿望清单）：总体架构、
+  四阶段行为契约、投影模型、WS 帧协议、**Octop 三个缺陷的修法**、policy 登记
+  清单、**明确不做的事**（照抄 duration 瀑布轴 / 照抄无 diff 路径清单 / 照抄
+  逐块 UTF-8 解码 / 照抄 Autopilot 无人值守 / 把工作区做成本机目录 / 引入前端
+  diff 库）。
+- 新增 policy 登记项（`terminal` 模块 + `web-fetch-client-only` 的 WS 豁免
+  面 + 拆除条件）——**先改 policy 再写代码**。
+
+#### 8.97.5 本轮纪律复述（写下来防重复踩）
+
+1. **侦察结论必须实读复核**：本轮对「Octop 无 diff」「工作区无刷新信号」
+   「duration 是瀑布图」「逐块 UTF-8 解码」「`actual` 模式未暴露」五项**逐条
+   实跑复核**（`grep` + `sed` 看源码）才写进台账 ⇒ 子代理产出是**线索**，
+   「确实有问题」这一步必须自己给。
+2. **照抄前先盘自己的地基**：扁鹊已有事件流 / SSH 会话池 / `ls -la` 解析器 /
+   artifact 端点 / WS 依赖 ⇒ 阶段二**零新端点**。**不盘就照抄＝重复造轮子
+   且引入反向依赖**（service→tools 是门禁看不见的隐性债）。
+3. **领号要同时查两处**：台账 + BATCHES.md。只查后者会撞上「台账已用、
+   批次表未登记」的号（本轮实测：四百五十四正是这种状态）。
+
+
+#### 8.97.6 阶段一 + 阶段二实况（已落地并过门禁）
+
+**阶段一（停靠面板骨架）**——新增 `web/src/components/workbench/`（宿主 + 4 个
+tab 壳 + 拖拽 hook + 空态壳）、`web/src/store/workbenchStore.ts`（zustand 状态：
+开关/位置/尺寸/tab 集合 + localStorage 落盘）、`web/src/styles.css` 工作台样式段；
+改 `web/src/App.tsx`（会话页挂 `WorkbenchDock`）与 `web/src/components/session/
+SessionHeader.tsx`（**工作台入口按钮**）。
+
+- ⭐ **入口位置纪律落地**：入口放在**会话头**（被操作的对象旁边），不做全局入口、
+  不收进设置页——终端/轨迹/工作区/改动全是**这个会话的上下文**。
+- ⭐ **状态用 zustand 而非组件内 state**：会话头的按钮与面板本体是两处不相邻的
+  组件，必须共享同一份开关状态（house style：同 sessionStore/assetNavStore）。
+- ⭐ **拖拽期绕过 React**：resize 时直接改面板 DOM 的 `style.width/height`，
+  pointerup 才进 state + 落盘（否则每次 pointermove 重渲染整棵会话树——树里有
+  markdown 预览、iframe、图表）。拖拽期给面板打 `data-dock-resizing="1"`
+  供后续 Monaco/预览冻结用。
+- ⭐ **移动端强制 bottom 但不写持久化**（`forceMode` vs `setMode` 分离）：移动端
+  强制底栏是**布局事实**不是用户偏好，回桌面端仍按用户上次选的 right 走。
+- **判据**：`web/src/store/workbenchStore.test.ts` 7 条（尺寸夹取/非法值回落/
+  tab 增删/关到空不塌/forceMode 不写盘/commitSize 落盘/setOpen 落盘），
+  **变异 2/2 全杀**（① forceMode 改成写持久化 ⇒ 红；② clampDockSize 去掉下限 ⇒
+  红 2 条），还原复绿。
+
+**阶段二（运行轨迹）**——新增 `web/src/components/workbench/trajectory/`：
+`trajectoryModel.ts`（判定面单源）+ `TrajectoryTimeline/Ledger/Inspector/
+MetricsBar.tsx` 四件套；`tabs/TrajectoryTab.tsx` 组装。
+
+- ⭐ **零新后端端点**：数据源是 `sessionStore.events`（左侧时间线消费的**同一份**
+  事件）⇒ **轨迹与对话流同源同游标**，不会出「对话里已见工具调用、轨迹里还没
+  有」的双源不一致。REST 回填（`/sessions/{id}/events?format=json&after=`）与
+  SSE 增量（`?after=` 续传 + 退避重连）**本仓早已有**（`useSessionEvents`）。
+- ⭐ **两处刻意不抄 octop**：① **真时间轴**——横轴=实测时刻、span 宽=实测
+  `latency_ms`，**没有实测耗时就不画宽度，绝不按 payload 体积估算**（octop 的
+  duration 模式时长是编的，不可当性能数据）；② **tool_call/tool_result 按
+  `call_id` 合成一行**（账本里工具名与结果分开两行会让人看不清「调用了几次」），
+  `call_id` 缺失时**不合并**（错配比不分更坏）。
+- ⭐ **账本虚拟滚动**：octop 的账本零虚拟化 + 每帧全量重算（其性能热点）⇒ 本仓
+  用定高行 + 视口窗口化（overscan 8）。
+- ⭐ **指标口径单源**（`aggregateMetrics` 一处算）：「环节」= distinct step_id
+  数（**不是**事件总数——octop 同屏两种口径会让人对不上数）；「轮次」= 输入
+  事件数；「工具调用」= 调用事件数。
+- ⭐ **语义色板固定**（不跟主色派生）：输入=绿/模型=蓝/环节=玫瑰（主色，承担
+  品牌感）/工具=琥珀/审批=紫/链=青/失败=红——与扁鹊既有的四色语义偏好一致。
+
+#### 8.97.7 ⭐ 又一次踩到「变异没打到点上」——判据有洞，靠变异才发现
+
+轨迹模型首轮 9 条判据，跑三处变异：合并（红）/ 步骤口径（红）/ **「无实测耗时
+按体积估算」（绿——变异存活）**。
+
+- **根因**：我的变异改在 `tool_result` 分支（`durationMs = num(latency_ms) ?? …`），
+  而那条测试只造了「**没有** tool_result」的用例 ⇒ 被变异的行**根本没被执行** ⇒
+  变异存活不是判据弱，是**判据没覆盖那个分支**。
+- **修法**：补两条打在该分支上的用例——「tool_result 缺 latency_ms ⇒ 耗时不估算」
+  与「step_finished 缺 latency_ms ⇒ 耗时不估算」。补后重放：**两处变异皆红**，
+  11 条全绿。
+- ⭐ **纪律再确认（与批次二百九十四同源）**：**变异必须打在「判据真正读取的量」
+  上**。「变异存活」的第一解释不是「判据没用」，而是「**判据没覆盖那条路径**」——
+  两者处置完全不同（前者要改判据，后者要改实现）。本轮若省掉这次变异，
+  就会带着一个「保证不估算时长、实际却在估算」的实现进生产。
+
+#### 8.97.8 阶段三实况：页面终端·本机 PTY（已落地并过门禁 + 真链路实跑）
+
+**后端**：新增模块 `internal/terminal`（policy 已登记 `id: terminal`，
+`requires: [auth, ext:github.com/oekit]`——外部叶子包 hertz / hertz-contrib/websocket /
+creack/pty 按本文件既有口径**默认放行**，不扩受管面：hertz 是横切全仓的基础设施
+（auth/accesslog/console 都在用），扩进来会牵动四个模块的 requires）。
+新增配置段 `console.terminal`（**enabled 缺省 false = 缺省硬关**，配置齐即激活的纪律
+不适用于「把服务端 shell 交出去」这件事）；新增能力词 `console.terminal`
+（**admin 专属**，且列入写类能力词表——shell 权限按定义就是写类能力，不入表会让
+「只读档 = 能力集不含任一写类能力」这条派生式漏掉它）。
+
+- ⭐ **一次性票据而不是「JWT 塞 URL」**：浏览器的 WS 握手带不了 Authorization 头，
+  octop 的做法是把长期令牌放进 query（`useTerminal.ts` 的 `params.set("token", …)`）
+  ——那会落进访问日志与代理日志。本仓改为：前端先经**正常 Bearer 鉴权**换一张 60s
+  的一次性票（`GET /api/v1/console/terminal/ticket`，角色闸在此），WS 握手只带票，
+  **用过即焚**（进程内票据存储；票据只活 60s，重启即失效可接受）。
+  ⇒ 抓到 URL 的人也用不了那张票；且访问日志只记 path 不记 query，票据不落库。
+- ⭐ **WS 端点刻意不放 /api/v1 下**（挂 `/console/terminal/ws`）：挂在 /api/ 下会被
+  auth 中间件当匿名请求拒掉（浏览器 WS 带不了 Bearer 头）⇒ 票据方案让 WS 端点
+  自带凭证。端点**恒注册**（缺省时返回明确 403「未开启」而不是 404——404 会让人
+  以为是路径写错）。
+- ⭐ **UTF-8 增量解码器**（`internal/terminal/utf8stream.go`）：保留被读边界切开的
+  不完整尾字节等下一块补齐，只有真正非法的字节才吐 `U+FFFD`。
+  这是**明确不抄 octop 的缺陷**（其服务端逐块独立 `decode("utf-8", errors="replace")`、
+  全仓无增量解码器 ⇒ 3 字节 CJK 字符被切开即乱码）。
+- 分层照 octop 最值得抄的一条：渲染层（`TerminalView.tsx`）**完全不知道 WebSocket
+  存在**——只认 onInput/onResize/onReady ⇒ 传输层换成本机 PTY / 目标主机 SSH 时
+  渲染层零改动（阶段四即靠这条）。
+- 两个 xterm 实测坑都处理了：ResizeObserver 里**显式跳过宽高为 0**（父容器
+  display:none 时 fit 会把终端压成 1 行）+ 激活时 **80ms 延迟重 fit**。
+
+**前端**：新增 `web/src/api/terminal.ts`（票据 + WS URL，收在 api/ 目录让「传输面
+集中在 api/」成立）、`components/workbench/terminal/{TerminalView,useTerminalSession}.ts`、
+`tabs/TerminalTab.tsx`；npm 依赖 `@xterm/xterm@6.0.0` + `@xterm/addon-fit@0.11.0`
+（最新发布版，禁 replace）；Go 依赖 `github.com/creack/pty@v1.1.24`（最新发布版）+
+`github.com/hertz-contrib/websocket@v0.0.1`（**仓内已有**，从间接升为直接）。
+
+**⭐ 端到端集成测试抓到一个「编译通过也会崩」的真缺陷**：
+新写 `internal/terminal/integration_test.go`——**真起 hertz + 真连 WebSocket + 真 PTY**
+（「编译通过」不等于「链路通」：协议帧字段名对不上、票据时序错、PTY 尺寸不对，只有
+真跑才显形）。实弹结果：**第一个用例通过**（换票→WS→PTY→`echo BQ_TERM_OK`→收到
+输出），但**连跑时 panic**（单跑通过 ⇒ 时序依赖）。
+panic 栈显示：WS 连接已关闭后，**PTY 输出泵仍在写已关闭的连接** ⇒ goroutine 里
+panic = **整进程崩**（不只是这条连接挂掉）。
+修法：写面加 `closed` 原子闸 + `recover` 兜底（网络写面任何异常都不能带崩进程）；
+断开即封口，此后所有写丢弃。修后 **12/12 绿 + 连跑 5 次绿 + `-race` 绿**。
+⇒ ⭐ **纪律**：单跑绿 ≠ 绿；**连跑与竞态检测**才暴露时序依赖的缺陷。
+
+**判据**：`internal/terminal/terminal_test.go` 12 条（含 3 条端到端）。
+**变异 3/3 全杀**：① 改回 octop 的逐块独立解码 ⇒ 跨块/逐字节两条红；
+② 票据去掉「用过即焚」 ⇒ 红；③ 会话上限闸去掉 ⇒ 红。
+⚠️ 变异一**首轮存活**——因为测试把 3 字节 CJK 切在**第 3 字节**（恰是完整 rune
+边界 ⇒ 切完仍合法 ⇒ 测不到跨界场景）；改为切在第 1/2 字节后变异被杀。
+**又一次「变异打偏」**：切点落在字符边界上，判据是空的。
+
+**门禁**：architecture-check ✅（新模块登记）· rbac-check ✅（25 条能力词全部有生产
+消费点）· config-ref ✅（新配置段已进 docs/CONFIG_REFERENCE.md）· 全量 go test 零失败 ·
+前端 vitest 108 文件 800 测试绿 · eslint 0 error · tsc 通过 · **console-build + go build
+成对**通过。
+
+#### 8.97.9 阶段五 / 阶段六实况：工作区产物区 + 改动 diff（部分落地）
+
+**已落地**：
+- **工作区·产物区子视图**（`tabs/WorkspaceTab.tsx`）：复用**已有** artifact 端点
+  （`ListSessionArtifacts`）⇒ **零新增 IDL**、零新增后端端点。
+- **改动 diff·产物版本侧**（`tabs/ChangesTab.tsx`）：选两个版本 → 取两版内容 →
+  行级差异视图（增删行着色 + 双列行号 + 增删计数）。
+  ⭐ 取内容用 `getBlob` + `blob.text()`（**不触发浏览器保存框**——`downloadArtifact`
+  走 `<a download>` 会弹框，差异视图要的是「读回来算 diff」）⇒ **不改后端契约、
+  不加 IDL 端点**。
+- ⭐ **行级 diff 自实现，不引第三方 diff 库**（依赖地板纪律：仓里不留自研重型依赖，
+  先找现成工具，找不到就自实现并把取舍写清楚）。算法 = **公共前后缀裁剪 + 中段
+  LCS 动态规划**；两侧行数超阈值（1500）时**降级为整块替换并显式标注「已降级」**
+  ——宁可给粗但正确的 diff，也不给算很久的假精确。
+- ⭐ **主判据是性质不是行数**：diff 的 equal+add 行拼起来必须**逐字等于新文本**
+  （`reconstructNew`）。「断言行数对」在「删多行/加少行」形态下会假绿；可还原
+  性质不会。
+- **判据**：`components/workbench/diff/diffLines.test.ts` 9 条；**变异 2/2 全杀**
+  ① 破坏可还原性（reconstruct 漏掉 add）⇒ 红 2 条；② 去掉降级闸 ⇒ 红。
+
+**未落地（设计已锁，施工未做）**：
+- **阶段四**：页面终端·目标主机 SSH（复用 `terminalx` 会话池 + 危险命令闸门；
+  架构红线要求收口在 `internal/service/terminal` 经 `mcpclient` 调 terminalx 的
+  MCP 工具，**不直接 import `tools/sshx`**）。
+- **阶段五·远端文件树**：需新增后端端点（走 terminalx `file_manager`；解析复用
+  `securityx` 的 `ParseLSLong`）⇒ 须先登记 IDL 再 `make idl-gen && make ts-gen` 成对跑。
+- **阶段六·目标机文件改动 diff**：需后端在 terminalx `file_manager write` 落库
+  **改前内容**（否则算不出 diff）⇒ 会改动 terminalx 既有行为，须确认不破坏其
+  schema 契约测试。
+- **阶段五·`workspace_changed` 失效信号**（补 octop 的缺口）：新增事件类型，
+  复用已有 SSE ⇒ 零新端点。
+
+#### 8.97.10 本批的落地节奏与现状小结
+
+**已落地并过门禁**：阶段一（停靠面板骨架）· 阶段二（运行轨迹）· 阶段三（本机 PTY
+终端）· 阶段五的产物区子视图 · 阶段六的产物版本 diff。
+
+**设计已锁、施工未做**：阶段四（目标主机 SSH 终端）· 阶段五的远端文件树 +
+`workspace_changed` 失效信号 · 阶段六的目标机文件改动 diff。
+
+**四块能力对 octop 的最终对照**：
+| 能力 | octop | 本仓现状 |
+|---|---|---|
+| 页面终端 | 本机 PTY（**逐块 UTF-8 解码 ⇒ CJK 乱码**） | ✅ 本机 PTY（增量解码 + 一次性票据 + admin 专属 + 缺省硬关 + 审计留痕） |
+| 运行轨迹 | 六件套抽屉；**duration 模式是瀑布图且时长是编的**；账本零虚拟化 | ✅ 真时间轴 + 虚拟滚动账本 + 单源指标口径；**与对话流同源同游标** |
+| 改动 diff | **无 diff 视图（只有路径清单）** | ✅ 产物版本 diff（自实现行级 LCS + 可还原性质判据）；目标机侧待做 |
+| 工作区 | 目录树 + 预览；**不随 Agent 写文件自动刷新** | ◐ 产物区已落地；远端树待做；**失效信号已设计**（复用 SSE，零新端点） |

@@ -750,6 +750,26 @@ type Config struct {
 		} `yaml:"forward"`
 	} `yaml:"audit"`
 
+	// Console 控制台扩展面（批次四百五十五：运维工作台）。
+	Console struct {
+		// Terminal 页面终端面：浏览器里操作一条**本机 PTY** 会话。
+		//
+		// ⚠️ **缺省硬关**（enabled 缺省 false）——这不是「配置齐即激活」的面：
+		// 开启即等于把「服务端 shell」交给浏览器用户，判定权在管理员手里，
+		// 不能靠「配置段存在」隐式激活。
+		//
+		// 另：即便 enabled，仍需 **admin 角色**（能力词 console.terminal）才能换票。
+		Terminal struct {
+			Enabled bool `yaml:"enabled"`
+			// Shell 启动的 shell；空=从 $SHELL 推导，回落 /bin/bash。
+			Shell string `yaml:"shell"`
+			// IdleTimeout 会话空闲回收时限（分钟）；0=缺省 30 分钟。
+			IdleTimeout Duration `yaml:"idle_timeout"`
+			// MaxSessions 单进程并发会话上限；0=缺省 8。
+			MaxSessions int `yaml:"max_sessions"`
+		} `yaml:"terminal"`
+	} `yaml:"console"`
+
 	// Security 边界安全面（2026-09-22 安全批）：XFF 可信代理声明 + metrics 抓取令牌
 	// + 匿名端点限流。
 	Security struct {

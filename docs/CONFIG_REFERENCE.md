@@ -6,7 +6,7 @@
 > 生成器：`internal/tooling/configref`（AST 读取声明处注释，故说明与代码同源）。
 > 未在此列出的键**会被拒载**（顶层配置严格模式：未知键启动即失败）。
 
-共 226 个配置键。
+共 230 个配置键。
 
 ## access_log
 
@@ -121,6 +121,15 @@
 | `cluster.recover_boot_grace` | `Duration` | RecoverBootGrace 启动孤儿对账宽限（批次二百八十四）：进程启动即收割「本副本 名下+running+最后事件早于进程启动」的孤儿——不等 recover_stall 事件静默， 消灭发版重启后「会话卡 running+输入排队死锁」窗口（sess-1010 在案）。0=判据 last_event < boot；正值=额外宽限（双进程重叠部署保护垫）；负=关闭启动对账。 |
 | `cluster.recover_dead_owner` | `Duration` | RecoverDeadOwner 他副本死主回收阈值（0=缺省 30m）。杀主实测可调短。 |
 | `cluster.recover_stall` | `Duration` | RecoverStall 本副本/孤儿 running 会话的事件静默回收阈值（0=缺省 10m）。 双进程杀主实测与慢链路环境可调短/调长。 |
+
+## console
+
+| 键 | 类型 | 说明 |
+|---|---|---|
+| `console.terminal.enabled` | `bool` |  |
+| `console.terminal.idle_timeout` | `Duration` | IdleTimeout 会话空闲回收时限（分钟）；0=缺省 30 分钟。 |
+| `console.terminal.max_sessions` | `int` | MaxSessions 单进程并发会话上限；0=缺省 8。 |
+| `console.terminal.shell` | `string` | Shell 启动的 shell；空=从 $SHELL 推导，回落 /bin/bash。 |
 
 ## credentials
 

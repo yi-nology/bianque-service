@@ -19,6 +19,7 @@ import { TargetPendingCard } from './components/session/TargetPendingCard';
 import { CreateSessionModal } from './components/session/CreateSessionModal';
 import { Welcome } from './components/session/Welcome';
 import { SessionHeader } from './components/session/SessionHeader';
+import { WorkbenchDock } from './components/workbench/WorkbenchDock';
 import { ErrorBoundary } from './components/shared/ErrorBoundary';
 import { ErrorPanel, ErrorPanelActions } from './components/shared/ErrorPanel';
 import { isTerminalStatus } from './utils/sessionStatus';
@@ -291,7 +292,7 @@ export default function App() {
               )}
             </div>
           ) : (
-            <>
+            <WorkbenchDock sessionId={session.session_id}>
               <SessionHeader session={session} />
               <TargetPendingCard session={session} />
               <ErrorBoundary>
@@ -308,7 +309,7 @@ export default function App() {
                 onTakeover={(t, fids) => void submitInput(t, true, fids)}
                 onStop={() => void stopSession()}
               />
-            </>
+            </WorkbenchDock>
           )}
         </Content>
       </Layout>

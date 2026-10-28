@@ -217,6 +217,21 @@ modules:
     requires: [ext:github.com/oekit] # 控制台装配面：静态资产 gzip 缓存用 oekit/pkg/cache
     owner: platform
     managed: true
+  - id: terminal
+    roots: [internal/terminal]
+    requires: [auth, ext:github.com/oekit]
+    owner: platform
+    managed: true
+    # 控制台页面终端面（批次四百五十五）：本机 PTY + WebSocket。
+    # 为什么独立成模块而不放进 service：service 是**编排层**（依赖极多），而终端是
+    # **系统资源面**（PTY fd、WS 连接）且**缺省硬关**——独立成模块让「关掉它」这件事
+    # 在装配面一眼可见，也让 policy 能对它单独设约束（不引 service ⇒ 不可能从
+    # service 侧绕开「仅 admin + 显式开关」两道闸）。
+    # requires 只列**受管面**：内部模块依赖（auth = 角色/能力词判定）+ 受管外部域
+    # （oekit = logx/middleware）。外部叶子包 github.com/cloudwego/hertz、
+    # github.com/hertz-contrib/websocket、github.com/creack/pty 按本文件既有口径
+    # **默认放行**（hertz 是横切全仓的基础设施：auth/accesslog/console 也在用；
+    # 把整个受管面扩进来会牵动四个模块的 requires，且它们都是无方向含义的叶子依赖）。
   - id: obs
     roots: [internal/obs]
     requires: [conf, ext:github.com/oagentkit, ext:github.com/oekit] # 观测面（gRPC 导出装配委派 oekit/tracing；http 形态本仓自留）

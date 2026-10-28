@@ -87,6 +87,14 @@ const (
 	// （internal/tooling/rbaccheck 的 umbrella 判据）：新增端点用伞必须登记理由。
 	PermAdminManage Permission = "admin.manage"
 
+	// PermConsoleTerminal 控制台**页面终端**面（批次四百五十五）：在浏览器里操作
+	// 一条本机 PTY 会话（扁鹊服务端 shell）。
+	// 持档：admin。⚠️ 单列一条而不是复用 PermAdminManage：终端面给的是**服务端
+	// shell 权限**——比「读设置/装插件」重一个量级（拿到它等于在服务端拿到一个
+	// 受限 shell）。若并进管理伞，将来「谁能改技能库」与「谁能拿服务端 shell」
+	// 就塌缩成同一句话，安全评审问不出更细的问题。
+	PermConsoleTerminal Permission = "console.terminal"
+
 	// ── 域能力（批次四百四十：把剩余 30 个管理面端点按域接到精确能力词）──
 	//
 	// 为什么分域：矩阵的价值是**单源可审计**——安全评审要能问出「谁能改技能库 /
@@ -147,6 +155,8 @@ var allPermissions = []Permission{
 	PermEvalManage, PermLoopbackManage, PermCredentialOAuth, PermProbeExecute,
 	PermSettingsRead, PermFeedbackRead, PermWebhookRead, PermTeamRead,
 	PermDiagnosticsRead,
+	// 控制台终端面（批次四百五十五）：admin 专属（服务端 shell 权限）。
+	PermConsoleTerminal,
 }
 
 // writePermissions 写类能力词表（allPermissions 的子集声明）。
@@ -164,6 +174,10 @@ var writePermissions = []Permission{
 	// ——只读档的判定=能力集不含本表任一项 ⇒ 写面全禁。
 	PermExpertManage, PermSkillManage, PermMcpManage, PermMemoryManage,
 	PermEvalManage, PermLoopbackManage, PermCredentialOAuth, PermProbeExecute,
+	// 控制台终端面（批次四百五十五）：shell 权限**按定义就是写类能力**——
+	// 不入本表的话，「只读档 = 能力集不含任一写类能力」这条派生式就漏了它
+	// （将来若有档位只持 terminal，会被判成只读档）。
+	PermConsoleTerminal,
 }
 
 // rolePermissions 角色→能力矩阵（单源）。缺省拒绝：未列出的 (role,perm) 一律 false。

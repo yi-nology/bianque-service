@@ -79,6 +79,11 @@ func applyDefaults(c *Config) {
 	if c.MCP.SpillDir == "" {
 		c.MCP.SpillDir = "data/spills"
 	}
+	if c.MCP.WorkspaceArchiveDir == "" {
+		// 缺省**空** = 改动归档能力关闭（不落盘、不报错）——见 conf 注释：
+		// 这项能力要显式目录授权，不能靠「配置段存在」隐式激活。
+		c.MCP.WorkspaceArchiveDir = ""
+	}
 	if c.Alert.MergeWindow == 0 {
 		c.Alert.MergeWindow = Duration(5 * time.Minute)
 	}

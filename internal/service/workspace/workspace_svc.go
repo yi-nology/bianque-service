@@ -82,12 +82,21 @@ type Svc struct {
 	// poolFn 活池 provider（治理热换面后立即用新池——与 HostSvc 同款）。
 	poolFn func() *agentkitmcp.Pool
 	log    logx.Logger
+	// archiveRoot 目标主机文件改动归档根目录（阶段六）；空=该能力未开启。
+	archiveRoot string
 }
 
 // New 构造工作区服务。
-func New(sessions *session.SessionSvc, poolFn func() *agentkitmcp.Pool, log logx.Logger) *Svc {
-	return &Svc{sessions: sessions, poolFn: poolFn, log: log}
+//
+// @param archiveRoot 目标主机文件改动归档根目录（阶段六）；空=该能力未开启
+//
+//	（控制台「改动」面据此显示「未开启」而不是「没有改动」）。
+func New(sessions *session.SessionSvc, poolFn func() *agentkitmcp.Pool, log logx.Logger, archiveRoot string) *Svc {
+	return &Svc{sessions: sessions, poolFn: poolFn, log: log, archiveRoot: archiveRoot}
 }
+
+// archiveRootOf 归档根目录（装配面注入）。
+func (s *Svc) archiveRootOf() string { return s.archiveRoot }
 
 // SetPoolProvider 注入活池 provider。
 func (s *Svc) SetPoolProvider(fn func() *agentkitmcp.Pool) { s.poolFn = fn }

@@ -355,6 +355,16 @@ type Config struct {
 		ConnectTimeout Duration `yaml:"connect_timeout"`
 		// SpillDir 预算溢出落盘根目录（实际路径 <spill_dir>/<session_id>/）；空=data/spills。
 		SpillDir string `yaml:"spill_dir"`
+		// WorkspaceArchiveDir 目标主机文件改动归档根目录（批次四百五十五，阶段六）：
+		// Agent 在目标机上改写文件**之前**，terminalx 把**改前内容**落盘到
+		// <dir>/<session_id>/，控制台据此算「改了什么」的差异。
+		// ⭐ 旧内容**不进 LLM 上下文**（只落盘；tool result 逐字不变）——
+		//   否则那份内容会占模型上下文、触发输出预算截断，而对模型无用。
+		// ⭐ 缺省空=**该能力关闭**（不落盘、不报错）：与「配置齐即激活」相反——
+		//   归档能力要有显式目录授权。
+		// 装配面会把它转成绝对路径注入给 terminal-assistant 工具进程
+		// （BQ_WORKSPACE_ARCHIVE_DIR）——工具进程的 cwd 可能与服务器不同。
+		WorkspaceArchiveDir string `yaml:"workspace_archive_dir"`
 		// SpillTTL 存档按龄清理（批三百零一，dsh「retention-period cleanup」对标）：
 		// 非零时写侧顺手删除超过该龄的存档（32 份数护栏另管，量纲不同各管各）；0=不按龄
 		// （存量行为，按数护栏即全部）。无后台任务纪律不变——清理只在写存档时顺手做。

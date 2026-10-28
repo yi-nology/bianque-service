@@ -12,6 +12,10 @@ import (
 	"strings"
 	"testing"
 	"unicode/utf8"
+
+	"github.com/oekit/logx"
+
+	"git.enjoye.top/enjoydream/bianque/tools/workspacearchive"
 )
 
 func TestParseLSLong基本解析(t *testing.T) {
@@ -121,5 +125,49 @@ func TestLooksBinary(t *testing.T) {
 	}
 	if looksBinary("纯文本") {
 		t.Fatal("纯文本不应判二进制")
+	}
+}
+
+func TestListChanges与ReadChange读侧(t *testing.T) {
+	root := t.TempDir()
+	m := New(nil, nil, logx.NewStdLogger("workspace-test"), root)
+
+	// 未开启（root 空）⇒ 返回空且 enabled=false（控制台据此显示「未开启」，
+	// 而不是「没有改动」——两者含义完全不同）。
+	m2 := New(nil, nil, logx.NewStdLogger("workspace-test"), "")
+	changes, on, err := m2.ListChanges("s1")
+	if err != nil || on || len(changes) != 0 {
+		t.Fatalf("未开启应返回空+enabled=false：changes=%d on=%v err=%v", len(changes), on, err)
+	}
+
+	// 开启：先落一条归档，再由读侧列出并读回。
+	ref := workspacearchive.Write(root, "s1", "10.0.0.1", "/var/log/app.log", []byte("OLD\n"), false)
+	if ref == "" {
+		t.Fatal("落归档失败")
+	}
+	changes, on, err = m.ListChanges("s1")
+	if err != nil || !on || len(changes) != 1 {
+		t.Fatalf("应列 1 条：changes=%d on=%v err=%v", len(changes), on, err)
+	}
+	if changes[0].Path != "/var/log/app.log" || changes[0].Host != "10.0.0.1" {
+		t.Fatalf("条目内容不符：%+v", changes[0])
+	}
+	content, ch, err := m.ReadChange("s1", ref)
+	if err != nil {
+		t.Fatalf("读改前内容失败：%v", err)
+	}
+	if content != "OLD\n" {
+		t.Fatalf("改前内容不符：%q", content)
+	}
+	if ch.Path != "/var/log/app.log" {
+		t.Fatalf("读回的元信息不符：%+v", ch)
+	}
+}
+
+func TestReadChange拒绝非法引用(t *testing.T) {
+	root := t.TempDir()
+	m := New(nil, nil, logx.NewStdLogger("workspace-test"), root)
+	if _, _, err := m.ReadChange("s1", "../../etc/passwd"); err == nil {
+		t.Fatal("非法引用应被拒（目录穿越面）")
 	}
 }

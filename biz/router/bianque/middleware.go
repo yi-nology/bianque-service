@@ -1377,3 +1377,13 @@ func _listworkspacefilesMw() []app.HandlerFunc {
 	// your code...
 	return nil
 }
+
+func _readworkspacechangeMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _listworkspacechangesMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}

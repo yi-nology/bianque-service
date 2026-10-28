@@ -172,6 +172,8 @@ func Register(r *server.Hertz) {
 			_session_id.POST("/thinking", append(_setsessionthinkingMw(), bianque.SetSessionThinking)...)
 			{
 				_workspace := _session_id.Group("/workspace", _workspaceMw()...)
+				_workspace.GET("/change", append(_readworkspacechangeMw(), bianque.ReadWorkspaceChange)...)
+				_workspace.GET("/changes", append(_listworkspacechangesMw(), bianque.ListWorkspaceChanges)...)
 				_workspace.GET("/file", append(_readworkspacefileMw(), bianque.ReadWorkspaceFile)...)
 				_workspace.GET("/files", append(_listworkspacefilesMw(), bianque.ListWorkspaceFiles)...)
 			}

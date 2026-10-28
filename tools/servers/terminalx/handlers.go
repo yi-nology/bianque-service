@@ -209,6 +209,10 @@ func fileManagerHandler() server.ToolHandlerFunc {
 			// base64 stdin 编码：任意 UTF-8 内容不接触 shell 元字符
 			b64 := base64.StdEncoding.EncodeToString([]byte(content))
 			command = fmt.Sprintf("printf %%s '%s' | base64 -d > %s", b64, qpath)
+			// ⭐ 写前捕获改前内容 → 落盘归档（阶段六：控制台「改动」diff 的一半）。
+			// 旧内容**不进 tool result**（LLM 上下文零污染），只落盘由控制台取。
+			// 归档目录未注入（env 缺省）⇒ 本步空转，能力关闭。
+			CaptureBeforeWrite(host, path, qpath, requestContext(req)[metaSessionID])
 		case "read":
 			command = fmt.Sprintf("cat %s", qpath)
 		case "delete":

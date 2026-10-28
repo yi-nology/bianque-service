@@ -6165,3 +6165,62 @@ func ReadWorkspaceFile(ctx context.Context, c *app.RequestContext) {
 		Size: res.Size, Mime: res.Mime, Binary: res.Binary,
 	})
 }
+
+// ListWorkspaceChanges .
+// @router /api/v1/sessions/:session_id/workspace/changes [GET]
+func ListWorkspaceChanges(ctx context.Context, c *app.RequestContext) {
+	var req workspace.ListWorkspaceChangesReq
+	if !bindReq(c, &req, "请求参数非法") {
+		return
+	}
+	if !sessGuard(ctx, c, req.SessionID) {
+		return
+	}
+	if !requirePerm(ctx, c, bianqueauth.PermConsoleWorkspace) {
+		return
+	}
+	if deps.Workspace == nil {
+		mw.ErrorResp(c, 503, "工作区面未装配")
+		return
+	}
+	changes, enabled, err := deps.Workspace.ListChanges(req.SessionID)
+	if err != nil {
+		mw.Fail(ctx, c, err)
+		return
+	}
+	items := make([]*workspace.WorkspaceChangeView, 0, len(changes))
+	for _, ch := range changes {
+		items = append(items, &workspace.WorkspaceChangeView{
+			Ref: ch.Ref, Path: ch.Path, Host: ch.Host,
+			ChangedAt: ch.ChangedAt, Size: int32(ch.Size), Truncated: ch.Truncated,
+		})
+	}
+	mw.SuccessResp(c, &workspace.ListWorkspaceChangesView{Changes: items, Enabled: enabled})
+}
+
+// ReadWorkspaceChange .
+// @router /api/v1/sessions/:session_id/workspace/change [GET]
+func ReadWorkspaceChange(ctx context.Context, c *app.RequestContext) {
+	var req workspace.ReadWorkspaceChangeReq
+	if !bindReq(c, &req, "请求参数非法") {
+		return
+	}
+	if !sessGuard(ctx, c, req.SessionID) {
+		return
+	}
+	if !requirePerm(ctx, c, bianqueauth.PermConsoleWorkspace) {
+		return
+	}
+	if deps.Workspace == nil {
+		mw.ErrorResp(c, 503, "工作区面未装配")
+		return
+	}
+	content, ch, err := deps.Workspace.ReadChange(req.SessionID, req.GetRef())
+	if err != nil {
+		mw.Fail(ctx, c, err)
+		return
+	}
+	mw.SuccessResp(c, &workspace.ReadWorkspaceChangeView{
+		Ref: ch.Ref, Path: ch.Path, Content: content, Truncated: ch.Truncated,
+	})
+}

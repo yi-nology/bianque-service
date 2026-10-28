@@ -595,6 +595,12 @@ service BianqueAPI {
     // 目标主机文件读取（只读；内容上限服务端钳制，超限截断并显式标注）
     workspace.ReadWorkspaceFileView ReadWorkspaceFile(1: workspace.ReadWorkspaceFileReq req) (api.get="/api/v1/sessions/:session_id/workspace/file")
 
+    // 目标主机文件改动列表（阶段六：改前内容由 terminalx 落盘归档，旧内容不进 LLM 上下文）
+    workspace.ListWorkspaceChangesView ListWorkspaceChanges(1: workspace.ListWorkspaceChangesReq req) (api.get="/api/v1/sessions/:session_id/workspace/changes")
+
+    // 读某条改动的改前内容（ref 服务端校验，防目录穿越）
+    workspace.ReadWorkspaceChangeView ReadWorkspaceChange(1: workspace.ReadWorkspaceChangeReq req) (api.get="/api/v1/sessions/:session_id/workspace/change")
+
     // ─── 模型策略+用量报表（批次八十七，spec docs/COMPETENCE_UPLIFT_SPEC.md §6）───
     // 角色模型策略（admin；换装守门的允许集编选）
     settings.GetModelPoliciesView GetModelPolicies() (api.get="/api/v1/model-policies")

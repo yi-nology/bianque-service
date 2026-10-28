@@ -66,3 +66,48 @@ export interface ReadWorkspaceFileView {
   binary: boolean;
 }
 
+// ── 目标主机文件改动（批次四百五十五，阶段六）──
+// Agent 在目标机上改写文件**之前**的「改前内容」由 terminalx 落盘归档
+// （tools/workspacearchive；旧内容**不进 LLM 上下文**）。控制台据此算差异。
+// WorkspaceChangeView 目标主机上的一次文件改动（归档条目）。
+export interface WorkspaceChangeView {
+  // 归档引用（文件名，不含扩展名）
+  ref: string;
+  // 目标主机内被改路径
+  path: string;
+  // 目标主机（空=本机）
+  host: string;
+  // 捕获时刻（unix 秒）
+  changed_at: number;
+  // 改前内容字节数
+  size: number;
+  // 改前内容超限未留全文（只留标记）
+  truncated: boolean;
+}
+
+// ListWorkspaceChangesReq 列改动请求。
+export interface ListWorkspaceChangesReq {
+  session_id: string;
+}
+
+// ListWorkspaceChangesView 列改动结果。
+export interface ListWorkspaceChangesView {
+  changes: WorkspaceChangeView[];
+  // 归档能力是否开启（关=changes 空且 enabled=false）
+  enabled: boolean;
+}
+
+// ReadWorkspaceChangeReq 读改前内容请求。
+export interface ReadWorkspaceChangeReq {
+  session_id: string;
+  ref: string;
+}
+
+// ReadWorkspaceChangeView 读改前内容结果。
+export interface ReadWorkspaceChangeView {
+  ref: string;
+  path: string;
+  content: string;
+  truncated: boolean;
+}
+

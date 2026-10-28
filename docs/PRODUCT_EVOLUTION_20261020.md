@@ -11805,3 +11805,64 @@ requireAdmin 同语义——受信网络里『匿名=运维』是既有产品语
 `ask-ops` 与 `upgrade-assessor` **4 组完全同名工具**的实测清单（两个 server 都在
 工具注册表里、可同时启用）；#30 附下游唯一调用骨架里的 `res.Tools[0]` 位置假设；
 #41 附「下游试过自造替代品但没造」（grep 零命中 ⇒ 大家都绕开而不是各造一份）。
+
+#### 8.97.15 阶段六收口：目标机文件改动 diff（改前内容**旁路落盘**，不进 LLM 上下文）
+
+**缺口**：控制台要显示「Agent 把这个文件改成什么样」，必须有**改前内容**——而文件已被
+覆盖，改前内容**事后不可得** ⇒ 只能在**写之前**捕获。
+
+**⭐ 核心设计：改前内容只落盘，绝不进 tool result**。
+最直觉的做法是把旧内容放进 tool result 回给模型 —— **错**：那份内容会
+① 占模型上下文（可能几百 KB）② 触发引擎侧输出预算截断（`budgetTool` 把工具输出
+落盘 + 截断，模型看到的是残缺片段）③ 对模型无用（它要的是「写成功」，不是旧内容）。
+⇒ **写侧只落盘，tool result 逐字不变**（stdout/stderr/exit_code 原样）⇒ LLM 侧零影响。
+
+**落盘格式由 `tools/workspacearchive` 单方拥有**（写侧 terminalx 工具进程 + 读侧
+扁鹊后端共用同一包）——⭐ 两侧各定义一份 JSON 结构就是经典的漂移源（字段一改，读侧
+**静默列不出条目**）。本包是叶子包（零仓内导入）⇒ 被 internal/service 引用不构成
+层级反向链（与 `tools/sshx` 同款先例）。
+
+**数据流**：
+```
+Agent 调 file_manager write(path)
+  ├─ terminalx（工具进程）：写前 `head -c (max+1) <path>` 读旧字节
+  │    → <root>/<session_id>/<ref>.old + <ref>.meta.json（路径/主机/会话/时刻/大小/截断位）
+  │    → tool result **不变**
+  └─ 控制台「改动」tab：列改动（GET /workspace/changes）→ 取改前内容
+       （GET /workspace/change?ref=）+ 现读新内容（GET /workspace/file?path=）
+       → 行级 diff（复用已落地的 diffLines）
+```
+
+**几个关键取舍**：
+- ⭐ **一次往返拿到「内容 + 是否过大」**：`head -c (max+1)` —— 读到的字节数 > max
+  ⇒ 文件超限（只留标记不落全文）；≤ max ⇒ 拿到的就是全文。（不直接 `cat` 是因为
+  大文件会把整份内容灌进内存。）
+- ⭐ **目录必须绝对路径**：工具进程的 cwd 可能与扁鹊服务器不同 ⇒ 相对路径会让
+  「写侧落盘」与「读侧读取」落到不同目录。装配面 `filepath.Abs` 后注入 env
+  `BQ_WORKSPACE_ARCHIVE_DIR`（`ask-ops` 的 `BQ_APPROVAL_SECRET` 同款机制）。
+- ⭐ **缺省 = 能力关闭**：`mcp.workspace_archive_dir` 缺省空 ⇒ 不注入 env ⇒ 不落盘、
+  不报错；控制台据此显示「该能力未开启」而**不是**「没有改动」（两者含义完全不同）。
+- ⭐ **会话归属来自请求 meta**：引擎在 `tools_plane.go:438` 注入
+  `com.bianque/session_id` ⇒ terminalx 的 `requestContext` 按 `com.bianque/` 前缀
+  读得到 ⇒ 归档天然按会话分目录（控制台按会话列，零关联歧义）。无 session id ⇒
+  不归档（避免无主目录）。
+- ⭐ **竞态窗口已知**：读旧与写新是**两次远端执行**，中间有窗口；同会话的写由
+  Agent 串行发起，窗口内被他人改写概率极低。若将来并发写同路径，需改为「同一条
+  远端命令内先备份再写」（代价：备份落在远端机上，扁鹊侧读不到）—— 已在代码注释
+  里写明。
+- ⭐ **安全面**：归档 `ref` 来自客户端 ⇒ 服务端经 `ValidRef` 校验（纯文件名、不含
+  路径分隔符与 `..`），否则就是目录穿越。
+
+**判据**：
+- `tools/workspacearchive/archive_test.go` 8 条（写→列→读往返 / 空内容不归档 /
+  超限只留标记 / **ValidRef 拒绝路径穿越** / 会话目录不越出归档根 / 不存在会话返回空
+  不报错 / 条数护栏删最旧 / 非法引用报错 / Enabled 随 env）
+- `tools/servers/terminalx/archive_test.go` 4 条（⭐ **真跑捕获链**：走真实
+  `Dispatch`→本机分支→`head -c`，不 mock ⇒ 命令拼错/路径引号错/大小判定错都被挡；
+  未启用不归档 / 无会话归属不归档 / 文件不存在不归档）
+- `internal/service/workspace/workspace_svc_test.go` 2 条（未开启⇒空+enabled=false；
+  读侧列+读回；非法引用被拒）
+
+**门禁**：全量 go test 零失败 · architecture-check ✅ · rbac-check ✅ ·
+config-ref ✅（新配置段已进 docs/CONFIG_REFERENCE.md）· 前端 vitest 全绿 ·
+eslint 0 error · tsc 通过 · console-build + go build 成对 · **ci-verify 22 道全绿**。

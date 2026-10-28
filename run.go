@@ -421,7 +421,7 @@ func resolveEffectiveMCP(ctx context.Context, cfg *conf.Config, db *gorm.DB) (ma
 func setupMCPPool(ctx context.Context, servers map[string]conf.MCPServer, expertsDir string,
 	idleReap time.Duration, connectTimeout time.Duration, credReg *credentials.Registry,
 	credStager *credentials.Stager, log logx.Logger, oauth mcpclient.OAuthHooks,
-	approvalSecret string, soft map[string]bool) (*agentkitmcp.Pool,
+	approvalSecret string, soft map[string]bool, workspaceArchiveDir string) (*agentkitmcp.Pool,
 	map[string][]string, map[string]*credentials.Staged, error) {
 	for _, w := range credReg.ReloadPacks(expertsDir) {
 		log.Warnf("凭证类型加载告警: %v", w)
@@ -487,6 +487,18 @@ func setupMCPPool(ctx context.Context, servers map[string]conf.MCPServer, expert
 		// secret 缺省随机但组合根预生成后此处必非空——空值会让工具侧 fail-closed。
 		if name == "ask-ops" && approvalSecret != "" {
 			envExtra = append(envExtra, "BQ_APPROVAL_SECRET="+approvalSecret)
+		}
+		// 目标主机文件改动归档目录（批次四百五十五，阶段六）：注入给
+		// terminal-assistant 工具进程（它写前捕获「改前内容」落盘，控制台据此算
+		// 改动 diff）。⭐ **绝对路径**：工具进程的 cwd 可能与服务器不同，相对路径
+		// 会落到不同目录 ⇒ 归档与读取对不上。⭐ 缺省空 = 该能力关闭（不注入）。
+		if name == "terminal-assistant" && workspaceArchiveDir != "" {
+			abs, aerr := filepath.Abs(workspaceArchiveDir)
+			if aerr != nil {
+				log.Warnf("工作区改动归档目录归一失败（该能力关闭）：%v", aerr)
+			} else {
+				envExtra = append(envExtra, "BQ_WORKSPACE_ARCHIVE_DIR="+abs)
+			}
 		}
 		sc, err := mcpclient.BuildServerConfig(name, srv, envExtra, oauth)
 		if err != nil {
@@ -733,7 +745,7 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 	}
 	pool, stagedRefs, stagedOut, err := setupMCPPool(rootCtx, effectiveMCP, cfg.Experts.Dir,
 		cfg.MCP.IdleReap.Std(), cfg.MCP.ConnectTimeout.Std(), credReg, credStager, log, oauthHooks,
-		cfg.Approval.Secret, softRefs)
+		cfg.Approval.Secret, softRefs, cfg.MCP.WorkspaceArchiveDir)
 	if err != nil {
 		return err
 	}
@@ -1300,7 +1312,7 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 		}
 		newPool, _, _, err := setupMCPPool(ctx, eff, cfg.Experts.Dir,
 			cfg.MCP.IdleReap.Std(), cfg.MCP.ConnectTimeout.Std(), credReg, credStager, log, oauthHooks,
-			cfg.Approval.Secret, soft)
+			cfg.Approval.Secret, soft, cfg.MCP.WorkspaceArchiveDir)
 		if err != nil {
 			return err
 		}
@@ -1541,7 +1553,7 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 	hostsSvc.SetPoolProvider(mcpState.pool.Load)
 	// 工作区面（批次四百五十五）：会话目标主机的远端只读文件视图；走活池
 	// （治理热换面后立即用新池——与 HostSvc 同款）。
-	workspaceSvc := service.NewWorkspaceSvc(sessions, mcpState.pool.Load, log)
+	workspaceSvc := service.NewWorkspaceSvc(sessions, mcpState.pool.Load, log, cfg.MCP.WorkspaceArchiveDir)
 	// IM 入站通道平面（批次八十二出站连接型；批次九十三 DB 化；装配细节见 run_im.go）。
 	// 团队域注入（批次一百零四入口平面团队化）：通道/取单源挂团队+守卫单源 TeamSvc。
 	imSvc := setupIMPlane(rootCtx, cfg, app, db, sessions, attSvc, credStore, bus, log)

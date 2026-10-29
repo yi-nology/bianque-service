@@ -12559,3 +12559,85 @@ mcpkit v0.9.0 起 `tool.Info().Name` 是**暴露名**（`server + "." + 裸名`�
 - **门禁**：`web-lint` ✅；`web-test` 全量 ✅；`architecture-check` ✅；
   `ledger-sections-check` ✅；`console-build` + `go build`（`CGO_ENABLED=0`，**成对**）✅。
 - **领号纪律**：四百六十一未被占用（`BATCHES.md` 与台账双向查过）⇒ 本批取 **四百六十一**。
+
+### 8.103 215 生产发版：控制台工作台形态（批次四百六十 + 四百六十一上生产）
+
+用户令「你来弄吧」⇒ 把批次四百六十/四百六十一的控制台改动发到 215。
+
+#### 8.103.1 发版路径与「脏工作区」纪律
+
+- **从干净 worktree 发版**（台账 §8.39.1 / §8.40.5 立的纪律）：主工作树有另一个会话的
+  **31 个在途文件**（`internal/engine/scheduler/intent/*`、`internal/service/common/*`、
+  `internal/credentials/*` 等 Go 改动）⇒ `scripts/deploy-215.sh` 的
+  `make release-standalone` 是**从当前工作树编译**的 ⇒ 直接在主树发会把在途半成品
+  一起发上生产。
+  ⇒ 处置：`git worktree add --detach /tmp/bq-215-release HEAD`（HEAD=`8f5138c7`），
+  **部署全程在 worktree 内做**，主工作树一行未动。
+- 215 侧不可达是**相对某条路径**的结论：本机无 10.44 段路由 ⇒ 经跳板
+  `root@100.64.0.6`（ssh config 的 `proxyjump`）可达，实测 0.7–0.8s。
+  ⇒ 发版脚本的 ssh 参数用 **env 传**（`BQ_DEPLOY_JUMP` / `BQ_DEPLOY_CONNECT_TIMEOUT`），
+  不改脚本文件（见下）。
+
+#### 8.103.2 ⭐ 首轮发版被健康闸拦下——**门禁拦得对，是我污染的**
+
+首轮把另一个会话修好的 `scripts/deploy-215.sh`（ssh 连接超时 15→40 + 去掉
+`-o ProxyJump=none`）**拷进 worktree** ⇒ worktree 变脏 ⇒
+`VERSION = $(git describe --tags --always --dirty)` ⇒ 版本戳成 **`8f5138c7-dirty`**
+⇒ 健康闸版本核对失败：
+
+```
+✅ 容器状态：Up 7 seconds (healthy)
+✅ /health 深检：HTTP 200
+✅ /console：HTTP 200
+❌ 版本核对：容器内 '8f5138c7-dirty' != 期望 '8f5138c7'
+❌ 部署健康闸未通过——已上线但未通过验证，勿据此认为发版成功
+```
+
+⇒ **这不是门禁误报**（台账 §8.40.5 原话：「先提交、再从干净 worktree 发版——脏树
+发版就是『发出去的东西不是 HEAD』，门禁拦得对」）。**我为了拿一个 ssh 修复而污染了
+构建面** ⇒ 修复本身成了被部署物的一部分。
+
+**正解（不改文件、只传参）**：committed 版脚本**本来就支持**
+`BQ_DEPLOY_JUMP` 与 `BQ_DEPLOY_CONNECT_TIMEOUT` 两个 env ⇒ 用 env 传同样的语义，
+**worktree 保持纯净** ⇒ 版本戳干净 ⇒ 闸通过。
+
+#### 8.103.3 第二轮：发版成功（四项闸全绿）
+
+```
+── 跳板：root@[100.64.0.6]（连接超时 40s）
+── 部署版本 8f5138c7（模式: rsync）
+── 备份现役（*.bak-pre-8f5138c7） + 清理旧备份（每族保留最新 3 份）
+── rsync 二进制 + 运行时定义 + compose build
+── 发版静默窗：在途 running 会话已清零
+── 健康验证：✅ 容器状态 healthy / ✅ /health 200 / ✅ /console 200 / ✅ 版本核对 8f5138c7
+═══ 部署完成：8f5138c7（rsync）═══
+```
+
+#### 8.103.4 上线核验（实拉生产产物，不靠「发布成功」四个字）
+
+| 核验面 | 实测 |
+|---|---|
+| 容器状态 | `Up (healthy)`，版本 `8f5138c7`（与期望一致） |
+| **实服务的 JS bundle** | `/assets/index-CITTzjaK.js`（756 KB）含 `workbench-rail`×3、`workbench-popup`×3、`workbench-rail-badge`×1、`traj-inspector`×12；新文案「运行轨迹」×6、「浮窗」×2、「面板位置」×2 |
+| **实服务的 CSS** | `/assets/index-D_DtHHwA.css` 含工作台标识 **12 处**（浮动栏 / 浮窗 / 角把手的样式都在） |
+| 控制台页面渲染 | 浏览器实开生产 `/console`：**正常渲染**（登录弹窗 + 欢迎台 + 侧栏），**无白屏** |
+| 部署门禁自检 | `deploy-gate-check` 28 项 ✅ |
+
+⚠️ **「Circular chunk: markdown-vendor -> vendor -> markdown-vendor」告警是既有的**：
+本批只动了 `vite.config.ts` 的 `maxWorkers`（**未碰 `manualChunks`**），且 `web/src`
+零 markdown 系导入（只出现在注释里）⇒ 与本批无关；实拉生产页面**渲染正常**
+⇒ 该告警当前无害（批次一百六十六已记过同族 chunk 环事故与当时的处置）。
+
+#### 8.103.5 登记：215 的一处既有隐患（**非本轮引入，只登记**）
+
+- **现象**：启动后每 15s 一条 `failed to upload metrics: rpc error: code = Unimplemented
+  desc = unknown service opentelemetry.proto.collector.metrics.v1.MetricsService`。
+- **定性**：**不是本轮引入**——`5d7de792`（本轮前的现役）→ `8f5138c7` 的差异里
+  **零 Go 代码、零配置改动**（本轮两批全是前端 + 文档）⇒ 行为面未变。
+- **根因**：215 上 `/opt/bianque/obs/otel-collector-config.yaml` 的
+  `service.pipelines` **只有 `traces`**（→ Langfuse + Jaeger），**没有 metrics 管线**
+  ⇒ bianque 推 OTLP metrics 时 collector 直接回 `Unimplemented`。
+  且该配置文件**不在仓内**（仓里没有 `obs/` 目录）⇒ 是 215 侧**手工维护件**
+  （与批次三百八十七修掉的「215 上 Dockerfile/compose 是手工副本」同族）。
+- **处置**：**本批不动**（观测面是另一条战线，卡点=要不要给 collector 加 metrics 管线
+  与扇出目标，属独立批次）；本段只登记，避免下一个看日志的人重新定性一遍。

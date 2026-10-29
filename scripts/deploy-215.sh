@@ -25,15 +25,23 @@ DIR="${BQ_DEPLOY_DIR:-/opt/bianque}"
 # 下一跳（它经 10.10.40.254 路由该段）⇒ 经跳板可达。
 # ⇒ 纪律：「不可达」是**相对某条路径**的结论；发版脚本要能表达**多条路径**。
 JUMP="${BQ_DEPLOY_JUMP:-}"
+# BQ_DEPLOY_CONNECT_TIMEOUT：SSH 连接/握手超时（秒；缺省 15）。
+#
+# ⭐ 为什么要有它（2026-10-29 实弹）：215 的宿主用户态负载高时，**sshd 会话前
+# 握手慢**——TCP 已连上但 banner 迟迟不来，15s 超时把它判成「连不上」，于是
+# 误判成「主机下线」。实测：同一条路径 ConnectTimeout=15 失败、=40 成功
+# （`Authenticated to 10.44.129.215 (via proxy) using "publickey"`）。
+# ⇒ 超时值不够大会把「慢」误读成「断」，白丢一次排障窗口。
+CONN_TIMEOUT="${BQ_DEPLOY_CONNECT_TIMEOUT:-15}"
 if [ -n "${JUMP}" ]; then
-  SSH="ssh -o ProxyJump=${JUMP} -o ConnectTimeout=15 ${REMOTE}"
+  SSH="ssh -o ProxyJump=${JUMP} -o ConnectTimeout=${CONN_TIMEOUT} ${REMOTE}"
   # RSYNC_RSH 环境变量携带 ssh 参数（-e 拼多参数会被 rsync 当源路径，实弹在案）
-  export RSYNC_RSH="ssh -o ProxyJump=${JUMP}"
-  echo "── 跳板：${JUMP}"
+  export RSYNC_RSH="ssh -o ProxyJump=${JUMP} -o ConnectTimeout=${CONN_TIMEOUT}"
+  echo "── 跳板：${JUMP}（连接超时 ${CONN_TIMEOUT}s）"
 else
-  SSH="ssh -o ProxyJump=none -o ConnectTimeout=15 ${REMOTE}"
+  SSH="ssh -o ProxyJump=none -o ConnectTimeout=${CONN_TIMEOUT} ${REMOTE}"
   # RSYNC_RSH 环境变量携带 ssh 参数（-e 拼多参数会被 rsync 当源路径，实弹在案）
-  export RSYNC_RSH="ssh -o ProxyJump=none"
+  export RSYNC_RSH="ssh -o ProxyJump=none -o ConnectTimeout=${CONN_TIMEOUT}"
 fi
 
 MODE="rsync"; SYNC_EXPERTS=0

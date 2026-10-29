@@ -207,8 +207,16 @@ EOF
   $SSH "docker tag bianque:${VER} bianque:local && cd $DIR && docker compose up -d --no-build bianque"
 else
   echo "── rsync 二进制 + 运行时定义 + compose build"
-  rsync "$REL_BIN" "$REMOTE:${DIR}/bianque-linux-amd64"
-  rsync "$TOOLS_BIN" "$REMOTE:${DIR}/bianque-tools-linux-amd64"
+  # ⭐ 二进制传输开**线上压缩**（2026-10-29 实弹）：本机到 10.44 段走 tailnet DERP
+  # 中继（hkg），实测裸传 109 MB 用了 **37 分钟**（≈50 KB/s）⇒ 发版窗口几乎全被
+  # 传输吃掉。
+  #
+  # ⭐ 为什么用 `rsync -z` 而不是「先 gzip 再传」：gzip 方案每次都**全量**传 .gz
+  # （约 35 MB），而 `rsync -z` 压的是**线上的 delta 流**——既有 rsync 的增量语义
+  # （二进制已同版时几乎不传），又有压缩 ⇒ 冷传与热传都快。
+  # （增量 + 压缩 + 原子替换：rsync 本来就是先写临时文件再改名。）
+  rsync -z "$REL_BIN" "$REMOTE:${DIR}/bianque-linux-amd64"
+  rsync -z "$TOOLS_BIN" "$REMOTE:${DIR}/bianque-tools-linux-amd64"
   # 运行时定义同步（批次三百八十七实弹修复）：215 上构建用的 Dockerfile 与 compose
   # 必须来自仓库 —— 否则仓库侧的基镜像钉版、healthcheck 探针（/readyz）、curl 依赖面
   # 对生产全是**空操作**（215 上曾是手工副本：compose 探针还指着 /health 深检）。

@@ -294,11 +294,14 @@ if grep -qE '^rsync .*Dockerfile ' "$STUB_LOG" && \
 else
   FAIL=$((FAIL + 1)); echo "  ❌ rsync 路径未同步 Dockerfile/compose（仓库侧运行时定义对生产是空操作）" >&2
 fi
-if grep -qE '^rsync .*bianque-linux-amd64 ' "$STUB_LOG" && \
-   grep -qE '^rsync .*bianque-tools-linux-amd64 ' "$STUB_LOG"; then
-  PASS=$((PASS + 1)); echo "  ✅ rsync 路径仍同步两个二进制（既有行为未回归）"
+# 二进制同步判据：**线上压缩**的 rsync（`rsync -z`）——慢路径（DERP 中继 ≈50 KB/s）
+# 裸传 109 MB 实测 37 分钟，发版窗口会被传输吃掉 ⇒ 压缩是这条路径的必要条件，
+# 钉住它（去掉 -z 即红：慢路径回退无人察觉）。
+if grep -qE '^rsync -z .*bianque-linux-amd64 ' "$STUB_LOG" && \
+   grep -qE '^rsync -z .*bianque-tools-linux-amd64 ' "$STUB_LOG"; then
+  PASS=$((PASS + 1)); echo "  ✅ rsync 路径仍同步两个二进制（线上压缩，既有行为未回归）"
 else
-  FAIL=$((FAIL + 1)); echo "  ❌ rsync 路径未同步二进制（既有行为回归）" >&2
+  FAIL=$((FAIL + 1)); echo "  ❌ rsync 路径未同步二进制（或未开线上压缩 -z）" >&2
 fi
 rm -rf "$STUB"
 

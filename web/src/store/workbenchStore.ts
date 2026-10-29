@@ -14,6 +14,8 @@ const KEY_OPEN = 'bianque:workbench:open';
 const KEY_MODE = 'bianque:workbench:mode';
 const KEY_SIZE = 'bianque:workbench:size';
 const KEY_TABS = 'bianque:workbench:tabs';
+/** 各 tab 各自的右侧栏宽度（JSON）。批次四百六十一新增。 */
+const KEY_TAB_WIDTHS = 'bianque:workbench:tab-widths';
 
 /** 面板最小尺寸（px）。right 模式是宽、bottom 模式是高。 */
 export const MIN_DOCK_SIZE = 280;
@@ -23,6 +25,23 @@ export const MAX_DOCK_WIDTH_RATIO = 0.7;
 export const MAX_DOCK_HEIGHT_RATIO = 0.75;
 /** 移动端断点（与本仓 styles.css 的 @media (max-width: 767px) 同口径）。 */
 export const MOBILE_BREAKPOINT = 767;
+
+/**
+ * ⭐ 各 tab 的**最小可用宽**（批次四百六十一）。
+ *
+ * 理由：三个面板的需求宽度差一个量级——工作区目录树 300px 就够，终端要放下 80 列
+ * 字符、产物 diff 要放下两侧对照 ⇒ 共用一个宽度就是「两者互相将就」。
+ * ⇒ 切 tab 时若当前宽度低于该 tab 的最小宽，自动放大到最小宽；
+ * **用户手动拖过的宽度按 tab 记**（切回来时还原），不是全局一个值。
+ */
+export const TAB_MIN_WIDTH: Record<WorkbenchTabKind, number> = {
+  // xterm 80 列 ≈ 8px/列 + 内边距 ⇒ 520px 起步；低于此终端会折行/错行。
+  terminal: 520,
+  // 远端文件树：目录名 + 大小/时间列 ⇒ 300px 够用，窄栏反而省横向滚动。
+  workspace: 300,
+  // 产物 diff 两侧对照 ⇒ 每侧至少一行完整内容 + 行号列。
+  changes: 640,
+};
 
 export const WORKBENCH_TABS: readonly WorkbenchTabKind[] = [
   'terminal',
@@ -46,10 +65,19 @@ export function resolveDockMaxSize(mode: WorkbenchDockMode): number {
   return Math.max(MIN_DOCK_SIZE, Math.floor(raw));
 }
 
-/** 尺寸夹取（读回持久化值时也要夹——旧值可能来自更大的视口）。 */
-export function clampDockSize(size: number, mode: WorkbenchDockMode): number {
-  if (!Number.isFinite(size) || size <= 0) return MIN_DOCK_SIZE;
-  return Math.min(Math.max(Math.round(size), MIN_DOCK_SIZE), resolveDockMaxSize(mode));
+/**
+ * 尺寸夹取（读回持久化值时也要夹——旧值可能来自更大的视口）。
+ *
+ * @param min 下限（默认全局最小；每 tab 的最小可用宽由调用方传入）。
+ */
+export function clampDockSize(
+  size: number,
+  mode: WorkbenchDockMode,
+  min: number = MIN_DOCK_SIZE,
+): number {
+  const floor = Math.max(MIN_DOCK_SIZE, min);
+  if (!Number.isFinite(size) || size <= 0) return floor;
+  return Math.min(Math.max(Math.round(size), floor), resolveDockMaxSize(mode));
 }
 
 function readOpen(): boolean {
@@ -57,13 +85,40 @@ function readOpen(): boolean {
 }
 
 function readMode(): WorkbenchDockMode {
-  return lsGetString(KEY_MODE) === 'bottom' ? 'bottom' : 'right';
+  const raw = lsGetString(KEY_MODE);
+  if (raw === 'bottom' || raw === 'popup') return raw;
+  return 'right';
 }
 
 function readSize(mode: WorkbenchDockMode): number {
   const raw = lsGetString(KEY_SIZE);
   const n = raw ? Number(raw) : NaN;
   return clampDockSize(n, mode);
+}
+
+/**
+ * 从持久化读出**各 tab 各自的右侧栏宽度**（批次四百六十一）。
+ *
+ * 迁移：老版本只有一个全局宽度（KEY_SIZE）⇒ 用它给每个 tab 播种，再各自夹到
+ * 该 tab 的最小可用宽（`TAB_MIN_WIDTH`）。用户当年手动拉宽过的宽度因此不会丢。
+ */
+export function readTabWidths(): Record<WorkbenchTabKind, number> {
+  const legacy = clampDockSize(readSize('right'), 'right');
+  let parsed: Record<string, unknown> = {};
+  try {
+    const raw = lsGetString(KEY_TAB_WIDTHS);
+    if (raw) parsed = JSON.parse(raw) as Record<string, unknown>;
+  } catch {
+    /* 坏 JSON ⇒ 当作没有，按 legacy 播种 */
+  }
+  const out = {} as Record<WorkbenchTabKind, number>;
+  for (const k of WORKBENCH_TABS) {
+    const v = Number(parsed[k]);
+    out[k] = Number.isFinite(v) && v > 0
+      ? clampDockSize(v, 'right', TAB_MIN_WIDTH[k])
+      : clampDockSize(legacy, 'right', TAB_MIN_WIDTH[k]);
+  }
+  return out;
 }
 
 /**
@@ -87,10 +142,18 @@ export function readPersistedTabs(): WorkbenchTabKind[] {
 interface WorkbenchState {
   open: boolean;
   mode: WorkbenchDockMode;
-  /** 当前尺寸（px；right=宽，bottom=高）。 */
+  /** 当前尺寸（px；right=宽、bottom=高；popup 态由浮窗几何自管，此值不参与）。 */
   size: number;
   activeTab: WorkbenchTabKind;
   openedTabs: WorkbenchTabKind[];
+  /**
+   * 各 tab 各自的右侧栏宽度（px，批次四百六十一）。
+   *
+   * ⭐ **不共用一个宽度**：三个面板的需求宽度差一个量级（工作区 300 / 终端 520 /
+   * 产物 diff 640）⇒ 共用即互相将就。切 tab 时用该 tab 记的宽度，
+   * 低于其最小可用宽则自动放大。
+   */
+  tabWidths: Record<WorkbenchTabKind, number>;
   /**
    * 运行轨迹抽屉的开关（批次四百六十）。
    *
@@ -107,7 +170,7 @@ interface WorkbenchState {
   setActiveTab: (k: WorkbenchTabKind) => void;
   openTab: (k: WorkbenchTabKind) => void;
   closeTab: (k: WorkbenchTabKind) => void;
-  /** 拖拽结束时提交最终尺寸。 */
+  /** 拖拽结束时提交最终尺寸（右侧栏按 tab 记，底部栏记共享高度）。 */
   commitSize: (n: number) => void;
   setTrajectoryOpen: (v: boolean) => void;
   toggleTrajectory: () => void;
@@ -117,12 +180,18 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
   // 一次性读出，避免同一份持久化被读多次（读三次会让「读到一半被改」不可能，
   // 但也让初始化的三个字段来自同一次快照——判据更干净）。
   const initialTabs = readPersistedTabs();
+  const initialMode = readMode();
+  const initialTabWidths = readTabWidths();
   return {
     open: readOpen(),
-    mode: readMode(),
-    size: readSize(readMode()),
+    mode: initialMode,
+    size:
+      initialMode === 'right'
+        ? initialTabWidths[initialTabs[0] ?? DEFAULT_TAB]
+        : readSize('bottom'),
     activeTab: initialTabs[0] ?? DEFAULT_TAB,
     openedTabs: initialTabs,
+    tabWidths: initialTabWidths,
     trajectoryOpen: false,
 
   setOpen: (v) => {
@@ -138,30 +207,64 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
 
   setMode: (m) => {
     lsSetString(KEY_MODE, m);
-    const size = clampDockSize(get().size, m);
-    lsSetString(KEY_SIZE, String(size));
+    const s = get();
+    // 换模式 ⇒ 尺寸按**新模式**重新解释：右侧栏取当前 tab 记的宽度（并夹到该
+    // tab 的最小可用宽），底部栏取共享高度；popup 态的浮窗几何另有其主。
+    const size =
+      m === 'right'
+        ? clampDockSize(s.tabWidths[s.activeTab], 'right', TAB_MIN_WIDTH[s.activeTab])
+        : m === 'bottom'
+          ? clampDockSize(s.size, 'bottom')
+          : s.size;
+    if (m === 'right') lsSetString(KEY_SIZE, String(size));
     set({ mode: m, size });
   },
 
   forceMode: (m) => {
     if (get().mode === m) return;
-    const size = clampDockSize(get().size, m);
+    const s = get();
+    const size =
+      m === 'right'
+        ? clampDockSize(s.tabWidths[s.activeTab], 'right', TAB_MIN_WIDTH[s.activeTab])
+        : clampDockSize(s.size, m);
     set({ mode: m, size });
   },
 
   setActiveTab: (k) => {
-    set((s) => ({
-      activeTab: k,
-      openedTabs: s.openedTabs.includes(k) ? s.openedTabs : [...s.openedTabs, k],
-    }));
+    set((s) => {
+      const openedTabs = s.openedTabs.includes(k) ? s.openedTabs : [...s.openedTabs, k];
+      // ⭐ 切 tab ⇒ 右侧栏宽度切到**该 tab 记的宽度**（低于其最小可用宽则放大）。
+      const tabWidths = {
+        ...s.tabWidths,
+        [k]: clampDockSize(s.tabWidths[k], 'right', TAB_MIN_WIDTH[k]),
+      };
+      lsSetString(KEY_TAB_WIDTHS, JSON.stringify(tabWidths));
+      return {
+        openedTabs,
+        activeTab: k,
+        tabWidths,
+        size: s.mode === 'right' ? tabWidths[k] : s.size,
+      };
+    });
   },
 
   openTab: (k) => {
     set((s) => {
       const openedTabs = s.openedTabs.includes(k) ? s.openedTabs : [...s.openedTabs, k];
+      const tabWidths = {
+        ...s.tabWidths,
+        [k]: clampDockSize(s.tabWidths[k], 'right', TAB_MIN_WIDTH[k]),
+      };
       lsSetString(KEY_TABS, openedTabs.join(','));
+      lsSetString(KEY_TAB_WIDTHS, JSON.stringify(tabWidths));
       lsSetString(KEY_OPEN, '1');
-      return { openedTabs, activeTab: k, open: true };
+      return {
+        openedTabs,
+        activeTab: k,
+        open: true,
+        tabWidths,
+        size: s.mode === 'right' ? tabWidths[k] : s.size,
+      };
     });
   },
 
@@ -171,15 +274,30 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
       const rest = s.openedTabs.filter((t) => t !== k);
       const openedTabs = rest.length > 0 ? rest : ([DEFAULT_TAB] as WorkbenchTabKind[]);
       lsSetString(KEY_TABS, openedTabs.join(','));
+      const activeTab = s.activeTab === k ? openedTabs[0] : s.activeTab;
       return {
         openedTabs,
-        activeTab: s.activeTab === k ? openedTabs[0] : s.activeTab,
+        activeTab,
+        size:
+          s.mode === 'right'
+            ? clampDockSize(s.tabWidths[activeTab], 'right', TAB_MIN_WIDTH[activeTab])
+            : s.size,
       };
     });
   },
 
   commitSize: (n) => {
     const mode = get().mode;
+    if (mode === 'right') {
+      // 右侧栏：宽度按 **tab** 记（拖终端拉宽不牵连工作区树）。
+      const s = get();
+      const width = clampDockSize(n, 'right', TAB_MIN_WIDTH[s.activeTab]);
+      const tabWidths = { ...s.tabWidths, [s.activeTab]: width };
+      lsSetString(KEY_TAB_WIDTHS, JSON.stringify(tabWidths));
+      lsSetString(KEY_SIZE, String(width));
+      set({ tabWidths, size: width });
+      return;
+    }
     const size = clampDockSize(n, mode);
     lsSetString(KEY_SIZE, String(size));
     set({ size });

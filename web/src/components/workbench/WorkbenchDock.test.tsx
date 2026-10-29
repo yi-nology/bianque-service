@@ -93,4 +93,42 @@ describe('WorkbenchDock keep-alive', () => {
     // 关闭态下能力栏本身可见（不被 display:none 连带隐藏）。
     expect((rail as HTMLElement).closest('[style*="display: none"]')).toBeNull();
   });
+
+  // ── 批次四百六十一：浮窗态 ──
+
+  it('浮窗态：渲染为浮窗卡片，且没有边缘拖拽把手', () => {
+    const { container } = render(
+      <WorkbenchDock sessionId="s1">
+        <div data-testid="main">对话</div>
+      </WorkbenchDock>,
+    );
+    act(() => {
+      useWorkbenchStore.getState().setOpen(true);
+      useWorkbenchStore.getState().setMode('popup');
+    });
+    expect(container.querySelector('.workbench-popup')).toBeTruthy();
+    // 浮窗用右下角把手缩放，**不是**边缘拖拽条 ⇒ 边缘把手不该出现。
+    expect(container.querySelector('.workbench-handle')).toBeNull();
+    expect(container.querySelector('.workbench-popup-resize')).toBeTruthy();
+    // 子面板仍挂在浮窗里（切模式不 remount）。
+    expect(screen.getByTestId('terminal-tab')).toBeTruthy();
+  });
+
+  it('浮窗态下关闭面板仍是「隐藏不卸载」', () => {
+    const { container } = render(
+      <WorkbenchDock sessionId="s1">
+        <div data-testid="main">对话</div>
+      </WorkbenchDock>,
+    );
+    act(() => {
+      useWorkbenchStore.getState().setOpen(true);
+      useWorkbenchStore.getState().setMode('popup');
+    });
+    act(() => {
+      useWorkbenchStore.getState().setOpen(false);
+    });
+    expect(screen.queryByTestId('terminal-tab')).toBeTruthy();
+    const slot = container.querySelector('.workbench-dock-slot') as HTMLElement;
+    expect(slot.style.display).toBe('none');
+  });
 });

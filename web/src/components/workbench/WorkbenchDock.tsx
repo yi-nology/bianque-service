@@ -17,21 +17,26 @@
 import { useEffect, useState } from 'react';
 import type { ReactNode } from 'react';
 import {
+  BorderBottomOutlined,
+  BorderRightOutlined,
   CloseOutlined,
   CodeOutlined,
   DeploymentUnitOutlined,
   DiffOutlined,
+  LayoutOutlined,
+  PictureOutlined,
 } from '@ant-design/icons';
-import { Tooltip } from 'antd';
+import { Dropdown, Tooltip } from 'antd';
 import { useDockResize } from './useDockResize';
 import { useWorkbenchStore } from '../../store/workbenchStore';
-import type { WorkbenchTabKind } from './types';
+import type { WorkbenchDockMode, WorkbenchTabKind } from './types';
 import { TerminalTab } from './tabs/TerminalTab';
 import { WorkspaceTab } from './tabs/WorkspaceTab';
 import { ChangesTab } from './tabs/ChangesTab';
 import { WorkbenchRail } from './WorkbenchRail';
 import { TrajectoryDrawer } from './TrajectoryDrawer';
 import { useIsMobileViewport } from './useIsMobileViewport';
+import { usePopupGeometry } from './usePopupGeometry';
 
 const TAB_META: Record<WorkbenchTabKind, { label: string; icon: ReactNode }> = {
   terminal: { label: '终端', icon: <CodeOutlined /> },
@@ -64,6 +69,8 @@ export function WorkbenchDock({ children, sessionId }: WorkbenchDockProps) {
   const forceMode = useWorkbenchStore((s) => s.forceMode);
 
   const { onPointerDown, isResizing } = useDockResize(mode, commitSize);
+  // 浮窗几何（位置/尺寸/拖动/缩放）。停靠态不用它，但 hook 必须无条件调用。
+  const popup = usePopupGeometry();
 
   // 移动端强制 bottom：模式切换是**布局事实**不是用户偏好 ⇒ 不写持久化
   //（回桌面端仍按用户上次选的 right 走）。
@@ -78,6 +85,82 @@ export function WorkbenchDock({ children, sessionId }: WorkbenchDockProps) {
   }, [open]);
 
   const sizeStyle = mode === 'right' ? { width: size } : { height: size };
+
+  // ── 面板内容（停靠态与浮窗态共用同一棵子树 ⇒ 切模式不 remount 子面板）──
+  const tabBar = (
+    <div className="workbench-tabbar" role="tablist">
+      {openedTabs.map((kind) => (
+        <button
+          key={kind}
+          type="button"
+          role="tab"
+          aria-selected={activeTab === kind}
+          className={`workbench-tab${activeTab === kind ? ' is-active' : ''}`}
+          onClick={() => setActiveTab(kind)}
+        >
+          {TAB_META[kind].icon}
+          <span>{TAB_META[kind].label}</span>
+          {openedTabs.length > 1 && (
+            <span
+              className="workbench-tab-close"
+              role="button"
+              aria-label={`关闭${TAB_META[kind].label}`}
+              onClick={(e) => {
+                e.stopPropagation();
+                closeTab(kind);
+              }}
+            >
+              <CloseOutlined />
+            </span>
+          )}
+        </button>
+      ))}
+      <span className="workbench-tabbar-spacer" />
+      <Dropdown
+        menu={{
+          items: [
+            { key: 'right', label: '右侧竖栏', icon: <BorderRightOutlined /> },
+            { key: 'bottom', label: '底部横栏', icon: <BorderBottomOutlined /> },
+            { key: 'popup', label: '浮窗（可拖动）', icon: <PictureOutlined /> },
+          ],
+          onClick: ({ key }) => setMode(key as WorkbenchDockMode),
+        }}
+        trigger={['click']}
+        placement="bottomRight"
+      >
+        <Tooltip title="面板位置">
+          <button type="button" className="workbench-icon-btn" aria-label="面板位置">
+            <LayoutOutlined />
+          </button>
+        </Tooltip>
+      </Dropdown>
+      <Tooltip title="关闭工作台">
+        <button
+          type="button"
+          className="workbench-icon-btn"
+          onClick={() => setOpen(false)}
+          aria-label="关闭工作台"
+        >
+          <CloseOutlined />
+        </button>
+      </Tooltip>
+    </div>
+  );
+
+  const panelContent = (
+    <div className="workbench-body">
+      {/* ⭐ 所有 tab 同时挂载、靠 hidden 切换 ⇒ 切 tab 不 remount。 */}
+      <div className="workbench-tabpane" hidden={activeTab !== 'terminal'}>
+        <TerminalTab sessionId={sessionId} />
+      </div>
+      <div className="workbench-tabpane" hidden={activeTab !== 'workspace'}>
+        <WorkspaceTab sessionId={sessionId} />
+      </div>
+      <div className="workbench-tabpane" hidden={activeTab !== 'changes'}>
+        <ChangesTab sessionId={sessionId} />
+      </div>
+    </div>
+  );
 
   return (
     <>
@@ -94,80 +177,55 @@ export function WorkbenchDock({ children, sessionId }: WorkbenchDockProps) {
             style={{ display: open ? 'contents' : 'none' }}
             aria-hidden={!open}
           >
-            <div
-              className={`workbench-handle workbench-handle-${mode}`}
-              onPointerDown={onPointerDown}
-              role="separator"
-              aria-orientation={mode === 'right' ? 'vertical' : 'horizontal'}
-              aria-label={mode === 'right' ? '调整面板宽度' : '调整面板高度'}
-            />
-            <div
-              className={`workbench-panel workbench-panel-${mode}`}
-              data-dock-panel=""
-              style={sizeStyle}
-            >
-              <div className="workbench-tabbar" role="tablist">
-                {openedTabs.map((kind) => (
-                  <button
-                    key={kind}
-                    type="button"
-                    role="tab"
-                    aria-selected={activeTab === kind}
-                    className={`workbench-tab${activeTab === kind ? ' is-active' : ''}`}
-                    onClick={() => setActiveTab(kind)}
-                  >
-                    {TAB_META[kind].icon}
-                    <span>{TAB_META[kind].label}</span>
-                    {openedTabs.length > 1 && (
-                      <span
-                        className="workbench-tab-close"
-                        role="button"
-                        aria-label={`关闭${TAB_META[kind].label}`}
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          closeTab(kind);
-                        }}
-                      >
-                        <CloseOutlined />
-                      </span>
-                    )}
-                  </button>
-                ))}
-                <span className="workbench-tabbar-spacer" />
-                <Tooltip title={mode === 'right' ? '切到底部' : '切到右侧'}>
-                  <button
-                    type="button"
-                    className="workbench-icon-btn"
-                    onClick={() => setMode(mode === 'right' ? 'bottom' : 'right')}
-                    aria-label="切换面板位置"
-                  >
-                    {mode === 'right' ? '⇲' : '⇱'}
-                  </button>
-                </Tooltip>
-                <Tooltip title="关闭工作台">
-                  <button
-                    type="button"
-                    className="workbench-icon-btn"
-                    onClick={() => setOpen(false)}
-                    aria-label="关闭工作台"
-                  >
-                    <CloseOutlined />
-                  </button>
-                </Tooltip>
+            {mode === 'popup' ? (
+              // ── 浮窗态：fixed 卡片，可拖动 + 右下角缩放（octop ChatDockPanelShell 同款）──
+              // ⭐ **不加遮罩**：浮窗的用途是「临时看一眼终端」，遮罩会把对话也挡掉
+              // ⇒ 对话保持可交互，浮窗随时拖开。
+              <div
+                ref={popup.panelRef}
+                className="workbench-popup"
+                data-dock-panel=""
+                style={{
+                  left: popup.geom.x,
+                  top: popup.geom.y,
+                  width: popup.geom.w,
+                  height: popup.geom.h,
+                }}
+              >
+                <div
+                  className="workbench-popup-head"
+                  onPointerDown={popup.onDragStart}
+                  role="presentation"
+                >
+                  {tabBar}
+                </div>
+                {panelContent}
+                <div
+                  className="workbench-popup-resize"
+                  onPointerDown={popup.onResizeStart}
+                  role="separator"
+                  aria-label="调整浮窗大小"
+                />
               </div>
-              <div className="workbench-body">
-                {/* ⭐ 所有 tab 同时挂载、靠 hidden 切换 ⇒ 切 tab 不 remount。 */}
-                <div className="workbench-tabpane" hidden={activeTab !== 'terminal'}>
-                  <TerminalTab sessionId={sessionId} />
+            ) : (
+              <>
+                <div
+                  className={`workbench-handle workbench-handle-${mode}`}
+                  onPointerDown={onPointerDown}
+                  role="separator"
+                  aria-orientation={mode === 'right' ? 'vertical' : 'horizontal'}
+                  aria-label={mode === 'right' ? '调整面板宽度' : '调整面板高度'}
+                />
+                <div
+                  className={`workbench-panel workbench-panel-${mode}`}
+                  data-dock-panel=""
+                  style={sizeStyle}
+                >
+                  {tabBar}
+                  {panelContent}
                 </div>
-                <div className="workbench-tabpane" hidden={activeTab !== 'workspace'}>
-                  <WorkspaceTab sessionId={sessionId} />
-                </div>
-                <div className="workbench-tabpane" hidden={activeTab !== 'changes'}>
-                  <ChangesTab sessionId={sessionId} />
-                </div>
-              </div>
-            </div>
+              </>
+            )}
           </div>
         )}
       </div>

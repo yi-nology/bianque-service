@@ -2514,6 +2514,41 @@ body.sider-resizing .ant-layout-sider {
   border-left: none;
   border-top: 1px solid var(--fn-border);
 }
+/* ── 浮窗态（批次四百六十一）：fixed 卡片，可拖动 + 右下角缩放。
+   ⭐ **不加遮罩**——浮窗的用途是「临时看一眼终端」，遮罩会把对话也挡掉
+   ⇒ 对话保持可交互，浮窗随时拖开。
+   z-index 900：高于页面正文（<100），低于 antd 抽屉（1000）⇒
+   运行轨迹抽屉打开时仍在浮窗之上。 */
+.workbench-popup {
+  position: fixed;
+  z-index: 900;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  background: var(--fn-bg-elevated);
+  border: 1px solid var(--fn-border);
+  border-radius: 12px;
+  box-shadow: 0 18px 48px -12px rgba(0, 0, 0, 0.32);
+  overflow: hidden;
+}
+.workbench-popup-head {
+  flex: 0 0 auto;
+  cursor: grab;
+}
+.workbench-popup-head:active {
+  cursor: grabbing;
+}
+.workbench-popup-resize {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  width: 16px;
+  height: 16px;
+  cursor: nwse-resize;
+  z-index: 5;
+  touch-action: none;
+}
 .workbench-handle {
   flex: 0 0 auto;
   position: relative;

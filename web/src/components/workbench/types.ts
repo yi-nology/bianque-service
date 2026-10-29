@@ -14,8 +14,13 @@
  */
 export type WorkbenchTabKind = 'terminal' | 'workspace' | 'changes';
 
-/** 停靠位置：右侧竖栏 / 底部横栏。移动端强制 bottom。 */
-export type WorkbenchDockMode = 'right' | 'bottom';
+/**
+ * 停靠位置：右侧竖栏 / 底部横栏 / **浮窗**（可拖动的浮动卡片）。
+ *
+ * 移动端强制 bottom（浮窗在窄屏没有意义）。
+ * 浮窗态对标 octop 的 `ChatDockPanelShell` popup 模式（fixed 卡片 + 遮罩 + 角把手）。
+ */
+export type WorkbenchDockMode = 'right' | 'bottom' | 'popup';
 
 export interface WorkbenchTabDef {
   kind: WorkbenchTabKind;

@@ -15,13 +15,13 @@ make release-standalone
 BQ_PG_DSN=postgres://... go test ./internal/repo ./internal/cluster -count=1  # PG 方言 + lease
 ```
 
-## 开放项（按优先级，2026-09-16 批次十九后刷新）
+## 开放项（按优先级，2026-10-30 批次四百六十后刷新）
 
 ### P0 · 生产闭环（对外前必收）
 
 | 项 | 现状 | 验收 |
 |---|---|---|
-| 真机交付验收记录 | systemd + DEPLOY.md 已备；缺目标 Linux 上 A1/A12/A16 + RSS<150MB 记录 | 目标机跑一遍 e2e 并贴记录 |
+| 真机交付验收记录 | ⏳ **2026-10-30 批次四百六十一推进**：容器化 Linux 跑法已就位（`scripts/e2e-linux-container.sh`，linux/arm64 容器内跑全量 e2e + RSS 探针），并在容器里**实跑出了 A1/A12/A16 记录与 RSS 数字**（台账 §8.105）。**残余**：容器 ≠ 客户**裸机** Linux（无容器封装、真实 systemd、真实网络），裸机面仍未验 | 目标裸机跑一遍 e2e 并贴记录（systemd + DEPLOY.md 已备） |
 | ~~四工具实弹绑定~~ | ✅ **2026-10-11 定案（批309）**：诉求分化吸收——变更安全面已被受审变更通道（run_approved_command+编目分级+审批+凭据）以更强形态承接，绑定给专家面=受审通道外开第二执行出口触「执行单点边」红线不做；结构化管理操作面价值真实但依赖计划步骤结构化（现 steps=字符串序列路由无从谈起）。残余=计划结构化立项时一并评估（定案档 docs/decisions/2026-10-11-four-tools-binding-verdict.md） | 触发条件见左 |
 | 双副本审批**进程级**实弹 | ✅ 2026-09-16 完成（docker PG+Redis 双副本：x7 编排建单→y7 跨副本决策→x7 核销→真执行全 succeeded） | 闭环；真实部署复跑一次即可 |
 | 真实 IM 联调 | 卡片形状已验（本地接收器实收企微 markdown 卡+console 深链）；缺真实企微/钉钉/飞书收卡。2026-09-19 增手工会话终态报告卡（`notify.session_reports` 缺省开，failed/succeeded/needs_review 推、cancelled 静默，单测钉住） | 各渠道一次真实收卡（含终态报告卡） |
@@ -65,7 +65,7 @@ BQ_PG_DSN=postgres://... go test ./internal/repo ./internal/cluster -count=1  # 
 
 | 项 | 现状 | 备注 |
 |---|---|---|
-| 215 发版欠账 | 现役 25902fd（10-10 批 270 全追平）；其后 271~305 已推未发版 | **批 306 环境阻断**：215 网络不可达（10.44.x 路径断）；scripts/deploy-215.sh 一条命令待网络恢复（--experts 带批 305 seed 授予变更） |
+| ~~215 发版欠账~~ | ✅ **2026-10-30 批次四百六十~四百六十二已清偿**：经跳板 `root@100.64.0.6` 连续发版三次（460 浮动能力栏+轨迹抽屉+keep-alive 修复 / 461 每 tab 宽度+浮窗态 / 462 OTel metrics 停发开关+分包双向环修复），现役 `072bfa69`（容器 healthy，版本核对一致）。发版纪律见台账 §8.103（**先提交、再从干净 worktree 发版**；ssh 参数走 env 不改脚本——改脚本会污染版本戳致 `-dirty` 被闸拦下） | 闭环 |
 | R10 hybrid 检索质量对拍 | **批315 数据面交付**：mode 三路开关落地+215 真 Milvus+TEI 对拍（8 问句×3 路）——向量∩hybrid Top3 重合 **10/24（42%）**/词料∩hybrid 10/24，RRF 融合实质改写结果序 | 余=hit@k 真值质量（bq-ragbench 带标注语料）；TEI reranker 部署挂运维 |
 | R8 OAuth2 真 IdP 实弹 | **批317 主体完成**：断点实锤+修复（cred 回调豁免缺口=真 IdP 流最后一步 401 断流根因）+215 实证 200/state 校验语义+GitLab 真 IdP 端点三面验证（authorize/token/API） | 残余两步需 IdP 凭据：GitLab 注册 OAuth 应用（PAT）+consent 会话 |
 | R1 memory_search 命中质量 | 代码落地（一百九十五）；min_sim 0.45 保守起步 | 215 真 TEI 下观测，生产回灌校准 |
@@ -112,6 +112,18 @@ BQ_PG_DSN=postgres://... go test ./internal/repo ./internal/cluster -count=1  # 
 
 - **agentkit 内部 LLM 调用级重试留痕**（attempt_retried 只覆盖协议级重试）：实现在
   agentkit 侧，随 agentkit 版本节奏（跨仓，本仓不可做）。
+
+### 挂账（2026-10-30，批次四百六十一新增）
+
+- ⭐ **215 的网络路径单点**：215（10.44.129.215）只能经 tailnet **子网路由器**
+  `bridge-work`（100.64.0.6）到达 ⇒ 该节点 offline 时 **215 完全不可达**
+  （2026-10-30 实测：`Connection timed out during banner exchange`；跳板本身
+  `Operation timed out`；`tailscale status` 显示 `bridge-work … offline, last seen 2h ago`）。
+  ⇒ **单点**：一个离线节点断掉整条 215 通路（发版/排障都做不了）。
+  处置方向（待用户定）：① 把 215 的可达性做**双路径**（第二个子网路由器宣告 10.44 段）；
+  ② 或给 215 一个 tailnet 内网地址（不走 10.44 段）；③ 至少加**路径健康探针**
+  （发版前先探跳板，断了就别等 40s 超时才发现）。
+  ⚠️ 注意：主机上 215 **本身在跑**（容器 healthy）——断的是**我的通路**，不是 215。
 
 ## 归档说明
 

@@ -23,6 +23,43 @@
 ### Changed
 - 停靠面板的位置切换由两态按钮改为三态下拉（右侧竖栏 / 底部横栏 / 浮窗）。
 
+## [Phase④] - 2026-10-30 · 批次四百六十七 · P0 真机交付验收：容器化 Linux 跑法 + RSS 门禁 + e2e 自身六个缺陷修复
+
+### Added
+- **容器化 Linux 验收跑法**（`scripts/e2e-linux-container.sh`）：在 linux/arm64 容器内
+  跑全量 e2e ⇒ 「目标 Linux 上 A1/A12/A16 + RSS 记录」这条 P0 验收项**从「没法盖章」
+  变成「有可复现的跑法」**。容器跑法**自建 detached worktree 编 HEAD**（纪律同
+  `deploy-215.sh`）——主工作树有并发会话的在途改动时，半成品状态编不过（实测
+  `could not import biz/model/asset`）。
+- **RSS 探针升级为门禁**（DONE_CHECKLIST §5.3 两口径）：① 空载 RSS < 150MB（实测
+  macOS 88.9MB / linux 容器 91.9MB，余量 ~40%）；② 单案例（完整 5 agent 链）后
+  **无持续增长** ⇒ 增量 < 50MB（实测 +7.7MB 容器 / **−4.2MB** macOS，GC 释放后反而降）。
+
+### Fixed
+- ⭐⭐ **e2e 自身六个缺陷**（全是「只在小环境/只在一侧才暴露」那一族，全部本轮实弹）：
+  ① **kill_port 把 e2e 自己杀了**——没有 `lsof` 的环境里管道输出为空 ⇒ `xargs` 以**无参**
+  调 kill ⇒ kill 按「无 pid 即杀同组全部进程」把脚本连同容器主进程一起杀（容器退出码
+  **143**）⇒ 改为「pid 列表非空才 kill」；② **E2E_LAN_IP 取法不兼容 busybox**
+  （`inet 192.168.x.x` vs `inet addr:172.17.0.3`）⇒ A99/A64/A86 三段被判「本机无私网
+  地址」不可跑（容器实跑 7 红里 **6 红**是这一个根因）⇒ 改跨平台取法；③ **sqlite3 CLI
+  缺 busy_timeout** ⇒ 与运行中实例抢锁立即 `database is locked` ⇒ EP-5 直改审计链那步
+  没改成 ⇒ 165 处 sqlite3 调用统一加 `-cmd ".timeout 10000"`；④ A99 **自抄一份** IP 取法
+  ⇒ 改用变量区共享变量（抄一份 = 两处必然分叉）；⑤ **bash 多字节炸弹**（`$WT（` ⇒ bash 把
+  中文全角括号当变量名的一部分）⇒ 一律 `${VAR}`；⑥ ⭐ **私网段过滤被挪出管道 ⇒ macOS 侧
+  回归**（macOS 第一个非回环 inet 是 tailnet 地址 `100.64.x.x`，不在私网段正则里 ⇒ 先
+  `head -1` 再过滤 ⇒ A64/A86/A99 被**静默跳过**＝假绿）⇒ 过滤必须落在管道内。
+  ⭐ 第 ⑥ 条是**「容器跑绿了才发现」**的：容器只覆盖 Linux 分支 ⇒ **跨平台脚本改动
+  必须两侧都验**。
+- **模块缓存挂载**（容器跑法）：仓内 `.gomodcache-mavis/` 是一堆指向宿主真实缓存的
+  **符号链接**，容器里目标不存在 ⇒ Go 报 `file exists` ⇒ 直接挂真实缓存路径。
+- **git dubious ownership**（容器跑法）：macOS bind mount 目录在容器里属主显示 root ⇒
+  Go 的 VCS 版本戳失败 ⇒ 注入 `safe.directory=*`（非交互、不写宿主 gitconfig）。
+
+### Changed
+- `bianque-pending.md` / `AGENT_OSS_GAP_ROADMAP` 两份权威清单**刷新**（此前停在 2026-09/10-06，
+  与实际差 300+ 批次）：215 发版欠账关账、P0 首项状态更新、新增「215 网络路径单点」挂账
+  （唯一子网路由器 bridge-work offline ⇒ 215 完全不可达；主机上 215 本身在跑）。
+
 ## [Phase④] - 2026-10-29 · 批次四百六十二 · OTel metrics 停发开关 + 前端 chunk 双向环修复
 
 ### Added

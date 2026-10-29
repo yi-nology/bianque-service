@@ -9,6 +9,16 @@ export default defineConfig({
     // 慢渲染超 5s 缺省超时——失败清单逐轮漂移、隔离单跑全绿=纯时序假红。只放宽渲染
     // 等待窗口，断言失败语义不变（真实回归照样红）。
     testTimeout: 15000,
+    // ⭐⭐ worker 上限**放配置里，不放 CLI**（批次四百六十实弹）：
+    // Makefile 当时写的是 `pnpm test -- --maxWorkers 4`，但 **pnpm 不转发这个参数给
+    // vitest**（实测：`pnpm test -- <文件路径>` 不过滤文件 ⇒ 参数根本没到 vitest）
+    // ⇒ vitest 按缺省「每文件一个 worker」起 113 个 worker ⇒ 负载压垮 jsdom ⇒
+    // 4 个文件渲染超时假红（而 `npx vitest run --maxWorkers 4` 全绿 113/834，110s）。
+    //
+    // ⇒ **这与批二百四十八「CLI 传参不达 vitest ⇒ testTimeout 挪进 vite.config」同源**：
+    // 参数经 CLI 转发不可靠 ⇒ 判据必须落在**配置/代码**上，而不是命令行。
+    // （批二百四十八只挪了 testTimeout，漏了 maxWorkers ⇒ 假红一直在。）
+    maxWorkers: 4,
   },
   server: {
     port: 5173,

@@ -3,8 +3,16 @@
 // ⚠️ 不放 web/src/types/api/：那个目录是 IDL 生成件（make ts-gen 产出，禁手编）。
 // 工作台的 UI 形态类型（面板/tab/位置）**不是 wire 契约**，不入 IDL。
 
-/** 四个子面板的种类。顺序即 tab 栏展示顺序。 */
-export type WorkbenchTabKind = 'trajectory' | 'terminal' | 'workspace' | 'changes';
+/**
+ * 停靠面板的子面板种类。顺序即 tab 栏展示顺序。
+ *
+ * ⚠️ **运行轨迹不在此列**（批次四百六十）：轨迹已移出侧栏、改走独立宽抽屉
+ * （`TrajectoryDrawer`）。理由：轨迹内部是「泳道时间轴 + 账本 + 检视」三栏，
+ * 最小可用宽约 900px，塞进 280–640px 的侧栏必然被横向压扁
+ * （`.traj-split` 的检视面按 38% 分栏 ⇒ 280px 侧栏里只剩约 106px）。
+ * 对标：octop 同样把 trajectory 撤出了 dock（`ensureNoTrajectoryTab`）。
+ */
+export type WorkbenchTabKind = 'terminal' | 'workspace' | 'changes';
 
 /** 停靠位置：右侧竖栏 / 底部横栏。移动端强制 bottom。 */
 export type WorkbenchDockMode = 'right' | 'bottom';

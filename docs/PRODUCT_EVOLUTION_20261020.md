@@ -12333,3 +12333,166 @@ mcpkit v0.9.0 起 `tool.Info().Name` 是**暴露名**（`server + "." + 裸名`�
   chain-starter 连它都没有（该包是主仓种子来源，不经市场安装）。
 
 ⇒ 「215 其余包整批对齐 hub」这条（§8.98.5 的挂账）**完成**：版本面一致 + 内容面逐字一致。
+
+### 8.101 对话区右侧的能力布局：浮动能力栏 + 轨迹独立抽屉 + keep-alive 修复（批次四百六十）
+
+用户令「你来搞吧」（承接本会话上一轮的 Octop 对标与布局方案）。本批把方案落成代码，
+**三个阶段各自独立可交付**：① keep-alive 缺陷修复 ② 浮动能力栏 ③ 轨迹独立宽抽屉。
+
+#### 8.101.1 二次实读 Octop（v1.0.3b1）：三层宿主，与「轨迹被主动退役」
+
+- Octop 已 clone 到 `/Users/zhangyi/my_project/Octop`（`git fetch --all --tags` ⇒ 最新 tag
+  `v1.0.3b1`，HEAD `890111b7`）。**对标结论来自实读源码，不是印象**。
+- 四块能力**不在同一页面**，靠三层宿主串起来：`MainLayout`（keep-alive 手动挂载）→
+  `pages/Chat` → `ChatDock`（`ChatDockPanel`，7 种 tab / 3 模式 right·bottom·popup）。
+- ⭐ **最关键的一条**：Octop 把**运行轨迹主动撤出了停靠面板**。硬证据三处：
+  ① `useChatDockPanel.ts:44` 有 `ensureNoTrajectoryTab`，注释写明
+  「Drop retired dock tabs (pre-drawer trajectory)」；② `DockTab` 联合类型里
+  **根本没有 `trajectory` 这一支**；③ 浮动栏的轨迹按钮调 `setTrajectoryDrawerOpen(true)`
+  （`pages/Chat/index.tsx:1701`）⇒ 走的是独立的 `TrajectoryDrawer`（antd Drawer，
+  `width 80vw`，内部=工具条 → 泳道时间轴 → **账本 | 检视两侧分栏** → 指标条置底）。
+  ⇒ **是主动退役，不是遗漏**——因为轨迹正文是三栏，最小可用宽约 900px，
+  塞进窄侧栏必然被横向压扁。
+- 浮动栏（`chatFloatBtn`）的做法：每个图标**逐能力一步直达**（`toggleWorkspacePanel` /
+  `openFileList` / `toggleTerminalPanel`），文件带**数量角标**（`chatFloatBadge`，>99 显示
+  99+），条件不满足时**置灰禁用并给理由**（轨迹按钮 `disabled={!activeThreadId}`），
+  浏览器图标带**状态点**区分「agent 控 / 人接管」。
+
+#### 8.101.2 ⭐⭐ 揪出并修掉一个本仓缺陷：关闭工作台会杀掉正在跑的终端进程
+
+读 Octop 的 keep-alive 写法时反查本仓实现，发现**声明与实现相反**：
+
+| 段 | 位置 | 行为 |
+|---|---|---|
+| 1 | `web/src/components/workbench/WorkbenchDock.tsx` 关闭态 | `if (!dock.open) return <>{children}</>` ⇒ 面板整体**不挂载** |
+| 2 | `web/src/components/workbench/terminal/useTerminalSession.ts:164` | cleanup 里 `wsRef.current?.close()` ⇒ 连接断开 |
+| 3 | `internal/terminal/server.go:176` | `defer m.Close(sessionID)` ⇒ 会话注销 |
+| 4 | `internal/terminal/session.go:275` | `s.cmd.Process.Kill()` ⇒ **PTY 进程被杀** |
+
+⇒ **正在跑的命令被打断、scrollback 丢失，再打开是一个全新 shell**。
+
+⚠️ **矛盾点**：三处声明都写着相反的话——`docs/CONSOLE_WORKBENCH_DESIGN.md` §4.1
+「关闭时保留 tab 元数据（不 remount）」、`WorkbenchDock.tsx` 头注释「关闭面板**不卸载**
+（display:none）」、`web/src/store/workbenchStore.ts` 注释「⭐ keepAlive 纪律：关闭面板
+**不卸载**子面板（切 tab / 关面板不 remount）——终端会话、编辑器状态因此跨开关存活」。
+**声明面 ≠ 执行面**，与本仓反复出现的那类失效同族（AGENTS.md「门禁的声明必须被执行体接上」）。
+
+**修法**（照 Octop 的 `ChatDockPanels`：关闭只 `display:none`，不 remount）：
+
+- 停靠面板的槽位容器用 `display:contents`（开）↔ `display:none`（关）⇒ **关闭不卸载**；
+- 但**「从未打开过」不挂载**（`everOpened` 闸）⇒ 首屏不背 xterm/Monaco 实例开销。
+  两者不冲突：`everOpened` 闸住「首屏别挂」，`display:none` 闸住「打开过就别卸」；
+- **「结束终端会话」变成显式动作**（终端面板上的「断开」按钮），不再是「关面板」的副作用。
+
+##### 8.101.2.1 ⭐⭐ 真机端到端验证（含控制组）
+
+> 纪律出处：本仓反复强调「**提交过 ≠ 修好了**」「跨进程/跨机器的修复，单测证明不了」。
+> ⇒ 本条修复**不靠单测收尾**，起了一个真实例（mock LLM + 独立数据目录 + 端口 8981）
+> 实连本机 PTY，**服务端进程层面**逐段验证。
+
+| 步 | 操作 | 观测 | 结论 |
+|---|---|---|---|
+| 1 | 开终端面板 → 连接 | 面板状态 `已连接`；服务端出现 `/bin/bash` 子进程 **PID 28299**（父进程=实例 26211） | PTY 已起 |
+| 2 | 点会话头「工作台」**关闭面板** | 槽位 `display:none`；`terminal-host` **仍挂载**；xterm **39 行内容一行未丢** | 前端不卸载 ⇒ WS 不断 |
+| 3 | **服务端查进程** | **PID 28299 存活**（父进程仍是 26211） | ✅ **会话未被注销 ⇒ 进程没被杀** |
+| 4 | 重新打开面板 | 状态**仍是 `已连接`**（不是「已断开」也不是「重连中」） | 同一连接、同一 PTY，**没有重连** |
+| 5 | **控制组**：导航离开会话页（组件**真的卸载**） | — | — |
+| 6 | **服务端查进程** | **PID 28299 消失** | ✅ **链路被证实**：组件卸载 ⇒ WS 断 ⇒ `m.Close` ⇒ `Process.Kill` |
+
+⇒ 第 2–4 步与第 5–6 步**同一二进制、同一实例、同一会话**，唯一差别是
+「隐藏」与「卸载」⇒ **因果链是实的**（不是「服务端本来就不杀」），
+而 keep-alive 修复**确实**把「关面板」从「杀进程」变成了「只是隐藏」。
+
+
+#### 8.101.3 阶段三：运行轨迹移出停靠面板 → 独立宽抽屉
+
+- 新增 `TrajectoryDrawer`（antd Drawer，**72vw**；窄屏 100%）。取 72vw 而非 octop 的
+  80vw：80vw 在 1440px 屏上是 1152px，右侧几乎不留对话；72vw 仍放得下三栏。
+- 正文体从 `tabs/TrajectoryTab.tsx` 迁到 `trajectory/TrajectoryPanel.tsx`
+  （容器与正文解耦）⇒ **四件套判据一行未改**，只换容器。
+- 数据源仍是 `sessionStore.events`（同源同游标，§5.1 纪律不变）。
+- 停靠面板的 tab 集合由 4 个**减为 3 个**（轨迹退役）；缺省 tab 由 `trajectory` 改为
+  `workspace`（终端面是 admin 专属 + 缺省硬关 `console.terminal.enabled` 缺省 false，
+  多数人打开面板时它根本不可用）。
+- ⭐ **迁移不写额外代码但有判据钉住**：旧版本持久化的 `trajectory` tab 由
+  `readPersistedTabs()` 的 `WORKBENCH_TABS.includes()` **天然剔除**（新集合里没有它）。
+  判据打在被真正读取的量上：直接断言 `readPersistedTabs()` 对遗留持久化的返回值。
+- **窄屏降级**：抽屉内容宽 = 72% 视口 ⇒ 账本|检视 的左右分栏在中屏会压扁
+  ⇒ 新增 `@media (max-width: 1110px)` 改上下堆叠（此前 `.traj-split` **无任何媒体查询**）。
+
+#### 8.101.4 阶段二：浮动能力栏（逐能力一步直达）
+
+- 新增 `WorkbenchRail`：对话右缘一列图标（终端 / 工作区 / 改动 / 运行轨迹）。
+- **入口位置纪律**：四个能力全是**当前会话的上下文**（终端连的是这个会话正在诊断的
+  主机、轨迹是这个会话的执行流水、改动是这个会话造成的）⇒ 入口跟着会话走，
+  放对话右缘，**不做全局入口、不收进设置页**。
+- **会话头仍留一个「工作台」总开关**（`WorkbenchButton`）：它管「面板整体开/关 +
+  位置切换」，与浮动栏的「逐能力直达」分工明确、**不重复同一动作**
+  （octop 的头栏与浮动栏能力重复，本仓不跟）。
+- ⭐ **改动角标与轨迹同源**：取 `sessionStore.events` 里改写目标机文件系统的工具调用
+  次数（判定面收在 `workspaceEvents.ts` 的**单一集合**，与工作区失效信号同一判据）
+  ⇒ **零额外 HTTP**。⭐ 报「次数」而非「文件数」——事件面只有调用、没有文件维度，
+  报一个推算出来的文件数会是**编的**。
+- 窄屏（≤767px）改横排工具条，**不隐藏**（隐藏 = 砍掉入口）。
+
+#### 8.101.5 顺带修掉的两个小面（同一工作范围内的连带项）
+
+| 面 | 问题 | 修法 |
+|---|---|---|
+| `--fn-transition-fast` 用法 | 该变量展开成「时长 + 缓动函数」（`0.12s cubic-bezier(...)`）⇒ 再缀 `ease` ⇒ **整条声明被浏览器丢弃**（过渡静默失效，且**看不出任何异常**） | 去掉 `ease` 后缀（`.workbench-handle` 与新增浮动栏同款） |
+| 停靠面板的 store 订阅 | 原为 `useWorkbenchStore()` **全量订阅** ⇒ 抽屉开关也在同一 store 里 ⇒ 开关抽屉会把整棵会话树重渲染一遍（会话树里有 markdown 预览 / iframe / 图表，代价是数量级的） | 改**逐字段订阅** |
+
+#### 8.101.6 判据与验证
+
+- **新增判据**：`WorkbenchDock.test.tsx`（3 例）、`WorkbenchRail.test.tsx`（7 例）、
+  `workbenchStore.test.ts` 增补 4 例（迁移 3 + 抽屉开关 1）。
+  停靠面板的三个 tab 组件在测试里**一律替身**（真组件会实例化 xterm）⇒ 只测
+  面板的**结构与生命周期**。
+- ⭐ **变异验证 2/2 全杀**（打在决策点上，不是打在「import 存在与否」上）：
+  ① 把 `everOpened &&` 改回 `everOpened && open &&`（= 旧的「关闭即卸载」）
+  ⇒ keep-alive 两例**变红**；② 把 `readPersistedTabs` 的兜底
+  `parsed.length > 0 ? parsed : [DEFAULT_TAB]` 改成 `parsed`
+  ⇒ 迁移例**变红**（读到空集合）。两次均**还原复绿**。
+- **门禁**：`web-lint` ✅；`web-test` 全量 ✅（**113 文件 / 834 用例**，见 §8.101.7 的
+  worker 上限修正后 199s 稳定通过）；`console-build` + `go build`
+  （`CGO_ENABLED=0`，**成对**——控制台 embed 进二进制，只跑一边=跑旧产物）✅；
+  `architecture-check` ✅；`ledger-sections-check` ✅（§8.1..§8.101 连续无缺口）。
+- **目视验收**：本地 mock 例（独立数据目录 + 端口 8981）实跑，控制台产物含新的
+  **浮动能力栏**（对话右缘 4 图标：终端 / 工作区 / 改动 / 运行轨迹）、
+  **停靠面板**（3 tab，浮动栏在对话与面板之间）、
+  **运行轨迹独立宽抽屉**（指标条 + 泳道时间轴 + 账本 | 检视 三栏，对话在左侧可见）。
+- **领号纪律**：⚠️ **四百五十四/四百五十六/四百五十七/四百五十八/四百五十九已被台账
+  §8.96–§8.99 占用**（其 BATCHES.md 条目尚未落库）⇒ 本批取 **四百六十**。
+  **领号前必须同时查台账与 BATCHES.md**（只查后者会撞「台账已用、批次表未登记」的号）——
+  本轮 `grep` 实测：BATCHES.md 最大只到四百五十五，台账里已到四百五十九。
+
+#### 8.101.7 ⭐ 顺带修掉一个门禁假红：`web-test` 的 worker 上限从未生效
+
+**现象**：`make web-test` 红（4 个文件渲染超时），但隔离单跑全绿。
+用「隔离单跑全绿 + 失败清单逐轮漂移」判为时序假红后，**没有停在「机器负载」这个解释上**，
+而是去查了**上限到底有没有生效**——查出真因：
+
+| 判据 | 实测 |
+|---|---|
+| `make web-test` 的写法 | `cd web && pnpm test -- --maxWorkers 4`（批次一百四十四起加的「限 worker」） |
+| 实测 vitest 起的 worker 数 | **113 个**（= 每文件一个 ⇒ **上限完全没生效**） |
+| `npx vitest run --maxWorkers 4` | 上限生效，**113 文件 / 834 用例全绿，110s** |
+
+⇒ **pnpm 不把 `--maxWorkers` 转发给 vitest** ⇒ 上限是**写在命令行上的一句空话**。
+这与批二百四十八「CLI 传参不达 vitest ⇒ `testTimeout` 挪进 `vite.config`」**同源**——
+那一批只挪了 `testTimeout`、**漏了 `maxWorkers`** ⇒ 假红一直在。
+
+**修法**：`maxWorkers: 4` 挪进 `web/vite.config.ts` 的 `test` 段（配置是 vitest
+**真正读取**的地方），Makefile 改为 `cd web && pnpm test`（不再依赖 CLI 转发）。
+
+⇒ **门禁结论（可复用）**：
+1. ⭐ **「命令写了」≠「参数生效」**——CI/Makefile 里给测试命令加的限流参数，
+   **必须验一次它真的被下游读到**（本例：数 worker 数，不是看命令里有没有那个 flag）。
+   与本仓反复出现的「声明面 ≠ 执行面」同族（§8.101.2 的 keep-alive 声明矛盾同源）。
+2. ⭐ **门禁恒红先查「机器负载」还是「门禁自身没生效」**：本例两者**同时**成立
+   （另有一个我没清掉的探测进程把 load average 顶到 132）⇒ 只修一个仍会红。
+   ⇒ 排查顺序：先清干净旁路进程（`pkill` 后确认 `ps` 与 `uptime`），
+   再验「判据本身是否真的生效」，最后才谈「改判据宽严」。
+3. ⚠️ **本机负载有外部干扰源**：另一个 ZCode 会话的 Renderer 进程连续 2 天占 90% CPU
+   ⇒ 同一条门禁在不同时段红/绿 ⇒ 「红过一次」不能直接当「有回归」。
+

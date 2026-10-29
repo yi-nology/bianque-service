@@ -2413,8 +2413,10 @@ body.sider-resizing .ant-layout-sider {
   contain-intrinsic-size: auto 96px;
 }
 
-/* ── 控制台运维工作台：停靠面板（批次四百五十五，spec docs/CONSOLE_WORKBENCH_DESIGN.md §4）──
-   形态对标 octop 的 ChatDockPanels：终端/轨迹/工作区/改动是**同一面板的不同 tab**。
+/* ── 控制台运维工作台：停靠面板（批次四百五十五，spec docs/CONSOLE_WORKBENCH_DESIGN.md §4；
+   批次四百六十增补：浮动能力栏）──
+   形态对标 octop 的 ChatDockPanels：终端/工作区/改动是**同一面板的不同 tab**
+   （运行轨迹已移出侧栏、改为独立宽抽屉，见 §12）。
    两条纪律在样式层的落点：
    ① 面板主体用 flex:1 + min-width:0 ⇒ 内部横向滚动条归内容而不是撑破面板；
    ② [data-dock-resizing] 期间给内容加 user-select:none ⇒ 拖拽时选不中文字
@@ -2434,6 +2436,71 @@ body.sider-resizing .ant-layout-sider {
   flex-direction: column;
   overflow: hidden;
 }
+/* ── 浮动能力栏（批次四百六十）：对话右缘的一列图标，逐能力一步直达。
+   位置纪律：这四个能力都是**当前会话的上下文** ⇒ 入口跟着会话走。 */
+.workbench-rail {
+  flex: 0 0 auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 0;
+  background: var(--fn-bg-toolbar);
+  border-right: 1px solid var(--fn-border);
+}
+.workbench-rail-btn {
+  position: relative;
+  width: 30px;
+  height: 30px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
+  border: 1px solid var(--fn-border);
+  background: var(--fn-bg-elevated);
+  color: var(--fn-text-secondary);
+  font-size: 15px;
+  cursor: pointer;
+  /* ⚠️ --fn-transition-fast 展开成「时长 + 缓动函数」⇒ 不能再缀 `ease`
+     （`background 0.12s cubic-bezier(...) ease` 有两个 timing-function ⇒
+     整条声明被浏览器丢弃，过渡静默失效）。 */
+  transition:
+    background var(--fn-transition-fast, 120ms),
+    color var(--fn-transition-fast, 120ms),
+    border-color var(--fn-transition-fast, 120ms);
+}
+.workbench-rail-btn:hover:not(:disabled) {
+  color: var(--fn-color-brand);
+  border-color: var(--fn-color-brand);
+}
+.workbench-rail-btn:focus-visible {
+  outline: 2px solid var(--fn-color-brand);
+  outline-offset: 2px;
+}
+.workbench-rail-btn.is-active {
+  background: var(--fn-color-brand);
+  border-color: var(--fn-color-brand);
+  color: #fff;
+}
+.workbench-rail-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+/* 改动角标（批次四百六十）：与轨迹同源的事件计数，口径见 WorkbenchRail。 */
+.workbench-rail-badge {
+  position: absolute;
+  top: -4px;
+  right: -5px;
+  min-width: 15px;
+  height: 15px;
+  padding: 0 4px;
+  border-radius: 8px;
+  background: var(--fn-color-danger);
+  color: #fff;
+  font-size: 10px;
+  line-height: 15px;
+  text-align: center;
+}
 .workbench-panel {
   display: flex;
   flex-direction: column;
@@ -2451,7 +2518,8 @@ body.sider-resizing .ant-layout-sider {
   flex: 0 0 auto;
   position: relative;
   background: transparent;
-  transition: background var(--fn-transition-fast, 120ms) ease;
+  /* 同上：--fn-transition-fast 已含缓动函数，不能再缀 ease。 */
+  transition: background var(--fn-transition-fast, 120ms);
 }
 .workbench-handle-right {
   width: 5px;
@@ -2599,6 +2667,17 @@ body.sider-resizing .ant-layout-sider {
     width: 100%;
     height: 5px;
     cursor: row-resize;
+  }
+  /* 浮动能力栏在窄屏改成横排工具条（竖排在底部面板上方会占掉一行高度）。
+     ⭐ 它**不是隐藏**——窄屏同样需要「一步直达」，隐藏等于砍掉入口。 */
+  .workbench-rail {
+    flex-direction: row;
+    justify-content: flex-start;
+    gap: 14px;
+    padding: 8px 12px;
+    border-right: none;
+    border-top: 1px solid var(--fn-border);
+    overflow-x: auto;
   }
 }
 
@@ -2835,6 +2914,20 @@ body.sider-resizing .ant-layout-sider {
   padding: 10px 12px;
   border-left: 1px solid var(--fn-border);
   font-size: 12px;
+}
+/* ⭐ 窄视口降级（批次四百六十）：轨迹现在住在**宽抽屉**里（72vw 视口），
+   而抽屉内容宽度 = 72% 视口 ⇒ 账本|检视 的左右分栏在中等屏上会被压扁。
+   ⇒ ≤1110px 改上下堆叠（此规则只影响抽屉——轨迹已不在侧栏里）。 */
+@media (max-width: 1110px) {
+  .traj-split {
+    flex-direction: column;
+  }
+  .traj-inspector {
+    flex: 0 0 auto;
+    max-width: none;
+    border-left: none;
+    border-top: 1px solid var(--fn-border);
+  }
 }
 .traj-inspector-empty {
   color: var(--fn-text-quaternary);

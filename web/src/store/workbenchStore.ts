@@ -25,11 +25,18 @@ export const MAX_DOCK_HEIGHT_RATIO = 0.75;
 export const MOBILE_BREAKPOINT = 767;
 
 export const WORKBENCH_TABS: readonly WorkbenchTabKind[] = [
-  'trajectory',
   'terminal',
   'workspace',
   'changes',
 ];
+
+/**
+ * 缺省 tab（面板从「工作台」总开关打开时落哪个）。
+ *
+ * 选 `workspace` 而非 `terminal`：终端面是 admin 专属 + 缺省硬关
+ * （`console.terminal.enabled` 缺省 false），多数人打开面板时它根本不可用。
+ */
+const DEFAULT_TAB: WorkbenchTabKind = 'workspace';
 
 /** 该模式下尺寸的上限（视口相关，故为函数而非常量）。 */
 export function resolveDockMaxSize(mode: WorkbenchDockMode): number {
@@ -59,14 +66,22 @@ function readSize(mode: WorkbenchDockMode): number {
   return clampDockSize(n, mode);
 }
 
-function readTabs(): WorkbenchTabKind[] {
+/**
+ * 从持久化读出 tab 集合（**导出供判据直接打**——迁移行为必须能被单测看见，
+ * 不能只靠「初始化时顺带发生」）。
+ */
+export function readPersistedTabs(): WorkbenchTabKind[] {
   const raw = lsGetString(KEY_TABS);
-  if (!raw) return ['trajectory'];
+  if (!raw) return [DEFAULT_TAB];
   const parsed = raw
     .split(',')
     .map((s) => s.trim())
     .filter((s): s is WorkbenchTabKind => (WORKBENCH_TABS as readonly string[]).includes(s));
-  return parsed.length > 0 ? parsed : ['trajectory'];
+  // ⭐ 迁移（批次四百六十）：旧版本把「运行轨迹」持久化成停靠面板里的一个 tab。
+  // 轨迹已移出侧栏（改走独立宽抽屉，见 TrajectoryDrawer）⇒ 上面的 includes
+  // 过滤**天然**把遗留的 'trajectory' 剔掉 ⇒ 这里只剩「过滤后为空」的兜底。
+  // （迁移不写回：下次 setActiveTab/openTab 会以新集合覆盖落盘。）
+  return parsed.length > 0 ? parsed : [DEFAULT_TAB];
 }
 
 interface WorkbenchState {
@@ -76,6 +91,13 @@ interface WorkbenchState {
   size: number;
   activeTab: WorkbenchTabKind;
   openedTabs: WorkbenchTabKind[];
+  /**
+   * 运行轨迹抽屉的开关（批次四百六十）。
+   *
+   * ⭐ **不持久化**：它是「临时审阅面」的开关，不是工作台的形态偏好
+   * （形态偏好=位置/尺寸/开哪些 tab，那些才落盘）。
+   */
+  trajectoryOpen: boolean;
   setOpen: (v: boolean) => void;
   toggle: () => void;
   /** 用户显式切换位置：写持久化。 */
@@ -87,14 +109,21 @@ interface WorkbenchState {
   closeTab: (k: WorkbenchTabKind) => void;
   /** 拖拽结束时提交最终尺寸。 */
   commitSize: (n: number) => void;
+  setTrajectoryOpen: (v: boolean) => void;
+  toggleTrajectory: () => void;
 }
 
-export const useWorkbenchStore = create<WorkbenchState>((set, get) => ({
-  open: readOpen(),
-  mode: readMode(),
-  size: readSize(readMode()),
-  activeTab: readTabs()[0] ?? 'trajectory',
-  openedTabs: readTabs(),
+export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
+  // 一次性读出，避免同一份持久化被读多次（读三次会让「读到一半被改」不可能，
+  // 但也让初始化的三个字段来自同一次快照——判据更干净）。
+  const initialTabs = readPersistedTabs();
+  return {
+    open: readOpen(),
+    mode: readMode(),
+    size: readSize(readMode()),
+    activeTab: initialTabs[0] ?? DEFAULT_TAB,
+    openedTabs: initialTabs,
+    trajectoryOpen: false,
 
   setOpen: (v) => {
     lsSetString(KEY_OPEN, v ? '1' : '0');
@@ -140,7 +169,7 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => ({
     set((s) => {
       if (!s.openedTabs.includes(k)) return s;
       const rest = s.openedTabs.filter((t) => t !== k);
-      const openedTabs = rest.length > 0 ? rest : (['trajectory'] as WorkbenchTabKind[]);
+      const openedTabs = rest.length > 0 ? rest : ([DEFAULT_TAB] as WorkbenchTabKind[]);
       lsSetString(KEY_TABS, openedTabs.join(','));
       return {
         openedTabs,
@@ -155,4 +184,9 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => ({
     lsSetString(KEY_SIZE, String(size));
     set({ size });
   },
-}));
+
+  setTrajectoryOpen: (v) => set({ trajectoryOpen: v }),
+
+  toggleTrajectory: () => set((s) => ({ trajectoryOpen: !s.trajectoryOpen })),
+  };
+});

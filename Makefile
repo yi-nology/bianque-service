@@ -198,8 +198,8 @@ doctor: ## 平台自检（一条命令看全貌：工具面二进制/领域包/�
 check: ci-verify race tools-test ## 完成度门禁聚合（DONE_CHECKLIST §2；门禁清单源 = ci-verify）
 
 
-web-test: ## 前端单测（vitest；pnpm 生态；限 worker——全量并发有负载假红形态，批一百四十四/一百六十九在案；testTimeout=15s 裕度在 vite.config test 段〔批二百四十八：CLI 传参不达 vitest，失败清单逐轮漂移+隔离全绿=时序假红〕）
-	cd web && pnpm test -- --maxWorkers 4
+web-test: ## 前端单测（vitest；pnpm 生态；worker 上限在 vite.config.ts 的 maxWorkers，不走 CLI——**pnpm 不转发 CLI 参数给 vitest**，实测 `pnpm test -- <文件>` 不过滤 ⇒ 批四百六十把上限挪进配置，消掉「4 文件渲染超时假红」；testTimeout=15s 裕度同在 vite.config 段〔批二百四十八〕）
+	cd web && pnpm test
 
 e2e: ## 端到端验收（mock 模式一键跑 DONE_CHECKLIST §1 核心用例）
 	./scripts/e2e-acceptance.sh

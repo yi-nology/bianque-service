@@ -36,6 +36,20 @@ type OTelConfig struct {
 	// Headers http 形态的导出请求头；值支持 $VAR/${VAR} 环境引用（expandOTelHeaders
 	// 启动展开，空展开=剔除该头——密钥不落配置文件纪律，同 mcp headers）。
 	Headers map[string]string `yaml:"headers"`
+	// Metrics 是否导出 OTLP Metrics（含 Go runtime 指标）——**缺省关**。
+	//
+	// ⭐ 缺省关的理由（批次四百六十二实弹）：OTel collector 只为**配了管线的 signal**
+	// 注册 gRPC service；collector 只配了 traces 管线时，它对 MetricsService 回
+	// `Unimplemented: unknown service ...MetricsService`，而周期读取器**每 15s 推一次**
+	// ⇒ 表现为「服务一切正常，但日志每 15s 一条导出失败」。且此时这些指标**本来就无处
+	// 可去**（collector 会丢弃）⇒ 推送是纯空转。
+	//
+	// ⇒ 开启的前提是**运维已在 collector 配好 metrics 管线**（打开权在管理员，
+	// 同 console.terminal.enabled 的「缺省硬关」纪律）。
+	//
+	// ⚠️ 仅作用于 protocol=grpc（缺省）分支：本仓的 http 分支只装 trace 导出器，
+	// 从来不导出 metrics ⇒ 该键在 http 形态下无效果。
+	Metrics bool `yaml:"metrics"`
 }
 
 // OTelInsecureOn 明文导出开关（nil=true）。

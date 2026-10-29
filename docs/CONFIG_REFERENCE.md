@@ -6,7 +6,7 @@
 > 生成器：`internal/tooling/configref`（AST 读取声明处注释，故说明与代码同源）。
 > 未在此列出的键**会被拒载**（顶层配置严格模式：未知键启动即失败）。
 
-共 231 个配置键。
+共 232 个配置键。
 
 ## access_log
 
@@ -342,6 +342,7 @@
 | `otel.endpoint` | `string` | protocol=grpc（缺省）：host:port 如 collector:4317；protocol=http：完整 URL（Langfuse 形态 https://<lf>/api/public/otel/v1/traces） |
 | `otel.headers` | `map[string]string` | Headers http 形态的导出请求头；值支持 $VAR/${VAR} 环境引用（expandOTelHeaders 启动展开，空展开=剔除该头——密钥不落配置文件纪律，同 mcp headers）。 |
 | `otel.insecure` | `*bool` | Insecure 指针三态：nil=缺省明文（内网 collector）；显式 false=collector 走 TLS。 曾是 bool 且 applyDefaults 无条件强写 true——用户配 insecure: false 被静默改回明文。 |
+| `otel.metrics` | `bool` | Metrics 是否导出 OTLP Metrics（含 Go runtime 指标）——**缺省关**。 |
 | `otel.protocol` | `string` | Protocol 导出协议（批次一百八十八 R6b 观测出口）：grpc（缺省，存量语义）\| http （OTLP/HTTP protobuf——Langfuse/SaaS 类后端的通用入口）。http 形态 headers 才生效 （Langfuse Basic Auth：Authorization: Basic ${BQ_LF_BASIC}）。 |
 | `otel.sample_ratio` | `float64` | 默认 1.0 |
 

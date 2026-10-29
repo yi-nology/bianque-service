@@ -12641,3 +12641,100 @@ mcpkit v0.9.0 起 `tool.Info().Name` 是**暴露名**（`server + "." + 裸名`�
   （与批次三百八十七修掉的「215 上 Dockerfile/compose 是手工副本」同族）。
 - **处置**：**本批不动**（观测面是另一条战线，卡点=要不要给 collector 加 metrics 管线
   与扇出目标，属独立批次）；本段只登记，避免下一个看日志的人重新定性一遍。
+
+### 8.104 OTel metrics 停发 + 前端 chunk 双向环修复（批次四百六十二）
+
+用户令「你看看怎么弄」+ 问卷选定「**两件都弄**，OTel 走**先停发**方向」。
+
+#### 8.104.1 OTel metrics：先停发（等有 metrics 后端再开）
+
+**根因（三段核实，不是猜）**：
+
+1. `internal/obs/otel.go` 的 **grpc 分支**委派 `github.com/oekit/tracing.Init` ⇒ 上游会
+   **同时**初始化 OTLP gRPC Metrics（15s 周期 + Go runtime 指标）——本仓只导 traces；
+2. 215 的 `/opt/bianque/obs/otel-collector-config.yaml` 的 `service.pipelines`
+   **只有 `traces`**（→ Langfuse + Jaeger）⇒ collector **不为 metrics 注册 gRPC service**
+   ⇒ 对 MetricsService 回 `Unimplemented: unknown service
+   opentelemetry.proto.collector.metrics.v1.MetricsService`；
+3. 215 上**没有任何 metrics 后端**（prometheus/grafana/loki/tempo 全无）⇒ 这些指标
+   **本来就无处可去**（collector 会丢弃）⇒ 每 15s 一次的推送是**纯空转 + 纯噪音**
+   （5760 条/天）。
+
+⇒ **方向选定「先停发」**：不是给 collector 补 metrics 管线（那要先有后端 + 新增观测
+基础设施 + 215 手工维护件入仓），而是**没有落点就不推**。
+
+**做法（上游优先，按仓内既定规矩）**：`github.com/oekit/tracing` 是**自家仓**
+（`github.com/oekit/tracing`，本机 gh 账号 ADMIN）⇒ 直接在上游实现并发版，
+扁鹊侧只消费：
+
+- 上游 `oekit/tracing` **v0.3.2**：新增 `Config.DisableMetrics bool`
+  （**零值 false = 保持既有行为** ⇒ 新增字段不改任何既有调用方的行为面，无 opt-in 陷阱）；
+  置 true ⇒ 不建 OTLP metrics 导出器、不启动 Go runtime 指标采集、全局 MeterProvider
+  保持调用方原样；grpc 与 http 两条分支同一语义。
+  ⭐ 上游 AGENTS.md 定的发版纪律：**建分支 → PR → CI 绿 → 合入 main → 合入之后再打
+  annotated tag**（main 有分支保护，`enforce_admins=true`，直推会被 `GH006` 拒）。
+  实走：PR #44 → CI（Lint & Test 全绿）→ 合入 → tag v0.3.2 → 推远端。
+- 扁鹊侧：`conf.otel.metrics`（**缺省关**，同 `console.terminal.enabled` 的「缺省硬关」
+  纪律）⇒ 映射到上游 `DisableMetrics: !c.Metrics`；开启前提是**运维已在 collector
+  配好 metrics 管线**（打开权在管理员）。
+  ⚠️ 215 的 `etc/config-prod.yaml` **不需要改**：缺省即关。
+- 依赖升级：`go get github.com/oekit/tracing@v0.3.2`（**真实发布版本，禁 replace**）。
+  连带升级的 `modernc.org/{libc,memory,sqlite}` 等是 **tracing v0.3.2 自己的 go.mod
+  下限**（不是顺手抬的地板）⇒ 不可避免。
+
+**判据**（`internal/obs/otel_test.go` + 上游 `init_test.go`）：
+① `otel.metrics` 缺省关 ⇒ **全局 MeterProvider 不被替换**（判据面 = 推送行为面，
+   不是「函数被调用」）；② 显式 `otel.metrics=true` ⇒ 全局 MeterProvider **被替换**
+（反向判据，防「开关写反」）；③ 上游同款两例（关=不替换 / 默认=替换）⇒ **守住
+   「既有调用方行为面不变」这条纪律**。
+⭐ **变异 1/1 杀**：把 `DisableMetrics: !c.Metrics` 改成 `false`（= 永远导出）
+⇒ ①变红；还原复绿。
+
+#### 8.104.2 ⭐ 前端分包双向 chunk 环：markdown-vendor ⇄ vendor
+
+**现象**：发版构建日志出现 `Circular chunk: markdown-vendor -> vendor ->
+markdown-vendor`。⚠️ **不是无害告警**——批次一百六十六实弹记过同族事故：
+**双向 chunk 环 ⇒ 模块初始化序断裂 ⇒ 白屏**（当时是 x-markdown 落 markdown-vendor
+引发的，处理方式＝回退已知良图）。
+
+**定性（实测，不是照着告警猜）**：先从构建产物的 sourcemap 抽出 chunk 依赖图，
+确认**两条边都真实存在**：
+
+```
+markdown-vendor → vendor   （markdown 生态 import 了一批「名字不带生态特征」的包）
+vendor → markdown-vendor   （rehype-highlight（在 vendor）import 了 hast-util-to-text /
+                             unist-util-visit / vfile（在 markdown-vendor））
+```
+
+**根因**：原分包正则只按「家族名」匹配（`remark|mdast|hast|unist|…`），而 markdown 生态
+有一批**依赖名不带生态特征**的包（`bail` 之外还有 ccount / devlop / extend /
+is-plain-obj / lowlight / highlight.js …）⇒ 落进 vendor ⇒ 两头都长 ⇒ 成环。
+用**真实 node_modules 依赖图**从 `react-markdown` / `remark-gfm` / `rehype-highlight`
+三个根包算**依赖闭包**（98 个包），逐个比对 ⇒ **漏判 25 个**。
+
+**修法（不是「补几个包名」的补丁）**：**按依赖闭包切**，且判定规则**从构建期代码搬进
+普通模块**（`web/src/utils/chunking.ts`）⇒ 可被单测直接打：
+
+- 按**包名**精确匹配（不按路径子串——`extend` 按子串会误伤任何含 extend 的路径）；
+- 补齐 25 个生态独占依赖（`MD_EXTRA_PACKAGES`）；
+- ⭐ **新增闭环判据**（`web/src/utils/chunking.test.ts`，7 例）：读**已安装的
+  node_modules** 依赖图，算 markdown 生态闭包，断言
+  ① 闭包成员**全部**归 markdown-vendor（漏一个就成环）、
+  ② vendor 侧**不 import** 闭包成员（否则造出反向边）、
+  ③ 例外表里的包**确实**在闭包内（防表腐化）、
+  ④ 短包名按包名精确判（`extend` 不误伤 `extended-something`）。
+  ⇒ **「装完依赖就报」取代「等构建告警再回头查」**。
+  ⚠️ 判据② 曾报出 `eslint → debug` 假阳性 ⇒ 收窄到**运行时依赖图**
+  （devDependencies 不进浏览器包）。
+
+**验证**：重建后 `Circular chunk` 告警 **0 条**；对真实产物做 DFS 环检测 ⇒
+**chunk 图无环**；sourcemap 实查 ⇒ **markdown 闭包成员 0 个落在 vendor**；
+浏览器实开生产产物 ⇒ **渲染正常、无白屏**（仅 401，因 preview 无后端）。
+
+#### 8.104.3 门禁与发版
+
+- **门禁**：`fmt-check` / `vet` / `architecture-check` / 全量 `go test` /
+  `web-lint` / `web-test` 全绿；⭐ `configref` 漂移门禁**当场抓到**新配置键未进
+  `docs/CONFIG_REFERENCE.md` ⇒ `make config-ref` 重新生成后复跑绿（该门禁的设计
+  生效：新增 conf 键漏文档会被拦下）。
+- **发版**：仍走「**先提交、再从干净 worktree 发版**」（§8.103.1 的纪律）。

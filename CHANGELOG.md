@@ -23,6 +23,27 @@
 ### Changed
 - 停靠面板的位置切换由两态按钮改为三态下拉（右侧竖栏 / 底部横栏 / 浮窗）。
 
+## [Phase④] - 2026-10-29 · 批次四百六十二 · OTel metrics 停发开关 + 前端 chunk 双向环修复
+
+### Added
+- **`otel.metrics` 配置项（缺省关）**：决定是否导出 OTLP Metrics（含 Go runtime 指标）。
+  缺省关的理由：OTel collector 只为**配了管线的 signal** 注册 gRPC service；collector
+  只配 traces 管线时它对 MetricsService 回 `Unimplemented`，而周期读取器**每 15s 推一次**
+  ⇒ 表现为「服务一切正常，但日志每 15s 一条导出失败」；且这些指标本就无处可去
+  （collector 会丢弃）⇒ 推送是纯空转。开启前提是**运维已在 collector 配好 metrics
+  管线**（打开权在管理员，同 `console.terminal.enabled` 的「缺省硬关」纪律）。
+  上游 `github.com/oekit/tracing` v0.3.2 已提供 `Config.DisableMetrics` 开关。
+
+### Fixed
+- ⭐ **前端分包双向 chunk 环**（`markdown-vendor` ⇄ `vendor`）：双向环会让**模块初始化序
+  断裂 ⇒ 白屏**（批次一百六十六实弹同族事故）。根因：markdown 生态有一批**依赖名不带
+  生态特征**的包（`ccount` / `devlop` / `extend` / `is-plain-obj` / `lowlight` /
+  `highlight.js` …共 25 个）落进 vendor，而 `rehype-highlight` 又 import 了生态成员
+  ⇒ 两头都长 ⇒ 成环。修法：分包判定收口到 `web/src/utils/chunking.ts`（普通模块 ⇒
+  可单测），按**包名**精确匹配 + 按**依赖闭包**切；新增 `chunking.test.ts` 用**真实
+  node_modules 依赖图**算闭包并断言「生态闭包不跨 chunk」「vendor 侧不 import 生态
+  成员」——**装完依赖就报**，不必等构建告警再回头查。
+
 ## [Phase④] - 2026-10-29 · 批次四百六十 · 控制台工作台布局：浮动能力栏 + 运行轨迹独立抽屉 + keep-alive 修复
 
 对话区右侧的四个能力（页面终端 / 运行轨迹 / 修改文件 / 工作区）按「**要多大 + 什么时候用**」

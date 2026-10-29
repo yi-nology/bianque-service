@@ -1,5 +1,6 @@
 import { defineConfig } from 'vitest/config';
 import react from '@vitejs/plugin-react';
+import { chunkForModule } from './src/utils/chunking';
 
 // dev 代理：/api → bianque 服务（standalone 默认 8900；cluster 指向 leader 副本或 LB）
 export default defineConfig({
@@ -38,15 +39,18 @@ export default defineConfig({
         manualChunks(id) {
           if (!id.includes('node_modules')) return undefined;
           if (id.includes('antd') || id.includes('@ant-design') || id.includes('rc-')) return 'antd-vendor';
+          // ⭐ 分包判定收口到 `src/utils/chunking.ts`（批次四百六十二）：规则搬到**普通
+          // 模块**里 ⇒ 可被单测直接打（`chunking.test.ts` 用**真实 node_modules 依赖图**
+          // 守住「markdown 生态闭包不跨 chunk」这条不变式）。
+          //
+          // 此前规则写在本文件里（构建期代码、测不到）⇒ 分包退化只能靠 vite 的
+          // 「Circular chunk」告警发现，而**双向 chunk 环会让模块初始化序断裂 ⇒ 白屏**
+          // （批次一百六十六实弹同族事故：x-markdown 落 markdown-vendor 引发的）。
+          //
           // markdown 生态独立成块：经 ReportCard 的动态 import 按需加载（首屏不下载）。
-          // （批次一百六十六实证：勿把 @ant-design/x-markdown 及其 deps 再往这里分流——
-          // rehype-highlight/clsx 等共享件驻 vendor，已拆出 vendor⇄markdown-vendor
-          // 双向 chunk 环，模块初始化序炸成白屏；x-markdown 随 antd-vendor 急加载，
-          // React.lazy 边界退化为无op，增量实测 ~24KB 可接受。）
-          if (/react-markdown|remark|unified|micromark|mdast|hast|unist|vfile|bail|trough|zwitch|character-entit|property-information|space-separated|comma-separated|html-url-attributes/.test(id)) return 'markdown-vendor';
-          // react 系按包路径精确匹配（宽泛 includes 会把 react-is 等散件拉进 react-vendor 造成环）
-          if (/[\\/]node_modules[\\/](react|react-dom|react-is|scheduler|use-sync-external-store)[\\/]/.test(id)) return 'react-vendor';
-          return 'vendor';
+          // ⚠️ 勿把 @ant-design/x-markdown 及其 deps 再往这里分流——x-markdown 随
+          // antd-vendor 急加载，React.lazy 边界退化为无op，增量实测 ~24KB 可接受。
+          return chunkForModule(id);
         },
       },
     },

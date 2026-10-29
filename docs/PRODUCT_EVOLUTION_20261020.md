@@ -12738,3 +12738,27 @@ is-plain-obj / lowlight / highlight.js …）⇒ 落进 vendor ⇒ 两头都长 
   `docs/CONFIG_REFERENCE.md` ⇒ `make config-ref` 重新生成后复跑绿（该门禁的设计
   生效：新增 conf 键漏文档会被拦下）。
 - **发版**：仍走「**先提交、再从干净 worktree 发版**」（§8.103.1 的纪律）。
+#### 8.104.4 上生产与核验（215）
+
+**发版**：`git worktree add --detach /tmp/bq-215-release-462b HEAD`（HEAD=`072bfa69`）
+⇒ 干净 worktree 发版；ssh 参数走 **env**（`BQ_DEPLOY_JUMP` / `BQ_DEPLOY_CONNECT_TIMEOUT`）
+⇒ **版本戳干净**（不重蹈 §8.103.2 的 `-dirty` 覆辙）。`EXIT=0`，健康闸四项全绿
+（容器 healthy / /health 200 / /console 200 / 版本核对 `072bfa69` 一致）。
+
+| 核验面 | 实测 |
+|---|---|
+| **metrics 报错** | 容器启动后 **4 分钟内 0 条** `failed to upload metrics`（此前 **每 15s 一条** ≈ 4 分钟 16 条）；其它真实错误（排除 SQL `error` 列名误命中）**0 条** |
+| **traces 未受影响** | 判据面钉在**全局 TracerProvider 仍装配 + span 仍 recording**（`TestInitOTelMetricsDisabledByDefault` 增断言）——停发 metrics 是止噪，不是停可观测性本体；jaeger 侧 `bianque` service 仍在（近 1 小时无新 span 属**无会话在跑**，非导出断链） |
+| **生产 chunk 图** | 实拉生产产物：`markdown-vendor → react-vendor`（**不再指向 vendor**）、`vendor → markdown-vendor`（单向）⇒ **无环**；markdown 生态标识**只出现在 markdown-vendor**，vendor 里 0 处 |
+| **生产渲染** | 浏览器实开生产 `/console`：正常渲染（登录弹窗 + 欢迎台 + 侧栏），**无白屏** |
+
+⭐ **一个门禁分工的教训（本轮实弹）**：新增的 `chunking.test.ts` 用了 `node:fs` /
+`node:path` / `process`，但 **`@types/node` 从未在本仓 `package.json` 声明**——
+只是恰好被 pnpm 提升到根 `node_modules/@types`（本机主工作树里存在）⇒
+**主工作树 `tsc --noEmit` 绿、全新 worktree 却红**。
+⇒ 是 **`console-build` 的 `tsc --noEmit` 门禁当场抓到的**（首轮发版即失败在
+`make: *** [console-build] Error 2`），而 `web-test`（vitest）**不做类型检查** ⇒
+**测试门禁绿 ≠ 类型门禁绿**。修法：`@types/node` 显式进 `devDependencies`
+（真实发布版本、无 replace）+ 锁文件同步 ⇒ 全新 worktree 的 `tsc --noEmit` 绿。
+⇒ **纪律**：门禁之间**不可互相代偿**；「本机跑过」不等于「干净装也能过」。
+

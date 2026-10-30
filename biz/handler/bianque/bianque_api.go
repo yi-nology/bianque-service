@@ -26,6 +26,7 @@ import (
 	alert "git.enjoye.top/enjoydream/bianque/biz/model/alert"
 	approval "git.enjoye.top/enjoydream/bianque/biz/model/approval"
 	artifact "git.enjoye.top/enjoydream/bianque/biz/model/artifact"
+	asset "git.enjoye.top/enjoydream/bianque/biz/model/asset"
 	audit "git.enjoye.top/enjoydream/bianque/biz/model/audit"
 	auth "git.enjoye.top/enjoydream/bianque/biz/model/auth"
 	automation "git.enjoye.top/enjoydream/bianque/biz/model/automation"
@@ -6223,4 +6224,99 @@ func ReadWorkspaceChange(ctx context.Context, c *app.RequestContext) {
 	mw.SuccessResp(c, &workspace.ReadWorkspaceChangeView{
 		Ref: ch.Ref, Path: ch.Path, Content: content, Truncated: ch.Truncated,
 	})
+}
+
+// NlAssetDraft 一句话创建资产草稿（skill/expert/pack/chain 统一入口；**不落盘**）。
+// @router /api/v1/assets/nl-draft [POST]
+func NlAssetDraft(ctx context.Context, c *app.RequestContext) {
+	// 与 chains/credentials/automations 的 nl-draft 同权 requireLogin——草稿不落库但
+	// 消耗 LLM 调用，匿名面不开；落盘走各类型自己的创建接口（各自的权限面与管理动作）。
+	if !requireLogin(ctx, c) {
+		return
+	}
+	var req asset.AssetNlDraftReq
+	if !bindReq(c, &req, "请求参数非法") {
+		return
+	}
+	d, err := deps.Assets.NlDraft(ctx, req.Text, req.Type, req.Pack)
+	if err != nil {
+		mw.Fail(ctx, c, err)
+		return
+	}
+	mw.SuccessResp(c, &asset.AssetNlDraftView{
+		Ok: d.OK, Type: d.Type, Name: d.Name, Pack: d.Pack,
+		Content: d.Content, Prompt: d.Prompt, SpecYaml: d.SpecYAML,
+		Issues: d.Issues, Message: d.Message,
+	})
+}
+
+// CreateExpert 新建专家（写 experts/<pack>/<dir>/agent.yaml + prompt.md + 热生效）。
+// @router /api/v1/experts [POST]
+func CreateExpert(ctx context.Context, c *app.RequestContext) {
+	// 权限面：新建专家 = 写资产文件 + 触发**全量重载**（影响所有包）⇒ 专家管理面
+	//（与启停/技能挂摘/重载同档）。
+	if !requirePerm(ctx, c, bianqueauth.PermExpertManage) {
+		return
+	}
+	var req expert.CreateExpertReq
+	if !bindReq(c, &req, "请求参数非法") {
+		return
+	}
+	operator := operatorOf(c)
+	slug, path, err := deps.Inventory.CreateExpert(req.Pack, req.Dir, req.Content, req.Prompt, operator)
+	if err != nil {
+		mw.Fail(ctx, c, err)
+		return
+	}
+	mw.SuccessResp(c, &expert.CreateExpertView{Slug: slug, Path: path})
+}
+
+// CreatePack 新建领域包（写 experts/<name>/pack.yaml + CHANGELOG.md + 热生效）。
+// @router /api/v1/packs [POST]
+func CreatePack(ctx context.Context, c *app.RequestContext) {
+	// 权限面：领域包是**独立资产类型**（内容单源在 hub 仓，专家只是包里的成员）⇒
+	// 独立权限档 pack.manage，不与专家面塌缩。
+	if !requirePerm(ctx, c, bianqueauth.PermPackManage) {
+		return
+	}
+	var req asset.CreatePackReq
+	if !bindReq(c, &req, "请求参数非法") {
+		return
+	}
+	operator := operatorOf(c)
+	path, err := deps.Inventory.CreatePack(req.Name, req.Content, operator)
+	if err != nil {
+		mw.Fail(ctx, c, err)
+		return
+	}
+	mw.SuccessResp(c, &asset.CreatePackView{Name: req.Name, Path: path})
+}
+
+// ListStaleChainImpacts 存量体检：已启用但引用了**未注册专家**的链。
+//
+// 为什么需要这个面（2026-10-30 实弹，215 生产）：包级停用 = 整包跳过（专家不注册）
+// ⇒ 引用该包专家的已启用链运行期瘫（派发被 Guard 拒，reason=not_allowed）⇒
+// 此前**零告警**，直到运行期才爆出来（且当时故障域放大成全体自定义链一起瘫）。
+// 本面把「已经处于该状态」的链显性化 ⇒ 管理员能看见该先处理哪几条。
+//
+// 只读面，admin 档（与包启停同权：它暴露的是运维级信息——哪些链当前跑不了）。
+// @router /api/v1/chains/stale-impacts [GET]
+func ListStaleChainImpacts(ctx context.Context, c *app.RequestContext) {
+	if !requirePerm(ctx, c, bianqueauth.PermPluginManage) {
+		return
+	}
+	impacts, err := deps.Chains.StaleChainImpacts(ctx)
+	if err != nil {
+		mw.ErrorResp(c, 500, "体检失败: "+err.Error())
+		return
+	}
+	out := make([]*chain.StaleChainImpactView, 0, len(impacts))
+	for _, im := range impacts {
+		out = append(out, &chain.StaleChainImpactView{
+			Slug:           im.Slug,
+			Name:           im.Name,
+			MissingExperts: im.MissingExperts,
+		})
+	}
+	mw.SuccessResp(c, &chain.StaleChainImpactsView{Impacts: out})
 }

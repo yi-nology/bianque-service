@@ -3,12 +3,32 @@
 // YAML 直编 + 客户端预检/服务端校验）+ 触发弹窗（目标主机必填提示防 execute 静默落本机）
 // + 触发器抽屉（定时触发/告警路由收拢）+ 运行记录（失败可重跑，admin 有评测回归入口）。
 // 语义提醒：工作流可派发不可路由——触发只有手动 run / 定时触发器(entry=chain) / 告警路由。
-import { App as AntApp, Button, Collapse, Drawer, Input, Popconfirm, Space, Switch, Table, Tag, Tooltip, Typography } from 'antd';
+import {
+  Alert,
+  App as AntApp,
+  Button,
+  Collapse,
+  Drawer,
+  Input,
+  Popconfirm,
+  Space,
+  Switch,
+  Table,
+  Tag,
+  Tooltip,
+  Typography,
+} from 'antd';
 import { ApartmentOutlined, CaretRightOutlined, ClockCircleOutlined, CodeOutlined, ExperimentOutlined, HistoryOutlined, PlusOutlined, RedoOutlined, ReloadOutlined, ThunderboltOutlined } from '@ant-design/icons';
 import { useCallback, useEffect, useState } from 'react';
 import * as chainsApi from '../../api/chains';
 import * as autoApi from '../../api/automations';
-import type { AutomationView, ChainAlertRouteView, ChainRunView, ChainTemplateView } from '../../types/api';
+import type {
+  AutomationView,
+  ChainAlertRouteView,
+  ChainRunView,
+  ChainTemplateView,
+  StaleChainImpactView,
+} from '../../types/api';
 import { useAssetNav } from '../../store/assetNavStore';
 import { useSessionStore } from '../../store/sessionStore';
 import { useChainDraftStore } from '../../store/chainDraftStore';
@@ -102,9 +122,17 @@ export function ChainsView() {
   // 触发器徽标数据源：定时触发规则 + 告警路由（增强数据，拉取失败静默归空不当门禁）。
   const [schedules, setSchedules] = useState<AutomationView[]>([]);
   const [alertRoutes, setAlertRoutes] = useState<ChainAlertRouteView[]>([]);
+  // 存量体检（批次四百六十八）：已启用但引用**未注册专家**的链——包被停用/专家下线
+  // ⇒ 该链运行期瘫（派发被 Guard 拒，not_allowed）⇒ 此前零告警，只有运行期才爆。
+  // admin 可见（运维级信息：哪些链当前跑不了）；拉取失败静默归空不当门禁。
+  const [staleImpacts, setStaleImpacts] = useState<StaleChainImpactView[]>([]);
   const refetchTriggers = useCallback(() => {
     void autoApi.listAutomations().then((r) => setSchedules(r.automations ?? [])).catch(() => {});
     void chainsApi.getChainAlertRoutes().then((r) => setAlertRoutes(r.routes ?? [])).catch(() => {});
+    void chainsApi
+      .listStaleChainImpacts()
+      .then((r) => setStaleImpacts(r.impacts ?? []))
+      .catch(() => {});
   }, []);
   useEffect(() => {
     refetchTriggers();
@@ -205,6 +233,24 @@ export function ChainsView() {
           </Typography.Text>
         </Space>
         <AlertRoutesOverview routes={alertRoutes} />
+        {/* 存量体检告警（批次四百六十八）：admin 可见；非 admin 不拉不显（运维级信息）。 */}
+        {isAdmin && staleImpacts.length > 0 && (
+          <Alert
+            type="warning"
+            showIcon
+            message={`${staleImpacts.length} 条已启用的工作流引用了未注册的专家（当前跑不了）`}
+            description={
+              <Space direction="vertical" size={2}>
+                {staleImpacts.map((im) => (
+                  <Typography.Text key={im.slug} style={{ fontSize: 12 }}>
+                    {im.name || im.slug}（{im.slug}）：缺 {im.missing_experts?.join('、')}
+                    ——通常是所属包被停用；请启用该包，或停用/改写这条工作流。
+                  </Typography.Text>
+                ))}
+              </Space>
+            }
+          />
+        )}
         <BuiltinFlowsStrip automations={schedules} onOpenSchedules={() => switchWorkflowTab('schedules')} />
         <Table<ChainTemplateView>
           rowKey="id"

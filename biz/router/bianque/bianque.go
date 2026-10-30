@@ -65,6 +65,7 @@ func Register(r *server.Hertz) {
 			_chains.GET("/routes", append(_getchainalertroutesMw(), bianque.GetChainAlertRoutes)...)
 			_chains.POST("/run", append(_runchainMw(), bianque.RunChain)...)
 			_chains.GET("/runs", append(_listchainrunsMw(), bianque.ListChainRuns)...)
+			_chains.GET("/stale-impacts", append(_liststalechainimpactsMw(), bianque.ListStaleChainImpacts)...)
 			_chains.POST("/update", append(_updatechainMw(), bianque.UpdateChain)...)
 			_chains.POST("/validate", append(_validatechainspecMw(), bianque.ValidateChainSpec)...)
 			_chains.GET("/var-keys", append(_getchainvarkeysMw(), bianque.GetChainVarKeys)...)
@@ -89,6 +90,7 @@ func Register(r *server.Hertz) {
 			_experts.POST("/reload", append(_reloadexpertsMw(), bianque.ReloadExperts)...)
 			_experts.POST("/skills", append(_setexpertskillsMw(), bianque.SetExpertSkills)...)
 			_experts.GET("/soul", append(_getexpertsoulMw(), bianque.GetExpertSoul)...)
+			_v1.POST("/experts", append(_createexpertMw(), bianque.CreateExpert)...)
 			_v1.GET("/feedback", append(_listfeedbackMw(), bianque.ListFeedback)...)
 			_v1.POST("/files", append(_uploadfileMw(), bianque.UploadFile)...)
 			_files := _v1.Group("/files", _filesMw()...)
@@ -123,6 +125,7 @@ func Register(r *server.Hertz) {
 			// 必须手工补回本行；漏补时 biz/handler/bianque/contract_test.go 的
 			// TestHandWrittenRoutesRegistered 会精准变红。
 			_overview.GET("/activity", append(_getoverviewactivityMw(), bianque.GetOverviewActivity)...)
+			_v1.POST("/packs", append(_createpackMw(), bianque.CreatePack)...)
 			_v1.GET("/plugins", append(_listpluginsMw(), bianque.ListPlugins)...)
 			_plugins := _v1.Group("/plugins", _pluginsMw()...)
 			_plugins.GET("/admin", append(_listpluginadminMw(), bianque.ListPluginAdmin)...)
@@ -239,6 +242,10 @@ func Register(r *server.Hertz) {
 			{
 				_artifacts := _v1.Group("/artifacts", _artifactsMw()...)
 				_artifacts.GET("/:artifact_id", append(_downloadartifactMw(), bianque.DownloadArtifact)...)
+			}
+			{
+				_assets := _v1.Group("/assets", _assetsMw()...)
+				_assets.POST("/nl-draft", append(_nlassetdraftMw(), bianque.NlAssetDraft)...)
 			}
 			{
 				_auth := _v1.Group("/auth", _authMw()...)

@@ -39,6 +39,7 @@ include "team.thrift"
 include "eval.thrift"
 include "brain.thrift"
 include "workspace.thrift"
+include "asset.thrift"
 
 service BianqueAPI {
     // ── 身份面（spec 2026-09-21-identity-isolation-accesslog）──
@@ -319,6 +320,17 @@ service BianqueAPI {
     // 技能新建（写 experts/<pack>/skills/<name>/SKILL.md + 热生效；重名/目录冲突 409）
     skill.CreateSkillView CreateSkill(1: skill.CreateSkillReq req) (api.post="/api/v1/skills")
 
+    // ── 一句话创建资产（批次四百六十三）──
+    // 统一草稿口：一句自然语言 → 四类资产（skill/expert/pack/chain）的草稿，**不落盘**；
+    // 落盘走各类型自己的创建接口（skills/experts/packs/chains），人确认后才落地。
+    asset.AssetNlDraftView NlAssetDraft(1: asset.AssetNlDraftReq req) (api.post="/api/v1/assets/nl-draft")
+
+    // 专家新建（写 experts/<pack>/<dir>/agent.yaml + prompt.md + 热生效；重名/目录冲突 409）
+    expert.CreateExpertView CreateExpert(1: expert.CreateExpertReq req) (api.post="/api/v1/experts")
+
+    // 领域包新建（写 experts/<name>/pack.yaml + CHANGELOG.md + 热生效；目录冲突 409）
+    asset.CreatePackView CreatePack(1: asset.CreatePackReq req) (api.post="/api/v1/packs")
+
     // MCP 工具底座清单（配置+授予关系推导工具列+运行时启停态）
     mcp.ListMcpView ListMcp() (api.get="/api/v1/mcp")
 
@@ -481,6 +493,10 @@ service BianqueAPI {
 
     // 变量键表（批次四百二十一）：下游可引用的产出键权威表（后端单一事实源导出，控制台消费）
     chain.ChainVarKeysView GetChainVarKeys() (api.get="/api/v1/chains/var-keys")
+
+    // 存量体检（批次四百六十八）：已启用但引用了**未注册专家**的链（包被停用/专家下线 ⇒
+    // 该链运行期派发被 Guard 拒，not_allowed）。此前此类状态零告警、只有运行期才爆。
+    chain.StaleChainImpactsView ListStaleChainImpacts() (api.get="/api/v1/chains/stale-impacts")
 
     // 会话沉淀草稿（批次二百零三，spec 2026-10-07-promotion-channel-generalexec §2）：诊断会话环节序列确定性抽取成链草稿（LLM 零参与），复用 nl-draft 草稿确认制
     chain.ChainPromoteDraftView PromoteChainDraft(1: chain.ChainPromoteDraftReq req) (api.post="/api/v1/chains/promote-draft")

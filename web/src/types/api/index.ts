@@ -5,6 +5,7 @@ export * from './accesslog';
 export * from './alert';
 export * from './approvals';
 export * from './artifact';
+export * from './assets';
 export * from './audit';
 export * from './auth';
 export * from './automation';

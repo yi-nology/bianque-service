@@ -656,6 +656,15 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 		return ok
 	})
 	chainsSvc.SetPackChains(func() map[string]*agents.ChainDef { return snapStore.Load().Chains })
+	// 「slug → 来源包」查询缝（生产=快照 Reg.PackOf）：停用包的引用影响判定用
+	// （批次四百六十八）——注册表就是装载结果的事实，比解析包目录可靠。
+	chainsSvc.SetPackOf(func(slug string) string {
+		snap := snapStore.Load()
+		if snap == nil || snap.Reg == nil {
+			return ""
+		}
+		return snap.Reg.PackOf(slug)
+	})
 	chainsSvc.SetLog(log)
 	// mergeReg 链顶派发边合并（**逐条容错**）：模板引用了已下线/已停用包的专家等异常时，
 	// **只跳过那一条链顶**并显式告警，其余链照常拿到派发边。
@@ -732,6 +741,45 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 			}
 		}
 		return lines
+	})
+
+	// 一句话创建资产接线（批次四百六十三）：四类资产（skill/expert/pack/chain）统一草稿口。
+	// 名册缝与链侧同源（snapStore.Load()）——LLM 不知道平台有哪些包，缺名册必编名且落盘必炸。
+	assetSvc := service.NewAssetSvc(cfg.Experts.Dir)
+	assetSvc.SetNlLLM(models)
+	assetSvc.SetNlPacks(func() []string {
+		snap := snapStore.Load()
+		if snap == nil {
+			return nil
+		}
+		names := make([]string, 0, len(snap.Metas))
+		for _, m := range snap.Metas {
+			names = append(names, m.Name)
+		}
+		return names
+	})
+	// 路由关键词占用表：跨包同优先级重复在**加载期是整包加载失败**⇒平台起不来，
+	// 草稿期必须提前避开（判据单源在加载期 registerRouteKeyword，此处只提供可查视图）。
+	assetSvc.SetNlRoutes(func() map[string]agents.RouteOwner {
+		snap := snapStore.Load()
+		if snap == nil {
+			return nil
+		}
+		return agents.RouteKeywordOwners(snap.Table)
+	})
+	// 合法 route_group 清单（读运行时 _shared/agents.yaml）——非法值在加载期是
+	// **整包加载失败**⇒平台起不来，草稿期就得说清合法值（cfg.Experts.Dir 已含
+	// BQ_EXPERTS_DIR 环境覆盖 ⇒ 沙箱/e2e 下读到的是沙箱那一份）。
+	assetSvc.SetNlGroups(func() []string {
+		return agents.RouteGroups(cfg.Experts.Dir)
+	})
+	// 链侧转调：工作流链已有 nl-draft + 自修 + 校验 + 查重全套，不重造。
+	assetSvc.SetChainDraft(func(ctx context.Context, text string) (string, []string, string, error) {
+		d, err := chainsSvc.NlDraft(ctx, text)
+		if err != nil {
+			return "", nil, "", err
+		}
+		return d.SpecYAML, d.Issues, d.Message, nil
 	})
 	if models.Mock() {
 		log.Warnf("LLM 处于 mock 模式（%s=1 或未配置 API Key/模型）：意图走关键词表，agent 回复为占位报告", llm.MockEnv)
@@ -1377,6 +1425,13 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 		}
 		return missing
 	})
+	// 停用包的**引用影响**判定面（批次四百六十八）：停用会让本包提供的专家不再注册
+	// ⇒ 引用了它们的已启用链模板运行期会瘫（派发被 Guard 拒，not_allowed）⇒
+	// 停用前查出来并**拒绝**，把「停用即瘫」从运行期事故前移到操作时点。
+	//
+	// ⚠️ 判定面在**装配根**注入（同依赖判定面的纪律：service 子包不互相 import）。
+	// 链侧实现用注册表的 PackOf 反查「本包提供哪些专家」⇒ 必须在**停用之前**调用。
+	plugins.SetChainImpactChecker(chainsSvc.PackDisableImpact)
 	if err := plugins.SeedCore(rootCtx); err != nil {
 		return fmt.Errorf("core 插件播种失败: %w", err)
 	}
@@ -1625,6 +1680,7 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 		// 被诊断资源知识图谱（批次四百四十八）：从诊断行为里长出来的资源视图。
 		ResourceGraph: service.NewResourceGraphSvc(db),
 		Runbook:       newRunbookSvcWithBudget(db, models, auxBudget),
+		Assets:        assetSvc,
 		Memory:        memorySvc,
 		Brain:         brainSvc,
 		IM:            imSvc,

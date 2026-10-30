@@ -137,3 +137,24 @@ export interface ExpertSoulView {
   route_desc: string;
 }
 
+// ── 专家创建（批次四百六十三「一句话创建资产」）──
+// 与 SetExpertEnabled/SetExpertSkills（改既有专家）分立：那是**改**，这是**建**——
+// 建专家要落 agent.yaml + prompt.md 两个文件并触发 reload，改专家只改注册表。
+export interface CreateExpertReq {
+  // 归属领域包（kebab-case 或 _shared）
+  pack: string;
+  // 包内目录名（kebab-case；与 agent.yaml 里的 slug 解耦）
+  dir: string;
+  // agent.yaml 全文（含路由段）
+  content: string;
+  // prompt.md 全文
+  prompt: string;
+}
+
+export interface CreateExpertView {
+  // 落盘后专家的全局 slug
+  slug: string;
+  // 相对 experts 根的落盘路径
+  path: string;
+}
+

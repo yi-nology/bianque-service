@@ -1387,3 +1387,28 @@ func _listworkspacechangesMw() []app.HandlerFunc {
 	// your code...
 	return nil
 }
+
+func _createexpertMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _createpackMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _assetsMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _nlassetdraftMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _liststalechainimpactsMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}

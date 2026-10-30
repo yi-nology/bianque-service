@@ -175,3 +175,18 @@ struct ChainMigrateView {
     2: string spec_yaml (api.json="spec_yaml")  // 迁移后的 v3 图模型 YAML（通过时）
     3: list<string> issues (api.json="issues")  // 问题清单（空=迁移通过）
 }
+
+// StaleChainImpactView 一条「引用了未注册专家」的已启用链（存量体检项）。
+//
+// 为什么需要它（2026-10-30 实弹，215 生产）：包级停用 = 整包跳过（专家不注册）
+// ⇒ 引用该包专家的已启用链运行期瘫（派发被 Guard 拒，not_allowed）⇒
+// 此前**零告警**，直到运行期才爆出来。本视图把「已经处于该状态」的链显性化。
+struct StaleChainImpactView {
+    1: string slug            (api.json="slug")              // 链模板 slug
+    2: string name            (api.json="name")              // 人读名
+    3: list<string> missing_experts (api.json="missing_experts") // 引用但未注册的专家
+}
+
+struct StaleChainImpactsView {
+    1: list<StaleChainImpactView> impacts (api.json="impacts") // 体检结果（空=无受影响链）
+}

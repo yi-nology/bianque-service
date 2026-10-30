@@ -14,7 +14,7 @@ import type {
   UpdateChainReq,
 } from '../types/api';
 import type {
-  ChainAlertRoutesView, ChainDefGetView, ChainMigrateView, ChainNlDraftView, ChainNodeProbeView, ChainPromoteDraftView, ChainVarKeysView, ChainRunsView, ChainTemplateView, ChainValidateView, CreateChainView, ListChainsView, RunChainView,
+  ChainAlertRoutesView, ChainDefGetView, ChainMigrateView, ChainNlDraftView, ChainNodeProbeView, ChainPromoteDraftView, ChainVarKeysView, ChainRunsView, ChainTemplateView, ChainValidateView, CreateChainView, ListChainsView, RunChainView, StaleChainImpactsView,
 } from '../types/api';
 import { BASE, get, post } from './client';
 
@@ -30,11 +30,24 @@ export type {
   CreateChainView,
   ListChainsView,
   RunChainView,
+  StaleChainImpactView,
+  StaleChainImpactsView,
   UpdateChainReq,
 } from '../types/api';
 
 export function listChains(): Promise<ListChainsView> {
   return get(`${BASE}/chains`);
+}
+
+/**
+ * 存量体检：已启用但引用了**未注册专家**的链。
+ *
+ * ⭐ 为什么需要它（批次四百六十八）：包级停用 = 整包跳过（专家不注册）
+ * ⇒ 引用该包专家的已启用链运行期瘫（派发被 Guard 拒，reason=not_allowed）⇒
+ * 此前**零告警**，直到运行期才爆出来。本面把「已经处于该状态」的链显性化。
+ */
+export function listStaleChainImpacts(): Promise<StaleChainImpactsView> {
+  return get(`${BASE}/chains/stale-impacts`);
 }
 
 /**

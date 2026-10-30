@@ -86,7 +86,42 @@ type PluginSvc struct {
 	// nil=不校验（直构单测 / 未装配判据面的部署）。判定面在**装配根**（run.go）
 	// 注入——本服务不直接引技能库/MCP 配置（依赖方向：service 不上探装配面）。
 	depCheck DependencyChecker
+	// chainImpact 停用包的**引用影响**判定面（批次四百六十八；SetChainImpactChecker
+	// 注入）。nil=不检查（直构单测 / 未装配判据面的部署）。
+	//
+	// 判定面在**装配根**（run.go）注入：本服务不直接依赖链服务（依赖方向：
+	// service 子包之间不互相 import——插件面与链面是两套治理）。
+	chainImpact ChainImpactChecker
 }
+
+// ChainImpactChecker 判定「停用某包会影响哪些已启用的链模板」。
+//
+// 入参 = 包名；返回 = 每个受影响链模板的**可读描述行**
+// （形如 `workflow/custom/host-patrol（引用 imports/starter-analyst）`）。
+// 空 = 无影响，可安全停用。判定面在装配根注入（run.go）。
+//
+// # 为什么用字符串行而不是结构体（依赖方向的取舍）
+//
+// 插件面与链面是两套治理域；判定面若返回链包的结构体，就得 plugin → chain 的
+// 跨子包依赖（把两套治理绑在一起）。而插件面拿到描述行就够拼错误文案 ⇒
+// 判定面用 `[]string`，**两侧零跨包依赖**（结构化需求在链侧自有类型上满足）。
+//
+// # 为什么需要它（2026-10-30 实弹，215 生产）
+//
+// 包级停用 = 加载期**整包跳过**（专家/技能/链/声明 server 一并消失）。
+// 而链模板可以引用包里的专家 ⇒ 停用包 ⇒ 那些链的节点引用的专家**不再注册**
+// ⇒ 运行期派发被 Guard 拒（reason=not_allowed）⇒ 链「跑不出专家」。
+//
+// 实弹形态：`chain-starter` 包被停用 ⇒ `imports/starter-analyst` 不注册
+// ⇒ `workflow/custom/host-patrol` 的节点引用它 ⇒ 该链瘫。
+//
+// 此前**零告警**：包停用与链引用之间没有一致性校验 ⇒ 直到运行期才爆出来
+// （且当时是「全体自定义链一起瘫」，根因见
+// docs/DIAG_20261030_EXTAPI_106_CHAIN_DISPATCH_DENY.md）。
+type ChainImpactChecker func(ctx context.Context, packName string) []string
+
+// SetChainImpactChecker 注入停用影响判定面（run.go 装配）。
+func (s *PluginSvc) SetChainImpactChecker(fn ChainImpactChecker) { s.chainImpact = fn }
 
 // DependencyChecker 包环境前提判定面（注入缝；批次四百四十二）。
 //
@@ -352,6 +387,16 @@ func (s *PluginSvc) Uninstall(ctx context.Context, name, operator string) error 
 
 // SetEnabled 包级启停：禁用=加载期整包跳过（专家/技能引用/链/声明 server 一并消失）。
 // core 拒绝禁用（治理铁律）；reload 失败回滚状态。
+//
+// ⭐ 停用前**引用一致性检查**（批次四百六十八）：停用会让本包提供的专家**不再注册**
+// ⇒ 引用了它们的已启用链模板会在运行期瘫（派发被 Guard 拒，reason=not_allowed）。
+// ⇒ 停用前查出受影响链并**拒绝**，把「停用即瘫」从运行期事故前移到操作时点。
+//
+// 为什么是「拒绝」而不是「级联停用」：级联是破坏性的（管理员停个包 ⇒ 若干工作流
+// 静默停用），且包恢复后链不会自动恢复（要人工逐条恢复）⇒ 不可预期。
+// 拒绝则把顺序显式化：先停用/改写那些链，再停包——每一次状态变更都是人明确做的。
+//
+// 拒绝时**报出受影响链**（slug + 引用的专家）⇒ 管理员知道该先处理哪几条。
 func (s *PluginSvc) SetEnabled(ctx context.Context, name string, enabled bool, operator string) error {
 	row, err := repo.GetPlugin(ctx, s.db, name)
 	if err != nil {
@@ -362,6 +407,12 @@ func (s *PluginSvc) SetEnabled(ctx context.Context, name string, enabled bool, o
 	}
 	if !enabled && row.Source == agents.PackSourceCore {
 		return ErrCorePlugin
+	}
+	// 停用前的引用一致性检查（仅停用方向；启用无此问题）。
+	if !enabled && s.chainImpact != nil {
+		if impacts := s.chainImpact(ctx, name); len(impacts) > 0 {
+			return &ChainImpactError{Pack: name, Impacts: impacts}
+		}
 	}
 	if err := repo.SetPluginDisabled(ctx, s.db, name, !enabled, operator); err != nil {
 		return err
@@ -377,6 +428,25 @@ func (s *PluginSvc) SetEnabled(ctx context.Context, name string, enabled bool, o
 	s.audit.Record(audit.AuditEntry{Actor: operator, Action: action,
 		ResourceType: "plugin", ResourceID: name})
 	return nil
+}
+
+// ChainImpactError 停用被拒：包仍被已启用的链模板引用。
+//
+// 错误文案**自带可执行的下一步**（先处理哪几条链）——只说「有冲突」等于让用户
+// 自己猜（治理面：拒绝必须说清怎么解）。
+type ChainImpactError struct {
+	Pack string
+	// Impacts 每个受影响链的可读描述行（判定面给的）。
+	Impacts []string
+}
+
+func (e *ChainImpactError) Error() string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "包 %s 仍被 %d 条已启用的工作流引用，停用会让它们的步骤跑不出专家：",
+		e.Pack, len(e.Impacts))
+	b.WriteString(strings.Join(e.Impacts, "；"))
+	b.WriteString("。请先停用这些工作流或改掉它们的专家引用，再停用本包。")
+	return b.String()
 }
 
 // ── 内部 ──

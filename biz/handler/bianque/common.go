@@ -34,6 +34,7 @@ type Deps struct {
 	Experts       *service.ExpertSvc
 	Inventory     *service.InventorySvc
 	Runbook       *service.RunbookSvc      // 会话提炼（RunbookSvc.Distill → CreateSkill 入库）
+	Assets        *service.AssetSvc        // 一句话创建资产（skill/expert/pack/chain 统一草稿口，批次四百六十三）
 	Credentials   *service.CredentialSvc   // 凭证平面（spec 2026-09-11 §10）
 	Automations   *service.AutomationSvc   // 定时自动化（spec 2026-09-11-automation）
 	Chains        *service.ChainSvc        // 诊断链模板（spec 2026-09-18-chain-v2-workflow）

@@ -31,7 +31,7 @@ BASE="http://127.0.0.1:${PORT}"
 # 被杀且无人重启，其后 A97/A98 主实例/CH 全线空错误串假红）。保留段=段内 start_bianque_at/
 # kill_port/固定 PORT= 的硬编码清单；夹具 18940/18944（A64/A86）、假 IdP 18949（A92）。
 # 撞上即显式 FATAL 退出——宁可起跑即失败，不许静默互踩打完整轮假红。安全外层区：8977+。
-RESERVED_PORTS="8934 8935 8936 8937 8938 8940 8942 8943 8962 8964 8965 8966 8970 8971 8972 8973 8974 8975 8976 8978 8979 8984 8986 18940 18944 18949"
+RESERVED_PORTS="8934 8935 8936 8937 8938 8940 8942 8943 8962 8964 8965 8966 8968 8970 8971 8972 8973 8974 8975 8976 8978 8979 8984 8986 18940 18944 18949"
 for _rp in $RESERVED_PORTS; do
   if [ "$PORT" = "$_rp" ]; then
     echo "FATAL: BQ_E2E_PORT=${PORT} 撞段内固定实例端口（保留段：${RESERVED_PORTS}）——外层请选 8977+（如 8980）" >&2
@@ -740,7 +740,19 @@ curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/automatio
 
 # A38 运行中接管（takeover 注入：ErrSteered 中断当前轮 → 摘要回 created → 立即开新一轮）。
 # 置于脚本末尾：轮询等待会拖慢时间线，不得干扰前置的自动化定时类用例（A28 计数曾因此漂移）。
+#
+# ⭐ A38/A39 改用独立实例 8968 + BQ_LLM_MOCK_DELAY_MS=3000（批次四百六十八）：
+# 根因是「轮尾竞态」——A39 要在**轮仍在跑**时发取消，而主实例 250ms 延时下
+# patrol 轮的**自然时长**实测只有 567~855ms（容器 linux/arm64 实测，2026-10-30），
+# 而 A39「观察到 running → 取消真正发出」这段固定延迟是 328~385ms ⇒ 取消发出时刻
+# （建会话后 400~830ms）与轮尾（567~855ms）**正面相撞** ⇒ 取消落在轮后
+# ⇒ 终态 succeeded ⇒ 「取消受理 / 应为 cancelled / 取消后状态漂移」三红。
+# （本轮容器跑三红、macOS 宿主绿——同款代码不同环境，正是「窗口余量为负」的典型形态。）
+# delay=3000 ⇒ 轮自然时长 3473~3761ms（同环境实测）⇒ 取消发出后仍余 ~3 秒（4 倍余量）。
+# A38 同一病根（接管注入同样要求落在轮内，否则退化成普通新一轮 → 缺 steered 标志），
+# 两段共用一个实例，避免两个快窗口。
 say "A38 运行中接管"
+start_bianque_at 8968 local "BQ_LLM_MOCK_DELAY_MS=3000"
 A38_SID=$(create_session "变更前巡检" "patrol")
 A38_RUNNING=0
 for _ in $(seq 1 150); do
@@ -755,10 +767,13 @@ if [ "$A38_RUNNING" = "1" ]; then
   [ "$FIN_N" = "2" ] && pass "A38 被接管轮+新一轮双终局" || fail "A38 session_finished 应 2 条 ($FIN_N)"
   sqlite3 -cmd ".timeout 10000" "$ROOT/$E2E_DATA/bianque.db" "SELECT payload FROM bq_event WHERE session_id='${A38_SID}' AND type='session_finished'" | grep -q '"steered":true' && pass "A38 steered 标志留痕" || fail "A38 缺 steered 标志"
 else
-  fail "A38 未捕捉到 running 窗口（mock 轮次过快）——语义由单测 TestSteerDuringAgentRun 锁定"
+  # 窗口宽达 ~3.5s（delay=3000）仍没捕捉到 running ⇒ 不是快窗口，是真异常，别再按竞态放行
+  fail "A38 未捕捉到 running 窗口（窗口宽 3.5s 仍落空=真异常）——语义由单测 TestSteerDuringAgentRun 锁定"
 fi
 
 # A39 运行中停止（cancel：协作中断 + pending_input 清空 + 无幽灵续跑）
+# ⚠️ 同 A38：取消必须落在**轮仍在跑**的窗口内，否则取消被拒（会话已 succeeded）⇒ 三红。
+# 窗口靠独立实例 8968 的 BQ_LLM_MOCK_DELAY_MS=3000 撑开（详见 A38 段上方根因说明）。
 say "A39 运行中停止"
 A39_SID=$(create_session "变更前巡检" "patrol")
 A39_RUNNING=0
@@ -794,6 +809,7 @@ if [ "$A39_RUNNING" = "1" ]; then
 else
   fail "A39 未捕捉到 running 窗口——语义由单测 TestCancelDuringAgentRun/TestCancelClearsPendingInput 锁定"
 fi
+finish_bianque_at
 
 # ── A40-A45 执行策略四模式与操作审计门（spec 2026-09-14-policy-modes-audit-gate-design）──
 # 夹具 PLAN_JSON request_type=tune → 引擎基准档 L2：auto(≤2)/full(≤3) 应系统代批，confirm 应人工审批。

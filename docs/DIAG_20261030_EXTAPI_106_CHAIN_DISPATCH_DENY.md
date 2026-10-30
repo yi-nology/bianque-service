@@ -76,6 +76,40 @@
 **10-29T13:19Z**（Guard 在**启动时一次性构建**）。10-07 那次跑通时包还没被停；
 10-29 重启后启动即塌 ⇒ 10-30 全部复现。
 
+## 故障二：卡在审批闸的会话，追问返回**空白**（同一轮排查发现）
+
+用户在挂件里追问「你看看现在咋样」，拿到的却是**空白**（`answer=""` + `report=""`）。
+
+**根因**：
+
+1. 外部接入面**没有审批面**（钉 plan 档：外部程序里没有人能批）；
+2. 链跑到处置建议阶段会自提 `config_change` 审批（实弹：`bq_approval` 有 pending 单）；
+3. 没人批 ⇒ 本轮永远收不了尾 ⇒ 会话永久 `waiting_approval`；
+4. `InjectInput` 对运行中会话走**排队**路（`session_input.go`：进 `bq_session_input` 队列，
+   等本轮成功收尾后由 HandleTask 放行续跑）⇒ 排队的追问永远不会被放行；
+5. `waitAnswer` 等**终态**才返回 ⇒ 等满超时 ⇒ 返回空。
+
+而此时诊断正文**早已通过事件流产出**（`text_delta` 数百条）⇒ 用户明明拿到了内容，
+面板却什么都看不到。
+
+**修法**：
+
+- 服务端：追问前**先判会话是否卡在审批闸** ⇒ 直接回吐**已产出正文**
+  （`producedText` 从事件流重建，**只取** `text_delta`/`report_delta`，
+  **不取** `reasoning_delta`——那是模型的思考过程，不是给用户的答复）
+  + `note` 人话说明「卡在审批闸、需在扁鹊控制台里批、追问已排队」；
+- 挂件：`ask()` 改 `wait: true`（同步回答复，不再只等事件流）；
+- 挂件副标题：`waiting_approval` 单列「待审批 · 」档——写成「已结束」会让人以为没戏了，
+  写成「已完成」是撒谎。
+
+**生产验证**（对 `sess-1030-e6rng9pb`，waiting_approval）：
+
+```
+status  = waiting_approval
+note    = 本次运行卡在人工审批闸（外部接入面没有审批面，需在扁鹊控制台里批）……
+answer  = 41417 字符（真实巡检报告正文；修复前为 0）
+```
+
 ## 修复
 
 ### 生产止血（已执行并验证）
@@ -100,6 +134,23 @@
 
 回归用例 `internal/agents/registry_lenient_test.go`（5 条），已做**反向验证**：
 把实现改回「坏 def ⇒ 整体失败回落基座」⇒ 3 条用例精确变红。
+
+### 故障二的修法（代码 + 挂件）
+
+`internal/extapi/questions.go` 前置判定 `waiting_approval` + `producedText` 回吐正文；
+`internal/extapi/wire.go` 的 `AnswerView` 加 `Note` 字段；
+`internal/extapi/assets/widget.js` 改 `wait: true` + `renderAnswer` + 「待审批」档。
+
+回归用例 `internal/extapi/questions_waiting_test.go`（2 条），同样做**反向验证**：
+去掉前置判定 ⇒ 用例精确变红（失败信息直指「实得空白（report="" note="")」）。
+
+### 上线（215 生产，提交 `7fd8dd27`）
+
+- `scripts/deploy-215.sh` rsync 模式部署；容器 healthy，`/health` 与 `/console` 均 200；
+- 本次启动**零链注册告警**；
+- 修复后 `dispatch_denied` 事件 **0 条**；历史 15 条 `not_allowed` 的时间范围
+  **10-29 09:46 → 10-30 02:39**，全在修复（02:49 重启）**之前**；
+- 公网挂件脚本已含新逻辑（`renderAnswer` / `wait: true` / `待审批 · `）。
 
 ## 教训
 

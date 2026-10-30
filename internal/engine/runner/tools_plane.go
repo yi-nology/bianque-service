@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/cloudwego/eino/components/tool"
+	"github.com/cloudwego/eino/compose"
 	"github.com/oagentkit/agent/agentrun"
 	"github.com/oagentkit/guardx/logredact"
 	agentkitmcp "github.com/oagentkit/mcpkit/mcp"
@@ -503,6 +504,83 @@ func ptcTableFrom(tools []tool.BaseTool) []ptc.ToolTableEntry {
 			Name: toolName(t),
 			Run:  func(ctx context.Context, args string) (string, error) { return it.InvokableRun(ctx, args) },
 		})
+	}
+	return out
+}
+
+// toolAliasesFor 工具名别名表：把 MCP 工具的**裸名**注册为「带 server 前缀的规范名」的别名。
+//
+// # 为什么需要（2026-10-30 实弹，215 生产）
+//
+// 暴露给模型的名字 = `server + "." + 裸名`（mcpkit v0.9.0 起 = `tool.Info().Name`，
+// 见 mcpkit/mcp/catalog.go `qualifiedName`）。模型有时用**裸名**调用
+// （如 `run_readonly_commands` 而非 `ask-ops.run_readonly_commands`）⇒
+// eino 的 ToolNode 索引里只有全名 ⇒ 报
+// `[NodeRunError] tool run_readonly_commands not found in toolsNode indexes`
+// ⇒ **整步失败**（不是单次调用失败）⇒ 链降级、报告少一环
+// （实弹：rd2 链第 3 步 `imports/obs-analyst` 失败；模型随后用全名自我纠正成功，
+// 但第一步已把步骤打成 failed，且变更类工具在场时整步重试会被跳过）。
+//
+// 修法：agent v0.12.0 起暴露 `Config.ToolAliases`（eino 原生能力）⇒ 本层把裸名注册为别名。
+//
+// # 推导**精确不猜**
+//
+// 只剥「**本专家实际会用的 server 前缀**」（server 名来自 `def.Tools` 授予面，
+// 集群变体名一并计入——变体下暴露名是 `server@cluster.裸名`）：
+// `ask-ops.foo.bar` ⇒ 裸名 `foo.bar`（工具名本身含点也不误判，因为只剥一层已知前缀）。
+// 平台内置工具（暴露名即裸名，如 `todo_plan`）不产生候选。
+//
+// # ⚠️ 冲突必须避开（上游硬警告）
+//
+// eino 的 `applyAliasConfigs` 在**别名与另一个工具的规范名或另一个别名冲突**时会让
+// **整个 ToolsNode 构造失败** ⇒ 该 agent 一个工具都调不了（比原缺陷更糟）。
+// ⇒ 冲突候选**跳过不注册**：裸名撞上别的工具规范名 ⇒ 跳过；同名裸名来自两个 server
+// ⇒ 只取第一个（上游口径「只能择一」）。
+func (r *Runner) toolAliasesFor(def *agents.AgentDef, req RunRequest, tools []tool.BaseTool) map[string]compose.ToolAliasConfig {
+	if len(tools) == 0 || len(def.Tools) == 0 {
+		return nil
+	}
+	// 前缀集合 = 本专家实际会用的 server 名（基础名 + 集群变体名）。
+	prefixes := map[string]bool{}
+	for _, g := range def.Tools {
+		if g.Server == agents.BuiltinServerName {
+			continue // 平台内置工具暴露名即裸名，不产生候选
+		}
+		prefixes[g.Server] = true
+		if v, ok := r.resolveClusterVariant(g.Server, req.Cluster); ok && v != g.Server {
+			prefixes[v] = true
+		}
+	}
+	// 规范名集合（冲突判定的基准）：含 MCP 工具与平台内置工具。
+	canonical := make(map[string]bool, len(tools))
+	for _, t := range tools {
+		canonical[toolName(t)] = true
+	}
+	out := make(map[string]compose.ToolAliasConfig)
+	used := make(map[string]bool, len(tools))
+	for _, t := range tools {
+		exposed := toolName(t)
+		for p := range prefixes {
+			if !strings.HasPrefix(exposed, p+".") {
+				continue
+			}
+			bare := strings.TrimPrefix(exposed, p+".")
+			if bare == "" {
+				continue
+			}
+			if canonical[bare] {
+				continue // 与另一个工具的规范名冲突 ⇒ 跳过（注册会让整个 ToolsNode 构造失败）
+			}
+			if used[bare] {
+				continue // 同名裸名来自两个 server ⇒ 只取第一个
+			}
+			out[exposed] = compose.ToolAliasConfig{NameAliases: []string{bare}}
+			used[bare] = true
+			break
+		}
+	}
+	if len(out) == 0 {
+		return nil
 	}
 	return out
 }

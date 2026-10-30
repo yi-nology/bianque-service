@@ -394,7 +394,7 @@ func (r *Runner) Run(ctx context.Context, req RunRequest) (*protocol.Report, err
 	// sideEffectObserver 的只读过滤，91aa180 只覆盖了 bianque 侧一层）放行协议级
 	// 重试。实弹 2026-10-08 评测：memory-analysis 首轮调用 run_readonly_commands
 	// 报告校验失败后守卫拒重试（「run」段误判变更），环节 failed。
-	cfg := r.buildAgentRunConfig(def, system, model, tools)
+	cfg := r.buildAgentRunConfig(def, system, model, tools, req)
 	cfg.RetryAfterMutation = !stepToolsetMutating(tools, readonlyTools)
 	// agentrun 内部守卫的只读豁免集（agentkit v0.14.6 NonMutatingTools，与
 	// stepToolsetMutating/sideEffectObserver 同口径）：工具集含真变更类工具时
@@ -456,14 +456,18 @@ func sideEffectObserver(tracker *agentrun.SideEffectTracker, onEvent func(agentr
 // buildAgentRunConfig agentrun 配置组装：用量回调（usageSink 装配时逐轮回捞归因记录，
 // 旁路无归因调用静默跳过；轮次为本环节内单调 1 起）在此闭包收敛，Run 主体只保
 // ReAct 编排次序。
+//
+// 工具名别名（ToolAliases）：把 MCP 工具的裸名注册为「带 server 前缀的规范名」的别名，
+// 让模型用任一写法都能命中（详见 toolAliasesFor 的成因与冲突规避）。
 func (r *Runner) buildAgentRunConfig(def *agents.AgentDef, system string,
-	model einomodel.BaseChatModel, tools []tool.BaseTool) agentrun.Config {
+	model einomodel.BaseChatModel, tools []tool.BaseTool, req RunRequest) agentrun.Config {
 	cfg := agentrun.Config{
 		Name:          def.Slug,
 		Description:   def.Name,
 		Instruction:   system,
 		Model:         model,
 		Tools:         tools,
+		ToolAliases:   r.toolAliasesFor(def, req, tools),
 		MaxIterations: def.MaxIterations,
 	}
 	if r.usageSink != nil {

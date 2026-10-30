@@ -21,7 +21,7 @@ require (
 	github.com/mark3labs/mcp-go v1.1.1
 	github.com/milvus-io/milvus-sdk-go/v2 v2.4.2
 	github.com/nats-io/nats.go v1.54.0
-	github.com/oagentkit/agent v0.11.0
+	github.com/oagentkit/agent v0.12.0
 	github.com/oagentkit/guardx v0.17.0
 	github.com/oagentkit/llm v0.18.1
 	github.com/oagentkit/mcpkit v0.9.0
@@ -33,7 +33,7 @@ require (
 	github.com/oagentkit/tools v0.10.4
 	github.com/oekit/bootstrap v0.6.5
 	github.com/oekit/bootstrap/nacos v0.3.7
-	github.com/oekit/concurrency v0.23.0
+	github.com/oekit/concurrency v0.23.2
 	github.com/oekit/gormx v0.6.1
 	github.com/oekit/hertz v0.8.5
 	github.com/oekit/kitx v0.3.1
@@ -41,7 +41,7 @@ require (
 	github.com/oekit/metrics v0.1.9
 	github.com/oekit/middleware v0.13.2
 	github.com/oekit/network v0.5.6
-	github.com/oekit/pkg v0.30.0
+	github.com/oekit/pkg v0.31.0
 	github.com/oekit/registry/nacos v0.1.0
 	github.com/oekit/timertask v0.2.1
 	github.com/oekit/timertask/redis v0.2.1

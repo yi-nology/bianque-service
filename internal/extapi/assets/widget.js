@@ -534,10 +534,19 @@
     dom.send.disabled = true;
     dom.sub.textContent = "追问中 · " + (state.runId || "");
     var bot = addBot();
+    // ⭐ wait=true：服务端会**同步**回本轮答复（含「卡在审批闸」的说明与已产出正文）。
+    //
+    // 为什么不能只用 wait=false + 事件流（2026-10-30 实弹）：会话卡在
+    // `waiting_approval` 时编排**永远收不了尾**（外部接入面没有审批面，
+    // 需在扁鹊控制台里批）⇒ 不落 turn_ended ⇒ 事件流永不结束 ⇒
+    // 挂件只会一直显示「运行中」，用户看不到任何内容。
+    //
+    // 同步等待有上限（timeout_seconds），到点仍未终态则返回 timed_out + 已收到的正文，
+    // 不会把调用方挂死。事件流仍照常开着，用来接收本轮新产出的增量。
     fetch(apiUrl("/v1/runs/" + encodeURIComponent(state.runId) + "/questions"), {
       method: "POST",
       headers: authHeaders(),
-      body: JSON.stringify({ question: text, wait: false }),
+      body: JSON.stringify({ question: text, wait: true, timeout_seconds: 120 }),
     })
       .then(function (r) {
         return r.json().then(function (body) {
@@ -547,7 +556,12 @@
           return body;
         });
       })
-      .then(function () {
+      .then(function (body) {
+        // 服务端已回本轮答复（正文/附注）⇒ 直接渲染，不再等事件流收尾。
+        if (body && (body.answer || body.note)) {
+          renderAnswer(bot, body);
+          return;
+        }
         return stream(bot);
       })
       .catch(function (err) {
@@ -558,6 +572,23 @@
           ask(text);
         });
       });
+  }
+
+  // renderAnswer 渲染服务端同步回传的答复（正文 + 附注）。
+  function renderAnswer(bot, body) {
+    var text = (body.answer || "").trim();
+    var note = (body.note || "").trim();
+    if (text) {
+      bot.text = text;
+      bot.bubble.innerHTML = renderText(text);
+    } else {
+      bot.bubble.innerHTML = renderText("（本轮没有产出文字）");
+    }
+    if (note) {
+      bot.msg.appendChild(h("div", "bq-meta", note));
+      bot.meta = bot.msg.lastChild;
+    }
+    finish(bot, body.status || "");
   }
 
   /* ── 事件流（SSE over fetch：EventSource 带不了 Authorization 头） ── */
@@ -665,7 +696,16 @@
       bot.meta = meta;
     }
     // 副标题回写：跑完就不是「运行中」了（实测：停在「运行中」会让人以为还在跑）。
-    dom.sub.textContent = (status === "succeeded" ? "已完成 · " : "已结束 · ") + workflowName(state.workflow);
+    // ⭐ `waiting_approval` 单独一档：那是「**卡在人工审批闸**」，不是「跑完了」——
+    // 写成「已结束」会让人以为没戏了，写成「已完成」是撒谎（外部接入面没有审批面，
+    // 需在扁鹊控制台里批）。2026-10-30 实弹修正。
+    var prefix = "已结束 · ";
+    if (status === "succeeded") {
+      prefix = "已完成 · ";
+    } else if (status === "waiting_approval") {
+      prefix = "待审批 · ";
+    }
+    dom.sub.textContent = prefix + workflowName(state.workflow);
     if (!dom.panel.classList.contains("bq-open")) {
       state.unread += 1;
       dom.badge.textContent = String(state.unread);

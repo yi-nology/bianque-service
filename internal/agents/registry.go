@@ -9,6 +9,7 @@ import (
 	"embed"
 	"fmt"
 	"io/fs"
+	"strings"
 
 	skill "github.com/oagentkit/skillkit/skill"
 )
@@ -219,6 +220,91 @@ func (r *Registry) WithExtraDefs(extra []*AgentDef) (*Registry, error) {
 	}
 	defs = append(defs, extra...)
 	return NewRegistry(defs, r.maxDepth)
+}
+
+// SkippedDef 一条被跳过的额外 def 及其原因（告警载荷）。
+type SkippedDef struct {
+	Slug   string
+	Reason string
+}
+
+// WithExtraDefsLenient **逐条**追加额外 def：坏的只跳过自己，其余照常并入。
+//
+// # 为什么不能「一坏全塌」（2026-10-30 实弹，生产故障）
+//
+// `WithExtraDefs`（严格版）把「基座 + 全部额外 def」一次性丢给 `NewRegistry`，
+// 而 `NewRegistry` 的悬空 dispatch_allow 校验是**全表级**的：只要**一条** def
+// 引用了未注册的目标，整个注册表构建就失败。调用方（`run.go` 的 mergeReg）是
+// fail-open 的——构建失败就回落基座 ⇒ **一条链顶 def 都没进 Guard** ⇒
+//
+//	**所有**自定义链的 agent 节点派发全被 Guard 拒（reason=not_allowed）。
+//
+// 实弹形态（215 生产）：`chain-starter` 包被管理员停用 ⇒ 其专家
+// `imports/starter-analyst` 不注册 ⇒ `workflow/custom/host-patrol` 的
+// 合成链顶 allow 边悬空 ⇒ 注册表整体失败 ⇒ `106-k8s-daily-health-inspection`、
+// `host-patrol`、`rd2-kylin-insights-obs-inspection` 三条链同时「跑不出专家」，
+// 症状是每条链的第 2 步都 `派发被拒绝 (reason=not_allowed)`。
+//
+// ⇒ 故障域从「一条坏链」放大成「全体自定义链」，这是**架构级缺陷**：
+// 坏链只该影响自己。本方法把故障域收回来。
+//
+// # 与严格版的分工
+//
+//   - 严格版 `WithExtraDefs`：**启动期**装配用（一次性整体校验，坏了就该报出来）；
+//   - 容错版 `WithExtraDefsLenient`：**运行期**增量并入用（坏 def 跳过 + 显式告警）。
+//
+// 坏 def 被跳过后，它对应的链顶**不注册** ⇒ 该链运行期仍会被 Guard 拒
+// （not_allowed）——这是**如实反馈**（该链的步骤确实引用了不存在的专家），
+// 而不是像原来那样让**别的**链一起陪葬。
+func (r *Registry) WithExtraDefsLenient(extra []*AgentDef) (*Registry, []SkippedDef) {
+	if len(extra) == 0 {
+		return r, nil
+	}
+	base := make([]*AgentDef, 0, len(r.order))
+	for _, slug := range r.order {
+		base = append(base, r.bySlug[slug])
+	}
+	// 已注册的 slug 集合（基座 + 已成功并入的额外 def）。
+	known := make(map[string]struct{}, len(base))
+	for _, d := range base {
+		known[d.Slug] = struct{}{}
+	}
+	accepted := make([]*AgentDef, 0, len(extra))
+	var skipped []SkippedDef
+	for _, d := range extra {
+		// 唯一性：与基座或先前已并入的 def 重名 ⇒ 跳过这条（不改已并入的）。
+		if _, dup := known[d.Slug]; dup {
+			skipped = append(skipped, SkippedDef{Slug: d.Slug, Reason: "slug 重复（与已注册 def 同名）"})
+			continue
+		}
+		// 悬空 allow 引用：只跳这条（其余 def 继续）。
+		var dangling []string
+		for _, target := range d.DispatchAllow {
+			if _, ok := known[target]; !ok {
+				dangling = append(dangling, target)
+			}
+		}
+		if len(dangling) > 0 {
+			skipped = append(skipped, SkippedDef{
+				Slug:   d.Slug,
+				Reason: "悬空 dispatch_allow 引用: " + strings.Join(dangling, ", ") + "（目标未注册）",
+			})
+			continue
+		}
+		known[d.Slug] = struct{}{}
+		accepted = append(accepted, d)
+	}
+	merged := make([]*AgentDef, 0, len(base)+len(accepted))
+	merged = append(merged, base...)
+	merged = append(merged, accepted...)
+	// 到这里所有校验都已逐条做过（唯一性/悬空 allow），NewRegistry 只可能因
+	// **静态深度**超限失败——那是整张表的性质，不是个别 def 的性质，
+	// 此时退回严格路径（由调用方决定 fail-open 策略）。
+	reg, err := NewRegistry(merged, r.maxDepth)
+	if err != nil {
+		return r, skipped
+	}
+	return reg, skipped
 }
 
 // longestChain 从 slug 出发沿 allow 边的最长路径（节点数计，含自身）。

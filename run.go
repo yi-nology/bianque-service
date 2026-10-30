@@ -657,13 +657,23 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 	})
 	chainsSvc.SetPackChains(func() map[string]*agents.ChainDef { return snapStore.Load().Chains })
 	chainsSvc.SetLog(log)
-	// mergeReg 链顶派发边合并（fail-open）：模板引用了已下线专家等异常时以包链基座
-	// 运行并告警——引擎永不因坏模板拒绝启动/热替换，坏链步骤在运行期按 Guard-deny 降级留痕。
+	// mergeReg 链顶派发边合并（**逐条容错**）：模板引用了已下线/已停用包的专家等异常时，
+	// **只跳过那一条链顶**并显式告警，其余链照常拿到派发边。
+	//
+	// ⭐ 2026-10-30 实弹修正（此前是「一坏全塌」）：合并原先走严格版 WithExtraDefs，
+	// 而 `NewRegistry` 的悬空 allow 校验是**全表级**的 ⇒ 一条链顶引用了未注册专家
+	// （本例：chain-starter 包被管理员停用 ⇒ 其专家 imports/starter-analyst 不注册
+	// ⇒ workflow/custom/host-patrol 的合成链顶 allow 边悬空）⇒ 整个注册表构建失败
+	// ⇒ 本函数 fail-open 回落基座 ⇒ **一条链顶 def 都没进 Guard** ⇒
+	// **所有**自定义链的 agent 节点派发全被拒（reason=not_allowed），
+	// 症状是每条链第 2 步都「派发被拒绝」——故障域从「一条坏链」放大成「全体自定义链」。
+	//
+	// 现在：坏 def 跳过自己（该链运行期仍被 Guard 拒 = 如实反馈它引用了不存在的专家），
+	// 别的链不受牵连；且跳过项**显式告警**（此前是静默塌陷，没人知道哪条链坏了）。
 	mergeReg := func(base *agents.Registry) *agents.Registry {
-		merged, err := base.WithExtraDefs(chainsSvc.ChainTopDefs(rootCtx))
-		if err != nil {
-			log.Warnf("自定义链注册失败（模板引用未注册专家？），以包链基座运行: %v", err)
-			return base
+		merged, skipped := base.WithExtraDefsLenient(chainsSvc.ChainTopDefs(rootCtx))
+		for _, s := range skipped {
+			log.Warnf("自定义链 %s 未并入派发边：%s（该链运行期将被 Guard 拒绝并降级留痕；其余链不受影响）", s.Slug, s.Reason)
 		}
 		return merged
 	}

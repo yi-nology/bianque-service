@@ -151,6 +151,38 @@ func (cx *Compactor) FoldHistoryOnOverwrite(db *gorm.DB, sess *model.Session) {
 	}
 }
 
+// FoldAndClearStaleReport 新轮开始时处理上一轮终报：**先折叠旧结论进压缩面，
+// 再清空终报位**。
+//
+// # 为什么要有这个动作（2026-10-30 实弹，215 生产）
+//
+// 终态续跑时 `final_report` **不清** ⇒ 新轮在跑期间，读者（控制台 / extapi）
+// 读到的是**上一轮**的终报。实弹形态：恢复循环写了「## 会话失败…请重新发起」，
+// 而新轮其实正在跑（第 6 步 running、第 1/2 步都 succeeded）⇒
+// 界面显示「已失败，请重新发起」与真实进展**相反**——用户据此以为要重来，实际在跑。
+//
+// # 为什么顺序是「先折叠再清」
+//
+// 裸清会**丢**上一轮结论：压缩面拿不到它 ⇒ 下一轮 LLM 看不到上一轮诊断 ⇒
+// 多轮对话质量退化（上一轮的结论恰恰是「基于这次工作流结论继续追问」的价值所在）。
+// ⇒ 先折叠（信息进压缩面，下一轮 LLM 仍能读到）→ 再清（终报位不再误导读者）。
+//
+// best-effort：折叠失败只告警（`FoldHistoryOnOverwrite` 内部语义），
+// 但**清终报仍执行**——理由：旧结论在 bq_event 事件流里（report_delta）仍有留存，
+// 而「读者看到上一轮失败结论」是**当下**的误导，比历史结论丢失更伤。
+func (cx *Compactor) FoldAndClearStaleReport(db *gorm.DB, sess *model.Session) {
+	if sess == nil || strings.TrimSpace(sess.FinalReport) == "" {
+		return // 首轮无旧结论：no-op（零写放大）
+	}
+	// ① 旧结论进压缩面（保留给下一轮 LLM 读）。
+	cx.FoldHistoryOnOverwrite(db, sess)
+	// ② 清终报位（读者不再看到上一轮结论）。经 SetSessionFinal 走**写边界单源**
+	// （禁直写 final_report 列），nil 投影 ⇒ 协议投影一并清空。
+	if err := repo.SetSessionFinal(context.Background(), db, sess.SessionID, "", nil); err != nil {
+		cx.LogWarn("session=%s 清旧终报失败（本轮读者仍会看到上一轮结论）: %v", sess.SessionID, err)
+	}
+}
+
 // compactSummaryStep 历史压缩环节（judge 只读，留痕可回放、用量照常归因）：把旧摘要与
 // 近轮结论折叠为结构化摘要，返回摘要正文。findings=本轮工具关键发现精选（批次二百
 // 八十六，可空——CompactNow 手动路径无轮次语境传 nil）。指令前缀 compactStepMarker

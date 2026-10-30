@@ -7,6 +7,7 @@ package session
 import (
 	"context"
 	"fmt"
+	"strings"
 
 	ekiterrors "github.com/oekit/pkg/errors"
 
@@ -86,6 +87,16 @@ func (s *SessionSvc) InjectInput(ctx context.Context, sessionID, text string, ta
 			if !ok {
 				continue
 			}
+			// 重开成功 ⇒ **新轮开始**：处理上一轮的终报（先折叠进压缩面，再清终报位）
+			// ⇒ 读者（控制台 / extapi）看到的是「本轮进行中」，而不是上一轮的结论。
+			//
+			// ⭐ 实弹形态（2026-10-30，215 生产）：恢复循环写了
+			// 「## 会话失败…请重新发起」，而新轮其实正在跑（第 6 步 running）⇒
+			// 界面显示「已失败，请重新发起」与真实进展**相反**（用户据此以为要重来）。
+			//
+			// 落点选在**重开**而不是「引擎认领」：认领会因满载/故障延后 ⇒ 终报位上的
+			// 旧结论会多留一会儿；且此处能直接断言落库状态（判据有牙）。
+			s.foldAndClearStaleReport(ctx, sess)
 			s.sched.PublishUserInput(sessionID, sess.CaseID, text, false, false, atts)
 			got, err := repo.GetSession(ctx, s.db, sessionID)
 			return got, false, err
@@ -129,6 +140,37 @@ func (s *SessionSvc) InjectInput(ctx context.Context, sessionID, text string, ta
 		}
 	}
 	return nil, false, common.ErrStaleState("会话状态连续变化，请刷新后重试")
+}
+
+// foldAndClearStaleReport 上一轮终报的处理：**先折叠进压缩面，再清终报位**。
+//
+// # 为什么要有这个动作（2026-10-30 实弹，215 生产）
+//
+// 终态续跑时 `final_report` **不清** ⇒ 新轮在跑期间，读者（控制台 / extapi）
+// 读到的是**上一轮**的终报。实弹形态：恢复循环写了「## 会话失败…请重新发起」，
+// 而新轮其实正在跑（第 6 步 running、第 1/2 步都 succeeded）⇒
+// 界面显示「已失败，请重新发起」与真实进展**相反**——用户据此以为要重来，实际在跑。
+//
+// # 为什么顺序是「先折叠再清」
+//
+// 裸清会**丢**上一轮结论：压缩面拿不到它 ⇒ 下一轮 LLM 看不到上一轮诊断 ⇒
+// 多轮对话质量退化（上一轮的结论恰恰是「基于这次工作流结论继续追问」的价值所在）。
+//
+// # 落点为什么在 service 层（而不是引擎认领时）
+//
+// 认领会因满载/故障延后 ⇒ 旧结论会在终报位上多留一会儿；且此处能**直接断言落库
+// 状态**（判据有牙：断言打在真正被读取的量上）。
+//
+// scheduler 未装配时**什么都不做**（保持原行为，不引入「只清不折叠」的半截状态
+// ——那会真丢上一轮结论）。
+func (s *SessionSvc) foldAndClearStaleReport(ctx context.Context, sess *model.Session) {
+	if sess == nil || strings.TrimSpace(sess.FinalReport) == "" {
+		return // 首轮无旧结论：no-op（零写放大）
+	}
+	if s.sched == nil {
+		return // 压缩面不可达：不折叠就不清（半截状态比旧行为更糟）
+	}
+	s.sched.Compactor().FoldAndClearStaleReport(s.db, sess)
 }
 
 // queueClampCheck 排队准入钳制（P1-1）：admitted 条数与累计字节上限，超限 400 带明确

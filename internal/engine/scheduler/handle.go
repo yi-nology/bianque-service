@@ -75,6 +75,11 @@ func (s *Scheduler) HandleTask(ctx context.Context, sess *model.Session) (finalS
 	s.Publisher().Pub(sess.SessionID, sess.CaseID, nil, eventbus.EventTurnStarted, "info",
 		map[string]any{"entry": sess.Entry})
 
+	// ⚠️ 上一轮终报的处理（折叠进压缩面 + 清终报位）**不在这里**——
+	// 落点在 service 层 InjectInput 的终态续跑分支（session_input.go）：
+	// 重开的那一刻就处理，读者更早不再看到上一轮结论；且判据可直接断言落库状态。
+	// 详见 compact.FoldAndClearStaleReport 与 session.foldAndClearStaleReport。
+
 	// 选模悬空检查（批次二百五十二）：会话档案不在已装配链快照=本轮回落缺省链并显形
 	// 事件，不静默换脑（配置变了运行面必须留痕）。位置在轮括号开启之后（批次二百九十六）：
 	// 此前在认领前——checkModelProfileFallback panic 时 recoverPanic 会关一个从未开过的

@@ -149,7 +149,8 @@ func (r *Recovery) RecoverApproved(ctx context.Context) error {
 			}
 			_, _ = repo.TransitionStep(ctx, db, a.StepID, contract.StepWaitingApproval, contract.ApprovalToStep(a.Status))
 			r.finishSessionFailed(ctx, sess, fmt.Errorf(
-				"会话中断且审批已终态（%s）：按 deny by default 收敛，请重新发起", a.Status))
+				"会话中断且审批已终态（%s）：按 deny by default 收敛为失败。该轮已结束；"+
+					"若继续追问会重开新轮并重新分析（届时本结论会被新轮结论替换）", a.Status))
 		default: // pending：活流程等待中
 		}
 	}
@@ -310,7 +311,8 @@ func (r *Recovery) RecoverBootOrphans(ctx context.Context) error {
 // 他方已处理（条件迁移零行）。
 func (r *Recovery) reclaimInterrupted(ctx context.Context, sess *model.Session, cause, by string) bool {
 	ok, err := repo.FinalizeSession(ctx, r.c.Deps().DB, sess.SessionID, model.SessionRunning, model.SessionFailed,
-		"## 会话失败\n\n"+cause+"，按 deny by default 收敛为失败。请重新发起或注入新输入续跑。"+
+		"## 会话失败\n\n"+cause+"，按 deny by default 收敛为失败。该轮已结束；"+
+			"若继续追问会重开新轮并重新分析（届时本结论会被新轮结论替换）。"+
 			r.c.Queue().InterruptedStepsNote(ctx, r.c.Deps().DB, sess.SessionID, true), nil)
 	if err != nil || !ok { // 他方已处理
 		return false

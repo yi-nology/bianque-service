@@ -312,6 +312,17 @@ type Compactor interface {
 	DialogueHistory(ctx context.Context, sess *model.Session, curInput string) string
 	// FoldHistoryOnOverwrite FinalReport 覆写前把旧结论折叠进压缩面（best-effort）。
 	FoldHistoryOnOverwrite(db *gorm.DB, sess *model.Session)
+	// FoldAndClearStaleReport **新轮开始**时处理上一轮终报：旧结论折叠进压缩面
+	//（保留给下一轮 LLM 读）+ 清空终报位（读者不再看到上一轮结论）。
+	//
+	// ⭐ 为什么需要它（2026-10-30 实弹，215 生产）：终态续跑时 final_report **不清**
+	// ⇒ 新轮在跑期间，读者读到的是上一轮的终报。实弹形态：恢复循环写了
+	// 「## 会话失败…请重新发起」，而新轮其实正在跑 ⇒ 界面显示「已失败，请重新发起」
+	// 与真实进展相反（用户据此以为要重来）。
+	//
+	// ⭐ 为什么是「先折叠再清」：裸清会**丢**上一轮结论（压缩面拿不到它 ⇒
+	// 下一轮 LLM 看不到上一轮诊断 ⇒ 多轮对话质量退化）⇒ 顺序不可换。
+	FoldAndClearStaleReport(db *gorm.DB, sess *model.Session)
 	// StreamReportDeltas 定稿报告按行边界分片发布（节奏由真实网络到达驱动）。
 	StreamReportDeltas(ctx context.Context, sessionID, caseID, markdown string)
 	// PriceOf 按模型名匹配定价表估算单次调用成本，并返回计价状态

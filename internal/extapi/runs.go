@@ -48,10 +48,16 @@ func (s *Server) handleReport(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
+	// ⭐ 同 buildView 口径：运行中会话的 final_report 是**上一轮**的结论
+	// （终态续跑不清终报，新轮终报待本轮收尾才写）⇒ 不返给调用方当本轮报告。
+	report := sess.FinalReport
+	if !model.IsSessionTerminal(sess.Status) {
+		report = ""
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"run_id": sess.SessionID,
 		"status": sess.Status,
-		"report": sess.FinalReport,
+		"report": report,
 	})
 }
 
@@ -186,7 +192,12 @@ func (s *Server) buildView(sess *model.Session, steps []model.CaseStep) RunView 
 	if !sess.UpdatedAt.IsZero() {
 		v.UpdatedAt = sess.UpdatedAt.UTC().Format(time.RFC3339)
 	}
-	if sess.FinalReport != "" {
+	// ⭐ 只在**终态**返回终报（2026-10-30 实弹）：运行中会话的 final_report 是
+	// **上一轮**的结论（终态续跑不清终报，新轮的终报要等本轮成功收尾才写）⇒
+	// 把它当本轮结论返给挂件会误导（「会话已失败」而实际正在跑）。
+	//
+	// 终态会话的终报照常返回（那才是本轮的结论）。
+	if model.IsSessionTerminal(sess.Status) && sess.FinalReport != "" {
 		r := sess.FinalReport
 		if len(r) > maxReportChars {
 			r = r[:maxReportChars]

@@ -27,6 +27,8 @@
 #   ⑭ 发版行为（**行为级**）：用 stub 真跑一遍 rsync 路径，看它**实际**同步了什么——
 #      运行时定义（Dockerfile + compose）必须真的进生产构建面。
 #      「仓库里有」不等于「发版送到了服务器」：这正是批次三百八十七的缺陷本体。
+#   ⑮⑯⑰ 版本核对（2026-10-31 实弹）：工作区编译 ⇒ 版本串带 `-dirty` ⇒ 严格相等
+#      让**每次部署假红** ⇒ 只放宽 `<sha>-dirty`；**前缀包含仍拦**；放行时显式告警。
 #
 # 退出码：0=通过；1=有判据被违反。
 set -uo pipefail
@@ -72,6 +74,22 @@ expect 1 "⑤ 503 但 body 含 status:ok"   "Up 1 minute (healthy)" 503 "$BODY_5
 expect 1 "⑥ /console 404"               "Up 1 minute (healthy)" 200 "$BODY_OK" 404 "adf4783c" "adf4783c"
 expect 1 "⑦ 版本不符"                   "Up 1 minute (healthy)" 200 "$BODY_OK" 200 "fad8715" "adf4783c"
 expect 1 "⑧ 版本为空"                   "Up 1 minute (healthy)" 200 "$BODY_OK" 200 "" "adf4783c"
+# ⑮⑯⑰（2026-10-31 实弹）：发版在**工作区**编译 ⇒ 版本串天生带 `-dirty`
+# （实测 `edee49d5-dirty`）⇒ 严格相等让**每次部署都假红**（部署其实成功）。
+# 修法 = 只放宽 `<sha>-dirty` 这一种形态；**不放宽成前缀包含**。
+expect 0 "⑮ 版本带 -dirty（工作区态）→ 放行" "Up 1 minute (healthy)" 200 "$BODY_OK" 200 "adf4783c-dirty" "adf4783c"
+expect 1 "⑯ 版本仅开头包含 want（-dirty-old）→ 拦" "Up 1 minute (healthy)" 200 "$BODY_OK" 200 "adf4783c-dirty-old" "adf4783c"
+expect 1 "⑯b 期望版本为空 → 拦"           "Up 1 minute (healthy)" 200 "$BODY_OK" 200 "adf4783c" ""
+# ⑰ 放行时必须**显式告警** dirty（可见的宽松好过静默的宽松）
+# ⚠️ 断言口径：必须**先过放行（rc=0）再查告警文案**，且查的是**告警专用文案**。
+#    只 grep "dirty" 会命中**失败分支**里的「容器内 'xxx-dirty' != 期望」⇒
+#    判据无牙（退回修复后照样绿）——本条就是这么抓出自己的。
+dirty_out="$(deploy_gate_verdict "Up 1 minute (healthy)" 200 "$BODY_OK" 200 "adf4783c-dirty" "adf4783c" 2>&1)"; dirty_rc=$?
+if [ "$dirty_rc" -eq 0 ] && printf '%s' "$dirty_out" | grep -q "产物带 -dirty"; then
+  PASS=$((PASS + 1)); echo "  ✅ 放行 dirty 产物时显式告警（含 dirty 标记）"
+else
+  FAIL=$((FAIL + 1)); echo "  ❌ 放行 dirty 产物时未告警（rc=${dirty_rc}；静默放宽 ⇒ 人误以为发出去的是仓库那份）" >&2
+fi
 
 echo "── 接线检查（判定面必须被 deploy-215.sh 真正使用）──"
 if [ ! -f "$DEPLOY" ]; then

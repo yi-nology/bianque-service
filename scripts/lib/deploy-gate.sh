@@ -36,9 +36,38 @@ deploy_gate_console_ok() {
 # deploy_gate_version_ok：容器内二进制版本 == 本仓 HEAD 短 sha。
 # 版本不符 = 发出去的不是本次要发的东西（worktree 指错 / 镜像 tag 错 / rsync 传了旧产物）
 # ⇒ 必须拦下，否则「部署成功」与「跑的是新版本」是两件事。
+#
+# ⚠️ **必须容忍 `<sha>-dirty` 后缀**（2026-10-31 实弹）：发版脚本在**本地工作区**
+# 编译（并发会话的在途改动一并编进去）⇒ 版本串天生带 `-dirty`（实测
+# `edee49d5-dirty`、`2f36837a-dirty`）⇒ 严格相等会让**每次部署都在版本核对上
+# 假红**——而部署其实成功（容器 healthy、/health 200、/console 200）。
+# ⇒ 假红是门禁的头号死法（团队会开始绕它 ⇒ 绕过的门禁等于没有门禁）。
+#
+# 放宽边界（**只放宽这一处，且不放宽成前缀包含**）：
+#   放行：`<want>` 与 `<want>-dirty`（sha 部分逐字相等）
+#   拦下：空值 / 别的 sha / `<want>-dirty-old` 这类**只在开头包含**的串
+#     （用 case 精确匹配而非 `${got%%-dirty*}` 截断——截断会把
+#      `2f36837a-dirty-old` 也判成通过 ⇒ 放宽过头 = 判据无牙）。
+# ⚠️ `-dirty` 意味着「产物 = 工作区状态，**非提交可复现**」⇒ 判据放行的同时
+# 仍要**显式告警**（verdict 里打 dirty 标记），不能静默。
 deploy_gate_version_ok() {
   local want="$1" got="$2"
-  [ -n "$want" ] && [ "$want" = "$got" ]
+  [ -n "$want" ] || return 1
+  [ -n "$got" ] || return 1
+  case "$got" in
+    "$want"|"$want-dirty") return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
+# deploy_gate_version_dirty：产物是否带工作区态后缀（-dirty）。
+# 用途：放行时**显式标注**「本次产物含未提交改动 ⇒ 非提交可复现态」——
+# 可见的宽松好过静默的宽松（静默 ⇒ 人以为发出去的就是仓库里那份）。
+deploy_gate_version_dirty() {
+  case "$2" in
+    *-dirty) return 0 ;;
+    *) return 1 ;;
+  esac
 }
 
 # deploy_gate_container_ok：容器健康状态为 healthy。
@@ -87,6 +116,9 @@ deploy_gate_verdict() {
 
   if deploy_gate_version_ok "$wantver" "$gotver"; then
     echo "  ✅ 版本核对：${gotver}"
+    if deploy_gate_version_dirty "$wantver" "$gotver"; then
+      echo "  ⚠️ 产物带 -dirty：本次二进制由**工作区**编译（含未提交改动）⇒ 非提交可复现态"
+    fi
   else
     echo "  ❌ 版本核对：容器内 '${gotver}' != 期望 '${wantver}'" >&2
     rc=1

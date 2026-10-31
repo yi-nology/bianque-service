@@ -41,6 +41,8 @@ type ChainSvc struct {
 	registered func(slug string) bool
 	// packChains 包链集合缝（生产=快照 Chains；slug 冲突裁决「包链优先」，custom 拒绝同名）。
 	packChains func() map[string]*agents.ChainDef
+	// packOf slug → 来源包名查询缝（生产=快照 Reg.PackOf）；停用包的引用影响判定用。
+	packOf func(slug string) string
 	// refresher 视图刷新缝（生产=experts.Resync：启停/删/改后重建引擎 Chains 视图）。
 	refresher func() error
 	// toolExists 工具存在性探测缝（生产=Runner.ToolAvailable；nil=跳过该警告）。
@@ -104,6 +106,15 @@ func (s *ChainSvc) SetSessions(ss *session.SessionSvc) {
 
 // SetPackChains 注入包链集合缝（slug 冲突检查用）。
 func (s *ChainSvc) SetPackChains(fn func() map[string]*agents.ChainDef) { s.packChains = fn }
+
+// SetPackOf 注入「slug → 来源包名」查询缝（生产=快照 Reg.PackOf）。
+//
+// 用途：停用包的引用影响判定——「本包提供哪些专家」靠注册表的 PackOf 反查
+// （比解析包目录/pack.yaml 更可靠：**注册表就是装载结果的事实**）。
+//
+// ⚠️ 只能查**当前已注册**的专家 ⇒ 判定必须在**停用之前**做（停用后该包的
+// 专家已不在注册表 ⇒ 查不到）。
+func (s *ChainSvc) SetPackOf(fn func(slug string) string) { s.packOf = fn }
 
 // SetRefresher 注入视图刷新缝（启停/删除后重建引擎 Chains）。
 func (s *ChainSvc) SetRefresher(fn func() error) { s.refresher = fn }

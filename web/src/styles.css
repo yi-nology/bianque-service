@@ -303,6 +303,17 @@ body {
    ⚠️ z-index 高于表格：表格是 position:static，会盖住定位在同层的伪元素。 */
 .bq-table-scroll-hint {
   position: relative;
+  /* ⭐ 接回 flex 链（批次四百七十四）：本包裹层是 Content(display:flex; flex-direction:column)
+     的直接子元素，但**自己不是 flex 容器** ⇒ 内层 `.page`（flex:1; min-height:0; overflow-y:auto）
+     与 `.workbench-row`（flex:1; min-height:0）的 flex 上下文全部失效 ⇒ 二者高度退化为
+     内容自然高度 ⇒ 自身永不滚动 ⇒ 内容溢出被 Content 的 overflow:hidden **静默裁死**
+     （实弹：资产页滚不动，页面整体 also 不可滚）。
+     ⇒ 这里补上 flex:1 + min-height:0 + column 布局，恢复「Content → 包裹层 → 滚动容器」的
+     既有契约（与引入本包裹层之前一致）。 */
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
 }
 .bq-table-scroll-hint::after {
   content: '';

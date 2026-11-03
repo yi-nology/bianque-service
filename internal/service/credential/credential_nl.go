@@ -13,6 +13,7 @@ import (
 
 	einoschema "github.com/cloudwego/eino/schema"
 	"github.com/oagentkit/guardx/logredact"
+	ekiterrors "github.com/oekit/pkg/errors"
 	"github.com/oekit/pkg/jsonrepair"
 
 	"git.enjoye.top/enjoydream/bianque/internal/credentials"
@@ -70,17 +71,17 @@ func (s *CredentialSvc) SetNlLLM(r *llm.ModelRouter) { s.nlLLM = r }
 func (s *CredentialSvc) NlDraft(ctx context.Context, text string) (CredentialNlDraft, error) {
 	text = strings.TrimSpace(text)
 	if text == "" {
-		return CredentialNlDraft{}, fmt.Errorf("请输入一段话描述要配置的服务凭证")
+		return CredentialNlDraft{}, ekiterrors.NewBadRequestError("请输入一段话描述要配置的服务凭证")
 	}
 	if n := len([]rune(text)); n > 1000 {
-		return CredentialNlDraft{}, fmt.Errorf("描述过长（%d 字），请压到 1000 字以内", n)
+		return CredentialNlDraft{}, ekiterrors.NewBadRequestError(fmt.Sprintf("描述过长（%d 字），请压到 1000 字以内", n))
 	}
 	if s.nlLLM == nil {
-		return CredentialNlDraft{}, fmt.Errorf("自然语言配置未装配（LLM 缺失），请联系管理员")
+		return CredentialNlDraft{}, ekiterrors.NewBizErrorWithStatus(503, 503, "自然语言配置未装配（LLM 缺失），请联系管理员")
 	}
 	roster := credentialRoster(s.reg.List())
 	if len(roster) == 0 {
-		return CredentialNlDraft{}, fmt.Errorf("凭证类型名册为空，无法生成草稿")
+		return CredentialNlDraft{}, ekiterrors.NewBizErrorWithStatus(503, 503, "凭证类型名册为空，无法生成草稿")
 	}
 	mdl := s.nlLLM.For(credentialNlModelSlug)
 	sys := fmt.Sprintf(credentialNlPrompt, strings.Join(roster, "\n"))
@@ -94,7 +95,7 @@ func (s *CredentialSvc) NlDraft(ctx context.Context, text string) (CredentialNlD
 		{Role: einoschema.User, Content: safeText},
 	})
 	if err != nil {
-		return CredentialNlDraft{}, fmt.Errorf("生成失败（LLM 调用）: %w", err)
+		return CredentialNlDraft{}, ekiterrors.WrapBizErrorWithStatus(500, 500, fmt.Sprintf("生成失败（LLM 调用）: %v", err), err)
 	}
 	draft, issues := s.nlValidate(common.StripYAMLFence(resp.Content))
 	if len(issues) > 0 {

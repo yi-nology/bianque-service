@@ -128,13 +128,6 @@ func followupsOf(rep *protocol.Report) string {
 	return runner.FollowupsLine(rep)
 }
 
-func confidenceString(rep *protocol.Report) string {
-	if rep == nil {
-		return ""
-	}
-	return rep.Confidence
-}
-
 // chainNodeLabel skip 留痕行的展示标签（时间线可读性优先）。
 func chainNodeLabel(node agents.ChainStep) string {
 	switch agents.ChainStepType(node) {

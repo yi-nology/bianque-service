@@ -254,13 +254,6 @@ func (s *Session) IdleFor(now time.Time) time.Duration {
 	return now.Sub(s.lastUsed)
 }
 
-// ExitCode 退出码（未退出为 0，exited=false）。
-func (s *Session) ExitCode() (int, bool) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.exitCode, s.exited
-}
-
 // Close 关闭会话（杀进程 + 关 PTY / 关 SSH 会话）。
 func (s *Session) Close() {
 	s.closeOnce.Do(func() {
@@ -281,9 +274,6 @@ func (s *Session) Close() {
 		}
 	})
 }
-
-// Done 会话结束信号。
-func (s *Session) Done() <-chan struct{} { return s.done }
 
 // defaultShell 从环境推导默认 shell（回落 /bin/bash）。
 func defaultShell() string {

@@ -765,9 +765,6 @@ func (e *Engine) runGraphNodeOnce(ctx context.Context, sess *model.Session, topI
 	return out
 }
 
-// sess2 续跑复用的会话参数占位（保持调用点可读；nodeID 版的 ResumeReplay 语义同 v2）。
-func sess2(st *contract.ChainRunState) *contract.ChainRunState { return st }
-
 // graphErrAction 节点失败后的处置动作。
 type graphErrAction int
 

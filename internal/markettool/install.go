@@ -715,7 +715,7 @@ func cloneErrorHint(url string) string {
 	for _, line := range strings.Split(strings.TrimSpace(string(out)), "\n") {
 		b.WriteString("   " + line + "\n")
 	}
-	b.WriteString(fmt.Sprintf("   你请求的 URL：%s\n", url))
+	fmt.Fprintf(&b, "   你请求的 URL：%s\n", url)
 	b.WriteString("   想绕过改写：显式用 SSH/直连地址，或临时清空该规则（git -c url.<x>.insteadOf=）。\n")
 	return b.String()
 }

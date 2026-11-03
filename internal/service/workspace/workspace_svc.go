@@ -98,9 +98,6 @@ func New(sessions *session.SessionSvc, poolFn func() *agentkitmcp.Pool, log logx
 // archiveRootOf 归档根目录（装配面注入）。
 func (s *Svc) archiveRootOf() string { return s.archiveRoot }
 
-// SetPoolProvider 注入活池 provider。
-func (s *Svc) SetPoolProvider(fn func() *agentkitmcp.Pool) { s.poolFn = fn }
-
 func (s *Svc) activePool() *agentkitmcp.Pool {
 	if s.poolFn != nil {
 		return s.poolFn()

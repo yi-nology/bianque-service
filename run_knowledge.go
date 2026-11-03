@@ -484,11 +484,10 @@ func rescanMilvusIndex(ms milvusIndexer, dir string, maxFiles int, st *kbIndexSt
 				mu.Unlock()
 				return
 			}
-			var ierr error
 			// 退避骨架走 oekit/concurrency/retry（本仓其余重试同一原语）：手写
 			// time.Sleep 算式曾与注释漂移——同批的语义面装配那段写「2s/4s」实跑
 			// 4s/8s。指数退避按 Delay×2^(attempt-1) 给出 1s/2s，与注释一致。
-			ierr = ekitretry.Do(context.Background(), ekitretry.Config{
+			ierr := ekitretry.Do(context.Background(), ekitretry.Config{
 				Attempts:    3,
 				Delay:       1 * time.Second,
 				Exponential: true,

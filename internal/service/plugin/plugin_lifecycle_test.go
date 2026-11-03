@@ -17,18 +17,6 @@ import (
 	"git.enjoye.top/enjoydream/bianque/internal/agents"
 )
 
-// writePack 造一个最小包目录（pack.yaml 带指定版本）。
-func writePack(t *testing.T, dir, name, version string) {
-	t.Helper()
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	body := "api_version: 1\nname: " + name + "\nversion: " + version + "\n"
-	if err := os.WriteFile(filepath.Join(dir, "pack.yaml"), []byte(body), 0o644); err != nil {
-		t.Fatal(err)
-	}
-}
-
 // TestGCTrashRemovesOnlyExpired 历史版本清扫：过期的清掉、保留期内的留下。
 func TestGCTrashRemovesOnlyExpired(t *testing.T) {
 	svc, root, _ := pluginFixture(t)

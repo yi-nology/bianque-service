@@ -34,16 +34,6 @@ func fakeRepo(t *testing.T, matrixBody string, files map[string]string) string {
 	return root
 }
 
-// hasRule 报告里是否有指定规则的违反。
-func hasRule(rep Report, rule string) bool {
-	for _, v := range rep.Violations {
-		if v.Rule == rule {
-			return true
-		}
-	}
-	return false
-}
-
 // countRule 指定规则的违反数。
 func countRule(rep Report, rule string) int {
 	n := 0

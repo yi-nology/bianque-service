@@ -195,9 +195,7 @@ func Check(root string) (Report, error) {
 	}
 
 	// 判据 2/3/4：矩阵语义（直接消费 internal/auth，不自造副本）。
-	for _, v := range checkMatrixSemantics() {
-		rep.Violations = append(rep.Violations, v)
-	}
+	rep.Violations = append(rep.Violations, checkMatrixSemantics()...)
 
 	// 判据 5：handler 层裸角色比较。
 	bare, err := scanBareRoleCompares(root)

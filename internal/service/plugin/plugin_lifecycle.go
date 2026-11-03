@@ -211,7 +211,7 @@ func (s *PluginSvc) Rollback(ctx context.Context, name, operator string) (*Plugi
 	// 登记更新：版本/指纹/来源按**回滚后目录的事实**重算（社区接管回滚 ⇒ 来源翻回
 	// core；内置版回滚 ⇒ 指纹随内容重算）。
 	fingerprint, _ := fileFingerprint(filepath.Join(target, "pack.yaml"))
-	source, origin := row.Source, row.Origin
+	var source, origin string
 	if _, perr := os.Stat(filepath.Join(target, "provenance.json")); perr != nil {
 		source, origin = agents.PackSourceCore, ""
 	} else {

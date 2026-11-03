@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	einoschema "github.com/cloudwego/eino/schema"
+	ekiterrors "github.com/oekit/pkg/errors"
 	"gopkg.in/yaml.v3"
 
 	"git.enjoye.top/enjoydream/bianque/internal/llm"
@@ -96,10 +97,10 @@ func (s *ChainSvc) SetNlRoster(f func() []string) { s.nlRoster = f }
 func (s *ChainSvc) NlDraft(ctx context.Context, text string) (ChainNlDraft, error) {
 	text = strings.TrimSpace(text)
 	if text == "" {
-		return ChainNlDraft{}, fmt.Errorf("请输入一段话描述要编排的工作流")
+		return ChainNlDraft{}, ekiterrors.NewBadRequestError("请输入一段话描述要编排的工作流")
 	}
 	if n := len([]rune(text)); n > 1000 {
-		return ChainNlDraft{}, fmt.Errorf("描述过长（%d 字），请压到 1000 字以内", n)
+		return ChainNlDraft{}, ekiterrors.NewBadRequestError(fmt.Sprintf("描述过长（%d 字），请压到 1000 字以内", n))
 	}
 	return s.nlGenerate(ctx, text)
 }
@@ -108,11 +109,11 @@ func (s *ChainSvc) NlDraft(ctx context.Context, text string) (ChainNlDraft, erro
 // ——批三百零四抽共享，勿在入口各写一份）：userText 直接作首轮用户消息，自修轮同文回喂。
 func (s *ChainSvc) nlGenerate(ctx context.Context, userText string) (ChainNlDraft, error) {
 	if s.nlLLM == nil || s.nlRoster == nil {
-		return ChainNlDraft{}, fmt.Errorf("自然语言创建未装配（LLM/名册缺失），请联系管理员")
+		return ChainNlDraft{}, ekiterrors.NewBizErrorWithStatus(503, 503, "自然语言创建未装配（LLM/名册缺失），请联系管理员")
 	}
 	roster := s.nlRoster()
 	if len(roster) == 0 {
-		return ChainNlDraft{}, fmt.Errorf("专家名册为空，无法生成编排")
+		return ChainNlDraft{}, ekiterrors.NewBizErrorWithStatus(503, 503, "专家名册为空，无法生成编排")
 	}
 	mdl := s.nlLLM.For(chainNlModelSlug)
 	sys := fmt.Sprintf(chainNlPrompt, strings.Join(roster, "\n"))
@@ -121,7 +122,7 @@ func (s *ChainSvc) nlGenerate(ctx context.Context, userText string) (ChainNlDraf
 		{Role: einoschema.User, Content: userText},
 	})
 	if err != nil {
-		return ChainNlDraft{}, fmt.Errorf("生成失败（LLM 调用）: %w", err)
+		return ChainNlDraft{}, ekiterrors.WrapBizErrorWithStatus(500, 500, fmt.Sprintf("生成失败（LLM 调用）: %v", err), err)
 	}
 	specYAML := common.StripYAMLFence(resp.Content)
 	slug, issues := s.nlValidate(specYAML)
@@ -218,7 +219,7 @@ func reportDraftEligibility(sess *model.Session, rep *protocol.Report) []string 
 func (s *ChainSvc) NlDraftFromReport(ctx context.Context, sessionID string) (ChainNlDraft, error) {
 	sessionID = strings.TrimSpace(sessionID)
 	if sessionID == "" {
-		return ChainNlDraft{}, fmt.Errorf("缺少 session_id")
+		return ChainNlDraft{}, ekiterrors.NewBadRequestError("缺少 session_id")
 	}
 	sess, err := repo.GetSession(ctx, s.db, sessionID)
 	if err != nil {

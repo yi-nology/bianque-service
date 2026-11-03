@@ -177,20 +177,16 @@ func readHead(full string) headInfo {
 	}
 	defer f.Close()
 	sc := bufio.NewScanner(f)
-	first := true
 	var title, titleLine string
 	for sc.Scan() {
 		line := strings.TrimSpace(sc.Text())
 		if line == "" {
 			continue
 		}
-		if first {
-			first = false
-			titleLine = line
-			title = line
-			if strings.HasPrefix(line, "# ") {
-				title = strings.TrimSpace(strings.TrimPrefix(line, "# "))
-			}
+		titleLine = line
+		title = line
+		if strings.HasPrefix(line, "# ") {
+			title = strings.TrimSpace(strings.TrimPrefix(line, "# "))
 		}
 		break
 	}
@@ -198,25 +194,6 @@ func readHead(full string) headInfo {
 		return headInfo{}
 	}
 	return headInfo{title: truncateRunes(title, 80), input: kbgroup.InputFromTitleLine(titleLine)}
-}
-
-// docTitle 首个一级标题或首个非空行（读不到=空串）。
-func docTitle(full string) string {
-	b, err := os.ReadFile(full)
-	if err != nil {
-		return ""
-	}
-	for _, line := range strings.Split(string(b), "\n") {
-		line = strings.TrimSpace(line)
-		if line == "" {
-			continue
-		}
-		if strings.HasPrefix(line, "# ") {
-			line = strings.TrimSpace(strings.TrimPrefix(line, "# "))
-		}
-		return truncateRunes(line, 80)
-	}
-	return ""
 }
 
 // truncateRunes 按 rune 截断（中文按字计，不切半个字）。

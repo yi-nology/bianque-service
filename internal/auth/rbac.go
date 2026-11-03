@@ -283,13 +283,6 @@ func AllPermissions() []Permission {
 	return out
 }
 
-// WritePermissions 写类能力词表副本（只读档判定的依据；门禁遍历用）。
-func WritePermissions() []Permission {
-	out := make([]Permission, len(writePermissions))
-	copy(out, writePermissions)
-	return out
-}
-
 // MatrixSnapshot 角色→能力矩阵只读快照（门禁与安全评审消费面；**不暴露矩阵本体**，
 // 防外部改写单源）。
 //

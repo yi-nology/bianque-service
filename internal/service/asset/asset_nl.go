@@ -28,6 +28,7 @@ import (
 
 	einoschema "github.com/cloudwego/eino/schema"
 	akskill "github.com/oagentkit/skillkit/skill"
+	ekiterrors "github.com/oekit/pkg/errors"
 	"gopkg.in/yaml.v3"
 
 	"git.enjoye.top/enjoydream/bianque/internal/agents"
@@ -110,10 +111,10 @@ func (s *AssetSvc) SetChainDraft(f ChainDraftFn) { s.chainDraft = f }
 func (s *AssetSvc) NlDraft(ctx context.Context, text, typ, pack string) (AssetNlDraft, error) {
 	text = strings.TrimSpace(text)
 	if text == "" {
-		return AssetNlDraft{}, fmt.Errorf("请输入一段话描述要创建的资产")
+		return AssetNlDraft{}, ekiterrors.NewBadRequestError("请输入一段话描述要创建的资产")
 	}
 	if n := len([]rune(text)); n > maxIntentRunes {
-		return AssetNlDraft{}, fmt.Errorf("描述过长（%d 字），请压到 %d 字以内", n, maxIntentRunes)
+		return AssetNlDraft{}, ekiterrors.NewBadRequestError(fmt.Sprintf("描述过长（%d 字），请压到 %d 字以内", n, maxIntentRunes))
 	}
 	switch typ {
 	case TypeSkill:
@@ -125,9 +126,9 @@ func (s *AssetSvc) NlDraft(ctx context.Context, text, typ, pack string) (AssetNl
 	case TypeChain:
 		return s.nlChain(ctx, text)
 	case "":
-		return AssetNlDraft{}, fmt.Errorf("请指定资产类型（skill/expert/pack/chain）")
+		return AssetNlDraft{}, ekiterrors.NewBadRequestError("请指定资产类型（skill/expert/pack/chain）")
 	default:
-		return AssetNlDraft{}, fmt.Errorf("未知资产类型 %q（支持 skill/expert/pack/chain）", typ)
+		return AssetNlDraft{}, ekiterrors.NewBadRequestError(fmt.Sprintf("未知资产类型 %q（支持 skill/expert/pack/chain）", typ))
 	}
 }
 
@@ -139,7 +140,7 @@ func (s *AssetSvc) NlDraft(ctx context.Context, text, typ, pack string) (AssetNl
 // LLM 调用失败 → error（基础设施故障）；校验不过 → issues（业务失败，可操作）。
 func (s *AssetSvc) generate(ctx context.Context, system, user, repair string, validate func(string) []string) (string, []string, error) {
 	if s.nlLLM == nil {
-		return "", nil, fmt.Errorf("自然语言创建未装配（LLM 缺失），请联系管理员")
+		return "", nil, ekiterrors.NewBizErrorWithStatus(503, 503, "自然语言创建未装配（LLM 缺失），请联系管理员")
 	}
 	mdl := s.nlLLM.For(assetNlModelSlug)
 	resp, err := mdl.Generate(ctx, []*einoschema.Message{
@@ -147,7 +148,7 @@ func (s *AssetSvc) generate(ctx context.Context, system, user, repair string, va
 		{Role: einoschema.User, Content: user},
 	})
 	if err != nil {
-		return "", nil, fmt.Errorf("生成失败（LLM 调用）: %w", err)
+		return "", nil, ekiterrors.WrapBizErrorWithStatus(500, 500, fmt.Sprintf("生成失败（LLM 调用）: %v", err), err)
 	}
 	out := common.StripYAMLFence(resp.Content)
 	issues := validate(out)
@@ -546,7 +547,7 @@ func packNameOf(content string) string {
 // nl-draft + 自修 + 校验 + 查重全套，不重造。
 func (s *AssetSvc) nlChain(ctx context.Context, text string) (AssetNlDraft, error) {
 	if s.chainDraft == nil {
-		return AssetNlDraft{}, fmt.Errorf("工作流草稿未装配，请联系管理员")
+		return AssetNlDraft{}, ekiterrors.NewBizErrorWithStatus(503, 503, "工作流草稿未装配，请联系管理员")
 	}
 	specYAML, issues, message, err := s.chainDraft(ctx, text)
 	if err != nil {

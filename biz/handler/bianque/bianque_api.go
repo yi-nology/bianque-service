@@ -3,7 +3,6 @@
 package bianque
 
 import (
-	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
@@ -5234,27 +5233,6 @@ func listKnowledgeDocs(dir string) []*knowledge.KnowledgeDocView {
 		out = append(out, view)
 	}
 	return out
-}
-
-// knowledgeDocTitle 首个一级标题或首个非空行（截 80 字；读不到=文件名）。
-func knowledgeDocTitle(full string) string {
-	f, err := os.Open(full)
-	if err != nil {
-		return ""
-	}
-	defer f.Close() //nolint:errcheck
-	sc := bufio.NewScanner(f)
-	for i := 0; sc.Scan() && i < 50; i++ {
-		line := strings.TrimSpace(sc.Text())
-		if line == "" {
-			continue
-		}
-		if strings.HasPrefix(line, "# ") {
-			line = strings.TrimSpace(strings.TrimPrefix(line, "# "))
-		}
-		return textutil.TruncEllipsis(line, 80)
-	}
-	return ""
 }
 
 // SetSessionInstruction .

@@ -81,109 +81,116 @@ const segCounterTypeName = "segCounter"
 func backendSegNames(t *testing.T) map[string]bool {
 	t.Helper()
 	fset := token.NewFileSet()
-	pkgs, err := parser.ParseDir(fset, ".", func(fi os.FileInfo) bool {
-		n := fi.Name()
-		return strings.HasSuffix(n, ".go") && !strings.HasSuffix(n, "_test.go")
-	}, parser.SkipObjectResolution)
+	// parser.ParseDir 已被 Go 1.25 弃用（staticcheck SA1019）——逐文件 ParseFile
+	// 等价收集（同目录同过滤口径），行为不变。
+	var pkgFiles []*ast.File
+	entries, err := os.ReadDir(".")
 	if err != nil {
-		t.Fatalf("解析 runner 包源码（派生段名全集）: %v", err)
+		t.Fatalf("列 runner 包源码（派生段名全集）: %v", err)
+	}
+	for _, e := range entries {
+		n := e.Name()
+		if !strings.HasSuffix(n, ".go") || strings.HasSuffix(n, "_test.go") {
+			continue
+		}
+		f, perr := parser.ParseFile(fset, n, nil, parser.SkipObjectResolution)
+		if perr != nil {
+			t.Fatalf("解析 runner 包源码 %s（派生段名全集）: %v", n, perr)
+		}
+		pkgFiles = append(pkgFiles, f)
 	}
 
 	// 收集「类型是 segCounter 的标识符」——seg.add 的接收者必须是它们之一，
 	// 免得把包里将来出现的别的 .add( 方法误收成段位。
 	segTyped := map[string]bool{}
-	for _, pkg := range pkgs {
-		for _, f := range pkg.Files {
-			ast.Inspect(f, func(n ast.Node) bool {
-				switch node := n.(type) {
-				case *ast.ValueSpec:
-					if id, ok := node.Type.(*ast.Ident); ok && id.Name == segCounterTypeName {
-						for _, name := range node.Names {
-							segTyped[name.Name] = true
-						}
+	for _, f := range pkgFiles {
+		ast.Inspect(f, func(n ast.Node) bool {
+			switch node := n.(type) {
+			case *ast.ValueSpec:
+				if id, ok := node.Type.(*ast.Ident); ok && id.Name == segCounterTypeName {
+					for _, name := range node.Names {
+						segTyped[name.Name] = true
 					}
-				case *ast.AssignStmt:
-					// seg := segCounter{} / seg = segCounter{}
-					for _, rhs := range node.Rhs {
-						cl, ok := rhs.(*ast.CompositeLit)
-						if !ok {
-							continue
-						}
-						id, ok := cl.Type.(*ast.Ident)
-						if !ok || id.Name != segCounterTypeName {
-							continue
-						}
-						for _, lhs := range node.Lhs {
-							if lid, ok := lhs.(*ast.Ident); ok {
-								segTyped[lid.Name] = true
-							}
-						}
+				}
+			case *ast.AssignStmt:
+				// seg := segCounter{} / seg = segCounter{}
+				for _, rhs := range node.Rhs {
+					cl, ok := rhs.(*ast.CompositeLit)
+					if !ok {
+						continue
 					}
-				case *ast.FuncDecl:
-					// 命名返回值 seg segCounter（assembleSegs 的段位累加器）
-					if node.Type.Results == nil {
-						return true
+					id, ok := cl.Type.(*ast.Ident)
+					if !ok || id.Name != segCounterTypeName {
+						continue
 					}
-					for _, field := range node.Type.Results.List {
-						id, ok := field.Type.(*ast.Ident)
-						if !ok || id.Name != segCounterTypeName {
-							continue
-						}
-						for _, name := range field.Names {
-							segTyped[name.Name] = true
+					for _, lhs := range node.Lhs {
+						if lid, ok := lhs.(*ast.Ident); ok {
+							segTyped[lid.Name] = true
 						}
 					}
 				}
-				return true
-			})
-		}
+			case *ast.FuncDecl:
+				// 命名返回值 seg segCounter（assembleSegs 的段位累加器）
+				if node.Type.Results == nil {
+					return true
+				}
+				for _, field := range node.Type.Results.List {
+					id, ok := field.Type.(*ast.Ident)
+					if !ok || id.Name != segCounterTypeName {
+						continue
+					}
+					for _, name := range field.Names {
+						segTyped[name.Name] = true
+					}
+				}
+			}
+			return true
+		})
 	}
 
 	names := map[string]bool{}
-	for _, pkg := range pkgs {
-		for _, f := range pkg.Files {
-			ast.Inspect(f, func(n ast.Node) bool {
-				switch node := n.(type) {
-				case *ast.CallExpr:
-					// ① seg.add("X", …)
-					sel, ok := node.Fun.(*ast.SelectorExpr)
-					if !ok || sel.Sel.Name != "add" || len(node.Args) == 0 {
-						return true
+	for _, f := range pkgFiles {
+		ast.Inspect(f, func(n ast.Node) bool {
+			switch node := n.(type) {
+			case *ast.CallExpr:
+				// ① seg.add("X", …)
+				sel, ok := node.Fun.(*ast.SelectorExpr)
+				if !ok || sel.Sel.Name != "add" || len(node.Args) == 0 {
+					return true
+				}
+				recv, ok := sel.X.(*ast.Ident)
+				if !ok || !segTyped[recv.Name] {
+					return true
+				}
+				lit, ok := node.Args[0].(*ast.BasicLit)
+				if !ok || lit.Kind != token.STRING {
+					return true
+				}
+				if key, err := strconv.Unquote(lit.Value); err == nil {
+					names[key] = true
+				}
+			case *ast.AssignStmt:
+				// ② ctxSegs["X"] = …
+				for _, lhs := range node.Lhs {
+					idx, ok := lhs.(*ast.IndexExpr)
+					if !ok {
+						continue
 					}
-					recv, ok := sel.X.(*ast.Ident)
-					if !ok || !segTyped[recv.Name] {
-						return true
+					id, ok := idx.X.(*ast.Ident)
+					if !ok || id.Name != "ctxSegs" {
+						continue
 					}
-					lit, ok := node.Args[0].(*ast.BasicLit)
+					lit, ok := idx.Index.(*ast.BasicLit)
 					if !ok || lit.Kind != token.STRING {
-						return true
+						continue
 					}
 					if key, err := strconv.Unquote(lit.Value); err == nil {
 						names[key] = true
 					}
-				case *ast.AssignStmt:
-					// ② ctxSegs["X"] = …
-					for _, lhs := range node.Lhs {
-						idx, ok := lhs.(*ast.IndexExpr)
-						if !ok {
-							continue
-						}
-						id, ok := idx.X.(*ast.Ident)
-						if !ok || id.Name != "ctxSegs" {
-							continue
-						}
-						lit, ok := idx.Index.(*ast.BasicLit)
-						if !ok || lit.Kind != token.STRING {
-							continue
-						}
-						if key, err := strconv.Unquote(lit.Value); err == nil {
-							names[key] = true
-						}
-					}
 				}
-				return true
-			})
-		}
+			}
+			return true
+		})
 	}
 	if len(names) == 0 {
 		t.Fatal("AST 未派生出任何段名（派生面与源码形态漂移？判据已无牙，须立刻修）")

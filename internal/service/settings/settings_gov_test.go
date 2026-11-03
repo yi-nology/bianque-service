@@ -8,6 +8,10 @@ import (
 	"context"
 	"strings"
 	"testing"
+	"time"
+
+	// 三态指针字面量助手（批次四百七十一）：UpdateGovReq 字段全指针化后，
+	// 测试里显式提交值一律经 pi/pb/pf/ps 构造（nil=缺席=回落文件基座）。
 
 	"github.com/glebarez/sqlite"
 	"gorm.io/gorm"
@@ -16,6 +20,9 @@ import (
 	"git.enjoye.top/enjoydream/bianque/internal/conf"
 	"git.enjoye.top/enjoydream/bianque/internal/credentials"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
+	"git.enjoye.top/enjoydream/bianque/internal/service/approval"
+
+	"github.com/yi-nology/agent-harness/eventbus"
 )
 
 func newGovSettingsSvc(t *testing.T, mutate func(*conf.Config)) *SettingsSvc {
@@ -66,10 +73,10 @@ func TestGovSemanticWebsearchOverrideAndApply(t *testing.T) {
 		wsBase, wsTopK = baseURL, topK
 	})
 	g, err := svc.UpdateGovernance(context.Background(), UpdateGovReq{
-		SemanticEnabled:  false,
-		SemanticMinScore: 0.62,
-		WebsearchBaseURL: "http://10.20.0.8:8888",
-		WebsearchTopK:    8,
+		SemanticEnabled:  pb(false),
+		SemanticMinScore: pf(0.62),
+		WebsearchBaseURL: ps("http://10.20.0.8:8888"),
+		WebsearchTopK:    pi(8),
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -93,14 +100,88 @@ func TestGovSemanticWebsearchOverrideAndApply(t *testing.T) {
 // 越界校验：min_score ≥1 拒；websearch 端点出站守卫拒回环。
 func TestGovSemanticWebsearchValidation(t *testing.T) {
 	svc := newGovSettingsSvc(t, nil)
-	if _, err := svc.UpdateGovernance(context.Background(), UpdateGovReq{SemanticMinScore: 1.0}); err == nil || !strings.Contains(err.Error(), "semantic_min_score") {
+	if _, err := svc.UpdateGovernance(context.Background(), UpdateGovReq{SemanticMinScore: pf(1.0)}); err == nil || !strings.Contains(err.Error(), "semantic_min_score") {
 		t.Fatalf("min_score≥1 应拒: %v", err)
 	}
-	if _, err := svc.UpdateGovernance(context.Background(), UpdateGovReq{WebsearchBaseURL: "http://127.0.0.1:9999"}); err == nil || !strings.Contains(err.Error(), "出站守卫") {
+	if _, err := svc.UpdateGovernance(context.Background(), UpdateGovReq{WebsearchBaseURL: ps("http://127.0.0.1:9999")}); err == nil || !strings.Contains(err.Error(), "出站守卫") {
 		t.Fatalf("回环端点应拒: %v", err)
 	}
-	// 合法边界：0=回落缺省放行
-	if _, err := svc.UpdateGovernance(context.Background(), UpdateGovReq{SemanticMinScore: 0}); err != nil {
-		t.Fatalf("min_score=0 应放行: %v", err)
+	// 合法边界：显式 0 在 [0,1) 内放行（三态后 0=显式值，非「回落」信号）
+	if _, err := svc.UpdateGovernance(context.Background(), UpdateGovReq{SemanticMinScore: pf(0)}); err != nil {
+		t.Fatalf("semantic_min_score=0 应放行: %v", err)
+	}
+}
+
+// recordingSeparationApplier 记录策略面（人为会话 confirm 钳制）收到的开关值。
+type recordingSeparationApplier struct{ v bool }
+
+func (r *recordingSeparationApplier) SetEnforceHumanConfirm(v bool) { r.v = v }
+
+// 审批分离闸的**两个执行面**必须拿到同一个生效值（文件基座 ⊕ DB 覆盖）：
+// 决策面（approvals.Decide 拦提审人自批）+ 策略面（人为会话强制 confirm，堵
+// 「自选 auto/full 让 system_policy 代批」的绕行）。
+//
+// 回归点（批次四百七十实查）：治理面此前只接决策面，策略面仅在启动期拿文件
+// 基座 ⇒ 治理页开开关时自提自批从决策面绕到策略面；且启动期两面来源不同
+// （决策面 DB 覆盖值 / 策略面文件基座值）⇒ DB 开了、策略面还关着。
+func TestGovApprovalSeparationBothFaces(t *testing.T) {
+	ctx := context.Background()
+
+	// ① 文件基座开 ⇒ 两个面都收到 true（AttachApprovalSeparation 首推）。
+	svc := newGovSettingsSvc(t, func(c *conf.Config) { c.Approval.RequireSeparateApprover = true })
+	approvals := approval.NewApprovalSvc(svc.db, eventbus.New(), time.Minute, "test-secret")
+	svc.AttachGovernance(approvals, nil, nil)
+	applier := &recordingSeparationApplier{}
+	svc.AttachApprovalSeparation(ctx, applier)
+	if !applier.v {
+		t.Fatal("策略面未收到文件基座值（want true）")
+	}
+	if !approvals.RequireSeparateApprover() {
+		t.Fatal("决策面未收到文件基座值（want true）")
+	}
+
+	// ② 缺省部署形态：两面都关。
+	svc2 := newGovSettingsSvc(t, nil)
+	approvals2 := approval.NewApprovalSvc(svc2.db, eventbus.New(), time.Minute, "test-secret")
+	svc2.AttachGovernance(approvals2, nil, nil)
+	applier2 := &recordingSeparationApplier{}
+	svc2.AttachApprovalSeparation(ctx, applier2)
+	if applier2.v || approvals2.RequireSeparateApprover() {
+		t.Fatal("缺省应为关（策略面或决策面收到 true）")
+	}
+
+	// ③ 治理页热更开关 ⇒ 策略面同步（此前只推决策面）。
+	if _, err := svc2.UpdateGovernance(ctx, UpdateGovReq{RequireSeparateApprover: pb(true)}); err != nil {
+		t.Fatal(err)
+	}
+	if !applier2.v {
+		t.Fatal("治理面开启后策略面未同步")
+	}
+	if !approvals2.RequireSeparateApprover() {
+		t.Fatal("治理面开启后决策面未生效")
+	}
+	// 关闭 ⇒ 两面同步回落。
+	if _, err := svc2.UpdateGovernance(ctx, UpdateGovReq{RequireSeparateApprover: pb(false)}); err != nil {
+		t.Fatal(err)
+	}
+	if applier2.v || approvals2.RequireSeparateApprover() {
+		t.Fatal("治理面关闭后两面未同步回落")
+	}
+
+	// ④ DB 覆盖层优先于文件基座，且**两面同值**（启动期两面来源曾不同：
+	//    决策面拿 DB 覆盖值、策略面拿文件基座值）。
+	svc3 := newGovSettingsSvc(t, nil)
+	if _, err := svc3.UpdateGovernance(ctx, UpdateGovReq{RequireSeparateApprover: pb(true)}); err != nil {
+		t.Fatal(err)
+	}
+	approvals3 := approval.NewApprovalSvc(svc3.db, eventbus.New(), time.Minute, "test-secret")
+	svc3.AttachGovernance(approvals3, nil, nil)
+	applier3 := &recordingSeparationApplier{}
+	svc3.AttachApprovalSeparation(ctx, applier3)
+	if !applier3.v {
+		t.Fatal("DB 覆盖层应优先于文件基座并推到策略面")
+	}
+	if !approvals3.RequireSeparateApprover() {
+		t.Fatal("DB 覆盖层应推到决策面")
 	}
 }

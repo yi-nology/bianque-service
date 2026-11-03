@@ -14,7 +14,7 @@ import {
 } from '@ant-design/icons';
 import { listWorkspaceFiles } from '../../../api/workspace';
 import type { WorkspaceEntry } from '../../../api/workspace';
-import { errMsg } from '../../../api/client';
+import { errMsgUser } from '../../../api/client';
 import { useSessionStore } from '../../../store/sessionStore';
 import { isWorkspaceMutatingCall } from './workspaceEvents';
 
@@ -50,7 +50,7 @@ export function RemoteFileTree({ sessionId, onOpenFile }: RemoteFileTreeProps) {
       listWorkspaceFiles(sessionId, path)
         .then((r) => r.entries ?? [])
         .catch((e) => {
-          setErr(errMsg(e, '目录加载失败'));
+          setErr(errMsgUser(e, '目录加载失败'));
           return [];
         }),
     [sessionId],
@@ -147,7 +147,30 @@ export function RemoteFileTree({ sessionId, onOpenFile }: RemoteFileTreeProps) {
     );
   }
   if (err && roots.length === 0) {
-    return <div className="traj-empty mono">{err}</div>;
+    // 错误面可读性（批次四百七十）：此前是**裸文本**（`.traj-empty mono`）⇒ 服务端的
+    // 英文黑话（"internal server error"）与正常空态（"目录为空或不可读"）**长得一样**
+    // ⇒ 用户分不清「出错了」与「真的没文件」。⇒ 独立错误面（ErrorPanel 形态）：
+    //    标题说清发生了什么 + 给出可行动建议。
+    return (
+      <div className="ws-tree-error">
+        <div className="ws-tree-error-title">目标主机文件面不可用</div>
+        <div className="ws-tree-error-detail">{err}</div>
+        <div className="ws-tree-error-hint">
+          该能力依赖目标主机工具通道（ask-ops / terminal-assistant）。请确认目标主机已纳管、
+          且平台的 MCP 工具已启用；也可切到「产物区」查看本次会话的产物。
+        </div>
+        <button
+          type="button"
+          className="ws-tree-refresh ws-tree-error-retry"
+          onClick={() => {
+            setRoots((prev) => clearLoaded(prev));
+            setVersion((v) => v + 1);
+          }}
+        >
+          <ReloadOutlined /> 重试
+        </button>
+      </div>
+    );
   }
   if (roots.length === 0) {
     return <div className="traj-empty mono">目标主机目录为空或不可读。</div>;

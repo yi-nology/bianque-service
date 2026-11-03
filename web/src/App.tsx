@@ -13,7 +13,7 @@ import { SideNav } from './components/layout/SideNav';
 import { SessionHistory } from './components/layout/SessionList';
 import { TopBar } from './components/layout/TopBar';
 import { lsGetString, lsSetString } from './utils/localStorage';
-import { resolveChatRailDefaultOpen } from './utils/chatRail';
+import { resolveChatRailDefaultOpen, CHAT_RAIL_WIDE_BREAKPOINT } from './utils/chatRail';
 import { Composer } from './components/session/Composer';
 import { TargetPendingCard } from './components/session/TargetPendingCard';
 import { CreateSessionModal } from './components/session/CreateSessionModal';
@@ -21,6 +21,7 @@ import { Welcome } from './components/session/Welcome';
 import { SessionHeader } from './components/session/SessionHeader';
 import { WorkbenchDock } from './components/workbench/WorkbenchDock';
 import { ErrorBoundary } from './components/shared/ErrorBoundary';
+import { TableScrollHint } from './components/shared/TableScrollHint';
 import { ErrorPanel, ErrorPanelActions } from './components/shared/ErrorPanel';
 import { isTerminalStatus } from './utils/sessionStatus';
 import { McpView } from './components/mcp/McpView';
@@ -218,6 +219,26 @@ export default function App() {
     });
   }, []);
 
+  // 窄视口自动收起历史栏（批次四百七十）：初值只在**首挂载**算一次 ⇒ 「先在宽屏
+  // 打开、再把窗口缩小」时历史栏保持展开（实弹：1440→1024 后 rail 仍占 280px）
+  // ⇒ 主区被压到 657px ⇒ 会话内容轨只剩 481px（报告卡这类宽内容被挤窄）。
+  // ⇒ 视口跨过断点下沿时自动收起。
+  // ⚠️ **不写 localStorage**：这是「响应式保护」而非用户偏好——用户显式开的偏好
+  //    必须保留（否则他下次打开窗口时历史栏又是收起的，违背显式偏好优先的语义）；
+  //    只在本次会话内让位，且他随时可用 ⇄ 再打开。
+  useEffect(() => {
+    const mq = window.matchMedia(`(max-width: ${CHAT_RAIL_WIDE_BREAKPOINT - 1}px)`);
+    const apply = () => {
+      if (mq.matches) setRailOpen(false);
+    };
+    apply(); // 首挂载即按当前视口校正一次（初值已算过，这里只兜「挂载即窄屏」）
+    const onChange = (e: MediaQueryListEvent) => {
+      if (e.matches) setRailOpen(false);
+    };
+    mq.addEventListener('change', onChange);
+    return () => mq.removeEventListener('change', onChange);
+  }, []);
+
   if (shareToken) {
     return <ShareView token={shareToken} />;
   }
@@ -245,12 +266,16 @@ export default function App() {
       )}
       <Layout>
         <Content style={{ display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
-          {view !== 'sessions' ? (
-            <>
-              <TopBar view={view} showDisconnect={!connected && !!selectedId} />
-              {VIEW_PANES[view]}
-            </>
-          ) : !selectedId ? (
+          {/* 横向滚动提示（批次四百七十二）：统一包在**内容区根**⇒ 覆盖所有页面的表格
+              （总览/审批/工作流/知识/设置各资产段…），而不是逐页挂（会漏、新页又忘）。
+              ⚠️ 设置页的 .settings-embed 内不再单独包（否则嵌套两层）。 */}
+          <TableScrollHint>
+            {view !== 'sessions' ? (
+              <>
+                <TopBar view={view} showDisconnect={!connected && !!selectedId} />
+                {VIEW_PANES[view]}
+              </>
+            ) : !selectedId ? (
             /* octop 对标：空态欢迎页不挂标题行（octop WelcomeScreen 占满 chatMain，
                标题/副标题在欢迎区自身）——旧形态是一条 57px 细顶栏 + 居中欢迎盒。 */
             <Welcome
@@ -311,6 +336,7 @@ export default function App() {
               />
             </WorkbenchDock>
           )}
+          </TableScrollHint>
         </Content>
       </Layout>
 

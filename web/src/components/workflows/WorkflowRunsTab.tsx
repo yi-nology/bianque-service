@@ -83,7 +83,7 @@ export function WorkflowRunsTab() {
           <Table<ChainRunView>
             rowKey="session_id"
             size="small"
-            locale={{ emptyText: <BianqueEmpty /> }}
+            locale={{ emptyText: <div className="bq-table-empty"><BianqueEmpty size="compact" /></div> }}
             dataSource={filtered}
             pagination={{ pageSize: 10 }}
             columns={[

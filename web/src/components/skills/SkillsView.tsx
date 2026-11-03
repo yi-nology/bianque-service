@@ -6,6 +6,7 @@ import { useMemo, useState } from 'react';
 import * as invApi from '../../api/inventory';
 import { MaturityTag } from '../shared/MaturityTag';
 import { RunbookDrawer } from './RunbookDrawer';
+import { OneShotDrawer } from './OneShotDrawer';
 import { LineageDrawer } from '../lineage/LineageDrawer';
 import type { SkillView } from '../../types/api';
 import { useAssetNav } from '../../store/assetNavStore';
@@ -21,6 +22,7 @@ export function SkillsView() {
   const [busy, setBusy] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [creating, setCreating] = useState(false);
+  const [oneShot, setOneShot] = useState(false);
   // 血缘抽屉（批次三百二十三）：焦点技能名非空 = 打开装配血缘子图。
   const [lineageFocus, setLineageFocus] = useState<string | null>(null);
   const navigate = useAssetNav((s) => s.navigate);
@@ -121,6 +123,9 @@ export function SkillsView() {
           <Space size={4} wrap style={{ flexShrink: 0 }}>
             <Button size="small" onClick={() => setCreating(true)}>
               新建技能
+            </Button>
+            <Button size="small" type="dashed" onClick={() => setOneShot(true)}>
+              一句话创建
             </Button>
             <Typography.Text type="secondary" style={{ fontSize: 11 }}>成熟度总览</Typography.Text>
             <Tag color="orange" style={{ marginRight: 0, fontSize: 11 }}>⚗ {stats.experimental}</Tag>
@@ -336,6 +341,11 @@ export function SkillsView() {
         open={creating}
         draft={null}
         onClose={() => setCreating(false)}
+        onCreated={() => fetchList()}
+      />
+      <OneShotDrawer
+        open={oneShot}
+        onClose={() => setOneShot(false)}
         onCreated={() => fetchList()}
       />
       <LineageDrawer focus={lineageFocus} onClose={() => setLineageFocus(null)} />

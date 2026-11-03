@@ -98,14 +98,14 @@ bq_credential 全副本共享，缺省本地生成会让各副本钥匙分叉、
 跨版本 schema 变更见 CHANGELOG 迁移说明）。重启后审批中断恢复自动接管：
 已批准未核销的审批单重入执行；审批已终态的搁浅会话按 deny by default 收敛 failed。
 
-## 8. 导航页（bianque.kylin.me 根路径，批次三百三十六）
+## 8. 导航页（bianque.example.com 根路径，批次三百三十六）
 - 源码单源：`deploy/nav/`——index.html（导航页本体）、00-nav-root.conf（站点根路径精确
-  匹配片段）、jaeger.kylin.me.conf（Jaeger 子域反代 vhost）、sync-215.sh（同步脚本）。
-- 215 部署位：`/opt/1panel/www/sites/bianque.kylin.me/index/index.html`、
-  `/opt/1panel/www/sites/bianque.kylin.me/proxy/00-nav.conf`、
-  `/opt/1panel/www/conf.d/jaeger.kylin.me.conf`。**勿在主机直改**，下次同步会覆盖。
+  匹配片段）、jaeger.example.com.conf（Jaeger 子域反代 vhost）、sync-215.sh（同步脚本）。
+- 215 部署位：`/opt/1panel/www/sites/bianque.example.com/index/index.html`、
+  `/opt/1panel/www/sites/bianque.example.com/proxy/00-nav.conf`、
+  `/opt/1panel/www/conf.d/jaeger.example.com.conf`。**勿在主机直改**，下次同步会覆盖。
 - 同步：`deploy/nav/sync-215.sh`（scp 三件套 → 容器内 `nginx -t` 闸 → reload → 三路验证；
   -t 不过则现役不动）。
 - 根路径语义：`location = /` 精确匹配出静态导航页；其余路径（/console、/api、SSE）照旧
-  经 `^~ /` 反代扁鹊 app，零影响。jaeger.kylin.me 走 *.kylin.me 泛解析（HTTP 80）。
+  经 `^~ /` 反代扁鹊 app，零影响。jaeger.example.com 走 example.com 泛解析（HTTP 80）。
 - 回滚：删上述两个 conf 后 reload——根路径回到扁鹊 app 原状（匿名 401）。

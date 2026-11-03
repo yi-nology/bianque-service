@@ -67,7 +67,11 @@ const fixtGov: GovernanceSettingsView = {
   semantic_min_score: 0.5,
   websearch_base_url: '',
   websearch_top_k: 5,
-  overridden: false,
+  overridden: true,
+  // 三态（批次四百七十一）：只有被 DB 覆盖层钉住的字段以显式值回填表单，
+  // 未覆盖字段走「跟随基座」态（null ⇒ 控件 placeholder 显示当前生效值）。
+  // 「审批超时 30 分钟」以值可见 ⇒ 它必须是覆盖字段（真实前提，非假想）。
+  overridden_fields: ['approval_timeout_minutes'],
 };
 
 describe('SettingsView', () => {
@@ -112,13 +116,16 @@ describe('SettingsView', () => {
     expect(await screen.findByText('裁决模型（结论合议）')).toBeTruthy();
   });
 
-  it('治理卡：回填生效值 + 开关态文案', async () => {
+  it('治理卡：三态回填（覆盖=显式值 / 未覆盖=跟随基座）+ 开关态文案', async () => {
     renderSettings('governance');
     expect(await screen.findByText('审批治理')).toBeTruthy();
     expect(await screen.findByText('工作流与结论合议')).toBeTruthy();
     // 开关态文案由生效值驱动（关闸=生产缺省）
-    expect(await screen.findByText(/当前：关闸（链内 execute 降级留痕，生产缺省）/)).toBeTruthy();
+    expect(await screen.findByText(/当前生效：关闸（链内 execute 降级留痕，生产缺省）/)).toBeTruthy();
+    // 覆盖字段以显式值回填（fixture: approval_timeout_minutes 在 overridden_fields）
     expect(await screen.findByDisplayValue(30)).toBeTruthy(); // 审批超时 30 分钟
+    // 未覆盖字段不回填值，走跟随基座态：placeholder 显示当前生效值（会话墙钟基座 240）
+    expect(await screen.findByPlaceholderText(/跟随基座（当前生效 240）/)).toBeTruthy();
   });
 
   it('通知卡：IM 群机器人推送面', async () => {

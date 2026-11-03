@@ -122,8 +122,13 @@ const (
 	// 「manage」= 该域的**管理面**（含其读面，与 PermUserManage 同款约定）；
 	// 「read」= 纯读面（该域只读，不含任何变更动作）。
 
-	// PermExpertManage 专家管理面（启停/技能绑定/全量重载）。持档：admin。
+	// PermExpertManage 专家管理面（启停/技能绑定/全量重载/新建）。持档：admin。
 	PermExpertManage Permission = "expert.manage"
+	// PermPackManage 领域包管理面（新建包：写 experts/<name>/pack.yaml + 触发全量重载）。
+	// 持档：admin。⚠️ **单列一条而不是复用 PermExpertManage**：领域包是**独立资产类型**
+	// （内容单源在 hub 仓、专家只是包里的一个成员），把"谁能建包"与"谁能改专家"塌缩成
+	// 同一句话，安全评审问不出"这个人在资产面上到底能造什么"。
+	PermPackManage Permission = "pack.manage"
 	// PermSkillManage 技能管理面（模式/内容/生成）。持档：admin。
 	PermSkillManage Permission = "skill.manage"
 	// PermMcpManage MCP 管理面（server 清单/启停/治理/探针）。持档：admin。
@@ -163,7 +168,7 @@ var allPermissions = []Permission{
 	PermCredentialWrite, PermCredentialManage, PermTeamManage, PermUserManage,
 	PermPluginManage, PermAuditRead, PermAdminManage,
 	// 域能力（批次四百四十）
-	PermExpertManage, PermSkillManage, PermMcpManage, PermMemoryManage,
+	PermExpertManage, PermSkillManage, PermPackManage, PermMcpManage, PermMemoryManage,
 	PermEvalManage, PermLoopbackManage, PermCredentialOAuth, PermProbeExecute,
 	PermSettingsRead, PermFeedbackRead, PermWebhookRead, PermTeamRead,
 	PermDiagnosticsRead,
@@ -186,7 +191,7 @@ var writePermissions = []Permission{
 	PermAdminManage,
 	// 域能力里的**变更面**（批次四百四十）；「read」类不在本表
 	// ——只读档的判定=能力集不含本表任一项 ⇒ 写面全禁。
-	PermExpertManage, PermSkillManage, PermMcpManage, PermMemoryManage,
+	PermExpertManage, PermSkillManage, PermPackManage, PermMcpManage, PermMemoryManage,
 	PermEvalManage, PermLoopbackManage, PermCredentialOAuth, PermProbeExecute,
 	// 控制台终端面（批次四百五十五）：shell 权限**按定义就是写类能力**——
 	// 不入本表的话，「只读档 = 能力集不含任一写类能力」这条派生式就漏了它

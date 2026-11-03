@@ -36,6 +36,7 @@ import { ChangesTab } from './tabs/ChangesTab';
 import { WorkbenchRail } from './WorkbenchRail';
 import { TrajectoryDrawer } from './TrajectoryDrawer';
 import { useIsMobileViewport } from './useIsMobileViewport';
+import { useFitsInlineDock } from './useFitsInlineDock';
 import { usePopupGeometry } from './usePopupGeometry';
 
 const TAB_META: Record<WorkbenchTabKind, { label: string; icon: ReactNode }> = {
@@ -77,6 +78,14 @@ export function WorkbenchDock({ children, sessionId }: WorkbenchDockProps) {
   useEffect(() => {
     if (mobile) forceMode('bottom');
   }, [mobile, forceMode]);
+
+  // 窄视口降级为浮窗态（批次四百七十）：内嵌面板经 `display: contents` 参与父级
+  // flex，面板 300px 会把主区压到 468px ⇒ 会话内容轨只剩 332px（报告卡内表格
+  // 被迫横滚）。⇒ 视口放不下「侧栏 + 主区保底 + 面板最小宽」时改走浮窗态
+  //（覆盖在上层，不挤占主区）。
+  // ⚠️ 同样**不写持久化**（布局事实 ≠ 用户偏好）：回宽视口仍按用户上次选的形态。
+  const fitsInline = useFitsInlineDock(activeTab);
+  const effectiveMode: WorkbenchDockMode = fitsInline ? mode : 'popup';
 
   // ⭐ 「曾经打开过」闸：首屏不挂载面板（省 xterm/Monaco），打开过之后就一直挂着。
   const [everOpened, setEverOpened] = useState(open);
@@ -177,7 +186,7 @@ export function WorkbenchDock({ children, sessionId }: WorkbenchDockProps) {
             style={{ display: open ? 'contents' : 'none' }}
             aria-hidden={!open}
           >
-            {mode === 'popup' ? (
+            {effectiveMode === 'popup' ? (
               // ── 浮窗态：fixed 卡片，可拖动 + 右下角缩放（octop ChatDockPanelShell 同款）──
               // ⭐ **不加遮罩**：浮窗的用途是「临时看一眼终端」，遮罩会把对话也挡掉
               // ⇒ 对话保持可交互，浮窗随时拖开。
@@ -210,14 +219,14 @@ export function WorkbenchDock({ children, sessionId }: WorkbenchDockProps) {
             ) : (
               <>
                 <div
-                  className={`workbench-handle workbench-handle-${mode}`}
+                  className={`workbench-handle workbench-handle-${effectiveMode}`}
                   onPointerDown={onPointerDown}
                   role="separator"
-                  aria-orientation={mode === 'right' ? 'vertical' : 'horizontal'}
-                  aria-label={mode === 'right' ? '调整面板宽度' : '调整面板高度'}
+                  aria-orientation={effectiveMode === 'right' ? 'vertical' : 'horizontal'}
+                  aria-label={effectiveMode === 'right' ? '调整面板宽度' : '调整面板高度'}
                 />
                 <div
-                  className={`workbench-panel workbench-panel-${mode}`}
+                  className={`workbench-panel workbench-panel-${effectiveMode}`}
                   data-dock-panel=""
                   style={sizeStyle}
                 >

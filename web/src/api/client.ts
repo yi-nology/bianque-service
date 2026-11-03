@@ -15,10 +15,45 @@ export class ApiError extends Error {
   }
 }
 
-// errMsg 组件面错误兜底单源（批次三十一收敛 27 处同款样板）：Error 取 message，
+// errMsg 组件面错误兜底单源（批次三十一收敛 27 处样板）：Error 取 message，
 // 其余（非 Error throw/未知）回退 fallback。
 export function errMsg(e: unknown, fallback: string): string {
   return e instanceof Error ? e.message : fallback;
+}
+
+// ── 用户可读错误（批次四百七十）──
+//
+// 缺陷本体：服务端 5xx 经 middleware 折叠成**英文黑话**（"internal server error"），
+// 前端 `errMsg` 直接透传 ⇒ 用户在工作台面板里看到一串英文，完全不知道发生了什么、
+// 更不知道该做什么（实弹：目标主机文件面不可用 ⇒ 面板里裸显 "internal server error"）。
+//
+// ⇒ 把「服务端通用错误码」翻译成**可行动的中文提示**；服务端已给出可读中文时
+//   （如「目标主机文件面不可用」）原样透传，不覆盖。
+//
+// ⚠️ 边界：**只翻译通用码**（500/502/503/504 等无信息量的），不翻译业务错误
+//   （400/403/409 等服务端已说清原因），避免把具体原因抹成笼统话术。
+const STATUS_HINTS: Record<number, string> = {
+  500: '服务端内部错误，请稍后重试',
+  502: '网关错误：上游服务未正常响应',
+  503: '服务暂不可用（依赖组件未就绪）',
+  504: '请求超时：上游服务响应过慢',
+};
+
+/**
+ * 把异常转成**面向用户的中文提示**。
+ *
+ * @param e 捕获到的异常
+ * @param fallback 兜底文案（当异常不带任何信息时用）
+ */
+export function errMsgUser(e: unknown, fallback: string): string {
+  if (e instanceof ApiError) {
+    const raw = (e.message ?? '').trim();
+    // 服务端已给出可读中文（非英文黑话）⇒ 原样透传。
+    if (raw && !/^[a-z\s]+$/i.test(raw)) return raw;
+    const hint = STATUS_HINTS[e.status];
+    return hint ? `${hint}（${raw || fallback}）` : raw || fallback;
+  }
+  return errMsg(e, fallback);
 }
 
 // 401 全局解耦：任意层请求未鉴权时弹鉴权框，调用方无需逐点 instanceof 判断。

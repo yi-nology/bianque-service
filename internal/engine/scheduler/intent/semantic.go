@@ -98,7 +98,7 @@ func (r *IntentRouter) semanticRoute(ctx context.Context, lower string, en func(
 			continue
 		}
 		// 显式域词一致性（域词短路/显式域词优先/closeLLMWin 三处同语义的第四处，
-		// 2026-10-12 sess-1012-4uv5fmqv 实弹：「Kylin Insights查询：…」被 cosine 0.66
+		// 2026-10-12 sess-1012-4uv5fmqv 实弹：「可观测平台查询：…」被 cosine 0.66
 		// 劫去 k8s-health 弹十一集群反问墙）：输入显式点名**其他**条目的 route_keyword
 		// 复合短语（rune≥4，须过否定守门；故障链统筹位例外照旧）时，embedding 近邻
 		// 不得抢跑显式点名——整个语义面让位落确定性面（LLM 面/显式域词优先层/词表层
@@ -169,7 +169,11 @@ func (r *IntentRouter) SetSemanticFace(embedder rag.Embedder, minScore float64, 
 		r.semFace.Store(nil)
 		return nil
 	}
-	if minScore <= 0 || minScore >= 1 {
+	// 阈值防御归一（批次四百七十二）：只拦**非法**区间。0 是合法值=全命中
+	//（治理显式 0 的业务语义），不能吞——旧 <=0 归一把显式 0 偷换成缺省 0.5，
+	// 是「0 兼任回落信号」的下游残留（缺省归一已在 govBase 生产者侧完成，
+	// 文件基座 0=未配=0.5 的契约不变，见 conf intent.semantic.min_score）。
+	if minScore < 0 || minScore >= 1 {
 		minScore = DefaultSemanticMinScore
 	}
 	var texts []string

@@ -179,6 +179,25 @@ body {
   --chart-c5: #36cfc9;
   --chart-c6: #ff85c0;
   --chart-c7: #ffa940;
+  /* 上下文构成条专用色板（批次四百七十）：14 个上下文段各一色，**明暗自适应**。
+     ⚠️ 此前这段色板是**硬编码在 TSX 里的 antd 亮色 hex**（#722ed1/#f759ab/…）——
+        在暗色界面上是块块高饱和色块（实弹：会话头右侧的构成条像乱码色带），
+        且外框还写死 `border: 1px solid #e5e5e5`（暗色下一道刺眼白框）。
+     ⇒ 色值下沉到变量层（与 --chart-c* 同一纪律），暗色取亮一档、亮色取深一档。 */
+  --ctx-c0: #8c8c8c; /* 平台灵魂 */
+  --ctx-c1: var(--fn-color-brand); /* 专家提示 */
+  --ctx-c2: #597ef7; /* 可派名册 */
+  --ctx-c3: #e8603d; /* 会话设定 */
+  --ctx-c4: #ff9245; /* 注入防线 */
+  --ctx-c5: #73d13d; /* 技能正文 */
+  --ctx-c6: #b7eb55; /* 技能清单 */
+  --ctx-c7: #b7d33f; /* 钉选技能 */
+  --ctx-c8: #36cfc9; /* 环境速查 */
+  --ctx-c9: #f25cb5; /* 患者档案 */
+  --ctx-c10: #ffc53d; /* 任务清单 */
+  --ctx-c11: #b37feb; /* 工具定义 */
+  --ctx-c12: #ff85c0; /* 本轮指令 */
+  --ctx-c13: #3bc4c8; /* 上游产物 */
   /* markdown 代码高亮（github-dark 取向，五组覆盖 shell/yaml/json/go 高频 token） */
   --code-keyword: #d2a8ff;
   --code-string: #7ee787;
@@ -204,6 +223,21 @@ body {
   --chart-c5: #13a8a8;
   --chart-c6: #c41d7f;
   --chart-c7: #ad6800;
+  /* 上下文构成条亮色取深一档（白底可读）；色相与暗色同族可辨 */
+  --ctx-c0: #8c8c8c;
+  --ctx-c1: var(--fn-color-brand);
+  --ctx-c2: #2f54eb;
+  --ctx-c3: #d4380d;
+  --ctx-c4: #d46b08;
+  --ctx-c5: #389e0d;
+  --ctx-c6: #5b8c00;
+  --ctx-c7: #5b8c00;
+  --ctx-c8: #08979c;
+  --ctx-c9: #c41d7f;
+  --ctx-c10: #d48806;
+  --ctx-c11: #531dab;
+  --ctx-c12: #c41d7f;
+  --ctx-c13: #08979c;
   --code-keyword: #8250df;
   --code-string: #116329;
   --code-number: #953800;
@@ -229,6 +263,66 @@ body {
 }
 *::-webkit-scrollbar-track {
   background: transparent;
+}
+
+/* ── 表格横向滚动条常驻（批次四百七十二）──
+   缺陷本体：给表格加了 `scroll.x` 后，列宽总和 > 容器宽 ⇒ 出现横向滚动；
+   但 macOS 默认「滚动条只在滚动时绘制」⇒ **用户完全看不到「右边还有内容」**，
+   表现为「操作列的按钮凭空消失」（实弹：用户页的「变更角色」按钮被裁在屏外，
+   页面无任何提示 ⇒ 像是渲染坏了）。
+   ⇒ 两条一起做：
+     ① webkit 伪元素：给横向滚动条更粗的轨道（部分平台/设置下会常驻）；
+     ② **右侧渐隐阴影**：这是 macOS 上的可靠信号——内容被裁时右侧出现阴影，
+        滚到底时阴影消失（纯 CSS 靠 scroll 事件切换 class）。
+   ⚠️ 只作用于表格容器（全局滚动条常驻会干扰整页观感）。 */
+.ant-table-content,
+.ant-table-body {
+  scrollbar-width: thin;
+}
+.ant-table-content::-webkit-scrollbar,
+.ant-table-body::-webkit-scrollbar {
+  height: 8px;
+}
+.ant-table-content::-webkit-scrollbar-thumb,
+.ant-table-body::-webkit-scrollbar-thumb {
+  background: var(--fn-text-quaternary);
+  border-radius: 9999px;
+  border: 2px solid transparent;
+  background-clip: content-box;
+}
+.ant-table-content::-webkit-scrollbar-thumb:hover,
+.ant-table-body::-webkit-scrollbar-thumb:hover {
+  background: var(--fn-text-tertiary);
+  background-clip: content-box;
+}
+
+/* 右侧渐隐提示：内容被裁时显示（滚到底自动消失，由 TableScrollHint 切 class）。
+   ⚠️ 渐变终点色必须与**表格所在卡面**同色，否则是「一道亮边」而不是「内容渐隐」
+     （实弹：用 --fn-bg-elevated(#1e1e1e) 渐入 #141414 的卡面 ⇒ 右侧一条亮带，更扎眼）。
+     ⇒ 终点取 --fn-bg-container（设置页 .page 卡面实测 rgb(20,20,20)）。
+   ⚠️ z-index 高于表格：表格是 position:static，会盖住定位在同层的伪元素。 */
+.bq-table-scroll-hint {
+  position: relative;
+}
+.bq-table-scroll-hint::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: 40px;
+  pointer-events: none;
+  z-index: 2;
+  background: linear-gradient(to right, rgba(20, 20, 20, 0), var(--fn-bg-container) 85%);
+  opacity: 0;
+  transition: opacity 0.15s;
+}
+.bq-table-scroll-hint.is-scrollable::after {
+  opacity: 1;
+}
+/* 亮色主题下卡面是白 ⇒ 渐变终点换成白（否则暗色渐变压在白底上很脏）。 */
+[data-theme='light'] .bq-table-scroll-hint::after {
+  background: linear-gradient(to right, rgba(255, 255, 255, 0), var(--fn-bg-container) 85%);
 }
 
 /* ── ChatGPT 式布局壳：常驻可折叠左侧栏 + 居中内容列 ──
@@ -750,13 +844,19 @@ body {
 }
 
 /* ── octop 三栏消息栅格（chatMessages.partial.less:205-327）──
-   列序：头像槽(48px) | 文本轨(minmax(0,960px)) | 头像槽(48px)。
-   助手内容占 1-2 列、头像在左；用户内容占 2-3 列、气泡右对齐 + 头像在右。 */
+   列序：头像槽(48px) | 文本轨 | 头像槽(48px)。
+   助手内容占 1-2 列、头像在左；用户内容占 2-3 列、气泡右对齐 + 头像在右。
+
+   ⚠️ 轨道列下限（批次四百七十）：此前写 `minmax(0, 960px)`——**下限 0** ⇒
+   容器窄时轨道被压到任意窄（实测 1024px 视口：593px 容器里轨道只剩 481px），
+   报告卡（含表格/代码块的宽内容）被塞进窄轨 ⇒ 报告内行长过窄、表格被迫横滚。
+   ⇒ 下限给 `min(560px, 100%)`：宽屏仍 960px 上限；窄屏保底 560px 文本轨
+     （**内容超出自溢**，而不是把行压成一条）⇒ 行长可读。 */
 .chat-msg-row {
   display: grid;
   grid-template-columns:
     var(--fn-chat-msg-avatar-slot)
-    minmax(0, var(--fn-chat-column-max))
+    minmax(min(560px, 100%), var(--fn-chat-column-max))
     var(--fn-chat-msg-avatar-slot);
   column-gap: var(--fn-chat-msg-gutter);
   justify-content: center;
@@ -771,6 +871,22 @@ body {
       var(--fn-chat-msg-avatar-slot)
       minmax(0, var(--fn-chat-column-max))
       var(--fn-chat-msg-avatar-slot);
+  }
+}
+
+/* 中等窄视口（≤1200px）：头像槽与 gutter 收窄，把宽度还给内容轨（批次四百七十）。
+   缺陷本体：头像槽固定 48px×2 + gutter 8px×2 = 112px 常量开销，而轨道列是
+   `minmax(0, 960px)`（**下限 0**）⇒ 容器窄时**先被压的是内容轨**：实测 1024px
+   视口下轨道 593px、头像+gutter 吃掉 112px（19%）⇒ 内容轨只剩 481px，
+   而报告卡（含表格/代码块的宽内容）被塞进这 481px ⇒ 报告内部行长过窄、
+   表格被迫横滚。⇒ 窄视口把头像槽收到 32px、gutter 收到 4px（省 40px）。 */
+@media (max-width: 1200px) {
+  .chat-msg-row {
+    grid-template-columns:
+      32px
+      minmax(0, var(--fn-chat-column-max))
+      32px;
+    column-gap: 4px;
   }
 }
 
@@ -1217,6 +1333,119 @@ html[data-theme='dark'] .chat-assistant-text {
     animation: none;
   }
   .bq-ecg-head { display: none; }
+}
+
+/* ── 表格/卡片内空态（批次四百六十九）──
+   缺陷本体：表格内空态用「独立页面级」插画尺度（140×104）+ 上下 20~24px 留白
+   ⇒ 空态区高 ~150~180px（实弹：审批表空态区 152px、知识检索空态区 300px）。
+   后果不是「空」不好看，是**空态高度超过一行数据行** ⇒ 稀疏表格看着像散架的卡片。
+
+   契约：表格内空态 = compact 插画（96×72）+ 紧凑留白 + 图文居中对齐。
+   .bq-table-empty 是**表格内空态的唯一样式出处**（此前每处各写一份内联样式，
+   留白/对齐各不相同 ⇒ 同一套控制台里空态形态不统一）。 */
+.bq-table-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 18px 0;
+}
+.bq-table-empty .bq-ecg-anim {
+  opacity: 0.75;
+}
+/* 空态文案：与插画之间留 6px（gap），避免文字贴着插画底座 */
+.bq-table-empty .ant-typography {
+  font-size: 12px;
+  text-align: center;
+}
+
+/* ── 总览洞察面 flex 栅格（批次四百六十九）──
+   缺陷本体：洞察卡用 antd Row/Col 固定跨度（7+9+8+8+8 = 40 > 24）⇒ 末行只有
+   2 张卡占 16/24，**右侧 1/3 空置**（实弹：末行 560px / 容器 840px）。且卡片数
+   随取数结果变化（2~5 张，nil 时整卡隐藏），固定跨度无法保证每行都满。
+   ⇒ flex + wrap：每张卡 flex-grow，**末行自动撑满整行**（无空隙），卡片数
+      变化时排布自适应（2 张并排、3 张并排、5 张 3+2 均满行）。
+   基准宽 240px：低于此宽换行（窄屏 1 列、常规宽 3 列）。
+
+   ⚠️ **末行独张会被拉伸到全宽**（flex-grow 的固有行为）：5 张卡排 3+2 时末行两张
+     各占半行 ✓；但若最后只剩 1 张（如「路由观察」独在第二行），它会被拉成
+     1108px 全宽（实弹）⇒ 与同排 268px 的卡视觉失衡。
+     ⇒ 用 max-width 把单张上限压到与同排卡同量级。 */
+.bq-insight-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-top: 12px;
+}
+.bq-insight-cell {
+  /* 基准宽 240px：容器 828px 下排 3 列（3×240+2×12=744 ≤ 828）⇒ 5 张卡排成
+     3 + 2（末行 2 张各占半宽，无空隙）；窄屏 1 列、常规宽 3 列。 */
+  flex: 1 1 240px;
+  min-width: 0;
+  /* flex 项默认 align-items:stretch ⇒ 同行等高；卡片自身 height:100% 生效 */
+  display: flex;
+}
+.bq-insight-cell > .ant-card {
+  width: 100%;
+}
+/* 末行独张不拉伸到全宽：上限取**容器的一半**——
+   末行 2 张时各占半行（与「3+2」的常态排布同宽）；末行只 1 张时占半行，
+   右侧留白由下方的全宽卡（若存在）承接；都比「拉到 1108px 全宽」均衡。 */
+@media (min-width: 900px) {
+  .bq-insight-cell {
+    max-width: calc(50% - 6px);
+  }
+}
+
+/* ── 内置工作流卡 flex 栅格（批次四百六十九）──
+   缺陷本体：Row/Col 固定 md={6}（1/4 宽）⇒ 1280px 视口下每卡仅 ~150px，
+   标题「故障诊断」+「内置·代码流」标签并排占满 ⇒ **标题被逐字竖排**
+   （实弹：「故/障/诊/断」四行）。
+   ⇒ flex 自适应：基准 240px（宽视口 3 列、窄视口 2/1 列），标题保持整词一行。 */
+.bq-flow-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.bq-flow-cell {
+  flex: 1 1 240px;
+  min-width: 0;
+  display: flex;
+}
+.bq-flow-cell > .ant-card {
+  width: 100%;
+}
+
+/* KPI 卡标题（批次四百六十九）：度量对齐 antd Statistic 的标题（13px / 次级色 /
+   下边距 4px）——五张 KPI 卡标题基线一致。首卡此前用 Card 的 title（独立 head
+   37px）⇒ 与其余四张（Statistic 内联标题）结构差 36px，标题基线不齐（实弹）。 */
+.bq-kpi-title {
+  font-size: 13px;
+  color: var(--fn-text-secondary);
+  margin-bottom: 4px;
+  line-height: 1.5714;
+}
+
+/* ── 表格交互增强（批次四百六十九）──
+   可用性缺陷：表格行内是**密集的次级操作**（工作流表的 运行/记录/更多），
+   但此前 ① 行无悬停反馈 ⇒ 用户扫读时不知道哪一行与自己相关；
+        ② 行内按钮的焦点环在暗色主题下几乎不可见 ⇒ 键盘用户看不出焦点在哪。
+   ⇒ 行悬停淡底 + 键盘焦点可见环（focus-visible 只在键盘导航时出现，
+      鼠标点击不出现 ⇒ 不会给鼠标用户加噪声）。 */
+.page .ant-table-tbody > tr > td {
+  transition: background var(--fn-transition);
+}
+.page .ant-table-tbody > tr:hover > td {
+  background: color-mix(in srgb, var(--fn-color-brand) 4%, transparent);
+}
+/* 键盘可达：表格内可聚焦元素的焦点环（antd 默认在暗色下对比不足） */
+.page .ant-table-tbody button:focus-visible,
+.page .ant-table-tbody a:focus-visible,
+.page .ant-table-tbody [tabindex]:focus-visible {
+  outline: 2px solid var(--fn-color-brand);
+  outline-offset: 1px;
+  border-radius: 4px;
 }
 
 /* ── 过程动画层：新节点挂载淡入（CSS animation 挂载即播、稳定节点不重播），
@@ -3007,6 +3236,21 @@ body.sider-resizing .ant-layout-sider {
   color: var(--fn-text-quaternary);
   margin-bottom: 4px;
 }
+/* 事件 ID 折叠展示（批次四百七十二）：内部 ID 对运维无用但排障必需 ⇒
+   默认折叠成「N 条合成」，展开才见 ID（可复制去查日志）。 */
+.traj-inspector-ids > summary {
+  cursor: pointer;
+  color: var(--fn-text-secondary);
+}
+.traj-inspector-ids > summary:hover {
+  color: var(--fn-text-primary);
+}
+.traj-inspector-id-list {
+  margin-top: 4px;
+  font-size: 10px;
+  color: var(--fn-text-tertiary);
+  user-select: all;
+}
 .traj-inspector-pre {
   margin: 0;
   padding: 8px;
@@ -3092,6 +3336,34 @@ body.sider-resizing .ant-layout-sider {
   padding: 6px;
   background: var(--fn-bg-elevated);
   overflow: hidden;
+}
+/* 终端面不可用态（批次四百七十一）：此前是一片**无任何说明的空白黑区**——
+   用户看到「未连接 + 空白」，既不知道功能没开，也不知道为什么。⇒ 独立形态：
+   标题（发生了什么）+ 原因（服务端给的确切文案）+ 可行动指引。 */
+.terminal-unavailable {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 20px;
+  text-align: center;
+}
+.terminal-unavailable-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--fn-text-secondary);
+}
+.terminal-unavailable-detail {
+  font-size: 12px;
+  color: var(--fn-text-danger);
+}
+.terminal-unavailable-hint {
+  font-size: 11px;
+  line-height: 1.7;
+  color: var(--fn-text-tertiary);
+  max-width: 420px;
 }
 .terminal-host {
   width: 100%;
@@ -3361,6 +3633,41 @@ body.sider-resizing .ant-layout-sider {
 .ws-tree-refresh:hover {
   background: var(--fn-bg-toolbar-hover);
   color: var(--fn-text-primary);
+}
+
+/* 目标主机文件面的**独立错误面**（批次四百七十）：
+   此前错误与空态共用 `.traj-empty mono`（裸文本）⇒ 服务端英文黑话
+   （"internal server error"）与正常空态（"目录为空或不可读"）长得一样，
+   用户分不清「出错了」与「真的没文件」。⇒ 独立形态：标题 + 详情 + 可行动建议 + 重试。 */
+.ws-tree-error {
+  padding: 14px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  background: var(--fn-color-error-bg);
+}
+.ws-tree-error-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--fn-color-error);
+}
+.ws-tree-error-detail {
+  font-size: 12px;
+  color: var(--fn-text-secondary);
+  word-break: break-word;
+}
+.ws-tree-error-hint {
+  font-size: 11px;
+  line-height: 1.6;
+  color: var(--fn-text-tertiary);
+}
+.ws-tree-error-retry {
+  align-self: flex-start;
+  width: auto;
+  padding: 0 8px;
+  gap: 4px;
+  font-size: 12px;
+  border: 1px solid var(--fn-border-primary);
 }
 .ws-tree {
   flex: 1;

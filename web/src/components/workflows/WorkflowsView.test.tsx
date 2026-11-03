@@ -8,6 +8,9 @@ vi.mock('../../api/chains', () => ({
   listChains: vi.fn().mockResolvedValue({ chains: [] }),
   getChainAlertRoutes: vi.fn().mockResolvedValue({ routes: [] }),
   getChainRuns: vi.fn().mockResolvedValue({ runs: [] }),
+  // ChainsView 挂载时会取「停用包引用体检」面（批次四百六十八新增的 API）；
+  // mock 漏了这个导出 ⇒ vi.mock 的模块缺导出 ⇒ 渲染期直接抛错（本文件 4 个用例全红）。
+  listStaleChainImpacts: vi.fn().mockResolvedValue({ impacts: [] }),
   setChainEnabled: vi.fn(),
   deleteChain: vi.fn(),
   runChain: vi.fn(),

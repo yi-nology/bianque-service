@@ -447,6 +447,21 @@ type Config struct {
 		// RequireSeparateApprover 审批人≠提审人强制分离（默认关）：开启后 approve 类决策的
 		// operator 不得等于提审人（会话创建者），防止同一身份自提自批高危变更；reject 恒允许。
 		// 提审人来自会话创建者（Creator 顺流 Approval.CreatedBy）；鉴权关闭期无身份不生效。
+		//
+		// ⚠️ **开启前先确认部署里有第二个能批的人**（本项默认关不是疏忽，见下）：
+		// 该闸有**两个执行面**，开启后同时生效——
+		// ① 决策面：提审人本人 approve 被拒（approval.Decide）；
+		// ② 策略面：人为创建的会话一律钳在 confirm（不能选 auto/full，auto 会由
+		//    system_policy 代批直接执行 ⇒ 自提自批从决策面绕到策略面）。
+		// 而「普通操作者仅可决策本人提审的审批单」是另一道**属主闸** ⇒ 两者互斥：
+		// 非 admin 提审的审批单在普通操作者档位下**无人可批**（提审人被决策面拒、
+		// 他人被属主闸拒）⇒ 会话卡到审批超时（deny by default）。
+		// ⇒ 实际可用形态只有两种：① admin 提审 + 另一 admin 批；② 非 admin 提审 +
+		// admin 批。**单一 admin 部署开启即等于人为会话全部无法收尾**——
+		// 且这是**早失败**而非静默卡死：候选决策人集合为空时，Submit 阶段直接拒
+		// （错误指向「补管理员或关闭本闸」），开机时也会 WARN 部署规模不足。
+		// 判定口径单源：候选决策人 = admin 角色 ∧ 未停用 ∧ ≠ 提审人
+		// （internal/service/approval 的 separationDeciders）。
 		RequireSeparateApprover bool `yaml:"require_separate_approver"`
 		FastTrack               struct {
 			Enabled bool     `yaml:"enabled"`  // 快速通道（WP-N2）：低风险短超时档；默认关（保持 Phase② 语义）

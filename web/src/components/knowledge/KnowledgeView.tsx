@@ -348,8 +348,14 @@ export function KnowledgeView() {
             style={{ marginTop: 12 }}
           >
             {!q ? (
-              <div style={{ display: 'grid', placeItems: 'center', padding: 24 }}>
-                <BianqueEmpty />
+              // 空态紧凑化 + 补引导文案（批次四百六十九）：此前是「插画 + 上下 24px
+              // 留白」的大号空态（实弹：空态区高 300px，比一条命中结果还高），
+              // 且**没有任何文字** ⇒ 用户不知道要做什么。⇒ 紧凑插画 + 明确引导。
+              <div className="bq-table-empty">
+                <BianqueEmpty size="compact" />
+                <Typography.Text type="secondary">
+                  输入检索词开始——支持自然语言提问，检索范围含知识文档与历史案例
+                </Typography.Text>
               </div>
             ) : (data?.hits.length ?? 0) === 0 ? (
               <Typography.Text type="secondary">{searching ? '检索中…' : '无命中——换个说法或检查知识库内容。'}</Typography.Text>

@@ -604,7 +604,7 @@ mcp:
 say "A30: MCP 池未装配时执行面降级显式留痕"
 start_bianque "BQ_MOCK_PLAN=$PLAN_JSON" nomcp
 SID=$(curl -s -X POST -H 'Content-Type: application/json' "$BASE/api/v1/sessions" \
-  -d '{"entry":"patrol","host":"kylin-39","input":"A30 降级留痕演练"}' | python3 -c 'import sys,json;print(json.load(sys.stdin)["data"]["session_id"])')
+  -d '{"entry":"patrol","host":"host-01","input":"A30 降级留痕演练"}' | python3 -c 'import sys,json;print(json.load(sys.stdin)["data"]["session_id"])')
 wait_approval "$SID" 60
 APPROVAL_ID=$(curl -s "$BASE/api/v1/approvals?session_id=$SID" | python3 -c 'import sys,json;d=json.load(sys.stdin)["data"];print(d["approvals"][0]["id"])')
 curl -s -X POST -H 'Content-Type: application/json' "$BASE/api/v1/approvals/$APPROVAL_ID/decision" -d '{"decision":"approved","reason":"A30"}' > /dev/null
@@ -1421,7 +1421,7 @@ say "A31: 会话提炼 Runbook 闭环（mock 确定性草稿 → 入库 → 名�
 # 重启回 local env，用 A16/A29 的 MOCK_PLAN 套路跑一个 patrol 到 succeeded。
 start_bianque "BQ_MOCK_PLAN=$PLAN_JSON" local
 SID=$(curl -s -X POST -H 'Content-Type: application/json' "$BASE/api/v1/sessions" \
-  -d '{"entry":"patrol","host":"kylin-39","input":"A31 提炼演练"}' | python3 -c 'import sys,json;print(json.load(sys.stdin)["data"]["session_id"])')
+  -d '{"entry":"patrol","host":"host-01","input":"A31 提炼演练"}' | python3 -c 'import sys,json;print(json.load(sys.stdin)["data"]["session_id"])')
 wait_approval "$SID" 60
 APPROVAL_ID=$(curl -s "$BASE/api/v1/approvals?session_id=$SID" | python3 -c 'import sys,json;d=json.load(sys.stdin)["data"];print(d["approvals"][0]["id"])')
 curl -s -X POST -H 'Content-Type: application/json' "$BASE/api/v1/approvals/$APPROVAL_ID/decision" -d '{"decision":"approved","reason":"A31"}' > /dev/null

@@ -5,6 +5,7 @@
 // 级联硬删+匿名化保留（豁免面 audit/approval 不删——Popconfirm 文案明示）。
 import { Button, Dropdown, Input, Popconfirm, Space, Table, Tag, App as AntApp } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
+import { DeleteOutlined, DownloadOutlined, MoreOutlined } from '@ant-design/icons';
 import { useEffect, useState } from 'react';
 import { errMsg } from '../../api/client';
 import { eraseUserData, exportUserData, listUsers, setUserEnabled, setUserRole } from '../../api/auth';
@@ -29,7 +30,8 @@ function downloadBundle(username: string, bundle: string) {
 }
 
 export function UsersView() {
-  const { message } = AntApp.useApp();
+  // modal 用于「删除个人数据」的二次确认（收进「更多」菜单后 Popconfirm 不再包按钮）。
+  const { message, modal } = AntApp.useApp();
   const me = useAuthStore((s) => s.identity);
   const [users, setUsers] = useState<UserSummaryView[]>([]);
   const [total, setTotal] = useState(0);
@@ -119,7 +121,9 @@ export function UsersView() {
   };
 
   const columns: ColumnsType<UserSummaryView> = [
-    { title: '用户名', dataIndex: 'username', ellipsis: true },
+    // 列宽契约（批次四百七十二）：主内容列必须有显式 width——否则 rc-table 切 fixed
+    // 布局时它被分到 **0 宽**（实弹：用户名列宽 0，表头文字挤成竖排）。
+    { title: '用户名', dataIndex: 'username', width: 200, ellipsis: true },
     {
       title: '全局角色',
       dataIndex: 'role',
@@ -149,13 +153,18 @@ export function UsersView() {
     },
     {
       title: '操作',
-      width: 400,
+      // 操作列瘦身（批次四百七十二）：此前 400px 宽 + 4 个平铺按钮，把主内容列
+      // （用户名）挤成 0 宽（实弹）。⇒ ① 收到 180px；② 次要操作（导出数据/删除）
+      // 收进「更多」菜单——主操作（变更角色/停用）常驻，破坏性操作与主操作分离
+      // （平铺时「删除」紧邻「停用」，误删风险面）。
+      width: 180,
       render: (_, r) => {
         const isSelf = r.username === me;
+        const busyThis = busy === r.username;
         return (
-          <Space>
+          <Space size={4}>
             <Dropdown
-              disabled={isSelf || busy === r.username}
+              disabled={isSelf || busyThis}
               menu={{
                 items: ['admin', 'user', 'viewer']
                   .filter((role) => role !== r.role)
@@ -170,7 +179,7 @@ export function UsersView() {
             {r.disabled ? (
               <Button
                 size="small"
-                loading={busy === r.username}
+                loading={busyThis}
                 disabled={isSelf}
                 onClick={() => void doEnableToggle(r.username, true)}
               >
@@ -183,30 +192,54 @@ export function UsersView() {
                 okText="停用"
                 okButtonProps={{ danger: true }}
                 cancelText="取消"
-                disabled={busy === r.username}
+                disabled={busyThis}
                 onConfirm={() => void doEnableToggle(r.username, false)}
               >
-                <Button size="small" danger disabled={isSelf || busy === r.username}>
+                <Button size="small" danger disabled={isSelf || busyThis}>
                   停用
                 </Button>
               </Popconfirm>
             )}
-            <Button size="small" loading={busy === r.username} onClick={() => void doExport(r.username)}>
-              导出数据
-            </Button>
-            <Popconfirm
-              title={`删除 ${r.username} 的全部个人数据？`}
-              description="会话/事件/反馈等级联硬删，账号匿名化保留；审计与审批决策记录依法留存不删。不可撤销。"
-              okText="删除"
-              okButtonProps={{ danger: true }}
-              cancelText="取消"
-              disabled={busy === r.username}
-              onConfirm={() => void doErase(r.username)}
+            <Dropdown
+              trigger={['click']}
+              menu={{
+                items: [
+                  {
+                    key: 'export',
+                    label: '导出数据',
+                    icon: <DownloadOutlined />,
+                    disabled: busyThis,
+                  },
+                  {
+                    key: 'erase',
+                    label: '删除个人数据',
+                    icon: <DeleteOutlined />,
+                    danger: true,
+                    disabled: busyThis,
+                  },
+                ],
+                onClick: ({ key, domEvent }) => {
+                  if (key === 'export') {
+                    void doExport(r.username);
+                    return;
+                  }
+                  // ⚠️ 删除是破坏性操作：收进菜单后 Popconfirm 不再包着按钮
+                  //   ⇒ 必须在这里补回二次确认（否则单击即删）。
+                  domEvent.stopPropagation();
+                  modal.confirm({
+                    title: `删除 ${r.username} 的全部个人数据？`,
+                    content:
+                      '会话/事件/反馈等级联硬删，账号匿名化保留；审计与审批决策记录依法留存不删。不可撤销。',
+                    okText: '删除',
+                    okButtonProps: { danger: true },
+                    cancelText: '取消',
+                    onOk: () => doErase(r.username),
+                  });
+                },
+              }}
             >
-              <Button size="small" danger disabled={busy === r.username}>
-                删除
-              </Button>
-            </Popconfirm>
+              <Button size="small" icon={<MoreOutlined />} aria-label={`${r.username} 的更多操作`} />
+            </Dropdown>
           </Space>
         );
       },
@@ -239,6 +272,8 @@ export function UsersView() {
         loading={loading}
         columns={columns}
         dataSource={users}
+        // 列宽下限（批次四百七十二）：窄屏横向滚动，而不是把某列压成 0 宽。
+        scroll={{ x: 830 }}
         pagination={{
           current: page,
           pageSize,

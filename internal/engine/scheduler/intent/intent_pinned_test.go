@@ -58,7 +58,7 @@ func TestClassifyPinnedExitDomain(t *testing.T) {
 // rune≥4 复合词（根因分析）保留出域权。泛词劫持第四形态：粘性层。
 func TestClassifyPinnedShortGenericKeepsPin(t *testing.T) {
 	r := testRouter(t)
-	pinned := "imports/kylin-insight-analyst"
+	pinned := "imports/obs-insight-analyst"
 	// 短泛词「根因」「为什么」在场：钉专家保留，粘性直派。
 	d := r.ClassifyPinned(context.Background(),
 		"这个服务最近响应有点慢，帮我看看为什么，尽量定位根因", pinned)

@@ -1,7 +1,7 @@
 // 构成条压力读数解析单测（批次二百九十一，readingOf 纯函数面）：新四字段解析/
 // 旧事件（无压力字段）null 回落/非法字段防御。
 import { describe, expect, it } from 'vitest';
-import { readingOf } from './ContextCompositionBar';
+import { readingOf } from './contextComposition';
 
 describe('readingOf', () => {
   it('带压力四字段的新事件全解析', () => {

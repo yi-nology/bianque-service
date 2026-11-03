@@ -77,8 +77,8 @@ func TestFollowupStayContinuationGuard(t *testing.T) {
 	r := followupRouter(t, `{"route":"stay","confidence":0.88,"reason":"延续 gateway 话题"}`)
 	dec := r.ClassifyPinned(context.Background(),
 		"这些 pod 为什么是这个运行状态？有没有什么异常，帮我分析下原因",
-		"imports/kylin-insight-analyst", "上一轮在查 insights-mcp-gateway 后端 pod")
-	if dec.Target != "imports/kylin-insight-analyst" || dec.Arbitrated {
+		"imports/obs-insight-analyst", "上一轮在查 insights-mcp-gateway 后端 pod")
+	if dec.Target != "imports/obs-insight-analyst" || dec.Arbitrated {
 		t.Fatalf("延续构式在场短泛词不得翻案 stay, got %s arbitrated=%v（%s）",
 			dec.Target, dec.Arbitrated, dec.Reason)
 	}
@@ -99,7 +99,7 @@ func TestFollowupContinuationGuardKeepsCompoundArbitration(t *testing.T) {
 	r := followupRouter(t, `{"route":"stay","confidence":0.9,"reason":"继续"}`)
 	dec := r.ClassifyPinned(context.Background(),
 		"为什么要等这么久？算了，先帮我做一次健康巡检",
-		"imports/kylin-insight-analyst", "上一轮在查网关")
+		"imports/obs-insight-analyst", "上一轮在查网关")
 	if dec.Target != "workflow/system-patrol" || !dec.Arbitrated {
 		t.Fatalf("复合词「健康巡检」仲裁权应保留, got %s arbitrated=%v（%s）",
 			dec.Target, dec.Arbitrated, dec.Reason)
@@ -112,7 +112,7 @@ func TestFollowupContinuationGuardCoversExpertRoute(t *testing.T) {
 	r := followupRouter(t, `{"route":"k8s-health","confidence":0.95,"reason":"K8s 状态查询"}`)
 	dec := r.ClassifyPinned(context.Background(),
 		"这些 pod 为什么是这个运行状态？有没有什么异常，帮我分析下原因",
-		"imports/kylin-insight-analyst", "上一轮在查 insights-mcp-gateway 后端 pod")
+		"imports/obs-insight-analyst", "上一轮在查 insights-mcp-gateway 后端 pod")
 	if dec.Arbitrated || dec.Target != "specialists/k8s-health" {
 		t.Fatalf("延续构式在场短词不得仲裁，LLM 转派判定应保留, got %s arbitrated=%v（%s）",
 			dec.Target, dec.Arbitrated, dec.Reason)
@@ -124,7 +124,7 @@ func TestFollowupContinuationGuardCoversExpertRoute(t *testing.T) {
 func TestFollowupExpertRouteNoCueKeepsArbitration(t *testing.T) {
 	r := followupRouter(t, `{"route":"k8s-health","confidence":0.95,"reason":"看告警"}`)
 	dec := r.ClassifyPinned(context.Background(),
-		"顺便把最近的告警也梳理下", "imports/kylin-insight-analyst", "上一轮在查网关")
+		"顺便把最近的告警也梳理下", "imports/obs-insight-analyst", "上一轮在查网关")
 	if dec.Target != "workflow/fault-diagnosis" || !dec.Arbitrated {
 		t.Fatalf("无构式仲裁应照旧, got %s arbitrated=%v（%s）",
 			dec.Target, dec.Arbitrated, dec.Reason)

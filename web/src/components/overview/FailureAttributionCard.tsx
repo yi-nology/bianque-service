@@ -1,5 +1,7 @@
 // 总览失败归因卡（洞察面）：关键词启发式分桶计数，整卡点击跳会话列表。
-import { Card, Col, Typography } from 'antd';
+// 根元素用 .bq-insight-cell（flex 单元）而非 antd Col——洞察面改为 flex 自适应
+// 栅格后，末行卡片靠 flex-grow 撑满（Col 固定跨度做不到，批次四百六十九）。
+import { Card, Typography } from 'antd';
 import type { OverviewFailuresView } from '../../types/api';
 import { FAILURE_LABELS } from './overviewConstants';
 
@@ -7,7 +9,7 @@ import { FAILURE_LABELS } from './overviewConstants';
 export function FailureAttributionCard(props: { failures: OverviewFailuresView; onOpenSessions: () => void }) {
   const { failures, onOpenSessions } = props;
   return (
-    <Col xs={24} md={7}>
+    <div className="bq-insight-cell">
       <Card size="small" title="失败归因" hoverable onClick={onOpenSessions} style={{ height: '100%' }}>
         {failures.total === 0 ? (
           <Typography.Text type="secondary">窗口内无失败会话</Typography.Text>
@@ -29,6 +31,6 @@ export function FailureAttributionCard(props: { failures: OverviewFailuresView; 
           </>
         )}
       </Card>
-    </Col>
+    </div>
   );
 }

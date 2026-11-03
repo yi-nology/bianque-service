@@ -37,7 +37,7 @@ import (
 //
 // 唯一权威来源是 tools/manifest（serverkit 进程内注册表：零子进程、零握手，
 // 不碰 DB/网络/凭证）——这是「实际面」与「纸面声明」分得开的根本原因。
-// 外部 server（argus / kylin-insight / zentao-mini / k8sgpt 等）本仓无实现 →
+// 外部 server（argus / obs-insight / zentao-mini / k8sgpt 等）本仓无实现 →
 // 不在 catalog 清单里 → 实际面不可得 → 第三面对账整段跳过（不报红）。
 //
 // 为什么在本层取：internal/service 的 requires 白名单不含 tools/manifest

@@ -1461,6 +1461,25 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 	sessions, webhookSvc, dispatcher := setupSessionsPlane(rootCtx, cfg, app, db, sched, approvals, attSvc,
 		credSvc, memorySvc, instanceID, isLeader, log)
 
+	// 审批分离·策略面接缝（决策面 approvals 已在 attachSettingsRuntime 接上）：会话服务
+	// 此刻才存在 ⇒ 此处补接并推送生效值（文件基座 ⊕ DB 覆盖）。
+	// 缺这一步 ⇒ DB 覆盖层里开了 require_separate_approver 时，决策面生效而策略面
+	// 仍是文件基座（默认关）⇒ 自提自批从决策面绕到策略面（auto/full 由
+	// system_policy 代批直接执行）——正是审批分离要堵的洞。
+	settingsSvc.AttachApprovalSeparation(rootCtx, sessions)
+
+	// 审批分离闸的**部署规模自检**（「配置齐即激活须显性化」纪律）：分离闸开启时，
+	// 一单的可决策人 = admin 集合 \ {提审人} ⇒ 可用 admin ≤1 时，人为会话的审批单
+	// 极可能无人可批（提审人本人被分离闸拒、其余 admin 不存在）⇒ 开机就说清楚，
+	// 别让人卡满审批窗才发现「这个部署根本没第二个能批的人」。
+	if g, gerr := settingsSvc.GetGovernance(rootCtx); gerr == nil && g.RequireSeparateApprover {
+		if n, cerr := approvals.AdminDeciderCount(rootCtx); cerr == nil && n <= 1 {
+			log.Warnf("审批分离闸已开启，但当前部署只有 %d 个可用管理员：该闸要求「提审人≠决策人」，"+
+				"管理员不足时人为会话的审批单将无人可批（提审即被拒或卡到超时）——"+
+				"请补一名管理员，或关闭 approval.require_separate_approver", n)
+		}
+	}
+
 	// ── 定时自动化 + 告警面（spec 2026-09-11-automation；双后端装配见 run_services.go
 	// setupAutomationAndAlerts）──
 	autoSvc, alertSvc, alertRouteSvc := setupAutomationAndAlerts(cfg, app, db, bus, sessions, notify, log)

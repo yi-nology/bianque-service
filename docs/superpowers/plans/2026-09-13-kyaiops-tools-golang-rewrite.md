@@ -615,10 +615,10 @@ const (
 - [ ] **Step 4:** e2e 全量（隔离端口 8933，勿动用户 8900 实例）：`bash scripts/e2e-acceptance.sh -env local`。Expected: 180/180。
 - [ ] **Step 5: Commit（bianque 仓，按路径 add）** → `feat(mcp): kyaiops-tools Go 二进制切换`
 
-### Task 24: 实弹回归（ubuntu-lab + kylin-39 跳板）
+### Task 24: 实弹回归（ubuntu-lab + host-01 跳板）
 
 - [ ] **Step 1:** ubuntu-lab 容器（:2223）：bianque mock 模式跑一轮巡检/诊断会话，验证 ask-ops 全链（Go 二进制）。
-- [ ] **Step 2:** kylin-39 跳板链路（密码认证 direct-tcpip 重点）：`parity` 或直接 tools/call 跑 `probe_host`/`get_performance_snapshot`，对照 Python 侧输出。
+- [ ] **Step 2:** host-01 跳板链路（密码认证 direct-tcpip 重点）：`parity` 或直接 tools/call 跑 `probe_host`/`get_performance_snapshot`，对照 Python 侧输出。
 - [ ] **Step 3:** 问题清单（如有）修复后重跑 e2e；结论写进本计划文件末尾「验收记录」。
 
 ## M7 文档与收尾

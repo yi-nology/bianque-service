@@ -53,14 +53,14 @@ func TestSealOpenRoundtrip(t *testing.T) {
 	if err != nil {
 		t.Fatalf("加载失败: %v", err)
 	}
-	enc, err := k.Seal("kylin-39", "ssh", []byte(`{"address":"10.0.0.1"}`))
+	enc, err := k.Seal("host-01", "ssh", []byte(`{"address":"10.0.0.1"}`))
 	if err != nil {
 		t.Fatalf("Seal: %v", err)
 	}
 	if strings.Contains(enc, "10.0.0.1") {
 		t.Fatal("密文泄露明文")
 	}
-	pt, err := k.Open("kylin-39", "ssh", enc)
+	pt, err := k.Open("host-01", "ssh", enc)
 	if err != nil || string(pt) != `{"address":"10.0.0.1"}` {
 		t.Fatalf("Open: %v %s", err, pt)
 	}
@@ -755,7 +755,7 @@ const testPEM = "-----BEGIN TEST KEY-----\nMIIEpA\n-----END TEST KEY-----\n"
 func TestStoreCRUDAndMask(t *testing.T) {
 	s := testStore(t)
 	ctx := context.Background()
-	row, err := s.Create(ctx, "ssh", "kylin-39", map[string]string{
+	row, err := s.Create(ctx, "ssh", "host-01", map[string]string{
 		"address": "10.1.1.39", "username": "ops", "private_key": testPEM,
 	}, []string{"lab"})
 	if err != nil {
@@ -770,7 +770,7 @@ func TestStoreCRUDAndMask(t *testing.T) {
 		t.Fatal("密文列泄露明文")
 	}
 	// 重名 409 语义
-	if _, err := s.Create(ctx, "ssh", "kylin-39", map[string]string{"address": "x", "username": "y"}, nil); err != ErrDuplicate {
+	if _, err := s.Create(ctx, "ssh", "host-01", map[string]string{"address": "x", "username": "y"}, nil); err != ErrDuplicate {
 		t.Fatalf("重名应 ErrDuplicate: %v", err)
 	}
 	// 未知类型/缺必填
@@ -781,7 +781,7 @@ func TestStoreCRUDAndMask(t *testing.T) {
 		t.Fatal("非法实例名应报错")
 	}
 	// 更新：secret 留空保留
-	up, err := s.Update(ctx, "kylin-39", map[string]string{"username": "ops2", "private_key": ""}, nil)
+	up, err := s.Update(ctx, "host-01", map[string]string{"username": "ops2", "private_key": ""}, nil)
 	if err != nil {
 		t.Fatalf("update: %v", err)
 	}
@@ -790,17 +790,17 @@ func TestStoreCRUDAndMask(t *testing.T) {
 		t.Fatalf("secret 留空应保留: %v", fields)
 	}
 	// 启停/查询/删除
-	if _, err := s.SetEnabled(ctx, "kylin-39", false); err != nil {
+	if _, err := s.SetEnabled(ctx, "host-01", false); err != nil {
 		t.Fatalf("disable: %v", err)
 	}
-	got, _ := s.Get(ctx, "kylin-39")
+	got, _ := s.Get(ctx, "host-01")
 	if got.Enabled {
 		t.Fatal("应已禁用")
 	}
-	if err := s.Delete(ctx, "kylin-39"); err != nil {
+	if err := s.Delete(ctx, "host-01"); err != nil {
 		t.Fatalf("delete: %v", err)
 	}
-	if _, err := s.Get(ctx, "kylin-39"); err != ErrNotFound {
+	if _, err := s.Get(ctx, "host-01"); err != ErrNotFound {
 		t.Fatalf("删除后应 ErrNotFound: %v", err)
 	}
 }
@@ -812,10 +812,10 @@ func TestStoreRefFieldValidation(t *testing.T) {
 		t.Fatal(err)
 	}
 	// via 指向不存在的实例 → 拒绝
-	if _, err := s.Create(ctx, "ssh", "kylin-39", map[string]string{"address": "10.1.1.39", "username": "u", "via": "ghost"}, nil); err == nil {
+	if _, err := s.Create(ctx, "ssh", "host-01", map[string]string{"address": "10.1.1.39", "username": "u", "via": "ghost"}, nil); err == nil {
 		t.Fatal("via 指向不存在实例应报错")
 	}
-	if _, err := s.Create(ctx, "ssh", "kylin-39", map[string]string{"address": "10.1.1.39", "username": "u", "via": "jump"}, nil); err != nil {
+	if _, err := s.Create(ctx, "ssh", "host-01", map[string]string{"address": "10.1.1.39", "username": "u", "via": "jump"}, nil); err != nil {
 		t.Fatalf("合法 via 应通过: %v", err)
 	}
 }
@@ -893,7 +893,7 @@ import (
 )
 
 func TestRenderSSHHost(t *testing.T) {
-	out, err := renderSSHHost("kylin-39", map[string]string{
+	out, err := renderSSHHost("host-01", map[string]string{
 		"address": "10.1.1.39", "port": "22", "username": "ops",
 		"private_key": "PEM", "via": "jump",
 	}, "/abs/staging")
@@ -901,8 +901,8 @@ func TestRenderSSHHost(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, want := range []string{
-		"Host kylin-39", "HostName 10.1.1.39", "Port 22", "User ops",
-		"IdentityFile /abs/staging/keys/kylin-39.pem", "IdentitiesOnly yes",
+		"Host host-01", "HostName 10.1.1.39", "Port 22", "User ops",
+		"IdentityFile /abs/staging/keys/host-01.pem", "IdentitiesOnly yes",
 		"ProxyJump jump", "StrictHostKeyChecking accept-new",
 	} {
 		if !strings.Contains(out, want) {
@@ -1028,7 +1028,7 @@ func newTestStager(t *testing.T) (*Stager, *Store) {
 	if _, err := s.Create(ctx, "ssh", "jump", map[string]string{"address": "10.0.0.2", "username": "u", "private_key": "KJ"}, nil); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.Create(ctx, "ssh", "kylin-39", map[string]string{"address": "10.1.1.39", "username": "ops", "private_key": "KP", "via": "jump"}, nil); err != nil {
+	if _, err := s.Create(ctx, "ssh", "host-01", map[string]string{"address": "10.1.1.39", "username": "ops", "private_key": "KP", "via": "jump"}, nil); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := s.Create(ctx, "kubeconfig", "prod", map[string]string{"kubeconfig": "apiVersion: v1\n"}, nil); err != nil {
@@ -1044,17 +1044,17 @@ func TestStageSSH(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(out.Staged) != 2 { // jump + kylin-39（via 递归物化）
+	if len(out.Staged) != 2 { // jump + host-01（via 递归物化）
 		t.Fatalf("staged = %v", out.Staged)
 	}
-	conf, err := os.ReadFile(filepath.Join(st.serverDir("ask-ops"), "ssh_config.d", "kylin-39.conf"))
+	conf, err := os.ReadFile(filepath.Join(st.serverDir("ask-ops"), "ssh_config.d", "host-01.conf"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(string(conf), "ProxyJump jump") {
 		t.Fatalf("缺 ProxyJump:\n%s", conf)
 	}
-	key, _ := os.ReadFile(filepath.Join(st.serverDir("ask-ops"), "keys", "kylin-39.pem"))
+	key, _ := os.ReadFile(filepath.Join(st.serverDir("ask-ops"), "keys", "host-01.pem"))
 	if string(key) != "KP" {
 		t.Fatalf("私钥未物化: %q", key)
 	}
@@ -1090,7 +1090,7 @@ func TestStageSkipsDisabledAndMissing(t *testing.T) {
 	st, s := newTestStager(t)
 	ctx := context.Background()
 	s.SetEnabled(ctx, "jump", false)
-	out, err := st.Stage(ctx, "ask-ops", []string{"ssh:kylin-39", "ssh:ghost"})
+	out, err := st.Stage(ctx, "ask-ops", []string{"ssh:host-01", "ssh:ghost"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1104,7 +1104,7 @@ func TestStageSkipsDisabledAndMissing(t *testing.T) {
 		}
 		return r
 	}(), ",")
-	if !strings.Contains(reasons, "kylin-39") || !strings.Contains(reasons, "ghost") {
+	if !strings.Contains(reasons, "host-01") || !strings.Contains(reasons, "ghost") {
 		t.Fatalf("skipped 应含两实例: %v", out.Skipped)
 	}
 }
@@ -1309,7 +1309,7 @@ package service
 func TestCredentialSvcCreateAndAudit(t *testing.T) {
 	// 装配：reg=credentials.NewRegistry()；key=hex32；store=credentials.NewStore；svc=NewCredentialSvc(db,bus,reg,store,key,nil)
 	// bus:=eventbus.New()
-	row, err := svc.Create(ctx, "ssh", "kylin-39", map[string]string{"address": "10.1.1.39", "username": "ops"}, nil, "tester")
+	row, err := svc.Create(ctx, "ssh", "host-01", map[string]string{"address": "10.1.1.39", "username": "ops"}, nil, "tester")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1322,14 +1322,14 @@ func TestCredentialSvcCreateAndAudit(t *testing.T) {
 		t.Fatalf("审计事件异常: %v %v", err, n)
 	}
 	// 重名 → 错误（svc 层映射 409 语义由 handler 判 errors.Is(err, credentials.ErrDuplicate)）
-	if _, err := svc.Create(ctx, "ssh", "kylin-39", map[string]string{"address": "x", "username": "y"}, nil, "t"); !errors.Is(err, credentials.ErrDuplicate) {
+	if _, err := svc.Create(ctx, "ssh", "host-01", map[string]string{"address": "x", "username": "y"}, nil, "t"); !errors.Is(err, credentials.ErrDuplicate) {
 		t.Fatalf("应 ErrDuplicate: %v", err)
 	}
 }
 
 func TestCredentialSvcTestDegrades(t *testing.T) {
 	// pool=nil：ssh 可测试但设施不可用 → Supported=true, OK=false, Reason 含"不可用"
-	res, err := svc.Test(ctx, "kylin-39", "t")
+	res, err := svc.Test(ctx, "host-01", "t")
 	if err != nil || !res.Supported || res.OK {
 		t.Fatalf("nil pool 降级异常: %+v %v", res, err)
 	}
@@ -1541,7 +1541,7 @@ func CreateCredential(ctx context.Context, c *app.RequestContext) {
 ```bash
 curl -s http://127.0.0.1:8930/api/v1/credential-types | python3 -m json.tool   # ssh/kubeconfig 两类型
 curl -s -X POST -H 'Content-Type: application/json' http://127.0.0.1:8930/api/v1/credentials/create \
-  -d '{"name":"kylin-39","type":"ssh","fields":{"address":"10.1.1.39","username":"ops"}}'
+  -d '{"name":"host-01","type":"ssh","fields":{"address":"10.1.1.39","username":"ops"}}'
 curl -s http://127.0.0.1:8930/api/v1/credentials | grep -c MIIEpA || echo "明文未泄露"
 curl -s "http://127.0.0.1:8930/api/v1/audit?type_prefix=credential_&limit=10"
 ```
@@ -1626,11 +1626,11 @@ echo "$CT" | grep -q "kubeconfig,ssh" && echo "$CT" | grep -q "True" && pass "P1
 PAYLOAD=$(python3 -c "
 import json
 pem='-----BEGIN TEST PRIVATE KEY-----\\nMIIEpAIBAAK\\n-----END TEST PRIVATE KEY-----\\n'
-print(json.dumps({'name':'kylin-39','type':'ssh','fields':{'address':'10.1.1.39','username':'ops','private_key':pem}}))")
+print(json.dumps({'name':'host-01','type':'ssh','fields':{'address':'10.1.1.39','username':'ops','private_key':pem}}))")
 CR=$(curl -s -m 5 -X POST -H 'Content-Type: application/json' "$BASE/api/v1/credentials/create" -d "$PAYLOAD")
 echo "$CR" | grep -q 'SHA256:' && pass "P11 创建+指纹掩码" || fail "P11 创建异常: $CR"
 echo "$CR" | grep -q MIIEpA && fail "P11 泄露明文!" || pass "P11 明文不回传"
-CODE=$(curl -s -m 5 -o /dev/null -w '%{http_code}' -X POST -H 'Content-Type: application/json' "$BASE/api/v1/credentials/create" -d '{"name":"kylin-39","type":"ssh","fields":{"address":"x","username":"y"}}')
+CODE=$(curl -s -m 5 -o /dev/null -w '%{http_code}' -X POST -H 'Content-Type: application/json' "$BASE/api/v1/credentials/create" -d '{"name":"host-01","type":"ssh","fields":{"address":"x","username":"y"}}')
 [ "$CODE" = "409" ] && pass "P11 重名 409" || fail "P11 应 409: $CODE"
 
 # P12 update secret 留空保留 + 审计字段清单（照 events() helper 直查 bq_event）
@@ -1638,7 +1638,7 @@ CODE=$(curl -s -m 5 -o /dev/null -w '%{http_code}' -X POST -H 'Content-Type: app
 # P14 toggled 双事件
 # P15 delete + 404
 # P16 staging 产物：重启服务（start_bianque ""）后断言
-#   ls data/run/credentials/*/ask-ops/ssh_config.d/kylin-39.conf 存在且 grep -q 'Host kylin-39'
+#   ls data/run/credentials/*/ask-ops/ssh_config.d/host-01.conf 存在且 grep -q 'Host host-01'
 #   + bq_event 有 credentials_staged
 # P17 GET /api/v1/audit?type_prefix=credential_ 非空且首条 id 最大
 ```

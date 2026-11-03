@@ -1,7 +1,21 @@
-// 上下文构成条（批次八十一，对标 Octop ContextWindowRing）：从会话事件窗取最新
-// context_composition，按段渲染堆叠条 + Popover 明细（段名/字符数/占比）。会话级
-// 展示「上下文被什么吃了」——最后一次环节装配的画像；无事件（旧会话/未跑环节）不渲染。
-import { Popover, Space, Tooltip } from 'antd';
+// 上下文构成**共享读数与明细面板**（批次八十一起；批次四百七十一收窄）。
+//
+// 职责：从会话事件窗取最新 context_composition，产出「上下文被什么吃了」的读数
+// （段位构成 + 窗口压力），并渲染共用明细面板。
+//
+// ⚠️ **批次四百七十一：会话头的「上下文构成条」已移除**（本模块不再导出条组件）。
+//    删除理由（实弹核对，非推测）：
+//      ① 头部条与**输入台右端的窗口环**构成纯重复——环的 Popover 弹的就是本模块的
+//         ContextUsagePanel（**逐字相同**），且信息是头部条的**严格超集**
+//         （段位构成 + 每段字数 + 占比 + 窗口压力 + 基线说明）；
+//      ② 头部条旁的「窗口 N%」文字与环心的数字**是同一个值**（实弹都是 4%）。
+//    ⇒ 两处显示同一个数字、点开是同一块面板 ⇒ 头部那份纯冗余，且它占会话头次行
+//      209px，把 case_id / token 等元信息往右挤。
+//    ⇒ 保留输入台右端的环（语境更对：那是用户「下一步要发消息」的位置）。
+//
+// ⚠️ **读数与面板组件保留**（环仍依赖）：禁止让环另起一份扫事件的实现
+//    （两处扫 = 两个真相源 = 会漂移）。
+// 注：antd 组件导入随「头部条」移除一并清掉——本模块只留纯读数与面板（无 antd 组件依赖）。
 import { useSessionStore } from '../../store/sessionStore';
 import type { WireEvent } from '../../types/domain';
 
@@ -9,21 +23,25 @@ import type { WireEvent } from '../../types/domain';
 // dispatch_roster 新段紧随专家提示，memory 移位到 env_notes 之后=动态段后置保前缀缓存；
 // 批次二百九十六契约测试钉双向：后端 14 段名全量收录〔此前 custom_instruction/
 // skills_pinned/artifacts 三段静默丢渲染=温水漂移实锤〕，前端臆造段=死配置）。
+//
+// ⚠️ 配色走 CSS 变量（批次四百七十）：此前是**硬编码的 antd 亮色 hex**，在暗色界面
+// 上呈块块高饱和色带（实弹：会话头右侧的构成条像乱码色带）⇒ 色值下沉到变量层
+// （--ctx-c0..c13，明暗各一套），与 --chart-c* 同一纪律：色值单源在样式层。
 const SEGMENTS: { key: string; label: string; color: string }[] = [
-  { key: 'soul', label: '平台灵魂', color: '#8c8c8c' },
-  { key: 'prompt', label: '专家提示', color: 'var(--fn-color-brand)' },
-  { key: 'dispatch_roster', label: '可派名册', color: '#2f54eb' },
-  { key: 'custom_instruction', label: '会话设定', color: '#d4380d' },
-  { key: 'defense', label: '注入防线', color: '#fa541c' },
-  { key: 'skills', label: '技能正文', color: '#52c41a' },
-  { key: 'skills_list', label: '技能清单', color: '#95de64' },
-  { key: 'skills_pinned', label: '钉选技能', color: '#7cb305' },
-  { key: 'env_notes', label: '环境速查', color: '#13c2c2' },
-  { key: 'memory', label: '患者档案', color: '#eb2f96' },
-  { key: 'todo', label: '任务清单', color: '#faad14' },
-  { key: 'tools', label: '工具定义', color: '#722ed1' },
-  { key: 'query', label: '本轮指令', color: '#f759ab' },
-  { key: 'artifacts', label: '上游产物', color: '#08979c' },
+  { key: 'soul', label: '平台灵魂', color: 'var(--ctx-c0)' },
+  { key: 'prompt', label: '专家提示', color: 'var(--ctx-c1)' },
+  { key: 'dispatch_roster', label: '可派名册', color: 'var(--ctx-c2)' },
+  { key: 'custom_instruction', label: '会话设定', color: 'var(--ctx-c3)' },
+  { key: 'defense', label: '注入防线', color: 'var(--ctx-c4)' },
+  { key: 'skills', label: '技能正文', color: 'var(--ctx-c5)' },
+  { key: 'skills_list', label: '技能清单', color: 'var(--ctx-c6)' },
+  { key: 'skills_pinned', label: '钉选技能', color: 'var(--ctx-c7)' },
+  { key: 'env_notes', label: '环境速查', color: 'var(--ctx-c8)' },
+  { key: 'memory', label: '患者档案', color: 'var(--ctx-c9)' },
+  { key: 'todo', label: '任务清单', color: 'var(--ctx-c10)' },
+  { key: 'tools', label: '工具定义', color: 'var(--ctx-c11)' },
+  { key: 'query', label: '本轮指令', color: 'var(--ctx-c12)' },
+  { key: 'artifacts', label: '上游产物', color: 'var(--ctx-c13)' },
 ];
 
 interface CompositionSegs {
@@ -96,8 +114,8 @@ function pressureTone(pct: number): string {
   return 'var(--text-secondary)';
 }
 
-// 上下文构成明细面板（头部堆叠条与输入条环形**共用同一份面板**——同源渲染，避免两处
-// 措辞漂移）。宽度 280px（octop .contextUsagePanel）。
+// 上下文构成明细面板（输入台窗口环**唯一**的面板——同源渲染，避免两处措辞漂移）。
+// 宽度 280px（octop .contextUsagePanel）。
 export function ContextUsagePanel(props: {
   segs: Record<string, number>;
   pressure: PressureReading | null;
@@ -139,34 +157,5 @@ export function ContextUsagePanel(props: {
         </div>
       )}
     </div>
-  );
-}
-
-export function ContextCompositionBar() {
-  const reading = useContextReading();
-  if (!reading) return null;
-  const { segs, pressure } = reading;
-  const rows = SEGMENTS.filter((m) => (segs[m.key] ?? 0) > 0);
-  const total = rows.reduce((acc, m) => acc + segs[m.key], 0);
-  if (total <= 0 || rows.length === 0) return null;
-
-  return (
-    <Popover content={<ContextUsagePanel segs={segs} pressure={pressure} />} title="上下文构成" trigger="click" placement="bottomLeft">
-      <Space size={4} style={{ cursor: 'pointer', borderRadius: 4 }}>
-        <Space size={0} style={{ borderRadius: 4, overflow: 'hidden', border: '1px solid #e5e5e5' }}>
-          {rows.map((m) => (
-            <Tooltip key={m.key} title={`${m.label} ${segs[m.key].toLocaleString()} 字`}>
-              <span style={{ display: 'inline-block', height: 10, width: Math.max(4, Math.round((segs[m.key] / total) * 160)) , background: m.color }} />
-            </Tooltip>
-          ))}
-        </Space>
-        {pressure && (
-          // 窗口占比芯片（点击同开 Popover）：压力有分母后「上下文还剩多少」一眼可读。
-          <span style={{ fontSize: 11, lineHeight: '16px', color: pressureTone(pressure.pct), whiteSpace: 'nowrap' }}>
-            窗口 {(pressure.pct * 100).toFixed(0)}%
-          </span>
-        )}
-      </Space>
-    </Popover>
   );
 }

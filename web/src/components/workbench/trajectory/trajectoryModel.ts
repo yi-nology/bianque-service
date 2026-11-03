@@ -120,7 +120,7 @@ export function eventTime(ev: WireEvent): number {
   return Number.isFinite(t) ? t : 0;
 }
 
-function titleOf(ev: WireEvent, kind: TrajectoryKind): string {
+export function titleOf(ev: WireEvent): string {
   const agent = str(ev.payload?.agent);
   const label = str(ev.payload?.label);
   switch (ev.type) {
@@ -186,9 +186,56 @@ function titleOf(ev: WireEvent, kind: TrajectoryKind): string {
       return '结论裁决';
     case 'alert_received':
       return '外部告警';
+    case 'turn_started':
+      return '本轮开始';
+    case 'turn_ended':
+      return '本轮结束';
     default:
-      return kind === 'system' ? ev.type : ev.type;
+      // ⚠️ 兜底（批次四百七十二）：此前 default 直接返回 `ev.type` ⇒ 事件名列
+      //   露出**内部英文事件名**（实弹：「turn_started」「context_composition」）。
+      //   ⇒ ① 先按已知别名表翻成人话；② 仍未知 ⇒ 把 snake_case 拆词成可读短语
+      //   （turn_started → 「turn started」），**不再让内部标识直接怼到用户脸上**。
+      return humanizeEventType(ev.type);
   }
+}
+
+/**
+ * 事件类型的人话兜底（批次四百七十二）。
+ *
+ * 为什么需要：前端 titleOf 的 case 清单是**手写枚举**，后端新增事件类型时
+ * 前端不会自动跟上 ⇒ 未覆盖的类型落进 default ⇒ 事件名列显示内部英文标识
+ * （实弹：「turn_started」「context_composition」混在中文行里，运维读不懂）。
+ * ⇒ ① 别名表覆盖已知的新类型；② 仍未知则拆 snake_case 成词组（至少可读）。
+ */
+const EVENT_TYPE_ALIASES: Record<string, string> = {
+  turn_started: '本轮开始',
+  turn_ended: '本轮结束',
+  context_composition: '上下文构成',
+  report_delta: '报告增量',
+  report_validated: '报告校验通过',
+  llm_usage: '用量结算',
+  intent_routed: '意图路由',
+  session_created: '会话创建',
+  session_finished: '会话结束',
+  step_started: '环节开始',
+  step_finished: '环节收口',
+  user_input: '用户输入',
+  tool_call: '调用工具',
+  tool_result: '工具返回',
+  reasoning: '模型思考',
+  reasoning_delta: '模型思考',
+  text: '模型正文',
+  text_delta: '模型正文',
+};
+
+/** 未知事件类型 → 可读短语（snake_case 拆词；不加空格的中文标识原样保留）。 */
+function humanizeEventType(type: string): string {
+  const alias = EVENT_TYPE_ALIASES[type];
+  if (alias) return alias;
+  if (!type) return '事件';
+  // 已是中文 ⇒ 原样（内部标识不该是中文，但兜底不破坏内容）。
+  if (/[一-龥]/.test(type)) return type;
+  return type.replace(/_/g, ' ');
 }
 
 function detailOf(ev: WireEvent): string | undefined {
@@ -251,7 +298,7 @@ export function buildTrajectoryRows(events: WireEvent[]): TrajectoryRow[] {
     const base: Omit<TrajectoryRow, 'id'> = {
       kind,
       occurredAt: at,
-      title: titleOf(ev, kind),
+      title: titleOf(ev),
       detail: detailOf(ev),
       isError,
       level: ev.level === 'warn' ? 'warn' : isError ? 'error' : 'info',

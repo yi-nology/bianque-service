@@ -16,6 +16,7 @@ import (
 
 	"gorm.io/gorm"
 
+	"git.enjoye.top/enjoydream/bianque/internal/auth"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
 	"git.enjoye.top/enjoydream/bianque/internal/service/audit"
@@ -72,11 +73,63 @@ func l4Phrase(requestType string) string { return "确认执行 " + requestType 
 // setter 而非构造参数——NewApprovalSvc 已有多处装配/测试调用点）。
 func (s *ApprovalSvc) SetRequireSeparateApprover(v bool) { s.requireSeparate = v }
 
+// RequireSeparateApprover 读审批分离闸当前状态（只读快照）。给 handler 用：
+// 分离闸开启且提审人本人尝试决策时，决策面会拒（提审人不得自批），而普通操作者
+// 又无权决策他人提审的审批单 ⇒ 该单在本档位下无人可批；错误文案需要据此指出
+// 「须由管理员决策」这条出路，而不是含糊的「请由其他操作者决策」。
+func (s *ApprovalSvc) RequireSeparateApprover() bool { return s.requireSeparate }
+
+// separationDeciders 列出「审批分离闸下能决策某审批单」的候选人。
+//
+// 口径（与 handler 面的属主闸同源推导，见 biz/handler/bianque.Decide）：
+// 非 admin 登录用户**仅可决策本人提审的审批单**（属主预检）⇒ 别人提审的单，
+// 普通操作者没有决策权；而 admin 可决策任意审批单。⇒ 分离闸开启后，一单的
+// 候选决策人 = **admin 角色且未停用的用户，排除提审人本人**。
+//
+// 停用账号（DisabledAt 非空）不算候选——登不进来也批不了。
+func (s *ApprovalSvc) separationDeciders(ctx context.Context, proposer string) ([]string, error) {
+	var names []string
+	q := s.db.WithContext(ctx).Model(&model.User{}).
+		Where("role = ?", auth.RoleAdmin).
+		Where("disabled_at IS NULL")
+	if proposer != "" {
+		q = q.Where("username <> ?", proposer)
+	}
+	if err := q.Pluck("username", &names).Error; err != nil {
+		return nil, err
+	}
+	return names, nil
+}
+
+// AdminDeciderCount 当前可用的 admin 决策人数量（未停用）。启动期自检用：
+// 分离闸开启时该值 ≤1 ⇒ 人为会话的审批单极可能无人可批（提审人本人被分离闸拒）。
+func (s *ApprovalSvc) AdminDeciderCount(ctx context.Context) (int, error) {
+	var n int64
+	if err := s.db.WithContext(ctx).Model(&model.User{}).
+		Where("role = ?", auth.RoleAdmin).
+		Where("disabled_at IS NULL").
+		Count(&n).Error; err != nil {
+		return 0, err
+	}
+	return int(n), nil
+}
+
 // SetTimeout 运行时改审批默认超时（settings 页热更新；逐单创建时读，进行中单据不受影响）。
 func (s *ApprovalSvc) SetTimeout(d time.Duration) {
 	if d > 0 {
 		s.timeout = d
 	}
+}
+
+// Timeout 读回缝（与 SetTimeout 对偶）：治理热更断言与诊断面读生效值。
+func (s *ApprovalSvc) Timeout() time.Duration { return s.timeout }
+
+// FastTrackParams 读回缝（与 SetFastTrack 对偶）：快速档关闭时返回 0,0。
+func (s *ApprovalSvc) FastTrackParams() (timeout time.Duration, maxRisk int) {
+	if s.fast == nil {
+		return 0, 0
+	}
+	return s.fast.timeout, s.fast.maxRisk
 }
 
 // SetAskTimeout 配 ask_user 提问卡窗口（批次二百五十一；conf approval.ask_user_timeout；
@@ -161,6 +214,22 @@ func (s *ApprovalSvc) emit(a *model.Approval, stepID uint64, typ, level string, 
 // riskLevel 由调度器传入（llm 评估与引擎基准合成后的终值，只升不降）。
 func (s *ApprovalSvc) Submit(ctx context.Context, sess *model.Session, step *model.CaseStep, plan *protocol.Report, riskLevel int, llmAssessment json.RawMessage) (string, error) {
 	now := time.Now()
+	// 审批分离闸（require_separate_approver）**提审即早失败**：候选决策人集合为空
+	// ⇒ 这张单永远批不了（提审人本人被决策面拒、其余 admin 不存在）⇒ 在提审的
+	// 这一刻就拒，而不是让会话在审批窗里空转到超时（deny by default）——
+	// **沉默的失败最贵**：用户只会看到「一直转圈」，不会知道是自己这边没人可批。
+	//
+	// 机器身份会话（automation:/alerts:/im 等）不受本闸约束：其决策由 system_policy
+	// 代批承担（决策面比对的是「决策者 vs 提审人」，机器代批两者不等）⇒ 不在此拒。
+	if s.requireSeparate && sess.Creator != "" && !model.IsMachineCreator(sess.Creator) {
+		deciders, derr := s.separationDeciders(ctx, sess.Creator)
+		if derr != nil {
+			return "", derr
+		}
+		if len(deciders) == 0 {
+			return "", ekiterrors.NewBadRequestError("审批分离已开启，但当前部署没有可用的第二审批人（需至少一名未停用的管理员，且不能是提审人本人）——该方案无人可批，请先补管理员或关闭 approval.require_separate_approver")
+		}
+	}
 	// 快速通道（N-2）：低风险走短超时档；关闭时全部用默认档（Phase② 语义）。
 	timeout := s.timeout
 	if s.fast != nil && riskLevel <= s.fast.maxRisk {

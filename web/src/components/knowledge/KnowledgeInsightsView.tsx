@@ -102,9 +102,9 @@ export function KnowledgeInsightsView({
         }
       >
         {data && data.total_calls === 0 ? (
-          <div style={{ display: 'grid', placeItems: 'center', padding: 24 }}>
-            <BianqueEmpty />
-            <Typography.Text type="secondary" style={{ fontSize: 12, marginTop: 8 }}>
+          <div className="bq-table-empty">
+            <BianqueEmpty size="compact" />
+            <Typography.Text type="secondary" style={{ fontSize: 12 }}>
               近 {data.window_days} 天没有检索调用——知识检索面还没被用起来。
             </Typography.Text>
           </div>

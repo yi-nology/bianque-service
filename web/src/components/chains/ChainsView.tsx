@@ -9,8 +9,8 @@ import {
   Button,
   Collapse,
   Drawer,
+  Dropdown,
   Input,
-  Popconfirm,
   Space,
   Switch,
   Table,
@@ -18,7 +18,21 @@ import {
   Tooltip,
   Typography,
 } from 'antd';
-import { ApartmentOutlined, CaretRightOutlined, ClockCircleOutlined, CodeOutlined, ExperimentOutlined, HistoryOutlined, PlusOutlined, RedoOutlined, ReloadOutlined, ThunderboltOutlined } from '@ant-design/icons';
+import {
+  ApartmentOutlined,
+  CaretRightOutlined,
+  ClockCircleOutlined,
+  CodeOutlined,
+  DeleteOutlined,
+  EditOutlined,
+  ExperimentOutlined,
+  HistoryOutlined,
+  MoreOutlined,
+  PlusOutlined,
+  RedoOutlined,
+  ReloadOutlined,
+  ThunderboltOutlined,
+} from '@ant-design/icons';
 import { useCallback, useEffect, useState } from 'react';
 import * as chainsApi from '../../api/chains';
 import * as autoApi from '../../api/automations';
@@ -95,7 +109,7 @@ function AlertRoutesOverview({ routes }: { routes: ChainAlertRouteView[] }) {
 }
 
 export function ChainsView() {
-  const { message } = AntApp.useApp();
+  const { message, modal } = AntApp.useApp();
   const [formOpen, setFormOpen] = useState(false);
   const [editing, setEditing] = useState<ChainTemplateView | null>(null);
   const [runFor, setRunFor] = useState<ChainTemplateView | null>(null);
@@ -197,6 +211,20 @@ export function ChainsView() {
     }
   };
 
+  // 删除二次确认（批次四百六十九）：「删除」收进「更多」菜单后，点菜单项即触发——
+  // 若不确认就删，等于把破坏性操作做成了单击（此前 Popconfirm 包按钮天然安全，
+  // 收进菜单后这层保护会丢）。⇒ 菜单点击后用 modal.confirm 补回确认。
+  const confirmDeleteFor = (t: ChainTemplateView): void => {
+    modal.confirm({
+      title: '确认删除该工作流？',
+      content: `「${t.name}」删除后不可恢复；若它被定时任务或告警路由引用，删除会被服务端拒绝。`,
+      okText: '删除',
+      okButtonProps: { danger: true },
+      cancelText: '取消',
+      onOk: () => remove(t),
+    });
+  };
+
   const run = async (): Promise<void> => {
     if (!runFor || !runInput.trim()) {
       message.warning('请输入触发输入');
@@ -256,13 +284,20 @@ export function ChainsView() {
           rowKey="id"
           size="small"
           loading={loading}
-          locale={{ emptyText: <BianqueEmpty /> }}
+          locale={{ emptyText: <div className="bq-table-empty"><BianqueEmpty size="compact" /></div> }}
           dataSource={rows}
           pagination={false}
+          // tableLayout="fixed"（批次四百六十九）：rc-table **只在列定义上有 ellipsis 时**
+          // 才切 fixed 布局（rc-table/lib/Table.js:467-472）⇒ 否则声明的 width 只是
+          // 「建议」，实际由浏览器按内容分配 ⇒ 本表「工作流」列声明 300px 仍被分到
+          // 552px，而「操作」列被挤到 106px（按钮被推出可视区）。⇒ 显式固定布局。
+          tableLayout="fixed"
+          // 列宽下限：窄屏横向滚动，而不是把某列压成 0 宽（批次四百零八/四百六十九契约）。
+          scroll={{ x: 786 }}
           columns={[
             {
               title: '启停',
-              width: 70,
+              width: 64,
               render: (_, t) =>
                 isPackChain(t) ? (
                   <Tag color="blue" style={{ marginInlineEnd: 0, fontSize: 11, lineHeight: '16px' }}>
@@ -273,25 +308,32 @@ export function ChainsView() {
                 ),
             },
             {
+              // 列宽契约（批次四百六十九）：本列是**唯一的弹性列**（不声明 width，
+              // 吃 fixed 布局下的剩余宽度）——它承载名称/slug/描述，是本表的**主内容列**，
+              // 此前无 width ⇒ rc-table 走 auto 布局 ⇒ 浏览器把余量全给「操作」列
+              // （width:300 严格保留），本列在 1440px 视口只分到 112px ⇒ 描述竖排 8 行
+              // （实弹）。⇒ 显式固定布局 + 本列作弹性列，内容用省略号裁剪。
               title: '工作流',
               render: (_, t) => (
-                <Space direction="vertical" size={0}>
-                  <b>{t.name}</b>
-                  <Typography.Text type="secondary" code style={{ fontSize: 12 }}>
+                <Space direction="vertical" size={0} style={{ maxWidth: '100%' }}>
+                  <Typography.Text ellipsis={{ tooltip: t.name }} style={{ maxWidth: '100%' }}>
+                    <b>{t.name}</b>
+                  </Typography.Text>
+                  <Typography.Text type="secondary" code style={{ fontSize: 12 }} ellipsis={{ tooltip: t.slug }}>
                     {t.slug}
                   </Typography.Text>
                   {t.description && (
-                    <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                    <Typography.Text type="secondary" style={{ fontSize: 12 }} ellipsis={{ tooltip: t.description }}>
                       {t.description}
                     </Typography.Text>
                   )}
                 </Space>
               ),
             },
-            { title: '节点', width: 70, render: (_, t) => <Tag>{t.node_count}</Tag> },
+            { title: '节点', width: 56, render: (_, t) => <Tag>{t.node_count}</Tag> },
             {
               title: '触发',
-              width: 150,
+              width: 112,
               render: (_, t) => {
                 const { schedules: sch, alertRoutes: rt } = collectWorkflowTriggers(t.slug, schedules, alertRoutes);
                 const activeSchedules = sch.filter((a) => a.enabled).length;
@@ -321,8 +363,9 @@ export function ChainsView() {
             },
             {
               title: '来源',
-              width: 110,
+              width: 96,
               dataIndex: 'created_by',
+              ellipsis: true,
               render: (v: string) =>
                 v?.startsWith('pack:') ? (
                   <Tag color="geekblue" style={{ marginInlineEnd: 0 }}>{v.slice(5)}</Tag>
@@ -332,7 +375,13 @@ export function ChainsView() {
             },
             {
               title: '操作',
-              width: 300,
+              // 操作列瘦身（批次四百六十九）：此前 5 个平铺按钮（运行/记录/嵌入/编辑/删除）
+              // 占 300px，是「工作流」主内容列被挤到 112px 的直接原因（auto 布局下固定宽列
+              // 严格保留、弹性列吃余量）；且 5 个按钮横向平铺难扫读（「删除」与「运行」相邻
+              // ＝误删风险面）。
+              // ⇒ 主操作（运行/记录）常驻 + 「更多」收纳二级操作（嵌入/编辑/删除），
+              //    操作列收到 196px，破坏性操作也顺势与主操作分离。
+              width: 196,
               render: (_, t) => (
                 <Space size={4}>
                   <Button
@@ -348,34 +397,55 @@ export function ChainsView() {
                   <Button size="small" icon={<HistoryOutlined />} onClick={() => openRuns(t)}>
                     记录
                   </Button>
-                  <Tooltip
-                    title={
-                      chainEmbeddable(t.team_id)
-                        ? '把这条工作流以可嵌入小气泡交给外部程序'
-                        : '团队私有链不对外暴露（外部接入面只看得到平台全局链与包声明链）'
-                    }
+                  <Dropdown
+                    trigger={['click']}
+                    menu={{
+                      items: [
+                        {
+                          key: 'embed',
+                          icon: <CodeOutlined />,
+                          label: (
+                            // 「嵌入」收进菜单后，原本挂在按钮上的 Tooltip 说明不能丢
+                            //（它区分「平台全局链可嵌入」与「团队私有链不对外暴露」，
+                            //  这是用户判断能否对外暴露的唯一依据）。
+                            <Tooltip
+                              title={
+                                chainEmbeddable(t.team_id)
+                                  ? '把这条工作流以可嵌入小气泡交给外部程序'
+                                  : '团队私有链不对外暴露（外部接入面只看得到平台全局链与包声明链）'
+                              }
+                            >
+                              <span>嵌入</span>
+                            </Tooltip>
+                          ),
+                          disabled: !chainEmbeddable(t.team_id),
+                        },
+                        ...(isPackChain(t)
+                          ? []
+                          : [
+                              { key: 'edit', icon: <EditOutlined />, label: '编辑' },
+                              { key: 'delete', icon: <DeleteOutlined />, label: '删除', danger: true },
+                            ]),
+                      ],
+                      onClick: ({ key, domEvent }) => {
+                        // 删除走二次确认（Popconfirm）：菜单项点完不能立即删。
+                        if (key === 'embed') {
+                          setEmbedFor(t);
+                          return;
+                        }
+                        if (key === 'edit') {
+                          openEdit(t);
+                          return;
+                        }
+                        if (key === 'delete') {
+                          domEvent.stopPropagation();
+                          confirmDeleteFor(t);
+                        }
+                      },
+                    }}
                   >
-                    <Button
-                      size="small"
-                      icon={<CodeOutlined />}
-                      disabled={!chainEmbeddable(t.team_id)}
-                      onClick={() => setEmbedFor(t)}
-                    >
-                      嵌入
-                    </Button>
-                  </Tooltip>
-                  {!isPackChain(t) && (
-                    <>
-                      <Button size="small" onClick={() => openEdit(t)}>
-                        编辑
-                      </Button>
-                      <Popconfirm title="确认删除该工作流？" onConfirm={() => void remove(t)}>
-                        <Button size="small" danger>
-                          删除
-                        </Button>
-                      </Popconfirm>
-                    </>
-                  )}
+                    <Button size="small" icon={<MoreOutlined />} aria-label="更多操作" />
+                  </Dropdown>
                 </Space>
               ),
             },

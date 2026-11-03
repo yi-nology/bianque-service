@@ -14,7 +14,7 @@ import (
 )
 
 func planJSON(id string, step string) string {
-	return `{"agent_name":"自愈方案Agent","domain":"自愈方案","symptom":"检测对象：kylin-test。kill。",` +
+	return `{"agent_name":"自愈方案Agent","domain":"自愈方案","symptom":"检测对象：test-target。kill。",` +
 		`"conclusion":"需终止异常进程（pid=` + id + `）",` +
 		`"recommendation":{"action":"kill_and_restart","steps":["` + step + `"],"requires_execution":true,"requires_approval":true},` +
 		`"request_type":"kill","risk":"短时中断","rollback":"重启恢复","rollback_steps":["restart"],` +

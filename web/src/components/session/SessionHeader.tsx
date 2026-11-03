@@ -27,7 +27,6 @@ import { ConnectionChip } from '../shared/ConnectionChip';
 import { BianquePulse } from '../shared/BianqueMark';
 import { ChainTopologyButton } from '../chains/ChainTopologyButton';
 import { SessionControls } from './SessionControls';
-import { ContextCompositionBar } from './ContextCompositionBar';
 import { BrainView } from './BrainView';
 import { HistoryReportsButton } from './HistoryReportsButton';
 import { WorkbenchButton } from '../workbench/WorkbenchButton';
@@ -384,7 +383,15 @@ export function SessionHeader({ session, readonly = false }: { session: SessionV
           </Typography.Text>
           {!session.host && !session.cluster && <span>主机 —</span>}
           <TokenBar session={session} />
-          <ContextCompositionBar />
+          {/* ⚠️ 上下文构成条已从会话头移除（批次四百七十一）：
+              缺陷本体：它与**输入台右端的窗口环**构成纯重复——
+              ① 环的 Popover 弹的就是同一个 ContextUsagePanel（逐字相同，实测），
+                 信息是头部条的**严格超集**（段位构成 + 字数 + 占比 + 窗口压力 + 基线）；
+              ② 头部条旁的「窗口 N%」文字与环心的数字**是同一个值**（实弹都是 4%）。
+              ⇒ 两处显示同一个数字、点开是同一块面板 ⇒ 头部那份纯属冗余，
+                 且它占会话头次行 209px、把 case_id/token 等元信息往右挤。
+              ⇒ 保留输入台右端的环（那是「用户下一步要发消息」的位置，语境更对），
+                 头部不再重复。读数与面板组件本身保留（环仍在用）。 */}
         </div>
       </div>
       <RunbookDrawer open={!!draft} draft={draft} onClose={() => setDraft(null)} />

@@ -310,7 +310,8 @@ export function CredentialsView() {
   const auditColumns = [
     { title: '时间', dataIndex: 'created_at', width: 180, render: (v: string) => fmtDateTime(v) },
     { title: '事件', dataIndex: 'type', width: 170, render: (v: string) => <Tag>{v}</Tag> },
-    { title: '详情', dataIndex: 'payload', ellipsis: true, render: (v: string) => <Typography.Text style={{ fontSize: 12 }}>{v}</Typography.Text> },
+    // 列宽契约（批次四百七十二）：弹性列必须有显式 width，否则窄容器里被压成 0 宽。
+    { title: '详情', dataIndex: 'payload', width: 320, ellipsis: true, render: (v: string) => <Typography.Text style={{ fontSize: 12 }}>{v}</Typography.Text> },
   ];
 
   return (
@@ -491,6 +492,7 @@ export function CredentialsView() {
                 label: '审计轨迹',
                 children: (
                   <Table<AuditItemView>
+                    scroll={{ x: 850 }}
                     size="small"
                     rowKey="id"
                     columns={auditColumns}
@@ -577,17 +579,21 @@ export function CredentialsView() {
             size="small"
             rowKey="server"
             pagination={false}
+            scroll={{ x: 820 }}
             dataSource={resyncRows}
             columns={[
               { title: 'Server', dataIndex: 'server', width: 180 },
               {
+                // 列宽契约（批次四百七十二）：无 width 列在窄容器里会被压成 0 宽。
                 title: '绑定凭证',
                 dataIndex: 'refs',
+                width: 200,
                 render: (v: string[]) => (v?.length ? v.join('、') : '—'),
               },
               {
                 title: '已生效',
                 dataIndex: 'staged',
+                width: 160,
                 render: (v: string[]) => (v?.length ? v.join('、') : '—'),
               },
               {

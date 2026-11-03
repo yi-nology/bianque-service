@@ -41,8 +41,12 @@ export function InvitesView() {
 
   const columns: ColumnsType<InviteCodeView> = [
     {
+      // 列宽契约（批次四百七十二）：邀请码是本表的**主内容列**（长字符串），
+      // 无 width ⇒ 窄容器里被压到 29px（实弹：表头竖排）。
       title: '邀请码',
       dataIndex: 'code',
+      width: 240,
+      ellipsis: true,
       render: (v: string) => <code style={{ userSelect: 'all' }}>{v}</code>,
     },
     { title: '创建者', dataIndex: 'created_by', width: 120 },
@@ -74,7 +78,16 @@ export function InvitesView() {
         </Button>
         <span style={{ color: 'var(--text-tertiary, #999)', fontSize: 12 }}>一个码注册一位用户；注册即不受匿名限额约束</span>
       </Space>
-      <Table size="small" rowKey="code" loading={loading} columns={columns} dataSource={items} pagination={false} />
+      <Table
+        size="small"
+        rowKey="code"
+        loading={loading}
+        columns={columns}
+        dataSource={items}
+        pagination={false}
+        // 列宽下限（批次四百七十二）：窄屏横向滚动，而不是把某列压成 0 宽。
+        scroll={{ x: 920 }}
+      />
     </div>
   );
 }

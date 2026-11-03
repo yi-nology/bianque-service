@@ -6,7 +6,7 @@
 // （窗口占比）⇒ 两个面各答一问，不互相替代。octop 把二者合成一处，扁鹊保留双面
 // （运维台需要段位构成诊断），但**环的形态按 octop 逐项对齐**。
 import { Popover } from 'antd';
-import { useContextReading, ContextUsagePanel, type PressureReading } from './ContextCompositionBar';
+import { useContextReading, ContextUsagePanel, type PressureReading } from './contextComposition';
 
 const R = 13; // 环半径（octop ContextWindowRing.tsx:313）
 const C = 2 * Math.PI * R; // 周长

@@ -166,8 +166,11 @@ export function TeamsView() {
       ),
     },
     {
+      // 列宽契约（批次四百七十二）：成员列是本表的**主内容列之一**，无 width ⇒
+      // 窄容器里被压到 29px（实弹：表头「成员」竖排两字）。
       title: '成员',
       dataIndex: 'members',
+      width: 260,
       render: (members: string[], row) => {
         const owners = new Set(row.owners ?? [row.created_by]);
         // 逐人角色（批次二百四十五角色细化）：member_rows 单源，缺省 member；
@@ -303,6 +306,8 @@ export function TeamsView() {
           loading={loading}
           pagination={false}
           size="small"
+          // 列宽下限（批次四百七十二）：窄屏横向滚动，而不是把某列压成 0 宽。
+          scroll={{ x: 900 }}
         />
       )}
       <TeamDetailDrawer team={detailTarget} open={detailTarget != null} onClose={() => setDetailTarget(null)} />

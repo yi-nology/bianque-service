@@ -565,7 +565,7 @@ func (r *IntentRouter) ClassifyPinnedLayer(lower, pinned string, en func(string)
 			}
 			// rune≥4 显式点名守卫（批次三百三十八，与 longestDomainKeyword 判据同口径）：
 			// 「根因/为什么/原因/故障/日志/巡检」类短泛词在诊断追问里几乎必然出现，不得
-			// 打掉用户显式钉住的专家——sess-1013-8bz5hmr7 实弹：钉 imports/kylin-insight-analyst
+			// 打掉用户显式钉住的专家——sess-1013-8bz5hmr7 实弹：钉 imports/obs-insight-analyst
 			// 的诊断请求被 2 字「根因」（workflow/rootcause-analysis 路由词）打出域，语义层
 			// cosine 0.64 劫去 k8s-health 后 41 次调用空转无结论（泛词劫持第四形态：粘性层）。
 			if utf8.RuneCountInString(kw) < 4 {

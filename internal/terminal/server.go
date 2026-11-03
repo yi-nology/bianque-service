@@ -34,6 +34,9 @@ const WSPath = "/console/terminal/ws"
 // TicketPath 票据端点路径。
 const TicketPath = "/api/v1/console/terminal/ticket"
 
+// CapabilityPath 能力探测端点路径（批次四百七十一）。
+const CapabilityPath = "/api/v1/console/terminal/capability"
+
 // 帧类型（与前端 web/src/components/workbench/terminal/useTerminalSession.ts 同构）。
 const (
 	frameInput  = "input"
@@ -67,6 +70,34 @@ var upgrader = websocket.HertzUpgrader{}
 
 // Register 挂载终端端点。
 func Register(h *server.Hertz, m *Manager, log logx.Logger) {
+	// 能力探测（批次四百七十一）：**不换票、不建连**地问一句「我现在能不能用终端」。
+	//
+	// 为什么需要（缺陷本体）：此前前端只有「换票」一条路——终端面硬关时换票 403，
+	// 用户看到的是①一个**可点的主按钮**「连接」②点完才知失败③状态显示「连接失败」
+	//   （误导：服务端从未尝试连接，压根没开）④面板主体是一片**空白黑区**。
+	// ⇒ 前端无法预先降级 ⇒ 用户只能靠点一次来发现功能没开。
+	// ⇒ 本端点给出「开没开 / 我有没有权限 / 不可用的原因」，前端据此**禁用按钮并
+	//   给出可行动说明**，而不是让用户撞墙。
+	h.GET(CapabilityPath, func(ctx context.Context, c *app.RequestContext) {
+		enabled := m.Enabled()
+		role := c.GetString(auth.RoleContextKey)
+		authorized := m.Authorize(role)
+		reason := ""
+		switch {
+		case !enabled:
+			reason = "终端面未开启（配置 console.terminal.enabled）"
+		case !authorized:
+			reason = "无终端面权限（需 admin）"
+		}
+		mw.SuccessResp(c, map[string]any{
+			"enabled":    enabled,
+			"authorized": authorized,
+			"usable":     enabled && authorized,
+			"reason":     reason,
+			"ws_path":    WSPath,
+		})
+	})
+
 	h.GET(TicketPath, func(ctx context.Context, c *app.RequestContext) {
 		if !m.Enabled() {
 			mw.ErrorResp(c, consts.StatusForbidden, "终端面未开启（配置 console.terminal.enabled）")

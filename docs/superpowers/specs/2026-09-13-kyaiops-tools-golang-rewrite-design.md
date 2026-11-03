@@ -37,7 +37,7 @@ kyaiops-tools 现为 7 个 Python FastMCP server，bianque 实际使用其中 5 
 
 ```
 kyaiops-tools/
-├── go.mod                          # module：code.kylinos.cn/server/kyaiops-tools（私有仓，不经 proxy 拉取，路径仅作标识）
+├── go.mod                          # module：code.example.com/server/kyaiops-tools（私有仓，不经 proxy 拉取，路径仅作标识）
 ├── cmd/kyaiops-tools/main.go       # 子命令：ask-ops | terminal-assistant | security-assistant | script-assistant | knowledge-base | manifest | selfcheck | version
 └── internal/
     ├── serverkit/   # mcp-go stdio 装配：serverInfo、工具注册（名称/描述/schema）、stderr 日志、信号优雅退出
@@ -87,7 +87,7 @@ _confirm: {"success": false, "data": {"status": "confirmation_required", "token"
 
 | Python | Go 方案 | 风险 |
 |---|---|---|
-| paramiko SSH + 跳板密码认证（direct-tcpip 通道） | `golang.org/x/crypto/ssh`：跳板连接上 `OpenChannel("direct-tcpip")` + `NewClientConn`；密码认证 password/keyboard-interactive 双试 | **最高**——M2 最先攻坚，kylin-39 跳板实弹 |
+| paramiko SSH + 跳板密码认证（direct-tcpip 通道） | `golang.org/x/crypto/ssh`：跳板连接上 `OpenChannel("direct-tcpip")` + `NewClientConn`；密码认证 password/keyboard-interactive 双试 | **最高**——M2 最先攻坚，host-01 跳板实弹 |
 | `~/.ssh/config` 目录化解析（BQ_SSH_CONFIG_DIR） | 移植 common.py 解析子集；实现计划逐键核对（Hostname/User/Port/IdentityFile/ProxyJump/…，以源码为准） | 高 |
 | TokenStore（内存 TTL 300s） | map+mutex+惰性过期清扫 | 低 |
 | terminal_session 会话池（create/close/list） | 连接池（mutex map + 空闲保活） | 中 |
@@ -119,14 +119,14 @@ _confirm: {"success": false, "data": {"status": "confirmation_required", "token"
 3. **Python↔Go 平行对拍**：脚本同时驱动两套 stdio server，`tools/list` diff + 本机可执行的只读工具抽样 `tools/call`，`jq -S` 归一化后 diff（对拍范围：ask-ops 9 项中本机可跑的、script-assistant 2 项、kb health）。
 4. **真实验收**：bianque e2e 全量 180/180（config 已切 Go 二进制，8933 隔离端口跑，不动用户 8900 实例）；`mcpclient/smoke_test` 实跑（含 `rm -rf /` → BLACKLISTED）。
 5. **交叉编译矩阵**：darwin/arm64（开发机）+ linux/amd64 + linux/arm64（麒麟目标机）；`CGO_ENABLED=0` 静态。
-6. **实弹**：ubuntu-lab 容器（:2223）与 kylin-39 跳板链路（密码认证 direct-tcpip 是重点）。
+6. **实弹**：ubuntu-lab 容器（:2223）与 host-01 跳板链路（密码认证 direct-tcpip 是重点）。
 
 ## 8. 里程碑（供 writing-plans 展开）
 
 | 里程碑 | 内容 | 出口判据 |
 |---|---|---|
 | M1 | 仓内脚手架 + serverkit + result + platform + manifest/selfcheck/version | 单测绿；`version`/`selfcheck` 可跑 |
-| M2 | **sshx**（跳板密码认证先攻坚）+ askops 9 工具 | 平行对拍 ask-ops 本机项零差异；kylin-39 实弹 |
+| M2 | **sshx**（跳板密码认证先攻坚）+ askops 9 工具 | 平行对拍 ask-ops 本机项零差异；host-01 实弹 |
 | M3 | terminalx safety + 8 工具 + audit | 契约 golden 绿；bianque smoke（BLACKLISTED/内层 JSON）绿 |
 | M4 | scriptx + kbx | 对拍绿 |
 | M5 | securityx 12 工具 + _parsers | golden 绿；security-ssh-attack 技能 e2e 路径过 |
@@ -135,7 +135,7 @@ _confirm: {"success": false, "data": {"status": "confirmation_required", "token"
 
 ## 9. 风险与对策
 
-- **SSH 跳板密码认证移植失真** → M2 首项 + 实弹环境前置准备；paramiko 行为以「kylin-39 跳板连通」为唯一判据。
+- **SSH 跳板密码认证移植失真** → M2 首项 + 实弹环境前置准备；paramiko 行为以「host-01 跳板连通」为唯一判据。
 - **FastMCP 隐性行为**（schema required 数组、None 字段省略、unicode 转义）→ 对拍脚本兜底 + golden 测试钉死。
 - **33 工具行为漂移** → e2e 180/180 全量验收网，任何一步不绿不进下一里程碑。
 - **两仓联动窗口期**（Go 二进制未就绪时 bianque 配置先行切换会导致拉起失败）→ M6 一次性切换；切换前 config 仍指 Python。

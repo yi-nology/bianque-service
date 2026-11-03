@@ -63,6 +63,8 @@ func (n *Notifier) httpClient() *http.Client {
 // 应先过 netguard.CheckURL（settings_svc 已校验）；发送侧同样复核（出站守卫双保险）。
 func (n *Notifier) UpdateEndpoint(url, channel, baseURL string) {
 	if channel == "" {
+		// 防御（批次四百七十二）：写面已拒空串/非枚举值（显式空没有业务语义，
+		// 「缺省 wecom」归一在 govBase），这里只拦非治理面直调。
 		channel = "wecom"
 	}
 	n.url, n.channel, n.baseURL = url, channel, baseURL

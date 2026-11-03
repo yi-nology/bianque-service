@@ -186,9 +186,17 @@ export function OverviewView() {
       <Row gutter={[12, 12]} align="stretch">
         {/* 快速发起（批次四百四十九布局修）：说明文案缩短——md=4（1/6 宽）放不下
             长句，antd 会在窄列里把中文逐字竖排（目视复核在案：「很难看」）。
-            ⇒ 文案压到 8 字内，竖排退化不成问题。 */}
+            ⇒ 文案压到 8 字内，竖排退化不成问题。
+            ⚠️ 批次四百六十九：本卡此前用 Card 的 `title`（独立 head 37px），其余
+            四张 KPI 卡用 Statistic 内联标题（无 head）⇒ 同排卡的结构差 36px，
+            标题基线不齐（实弹：首卡 head 高 37、其余 body 高 179 vs 首卡 143）。
+            ⇒ 统一为 Statistic 内联标题，五张卡结构一致。 */}
         <Col xs={24} md={4}>
-          <Card size="small" title="快速发起" style={{ height: '100%', ...KPI_ROOT }} styles={KPI_BODY}>
+          <Card size="small" style={{ height: '100%', ...KPI_ROOT }} styles={KPI_BODY}>
+            {/* 标题与另外四张 KPI 卡对齐：用与 antd Statistic 标题同度量的一行
+                （13px / 次级色 / 下边距 4px）。**不复用 .ant-statistic-title 私有类名**
+                ——那是 antd 内部实现，升级即漂移；自有类名在样式层显式定义同一度量。 */}
+            <div className="bq-kpi-title">快速发起</div>
             <Button type="primary" icon={<AlertOutlined />} onClick={() => openWelcome()} block>
               对话
             </Button>
@@ -276,7 +284,19 @@ export function OverviewView() {
             <List
               size="small"
               dataSource={sessions.slice(0, 8)}
-              locale={{ emptyText: '暂无会话：点上方「对话」开始第一次对话' }}
+              // 空态紧凑化（批次四百六十九）：此前是一行纯文字，处在与「7 日趋势」
+              // 等高的卡里 ⇒ 空会话时卡内 160px 留白（实弹），且没告诉用户能做什么。
+              // ⇒ 换成带引导的空态（紧凑插画 + 明确动作指引）。
+              locale={{
+                emptyText: (
+                  <div className="bq-table-empty">
+                    <BianqueEmpty size="compact" />
+                    <Typography.Text type="secondary">
+                      暂无会话——点上方「对话」发起第一次提问，或点「全部」查看历史
+                    </Typography.Text>
+                  </div>
+                ),
+              }}
               renderItem={(s) => (
                 <List.Item style={{ padding: '6px 0', cursor: 'pointer' }} onClick={() => openSession(s.session_id)}>
                   <div style={{ width: '100%', display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
@@ -324,14 +344,20 @@ export function OverviewView() {
         </Col>
       </Row>
 
-      {/* 洞察面三卡（全角色，属主口径；nil=取数失败整卡隐藏） */}
-      <Row gutter={[12, 12]} align="stretch" style={{ marginTop: 12 }}>
+      {/* 洞察面三卡（全角色，属主口径；nil=取数失败整卡隐藏）
+          布局改为 flex 自适应（批次四百六十九）：此前是 antd Row/Col 固定跨度
+          （7+9+8+8+8 = 40 > 24）⇒ 末行只有 2 张卡占 16/24，**右侧 1/3 空置**
+          （实弹：末行 560px / 容器 840px）。且卡片数随取数结果变化（2~5 张），
+          固定跨度无法保证每行都满。
+          ⇒ flex + flex-wrap：末行卡片用 flex-grow 自动撑满整行（无空隙），
+             卡片数变化时排布自适应。 */}
+      <div className="bq-insight-grid">
         {failures && <FailureAttributionCard failures={failures} onOpenSessions={() => navigate('sessions')} />}
         <ActivityFeed items={activity} connected={activityConnected} onOpen={openSession} />
         {quality && <QualityCard quality={quality} />}
         {followups && <FollowupCard followups={followups} />}
         {route && <RouteObserveCard route={route} />}
-      </Row>
+      </div>
 
       {data.agent_dist && data.agent_dist.length > 0 && (
         <Card size="small" title={`专家调用分布（${days} 日）`} style={{ marginTop: 12 }}>

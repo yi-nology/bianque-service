@@ -27,6 +27,36 @@ export const MAX_DOCK_HEIGHT_RATIO = 0.75;
 export const MOBILE_BREAKPOINT = 767;
 
 /**
+ * ⭐ 主区保底宽（批次四百七十）：会话内容轨（报告卡/表格/代码块）低于此宽就不可读。
+ *
+ * 缺陷本体：内嵌态工作台面板通过 `display: contents` **参与父级 flex 布局**
+ * （WorkbenchDock.tsx:176），面板 300px 会把主区从 804px 压到 468px
+ * ⇒ 会话内容轨只剩 332px ⇒ 报告卡内的表格被迫横滚、行长过窄。
+ * 而面板自身的宽度**完全合规**（workspace tab 的最小可用宽就是 300px）
+ * ⇒ 「面板最小宽」与「主区保底宽」两个约束在窄视口下互相打架。
+ *
+ * ⇒ 裁决：**主区保底宽优先**——视口容不下「侧栏 + 主区保底 + 面板最小宽」时，
+ *   内嵌面板降级为浮窗态（覆盖在上层，不挤占主区）。浮窗态是本仓已有的第三形态
+ *   （用户可手动切），此处只做**窄视口自动降级**，不改用户的持久化偏好。
+ */
+export const MAIN_CONTENT_MIN_WIDTH = 560;
+
+/**
+ * 视口是否容得下「侧栏 + 主区保底 + 面板最小宽」。
+ *
+ * @param viewportWidth 视口宽（px）
+ * @param siderWidth 左侧导航栏宽（折叠时取折叠宽）
+ * @param panelMinWidth 当前 tab 的最小可用宽
+ */
+export function fitsInlineDock(
+  viewportWidth: number,
+  siderWidth: number,
+  panelMinWidth: number,
+): boolean {
+  return viewportWidth - siderWidth - panelMinWidth >= MAIN_CONTENT_MIN_WIDTH;
+}
+
+/**
  * ⭐ 各 tab 的**最小可用宽**（批次四百六十一）。
  *
  * 理由：三个面板的需求宽度差一个量级——工作区目录树 300px 就够，终端要放下 80 列

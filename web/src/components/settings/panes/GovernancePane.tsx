@@ -1,10 +1,16 @@
-// 设置页·平台段「治理」Tab：审批治理 + 工作流/结论合议两卡表单。form 实例与保存
-// （saveGov）在壳——治理/通知两 Tab 共用同一 form store（未挂载 Tab 的字段值仍在
-// store，任一侧保存都是整份治理载荷）；本组件只做取值渲染，风险等级选项随行。
-import { Button, Card, Col, Form, Input, InputNumber, Row, Select, Space, Switch, Tooltip, Typography } from 'antd';
+// 设置页·平台段「治理」Tab：审批治理 + 工作流/结论合议 + 语义路由三卡表单。
+// form 实例与保存（saveGov）在壳——治理/通知两 Tab 共用同一 form store（未挂载 Tab
+// 的字段值仍在 store，任一侧保存都是整份治理载荷）；本组件只做取值渲染，风险等级
+// 选项随行。
+//
+// 三态控件（批次四百七十一）：清空/清选择=跟随文件基座（保存省略键=回落基座）；
+// 显式值（含 0/false/''）=覆盖。文本留空=显式空=关闭（推送/检索的空是业务值），
+// ↺ 链接回落基座（tri.tsx TriExtra）。
+import { Button, Card, Col, Form, Input, InputNumber, Row, Select, Space, Tooltip, Typography } from 'antd';
 import { QuestionCircleOutlined, SaveOutlined } from '@ant-design/icons';
 import type { GovernanceSettingsView } from '../../../types/api';
 import { FIELD_TIP, PLATFORM_FOOTNOTE } from './constants';
+import { TriExtra, baseHint } from './tri';
 
 const RISK_OPTIONS = [
   { value: 1, label: 'L1 仅低危' },
@@ -12,6 +18,17 @@ const RISK_OPTIONS = [
   { value: 3, label: 'L3 中高危' },
   { value: 4, label: 'L4 全部（含高危删除）' },
 ];
+
+// 布尔三态：清空=跟随基座（placeholder 显示当前生效值），开启/关闭=显式覆盖。
+const TRI_BOOL_OPTIONS = [
+  { value: true, label: '开启' },
+  { value: false, label: '关闭' },
+];
+
+function boolHint(gov: GovernanceSettingsView | null, key: keyof GovernanceSettingsView): string {
+  const v = gov?.[key];
+  return `跟随基座（当前生效 ${v === undefined || v === null ? '—' : v ? '开' : '关'}）`;
+}
 
 export function GovernancePane({ gov, saving, onSave }: {
   gov: GovernanceSettingsView | null;
@@ -42,9 +59,10 @@ export function GovernancePane({ gov, saving, onSave }: {
                   </Tooltip>
                 </Space>
               }
-              extra="0=关闭"
+              extra={<TriExtra name="session_timeout_minutes" note="留空=跟随基座；显式 0=关闭墙钟" />}
             >
-              <InputNumber min={0} max={10080} style={{ width: '100%' }} />
+              <InputNumber min={0} max={10080} style={{ width: '100%' }}
+                placeholder={baseHint(gov, 'session_timeout_minutes', '')} />
             </Form.Item>
           </Col>
           <Col span={12}>
@@ -58,14 +76,23 @@ export function GovernancePane({ gov, saving, onSave }: {
                   </Tooltip>
                 </Space>
               }
-              extra="0=不限"
+              extra={<TriExtra name="step_timeout_seconds" note="留空=跟随基座；显式 0=不限" />}
             >
-              <InputNumber min={0} max={86400} style={{ width: '100%' }} />
+              <InputNumber min={0} max={86400} style={{ width: '100%' }}
+                placeholder={baseHint(gov, 'step_timeout_seconds', '')} />
             </Form.Item>
           </Col>
         </Row>
-        <Form.Item name="approval_timeout_minutes" label="审批默认超时（分钟）" extra="超时未决策=自动拒绝（deny by default）；进行中单据不受影响">
-          <InputNumber min={1} max={1440} style={{ width: 200 }} />
+        <Form.Item
+          name="approval_timeout_minutes"
+          label="审批默认超时（分钟）"
+          extra={
+            <TriExtra name="approval_timeout_minutes"
+              note="留空=跟随基座；超时未决策=自动拒绝（deny by default），进行中单据不受影响" />
+          }
+        >
+          <InputNumber min={1} max={1440} style={{ width: 200 }}
+            placeholder={baseHint(gov, 'approval_timeout_minutes', '')} />
         </Form.Item>
         <Form.Item
           name="require_separate_approver"
@@ -77,10 +104,14 @@ export function GovernancePane({ gov, saving, onSave }: {
               </Tooltip>
             </Space>
           }
-          valuePropName="checked"
-          extra={gov?.require_separate_approver ? '当前：开启（人为会话强制分离）' : '当前：关闭（自提自批允许，默认）'}
+          extra={
+            <TriExtra name="require_separate_approver"
+              note={gov?.require_separate_approver
+                ? '当前生效：开启（人为会话强制分离）。⚠️ 开启前确认部署里有第二个能批的人'
+                : '当前生效：关闭（自提自批允许，默认）'} />
+          }
         >
-          <Switch />
+          <Select allowClear options={TRI_BOOL_OPTIONS} placeholder={boolHint(gov, 'require_separate_approver')} />
         </Form.Item>
         <Form.Item
           name="fast_track_enabled"
@@ -92,22 +123,33 @@ export function GovernancePane({ gov, saving, onSave }: {
               </Tooltip>
             </Space>
           }
-          valuePropName="checked"
+          extra={<TriExtra name="fast_track_enabled" note="留空=跟随基座" />}
         >
-          <Switch />
+          <Select allowClear options={TRI_BOOL_OPTIONS} placeholder={boolHint(gov, 'fast_track_enabled')} />
         </Form.Item>
         <Form.Item noStyle shouldUpdate={(a, b) => a.fast_track_enabled !== b.fast_track_enabled}>
           {() =>
-            form.getFieldValue('fast_track_enabled') ? (
+            // 生效开启 = 显式开启 ∨（跟随基座 ∧ 基座开启）
+            (form.getFieldValue('fast_track_enabled') ?? gov?.fast_track_enabled) ? (
               <Row gutter={16}>
                 <Col span={12}>
-                  <Form.Item name="fast_track_timeout_minutes" label="快速档超时（分钟）" extra="0=默认 5 分钟">
-                    <InputNumber min={0} max={1440} style={{ width: '100%' }} />
+                  <Form.Item
+                    name="fast_track_timeout_minutes"
+                    label="快速档超时（分钟）"
+                    extra={<TriExtra name="fast_track_timeout_minutes" note="留空=跟随基座；显式值 [1,1440] 分钟（缺省 5 分钟只属文件基座）" />}
+                  >
+                    <InputNumber min={1} max={1440} style={{ width: '100%' }}
+                      placeholder={baseHint(gov, 'fast_track_timeout_minutes', '')} />
                   </Form.Item>
                 </Col>
                 <Col span={12}>
-                  <Form.Item name="fast_track_max_risk" label="快速档最高风险等级" extra="低于等于该等级走快速档">
-                    <Select options={RISK_OPTIONS} />
+                  <Form.Item
+                    name="fast_track_max_risk"
+                    label="快速档最高风险等级"
+                    extra={<TriExtra name="fast_track_max_risk" note="留空=跟随基座；低于等于该等级走快速档" />}
+                  >
+                    <Select allowClear options={RISK_OPTIONS}
+                      placeholder={baseHint(gov, 'fast_track_max_risk', '')} />
                   </Form.Item>
                 </Col>
               </Row>
@@ -134,10 +176,14 @@ export function GovernancePane({ gov, saving, onSave }: {
               </Tooltip>
             </Space>
           }
-          valuePropName="checked"
-          extra={gov?.chain_allow_execute ? '当前：开闸（链内命令真实执行）' : '当前：关闸（链内 execute 降级留痕，生产缺省）'}
+          extra={
+            <TriExtra name="chain_allow_execute"
+              note={gov?.chain_allow_execute
+                ? '当前生效：开闸（链内命令真实执行）'
+                : '当前生效：关闸（链内 execute 降级留痕，生产缺省）'} />
+          }
         >
-          <Switch />
+          <Select allowClear options={TRI_BOOL_OPTIONS} placeholder={boolHint(gov, 'chain_allow_execute')} />
         </Form.Item>
         <Form.Item
           name="judge_enabled"
@@ -149,9 +195,9 @@ export function GovernancePane({ gov, saving, onSave }: {
               </Tooltip>
             </Space>
           }
-          valuePropName="checked"
+          extra={<TriExtra name="judge_enabled" note="留空=跟随基座" />}
         >
-          <Switch />
+          <Select allowClear options={TRI_BOOL_OPTIONS} placeholder={boolHint(gov, 'judge_enabled')} />
         </Form.Item>
       </Card>
 
@@ -173,10 +219,12 @@ export function GovernancePane({ gov, saving, onSave }: {
               </Tooltip>
             </Space>
           }
-          valuePropName="checked"
-          extra="保存即重建语义面热生效（含候选批量向量化，约数秒）；embedding 端点/模型/维度改 rag.embedding 配置需重启"
+          extra={
+            <TriExtra name="semantic_enabled"
+              note="留空=跟随基座；显式改动保存即重建语义面热生效（含候选批量向量化，约数秒）；embedding 端点/模型/维度改 rag.embedding 配置需重启" />
+          }
         >
-          <Switch />
+          <Select allowClear options={TRI_BOOL_OPTIONS} placeholder={boolHint(gov, 'semantic_enabled')} />
         </Form.Item>
         <Form.Item
           name="semantic_min_score"
@@ -188,9 +236,10 @@ export function GovernancePane({ gov, saving, onSave }: {
               </Tooltip>
             </Space>
           }
-          extra="0=缺省 0.5；范围 [0,1)"
+          extra={<TriExtra name="semantic_min_score" note="留空=跟随基座；范围 [0,1)，0=全命中" />}
         >
-          <InputNumber min={0} max={0.99} step={0.05} style={{ width: 160 }} />
+          <InputNumber min={0} max={0.99} step={0.05} style={{ width: 160 }}
+            placeholder={baseHint(gov, 'semantic_min_score', '')} />
         </Form.Item>
         <Form.Item
           name="websearch_base_url"
@@ -202,12 +251,17 @@ export function GovernancePane({ gov, saving, onSave }: {
               </Tooltip>
             </Space>
           }
-          extra="空=关闭；保存即热生效（boot 期已启用前提下）"
+          extra={<TriExtra name="websearch_base_url" note="留空=显式关闭；↺ 回落文件基座；保存即热生效（boot 期已启用前提下）" />}
         >
-          <Input placeholder="http://searxng.internal:8888" maxLength={200} />
+          <Input placeholder="http://searxng.internal:8888" maxLength={200} allowClear />
         </Form.Item>
-        <Form.Item name="websearch_top_k" label="检索条数" extra="0=缺省 5">
-          <InputNumber min={0} max={20} style={{ width: 160 }} />
+        <Form.Item
+          name="websearch_top_k"
+          label="检索条数"
+          extra={<TriExtra name="websearch_top_k" note="留空=跟随基座；显式值 [1,20]（缺省 5 只属文件基座）" />}
+        >
+          <InputNumber min={1} max={20} style={{ width: 160 }}
+            placeholder={baseHint(gov, 'websearch_top_k', '')} />
         </Form.Item>
       </Card>
       <Typography.Text type="secondary" style={{ fontSize: 12 }}>

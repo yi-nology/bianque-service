@@ -153,7 +153,7 @@ export function TicketsView() {
       ),
     },
     { title: '凭证', dataIndex: 'credential_ref', width: 150, render: (v: string) => <code style={{ fontSize: 12 }}>{v}</code> },
-    { title: 'JQL', dataIndex: 'jql', ellipsis: true, render: (v: string) => v || <Typography.Text type="secondary">内置 created 水位</Typography.Text> },
+    { title: 'JQL', dataIndex: 'jql', width: 220, ellipsis: true, render: (v: string) => v || <Typography.Text type="secondary">内置 created 水位</Typography.Text> },
     { title: '入口', dataIndex: 'entry', width: 90, render: (v: string) => v || 'query' },
     { title: '间隔', dataIndex: 'poll_interval_sec', width: 80, render: (v: number) => `${v}s` },
     { title: '最近轮询', dataIndex: 'last_poll_at', width: 150, render: (v: string) => fmtDateTime(v, '—') },
@@ -190,10 +190,11 @@ export function TicketsView() {
           loading={loading}
           pagination={false}
           size="small"
+          scroll={{ x: 980 }}
           locale={{
             emptyText: (
-              <div style={{ display: 'grid', placeItems: 'center', padding: '20px 0' }}>
-                <BianqueEmpty />
+              <div className="bq-table-empty">
+                <BianqueEmpty size="compact" />
                 <Typography.Text type="secondary" style={{ fontSize: 12 }}>
                   暂无取单源——先到「凭证」页创建 type=jira 实例（base_url/username/api_token）
                 </Typography.Text>

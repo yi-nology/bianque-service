@@ -1,7 +1,7 @@
 // 内置工作流卡（批次一百七十四挂账清偿）：fault/patrol 等引擎代码流以只读卡态在工作流
 // 面显形——它们是会话入口自动路由的引擎编排（非画布链，不可编辑），如实标注防止
 // 「为什么列表里没有巡检链」的误导。定时任务计数与跳转复用 automation 清单视图。
-import { App as AntApp, Button, Card, Col, Row, Space, Tag, Typography } from 'antd';
+import { App as AntApp, Button, Card, Space, Tag, Typography } from 'antd';
 import { ClockCircleOutlined, ThunderboltOutlined } from '@ant-design/icons';
 import { useState } from 'react';
 import type { AutomationView } from '../../types/api';
@@ -73,13 +73,17 @@ export function BuiltinFlowsStrip({
         </Typography.Text>
       }
     >
-      {/* align="stretch"：antd Col 是 display:block ⇒ 不 stretch ⇒ 卡高随描述行数
-          变化（底部按钮行错位，批次四百四五十）。 */}
-      <Row gutter={[8, 8]} align="stretch">
+      {/* 内置流程卡栅格（批次四百六十九）：
+          缺陷本体：Row/Col 固定 md={6}（1/4 宽）⇒ 1280px 视口下每卡仅 ~150px，
+          而标题「故障诊断」（4 字）+「内置·代码流」标签并排占满一行 ⇒ **标题被 antd
+          逐字竖排**（实弹：「故/障/诊/断」四行），且描述被挤成窄条。
+          ⇒ 改 flex 自适应栅格（基准 240px）：宽视口 3 列、窄视口 2/1 列，
+             标题与标签不再被挤到竖排。 */}
+      <div className="bq-flow-grid">
         {BUILT_IN_FLOWS.map((f) => {
           const schedules = automations.filter((a) => a.entry === f.entry && a.enabled).length;
           return (
-            <Col xs={12} md={6} key={f.entry}>
+            <div className="bq-flow-cell" key={f.entry}>
               {/* 等高 + 底部按钮行对齐（批次四百四五十）：各内置流程的描述长短不一
                   （有的两行、有的三行）⇒ 卡体等高后底部按钮行错位 ⇒ body 撑满 +
                   按钮行 `marginTop:'auto'` 贴底。 */}
@@ -89,9 +93,16 @@ export function BuiltinFlowsStrip({
                 styles={{ body: { flex: 1, display: 'flex', flexDirection: 'column' } }}
               >
                 <Space direction="vertical" size={4} style={{ width: '100%' }}>
-                  <Space size={6}>
-                    <b style={{ fontSize: 13 }}>{f.name}</b>
-                    <Tag color="default" style={{ marginInlineEnd: 0, fontSize: 11, lineHeight: '16px' }}>内置 · 代码流</Tag>
+                  {/* 标题行：标题不换行（nowrap）+ 标签可收缩 ⇒ 窄列下标题保持
+                      整词一行，标签被压缩而不是把标题挤成竖排。 */}
+                  <Space size={6} style={{ width: '100%', flexWrap: 'nowrap' }}>
+                    <b style={{ fontSize: 13, whiteSpace: 'nowrap', flexShrink: 0 }}>{f.name}</b>
+                    <Tag
+                      color="default"
+                      style={{ marginInlineEnd: 0, fontSize: 11, lineHeight: '16px', minWidth: 0, overflow: 'hidden' }}
+                    >
+                      内置 · 代码流
+                    </Tag>
                   </Space>
                   <Typography.Text type="secondary" style={{ fontSize: 11 }}>{f.desc}</Typography.Text>
                   <Space size={8} wrap style={{ marginTop: 'auto' }}>
@@ -129,10 +140,10 @@ export function BuiltinFlowsStrip({
                   </Space>
                 </Space>
               </Card>
-            </Col>
+            </div>
           );
         })}
-      </Row>
+      </div>
     </Card>
   );
 }

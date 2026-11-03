@@ -5,7 +5,7 @@
 //
 // ⭐ 断线重连要**重新换票**：票据一次性且 60s 过期，重连时拿旧票必被拒
 // （「票据无效或已使用」）。所以重连流程是「换票 → 连」，不是「拿旧票连」。
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { issueTerminalTicket, terminalWsURL } from '../../../api/terminal';
 import type { TerminalTarget } from '../../../api/terminal';
 import { errMsg } from '../../../api/client';
@@ -85,7 +85,8 @@ export function useTerminalSession(sessionID: string): UseTerminalSession {
     void issueTerminalTicket(sessionIDRef.current, target)
       .then((tk) => {
         if (!aliveRef.current) return;
-        const ws = new WebSocket(terminalWsURL(tk.ticket));
+        // ws_path 用服务端返回的（路径单源在后端，见 api/terminal.ts 注释）。
+        const ws = new WebSocket(terminalWsURL(tk.ticket, tk.ws_path));
         wsRef.current = ws;
 
         ws.onopen = () => {
@@ -171,5 +172,19 @@ export function useTerminalSession(sessionID: string): UseTerminalSession {
     };
   }, []);
 
-  return { session: { status, error, exitCode }, connect, disconnect, sendInput, sendResize, setSink };
+  // ⚠️ 返回值**必须稳定引用**（批次四百七十一）：此前直接返回**新对象字面量**
+  // ⇒ 每次渲染都是新引用 ⇒ 消费方写 `useEffect(..., [term])` 时**每次渲染都跑 cleanup**
+  //   （TerminalTab 的「卸载时清 sink」effect）⇒ **sink 被反复清空** ⇒
+  //   WS 收到的 output 帧在写进 xterm 前就被丢弃。
+  //   实弹症状：终端状态「已连接」、按钮变「断开」，但**屏幕上���个字符都没有**
+  //   （探针实证：output 帧到达时 hasSink=false）。
+  // ⇒ 这里用 useMemo 把引用钉住（session 变化时更新，其余字段是稳定回调）。
+  const session = useMemo(
+    () => ({ status, error, exitCode }),
+    [status, error, exitCode],
+  );
+  return useMemo(
+    () => ({ session, connect, disconnect, sendInput, sendResize, setSink }),
+    [session, connect, disconnect, sendInput, sendResize, setSink],
+  );
 }

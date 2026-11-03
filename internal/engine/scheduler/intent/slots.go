@@ -97,7 +97,7 @@ func docSeekingCue(lower string) (string, bool) {
 }
 
 // stayContinuationCues 追问延续构式族（批次三百三十八追加一，sess-1013-d58e4c6v
-// 实弹：钉 imports/kylin-insight-analyst 后追问「这些 pod 为什么是这个运行状态？
+// 实弹：钉 imports/obs-insight-analyst 后追问「这些 pod 为什么是这个运行状态？
 // 有没有什么异常，帮我分析下原因」被 2 字泛词「异常」（P1 fault-diagnosis）仲裁
 // 翻案进主机故障链且锚点改绑——LLM 带全量历史的判定〔stay 0.88/复测轮转派
 // k8s-health 0.95 两形态实弹〕是高信息量判定，话题内的诊断措辞是句子成分不是换域

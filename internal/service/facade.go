@@ -31,6 +31,7 @@ package service
 import (
 	"git.enjoye.top/enjoydream/bianque/internal/service/alert"
 	"git.enjoye.top/enjoydream/bianque/internal/service/approval"
+	"git.enjoye.top/enjoydream/bianque/internal/service/asset"
 	"git.enjoye.top/enjoydream/bianque/internal/service/audit"
 	"git.enjoye.top/enjoydream/bianque/internal/service/automation"
 	"git.enjoye.top/enjoydream/bianque/internal/service/chain"
@@ -69,6 +70,8 @@ type ArtifactView = content.ArtifactView
 type AttachmentConfig = content.AttachmentConfig
 type AttachmentMeta = content.AttachmentMeta
 type AttachmentSvc = content.AttachmentSvc
+type AssetNlDraft = asset.AssetNlDraft
+type AssetSvc = asset.AssetSvc
 type AuditEntry = audit.AuditEntry
 type AuditForwardConfig = audit.AuditForwardConfig
 type AuditSvc = audit.AuditSvc
@@ -239,6 +242,7 @@ var NewAlertSvc = alert.NewAlertSvc
 var NewApprovalSecret = approval.NewApprovalSecret
 var NewApprovalSvc = approval.NewApprovalSvc
 var NewArtifactSvc = content.NewArtifactSvc
+var NewAssetSvc = asset.NewAssetSvc
 var NewAttachmentSvc = content.NewAttachmentSvc
 var NewAuditSvc = audit.NewAuditSvc
 var NewAutomationSvc = automation.NewAutomationSvc

@@ -290,7 +290,7 @@ func TestSemanticQueryInstructionPrefix(t *testing.T) {
 // TestSemanticYieldsToExplicitDomainKeyword 显式域词一致性（第四处同语义，2026-10-12
 // sess-1012-4uv5fmqv 实弹回归钉）：输入显式点名某条目 route_keyword 复合短语时，语义面
 // 近邻即便过线且指向**其他**条目也必须让位——落确定性面由显式域词优先层路由到属主。
-// 实弹形态：「Kylin Insights查询：…」被 cosine 0.66 劫去 k8s-health 弹十一集群反问墙。
+// 实弹形态：「可观测平台查询：…」被 cosine 0.66 劫去 k8s-health 弹十一集群反问墙。
 func TestSemanticYieldsToExplicitDomainKeyword(t *testing.T) {
 	r, reg := newSemanticRouter(t, nil, 0.5)
 	const owner = "specialists/k8s-health" // 「k8s集群诊断」属主（seed 实表）

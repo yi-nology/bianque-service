@@ -85,7 +85,9 @@ export function AuditLogsView() {
       render: (v: string) => <Tag color={ACTION_COLOR[v.split('.')[0]] ?? 'default'}>{v}</Tag>,
     },
     {
+      // 列宽契约（批次四百七十二）：弹性列必须有显式 width，否则窄容器里被压成 0 宽。
       title: '资源',
+      width: 220,
       ellipsis: true,
       render: (_, r) => (r.resource_type ? `${r.resource_type}:${r.resource_id}` : r.resource_id || '-'),
     },
@@ -135,6 +137,7 @@ export function AuditLogsView() {
         columns={columns}
         dataSource={items}
         pagination={false}
+        scroll={{ x: 850 }}
         expandable={{
           expandedRowRender: (r) => (
             <div style={{ fontSize: 12 }}>

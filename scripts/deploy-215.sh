@@ -25,23 +25,32 @@ DIR="${BQ_DEPLOY_DIR:-/opt/bianque}"
 # 下一跳（它经 10.10.40.254 路由该段）⇒ 经跳板可达。
 # ⇒ 纪律：「不可达」是**相对某条路径**的结论；发版脚本要能表达**多条路径**。
 JUMP="${BQ_DEPLOY_JUMP:-}"
-# BQ_DEPLOY_CONNECT_TIMEOUT：SSH 连接/握手超时（秒；缺省 15）。
+# BQ_DEPLOY_CONNECT_TIMEOUT：SSH 连接/握手超时（秒；缺省 40）。
 #
 # ⭐ 为什么要有它（2026-10-29 实弹）：215 的宿主用户态负载高时，**sshd 会话前
 # 握手慢**——TCP 已连上但 banner 迟迟不来，15s 超时把它判成「连不上」，于是
 # 误判成「主机下线」。实测：同一条路径 ConnectTimeout=15 失败、=40 成功
 # （`Authenticated to 10.44.129.215 (via proxy) using "publickey"`）。
 # ⇒ 超时值不够大会把「慢」误读成「断」，白丢一次排障窗口。
-CONN_TIMEOUT="${BQ_DEPLOY_CONNECT_TIMEOUT:-15}"
+# ⇒ 缺省抬到 40：**显式 -o ConnectTimeout 会盖掉 ~/.ssh/config 里的同名项**，
+#   这里给的值就是最终生效值（给 15 就等于主动踩「慢握手=宕机」那个坑）。
+CONN_TIMEOUT="${BQ_DEPLOY_CONNECT_TIMEOUT:-40}"
 if [ -n "${JUMP}" ]; then
   SSH="ssh -o ProxyJump=${JUMP} -o ConnectTimeout=${CONN_TIMEOUT} ${REMOTE}"
   # RSYNC_RSH 环境变量携带 ssh 参数（-e 拼多参数会被 rsync 当源路径，实弹在案）
   export RSYNC_RSH="ssh -o ProxyJump=${JUMP} -o ConnectTimeout=${CONN_TIMEOUT}"
   echo "── 跳板：${JUMP}（连接超时 ${CONN_TIMEOUT}s）"
 else
-  SSH="ssh -o ProxyJump=none -o ConnectTimeout=${CONN_TIMEOUT} ${REMOTE}"
+  # ⚠️ 缺省**不要**再传 `-o ProxyJump=none`（2026-10-29 实弹修正）：
+  #   那个写法会**抹掉** ~/.ssh/config 里 215 的 ProxyJump ⇒ 本机网段无 10.44 路由时
+  #   必 Connection refused（脚本原本的「缺省=直连」在本机视角根本不成立）。
+  #   改成让 ssh 自己读 config（config 的 `Host 215 10.44.129.215` 块已配子网
+  #   路由器跳板），并把**实际生效**的跳板打出来排障。
+  SSH="ssh -o ConnectTimeout=${CONN_TIMEOUT} ${REMOTE}"
   # RSYNC_RSH 环境变量携带 ssh 参数（-e 拼多参数会被 rsync 当源路径，实弹在案）
-  export RSYNC_RSH="ssh -o ProxyJump=none -o ConnectTimeout=${CONN_TIMEOUT}"
+  export RSYNC_RSH="ssh -o ConnectTimeout=${CONN_TIMEOUT}"
+  EFFECTIVE_JUMP="$(ssh -G -o ConnectTimeout=1 ${REMOTE} 2>/dev/null | awk '/^proxyjump /{print $2; exit}')"
+  echo "── 跳板：${EFFECTIVE_JUMP:-（无，直连）}（连接超时 ${CONN_TIMEOUT}s；来自 BQ_DEPLOY_JUMP 或 ssh config）"
 fi
 
 MODE="rsync"; SYNC_EXPERTS=0

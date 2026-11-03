@@ -273,7 +273,9 @@ export function MemoryView() {
       ),
     },
     {
+      // 列宽契约（批次四百七十二）：弹性列必须有显式 width，否则窄容器里被压成 0 宽。
       title: '事实 / 决策',
+      width: 300,
       ellipsis: true,
       render: (_, r) => (
         <>
@@ -431,11 +433,12 @@ export function MemoryView() {
         loading={loading}
         columns={columns}
         dataSource={items}
+        scroll={{ x: 900 }}
         pagination={{ current: page, pageSize: 50, total, showSizeChanger: false, onChange: (p) => { setPage(p); void load(p); } }}
         locale={{
           emptyText: (
-            <div style={{ display: 'grid', placeItems: 'center', padding: '20px 0' }}>
-              <BianqueEmpty />
+            <div className="bq-table-empty">
+              <BianqueEmpty size="compact" />
               <Typography.Text type="secondary" style={{ fontSize: 12 }}>
                 暂无记忆——会话成功终稿蒸馏与人工补录在此沉淀
               </Typography.Text>

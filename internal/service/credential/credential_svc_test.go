@@ -48,11 +48,11 @@ func TestCredentialSvcCreateAndAudit(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 
-	row, err := svc.Create(ctx, "ssh", "kylin-39", map[string]string{"address": "10.1.1.39", "username": "ops"}, nil, "tester", "", "", adminViewerOf())
+	row, err := svc.Create(ctx, "ssh", "host-01", map[string]string{"address": "10.1.1.39", "username": "ops"}, nil, "tester", "", "", adminViewerOf())
 	if err != nil {
 		t.Fatalf("create: %v", err)
 	}
-	if row.Name != "kylin-39" || !row.Enabled {
+	if row.Name != "host-01" || !row.Enabled {
 		t.Fatalf("行形态异常: %+v", row)
 	}
 	// 审计事件落库
@@ -61,7 +61,7 @@ func TestCredentialSvcCreateAndAudit(t *testing.T) {
 		t.Fatalf("审计事件异常: %v %v", err, events)
 	}
 	// 重名 → ErrDuplicate（handler 映射 409）
-	if _, err := svc.Create(ctx, "ssh", "kylin-39", map[string]string{"address": "x", "username": "y"}, nil, "t", "", "", adminViewerOf()); !errors.Is(err, credentials.ErrDuplicate) {
+	if _, err := svc.Create(ctx, "ssh", "host-01", map[string]string{"address": "x", "username": "y"}, nil, "t", "", "", adminViewerOf()); !errors.Is(err, credentials.ErrDuplicate) {
 		t.Fatalf("应 ErrDuplicate: %v", err)
 	}
 	// 未知类型上抛
@@ -78,11 +78,11 @@ func TestCredentialSvcTestDegrades(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 
-	if _, err := svc.Create(ctx, "ssh", "kylin-39", map[string]string{"address": "10.1.1.39", "username": "ops"}, nil, "t", "", "", adminViewerOf()); err != nil {
+	if _, err := svc.Create(ctx, "ssh", "host-01", map[string]string{"address": "10.1.1.39", "username": "ops"}, nil, "t", "", "", adminViewerOf()); err != nil {
 		t.Fatal(err)
 	}
 	// pool=nil：ssh 可测试但设施不可用 → Supported=true, OK=false
-	res, err := svc.Test(ctx, "kylin-39", "t")
+	res, err := svc.Test(ctx, "host-01", "t")
 	if err != nil || !res.Supported || res.OK || res.Reason == "" {
 		t.Fatalf("nil pool 降级异常: %+v %v", res, err)
 	}
@@ -109,11 +109,11 @@ func TestCredentialSvcDeleteStagedHint(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 
-	if _, err := svc.Create(ctx, "ssh", "kylin-39", map[string]string{"address": "10.1.1.39", "username": "ops"}, nil, "t", "", "", adminViewerOf()); err != nil {
+	if _, err := svc.Create(ctx, "ssh", "host-01", map[string]string{"address": "10.1.1.39", "username": "ops"}, nil, "t", "", "", adminViewerOf()); err != nil {
 		t.Fatal(err)
 	}
 	// 未装配 Stager：staged_servers 为空但不报错
-	staged, err := svc.Delete(ctx, "kylin-39", "t")
+	staged, err := svc.Delete(ctx, "host-01", "t")
 	if err != nil || len(staged) != 0 {
 		t.Fatalf("delete: %v %v", staged, err)
 	}

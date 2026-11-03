@@ -89,10 +89,20 @@ export function ApprovalsView() {
         rowKey="approval_id"
         loading={loading}
         dataSource={rows}
+        // 列宽契约（批次四百六十九）：
+        // ① tableLayout="fixed"：rc-table 只在列定义有 ellipsis 时才切 fixed 布局
+        //    ⇒ 否则声明宽度只是建议、实际由浏览器按内容分配（此前「决策」列被压到
+        //    29px，表头竖排成「决」「策」，实弹）。
+        // ② scroll.x 下限 = 各列宽之和 980（含展开列 48）：窄屏横向滚动，而不是把某列
+        //    压成 0 宽。
+        tableLayout="fixed"
+        scroll={{ x: 980 }}
         locale={{
           emptyText: (
-            <div style={{ padding: '24px 0' }}>
-              <BianqueEmpty />
+            // 空态紧凑化（批次四百六十九）：此前 padding 24px + 插画 104px 高
+            // ⇒ 空态区高 ~180px，而文案无对齐 ⇒ 插画与文字基线错位。⇒ 居中紧凑排布。
+            <div className="bq-table-empty">
+              <BianqueEmpty size="compact" />
               <Typography.Text type="secondary">
                 {tab === 'pending' ? '当前没有待审批的高危操作' : '暂无记录'}
               </Typography.Text>
@@ -123,14 +133,14 @@ export function ApprovalsView() {
             title: '创建时间',
             dataIndex: 'created_at',
             key: 'created',
-            width: 150,
+            width: 130,
             render: (v: string) => <span className="mono" style={{ fontSize: 12 }}>{fmtDateTime(v)}</span>,
           },
           {
             title: '操作类型',
             dataIndex: 'request_type',
             key: 'request_type',
-            width: 130,
+            width: 110,
             // 人话化展示位（request_type 开放枚举：已知映射+原值兜底），原值留 Tooltip
             render: (v: string) =>
               v ? (
@@ -141,12 +151,12 @@ export function ApprovalsView() {
                 '-'
               ),
           },
-          { title: '风险', dataIndex: 'risk_level', key: 'risk', width: 100, render: (v: number) => <RiskTag level={v} /> },
+          { title: '风险', dataIndex: 'risk_level', key: 'risk', width: 72, render: (v: number) => <RiskTag level={v} /> },
           {
             title: '审批单号',
             dataIndex: 'approval_id',
             key: 'approval_id',
-            width: 200,
+            width: 160,
             render: (v: string) => (
               <Tooltip title={v}>
                 <Typography.Text
@@ -162,7 +172,7 @@ export function ApprovalsView() {
           {
             title: '会话',
             key: 'session',
-            width: 180,
+            width: 140,
             // 全站会话口径 = case 短码（与会话列表一致）；跳转仍按 session_id
             render: (_, r) => {
               const label = r.case_id || r.session_id;
@@ -182,7 +192,7 @@ export function ApprovalsView() {
             title: '状态',
             dataIndex: 'status',
             key: 'status',
-            width: 110,
+            width: 92,
             render: (v: string, r) => {
               if (v === 'pending' && r.l4_first_at) {
                 return (
@@ -199,9 +209,17 @@ export function ApprovalsView() {
           {
             title: '决策',
             key: 'decision',
+            // 列宽契约（批次四百六十九）：本列**无 width** ⇒ 容器（828px）不足各列
+            // width 之和时，浏览器压缩最后一列到 29px ⇒ 表头「决策」竖排成「决」「策」
+            // （实弹）。⇒ 给显式宽度 + 内容省略（完整值走 Tooltip）。
+            width: 228,
             render: (_, r) =>
               r.decided_by ? (
-                <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                <Typography.Text
+                  type="secondary"
+                  style={{ fontSize: 12 }}
+                  ellipsis={{ tooltip: r.decision_note ? `${r.decided_by} · ${r.decision_note}` : r.decided_by }}
+                >
                   {r.decided_by === 'system_policy' ? (
                     <Tooltip title="按会话执行方式自动批准（低风险放行），与人工决策同等留痕">
                       <Tag color="blue" style={{ marginRight: 4 }}>

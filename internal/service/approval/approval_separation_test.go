@@ -14,6 +14,7 @@ import (
 
 	ekiterrors "github.com/oekit/pkg/errors"
 
+	"git.enjoye.top/enjoydream/bianque/internal/auth"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"github.com/yi-nology/agent-harness/eventbus"
 	"github.com/yi-nology/agent-harness/protocol"
@@ -27,7 +28,7 @@ func separationFixture(t *testing.T) *ApprovalSvc {
 	}
 	sqlDB, _ := db.DB()
 	sqlDB.SetMaxOpenConns(1)
-	if err := db.AutoMigrate(&model.Session{}, &model.SessionInput{}, &model.SessionTarget{}, &model.CaseStep{}, &model.Approval{}, &model.Event{}); err != nil {
+	if err := db.AutoMigrate(&model.Session{}, &model.SessionInput{}, &model.SessionTarget{}, &model.CaseStep{}, &model.Approval{}, &model.Event{}, &model.User{}); err != nil {
 		t.Fatal(err)
 	}
 	return NewApprovalSvc(db, eventbus.New(), time.Minute, "test-secret")
@@ -61,6 +62,13 @@ func TestRequireSeparateApprover(t *testing.T) {
 	ctx := context.Background()
 	svc := separationFixture(t)
 	svc.SetRequireSeparateApprover(true)
+
+	// 「bob 能批 alice 的单」在真实系统里有个前提：**bob 是 admin**（非 admin
+	// 登录用户仅可决策本人提审的审批单——handler 面属主闸）。批次四百七十把这条
+	// 前提落成可判定的不变量（分离闸下候选决策人 = admin 集合 \ {提审人}），
+	// 候选集为空 ⇒ 提审即拒（早失败，不让会话空转到超时）⇒ 本用例须先备好
+	// 第二审批人，否则 alice 的提审会在 Submit 就被拒（测不到决策面）。
+	seedDecider(t, svc, "bob", auth.RoleAdmin, false)
 
 	// 提审人 alice 自己 approve → 403 拦截。
 	id := separationSubmit(t, svc, "case-sep1", "alice")

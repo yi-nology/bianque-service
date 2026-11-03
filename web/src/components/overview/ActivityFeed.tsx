@@ -1,5 +1,7 @@
 // 总览实时活动流卡（洞察面中卡）：SSE 连接状态点 + 事件行列表，行点击直达会话。
-import { Card, Col, List, Tooltip } from 'antd';
+// 根元素用 .bq-insight-cell（flex 单元）而非 antd Col——洞察面改为 flex 自适应
+// 栅格后，末行卡片靠 flex-grow 撑满（Col 固定跨度做不到，批次四百六十九）。
+import { Card, List, Tooltip } from 'antd';
 import { fmtRelative } from '../../utils/datetime';
 import type { ActivityItemView } from '../../types/api/overview';
 import { ACTIVITY_LABELS } from './overviewConstants';
@@ -25,7 +27,7 @@ function ActivityRowView({ e, onOpen }: { e: ActivityItemView; onOpen: (id: stri
 export function ActivityFeed(props: { items: ActivityItemView[]; connected: boolean; onOpen: (id: string) => void }) {
   const { items, connected, onOpen } = props;
   return (
-    <Col xs={24} md={9}>
+    <div className="bq-insight-cell">
       <Card
         size="small"
         style={{ height: '100%' }}
@@ -50,6 +52,6 @@ export function ActivityFeed(props: { items: ActivityItemView[]; connected: bool
           renderItem={(e) => <ActivityRowView e={e} onOpen={onOpen} />}
         />
       </Card>
-    </Col>
+    </div>
   );
 }

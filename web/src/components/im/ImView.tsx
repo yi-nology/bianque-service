@@ -236,7 +236,7 @@ export function ImView() {
           <Tag>私聊</Tag>
         ),
     },
-    { title: '扁鹊会话', dataIndex: 'session_id', ellipsis: true, render: (v: string) => <Typography.Text code>{v}</Typography.Text> },
+    { title: '扁鹊会话', dataIndex: 'session_id', width: 180, ellipsis: true, render: (v: string) => <Typography.Text code>{v}</Typography.Text> },
     { title: '身份', dataIndex: 'creator', width: 130 },
     { title: '最近活跃', dataIndex: 'updated_at', width: 160, render: (v: string) => fmtDateTime(v) },
   ];
@@ -347,6 +347,7 @@ export function ImView() {
             rowKey="id"
             columns={bindColumns}
             dataSource={bindings}
+            scroll={{ x: 760 }}
             pagination={{ pageSize: 20, showSizeChanger: false, hideOnSinglePage: true }}
             locale={{
               emptyText: (
@@ -411,11 +412,12 @@ export function ImView() {
             )}
             <Table
               size="small"
+              scroll={{ x: 560 }}
               rowKey={(r) => `${r.at}-${r.subject}`}
               columns={[
                 { title: '时间', dataIndex: 'at', width: 160, render: (v: string) => fmtDateTime(v) },
                 { title: '对象', dataIndex: 'subject', width: 140 },
-                { title: '回投内容', dataIndex: 'text', ellipsis: true },
+                { title: '回投内容', dataIndex: 'text', width: 260, ellipsis: true },
               ]}
               dataSource={outbox}
               pagination={{ pageSize: 10, showSizeChanger: false }}

@@ -106,7 +106,8 @@ export function EvalsView() {
     { title: '状态', dataIndex: 'status', width: 100, render: statusTag },
     { title: '进度', width: 90, render: (_, r) => `${r.done}/${r.total}` },
     { title: '路由命中', dataIndex: 'route_hits', width: 90 },
-    { title: '备注', dataIndex: 'note', ellipsis: true },
+    // 列宽契约（批次四百七十二）：弹性列必须有显式 width，否则窄容器里被压成 0 宽。
+    { title: '备注', dataIndex: 'note', width: 240, ellipsis: true },
     { title: '更新', dataIndex: 'updated_at', width: 150, render: (t: string) => fmtDateTime(t) },
     {
       title: '操作',
@@ -139,7 +140,7 @@ export function EvalsView() {
     { title: 'tokens(P/C)', width: 120, render: (_, c) => `${c.prompt_tokens}/${c.completion_tokens}` },
     { title: 'LLM 次数', dataIndex: 'llm_calls', width: 90 },
     { title: 'cost', dataIndex: 'cost_usd', width: 90, render: (v: number) => `$${(v || 0).toFixed(4)}` },
-    { title: '备注', dataIndex: 'error', ellipsis: true },
+    { title: '备注', dataIndex: 'error', width: 240, ellipsis: true },
   ];
 
   return (
@@ -156,6 +157,7 @@ export function EvalsView() {
         rowKey="id"
         size="small"
         style={{ marginBottom: 20 }}
+        scroll={{ x: 700 }}
         footer={() => `共 ${sets.length} 个案例集`}
         dataSource={sets}
         pagination={false}
@@ -176,6 +178,7 @@ export function EvalsView() {
         ]}
       />
       <Table<EvalRunView>
+        scroll={{ x: 1000 }}
         rowKey="id"
         size="small"
         loading={runsRes.loading}

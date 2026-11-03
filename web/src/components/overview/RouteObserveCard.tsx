@@ -2,7 +2,7 @@
 // intent_routed 轨道分布（确定性轨/通用轨=双轨分界「有无确定性承接」）+ 误路由纠偏
 // 信号计数（反问挂起/词面仲裁翻案/词面兜底落点）。误路由无 ground truth——本卡显形
 // 纠偏面原料，非结论数字；no_track 为批 196 部署前的存量事件诚实留痕。
-import { Card, Col, Space, Tag, Typography } from 'antd';
+import { Card, Space, Tag, Typography } from 'antd';
 import type { OverviewRouteStatsView } from '../../types/api';
 
 // 命中层人话化（与 IntentRouteCard SOURCE_PLAIN 词表同源，此处取短标签）。
@@ -25,7 +25,7 @@ const SOURCE_LABEL: Record<string, string> = {
 export function RouteObserveCard(props: { route: OverviewRouteStatsView }) {
   const r = props.route;
   return (
-    <Col xs={24} md={8}>
+    <div className="bq-insight-cell">
       <Card size="small" title="路由观察" style={{ height: '100%' }}>
         {r.total === 0 ? (
           <Typography.Text type="secondary">窗口内无路由记录</Typography.Text>
@@ -57,6 +57,6 @@ export function RouteObserveCard(props: { route: OverviewRouteStatsView }) {
           </Space>
         )}
       </Card>
-    </Col>
+    </div>
   );
 }

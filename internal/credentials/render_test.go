@@ -6,7 +6,7 @@ import (
 )
 
 func TestRenderSSHHost(t *testing.T) {
-	out, err := renderSSHHost("kylin-39", map[string]string{
+	out, err := renderSSHHost("host-01", map[string]string{
 		"address": "10.1.1.39", "port": "22", "username": "ops",
 		"private_key": "PEM", "via": "jump",
 	}, "/abs/staging")
@@ -14,8 +14,8 @@ func TestRenderSSHHost(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, want := range []string{
-		"Host kylin-39", "HostName 10.1.1.39", "Port 22", "User ops",
-		"IdentityFile /abs/staging/keys/kylin-39.pem", "IdentitiesOnly yes",
+		"Host host-01", "HostName 10.1.1.39", "Port 22", "User ops",
+		"IdentityFile /abs/staging/keys/host-01.pem", "IdentitiesOnly yes",
 		"ProxyJump jump", "StrictHostKeyChecking accept-new",
 	} {
 		if !strings.Contains(out, want) {

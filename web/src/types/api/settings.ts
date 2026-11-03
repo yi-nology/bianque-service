@@ -115,8 +115,9 @@ export interface GovernanceSettingsView {
   require_separate_approver: boolean;
   // 快速通道（低风险短超时档）
   fast_track_enabled: boolean;
+  // 写面 [1,1440] 分钟；缺省 5 分钟只属于文件基座
   fast_track_timeout_minutes: number;
-  // 走快速档的最高风险等级（1=仅 LOW）
+  // 走快速档的最高风险等级（1=仅 LOW；写面 [1,4]）
   fast_track_max_risk: number;
   // 诊断链与合议
   chain_allow_execute: boolean;
@@ -124,7 +125,7 @@ export interface GovernanceSettingsView {
   judge_enabled: boolean;
   // 通知推送
   notify_url: string;
-  // wecom|dingtalk|feishu|raw
+  // wecom|dingtalk|feishu|raw（显式空串非法——「缺省 wecom」只属于文件基座）
   notify_channel: string;
   // 控制台外网前缀（决策回链）
   notify_base_url: string;
@@ -138,33 +139,35 @@ export interface GovernanceSettingsView {
   step_timeout_seconds: number;
   // 语义路由与公开检索（批次二百；embedding 端点本身=rag.embedding conf 段，改端点须重启）
   semantic_enabled: boolean;
-  // cosine 命中下限（0=缺省 0.5）
+  // cosine 命中下限 [0,1)；显式 0=全命中（关闭过滤）——「0=缺省 0.5」仅指文件基座未配
   semantic_min_score: number;
   // SearXNG 实例地址（空=关闭概念类调研）
   websearch_base_url: string;
-  // 检索条数（0=缺省 5）
+  // 检索条数（写面 [1,20]；「缺省 5」仅指文件基座未配）
   websearch_top_k: number;
+  // 被 DB 覆盖层钉住的字段名（json 键名）；空=全部回落文件基座
+  overridden_fields?: string[];
 }
 
 export interface UpdateGovernanceSettingsReq {
-  // 全量表单语义：数值 0 / 字符串空串 = 回落文件基座该字段。
-  approval_timeout_minutes: number;
-  require_separate_approver: boolean;
-  fast_track_enabled: boolean;
-  fast_track_timeout_minutes: number;
-  fast_track_max_risk: number;
-  chain_allow_execute: boolean;
-  judge_enabled: boolean;
-  notify_url: string;
-  notify_channel: string;
-  notify_base_url: string;
-  session_reports: boolean;
-  session_timeout_minutes: number;
-  step_timeout_seconds: number;
-  semantic_enabled: boolean;
-  semantic_min_score: number;
-  websearch_base_url: string;
-  websearch_top_k: number;
+  // 三态语义：optional 缺席=回落文件基座该字段；显式 0 / 空串 = 该值本身（0 不再兼任「回落」信号）。
+  approval_timeout_minutes?: number;
+  require_separate_approver?: boolean;
+  fast_track_enabled?: boolean;
+  fast_track_timeout_minutes?: number;
+  fast_track_max_risk?: number;
+  chain_allow_execute?: boolean;
+  judge_enabled?: boolean;
+  notify_url?: string;
+  notify_channel?: string;
+  notify_base_url?: string;
+  session_reports?: boolean;
+  session_timeout_minutes?: number;
+  step_timeout_seconds?: number;
+  semantic_enabled?: boolean;
+  semantic_min_score?: number;
+  websearch_base_url?: string;
+  websearch_top_k?: number;
 }
 
 export interface UpdateGovernanceSettingsView {

@@ -92,6 +92,8 @@ func (s *Searxng) UpdateEndpoint(baseURL string, topK int) {
 	next.BaseURL = strings.TrimRight(strings.TrimSpace(baseURL), "/")
 	s.inner = &next
 	if topK > 0 {
+		// 防御（批次四百七十二）：写面（UpdateGovernance）已拒 top_k<1，
+		// 这里只拦非治理面直调。0 不再是「缺省」信号——缺省归一在 govBase。
 		s.DefaultTopK = topK
 	}
 }

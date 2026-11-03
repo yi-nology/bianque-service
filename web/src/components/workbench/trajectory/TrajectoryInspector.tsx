@@ -16,6 +16,16 @@ const KIND_LABEL: Record<TrajectoryRow['kind'], string> = {
   system: '系统',
 };
 
+/** 事件级别的人话（批次四百七十二）：此前直显英文枚举（info/warn/error/debug）。 */
+const LEVEL_LABEL: Record<string, string> = {
+  info: '信息',
+  debug: '调试',
+  warn: '警告',
+  warning: '警告',
+  error: '错误',
+  fatal: '致命',
+};
+
 export function TrajectoryInspector({ row }: { row: TrajectoryRow | null }) {
   const [showPayload, setShowPayload] = useState(false);
   if (!row) {
@@ -47,12 +57,18 @@ export function TrajectoryInspector({ row }: { row: TrajectoryRow | null }) {
           </>
         ) : null}
         <dt>级别</dt>
-        <dd>{row.level}</dd>
+        {/* ⚠️ 人话化（批次四百七十二）：此前直接显 `row.level` ⇒ 英文枚举
+            （info/warn/error/debug）怼到运维脸上 ⇒ 翻成中文。 */}
+        <dd>{LEVEL_LABEL[row.level] ?? row.level}</dd>
         <dt>事件</dt>
+        {/* ⚠️ 内部事件 ID 对运维无用但排障必需 ⇒ **默认折叠**成「1 条 / N 条合成」，
+            展开才见 ID（可复制去查日志）。
+            此前单条时直接显裸 ID ⇒ 「事件 51」看着像随机数（实弹）。 */}
         <dd>
-          {row.eventIds.length > 1
-            ? `${row.eventIds.length} 条合成（${row.eventIds.join(', ')}）`
-            : String(row.eventIds[0] ?? '—')}
+          <details className="traj-inspector-ids">
+            <summary>{row.eventIds.length > 1 ? `${row.eventIds.length} 条合成（展开看 ID）` : '1 条（展开看 ID）'}</summary>
+            <div className="traj-inspector-id-list mono">{row.eventIds.join(', ') || '—'}</div>
+          </details>
         </dd>
       </dl>
       {row.detail ? (

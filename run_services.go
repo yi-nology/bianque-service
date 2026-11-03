@@ -326,6 +326,10 @@ func setupSessionsPlane(rootCtx context.Context, cfg *conf.Config, app *bootstra
 	})
 	// 分离的两半：决策面拦自批（approval_svc.Decide）+ 策略面钳制（人为会话强制 confirm，
 	// 堵「自选 auto/full 让系统代批」的绕行——实弹审计 Critical）。机器身份会话不受钳制。
+	//
+	// ⚠️ 此处给的是**文件基座值**；DB 覆盖层（治理页改开关）的生效值在会话服务创建之后
+	// 由 settingsSvc.AttachApprovalSeparation 首推覆盖（run.go）⇒ 两个执行面最终拿到
+	// 同一个 base⊕DB 值，勿在此处再写第二套来源。
 	sessions.SetEnforceHumanConfirm(cfg.Approval.RequireSeparateApprover)
 	// dispatcher 的 ctx 需携带 obsx 可观测 callbacks（编排内的 LLM usage/trace 依赖它），
 	// 见 background.go startAll 的 dispatcher 传入 obsCtx。max_inflight=单副本在飞编排

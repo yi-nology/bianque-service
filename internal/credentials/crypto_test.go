@@ -13,14 +13,14 @@ func TestSealOpenRoundtrip(t *testing.T) {
 	if err != nil {
 		t.Fatalf("加载失败: %v", err)
 	}
-	enc, err := k.Seal("kylin-39", "ssh", []byte(`{"address":"10.0.0.1"}`))
+	enc, err := k.Seal("host-01", "ssh", []byte(`{"address":"10.0.0.1"}`))
 	if err != nil {
 		t.Fatalf("Seal: %v", err)
 	}
 	if strings.Contains(enc, "10.0.0.1") {
 		t.Fatal("密文泄露明文")
 	}
-	pt, err := k.Open("kylin-39", "ssh", enc)
+	pt, err := k.Open("host-01", "ssh", enc)
 	if err != nil || string(pt) != `{"address":"10.0.0.1"}` {
 		t.Fatalf("Open: %v %s", err, pt)
 	}

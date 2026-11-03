@@ -115,7 +115,7 @@ export function CredentialFormModal({ open, type, initial, prefill, refOptions, 
             },
           ]}
         >
-          <Input placeholder="如 kylin-39 / prod-cluster" disabled={!!initial} />
+          <Input placeholder="如 host-01 / prod-cluster" disabled={!!initial} />
         </Form.Item>
         {type.fields.map((f) => (
           <Form.Item key={f.name} label={f.title + (f.required ? ' *' : '')} extra={f.help} name={['fields', f.name]} valuePropName={f.kind === 'bool' ? 'checked' : 'value'}>

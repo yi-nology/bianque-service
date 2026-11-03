@@ -44,7 +44,9 @@ export function AccessLogsView() {
     { title: '身份', dataIndex: 'identity', width: 180, ellipsis: true },
     { title: '角色', dataIndex: 'role', width: 90 },
     {
+      // 列宽契约（批次四百七十二）：弹性列必须有显式 width，否则窄容器里被压成 0 宽。
       title: '行为',
+      width: 280,
       ellipsis: true,
       render: (_, r) => (
         <span>
@@ -80,6 +82,7 @@ export function AccessLogsView() {
         columns={columns}
         dataSource={items}
         pagination={{ pageSize: 50, showSizeChanger: false }}
+        scroll={{ x: 1020 }}
         locale={{ emptyText: '暂无记录（行为日志在服务端开启 access_log 后开始采集）' }}
       />
     </div>

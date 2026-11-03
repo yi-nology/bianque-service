@@ -55,27 +55,34 @@ const ASSET_PANES: Record<string, ComponentType> = {
   diagnostics: DiagnosticsView,
 };
 
-// 治理/通知提交载荷（数值 0/空串=回落文件基座）。
+// 治理/通知三态载荷（批次四百七十一）：字段缺席=回落文件基座，显式值=覆盖。
+// 表单值 null/undefined=跟随基座 ⇒ 不出键；显式 0/false/'' 是**该值本身**照发
+// （旧「0/空串=回落」契约是死条文且会抹掉 session_timeout=0 的关闭墙钟语义）。
+const TRI_FIELDS = [
+  'session_timeout_minutes', 'step_timeout_seconds', 'approval_timeout_minutes',
+  'fast_track_timeout_minutes', 'fast_track_max_risk', 'semantic_min_score', 'websearch_top_k',
+  'require_separate_approver', 'fast_track_enabled', 'chain_allow_execute',
+  'judge_enabled', 'session_reports', 'semantic_enabled',
+  'notify_url', 'notify_channel', 'notify_base_url', 'websearch_base_url',
+] as const;
+
 function toGovPayload(v: Record<string, any>): UpdateGovernanceSettingsReq {
-  return {
-    session_timeout_minutes: v.session_timeout_minutes ?? 0,
-    step_timeout_seconds: v.step_timeout_seconds ?? 0,
-    approval_timeout_minutes: v.approval_timeout_minutes ?? 0,
-    require_separate_approver: !!v.require_separate_approver,
-    fast_track_enabled: !!v.fast_track_enabled,
-    fast_track_timeout_minutes: v.fast_track_timeout_minutes ?? 0,
-    fast_track_max_risk: v.fast_track_max_risk ?? 0,
-    chain_allow_execute: !!v.chain_allow_execute,
-    judge_enabled: !!v.judge_enabled,
-    notify_url: (v.notify_url ?? '').trim(),
-    notify_channel: (v.notify_channel ?? '').trim(),
-    notify_base_url: (v.notify_base_url ?? '').trim(),
-    session_reports: !!v.session_reports,
-    semantic_enabled: !!v.semantic_enabled,
-    semantic_min_score: v.semantic_min_score ?? 0,
-    websearch_base_url: (v.websearch_base_url ?? '').trim(),
-    websearch_top_k: v.websearch_top_k ?? 0,
-  };
+  const p: Record<string, unknown> = {};
+  for (const k of TRI_FIELDS) {
+    const val = v[k];
+    if (val === null || val === undefined) continue; // 跟随基座 ⇒ 省略键
+    p[k] = typeof val === 'string' ? val.trim() : val;
+  }
+  return p as UpdateGovernanceSettingsReq;
+}
+
+// 生效视图 → 表单三态值：被 DB 覆盖层钉住的字段取显式值，其余置「跟随基座」(null)，
+// 控件 placeholder/extra 显示当前生效值。overridden_fields 由后端提供（单源）。
+function toGovFormValues(g: GovernanceSettingsView): Record<string, any> {
+  const ov = new Set(g.overridden_fields ?? []);
+  const out: Record<string, any> = {};
+  for (const k of TRI_FIELDS) out[k] = ov.has(k) ? (g as Record<string, any>)[k] : null;
+  return out;
 }
 
 export function SettingsView() {
@@ -99,7 +106,7 @@ export function SettingsView() {
     void getGovernanceSettings()
       .then((g) => {
         setGov(g);
-        govForm.setFieldsValue(g);
+        govForm.setFieldsValue(toGovFormValues(g));
       })
       .catch((e) => message.error(errMsg(e, '读取治理设置失败')));
   }, [role, govForm]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -109,7 +116,7 @@ export function SettingsView() {
     void updateGovernanceSettings(toGovPayload(govForm.getFieldsValue()))
       .then((r) => {
         setGov(r.settings);
-        govForm.setFieldsValue(r.settings);
+        govForm.setFieldsValue(toGovFormValues(r.settings));
         message.success('已保存并热生效');
       })
       .catch((e) => message.error(errMsg(e, '保存失败')))
@@ -176,6 +183,8 @@ export function SettingsView() {
             /* 资产段（批次一百二十五）：全宽嵌入原视图——.page/flex 根在本壳内自适应，
                留白与内部滚动由各视图自带样式承担 */
             <div className="settings-embed">
+              {/* 横向滚动提示由 App.tsx 的内容区根统一包裹（覆盖所有页面），
+                  此处不再嵌套一层。 */}
               <AssetPane />
             </div>
           ) : (
@@ -187,7 +196,7 @@ export function SettingsView() {
 
             {isAdmin && activeTab === 'governance' && <GovernancePane gov={gov} saving={govSaving} onSave={saveGov} />}
 
-            {isAdmin && activeTab === 'notify' && <NotifyPane saving={govSaving} onSave={saveGov} />}
+            {isAdmin && activeTab === 'notify' && <NotifyPane gov={gov} saving={govSaving} onSave={saveGov} />}
           </div>
           )}
         </div>

@@ -51,7 +51,7 @@ go run ./cmd/bq-markettool install --url /path/to/bianque-hub-inner --pack om-gi
 
 凭证：控制台凭证页建 `om-gitlab` 类型实例，**实例名就叫 `om-gitlab`**（http_query 的
 `credential` 参数按实例名解析，非类型名——名字对不上专家报「凭证实例不存在」；站点若
-已持有 GitLab PAT 如 gitlab-kylinos，复用同一 token 值即可——类型按包命名空间隔离，
+已持有 GitLab PAT 如 gitlab-internal，复用同一 token 值即可——类型按包命名空间隔离，
 互不冲突）。装包≠开洞：本包的「开洞」位有两处，都在站点侧——①凭证实例（上）；
 ②**ask-ops 绑定加 `om-gitlab:*`**（conf `mcp.servers.ask-ops.credentials` 列表追加
 `'om-gitlab:*'` 后重启，OM_GITLAB_URL/TOKEN 才会注入 ask-ops 子进程，curl 大 trace

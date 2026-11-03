@@ -16,6 +16,7 @@ import {
   classifyEvent,
   eventTime,
   laneForKind,
+  titleOf,
 } from './trajectoryModel';
 
 function ev(
@@ -138,5 +139,49 @@ describe('trajectoryModel', () => {
 
   it('eventTime 对非法时刻回落 0（排序仍稳定，不产生 NaN）', () => {
     expect(eventTime({ ...ev(1, 'text'), occurred_at: 'not-a-date' })).toBe(0);
+  });
+
+  // ── 事件名人话化（批次四百七十二）──
+  //
+  // 缺陷本体：titleOf 的 case 清单是**手写枚举**，后端新增事件类型时前端不自动跟上
+  // ⇒ 未覆盖的类型落进 default ⇒ 事件名列显**内部英文标识**
+  // （实弹：账本里「turn_started」「context_composition」混在中文行里）。
+  it('已知事件类型显人话（不留内部英文标识）', () => {
+    const cases: [string, string][] = [
+      ['turn_started', '本轮开始'],
+      ['turn_ended', '本轮结束'],
+      ['context_composition', '上下文构成'],
+      ['user_input', '用户输入'],
+      ['session_created', '会话创建'],
+      ['llm_usage', '用量结算'],
+      ['intent_routed', '意图路由'],
+      ['report_delta', '报告增量'],
+    ];
+    for (const [type, want] of cases) {
+      const ev = { id: 1, type, payload: {} } as unknown as WireEvent;
+      expect(titleOf(ev)).toBe(want);
+    }
+  });
+
+  it('未知事件类型也不显内部英文标识（拆词兜底，不把 snake_case 怼到用户脸上）', () => {
+    const ev = { id: 1, type: 'brand_new_event_kind', payload: {} } as unknown as WireEvent;
+    const title = titleOf(ev);
+    // 不是原始标识本身（内部标识对运维无意义），但也不是空。
+    expect(title).not.toBe('brand_new_event_kind');
+    expect(title.length).toBeGreaterThan(0);
+    expect(title).not.toMatch(/_/); // 拆词后不应残留下划线
+  });
+
+  it('账本里不出现裸英文事件名（端到端口径：所有行的标题都应是中文/可读）', () => {
+    const events = [
+      { id: 1, type: 'turn_started', payload: {} },
+      { id: 2, type: 'user_input', payload: {} },
+      { id: 3, type: 'context_composition', payload: {} },
+      { id: 4, type: 'turn_ended', payload: {} },
+    ] as unknown as WireEvent[];
+    const rows = buildTrajectoryRows(events);
+    for (const r of rows) {
+      expect(r.title).not.toMatch(/^[a-z][a-z_]+$/); // 纯 snake_case 英文标识 ⇒ 失败
+    }
   });
 });

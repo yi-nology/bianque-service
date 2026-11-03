@@ -114,7 +114,7 @@ func TestSuggestSkipsNonPatrolOrUnsuccessful(t *testing.T) {
 // 建议草稿的输入取第一条 user_input 原文（而非 Title 截断）。
 func TestSuggestDraftUsesOriginalInput(t *testing.T) {
 	f := suggestFixture(t)
-	sess := patrolSession("succeeded", "kylin-39")
+	sess := patrolSession("succeeded", "host-01")
 	full := "执行例行巡检：负载、磁盘、内存、安全日志全量核查并输出结论"
 	seedUserInput(t, f.db, sess.SessionID, full)
 	f.MaybeSuggestAutomation(context.Background(), sess)
@@ -130,7 +130,7 @@ func TestSuggestDraftUsesOriginalInput(t *testing.T) {
 	if err := jsonUnmarshalCheck(evs[0].Payload, &draft); err != nil {
 		t.Fatal(err)
 	}
-	if draft.Input != full || draft.Host != "kylin-39" || draft.Entry != "patrol" {
+	if draft.Input != full || draft.Host != "host-01" || draft.Entry != "patrol" {
 		t.Fatalf("草稿字段不符: %+v", draft)
 	}
 }

@@ -471,6 +471,13 @@ func Decide(ctx context.Context, c *app.RequestContext) {
 		} else if a.CreatedBy != viewer.Identity {
 			mw.Fail(ctx, c, ekiterrors.NewForbiddenError("仅可决策本人提审的审批单"))
 			return
+		} else if deps.Approvals.RequireSeparateApprover() {
+			// 审批分离已开启 + 提审人本人：决策面会拒（提审人不得自批），而普通操作者
+			// 又无权决策他人提审的审批单 ⇒ **该单在本档位下无人可批**。
+			// 文案必须指出真实出路（管理员），否则用户按「换个同事批就行」操作仍被拒，
+			// 只会在审批中心反复碰壁（决策面 service 层只知「其他操作者」，不知档位）。
+			mw.Fail(ctx, c, ekiterrors.NewForbiddenError("审批分离已开启：该审批单须由管理员决策（普通操作者仅可决策本人提审的审批单）"))
+			return
 		}
 	}
 	okDecided, err := deps.Approvals.Decide(ctx, req.ApprovalID, req.Decision, operator, req.Note, req.ConfirmPhrase)
@@ -1954,23 +1961,26 @@ func UpdateGovernanceSettings(ctx context.Context, c *app.RequestContext) {
 		return
 	}
 	v, err := deps.Settings.UpdateGovernance(ctx, service.UpdateGovReq{
-		ApprovalTimeoutMinutes:  int(req.ApprovalTimeoutMinutes),
+		// 三态透传（批次四百七十一）：wire optional 指针原样映射——nil=缺席⇒回落
+		// 文件基座，显式 0/空串/false=该值本身。不得取默认值折算（旧契约「0=回落」
+		// 是死条文且会抹掉 session_timeout=0 的「关闭墙钟」语义）。
+		ApprovalTimeoutMinutes:  govInt(req.ApprovalTimeoutMinutes),
 		RequireSeparateApprover: req.RequireSeparateApprover,
 		FastTrackEnabled:        req.FastTrackEnabled,
-		FastTrackTimeoutMinutes: int(req.FastTrackTimeoutMinutes),
-		FastTrackMaxRisk:        int(req.FastTrackMaxRisk),
+		FastTrackTimeoutMinutes: govInt(req.FastTrackTimeoutMinutes),
+		FastTrackMaxRisk:        govInt(req.FastTrackMaxRisk),
 		ChainAllowExecute:       req.ChainAllowExecute,
 		JudgeEnabled:            req.JudgeEnabled,
 		NotifyURL:               req.NotifyURL,
 		NotifyChannel:           req.NotifyChannel,
 		NotifyBaseURL:           req.NotifyBaseURL,
 		SessionReports:          req.SessionReports,
-		SessionTimeoutMinutes:   int(req.SessionTimeoutMinutes),
-		StepTimeoutSeconds:      int(req.StepTimeoutSeconds),
+		SessionTimeoutMinutes:   govInt(req.SessionTimeoutMinutes),
+		StepTimeoutSeconds:      govInt(req.StepTimeoutSeconds),
 		SemanticEnabled:         req.SemanticEnabled,
 		SemanticMinScore:        req.SemanticMinScore,
 		WebsearchBaseURL:        req.WebsearchBaseURL,
-		WebsearchTopK:           int(req.WebsearchTopK),
+		WebsearchTopK:           govInt(req.WebsearchTopK),
 		Operator:                operatorOf(c), OperatorIP: clientIP(c), // 审计归因（批次二百六十六）
 	})
 	if err != nil {
@@ -1978,6 +1988,15 @@ func UpdateGovernanceSettings(ctx context.Context, c *app.RequestContext) {
 		return
 	}
 	mw.SuccessResp(c, &settings.UpdateGovernanceSettingsView{Settings: toGovernanceView(v)})
+}
+
+// govInt wire 可选整数（*int32）→ 服务层可选整数（*int），三态原样透传。
+func govInt(v *int32) *int {
+	if v == nil {
+		return nil
+	}
+	x := int(*v)
+	return &x
 }
 
 // toGovernanceView 服务视图 → 线缆视图。
@@ -2001,6 +2020,7 @@ func toGovernanceView(v *service.GovSettings) *settings.GovernanceSettingsView {
 		WebsearchBaseURL:        v.WebsearchBaseURL,
 		WebsearchTopK:           int32(v.WebsearchTopK),
 		Overridden:              v.Overridden,
+		OverriddenFields:        v.OverriddenFields,
 	}
 }
 

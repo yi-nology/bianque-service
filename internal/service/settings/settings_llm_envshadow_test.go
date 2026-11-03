@@ -9,10 +9,12 @@ package settings
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"testing"
 
 	"github.com/glebarez/sqlite"
+	ekiterrors "github.com/oekit/pkg/errors"
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
 
@@ -60,6 +62,15 @@ func TestUpdateLLMRejectsEnvShadowedNewKey(t *testing.T) {
 		if !strings.Contains(err.Error(), want) {
 			t.Fatalf("报错应含 %q 指引，实际: %v", want, err)
 		}
+	}
+	// 类型面（批次四百七十四）：env 遮蔽是用户输入校验拒绝，必须以 BizError(400)
+	// 出服务层——裸 error 会被 mw.Fail 拍平成 500，双出路指引全丢。
+	var be *ekiterrors.BizError
+	if !errors.As(err, &be) {
+		t.Fatalf("env 遮蔽拒绝应以 *ekiterrors.BizError 出服务层，实际 %T：%v", err, err)
+	}
+	if be.HTTPCode != 400 {
+		t.Fatalf("HTTPCode 应为 400，实际 %d", be.HTTPCode)
 	}
 }
 

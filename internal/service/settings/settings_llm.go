@@ -13,6 +13,7 @@ import (
 	einoschema "github.com/cloudwego/eino/schema"
 
 	agentkitllm "github.com/oagentkit/llm"
+	ekiterrors "github.com/oekit/pkg/errors"
 
 	"git.enjoye.top/enjoydream/bianque/internal/conf"
 	"git.enjoye.top/enjoydream/bianque/internal/egress"
@@ -384,7 +385,9 @@ func (s *SettingsSvc) UpdateLLM(ctx context.Context, req UpdateLLMReq) (*LLMSett
 		}
 	}
 	if req.Roles.Fast == "" {
-		return nil, fmt.Errorf("必须为「快速模型（切片）」分配档案")
+		// 用户输入校验拒绝一律 *BizError(400)（批次四百七十四）：裸 error 被
+		// mw.Fail 拍平 500，裁决文本丢失。infra 类错误（读写/密封/损坏）不在此列。
+		return nil, ekiterrors.NewBadRequestError("必须为「快速模型（切片）」分配档案")
 	}
 
 	newKeys, keys, oldSt, err := s.resolveUpdateKeys(ctx, req, newProfiles)
@@ -486,8 +489,8 @@ func checkEnvKeyShadow(profiles []UpdateProfileReq) error {
 	for _, p := range profiles {
 		env := strings.TrimSpace(p.APIKeyEnv)
 		if env != "" && os.Getenv(env) != "" && strings.TrimSpace(p.APIKey) != "" {
-			return fmt.Errorf("档案 %s：环境变量 %s 已设置，生效优先级高于本次提交的密钥，保存后新密钥不会生效（env 遮蔽）；请清空该档案的「Key 环境变量名」字段改用平台密封密钥，或直接更新服务器环境变量后重启容器",
-				strings.TrimSpace(p.Name), env)
+			return ekiterrors.NewBadRequestError(fmt.Sprintf("档案 %s：环境变量 %s 已设置，生效优先级高于本次提交的密钥，保存后新密钥不会生效（env 遮蔽）；请清空该档案的「Key 环境变量名」字段改用平台密封密钥，或直接更新服务器环境变量后重启容器",
+				strings.TrimSpace(p.Name), env))
 		}
 	}
 	return nil
@@ -497,17 +500,17 @@ func checkEnvKeyShadow(profiles []UpdateProfileReq) error {
 // 不重复、字段去空白；角色指向的档案必须存在。返回归一后档案与已见名单。
 func normalizeLLMProfiles(req UpdateLLMReq) ([]ModelProfile, map[string]bool, error) {
 	if len(req.Profiles) == 0 {
-		return nil, nil, fmt.Errorf("至少保留一个模型档案")
+		return nil, nil, ekiterrors.NewBadRequestError("至少保留一个模型档案")
 	}
 	seen := map[string]bool{}
 	newProfiles := make([]ModelProfile, 0, len(req.Profiles))
 	for _, p := range req.Profiles {
 		name := strings.TrimSpace(p.Name)
 		if name == "" {
-			return nil, nil, fmt.Errorf("模型档案名不能为空")
+			return nil, nil, ekiterrors.NewBadRequestError("模型档案名不能为空")
 		}
 		if seen[name] {
-			return nil, nil, fmt.Errorf("模型档案名重复: %s", name)
+			return nil, nil, ekiterrors.NewBadRequestError("模型档案名重复: " + name)
 		}
 		seen[name] = true
 		// 出站守卫前移（同 alert 回调/凭证探测纪律）：base_url 是平台代发 LLM 请求的
@@ -516,7 +519,8 @@ func normalizeLLMProfiles(req UpdateLLMReq) ([]ModelProfile, map[string]bool, er
 		baseURL := strings.TrimSpace(p.BaseURL)
 		if baseURL != "" {
 			if err := egress.Probe.Check(baseURL); err != nil {
-				return nil, nil, fmt.Errorf("档案 %s base_url 出站守卫拒绝: %w", name, err)
+				return nil, nil, ekiterrors.WrapBizErrorWithStatus(400, 400,
+					fmt.Sprintf("档案 %s base_url 出站守卫拒绝: %v", name, err), err)
 			}
 		}
 		newProfiles = append(newProfiles, ModelProfile{
@@ -527,7 +531,7 @@ func normalizeLLMProfiles(req UpdateLLMReq) ([]ModelProfile, map[string]bool, er
 	}
 	for _, r := range []struct{ label, name string }{{"fast", req.Roles.Fast}, {"deep", req.Roles.Deep}, {"judge", req.Roles.Judge}} {
 		if r.name != "" && !seen[r.name] {
-			return nil, nil, fmt.Errorf("角色 %s 指向不存在的档案: %s", r.label, r.name)
+			return nil, nil, ekiterrors.NewBadRequestError(fmt.Sprintf("角色 %s 指向不存在的档案: %s", r.label, r.name))
 		}
 	}
 	return newProfiles, seen, nil

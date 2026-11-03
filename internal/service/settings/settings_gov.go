@@ -358,15 +358,21 @@ func (s *SettingsSvc) UpdateGovernance(ctx context.Context, req UpdateGovReq) (*
 	// 非 nil=显式值⇒写覆盖层（含显式 0/空串/false）。旧实现把 &req.X 全量写死 ⇒
 	// 保存一次即全部钉在提交值上，「回落基座」分支从未执行（死条文）。
 	// 出站守卫只拦**显式提交**的 URL（缺席=回落基座，文件基座是运维本地信任面）。
+	// 写面校验拒绝一律 *BizError(400)（批次四百七十四，215 生产实弹）：裸 fmt.Errorf
+	// 会被 mw.Fail 拍平成 500 internal server error，裁决文本（唯一可诊断信息）全部
+	// 丢失——生产三案例（top_k=0 / min_score=1.5 / channel 空）实测全 500。
+	// 出站守卫两处用 WrapBizErrorWithStatus 保 cause 链（错误链优先纪律），
+	// Message 含完整裁决文本（mw.Fail 的 400 响应体只写 bizErr.Message）。
 	if v := req.NotifyURL; v != nil && *v != "" {
 		if err := egress.Callback.Check(*v); err != nil {
-			return nil, fmt.Errorf("notify_url 被出站守卫拒绝: %w", err)
+			return nil, ekiterrors.WrapBizErrorWithStatus(400, 400,
+				fmt.Sprintf("notify_url 被出站守卫拒绝: %v", err), err)
 		}
 	}
 	// 语义路由与检索（批次二百）：min_score 开区间校验（SetSemanticFace 同律）；
 	// websearch 端点同 notify 私网放行语义（自建 SearXNG 通常在内网）。
 	if v := req.SemanticMinScore; v != nil && (*v < 0 || *v >= 1) {
-		return nil, fmt.Errorf("semantic_min_score 须在 [0,1) 开区间内")
+		return nil, ekiterrors.NewBadRequestError("semantic_min_score 须在 [0,1) 开区间内")
 	}
 	// 显式值范围校验（批次四百七十二）：这些字段的 0/空串**没有业务语义**
 	//（approval=0 是「立即超时」、top_k=0 是「不检索」、notify_channel 空串无频道），
@@ -376,27 +382,28 @@ func (s *SettingsSvc) UpdateGovernance(ctx context.Context, req UpdateGovReq) (*
 	// 有真实 0 语义的字段不在此列：session_timeout=0 关墙钟、step_timeout=0 不限、
 	// semantic_min_score=0 全命中，写面照收（见上）。
 	if v := req.ApprovalTimeoutMinutes; v != nil && (*v < 1 || *v > 1440) {
-		return nil, fmt.Errorf("approval_timeout_minutes 须在 [1,1440]（分钟）")
+		return nil, ekiterrors.NewBadRequestError("approval_timeout_minutes 须在 [1,1440]（分钟）")
 	}
 	if v := req.FastTrackTimeoutMinutes; v != nil && (*v < 1 || *v > 1440) {
-		return nil, fmt.Errorf("fast_track_timeout_minutes 须在 [1,1440]（分钟）")
+		return nil, ekiterrors.NewBadRequestError("fast_track_timeout_minutes 须在 [1,1440]（分钟）")
 	}
 	if v := req.FastTrackMaxRisk; v != nil && (*v < 1 || *v > 4) {
-		return nil, fmt.Errorf("fast_track_max_risk 须在 [1,4]（风险等级）")
+		return nil, ekiterrors.NewBadRequestError("fast_track_max_risk 须在 [1,4]（风险等级）")
 	}
 	if v := req.WebsearchTopK; v != nil && (*v < 1 || *v > 20) {
-		return nil, fmt.Errorf("websearch_top_k 须在 [1,20]")
+		return nil, ekiterrors.NewBadRequestError("websearch_top_k 须在 [1,20]")
 	}
 	if v := req.NotifyChannel; v != nil {
 		switch *v {
 		case "wecom", "dingtalk", "feishu", "raw":
 		default:
-			return nil, fmt.Errorf("notify_channel 须为 wecom|dingtalk|feishu|raw 之一")
+			return nil, ekiterrors.NewBadRequestError("notify_channel 须为 wecom|dingtalk|feishu|raw 之一")
 		}
 	}
 	if v := req.WebsearchBaseURL; v != nil && *v != "" {
 		if err := egress.Search.Check(*v); err != nil {
-			return nil, fmt.Errorf("websearch_base_url 被出站守卫拒绝: %w", err)
+			return nil, ekiterrors.WrapBizErrorWithStatus(400, 400,
+				fmt.Sprintf("websearch_base_url 被出站守卫拒绝: %v", err), err)
 		}
 	}
 	// 覆盖层只存显式提交的字段（指针直拷；govOverrides 的 omitempty 判指针 nil，

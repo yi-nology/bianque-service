@@ -181,11 +181,64 @@ describe('sessionStore.applyEvent', () => {
       usage: sessionUsageTally(detail({}).session),
       serverUsage: sessionUsageTally(detail({}).session),
     });
-    await useSessionStore.getState().selectSession('s1');
+    await useSessionStore.getState().selectSession('s2'); // 真切换（同 id 走幂等分支不重置）
     await flushMicrotasks();
     const st = useSessionStore.getState();
     expect(st.usage.llmCalls).toBe(0); // 事件账本清空后由回放重建
     expect(st.serverUsage?.llmCalls).toBe(1); // 服务端账本来自新详情
+  });
+});
+
+// 同 id 重选幂等（sess-1030 实弹）：深链 mount/StrictMode 双击效、侧栏重点击、openSession
+// 回跳都会对当前会话再打一发 selectSession。若按切换处理：connected 被踩 false 而
+// useSessionEvents 依赖（sessionID/reconnectTick）不变不重连 → 芯片永卡「连接断开 ·
+// 立即重连」（SSE 流仍在推，连接态与真实连接矛盾，reconnectCount 归零无重试痕迹）；
+// 事件窗被清且游标不重放 → 时间线静默丢帧。
+describe('sessionStore 同 id 重选幂等', () => {
+  it('同 id 重选不重置连接态/事件账本/报告，仅重拉详情', async () => {
+    vi.mocked(sessionsApi.getSession).mockResolvedValue(detail({}));
+    reset();
+    useSessionStore.setState({
+      connected: true,
+      events: [ev({ id: 5, type: 'user_input', payload: { text: 'x' } })],
+      report: '旧报告',
+    });
+    useSessionStore.getState().selectSession('s1'); // reset 已选 s1：同 id 重入
+    const st = useSessionStore.getState();
+    expect(st.connected).toBe(true); // 修复前 false → 芯片永卡断开（判据主量）
+    expect(st.events.map((e) => e.id)).toEqual([5]); // 事件窗不清（清了游标不重放=永久丢）
+    expect(st.report).toBe('旧报告'); // 报告不清（防「正在生成…」占位闪现）
+    await flushMicrotasks();
+    expect(useSessionStore.getState().session?.session_id).toBe('s1'); // 详情仍重拉（幂等≠死锁）
+  });
+
+  it('同 id 重选在详情失败态下等价 retryDetail：同步清错并重拉', async () => {
+    vi.mocked(sessionsApi.getSession).mockRejectedValueOnce(new Error('server down'));
+    reset();
+    useSessionStore.getState().selectSession('s1');
+    await flushMicrotasks();
+    expect(useSessionStore.getState().detailError).toBe(true);
+
+    vi.mocked(sessionsApi.getSession).mockResolvedValueOnce(detail({}));
+    useSessionStore.getState().selectSession('s1'); // 同 id 重入=重试语义
+    expect(useSessionStore.getState().detailError).toBe(false); // 同步清错（既有契约）
+    await flushMicrotasks();
+    expect(useSessionStore.getState().session?.session_id).toBe('s1');
+  });
+
+  it('换会话仍全量重置：连接态/事件窗/报告清空', async () => {
+    vi.mocked(sessionsApi.getSession).mockResolvedValue(detail({}));
+    reset();
+    useSessionStore.setState({
+      connected: true,
+      events: [ev({ id: 5, type: 'user_input', payload: { text: 'x' } })],
+      report: '旧报告',
+    });
+    useSessionStore.getState().selectSession('s2');
+    const st = useSessionStore.getState();
+    expect(st.connected).toBe(false);
+    expect(st.events).toEqual([]);
+    expect(st.report).toBeNull();
   });
 });
 
@@ -237,7 +290,7 @@ describe('sessionStore 等待响应态', () => {
     reset();
     useSessionStore.setState({ awaitingReply: true });
     vi.mocked(sessionsApi.getSession).mockResolvedValue(detail({}));
-    useSessionStore.getState().selectSession('s1');
+    useSessionStore.getState().selectSession('s2'); // 真切换（同 id 幂等不复位，深链双发不误清等待态）
     expect(useSessionStore.getState().awaitingReply).toBe(false);
   });
 });

@@ -237,6 +237,16 @@ export const useSessionStore = create<SessionState>((set, get) => {
 
     // 切换会话：重置全部会话内切片，再拉详情（竞态防护：回包时校验选中态）。
     selectSession: (id) => {
+      // 同 id 重选幂等短路（sess-1030 实弹）：深链 mount/StrictMode 双击效、侧栏重点击、
+      // openSession 回跳都会对当前会话再打一发 selectSession。若按切换处理：connected
+      // 被踩 false 而 useSessionEvents 依赖（sessionID/reconnectTick）不变不重连 → 芯片
+      // 永卡「连接断开 · 立即重连」（SSE 流仍在推，连接态与真实连接矛盾且无重试痕迹）；
+      // 事件窗被清且游标不重放 → 时间线静默丢帧。同 id 只走 retryDetail 语义（清错+重拉
+      // 详情），连接态归 useSessionEvents 独占管理，切会话（id 变化）才全量重置。
+      if (id && id === get().selectedId) {
+        get().retryDetail();
+        return;
+      }
       // 取消上一会话遗留的去抖重拉，避免旧会话详情回包串台
       if (refetchTimer) {
         clearTimeout(refetchTimer);

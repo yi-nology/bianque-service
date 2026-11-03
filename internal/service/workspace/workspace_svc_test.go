@@ -171,3 +171,108 @@ func TestReadChange拒绝非法引用(t *testing.T) {
 		t.Fatal("非法引用应被拒（目录穿越面）")
 	}
 }
+
+// ---- extractStdout：mcpkit RPC 包装层剥壳（215 实弹「工具失败：」空尾 500）----
+
+// wrapperRPC 构造 mcpkit 池 InvokableRun 的完整 RPC result 形态（215 逐字节实录
+// 形态：_meta/content/structuredContent 三段，顶层无 success 键）。
+func wrapperRPC(inner string, structured bool) string {
+	esc := strings.ReplaceAll(inner, `"`, `\"`)
+	sc := ""
+	if structured {
+		sc = `,"structuredContent":` + inner
+	}
+	return `{"_meta":{"io.modelcontextprotocol/serverInfo":{"name":"bianque-tools","version":"0.1.0"}},"content":[{"type":"text","text":"` + esc + `"}],"resultType":"complete"` + sc + `}`
+}
+
+func TestExtractStdoutMCP包装层structuredContent(t *testing.T) {
+	// 判据打在**剥包装**上：完整 RPC 包装（顶层无 success 键）不得被当成失败信封。
+	// 旧实现（候选段直接 unmarshal 信封 struct）在此必红：返回「工具失败：」空尾。
+	raw := wrapperRPC(`{"success":true,"data":{"stdout":"hello.txt","stderr":"","exit_code":0}}`, true)
+	got, err := extractStdout(raw)
+	if err != nil {
+		t.Fatalf("包装层+structuredContent 应剥出 stdout，实得错误 %v", err)
+	}
+	if got != "hello.txt" {
+		t.Fatalf("stdout 错位：%q", got)
+	}
+}
+
+func TestExtractStdoutMCP包装层仅text镜像(t *testing.T) {
+	// 旧 server 无 structuredContent：信封只在 content[0].text 内层。
+	raw := wrapperRPC(`{"success":true,"data":{"stdout":"B","stderr":"","exit_code":0}}`, false)
+	got, err := extractStdout(raw)
+	if err != nil {
+		t.Fatalf("text 内层信封应剥出 stdout，实得错误 %v", err)
+	}
+	if got != "B" {
+		t.Fatalf("stdout 错位：%q", got)
+	}
+}
+
+func TestExtractStdout裸信封兼容(t *testing.T) {
+	// 无包装旧形态（工具直接回信封）行为不变。
+	got, err := extractStdout(`{"success":true,"data":{"stdout":"C","stderr":"","exit_code":0}}`)
+	if err != nil {
+		t.Fatalf("裸信封应剥出 stdout，实得错误 %v", err)
+	}
+	if got != "C" {
+		t.Fatalf("stdout 错位：%q", got)
+	}
+}
+
+func TestExtractStdout失败信封透出裁决文本(t *testing.T) {
+	raw := wrapperRPC(`{"success":false,"error":{"code":"HOST_UNREACHABLE","message":"连接被拒绝","suggestion":"请检查"}}`, true)
+	_, err := extractStdout(raw)
+	if err == nil {
+		t.Fatal("失败信封必须转错误")
+	}
+	if !strings.Contains(err.Error(), "连接被拒绝") {
+		t.Fatalf("裁决文本（error.message）必须透出：%v", err)
+	}
+}
+
+func TestExtractStdout失败信封空error带载荷片段(t *testing.T) {
+	// 失败但 message/code 皆空（如确认闸信封）⇒ 错误不得空尾，须带载荷片段。
+	raw := wrapperRPC(`{"success":false,"data":{"status":"confirmation_required","token":"tk"}}`, true)
+	_, err := extractStdout(raw)
+	if err == nil {
+		t.Fatal("失败信封必须转错误")
+	}
+	msg := err.Error()
+	if strings.HasSuffix(msg, "：") || !strings.Contains(msg, "confirmation_required") {
+		t.Fatalf("空 error 必须以载荷片段兜底（不空尾）：%q", msg)
+	}
+}
+
+func TestExtractStdout非信封文本不可解析带片段(t *testing.T) {
+	// isError 纯文本观察（无 success 键、非 JSON）⇒ 不可解析，且真因进裁决文本。
+	raw := wrapperRPC(`required argument "host" not found`, false)
+	// wrapperRPC 转义的是 JSON 字符串，text 内层为纯文本观察（非 JSON）。
+	_, err := extractStdout(raw)
+	if err == nil {
+		t.Fatal("非信封文本必须报不可解析")
+	}
+	msg := err.Error()
+	if !strings.Contains(msg, "不可解析") || !strings.Contains(msg, "required argument") {
+		t.Fatalf("真因必须进裁决文本：%q", msg)
+	}
+}
+
+func TestExtractStdout多段逐行JSON兜底(t *testing.T) {
+	// 旧多行形态：日志行 + 独立信封行，逐行兜底仍须解析。
+	raw := "INFO starting\n{\"success\":true,\"data\":{\"stdout\":\"D\",\"stderr\":\"\",\"exit_code\":0}}"
+	got, err := extractStdout(raw)
+	if err != nil {
+		t.Fatalf("多段逐行 JSON 应剥出 stdout，实得错误 %v", err)
+	}
+	if got != "D" {
+		t.Fatalf("stdout 错位：%q", got)
+	}
+}
+
+func TestExtractStdout空返回(t *testing.T) {
+	if _, err := extractStdout("   "); err == nil || !strings.Contains(err.Error(), "返回空") {
+		t.Fatalf("空返回必须报「工具返回空」：%v", err)
+	}
+}

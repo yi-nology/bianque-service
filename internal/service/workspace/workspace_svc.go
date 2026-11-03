@@ -25,6 +25,7 @@ import (
 
 	agentkitmcp "github.com/oagentkit/mcpkit/mcp"
 	"github.com/oekit/logx"
+	"github.com/yi-nology/agent-harness/protocol"
 
 	"git.enjoye.top/enjoydream/bianque/internal/service/hostdiag"
 	"git.enjoye.top/enjoydream/bianque/internal/service/session"
@@ -141,7 +142,8 @@ func (s *Svc) call(ctx context.Context, host, action, p string) (string, error) 
 	return extractStdout(out)
 }
 
-// okEnvelope terminalx 的 _ok 信封（{success, data}）。
+// okEnvelope terminalx 的 _ok/_err 信封（{success, data, error}）。Error 用指针：
+// 区分「无 error 键」与「空 error」（两者都须走载荷片段兜底，不得空尾）。
 type okEnvelope struct {
 	Success bool `json:"success"`
 	Data    struct {
@@ -149,34 +151,91 @@ type okEnvelope struct {
 		Stderr   string `json:"stderr"`
 		ExitCode int    `json:"exit_code"`
 	} `json:"data"`
-	Error struct {
+	Error *struct {
 		Code    string `json:"code"`
 		Message string `json:"message"`
 	} `json:"error"`
 }
 
 // extractStdout 从工具返回文本里取 stdout（_ok 信封；失败信封转错误）。
+//
+// ⚠️ mcpkit 池的 InvokableRun 返回**完整 RPC result JSON**（{"jsonrpc":…,"result":
+// {"content":[…],"structuredContent":{真信封}}}）——顶层包装也是合法 JSON 但**没有
+// success 键**。此前候选段直接往信封 struct 上 unmarshal（未知键忽略 ⇒ 恒「解析
+// 成功」），包装层被当成 Success=false 的失败信封 ⇒ 一切正常返回都变成
+// 「工具失败：」空尾 500（215 实弹，2026-11-03）。两道修正：
+//
+//  1. 剥包装走 harness protocol.PayloadCandidates 骨架（structuredContent 优先 /
+//     content 文本内层 / 裸串兜底）——与 executors/credential/hostdiag 三处同构；
+//  2. 解析谓词要求候选段**顶层显式带 success 键**才算信封——严格区分「失败信封」
+//     与「压根不是信封」（包装层/纯文本观察），后者不得拍成空尾失败。
+//
+// 空 error 兜底：失败信封没给 message/code 时带载荷片段（判读原则：裁决文本是
+// 唯一可诊断信息，永不空尾）。
 func extractStdout(out string) (string, error) {
 	trimmed := strings.TrimSpace(out)
 	if trimmed == "" {
 		return "", errors.New("workspace: 工具返回空")
 	}
-	// 工具可能返回多段文本（text 块）⇒ 取第一段能解析成 JSON 的。
-	for _, seg := range splitJSONCandidates(trimmed) {
-		var env okEnvelope
-		if err := json.Unmarshal([]byte(seg), &env); err != nil {
+	for _, seg := range extractCandidates(trimmed) {
+		env, ok := parseEnvelope(seg)
+		if !ok {
 			continue
 		}
 		if env.Success {
 			return env.Data.Stdout, nil
 		}
-		msg := env.Error.Message
+		msg := ""
+		if env.Error != nil {
+			msg = env.Error.Message
+			if msg == "" {
+				msg = env.Error.Code
+			}
+		}
 		if msg == "" {
-			msg = env.Error.Code
+			msg = tail(seg, 160)
 		}
 		return "", fmt.Errorf("workspace: 工具失败：%s", msg)
 	}
-	return "", errors.New("workspace: 工具返回不可解析")
+	return "", fmt.Errorf("workspace: 工具返回不可解析：%s", tail(trimmed, 160))
+}
+
+// extractCandidates 候选段序列：protocol 剥包装（structuredContent 优先 / content
+// 文本内层 / 裸串兜底）+ 旧行为的逐行 JSON 段兜底（工具多段文本场景保留）。
+func extractCandidates(trimmed string) []string {
+	return append(protocol.PayloadCandidates(trimmed, true), splitJSONCandidates(trimmed)...)
+}
+
+// parseEnvelope 解析 terminalx 信封。ok=false 表示该段**不是信封**（非 JSON 对象，
+// 或顶层没有 success 键）——与「是信封但 success=false（工具失败）」严格区分。
+//
+// ⭐ 变异锚点（已实测）：去掉 success 键探测 ⇒ 非信封文本/包装层重新被当失败信封，
+// TestExtractStdout非信封文本不可解析带片段 必红（彼时错误从「不可解析+真因」
+// 退化成「工具失败：<包装层片段>」）。注意 PayloadCandidates 候选序是
+// structuredContent/text 内层在前、裸串在后——包装层测试（TestExtractStdout
+// MCP包装层*）红在**剥包装缺失**（变异 extractCandidates 时触发），两个变异各钉
+// 各的判据面，勿混。
+func parseEnvelope(seg string) (okEnvelope, bool) {
+	var probe map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(seg), &probe); err != nil {
+		return okEnvelope{}, false
+	}
+	if _, has := probe["success"]; !has {
+		return okEnvelope{}, false
+	}
+	var env okEnvelope
+	if err := json.Unmarshal([]byte(seg), &env); err != nil {
+		return okEnvelope{}, false
+	}
+	return env, true
+}
+
+// tail 载荷尾部片段（诊断用；s 短于 n 时原样返回）。
+func tail(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	return "…" + s[len(s)-n:]
 }
 
 // splitJSONCandidates 从多行文本里挑出可能的 JSON 段。

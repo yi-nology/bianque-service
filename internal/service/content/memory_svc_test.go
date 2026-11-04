@@ -12,6 +12,7 @@ import (
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
 	"github.com/glebarez/sqlite"
+	"github.com/oagentkit/textx/textutil"
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
 )
@@ -65,16 +66,21 @@ func TestParseMemoryCandidates(t *testing.T) {
 	}
 }
 
-func TestJaccardBigram(t *testing.T) {
-	if j := jaccardBigram("该主机磁盘 sdb 已更换", "该主机磁盘 sdb 已更换"); j != 1 {
+// TestMemoryNearDuplicate 矛盾检测相似度判据（批次四百七十九收编 textutil.Similarity
+// 单源后钉上游语义：同串=1；无交集=0；近似改写中档；归一化差异（大小写/空白）不算差异）。
+func TestMemoryNearDuplicate(t *testing.T) {
+	if j := textutil.Similarity("该主机磁盘 sdb 已更换", "该主机磁盘 sdb 已更换"); j != 1 {
 		t.Fatalf("同串应=1: %v", j)
 	}
-	if j := jaccardBigram("磁盘已更换", "网络超时"); j != 0 {
+	if j := textutil.Similarity("磁盘已更换", "网络超时"); j != 0 {
 		t.Fatalf("不交集应=0: %v", j)
 	}
-	similar := jaccardBigram("该主机内核参数已调优为推荐值", "该主机内核参数已调优为基线值")
+	similar := textutil.Similarity("该主机内核参数已调优为推荐值", "该主机内核参数已调优为基线值")
 	if similar < 0.5 || similar > 0.99 {
 		t.Fatalf("近似改写应落在中档: %v", similar)
+	}
+	if !textutil.NearDuplicate("Disk Replaced", "disk  replaced", 0.5) {
+		t.Fatalf("大小写/空白归一后应判近重复")
 	}
 }
 

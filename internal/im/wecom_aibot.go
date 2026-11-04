@@ -21,8 +21,6 @@ package im
 
 import (
 	"context"
-	"crypto/rand"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -31,6 +29,7 @@ import (
 	"time"
 
 	"github.com/gorilla/websocket"
+	ekituidgen "github.com/oekit/kitx/uidgen"
 )
 
 // 测试缝合点（qqTokenURL 同纪律）。
@@ -80,11 +79,10 @@ type aibotFrame struct {
 	ErrMsg  string          `json:"errmsg,omitempty"`
 }
 
-// aibotReqID 请求序号（前缀路由依据：认证/心跳应答按 reqID 前缀识别）。
+// aibotReqID 请求序号（前缀路由依据：认证/心跳应答按 reqID 前缀识别；随机源
+// = uidgen.RandomHex 单源，批次四百七十九收编）。
 func aibotReqID(prefix string) string {
-	buf := make([]byte, 6)
-	_, _ = rand.Read(buf)
-	return prefix + "-" + hex.EncodeToString(buf)
+	return prefix + "-" + ekituidgen.RandomHex(6)
 }
 
 // WecomAibotProbe 凭证探活：真 WS 认证一次（TestChannel 管理面 + Start 前置快速

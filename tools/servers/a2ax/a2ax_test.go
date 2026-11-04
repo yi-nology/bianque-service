@@ -6,8 +6,27 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
+	"unicode/utf8"
 )
+
+// TestTruncateValidUTF8 截断不得产出非法 UTF-8（批次四百七十九红判据先行：
+// 旧裸 s[:n] 字节切会在多字节字符中间下刀，中文 agent 文本必踩——修复前
+// utf8.ValidString 在「预算落在汉字中间」的输入上为 false）。
+func TestTruncateValidUTF8(t *testing.T) {
+	// 3 字节/字 × 1000 字 = 3000 字节；预算 3001 落在字符 1001 的首字节处。
+	in := strings.Repeat("测", 1000) + "尾巴"
+	for budget := 1; budget <= len(in); budget++ {
+		out := truncate(in, budget)
+		if !utf8.ValidString(out) {
+			t.Fatalf("预算 %d 产出非法 UTF-8: %q", budget, out)
+		}
+	}
+	if got := truncate("短", 4000); got != "短" {
+		t.Fatalf("预算内不应截断: %q", got)
+	}
+}
 
 func TestFetchCardAndSendTask(t *testing.T) {
 	var endpoint string

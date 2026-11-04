@@ -180,7 +180,7 @@ func TestWebhookIngestPipeline(t *testing.T) {
 	}
 
 	// 正路径 ×2 → 第 3 次 429；过滤不命中 → filtered
-	svc.rlWindows = map[string]*srcWindow{} // 清窗
+	svc.rl.Delete("ops") // 清窗
 	for i := 0; i < 2; i++ {
 		res, err := svc.Ingest(ctx, "ops", "Bearer "+secret, "", "", body)
 		if err != nil || !res.Accepted {
@@ -190,9 +190,7 @@ func TestWebhookIngestPipeline(t *testing.T) {
 	if _, err := svc.Ingest(ctx, "ops", "Bearer "+secret, "", "", body); err == nil {
 		t.Error("超限应 429")
 	}
-	svc.rlMu.Lock()
-	svc.rlWindows = map[string]*srcWindow{} // 清窗：filtered 判定在限频之后，防串扰
-	svc.rlMu.Unlock()
+	svc.rl.Delete("ops") // 清窗：filtered 判定在限频之后，防串扰
 	res, err := svc.Ingest(ctx, "ops", "Bearer "+secret, "", "", []byte(`{"level":"warn"}`))
 	if err != nil {
 		t.Fatalf("filtered 不应报错: %v", err)

@@ -125,7 +125,10 @@ modules:
     managed: true
   - id: im
     roots: [internal/im]
-    requires: [model, repo] # IM 通道面（企微/QQ/飞书等）
+    # IM 通道面（企微/QQ/飞书等）。ext:github.com/oagentkit = textx/textutil（QQ 消息
+    # 截断口径单源，批次四百七十九收编）；ext:github.com/oekit = kitx/uidgen（企微
+    # aibot reqID 随机源单源，同批收编）。
+    requires: [model, repo, ext:github.com/oagentkit, ext:github.com/oekit]
     owner: platform
     managed: true
   - id: approvaltoken

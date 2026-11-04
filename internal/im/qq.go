@@ -29,6 +29,7 @@ import (
 	"time"
 
 	"github.com/gorilla/websocket"
+	"github.com/oagentkit/textx/textutil"
 )
 
 // 测试缝合点（dingtalkTokenURL 同纪律）：单测换假端点/假网关。
@@ -468,14 +469,8 @@ func (q *QQChannel) seq() uint32 {
 	return q.lastSeq
 }
 
-// qqTruncSuffix 截断尾注（Send 与单测共用单源）。
-const qqTruncSuffix = "…（内容过长已截断）"
-
-// truncateRunes rune 安全截断（QQ 文本消息上限口径 1500 字）。
+// truncateRunes rune 安全截断（QQ 文本消息上限口径 1500 字）。截断留痕尾注单源 =
+// textutil.TruncNote（「…（内容过长已截断）」由其拼接语义产出，批次四百七十九收编）。
 func truncateRunes(s string, n int) string {
-	r := []rune(s)
-	if len(r) <= n {
-		return s
-	}
-	return string(r[:n]) + qqTruncSuffix
+	return textutil.TruncNote(s, n, "内容过长已截断")
 }

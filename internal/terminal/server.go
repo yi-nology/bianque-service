@@ -11,8 +11,6 @@ package terminal
 
 import (
 	"context"
-	"crypto/rand"
-	"encoding/hex"
 	"encoding/json"
 	"sync"
 	"sync/atomic"
@@ -22,6 +20,7 @@ import (
 	"github.com/cloudwego/hertz/pkg/app/server"
 	"github.com/cloudwego/hertz/pkg/protocol/consts"
 	"github.com/hertz-contrib/websocket"
+	ekituidgen "github.com/oekit/kitx/uidgen"
 	"github.com/oekit/logx"
 	mw "github.com/oekit/middleware"
 
@@ -237,14 +236,10 @@ func serveWS(m *Manager, conn *websocket.Conn, user, target string, log logx.Log
 	}
 }
 
-// newSessionID 会话 id（短随机 hex）。
-func newSessionID() string {
-	raw := make([]byte, 12)
-	if _, err := rand.Read(raw); err != nil {
-		return fallbackID()
-	}
-	return hex.EncodeToString(raw)
-}
+// newSessionID 会话 id（短随机 hex；批次四百七十九收编 uidgen.RandomHex 单源——
+// 熵源故障 panic 而非退化 fallback：fallback 的可预测 id 混进会话表反而是审计面
+// 的脏数据，CSPRNG 失效是进程级故障）。
+func newSessionID() string { return ekituidgen.RandomHex(12) }
 
 // wsWriteTimeout 单帧写超时（防慢客户端把服务端写协程挂死）。
 const wsWriteTimeout = 30 * time.Second

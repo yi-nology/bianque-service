@@ -331,12 +331,12 @@ func TestLoginIPFailWindow(t *testing.T) {
 	if err := svc.SeedAdmin(ctx); err != nil {
 		t.Fatalf("播种: %v", err)
 	}
-	// 一次真实错口令走接线（recordIPFail 挂在口令失败路径）。
+	// 一次真实错口令走接线（RecordFailure 挂在口令失败路径）。
 	if _, err := svc.Login(ctx, "boss", "wrong", "", "7.7.7.7"); err == nil || httpStatus(t, err) != 401 {
 		t.Fatalf("错口令应 401, got %v", err)
 	}
 	for i := 1; i < loginIPFailMax; i++ {
-		svc.recordIPFail("7.7.7.7")
+		svc.ipLock.RecordFailure("7.7.7.7")
 	}
 	if _, err := svc.Login(ctx, "boss", "seedpass", "", "7.7.7.7"); err == nil || httpStatus(t, err) != 429 {
 		t.Fatalf("IP 级窗达阈应 429（正确口令也拒）, got %v", err)

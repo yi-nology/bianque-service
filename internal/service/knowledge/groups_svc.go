@@ -30,6 +30,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/oagentkit/textx/textutil"
+
 	"git.enjoye.top/enjoydream/bianque/internal/kbgroup"
 )
 
@@ -196,13 +198,11 @@ func readHead(full string) headInfo {
 	return headInfo{title: truncateRunes(title, 80), input: kbgroup.InputFromTitleLine(titleLine)}
 }
 
-// truncateRunes 按 rune 截断（中文按字计，不切半个字）。
+// truncateRunes 按 rune 截断（中文按字计，不切半个字）。口径单源 =
+// textutil.TruncRunes（批次四百七十九收编；n<0 不 panic，按全截处理）。
 func truncateRunes(s string, n int) string {
-	rs := []rune(s)
-	if len(rs) <= n {
-		return s
-	}
-	return string(rs[:n])
+	out, _ := textutil.TruncRunes(s, n)
+	return out
 }
 
 // GroupsOf 组视图（按组聚合）。cap=飞轮饱和上限（0=闸关闭）。

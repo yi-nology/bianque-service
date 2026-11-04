@@ -27,14 +27,13 @@
 package deploy
 
 import (
-	"crypto/rand"
-	"encoding/hex"
 	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
 
+	ekituidgen "github.com/oekit/kitx/uidgen"
 	"github.com/oekit/pkg/slicex"
 )
 
@@ -176,21 +175,14 @@ func UnfilledPlaceholders(template string, values map[string]string) []string {
 
 // GenerateSecret 生成 n 字节随机密钥（hex 编码）。
 //
-// 用 crypto/rand 而非 math/rand：这类值是**审批凭据 HMAC 密钥**与
-// **凭证主密钥**，它们的可预测性等于「谁都能伪造执行凭据」。
-// math/rand 的种子可预测，那是致命错误而非精度问题。
-//
-// 失败即返回错误，不回落：拿不到 CSPRNG 就不能生成密钥，
-// 此时生成一个弱密钥比不生成更危险。
+// 随机源单源 = kitx/uidgen.RandomHex（crypto/rand；批次四百七十九收编）：这类值是
+// **审批凭据 HMAC 密钥**与**凭证主密钥**，可预测性等于「谁都能伪造执行凭据」。
+// CSPRNG 拿不到时 uidgen 直接 panic 而非回落——弱密钥比不生成更危险。
 func GenerateSecret(nBytes int) (string, error) {
 	if nBytes <= 0 {
 		return "", fmt.Errorf("密钥字节数必须为正，实际 %d", nBytes)
 	}
-	buf := make([]byte, nBytes)
-	if _, err := rand.Read(buf); err != nil {
-		return "", fmt.Errorf("生成随机密钥失败: %w", err)
-	}
-	return hex.EncodeToString(buf), nil
+	return ekituidgen.RandomHex(nBytes), nil
 }
 
 // EnvFile 一份 .env 文件的键值。

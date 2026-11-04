@@ -10,11 +10,9 @@ package auth
 
 import (
 	"context"
-	"crypto/rand"
 	"crypto/rsa"
 	"crypto/sha256"
 	"encoding/base64"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -27,6 +25,7 @@ import (
 	"time"
 
 	"github.com/golang-jwt/jwt/v4"
+	ekituidgen "github.com/oekit/kitx/uidgen"
 )
 
 // ErrOidcDisabled OIDC 未配置（三要素缺一）。
@@ -122,15 +121,6 @@ func (c *OidcClient) Enabled() bool { return c.cfg.Enabled() }
 
 // ConsoleRedirect 回调成功后落回的前端地址。
 func (c *OidcClient) ConsoleRedirect() string { return c.cfg.ConsoleRedirectURL() }
-
-// randomHex 密码学随机 hex。
-func randomHex(n int) (string, error) {
-	b := make([]byte, n)
-	if _, err := rand.Read(b); err != nil {
-		return "", fmt.Errorf("系统熵源故障: %w", err)
-	}
-	return hex.EncodeToString(b), nil
-}
 
 // discover 拉取+缓存发现文档（issuer 精确匹配校验——发现文档伪造/混包防线）。
 func (c *OidcClient) discover(ctx context.Context) (*discoveryDoc, error) {
@@ -241,18 +231,9 @@ func (c *OidcClient) BeginLogin(ctx context.Context, redirectURI, clientID strin
 	if err != nil {
 		return "", err
 	}
-	verifier, err := randomHex(oidcRandomHex)
-	if err != nil {
-		return "", err
-	}
-	state, err := randomHex(16)
-	if err != nil {
-		return "", err
-	}
-	nonce, err := randomHex(16)
-	if err != nil {
-		return "", err
-	}
+	verifier := ekituidgen.RandomHex(oidcRandomHex)
+	state := ekituidgen.RandomHex(16)
+	nonce := ekituidgen.RandomHex(16)
 	sum := sha256.Sum256([]byte(verifier))
 	c.mu.Lock()
 	c.gcLocked()
@@ -397,6 +378,3 @@ func (c *OidcClient) gcLocked() {
 		}
 	}
 }
-
-// RandomHex 密码学随机 hex（跨包消费点：LoginOidc 建号口令种子等）。
-func RandomHex(n int) (string, error) { return randomHex(n) }

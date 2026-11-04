@@ -37,6 +37,7 @@ import (
 
 	"github.com/mark3labs/mcp-go/mcp"
 	"github.com/mark3labs/mcp-go/server"
+	"github.com/oagentkit/textx/textutil"
 
 	"git.enjoye.top/enjoydream/bianque/tools/serverkit"
 )
@@ -143,13 +144,11 @@ func codeIsZero(v any) bool {
 	}
 }
 
-// truncateRunes 按码点截断（字节切片会碎多字节字符）。
+// truncateRunes 按码点截断（口径单源 = textutil.TruncRunes，批次四百七十九收编：
+// n<0 不 panic，按全截处理）。
 func truncateRunes(s string, n int) string {
-	r := []rune(s)
-	if len(r) <= n {
-		return s
-	}
-	return string(r[:n])
+	out, _ := textutil.TruncRunes(s, n)
+	return out
 }
 
 // ---- RAGFlow 客户端----

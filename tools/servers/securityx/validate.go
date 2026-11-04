@@ -13,6 +13,8 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/oagentkit/textx/textutil"
+
 	"git.enjoye.top/enjoydream/bianque/tools/result"
 )
 
@@ -135,10 +137,9 @@ func ValidateStr(v any, maxLen int) string {
 	if s == "" {
 		return ""
 	}
-	if runes := []rune(s); len(runes) > maxLen {
-		s = string(runes[:maxLen])
-	}
-	return s
+	// 截断口径单源 = textutil.TruncRunes（批次四百七十九收编；n<0 不 panic）。
+	out, _ := textutil.TruncRunes(s, maxLen)
+	return out
 }
 
 // _TIME_RE 正则原文：

@@ -25,6 +25,7 @@ import (
 	"git.enjoye.top/enjoydream/bianque/internal/service/common"
 	"git.enjoye.top/enjoydream/bianque/internal/service/identity"
 	"git.enjoye.top/enjoydream/bianque/internal/service/session"
+	"github.com/oagentkit/textx/textutil"
 	ekiterrors "github.com/oekit/pkg/errors"
 	"github.com/yi-nology/agent-harness/eventbus"
 )
@@ -849,24 +850,14 @@ func graphOutline(g *agents.GraphDef) string {
 
 // chainOutlineSummary 摘要化长文本（outline 用；截断单源在 chainOutline 内）。
 func chainOutlineSummary(s string) string {
-	s = strings.TrimSpace(s)
-	if len([]rune(s)) > 40 {
-		return string([]rune(s)[:40]) + "…"
-	}
-	return s
+	return textutil.TruncEllipsis(strings.TrimSpace(s), 40)
 }
 
 // chainOutline 只读缩进结构（condition/parallel 分支缩进一层；approval/execute 摘要化）。
 func chainOutline(steps []agents.ChainStep, depth int) string {
 	pad := strings.Repeat("  ", depth)
 	var b strings.Builder
-	trunc := func(s string, n int) string {
-		r := []rune(s)
-		if len(r) > n {
-			return string(r[:n]) + "…"
-		}
-		return s
-	}
+	trunc := textutil.TruncEllipsis // 截断口径单源 = textutil（批次四百七十九收编）
 	var walk func(nodes []agents.ChainStep)
 	walk = func(nodes []agents.ChainStep) {
 		for _, n := range nodes {

@@ -18,7 +18,6 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 
 	"git.enjoye.top/enjoydream/bianque/internal/model"
@@ -104,24 +103,31 @@ const (
 const webhookSinkMemory = "memory"
 
 type WebhookSvc struct {
-	db        *gorm.DB
-	sessions  *session.SessionSvc
-	memory    *content.MemorySvc // sink=memory 沉淀面（SetMemory 注入；nil 时该类源报 error 留痕）
-	teams     *identity.TeamSvc  // 团队域（批次一百一十二入口平面团队化收官；可 nil=退化 global 语义）
-	rlMu      sync.Mutex
-	rlWindows map[string]*srcWindow // 每源滑动窗口（ekit ratelimit；limit 配置变更即重建）
+	db       *gorm.DB
+	sessions *session.SessionSvc
+	memory   *content.MemorySvc // sink=memory 沉淀面（SetMemory 注入；nil 时该类源报 error 留痕）
+	teams    *identity.TeamSvc  // 团队域（批次一百一十二入口平面团队化收官；可 nil=退化 global 语义)
+	// rl 每源滑动窗口（批次四百七十九收编 KeyedLimiterOf：原手搓 map+mutex 无空闲
+	// 回收——停用源死窗常驻；库版带 IdleTTL 回收与容量护栏）。
+	rl *ratelimit.KeyedLimiter
 }
 
-// srcWindow 源限频档（KeyedLimiter 的 factory 是静态的，表达不了每源动态
-// rate_per_min——键编档重建窗口，换档即新窗）。
+// srcWindow 源限频档（内嵌 *SlidingWindow 承接全部 Limiter 方法集；perMin 随源
+// 配置动态变化，换档经 KeyedLimiterOf.Replace 重建窗口——档位自报，免再持一份
+// 键→档映射）。
 type srcWindow struct {
 	perMin int
-	sw     *ratelimit.SlidingWindow
+	*ratelimit.SlidingWindow
 }
 
 func NewWebhookSvc(db *gorm.DB, sessions *session.SessionSvc) *WebhookSvc {
-	return &WebhookSvc{db: db, sessions: sessions, rlWindows: map[string]*srcWindow{}}
+	return &WebhookSvc{db: db, sessions: sessions,
+		rl: ratelimit.NewKeyedLimiterByFunc(func(string) ratelimit.Limiter { return nil },
+			ratelimit.WithIdleTTL[string](10*time.Minute), ratelimit.WithMaxEntries[string](1000))}
 }
+
+// Close 释放限频表的后台清扫协程（进程内单例通常无需调用；测试构造多实例时防堆积）。
+func (s *WebhookSvc) Close() { s.rl.Close() }
 
 // SetMemory 注入记忆面（sink=memory 沉淀用；批次九十一）。
 func (s *WebhookSvc) SetMemory(m *content.MemorySvc) { s.memory = m }
@@ -235,19 +241,15 @@ func (s *WebhookSvc) record(ctx context.Context, source, reason, sessionID, snap
 }
 
 // allowRate 每源滑动窗口限频（0=不限；ekit ratelimit.SlidingWindow，1min 窗）。
-// 内存态：cluster 按副本计（文档已注明）。
+// 内存态：cluster 按副本计（文档已注明）。换档（perMin 变更）经 Replace 重建窗口。
 func (s *WebhookSvc) allowRate(name string, perMin int) bool {
 	if perMin <= 0 {
 		return true
 	}
-	s.rlMu.Lock()
-	cur := s.rlWindows[name]
-	if cur == nil || cur.perMin != perMin {
-		cur = &srcWindow{perMin: perMin, sw: ratelimit.NewSlidingWindow(time.Minute, perMin)}
-		s.rlWindows[name] = cur
+	if cur, ok := s.rl.Get(name).(*srcWindow); !ok || cur.perMin != perMin {
+		s.rl.Replace(name, &srcWindow{perMin: perMin, SlidingWindow: ratelimit.NewSlidingWindow(time.Minute, perMin)})
 	}
-	s.rlMu.Unlock()
-	return cur.sw.Allow()
+	return s.rl.Allow(name)
 }
 
 // payloadSnap 载荷快照（留痕截断 + 三层脱敏，批次三百七十八）。

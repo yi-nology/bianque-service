@@ -575,10 +575,12 @@ func (s *MemorySvc) promote(ctx context.Context, kind, subject string, sess *mod
 				continue
 			}
 		}
-		// 疑似矛盾/更新检测：同锚点同 kind 的 active 行 bigram Jaccard≥0.5 送审。
+		// 疑似矛盾/更新检测：同锚点同 kind 的 active 行 bigram Jaccard≥0.5 送审
+		//（批次四百七十九收编 textutil.Similarity 单源：小写化+去空白归一由上游
+		// 统一——比旧自搓版对「同一断言差个空格/大小写」更敏感，方向偏保守=多送审）。
 		if sim, _ := repo.SimilarActiveMemoryAtoms(ctx, s.db, kind, subject, in.Kind); len(sim) > 0 {
 			for _, o := range sim {
-				if jaccardBigram(in.Assertion, o.Assertion) >= 0.5 {
+				if textutil.NearDuplicate(in.Assertion, o.Assertion, 0.5) {
 					atom.Status = model.MemoryAtomNeedsReview
 					break
 				}
@@ -590,32 +592,6 @@ func (s *MemorySvc) promote(ctx context.Context, kind, subject string, sess *mod
 		}
 	}
 	return nil
-}
-
-// jaccardBigram rune 二元组 Jaccard（中英文统一；空串对=0）。
-func jaccardBigram(a, b string) float64 {
-	if len(a) < 2 || len(b) < 2 {
-		return 0
-	}
-	grams := func(s string) map[string]struct{} {
-		r := []rune(s)
-		m := make(map[string]struct{}, len(r))
-		for i := 0; i+1 < len(r); i++ {
-			m[string(r[i:i+2])] = struct{}{}
-		}
-		return m
-	}
-	ga, gb := grams(a), grams(b)
-	if len(ga) == 0 || len(gb) == 0 {
-		return 0
-	}
-	inter := 0
-	for g := range ga {
-		if _, ok := gb[g]; ok {
-			inter++
-		}
-	}
-	return float64(inter) / float64(len(ga)+len(gb)-inter)
 }
 
 // embedAtom 建卡随写随存断言向量（best-effort：embedder 缺席/失败静默留空=包含匹配

@@ -14,7 +14,6 @@ package terminal
 
 import (
 	"context"
-	"encoding/hex"
 	"errors"
 	"sync"
 	"time"
@@ -57,12 +56,6 @@ var ErrBadTicket = errors.New("terminal: 终端票据无效或已过期")
 
 // ticketPurpose 票据的用途标识（本仓策略面：这张票只用于终端面）。
 const ticketPurpose = "terminal"
-
-// fallbackID 随机源不可用时的退化 id（**仅会话 id**用；票据 id 不用它——
-// 票据 id 一旦可预测，单次消费就没有意义了，故 harness 侧直接报错）。
-func fallbackID() string {
-	return hex.EncodeToString([]byte(time.Now().Format(time.RFC3339Nano)))
-}
 
 // Manager 终端面管理器（会话注册表 + 票据）。
 type Manager struct {

@@ -29,6 +29,7 @@ import (
 	"github.com/milvus-io/milvus-sdk-go/v2/client"
 	"github.com/oagentkit/rag"
 	"github.com/oagentkit/textx/textutil"
+	ekitretry "github.com/oekit/concurrency/retry"
 
 	"git.enjoye.top/enjoydream/bianque/internal/memstore"
 )
@@ -329,16 +330,16 @@ func runIndex(ctx context.Context, store *rag.MilvusStore, contents map[string]s
 			sem <- struct{}{}
 			defer func() { <-sem }()
 			ft0 := time.Now()
-			var err error
-			for attempt := 0; attempt < 3; attempt++ {
-				if attempt > 0 {
-					time.Sleep(time.Duration(500*(1<<attempt)) * time.Millisecond)
-				}
-				err = store.IndexQuiet(ctx, rel, contents[rel])
-				if err == nil || !strings.Contains(err.Error(), "rate limit") {
-					break
-				}
-			}
+			// 指数退避重试（口径单源 = oekit/concurrency/retry，批次四百七十九收编：
+			// 旧手搓 1s/2s 退避+sleep 不感知 ctx 取消；Retryable 只对频控错误重试）。
+			err := ekitretry.Do(ctx, ekitretry.Config{
+				Attempts:    3,
+				Delay:       time.Second,
+				Exponential: true,
+				Retryable:   func(err error) bool { return strings.Contains(err.Error(), "rate limit") },
+			}, func(int) error {
+				return store.IndexQuiet(ctx, rel, contents[rel])
+			})
 			ft := time.Since(ft0)
 			mu.Lock()
 			defer mu.Unlock()

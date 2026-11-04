@@ -263,7 +263,7 @@ func TestQQTruncateRunes(t *testing.T) {
 		t.Fatalf("短文本不应截断: %q", got)
 	}
 	long := strings.Repeat("测", 1600)
-	want := string([]rune(long)[:1500]) + qqTruncSuffix
+	want := string([]rune(long)[:1500]) + "…（内容过长已截断）"
 	if got := truncateRunes(long, 1500); got != want {
 		t.Fatalf("截断形态错: got %d runes want %d", len([]rune(got)), len([]rune(want)))
 	}

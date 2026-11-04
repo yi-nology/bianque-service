@@ -997,6 +997,18 @@ cd ~/my_project/bq-verify && GOFLAGS=-mod=mod GOPROXY=off CGO_ENABLED=0 \
     是纯判定（可当 guard），而 output budget/mask/injection scan 是**变换**
     （改输入改输出、有副作用，**不是** guardset 那种「无副作用、彼此独立」的判定）。
     ⇒ 接入的前提是**先把链拆成「守卫」与「变换」两类** ⇒ 中等偏大改造 ⇒ **待排期**。
+- **`trajectory`：不接（暂）——harness v0.15.0 新增包勘察定案（2026-11-04 批次四百八十一，勿重复调研）**：
+  它是「eventbus 事件流 → 一轮 turn 的轨迹行」投影器（工具调用按 call_id 配对、
+  实测耗时结构上只能是起止相减、四种配对缺口进 `Issues()` 显式可见、增量投影）。
+  不接的理由：**本仓后端没有执行流水的消费点**——时间线/瀑布图在前端派生
+  （`web/src/utils/execTimeline.ts`，82 行自含 + 前端测试钉住），SSE 事件直接喂
+  浏览器。接它 = 造一个没有消费方的服务端投影面（为收编而收编）。
+  **触发条件**：执行流水需要在**后端**消费时再接——会话回放 API、跨会话工具
+  耗时审计、时间线数据服务端化（届时前端 execTimeline 改吃投影行，配对缺口
+  检测从 TS 挪进上游单源）。
+  另注（版本事实，2026-11-04 核实）：harness v0.15.0 是 annotated tag 且**与 main
+  逐提交相同**；agent-memory v0.9.0 之后 main 仅 1 条 docs 提交 ⇒ 两仓均无未发版
+  增量，「升级」到最新已完成的口径 = 当前 pin。
 - **⚠️ 矩阵的 `breakingIndex` 不可信（2026-10-19 批次三百五十四实测）**：
   - oekit 侧：**24 个模块里 5 个模块、15 条** CHANGELOG 已标注的 Breaking **没进
     breakingIndex**（registry v0.4.0 的包路径重组、nns v0.4.0 的包提升、tracing

@@ -4,9 +4,33 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/oekit/logx"
+
+	"git.enjoye.top/enjoydream/bianque/internal/conf"
 )
+
+// TestDrainShutdownBudget 停机预算三档（批次四百八十二收编 hdrain.Budget 后钉）：
+// 0=缺省（drain.DefaultTimeout 60s+15s）、负=排水关闭仍取缺省、正值透传。
+func TestDrainShutdownBudget(t *testing.T) {
+	cases := []struct {
+		name string
+		d    conf.Duration
+		want time.Duration
+	}{
+		{"零取缺省", conf.Duration(0), 75 * time.Second},
+		{"负值取缺省（排水关闭）", conf.Duration(-1), 75 * time.Second},
+		{"正值透传", conf.Duration(30 * time.Second), 45 * time.Second},
+	}
+	for _, c := range cases {
+		cfg := &conf.Config{}
+		cfg.Scheduler.DrainTimeout = c.d
+		if got := drainShutdownBudget(cfg); got != c.want {
+			t.Errorf("%s: drainShutdownBudget = %v, want %v", c.name, got, c.want)
+		}
+	}
+}
 
 // TestSeedExpertsSkipsMarketPacks 社区接管保护：带 provenance.json 的包目录在
 // force 补缺（--init-experts）时也不得被塞入种子文件——否则内置版残留会混进

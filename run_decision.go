@@ -15,6 +15,7 @@ import (
 	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler"
 	"git.enjoye.top/enjoydream/bianque/internal/metrics"
 	"github.com/oagentkit/llm/decision"
+	ekitretry "github.com/oekit/concurrency/retry"
 )
 
 // setDecisionFace 装配决策模型快路径（System One 协议：Jev 托管 / Laya 自托管）。
@@ -86,26 +87,28 @@ func warmupDecisionFace(client *decision.Client, cfg *conf.Config, log logx.Logg
 	}
 	// 预热**要重试**：决策端点可能正在启动（自托管 Laya 首次启动要加载检查点，
 	// 实测数十秒~数分钟；此时端点未就绪，首个请求必然失败）。一次失败就放弃会让
-	// 「后启动的端点」永远配不上——故退避重试几次。
+	// 「后启动的端点」永远配不上——故退避重试几次。退避骨架走 oekit/concurrency/retry
+	// （run.go 装配面同一纪律，批次四百八十二收编：本文件是仓内第五份手写循环残部；
+	// 固定 5s 间隔语义不变；ctx 仍 Background——预热本就是 fire-and-forget，无人 join）。
 	const tries = 3
-	var lastErr error
 	start := time.Now()
-	for i := 1; i <= tries; i++ {
+	lastErr := ekitretry.Do(context.Background(), ekitretry.Config{
+		Attempts: tries,
+		Delay:    5 * time.Second,
+	}, func(attempt int) error {
 		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+		defer cancel()
 		err := warm.Warmup(ctx)
-		cancel()
 		if err == nil {
 			metrics.ObserveDecision("warmup", time.Since(start).Seconds())
-			log.Infof("决策端点预热完成（%v，第 %d 次尝试）", time.Since(start).Round(time.Millisecond), i)
-			return
+			log.Infof("决策端点预热完成（%v，第 %d 次尝试）", time.Since(start).Round(time.Millisecond), attempt)
 		}
-		lastErr = err
-		if i < tries {
-			time.Sleep(5 * time.Second)
-		}
+		return err
+	})
+	if lastErr != nil {
+		metrics.ObserveDecision("warmup_error", time.Since(start).Seconds())
+		log.Warnf("决策端点预热失败（%d 次尝试，不影响启动：请求侧 fail-open 回落 LLM 面）: %v", tries, lastErr)
 	}
-	metrics.ObserveDecision("warmup_error", time.Since(start).Seconds())
-	log.Warnf("决策端点预热失败（%d 次尝试，不影响启动：请求侧 fail-open 回落 LLM 面）: %v", tries, lastErr)
 }
 
 // orDefault 空串兜底（展示用）。

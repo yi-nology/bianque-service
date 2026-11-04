@@ -17,6 +17,7 @@ import (
 	nacosboot "github.com/oekit/bootstrap/nacos"
 	"github.com/oekit/concurrency/async"
 	"github.com/oekit/logx"
+	hdrain "github.com/yi-nology/agent-harness/drain"
 
 	"git.enjoye.top/enjoydream/bianque/internal/acp"
 	"git.enjoye.top/enjoydream/bianque/internal/agents"
@@ -178,13 +179,16 @@ func main() {
 }
 
 // drainShutdownBudget 优雅关闭单任务预算解析：scheduler.drain_timeout（0=缺省 60s、
-// 负=排水关闭但存量停机路径仍需收尾余量取缺省值）+15s 资源链余量。
+// 负=排水关闭但存量停机路径仍需收尾余量取缺省值）+15s 资源链余量。缺省口径单源 =
+// harness drain.DefaultTimeout（scheduler 侧 harness_facade 同源；批次四百八十二收编
+// ——此前本函数裸写 60s，上游调整缺省时会独立漂移；负值先归零再走 Budget——
+// drain.Budget 只认 0 取缺省，负值会原样透传成负预算）。
 func drainShutdownBudget(cfg *conf.Config) time.Duration {
 	d := time.Duration(cfg.Scheduler.DrainTimeout)
-	if d <= 0 {
-		d = 60 * time.Second
+	if d < 0 {
+		d = 0
 	}
-	return d + 15*time.Second
+	return hdrain.Budget(d) + 15*time.Second
 }
 
 // flagValue 手工扫描 flag 值（参数位置无关；flag 包归 conf.Load，故此处自扫 os.Args）。

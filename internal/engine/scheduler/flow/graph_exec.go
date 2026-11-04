@@ -480,33 +480,23 @@ func (e *Engine) graphRunWithRetry(ctx context.Context, sess *model.Session, top
 		merged      []string
 		lastAttempt int
 	)
-	cfg := ekitretry.Config{
-		Attempts: attempts,
-		Delay:    time.Duration(backoffMS) * time.Millisecond,
-		// 指数退避（spec §5.4）：Delay*2^(n-1)——与 llm 层同口径。
-		Exponential: true,
-		// ⭐ 单次退避封顶（见 graphRetryMaxDelay 的理由）。
-		MaxDelay: graphRetryMaxDelay,
-		// 比例抖动（单侧向上 [d, d*(1+ratio))）——与 llm 层同口径（0.25）：
-		// 图里多节点同刻撞同一个限流时，抖动把它们错开（惊群缓解）。
-		JitterRatio: graphRetryJitterRatio,
-		Retryable: func(err error) bool {
-			// ⭐ fatal（编排级错误：取消/停机）不重试。
-			if last.fatal {
-				return false
-			}
-			if !graphTransientErr(err) {
-				return false // 永久失败重试无意义（重试代价是白等一轮退避）
-			}
-			// ⭐ 上游只在「**会重试**」时问 Retryable ⇒ 事件与指标在这里发就等于
-			// 「确实要重试了」（旧实现是等完退避才发 ⇒ 8s 退避时事件晚 8s 才到）。
-			metrics.ObserveChainNode(node.GraphNodeType(), "retried")
-			e.c.Publisher().Pub(sess.SessionID, sess.CaseID, nil, EventChainNodeRetried, "warn",
-				map[string]any{"chain": nst.ChainSlug, "node_id": node.ID, "attempt": lastAttempt,
-					"max_attempts": attempts, "backoff_ms": backoffMS,
-					"max_delay_ms": graphRetryMaxDelay.Milliseconds()})
-			return true
-		},
+	cfg := graphRetryConfig(attempts, backoffMS)
+	cfg.Retryable = func(err error) bool {
+		// ⭐ fatal（编排级错误：取消/停机）不重试。
+		if last.fatal {
+			return false
+		}
+		if !graphTransientErr(err) {
+			return false // 永久失败重试无意义（重试代价是白等一轮退避）
+		}
+		// ⭐ 上游只在「**会重试**」时问 Retryable ⇒ 事件与指标在这里发就等于
+		// 「确实要重试了」（旧实现是等完退避才发 ⇒ 8s 退避时事件晚 8s 才到）。
+		metrics.ObserveChainNode(node.GraphNodeType(), "retried")
+		e.c.Publisher().Pub(sess.SessionID, sess.CaseID, nil, EventChainNodeRetried, "warn",
+			map[string]any{"chain": nst.ChainSlug, "node_id": node.ID, "attempt": lastAttempt,
+				"max_attempts": attempts, "backoff_ms": backoffMS,
+				"max_delay_ms": graphRetryMaxDelay.Milliseconds()})
+		return true
 	}
 	_, _ = ekitretry.DoValue(ctx, cfg, func(attempt int) (graphNodeOutcome, error) {
 		out := runner(ctx, sess, topID, nst, node, arts, vars, wave, hasFailEdge)
@@ -555,6 +545,29 @@ var graphRetryMaxDelay = 30 * time.Second
 // 不可判定的前提是「自己实现抖动」；上游的比例抖动是**有界**的（≤1.25 倍）⇒ 判据
 // 断言**区间**即可判定。且 llm 层早已启用 ⇒ 图层不同步才是漂移。
 var graphRetryJitterRatio = 0.25
+
+// graphRetryConfig 节点级重试的退避装配（纯函数——**判据面从这里派生**，批次四百八十）。
+//
+// ⭐ 为什么要有这个把手：批次四百三十九收编退避骨架时判「上游把退避算成不可导出
+// 的内部函数 ⇒ 仓内无纯函数把手 ⇒ 判据只能测墙钟时间」——那个判断**漏了这把把手**：
+// 指数/抖动/封顶/基数的**装配**（Config 字段）就在仓内，是仓内责任面；只有算术在
+// 上游。纯函数化之后：
+//   - 装配语义（Exponential/JitterRatio/MaxDelay/Delay）由确定性判据钉（零抖动、
+//     零负载假红——全量并发下墙钟上界 120ms 余量不够是实弹）；
+//   - 墙钟判据只保留「下界严格（负载免疫）+ 上界放到变异最小值之下」的积分界。
+func graphRetryConfig(attempts int, backoffMS int) ekitretry.Config {
+	return ekitretry.Config{
+		Attempts: attempts,
+		Delay:    time.Duration(backoffMS) * time.Millisecond,
+		// 指数退避（spec §5.4）：Delay*2^(n-1)——与 llm 层同口径。
+		Exponential: true,
+		// ⭐ 单次退避封顶（见 graphRetryMaxDelay 的理由）。
+		MaxDelay: graphRetryMaxDelay,
+		// 比例抖动（单侧向上 [d, d*(1+ratio))）——与 llm 层同口径（0.25）：
+		// 图里多节点同刻撞同一个限流时，抖动把它们错开（惊群缓解）。
+		JitterRatio: graphRetryJitterRatio,
+	}
+}
 
 // runGraphNode 单节点执行（生产实现；波次内并发调用；本函数不碰共享可变状态——
 // 节点自己的产出写进局部状态与变量池，共享状态的合并由主协程做）。

@@ -22,18 +22,22 @@ func TestRiskFromText(t *testing.T) {
 		{"high", 3},
 		{"medium", 2},
 		{"low", 1},
-		// 别名折叠（reportutil 词表）：旧实现全落 1
-		{"P0", 3},
-		{"Blocker", 3},
-		{"fatal", 3},
+		// 别名折叠（reportutil 词表）：旧三词实现全落 1。
+		// ⭐ textx v0.8.0 四档化后（批四百八十七升级）：P0/fatal/blocker/致命/阻断
+		// 提为 Critical=4（上游判断——这些词本应比 High 高，正是批 482 收编时被迫
+		// critical 特判捞回顶格的那个语义）、p1/major/urgent=High=3、p2=Medium=2。
+		{"P0", 4},
+		{"Blocker", 4},
+		{"fatal", 4},
 		{"严重", 3},
 		{"高危", 3},
 		{"urgent", 3},
-		{"P1", 2},
-		{"major", 2},
+		{"P1", 3},
+		{"major", 3},
 		{"moderate", 2},
 		{"warning", 2},
 		{"中等", 2},
+		{"p2", 2},
 		{"p3", 1},
 		{"nit", 1},
 		{"提示", 1},

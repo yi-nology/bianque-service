@@ -24,27 +24,27 @@ require (
 	github.com/oagentkit/agent v0.12.0
 	github.com/oagentkit/guardx v0.17.0
 	github.com/oagentkit/llm v0.18.1
-	github.com/oagentkit/mcpkit v0.9.0
+	github.com/oagentkit/mcpkit v0.10.0
 	github.com/oagentkit/queue v0.6.3
 	github.com/oagentkit/rag v0.8.5
 	github.com/oagentkit/skillkit v0.8.5
-	github.com/oagentkit/textx v0.7.1
+	github.com/oagentkit/textx v0.8.0
 	github.com/oagentkit/toolgate v0.12.5
 	github.com/oagentkit/tools v0.10.4
 	github.com/oekit/bootstrap v0.6.5
 	github.com/oekit/bootstrap/nacos v0.3.7
-	github.com/oekit/concurrency v0.23.2
+	github.com/oekit/concurrency v0.24.0
 	github.com/oekit/gormx v0.6.1
 	github.com/oekit/hertz v0.8.5
-	github.com/oekit/kitx v0.3.1
-	github.com/oekit/logx v0.8.0
+	github.com/oekit/kitx v0.3.4
+	github.com/oekit/logx v0.8.2
 	github.com/oekit/metrics v0.1.9
 	github.com/oekit/middleware v0.13.2
 	github.com/oekit/network v0.5.6
-	github.com/oekit/pkg v0.31.0
+	github.com/oekit/pkg v0.34.1
 	github.com/oekit/registry/nacos v0.1.0
-	github.com/oekit/timertask v0.2.1
-	github.com/oekit/timertask/redis v0.2.1
+	github.com/oekit/timertask v0.2.8
+	github.com/oekit/timertask/redis v0.2.8
 	github.com/oekit/tracing v0.3.2
 	github.com/open-dingtalk/dingtalk-stream-sdk-go v0.9.1
 	github.com/prometheus/client_golang v1.25.0
@@ -185,7 +185,7 @@ require (
 	github.com/nats-io/nuid v1.0.1 // indirect
 	github.com/ncruces/go-strftime v1.1.0 // indirect
 	github.com/nikolalohinski/gonja v1.5.3 // indirect
-	github.com/oagentkit/runtime v0.7.2 // indirect
+	github.com/oagentkit/runtime v0.7.3 // indirect
 	github.com/oekit/core v0.12.1 // indirect
 	github.com/oekit/nns v0.5.0 // indirect
 	github.com/oekit/registry v0.5.0 // indirect

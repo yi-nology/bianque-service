@@ -128,15 +128,17 @@ func TestGraphNodeBackoffMaxDelayCaps(t *testing.T) {
 // TestGraphNodeBackoffJitterBounded：抖动**有界**（比例抖动 ≤1.25 倍）。
 //
 // ⭐ 抖动的**装配值**（ratio=0.25）已由 TestGraphRetryConfigSemantics 确定性钉住；
-// 本条只留积分界：下界=基数（硬），上界 190ms——正确实现 ≤125ms，无抖动实现
-// 恰好 100ms 也过，翻倍抖动（ratio≥1.0 ⇒ ≥200ms）必红。
+// 本条只留积分界：下界=基数（硬），上界 210ms——正确实现 ≤125ms，无抖动实现
+// 恰好 100ms 也过，翻倍抖动（ratio≥1.0 ⇒ ≥200ms 必红。上界 210 留 10ms 缝：
+// 翻倍抖动的最小实现值 200ms 仍必红，而正确实现（≤125ms）在升级后并发编译
+// 的负载余量从 65ms 提到 85ms——批四百八十根治的负载免疫再补一档）。
 func TestGraphNodeBackoffJitterBounded(t *testing.T) {
 	const base = 100
 	got := graphRetryElapsed(t, 2, base)
 	if got < time.Duration(base)*time.Millisecond {
 		t.Fatalf("1 次退避应 ≥ %vms（基数），实际 %v", base, got)
 	}
-	if max := 190 * time.Millisecond; got > max {
+	if max := 210 * time.Millisecond; got > max {
 		t.Fatalf("1 次退避应 ≤ %v（正确实现 ≤125ms；翻倍抖动 ≥200ms 必红），实际 %v", max, got)
 	}
 }

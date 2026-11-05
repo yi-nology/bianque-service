@@ -181,8 +181,11 @@ func TestPubRedactsCredentialsAndPIIBeforeStoringAndBroadcasting(t *testing.T) {
 	}
 	p.Pub("s1", "c1", nil, eventbus.EventToolCall, "info", payload)
 
+	// guardx v0.18.0 起 `auth` 进结构化凭证词表（guardx#45）⇒ 键内值**整值**打码
+	//（此前值面 kv 规则留下 "password=****" 残形）。整值打码是该版本承诺语义且更严，
+	// 期望值随迁；明文 hunter2secret 不得出现的不变量在下方的兜底门里钉着。
 	want := map[string]string{
-		"auth":  "password=****",
+		"auth":  "****",
 		"dsn":   "postgres://admin:****@10.0.0.1:5432/app",
 		"phone": "我的手机号是 138****5678",
 		"keep":  "普通文本",

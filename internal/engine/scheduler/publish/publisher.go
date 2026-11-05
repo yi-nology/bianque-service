@@ -48,6 +48,14 @@ func New(c Core) *Publisher { return &Publisher{c: c} }
 // 工具参数/返回文本可能携带凭据（logredact），手机号/身份证按价值模式打码（pii）——
 // bq_event 永久留存 + SSE 回放，值本身即敏感，与键名无关。
 func (p *Publisher) Pub(sessionID, caseID string, stepID *uint64, typ, level string, payload map[string]any) {
+	// 数值快照须在 logredact 之前取（guardx v0.18.0 连带修复，批次四百八十八）：
+	// logredact 的结构化键名面把「以凭证词结尾」的键整值打码——其词表含 tokens?/
+	// auths?，OpenAI 兼容 usage 块的 prompt_tokens/total_tokens 会被打成 ****
+	//（用量被毁=数据损坏，比漏打更坏）。数字不可能是凭据 ⇒ 三层打码后被掩的
+	// 数值位一律按原值回填。刻意不按计量键名枚举（厂商词表漂移追不起），按
+	// 「原值是数值」这一结构性判据豁免。已提 oagentkit/guardx#52；上游收紧
+	// 词表后本豁免仍保留——它兜未来任何键名面误伤数值的回归。
+	nums := snapshotNumerics(payload)
 	payload, _ = logredact.RedactValue(payload).(map[string]any)
 	// PII 价值面（批次二百七十八）：面=出口面——本面是 bq_event 留存 + SSE 回放
 	// （给人看），不当轮输入直进 LLM（进模型面见 service 包的记忆召回）。
@@ -67,6 +75,7 @@ func (p *Publisher) Pub(sessionID, caseID string, stepID *uint64, typ, level str
 	//
 	// 规则单源在 internal/redact（引擎不得依赖 service ⇒ 规则不能住在审计包里）。
 	payload, _ = redact.RedactKeys(payload, "****", redact.ExactKey).(map[string]any)
+	payload, _ = restoreMaskedNumerics(nums, payload).(map[string]any)
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	row := model.Event{
@@ -119,4 +128,70 @@ func (p *Publisher) Gate() *policy.Gate {
 		return g
 	}
 	return policy.NewGate(nil, nil)
+}
+
+// snapshotNumerics 深度快照 payload 里的全部数值型原值（map/slice 递归配对用，
+// 不按键名枚举）。数值是计量/计数字段的结构性特征——数字不可能是凭据。
+func snapshotNumerics(v any) any {
+	switch t := v.(type) {
+	case map[string]any:
+		out := make(map[string]any, len(t))
+		for k, vv := range t {
+			out[k] = snapshotNumerics(vv)
+		}
+		return out
+	case []any:
+		out := make([]any, len(t))
+		for i, vv := range t {
+			out[i] = snapshotNumerics(vv)
+		}
+		return out
+	case int, int8, int16, int32, int64, uint, uint8, uint16, uint32, uint64, float32, float64:
+		return v
+	default:
+		return nil // 非数值不快照（nil = 该位无豁免资格）
+	}
+}
+
+// restoreMaskedNumerics 三层打码后回填被误掩的数值位：原值是数值而打码结果是
+// 掩码串 ⇒ 键名面误伤，按原值回填；容器递归配对。其余形态（字符串凭据等）不受影响。
+func restoreMaskedNumerics(orig, cur any) any {
+	switch o := orig.(type) {
+	case map[string]any:
+		c, ok := cur.(map[string]any)
+		if !ok {
+			return cur
+		}
+		for k, ov := range o {
+			if cv, exists := c[k]; exists {
+				if isMaskLiteral(cv) && ov != nil {
+					c[k] = ov
+					continue
+				}
+				c[k] = restoreMaskedNumerics(ov, cv)
+			}
+		}
+		return c
+	case []any:
+		c, ok := cur.([]any)
+		if !ok {
+			return cur
+		}
+		for i := 0; i < len(o) && i < len(c); i++ {
+			if isMaskLiteral(c[i]) && o[i] != nil {
+				c[i] = o[i]
+				continue
+			}
+			c[i] = restoreMaskedNumerics(o[i], c[i])
+		}
+		return c
+	default:
+		return cur
+	}
+}
+
+// isMaskLiteral 判据与 logredact 键名面/本仓键名面共用的掩码形态逐字一致。
+func isMaskLiteral(v any) bool {
+	s, ok := v.(string)
+	return ok && s == "****"
 }

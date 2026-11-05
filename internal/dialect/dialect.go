@@ -36,10 +36,10 @@
 //
 // # 与「busy 判定」的关系
 //
-// 本仓另有一条**刻意保留**的文本判定：`repo.isBusyErr`（SQLite busy）。
-// 它不在本包，因为 busy **无法在本仓验证等价**（构造「真 busy」需要第二条连接持锁，
-// 实测会挂住）⇒ 误判方向是重试面，宁可保留两个精确稳定的 SQLite 英文文案。
-// 两条判据的处境不同，**不要合并成一个大判定面**。
+// busy 判定已收编（批次四百八十八）：`repo.isBusyErr` = `gormx.IsBusyErr` 单源委托
+//（gormx v0.9.0/gormx#77 类型化判定 + 上游「真 busy」集成用例闭合了本仓无法验证
+// 等价性的历史待办）。本包只管 duplicate 一族；两条判据仍**不要合并成一个大判定面**
+//（busy 的重试语义与 duplicate 的拒绝语义不同）。
 package dialect
 
 import (

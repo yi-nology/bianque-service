@@ -90,30 +90,35 @@ func MigrationChecksum(version int, name string) string {
 	return encoding.Sha256(strconv.Itoa(version) + "|" + name)
 }
 
-// RunMigrations 执行全部未应用迁移（Migrate() 尾调用；CLI up 同入口）。
-// 已应用条目校验 checksum，漂移即错（不猜、不静默重跑）。
+// RunMigrations 执行全部未应用迁移（CLI `bianque migrate up` 直接入口——自带
+// 咨询锁）。Migrate() 不经过本函数的自锁（它在外层已持锁覆盖 AutoMigrate+编号
+// 迁移全程，见 open.go），用内部的 runMigrations 避免嵌套加锁。
 func RunMigrations(ctx context.Context, db *gorm.DB) error {
-	return withMigrateLock(ctx, db, func(ctx context.Context, db *gorm.DB) error {
-		applied, err := appliedMigrations(ctx, db)
-		if err != nil {
-			return err
-		}
-		for _, m := range migrations {
-			row, ok := applied[m.Version]
-			if ok {
-				want := MigrationChecksum(m.Version, m.Name)
-				if row.Checksum != want {
-					return fmt.Errorf("迁移 %d  checksum 漂移（账本 %s != 注册表 %s，name=%q）：注册表被改或账本被篡改，禁止启动",
-						m.Version, row.Checksum, want, m.Name)
-				}
-				continue
+	return withMigrateLock(ctx, db, runMigrations)
+}
+
+// runMigrations 锁内执行体（调用方必须已持有迁移咨询锁）。
+// 已应用条目校验 checksum，漂移即错（不猜、不静默重跑）。
+func runMigrations(ctx context.Context, db *gorm.DB) error {
+	applied, err := appliedMigrations(ctx, db)
+	if err != nil {
+		return err
+	}
+	for _, m := range migrations {
+		row, ok := applied[m.Version]
+		if ok {
+			want := MigrationChecksum(m.Version, m.Name)
+			if row.Checksum != want {
+				return fmt.Errorf("迁移 %d  checksum 漂移（账本 %s != 注册表 %s，name=%q）：注册表被改或账本被篡改，禁止启动",
+					m.Version, row.Checksum, want, m.Name)
 			}
-			if err := applyOne(ctx, db, m); err != nil {
-				return fmt.Errorf("迁移 %d(%s) 失败: %w", m.Version, m.Name, err)
-			}
+			continue
 		}
-		return nil
-	})
+		if err := applyOne(ctx, db, m); err != nil {
+			return fmt.Errorf("迁移 %d(%s) 失败: %w", m.Version, m.Name, err)
+		}
+	}
+	return nil
 }
 
 // applyOne 单笔事务：Up+账本行同落。
@@ -219,21 +224,31 @@ func appliedMigrations(ctx context.Context, db *gorm.DB) (map[int]model.SchemaMi
 
 // withMigrateLock 多副本串行化：PG 会话级咨询锁（拿锁→跑→释放）；sqlite/未知方言
 // 直接跑（单写者语义已由 WAL+busy_timeout 承担）。
+//
+// ⚠️ 锁/解锁必须钉在**同一条连接**上（批次四百八十八修）：pg_advisory_lock 是会话级
+// 的，db.Exec 每次从连接池取连接——旧实现拿锁在连接 X、解锁可能落在连接 Y（空操作），
+// 锁随 X 归还池而**泄漏**（锁不随归还释放），第二个副本的阻塞式 pg_advisory_lock
+// 会等到持锁连接关闭（池 lifetime 30m 级）——多副本首启挂死。
+// 修法 = gorm 的 db.Connection(...)：回调全程钉住一条 *sql.Conn，锁、fn、解锁同连接。
+// 嵌套调用（Migrate 外层锁 + RunMigrations 内层锁）落在同一连接——PG 咨询锁按会话
+// 计数，配对获取/释放仍平衡。
 func withMigrateLock(ctx context.Context, db *gorm.DB, fn func(context.Context, *gorm.DB) error) error {
 	if db.Name() != "postgres" {
 		return fn(ctx, db)
 	}
-	if err := db.WithContext(ctx).Exec(`SELECT pg_advisory_lock(?)`, migrateLockKey).Error; err != nil {
-		return fmt.Errorf("迁移咨询锁获取失败: %w", err)
-	}
-	defer func() {
-		// 释放锁用独立 ctx（调用方 ctx 可能已取消，锁必须放——否则持锁连接归还池后
-		// 后续迁移全阻塞）。
-		rctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-		_ = db.WithContext(rctx).Exec(`SELECT pg_advisory_unlock(?)`, migrateLockKey).Error
-	}()
-	return fn(ctx, db)
+	return db.WithContext(ctx).Connection(func(tx *gorm.DB) error {
+		if err := tx.Exec(`SELECT pg_advisory_lock(?)`, migrateLockKey).Error; err != nil {
+			return fmt.Errorf("迁移咨询锁获取失败: %w", err)
+		}
+		defer func() {
+			// 释放锁用独立 ctx（调用方 ctx 可能已取消，锁必须放——否则持锁连接归还池后
+			// 后续迁移全阻塞）。WithContext 克隆保留 ConnPool ⇒ 仍在钉住的那条连接上解锁。
+			rctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			_ = tx.WithContext(rctx).Exec(`SELECT pg_advisory_unlock(?)`, migrateLockKey).Error
+		}()
+		return fn(ctx, tx)
+	})
 }
 
 // dropPendingInputColumn 迁移 0001（收编自原 dropLegacyColumns，语义不变）：

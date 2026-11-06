@@ -7,9 +7,10 @@ package automation
 // 语义收敛为「到点校验后不再续约」，因为 ekit TimerTask 没有 Remove API（spec §4.2）。
 //
 // 幂等双保险（spec §4.4，本需求最高风险点）：
-//  1. 任务 ID 含 fire_ts 且 Send 显式固定 CreateTime=EndTime——RedisBackend 的 ZAdd 以
-//     整个 Task JSON 为 member 去重，CreateTime 若放任 Send 默认填 now，同拍两次 Send
-//     （arm-on-create × boot re-arm）会产出两个不同 member → 到点双跑；
+//  1. 任务 ID 含 fire_ts 且 Send 显式固定 CreateTime=EndTime——timertask#75 修后
+//     （redis v0.2.9）库内已把 member 规范化为 CreateTime=EndTime 的拷贝，「同拍重发
+//     = 同 member」成为库内不变量；本调用点仍显式钉值（数值不变，语义从「调用方
+//     纪律」退役为「与库内规范化同形的显式声明」，上游再回归时此处仍是一道防线）；
 //  2. run 表 (automation_id, fire_ts) 唯一约束裁定唯一 winner，兜住后端幂等被绕过的
 //     一切路径（含定时任务 × 扫描兜底 × 多副本并发）。
 

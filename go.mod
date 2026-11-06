@@ -33,19 +33,19 @@ require (
 	github.com/oagentkit/tools v0.11.1
 	github.com/oekit/bootstrap v0.6.8
 	github.com/oekit/bootstrap/nacos v0.3.8
-	github.com/oekit/concurrency v0.24.0
-	github.com/oekit/gormx v0.9.0
+	github.com/oekit/concurrency v0.25.1
+	github.com/oekit/gormx v0.11.2
 	github.com/oekit/hertz v0.9.2
 	github.com/oekit/kitx v0.3.5
-	github.com/oekit/logx v0.8.2
-	github.com/oekit/metrics v0.1.11
-	github.com/oekit/middleware v0.13.8
+	github.com/oekit/logx v0.8.3
+	github.com/oekit/metrics v0.1.12
+	github.com/oekit/middleware v0.13.11
 	github.com/oekit/network v0.7.5
 	github.com/oekit/pkg v0.34.1
 	github.com/oekit/registry/nacos v0.1.3
-	github.com/oekit/timertask v0.2.8
-	github.com/oekit/timertask/redis v0.2.8
-	github.com/oekit/tracing v0.3.2
+	github.com/oekit/timertask v0.2.9
+	github.com/oekit/timertask/redis v0.2.11
+	github.com/oekit/tracing v0.3.3
 	github.com/open-dingtalk/dingtalk-stream-sdk-go v0.9.1
 	github.com/prometheus/client_golang v1.25.0
 	github.com/prometheus/client_model v0.6.3
@@ -186,9 +186,9 @@ require (
 	github.com/ncruces/go-strftime v1.1.0 // indirect
 	github.com/nikolalohinski/gonja v1.5.3 // indirect
 	github.com/oagentkit/runtime v0.7.3 // indirect
-	github.com/oekit/core v0.12.1 // indirect
+	github.com/oekit/core v0.12.2 // indirect
 	github.com/oekit/nns v0.5.7 // indirect
-	github.com/oekit/registry v0.5.3 // indirect
+	github.com/oekit/registry v0.5.4 // indirect
 	github.com/oekit/registry/nacosimpl v0.1.4 // indirect
 	github.com/orcaman/concurrent-map v0.0.0-20210501183033-44dafcb38ecc // indirect
 	github.com/pelletier/go-toml/v2 v2.0.9 // indirect

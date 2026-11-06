@@ -22,6 +22,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/oekit/gormx"
 	"github.com/oekit/pkg/encoding"
 	"gorm.io/gorm"
 
@@ -225,30 +226,27 @@ func appliedMigrations(ctx context.Context, db *gorm.DB) (map[int]model.SchemaMi
 // withMigrateLock 多副本串行化：PG 会话级咨询锁（拿锁→跑→释放）；sqlite/未知方言
 // 直接跑（单写者语义已由 WAL+busy_timeout 承担）。
 //
-// ⚠️ 锁/解锁必须钉在**同一条连接**上（批次四百八十八修）：pg_advisory_lock 是会话级
-// 的，db.Exec 每次从连接池取连接——旧实现拿锁在连接 X、解锁可能落在连接 Y（空操作），
-// 锁随 X 归还池而**泄漏**（锁不随归还释放），第二个副本的阻塞式 pg_advisory_lock
-// 会等到持锁连接关闭（池 lifetime 30m 级）——多副本首启挂死。
-// 修法 = gorm 的 db.Connection(...)：回调全程钉住一条 *sql.Conn，锁、fn、解锁同连接。
-// 嵌套调用（Migrate 外层锁 + RunMigrations 内层锁）落在同一连接——PG 咨询锁按会话
-// 计数，配对获取/释放仍平衡。
+// 批次四百九十二收编：PG 路径委托上游 gormx.RunWithAdvisoryLock（gormx v0.10.0 /
+// gormx#79——本仓提的库级原语）。它与本仓原实现同构（拿锁→执行→解锁钉同一条
+// *sql.Conn，db.Connection 全程钉住），并多三面：解锁失败打 ERROR（本仓原实现
+// 静默）、阻塞拿锁可被 ctx 取消中断、不支持方言返回类型化 ErrAdvisoryLockUnsupported
+// 而非静默退化。历史病根（批次四百八十八实弹）：pg_advisory_lock 会话级，锁/解锁
+// 落不同连接时空操作不报错 ⇒ 锁随连接归还池泄漏 ⇒ 第二副本首启挂死；单线程池
+// LIFO 复用使其单进程不可见。
+// sqlite 有意不走上游：上游对不支持方言显式报错，本仓 sqlite 的单写者直通是
+// 既定语义（WAL+busy_timeout），在调用点按方言分流。
+// 守门员回归见 migrate_lock_internal_test.go（锁内第二条独立连接必须拿不到 /
+// 释放后立即可得——「解锁落错连接」变异精确红在泄漏判据上，真 PG16 实弹过）。
 func withMigrateLock(ctx context.Context, db *gorm.DB, fn func(context.Context, *gorm.DB) error) error {
 	if db.Name() != "postgres" {
 		return fn(ctx, db)
 	}
-	return db.WithContext(ctx).Connection(func(tx *gorm.DB) error {
-		if err := tx.Exec(`SELECT pg_advisory_lock(?)`, migrateLockKey).Error; err != nil {
-			return fmt.Errorf("迁移咨询锁获取失败: %w", err)
-		}
-		defer func() {
-			// 释放锁用独立 ctx（调用方 ctx 可能已取消，锁必须放——否则持锁连接归还池后
-			// 后续迁移全阻塞）。WithContext 克隆保留 ConnPool ⇒ 仍在钉住的那条连接上解锁。
-			rctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-			defer cancel()
-			_ = tx.WithContext(rctx).Exec(`SELECT pg_advisory_unlock(?)`, migrateLockKey).Error
-		}()
+	if err := gormx.RunWithAdvisoryLock(ctx, db, migrateLockKey, func(tx *gorm.DB) error {
 		return fn(ctx, tx)
-	})
+	}); err != nil {
+		return fmt.Errorf("迁移咨询锁: %w", err)
+	}
+	return nil
 }
 
 // dropPendingInputColumn 迁移 0001（收编自原 dropLegacyColumns，语义不变）：

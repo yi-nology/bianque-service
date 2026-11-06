@@ -74,7 +74,7 @@ func openWithPool(dialector gorm.Dialector, cfg *conf.Config) (*gorm.DB, error) 
 // 双副本并发首启会撞 PG 建表唯一约束（pg_class_relname_nsp_index：双方同刻 CREATE 同名
 // 表，后提交方报 relation already exists，2026-09-19 杀主实测登记）——PG 路径全程挂
 // 会话级咨询锁（含 AutoMigrate 阶段：批次四百八十八把锁从「仅编号迁移」提升到
-//「AutoMigrate+编号迁移」全程，双副本首启由锁串行化，重试退避只作极端兜底）；
+// 「AutoMigrate+编号迁移」全程，双副本首启由锁串行化，重试退避只作极端兜底）；
 // AutoMigrate 幂等（表已存在时只做 schema 比对），锁内重试一次即落在对端已建好的
 // 表上；重试仍失败按真实错误启动失败，不吞。sqlite 走 busy_timeout 语义。
 func Migrate(ctx context.Context, db *gorm.DB) error {

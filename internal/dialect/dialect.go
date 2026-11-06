@@ -37,9 +37,9 @@
 // # 与「busy 判定」的关系
 //
 // busy 判定已收编（批次四百八十八）：`repo.isBusyErr` = `gormx.IsBusyErr` 单源委托
-//（gormx v0.9.0/gormx#77 类型化判定 + 上游「真 busy」集成用例闭合了本仓无法验证
+// （gormx v0.9.0/gormx#77 类型化判定 + 上游「真 busy」集成用例闭合了本仓无法验证
 // 等价性的历史待办）。本包只管 duplicate 一族；两条判据仍**不要合并成一个大判定面**
-//（busy 的重试语义与 duplicate 的拒绝语义不同）。
+// （busy 的重试语义与 duplicate 的拒绝语义不同）。
 package dialect
 
 import (

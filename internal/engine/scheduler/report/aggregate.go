@@ -258,15 +258,12 @@ func RiskLevel(plan *protocol.Report) int {
 // RiskFromText LLM 风险评估文本 → 等级（只升不降策略中的 llm 侧值）。
 //
 // 与 RiskLevel 同域（都是「报告 → 风险档」的纯推导），故同在报告包。
-// 词表单源 = oagentkit/textx/reportutil（批次四百八十二收编）：外部审查专家常用
-// 别名（P0/fatal/blocker/严重/高危…）折叠进 high——旧版只认 critical/high/medium
-// 三词，LLM 写「P0」会**静默落最低档**喂审批闸（只升不降救不回引擎侧同低的情况，
-// 高危意见触发不了高风险裁决）。本仓 4 档顶格 critical 保留特判（上游词表把
-// critical 折进 high）；越界词仍落最低档（与旧版一致，引擎基线/编目档在外层兜底）。
+// 词表单源 = oagentkit/textx/reportutil（批四百八十二收编，批四百九十五删残根）：
+// v0.8.0 severity 四档化——critical 独立顶格档（Rank 4），P0/fatal/blocker/致命/阻断
+// 别名同档，p1/major/urgent=3、p2=2。旧版只认三词时 LLM 写「P0」会**静默落最低档**
+// 喂审批闸；本仓 4 档顶格与上游 Critical 档完全对齐 ⇒ 批 482 的 critical 消费侧特判
+// 删除（上游单源给出，残根不再必要）。越界词仍落最低档（引擎基线/编目档在外层兜底）。
 func RiskFromText(s string) int {
-	if strings.EqualFold(strings.TrimSpace(s), "critical") {
-		return 4
-	}
 	norm, _ := reportutil.Normalize(s)
 	return reportutil.Rank(norm)
 }

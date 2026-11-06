@@ -464,6 +464,20 @@ false」照样全绿。修法是把决策抽成 `batchScriptFor(cmds, delim, std
 「自带 Unmarshaler 的类型就跳过」这条规则会把**入口类型自己**跳掉——校验
 永远进不去（表现为「测试怎么都拦不住」）。判定要显式排除入口类型。
 
+**⚠️ config 严格模式上游收编的剩余差异（2026-11-06 批次四百九十五定案）**：
+core#47（`WithStrict` 拒 `<<` merge key）已修并发 **v0.12.2**（`<<` 放行 +
+merge 值按本层类型继续严格递归，比本仓自叉版的「merge 值整段跳过」更严丝合缝）。
+**但收编仍不可整体回归**——上游 v0.12.2 仍**不跳过自带 `yaml.Unmarshaler` 的类型**，
+而本仓刻意跳（保留 MCPServer/MCPAuth/Duration 的专门错误信息——通用校验先跑会把
+「mcp.servers: 未知配置键」降级成通用文案，运维失去专门裁决文本）。差异消解路径：
+上游加「跳过 Unmarshaler 类型」的 option（或本仓仍留 UnmarshalYAML 钩子只调上游核心）。
+在此之前 `internal/conf/config_strict.go` 自叉版保留，**勿整体删除**。
+
+**drain.Budget 负值（harness#24）仍未修**：v0.16.0 的 `Budget` 对负值仍透传
+（`Budget(-5s) = -5s`），负预算进 `WithTimeout` 立即过期——main.go 的
+`d < 0 → 0` 宿主归一**必须保留**（勿删），harness#25（ticket 空 Binding）已修
+（新增 `IssueStrict` 校验三字段非空，本仓 terminal 已换用）。
+
 ## 库里的「opt-in 能力」不传 = 静默退化成缺省（2026-10-20 实弹）
 
 `gormx.WithConnectionPool` 是 **opt-in** 的：不传它，库内部

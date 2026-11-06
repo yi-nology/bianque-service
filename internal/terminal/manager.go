@@ -158,9 +158,12 @@ func (m *Manager) IssueTicket(ctx context.Context, user, sessionID, identity, ro
 		resolved = host
 	}
 	// ⭐ 机制面走 harness 共享原语（单次消费 + TTL + 用途绑定）；本仓只留策略面
-	// （谁能签、TTL 多长、用于终端面）。随机源不可用/空间已满 ⇒ **显式报错**
-	// （此前本地实现退化成时间派生的可预测 id ⇒ 票据可被伪造，单次消费失效）。
-	id, exp, err := m.tickets.Issue(harnessticket.Binding{
+	// （谁能签、TTL 多长、用于终端面）。随机源不可用/空间已满/绑定不完整 ⇒
+	// **显式报错**（harness#25 修复后 IssueStrict 校验 Binding 三字段非空——
+	// 此前本仓靠宿主自律填全三字段，防线现在库侧，漏填即签发期拒发而非
+	// 消费期拿到全空绑定）。此前本地实现退化成时间派生的可预测 id ⇒ 票据可
+	// 被伪造，单次消费失效。
+	id, exp, err := m.tickets.IssueStrict(harnessticket.Binding{
 		Subject: user, Purpose: ticketPurpose, Target: resolved,
 	}, m.cfg.TicketTTL)
 	if err != nil {

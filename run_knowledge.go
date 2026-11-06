@@ -218,7 +218,15 @@ func (w *teamScopeKB) Retrieve(ctx context.Context, query string, topK int, filt
 }
 
 // AsTool 重建工具面（同 groupDedupKB 语义：直透 inner.AsTool 会绕过包装检索语义）。
-func (w *teamScopeKB) AsTool() tool.BaseTool { return rag.NewSearchTool(w) }
+// rag v0.9.0 起 NewSearchTool 返回 error 通道（rag#31）：schema 是静态结构体，
+// 构造失败即编程错误——panic 保留旧版库的等价语义（此前库内 panic），错误文本透出。
+func (w *teamScopeKB) AsTool() tool.BaseTool {
+	t, err := rag.NewSearchTool(w)
+	if err != nil {
+		panic(fmt.Sprintf("knowledge: 构建 teamScope 检索工具失败: %v", err))
+	}
+	return t
+}
 
 // groupDedupKB 知识组去重包装（批次二百二十七）：归档语料同输入多案例是常态
 // （215 实测 4441 份仅 259 组、>94% 索引行是重复副本，docs/RAG_ASSESSMENT_20261008.md），
@@ -257,9 +265,15 @@ func (g *groupDedupKB) Retrieve(ctx context.Context, query string, topK int, fil
 	return out, nil
 }
 
-// AsTool 重建工具面（rag.NewSearchTool，agentkit v0.14.1 导出缝）——直透
-// inner.AsTool 会把工具调用绕过包装检索语义。
-func (g *groupDedupKB) AsTool() tool.BaseTool { return rag.NewSearchTool(g) }
+// AsTool 重建工具面（rag.NewSearchTool 导出缝）——直透 inner.AsTool 会把工具
+// 调用绕过包装检索语义。error 通道同上：静态 schema 失败即编程错误，panic 透出原文。
+func (g *groupDedupKB) AsTool() tool.BaseTool {
+	t, err := rag.NewSearchTool(g)
+	if err != nil {
+		panic(fmt.Sprintf("knowledge: 构建 groupDedup 检索工具失败: %v", err))
+	}
+	return t
+}
 
 // registerKnowledgeTool 知识检索工具注册（kb 为 nil 或 AsTool 无产出=不注册）。
 func registerKnowledgeTool(kb rag.KnowledgeService, builtinRegistry map[string]tool.BaseTool) {

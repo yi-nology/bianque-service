@@ -518,6 +518,12 @@ func usageRecordFromAgent(att llm.Attribution, u agentrun.Usage, iteration int64
 // 实测：裸名 IsMutating=true / 暴露名 false。只读白名单同样按裸名建键 ⇒ 一并还原。
 func stepToolsetMutating(tools []tool.BaseTool, readonlyTools map[string]bool) bool {
 	for _, t := range tools {
+		// mcpkit v0.11.0（mcpkit#46）有官方 RawToolNameOf（RawNamer 接口透传包装层），
+		// 此处**刻意不收编**：其非 RawNamer 回落形态返回 Info().Name（暴露名）且无法
+		// 与「真原始名」区分——本判据之后不再有机会剥前缀；而字符串剥前缀
+		//（mcpclient.RawToolName）对「只有暴露名可拿」的工具桩/外部工具同样成立
+		//（包装层不改写 Info().Name，生产路径两法等价）。toolname_contract_test
+		// 钉死「暴露名形态必须判 mutating」，收编 RawToolNameOf 会令该契约失效。
 		name := mcpclient.RawToolName(toolName(t))
 		if name == "" {
 			continue

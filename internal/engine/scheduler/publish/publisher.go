@@ -53,8 +53,10 @@ func (p *Publisher) Pub(sessionID, caseID string, stepID *uint64, typ, level str
 	// auths?，OpenAI 兼容 usage 块的 prompt_tokens/total_tokens 会被打成 ****
 	//（用量被毁=数据损坏，比漏打更坏）。数字不可能是凭据 ⇒ 三层打码后被掩的
 	// 数值位一律按原值回填。刻意不按计量键名枚举（厂商词表漂移追不起），按
-	// 「原值是数值」这一结构性判据豁免。已提 oagentkit/guardx#52；上游收紧
-	// 词表后本豁免仍保留——它兜未来任何键名面误伤数值的回归。
+	// 「原值是数值」这一结构性判据豁免（guardx#52，v0.19.0 已修：tokens? 后缀
+	// 收窄，prompt_tokens 等不再被打码——**主要触发源已消**；本豁免按批次四百九十
+	// 三裁定保留作防线：它兜未来任何键名面（上游或本仓 redact.RedactKeys）误伤
+	// 数值的回归，成本是两次浅遍历）。
 	nums := snapshotNumerics(payload)
 	payload, _ = logredact.RedactValue(payload).(map[string]any)
 	// PII 价值面（批次二百七十八）：面=出口面——本面是 bq_event 留存 + SSE 回放

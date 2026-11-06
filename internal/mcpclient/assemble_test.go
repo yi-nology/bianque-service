@@ -1,7 +1,6 @@
 package mcpclient
 
 import (
-	"strings"
 	"testing"
 	"time"
 
@@ -16,9 +15,14 @@ func TestBuildServerConfigStdio(t *testing.T) {
 	if err != nil {
 		t.Fatalf("stdio 装配失败: %v", err)
 	}
-	// CWD 经 shellQuote 单引号包裹（防注入，与参数同款转义）。
-	if len(sc.Command) != 3 || !strings.Contains(sc.Command[2], "cd '/opt/tools'") {
-		t.Fatalf("CWD 包装缺失: %v", sc.Command)
+	// 批次四百九十三收编：CWD 走 ServerConfig.Dir（mcpkit v0.11.0/mcpkit#51，
+	// cmd.Dir 直通子进程工作目录，不经 shell）——argv 原样不包装，注入面消除。
+	// 判据钉两端：Command 字节不变（不经 shell 重解析）+ Dir 精确落 CWD。
+	if len(sc.Command) != 3 || sc.Command[0] != "python" {
+		t.Fatalf("Command 形态被改变（应原样直透）: %v", sc.Command)
+	}
+	if sc.Dir != "/opt/tools" {
+		t.Fatalf("CWD 未落到 ServerConfig.Dir: %q", sc.Dir)
 	}
 	if sc.URL != "" || len(sc.Env) != 2 {
 		t.Fatalf("env 合并不符: %+v", sc)

@@ -22,17 +22,17 @@ require (
 	github.com/milvus-io/milvus-sdk-go/v2 v2.4.2
 	github.com/nats-io/nats.go v1.55.0
 	github.com/oagentkit/agent v0.12.0
-	github.com/oagentkit/guardx v0.18.0
-	github.com/oagentkit/llm v0.19.0
-	github.com/oagentkit/mcpkit v0.10.0
+	github.com/oagentkit/guardx v0.19.0
+	github.com/oagentkit/llm v0.20.0
+	github.com/oagentkit/mcpkit v0.11.0
 	github.com/oagentkit/queue v0.6.6
-	github.com/oagentkit/rag v0.8.5
-	github.com/oagentkit/skillkit v0.8.5
-	github.com/oagentkit/textx v0.8.0
+	github.com/oagentkit/rag v0.9.0
+	github.com/oagentkit/skillkit v0.9.0
+	github.com/oagentkit/textx v0.9.0
 	github.com/oagentkit/toolgate v0.12.6
 	github.com/oagentkit/tools v0.11.1
-	github.com/oekit/bootstrap v0.6.8
-	github.com/oekit/bootstrap/nacos v0.3.8
+	github.com/oekit/bootstrap v0.6.9
+	github.com/oekit/bootstrap/nacos v0.3.13
 	github.com/oekit/concurrency v0.25.1
 	github.com/oekit/gormx v0.11.2
 	github.com/oekit/hertz v0.9.2
@@ -41,8 +41,8 @@ require (
 	github.com/oekit/metrics v0.1.12
 	github.com/oekit/middleware v0.13.11
 	github.com/oekit/network v0.7.5
-	github.com/oekit/pkg v0.34.1
-	github.com/oekit/registry/nacos v0.1.3
+	github.com/oekit/pkg v0.35.0
+	github.com/oekit/registry/nacos v0.1.4
 	github.com/oekit/timertask v0.2.9
 	github.com/oekit/timertask/redis v0.2.11
 	github.com/oekit/tracing v0.3.3
@@ -51,8 +51,8 @@ require (
 	github.com/prometheus/client_model v0.6.3
 	github.com/redis/go-redis/v9 v9.23.0
 	github.com/santhosh-tekuri/jsonschema/v6 v6.0.2
-	github.com/yi-nology/agent-harness v0.15.0
-	github.com/yi-nology/agent-memory v0.9.0
+	github.com/yi-nology/agent-harness v0.16.0
+	github.com/yi-nology/agent-memory v0.10.0
 	go.opentelemetry.io/otel v1.47.0
 	go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracehttp v1.47.0
 	go.opentelemetry.io/otel/sdk v1.47.0
@@ -185,11 +185,11 @@ require (
 	github.com/nats-io/nuid v1.0.1 // indirect
 	github.com/ncruces/go-strftime v1.1.0 // indirect
 	github.com/nikolalohinski/gonja v1.5.3 // indirect
-	github.com/oagentkit/runtime v0.7.3 // indirect
+	github.com/oagentkit/runtime v0.8.0 // indirect
 	github.com/oekit/core v0.12.2 // indirect
 	github.com/oekit/nns v0.5.7 // indirect
 	github.com/oekit/registry v0.5.4 // indirect
-	github.com/oekit/registry/nacosimpl v0.1.4 // indirect
+	github.com/oekit/registry/nacosimpl v0.1.5 // indirect
 	github.com/orcaman/concurrent-map v0.0.0-20210501183033-44dafcb38ecc // indirect
 	github.com/pelletier/go-toml/v2 v2.0.9 // indirect
 	github.com/pkg/errors v0.9.1 // indirect

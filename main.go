@@ -181,14 +181,21 @@ func main() {
 // drainShutdownBudget 优雅关闭单任务预算解析：scheduler.drain_timeout（0=缺省 60s、
 // 负=排水关闭但存量停机路径仍需收尾余量取缺省值）+15s 资源链余量。缺省口径单源 =
 // harness drain.DefaultTimeout（scheduler 侧 harness_facade 同源；批次四百八十二收编
-// ——此前本函数裸写 60s，上游调整缺省时会独立漂移；负值先归零再走 Budget——
-// drain.Budget 只认 0 取缺省，负值会原样透传成负预算）。
+// ——此前本函数裸写 60s，上游调整缺省时会独立漂移）。
+//
+// 解析走 drain.ShutdownBudget（`d <= 0` 一律归缺省、返回值恒正）——它是**收尾**预算的
+// 正确入口。drain.Budget 的负值是「关闭轮排水」语义、必须原样交给 Drain/DetachCtx，
+// 两者不可互换（harness#24，上游 docs/USAGE.md §3.8.2 有接线范式与理由）。
+//
+// 下面那句 `d < 0 → 0` 是边界防御，**保留**：它与 ShutdownBudget 行为一致（都取缺省），
+// 冗余但无害，且不依赖上游口径将来怎么变。v0.17.0 起 drain.Budget 返回命名类型
+// DrainBudget，误喂 WithTimeout 会是编译错误——本函数因此不用 Budget 取时长。
 func drainShutdownBudget(cfg *conf.Config) time.Duration {
 	d := time.Duration(cfg.Scheduler.DrainTimeout)
 	if d < 0 {
 		d = 0
 	}
-	return hdrain.Budget(d) + 15*time.Second
+	return hdrain.ShutdownBudget(d) + 15*time.Second
 }
 
 // flagValue 手工扫描 flag 值（参数位置无关；flag 包归 conf.Load，故此处自扫 os.Args）。

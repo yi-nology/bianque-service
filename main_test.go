@@ -11,7 +11,8 @@ import (
 	"git.enjoye.top/enjoydream/bianque/internal/conf"
 )
 
-// TestDrainShutdownBudget 停机预算三档（批次四百八十二收编 hdrain.Budget 后钉）：
+// TestDrainShutdownBudget 停机预算三档（批次四百八十二收编、harness#24 起走
+// hdrain.ShutdownBudget 后钉）：
 // 0=缺省（drain.DefaultTimeout 60s+15s）、负=排水关闭仍取缺省、正值透传。
 func TestDrainShutdownBudget(t *testing.T) {
 	cases := []struct {

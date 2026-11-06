@@ -20,7 +20,9 @@ import (
 )
 
 func DetachTurnCtx(ctx context.Context, drainTimeout time.Duration) context.Context {
-	return hdrain.DetachCtx(ctx, drainTimeout)
+	// 经 Budget 解析：负值原样透传（=不脱钩，关闭轮排水），0 补缺省——
+	// v0.17.0 起 DetachCtx 只收 DrainBudget，裸 time.Duration 不再是合法实参。
+	return hdrain.DetachCtx(ctx, hdrain.Budget(drainTimeout))
 }
 
 // Queue 输入队列面窄接口（排队续跑 + 预算闸）：收尾面与恢复面消费。

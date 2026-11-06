@@ -69,7 +69,9 @@ func (r turnRegistry) CancelAll(cause error) { r.s.recovery().CancelAllTurns(cau
 func (s *Scheduler) DrainTurns(ctx context.Context) error {
 	// drain.Drain 已由并行会话改为 logx 结构化留痕（3 参，无 logf 回调）——
 	// 适配此处签名，不再从宿主注入日志函数。
-	hdrain.Drain(ctx, turnRegistry{s}, s.d().DrainTimeout)
+	// 经 Budget 解析后传：负值＝关闭轮排水（原样透传），0＝缺省——
+	// v0.17.0 起 Drain 只收 DrainBudget，裸 time.Duration 不再是合法实参。
+	hdrain.Drain(ctx, turnRegistry{s}, hdrain.Budget(s.d().DrainTimeout))
 	return nil
 }
 

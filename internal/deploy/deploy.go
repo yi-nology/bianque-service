@@ -178,6 +178,11 @@ func UnfilledPlaceholders(template string, values map[string]string) []string {
 // 随机源单源 = kitx/uidgen.RandomHex（crypto/rand；批次四百七十九收编）：这类值是
 // **审批凭据 HMAC 密钥**与**凭证主密钥**，可预测性等于「谁都能伪造执行凭据」。
 // CSPRNG 拿不到时 uidgen 直接 panic 而非回落——弱密钥比不生成更危险。
+//
+// ⚠️ nBytes<=0 校验（批四百九十七）：kitx v0.3.5 起 RandomHex 对非正长度**自身
+// panic**（kitx#50 修复——空串密钥是最危险缺省，库防线先行）⇒ 本特判从「业务
+// 校验」降为**防 panic 守卫**（kitx 会先行 panic，此处兜底换成 error 面——调用方
+// plan.go 按 error 处理，panic 会绕过那层）。判据不变，职责转移。
 func GenerateSecret(nBytes int) (string, error) {
 	if nBytes <= 0 {
 		return "", fmt.Errorf("密钥字节数必须为正，实际 %d", nBytes)

@@ -36,7 +36,7 @@ require (
 	github.com/oekit/concurrency v0.25.1
 	github.com/oekit/gormx v0.11.2
 	github.com/oekit/hertz v0.9.2
-	github.com/oekit/kitx v0.3.5
+	github.com/oekit/kitx v0.4.0
 	github.com/oekit/logx v0.8.3
 	github.com/oekit/metrics v0.1.12
 	github.com/oekit/middleware v0.13.11

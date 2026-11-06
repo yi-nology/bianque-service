@@ -473,10 +473,12 @@ merge 值按本层类型继续严格递归，比本仓自叉版的「merge 值�
 上游加「跳过 Unmarshaler 类型」的 option（或本仓仍留 UnmarshalYAML 钩子只调上游核心）。
 在此之前 `internal/conf/config_strict.go` 自叉版保留，**勿整体删除**。
 
-**drain.Budget 负值（harness#24）仍未修**：v0.16.0 的 `Budget` 对负值仍透传
-（`Budget(-5s) = -5s`），负预算进 `WithTimeout` 立即过期——main.go 的
-`d < 0 → 0` 宿主归一**必须保留**（勿删），harness#25（ticket 空 Binding）已修
-（新增 `IssueStrict` 校验三字段非空，本仓 terminal 已换用）。
+**drain.Budget 负值（harness#24）已 CLOSED 但实为裸关（2026-11-06 核实 main 源码）**：
+issue 关了、无修复回执、无新 tag——main 分支的 `Budget` 对负值**仍透传**
+（`if d == 0 { return DefaultTimeout }` 只认零，`Budget(-5s) = -5s` 依旧），
+负预算进 `WithTimeout` 立即过期。⇒ main.go 的 `d < 0 → 0` 宿主归一**必须保留**
+（勿删，也别被「issue 已关」误导成「已修」）。harness#25（ticket 空 Binding）
+真修（新增 `IssueStrict` 校验三字段非空，本仓 terminal 已换用）。
 
 ## 库里的「opt-in 能力」不传 = 静默退化成缺省（2026-10-20 实弹）
 

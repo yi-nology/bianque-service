@@ -366,3 +366,55 @@ struct ShareResolveView {
     2: string session_id (api.json="session_id")
     3: string share_token (api.json="share_token") // 只读分享 JWT：匿名持有者的会话读凭据（auth.enabled 下 resolve 401 缺口的闭合，2026-09-22）
 }
+
+// ── 事件载荷（批次五百一十 P1）──
+// 为什么落在 session.thrift 而不是新开 idl/event.thrift：make idl-gen 只跑
+// hz update --idl idl/bianque.thrift，新域文件不产生 Go 结构体；而 bianque.thrift
+// 已 include session.thrift。规模超限后再拆并验证 hz 的传递 include 行为。
+// 判别键是事件 type 字符串（不用 thrift enum：enum 是 int 语义，tscodegen 生成
+// number，与 wire 的字符串不符）。
+// 字段序 = 生产点 map 的书写序（仅供人读，JSON 与 map 序无关）。
+
+struct EvReasoning {
+    1: string agent     (api.json="agent")
+    2: i32 iteration    (api.json="iteration")
+    3: string text      (api.json="text")
+}
+
+struct EvText {
+    1: string agent     (api.json="agent")
+    2: i32 iteration    (api.json="iteration")
+    3: string text      (api.json="text")
+}
+
+// reasoning_delta 与 text_delta 共用本形态（同一个发布点按 kind 分派）。
+struct EvTextDelta {
+    1: string agent     (api.json="agent")
+    2: i32 iteration    (api.json="iteration")
+    3: i32 seq          (api.json="seq")   // 分片序号：(kind,round) 内单调
+    4: string text      (api.json="text")  // 分片而非快照
+}
+
+struct EvToolCall {
+    1: string agent     (api.json="agent")
+    2: i32 iteration    (api.json="iteration")
+    3: string tool      (api.json="tool")
+    4: string call_id   (api.json="call_id") // 配对键（无上游 call_id 时由 digest 派生）
+    5: string args      (api.json="args")    // 已按 contract.CapToolArgs 截断
+}
+
+struct EvToolResult {
+    1: string agent                      (api.json="agent")
+    2: string tool                       (api.json="tool")
+    3: string result                     (api.json="result")   // 已脱 MCP 信封 + 截断
+    4: optional bool spill_truncated      (api.json="spill_truncated")
+    5: optional string spill             (api.json="spill")
+    6: optional string call_id           (api.json="call_id")
+    7: optional i64 latency_ms           (api.json="latency_ms")
+    8: optional string identity_verdict  (api.json="identity_verdict")
+}
+
+struct EvStepFinished {
+    1: string agent     (api.json="agent")
+    2: string status    (api.json="status")
+}

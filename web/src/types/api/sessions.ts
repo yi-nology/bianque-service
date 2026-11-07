@@ -435,3 +435,59 @@ export interface ShareResolveView {
   share_token: string;
 }
 
+// ── 事件载荷（批次五百一十 P1）──
+// 为什么落在 session.thrift 而不是新开 idl/event.thrift：make idl-gen 只跑
+// hz update --idl idl/bianque.thrift，新域文件不产生 Go 结构体；而 bianque.thrift
+// 已 include session.thrift。规模超限后再拆并验证 hz 的传递 include 行为。
+// 判别键是事件 type 字符串（不用 thrift enum：enum 是 int 语义，tscodegen 生成
+// number，与 wire 的字符串不符）。
+// 字段序 = 生产点 map 的书写序（仅供人读，JSON 与 map 序无关）。
+export interface EvReasoning {
+  agent: string;
+  iteration: number;
+  text: string;
+}
+
+export interface EvText {
+  agent: string;
+  iteration: number;
+  text: string;
+}
+
+// reasoning_delta 与 text_delta 共用本形态（同一个发布点按 kind 分派）。
+export interface EvTextDelta {
+  agent: string;
+  iteration: number;
+  // 分片序号：(kind,round) 内单调
+  seq: number;
+  // 分片而非快照
+  text: string;
+}
+
+export interface EvToolCall {
+  agent: string;
+  iteration: number;
+  tool: string;
+  // 配对键（无上游 call_id 时由 digest 派生）
+  call_id: string;
+  // 已按 contract.CapToolArgs 截断
+  args: string;
+}
+
+export interface EvToolResult {
+  agent: string;
+  tool: string;
+  // 已脱 MCP 信封 + 截断
+  result: string;
+  spill_truncated?: boolean;
+  spill?: string;
+  call_id?: string;
+  latency_ms?: number;
+  identity_verdict?: string;
+}
+
+export interface EvStepFinished {
+  agent: string;
+  status: string;
+}
+

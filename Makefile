@@ -116,6 +116,9 @@ idl-gen: ## IDL 变更后重建 biz 层（hz update 增量：新方法 append，
 ts-gen: ## IDL 变更后重建前端 wire 类型（idl/*.thrift → web/src/types/api；与 idl-gen 成对跑，漂移由 ts 契约测试拦截）
 	$(EXPORT) go run ./cmd/tool ts-gen --idl idl --out web/src/types/api
 
+event-gen: ## 事件词汇表生成（Go kinds.go → web/src/types/eventkinds.ts；与 ts-gen 分文件产出，勿合并）
+	$(EXPORT) go run ./cmd/tool event-gen --out web/src/types/eventkinds.ts
+
 config-ref: ## 生成配置参考文档（internal/conf 结构体 → docs/CONFIG_REFERENCE.md；改配置面后重跑）
 	$(EXPORT) go run ./cmd/tool config-ref --conf internal/conf --out docs/CONFIG_REFERENCE.md
 

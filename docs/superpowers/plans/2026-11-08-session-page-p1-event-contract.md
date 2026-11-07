@@ -484,7 +484,9 @@ func Render(kinds []string) string {
 	b.WriteString(header)
 	b.WriteString("export const EVENT_KINDS = [\n")
 	for _, k := range kinds {
-		fmt.Fprintf(&b, "  %q,\n", k)
+		// 单引号 + 转义（不是 %q）：Step 1 的断言要求 'b_kind' 形态，
+		// 而 %q 输出的是 Go 风格双引号——两者不可能同时成立（实施勘误）。
+		fmt.Fprintf(&b, "  '%s',\n", tsSingleQuoted(k))
 	}
 	b.WriteString("] as const;\n\n")
 	b.WriteString("export type EventKind = (typeof EVENT_KINDS)[number];\n")

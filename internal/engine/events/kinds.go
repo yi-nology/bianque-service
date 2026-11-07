@@ -19,6 +19,9 @@ import "github.com/yi-nology/agent-harness/eventbus"
 // make event-gen（生成前端 EventKind 联合）。
 // 覆盖门禁见 kinds_test.go 的 TestVocabCoversEveryReference：仓内引用了未登记的
 // 常量即红（否则前端 EventKind 联合缺一条，未知帧静默落 unknown 桶）。
+//
+// 排序键是**上游常量名**（不是值）：生成物里 'text' 排在最前即由此而来
+// （EventAgentText），不是排序 bug——请勿按值重排，那会让 diff 与登记行错位。
 var all = []string{
 	eventbus.EventAgentText,
 	eventbus.EventAlertReceived,

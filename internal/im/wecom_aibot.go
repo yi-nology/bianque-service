@@ -177,14 +177,14 @@ func (w *WecomAibotChannel) Connected() bool {
 	return w.connected
 }
 
-// Start 阻塞运行 WS 长连接（ctx 取消退出）：探活先行显形 → 断链退避重连（1s
-// 倍增至 60s）——连续认证失败达阈值即终态返回错误（区别于 SDK 的静默放弃，条目
-// 状态面显形）。
+// Start 阻塞运行 WS 长连接（ctx 取消退出）：探活先行显形 → 断链退避重连（退避
+// 单源见 reconnect.go：1s 起指数倍增、60s 封顶 + 比例抖动）——连续认证失败达阈值
+// 即终态返回错误（区别于 SDK 的静默放弃，条目状态面显形）。
 func (w *WecomAibotChannel) Start(ctx context.Context, handler func(InboundMessage)) error {
 	if err := WecomAibotProbe(w.botID, w.botSecret); err != nil {
 		return fmt.Errorf("通道 %s 凭证探活失败: %w", w.id, err)
 	}
-	delay := time.Second
+	attempt := 0
 	authFails := 0
 	for {
 		runErr := w.runSession(ctx, handler)
@@ -202,15 +202,13 @@ func (w *WecomAibotChannel) Start(ctx context.Context, handler func(InboundMessa
 		} else {
 			authFails = 0
 		}
+		attempt++
+		delay := reconnectDelay(attempt, runErr)
 		fmt.Printf("[im] wecom_aibot 通道 %s 断链重连（%v 后）: %v\n", w.id, delay, runErr) // stderr 语义
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
 		case <-time.After(delay):
-		}
-		delay *= 2
-		if delay > 60*time.Second {
-			delay = 60 * time.Second
 		}
 	}
 }

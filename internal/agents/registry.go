@@ -11,6 +11,7 @@ import (
 	"io/fs"
 	"strings"
 
+	agentrun "github.com/oagentkit/agent/agentrun"
 	skill "github.com/oagentkit/skillkit/skill"
 )
 
@@ -59,12 +60,17 @@ type SkillRef = skill.Decl
 
 // AgentDef 单个 agent 的声明式定义（延续 kyaiops frontmatter 心智）。
 type AgentDef struct {
-	Slug           string   `yaml:"slug"`
-	Name           string   `yaml:"name"`
-	Layer          string   `yaml:"layer"` // primary|flow|expert|support|governance
-	Kind           string   `yaml:"kind"`  // engine|llm|stub
-	Temperature    float64  `yaml:"temperature"`
-	MaxIterations  int      `yaml:"max_iterations"`  // agentrun.MaxIterations（原 steps 预算）
+	Slug        string  `yaml:"slug"`
+	Name        string  `yaml:"name"`
+	Layer       string  `yaml:"layer"` // primary|flow|expert|support|governance
+	Kind        string  `yaml:"kind"`  // engine|llm|stub
+	Temperature float64 `yaml:"temperature"`
+	// MaxIterations 迭代预算。语义由 oagentkit/agent v0.14.0 钉死（agent#60）：
+	// 它计的是**模型调用次数**（含产出终稿的那一次），**不是工具轮数**——一轮
+	// 「工具调用 + 终稿」至少吃 MinIterationsForToolRound(2) 次。
+	// 按「轮数」理解会得到「配 1 的纯问答专家一调工具就耗尽预算」，而终报
+	// （「未产出最终文本」）读起来像模型失语，真相是**预算配小了**。
+	MaxIterations  int      `yaml:"max_iterations"`
 	PromptFile     string   `yaml:"prompt_file"`     // kind=llm 必填（包内相对路径；_shared/ 前缀=根相对）
 	PromptIncludes []string `yaml:"prompt_includes"` // 共享 prompt 段（路径语义同上，按序拼于主文件之后）
 	// SkillRefs 技能引用声明（skills 键的结构化形态，Phase A）；Skills 为加载期派生的
@@ -177,6 +183,14 @@ func NewRegistry(defs []*AgentDef, maxDepth int) (*Registry, error) {
 		}
 		if def.Kind == KindLLM && def.MaxIterations <= 0 {
 			return nil, fmt.Errorf("%s: kind=llm 必须声明正整数 max_iterations", def.Slug)
+		}
+		// 算术下界，不是经验值（oagentkit/agent v0.14.0 MinIterationsForToolRound）：
+		// 声明了工具面就至少要「一次工具调用 + 一次终稿」= 2 次模型调用，预算小于它
+		// 必然在第一次调工具那轮耗尽。宁可启动即拒——不拒的话症状是派发后终报
+		// 「未产出最终文本」，看着像模型失语，实际是配置算错了（agent#60 的形态）。
+		if def.Kind == KindLLM && len(def.Tools) > 0 && def.MaxIterations < agentrun.MinIterationsForToolRound {
+			return nil, fmt.Errorf("%s: max_iterations=%d 不足以完成一轮工具调用（需 ≥ %d——该值计模型调用次数含终稿轮，不是工具轮数）",
+				def.Slug, def.MaxIterations, agentrun.MinIterationsForToolRound)
 		}
 		if def.TargetScope != "" && def.TargetScope != TargetScopeNone {
 			return nil, fmt.Errorf("%s: target_scope 非法 %q（当前仅 none=免主机/集群目标确认）", def.Slug, def.TargetScope)

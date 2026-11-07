@@ -173,19 +173,31 @@ func (s *MemorySvc) RecallForTeam(ctx context.Context, host, cluster, teamID str
 		return memoryImportanceRank[atoms[i].Importance] < memoryImportanceRank[atoms[j].Importance]
 	})
 	var b strings.Builder
-	used, n := 0, 0
+	used, n, dropped := 0, 0, 0
 	var hits []uint64
-	for _, a := range atoms {
+	for i, a := range atoms {
 		line := fmt.Sprintf("- [%s|%s] %s（%s，案例 %s）\n",
 			a.Importance, a.Kind, a.Assertion, a.UpdatedAt.Format("2006-01-02"), a.SourceCaseID)
 		r := len([]rune(line))
 		if used+r > memoryRecallBudget || n >= memoryRecallMax {
+			dropped = len(atoms) - i
 			break
 		}
 		b.WriteString(line)
 		used += r
 		n++
 		hits = append(hits, a.ID)
+	}
+	// 裁剪显式（收 agent-harness/memorypipe 的「裁剪必须说出来」判据，批次五百零三）：
+	// 预算/条数上限截断时把「还有多少条没进」写进块尾。静默截断会让模型以为
+	// 「记忆里只有这些」，而真相是「更多被挤掉了」——据此下的结论会整类缺席，
+	// 且报告读起来完全正常（被裁掉的那条恰恰可能是否定当前判断的那条）。
+	// 这里只借用判据，不换渲染格式：行形态（[重要性|种类] 断言（日期，案例））是本仓
+	// 领域契约，被注入面测试与管理面共同断言，memorypipe 的渲染归它自己。
+	// dropped 的计数界是取数窗（ListActiveMemoryAtomsForTeam 的 100 条），故它是
+	// 「至少还有这么多条」——写进 prompt 只需方向正确，不需精确总数。
+	if dropped > 0 {
+		b.WriteString(fmt.Sprintf("- （另有 %d 条记忆未注入：受预算/条数上限限制）\n", dropped))
 	}
 	repo.BumpMemoryHits(ctx, s.db, hits)
 	return strings.TrimRight(b.String(), "\n")

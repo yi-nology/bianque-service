@@ -13,6 +13,7 @@ package im
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"sort"
@@ -20,9 +21,17 @@ import (
 	"sync"
 	"time"
 
+	ekitretry "github.com/oekit/concurrency/retry"
+	"gorm.io/gorm"
+
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
-	"gorm.io/gorm"
+)
+
+// imWaitTerminalTimeout 等会话终态上限；imPollInterval 轮询间隔。
+const (
+	imWaitTerminalTimeout = 10 * time.Minute
+	imPollInterval        = 2 * time.Second
 )
 
 // InboundMessage 统一入站模型（各通道适配器归一到此）。
@@ -513,17 +522,26 @@ func fileNames(files []InboundFile) []string {
 }
 
 // waitTerminal 轮询至终态（10 分钟上限）；waiting_approval 首次出现时提醒一次。
+//
+// 轮询骨架走 ekitretry.Poll（与 alert 认领等待同一单源）：手写 for+select 的副本
+// 各写各的「先判还是先睡」「超时判在 cond 前还是后」「sleep 是否感知 ctx」，
+// 三处漂移的症状都是「偶发多等一拍 / 取消后仍等满」这类不报警的形态。Poll 口径 =
+// 先判后睡、等待感知 ctx、超时返回 ErrTimeout（此处翻回本平面既有的中文错误，
+// 调用方面不变）。
 func (m *Manager) waitTerminal(ctx context.Context, sid string, ch Channel, msg InboundMessage) (string, string, error) {
-	deadline := time.Now().Add(10 * time.Minute)
-	notified := false
-	for time.Now().Before(deadline) {
-		st, report, err := m.sessions.SessionState(sid)
+	var (
+		status, report string
+		notified       bool
+	)
+	err := ekitretry.Poll(ctx, imPollInterval, imWaitTerminalTimeout, func() (bool, error) {
+		st, rep, err := m.sessions.SessionState(sid)
 		if err != nil {
-			return "", "", err
+			return false, err
 		}
+		status, report = st, rep
 		switch {
 		case model.IsSessionTerminal(st):
-			return st, report, nil
+			return true, nil
 		case st == model.SessionWaitingApproval:
 			if !notified {
 				notified = true
@@ -531,13 +549,15 @@ func (m *Manager) waitTerminal(ctx context.Context, sid string, ch Channel, msg 
 					"该操作需要审批：请到扁鹊控制台「审批」处理（会话 "+sid+"），批准后自动继续并回投结果。")
 			}
 		}
-		select {
-		case <-ctx.Done():
-			return "", "", ctx.Err()
-		case <-time.After(2 * time.Second):
-		}
+		return false, nil
+	})
+	if errors.Is(err, ekitretry.ErrTimeout) {
+		return "", "", fmt.Errorf("等待终态超时")
 	}
-	return "", "", fmt.Errorf("等待终态超时")
+	if err != nil {
+		return "", "", err
+	}
+	return status, report, nil
 }
 
 func (m *Manager) channel(id string) Channel {

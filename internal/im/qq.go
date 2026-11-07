@@ -119,13 +119,14 @@ func (q *QQChannel) Connected() bool {
 }
 
 // Start 阻塞运行网关长连接（ctx 取消退出）：凭证探活先行显形 → 断链退避重连
-// （1s 倍增至 60s，会话存活则 RESUME 续约）。运行期异常内部消化（与飞书/钉钉 SDK
-// 内置重连同语义——Start 返回错误即终态失败，条目不再拉起）。
+// （退避单源见 reconnect.go：1s 起指数倍增、60s 封顶 + 比例抖动；会话存活则
+// RESUME 续约）。运行期异常内部消化（与飞书/钉钉 SDK 内置重连同语义——Start
+// 返回错误即终态失败，条目不再拉起）。
 func (q *QQChannel) Start(ctx context.Context, handler func(InboundMessage)) error {
 	if err := QQProbe(q.appID, q.appSecret); err != nil {
 		return fmt.Errorf("通道 %s 凭证探活失败: %w", q.id, err)
 	}
-	delay := time.Second
+	attempt := 0
 	for {
 		runErr := q.runSession(ctx, handler)
 		if ctx.Err() != nil {
@@ -134,15 +135,13 @@ func (q *QQChannel) Start(ctx context.Context, handler func(InboundMessage)) err
 		q.stateMu.Lock()
 		q.connected = false
 		q.stateMu.Unlock()
+		attempt++
+		delay := reconnectDelay(attempt, runErr)
 		fmt.Printf("[im] qq 通道 %s 断链重连（%v 后）: %v\n", q.id, delay, runErr) // stderr 语义
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
 		case <-time.After(delay):
-		}
-		delay *= 2
-		if delay > 60*time.Second {
-			delay = 60 * time.Second
 		}
 	}
 }

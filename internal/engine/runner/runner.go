@@ -3,6 +3,7 @@ package runner
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"sync/atomic"
@@ -569,7 +570,7 @@ func (r *Runner) runWithProtocolRetry(tracker *agentrun.SideEffectTracker, def *
 		// 重试守卫（2026-09-12 审查）：变更已落地真机，整体重跑=重复执行。agentrun
 		// 重试入口现已内建同一守卫（v0.9.4），此处守的是 runner 自身的协议级重试。
 		if runErr != nil {
-			return nil, fmt.Errorf("%s: 运行失败且已执行变更类工具，跳过整体重试（防副作用重复）: %w", def.Slug, runErr)
+			return nil, fmt.Errorf("%s: 运行失败且已执行变更类工具，跳过整体重试（防副作用重复）: %w", def.Slug, budgetAnnotated(def, runErr))
 		}
 		return nil, fmt.Errorf("%s: %w（已执行变更类工具，不整体重试防副作用重复；原始输出片段：%.600s…）",
 			def.Slug, parseErr, out)
@@ -586,13 +587,30 @@ func (r *Runner) runWithProtocolRetry(tracker *agentrun.SideEffectTracker, def *
 	}
 	out2, err2 := run(query + "\n\n【系统提示】" + feedback + " 最终答复必须仅为一个符合统一报告 schema 的 JSON 对象。")
 	if err2 != nil {
-		return nil, fmt.Errorf("%s: 运行失败（含重试）: %w", def.Slug, err2)
+		return nil, fmt.Errorf("%s: 运行失败（含重试）: %w", def.Slug, budgetAnnotated(def, err2))
 	}
 	report, perr := r.parseAndValidate(def, out2, req.OnWarn)
 	if perr != nil {
 		return nil, fmt.Errorf("%s: %w（已重试 1 次，拦截不传递；原始输出片段：%.600s…）", def.Slug, perr, out2)
 	}
 	return restoredReport(report, masker), nil
+}
+
+// budgetAnnotated 把「迭代预算耗尽」翻成可执行的处置提示（批次五百零三）。
+//
+// oagentkit/agent v0.14.0（agent#60）把 MaxIterations 的语义钉死为**模型调用
+// 次数（含终稿轮）**，并新增哨兵 ErrIterationBudgetExhausted——但哨兵只解决
+// 「判得出」，不解决「读得懂」：上游错误串（「未产出最终文本」）在报告卡上
+// 与「模型失语」不可分辨，于是没人会想到去改 yaml。
+//
+// 判据走 error 链（errors.Is），不看文案；注解用 %w 追加，链不破，
+// 上层仍可 errors.Is 到原哨兵做自己的处置。
+func budgetAnnotated(def *agents.AgentDef, err error) error {
+	if err == nil || !errors.Is(err, agentrun.ErrIterationBudgetExhausted) {
+		return err
+	}
+	return fmt.Errorf("%w（max_iterations=%d 计的是模型调用次数含终稿轮、不是工具轮数——链长超出预算请调大该字段，或收缩工具轮）",
+		err, def.MaxIterations)
 }
 
 // 变更类工具判定内核（动词段表/分段精确匹配）已沉淀 agentkit/agentrun v0.9.4：

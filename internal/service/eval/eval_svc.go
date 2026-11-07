@@ -14,6 +14,7 @@ import (
 	"sync"
 	"time"
 
+	ekitretry "github.com/oekit/concurrency/retry"
 	"gorm.io/gorm"
 
 	ekiterrors "github.com/oekit/pkg/errors"
@@ -350,28 +351,36 @@ func (s *EvalSvc) replayCase(ctx context.Context, runID uint64, c evalCase) mode
 }
 
 // waitTerminalPoll 生产路径：轮询会话至终态（超时兜底防 LLM 挂死拖穿额度）。
+//
+// 轮询骨架走 ekitretry.Poll（批次五百零三收编）：原实现是 `time.Sleep(2s)` +
+// 自己算 deadline——**sleep 不感知 ctx**，评测被取消/服务的 ctx 到期后这条
+// goroutine 仍要睡满一轮才醒（15 分钟档的循环里这是纯延迟）；且「先睡后判」让
+// 已终态的会话白等 2s。Poll 的口径是先判后睡、等待感知 ctx、超时返回 ErrTimeout
+// （此处翻回既有「TimedOut 会话」返回面，调用方与结果行口径不变）。
 func (s *EvalSvc) waitTerminalPoll(ctx context.Context, sessionID string) (*model.Session, error) {
-	deadline := time.Now().Add(evalCaseTimeout)
-	for {
-		time.Sleep(evalPollInterval)
-		cur, err := repo.GetSession(ctx, s.db, sessionID)
+	var cur *model.Session
+	err := ekitretry.Poll(ctx, evalPollInterval, evalCaseTimeout, func() (bool, error) {
+		got, err := repo.GetSession(ctx, s.db, sessionID)
 		if err != nil {
-			return nil, err
+			return false, err
 		}
-		switch {
-		case model.IsSessionTerminal(cur.Status):
-			return cur, nil
-		case cur.Status == model.SessionWaitingApproval:
-			// 回放完成口径（非终态）：评测对象是路由/链路形态而非治理执行——处方类
-			// 产出挂 waiting_approval 无人可批，等下去只会烧满 15 分钟超时（e2e A96
-			// 四红实弹：mock 方案夹具的 incident 案例即此形态）。视为回放完成，原样
-			// 返回（结果行 status 忠实记录 waiting_approval，人工可判）。
-			return cur, nil
+		cur = got
+		if model.IsSessionTerminal(got.Status) {
+			return true, nil
 		}
-		if time.Now().After(deadline) {
-			return &model.Session{SessionID: sessionID, Status: model.SessionTimedOut}, nil
-		}
+		// 回放完成口径（非终态）：评测对象是路由/链路形态而非治理执行——处方类
+		// 产出挂 waiting_approval 无人可批，等下去只会烧满 15 分钟超时（e2e A96
+		// 四红实弹：mock 方案夹具的 incident 案例即此形态）。视为回放完成，原样
+		// 返回（结果行 status 忠实记录 waiting_approval，人工可判）。
+		return got.Status == model.SessionWaitingApproval, nil
+	})
+	if errors.Is(err, ekitretry.ErrTimeout) {
+		return &model.Session{SessionID: sessionID, Status: model.SessionTimedOut}, nil
 	}
+	if err != nil {
+		return nil, err
+	}
+	return cur, nil
 }
 
 // routeHit 路由判分（宽口径同 evalgrade）：期望 slug 命中粘性专家或任一步骤 agent_slug

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 
+	"git.enjoye.top/enjoydream/bianque/internal/engine/events"
 	"git.enjoye.top/enjoydream/bianque/internal/metrics"
 	"git.enjoye.top/enjoydream/bianque/tools/result"
 	"git.enjoye.top/enjoydream/bianque/tools/serverkit"
@@ -116,7 +117,7 @@ func RealRun(ctx context.Context, plan *protocol.Report, d RealRunDeps) (*protoc
 	for i, step := range steps {
 		if err := stepExecutable(step); err != nil {
 			if d.Publish != nil {
-				d.Publish("execution_error", "error", map[string]any{
+				d.Publish(events.KindExecutionError, "error", map[string]any{
 					"seq": i + 1, "cmd": step, "host": d.Host, "error": err.Error(),
 				})
 			}
@@ -126,7 +127,7 @@ func RealRun(ctx context.Context, plan *protocol.Report, d RealRunDeps) (*protoc
 		raw, err := d.ShellTool.InvokableRun(ctx, string(args))
 		if err != nil {
 			if d.Publish != nil {
-				d.Publish("execution_error", "error", map[string]any{
+				d.Publish(events.KindExecutionError, "error", map[string]any{
 					"seq": i + 1, "cmd": step, "host": d.Host, "error": err.Error(),
 				})
 			}
@@ -137,7 +138,7 @@ func RealRun(ctx context.Context, plan *protocol.Report, d RealRunDeps) (*protoc
 		if !ok {
 			// 无结构化结果无法证实成败：按失败收口（宁可误报失败，不做假成功）
 			if d.Publish != nil {
-				d.Publish("execution_error", "error", map[string]any{
+				d.Publish(events.KindExecutionError, "error", map[string]any{
 					"seq": i + 1, "cmd": step, "host": d.Host,
 					"error":  "执行器返回缺少结构化结果（success/exit_code），无法证实执行成败",
 					"output": firstLineN(raw, 300),
@@ -147,7 +148,7 @@ func RealRun(ctx context.Context, plan *protocol.Report, d RealRunDeps) (*protoc
 		}
 		if res.failed() {
 			if d.Publish != nil {
-				d.Publish("execution_error", "error", map[string]any{
+				d.Publish(events.KindExecutionError, "error", map[string]any{
 					"seq": i + 1, "cmd": step, "host": d.Host,
 					"error":  res.errText(),
 					"output": firstLineN(res.outputText(), 300),
@@ -156,7 +157,7 @@ func RealRun(ctx context.Context, plan *protocol.Report, d RealRunDeps) (*protoc
 			return nil, fmt.Errorf("第 %d 步执行失败: %s", i+1, res.errText())
 		}
 		if d.Publish != nil {
-			d.Publish("execution_result", "info", map[string]any{
+			d.Publish(events.KindExecutionResult, "info", map[string]any{
 				"seq": i + 1, "cmd": step, "host": d.Host, "output": firstLineN(res.outputText(), 300),
 			})
 		}
@@ -207,7 +208,7 @@ func (d RealRunDeps) checkSchema(seq int, cmd, raw string) {
 	if err := protocol.ValidateStructured(schema, raw); err != nil {
 		metrics.ObserveToolSchemaViolation(server, toolName)
 		if d.Publish != nil {
-			d.Publish("schema_violation", "warn", map[string]any{
+			d.Publish(events.KindSchemaViolation, "warn", map[string]any{
 				"seq": seq + 1, "cmd": cmd, "host": d.Host, "executor": d.Executor, "error": err.Error(),
 			})
 		}

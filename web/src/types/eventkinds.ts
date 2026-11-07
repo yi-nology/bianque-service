@@ -13,6 +13,7 @@ export const EVENT_KINDS = [
   'approval_decided',
   'approval_expired',
   'approval_requested',
+  'artifact_registered',
   'attempt_retried',
   'automation_created',
   'automation_deleted',
@@ -28,6 +29,7 @@ export const EVENT_KINDS = [
   'chain_gate_requested',
   'chain_node',
   'notify_skipped',
+  'chain_parallel',
   'chain_toggled',
   'chain_triggered',
   'chain_updated',
@@ -89,6 +91,9 @@ export const EVENT_KINDS = [
   'turn_started',
   'user_input',
   'verdict_judged',
+  'execution_error',
+  'execution_result',
+  'schema_violation',
 ] as const;
 
 export type EventKind = (typeof EVENT_KINDS)[number];

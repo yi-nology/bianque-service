@@ -194,3 +194,93 @@ func referencedEventConsts(t *testing.T, root string) []string {
 	sort.Strings(names)
 	return names
 }
+
+// 本仓自有事件类型（上游 eventbus 无常量）——发布点必须用这些常量，不许裸字符串。
+func TestOwnedKindsShape(t *testing.T) {
+	if len(events.Owned()) == 0 {
+		t.Fatal("自有事件类型为空（判据面为空 = 假门禁）")
+	}
+	registered := map[string]bool{}
+	for _, k := range events.All() {
+		registered[k] = true
+	}
+	for _, k := range events.Owned() {
+		if !registered[k] {
+			t.Fatalf("自有事件类型 %q 未进 All()（前端 EventKind 会缺这条）", k)
+		}
+		if k != strings.ToLower(k) || strings.ContainsAny(k, " -") {
+			t.Fatalf("自有事件类型不是 lower_snake_case：%q", k)
+		}
+	}
+}
+
+// TestVocabCoversBrainRegionTypes：service/content 的 brainRegionOf 是「事件类型 →
+// 解剖位」的声明面——它是**消费侧**的事件类型清单。清单里有而词表没有 ⇒ 前端
+// EventKind 缺这条 ⇒ 该事件在会话页落 unknown 桶、解剖位映射也跟着假。
+//
+// 为什么必须读这张表：真缺陷就是这么漏的——execution_error/execution_result 由
+// executors.RealRun 以**裸字符串**发布，既不引用 eventbus.Event<Name>，也不在任何
+// 常量处出现，TestVocabCoversEveryReference 完全看不见它们（批次五百一十实测）。
+func TestVocabCoversBrainRegionTypes(t *testing.T) {
+	root := repoRoot(t)
+	path := filepath.Join(root, "internal", "service", "content", "brain_svc.go")
+	f, err := parser.ParseFile(fset, path, nil, 0)
+	if err != nil {
+		t.Fatalf("解析 %s: %v", path, err)
+	}
+	keys := stringMapKeys(t, f, "brainRegionOf")
+	if len(keys) == 0 {
+		t.Fatal("brainRegionOf 未解析到任何键（判据面为空 = 假门禁）")
+	}
+	registered := map[string]bool{}
+	for _, k := range events.All() {
+		registered[k] = true
+	}
+	var missing []string
+	for _, k := range keys {
+		if !registered[k] {
+			missing = append(missing, k)
+		}
+	}
+	if len(missing) > 0 {
+		sort.Strings(missing)
+		t.Fatalf("brainRegionOf 声明了但词表未登记的事件类型（前端会落 unknown 桶）：\n  %s", strings.Join(missing, "\n  "))
+	}
+}
+
+// stringMapKeys 取文件顶层 var <name> = map[string]string{...} 的全部字符串键。
+func stringMapKeys(t *testing.T, f *ast.File, name string) []string {
+	t.Helper()
+	var keys []string
+	ast.Inspect(f, func(n ast.Node) bool {
+		vs, ok := n.(*ast.ValueSpec)
+		if !ok {
+			return true
+		}
+		for i, id := range vs.Names {
+			if id.Name != name || i >= len(vs.Values) {
+				continue
+			}
+			cl, ok := vs.Values[i].(*ast.CompositeLit)
+			if !ok {
+				continue
+			}
+			for _, el := range cl.Elts {
+				kv, ok := el.(*ast.KeyValueExpr)
+				if !ok {
+					continue
+				}
+				lit, ok := kv.Key.(*ast.BasicLit)
+				if !ok || lit.Kind != token.STRING {
+					continue
+				}
+				if v, uerr := strconv.Unquote(lit.Value); uerr == nil {
+					keys = append(keys, v)
+				}
+			}
+		}
+		return true
+	})
+	sort.Strings(keys)
+	return keys
+}

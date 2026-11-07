@@ -32,6 +32,7 @@ var all = []string{
 	eventbus.EventApprovalDecided,
 	eventbus.EventApprovalExpired,
 	eventbus.EventApprovalRequested,
+	eventbus.EventArtifactRegistered,
 	eventbus.EventAttemptRetried,
 	eventbus.EventAutomationCreated,
 	eventbus.EventAutomationDeleted,
@@ -47,6 +48,7 @@ var all = []string{
 	eventbus.EventChainGateRequested,
 	eventbus.EventChainNode,
 	eventbus.EventChainNotifySkipped,
+	eventbus.EventChainParallel,
 	eventbus.EventChainToggled,
 	eventbus.EventChainTriggered,
 	eventbus.EventChainUpdated,
@@ -110,9 +112,36 @@ var all = []string{
 	eventbus.EventVerdictJudged,
 }
 
-// All 返回全量事件类型的副本（调用方改不到本表）。
+// 本仓自有事件类型：上游 eventbus 无对应常量，值在本仓单源声明。
+// 它们同样是**事件类型**（进 bq_event 的 type、被 service 层按类型分支消费），
+// 因此必须进 All()——否则前端 EventKind 联合缺这几条，帧落 unknown 桶。
+//
+// 为什么不用裸字符串字面量：发布点写成字面量时，改值要靠人记得每一处；
+// 常量让「改了类型名」变成编译错误而不是前端静默丢帧。
+const (
+	KindExecutionError  = "execution_error"  // 受审执行失败（executors.RealRun 发布）
+	KindExecutionResult = "execution_result" // 受审执行结果（executors.RealRun 发布）
+	KindSchemaViolation = "schema_violation" // 工具返回违反声明 schema（executors.checkSchema）
+)
+
+// owned 本仓自有事件类型（单源在上的 const 块；按值排序，与上游区不混排）。
+var owned = []string{
+	KindExecutionError,
+	KindExecutionResult,
+	KindSchemaViolation,
+}
+
+// Owned 返回本仓自有事件类型的副本（发布点用这些常量，勿写裸字符串）。
+func Owned() []string {
+	out := make([]string, len(owned))
+	copy(out, owned)
+	return out
+}
+
+// All 返回全量事件类型的副本（调用方改不到本表）。上游区在前、自有区在后。
 func All() []string {
-	out := make([]string, len(all))
-	copy(out, all)
+	out := make([]string, 0, len(all)+len(owned))
+	out = append(out, all...)
+	out = append(out, owned...)
 	return out
 }

@@ -197,7 +197,7 @@ modules:
     managed: true                    # （mcpserver 同治理口径）；不得上溯 engine/llm/agents（装配仅 run.go/run_http.go）
   - id: markettool
     roots: [internal/markettool]
-    requires: [service, ext:github.com/oekit] # 市场工具面：工具面收口在 service
+    requires: [service, ext:github.com/oekit, ext:github.com/oagentkit] # 市场工具面：工具面收口在 service；ext:oagentkit = procx.ChildEnv（git 子进程白名单环境）
     owner: platform
     managed: true
   - id: acp
@@ -222,7 +222,7 @@ modules:
     managed: true
   - id: terminal
     roots: [internal/terminal]
-    requires: [auth, ext:github.com/oekit, ext:github.com/yi-nology/agent-harness] # 票据机制面走 agent-harness 的 ticket 原语（批次四百五十九：上游修好了，本地兜底撤回）
+    requires: [auth, ext:github.com/oekit, ext:github.com/yi-nology/agent-harness, ext:github.com/oagentkit] # 票据机制面走 agent-harness 的 ticket 原语（批次四百五十九）；ext:oagentkit = procx.ChildEnv（PTY 子进程白名单环境）
     owner: platform
     managed: true
     # 控制台页面终端面（批次四百五十五）：本机 PTY + WebSocket。
@@ -303,7 +303,7 @@ modules:
     roots: [internal/evaltool]
     # 评测面：读配置 + 连库（路由日志收割与金标准判分）+ 读服务层事实
     # （grade 判分要比对会话落库的结论，服务层是该事实的产出面）。
-    requires: [conf, repo, service]
+    requires: [conf, repo, service, ext:github.com/oagentkit] # ext:oagentkit = procx.ChildEnv（评测实例子进程白名单环境）
     owner: platform
     managed: true
   - id: deploy
@@ -376,6 +376,72 @@ execution_paths:
   # 本仓自己的裸执行入口：暂无（run_program 已改走 sandbox.Execute）。
   # 将来若有（如自研执行面绕开登记簿），在此登记 {package_name, symbol}。
   raw_entries: []
+
+# ── 子进程出口登记（批次五百零一：收编 harness v0.18.0 的 egress_paths 判据）──
+#
+# 判据五条（执行体在 harness/archcheck，本仓只供声明）：
+#   ① 每个子进程启动点必须登记，**未登记即红**——「没登记」不等于「不要求」；
+#   ② 登记成 proxy 的，启动函数里必须看得见 env 的生成/校验证据；
+#   ③ 登记成 denied 直接红——环境变量拦不住静态二进制、UDP 与原始 socket，
+#      写 denied 等于把「假装禁网」写进 policy；
+#   ④ 陈旧登记（文件/函数不存在、函数里没有启动调用）当天即红；
+#   ⑤ 启动点所在文件不得把**全量**父环境交给子进程（os.Environ /
+#      procx.InheritAllExcept）——与「登记哪一档」正交。
+#
+# 本仓登记的是**事实**不是策略宣言：下面这些启动点全在本进程之外（用户 shell /
+# ssh / 容器编排 / git / 评测夹具 / MCP 自检），出网由目标侧与外部工具自己的
+# 配置决定，本进程施加不了代理 ⇒ 一律 unrestricted，但必须显式写出来。
+#
+# ⑤ 的整改（批次五百零一）：6 处 append(os.Environ(), ...) 全改走
+# procx.ChildEnv（上游白名单 + 按名透传），见 terminal/shellEnv、
+# evaltool/golden/evalChildEnv 的注释「为什么不再全量继承」。
+egress_paths:
+  enabled: true
+  severity: error
+  desc: 每个子进程启动点都必须登记出口档位，且启动点所在文件不得把全量父环境交给子进程
+  entries:
+    - path: internal/terminal/session.go
+      mode: unrestricted
+      notes: 用户交互 PTY（本机 shell）。出网由用户与该 shell 里的程序决定；env 走白名单 shellEnv/procx.ChildEnv，不继承全量父环境
+    - path: internal/credentials/keychain.go
+      mode: unrestricted
+      notes: 本机 keychain / secret-tool 读主密钥（纯本地进程，不触网）
+    - path: tools/servers/securityx/runtime.go
+      mode: unrestricted
+      notes: 安全审计采集脚本（执行面在目标主机侧，本进程只做参数装配）
+    - path: tools/sshx/execlocal.go
+      mode: unrestricted
+      notes: 无 ssh 时的本地 sh -c 降级执行面（环境就是本机，出网归本机策略）
+    - path: tools/sshx/dial.go
+      mode: unrestricted
+      notes: ssh 客户端建连。ssh 不吃 HTTP 代理；出网由 ~/.ssh/config 与跳板链决定，落点在本进程之外
+    - path: tools/sshx/probejump.go
+      mode: unrestricted
+      notes: 跳板机探活（同上，ssh 建连）
+    - path: internal/deploy/plan.go
+      mode: unrestricted
+      notes: docker compose up（部署面）。拉镜像的流量在 docker daemon 侧，不在本进程
+    - path: tools/servers/terminalx/execute.go
+      mode: unrestricted
+      notes: 受管主机命令执行（sh -c）；目标是远端主机，出网归执行通道
+    - path: internal/e2etool/jx/tools.go
+      mode: unrestricted
+      notes: e2e 夹具（jms 工具二进制）；目标地址由夹具参数决定
+    - path: internal/mcpclient/selfcheck_health.go
+      mode: unrestricted
+      notes: MCP server 自检子进程。MCP server 自己的出网行为归 server 与 toolgate 审计；env 按 server 配置逐项透传（procx.ChildEnv），不继承全量
+    - path: internal/markettool/install.go
+      mode: unrestricted
+      notes: git clone / git config 取 hub 内容与 URL 改写诊断。git 自带代理配置；env 走 procx.ChildEnv（保留 SSH_AUTH_SOCK 等私仓必需项）
+    - path: internal/evaltool/golden/main.go
+      mode: unrestricted
+      notes: 金标准评测跑批（go build / 拉起隔离实例 / pkill 收尾）。子进程 env 走 evalChildEnv（白名单 + 配置点名过的 api_key_env 变量）
+    - path: internal/markettool/index.go
+      mode: unrestricted
+      notes: git rev-parse 取本地版本号（纯本地读，不触网）
+    - path: internal/engine/tools/scriptvalidate.go
+      mode: unrestricted
+      notes: python3 跑 vendored validate.py 做脚本**静态**校验（不执行被校验脚本）；env 走 procx.ChildEnv
 
 # ── 可执行规则（cmd/archcheck 逐条执行；ignore_test = 跳过 _test.go）──
 rules:

@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/oagentkit/mcpkit/mcp"
+	"github.com/oagentkit/runtime/procx"
 	ekitcache "github.com/oekit/pkg/cache"
 	ekitstringx "github.com/oekit/pkg/stringx"
 
@@ -47,7 +48,12 @@ func SelfcheckHealth(cfgs map[string]conf.MCPServer, ttl time.Duration, now func
 				continue
 			}
 			ctxRun, cancel := context.WithTimeout(ctx, 10*time.Second)
-			out, err := exec.CommandContext(ctxRun, cfg.Command[0], "selfcheck", name).CombinedOutput()
+			cmd := exec.CommandContext(ctxRun, cfg.Command[0], "selfcheck", name)
+			// 与 mcp 装配面同一份环境语义（批次五百零一）：cfg.Env 已是
+			// 「纯名=按名透传 / KEY=VALUE=字面注入」，procx.ChildEnv 逐字对应；
+			// 不继承全量父环境（父进程有 BQ_* 凭证）。
+			cmd.Env = procx.ChildEnv(cfg.Env)
+			out, err := cmd.CombinedOutput()
 			cancel()
 			if err != nil {
 				problems = append(problems, fmt.Sprintf("%s: %v: %s", name, err,

@@ -7,6 +7,8 @@ import (
 	"os/exec"
 	"strings"
 	"testing"
+
+	"github.com/oagentkit/runtime/procx"
 )
 
 // 子进程约定：标记「本次进程是被测的 --help 子进程」并带上要传的参数。
@@ -72,7 +74,7 @@ func TestFlagSurface(t *testing.T) {
 		t.Fatalf("取测试二进制路径: %v", err)
 	}
 	cmd := exec.Command(exe, "-test.run=^TestFlagSurface$")
-	cmd.Env = append(os.Environ(), usageSubprocEnv+"=1", usageArgsEnv+"=--help")
+	cmd.Env = procx.ChildEnv([]string{usageSubprocEnv + "=1", usageArgsEnv + "=--help"})
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	if err := cmd.Run(); err != nil {

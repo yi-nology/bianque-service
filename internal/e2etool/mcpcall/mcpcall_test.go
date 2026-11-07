@@ -34,6 +34,7 @@ import (
 
 	"github.com/mark3labs/mcp-go/mcp"
 	"github.com/mark3labs/mcp-go/server"
+	"github.com/oagentkit/runtime/procx"
 )
 
 // mcpCapture 跑一次 fn，把退出码、stdout、stderr 三件套原样取回。
@@ -430,7 +431,7 @@ func TestMainInvalidFlagExitsInSubprocess(t *testing.T) {
 		return
 	}
 	cmd := exec.Command(os.Args[0], "-test.run=^TestMainInvalidFlagExitsInSubprocess$")
-	cmd.Env = append(os.Environ(), mcpFlagProbeEnv+"=1")
+	cmd.Env = procx.ChildEnv([]string{mcpFlagProbeEnv + "=1"})
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	cmd.Stdout = &bytes.Buffer{}
@@ -460,7 +461,7 @@ func TestMainHelpExitsZero(t *testing.T) {
 		return
 	}
 	cmd := exec.Command(os.Args[0], "-test.run=^TestMainHelpExitsZero$")
-	cmd.Env = append(os.Environ(), mcpFlagProbeEnv+"=help")
+	cmd.Env = procx.ChildEnv([]string{mcpFlagProbeEnv + "=help"})
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	cmd.Stdout = &bytes.Buffer{}

@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/creack/pty"
+	"github.com/oagentkit/runtime/procx"
 
 	"git.enjoye.top/enjoydream/bianque/tools/sshx"
 )
@@ -101,13 +102,34 @@ type Session struct {
 	done      chan struct{}
 }
 
+// shellEnv 交互 shell 的子进程环境：**白名单 + 按名透传**，不继承整份父环境。
+//
+// 为什么不再 os.Environ()（批次五百零一）：harness 的 egress_paths 判据第 ⑤ 条
+// 把「启动点所在文件把全量父环境交给子进程」判为违规。终端里跑的是用户/模型
+// 给的命令，而父进程环境里有 BQ_* 凭证与内部配置——全量继承等于把宿主秘密交给
+// 被执行的程序。基础项（PATH/HOME/TMPDIR/LANG/代理/CA）由 procx.ChildEnv 的
+// 白名单给，运维常用项下面按名透传（不存在则丢弃）。
+func shellEnv() []string {
+	return procx.ChildEnv(append([]string{"TERM=xterm-256color"}, shellPassthrough...))
+}
+
+// shellPassthrough 终端会话按名透传的环境变量（存在才传）。
+//
+// 取舍：宁可少传不可多传——漏传的后果是用户自己在 shell 里 export 一次，
+// 多传的后果是把凭证交给一条用户可任意输入命令的通道。
+var shellPassthrough = []string{
+	"SSH_AUTH_SOCK", "KUBECONFIG", "DOCKER_HOST", "GOPATH", "GOROOT", "GOPROXY",
+	"AWS_PROFILE", "AWS_REGION", "AWS_DEFAULT_REGION", "TZ", "EDITOR", "PAGER",
+	"GIT_SSH_COMMAND", "GIT_CONFIG_GLOBAL", "XDG_RUNTIME_DIR",
+}
+
 // startLocalPTY 起一条本机 PTY 会话。
 func startLocalPTY(id, shell string, cols, rows int, onOutput func(string), onExit func(int)) (*Session, error) {
 	if shell == "" {
 		shell = defaultShell()
 	}
 	cmd := exec.Command(shell)
-	cmd.Env = append(os.Environ(), "TERM=xterm-256color")
+	cmd.Env = shellEnv()
 	f, err := pty.StartWithSize(cmd, &pty.Winsize{Cols: uint16(cols), Rows: uint16(rows)})
 	if err != nil {
 		return nil, err

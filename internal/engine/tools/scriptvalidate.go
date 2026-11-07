@@ -13,6 +13,7 @@ import (
 
 	"github.com/cloudwego/eino/components/tool"
 	"github.com/cloudwego/eino/components/tool/utils"
+	"github.com/oagentkit/runtime/procx"
 )
 
 //go:embed validate.py
@@ -62,7 +63,9 @@ func run(ctx context.Context, script string) (string, error) {
 		scriptType = "ansible"
 	}
 	cmd := exec.CommandContext(ctx, "python3", py, candidate, scriptType)
-	cmd.Env = append(os.Environ(), "BQ_VALIDATE_ANY_PATH=1")
+	// 白名单环境：validate.py 只需要 PATH 与它自己的开关，不需要宿主的凭证与配置
+	//（批次五百零一：egress_paths 判据第 ⑤ 条禁止把全量父环境交给子进程）。
+	cmd.Env = procx.ChildEnv([]string{"BQ_VALIDATE_ANY_PATH=1"})
 	out, err := cmd.CombinedOutput()
 	if err != nil && len(out) == 0 {
 		return "", fmt.Errorf("validate.py 执行失败: %w", err)

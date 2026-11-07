@@ -39,6 +39,7 @@ import (
 	"time"
 
 	"git.enjoye.top/enjoydream/bianque/internal/service"
+	"github.com/oagentkit/runtime/procx"
 	"github.com/oekit/pkg/encoding"
 	"gopkg.in/yaml.v3"
 )
@@ -252,6 +253,9 @@ func resolveBundle(url, ref string) (string, func(), error) {
 	}
 	args = append(args, url, tmp)
 	cmd := exec.Command("git", args...)
+	// 白名单环境（批次五百零一）：clone 只需 PATH/HOME/代理/CA + 私仓的
+	// SSH_AUTH_SOCK；宿主其余变量（BQ_* 凭证、内部配置）不该进 git 子进程。
+	cmd.Env = procx.ChildEnv([]string{"SSH_AUTH_SOCK", "GIT_SSH_COMMAND", "GIT_CONFIG_GLOBAL"})
 	if out, err := cmd.CombinedOutput(); err != nil {
 		os.RemoveAll(tmp)
 		return "", nil, fmt.Errorf("git clone 失败: %v\n%s%s", err, out, cloneErrorHint(url))
@@ -706,7 +710,9 @@ func enrichProvenance(packDir, srcURL, ref, commit, packName, packVersion string
 //
 // ⇒ 失败时把**实际生效的改写规则**摊开，用户一眼能看出自己请求的 URL 去了哪。
 func cloneErrorHint(url string) string {
-	out, err := exec.Command("git", "config", "--get-regexp", `^url\..*\.insteadof$`).Output()
+	diag := exec.Command("git", "config", "--get-regexp", `^url\..*\.insteadof$`)
+	diag.Env = procx.ChildEnv(nil)
+	out, err := diag.Output()
 	if err != nil || len(out) == 0 {
 		return ""
 	}

@@ -1218,15 +1218,34 @@ html[data-theme='dark'] .chat-assistant-text {
   color: var(--text-secondary);
 }
 
-/* 欢迎台（无选中会话空态）：居中品牌 + 大标题 + 入口 chips + 直发输入框 */
+/* 欢迎台（无选中会话空态）：居中品牌 + 大标题 + 入口 chips + 直发输入框。
+   ⚠️ 视口过矮时本页内容（品牌+标题+快捷卡+输入卡）总高会超过容器，此前是
+     `justify-content:center` 且**没有滚动出口** ⇒ 溢出部分被 Content 的
+     `overflow:hidden` 静默裁死（批次四百七十八同族缺陷；实测 vh=300 输入卡下沿
+     被裁 39px、vh=260 有 165px **滚不回来**）。
+     ⇒ 改为「`overflow-y:auto` + 首尾 `margin:auto`」的安全居中：
+        · 有富余空间时两条 auto 外边距均分 ⇒ 与 center 视觉**逐像素一致**
+          （实测 900x700 / 1200x800 的 firstTop/lastBottom 完全相同）；
+        · 无富余时 auto 解析为 0 ⇒ 内容改为顶部对齐并可滚到底（不再被裁）。
+     ⚠️ 不能只加 `overflow-y:auto` 而保留 `justify-content:center`——溢出时
+     上半部会落到滚动原点**之上**，滚到 0 也回不来（scrollTop 无法为负）。 */
 .welcome {
   flex: 1;
   min-height: 0;
   display: flex;
   flex-direction: column;
   align-items: center;
-  justify-content: center;
+  justify-content: flex-start;
+  overflow-y: auto;
   padding: 24px;
+}
+
+/* 安全居中的两条「配重」：与上面的 flex-start 成对出现，缺一条都会让空态偏上。 */
+.welcome > :first-child {
+  margin-top: auto;
+}
+.welcome > :last-child {
+  margin-bottom: auto;
 }
 
 .welcome-title {

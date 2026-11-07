@@ -109,6 +109,22 @@ describe('滚动容器契约（批次四百七十八）', () => {
     expect(shell.get('min-height')).toBe('0px');
   });
 
+  it('会话空态 .welcome：短视口下必须有滚动出口，且用首尾 auto 外边距做安全居中', () => {
+    const d = declsOf('.welcome');
+    // ⚠️ 缺陷（批次五百零一实测）：vh=300 时输入卡下沿被裁 39px、vh=260 时 165px
+    // **滚不回来**——容器 `justify-content:center` 且无滚动出口，溢出部分被
+    // Content 的 `overflow:hidden` 静默裁死（与批次四百七十八同族）。
+    expect(d.get('overflow-y'), '.welcome 必须能滚（短视口兜底）').toBe('auto');
+    // ⭐ center + overflow 会裁掉顶部（溢出时上半部落到滚动原点之上，
+    // scrollTop 无法为负 ⇒ 滚不回来）⇒ 居中必须交给首尾 auto 外边距。
+    expect(d.get('justify-content'), '居中由 auto 外边距承担，不能用 center').toBe('flex-start');
+    const first = declsOf('.welcome > :first-child');
+    const last = declsOf('.welcome > :last-child');
+    // 两条配重缺一条都会让空态在正常视口下偏上（视觉回归）。
+    expect(first.get('margin-top'), '首子元素 margin-top:auto（上配重）').toBe('auto');
+    expect(last.get('margin-bottom'), '末子元素 margin-bottom:auto（下配重）').toBe('auto');
+  });
+
   it('不泛化「flex 撑高的滚动容器必须 min-height:0」——横向 flex 里该判据会误报', () => {
     // ⭐ 刻意**不**做泛化扫描：CSS 声明层读不出父容器的主轴方向，而
     // `min-height:auto` 只在**纵向主轴**上等于 content-based minimum size，

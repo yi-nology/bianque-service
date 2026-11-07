@@ -9,6 +9,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"git.enjoye.top/enjoydream/bianque/internal/engine/events"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/runner"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
@@ -42,12 +43,13 @@ func (e *Engine) runLLMStep(ctx context.Context, sess *model.Session, slug, inst
 	defer func() {
 		// 增量残尾收口（调用轮正文无权威快照，只在此落地），先于环节观测收尾
 		for _, d := range pac.FlushAll() {
-			typ := eventbus.EventReasoningDelta
+			// 残尾与实时分片同形（同一对构造器）：漏迁此处会让「分片载荷」有两套写法，
+			// 而它恰是最难被复现测试覆盖的路径（只在一轮收尾时触发）。
+			evt := events.ReasoningDelta(slug, d.Iteration, d.Seq, d.Text)
 			if d.Kind == "text" {
-				typ = eventbus.EventTextDelta
+				evt = events.TextDelta(slug, d.Iteration, d.Seq, d.Text)
 			}
-			e.c.Publisher().Pub(sid, cid, &stepID, typ, "info", map[string]any{
-				"agent": slug, "iteration": d.Iteration, "seq": d.Seq, "text": d.Text})
+			e.c.Publisher().PubEvent(sid, cid, &stepID, evt)
 		}
 		obs.end(runErr == nil, errString(runErr))
 	}()
@@ -172,13 +174,16 @@ func (e *Engine) runLLMStep(ctx context.Context, sess *model.Session, slug, inst
 				if !counted {
 					round, counted = round+1, true
 				}
-				kind, typ := "reasoning", eventbus.EventReasoningDelta
+				kind := "reasoning"
 				if ev.Type == agentrun.EventTextDelta {
-					kind, typ = "text", eventbus.EventTextDelta
+					kind = "text"
 				}
 				if d, ok := pac.Offer(kind, round, ev.Text); ok {
-					e.c.Publisher().Pub(sid, cid, &stepID, typ, "info", map[string]any{
-						"agent": slug, "iteration": round, "seq": d.Seq, "text": d.Text})
+					evt := events.ReasoningDelta(slug, round, d.Seq, d.Text)
+					if kind == "text" {
+						evt = events.TextDelta(slug, round, d.Seq, d.Text)
+					}
+					e.c.Publisher().PubEvent(sid, cid, &stepID, evt)
 				}
 			case agentrun.EventAttemptRetry:
 				// agentkit 内部整程重跑留痕（v0.14.7，批次三百三十八）：与 protocol 级
@@ -193,15 +198,15 @@ func (e *Engine) runLLMStep(ctx context.Context, sess *model.Session, slug, inst
 					round, counted = round+1, true
 				}
 				pac.Absorb("reasoning", round) // 权威快照收口该轮增量通道
-				e.c.Publisher().Pub(sid, cid, &stepID, eventbus.EventReasoning, "info", map[string]any{
-					"agent": slug, "iteration": round, "text": textutil.TruncEllipsis(ev.Text, contract.CapReasoning)})
+				e.c.Publisher().PubEvent(sid, cid, &stepID,
+					events.Reasoning(slug, round, textutil.TruncEllipsis(ev.Text, contract.CapReasoning)))
 			case agentrun.EventText:
 				if !counted {
 					round, counted = round+1, true
 				}
 				pac.Absorb("text", round)
-				e.c.Publisher().Pub(sid, cid, &stepID, eventbus.EventAgentText, "info", map[string]any{
-					"agent": slug, "iteration": round, "text": textutil.TruncEllipsis(ev.Text, contract.CapReasoning)})
+				e.c.Publisher().PubEvent(sid, cid, &stepID,
+					events.Text(slug, round, textutil.TruncEllipsis(ev.Text, contract.CapReasoning)))
 			case agentrun.EventToolCall:
 				if !counted {
 					round, counted = round+1, true
@@ -209,44 +214,38 @@ func (e *Engine) runLLMStep(ctx context.Context, sess *model.Session, slug, inst
 				// 调用轮前导正文没有权威快照（agentkit 只对终稿发整段 text）：冲刷+收口
 				if d, ok := pac.Flush("text", round); ok {
 					pac.Absorb("text", round)
-					e.c.Publisher().Pub(sid, cid, &stepID, eventbus.EventTextDelta, "info", map[string]any{
-						"agent": slug, "iteration": round, "seq": d.Seq, "text": d.Text})
+					e.c.Publisher().PubEvent(sid, cid, &stepID, events.TextDelta(slug, round, d.Seq, d.Text))
 				}
 				digest := argsDigest(ev.Args)
 				callID := pairer.call(ev.CallID, ev.Tool, digest)
 				obs.toolStart(callID, ev.CallID, ev.Tool, digest, round)
-				e.c.Publisher().Pub(sid, cid, &stepID, eventbus.EventToolCall, "info", map[string]any{
-					"agent": slug, "iteration": round, "tool": ev.Tool,
-					"call_id": callID, "args": textutil.TruncEllipsis(ev.Args, contract.CapToolArgs)})
+				e.c.Publisher().PubEvent(sid, cid, &stepID,
+					events.ToolCall(slug, round, ev.Tool, callID, textutil.TruncEllipsis(ev.Args, contract.CapToolArgs)))
 			case agentrun.EventToolResult:
 				counted = false
 				toolDone++
 				// 观测面脱信封（批次一百零八）：snippet 配额留给内层有效数据而非
 				// MCP 包装层——双写后信封加倍，不脱壳 2000 字符窗会被包装层吃掉一半。
-				payload := map[string]any{
-					"agent": slug, "tool": ev.Tool, "result": textutil.TruncEllipsis(protocol.UnwrapMCPText(ev.Text), contract.CapToolResult),
-				}
+				opt := events.ToolResultOpts{}
 				// spill 结构化字段（批三百零一）：截断提示插在 0.4*budget 偏移处（默认
 				// 64KB 预算≈25.6KB），而 result 头截 2000 字符——提示文本进不了事件面，
 				// 前端徽标数据源（spillHintOf）默认配置下拿不到。从**全文**解析提示落
 				// 结构化字段（截断后仍可读）；解析判据=internal/spill.ParseHint 与前端
 				// 同契约。旧事件无字段零漂移（前端回落文本解析）。
 				if name, truncated := spill.ParseHint(ev.Text); truncated {
-					payload["spill_truncated"] = true
-					if name != "" {
-						payload["spill"] = name
-					}
+					opt.SpillTruncated = true
+					opt.Spill = name // 空串由构造器判空（= 不产出该键，与原逻辑等价）
 				}
 				if pc, ok := pairer.result(ev.CallID, ev.Tool); ok {
-					payload["call_id"] = pc.ID
+					opt.CallID = pc.ID
 					latency := time.Since(pc.Start).Milliseconds()
-					payload["latency_ms"] = latency
-					if pc.Verdict != "" { // 身份守卫批注随结果透出（守卫违规另有独立 error 事件）
-						payload["identity_verdict"] = pc.Verdict
-					}
+					opt.LatencyMS = &latency // 指针：0ms 是合法时延，不能靠零值判缺席
+					opt.IdentityVerdict = pc.Verdict // 空串由构造器判空（守卫违规另有独立 error 事件）
 					obs.toolEnd(pc.ID, ev.Tool, pc.Verdict, latency)
 				}
-				e.c.Publisher().Pub(sid, cid, &stepID, eventbus.EventToolResult, "info", payload)
+				e.c.Publisher().PubEvent(sid, cid, &stepID,
+					events.ToolResult(slug, ev.Tool,
+						textutil.TruncEllipsis(protocol.UnwrapMCPText(ev.Text), contract.CapToolResult), opt))
 			}
 		},
 		OnWarn: func(warns []string) {

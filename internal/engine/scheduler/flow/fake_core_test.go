@@ -17,6 +17,7 @@ import (
 
 	"gorm.io/gorm"
 
+	"git.enjoye.top/enjoydream/bianque/internal/engine/events"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/adjudicate"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/experts"
@@ -73,6 +74,11 @@ func (p fakePublisher) Pub(sessionID, caseID string, stepID *uint64, typ, level 
 }
 
 func (fakePublisher) StepFinished(sessionID, caseID string, stepID uint64, agent, status string) {
+}
+
+// PubEvent 构造器路径：本替身只做落库，故解构后复用 Pub（与真实实现同形）。
+func (p fakePublisher) PubEvent(sessionID, caseID string, stepID *uint64, ev events.Event) {
+	p.Pub(sessionID, caseID, stepID, ev.Type, ev.Level, ev.Payload)
 }
 
 func (fakePublisher) Publish(sessionID, caseID string, stepID *uint64, typ, level string, payload map[string]any) {

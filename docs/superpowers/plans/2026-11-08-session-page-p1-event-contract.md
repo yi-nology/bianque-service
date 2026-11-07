@@ -1124,6 +1124,20 @@ git commit -m 'feat(publish): PubEvent 构造器路径入口（批次五百一�
 **Interfaces:**
 - Consumes: `events.{Reasoning,Text,ReasoningDelta,TextDelta,ToolCall,ToolResult}`、`Publisher.PubEvent`
 
+> **实施勘误（2026-11-08，三处，均以实仓为准）**
+>
+> 1. **是 6 处不是 5 处**：`defer` 里 `pac.FlushAll()` 的增量残尾（本文件开头、
+>    原第 45-52 行）也发布 `reasoning_delta`/`text_delta` 裸载荷——正是刚类型化的
+>    两个事件，且是最难被复现测试覆盖的路径（只在一轮收尾触发）。已一并迁移。
+> 2. **`contract.Publisher` 要先加 `PubEvent`**：flow 拿到的是**契约接口**
+>    （`internal/engine/scheduler/contract/faces.go`），不是具体 `publish.Publisher`。
+>    接口不加方法，迁移代码直接编译不过（`undefined: PubEvent`）。连带
+>    `flow/fake_core_test.go` 的假实现需补桩（其余三处 fake 嵌入接口，不受影响）。
+> 3. **Step 1 的 golden 测试被替换**：它只测构造器、**完全不读 flow 代码**，
+>    名字却叫「LegacyLiterals」——与 Task 5 的 `payload_test.go` 完全重复，属假门禁。
+>    换成 `steps_llm_events_test.go` 的两半判据：① 这 7 类的 `eventbus.Event*`
+>    常量不得再出现在本文件；② 六个构造器必须都在用（防「整段删掉发布」这种退化）。
+
 - [ ] **Step 1: 写测试（golden：迁移前后载荷逐字节等价）**
 
 `internal/engine/scheduler/flow/steps_llm_payload_test.go`：

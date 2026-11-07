@@ -21,6 +21,7 @@ package contract
 import (
 	"context"
 
+	"git.enjoye.top/enjoydream/bianque/internal/engine/events"
 	"github.com/cloudwego/eino/components/tool"
 	akllm "github.com/oagentkit/llm"
 	"github.com/oagentkit/rag"
@@ -66,6 +67,13 @@ type PublisherAware interface {
 type Publisher interface {
 	// Pub 会话/环节事件主出口（载荷脱敏在落库与 SSE 同一处完成）。
 	Pub(sessionID, caseID string, stepID *uint64, typ, level string, payload map[string]any)
+	// PubEvent 构造器路径入口（批次五百一十）：载荷由 internal/engine/events
+	// 的唯一构造器产出，实现侧只做三段解构转交 Pub。
+	//
+	// 为什么也在契约面声明而不是让调用方直接调具体实现：跨簇只认契约是本包的
+	// 既定纪律（实现 publish.Publisher 不外泄）；且类型化入口必须能被所有簇用，
+	// 否则「新增事件必须走构造器」这条约束只对 flow 一簇成立。
+	PubEvent(sessionID, caseID string, stepID *uint64, ev events.Event)
 	// StepFinished 环节收口事件（step_finished）：前端据此即时刷新环节状态/耗时。
 	StepFinished(sessionID, caseID string, stepID uint64, agent, status string)
 	// Publish 旁路面事件出口（watchdog 配对泄漏告警等）：复用同一脱敏落库+SSE 广播路径，

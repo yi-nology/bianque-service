@@ -2136,6 +2136,23 @@ git add internal/tooling/eventcheck/ internal/tooling/tooling.go Makefile docs/E
 git commit -m 'feat(gate): 事件载荷字面量门禁 event-check（计数型豁免，过期即红）（批次五百一十）'
 ```
 
+> **实施勘误（2026-11-08，两处，均以实仓为准）**
+>
+> 1. **`Main` 增加 `-root` 参数**（计划里写死 `collect(".")`）：判据要在临时树上
+>    做变异测试，扫不了真仓。生产用法不变（缺省 `.`），`make event-check` 照旧。
+> 2. **实施时抓到词表盲区，另起一个提交修掉**（`fix(events)`）：`execution_error`、
+>    `execution_result`、`artifact_registered`、`chain_parallel` 四条**真实在用**的
+>    事件类型不在 `All()` 里。前两者由 `executors.RealRun` 以**裸字符串**发布，
+>    既不引用 `eventbus.Event<Name>` 也不出现在任何常量处 ⇒
+>    `TestVocabCoversEveryReference`（判据面=常量引用）完全看不见它们 ⇒ 前端
+>    `EventKind` 缺条 ⇒ 该帧与会话页落 unknown 桶。修法：本仓自有类型单源为
+>    `events.Kind*` 常量 + `Owned()`（`All()` = 上游区 + 自有区），realrun 六处
+>    发布点改用常量；并补 `TestVocabCoversBrainRegionTypes`——读
+>    `service/content` 的 `brainRegionOf`（消费侧声明面），有而词表没有即红。
+>    词表 85 → 90 条，`eventkinds.ts` 随之重生成。
+>    **教训**：判据面选「常量引用」时，任何走裸字符串的生产者都天然隐身；
+>    要补的第二判据必须落在**另一条面**（消费侧声明表），而不是把同一条判据放宽。
+
 ---
 
 ## Task 12: 收尾门禁与批次登记

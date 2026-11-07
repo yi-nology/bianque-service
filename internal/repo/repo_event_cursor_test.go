@@ -216,4 +216,13 @@ func TestParseEventTime(t *testing.T) {
 	if _, err := parseEventTime("2026-09-10T01:12:09Z"); err != nil {
 		t.Fatalf("RFC3339 应可解析: %v", err)
 	}
+	// GORM/glebarez 的**实写 wire 形态**（带纳秒+偏移）——layout 列表首项存在的唯一
+	// 理由。断言到瞬间值而不只判 err：偏移量被忽略或该项丢失都会在这里露出来。
+	got, err = parseEventTime("2026-09-10 01:12:09.79612+08:00")
+	if err != nil {
+		t.Fatalf("GORM 带偏移形态应可解析: %v", err)
+	}
+	if want := time.Date(2026, 9, 9, 17, 12, 9, 796120000, time.UTC); !got.UTC().Equal(want) {
+		t.Fatalf("应遵守偏移量: got %v want %v", got.UTC(), want)
+	}
 }

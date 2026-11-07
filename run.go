@@ -15,6 +15,7 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -365,16 +366,97 @@ func setupDomainPacks(ctx context.Context, cfg *conf.Config, db *gorm.DB,
 
 // mcpRuntime MCP 有效面持有者（批次一百八十七治理热生效）：包声明/池/有效配置三件
 // 随治理写面热换，消费方各按其机制读取——Runner/sched.Deps 经 SetRebuild 热替换回调
-// 重建时读取；inventory 探针/凭证测试/主机探测经 provider 每次调用读取。旧池不 Close：
-// 对齐运行时禁用先例（agentkit 无断连 API，进程不杀零流量闲置），闲置回收兜底，停机
-// 统一收口（app.AddResource("mcp-pool") 读持有者）。
+// 重建时读取；inventory 探针/凭证测试/主机探测经 provider 每次调用读取。热换面换下的
+// 旧池走**退役收口**（retire，批次五百零四）：mcpkit v0.12.0 起有确定性断连 API
+// （Pool.Drain/CloseServer，oagentkit/mcpkit#63），此前只能漏着等闲置回收——而回收
+// 时机取决于对端空闲行为，不受本方控制。停机统一收口在
+// app.AddResource("mcp-pool")（现役池 Close + 退役池 drainRetired）。
 type mcpRuntime struct {
-	decls atomic.Value // map[string]agents.MCPDecl（boot 装配；包 reload 随快照刷新）
-	pool  atomic.Pointer[agentkitmcp.Pool]
-	eff   atomic.Value // map[string]conf.MCPServer（覆盖后有效配置视图）
+	decls   atomic.Value // map[string]agents.MCPDecl（boot 装配；包 reload 随快照刷新）
+	pool    atomic.Pointer[agentkitmcp.Pool]
+	eff     atomic.Value // map[string]conf.MCPServer（覆盖后有效配置视图）
+	retired poolRetirement
 }
 
 var mcpState mcpRuntime
+
+// 退役池宽限期与 Drain 等待上限（批次五百零四）。
+//
+// 为什么需要宽限期（不能换下即 Drain）：Drain 第一步就置池 closed = 拒新取连，而
+// **在飞轮次仍持有旧 Runner**（Runner 把 pool 拷进实例；flow 每个环节重读
+// Deps().Runner，故「旧池仍被引用」的窗口 = 当前在飞环节，不是整个会话）。立即
+// Drain 会把在飞环节后续的 MCP 调用全打成「池已关闭」——这是把资源泄漏换成功能故障。
+// 宽限期给该窗口留足余量；到点 Drain（再等 mcpPoolDrainWait 让残余在飞调用自然收尾，
+// 超时硬断），拒不收口的泄漏有界。
+const (
+	mcpPoolRetireGrace = 10 * time.Minute
+	mcpPoolDrainWait   = 30 * time.Second
+)
+
+// poolRetirement 退役池登记（原子性由 mu 护；每个退役池一枚宽限定时器）。
+type poolRetirement struct {
+	mu   sync.Mutex
+	list []*retiredPool
+}
+
+type retiredPool struct {
+	pool *agentkitmcp.Pool
+	t    *time.Timer
+}
+
+// retire 登记热换面换下的旧池并起宽限定时器（非阻塞：govApply 在 inventory 写锁内，
+// 不得在此等待 Drain）。定时器到点 Drain 收口并从登记表摘除。
+func (m *mcpRuntime) retire(old *agentkitmcp.Pool) {
+	m.retireAfter(mcpPoolRetireGrace, old)
+}
+
+// retireAfter 同 retire，宽限期显式传入（生产走常量；用例用毫秒级宽限期验证
+// 「到点即 Drain 并摘除」这一决策点，避免为测试把它抽成可写全局量）。
+func (m *mcpRuntime) retireAfter(grace time.Duration, old *agentkitmcp.Pool) {
+	if old == nil {
+		return
+	}
+	entry := &retiredPool{pool: old}
+	r := &m.retired
+	r.mu.Lock()
+	// 顺带清理已收口条目（表长度=未收口退役池数，长期运行不留垃圾）。
+	live := r.list[:0]
+	for _, e := range r.list {
+		if e.t != nil {
+			live = append(live, e)
+		}
+	}
+	r.list = append(live, entry)
+	r.mu.Unlock()
+	entry.t = time.AfterFunc(grace, func() {
+		old.Drain(mcpPoolDrainWait)
+		r.mu.Lock()
+		for i, e := range r.list {
+			if e == entry {
+				r.list = append(r.list[:i], r.list[i+1:]...)
+				break
+			}
+		}
+		r.mu.Unlock()
+	})
+}
+
+// drainRetired 停机收口退役池（停定时器 + Drain 等在飞收尾）。与「mcp-pool」资源
+// 同批调用：turn-drain 已排在它之前（逆序关停首个），此刻在飞轮次已收口，Drain 通常
+// 立即返回；仍统一走 Drain 而非 Close，语义上与「持有旧池工具引用」的收口方式一致。
+func (m *mcpRuntime) drainRetired(timeout time.Duration) {
+	r := &m.retired
+	r.mu.Lock()
+	list := r.list
+	r.list = nil
+	r.mu.Unlock()
+	for _, e := range list {
+		if e.t != nil {
+			e.t.Stop()
+		}
+		e.pool.Drain(timeout)
+	}
+}
 
 // effView 当前有效配置视图（未装配=nil）。
 func (m *mcpRuntime) effView() map[string]conf.MCPServer {
@@ -1375,7 +1457,11 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 			return err
 		}
 		if old := mcpState.pool.Swap(newPool); old != nil {
-			log.Infof("MCP 池已热换面（旧池不 Close，闲置回收兜底）")
+			// 旧池退役收口（批次五百零四，mcpkit v0.12.0 Pool.Drain）：宽限期覆盖在飞
+			// 环节对旧池的引用窗口，到点 Drain（拒新→等在飞→断连）；此前是「不 Close，
+			// 等闲置回收」——回收时机取决于对端空闲行为，确定性泄漏。
+			mcpState.retire(old)
+			log.Infof("MCP 池已热换面（旧池进入退役收口：%s 宽限期后 Drain）", mcpPoolRetireGrace)
 		}
 		wirePoolOnError(newPool)
 		mcpState.eff.Store(eff)
@@ -1732,6 +1818,7 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 		if p := mcpState.pool.Load(); p != nil { // 读持有者：治理热换后关的是现役池
 			p.Close()
 		}
+		mcpState.drainRetired(mcpPoolDrainWait) // 退役旧池同批收口（宽限期未到的也不留）
 		return nil
 	})
 	// 轮次排水（批次二百九十四，差距审计 P0-2）：注册在**最后**=逆序首个关停——

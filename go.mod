@@ -24,24 +24,25 @@ require (
 	github.com/oagentkit/agent v0.14.0
 	github.com/oagentkit/guardx v0.20.0
 	github.com/oagentkit/llm v0.20.0
-	github.com/oagentkit/mcpkit v0.11.0
+	github.com/oagentkit/mcpkit v0.12.0
 	github.com/oagentkit/queue v0.9.0
 	github.com/oagentkit/rag v0.9.0
+	github.com/oagentkit/runtime v0.11.0
 	github.com/oagentkit/skillkit v0.9.0
 	github.com/oagentkit/textx v0.10.0
 	github.com/oagentkit/toolgate v0.13.0
 	github.com/oagentkit/tools v0.12.0
 	github.com/oekit/bootstrap v0.6.14
 	github.com/oekit/bootstrap/nacos v0.3.17
-	github.com/oekit/concurrency v0.27.0
+	github.com/oekit/concurrency v0.28.0
 	github.com/oekit/gormx v0.11.2
 	github.com/oekit/hertz v0.10.0
 	github.com/oekit/kitx v0.4.1
-	github.com/oekit/logx v0.8.4
+	github.com/oekit/logx v0.8.5
 	github.com/oekit/metrics v0.1.14
 	github.com/oekit/middleware v0.13.12
 	github.com/oekit/network v0.7.9
-	github.com/oekit/pkg v0.36.0
+	github.com/oekit/pkg v0.37.0
 	github.com/oekit/registry/nacos v0.1.7
 	github.com/oekit/timertask v0.2.11
 	github.com/oekit/timertask/redis v0.2.13
@@ -185,7 +186,6 @@ require (
 	github.com/nats-io/nuid v1.0.1 // indirect
 	github.com/ncruces/go-strftime v1.1.0 // indirect
 	github.com/nikolalohinski/gonja v1.5.3 // indirect
-	github.com/oagentkit/runtime v0.11.0 // indirect
 	github.com/oekit/core v0.13.1 // indirect
 	github.com/oekit/nns v0.5.9 // indirect
 	github.com/oekit/registry v0.5.4 // indirect

@@ -23,8 +23,9 @@ func (ExpertToggle) TableName() string { return "bq_expert_toggle" }
 // 运行时禁用（与配置层 enabled 两态取与，语义不变）/ 包声明 server 激活位（仅
 // FromPack 条目有意义——conf 原生条目激活仍归 conf）/ 凭证绑定覆盖（JSON []string
 // 引用面，空=跟随定义））。表 bq_mcp_toggle。运行时禁用=派发时工具不可见（agent
-// 会话内如实降级告知），Pool 进程不杀（零流量闲置，agentkit 无断连 API）——池热换面
-// 同此先例（run.go govApply：旧池不 Close，闲置回收兜底）。
+// 会话内如实降级告知），Pool 进程不杀（零流量闲置，等闲置回收；mcpkit v0.12.0 起
+// 才有确定性断连 API，但此处是「禁用」不是「重装配」——重新启用时复用既有连接更省
+// 一次拨号）。池热换面另行处理（run.go govApply：旧池退役收口，宽限期后 Drain）。
 
 type McpToggle struct {
 	Server        string    `gorm:"primaryKey;size:128" json:"server"`

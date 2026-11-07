@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"git.enjoye.top/enjoydream/bianque/internal/model"
+	"github.com/oekit/pkg/timex"
 	"gorm.io/gorm"
 )
 
@@ -167,15 +168,15 @@ func LastEventAt(ctx context.Context, db *gorm.DB, sessionID string) (time.Time,
 
 func parseEventTime(s string) (time.Time, error) {
 	s = strings.TrimSpace(s)
-	for _, layout := range []string{
+	// 多 layout 容错归一（oekit/pkg v0.37.0 timex.ParseFirst，first-match）：方言记录
+	// 即优先序，无值/坏值统一 (零值, false)，包装留调用方。
+	if t, ok := timex.ParseFirst(s,
 		"2006-01-02 15:04:05.999999999-07:00", // GORM/glebarez 写入形如 2026-09-10 01:12:09.79612+08:00
 		"2006-01-02 15:04:05.999999999",
 		"2006-01-02 15:04:05",
 		time.RFC3339Nano,
-	} {
-		if t, err := time.Parse(layout, s); err == nil {
-			return t, nil
-		}
+	); ok {
+		return t, nil
 	}
 	return time.Time{}, fmt.Errorf("LastEventAt: 无法解析事件时间 %q", s)
 }

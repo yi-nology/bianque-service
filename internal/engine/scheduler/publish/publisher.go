@@ -126,7 +126,7 @@ func (p *Publisher) PubEvent(sessionID, caseID string, stepID *uint64, ev events
 
 // stepFinished 环节收口事件（step_finished）：前端据此即时刷新环节状态/耗时。
 func (p *Publisher) StepFinished(sid, cid string, stepID uint64, agent, status string) {
-	p.Pub(sid, cid, &stepID, eventbus.EventStepFinished, "info", map[string]any{"agent": agent, "status": status})
+	p.PubEvent(sid, cid, &stepID, events.StepFinished(agent, status))
 }
 
 // publish 旁路面事件出口（watchdog 配对泄漏告警等）：复用同一脱敏落库+SSE 广播路径，

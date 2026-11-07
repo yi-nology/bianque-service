@@ -18,7 +18,7 @@ BQ_TOOLS_BIN ?= $(CURDIR)/tools/dist/bianque-tools
 # cover-gate 覆盖率阈值（internal/ 业务代码；生成层 biz/ 与 main.go 装配不计）。
 COV_MIN  := 58
 
-.PHONY: run build build-console console-build idl-gen ts-gen vet fmt-check lint test race cover cover-gate pack-lint doctor tools-dist web-test e2e eval-golden release-standalone architecture-check probe-check alert-metrics-check scheduler-pkg-check api-body-types-check ledger-sections-check makefile-refs-check ci-gate-parity-check shell-var-boundary-check doctor-env-check deploy-gate-check config-ref-check config-check web-lint ci-verify verify check clean
+.PHONY: run build build-console console-build idl-gen ts-gen vet fmt-check lint test race cover cover-gate pack-lint doctor tools-dist web-test e2e eval-golden release-standalone architecture-check probe-check alert-metrics-check scheduler-pkg-check api-body-types-check ledger-sections-check makefile-refs-check ci-gate-parity-check shell-var-boundary-check doctor-env-check deploy-gate-check config-ref-check config-check vuln web-lint ci-verify verify check clean
 
 run: ## 本地启动（standalone，默认 -env local；工具面缺 tools/dist 产物时告警降级，make tools-dist 构建）
 	$(EXPORT) BQ_TOOLS_BIN='$(BQ_TOOLS_BIN)' go run . -env $(ENV)
@@ -104,7 +104,7 @@ web-lint: ## 前端静态检查（eslint；package.json 早有 lint 脚本，但
 #                   （01500ce8「双跑竞态」在案）。
 ci-verify: fmt-check vet architecture-check web-test web-lint api-body-types-check \
 	ledger-sections-check makefile-refs-check doctor-env-check deploy-gate-check \
-	cover-gate tenant-check rbac-check guard-check probe-check alert-metrics-check \
+	vuln cover-gate tenant-check rbac-check guard-check probe-check alert-metrics-check \
 	scheduler-pkg-check config-ref-check config-check pack-lint ci-gate-parity-check \
 	shell-var-boundary-check ## CI 门禁聚合（判据源单一：本地 make verify 与 CI 跑同一份清单）
 
@@ -175,6 +175,9 @@ cover-gate: ## 覆盖率阈值门禁：低于 COV_MIN 则失败（此前 cover �
 	echo "internal 覆盖率: $$total% (门槛 $(COV_MIN)%)"; \
 	awk -v t="$$total" -v m="$(COV_MIN)" 'BEGIN { exit (t+0 >= m+0) ? 0 : 1 }' || \
 	{ echo "覆盖率 $$total% 低于阈值 $(COV_MIN)%"; exit 1; }
+
+vuln: ## 依赖漏洞门禁（govulncheck 代码可达漏洞须在 docs/VULN_ALLOWLIST.txt 登记；豁免过期即红；批次五百零五）
+	@$(EXPORT) bash scripts/check-vuln.sh
 
 guard-check: ## 纪律门禁（锁纪律 / 迁移兼容 / runbook 命令可执行性；批次三百七十二）
 	$(EXPORT) go run ./cmd/tool guard-check

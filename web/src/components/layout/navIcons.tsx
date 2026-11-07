@@ -11,7 +11,7 @@ import {
   CloudServerOutlined,
   CustomerServiceOutlined,
   DatabaseOutlined,
-  ExclamationCircleFilled,
+  ExclamationCircleOutlined,
   ExperimentOutlined,
   FileProtectOutlined,
   GiftOutlined,
@@ -28,7 +28,10 @@ import type { ReactNode } from 'react';
 export const NAV_ICONS: Record<string, ReactNode> = {
   overview: <AppstoreOutlined />,
   sessions: <MessageOutlined />,
-  approvals: <ExclamationCircleFilled />,
+  // 审批项此前用 Filled（整枚实心圆）——侧栏九个图标里唯一的实心件，与其余
+  // Outlined 线框图标并排时像素材库拼凑（批次五百零五视觉走查在案）；待审批
+  // 数量已由 nav-item 上的 Badge 徽标承担强调职责，图标本身回归线框族。
+  approvals: <ExclamationCircleOutlined />,
   workflows: <ApartmentOutlined />,
   knowledge: <BookOutlined />,
   experts: <TeamOutlined />,

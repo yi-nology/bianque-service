@@ -26,6 +26,7 @@ vi.mock('../../store/sessionStore', async (orig) => ({
 }));
 
 import { getOverview } from '../../api/overview';
+import { ApiError } from '../../api/client';
 import { useAuthStore } from '../../store/authStore';
 import { useSessionStore } from '../../store/sessionStore';
 
@@ -116,6 +117,26 @@ describe('OverviewView', () => {
     expect(screen.getByText(/通用轨 6（33\.3%）/)).toBeTruthy();
     expect(screen.getByText('纠偏信号：反问 2 · 仲裁翻案 1 · 词面兜底 3 / 共 18 轮')).toBeTruthy();
     expect(screen.getByText('兜底 3')).toBeTruthy();
+  });
+
+  it('未登录（401）→ 登录引导面，而不是把 401 文案当红字钉在主区（批次五百零五）', async () => {
+    // 缺陷本体：匿名进总览只有一行红字「未登录或登录已过期，请重新登录」，
+    // 其余 85% 全空（实弹截图在案）——观感像页面坏了。401 的处置面是全局登录框
+    // （api/client 单一路径），页面本体应给引导面。
+    vi.mocked(getOverview).mockRejectedValueOnce(new ApiError(401, '未登录或登录已过期，请重新登录'));
+    render(<OverviewView />);
+    expect(await screen.findByText('登录后查看平台运行态')).toBeTruthy();
+    expect(screen.getByText('登录 / 注册')).toBeTruthy();
+    // 反向：401 不得再走「加载失败」红字分支
+    expect(screen.queryByText(/总览加载失败/)).toBeNull();
+  });
+
+  it('真错误（非 401）仍走「加载失败」文案', async () => {
+    // 负对照：别把 isAuthError 做成「所有错误都当未登录」——500 必须还能看见原因
+    vi.mocked(getOverview).mockRejectedValueOnce(new ApiError(500, '后端内部错误'));
+    render(<OverviewView />);
+    expect(await screen.findByText(/总览加载失败/)).toBeTruthy();
+    expect(screen.queryByText('登录后查看平台运行态')).toBeNull();
   });
 
   it('窗口切换器：切 14 天后以 days=14 重拉（布局偏好持久化）', async () => {

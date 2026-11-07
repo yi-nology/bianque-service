@@ -22,7 +22,7 @@ import { LineChart } from '../charts/LineChart';
 import { Sparkline } from '../charts/Sparkline';
 import { BianqueEmpty } from '../shared/BianqueEmpty';
 import { SessionStatusTag } from '../shared/StatusTag';
-import { errMsg } from '../../api/client';
+import { errMsg, isAuthError } from '../../api/client';
 import { usePolling } from '../../hooks/usePolling';
 import { lsGetString, lsSetString } from '../../utils/localStorage';
 import { DeltaBadge } from '../shared/DeltaBadge';
@@ -68,6 +68,10 @@ export function OverviewView() {
   const sessions = useSessionStore((s) => s.sessions);
   const [data, setData] = useState<OverviewView | null>(null);
   const [error, setError] = useState<string | null>(null);
+  // 未登录（匿名）不是「加载失败」：总览是身份面，401 已由 api/client 的 401 单一
+  // 路径交给全局登录框处置。此前这里把 401 文案当错误红字钉在主区中央 ⇒ 匿名进总览
+  // 只见「一行红字 + 85% 空白」，观感像页面坏了（批次五百零五实测在案）。
+  const [needLogin, setNeedLogin] = useState(false);
   // 布局偏好（批次一百五十八）：窗口/趋势指标/审计展开态 localStorage 持久化
   const [days, setDays] = useState<WindowDays>(() => {
     const v = Number(lsGetString('bq.overview.days'));
@@ -80,6 +84,8 @@ export function OverviewView() {
   const [auditOpen, setAuditOpen] = useState<string[]>(() => (lsGetString('bq.overview.auditOpen') === '1' ? ['audit'] : []));
   // 资产健康/审计面板是平台运营面（后端对非 admin 已不返回），前端同步不渲染
   const isAdmin = useAuthStore((s) => s.role === 'admin');
+  const role = useAuthStore((s) => s.role);
+  const setLoginOpen = useAuthStore((s) => s.setLoginOpen);
   // 实时活动流（SSE；非 admin 后端按属主过滤）
   const { items: activity, connected: activityConnected } = useOverviewActivity(true);
 
@@ -90,13 +96,38 @@ export function OverviewView() {
         .then((r) => {
           setData(r);
           setError(null);
+          setNeedLogin(false);
         })
-        .catch((e) => setError(errMsg(e, '总览加载失败')));
+        .catch((e) => {
+          // 401 静默（等登录框接管）：不置 error，避免登录成功后仍挂着陈旧红字。
+          if (isAuthError(e)) {
+            setNeedLogin(true);
+            return;
+          }
+          setError(errMsg(e, '总览加载失败'));
+        });
     },
     POLL_MS,
-    { whenHidden: false, deps: [days] },
+    // role 进依赖 ⇒ 登录成功立即重拉（否则要等下一拍 30s，用户停在引导面上会以为没生效）。
+    { whenHidden: false, deps: [days, role] },
   );
 
+  if (needLogin && !data) {
+    return (
+      <div className="overview-gate">
+        <BianqueEmpty />
+        <Typography.Text strong style={{ fontSize: 15 }}>
+          登录后查看平台运行态
+        </Typography.Text>
+        <Typography.Text type="secondary" className="overview-gate-desc">
+          总览汇总会话、用量、告警与资产健康。匿名身份只用于发起提问，不读取平台数据。
+        </Typography.Text>
+        <Button type="primary" onClick={() => setLoginOpen(true)}>
+          登录 / 注册
+        </Button>
+      </div>
+    );
+  }
   if (error && !data) {
     return (
       <div style={{ flex: 1, display: 'grid', placeItems: 'center' }}>

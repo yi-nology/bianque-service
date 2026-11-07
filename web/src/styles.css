@@ -368,6 +368,26 @@ body {
   white-space: nowrap;
 }
 
+/* 折叠态（56px）侧栏头部：品牌标与折叠开关**竖排**，各自落在导航项的垂直中线上。
+   ⚠️ 横排塞不下（批次五百零五实测）：可用内容宽 = 56 − 左右 padding 24 = 32px，
+   而两元素最小宽 = 22(标) + 8(gap) + 15(开关) = 45px ⇒ 右内边距被挤成 0，
+   开关右沿（x=57）越过侧栏右边界（56），两个子元素中心 34.5 ≠ 导航项中心 28
+   ——表现为「logo 与折叠按钮贴边挤在一起、和下面一列图标不对齐」（用户在案指画）。
+   竖排后两者中心都是 28（与 nav-item 图标同轴），开关同时拿到 28×28 命中区
+   （折叠态下它是**唯一**的展开入口，15px 宽太难点）。 */
+.console-sider.ant-layout-sider-collapsed .side-head {
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 0 4px;
+}
+
+.console-sider.ant-layout-sider-collapsed .side-head .ant-btn {
+  width: 28px;
+  height: 28px;
+  min-width: 28px;
+  padding: 0;
+}
+
 .side-body {
   flex: 1;
   min-height: 0;
@@ -1388,6 +1408,36 @@ html[data-theme='dark'] .chat-assistant-text {
 .bq-table-empty .ant-typography {
   font-size: 12px;
   text-align: center;
+}
+
+/* ── 总览未登录引导面（批次五百零五）──
+   匿名进总览时后端 401，页面此前只剩一行红字「未登录或登录已过期」钉在主区中央
+   ⇒ 实测量到主区 85% 是空白（观感=页面坏了）。改为引导面：插画 + 一句为什么 + 登录钮。
+   ⚠️ 居中同样用**首尾 auto 外边距**而不是 justify-content:center——批次五百零一
+   已在 .welcome 上踩过：center + overflow 会让溢出部分落到滚动原点之上（scrollTop
+   不能为负）⇒ 短视口顶部内容滚不回来。这里保持同一手法。 */
+.overview-gate {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 24px;
+  text-align: center;
+  overflow-y: auto;
+}
+.overview-gate > :first-child {
+  margin-top: auto;
+}
+.overview-gate > :last-child {
+  margin-bottom: auto;
+}
+.overview-gate > * + * {
+  margin-top: 12px;
+}
+.overview-gate-desc {
+  max-width: 380px;
+  line-height: 1.6;
 }
 
 /* ── 总览洞察面 flex 栅格（批次四百六十九）──

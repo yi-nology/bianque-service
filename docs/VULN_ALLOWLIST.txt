@@ -1,0 +1,16 @@
+# 依赖漏洞豁免清单（make vuln 门禁的判据面）
+#
+# 格式：<GO ID>  <理由> | 拆除条件：<条件>
+# 每行一条；`#` 开头为注释。空行忽略。
+#
+# 纪律（与 docs/architecture-policy.yaml 的 exceptions 同口径）：
+#   1. 只在「本仓代码确实可达、且上游无修复版本」时登记——不达标的漏洞不许在此沉默；
+#   2. 每条必须写拆除条件，且必须可执行（上游发版 / 换实现 / 加前置校验）；
+#   3. 豁免过期即红：清单里的 ID 在最近一次扫描中不再出现时，门禁要求当天删掉该行
+#      ——否则豁免会变成永久免死金牌，下一个真漏洞借它过关。
+#
+# 判定面只有 govulncheck 的 Symbol Results（代码可达）；「模块里有但代码不调用」的漏洞
+# 不计入（那是依赖升级的常规议题，不是本门禁的裁决对象）。
+
+# ── 当前登记（1 条）─────────────────────────────────────────────────────
+GO-2026-6911  理由：github.com/mark3labs/mcp-go v1.5.0 的 HTTP 传输未校验重定向 Location 头（SSRF/凭证泄漏）；govulncheck 报 Fixed in: N/A（v1.5.0 是唯一最新版），本仓经 mcpkit 间接依赖；可达路径为 mcpclient 状态探针/自愈/自检等 StreamableHTTP 调用，而 MCP server 端点由运维在 conf 与治理面配置（非模型可选），stdio server 不受影响。| 拆除条件：上游发出含修复的 mcp-go 版本（升版并删本行）；或 mcpclient 在拨号前接 harness/netguard 校验 Location 后重评。

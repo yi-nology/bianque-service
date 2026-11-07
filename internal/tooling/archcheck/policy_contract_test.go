@@ -278,6 +278,11 @@ func TestPolicyUsesOnlyUpstreamFields(t *testing.T) {
 		"id": true, "desc": true, "severity": true, "scope": true, "scope_exclude": true,
 		"include": true, "ignore_test": true, "only_test": true,
 		"forbid_import_regex": true, "forbid_regex": true, "negative_follow": true,
+		// import_exempt（issue #15：import 路径级**精确**例外）与 examples
+		// （批次五百零九：加载期验活样例）都是上游 Rule 的既有字段——表里漏登记
+		// 会让合法用法被这条判据误报，而误报的唯一解是删掉字段，正好把两份
+		// 字段集重新拉开。以 agent-harness v0.18.0 的 archcheck.Rule 为准逐字对齐。
+		"import_exempt": true, "examples": true,
 	}
 	rules, _ := doc["rules"].([]interface{})
 	for _, rawRule := range rules {

@@ -29,6 +29,21 @@
 
 version: 1
 
+# ── 判据验活开关（require_rule_examples）──
+#
+# 开 = 每条**有执行体**（forbid_regex / forbid_import_regex）的规则必须自带 examples，
+# 且正例（want: hit）与反例（want: miss）各至少一条。执行体在加载期用**真实判定核**
+# （regexViolationsIn / importViolationsIn，与文件遍历同一份代码）逐条核验。
+#
+# 它补的是 selfcheck 补不了的那半边：selfcheck 只管「规则**有没有**执行体」，
+# 本开关管「执行体**还判得动**吗」。后者失效更安静——正则照样编译、照样跑，
+# 只是再也命中不到任何东西（本仓史上真实形态：收边界多写一个引号 ⇒ 一条都匹配
+# 不上；include 写成 "*/*.go" ⇒ 文件集恒空）。两种都是门禁恒绿、规则恒死。
+#
+# 为什么正反两向都要：只有反例能证明「判据不乱报」，证明不了「判据还判得动」；
+# 只有正例则判据放宽（^errors$ 松成 errors）不会被发现。一正一反才构成一次判定。
+require_rule_examples: true
+
 # ── 模块清单（声明面；requires = 允许的内部依赖方向，宿主语言为 Go 主模块）──
 modules:
   # ── 模块依赖拓扑（批次三百五十三接上执行体，见 cmd/archcheck/deps.go）──
@@ -450,19 +465,39 @@ rules:
     scope: [internal/model]
     include: ["*.go"]
     ignore_test: true
-    forbid_import_regex: "git\\.enjoye\\.top/enjoydream/bianque/internal/"
+    # 前缀**不带尾斜杠**，边界收在组后：写成 internal/ 再跟 (/|$) 是在要求
+    # "internal//" 这个不存在的形态 —— 整条规则会一条都匹配不上（与本文件
+    # repo-no-upward 上方那条警告同族；本轮补样例时当场踩中，由正例验活抓住）。
+    forbid_import_regex: "git\\.enjoye\\.top/enjoydream/bianque/internal(/|$)"
+    examples:
+      - text: "git.enjoye.top/enjoydream/bianque/internal/repo"
+        want: hit
+      - text: "github.com/oekit/pkg/errors"
+        want: miss
   - id: mcpserver-leaf-boundary
     desc: MCP Server 形态只依 service 面；内部其他模块不得上溯 mcpserver（装配仅在 run.go）
     scope: [internal/mcpserver]
     include: ["*.go"]
     ignore_test: true
     forbid_import_regex: "git\\.enjoye\\.top/enjoydream/bianque/internal/(engine|llm|agents|auth|accesslog|mcpclient|obs|search|skills|metrics|cluster|console|netguard|credentials)(/|$)"
+    examples:
+      - text: "git.enjoye.top/enjoydream/bianque/internal/engine/scheduler"
+        want: hit
+      - text: "git.enjoye.top/enjoydream/bianque/internal/service"
+        want: miss
+      - text: "git.enjoye.top/enjoydream/bianque/internal/enginex" # 边界反例：engine 后接 x 不是 / 也不是末尾 ⇒ 不得命中
+        want: miss
   - id: openaicompat-leaf-boundary
     desc: OpenAI 兼容形态只依 service/repo/eventbus 面（投影纯函数件）；内部其他模块不得上溯 openaicompat（装配仅 run.go/run_http.go）
     scope: [internal/openaicompat]
     include: ["*.go"]
     ignore_test: true
     forbid_import_regex: "git\\.enjoye\\.top/enjoydream/bianque/internal/(engine/runner|engine/scheduler|llm|agents|auth|accesslog|mcpclient|obs|search|skills|metrics|cluster|console|netguard|credentials)(/|$)"
+    examples:
+      - text: "git.enjoye.top/enjoydream/bianque/internal/engine/runner"
+        want: hit
+      - text: "git.enjoye.top/enjoydream/bianque/internal/service"
+        want: miss
   - id: repo-no-upward
     desc: 数据访问层不得上溯业务/编排/模型治理层
     scope: [internal/repo]
@@ -477,6 +512,15 @@ rules:
     # 判据面是 **import 路径**（AST，无引号）：收边界只能用 `(/|$)`——写 `["/]`
     # 里的引号在路径面里永远匹配不到，等于把这条规则变成永不报警的活规则。
     forbid_import_regex: "git\\.enjoye\\.top/enjoydream/bianque/internal/(service|engine|llm|agents|auth|accesslog|mcpclient|obs|search|skills|metrics|cluster|console)(/|$)"
+    examples:
+      - text: "git.enjoye.top/enjoydream/bianque/internal/service"
+        want: hit
+      - text: "git.enjoye.top/enjoydream/bianque/internal/engine/scheduler" # 同组内但不在 negative_follow 豁免里 ⇒ 必判
+        want: hit
+      # 反例走 negative_follow 的活体：这条豁免今天指向一个已迁走的包（见上方锚注），
+      # 但样例证明**豁免机制本身**还在判——锚点被格式化改写时会立刻变红。
+      - text: "git.enjoye.top/enjoydream/bianque/internal/engine/statemachine"
+        want: miss
     negative_follow: # 等价原 engine/(?!statemachine/)：engine 后紧跟 statemachine 豁免
       # anchor 写在**路径片段**上：豁免的判据面 = 被匹配的那段文本（文本分支是源码
       # 行、import 分支是 import 路径），其后紧跟 forbid_follow 即豁免。
@@ -502,6 +546,11 @@ rules:
     # 路径里没有引号——写 `\"` 这条规则在两个执行体下都一条都匹配不上，
     # 变成永不报警的活规则。
     forbid_import_regex: "git\\.enjoye\\.top/enjoydream/bianque/internal/service$"
+    examples:
+      - text: "git.enjoye.top/enjoydream/bianque/internal/service"
+        want: hit
+      - text: "git.enjoye.top/enjoydream/bianque/internal/service/content" # 子包间互引是允许方向
+        want: miss
   - id: scheduler-contract-leaf
     desc: 编排契约包必须是 leaf（不得 import 任何兄弟子包；跨簇能力面只在这里声明，簇之间不得互相直接依赖）
     scope: [internal/engine/scheduler/contract]
@@ -515,6 +564,11 @@ rules:
     # 参与成环，门禁看不见（这正是本文件多处记录的「声明漂移无人知」）。
     # 判据面是 import 路径（AST，无引号），故组后用 (/|$) 收边界。
     forbid_import_regex: "git\\.enjoye\\.top/enjoydream/bianque/internal/engine/scheduler/[a-z]"
+    examples:
+      - text: "git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/flow"
+        want: hit
+      - text: "git.enjoye.top/enjoydream/bianque/internal/engine/scheduler" # 根包本身不是兄弟子包（scheduler/ 后无字母 ⇒ 不判）
+        want: miss
   # 「簇子包不得 import scheduler 根包」这条**不在本文件**：
   # 它的判据是「文件位于 internal/engine/scheduler 的子目录里」，而本执行体的
   # scope/scope_exclude 是目录前缀语义、include 是文件名模式——三者都表达不了
@@ -528,18 +582,33 @@ rules:
     include: ["*.go"]
     ignore_test: true
     forbid_import_regex: "git\\.enjoye\\.top/enjoydream/bianque/internal/service(/|$)"
+    examples:
+      - text: "git.enjoye.top/enjoydream/bianque/internal/service"
+        want: hit
+      - text: "git.enjoye.top/enjoydream/bianque/internal/services" # 边界反例：service 后接 s ⇒ 不是 / 也不是末尾
+        want: miss
   - id: service-no-biz
     desc: 业务服务层不得依赖 HTTP 装配层（方向：biz → service）
     scope: [internal/service]
     include: ["*.go"]
     ignore_test: true
     forbid_import_regex: "git\\.enjoye\\.top/enjoydream/bianque/biz(/|$)"
+    examples:
+      - text: "git.enjoye.top/enjoydream/bianque/biz/model"
+        want: hit
+      - text: "git.enjoye.top/enjoydream/bianque/internal/repo"
+        want: miss
   - id: llm-isolated
     desc: 模型层不得依赖引擎/服务/数据访问
     scope: [internal/llm]
     include: ["*.go"]
     ignore_test: true
     forbid_import_regex: "git\\.enjoye\\.top/enjoydream/bianque/internal/(engine|service|repo|agents)(/|$)"
+    examples:
+      - text: "git.enjoye.top/enjoydream/bianque/internal/engine"
+        want: hit
+      - text: "git.enjoye.top/enjoydream/bianque/internal/model"
+        want: miss
   - id: memstore-leaf-boundary
     desc: 记忆适配层只依 model/repo 面；不得上溯 service/engine/llm/agents（它是翻译层，不是业务层）
     scope: [internal/memstore]
@@ -549,6 +618,11 @@ rules:
     # 不是斜杠。写成 internal/(service|engine|...)/ 的话，直接 import
     # internal/service 这一条会**漏判**——而那正是本规则最该拦的那条。
     forbid_import_regex: "git\\.enjoye\\.top/enjoydream/bianque/internal/(service|engine|llm|agents|auth|accesslog|mcpserver|openaicompat)(/|$)"
+    examples:
+      - text: "git.enjoye.top/enjoydream/bianque/internal/service"
+        want: hit
+      - text: "git.enjoye.top/enjoydream/bianque/internal/repo"
+        want: miss
   - id: agent-memory-single-entry
     desc: 记忆内核依赖只经适配层（internal/memstore）进入——内核的 Entity/AtomCard/Store/namespace 概念面不得渗进业务层
     scope: [internal]
@@ -559,6 +633,11 @@ rules:
     # 为什么不用 allow_paths：harness 的 Rule 结构没有该字段（v0.5.0 与 main
     # 均无），写了它两个执行体都判不了——规则会静默变成永不报警的活规则。
     forbid_import_regex: "github\\.com/yi-nology/agent-memory/"
+    examples:
+      - text: "github.com/yi-nology/agent-memory/storage/postgres"
+        want: hit
+      - text: "github.com/yi-nology/agent-harness/memstore"
+        want: miss
     scope_exclude:
       - internal/memstore
   - id: web-fetch-client-only
@@ -570,6 +649,14 @@ rules:
     # import 路径。豁免面用 scope_exclude 表达（api 客户端目录 + 两个 SSE 流式
     # 钩子），两个执行体同名机制、字段名一致。
     forbid_regex: "(^|[^.\\w])fetch\\(" # RE2 无后顾断言：行首或非 ./字元 前缀的裸 fetch(
+    examples:
+      # 判据面是**源码行**（与 import 规则不同）：样例就是一行真实形态的调用。
+      - text: 'const r = await fetch("/api/x")'
+        want: hit
+      - text: 'const r = await api.fetch("/api/x")' # 方法调用不是裸 fetch
+        want: miss
+      - text: '// SSE 钩子里用 fetch( 做流式读取' # 注释行不判
+        want: miss
     scope_exclude:
       - web/src/api
       - web/src/hooks/useSessionEvents.ts # SSE 流式（fetch 流式读取，EventSource 不适用）

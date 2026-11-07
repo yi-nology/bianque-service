@@ -1,0 +1,102 @@
+package events
+
+import "github.com/yi-nology/agent-harness/eventbus"
+
+// 事件档位（与 wire 的 level 字段同值域）。
+const (
+	LevelInfo  = "info"
+	LevelWarn  = "warn"
+	LevelError = "error"
+)
+
+// Event 是构造器的返回形态：调用方把三段原样交给 Publisher.PubEvent。
+//
+// Payload 仍是 map[string]any —— 上游 eventbus.Event.Payload 的类型在外部仓，
+// 改不了；类型化只在本仓库内面（构造器 + IDL + 前端联合）成立。这也意味着
+// 「键面正确」只能由测试钉住（payload_test.go 的 IDL 往返用例），编译器帮不上忙。
+type Event struct {
+	Type    string
+	Level   string
+	Payload map[string]any
+}
+
+func reasoning(agent string, iteration int, text string, typ, level string) Event {
+	return Event{Type: typ, Level: level, Payload: map[string]any{
+		"agent": agent, "iteration": iteration, "text": text,
+	}}
+}
+
+// Reasoning 过程思考的**权威快照**（分片走 ReasoningDelta，到达即吸收分片）。
+func Reasoning(agent string, iteration int, text string) Event {
+	return reasoning(agent, iteration, text, eventbus.EventReasoning, LevelInfo)
+}
+
+// Text agent 的中间答复正文（权威快照）。
+func Text(agent string, iteration int, text string) Event {
+	return reasoning(agent, iteration, text, eventbus.EventAgentText, LevelInfo)
+}
+
+func delta(agent string, iteration, seq int, text, typ string) Event {
+	return Event{Type: typ, Level: LevelInfo, Payload: map[string]any{
+		"agent": agent, "iteration": iteration, "seq": seq, "text": text,
+	}}
+}
+
+// ReasoningDelta 思考的流式分片（seq 在 (kind,round) 内单调；text 是分片非快照）。
+func ReasoningDelta(agent string, iteration, seq int, text string) Event {
+	return delta(agent, iteration, seq, text, eventbus.EventReasoningDelta)
+}
+
+// TextDelta 答复的流式分片。
+func TextDelta(agent string, iteration, seq int, text string) Event {
+	return delta(agent, iteration, seq, text, eventbus.EventTextDelta)
+}
+
+// ToolCall 工具调用（call_id 是配对键，args 已按 contract.CapToolArgs 截断）。
+func ToolCall(agent string, iteration int, tool, callID, args string) Event {
+	return Event{Type: eventbus.EventToolCall, Level: LevelInfo, Payload: map[string]any{
+		"agent": agent, "iteration": iteration, "tool": tool,
+		"call_id": callID, "args": args,
+	}}
+}
+
+// ToolResultOpts 是 tool_result 的**可选面**：零值 = 键不出现。
+//
+// 不用零值当缺席——latency_ms 为 0 是合法时延（亚毫秒工具），所以用指针表达「有值」。
+// 其余三项（spill / call_id / identity_verdict）的语义是「非空即有值」，空串不可能
+// 是合法载荷，故用值 + 判空，不为它们引入指针（指针会让调用侧多两行取址样板）。
+type ToolResultOpts struct {
+	SpillTruncated  bool
+	Spill           string
+	CallID          string
+	LatencyMS       *int64
+	IdentityVerdict string
+}
+
+// ToolResult 工具返回（result 已脱 MCP 信封并按 contract.CapToolResult 截断）。
+func ToolResult(agent, tool, result string, opt ToolResultOpts) Event {
+	payload := map[string]any{"agent": agent, "tool": tool, "result": result}
+	if opt.SpillTruncated {
+		payload["spill_truncated"] = true
+	}
+	if opt.Spill != "" {
+		payload["spill"] = opt.Spill
+	}
+	if opt.CallID != "" {
+		payload["call_id"] = opt.CallID
+	}
+	if opt.LatencyMS != nil {
+		payload["latency_ms"] = *opt.LatencyMS
+	}
+	if opt.IdentityVerdict != "" {
+		payload["identity_verdict"] = opt.IdentityVerdict
+	}
+	return Event{Type: eventbus.EventToolResult, Level: LevelInfo, Payload: payload}
+}
+
+// StepFinished 环节收口（status 取值由调度器定义，非档位）。
+func StepFinished(agent, status string) Event {
+	return Event{Type: eventbus.EventStepFinished, Level: LevelInfo, Payload: map[string]any{
+		"agent": agent, "status": status,
+	}}
+}

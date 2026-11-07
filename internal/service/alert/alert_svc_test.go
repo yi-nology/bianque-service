@@ -203,6 +203,89 @@ func TestAlertConcurrentDuplicate(t *testing.T) {
 	}
 }
 
+// 崩溃残留接管（确定性覆盖「占坑后在途」收口路径）：winner 写完 received 行后崩在回填
+// session_id 之前，同指纹重投必须**接管**该行而不是被判重丢掉——否则 received 行在库、
+// 会话不存在，而重投全被 dedupe 挡回 = 告警永久丢失。
+//
+// 与 TestAlertConcurrentDuplicate 的分工：那条要**真实竞争**才走到 claim 撞唯一索引，
+// 调度一变就整段不覆盖 resolveLoser —— 实测同一份代码两次全量跑出 55.35% / 52.29%，
+// 逐包覆盖率 ratchet 因此假红（批次五百零六）。这条用「预置在途行」把同一语义钉成
+// **不依赖调度**的路径：claim 必然撞唯一索引 ⇒ 必然走 resolveLoser ⇒ 必然 CAS 接管。
+func TestAlertTakeOverCrashedClaim(t *testing.T) {
+	svc, db := alertFixture(t, "tok", 100)
+	ctx := context.Background()
+	in := AlertInput{
+		Source: "alertmanager", Fingerprint: "fp-crashed", Severity: "warning",
+		Title: "崩溃残留", StartsAt: "2026-09-15T11:00:00Z",
+	}
+	// 预置 winner 占坑行：status=received 且 session_id 空 = 占坑后崩在回填之前。
+	seed := &model.Alert{
+		Source: in.Source, Fingerprint: in.Fingerprint, StartsAt: in.StartsAt,
+		Severity: in.Severity, Title: "崩溃残留", Status: model.AlertReceived,
+		CreatedAt: time.Now(),
+	}
+	if err := db.Create(seed).Error; err != nil {
+		t.Fatalf("预置在途行失败: %v", err)
+	}
+
+	res, err := svc.Webhook(ctx, in)
+	if err != nil {
+		t.Fatalf("残留接管不应报错: %v", err)
+	}
+	if res.SessionID == "" || res.Deduped {
+		t.Fatalf("应接管并新建会话（不得判重丢弃），得 %+v", res)
+	}
+	// 接管语义：**复用**既有行回填，不是再落一行（否则唯一索引会撑出第二条告警记录）。
+	var rows []model.Alert
+	if err := db.Where("fingerprint=?", in.Fingerprint).Find(&rows).Error; err != nil {
+		t.Fatal(err)
+	}
+	if len(rows) != 1 {
+		t.Fatalf("接管后应仍只有 1 行告警，得 %d", len(rows))
+	}
+	if rows[0].SessionID != res.SessionID {
+		t.Fatalf("既有行应回填本会话，得 session_id=%q 期望 %q", rows[0].SessionID, res.SessionID)
+	}
+}
+
+// resolveLoser 的「winner 已回填 ⇒ 幂等返回」面（确定性）：并发败者重查时 winner 可能
+// 已经接待完，此时必须返回 (prev, false, nil)，不得再 CAS 接管——否则同一告警会建出
+// 第二个会话（双编排双审批）。
+//
+// 为什么单独钉：这条分支此前只有靠真实竞争才偶尔被走到，两次全量跑分别在 56.27% /
+// 56.88% 之间抖（Δ0.61 点 = 本函数 426 行 + Webhook 的败者 dedupe 各 1 条语句），
+// 逐包覆盖率 ratchet 会因此假红。直接对收口函数下断言，把可确定的那一半钉死。
+func TestAlertResolveLoserAlreadySettled(t *testing.T) {
+	svc, db := alertFixture(t, "tok", 100)
+	prev := &model.Alert{
+		Source: "alertmanager", Fingerprint: "fp-settled", StartsAt: "2026-09-15T12:00:00Z",
+		Severity: "warning", Title: "已接待", Status: model.AlertSessionCreated,
+		SessionID: "sess-winner", CreatedAt: time.Now(),
+	}
+	if err := db.Create(prev).Error; err != nil {
+		t.Fatalf("预置已接待行失败: %v", err)
+	}
+
+	row, owned, err := svc.resolveLoser(context.Background(), prev)
+	if err != nil {
+		t.Fatalf("已接待不应报错: %v", err)
+	}
+	if owned {
+		t.Fatal("winner 已回填时不得再接管（否则同一告警会建第二个会话）")
+	}
+	if row.SessionID != "sess-winner" {
+		t.Fatalf("应幂等返回 winner 会话，得 %q", row.SessionID)
+	}
+	// 幂等面顺带钉住：不得改动 winner 的状态。
+	var after model.Alert
+	if err := db.Where("id=?", prev.ID).First(&after).Error; err != nil {
+		t.Fatal(err)
+	}
+	if after.Status != model.AlertSessionCreated {
+		t.Fatalf("不得改写 winner 状态，得 %q", after.Status)
+	}
+}
+
 // severity→entry 映射对齐 spec §2（critical→incident 故障诊断链；warning→query ask-ops
 // 分诊）+ critical 旁路风暴合并：warning 桶达上限后 critical 仍独立建会话——异档合并
 // 会让 critical 处置语义失效。

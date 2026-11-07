@@ -16,8 +16,20 @@
 #   R4 --update 只增不减：写回时若有条目**下降超过 TOL** 且未显式 --allow-drop ⇒ 拒绝
 #      写回（基线是地板，随手一键抬高地板就等于关掉门禁）；TOL 之内的抖动不算下降，且
 #      **不上抬地板**——否则每次更新都会把地板往下磨一点（internal/im 70.6↔70.2 实弹）。
+#   R5 包**没有测试文件**且未声明            ⇒ 红。这条堵的是**观察面盲区**：无测试的包
+#      不产生 profile 行，对我们的度量完全隐形（不是「0% 覆盖」而是「不适用」）——新包
+#      整包不写测试，R1/R2 一声不吭。判据分不出「合理的零测试（夹具/装配/代码生成）」与
+#      「漏写测试」，那就别假装分得出：**要求显式声明**（docs/PKGCOV_NO_TEST.txt）。
+#   R6 声明了却已有测试（或包已不存在）      ⇒ 红。零测试声明同样「失效即拆」——否则它会
+#      变成永久空条文（半年后没人记得它当初为什么留着）。
 #
-# ⚠️ 抖动处置纪律（批次五百零六实弹）：TOL 只吸收「加/删几行代码」带来的小数抖动，
+# 与上游 agent-harness/cmd/pkgcov 的关系（2026-11-07 核实）：R5/R6 与「[no statements]
+# 不适用」两条观测量**借自上游**（其 issue #30 正是「零测试包对逐包下限隐形」）。但上游
+# 执行体是 package main（不可导入），且它判的是**全局同一个下限 + 豁免清单**——本仓 45 个
+# 包低于 70%，照搬要写 45 条豁免，而上游无法表达「逐包各自的地板」。故执行体保留本仓自研，
+# 只借它的观测量，不复制它的阈值形态。
+#
+# ⚠️ 抖动处置纪律（批次五百零七实弹）：TOL 只吸收「加/删几行代码」带来的小数抖动，
 # **不吸收跨运行抖动**。首次接入即抓到 internal/service/alert 同一份代码两次全量跑出
 # 55.35% / 52.29%（Δ3.06 点）：根因是唯一覆盖 resolveLoser 的用例靠**真实并发竞争**才
 # 走到那条路径，调度一变就整段不覆盖。正确处置=把该语义钉成不依赖调度的确定性路径
@@ -43,6 +55,7 @@ cd "$ROOT" || exit 2
 
 PROFILE="${PKGCOV_PROFILE:-coverage.out}"
 BASELINE="docs/pkgcov.baseline.tsv"
+NOTEST_DECL="docs/PKGCOV_NO_TEST.txt" # 零测试包的显式声明（R5/R6）
 TOL="1.0"            # 容差（百分点）：加一个分支、删几行死代码都会让小数抖一下
 NEW_PKG_FLOOR="70"   # 新包下限（百分点）
 
@@ -174,7 +187,43 @@ if [ "$rc" -ne 0 ]; then
 	exit 1
 fi
 
+# ── R5/R6：零测试包的观察面（观测量借自上游 cmd/pkgcov，见头注）───────────────
+# 判据分不出「合理的零测试」与「漏写测试」，故要求**显式声明**：声明必须带理由，
+# 且声明失效（该包后来有了测试 / 包已不存在）即红——否则它会变成永久空条文。
+ALL_PKGS="$(go list ./internal/... 2>/dev/null | sed "s|^${MODPATH}/||" | sort)"
+TESTED="$(go list -f '{{if or .TestGoFiles .XTestGoFiles}}{{.ImportPath}}{{end}}' ./internal/... 2>/dev/null \
+	| grep -v '^$' | sed "s|^${MODPATH}/||" | sort)"
+[ -n "$ALL_PKGS" ] || { echo "pkgcov: go list 未列出任何内部包——R5 判据没跑起来" >&2; exit 2; }
+NOTEST="$(comm -23 <(printf '%s\n' "$ALL_PKGS") <(printf '%s\n' "$TESTED"))"
+
+DECL_PKGS="$(awk -F"\t" '!/^#/ && NF >= 1 && $1 != "" { print $1 }' "$NOTEST_DECL" 2>/dev/null | sort)"
+DECL_N="$(printf '%s\n' "$DECL_PKGS" | grep -c . || true)"
+DECL_BAD="$(awk -F"\t" '!/^#/ && $1 != "" && (NF < 2 || $2 !~ /[^ \t]/) { print $1 }' "$NOTEST_DECL" 2>/dev/null)"
+UNDECLARED="$(comm -23 <(printf '%s\n' "$NOTEST") <(printf '%s\n' "$DECL_PKGS"))"
+STALE_DECL="$(comm -13 <(printf '%s\n' "$NOTEST") <(printf '%s\n' "$DECL_PKGS"))"
+
+if [ -n "$DECL_BAD" ]; then
+	echo "pkgcov: 零测试声明缺理由（每条必须写「为什么不需要测试」）:"
+	printf '%s\n' "$DECL_BAD" | sed 's/^/  ? /'
+	rc=1
+fi
+if [ -n "$UNDECLARED" ]; then
+	echo "pkgcov: 以下包没有任何测试文件且未声明（对逐包判据完全隐形）:"
+	printf '%s\n' "$UNDECLARED" | sed 's/^/  + /'
+	echo "pkgcov: 修法=补一个冒烟用例；确属夹具/装配层的，登记到 ${NOTEST_DECL} 并写清理由。"
+	rc=1
+fi
+if [ -n "$STALE_DECL" ]; then
+	echo "pkgcov: 以下零测试声明已失效（该包已有测试，或包已不存在）——声明该拆了:"
+	printf '%s\n' "$STALE_DECL" | sed 's/^/  - /'
+	rc=1
+fi
+if [ "$rc" -ne 0 ]; then
+	echo "pkgcov: 逐包覆盖率 ratchet 未通过（见上；判据说明见脚本头注）"
+	exit 1
+fi
+
 total="$(grep -c . "$ACTUAL")"
 low="$(awk -F"\t" 'BEGIN { min = -1 } { v = $2 + 0; if (min < 0 || v < min) { min = v; p = $1 } } END { printf "%s %.1f%%", p, min }' "$ACTUAL")"
-echo "pkgcov: 通过（${total} 个包，最低 ${low}；判据=不得低于基线−${TOL} 点）"
+echo "pkgcov: 通过（${total} 个包，最低 ${low}；零测试声明 ${DECL_N} 条；判据=不得低于基线−${TOL} 点）"
 exit 0

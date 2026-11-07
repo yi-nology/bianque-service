@@ -17,6 +17,7 @@ import (
 	"context"
 	"time"
 
+	"git.enjoye.top/enjoydream/bianque/internal/engine/events"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/redact"
@@ -40,6 +41,17 @@ type Core interface {
 // Publisher 事件发布面：脱敏 → 落库 → 总线广播 → Hub 直投，三出口同源。
 type Publisher struct {
 	c Core
+	// testHookPub 仅测试用：观察一次发布的三段并决定是否吞掉本次发布
+	// （返回 true = 不再落库/广播；nil = 不启用，生产零行为）。
+	//
+	// 为什么要能吞：Pub 的下一段是落库（repo.InsertEvent）+ 广播，测试若不能
+	// 短路就必须造一个真 DB 才能观察载荷——那是把「载荷是否原样透传」这个纯
+	// 结构问题，绑到了数据库装配上。
+	//
+	// 为什么不给 Core 加一个「测试用」方法：那会把测试钩子钉进生产接口，
+	// 实现方（宿主 Scheduler）被迫为此写空方法；这里留一个包内可写的字段，
+	// 只有同包测试能设，生产代码没有写它的路径。
+	testHookPub func(typ, level string, payload map[string]any) bool
 }
 
 func New(c Core) *Publisher { return &Publisher{c: c} }
@@ -48,6 +60,9 @@ func New(c Core) *Publisher { return &Publisher{c: c} }
 // 工具参数/返回文本可能携带凭据（logredact），手机号/身份证按价值模式打码（pii）——
 // bq_event 永久留存 + SSE 回放，值本身即敏感，与键名无关。
 func (p *Publisher) Pub(sessionID, caseID string, stepID *uint64, typ, level string, payload map[string]any) {
+	if h := p.testHookPub; h != nil && h(typ, level, payload) {
+		return
+	}
 	// 数值快照须在 logredact 之前取（guardx v0.18.0 连带修复，批次四百八十八）：
 	// logredact 的结构化键名面把「以凭证词结尾」的键整值打码——其词表含 tokens?/
 	// auths?，OpenAI 兼容 usage 块的 prompt_tokens/total_tokens 会被打成 ****
@@ -99,6 +114,14 @@ func (p *Publisher) Pub(sessionID, caseID string, stepID *uint64, typ, level str
 	if h := p.c.Deps().Hub; h != nil {
 		h.Publish(ev)
 	}
+}
+
+// PubEvent 是构造器路径的统一入口（批次五百一十）：载荷由 internal/engine/events
+// 产出，本方法只做三段解构转交 Pub。之所以不让调用方直接传 events.Event 给 Pub：
+// Pub 的 (typ, level, payload) 是上游广播/落库/SSE 的既有面，保持不动使旁路面
+// （Publish / PublishOperationAudited）零改动。
+func (p *Publisher) PubEvent(sessionID, caseID string, stepID *uint64, ev events.Event) {
+	p.Pub(sessionID, caseID, stepID, ev.Type, ev.Level, ev.Payload)
 }
 
 // stepFinished 环节收口事件（step_finished）：前端据此即时刷新环节状态/耗时。

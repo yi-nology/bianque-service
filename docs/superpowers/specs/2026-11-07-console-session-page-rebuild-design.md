@@ -74,9 +74,9 @@
 ```
 web/src/
   types/
-    api/events.ts       生成（ts-gen）：每类 payload 接口
-    api/eventkinds.ts   生成（event-gen）：EventType 联合 + EVENT_KINDS
-    events.ts           手写：Record<EventType, Payload>（缺一个 key 编译失败）
+    api/sessions.ts     生成（ts-gen）：每类 payload 接口 Ev*（登记在 idl/session.thrift）
+    eventkinds.ts       生成（event-gen）：EventKind 联合 + EVENT_KINDS（**不落 api/**）
+    events.ts           手写：EventPayloads + TypedKind（P1 按批增长，全量映射留 P3）
   runtime/
     normalize.ts        WireEvent → DomainEvent（唯一解析点）
     reducer.ts          (RuntimeState, DomainEvent) → RuntimeState（增量）
@@ -98,15 +98,22 @@ web/src/
 ### 3.2 后端分层
 
 ```
-idl/event.thrift                 事件契约（每类 payload struct + EventEnvelope）
+idl/session.thrift               事件契约（每类 payload struct；一期落点见 4.1）
 internal/engine/events/          事件词汇表（kinds.go）+ 每类事件的唯一构造器
-cmd/bq-eventgen/                 Go 常量 → web/src/types/api/events.ts（EventType 联合）
+internal/tooling/eventgen/       Go 常量 → web/src/types/eventkinds.ts（EventKind 联合）
 biz/handler/bianque/…            /snapshot 端点
 ```
 
 ## 4. 事件契约
 
 ### 4.1 IDL 形态
+
+> **落点修正（2026-11-08，写实施计划时核实）**：`make idl-gen` 只跑
+> `hz update --idl idl/bianque.thrift`，新开 `idl/event.thrift` **不会**产生 Go 结构体；
+> 而 `bianque.thrift` 已 `include "session.thrift"`。因此一期把事件载荷结构登记在
+> `idl/session.thrift`（零新增装配，Go 落 `biz/model/session`、TS 落 `types/api/sessions.ts`）。
+> 载荷类型超过单文件可读规模时，再拆 `idl/event.thrift` 并由 `session.thrift` include
+> （届时须验证 hz 对传递 include 的生成行为）。
 
 ```thrift
 struct ReasoningPayload { 1: string text  2: i32 iteration }
@@ -133,25 +140,49 @@ struct EventEnvelope {
 
 ### 4.2 生成物与穷尽性
 
-- `make idl-gen` → Go payload struct（`idl/event.thrift`；**须在 tscodegen.DomainOf 登记 `event → events`**，未登记文件生成即报错）。
-- `make ts-gen` → `web/src/types/api/events.ts` 的 payload 接口（既有 `cmd/bq-ts-gen`）。
-- **词汇表单源**：`internal/engine/events/kinds.go` 的常量块（值 = 现有 40 个事件类型字符串）+ `AllKinds()`。
-- **新增 `make event-gen`**（`cmd/bq-eventgen`）：读 Go 常量 → `web/src/types/api/eventkinds.ts` 的
-  `export type EventType = 'session_created' | …` 与 `EVENT_KINDS` 数组。
-  **与 ts-gen 分文件产出**（两个生成器写同一文件必然互相覆盖）；两份产物都入库，漂移检查同 ts-gen。
-- `types/events.ts`（手写、非生成物）：
+> **落点修正之二（2026-11-08，写实施计划时核实）**：
+> ① 载荷 struct 落 `idl/session.thrift`（见 4.1），故 `make ts-gen` 产出的是
+> `web/src/types/api/sessions.ts` 里的 `Ev*` 接口，**不需要**在 `DomainOf` 新登记域。
+> ② 生成器落 `internal/tooling/eventgen`（`go run ./cmd/tool event-gen`）——`cmd/` 已于
+> 批次三百五十六收拢成族门面，新平铺 `package main` 违背该收拢。
+> ③ 生成物落 `web/src/types/eventkinds.ts`，**不进 `types/api/`**：`tscodegen.Check` 会把
+> 该目录下非 ts-gen 产物判成「IDL 之外的手写件」并让 `go test` 变红。
+> ④ 词表规模 = **85**（上游 `eventbus.Event*` 常量并集），不是既有 `EVENT_TYPES` 的 40
+> ——那 40 条是一份独立手写词表，P1 不动它（P3 删）。
+
+- `make idl-gen` → Go payload struct（登记在 `idl/session.thrift`）。
+- `make ts-gen` → `web/src/types/api/sessions.ts` 的 `Ev*` payload 接口。
+- **词汇表单源**：`internal/engine/events/kinds.go`（值直接引用上游常量，不复制字面量）+ `All()`。
+- **新增 `make event-gen`**（`internal/tooling/eventgen`）：读 `All()` → `web/src/types/eventkinds.ts` 的
+  `EVENT_KINDS` 数组与 `export type EventKind = (typeof EVENT_KINDS)[number]`。
+  **与 ts-gen 分文件产出**（两个生成器写同一文件必然互相覆盖）；两份产物都入库，漂移检查同 ts-gen
+  （挂在 `go test` 上，不另设 Makefile 检查目标）。
+- `types/events.ts`（手写、非生成物）——**按批增长，不做一次性全量映射**：
   ```ts
-  export type PayloadOf<K extends EventType> = EventPayloads[K];
-  export const PAYLOAD_OF: { [K in EventType]: PayloadOf<K> } = { ... };
+  export interface EventPayloads { reasoning: EvReasoning; /* … 当前批次已迁的 kind */ }
+  export type TypedKind = keyof EventPayloads;
+  export const TYPED_KINDS: readonly TypedKind[] = [/* … */];
   ```
-  以 `mapped type` 表达强制穷尽——**少写一个 kind 直接编译失败**。
-- 契约测试（Go）：`AllKinds()` ↔ `idl/event.thrift 有 payload struct 的集合` ↔ `上游 eventbus 常量` **三向集合相等**；任一侧新增/改名立即红。前端侧由 `{[K in EventType]: …}` 的 mapped type 保证穷尽。
+  P1 只迁 7 类（`reasoning`/`text`/`reasoning_delta`/`text_delta`/`tool_call`/`tool_result`/`step_finished`）。
+  **为什么 P1 不写 `{ [K in EventKind]: Payload }`**：那会逼人立刻写 78 个 interface，
+  产物是 78 份「看起来 typed 其实全是 `as`」的壳，比 `Record<string, unknown>` 更骗人。
+  全量 mapped type 是 **P3 的收敛条件**（届时 `TypedKind` 必须等于 `EventKind`）。
+- 契约测试：
+  - Go 侧：`All()` 无重复 / 返回副本 / **仓内引用到但未登记的事件常量即红**（值从上游源码 AST 取）；
+  - 逐类：构造器键面 ≡ IDL struct 键面（JSON 往返比对，可选键缺席合法）；
+  - 前端：`TYPED_KINDS` ⊆ `EVENT_KINDS`（集合比对）+ 数量 ratchet（涨一批改一次数字）。
 
 ### 4.3 生产者归口
 
 - 载荷只能由 `internal/engine/events` 的构造器产出，构造器内部把类型化 struct 转成 `map[string]any`（上游 `Event.Payload` 类型不可改）。
-- 新 archcheck 规则 `eventbus-payload-literal`：`eventbus.Event{` 字面量中的 `Payload:` 只准出现在 `internal/engine/events`（现状 12 处散布）。规则必须带 `examples` 正反各一条（`require_rule_examples: true` 已开）。
-- 迁移分批：第一批 20 类（对话/环节/工具/审批/报告/用量），第二批其余 20 类（链/图/决策/告警）。
+- 门禁 **`make event-check`**（`internal/tooling/eventcheck`，进 `ci-verify`）：用 `go/parser` 判
+  `Pub/Publish/PublishEvent` 实参里的 `map[string]any` 字面量，以及 `eventbus.Event{Payload: …}`——
+  只准出现在 `internal/engine/events`。
+  **不写成 archcheck `forbid_regex`**：载荷字面量跨多行、含引号与花括号，正则判据会变成
+  永不命中的假门禁（本仓实弹）。豁免登记 `docs/EVENT_PAYLOAD_ALLOWLIST.txt`，粒度是
+  **文件 + 计数 + 理由**：计数变大=新增债务、变小=豁免过期，两者都红。
+- 迁移分批：P1 迁 7 类（思考/答复/分片/工具调用/工具返回/环节收口）；P2 随 reducer 迁
+  对话与用量面；P3 迁链/图/决策/告警并收掉全部豁免（届时 allowlist 清空）。
 
 ### 4.4 未知类型与版本
 

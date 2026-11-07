@@ -105,7 +105,7 @@ web-lint: ## 前端静态检查（eslint；package.json 早有 lint 脚本，但
 ci-verify: fmt-check vet architecture-check web-test web-lint api-body-types-check \
 	ledger-sections-check makefile-refs-check doctor-env-check deploy-gate-check \
 	vuln cover-gate pkgcov-check tenant-check rbac-check guard-check probe-check alert-metrics-check \
-	scheduler-pkg-check config-ref-check config-check pack-lint ci-gate-parity-check \
+	scheduler-pkg-check config-ref-check config-check pack-lint event-check ci-gate-parity-check \
 	shell-var-boundary-check ## CI 门禁聚合（判据源单一：本地 make verify 与 CI 跑同一份清单）
 
 verify: ci-verify lint ## 提交前门禁聚合（本地；= CI 门禁面 + lint；lint 判据源 .golangci.yml）
@@ -118,6 +118,9 @@ ts-gen: ## IDL 变更后重建前端 wire 类型（idl/*.thrift → web/src/type
 
 event-gen: ## 事件词汇表生成（Go kinds.go → web/src/types/eventkinds.ts；与 ts-gen 分文件产出，勿合并）
 	$(EXPORT) go run ./cmd/tool event-gen --out web/src/types/eventkinds.ts
+
+event-check: ## 事件载荷字面量门禁（裸 map[string]any 只准出现在 internal/engine/events；豁免见 docs/EVENT_PAYLOAD_ALLOWLIST.txt）
+	$(EXPORT) go run ./cmd/tool event-check
 
 config-ref: ## 生成配置参考文档（internal/conf 结构体 → docs/CONFIG_REFERENCE.md；改配置面后重跑）
 	$(EXPORT) go run ./cmd/tool config-ref --conf internal/conf --out docs/CONFIG_REFERENCE.md

@@ -26,6 +26,7 @@ import (
 	"git.enjoye.top/enjoydream/bianque/internal/tooling/configref"
 	"git.enjoye.top/enjoydream/bianque/internal/tooling/decisioncheck"
 	"git.enjoye.top/enjoydream/bianque/internal/tooling/deploy"
+	"git.enjoye.top/enjoydream/bianque/internal/tooling/eventcheck"
 	"git.enjoye.top/enjoydream/bianque/internal/tooling/eventgen"
 	"git.enjoye.top/enjoydream/bianque/internal/tooling/guardcheck"
 	"git.enjoye.top/enjoydream/bianque/internal/tooling/kbclean"
@@ -54,6 +55,7 @@ var tools = []tool{
 	{"kbclean", "知识库 e2e/mock 残留清点与清理（含 Milvus 定点删）", kbclean.Main},
 	{"chain-migrate", "链模板模型迁移（v2 树 → v3 图；缺省 dry-run，--apply 才写库；幂等可重跑）", chainmigrate.Main},
 	{"ts-gen", "thrift IDL → 前端 TS 类型生成（--check 只查漂移不落盘）", tsgen.Main},
+	{"event-check", "事件载荷字面量门禁（裸 map[string]any 只准出现在 internal/engine/events）", eventcheck.Main},
 	{"event-gen", "事件词汇表生成（internal/engine/events → web/src/types/eventkinds.ts；--check 只查漂移）", eventgen.Main},
 	{"config-ref", "配置参考文档生成（从 internal/conf 结构体导出；--check 只查漂移不落盘）", configref.Main},
 	{"config-check", "配置预检（升级前查配置与当前版本兼容性；纯只读，不连 DB 不起服务）", configcheck.Main},

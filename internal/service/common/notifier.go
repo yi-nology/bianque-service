@@ -86,24 +86,42 @@ func (n *Notifier) ApprovalRequested(a *model.Approval) {
 	if n == nil || a == nil {
 		return
 	}
+	// 实时路径**刻意保持 fire-and-forget**：Submit 不该被一个 webhook 的 RTT 拖住。
+	// 送达保证由 DeliverApprovalRequested + 补推 sweep 承担（批次五百三十一）。
+	md, txt := n.approvalRequestCard(a)
+	n.send(md, txt)
+}
+
+// DeliverApprovalRequested 同步推送审批创建卡并返回是否送达（方案 §4.2 判据）。
+//
+// 补推 sweep 据此决定「落已通知标记」还是「留到下轮重试」；副作用队列接入时同样走这条。
+// 与 ApprovalRequested 共用 approvalRequestCard——**文案与发送骨架都只有一处**，
+// 两条路径的差别只是「要不要等结果」。
+func (n *Notifier) DeliverApprovalRequested(a *model.Approval) error {
+	if n == nil || a == nil {
+		return nil
+	}
+	md, txt := n.approvalRequestCard(a)
+	return n.Deliver(md, txt)
+}
+
+// approvalRequestCard 审批创建卡文案（markdown + 纯文本）。
+//
+// ask_user 分族在此**裁决一次**：同步/异步两条路径各判一次族是漂移的经典形态
+// （两处文案不一致 ⇒ 至少一处判不出来，见 AGENTS.md「文本往返传类型」）。
+// ask_user 卡载荷单源=AskUserSubmit 钉死的 text_render（问题+编号选项纯文本），
+// 深链落会话页（提问无独立决策页形态）；推送即告知、IM 回复不闭环——回答仍走控制台
+// （决策权=会话属主或 admin 在服务端收口，IM 通道无身份映射面）。
+func (n *Notifier) approvalRequestCard(a *model.Approval) (string, string) {
 	if a.RequestType == model.RequestTypeAskUser {
-		n.askUserRequested(a)
-		return
+		md := fmt.Sprintf("**扁鹊向你提问**\n>\n%s\n> 回答请在控制台会话内进行；超窗未答专家将按声明假设继续。\n%s",
+			askUserTextOf(a), n.sessionLink(a.SessionID))
+		return md, plain(md)
 	}
 	md := fmt.Sprintf("**扁鹊审批单待决策**\n> %s（案例 %s）\n> 类型：%s ｜ 风险：%s\n> 处方：%s\n> 回退：%s\n> 截止：%s\n%s",
 		a.ApprovalID, a.CaseID, a.RequestType, riskText(a.RiskLevel), curatedOf(a), rollbackOf(a),
 		a.ExpiresAt.Format("15:04:05"), n.decisionLink(a.ApprovalID))
-	n.send(md, plain(md))
-}
-
-// askUserRequested 提问卡 IM 推送：载荷单源=AskUserSubmit 钉死的 text_render
-// （问题+编号选项纯文本）；深链落会话页（提问无独立决策页形态）。推送即告知、
-// IM 回复不闭环——回答仍走控制台（决策权=会话属主或 admin 在服务端收口，IM 通道
-// 无身份映射面，回复式闭环推后续批）。
-func (n *Notifier) askUserRequested(a *model.Approval) {
-	md := fmt.Sprintf("**扁鹊向你提问**\n>\n%s\n> 回答请在控制台会话内进行；超窗未答专家将按声明假设继续。\n%s",
-		askUserTextOf(a), n.sessionLink(a.SessionID))
-	n.send(md, plain(md))
+	return md, plain(md)
 }
 
 // askUserDecided 提问结局推送（回答/跳过/超窗——专家继续工作的即时对账面）。

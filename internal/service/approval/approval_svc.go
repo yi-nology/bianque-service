@@ -586,7 +586,15 @@ func (s *ApprovalSvc) SweepUnnotifiedRequests(ctx context.Context, now time.Time
 			if now.Sub(a.CreatedAt) < approvalRemindAfter {
 				continue // 未过阈值：不推不标记（留待下轮过阈值催办）
 			}
-			s.notifier.ApprovalRequested(a)
+			// 先送达再落标记（方案 §4.2 判据，批次五百三十一）：此前这里是异步
+			// ApprovalRequested + 无条件 MarkEventNotified ⇒ webhook 抖动或进程崩溃窗口
+			// 内那张卡会被标成「已通知」而永不重推——审批人等一张永远不来的卡，平台零痕迹。
+			// 失败即**整轮止步**：连不上多半是 webhook 整体不可用，逐个硬等 20 次超时
+			// 只会把 2min 的扫描周期占满，留给下一轮更快重试。
+			if err := s.notifier.DeliverApprovalRequested(a); err != nil {
+				log.Printf("[WARN] 审批催办卡未送达（不落标记，下轮重试）: approval=%s err=%v", a.ApprovalID, err)
+				break
+			}
 			n++
 		}
 		_ = repo.MarkEventNotified(ctx, s.db, ev.ID, now)

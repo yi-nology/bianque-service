@@ -22,8 +22,24 @@ import (
 
 // sweepCounter webhook 收卡计数（send 是 goroutine，断言「恰好 N」前先等够再排空余量）。
 type sweepCounter struct {
-	mu     sync.Mutex
-	bodies []map[string]any
+	mu       sync.Mutex
+	bodies   []map[string]any
+	attempts int  // 到达 webhook 的次数（含失败），用于钉「失败整轮止步」
+	fail     bool // true 时回 500：模拟 webhook 抖动/不可用
+}
+
+// setFail 切换 webhook 是否拒收（500 判为未送达）。
+func (c *sweepCounter) setFail(v bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.fail = v
+}
+
+// attemptsCount 已尝试推送次数（failed 也计数）。
+func (c *sweepCounter) attemptsCount() int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.attempts
 }
 
 func (c *sweepCounter) server() *httptest.Server {
@@ -31,8 +47,13 @@ func (c *sweepCounter) server() *httptest.Server {
 		var b map[string]any
 		_ = json.NewDecoder(r.Body).Decode(&b)
 		c.mu.Lock()
+		defer c.mu.Unlock()
+		c.attempts++
+		if c.fail {
+			w.WriteHeader(http.StatusInternalServerError) // 未送达：Deliver 判错
+			return
+		}
 		c.bodies = append(c.bodies, b)
-		c.mu.Unlock()
 	}))
 }
 
@@ -161,5 +182,78 @@ func TestSweepMarksDecidedWithoutPush(t *testing.T) {
 	}
 	if ev.NotifiedAt == nil {
 		t.Fatal("已决策单事件应落标记收敛")
+	}
+}
+
+// 送达失败（webhook 5xx）不得落标记：此前无条件 MarkEventNotified ⇒ 抖动窗口内那张卡
+// 被标成「已通知」永不重推，审批人等一张永远不来的卡而平台零痕迹。恢复后下一轮必须补推。
+func TestSweepKeepsUnmarkedWhenDeliveryFails(t *testing.T) {
+	svc, db, counter := sweepFixture(t)
+	a := submitN1(t, svc, db, 3)
+	waitCount(t, counter, 1) // 实时创建卡已送达
+	seedRequestEvent(t, db, a, 11*time.Minute)
+
+	counter.setFail(true)
+	before := counter.attemptsCount()
+	if got := svc.SweepUnnotifiedRequests(context.Background(), time.Now()); got != 0 {
+		t.Fatalf("送达失败不应计入补推数，实际 %d", got)
+	}
+	if got := counter.attemptsCount() - before; got != 1 {
+		t.Fatalf("应尝试推送 1 次（仅这张卡），实际 %d", got)
+	}
+	var ev model.Event
+	if err := db.Where("type = ?", "approval_requested").First(&ev).Error; err != nil {
+		t.Fatal(err)
+	}
+	if ev.NotifiedAt != nil {
+		t.Fatal("送达失败不得落 notified_at（否则这张卡永不重推）")
+	}
+	if got := counter.count(); got != 1 {
+		t.Fatalf("失败帧不应被计为收卡，实际 %d", got)
+	}
+
+	// 恢复：下一轮必须补推并落标记（失败只是延后，不是放弃）
+	counter.setFail(false)
+	if got := svc.SweepUnnotifiedRequests(context.Background(), time.Now()); got != 1 {
+		t.Fatalf("恢复后应补推 1 次，实际 %d", got)
+	}
+	waitCount(t, counter, 2)
+	var ev2 model.Event
+	if err := db.Where("type = ?", "approval_requested").First(&ev2).Error; err != nil {
+		t.Fatal(err)
+	}
+	if ev2.NotifiedAt == nil {
+		t.Fatal("恢复送达后应落 notified_at")
+	}
+	if got := svc.SweepUnnotifiedRequests(context.Background(), time.Now()); got != 0 {
+		t.Fatalf("已送达后重复扫描应 0 补推，实际 %d", got)
+	}
+}
+
+// webhook 整体不可用时失败即整轮止步：否则 20 张待推单各硬等一轮超时会把 2min 扫描
+// 周期占满，下一轮重试反而更晚。判据=故障期间只尝试 1 次（不是 2 次）。
+func TestSweepBreaksRoundOnDeliveryFailure(t *testing.T) {
+	svc, db, counter := sweepFixture(t)
+	a1 := submitN1(t, svc, db, 3)
+	a2 := submitN1(t, svc, db, 2)
+	waitCount(t, counter, 2) // 两张实时创建卡
+	seedRequestEvent(t, db, a1, 11*time.Minute)
+	seedRequestEvent(t, db, a2, 11*time.Minute)
+
+	counter.setFail(true)
+	before := counter.attemptsCount()
+	if got := svc.SweepUnnotifiedRequests(context.Background(), time.Now()); got != 0 {
+		t.Fatalf("故障期间不应计入补推数，实际 %d", got)
+	}
+	if got := counter.attemptsCount() - before; got != 1 {
+		t.Fatalf("故障时应在首次失败后整轮止步（只尝试 1 次），实际 %d", got)
+	}
+	var n int64
+	if err := db.Model(&model.Event{}).Where("type = ? AND notified_at IS NOT NULL", "approval_requested").
+		Count(&n).Error; err != nil {
+		t.Fatal(err)
+	}
+	if n != 0 {
+		t.Fatalf("故障期间两张单都不得落标记，实际落了 %d 张", n)
 	}
 }

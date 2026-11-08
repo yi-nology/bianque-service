@@ -342,8 +342,13 @@ func compactEvents(evs []model.Event, maxPayload int) []map[string]any {
 //   - 库内：pending（队列行数，含在途与死信）/ due（此刻可执行）/ dead_letter（重试
 //     耗尽，not_before 被推到哨兵时刻，永不再到期但**留行可见**）；
 //   - 进程内：consecutive_failures / alerting（连续失败达阈值）/ delivered / deferred /
-//     parked。deferred 单独报是因为「延后」不是失败——它涨得再高也不该告警
-//     （方案判据 3：Later 一万次 ⇒ attempts 仍 0）。
+//     parked / claim_failures / claim_alerting（连续认领失败达阈值）。deferred 单独报
+//     是因为「延后」不是失败——它涨得再高也不该告警（方案判据 3：Later 一万次 ⇒
+//     attempts 仍 0）。
+//
+// claim_* 三列（批次五百四十一）与执行侧那组**刻意分开**：库读不出来时 worker 连试都
+// 没试，consecutive_failures 恒为 0——「故障越严重指标越正常」。此前这条路径只写一行
+// WARN，队列静默停摆而本段一无所知。alert_after 对两个 streak 同值（同一个 3 次）。
 func (s *DiagSvc) effectsSection(ctx context.Context) map[string]any {
 	kinds := effects.Kinds()
 	now := time.Now()
@@ -370,6 +375,14 @@ func (s *DiagSvc) effectsSection(ctx context.Context) map[string]any {
 			row["concurrency"] = h.Concurrency
 			row["consecutive_failures"] = h.ConsecutiveFailures
 			row["alerting"] = h.Alerting
+			// 认领失败与执行失败分开上报（批次五百四十一）：库读不出来时这一类的
+			// consecutive_failures 恒为 0（压根没执行），**故障越严重指标越正常**——
+			// 不把这一列摆出来，停摆只能靠人去读日志发现。
+			row["claim_failures"] = h.ClaimFailures
+			row["claim_alerting"] = h.ClaimAlerting
+			if h.LastClaimError != "" {
+				row["last_claim_error"] = h.LastClaimError
+			}
 			row["delivered"] = h.Delivered
 			row["deferred"] = h.Deferred
 			row["parked"] = h.Parked

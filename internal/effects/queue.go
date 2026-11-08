@@ -31,15 +31,20 @@ type Effect struct {
 //	其它 error   => 失败（attempts+1，按退避重来；超过 MaxAttempts 转死信）
 type Handler func(ctx context.Context, e Effect) error
 
-// Alert 告警内容（连续失败达阈值、或单条转死信时各发一次）。
+// Alert 告警内容（连续失败达阈值、单条转死信、连续认领失败时各发一次）。
 type Alert struct {
 	Kind string
 	// Key 出问题的那条效果键（如 session:<id>:final）。没有它就只知道「push 坏了」，
 	// 不知道坏的是哪一张卡——复盘时这是第一个要问的问题。
-	Key       string
-	Reason    string // consecutive_failures | dead_letter
-	Failures  int    // 连续失败次数（死信时为该条效果最终的 attempts）
-	Parked    int    // 本进程内累计转死信条数
+	//
+	// **空串是一个有意义的值**：认领失败（claim_failed）是队列级故障，此时连「有哪
+	// 些行到期」都读不出来，没有单条 key 可归因。消费方不该把空 key 当缺陷。
+	Key    string
+	Reason string // consecutive_failures | dead_letter | claim_failed
+	// Failures 连续失败次数：handler 连续失败时为该 streak，认领失败时为连续认领
+	// 失败次数，死信时为该条效果最终的 attempts。
+	Failures  int
+	Parked    int // 本进程内累计转死信条数
 	LastError string
 }
 
@@ -47,6 +52,14 @@ type Alert struct {
 const (
 	AlertConsecutiveFailures = "consecutive_failures"
 	AlertDeadLetter          = "dead_letter"
+	// AlertClaimFailed 认领失败：库读不出到期行，这一类 worker 「连试都试不了」。
+	//
+	// 它和上面两个不是同一族：handler 失败有单条 key、有 attempts、有退避曲线；
+	// 认领失败什么都没有——重试全靠下一个 tick，归因只能到 kind，可等的是「库回不
+	// 回来」。此前这条路径只写一行 WARN：库挂掉的整段时间里队列静默停摆，而
+	// effect_alert 事件面一无所知（诊断面上的 consecutive_failures 也会因为压根
+	// 没执行而一直为 0——**故障越严重，指标越正常**）。
+	AlertClaimFailed = "claim_failed"
 )
 
 // 缺省参数（Options 未填时生效）。刻意不做成 conf：这些是队列自身的运行学常量，
@@ -82,11 +95,20 @@ type KindHealth struct {
 	MaxAttempts         int
 	ConsecutiveFailures int
 	Alerting            bool
-	Delivered           int
-	Deferred            int
-	Parked              int
-	LastError           string
-	LastSuccessAt       time.Time
+	// ClaimFailures 连续认领失败次数（认领成功即清零）。
+	//
+	// 刻意与 ConsecutiveFailures **分开计数**：两者是不同主体的失败，混在一个 streak
+	// 里，「一次认领成功」会把「刚连续失败三次的推送」一起洗白——恢复判定就成了假的。
+	// 反过来，认领成功只证明「库答得上话」，不证明「handler 不再失败」，所以它也不
+	// 该去清 handler 的 streak。
+	ClaimFailures  int
+	ClaimAlerting  bool
+	LastClaimError string
+	Delivered      int
+	Deferred       int
+	Parked         int
+	LastError      string
+	LastSuccessAt  time.Time
 }
 
 // Queue 统一副作用队列。
@@ -280,9 +302,9 @@ func (q *Queue) worker(ctx context.Context, spec Spec) {
 			}
 			n, err := q.RunOnce(ctx, spec.Kind, 1)
 			if err != nil {
-				if ctx.Err() == nil {
-					q.logf("[WARN] 副作用队列认领失败: kind=%s err=%v", spec.Kind, err)
-				}
+				// 日志与计数都在 RunOnce 里（见 claimFailed）：认领失败不是 worker 独有
+				// 的形态——任何调用方认领失败都该记账，把治理留在 worker 里等于让单测
+				// 走的那条路没有治理。
 				break
 			}
 			if n == 0 {
@@ -312,8 +334,17 @@ func (q *Queue) RunOnce(ctx context.Context, kind string, limit int) (int, error
 	}
 	rows, err := repo.ClaimDueEffects(ctx, q.db, kind, limit, q.lease)
 	if err != nil {
+		// 停机/取消不是「认领失败」：否则每次滚动重启都会在事件面上留一条
+		// claim_failed，把真正的库故障埋进部署噪声里。
+		if ctx.Err() == nil {
+			q.claimFailed(spec, err)
+		}
 		return 0, err
 	}
+	// 认领成功 = 库答得上话，连续认领失败到此结束。**认领到 0 条也算成功**：0 条证明
+	// 队列空闲，不证明库坏了——用「认领到行」当恢复信号，会让空闲队列永远停在
+	// claim_alerting 上。
+	q.claimSucceeded(kind)
 	for i := range rows {
 		q.execute(ctx, spec, h, rows[i])
 	}
@@ -363,6 +394,46 @@ func (q *Queue) governFailure(ctx context.Context, spec Spec, row model.Effect, 
 	if streak >= q.alertAfter && streak == q.alertAfter {
 		q.alert(Alert{Kind: spec.Kind, Key: row.Key, Reason: AlertConsecutiveFailures, Failures: streak, LastError: msg})
 	}
+}
+
+// claimFailed 认领失败治理：库读不出到期行时，这一类的 worker 不是「失败了」，而是
+// **压根没开始**——没有单条 key 可归因、没有 attempts 可累加、也没有退避曲线，重试
+// 全靠下一个 tick。于是它只能用「连续认领失败」这一个信号收敛：达阈值发一次
+// claim_failed 事件，之后 ClaimAlerting 持续为真（诊断面每轮都看得见），直到某次
+// 认领成功才清零。
+//
+// 去重沿用与 handler 失败同一口径（streak==alertAfter 恰好触发一次）：持续故障不
+// 刷屏，恢复后再坏会重新触发。区别是**持续可见性落在 ClaimAlerting 上**，而不是靠
+// 反复发事件。
+func (q *Queue) claimFailed(spec Spec, err error) {
+	msg := err.Error()
+	q.mu.Lock()
+	st := q.state(spec.Kind)
+	st.ClaimFailures++
+	st.LastClaimError = msg
+	if st.ClaimFailures >= q.alertAfter {
+		st.ClaimAlerting = true
+	}
+	streak := st.ClaimFailures
+	q.mu.Unlock()
+	q.logf("[WARN] 副作用队列认领失败: kind=%s 连续=%d err=%v", spec.Kind, streak, err)
+	if streak >= q.alertAfter && streak == q.alertAfter {
+		// Key 留空：认领失败读不出「有哪些行」，没有单条可归因（见 Alert.Key 注释）。
+		q.alert(Alert{Kind: spec.Kind, Reason: AlertClaimFailed, Failures: streak, LastError: msg})
+	}
+}
+
+// claimSucceeded 认领成功：清零连续认领失败。
+//
+// 刻意**不清** LastClaimError：与 handler 侧的 LastError 同口径——恢复后保留「上一次
+// 是什么原因」，排障时比空白有用；可见性由 ClaimFailures/ClaimAlerting 承担，别让
+// 历史原因冒充当前状态（诊断面必须把这三列一起读）。
+func (q *Queue) claimSucceeded(kind string) {
+	q.mu.Lock()
+	st := q.state(kind)
+	st.ClaimFailures = 0
+	st.ClaimAlerting = false
+	q.mu.Unlock()
 }
 
 // safeCall 执行 handler 并收编 panic：一条 handler 的 panic 不许打死整个队列。
@@ -450,6 +521,9 @@ func (q *Queue) Health() []KindHealth {
 		if st, ok := q.health[spec.Kind]; ok {
 			row.ConsecutiveFailures = st.ConsecutiveFailures
 			row.Alerting = st.Alerting
+			row.ClaimFailures = st.ClaimFailures
+			row.ClaimAlerting = st.ClaimAlerting
+			row.LastClaimError = st.LastClaimError
 			row.Delivered = st.Delivered
 			row.Deferred = st.Deferred
 			row.Parked = st.Parked

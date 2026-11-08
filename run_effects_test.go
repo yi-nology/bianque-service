@@ -15,6 +15,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"reflect"
 	"testing"
 	"time"
 
@@ -88,6 +89,71 @@ func TestEffectAlerterWritesSystemEvent(t *testing.T) {
 	}
 	if p["last_error"] != "dial tcp: refused" {
 		t.Fatalf("载荷必须带错误摘要: %+v", p)
+	}
+}
+
+// TestEffectAlertClaimFailed 认领失败=队列级故障：档位必须与死信同为 error，且 key 为空。
+//
+// 判据为什么在意 key 空：认领失败读不出「有哪些行」，消费方若把空 key 当缺陷去补，
+// 就会给这个事件硬凑一个假的单条归因——那比不报更糟。
+func TestEffectAlertClaimFailed(t *testing.T) {
+	ev := effectAlertEvent(effects.Alert{Kind: effects.KindPush,
+		Reason: effects.AlertClaimFailed, Failures: 3, LastError: "database is locked"})
+	if ev.Type != events.KindEffectAlert || ev.Level != events.LevelError {
+		t.Fatalf("认领失败应为 error 档（整类卡停摆，比单条死信影响面更大）: %s/%s", ev.Type, ev.Level)
+	}
+	if ev.Payload["reason"] != effects.AlertClaimFailed {
+		t.Fatalf("原因码必须原样进载荷: %+v", ev.Payload)
+	}
+	if k, ok := ev.Payload["key"]; !ok || k != "" {
+		t.Fatalf("认领失败无单条 key，必须是空串而不是省略: %+v", ev.Payload)
+	}
+	if ev.Payload["failures"] != 3 {
+		t.Fatalf("连续认领失败次数必须进载荷: %+v", ev.Payload)
+	}
+}
+
+// TestEffectAlertClaimFailedLandsAsEvent 端到端：库读不出来 ⇒ 队列治理 ⇒ 事件行。
+//
+// 这是本轮缺口的**原始形态**：认领失败只写一行 WARN，事件面一无所知。只测映射
+// （上一条）证明不了这条链接上了——「声明了但没接执行体」是本仓的老坑。
+func TestEffectAlertClaimFailedLandsAsEvent(t *testing.T) {
+	db := alertTestDB(t)
+	q := effects.New(effects.Options{DB: db, Lease: time.Minute, AlertAfter: 2,
+		OnAlert: newEffectAlerter(db, nil, logx.Nop())})
+	if err := q.Register(effects.KindPush, func(context.Context, effects.Effect) error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+	// 只让「读副作用行」这一条查询失败（模拟库不可用），其余查询不受影响。
+	want := reflect.TypeOf(&[]model.Effect{})
+	if err := db.Callback().Query().Before("gorm:query").Register("test:claim-fault", func(d *gorm.DB) {
+		if d.Statement != nil && reflect.TypeOf(d.Statement.Dest) == want {
+			d.AddError(errors.New("database is locked"))
+		}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 2; i++ {
+		if _, err := q.RunOnce(context.Background(), effects.KindPush, 1); err == nil {
+			t.Fatalf("第 %d 次认领应报错", i+1)
+		}
+	}
+	var rows []model.Event
+	if err := db.Where("type = ?", events.KindEffectAlert).Find(&rows).Error; err != nil {
+		t.Fatalf("查事件失败: %v", err)
+	}
+	if len(rows) != 1 {
+		t.Fatalf("认领失败达阈值应落 1 条事件，实得 %d 条（治理没接上事件面？）", len(rows))
+	}
+	var pl map[string]any
+	if err := json.Unmarshal(rows[0].Payload, &pl); err != nil {
+		t.Fatalf("载荷不是 JSON: %v", err)
+	}
+	if pl["reason"] != effects.AlertClaimFailed || pl["kind"] != effects.KindPush {
+		t.Fatalf("载荷必须带原因码与 kind: %+v", pl)
+	}
+	if rows[0].Level != events.LevelError {
+		t.Fatalf("落库档位应为 error: %s", rows[0].Level)
 	}
 }
 

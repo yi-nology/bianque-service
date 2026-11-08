@@ -11,8 +11,12 @@ package hostdiag
 import (
 	"context"
 	"errors"
+	"reflect"
+	"sync/atomic"
 	"testing"
 	"time"
+
+	"gorm.io/gorm"
 
 	"git.enjoye.top/enjoydream/bianque/internal/effects"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
@@ -122,5 +126,75 @@ func TestEffectsSectionWithoutQueue(t *testing.T) {
 	notice := effectsRow(t, sec, effects.KindNotice)
 	if notice["pending"].(int) != 1 || notice["due"].(int) != 1 {
 		t.Fatalf("库内统计与队列装配无关，必须照报: %+v", notice)
+	}
+}
+
+// ===== 批次五百四十一：认领失败必须与执行失败分开上报 =====
+
+// injectEffectReadFault 只让「读副作用行」的查询失败（模拟库不可用）。与
+// internal/effects 的同名辅助同款：按 Dest 类型判而不是按表名——Before("gorm:query")
+// 阶段 Statement.Table 可能还没定下来，按表名判会静默不命中（用例于是假绿）。
+func injectEffectReadFault(t *testing.T, db *gorm.DB) *atomic.Bool {
+	t.Helper()
+	on := &atomic.Bool{}
+	on.Store(true)
+	want := reflect.TypeOf(&[]model.Effect{})
+	if err := db.Callback().Query().Before("gorm:query").Register("test:claim-fault-hostdiag", func(d *gorm.DB) {
+		if d.Statement != nil && reflect.TypeOf(d.Statement.Dest) == want && on.Load() {
+			d.AddError(errors.New("注入的读故障: connection refused"))
+		}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	return on
+}
+
+// 认领失败（库读不出到期行）必须在诊断面上有独立的列：库挂掉的整段时间里
+// consecutive_failures 恒为 0（压根没执行），**故障越严重指标越正常**——不把
+// claim_failures 摆出来，「队列停摆」只能靠人去读日志发现。
+func TestEffectsSectionReportsClaimFailures(t *testing.T) {
+	db := servicetest.OpenIsoDB(t)
+	if err := db.AutoMigrate(&model.Effect{}); err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	q := effects.New(effects.Options{DB: db, Lease: time.Minute, AlertAfter: 3})
+	if err := q.Register(effects.KindPush, func(context.Context, effects.Effect) error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+	fault := injectEffectReadFault(t, db)
+	for i := 0; i < 3; i++ {
+		if _, err := q.RunOnce(ctx, effects.KindPush, 1); err == nil {
+			t.Fatalf("第 %d 次认领应报错", i+1)
+		}
+	}
+	svc := NewDiagSvc(db, "v")
+	svc.SetEffects(q)
+	push := effectsRow(t, svc.effectsSection(ctx), effects.KindPush)
+	if push["claim_failures"].(int) != 3 {
+		t.Fatalf("连续认领失败数应如实上报 3: %+v", push)
+	}
+	if push["claim_alerting"] != true {
+		t.Fatalf("达阈值应报 claim_alerting=true: %+v", push)
+	}
+	if e, _ := push["last_claim_error"].(string); e == "" {
+		t.Fatalf("必须带最近一次认领失败原因: %+v", push)
+	}
+	// 关键对照：执行侧指标在故障期间是**正常**的。这正是必须单列的理由。
+	if push["consecutive_failures"].(int) != 0 || push["alerting"] != false {
+		t.Fatalf("认领失败不得计入执行侧指标: %+v", push)
+	}
+
+	// 恢复：状态列归零，但最近一次原因保留（它是历史，不是当前状态——三列必须一起读）。
+	fault.Store(false)
+	if _, err := q.RunOnce(ctx, effects.KindPush, 1); err != nil {
+		t.Fatalf("恢复后认领应成功: %v", err)
+	}
+	push = effectsRow(t, svc.effectsSection(ctx), effects.KindPush)
+	if push["claim_failures"].(int) != 0 || push["claim_alerting"] != false {
+		t.Fatalf("认领成功后状态列必须归零: %+v", push)
+	}
+	if e, _ := push["last_claim_error"].(string); e == "" {
+		t.Fatalf("恢复后应保留最近一次认领失败原因（历史不是状态）: %+v", push)
 	}
 }

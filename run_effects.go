@@ -48,8 +48,14 @@ func setupEffects(db *gorm.DB, bus *eventbus.Bus, notify *service.Notifier, log 
 // 事件（无会话归属）后，落 bq_event 并广播，活动流与事件检索都查得到。
 func newEffectAlerter(db *gorm.DB, bus *eventbus.Bus, log logx.Logger) func(effects.Alert) {
 	return func(a effects.Alert) {
+		// 认领失败没有单条 key（队列级故障）：打空串会看起来像格式化 bug，而「key 空
+		// 是有意义的值」这件事只有本仓的人知道。
+		key := a.Key
+		if key == "" {
+			key = "-"
+		}
 		log.Errorf("副作用队列告警: kind=%s key=%s reason=%s failures=%d parked=%d lastErr=%s",
-			a.Kind, a.Key, a.Reason, a.Failures, a.Parked, a.LastError)
+			a.Kind, key, a.Reason, a.Failures, a.Parked, a.LastError)
 		ev := effectAlertEvent(a)
 		service.EmitSystemEvent(context.Background(), db, bus, ev.Type, ev.Level, ev.Payload)
 	}
@@ -61,9 +67,15 @@ func newEffectAlerter(db *gorm.DB, bus *eventbus.Bus, log logx.Logger) func(effe
 // effects 模块（依赖方向红线）。于是原因词表单源留在 effects、视觉档位留在组合根。
 func effectAlertEvent(a effects.Alert) events.Event {
 	lvl := events.LevelWarn
-	if a.Reason == effects.AlertDeadLetter {
+	switch a.Reason {
+	case effects.AlertDeadLetter:
 		// 死信=这条效果被彻底放弃（报告卡永远发不出去），不能和「抖了三次自己好了」
 		// 混在同一个视觉档位。
+		lvl = events.LevelError
+	case effects.AlertClaimFailed:
+		// 认领失败=这一类的 worker 连试都试不了（库读不出来）：没有 attempts、没有
+		// 退避、也没有单条 key 归因。它丢的不是一张卡而是整类卡，与死信同档——而它
+		// 比死信更该被看见，因为死信至少是「试过了」。
 		lvl = events.LevelError
 	}
 	return events.EffectAlert(a.Kind, a.Key, a.Reason, lvl, a.Failures, a.Parked, a.LastError)

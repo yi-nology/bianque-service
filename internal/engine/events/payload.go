@@ -31,7 +31,10 @@ func NoWaitBlocked(agent, tool, kind, param, value string) Event {
 	}}
 }
 
-// EffectAlert 副作用队列告警（方案 §4.2）：连续失败达阈值 / 单条转死信。
+// EffectAlert 副作用队列告警（方案 §4.2）：连续失败达阈值 / 单条转死信 / 连续认领失败。
+//
+// key 可为空串且**不是缺陷**：认领失败（reason=claim_failed）是队列级故障，此时连
+// 「有哪些行到期」都读不出来。消费方按 reason 判读，别按 key 是否为空判读。
 //
 // level 由调用方给（而非在此按 reason 推断）：events 属 engine 层，不得依赖
 // effects 模块（依赖方向红线），原因词表因此留在 effects 一处，视觉档位在组合根映射。

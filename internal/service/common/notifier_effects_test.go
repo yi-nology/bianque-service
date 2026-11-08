@@ -381,3 +381,114 @@ func TestApprovalDecidedReportsFallbackFailure(t *testing.T) {
 		t.Fatalf("回落 200 时不该报错: %v", err)
 	}
 }
+
+// ---- 批次五百三十六：自动化触发失败卡（键带发生序号） ----
+
+func automationRow(id string) *model.Automation {
+	return &model.Automation{ID: id, Title: "巡检定时"}
+}
+
+func TestAutomationFailedGoesThroughQueue(t *testing.T) {
+	db := effectFixture(t)
+	srv, body, hits := captureServer(t, http.StatusOK)
+	n := NewNotifier(srv.URL, "raw", "")
+	n.SkipOutboundGuard = true
+	q := effects.New(effects.Options{DB: db})
+	if err := q.Register(effects.KindPush, n.PushHandler()); err != nil {
+		t.Fatal(err)
+	}
+	n.SetEffectQueue(q)
+
+	if err := n.AutomationFailed(automationRow("auto-1"), "auto:auto-1:100", "建会话失败"); err != nil {
+		t.Fatalf("入队成功不该报错: %v", err)
+	}
+	rows := queueRows(t, db)
+	if len(rows) != 1 {
+		t.Fatalf("失败卡应落一条队列行，实得 %d", len(rows))
+	}
+	if want := AutomationFailedKey("auto:auto-1:100"); rows[0].Key != want {
+		t.Fatalf("幂等键应带发生序号（want %s）: %s", want, rows[0].Key)
+	}
+	if !strings.Contains(rows[0].Payload, "自动化触发失败") || !strings.Contains(rows[0].Payload, "建会话失败") {
+		t.Fatalf("载荷应是失败卡且带原因: %s", rows[0].Payload)
+	}
+	if atomic.LoadInt32(hits) != 0 {
+		t.Fatal("入队阶段不该已经发出")
+	}
+	if sent, err := q.RunOnce(context.Background(), effects.KindPush, 1); err != nil || sent != 1 {
+		t.Fatalf("队列执行: n=%d err=%v", sent, err)
+	}
+	if !strings.Contains(string(*body), "自动化触发失败") {
+		t.Fatalf("推送体应含失败卡正文: %s", string(*body))
+	}
+}
+
+// 不同拍是**两条不同事实**：先失败、修好、再失败必须各留一张卡——用稳定键会把
+// 已死信的行重新激活（重入不清零 attempts ⇒ 立刻再次死信），卡片反而永远出不去。
+func TestAutomationFailedDistinctOccurrences(t *testing.T) {
+	db := effectFixture(t)
+	srv, _, _ := captureServer(t, http.StatusOK)
+	n := NewNotifier(srv.URL, "raw", "")
+	n.SkipOutboundGuard = true
+	q := effects.New(effects.Options{DB: db})
+	if err := q.Register(effects.KindPush, n.PushHandler()); err != nil {
+		t.Fatal(err)
+	}
+	n.SetEffectQueue(q)
+
+	_ = n.AutomationFailed(automationRow("auto-1"), "auto:auto-1:100", "第一次")
+	_ = n.AutomationFailed(automationRow("auto-1"), "auto:auto-1:200", "第二次")
+
+	rows := queueRows(t, db)
+	if len(rows) != 2 {
+		t.Fatalf("两拍失败应是两条独立事实，实得 %d 条", len(rows))
+	}
+}
+
+// 同一拍重入（重挂 / 多副本重复回调）仍是一张卡。
+func TestAutomationFailedSameOccurrenceIdempotent(t *testing.T) {
+	db := effectFixture(t)
+	srv, _, _ := captureServer(t, http.StatusOK)
+	n := NewNotifier(srv.URL, "raw", "")
+	n.SkipOutboundGuard = true
+	q := effects.New(effects.Options{DB: db})
+	if err := q.Register(effects.KindPush, n.PushHandler()); err != nil {
+		t.Fatal(err)
+	}
+	n.SetEffectQueue(q)
+
+	_ = n.AutomationFailed(automationRow("auto-1"), "auto:auto-1:100", "第一次")
+	_ = n.AutomationFailed(automationRow("auto-1"), "auto:auto-1:100", "第一次（重挂）")
+
+	rows := queueRows(t, db)
+	if len(rows) != 1 {
+		t.Fatalf("同一拍重入必须仍是一行，实得 %d", len(rows))
+	}
+}
+
+// 发生序号缺失时**不得**退化成「所有失败共用一个键」（那又回到「再失败即再死信」的
+// 老问题）：兜底键至少要把自动化 id 带上，不同自动化的失败不能互相顶替。
+func TestAutomationFailedEmptyOccurrenceKeyedByAutomation(t *testing.T) {
+	db := effectFixture(t)
+	srv, _, _ := captureServer(t, http.StatusOK)
+	n := NewNotifier(srv.URL, "raw", "")
+	n.SkipOutboundGuard = true
+	q := effects.New(effects.Options{DB: db})
+	if err := q.Register(effects.KindPush, n.PushHandler()); err != nil {
+		t.Fatal(err)
+	}
+	n.SetEffectQueue(q)
+
+	_ = n.AutomationFailed(automationRow("auto-1"), "", "甲")
+	_ = n.AutomationFailed(automationRow("auto-2"), "", "乙")
+
+	rows := queueRows(t, db)
+	if len(rows) != 2 {
+		t.Fatalf("不同自动化的失败不得互相顶替，实得 %d 条", len(rows))
+	}
+	for _, r := range rows {
+		if !strings.Contains(r.Key, "auto-1") && !strings.Contains(r.Key, "auto-2") {
+			t.Fatalf("兜底键应带自动化 id: %s", r.Key)
+		}
+	}
+}

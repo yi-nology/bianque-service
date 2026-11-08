@@ -37,6 +37,16 @@ func SessionFinishedKey(sessionID string) string { return "session:" + sessionID
 // 审批单又是提问单（RequestType 是单一取值），分两个键只会让「哪张卡发过」更难查。
 func ApprovalDecidedKey(approvalID string) string { return "approval:" + approvalID + ":decided" }
 
+// AutomationFailedKey 自动化触发失败卡的幂等键（批次五百三十六）：**键里必须带发生序号**。
+//
+// occurrence 是 timertask 的 Task.ID（= auto:<automation>:<fireTS>）——同一拍重挂/多副本
+// 重复 Send 产出字节级一致的 ID，不同拍则不同。这正好对上队列的两个约束：同一拍重入要幂等
+// （一张卡），不同拍是**两条不同的事实**（先失败、修好、再失败）。
+//
+// 反面教材就是稳定键 automation:<id>:failed：队列重入只替换 payload、**attempts 不清零**，
+// 于是「再次失败」会把已死信的行重新激活并立刻再次死信——卡片照样出不去，只是队列里多一行。
+func AutomationFailedKey(occurrence string) string { return "automation:failed:" + occurrence }
+
 // SetEffectQueue 挂统一副作用队列（nil = 未装配，行为回到 fire-and-forget）。
 func (n *Notifier) SetEffectQueue(q *effects.Queue) {
 	if n == nil {

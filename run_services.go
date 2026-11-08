@@ -364,7 +364,11 @@ func setupAutomationAndAlerts(cfg *conf.Config, app *bootstrap.App, db *gorm.DB,
 		return notify.SessionFinished(sessionID, title, entry, status, reason, needsReview)
 	})
 	onAutoFailure := func(t *timertask.Task, err error) {
-		notify.AutomationFailed(&model.Automation{ID: t.Param}, fmt.Sprintf("%v", err))
+		// 批次五百三十六：卡片走可靠面，键带 t.ID（= auto:<automation>:<fireTS>，同一拍
+		// 字节级一致）——重挂/多副本重复回调仍是一张卡，不同拍各自独立。
+		if serr := notify.AutomationFailed(&model.Automation{ID: t.Param}, t.ID, fmt.Sprintf("%v", err)); serr != nil {
+			log.Warnf("自动化触发失败卡片未送达（死信本身已由 timertask 留痕）: task=%s err=%v", t.ID, serr)
+		}
 	}
 	if cfg.Mode == "cluster" {
 		rdb := redis.NewUniversalClient(&redis.UniversalOptions{Addrs: []string{cfg.Redis.Addr}})

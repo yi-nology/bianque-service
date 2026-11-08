@@ -257,20 +257,24 @@ func (n *Notifier) sessionLink(sessionID string) string {
 }
 
 // AutomationFailed 自动化触发推送（spec 2026-09-11-automation FR-8）：timertask 重试耗尽
-// （建会话持续失败）经 OnFailure 回调进入；fire-and-forget 同审批推送。
+// （建会话持续失败）经 OnFailure 回调进入。
 //
-// **刻意不进副作用队列（批次五百三十四复核后仍不改）**：队列的幂等键是 (kind,key)，
-// 重入只替换 payload、**attempts 不清零**（repo.EnqueueEffect 明写）。本通知的 key 只能
-// 取 "automation:<id>:failed"，而同一自动化在 retry 耗尽 → 修好 → 再失败时是**两条不同
-// 事实**：同键重入会让先前已死信的行带着旧 attempts 立刻再次转死信，卡片照样出不去，
-// 只是把「静默丢失」换成了「静默丢失 + 队列里多一行」。要可靠面得先给这类「可重复发生的
-// 一次性通知」一个带事件序号的键（列属于队列自身演进，不是本批的判定面）。
-func (n *Notifier) AutomationFailed(a *model.Automation, reason string) {
+// 批次五百三十四曾判定它「不能进队列」：队列幂等键 (kind,key) 重入**不清零 attempts**，
+// 而同一自动化「先失败、修好、再失败」是两条不同事实——稳定键会把已死信的行重新激活并
+// 立刻再次死信。批次五百三十六把这个前提补上了：key 带**发生序号**（timertask 的 Task.ID，
+// 同一拍字节级一致、不同拍不同），于是同一拍重入=幂等一张卡、不同拍=各自独立一条事实。
+// 返回错误 = 未进入可靠面（入队失败且回落直推也失败），调用方留痕。
+func (n *Notifier) AutomationFailed(a *model.Automation, occurrence, reason string) error {
 	if n == nil || a == nil {
-		return
+		return nil
+	}
+	if occurrence == "" {
+		// timertask 构造期已拒空任务 ID（ErrEmptyTaskID）；这条只防御直调方，且**不能**
+		// 退化成「所有失败共用一个键」——那样又回到「再次失败即再次死信」的老问题。
+		occurrence = a.ID + ":unknown"
 	}
 	md := fmt.Sprintf("**扁鹊自动化触发失败**\n> %s（%s）\n> 原因：%s\n> 已进入死信，请检查服务状态后在控制台重试", a.Title, a.ID, reason)
-	n.send(md, plain(md))
+	return n.dispatch(effects.KindPush, AutomationFailedKey(occurrence), md)
 }
 
 // IdentityViolationAlert 工具身份守卫违规推送（spec 2026-09-15-tool-identity-otel-guard-design P4）：

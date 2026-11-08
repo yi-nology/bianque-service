@@ -74,7 +74,14 @@ type AlertSvc struct {
 	corrWindow     time.Duration // 关联降噪窗口（批次九十一；0=关）
 	changeSources  []string      // 变更关联 webhook 事件源名单（空=关）
 	callbackClient *http.Client  // 轻量回写回推客户端（C1）
-	log            AlertLogger
+	// SkipOutboundGuard 跳过出站守卫——**只给回环夹具用**（与 Notifier 同款命名）；
+	// 生产恒 false：回推面拒回环正是防 DNS rebinding 的那道关。
+	SkipOutboundGuard bool
+	// callbackBudget 单轮回推扫描的墙钟预算（0=缺省 callbackSweepBudget）。
+	callbackBudget time.Duration
+	// sweepCursor 上一轮停下的位置：预算用尽时保证「总排在最前的坏行」不会饿死后面。
+	sweepCursor int
+	log         AlertLogger
 }
 
 // NewAlertSvc 构造；token 空=端点 403（不裸奔）。回推客户端禁跟随重定向——重定向可把
@@ -568,16 +575,40 @@ func (s *AlertSvc) remediationOf(ctx context.Context, sessionID string) *Callbac
 	}
 }
 
+// callbackSweepBudget 单轮回推扫描的墙钟预算。缺省 20s = 扫描周期（1min）的 1/3 位点：
+// 50 行 × 8s 超时 = 400s 会把周期整个吃掉，而回推积压只会越滚越大。
+const callbackSweepBudget = 20 * time.Second
+
 // SweepCallbacks 周期扫描回推：已终态但未回推的告警行补推（background 周期调用；
 // 会话已终态才会真正发出，在途回推自等下一轮——有损不阻塞）。
+//
+// 批次五百三十三：一轮**有墙钟预算**且**轮转起点**。回推是逐行同步 POST（单行 8s 超时），
+// 存量上限 50 行 ⇒ 依赖方全线不可用时一轮可吃 400s，把 1min 的周期整个占满，下一轮更晚
+// ——「依赖故障时自伤」。这里不能像审批/身份违规补推那样失败即整轮止步：那两处是单一
+// webhook，连不上=整体不可用；本处**每行自带 callback_url**，止步会让一个坏地址永久饿死
+// 其余行。故改用「预算用尽让出本轮 + 下轮从停下的位置接着转」，并把剩余条数写进日志
+// （静默少推一步都不行）。
 func (s *AlertSvc) SweepCallbacks(ctx context.Context) {
 	rows, err := s.pendingCallbacks(ctx)
-	if err != nil {
+	if err != nil || len(rows) == 0 {
 		return
 	}
-	for i := range rows {
-		s.pushCallback(ctx, &rows[i])
+	budget := s.callbackBudget
+	if budget <= 0 {
+		budget = callbackSweepBudget
 	}
+	start := s.sweepCursor % len(rows)
+	deadline := time.Now().Add(budget)
+	attempted := 0
+	for k := 0; k < len(rows); k++ {
+		if !time.Now().Before(deadline) {
+			s.warnf("告警回推本轮预算用尽：已尝试 %d/%d 条（起点 %d），其余留待下轮", attempted, len(rows), start)
+			break
+		}
+		s.pushCallback(ctx, &rows[(start+k)%len(rows)])
+		attempted++
+	}
+	s.sweepCursor = (start + attempted) % len(rows)
 }
 
 // pendingCallbacks 已建会话、带 callback、未回推、且会话已终态的告警行。
@@ -613,9 +644,11 @@ func (s *AlertSvc) pushCallback(ctx context.Context, row *model.Alert) {
 		return
 	}
 	// 发送前复核（存量行可能早于守卫生效；失败留痕不标记已通知，留给下轮扫描）。
-	if err := egress.Callback.Check(row.CallbackURL); err != nil {
-		s.warnf("告警回推被出站守卫拒绝 fingerprint=%s: %v", row.Fingerprint, err)
-		return
+	if !s.SkipOutboundGuard {
+		if err := egress.Callback.Check(row.CallbackURL); err != nil {
+			s.warnf("告警回推被出站守卫拒绝 fingerprint=%s: %v", row.Fingerprint, err)
+			return
+		}
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, row.CallbackURL, bytes.NewReader(buf))
 	if err != nil {

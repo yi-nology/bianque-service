@@ -196,13 +196,22 @@ func (n *Notifier) AutomationOutcome(a *model.Automation, sessionID, status, rea
 }
 
 // ChainNotify 链模板 notify 节点推送（spec 2026-09-18-chain-v2-workflow §6）：复用审批
-// IM 通道；返回 false=未配置/文案空（调用侧降级留痕不阻塞链——观测有损原则）。
+// IM 通道；返回 false=**没送到**（未配置/文案空/发送失败），调用侧降级留痕不阻塞链。
+//
+// 批次五百三十三：此前这里走异步 send、只要「已配置」就返回 true，于是 chain_nodes 的
+// 降级路径（notify_skipped 事件 + 节点 degraded）在真实发送失败时**永不触发**——节点报
+// 成功而卡片根本没出去，是「把未送达算成成功」。改同步 Deliver 后 false 才真的等于
+// 「这次没送到」；代价是故障时该节点最多等 8s，换来失败可见（它本就有 skipped/degraded
+// 语义，不阻塞链的其余步骤）。
 func (n *Notifier) ChainNotify(chainSlug, text string) bool {
 	if n == nil || n.url == "" || strings.TrimSpace(text) == "" {
 		return false
 	}
 	md := fmt.Sprintf("**扁鹊诊断链通知**\n> %s\n> %s", chainSlug, text)
-	n.send(md, plain(md))
+	if err := n.Deliver(md, plain(md)); err != nil {
+		log.Printf("[WARN] 链通知未送达: chain=%s err=%v", chainSlug, err)
+		return false
+	}
 	return true
 }
 

@@ -3,12 +3,17 @@ package automation
 import (
 	"context"
 	"errors"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"git.enjoye.top/enjoydream/bianque/internal/model"
+	"git.enjoye.top/enjoydream/bianque/internal/service/common"
 )
 
 // FR-11/12 通知扫描兜底：实时入口建在有损总线上（丢帧即静默漏推），扫描对「已终态但
@@ -258,5 +263,58 @@ func TestSweepOutcomesBudgetYieldsRoundAndRotates(t *testing.T) {
 func TestOutcomeSweepBudgetWithinPeriod(t *testing.T) {
 	if outcomeSweepBudget <= 0 || outcomeSweepBudget >= time.Minute {
 		t.Fatalf("补推预算必须在 (0, 1min) 内（周期 1min），got %v", outcomeSweepBudget)
+	}
+}
+
+// ---- 批次五百三十七：队列未装配时「没送到」不得被记成「已通知」 ----
+
+// 端到端把两段接起来（不是两段各自成立）：manualOutcome = notifier.SessionFinished，而该
+// notifier **未装配队列**（生产降级形态），webhook 500 ⇒ dispatch 返回错误 ⇒ notifyOutcome
+// **不落** outcome_notified_at；恢复后扫描必须补推并落标记。
+//
+// 旧实现（未装配分支 fire-and-forget + 返回 nil）会在这里先把标记落了：卡片丢失、扫帚失明——
+// 这正是本批要杀的形态。计数用 atomic：httptest 的 handler 在 server goroutine 里读。
+func TestNotifyOutcomeUnmarkedWhenQueueMissingAndDeliveryFails(t *testing.T) {
+	f := NewAutoFixture(t)
+	ctx := context.Background()
+	var code int32 = http.StatusInternalServerError
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.Copy(io.Discard, r.Body)
+		w.WriteHeader(int(atomic.LoadInt32(&code)))
+	}))
+	defer srv.Close()
+	nt := common.NewNotifier(srv.URL, "raw", "")
+	nt.SkipOutboundGuard = true // httptest 是回环地址，出站守卫默认拒回环
+	f.svc.SetManualOutcomeHook(func(sessionID, title, entry, status, reason string, needsReview bool) error {
+		return nt.SessionFinished(sessionID, "巡检会话", entry, status, reason, needsReview)
+	})
+
+	sess := &model.Session{SessionID: "sess-q1", Status: "failed", Host: "h", Title: "磁盘告警"}
+	if err := f.db.Create(sess).Error; err != nil {
+		t.Fatal(err)
+	}
+	f.svc.NotifySessionOutcome(ctx, sess.SessionID, map[string]any{"status": "failed", "error": "boom"})
+
+	var row model.Session
+	if err := f.db.Where("session_id = ?", sess.SessionID).First(&row).Error; err != nil {
+		t.Fatal(err)
+	}
+	if row.OutcomeNotifiedAt != nil {
+		t.Fatal("未送达不得落 outcome_notified_at（旧实现在这里静默落标记，扫帚从此看不见这张卡）")
+	}
+
+	// 恢复：下一轮扫描必须补推并落标记，此后幂等不再推。
+	atomic.StoreInt32(&code, http.StatusOK)
+	if n := f.svc.SweepUnnotifiedOutcomes(ctx, time.Now()); n != 1 {
+		t.Fatalf("恢复后扫描应补推 1 条, got %d", n)
+	}
+	if err := f.db.Where("session_id = ?", sess.SessionID).First(&row).Error; err != nil {
+		t.Fatal(err)
+	}
+	if row.OutcomeNotifiedAt == nil {
+		t.Fatal("送达后应落 outcome_notified_at")
+	}
+	if n := f.svc.SweepUnnotifiedOutcomes(ctx, time.Now()); n != 0 {
+		t.Fatalf("已标记后扫描应 0, got %d", n)
 	}
 }

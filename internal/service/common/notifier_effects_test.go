@@ -492,3 +492,48 @@ func TestAutomationFailedEmptyOccurrenceKeyedByAutomation(t *testing.T) {
 		}
 	}
 }
+
+// ---- 批次五百三十七：队列未装配时不许把「没送到」报成「已送达」 ----
+
+// 未装配队列（生产降级形态：Register 撞车 ⇒ setupEffects 返回 nil）必须**如实判错**：
+// 这个返回值就是 automation/manual 落 outcome_notified_at 的判据。旧实现走 fire-and-forget
+// 的 send 再返回 nil ⇒ 降级期标记一落，补推扫帚再也看不见那张卡（「标记先行」换了件外衣）。
+func TestDispatchWithoutQueueReportsFailure(t *testing.T) {
+	srv, _, hits := captureServer(t, http.StatusInternalServerError)
+	n := NewNotifier(srv.URL, "raw", "")
+	n.SkipOutboundGuard = true
+
+	if err := n.SessionFinished("s1", "磁盘告警", "im", model.SessionFailed, "失败", false); err == nil {
+		t.Fatal("未装配队列 + 500 必须报错（旧实现返回 nil ⇒ 调用方会落「已通知」标记）")
+	}
+	if got := atomic.LoadInt32(hits); got != 1 {
+		t.Fatalf("未装配队列时应真发一次，实得 %d", got)
+	}
+}
+
+// 同步语义本身要钉住：**返回时已送达**，不是「扔进 goroutine 后立刻返回」——异步回落会让
+// 调用方在返回那一刻就落标记，标记重新变成猜测（批次五百三十二的同一取舍）。
+func TestDispatchWithoutQueueDeliversSynchronously(t *testing.T) {
+	srv, body, hits := captureServer(t, http.StatusOK)
+	n := NewNotifier(srv.URL, "raw", "")
+	n.SkipOutboundGuard = true
+
+	if err := n.SessionFinished("s1", "磁盘告警", "im", model.SessionSucceeded, "已定位", false); err != nil {
+		t.Fatalf("送达成功不该报错: %v", err)
+	}
+	if got := atomic.LoadInt32(hits); got != 1 {
+		t.Fatalf("返回时就应该已经送达（同步），实得 %d", got)
+	}
+	if !strings.Contains(string(*body), "磁盘告警") {
+		t.Fatalf("推送体应含卡片正文: %s", string(*body))
+	}
+}
+
+// 没配 webhook（url 空）不是送达失败：那是「按设计不推」。判成失败会让每条终态卡留一条假
+// WARN，并让 outcome_notified_at 永不落 ⇒ 扫描集无限增长（把「不推」算成「送不到」）。
+func TestDispatchWithoutQueueEmptyURLIsNotFailure(t *testing.T) {
+	n := NewNotifier("", "raw", "")
+	if err := n.SessionFinished("s1", "磁盘告警", "im", model.SessionSucceeded, "已定位", false); err != nil {
+		t.Fatalf("未配置 webhook 不是送达失败: %v", err)
+	}
+}

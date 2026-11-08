@@ -63,10 +63,12 @@ func (n *Notifier) EffectQueue() *effects.Queue {
 	return n.effects
 }
 
-// dispatch 终态卡出口：有队列走队列，无队列/入队失败回落 fire-and-forget。
+// dispatch 终态卡出口：有队列走队列，无队列/入队失败一律回落**同步**送达。
 //
-// 入队失败必须**回落**而不是只报错：队列是新增的可靠面，它挂了不该让原本能送达的
-// 卡片跟着丢。回落路径与接线前逐字等价（send 内部自带 url 空短路）。
+// 回落必须**同步可判**、不能 fire-and-forget：队列是新增的可靠面，它挂了不该让原本能
+// 送达的卡片跟着丢；但更不能让「没送到」看起来像「送到了」——这个返回值就是调用方落
+// 「已通知」标记的判据（automation/manual 的 outcome_notified_at，批次五百三十二）。
+// 两条回落路径（入队失败、队列未装配）此前一条可判一条不可判，批次五百三十七拉齐。
 func (n *Notifier) dispatch(kind, key, md string) error {
 	text := plain(md)
 	if q := n.effects; q != nil && n.url != "" {
@@ -79,10 +81,15 @@ func (n *Notifier) dispatch(kind, key, md string) error {
 		// 据此决定要不要落「已通知」标记（批次五百三十二）。异步回落会让标记重新变成猜测。
 		return n.Deliver(md, text)
 	}
-	// 未装配队列：退回接线前的 fire-and-forget（**错误不可判**）。此时没有可靠面，返回 nil
-	// 是如实记账——标记与否都不比旧行为更准（生产恒装配队列，这条只服务测试/降级）。
-	n.send(md, text)
-	return nil
+	// 未装配队列：**不许退回「不可判」**（批次五百三十七）。旧实现在这里走 fire-and-forget
+	// 的 send 并返回 nil，可这个返回值正是调用方落「已通知」标记的依据——队列装配失败
+	// （Register 撞车 ⇒ setupEffects 返回 nil，生产可发生）的降级期，等于把「没送到」报成
+	// 「已送达」，标记一落，补推扫帚就再也看不见那张卡（「标记先行」换了件外衣）。
+	//
+	// 改同步 Deliver：有 url 就如实判错，url 空（没配 webhook）返回 nil——「按设计不推」
+	// 不是失败。代价是调用方最多等一次 5s 超时；降级期「能判错」比「不阻塞」更重要
+	// （同批次五百三十二的取舍）。
+	return n.Deliver(md, text)
 }
 
 // PushHandler push 类执行器（装配面：queue.Register(effects.KindPush, notify.PushHandler())）。

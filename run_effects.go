@@ -30,7 +30,7 @@ func setupEffects(db *gorm.DB, bus *eventbus.Bus, notify *service.Notifier, log 
 		OnAlert:    newEffectAlerter(db, bus, log),
 	})
 	if err := q.Register(effects.KindPush, notify.PushHandler()); err != nil {
-		log.Errorf("副作用队列 push 执行器注册失败（队列不启用，终态卡回落直接推送）: %v", err)
+		log.Errorf("副作用队列 push 执行器注册失败（队列不启用；通知卡退化为同步直推——无重试/无死信，但送达仍可判）: %v", err)
 		return nil
 	}
 	notify.SetEffectQueue(q)

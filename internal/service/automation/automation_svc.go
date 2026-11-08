@@ -54,10 +54,10 @@ type AutomationSvc struct {
 	// maxTotal 规则总数配额（conf automation.max_total；缺省 200）。
 	maxTotal int
 	// outcomeHook FR-12 终态推送缝（生产=notifier.AutomationOutcome；测试=记录器）。
-	outcomeHook func(a *model.Automation, sessionID, status, reason string, needsReview bool)
+	outcomeHook func(a *model.Automation, sessionID, status, reason string, needsReview bool) error
 	// manualOutcome 手工会话终态报告卡缝（闭环第一公里，2026-09-19）：反查不到 automation
 	// 的会话此前终态完全静默——值班把问题丢进来，结论只躺在控制台。nil=不推。
-	manualOutcome func(sessionID, title, entry, status, reason string, needsReview bool)
+	manualOutcome func(sessionID, title, entry, status, reason string, needsReview bool) error
 }
 
 // automationQueue 定时任务后端最小面（=ekit timertask.TimerTask；测试可替身）。
@@ -457,12 +457,12 @@ func (s *AutomationSvc) TriggerNow(ctx context.Context, id string, v identity.Vi
 // ─── FR-12 会话终态推送 ───
 
 // SetOutcomeHook 注入终态回调（生产=notifier.AutomationOutcome；测试=记录器）。
-func (s *AutomationSvc) SetOutcomeHook(fn func(a *model.Automation, sessionID, status, reason string, needsReview bool)) {
+func (s *AutomationSvc) SetOutcomeHook(fn func(a *model.Automation, sessionID, status, reason string, needsReview bool) error) {
 	s.outcomeHook = fn
 }
 
 // SetManualOutcomeHook 手工会话终态报告卡回调（notifyOutcome 手工分支 + 扫描兜底共用）。
-func (s *AutomationSvc) SetManualOutcomeHook(f func(sessionID, title, entry, status, reason string, needsReview bool)) {
+func (s *AutomationSvc) SetManualOutcomeHook(f func(sessionID, title, entry, status, reason string, needsReview bool) error) {
 	s.manualOutcome = f
 }
 
@@ -492,8 +492,9 @@ func (s *AutomationSvc) NotifySessionOutcome(ctx context.Context, sessionID stri
 }
 
 // notifyOutcome 终态出口共用核心（实时 watcher 与扫描兜底双入口）。标记语义：终态判定
-// 完成（含「按设计静默」）即写 outcome_notified_at——标记在 hook 推送之后落库，宁可崩溃
-// 窗口内重推一次（重复 IM），不可标记先行导致漏推（回丢帧老问题）。
+// 完成（含「按设计静默」）即写 outcome_notified_at——**送达才落**（批次五百三十二）：hook 现在
+// 返回错误（未送达），此时不落标记、留给 sweep 重试。宁可崩溃窗口内重推一次（重复 IM），
+// 不可标记先行导致漏推（回丢帧老问题）。
 func (s *AutomationSvc) notifyOutcome(ctx context.Context, sessionID, status string, needsReview bool, reason string) {
 	if (s.outcomeHook == nil && s.manualOutcome == nil) || s.db == nil {
 		return
@@ -509,11 +510,17 @@ func (s *AutomationSvc) notifyOutcome(ctx context.Context, sessionID, status str
 		return // 非终态：防御性忽略（不标记，等待终态事件）
 	}
 	a, err := repo.GetAutomationForSession(ctx, s.db, sessionID)
-	if err != nil || a == nil {
-		if err == nil && a == nil {
-			// 真手工会话：终态报告卡（cancelled 静默；反查出错不推——自动化会话必有行，
-			// 出错推成手工卡会张冠李戴）。
-			s.notifyManualOutcome(ctx, sessionID, status, needsReview)
+	if err != nil {
+		// 反查出错：不推也不标记（自动化会话必有行，出错推成手工卡会张冠李戴；
+		// 而标记了就是永久放弃这张卡）——留给 sweep 重试。
+		s.warnf("终态通知反查自动化行失败（不标记，下轮重试）: session=%s err=%v", sessionID, err)
+		return
+	}
+	if a == nil {
+		// 真手工会话：终态报告卡（cancelled 静默）。送达才落标记。
+		if perr := s.notifyManualOutcome(ctx, sessionID, status, needsReview); perr != nil {
+			s.warnf("手工终态卡未送达（不标记，下轮重试）: session=%s err=%v", sessionID, perr)
+			return
 		}
 		_ = repo.MarkSessionOutcomeNotified(ctx, s.db, sessionID, time.Now())
 		return
@@ -549,24 +556,29 @@ func (s *AutomationSvc) notifyOutcome(ctx context.Context, sessionID, status str
 	if reason == "" {
 		reason = "会话按失败收敛（deny by default 或引擎异常）"
 	}
-	s.outcomeHook(a, sessionID, status, reason, needsReview)
+	if herr := s.outcomeHook(a, sessionID, status, reason, needsReview); herr != nil {
+		s.warnf("自动化终态卡未送达（不标记，下轮重试）: session=%s err=%v", sessionID, herr)
+		return
+	}
 	_ = repo.MarkSessionOutcomeNotified(ctx, s.db, sessionID, time.Now())
 }
 
 // notifyManualOutcome 手工会话终态报告卡（闭环第一公里）：succeeded 也推——与自动化
 // 「成功静默」有意不同，值班把问题丢进来要的是结论送回手上；cancelled 不推（自己取消
 // 的自己知道）。needs_review 判据读会话行持久化标记（与自动化侧同源）。
-func (s *AutomationSvc) notifyManualOutcome(ctx context.Context, sessionID, status string, needsReview bool) {
+func (s *AutomationSvc) notifyManualOutcome(ctx context.Context, sessionID, status string, needsReview bool) error {
 	if s.manualOutcome == nil || s.db == nil {
-		return
+		return nil
 	}
 	if status == model.SessionCancelled {
-		return
+		return nil // 自己取消的自己知道：按设计静默（可落标记）
 	}
 	var sess model.Session
 	if err := s.db.WithContext(ctx).Select("title", "entry", "status", "needs_review").
 		Where("session_id = ?", sessionID).First(&sess).Error; err != nil {
-		return // 会话行读不到：不推（有损总线原则，不留半截卡）
+		// 会话行读不到：不推（有损总线原则，不留半截卡），但**返回错误不落标记**——
+		// 读失败可能是瞬时的，标记了就是永久放弃这张卡（批次五百三十二）。
+		return err
 	}
 	if sess.NeedsReview {
 		needsReview = true
@@ -580,7 +592,7 @@ func (s *AutomationSvc) notifyManualOutcome(ctx context.Context, sessionID, stat
 	default:
 		reason = "会话按失败收敛（deny by default 或引擎异常）"
 	}
-	s.manualOutcome(sessionID, sess.Title, sess.Entry, sess.Status, reason, needsReview)
+	return s.manualOutcome(sessionID, sess.Title, sess.Entry, sess.Status, reason, needsReview)
 }
 
 // failedStepSuffix needs_review 通知的根因后缀：首个失败环节名随通知直达（此前固定话术

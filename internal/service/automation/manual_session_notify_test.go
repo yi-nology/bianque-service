@@ -25,8 +25,9 @@ func TestManualSessionOutcomePush(t *testing.T) {
 		review                           bool
 	}
 	var cards []card
-	f.svc.SetManualOutcomeHook(func(sessionID, title, entry, status, reason string, needsReview bool) {
+	f.svc.SetManualOutcomeHook(func(sessionID, title, entry, status, reason string, needsReview bool) error {
 		cards = append(cards, card{sessionID, title, entry, status, reason, needsReview})
+		return nil
 	})
 
 	seed := func(id, status string, review bool) {
@@ -82,11 +83,13 @@ func TestManualHookDoesNotShadowAutomation(t *testing.T) {
 	f := NewAutoFixture(t)
 	ctx := context.Background()
 	var autoPushed, manualPushed int
-	f.svc.SetOutcomeHook(func(a *model.Automation, sessionID, status, reason string, needsReview bool) {
+	f.svc.SetOutcomeHook(func(a *model.Automation, sessionID, status, reason string, needsReview bool) error {
 		autoPushed++
+		return nil
 	})
-	f.svc.SetManualOutcomeHook(func(sessionID, title, entry, status, reason string, needsReview bool) {
+	f.svc.SetManualOutcomeHook(func(sessionID, title, entry, status, reason string, needsReview bool) error {
 		manualPushed++
+		return nil
 	})
 
 	a := &model.Automation{ID: "auto-manual-shadow", Enabled: true, Status: "active",

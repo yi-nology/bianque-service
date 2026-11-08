@@ -174,9 +174,14 @@ func (n *Notifier) ApprovalDecided(a *model.Approval, status, by string) {
 
 // AutomationOutcome 自动化会话终态推送（FR-12）：自动化触发的会话失败/超时/需人工复核时
 // 通知（成功不打扰——巡检报告在控制台与知识库）。sessionLink 为控制台深链（baseURL 空=不带）。
-func (n *Notifier) AutomationOutcome(a *model.Automation, sessionID, status, reason string, needsReview bool, sessionLink string) {
+//
+// 返回错误 = **未送达**（批次五百三十二）：此前这里 send 一把梭（失败只日志），而调用方
+// notifyOutcome 在 hook 返回后**无条件**落 outcome_notified_at ⇒ webhook 抖动窗口内这张卡被
+// 标成「已通知」永不补推——与审批卡同一族病：标记必须落在送达之后。同步会占住调用方，
+// 而调用方是终态 bus 消费者（每会话一次），代价远小于丢卡。
+func (n *Notifier) AutomationOutcome(a *model.Automation, sessionID, status, reason string, needsReview bool, sessionLink string) error {
 	if n == nil || a == nil {
-		return
+		return nil
 	}
 	head := "自动化会话失败"
 	switch {
@@ -187,7 +192,7 @@ func (n *Notifier) AutomationOutcome(a *model.Automation, sessionID, status, rea
 	}
 	md := fmt.Sprintf("**扁鹊 %s**\n> %s（%s）\n> 会话：%s ｜ 终态：%s\n> 原因：%s\n%s",
 		head, a.Title, a.ID, sessionID, status, reason, n.sessionLink(sessionID))
-	n.send(md, plain(md))
+	return n.Deliver(md, plain(md))
 }
 
 // ChainNotify 链模板 notify 节点推送（spec 2026-09-18-chain-v2-workflow §6）：复用审批
@@ -204,9 +209,12 @@ func (n *Notifier) ChainNotify(chainSlug, text string) bool {
 // SessionFinished 手工会话终态报告卡推送（闭环第一公里，2026-09-19）：告警/报障进来 →
 // 诊断 → 结论回推 IM——此前终态只有自动化会话有人订阅，手工会话的结论只躺在控制台。
 // succeeded 也推（与自动化「成功静默」有意不同）；cancelled 由调用侧静默。
-func (n *Notifier) SessionFinished(sessionID, title, entry, status, reason string, needsReview bool) {
+//
+// 返回错误 = 未进入可靠面（批次五百三十二）：入队失败且回落直推也失败时为错，调用方据此
+// 决定是否落「已通知」标记——否则「标记先行」会把这张卡永久放弃。
+func (n *Notifier) SessionFinished(sessionID, title, entry, status, reason string, needsReview bool) error {
 	if n == nil {
-		return
+		return nil
 	}
 	head := "会话诊断完成"
 	switch {
@@ -220,7 +228,7 @@ func (n *Notifier) SessionFinished(sessionID, title, entry, status, reason strin
 	md := fmt.Sprintf("**扁鹊 %s**\n> %s\n> 入口：%s ｜ 终态：%s\n> 原因：%s\n%s",
 		head, title, entry, status, reason, n.sessionLink(sessionID))
 	// 走统一副作用队列：入队即落库，进程崩在 POST 之前也不会丢卡（方案 §4.2）。
-	n.dispatch(effects.KindPush, SessionFinishedKey(sessionID), md)
+	return n.dispatch(effects.KindPush, SessionFinishedKey(sessionID), md)
 }
 
 func (n *Notifier) sessionLink(sessionID string) string {
@@ -242,14 +250,18 @@ func (n *Notifier) AutomationFailed(a *model.Automation, reason string) {
 
 // IdentityViolationAlert 工具身份守卫违规推送（spec 2026-09-15-tool-identity-otel-guard-design P4）：
 // 「声明 A 实得 B」即推群（payload 键与 tool_identity_violation 事件同源）。
-func (n *Notifier) IdentityViolationAlert(sessionID string, payload map[string]any) {
+//
+// 返回错误 = 未送达（批次五百三十二）：实时路此前在异步推送后**立即**落标记，webhook 抖动时
+// 违规通知永久丢失，且把 2min 的补推扫帚自己废掉了（事件已标「已通知」）。安全类通知宁重不丢，
+// 故改为同步送达 + 送达才标记。
+func (n *Notifier) IdentityViolationAlert(sessionID string, payload map[string]any) error {
 	if n == nil {
-		return
+		return nil
 	}
 	str := func(k string) string { v, _ := payload[k].(string); return v }
 	md := fmt.Sprintf("**扁鹊工具身份违规**\n> violation：%s ｜ agent：%s\n> 声明加载：%s → 实际返回：%s（checksum %s）\n> 会话：%s\n%s",
 		str("violation"), str("agent"), str("requested"), str("resolved"), str("checksum"), sessionID, n.sessionLink(sessionID))
-	n.send(md, plain(md))
+	return n.Deliver(md, plain(md))
 }
 
 func (n *Notifier) decisionLink(approvalID string) string {

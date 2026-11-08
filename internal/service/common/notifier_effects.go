@@ -1,9 +1,10 @@
 // notifier_effects.go 通知器 × 统一副作用队列的接线（方案 §4.2，批次五百二十八）。
 //
-// 这里只做一件新事：**终态报告卡从「fire-and-forget 一把梭」改成「先落库再执行」**。
-// 其余通知调用点（审批卡/自动化/身份违规/链 notify）刻意不动——它们各自的兜底
-// sweep 已经存在（approval-notify-sweep / identity-watch / alert-callback-sweep），
-// 一次性全量迁移会把「安全路径的语义」一起挪动，属独立批次。
+// 批次五百二十八：终态报告卡从「fire-and-forget 一把梭」改成「先落库再执行」。
+// 批次五百三十二：审批卡 / 自动化终态卡 / 身份违规通知统一改成**送达才落标记**——
+// 它们各自的兜底 sweep（approval-notify-sweep / identity-watch）只有在实时路**不抢先
+// 标记**时才真的能兜住；而「先标记后发送」正是让扫帚自己失明的写法。链 notify 仍走
+// fire-and-forget：它有调用侧降级语义、也没有可落的标记。
 package common
 
 import (
@@ -47,16 +48,22 @@ func (n *Notifier) EffectQueue() *effects.Queue {
 //
 // 入队失败必须**回落**而不是只报错：队列是新增的可靠面，它挂了不该让原本能送达的
 // 卡片跟着丢。回落路径与接线前逐字等价（send 内部自带 url 空短路）。
-func (n *Notifier) dispatch(kind, key, md string) {
+func (n *Notifier) dispatch(kind, key, md string) error {
 	text := plain(md)
 	if q := n.effects; q != nil && n.url != "" {
 		err := q.Enqueue(context.Background(), kind, key, pushPayload{Markdown: md, Text: text})
 		if err == nil {
-			return
+			return nil
 		}
 		log.Printf("[WARN] 副作用入队失败，回落直接推送: kind=%s key=%s err=%v", kind, key, err)
+		// 回落走**同步**送达：此刻已不在正常路径上，「能判错」比「不阻塞」更重要——调用方
+		// 据此决定要不要落「已通知」标记（批次五百三十二）。异步回落会让标记重新变成猜测。
+		return n.Deliver(md, text)
 	}
+	// 未装配队列：退回接线前的 fire-and-forget（**错误不可判**）。此时没有可靠面，返回 nil
+	// 是如实记账——标记与否都不比旧行为更准（生产恒装配队列，这条只服务测试/降级）。
 	n.send(md, text)
+	return nil
 }
 
 // PushHandler push 类执行器（装配面：queue.Register(effects.KindPush, notify.PushHandler())）。

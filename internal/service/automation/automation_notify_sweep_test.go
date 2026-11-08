@@ -2,6 +2,7 @@ package automation
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -18,8 +19,9 @@ func TestSweepUnnotifiedOutcomes(t *testing.T) {
 		t.Fatal(err)
 	}
 	var pushed []string
-	f.svc.SetOutcomeHook(func(a *model.Automation, sessionID, status, reason string, needsReview bool) {
+	f.svc.SetOutcomeHook(func(a *model.Automation, sessionID, status, reason string, needsReview bool) error {
 		pushed = append(pushed, sessionID+"|"+status+"|"+reason)
+		return nil
 	})
 
 	a := &model.Automation{ID: "auto-n1", Enabled: true, Status: "active",
@@ -87,8 +89,9 @@ func TestNotifyOutcomeMarksProcessed(t *testing.T) {
 	f := NewAutoFixture(t)
 	ctx := context.Background()
 	var pushes int
-	f.svc.SetOutcomeHook(func(a *model.Automation, sessionID, status, reason string, needsReview bool) {
+	f.svc.SetOutcomeHook(func(a *model.Automation, sessionID, status, reason string, needsReview bool) error {
 		pushes++
+		return nil
 	})
 	a := &model.Automation{ID: "auto-n2", Enabled: true, Status: "active",
 		TriggerType: "cron", CronExpr: "0 9 * * *"}
@@ -114,5 +117,64 @@ func TestNotifyOutcomeMarksProcessed(t *testing.T) {
 	}
 	if pushes != 1 {
 		t.Fatalf("兜底不得重推, got %d", pushes)
+	}
+}
+
+// 发送失败不得落标记（批次五百三十二）：hook 返回错误即「未送达」，会话留在扫描集里等
+// 下一轮——否则 webhook 抖动窗口内这张卡被标成「已处理」，补推扫帚再也看不见它。
+func TestNotifyOutcomeKeepsUnmarkedOnHookFailure(t *testing.T) {
+	f := NewAutoFixture(t)
+	ctx := context.Background()
+	var pushes int
+	fail := true
+	f.svc.SetOutcomeHook(func(a *model.Automation, sessionID, status, reason string, needsReview bool) error {
+		pushes++
+		if fail {
+			return errors.New("webhook 500")
+		}
+		return nil
+	})
+	a := &model.Automation{ID: "auto-fail", Enabled: true, Status: "active",
+		TriggerType: "cron", CronExpr: "0 9 * * *"}
+	if err := f.db.Create(a).Error; err != nil {
+		t.Fatal(err)
+	}
+	sess := &model.Session{SessionID: "sess-hook-fail", Status: "failed", Host: "h"}
+	if err := f.db.Create(sess).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := f.db.Create(&model.AutomationRun{AutomationID: a.ID,
+		FireTS: time.Now().Unix(), Status: "created", SessionID: sess.SessionID}).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	f.svc.NotifySessionOutcome(ctx, sess.SessionID, map[string]any{"status": "failed", "error": "boom"})
+	if pushes != 1 {
+		t.Fatalf("应尝试推送一次, got %d", pushes)
+	}
+	var row model.Session
+	if err := f.db.Where("session_id = ?", sess.SessionID).First(&row).Error; err != nil {
+		t.Fatal(err)
+	}
+	if row.OutcomeNotifiedAt != nil {
+		t.Fatal("送达失败不得落 outcome_notified_at（否则补推永远看不到这张卡）")
+	}
+
+	// 恢复：下一轮扫描必须补推并落标记，此后幂等不再推。
+	fail = false
+	if n := f.svc.SweepUnnotifiedOutcomes(ctx, time.Now()); n != 1 {
+		t.Fatalf("恢复后扫描应补推 1 条, got %d", n)
+	}
+	if pushes != 2 {
+		t.Fatalf("恢复后应再推一次, got %d", pushes)
+	}
+	if err := f.db.Where("session_id = ?", sess.SessionID).First(&row).Error; err != nil {
+		t.Fatal(err)
+	}
+	if row.OutcomeNotifiedAt == nil {
+		t.Fatal("送达后应落 outcome_notified_at")
+	}
+	if n := f.svc.SweepUnnotifiedOutcomes(ctx, time.Now()); n != 0 {
+		t.Fatalf("已标记后扫描应 0, got %d", n)
 	}
 }

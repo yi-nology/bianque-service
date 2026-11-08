@@ -352,15 +352,16 @@ func setupAutomationAndAlerts(cfg *conf.Config, app *bootstrap.App, db *gorm.DB,
 	alertSvc.SetLog(log)
 	autoSvc.SetLog(log)
 	autoSvc.SetMaxTotal(cfg.Automation.MaxTotal)
-	autoSvc.SetOutcomeHook(func(a *model.Automation, sessionID, status, reason string, needsReview bool) {
-		notify.AutomationOutcome(a, sessionID, status, reason, needsReview, fmt.Sprintf("%s/console#session=%s", cfg.Notify.BaseURL, sessionID))
+	autoSvc.SetOutcomeHook(func(a *model.Automation, sessionID, status, reason string, needsReview bool) error {
+		return notify.AutomationOutcome(a, sessionID, status, reason, needsReview, fmt.Sprintf("%s/console#session=%s", cfg.Notify.BaseURL, sessionID))
 	})
 	// 手工会话终态报告卡（闭环第一公里）：notify.session_reports 开关（缺省开；url 空=不推）。
 	// 开关走 notifier 实例（settings 页热改；初值由 SetSessionReports 随文件配置）。
-	autoSvc.SetManualOutcomeHook(func(sessionID, title, entry, status, reason string, needsReview bool) {
-		if notify.SessionReportsEnabled() {
-			notify.SessionFinished(sessionID, title, entry, status, reason, needsReview)
+	autoSvc.SetManualOutcomeHook(func(sessionID, title, entry, status, reason string, needsReview bool) error {
+		if !notify.SessionReportsEnabled() {
+			return nil // 关掉即按设计不推（可落标记）
 		}
+		return notify.SessionFinished(sessionID, title, entry, status, reason, needsReview)
 	})
 	onAutoFailure := func(t *timertask.Task, err error) {
 		notify.AutomationFailed(&model.Automation{ID: t.Param}, fmt.Sprintf("%v", err))

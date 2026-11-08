@@ -147,8 +147,9 @@ type outcomeRecorder struct {
 func TestNotifySessionOutcomeMatrix(t *testing.T) {
 	f := suggestFixture(t)
 	rec := &outcomeRecorder{}
-	f.SetOutcomeHook(func(a *model.Automation, sessionID, status, reason string, needsReview bool) {
+	f.SetOutcomeHook(func(a *model.Automation, sessionID, status, reason string, needsReview bool) error {
 		rec.calls = append(rec.calls, sessionID+"|"+status+"|"+reason)
+		return nil
 	})
 	// 一条自动化 + 它触发的一拍（run created → 会话）
 	if err := f.db.Create(&model.Automation{ID: "auto-1", Title: "巡检定时", Enabled: true, Status: "active",

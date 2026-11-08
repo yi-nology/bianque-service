@@ -225,3 +225,30 @@ func TestPushHandlerRejectsCorruptPayload(t *testing.T) {
 		t.Fatalf("空正文应留行并写明原因: %+v", rows)
 	}
 }
+
+// 入队失败且回落直推也失败时必须返回错误（批次五百三十二）：调用方据此不落「已通知」
+// 标记。此前 SessionFinished 无返回值，调用方只能无条件标记——抖动窗口内这张卡被永久放弃。
+func TestSessionFinishedReportsDeliveryFailure(t *testing.T) {
+	db := effectFixture(t)
+	q := effects.New(effects.Options{DB: db, Lease: time.Minute})
+	// 入队失败：把队列表拿掉（模拟底座不可用）。必须在 New 之后——它自带迁移。
+	if err := db.Migrator().DropTable(&model.Effect{}); err != nil {
+		t.Fatal(err)
+	}
+	bad, _, _ := captureServer(t, http.StatusInternalServerError)
+	n := NewNotifier(bad.URL, "raw", "")
+	n.SkipOutboundGuard = true
+	n.SetEffectQueue(q)
+	if err := n.SessionFinished("s1", "磁盘告警", "im", model.SessionFailed, "失败", false); err == nil {
+		t.Fatal("入队失败且回落 500：必须返回错误（否则调用方会把卡标成已通知）")
+	}
+
+	// 对照：回落路走通时应返回 nil（同一判定面，不是恒错）
+	ok, _, _ := captureServer(t, http.StatusOK)
+	n2 := NewNotifier(ok.URL, "raw", "")
+	n2.SkipOutboundGuard = true
+	n2.SetEffectQueue(effects.New(effects.Options{DB: db, Lease: time.Minute}))
+	if err := n2.SessionFinished("s2", "磁盘告警", "im", model.SessionFailed, "失败", false); err != nil {
+		t.Fatalf("回落送达成功不应报错: %v", err)
+	}
+}

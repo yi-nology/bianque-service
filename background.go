@@ -409,30 +409,51 @@ func (d *bgDeps) automationWatch(ctx context.Context) {
 
 // identityWatch 工具身份违规实时推送 + 周期兜底补推（无 identity_violation_notified
 // 标记的违规事件，24h 窗口）。
-func (d *bgDeps) identityWatch(ctx context.Context) {
-	push := func(sessionID string, payload map[string]any, refID uint64) {
-		d.notify.IdentityViolationAlert(sessionID, payload)
-		_ = repo.MarkEventNotified(ctx, d.db, refID, time.Now())
+// pushIdentityViolation 实时/补推两路共用：**送达才落标记**（批次五百三十二）。
+//
+// 此前实时路在异步推送后**立即**落标记——webhook 抖动时违规通知永久丢失，而 2min 的补推
+// 扫帚恰好被自己废掉（事件已标「已通知」，不再进扫描集）。安全类通知宁重不丢：同步送达
+// 判错，失败就留标记等下一轮。抽成自由函数是为了让单测能直接钉住这个决策点（main 包内）。
+func pushIdentityViolation(ctx context.Context, db *gorm.DB, notify *service.Notifier,
+	sessionID string, payload map[string]any, eventID uint64) error {
+	if err := notify.IdentityViolationAlert(sessionID, payload); err != nil {
+		return err
 	}
+	return repo.MarkEventNotified(ctx, db, eventID, time.Now())
+}
+
+// identityWatch 工具身份违规实时推送 + 周期兜底补推（无 identity_violation_notified
+// 标记的违规事件，24h 窗口）。
+func (d *bgDeps) identityWatch(ctx context.Context) {
 	sweep := func() {
 		evs, err := repo.ListUnnotifiedIdentityViolations(ctx, d.db, time.Now().Add(-24*time.Hour), 20)
 		if err != nil {
 			d.log.Errorf("身份违规通知扫描失败: %v", err)
 			return
 		}
+		n := 0
 		for _, ev := range evs {
 			var payload map[string]any
 			_ = json.Unmarshal(ev.Payload, &payload)
-			push(ev.SessionID, payload, ev.ID)
+			if perr := pushIdentityViolation(ctx, d.db, d.notify, ev.SessionID, payload, ev.ID); perr != nil {
+				// 失败即整轮止步（同审批补推）：连不上多半是 webhook 整体不可用，逐个硬等 8s
+				// 超时只会把 2min 周期占满，下一轮重试反而更晚。
+				d.log.Errorf("身份违规通知未送达（不落标记，下轮重试）: event=%d err=%v", ev.ID, perr)
+				break
+			}
+			n++
 		}
-		if len(evs) > 0 {
-			d.log.Warnf("身份违规通知兜底补推 %d 条（总线丢帧/崩溃窗口）", len(evs))
+		if n > 0 {
+			d.log.Warnf("身份违规通知兜底补推 %d 条（总线丢帧/崩溃窗口）", n)
 		}
 	}
 	consumeBusWithTicker(ctx, d.bus, 2*time.Minute, true,
 		func(ctx context.Context, ev eventbus.Event) {
 			if ev.Type == eventbus.EventToolIdentityViolation {
-				push(ev.SessionID, ev.Payload, ev.ID)
+				if err := pushIdentityViolation(ctx, d.db, d.notify, ev.SessionID, ev.Payload, ev.ID); err != nil {
+					// 不落标记 ⇒ 2min 后由补推扫帚重试（这条通道就是为抖动窗口准备的）。
+					d.log.Errorf("身份违规通知未送达（实时路，留待补推）: event=%d err=%v", ev.ID, err)
+				}
 			}
 		},
 		func(ctx context.Context) { sweep() })

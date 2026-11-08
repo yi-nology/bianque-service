@@ -8,8 +8,11 @@ package repo
 // 只要有一个坏掉，另一个的绿就掩盖了它。
 
 import (
+	"context"
 	"testing"
 	"time"
+
+	"gorm.io/gorm"
 
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 )
@@ -315,5 +318,190 @@ func TestEffectStats(t *testing.T) {
 	}
 	if notice := stats["notice"]; notice.Pending != 0 || notice.Due != 0 || notice.DeadLetter != 0 {
 		t.Fatalf("未出现的 kind 应为零值: %+v", notice)
+	}
+}
+
+// ---- 批次五百三十八：死信行的清单与人工重放 ----
+
+// seedDeadLetter 造一条死信行（attempts 经 Park 累加、not_before=哨兵），并把 updated_at
+// 固定成 at——排序断言需要可控时刻，不靠 sleep。
+func seedDeadLetter(t *testing.T, db *gorm.DB, ctx context.Context, kind, key string, at time.Time) uint64 {
+	t.Helper()
+	if err := EnqueueEffect(ctx, db, kind, key, "{}"); err != nil {
+		t.Fatal(err)
+	}
+	var row model.Effect
+	if err := db.Where("kind = ? AND key = ?", kind, key).First(&row).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := ParkEffect(ctx, db, row.ID, "boom"); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Model(&model.Effect{}).Where("id = ?", row.ID).
+		UpdateColumns(map[string]any{"updated_at": at}).Error; err != nil {
+		t.Fatal(err)
+	}
+	return row.ID
+}
+
+// 重放要真的把它送回可执行面：行变成「attempts=0 / not_before=now / last_error 空」，
+// 且能被 ClaimDueEffects 当场认领——只改列却不认领，等于重放了个寂寞。
+func TestRequeueDeadLettersResetsAndBecomesClaimable(t *testing.T) {
+	db, ctx := repoFixture(t)
+	id := seedDeadLetter(t, db, ctx, "push", "dead-1", time.Now())
+	now := time.Now()
+	n, err := RequeueDeadLetters(ctx, db, []uint64{id}, now)
+	if err != nil || n != 1 {
+		t.Fatalf("重放: n=%d err=%v", n, err)
+	}
+	var row model.Effect
+	if err := db.First(&row, id).Error; err != nil {
+		t.Fatal(err)
+	}
+	if row.Attempts != 0 {
+		t.Fatalf("重放必须清零 attempts（否则立刻再次死信）: %d", row.Attempts)
+	}
+	if row.LastError != "" {
+		t.Fatalf("重放必须清掉上次错误: %q", row.LastError)
+	}
+	if row.NotBefore.After(now.Add(time.Second)) {
+		t.Fatalf("not_before 应回到 now: %s", row.NotBefore)
+	}
+	rows, err := ClaimDueEffects(ctx, db, "push", 10, time.Minute)
+	if err != nil || len(rows) != 1 {
+		t.Fatalf("重放后必须立刻可被认领: n=%d err=%v", len(rows), err)
+	}
+}
+
+// 安全边界：只对死信行生效。在途行（租约时刻）与退避行（退避时刻）的 not_before
+// 都远小于哨兵 ⇒ 即便调用方错传 id 也不得重置——重置在途行会让另一副本重复执行，
+// 重置退避行会把「等一等再来」变成「立刻轰炸」。
+func TestRequeueDeadLettersRefusesLiveRows(t *testing.T) {
+	db, ctx := repoFixture(t)
+	// 按 id 操作（不按 key 过滤）：夹具要无可争议，判据才落在「守卫是否生效」上。
+	if err := EnqueueEffect(ctx, db, "push", "in-flight", "{}"); err != nil {
+		t.Fatal(err)
+	}
+	if err := EnqueueEffect(ctx, db, "push", "backoff", "{}"); err != nil {
+		t.Fatal(err)
+	}
+	var all []model.Effect
+	if err := db.Order("id").Find(&all).Error; err != nil {
+		t.Fatal(err)
+	}
+	if len(all) != 2 || all[0].ID == 0 || all[1].ID == 0 {
+		t.Fatalf("夹具没造出两行: %+v", all)
+	}
+	liveID, backID := all[0].ID, all[1].ID
+	lease := time.Now().Add(time.Minute)
+	backoff := time.Now().Add(30 * time.Second)
+	if err := db.Model(&model.Effect{}).Where("id = ?", liveID).
+		UpdateColumns(map[string]any{"not_before": lease, "attempts": 1}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Model(&model.Effect{}).Where("id = ?", backID).
+		UpdateColumns(map[string]any{"not_before": backoff, "attempts": 2}).Error; err != nil {
+		t.Fatal(err)
+	}
+	n, err := RequeueDeadLetters(ctx, db, []uint64{liveID, backID}, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n != 0 {
+		t.Fatalf("在途/退避行不得被重放，实得 %d 行", n)
+	}
+	var after model.Effect
+	if err := db.First(&after, liveID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if after.Attempts != 1 || !after.NotBefore.Equal(lease) {
+		t.Fatalf("在途行被改动了: %+v", after)
+	}
+	// 复用 after 前必须清掉主键：gorm 会把 dest 已有的主键并进查询条件，
+	// 于是 Second(First) 会变成 id=liveID AND id=backID ⇒ record not found。
+	after = model.Effect{}
+	if err := db.First(&after, backID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if after.Attempts != 2 || !after.NotBefore.Equal(backoff) {
+		t.Fatalf("退避行被改动了: %+v", after)
+	}
+}
+
+// 指定 id 时只重放指定的那些；ids 为空才是全量。
+func TestRequeueDeadLettersOnlySelectedIDs(t *testing.T) {
+	db, ctx := repoFixture(t)
+	a := seedDeadLetter(t, db, ctx, "push", "dead-a", time.Now())
+	b := seedDeadLetter(t, db, ctx, "push", "dead-b", time.Now())
+	n, err := RequeueDeadLetters(ctx, db, []uint64{a}, time.Now())
+	if err != nil || n != 1 {
+		t.Fatalf("指定 id 重放: n=%d err=%v", n, err)
+	}
+	var ra, rb model.Effect
+	if err := db.First(&ra, a).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.First(&rb, b).Error; err != nil {
+		t.Fatal(err)
+	}
+	if ra.Attempts != 0 {
+		t.Fatalf("指定行应被重放: %+v", ra)
+	}
+	if rb.Attempts == 0 || !rb.NotBefore.Equal(model.EffectDeadLetter) {
+		t.Fatalf("未指定的行不得被重放: %+v", rb)
+	}
+}
+
+// ids 为空 = 全部死信行；普通行（未死信）一律不动。
+func TestRequeueDeadLettersAllWhenNoIDs(t *testing.T) {
+	db, ctx := repoFixture(t)
+	seedDeadLetter(t, db, ctx, "push", "dead-x", time.Now())
+	seedDeadLetter(t, db, ctx, "push", "dead-y", time.Now())
+	if err := EnqueueEffect(ctx, db, "push", "live-z", "{}"); err != nil {
+		t.Fatal(err)
+	}
+	n, err := RequeueDeadLetters(ctx, db, nil, time.Now())
+	if err != nil || n != 2 {
+		t.Fatalf("全量重放: n=%d err=%v", n, err)
+	}
+	var live model.Effect
+	if err := db.Where("key = ?", "live-z").First(&live).Error; err != nil {
+		t.Fatal(err)
+	}
+	if live.Attempts != 0 || live.NotBefore.After(time.Now().Add(time.Second)) {
+		t.Fatalf("普通行本来就在可执行面，全量重放不该动它: %+v", live)
+	}
+}
+
+// 清单与统计同口径：只列死信行、按 updated_at 倒序、limit 生效、ids 可过滤。
+func TestListDeadLetterEffectsFiltersOrdersAndLimits(t *testing.T) {
+	db, ctx := repoFixture(t)
+	base := time.Now().Add(-time.Hour)
+	old := seedDeadLetter(t, db, ctx, "push", "d-old", base)
+	mid := seedDeadLetter(t, db, ctx, "push", "d-mid", base.Add(10*time.Minute))
+	newest := seedDeadLetter(t, db, ctx, "push", "d-new", base.Add(20*time.Minute))
+	if err := EnqueueEffect(ctx, db, "push", "alive", "{}"); err != nil {
+		t.Fatal(err)
+	}
+
+	rows, err := ListDeadLetterEffects(ctx, db, nil, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rows) != 3 {
+		t.Fatalf("只列死信行（普通行不算）: %d", len(rows))
+	}
+	if rows[0].ID != newest || rows[1].ID != mid || rows[2].ID != old {
+		t.Fatalf("应按 updated_at 倒序: %d %d %d", rows[0].ID, rows[1].ID, rows[2].ID)
+	}
+
+	limited, err := ListDeadLetterEffects(ctx, db, nil, 2)
+	if err != nil || len(limited) != 2 {
+		t.Fatalf("limit 生效: n=%d err=%v", len(limited), err)
+	}
+
+	only, err := ListDeadLetterEffects(ctx, db, []uint64{mid}, 0)
+	if err != nil || len(only) != 1 || only[0].ID != mid {
+		t.Fatalf("ids 过滤: %+v err=%v", only, err)
 	}
 }

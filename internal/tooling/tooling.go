@@ -26,6 +26,7 @@ import (
 	"git.enjoye.top/enjoydream/bianque/internal/tooling/configref"
 	"git.enjoye.top/enjoydream/bianque/internal/tooling/decisioncheck"
 	"git.enjoye.top/enjoydream/bianque/internal/tooling/deploy"
+	"git.enjoye.top/enjoydream/bianque/internal/tooling/effectctl"
 	"git.enjoye.top/enjoydream/bianque/internal/tooling/eventcheck"
 	"git.enjoye.top/enjoydream/bianque/internal/tooling/eventgen"
 	"git.enjoye.top/enjoydream/bianque/internal/tooling/guardcheck"
@@ -57,6 +58,7 @@ var tools = []tool{
 	{"ragbench", "知识检索对拍基准（sparse TF-IDF vs dense Milvus vs hybrid RRF）", ragbench.Main},
 	{"kbclean", "知识库 e2e/mock 残留清点与清理（含 Milvus 定点删）", kbclean.Main},
 	{"chain-migrate", "链模板模型迁移（v2 树 → v3 图；缺省 dry-run，--apply 才写库；幂等可重跑）", chainmigrate.Main},
+	{"effectctl", "副作用队列死信清单与人工重放（缺省只读 list；requeue 需 --id/--all 且 --apply 才写库）", effectctl.Main},
 	{"ts-gen", "thrift IDL → 前端 TS 类型生成（--check 只查漂移不落盘）", tsgen.Main},
 	{"event-check", "事件载荷字面量门禁（裸 map[string]any 只准出现在 internal/engine/events）", eventcheck.Main},
 	{"event-gen", "事件词汇表生成（internal/engine/events → web/src/types/eventkinds.ts；--check 只查漂移）", eventgen.Main},

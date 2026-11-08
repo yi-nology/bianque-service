@@ -185,3 +185,50 @@ func EffectStats(ctx context.Context, db *gorm.DB, kinds []string, now time.Time
 	}
 	return out, nil
 }
+
+// ListDeadLetterEffects 死信行清单（排障 / 运维面）：updated_at 倒序；ids 空=全部，
+// limit<=0=不限。
+//
+// 判据与 EffectStats 的 DeadLetter 同口径（not_before >= 哨兵）：两处口径一旦分叉，
+// 就会出现「统计说有 3 条、清单一条也列不出来」——排障时最拖人的正是这种自相矛盾。
+func ListDeadLetterEffects(ctx context.Context, db *gorm.DB, ids []uint64, limit int) ([]model.Effect, error) {
+	if db == nil {
+		return nil, nil
+	}
+	q := db.WithContext(ctx).Where("not_before >= ?", model.EffectDeadLetter)
+	if len(ids) > 0 {
+		q = q.Where("id IN ?", ids)
+	}
+	q = q.Order("updated_at desc")
+	if limit > 0 {
+		q = q.Limit(limit)
+	}
+	var rows []model.Effect
+	err := q.Find(&rows).Error
+	return rows, err
+}
+
+// RequeueDeadLetters 人工重放死信：attempts 清零、not_before=now、清空 last_error。
+// 返回真正被重置的行数。ids 空=全部死信行。
+//
+// **只对死信行生效**，这是本函数唯一的安全边界：在途行的 not_before 是租约时刻、
+// 退避中的行是退避时刻，两者都远小于哨兵，于是调用方即便错传 id 也不会被重置——
+// 重置在途行会让另一副本重复执行，重置退避行会把「等一等再来」变成「立刻轰炸」。
+// 「留行不删」的用意正是可以重放：没有这条出口，死信就只是一块墓碑。
+func RequeueDeadLetters(ctx context.Context, db *gorm.DB, ids []uint64, now time.Time) (int64, error) {
+	if db == nil {
+		return 0, nil
+	}
+	q := db.WithContext(ctx).Model(&model.Effect{}).Where("not_before >= ?", model.EffectDeadLetter)
+	if len(ids) > 0 {
+		q = q.Where("id IN ?", ids)
+	}
+	// UpdateColumns 不走钩子，updated_at 必须显式写（与 DeferEffect/ParkEffect 同形）。
+	res := q.UpdateColumns(map[string]any{
+		"attempts":   0,
+		"not_before": now,
+		"last_error": "",
+		"updated_at": now,
+	})
+	return res.RowsAffected, res.Error
+}

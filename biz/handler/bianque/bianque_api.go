@@ -143,6 +143,37 @@ func CreateSession(ctx context.Context, c *app.RequestContext) {
 	mw.SuccessResp(c, &session.CreateSessionView{SessionID: sess.SessionID, CaseID: sess.CaseID})
 }
 
+// buildSessionView 会话视图装配（GetSession 与 GetSessionSnapshot **共用单源**）。
+//
+// 为什么必须抽出来：快照的 session 字段要与 GET /sessions/:id 逐字段相等，复制一份
+// 必然漂移——P1 已吃过「两处生产点文案不一致＝至少一处漏判」的亏，这里是同一个坑的
+// 另一面（两处装配点不一致＝至少一处少字段）。steps 不在本函数内，调用方各自转。
+func buildSessionView(ctx context.Context, c *app.RequestContext, sess *model.Session) *session.SessionView {
+	view := toSessionView(sess)
+	// 终报受众分档（批次一百四十三）：view=summary 且带协议投影时服务端重渲染摘要档，
+	// 存量前端零感知（同字段同形态，内容按请求切换）。
+	applyReportView(view, sess, string(c.Query("view")))
+	if tgt, gerr := deps.Sessions.GetGoal(ctx, sess.SessionID); gerr == nil && tgt != nil {
+		// 目标驻留状态随详情下发（P3-1；paused 也算有目标——前端显示「已暂停」）。
+		view.GoalStatus = tgt.Status
+		view.GoalIteration = int32(tgt.Iteration)
+		view.GoalNextAction = tgt.NextAction
+	}
+	// 对话模式（Composer 模式切换器与会话头模式标签）由 toSessionView 统一带出，
+	// 此处不再重复赋值——两处赋值＝两处漂移面。
+	// 目标反问待确认卡数据随详情下发（批次一百三十八）：前端渲染可点选选项卡；
+	// pending_options 为 JSON 数组串（[{label,target}]），前端解析；空=无待确认。
+	view.PendingQuestion = sess.PendingQuestion
+	view.PendingOptions = sess.PendingOptions
+	// 跨轮记忆面随详情下发（批次三十六）：摘要与保留近轮结论条数，前端头部「记忆」
+	// 标签渲染；无折叠行=零值（尚未折叠过）。
+	if row, merr := deps.Sessions.SessionMemory(ctx, sess.SessionID); merr == nil && row != nil {
+		view.MemorySummary = row.Summary
+		view.MemoryPendings = int32(len(repo.SessionCompactPendings(row)))
+	}
+	return view
+}
+
 // GetSession .
 // @router /api/v1/sessions/:session_id [GET]
 func GetSession(ctx context.Context, c *app.RequestContext) {
@@ -159,29 +190,10 @@ func GetSession(ctx context.Context, c *app.RequestContext) {
 		mw.Fail(ctx, c, err)
 		return
 	}
-	view := toSessionView(sess)
-	// 终报受众分档（批次一百四十三）：view=summary 且带协议投影时服务端重渲染摘要档，
-	// 存量前端零感知（同字段同形态，内容按请求切换）。
-	applyReportView(view, sess, string(c.Query("view")))
-	if tgt, gerr := deps.Sessions.GetGoal(ctx, req.SessionID); gerr == nil && tgt != nil {
-		// 目标驻留状态随详情下发（P3-1；paused 也算有目标——前端显示「已暂停」）。
-		view.GoalStatus = tgt.Status
-		view.GoalIteration = int32(tgt.Iteration)
-		view.GoalNextAction = tgt.NextAction
-	}
-	// 对话模式随详情下发（批次四十）：Composer 模式切换器与会话头模式标签渲染。
-	view.ConvMode = sess.ConvMode
-	// 目标反问待确认卡数据随详情下发（批次一百三十八）：前端渲染可点选选项卡；
-	// pending_options 为 JSON 数组串（[{label,target}]），前端解析；空=无待确认。
-	view.PendingQuestion = sess.PendingQuestion
-	view.PendingOptions = sess.PendingOptions
-	// 跨轮记忆面随详情下发（批次三十六）：摘要与保留近轮结论条数，前端头部「记忆」
-	// 标签渲染；无折叠行=零值（尚未折叠过）。
-	if row, merr := deps.Sessions.SessionMemory(ctx, req.SessionID); merr == nil && row != nil {
-		view.MemorySummary = row.Summary
-		view.MemoryPendings = int32(len(repo.SessionCompactPendings(row)))
-	}
-	mw.SuccessResp(c, &session.SessionDetailView{Session: view, Steps: toStepViews(steps)})
+	mw.SuccessResp(c, &session.SessionDetailView{
+		Session: buildSessionView(ctx, c, sess),
+		Steps:   toStepViews(steps),
+	})
 }
 
 // InjectInput .
@@ -1402,11 +1414,7 @@ func ListApprovals(ctx context.Context, c *app.RequestContext) {
 		mw.Fail(ctx, c, err)
 		return
 	}
-	resp := &approval.ApprovalListView{Items: make([]*approval.ApprovalView, 0, len(rows)), Total: total}
-	for i := range rows {
-		resp.Items = append(resp.Items, toApprovalView(&rows[i]))
-	}
-	mw.SuccessResp(c, resp)
+	mw.SuccessResp(c, &approval.ApprovalListView{Items: toApprovalViews(rows), Total: total})
 }
 
 // GetOverview 平台总览聚合（控制台仪表盘）：DB 面失败上抛；资产面单面降级（degraded 留痕）。
@@ -6317,4 +6325,32 @@ func ListStaleChainImpacts(ctx context.Context, c *app.RequestContext) {
 		})
 	}
 	mw.SuccessResp(c, &chain.StaleChainImpactsView{Impacts: out})
+}
+
+// GetSessionSnapshot .
+// @router /api/v1/sessions/:session_id/snapshot [GET]
+//
+// 首屏事实一次给齐（会话 + 环节 + 审批 + 事件游标）：前端据此水合后以
+// last_event_id 作 SSE 起点，首屏不再翻最多 10 页事件（5000 条），审批卡也不再
+// 依赖 approval_requested 事件先到达——**零事件回放时审批卡仍可见**。
+func GetSessionSnapshot(ctx context.Context, c *app.RequestContext) {
+	var req session.GetSessionEventsReq
+	if !bindReq(c, &req, "请求参数非法") {
+		return
+	}
+	if !sessGuard(ctx, c, req.SessionID) {
+		return
+	}
+
+	snap, err := deps.Sessions.Snapshot(ctx, req.SessionID)
+	if err != nil {
+		mw.Fail(ctx, c, err)
+		return
+	}
+	mw.SuccessResp(c, &session.SessionSnapshotView{
+		Session:     buildSessionView(ctx, c, &snap.Session),
+		Steps:       toStepViews(snap.Steps),
+		Approvals:   toApprovalViews(snap.Approvals),
+		LastEventID: int64(snap.LastEventID),
+	})
 }

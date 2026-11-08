@@ -1,6 +1,8 @@
 // session.thrift — 会话域契约：会话/环节视图、创建/注入/取消、事件流、案例报告、目标机预检
 // （拆分自 bianque.thrift；包名=文件名，见 bianque.thrift 头注）。
 
+include "approval.thrift"
+
 // ── 会话视图 ──
 
 struct SessionView {
@@ -93,6 +95,20 @@ struct StepView {
 struct SessionDetailView {
     1: SessionView session        (api.json="session")
     2: list<StepView> steps       (api.json="steps")
+}
+
+// SessionSnapshotView 首屏快照（批次五百一十 P2）：一次请求给齐渲染所需全部事实，
+// 替代「getSession + 审批列表 + 报告」三到四次往返，且**不依赖事件回放**
+// （长会话审批事件可能早已被窗口裁掉/从未落库）。
+struct SessionSnapshotView {
+    1: SessionView session              (api.json="session")
+    2: list<StepView> steps             (api.json="steps")
+    // 会话内全部审批（不分状态、created_at 升序）。终报不在此重复：
+    // session.final_report 已是唯一事实（设计稿 §5.1 的 report_md 字段已勘误删除）。
+    3: list<approval.ApprovalView> approvals (api.json="approvals")
+    // 增量游标 = 查询时刻该会话最大事件 id（0=尚无事件）。前端以它作 SSE 起点
+    // （after=last_event_id）；SSE 是回放式的，故快照之后产生的事件不会丢。
+    4: i64 last_event_id (api.json="last_event_id")
 }
 
 struct SessionSummaryView {

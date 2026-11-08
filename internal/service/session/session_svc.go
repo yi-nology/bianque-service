@@ -597,6 +597,38 @@ func (s *SessionSvc) Fork(ctx context.Context, sessionID, input string, v identi
 	return forked, nil
 }
 
+// SnapshotBundle 会话首屏快照：一次装配前端渲染首屏所需的全部事实。
+type SnapshotBundle struct {
+	Session     model.Session
+	Steps       []model.CaseStep
+	Approvals   []model.Approval
+	LastEventID uint64
+}
+
+// Snapshot 首屏事实一次给齐（session / steps / approvals / 事件游标）。
+// 与 Get 的区别：Get 只给 session+steps，审批要前端另发请求——而且过去只能靠事件
+// 回放里抓 approval_requested 再逐条补详情（长会话的审批事件可能已被保留窗口裁掉）。
+// 快照把审批与游标一并给出：首屏请求数 3~4 → 1，且**零事件回放时审批卡仍可见**
+// （设计稿 §10-P2 硬验收项）。
+//
+// 装配复用 Get，不复制 session/steps 的取数逻辑；会话不存在时返回与 Get 同款错误
+// （前端 404 分支不变）。
+func (s *SessionSvc) Snapshot(ctx context.Context, sessionID string) (*SnapshotBundle, error) {
+	sess, steps, err := s.Get(ctx, sessionID)
+	if err != nil {
+		return nil, err
+	}
+	approvals, err := repo.ListApprovalsBySession(ctx, s.db, sessionID)
+	if err != nil {
+		return nil, err
+	}
+	lastID, err := repo.MaxSessionEventID(ctx, s.db, sessionID)
+	if err != nil {
+		return nil, err
+	}
+	return &SnapshotBundle{Session: *sess, Steps: steps, Approvals: approvals, LastEventID: lastID}, nil
+}
+
 // Get 会话详情 + 环节列表。
 func (s *SessionSvc) Get(ctx context.Context, sessionID string) (*model.Session, []model.CaseStep, error) {
 	sess, err := repo.GetSession(ctx, s.db, sessionID)

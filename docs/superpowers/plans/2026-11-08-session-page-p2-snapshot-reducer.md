@@ -25,6 +25,12 @@
    在协议上就**不会丢**：快照之后产生的事件 id 必然 > `last_event_id`。先订阅反而要写
    去重合并，多一条易错的路径。P2 采用「先快照、后订阅」，并把这条理由写进 hook 注释。
 
+## 实施勘误（对本计划自身，执行后回填）
+
+1. **`MaxEventID` 名字已被占用**：`internal/repo/repo_event.go` 已有 `MaxEventID(ctx, db)`（全表最大，SSE 全局尾随游标用），Go 无重载 ⇒ 本计划的会话版落地为 **`MaxSessionEventID(ctx, db, sessionID)`**。语义上也**不能**复用它：契约是「该会话最后一条」，全表最大会把别的会话进度算成游标（前端 `after=` 订阅虽不丢事件，但字段含义错了）。
+2. **`conv_mode` 的赋值是冗余的**：`toSessionView` 已经拷贝 `ConvMode`，`GetSession` 里那行重复赋值被删掉（两处赋值＝两处漂移面）。其余四个（`goal_*` / `pending_*` / `memory_*`）`toSessionView` 不带，仍由 `buildSessionView` 补——**这几个字段各测一条绝对断言**，因为「两个端点都走同一个 builder」的 DeepEqual 只能证明一致、**证不出 builder 少填**（少填时两边一起少填，照样相等；已用变异验证）。
+3. **`ListStepsBySession` 的 Select 列表不含 `session_id`**：契约就是不回该列，所以快照的环节隔离只能按「条数 + 内容」判，不能断言 `steps[i].SessionID`。
+
 ## 任务分解（10 个，逐个提交）
 
 ### Task 1：IDL — `SessionSnapshotView` + `GetSessionSnapshot`

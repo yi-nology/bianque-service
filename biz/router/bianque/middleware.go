@@ -1412,3 +1412,8 @@ func _liststalechainimpactsMw() []app.HandlerFunc {
 	// your code...
 	return nil
 }
+
+func _getsessionsnapshotMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}

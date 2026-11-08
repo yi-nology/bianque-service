@@ -125,6 +125,8 @@ type BianqueAPI interface {
 	CreateSession(ctx context.Context, req *session.CreateSessionReq) (r *session.CreateSessionView, err error)
 	// 会话详情（含环节树）
 	GetSession(ctx context.Context, req *session.GetSessionEventsReq) (r *session.SessionDetailView, err error)
+
+	GetSessionSnapshot(ctx context.Context, req *session.GetSessionEventsReq) (r *session.SessionSnapshotView, err error)
 	// 注入输入（多轮续跑；终态会话可重新触发）
 	InjectInput(ctx context.Context, req *session.InjectInputReq) (r *session.InjectInputView, err error)
 	// 事件流（SSE 流式——handler 体手写，不经生成 resp 序列化）
@@ -873,6 +875,15 @@ func (p *BianqueAPIClient) GetSession(ctx context.Context, req *session.GetSessi
 	_args.Req = req
 	var _result BianqueAPIGetSessionResult
 	if err = p.Client_().Call(ctx, "GetSession", &_args, &_result); err != nil {
+		return
+	}
+	return _result.GetSuccess(), nil
+}
+func (p *BianqueAPIClient) GetSessionSnapshot(ctx context.Context, req *session.GetSessionEventsReq) (r *session.SessionSnapshotView, err error) {
+	var _args BianqueAPIGetSessionSnapshotArgs
+	_args.Req = req
+	var _result BianqueAPIGetSessionSnapshotResult
+	if err = p.Client_().Call(ctx, "GetSessionSnapshot", &_args, &_result); err != nil {
 		return
 	}
 	return _result.GetSuccess(), nil
@@ -2405,6 +2416,7 @@ func NewBianqueAPIProcessor(handler BianqueAPI) *BianqueAPIProcessor {
 	self.AddToProcessorMap("ListSessions", &bianqueAPIProcessorListSessions{handler: handler})
 	self.AddToProcessorMap("CreateSession", &bianqueAPIProcessorCreateSession{handler: handler})
 	self.AddToProcessorMap("GetSession", &bianqueAPIProcessorGetSession{handler: handler})
+	self.AddToProcessorMap("GetSessionSnapshot", &bianqueAPIProcessorGetSessionSnapshot{handler: handler})
 	self.AddToProcessorMap("InjectInput", &bianqueAPIProcessorInjectInput{handler: handler})
 	self.AddToProcessorMap("GetSessionEvents", &bianqueAPIProcessorGetSessionEvents{handler: handler})
 	self.AddToProcessorMap("CancelSession", &bianqueAPIProcessorCancelSession{handler: handler})
@@ -4446,6 +4458,54 @@ func (p *bianqueAPIProcessorGetSession) Process(ctx context.Context, seqId int32
 		result.Success = retval
 	}
 	if err2 = oprot.WriteMessageBegin("GetSession", thrift.REPLY, seqId); err2 != nil {
+		err = err2
+	}
+	if err2 = result.Write(oprot); err == nil && err2 != nil {
+		err = err2
+	}
+	if err2 = oprot.WriteMessageEnd(); err == nil && err2 != nil {
+		err = err2
+	}
+	if err2 = oprot.Flush(ctx); err == nil && err2 != nil {
+		err = err2
+	}
+	if err != nil {
+		return
+	}
+	return true, err
+}
+
+type bianqueAPIProcessorGetSessionSnapshot struct {
+	handler BianqueAPI
+}
+
+func (p *bianqueAPIProcessorGetSessionSnapshot) Process(ctx context.Context, seqId int32, iprot, oprot thrift.TProtocol) (success bool, err thrift.TException) {
+	args := BianqueAPIGetSessionSnapshotArgs{}
+	if err = args.Read(iprot); err != nil {
+		iprot.ReadMessageEnd()
+		x := thrift.NewTApplicationException(thrift.PROTOCOL_ERROR, err.Error())
+		oprot.WriteMessageBegin("GetSessionSnapshot", thrift.EXCEPTION, seqId)
+		x.Write(oprot)
+		oprot.WriteMessageEnd()
+		oprot.Flush(ctx)
+		return false, err
+	}
+
+	iprot.ReadMessageEnd()
+	var err2 error
+	result := BianqueAPIGetSessionSnapshotResult{}
+	var retval *session.SessionSnapshotView
+	if retval, err2 = p.handler.GetSessionSnapshot(ctx, args.Req); err2 != nil {
+		x := thrift.NewTApplicationException(thrift.INTERNAL_ERROR, "Internal error processing GetSessionSnapshot: "+err2.Error())
+		oprot.WriteMessageBegin("GetSessionSnapshot", thrift.EXCEPTION, seqId)
+		x.Write(oprot)
+		oprot.WriteMessageEnd()
+		oprot.Flush(ctx)
+		return true, err2
+	} else {
+		result.Success = retval
+	}
+	if err2 = oprot.WriteMessageBegin("GetSessionSnapshot", thrift.REPLY, seqId); err2 != nil {
 		err = err2
 	}
 	if err2 = result.Write(oprot); err == nil && err2 != nil {
@@ -23431,6 +23491,300 @@ func (p *BianqueAPIGetSessionResult) String() string {
 		return "<nil>"
 	}
 	return fmt.Sprintf("BianqueAPIGetSessionResult(%+v)", *p)
+
+}
+
+type BianqueAPIGetSessionSnapshotArgs struct {
+	Req *session.GetSessionEventsReq `thrift:"req,1"`
+}
+
+func NewBianqueAPIGetSessionSnapshotArgs() *BianqueAPIGetSessionSnapshotArgs {
+	return &BianqueAPIGetSessionSnapshotArgs{}
+}
+
+func (p *BianqueAPIGetSessionSnapshotArgs) InitDefault() {
+}
+
+var BianqueAPIGetSessionSnapshotArgs_Req_DEFAULT *session.GetSessionEventsReq
+
+func (p *BianqueAPIGetSessionSnapshotArgs) GetReq() (v *session.GetSessionEventsReq) {
+	if !p.IsSetReq() {
+		return BianqueAPIGetSessionSnapshotArgs_Req_DEFAULT
+	}
+	return p.Req
+}
+
+var fieldIDToName_BianqueAPIGetSessionSnapshotArgs = map[int16]string{
+	1: "req",
+}
+
+func (p *BianqueAPIGetSessionSnapshotArgs) IsSetReq() bool {
+	return p.Req != nil
+}
+
+func (p *BianqueAPIGetSessionSnapshotArgs) Read(iprot thrift.TProtocol) (err error) {
+
+	var fieldTypeId thrift.TType
+	var fieldId int16
+
+	if _, err = iprot.ReadStructBegin(); err != nil {
+		goto ReadStructBeginError
+	}
+
+	for {
+		_, fieldTypeId, fieldId, err = iprot.ReadFieldBegin()
+		if err != nil {
+			goto ReadFieldBeginError
+		}
+		if fieldTypeId == thrift.STOP {
+			break
+		}
+
+		switch fieldId {
+		case 1:
+			if fieldTypeId == thrift.STRUCT {
+				if err = p.ReadField1(iprot); err != nil {
+					goto ReadFieldError
+				}
+			} else if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		default:
+			if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		}
+		if err = iprot.ReadFieldEnd(); err != nil {
+			goto ReadFieldEndError
+		}
+	}
+	if err = iprot.ReadStructEnd(); err != nil {
+		goto ReadStructEndError
+	}
+
+	return nil
+ReadStructBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T read struct begin error: ", p), err)
+ReadFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T read field %d begin error: ", p, fieldId), err)
+ReadFieldError:
+	return thrift.PrependError(fmt.Sprintf("%T read field %d '%s' error: ", p, fieldId, fieldIDToName_BianqueAPIGetSessionSnapshotArgs[fieldId]), err)
+SkipFieldError:
+	return thrift.PrependError(fmt.Sprintf("%T field %d skip type %d error: ", p, fieldId, fieldTypeId), err)
+
+ReadFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T read field end error", p), err)
+ReadStructEndError:
+	return thrift.PrependError(fmt.Sprintf("%T read struct end error: ", p), err)
+}
+
+func (p *BianqueAPIGetSessionSnapshotArgs) ReadField1(iprot thrift.TProtocol) error {
+	_field := session.NewGetSessionEventsReq()
+	if err := _field.Read(iprot); err != nil {
+		return err
+	}
+	p.Req = _field
+	return nil
+}
+
+func (p *BianqueAPIGetSessionSnapshotArgs) Write(oprot thrift.TProtocol) (err error) {
+	var fieldId int16
+	if err = oprot.WriteStructBegin("GetSessionSnapshot_args"); err != nil {
+		goto WriteStructBeginError
+	}
+	if p != nil {
+		if err = p.writeField1(oprot); err != nil {
+			fieldId = 1
+			goto WriteFieldError
+		}
+	}
+	if err = oprot.WriteFieldStop(); err != nil {
+		goto WriteFieldStopError
+	}
+	if err = oprot.WriteStructEnd(); err != nil {
+		goto WriteStructEndError
+	}
+	return nil
+WriteStructBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write struct begin error: ", p), err)
+WriteFieldError:
+	return thrift.PrependError(fmt.Sprintf("%T write field %d error: ", p, fieldId), err)
+WriteFieldStopError:
+	return thrift.PrependError(fmt.Sprintf("%T write field stop error: ", p), err)
+WriteStructEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write struct end error: ", p), err)
+}
+
+func (p *BianqueAPIGetSessionSnapshotArgs) writeField1(oprot thrift.TProtocol) (err error) {
+	if err = oprot.WriteFieldBegin("req", thrift.STRUCT, 1); err != nil {
+		goto WriteFieldBeginError
+	}
+	if err := p.Req.Write(oprot); err != nil {
+		return err
+	}
+	if err = oprot.WriteFieldEnd(); err != nil {
+		goto WriteFieldEndError
+	}
+	return nil
+WriteFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 1 begin error: ", p), err)
+WriteFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 1 end error: ", p), err)
+}
+
+func (p *BianqueAPIGetSessionSnapshotArgs) String() string {
+	if p == nil {
+		return "<nil>"
+	}
+	return fmt.Sprintf("BianqueAPIGetSessionSnapshotArgs(%+v)", *p)
+
+}
+
+type BianqueAPIGetSessionSnapshotResult struct {
+	Success *session.SessionSnapshotView `thrift:"success,0,optional"`
+}
+
+func NewBianqueAPIGetSessionSnapshotResult() *BianqueAPIGetSessionSnapshotResult {
+	return &BianqueAPIGetSessionSnapshotResult{}
+}
+
+func (p *BianqueAPIGetSessionSnapshotResult) InitDefault() {
+}
+
+var BianqueAPIGetSessionSnapshotResult_Success_DEFAULT *session.SessionSnapshotView
+
+func (p *BianqueAPIGetSessionSnapshotResult) GetSuccess() (v *session.SessionSnapshotView) {
+	if !p.IsSetSuccess() {
+		return BianqueAPIGetSessionSnapshotResult_Success_DEFAULT
+	}
+	return p.Success
+}
+
+var fieldIDToName_BianqueAPIGetSessionSnapshotResult = map[int16]string{
+	0: "success",
+}
+
+func (p *BianqueAPIGetSessionSnapshotResult) IsSetSuccess() bool {
+	return p.Success != nil
+}
+
+func (p *BianqueAPIGetSessionSnapshotResult) Read(iprot thrift.TProtocol) (err error) {
+
+	var fieldTypeId thrift.TType
+	var fieldId int16
+
+	if _, err = iprot.ReadStructBegin(); err != nil {
+		goto ReadStructBeginError
+	}
+
+	for {
+		_, fieldTypeId, fieldId, err = iprot.ReadFieldBegin()
+		if err != nil {
+			goto ReadFieldBeginError
+		}
+		if fieldTypeId == thrift.STOP {
+			break
+		}
+
+		switch fieldId {
+		case 0:
+			if fieldTypeId == thrift.STRUCT {
+				if err = p.ReadField0(iprot); err != nil {
+					goto ReadFieldError
+				}
+			} else if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		default:
+			if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		}
+		if err = iprot.ReadFieldEnd(); err != nil {
+			goto ReadFieldEndError
+		}
+	}
+	if err = iprot.ReadStructEnd(); err != nil {
+		goto ReadStructEndError
+	}
+
+	return nil
+ReadStructBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T read struct begin error: ", p), err)
+ReadFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T read field %d begin error: ", p, fieldId), err)
+ReadFieldError:
+	return thrift.PrependError(fmt.Sprintf("%T read field %d '%s' error: ", p, fieldId, fieldIDToName_BianqueAPIGetSessionSnapshotResult[fieldId]), err)
+SkipFieldError:
+	return thrift.PrependError(fmt.Sprintf("%T field %d skip type %d error: ", p, fieldId, fieldTypeId), err)
+
+ReadFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T read field end error", p), err)
+ReadStructEndError:
+	return thrift.PrependError(fmt.Sprintf("%T read struct end error: ", p), err)
+}
+
+func (p *BianqueAPIGetSessionSnapshotResult) ReadField0(iprot thrift.TProtocol) error {
+	_field := session.NewSessionSnapshotView()
+	if err := _field.Read(iprot); err != nil {
+		return err
+	}
+	p.Success = _field
+	return nil
+}
+
+func (p *BianqueAPIGetSessionSnapshotResult) Write(oprot thrift.TProtocol) (err error) {
+	var fieldId int16
+	if err = oprot.WriteStructBegin("GetSessionSnapshot_result"); err != nil {
+		goto WriteStructBeginError
+	}
+	if p != nil {
+		if err = p.writeField0(oprot); err != nil {
+			fieldId = 0
+			goto WriteFieldError
+		}
+	}
+	if err = oprot.WriteFieldStop(); err != nil {
+		goto WriteFieldStopError
+	}
+	if err = oprot.WriteStructEnd(); err != nil {
+		goto WriteStructEndError
+	}
+	return nil
+WriteStructBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write struct begin error: ", p), err)
+WriteFieldError:
+	return thrift.PrependError(fmt.Sprintf("%T write field %d error: ", p, fieldId), err)
+WriteFieldStopError:
+	return thrift.PrependError(fmt.Sprintf("%T write field stop error: ", p), err)
+WriteStructEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write struct end error: ", p), err)
+}
+
+func (p *BianqueAPIGetSessionSnapshotResult) writeField0(oprot thrift.TProtocol) (err error) {
+	if p.IsSetSuccess() {
+		if err = oprot.WriteFieldBegin("success", thrift.STRUCT, 0); err != nil {
+			goto WriteFieldBeginError
+		}
+		if err := p.Success.Write(oprot); err != nil {
+			return err
+		}
+		if err = oprot.WriteFieldEnd(); err != nil {
+			goto WriteFieldEndError
+		}
+	}
+	return nil
+WriteFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 0 begin error: ", p), err)
+WriteFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 0 end error: ", p), err)
+}
+
+func (p *BianqueAPIGetSessionSnapshotResult) String() string {
+	if p == nil {
+		return "<nil>"
+	}
+	return fmt.Sprintf("BianqueAPIGetSessionSnapshotResult(%+v)", *p)
 
 }
 

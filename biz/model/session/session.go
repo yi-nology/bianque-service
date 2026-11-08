@@ -4,11 +4,10 @@ package session
 
 import (
 	"fmt"
+	"git.enjoye.top/enjoydream/bianque/biz/model/approval"
 	"github.com/apache/thrift/lib/go/thrift"
 )
 
-// session.thrift — 会话域契约：会话/环节视图、创建/注入/取消、事件流、案例报告、目标机预检
-// （拆分自 bianque.thrift；包名=文件名，见 bianque.thrift 头注）。
 // ── 会话视图 ──
 type SessionView struct {
 	SessionID   string `thrift:"session_id,1" form:"session_id" json:"session_id" query:"session_id"`
@@ -3514,6 +3513,337 @@ func (p *SessionDetailView) String() string {
 		return "<nil>"
 	}
 	return fmt.Sprintf("SessionDetailView(%+v)", *p)
+
+}
+
+// SessionSnapshotView 首屏快照（批次五百一十 P2）：一次请求给齐渲染所需全部事实，
+// 替代「getSession + 审批列表 + 报告」三到四次往返，且**不依赖事件回放**
+// （长会话审批事件可能早已被窗口裁掉/从未落库）。
+type SessionSnapshotView struct {
+	Session *SessionView `thrift:"session,1" form:"session" json:"session" query:"session"`
+	Steps   []*StepView  `thrift:"steps,2,default,list<StepView>" form:"steps" json:"steps" query:"steps"`
+	// 会话内全部审批（不分状态、created_at 升序）。终报不在此重复：
+	// session.final_report 已是唯一事实（设计稿 §5.1 的 report_md 字段已勘误删除）。
+	Approvals []*approval.ApprovalView `thrift:"approvals,3,default,list<approval.ApprovalView>" form:"approvals" json:"approvals" query:"approvals"`
+	// 增量游标 = 查询时刻该会话最大事件 id（0=尚无事件）。前端以它作 SSE 起点
+	// （after=last_event_id）；SSE 是回放式的，故快照之后产生的事件不会丢。
+	LastEventID int64 `thrift:"last_event_id,4" form:"last_event_id" json:"last_event_id" query:"last_event_id"`
+}
+
+func NewSessionSnapshotView() *SessionSnapshotView {
+	return &SessionSnapshotView{}
+}
+
+func (p *SessionSnapshotView) InitDefault() {
+}
+
+var SessionSnapshotView_Session_DEFAULT *SessionView
+
+func (p *SessionSnapshotView) GetSession() (v *SessionView) {
+	if !p.IsSetSession() {
+		return SessionSnapshotView_Session_DEFAULT
+	}
+	return p.Session
+}
+
+func (p *SessionSnapshotView) GetSteps() (v []*StepView) {
+	return p.Steps
+}
+
+func (p *SessionSnapshotView) GetApprovals() (v []*approval.ApprovalView) {
+	return p.Approvals
+}
+
+func (p *SessionSnapshotView) GetLastEventID() (v int64) {
+	return p.LastEventID
+}
+
+var fieldIDToName_SessionSnapshotView = map[int16]string{
+	1: "session",
+	2: "steps",
+	3: "approvals",
+	4: "last_event_id",
+}
+
+func (p *SessionSnapshotView) IsSetSession() bool {
+	return p.Session != nil
+}
+
+func (p *SessionSnapshotView) Read(iprot thrift.TProtocol) (err error) {
+
+	var fieldTypeId thrift.TType
+	var fieldId int16
+
+	if _, err = iprot.ReadStructBegin(); err != nil {
+		goto ReadStructBeginError
+	}
+
+	for {
+		_, fieldTypeId, fieldId, err = iprot.ReadFieldBegin()
+		if err != nil {
+			goto ReadFieldBeginError
+		}
+		if fieldTypeId == thrift.STOP {
+			break
+		}
+
+		switch fieldId {
+		case 1:
+			if fieldTypeId == thrift.STRUCT {
+				if err = p.ReadField1(iprot); err != nil {
+					goto ReadFieldError
+				}
+			} else if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		case 2:
+			if fieldTypeId == thrift.LIST {
+				if err = p.ReadField2(iprot); err != nil {
+					goto ReadFieldError
+				}
+			} else if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		case 3:
+			if fieldTypeId == thrift.LIST {
+				if err = p.ReadField3(iprot); err != nil {
+					goto ReadFieldError
+				}
+			} else if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		case 4:
+			if fieldTypeId == thrift.I64 {
+				if err = p.ReadField4(iprot); err != nil {
+					goto ReadFieldError
+				}
+			} else if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		default:
+			if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		}
+		if err = iprot.ReadFieldEnd(); err != nil {
+			goto ReadFieldEndError
+		}
+	}
+	if err = iprot.ReadStructEnd(); err != nil {
+		goto ReadStructEndError
+	}
+
+	return nil
+ReadStructBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T read struct begin error: ", p), err)
+ReadFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T read field %d begin error: ", p, fieldId), err)
+ReadFieldError:
+	return thrift.PrependError(fmt.Sprintf("%T read field %d '%s' error: ", p, fieldId, fieldIDToName_SessionSnapshotView[fieldId]), err)
+SkipFieldError:
+	return thrift.PrependError(fmt.Sprintf("%T field %d skip type %d error: ", p, fieldId, fieldTypeId), err)
+
+ReadFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T read field end error", p), err)
+ReadStructEndError:
+	return thrift.PrependError(fmt.Sprintf("%T read struct end error: ", p), err)
+}
+
+func (p *SessionSnapshotView) ReadField1(iprot thrift.TProtocol) error {
+	_field := NewSessionView()
+	if err := _field.Read(iprot); err != nil {
+		return err
+	}
+	p.Session = _field
+	return nil
+}
+func (p *SessionSnapshotView) ReadField2(iprot thrift.TProtocol) error {
+	_, size, err := iprot.ReadListBegin()
+	if err != nil {
+		return err
+	}
+	_field := make([]*StepView, 0, size)
+	values := make([]StepView, size)
+	for i := 0; i < size; i++ {
+		_elem := &values[i]
+		_elem.InitDefault()
+
+		if err := _elem.Read(iprot); err != nil {
+			return err
+		}
+
+		_field = append(_field, _elem)
+	}
+	if err := iprot.ReadListEnd(); err != nil {
+		return err
+	}
+	p.Steps = _field
+	return nil
+}
+func (p *SessionSnapshotView) ReadField3(iprot thrift.TProtocol) error {
+	_, size, err := iprot.ReadListBegin()
+	if err != nil {
+		return err
+	}
+	_field := make([]*approval.ApprovalView, 0, size)
+	values := make([]approval.ApprovalView, size)
+	for i := 0; i < size; i++ {
+		_elem := &values[i]
+		_elem.InitDefault()
+
+		if err := _elem.Read(iprot); err != nil {
+			return err
+		}
+
+		_field = append(_field, _elem)
+	}
+	if err := iprot.ReadListEnd(); err != nil {
+		return err
+	}
+	p.Approvals = _field
+	return nil
+}
+func (p *SessionSnapshotView) ReadField4(iprot thrift.TProtocol) error {
+
+	var _field int64
+	if v, err := iprot.ReadI64(); err != nil {
+		return err
+	} else {
+		_field = v
+	}
+	p.LastEventID = _field
+	return nil
+}
+
+func (p *SessionSnapshotView) Write(oprot thrift.TProtocol) (err error) {
+	var fieldId int16
+	if err = oprot.WriteStructBegin("SessionSnapshotView"); err != nil {
+		goto WriteStructBeginError
+	}
+	if p != nil {
+		if err = p.writeField1(oprot); err != nil {
+			fieldId = 1
+			goto WriteFieldError
+		}
+		if err = p.writeField2(oprot); err != nil {
+			fieldId = 2
+			goto WriteFieldError
+		}
+		if err = p.writeField3(oprot); err != nil {
+			fieldId = 3
+			goto WriteFieldError
+		}
+		if err = p.writeField4(oprot); err != nil {
+			fieldId = 4
+			goto WriteFieldError
+		}
+	}
+	if err = oprot.WriteFieldStop(); err != nil {
+		goto WriteFieldStopError
+	}
+	if err = oprot.WriteStructEnd(); err != nil {
+		goto WriteStructEndError
+	}
+	return nil
+WriteStructBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write struct begin error: ", p), err)
+WriteFieldError:
+	return thrift.PrependError(fmt.Sprintf("%T write field %d error: ", p, fieldId), err)
+WriteFieldStopError:
+	return thrift.PrependError(fmt.Sprintf("%T write field stop error: ", p), err)
+WriteStructEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write struct end error: ", p), err)
+}
+
+func (p *SessionSnapshotView) writeField1(oprot thrift.TProtocol) (err error) {
+	if err = oprot.WriteFieldBegin("session", thrift.STRUCT, 1); err != nil {
+		goto WriteFieldBeginError
+	}
+	if err := p.Session.Write(oprot); err != nil {
+		return err
+	}
+	if err = oprot.WriteFieldEnd(); err != nil {
+		goto WriteFieldEndError
+	}
+	return nil
+WriteFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 1 begin error: ", p), err)
+WriteFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 1 end error: ", p), err)
+}
+
+func (p *SessionSnapshotView) writeField2(oprot thrift.TProtocol) (err error) {
+	if err = oprot.WriteFieldBegin("steps", thrift.LIST, 2); err != nil {
+		goto WriteFieldBeginError
+	}
+	if err := oprot.WriteListBegin(thrift.STRUCT, len(p.Steps)); err != nil {
+		return err
+	}
+	for _, v := range p.Steps {
+		if err := v.Write(oprot); err != nil {
+			return err
+		}
+	}
+	if err := oprot.WriteListEnd(); err != nil {
+		return err
+	}
+	if err = oprot.WriteFieldEnd(); err != nil {
+		goto WriteFieldEndError
+	}
+	return nil
+WriteFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 2 begin error: ", p), err)
+WriteFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 2 end error: ", p), err)
+}
+
+func (p *SessionSnapshotView) writeField3(oprot thrift.TProtocol) (err error) {
+	if err = oprot.WriteFieldBegin("approvals", thrift.LIST, 3); err != nil {
+		goto WriteFieldBeginError
+	}
+	if err := oprot.WriteListBegin(thrift.STRUCT, len(p.Approvals)); err != nil {
+		return err
+	}
+	for _, v := range p.Approvals {
+		if err := v.Write(oprot); err != nil {
+			return err
+		}
+	}
+	if err := oprot.WriteListEnd(); err != nil {
+		return err
+	}
+	if err = oprot.WriteFieldEnd(); err != nil {
+		goto WriteFieldEndError
+	}
+	return nil
+WriteFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 3 begin error: ", p), err)
+WriteFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 3 end error: ", p), err)
+}
+
+func (p *SessionSnapshotView) writeField4(oprot thrift.TProtocol) (err error) {
+	if err = oprot.WriteFieldBegin("last_event_id", thrift.I64, 4); err != nil {
+		goto WriteFieldBeginError
+	}
+	if err := oprot.WriteI64(p.LastEventID); err != nil {
+		return err
+	}
+	if err = oprot.WriteFieldEnd(); err != nil {
+		goto WriteFieldEndError
+	}
+	return nil
+WriteFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 4 begin error: ", p), err)
+WriteFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 4 end error: ", p), err)
+}
+
+func (p *SessionSnapshotView) String() string {
+	if p == nil {
+		return "<nil>"
+	}
+	return fmt.Sprintf("SessionSnapshotView(%+v)", *p)
 
 }
 

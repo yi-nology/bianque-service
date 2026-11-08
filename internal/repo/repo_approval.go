@@ -118,6 +118,19 @@ func ListApprovals(ctx context.Context, db *gorm.DB, status, creator string, lim
 	return out, err
 }
 
+// ListApprovalsBySession 会话内全部审批（不分状态，按创建先后升序）。
+// 会话首屏快照用它替代「事件回放里抓 approval_requested 再逐条 getApproval」——
+// 审批是**关系型事实**（bq_approval.session_id 有索引），不该从事件流重建：
+// 长会话的审批事件可能已被保留窗口裁掉（PruneOldEvents），或该单从未产生事件。
+// 不设分页：单会话审批量天然有界（一张审批单对应一次待执行危险动作）。
+func ListApprovalsBySession(ctx context.Context, db *gorm.DB, sessionID string) ([]model.Approval, error) {
+	var out []model.Approval
+	err := db.WithContext(ctx).Model(&model.Approval{}).
+		Where("session_id = ?", sessionID).
+		Order("created_at ASC, id ASC").Find(&out).Error
+	return out, err
+}
+
 // approvalFilters List/Count 共用的条件过滤（空串=不过滤；两入口同口径单源）。
 func approvalFilters(q *gorm.DB, status, creator string) *gorm.DB {
 	if status != "" {

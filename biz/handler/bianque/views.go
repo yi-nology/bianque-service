@@ -114,6 +114,15 @@ func toApprovalView(a *model.Approval) *approval.ApprovalView {
 	}
 }
 
+// toApprovalViews 批量转换（列表与快照共用；不要在半路各写一份循环——两份必然漂移）。
+func toApprovalViews(rows []model.Approval) []*approval.ApprovalView {
+	out := make([]*approval.ApprovalView, 0, len(rows))
+	for i := range rows {
+		out = append(out, toApprovalView(&rows[i]))
+	}
+	return out
+}
+
 // optTime 可空时间 → RFC3339 串（nil 保持 null/缺省）。
 func optTime(t *time.Time) *string {
 	if t == nil {

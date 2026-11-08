@@ -168,6 +168,7 @@ func Register(r *server.Hertz) {
 			_session_id.POST("/share", append(_createsessionshareMw(), bianque.CreateSessionShare)...)
 			_share := _session_id.Group("/share", _shareMw()...)
 			_share.POST("/revoke", append(_revokesessionshareMw(), bianque.RevokeSessionShare)...)
+			_session_id.GET("/snapshot", append(_getsessionsnapshotMw(), bianque.GetSessionSnapshot)...)
 			_session_id.GET("/spills", append(_getsessionspillsMw(), bianque.GetSessionSpills)...)
 			_spills := _session_id.Group("/spills", _spillsMw()...)
 			_spills.GET("/content", append(_getsessionspillcontentMw(), bianque.GetSessionSpillContent)...)

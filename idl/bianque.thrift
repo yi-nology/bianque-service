@@ -134,6 +134,7 @@ service BianqueAPI {
 
     // 会话详情（含环节树）
     session.SessionDetailView GetSession(1: session.GetSessionEventsReq req) (api.get="/api/v1/sessions/:session_id")
+    session.SessionSnapshotView GetSessionSnapshot(1: session.GetSessionEventsReq req) (api.get="/api/v1/sessions/:session_id/snapshot")
 
     // 注入输入（多轮续跑；终态会话可重新触发）
     session.InjectInputView InjectInput(1: session.InjectInputReq req) (api.post="/api/v1/sessions/:session_id/input")

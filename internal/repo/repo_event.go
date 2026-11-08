@@ -35,6 +35,29 @@ func MaxEventID(ctx context.Context, db *gorm.DB) (uint64, error) {
 	}
 }
 
+// MaxSessionEventID 会话当前最大事件 ID（无事件返回 0）。会话首屏快照的增量游标来源：
+// 前端拿它作 SSE 起点（after=此值），因此**不依赖事件回放**即可渲染首屏。
+// 与 MaxEventID 的区别是带 session_id 过滤——契约是「该会话的最后一条」，
+// 用全表最大 id 会把别的会话的进度算进来（语义错，虽然不会丢事件）。
+// 单列聚合不读事件行：长会话（万级事件）下与 ListEvents 的代价差两个数量级。
+func MaxSessionEventID(ctx context.Context, db *gorm.DB, sessionID string) (uint64, error) {
+	var max any
+	err := db.WithContext(ctx).Raw(
+		"SELECT MAX(id) FROM "+model.Event{}.TableName()+" WHERE session_id = ?", sessionID,
+	).Row().Scan(&max)
+	if err != nil || max == nil {
+		return 0, err
+	}
+	switch v := max.(type) {
+	case int64:
+		return uint64(v), nil
+	case uint64:
+		return v, nil
+	default:
+		return 0, fmt.Errorf("MaxSessionEventID: 未知的 MAX(id) 类型 %T", max)
+	}
+}
+
 // ListEventsGtID 全局按 ID 尾随（跨副本 SSE 桥接用）：id 升序取 afterID 之后的新事件。
 // bq_event 自增 ID 是唯一单调空间（pub 落库取号），全局尾随即跨副本事件流的补齐路径。
 func ListEventsGtID(ctx context.Context, db *gorm.DB, afterID uint64, limit int) ([]model.Event, error) {

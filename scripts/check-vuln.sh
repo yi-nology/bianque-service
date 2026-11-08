@@ -30,7 +30,7 @@ if ! command -v govulncheck >/dev/null 2>&1; then
 	echo "vuln: govulncheck 未安装：go install golang.org/x/vuln/cmd/govulncheck@latest" >&2
 	exit 2
 fi
-[ -f "$ALLOW_FILE" ] || { echo "vuln: 找不到 $ALLOW_FILE（判据面缺失）" >&2; exit 2; }
+[ -f "$ALLOW_FILE" ] || { echo "vuln: 找不到 ${ALLOW_FILE}（判据面缺失）" >&2; exit 2; }
 
 # ── J2 扫描面（CGO_ENABLED=0：本仓构建恒免 CGO，见 AGENTS.md）─────────────
 CGO_ENABLED=0 govulncheck ./... >"$OUT" 2>&1
@@ -38,7 +38,7 @@ rc=$?
 # govulncheck 退出码：0=无命中，3=有命中，其余=扫描失败。有命中不等于门禁失败——
 # 是否放行由 allowlist 裁决，故 0/3 都继续，其余一律当环境失败（不许静默当作干净）。
 if [ "$rc" -ne 0 ] && [ "$rc" -ne 3 ]; then
-	echo "vuln: govulncheck 扫描失败（exit=$rc）:" >&2
+	echo "vuln: govulncheck 扫描失败（exit=${rc}）:" >&2
 	sed -n "1,40p" "$OUT" >&2
 	exit 2
 fi

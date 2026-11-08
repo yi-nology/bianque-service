@@ -20,6 +20,8 @@ package flow
 import (
 	"context"
 	"fmt"
+	"maps"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -129,9 +131,7 @@ func compileGraph(g *agents.GraphDef) (*graphPlan, error) {
 	// 用 done 集合标记已分层节点，**不从 indeg 里删**——删了之后 `indeg[ed.to]--`
 	// 会把已处理的节点重新建出来（值 -1），既分层不完又误报成环。
 	indeg := make(map[string]int, len(p.inCount))
-	for k, v := range p.inCount {
-		indeg[k] = v
-	}
+	maps.Copy(indeg, p.inCount)
 	done := make(map[string]bool, len(p.nodes))
 	placed := 0
 	for {
@@ -423,12 +423,7 @@ func (e *Engine) execGraphWith(ctx context.Context, sess *model.Session, topID *
 // 普通节点成功 ⇒ 激活 "out"；condition ⇒ 激活命中的 case id；fail-branch ⇒ 激活 "fail"。
 // "out" 是所有普通出边的缺省端口，故节点激活 out 即激活其全部 out 边。
 func graphPortActivated(ports []string, port string) bool {
-	for _, p := range ports {
-		if p == port {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(ports, port)
 }
 
 // graphBudget 图执行预算（conf 覆盖，0=缺省）。

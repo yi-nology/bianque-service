@@ -259,10 +259,10 @@ func fileTitle(path, rel string) string {
 	if err != nil {
 		return strings.TrimSuffix(filepath.Base(rel), ".md")
 	}
-	for _, line := range strings.Split(string(data), "\n") {
+	for line := range strings.SplitSeq(string(data), "\n") {
 		t := strings.TrimSpace(line)
-		if strings.HasPrefix(t, "# ") {
-			return truncate(strings.TrimSpace(strings.TrimPrefix(t, "# ")), 120)
+		if after, ok := strings.CutPrefix(t, "# "); ok {
+			return truncate(strings.TrimSpace(after), 120)
 		}
 	}
 	return truncate(strings.TrimSuffix(filepath.Base(rel), ".md"), 120)
@@ -284,7 +284,7 @@ func strideSample(docs []doc, n int) []doc {
 		return docs
 	}
 	out := make([]doc, 0, n)
-	for i := 0; i < n; i++ {
+	for i := range n {
 		out = append(out, docs[i*step])
 	}
 	return out
@@ -356,7 +356,7 @@ func runIndex(ctx context.Context, store *rag.MilvusStore, contents map[string]s
 			}
 			st.ok++
 			st.okFiles[rel] = true
-			for _, ln := range strings.Split(contents[rel], "\n") {
+			for ln := range strings.SplitSeq(contents[rel], "\n") {
 				if len([]rune(ln)) > 512 {
 					st.longLine++
 					break

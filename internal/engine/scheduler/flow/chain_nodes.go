@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
+	"maps"
 	"strings"
 
 	"git.enjoye.top/enjoydream/bianque/internal/agents"
@@ -34,9 +35,7 @@ func (e *Engine) pubChainNode(sess *model.Session, st *contract.ChainRunState, p
 	if st.Graph {
 		payload["node_id"] = path
 	}
-	for k, v := range extra {
-		payload[k] = v
-	}
+	maps.Copy(payload, extra)
 	e.c.Publisher().Pub(sess.SessionID, sess.CaseID, nil, eventbus.EventChainNode, "info", payload)
 }
 

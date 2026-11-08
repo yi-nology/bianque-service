@@ -88,11 +88,11 @@ func str(m any, path ...string) string {
 // 关闭时 Bearer 不被解析）。生成必须在二进制启动前——-env eval 依赖此文件。
 // 勿把 anon_quota 写回 config-local（A76 生成器会撞重复键）。
 func genEvalConfig(src string) (string, error) {
-	idx := strings.Index(src, "\nauth:\n")
-	if idx < 0 {
+	before, after, ok := strings.Cut(src, "\nauth:\n")
+	if !ok {
 		return "", fmt.Errorf("config-local 缺 auth 段，eval 前置假设漂移")
 	}
-	head, sep, tail := src[:idx], "\nauth:\n", src[idx+len("\nauth:\n"):]
+	head, sep, tail := before, "\nauth:\n", after
 	// 剥既有 anon_quota 块（若有）——替换为单个 \n（吞掉块首换行须补回）
 	re := regexp.MustCompile(`\n[ \t]*anon_quota:\n(\n|[ \t].*\n|\n)*`)
 	if loc := re.FindStringIndex(tail); loc != nil {
@@ -215,7 +215,7 @@ func startEvalServer(e evalEnv) (*exec.Cmd, error) {
 		fmt.Println("起服务:", err)
 		return nil, &exitErr{code: 1}
 	}
-	for i := 0; i < 40; i++ {
+	for range 40 {
 		if _, code := httpJSON(http.MethodGet, e.base+"/health", nil, ""); code == 200 {
 			fmt.Printf("服务就绪 :%d，报告目录 %s\n", e.port, e.outDir)
 			return srv, nil
@@ -398,8 +398,7 @@ func (e *exitErr) Error() string {
 
 // exitCode 把上抛的退出错误翻译成退出码；非 exitErr 一律按 1 处理（保守侧）。
 func exitCode(err error) int {
-	var ee *exitErr
-	if errors.As(err, &ee) {
+	if ee, ok := errors.AsType[*exitErr](err); ok {
 		return ee.code
 	}
 	return 1

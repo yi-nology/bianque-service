@@ -6,6 +6,7 @@ package overview
 import (
 	"context"
 	"encoding/json"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -100,7 +101,7 @@ func (s *OverviewSvc) latencyStats(ctx context.Context, since time.Time, creator
 	if len(samples) == 0 {
 		return &OverviewLatency{}
 	}
-	sort.Slice(samples, func(i, j int) bool { return samples[i] < samples[j] })
+	slices.Sort(samples)
 	return &OverviewLatency{
 		P50MS:   percentile(samples, 50),
 		P95MS:   percentile(samples, 95),
@@ -113,10 +114,7 @@ func percentile(sorted []int64, p int) int64 {
 	if len(sorted) == 0 {
 		return 0
 	}
-	idx := (p*len(sorted) + 99) / 100
-	if idx < 1 {
-		idx = 1
-	}
+	idx := max((p*len(sorted)+99)/100, 1)
 	if idx > len(sorted) {
 		idx = len(sorted)
 	}

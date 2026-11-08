@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"os"
 	"strings"
 	"time"
@@ -204,9 +205,7 @@ func (s *SettingsSvc) resolvePricing(ctx context.Context) (map[string]ModelPrice
 	if err := json.Unmarshal([]byte(raw), &ov); err != nil {
 		return base, false, fmt.Errorf("定价覆盖损坏: %w", err)
 	}
-	for name, p := range ov {
-		base[name] = p
-	}
+	maps.Copy(base, ov)
 	return base, true, nil
 }
 

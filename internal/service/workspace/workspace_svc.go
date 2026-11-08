@@ -241,7 +241,7 @@ func tail(s string, n int) string {
 // splitJSONCandidates 从多行文本里挑出可能的 JSON 段。
 func splitJSONCandidates(s string) []string {
 	var out []string
-	for _, line := range strings.Split(s, "\n") {
+	for line := range strings.SplitSeq(s, "\n") {
 		line = strings.TrimSpace(line)
 		if strings.HasPrefix(line, "{") {
 			out = append(out, line)

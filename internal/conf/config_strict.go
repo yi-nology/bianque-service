@@ -23,6 +23,7 @@ package conf
 
 import (
 	"fmt"
+	"maps"
 	"reflect"
 	"sort"
 	"strings"
@@ -31,13 +32,13 @@ import (
 )
 
 // yamlUnmarshaler 自定义反序列化接口（类型自带严格校验时由它自己负责）。
-var yamlUnmarshaler = reflect.TypeOf((*yaml.Unmarshaler)(nil)).Elem()
+var yamlUnmarshaler = reflect.TypeFor[yaml.Unmarshaler]()
 
 // configStructType 顶层配置类型。strictValidate 判定「自带 Unmarshaler 就
 // 跳过」时**要排除它自己**——Config 正是通用递归的入口，Config 实现了
 // UnmarshalYAML（否则递归永远进不去，这是个自指陷阱：入口类型恰好命中了
 // 「自带 Unmarshaler 就跳过」这条规则）。
-var configStructType = reflect.TypeOf(Config{})
+var configStructType = reflect.TypeFor[Config]()
 
 // UnmarshalYAML 顶层严格校验：未知顶层键启动即拒（对标 MCPServer 的既有
 // 纪律，推广到整棵配置树）。嵌套各节由 strictValidate 递归判定。
@@ -222,8 +223,8 @@ func min3(a, b, c int) int {
 // 小写字段名。
 func structYamlKeys(t reflect.Type) map[string]reflect.Type {
 	out := map[string]reflect.Type{}
-	for i := 0; i < t.NumField(); i++ {
-		f := t.Field(i)
+	for f := range t.Fields() {
+		f := f
 		if f.PkgPath != "" {
 			continue // 非导出字段
 		}
@@ -234,15 +235,11 @@ func structYamlKeys(t reflect.Type) map[string]reflect.Type {
 		}
 		if f.Anonymous && name == "" {
 			// 匿名内嵌且无 tag：yaml.v3 默认内联（键并入父级）。
-			for k, v := range structYamlKeys(f.Type) {
-				out[k] = v
-			}
+			maps.Copy(out, structYamlKeys(f.Type))
 			continue
 		}
 		if strings.Contains(opts, "inline") {
-			for k, v := range structYamlKeys(f.Type) {
-				out[k] = v
-			}
+			maps.Copy(out, structYamlKeys(f.Type))
 			continue
 		}
 		if name == "" {

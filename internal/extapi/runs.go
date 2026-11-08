@@ -184,10 +184,7 @@ func (s *Server) buildView(sess *model.Session, steps []model.CaseStep) RunView 
 	}
 	if !sess.CreatedAt.IsZero() {
 		v.CreatedAt = sess.CreatedAt.UTC().Format(time.RFC3339)
-		v.ElapsedMS = sess.UpdatedAt.Sub(sess.CreatedAt).Milliseconds()
-		if v.ElapsedMS < 0 {
-			v.ElapsedMS = 0
-		}
+		v.ElapsedMS = max(sess.UpdatedAt.Sub(sess.CreatedAt).Milliseconds(), 0)
 	}
 	if !sess.UpdatedAt.IsZero() {
 		v.UpdatedAt = sess.UpdatedAt.UTC().Format(time.RFC3339)

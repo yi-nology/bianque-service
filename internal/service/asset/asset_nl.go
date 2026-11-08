@@ -20,6 +20,7 @@ package asset
 import (
 	"context"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -435,12 +436,8 @@ func splitExpertDoc(content string) (agentYAML, prompt string, issues []string) 
 		return "", "", []string{"YAML 解析失败: " + err.Error()}
 	}
 	merged := map[string]any{}
-	for k, v := range doc.Agent {
-		merged[k] = v
-	}
-	for k, v := range doc.Route {
-		merged[k] = v
-	}
+	maps.Copy(merged, doc.Agent)
+	maps.Copy(merged, doc.Route)
 	out, err := yaml.Marshal(merged)
 	if err != nil {
 		return "", "", []string{"agent.yaml 生成失败: " + err.Error()}
@@ -463,8 +460,8 @@ func expertSlugOf(agentYAML string) string {
 // expertDirOf 专家目录名（slug 末段）——专家落在包下一级子目录，目录名与 slug 解耦
 // （加载期按目录读 agent.yaml，slug 是文件内声明的全局 slug）。
 func expertDirOf(slug string) string {
-	if i := strings.LastIndex(slug, "/"); i >= 0 {
-		return slug[i+1:]
+	if _, after, ok := strings.CutLast(slug, "/"); ok {
+		return after
 	}
 	return slug
 }

@@ -175,7 +175,7 @@ func parseEvalTSV(tsv string) ([]evalCase, error) {
 		// 第 6 列 expect_routes：分号分隔路由 slug（中英分号都收），空/缺列=金标准回填。
 		if len(cols) >= 6 {
 			if rs := strings.TrimSpace(cols[5]); rs != "" {
-				for _, r := range strings.Split(strings.ReplaceAll(rs, "；", ";"), ";") {
+				for r := range strings.SplitSeq(strings.ReplaceAll(rs, "；", ";"), ";") {
 					if r = strings.TrimSpace(r); r != "" {
 						c.ExpectRoutes = append(c.ExpectRoutes, r)
 					}
@@ -185,13 +185,6 @@ func parseEvalTSV(tsv string) ([]evalCase, error) {
 		out = append(out, c)
 	}
 	return out, nil
-}
-
-func min(a, b int) int {
-	if a < b {
-		return a
-	}
-	return b
 }
 
 // ListSets / GetSetCases 名册与案例明细。

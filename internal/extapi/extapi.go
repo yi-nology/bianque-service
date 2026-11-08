@@ -42,6 +42,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -167,12 +168,7 @@ func (s *Server) Handler() http.Handler {
 // （不带 Authorization 头）⇒ 401 ⇒ **挂件在外部页上无样式地裸奔**；
 // 而当时的用例只钉了 `/widget.js` 与 `/`，漏掉了这一条（见 TestAssetsHavePublicRoutes）。
 func publicPath(path string) bool {
-	for _, p := range publicAssetPaths() {
-		if p == path {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(publicAssetPaths(), path)
 }
 
 // authorized 常量时间比对 Bearer token（时序侧信道防护，同 mcpserver 面）。

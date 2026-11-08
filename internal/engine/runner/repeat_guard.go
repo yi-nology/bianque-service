@@ -17,6 +17,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"sync"
 
 	"github.com/cloudwego/eino/components/tool"
@@ -78,11 +79,8 @@ func WithRepeatGuard(state *repeatState, name string, t tool.InvokableTool) tool
 func (t repeatGuardTool) InvokableRun(ctx context.Context, args string, opts ...tool.Option) (string, error) {
 	out, err := t.InvokableTool.InvokableRun(ctx, args, opts...)
 	n := t.state.hit(repeatKey(t.name, args))
-	for _, th := range repeatThresholds {
-		if n == th {
-			out += fmt.Sprintf(repeatReminderText, n, t.name)
-			break
-		}
+	if slices.Contains(repeatThresholds, n) {
+		out += fmt.Sprintf(repeatReminderText, n, t.name)
 	}
 	return out, err
 }

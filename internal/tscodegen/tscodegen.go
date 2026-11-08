@@ -278,8 +278,8 @@ func tsType(t *parser.Type, ctx *renderCtx) (string, error) {
 }
 
 func lastSegment(s string) string {
-	if i := strings.LastIndex(s, "."); i >= 0 {
-		return s[i+1:]
+	if _, after, ok := strings.CutLast(s, "."); ok {
+		return after
 	}
 	return s
 }
@@ -301,7 +301,7 @@ func commentLines(s string) []string {
 		return nil
 	}
 	var out []string
-	for _, l := range strings.Split(s, "\n") {
+	for l := range strings.SplitSeq(s, "\n") {
 		l = strings.TrimSpace(l)
 		l = strings.TrimPrefix(l, "//")
 		l = strings.TrimSpace(l)

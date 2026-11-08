@@ -27,6 +27,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"slices"
 	"time"
 )
 
@@ -233,12 +234,7 @@ func (s Status) HasFeature(name string) bool {
 	if s.Edition != EditionEnterprise || !s.Valid {
 		return false
 	}
-	for _, f := range s.Features {
-		if f == name {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(s.Features, name)
 }
 
 // AllowsInstances 部署实例数是否在授权范围内。max_instances=0 = 不限。

@@ -126,7 +126,7 @@ func repoRoot() string {
 	if err != nil {
 		return "."
 	}
-	for i := 0; i < 8; i++ { // 向上 8 层足够（etc/ → 仓根通常 1–3 层）
+	for range 8 { // 向上 8 层足够（etc/ → 仓根通常 1–3 层）
 		if st, err := os.Stat(filepath.Join(dir, "etc")); err == nil && st.IsDir() {
 			return dir
 		}

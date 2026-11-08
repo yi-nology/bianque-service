@@ -165,7 +165,7 @@ func nav(root val, path string) val {
 		return root
 	}
 	cur := root
-	for _, seg := range strings.Split(path, ".") {
+	for seg := range strings.SplitSeq(path, ".") {
 		if cur.kind == 'n' {
 			return cur
 		}
@@ -265,8 +265,8 @@ func readStdin() val {
 
 // evalPath 带前缀的路径求值：len:<path> 打印数组长度；裸路径走 pyPrint。
 func evalPath(root val, path string) string {
-	if strings.HasPrefix(path, "len:") {
-		switch l := nav(root, strings.TrimPrefix(path, "len:")); l.kind {
+	if after, ok := strings.CutPrefix(path, "len:"); ok {
+		switch l := nav(root, after); l.kind {
 		case 'a':
 			return strconv.Itoa(len(l.arr))
 		case 's':

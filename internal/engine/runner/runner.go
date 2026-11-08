@@ -472,13 +472,13 @@ func (r *Runner) buildAgentRunConfig(def *agents.AgentDef, system string,
 		MaxIterations: def.MaxIterations,
 	}
 	if r.usageSink != nil {
-		var calls int64 // 本环节 LLM 调用轮次（1 起；OnUsage 每轮一次）
+		var calls atomic.Int64 // 本环节 LLM 调用轮次（1 起；OnUsage 每轮一次）
 		cfg.OnUsage = func(uctx context.Context, u agentrun.Usage) {
 			att, ok := llm.AttributionFrom(uctx)
 			if !ok || att.SessionID == "" {
 				return // 无归因（旁路调用）：静默跳过
 			}
-			r.usageSink(usageRecordFromAgent(att, u, atomic.AddInt64(&calls, 1)))
+			r.usageSink(usageRecordFromAgent(att, u, calls.Add(1)))
 		}
 	}
 	return cfg

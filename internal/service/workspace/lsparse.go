@@ -18,7 +18,7 @@ import (
 // basePath 用于拼出条目的绝对路径；行首 "total N" 汇总行跳过。
 func parseLSLong(output, basePath string) []Entry {
 	var out []Entry
-	for _, raw := range strings.Split(output, "\n") {
+	for raw := range strings.SplitSeq(output, "\n") {
 		line := strings.TrimRight(raw, "\r")
 		if strings.TrimSpace(line) == "" {
 			continue
@@ -54,7 +54,7 @@ func parseLSLong(output, basePath string) []Entry {
 func splitLSFields(line string) ([]string, string) {
 	var fields []string
 	i, n := 0, len(line)
-	for f := 0; f < 8; f++ {
+	for range 8 {
 		for i < n && line[i] == ' ' {
 			i++
 		}

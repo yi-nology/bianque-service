@@ -7,6 +7,7 @@
 package intent
 
 import (
+	"slices"
 	"strings"
 
 	"git.enjoye.top/enjoydream/bianque/internal/agents"
@@ -149,12 +150,7 @@ func AssessNatureSlot(lower string) (Slot, bool) {
 
 // StrongCue 构式词是否属强构式族（改派档位判定用）。
 func StrongCue(cue string) bool {
-	for _, c := range strongAssessCues {
-		if c == cue {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(strongAssessCues, cue)
 }
 
 // AssessStrong 强评估改派判据：任务性质=assess、构式属强族、且无方案意图（方案词在

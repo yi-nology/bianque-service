@@ -58,7 +58,7 @@ func (s *SessionSvc) InjectInput(ctx context.Context, sessionID, text string, ta
 	}
 	// 状态在读写间隙可能被编排收敛（running→succeeded 等），两个状态集合恰补全值域：
 	// 一路零行就按新状态重判一次，两轮后仍落空再报冲突（正常调度节奏下不可达）。
-	for i := 0; i < 2; i++ {
+	for range 2 {
 		sess, err := repo.GetSession(ctx, s.db, sessionID)
 		if err != nil {
 			return nil, false, err

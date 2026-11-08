@@ -13,6 +13,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -372,9 +373,9 @@ func platformOr(p string) string {
 
 // meminfoKB 从 /proc/meminfo 摘录取 kB 值；缺失返回 -1。
 func meminfoKB(meminfo, key string) int64 {
-	for _, line := range strings.Split(meminfo, "\n") {
-		if strings.HasPrefix(line, key+":") {
-			n, _ := strconv.ParseInt(strings.Fields(strings.TrimSpace(strings.TrimPrefix(line, key+":")))[0], 10, 64)
+	for line := range strings.SplitSeq(meminfo, "\n") {
+		if after, ok := strings.CutPrefix(line, key+":"); ok {
+			n, _ := strconv.ParseInt(strings.Fields(strings.TrimSpace(after))[0], 10, 64)
 			return n
 		}
 	}
@@ -384,7 +385,7 @@ func meminfoKB(meminfo, key string) int64 {
 // dfJudge df -P / df -Pi 通用判定：按 %Used 列（第 5 列）过滤本地块设备（/dev 开头）。
 func dfJudge(id, dfOut string, warn, crit float64) []Finding {
 	var fs []Finding
-	for _, line := range strings.Split(dfOut, "\n") {
+	for line := range strings.SplitSeq(dfOut, "\n") {
 		f := strings.Fields(strings.TrimSpace(line))
 		if len(f) < 6 || !strings.HasPrefix(f[0], "/dev") {
 			continue
@@ -449,7 +450,7 @@ func certJudge(out string, warnDays, critDays int) []Finding {
 
 // sshdValue 从 sshd_config 摘录取配置值（首个命中）。
 func sshdValue(sshdOut, key string) string {
-	for _, line := range strings.Split(sshdOut, "\n") {
+	for line := range strings.SplitSeq(sshdOut, "\n") {
 		f := strings.Fields(line)
 		if len(f) >= 2 && f[0] == key {
 			return strings.ToLower(f[1])
@@ -460,7 +461,7 @@ func sshdValue(sshdOut, key string) string {
 
 func nonEmptyLines(s string) []string {
 	var out []string
-	for _, l := range strings.Split(s, "\n") {
+	for l := range strings.SplitSeq(s, "\n") {
 		if t := strings.TrimSpace(l); t != "" {
 			out = append(out, t)
 		}
@@ -588,12 +589,7 @@ func selectAnalyzers(groups, ids []string) ([]analyzer, error) {
 }
 
 func knownGroup(g string) bool {
-	for _, k := range Groups() {
-		if k == g {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(Groups(), g)
 }
 
 func knownID(id string) bool {

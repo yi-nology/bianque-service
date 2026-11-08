@@ -389,7 +389,7 @@ func parseDocRefs(results string) []string {
 	)
 	var out []string
 	seen := map[string]bool{}
-	for _, line := range strings.Split(results, "\n") {
+	for line := range strings.SplitSeq(results, "\n") {
 		line = strings.TrimSpace(line)
 		if !strings.HasPrefix(line, openMark) {
 			continue

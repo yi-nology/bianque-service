@@ -239,7 +239,7 @@ func (e *Engine) runLLMStep(ctx context.Context, sess *model.Session, slug, inst
 				if pc, ok := pairer.result(ev.CallID, ev.Tool); ok {
 					opt.CallID = pc.ID
 					latency := time.Since(pc.Start).Milliseconds()
-					opt.LatencyMS = &latency // 指针：0ms 是合法时延，不能靠零值判缺席
+					opt.LatencyMS = &latency         // 指针：0ms 是合法时延，不能靠零值判缺席
 					opt.IdentityVerdict = pc.Verdict // 空串由构造器判空（守卫违规另有独立 error 事件）
 					obs.toolEnd(pc.ID, ev.Tool, pc.Verdict, latency)
 				}

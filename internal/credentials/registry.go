@@ -4,6 +4,7 @@ import (
 	"embed"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"path"
 	"sort"
@@ -232,9 +233,7 @@ func (r *Registry) List() []*CredentialType {
 	merged := r.snapshotBuiltin()
 	r.mu.RLock()
 	defer r.mu.RUnlock()
-	for n, t := range r.pack {
-		merged[n] = t
-	}
+	maps.Copy(merged, r.pack)
 	out := make([]*CredentialType, 0, len(merged))
 	for _, t := range merged {
 		out = append(out, t)
@@ -248,8 +247,6 @@ func (r *Registry) snapshotBuiltin() map[string]*CredentialType {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 	out := make(map[string]*CredentialType, len(r.builtin))
-	for n, t := range r.builtin {
-		out[n] = t
-	}
+	maps.Copy(out, r.builtin)
 	return out
 }

@@ -51,8 +51,8 @@ func llmStandardSlot(raw string, dims map[string]bool) (Slot, bool) {
 	}
 	dim, refined := v, ""
 	hasRefined := false
-	if i := strings.Index(v, ":"); i >= 0 {
-		dim, refined, hasRefined = v[:i], v[i+1:], true
+	if before, after, ok := strings.Cut(v, ":"); ok {
+		dim, refined, hasRefined = before, after, true
 	}
 	if !dims[dim] {
 		return Slot{}, false

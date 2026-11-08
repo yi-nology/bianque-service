@@ -203,8 +203,7 @@ func (s *Session) waitLoop() {
 	err := s.cmd.Wait()
 	code := 0
 	if err != nil {
-		var ee *exec.ExitError
-		if errors.As(err, &ee) {
+		if ee, ok := errors.AsType[*exec.ExitError](err); ok {
 			code = ee.ExitCode()
 		} else {
 			code = -1

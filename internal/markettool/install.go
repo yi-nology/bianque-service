@@ -53,7 +53,7 @@ type expertFlags []string
 
 func (f *expertFlags) String() string { return strings.Join(*f, ",") }
 func (f *expertFlags) Set(v string) error {
-	for _, e := range strings.Split(v, ",") {
+	for e := range strings.SplitSeq(v, ",") {
 		if e = strings.TrimSpace(e); e != "" {
 			*f = append(*f, e)
 		}
@@ -718,7 +718,7 @@ func cloneErrorHint(url string) string {
 	}
 	var b strings.Builder
 	b.WriteString("\n—— 诊断：本机 git 配置了 URL 改写规则（insteadOf），实际克隆目标已被改写：\n")
-	for _, line := range strings.Split(strings.TrimSpace(string(out)), "\n") {
+	for line := range strings.SplitSeq(strings.TrimSpace(string(out)), "\n") {
 		b.WriteString("   " + line + "\n")
 	}
 	fmt.Fprintf(&b, "   你请求的 URL：%s\n", url)

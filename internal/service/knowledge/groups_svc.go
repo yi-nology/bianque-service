@@ -187,8 +187,8 @@ func readHead(full string) headInfo {
 		}
 		titleLine = line
 		title = line
-		if strings.HasPrefix(line, "# ") {
-			title = strings.TrimSpace(strings.TrimPrefix(line, "# "))
+		if after, ok := strings.CutPrefix(line, "# "); ok {
+			title = strings.TrimSpace(after)
 		}
 		break
 	}
@@ -250,10 +250,9 @@ func GroupsOf(dir string, cap int) *GroupView {
 			g.LastAt = fmtTime(time.Unix(g.Docs[0].UpdatedAt, 0))
 		}
 		g.Saturated = cap > 0 && g.Cases >= cap
-		g.Redundant = g.Cases - 1 // 保最新一条
-		if g.Redundant < 0 {
-			g.Redundant = 0
-		}
+		g.Redundant = max(
+			// 保最新一条
+			g.Cases-1, 0)
 		view.Groups = append(view.Groups, *g)
 	}
 	sort.Slice(view.Groups, func(i, j int) bool {

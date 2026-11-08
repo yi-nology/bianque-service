@@ -191,12 +191,10 @@ func (c *Conn) RunSingle(host string, command string, timeout int, sudoSniff boo
 	if waitErr == nil {
 		return utf8Replace(outBytes), utf8Replace(errOutBytes), 0, nil
 	}
-	var exitErr *sshExitError
-	if errors.As(waitErr, &exitErr) {
+	if exitErr, ok := errors.AsType[*sshExitError](waitErr); ok {
 		return utf8Replace(outBytes), utf8Replace(errOutBytes), exitErr.ExitStatus(), nil
 	}
-	var missingErr *sshExitMissingError
-	if errors.As(waitErr, &missingErr) {
+	if _, ok := errors.AsType[*sshExitMissingError](waitErr); ok {
 		// 对端关闭未发 exit-status：rc=-1，不算错误
 		return utf8Replace(outBytes), utf8Replace(errOutBytes), -1, nil
 	}

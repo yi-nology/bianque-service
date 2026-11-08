@@ -197,7 +197,7 @@ func (s *MemorySvc) RecallForTeam(ctx context.Context, host, cluster, teamID str
 	// dropped 的计数界是取数窗（ListActiveMemoryAtomsForTeam 的 100 条），故它是
 	// 「至少还有这么多条」——写进 prompt 只需方向正确，不需精确总数。
 	if dropped > 0 {
-		b.WriteString(fmt.Sprintf("- （另有 %d 条记忆未注入：受预算/条数上限限制）\n", dropped))
+		fmt.Fprintf(&b, "- （另有 %d 条记忆未注入：受预算/条数上限限制）\n", dropped)
 	}
 	repo.BumpMemoryHits(ctx, s.db, hits)
 	return strings.TrimRight(b.String(), "\n")

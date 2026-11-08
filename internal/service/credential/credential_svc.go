@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -193,11 +194,8 @@ func (s *CredentialSvc) usedByPacks(typ string) []string {
 	}
 	out := []string{}
 	for _, m := range s.packRequires() {
-		for _, t := range m.RequiresCredentials {
-			if t == typ {
-				out = append(out, m.Name)
-				break
-			}
+		if slices.Contains(m.RequiresCredentials, typ) {
+			out = append(out, m.Name)
 		}
 	}
 	return out
@@ -720,7 +718,7 @@ func (s *CredentialSvc) runHTTPTest(ctx context.Context, row *model.Credential, 
 	res.Reason = fmt.Sprintf("HTTP %d", resp.StatusCode)
 	if h.ExpectStatus != "" && h.ExpectStatus != "any" {
 		want := false
-		for _, code := range strings.Split(h.ExpectStatus, ",") {
+		for code := range strings.SplitSeq(h.ExpectStatus, ",") {
 			if strconv.Itoa(resp.StatusCode) == strings.TrimSpace(code) {
 				want = true
 				break

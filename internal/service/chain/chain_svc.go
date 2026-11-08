@@ -10,6 +10,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"sort"
 	"strings"
 	"time"
@@ -753,9 +754,7 @@ func (s *ChainSvc) warnf(format string, args ...any) {
 // §3 与 automation emitAudit 同款收敛修复。
 func (s *ChainSvc) emitAudit(ctx context.Context, typ string, t *model.ChainTemplate, extra map[string]any) {
 	payload := map[string]any{"id": t.ID, "slug": t.Slug, "name": t.Name, "enabled": t.Enabled}
-	for k, v := range extra {
-		payload[k] = v
-	}
+	maps.Copy(payload, extra)
 	common.PublishEvent(s.db, s.bus, "", "", nil, typ, "info", payload, func(err error) {
 		s.warnf("链模板审计落库失败: type=%s slug=%s err=%v", typ, t.Slug, err)
 	})

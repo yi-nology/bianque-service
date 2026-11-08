@@ -301,8 +301,8 @@ func extractFlagValue(argv []string, flagValue, flagEq, attached []string) strin
 			}
 		}
 		for _, f := range flagEq {
-			if strings.HasPrefix(t, f+"=") {
-				return strings.TrimPrefix(t, f+"=")
+			if after, ok := strings.CutPrefix(t, f+"="); ok {
+				return after
 			}
 		}
 		for _, f := range attached {

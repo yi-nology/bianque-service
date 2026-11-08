@@ -161,7 +161,7 @@ func splitCodeAndComment(line string) (string, string) {
 // 供「预检」用：部署前先看清哪些值还缺，而不是跑到一半才失败。
 func UnfilledPlaceholders(template string, values map[string]string) []string {
 	missing := make([]string, 0)
-	for _, line := range strings.Split(template, "\n") {
+	for line := range strings.SplitSeq(template, "\n") {
 		for _, m := range placeholdersIn(line) {
 			name := strings.TrimSuffix(strings.TrimPrefix(m, "<"), ">")
 			key := strings.TrimPrefix(name, "PLACEHOLDER_")
@@ -205,7 +205,7 @@ type EnvFile struct {
 // 一个从模板复制来的值里带 `$(...)` 就会在部署机上执行。
 func ParseEnv(content string) *EnvFile {
 	env := &EnvFile{Values: map[string]string{}}
-	for _, line := range strings.Split(content, "\n") {
+	for line := range strings.SplitSeq(content, "\n") {
 		trimmed := strings.TrimSpace(line)
 		if trimmed == "" || strings.HasPrefix(trimmed, "#") {
 			continue

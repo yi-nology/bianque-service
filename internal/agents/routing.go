@@ -486,8 +486,8 @@ func validateTermMap(tbl *RoutingTable, reg *Registry, dgs *diagSink) error {
 // RouteTail slug 尾段（LLM 路由名：specialists/memory-analysis → memory-analysis）。
 // 导出供 scheduler/intent.go 同源生成 LLM 路由名时复用（原先两包各持一份私有实现）。
 func RouteTail(slug string) string {
-	if i := strings.LastIndex(slug, "/"); i >= 0 {
-		return slug[i+1:]
+	if _, after, ok := strings.CutLast(slug, "/"); ok {
+		return after
 	}
 	return slug
 }

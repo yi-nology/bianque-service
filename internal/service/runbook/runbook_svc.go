@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -270,8 +271,8 @@ func stripFence(s string) string {
 	}
 	lines := strings.Split(s, "\n")
 	lines = lines[1:] // 去掉开栏（``` 或 ```markdown）
-	for i := len(lines) - 1; i >= 0; i-- {
-		if strings.TrimSpace(lines[i]) == "```" {
+	for i, line := range slices.Backward(lines) {
+		if strings.TrimSpace(line) == "```" {
 			lines = append(lines[:i], lines[i+1:]...)
 			break
 		}

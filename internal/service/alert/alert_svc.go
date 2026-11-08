@@ -477,24 +477,25 @@ func (s *AlertSvc) emit(sessionID, caseID string, in AlertInput, res *AlertWebho
 func composeAlertInput(in AlertInput) string {
 	labels := redactMap(in.Labels)
 	annotations := redactMap(in.Annotations)
-	b := fmt.Sprintf("【外部事件】%s：%s\n来源: %s｜指纹: %s｜开始: %s",
+	var b strings.Builder
+	fmt.Fprintf(&b, "【外部事件】%s：%s\n来源: %s｜指纹: %s｜开始: %s",
 		in.Severity, logredact.Redact(in.Title), in.Source, in.Fingerprint, in.StartsAt)
 	if len(labels) > 1 { // host 已作结构化槽位，其余 labels 随文下发
-		b += "\nlabels:"
+		b.WriteString("\nlabels:")
 		for k, v := range labels {
 			if k == "host" {
 				continue
 			}
-			b += fmt.Sprintf("\n- %s=%s", k, v)
+			fmt.Fprintf(&b, "\n- %s=%s", k, v)
 		}
 	}
 	if len(annotations) > 0 {
-		b += "\nannotations:"
+		b.WriteString("\nannotations:")
 		for k, v := range annotations {
-			b += fmt.Sprintf("\n- %s=%s", k, v)
+			fmt.Fprintf(&b, "\n- %s=%s", k, v)
 		}
 	}
-	return textutil.TruncEllipsis(b, session.MaxInputLen)
+	return textutil.TruncEllipsis(b.String(), session.MaxInputLen)
 }
 
 // alertHost labels.host 槽位提取（脏字符集回落空——host 校验失败不应拒收整条告警）。

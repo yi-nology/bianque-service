@@ -62,9 +62,9 @@ func (v *Verifier) verifyGoal(ctx context.Context, sess *model.Session, tgt *mod
 
 // extractNextAction 从验证器 summary 提取「下一步建议」行。
 func extractNextAction(summary string) string {
-	for _, line := range strings.Split(summary, "\n") {
-		if i := strings.Index(line, goalNextActionMarker); i >= 0 {
-			return textutil.TruncEllipsis(strings.TrimSpace(line[i+len(goalNextActionMarker):]), 512)
+	for line := range strings.SplitSeq(summary, "\n") {
+		if _, after, ok := strings.Cut(line, goalNextActionMarker); ok {
+			return textutil.TruncEllipsis(strings.TrimSpace(after), 512)
 		}
 	}
 	return ""

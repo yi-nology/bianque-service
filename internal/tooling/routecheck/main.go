@@ -32,6 +32,7 @@ import (
 	"io/fs"
 	"math"
 	"os"
+	"slices"
 	"sort"
 	"strings"
 
@@ -390,12 +391,7 @@ func cosine(a, b []float32) float64 {
 }
 
 func contains(list []string, s string) bool {
-	for _, x := range list {
-		if x == s {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(list, s)
 }
 
 // fatalf 打印错误并返回退出码 1。

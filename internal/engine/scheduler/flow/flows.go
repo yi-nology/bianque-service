@@ -6,6 +6,7 @@ import (
 	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/adjudicate"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
 	rpt "git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/report"
+	"slices"
 	"strings"
 
 	"git.enjoye.top/enjoydream/bianque/internal/agents"
@@ -130,12 +131,7 @@ func (e *Engine) k8sgptWired() bool {
 	if e.c.Deps().Pool == nil || e.c.Deps().MCPDisabled["k8sgpt"] {
 		return false
 	}
-	for _, name := range e.c.Deps().Pool.Servers() {
-		if name == "k8sgpt" {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(e.c.Deps().Pool.Servers(), "k8sgpt")
 }
 
 // basePatrolDomains 平台基座 4 域（sysprobe 检查源；healthcheck/patrol 共用基座）。

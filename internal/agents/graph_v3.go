@@ -21,6 +21,7 @@ package agents
 
 import (
 	"fmt"
+	"maps"
 	"regexp"
 	"sort"
 	"strconv"
@@ -343,9 +344,7 @@ func (n GraphNode) GraphNodeToStep() ChainStep {
 	var args map[string]any
 	if n.Args != nil {
 		args = make(map[string]any, len(n.Args))
-		for k, v := range n.Args {
-			args[k] = v
-		}
+		maps.Copy(args, n.Args)
 	}
 	return ChainStep{
 		Type:        n.GraphNodeType(),
@@ -1021,7 +1020,7 @@ func validateGraphVarRefs(g *GraphDef, byID map[string]GraphNode) []string {
 			if c.When == nil || c.When.Field == "" {
 				continue
 			}
-			head := strings.SplitN(c.When.Field, ".", 2)[0]
+			head, _, _ := strings.Cut(c.When.Field, ".")
 			if head == "" || head == "sys" || graphLegacyVars[head] {
 				continue
 			}

@@ -30,10 +30,7 @@ import (
 // TTL 缓存（失败多为瞬时，恢复后不该被旧失败多压一整个 TTL）。任一 server 自检
 // 失败 → 聚合错误（/health 该检查项显 error）；全过 → nil。
 func SelfcheckHealth(cfgs map[string]conf.MCPServer, ttl time.Duration, now func() time.Time) func(ctx context.Context) error {
-	failTTL := ttl
-	if failTTL > 10*time.Second {
-		failTTL = 10 * time.Second
-	}
+	failTTL := min(ttl, 10*time.Second)
 
 	refresh := func(ctx context.Context) error {
 		names := make([]string, 0, len(cfgs))
@@ -79,10 +76,7 @@ func SelfcheckHealth(cfgs map[string]conf.MCPServer, ttl time.Duration, now func
 // agentkit v0.11：Tools 返回 ToolsResult——被容忍的 server 级失败在 Failed 面
 // （err 只剩调用方取消类），探活须两者并判，否则死 server 误报健康。
 func PingHealth(pool *mcp.Pool, servers []string, ttl time.Duration, now func() time.Time) func(ctx context.Context) error {
-	failTTL := ttl
-	if failTTL > 10*time.Second {
-		failTTL = 10 * time.Second
-	}
+	failTTL := min(ttl, 10*time.Second)
 	sort.Strings(servers)
 
 	probe := func(ctx context.Context) error {

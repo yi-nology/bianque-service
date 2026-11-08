@@ -84,7 +84,7 @@ func Main(args []string) int {
 			return fatal(err)
 		}
 		var names []string
-		for _, line := range strings.Split(string(raw), "\n") {
+		for line := range strings.SplitSeq(string(raw), "\n") {
 			if line = strings.TrimSpace(line); line != "" {
 				names = append(names, line)
 			}
@@ -337,10 +337,7 @@ func milvusPurge(addr, collection string, files []string) error {
 	const chunk = 500
 	ok := 0
 	for start := 0; start < len(files); start += chunk {
-		end := start + chunk
-		if end > len(files) {
-			end = len(files)
-		}
+		end := min(start+chunk, len(files))
 		quoted := make([]string, 0, end-start)
 		for _, f := range files[start:end] {
 			quoted = append(quoted, `"`+strings.ReplaceAll(f, `"`, `\"`)+`"`)

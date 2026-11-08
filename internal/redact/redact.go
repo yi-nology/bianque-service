@@ -29,6 +29,8 @@
 // 两种口径**共用同一份敏感词元表**（`sensitiveTokens`）⇒ 规则单源。
 package redact
 
+import "slices"
+
 import "strings"
 
 // sensitiveTokens 敏感词元（**单源**：两种匹配模式共用）。
@@ -63,17 +65,10 @@ var exactSensitiveKeys = []string{
 // 事件面口径。刻意**不**做子串/后缀启发式 —— 那会把计量字段一起打掉（见包注释）。
 func ExactKey(key string) bool {
 	k := strings.ToLower(strings.TrimSpace(key))
-	for _, t := range sensitiveTokens {
-		if k == t {
-			return true
-		}
+	if slices.Contains(sensitiveTokens, k) {
+		return true
 	}
-	for _, t := range exactSensitiveKeys {
-		if k == t {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(exactSensitiveKeys, k)
 }
 
 // LooseKey 子串匹配谓词：键名（小写）**包含**任一敏感词元。

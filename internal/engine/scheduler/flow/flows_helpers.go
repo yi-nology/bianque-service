@@ -197,8 +197,8 @@ func findingsDomainChart(title string, byDomain map[string][]patrolFinding) *pro
 	items := make([]protocol.ChartItem, 0, len(byDomain))
 	for slug, fs := range byDomain {
 		label := slug
-		if i := strings.LastIndex(slug, "/"); i >= 0 {
-			label = slug[i+1:]
+		if _, after, ok := strings.CutLast(slug, "/"); ok {
+			label = after
 		}
 		items = append(items, protocol.ChartItem{Label: label, Value: float64(len(fs))})
 	}

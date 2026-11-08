@@ -362,7 +362,7 @@ func lookupPath(payload map[string]any, path string) (any, bool) {
 		return nil, false
 	}
 	var cur any = payload
-	for _, seg := range strings.Split(path, ".") {
+	for seg := range strings.SplitSeq(path, ".") {
 		switch node := cur.(type) {
 		case map[string]any:
 			v, ok := node[seg]

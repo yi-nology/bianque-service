@@ -128,10 +128,7 @@ func optionNegated(option, answer string) bool {
 			continue
 		}
 		occurrences++
-		lo := i - 12
-		if lo < 0 {
-			lo = 0
-		}
+		lo := max(i-12, 0)
 		prefix := a[lo:i]
 		negated := false
 		for _, c := range negCues {
@@ -149,8 +146,8 @@ func optionNegated(option, answer string) bool {
 
 // standardRefined 取槽位值中的细分段（无冒号 = 空）。
 func standardRefined(value string) string {
-	if i := strings.Index(value, ":"); i >= 0 {
-		return value[i+1:]
+	if _, after, ok := strings.Cut(value, ":"); ok {
+		return after
 	}
 	return ""
 }

@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -557,11 +558,7 @@ func (s *UserSvc) Me(ctx context.Context, v Viewer) (*MeInfo, error) {
 			rem = r
 		}
 	}
-	if rem > 0 {
-		info.Remaining = rem
-	} else {
-		info.Remaining = 0
-	}
+	info.Remaining = max(rem, 0)
 	return info, nil
 }
 
@@ -813,11 +810,8 @@ func (s *UserSvc) ResolveRole(username, claimRole string) string {
 		//（CLI -mint 签发的运维 token 从未在用户表落行——262 A24 形态实弹，
 		//  改 fail-closed 会把运维面误杀）。
 		if names, nerr := repo.ErasedUsers(ctx, s.db); nerr == nil {
-			for _, n := range names {
-				if n == username {
-					role = bianqueauth.RoleAnonymous
-					break
-				}
+			if slices.Contains(names, username) {
+				role = bianqueauth.RoleAnonymous
 			}
 		}
 	default:

@@ -27,8 +27,8 @@ const (
 // 返回、port 为 ""。IPv6 形如 [::1]:22 → ("[::1]", "22")；裸 ::1 → (":", "1")
 // 。
 func SplitAddrPort(token string) (string, string) {
-	if i := strings.LastIndex(token, ":"); i >= 0 {
-		return token[:i], token[i+1:]
+	if before, after, ok := strings.CutLast(token, ":"); ok {
+		return before, after
 	}
 	return token, ""
 }

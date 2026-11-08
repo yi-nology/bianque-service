@@ -30,6 +30,7 @@ import (
 	"flag"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"sort"
 	"strings"
@@ -234,9 +235,7 @@ func Main(args []string) int {
 // replay 用真实端点重放全部用例。q 非 nil 时用 golden 自带问法，否则用路由问法。
 func replay(client *decision.Client, routes map[string]string, cases []goldenCase, q *goldenQuestion) []result {
 	criteria := make(map[string]string, len(routes))
-	for name, desc := range routes {
-		criteria[name] = desc
-	}
+	maps.Copy(criteria, routes)
 	question := decision.Question{
 		Type:         decision.TypeChoice,
 		Instructions: "用户这句话应该由哪个专家/链承接？只从候选清单里选一个。",
@@ -378,7 +377,7 @@ func loadExperts(dir string) (fsys fs.FS, src string) {
 // parseThresholds 解析门槛档位（逗号分隔，0-1）。
 func parseThresholds(raw string) ([]float64, error) {
 	var out []float64
-	for _, part := range strings.Split(raw, ",") {
+	for part := range strings.SplitSeq(raw, ",") {
 		part = strings.TrimSpace(part)
 		if part == "" {
 			continue

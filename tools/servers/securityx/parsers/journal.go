@@ -90,7 +90,7 @@ func ParseLogLines(output, source, logType, keyword string) []any {
 			entries = append(entries, JournalLogEntry{JournalLine: *jl, Source: source, Type: logType})
 			continue
 		}
-		entries = append(entries, RawLogEntry{RawEntry: RawEntry{Raw: line}, Source: source, Type: logType})
+		entries = append(entries, RawLogEntry{Raw: line, Source: source, Type: logType})
 	}
 	return entries
 }

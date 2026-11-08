@@ -66,7 +66,7 @@ func cmdSeedSync(args []string) error {
 	}
 
 	var ops []syncOp
-	for _, name := range strings.Split(*packs, ",") {
+	for name := range strings.SplitSeq(*packs, ",") {
 		name = strings.TrimSpace(name)
 		if name == "" || name == "_shared" || strings.HasPrefix(name, "_") {
 			return fmt.Errorf("包名 %q 非法（保留名）", name)

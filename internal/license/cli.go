@@ -208,7 +208,7 @@ func signMain(args []string) int {
 		l.ExpiresAt = &exp
 	}
 	if *features != "" {
-		for _, f := range strings.Split(*features, ",") {
+		for f := range strings.SplitSeq(*features, ",") {
 			if f = strings.TrimSpace(f); f != "" {
 				l.Features = append(l.Features, f)
 			}

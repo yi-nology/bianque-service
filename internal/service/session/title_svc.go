@@ -120,7 +120,7 @@ func sanitizeTitle(raw string) string {
 	t := strings.TrimSpace(raw)
 	// 围栏行剥离：取首个非空且非围栏标记的行作正文（模型偶发 ``` 包裹单行答案）。
 	body := ""
-	for _, line := range strings.Split(t, "\n") {
+	for line := range strings.SplitSeq(t, "\n") {
 		l := strings.TrimSpace(line)
 		l = strings.Trim(l, "`")
 		if l == "" {

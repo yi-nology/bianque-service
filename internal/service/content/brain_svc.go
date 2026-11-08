@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -178,8 +179,8 @@ type BrainChainHop struct {
 // 最后一个轮次（user_input/session_created 之后）——跨轮串线会把第一轮的工具报错和末轮
 // 的失败连成因果假线，AI 叙述与前端红线必须同口径（前端 227 批已修、服务端曾漏）。
 func brainChainWindowStart(events []model.Event) int {
-	for i := len(events) - 1; i >= 0; i-- {
-		if events[i].Type == "user_input" || events[i].Type == "session_created" {
+	for i, event := range slices.Backward(events) {
+		if event.Type == "user_input" || event.Type == "session_created" {
 			return i
 		}
 	}
@@ -350,10 +351,7 @@ func brainProcessDigest(events []model.Event) []string {
 		}
 	}
 	const stepCap = 16
-	shown := len(order)
-	if shown > stepCap {
-		shown = stepCap
-	}
+	shown := min(len(order), stepCap)
 	for n := 0; n < shown; n++ {
 		a := agg[order[n]]
 		parts := []string{fmt.Sprintf("环节%d", n+1)}

@@ -2,11 +2,11 @@ package agents
 
 import (
 	"fmt"
+	"maps"
 	"regexp"
 	"sort"
 	"strings"
 
-	ptrx "github.com/oekit/pkg/ptrx"
 	slicex "github.com/oekit/pkg/slicex"
 	ekitstringx "github.com/oekit/pkg/stringx"
 
@@ -228,7 +228,7 @@ func ChainTopDef(def *ChainDef) *AgentDef {
 		Name:      ekitstringx.TakeOne(def.Name, def.Slug),
 		Layer:     "flow",
 		Kind:      KindEngine,
-		Pluggable: ptrx.Of(true),
+		Pluggable: new(true),
 		baseDir:   def.Dir,
 	}
 	WalkChainNodes(def, func(v ChainNodeView) {
@@ -266,9 +266,7 @@ func MergeChainDefs(pack, custom map[string]*ChainDef) map[string]*ChainDef {
 		return pack
 	}
 	out := make(map[string]*ChainDef, len(pack)+len(custom))
-	for slug, def := range pack {
-		out[slug] = def
-	}
+	maps.Copy(out, pack)
 	for slug, def := range custom {
 		if _, taken := out[slug]; !taken {
 			out[slug] = def

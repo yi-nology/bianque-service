@@ -105,12 +105,10 @@ func (c *Conn) RunArgv(host string, argv []string, timeout int) (stdout, stderr 
 		return outStr, errOutStr, 0, nil
 	}
 	// rc!=0 与"无 exit status 即断连"都不算错误；仅会话/传输层故障走错误外壳。
-	var exitErr *sshExitError
-	if errors.As(runErr, &exitErr) {
+	if exitErr, ok := errors.AsType[*sshExitError](runErr); ok {
 		return outStr, errOutStr, exitErr.ExitStatus(), nil
 	}
-	var missingErr *sshExitMissingError
-	if errors.As(runErr, &missingErr) {
+	if _, ok := errors.AsType[*sshExitMissingError](runErr); ok {
 		return outStr, errOutStr, -1, nil // 无 exit status（断连）→ -1
 	}
 	return outStr, errOutStr, -1, runErr // 会话/传输层故障：原始错误交外层归一

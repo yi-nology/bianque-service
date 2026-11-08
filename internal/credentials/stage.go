@@ -414,11 +414,8 @@ func (st *Stager) StagedServers(instance string) []string {
 	defer st.mu.Unlock()
 	out := []string{}
 	for server, names := range st.loadedNames {
-		for _, n := range names {
-			if n == instance {
-				out = append(out, server)
-				break
-			}
+		if slices.Contains(names, instance) {
+			out = append(out, server)
 		}
 	}
 	return out

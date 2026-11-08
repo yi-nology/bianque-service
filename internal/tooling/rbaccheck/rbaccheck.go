@@ -42,6 +42,7 @@ import (
 	"go/token"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 
@@ -253,13 +254,7 @@ func checkMatrixSemantics() []Violation {
 		}
 	}
 	for r := range snap {
-		known := false
-		for _, k := range roles {
-			if r == k {
-				known = true
-				break
-			}
-		}
+		known := slices.Contains(roles, r)
 		if !known {
 			out = append(out, Violation{File: matrixFile, Rule: RuleVocabDrift,
 				Msg: fmt.Sprintf("矩阵含词表外角色 %q（角色常量与矩阵漂移）", r)})

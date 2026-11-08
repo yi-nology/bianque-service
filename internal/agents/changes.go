@@ -146,7 +146,7 @@ func (c *ChangeDef) renderLines(cmds []string, label string, params map[string]s
 			continue
 		}
 		var vals []string
-		for _, v := range strings.Split(params[listName], ",") {
+		for v := range strings.SplitSeq(params[listName], ",") {
 			if v = strings.TrimSpace(v); v != "" {
 				vals = append(vals, v)
 			}
@@ -202,7 +202,7 @@ func changeParamTainted(value string) string {
 func changeTainted(s string) string {
 	inSingle := false
 	runes := []rune(s)
-	for i := 0; i < len(runes); i++ {
+	for i := range runes {
 		r := runes[i]
 		if inSingle {
 			if r == '\'' {

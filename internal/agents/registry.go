@@ -9,6 +9,7 @@ import (
 	"embed"
 	"fmt"
 	"io/fs"
+	"slices"
 	"strings"
 
 	agentrun "github.com/oagentkit/agent/agentrun"
@@ -98,12 +99,7 @@ type AgentDef struct {
 
 // SpawnableByCaller spawn 许可判定（笼子 1：可 spawn 名单=拓扑裁定）。
 func (d *AgentDef) SpawnableByCaller(caller string) bool {
-	for _, c := range d.SpawnableBy {
-		if c == caller {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(d.SpawnableBy, caller)
 }
 
 // HasSpawnTool spawn 原语持有判定（笼子 2：深度=1 层——spawn 目标工具面含任一 spawn
@@ -399,7 +395,8 @@ func (r *Registry) Prompt(slug string) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("读取 prompt %s: %w", def.PromptFile, err)
 	}
-	prompt := string(data)
+	var prompt strings.Builder
+	prompt.WriteString(string(data))
 	for _, inc := range def.PromptIncludes {
 		ip, err := resolveAsset(r.assets, def, inc)
 		if err != nil {
@@ -409,7 +406,7 @@ func (r *Registry) Prompt(slug string) (string, error) {
 		if err != nil {
 			return "", fmt.Errorf("读取 prompt include %s: %w", inc, err)
 		}
-		prompt += "\n\n---\n\n" + string(idata)
+		prompt.WriteString("\n\n---\n\n" + string(idata))
 	}
-	return prompt, nil
+	return prompt.String(), nil
 }

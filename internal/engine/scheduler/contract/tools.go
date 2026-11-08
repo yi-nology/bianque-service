@@ -91,8 +91,8 @@ func ApprovalToStep(status string) string {
 // ExecutorShortName 执行器短名（去掉路径前缀）——报错文案用。
 
 func ExecutorShortName(name string) string {
-	if i := strings.LastIndexByte(name, '/'); i >= 0 {
-		return name[i+1:]
+	if _, after, ok := strings.CutLast(name, "/"); ok {
+		return after
 	}
 	return name
 }

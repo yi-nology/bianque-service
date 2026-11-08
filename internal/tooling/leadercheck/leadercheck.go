@@ -54,6 +54,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 )
 
@@ -138,9 +139,9 @@ func ParseFile(path string) ([]Registration, error) {
 				}
 			}
 			// 作用域声明：取**紧邻注册处之前**的最后一个注释块里的最后一个 scope 标记。
-			for i := len(groups) - 1; i >= 0; i-- {
-				if groups[i].end < call.Pos() {
-					if m := scopeRe.FindAllStringSubmatch(groups[i].text, -1); len(m) > 0 {
+			for _, group := range slices.Backward(groups) {
+				if group.end < call.Pos() {
+					if m := scopeRe.FindAllStringSubmatch(group.text, -1); len(m) > 0 {
 						reg.Scope = m[len(m)-1][1]
 						reg.DeclScope = m[len(m)-1][0]
 					}

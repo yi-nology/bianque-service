@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
+	"maps"
 	"strings"
 
 	"gorm.io/gorm"
@@ -316,9 +317,7 @@ func (f *Finalizer) FinalizeCancelled(db *gorm.DB, sess *model.Session, extra ma
 	// 不回头修环节行），滞留会永久污染环节统计面。
 	_, _ = repo.FailRunningSteps(dctx, db, sess.SessionID, "用户取消：未竟环节随会话取消收 failed")
 	payload := map[string]any{"status": model.SessionCancelled}
-	for k, v := range extra {
-		payload[k] = v
-	}
+	maps.Copy(payload, extra)
 	f.Publisher().Pub(sess.SessionID, sess.CaseID, nil, eventbus.EventSessionFinished, "warn", payload)
 }
 

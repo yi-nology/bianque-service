@@ -365,7 +365,11 @@ func (s *ApprovalSvc) settle(approvalID, typ, level string, payload map[string]a
 	s.stopTimer(approvalID)
 	if a, err := repo.GetApproval(context.Background(), s.db, approvalID); err == nil {
 		s.emit(a, a.StepID, typ, level, payload)
-		s.notifier.ApprovalDecided(a, status, by)
+		if err := s.notifier.ApprovalDecided(a, status, by); err != nil {
+			// 结果卡未进入可靠面（入队失败且回落直推也失败）：决策已生效，卡片无补推
+			// 通道可走，只能留痕（批次五百三十四）。
+			log.Printf("[WARN] 审批结果卡未送达: approval=%s status=%s err=%v", a.ApprovalID, status, err)
+		}
 		// 审计留痕（批次二百六十六）：settle 是决策/超时/取消的唯一收口点，一处
 		// 埋点全覆盖。终态在 detail.status，决策人在 actor（超时=system/空）。
 		s.audit.Record(audit.AuditEntry{

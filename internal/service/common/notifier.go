@@ -125,7 +125,12 @@ func (n *Notifier) approvalRequestCard(a *model.Approval) (string, string) {
 }
 
 // askUserDecided 提问结局推送（回答/跳过/超窗——专家继续工作的即时对账面）。
-func (n *Notifier) askUserDecided(a *model.Approval, status, by string) {
+//
+// 批次五百三十四：结果卡改走可靠面（dispatch）。它与「审批创建卡」的区别正在于此——
+// 创建卡有 approval-notify-sweep 补推，**结果卡既无标记也无补推**，`send` 失败就是
+// 永久静默：决策人/提问人永远不知道这张单已经收口。队列给的是「重试 + 转死信时
+// effect_alert 可见」（批次五百三十），把「静默丢失」换成「有账可查」。
+func (n *Notifier) askUserDecided(a *model.Approval, status, by string) error {
 	res := map[string]string{
 		model.ApprovalApproved:  "已回答",
 		model.ApprovalRejected:  "已跳过（专家按假设继续）",
@@ -137,7 +142,7 @@ func (n *Notifier) askUserDecided(a *model.Approval, status, by string) {
 	}
 	md := fmt.Sprintf("**扁鹊提问已收口**\n> 结果：%s（by %s）\n>\n%s\n%s",
 		res, by, askUserTextOf(a), n.sessionLink(a.SessionID))
-	n.send(md, plain(md))
+	return n.dispatch(effects.KindPush, ApprovalDecidedKey(a.ApprovalID), md)
 }
 
 // askUserTextOf 提问卡文本（text_render 单源优先，异常回落 question，再回落占位
@@ -159,17 +164,21 @@ func askUserTextOf(a *model.Approval) string {
 
 // ApprovalDecided 决策/超时推送（N-1：决策后卡片状态更新——以新消息在群内闭环）。
 // 分族：ask_user 提问结局走 askUserDecided。
-func (n *Notifier) ApprovalDecided(a *model.Approval, status, by string) {
+//
+// 返回错误 = 未进入可靠面（批次五百三十四，口径同批次五百三十二的 SessionFinished）：
+// 入队失败且回落直推也失败时为错，调用方据此留痕。此前这里是 `send` 一把梭——决策
+// 已落库、事件已广播，唯独「卡片发不出去」这件事本身不留任何痕迹（日志除外），而
+// 结果卡恰恰是决策人唯一的即时对账面。
+func (n *Notifier) ApprovalDecided(a *model.Approval, status, by string) error {
 	if n == nil || a == nil {
-		return
+		return nil
 	}
 	if a.RequestType == model.RequestTypeAskUser {
-		n.askUserDecided(a, status, by)
-		return
+		return n.askUserDecided(a, status, by)
 	}
 	md := fmt.Sprintf("**扁鹊审批单已决策**\n> %s（案例 %s）\n> 结果：%s（by %s）\n%s",
 		a.ApprovalID, a.CaseID, status, by, n.decisionLink(a.ApprovalID))
-	n.send(md, plain(md))
+	return n.dispatch(effects.KindPush, ApprovalDecidedKey(a.ApprovalID), md)
 }
 
 // AutomationOutcome 自动化会话终态推送（FR-12）：自动化触发的会话失败/超时/需人工复核时
@@ -249,6 +258,13 @@ func (n *Notifier) sessionLink(sessionID string) string {
 
 // AutomationFailed 自动化触发推送（spec 2026-09-11-automation FR-8）：timertask 重试耗尽
 // （建会话持续失败）经 OnFailure 回调进入；fire-and-forget 同审批推送。
+//
+// **刻意不进副作用队列（批次五百三十四复核后仍不改）**：队列的幂等键是 (kind,key)，
+// 重入只替换 payload、**attempts 不清零**（repo.EnqueueEffect 明写）。本通知的 key 只能
+// 取 "automation:<id>:failed"，而同一自动化在 retry 耗尽 → 修好 → 再失败时是**两条不同
+// 事实**：同键重入会让先前已死信的行带着旧 attempts 立刻再次转死信，卡片照样出不去，
+// 只是把「静默丢失」换成了「静默丢失 + 队列里多一行」。要可靠面得先给这类「可重复发生的
+// 一次性通知」一个带事件序号的键（列属于队列自身演进，不是本批的判定面）。
 func (n *Notifier) AutomationFailed(a *model.Automation, reason string) {
 	if n == nil || a == nil {
 		return

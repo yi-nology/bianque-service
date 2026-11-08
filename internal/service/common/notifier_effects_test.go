@@ -252,3 +252,132 @@ func TestSessionFinishedReportsDeliveryFailure(t *testing.T) {
 		t.Fatalf("回落送达成功不应报错: %v", err)
 	}
 }
+
+// ---- 批次五百三十四：审批结果卡进可靠面 ----
+
+// 结果卡此前是 send 一把梭：决策已落库、事件已广播，唯独「卡片发不出去」不留痕迹。
+// 它与创建卡的差别是**既无标记也无补推**——丢了就是永久静默。
+func approvalRow(id, requestType string) *model.Approval {
+	return &model.Approval{
+		ApprovalID: id, CaseID: "c1", SessionID: "s1", RequestType: requestType,
+		Status: model.ApprovalApproved, ExpiresAt: time.Now().Add(time.Hour),
+	}
+}
+
+func TestApprovalDecidedGoesThroughQueue(t *testing.T) {
+	db := effectFixture(t)
+	srv, body, hits := captureServer(t, http.StatusOK)
+	n := NewNotifier(srv.URL, "raw", "")
+	n.SkipOutboundGuard = true
+	q := effects.New(effects.Options{DB: db})
+	if err := q.Register(effects.KindPush, n.PushHandler()); err != nil {
+		t.Fatal(err)
+	}
+	n.SetEffectQueue(q)
+
+	if err := n.ApprovalDecided(approvalRow("ap1", "kill"), model.ApprovalApproved, "admin"); err != nil {
+		t.Fatalf("入队成功不该报错: %v", err)
+	}
+	rows := queueRows(t, db)
+	if len(rows) != 1 {
+		t.Fatalf("结果卡应落一条队列行，实得 %d", len(rows))
+	}
+	if rows[0].Key != ApprovalDecidedKey("ap1") {
+		t.Fatalf("幂等键不符: %s", rows[0].Key)
+	}
+	if !strings.Contains(rows[0].Payload, "审批单已决策") {
+		t.Fatalf("载荷应是决策结果卡: %s", rows[0].Payload)
+	}
+	if atomic.LoadInt32(hits) != 0 {
+		t.Fatal("入队阶段不该已经发出")
+	}
+	if sent, err := q.RunOnce(context.Background(), effects.KindPush, 1); err != nil || sent != 1 {
+		t.Fatalf("队列执行: n=%d err=%v", sent, err)
+	}
+	if atomic.LoadInt32(hits) != 1 {
+		t.Fatalf("队列应把卡送出一次，实得 %d", atomic.LoadInt32(hits))
+	}
+	if !strings.Contains(string(*body), "审批单已决策") {
+		t.Fatalf("推送体应含结果卡正文: %s", string(*body))
+	}
+	if left := queueRows(t, db); len(left) != 0 {
+		t.Fatalf("送达后应删行，仍剩 %d", len(left))
+	}
+}
+
+// 同一张单重复收口（决策与超时竞态、调用方重试）⇒ 仍是一行：结果卡只该有一张。
+func TestApprovalDecidedReentrySingleCard(t *testing.T) {
+	db := effectFixture(t)
+	srv, _, _ := captureServer(t, http.StatusOK)
+	n := NewNotifier(srv.URL, "raw", "")
+	n.SkipOutboundGuard = true
+	q := effects.New(effects.Options{DB: db})
+	if err := q.Register(effects.KindPush, n.PushHandler()); err != nil {
+		t.Fatal(err)
+	}
+	n.SetEffectQueue(q)
+
+	_ = n.ApprovalDecided(approvalRow("ap1", "kill"), model.ApprovalApproved, "admin")
+	_ = n.ApprovalDecided(approvalRow("ap1", "kill"), model.ApprovalExpired, "system")
+
+	rows := queueRows(t, db)
+	if len(rows) != 1 {
+		t.Fatalf("同一张单重入必须仍是一行，实得 %d", len(rows))
+	}
+	if !strings.Contains(rows[0].Payload, "expired（by system）") {
+		t.Fatalf("重入必须替换为最新卡片内容: %s", rows[0].Payload)
+	}
+}
+
+// ask_user 分族共用同一幂等键，但卡片形态是「提问已收口」，不能退化成审批单决策卡。
+func TestAskUserDecidedGoesThroughQueue(t *testing.T) {
+	db := effectFixture(t)
+	srv, _, _ := captureServer(t, http.StatusOK)
+	n := NewNotifier(srv.URL, "raw", "")
+	n.SkipOutboundGuard = true
+	q := effects.New(effects.Options{DB: db})
+	if err := q.Register(effects.KindPush, n.PushHandler()); err != nil {
+		t.Fatal(err)
+	}
+	n.SetEffectQueue(q)
+
+	a := approvalRow("ap2", model.RequestTypeAskUser)
+	a.PlanReport = []byte("{\"text_render\":\"选哪个盘？\"}")
+	if err := n.ApprovalDecided(a, model.ApprovalApproved, "admin"); err != nil {
+		t.Fatalf("入队成功不该报错: %v", err)
+	}
+	rows := queueRows(t, db)
+	if len(rows) != 1 {
+		t.Fatalf("提问结局卡应落一条队列行，实得 %d", len(rows))
+	}
+	if rows[0].Key != ApprovalDecidedKey("ap2") {
+		t.Fatalf("分族应共用同一幂等键: %s", rows[0].Key)
+	}
+	if !strings.Contains(rows[0].Payload, "提问已收口") || !strings.Contains(rows[0].Payload, "选哪个盘？") {
+		t.Fatalf("载荷应是提问结局卡且带问题原文: %s", rows[0].Payload)
+	}
+	if strings.Contains(rows[0].Payload, "审批单已决策") {
+		t.Fatalf("提问单不得退化成审批单决策卡: %s", rows[0].Payload)
+	}
+}
+
+// 入队失败（无执行器）且回落直推也失败 ⇒ 必须报错：否则调用方以为已进入可靠面。
+func TestApprovalDecidedReportsFallbackFailure(t *testing.T) {
+	db := effectFixture(t)
+	srv, _, _ := captureServer(t, http.StatusInternalServerError)
+	n := NewNotifier(srv.URL, "raw", "")
+	n.SkipOutboundGuard = true
+	n.SetEffectQueue(effects.New(effects.Options{DB: db})) // 未注册执行器 ⇒ Enqueue 报 ErrNoHandler
+
+	if err := n.ApprovalDecided(approvalRow("ap3", "kill"), model.ApprovalApproved, "admin"); err == nil {
+		t.Fatal("入队失败 + 回落 500 时必须报错（否则调用方以为结果卡已进入可靠面）")
+	}
+
+	srv2, _, _ := captureServer(t, http.StatusOK)
+	n2 := NewNotifier(srv2.URL, "raw", "")
+	n2.SkipOutboundGuard = true
+	n2.SetEffectQueue(effects.New(effects.Options{DB: db}))
+	if err := n2.ApprovalDecided(approvalRow("ap4", "kill"), model.ApprovalApproved, "admin"); err != nil {
+		t.Fatalf("回落 200 时不该报错: %v", err)
+	}
+}

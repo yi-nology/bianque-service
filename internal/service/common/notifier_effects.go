@@ -3,8 +3,12 @@
 // 批次五百二十八：终态报告卡从「fire-and-forget 一把梭」改成「先落库再执行」。
 // 批次五百三十二：审批卡 / 自动化终态卡 / 身份违规通知统一改成**送达才落标记**——
 // 它们各自的兜底 sweep（approval-notify-sweep / identity-watch）只有在实时路**不抢先
-// 标记**时才真的能兜住；而「先标记后发送」正是让扫帚自己失明的写法。链 notify 仍走
-// fire-and-forget：它有调用侧降级语义、也没有可落的标记。
+// 标记**时才真的能兜住；而「先标记后发送」正是让扫帚自己失明的写法。链 notify 的返回值
+// 本身是决策面（批次五百三十三改成同步送达判定）。
+//
+// 批次五百三十四：**审批结果卡**（决策/超时/取消 + ask_user 提问结局）也走队列。判据是
+// 「有没有第二条送达路径」——创建卡有 approval-notify-sweep 补推，结果卡**既无标记也无
+// 补推**，通道失败即永久静默，而它恰是决策人唯一的即时对账面。
 package common
 
 import (
@@ -27,6 +31,11 @@ type pushPayload struct {
 // SessionFinishedKey 会话终态报告卡的幂等键：同一会话只该有一张终态卡。
 // 重入 = 替换卡片内容并立即到期（例如先 failed 后人工复核转 needs_review）。
 func SessionFinishedKey(sessionID string) string { return "session:" + sessionID + ":final" }
+
+// ApprovalDecidedKey 审批结果卡的幂等键（批次五百三十四）：一张单只收口一次，重入
+// 即替换卡片内容。**两条分族（审批单/ask_user 提问）共用本键**——同一张单不可能既是
+// 审批单又是提问单（RequestType 是单一取值），分两个键只会让「哪张卡发过」更难查。
+func ApprovalDecidedKey(approvalID string) string { return "approval:" + approvalID + ":decided" }
 
 // SetEffectQueue 挂统一副作用队列（nil = 未装配，行为回到 fire-and-forget）。
 func (n *Notifier) SetEffectQueue(q *effects.Queue) {

@@ -33,7 +33,10 @@ type Handler func(ctx context.Context, e Effect) error
 
 // Alert 告警内容（连续失败达阈值、或单条转死信时各发一次）。
 type Alert struct {
-	Kind      string
+	Kind string
+	// Key 出问题的那条效果键（如 session:<id>:final）。没有它就只知道「push 坏了」，
+	// 不知道坏的是哪一张卡——复盘时这是第一个要问的问题。
+	Key       string
 	Reason    string // consecutive_failures | dead_letter
 	Failures  int    // 连续失败次数（死信时为该条效果最终的 attempts）
 	Parked    int    // 本进程内累计转死信条数
@@ -349,7 +352,7 @@ func (q *Queue) governFailure(ctx context.Context, spec Spec, row model.Effect, 
 			q.logf("[WARN] 副作用转死信失败（下轮会再试）: kind=%s key=%s err=%v", spec.Kind, row.Key, perr)
 		}
 		parked := q.recordParked(spec.Kind, msg)
-		q.alert(Alert{Kind: spec.Kind, Reason: AlertDeadLetter, Failures: attempts, Parked: parked, LastError: msg})
+		q.alert(Alert{Kind: spec.Kind, Key: row.Key, Reason: AlertDeadLetter, Failures: attempts, Parked: parked, LastError: msg})
 		return
 	}
 	next := q.now().Add(Backoff(spec, attempts))
@@ -358,7 +361,7 @@ func (q *Queue) governFailure(ctx context.Context, spec Spec, row model.Effect, 
 	}
 	streak := q.recordFailure(spec.Kind, msg)
 	if streak >= q.alertAfter && streak == q.alertAfter {
-		q.alert(Alert{Kind: spec.Kind, Reason: AlertConsecutiveFailures, Failures: streak, LastError: msg})
+		q.alert(Alert{Kind: spec.Kind, Key: row.Key, Reason: AlertConsecutiveFailures, Failures: streak, LastError: msg})
 	}
 }
 

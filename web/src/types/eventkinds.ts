@@ -91,6 +91,7 @@ export const EVENT_KINDS = [
   'turn_started',
   'user_input',
   'verdict_judged',
+  'effect_alert',
   'execution_error',
   'execution_result',
   'nowait_blocked',

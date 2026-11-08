@@ -1228,7 +1228,7 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 	// 通知器+审批（装配见 run_services.go setupNotifyApprovals）。
 	notify, approvals := setupNotifyApprovals(cfg, db, bus, log)
 	// 统一副作用队列（方案 §4.2，批次五百二十八）：终态报告卡先落库再执行。
-	effectsQ := setupEffects(db, notify, log)
+	effectsQ := setupEffects(db, bus, notify, log)
 	diagSvc.SetEffects(effectsQ)
 	approvals.SetAudit(auditSvc)
 	// ── 集群装配（worker 拉起语义：副本写库，leader 轮询认领编排）──

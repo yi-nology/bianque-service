@@ -271,6 +271,9 @@ func TestDeadLetterKeepsRow(t *testing.T) {
 	if len(alerts) != 1 || alerts[0].Reason != AlertDeadLetter {
 		t.Fatalf("转死信应告警一次（reason=%s）: %+v", AlertDeadLetter, alerts)
 	}
+	if alerts[0].Key != "k" {
+		t.Fatalf("死信告警必须带出效果键: %+v", alerts[0])
+	}
 	if h := healthOf(t, q, KindWriteback); h.Parked != 1 {
 		t.Fatalf("健康面 parked 应为 1: %d", h.Parked)
 	}
@@ -301,6 +304,10 @@ func TestAlertOnlyAfterThreshold(t *testing.T) {
 	}
 	if alerts[0].Reason != AlertConsecutiveFailures || alerts[0].Failures != DefaultAlertAfter {
 		t.Fatalf("告警内容不符: %+v", alerts[0])
+	}
+	// 键必须带出来：没有它只知道「notice 坏了」，不知道坏的是哪一条。
+	if alerts[0].Key != "k" {
+		t.Fatalf("告警必须带出效果键（定位到具体那条）: %+v", alerts[0])
 	}
 	makeDue(t, db)
 	mustRunOnce(t, q, KindNotice)

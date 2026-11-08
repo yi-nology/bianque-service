@@ -31,6 +31,18 @@ func NoWaitBlocked(agent, tool, kind, param, value string) Event {
 	}}
 }
 
+// EffectAlert 副作用队列告警（方案 §4.2）：连续失败达阈值 / 单条转死信。
+//
+// level 由调用方给（而非在此按 reason 推断）：events 属 engine 层，不得依赖
+// effects 模块（依赖方向红线），原因词表因此留在 effects 一处，视觉档位在组合根映射。
+// Payload 刻意不带效果载荷正文：那里可能是待发消息内容（本事件是观测面不是取证面）。
+func EffectAlert(kind, key, reason, level string, failures, parked int, lastError string) Event {
+	return Event{Type: KindEffectAlert, Level: level, Payload: map[string]any{
+		"kind": kind, "key": key, "reason": reason,
+		"failures": failures, "parked": parked, "last_error": lastError,
+	}}
+}
+
 func reasoning(agent string, iteration int, text string, typ, level string) Event {
 	return Event{Type: typ, Level: level, Payload: map[string]any{
 		"agent": agent, "iteration": iteration, "text": text,

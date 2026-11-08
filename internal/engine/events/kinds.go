@@ -126,10 +126,15 @@ const (
 	// 刻意是「拒绝留痕」而不是「工具报错」：闸回的是文本观察（模型可自纠），
 	// 所以这条事件是「平台拦了一次调用」，不是「工具坏了」。
 	KindNoWaitBlocked = "nowait_blocked"
+	// KindEffectAlert 副作用队列告警（方案 §4.2）：连续失败达阈值 / 单条转死信。
+	// 平台级（无会话归属）——队列是进程级后台件，它坏了不属任何一次请求；
+	// 而「报告卡再也不会发出去」这件事必须有人看得见，不能只写日志。
+	KindEffectAlert = "effect_alert"
 )
 
 // owned 本仓自有事件类型（单源在上的 const 块；按值排序，与上游区不混排）。
 var owned = []string{
+	KindEffectAlert,
 	KindExecutionError,
 	KindExecutionResult,
 	KindNoWaitBlocked,

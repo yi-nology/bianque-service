@@ -95,7 +95,7 @@ func TestSweepCallbacksBudgetYieldsRound(t *testing.T) {
 	for _, fp := range []string{"fp1", "fp2", "fp3", "fp4", "fp5"} {
 		seedCB(t, db, fp, srv.URL)
 	}
-	svc.callbackBudget = 60 * time.Millisecond
+	svc.callbackSweep.SetBudget(60 * time.Millisecond)
 
 	svc.SweepCallbacks(context.Background())
 
@@ -110,7 +110,7 @@ func TestSweepCallbacksBudgetYieldsRound(t *testing.T) {
 	if left == 0 {
 		t.Fatal("预算用尽后不可能所有行都已标记——那说明「没试过」被记成了「处理完」")
 	}
-	if svc.sweepCursor == 0 {
+	if svc.callbackSweep.Cursor() == 0 {
 		t.Fatal("预算用尽后游标应前移（否则总排在最前的坏行会永久饿死后面）")
 	}
 }
@@ -129,7 +129,7 @@ func TestSweepCallbacksRotatesStart(t *testing.T) {
 	for _, fp := range []string{"fp1", "fp2", "fp3", "fp4", "fp5"} {
 		seedCB(t, db, fp, srv.URL)
 	}
-	svc.callbackBudget = 60 * time.Millisecond
+	svc.callbackSweep.SetBudget(60 * time.Millisecond)
 
 	svc.SweepCallbacks(context.Background())
 	first := sink.fps()
@@ -143,7 +143,7 @@ func TestSweepCallbacksRotatesStart(t *testing.T) {
 	}
 	for _, fp := range first {
 		if second[0] == fp {
-			t.Fatalf("第二轮应从停下的位置继续（游标 %d），实际重试了首轮已试过的 %s（首轮 %v）", svc.sweepCursor, fp, first)
+			t.Fatalf("第二轮应从停下的位置继续（游标 %d），实际重试了首轮已试过的 %s（首轮 %v）", svc.callbackSweep.Cursor(), fp, first)
 		}
 	}
 
@@ -187,5 +187,13 @@ func TestSweepCallbacksDeliversAll(t *testing.T) {
 	svc.SweepCallbacks(context.Background())
 	if n := len(sink.fps()); n != 3 {
 		t.Fatalf("已标记行不得重推，实际总尝试 %d", n)
+	}
+}
+
+// 预算常量本身也要有判据（同 TestOutcomeSweepBudgetWithinPeriod）：0 ⇒ 每轮立刻过期、
+// 一条也不处理；≥ 周期 ⇒ 等于没设。周期源：background.go 的 alert-callback-sweep = 1min。
+func TestCallbackSweepBudgetWithinPeriod(t *testing.T) {
+	if callbackSweepBudget <= 0 || callbackSweepBudget >= time.Minute {
+		t.Fatalf("回推预算必须在 (0, 1min) 内（周期 1min），got %v", callbackSweepBudget)
 	}
 }

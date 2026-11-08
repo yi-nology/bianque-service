@@ -77,11 +77,11 @@ type AlertSvc struct {
 	// SkipOutboundGuard 跳过出站守卫——**只给回环夹具用**（与 Notifier 同款命名）；
 	// 生产恒 false：回推面拒回环正是防 DNS rebinding 的那道关。
 	SkipOutboundGuard bool
-	// callbackBudget 单轮回推扫描的墙钟预算（0=缺省 callbackSweepBudget）。
-	callbackBudget time.Duration
-	// sweepCursor 上一轮停下的位置：预算用尽时保证「总排在最前的坏行」不会饿死后面。
-	sweepCursor int
-	log         AlertLogger
+	// callbackSweep 回推扫描的「墙钟预算 + 轮转起点」（批次五百三十三；批次五百三十五
+	// 收成 common.ScanRotation，与自动化通知补推共用同一份判据：每行自带目的地的扫描
+	// 不能靠「失败整轮止步」止损，否则一个坏地址永久饿死其余行）。
+	callbackSweep common.ScanRotation
+	log           AlertLogger
 }
 
 // NewAlertSvc 构造；token 空=端点 403（不裸奔）。回推客户端禁跟随重定向——重定向可把
@@ -593,12 +593,7 @@ func (s *AlertSvc) SweepCallbacks(ctx context.Context) {
 	if err != nil || len(rows) == 0 {
 		return
 	}
-	budget := s.callbackBudget
-	if budget <= 0 {
-		budget = callbackSweepBudget
-	}
-	start := s.sweepCursor % len(rows)
-	deadline := time.Now().Add(budget)
+	start, deadline := s.callbackSweep.Begin(len(rows), callbackSweepBudget)
 	attempted := 0
 	for k := 0; k < len(rows); k++ {
 		if !time.Now().Before(deadline) {
@@ -608,7 +603,7 @@ func (s *AlertSvc) SweepCallbacks(ctx context.Context) {
 		s.pushCallback(ctx, &rows[(start+k)%len(rows)])
 		attempted++
 	}
-	s.sweepCursor = (start + attempted) % len(rows)
+	s.callbackSweep.Advance(start, attempted, len(rows))
 }
 
 // pendingCallbacks 已建会话、带 callback、未回推、且会话已终态的告警行。

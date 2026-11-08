@@ -55,6 +55,12 @@ type AutomationSvc struct {
 	maxTotal int
 	// outcomeHook FR-12 终态推送缝（生产=notifier.AutomationOutcome；测试=记录器）。
 	outcomeHook func(a *model.Automation, sessionID, status, reason string, needsReview bool) error
+	// outcomeSweep 补推扫描的「墙钟预算 + 轮转起点」（批次五百三十五）。此前一轮最多
+	// 100 行、每行一次**同步**送达（8s 超时）= 800s，而扫描周期是 1min：webhook 一挂，
+	// 这个 goroutine 就永远在跑同一轮，且因为永远从第 1 行重来，后面的行一条也轮不到。
+	// 判据与告警回推同源（common.ScanRotation）：每行自带一次外部投递的扫描不能靠
+	// 「失败整轮止步」止损，否则一个坏地址永久饿死其余行。
+	outcomeSweep common.ScanRotation
 	// manualOutcome 手工会话终态报告卡缝（闭环第一公里，2026-09-19）：反查不到 automation
 	// 的会话此前终态完全静默——值班把问题丢进来，结论只躺在控制台。nil=不推。
 	manualOutcome func(sessionID, title, entry, status, reason string, needsReview bool) error
@@ -610,9 +616,18 @@ func failedStepSuffix(ctx context.Context, db *gorm.DB, sessionID string) string
 	return ""
 }
 
+// outcomeSweepBudget 单轮补推的墙钟预算（批次五百三十五）。单行一次同步送达（8s
+// 超时）×100 行存量 = 800s，而本扫描周期是 1min——不设预算就会「故障时自伤」，且因
+// 永远从第一行重来而饿死后面的行。
+const outcomeSweepBudget = 20 * time.Second
+
 // SweepUnnotifiedOutcomes FR-11/12 通知的扫描兜底：实时入口建在有损总线上，丢帧/崩溃
 // 即静默漏推——此处周期扫描「已终态但未标记通知」的会话补推补建议，幂等由
 // outcome_notified_at 保证。与 SweepDue 对预约丢失的兜底同构。返回本轮处理条数。
+//
+// 批次五百三十五：一轮有**墙钟预算**且**轮转起点**（common.ScanRotation）。这里不能
+// 照搬审批/身份违规的「失败整轮止步」——那两个只有一个 webhook，而本扫描逐行投递、
+// 失败原因可能是某一行的数据问题；止步会让一个坏行永久饿死其余行。
 func (s *AutomationSvc) SweepUnnotifiedOutcomes(ctx context.Context, now time.Time) int {
 	if (s.outcomeHook == nil && s.manualOutcome == nil) || s.db == nil {
 		return 0
@@ -622,16 +637,25 @@ func (s *AutomationSvc) SweepUnnotifiedOutcomes(ctx context.Context, now time.Ti
 		s.warnf("通知扫描兜底查询失败: %v", err)
 		return 0
 	}
-	n := 0
-	for i := range sessions {
-		sess := &sessions[i]
+	if len(sessions) == 0 {
+		return 0
+	}
+	start, deadline := s.outcomeSweep.Begin(len(sessions), outcomeSweepBudget)
+	attempted := 0
+	for k := 0; k < len(sessions); k++ {
+		if !time.Now().Before(deadline) {
+			s.warnf("通知补推本轮预算用尽：已尝试 %d/%d 条（起点 %d），其余留待下轮", attempted, len(sessions), start)
+			break
+		}
+		sess := &sessions[(start+k)%len(sessions)]
 		s.notifyOutcome(ctx, sess.SessionID, sess.Status, false, "")
 		// 建议卡与通知同一丢帧面：succeeded 的巡检会话在此补一次 FR-11 判定
 		//（MaybeSuggestAutomation 自带「本会话未建议过/无同质规则」幂等闸）。
 		if sess.Status == model.SessionSucceeded {
 			_ = s.MaybeSuggestAutomation(ctx, sess)
 		}
-		n++
+		attempted++
 	}
-	return n
+	s.outcomeSweep.Advance(start, attempted, len(sessions))
+	return attempted
 }

@@ -3,6 +3,7 @@ package automation
 import (
 	"context"
 	"errors"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -176,5 +177,86 @@ func TestNotifyOutcomeKeepsUnmarkedOnHookFailure(t *testing.T) {
 	}
 	if n := f.svc.SweepUnnotifiedOutcomes(ctx, time.Now()); n != 0 {
 		t.Fatalf("已标记后扫描应 0, got %d", n)
+	}
+}
+
+// ---- 批次五百三十五：通知补推的「预算 + 轮转」 ----
+
+// 每行一次同步送达（8s 超时）×100 行 = 800s，而扫描周期是 1min；且永远从第一行重来
+// 会让后面的行一条也轮不到。判据钉两件事：预算用尽即让出本轮、下轮从停下的位置继续。
+//
+// 注意夹具的两处刻意设计（批次五百三十三同一教训）：
+//
+//	① hook **恒失败** ⇒ 会话留在扫描集里，pending 集合跨轮不变（否则首轮那几条被标记后
+//	   集合缩水，「恒从 0 开始」与「按游标接着转」取到的都会不同于首轮，断言分辨不出）；
+//	② 全部会话都挂 automation run（否则手工会话被静默标记，等于又一次让集合缩水）。
+func TestSweepOutcomesBudgetYieldsRoundAndRotates(t *testing.T) {
+	f := NewAutoFixture(t)
+	ctx := context.Background()
+	a := &model.Automation{ID: "auto-budget", Enabled: true, Status: "active",
+		TriggerType: "cron", CronExpr: "0 9 * * *"}
+	if err := f.db.Create(a).Error; err != nil {
+		t.Fatal(err)
+	}
+	var attempts []string
+	f.svc.SetOutcomeHook(func(_ *model.Automation, sessionID, status, reason string, _ bool) error {
+		attempts = append(attempts, sessionID)
+		time.Sleep(50 * time.Millisecond) // 一行一次同步送达的代价
+		return errors.New("webhook 500")
+	})
+	for i := 1; i <= 5; i++ {
+		sid := "sess-budget-" + strconv.Itoa(i)
+		if err := f.db.Create(&model.Session{SessionID: sid, Status: "failed", Host: "h"}).Error; err != nil {
+			t.Fatal(err)
+		}
+		if err := f.db.Create(&model.AutomationRun{AutomationID: a.ID,
+			FireTS: time.Now().Add(time.Duration(i) * time.Minute).Unix(),
+			Status: "created", SessionID: sid}).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	f.svc.outcomeSweep.SetBudget(60 * time.Millisecond)
+
+	if n := f.svc.SweepUnnotifiedOutcomes(ctx, time.Now()); n < 1 || n >= 5 {
+		t.Fatalf("预算应让出本轮（尝试数 1..4），got %d", n)
+	}
+	first := append([]string(nil), attempts...)
+	if f.svc.outcomeSweep.Cursor() == 0 {
+		t.Fatal("预算用尽后游标应前移（否则头部那几行会被永远重试、后面的行轮不到）")
+	}
+	if n := f.svc.SweepUnnotifiedOutcomes(ctx, time.Now()); n < 1 {
+		t.Fatalf("第二轮应继续尝试，got %d", n)
+	}
+	second := attempts[len(first):]
+	for _, sid := range first {
+		if second[0] == sid {
+			t.Fatalf("第二轮应从停下的位置继续（游标 %d），实际重试了首轮已试过的 %s（首轮 %v）",
+				f.svc.outcomeSweep.Cursor(), sid, first)
+		}
+	}
+
+	// 终局：多轮内必须覆盖全部 5 条（这一条才是「不饿死」的判据）。
+	seen := map[string]bool{}
+	for _, sid := range attempts {
+		seen[sid] = true
+	}
+	for round := 0; round < 10 && len(seen) < 5; round++ {
+		f.svc.SweepUnnotifiedOutcomes(ctx, time.Now())
+		seen = map[string]bool{}
+		for _, sid := range attempts {
+			seen[sid] = true
+		}
+	}
+	if len(seen) != 5 {
+		t.Fatalf("轮转应在若干轮内覆盖全部 5 条，实际 %d: %v", len(seen), seen)
+	}
+}
+
+// 预算常量本身也要有判据：设成 0 会让 Begin 的 deadline 立刻过期 ⇒ 扫描永远一条也不
+// 处理（「配置齐即激活」的反面：看起来很勤快，其实空转），设得超过周期则等于没设。
+// 周期源：background.go 的 automation-sweep = 1min。
+func TestOutcomeSweepBudgetWithinPeriod(t *testing.T) {
+	if outcomeSweepBudget <= 0 || outcomeSweepBudget >= time.Minute {
+		t.Fatalf("补推预算必须在 (0, 1min) 内（周期 1min），got %v", outcomeSweepBudget)
 	}
 }

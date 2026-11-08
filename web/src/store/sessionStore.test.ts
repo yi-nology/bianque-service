@@ -3,9 +3,11 @@
 import { describe, expect, it, vi } from 'vitest';
 import * as reportsApi from '../api/reports';
 import * as sessionsApi from '../api/sessions';
+import * as approvalsApi from '../api/approvals';
 import { liveReportText, useSessionStore } from './sessionStore';
-import { displayUsage, emptyUsage, sessionUsageTally } from '../utils/usage';
-import type { SessionDetailView, SessionView } from '../types/api';
+import { displayUsage, sessionUsageTally } from '../utils/usage';
+import { emptyMetrics } from '../runtime/projections';
+import type { ApprovalView, SessionDetailView, SessionView } from '../types/api';
 import type { WireEvent } from '../types/domain';
 
 vi.mock('../api/sessions', () => ({
@@ -15,6 +17,10 @@ vi.mock('../api/sessions', () => ({
 
 vi.mock('../api/reports', () => ({
   getCaseReport: vi.fn(),
+}));
+
+vi.mock('../api/approvals', () => ({
+  getApproval: vi.fn(),
 }));
 
 function ev(init: Partial<WireEvent> & { id: number; type: string }): WireEvent {
@@ -49,8 +55,9 @@ function reset(): void {
     connected: false,
     detailError: false,
     awaitingReply: false,
-    usage: emptyUsage(),
+    metrics: emptyMetrics(),
     serverUsage: null,
+    unknownKinds: {},
     reportView: 'full',
     eventsDropped: 0,
   });
@@ -68,10 +75,10 @@ describe('sessionStore.applyEvent', () => {
     s.applyEvent(ev({ id: 2, type: 'llm_usage', payload: { agent: 'a', prompt_tokens: 100, completion_tokens: 10, cost_usd: 0.001 } }));
     const st = useSessionStore.getState();
     expect(st.events.map((e) => e.id)).toEqual([1, 2]);
-    expect(st.usage.llmCalls).toBe(1);
-    expect(st.usage.promptTokens).toBe(100);
-    expect(st.usage.costUsd).toBeCloseTo(0.001, 10);
-    expect(st.usage.byAgent['a']).toEqual({ prompt: 100, completion: 10, calls: 1, cached: 0, reasoning: 0, costUsd: 0.001, unpricedCalls: 0 });
+    expect(st.metrics.usage.llmCalls).toBe(1);
+    expect(st.metrics.usage.promptTokens).toBe(100);
+    expect(st.metrics.usage.costUsd).toBeCloseTo(0.001, 10);
+    expect(st.metrics.usage.byAgent['a']).toEqual({ prompt: 100, completion: 10, calls: 1, cached: 0, reasoning: 0, costUsd: 0.001, unpricedCalls: 0 });
   });
 
   it('重复帧幂等：事件不重复入列，账本不重复计费', () => {
@@ -82,8 +89,8 @@ describe('sessionStore.applyEvent', () => {
     s.applyEvent(e); // SSE 重连回放同帧
     const st = useSessionStore.getState();
     expect(st.events).toHaveLength(1);
-    expect(st.usage.llmCalls).toBe(1);
-    expect(st.usage.promptTokens).toBe(50);
+    expect(st.metrics.usage.llmCalls).toBe(1);
+    expect(st.metrics.usage.promptTokens).toBe(50);
   });
 
   it('事件窗口上限：超出 MAX_EVENTS 丢最老事件，账本累计不受影响', () => {
@@ -96,8 +103,8 @@ describe('sessionStore.applyEvent', () => {
     const st = useSessionStore.getState();
     expect(st.events.length).toBeLessThanOrEqual(1000);
     expect(st.events[0].id).toBeGreaterThan(1); // 最老的已被挤掉
-    expect(st.usage.llmCalls).toBe(1200); // 账本与事件窗口解耦
-    expect(st.usage.promptTokens).toBe(1200);
+    expect(st.metrics.usage.llmCalls).toBe(1200); // 账本与事件窗口解耦
+    expect(st.metrics.usage.promptTokens).toBe(1200);
   });
 
   it('窗口截断豁免轮次锚点：user_input/session_created 不随头部裁剪丢失（多轮气泡依赖）', () => {
@@ -166,8 +173,8 @@ describe('sessionStore.applyEvent', () => {
     }
     const st = useSessionStore.getState();
     expect(st.serverUsage?.llmCalls).toBe(16); // 服务端账本独立存在
-    expect(st.usage.llmCalls).toBe(16); // 事件账本只记事件本身，不得叠上服务端汇总
-    const shown = displayUsage(st.usage, st.serverUsage);
+    expect(st.metrics.usage.llmCalls).toBe(16); // 事件账本只记事件本身，不得叠上服务端汇总
+    const shown = displayUsage(st.metrics.usage, st.serverUsage);
     expect(shown.llmCalls).toBe(16); // TokenBar 展示值：修复前为 32
     expect(shown.promptTokens).toBe(25600);
   });
@@ -178,13 +185,13 @@ describe('sessionStore.applyEvent', () => {
     );
     reset();
     useSessionStore.setState({
-      usage: sessionUsageTally(detail({}).session),
+      metrics: { usage: sessionUsageTally(detail({}).session), latencyMs: 0 },
       serverUsage: sessionUsageTally(detail({}).session),
     });
     await useSessionStore.getState().selectSession('s2'); // 真切换（同 id 走幂等分支不重置）
     await flushMicrotasks();
     const st = useSessionStore.getState();
-    expect(st.usage.llmCalls).toBe(0); // 事件账本清空后由回放重建
+    expect(st.metrics.usage.llmCalls).toBe(0); // 事件账本清空后由回放重建
     expect(st.serverUsage?.llmCalls).toBe(1); // 服务端账本来自新详情
   });
 });
@@ -374,5 +381,59 @@ describe('sessionStore.setReportView', () => {
     useSessionStore.getState().setReportView('summary');
     await flushMicrotasks();
     expect(vi.mocked(reportsApi.getCaseReport)).not.toHaveBeenCalled();
+  });
+});
+
+describe('sessionStore.hydrateSnapshot 与未知桶（P2）', () => {
+  const approval = (id: string, status = 'pending'): ApprovalView =>
+    ({
+      approval_id: id, case_id: 'c1', status, request_type: 'kill', risk_level: 1,
+      decision_note: '', session_id: 's1', llm_risk_assessment: '', plan_report: '',
+      expires_at: '2026-01-01T00:10:00Z', decided_by: '', created_at: '2026-01-01T00:00:00Z',
+    }) as ApprovalView;
+
+  const snap = (lastId: number, approvals: ApprovalView[] = []) => ({
+    session: detail({ prompt_tokens: 30, llm_calls: 2 }).session,
+    steps: [],
+    approvals,
+    last_event_id: lastId,
+  });
+
+  it('水合：审批直出、事件窗清空、未知桶清空、服务端账本按快照记账', () => {
+    reset();
+    useSessionStore.setState({ events: [ev({ id: 5, type: 'step_started' })], unknownKinds: { weird: 2 } });
+    useSessionStore.getState().hydrateSnapshot(snap(42, [approval('ap-1')]));
+    const st = useSessionStore.getState();
+    expect(Object.keys(st.approvals)).toEqual(['ap-1']);
+    // 旧回放窗口必须清空：快照给的是「此刻事实」，合并会出「同一轮两份」
+    expect(st.events).toEqual([]);
+    expect(st.unknownKinds).toEqual({});
+    expect(st.serverUsage?.llmCalls).toBe(2);
+    expect(st.selectedId).toBe('s1');
+  });
+
+  it('未知桶按 kind 聚合计数；词表内但未迁载荷的类型不算未知', () => {
+    reset();
+    const s = useSessionStore.getState();
+    s.applyEvent(ev({ id: 1, type: 'brand_new_thing' }));
+    s.applyEvent(ev({ id: 2, type: 'brand_new_thing' }));
+    s.applyEvent(ev({ id: 3, type: 'brand_new_thing' }));
+    // step_started 在词表（kinds.go 单源）里，只是 P1 没迁载荷 ⇒ **不得**进未知桶
+    s.applyEvent(ev({ id: 4, type: 'step_started' }));
+    expect(useSessionStore.getState().unknownKinds).toEqual({ brand_new_thing: 3 });
+  });
+
+  it('水合已带的审批单：approval_requested 不再拉；状态变化事件仍要拉', () => {
+    reset();
+    const getApproval = vi.mocked(approvalsApi.getApproval);
+    getApproval.mockClear();
+    getApproval.mockResolvedValue(approval('ap-1'));
+    useSessionStore.getState().hydrateSnapshot(snap(42, [approval('ap-1')]));
+    const s = useSessionStore.getState();
+    s.applyEvent(ev({ id: 10, type: 'approval_requested', payload: { approval_id: 'ap-1' } }));
+    expect(getApproval).not.toHaveBeenCalled();
+    // decided 是**状态变化**，快照里的 pending 不可复用
+    s.applyEvent(ev({ id: 11, type: 'approval_decided', payload: { approval_id: 'ap-1' } }));
+    expect(getApproval).toHaveBeenCalledWith('ap-1');
   });
 });

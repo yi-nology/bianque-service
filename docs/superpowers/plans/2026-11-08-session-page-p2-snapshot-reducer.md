@@ -31,6 +31,11 @@
 2. **`conv_mode` 的赋值是冗余的**：`toSessionView` 已经拷贝 `ConvMode`，`GetSession` 里那行重复赋值被删掉（两处赋值＝两处漂移面）。其余四个（`goal_*` / `pending_*` / `memory_*`）`toSessionView` 不带，仍由 `buildSessionView` 补——**这几个字段各测一条绝对断言**，因为「两个端点都走同一个 builder」的 DeepEqual 只能证明一致、**证不出 builder 少填**（少填时两边一起少填，照样相等；已用变异验证）。
 3. **`ListStepsBySession` 的 Select 列表不含 `session_id`**：契约就是不回该列，所以快照的环节隔离只能按「条数 + 内容」判，不能断言 `steps[i].SessionID`。
 
+4. **游标不存 store**：游标仍单源在 `useSessionEvents` 的 `cursor` ref（它每帧写入，进 store 会变成每帧一次全量重渲染）。`hydrateSnapshot` 只负责事实面（session/steps/approvals/metrics/清事件窗），hook 自己把 `snap.last_event_id` 写进 ref。因此本计划 Task 6 判据①的「cursor === last_event_id」改由 Task 7 的 hook 用例钉（断言 SSE URL 是 `after=last_event_id`，且零 `format=json` 回填）。
+5. **未知桶的判据是词表成员（`isKnownKind`），不是 `isTypedKind`**：词表 90 条里 P1 只迁了 7 条载荷，拿 `isTypedKind` 当未知判据会把 83 条已登记类型全算成未知 ⇒ 未知桶恒满、真未知被淹没。为此在 `types/events.ts` 新增 `EVENT_KIND_SET`/`isKnownKind`（仍以 `eventkinds.ts` 生成件为单源）。
+6. **metrics 的延迟坏值口径**：计划写「负值钳零」，落地改为「**不改写上一值**」——钳零会把坏数据说成「0ms」，等于在观测面造假；保留上一值是「本帧没有可信观测」的诚实表达。同理延迟**取 last** 而不是累加。
+7. **metrics 不另写累加器**：用量账本已有六维口径（cached/reasoning/unpriced/byAgent/byModel），`applyMetrics` 委托 `utils/usage.accumulateUsage`，只补它没有的 `latencyMs`；store 的 `usage` 字段随之收敛为 `metrics.usage`（单源，不并存两个账本字段）。
+
 ## 任务分解（10 个，逐个提交）
 
 ### Task 1：IDL — `SessionSnapshotView` + `GetSessionSnapshot`

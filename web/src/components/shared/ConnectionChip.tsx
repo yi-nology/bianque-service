@@ -7,6 +7,34 @@
 import { Button, Tooltip } from 'antd';
 import { useSessionStore } from '../../store/sessionStore';
 
+// 未知事件胶囊（P2 可观测）：**词表里没有的类型出现时必须可见**——否则未知帧又回到
+// 静默黑洞（与 eventsDropped 的诚实性同源）。按 kind 聚合计数，悬浮展开清单。
+// 不做自动上报（P4 再说）；这里只负责「让人看得见」。
+export function UnknownEventsChip() {
+  const unknownKinds = useSessionStore((s) => s.unknownKinds);
+  const entries = Object.entries(unknownKinds).sort((a, b) => b[1] - a[1]);
+  if (entries.length === 0) return null;
+  const total = entries.reduce((n, [, c]) => n + c, 0);
+  return (
+    <Tooltip
+      title={
+        <div>
+          {entries.map(([kind, count]) => (
+            <div key={kind}>
+              {kind} × {count}
+            </div>
+          ))}
+        </div>
+      }
+    >
+      <span className="conn-chip" role="status" aria-label="收到前端词表外的未知事件类型">
+        <span className="conn-chip-dot" aria-hidden="true" />
+        未知事件 {entries.length} 类 · {total} 条
+      </span>
+    </Tooltip>
+  );
+}
+
 export function ConnectionChip() {
   const reconnectCount = useSessionStore((s) => s.reconnectCount);
   const bumpReconnect = useSessionStore((s) => s.bumpReconnect);

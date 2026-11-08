@@ -27,6 +27,7 @@ import type {
   SessionDetailView,
   SessionIDReq,
   SessionQueueView,
+  SessionSnapshotView,
   SessionSpillsView,
   SetGoalReq,
   SetGoalView,
@@ -90,6 +91,13 @@ export function createSession(
 
 export function getSession(sessionID: string): Promise<SessionDetailView> {
   return get(`${BASE}/sessions/${encodeURIComponent(sessionID)}`);
+}
+
+// 首屏快照（P2）：一次给齐 session/steps/approvals/事件游标，替代「详情 + 审批 + 报告」
+// 三到四次往返；审批来自关系型事实，故**零事件回放也能出审批卡**。
+// 走本客户端而非裸 fetch：archcheck web-fetch-client-only 只豁免两个 SSE hook。
+export function getSessionSnapshot(sessionID: string): Promise<SessionSnapshotView> {
+  return get(`${BASE}/sessions/${encodeURIComponent(sessionID)}/snapshot`);
 }
 
 // 事件窗「加载更早」向后翻页（批二百九十三 before= 数据面）：返回 id<before 的最近

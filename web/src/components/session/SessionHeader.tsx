@@ -23,7 +23,7 @@ import { toTeamOptions, useTeamInfos } from '../../hooks/useTeamInfos';
 import { Select } from 'antd';
 import { RunbookDrawer } from '../skills/RunbookDrawer';
 import { SessionStatusTag } from '../shared/StatusTag';
-import { ConnectionChip } from '../shared/ConnectionChip';
+import { ConnectionChip, UnknownEventsChip } from '../shared/ConnectionChip';
 import { BianquePulse } from '../shared/BianqueMark';
 import { ChainTopologyButton } from '../chains/ChainTopologyButton';
 import { SessionControls } from './SessionControls';
@@ -38,7 +38,7 @@ const STATUS_RED = '#ff4d4f';
 // 用量弱化为次行悬浮项（spec 2026-09-19-console-workbench-simplify）：默认只占一个次级
 // 文本位，prompt/completion/缓存/按模型/按环节/成本明细全部留在悬浮层。
 function TokenBar({ session }: { session: SessionView }) {
-  const events = useSessionStore((s) => s.usage);
+  const events = useSessionStore((s) => s.metrics.usage);
   const server = useSessionStore((s) => s.serverUsage);
   const usage = displayUsage(events, server);
   // 成本口径四态：priced/unpriced/free/unknown（utils/usage.ts 的 costVerdict）。
@@ -322,6 +322,7 @@ export function SessionHeader({ session, readonly = false }: { session: SessionV
         <div className="session-topbar-meta">
           {/* 断连指示放次行元信息首位：不挤主行行动按钮群，出现/消失不再推移「提炼/链拓扑」 */}
           {!connected && <ConnectionChip />}
+          <UnknownEventsChip />
           {/* 身份类徽标下移到次行（octop ChatTitleBar 对标：主行只留「状态 + 标题 + 目标」，
               身份/策略/模式/记忆等归次行元信息）——主行此前塞了 8 个徽标 + 6 个按钮，
               一屏里标题被挤成一小条（实弹截图）。 */}

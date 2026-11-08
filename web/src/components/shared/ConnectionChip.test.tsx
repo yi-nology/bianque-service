@@ -3,12 +3,12 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it } from 'vitest';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
-import { ConnectionChip } from './ConnectionChip';
+import { ConnectionChip, UnknownEventsChip } from './ConnectionChip';
 import { useSessionStore } from '../../store/sessionStore';
 
 afterEach(() => {
   cleanup();
-  useSessionStore.setState({ reconnectCount: 0, reconnectTick: 0 });
+  useSessionStore.setState({ reconnectCount: 0, reconnectTick: 0, unknownKinds: {} });
 });
 
 describe('ConnectionChip', () => {
@@ -22,5 +22,20 @@ describe('ConnectionChip', () => {
 
     fireEvent.click(screen.getByText('立即重连'));
     expect(useSessionStore.getState().reconnectTick).toBe(1);
+  });
+});
+
+// 未知事件胶囊（P2 可观测）：未知帧必须**可见**，否则又回到静默黑洞。
+// 按 kind 聚合（2 类 / 3 条），不是逐条列原文。
+describe('UnknownEventsChip', () => {
+  it('无未知类型不渲染（不占位）', () => {
+    const { container } = render(<UnknownEventsChip />);
+    expect(container.querySelector('[role="status"]')).toBeNull();
+  });
+
+  it('有未知类型：按 kind 聚合显形（2 类 / 3 条）', () => {
+    act(() => useSessionStore.setState({ unknownKinds: { brand_new: 2, another: 1 } }));
+    render(<UnknownEventsChip />);
+    expect(screen.getByRole('status').textContent).toContain('未知事件 2 类 · 3 条');
   });
 });

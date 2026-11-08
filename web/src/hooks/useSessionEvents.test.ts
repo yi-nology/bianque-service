@@ -1,18 +1,20 @@
 // @vitest-environment jsdom
 // parseSSEFrame 单测：标准帧 / 多行 data / keepalive 注释与空帧 / CRLF 兼容（归一在上层）。
-// backfillEvents 单测（批次一百八十三）：分页翻页至短页、游标推进、单页失败即止——
-// 长会话事件超单页 500 时中段审批/报告事件曾在窗口外永不可见。
-// hook 级测试（批次二百追加一）：坏 token SSE 401 → 挂起等 token 变更；重新登录
-// （setToken 派发事件）→ 游标清零全量回放+重连+事件回流——旧代码 401 永久死连。
+// backfillEvents 单测（批次一百八十三）：分页翻页至短页、游标推进、单页失败即止。
+// hook 级测试：P2 起首屏是「先快照、后订阅」——快照给齐事实与游标，SSE 只补之后的新帧；
+// 快照失败退回单页回填 + SSE（不白屏）；401 挂起等重新登录，重登后**重取快照**而非
+// after=0 全量回放。
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { backfillEvents, parseSSEFrame, useSessionEvents } from '../hooks/useSessionEvents';
 import { setToken, TOKEN_CHANGED_EVENT } from '../api/client';
+import { getSessionSnapshot } from '../api/sessions';
 import type { WireEvent } from '../types/domain';
 
 const applyEvent = vi.fn();
 const setConnected = vi.fn();
 const setReconnectCount = vi.fn();
+const hydrateSnapshot = vi.fn();
 // 手动重连触发器（批三百）：桩态可变——测试改 tick 后 rerender 驱动效应重跑。
 const tickState = { reconnectTick: 0 };
 vi.mock('../store/sessionStore', () => ({
@@ -21,10 +23,15 @@ vi.mock('../store/sessionStore', () => ({
       applyEvent,
       setConnected,
       setReconnectCount,
+      hydrateSnapshot,
       get reconnectTick() {
         return tickState.reconnectTick;
       },
     }),
+}));
+
+vi.mock('../api/sessions', () => ({
+  getSessionSnapshot: vi.fn(),
 }));
 
 function sseResponse(frames: Array<{ type: string; id: number }>): Response {
@@ -43,6 +50,10 @@ function sseResponse(frames: Array<{ type: string; id: number }>): Response {
 function seqEvents(from: number, count: number): WireEvent[] {
   return Array.from({ length: count }, (_, i) => ({ id: from + i, type: 'step_started' }) as WireEvent);
 }
+
+const isSnapshot = (u: string): boolean => u.includes('/snapshot');
+const isBackfill = (u: string): boolean => u.includes('format=json');
+const isSSE = (u: string): boolean => !isSnapshot(u) && !isBackfill(u);
 
 describe('backfillEvents 分页回填', () => {
   afterEach(() => vi.unstubAllGlobals());
@@ -64,6 +75,20 @@ describe('backfillEvents 分页回填', () => {
     expect(urls[2]).toContain('after=1000');
     expect(seen.length).toBe(1037);
     expect(cursor).toBe(1037);
+  });
+
+  it('maxPages=1：首屏只补一页（P2 不再 10 页 × 500 条）', async () => {
+    let calls = 0;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockImplementation(() => {
+        calls += 1;
+        return Promise.resolve({ ok: true, json: () => Promise.resolve({ data: seqEvents(1, 500) }) });
+      }),
+    );
+    const cursor = await backfillEvents('s1', () => {}, 0, 1);
+    expect(calls).toBe(1);
+    expect(cursor).toBe(500);
   });
 
   it('单页失败即止：已拉到的部分生效，cursor 停在成功页（SSE 续传兜底）', async () => {
@@ -118,85 +143,126 @@ describe('parseSSEFrame', () => {
   });
 });
 
-describe('useSessionEvents 401 挂起→重新登录自愈（批次二百追加一）', () => {
+describe('useSessionEvents 首屏：先快照后订阅（P2）', () => {
   afterEach(() => {
     vi.unstubAllGlobals();
     localStorage.clear();
     applyEvent.mockClear();
     setConnected.mockClear();
     setReconnectCount.mockClear();
+    hydrateSnapshot.mockClear();
+    vi.mocked(getSessionSnapshot).mockReset();
     tickState.reconnectTick = 0;
   });
 
-  it('坏 token：SSE 401 → 鉴权框弹出且挂起不重试；重新登录 → 游标清零回放+重连+事件回流', async () => {
-    localStorage.setItem('bianque_token', 'expired-token');
+  it('首屏只有 snapshot + 1 次 SSE(after=last_event_id)，零 format=json 回填', async () => {
+    localStorage.setItem('bianque_token', 't');
+    vi.mocked(getSessionSnapshot).mockResolvedValue({
+      session: { session_id: 'sess-1' }, steps: [], approvals: [], last_event_id: 4200,
+    } as never);
     const calls: string[] = [];
-    const fetchMock = vi.fn().mockImplementation((url: string, _init?: RequestInit) => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockImplementation((url: string) => {
+        calls.push(String(url));
+        return Promise.resolve(sseResponse([{ type: 'user_input', id: 4201 }]));
+      }),
+    );
+
+    renderHook(() => useSessionEvents('sess-1'));
+
+    await waitFor(() => expect(applyEvent).toHaveBeenCalledWith(expect.objectContaining({ id: 4201 })));
+    expect(getSessionSnapshot).toHaveBeenCalledWith('sess-1');
+    expect(hydrateSnapshot).toHaveBeenCalledTimes(1);
+    const sse = calls.filter(isSSE);
+    expect(sse.length).toBe(1);
+    expect(sse[0]).toContain('after=4200');
+    // 关键判据：首屏**不再**翻 REST 事件页（P2 前是 10 页 × 500 = 5000 条）
+    expect(calls.filter(isBackfill)).toEqual([]);
+  });
+
+  it('快照失败退化成旧行为：补一页（≤500）+ SSE after=游标，不白屏', async () => {
+    localStorage.setItem('bianque_token', 't');
+    vi.mocked(getSessionSnapshot).mockRejectedValue(new Error('boom'));
+    const calls: string[] = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockImplementation((url: string) => {
+        calls.push(String(url));
+        if (isBackfill(String(url))) {
+          return Promise.resolve(new Response(JSON.stringify({ code: 0, data: seqEvents(1, 300) }), { status: 200 }));
+        }
+        return Promise.resolve(sseResponse([{ type: 'user_input', id: 301 }]));
+      }),
+    );
+
+    renderHook(() => useSessionEvents('sess-1'));
+
+    await waitFor(() => expect(applyEvent).toHaveBeenCalledWith(expect.objectContaining({ id: 301 })));
+    const backfills = calls.filter(isBackfill);
+    expect(backfills.length).toBe(1); // 只补一页，不翻 10 页
+    expect(backfills[0]).toContain('after=0');
+    expect(calls.filter(isSSE)[0]).toContain('after=300');
+  });
+
+  it('401：挂起等重新登录；重登后**重取快照**而不是 after=0 全量回放', async () => {
+    localStorage.setItem('bianque_token', 'expired-token');
+    vi.mocked(getSessionSnapshot).mockResolvedValue({
+      session: { session_id: 'sess-1' }, steps: [], approvals: [], last_event_id: 7,
+    } as never);
+    const calls: string[] = [];
+    const fetchMock = vi.fn().mockImplementation((url: string) => {
       calls.push(String(url));
-      if (String(url).includes('format=json')) {
-        return Promise.resolve(new Response(JSON.stringify({ code: 0, data: [] }), { status: 401 }));
-      }
-      const sseNo = calls.filter((c) => !c.includes('format=json')).length;
-      if (sseNo === 1) {
-        return Promise.resolve(new Response('denied', { status: 401 }));
-      }
-      return Promise.resolve(sseResponse([{ type: 'user_input', id: 7 }]));
+      const sseNo = calls.filter((c) => isSSE(c)).length;
+      if (sseNo === 1) return Promise.resolve(new Response('denied', { status: 401 }));
+      return Promise.resolve(sseResponse([{ type: 'user_input', id: 8 }]));
     });
     vi.stubGlobal('fetch', fetchMock);
 
     renderHook(() => useSessionEvents('sess-1'));
 
-    // 坏 token：回填 401（静默）+ SSE 401 → 挂起等待 token 变更，不盲目重试
-    await waitFor(() => expect(calls.filter((c) => !c.includes('format=json')).length).toBe(1));
+    // 坏 token：SSE 401 → 挂起等待 token 变更，不盲目重试
+    await waitFor(() => expect(calls.filter(isSSE).length).toBe(1));
     await new Promise((r) => setTimeout(r, 60));
-    expect(calls.filter((c) => !c.includes('format=json')).length).toBe(1);
+    expect(calls.filter(isSSE).length).toBe(1);
     expect(applyEvent).not.toHaveBeenCalled();
 
-    // 重新登录：setToken 派发变更事件 → 重连 200 + 事件回流
     act(() => {
       setToken('fresh-token');
     });
-    await waitFor(() => expect(calls.filter((c) => !c.includes('format=json')).length).toBe(2));
-    await waitFor(() =>
-      expect(applyEvent).toHaveBeenCalledWith(expect.objectContaining({ id: 7, type: 'user_input' })),
-    );
-    expect(setConnected).toHaveBeenCalledWith(true);
-
-    // 重连请求：游标清零（after=0）+ 新 token
-    const reconnect = fetchMock.mock.calls.filter((c) => !String(c[0]).includes('format=json'))[1];
-    expect(String(reconnect[0])).toContain('after=0');
-    expect((reconnect[1] as RequestInit).headers).toMatchObject({
-      Authorization: 'Bearer fresh-token',
-    });
+    await waitFor(() => expect(applyEvent).toHaveBeenCalledWith(expect.objectContaining({ id: 8 })));
+    // 重登后重取快照（而非把游标清零后全量回放历史）
+    expect(getSessionSnapshot).toHaveBeenCalledTimes(2);
+    expect(hydrateSnapshot).toHaveBeenCalledTimes(2);
+    const reconnect = fetchMock.mock.calls.filter((c) => isSSE(String(c[0])))[1];
+    expect(String(reconnect[0])).toContain('after=7');
+    expect((reconnect[1] as RequestInit).headers).toMatchObject({ Authorization: 'Bearer fresh-token' });
   });
 
-  it('手动重连（批三百）：bump tick 重跑效应现游标续传不清窗 + 重试计数透出', async () => {
+  it('手动重连（批三百）：bump tick 重跑效应，游标续传不清窗 + 重试计数透出', async () => {
     localStorage.setItem('bianque_token', 't');
+    vi.mocked(getSessionSnapshot).mockResolvedValue({
+      session: { session_id: 'sess-2' }, steps: [], approvals: [], last_event_id: 7,
+    } as never);
     const calls: string[] = [];
-    const fetchMock = vi.fn().mockImplementation((url: string) => {
-      calls.push(String(url));
-      if (String(url).includes('format=json')) {
-        return Promise.resolve(
-          new Response(JSON.stringify({ code: 0, data: [{ id: 7, type: 'tool_call' }] }), { status: 200 }),
-        );
-      }
-      const sseNo = calls.filter((c) => !c.includes('format=json')).length;
-      if (sseNo === 1) return Promise.resolve(new Response('oops', { status: 500 })); // 首连失败→退避重试
-      return sseResponse([{ type: 'user_input', id: 9 }]); // 手动重连后成功回帧
-    });
-    vi.stubGlobal('fetch', fetchMock);
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockImplementation((url: string) => {
+        calls.push(String(url));
+        const sseNo = calls.filter((c) => isSSE(c)).length;
+        if (sseNo === 1) return Promise.resolve(new Response('oops', { status: 500 })); // 首连失败→退避重试
+        return sseResponse([{ type: 'user_input', id: 9 }]);
+      }),
+    );
     const { rerender } = renderHook(() => useSessionEvents('sess-2'));
 
-    // 首连失败：退避排下一跳 + 重试计数透出（ConnectionChip「已重试 N 次」）
     await waitFor(() => expect(setReconnectCount).toHaveBeenCalledWith(1));
 
-    // 手动重连：tick+1 重跑效应——立即再连（不等 1s 退避），游标续传不清窗
     tickState.reconnectTick = 1;
     rerender();
     await waitFor(() => expect(applyEvent).toHaveBeenCalledWith(expect.objectContaining({ id: 9 })));
-    const sseCalls = fetchMock.mock.calls.filter((c) => !String(c[0]).includes('format=json'));
-    expect(String(sseCalls[1][0])).toContain('after=7'); // 回填游标 7 跨手动重连续传
-    // 连上归零（桩流读完即断会再走一次重试计数——判「曾归零」不判末次）
+    const sseCalls = calls.filter(isSSE);
+    expect(sseCalls[1]).toContain('after=7'); // 快照游标跨手动重连续传
     expect(setReconnectCount).toHaveBeenCalledWith(0);
   });
 

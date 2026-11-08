@@ -4,6 +4,7 @@
 // 帧格式标准 SSE：空行分帧，帧内 event:/data:/id: 行；服务端 keepalive 无 data，忽略。
 import { useEffect, useRef } from 'react';
 import { clientId, notifyUnauthorized, token, TOKEN_CHANGED_EVENT } from '../api/client';
+import { getSessionSnapshot } from '../api/sessions';
 import { useSessionStore } from '../store/sessionStore';
 import { normalizeWireEvent } from '../utils/wireEvent';
 import type { WireEvent } from '../types/domain';
@@ -20,13 +21,17 @@ export const EVENT_PAGE_CAP = 10;
 
 // 分页回填存量事件：按 after 游标翻页至短页（或上限），返回推进后的游标（=已拉到的
 // 最大事件 id）。单页失败即止：已拉到的部分生效，SSE 从该游标续传兜底。
+//
+// maxPages：首屏只补一页（P2 起快照已给齐首屏事实，历史事件由「加载更早」按需补）；
+// 「加载更早」复用缺省上限。首屏翻 10 页 × 500 = 5000 条曾是首屏最大的 REST 开销。
 export async function backfillEvents(
   sessionID: string,
   apply: (e: WireEvent) => void,
   startAfter = 0,
+  maxPages = EVENT_PAGE_CAP,
 ): Promise<number> {
   let cursor = startAfter;
-  for (let page = 0; page < EVENT_PAGE_CAP; page++) {
+  for (let page = 0; page < maxPages; page++) {
     const resp = await fetch(
       `/api/v1/sessions/${sessionID}/events?format=json&after=${cursor}&limit=${EVENT_PAGE_SIZE}`,
       { headers: { Authorization: `Bearer ${token()}`, 'X-Client-ID': clientId() } },
@@ -66,6 +71,7 @@ export function useSessionEvents(sessionID: string | null): void {
   // 手动重连触发器（批三百）：tick 变化重跑本效应=断线处原地重连；游标跨重连续传
   //（只有换会话才清零），不整窗重放。
   const reconnectTick = useSessionStore((s) => s.reconnectTick);
+  const hydrateSnapshot = useSessionStore((s) => s.hydrateSnapshot);
   const cursor = useRef(0);
   const lastSid = useRef<string | null>(null);
 
@@ -94,6 +100,8 @@ export function useSessionEvents(sessionID: string | null): void {
         const i = pendingListeners.indexOf(onChange);
         if (i >= 0) pendingListeners.splice(i, 1);
         if (disposed) return;
+        // 身份已切换：游标清零后重新走一遍「快照 + 尾部订阅」，而不是 after=0 全量
+        // 回放（P2 前这里是 10 页 × 500 条的重放）。
         cursor.current = 0;
         attempts = 0;
         onReady();
@@ -126,15 +134,40 @@ export function useSessionEvents(sessionID: string | null): void {
       timer = setTimeout(connect, delay);
     };
 
-    // 回填（批次一百八十；一百八十三改分页翻页）：REST 拉存量事件后再开 SSE——时间线
-    // 渲染不再依赖 SSE 连接健康（容器重启/断线窗口不丢对话上下文）。回填失败不阻塞：
-    // cursor 停在已拉到的位置，SSE after=cursor 续放兜底（服务端回放同批改分页循环）。
-    const backfill = async (): Promise<void> => {
+    // 首屏取数（P2）：**先快照、后订阅**。
+    //
+    // ① 快照一次给齐 session/steps/approvals/事件游标（首屏请求数 3~4 → 1）；
+    // ② 不需要「先订阅再查快照」：服务端 SSE 是**回放式**的（repo.ListEvents(after=)
+    //    把 after 之后的全量按序补发），所以「快照拿 last_event_id → 订阅
+    //    after=last_event_id」协议上不会丢快照之后产生的事件（其 id 必 > 游标）；
+    //    先订阅反而要写去重合并，多一条易错的路径；
+    // ③ 快照失败退化成旧行为（单页回填 + SSE after=cursor），不白屏。
+    const bootstrap = async (): Promise<void> => {
       try {
-        cursor.current = await backfillEvents(sessionID, (e) => {
-          cursor.current = Math.max(cursor.current, e.id);
-          applyEvent(e);
-        });
+        const snap = await getSessionSnapshot(sessionID);
+        if (disposed) return;
+        hydrateSnapshot(snap);
+        cursor.current = Number.isFinite(snap.last_event_id) ? snap.last_event_id : 0;
+      } catch {
+        /* 快照失败：下面按游标补一页兜底 */
+      }
+    };
+
+    // 游标 0 = 该会话尚无事件（或快照失败）：补**一页**即可（≤500 条），不再翻 10 页。
+    // 更早的历史由「加载更早」按需补，首屏不做 5000 条回填。
+    const boot = async (): Promise<void> => {
+      await bootstrap();
+      if (cursor.current !== 0) return;
+      try {
+        cursor.current = await backfillEvents(
+          sessionID,
+          (e) => {
+            cursor.current = Math.max(cursor.current, e.id);
+            applyEvent(e);
+          },
+          0,
+          1,
+        );
       } catch {
         /* 回填失败：SSE after=cursor（或 0）重放兜底 */
       }
@@ -153,7 +186,7 @@ export function useSessionEvents(sessionID: string | null): void {
           // 已有 detailError 错误态可见，事件流停止轮询死会话。两者都不再退避重试。
           if (resp.status === 401) {
             notifyUnauthorized();
-            waitForTokenChange(() => void connect());
+            waitForTokenChange(() => void boot().then(connect));
             return;
           }
           if (resp.status === 404) {
@@ -187,7 +220,7 @@ export function useSessionEvents(sessionID: string | null): void {
       }
     };
 
-    void backfill().then(connect);
+    void boot().then(connect);
 
     return () => {
       disposed = true;
@@ -198,5 +231,5 @@ export function useSessionEvents(sessionID: string | null): void {
       }
       setConnected(false);
     };
-  }, [sessionID, reconnectTick, applyEvent, setConnected, setReconnectCount]);
+  }, [sessionID, reconnectTick, applyEvent, setConnected, setReconnectCount, hydrateSnapshot]);
 }

@@ -12,9 +12,13 @@ import type {
   StepView,
 } from '../types/api';
 import type { ReportView } from '../api/reports';
+import type { SessionSnapshotView } from '../types/api';
 import type { UsageTally, WireEvent } from '../types/domain';
+import { isKnownKind } from '../types/events';
+import type { MetricsState } from '../runtime/projections';
+import { applyMetrics, emptyMetrics } from '../runtime/projections';
 import { isTerminalStatus } from '../utils/sessionStatus';
-import { accumulateUsage, emptyUsage, sessionUsageTally } from '../utils/usage';
+import { sessionUsageTally } from '../utils/usage';
 
 // 事件累积上限：超出后丢最老的（回放场景防御长会话内存膨胀）。
 const MAX_EVENTS = 1000;
@@ -86,7 +90,11 @@ interface SessionState {
   eventsDropped: number; // 事件窗截断计数（二百二十二诚实性）：累计收到的帧数-窗内现存数——超 MAX_EVENTS 被裁且非锚点豁免的帧；观测台以此显形「更早 N 条不在窗内」（补页回收后递减）
   earlierLoading: boolean; // 「加载更早」补页请求进行中（批二百九十三追一）
   earlierExhausted: boolean; // 已补到会话起点（短页/空页），「加载更早」隐藏
-  usage: UsageTally; // 事件账本：llm_usage 事件纯增量累计（与事件窗口解耦，回放重建）
+  // 指标投影（P2）：用量事件账本 + 延迟（口径单源 runtime/projections/metrics）。
+  metrics: MetricsState;
+  // 未知类型桶（P2 可观测）：**按 kind 聚合计数**。刻意不存原文——上限 200 条原文会
+  // 与 MAX_EVENTS 犯同一类错（把窗口挤满）。判据是「词表里有没有」，不是「载荷迁没迁」。
+  unknownKinds: Record<string, number>;
   serverUsage: UsageTally | null; // 服务端账本：详情回包的汇总列独立记账；展示层 displayUsage 取 max，两源相加会重复计费
   liveWatch: boolean; // 实况观看中（最近一次详情回包时会话未终态）：翻终态前已在页面里追完这轮
   reportLive: boolean; // 报告到达瞬间的实况快照：true 时报告卡启用打字机揭示（回放/刷新秒出）
@@ -103,6 +111,7 @@ interface SessionState {
   bumpReconnect(): void;
   setReportView(v: ReportView): void;
   upsertApproval(a: ApprovalView): void;
+  hydrateSnapshot(snap: SessionSnapshotView): void;
   applyEvent(ev: WireEvent): void;
   loadEarlier(): Promise<void>;
 }
@@ -181,7 +190,7 @@ export const useSessionStore = create<SessionState>((set, get) => {
       earlierLoadedIds.clear();
       set({
         selectedId: null, session: null, steps: [], events: [], deltas: {}, thinkSpans: {}, approvals: {},
-        report: null, reportDeltas: null, usage: emptyUsage(), serverUsage: null,
+        report: null, reportDeltas: null, metrics: emptyMetrics(), unknownKinds: {}, serverUsage: null,
         detailError: false, awaitingReply: false, needsReview: false, liveWatch: false, reportLive: false, streamedLive: false,
         eventsDropped: 0, earlierLoading: false, earlierExhausted: false, reconnectCount: 0,
       });
@@ -206,7 +215,8 @@ export const useSessionStore = create<SessionState>((set, get) => {
     eventsDropped: 0,
     earlierLoading: false,
     earlierExhausted: false,
-    usage: emptyUsage(),
+    metrics: emptyMetrics(),
+    unknownKinds: {},
     serverUsage: null,
     liveWatch: false,
     reportLive: false,
@@ -268,7 +278,8 @@ export const useSessionStore = create<SessionState>((set, get) => {
         detailError: false,
         awaitingReply: false,
         needsReview: false,
-        usage: emptyUsage(),
+        metrics: emptyMetrics(),
+        unknownKinds: {},
         serverUsage: null,
         liveWatch: false,
         reportLive: false,
@@ -308,11 +319,64 @@ export const useSessionStore = create<SessionState>((set, get) => {
 
     upsertApproval: (a) => set((s) => ({ approvals: { ...s.approvals, [a.approval_id]: a } })),
 
+    // 首屏水合（P2）：把快照当**唯一事实**写入，并清空上一个会话/上一次回放留下的事件面。
+    //
+    // 为什么清 events 而不合并：快照给的是「此刻的会话事实」，事件窗是按 after 游标续传的
+    // 增量流——合并两次水合的旧帧会让时间线出现「同一轮两份」。清空之后 SSE 以
+    // after=last_event_id 订阅（回放式，见 useSessionEvents），快照之后的事件一条不少。
+    // 审批直接取关系型事实（不分状态）：零事件回放时审批卡照样在首屏。
+    hydrateSnapshot: (snap) => {
+      const sid = snap.session.session_id;
+      earlierLoadedIds.clear();
+      if (refetchTimer) {
+        clearTimeout(refetchTimer);
+        refetchTimer = null;
+      }
+      const approvals: Record<string, ApprovalView> = {};
+      for (const a of snap.approvals) approvals[a.approval_id] = a;
+      set({
+        selectedId: sid,
+        session: snap.session,
+        steps: snap.steps,
+        approvals,
+        events: [],
+        deltas: {},
+        thinkSpans: {},
+        report: null,
+        reportDeltas: null,
+        metrics: emptyMetrics(),
+        unknownKinds: {},
+        serverUsage: sessionUsageTally(snap.session),
+        liveWatch: !isTerminalStatus(snap.session.status),
+        reportLive: false,
+        streamedLive: false,
+        eventsDropped: 0,
+        earlierLoading: false,
+        earlierExhausted: false,
+        detailError: false,
+        awaitingReply: false,
+        needsReview: false,
+      });
+      // 已结束会话的报告不随快照下发（快照复用 session.final_report，但报告卡的受众档位
+      // 渲染仍走报告端点）——与 applyDetail 同一条件、同一入口，不另写一份判断。
+      if (snap.session.status === 'succeeded' && snap.session.case_id) {
+        void fetchReport(snap.session.case_id, false);
+      }
+    },
+
     applyEvent: (ev) => {
       // 会话守卫：切会话瞬间旧会话已 resolve 的帧会晚于 state reset 到达（abort 只中止
       // 后续 read），不校验会把旧会话事件串进新会话时间线与用量账本（审批拉取分支
       // 原有同款守卫，此处上提为全事件统一语义）。
       if (ev.session_id !== get().selectedId) return;
+
+      // 未知类型桶（P2 可观测）：词表里没有的类型按 kind 聚合计数。
+      // 判据必须是 isKnownKind（词表 90 条）而非 isTypedKind（P1 只迁了 7 条载荷）——
+      // 否则 83 条已登记类型全被算成「未知」，真未知信号被噪声淹没。
+      // 计数不随事件裁剪回退：它是「后端有、前端不认识」的信号，与事件窗口无关。
+      if (!isKnownKind(ev.type)) {
+        set((s) => ({ unknownKinds: { ...s.unknownKinds, [ev.type]: (s.unknownKinds[ev.type] ?? 0) + 1 } }));
+      }
 
       // 流式增量分片（真流式）：进独立桶、刻意不入 events——token 级分片量大，入
       // events 会挤爆 MAX_EVENTS 观测窗口、污染时间线；桶在权威快照到达时被吸收。
@@ -364,9 +428,10 @@ export const useSessionStore = create<SessionState>((set, get) => {
         set({ events: next, eventsDropped: get().eventsDropped + (prev.length + 1 - next.length) });
       }
 
-      // 用量账本增量累计（在去重之后：重复帧不重复计费）
+      // 指标投影累计（在去重之后：重复帧不重复计费）。非用量事件由 applyMetrics
+      // 原样返回同一引用（结构共享），故这里的 type 判定只是省一次函数调用。
       if (ev.type === 'llm_usage') {
-        set((s) => ({ usage: accumulateUsage(s.usage, ev) }));
+        set((s) => ({ metrics: applyMetrics(s.metrics, ev) }));
       }
 
       switch (ev.type) {
@@ -409,7 +474,11 @@ export const useSessionStore = create<SessionState>((set, get) => {
           // payload 缺失或非字符串时不得以 '' 等假值为键建审批占位
           const raw = ev.payload?.approval_id;
           const aid = typeof raw === 'string' && raw !== '' ? raw : undefined;
-          if (aid) {
+          // 水合已带该单 ⇒ approval_requested 不必再拉：快照给的已是完整视图（首屏请求数
+          // 1 而不是 1+N）。但 decided/expired 是**状态变化**，快照里的旧状态不可复用，
+          // 仍要拉——把这条豁免写宽就会让决策后的卡片永远停在 pending。
+          const hydrated = ev.type === 'approval_requested' && aid !== undefined && get().approvals[aid] !== undefined;
+          if (aid && !hydrated) {
             approvalsApi
               .getApproval(aid)
               .then((a) => {

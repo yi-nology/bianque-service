@@ -17,6 +17,7 @@ import type {
   EvToolCall,
   EvToolResult,
 } from './api/sessions';
+import { EVENT_KINDS } from './eventkinds';
 import type { EventKind } from './eventkinds';
 
 export interface EventPayloads {
@@ -51,6 +52,17 @@ export const TYPED_KIND_SET: ReadonlySet<string> = new Set<string>(TYPED_KINDS);
 /** 事件类型是否已类型化；未类型化 ≠ 未知（EventKind 里有，只是 P1 没迁）。 */
 export function isTypedKind(kind: string): kind is TypedKind {
   return TYPED_KIND_SET.has(kind);
+}
+
+// 词表成员判定——**未知桶的判据只能是它，不能是 isTypedKind**。
+// 词表 90 条里 P1 只迁了 7 条载荷；拿 isTypedKind 当未知判据，会把 83 条「已登记但
+// 未迁载荷」的类型全算成未知 ⇒ 未知桶恒满，真正的新类型（后端新增、前端词表未更新）
+// 被淹没在噪声里，等于没有观测面。
+export const EVENT_KIND_SET: ReadonlySet<string> = new Set<string>(EVENT_KINDS);
+
+/** 事件类型是否在词表内（Go 侧 kinds.go 单源生成）。false = 前端不认识该类型。 */
+export function isKnownKind(kind: string): kind is EventKind {
+  return EVENT_KIND_SET.has(kind);
 }
 
 // ── 编译期断言（tsc 才算，无运行时产物）────────────────────────────────

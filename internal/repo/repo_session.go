@@ -8,12 +8,21 @@ import (
 	"time"
 
 	"git.enjoye.top/enjoydream/bianque/internal/model"
+	"git.enjoye.top/enjoydream/bianque/internal/policyver"
 	"github.com/oekit/pkg/timex"
 	"gorm.io/gorm"
 )
 
 // CreateSession 插入会话。
+// CreateSession 插入会话。
+//
+// 授权策略版本在**诞生点**快照（批次五百一十八）：此后策略怎么变都不回写——这一列
+// 的价值就是「当时那一版」。「落后了」由诊断面按当前版本比对算出来，不写进列里
+// （写进去等于给同一事实留两份会各自漂移的表述）。
 func CreateSession(ctx context.Context, db *gorm.DB, s *model.Session) error {
+	if s.PolicyVersion == "" {
+		s.PolicyVersion = policyver.Current().Version.String()
+	}
 	return db.WithContext(ctx).Create(s).Error
 }
 

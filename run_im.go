@@ -42,6 +42,12 @@ func setupIMPlane(rootCtx context.Context, cfg *conf.Config, app *bootstrap.App,
 			log.Infof("IM 回环通道（member 档）已启用：通道 loopback-m")
 		}
 		imSvc = service.NewImSvc(db, imMgr, imLoop, credStore, bus)
+		// 入口准入闸（批次五百二十五，方案 §3.2）：缺省 legacy = 不装配（存量行为）。
+		// observe/enforce 由 conf intake.mode 或 env BQ_INTAKE_MODE 显式开启。
+		if g := service.NewIntakeGateFromConf(cfg, db); g != nil {
+			imMgr.SetIntake(g)
+			log.Infof("入口准入闸已启用（intake.mode=%s）：判定结果落 bq_admission", cfg.IntakeMode())
+		}
 		imSvc.SetResync(func() error {
 			specs, err := imSvc.DesiredSpecs(rootCtx)
 			if err != nil {

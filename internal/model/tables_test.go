@@ -57,6 +57,11 @@ var registrations = []interface{ TableName() string }{
 	User{}, Team{}, TeamMember{}, InviteCode{}, QuotaUsage{}, Setting{},
 	// 审计与运维域
 	AccessLog{}, AuditLog{}, SchemaMigration{}, InstanceHeartbeat{},
+	// 入口准入域（批次五百二十五）
+	AdmissionLog{},
+	Mandate{},
+	// 副作用队列域（批次五百二十八）
+	Effect{},
 	// 记忆域
 	MemoryAtom{}, MemoryEntity{}, MemoryAlias{}, MemorySubjectPage{},
 	// IM 通道域

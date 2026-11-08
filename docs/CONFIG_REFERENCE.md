@@ -6,7 +6,7 @@
 > 生成器：`internal/tooling/configref`（AST 读取声明处注释，故说明与代码同源）。
 > 未在此列出的键**会被拒载**（顶层配置严格模式：未知键启动即失败）。
 
-共 232 个配置键。
+共 236 个配置键。
 
 ## access_log
 
@@ -200,6 +200,15 @@
 | `im.enabled` | `bool` | 总闸（回环通道自证不依赖总闸） |
 | `im.loopback` | `bool` | 回环通道：HTTP 注入 + 出站回执 |
 | `im.loopback_member` | `bool` | LoopbackMember 第二回环实例（批次八十五，BQ_IM_LOOPBACK_MEMBER=1 强开）： 通道 loopback-m，群路由 member 档——e2e 同实例双态验证用。 |
+
+## intake
+
+| 键 | 类型 | 说明 |
+|---|---|---|
+| `intake.matrix.listed_unaddressed` | `string` | ListedUnaddressed 在白名单但未点名（缺省 inferred，仅当作用域接收全部消息）。 |
+| `intake.matrix.unlisted_addressed` | `string` | UnlistedAddressed 不在白名单但点名（缺省 ignore；explicit=谁点名都接）。 |
+| `intake.matrix.unlisted_unaddressed` | `string` | UnlistedUnaddressed 不在白名单且未点名（缺省 ignore）。 |
+| `intake.mode` | `string` | legacy（缺省） \| observe \| enforce |
 
 ## intent
 

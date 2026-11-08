@@ -392,9 +392,9 @@ func (s *MemorySvc) Subjects(ctx context.Context) ([]repo.MemorySubjectRow, erro
 
 // Deprecate 人工作废（active/needs_review 均可作废；superseded 是版本链中间态不动作）。
 func (s *MemorySvc) Deprecate(ctx context.Context, id uint64) error {
-	err := repo.SetMemoryAtomStatus(ctx, s.db, id, model.MemoryAtomActive, model.MemoryAtomDeprecated)
+	err := repo.MarkMemoryAtomDeprecated(ctx, s.db, id, model.MemoryAtomActive, time.Time{})
 	if err == repo.ErrMemoryAtomNotFound {
-		err = repo.SetMemoryAtomStatus(ctx, s.db, id, model.MemoryAtomNeedsReview, model.MemoryAtomDeprecated)
+		err = repo.MarkMemoryAtomDeprecated(ctx, s.db, id, model.MemoryAtomNeedsReview, time.Time{})
 	}
 	if err == repo.ErrMemoryAtomNotFound {
 		return ekiterrors.NewNotFoundError(fmt.Sprintf("事实卡 #%d 不存在或不可作废", id))

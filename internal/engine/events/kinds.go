@@ -122,12 +122,17 @@ const (
 	KindExecutionError  = "execution_error"  // 受审执行失败（executors.RealRun 发布）
 	KindExecutionResult = "execution_result" // 受审执行结果（executors.RealRun 发布）
 	KindSchemaViolation = "schema_violation" // 工具返回违反声明 schema（executors.checkSchema）
+	// KindNoWaitBlocked 路由角色的一次阻塞等待被工具层拒绝（方案 §5.4 noWait guard）。
+	// 刻意是「拒绝留痕」而不是「工具报错」：闸回的是文本观察（模型可自纠），
+	// 所以这条事件是「平台拦了一次调用」，不是「工具坏了」。
+	KindNoWaitBlocked = "nowait_blocked"
 )
 
 // owned 本仓自有事件类型（单源在上的 const 块；按值排序，与上游区不混排）。
 var owned = []string{
 	KindExecutionError,
 	KindExecutionResult,
+	KindNoWaitBlocked,
 	KindSchemaViolation,
 }
 

@@ -37,6 +37,7 @@ import (
 	"git.enjoye.top/enjoydream/bianque/internal/credentials"
 	"git.enjoye.top/enjoydream/bianque/internal/egress"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/dispatch"
+	"git.enjoye.top/enjoydream/bianque/internal/engine/events"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/runner"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler"
 	enginetools "git.enjoye.top/enjoydream/bianque/internal/engine/tools"
@@ -67,7 +68,8 @@ func buildRunner(reg *agents.Registry, pool *agentkitmcp.Pool, models *llm.Model
 	builtinRegistry map[string]tool.BaseTool,
 	urlServers map[string]bool, policyGate *policy.Gate,
 	auditEmit func(runner.RunRequest, string, policy.Decision), todoStore runner.TodoStore,
-	memoryRecall func(sessionID, host, cluster string) string) *runner.Runner {
+	memoryRecall func(sessionID, host, cluster string) string,
+	noWaitEmit func(runner.RunRequest, string, string, string, string)) *runner.Runner {
 	return runner.NewRunner(reg, pool, models).WithSkills(skillsLib).WithSkillOverrides(overrides).
 		WithToolTimeout(cfg.MCP.ToolTimeout.Std()).WithBuiltinRegistry(builtinRegistry).WithURLServers(urlServers).                    // 内置工具：platform 授予注册表（legacy 按 slug 注入已删）
 		WithURLConcurrencyModes(urlConcurrencyModes(cfg.MCP.Servers, cfg.MCP.Concurrency, urlServers)).                                // 批次五十六：url 并发档（serial|annotations|concurrent 可切换）
@@ -79,7 +81,8 @@ func buildRunner(reg *agents.Registry, pool *agentkitmcp.Pool, models *llm.Model
 		WithTodoStore(todoStore).                                                                                                      // 批次四十九：跨副本任务清单（nil=缺省进程内）
 		WithMemoryRecall(memoryRecall).                                                                                                // 批次八十：分层记忆召回（nil=未装配；db 闭包组合根注入保依赖方向）
 		WithExtraBody(cfg.LLM.ThinkingExtraBody, cfg.LLM.FastExtraBody).                                                               // 批次二百五十八：per-request extra_body（conf llm.*_extra_body；nil/空=零注入）
-		WithAudit(policyGate, auditEmit)
+		WithAudit(policyGate, auditEmit).
+		WithNoWaitGuard(noWaitEmit) // 方案 §5.4：路由角色阻塞等待闸（阈值为常量，作用域=agents.IsRoutingSlug）
 }
 
 // serverBudgets 提取 per-server 输出预算覆盖（0=跟全局不进表；负=该 server 关预算）。
@@ -1143,6 +1146,10 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 	policyGate := policy.NewGate(auditPolicy, auditArbiter)
 	log.Infof("操作审计门已装配: auto_max_risk=%d full_max_risk=%d rules=%d default_mode=%s",
 		auditPolicy.AutoMaxRisk, auditPolicy.FullMaxRisk, len(auditPolicy.Rules), cfg.Approval.DefaultMode)
+	// 路由角色阻塞等待闸（方案 §5.4）：**行为面默认开启**，故激活时必须留一行账
+	// （AGENTS.md「配置齐即激活须显性化」）——否则「为什么我的 sleep 被拒了」只能靠读源码。
+	log.Infof("路由角色阻塞等待闸已装配: 路由角色=%s；阈值 sleep≥1s / timeout>30s / wait>5s（工具层拒绝，专家角色不受限）",
+		strings.Join(agents.RoutingSlugList(), "、"))
 
 	// 工具面审计留痕回调（采集面逐次 operation_audited；spec §5 插点二）。sched 前置声明、
 	// 闭包捕获变量——audit 事件仅在派发期触发，届时 sched 必已赋值；boot 与 reload-rebuild
@@ -1150,6 +1157,18 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 	var sched *scheduler.Scheduler
 	auditEmit := func(req runner.RunRequest, toolName string, dec policy.Decision) {
 		sched.PublishOperationAudited(req.SessionID, req.CaseID, req.StepID, toolName, dec, policy.Normalize(req.PolicyMode))
+	}
+	// 路由角色阻塞等待闸留痕（方案 §5.4）：闸在**工具层**拒绝 sleep / 长超时，拒绝本身
+	// 以文本观察回给模型（可当场自纠），此事件是给人看的观测面。sched 前置声明、闭包
+	// 捕获——拒绝只发生在派发期，届时 sched 必已赋值（与 auditEmit 同纪律）。
+	noWaitEmit := func(req runner.RunRequest, toolName, kind, param, value string) {
+		ev := events.NoWaitBlocked(req.AgentSlug, toolName, kind, param, value)
+		var stepID *uint64
+		if req.StepID > 0 {
+			s := req.StepID
+			stepID = &s
+		}
+		sched.Publish(req.SessionID, req.CaseID, stepID, ev.Type, ev.Level, ev.Payload)
 	}
 	// 会话任务清单跨副本后端（批次四十九）：多副本认领模型下轮次可能落在任一副本，
 	// todo 单行落库让任一副本的认领轮读到同一份计划；单副本保留进程内实现。
@@ -1190,7 +1209,7 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 			"attempt": attempt, "error": lastErr.Error(),
 		})
 	}
-	rnr := buildRunner(reg, pool, models, skillLib, nil, cfg, builtinRegistry, builtinURLServers(effectiveMCP), policyGate, auditEmit, todoStore, memoryRecall).
+	rnr := buildRunner(reg, pool, models, skillLib, nil, cfg, builtinRegistry, builtinURLServers(effectiveMCP), policyGate, auditEmit, todoStore, memoryRecall, noWaitEmit).
 		WithUsageSink(usageSink).                 // 流式用量面（agentrun 专用通道，与 callbacks 面板互斥不双计）
 		WithSpawnSink(spawnSink).                 // spawn 生命周期事件面（批次二百四十一）
 		WithBYO(byoResolver, byoCache, log.Warnf) // 自带端点执行期装配（批次二百五十七）
@@ -1208,6 +1227,9 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 
 	// 通知器+审批（装配见 run_services.go setupNotifyApprovals）。
 	notify, approvals := setupNotifyApprovals(cfg, db, bus, log)
+	// 统一副作用队列（方案 §4.2，批次五百二十八）：终态报告卡先落库再执行。
+	effectsQ := setupEffects(db, notify, log)
+	diagSvc.SetEffects(effectsQ)
 	approvals.SetAudit(auditSvc)
 	// ── 集群装配（worker 拉起语义：副本写库，leader 轮询认领编排）──
 	instanceID := cfg.Cluster.InstanceID
@@ -1419,7 +1441,7 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 	var inventoryRef *service.InventorySvc
 	experts.SetRebuild(func(next *agents.Snapshot) error {
 		ngrd := dispatch.NewGuard(mergeReg(next.Reg), cfg.Scheduler.MaxDepth)
-		nrnr := buildRunner(next.Reg, mcpState.pool.Load(), models, next.Skills, next.SkillsOverride, cfg, builtinRegistry, builtinURLServers(mcpState.effView()), policyGate, auditEmit, todoStore, memoryRecall).WithUsageSink(usageSink).WithSpawnSink(spawnSink).WithBYO(byoResolver, byoCache, log.Warnf)
+		nrnr := buildRunner(next.Reg, mcpState.pool.Load(), models, next.Skills, next.SkillsOverride, cfg, builtinRegistry, builtinURLServers(mcpState.effView()), policyGate, auditEmit, todoStore, memoryRecall, noWaitEmit).WithUsageSink(usageSink).WithSpawnSink(spawnSink).WithBYO(byoResolver, byoCache, log.Warnf)
 		nintent, err := buildIntentRouter(rootCtx, models, mergeTable(next.Table), next.Plug, cfg, log)
 		if err != nil {
 			return err

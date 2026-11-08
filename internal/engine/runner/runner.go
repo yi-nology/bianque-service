@@ -96,14 +96,18 @@ type Runner struct {
 	// warn=装配失败留痕缝（组合根注日志；nil=静默）。resolver 未注入=站点未启用 BYO
 	// 面（cred: 档案选链点如实回落缺省链）。
 	byo             *byoState
-	skills          *skills.Library                                            // 可为 nil；def.Skills 声明的技能全文静态注入系统提示
-	skillOverrides  map[string][]string                                        // 页面挂摘覆盖（nil=无覆盖，用文件基座）
-	mcpDisabled     map[string]bool                                            // 页面禁用的 MCP server（nil=无；命中即工具不可见）
-	builtinRegistry map[string]tool.BaseTool                                   // 平台内置工具注册表（名→工具；server:platform 授予解析源）
-	urlServers      map[string]bool                                            // url 模式 server 集（批次五十三续）
-	urlConcurrency  map[string]string                                          // url server 并发档 serial|annotations|concurrent（批次五十六；nil=全 serial 兼容旧装配）
-	serverBudgets   map[string]int                                             // per-server 输出预算覆盖（批次五十六 B；0=跟全局，负=关）
-	toolTimeout     time.Duration                                              // 单次 MCP 工具调用超时（mcp.tool_timeout；0=缺省 2m）
+	skills          *skills.Library          // 可为 nil；def.Skills 声明的技能全文静态注入系统提示
+	skillOverrides  map[string][]string      // 页面挂摘覆盖（nil=无覆盖，用文件基座）
+	mcpDisabled     map[string]bool          // 页面禁用的 MCP server（nil=无；命中即工具不可见）
+	builtinRegistry map[string]tool.BaseTool // 平台内置工具注册表（名→工具；server:platform 授予解析源）
+	urlServers      map[string]bool          // url 模式 server 集（批次五十三续）
+	urlConcurrency  map[string]string        // url server 并发档 serial|annotations|concurrent（批次五十六；nil=全 serial 兼容旧装配）
+	serverBudgets   map[string]int           // per-server 输出预算覆盖（批次五十六 B；0=跟全局，负=关）
+	toolTimeout     time.Duration            // 单次 MCP 工具调用超时（mcp.tool_timeout；0=缺省 2m）
+	// noWaitLimits/noWaitEmitter 路由角色阻塞等待闸（方案 §5.4）：阈值与留痕回调。
+	// 零值阈值=缺省（nowait.go）；作用域只认 agents.IsRoutingSlug，非路由角色零影响。
+	noWaitLimits    noWaitLimits
+	noWaitEmitter   func(req RunRequest, toolName string, hit noWaitHit)
 	auditGate       *policy.Gate                                               // 操作审计门（nil=未装配，存量行为）
 	auditEmitter    func(req RunRequest, toolName string, dec policy.Decision) // 审计留痕回调（调度器经此发 operation_audited）
 	usageSink       func(llm.UsageRecord)                                      // 流式用量出口（run.go 装配为 llm_usage 事件+汇总列；nil=不记）

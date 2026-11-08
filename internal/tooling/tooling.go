@@ -31,11 +31,13 @@ import (
 	"git.enjoye.top/enjoydream/bianque/internal/tooling/guardcheck"
 	"git.enjoye.top/enjoydream/bianque/internal/tooling/kbclean"
 	"git.enjoye.top/enjoydream/bianque/internal/tooling/packlint"
+	"git.enjoye.top/enjoydream/bianque/internal/tooling/promptsurface"
 	"git.enjoye.top/enjoydream/bianque/internal/tooling/ragbench"
 	"git.enjoye.top/enjoydream/bianque/internal/tooling/rbaccheck"
 	"git.enjoye.top/enjoydream/bianque/internal/tooling/routecheck"
 	"git.enjoye.top/enjoydream/bianque/internal/tooling/tenantcheck"
 	"git.enjoye.top/enjoydream/bianque/internal/tooling/tsgen"
+	"git.enjoye.top/enjoydream/bianque/internal/tooling/writeowner"
 )
 
 // tool 是族内一个子命令的登记项。
@@ -49,6 +51,7 @@ type tool struct {
 var tools = []tool{
 	{"archcheck", "架构治理门禁（消费 docs/architecture-policy.yaml，判据复用 agent-harness）", archcheck.Main},
 	{"pack-lint", "领域包静态校验（与 reload 同一矩阵；只读，不改文件/不触 DB）", packlint.Main},
+	{"prompt-surface-check", "模型可见文本面门禁（预算 ratchet / 未完成标记 / 未渲染模板 / includes 重复）", promptsurface.Main},
 	{"routecheck", "路由 golden 回归检查（重放 golden_routing.yaml，可指向运行时 experts/）", routecheck.Main},
 	{"decisioncheck", "决策面门槛标定（重放 golden_decision.yaml，扫门槛档位给推荐值；需真实决策端点）", decisioncheck.Main},
 	{"ragbench", "知识检索对拍基准（sparse TF-IDF vs dense Milvus vs hybrid RRF）", ragbench.Main},
@@ -62,6 +65,7 @@ var tools = []tool{
 	{"tenant-check", "租户过滤漏拼门禁（服务层租户读面须有共享判定面或显式声明；漏拼即红）", tenantcheck.Main},
 	{"guard-check", "纪律门禁（锁纪律 / 迁移兼容 / runbook 命令可执行性；批次三百七十二）", guardcheck.Main},
 	{"rbac-check", "权限矩阵反漂移门禁（能力词须有生产消费点；矩阵单调/词表闭合；handler 禁裸角色比较）", rbaccheck.Main},
+	{"write-owner-check", "状态列写者单源门禁（docs/write-owners.yaml 声明 × AST 扫描；判据 1 违规 / 2 死声明 / 3 空扫描面）", writeowner.Main},
 	{"deploy", "一键部署与自检（渲染配置→生成密钥→拉起→探活验收，验收不过即失败）", deploy.Main},
 }
 

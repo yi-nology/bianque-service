@@ -334,6 +334,26 @@ type Config struct {
 		LoopbackMember bool `yaml:"loopback_member"`
 	} `yaml:"im"`
 
+	// Intake 入口准入面（批次五百二十五，方案 §3.2）：档位 + 三格。
+	//
+	// Mode 缺省 **legacy**（不判不记，与接线前逐字一致）——这是本仓「配置齐即激活」
+	// 教训的正向形态：新机制必须显式开启，不许因为配置段存在就改变线上入口行为。
+	// observe 只记台账不改行为（「如果放权会接哪些活」的数据集）；enforce 才收口。
+	// env BQ_INTAKE_MODE。
+	Intake struct {
+		Mode string `yaml:"mode"` // legacy（缺省） | observe | enforce
+		// Matrix 三格可配档位（空 = admission 缺省档）。列白名单 + 点名恒 explicit，
+		// 不可配——那是最强的一格，能配小就等于能「配置化地否认人话」。
+		Matrix struct {
+			// ListedUnaddressed 在白名单但未点名（缺省 inferred，仅当作用域接收全部消息）。
+			ListedUnaddressed string `yaml:"listed_unaddressed"` // 空=inferred | explicit | ignore
+			// UnlistedAddressed 不在白名单但点名（缺省 ignore；explicit=谁点名都接）。
+			UnlistedAddressed string `yaml:"unlisted_addressed"` // 空=ignore | explicit | inferred
+			// UnlistedUnaddressed 不在白名单且未点名（缺省 ignore）。
+			UnlistedUnaddressed string `yaml:"unlisted_unaddressed"` // 空=ignore | inferred | explicit
+		} `yaml:"matrix"`
+	} `yaml:"intake"`
+
 	// Nacos 留空（ServiceName 为空）即不注册——standalone 零依赖的关键。
 	Nacos nacos.Bootstrap `yaml:"nacos"`
 
@@ -852,6 +872,41 @@ func (c *Config) ExampleSecretLeaks() []string {
 }
 
 // AuthEnabled 鉴权总闸（nil=缺省开，secure by default）。
+// ApprovalMode 会话缺省执行策略模式（空 = confirm）。
+//
+// 单源：conf defaults 的就地填值也调本方法——缺省值只写一次。policyver 的授权
+// 指纹与装配路径读同一处，避免「配置整形换一个授权版本」（方案 §9 红线）。
+func (c *Config) ApprovalMode() string {
+	if c.Approval.DefaultMode == "" {
+		return "confirm"
+	}
+	return c.Approval.DefaultMode
+}
+
+// IntakeMode 入口准入档位（归一：未知值 → legacy）。
+//
+// 归一放在**方法里**而不是 defaults 里：defaults 只在 Load 路径跑，而测试/工具
+// 常直接构造 Config——两处各写一份归一，就会出现「同一个 yaml 在两条路径上是两档」。
+func (c *Config) IntakeMode() string {
+	switch c.Intake.Mode {
+	case "observe", "enforce":
+		return c.Intake.Mode
+	}
+	// 空与任何未知值都回 legacy：写错档位最安全的落点是「与接线前一致」，
+	// 不是「收窄所有入口」（与 admission.validate 的 fail-closed 方向相反，理由见 intake.ParseMode）。
+	return "legacy"
+}
+
+// FastTrackRiskCap 快速通道最高风险等级（0 = 缺省 1，即仅 LOW）。
+//
+// 与 ApprovalMode 同款单源考虑：defaults 填值与本方法共用这一处缺省。
+func (c *Config) FastTrackRiskCap() int {
+	if c.Approval.FastTrack.MaxRisk == 0 {
+		return 1
+	}
+	return c.Approval.FastTrack.MaxRisk
+}
+
 func (c *Config) AuthEnabled() bool { return c.Auth.Enabled == nil || *c.Auth.Enabled }
 
 // IsolationEnabled 会话隔离开关（nil=缺省开）。

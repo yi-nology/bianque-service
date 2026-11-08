@@ -17,6 +17,15 @@ const bundle = {
     migrations: [{ version: 1 }, { version: 2 }],
     health: { db: 'ok' },
     sessions: { total: 5, failed: 1 },
+    admission: {
+      window: '24h',
+      total: 2,
+      would_accept: 1,
+      buckets: [
+        { scope: 'im_group', disposition: 'explicit', reason_code: 'addressed_explicit', cell: 'listed_addressed', count: 1 },
+        { scope: 'im_group', disposition: 'ignore', reason_code: 'unlisted_unaddressed', cell: 'unlisted_unaddressed', count: 1 },
+      ],
+    },
   }),
 };
 
@@ -24,6 +33,7 @@ vi.mock('../../api/diagnostics', () => ({
   getDiagnosticsBundle: vi.fn(async () => bundle),
 }));
 
+import { getDiagnosticsBundle } from '../../api/diagnostics';
 import { DiagnosticsView } from './DiagnosticsView';
 
 describe('DiagnosticsView', () => {
@@ -55,5 +65,44 @@ describe('DiagnosticsView', () => {
     expect(screen.getByText('ok')).toBeTruthy();
     expect(screen.getByText('sqlite')).toBeTruthy();
     expect(screen.getByText('2 条')).toBeTruthy();
+  });
+
+  it('诊断包含准入段 ⇒ 显台账卡片（判定条数 / 判定为正 / 分桶原因码）', async () => {
+    render(
+      <AntApp>
+        <DiagnosticsView />
+      </AntApp>,
+    );
+    fireEvent.click(screen.getByText('生成诊断包').closest('button') as HTMLElement);
+    await waitFor(
+      () => {
+        expect(screen.getByText('入口准入台账（近 24h）')).toBeTruthy();
+      },
+      { timeout: 5000 },
+    );
+    // 只读台账：数字来自包，不重算。
+    expect(screen.getByText('判定条数')).toBeTruthy();
+    expect(screen.getByText('addressed_explicit')).toBeTruthy();
+    expect(screen.getByText('unlisted_unaddressed')).toBeTruthy();
+  });
+
+  it('台账 0 条 ⇒ 必须同时说出两种成因（不含糊替服务端下结论）', async () => {
+    const empty = {
+      generated_at: '2026-10-25T10:00:00Z',
+      bundle: JSON.stringify({ version: 'v1', admission: { window: '24h', total: 0, would_accept: 0 } }),
+    };
+    vi.mocked(getDiagnosticsBundle).mockResolvedValueOnce(empty);
+    render(
+      <AntApp>
+        <DiagnosticsView />
+      </AntApp>,
+    );
+    fireEvent.click(screen.getByText('生成诊断包').closest('button') as HTMLElement);
+    await waitFor(
+      () => {
+        expect(screen.getByText(/0 条台账有两种成因/)).toBeTruthy();
+      },
+      { timeout: 5000 },
+    );
   });
 });

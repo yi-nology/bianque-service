@@ -93,6 +93,7 @@ export const EVENT_KINDS = [
   'verdict_judged',
   'execution_error',
   'execution_result',
+  'nowait_blocked',
   'schema_violation',
 ] as const;
 

@@ -18,7 +18,7 @@ BQ_TOOLS_BIN ?= $(CURDIR)/tools/dist/bianque-tools
 # cover-gate 覆盖率阈值（internal/ 业务代码；生成层 biz/ 与 main.go 装配不计）。
 COV_MIN  := 58
 
-.PHONY: run build build-console console-build idl-gen ts-gen vet fmt-check lint test race cover cover-gate pack-lint doctor tools-dist web-test e2e eval-golden release-standalone architecture-check probe-check alert-metrics-check scheduler-pkg-check api-body-types-check ledger-sections-check makefile-refs-check ci-gate-parity-check shell-var-boundary-check doctor-env-check deploy-gate-check config-ref-check config-check vuln pkgcov-check pkgcov-baseline web-lint ci-verify verify check clean
+.PHONY: run build build-console console-build idl-gen ts-gen vet fmt-check lint test race cover cover-gate pack-lint doctor tools-dist web-test e2e eval-golden release-standalone architecture-check probe-check alert-metrics-check scheduler-pkg-check api-body-types-check ledger-sections-check makefile-refs-check ci-gate-parity-check shell-var-boundary-check doctor-env-check deploy-gate-check config-ref-check config-check vuln pkgcov-check pkgcov-baseline prompt-surface-check web-lint ci-verify verify check clean
 
 run: ## 本地启动（standalone，默认 -env local；工具面缺 tools/dist 产物时告警降级，make tools-dist 构建）
 	$(EXPORT) BQ_TOOLS_BIN='$(BQ_TOOLS_BIN)' go run . -env $(ENV)
@@ -105,8 +105,8 @@ web-lint: ## 前端静态检查（eslint；package.json 早有 lint 脚本，但
 ci-verify: fmt-check vet architecture-check web-test web-lint api-body-types-check \
 	ledger-sections-check makefile-refs-check doctor-env-check deploy-gate-check \
 	vuln cover-gate pkgcov-check tenant-check rbac-check guard-check probe-check alert-metrics-check \
-	scheduler-pkg-check config-ref-check config-check pack-lint event-check ci-gate-parity-check \
-	shell-var-boundary-check ## CI 门禁聚合（判据源单一：本地 make verify 与 CI 跑同一份清单）
+	scheduler-pkg-check config-ref-check config-check pack-lint event-check write-owner-check \
+	prompt-surface-check ci-gate-parity-check shell-var-boundary-check ## CI 门禁聚合（判据源单一：本地 make verify 与 CI 跑同一份清单）
 
 verify: ci-verify lint ## 提交前门禁聚合（本地；= CI 门禁面 + lint；lint 判据源 .golangci.yml）
 
@@ -199,6 +199,12 @@ tenant-check: ## 租户过滤漏拼门禁（服务层租户读面须有共享判
 
 rbac-check: ## 权限矩阵反漂移门禁（能力词须有生产消费点；矩阵单调/词表闭合；handler 层禁裸角色比较；批次四百三十八）
 	$(EXPORT) go run ./cmd/tool rbac-check
+
+write-owner-check: ## 状态列写者单源门禁（docs/write-owners.yaml × AST 扫描；第二个写者即红；批次五百一十四）
+	$(EXPORT) go run ./cmd/tool write-owner-check
+
+prompt-surface-check: ## 模型可见文本面门禁（预算 ratchet / 未完成标记 / 未渲染模板 / includes 重复；批次五百一十五）
+	$(EXPORT) go run ./cmd/tool prompt-surface-check
 
 pack-lint: ## 领域包静态校验（与 reload 同一矩阵；./experts 优先，缺目录回退内嵌 seed）
 	go run ./cmd/tool pack-lint

@@ -143,9 +143,42 @@ type chanEntry struct {
 }
 
 // Manager 通道平面：通道生命周期 + 入站处理（串行/合并/绑定/回投）。
+// IntakeGate 入口准入闸（批次五百二十五，方案 §3.2）。
+//
+// 接口放在本包、而不是让通道层依赖 internal/intake：通道只该知道「问一句能不能接」，
+// 不该知道矩阵、台账与档位——那些是治理面的事。装配为空 = 不判（存量行为逐字不变）。
+// IntakeVerdict 一次入站判定的结论。
+//
+// 为什么把事实面一起带回（而不是只回「放不放行」）：接单之后要立**授权快照**
+// （§3.3），而快照要记的正是这次判定的强度与依据——那是判定侧的产物，让调用方
+// 自己再推一遍就是第二个判定，两处必漂。
+type IntakeVerdict struct {
+	// Allow 是否接单；Reason 是拒接时的回投文案（人话 + 原因码）。
+	Allow  bool
+	Reason string
+	// LogID 台账行 id（0=没记账），供接单后回填 session_id。
+	LogID uint64
+	// Strength/Basis/Scope 授权快照的依据（判定原话，不翻译；Scope 为 JSON 快照）。
+	Strength string
+	Basis    string
+	Scope    string
+}
+
+// IntakeGate 入口准入闸。
+type IntakeGate interface {
+	// AdmitInbound 判定一条入站。
+	AdmitInbound(ctx context.Context, msg InboundMessage) IntakeVerdict
+	// OnAccepted 接单落地钩子：回填台账 session_id + 立授权快照。
+	//
+	// 为什么分成两段：判定发生在建会话**之前**（闸必须在一切副作用之前），此刻
+	// 会话 id 还不存在。两段式是事实顺序，不是设计冗余。
+	OnAccepted(ctx context.Context, v IntakeVerdict, sessionID string) error
+}
+
 type Manager struct {
 	db       *gorm.DB
 	sessions SessionAPI
+	intake   IntakeGate
 	defaults map[string]ChannelDefaults
 
 	mu      sync.Mutex
@@ -169,6 +202,9 @@ func NewManager(db *gorm.DB, sessions SessionAPI) *Manager {
 
 // Register 注册常驻通道（Run 前调用；defaults 为该通道建会话缺省参）。仅回环等
 // 调试件走此路径——真实通道经 Resync（批次九十三 DB 化动态生命周期）。
+// SetIntake 装配入口准入闸（nil = 不判，存量行为）。
+func (m *Manager) SetIntake(g IntakeGate) { m.intake = g }
+
 func (m *Manager) Register(ch Channel, defaults ChannelDefaults) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -420,11 +456,33 @@ func (m *Manager) process(ctx context.Context, msg InboundMessage) {
 	if ch == nil {
 		return
 	}
+	// 入口准入闸（批次五百二十五）：判在**一切副作用之前**——建会话、注入输入、
+	// 落绑定都在它后面。observe/legacy 档恒放行，只有 enforce 会在这里真的拦下。
+	var (
+		verdict    IntakeVerdict
+		hasVerdict bool
+	)
+	if m.intake != nil {
+		verdict = m.intake.AdmitInbound(ctx, msg)
+		if !verdict.Allow {
+			_ = ch.Send(msg.Subject, msg.ChatType, "未接单："+verdict.Reason)
+			return
+		}
+		hasVerdict = true
+	}
 	def := m.defaults[msg.Channel]
 	bind, err := m.resolveBinding(ctx, msg, def, model.CreatorIM+ch.Kind())
 	if err != nil {
 		_ = ch.Send(msg.Subject, msg.ChatType, "接入扁鹊失败："+err.Error())
 		return
+	}
+	// 接单落地：回填台账 + 立授权快照（§3.3）。
+	// 失败不回投：业务已经接单，治理面的断链不该变成用户看到的错误——
+	// 但也不能静默，故进 stderr（排障第一现场就是通道日志）。
+	if hasVerdict {
+		if err := m.intake.OnAccepted(ctx, verdict, bind.SessionID); err != nil {
+			fmt.Printf("[im] 接单落地失败（log=%d session=%s）: %v\n", verdict.LogID, bind.SessionID, err)
+		}
 	}
 	status, report, err := m.waitTerminal(ctx, bind.SessionID, ch, msg)
 	if err != nil {

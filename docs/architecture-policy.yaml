@@ -91,9 +91,15 @@ modules:
     managed: true
   - id: repo
     roots: [internal/repo]
-    requires: [model, conf, tenantpolicy, ext:github.com/oekit, ext:github.com/yi-nology/agent-harness]
+    requires: [model, conf, tenantpolicy, policyver, ext:github.com/oekit, ext:github.com/yi-nology/agent-harness] # policyver：会话诞生点快照授权策略版本（批次五百一十八）
     owner: platform
     managed: true
+  - id: effects
+    roots: [internal/effects]
+    requires: [model, repo] # 统一副作用队列（方案 §4.2）：只认宿主 GORM 与队列原语，不认任何业务类型
+    owner: platform
+    managed: true
+    notes: 先落库再执行；Later=延后且不计失败；UNIQUE(kind,key) 是重入语义的唯一载体（保序靠 Concurrency=1）。执行器由装配面注册——本模块不认识业务类型，也不引 service/engine
   - id: memstore
     roots: [internal/memstore]
     requires: [model, repo, ext:github.com/yi-nology/agent-memory] # 记忆适配层（批次三百五十三）：宿主 GORM 记忆面 ↔ agent-memory 内核 store 契约的翻译中枢
@@ -167,7 +173,7 @@ modules:
     notes: engine 不得依赖 service（测试文件反向导入豁免，Go 外部测试包语义）；executors/runner/scheduler/dispatch 是 engine 的子模块，内部互引允许
   - id: service
     roots: [internal/service]
-    requires: [model, repo, memstore, conf, agents, engine, llm, credentials, auth, accesslog, mcpclient, metrics, im, approvaltoken, skills, egress, redact, dialect, kbgroup, ext:github.com/oagentkit, ext:github.com/oekit, ext:github.com/yi-nology/agent-harness]
+    requires: [model, repo, memstore, conf, agents, engine, llm, credentials, auth, accesslog, mcpclient, metrics, im, approvaltoken, skills, egress, redact, dialect, kbgroup, policyver, admission, intake, mandate, effects, ext:github.com/oagentkit, ext:github.com/oekit, ext:github.com/yi-nology/agent-harness]
     owner: platform
     managed: true
   - id: kbgroup
@@ -198,6 +204,44 @@ modules:
     # （在 bq_session 上套 "team_id='' OR team_id=本团" ⇒ 全体用户的个人会话互相可见）。
     # 形状集合闭集（渲染器拼不出更宽松的表达式）；表清单手写登记，由 tooling/tenantcheck 的门禁
     # 反向核对（含 TeamID 字段的模型必须命中，否则 CI 红）。
+    owner: platform
+    managed: true
+  - id: admission
+    roots: [internal/admission]
+    requires: [] # 入口准入矩阵判定核（批次五百一十三落地；五百一十八从 engine 子包提升为顶层模块）
+    # 纯函数、零 I/O、零状态、不读配置不读库：给 Input，答 explicit|inferred|ignore + 原因码。
+    # 为什么从 internal/engine/scheduler 里提出来：它是**判定核**不是编排件，寄居在 engine 下
+    # 会让任何想用它的地方（策略指纹、将来的入口接线）被动依赖整个编排层——判定核的依赖面
+    # 应当等于它真正需要的东西（这里什么都不需要）。
+    owner: platform
+    managed: true
+
+  - id: policyver
+    roots: [internal/policyver]
+    requires: [auth, admission, tenantpolicy, conf] # 授权策略指纹（批次五百一十八）
+    # 把「谁能让我干活」的授权面折成一个可追的版本号：Surface 四块 = 角色矩阵（auth 单源）/
+    # 准入矩阵（admission 单源）/ 租户策略（tenantpolicy 单源）/ 授权档位（conf 归一方法单源）。
+    # 只**测量**已声明的授权面，不产生判定——自己再判一遍「谁能做什么」就是第二个事实源。
+    # 消费方：repo.CreateSession（诞生点快照到 bq_session.policy_version）与诊断包 policy 段。
+
+  - id: intake
+    roots: [internal/intake]
+    requires: [admission, repo, model] # 入口准入闸（批次五百二十五，方案 §3.2）
+    # 把「判定（admission.Decide）」与「落台账（bq_admission）」接成**一次**调用，并按
+    # intake.mode 三档决定改不改变行为（legacy 缺省 / observe 只记 / enforce 收口）。
+    # 为什么单独成模块：五个入口各写一遍「判定 + 记账 + 取舍」，第一处照抄就会漏记台账、
+    # 第二处会把 observe 当成 enforce——两种错都不报错，只让复盘数据悄悄失真。
+    # 本模块独占这对配对关系，入口只准调 Admit。
+    owner: platform
+    managed: true
+
+  - id: mandate
+    roots: [internal/mandate]
+    requires: [model, policyver] # 授权快照重校验核（批次五百二十六，方案 §3.3）
+    # 纯判定：给一条快照 + 今天的策略面，回答「这个授权今天还成立吗」。零 I/O 零状态；
+    # 落库与事件由 repo / service 负责——判定与副作用分开，每条规则才能单独钉住。
+    # 为什么需要它：本仓此前只记 policy_mode（「用什么档跑」），回答不了「凭什么被允许跑」，
+    # 更回答不了「规则收紧后这个会话的授权还在不在」——唤醒路径曾是零重校验点。
     owner: platform
     managed: true
   - id: mcpserver

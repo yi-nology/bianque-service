@@ -93,6 +93,15 @@ export function DiagnosticsView() {
   const storage = obj(bundle?.storage);
   const health = obj(bundle?.health);
   const sessions = obj(bundle?.sessions);
+  // 入口准入（批次五百二十五，方案 §3.2）：只读台账，不重算。
+  // ⚠️ 0 条有两种成因（没开闸 / 开了但没入站），而本段**不带 mode**（那是行为开关），
+  // 故文案必须同时说出两种可能——把 0 说成「没有入站」是在替服务端编结论。
+  const admission = obj(bundle?.admission);
+  const admissionBuckets = Array.isArray(admission.buckets)
+    ? (admission.buckets as Record<string, unknown>[])
+    : [];
+  const admissionTotal = typeof admission.total === 'number' ? admission.total : null;
+  const admissionAccept = typeof admission.would_accept === 'number' ? admission.would_accept : null;
   const migrations = Array.isArray(bundle?.migrations) ? (bundle?.migrations as unknown[]) : [];
 
   return (
@@ -150,6 +159,50 @@ export function DiagnosticsView() {
               {sessionSummary(sessions)}
             </Descriptions.Item>
           </Descriptions>
+        </Card>
+      )}
+
+      {bundle && (
+        <Card size="small" title="入口准入台账（近 24h）" style={{ marginTop: 12 }}>
+          {typeof admission.error === 'string' ? (
+            <Typography.Text type="danger">台账读取失败：{admission.error}</Typography.Text>
+          ) : admissionTotal === null ? (
+            <Typography.Text type="secondary">
+              本诊断包没有准入段（旧版本服务端或未装该模块）。
+            </Typography.Text>
+          ) : (
+            <>
+              <Descriptions size="small" column={2} bordered>
+                <Descriptions.Item label="判定条数">{admissionTotal}</Descriptions.Item>
+                <Descriptions.Item label="判定为正">
+                  {admissionAccept ?? '—'}
+                  {admissionAccept !== null && admissionTotal > 0
+                    ? `（${Math.round((admissionAccept / admissionTotal) * 100)}%）`
+                    : ''}
+                </Descriptions.Item>
+              </Descriptions>
+              {admissionTotal === 0 ? (
+                <Typography.Paragraph type="secondary" style={{ fontSize: 12, marginTop: 8 }}>
+                  0 条台账有两种成因：准入闸没开，或开了但本期没有入站。本段不区分二者（档位
+                  是行为开关，不混进判定账）。
+                </Typography.Paragraph>
+              ) : (
+                <div style={{ marginTop: 8 }}>
+                  {admissionBuckets.slice(0, 10).map((b, i) => (
+                    <div key={i} style={{ fontSize: 12 }}>
+                      <Tag>{str(b.scope) || '—'}</Tag>
+                      <Tag color={str(b.disposition) === 'ignore' ? 'red' : 'green'}>
+                        {str(b.disposition)}
+                      </Tag>
+                      <Typography.Text code>{str(b.reason_code)}</Typography.Text>
+                      <Typography.Text type="secondary"> · {str(b.cell)}</Typography.Text>
+                      <Typography.Text strong> ×{str(b.count)}</Typography.Text>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </>
+          )}
         </Card>
       )}
     </div>

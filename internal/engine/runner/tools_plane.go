@@ -133,7 +133,7 @@ func resolveClusterVariantOf(servers []string, disabled map[string]bool, server,
 func (r *Runner) toolsFor(ctx context.Context, def *agents.AgentDef, req RunRequest) ([]tool.BaseTool, map[string]bool, []string, error) {
 	var mcpMissing []string
 	if len(def.Tools) == 0 {
-		return r.applyGuard(req, nil), nil, nil, nil
+		return r.finishTools(req, nil), nil, nil, nil
 	}
 	// 运行时禁用的 MCP server：spec 直接剔除（agent 会话内如实告知工具缺失，不失败）。
 	// 注意：def 是 Registry 共享指针——严禁回写（此前 def.Tools = filtered 曾致禁用一次
@@ -186,13 +186,13 @@ func (r *Runner) toolsFor(ctx context.Context, def *agents.AgentDef, req RunRequ
 				allMcp = append(allMcp, g.Server)
 			}
 		}
-		return r.applyGuard(req, builtins), nil, slicex.Unique(append(mcpMissing, allMcp...)), nil
+		return r.finishTools(req, builtins), nil, slicex.Unique(append(mcpMissing, allMcp...)), nil
 	}
 	if r.pool == nil {
 		// 池未装配（server 全禁用/未配置）：声明了的 MCP 工具不可用——降级为仅内置工具继续
 		// 运行（实弹语义：工具缺失由 agent 会话内如实告知，不让整个环节失败）。
 		// 此前这里对"builtin 与 def.Tools 同时存在"的形态会 nil 解引用 panic。
-		return r.applyGuard(req, builtins), nil, append(mcpMissing, grantServers(mcpGrants)...), nil
+		return r.finishTools(req, builtins), nil, append(mcpMissing, grantServers(mcpGrants)...), nil
 	}
 	var mcpTools []tool.BaseTool
 	readonlyTools := map[string]bool{}
@@ -243,7 +243,7 @@ func (r *Runner) toolsFor(ctx context.Context, def *agents.AgentDef, req RunRequ
 		}
 		mcpTools = append(mcpTools, st...)
 	}
-	return r.applyGuard(req, append(mcpTools, builtins...)), readonlyTools, mcpMissing, nil
+	return r.finishTools(req, append(mcpTools, builtins...)), readonlyTools, mcpMissing, nil
 }
 
 // wrapMCPTool 单个 MCP 工具的装饰链（toolsFor 主循环体拆出，次序即语义）：

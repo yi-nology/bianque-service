@@ -53,12 +53,10 @@ func applyDefaults(c *Config) {
 	if c.Approval.FastTrack.Timeout == 0 {
 		c.Approval.FastTrack.Timeout = Duration(5 * time.Minute)
 	}
-	if c.Approval.FastTrack.MaxRisk == 0 {
-		c.Approval.FastTrack.MaxRisk = 1
-	}
-	if c.Approval.DefaultMode == "" {
-		c.Approval.DefaultMode = "confirm"
-	}
+	// 缺省值的**唯一写法**在 Config 的归一方法里（policyver 的授权指纹也读它）：
+	// 这里只负责就地填值，不复制字面量。
+	c.Approval.FastTrack.MaxRisk = c.FastTrackRiskCap()
+	c.Approval.DefaultMode = c.ApprovalMode()
 	if c.AccessLog.RetentionDays == 0 {
 		c.AccessLog.RetentionDays = 30
 	}

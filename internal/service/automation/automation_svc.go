@@ -306,8 +306,9 @@ func (s *AutomationSvc) Update(ctx context.Context, id string, in *model.Automat
 	}
 	// 复活仅限触发面变化：completed 规则改了排期 → 按新排期重新起跑
 	if triggerChanged && a.Status != "active" {
-		if err := s.db.WithContext(ctx).Model(&model.Automation{}).Where("id = ?", id).
-			Update("status", "active").Error; err != nil {
+		// 状态写必须经 repo 单源（bq_automation.status 的写者门禁：直接 Update
+		// 会让第二个写者绕过「谁能改规则状态」的判据）。
+		if err := repo.SetAutomationStatus(ctx, s.db, id, "active"); err != nil {
 			return nil, err
 		}
 		a.Status = "active"

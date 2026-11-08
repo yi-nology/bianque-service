@@ -84,6 +84,11 @@ func applyEnvOverrides(c *Config) {
 			c.Security.PIIValueMask = &b
 		}
 	}
+	// 入口准入档位（批次五百二十五）：容器部署免挂载配置即可把 observe/enforce 开起来。
+	// 仅识别 observe/enforce；其余值一律 legacy（见 Config.IntakeMode）。
+	if v := os.Getenv("BQ_INTAKE_MODE"); v != "" {
+		c.Intake.Mode = v
+	}
 	// 审计 SIEM 外发三键（批次二百六十六）：容器部署免挂载配置即可接外发面。
 	if v := os.Getenv("BQ_AUDIT_WEBHOOK_URL"); v != "" {
 		c.Audit.Forward.WebhookURL = v

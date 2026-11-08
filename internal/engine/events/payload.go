@@ -20,6 +20,17 @@ type Event struct {
 	Payload map[string]any
 }
 
+// NoWaitBlocked 路由角色的一次阻塞等待被工具层拒绝（方案 §5.4）。
+//
+// kind=sleep|timeout|wait；param=命中的参数名；value=人话值（如 "sleep 60"、
+// "timeout=300s"）。刻意不带 args 原文：拒绝已由 value 说明，而 args 可能含命令
+// 全文（脱敏面）——本事件是观测面，不是取证面。
+func NoWaitBlocked(agent, tool, kind, param, value string) Event {
+	return Event{Type: KindNoWaitBlocked, Level: LevelWarn, Payload: map[string]any{
+		"agent": agent, "tool": tool, "kind": kind, "param": param, "value": value,
+	}}
+}
+
 func reasoning(agent string, iteration int, text string, typ, level string) Event {
 	return Event{Type: typ, Level: level, Payload: map[string]any{
 		"agent": agent, "iteration": iteration, "text": text,

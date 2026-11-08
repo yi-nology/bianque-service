@@ -1,0 +1,459 @@
+package effects
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"sync"
+	"time"
+
+	"gorm.io/gorm"
+
+	"git.enjoye.top/enjoydream/bianque/internal/model"
+	"git.enjoye.top/enjoydream/bianque/internal/repo"
+)
+
+// Effect 交给 handler 的一条待执行效果（payload 原样，不预先反序列化——handler
+// 才知道自己的载荷形状）。
+type Effect struct {
+	ID       uint64
+	Kind     string
+	Key      string
+	Payload  string
+	Attempts int
+}
+
+// Handler 执行一条效果：
+//
+//	nil          => 完成（队列删行）
+//	Later(d)     => 延后（不计失败）
+//	其它 error   => 失败（attempts+1，按退避重来；超过 MaxAttempts 转死信）
+type Handler func(ctx context.Context, e Effect) error
+
+// Alert 告警内容（连续失败达阈值、或单条转死信时各发一次）。
+type Alert struct {
+	Kind      string
+	Reason    string // consecutive_failures | dead_letter
+	Failures  int    // 连续失败次数（死信时为该条效果最终的 attempts）
+	Parked    int    // 本进程内累计转死信条数
+	LastError string
+}
+
+// 告警原因码（诊断面/日志共用同一份词表）。
+const (
+	AlertConsecutiveFailures = "consecutive_failures"
+	AlertDeadLetter          = "dead_letter"
+)
+
+// 缺省参数（Options 未填时生效）。刻意不做成 conf：这些是队列自身的运行学常量，
+// 不是部署旋钮——把它们开放成配置只会让「同一个 bug 在别人机器上不复现」。
+const (
+	DefaultLease      = 30 * time.Second
+	DefaultPoll       = time.Second
+	DefaultAlertAfter = 3
+	workerBurstLimit  = 16
+)
+
+// Options 装配参数。
+type Options struct {
+	DB *gorm.DB
+	// Lease 认领租约：认领时把 not_before 推到 now+Lease，超时未完成则会被重新认领
+	// （进程崩溃不丢单）。必须显著大于单条 handler 的最坏耗时，否则会双发。
+	Lease time.Duration
+	// Poll worker 轮询间隔。
+	Poll time.Duration
+	// AlertAfter 连续失败多少次才告警（单次抖动不告警）。
+	AlertAfter int
+	Now        func() time.Time
+	OnAlert    func(Alert)
+	Logf       func(format string, args ...any)
+}
+
+// KindHealth 单个 kind 的进程内健康面（诊断面读取；与库内统计互补——
+// 库里有「积压多少」，这里有「刚刚连续失败了几次」）。
+type KindHealth struct {
+	Kind                string
+	Registered          bool
+	Concurrency         int
+	MaxAttempts         int
+	ConsecutiveFailures int
+	Alerting            bool
+	Delivered           int
+	Deferred            int
+	Parked              int
+	LastError           string
+	LastSuccessAt       time.Time
+}
+
+// Queue 统一副作用队列。
+type Queue struct {
+	db         *gorm.DB
+	lease      time.Duration
+	poll       time.Duration
+	alertAfter int
+	now        func() time.Time
+	onAlert    func(Alert)
+	logf       func(string, ...any)
+
+	mu       sync.Mutex
+	handlers map[string]Handler
+	health   map[string]*KindHealth
+	started  bool
+	cancel   context.CancelFunc
+	wg       sync.WaitGroup
+}
+
+// New 构造队列（不启动；Start/Run 才起 worker）。
+func New(opt Options) *Queue {
+	q := &Queue{
+		db:         opt.DB,
+		lease:      opt.Lease,
+		poll:       opt.Poll,
+		alertAfter: opt.AlertAfter,
+		now:        opt.Now,
+		onAlert:    opt.OnAlert,
+		logf:       opt.Logf,
+		handlers:   map[string]Handler{},
+		health:     map[string]*KindHealth{},
+	}
+	if q.lease <= 0 {
+		q.lease = DefaultLease
+	}
+	if q.poll <= 0 {
+		q.poll = DefaultPoll
+	}
+	if q.alertAfter <= 0 {
+		q.alertAfter = DefaultAlertAfter
+	}
+	if q.now == nil {
+		q.now = time.Now
+	}
+	if q.logf == nil {
+		q.logf = func(string, ...any) {}
+	}
+	return q
+}
+
+// Register 注册某类的执行器。必须在启动前完成：启动后改执行器等于「静默换掉正在
+// 跑的实现」，那种事应该走重启，不该由一次 Register 悄悄发生。
+func (q *Queue) Register(kind string, h Handler) error {
+	spec, ok := SpecOf(kind)
+	if !ok {
+		return fmt.Errorf("%w: %q", ErrUnknownKind, kind)
+	}
+	if h == nil {
+		return fmt.Errorf("%w: %q（handler 为 nil）", ErrNoHandler, kind)
+	}
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	if q.started {
+		return fmt.Errorf("effects: 队列已启动，不能再注册执行器: %q", kind)
+	}
+	if _, dup := q.handlers[kind]; dup {
+		return fmt.Errorf("effects: 该类副作用已有执行器: %q", kind)
+	}
+	if spec.Concurrency < 1 {
+		return fmt.Errorf("effects: 规格并发非法: kind=%q concurrency=%d", kind, spec.Concurrency)
+	}
+	q.handlers[kind] = h
+	return nil
+}
+
+// Registered 已注册的 kind（诊断面与启动对账用）。
+func (q *Queue) Registered() []string {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	out := make([]string, 0, len(q.handlers))
+	for _, spec := range specTable {
+		if _, ok := q.handlers[spec.Kind]; ok {
+			out = append(out, spec.Kind)
+		}
+	}
+	return out
+}
+
+// Run 起全部已注册 kind 的 worker 并阻塞到 ctx 结束（装配面用 app.GoBackground 包它）。
+func (q *Queue) Run(ctx context.Context) {
+	if q == nil {
+		return
+	}
+	if err := q.Start(ctx); err != nil {
+		q.logf("[WARN] 副作用队列未启动: err=%v", err)
+		return
+	}
+	<-ctx.Done()
+	q.Stop()
+}
+
+// Start 起 worker（幂等报错：二次启动是装配缺陷，不是正常路径）。
+func (q *Queue) Start(ctx context.Context) error {
+	if q == nil {
+		return errors.New("effects: 队列未装配")
+	}
+	q.mu.Lock()
+	if q.started {
+		q.mu.Unlock()
+		return errors.New("effects: 队列已启动")
+	}
+	runCtx, cancel := context.WithCancel(ctx)
+	q.cancel = cancel
+	q.started = true
+	specs := make([]Spec, 0, len(specTable))
+	for _, spec := range specTable {
+		if _, ok := q.handlers[spec.Kind]; ok {
+			specs = append(specs, spec)
+		}
+	}
+	q.mu.Unlock()
+
+	for _, spec := range specs {
+		for i := 0; i < spec.Concurrency; i++ {
+			q.wg.Add(1)
+			go q.worker(runCtx, spec)
+		}
+	}
+	return nil
+}
+
+// Stop 停 worker 并等它们退出（未启动时 no-op，可重复调用）。
+func (q *Queue) Stop() {
+	if q == nil { // nil 队列 = 未装配：停机路径不该因为「没开这个面」而 panic
+		return
+	}
+	q.mu.Lock()
+	cancel := q.cancel
+	q.cancel = nil
+	q.mu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
+	q.wg.Wait()
+}
+
+// Enqueue 入队（幂等）：同 (kind,key) 重入 = 替换 payload 并立即到期，行 id 与
+// 队列顺序不变、attempts 不清零。
+//
+// 未登记 kind / 未注册执行器一律报错——上层据此回落（例如通知器回落到直接推送），
+// 而不是把一条永远不会被执行的行写进库。
+func (q *Queue) Enqueue(ctx context.Context, kind, key string, payload any) error {
+	if q == nil {
+		return errors.New("effects: 队列未装配")
+	}
+	if _, ok := SpecOf(kind); !ok {
+		return fmt.Errorf("%w: %q", ErrUnknownKind, kind)
+	}
+	if key == "" {
+		return errors.New("effects: key 不能为空（幂等键缺失会让重入变成重复入队）")
+	}
+	q.mu.Lock()
+	_, hasHandler := q.handlers[kind]
+	q.mu.Unlock()
+	if !hasHandler {
+		return fmt.Errorf("%w: %q", ErrNoHandler, kind)
+	}
+	body, err := json.Marshal(payload)
+	if err != nil {
+		return fmt.Errorf("effects: 载荷序列化失败: %w", err)
+	}
+	return repo.EnqueueEffect(ctx, q.db, kind, key, string(body))
+}
+
+// worker 单个 kind 的一个 worker：轮询 + 一次 tick 内连续抽干（burst，有上限，
+// 免得长任务让这个 worker 永远不回头检查 ctx）。
+func (q *Queue) worker(ctx context.Context, spec Spec) {
+	defer q.wg.Done()
+	t := time.NewTicker(q.poll)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		}
+		for i := 0; i < workerBurstLimit; i++ {
+			if ctx.Err() != nil {
+				return
+			}
+			n, err := q.RunOnce(ctx, spec.Kind, 1)
+			if err != nil {
+				if ctx.Err() == nil {
+					q.logf("[WARN] 副作用队列认领失败: kind=%s err=%v", spec.Kind, err)
+				}
+				break
+			}
+			if n == 0 {
+				break
+			}
+		}
+	}
+}
+
+// RunOnce 执行一轮（认领至多 limit 条并逐条执行）；返回处理条数。
+//
+// 这是唯一执行入口——worker 与单测走同一条路（判据若只测辅助函数，把生产分支改坏
+// 也照样绿）。
+func (q *Queue) RunOnce(ctx context.Context, kind string, limit int) (int, error) {
+	if q == nil {
+		return 0, errors.New("effects: 队列未装配")
+	}
+	spec, ok := SpecOf(kind)
+	if !ok {
+		return 0, fmt.Errorf("%w: %q", ErrUnknownKind, kind)
+	}
+	q.mu.Lock()
+	h, hasHandler := q.handlers[kind]
+	q.mu.Unlock()
+	if !hasHandler {
+		return 0, fmt.Errorf("%w: %q", ErrNoHandler, kind)
+	}
+	rows, err := repo.ClaimDueEffects(ctx, q.db, kind, limit, q.lease)
+	if err != nil {
+		return 0, err
+	}
+	for i := range rows {
+		q.execute(ctx, spec, h, rows[i])
+	}
+	return len(rows), nil
+}
+
+// execute 执行一条并落库结果（完成 / 延后 / 失败 / 死信四分）。
+func (q *Queue) execute(ctx context.Context, spec Spec, h Handler, row model.Effect) {
+	e := Effect{ID: row.ID, Kind: row.Kind, Key: row.Key, Payload: row.Payload, Attempts: row.Attempts}
+	err := safeCall(ctx, h, e)
+	if err == nil {
+		if ferr := repo.FinishEffect(ctx, q.db, row.ID); ferr != nil {
+			// 行没删掉 => 租约到期后会被重跑。如实记账：这是「至少一次」而非「恰一次」。
+			q.logf("[WARN] 副作用已完成但删行失败（下轮会重跑）: kind=%s key=%s err=%v", spec.Kind, row.Key, ferr)
+		}
+		q.recordDelivered(spec.Kind)
+		return
+	}
+	if d, ok := IsLater(err); ok {
+		// 延后：只推后到期时刻。**不写 last_error、不动 attempts**（方案判据 3）。
+		if derr := repo.DeferEffect(ctx, q.db, row.ID, q.now().Add(d)); derr != nil {
+			q.logf("[WARN] 副作用延后落库失败（租约到期后会重试）: kind=%s key=%s err=%v", spec.Kind, row.Key, derr)
+		}
+		q.recordDeferred(spec.Kind)
+		return
+	}
+	q.governFailure(ctx, spec, row, err)
+}
+
+// governFailure 失败治理：未超上限 => attempts+1 + 退避重来；超上限 => 死信（留行）。
+func (q *Queue) governFailure(ctx context.Context, spec Spec, row model.Effect, err error) {
+	msg := err.Error()
+	attempts := row.Attempts + 1
+	if attempts >= spec.MaxAttempts {
+		if perr := repo.ParkEffect(ctx, q.db, row.ID, msg); perr != nil {
+			q.logf("[WARN] 副作用转死信失败（下轮会再试）: kind=%s key=%s err=%v", spec.Kind, row.Key, perr)
+		}
+		parked := q.recordParked(spec.Kind, msg)
+		q.alert(Alert{Kind: spec.Kind, Reason: AlertDeadLetter, Failures: attempts, Parked: parked, LastError: msg})
+		return
+	}
+	next := q.now().Add(Backoff(spec, attempts))
+	if ferr := repo.FailEffect(ctx, q.db, row.ID, next, msg); ferr != nil {
+		q.logf("[WARN] 副作用失败落库失败: kind=%s key=%s err=%v", spec.Kind, row.Key, ferr)
+	}
+	streak := q.recordFailure(spec.Kind, msg)
+	if streak >= q.alertAfter && streak == q.alertAfter {
+		q.alert(Alert{Kind: spec.Kind, Reason: AlertConsecutiveFailures, Failures: streak, LastError: msg})
+	}
+}
+
+// safeCall 执行 handler 并收编 panic：一条 handler 的 panic 不许打死整个队列。
+func safeCall(ctx context.Context, h Handler, e Effect) (err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			err = fmt.Errorf("effects: handler panic: %v", r)
+		}
+	}()
+	return h(ctx, e)
+}
+
+func (q *Queue) alert(a Alert) {
+	if q.onAlert == nil {
+		return
+	}
+	q.onAlert(a)
+}
+
+func (q *Queue) state(kind string) *KindHealth {
+	st, ok := q.health[kind]
+	if !ok {
+		st = &KindHealth{Kind: kind}
+		if spec, found := SpecOf(kind); found {
+			st.Concurrency = spec.Concurrency
+			st.MaxAttempts = spec.MaxAttempts
+		}
+		q.health[kind] = st
+	}
+	return st
+}
+
+func (q *Queue) recordDelivered(kind string) {
+	q.mu.Lock()
+	st := q.state(kind)
+	st.Delivered++
+	st.ConsecutiveFailures = 0
+	st.Alerting = false
+	st.LastSuccessAt = q.now()
+	q.mu.Unlock()
+}
+
+func (q *Queue) recordDeferred(kind string) {
+	q.mu.Lock()
+	q.state(kind).Deferred++
+	// 刻意**不清零**连续失败：延后只证明「现在不能做」，不证明「已经恢复」。
+	q.mu.Unlock()
+}
+
+func (q *Queue) recordFailure(kind, msg string) int {
+	q.mu.Lock()
+	st := q.state(kind)
+	st.ConsecutiveFailures++
+	st.LastError = msg
+	if st.ConsecutiveFailures >= q.alertAfter {
+		st.Alerting = true
+	}
+	streak := st.ConsecutiveFailures
+	q.mu.Unlock()
+	return streak
+}
+
+func (q *Queue) recordParked(kind, msg string) int {
+	q.mu.Lock()
+	st := q.state(kind)
+	st.Parked++
+	st.LastError = msg
+	parked := st.Parked
+	q.mu.Unlock()
+	return parked
+}
+
+// Health 健康快照（按 specTable 顺序；未注册的 kind 也返回一行，Registered=false
+// ——「这一类没接执行器」本身就是排障要看的一条）。
+func (q *Queue) Health() []KindHealth {
+	if q == nil {
+		return nil
+	}
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	out := make([]KindHealth, 0, len(specTable))
+	for _, spec := range specTable {
+		row := KindHealth{Kind: spec.Kind, Concurrency: spec.Concurrency, MaxAttempts: spec.MaxAttempts}
+		_, row.Registered = q.handlers[spec.Kind]
+		if st, ok := q.health[spec.Kind]; ok {
+			row.ConsecutiveFailures = st.ConsecutiveFailures
+			row.Alerting = st.Alerting
+			row.Delivered = st.Delivered
+			row.Deferred = st.Deferred
+			row.Parked = st.Parked
+			row.LastError = st.LastError
+			row.LastSuccessAt = st.LastSuccessAt
+		}
+		out = append(out, row)
+	}
+	return out
+}

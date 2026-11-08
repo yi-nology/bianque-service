@@ -259,6 +259,9 @@ var NewHostSvc = hostdiag.NewHostSvc
 // NewWorkspaceSvc 工作区服务构造器（批次四百五十五）。
 var NewWorkspaceSvc = workspace.New
 var NewImSvc = im.NewImSvc
+
+// NewIntakeGateFromConf 入口准入闸装配（批次五百二十五）：legacy 档返回 nil（不装配）。
+var NewIntakeGateFromConf = im.NewIntakeGateFromConf
 var NewInventorySvc = inventory.NewInventorySvc
 var NewLineageHub = content.NewLineageHub
 var NewMemorySvc = content.NewMemorySvc

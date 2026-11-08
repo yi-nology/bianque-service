@@ -81,6 +81,18 @@ func New(db *gorm.DB, ns store.Namespace) *Store {
 	return &Store{db: db, ns: ns}
 }
 
+// atomStoreErr 宿主 repo 的「行不存在」哨兵 → 内核契约的 store.ErrNotFound。
+//
+// 必须在这里翻译，不能让内核看见 repo 的哨兵：内核只认 store.ErrNotFound，
+// 别的错误一律当存储故障上抛——症状是「退役一条不存在的卡」被报成「数据库坏了」，
+// 而前者的正确处置是 404、后者是重试/告警。
+func atomStoreErr(err error) error {
+	if errors.Is(err, repo.ErrMemoryAtomNotFound) {
+		return store.ErrNotFound
+	}
+	return err
+}
+
 // checkNS 命名空间守卫（见 ErrNamespaceMismatch 的理由）。
 func (s *Store) checkNS(ns store.Namespace) error {
 	if ns != s.ns {
@@ -516,14 +528,8 @@ func (s *Store) SupersedeAtom(ctx context.Context, ns store.Namespace, id, super
 	if err != nil {
 		return fmt.Errorf("memstore: 继任者标识非法: %q", supersededBy)
 	}
-	res := s.db.WithContext(ctx).Model(&model.MemoryAtom{}).
-		Where("id = ?", nid).
-		Updates(map[string]any{"status": model.MemoryAtomSuperseded, "superseded_by": by})
-	if res.Error != nil {
-		return res.Error
-	}
-	if res.RowsAffected == 0 {
-		return store.ErrNotFound
+	if err := repo.MarkMemoryAtomSuperseded(ctx, s.db, nid, by, ""); err != nil {
+		return atomStoreErr(err)
 	}
 	return nil
 }
@@ -540,14 +546,8 @@ func (s *Store) DeprecateAtom(ctx context.Context, ns store.Namespace, id string
 	if err != nil {
 		return store.ErrNotFound
 	}
-	res := s.db.WithContext(ctx).Model(&model.MemoryAtom{}).
-		Where("id = ?", nid).
-		Updates(map[string]any{"status": model.MemoryAtomDeprecated, "updated_at": at})
-	if res.Error != nil {
-		return res.Error
-	}
-	if res.RowsAffected == 0 {
-		return store.ErrNotFound
+	if err := repo.MarkMemoryAtomDeprecated(ctx, s.db, nid, "", at); err != nil {
+		return atomStoreErr(err)
 	}
 	return nil
 }

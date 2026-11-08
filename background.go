@@ -21,6 +21,7 @@ import (
 
 	"git.enjoye.top/enjoydream/bianque/internal/accesslog"
 	"git.enjoye.top/enjoydream/bianque/internal/conf"
+	"git.enjoye.top/enjoydream/bianque/internal/effects"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler"
 	"git.enjoye.top/enjoydream/bianque/internal/kbgroup"
 	"git.enjoye.top/enjoydream/bianque/internal/leader"
@@ -56,6 +57,7 @@ type bgDeps struct {
 	evalSvc      *service.EvalSvc       // nil = 未装配（定期在线评测任务跳过；批次一百八十八 R6c）
 	credSvc      *service.CredentialSvc // OAuth2 到期续期 sweep（批次一百九十七 R8；nil=跳过）
 	audit        *service.AuditSvc      // 管理操作审计外发/清扫（批次二百六十六；nil=audit 面关闭跳过）
+	effects      *effects.Queue         // 统一副作用队列（批次五百二十八；nil=未装配跳过）
 }
 
 // controlPlaneGate 构造控制面 leader 门。
@@ -218,6 +220,13 @@ func (d *bgDeps) startAll(app *bootstrap.App) {
 				d.log.Infof("定期评测已发起: run=%d set=%d（真实 LLM 消耗额度）", run.ID, run.SetID)
 			})
 		})
+	}
+	// 统一副作用队列（方案 §4.2）：worker 认领 bq_effect 的到期行并执行。
+	// scope:replica — 不套 leader 门是有意的：认领是 not_before 上的 CAS（租约），
+	// 多副本并发认领只有一个赢，重复执行已被原子性挡掉；而套门会让「非 leader 副本
+	// 产生的终态卡」没人送。
+	if d.effects != nil {
+		app.GoBackground("effects", func(ctx context.Context) { d.effects.Run(ctx) })
 	}
 	// 跨副本取消监视（P2-1）：轮询 bq_event 的取消控制事件命中本副本句柄——Cancel API
 	// 在执行副本信号未命中时发布（202 受理），秒级异步生效；回放对非运行会话 no-op。

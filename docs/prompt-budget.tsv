@@ -1,0 +1,41 @@
+# 模型可见文本面预算基线（prompt-surface-check）
+#
+# 每行「单元<TAB>字节」。单元 = agent slug，或保留键：
+#   @soul       平台灵魂段（Runner.assemble 前置于所有专家 prompt）
+#   @env-notes  环境事实速查（_shared/env-notes.md；未配置时为空）
+#
+# 纪律（与 docs/pkgcov.baseline.tsv 同口径）：
+#   - 这是**数据**：容差（5% / 至少 256 字节）与未登记上限（32 KiB）在代码里；
+#   - 只准通过 prompt-surface-check -update 抬基线；**下降超过容差需 --allow-drop**
+#     （否则一次误跑就把地板永久磨低，门禁从此形同虚设）；
+#   - 容差内的抖动不回写（噪声不上抬地板，也不往下磨地板）。
+#
+# 内容单源：本基线锚定**内嵌 seed**（internal/agents/seed/），不是运行时 experts/。
+# 上游 bianque-hub 改提示词 → seed-sync → 本门禁在 CI 拦下膨胀。
+@env-notes	0
+@soul	1045
+compliance/change-control	1269
+imports/argus-review-analyst	6865
+imports/obs-insight-analyst	5061
+imports/om-gitlab-ci-analyst	5789
+imports/starter-analyst	986
+imports/zentao-pm-analyst	4986
+platform/ask-ops	8605
+platform/explore	1191
+platform/generalist	4821
+platform/knowledge-base	1797
+platform/monitoring	1925
+platform/report-assistant	943
+platform/script-assistant	6083
+platform/terminal-assistant	6029
+platform/websearch	1466
+specialists/io-analysis	9130
+specialists/k8s-health	8139
+specialists/memory-analysis	9589
+specialists/network-analysis	9695
+specialists/security-assistant	10485
+workflow/heal-plan	7923
+workflow/log-analysis	7224
+workflow/perf-tuning	8138
+workflow/rootcause-analysis	7534
+workflow/verdict-judge	6871

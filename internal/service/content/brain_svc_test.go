@@ -186,6 +186,7 @@ func TestBrainRegionMapParity(t *testing.T) {
 		"verdict_judged": "orbitofrontal", "report_violation": "orbitofrontal",
 		"memory_recalled": "hippocampus", "reasoning": "language", "llm_usage": "language",
 		"step_finished": "language", "goal_set": "prospective",
+		"nowait_blocked": "cerebellum", // 方案 §5.4：工具层拒绝也属工具面（小脑）
 	}
 	for typ, want := range critical {
 		if got := brainRegionOf[typ]; got != want {
@@ -200,8 +201,8 @@ func TestBrainRegionMapParity(t *testing.T) {
 			t.Fatalf("brainHopLabel 缺 %s（病灶话术词表漂移）", typ)
 		}
 	}
-	if len(brainChainWarnTypes) != 4 {
-		t.Fatalf("warn 链节集合应为 4 类: %d", len(brainChainWarnTypes))
+	if len(brainChainWarnTypes) != 5 {
+		t.Fatalf("warn 链节集合应为 5 类: %d", len(brainChainWarnTypes))
 	}
 }
 

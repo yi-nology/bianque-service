@@ -137,7 +137,8 @@ var brainRegionOf = map[string]string{
 	"execution_result": "cerebellum", "execution_error": "cerebellum",
 	"tool_pairing_leak": "cerebellum", "mcp_pool_error": "cerebellum",
 	"credential_used": "cerebellum", "artifact_registered": "cerebellum",
-	"intent_routed": "thalamus", "user_input": "thalamus", "clarify_asked": "thalamus",
+	"nowait_blocked": "cerebellum",
+	"intent_routed":  "thalamus", "user_input": "thalamus", "clarify_asked": "thalamus",
 	"queue_abandoned": "thalamus", "queue_removed": "thalamus",
 	"alert_received": "amygdala", "dispatch_denied": "amygdala", "session_cancel_requested": "amygdala",
 	"step_started": "prefrontal", "session_created": "prefrontal", "session_finished": "prefrontal",
@@ -157,6 +158,7 @@ var brainRegionOf = map[string]string{
 // 有损/拦截/降级按类型收录不问 level——失败链常只剩终止一节的缺口 Go 侧同病同修。
 var brainChainWarnTypes = map[string]bool{
 	"report_violation": true, "execution_degraded": true, "chain_execute_blocked": true, "notify_skipped": true,
+	"nowait_blocked": true, // 方案 §5.4：平台在工具层拦了一次阻塞等待——被拦即降级，必进链
 }
 
 // brainHopLabel 病灶话术（对齐前端 CHAIN_LABELS）。
@@ -165,6 +167,7 @@ var brainHopLabel = map[string]string{
 	"tool_pairing_leak": "工具配对泄漏", "dispatch_denied": "派发被拒", "report_violation": "报告质量门拦截",
 	"report_superseded": "报告被取代", "chain_execute_blocked": "执行被拦降级",
 	"step_finished": "环节收口失败", "session_finished": "会话终止",
+	"nowait_blocked": "工具层拒绝阻塞等待",
 }
 
 // BrainChainHop 叙述链节（时间/解剖位/话术/细节摘要）。

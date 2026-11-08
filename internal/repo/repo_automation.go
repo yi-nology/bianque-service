@@ -125,6 +125,18 @@ func CompleteAutomationIfAnchor(ctx context.Context, db *gorm.DB, id string, exp
 	})
 }
 
+// SetAutomationStatus 规则状态单列写（复活路径：completed → active）。
+//
+// 为什么进 repo 而不是在服务层直写：bq_automation.status 的写者必须单源，否则
+// 「谁能改规则状态」根本没有判据——服务层直写会让状态被改坏时无法回答「哪个包有权改」。
+// 本函数是那条单源（docs/write-owners.yaml 的 write-owner 门禁把第二个写者判红，
+// 批次五百一十四实测抓到本处服务层直写）。
+func SetAutomationStatus(ctx context.Context, db *gorm.DB, id, status string) error {
+	return db.WithContext(ctx).Model(&model.Automation{}).
+		Where("id = ?", id).
+		Update("status", status).Error
+}
+
 // ListActiveAutomations 启用且未完结的规则（boot re-arm 数据源）。
 func ListActiveAutomations(ctx context.Context, db *gorm.DB) ([]model.Automation, error) {
 	var out []model.Automation

@@ -63,6 +63,12 @@ type Session struct {
 	// 时 auto|full 切换被服务层钳拒——进行中轮按已读档跑完，无悬空审批竞态）。
 	PolicyMode string `gorm:"size:16" json:"policy_mode,omitempty"`
 
+	// PolicyVersion 会话创建时的授权策略版本（批次五百一十八，internal/policyver
+	// 指纹）：回答「这个会话**凭什么**被允许跑」——PolicyMode 只答「用什么档跑」。
+	// 写边界唯一：repo.CreateSession（诞生点快照；此后策略怎么变都不回写，本列的
+	// 价值恰是「当时那一版」）。读方 = 诊断包策略段（按当前版本比对算落后会话数）。
+	PolicyVersion string `gorm:"size:16" json:"policy_version,omitempty"`
+
 	// NeedsReview 会话成功但结果存疑（验证低置信 / 存在 failed 环节）：通知扫描兜底读列
 	// 而非重算——事件层判据的验证低置信支无法由 failed-steps 重算覆盖（实弹审计发现）。
 	NeedsReview bool `gorm:"default:false;index" json:"needs_review,omitempty"`

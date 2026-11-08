@@ -13,6 +13,7 @@ import (
 
 	"github.com/oekit/concurrency/async"
 
+	"git.enjoye.top/enjoydream/bianque/internal/effects"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 )
 
@@ -29,6 +30,9 @@ type Notifier struct {
 	// clientFixture 测试夹具专用客户端：放行回环（httptest 跑在 127.0.0.1，
 	// 而拨号守卫按「回环=危险」判）。**守卫仍在**——只是放行面放宽。
 	clientFixture *http.Client
+	// effects 统一副作用队列（方案 §4.2；nil = 未装配 ⇒ 终态卡回落 fire-and-forget）。
+	// 归属声明：**队列行本身就是送达标记**，不另设 delivered_at（两份标记迟早不一致）。
+	effects *effects.Queue
 	// SkipOutboundGuard 出站守卫旁路（仅单测：httptest 回环服务器是测试夹具而非
 	// SSRF 面；生产路径恒过守卫）。
 	SkipOutboundGuard bool
@@ -197,7 +201,8 @@ func (n *Notifier) SessionFinished(sessionID, title, entry, status, reason strin
 	}
 	md := fmt.Sprintf("**扁鹊 %s**\n> %s\n> 入口：%s ｜ 终态：%s\n> 原因：%s\n%s",
 		head, title, entry, status, reason, n.sessionLink(sessionID))
-	n.send(md, plain(md))
+	// 走统一副作用队列：入队即落库，进程崩在 POST 之前也不会丢卡（方案 §4.2）。
+	n.dispatch(effects.KindPush, SessionFinishedKey(sessionID), md)
 }
 
 func (n *Notifier) sessionLink(sessionID string) string {
@@ -253,10 +258,14 @@ var NotifyPayloadBuilders = map[string]func(md, text string) any{
 	},
 }
 
-// send 组装 channel 对应的机器人 JSON 并异步 POST（未知渠道回落 raw 透传）。
-func (n *Notifier) send(md, text string) {
-	if n.url == "" {
-		return
+// Deliver 同步发送（队列执行器入口，方案 §4.2）：返回错误供重试判定。
+//
+// 与 send 的分工：send = fire-and-forget（存量调用点沿用，失败只留日志）；
+// Deliver = 同步且错误可判（队列据此决定「退避重来」还是「转死信」）。两者共用
+// 同一份载荷组装与出站守卫——**发送骨架仍然只有一处**。
+func (n *Notifier) Deliver(md, text string) error {
+	if n == nil || n.url == "" {
+		return nil
 	}
 	build := NotifyPayloadBuilders[n.channel]
 	if build == nil {
@@ -264,29 +273,39 @@ func (n *Notifier) send(md, text string) {
 	}
 	data, err := json.Marshal(build(md, text))
 	if err != nil {
+		return fmt.Errorf("载荷组装失败: %w", err)
+	}
+	// 出站守卫（SSRF）：settings 写面已校验，发送侧复核（热更新与落库之间可能有竞态窗口）。
+	if !n.SkipOutboundGuard {
+		if err := egress.Callback.Check(n.url); err != nil {
+			return fmt.Errorf("被出站守卫拒绝: %w", err)
+		}
+	}
+	resp, err := n.httpClient().Post(n.url, "application/json", bytes.NewReader(data))
+	if err != nil {
+		return fmt.Errorf("POST 失败: %w", err)
+	}
+	_, _ = io.Copy(io.Discard, resp.Body) // 排空 body：底层连接才能复用
+	_ = resp.Body.Close()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return fmt.Errorf("非 2xx: status=%d", resp.StatusCode)
+	}
+	return nil
+}
+
+// send 组装 channel 对应的机器人 JSON 并异步 POST（未知渠道回落 raw 透传）。
+// 失败只留日志、不重试——需要「重试直到送达」的场景走 Deliver + 副作用队列。
+func (n *Notifier) send(md, text string) {
+	if n == nil || n.url == "" {
 		return
 	}
 	async.GoSafe(func() {
 		// fire-and-forget：推送 panic 不允许炸掉审批主流程（GoSafe 收编+全局 panic
 		// 钩子留痕，批三百四十三；此前裸 recover 静默吞掉，panic 无从留痕）。
-		// 出站守卫（SSRF）：settings 写面已校验，发送侧复核（热更新与落库之间可能有竞态窗口）。
-		if !n.SkipOutboundGuard {
-			if err := egress.Callback.Check(n.url); err != nil {
-				log.Printf("[WARN] IM 推送被出站守卫拒绝: err=%v", err)
-				return
-			}
-		}
-		resp, err := n.httpClient().Post(n.url, "application/json", bytes.NewReader(data))
-		if err != nil {
+		if err := n.Deliver(md, text); err != nil {
 			// 失败留痕（实弹审计）：审批人等一张永远不会到的卡而平台零痕迹是最坏的
-			// 静默形态。fire-and-forget 不重试——重复提醒由重推/扫描兜底负责。
+			// 静默形态。
 			log.Printf("[WARN] IM 推送失败: err=%v", err)
-			return
-		}
-		_, _ = io.Copy(io.Discard, resp.Body) // 排空 body：底层连接才能复用
-		_ = resp.Body.Close()
-		if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-			log.Printf("[WARN] IM 推送非 2xx: status=%d", resp.StatusCode)
 		}
 	})
 }

@@ -65,6 +65,12 @@ func (s *SessionSvc) InjectInput(ctx context.Context, sessionID, text string, ta
 		}
 		switch {
 		case model.IsSessionReopenable(sess.Status):
+			// 授权重校验（批次五百二十六，方案 §3.3）：唤醒已结束会话是**授权判定点**，
+			// 此前是零重校验点——规则收紧后，昨天接下的活今天照样续跑而系统一无所知。
+			// 必须在「结算排队/回写状态/发事件」之前：拒了就不该产生任何副作用。
+			if msg, deny := s.recheckMandate(ctx, sess); deny {
+				return nil, false, ekiterrors.NewForbiddenError(msg)
+			}
 			// 终态续跑：直接以新输入开新一轮（遗留排队结算 superseded——文本仍在
 			// user_input 事件流，下一轮历史不丢）。
 			// title 不动——标题是会话的话题锚点（创建时定死），追问覆盖会把

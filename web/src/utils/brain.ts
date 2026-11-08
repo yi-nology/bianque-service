@@ -26,7 +26,7 @@ export const REGION_DEFS: BrainRegion[] = [
   { key: 'orbitofrontal', label: '眶额叶·结论合议', group: '决策中枢', x: 560, y: 120, types: ['verdict_judged', 'report_validated', 'report_violation', 'report_superseded'] },
   { key: 'prospective', label: '前瞻·目标驻留', group: '决策中枢', x: 480, y: 44, types: ['goal_set', 'goal_verified', 'goal_completed'] },
   { key: 'hippocampus', label: '海马·记忆召回', group: '记忆', x: 240, y: 292, types: ['memory_recalled', 'context_composition', 'history_compacted'], prefixes: ['memory_'] },
-  { key: 'cerebellum', label: '小脑·工具 MCP', group: '执行运动', x: 600, y: 300, types: ['tool_call', 'tool_result', 'remediation_executed', 'execution_dryrun', 'execution_degraded', 'execution_result', 'execution_error', 'tool_pairing_leak', 'mcp_pool_error', 'credential_used', 'artifact_registered'] },
+  { key: 'cerebellum', label: '小脑·工具 MCP', group: '执行运动', x: 600, y: 300, types: ['tool_call', 'tool_result', 'remediation_executed', 'execution_dryrun', 'execution_degraded', 'execution_result', 'execution_error', 'tool_pairing_leak', 'mcp_pool_error', 'credential_used', 'artifact_registered', 'nowait_blocked'] },
   { key: 'language', label: '语言区·思维与报告', group: '语言输出', x: 104, y: 196, types: ['reasoning', 'text', 'reasoning_delta', 'text_delta', 'report_delta', 'step_finished', 'llm_usage', 'notify_skipped'] },
 ];
 
@@ -518,13 +518,14 @@ export const CHAIN_LABELS: Record<string, string> = {
   chain_execute_blocked: '执行被拦降级',
   step_finished: '环节收口失败',
   session_finished: '会话终止',
+  nowait_blocked: '工具层拒绝阻塞等待',
 };
 
 // warn 级高信号链节（二百二十七）：155 批对拍实证「正常链路 error 级几乎不发布」，
 // 只收 error 会让失败会话的链常只剩终止一节（真机 sess-1008-sfqyvpag 实证：眶额叶
 // report_violation 在场却没进链）。这四类按类型收录（不问 level）——有损/拦截/降级
 // 本身就是病灶语音。
-export const CHAIN_WARN_TYPES = new Set(['report_violation', 'execution_degraded', 'chain_execute_blocked', 'notify_skipped']);
+export const CHAIN_WARN_TYPES = new Set(['report_violation', 'execution_degraded', 'chain_execute_blocked', 'notify_skipped', 'nowait_blocked']);
 
 // chainHit 单链节判据（error 级/失败收口 ∪ warn 高信号 ∪ 失败收尾）——failureChain
 // 与瀑布图异常旗标（二百三十一）共用，判据只此一处。

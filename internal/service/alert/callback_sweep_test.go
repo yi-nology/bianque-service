@@ -7,9 +7,11 @@ package alert
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"sync"
 	"testing"
 	"time"
@@ -19,6 +21,7 @@ import (
 	"gorm.io/gorm/logger"
 
 	"git.enjoye.top/enjoydream/bianque/internal/model"
+	"git.enjoye.top/enjoydream/bianque/internal/repo"
 )
 
 // cbSink 回推接收端：记录每次尝试的 fingerprint（含失败），可注入延迟与状态码。
@@ -195,5 +198,76 @@ func TestSweepCallbacksDeliversAll(t *testing.T) {
 func TestCallbackSweepBudgetWithinPeriod(t *testing.T) {
 	if callbackSweepBudget <= 0 || callbackSweepBudget >= time.Minute {
 		t.Fatalf("回推预算必须在 (0, 1min) 内（周期 1min），got %v", callbackSweepBudget)
+	}
+}
+
+// ===== 批次五百三十九：会话已不存在的告警行不得永久占 pending 集合 =====
+
+// injectSessionReadFailure 只让「读会话行」的查询报错（模拟 DB 抖动/超时）。
+// 按 Dest 类型判而非表名：Before("gorm:query") 阶段 Statement.Table 可能还没定，
+// 按它判会静默不命中（用例假绿）。approval 包有同款夹具，两处各自独立。
+func injectSessionReadFailure(t *testing.T, db *gorm.DB) {
+	t.Helper()
+	want := reflect.TypeOf(&model.Session{})
+	if err := db.Callback().Query().Before("gorm:query").Register("inject:session_read_fail", func(d *gorm.DB) {
+		if d.Statement != nil && reflect.TypeOf(d.Statement.Dest) == want {
+			d.AddError(errors.New("注入的会话读故障"))
+		}
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// 会话行已不存在：回推载荷全部来自会话终态，这条回推永远无法完成 ⇒ 必须落标记放弃。
+// 不收敛时它永久留在 pending 集合、每轮白耗一份预算；批次五百三十三的轮转让它「均匀地
+// 空转」——症状是「一条都没推出去，日志里只有零星失败」。
+func TestSweepCallbacksConvergesOrphanAlert(t *testing.T) {
+	sink := &cbSink{status: http.StatusOK}
+	srv := sink.server(t)
+	svc, db := cbFixture(t)
+	orphan := model.Alert{Source: "test", Fingerprint: "orphan", StartsAt: "2026-11-08T00:00:00Z",
+		Status: "firing", SessionID: "sess-missing", Title: "孤儿告警", CallbackURL: srv.URL}
+	if err := db.Create(&orphan).Error; err != nil {
+		t.Fatal(err)
+	}
+	seedCB(t, db, "fp1", srv.URL)
+
+	svc.SweepCallbacks(context.Background())
+
+	var left int64
+	if err := db.Model(&model.Alert{}).Where("notified_at IS NULL").Count(&left).Error; err != nil {
+		t.Fatal(err)
+	}
+	if left != 0 {
+		t.Fatalf("会话不存在的告警行必须落标记收敛（否则永久占 pending），仍剩 %d 条", left)
+	}
+	if fps := sink.fps(); len(fps) != 1 || fps[0] != "fp1" {
+		t.Fatalf("只有真实行应被回推（孤儿不得发请求），实际 %v", fps)
+	}
+}
+
+// 读会话的**瞬时**故障不得落标记：那条回推还没被送过，标记了等于永久放弃。
+func TestSweepCallbacksKeepsPendingOnTransientReadError(t *testing.T) {
+	sink := &cbSink{status: http.StatusOK}
+	srv := sink.server(t)
+	svc, db := cbFixture(t)
+	seedCB(t, db, "fp1", srv.URL)
+
+	injectSessionReadFailure(t, db)
+	// 自检：注入没命中就等于什么都没验。
+	if _, err := repo.GetSession(context.Background(), db, "sess-fp1"); err == nil || repo.IsNotFound(err) {
+		t.Fatalf("注入未生效：读会话应报瞬时故障而不是 404（err=%v）", err)
+	}
+	svc.SweepCallbacks(context.Background())
+
+	var left int64
+	if err := db.Model(&model.Alert{}).Where("notified_at IS NULL").Count(&left).Error; err != nil {
+		t.Fatal(err)
+	}
+	if left != 1 {
+		t.Fatalf("瞬时读故障不得落标记（否则这条回推永久放弃），未标记应仍为 1 条，实际 %d", left)
+	}
+	if fps := sink.fps(); len(fps) != 0 {
+		t.Fatalf("读会话失败不应发出回推，实际 %v", fps)
 	}
 }

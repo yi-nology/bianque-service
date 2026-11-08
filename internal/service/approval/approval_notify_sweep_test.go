@@ -7,9 +7,11 @@ package approval
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"sync"
 	"testing"
 	"time"
@@ -17,6 +19,7 @@ import (
 	"gorm.io/gorm"
 
 	"git.enjoye.top/enjoydream/bianque/internal/model"
+	"git.enjoye.top/enjoydream/bianque/internal/repo"
 	"git.enjoye.top/enjoydream/bianque/internal/service/common"
 )
 
@@ -255,5 +258,96 @@ func TestSweepBreaksRoundOnDeliveryFailure(t *testing.T) {
 	}
 	if n != 0 {
 		t.Fatalf("故障期间两张单都不得落标记，实际落了 %d 张", n)
+	}
+}
+
+// ===== 批次五百三十九：跨表扫描的孤儿行不得永久霸占窗口 =====
+
+// injectQueryFailure 只让「读某类实体」的查询报错（模拟 DB 抖动/超时），其余查询不受影响。
+// 判据按 Dest 类型而不是表名：gorm 的 Statement.Table 在 Before("gorm:query") 阶段可能
+// 还没定下来，按它判会静默不命中（于是用例假绿）。
+func injectQueryFailure(t *testing.T, db *gorm.DB, name string, dest any) {
+	t.Helper()
+	want := reflect.TypeOf(dest)
+	if err := db.Callback().Query().Before("gorm:query").Register(name, func(d *gorm.DB) {
+		if d.Statement != nil && reflect.TypeOf(d.Statement.Dest) == want {
+			d.AddError(errors.New("注入的读故障"))
+		}
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// 事件指向的审批单已不存在：必须落标记收敛扫描集，且这条永久坏行不得把后面的真实催办
+// 挤出窗口。不修时它每轮从按 id 升序的窗口里重新占一席——攒够 Limit 条整条催办扫描
+// 停摆：既不推、也不标记、也不留痕。
+//
+// 判据刻意不绑 Limit：只要求「孤儿全部收敛」+「真实那条最终推出」，窗口多大都成立。
+func TestSweepConvergesOrphanRequestEvents(t *testing.T) {
+	svc, db, counter := sweepFixture(t)
+
+	// 孤儿事件：payload 指向从不存在的审批单。先插入 ⇒ id 更小 ⇒ 排在窗口队首。
+	for i := 0; i < 25; i++ {
+		ev := model.Event{
+			Type: "approval_requested", Level: "info",
+			Payload:   json.RawMessage(fmt.Sprintf(`{"approval_id":"orphan-%d"}`, i)),
+			CreatedAt: time.Now().Add(-2 * time.Hour),
+		}
+		if err := db.Create(&ev).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	a := submitN1(t, svc, db, 3)
+	waitCount(t, counter, 1) // Submit 实时创建卡
+	real := seedRequestEvent(t, db, a, 11*time.Minute)
+
+	now := time.Now()
+	// 两轮就够：孤儿一旦收敛，真实那条下一轮必进窗口。轮数与 Limit 无关。
+	for i := 0; i < 2; i++ {
+		svc.SweepUnnotifiedRequests(context.Background(), now)
+	}
+
+	var left int64
+	if err := db.Model(&model.Event{}).Where("type = ? AND notified_at IS NULL", "approval_requested").
+		Count(&left).Error; err != nil {
+		t.Fatal(err)
+	}
+	if left != 0 {
+		t.Fatalf("孤儿事件必须落标记收敛（否则每轮占一席、饿死真实催办），仍剩 %d 条未收敛", left)
+	}
+	var got model.Event
+	if err := db.Where("id = ?", real.ID).First(&got).Error; err != nil {
+		t.Fatal(err)
+	}
+	if got.NotifiedAt == nil {
+		t.Fatal("真实催办事件也必须收敛（收敛 = 已处理/已放弃，两者都要落标记）")
+	}
+	if n := counter.count(); n != 2 {
+		t.Fatalf("孤儿不得发出任何卡：应只有创建卡 + 真实催办卡共 2 张，实际 %d", n)
+	}
+}
+
+// 读审批单的**瞬时**故障不得落标记：那条催办还没被推过，标记了等于永久放弃。
+// 这条与上一条是同一处判据的两面——只做「孤儿收敛」会让「所有错误都标记」也通过。
+func TestSweepKeepsUnmarkedOnTransientReadError(t *testing.T) {
+	svc, db, counter := sweepFixture(t)
+	a := submitN1(t, svc, db, 3)
+	waitCount(t, counter, 1)
+	ev := seedRequestEvent(t, db, a, 11*time.Minute)
+
+	injectQueryFailure(t, db, "inject:approval_read_fail", &model.Approval{})
+	// 自检：注入没命中就等于什么都没验（这条用例会假绿）。
+	if _, err := svc.Get(context.Background(), a.ApprovalID); err == nil || repo.IsNotFound(err) {
+		t.Fatalf("注入未生效：读审批单应报瞬时故障而不是 404（err=%v）", err)
+	}
+	if got := svc.SweepUnnotifiedRequests(context.Background(), time.Now()); got != 0 {
+		t.Fatalf("读单故障期间不应计数为补推，实际 %d", got)
+	}
+	var row model.Event
+	if err := db.Where("id = ?", ev.ID).First(&row).Error; err != nil {
+		t.Fatal(err)
+	}
+	if row.NotifiedAt != nil {
+		t.Fatal("瞬时读故障不得落标记（否则这条催办被永久放弃）")
 	}
 }

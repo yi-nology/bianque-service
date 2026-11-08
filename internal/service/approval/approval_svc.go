@@ -584,6 +584,22 @@ func (s *ApprovalSvc) SweepUnnotifiedRequests(ctx context.Context, now time.Time
 		}
 		a, err := s.Get(ctx, payload.ApprovalID)
 		if err != nil {
+			// 两种「读不到」代价相反，必须分开（批次五百三十九）。
+			//
+			// 审批单**已经不在了**（404）是永久事实：重试到天荒地老也不会出现。而本函数
+			// 每轮从按 id 升序的窗口里取至多 20 条，于是每条孤儿事件都**每轮**重新占到
+			// 一席——攒够 20 条，整条催办扫描彻底停摆，真正待推的单一条也轮不到，且平台
+			// 零痕迹（既没推、也没标记、也没有日志）。此前这里一律按瞬时处置。
+			// 处置：落标记收敛扫描集 + 留痕。
+			//
+			// 反过来，读单**瞬时**故障（连接/超时/DB 抖动）绝不能标记：标记了就等于永久
+			// 放弃一次本该补推的催办。留待下一轮。
+			if repo.IsNotFound(err) {
+				log.Printf("[WARN] 审批创建事件指向的审批单已不存在（落标记收敛扫描集，不再催办）: approval=%s event=%d err=%v",
+					payload.ApprovalID, ev.ID, err)
+				_ = repo.MarkEventNotified(ctx, s.db, ev.ID, now)
+				continue
+			}
 			continue // 读单瞬时失败：不标记，下轮重试
 		}
 		if a.Status == model.ApprovalPending {

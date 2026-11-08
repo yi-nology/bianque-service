@@ -27,6 +27,25 @@ func notFoundf(format string, args ...any) error {
 	return ekiterrors.NewNotFoundError("repo: " + fmt.Sprintf(format, args...))
 }
 
+// IsNotFound 判断错误是否为「资源不存在」（getOr404 系的 404 业务错误）。
+//
+// 为什么需要这个谓词（批次五百三十九）：扫描兜底类调用方读一行有两种失败，代价完全相反——
+//
+//   - 「这行已经不在了」（永久）：重试一万次也一样。而扫描是按 id 升序 + Limit 取窗口的，
+//     于是每一条永久坏行都会**每轮**重新占到窗口里的一席；攒够 Limit 条，整条扫描就
+//     彻底停摆，真正待处理的行一条也轮不到，且平台零痕迹。
+//   - 「这次没读到」（瞬时）：下一轮可能就好了。把这类判成永久 = 直接漏处理一条。
+//
+// 所以判据必须先分开这两种。走**结构字段**而不是错误文本：本仓错误串会拼进任意内容
+// （工具输出片段、模型自由文本），裸文本匹配是已记录的系统性病根。
+//
+// 判 BizCode 而非 HTTPCode：NewNotFoundError 两者都置 404，但 NewBizError(404, …) 的
+// HTTPCode 留 0（由 middleware.StatusMapper 推导）⇒ 判 HTTPCode 会漏掉这一类。
+func IsNotFound(err error) bool {
+	b, ok := ekiterrors.AsBizError(err)
+	return ok && b.BizCode == 404
+}
+
 // MustPayload 任意值转 JSON（失败回退为字符串值），事件载荷兜底。
 func MustPayload(v any) json.RawMessage {
 	if raw, ok := v.(json.RawMessage); ok {

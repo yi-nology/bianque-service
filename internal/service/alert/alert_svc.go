@@ -608,10 +608,15 @@ func (s *AlertSvc) SweepCallbacks(ctx context.Context) {
 
 // pendingCallbacks 已建会话、带 callback、未回推、且会话已终态的告警行。
 func (s *AlertSvc) pendingCallbacks(ctx context.Context) ([]model.Alert, error) {
+	// Order 是批次五百三十九补的：批次五百三十三的轮转游标（callbackSweep）默认行集合
+	// 顺序**稳定**——「上一轮停在第 k 个，本轮从 k 接着转」只有在两次查询返回同一顺序时
+	// 才成立。无 ORDER BY 的 LIMIT 在 SQLite 上碰巧稳定（按 rowid），PG 不保证 ⇒ 同一轮
+	// 里既可能重复推同一行、也可能永远轮不到某些行，「多轮内覆盖全集合」这条判据
+	// 在 PG 上直接不成立。排序把轮转的前提显式钉住。
 	var rows []model.Alert
 	err := s.db.WithContext(ctx).
 		Where("callback_url <> '' AND notified_at IS NULL AND session_id <> ''").
-		Limit(50).Find(&rows).Error
+		Order("id ASC").Limit(50).Find(&rows).Error
 	return rows, err
 }
 
@@ -621,7 +626,19 @@ func (s *AlertSvc) pushCallback(ctx context.Context, row *model.Alert) {
 	defer cancel()
 	sess, err := repo.GetSession(ctx, s.db, row.SessionID)
 	if err != nil {
-		return // 会话行还没落/已清：留给下轮扫描
+		// 会话行**已不存在**（404）：回推载荷的全部内容都来自会话终态，这条回推永远无法
+		// 完成（批次五百三十九）。不收敛的话它永久留在 pending 集里，每轮白耗一份预算；
+		// 批次五百三十三的轮转让它「均匀地空转」——症状是「一条都没推出去，日志里只有
+		// 零星失败」。故落标记放弃该行并留痕。
+		//
+		// 读会话**瞬时**故障（连接/超时）不能标记：留给下轮扫描。
+		if repo.IsNotFound(err) {
+			s.warnf("告警回推的会话已不存在（落标记放弃该行，不再回推）: fingerprint=%s session=%s", row.Fingerprint, row.SessionID)
+			_ = s.db.WithContext(ctx).Model(&model.Alert{}).Where("id = ?", row.ID).
+				Update("notified_at", time.Now()).Error
+			return
+		}
+		return // 会话行还没落/读出错：留给下轮扫描
 	}
 	if !model.IsSessionTerminal(sess.Status) {
 		return // 仍在途

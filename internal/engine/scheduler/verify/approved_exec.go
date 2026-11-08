@@ -100,7 +100,7 @@ func (a *approvedExecTool) InvokableRun(ctx context.Context, args string, _ ...t
 	if err != nil {
 		return "", err
 	}
-	return translateApprovedResult(protocol.UnwrapMCPText(raw)), nil
+	return translateApprovedResult(raw), nil
 }
 
 // Info eino BaseTool 契约：委托底层 ask-ops 工具的元信息（名字/描述透传，审计与

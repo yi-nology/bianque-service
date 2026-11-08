@@ -319,7 +319,8 @@ func (e *Engine) CollectSnapshot(ctx context.Context, host string) string {
 	if err != nil {
 		return ""
 	}
-	return protocol.UnwrapMCPText(raw)
+	// 池已开 TextResult（mcpkit#39，批次五百一十九）：返回即剥壳文本，无需再剥。
+	return raw
 }
 
 // asDeny errors.As 别名（避免测试外重复样板）。

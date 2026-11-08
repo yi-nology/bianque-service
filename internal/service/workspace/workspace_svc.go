@@ -159,18 +159,21 @@ type okEnvelope struct {
 
 // extractStdout 从工具返回文本里取 stdout（_ok 信封；失败信封转错误）。
 //
-// ⚠️ mcpkit 池的 InvokableRun 返回**完整 RPC result JSON**（{"jsonrpc":…,"result":
-// {"content":[…],"structuredContent":{真信封}}}）——顶层包装也是合法 JSON 但**没有
-// success 键**。此前候选段直接往信封 struct 上 unmarshal（未知键忽略 ⇒ 恒「解析
-// 成功」），包装层被当成 Success=false 的失败信封 ⇒ 一切正常返回都变成
-// 「工具失败：」空尾 500（215 实弹，2026-11-03）。两道修正：
+// 形态史（判据演进）：mcpkit 池缺省返回**完整 RPC result JSON**（{"jsonrpc":…,
+// "result":{…}}）——顶层包装也是合法 JSON 但**没有 success 键**，候选段直接往
+// 信封 struct 上 unmarshal（未知键忽略 ⇒ 恒「解析成功」）会把包装层当成
+// Success=false 的失败信封 ⇒ 一切正常返回都变成「工具失败：」空尾 500（215 实弹，
+// 2026-11-03）。两道修正：
 //
 //  1. 剥包装走 harness protocol.PayloadCandidates 骨架（structuredContent 优先 /
 //     content 文本内层 / 裸串兜底）——与 executors/credential/hostdiag 三处同构；
 //  2. 解析谓词要求候选段**顶层显式带 success 键**才算信封——严格区分「失败信封」
 //     与「压根不是信封」（包装层/纯文本观察），后者不得拍成空尾失败。
 //
-// 空 error 兜底：失败信封没给 message/code 时带载荷片段（判读原则：裁决文本是
+// ⭐ 批次五百一十九起池开 TextResult（mcpkit#39）：InvokableRun 返回已是剥壳后的
+// **terminalx _ok 信封文本**（第一层 RPC 壳由池内单源剥掉）——PayloadCandidates
+// 的多形态兼容（success 键判别+裸串兜底）对信封文本照常命中，判据不变；本注释
+// 保留形态史供排障。空 error 兜底：失败信封没给 message/code 时带载荷片段（判读原则：裁决文本是
 // 唯一可诊断信息，永不空尾）。
 func extractStdout(out string) (string, error) {
 	trimmed := strings.TrimSpace(out)

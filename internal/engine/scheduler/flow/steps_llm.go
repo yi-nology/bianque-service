@@ -245,7 +245,8 @@ func (e *Engine) runLLMStep(ctx context.Context, sess *model.Session, slug, inst
 				}
 				e.c.Publisher().PubEvent(sid, cid, &stepID,
 					events.ToolResult(slug, ev.Tool,
-						textutil.TruncEllipsis(protocol.UnwrapMCPText(ev.Text), contract.CapToolResult), opt))
+						// 池已开 TextResult（批次五百一十九）：事件文本即剥壳结果。
+						textutil.TruncEllipsis(ev.Text, contract.CapToolResult), opt))
 			}
 		},
 		OnWarn: func(warns []string) {

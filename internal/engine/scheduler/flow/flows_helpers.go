@@ -163,7 +163,6 @@ func (e *Engine) runSysprobeAnalyzers(ctx context.Context, req runner.RunRequest
 	if err != nil {
 		return nil, 0, 0, err
 	}
-	out = protocol.UnwrapMCPText(out)
 	var env struct {
 		Error    string              `json:"error"`
 		Run      int                 `json:"analyzers_run"`

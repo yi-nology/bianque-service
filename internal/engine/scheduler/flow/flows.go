@@ -242,9 +242,9 @@ func (e *Engine) patrolAnalyzerFirst(ctx context.Context, sess *model.Session, p
 			e.c.Logf("session=%s k8sgpt 检查源不可用，回落全量路径: %v", sess.SessionID, err)
 			return nil, false
 		}
-		fs, ok := mapK8sgptFindings(protocol.UnwrapMCPText(out), k8sgptGroups)
+		fs, ok := mapK8sgptFindings(out, k8sgptGroups) // 池已开 TextResult（批次五百一十九）
 		if !ok {
-			e.c.Logf("session=%s k8sgpt 输出不可解析，回落全量路径: out=%.200s", sess.SessionID, protocol.UnwrapMCPText(out))
+			e.c.Logf("session=%s k8sgpt 输出不可解析，回落全量路径: out=%.200s", sess.SessionID, out)
 			return nil, false
 		}
 		findings = append(findings, fs...)

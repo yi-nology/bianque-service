@@ -46,6 +46,7 @@ import (
 	"git.enjoye.top/enjoydream/bianque/internal/metrics"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/obs"
+	"git.enjoye.top/enjoydream/bianque/internal/policyver"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
 	"git.enjoye.top/enjoydream/bianque/internal/service"
 	"git.enjoye.top/enjoydream/bianque/internal/skills"
@@ -595,6 +596,13 @@ func setupMCPPool(ctx context.Context, servers map[string]conf.MCPServer, expert
 	}
 	if len(cfgs) > 0 {
 		pool = agentkitmcp.NewPool(cfgs...)
+		// 工具调用结果剥壳（oagentkit/mcpkit#39 修复，批次五百一十九收编）：
+		// InvokableRun 返回剥壳后的文本内容（content[].text 优先，回落 structuredContent）
+		// 而非完整 CallToolResult JSON 信封——本仓全部 11 处消费点此前各自调
+		// protocol.UnwrapMCPText 剥同一层壳，收编后剥壳面收进池内单源；isError 业务
+		// 失败两档同型（ToolResultError 上抛），observe/审计不受影响。必须在首次
+		// Tools() 之前置定（装配期），改不追溯已装配工具。
+		pool.TextResult = true
 		if idleReap > 0 { // 连接闲置回收（agentkit 租约面；Close 随停机停止）
 			pool.StartIdleReaper(idleReap, idleReap)
 		}
@@ -666,6 +674,15 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 	if !cfg.PIIValueMaskOn() {
 		log.Warnf("PII 价值面脱敏已显式关闭（security.pii_value_mask=false）：审计链/事件面/外发文案中的手机号与身份证号将原文留存")
 	}
+
+	// 授权策略指纹（批次五百一十八）：装配期登记一次——会话诞生点（repo.CreateSession）
+	// 与会话诊断面（policy 段）读同一份。装配日志一行留痕：「这次启动按哪一版授权规则
+	// 跑」应当能直接看到，而不是只有出问题时才去诊断包里翻。
+	policySurface := policyver.FromConf(cfg)
+	policyVersion := policyver.Set(policySurface)
+	effAdmission := policySurface.EffectiveAdmission()
+	log.Infof("授权策略版本 %s（角色矩阵 %d 档 / 租户策略 %d 条 / 准入 unlisted_addressed=%s）",
+		policyVersion, len(policySurface.Roles), len(policySurface.Tenancy), effAdmission.UnlistedAddressed)
 
 	// 一键诊断包（批次二百七十五）：售后/支持取证单 JSON。配置摘要白名单手工收
 	//（脱敏红线：不整配置序列化——URL/密钥引用一律不进包）。

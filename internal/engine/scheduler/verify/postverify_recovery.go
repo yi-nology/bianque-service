@@ -110,7 +110,7 @@ func (v *Verifier) alertStillFiring(ctx context.Context, sess *model.Session, ou
 		out.Notes = append(out.Notes, "告警解除确认查询失败（Alertmanager 不可达）")
 		return false
 	}
-	body := protocol.UnwrapMCPText(raw)
+	body := raw // 池已开 TextResult（批次五百一十九），无需剥壳
 	firing := strings.Contains(body, payload.Fingerprint)
 	if firing {
 		out.Evidence = append(out.Evidence, protocol.Evidence{
@@ -157,7 +157,7 @@ func (v *Verifier) runCuratedVerify(ctx context.Context, sess *model.Session, pl
 		out.Notes = append(out.Notes, "编目只读验证执行失败（连接层）")
 		return true
 	}
-	body := protocol.UnwrapMCPText(raw)
+	body := raw // 池已开 TextResult（批次五百一十九），无需剥壳
 	// 形态：{"results":[{"exit_code":n,...}]}；错误形态 {"error":"..."} = 守卫拒绝（按未通过计）。
 	if strings.Contains(body, `"error"`) && !strings.Contains(body, `"results"`) {
 		out.Evidence = append(out.Evidence, protocol.Evidence{

@@ -12,6 +12,7 @@ import (
 	"gorm.io/gorm"
 
 	"git.enjoye.top/enjoydream/bianque/internal/agents"
+	"git.enjoye.top/enjoydream/bianque/internal/metrics"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
 	"github.com/yi-nology/agent-harness/eventbus"
@@ -417,7 +418,11 @@ func (r *Recovery) finishRecoveredSession(db *gorm.DB, sess *model.Session, fina
 // 同步结算悬挂的 running 环节行——恢复收敛只落会话终态会让环节行永久滞留 running，
 // 时间线出现永不停止的「卡顿条」（215 真机「终态语义不一致」实相，2026-09-21 收口）。
 func (r *Recovery) finishSessionFailed(ctx context.Context, sess *model.Session, err error) {
-	_, _ = repo.FinalizeSession(ctx, r.c.Deps().DB, sess.SessionID, model.SessionRunning, model.SessionFailed, "## 会话失败\n\n"+err.Error(), nil)
+	// 终态写判错（此前丢弃返回值）：写失败 ⇒ 会话仍滞留 running，恢复循环下轮再收敛
+	// （自愈路径存在，但静默会让「恢复循环停摆」与「写面抖动」不可分辨）。
+	if _, ferr := repo.FinalizeSession(ctx, r.c.Deps().DB, sess.SessionID, model.SessionRunning, model.SessionFailed, "## 会话失败\n\n"+err.Error(), nil); ferr != nil {
+		r.c.Logf("恢复收敛终态落库失败 session=%s: %v（会话仍滞留 running，恢复循环下轮再收敛）", sess.SessionID, ferr)
+	}
 	r.settleOrphanRunningSteps(ctx, sess)
 	// 轮括号收口（批次二百八十四）：审批恢复路径的失败收敛同样关闭开放轮。
 	r.c.Publisher().Pub(sess.SessionID, sess.CaseID, nil, eventbus.EventTurnEnded, "error",
@@ -428,13 +433,17 @@ func (r *Recovery) finishSessionFailed(ctx context.Context, sess *model.Session,
 // settleOrphanRunningSteps 会话收敛后把仍处 running 的环节行批量收 failed
 // （事件静默/进程死亡时环节迁移没跑完的残留）。
 func (r *Recovery) settleOrphanRunningSteps(ctx context.Context, sess *model.Session) {
-	n, err := repo.FailRunningSteps(ctx, r.c.Deps().DB, sess.SessionID, "编排中断恢复：会话已按失败收敛")
+	// 口径与终态面同款（批次五百四十五）：created + running 两类残留都收（启动迁移
+	// 丢了留下 created 行、收口迁移丢了留下 running 行）。
+	n, err := repo.SettleOrphanSteps(ctx, r.c.Deps().DB, sess.SessionID, "编排中断恢复：会话已按失败收敛：未竟环节随会话终态收 failed")
 	if err != nil {
 		r.c.Logf("恢复收敛结算悬挂环节失败 session=%s: %v", sess.SessionID, err)
+		metrics.ObserveSessionOrphanStepsSettleFailed()
 		return
 	}
 	if n > 0 {
 		r.c.Logf("恢复收敛结算悬挂环节 session=%s 收敛 %d 行", sess.SessionID, n)
+		metrics.ObserveSessionOrphanStepsSettled(model.SessionFailed, n)
 	}
 }
 

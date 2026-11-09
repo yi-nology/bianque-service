@@ -317,32 +317,45 @@ func TestListChainRunSummaries(t *testing.T) {
 	}
 }
 
-// 判据 9：FailRunningSteps 只收 running 环节并返回收敛行数。
-func TestFailRunningStepsConvergesRunningOnly(t *testing.T) {
+// 判据 9：SettleOrphanSteps 收 created + running 两类滞留环节并返回收敛行数。
+//
+// 口径从「只收 running」放宽到「created + running」（批次五百四十五）：两类残留同源
+// ——`created → running` 的启动迁移丢了留下 created 行，`running → 终态` 的收口
+// 迁移丢了留下 running 行；只收 running 会让 created 残留永久滞留。
+func TestSettleOrphanStepsConvergesCreatedAndRunning(t *testing.T) {
 	db, ctx := repoFixture(t)
 	seedSessionRow(t, db, "s1", "alice", model.SessionFailed, time.Time{})
-	for _, st := range []string{"running", "running", "succeeded", "failed"} {
+	for _, st := range []string{"created", "running", "running", "succeeded", "failed"} {
 		if err := db.Create(&model.CaseStep{SessionID: "s1", CaseID: "c", Status: st}).Error; err != nil {
 			t.Fatal(err)
 		}
 	}
-	n, err := FailRunningSteps(ctx, db, "s1", "会话收敛")
+	n, err := SettleOrphanSteps(ctx, db, "s1", "会话收敛")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if n != 2 {
-		t.Fatalf("应只收 2 条 running: %d", n)
+	if n != 3 {
+		t.Fatalf("应收 3 条滞留环节（1 created + 2 running）: %d", n)
 	}
-	var stillRunning int64
+	var stillLive int64
 	if err := db.Model(&model.CaseStep{}).
-		Where("session_id = ? AND status = ?", "s1", "running").Count(&stillRunning).Error; err != nil {
+		Where("session_id = ? AND status IN ?", "s1", []string{"created", "running"}).Count(&stillLive).Error; err != nil {
 		t.Fatal(err)
 	}
-	if stillRunning != 0 {
-		t.Fatalf("不应残留 running 环节: %d", stillRunning)
+	if stillLive != 0 {
+		t.Fatalf("不应残留 created/running 环节: %d", stillLive)
 	}
-	// 再次收敛 ⇒ 零行
-	n, err = FailRunningSteps(ctx, db, "s1", "再收敛")
+	// 已收口的环节不得被改写（原本 succeeded 的那一条必须仍是 succeeded）。
+	var succeeded int64
+	if err := db.Model(&model.CaseStep{}).
+		Where("session_id = ? AND status = ?", "s1", "succeeded").Count(&succeeded).Error; err != nil {
+		t.Fatal(err)
+	}
+	if succeeded != 1 {
+		t.Fatalf("原本 succeeded 的环节不应被改写: %d", succeeded)
+	}
+	// 再次收敛 ⇒ 零行（幂等）。
+	n, err = SettleOrphanSteps(ctx, db, "s1", "再收敛")
 	if err != nil {
 		t.Fatal(err)
 	}

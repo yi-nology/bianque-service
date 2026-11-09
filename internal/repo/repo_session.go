@@ -10,6 +10,7 @@ import (
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/policyver"
 	"github.com/oekit/pkg/timex"
+	"github.com/yi-nology/agent-harness/statemachine"
 	"gorm.io/gorm"
 )
 
@@ -451,13 +452,37 @@ func ListChainRunSummaries(ctx context.Context, db *gorm.DB, slug string, limit 
 	return out, err
 }
 
-// FailRunningSteps 会话收敛后把仍处 running 的环节行批量收 failed（恢复循环结算悬挂
-// 环节，消除时间线永久「卡顿条」）。返回收敛行数。
-func FailRunningSteps(ctx context.Context, db *gorm.DB, sessionID, note string) (int64, error) {
+// SettleOrphanSteps 会话收敛后把仍处 created/running 的环节行批量收 failed（消除
+// 时间线永久「卡顿条」与环节统计面的永久污染）。返回收敛行数。
+//
+// 为什么口径从「只收 running」放宽到「created + running」（批次五百四十五）：两类残留
+// 同源——都是**环节迁移写丢失**的产物：`created → running` 的启动迁移丢了留下
+// created 行，`running → 终态` 的收口迁移丢了留下 running 行。只收 running 会让
+// created 残留永久滞留（取消路径同样漏）。
+//
+// 为什么需要它：环节行的状态迁移写散落在 plan/flow/experts/recovery 四簇且**丢弃
+// 返回值**，写一丢（DB 抖动或编排 ctx 已死）就留下永久残留 ⇒ 时间线永久「卡顿条」+
+// 环节统计面永久污染，且 failed 环节计数系统性偏低（资源图谱与 needs_review 都按
+// failed 计数，残留的 running 环节两头不靠）。
+func SettleOrphanSteps(ctx context.Context, db *gorm.DB, sessionID, note string) (int64, error) {
 	res := db.WithContext(ctx).Model(&model.CaseStep{}).
-		Where("session_id = ? AND status = ?", sessionID, "running").
-		Updates(map[string]any{"status": "failed", "error": note})
+		Where("session_id = ? AND status IN ?", sessionID, []string{statemachine.StatusCreated, statemachine.StatusRunning}).
+		Updates(map[string]any{"status": statemachine.StatusFailed, "error": note})
 	return res.RowsAffected, res.Error
+}
+
+// CountOrphanStepsOfTerminalSessions 终态会话仍挂着的未收口环节行数（created/running）。
+//
+// 这是**结算兜底的自检面**（批次五百四十五）：终态收敛会结算滞留环节，正常路径恒 0；
+// 非零 = 有终态会话的环节行没被收口（结算写失败，或该会话走了没兜底的终态路径）。
+func CountOrphanStepsOfTerminalSessions(ctx context.Context, db *gorm.DB) (int64, error) {
+	var n int64
+	err := db.WithContext(ctx).Model(&model.CaseStep{}).
+		Where("status IN ?", []string{statemachine.StatusCreated, statemachine.StatusRunning}).
+		Where("EXISTS (SELECT 1 FROM bq_session s WHERE s.session_id = bq_case_step.session_id AND s.status IN ?)",
+			model.SessionTerminalStatuses).
+		Count(&n).Error
+	return n, err
 }
 
 // UpdateSessionTitle 会话标题重命名（任意状态；标题列单写，不动首条输入事件）。

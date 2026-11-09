@@ -267,7 +267,42 @@ func (f *Finalizer) convergeTerminal(ctx context.Context, db *gorm.DB, sessionID
 		f.LogWarn("会话滞留等待审批态，经终态收敛修复路径落终态 session=%s to=%s（挂起期状态迁移写丢失）", sessionID, to)
 		metrics.ObserveSessionStalledWaitConverged(to)
 	}
-	return from, ok
+	if ok {
+		// 自己落的终态 ⇒ 结算滞留环节行（未竟环节随终态收口）。
+		f.settleOrphanSteps(ctx, db, sessionID, to)
+		return from, true
+	}
+	// 0 行 = 他方已收敛（取消 API 先行迁移 / cluster 他副本认领 / 预算尽收敛面先行）：
+	// 库内现终态为终态时**同样要结算**——取消路径的会话迁移常先于收尾面落地，只在
+	// 「自己写成功」时结算会让取消路径的残留无人收拾。回读到非终态（如已 reopened 回
+	// created）则**不结算**：那是新一轮的环节，结算它等于提前宣判新一轮。
+	if got, gerr := repo.GetSession(ctx, db, sessionID); gerr == nil && model.IsSessionTerminal(got.Status) {
+		f.settleOrphanSteps(ctx, db, sessionID, got.Status)
+	}
+	return from, false
+}
+
+// settleOrphanSteps 终态落库成功后结算滞留环节行（created/running → failed）。
+//
+// 为什么每条终态路径都要做：环节行的状态迁移写散落在 plan/flow/experts/recovery 四簇
+// 且**丢弃返回值**，写一旦丢失（DB 抖动或编排 ctx 已死）就留下永久 created/running 残留
+// ⇒ 时间线永久「卡顿条」+ 环节统计面永久污染，且 failed 环节计数系统性偏低（资源图谱
+// 与 needs_review 都按 failed 计数，残留的 running 环节两头不靠）。
+//
+// 取消路径早有同款兜底（批次二百一十五），成功/失败/超时三条终态路径缺同款 = 同族两处
+// 一种纪律一种没有。**只在会话确已终态时结算**——仍在跑（或已 reopened 回 created）就
+// 结算环节行等于提前宣判新一轮。
+func (f *Finalizer) settleOrphanSteps(ctx context.Context, db *gorm.DB, sessionID, to string) {
+	n, err := repo.SettleOrphanSteps(ctx, db, sessionID, "会话已按 "+to+" 收敛：未竟环节随会话终态收 failed")
+	if err != nil {
+		f.Logf("滞留环节结算失败 session=%s to=%s: %v（残留环节行仍在库里，见诊断面 sessions.orphan_steps）", sessionID, to, err)
+		metrics.ObserveSessionOrphanStepsSettleFailed()
+		return
+	}
+	if n > 0 {
+		f.LogWarn("会话终态结算滞留环节 session=%s to=%s 收敛 %d 行（未竟环节随终态收口）", sessionID, to, n)
+		metrics.ObserveSessionOrphanStepsSettled(to, n)
+	}
 }
 
 // pubReportSuperseded 终报覆写版本尾迹（批次一百三十七 P2-3）：旧报告非空且与本轮不同
@@ -338,10 +373,9 @@ func (f *Finalizer) FinalizeCancelled(db *gorm.DB, sess *model.Session, extra ma
 	// 取消即排队作废（文本仍在 user_input 事件流，下一轮历史上下文不丢）；逐条结算让
 	// 队列管理面/气泡状态可溯源（P1-1）。
 	_, _ = repo.SettleSessionInputs(dctx, db, sess.SessionID, repo.InputCancelled, repo.InputReasonCancelledByUser)
-	// 环节行防残留兜底（批次二百一十五）：上游各终态写已带 wctx 防御，此处兜未知路径的
-	// 漏网——会话已终态 cancelled 后仍 running 的环节行只能是孤儿（恢复循环只收敛会话行
-	// 不回头修环节行），滞留会永久污染环节统计面。
-	_, _ = repo.FailRunningSteps(dctx, db, sess.SessionID, "用户取消：未竟环节随会话取消收 failed")
+	// 环节行防残留兜底（批次二百一十五）：会话已终态后仍 created/running 的环节行只能是
+	// 孤儿（恢复循环只收敛会话行不回头修环节行），滞留会永久污染环节统计面——现由
+	// convergeTerminal 的 settleOrphanSteps 统一结算（取消/成功/失败/超时四条终态路径同款）。
 	payload := map[string]any{"status": model.SessionCancelled}
 	maps.Copy(payload, extra)
 	f.Publisher().Pub(sess.SessionID, sess.CaseID, nil, eventbus.EventSessionFinished, "warn", payload)
@@ -382,13 +416,10 @@ func (f *Finalizer) FinalizeTimedOut(ctx context.Context, db *gorm.DB, sess *mod
 	//（waiting_approval——session_timeout 误配为小于审批 TTL 时）；后者不迁移会搁浅到
 	// 审批过期后再由恢复循环收敛。悬空的 pending 审批单无害：会话终态后无人核销 token，
 	// 命令不会执行，审批单按自身 TTL 过期。
-	ok, ferr := repo.UpdateSessionStatus(ctx, db, sess.SessionID, model.SessionRunning, model.SessionTimedOut)
-	if !ok && ferr == nil {
-		ok, ferr = repo.UpdateSessionStatus(ctx, db, sess.SessionID, model.SessionWaitingApproval, model.SessionTimedOut)
-	}
-	if ferr != nil {
-		f.Logf("超时收尾终态落库失败 session=%s: %v", sess.SessionID, ferr)
-	}
+	// 终态写经 convergeTerminal 单源（双起点 + 滞留环节结算同款纪律，批次五百四十四/
+	// 五百四十五）：超时路径此前自带双起点，但缺同款结算 ⇒ 成功/失败/超时三条终态路径
+	// 「终态写了、滞留环节没收」= 同族两处一种纪律一种没有。
+	_, ok := f.convergeTerminal(ctx, db, sess.SessionID, model.SessionTimedOut)
 	if !ok {
 		if got, gerr := repo.GetSession(ctx, db, sess.SessionID); gerr == nil {
 			f.Publisher().Pub(sess.SessionID, sess.CaseID, nil, eventbus.EventSessionFinished, "warn",

@@ -153,6 +153,13 @@ func (s *DiagSvc) Bundle(ctx context.Context, actor string) (map[string]any, err
 	} else {
 		stats["stalled_waiting_error"] = err.Error()
 	}
+	// 滞留环节行自检（批次五百四十五）：终态会话仍挂着未收口的环节行 = 结算兜底没生效
+	// （结算写失败或该会话走了没兜底的终态路径）。正常路径恒 0。
+	if n, err := repo.CountOrphanStepsOfTerminalSessions(ctx, s.db); err == nil {
+		stats["orphan_steps"] = n
+	} else {
+		stats["orphan_steps_error"] = err.Error()
+	}
 	out["sessions"] = stats
 
 	// 授权策略面（批次五百一十八）：当前版本 + 四块摘要 + 落后会话数。

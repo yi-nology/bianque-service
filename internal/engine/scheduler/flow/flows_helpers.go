@@ -96,7 +96,14 @@ func (e *Engine) OpenFlowStep(ctx context.Context, sess *model.Session, slug, la
 	if err := repo.CreateStep(ctx, e.c.Deps().DB, step); err != nil {
 		return 0, fmt.Errorf("创建%s环节失败: %w", label, err)
 	}
-	_, _ = repo.TransitionStep(ctx, e.c.Deps().DB, step.ID, stepCreated, stepRunning)
+	// 启动迁移失败**留痕**（注释承诺过「留痕不致命」——此前是纯丢弃：声明与实现漂移，
+	// 批次五百四十五补上）。留痕不阻断本轮（环节行停在 created，终态兜底会把它收 failed
+	// ——created 残留也在结算口径内），但「谁没启动成功」必须看得见。
+	if ok, err := repo.TransitionStep(ctx, e.c.Deps().DB, step.ID, stepCreated, stepRunning); err != nil {
+		e.c.Logf("编排流顶部环节启动失败 session=%s %s: %v", sess.SessionID, label, err)
+	} else if !ok {
+		e.c.LogWarn("编排流顶部环节启动零行 session=%s %s（他方已处理）", sess.SessionID, label)
+	}
 	return step.ID, nil
 }
 

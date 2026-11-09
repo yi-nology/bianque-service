@@ -157,6 +157,15 @@ func (q *InputQueue) FinalizeBudgetExhausted(ctx context.Context, db *gorm.DB, s
 		metrics.ObserveSessionStalledWaitConverged(model.SessionSucceeded)
 	}
 	if ok {
+		// 终态落库成功 ⇒ 结算滞留环节行（与 finalize 面同款纪律，批次五百四十五）：
+		// 预算尽的收敛也是一条真终态路径，未竟环节不能因「预算尽」而永久滞留。
+		if n, serr := repo.SettleOrphanSteps(ctx, db, sess.SessionID, "会话已按 succeeded 收敛（预算尽）：未竟环节随会话终态收 failed"); serr != nil {
+			q.Logf("session=%s 预算收敛滞留环节结算失败: %v", sess.SessionID, serr)
+			metrics.ObserveSessionOrphanStepsSettleFailed()
+		} else if n > 0 {
+			q.LogWarn("session=%s 预算收敛结算滞留环节 %d 行（未竟环节随终态收口）", sess.SessionID, n)
+			metrics.ObserveSessionOrphanStepsSettled(model.SessionSucceeded, n)
+		}
 		_ = repo.MarkSessionNeedsReview(ctx, db, sess.SessionID)
 		q.AbandonQueue(ctx, db, sess, settleReasonForBudget(reason))
 		q.Publisher().Pub(sess.SessionID, sess.CaseID, nil, eventbus.EventSessionFinished, "warn", map[string]any{

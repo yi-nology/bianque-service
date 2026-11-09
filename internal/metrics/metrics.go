@@ -41,6 +41,22 @@ var (
 		Help: "从滞留等待审批态收敛到终态的会话数（to=终态；正常路径恒 0，非零=此前有会话状态迁移写丢失）",
 	}, []string{"to"})
 
+	// sessionOrphanStepsSettled 终态收敛时结算滞留环节行的行数（按终态 status），批次五百四十五。
+	//
+	// 正常路径恒 0：环节行都随自己的迁移写收口。非零 = 有环节迁移写丢失过（DB 抖动或
+	// 编排 ctx 已死）⇒ 残留的 created/running 环节被终态兜底收 failed。
+	sessionOrphanStepsSettled = promauto.With(ekitmetrics.Registry).NewCounterVec(prometheus.CounterOpts{
+		Name: "bianque_session_orphan_steps_settled_total",
+		Help: "终态收敛时结算滞留环节行的行数（status=会话终态；正常路径恒 0，非零=此前有环节迁移写丢失）",
+	}, []string{"status"})
+
+	// sessionOrphanStepsSettleFailed 滞留环节行结算写失败次数（批次五百四十五）：非零即
+	// DB 面异常——此时残留环节行仍会滞留在库里（诊断面 sessions.orphan_steps 能看到残留）。
+	sessionOrphanStepsSettleFailed = promauto.With(ekitmetrics.Registry).NewCounter(prometheus.CounterOpts{
+		Name: "bianque_session_orphan_steps_settle_failures_total",
+		Help: "滞留环节行结算写失败次数（非零=DB 面异常，残留环节行未被收口）",
+	})
+
 	llmTokens = promauto.With(ekitmetrics.Registry).NewCounterVec(prometheus.CounterOpts{
 		Name: "bianque_llm_tokens_total",
 		Help: "LLM token 用量（kind=prompt|completion，按 obsx stage=agent slug）",
@@ -319,6 +335,18 @@ func ObserveSessionStatusWriteFailure(from, to string) {
 func ObserveSessionStalledWaitConverged(to string) {
 	sessionStalledWaitConverged.WithLabelValues(to).Inc()
 }
+
+// ObserveSessionOrphanStepsSettled 终态收敛时结算滞留环节行的行数（status=会话终态）。
+// 正常路径恒 0；非零=此前有环节迁移写丢失（批次五百四十五）。
+func ObserveSessionOrphanStepsSettled(status string, n int64) {
+	if n <= 0 {
+		return
+	}
+	sessionOrphanStepsSettled.WithLabelValues(status).Add(float64(n))
+}
+
+// ObserveSessionOrphanStepsSettleFailed 滞留环节行结算写失败计数（批次五百四十五）。
+func ObserveSessionOrphanStepsSettleFailed() { sessionOrphanStepsSettleFailed.Inc() }
 
 // ObserveAutomation 自动化拍触发结果。
 func ObserveAutomation(result string) { automationTotal.WithLabelValues(result).Inc() }

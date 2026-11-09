@@ -46,19 +46,21 @@ MIN_CI_GATES=10
 RC=0
 fail() { echo "ci-gate-parity: $*" >&2; RC=1; }
 
-# --- Makefile 目标集（行首的 `name:` 形式；.PHONY 等以 . 开头的不算目标）----
-make_targets="$(grep -oE '^[a-zA-Z0-9][a-zA-Z0-9_.-]*:' "$MAKEFILE" \
-	| sed 's/:$//' | sort -u)"
+# --- Makefile 目标集（共用解析源：scripts/lib/makefile-targets.sh）-----------
+# 解析口径与 check-ci-modes.sh 共用一份——两个门禁各写一份 awk = 两个真相源 = 必然漂。
+# shellcheck source=scripts/lib/makefile-targets.sh
+. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/makefile-targets.sh"
+
+make_targets="$(printf '%s\n' "$(makefile_targets_raw)" | cut -f1 | sort -u)"
 
 # --- ci-verify 的依赖集（跨行续行；去掉行尾 ## 注释）-----------------------
-ci_verify_deps="$(awk '
-	/^ci-verify:/ { inb=1; sub(/^ci-verify:[ \t]*/, ""); print; next }
-	inb && /^[ \t]/  { sub(/^[ \t]+/, ""); print; next }
-	inb { inb=0 }
-' "$MAKEFILE" | sed -E 's/##.*$//' | tr '\\' ' ' | tr ' \t' '\n\n' \
-	| grep -vE '^$' | sort -u)"
+ci_verify_deps="$(makefile_target_deps ci-verify | tr '\n' ' ')"
 
-ci_verify_count="$(printf '%s\n' "$ci_verify_deps" | grep -c . || true)"
+# --- 有效门禁集：ci-verify 经「门禁面」展开后的门禁（不含面本身）-----------
+# 批次五百四十八：ci-verify 现按门禁面聚合（直接依赖数 = 面数，不是门禁数），
+# 直接数依赖会把 28 道门禁数成 4 个面 ⇒ 必须展开成有效门禁集再比下限。
+ci_verify_effective="$(makefile_closure_targets ci-verify | tr '\n' ' ')"
+ci_verify_count="$(printf '%s\n' "$ci_verify_effective" | tr ' ' '\n' | grep -c . || true)"
 
 # --- CI 文件正文（剥离行内与整行注释；注释里的路径不算声明）----------------
 ci_body="$(sed -E 's/#.*$//' "$CI_FILE")"
@@ -100,11 +102,11 @@ if ! printf '%s' "$verify_line" | grep -q "ci-verify"; then
 	fail "Makefile 的 verify 目标未依赖 ci-verify（本地提交前口径与 CI 漂移）"
 fi
 
-# --- J6：ci-verify 依赖集自洽且未被掏空 -------------------------------------
+# --- J6：ci-verify 的**有效门禁集**自洽且未被掏空 ---------------------------
 if [ "$ci_verify_count" -lt "$MIN_CI_GATES" ]; then
-	fail "ci-verify 只声明了 ${ci_verify_count} 个门禁（下限 ${MIN_CI_GATES}）——清单被掏空 = 门禁空转"
+	fail "ci-verify 展开后的有效门禁只有 ${ci_verify_count} 道（下限 ${MIN_CI_GATES}）——清单被掏空 = 门禁空转"
 fi
-for d in $ci_verify_deps; do
+for d in $ci_verify_deps $ci_verify_effective; do
 	if ! printf '%s\n' "$make_targets" | grep -qx "$d"; then
 		fail "ci-verify 依赖了 Makefile 里不存在的目标：${d}"
 	fi
@@ -121,5 +123,5 @@ if [ "$RC" -ne 0 ]; then
 	echo "ci-gate-parity: 不一致（CI 声明面 ≠ Makefile 聚合面）" >&2
 	exit 1
 fi
-echo "ci-gate-parity: 通过（CI 调用的门禁面与 Makefile 聚合面一致；ci-verify 声明 ${ci_verify_count} 道门禁）"
+echo "ci-gate-parity: 通过（CI 调用的门禁面与 Makefile 聚合面一致；ci-verify 展开后 ${ci_verify_count} 道门禁）"
 exit 0

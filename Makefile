@@ -18,7 +18,7 @@ BQ_TOOLS_BIN ?= $(CURDIR)/tools/dist/bianque-tools
 # cover-gate 覆盖率阈值（internal/ 业务代码；生成层 biz/ 与 main.go 装配不计）。
 COV_MIN  := 58
 
-.PHONY: run build build-console console-build idl-gen ts-gen vet fmt-check lint test race cover cover-gate pack-lint doctor tools-dist web-test e2e eval-golden release-standalone architecture-check probe-check alert-metrics-check scheduler-pkg-check api-body-types-check ledger-sections-check makefile-refs-check ci-gate-parity-check shell-var-boundary-check doctor-env-check deploy-gate-check config-ref-check config-check vuln pkgcov-check pkgcov-baseline prompt-surface-check web-lint ci-verify verify check clean
+.PHONY: run build build-console console-build idl-gen ts-gen vet fmt-check lint test race cover cover-gate pack-lint doctor tools-dist web-test e2e eval-golden release-standalone architecture-check probe-check alert-metrics-check scheduler-pkg-check api-body-types-check ledger-sections-check makefile-refs-check ci-gate-parity-check ci-modes-check shell-var-boundary-check doctor-env-check deploy-gate-check config-ref-check config-check vuln pkgcov-check pkgcov-baseline prompt-surface-check web-lint ci-verify ci-static ci-web ci-go-test ci-deps verify check clean
 
 run: ## 本地启动（standalone，默认 -env local；工具面缺 tools/dist 产物时告警降级，make tools-dist 构建）
 	$(EXPORT) BQ_TOOLS_BIN='$(BQ_TOOLS_BIN)' go run . -env $(ENV)
@@ -70,6 +70,9 @@ makefile-refs-check: ## Makefile 引用面一致性门禁（引用的仓内脚�
 ci-gate-parity-check: ## CI 门禁面一致性门禁（CI 声明面 ≡ Makefile 聚合面——防本地/CI 再次分叉）
 	@$(EXPORT) bash scripts/check-ci-gate-parity.sh
 
+ci-modes-check: ## 门禁面清单一致性门禁（docs/ci-modes.tsv ↔ Makefile 目标双向钉死——防清单漂移/门禁暗藏）
+	@$(EXPORT) bash scripts/check-ci-modes.sh
+
 shell-var-boundary-check: ## shell 变量名边界门禁（$var 后紧跟多字节字符 ⇒ bash 吸进变量名 ⇒ set -u 下崩）
 	@$(EXPORT) bash scripts/check-shell-var-boundary.sh
 
@@ -102,11 +105,24 @@ web-lint: ## 前端静态检查（eslint；package.json 早有 lint 脚本，但
 #                   的 internal/... 覆盖重叠，拆开跑更清晰）。
 #   - tools-test  → 已被 CI 的 `go test ./...` 覆盖；**并行双跑会引入竞态**
 #                   （01500ce8「双跑竞态」在案）。
-ci-verify: fmt-check vet architecture-check web-test web-lint api-body-types-check \
+# ── 门禁面（批次五百四十八）───────────────────────────────────────────────────
+# 清单的**单一事实源 = docs/ci-modes.tsv**（scripts/check-ci-modes.sh 双向钉死本文件与清单：
+# mode 目标存在、目标依赖集 == 声明集、每道门禁恰好属于一个 mode、ci-verify 只依赖 mode）。
+# 分面依据 = 执行面所需环境与耗时（dsh 的 job 拆分依据）：纯静态（秒级）/ 前端（需 pnpm）/
+# Go 测试（慢）/ 依赖漏洞（需 govulncheck）。
+ci-static: fmt-check vet architecture-check api-body-types-check \
 	ledger-sections-check makefile-refs-check doctor-env-check deploy-gate-check \
-	vuln cover-gate pkgcov-check tenant-check rbac-check guard-check probe-check alert-metrics-check \
+	tenant-check rbac-check guard-check probe-check alert-metrics-check \
 	scheduler-pkg-check config-ref-check config-check pack-lint event-check write-owner-check \
-	prompt-surface-check ci-gate-parity-check shell-var-boundary-check ## CI 门禁聚合（判据源单一：本地 make verify 与 CI 跑同一份清单）
+	prompt-surface-check ci-gate-parity-check shell-var-boundary-check ci-modes-check ## 静态与结构类门禁（只需 Go 工具链；秒级）
+
+ci-web: web-test web-lint ## 前端门禁（需 node/pnpm）
+
+ci-go-test: cover-gate pkgcov-check ## Go 测试与覆盖率面（慢）
+
+ci-deps: vuln ## 依赖漏洞面（需 govulncheck）
+
+ci-verify: ci-static ci-web ci-go-test ci-deps ## CI 门禁聚合（= 四道面的并集；判据源单一：本地 make verify 与 CI 跑同一份清单）
 
 verify: ci-verify lint ## 提交前门禁聚合（本地；= CI 门禁面 + lint；lint 判据源 .golangci.yml）
 

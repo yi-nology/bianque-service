@@ -1,0 +1,23 @@
+# 门禁面清单（批次五百四十八）：mode<TAB>门禁[,门禁...]
+#
+# 单一事实源：**哪些门禁属于哪一面**。此前清单只存在于 Makefile 的一行依赖里
+# （28 个目标挤在一行），于是：① 想「只跑静态门禁」只能手挑目标（手挑=分叉）；
+# ② CI 只能整体跑一次，慢门禁拖累快门禁；③ 清单被掏空/漏项只能靠肉眼。
+# dsh 的做法（scripts/run-gates.ts）：一份 runner + mode 清单 + 依赖图，CI 按面拆。
+#
+# 判据：scripts/check-ci-modes.sh 双向钉死本清单与 Makefile 目标——
+#   mode 目标存在 / 目标依赖集 == 声明集 / 每道门禁恰好属于一个 mode /
+#   ci-verify 只依赖 mode（不许绕过 mode 挂门禁）/ 清单非空 / 门禁目标存在。
+#
+# 分面依据 = **执行面所需的环境与耗时**（dsh 的 job 拆分依据）：
+#   ci-static  纯静态与结构类：只需 Go 工具链，秒级
+#   ci-web     前端类：需 node/pnpm
+#   ci-go-test 跑 Go 测试与覆盖率面：慢
+#   ci-deps    依赖漏洞面：需 govulncheck
+#
+# 注意：race 与 e2e 两面**不在** ci-verify 内——CI 单独跑（make race / make e2e，
+# e2e 另需 BQ_E2E_PORT 等环境），故本清单只登记 ci-verify 聚合的那四道面。
+ci-static	fmt-check,vet,architecture-check,api-body-types-check,ledger-sections-check,makefile-refs-check,doctor-env-check,deploy-gate-check,tenant-check,rbac-check,guard-check,probe-check,alert-metrics-check,scheduler-pkg-check,config-ref-check,config-check,pack-lint,event-check,write-owner-check,prompt-surface-check,ci-gate-parity-check,shell-var-boundary-check,ci-modes-check
+ci-web	web-test,web-lint
+ci-go-test	cover-gate,pkgcov-check
+ci-deps	vuln

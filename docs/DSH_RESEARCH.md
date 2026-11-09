@@ -11,7 +11,7 @@
 | 架构范式 | 一切皆插件、无特权内核；profile → bundle → patch 分层组合（`docs/architecture.md`） | 单体 Go 服务 + 专家包/MCP 工具面；组合面靠 seed/pack 装载（`internal/agents/seed`） |
 | 会话真相源 | 只追加事件日志；**Model-visible ⟺ logged**；版本化格式 v0→v4 迁移链，已提交代际永不重命名 | `bq_event` 表存在，但「模型可见输入」无归属纪律（配置段双主人问题仍在） |
 | 审批面 | `ctx.approval` 能力缝：缺答者失败关闭 + 策略进 session log + **给模型的确定性政策陈述** | 审批面成熟（决策/过期/审计齐备），但**未向模型陈述当前审批政策** |
-| 门禁 | 单一 runner + DAG（`scripts/run-gates.ts`），CI 只调 `check:ci:*`；per-file 100% 覆盖率 | `check`/`verify` 两份清单互为盲区（批次四百二十三实弹） |
+| 门禁 | 单一 runner + DAG + **mode 分层**（`scripts/run-gates.ts`），CI 按面拆 job（static 与 coverage 分离）；per-file 100% 覆盖率 | 已是单一聚合 `ci-verify`（批次四百二十三收敛 check/verify，CI 只调它 + `ci-gate-parity-check` 校验声明面一致）；**剩余差距是没有 mode 分层与依赖图**——快慢门禁捆在一次聚合里 |
 | 架构声明面 | 包级不变式脚本一族，无「模块声明自己允许依赖谁」拓扑面 | `docs/architecture-policy.yaml` 的 `requires` **已接执行体**（批次三百五十六），外部域逐条登记 |
 | 契约 | 无 IDL；Typert 构建期生成，**表达不了就构建失败** | `idl/*.thrift` 单一真相源 + `make idl-gen && make ts-gen` 成对跑，漂移由契约测试拦截 |
 | 内容资产 | bundle = 配置行 + 代码同体发布；插件详情文档读 CDN/钉住 commit | **hub 单源 + seed-sync + skills-lock**（内容与代码分离，有内容锁） |
@@ -92,7 +92,7 @@
 
 | # | 差距 | dsh 做法（路径） | 扁鹊现状 | 代价 | 可迁移性 |
 |---|---|---|---|---|---|
-| G1 | **门禁无单一收敛清单** | `scripts/run-gates.ts` 一份 runner + DAG，CI 只调 `check:ci:*` | `check`/`verify` 两份清单互为盲区（批次四百二十三实弹） | 中（登记约 20 道门禁 + 重写 CI 调用） | 高 |
+| G1 | **门禁无 mode 分层与依赖图** | `scripts/run-gates.ts` 一份 runner + DAG（`needs`/`after` + 并发上限 + `DSH_GATE_FAIL_FAST`），CI 按面拆 job | **已收敛为单一聚合 `ci-verify`**（批次四百二十三：check/verify 合流、CI 只调它、`ci-gate-parity-check` 校验声明面 ≡ 聚合面）；**剩余差距**：无 mode 分层（静态/覆盖率/单测/e2e 捆在一次聚合）、无 DAG（门禁无法按依赖并行、快慢分离） | 中（Makefile 侧加 mode 目标 + CI 拆 job） | 中高 |
 | G2 | **「模型可见输入」无归属纪律** | Model-visible ⟺ logged（`docs/architecture.md`） | RAG/意图层「配置段双主人」、审计面归属靠自觉 | 中（先定义模型可见输入清单） | 高 |
 | G3 | **审批政策未告诉模型** | `NEVER_SENTENCE`/`ASK_SENTENCE` + `approval/policy` 事件（`packages/interaction/user-approval/src/index.ts:41,74,76`） | 无对应物 | 低-中 | 高 |
 | G4 | **无 checkpoint 屏障（崩溃后副作用可能重跑）** | 三屏障 + fail-closed（`packages/session/session-checkpoint-policy/README.md`） | 审批/工具副作用前无「已持久化」保证 | 中（需事务性屏障） | 中高 |
@@ -107,7 +107,7 @@
 
 ## 4. 最值得借鉴的 8 条（排序）
 
-1. **门禁收敛成一份可执行清单**（G1）——直接命中「别看 Makefile 里有没有写门禁，要看 CI 实际跑了什么」的实弹教训；先把 `check`/`verify` 合流为单一聚合入口并让 CI 只调它。
+1. **门禁 mode 分层 + 依赖图**（G1）——扁鹊**已有**单一聚合 `ci-verify`（批次四百二十三收敛 check/verify、CI 只调它、`ci-gate-parity-check` 校验一致），**剩余差距**是 dsh 那层：静态/覆盖率/单测/e2e 拆成可独立调用的 mode + `needs`/`after` 依赖图（慢门禁不拖累快门禁）。⚠️ 本条初稿写作「check/verify 两份清单互为盲区」——那是批次四百二十三**已修掉**的老问题，本节与 §1/§3 已按现状更正。
 2. **Model-visible ⟺ logged**（G2）——把「模型看得见的东西必须落事件」写成纪律 + 门禁候选；先在 RAG/意图双主人问题上试点。
 3. **注册即 effect + disposer**（G9）——成本最低、正对症自锁死锁实弹；落成一条「注册必须返回可撤销句柄」的纪律 + 抽查门禁。
 4. **失败分类靠码不靠文本**（G7）——与扁鹊既有 `BareErrorCode` 先例同路，把剩余 5 处行为性文本判定收口。
@@ -132,10 +132,11 @@
 | 批次 | 主题 | 说明 |
 |---|---|---|
 | 五百四十六 | 本调研文档入仓 | 事实与差距清单沉淀 |
-| 五百四十七 | 门禁收敛（check/verify 合流为单一聚合入口 + CI 只调它） | G1，先做只读侧：登记门禁清单与 CI 实际调用差异 |
-| 五百四十八 | 「模型可见输入」归属纪律 + 审批政策陈述 | G2/G3，先在审批与 RAG 双主人面试点 |
-| 五百四十九 | 剩余行为性文本判定收口（靠生产者给码） | G7，承既有 `BareErrorCode` 先例 |
-| 五百五十 | 决策记录四态化 + 文档归属/体量门禁 | G11/G12 |
+| 五百四十七 | 模型可见面：权限与审批政策陈述给模型 + 模型可见段落归属登记 | G3 + G2 的一段（已落地，见本仓 BATCHES 台账） |
+| 五百四十八 | 门禁 mode 分层 + 依赖图 | G1 的**剩余**部分（check/verify 合流已在批次四百二十三完成） |
+| 五百四十九 | 「模型可见输入」归属纪律的另一半：模型可见输入清单登记 | G2 的剩余部分（RAG 双主人问题与提示面登记） |
+| 五百五十 | 剩余行为性文本判定收口（靠生产者给码） | G7，承既有 `BareErrorCode` 先例 |
+| 五百五十一 | 决策记录四态化 + 文档归属/体量门禁 | G11/G12 |
 
 ## 7. 复核记录
 

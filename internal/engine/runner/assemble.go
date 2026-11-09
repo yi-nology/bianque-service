@@ -89,6 +89,11 @@ func (r *Runner) assembleSegs(def *agents.AgentDef, req RunRequest) (system, que
 	if roster := r.dispatchRoster(def); roster != "" {
 		system += "\n\n" + seg.add("dispatch_roster", roster)
 	}
+	// 权限与审批政策段（批次五百四十七）：给模型一句确定性陈述——当前档位下变更会被
+	// 怎么裁决。措辞与操作审计门同源（policy.Normalize(req.PolicyMode)），不是另写一份。
+	// 位置在会话设定段之前：平台声明在前、用户偏好在后、硬边界最后过目——「会话设定段
+	// 紧邻防线段」与「防线收尾」两条存量不变式都不破。
+	system += "\n\n" + seg.add("policy", policyStatement(req.PolicyMode))
 	if ci := strings.TrimSpace(req.CustomInstruction); ci != "" {
 		if runes := []rune(ci); len(runes) > customInstructionMaxRunes {
 			ci = string(runes[:customInstructionMaxRunes])

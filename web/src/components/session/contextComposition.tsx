@@ -21,7 +21,8 @@ import type { WireEvent } from '../../types/domain';
 
 // 段位与配色（顺序即堆叠序；键与 runner assembleSegs 单源对齐——批次二百七十九：
 // dispatch_roster 新段紧随专家提示，memory 移位到 env_notes 之后=动态段后置保前缀缓存；
-// 批次二百九十六契约测试钉双向：后端 14 段名全量收录〔此前 custom_instruction/
+// 批次五百四十七新增 policy 段（权限与审批政策陈述给模型）；批次二百九十六契约测试钉双向：
+// 后端 15 段名全量收录〔此前 custom_instruction/
 // skills_pinned/artifacts 三段静默丢渲染=温水漂移实锤〕，前端臆造段=死配置）。
 //
 // ⚠️ 配色走 CSS 变量（批次四百七十）：此前是**硬编码的 antd 亮色 hex**，在暗色界面
@@ -31,6 +32,7 @@ const SEGMENTS: { key: string; label: string; color: string }[] = [
   { key: 'soul', label: '平台灵魂', color: 'var(--ctx-c0)' },
   { key: 'prompt', label: '专家提示', color: 'var(--ctx-c1)' },
   { key: 'dispatch_roster', label: '可派名册', color: 'var(--ctx-c2)' },
+  { key: 'policy', label: '权限政策', color: 'var(--ctx-c14)' },
   { key: 'custom_instruction', label: '会话设定', color: 'var(--ctx-c3)' },
   { key: 'defense', label: '注入防线', color: 'var(--ctx-c4)' },
   { key: 'skills', label: '技能正文', color: 'var(--ctx-c5)' },

@@ -198,6 +198,7 @@ body {
   --ctx-c11: #b37feb; /* 工具定义 */
   --ctx-c12: #ff85c0; /* 本轮指令 */
   --ctx-c13: #3bc4c8; /* 上游产物 */
+  --ctx-c14: #40a9ff; /* 权限政策 */
   /* markdown 代码高亮（github-dark 取向，五组覆盖 shell/yaml/json/go 高频 token） */
   --code-keyword: #d2a8ff;
   --code-string: #7ee787;
@@ -238,6 +239,7 @@ body {
   --ctx-c11: #531dab;
   --ctx-c12: #c41d7f;
   --ctx-c13: #08979c;
+  --ctx-c14: #096dd9; /* 权限政策 */
   --code-keyword: #8250df;
   --code-string: #116329;
   --code-number: #953800;

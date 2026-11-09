@@ -238,12 +238,6 @@ func (r *Runner) WithNoWaitGuard(emit func(req RunRequest, toolName, kind, param
 	return r
 }
 
-// withNoWaitLimits 阈值注入（单测用；生产走 WithNoWaitGuard 的缺省值）。
-func (r *Runner) withNoWaitLimits(l noWaitLimits) *Runner {
-	r.noWaitLimits = l.withDefaults()
-	return r
-}
-
 // applyNoWait 给整表套闸（MCP 工具与内置工具同一处——工具面出口只有这一个）。
 // 非路由角色原样返回：专家在变更/采集流程里 sleep 是正当的（等重启生效），
 // 按 slug 收窄是本闸唯一的作用域判据，不叠加任何「猜意图」的启发式。

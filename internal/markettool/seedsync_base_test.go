@@ -11,7 +11,6 @@
 package markettool
 
 import (
-	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -21,17 +20,6 @@ import (
 )
 
 func shaHex(s string) string { return encoding.Sha256Hex([]byte(s)) }
-
-func writeBaseFixture(t *testing.T, seedRoot string, files map[string]string) {
-	t.Helper()
-	blob, err := json.MarshalIndent(seedBase{Algorithm: "sha256", Files: files}, "", "  ")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(seedRoot, seedBaseName), blob, 0o644); err != nil {
-		t.Fatal(err)
-	}
-}
 
 // TestPlanBaseUnmodifiedFollowsHub 未覆盖件跟随 hub 的新默认（这是「默认更新」语义）。
 func TestPlanBaseUnmodifiedFollowsHub(t *testing.T) {

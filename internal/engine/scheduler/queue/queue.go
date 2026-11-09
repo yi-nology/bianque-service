@@ -14,6 +14,7 @@ import (
 
 	"gorm.io/gorm"
 
+	"git.enjoye.top/enjoydream/bianque/internal/metrics"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
 	"github.com/oagentkit/textx/textutil"
@@ -143,9 +144,17 @@ func (q *InputQueue) FinalizeBudgetExhausted(ctx context.Context, db *gorm.DB, s
 		}
 	}
 	_ = repo.SetSessionFinal(ctx, db, sess.SessionID, report, finalJSON)
-	ok, ferr := repo.UpdateSessionStatus(ctx, db, sess.SessionID, model.SessionRunning, model.SessionSucceeded)
+	// 双起点收敛写（running / waiting_approval，批次五百四十四）：挂起期迁移写丢失
+	// 时会话会滞留在 waiting_approval，只认 running 起点的终态写会零行 ⇒ 会话永不入终态。
+	from, ok, ferr := repo.ConvergeSessionStatus(ctx, db, sess.SessionID, model.SessionSucceeded,
+		model.SessionRunning, model.SessionWaitingApproval)
 	if ferr != nil {
 		q.Logf("session=%s 预算收敛终态落库失败: %v", sess.SessionID, ferr)
+		metrics.ObserveSessionStatusWriteFailure(from, model.SessionSucceeded)
+	}
+	if from == model.SessionWaitingApproval {
+		q.LogWarn("session=%s 预算收敛经修复路径从滞留等待审批态落终态（挂起期状态迁移写丢失）", sess.SessionID)
+		metrics.ObserveSessionStalledWaitConverged(model.SessionSucceeded)
 	}
 	if ok {
 		_ = repo.MarkSessionNeedsReview(ctx, db, sess.SessionID)

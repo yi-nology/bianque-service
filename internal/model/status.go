@@ -32,8 +32,18 @@ var SessionTransitions = map[string][]string{
 	// 恢复重入）。
 	SessionRunning: {SessionCreated, SessionWaitingApproval, SessionSucceeded, SessionFailed,
 		SessionCancelled, SessionTimedOut},
-	// waiting_approval：批准恢复（recovery/plan）/ 会话取消 / 会话级超时兜底收敛。
-	SessionWaitingApproval: {SessionRunning, SessionCancelled, SessionTimedOut},
+	// waiting_approval：批准恢复（recovery/plan）/ 会话取消 / 会话级超时兜底收敛 /
+	// **终态收敛（succeeded/failed，批次五百四十四）**。
+	//
+	// 为什么补这两条边（不是「宽点白名单」，是补一条缺失的不变式）：等待审批态是
+	// 审批/提问挂起的**唯一停留点**，挂起期的会话状态迁移写（进入 waiting_approval /
+	// 回迁 running）一旦丢失（DB 抖动或编排 ctx 已死），会话就永久滞留在该态 ⇒ 终态
+	// 写只认 running 起点 ⇒ 0 行 ⇒ **会话永不入终态**（终报已落、状态不落、事件谎报），
+	// 且恢复循环对它无能为力（RecoverInterrupted 只扫 running；RecoverApproved 对
+	// 「已批准且 token 已核销」的审批单按设计跳过——不自动重跑，可能已有副作用）。
+	// 超时收尾早有双起点先例（waiting_approval → timed_out 就在本行），成功/失败收尾
+	// 缺同款 = 同族两处一种纪律一种没有。本表是「谁可以到谁」的不变式，故在此补齐。
+	SessionWaitingApproval: {SessionRunning, SessionCancelled, SessionTimedOut, SessionSucceeded, SessionFailed},
 	// 终态续跑（InjectInput）：终态可携新队列输入回 created 重开一轮；succeeded→created
 	// 另服务成功收尾窗口的接管兜底（finalizeTaskSuccess 尾段）。timed_out 不回
 	// created——超时产出存疑须人工显性复核后再续（InjectInput 终态分支不含 timed_out）。

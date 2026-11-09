@@ -11,6 +11,7 @@ import (
 	"git.enjoye.top/enjoydream/bianque/internal/agents"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/executors"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/runner"
+	"git.enjoye.top/enjoydream/bianque/internal/metrics"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
 	"github.com/oekit/pkg/encoding"
@@ -363,7 +364,16 @@ func (p *Planner) RunApprovalGate(ctx context.Context, sess *model.Session, sp c
 	if err != nil {
 		return nil, fmt.Errorf("提交审批失败: %w", err)
 	}
-	_, _ = repo.UpdateSessionStatus(ctx, p.Deps().DB, sess.SessionID, model.SessionRunning, model.SessionWaitingApproval)
+	// 进入等待审批态：迁移写**判返回值**（此前丢弃 ⇒「写不进去」与「他方已处理」
+	// 都无声）。失败不阻断本轮（审批单已提交，决策仍会回来），但必须留痕 + 计数：
+	// 会话留在 running ⇒ 等待期在控制台显 running，且恢复循环的 waiting_approval
+	// 扫描扫不到它（编排进程若此时死亡，只能等 running 侧的事件静默收敛）。
+	if ok, werr := repo.UpdateSessionStatus(ctx, p.Deps().DB, sess.SessionID, model.SessionRunning, model.SessionWaitingApproval); werr != nil {
+		p.Logf("进入等待审批态失败 session=%s approval=%s: %v", sess.SessionID, approvalID, werr)
+		metrics.ObserveSessionStatusWriteFailure(model.SessionRunning, model.SessionWaitingApproval)
+	} else if !ok {
+		p.LogWarn("进入等待审批态零行 session=%s approval=%s（他方已处理：并发取消/超时）", sess.SessionID, approvalID)
+	}
 	p.Publisher().Pub(sess.SessionID, sess.CaseID, &stepID, eventbus.EventApprovalRequested, "info",
 		map[string]any{"approval_id": approvalID, "risk_level": sp.Risk, "request_type": sp.RequestType,
 			"host": sess.Host}) // host 上事件：审批卡/时间线须能展示"命令将在哪台机器执行"
@@ -372,7 +382,19 @@ func (p *Planner) RunApprovalGate(ctx context.Context, sess *model.Session, sp c
 	}
 
 	status, execToken, note, err := p.Deps().Gate.AwaitDecision(ctx, approvalID)
-	_, _ = repo.UpdateSessionStatus(ctx, p.Deps().DB, sess.SessionID, model.SessionWaitingApproval, model.SessionRunning)
+	// 回迁运行态：判返回值 + 留痕（此前丢弃 ⇒ 会话可能永久滞留在 waiting_approval：
+	// 终态写只认 running 起点 ⇒ 会话永不入终态，且恢复循环对它无能为力）。
+	//
+	// **刻意用编排 ctx 而非脱离 ctx**：取消路径的时序是「先发协作信号（编排 ctx 中止）
+	// → 再条件迁移 waiting_approval → cancelled」（service/session Cancel）。回迁若用
+	// 脱离 ctx，就**可能**在取消 API 落库前把会话改回 running ⇒ 取消 API 的条件迁移零行 ⇒
+	// 用户侧看到「请重试取消」。此处的 ctx 连坐是**设计的一部分**，不是疏漏。
+	if ok, werr := repo.UpdateSessionStatus(ctx, p.Deps().DB, sess.SessionID, model.SessionWaitingApproval, model.SessionRunning); werr != nil {
+		p.Logf("审批决策后回迁运行态失败 session=%s approval=%s: %v", sess.SessionID, approvalID, werr)
+		metrics.ObserveSessionStatusWriteFailure(model.SessionWaitingApproval, model.SessionRunning)
+	} else if !ok {
+		p.LogWarn("审批决策后回迁运行态零行 session=%s approval=%s（他方已处理：并发取消/超时）", sess.SessionID, approvalID)
+	}
 	if err != nil {
 		// 决策读取失败（用户取消/停机/DB 抖动）：环节必须收尾防搁浅——写入用脱离 ctx，
 		// 取消/停机场景编排 ctx 已中止，GORM 直接丢写，环节行会永久停在 waiting_approval

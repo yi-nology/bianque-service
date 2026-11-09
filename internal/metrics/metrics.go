@@ -21,6 +21,26 @@ var (
 		Help: "审批单生命周期计数（requested / decided / expired）",
 	}, []string{"type", "status"})
 
+	// sessionStatusWriteFailed 会话状态迁移写失败计数（from→to），批次五百四十四。
+	//
+	// 为什么必须有：挂起期（waiting_approval）的会话状态迁移写此前**丢弃返回值**——
+	// 「写不进去」（DB 故障）与「他方已处理」（零行竞态）都无声 ⇒ 会话状态可能与事实
+	// 不符，而面板上什么都看不出来。非零即 DB 面异常。
+	sessionStatusWriteFailed = promauto.With(ekitmetrics.Registry).NewCounterVec(prometheus.CounterOpts{
+		Name: "bianque_session_status_write_failures_total",
+		Help: "会话状态迁移写失败计数（from→to；非零=DB 面异常导致迁移未落，会话状态可能与事实不符）",
+	}, []string{"from", "to"})
+
+	// sessionStalledWaitConverged 从滞留等待审批态收敛到终态的会话数，批次五百四十四。
+	//
+	// 正常路径恒 0：等待审批态在决策落地后毫秒级回迁 running，终态写从 running 起。
+	// 非零 = 有会话的挂起期迁移写丢失过、靠终态收敛的修复路径救回——这是**曾经搁浅**
+	// 的计数，不是当前搁浅数（当前搁浅数看诊断面 sessions.stalled_waiting）。
+	sessionStalledWaitConverged = promauto.With(ekitmetrics.Registry).NewCounterVec(prometheus.CounterOpts{
+		Name: "bianque_session_stalled_wait_converged_total",
+		Help: "从滞留等待审批态收敛到终态的会话数（to=终态；正常路径恒 0，非零=此前有会话状态迁移写丢失）",
+	}, []string{"to"})
+
 	llmTokens = promauto.With(ekitmetrics.Registry).NewCounterVec(prometheus.CounterOpts{
 		Name: "bianque_llm_tokens_total",
 		Help: "LLM token 用量（kind=prompt|completion，按 obsx stage=agent slug）",
@@ -257,6 +277,48 @@ func ObserveAuditForwardFailed(sink string) { auditForwardFailed.WithLabelValues
 // ObserveAuditPersistFailed 审计落库失败计数（action 维度）。
 // 落库失败只留 WARN 日志 ⇒ 链缺行但 verify 自洽（报 ok）⇒ 缺口不可见 ⇒ 必须有指标。
 func ObserveAuditPersistFailed(action string) { auditPersistFailed.WithLabelValues(action).Inc() }
+
+// PreseedSessionStatus 预播种会话状态迁移的两族计数（批次五百四十四）。
+//
+// 为什么必须播种：带 label 的 Vec 指标在首个 WithLabelValues 前**不产生任何输出**
+// （client_golang 语义——无子序列=无 metric family）⇒ 面板上「无数据」与「0 次」不可
+// 分辨，告警规则的 absent() 判据也永远不触发。播种后 /metrics 从 t0 即完整可见。
+//
+// 播种的 label 空间是**代码里真实会用到的迁移对**（逐条登记，不是笛卡尔积）：
+// 挂起期两笔（进入等待审批态 / 回迁运行态）+ 终态收敛四笔（成功/失败/取消 × 两个起点）。
+// 幂等（WithLabelValues 返回既有子序列）。
+func PreseedSessionStatus() {
+	for _, p := range [][2]string{
+		{"running", "waiting_approval"},
+		{"waiting_approval", "running"},
+		{"running", "succeeded"},
+		{"running", "failed"},
+		{"running", "cancelled"},
+		{"waiting_approval", "succeeded"},
+		{"waiting_approval", "failed"},
+		{"waiting_approval", "cancelled"},
+	} {
+		sessionStatusWriteFailed.WithLabelValues(p[0], p[1])
+	}
+	for _, to := range []string{"succeeded", "failed", "cancelled", "timed_out"} {
+		sessionStalledWaitConverged.WithLabelValues(to)
+	}
+}
+
+// init 预播种会话状态迁移计数（静态 label 空间，编译期已知 ⇒ 无需等首样本）。
+func init() { PreseedSessionStatus() }
+
+// ObserveSessionStatusWriteFailure 会话状态迁移写失败计数（from→to）。
+// 迁移写此前丢弃返回值 ⇒ 写失败与「他方已处理」不可分辨 ⇒ 无此计数则缺口不可见。
+func ObserveSessionStatusWriteFailure(from, to string) {
+	sessionStatusWriteFailed.WithLabelValues(from, to).Inc()
+}
+
+// ObserveSessionStalledWaitConverged 从滞留等待审批态收敛到终态计数（to=终态）。
+// 正常路径恒 0；非零=挂起期会话状态迁移写曾丢失、终态收敛靠修复路径救回。
+func ObserveSessionStalledWaitConverged(to string) {
+	sessionStalledWaitConverged.WithLabelValues(to).Inc()
+}
 
 // ObserveAutomation 自动化拍触发结果。
 func ObserveAutomation(result string) { automationTotal.WithLabelValues(result).Inc() }

@@ -64,7 +64,7 @@ func (f *Finalizer) FinalizeTaskError(ctx context.Context, db *gorm.DB, sess *mo
 		defer dcancel()
 		f.Compactor().FoldHistoryOnOverwrite(db, sess) // 失败说明覆写 FinalReport 前折叠旧结论
 		_ = repo.SetSessionFinal(dctx, db, sess.SessionID, "## 会话被接管后中断\n\n接管消息已在本轮消费，但编排随后中断（无排队条目续跑）。可注入新输入重新触发。"+f.Queue().InterruptedStepsNote(dctx, db, sess.SessionID, false), nil)
-		_, _ = repo.UpdateSessionStatus(dctx, db, sess.SessionID, model.SessionRunning, model.SessionFailed)
+		f.convergeTerminal(dctx, db, sess.SessionID, model.SessionFailed)
 		f.Queue().AbandonQueue(dctx, db, sess, repo.InputReasonSessionFailed)
 		f.Publisher().Pub(sess.SessionID, sess.CaseID, nil, eventbus.EventSessionFinished, "error",
 			map[string]any{"error": err.Error(), "steered": true})
@@ -102,12 +102,12 @@ func (f *Finalizer) FinalizeTaskError(ctx context.Context, db *gorm.DB, sess *mo
 					return model.SessionCreated, err
 				}
 			} else {
-				_, _ = repo.UpdateSessionStatus(ctx, db, sess.SessionID, model.SessionRunning, model.SessionFailed)
+				f.convergeTerminal(ctx, db, sess.SessionID, model.SessionFailed)
 				return f.Queue().FinalizeBudgetExhausted(ctx, db, sess, nil, reason)
 			}
 		}
 	}
-	_, _ = repo.UpdateSessionStatus(ctx, db, sess.SessionID, model.SessionRunning, model.SessionFailed)
+	f.convergeTerminal(ctx, db, sess.SessionID, model.SessionFailed)
 	f.Queue().AbandonQueue(ctx, db, sess, repo.InputReasonSessionFailed)
 	f.Publisher().Pub(sess.SessionID, sess.CaseID, nil, eventbus.EventSessionFinished, "error", map[string]any{"error": err.Error()})
 	return model.SessionFailed, err
@@ -212,10 +212,9 @@ func (f *Finalizer) FinalizeTaskSuccess(ctx context.Context, db *gorm.DB, sess *
 	// 可能拖过 ctx 预算；而状态收敛是**数据面的一致性承诺**，必须先落。
 	// 分片下发放到终态落库之后：它走编排 ctx（取消/停机即停发），
 	// 慢或中断都不影响已落的终态；REST 报告端点仍是兜底。
-	ok, ferr := repo.UpdateSessionStatus(dctx, db, sess.SessionID, model.SessionRunning, model.SessionSucceeded)
-	if ferr != nil {
-		f.Logf("成功收尾终态落库失败 session=%s: %v", sess.SessionID, ferr)
-	}
+	// 双起点收敛写（running / waiting_approval）：挂起期迁移写丢失时会话会滞留在
+	// waiting_approval，只认 running 起点的终态写会零行 ⇒ 会话永不入终态。
+	_, ok := f.convergeTerminal(dctx, db, sess.SessionID, model.SessionSucceeded)
 	// SSE 真打字机：定稿报告分片节奏化下发（走编排 ctx，取消/停机即停发——余量由
 	// 上面的 FinalReport 落库与 REST 报告端点兜底，**不阻塞收尾簿记**：终态已落）。
 	f.Compactor().StreamReportDeltas(ctx, sess.SessionID, sess.CaseID, finalMD)
@@ -242,6 +241,33 @@ func (f *Finalizer) FinalizeTaskSuccess(ctx context.Context, db *gorm.DB, sess *
 	finished := f.needsReviewOutcome(dctx, db, sess.SessionID, final)
 	f.Publisher().Pub(sess.SessionID, sess.CaseID, nil, eventbus.EventSessionFinished, "info", finished)
 	return model.SessionSucceeded, nil
+}
+
+// convergeTerminal 终态收敛写（双起点：running / waiting_approval），批次五百四十四。
+//
+// 为什么是双起点：等待审批态是审批/提问挂起的**唯一停留点**，挂起期的会话状态迁移写
+// （进入 waiting_approval / 回迁 running）一旦丢失（DB 抖动，或编排 ctx 已死导致 GORM
+// 直接丢写），会话就永久滞留在该态 ⇒ 终态写只认 running 起点 ⇒ 零行 ⇒ **会话永不入
+// 终态**（终报已落、状态不落、事件谎报），且恢复循环对它无能为力（RecoverInterrupted
+// 只扫 running；RecoverApproved 对「已批准且 token 已核销」的审批单按设计跳过——不自动
+// 重跑，可能已有副作用）。超时收尾早有双起点先例（waiting_approval → timed_out），
+// 成功/失败收尾缺同款 = 同族两处一种纪律一种没有。
+//
+// 从 waiting_approval 收敛 = **修复路径**（正常路径恒不走）⇒ 留痕 + 计数：静默放行
+// 不等于不留痕——不报警与不记账是两件事。
+func (f *Finalizer) convergeTerminal(ctx context.Context, db *gorm.DB, sessionID, to string) (from string, ok bool) {
+	from, ok, err := repo.ConvergeSessionStatus(ctx, db, sessionID, to,
+		model.SessionRunning, model.SessionWaitingApproval)
+	if err != nil {
+		f.Logf("终态落库失败 session=%s to=%s from=%s: %v", sessionID, to, from, err)
+		metrics.ObserveSessionStatusWriteFailure(from, to)
+		return "", false
+	}
+	if from == model.SessionWaitingApproval {
+		f.LogWarn("会话滞留等待审批态，经终态收敛修复路径落终态 session=%s to=%s（挂起期状态迁移写丢失）", sessionID, to)
+		metrics.ObserveSessionStalledWaitConverged(to)
+	}
+	return from, ok
 }
 
 // pubReportSuperseded 终报覆写版本尾迹（批次一百三十七 P2-3）：旧报告非空且与本轮不同
@@ -304,7 +330,7 @@ func (f *Finalizer) keepOrAppendFinal(ctx context.Context, db *gorm.DB, sessionI
 func (f *Finalizer) FinalizeCancelled(db *gorm.DB, sess *model.Session, extra map[string]any) {
 	dctx, dcancel := contract.DetachedCtx()
 	defer dcancel()
-	_, _ = repo.UpdateSessionStatus(dctx, db, sess.SessionID, model.SessionRunning, model.SessionCancelled)
+	f.convergeTerminal(dctx, db, sess.SessionID, model.SessionCancelled)
 	// 取消说明追加不覆写（批次二百追加三）：多轮会话此前轮的有效报告保留在报告卡。
 	stub := "## 会话已取消\n\n用户在编排过程中取消了会话。可注入新输入重新触发。"
 	_ = repo.SetSessionFinal(dctx, db, sess.SessionID,

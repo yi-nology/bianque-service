@@ -27,6 +27,10 @@ import (
 // AuditDiagnosticsExport 诊断包导出动作（审计词表）。
 const AuditDiagnosticsExport = "diagnostics.export"
 
+// stalledWaitGrace 滞留等待审批态的宽限期：决策落地后编排侧回迁 running 是毫秒级的，
+// 超过宽限期仍停在 waiting_approval 才算滞留（正常等待期不误报）。
+const stalledWaitGrace = time.Minute
+
 // DiagSvc 诊断包服务。
 type DiagSvc struct {
 	db      *gorm.DB
@@ -132,6 +136,22 @@ func (s *DiagSvc) Bundle(ctx context.Context, actor string) (map[string]any, err
 		s.db.WithContext(ctx).Model(&model.Session{}).
 			Where("status = ? AND updated_at > ?", st, time.Now().Add(-24*time.Hour)).Count(&n)
 		stats[st+"_24h"] = n
+	}
+	// 等待审批态现状与滞留面（批次五百四十四）：waiting_approval 是审批/提问挂起的唯一
+	// 停留点，挂起期的会话状态迁移写（进入 waiting_approval / 回迁 running）一旦丢失，
+	// 会话就永久滞留在该态 ⇒ 终态写只认 running 起点 ⇒ 会话永不入终态。
+	//
+	// 两个数分开报：**在等人决策**（waiting_approval）与**等不到人了**（stalled_waiting）
+	// ——前者是正常态，后者是故障态，混成一个数就看不出故障。
+	// 口径：stalled = 会话仍在 waiting_approval，而其审批单已终态且决策已过宽限期。
+	var waiting int64
+	s.db.WithContext(ctx).Model(&model.Session{}).
+		Where("status = ?", model.SessionWaitingApproval).Count(&waiting)
+	stats["waiting_approval"] = waiting
+	if n, err := repo.CountStalledWaitingSessions(ctx, s.db, stalledWaitGrace); err == nil {
+		stats["stalled_waiting"] = n
+	} else {
+		stats["stalled_waiting_error"] = err.Error()
 	}
 	out["sessions"] = stats
 

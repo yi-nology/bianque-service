@@ -12,7 +12,9 @@ func TestCanTransitionSession(t *testing.T) {
 		{SessionRunning, SessionWaitingApproval}, // 提审
 		{SessionWaitingApproval, SessionRunning}, // 批准恢复
 		{SessionWaitingApproval, SessionCancelled},
-		{SessionWaitingApproval, SessionTimedOut}, // 会话超时兜底收敛
+		{SessionWaitingApproval, SessionTimedOut},  // 会话超时兜底收敛
+		{SessionWaitingApproval, SessionSucceeded}, // 滞留等待态的终态收敛（批次五百四十四）
+		{SessionWaitingApproval, SessionFailed},    // 同上
 		{SessionRunning, SessionSucceeded},
 		{SessionRunning, SessionFailed},
 		{SessionRunning, SessionCancelled},

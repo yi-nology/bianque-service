@@ -61,6 +61,53 @@ func TransitionSessionStatus(ctx context.Context, db *gorm.DB, sessionID, to str
 	return res.RowsAffected > 0, res.Error
 }
 
+// ConvergeSessionStatus 会话状态收敛写（多起点依次尝试，批次五百四十四）。
+//
+// 为什么需要它：终态写此前只认 running 一个起点，而「等待审批态」是审批/提问挂起的
+// **唯一停留点**——挂起期的会话状态迁移写（进入 waiting_approval / 回迁 running）一旦
+// 丢失（DB 抖动，或编排 ctx 已死导致 GORM 直接丢写），会话就永久滞留在该态 ⇒ 终态写
+// 零行 ⇒ 会话永不入终态。超时收尾早有双起点先例（running → waiting_approval），
+// 成功/失败收尾缺同款 = 同族两处一种纪律一种没有。
+//
+// 语义（三种结局必须可分辨，混在一起就等于「什么都没说」）：
+//   - 命中某档起点：返回该起点（from）与 ok=true；
+//   - 某档写失败（DB 故障）：立即返回 err —— **不吞**：吞掉会让「写不进去」（故障）
+//     与「他方已处理」（正常竞态）不可分辨，调用方也就无法记账；
+//   - 全档零行：他方已处理（from=""、ok=false、err=nil）。
+//
+// err 非空时返回的 from 是**尝试失败的那一档起点**（供调用方给指标打标签）。
+func ConvergeSessionStatus(ctx context.Context, db *gorm.DB, sessionID, to string, froms ...string) (from string, ok bool, err error) {
+	for _, f := range froms {
+		hit, terr := TransitionSessionStatus(ctx, db, sessionID, to, f)
+		if terr != nil {
+			return f, false, terr
+		}
+		if hit {
+			return f, true, nil
+		}
+	}
+	return "", false, nil
+}
+
+// CountStalledWaitingSessions 滞留等待审批态会话数（诊断面用，批次五百四十四）。
+//
+// 判据：会话仍在 waiting_approval，而它的审批单**已终态**（不再是 pending）且决策
+// 时间已过宽限期（grace）——按定义这是挂起期状态迁移写丢失留下的滞留：正常流程在
+// 决策落地后毫秒级回迁 running，随后的终态写从 running 起。审批单自身过期（expired）
+// 时 decided_at 可能为空，故用 COALESCE(decided_at, expires_at) 兜住过期面。
+//
+// grace=0 时只按「审批单已终态」计数（决策刚落地、尚未回迁的正常窗口会被计入）。
+func CountStalledWaitingSessions(ctx context.Context, db *gorm.DB, grace time.Duration) (int64, error) {
+	cutoff := time.Now().Add(-grace)
+	var n int64
+	err := db.WithContext(ctx).Model(&model.Session{}).
+		Where("status = ?", model.SessionWaitingApproval).
+		Where("EXISTS (SELECT 1 FROM bq_approval a WHERE a.session_id = bq_session.session_id "+
+			"AND a.status <> ? AND COALESCE(a.decided_at, a.expires_at) < ?)", model.ApprovalPending, cutoff).
+		Count(&n).Error
+	return n, err
+}
+
 // ReopenTerminalSession 终态续跑（InjectInput）：终态→created + 清认领标记单写。输入
 // 单源化后本函数不再回写 pending_input 列——新输入已在 bq_session_input（admitted），
 // 认领条件含 EXISTS admitted，状态回 created 即有工可领。timed_out 不在白名单（超时

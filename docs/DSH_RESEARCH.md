@@ -11,7 +11,7 @@
 | 架构范式 | 一切皆插件、无特权内核；profile → bundle → patch 分层组合（`docs/architecture.md`） | 单体 Go 服务 + 专家包/MCP 工具面；组合面靠 seed/pack 装载（`internal/agents/seed`） |
 | 会话真相源 | 只追加事件日志；**Model-visible ⟺ logged**；版本化格式 v0→v4 迁移链，已提交代际永不重命名 | `bq_event` 表存在，但「模型可见输入」无归属纪律（配置段双主人问题仍在） |
 | 审批面 | `ctx.approval` 能力缝：缺答者失败关闭 + 策略进 session log + **给模型的确定性政策陈述** | 审批面成熟（决策/过期/审计齐备），但**未向模型陈述当前审批政策** |
-| 门禁 | 单一 runner + DAG + **mode 分层**（`scripts/run-gates.ts`），CI 按面拆 job（static 与 coverage 分离）；per-file 100% 覆盖率 | 已是单一聚合 `ci-verify`（批次四百二十三收敛 check/verify，CI 只调它 + `ci-gate-parity-check` 校验声明面一致）；**剩余差距是没有 mode 分层与依赖图**——快慢门禁捆在一次聚合里 |
+| 门禁 | 单一 runner + DAG + **mode 分层**（`scripts/run-gates.ts`），CI 按面拆 job（static 与 coverage 分离）；per-file 100% 覆盖率 | 单一聚合 `ci-verify`（批次四百二十三）+ **四道门禁面与机器可读清单**（批次五百四十八：`docs/ci-modes.tsv` + `ci-modes-check` 双向判据）；**剩余差距 = CI 未按面拆并行 job**（仍整体跑一次） |
 | 架构声明面 | 包级不变式脚本一族，无「模块声明自己允许依赖谁」拓扑面 | `docs/architecture-policy.yaml` 的 `requires` **已接执行体**（批次三百五十六），外部域逐条登记 |
 | 契约 | 无 IDL；Typert 构建期生成，**表达不了就构建失败** | `idl/*.thrift` 单一真相源 + `make idl-gen && make ts-gen` 成对跑，漂移由契约测试拦截 |
 | 内容资产 | bundle = 配置行 + 代码同体发布；插件详情文档读 CDN/钉住 commit | **hub 单源 + seed-sync + skills-lock**（内容与代码分离，有内容锁） |
@@ -107,7 +107,7 @@
 
 ## 4. 最值得借鉴的 8 条（排序）
 
-1. **门禁 mode 分层 + 依赖图**（G1）——扁鹊**已有**单一聚合 `ci-verify`（批次四百二十三收敛 check/verify、CI 只调它、`ci-gate-parity-check` 校验一致），**剩余差距**是 dsh 那层：静态/覆盖率/单测/e2e 拆成可独立调用的 mode + `needs`/`after` 依赖图（慢门禁不拖累快门禁）。⚠️ 本条初稿写作「check/verify 两份清单互为盲区」——那是批次四百二十三**已修掉**的老问题，本节与 §1/§3 已按现状更正。
+1. **门禁 mode 分层 + 依赖图**（G1）——扁鹊**已有**单一聚合 `ci-verify`（批次四百二十三收敛 check/verify、CI 只调它、`ci-gate-parity-check` 校验一致）；**批次五百四十八补上 dsh 那层**：四道可独立调用的门禁面（`ci-static`/`ci-web`/`ci-go-test`/`ci-deps`）+ 机器可读清单 `docs/ci-modes.tsv` + 双向判据门禁 `ci-modes-check`（清单与 Makefile 目标双向钉死）。**剩余差距**：CI 仍整体调 `make ci-verify`（未按面拆并行 job，慢门禁仍拖累快门禁），留待下轮。⚠️ 本条初稿写作「check/verify 两份清单互为盲区」——那是批次四百二十三**已修掉**的老问题，已按现状更正。
 2. **Model-visible ⟺ logged**（G2）——把「模型看得见的东西必须落事件」写成纪律 + 门禁候选；先在 RAG/意图双主人问题上试点。
 3. **注册即 effect + disposer**（G9）——成本最低、正对症自锁死锁实弹；落成一条「注册必须返回可撤销句柄」的纪律 + 抽查门禁。
 4. **失败分类靠码不靠文本**（G7）——与扁鹊既有 `BareErrorCode` 先例同路，把剩余 5 处行为性文本判定收口。

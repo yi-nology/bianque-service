@@ -346,6 +346,10 @@ func compactEvents(evs []model.Event, maxPayload int) []map[string]any {
 //     是因为「延后」不是失败——它涨得再高也不该告警（方案判据 3：Later 一万次 ⇒
 //     attempts 仍 0）。
 //
+// state_write_failures（批次五百四十三）是第四组：效果做完了但结果没写进库。
+// 它的后果在其余任何一列上都看不出来——成功送达时 delivered 照涨、失败时 pending
+// 照涨，而「下轮会重跑」「attempts 永远到不了上限」两条都藏在库里看不出的地方。
+//
 // claim_* 三列（批次五百四十一）与执行侧那组**刻意分开**：库读不出来时 worker 连试都
 // 没试，consecutive_failures 恒为 0——「故障越严重指标越正常」。此前这条路径只写一行
 // WARN，队列静默停摆而本段一无所知。alert_after 对两个 streak 同值（同一个 3 次）。
@@ -382,6 +386,13 @@ func (s *DiagSvc) effectsSection(ctx context.Context) map[string]any {
 			row["claim_alerting"] = h.ClaimAlerting
 			if h.LastClaimError != "" {
 				row["last_claim_error"] = h.LastClaimError
+			}
+			// 记账写失败（批次五百四十三）：成功送达但删行写不进去 ⇒ 下轮重跑（重复送达）；
+			// 失败落库写不进去 ⇒ attempts 不增长、永远到不了死信上限。这两条后果在别的
+			// 列上都看不出来（delivered 照涨、pending 照涨），所以必须单列。
+			row["state_write_failures"] = h.StateWriteFailures
+			if h.LastStateError != "" {
+				row["last_state_error"] = h.LastStateError
 			}
 			row["delivered"] = h.Delivered
 			row["deferred"] = h.Deferred

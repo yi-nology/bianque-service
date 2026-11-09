@@ -198,3 +198,75 @@ func TestEffectsSectionReportsClaimFailures(t *testing.T) {
 		t.Fatalf("恢复后应保留最近一次认领失败原因（历史不是状态）: %+v", push)
 	}
 }
+
+// ===== 批次五百四十三：记账写失败必须与执行失败分开上报 =====
+
+// 送达成功但删行写不进去时，delivered 照涨是对的（送达真的发生了），pending 也照涨
+// （行还在）——于是「同一张卡会重复送达」这件事在任何一列上都看不出来。
+func TestEffectsSectionReportsStateWriteFailures(t *testing.T) {
+	db := servicetest.OpenIsoDB(t)
+	if err := db.AutoMigrate(&model.Effect{}); err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	q := effects.New(effects.Options{DB: db, Lease: time.Minute})
+	if err := q.Register(effects.KindPush, func(context.Context, effects.Effect) error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+	if err := q.Enqueue(ctx, effects.KindPush, "session:s1:final", map[string]string{"m": "卡"}); err != nil {
+		t.Fatal(err)
+	}
+	on := &atomic.Bool{}
+	on.Store(true)
+	if err := db.Callback().Delete().Before("gorm:delete").Register("test:statewrite-hostdiag", func(d *gorm.DB) {
+		if on.Load() {
+			d.AddError(errors.New("注入的写故障: database is locked"))
+		}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 2; i++ {
+		if err := db.Model(&model.Effect{}).Where("1 = 1").
+			UpdateColumn("not_before", time.Now().Add(-time.Second)).Error; err != nil {
+			t.Fatal(err)
+		}
+		if _, err := q.RunOnce(ctx, effects.KindPush, 1); err != nil {
+			t.Fatal(err)
+		}
+	}
+	svc := NewDiagSvc(db, "v")
+	svc.SetEffects(q)
+	push := effectsRow(t, svc.effectsSection(ctx), effects.KindPush)
+	if push["state_write_failures"].(int) != 2 {
+		t.Fatalf("记账写失败数应如实上报 2: %+v", push)
+	}
+	if e, _ := push["last_state_error"].(string); e == "" {
+		t.Fatalf("必须带最近一次记账失败原因: %+v", push)
+	}
+	if push["delivered"].(int) != 2 {
+		t.Fatalf("两次都送达了，delivered 必须是 2（送达与记账是两件事）: %+v", push)
+	}
+	if push["pending"].(int) != 1 {
+		t.Fatalf("删行没成 ⇒ 行还在，这正是下轮重跑的来源: %+v", push)
+	}
+	if push["consecutive_failures"].(int) != 0 || push["alerting"] != false {
+		t.Fatalf("记账写失败不得计入执行失败: %+v", push)
+	}
+
+	// 写恢复：计数清零（历史原因保留）。
+	on.Store(false)
+	if err := db.Model(&model.Effect{}).Where("1 = 1").
+		UpdateColumn("not_before", time.Now().Add(-time.Second)).Error; err != nil {
+		t.Fatal(err)
+	}
+	if _, err := q.RunOnce(ctx, effects.KindPush, 1); err != nil {
+		t.Fatal(err)
+	}
+	push = effectsRow(t, svc.effectsSection(ctx), effects.KindPush)
+	if push["state_write_failures"].(int) != 0 {
+		t.Fatalf("成功写后计数必须归零: %+v", push)
+	}
+	if e, _ := push["last_state_error"].(string); e == "" {
+		t.Fatalf("恢复后应保留最近一次原因（历史不是状态）: %+v", push)
+	}
+}

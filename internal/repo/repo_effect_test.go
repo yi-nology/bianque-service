@@ -276,14 +276,19 @@ func TestFinishEffectDeletes(t *testing.T) {
 // TestEffectStats 诊断面的三个数必须各归各位：积压、到期、死信不等于「总数」。
 func TestEffectStats(t *testing.T) {
 	db, ctx := repoFixture(t)
-	now := time.Now()
+	// 三条：一条到期、一条在途（未来）、一条死信。
 	if err := EnqueueEffect(ctx, db, "push", "due1", "p"); err != nil {
 		t.Fatal(err)
 	}
-	// 三条：一条到期、一条在途（未来）、一条死信。
 	if err := EnqueueEffect(ctx, db, "push", "later", "p"); err != nil {
 		t.Fatal(err)
 	}
+	// now 必须在**造完数据之后**取。EnqueueEffect 内部用自己的 time.Now() 盖 not_before，
+	// 先取 now 再入队，那条「到期」行的到期时刻会比 now 晚一点点 ⇒ due 判 0。
+	// 这层依赖平时被 SQLite 的时间精度掩盖（写入被截断成更早的值），负载高时随机变红
+	// ——2026-11-09 全量跑实测中过一次（due 应为 1，实得 0），当时机器上有 4 个
+	// 并发的 go test 在抢 CPU。
+	now := time.Now()
 	if err := db.Model(&model.Effect{}).Where("key = ?", "later").
 		UpdateColumn("not_before", now.Add(time.Hour)).Error; err != nil {
 		t.Fatal(err)

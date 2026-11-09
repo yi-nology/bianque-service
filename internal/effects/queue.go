@@ -40,7 +40,7 @@ type Alert struct {
 	// **空串是一个有意义的值**：认领失败（claim_failed）是队列级故障，此时连「有哪
 	// 些行到期」都读不出来，没有单条 key 可归因。消费方不该把空 key 当缺陷。
 	Key    string
-	Reason string // consecutive_failures | dead_letter | claim_failed
+	Reason string // consecutive_failures | dead_letter | claim_failed | state_write_failed
 	// Failures 连续失败次数：handler 连续失败时为该 streak，认领失败时为连续认领
 	// 失败次数，死信时为该条效果最终的 attempts。
 	Failures  int
@@ -60,6 +60,14 @@ const (
 	// effect_alert 事件面一无所知（诊断面上的 consecutive_failures 也会因为压根
 	// 没执行而一直为 0——**故障越严重，指标越正常**）。
 	AlertClaimFailed = "claim_failed"
+	// AlertStateWriteFailed 记账写失败：效果本身做完了，但「结果没写进库」
+	// （删行 / 记失败 / 延后 / 转死信 四个落库点任一失败）。
+	//
+	// 它既不是「效果失败」（handler 可能成功）也不是「认领失败」（库读得出来）：
+	// 库只写不进去时，队列的账本与真实状态开始分叉——成功的效果下轮会重跑
+	// （至少一次），失败的效果 attempts 不增长、永远到不了上限，转死信也可能
+	// 根本没转成。**账本坏了比单条效果坏了更该被看见**，因为它会让所有判断失真。
+	AlertStateWriteFailed = "state_write_failed"
 )
 
 // 缺省参数（Options 未填时生效）。刻意不做成 conf：这些是队列自身的运行学常量，
@@ -104,11 +112,18 @@ type KindHealth struct {
 	ClaimFailures  int
 	ClaimAlerting  bool
 	LastClaimError string
-	Delivered      int
-	Deferred       int
-	Parked         int
-	LastError      string
-	LastSuccessAt  time.Time
+	// StateWriteFailures 自上一次成功落库以来连续失败了几次（任何一次成功即清零）。
+	//
+	// 与上面两组都不同：它数的是「队列自己写不进库」，而前三组数的是「效果没做成」。
+	// 不设粘性 Alerting 位——「还坏着吗」这个问题在这里由**计数是否还在涨**回答，
+	// 而不是由一个没人会去清的布尔回答（空闲队列上那个布尔会成为永久的假状态）。
+	StateWriteFailures int
+	LastStateError     string
+	Delivered          int
+	Deferred           int
+	Parked             int
+	LastError          string
+	LastSuccessAt      time.Time
 }
 
 // Queue 统一副作用队列。
@@ -356,18 +371,24 @@ func (q *Queue) execute(ctx context.Context, spec Spec, h Handler, row model.Eff
 	e := Effect{ID: row.ID, Kind: row.Kind, Key: row.Key, Payload: row.Payload, Attempts: row.Attempts}
 	err := safeCall(ctx, h, e)
 	if err == nil {
-		if ferr := repo.FinishEffect(ctx, q.db, row.ID); ferr != nil {
+		ferr := repo.FinishEffect(ctx, q.db, row.ID)
+		if ferr != nil {
 			// 行没删掉 => 租约到期后会被重跑。如实记账：这是「至少一次」而非「恰一次」。
 			q.logf("[WARN] 副作用已完成但删行失败（下轮会重跑）: kind=%s key=%s err=%v", spec.Kind, row.Key, ferr)
 		}
+		q.stateWrite(spec.Kind, row.Key, ferr)
+		// delivered 照记：送达这件事**真的发生了**，失败的只是「把这件事记下来」。
+		// 两者混在一起就会得出「没送到」的假结论，而收件人明明已经收到了。
 		q.recordDelivered(spec.Kind)
 		return
 	}
 	if d, ok := IsLater(err); ok {
 		// 延后：只推后到期时刻。**不写 last_error、不动 attempts**（方案判据 3）。
-		if derr := repo.DeferEffect(ctx, q.db, row.ID, q.now().Add(d)); derr != nil {
+		derr := repo.DeferEffect(ctx, q.db, row.ID, q.now().Add(d))
+		if derr != nil {
 			q.logf("[WARN] 副作用延后落库失败（租约到期后会重试）: kind=%s key=%s err=%v", spec.Kind, row.Key, derr)
 		}
+		q.stateWrite(spec.Kind, row.Key, derr)
 		q.recordDeferred(spec.Kind)
 		return
 	}
@@ -379,17 +400,27 @@ func (q *Queue) governFailure(ctx context.Context, spec Spec, row model.Effect, 
 	msg := err.Error()
 	attempts := row.Attempts + 1
 	if attempts >= spec.MaxAttempts {
-		if perr := repo.ParkEffect(ctx, q.db, row.ID, msg); perr != nil {
+		perr := repo.ParkEffect(ctx, q.db, row.ID, msg)
+		if perr != nil {
+			// 没落库就**不许宣称死信**。parked 计数与 dead_letter 事件都是「已永久放弃」
+			// 的陈述，而这一行在下一个租约到期后照样会被重试——谎报会让排障停在错误
+			// 结论上（运维照着事件把这条件当已放弃处理，而它其实还在跑）。
+			// 代价是「这次没记成」：下一轮会再试转死信，成功那一次才发事件。
 			q.logf("[WARN] 副作用转死信失败（下轮会再试）: kind=%s key=%s err=%v", spec.Kind, row.Key, perr)
+			q.stateWrite(spec.Kind, row.Key, perr)
+			return
 		}
+		q.stateWrite(spec.Kind, row.Key, nil)
 		parked := q.recordParked(spec.Kind, msg)
 		q.alert(Alert{Kind: spec.Kind, Key: row.Key, Reason: AlertDeadLetter, Failures: attempts, Parked: parked, LastError: msg})
 		return
 	}
 	next := q.now().Add(Backoff(spec, attempts))
-	if ferr := repo.FailEffect(ctx, q.db, row.ID, next, msg); ferr != nil {
+	ferr := repo.FailEffect(ctx, q.db, row.ID, next, msg)
+	if ferr != nil {
 		q.logf("[WARN] 副作用失败落库失败: kind=%s key=%s err=%v", spec.Kind, row.Key, ferr)
 	}
+	q.stateWrite(spec.Kind, row.Key, ferr)
 	streak := q.recordFailure(spec.Kind, msg)
 	if streak >= q.alertAfter && streak == q.alertAfter {
 		q.alert(Alert{Kind: spec.Kind, Key: row.Key, Reason: AlertConsecutiveFailures, Failures: streak, LastError: msg})
@@ -434,6 +465,31 @@ func (q *Queue) claimSucceeded(kind string) {
 	st.ClaimFailures = 0
 	st.ClaimAlerting = false
 	q.mu.Unlock()
+}
+
+// stateWrite 一次记账写的结局：成功清零，失败计数（连续达阈值告警一次）。
+//
+// **日志刻意留在调用点**：只有那里知道这次失败的具体后果（「下轮会重跑」还是
+// 「租约到期后会重试」还是「下轮会再试转死信」），泛化到一处就丢了这些差别。
+//
+// 不设粘性 Alerting 位（与 claimFailed 不同）：这里没有「一直坏着」的可靠判据——
+// 队列空闲时压根没有写操作可失败，一个布尔会在恢复后永远亮着，成为假状态。
+// 「还坏着吗」由计数是否还在涨回答，这条口径写在 KindHealth.StateWriteFailures。
+func (q *Queue) stateWrite(kind, key string, err error) {
+	q.mu.Lock()
+	st := q.state(kind)
+	if err == nil {
+		st.StateWriteFailures = 0
+		q.mu.Unlock()
+		return
+	}
+	st.StateWriteFailures++
+	st.LastStateError = err.Error()
+	streak := st.StateWriteFailures
+	q.mu.Unlock()
+	if streak >= q.alertAfter && streak == q.alertAfter {
+		q.alert(Alert{Kind: kind, Key: key, Reason: AlertStateWriteFailed, Failures: streak, LastError: err.Error()})
+	}
 }
 
 // safeCall 执行 handler 并收编 panic：一条 handler 的 panic 不许打死整个队列。
@@ -524,6 +580,8 @@ func (q *Queue) Health() []KindHealth {
 			row.ClaimFailures = st.ClaimFailures
 			row.ClaimAlerting = st.ClaimAlerting
 			row.LastClaimError = st.LastClaimError
+			row.StateWriteFailures = st.StateWriteFailures
+			row.LastStateError = st.LastStateError
 			row.Delivered = st.Delivered
 			row.Deferred = st.Deferred
 			row.Parked = st.Parked

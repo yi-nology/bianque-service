@@ -157,6 +157,22 @@ func TestEffectAlertClaimFailedLandsAsEvent(t *testing.T) {
 	}
 }
 
+// TestEffectAlertStateWriteFailed 记账写失败=队列账本坏了：error 档，且必须带得住
+// 是哪一条效果（与认领失败不同——那时读不出行，这里明确知道 key）。
+func TestEffectAlertStateWriteFailed(t *testing.T) {
+	ev := effectAlertEvent(effects.Alert{Kind: effects.KindPush, Key: "session:s1:final",
+		Reason: effects.AlertStateWriteFailed, Failures: 3, LastError: "database is locked"})
+	if ev.Type != events.KindEffectAlert || ev.Level != events.LevelError {
+		t.Fatalf("记账写失败应为 error 档（账本坏了会让后续判断全失真）: %s/%s", ev.Type, ev.Level)
+	}
+	if ev.Payload["reason"] != effects.AlertStateWriteFailed {
+		t.Fatalf("原因码必须原样进载荷: %+v", ev.Payload)
+	}
+	if ev.Payload["key"] != "session:s1:final" {
+		t.Fatalf("记账写失败知道是哪条效果，key 不许丢: %+v", ev.Payload)
+	}
+}
+
 // TestEffectAlerterEmitsOnQueueAlert 端到端：队列告警 → 装配闭包 → 事件行。
 //
 // 上一条直接调闭包只能证明闭包本身对；这条从**队列**出发，证明 OnAlert 接的确实是

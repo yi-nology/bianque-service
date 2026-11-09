@@ -72,6 +72,11 @@ func effectAlertEvent(a effects.Alert) events.Event {
 		// 死信=这条效果被彻底放弃（报告卡永远发不出去），不能和「抖了三次自己好了」
 		// 混在同一个视觉档位。
 		lvl = events.LevelError
+	case effects.AlertStateWriteFailed:
+		// 记账写失败=效果做完了但结果没写进库：成功的效果下轮会重跑（至少一次），
+		// 失败的效果 attempts 不增长、永远到不了上限。**账本坏了比单条效果坏了更该
+		// 被看见**——它会让所有后续判断失真，所以与死信/认领失败同档。
+		lvl = events.LevelError
 	case effects.AlertClaimFailed:
 		// 认领失败=这一类的 worker 连试都试不了（库读不出来）：没有 attempts、没有
 		// 退避、也没有单条 key 归因。它丢的不是一张卡而是整类卡，与死信同档——而它

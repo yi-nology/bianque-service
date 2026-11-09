@@ -6,7 +6,7 @@
 > 生成器：`internal/tooling/configref`（AST 读取声明处注释，故说明与代码同源）。
 > 未在此列出的键**会被拒载**（顶层配置严格模式：未知键启动即失败）。
 
-共 236 个配置键。
+共 237 个配置键。
 
 ## access_log
 
@@ -183,6 +183,7 @@
 | 键 | 类型 | 说明 |
 |---|---|---|
 | `generalist.iterative_explore` | `bool` |  |
+| `generalist.max_concurrent_spawns` | `int` | MaxConcurrentSpawns 全局 spawn 并发容量上限（批次五百五十）：跨会话合计 在跑的子任务数硬上限（dispatch_explore 每次调用起 3 路并行 + dispatch_agent 单派 1 路，无此闸则总量随会话数**无界**——每个子任务是完整 LLM 会话， 无界并发直接放大成无界模型并发与配额消耗）。 0=缺省 8（与 dsh maxActiveSubagents 同款）；负值=不限（兼容旧行为，慎用）。 语义=**准入不排队**：满即拒（报错文本自带成因与处置），不阻塞等待—— 排队会把「容量已满」变成「任务卡住」，用户无从分辨。 |
 | `generalist.max_explore_rounds` | `int` |  |
 
 ## identity_guard

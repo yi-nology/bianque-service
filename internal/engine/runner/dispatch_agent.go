@@ -51,6 +51,14 @@ func (r *Runner) DispatchAgent(ctx context.Context, sessionID, caller, host, clu
 	}
 	cctx, cancel := context.WithTimeout(ctx, dispatchAgentTimeout)
 	defer cancel()
+	// ⭐ 全局并发容量闸（批次五百五十）：准入**不排队**——满即拒（立即报错，
+	//   不阻塞等待）。单派面是「单次调用 1 路」，但多会话并发时各调各的 ⇒
+	//   跨调用总量仍需硬上限（否则与 explore 面合起来无界）。
+	cap := r.spawnCapacityState()
+	if !cap.acquire(cctx) {
+		return "", spawnCapacityDeniedError(int(cap.limit), "single")
+	}
+	defer cap.release()
 	// 生命周期事件（批次二百四十一 笼子四补位）：校验全过=真实发生的派工才成对发
 	// started/finished，spawn_id 配对；父环节经 ctx 归属，前端进行式卡数据源。
 	rep, err := r.runSpawned(cctx, sessionID, target, "single", instruction, "", host, cluster)

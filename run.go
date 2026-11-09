@@ -82,7 +82,24 @@ func buildRunner(reg *agents.Registry, pool *agentkitmcp.Pool, models *llm.Model
 		WithMemoryRecall(memoryRecall).                                                                                                // 批次八十：分层记忆召回（nil=未装配；db 闭包组合根注入保依赖方向）
 		WithExtraBody(cfg.LLM.ThinkingExtraBody, cfg.LLM.FastExtraBody).                                                               // 批次二百五十八：per-request extra_body（conf llm.*_extra_body；nil/空=零注入）
 		WithAudit(policyGate, auditEmit).
-		WithNoWaitGuard(noWaitEmit) // 方案 §5.4：路由角色阻塞等待闸（阈值为常量，作用域=agents.IsRoutingSlug）
+		WithSpawnCapacity(spawnCapacityLimit(cfg)). // 批次五百五十：spawn 全局并发容量闸（0=缺省 8；负=不限）
+		WithNoWaitGuard(noWaitEmit)                 // 方案 §5.4：路由角色阻塞等待闸（阈值为常量，作用域=agents.IsRoutingSlug）
+}
+
+// spawnCapacityLimit 从配置解析 spawn 全局并发容量上限（批次五百五十）。
+//
+// 口径：conf generalist.max_concurrent_spawns
+//
+//	0  = 缺省（8，与 dsh maxActiveSubagents 同款）⇒ 交回 0，让 runner 走缺省；
+//	<0 = 不限（显式豁免，兼容旧行为）；
+//	>0 = 硬上限（满即拒，准入不排队）。
+//
+// ⚠️ 缺省**保留闸**（8）而不是缺省不限：无界并发是缺陷面而非特性。
+func spawnCapacityLimit(cfg *conf.Config) int {
+	if cfg == nil {
+		return 0
+	}
+	return cfg.Generalist.MaxConcurrentSpawns
 }
 
 // serverBudgets 提取 per-server 输出预算覆盖（0=跟全局不进表；负=该 server 关预算）。

@@ -121,6 +121,7 @@ type Runner struct {
 	artifactsBudget int                                                        // 上游产物注入视图总预算字节（批次一百二十七；0=未配置用缺省 120KB，负=不限）
 	memoryRecall    func(sessionID, host, cluster string) string               // 分层记忆召回（批次八十；批次一百一十五加 sessionID 首参——组合根按会话团队上下文分层召回；nil=未装配）
 	spawnSink       SpawnEventSink                                             // spawn 生命周期事件出口（批次二百四十一 R4 笼子四；nil=静默，与 usageSink 同注法）
+	spawnCapacity   *spawnCapacityState                                        // spawn 全局并发容量闸（批次五百五十；nil=未装配，由 spawnCapacityState() 补缺省上限 8）
 	// thinkingExtra/fastExtra per-request 请求体扩展映射（批次二百五十八，conf
 	// llm.thinking_extra_body/fast_extra_body；nil/空=零注入，思考档维持换链实现）。
 	thinkingExtra map[string]any

@@ -69,6 +69,15 @@ func (r *Runner) DispatchExplore(ctx context.Context, sessionID, host, cluster s
 			defer wg.Done()
 			cctx, cancel := context.WithTimeout(ctx, exploreTimeout)
 			defer cancel()
+			// ⭐ 全局并发容量闸（批次五百五十）：准入**不排队**——满即拒，
+			//   不阻塞等待（排队会把「容量已满」变成「任务卡住」，用户无从分辨）。
+			//   拒绝按「该路勘探失败」如实呈现（与既有的部分失败语义一致：
+			//   全部失败才回错，部分失败以「勘探失败」行如实呈现）。
+			if !r.spawnCapacityState().acquire(cctx) {
+				findings[i] = exploreFinding{aspect: aspect, text: fmt.Sprintf("（勘探失败：%v）", spawnCapacityDeniedError(int(r.spawnCapacityState().limit), "explore"))}
+				return
+			}
+			defer r.spawnCapacityState().release()
 			// 生命周期事件（批次二百四十一 笼子四补位）：每路勘探各一对 started/finished，
 			// 前端按 spawn_id 配对进行式卡（与 dispatch_agent 同契约，mode=explore）。
 			rep, err := r.runSpawned(cctx, sessionID, "platform/explore", "explore",

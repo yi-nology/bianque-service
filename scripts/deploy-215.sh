@@ -49,7 +49,13 @@ else
   SSH="ssh -o ConnectTimeout=${CONN_TIMEOUT} ${REMOTE}"
   # RSYNC_RSH 环境变量携带 ssh 参数（-e 拼多参数会被 rsync 当源路径，实弹在案）
   export RSYNC_RSH="ssh -o ConnectTimeout=${CONN_TIMEOUT}"
-  EFFECTIVE_JUMP="$(ssh -G -o ConnectTimeout=1 ${REMOTE} 2>/dev/null | awk '/^proxyjump /{print $2; exit}')"
+    # NOTE two traps in this line (2026-11-09 live: the gate stub run made the script exit 255 with ZERO output):
+  #   (1) awk with exit is a hit-and-exit consumer => it can SIGPIPE(141) the upstream ssh
+  #       => under pipefail the whole pipeline fails => set -e kills the script SILENTLY (no output).
+  #       Fix = drop the awk exit (let it read all input).
+  #   (2) ssh -G failing on its own (config parse error) must not kill the deploy script
+  #       either => fall back to a `|| true`-style guard and record an empty jump.
+  EFFECTIVE_JUMP="$(ssh -G -o ConnectTimeout=1 ${REMOTE} 2>/dev/null | awk '/^proxyjump /{print $2}')" || EFFECTIVE_JUMP=""
   echo "── 跳板：${EFFECTIVE_JUMP:-（无，直连）}（连接超时 ${CONN_TIMEOUT}s；来自 BQ_DEPLOY_JUMP 或 ssh config）"
 fi
 
@@ -65,6 +71,110 @@ done
 cd "${ROOT}"
 VER="$(git rev-parse --short HEAD)"
 echo "── 部署版本 ${VER}（模式: ${MODE}）"
+
+# ── 连通性预检（批次五百四十九）──
+# 目标不可达是发版**前**就能知道的事。此前脚本先花约 5 分钟交叉编译（+ 控制台构建），
+# 才在**第一步远端备份**处失败 ⇒ 白烧构建窗口；且失败只有一句
+# "Connection timed out during banner exchange"（读者无从分辨是跳板/目标/握手/认证
+# 四种成因中的哪一种，而它们的修法完全不同）。
+#
+# 形态纪律：这里只做**取样**（各阶段探测的执行），**判定**（什么算通过、什么成因）
+# 在 scripts/lib/deploy-preflight.sh（纯函数）——与 check-deploy-preflight.sh 同一入口，
+# 生产代码与门禁走同一条判定路径（复制的判定会随脚本漂移）。
+#
+# 三段取样：
+#   ① 跳板可达：ssh 到跳板跑一条空命令（结构判据＝退出码）
+#   ② 目标 22 端口（**跳板视角**）：在跳板上做纯 TCP connect（bash /dev/tcp）——
+#      为什么必须跳板视角：本机所在网段**没有** 10.44 段的路由（直连必超时），
+#      从本机探端口得到的是**假阴性**；真实可达性只存在于「跳板 → 目标」这一跳。
+#      用纯 TCP connect（不读 sshd banner）⇒ 「握手慢」与「端口不通」可分辨。
+#   ③ ssh 握手：用与发版**完全相同**的 ssh 参数跑一次真连接（分类靠 OpenSSH 稳定诊断）
+#
+# ⚠️ 取样失败**不等于**不通：探针不可用（跳板无 bash / 本机无 nc）⇒ 记 na，
+#    绝不硬编成因（na 时判定面不得断言任何「已通」的事实）。
+PREFLIGHT_TIMEOUT="${BQ_DEPLOY_PREFLIGHT_TIMEOUT:-8}"
+PREFLIGHT_JUMP="${JUMP:-${EFFECTIVE_JUMP:-}}"
+# ⚠️ ssh -G 输出的 proxyjump 形如 root@[100.64.0.6]（方括号是 ssh 的展示形式）——
+#    直接当 ssh 目标会「Could not resolve hostname [100.64.0.6]」（实弹）⇒ 剥掉。
+PREFLIGHT_JUMP="${PREFLIGHT_JUMP//[/}"
+PREFLIGHT_JUMP="${PREFLIGHT_JUMP//]/}"
+PREFLIGHT_TARGET="${REMOTE##*@}"
+# 目标端口：REMOTE 形态 user@host 或 user@host:port（缺省 22）。
+PREFLIGHT_PORT="22"
+case "${PREFLIGHT_TARGET}" in
+  *:*) PREFLIGHT_PORT="${PREFLIGHT_TARGET##*:}"; PREFLIGHT_TARGET="${PREFLIGHT_TARGET%%:*}" ;;
+esac
+# 跳板链（ProxyJump 可能是 a,b 形态）：链式跳板无法用单跳语义判定 ⇒ 记 na，
+# 交由第三段 ssh 握手的真实诊断归因（不硬编成因）。
+PREFLIGHT_CHAIN=0
+case "${PREFLIGHT_JUMP}" in *,*) PREFLIGHT_CHAIN=1 ;; esac
+PROBE_SSH="ssh -o BatchMode=yes ${SSH#ssh }"
+
+preflight_jump_state() {
+  local st="na"
+  # ⚠️ 不用 `[ cond ] && { ...; return; }` 短路写法：set -e 下整个 AND 列表返回非零
+  #    会让脚本提前退出（实弹：门禁 ⑮ 的 stub 跑批在预检段就死了，误判成「预检拦下」）。
+  if [ "${PREFLIGHT_CHAIN}" = "1" ]; then
+    echo na; return 0
+  fi
+  if [ -z "${PREFLIGHT_JUMP}" ]; then
+    echo na; return 0
+  fi
+  if ssh -o BatchMode=yes -o ConnectTimeout="${CONN_TIMEOUT}" "${PREFLIGHT_JUMP}" true >/dev/null 2>&1; then
+    st=ok
+  else
+    st=fail
+  fi
+  echo "${st}"
+}
+
+preflight_tcp_state() {
+  local st="na" rc=0
+  if [ "${PREFLIGHT_CHAIN}" = "1" ]; then
+    echo na; return 0
+  fi
+  if [ -n "${PREFLIGHT_JUMP}" ]; then
+    # 跳板侧纯 TCP connect：退出码 0=连通；124=超时（丢包/防火墙）；1=拒绝（主机在、
+    # 22 没监听）；127 等=探针不可用（跳板没 timeout/bash）⇒ na。
+    ssh -o BatchMode=yes -o ConnectTimeout="${CONN_TIMEOUT}" "${PREFLIGHT_JUMP}" \
+      "timeout ${PREFLIGHT_TIMEOUT} bash -c 'exec 3<>/dev/tcp/${PREFLIGHT_TARGET}/${PREFLIGHT_PORT}'" >/dev/null 2>&1 || rc=$?
+    case "${rc}" in
+      0) st=ok ;;
+      1|124) st=fail ;;
+      *) st=na ;;
+    esac
+  else
+    # 无跳板 ⇒ 本机视角（nc -z：0=通；非 0=不通；无 nc ⇒ na）
+    if command -v nc >/dev/null 2>&1; then
+      if nc -z -w "${PREFLIGHT_TIMEOUT}" "${PREFLIGHT_TARGET}" "${PREFLIGHT_PORT}" >/dev/null 2>&1; then
+        st=ok
+      else
+        st=fail
+      fi
+    fi
+  fi
+  echo "${st}"
+}
+
+echo "── 连通性预检（跳板 / 目标 22 / ssh 握手）"
+_pre_jump="$(preflight_jump_state)"
+_pre_tcp="$(preflight_tcp_state)"
+_pre_ssh="na"
+_pre_raw=""
+if [ "${_pre_jump}" != "fail" ] && [ "${_pre_tcp}" != "fail" ]; then
+  # 前两段通了才值得做真握手（前两段已失败时握手只会重复报同一个错、白等一个超时）
+  if _pre_raw="$(${PROBE_SSH} "true" 2>&1)"; then
+    _pre_ssh=ok
+  else
+    _pre_ssh=fail
+  fi
+fi
+# shellcheck source=scripts/lib/deploy-preflight.sh
+source "${ROOT}/scripts/lib/deploy-preflight.sh"
+if ! deploy_preflight_verdict "${_pre_jump}" "${_pre_tcp}" "${_pre_ssh}" "${_pre_raw}"; then
+  echo "❌ 连通性预检未通过——发版中止，未对服务器做任何改动" >&2
+  exit 1
+fi
 
 # ── 发版静默窗（批次二百八十四）──
 # 杀旧起新前等待在途轮收敛：running 会话清零（或超时）再动容器——硬杀在途轮次是

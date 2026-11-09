@@ -18,7 +18,7 @@ BQ_TOOLS_BIN ?= $(CURDIR)/tools/dist/bianque-tools
 # cover-gate 覆盖率阈值（internal/ 业务代码；生成层 biz/ 与 main.go 装配不计）。
 COV_MIN  := 58
 
-.PHONY: run build build-console console-build idl-gen ts-gen vet fmt-check lint test race cover cover-gate pack-lint doctor tools-dist web-test e2e eval-golden release-standalone architecture-check probe-check alert-metrics-check scheduler-pkg-check api-body-types-check ledger-sections-check makefile-refs-check ci-gate-parity-check ci-modes-check shell-var-boundary-check doctor-env-check deploy-gate-check config-ref-check config-check vuln pkgcov-check pkgcov-baseline prompt-surface-check web-lint ci-verify ci-static ci-web ci-go-test ci-deps verify check clean
+.PHONY: run build build-console console-build idl-gen ts-gen vet fmt-check lint test race cover cover-gate pack-lint doctor tools-dist web-test e2e eval-golden release-standalone architecture-check probe-check alert-metrics-check scheduler-pkg-check api-body-types-check ledger-sections-check makefile-refs-check ci-gate-parity-check ci-modes-check shell-var-boundary-check doctor-env-check deploy-gate-check deploy-preflight-check config-ref-check config-check vuln pkgcov-check pkgcov-baseline prompt-surface-check web-lint ci-verify ci-static ci-web ci-go-test ci-deps verify check clean
 
 run: ## 本地启动（standalone，默认 -env local；工具面缺 tools/dist 产物时告警降级，make tools-dist 构建）
 	$(EXPORT) BQ_TOOLS_BIN='$(BQ_TOOLS_BIN)' go run . -env $(ENV)
@@ -82,6 +82,9 @@ doctor-env-check: ## doctor 运行期解析门禁（doctor 传给子进程的 BQ
 deploy-gate-check: ## 部署后健康闸判定面门禁（deploy-215.sh 的「验过了」必须为真——防发版假绿）
 	@$(EXPORT) bash scripts/check-deploy-gate.sh
 
+deploy-preflight-check: ## 发版连通性预检判定面门禁（目标不可达要在**编译前**就拦下并归因——防白烧构建窗口 + 防「发了一半」误判）
+	@$(EXPORT) bash scripts/check-deploy-preflight.sh
+
 web-lint: ## 前端静态检查（eslint；package.json 早有 lint 脚本，但此前**无门禁调用它**——已提交文件里的未用变量错误因此长期无人拦）
 	@cd web && { [ -d node_modules ] || { echo "web/node_modules 未安装：cd web && pnpm install"; exit 1; }; } && pnpm lint
 
@@ -112,6 +115,7 @@ web-lint: ## 前端静态检查（eslint；package.json 早有 lint 脚本，但
 # Go 测试（慢）/ 依赖漏洞（需 govulncheck）。
 ci-static: fmt-check vet architecture-check api-body-types-check \
 	ledger-sections-check makefile-refs-check doctor-env-check deploy-gate-check \
+	deploy-preflight-check \
 	tenant-check rbac-check guard-check probe-check alert-metrics-check \
 	scheduler-pkg-check config-ref-check config-check pack-lint event-check write-owner-check \
 	prompt-surface-check ci-gate-parity-check shell-var-boundary-check ci-modes-check ## 静态与结构类门禁（只需 Go 工具链；秒级）

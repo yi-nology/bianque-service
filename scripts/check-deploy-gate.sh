@@ -273,6 +273,14 @@ cat > "$STUB/bin/rsync" <<'STUBEOF'
 echo "rsync $*" >> "$STUB_LOG"
 exit 0
 STUBEOF
+cat > "$STUB/bin/nc" <<'STUBEOF'
+#!/usr/bin/env bash
+echo "nc $*" >> "$STUB_LOG"
+# NOTE: the connectivity preflight (batch 549) probes the target TCP port via nc.
+# This stub models a REACHABLE target, so nc must succeed -- otherwise the preflight
+# blocks the rsync path and this gate can no longer observe what it is meant to observe.
+exit 0
+STUBEOF
 cat > "$STUB/bin/docker" <<'STUBEOF'
 #!/usr/bin/env bash
 echo "docker $*" >> "$STUB_LOG"

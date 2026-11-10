@@ -59,6 +59,11 @@ docs/ 各 spec；本文件只收「代理容易踩」的硬纪律。
   cwd 才走内嵌源）+ go build」。直接改 seed 会在下次同步被覆盖。平台代码**不上
   GitHub 任何形态**（主仓 origin=Forgejo git.enjoye.top/enjoydream/bianque，git push
   直达；hub 仓 main 仅限内容资产）。
+- **OSS 出口例外（批次五百五十一）**：开源出口单源=github.com/tuxbuddy/bianque，**仅经
+  oss-sync 同步器导出**（策略单源=仓根 oss-sync-policy.yaml + internal/tooling/ossync；
+  只 commit 不 push），**禁直推 GitHub 任何形态**——直推绕过禁词门禁与管辖面。公开侧自有件
+  源单=deploy/oss/（策略排除，永不导出）；公仓 CI 用同一 policy 跑 verify-only 复验；
+  公开仓创建与 push=用户显式外向动作。此例外只适用于 tuxbuddy/bianque。
 - **hub 13 包 vs 内嵌 seed 6 包：这是设计，不是缺口（2026-10-20 核实）**：
   hub 有 13 包（chain-starter/cicd-ops/db-ops/docker-ops/gitlab-ops/k8s-ops/
   mw-ops/n8n-ops/nginx-ops/obs-ops/oo-devops/os-basics/web-ops），而内嵌

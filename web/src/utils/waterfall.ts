@@ -5,8 +5,8 @@
 // 批次五百五十六 P3-b task-4c1：**派生函数实现体已搬入投影层**
 //（runtime/projections/waterfall.ts）。此处保留数据常量与同名转调壳 ⇒ 调用点零改动；
 // 等价性判据 = runtime/projections/waterfall.golden.json（搬迁前旧实现固化的输出快照）。
-export const WF_DENSITY_BUCKETS = 60;
-export const WF_LANES_MAX = 16; // 章回上限沿用二百二十七纪律（超出注记「其余 N 章」）
+// 数据常量 WF_DENSITY_BUCKETS/WF_LANES_MAX 定义已随派生函数迁入投影层；此处 re-export 保持对外路径不变。
+export { WF_DENSITY_BUCKETS, WF_LANES_MAX } from '../runtime/projections/waterfall';
 
 export {
   buildWaterfall,

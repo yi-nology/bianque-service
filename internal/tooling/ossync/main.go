@@ -27,10 +27,6 @@ func run() int {
 		return 1
 	}
 	src := *source
-	if err := guardSelfSync(src, *publicRepo, pol); err != nil {
-		fmt.Fprintln(os.Stderr, "ossync:", err)
-		return 1
-	}
 	tree, err := Export(src, pol)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "ossync: export:", err)
@@ -47,6 +43,10 @@ func run() int {
 	}
 	if *publicRepo == "" {
 		fmt.Fprintln(os.Stderr, "ossync: --public-repo required for sync mode")
+		return 1
+	}
+	if err := guardSelfSync(src, *publicRepo, pol); err != nil {
+		fmt.Fprintln(os.Stderr, "ossync:", err)
 		return 1
 	}
 	sha := gitOut(src, "rev-parse", "--short", "HEAD")

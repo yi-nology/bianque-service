@@ -1,0 +1,126 @@
+{
+  "tree": [
+    {
+      "node": {
+        "step": {
+          "id": 1,
+          "seq": 1,
+          "status": "succeeded",
+          "agent_slug": "obs",
+          "parent_step_id": 0
+        },
+        "running": false,
+        "observations": [
+          {
+            "type": "thought",
+            "agent": "obs",
+            "text": "想了一下"
+          }
+        ],
+        "usage": {
+          "prompt": 10,
+          "completion": 5,
+          "calls": 1
+        }
+      },
+      "children": [
+        {
+          "node": {
+            "step": {
+              "id": 2,
+              "seq": 2,
+              "status": "succeeded",
+              "agent_slug": "plan",
+              "parent_step_id": 1
+            },
+            "running": false,
+            "observations": []
+          },
+          "children": []
+        },
+        {
+          "node": {
+            "step": {
+              "id": 4,
+              "seq": 4,
+              "status": "running",
+              "agent_slug": "act",
+              "parent_step_id": 1
+            },
+            "running": true,
+            "observations": [
+              {
+                "type": "tool-call",
+                "agent": "act",
+                "tool": "run_shell",
+                "args": "{\"cmd\":\"df -h\"}"
+              },
+              {
+                "type": "reply",
+                "agent": "act",
+                "text": "中间答复"
+              }
+            ]
+          },
+          "children": []
+        }
+      ]
+    },
+    {
+      "node": {
+        "step": {
+          "id": 3,
+          "seq": 3,
+          "status": "succeeded",
+          "agent_slug": "x",
+          "parent_step_id": 999
+        },
+        "running": false,
+        "observations": []
+      },
+      "children": []
+    }
+  ],
+  "find": {
+    "texts": [
+      "帮我巡检",
+      "预算余量 80%",
+      "obs  想了一下",
+      "plan ",
+      "act  run_shell {\"cmd\":\"df -h\"} 中间答复",
+      "x ",
+      "尾报"
+    ],
+    "ctxCount": 2,
+    "stepIdx": [
+      [
+        1,
+        2
+      ],
+      [
+        2,
+        3
+      ],
+      [
+        4,
+        4
+      ],
+      [
+        3,
+        5
+      ]
+    ],
+    "tailIdx": 6
+  },
+  "ctx": [
+    {
+      "kind": "user-msg",
+      "text": "帮我巡检",
+      "queued": false,
+      "consumed": true,
+      "takeover": false,
+      "dropped": false,
+      "removed": false
+    }
+  ]
+}

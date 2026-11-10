@@ -1,11 +1,13 @@
-// 等价性测试（批次五百五十六 P3-b）：钉住「steps 投影转调版 ⇔ utils/stepTree.ts 旧实现」。
-// 夹具刻意非空且多形态：父子环节、孤儿环节（parent 缺失）、乱序 seq（考排序）、
-// running 态（考 running 标记）、llm_usage（考用量归附）、reasoning/tool_call/text
-// 观测（考 obsFromEvent 归附）、未知 step_id 事件（考孤儿观测跳过）、非空 ctx+tailText
-// （考文本索引全链路）。空数组断言是恒绿假测试，本仓已记录的失败模式，此处不用。
+// 金标准等价性测试（批次五百五十六 P3-b）：钉住「steps 投影实现体搬迁 ⇔ 搬迁前行为」。
+//
+// 为什么不是「新旧实现对比」：实现体已搬进本目录，旧文件 utils/stepTree.ts 只剩
+// 转调壳 ⇒ 「旧实现」不再存在，逐条对比无从谈起。判据改为**冻结输出快照**：
+// steps.golden.json 由**搬迁前**的旧实现（utils/stepTree.ts）对下方夹具生成，一次性
+// 固化；任何输出差异都判红——这就是「行为等价」在搬迁后的可执行形态。
+// ⚠️ 改本文件实现或夹具 ⇒ 快照必须人工复核后更新（差异即回归，不得静默刷新）。
 import { describe, expect, it } from 'vitest';
-import { stepTree, treeFindIndex } from './steps';
-import { buildStepTree, buildTreeFind } from '../../utils/stepTree';
+import { stepTree, treeFindIndex, treeContextOf } from './steps';
+import golden from './steps.golden.json';
 import type { StepView } from '../../types/api';
 import type { TimelineItem, WireEvent } from '../../types/domain';
 
@@ -25,17 +27,17 @@ const events = [
   { id: 5, type: 'reasoning', level: 'info', session_id: 's', occurred_at: '', step_id: 404, payload: { text: '孤儿观测' } }, // step 404 不存在 → 跳过
 ] as unknown as WireEvent[];
 
-// buildTreeFind 的 ctx（时间线条目）：非空，考文本索引头部 + 深度优先树序 + 尾报。
+// treeFindIndex 的 ctx（时间线条目）：非空，考文本索引头部 + 深度优先树序 + 尾报。
 const ctx = [
   { kind: 'user-msg', text: '帮我巡检', queued: false, consumed: true, takeover: false, dropped: false, removed: false },
   { kind: 'notice', level: 'info', text: '预算余量 80%', subtle: false },
 ] as unknown as TimelineItem[];
 
-describe('stepTree 与旧 buildStepTree 等价', () => {
-  it('同一输入 ⇒ 结构等价', () => {
-    const old = buildStepTree(steps, events);
-    const neu = stepTree(steps, events);
-    expect(JSON.stringify(neu)).toBe(JSON.stringify(old));
+describe('stepTree 输出等价（对照搬迁前金标准）', () => {
+  it('同一输入 ⇒ 与搬迁前快照逐字等价', () => {
+    const roots = stepTree(steps, events);
+    expect(roots).toEqual(golden.tree);
+    expect(JSON.stringify(roots)).toBe(JSON.stringify(golden.tree)); // 键序/undefined 也不漂移
   });
   it('输出确实非平凡：乱序 seq 被排序、孤儿提升为根、观测/用量归附、running 标记', () => {
     const roots = stepTree(steps, events);
@@ -57,15 +59,13 @@ describe('stepTree 与旧 buildStepTree 等价', () => {
   });
 });
 
-describe('treeFindIndex 与旧 buildTreeFind 等价', () => {
-  it('同一输入 ⇒ 索引等价（含非空 ctx 与尾报）', () => {
-    const roots = buildStepTree(steps, events);
-    const old = buildTreeFind(ctx, roots, '尾报');
-    const neu = treeFindIndex(ctx, stepTree(steps, events), '尾报');
-    expect(neu.texts).toEqual(old.texts);
-    expect(neu.ctxCount).toBe(old.ctxCount);
-    expect(neu.tailIdx).toBe(old.tailIdx);
-    expect([...neu.stepIdx.entries()]).toEqual([...old.stepIdx.entries()]);
+describe('treeFindIndex 输出等价（对照搬迁前金标准）', () => {
+  it('同一输入 ⇒ 文本索引与快照等价（含非空 ctx 与尾报）', () => {
+    const idx = treeFindIndex(ctx, stepTree(steps, events), '尾报');
+    expect(idx.texts).toEqual(golden.find.texts);
+    expect(idx.ctxCount).toBe(golden.find.ctxCount);
+    expect(idx.tailIdx).toBe(golden.find.tailIdx);
+    expect([...idx.stepIdx.entries()]).toEqual(golden.find.stepIdx);
   });
   it('索引形态自证非平凡：ctx 在前、深度优先、尾报居末', () => {
     const idx = treeFindIndex(ctx, stepTree(steps, events), '尾报');
@@ -79,5 +79,11 @@ describe('treeFindIndex 与旧 buildTreeFind 等价', () => {
   it('无尾报时 tailIdx = -1', () => {
     const idx = treeFindIndex([], stepTree(steps, events));
     expect(idx.tailIdx).toBe(-1);
+  });
+});
+
+describe('treeContextOf 输出等价（对照搬迁前金标准）', () => {
+  it('同一输入 ⇒ 上下文头与快照等价（notice 被过滤，user-msg 保留）', () => {
+    expect(treeContextOf(ctx)).toEqual(golden.ctx);
   });
 });

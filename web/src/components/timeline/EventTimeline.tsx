@@ -18,7 +18,7 @@ import { collectChartsFromSteps, currentRoundSteps } from '../../utils/planRepor
 import { buildExecTimeline } from '../../utils/execTimeline';
 import { buildRounds, findTextOf } from '../../utils/timeline';
 import { conversationItems } from '../../runtime/projections';
-import { buildStepTree, buildTreeFind, treeContextOf } from '../../utils/stepTree';
+import { stepTree, treeFindIndex, treeContextOf } from '../../runtime/projections/steps';
 import { buildThoughtStream } from '../../utils/thoughtStream';
 import { useExpertNames } from '../../hooks/useExpertNames';
 import { BianquePulse, BianqueMark } from '../shared/BianqueMark';
@@ -147,7 +147,7 @@ export function EventTimeline({ readonly = false }: { readonly?: boolean }) {
     return undefined;
   }, [items]);
   const treeRoots = useMemo(
-    () => (view === 'tree' ? buildStepTree(steps, throttledEvents) : []),
+    () => (view === 'tree' ? stepTree(steps, throttledEvents) : []),
     [view, steps, throttledEvents],
   );
   // 树形上下文头（对话/治理四类，待响应卡置顶）：树画拓扑，头给「问了什么、卡在哪」
@@ -433,7 +433,7 @@ export function EventTimeline({ readonly = false }: { readonly?: boolean }) {
         : (!report || session?.status !== 'succeeded') && liveMarkdown
           ? liveMarkdown
           : undefined;
-    return buildTreeFind(treeContext, treeRoots, tail);
+    return treeFindIndex(treeContext, treeRoots, tail);
   }, [view, treeContext, treeRoots, session?.status, report, liveMarkdown]);
 
   const thoughtFind = useMemo(() => {

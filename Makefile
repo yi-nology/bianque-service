@@ -79,7 +79,7 @@ shell-var-boundary-check: ## shell 变量名边界门禁（$var 后紧跟多字�
 doctor-env-check: ## doctor 运行期解析门禁（doctor 传给子进程的 BQ_TOOLS_BIN 须与 `make run` 同源——防 doctor 假红/无牙）
 	@$(EXPORT) bash scripts/check-doctor-env.sh
 
-deploy-gate-check: ## 部署后健康闸判定面门禁（deploy-215.sh 的「验过了」必须为真——防发版假绿）
+deploy-gate-check: ## 部署后健康闸判定面门禁（内部部署脚本 的「验过了」必须为真——防发版假绿）
 	@$(EXPORT) bash scripts/check-deploy-gate.sh
 
 deploy-preflight-check: ## 发版连通性预检判定面门禁（目标不可达要在**编译前**就拦下并归因——防白烧构建窗口 + 防「发了一半」误判）

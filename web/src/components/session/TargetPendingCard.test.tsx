@@ -42,7 +42,7 @@ describe('TargetPendingCard', () => {
 
   it('hint 次级文案渲染（批次三百三十），点击仍回传裸 label', () => {
     const opts = [
-      { label: 'rd2', hint: '研发 · 10.44.56.107 · main_v4' },
+      { label: 'cluster-b', hint: '研发 · 192.0.2.107 · main_v4' },
       { label: '106' },
     ];
     const { container, getByText } = render(
@@ -50,9 +50,9 @@ describe('TargetPendingCard', () => {
         session={{ session_id: 's1', target_pending: true, pending_question: '要诊断哪个集群？', pending_options: JSON.stringify(opts) }}
       />,
     );
-    expect(container.textContent).toContain('研发 · 10.44.56.107 · main_v4');
-    fireEvent.click(getByText('rd2'));
-    expect(sessionsApi.injectInput).toHaveBeenCalledWith('s1', 'rd2'); // 消解语义只认裸 label
+    expect(container.textContent).toContain('研发 · 192.0.2.107 · main_v4');
+    fireEvent.click(getByText('cluster-b'));
+    expect(sessionsApi.injectInput).toHaveBeenCalledWith('s1', 'cluster-b'); // 消解语义只认裸 label
   });
 
   it('只读变体：选项仅文本明示，不可点选注入', () => {

@@ -576,3 +576,4 @@
 - registry.go:255：host-patrol、rd2-kylin-insights-obs-inspection 三条链同时「跑不出专家」的排查叙事。
 - chain_svc.go:387 / chain_svc_test.go:345（2026-10-01 rd1/106 实弹）：用户装 k8s-ops 包后在链页找不到集群巡检链（链名册不含包链）。
 - assemble.go:195：cluster=rd2 绑定仍按 k8sgpt sidecar 缺省集群诊断（同 sess-1014 事件）。
+| 五百五十一 | **开源版落地：同步器全链 + 净字全仓 + 公开侧件 staging（承同批 spec）**（ossync 五件套 policy/scan/export/apply/main+buildgate+commit 全链实跑绿：1838 路径同步→构建门→机械提交→幂等 no-op→公仓侧 verify-only 双仓形态打通；真仓校准=五类发现源侧净字/policy 收窄/白名单留痕；A2 变异双向证明；procx.ChildEnv 出口合规过 archcheck；tools_plane.go 补批闭合；hub ebdd481 已推；公开仓创建与首次 push=用户显式外向动作，BOOTSTRAP.md 程序就绪） | ZCode 会话（开源版立项·实施） | 已完成 |

@@ -9,7 +9,7 @@
 // 面板/审批等待量化/工具时延 top-N/环节章回）。
 // 二百二十四=AI 解读（服务端链节+LLM 润色）+token 量纲切换（环节触面分摊）+缩放平移。
 // 二百三十一=故障时间线瀑布图（scrubber 上方墙钟轴：环节行/审批琥珀 span/链节红旗标
-// +事件密度带，点击任意位置回放轴定位；判据与红线单源，模型在 utils/waterfall.ts）
+// +事件密度带，点击任意位置回放轴定位；判据与红线单源，模型在 runtime/projections/waterfall.ts）
 // +连线治理（通路直线→贝塞尔+端点缩到圆缘+未点亮骨架默认隐藏；病灶链 polyline→平滑
 // 曲线段+方向箭头+hop 序号）+代谢行/慢工具列表升级比例条。
 // 易用性轮=过程读出人话化（playbackNarration 当前处境句进读出条：「第3环 · ask-ops ·
@@ -63,15 +63,15 @@ import {
   TYPE_NOUN,
   unmappedEvents,
 } from '../../utils/brain';
+import { WF_DENSITY_BUCKETS } from '../../utils/waterfall';
 import {
   buildWaterfall,
   cutoffForTimeMs,
   fmtDur,
   timeTicks,
   utcHMS,
-  WF_DENSITY_BUCKETS,
   type WaterfallModel,
-} from '../../utils/waterfall';
+} from '../../runtime/projections/waterfall';
 import { formatTokens } from '../../utils/usage';
 import type { WireEvent } from '../../types/domain';
 
@@ -1207,7 +1207,7 @@ function statusColor(status: string): string {
 // 行=环节章回（长度=时长占比、色=状态）、琥珀横带=审批等待 span（「19min0s 无人批」
 // 从文字变一根条）、红竖线+顶部旗=链节时刻（判据与脑图红线单源 chainHit）、底部=事件
 // 密度带、游标=回放当前事件。点击/拖拽=时间→cutoff 反查联动回放轴。模型纯派生
-// utils/waterfall.ts，这里只画不算。
+// runtime/projections/waterfall.ts，这里只画不算。
 const WF_W = 760;
 const WF_PADL = 108; // 行标签列
 const WF_PADR = 12;

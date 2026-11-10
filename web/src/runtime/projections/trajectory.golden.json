@@ -1,0 +1,33 @@
+{
+  "spec": {
+    "kind": "timeline",
+    "title": "执行时间线",
+    "events": [
+      {
+        "time": "08:00",
+        "label": "obs",
+        "status": "ok",
+        "desc": "只读采集 · 耗时 5s"
+      },
+      {
+        "time": "08:00",
+        "label": "└ act",
+        "status": "down",
+        "desc": "执行 · 耗时 3s · exit 1: disk full"
+      },
+      {
+        "label": "plan",
+        "status": "warn",
+        "desc": "审批"
+      }
+    ]
+  },
+  "fmtDur": [
+    "0s",
+    "59s",
+    "3m04s",
+    "1h02m",
+    "",
+    ""
+  ]
+}

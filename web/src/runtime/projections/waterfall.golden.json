@@ -1,0 +1,136 @@
+{
+  "model": {
+    "t0": 1767225600000,
+    "t1": 1767225620000,
+    "spanMs": 20000,
+    "lanes": [
+      {
+        "stepId": 1,
+        "slug": "obs",
+        "status": "succeeded",
+        "startMs": 1767225601000,
+        "endMs": 1767225603000,
+        "count": 2,
+        "anomaly": true
+      },
+      {
+        "stepId": 2,
+        "slug": "act",
+        "status": "failed",
+        "startMs": 1767225610000,
+        "endMs": 1767225615000,
+        "count": 3,
+        "anomaly": true
+      }
+    ],
+    "lanesTotal": 2,
+    "marks": [
+      {
+        "timeMs": 1767225603000,
+        "index": 2,
+        "stepId": 1,
+        "label": "工具报错"
+      },
+      {
+        "timeMs": 1767225615000,
+        "index": 5,
+        "stepId": 2,
+        "label": "环节收口失败"
+      },
+      {
+        "timeMs": 1767225620000,
+        "index": 6,
+        "stepId": null,
+        "label": "会话终止"
+      }
+    ],
+    "approvals": [
+      {
+        "startMs": 1767225610000,
+        "endMs": 1767225620000,
+        "waitMs": 10000,
+        "pending": true,
+        "riskLevel": "high"
+      }
+    ],
+    "pendingApprovals": 1,
+    "density": [
+      1,
+      0,
+      0,
+      1,
+      0,
+      0,
+      0,
+      0,
+      0,
+      1,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      1,
+      0,
+      0,
+      0,
+      0,
+      0,
+      1,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      1,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      1
+    ]
+  },
+  "cutoffAt3s": 3,
+  "cutoffBeyond": 7,
+  "fmtDur": [
+    "0s",
+    "59s",
+    "1min0s",
+    "1h1m"
+  ],
+  "utcHMS": "00:00:00",
+  "ticks": [
+    1767225600000,
+    1767225605000,
+    1767225610000,
+    1767225615000,
+    1767225620000
+  ]
+}

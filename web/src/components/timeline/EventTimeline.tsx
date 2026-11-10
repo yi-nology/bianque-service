@@ -15,9 +15,9 @@ import { useAuthStore } from '../../store/authStore';
 import type { DeltaBucket } from '../../store/sessionStore';
 import { liveReportText } from '../../store/sessionStore';
 import { collectChartsFromSteps, currentRoundSteps } from '../../utils/planReport';
-import { buildExecTimeline } from '../../utils/execTimeline';
 import { buildRounds, findTextOf } from '../../utils/timeline';
 import { conversationItems } from '../../runtime/projections';
+import { execTimeline } from '../../runtime/projections/trajectory';
 import { stepTree, treeFindIndex, treeContextOf } from '../../runtime/projections/steps';
 import { buildThoughtStream } from '../../runtime/projections/thought';
 import { useExpertNames } from '../../hooks/useExpertNames';
@@ -101,7 +101,7 @@ export function EventTimeline({ readonly = false }: { readonly?: boolean }) {
   const reportCharts = useMemo(() => {
     const roundSteps = currentRoundSteps(steps, throttledEvents);
     const collected = collectChartsFromSteps(roundSteps);
-    const exec = buildExecTimeline(roundSteps);
+    const exec = execTimeline(roundSteps);
     return exec ? [exec, ...collected] : collected;
   }, [steps, throttledEvents]);
   // 实况报告增量（SSE 真打字机）：delta 流进行中拼出实况 markdown；权威报告一旦

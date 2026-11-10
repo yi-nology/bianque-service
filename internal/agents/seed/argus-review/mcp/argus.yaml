@@ -14,7 +14,7 @@
 # 已带授权，站点自装专家须自补。
 # 平台词表（review_pr/requirement_compliance/ask_argus 描述为 gitea/github/gitlab，
 # fix_finding 另列 forgejo/gitee）以部署接入为准，可用 list_agents 或部署配置核对。
-# 超时注意：LLM 单轮实测 5-60s+（215 深度思考模型），review_diff/ask_argus/fix_finding
+# 超时注意：LLM 单轮实测 5-60s+（生产深度思考模型），review_diff/ask_argus/fix_finding
 # 为 LLM 面调用——平台 mcp.tool_timeout 须覆盖；fix_finding 分钟级（ARGUS_FIX_TIMEOUT
 # 缺省 10m），客户端侧超时不足时改走 get_suggestion+人工，勿重复发起。
 name: argus

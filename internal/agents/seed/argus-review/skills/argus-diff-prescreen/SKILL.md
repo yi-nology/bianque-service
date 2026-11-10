@@ -20,7 +20,7 @@ requires_mcp:
 
 - `review_diff(diff)`：本地 diff **同步**快审。`diff` 必填=完整 diff 文本，**≤120KB
   （超限服务端按字节截断）**；不建任务、不落库、不回帖（零副作用，无 task_id）；
-  阻塞返回 markdown 意见列表或「✅ 未发现问题」；**LLM 单轮实测 5-60s+**（215 深度
+  阻塞返回 markdown 意见列表或「✅ 未发现问题」；**LLM 单轮实测 5-60s+**（生产深度
   思考模型）——平台 mcp.tool_timeout 偏紧时可能先被掐；
 - `review_diff_async(diff)`：本地 diff **异步**预审（提交方不等待形态）。**≤48KB**
   （落库面上限，超限报「diff 为空或超过 48KB 上限」，更长分块提交）→ 秒回

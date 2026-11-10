@@ -1,0 +1,81 @@
+# oss-sync policy (single source; this file itself is exported so the public
+# repo CI re-verifies with the SAME policy -- cross-side contract pinning).
+# Spec: docs/superpowers/specs/2026-11-10-oss-export-design.md section 4.
+public:
+  repo: github.com/tuxbuddy/bianque
+  commit_template: "sync: import through {{.InternalSHA}} ({{.Date}})"
+rewrite:
+  - from: git.enjoye.top/enjoydream/bianque
+    to: github.com/tuxbuddy/bianque
+# text extensions the byte-prefix rewrite applies to (binary files excluded)
+rewrite_extensions: [.go, .mod, .sum, .md, .txt, .json, .yaml, .yml, .sh, .ts, .tsx, .thrift, Makefile]
+exclude:
+  - AGENTS.md
+  - BATCHES.md
+  - CHANGELOG.md
+  - README.md
+  - bianque-pending.md
+  - DEPLOY.md
+  - bianque-component-dependency-report.md
+  - bq-ui-after.png
+  - coverage.out
+  - docs/
+  - deploy/
+  - .gitea/
+  - scripts/deploy-215.sh
+  - scripts/forward-215.sh
+  - scripts/set-pricing-215.sh
+  - scripts/eval-golden/
+  - scripts/redhat-corpus/
+  - scripts/lib/deploy-context.sh
+  - scripts/lib/deploy-gate.sh
+  - scripts/lib/deploy-preflight.sh
+  - scripts/check-deploy-gate.sh
+  - scripts/check-deploy-preflight.sh
+  - etc/config-real.yaml
+  - etc/config-cluster.yaml
+  - etc/config-cluster-a.yaml
+  - etc/config-cluster-b.yaml
+  - etc/config-cluster-x7.yaml
+  - etc/config-cluster-y7.yaml
+  - etc/config-a7.yaml
+  - etc/config-analyzer.yaml
+  - etc/config-k8s.yaml
+  - etc/config-uiopt.yaml
+  - etc/config-eval.yaml
+line_filters:
+  Makefile: 'git\.enjoye\.top'
+forbidden:
+  - name: internal-module-path
+    pattern: 'git\.enjoye\.top'
+    allowlist:
+      - oss-sync-policy.yaml
+      - internal/tooling/ossync/*_test.go
+  - name: internal-hosts
+    pattern: 'kylin\.me|jihulab'
+    allowlist:
+      - oss-sync-policy.yaml
+      - internal/tooling/ossync/*_test.go
+  - name: cluster-aliases
+    pattern: '\brd1\b|\brd2\b'
+    allowlist:
+      - oss-sync-policy.yaml
+  - name: legacy-port-215
+    pattern: '\b215\b'
+    allowlist:
+      - oss-sync-policy.yaml
+      - internal/tooling/ossync/*_test.go
+      - web/src/utils/lineageLayout.ts
+  - name: private-ip
+    pattern: '10\.44\.[0-9]{1,3}\.[0-9]{1,3}'
+    allowlist:
+      - oss-sync-policy.yaml
+      - internal/tooling/ossync/*_test.go
+  - name: secret-shapes
+    pattern: '(?i)(access[_-]?key|secret[_-]?key|password|token)[\"'']?\s*[:=]\s*[\"'']?[A-Za-z0-9/+]{20,}'
+    allowlist:
+      - oss-sync-policy.yaml
+      - internal/tooling/ossync/*_test.go
+      - oss-sync-policy.yaml
+      - internal/service/approval/approval_exec_token_test.go
+      - tools/docs/contracts/approval-token.md

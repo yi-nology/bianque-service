@@ -501,6 +501,18 @@ egress_paths:
     - path: internal/engine/tools/scriptvalidate.go
       mode: unrestricted
       notes: python3 跑 vendored validate.py 做脚本**静态**校验（不执行被校验脚本）；env 走 procx.ChildEnv
+    - path: internal/tooling/ossync/export.go
+      mode: unrestricted
+      notes: git archive HEAD 读源仓提交树（纯本地读，不触网）；env 走 procx.ChildEnv
+    - path: internal/tooling/ossync/commit.go
+      mode: unrestricted
+      notes: 公开仓 git add/commit（纯本地写）；env 走 procx.ChildEnv
+    - path: internal/tooling/ossync/buildgate.go
+      mode: unrestricted
+      notes: 公开树 go build 构建门（本地编译，模块经 GOPROXY 拉取由 go 自身决策）；env 走 procx.ChildEnv
+    - path: internal/tooling/ossync/main.go
+      mode: unrestricted
+      notes: git rev-parse 取源仓短哈希（纯本地读）；env 走 procx.ChildEnv
 
 # ── 可执行规则（cmd/archcheck 逐条执行；ignore_test = 跳过 _test.go）──
 rules:

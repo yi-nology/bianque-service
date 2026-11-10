@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+
+	"github.com/oagentkit/runtime/procx"
 )
 
 // Export produces the sanitized export tree from the source repo HEAD:
@@ -18,6 +20,7 @@ func Export(sourceRepo string, pol *Policy) (map[string][]byte, error) {
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
+	cmd.Env = procx.ChildEnv(nil)
 	if err := cmd.Run(); err != nil {
 		return nil, fmt.Errorf("git archive: %w: %s", err, strings.TrimSpace(stderr.String()))
 	}

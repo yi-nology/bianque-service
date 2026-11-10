@@ -5,6 +5,8 @@ import (
 	"os/exec"
 	"strings"
 	"time"
+
+	"github.com/oagentkit/runtime/procx"
 )
 
 // commit stages ONLY the changed managed paths (never git add -A) and
@@ -28,12 +30,14 @@ func commit(publicRepo, sha string, paths []string, pol *Policy) error {
 		rel := strings.TrimPrefix(strings.TrimPrefix(p, "+"), "-")
 		c := exec.Command("git", "add", "--", rel)
 		c.Dir = publicRepo
+		c.Env = procx.ChildEnv(nil)
 		if out, err := c.CombinedOutput(); err != nil {
 			return fmt.Errorf("git add %s: %w: %s", rel, err, out)
 		}
 	}
 	c := exec.Command("git", "commit", "-m", msg)
 	c.Dir = publicRepo
+	c.Env = procx.ChildEnv(nil)
 	if out, err := c.CombinedOutput(); err != nil {
 		return fmt.Errorf("git commit: %w: %s", err, out)
 	}

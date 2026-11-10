@@ -6,6 +6,8 @@ import (
 	"os"
 	"os/exec"
 	"strings"
+
+	"github.com/oagentkit/runtime/procx"
 )
 
 func main() {
@@ -102,6 +104,7 @@ func reportFindings(tree map[string][]byte, pol *Policy) bool {
 func gitOut(dir string, args ...string) string {
 	c := exec.Command("git", args...)
 	c.Dir = dir
+	c.Env = procx.ChildEnv(nil)
 	out, err := c.Output()
 	if err != nil {
 		return ""

@@ -81,7 +81,7 @@ func toolsSchemaChars(ctx context.Context, tools []tool.BaseTool) int {
 // 防空工具面下 LLM 编造调用与数据。逐 server 请求而非合并：拿到细粒度缺失名单，
 // 部分失败时可用工具照常返回（既有容忍语义不变）。
 // clusterVariantSep 集群变体 server 命名约定分隔符（批次三百四十）：`<base>@<集群凭证名>`
-// （如 k8sgpt@rd2）。站点配置注册变体即在册，无需代码/包面变更。
+// （如 k8sgpt@cluster-b）。站点配置注册变体即在册，无需代码/包面变更。
 const clusterVariantSep = "@"
 
 // resolveClusterVariant 会话绑定集群的 server 变体解析（LLM 面与编排面共用）：
@@ -510,7 +510,7 @@ func ptcTableFrom(tools []tool.BaseTool) []ptc.ToolTableEntry {
 
 // toolAliasesFor 工具名别名表：把 MCP 工具的**裸名**注册为「带 server 前缀的规范名」的别名。
 //
-// # 为什么需要（2026-10-30 实弹，215 生产）
+// # 为什么需要（2026-10-30 实弹，生产环境）
 //
 // 暴露给模型的名字 = `server + "." + 裸名`（mcpkit v0.9.0 起 = `tool.Info().Name`，
 // 见 mcpkit/mcp/catalog.go `qualifiedName`）。模型有时用**裸名**调用
@@ -518,7 +518,7 @@ func ptcTableFrom(tools []tool.BaseTool) []ptc.ToolTableEntry {
 // eino 的 ToolNode 索引里只有全名 ⇒ 报
 // `[NodeRunError] tool run_readonly_commands not found in toolsNode indexes`
 // ⇒ **整步失败**（不是单次调用失败）⇒ 链降级、报告少一环
-// （实弹：rd2 链第 3 步 `imports/obs-analyst` 失败；模型随后用全名自我纠正成功，
+// （实弹：变体链第 3 步 `imports/obs-analyst` 失败；模型随后用全名自我纠正成功，
 // 但第一步已把步骤打成 failed，且变更类工具在场时整步重试会被跳过）。
 //
 // 修法：agent v0.12.0 起暴露 `Config.ToolAliases`（eino 原生能力）⇒ 本层把裸名注册为别名。

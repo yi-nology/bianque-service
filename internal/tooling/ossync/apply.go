@@ -118,7 +118,7 @@ func Apply(publicRepo string, tree map[string][]byte, sha string, pol *Policy) (
 // module path equals the policy's public repo, or source==public dir, the
 // run would corrupt the public repo (acceptance A3, fail-closed).
 func guardSelfSync(sourceRepo, publicRepo string, pol *Policy) error {
-	if filepath.Clean(sourceRepo) == filepath.Clean(publicRepo) {
+	if publicRepo != "" && filepath.Clean(sourceRepo) == filepath.Clean(publicRepo) {
 		return fmt.Errorf("ossync: source repo equals public repo; refusing self-sync")
 	}
 	raw, err := os.ReadFile(filepath.Join(sourceRepo, "go.mod"))

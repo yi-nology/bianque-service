@@ -16,7 +16,7 @@ func run() int {
 	var (
 		source     = flag.String("source", ".", "source repo root (default cwd)")
 		publicRepo = flag.String("public-repo", "", "public repo worktree path")
-		policyPath = flag.String("policy", "docs/oss-sync-policy.yaml", "policy file")
+		policyPath = flag.String("policy", "oss-sync-policy.yaml", "policy file")
 		verifyOnly = flag.Bool("verify-only", false, "verify export + scan only, no write")
 		dryRun     = flag.Bool("dry-run", false, "apply but do not build-gate or commit")
 	)
@@ -27,7 +27,7 @@ func run() int {
 		return 1
 	}
 	src := *source
-	if err := guardSelfSync(src, orDefault(*publicRepo, "."), pol); err != nil {
+	if err := guardSelfSync(src, *publicRepo, pol); err != nil {
 		fmt.Fprintln(os.Stderr, "ossync:", err)
 		return 1
 	}

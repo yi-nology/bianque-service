@@ -1,0 +1,917 @@
+{
+  "regionOf": {
+    "verdict_judged": "orbitofrontal",
+    "memory_atom_created": "hippocampus",
+    "future_unknown_event": null
+  },
+  "pathwayStates": [
+    {
+      "pathway": {
+        "key": "route",
+        "from": "thalamus",
+        "to": "prefrontal",
+        "label": "意图路由通路",
+        "types": [
+          "intent_routed"
+        ]
+      },
+      "count": 1,
+      "intensity": 1
+    },
+    {
+      "pathway": {
+        "key": "alert",
+        "from": "amygdala",
+        "to": "prefrontal",
+        "label": "告警入口通路",
+        "types": [
+          "alert_received"
+        ]
+      },
+      "count": 0,
+      "intensity": 0
+    },
+    {
+      "pathway": {
+        "key": "gate",
+        "from": "prefrontal",
+        "to": "basal",
+        "label": "审批提请通路",
+        "types": [
+          "approval_requested",
+          "chain_gate_requested"
+        ]
+      },
+      "count": 1,
+      "intensity": 1
+    },
+    {
+      "pathway": {
+        "key": "tools",
+        "from": "prefrontal",
+        "to": "cerebellum",
+        "label": "工具派发通路",
+        "types": [
+          "tool_call"
+        ]
+      },
+      "count": 1,
+      "intensity": 1
+    },
+    {
+      "pathway": {
+        "key": "memory",
+        "from": "prefrontal",
+        "to": "hippocampus",
+        "label": "记忆召回通路",
+        "types": [],
+        "prefixes": [
+          "memory_"
+        ]
+      },
+      "count": 1,
+      "intensity": 1
+    },
+    {
+      "pathway": {
+        "key": "verdict",
+        "from": "prefrontal",
+        "to": "orbitofrontal",
+        "label": "结论合议通路",
+        "types": [
+          "verdict_judged"
+        ]
+      },
+      "count": 0,
+      "intensity": 0
+    },
+    {
+      "pathway": {
+        "key": "goal",
+        "from": "prefrontal",
+        "to": "prospective",
+        "label": "目标驻留通路",
+        "types": [
+          "goal_set",
+          "goal_verified",
+          "goal_completed"
+        ]
+      },
+      "count": 0,
+      "intensity": 0
+    },
+    {
+      "pathway": {
+        "key": "lang",
+        "from": "prefrontal",
+        "to": "language",
+        "label": "报告产出通路",
+        "types": [
+          "step_finished"
+        ]
+      },
+      "count": 1,
+      "intensity": 1
+    }
+  ],
+  "projectionActive": true,
+  "regionActivities": [
+    {
+      "region": {
+        "key": "thalamus",
+        "label": "丘脑·意图路由",
+        "group": "输入感知",
+        "x": 360,
+        "y": 200,
+        "types": [
+          "intent_routed",
+          "user_input",
+          "clarify_asked",
+          "queue_abandoned",
+          "queue_removed"
+        ]
+      },
+      "count": 2,
+      "magnitude": 0.7071067811865476,
+      "recent": [
+        {
+          "id": 3,
+          "type": "intent_routed",
+          "level": "info",
+          "session_id": "s",
+          "occurred_at": "2026-01-01T00:00:02Z",
+          "payload": {
+            "target": "k8s-diag"
+          }
+        },
+        {
+          "id": 2,
+          "type": "user_input",
+          "level": "info",
+          "session_id": "s",
+          "occurred_at": "2026-01-01T00:00:01Z",
+          "payload": {
+            "text": "帮我排查"
+          }
+        }
+      ],
+      "lastIndex": 2
+    },
+    {
+      "region": {
+        "key": "amygdala",
+        "label": "杏仁核·告警守卫",
+        "group": "输入感知",
+        "x": 330,
+        "y": 320,
+        "types": [
+          "alert_received",
+          "dispatch_denied",
+          "session_cancel_requested"
+        ]
+      },
+      "count": 0,
+      "magnitude": 0,
+      "recent": [],
+      "lastIndex": -1
+    },
+    {
+      "region": {
+        "key": "prefrontal",
+        "label": "前额叶·调度",
+        "group": "决策中枢",
+        "x": 150,
+        "y": 80,
+        "types": [
+          "step_started",
+          "session_created",
+          "session_finished",
+          "todo_updated",
+          "chain_triggered",
+          "chain_node",
+          "chain_condition",
+          "chain_parallel"
+        ]
+      },
+      "count": 2,
+      "magnitude": 0.7071067811865476,
+      "recent": [
+        {
+          "id": 15,
+          "type": "session_finished",
+          "level": "info",
+          "session_id": "s",
+          "occurred_at": "2026-01-01T00:00:45Z",
+          "payload": {
+            "status": "succeeded"
+          }
+        },
+        {
+          "id": 1,
+          "type": "session_created",
+          "level": "info",
+          "session_id": "s",
+          "occurred_at": "2026-01-01T00:00:00Z",
+          "payload": {}
+        }
+      ],
+      "lastIndex": 14
+    },
+    {
+      "region": {
+        "key": "basal",
+        "label": "基底节·审批门",
+        "group": "决策中枢",
+        "x": 390,
+        "y": 110,
+        "types": [
+          "approval_requested",
+          "approval_decided",
+          "approval_expired",
+          "chain_gate_requested",
+          "operation_audited",
+          "chain_execute_blocked"
+        ]
+      },
+      "count": 2,
+      "magnitude": 0.7071067811865476,
+      "recent": [
+        {
+          "id": 10,
+          "type": "approval_decided",
+          "level": "info",
+          "session_id": "s",
+          "occurred_at": "2026-01-01T00:00:40Z",
+          "payload": {
+            "approval_id": "a1"
+          }
+        },
+        {
+          "id": 9,
+          "type": "approval_requested",
+          "level": "warn",
+          "session_id": "s",
+          "occurred_at": "2026-01-01T00:00:10Z",
+          "payload": {
+            "approval_id": "a1",
+            "risk_level": "high"
+          },
+          "step_id": 2
+        }
+      ],
+      "lastIndex": 9
+    },
+    {
+      "region": {
+        "key": "orbitofrontal",
+        "label": "眶额叶·结论合议",
+        "group": "决策中枢",
+        "x": 560,
+        "y": 120,
+        "types": [
+          "verdict_judged",
+          "report_validated",
+          "report_violation",
+          "report_superseded"
+        ]
+      },
+      "count": 0,
+      "magnitude": 0,
+      "recent": [],
+      "lastIndex": -1
+    },
+    {
+      "region": {
+        "key": "prospective",
+        "label": "前瞻·目标驻留",
+        "group": "决策中枢",
+        "x": 480,
+        "y": 44,
+        "types": [
+          "goal_set",
+          "goal_verified",
+          "goal_completed"
+        ]
+      },
+      "count": 0,
+      "magnitude": 0,
+      "recent": [],
+      "lastIndex": -1
+    },
+    {
+      "region": {
+        "key": "hippocampus",
+        "label": "海马·记忆召回",
+        "group": "记忆",
+        "x": 240,
+        "y": 292,
+        "types": [
+          "memory_recalled",
+          "context_composition",
+          "history_compacted"
+        ],
+        "prefixes": [
+          "memory_"
+        ]
+      },
+      "count": 1,
+      "magnitude": 0.5,
+      "recent": [
+        {
+          "id": 6,
+          "type": "memory_recalled",
+          "level": "info",
+          "session_id": "s",
+          "occurred_at": "2026-01-01T00:00:06Z",
+          "payload": {
+            "preview": "患者档案…"
+          }
+        }
+      ],
+      "lastIndex": 5
+    },
+    {
+      "region": {
+        "key": "cerebellum",
+        "label": "小脑·工具 MCP",
+        "group": "执行运动",
+        "x": 600,
+        "y": 300,
+        "types": [
+          "tool_call",
+          "tool_result",
+          "remediation_executed",
+          "execution_dryrun",
+          "execution_degraded",
+          "execution_result",
+          "execution_error",
+          "tool_pairing_leak",
+          "mcp_pool_error",
+          "credential_used",
+          "artifact_registered",
+          "nowait_blocked"
+        ]
+      },
+      "count": 3,
+      "magnitude": 0.8660254037844386,
+      "recent": [
+        {
+          "id": 12,
+          "type": "tool_result",
+          "level": "info",
+          "session_id": "s",
+          "occurred_at": "2026-01-01T00:00:42Z",
+          "payload": {
+            "tool": "k8s_analyze",
+            "latency_ms": 5000
+          }
+        },
+        {
+          "id": 5,
+          "type": "tool_result",
+          "level": "error",
+          "session_id": "s",
+          "occurred_at": "2026-01-01T00:00:05Z",
+          "payload": {
+            "tool": "get_logs",
+            "latency_ms": 1200,
+            "error": "boom"
+          },
+          "step_id": 1
+        },
+        {
+          "id": 4,
+          "type": "tool_call",
+          "level": "info",
+          "session_id": "s",
+          "occurred_at": "2026-01-01T00:00:03Z",
+          "payload": {
+            "tool": "get_logs"
+          },
+          "step_id": 1
+        }
+      ],
+      "lastIndex": 11
+    },
+    {
+      "region": {
+        "key": "language",
+        "label": "语言区·思维与报告",
+        "group": "语言输出",
+        "x": 104,
+        "y": 196,
+        "types": [
+          "reasoning",
+          "text",
+          "reasoning_delta",
+          "text_delta",
+          "report_delta",
+          "step_finished",
+          "llm_usage",
+          "notify_skipped"
+        ]
+      },
+      "count": 4,
+      "magnitude": 1,
+      "recent": [
+        {
+          "id": 13,
+          "type": "llm_usage",
+          "level": "info",
+          "session_id": "s",
+          "occurred_at": "2026-01-01T00:00:43Z",
+          "payload": {
+            "agent": "ask-ops",
+            "model": "glm-4.6",
+            "prompt_tokens": 1000,
+            "completion_tokens": 100,
+            "cached_tokens": 200,
+            "reasoning_tokens": 50,
+            "duration_ms": 800,
+            "cost_usd": 0.01
+          }
+        },
+        {
+          "id": 11,
+          "type": "step_finished",
+          "level": "info",
+          "session_id": "s",
+          "occurred_at": "2026-01-01T00:00:41Z",
+          "payload": {
+            "status": "failed"
+          },
+          "step_id": 2
+        },
+        {
+          "id": 8,
+          "type": "text",
+          "level": "info",
+          "session_id": "s",
+          "occurred_at": "2026-01-01T00:00:08Z",
+          "payload": {
+            "text": "初步判断…"
+          }
+        },
+        {
+          "id": 7,
+          "type": "reasoning",
+          "level": "info",
+          "session_id": "s",
+          "occurred_at": "2026-01-01T00:00:07Z",
+          "payload": {
+            "text": "让我想想"
+          },
+          "step_id": 2
+        }
+      ],
+      "lastIndex": 12
+    }
+  ],
+  "regionStates": {
+    "thalamus": {
+      "status": "normal",
+      "breathing": false
+    },
+    "amygdala": {
+      "status": "normal",
+      "breathing": false
+    },
+    "prefrontal": {
+      "status": "error",
+      "breathing": true
+    },
+    "basal": {
+      "status": "normal",
+      "breathing": false
+    },
+    "orbitofrontal": {
+      "status": "normal",
+      "breathing": false
+    },
+    "prospective": {
+      "status": "normal",
+      "breathing": false
+    },
+    "hippocampus": {
+      "status": "normal",
+      "breathing": false
+    },
+    "cerebellum": {
+      "status": "error",
+      "breathing": false
+    },
+    "language": {
+      "status": "normal",
+      "breathing": true
+    }
+  },
+  "unmappedEvents": [
+    {
+      "id": 14,
+      "type": "future_unknown_event",
+      "level": "info",
+      "session_id": "s",
+      "occurred_at": "2026-01-01T00:00:44Z",
+      "payload": {}
+    }
+  ],
+  "eventIsAnomaly": [
+    false,
+    false,
+    false,
+    false,
+    true,
+    false,
+    false,
+    false,
+    false,
+    false,
+    true,
+    false,
+    false,
+    false,
+    false
+  ],
+  "regionEvents": [
+    {
+      "id": 4,
+      "type": "tool_call",
+      "level": "info",
+      "session_id": "s",
+      "occurred_at": "2026-01-01T00:00:03Z",
+      "payload": {
+        "tool": "get_logs"
+      },
+      "step_id": 1
+    },
+    {
+      "id": 5,
+      "type": "tool_result",
+      "level": "error",
+      "session_id": "s",
+      "occurred_at": "2026-01-01T00:00:05Z",
+      "payload": {
+        "tool": "get_logs",
+        "latency_ms": 1200,
+        "error": "boom"
+      },
+      "step_id": 1
+    },
+    {
+      "id": 12,
+      "type": "tool_result",
+      "level": "info",
+      "session_id": "s",
+      "occurred_at": "2026-01-01T00:00:42Z",
+      "payload": {
+        "tool": "k8s_analyze",
+        "latency_ms": 5000
+      }
+    }
+  ],
+  "regionStats": {
+    "count": 3,
+    "errors": 1,
+    "byType": [
+      {
+        "type": "tool_result",
+        "count": 2
+      },
+      {
+        "type": "tool_call",
+        "count": 1
+      }
+    ],
+    "firstAt": "2026-01-01T00:00:03Z",
+    "lastAt": "2026-01-01T00:00:42Z",
+    "latencySum": 6200,
+    "latencyCount": 2
+  },
+  "regionDistribution": [
+    2,
+    0,
+    2,
+    2,
+    0,
+    0,
+    1,
+    3,
+    4
+  ],
+  "eventCardText": [
+    "00:00:00 session_created",
+    "00:00:01 user_input — 帮我排查",
+    "00:00:02 intent_routed — k8s-diag",
+    "00:00:03 tool_call — get_logs",
+    "00:00:05 tool_result — get_logs",
+    "00:00:06 memory_recalled — 患者档案…",
+    "00:00:07 reasoning — 让我想想",
+    "00:00:08 text — 初步判断…",
+    "00:00:10 approval_requested",
+    "00:00:40 approval_decided",
+    "00:00:41 step_finished",
+    "00:00:42 tool_result — k8s_analyze",
+    "00:00:43 llm_usage — ask-ops · glm-4.6",
+    "00:00:44 future_unknown_event",
+    "00:00:45 session_finished — succeeded"
+  ],
+  "expandableText": [
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    "让我想想",
+    "初步判断…",
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null
+  ],
+  "regionShortLabel": {
+    "cerebellum": "小脑",
+    "nope": "nope"
+  },
+  "metabolismByAgent": [
+    {
+      "agent": "ask-ops",
+      "model": "glm-4.6",
+      "calls": 1,
+      "prompt": 1000,
+      "completion": 100,
+      "cached": 200,
+      "reasoning": 50,
+      "durationMs": 800,
+      "costUsd": 0.01
+    }
+  ],
+  "toolLatencyTop": [
+    {
+      "tool": "k8s_analyze",
+      "count": 1,
+      "totalMs": 5000,
+      "maxMs": 5000
+    },
+    {
+      "tool": "get_logs",
+      "count": 1,
+      "totalMs": 1200,
+      "maxMs": 1200
+    }
+  ],
+  "truncated": {
+    "regionActivities5": [
+      {
+        "region": {
+          "key": "thalamus",
+          "label": "丘脑·意图路由",
+          "group": "输入感知",
+          "x": 360,
+          "y": 200,
+          "types": [
+            "intent_routed",
+            "user_input",
+            "clarify_asked",
+            "queue_abandoned",
+            "queue_removed"
+          ]
+        },
+        "count": 2,
+        "magnitude": 1,
+        "recent": [
+          {
+            "id": 3,
+            "type": "intent_routed",
+            "level": "info",
+            "session_id": "s",
+            "occurred_at": "2026-01-01T00:00:02Z",
+            "payload": {
+              "target": "k8s-diag"
+            }
+          },
+          {
+            "id": 2,
+            "type": "user_input",
+            "level": "info",
+            "session_id": "s",
+            "occurred_at": "2026-01-01T00:00:01Z",
+            "payload": {
+              "text": "帮我排查"
+            }
+          }
+        ],
+        "lastIndex": 2
+      },
+      {
+        "region": {
+          "key": "amygdala",
+          "label": "杏仁核·告警守卫",
+          "group": "输入感知",
+          "x": 330,
+          "y": 320,
+          "types": [
+            "alert_received",
+            "dispatch_denied",
+            "session_cancel_requested"
+          ]
+        },
+        "count": 0,
+        "magnitude": 0,
+        "recent": [],
+        "lastIndex": -1
+      },
+      {
+        "region": {
+          "key": "prefrontal",
+          "label": "前额叶·调度",
+          "group": "决策中枢",
+          "x": 150,
+          "y": 80,
+          "types": [
+            "step_started",
+            "session_created",
+            "session_finished",
+            "todo_updated",
+            "chain_triggered",
+            "chain_node",
+            "chain_condition",
+            "chain_parallel"
+          ]
+        },
+        "count": 1,
+        "magnitude": 0.7071067811865476,
+        "recent": [
+          {
+            "id": 1,
+            "type": "session_created",
+            "level": "info",
+            "session_id": "s",
+            "occurred_at": "2026-01-01T00:00:00Z",
+            "payload": {}
+          }
+        ],
+        "lastIndex": 0
+      },
+      {
+        "region": {
+          "key": "basal",
+          "label": "基底节·审批门",
+          "group": "决策中枢",
+          "x": 390,
+          "y": 110,
+          "types": [
+            "approval_requested",
+            "approval_decided",
+            "approval_expired",
+            "chain_gate_requested",
+            "operation_audited",
+            "chain_execute_blocked"
+          ]
+        },
+        "count": 0,
+        "magnitude": 0,
+        "recent": [],
+        "lastIndex": -1
+      },
+      {
+        "region": {
+          "key": "orbitofrontal",
+          "label": "眶额叶·结论合议",
+          "group": "决策中枢",
+          "x": 560,
+          "y": 120,
+          "types": [
+            "verdict_judged",
+            "report_validated",
+            "report_violation",
+            "report_superseded"
+          ]
+        },
+        "count": 0,
+        "magnitude": 0,
+        "recent": [],
+        "lastIndex": -1
+      },
+      {
+        "region": {
+          "key": "prospective",
+          "label": "前瞻·目标驻留",
+          "group": "决策中枢",
+          "x": 480,
+          "y": 44,
+          "types": [
+            "goal_set",
+            "goal_verified",
+            "goal_completed"
+          ]
+        },
+        "count": 0,
+        "magnitude": 0,
+        "recent": [],
+        "lastIndex": -1
+      },
+      {
+        "region": {
+          "key": "hippocampus",
+          "label": "海马·记忆召回",
+          "group": "记忆",
+          "x": 240,
+          "y": 292,
+          "types": [
+            "memory_recalled",
+            "context_composition",
+            "history_compacted"
+          ],
+          "prefixes": [
+            "memory_"
+          ]
+        },
+        "count": 0,
+        "magnitude": 0,
+        "recent": [],
+        "lastIndex": -1
+      },
+      {
+        "region": {
+          "key": "cerebellum",
+          "label": "小脑·工具 MCP",
+          "group": "执行运动",
+          "x": 600,
+          "y": 300,
+          "types": [
+            "tool_call",
+            "tool_result",
+            "remediation_executed",
+            "execution_dryrun",
+            "execution_degraded",
+            "execution_result",
+            "execution_error",
+            "tool_pairing_leak",
+            "mcp_pool_error",
+            "credential_used",
+            "artifact_registered",
+            "nowait_blocked"
+          ]
+        },
+        "count": 2,
+        "magnitude": 1,
+        "recent": [
+          {
+            "id": 5,
+            "type": "tool_result",
+            "level": "error",
+            "session_id": "s",
+            "occurred_at": "2026-01-01T00:00:05Z",
+            "payload": {
+              "tool": "get_logs",
+              "latency_ms": 1200,
+              "error": "boom"
+            },
+            "step_id": 1
+          },
+          {
+            "id": 4,
+            "type": "tool_call",
+            "level": "info",
+            "session_id": "s",
+            "occurred_at": "2026-01-01T00:00:03Z",
+            "payload": {
+              "tool": "get_logs"
+            },
+            "step_id": 1
+          }
+        ],
+        "lastIndex": 4
+      },
+      {
+        "region": {
+          "key": "language",
+          "label": "语言区·思维与报告",
+          "group": "语言输出",
+          "x": 104,
+          "y": 196,
+          "types": [
+            "reasoning",
+            "text",
+            "reasoning_delta",
+            "text_delta",
+            "report_delta",
+            "step_finished",
+            "llm_usage",
+            "notify_skipped"
+          ]
+        },
+        "count": 0,
+        "magnitude": 0,
+        "recent": [],
+        "lastIndex": -1
+      }
+    ],
+    "unmappedEvents5": [],
+    "projectionActive5": true
+  }
+}

@@ -8,6 +8,7 @@ import { execTimeline } from './trajectory';
 import { buildExecTimeline } from '../../utils/execTimeline';
 import * as brainProj from './brain';
 import * as brainOld from '../../utils/brain';
+import golden from './brain.golden.json';
 import * as wfProj from './waterfall';
 import * as wfOld from '../../utils/waterfall';
 import type { WireEvent } from '../../types/domain';
@@ -228,5 +229,108 @@ describe('waterfall 投影与旧实现等价且非平凡', () => {
     expect(ticks.length).toBe(5); // t0, +5s, +10s, +15s, +20s（整窗 ≤6 根）
     expect(ticks[1] - ticks[0]).toBe(5000);
     expect(ticks[4]).toBe(t0 + 20000);
+  });
+});
+
+// ── brain 第一批搬迁金标准（批次五百五十六 P3-b task-4c2a）────────────────────
+// 判据 = brain.golden.json：搬迁前旧实现 utils/brain.ts 对下方同款夹具（brainEvents，
+// 由一次性生成器在搬迁前写出）固化的输出快照。任何输出差异都判红——改实现或夹具
+// 必须人工复核后更新快照（差异即回归，不得静默刷新）。
+// 夹具含 session_finished 终态收尾且本批函数零 Date.now() 依赖，快照跨时间重跑稳定。
+describe('brain 第一批搬迁金标准（task-4c2a：region 活动/状态面 + 工具/事件卡面 15 函数）', () => {
+  const bev = (id: number, type: string, level: string, at: string, payload: Record<string, unknown> = {}, step_id?: number): WireEvent =>
+    ({ id, type, level, session_id: 's', occurred_at: at, payload, ...(step_id !== undefined ? { step_id } : {}) }) as unknown as WireEvent;
+  const bt = (s: number) => `2026-01-01T00:00:${String(s).padStart(2, '0')}Z`;
+  // 与快照生成器逐字同款：正常轮 + 工具报错 + 审批配对 + 环节失败 + 代谢 + 未分区 + 成功收尾
+  const brainEvents = [
+    bev(1, 'session_created', 'info', bt(0)),
+    bev(2, 'user_input', 'info', bt(1), { text: '帮我排查' }),
+    bev(3, 'intent_routed', 'info', bt(2), { target: 'k8s-diag' }),
+    bev(4, 'tool_call', 'info', bt(3), { tool: 'get_logs' }, 1),
+    bev(5, 'tool_result', 'error', bt(5), { tool: 'get_logs', latency_ms: 1200, error: 'boom' }, 1),
+    bev(6, 'memory_recalled', 'info', bt(6), { preview: '患者档案…' }),
+    bev(7, 'reasoning', 'info', bt(7), { text: '让我想想' }, 2),
+    bev(8, 'text', 'info', bt(8), { text: '初步判断…' }),
+    bev(9, 'approval_requested', 'warn', bt(10), { approval_id: 'a1', risk_level: 'high' }, 2),
+    bev(10, 'approval_decided', 'info', bt(40), { approval_id: 'a1' }),
+    bev(11, 'step_finished', 'info', bt(41), { status: 'failed' }, 2),
+    bev(12, 'tool_result', 'info', bt(42), { tool: 'k8s_analyze', latency_ms: 5000 }),
+    bev(13, 'llm_usage', 'info', bt(43), { agent: 'ask-ops', model: 'glm-4.6', prompt_tokens: 1000, completion_tokens: 100, cached_tokens: 200, reasoning_tokens: 50, duration_ms: 800, cost_usd: 0.01 }),
+    bev(14, 'future_unknown_event', 'info', bt(44)),
+    bev(15, 'session_finished', 'info', bt(45), { status: 'succeeded' }),
+  ] as WireEvent[];
+  const brainCutoff = brainEvents.length;
+  const g = golden as unknown as Record<string, unknown>;
+  const same = (label: string, actual: unknown) =>
+    expect(JSON.stringify(actual), label).toBe(JSON.stringify(g[label]));
+
+  it('15 个被搬函数输出 ⇔ 搬迁前快照逐字等价（键序/undefined 也不漂移）', () => {
+    const cerebellum = brainProj.regionEvents(brainEvents, brainCutoff, 'cerebellum');
+    same('regionOf', {
+      verdict_judged: brainProj.regionOf('verdict_judged')?.key ?? null,
+      memory_atom_created: brainProj.regionOf('memory_atom_created')?.key ?? null,
+      future_unknown_event: brainProj.regionOf('future_unknown_event')?.key ?? null,
+    });
+    same('pathwayStates', brainProj.pathwayStates(brainEvents, brainCutoff));
+    same('projectionActive', brainProj.projectionActive(brainEvents, brainCutoff));
+    same('regionActivities', brainProj.regionActivities(brainEvents, brainCutoff));
+    same('regionStates', brainProj.regionStates(brainEvents, brainCutoff));
+    same('unmappedEvents', brainProj.unmappedEvents(brainEvents, brainCutoff));
+    same('eventIsAnomaly', brainEvents.map((e) => brainProj.eventIsAnomaly(e)));
+    same('regionEvents', cerebellum);
+    same('regionStats', brainProj.regionStats(cerebellum));
+    same('regionDistribution', brainProj.regionDistribution(brainEvents));
+    same('eventCardText', brainEvents.map((e) => brainProj.eventCardText(e)));
+    same('expandableText', brainEvents.map((e) => brainProj.expandableText(e)));
+    same('regionShortLabel', { cerebellum: brainProj.regionShortLabel('cerebellum'), nope: brainProj.regionShortLabel('nope') });
+    same('metabolismByAgent', brainProj.metabolismByAgent(brainEvents, brainCutoff));
+    same('toolLatencyTop', brainProj.toolLatencyTop(brainEvents, brainCutoff, 2));
+    same('truncated', {
+      regionActivities5: brainProj.regionActivities(brainEvents, 5),
+      unmappedEvents5: brainProj.unmappedEvents(brainEvents, 5),
+      projectionActive5: brainProj.projectionActive(brainEvents, 5),
+    });
+  });
+
+  it('快照确实非平凡：钉住具体值（计数/状态/排序/文本），非空断言不假绿', () => {
+    expect(g.regionOf).toEqual({ verdict_judged: 'orbitofrontal', memory_atom_created: 'hippocampus', future_unknown_event: null });
+    expect(g.projectionActive).toBe(true);
+    const truncated = g.truncated as { projectionActive5: boolean; unmappedEvents5: unknown[] };
+    expect(truncated.projectionActive5).toBe(true); // cutoff=5 窗内已有 intent_routed（第 3 条）
+    expect(truncated.unmappedEvents5).toHaveLength(0); // 未分区事件在第 14 条，截断点外
+    expect(g.unmappedEvents).toHaveLength(1);
+    expect(g.regionShortLabel).toEqual({ cerebellum: '小脑', nope: 'nope' });
+    const acts = g.regionActivities as unknown as { region: { key: string }; count: number; magnitude: number }[];
+    expect(acts).toHaveLength(9); // 解剖位恒在
+    expect(acts.find((a) => a.region.key === 'cerebellum')!.count).toBe(3);
+    expect(acts.find((a) => a.region.key === 'cerebellum')!.magnitude).toBeCloseTo(Math.sqrt(3 / 4)); // 最忙区=语言区(4 条)
+    expect(acts.find((a) => a.region.key === 'language')!.magnitude).toBe(1);
+    const states = g.regionStates as Record<string, { status: string; breathing: boolean }>;
+    expect(states.cerebellum.status).toBe('error'); // tool_result error 级
+    expect(states.prefrontal.status).toBe('error'); // step_finished failed → 调度责任亮前额叶
+    expect(states.basal.status).toBe('normal'); // a1 已裁决，提请= settled
+    expect(states.cerebellum.breathing).toBe(false); // 小脑最后活动在第 12 条（窗尾第 4），超出 3 条呼吸带
+    expect(states.language.breathing).toBe(true); // 窗尾 3 条内的 llm_usage（第 13 条）
+    expect(states.prefrontal.breathing).toBe(true); // session_finished（第 15 条=窗尾）
+    const stats = g.regionStats as { count: number; errors: number; latencySum: number; latencyCount: number };
+    expect(stats.count).toBe(3);
+    expect(stats.errors).toBe(1);
+    expect(stats.latencySum).toBe(6200); // 1200 + 5000
+    expect(stats.latencyCount).toBe(2);
+    const meta = g.metabolismByAgent as { agent: string; calls: number; prompt: number; completion: number; durationMs: number }[];
+    expect(meta).toHaveLength(1);
+    expect(meta[0]).toMatchObject({ agent: 'ask-ops', model: 'glm-4.6', calls: 1, prompt: 1000, completion: 100, durationMs: 800 });
+    const lat = g.toolLatencyTop as { tool: string; count: number; totalMs: number; maxMs: number }[];
+    expect(lat.map((r) => r.tool)).toEqual(['k8s_analyze', 'get_logs']); // 合计时延降序 top2
+    expect(lat[0]).toMatchObject({ count: 1, totalMs: 5000, maxMs: 5000 });
+    expect(lat[1]).toMatchObject({ count: 1, totalMs: 1200 });
+    const dist = g.regionDistribution as number[];
+    expect(dist.reduce((a, b) => a + b, 0)).toBe(14); // 15 事件 - 1 未分区
+    const texts = g.eventCardText as string[];
+    expect(texts[4]).toContain('tool_result — get_logs');
+    expect(texts[14]).toContain('session_finished — succeeded');
+    const expand = g.expandableText as (string | null)[];
+    expect(expand[6]).toBe('让我想想'); // reasoning payload.text
+    expect(expand[0]).toBeNull(); // session_created 不可展开
   });
 });

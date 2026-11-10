@@ -5,8 +5,36 @@
 // 布局坐标系 720x400 固定（缩放平移走 SVG viewBox，二百二十四翻案：ctrl+滚轮缩放/
 // 背景拖拽平移/双击复位，裸滚仍归页面滚动）。事件类型→脑区映射见 REGION_DEFS，
 // 调度通路→连线见 PATHWAYS（宽度=流量）；基线对比=本机同类会话分布的本地样本。
+//
+// 批次五百五十六 P3-b task-4c2a：region 活动/状态面 + 工具/事件卡面 15 个派生函数
+//（regionOf/pathwayStates/projectionActive/regionActivities/regionStates/unmappedEvents/
+// eventIsAnomaly/regionEvents/regionStats/regionDistribution/eventCardText/expandableText/
+// regionShortLabel/metabolismByAgent/toolLatencyTop）实现体已搬入投影层
+//（runtime/projections/brain.ts，byte-identical）。此处保留全部数据常量与未搬迁函数
+// 的实现；被搬走的一批评同名 re-export ⇒ 调用点零改动；等价性判据 =
+// runtime/projections/brain.golden.json（搬迁前旧实现固化的输出快照）。
 import type { WireEvent } from '../types/domain';
 import { lsGetJSON, lsSetJSON } from './localStorage';
+// 未搬迁函数的实现仍在下方，内部消费被搬走的这三个（其余被搬函数本文件不再引用）。
+import { eventIsAnomaly, regionOf, regionShortLabel } from '../runtime/projections/brain';
+
+export {
+  eventCardText,
+  eventIsAnomaly,
+  expandableText,
+  metabolismByAgent,
+  pathwayStates,
+  projectionActive,
+  regionActivities,
+  regionDistribution,
+  regionEvents,
+  regionOf,
+  regionShortLabel,
+  regionStates,
+  regionStats,
+  toolLatencyTop,
+  unmappedEvents,
+} from '../runtime/projections/brain';
 
 export interface BrainRegion {
   key: string;
@@ -101,14 +129,6 @@ export const TYPE_NOUN: Record<string, string> = {
   notify_skipped: '通知跳过',
 };
 
-export function regionOf(type: string): BrainRegion | null {
-  for (const r of REGION_DEFS) {
-    if (r.types.includes(type)) return r;
-    if (r.prefixes?.some((p) => type.startsWith(p))) return r;
-  }
-  return null;
-}
-
 // ── 调度通路族谱（批次一百五十二）：丘脑投射线一期只有一条 boolean 线，二期扩成
 // 固定解剖通路组——「调度中枢为枢纽的放射拓扑」对齐扁鹊编排形态（scheduler 派发
 // 专家/审批/工具/合议），线宽=窗内流量。types 取「触发型」事件（delta 流不计宽）。
@@ -138,31 +158,6 @@ export interface PathwayState {
   intensity: number; // 0~1（sqrt 归一到窗内最忙通路；0=未点亮）
 }
 
-function eventMatches(ev: WireEvent, types: string[], prefixes?: string[]): boolean {
-  if (types.includes(ev.type)) return true;
-  return prefixes?.some((p) => ev.type.startsWith(p)) ?? false;
-}
-
-export function pathwayStates(events: WireEvent[], cutoff: number): PathwayState[] {
-  const window = events.slice(0, Math.max(0, Math.min(cutoff, events.length)));
-  const counts = PATHWAYS.map((pw) =>
-    window.reduce((n, ev) => n + (eventMatches(ev, pw.types, pw.prefixes) ? 1 : 0), 0),
-  );
-  const max = Math.max(1, ...counts);
-  return PATHWAYS.map((pathway, i) => ({
-    pathway,
-    count: counts[i],
-    intensity: Math.sqrt(counts[i] / max),
-  }));
-}
-
-// projectionActive 一期丘脑投射线判据（向后兼容保留；渲染走 pathwayStates）。
-export function projectionActive(events: WireEvent[], cutoff: number): boolean {
-  return events
-    .slice(0, Math.max(0, Math.min(cutoff, events.length)))
-    .some((e) => e.type === 'intent_routed');
-}
-
 export interface RegionActivity {
   region: BrainRegion;
   count: number;
@@ -171,90 +166,12 @@ export interface RegionActivity {
   lastIndex: number; // 窗内最后一次活动的下标（未活动=-1；呼吸判定用）
 }
 
-const RECENT_CAP = 5;
-
-// regionActivities 事件窗（cutoff 前的切片）→ 各脑区活跃度。无事件的脑区 magnitude=0
-// （仍渲染解剖位，灰环——脑图是解剖结构不是热力图，区域恒在）。
-export function regionActivities(events: WireEvent[], cutoff: number): RegionActivity[] {
-  const window = events.slice(0, Math.max(0, Math.min(cutoff, events.length)));
-  const byRegion = new Map<string, { arr: WireEvent[]; last: number }>();
-  window.forEach((ev, i) => {
-    const r = regionOf(ev.type);
-    if (!r) return;
-    const slot = byRegion.get(r.key) ?? { arr: [], last: -1 };
-    slot.arr.push(ev);
-    slot.last = i;
-    byRegion.set(r.key, slot);
-  });
-  const max = Math.max(1, ...[...byRegion.values()].map((s) => s.arr.length));
-  return REGION_DEFS.map((region) => {
-    const slot = byRegion.get(region.key);
-    const arr = slot?.arr ?? [];
-    return {
-      region,
-      count: arr.length,
-      magnitude: Math.sqrt(arr.length / max),
-      recent: arr.slice(-RECENT_CAP).reverse(),
-      lastIndex: slot?.last ?? -1,
-    };
-  });
-}
-
 // ── 状态外环判定（批次一百五十二）──────────────────────────────────────────────
 export type RegionStatus = 'normal' | 'error' | 'waiting';
 
 export interface RegionState {
   status: RegionStatus;
   breathing: boolean; // 窗尾仍在活动（回放/运行中的「刚发射」语义）
-}
-
-const BREATH_TAIL = 3; // 窗内最后 3 条内有过活动 → 呼吸
-
-// 判据：
-// - error：本区窗内出现 level==='error' 事件（后端错误级发布点：session_finished 失败
-//   收尾/report_violation/dispatch_denied/tool_identity_violation），或环节收口
-//   step_finished 带 status==='failed'（调度失败落在前额叶）。
-// - waiting：审批门（基底节）提请计数 > 裁决/过期计数（approval_id 配对在 DB 侧，
-//   前端窗内计数差即「尚有未决」的充分近似）。
-export function regionStates(events: WireEvent[], cutoff: number): Record<string, RegionState> {
-  const window = events.slice(0, Math.max(0, Math.min(cutoff, events.length)));
-  const states: Record<string, RegionState> = {};
-  for (const r of REGION_DEFS) states[r.key] = { status: 'normal', breathing: false };
-  let requested = 0;
-  let settled = 0;
-  window.forEach((ev, i) => {
-    const r = regionOf(ev.type);
-    if (!r) return;
-    if (ev.level === 'error') states[r.key].status = 'error';
-    if (ev.type === 'step_finished' && ev.payload?.status === 'failed') {
-      // step_finished 映射在语言区（产出收口），但环节失败是调度责任——前额叶亮红
-      states.prefrontal.status = 'error';
-    }
-    if (r.key === 'basal') {
-      if (ev.type === 'approval_requested' || ev.type === 'chain_gate_requested') requested += 1;
-      if (ev.type === 'approval_decided' || ev.type === 'approval_expired') settled += 1;
-    }
-    if (i >= window.length - BREATH_TAIL) states[r.key].breathing = true;
-  });
-  if (requested > settled) states.basal.status = states.basal.status === 'error' ? 'error' : 'waiting';
-  return states;
-}
-
-// ── 盲区显形（批次二百二十）：regionOf 不认识的窗内事件不再静默消失——
-// 后端事件词表由并行批次持续扩张（二百二十自身就补了 execution_*/chain_parallel
-// 三个漏网），未分区计数是映射完备性的在窗自检，点开逐条可跳时间线。
-export function unmappedEvents(events: WireEvent[], cutoff: number): WireEvent[] {
-  return events
-    .slice(0, Math.max(0, Math.min(cutoff, events.length)))
-    .filter((ev) => regionOf(ev.type) === null);
-}
-
-// ── 异常事件判定（批次二百二十，详情卡「只看异常」与异常行标红共用）：
-// error 级事件，或环节收口 step_finished 带 status==='failed'（与 regionStates 的
-// error 环判据同源——环亮在脑区，这里落到条目）。
-export function eventIsAnomaly(ev: WireEvent): boolean {
-  if (ev.level === 'error') return true;
-  return ev.type === 'step_finished' && ev.payload?.status === 'failed';
 }
 
 // ── 脑区聚合统计（批次一百五十二详情卡指标条）──────────────────────────────────
@@ -268,38 +185,6 @@ export interface RegionStats {
   latencyCount?: number;
 }
 
-export function regionEvents(events: WireEvent[], cutoff: number, regionKey: string): WireEvent[] {
-  const window = events.slice(0, Math.max(0, Math.min(cutoff, events.length)));
-  return window.filter((ev) => regionOf(ev.type)?.key === regionKey);
-}
-
-export function regionStats(list: WireEvent[]): RegionStats {
-  const byType = new Map<string, number>();
-  let errors = 0;
-  let latencySum = 0;
-  let latencyCount = 0;
-  for (const ev of list) {
-    byType.set(ev.type, (byType.get(ev.type) ?? 0) + 1);
-    if (ev.level === 'error') errors += 1;
-    const lat = ev.payload?.latency_ms;
-    if (typeof lat === 'number' && lat >= 0) {
-      latencySum += lat;
-      latencyCount += 1;
-    }
-  }
-  return {
-    count: list.length,
-    errors,
-    byType: [...byType.entries()]
-      .map(([type, count]) => ({ type, count }))
-      .sort((a, b) => b.count - a.count),
-    firstAt: list[0]?.occurred_at,
-    lastAt: list[list.length - 1]?.occurred_at,
-    latencySum: latencyCount > 0 ? latencySum : undefined,
-    latencyCount: latencyCount > 0 ? latencyCount : undefined,
-  };
-}
-
 // ── 基线对比（批次一百五十二）：同类会话（按意图 target 分桶）脑区分布的本地样本。
 // 纯 localStorage——不进后端、不跨浏览器；样本 <3 不出基线（免得两条会话就敢叫「正常」）。
 export interface BaselineSample {
@@ -310,15 +195,6 @@ export interface BaselineSample {
 const BASELINE_KEY = 'bq_brain_baseline_v1';
 const BASELINE_CAP = 20; // 每桶保留最近 20 个样本
 export const BASELINE_MIN = 3; // 样本达到 3 才出均值（图例「基线(n/3样)」提示用）
-
-export function regionDistribution(events: WireEvent[]): number[] {
-  const dist = REGION_DEFS.map(() => 0);
-  for (const ev of events) {
-    const r = regionOf(ev.type);
-    if (r) dist[REGION_DEFS.indexOf(r)] += 1;
-  }
-  return dist;
-}
 
 export function loadBaselines(): Record<string, BaselineSample[]> {
   const parsed = lsGetJSON(BASELINE_KEY);
@@ -364,35 +240,6 @@ export function baselineDelta(count: number, total: number, mean: number[] | nul
   const meanShare = (mean[regionIndex] ?? 0) / meanTotal;
   if (meanShare === 0) return null;
   return Math.round(((share - meanShare) / meanShare) * 100);
-}
-
-// ── 事件卡文本 ────────────────────────────────────────────────────────────────
-// 悬停/详情卡的行文本：时间 + 类型 + 关键载荷摘要。
-export function eventCardText(ev: WireEvent): string {
-  const p = ev.payload ?? {};
-  const agent = typeof p.agent === 'string' ? p.agent : '';
-  let detail = '';
-  if (typeof p.preview === 'string') detail = p.preview;
-  else if (typeof p.text === 'string') detail = p.text;
-  else if (typeof p.conclusion === 'string') detail = p.conclusion;
-  else if (ev.type === 'tool_call' && typeof p.tool === 'string') detail = p.tool;
-  else if (ev.type === 'tool_result' && typeof p.tool === 'string') detail = p.tool;
-  else if (ev.type === 'intent_routed' && typeof p.target === 'string') detail = p.target;
-  else if (ev.type === 'intent_routed' && typeof p.expert === 'string') detail = p.expert;
-  else if (ev.type === 'session_finished') {
-    // 真实载荷两态（生产实弹对拍核实）：正常收尾 {status} / 失败收尾 {error}；reason=旧字段兜底
-    if (typeof p.status === 'string') detail = p.status;
-    else if (typeof p.error === 'string') detail = p.error;
-    else if (typeof p.reason === 'string') detail = p.reason;
-  } else if (ev.type === 'llm_usage' && typeof p.model === 'string') detail = p.model;
-  else if ((ev.type === 'execution_error' || ev.type === 'execution_result') && typeof p.cmd === 'string') {
-    // 受审执行两态（realrun.go）：error 带 error 键，result 带 output 键——cmd 是共同主语
-    const tail = typeof p.error === 'string' ? p.error : typeof p.output === 'string' ? p.output : '';
-    detail = [p.cmd, tail].filter(Boolean).join(' — ');
-  }
-  const time = ev.occurred_at?.slice(11, 19) ?? '';
-  const body = [agent, detail].filter(Boolean).join(' · ');
-  return `${time} ${ev.type}${body ? ' — ' + body.slice(0, 80) : ''}`;
 }
 
 // ── 过程读出（易用性轮）：回放/拖动到任一帧，派生一句「当前处境」人话——回答
@@ -467,15 +314,6 @@ export function playbackNarration(events: WireEvent[], cutoff: number, steps: St
   return parts.length > 0 ? { text: parts.join(' · '), jumpCutoff } : null;
 }
 
-// expandableText 详情卡可展开正文：reasoning/text 快照的 payload.text（服务端
-// CapReasoning=16000 字符内完整可得）——eventCardText 只给 80 字摘要，展开才读得到
-// 「它刚才在想什么」。其余类型 null（不渲染展开钮）。
-export function expandableText(ev: WireEvent): string | null {
-  if (ev.type !== 'reasoning' && ev.type !== 'text') return null;
-  const t = ev.payload?.text;
-  return typeof t === 'string' && t.length > 0 ? t : null;
-}
-
 // ── 病灶链（批次二百二十二 P0，评估报告拍板项）：失败会话的确定性归因叙事——
 // error 级事件/环节失败按窗内时序串成传导链（模板话术，不引 LLM），脑图上病灶区
 // 描红连线、非病灶区压暗；「跳到第一处异常」直接落scrubber 到根因现场。
@@ -544,12 +382,6 @@ export function chainWindowStart(window: WireEvent[]): number {
   return 0;
 }
 
-// regionShortLabel 「小脑·工具 MCP」→「小脑」（话术/环节章用短名）。
-export function regionShortLabel(key: string): string {
-  const r = REGION_DEFS.find((x) => x.key === key);
-  return r ? r.label.split('·')[0] : key;
-}
-
 export function failureChain(events: WireEvent[], cutoff: number): FailureChain | null {
   const window = events.slice(0, Math.max(0, Math.min(cutoff, events.length)));
   // 末轮限制（二百二十七）：链只看最后一个轮次（user_input/session_created 锚之后）——
@@ -613,30 +445,6 @@ export interface MetabolismRow {
   reasoning: number;
   durationMs: number;
   costUsd: number;
-}
-
-export function metabolismByAgent(events: WireEvent[], cutoff: number): MetabolismRow[] {
-  const window = events.slice(0, Math.max(0, Math.min(cutoff, events.length)));
-  const byAgent = new Map<string, MetabolismRow>();
-  for (const ev of window) {
-    if (ev.type !== 'llm_usage') continue;
-    const p = ev.payload ?? {};
-    const name = typeof p.agent === 'string' && p.agent ? p.agent : '未知';
-    const num = (k: string): number => (typeof p[k] === 'number' && p[k] >= 0 ? p[k] : 0);
-    const row =
-      byAgent.get(name) ??
-      ({ agent: name, model: '', calls: 0, prompt: 0, completion: 0, cached: 0, reasoning: 0, durationMs: 0, costUsd: 0 } as MetabolismRow);
-    row.calls += 1;
-    row.prompt += num('prompt_tokens');
-    row.completion += num('completion_tokens');
-    row.cached += num('cached_tokens');
-    row.reasoning += num('reasoning_tokens');
-    row.durationMs += num('duration_ms');
-    row.costUsd += num('cost_usd');
-    if (typeof p.model === 'string' && p.model) row.model = p.model;
-    byAgent.set(name, row);
-  }
-  return [...byAgent.values()].sort((a, b) => b.prompt + b.completion - (a.prompt + a.completion));
 }
 
 // ── 审批等待量化（批次二百二十二 P1）：approval_requested/decided 载荷两端都带
@@ -710,23 +518,6 @@ export interface ToolLatency {
   count: number;
   totalMs: number;
   maxMs: number;
-}
-
-export function toolLatencyTop(events: WireEvent[], cutoff: number, n = 5): ToolLatency[] {
-  const window = events.slice(0, Math.max(0, Math.min(cutoff, events.length)));
-  const byTool = new Map<string, ToolLatency>();
-  for (const ev of window) {
-    if (ev.type !== 'tool_result') continue;
-    const tool = ev.payload?.tool;
-    const lat = ev.payload?.latency_ms;
-    if (typeof tool !== 'string' || !tool || typeof lat !== 'number' || lat < 0) continue;
-    const row = byTool.get(tool) ?? { tool, count: 0, totalMs: 0, maxMs: 0 };
-    row.count += 1;
-    row.totalMs += lat;
-    row.maxMs = Math.max(row.maxMs, lat);
-    byTool.set(tool, row);
-  }
-  return [...byTool.values()].sort((a, b) => b.totalMs - a.totalMs).slice(0, n);
 }
 
 // ── 环节章回（批次二百二十二 P1）：事件带 step_id、StepView 有 slug/status——

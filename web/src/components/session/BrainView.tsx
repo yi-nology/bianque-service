@@ -26,42 +26,46 @@ import { useAssetNav } from '../../store/assetNavStore';
 import { useHotkeys } from '../../hooks/useHotkeys';
 import { compareSessions, getBaselines, getNarrative, saveBaseline } from '../../api/brain';
 import { copyText } from '../../utils/clipboard';
+// task-4c2a：region 活动/状态面 + 工具/事件卡面 13 个被搬函数改读投影层；
+// 常量/类型与其余未搬函数仍走 utils/brain（该文件 re-export 保持对外路径不变）。
+import {
+  eventCardText,
+  eventIsAnomaly,
+  expandableText,
+  metabolismByAgent,
+  pathwayStates,
+  regionActivities,
+  regionDistribution,
+  regionEvents,
+  regionOf,
+  regionStates,
+  regionStats,
+  toolLatencyTop,
+  unmappedEvents,
+} from '../../runtime/projections/brain';
 import {
   approvalWaits,
   BASELINE_MIN,
   baselineDelta,
   type BaselineSample,
   distributionFromHistogram,
-  eventCardText,
-  eventIsAnomaly,
-  expandableText,
   failureChain,
   firstAnomalyIndex,
   GROUP_COLORS,
   loadBaselines,
   meanOfSamples,
   mergeBaselineSamples,
-  metabolismByAgent,
   type PathwayState,
-  pathwayStates,
   playbackNarration,
   type RegionActivity,
-  regionActivities,
   type RegionStats,
   REGION_DEFS,
-  regionDistribution,
-  regionEvents,
-  regionOf,
-  regionStates,
-  regionStats,
   recordSample,
   regionTokenBurn,
   STATUS_COLORS,
   stepSegments,
-  toolLatencyTop,
   topRegionShare,
   TYPE_NOUN,
-  unmappedEvents,
 } from '../../utils/brain';
 import { WF_DENSITY_BUCKETS } from '../../utils/waterfall';
 import {

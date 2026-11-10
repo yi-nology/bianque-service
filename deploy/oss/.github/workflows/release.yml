@@ -13,12 +13,21 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version: stable
-      - name: build cross-platform binaries
+      - uses: pnpm/action-setup@v4
+        with:
+          pnpm-version: 9
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: build embedded console
+        run: |
+          cd web && pnpm install --frozen-lockfile && pnpm build && cd ..
+      - name: build cross-platform binaries (embedded console)
         run: |
           set -e
           for os_arch in linux/amd64 linux/arm64 darwin/arm64; do
             GOOS=${os_arch%/*} GOARCH=${os_arch#*/} CGO_ENABLED=0 \
-              go build -trimpath -ldflags "-s -w" -o "dist/bianque-${os_arch%/*}-${os_arch#*/}" .
+              go build -tags embedded_console -trimpath -ldflags "-s -w" -o "dist/bianque-${os_arch%/*}-${os_arch#*/}" .
           done
       - name: upload artifacts
         uses: actions/upload-artifact@v4

@@ -225,7 +225,7 @@ export interface ChainMigrateView {
 }
 
 // StaleChainImpactView 一条「引用了未注册专家」的已启用链（存量体检项）。
-// 为什么需要它（2026-10-30 实弹，生产环境）：包级停用 = 整包跳过（专家不注册）
+// 为什么需要它（2026-10-30 实弹，215 生产）：包级停用 = 整包跳过（专家不注册）
 // ⇒ 引用该包专家的已启用链运行期瘫（派发被 Guard 拒，not_allowed）⇒
 // 此前**零告警**，直到运行期才爆出来。本视图把「已经处于该状态」的链显性化。
 export interface StaleChainImpactView {

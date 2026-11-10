@@ -36,7 +36,10 @@ func TestRawToolName还原后动词启发式仍命中(t *testing.T) {
 	if !agentrun.IsMutatingTool(raw) {
 		t.Fatal("还原后的裸名必须判为变更类工具")
 	}
-	if agentrun.IsMutatingTool("ask-ops.run_approved_command") {
-		t.Fatal("暴露名直接判不应为变更类（这正是本缺陷的形态：用例钉住差异）")
+	// agent#56/#45 修复后（v0.14.8）：分段按下划线/点/连字符全集切分，
+	// 暴露名也能正确判出变更类——它本来就是变更类（run_approved_command 跑命令）。
+	// 旧断言「暴露名直接判恒 false」钉的是旧分段缺陷的对照面，随上游修复翻转。
+	if !agentrun.IsMutatingTool("ask-ops.run_approved_command") {
+		t.Fatal("暴露名（server 前缀+变更动词）应判变更类——agent#45/#56 修复后的新语义")
 	}
 }

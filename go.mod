@@ -21,39 +21,39 @@ require (
 	github.com/mark3labs/mcp-go v1.5.0
 	github.com/milvus-io/milvus-sdk-go/v2 v2.4.2
 	github.com/nats-io/nats.go v1.55.0
-	github.com/oagentkit/agent v0.14.1
-	github.com/oagentkit/guardx v0.23.0
-	github.com/oagentkit/llm v0.21.0
-	github.com/oagentkit/mcpkit v0.12.0
-	github.com/oagentkit/queue v0.9.0
-	github.com/oagentkit/rag v0.9.0
-	github.com/oagentkit/runtime v0.12.0
-	github.com/oagentkit/skillkit v0.9.0
-	github.com/oagentkit/textx v0.10.0
-	github.com/oagentkit/toolgate v0.15.0
+	github.com/oagentkit/agent v0.14.8
+	github.com/oagentkit/guardx v0.24.1
+	github.com/oagentkit/llm v0.21.8
+	github.com/oagentkit/mcpkit v0.12.8
+	github.com/oagentkit/queue v0.11.1
+	github.com/oagentkit/rag v0.11.7
+	github.com/oagentkit/runtime v0.12.6
+	github.com/oagentkit/skillkit v0.10.4
+	github.com/oagentkit/textx v0.10.7
+	github.com/oagentkit/toolgate v0.17.0
 	github.com/oagentkit/tools v0.12.0
-	github.com/oekit/bootstrap v0.6.14
+	github.com/oekit/bootstrap v0.7.3
 	github.com/oekit/bootstrap/nacos v0.3.17
-	github.com/oekit/concurrency v0.28.1
-	github.com/oekit/gormx v0.11.2
+	github.com/oekit/concurrency v0.31.2
+	github.com/oekit/gormx v0.11.9
 	github.com/oekit/hertz v0.10.0
-	github.com/oekit/kitx v0.4.1
-	github.com/oekit/logx v0.8.6
-	github.com/oekit/metrics v0.1.14
-	github.com/oekit/middleware v0.13.12
-	github.com/oekit/network v0.7.9
-	github.com/oekit/pkg v0.37.1
-	github.com/oekit/registry/nacos v0.1.7
-	github.com/oekit/timertask v0.2.11
-	github.com/oekit/timertask/redis v0.2.13
-	github.com/oekit/tracing v0.3.4
+	github.com/oekit/kitx v0.6.1
+	github.com/oekit/logx v0.9.1
+	github.com/oekit/metrics v0.2.2
+	github.com/oekit/middleware v0.15.1
+	github.com/oekit/network v0.8.1
+	github.com/oekit/pkg v0.41.1
+	github.com/oekit/registry/nacos v0.1.12
+	github.com/oekit/timertask v0.3.0
+	github.com/oekit/timertask/redis v0.2.17
+	github.com/oekit/tracing v0.3.10
 	github.com/open-dingtalk/dingtalk-stream-sdk-go v0.9.1
 	github.com/prometheus/client_golang v1.25.0
 	github.com/prometheus/client_model v0.6.3
 	github.com/redis/go-redis/v9 v9.23.0
 	github.com/santhosh-tekuri/jsonschema/v6 v6.0.3
-	github.com/yi-nology/agent-harness v0.25.2
-	github.com/yi-nology/agent-memory v0.10.0
+	github.com/yi-nology/agent-harness v0.27.1
+	github.com/yi-nology/agent-memory v0.11.0
 	go.opentelemetry.io/otel v1.47.0
 	go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracehttp v1.47.0
 	go.opentelemetry.io/otel/sdk v1.47.0
@@ -186,10 +186,10 @@ require (
 	github.com/nats-io/nuid v1.0.1 // indirect
 	github.com/ncruces/go-strftime v1.1.0 // indirect
 	github.com/nikolalohinski/gonja v1.5.3 // indirect
-	github.com/oekit/core v0.13.1 // indirect
-	github.com/oekit/nns v0.5.9 // indirect
-	github.com/oekit/registry v0.5.4 // indirect
-	github.com/oekit/registry/nacosimpl v0.1.7 // indirect
+	github.com/oekit/core v0.13.6 // indirect
+	github.com/oekit/nns v0.5.16 // indirect
+	github.com/oekit/registry v0.5.12 // indirect
+	github.com/oekit/registry/nacosimpl v0.1.13 // indirect
 	github.com/orcaman/concurrent-map v0.0.0-20210501183033-44dafcb38ecc // indirect
 	github.com/pelletier/go-toml/v2 v2.4.3 // indirect
 	github.com/pkg/errors v0.9.1 // indirect

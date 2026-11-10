@@ -45,29 +45,14 @@ const EARLIER_PAGE_SIZE = 500;
 // 详情重拉合并窗口：一批并发事件只触发一次 GET /sessions/:id。
 const REFETCH_DEBOUNCE_MS = 200;
 
-// 流式增量桶（真流式，reasoning_delta/text_delta 事件落地）：分片按 seq 追加成实况
-// 文本；同轮权威整段事件（reasoning/text）到达即整桶吸收——权威是回放/终稿口径，
-// 桶只存活于生成过程中。key=`${kind}:${step_id}:${iteration}`，agent 供思维流过滤。
-export interface DeltaBucket {
-  text: string;
-  lastSeq: number;
-  agent: string;
-}
+// deltaKey/DeltaBucket/ThinkSpan 的定义已迁入 runtime/projections/thought
+//（批次五百五十六 P3-b task-4b：思维流投影消费这三个符号，定义与消费同层后投影
+// 不再反向 import store ⇒ store⇄投影环解除）。此处 re-export 保持 store 对外导出
+// 不变（sessionStore.deltas.test 等 import 面不动）；语义注释见投影层原定义。
+import { deltaKey, type DeltaBucket, type ThinkSpan } from '../runtime/projections/thought';
 
-export function deltaKey(kind: string, stepId: number | undefined, iteration: number): string {
-  return `${kind}:${stepId ?? 0}:${iteration}`;
-}
-
-// 思考窗记账（思维流耗时口径）：分片事件被 applyEvent 拦下**不入 events**（防裁剪），
-// 于是「这一轮想了多久」只能在拦截处顺手记账——首片/末片时刻 + 片数 + 末片事件 id
-// （单片时分片自身不占时长，需按 id 顺延到同环节下一条事件）。key 同 deltaKey 的
-// reasoning 形态；权威 reasoning 到达只吸收文本桶，本记账保留（回放仍要出耗时）。
-export interface ThinkSpan {
-  first: string;
-  last: string;
-  count: number;
-  lastId: number;
-}
+export { deltaKey };
+export type { DeltaBucket, ThinkSpan };
 
 interface SessionState {
   sessions: SessionSummaryView[];

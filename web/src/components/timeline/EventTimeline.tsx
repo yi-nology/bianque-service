@@ -19,7 +19,7 @@ import { buildExecTimeline } from '../../utils/execTimeline';
 import { buildRounds, findTextOf } from '../../utils/timeline';
 import { conversationItems } from '../../runtime/projections';
 import { stepTree, treeFindIndex, treeContextOf } from '../../runtime/projections/steps';
-import { buildThoughtStream } from '../../utils/thoughtStream';
+import { buildThoughtStream } from '../../runtime/projections/thought';
 import { useExpertNames } from '../../hooks/useExpertNames';
 import { BianquePulse, BianqueMark } from '../shared/BianqueMark';
 import { LiveOutputStream } from './LiveOutputStream';

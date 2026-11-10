@@ -1,0 +1,58 @@
+{
+  "frozenNow": "2026-06-01T08:00:00.000Z",
+  "items": [
+    {
+      "key": "2",
+      "agent": "obs",
+      "stepId": 1,
+      "text": "想一下",
+      "iteration": 1,
+      "occurredAt": "2026-01-01T00:00:02",
+      "thinkStart": "2026-01-01T00:00:01",
+      "thinkEnd": "2026-01-01T00:00:03",
+      "reasoningTokens": 42
+    },
+    {
+      "key": "3",
+      "agent": "obs",
+      "stepId": 1,
+      "text": "结论",
+      "iteration": 1,
+      "occurredAt": "2026-01-01T00:00:03",
+      "thinkStart": "2026-01-01T00:00:01",
+      "thinkEnd": "2026-01-01T00:00:03",
+      "reasoningTokens": 42
+    },
+    {
+      "key": "4",
+      "agent": "plan",
+      "text": "孤儿思考",
+      "occurredAt": "2026-01-01T00:00:04"
+    },
+    {
+      "key": "live:reasoning:2:1",
+      "agent": "act",
+      "stepId": 2,
+      "text": "还在想…",
+      "iteration": 1,
+      "occurredAt": "2026-01-01T00:00:05",
+      "live": true,
+      "thinkStart": "2026-01-01T00:00:04",
+      "thinkEnd": "2026-01-01T00:00:07"
+    },
+    {
+      "key": "live:reasoning:9:0",
+      "agent": "solo",
+      "stepId": 9,
+      "text": "无窗活卡",
+      "occurredAt": "2026-06-01T08:00:00.000Z",
+      "live": true
+    }
+  ],
+  "agents": [
+    "obs",
+    "plan",
+    "act",
+    "solo"
+  ]
+}

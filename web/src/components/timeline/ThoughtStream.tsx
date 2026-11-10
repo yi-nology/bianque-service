@@ -10,7 +10,7 @@ import { Empty, Segmented } from 'antd';
 import { AimOutlined, BulbOutlined } from '@ant-design/icons';
 import type { StepView } from '../../types/api';
 import { useSessionStore } from '../../store/sessionStore';
-import { buildThoughtStream, streamAgents } from '../../utils/thoughtStream';
+import { buildThoughtStream, streamAgents } from '../../runtime/projections/thought';
 import { formatTokens } from '../../utils/usage';
 import { useExpertNames } from '../../hooks/useExpertNames';
 import { useNow } from '../../hooks/useNow';

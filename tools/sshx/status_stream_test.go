@@ -4,6 +4,7 @@ package sshx
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -54,6 +55,106 @@ func TestBatchLocalStatusBudgetExhaustionMarked(t *testing.T) {
 	}
 	if !timedOut[1] || outs[1] != "" {
 		t.Fatalf("预算耗尽条目应标 true 空串: %v %v", timedOut, outs)
+	}
+}
+
+// TestBatchLocalStatusBudgetCap 参数化总预算口径回归（issue #1）：整批预算
+// 必须与远端 BatchBudgetCap 同源——min(timeout×N, maxTotalSec)。修复前
+// budget > totalSec 时被钳回缺省 60：maxTotalSec<60 越过硬顶、maxTotalSec>60
+// （生产 900s 变更预算）被提前压扁，两个方向都错。
+func TestBatchLocalStatusBudgetCap(t *testing.T) {
+	tests := []struct {
+		name         string
+		timeout      int
+		totalSec     int
+		cmds         int
+		steps        []execStep // 恰好覆盖预期会被执行的条目（多执行一次即报错）
+		wantCalls    int
+		wantTimedOut []bool
+	}{
+		{
+			name:     "硬顶 10s 越过回归（issue 复现口径）",
+			timeout:  3,
+			totalSec: 10, // min(3×8,10)=10s：每条 2s → 第 6 条起预算耗尽补超时
+			cmds:     8,
+			steps: []execStep{
+				{out: "done-1", advance: 2 * time.Second},
+				{out: "done-2", advance: 2 * time.Second},
+				{out: "done-3", advance: 2 * time.Second},
+				{out: "done-4", advance: 2 * time.Second},
+				{out: "done-5", advance: 2 * time.Second},
+			},
+			wantCalls:    5,
+			wantTimedOut: []bool{false, false, false, false, false, true, true, true},
+		},
+		{
+			name:     "生产口径 900s：timeout×N>900 时不得压回 60",
+			timeout:  120,
+			totalSec: 900, // min(120×8,900)=900s：首条吃 70s 后余量仍足，8 条全执行
+			cmds:     8,
+			steps: []execStep{
+				{out: "a", advance: 70 * time.Second},
+				{out: "b", advance: 10 * time.Second},
+				{out: "c", advance: 10 * time.Second},
+				{out: "d", advance: 10 * time.Second},
+				{out: "e", advance: 10 * time.Second},
+				{out: "f", advance: 10 * time.Second},
+				{out: "g", advance: 10 * time.Second},
+				{out: "h", advance: 10 * time.Second},
+			},
+			wantCalls:    8, // 修复前预算被写死 60s：首条 70s 后 2~8 全被误标超时
+			wantTimedOut: []bool{false, false, false, false, false, false, false, false},
+		},
+		{
+			name:     "min 取 timeout×N：超大硬顶不放大预算",
+			timeout:  2,
+			totalSec: 900, // min(2×4,900)=8s：每条 3s → 第 4 条预算耗尽
+			cmds:     4,
+			steps: []execStep{
+				{out: "1", advance: 3 * time.Second},
+				{out: "2", advance: 3 * time.Second},
+				{out: "3", advance: 3 * time.Second},
+			},
+			wantCalls:    3,
+			wantTimedOut: []bool{false, false, false, true},
+		},
+		{
+			name:     "maxTotalSec≤0 走缺省 60（行为不变）",
+			timeout:  40,
+			totalSec: 0, // min(40×2,60)=60s：首条 55s 后第二条仍执行
+			cmds:     2,
+			steps: []execStep{
+				{out: "x", advance: 55 * time.Second},
+				{out: "y", advance: 5 * time.Second},
+			},
+			wantCalls:    2,
+			wantTimedOut: []bool{false, false},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			withWarnf(t)
+			cmds := make([]string, tt.cmds)
+			for i := range cmds {
+				cmds[i] = fmt.Sprintf("cmd-%d", i+1)
+			}
+			_, calls := withFakes(t, tt.steps)
+			outs, timedOut := BatchLocalStatusBudget("h", cmds, tt.timeout, tt.totalSec)
+			if len(outs) != tt.cmds || len(timedOut) != tt.cmds {
+				t.Fatalf("结果应与命令逐条对应: outs=%v timedOut=%v", outs, timedOut)
+			}
+			if got := len(*calls); got != tt.wantCalls {
+				t.Fatalf("实际执行 %d 条, 期望 %d 条（预算钳制不符: outs=%v timedOut=%v）", got, tt.wantCalls, outs, timedOut)
+			}
+			for i, to := range tt.wantTimedOut {
+				if timedOut[i] != to {
+					t.Fatalf("timedOut[%d]=%v, 期望 %v（完整: %v）", i, timedOut[i], to, timedOut)
+				}
+				if to && outs[i] != "" {
+					t.Fatalf("预算耗尽条目 outs[%d] 应为空串, 实得 %q", i, outs[i])
+				}
+			}
+		})
 	}
 }
 

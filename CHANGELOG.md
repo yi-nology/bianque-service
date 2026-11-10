@@ -3,6 +3,42 @@
 格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)；
 版本节奏随 Phase 里程碑（见 `docs/PHASE*_PLAN.md`），条目按日期倒序。
 
+## [Phase④] - 2026-11-11 · 批次四百五十三 · 本机批量执行整批预算钳制修复（issue #1）
+
+### Fixed
+- ⭐ **`sshx.batchLocalStatus` 整批预算钳制**（`tools/sshx/execlocal.go`）：原实现把
+  「钳到调用方上界」写成了「钳回缺省 60」——`budget > totalSec` 时预算被硬置 60，
+  调用方给的 `maxTotalSec` 形参形同虚设。两个方向都错：`maxTotalSec < 60` 越过硬顶
+  （issue 复现：10s 硬顶实际跑 16s+、8 条全部执行零超时标注）；`maxTotalSec > 60`
+  （生产 `approved.go` 的 900s 变更预算）被压回 60s——`timeout×N > 900` 时（缺省
+  120s × N≥8，主场景「一次审批批量装包/重载」）未执行条目返回空输出 +
+  `timedOut=true`，与「跑了但超时」不可区分。修复为与远端 `batch.go BatchBudgetCap`
+  同源公式 `min(timeout×N, maxTotalSec)`（`maxTotalSec ≤ 0` 归一 60，缺省口径行为
+  不变）——同一审批单在本机（`sshx.IsLocal` 回环）/远端两类目标上预算口径一致，
+  审计记录不再出现同批命令两类目标的分叉表现。`BatchLocalStatusBudget` 注释同步
+  对齐公式口径。
+- 回归测试 `TestBatchLocalStatusBudgetCap`（table-driven 四例）：issue 复现口径
+  （10s 硬顶截断，第 6 条起预算耗尽）、生产口径 900s（8 条全执行——修复前首条 70s
+  后 2~8 条全被误标超时）、`min` 取 `timeout×N`（超大硬顶不放大预算）、
+  `maxTotalSec≤0` 缺省 60（行为不变）。既有 `TestBatchLocalStatusBudgetExhaustionMarked`
+  调 `BatchLocalStatus`（totalSec 走缺省 0 ⇒ 60），从没进参数化分支——这正是缺陷
+  漏网的原因（issue 指出）。核对 `readonly.go` 两处本机调用点
+  （`execSingleCore`/`execMultiCore`）：`totalSec` 与远端分支同一形参透传，口径一致，
+  无需改动。
+
+### Changed
+- **依赖地板提升**（`go get -u ./...` 全量测试后钉回破坏性升级）：保留安全升级
+  `chromedp v0.19.1→v0.23.0`、`eino v0.9.21→v0.9.23`、`pgx/v5 v5.11.0→v5.12.0`、
+  `mcp-go v1.1.1→v1.5.0`、`nats.go v1.54.0→v1.55.0`、`gorm.io/driver/postgres
+  v1.6.2→v1.6.3`、`jsonschema/v6 v6.0.2→v6.0.3`、otel/x 系列 patch 级与间接依赖
+  一批。**钉回**（破坏性，需单独批次迁移）：`apache/thrift v0.25.0`（生成代码
+  ReadStructBegin 等签名全变，hz 生成面整体不兼容，钉回 v0.13.0）、
+  `milvus-proto/go-api/v2 v2.6.x`（milvus-sdk v2.4.2 编译断，钉回
+  v2.4.10-0.20240819）、内部生态全家桶 `yi-nology/agent-harness v0.12.0` /
+  `agent-memory v0.9.0` / `oagentkit/*`（guardx 0.24、toolgate 0.17 等——
+  `policy.Op.Mutating` 变三态 `*bool` 属语义迁移，非机械适配）/ `oekit/*`
+  （pkg 0.42、hertz 0.11 等）。go 指令 1.27（已在位）。
+
 ## [Phase④] - 2026-10-26 · 批次四百五十二 · markettool 装包闸参数透传（装包闸的客户端最后一公里）
 
 ### Added

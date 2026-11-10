@@ -122,10 +122,10 @@ function timeoutSignal(ms: number): AbortSignal {
 
 // 401 全局处理唯一路径：触发回调并抛统一 ApiError（request/getText 共用）。
 // 文案面向使用者（登录框是唯一处置面）；轮询类 UI 对 401 静默（isAuthError），
-// 否则未登录态每 30s 轰一条 toast（2026-09-22 215 开鉴权首日实弹）。
+// 否则未登录态每 30s 轰一条 toast（2026-09-22 生产开鉴权首日实弹）。
 // hadToken=请求发出时是否已带 token：未带而现在带 ⇒ 登录竞态（登录前在途请求的迟到
 // 401）——此时用户刚登录成功，弹框只会把刚关上的登录框又拉起来且闩已清永挂
-//（2026-09-25 215 实弹：登录成功后登录框不消失）；真实过期与纯匿名照常弹。
+//（2026-09-25 生产实弹：登录成功后登录框不消失）；真实过期与纯匿名照常弹。
 function throwIfUnauthorized(r: Response, url: string, hadToken: boolean): void {
   // 认证端点自身的 401 携带业务语义（用户名或密码错误/旧密码错误/邀请码无效）：
   // 原样走信封解析交给表单内联呈现，不被通用文案劫持、不触发全局登录框
@@ -161,7 +161,7 @@ export function get<T>(url: string): Promise<T> {
 }
 
 // POST 必须带 JSON Content-Type（hz 绑定层依赖）。timeoutMs 供长耗时端点放宽
-//（NL 生成走真 LLM 实测 10~54s，10s 缺省必断——215 实弹 openresty 499 三连在案：
+//（NL 生成走真 LLM 实测 10~54s，10s 缺省必断——生产实弹 openresty 499 三连在案：
 // 客户端到点弃单，服务端 200 被整份丢弃，用户看到「生成失败」）。
 //
 // # 请求体类型参数（批次三百五十九）

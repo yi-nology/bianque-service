@@ -84,7 +84,7 @@ var vendorShadowPrice = []shadowPrice{
 		// 百炼按量价 ¥0.8/¥2.7 每百万 token（0<Token≤1M，**无峰谷分档**）；
 		// 0.8 × 0.1495 = 0.120，2.7 × 0.1495 = 0.404。
 		// ⚠ 生产实际在用的两个模型之一（另一个是 deepseek-v4.1-flash）⇒ 必须收进真相源，
-		// 否则 scripts/set-pricing-215.sh 配价时无处交叉核对（会拒绝写）。
+		// 否则 配价脚本 配价时无处交叉核对（会拒绝写）。
 		InputPerM: 0.12, OutputPerM: 0.40,
 		CNYPerMInput: 0.8, CNYPerMOut: 2.7,
 		Source: "阿里云百炼模型定价页（华北2北京，qwen3.8-flash，0<Token≤1M）",

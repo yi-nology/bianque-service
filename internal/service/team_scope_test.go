@@ -606,7 +606,7 @@ func TestOIDCTeamSyncPrune(t *testing.T) {
 	}
 }
 
-// TestCreatorMemberRowLifecycle 创建者成员行收口（批次二百四十六，215 实弹边角）：
+// TestCreatorMemberRowLifecycle 创建者成员行收口（批次二百四十六，生产实弹边角）：
 // AddMember 对创建者前置拒绝（不再产生死行）；历史死行（fixture 直插）RemoveMember
 // 可移——团队从此可清空可删；owner 行仍不可移。
 func TestCreatorMemberRowLifecycle(t *testing.T) {

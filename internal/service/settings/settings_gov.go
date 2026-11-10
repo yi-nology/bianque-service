@@ -359,7 +359,7 @@ func (s *SettingsSvc) UpdateGovernance(ctx context.Context, req UpdateGovReq) (*
 	// 非 nil=显式值⇒写覆盖层（含显式 0/空串/false）。旧实现把 &req.X 全量写死 ⇒
 	// 保存一次即全部钉在提交值上，「回落基座」分支从未执行（死条文）。
 	// 出站守卫只拦**显式提交**的 URL（缺席=回落基座，文件基座是运维本地信任面）。
-	// 写面校验拒绝一律 *BizError(400)（批次四百七十四，215 生产实弹）：裸 fmt.Errorf
+	// 写面校验拒绝一律 *BizError(400)（批次四百七十四，生产环境实弹）：裸 fmt.Errorf
 	// 会被 mw.Fail 拍平成 500 internal server error，裁决文本（唯一可诊断信息）全部
 	// 丢失——生产三案例（top_k=0 / min_score=1.5 / channel 空）实测全 500。
 	// 出站守卫两处用 WrapBizErrorWithStatus 保 cause 链（错误链优先纪律），

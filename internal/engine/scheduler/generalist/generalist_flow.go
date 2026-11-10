@@ -71,7 +71,7 @@ func assessSynthesisInstruction(input string, lens int, iterative bool) string {
 
 // GeneralistFlow 通用评估流（确定性编排）：首轮=勘探（三棱镜并行）→ 综合 → 评估报告；
 // 跨轮追问=单顾问带工具直答（flowInput 已含跨轮历史）——「第一步怎么做」类追问不需要
-// 重跑三棱镜（4 次 LLM 环节/5 分钟级 vs 单环节 1 次调用/分钟级，215 实弹在案）。
+// 重跑三棱镜（4 次 LLM 环节/5 分钟级 vs 单环节 1 次调用/分钟级，生产实弹在案）。
 // 不进方案/审批/执行面——调用方（dispatchFlow 专用分支）也不得对其走 maybeSubmitDirectPlan。
 func (g *Generalist) GeneralistFlow(ctx context.Context, sess *model.Session, input, flowInput string) (*protocol.Report, error) {
 	label := "评估流"

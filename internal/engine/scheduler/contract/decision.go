@@ -91,7 +91,7 @@ type TraceNode struct {
 // ClarifyOption 澄清选项（intent_routed payload.options[] 元素）：消歧反问的可枚举答案。
 // Label 直接可作为用户回答（含分支上下文词，确定性衔接可匹配）；Target 为命中后的落点
 // （供前端展示去向）。前端渲染快捷应答按钮，用户免手打。
-// Hint（批次三百三十）：纯展示辅助提示（集群凭证的标签摘要「研发 · 10.44.56.107」），
+// Hint（批次三百三十）：纯展示辅助提示（集群凭证的标签摘要「研发 · 192.0.2.107」），
 // 消解语义只认 Label/序号——点选回传与词面匹配零受影响。
 type ClarifyOption struct {
 	Label  string `json:"label"`

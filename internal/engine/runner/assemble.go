@@ -191,8 +191,8 @@ func (r *Runner) assembleSegs(def *agents.AgentDef, req RunRequest) (system, que
 
 	var b strings.Builder
 	// 目标双态渲染（批次三百三十九追加）：集群绑定会话此前只渲染空「目标机：」——
-	// 专家无从得知会话绑定了哪个集群（sess-1014-2ev2knq7 实弹：k8s-health 拿到
-	// cluster=rd2 绑定仍按 k8sgpt sidecar 缺省集群诊断并高置信下「不存在」结论）。
+	// 专家无从得知会话绑定了哪个集群（变体集群实测：k8s-health 拿到
+	// cluster=cluster-b 绑定仍按 k8sgpt sidecar 缺省集群诊断并高置信下「不存在」结论）。
 	// 集群位在场优先渲染集群（host/cluster 二态互斥，创建面与迁移面同保证）。
 	if req.Cluster != "" {
 		fmt.Fprintf(&b, "目标集群：%s\n", req.Cluster)

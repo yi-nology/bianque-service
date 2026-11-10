@@ -172,9 +172,9 @@ func TestReadChange拒绝非法引用(t *testing.T) {
 	}
 }
 
-// ---- extractStdout：mcpkit RPC 包装层剥壳（215 实弹「工具失败：」空尾 500）----
+// ---- extractStdout：mcpkit RPC 包装层剥壳（生产实弹「工具失败：」空尾 500）----
 
-// wrapperRPC 构造 mcpkit 池 InvokableRun 的完整 RPC result 形态（215 逐字节实录
+// wrapperRPC 构造 mcpkit 池 InvokableRun 的完整 RPC result 形态（生产逐字节实录
 // 形态：_meta/content/structuredContent 三段，顶层无 success 键）。
 func wrapperRPC(inner string, structured bool) string {
 	esc := strings.ReplaceAll(inner, `"`, `\"`)

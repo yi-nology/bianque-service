@@ -13,7 +13,7 @@ package repo
 // AutoMigrate 建出（**可空、无 default**），存量 3 行 team_id 为 NULL ⇒ 上一句整句空转
 // ⇒ 随后的 `ADD PRIMARY KEY (subject_kind, subject, team_id)` 撞 SQLSTATE 23502
 // （column "team_id" contains null values）⇒ **迁移失败 ⇒ 容器起不来 ⇒ 平台不可用**
-// （2026-10-22 215 发版实弹：健康闸正确拦下，没报假绿）。
+// （2026-10-22 生产发版实弹：健康闸正确拦下，没报假绿）。
 //
 // # 本用例钉的是「生产真实形状」
 //

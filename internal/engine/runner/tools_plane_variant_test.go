@@ -11,11 +11,11 @@ import (
 )
 
 func TestResolveClusterVariantOf(t *testing.T) {
-	servers := []string{"k8sgpt", "k8sgpt@rd2", "ask-ops"}
+	servers := []string{"k8sgpt", "k8sgpt@cluster-b", "ask-ops"}
 	disabled := map[string]bool{"k8sgpt@106": true}
 
 	// 绑定集群且变体在册 → 切变体。
-	if got, ok := resolveClusterVariantOf(servers, disabled, "k8sgpt", "rd2"); got != "k8sgpt@rd2" || !ok {
+	if got, ok := resolveClusterVariantOf(servers, disabled, "k8sgpt", "cluster-b"); got != "k8sgpt@cluster-b" || !ok {
 		t.Fatalf("变体在册应切换: %q ok=%v", got, ok)
 	}
 	// 变体被页面禁用 → 不可用且不回退基础面。
@@ -31,11 +31,11 @@ func TestResolveClusterVariantOf(t *testing.T) {
 		t.Fatalf("未绑定集群应原样: %q ok=%v", got, ok)
 	}
 	// 已是变体形态的 server 名不叠加。
-	if got, ok := resolveClusterVariantOf(servers, disabled, "k8sgpt@rd2", "rd2"); got != "k8sgpt@rd2" || !ok {
+	if got, ok := resolveClusterVariantOf(servers, disabled, "k8sgpt@cluster-b", "cluster-b"); got != "k8sgpt@cluster-b" || !ok {
 		t.Fatalf("变体名不得叠加: %q ok=%v", got, ok)
 	}
 	// 无变体约定的普通 server（ask-ops）不受影响。
-	if got, ok := resolveClusterVariantOf(servers, disabled, "ask-ops", "rd2"); got != "ask-ops" || !ok {
+	if got, ok := resolveClusterVariantOf(servers, disabled, "ask-ops", "cluster-b"); got != "ask-ops" || !ok {
 		t.Fatalf("普通 server 应原样: %q ok=%v", got, ok)
 	}
 }
@@ -43,14 +43,14 @@ func TestResolveClusterVariantOf(t *testing.T) {
 // 委派背书声明判定源（批次三百四十一）：只列实际会切换的变体；禁用/未配置不入列。
 func TestClusterVariantServers(t *testing.T) {
 	grants := []agents.ToolGrant{{Server: "k8sgpt"}, {Server: "ask-ops"}, {Server: "platform"}}
-	servers := []string{"k8sgpt", "k8sgpt@rd2", "ask-ops"}
+	servers := []string{"k8sgpt", "k8sgpt@cluster-b", "ask-ops"}
 
-	got := clusterVariantServers(servers, nil, grants, "rd2")
-	if len(got) != 1 || got[0] != "k8sgpt@rd2" {
-		t.Fatalf("应只列 k8sgpt@rd2: %+v", got)
+	got := clusterVariantServers(servers, nil, grants, "cluster-b")
+	if len(got) != 1 || got[0] != "k8sgpt@cluster-b" {
+		t.Fatalf("应只列 k8sgpt@cluster-b: %+v", got)
 	}
 	// 变体禁用 → 不入列（声明与工具面实况一致）。
-	got2 := clusterVariantServers(servers, map[string]bool{"k8sgpt@rd2": true}, grants, "rd2")
+	got2 := clusterVariantServers(servers, map[string]bool{"k8sgpt@cluster-b": true}, grants, "cluster-b")
 	if len(got2) != 0 {
 		t.Fatalf("禁用变体不应入列: %+v", got2)
 	}

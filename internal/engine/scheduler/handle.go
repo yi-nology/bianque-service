@@ -313,7 +313,7 @@ func (s *Scheduler) dispatchFlow(ctx context.Context, db *gorm.DB, sess *model.S
 		// 数据消费型专家直派是回答不是诊断（批次二百三十二，二百一十七追加一 websearch
 		// 设档同纪律）：route_group=tooling 专家（禅道/GitLab-CI/报告组装/脚本/终端助手
 		// ——工作对象是外部系统数据面，不是主机/集群故障）终报落 answer 直答档，不再硬
-		// 撑「影响范围/风险与回退」诊断腔（215 实弹 sess-1008-35amhsvk：查数请求的收口
+		// 撑「影响范围/风险与回退」诊断腔（生产实弹 sess-1008-35amhsvk：查数请求的收口
 		// 是一份取数缺口诊断报告）。设档在调用位不在流内——simpleAgentFlow 同时服务
 		// ask-ops/security 等真实采集专家，那些保持诊断大纲零漂移。
 		if final != nil && s.Dispatcher().ToolingDispatch(dec.Target) {

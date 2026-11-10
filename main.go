@@ -4,6 +4,7 @@
 package main
 
 import (
+	"context"
 	"flag"
 	"fmt"
 	"io/fs"
@@ -47,12 +48,13 @@ func main() {
 
 	// oekit concurrency async 全局 panic 钩子接线（批三百四十三）：GoSafe/FanIn 收编的
 	// goroutine panic 走这里落结构化日志（缺省 std log.Printf，带不上会话上下文）。
-	async.SetPanicHandler(func(msg string, stack []byte) {
-		log.Errorf("后台协程 panic 收编: %v\n%s", msg, string(stack))
+	// v0.31 起签名带 ctx 与 panic 值本体（批次五百三十收编）。
+	async.SetPanicHandler(func(_ context.Context, r any, stack []byte) {
+		log.Errorf("后台协程 panic 收编: %v\n%s", r, string(stack))
 	})
 
 	// markettool 子命令（批次一百四十二，G8 包化）：内容资产工具随扁鹊二进制分发——
-	// 215/容器部署机无 Go 工具链，`bianque markettool install --upload …` 免 go run
+	// 生产/容器部署机无 Go 工具链，`bianque markettool install --upload …` 免 go run
 	// 免拷文件。严格 argv[1] 子命令位，不与 -flags 语义混淆。
 	if len(os.Args) > 1 && os.Args[1] == "markettool" {
 		os.Exit(markettool.Main(os.Args[2:]))

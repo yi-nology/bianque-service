@@ -160,7 +160,7 @@ func (e *Engine) RunAgentStep(ctx context.Context, sess *model.Session, parent *
 	}
 
 	// 会话内原子取号（批次一百四十九）：seq 跨轮累加——多轮持续对话此前每轮从传入
-	// seq 重来，同 seq 双行打穿时间线/环节树排序（215 实弹：106 集群会话两轮同 seq=1）。
+	// seq 重来，同 seq 双行打穿时间线/环节树排序（生产实弹：106 集群会话两轮同 seq=1）。
 	// 取号失败回落传入 seq（可用性优先，序号回退=展示层旧态，不阻塞诊断）。
 	if next, err := repo.NextSessionSeq(ctx, db, sess.SessionID); err == nil && next > seq {
 		seq = next

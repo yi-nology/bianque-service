@@ -193,7 +193,7 @@ type Config struct {
 		Flywheel *bool  `yaml:"flywheel"` // 知识飞轮：会话成功后归档进 cases/（缺省 true）
 		// FlywheelGroupCap 知识组饱和上限（批次二百二十七）：同用户输入（标题冒号后段，
 		// 规范化见 internal/kbgroup）归档超限即跳过写盘——同输入反复诊断各归档一份，
-		// 215 实测 4441 份仅 259 组、>94% 索引行是重复副本挤占 topK（评估文档
+		// 生产实测 4441 份仅 259 组、>94% 索引行是重复副本挤占 topK（评估文档
 		// docs/RAG_ASSESSMENT_20261008.md）。nil=缺省 5；显式 0=关闭去重。存量压缩
 		// 走 cmd/bq-kbclean --dedupe（键语义同源 internal/kbgroup）。
 		FlywheelGroupCap *int `yaml:"flywheel_group_cap"`
@@ -223,7 +223,7 @@ type Config struct {
 			// 覆盖（hybrid 双路互补）。重扫已是增量形态（sha256 台账
 			// .milvus-index-state.json，未变文件零 embedding 调用）——上限只约束
 			// 首次建索引的一次性成本，大语料接入（如 redhat-docs 2385 篇）按
-			// embedding 吞吐评估后放宽（215 生产 6000）。
+			// embedding 吞吐评估后放宽（生产环境 6000）。
 			MaxIndexFiles int `yaml:"max_index_files"`
 		} `yaml:"milvus"`
 		Embedding struct {

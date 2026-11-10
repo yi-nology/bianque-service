@@ -1,6 +1,6 @@
-// settings_reject400_test.go — 写面校验拒绝的错误码**链路**判据（批次四百七十四，215 生产实弹补）。
+// settings_reject400_test.go — 写面校验拒绝的错误码**链路**判据（批次四百七十四，生产环境实弹补）。
 //
-// # 缺陷本体（215 生产实测）
+// # 缺陷本体（生产环境实测）
 //
 // 治理写面校验（top_k=0 / semantic_min_score=1.5 / notify_channel 空串）拒绝时
 // 返回**裸 fmt.Errorf** ⇒ handler 的 `mw.Fail` 用 `errors.As(err, &bizErr)`
@@ -89,7 +89,7 @@ func TestGovWriteFaceRejectIsBizError400(t *testing.T) {
 
 // ② 链路层：service 拒绝错误喂真实 mw.Fail ⇒ 400（不是 500）+ 响应体含原文。
 //
-//	三条 = 215 生产实测的三个载荷（websearch_top_k=0 / semantic_min_score=1.5 /
+//	三条 = 生产环境实测的三个载荷（websearch_top_k=0 / semantic_min_score=1.5 /
 //	notify_channel 空串），正对着实弹症状钉。
 func TestGovWriteFaceRejectThroughMwFailLands400(t *testing.T) {
 	for _, tc := range []struct {

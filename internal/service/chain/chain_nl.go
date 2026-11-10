@@ -127,7 +127,7 @@ func (s *ChainSvc) nlGenerate(ctx context.Context, userText string) (ChainNlDraf
 	specYAML := common.StripYAMLFence(resp.Content)
 	slug, issues := s.nlValidate(specYAML)
 	if len(issues) > 0 {
-		// 自修一轮（批次一百八十二）：坏稿非确定复现（215 实弹用户 5 连败在案，原话术
+		// 自修一轮（批次一百八十二）：坏稿非确定复现（生产实弹用户 5 连败在案，原话术
 		// 重放 7/7 成功）——失败清单喂回修正一次；修复轮 LLM 调用失败则保留首稿清单回显。
 		if repaired, rerr := mdl.Generate(ctx, []*einoschema.Message{
 			{Role: einoschema.System, Content: sys},

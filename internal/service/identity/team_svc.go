@@ -164,13 +164,13 @@ type TeamWithMembers struct {
 }
 
 // AddMember 加成员（username 须为既有账号；重复加幂等冲突拒）。创建者前置拒绝
-// （批次二百四十六，215 实弹边角收口）：建团者不入成员表（一百一十四设计，IsOwner
+// （批次二百四十六，生产实弹边角收口）：建团者不入成员表（一百一十四设计，IsOwner
 // ∪ CreatedBy 已覆盖其身份）——此前把创建者加成成员行会产生「永不可移」的死行
 // （RemoveMember 的创建者保护会拦住它），团队因此永远清不空删不掉。
 // AddMember 加成员（username 须为既有账号；重复加幂等冲突拒）。role 入队即定档
 // （批次二百四十九：member 缺省 | admin=团队管理员；owner 词表拒——唯一通道是所有权
 // 转让）。admin 档提拔的守卫分档在 handler（role=admin 走 requireTeamManager owner 档，
-// 团队管理员加人只能 member）。创建者前置拒绝（批次二百四十六，215 实弹边角收口）：
+// 团队管理员加人只能 member）。创建者前置拒绝（批次二百四十六，生产实弹边角收口）：
 // 建团者不入成员表（一百一十四设计，IsOwner ∪ CreatedBy 已覆盖其身份）——此前把
 // 创建者加成成员行会产生「永不可移」的死行（RemoveMember 的创建者保护会拦住它），
 // 团队因此永远清不空删不掉。
@@ -327,7 +327,7 @@ func (s *TeamSvc) Get(ctx context.Context, slug string) (*model.Team, error) {
 
 // GetWithMembers 单团队名册行（GetTeam 端点装配；含逐人角色，批次二百四十五）。
 //
-// ⚠️ **哨兵在此翻译成 404**（2026-10-22 215 生产实弹修）：`repo.GetTeam` 返的是**裸哨兵**
+// ⚠️ **哨兵在此翻译成 404**（2026-10-22 生产环境实弹修）：`repo.GetTeam` 返的是**裸哨兵**
 // `repo.ErrTeamNotFound`（`errors.New`，**不是** `*ekiterrors.BizError`）⇒ handler 的
 // `mw.Fail` 用 `errors.As(err, &bizErr)` **匹配不上** ⇒ 落兜底 **500**（不是 404）。
 //

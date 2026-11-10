@@ -162,7 +162,7 @@ type okEnvelope struct {
 // 形态史（判据演进）：mcpkit 池缺省返回**完整 RPC result JSON**（{"jsonrpc":…,
 // "result":{…}}）——顶层包装也是合法 JSON 但**没有 success 键**，候选段直接往
 // 信封 struct 上 unmarshal（未知键忽略 ⇒ 恒「解析成功」）会把包装层当成
-// Success=false 的失败信封 ⇒ 一切正常返回都变成「工具失败：」空尾 500（215 实弹，
+// Success=false 的失败信封 ⇒ 一切正常返回都变成「工具失败：」空尾 500（生产实弹，
 // 2026-11-03）。两道修正：
 //
 //  1. 剥包装走 harness protocol.PayloadCandidates 骨架（structuredContent 优先 /

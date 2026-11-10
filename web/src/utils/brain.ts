@@ -380,7 +380,7 @@ export function eventCardText(ev: WireEvent): string {
   else if (ev.type === 'intent_routed' && typeof p.target === 'string') detail = p.target;
   else if (ev.type === 'intent_routed' && typeof p.expert === 'string') detail = p.expert;
   else if (ev.type === 'session_finished') {
-    // 真实载荷两态（215 实弹对拍核实）：正常收尾 {status} / 失败收尾 {error}；reason=旧字段兜底
+    // 真实载荷两态（生产实弹对拍核实）：正常收尾 {status} / 失败收尾 {error}；reason=旧字段兜底
     if (typeof p.status === 'string') detail = p.status;
     else if (typeof p.error === 'string') detail = p.error;
     else if (typeof p.reason === 'string') detail = p.reason;
@@ -704,7 +704,7 @@ export function approvalWaits(events: WireEvent[], cutoff: number, nowMs: number
 }
 
 // ── 工具时延 top-N（批次二百二十二 P1）：小脑详情卡从「合计」升级「按工具」——
-// tool_result 载荷 tool+latency_ms（215 实弹全量在），按合计时延降序。
+// tool_result 载荷 tool+latency_ms（生产实弹全量在），按合计时延降序。
 export interface ToolLatency {
   tool: string;
   count: number;

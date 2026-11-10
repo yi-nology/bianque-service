@@ -1,4 +1,4 @@
-// reportSanitize 单测（批次一百五十七）：夹具取自 215 真实会话 sess-1005-afzbzq9q
+// reportSanitize 单测（批次一百五十七）：夹具取自生产真实会话 sess-1005-afzbzq9q
 // 的泄漏形态（多轮接力模型把组装 prompt 脚手架复述进「现象」字段）。
 import { describe, expect, it } from 'vitest';
 import { sanitizeReportMd, splitEvidenceSection } from './reportSanitize';

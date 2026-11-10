@@ -3,7 +3,7 @@
 //
 // 缺陷本体：折叠态侧栏宽 56px，而 `.side-head` 是**横排**（logo 22 + gap 8 +
 // 折叠开关 15 = 45px）且左右内边距各 12px ⇒ 可用内容宽只有 32px。
-// 实测量到（215 部署产物，anonymous 态）：head scrollWidth 57 / clientWidth 55，
+// 实测量到（生产部署产物，anonymous 态）：head scrollWidth 57 / clientWidth 55，
 // 两个子元素 x 区间 12..34 与 42..57 ⇒ 右内边距被挤成 0、开关右沿越过侧栏
 // 右边界（56）贴在分隔线上；两者中心 34.5 而下方 nav-item 图标中心 28 ⇒
 // 「logo 和折叠按钮挤在左上角、和下面一列图标不对齐」（用户指画在案）。

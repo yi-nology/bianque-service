@@ -416,7 +416,7 @@ func (r *Recovery) finishRecoveredSession(db *gorm.DB, sess *model.Session, fina
 
 // finishSessionFailed 恢复路径的失败收敛（与 HandleTask 错误尾段同语义；报告+状态单事务）。
 // 同步结算悬挂的 running 环节行——恢复收敛只落会话终态会让环节行永久滞留 running，
-// 时间线出现永不停止的「卡顿条」（215 真机「终态语义不一致」实相，2026-09-21 收口）。
+// 时间线出现永不停止的「卡顿条」（生产真机「终态语义不一致」实相，2026-09-21 收口）。
 func (r *Recovery) finishSessionFailed(ctx context.Context, sess *model.Session, err error) {
 	// 终态写判错（此前丢弃返回值）：写失败 ⇒ 会话仍滞留 running，恢复循环下轮再收敛
 	// （自愈路径存在，但静默会让「恢复循环停摆」与「写面抖动」不可分辨）。

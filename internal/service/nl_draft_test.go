@@ -2,7 +2,7 @@ package service
 
 // 自然语言创建单测（批次一百七十九）：假模型桩 + NewStaticRouter——验证抽取归一
 // （trigger/entry 白名单、cron 预验、围栏剥离）与未装配/空入参守卫。LLM 真实抽取质量
-// 由 215 生产实弹验证（fast 档），单测钉行为契约。
+// 由 生产环境实弹验证（fast 档），单测钉行为契约。
 
 import (
 	"context"

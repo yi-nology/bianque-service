@@ -57,7 +57,7 @@ func Main(args []string) int {
 	milvusAddr := fs.String("milvus-addr", "", "Milvus 地址（空=只清盘不清向量库），如 127.0.0.1:19530")
 	collection := fs.String("collection", "agentkit_knowledge", "Milvus 集合名（缺省与平台一致）")
 	apply := fs.Bool("apply", false, "执行清理（缺省 dry-run 只出清点报告）")
-	dedupe := fs.Bool("dedupe", false, "知识组存量压缩模式：同用户输入（组键单源 internal/kbgroup）超 --keep 份删旧留新（缺省 dry-run）——215 实测 4441 份仅 259 组、>94% 索引行是重复副本挤占检索 topK（docs/RAG_ASSESSMENT_20261008.md）")
+	dedupe := fs.Bool("dedupe", false, "知识组存量压缩模式：同用户输入（组键单源 internal/kbgroup）超 --keep 份删旧留新（缺省 dry-run）——生产实测 4441 份仅 259 组、>94% 索引行是重复副本挤占检索 topK（docs/RAG_ASSESSMENT_20261008.md）")
 	keep := fs.Int("keep", 3, "--dedupe 模式每组保留的最新份数（mtime 序）")
 	filesFrom := fs.String("files-from", "", "从清单文件恢复执行（每行一个 cases/ 相对路径；磁盘已删容忍，Milvus 照删）——清理中断续跑")
 	if err := fs.Parse(args); err != nil {

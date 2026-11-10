@@ -151,7 +151,7 @@ func buildIntentRouter(ctx context.Context, models *llm.ModelRouter, tbl *agents
 		instr := cfg.Intent.Semantic.QueryInstruction
 		if err := setSemanticFaceRetry(ctx, func() error { return intent.SetSemanticFace(emb, minScore, instr) }, log); err != nil {
 			log.Warnf("意图语义层装配失败（旁路兜底，不影响路由正确性）: %v", err)
-			metrics.SetIntentSemanticState("failed") // 配置在但构建失败=静默降级（215 实弹：514-token 条目 413 打死 boot，层关数日仅 WARN）
+			metrics.SetIntentSemanticState("failed") // 配置在但构建失败=静默降级（生产实弹：514-token 条目 413 打死 boot，层关数日仅 WARN）
 		} else if minScore <= 0 {
 			// 未显式配置阈值=未走校准（SetSemanticFace 以缺省 0.5 兜底）。端点向量质量
 			// 未知时语义层会乱接管（2026-10-04 假 embedding 实弹：调试假服务致 e2e 23 红）。
@@ -238,7 +238,7 @@ func applySemanticGov(ctx context.Context, cfg *conf.Config, sched *scheduler.Sc
 }
 
 // setSemanticFaceRetry 语义面装配带退避重试（批次二百四十九）：候选批量向量化是单次
-// 网络调用，TEI 瞬断（EOF/连接被拒/超时）会整批打死装配致层静默关闭——215 两回实弹
+// 网络调用，TEI 瞬断（EOF/连接被拒/超时）会整批打死装配致层静默关闭——生产两回实弹
 // （10-08 514-token 413 属永久错、10-09 TEI 重启撞 EOF 属瞬态错后者本可自愈但当时无重试）。
 // 瞬态错误退避 2s/4s 共 3 次尝试（与 milvus 重索引同款纪律）；永久错误（413 超长/维度
 // 条数不符）不重试直接上抛——重试只拖慢启动且结论不变。返回末次错误（nil=成功）。
@@ -849,7 +849,7 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 	chainsSvc.SetNlLLM(models)
 	chainsSvc.SetNlRoster(func() []string {
 		// 只喂叶子领域专家（engine/workflow 前缀=引擎编排面禁入链步骤，ValidateSpec 同口径
-		// 会拒——215 实弹：LLM 见名册含 workflow/heal-plan 即选用，全量名册必产废稿）。
+		// 会拒——生产实弹：LLM 见名册含 workflow/heal-plan 即选用，全量名册必产废稿）。
 		lines := make([]string, 0, 64)
 		for _, slug := range snapStore.Load().Reg.Slugs() {
 			if strings.HasPrefix(slug, "workflow/") || strings.HasPrefix(slug, "engine/") {
@@ -1892,8 +1892,8 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 		log.Errorf("模型熔断打开（冷却期内直接切备）: model=%s lastErr=%s", modelName, lastErr)
 		metrics.ObserveLLMBreakerOpen(modelName)
 	}
-	// LLM 限流重试耗尽（2026-10-22 215 实弹补）：耗尽 = 失败**定型**。
-	// 此前这条面在事件/指标/告警三处都看不见 ⇒ 215 上「LLM 凭证失效 ⇒ 每个域降级 ⇒
+	// LLM 限流重试耗尽（2026-10-22 生产实弹补）：耗尽 = 失败**定型**。
+	// 此前这条面在事件/指标/告警三处都看不见 ⇒ 生产上「LLM 凭证失效 ⇒ 每个域降级 ⇒
 	// 会话仍 succeeded」整场故障静默了约 10 小时（llm_calls 一次都没成功、单一模型
 	// 无主备切换、告警无 Prometheus 抓取）⇒ 这里补一条直接信号 + 一条日志。
 	llm.OnLLMRetryExhausted = func(model string, attempts int) {

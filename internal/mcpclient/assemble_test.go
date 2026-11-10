@@ -77,7 +77,7 @@ func TestBuildServerConfigRejects(t *testing.T) {
 	}
 	// files-only 物化放行（批次三百四十）：url 模式凭证引用不带 env 注入=合法
 	//（staging 文件供宿主 sidecar 消费，如 k8sgpt 集群变体的 kubeconfig）。
-	if _, err := BuildServerConfig("cred-files", conf.MCPServer{URL: "http://x", Credentials: []string{"kubeconfig:rd2"}}, nil); err != nil {
+	if _, err := BuildServerConfig("cred-files", conf.MCPServer{URL: "http://x", Credentials: []string{"kubeconfig:cluster-b"}}, nil); err != nil {
 		t.Fatalf("url 模式 files-only 凭证应放行: %v", err)
 	}
 }

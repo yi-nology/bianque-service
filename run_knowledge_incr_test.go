@@ -159,7 +159,7 @@ func TestRescanMilvusFailureSemantics(t *testing.T) {
 	f := &fakeIndexer{
 		failOnce: map[string]bool{"flaky.md": true},
 		failOnceErr: map[string]string{
-			// 215 实弹形态：TEI panic 重启窗内 connection refused（批335）。
+			// 生产实弹形态：TEI panic 重启窗内 connection refused（批335）。
 			"refused.md": `milvus: embedding 失败: Post "http://tei/v1/embeddings": dial tcp 127.0.0.1:18990: connect: connection refused`,
 		},
 		failAlways: map[string]bool{"bad.md": true},

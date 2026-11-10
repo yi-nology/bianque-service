@@ -102,7 +102,7 @@ func probeKeySource(reqKey string, envSet bool, effKey string) string {
 }
 
 // EffectiveLLM 单模型通道生效值（文件基座；Key=环境变量）。批次二百零三起仅文件基座
-// ——llm.overrides/llm.api_key 旧 bq_setting 兼容读已退役（215 实测零行存量）。档案
+// ——llm.overrides/llm.api_key 旧 bq_setting 兼容读已退役（生产实测零行存量）。档案
 // 存档缺失时的合成种子仍走它（新部署 conf llm 段引导语义保留，非遗留）。
 func (s *SettingsSvc) EffectiveLLM(_ context.Context) (conf.LLMConfig, string, error) {
 	merged := s.cfg.LLM
@@ -367,7 +367,7 @@ func (s *SettingsSvc) UpdateLLM(ctx context.Context, req UpdateLLMReq) (*LLMSett
 	if err != nil {
 		return nil, err
 	}
-	// env 遮蔽显式拒绝（批次三百二十二，215 实弹在案）：先于一切写动作，保存请求
+	// env 遮蔽显式拒绝（批次三百二十二，生产实弹在案）：先于一切写动作，保存请求
 	// 整体报错不落库——半程生效比拒绝更糟（原子序同「先重建后落库」纪律）。
 	if err := checkEnvKeyShadow(req.Profiles); err != nil {
 		return nil, err
@@ -482,7 +482,7 @@ func (s *SettingsSvc) UpdateLLM(ctx context.Context, req UpdateLLMReq) (*LLMSett
 // 变量已设置时，生效 Key 优先级 env > 本次提交明文 > 密封旧值（resolveUpdateKeys/
 // profileKey 同序）——控制台提交的新密钥会被静默遮蔽：保存成功、密封落库，但运行链/
 // 掩码回显全用 env key；而「测试」按钮带输入框明文直打端点却能过，造成「测试过了
-// 保存没生效」的割裂假象（215 生产实弹：LLM 订阅失效换 key 自救全程无效）。写面
+// 保存没生效」的割裂假象（生产环境实弹：LLM 订阅失效换 key 自救全程无效）。写面
 // 拒绝不猜：报错给出双出路（清空档案环境变量名改走平台密封 / 更新服务器环境变量）。
 func checkEnvKeyShadow(profiles []UpdateProfileReq) error {
 	for _, p := range profiles {

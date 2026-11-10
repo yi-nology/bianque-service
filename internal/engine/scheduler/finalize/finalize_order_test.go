@@ -1,10 +1,10 @@
 package finalize
 
-// 成功收尾面的**顺序契约**判据（2026-10-22 215 生产实弹补）。
+// 成功收尾面的**顺序契约**判据（2026-10-22 生产环境实弹补）。
 //
 // # 事故本体（生产实弹，不是推理）
 //
-// 215 生产上一个真实巡检会话（sess-1022-4bxbnew2）：7 个专家环节全部 succeeded、
+// 生产环境上一个真实巡检会话（sess-1022-4bxbnew2）：7 个专家环节全部 succeeded、
 // 终报 29490 字符**已落库**、SSE 分片下发 169 片全部发出，但会话
 // **永久滞留在 running**（无 `session_finished` 事件、`turn_ended` 的 status 谎报
 // failed、DB 与事件面不一致）。
@@ -167,7 +167,7 @@ func TestFinalizeSuccessStatusSettledBeforeReportStream(t *testing.T) {
 	// ⬇️ 决策点断言：分片下发那一刻，终态**必须已落**。
 	if comp.statusAtStream != model.SessionSucceeded {
 		t.Fatalf("SSE 分片下发时终态应已是 succeeded（分片是展示面，不得排在状态收敛面之前），"+
-			"实际分片时刻 status=%q —— 这正是 215 生产事故形态：分片吃光 ctx 预算 ⇒ "+
+			"实际分片时刻 status=%q —— 这正是 生产环境事故形态：分片吃光 ctx 预算 ⇒ "+
 			"终态 UPDATE 静默 0 行 ⇒ 会话永久滞留 running", comp.statusAtStream)
 	}
 	// 终态确实落库（不只是"那一刻是"）。

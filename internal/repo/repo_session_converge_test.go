@@ -86,7 +86,7 @@ func TestConvergeSessionStatusHitsRunningStart(t *testing.T) {
 
 // 判据 2（**本批核心**）：会话滞留在 waiting_approval 时，终态写仍要落得住。
 //
-// 这一条就是 215 之后那类「会话永不入终态」的修复点：挂起期回迁写丢失 ⇒ 会话卡在
+// 这一条就是 生产之后那类「会话永不入终态」的修复点：挂起期回迁写丢失 ⇒ 会话卡在
 // waiting_approval ⇒ 旧实现只认 running 起点的终态写零行 ⇒ 会话永久滞留。
 func TestConvergeSessionStatusRepairsStalledWaiting(t *testing.T) {
 	db, ctx := repoFixture(t)

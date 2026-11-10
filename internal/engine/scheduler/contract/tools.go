@@ -48,7 +48,7 @@ func DetachedCtx() (context.Context, context.CancelFunc) {
 
 // DetachedFinalizeCtx 终态落库专用上下文（比 DetachedCtx 宽裕）。
 //
-// ⚠️ **为什么终态落库要更宽**（2026-10-22 215 生产实弹）：`DetachedCtx` 的 5 秒
+// ⚠️ **为什么终态落库要更宽**（2026-10-22 生产环境实弹）：`DetachedCtx` 的 5 秒
 // 对**短报告**够用，但成功收尾的写序列是「终报落库 → 排队/目标续跑判定 →
 // 终态 UPDATE → 回读」共数次 DB RTT；且本轮曾把 **SSE 报告分片下发**（40ms/片，
 // 29490 字符 ≈ 169 片 ≈ 6.8 秒）排在终态落库**之前** ⇒ 5 秒预算被展示面吃光

@@ -40,7 +40,7 @@ import {
 
 const { Paragraph, Text } = Typography;
 
-const CONF_SNIPPET = `# 215 宿主：/opt/bianque/etc/config-prod.yaml
+const CONF_SNIPPET = `# 生产宿主：/opt/bianque/etc/config-prod.yaml
 ext_api:
   enabled: true
   token: "<接入 token>"        # 或用环境变量 BQ_EXT_API_TOKEN（不要写进仓库）

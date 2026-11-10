@@ -232,7 +232,7 @@ export function SessionHistory({ refresh }: { refresh: () => void }) {
         {sessions.length === 0 ? (
           listFailCount > 0 ? (
             // 降级空态（批次三百二十六）：轮询连续失败时「暂无会话」是谎言——
-            // 215 主机高载实弹：请求超时被静默吞，用户误判平台无数据。显形失败+手动重试。
+            // 生产主机高载实弹：请求超时被静默吞，用户误判平台无数据。显形失败+手动重试。
             <div style={{ padding: '20px 12px', textAlign: 'center' }}>
               <Alert
                 type="warning"
@@ -247,7 +247,7 @@ export function SessionHistory({ refresh }: { refresh: () => void }) {
             </div>
           ) : (
             // 品牌空态（批次一百六十九）：与欢迎台/审批中心同源葫芦标，撤 antd 默认插图。
-            // 形态修（批次三百二十七，215 实机截图定案两缺陷）：①SVG 与文案 inline
+            // 形态修（批次三百二十七，生产实机截图定案两缺陷）：①SVG 与文案 inline
             // 同行——窄侧栏里文案被挤到葫芦右侧折行错位；②空态浮在高容器顶部、下方
             // 大片死白。flex 纵列居中一并治：flex item 块化消同行，minHeight 100% 吃满
             // 滚动容器剩余高垂直居中（内容超高时照常撑开滚动，不裁）。

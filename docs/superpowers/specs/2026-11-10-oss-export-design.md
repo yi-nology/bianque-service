@@ -45,6 +45,16 @@ oss-sync 同步器（策略单源 docs/oss-sync-policy.yaml；只 commit 不 pus
 - 公开侧自有件的源单在内部仓 `deploy/oss/`（策略 exclude，永不导出），bootstrap 时手工复制进公开仓。
 
 ## 3. 泄密面盘点（2026-11-10 实测）
+## 3. 泄密面盘点（2026-11-10 实测；同日实施订正）
+
+> **实施订正（净字实跑后）**：初估「真实残余 ~15 文件/~40 处」严重低估——`\b215\b` 叙事形态
+> （「215 实弹/215 生产」类生产节点叙事注释）遍及 **~100 文件/数百行**，已按叙事形态机械置换
+> （215 实弹→生产实弹 等）源侧净字；夹具内网 IP 真值 10.44.56.107（7+ 处）已换 RFC 5737
+> 文档 IP。policy 校准决定：private-ip 规则只拦**观测内网段 10.44.x** + 192.168 + 172.16-31
+> （教科书夹具段 10.0.0.x/10.1.1.x 不拦=已知取舍，记录在 policy 注释）；lineageLayout.ts
+> 的 `COL_X=[20,215,410]` 是合法代码字面量→allowlist；deploy/ 与 scripts 部署基建（含
+> check-deploy-gate/preflight 与 lib/deploy-*）整体排除导出。tools_plane.go 因并行会话
+> 在途（3 行 WIP）延后补批（其 rd2 ×3 处）。
 
 - 722 文件命中禁词（enjoye.top/kylin.me/jihulab/rd1/rd2）；~694 个为模块路径 import 行。
 - **真实残余**（剔模块路径后逐文件实测，~40 处）：

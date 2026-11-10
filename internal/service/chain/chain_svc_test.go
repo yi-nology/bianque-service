@@ -342,7 +342,7 @@ func TestChainSvcToolProbe(t *testing.T) {
 	}
 }
 
-// TestChainSvcListMergesPackChains 包链进名册（2026-10-01 rd1/106 实弹：装了包链在
+// TestChainSvcListMergesPackChains 包链进名册（2026-10-01 cluster-a/106 实弹：装了包链在
 // 控制台不可见=能力黑洞）：List 合并 packChains（id=slug、created_by="pack:<包>"、
 // 恒启用）；DB 无行故启停/编辑/删除自然 404，Run 以 slug 兜底可触发。
 func TestChainSvcListMergesPackChains(t *testing.T) {

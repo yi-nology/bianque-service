@@ -229,7 +229,7 @@ func (s *EvalSvc) ListRuns(ctx context.Context, limit int) ([]model.EvalRun, err
 
 // GetRun 运行详情（run + 逐案结果）。
 //
-// ⚠️ **哨兵在此翻译成 404**（2026-10-22 215 生产实弹修，与 team_svc 同族）：
+// ⚠️ **哨兵在此翻译成 404**（2026-10-22 生产环境实弹修，与 team_svc 同族）：
 // `repo.GetEvalRun` 返的是**裸哨兵** `repo.ErrEvalRunNotFound`（`errors.New`，**不是**
 // `*ekiterrors.BizError`）⇒ handler 的 `mw.Fail` 用 `errors.As` **匹配不上**
 // ⇒ 落兜底 **500**（不是 404）。

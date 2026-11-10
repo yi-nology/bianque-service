@@ -165,7 +165,7 @@ var (
 	}, []string{"result"})
 
 	// intentSemanticState 语义面装配态仪表盘（批次二百三十八）：语义层是覆盖增益件，
-	// 装配失败/未校准只落 WARN 日志——215 实弹一次「新条目超 TEI 上限致 boot 装配与治理
+	// 装配失败/未校准只落 WARN 日志——生产实弹一次「新条目超 TEI 上限致 boot 装配与治理
 	// 热更双失败、层静默关闭数日仅 WARN 无告警」。四态互斥 gauge（当前值恒一为 1 其余 0），
 	// Prometheus 可告警面 state{failed}=1 直连值班。
 	intentSemanticState = promauto.With(ekitmetrics.Registry).NewGaugeVec(prometheus.GaugeOpts{
@@ -193,13 +193,13 @@ var (
 		Help: "LLM 主模型熔断打开计数（model=模型名；非零=主模型持续故障，failover 已由熔断直切备模型）",
 	}, []string{"model"})
 
-	// llmRetryExhausted LLM 限流重试**耗尽**计数（2026-10-22 215 实弹补）。
+	// llmRetryExhausted LLM 限流重试**耗尽**计数（2026-10-22 生产实弹补）。
 	//
 	// 为什么必须单独一条：llm_calls/llm_tokens 只在**调用成功**时自增 ⇒ LLM 整体不可用时
 	// 它们一次都不出现（0 与「没跑过」不可区分）；llm_failovers/llm_breaker_opens 只在
 	// 「主备切换/熔断打开」时自增 ⇒ 单一模型无备、或未配熔断时同样不出现。
 	// ⇒ 「限流重试耗尽」是失败**定型**的那个点，它的计数是唯一能直接表达
-	// 「LLM 不可用」的指标（215 实弹：整场故障在事件/指标/告警三处全静默）。
+	// 「LLM 不可用」的指标（生产实弹：整场故障在事件/指标/告警三处全静默）。
 	llmRetryExhausted = promauto.With(ekitmetrics.Registry).NewCounterVec(prometheus.CounterOpts{
 		Name: "bianque_llm_retry_exhausted_total",
 		Help: "LLM 限流重试耗尽计数（model=模型名；非零=该模型的调用在退避重试后仍失败，LLM 不可用/额度不足/网关故障）",

@@ -6,7 +6,7 @@
 # 上跑 ⇒ 这条验收项一直盖不了章。容器即 Linux（arm64，与发布产物同架构）⇒
 # 「Linux 上的二进制 + 运行时」这一面能真正验到（与 macOS 跑法互补，不是替代）。
 #
-# ⭐ **编译的是干净 worktree 的 HEAD，不是主工作树**（纪律同 `deploy-215.sh`）：
+# ⭐ **编译的是干净 worktree 的 HEAD，不是主工作树**（纪律同内部部署脚本）：
 #   主工作树常有**并发会话的在途改动**（本轮实弹：另一会话正在改
 #   `biz/model/expert` ⇒ 半成品状态下 `go build` 报
 #   `could not import biz/model/asset` / `undefined: expert.CreateExpertReq`）

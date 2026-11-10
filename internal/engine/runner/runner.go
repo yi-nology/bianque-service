@@ -418,7 +418,7 @@ func (r *Runner) Run(ctx context.Context, req RunRequest) (*protocol.Report, err
 	// 供重试守卫判定（判定内核已沉淀 agentrun.IsMutatingTool）。事件回调透传不截断。
 	// 注解显式只读的工具不计变更类（readonlyTools，与审计门 Mutating 判定同口径）：
 	// 动词段启发式对 run_readonly_commands/run_analyzers 类「run*」只读执行器误报，
-	// 首轮合法调用即挡死协议级重试（实弹 2026-10-07 215：memory/network 报告校验
+	// 首轮合法调用即挡死协议级重试（实弹 2026-10-07 生产：memory/network 报告校验
 	// 失败后守卫拒重试，用户拿错误串收场）。
 	var tracker agentrun.SideEffectTracker
 	onEvent := req.OnEvent

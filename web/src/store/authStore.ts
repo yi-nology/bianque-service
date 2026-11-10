@@ -100,7 +100,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
 
   setLoginOpen: (open) => set({ loginOpen: open }),
   // 关闭登录框=选择暂不登录：闩住 401 自动弹起（轮询每 10s 一次 401，无闩则登录框
-  // 关掉又被拉起死循环——2026-09-22 215 开鉴权首日实弹）。登录/注册成功自动清闩。
+  // 关掉又被拉起死循环——2026-09-22 生产开鉴权首日实弹）。登录/注册成功自动清闩。
   setAnonEscaped: (v) => set({ anonEscaped: v }),
   setDefaultPassword: (v) => set({ defaultPassword: v }),
 }));

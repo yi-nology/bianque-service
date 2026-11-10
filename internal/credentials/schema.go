@@ -68,7 +68,7 @@ type HTTPTestSpec struct {
 
 // QueryAuthSpec http_query 消费面声明式鉴权（批次二百零五）：包分发类型（gitlab/jira…）
 // 在 def 里声明「查询时怎么带凭证」——此前 http_query 只对 http_api 泛型按 auth_type
-// 代填，其余类型一律匿名调用（215 实弹：gitlab 类型查 membership 空+401 混报的根因）。
+// 代填，其余类型一律匿名调用（生产实弹：gitlab 类型查 membership 空+401 混报的根因）。
 // Kind 词表 none|bearer|basic|header；Field/UserField 须为已声明字段（Validate 同
 // content_from 同律）。
 type QueryAuthSpec struct {

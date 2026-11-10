@@ -154,7 +154,7 @@ func (cx *Compactor) FoldHistoryOnOverwrite(db *gorm.DB, sess *model.Session) {
 // FoldAndClearStaleReport 新轮开始时处理上一轮终报：**先折叠旧结论进压缩面，
 // 再清空终报位**。
 //
-// # 为什么要有这个动作（2026-10-30 实弹，215 生产）
+// # 为什么要有这个动作（2026-10-30 实弹，生产环境）
 //
 // 终态续跑时 `final_report` **不清** ⇒ 新轮在跑期间，读者（控制台 / extapi）
 // 读到的是**上一轮**的终报。实弹形态：恢复循环写了「## 会话失败…请重新发起」，

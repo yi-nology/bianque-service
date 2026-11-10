@@ -109,7 +109,7 @@ func TestParseIPBrAddr(t *testing.T) {
 	})
 }
 
-// ---- BusyBox 降级解析（2026-10-07 215 实弹：ss 不存在、ip 无 -br，采集面曾全空）----
+// ---- BusyBox 降级解析（2026-10-07 生产实弹：ss 不存在、ip 无 -br，采集面曾全空）----
 
 func TestParseNetstat(t *testing.T) {
 	out := "Active Internet connections (only servers)\n" +

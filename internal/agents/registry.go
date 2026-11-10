@@ -249,10 +249,10 @@ type SkippedDef struct {
 //
 //	**所有**自定义链的 agent 节点派发全被 Guard 拒（reason=not_allowed）。
 //
-// 实弹形态（215 生产）：`chain-starter` 包被管理员停用 ⇒ 其专家
+// 实弹形态（生产环境）：`chain-starter` 包被管理员停用 ⇒ 其专家
 // `imports/starter-analyst` 不注册 ⇒ `workflow/custom/host-patrol` 的
 // 合成链顶 allow 边悬空 ⇒ 注册表整体失败 ⇒ `106-k8s-daily-health-inspection`、
-// `host-patrol`、`rd2-kylin-insights-obs-inspection` 三条链同时「跑不出专家」，
+// `host-patrol`、`cluster-b-kylin-insights-obs-inspection` 三条链同时「跑不出专家」，
 // 症状是每条链的第 2 步都 `派发被拒绝 (reason=not_allowed)`。
 //
 // ⇒ 故障域从「一条坏链」放大成「全体自定义链」，这是**架构级缺陷**：

@@ -110,7 +110,7 @@ func TestTargetK8sFlow(t *testing.T) {
 	}
 }
 
-// 首轮集群凭证名迁移窄门（批次三百三十九，sess-1013-8bz5hmr7 实弹回归钉）：首轮
+// 首轮集群凭证名迁移窄门（批次三百三十九，变体集群实测回归钉）：首轮
 // 创建显式带 host（反问门不跑、文本消解不发生）+ 本轮派 k8s 集群面缺省专家 + 文本
 // 点名启用中集群凭证 → 迁集群目标（host 清空二态互斥）；非 k8s 专家目标首轮照旧
 // 不迁（IP/主机名低精度信号归创建参数管辖的原拍板不变）。
@@ -715,7 +715,7 @@ func TestMaybeTargetClarifyNoneScopePin(t *testing.T) {
 }
 
 // TestMaybeTargetClarifyRoutedNoneScope 路由选中专家 target_scope=none 免目标确认（批次二百三十三）：
-// 豁免面从会话钉扩到本轮 dec.Target（215 实弹 sess-1008-4wpn2j9u——首轮未钉会话里 LLM 直选的
+// 豁免面从会话钉扩到本轮 dec.Target（生产实弹 sess-1008-4wpn2j9u——首轮未钉会话里 LLM 直选的
 // argus 取数专家被「本机/远程主机/K8s」反问拦下，6 秒 succeeded 空转）。四分支：免反问+落点不改写
 // +待确认位清零落库；链目标（不在 Reg）照旧反问；未注册 slug 照旧反问；Reg 缺席（降级装配）照旧反问。
 func TestMaybeTargetClarifyRoutedNoneScope(t *testing.T) {
@@ -895,7 +895,7 @@ func cc(names ...string) []clusterCred {
 // TestClusterHint 凭证标签摘要（批次三百三十）：正常拼接 / 空与非法 JSON 空串 /
 // 空元素过滤 / 40 rune 截断。
 func TestClusterHint(t *testing.T) {
-	if got := clusterHint(`["研发","10.44.56.107","main_v4"]`); got != "研发 · 10.44.56.107 · main_v4" {
+	if got := clusterHint(`["研发","192.0.2.107","main_v4"]`); got != "研发 · 192.0.2.107 · main_v4" {
 		t.Fatalf("正常标签拼接错误: %q", got)
 	}
 	for _, in := range []string{"", "  ", "not-json", "[]", `[""," "]`, "null"} {
@@ -917,7 +917,7 @@ func TestClusterHint(t *testing.T) {
 // （消解语义零变化：点选回传/序号/词面匹配都只认 Label）。
 func TestAskTargetClusterCarriesHint(t *testing.T) {
 	creds := []clusterCred{
-		{name: "rd2", hint: "研发 · 10.44.56.107"},
+		{name: "cluster-b", hint: "研发 · 192.0.2.107"},
 		{name: "106", hint: ""},
 	}
 	step := askTargetCluster(creds, "specialists/k8s-health", "0")
@@ -927,7 +927,7 @@ func TestAskTargetClusterCarriesHint(t *testing.T) {
 	if len(step.Options) != 2 {
 		t.Fatalf("选项数错误: %+v", step.Options)
 	}
-	if step.Options[0].Label != "rd2" || step.Options[0].Hint != "研发 · 10.44.56.107" {
+	if step.Options[0].Label != "cluster-b" || step.Options[0].Hint != "研发 · 192.0.2.107" {
 		t.Fatalf("选项0 Label/Hint 错误: %+v", step.Options[0])
 	}
 	if step.Options[1].Label != "106" || step.Options[1].Hint != "" {
@@ -938,14 +938,14 @@ func TestAskTargetClusterCarriesHint(t *testing.T) {
 // TestTargetAskOptionsHint 初问选项：逐一列出的集群项带 hint；收拢项与本机/主机项无
 // hint；hint 不参与词面消解（matchTargetCluster 只认凭证名）。
 func TestTargetAskOptionsHint(t *testing.T) {
-	opts := targetAskOptions([]clusterCred{{name: "rd2", hint: "研发 · 10.44.56.107"}})
-	if len(opts) != 3 || opts[2].Label != "K8s 集群「rd2」" || opts[2].Hint != "研发 · 10.44.56.107" {
+	opts := targetAskOptions([]clusterCred{{name: "cluster-b", hint: "研发 · 192.0.2.107"}})
+	if len(opts) != 3 || opts[2].Label != "K8s 集群「cluster-b」" || opts[2].Hint != "研发 · 192.0.2.107" {
 		t.Fatalf("集群项应带 hint: %+v", opts)
 	}
 	if opts[0].Hint != "" || opts[1].Hint != "" {
 		t.Fatalf("本机/主机项不应有 hint: %+v", opts)
 	}
-	if got := matchTargetCluster("研发集群看看", []clusterCred{{name: "rd2", hint: "研发 · 10.44.56.107"}}); got != "" {
+	if got := matchTargetCluster("研发集群看看", []clusterCred{{name: "cluster-b", hint: "研发 · 192.0.2.107"}}); got != "" {
 		t.Fatalf("hint 不应参与词面消解: %q", got)
 	}
 }

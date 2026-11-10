@@ -3,7 +3,7 @@ package scheduler
 // ask_user 通用提问卡（批次二百五十一，spec 2026-10-09-dialog-zcode-alignment §2）：
 // 运行中专家向用户发起结构化提问并挂起——审批闸同管道（ApprovalSvc 行 + AwaitDecision
 // + sweep 双保险），挂起态复用 waiting_approval：事件静默看门狗豁免、待响应卡族折叠
-// 保护与定位闪烁全部免费继承（批 211/215 在案机件）。
+// 保护与定位闪烁全部免费继承（批 211 与批次二百一十五在案机件）。
 // 与 ZCode 的关键差异（spec §6「提问无限等待不做」）：提问窗缺省 5m——轮内等待受
 // 单轮预算钳制，超窗/拒答不炸轮次，工具面携「按声明假设继续」指令返回。
 // 决策通道复用 /approvals/:id/decide（note=答案），handler 按 request_type 分族收口

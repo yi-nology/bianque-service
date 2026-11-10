@@ -384,7 +384,7 @@ func (s *ChainSvc) SetEnabled(ctx context.Context, id string, enabled bool) (*mo
 // List 单源合并：自定义模板（DB）+ 包声明链（快照，只读——启停归包级插件启停，
 // 编辑/删除对文件定义无意义）。包链以 slug 作 id（custom id 为 32 位短码，无碰撞），
 // created_by="pack:<包名>" 供前端只读标记。装了包链在控制台不可见=能力黑洞
-// （2026-10-01 rd1/106 实弹：用户装 k8s-ops 后在链页找不到集群巡检链）。
+// （2026-10-01 cluster-a/106 实弹：用户装 k8s-ops 后在链页找不到集群巡检链）。
 // List 链名册（批次一百一十六接 Viewer：admin 全量；登录成员=全局+本队 custom 行；
 // pack 声明链=平台内容恒显。匿名/authn 关闭由调用方传特权 Viewer）。
 func (s *ChainSvc) List(ctx context.Context, v identity.Viewer) ([]model.ChainTemplate, error) {

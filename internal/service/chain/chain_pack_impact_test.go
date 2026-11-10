@@ -2,7 +2,7 @@ package chain
 
 // 包启停 ↔ 链模板引用的一致性面（批次四百六十八）。
 //
-// # 这组用例钉住的生产缺陷（2026-10-30 实弹，215 生产）
+// # 这组用例钉住的生产缺陷（2026-10-30 实弹，生产环境）
 //
 // `chain-starter` 包被停用 ⇒ 其专家 `imports/starter-analyst` 不注册
 // ⇒ `workflow/custom/host-patrol` 的节点引用它 ⇒ 该链运行期瘫（派发被 Guard 拒，

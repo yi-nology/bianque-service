@@ -257,7 +257,7 @@ fi
 echo "── 发版行为（rsync 路径实际同步了什么）──"
 # 行为级判据：用 stub 真跑一遍 deploy-215.sh 的 rsync 路径，看它**实际**同步了哪些文件。
 # 「仓库里有 Dockerfile」不等于「发版把它送到了服务器」——这正是本批的缺陷本体
-# （215 上构建用的 Dockerfile/compose 是手工副本 ⇒ 仓库侧运行时改动对生产是空操作）。
+# （生产上构建用的 Dockerfile/compose 是手工副本 ⇒ 仓库侧运行时改动对生产是空操作）。
 # 判据不 grep 脚本源码（自指=恒绿），而是读 stub 记录的**实际调用**。
 STUB="$(mktemp -d)"
 mkdir -p "$STUB/bin"
@@ -302,7 +302,7 @@ exit 0
 STUBEOF
 chmod +x "$STUB/bin"/* 2>/dev/null
 export STUB_EXPECT_VER="$(git -C "$ROOT" rev-parse --short HEAD)"
-# 目标指向不可达地址：万一 stub 失效，真实 ssh/rsync 也够不到 215（安全兜底）
+# 目标指向不可达地址：万一 stub 失效，真实 ssh/rsync 也够不到生产（安全兜底）
 deploy_out="$(PATH="$STUB/bin:$PATH" \
   BQ_DEPLOY_REMOTE="deploy-gate-test@127.0.0.1:1" \
   BQ_DEPLOY_DIR="$STUB/remote" \

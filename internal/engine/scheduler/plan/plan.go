@@ -14,6 +14,7 @@ import (
 	"git.enjoye.top/enjoydream/bianque/internal/metrics"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
+	toolgatepolicy "github.com/oagentkit/toolgate/policy"
 	"github.com/oekit/pkg/encoding"
 	"github.com/yi-nology/agent-harness/eventbus"
 	"github.com/yi-nology/agent-harness/policy"
@@ -468,7 +469,7 @@ func (p *Planner) ExecuteAndVerify(ctx context.Context, sess *model.Session, pla
 		// 操作审计门（spec §5 插点二·执行面）：已批准步骤逐次审计复读（verdict 恒 auto，
 		// 审批+一次性凭据在上游把关）；deny 分支矩阵层不可达（execute_step 恒放行），留痕为审计主语义。
 		inv := runner.WithAuditGate(p.Publisher().Gate(),
-			policy.Op{Type: policy.OpExecuteStep, Mode: policy.Normalize(sess.PolicyMode), Tool: contract.ExecutorShortName(executorName), Mutating: true},
+			policy.Op{Type: policy.OpExecuteStep, Mode: policy.Normalize(sess.PolicyMode), Tool: contract.ExecutorShortName(executorName), Mutating: toolgatepolicy.Mutating(true)},
 			func(op policy.Op, dec policy.Decision) {
 				p.Publisher().Pub(sess.SessionID, sess.CaseID, &execStep.ID, eventbus.EventOperationAudited, "info", map[string]any{
 					"op_type": "execute_step", "tool": op.Tool, "mode": string(op.Mode),

@@ -122,7 +122,7 @@ func (f *Finalizer) FinalizeTaskSuccess(ctx context.Context, db *gorm.DB, sess *
 	// 终态落库用**宽裕的独立 ctx**（30s，contract.DetachedFinalizeCtx）：
 	// 本函数的写序列（终报 → 续跑判定 → 终态 UPDATE → 回读）共数次 DB RTT，
 	// 且终态 UPDATE 必须与「展示面」彻底解耦（SSE 报告分片下发是其中最慢的一环）。
-	// 详见 contract.DetachedFinalizeCtx 的注释（2026-10-22 215 生产实弹：
+	// 详见 contract.DetachedFinalizeCtx 的注释（2026-10-22 生产环境实弹：
 	// 5 秒预算被分片下发吃光 ⇒ 终态 UPDATE 静默 0 行 ⇒ 会话永久滞留 running）。
 	dctx, dcancel := contract.DetachedFinalizeCtx()
 	defer dcancel()
@@ -193,7 +193,7 @@ func (f *Finalizer) FinalizeTaskSuccess(ctx context.Context, db *gorm.DB, sess *
 		return model.SessionCancelled, nil
 	}
 	_ = repo.SetSessionFinal(dctx, db, sess.SessionID, finalMD, &finalJSON)
-	// ⚠️ **终态落库必须在 SSE 分片下发之前**（2026-10-22 215 生产实弹修复）。
+	// ⚠️ **终态落库必须在 SSE 分片下发之前**（2026-10-22 生产环境实弹修复）。
 	//
 	// 原顺序是「先分片下发 → 再落终态」，与本段注释宣称的「绝不阻塞收尾簿记」
 	// **恰好相反**：`StreamReportDeltas` 按 40ms/片节拍逐片下发（报告越大越久），
@@ -204,7 +204,7 @@ func (f *Finalizer) FinalizeTaskSuccess(ctx context.Context, db *gorm.DB, sess *
 	// **会话永久滞留在 running**（DB 与事件不一致：终报已落、终态未落、
 	// 无 `session_finished` 事件、turn_ended 的 status 谎报 failed）。
 	//
-	// 生产实弹证据（215，sess-1022-4bxbnew2）：
+	// 生产实弹证据（生产，sess-1022-4bxbnew2）：
 	//   成功收尾终态落库失败 session=sess-1022-4bxbnew2: context deadline exceeded
 	//   SELECT * FROM "bq_session" ... err=context deadline exceeded
 	//
@@ -349,7 +349,7 @@ func (f *Finalizer) needsReviewOutcome(ctx context.Context, db *gorm.DB, session
 
 // keepOrAppendFinal 取消/超时说明的写策略（批次二百追加三）：会话此前轮已产出有效报告
 // 时，说明**追加**到既有报告尾部而非覆写——35 字取消 stub 曾把 3500 字评估报告冲掉
-// （215 实弹 sess-1007-gfmyq9fj：多轮第 5 轮取消后报告卡只剩「会话已取消」）。
+// （生产实弹 sess-1007-gfmyq9fj：多轮第 5 轮取消后报告卡只剩「会话已取消」）。
 // 首轮无报告=维持原 stub 语义。读库取最新（sess 结构体上的 FinalReport 可能是认领时快照）。
 func (f *Finalizer) keepOrAppendFinal(ctx context.Context, db *gorm.DB, sessionID, stub string) string {
 	if got, err := repo.GetSession(ctx, db, sessionID); err == nil && strings.TrimSpace(got.FinalReport) != "" {

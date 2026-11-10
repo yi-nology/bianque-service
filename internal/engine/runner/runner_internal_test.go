@@ -229,7 +229,7 @@ func TestRetryRoundCarriesOriginalQuery(t *testing.T) {
 	}
 }
 
-// 重试守卫只读豁免回归（2026-10-07 215 实弹）：run_readonly_commands 类「run*」只读
+// 重试守卫只读豁免回归（2026-10-07 生产实弹）：run_readonly_commands 类「run*」只读
 // 执行器被动词段启发式判成变更类，首轮合法调用即挡死协议级重试（memory/network
 // 报告校验失败后用户拿错误串收场）。注解显式只读的工具不得置位 tracker。
 func TestSideEffectObserverReadonlyExempt(t *testing.T) {

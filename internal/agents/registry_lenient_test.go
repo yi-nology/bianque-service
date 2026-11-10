@@ -2,7 +2,7 @@ package agents_test
 
 // 注册表**容错增量合并**组（批次四百六十八）：坏 def 只跳过自己，不塌全局。
 //
-// # 这组用例钉住的生产故障（2026-10-30 实弹，215 生产）
+// # 这组用例钉住的生产故障（2026-10-30 实弹，生产环境）
 //
 // `chain-starter` 包被管理员停用 ⇒ 其专家 `imports/starter-analyst` 不注册 ⇒
 // 自定义链 `workflow/custom/host-patrol` 的合成链顶 allow 边悬空 ⇒

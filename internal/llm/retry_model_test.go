@@ -179,10 +179,10 @@ func TestIsThrottled(t *testing.T) {
 	}
 }
 
-// TestRetryModelOnLLMRetryExhausted 2026-10-22（215 实弹补）：限流重试**耗尽**必须
+// TestRetryModelOnLLMRetryExhausted 2026-10-22（生产实弹补）：限流重试**耗尽**必须
 // 回调 OnLLMRetryExhausted —— 耗尽是失败**定型**的那个点，也是唯一能直接表达
 // 「LLM 不可用」的信号（llm_calls 只在成功时自增；单一模型无主备时 failovers/breaker
-// 同样不出现 ⇒ 215 那场「整场 LLM 全挂」在事件/指标/告警三处全静默）。
+// 同样不出现 ⇒ 生产那场「整场 LLM 全挂」在事件/指标/告警三处全静默）。
 //
 // 三条：① 耗尽回调 1 次；② 重试后成功零回调（还在重试 ≠ 不可用）；③ 非 429 零回调。
 func TestRetryModelOnLLMRetryExhausted(t *testing.T) {

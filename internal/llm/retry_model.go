@@ -154,7 +154,7 @@ func (m *RetryModel) Generate(ctx context.Context, input []*schema.Message, opts
 	if err != nil && isThrottled(err) {
 		// 限流重试耗尽：文案对运维可读（框架只给最后一次错误）。
 		// 耗尽 = 失败**定型**（此前的 attempt 只是「还要再试」）⇒ 这里是唯一能直接
-		// 表达「LLM 不可用」的点，指标面必须能看见（2026-10-22 215 实弹：整场 LLM
+		// 表达「LLM 不可用」的点，指标面必须能看见（2026-10-22 生产实弹：整场 LLM
 		// 全挂却在事件/指标/告警三处全静默）。
 		if OnLLMRetryExhausted != nil {
 			OnLLMRetryExhausted(m.name, m.maxRetries+1)

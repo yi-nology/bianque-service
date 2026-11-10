@@ -467,7 +467,7 @@ func (d *bgDeps) startKnowledgeFlywheel(app *bootstrap.App) {
 	}
 	cpGate := d.controlPlaneGate()
 	archMasker := logredact.NewMasker()
-	// 知识组饱和去重闸（批次二百二十七）：同用户输入反复诊断各归档一份，215 实测
+	// 知识组饱和去重闸（批次二百二十七）：同用户输入反复诊断各归档一份，生产实测
 	// 4441 份仅 259 组、>94% 索引行是重复副本挤占 topK（docs/RAG_ASSESSMENT_20261008.md）
 	// ——同组归档超上限即跳过写盘（增量止血，存量压缩走 bq-kbclean --dedupe）。
 	// 缺省激活属行为变更，启动 INFO 亮明（AGENTS 显性化纪律；flywheel_group_cap

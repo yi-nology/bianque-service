@@ -1,4 +1,4 @@
-// 401 全局处置回归（2026-09-22 215 开鉴权首日实弹）：登录框关闭后闩住自动弹起。
+// 401 全局处置回归（2026-09-22 生产开鉴权首日实弹）：登录框关闭后闩住自动弹起。
 // 场景还原：会话列表 10s 轮询在未登录态每次 401 → 无闩时登录框关掉又被拉起的死循环。
 import { beforeEach, describe, expect, it } from 'vitest';
 import { useAuthStore } from '../store/authStore';

@@ -1,12 +1,12 @@
 // asset_nl_reject_test.go — nl-draft 错误码**链路**判据（批次四百七十五，批次四百七十四同族收口）。
 //
-// # 缺陷本体（215 生产实弹 + 四域全捞）
+// # 缺陷本体（生产环境实弹 + 四域全捞）
 //
 // nl-draft 四域（asset/chain/credential/automation）的入参校验/未装配/LLM 失败
 // 全落**裸 fmt.Errorf** ⇒ handler 的 `mw.Fail` 匹配不上 *BizError ⇒ 一律拍平
 // **500 internal server error**——裁决文本（哪条规则拒了 / 未装配 / LLM 真因）只活
 // 在 docker logs 里，前端（web/src/api/*.ts 的 `body.message ?? GENERIC_ERROR`）
-// 只看到五个字。215 实测：配额耗尽的真因（quota exhausted）在 HTTP 面完全不可见。
+// 只看到五个字。生产实测：配额耗尽的真因（quota exhausted）在 HTTP 面完全不可见。
 //
 // # 分类契约（三类三码，与 settings 域同范式）
 //

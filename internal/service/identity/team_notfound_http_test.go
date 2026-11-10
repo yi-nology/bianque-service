@@ -1,8 +1,8 @@
-// team_notfound_http_test.go — 「资源不存在」的错误码**链路**判据（2026-10-22 215 生产实弹补）。
+// team_notfound_http_test.go — 「资源不存在」的错误码**链路**判据（2026-10-22 生产环境实弹补）。
 //
 // # 事故本体（生产实弹，非推理）
 //
-// 215 生产上 `GET /api/v1/teams/<不存在的 slug>` 返回 **500**（应为 404），
+// 生产环境上 `GET /api/v1/teams/<不存在的 slug>` 返回 **500**（应为 404），
 // 服务端日志逐字：`internal error component=middleware-fail err=团队存在不存在`（"团队不存在"）。
 // 真实 slug 返回 200 ⇒ 路由与数据面都正常 ⇒ 纯错误码映射面。
 //

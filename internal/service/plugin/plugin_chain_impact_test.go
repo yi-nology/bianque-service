@@ -2,7 +2,7 @@ package plugin
 
 // 包停用的**引用一致性**（批次四百六十八）：停用前查出受影响链并拒绝。
 //
-// # 这组用例钉住的生产缺陷（2026-10-30 实弹，215 生产）
+// # 这组用例钉住的生产缺陷（2026-10-30 实弹，生产环境）
 //
 // `chain-starter` 包被管理员停用 ⇒ 其专家 `imports/starter-analyst` 不注册
 // ⇒ `workflow/custom/host-patrol` 的节点引用它 ⇒ 该链运行期瘫（派发被 Guard 拒，

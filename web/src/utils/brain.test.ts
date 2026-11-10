@@ -134,7 +134,7 @@ describe('brain 脑区映射与活跃度', () => {
   });
 
   it('一百五十五对拍：session_finished 真实两态键（正常 {status} / 失败 {error}）+ tool_result 摘要', () => {
-    // 215 实弹形状：正常收尾只有 status 键；失败收尾只有 error 键——reason 键在真机不存在
+    // 生产实弹形状：正常收尾只有 status 键；失败收尾只有 error 键——reason 键在真机不存在
     expect(eventCardText(ev(6, 'session_finished', { status: 'succeeded' }))).toContain('— succeeded');
     expect(eventCardText(ev(7, 'session_finished', { error: '预算已耗尽' }))).toContain('— 预算已耗尽');
     expect(eventCardText(ev(8, 'tool_result', { tool: 'get_logs', latency_ms: 120 }))).toContain('— get_logs');

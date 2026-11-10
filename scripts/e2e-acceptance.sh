@@ -480,7 +480,7 @@ unset BQ_SERVER_PORT
 AUTH_BASE="http://127.0.0.1:${AUTH_PORT}"
 wait_health "$AUTH_BASE" 20 || fail "A24 鉴权服务健康"
 [ "$(curl -s -m 5 -o /dev/null -w '%{http_code}' "$AUTH_BASE/api/v1/sessions")" = "401" ] && pass "A24 无 token 401" || fail "A24 无 token 应 401"
-# 分享 resolve 匿名放行（auth-on 下的尾斜杠前缀回归：修复前恒 401，2026-09-22 215 首日暴露）
+# 分享 resolve 匿名放行（auth-on 下的尾斜杠前缀回归：修复前恒 401，2026-09-22 生产首日暴露）
 [ "$(curl -s -m 5 -o /dev/null -w '%{http_code}' "$AUTH_BASE/api/v1/shares/e2e-nonexistent-token")" = "404" ] && pass "A24 分享 resolve 匿名放行（不存在 token 404）" || fail "A24 分享 resolve 应匿名 404"
 [ "$(curl -s -m 5 -o /dev/null -w '%{http_code}' "$AUTH_BASE/health")" = "200" ] && pass "A24 探活匿名放行" || fail "A24 探活应匿名放行"
 TOK=$(./"$E2E_BIN" -env auth -mint e2e-operator 2>/dev/null | tail -1)
@@ -2699,7 +2699,7 @@ echo "$A78_LIST" | grep -q '"kind":"issue"' && echo "$A78_LIST" | grep -q '结�
 # ══════ A80 分层记忆平面（批次八十，对标 Octop octop-memory）：患者档案事实卡
 # API 生命周期（建卡/签名幂等/枚举校验/列表/聚合/裁决/作废）+ 召回注入实证
 #（同锚点会话跑一轮 → hits 计数 ≥1，证明 runner WithMemoryRecall 闭包接线）；
-# 蒸馏链路 mock 跳过（真实 LLM 提取待 215 实弹），规则晋升由 service 单测钉住；
+# 蒸馏链路 mock 跳过（真实 LLM 提取待 生产实弹），规则晋升由 service 单测钉住；
 # 写面守卫在 auth-on 沙盘验证（主实例 auth-off 受信形态放行是既有语义）。══════
 say "A80 分层记忆平面：事实卡生命周期 / 召回注入实证 / 写面 admin 守卫"
 A80_AH="Content-Type: application/json"

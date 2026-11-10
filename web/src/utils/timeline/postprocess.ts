@@ -84,7 +84,7 @@ export function mergeGeneralistShells(items: TimelineItem[]): TimelineItem[] {
 
 // collapseRetriedSteps 重试折叠（批次一百五十一）：同 agent 连续 failed 且紧随的后继
 // 同 agent 环节 succeeded 时，failed 尝试折叠为成功节点的 retries（计数+各次失败原因）
-// 并从主时间线移除——重试失败史不再刷屏（215 实弹：heal-plan 5 连失败把成功轮淹没）。
+// 并从主时间线移除——重试失败史不再刷屏（生产实弹：heal-plan 5 连失败把成功轮淹没）。
 // 仅折叠 top-level step 项（step-group 内的并行子环节不折叠）；尾部失败无后继成功=
 // 真实失败态，保留不折。
 // 轮界判定（批次二百追加二）：user-msg/intent 项断链——跨轮的同名失败不是重试

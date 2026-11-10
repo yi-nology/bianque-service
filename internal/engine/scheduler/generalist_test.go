@@ -137,7 +137,7 @@ func TestGeneralistFlowEndToEnd(t *testing.T) {
 
 // TestGeneralistFollowupConverges 追问收敛（批次二百）：跨轮追问不再重跑三棱镜——
 // 同会话第二轮只加 1 个顶层环节+1 个单环节（追问直答），成本面从 4 次 LLM 环节收敛
-// 到 1 次（215 实弹：追问重跑扇出一轮 10 分钟+，单环节分钟级）。
+// 到 1 次（生产实弹：追问重跑扇出一轮 10 分钟+，单环节分钟级）。
 func TestGeneralistFollowupConverges(t *testing.T) {
 	f := newFixture(t, time.Minute)
 	sess := newSession(t, f, "看看有没有办法把 gitlab 的访问凭证配置到平台里")

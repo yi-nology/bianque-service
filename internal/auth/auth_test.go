@@ -171,7 +171,7 @@ func TestAnonymousPrefixAllow(t *testing.T) {
 
 // T5b 尾斜杠前缀回归（安全批 2026-09-22）：/api/v1/shares/ 这类自带尾斜杠的匿名
 // 前缀必须命中子路径——修复前 HasPrefix(pre+"/") 组合下分享 resolve 恒 401
-// （auth 开启才触发；215 开鉴权后分享链接全挂首日暴露）。
+// （auth 开启才触发；生产开鉴权后分享链接全挂首日暴露）。
 func TestAnonymousTrailingSlashPrefixAllow(t *testing.T) {
 	a := newAuth(t)
 	h := a.Middleware()

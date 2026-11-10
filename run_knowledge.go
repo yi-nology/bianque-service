@@ -229,7 +229,7 @@ func (w *teamScopeKB) AsTool() tool.BaseTool {
 }
 
 // groupDedupKB 知识组去重包装（批次二百二十七）：归档语料同输入多案例是常态
-// （215 实测 4441 份仅 259 组、>94% 索引行是重复副本，docs/RAG_ASSESSMENT_20261008.md），
+// （生产实测 4441 份仅 259 组、>94% 索引行是重复副本，docs/RAG_ASSESSMENT_20261008.md），
 // topK 被同组重复挤位=有效结果数缩水。检索超采样 topK×3 后按组键（cases 标题行，
 // 键语义单源 internal/kbgroup）组内保首个，截回 topK。标题行读不到（非案例格式/
 // 静态手册）各自成组不去重——包装是纯增益，检索语义零变化。
@@ -389,7 +389,7 @@ type milvusIndexer interface {
 }
 
 // transientIndexErr 索引写入瞬态错误分类（可重试）：限流/拒连/EOF/超时。TEI 在
-// 突发负载下会 panic 自重启（queue.rs「receiver is too behind」，215 历史
+// 突发负载下会 panic 自重启（queue.rs「receiver is too behind」，生产历史
 // RestartCount=16；批335 首轮建索引实弹——2 秒拒连窗内 1,014 文件即死无重试），
 // docker 自动拉起约 2 秒——退避重试即自愈。非瞬态（413 超长/维度不符等）单次
 // 即返不拖启动，判据与语义面 setSemanticFaceRetry（批249）同口径。

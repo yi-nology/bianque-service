@@ -142,7 +142,7 @@ describe('SettingsView', () => {
   });
 
   // 批次三百二十二 env 遮蔽显性化：env 供钥档案必须自曝来源；键入新密钥时给出
-  // 「保存将被拒绝」的事前警示（215 实弹：静默遮蔽导致换 key 自救全程无效）。
+  // 「保存将被拒绝」的事前警示（生产实弹：静默遮蔽导致换 key 自救全程无效）。
   it('env 遮蔽显性化：供钥来源标注 + 输入新密钥时拒绝警示', async () => {
     renderSettings('model');
     expect(await screen.findByText(/环境变量 OPENAI_API_KEY 供钥中/)).toBeTruthy();

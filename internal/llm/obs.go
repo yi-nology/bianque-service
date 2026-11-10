@@ -115,11 +115,11 @@ func WithCallCounter(ctx context.Context) context.Context {
 // 真实重试面是本包 429 退避装饰），随本仓发版不随 agentkit 节奏。
 var OnRetryAttempt func(a Attribution, attempt int, lastErr error)
 
-// OnLLMRetryExhausted LLM **限流重试耗尽**钩子（2026-10-22 215 实弹补）。
+// OnLLMRetryExhausted LLM **限流重试耗尽**钩子（2026-10-22 生产实弹补）。
 //
 // # 为什么要有这个钩子
 //
-// 215 实弹（2026-10-22）：LLM 凭证失效 ⇒ 每个调用都 429 ⇒ 退避重试 5 次耗尽 ⇒
+// 生产实弹（2026-10-22）：LLM 凭证失效 ⇒ 每个调用都 429 ⇒ 退避重试 5 次耗尽 ⇒
 // 「域 agent 失败/未确认」的兜底占位报告 ⇒ 轮次仍以 succeeded 收口。整场故障在
 // 事件面（只有 attempt_retried 与报告正文）、指标面（llm_calls 一次都没成功 ⇒ 计数不出现）、
 // 告警面（无 Prometheus 抓取）**三处都看不见**——只有「某次会话的每个域都降级」这种

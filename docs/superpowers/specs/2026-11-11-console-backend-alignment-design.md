@@ -53,11 +53,21 @@
 
 | 面 | 现状 |
 |---|---|
-| runtime 层 | 仅 `normalize.ts`（69 行）+ `projections/metrics.ts`（41 行） |
-| 5 套渲染器各自派生 | `EventTimeline` 641 / `ObservationFeed` 529 / `BrainView` 1392 / `ThoughtStream` 198 / `workbench/trajectory` 4 文件 362 |
-| 8 个 utils 派生模块 | `rounds` 109 / `thoughtStream` 128 / `execTimeline` 82 / `waterfall` 199 / `brain` 852 / `stepTree` 93 / `planReport` 173（共 1636 行） |
+| runtime 层 | 仅 `normalize.ts`（69 行）+ `projections/metrics.ts`（41 行）——**投影层基本是空的** |
+| 5 套渲染器 | `EventTimeline` 641 / `ObservationFeed` 529 / `BrainView` 1392 / `ThoughtStream` 198 / `workbench/trajectory` 4 文件 362 |
+| 派生逻辑住在 `utils/` | `timeline/assemble` 582 / `brain` 852 / `waterfall` 199 / `thoughtStream` 128 / `rounds` 109 / `execTimeline` 82 / `stepTree` 93 / `timeline/mappers` 261 / `timeline/rounds` 143 / `timeline/postprocess` 142 / `timeline/findText` 56 / `timeline/queueState` 53 / `trajectory/trajectoryModel` 420（共约 3120 行） |
 
-同一概念（轮次/环节/工具调用对）有 3–5 份实现 ⇒ 同一事件在不同面板显示不同结论。
+> ⚠️ **实测口径修正（2026-11-11，执行前复核）**：本节原写「同一事件流被 5 套渲染器各自派生，
+> 同一概念（轮次/环节/工具调用对）有 3–5 份实现」——**该表述不成立，已作废**。
+>
+> 实测：`buildTimeline` / `buildStepTree` / `buildThoughtStream` / `buildExecTimeline` /
+> `buildWaterfall` / `regionActivities` **每个都只有 1 处定义**（grep 计数 = 1），
+> 各渲染器本来就共享同一实现；唯二处 `buildRounds` 是**同名不同义**
+> （`ObservationVM`→`RoundVM` vs `TimelineItem`→`RoundSegment`），是巧合撞名而非重复实现。
+>
+> ⇒ **真实问题不是「N 份实现」，而是「派生逻辑住在 `utils/`，视图直接 import 它，投影层是空的」**。
+> 本批收益相应改为：**依赖方向收敛**（视图 → `runtime/projections` → `utils`）+ grep 门禁防回退，
+> **不是**「消除重复实现」。用户已裁定按此实测口径继续。
 
 ---
 
@@ -89,6 +99,11 @@ web/src/
 **依赖方向**：`views` 只依赖 `runtime` 的类型与 `types/events`；`runtime` 只依赖 `types`。
 **禁止 `views` 直接 import 旧的 `utils/(timeline|rounds|thoughtStream|execTimeline|waterfall|brain|stepTree)`**
 ——迁移完成后加 grep 门禁钉死（同 `event-check` 做法：grep 判据 + 豁免登记）。
+
+> **门禁判定面 = 全部派生逻辑**（用户裁定 2026-11-11：管全部，不留已知例外）。
+> ⇒ 上列 `utils/timeline/*` 的五个子模块（mappers/rounds/findText/queueState/postprocess，655 行）、
+> `utils/rounds.ts`（109 行）、`components/workbench/trajectory/trajectoryModel.ts`（420 行）
+> **一并迁进 `runtime/projections/`**，否则门禁一上线即红（判定面含未迁面 ⇒ 恒红 = 空转）。
 
 ### 2.3 迁移策略（关键：不能一次动 3000 行）
 

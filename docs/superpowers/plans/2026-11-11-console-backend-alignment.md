@@ -2,9 +2,16 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** 先把会话页的派生逻辑收敛到 `runtime/projections/` 单层（视图只读投影，不再自己 import 派生工具），再把 5 项后端已实现但界面无出口的能力（评测取消 / 主机预检 / 路由编辑 / 会话分叉 / 反馈列表）接进控制台。
+**Goal:** 先把会话页的派生逻辑从 `utils/` 搬进 `runtime/projections/` 单层（视图只读投影，不再自己 import 派生工具），再把 5 项后端已实现但界面无出口的能力（评测取消 / 主机预检 / 路由编辑 / 会话分叉 / 反馈列表）接进控制台。
 
-**Architecture:** 架构部分是**纯移动 + 依赖收敛**——把 `utils/` 下的派生逻辑搬到 `runtime/projections/`（纯函数，行为等价，由既有测试随迁钉住），视图改为只读投影；最后加 grep 门禁钉死「视图不得直接 import 派生工具」。**不新建平行状态**：`sessionStore` 已经是聚合态（`events`/`steps`/`approvals`/`metrics`/`unknownKinds`），投影是「store 字段 → 视图模型」的纯函数。能力部分是**纯增量**——五个后端端点的 IDL 类型与生成件**已全部存在**，故不动 IDL、不跑 `idl-gen`/`ts-gen`，只加 API 客户端函数 + UI 出口 + 组件级测试。
+**Architecture:** 架构部分是**纯移动 + 依赖收敛**——把 `utils/` 下的派生逻辑搬到 `runtime/projections/`（纯函数，行为等价，由既有测试随迁钉住），视图改为只读投影；最后加 grep 门禁钉死「视图不得直接 import 派生工具」。
+
+> ⚠️ **实测口径修正（2026-11-11，用户裁定）**：原设计稿写「5 套渲染器各自派生、同一概念 3–5 份实现」——**实测不成立**。
+> 每个派生函数（`buildTimeline`/`buildStepTree`/`buildThoughtStream`/`buildExecTimeline`/
+> `buildWaterfall`/`regionActivities`）**都只有 1 处定义**，各渲染器本来就共享同一实现；
+> 唯二处 `buildRounds` 是**同名不同义**（`ObservationVM`→`RoundVM` vs `TimelineItem`→`RoundSegment`），
+> 是巧合撞名而非重复实现。
+> ⇒ 本批收益是**依赖方向收敛 + 门禁防回退**，**不是**「消除重复实现」。**不新建平行状态**：`sessionStore` 已经是聚合态（`events`/`steps`/`approvals`/`metrics`/`unknownKinds`），投影是「store 字段 → 视图模型」的纯函数。能力部分是**纯增量**——五个后端端点的 IDL 类型与生成件**已全部存在**，故不动 IDL、不跑 `idl-gen`/`ts-gen`，只加 API 客户端函数 + UI 出口 + 组件级测试。
 
 **Tech Stack:** TypeScript（React 18 + antd 5 + zustand 5）、vitest、Go 1.x（仅门禁用，`CGO_ENABLED=0`）、thrift（生成件，本轮**零 IDL 改动**）
 
@@ -558,7 +565,159 @@ git commit -m "refactor(web): 大脑观测台派生搬入投影层，BrainView �
 
 ---
 
-### Task 5: 投影门面 + grep 门禁
+### Task 5: 剩余派生模块迁移（timeline 子模块 + utils/rounds + trajectoryModel）
+
+**Files:**
+- Create: `web/src/runtime/projections/mappers.ts`（承 `utils/timeline/mappers.ts`）
+- Create: `web/src/runtime/projections/rounds.ts`（承 `utils/timeline/rounds.ts`）
+- Create: `web/src/runtime/projections/findText.ts`（承 `utils/timeline/findText.ts`）
+- Create: `web/src/runtime/projections/queueState.ts`（承 `utils/timeline/queueState.ts`）
+- Create: `web/src/runtime/projections/postprocess.ts`（承 `utils/timeline/postprocess.ts`）
+- Create: `web/src/runtime/projections/observationRounds.ts`（承 `utils/rounds.ts`）
+- Create: `web/src/runtime/projections/trajectoryModel.ts`（承 `components/workbench/trajectory/trajectoryModel.ts`）
+- Modify: `web/src/utils/timeline/{mappers,rounds,findText,queueState,postprocess}.ts`（实现体搬出后转调）
+- Modify: `web/src/utils/rounds.ts`（实现体搬出后转调）
+- Modify: `web/src/components/workbench/trajectory/trajectoryModel.ts`（实现体搬出后转调）
+- Modify: `web/src/components/timeline/{EventTimeline,ObservationFeed,SpecialistGroup,LiveOutputStream,timelineItems}.tsx`
+- Modify: `web/src/components/session/SessionControls.tsx`
+- Modify: `web/src/components/workbench/trajectory/{TrajectoryLedger,TrajectoryInspector,TrajectoryPanel,TrajectoryMetricsBar,TrajectoryTimeline}.tsx`
+
+**为什么有这一批**（用户裁定 2026-11-11）：Task 6 的 grep 门禁要**管全部**，不留「已知例外」
+⇒ 未纳入 Tasks 1–4 的派生模块必须一并搬进 `runtime/projections/`，否则门禁一上线即红。
+
+**迁移清单（实测导出面，行数与导出数已核）**：
+
+| 现址 | 行 | 导出数 | 新投影模块 | 视图消费方 |
+|---|---|---|---|---|
+| `utils/timeline/mappers.ts` | 261 | 13 | `projections/mappers.ts` | 经 barrel 被多处间接用 |
+| `utils/timeline/rounds.ts` | 143 | 4 | `projections/rounds.ts` | `EventTimeline.tsx`（`buildRounds`→`RoundSegment`）、`timelineItems.tsx`（类型 `RoundSegment`） |
+| `utils/timeline/findText.ts` | 56 | 2 | `projections/findText.ts` | `EventTimeline.tsx`（`findTextOf`） |
+| `utils/timeline/queueState.ts` | 53 | 3 | `projections/queueState.ts` | `SessionControls.tsx`（`pendingQueueCount`） |
+| `utils/timeline/postprocess.ts` | 142 | 3 | `projections/postprocess.ts` | 仅 `assemble.ts` 内部用（Task 1 已搬进 `conversation.ts`） |
+| `utils/rounds.ts` | 109 | 2 | `projections/observationRounds.ts` | `ObservationFeed.tsx`（`buildRounds`→`RoundVM`）、`SpecialistGroup.tsx`（`groupByAgent`） |
+| `components/workbench/trajectory/trajectoryModel.ts` | 420 | 11 | `projections/trajectoryModel.ts` | trajectory 目录下 5 个组件 |
+
+**⚠️ 两个 `buildRounds` 必须分到不同模块且保持不同语义**（实测：同名不同义，
+`ObservationVM`→`RoundVM` vs `TimelineItem`→`RoundSegment`）：
+- `projections/rounds.ts` 导出 `buildRounds(items: TimelineItem[], finished: WireEvent[]): RoundSegment[]`
+- `projections/observationRounds.ts` 导出 `buildRounds(items: ObservationVM[], usageByIteration?): RoundsResult`
+  （**同名不同域**，两个模块各自独立；视图侧 import 时用模块名区分）
+
+**迁移期策略（同前）：先转调、后搬实现**，每个模块一份等价性测试。
+
+- [ ] **Step 1: 为 `postprocess` 写等价性测试（先做它——它只被 `conversation.ts` 内部用，最独立）**
+
+```ts
+// web/src/runtime/projections/postprocess.test.ts
+import { describe, expect, it } from 'vitest';
+import { aggregateAuditNotices, collapseRetriedSteps, mergeGeneralistShells } from './postprocess';
+import * as old from '../../utils/timeline/postprocess';
+import type { TimelineItem } from '../../types/domain';
+
+describe('postprocess 投影与旧实现等价', () => {
+  it('aggregateAuditNotices 输出一致', () => {
+    const items: TimelineItem[] = [];
+    expect(JSON.stringify(aggregateAuditNotices(items))).toBe(JSON.stringify(old.aggregateAuditNotices(items)));
+  });
+  it('collapseRetriedSteps 输出一致', () => {
+    const items: TimelineItem[] = [];
+    expect(JSON.stringify(collapseRetriedSteps(items))).toBe(JSON.stringify(old.collapseRetriedSteps(items)));
+  });
+  it('mergeGeneralistShells 输出一致', () => {
+    const items: TimelineItem[] = [];
+    expect(JSON.stringify(mergeGeneralistShells(items))).toBe(JSON.stringify(old.mergeGeneralistShells(items)));
+  });
+});
+```
+
+> ⚠️ 空数组是**弱断言**（两边都返回空数组 ⇒ 恒绿）。执行时**必须**补至少一条
+> **非空夹具**（用真实形状的 `TimelineItem`，覆盖「有审计通知」与「有重试步骤」两条分支），
+> 否则这个测试证明不了任何事——**空断言是本仓已记录的失败模式**。
+
+- [ ] **Step 2: 跑测试确认失败 → 写 `postprocess.ts`（转调版）**
+
+```ts
+// web/src/runtime/projections/postprocess.ts
+// 时间线后处理投影（批次五百五十六 P3-b）。
+// 承 utils/timeline/postprocess.ts：审计通知聚合 / 重试步骤折叠 / 通用外壳合并。
+import type { TimelineItem } from '../../types/domain';
+import {
+  aggregateAuditNotices as oldAggregate,
+  collapseRetriedSteps as oldCollapse,
+  mergeGeneralistShells as oldMerge,
+} from '../../utils/timeline/postprocess';
+
+export function aggregateAuditNotices(items: TimelineItem[]): TimelineItem[] {
+  return oldAggregate(items);
+}
+
+export function collapseRetriedSteps(items: TimelineItem[]): TimelineItem[] {
+  return oldCollapse(items);
+}
+
+export function mergeGeneralistShells(items: TimelineItem[]): TimelineItem[] {
+  return oldMerge(items);
+}
+```
+
+- [ ] **Step 3: 跑等价性测试确认通过 → 提交（转调版）**
+
+```bash
+git add web/src/runtime/projections/postprocess.ts web/src/runtime/projections/postprocess.test.ts
+git diff --cached --stat
+git commit -m "feat(web): postprocess 投影转调版+等价性测试（批次五百五十六 P3-b）"
+```
+
+- [ ] **Step 4: 搬 `postprocess` 实现体并切调用面**
+
+1. 把 `utils/timeline/postprocess.ts` 实现体搬进 `projections/postprocess.ts`；
+2. 旧文件改为转调（保持导出名字不变）；
+3. `runtime/projections/conversation.ts`（Task 1 已搬入实现）改从 `./postprocess` 取；
+4. 跑等价性测试 + `cd web && pnpm test`。
+
+- [ ] **Step 5: 提交（实现搬迁）**
+
+```bash
+git add web/src/runtime/projections/postprocess.ts web/src/runtime/projections/conversation.ts web/src/utils/timeline/postprocess.ts
+git diff --cached --stat
+git commit -m "refactor(web): 时间线后处理搬入 postprocess 投影（批次五百五十六 P3-b）"
+```
+
+- [ ] **Step 6: 迁移其余 6 个模块（每个走同样的「转调 → 等价性测试 → 搬实现 → 切调用面 → 提交」五步）**
+
+迁移顺序（由依赖少到多）：
+1. `queueState.ts`（3 导出，只被 `SessionControls.tsx` 与 `assemble.ts` 用）
+2. `findText.ts`（2 导出，只被 `EventTimeline.tsx` 与 `stepTree.ts` 用）
+3. `mappers.ts`（13 导出，被 `assemble.ts`/`stepTree.ts`/多视图用）
+4. `rounds.ts`（4 导出，`EventTimeline.tsx` + `timelineItems.tsx`）
+5. `observationRounds.ts`（承 `utils/rounds.ts`，`ObservationFeed.tsx` + `SpecialistGroup.tsx`）
+6. `trajectoryModel.ts`（11 导出，trajectory 目录 5 个组件；**注意它在组件目录下**，
+   迁移后组件 import 路径变 `../../../runtime/projections/trajectoryModel`）
+
+每个模块的等价性测试**必须用非空夹具**（见 Step 1 的警告）。
+`trajectoryModel.ts` 已有 `trajectoryModel.test.ts`（187 行）——**随迁**（改 import 路径即可），
+不要重写测试。
+
+- [ ] **Step 7: 跑前端全量 + lint**
+
+Run: `cd web && pnpm test && pnpm lint && pnpm build`
+Expected: 全绿（含 `tsc --noEmit`）
+
+- [ ] **Step 8: 提交（剩余模块，本步可一次提交多模块或逐模块提交）**
+
+```bash
+git add web/src/runtime/projections/ web/src/utils/timeline/ web/src/utils/rounds.ts web/src/components/
+git diff --cached --stat
+git commit -m "refactor(web): 剩余派生模块搬入 projections 层（批次五百五十六 P3-b）"
+```
+
+**⚠️ 逐路径 add**：上面的 `git add web/src/components/` 是**批量目录**，与「禁 git add -A」
+的纪律冲突风险高（会把并行会话对 `web/src/components/` 的改动夹带进来）。
+**执行时改为逐个文件路径 add**，或先 `git status --short` 核对 `web/src/components/` 下只有本任务的改动。
+
+---
+
+### Task 6: 投影门面 + grep 门禁
 
 **Files:**
 - Modify: `web/src/runtime/projections/index.ts`
@@ -569,12 +728,30 @@ git commit -m "refactor(web): 大脑观测台派生搬入投影层，BrainView �
 **Interfaces:**
 - Produces: 门禁 `make legacy-projection-check`
 
-**门禁判据**：
-`web/src/components/**` 与 `web/src/views/**` 不得 import 下列派生工具路径：
-`utils/timeline`、`utils/stepTree`、`utils/thoughtStream`、`utils/execTimeline`、`utils/brain`、`utils/waterfall`、`utils/rounds`。
+**门禁判据（用户裁定 2026-11-11：管全部，不留已知例外）**：
+`web/src/components/**` 与 `web/src/views/**` 不得 import 下列**已全部迁走**的派生工具路径：
 
-**豁免**：登记文件 + 计数 + 理由（粒度同 `docs/EVENT_PAYLOAD_ALLOWLIST.txt`）——
-计数变大=新增债务、变小=豁免过期，两者都红。
+```
+utils/timeline        （含其子目录 mappers/rounds/findText/queueState/postprocess）
+utils/stepTree
+utils/thoughtStream
+utils/execTimeline
+utils/brain
+utils/waterfall
+utils/rounds
+```
+
+外加**组件目录内**的派生模块（Task 5 已迁走）：
+`components/workbench/trajectory/trajectoryModel`。
+
+**为什么必须「管全部」**：若只管已迁走的一部分，门禁会把「已迁移面」与「未迁移面」
+混在一起判红 ⇒ 门禁恒红即空转（本仓已记录的三种空转形态之一）。
+Task 5 把剩余 1184 行派生全部搬进 `projections/` 后，本门禁的判定面 =
+**全部派生逻辑**，视图层一处直引都不许留。
+
+**豁免机制仍然保留**（防止未来新增直引被静默放过）：登记文件 + 计数 + 理由
+（粒度同 `docs/EVENT_PAYLOAD_ALLOWLIST.txt`）——计数变大=新增债务、变小=豁免过期，
+两者都红。**但本批交付时该文件应为空**（无任何合法例外）。
 
 - [ ] **Step 1: 写门禁脚本**
 
@@ -593,7 +770,7 @@ set -uo pipefail
 cd "$(dirname "$0")/.." || exit 1
 
 ALLOWLIST="docs/LEGACY_PROJECTION_ALLOWLIST.txt"
-PATTERNS='utils/(timeline|stepTree|thoughtStream|execTimeline|brain|waterfall|rounds)'
+PATTERNS='utils/(timeline|stepTree|thoughtStream|execTimeline|brain|waterfall|rounds)|trajectory/trajectoryModel'
 
 hits=$(grep -rnE "from '[^']*${PATTERNS}" web/src/components web/src/views 2>/dev/null || true)
 if [ -z "$hits" ]; then
@@ -611,17 +788,20 @@ exit 1
 Run: `bash scripts/check-legacy-projection-paths.sh`
 Expected: FAIL 并列出全部命中（这是待收敛面的清单，不是脚本坏了）
 
-- [ ] **Step 3: 把 Task 1–4 剩余的直引全部改掉**
+- [ ] **Step 3: 把门禁输出的全部直引改掉**
 
 逐条按门禁输出改：视图改从 `runtime/projections` 取派生结果。
-改完再跑门禁 ⇒ 应转绿。
+改完再跑门禁 ⇒ 应转绿。**若仍有命中，说明对应模块没迁干净**（不是加豁免的理由）。
 
-- [ ] **Step 4: 写豁免登记文件（若仍有合法例外）**
+- [ ] **Step 4: 写豁免登记文件（交付时应为空）**
 
 ```text
 # 视图层直引派生工具的豁免登记（批次五百五十六 P3-c）。
 # 粒度：文件路径 | 命中计数 | 理由
 # 计数变大=新增债务（红）；变小=豁免过期（红）。
+#
+# 本批交付时**无任何合法例外**——全部派生模块已迁进 runtime/projections/，
+# 视图层零直引。此文件仅防止未来新增直引被静默放过。
 ```
 
 - [ ] **Step 5: 接入门禁清单**
@@ -652,7 +832,7 @@ git commit -m "feat(web): 投影单源 grep 门禁落地并接入 ci-static（�
 > ⇒ 本部分**零 IDL 改动**、**不跑 `idl-gen`/`ts-gen`**。
 > 请求体一律 `satisfies Partial<XxxReq>`（`api-body-types-check` 门禁）。
 
-### Task 6: B — 评测运行取消
+### Task 7: B — 评测运行取消
 
 **Files:**
 - Modify: `web/src/api/evals.ts`
@@ -737,7 +917,7 @@ git commit -m "feat(web): 评测运行取消入口上线（批次五百五十六
 
 ---
 
-### Task 7: D — 主机预检
+### Task 8: D — 主机预检
 
 **Files:**
 - Modify: `web/src/components/session/CreateSessionModal.tsx`
@@ -852,7 +1032,7 @@ git commit -m "feat(web): 建会话前主机预检入口上线（批次五百五
 
 ---
 
-### Task 8: E — 告警路由编辑
+### Task 9: E — 告警路由编辑
 
 **Files:**
 - Modify: `web/src/components/admin/WebhooksView.tsx`
@@ -913,7 +1093,7 @@ git commit -m "feat(web): 告警路由编辑入口上线（批次五百五十六
 
 ---
 
-### Task 9: A — 会话分叉
+### Task 10: A — 会话分叉
 
 **Files:**
 - Modify: `web/src/api/sessions.ts`
@@ -991,7 +1171,7 @@ git commit -m "feat(web): 会话分叉入口上线（批次五百五十六 A）"
 
 ---
 
-### Task 10: C — 反馈列表页
+### Task 11: C — 反馈列表页
 
 **Files:**
 - Modify: `web/src/api/feedback.ts`
@@ -1057,7 +1237,7 @@ git commit -m "feat(web): 反馈列表页上线（批次五百五十六 C）"
 
 ---
 
-### Task 11: 终验 + 台账回填
+### Task 12: 终验 + 台账回填
 
 - [ ] **Step 1: 跑全量门禁**
 
@@ -1092,12 +1272,12 @@ git commit -m "台账回填：批次五百五十六 收官（控制台适配后�
 
 | 设计档章节 | 任务 |
 |---|---|
-| §2.2 分层（runtime/projections 收敛） | Task 1–4 |
+| §2.2 分层（runtime/projections 收敛） | Task 1–5 |
 | §2.3 迁移策略（纯移动 + 等价性判据） | 每个 Task 的「转调版 → 等价性测试 → 搬实现」三步 |
-| §2.3 grep 门禁 | Task 5 |
-| §3.1 B 评测取消 | Task 6 |
-| §3.2 D 主机预检 | Task 7 |
-| §3.3 E 路由编辑 | Task 8 |
-| §3.4 A 会话分叉 | Task 9 |
-| §3.5 C 反馈列表 | Task 10 |
-| §5 验收 | Task 11 |
+| §2.3 grep 门禁 | Task 6 |
+| §3.1 B 评测取消 | Task 7 |
+| §3.2 D 主机预检 | Task 8 |
+| §3.3 E 路由编辑 | Task 9 |
+| §3.4 A 会话分叉 | Task 10 |
+| §3.5 C 反馈列表 | Task 11 |
+| §5 验收 | Task 12 |

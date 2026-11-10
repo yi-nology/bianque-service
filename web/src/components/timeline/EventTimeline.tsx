@@ -1,4 +1,4 @@
-// 时间线主视图：buildTimeline 产物 → antd Timeline 渲染分派；自动吸底 + 待审批定位。
+// 时间线主视图：conversationItems 投影产物 → antd Timeline 渲染分派；自动吸底 + 待审批定位。
 // 视图切换：流式（默认，时间线）/ 树形（parent_step_id 真实拓扑嵌套）。
 import { App as AntApp, Button, Segmented, Space, Timeline, Tooltip } from 'antd';
 import { lsGetString, lsSetString } from '../../utils/localStorage';
@@ -16,7 +16,8 @@ import type { DeltaBucket } from '../../store/sessionStore';
 import { liveReportText } from '../../store/sessionStore';
 import { collectChartsFromSteps, currentRoundSteps } from '../../utils/planReport';
 import { buildExecTimeline } from '../../utils/execTimeline';
-import { buildRounds, buildTimeline, findTextOf } from '../../utils/timeline';
+import { buildRounds, findTextOf } from '../../utils/timeline';
+import { conversationItems } from '../../runtime/projections';
 import { buildStepTree, buildTreeFind, treeContextOf } from '../../utils/stepTree';
 import { buildThoughtStream } from '../../utils/thoughtStream';
 import { useExpertNames } from '../../hooks/useExpertNames';
@@ -89,7 +90,7 @@ export function EventTimeline({ readonly = false }: { readonly?: boolean }) {
     handoffLoading, handoffReady, planHandoff, onAdviceHandoff,
   } = useReportActions({ session, steps, readonly, message, navigate });
 
-  // buildTimeline 对全量 events 重建（安全审查遗留项 O(n²) 收口）：流式期 100ms 节流采样，
+  // conversationItems 对全量 events 重建（安全审查遗留项 O(n²) 收口）：流式期 100ms 节流采样，
   // 重建频率 ≤10 次/秒；trailing 保证终态事件（报告/needs_review）最终必达。
   const throttledEvents = useThrottledValue(events, 100);
   // 关键图表聚合（报告内图表体验）：终态报告卡是纯 Markdown，各环节 plan_report 的
@@ -110,7 +111,7 @@ export function EventTimeline({ readonly = false }: { readonly?: boolean }) {
     [report, reportDeltas],
   );
   const items = useMemo(
-    () => (session ? buildTimeline(session, steps, throttledEvents, approvals, report) : []),
+    () => conversationItems({ session, steps, events: throttledEvents, approvals, report }),
     [session, steps, throttledEvents, approvals, report],
   );
   // 轮级折叠（批次四十一，对标 ZCode ConversationTurnGroup）：已收尾轮次的工作明细
@@ -392,7 +393,7 @@ export function EventTimeline({ readonly = false }: { readonly?: boolean }) {
       }
     }
     // 实况报告卡（SSE 真打字机）：delta 流到达即开卡，边收边渲染；权威报告到达后
-    // 本卡消失、由 buildTimeline 的 report 项接管（同文 revealed 缓存秒出，无跳变）。
+    // 本卡消失、由 conversationItems 的 report 项接管（同文 revealed 缓存秒出，无跳变）。
     if (liveMarkdown) {
       push(
         {

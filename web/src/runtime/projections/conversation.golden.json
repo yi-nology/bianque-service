@@ -1,0 +1,124 @@
+[
+  {
+    "kind": "session-start",
+    "entry": "trouble",
+    "host": "h1",
+    "cluster": "",
+    "continued": false,
+    "ev": {
+      "id": 1,
+      "type": "session_created",
+      "level": "info",
+      "session_id": "s1",
+      "occurred_at": "2026-01-01T00:00:01",
+      "payload": {
+        "entry": "trouble",
+        "host": "h1"
+      }
+    }
+  },
+  {
+    "kind": "user-msg",
+    "text": "查一下磁盘",
+    "queued": false,
+    "consumed": false,
+    "takeover": false,
+    "dropped": false,
+    "removed": false,
+    "ev": {
+      "id": 2,
+      "type": "user_input",
+      "level": "info",
+      "session_id": "s1",
+      "occurred_at": "2026-01-01T00:00:02",
+      "payload": {
+        "text": "查一下磁盘"
+      }
+    }
+  },
+  {
+    "kind": "intent",
+    "target": "specialists/diag",
+    "priority": "p1",
+    "source": "s",
+    "reason": "r",
+    "question": "",
+    "ev": {
+      "id": 3,
+      "type": "intent_routed",
+      "level": "info",
+      "session_id": "s1",
+      "occurred_at": "2026-01-01T00:00:03",
+      "payload": {
+        "target": "specialists/diag",
+        "priority": "p1",
+        "source": "s",
+        "reason": "r"
+      }
+    }
+  },
+  {
+    "kind": "step",
+    "node": {
+      "step": {
+        "id": 1,
+        "agent_slug": "specialists/diag",
+        "step_type": "diagnose",
+        "status": "succeeded",
+        "error": "",
+        "report": "",
+        "parent_step_id": 0,
+        "seq": 1,
+        "depth": 1,
+        "started_at": "",
+        "finished_at": ""
+      },
+      "running": false,
+      "label": "巡检",
+      "observations": [
+        {
+          "type": "thought",
+          "agent": "a",
+          "text": "思考",
+          "iteration": 1
+        },
+        {
+          "type": "tool-call",
+          "agent": "a",
+          "tool": "ls",
+          "args": "{}",
+          "iteration": 1
+        },
+        {
+          "type": "tool-result",
+          "agent": "a",
+          "tool": "ls",
+          "output": "out"
+        }
+      ],
+      "usage": {
+        "prompt": 10,
+        "completion": 5,
+        "calls": 1,
+        "costUsd": 0.01
+      }
+    }
+  },
+  {
+    "kind": "approval",
+    "approval": {
+      "approval_id": "ap1",
+      "case_id": "c1",
+      "session_id": "s1",
+      "status": "pending",
+      "request_type": "exec",
+      "risk_level": 2,
+      "decision_note": "",
+      "llm_risk_assessment": "",
+      "plan_report": "",
+      "expires_at": "",
+      "decided_by": "",
+      "created_at": ""
+    }
+  }
+]

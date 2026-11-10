@@ -1052,6 +1052,35 @@ cd ~/my_project/bq-verify && GOFLAGS=-mod=mod GOPROXY=off CGO_ENABLED=0 \
   另注（版本事实，2026-11-04 核实）：harness v0.15.0 是 annotated tag 且**与 main
   逐提交相同**；agent-memory v0.9.0 之后 main 仅 1 条 docs 提交 ⇒ 两仓均无未发版
   增量，「升级」到最新已完成的口径 = 当前 pin。
+- **harness v0.27 新增 9 包 + pkg v0.41 新增 4 子包：勘察定案（2026-11-10 批次五百五十二，勿重复调研）**：
+  升级（批五百四十一）后逐包读 doc 定性，**全部挂账（不接，暂）**——有对位面的也挂，
+  触发条件各注：
+  - `cmdpolicy`（命令级判据——工具**内部**执行的命令判定，与 tooldisclose/policy 的工具层互补）：
+    对位本仓 bashguard.Destructive 正查（tools#38 收编建议在案）。触发=命令面判定需要机制面单源时。
+  - `delegate`（异构委托契约面——请求能否交出去/结果算不算完成）：对位本仓 a2ax A2A 出向桥。
+    触发=a2ax 需要「完成判定」契约时。
+  - `egress`（工具执行形态的出站策略声明+兑现判据——netguard 只覆盖进程内 HTTP）：对位本仓 internal/egress。
+    触发=本仓 egress 需要覆盖子进程出站时。
+  - `hookengine`（Hooks 判定面——Codex/DSH 形态已分叉故内核只做判定）：本仓无 hooks 形态，纯挂账。
+  - `memorypipe`（记忆注入-引用-打标三段）：对位本仓 memstore 记忆面——语义面广，专项评估后再定。
+  - `preset`（命名权限预设=隔离档位×审批模式×出口策略三件收成具名不可变整份）：本仓恰是三件散参数形态。
+    触发=policy mode 组合面需要具名预设时。
+  - `sessionref`（跨会话引用快照）：本仓无消费点，纯挂账。
+  - `skilldisclose`（技能披露确定性挑选，与 tooldisclose 分工：技能是带资源文件的工作流）：对位本仓 skills 注入面。
+    触发=技能数多到需要检索式披露时。
+  - `taskboard`（任务板认领并发判据）：对位本仓 dispatch 认领面。触发=dispatch 判据需要单源时。
+  - pkg `pathx`（MatchesPath/SanitizeRel 相对路径清洗）：与 SanitizeFilename **语义不同**（文件名 vs 路径段序列）判死；
+    workspace normalizeRemotePath 是远端绝对路径语义也不匹配。
+  - pkg `secretx`（AES-GCM 信封加密）：本仓 credentials/crypto.go **AAD 绑定 typ+name（防换名粘贴）语义更强**
+    且存量密文格式绑定——判死不迁移。
+  - pkg `shellx`（POSIX 单引号转义/分词）：本仓命令拼接面在 tools/servers，暂无逐字对位。挂账。
+  - pkg `ptrx`（指针泛型 Of/Deref）：零依赖小件，需要时直用。挂账。
+- **批次五百四十一大升级的三处 BREAKING 行为面核实（2026-11-10，均无本仓影响）**：
+  ①middleware v0.15.0 JWTAuth 验签密钥改实例私有（多实例共享旧密钥的形态本仓无——单服务单密钥启动期固定，无热轮换）；
+  ②toolgate v0.17.0 删除 `invoke` 包（本仓零消费）；③kitx v0.5.0 RandomString(n<=0) 改 panic
+  （kitx#50 同口径——本仓调用点 n 全硬编码正数 4/16）。**同批发现的 harness 薄转发缺口**：
+  `harness/policy` 漏转发 toolgate 的 `Mutating(b)` 构造器（Op.Mutating 已三态化 *bool）——
+  本仓直引 `toolgate/policy` 绕过；上游补转发后可回归单源。
 - **⚠️ 矩阵的 `breakingIndex` 不可信（2026-10-19 批次三百五十四实测）**：
   - oekit 侧：**24 个模块里 5 个模块、15 条** CHANGELOG 已标注的 Breaking **没进
     breakingIndex**（registry v0.4.0 的包路径重组、nns v0.4.0 的包提升、tracing

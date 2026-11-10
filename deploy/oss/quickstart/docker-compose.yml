@@ -1,0 +1,18 @@
+services:
+  bianque:
+    image: ghcr.io/tuxbuddy/bianque:latest
+    container_name: bianque
+    restart: unless-stopped
+    ports:
+      - "8900:8900"
+    volumes:
+      - bianque-data:/data
+      - ./config.yaml:/etc/bianque/config.yaml:ro
+    environment:
+      BQ_HTTP_ADDR: "0.0.0.0:8900"
+      BQ_SQLITE_PATH: /data/bianque.db
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8900/healthz || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 3

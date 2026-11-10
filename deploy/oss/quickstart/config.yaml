@@ -1,0 +1,6 @@
+# Minimal config for the quickstart compose (SQLite, anonymous access on
+# 127.0.0.1:8900; add LLM credentials via etc/README.md guidance).
+http:
+  addr: "0.0.0.0:8900"
+auth:
+  anon_quota: 5

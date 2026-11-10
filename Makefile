@@ -260,3 +260,9 @@ release-standalone: console-build ## 双平台免 CGO 交叉编译（内嵌控�
 
 clean:
 	rm -rf bin coverage.out
+
+oss-sync: ## 开源出口同步器（只 commit 不 push；OSS_REPO_DIR=公开仓 worktree 路径）
+	CGO_ENABLED=0 go run ./internal/tooling/ossync --policy oss-sync-policy.yaml --public-repo $(OSS_REPO_DIR)
+
+oss-sync-verify: ## 开源出口禁词复验（verify-only，当前树导出预检）
+	CGO_ENABLED=0 go run ./internal/tooling/ossync --verify-only

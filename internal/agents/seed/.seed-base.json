@@ -1,0 +1,29 @@
+{
+  "algorithm": "sha256",
+  "files": {
+    "os-basics/CHANGELOG.md": "417bf0623247fd9b52af12dae23965dd9b6d9429147b5c1e8f0727aa649bf827",
+    "os-basics/README.md": "19a90d880f1c05bf1abd1ae0ecfaf128a9d84e2058440125d3913dbf53eae4a7",
+    "os-basics/analyzers.yaml": "335d15d5e8575b221fe4eaadd58de1611c707ac8af4048fd2364b07d26c4e3da",
+    "os-basics/changes/sysctl-kv-tune.yaml": "6f8cfd12b54fe0f96f326077d254c6c171e38fa7d6821bddc00291ff69c1ce75",
+    "os-basics/disambiguation.yaml": "83979e985fc170c398b9fd202851db5da6bcd71679bc2f8751101d0f9f931d1a",
+    "os-basics/io-analysis/agent.yaml": "504b290fe31b3da17ca7584182fc7a154178ac6611834e54e443fe7cc2e62da3",
+    "os-basics/io-analysis/prompt.md": "cda9b94f86fb02b0a3dc8de5ffdee12f3d4c412df0b1afdcea4a9ae0de7774cf",
+    "os-basics/k8s-health/agent.yaml": "40ee30858fc2f9e40db9ec5dd9e28974b1b53257402d8be578a45ceb9c2b7aa0",
+    "os-basics/k8s-health/prompt.md": "ae62bfcc400e08293d1f579648db61186872bde0f74a42dcacb71a98931f9a88",
+    "os-basics/memory-analysis/agent.yaml": "112a1dad466e9b9b8dac1c1542a115b45710dd3175ab57e52b8eefa49aff1073",
+    "os-basics/memory-analysis/prompt.md": "bf784c3b3b443b7b0dcbadfff55d814a2c120f9b3be37085e71da1e42d7a2c83",
+    "os-basics/network-analysis/agent.yaml": "dec20affa8bb3ac876549d2ec419a1bf7701a5694d0e47473961e5f2cf3d1bed",
+    "os-basics/network-analysis/prompt.md": "22901a8869451ea3f7d6fab10addbb085b4b9b3f20846af990d6227c67a5c3bb",
+    "os-basics/pack.yaml": "046a24cfce88a0a5ca605bcf065c4a3b1d964ce245581d56a0ee466582d290e9",
+    "os-basics/perf-tuning/agent.yaml": "bf90e07955b36553ab69b1d71439363335205e01c2215b6629d352c1b42d1ede",
+    "os-basics/perf-tuning/prompt.md": "881f83b7f3e88530ec41dce0e9f7a7ad7cfc72faef584f393580b2cc055b069f",
+    "os-basics/security-assistant/agent.yaml": "b552a3140e11388c7dee67f14a4cd4ad2d01ce4f0fec5d40f096ee1f64cb4764",
+    "os-basics/security-assistant/prompt.md": "07c4b77ed17f68ffe7fd7216d2429ef028bc949456cca7e4ed0c2af5bc001fb6",
+    "os-basics/skills/k8s-node-diagnosis/SKILL.md": "0455e2cde62a72c3492ef85ea0b48792a3c5c29166a5d47057401ed2341138f0",
+    "os-basics/skills/security-process-detection/SKILL.md": "6d937fae2715724a1c6203d102f41d5782d9ad27cbc77ccf7b09ec1c1c26841f",
+    "os-basics/skills/security-root-login-detection/SKILL.md": "75734073ba4f1e06f0babf126e4c0f97ab1579ee3e82e86e98be2684e96573a4",
+    "os-basics/skills/security-ssh-attack/SKILL.md": "8637e6b2f38e7a257a5a0fc095cbf44b15754c1e9d38e3818b9d22d2828a01c2",
+    "os-basics/skills/security-sudo-detection/SKILL.md": "fe838d56d95b02a77f8b875a52a709e1b3edef58ba4cb6907b827935932e884c",
+    "os-basics/system-patrol/agent.yaml": "3866e29ce47b7727705af7bad95b877a76ef7bde15c3eadc48239918718166f9"
+  }
+}

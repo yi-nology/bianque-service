@@ -26,7 +26,7 @@ import (
 
 	"git.enjoye.top/enjoydream/bianque/internal/egress"
 	"git.enjoye.top/enjoydream/bianque/internal/service/common"
-	"github.com/yi-nology/agent-harness/pii"
+	"github.com/yi-nology/goagent-kernel/pii"
 )
 
 // jiraBaseOf Jira base 归一（包级函数便于测试换 httptest 假端点）。

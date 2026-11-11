@@ -5,7 +5,7 @@ package tools
 import (
 	"context"
 	"encoding/json"
-	"github.com/yi-nology/agent-harness/spill"
+	"github.com/yi-nology/goagent-kernel/spill"
 	"os"
 	"path/filepath"
 	"strings"

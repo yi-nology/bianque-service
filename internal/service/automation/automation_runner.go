@@ -27,7 +27,7 @@ import (
 	"git.enjoye.top/enjoydream/bianque/internal/metrics"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
-	"github.com/yi-nology/agent-harness/eventbus"
+	"github.com/yi-nology/goagent-kernel/eventbus"
 )
 
 // fireTaskAction 到点任务动作名（Handler 按此分发；预留未来动作类型）。

@@ -23,7 +23,7 @@ import (
 
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	akllm "github.com/oagentkit/llm"
-	"github.com/yi-nology/agent-harness/protocol"
+	"github.com/yi-nology/goagent-kernel/protocol"
 )
 
 // stallCore 捕获日志的宿主替身（复用同包 fakeCore 的依赖面）。

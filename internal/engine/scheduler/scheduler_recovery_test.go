@@ -10,7 +10,7 @@ import (
 
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
-	"github.com/yi-nology/agent-harness/protocol"
+	"github.com/yi-nology/goagent-kernel/protocol"
 )
 
 func recoveryFixture(t *testing.T, f fixture, tokenUsed bool) *model.Approval {

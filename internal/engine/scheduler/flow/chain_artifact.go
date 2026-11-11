@@ -26,7 +26,7 @@ import (
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
 	"github.com/oagentkit/textx/textutil"
-	"github.com/yi-nology/agent-harness/protocol"
+	"github.com/yi-nology/goagent-kernel/protocol"
 
 	ekituidgen "github.com/oekit/kitx/uidgen"
 )

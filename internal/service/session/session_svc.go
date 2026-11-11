@@ -20,8 +20,8 @@ import (
 	"git.enjoye.top/enjoydream/bianque/internal/service/content"
 	"git.enjoye.top/enjoydream/bianque/internal/service/identity"
 	"github.com/oagentkit/textx/textutil"
-	"github.com/yi-nology/agent-harness/eventbus"
-	"github.com/yi-nology/agent-harness/policy"
+	"github.com/yi-nology/goagent-kernel/eventbus"
+	"github.com/yi-nology/goagent-kernel/policy"
 )
 
 // SessionSvc 会话管理：创建（dispatcher 认领拉起编排）、查询、取消、注入输入（多轮续跑）。

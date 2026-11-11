@@ -12,7 +12,7 @@ import (
 
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
-	"github.com/yi-nology/agent-harness/eventbus"
+	"github.com/yi-nology/goagent-kernel/eventbus"
 )
 
 // TestChitchatExploreShortCircuit 实弹主场景：explore 模式「你好啊」零环节直答回礼，

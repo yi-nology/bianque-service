@@ -18,7 +18,7 @@ import (
 	nacosboot "github.com/oekit/bootstrap/nacos"
 	"github.com/oekit/concurrency/async"
 	"github.com/oekit/logx"
-	hdrain "github.com/yi-nology/agent-harness/drain"
+	hdrain "github.com/yi-nology/goagent-kernel/drain"
 
 	"git.enjoye.top/enjoydream/bianque/internal/acp"
 	"git.enjoye.top/enjoydream/bianque/internal/agents"

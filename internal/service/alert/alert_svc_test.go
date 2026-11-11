@@ -19,7 +19,7 @@ import (
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
 	session "git.enjoye.top/enjoydream/bianque/internal/service/session"
-	"github.com/yi-nology/agent-harness/eventbus"
+	"github.com/yi-nology/goagent-kernel/eventbus"
 )
 
 func alertFixture(t *testing.T, token string, mergeMax int) (*AlertSvc, *gorm.DB) {

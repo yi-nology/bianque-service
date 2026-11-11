@@ -927,10 +927,10 @@ github.com/xordataexchange/crypt v0.0.3-0.20170626215501-b2862e3d0a77/go.mod h1:
 github.com/yalp/jsonpath v0.0.0-20180802001716-5cc68e5049a0/go.mod h1:/LWChgwKmvncFJFHJ7Gvn9wZArjbV5/FppcK2fKk/tI=
 github.com/yargevad/filepathx v1.0.0 h1:SYcT+N3tYGi+NvazubCNlvgIPbzAk7i7y2dwg3I5FYc=
 github.com/yargevad/filepathx v1.0.0/go.mod h1:BprfX/gpYNJHJfc35GjRRpVcwWXS89gGulUIU5tK3tA=
-github.com/yi-nology/agent-harness v0.30.0 h1:3lLeQzw9c5Dp+paDBLxMjC4rfduIYIcZ0dLHwxn+4lQ=
-github.com/yi-nology/agent-harness v0.30.0/go.mod h1:2auYE0fAX7AORbiGzuOAQVhQCIMxRDH9vlH8BDAJejA=
 github.com/yi-nology/agent-memory v0.12.0 h1:tM2ZdDIleL6yYpXGoXJrM0Nqu1hyVRtEAPjUjIvOV54=
 github.com/yi-nology/agent-memory v0.12.0/go.mod h1:VG0/cbSVRoLbnx+TJoy10rByMkR9Ux1J36eTmm9wCMk=
+github.com/yi-nology/goagent-kernel v0.31.0 h1:YMn90vF+y1ttCGNmpJxe5yKttMDTjgzmiI0gVZxjkyQ=
+github.com/yi-nology/goagent-kernel v0.31.0/go.mod h1:Gp+Ptkeaw5FhNGeoQItZu4WzhI/bUv/HZXHZlk8Xhzc=
 github.com/yosida95/uritemplate/v3 v3.0.2 h1:Ed3Oyj9yrmi9087+NczuL5BwkIc4wvTb5zIM+UJPGz4=
 github.com/yosida95/uritemplate/v3 v3.0.2/go.mod h1:ILOh0sOhIJR3+L/8afwt/kE++YT040gmv5BQTMR2HP4=
 github.com/yudai/gojsondiff v1.0.0/go.mod h1:AY32+k2cwILAkW1fbgxQ5mUmMiZFgLIV+FBNExI05xg=

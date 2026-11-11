@@ -15,9 +15,9 @@ import (
 	"git.enjoye.top/enjoydream/bianque/internal/metrics"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
-	"github.com/yi-nology/agent-harness/eventbus"
-	"github.com/yi-nology/agent-harness/policy"
-	"github.com/yi-nology/agent-harness/protocol"
+	"github.com/yi-nology/goagent-kernel/eventbus"
+	"github.com/yi-nology/goagent-kernel/policy"
+	"github.com/yi-nology/goagent-kernel/protocol"
 )
 
 // 中断恢复（审批中断 / running 搁浅）、协作式取消、panic 就地收敛。

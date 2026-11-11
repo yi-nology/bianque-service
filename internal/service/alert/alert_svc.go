@@ -30,8 +30,8 @@ import (
 	"git.enjoye.top/enjoydream/bianque/internal/service/common"
 	"git.enjoye.top/enjoydream/bianque/internal/service/identity"
 	"git.enjoye.top/enjoydream/bianque/internal/service/session"
-	"github.com/yi-nology/agent-harness/eventbus"
-	"github.com/yi-nology/agent-harness/pii"
+	"github.com/yi-nology/goagent-kernel/eventbus"
+	"github.com/yi-nology/goagent-kernel/pii"
 )
 
 // alertHostRe 与 session_svc.HostRe 同字符集（超集校验失败回落 localhost——告警

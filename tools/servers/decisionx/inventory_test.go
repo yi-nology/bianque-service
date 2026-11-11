@@ -11,7 +11,7 @@ import (
 	"sync"
 	"testing"
 
-	harnessprotocol "github.com/yi-nology/agent-harness/protocol"
+	harnessprotocol "github.com/yi-nology/goagent-kernel/protocol"
 
 	"git.enjoye.top/enjoydream/bianque/tools/serverkit"
 

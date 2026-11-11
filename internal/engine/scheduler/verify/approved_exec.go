@@ -22,7 +22,7 @@ import (
 
 	"git.enjoye.top/enjoydream/bianque/internal/engine/runner"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
-	"github.com/yi-nology/agent-harness/protocol"
+	"github.com/yi-nology/goagent-kernel/protocol"
 )
 
 // approvedTimeoutSeconds ask-ops 变更通道的单命令预算（工具侧钳制 5-600 同源；

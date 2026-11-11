@@ -49,7 +49,7 @@ import (
 	"testing"
 
 	"git.enjoye.top/enjoydream/bianque/internal/llm"
-	"github.com/yi-nology/agent-harness/eventbus"
+	"github.com/yi-nology/goagent-kernel/eventbus"
 )
 
 // frontendSrcRoot 前端源码根（测试进程工作目录 = 包目录，三级上溯到仓根）。

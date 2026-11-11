@@ -1,6 +1,6 @@
 package contract
 
-import "github.com/yi-nology/agent-harness/statemachine"
+import "github.com/yi-nology/goagent-kernel/statemachine"
 
 // 环节状态无类型别名（单一事实源 engine/statemachine.StepStatus；批次二十八把
 // 裸字面量收敛于此，statemachine import 无需铺开到每个文件）。

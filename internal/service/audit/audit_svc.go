@@ -35,7 +35,7 @@ import (
 	"git.enjoye.top/enjoydream/bianque/internal/redact"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
 	"git.enjoye.top/enjoydream/bianque/internal/service/common"
-	"github.com/yi-nology/agent-harness/pii"
+	"github.com/yi-nology/goagent-kernel/pii"
 )
 
 // 动作词表（单源常量；域.资源.动作 三段式，SIEM 侧按前缀路由规则）。

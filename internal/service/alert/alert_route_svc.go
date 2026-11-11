@@ -20,7 +20,7 @@ import (
 	"git.enjoye.top/enjoydream/bianque/internal/service/common"
 	"git.enjoye.top/enjoydream/bianque/internal/service/identity"
 	ekiterrors "github.com/oekit/pkg/errors"
-	"github.com/yi-nology/agent-harness/eventbus"
+	"github.com/yi-nology/goagent-kernel/eventbus"
 )
 
 // AlertRouteSvc 告警路由规则服务（CRUD + seed + 匹配单源）。

@@ -1,6 +1,6 @@
 package events
 
-import "github.com/yi-nology/agent-harness/eventbus"
+import "github.com/yi-nology/goagent-kernel/eventbus"
 
 // 事件档位（与 wire 的 level 字段同值域）。
 const (

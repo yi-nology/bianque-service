@@ -17,7 +17,7 @@ import (
 	"git.enjoye.top/enjoydream/bianque/internal/service/common"
 	"git.enjoye.top/enjoydream/bianque/internal/service/identity"
 	"github.com/oagentkit/textx/textutil"
-	"github.com/yi-nology/agent-harness/eventbus"
+	"github.com/yi-nology/goagent-kernel/eventbus"
 )
 
 // InjectInput 多轮注入（P1-1 真队列化）：终态会话重置为 created 续跑新一轮；运行中

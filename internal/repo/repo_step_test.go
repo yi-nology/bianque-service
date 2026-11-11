@@ -16,7 +16,7 @@ import (
 	"encoding/json"
 	"testing"
 
-	"github.com/yi-nology/agent-harness/statemachine"
+	"github.com/yi-nology/goagent-kernel/statemachine"
 	"gorm.io/gorm"
 
 	"git.enjoye.top/enjoydream/bianque/internal/model"

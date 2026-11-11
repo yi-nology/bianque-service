@@ -23,8 +23,8 @@ import (
 	"git.enjoye.top/enjoydream/bianque/internal/service/common"
 	"github.com/oekit/pkg/encoding"
 	ekiterrors "github.com/oekit/pkg/errors"
-	"github.com/yi-nology/agent-harness/eventbus"
-	"github.com/yi-nology/agent-harness/protocol"
+	"github.com/yi-nology/goagent-kernel/eventbus"
+	"github.com/yi-nology/goagent-kernel/protocol"
 )
 
 // ApprovalSvc 审批闸门（实现 scheduler.ApprovalGate）。

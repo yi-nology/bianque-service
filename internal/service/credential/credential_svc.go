@@ -28,8 +28,8 @@ import (
 	"git.enjoye.top/enjoydream/bianque/internal/service/identity"
 	agentkitmcp "github.com/oagentkit/mcpkit/mcp"
 	ekiterrors "github.com/oekit/pkg/errors"
-	"github.com/yi-nology/agent-harness/eventbus"
-	"github.com/yi-nology/agent-harness/protocol"
+	"github.com/yi-nology/goagent-kernel/eventbus"
+	"github.com/yi-nology/goagent-kernel/protocol"
 	"gorm.io/gorm"
 )
 

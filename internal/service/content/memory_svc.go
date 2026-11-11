@@ -32,7 +32,7 @@ import (
 
 	"git.enjoye.top/enjoydream/bianque/internal/service/common"
 	"git.enjoye.top/enjoydream/bianque/internal/service/identity"
-	"github.com/yi-nology/agent-harness/pii"
+	"github.com/yi-nology/goagent-kernel/pii"
 )
 
 const (

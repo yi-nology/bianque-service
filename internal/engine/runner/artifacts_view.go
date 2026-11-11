@@ -12,7 +12,7 @@ import (
 	"strings"
 
 	"github.com/oagentkit/textx/textutil"
-	"github.com/yi-nology/agent-harness/protocol"
+	"github.com/yi-nology/goagent-kernel/protocol"
 )
 
 const (

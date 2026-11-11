@@ -14,7 +14,7 @@ import (
 	"strings"
 
 	"github.com/oagentkit/textx/reportutil"
-	"github.com/yi-nology/agent-harness/protocol"
+	"github.com/yi-nology/goagent-kernel/protocol"
 )
 
 // RecStepsKey 建议标的的规范化指纹（步集排序拼接）：同型建议的步集全同视为同一标的

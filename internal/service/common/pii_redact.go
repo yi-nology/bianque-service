@@ -7,7 +7,7 @@
 // 理由单源登记在此，避免各调用点各写一份、彼此漂移。
 package common
 
-import "github.com/yi-nology/agent-harness/pii"
+import "github.com/yi-nology/goagent-kernel/pii"
 
 // PiiRedact 面内 PII 价值面打码（文本）。
 //

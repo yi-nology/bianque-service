@@ -13,7 +13,7 @@
 // 「Go 用新值、TS 联合用旧值」的静默分叉。
 package events
 
-import "github.com/yi-nology/agent-harness/eventbus"
+import "github.com/yi-nology/goagent-kernel/eventbus"
 
 // all 事件类型全量表。新增事件类型：上游 eventbus 加常量 → 在此登记一行 →
 // make event-gen（生成前端 EventKind 联合）。

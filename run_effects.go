@@ -5,7 +5,7 @@ import (
 	"context"
 
 	"github.com/oekit/logx"
-	"github.com/yi-nology/agent-harness/eventbus"
+	"github.com/yi-nology/goagent-kernel/eventbus"
 	"gorm.io/gorm"
 
 	"git.enjoye.top/enjoydream/bianque/internal/effects"

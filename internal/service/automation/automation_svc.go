@@ -19,9 +19,9 @@ import (
 	"git.enjoye.top/enjoydream/bianque/internal/service/common"
 	"git.enjoye.top/enjoydream/bianque/internal/service/identity"
 	"git.enjoye.top/enjoydream/bianque/internal/service/session"
-	"github.com/yi-nology/agent-harness/eventbus"
-	"github.com/yi-nology/agent-harness/policy"
-	"github.com/yi-nology/agent-harness/statemachine"
+	"github.com/yi-nology/goagent-kernel/eventbus"
+	"github.com/yi-nology/goagent-kernel/policy"
+	"github.com/yi-nology/goagent-kernel/statemachine"
 )
 
 // AutomationSvc 定时自动化（spec 2026-09-11-automation）：规则 CRUD + 到点创建会话。

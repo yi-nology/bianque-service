@@ -15,9 +15,9 @@ import (
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
 	"github.com/oekit/pkg/encoding"
-	"github.com/yi-nology/agent-harness/eventbus"
-	"github.com/yi-nology/agent-harness/policy"
-	"github.com/yi-nology/agent-harness/protocol"
+	"github.com/yi-nology/goagent-kernel/eventbus"
+	"github.com/yi-nology/goagent-kernel/policy"
+	"github.com/yi-nology/goagent-kernel/protocol"
 )
 
 // 治理闭环：方案 → 独立风险评估 → 审批闸门 → 一次性凭据执行 → 处置验证。

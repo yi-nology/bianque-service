@@ -26,7 +26,7 @@ import (
 	"github.com/oagentkit/guardx/logredact"
 	"github.com/oekit/concurrency/ratelimit"
 	ekituidgen "github.com/oekit/kitx/uidgen"
-	"github.com/yi-nology/agent-harness/pii"
+	"github.com/yi-nology/goagent-kernel/pii"
 	"gorm.io/gorm"
 
 	"git.enjoye.top/enjoydream/bianque/internal/service/common"

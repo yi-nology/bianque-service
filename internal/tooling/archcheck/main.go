@@ -33,7 +33,7 @@ import (
 	"os"
 	"path/filepath"
 
-	harness "github.com/yi-nology/agent-harness/archcheck"
+	harness "github.com/yi-nology/goagent-kernel/archcheck"
 )
 
 // policyRelPath policy 文件相对仓库根的位置。

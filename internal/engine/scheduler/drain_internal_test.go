@@ -16,7 +16,7 @@ import (
 	"testing"
 	"time"
 
-	hdrain "github.com/yi-nology/agent-harness/drain"
+	hdrain "github.com/yi-nology/goagent-kernel/drain"
 )
 
 func TestSchedulerSatisfiesDrainTurns(t *testing.T) {

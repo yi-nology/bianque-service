@@ -21,7 +21,7 @@ import (
 	"testing"
 
 	"git.enjoye.top/enjoydream/bianque/internal/model"
-	"github.com/yi-nology/agent-harness/pii"
+	"github.com/yi-nology/goagent-kernel/pii"
 )
 
 // pinPII 固定 PII 全局策略（脱敏形态依赖它：宿主在装配期按配置注入

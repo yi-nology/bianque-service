@@ -17,7 +17,7 @@ import (
 	"git.enjoye.top/enjoydream/bianque/internal/metrics"
 	"git.enjoye.top/enjoydream/bianque/internal/service/session"
 	"git.enjoye.top/enjoydream/bianque/tools/serverkit"
-	"github.com/yi-nology/agent-harness/protocol"
+	"github.com/yi-nology/goagent-kernel/protocol"
 )
 
 // probeToolServer / probeToolName 承载探测的 MCP server 与工具名。

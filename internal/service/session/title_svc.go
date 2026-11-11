@@ -22,7 +22,7 @@ import (
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
 	"github.com/cloudwego/eino/schema"
 	"github.com/oagentkit/textx/textutil"
-	"github.com/yi-nology/agent-harness/eventbus"
+	"github.com/yi-nology/goagent-kernel/eventbus"
 )
 
 // titleModelSlug 标题生成模型链：未配置专用链时自然回落缺省模型（memoryModelSlug 同款）。

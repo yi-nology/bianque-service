@@ -16,7 +16,7 @@ import (
 
 	"git.enjoye.top/enjoydream/bianque/internal/service/content"
 	"git.enjoye.top/enjoydream/bianque/internal/skills"
-	"github.com/yi-nology/agent-harness/eventbus"
+	"github.com/yi-nology/goagent-kernel/eventbus"
 )
 
 // SkillRow 技能名册行（含解耦 MVP 血缘字段 + 完整版 provides）。

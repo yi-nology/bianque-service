@@ -943,17 +943,26 @@ cd ~/my_project/bq-verify && GOFLAGS=-mod=mod GOPROXY=off CGO_ENABLED=0 \
 
 
 
-## 编排内核外仓：agent-harness（2026-10-17 起）
+## 编排内核外仓：agent-harness（2026-10-17 起；**2026-11-11 起 module path = goagent-kernel**）
 
-- **存在独立仓** `../agent-harness`（**module path 已于 2026-10-18 迁 GitHub：
-  `github.com/yi-nology/agent-harness`**；此前为 `git.enjoye.top/enjoydream/agent-harness`，
-  改路径时本仓 require 须同步跟改（当前无 replace；有 replace 时还要一起改），否则断供报
-  `no required module provides package .../eventbus`）：
+- **存在独立仓**（module path 迁移链：`git.enjoye.top/enjoydream/agent-harness`
+  →（2026-10-18）`github.com/yi-nology/agent-harness` →（**2026-11-11，v0.31.0**）
+  **`github.com/yi-nology/goagent-kernel`**——GitHub 仓名同步改名（issues/PR 随仓
+  转移、旧 URL 重定向），**API 逐字不变**，下游机械替换 import + `go mod tidy`
+  即可（上游 CHANGELOG 明示）；go 指令安全地板随之抬到 **1.27.4**。
+  ⚠️ 改名迁移的实操纪律（与 2026-10-18 那次同款）：本仓 require 与**全部 import**
+  须同批跟改，`docs/architecture-policy.yaml` 的 `ext:github.com/yi-nology/agent-harness`
+  **9 处 ext 前缀声明**也要换——ext 是前缀匹配，不换 = 依赖边声明失配 ⇒ archcheck 红；
+  否则断供报 `no required module provides package .../eventbus`。
+  **历史条目里旧名不改写**（与上游 CHANGELOG 同纪律）：AGENTS.md/BATCHES.md 的历史
+  记录与 issue 链接（`yi-nology/agent-harness#NN`）保留旧名——GitHub 重定向兜住；
+  门禁规则 ID（`harness-*`）是内部标识符不在更名范围：
   编排内核的通用机制面已从本仓下沉——`protocol` / `eventbus` / `spill` / `pii` /
   `netguard` / `statemachine` / `policy` / `dispatch`（L1 整包搬）+ `ptc` /
   `watchdog` / `delta` / `pending` / `reminder` / `drain`（L2 逐能力抽）。
-  **改这些能力必须去 ../agent-harness 改**，本仓只剩适配层
-  （`internal/engine/dispatch/guard.go`、`internal/engine/scheduler/harness_facade.go`）。
+  **改这些能力必须去 ../agent-harness 改**（本地 checkout 仍是旧目录名，仓已改名），
+  本仓只剩适配层（`internal/engine/dispatch/guard.go`、
+  `internal/engine/scheduler/harness_facade.go`）。
 - **引入方式：版本化引入、零 replace**（⚠️ 2026-10-21 核实：本仓 `go.mod`
   **已无任何 replace 段**——`964a371c`（2026-09-10）撤除了那行本地路径替换）。
   **升级依赖一律用真实发布 tag + `go get` + `go mod tidy`，不再使用任何 replace**：

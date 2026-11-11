@@ -19,7 +19,7 @@ import (
 	"time"
 
 	"github.com/oekit/logx"
-	harnessticket "github.com/yi-nology/agent-harness/ticket"
+	harnessticket "github.com/yi-nology/goagent-kernel/ticket"
 
 	"git.enjoye.top/enjoydream/bianque/internal/auth"
 )

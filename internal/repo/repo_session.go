@@ -10,7 +10,7 @@ import (
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/policyver"
 	"github.com/oekit/pkg/timex"
-	"github.com/yi-nology/agent-harness/statemachine"
+	"github.com/yi-nology/goagent-kernel/statemachine"
 	"gorm.io/gorm"
 )
 

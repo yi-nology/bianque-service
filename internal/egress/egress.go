@@ -48,7 +48,7 @@ package egress
 import (
 	"net/http"
 
-	"github.com/yi-nology/agent-harness/netguard"
+	"github.com/yi-nology/goagent-kernel/netguard"
 )
 
 // Policy 是一个「URL 面」的完整出站策略：放行面 + 由它派生的两层判定。

@@ -24,7 +24,7 @@ import (
 	"gorm.io/gorm"
 
 	"github.com/oagentkit/rag"
-	"github.com/yi-nology/agent-harness/policy"
+	"github.com/yi-nology/goagent-kernel/policy"
 
 	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/adjudicate"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/clarify"

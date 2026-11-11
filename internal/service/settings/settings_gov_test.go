@@ -22,7 +22,7 @@ import (
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/service/approval"
 
-	"github.com/yi-nology/agent-harness/eventbus"
+	"github.com/yi-nology/goagent-kernel/eventbus"
 )
 
 func newGovSettingsSvc(t *testing.T, mutate func(*conf.Config)) *SettingsSvc {

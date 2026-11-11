@@ -23,7 +23,7 @@ import (
 	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/experts"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
-	"github.com/yi-nology/agent-harness/policy"
+	"github.com/yi-nology/goagent-kernel/policy"
 )
 
 // fakeCore 编排簇的最小宿主替身。

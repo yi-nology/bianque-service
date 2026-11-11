@@ -31,7 +31,7 @@ import (
 	"git.enjoye.top/enjoydream/bianque/internal/openaicompat"
 	"git.enjoye.top/enjoydream/bianque/internal/service"
 	"git.enjoye.top/enjoydream/bianque/internal/terminal"
-	"github.com/yi-nology/agent-harness/eventbus"
+	"github.com/yi-nology/goagent-kernel/eventbus"
 )
 
 // buildHTTPServer HTTP 服务装配：读超时/空闲超时/头部上限（慢速请求资源耗尽守卫；

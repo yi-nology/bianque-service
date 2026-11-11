@@ -22,7 +22,7 @@ import (
 	"github.com/cloudwego/eino/components/tool"
 	"github.com/cloudwego/eino/components/tool/utils"
 
-	"github.com/yi-nology/agent-harness/spill"
+	"github.com/yi-nology/goagent-kernel/spill"
 )
 
 // ReadSpillArgs 入参（schema 自动推导）。

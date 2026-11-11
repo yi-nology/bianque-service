@@ -105,7 +105,7 @@ func repoRoot(t *testing.T) string {
 // 常量不可反射，只能读源码；目录由 go list 给出（离线 module cache 同样可用）。
 func upstreamEventConsts(t *testing.T) map[string]string {
 	t.Helper()
-	out, err := exec.Command("go", "list", "-m", "-f", "{{.Dir}}", "github.com/yi-nology/agent-harness").Output()
+	out, err := exec.Command("go", "list", "-m", "-f", "{{.Dir}}", "github.com/yi-nology/goagent-kernel").Output()
 	if err != nil {
 		t.Fatalf("定位上游模块目录失败（sandbox 离线？）: %v", err)
 	}

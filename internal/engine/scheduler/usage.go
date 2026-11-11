@@ -8,7 +8,7 @@ import (
 	"git.enjoye.top/enjoydream/bianque/internal/metrics"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
 	akllm "github.com/oagentkit/llm"
-	"github.com/yi-nology/agent-harness/eventbus"
+	"github.com/yi-nology/goagent-kernel/eventbus"
 )
 
 // LLM 用量记账与计价（llm_usage 唯一出口）。

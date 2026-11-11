@@ -20,9 +20,9 @@ import (
 	"git.enjoye.top/enjoydream/bianque/internal/llm"
 	"git.enjoye.top/enjoydream/bianque/internal/mcpclient"
 	"git.enjoye.top/enjoydream/bianque/internal/skills"
-	"github.com/yi-nology/agent-harness/policy"
-	"github.com/yi-nology/agent-harness/protocol"
-	"github.com/yi-nology/agent-harness/ptc"
+	"github.com/yi-nology/goagent-kernel/policy"
+	"github.com/yi-nology/goagent-kernel/protocol"
+	"github.com/yi-nology/goagent-kernel/ptc"
 
 	einomodel "github.com/cloudwego/eino/components/model"
 	"github.com/oagentkit/llm/obsx"

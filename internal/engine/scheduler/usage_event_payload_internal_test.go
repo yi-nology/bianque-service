@@ -41,7 +41,7 @@ import (
 	"git.enjoye.top/enjoydream/bianque/internal/llm"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	ekitmetrics "github.com/oekit/metrics"
-	"github.com/yi-nology/agent-harness/eventbus"
+	"github.com/yi-nology/goagent-kernel/eventbus"
 )
 
 // usageEventPayload 发一次 LLM 用量记账，回读落库的 llm_usage 事件 payload。

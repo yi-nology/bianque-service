@@ -18,9 +18,9 @@ import (
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
 	toolgatepolicy "github.com/oagentkit/toolgate/policy"
 	"github.com/oekit/pkg/cache"
-	"github.com/yi-nology/agent-harness/eventbus"
-	"github.com/yi-nology/agent-harness/protocol"
-	"github.com/yi-nology/agent-harness/toolfail"
+	"github.com/yi-nology/goagent-kernel/eventbus"
+	"github.com/yi-nology/goagent-kernel/protocol"
+	"github.com/yi-nology/goagent-kernel/toolfail"
 )
 
 // 派发面子结构（god object 分解 · 第 9 簇：dispatch 8 方法 / 两文件 + 2 处自有状态）。

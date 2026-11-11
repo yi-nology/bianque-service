@@ -20,8 +20,8 @@ package scheduler
 import (
 	"context"
 
-	hdrain "github.com/yi-nology/agent-harness/drain"
-	hpending "github.com/yi-nology/agent-harness/pending"
+	hdrain "github.com/yi-nology/goagent-kernel/drain"
+	hpending "github.com/yi-nology/goagent-kernel/pending"
 
 	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
 )

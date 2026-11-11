@@ -20,7 +20,7 @@ package runner
 import (
 	"strings"
 
-	"github.com/yi-nology/agent-harness/policy"
+	"github.com/yi-nology/goagent-kernel/policy"
 )
 
 // 段落语义类别（见包注释）。

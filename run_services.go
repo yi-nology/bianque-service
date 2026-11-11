@@ -38,7 +38,7 @@ import (
 	"git.enjoye.top/enjoydream/bianque/internal/service"
 	"github.com/oagentkit/guardx/logredact"
 	agentkitmcp "github.com/oagentkit/mcpkit/mcp"
-	"github.com/yi-nology/agent-harness/eventbus"
+	"github.com/yi-nology/goagent-kernel/eventbus"
 )
 
 // setupNotifyApprovals 通知器单实例共享 + 审批服务：审批/自动化/身份违规/链 notify 同一

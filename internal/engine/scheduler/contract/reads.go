@@ -1,7 +1,7 @@
 package contract
 
 import (
-	"github.com/yi-nology/agent-harness/protocol"
+	"github.com/yi-nology/goagent-kernel/protocol"
 )
 
 // 跨簇共享的**读数/结果载体**（不进接口、但跨包传递的类型）。

@@ -15,7 +15,7 @@ import (
 
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
 	"github.com/oagentkit/textx/textutil"
-	"github.com/yi-nology/agent-harness/protocol"
+	"github.com/yi-nology/goagent-kernel/protocol"
 )
 
 // steeredReport 被接管轮的收尾报告：已完成环节（StatusSucceeded）产出摘要。

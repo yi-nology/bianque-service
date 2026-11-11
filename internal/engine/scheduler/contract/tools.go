@@ -12,9 +12,9 @@ import (
 	"strings"
 	"time"
 
-	hdelta "github.com/yi-nology/agent-harness/delta"
-	hdrain "github.com/yi-nology/agent-harness/drain"
-	"github.com/yi-nology/agent-harness/reminder"
+	hdelta "github.com/yi-nology/goagent-kernel/delta"
+	hdrain "github.com/yi-nology/goagent-kernel/drain"
+	"github.com/yi-nology/goagent-kernel/reminder"
 
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 )

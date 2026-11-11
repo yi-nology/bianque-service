@@ -9,18 +9,24 @@ import { useState } from 'react';
 import { ApiError, errMsg } from '../../api/client';
 import { probeHost } from '../../api/hosts';
 import { createSession } from '../../api/sessions';
+import { useAuthStore } from '../../store/authStore';
 import type { HostProbeView } from '../../types/api';
 import { POLICY_MODE_OPTIONS, policyModePlain } from '../../utils/vocab';
 
 // 主机预检结果三态措辞（**互斥，勿合并**）：
-// - available=false：平台侧探测面没就绪（ask-ops 未启用 / probe_host 工具不可达），
-//   这是「平台没配探测面」，**不是机器坏了** ⇒ 禁用「不可达」措辞（否则把平台配置
-//   问题误报成主机故障，用户会去查错方向）。
-// - available && !reachable：SSH 真连不上 ⇒ 「不可达」。
+// - available=false：探测**没做成**。成因有四类（后端 host_svc.go Probe 的 reason 原文
+//   各不相同）：① 地址非法（白名单拒）② MCP 未启用 ③ 工具取不到/调用失败
+//   ④ 返回不可解析。四类里只有部分属于「平台侧没就绪」——① 是**用户输入非法**，
+//   一律冠成「探测面未就绪」= 误报归因，把用户导向「平台没配探测面」的错方向。
+//   ⇒ 前缀取中性措辞「探测未完成」，**归因交回 reason 原文**（后端给的，前端不替它
+//   归因）。该档不写「不可达」：探测都没做成，无从判断主机通不通。
+// - available && !reachable：探测做成了，但 SSH 真连不上 ⇒ 「不可达」。
 // - available && reachable：通 ⇒ 「可达（xxms）」；local=host 指向服务本机时补「本机」。
+// ⚠️ reason 是后端原文，**可能自身含「不可达」等字样**（工具调用失败时透传的底层错误
+//   文本）——不许写「不可达」的是**组件自身给出的结论前缀**，reason 原样透传不改写。
 function probeVerdict(v: HostProbeView): { text: string; tone: 'success' | 'warning' | 'danger' } {
   if (!v.available) {
-    return { text: v.reason ? `探测面未就绪：${v.reason}` : '探测面未就绪', tone: 'warning' };
+    return { text: v.reason ? `探测未完成：${v.reason}` : '探测未完成', tone: 'warning' };
   }
   if (!v.reachable) {
     return { text: v.reason ? `不可达：${v.reason}` : '不可达', tone: 'danger' };
@@ -45,6 +51,14 @@ export function CreateSessionModal(props: {
   const policyValue = Form.useWatch('policy_mode', form);
 
   // ── 主机预检（批次五百五十六 D）────────────────────────────────────────────
+  // 预检入口 **admin-only**：后端 biz/handler/bianque 的 ProbeHost 用 requirePerm(ctx,
+  // c, PermProbeExecute)，能力矩阵里该能力只授予 RoleAdmin；本弹窗在顶栏与专家页对
+  // **所有角色**可见 ⇒ 非 admin 点进去必然 403「无权执行该操作」。
+  // 这是**体验门控**，不是安全边界：后端 requirePerm 仍是唯一权威，前端不构成旁路。
+  // 取舍：后端在「鉴权总闸关闭（受信网络模式）」下会放行匿名，但前端**无从得知总闸
+  // 状态**（/api/v1/auth/me 只给 identity/role/anonymous/remaining），故按角色收口，
+  // 与 CredentialsView 的 admin-only 取舍同款。
+  const isAdmin = useAuthStore((s) => s.role === 'admin');
   // 独立受控 state，**不进 Form**：本弹窗 createSession 故意不传 host（目标由意图
   // 路由识别或系统反问），把主机写成表单字段等于改掉创建语义；预检结果只作参考。
   const [probeHostVal, setProbeHostVal] = useState('');
@@ -154,32 +168,34 @@ export function CreateSessionModal(props: {
           <Input.TextArea rows={4} placeholder="例：web-3 机器 load 飙高，SSH 变慢，请排查" />
         </Form.Item>
       </Form>
-      {/* 主机预检（可选）：放在 Form 外——受控输入不落表单字段，也不参与提交。 */}
-      <div style={{ marginTop: 12, padding: 10, border: '1px solid #f0f0f0', borderRadius: 6 }}>
-        <Typography.Text type="secondary" style={{ display: 'block', fontSize: 11, marginBottom: 6 }}>
-          主机预检（可选）：发起前先探一次 SSH 可达性，结果仅作参考，不写入会话。
-        </Typography.Text>
-        <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
-          <Input
-            size="small"
-            value={probeHostVal}
-            onChange={(e) => setProbeHostVal(e.target.value)}
-            onPressEnter={runProbe}
-            placeholder="主机名或 IP（例：10.0.0.1、web-3）"
-            style={{ flex: 1 }}
-          />
-          <Button size="small" loading={probing} disabled={probing} onClick={runProbe}>
-            主机预检
-          </Button>
-        </div>
-        {verdict && (
-          <div style={{ marginTop: 6 }}>
-            <Typography.Text type={verdict.tone} style={{ fontSize: 12 }}>
-              {verdict.text}
-            </Typography.Text>
+      {/* 主机预检（可选，admin-only）：放在 Form 外——受控输入不落表单字段，也不参与提交。 */}
+      {isAdmin && (
+        <div style={{ marginTop: 12, padding: 10, border: '1px solid #f0f0f0', borderRadius: 6 }}>
+          <Typography.Text type="secondary" style={{ display: 'block', fontSize: 11, marginBottom: 6 }}>
+            主机预检（可选）：发起前先探一次 SSH 可达性，结果仅作参考，不写入会话。
+          </Typography.Text>
+          <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+            <Input
+              size="small"
+              value={probeHostVal}
+              onChange={(e) => setProbeHostVal(e.target.value)}
+              onPressEnter={runProbe}
+              placeholder="主机名或 IP（例：10.0.0.1、web-3）"
+              style={{ flex: 1 }}
+            />
+            <Button size="small" loading={probing} disabled={probing} onClick={runProbe}>
+              主机预检
+            </Button>
           </div>
-        )}
-      </div>
+          {verdict && (
+            <div style={{ marginTop: 6 }}>
+              <Typography.Text type={verdict.tone} style={{ fontSize: 12 }}>
+                {verdict.text}
+              </Typography.Text>
+            </div>
+          )}
+        </div>
+      )}
     </Modal>
   );
 }

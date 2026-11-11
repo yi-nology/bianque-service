@@ -102,7 +102,7 @@ export interface ConversationInput {
 2. 用**等价性测试**把「新投影输出」与「旧 `buildTimeline` 输出」逐条比对；
 3. 确认等价后，才把实现体搬进 `conversation.ts` 并删旧文件、旧 barrel 转调新投影。
 
-- [ ] **Step 1: 写等价性测试**
+- [x] **Step 1: 写等价性测试**
 
 ```ts
 // web/src/runtime/projections/conversation.test.ts
@@ -143,12 +143,12 @@ describe('conversationItems 与旧 buildTimeline 等价', () => {
 });
 ```
 
-- [ ] **Step 2: 跑测试确认失败**
+- [x] **Step 2: 跑测试确认失败**
 
 Run: `cd web && pnpm vitest run src/runtime/projections/conversation.test.ts`
 Expected: FAIL — `Cannot find module './conversation'`
 
-- [ ] **Step 3: 写 `conversation.ts`（转调版）**
+- [x] **Step 3: 写 `conversation.ts`（转调版）**
 
 ```ts
 // web/src/runtime/projections/conversation.ts
@@ -179,17 +179,17 @@ export function conversationItems(input: ConversationInput): TimelineItem[] {
 }
 ```
 
-- [ ] **Step 4: 跑等价性测试确认通过**
+- [x] **Step 4: 跑等价性测试确认通过**
 
 Run: `cd web && pnpm vitest run src/runtime/projections/conversation.test.ts`
 Expected: PASS
 
-- [ ] **Step 5: 跑前端全量确认无回归**
+- [x] **Step 5: 跑前端全量确认无回归**
 
 Run: `cd web && pnpm test && pnpm lint`
 Expected: 全绿（既有用例不得变红）
 
-- [ ] **Step 6: 提交（转调版）**
+- [x] **Step 6: 提交（转调版）**
 
 ```bash
 git add web/src/runtime/projections/conversation.ts web/src/runtime/projections/conversation.test.ts
@@ -197,7 +197,7 @@ git diff --cached --stat
 git commit -m "feat(web): conversation 投影转调版+与旧 buildTimeline 等价性测试（批次五百五十六 P3-b）"
 ```
 
-- [ ] **Step 7: 搬实现体并切调用面**
+- [x] **Step 7: 搬实现体并切调用面**
 
 1. 把 `utils/timeline/assemble.ts` 的实现体搬进 `conversation.ts`（改 import 路径）；
 2. 删 `web/src/utils/timeline/assemble.ts`；
@@ -206,7 +206,7 @@ git commit -m "feat(web): conversation 投影转调版+与旧 buildTimeline 等�
 4. `EventTimeline.tsx:113` 改为从 `runtime/projections` 取 `conversationItems`；
 5. 跑等价性测试 + 全量前端测试。
 
-- [ ] **Step 8: 提交（实现搬迁）**
+- [x] **Step 8: 提交（实现搬迁）**
 
 ```bash
 git add web/src/runtime/projections/conversation.ts web/src/utils/timeline/assemble.ts web/src/utils/timeline/index.ts web/src/components/timeline/EventTimeline.tsx
@@ -232,7 +232,7 @@ git commit -m "refactor(web): buildTimeline 实现体搬入 conversation 投影�
 它们是**树视图的文本索引**（⌘F 查找用），与「树结构」是不同关注点，**同批搬入**
 `steps.ts`（同一文件职责：环节树的全部派生）。
 
-- [ ] **Step 1: 写等价性测试**
+- [x] **Step 1: 写等价性测试**
 
 ```ts
 // web/src/runtime/projections/steps.test.ts
@@ -275,12 +275,12 @@ describe('treeFindIndex 与旧 buildTreeFind 等价', () => {
 });
 ```
 
-- [ ] **Step 2: 跑测试确认失败**
+- [x] **Step 2: 跑测试确认失败**
 
 Run: `cd web && pnpm vitest run src/runtime/projections/steps.test.ts`
 Expected: FAIL — `Cannot find module './steps'`
 
-- [ ] **Step 3: 写 `steps.ts`（转调版）**
+- [x] **Step 3: 写 `steps.ts`（转调版）**
 
 ```ts
 // web/src/runtime/projections/steps.ts
@@ -310,12 +310,12 @@ export function treeFindIndex(
 export type { TreeFindIndex };
 ```
 
-- [ ] **Step 4: 跑等价性测试 + 全量**
+- [x] **Step 4: 跑等价性测试 + 全量**
 
 Run: `cd web && pnpm vitest run src/runtime/projections/steps.test.ts && pnpm test`
 Expected: PASS + 全绿
 
-- [ ] **Step 5: 提交（转调版）**
+- [x] **Step 5: 提交（转调版）**
 
 ```bash
 git add web/src/runtime/projections/steps.ts web/src/runtime/projections/steps.test.ts
@@ -323,14 +323,14 @@ git diff --cached --stat
 git commit -m "feat(web): steps 投影转调版+与旧 buildStepTree 等价性测试（批次五百五十六 P3-b）"
 ```
 
-- [ ] **Step 6: 搬实现体并切调用面**
+- [x] **Step 6: 搬实现体并切调用面**
 
 1. 把 `utils/stepTree.ts` 实现体搬进 `steps.ts`；
 2. `utils/stepTree.ts` 改为转调 `runtime/projections/steps`（保持导出名字不变）；
 3. `EventTimeline.tsx:149` 改读 `stepTree(steps, throttledEvents)`；
 4. 跑全量前端测试。
 
-- [ ] **Step 7: 提交**
+- [x] **Step 7: 提交**
 
 ```bash
 git add web/src/runtime/projections/steps.ts web/src/utils/stepTree.ts web/src/components/timeline/EventTimeline.tsx
@@ -368,7 +368,7 @@ export interface ThoughtInput {
 `utils/thoughtStream.ts` 的类型旁。**执行时先读 `utils/thoughtStream.ts` 头部确认实际 import**，
 按实际处置，但**判据不变：投影不得 import store 的运行时值**。
 
-- [ ] **Step 1: 写等价性测试**
+- [x] **Step 1: 写等价性测试**
 
 ```ts
 // web/src/runtime/projections/thought.test.ts
@@ -392,12 +392,12 @@ describe('thoughtStream 与旧 buildThoughtStream 等价', () => {
 });
 ```
 
-- [ ] **Step 2: 跑测试确认失败**
+- [x] **Step 2: 跑测试确认失败**
 
 Run: `cd web && pnpm vitest run src/runtime/projections/thought.test.ts`
 Expected: FAIL — `Cannot find module './thought'`
 
-- [ ] **Step 3: 写 `thought.ts`（转调版）**
+- [x] **Step 3: 写 `thought.ts`（转调版）**
 
 ```ts
 // web/src/runtime/projections/thought.ts
@@ -431,12 +431,12 @@ export function thoughtStream(input: ThoughtInput): ThoughtStreamItem[] {
 export type { ThoughtStreamItem };
 ```
 
-- [ ] **Step 4: 跑等价性测试 + 全量**
+- [x] **Step 4: 跑等价性测试 + 全量**
 
 Run: `cd web && pnpm vitest run src/runtime/projections/thought.test.ts && pnpm test`
 Expected: PASS + 全绿
 
-- [ ] **Step 5: 提交（转调版）**
+- [x] **Step 5: 提交（转调版）**
 
 ```bash
 git add web/src/runtime/projections/thought.ts web/src/runtime/projections/thought.test.ts
@@ -444,14 +444,14 @@ git diff --cached --stat
 git commit -m "feat(web): thought 投影转调版+与旧 buildThoughtStream 等价性测试（批次五百五十六 P3-b）"
 ```
 
-- [ ] **Step 6: 搬实现体并切调用面**
+- [x] **Step 6: 搬实现体并切调用面**
 
 1. 把 `utils/thoughtStream.ts` 实现体搬进 `thought.ts`；
 2. `utils/thoughtStream.ts` 改为转调 `runtime/projections/thought`；
 3. `ThoughtStream.tsx:149` 与 `EventTimeline.tsx:440` 改读 `thoughtStream(...)`；
 4. 跑全量前端测试。
 
-- [ ] **Step 7: 提交**
+- [x] **Step 7: 提交**
 
 ```bash
 git add web/src/runtime/projections/thought.ts web/src/utils/thoughtStream.ts web/src/components/timeline/ThoughtStream.tsx web/src/components/timeline/EventTimeline.tsx
@@ -486,12 +486,12 @@ git commit -m "refactor(web): 思维流派生搬入 thought 投影，视图改�
 「SVG 几何」与「回放引擎」是**渲染**职责，可留在组件内；
 「脑区活跃度统计」「病灶链推导」「瀑布模型构造」是**派生**职责 ⇒ 搬进投影。
 
-- [ ] **Step 1: 读 `utils/brain.ts` / `utils/waterfall.ts` 的完整导出面并写进本步产出**
+- [x] **Step 1: 读 `utils/brain.ts` / `utils/waterfall.ts` 的完整导出面并写进本步产出**
 
 Run: `grep -n '^export' web/src/utils/brain.ts web/src/utils/waterfall.ts`
 Expected: 列出全部导出函数与类型（执行时据此逐个处理，不整目录复制）
 
-- [ ] **Step 2: 为 `execTimeline` 写等价性测试**
+- [x] **Step 2: 为 `execTimeline` 写等价性测试**
 
 ```ts
 // web/src/runtime/projections/brain.test.ts
@@ -514,7 +514,7 @@ describe('execTimeline 与旧 buildExecTimeline 等价', () => {
 });
 ```
 
-- [ ] **Step 3: 跑测试确认失败 → 写三个投影的转调版**
+- [x] **Step 3: 跑测试确认失败 → 写三个投影的转调版**
 
 Run: `cd web && pnpm vitest run src/runtime/projections/brain.test.ts`
 Expected: FAIL — `Cannot find module './trajectory'`
@@ -534,12 +534,12 @@ export function execTimeline(steps: ExecStepLike[] | undefined): ChartSpecVM | n
 export type { ExecStepLike };
 ```
 
-- [ ] **Step 4: 跑等价性测试 + 全量**
+- [x] **Step 4: 跑等价性测试 + 全量**
 
 Run: `cd web && pnpm vitest run src/runtime/projections/brain.test.ts && pnpm test`
 Expected: PASS + 全绿
 
-- [ ] **Step 5: 提交（转调版）**
+- [x] **Step 5: 提交（转调版）**
 
 ```bash
 git add web/src/runtime/projections/trajectory.ts web/src/runtime/projections/brain.ts web/src/runtime/projections/waterfall.ts web/src/runtime/projections/brain.test.ts
@@ -547,7 +547,7 @@ git diff --cached --stat
 git commit -m "feat(web): trajectory/brain/waterfall 三投影转调版+等价性测试（批次五百五十六 P3-b）"
 ```
 
-- [ ] **Step 6: 逐导出函数搬实现体（brain 与 waterfall 尤其注意）**
+- [x] **Step 6: 逐导出函数搬实现体（brain 与 waterfall 尤其注意）**
 
 1. `utils/execTimeline.ts` 实现体搬进 `trajectory.ts`，旧文件转调；
 2. `utils/brain.ts` / `utils/waterfall.ts`：**按 Step 1 列出的导出面逐个搬**，
@@ -555,7 +555,7 @@ git commit -m "feat(web): trajectory/brain/waterfall 三投影转调版+等价�
 3. `BrainView.tsx` 改读投影；`EventTimeline.tsx:103` 改读 `execTimeline(roundSteps)`；
 4. 全量前端测试。
 
-- [ ] **Step 7: 提交**
+- [x] **Step 7: 提交**
 
 ```bash
 git add web/src/runtime/projections/ web/src/utils/execTimeline.ts web/src/utils/brain.ts web/src/utils/waterfall.ts web/src/components/session/BrainView.tsx web/src/components/timeline/EventTimeline.tsx
@@ -605,7 +605,7 @@ git commit -m "refactor(web): 大脑观测台派生搬入投影层，BrainView �
 
 **迁移期策略（同前）：先转调、后搬实现**，每个模块一份等价性测试。
 
-- [ ] **Step 1: 为 `postprocess` 写等价性测试（先做它——它只被 `conversation.ts` 内部用，最独立）**
+- [x] **Step 1: 为 `postprocess` 写等价性测试（先做它——它只被 `conversation.ts` 内部用，最独立）**
 
 ```ts
 // web/src/runtime/projections/postprocess.test.ts
@@ -634,7 +634,7 @@ describe('postprocess 投影与旧实现等价', () => {
 > **非空夹具**（用真实形状的 `TimelineItem`，覆盖「有审计通知」与「有重试步骤」两条分支），
 > 否则这个测试证明不了任何事——**空断言是本仓已记录的失败模式**。
 
-- [ ] **Step 2: 跑测试确认失败 → 写 `postprocess.ts`（转调版）**
+- [x] **Step 2: 跑测试确认失败 → 写 `postprocess.ts`（转调版）**
 
 ```ts
 // web/src/runtime/projections/postprocess.ts
@@ -660,7 +660,7 @@ export function mergeGeneralistShells(items: TimelineItem[]): TimelineItem[] {
 }
 ```
 
-- [ ] **Step 3: 跑等价性测试确认通过 → 提交（转调版）**
+- [x] **Step 3: 跑等价性测试确认通过 → 提交（转调版）**
 
 ```bash
 git add web/src/runtime/projections/postprocess.ts web/src/runtime/projections/postprocess.test.ts
@@ -668,14 +668,14 @@ git diff --cached --stat
 git commit -m "feat(web): postprocess 投影转调版+等价性测试（批次五百五十六 P3-b）"
 ```
 
-- [ ] **Step 4: 搬 `postprocess` 实现体并切调用面**
+- [x] **Step 4: 搬 `postprocess` 实现体并切调用面**
 
 1. 把 `utils/timeline/postprocess.ts` 实现体搬进 `projections/postprocess.ts`；
 2. 旧文件改为转调（保持导出名字不变）；
 3. `runtime/projections/conversation.ts`（Task 1 已搬入实现）改从 `./postprocess` 取；
 4. 跑等价性测试 + `cd web && pnpm test`。
 
-- [ ] **Step 5: 提交（实现搬迁）**
+- [x] **Step 5: 提交（实现搬迁）**
 
 ```bash
 git add web/src/runtime/projections/postprocess.ts web/src/runtime/projections/conversation.ts web/src/utils/timeline/postprocess.ts
@@ -683,7 +683,7 @@ git diff --cached --stat
 git commit -m "refactor(web): 时间线后处理搬入 postprocess 投影（批次五百五十六 P3-b）"
 ```
 
-- [ ] **Step 6: 迁移其余 6 个模块（每个走同样的「转调 → 等价性测试 → 搬实现 → 切调用面 → 提交」五步）**
+- [x] **Step 6: 迁移其余 6 个模块（每个走同样的「转调 → 等价性测试 → 搬实现 → 切调用面 → 提交」五步）**
 
 迁移顺序（由依赖少到多）：
 1. `queueState.ts`（3 导出，只被 `SessionControls.tsx` 与 `assemble.ts` 用）
@@ -698,12 +698,12 @@ git commit -m "refactor(web): 时间线后处理搬入 postprocess 投影（批�
 `trajectoryModel.ts` 已有 `trajectoryModel.test.ts`（187 行）——**随迁**（改 import 路径即可），
 不要重写测试。
 
-- [ ] **Step 7: 跑前端全量 + lint**
+- [x] **Step 7: 跑前端全量 + lint**
 
 Run: `cd web && pnpm test && pnpm lint && pnpm build`
 Expected: 全绿（含 `tsc --noEmit`）
 
-- [ ] **Step 8: 提交（剩余模块，本步可一次提交多模块或逐模块提交）**
+- [x] **Step 8: 提交（剩余模块，本步可一次提交多模块或逐模块提交）**
 
 ```bash
 git add web/src/runtime/projections/ web/src/utils/timeline/ web/src/utils/rounds.ts web/src/components/
@@ -753,7 +753,7 @@ Task 5 把剩余 1184 行派生全部搬进 `projections/` 后，本门禁的判
 （粒度同 `docs/EVENT_PAYLOAD_ALLOWLIST.txt`）——计数变大=新增债务、变小=豁免过期，
 两者都红。**但本批交付时该文件应为空**（无任何合法例外）。
 
-- [ ] **Step 1: 写门禁脚本**
+- [x] **Step 1: 写门禁脚本**
 
 ```bash
 #!/usr/bin/env bash
@@ -783,17 +783,17 @@ echo "$hits"
 exit 1
 ```
 
-- [ ] **Step 2: 跑门禁确认现状（预期红——视图还在直引）**
+- [x] **Step 2: 跑门禁确认现状（预期红——视图还在直引）**
 
 Run: `bash scripts/check-legacy-projection-paths.sh`
 Expected: FAIL 并列出全部命中（这是待收敛面的清单，不是脚本坏了）
 
-- [ ] **Step 3: 把门禁输出的全部直引改掉**
+- [x] **Step 3: 把门禁输出的全部直引改掉**
 
 逐条按门禁输出改：视图改从 `runtime/projections` 取派生结果。
 改完再跑门禁 ⇒ 应转绿。**若仍有命中，说明对应模块没迁干净**（不是加豁免的理由）。
 
-- [ ] **Step 4: 写豁免登记文件（交付时应为空）**
+- [x] **Step 4: 写豁免登记文件（交付时应为空）**
 
 ```text
 # 视图层直引派生工具的豁免登记（批次五百五十六 P3-c）。
@@ -804,18 +804,18 @@ Expected: FAIL 并列出全部命中（这是待收敛面的清单，不是脚�
 # 视图层零直引。此文件仅防止未来新增直引被静默放过。
 ```
 
-- [ ] **Step 5: 接入门禁清单**
+- [x] **Step 5: 接入门禁清单**
 
 1. `Makefile` 加目标 `legacy-projection-check:`（照 `prompt-surface-check` 等既有目标的写法）；
 2. 加进 `ci-static` 的依赖行；
 3. `docs/ci-modes.tsv` 同步登记（`ci-modes-check` 双向钉死，**不改即红**）。
 
-- [ ] **Step 6: 跑门禁全家桶**
+- [x] **Step 6: 跑门禁全家桶**
 
 Run: `make legacy-projection-check && make ci-modes-check && make ci-gate-parity-check`
 Expected: 全绿
 
-- [ ] **Step 7: 提交**
+- [x] **Step 7: 提交**
 
 ```bash
 git add scripts/check-legacy-projection-paths.sh docs/LEGACY_PROJECTION_ALLOWLIST.txt Makefile docs/ci-modes.tsv web/src/runtime/projections/index.ts
@@ -842,7 +842,7 @@ git commit -m "feat(web): 投影单源 grep 门禁落地并接入 ci-static（�
 **后端语义**：`POST /api/v1/evals/runs/:id/cancel`，`PermEvalManage` 门，
 「当前案例跑完即停」（**不是立即中止**）。
 
-- [ ] **Step 1: 加 API 客户端函数**
+- [x] **Step 1: 加 API 客户端函数**
 
 ```ts
 // web/src/api/evals.ts 追加
@@ -859,7 +859,7 @@ export function cancelEvalRun(id: number): Promise<void> {
 > `api-body-types-check` 只判「body 是否受 Req 类型约束」，`{ id } satisfies Partial<EvalRunIdReq>`
 > 通过。**若门禁判红，以门禁输出为准**（必要时改回 `{}`）。
 
-- [ ] **Step 2: 写组件测试**
+- [x] **Step 2: 写组件测试**
 
 ```tsx
 // web/src/components/admin/EvalsView.test.tsx（补测）
@@ -894,7 +894,7 @@ it('在途运行行显示停止按钮，点击调 cancelEvalRun', async () => {
 > `listEvalRuns` 的返回类型是 `EvalRunView[]`（**不是** `{items:[]}`）——
 > `web/src/api/evals.ts:14` 已解包 `items`。mock 形态须与之一致。
 
-- [ ] **Step 3: 接 UI**
+- [x] **Step 3: 接 UI**
 
 `EvalsView` 的运行表加一列「操作」：当 `r.status === 'running'` 时显示「停止」按钮，
 点击后确认 → 调 `cancelEvalRun(r.id)` → 刷新。
@@ -902,12 +902,12 @@ it('在途运行行显示停止按钮，点击调 cancelEvalRun', async () => {
 **文案纪律**：按钮文案「停止」，确认框写「停止后当前案例跑完即停，剩余案例不再执行」——
 **不写「立即终止」**（后端不是立即中止）。
 
-- [ ] **Step 4: 跑测试 + 门禁**
+- [x] **Step 4: 跑测试 + 门禁**
 
 Run: `cd web && pnpm vitest run src/components/admin/EvalsView.test.tsx && pnpm test && pnpm lint`
 Expected: 全绿
 
-- [ ] **Step 5: 提交**
+- [x] **Step 5: 提交**
 
 ```bash
 git add web/src/api/evals.ts web/src/components/admin/EvalsView.tsx web/src/components/admin/EvalsView.test.tsx
@@ -930,7 +930,7 @@ git commit -m "feat(web): 评测运行取消入口上线（批次五百五十六
 ≠ `reachable=false`（服务可用但主机 SSH 不可达）。**UI 必须分开措辞**，
 不合并成一个红叉（合并会把「平台没配探测面」误报成「你的机器挂了」）。
 
-- [ ] **Step 1: 加 UI 入口**
+- [x] **Step 1: 加 UI 入口**
 
 `CreateSessionModal` 的输入区加一个「主机预检」按钮 + 就地结果条。
 
@@ -964,7 +964,7 @@ const runProbe = async () => {
 - `available && !reachable` ⇒ 「不可达：{reason}」；
 - `available && reachable` ⇒ 「可达（{latency_ms}ms）」。
 
-- [ ] **Step 2: 写组件测试（三态判别）**
+- [x] **Step 2: 写组件测试（三态判别）**
 
 ```tsx
 // web/src/components/session/CreateSessionModal.test.tsx（新建）
@@ -1017,12 +1017,12 @@ it('预检结果不写进 input（创建语义不变：host 仍不传）', async
 });
 ```
 
-- [ ] **Step 3: 跑测试 + 全量**
+- [x] **Step 3: 跑测试 + 全量**
 
 Run: `cd web && pnpm vitest run src/components/session/CreateSessionModal.test.tsx && pnpm test && pnpm lint`
 Expected: 全绿
 
-- [ ] **Step 4: 提交**
+- [x] **Step 4: 提交**
 
 ```bash
 git add web/src/components/session/CreateSessionModal.tsx web/src/components/session/CreateSessionModal.test.tsx
@@ -1045,7 +1045,7 @@ git commit -m "feat(web): 建会话前主机预检入口上线（批次五百五
 **⚠️ 整对象语义 ⇒ 编辑表单必须回填全字段**，不能只提交改动字段
 （只提交部分字段 ⇒ 后端按空值覆盖，改一次路由会把它改残）。
 
-- [ ] **Step 1: 写组件测试**
+- [x] **Step 1: 写组件测试**
 
 ```tsx
 it('点击路由行的编辑 ⇒ 表单回填全字段；保存提交全字段', async () => {
@@ -1072,18 +1072,18 @@ it('点击路由行的编辑 ⇒ 表单回填全字段；保存提交全字段',
 > `updateAlertRoute(id, input)` 的 `input` 类型是 `Omit<AlertRouteUpdateReq, 'id'>`
 > （id 是独立首参）⇒ **提交体里不要带 id**。
 
-- [ ] **Step 2: 接 UI**
+- [x] **Step 2: 接 UI**
 
 `WebhooksView` 的路由表每行加「编辑」；点开复用现有新建表单的字段集
 （severity/source/labels/chain），**以被编辑行的现值回填**。
 提交调 `updateAlertRoute(r.id, {...全字段})`。
 
-- [ ] **Step 3: 跑测试 + 全量**
+- [x] **Step 3: 跑测试 + 全量**
 
 Run: `cd web && pnpm vitest run src/components/admin/WebhooksView.test.tsx && pnpm test && pnpm lint`
 Expected: 全绿
 
-- [ ] **Step 4: 提交**
+- [x] **Step 4: 提交**
 
 ```bash
 git add web/src/components/admin/WebhooksView.tsx web/src/components/admin/WebhooksView.test.tsx
@@ -1104,7 +1104,7 @@ git commit -m "feat(web): 告警路由编辑入口上线（批次五百五十六
 源读权限即可（`sessGuard`），产出**归属操作者**；
 **分享 token 禁写**（`blockedShareReader`：分享语义只读，fork 是写面会烧额度）。
 
-- [ ] **Step 1: 加 API 客户端函数**
+- [x] **Step 1: 加 API 客户端函数**
 
 ```ts
 // web/src/api/sessions.ts 追加
@@ -1120,7 +1120,7 @@ export function forkSession(sessionId: string, input = ''): Promise<CreateSessio
 > **不是** `ForkSessionView`（该类型不存在于 IDL/生成件）。
 > `CreateSessionView` 已生成于 `web/src/types/api/sessions.ts:194`，直接用它。
 
-- [ ] **Step 2: 写组件测试**
+- [x] **Step 2: 写组件测试**
 
 ```tsx
 it('会话头部有分叉入口，点击后跳新会话', async () => {
@@ -1142,7 +1142,7 @@ it('分享页不出现分叉入口（后端会拒，前端也不应给）', () =
 > **更稳的判据**：直接测 `SessionHeader` 的 `readonly` 形态——
 > `render(<SessionHeader session={session} readonly />)` ⇒ 无分叉按钮。
 
-- [ ] **Step 3: 接 UI**
+- [x] **Step 3: 接 UI**
 
 `SessionHeader` 加「分叉」按钮（带确认框：分叉会开新会话并烧额度）；成功后跳新会话。
 
@@ -1156,12 +1156,12 @@ it('分享页不出现分叉入口（后端会拒，前端也不应给）', () =
 > 这条比「在 ShareView 里单独判断」更抗漏：只读面的清单集中在 `readonly` 一处，
 > 新增写动作时天然被同一形态罩住。
 
-- [ ] **Step 4: 跑测试 + 全量**
+- [x] **Step 4: 跑测试 + 全量**
 
 Run: `cd web && pnpm vitest run src/components/session && pnpm test && pnpm lint`
 Expected: 全绿
 
-- [ ] **Step 5: 提交**
+- [x] **Step 5: 提交**
 
 ```bash
 git add web/src/api/sessions.ts web/src/components/session/SessionHeader.tsx
@@ -1183,7 +1183,7 @@ git commit -m "feat(web): 会话分叉入口上线（批次五百五十六 A）"
 **后端语义**：`GET /api/v1/feedback`，`PermFeedbackRead` 门，
 `ListFeedbackReq{limit}`（缺省 50，上限 200），返回 `ListFeedbackView{items: FeedbackItemView[]}`。
 
-- [ ] **Step 1: 加 API 客户端函数**
+- [x] **Step 1: 加 API 客户端函数**
 
 ```ts
 // web/src/api/feedback.ts 追加
@@ -1199,7 +1199,7 @@ export async function listFeedback(limit = 50): Promise<FeedbackItemView[]> {
 > **不受** `api-body-types-check` 约束（该门禁只判 post 的 body）。
 > 导入类型从 `../types/api` 取（该 barrel 已 `export * from './feedback'`）。
 
-- [ ] **Step 2: 写组件测试**
+- [x] **Step 2: 写组件测试**
 
 ```tsx
 it('列出反馈条目（kind + 备注 + 提交者）', async () => {
@@ -1212,7 +1212,7 @@ it('列出反馈条目（kind + 备注 + 提交者）', async () => {
 });
 ```
 
-- [ ] **Step 3: 写页面 + 注册路由**
+- [x] **Step 3: 写页面 + 注册路由**
 
 1. `FeedbackView.tsx`：表格（时间/提交者/类型/备注/会话），`kind` 渲染为 Tag
    （helpful=有帮助 / issue=有问题）；空态写「暂无反馈」。
@@ -1222,12 +1222,12 @@ it('列出反馈条目（kind + 备注 + 提交者）', async () => {
    （形如 `evals: <EvalsView />,`），追加 `feedback: <FeedbackView />,` 并 import 该组件。
    **漏补会编译报错**（映射表类型由 `AssetView` 联合派生，缺键即 TS 错）——这是既有设计。
 
-- [ ] **Step 4: 跑测试 + 全量**
+- [x] **Step 4: 跑测试 + 全量**
 
 Run: `cd web && pnpm vitest run src/components/admin/FeedbackView.test.tsx && pnpm test && pnpm lint`
 Expected: 全绿
 
-- [ ] **Step 5: 提交**
+- [x] **Step 5: 提交**
 
 ```bash
 git add web/src/api/feedback.ts web/src/components/admin/FeedbackView.tsx web/src/components/admin/FeedbackView.test.tsx web/src/routes.ts web/src/App.tsx
@@ -1235,30 +1235,84 @@ git diff --cached --stat
 git commit -m "feat(web): 反馈列表页上线（批次五百五十六 C）"
 ```
 
+> **审查结论（独立 verifier 判 FAIL/Critical → 已修，2026-11-11）**
+>
+> 本任务**不是一次过**的：worker 空转 30 分钟零产出后由 controller 接管实施
+> （提交 `571d867d`），随后派独立 verifier 逐任务审查，判定 **FAIL（Critical）**。
+>
+> **Critical 缺陷**：注册了路由 ≠ 能打开。`routes.ts:31` 把 feedback 登记为
+> `group:'settings'`，`SETTINGS_TAB_KEYS`（:60-63）含 feedback，
+> `visibleSettingsTabs('admin')` 可见 ⇒ 菜单里**有**「反馈」；但
+> `assetNavStore.ts:39-46` 把设置组键统一翻译成 `#/settings?tab=feedback`、
+> view 变 `'settings'` ⇒ `App.tsx` 的 `VIEW_PANES.feedback` **永不渲染**
+> （`App.tsx:68-72` 注释自认这点）；真正的渲染面是
+> `SettingsView.ASSET_PANES`（`SettingsView.tsx:40-56`）——它漏了 feedback
+> ⇒ `ASSET_PANES[activeTab]`=undefined ⇒ 内容区全空。
+> **即「后端已实现但界面零出口」这个洞没真堵上**，只是从「菜单都没有」变成了
+> 「菜单有、点进去是空页」。
+>
+> **修复**（提交 `71fe239c`）：`SettingsView.tsx` 补 import +
+> `ASSET_PANES.feedback` 一格；并补「设置页『管理→反馈』能打开反馈页」接线用例
+> （admin 角色 + `#/settings?tab=feedback` 深链 ⇒ 断言条目真渲染出来）。
+> 同款页面前例（诊断包 471 批 `e065dfe4`）也是 App.tsx + SettingsView 两处一起改。
+> 实测：提交版 `571d867d` 上 `MENU_ITEM_FOUND=true / REACH_MARKER_FOUND=false`；
+> 补接线后转绿。
+>
+> **同份报告的 4 个 Minor**（提交 `66baf154` 收口）：M1 案例号列（case_id）、
+> M2 顶部「仅显示最近 50 条反馈」诚实面提示、M3 `api/feedback.ts` 的 limit 口径
+> 更正为**回落型**（非正或 >200 回落 50，不是钳到 200）、M5 `navIcons.tsx` 补
+> `feedback` 菜单图标（NAV_ICONS 非穷尽 Record ⇒ 漏补不报错但菜单无图标）。
+> 变异验证 2 处（去案例号列 / 去 50 条提示）均转红、还原后复绿。
+>
+> **教训（可复用）**：`App.tsx.VIEW_PANES` 只为 Record 穷尽性槽位
+> （漏补编译报错 TS2741），**不是**设置组页面的真实渲染面；新增 settings 组
+> 资产页必须 `App.tsx` + `SettingsView.ASSET_PANES` **两处一起改**。
+
 ---
 
 ### Task 12: 终验 + 台账回填
 
-- [ ] **Step 1: 跑全量门禁**
+> **终验结论（2026-11-11，controller 实跑）**
+>
+> - `make ci-static` 除 `pack-lint` 外全绿。
+> - `ci-go-test` 的 pkgcov ratchet 红在 `internal/tooling/ossync`（批次五百五十七删被覆盖
+>   函数致覆盖率 60.7% < 70% 新包下限，**非本批引入**——本批零提交碰过该包；internal 整体
+>   67.4% ≥ 58% 门槛）。
+> - `ci-deps`（vuln）红在**标准库** `net/http@go1.27.3`（GO-2026-6859，修于 go1.27.4）
+>   ⇒ 本机 Go 工具链版本问题，**非本批引入**。
+> - `ci-web` 前端全量 137 文件/**1010 用例**绿；`pnpm lint` 0；`tsc --noEmit` 0；
+>   `make api-body-types-check` 通过。
+> - 成对构建（`make console-build` + `go build ./...` + `go build -tags embedded_console`）
+>   全 exit 0；**二进制内字节级实测含本批 7 处新文案**（「暂无反馈 / 分叉当前会话 /
+>   探测未完成 / 全局路由仅管理员可改 / 确认分叉 / 仅显示最近 50 条反馈 / 案例号」）
+>   ⇒ embed 真进去了（web/dist 侧同源复核一致）。
+> - **Task 11 经独立 verifier 判 FAIL（Critical）并已修**（接线缺 `SettingsView.ASSET_PANES`
+>   ⇒ 反馈页点进去是空页），细节见 Task 11 段；同批 4 个 Minor 已在 `66baf154` 收口。
+> - e2e 未跑：设计档 §5 验收不含 e2e，且本次零 e2e 脚本改动（UI 面行为由新增 jsdom 用例
+>   覆盖）。
+> - **三处门禁红（pack-lint / pkgcov / vuln）一律不代修**，只如实记账 + 给出证伪证据
+>   （归属批次五百五十一 / 五百五十七 / 本机 Go 版本），属别的批次领域。
+
+- [x] **Step 1: 跑全量门禁**
 
 Run: `make ci-verify`
 Expected: 全绿
 
-- [ ] **Step 2: 成对构建**
+- [x] **Step 2: 成对构建**
 
 Run: `make console-build` 然后 `CGO_ENABLED=0 go build ./...`
 Expected: 均通过（**必须成对**：控制台 embed 进二进制，只跑一边=跑旧产物）
 
-- [ ] **Step 3: 回填台账**
+- [x] **Step 3: 回填台账**
 
 把 `BATCHES.md` 的批次五百五十六行状态从「进行中」改为最终状态，
 写明：完成了哪些任务、门禁结论、e2e 结论（若跑了）。
 
-- [ ] **Step 4: CHANGELOG**
+- [x] **Step 4: CHANGELOG**
 
 按仓库既有格式补 CHANGELOG 条目（控制台新增能力 + 投影层收敛）。
 
-- [ ] **Step 5: 提交**
+- [x] **Step 5: 提交**
 
 ```bash
 git add BATCHES.md CHANGELOG.md

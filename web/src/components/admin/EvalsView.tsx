@@ -6,7 +6,7 @@ import { App as AntApp, Button, Form, Input, Modal, Space, Table, Tag } from 'an
 import type { ColumnsType } from 'antd/es/table';
 import { useState } from 'react';
 import { errMsg } from '../../api/client';
-import { getEvalRun, importEvalSet, listEvalRuns, listEvalSets, startEvalRun } from '../../api/evals';
+import { cancelEvalRun, getEvalRun, importEvalSet, listEvalRuns, listEvalSets, startEvalRun } from '../../api/evals';
 import type { CreateEvalSetReq, EvalRunDetail } from '../../api/evals';
 import { useListResource } from '../../hooks/useListResource';
 import { usePolling } from '../../hooks/usePolling';
@@ -18,7 +18,7 @@ const statusTag = (s: string) => (
 );
 
 export function EvalsView() {
-  const { message } = AntApp.useApp();
+  const { message, modal } = AntApp.useApp();
   const setsRes = useListResource<EvalSetView>(listEvalSets, '评测面加载失败');
   const runsRes = useListResource<EvalRunView>(listEvalRuns, '评测面加载失败');
   const sets = setsRes.rows;
@@ -72,6 +72,24 @@ export function EvalsView() {
     }
   };
 
+  // 停止在途运行（批次五百五十六 B）：后端语义=当前案例跑完即停，非立即中止，
+  // 故确认框与成功文案都如实措辞，不写「立即终止/立刻中断」。
+  const doStop = (run: EvalRunView) => {
+    modal.confirm({
+      title: '停止本次运行？',
+      content: '停止后当前案例跑完即停，剩余案例不再执行。',
+      onOk: async () => {
+        try {
+          await cancelEvalRun(run.id);
+          message.success('已请求停止（当前案例跑完即停）');
+          runsRes.refetch();
+        } catch (e) {
+          message.error(errMsg(e, '停止失败'));
+        }
+      },
+    });
+  };
+
   const openDetail = async (run: EvalRunView) => {
     try {
       setDetail(await getEvalRun(run.id));
@@ -111,12 +129,24 @@ export function EvalsView() {
     { title: '更新', dataIndex: 'updated_at', width: 150, render: (t: string) => fmtDateTime(t) },
     {
       title: '操作',
-      width: 190,
+      width: 240,
       render: (_, r) => (
         <Space size={4}>
           <Button size="small" onClick={() => void openDetail(r)}>
             逐案
           </Button>
+          {r.status === 'running' && (
+            // stopPropagation：表格行整体可点（打开逐案详情），停止按钮不该顺带打开详情。
+            <Button
+              size="small"
+              onClick={(e) => {
+                e.stopPropagation();
+                doStop(r);
+              }}
+            >
+              停止
+            </Button>
+          )}
           {cmp && cmp.a !== r.id && cmp.b !== r.id && (
             <Button size="small" onClick={() => void compare(cmp.a, r.id)}>
               与 #{cmp.a} 对比

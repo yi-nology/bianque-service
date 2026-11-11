@@ -3,9 +3,13 @@
 // 最挤）。脑区映射单源在 utils/brain.ts（distributionFromHistogram），后端只回原始计数。
 import { Card, Tooltip, Typography } from 'antd';
 import { BarChart } from '../charts/BarChart';
-// task-4c2a：regionShortLabel 已搬进投影层，改读 projections；常量与其余函数留 utils/brain。
-import { regionShortLabel } from '../../runtime/projections/brain';
-import { GROUP_COLORS, REGION_DEFS, distributionFromHistogram } from '../../utils/brain';
+// task-4c2b 收官：brain 全量已驻投影层，统一从 projections 取。
+import {
+  distributionFromHistogram,
+  GROUP_COLORS,
+  REGION_DEFS,
+  regionShortLabel,
+} from '../../runtime/projections/brain';
 import type { OverviewBrainExtView } from '../../types/api';
 
 export function RegionLoadCard({ brain }: { brain: OverviewBrainExtView }) {

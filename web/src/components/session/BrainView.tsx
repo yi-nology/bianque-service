@@ -27,47 +27,45 @@ import { useHotkeys } from '../../hooks/useHotkeys';
 import { compareSessions, getBaselines, getNarrative, saveBaseline } from '../../api/brain';
 import { copyText } from '../../utils/clipboard';
 // task-4c2a：region 活动/状态面 + 工具/事件卡面 13 个被搬函数改读投影层；
-// 常量/类型与其余未搬函数仍走 utils/brain（该文件 re-export 保持对外路径不变）。
-import {
-  eventCardText,
-  eventIsAnomaly,
-  expandableText,
-  metabolismByAgent,
-  pathwayStates,
-  regionActivities,
-  regionDistribution,
-  regionEvents,
-  regionOf,
-  regionStates,
-  regionStats,
-  toolLatencyTop,
-  unmappedEvents,
-} from '../../runtime/projections/brain';
+// task-4c2b 收官：brain 全量（31 函数 + 9 常量 + 类型）已驻投影层，统一从 projections 取。
 import {
   approvalWaits,
   BASELINE_MIN,
   baselineDelta,
   type BaselineSample,
   distributionFromHistogram,
+  eventCardText,
+  eventIsAnomaly,
+  expandableText,
   failureChain,
   firstAnomalyIndex,
   GROUP_COLORS,
   loadBaselines,
   meanOfSamples,
   mergeBaselineSamples,
+  metabolismByAgent,
   type PathwayState,
+  pathwayStates,
   playbackNarration,
   type RegionActivity,
+  regionActivities,
+  regionDistribution,
+  regionEvents,
+  regionOf,
+  regionStates,
+  regionStats,
   type RegionStats,
   REGION_DEFS,
   recordSample,
   regionTokenBurn,
   STATUS_COLORS,
   stepSegments,
+  toolLatencyTop,
   topRegionShare,
   TYPE_NOUN,
-} from '../../utils/brain';
-import { WF_DENSITY_BUCKETS } from '../../utils/waterfall';
+  unmappedEvents,
+} from '../../runtime/projections/brain';
+import { WF_DENSITY_BUCKETS } from '../../runtime/projections/waterfall';
 import {
   buildWaterfall,
   cutoffForTimeMs,

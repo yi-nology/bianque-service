@@ -1,12 +1,12 @@
 // 事件源管理页主面（告警路由 + 事件源卡片列表 + 菜单动作）；抽屉与共用工具见同目录 WebhookSourceDrawer/WebhookEventsDrawer/webhookHelpers。
-import { App as AntApp, Button, Card, Dropdown, Select, Space, Switch, Tag, Tooltip, Typography } from 'antd';
-import { CopyOutlined, DeleteOutlined, EllipsisOutlined, PlusOutlined, ReloadOutlined } from '@ant-design/icons';
+import { App as AntApp, Button, Card, Dropdown, Form, Input, Modal, Select, Space, Switch, Tag, Tooltip, Typography } from 'antd';
+import { CopyOutlined, DeleteOutlined, EditOutlined, EllipsisOutlined, PlusOutlined, ReloadOutlined } from '@ant-design/icons';
 import { useCallback, useEffect, useState } from 'react';
 import { errMsg } from '../../api/client';
 import {
   deleteWebhookSource, listWebhookSources, resetWebhookSecret, updateWebhookSource,
-  createAlertRoute, deleteAlertRoute, listAlertRoutes, setAlertRouteEnabled,
-  type AlertRouteSaveReq, type AlertRouteView, type WebhookFilter, type WebhookSourceView,
+  createAlertRoute, deleteAlertRoute, listAlertRoutes, setAlertRouteEnabled, updateAlertRoute,
+  type AlertRouteSaveReq, type AlertRouteUpdateReq, type AlertRouteView, type WebhookFilter, type WebhookSourceView,
 } from '../../api/webhooks';
 import { fmtDateTime } from '../../utils/datetime';
 import { useAuthStore } from '../../store/authStore';
@@ -16,6 +16,19 @@ import { Tile } from '../shared/Tile';
 import { WebhookSourceDrawer } from './WebhookSourceDrawer';
 import { WebhookEventsDrawer } from './WebhookEventsDrawer';
 import { copyCurl, copyEndpoint, curlLive, endpointOf, secretModal } from './webhookHelpers';
+
+// 路由编辑表单字段集（批次五百五十六 E）：与后端 AlertRouteInput 一一对应。
+// ⚠️ 后端 update 端点走**整对象语义**（req 全字段整体覆盖）⇒ 表单字段集必须与
+// AlertRouteInput 等宽，漏一个字段即被空值覆盖（team_id 漏传=路由被改回全局）。
+interface RouteFormValues {
+  name: string;
+  severity: string;
+  source: string;
+  labels: string;
+  chain: string;
+  team_id: string;
+  enabled: boolean;
+}
 
 const filtersCountOf = (s: WebhookSourceView): number => {
   try {
@@ -30,6 +43,9 @@ export function WebhooksView() {
   const isAdmin = useAuthStore((s) => s.role) === 'admin';
   const [routes, setRoutes] = useState<AlertRouteView[]>([]);
   const [routeTeamDraft, setRouteTeamDraft] = useState<string | undefined>(undefined);
+  // 正在编辑的路由（null=未打开编辑态）；配合 routeForm 回填全字段。
+  const [routeEdit, setRouteEdit] = useState<AlertRouteView | null>(null);
+  const [routeForm] = Form.useForm<RouteFormValues>();
 
   const loadRoutes = useCallback(async () => {
     try {
@@ -56,6 +72,45 @@ export function WebhooksView() {
       await loadRoutes();
     } catch (e) {
       message.error(errMsg(e, '路由创建失败'));
+    }
+  };
+
+  // 打开编辑：按被编辑行的现值回填全字段（整对象语义 ⇒ 表单必须是完整快照）。
+  const openRouteEdit = (r: AlertRouteView) => {
+    setRouteEdit(r);
+    routeForm.setFieldsValue({
+      name: r.name,
+      severity: r.severity,
+      source: r.source,
+      labels: r.labels,
+      chain: r.chain,
+      team_id: r.team_id,
+      enabled: r.enabled,
+    });
+  };
+
+  const saveRouteEdit = async () => {
+    const r = routeEdit;
+    if (!r) return;
+    try {
+      const v = await routeForm.validateFields();
+      // 整对象语义（批次五百五十六 E）：7 个字段**全传**，少一个就被空值覆盖。
+      // team_id 空串=回全局（仅 admin 可为）⇒ 非 admin 一律回原值，不给越权改归属的入口。
+      const body: Omit<AlertRouteUpdateReq, 'id'> = {
+        name: v.name ?? '',
+        severity: v.severity ?? '',
+        source: v.source ?? '',
+        labels: v.labels ?? '',
+        chain: v.chain ?? '',
+        team_id: isAdmin ? (v.team_id ?? '') : r.team_id,
+        enabled: v.enabled ?? r.enabled,
+      };
+      await updateAlertRoute(r.id, body);
+      message.success('路由已更新');
+      setRouteEdit(null);
+      await loadRoutes();
+    } catch (e) {
+      message.error(errMsg(e, '更新失败'));
     }
   };
 
@@ -93,7 +148,8 @@ export function WebhooksView() {
   );
   const [editor, setEditor] = useState<{ open: boolean; editing: WebhookSourceView | null }>({ open: false, editing: null });
   // 团队候选（路由挂团）：抽屉开着才拉（useTeamInfos 单源，消五处逐字拷贝）
-  const teamOptions = toTeamOptions(useTeamInfos(editor.open));
+  // 团队候选（路由挂团）：抽屉开着或路由编辑态开着才拉（useTeamInfos 单源，消五处逐字拷贝）
+  const teamOptions = toTeamOptions(useTeamInfos(editor.open || routeEdit !== null));
   const [events, setEvents] = useState<{ open: boolean; source: string }>({ open: false, source: '' });
 
   useEffect(() => {
@@ -227,6 +283,10 @@ export function WebhooksView() {
                 {r.chain ? <Tag color="blue" style={{ marginRight: 0 }}>{r.chain}</Tag> : <Tag style={{ marginRight: 0 }}>默认映射</Tag>}
                 {r.team_id ? <Tag color="geekblue" style={{ marginRight: 0 }}>团队 {r.team_id}</Tag> : <Tag style={{ marginRight: 0 }}>全局</Tag>}
                 {r.origin === 'conf' && <Tooltip title="conf seed 行（控制台此后单源）"><Tag style={{ marginRight: 0 }}>conf</Tag></Tooltip>}
+                <Button size="small" type="text" icon={<EditOutlined />}
+                  onClick={() => openRouteEdit(r)}
+                  title="编辑路由"
+                >编辑</Button>
                 <Button size="small" type="text" danger icon={<DeleteOutlined />}
                   onClick={() => void removeRoute(r)}
                   title="删除路由"
@@ -236,6 +296,47 @@ export function WebhooksView() {
           </div>
         )}
       </Card>
+
+      {/* 告警路由编辑（批次五百五十六 E）：后端 update 端点是**整对象语义**（req 全字段
+          整体覆盖）⇒ 表单必须回填全字段、保存必须提交全字段；少一个字段即被空值覆盖
+          （team_id 漏传=路由被改回全局，enabled 漏传=路由被停用）。 */}
+      <Modal
+        title={routeEdit ? `编辑路由 #${routeEdit.id}` : '编辑路由'}
+        open={routeEdit !== null}
+        onCancel={() => setRouteEdit(null)}
+        onOk={() => void saveRouteEdit()}
+        okText="保存"
+        // ⚠️ antd Button 对**恰好两个汉字**的文案会插入空格（「保 存」）⇒ 可访问名被打散，
+        // 按 name 定位不到。两字文案须显式关掉自动插空格（autoInsertSpace=false）。
+        okButtonProps={{ autoInsertSpace: false }}
+        cancelText="取消"
+        forceRender
+        width={520}
+      >
+        <Form form={routeForm} layout="vertical">
+          <Form.Item name="name" label="名称">
+            <Input placeholder="如 磁盘告警" />
+          </Form.Item>
+          <Form.Item name="severity" label="严重档（空=任意档）">
+            <Input placeholder="critical / warning / info" />
+          </Form.Item>
+          <Form.Item name="source" label="来源（空=任意源）">
+            <Input placeholder="如 node_exporter" />
+          </Form.Item>
+          <Form.Item name="labels" label="labels（JSON map 全键值命中）">
+            <Input placeholder='如 {"disk":"high"}' />
+          </Form.Item>
+          <Form.Item name="chain" label="链（空=纯挂团路由）">
+            <Input placeholder="如 ops" />
+          </Form.Item>
+          <Form.Item name="team_id" label="团队（空=全局）">
+            <Select allowClear options={teamOptions} disabled={!isAdmin} placeholder="空=全局" />
+          </Form.Item>
+          <Form.Item name="enabled" label="启用" valuePropName="checked">
+            <Switch />
+          </Form.Item>
+        </Form>
+      </Modal>
 
       {items.length === 0 && !loading ? (
         /* 空态=三步接入向导 */

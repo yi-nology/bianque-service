@@ -86,11 +86,7 @@ func NewRunProgram(opts ptc.Options) (tool.InvokableTool, error) {
 			// 这条纪律由 agent-harness/archcheck 的执行路径门禁机械保证
 			// （harness-sandbox-execution-path）：本仓裸调用 ptc.Run 会被它报出来。
 			reg := sandbox.NewRegistry()
-			if rerr := reg.Register(ptc.Provider{
-				Bindings: bindings,
-				Discover: opts.Discover,
-				Stages:   opts.Stages,
-			}); rerr != nil {
+			if rerr := reg.Register(ptcProvider(ctx, bindings, opts)); rerr != nil {
 				b, _ := toolFailJSON("执行后端登记失败: %s", rerr.Error())
 				return b, nil
 			}

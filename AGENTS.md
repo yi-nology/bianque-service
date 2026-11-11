@@ -1044,6 +1044,26 @@ cd ~/my_project/bq-verify && GOFLAGS=-mod=mod GOPROXY=off CGO_ENABLED=0 \
     注意**登记簿要分两个**：真后端进内层登记簿（供 `Check` 判「环境能否满足档位/预算」），
     受管版单独进执行用登记簿——两者混在一个登记簿里，`Resolve` 会按「选最弱满足者」
     先挑中真后端，**受管版永远轮不到**（判据被绕过）。
+  - `ptc` 的**未受管逃逸口**（内核 v0.32.0 起 PTC 缺省即拒：装了工具绑定却没装
+    判定环 ⇒ 拒绝执行，`ErrorKind=unmanaged`）：本仓走**逃逸口**
+    （`ptc.Provider.AllowUnmanaged`）而不是第二套 `invoke.Stage` 判定环。
+    理由同上（叠上去是重复审批），另加两条硬伤：① 上游 `policy.Stage` 的 op 是
+    **模板**——`Type/Mode/Risk/Mutating` 在装配期固化，只有 `Tool` 每次由链上的
+    实际调用覆盖 ⇒ 一条 stage 服务不了一批「变更性不同」的工具；② 它的裁决映射里
+    `VerdictNeedHuman` 是**直接拒绝**（判定环没有请人的通道），装上之后 confirm 档
+    的变更调用会变成「程序失败」而不是「挂起等人审」。
+    ⇒ **逃逸口不是常量**：它的值取自 ctx 标记（审计门在场才打），审计门缺席时
+    内核按「有绑定无判定环」拒绝执行（fail-closed），不静默跑一次没人审的批量调用。
+    声明点**单点收口**在 `internal/engine/tools/ptc_escape.go`，取舍与依据见同目录
+    `ptc_escape.go` 的文件头；因内核的逃逸门禁按「字段出现」判生产代码，本仓在
+    `docs/architecture-policy.yaml` 的 `exceptions` 段**显式登记**了豁免与拆除条件
+    （`path`+`line` 精确三元组——改了那一行必须同步改 policy，否则门禁变红）。
+    ⚠️ 内核 **v0.32.0 上这条豁免路径是「照着指引做就红」**（自校验只认 policy
+    `rules` 段的规则 id，而逃逸门禁是恒开的、不在 rules 段里）——内核 v0.32.1 已修。
+    ⇒ **依赖方向的一条硬事实**（本轮踩到）：`internal/engine/tools` 的**测试文件**
+    import `internal/engine/runner`（dispatchexplore_test.go），故 **runner 不得
+    import tools**——否则测试期成环（`import cycle not allowed in test`）。
+    故 ctx 键归**编排侧**（runner）定义、工具侧 import 编排侧读它（键归设置方所有）。
 - **`commitgate` / `guardset`：2026-10-22 补勘察（此前一直挂着「待决」）**：
   - `commitgate`：**不接**，但它指向的那个缺口在**本仓有一处更便宜的修法**。
     本仓 `repo.TransitionStep` 已是**带守卫的 CAS**（`WHERE id=? AND status=?`）

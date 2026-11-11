@@ -351,6 +351,12 @@ func (r *Runner) Run(ctx context.Context, req RunRequest) (*protocol.Report, err
 	//（含 use_skill/todo 追加——「程序内可达=本环节模型可达」恒等式由快照时点保证），
 	// 全部追加之后快照；回调经 ctx 缝带给工具（per-run 表只活在当次 Run 里）。
 	ctx = ptc.WithEnv(ctx, ptc.RunEnv{Table: ptcTableFrom(tools), OnRun: req.OnPtcRun})
+	// PTC 判定归属标记（与上面的绑定表快照同一时点、同一条装饰链）：
+	// 本环节工具面已过操作审计门 ⇒ 程序内绑定调用逐笔有判定 ⇒ PTC 可以开
+	// 「未受管逃逸口」（声明见 internal/engine/tools/ptc_escape.go）。
+	// 审计门缺席时不打标记 ⇒ 逃逸口不开 ⇒ 内核按「有绑定无判定环」拒绝执行
+	//（fail-closed，ErrorKind=unmanaged）——不静默跑一次没人审的批量调用。
+	ctx = WithPTCAudited(ctx, r.auditGate != nil && r.auditEmitter != nil)
 	// 请求存档（批次二百八十六）：system 已完成全部追加段（todo 提醒/工具缺失声明），
 	// query 原样进 run——此处即模型可见的最终初始请求形态。nil=未装配零开销。
 	if req.OnRequestSnapshot != nil {

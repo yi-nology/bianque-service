@@ -247,11 +247,20 @@ func TestPolicyImportFaceNegativeFollow(t *testing.T) {
 	}
 }
 
-// TestUpstreamRunClean 上游执行体跑本仓 policy 必须零违规零阻断。
+// TestUpstreamRunClean 上游执行体跑本仓 policy 必须零**未豁免**违规、零阻断。
 //
 // 这一条覆盖宿主**没有**的那些判定：policy 自校验（规则无执行体、id 重复、
 // 例外缺 until/拆除条件）、未登记包兜底、门面包不可变。它们只有在上游执行体里
 // 存在——宿主侧漏了就永远没人查。
+//
+// ⚠️ 判据是「**未被豁免**的违反」，不是「清单为空」：上游把豁免记在 excused 键上、
+// 报告时过滤，但**执行体不删原始清单** ⇒ 已登记例外的违反仍会出现在
+// res.Violations 里（批次五百六十三登记 PTC 逃逸口的豁免后即如此）。
+// 于是这里按条数对账：
+//
+//   - 违反数 > 豁免数 ⇒ 多出来的是真违规（逐条报出）；
+//   - 豁免数 < policy 登记的例外数 ⇒ 有例外**失配或已到期**（规则/路径/行号漂了、
+//     until 过期）——这类债必须当天重新欠账，不能悄悄躺着。
 func TestUpstreamRunClean(t *testing.T) {
 	pol, _ := loadPolicy(t)
 	root := repoRootOf(t)
@@ -259,11 +268,18 @@ func TestUpstreamRunClean(t *testing.T) {
 	if err != nil {
 		t.Fatalf("上游执行体: %v", err)
 	}
-	for _, v := range res.Violations {
-		t.Errorf("上游报违规 %s %s:%d: %s", v.Rule, v.Path, v.Line, v.Text)
-	}
 	if res.Blocking > 0 {
 		t.Errorf("上游阻断项 %d 条", res.Blocking)
+	}
+	if len(res.Violations) > res.Excused {
+		for _, v := range res.Violations {
+			t.Errorf("上游报违规（未被豁免）%s %s:%d: %s", v.Rule, v.Path, v.Line, v.Text)
+		}
+		t.Errorf("违反 %d 条但只有 %d 条命中豁免：其余为真违规", len(res.Violations), res.Excused)
+	}
+	if res.Excused != len(pol.Exceptions) {
+		t.Errorf("命中豁免 %d 条，policy 登记 %d 条：少=有例外失配或已到期（债该重新欠账），"+
+			"多=有例外指向的东西已不存在（登记该删）", res.Excused, len(pol.Exceptions))
 	}
 }
 

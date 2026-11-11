@@ -9,9 +9,19 @@ import (
 	"testing"
 
 	"github.com/yi-nology/goagent-kernel/ptc"
+
+	"git.enjoye.top/enjoydream/bianque/internal/engine/runner"
 )
 
+// runProg 按**生产形态**直调 run_program：打上审计标记（PTC 的未受管逃逸口
+// 只在审计门在场时开，见 ptc_escape.go）。
 func runProg(t *testing.T, ctx context.Context, program string) map[string]any {
+	t.Helper()
+	return runProgRaw(t, runner.WithPTCAudited(ctx, true), program)
+}
+
+// runProgRaw 不打审计标记的直调：审计门缺席 ⇒ 逃逸口不开 ⇒ 内核 fail-closed 拒绝。
+func runProgRaw(t *testing.T, ctx context.Context, program string) map[string]any {
 	t.Helper()
 	tt, err := NewRunProgram(ptc.Options{})
 	if err != nil {

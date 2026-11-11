@@ -746,7 +746,23 @@ thresholds:
   scan_roots: [internal, tools, run.go]
   enforce: false
 
-exceptions: []
+exceptions:
+  # PTC 未受管逃逸口（内核规则 harness-ptc-unmanaged-escape）：本仓显式声明
+  # 「程序内的绑定调用由工具层操作审计门逐笔判定」，故**不开**第二套 invoke.Stage
+  # 判定环——叠上去就是同一个问题问两次（审计记两笔、审批问两次）。
+  # 依据与取舍见 internal/engine/tools/ptc_escape.go 的文件头与 AGENTS.md；逃逸口的开关跟
+  # 审计门在场与否走（审计门缺席 ⇒ 内核按「有绑定无判定环」拒绝执行，fail-closed）。
+  #
+  # ⚠️ path+line 是**精确三元组**（内核按 rule+path+line 匹配，不做前缀模糊豁免）：
+  # 改了 internal/engine/tools/ptc_escape.go 的这一行 ⇒ 本条失配 ⇒ 门禁变红。
+  # 这是有意的——豁免必须跟着代码一起改，不能悄悄失管。
+  - rule: harness-ptc-unmanaged-escape
+    path: internal/engine/tools/ptc_escape.go
+    line: 42
+    violation: "生产代码显式选择了未受管执行（ptc.Provider 的 AllowUnmanaged 字段）"
+    reason: "本仓 PTC 的绑定调用逐笔过工具层操作审计门（绑定表快照取自已装饰的工具表，见 runner 的 ptcTableFrom(tools) 与 tools_plane.go 的 wrapMCPTool）；不开第二套 invoke.Stage 判定环——叠上去是重复审批。逃逸口的值取自 ctx 标记：审计门缺席时不开，内核按「有绑定无判定环」拒绝执行（fail-closed）。"
+    until: "2027-03"
+    removal: "拆除条件 = 本仓 PTC 的绑定调用改由 invoke.Stage 判定环判定（即审计门不再逐笔承担判定职责），或 PTC 路径下线；届时删掉本例外与 internal/engine/tools/ptc_escape.go 里的 AllowUnmanaged 字段。"
 # 示例：
 # - module: engine
 #   rule: engine-no-service

@@ -283,9 +283,19 @@ export function WebhooksView() {
                 {r.chain ? <Tag color="blue" style={{ marginRight: 0 }}>{r.chain}</Tag> : <Tag style={{ marginRight: 0 }}>默认映射</Tag>}
                 {r.team_id ? <Tag color="geekblue" style={{ marginRight: 0 }}>团队 {r.team_id}</Tag> : <Tag style={{ marginRight: 0 }}>全局</Tag>}
                 {r.origin === 'conf' && <Tooltip title="conf seed 行（控制台此后单源）"><Tag style={{ marginRight: 0 }}>conf</Tag></Tooltip>}
+                {/* 编辑入口的可见面须与后端写权一致（批次五百五十六 E 审查实弹）：
+                    后端 EntryTeamWriteAllowed = admin 恒真 / 成员仅限**本队**路由
+                    （rowTeam 空=全局行**仅 admin** 可改）⇒ 非 admin 点全局路由的
+                    「编辑」必吃 403。
+                    读面 TeamRowVisible("") 恒真 ⇒ 全局路由对成员**可见** ⇒ 光靠
+                    「列表里没有」挡不住，必须按写权收窄入口（同页「新建路由」按钮
+                    同款：disabled + title 说明原因）。
+                    成员能看到的**非空** team_id 路由必然挂本队（列表已按本队过滤）
+                    ⇒ 不必再判归属。 */}
                 <Button size="small" type="text" icon={<EditOutlined />}
                   onClick={() => openRouteEdit(r)}
-                  title="编辑路由"
+                  disabled={!isAdmin && !r.team_id}
+                  title={!isAdmin && !r.team_id ? '全局路由仅管理员可改' : '编辑路由'}
                 >编辑</Button>
                 <Button size="small" type="text" danger icon={<DeleteOutlined />}
                   onClick={() => void removeRoute(r)}

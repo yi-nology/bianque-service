@@ -138,6 +138,9 @@ describe('WebhooksView 告警路由编辑（批次五百五十六 E）', () => {
     vi.mocked(listAlertRoutes).mockResolvedValue({ items: [owned] });
     await renderView();
 
+    // 本队路由：成员可写（后端 EntryTeamWriteAllowed = 成员限本队）⇒ 入口不该被误禁。
+    expect((screen.getByRole('button', { name: /编辑/ }) as HTMLButtonElement).disabled).toBe(false);
+
     fireEvent.click(screen.getByRole('button', { name: /编辑/ }));
     const dialog = await screen.findByRole('dialog');
     const teamBox = within(dialog).getByRole('combobox') as HTMLInputElement;
@@ -147,5 +150,30 @@ describe('WebhooksView 告警路由编辑（批次五百五十六 E）', () => {
     await waitFor(() => expect(vi.mocked(updateAlertRoute)).toHaveBeenCalledTimes(1));
     // 非 admin 不可改归属 ⇒ 提交原 team_id（空串也照传，空=全局）。
     expect(vi.mocked(updateAlertRoute).mock.calls[0][1]).toHaveProperty('team_id', 'ops-team');
+  });
+
+  // 入口可见面须与后端写权一致（批次五百五十六 E 审查实弹）：全局路由（team_id 空）
+  // 对成员**可见**（读面 TeamRowVisible("") 恒真）但**不可写**（后端
+  // EntryTeamWriteAllowed 拒空 team）⇒ 成员点「编辑」必吃 403 ⇒ 入口须禁用。
+  it('非 admin 遇到全局路由：编辑入口禁用（点了也提交不了）', async () => {
+    authState.role = 'user';
+    vi.mocked(listAlertRoutes).mockResolvedValue({ items: [{ ...ROUTE, team_id: '' }] });
+    await renderView();
+
+    const editBtn = screen.getByRole('button', { name: /编辑/ }) as HTMLButtonElement;
+    expect(editBtn.disabled).toBe(true);
+    expect(editBtn.title).toBe('全局路由仅管理员可改');
+
+    fireEvent.click(editBtn);
+    expect(vi.mocked(updateAlertRoute)).not.toHaveBeenCalled();
+  });
+
+  it('admin 对全局路由照常可编辑（门控不误伤 admin）', async () => {
+    authState.role = 'admin';
+    vi.mocked(listAlertRoutes).mockResolvedValue({ items: [{ ...ROUTE, team_id: '' }] });
+    await renderView();
+
+    const editBtn = screen.getByRole('button', { name: /编辑/ }) as HTMLButtonElement;
+    expect(editBtn.disabled).toBe(false);
   });
 });

@@ -302,7 +302,9 @@ func (s *EvalSvc) execute(run *model.EvalRun, cases []evalCase) {
 			latest.RouteHits++
 		}
 		latest.UpdatedAt = time.Now()
-		if err := repo.UpdateEvalRun(bg, s.db, latest); err != nil {
+		// 进度回写**不碰 status**（repo 层刻意分面）：旧写法整行回写会用循环开头的
+		// 旧快照覆盖管理面刚落的 cancelled ⇒「点了停止仍继续跑下一条」。
+		if err := repo.UpdateEvalRunProgress(bg, s.db, latest); err != nil {
 			s.finish(bg, run, model.EvalRunFailed)
 			return
 		}
@@ -402,15 +404,13 @@ func (s *EvalSvc) routeHit(ctx context.Context, sess *model.Session, expect []st
 	return false
 }
 
-// finish 终态收口（幂等：cancelled 与 succeeded 竞态时后写者胜，状态机单调）。
+// finish 终态收口（状态机单向：仅 running → 终态，先到者胜）。
+//
+// 条件推进（WHERE status='running'）：管理面「停止」与 runner 收口并发时，**先落
+// 终态者定案**——取消落在案例执行途中时终态=cancelled，不会被随后的收口改写成
+// succeeded。旧写法是「读行→改 status→整行回写」，会与进度回写/取消三方互相覆盖。
 func (s *EvalSvc) finish(ctx context.Context, run *model.EvalRun, status string) {
-	latest, err := repo.GetEvalRun(ctx, s.db, run.ID)
-	if err != nil {
-		return
-	}
-	latest.Status = status
-	latest.UpdatedAt = time.Now()
-	_ = repo.UpdateEvalRun(ctx, s.db, latest)
+	_, _ = repo.TransitionEvalRunStatus(ctx, s.db, run.ID, status)
 }
 
 // Cancel 取消在途运行（当前案例跑完即停）。
@@ -422,9 +422,19 @@ func (s *EvalSvc) Cancel(ctx context.Context, id uint64) error {
 	if run.Status != model.EvalRunRunning {
 		return ekiterrors.NewConflictError(fmt.Sprintf("运行已是终态（%s）", run.Status))
 	}
-	run.Status = model.EvalRunCancelled
-	run.UpdatedAt = time.Now()
-	return repo.UpdateEvalRun(ctx, s.db, run)
+	// 条件推进：与 runner 收口竞态时不覆盖已落的终态（刚读完时可能已被推进）。
+	ok, err := repo.TransitionEvalRunStatus(ctx, s.db, id, model.EvalRunCancelled)
+	if err != nil {
+		return err
+	}
+	if !ok {
+		latest, lerr := repo.GetEvalRun(ctx, s.db, id)
+		if lerr != nil {
+			return ekiterrors.NewNotFoundError(fmt.Sprintf("评测运行不存在: %d", id))
+		}
+		return ekiterrors.NewConflictError(fmt.Sprintf("运行已是终态（%s）", latest.Status))
+	}
+	return nil
 }
 
 // marshalJSON 小助手（错误降级为空数组字面量——ExpectRoutes 是诊断展示面非关键路径）。

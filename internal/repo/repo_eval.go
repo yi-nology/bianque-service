@@ -62,13 +62,34 @@ func ListEvalRuns(ctx context.Context, db *gorm.DB, limit int) ([]model.EvalRun,
 	return out, err
 }
 
-// UpdateEvalRun 运行行回写（进度/终态；调用方持最新行原位保存）。
-func UpdateEvalRun(ctx context.Context, db *gorm.DB, r *model.EvalRun) error {
+// UpdateEvalRunProgress 运行进度回写（done/route_hits）——**刻意不写 status**。
+//
+// 病根（批次五百五十六 B 审查实弹）：进度回写发生在**案例执行之后**，而回写用的
+// 行快照是**循环开头**读的旧行；旧写法整行回写（含 status）⇒ 管理面刚落的
+// cancelled 被旧快照的 running 覆盖 ⇒「点了停止仍继续跑下一条案例」。
+// ⇒ 写入面按意图拆开：进度只碰 done/route_hits，状态只走 TransitionEvalRunStatus。
+func UpdateEvalRunProgress(ctx context.Context, db *gorm.DB, r *model.EvalRun) error {
 	return db.WithContext(ctx).Model(&model.EvalRun{}).Where("id = ?", r.ID).
 		Updates(map[string]any{
-			"status": r.Status, "done": r.Done, "route_hits": r.RouteHits,
-			"note": r.Note, "updated_at": time.Now(),
+			"done": r.Done, "route_hits": r.RouteHits, "updated_at": time.Now(),
 		}).Error
+}
+
+// TransitionEvalRunStatus 运行状态机推进（running → 终态，单向）。
+//
+// 条件更新（WHERE status='running'）= **先到者胜、终态不可被后写者覆盖**：
+// 管理面「停止」与 runner 收口并发时，先落终态者定案（取消落在案例执行途中 ⇒
+// 终态 cancelled，不会被随后的收口改写成 succeeded）。
+// 返回是否命中：false = 该运行已非 running（已终态），调用方按幂等/冲突处理，
+// **不得**改写状态。
+func TransitionEvalRunStatus(ctx context.Context, db *gorm.DB, id uint64, status string) (bool, error) {
+	res := db.WithContext(ctx).Model(&model.EvalRun{}).
+		Where("id = ? AND status = ?", id, model.EvalRunRunning).
+		Updates(map[string]any{"status": status, "updated_at": time.Now()})
+	if res.Error != nil {
+		return false, res.Error
+	}
+	return res.RowsAffected > 0, nil
 }
 
 func CreateEvalCaseResult(ctx context.Context, db *gorm.DB, c *model.EvalCaseResult) error {

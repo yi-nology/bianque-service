@@ -532,7 +532,12 @@ func (s *SessionSvc) ListSummaries(ctx context.Context, limit int, v identity.Vi
 // （bq_chain_resume 复制到新会话名下）：fork 后以「同链 + 同输入」注入续跑即命中锚点
 // 不重跑只读节点，换输入由 loadChainResume 既有语义自动重置。承接上下文语义：原
 // FinalReport 作为新会话的首条队列输入（用户可注入追问）；input 显式给定则覆写。
-// 权限：源会话读权限即可分叉（CanView），写不改源——分享只读会话同样可 fork。
+// 权限：源会话读权限即可分叉（CanView），写不改源。
+// ⚠️ **分享 token 不配 fork**（批次一百六十一；守卫在 handler 侧 blockedShareReader）：
+// 分享语义只读，而分叉是写面（新会话烧额度）⇒ handler 在调本函数**之前**就拒分享读者。
+// 早期注释写的是「分享只读会话同样可 fork」，与 handler 口径相反，已按 handler 为准
+// 更正（批次五百五十六 A 上线前端分叉入口时复核发现）。
+//
 // 准入（2026-10-03 审计修复）：Fork 走 admitSessionPolicy 单源——配额照扣、审批分离
 // 钳制对继承的 PolicyMode 照常生效（此前原样复制源模式可绕开分离开关）。
 func (s *SessionSvc) Fork(ctx context.Context, sessionID, input string, v identity.Viewer) (*model.Session, error) {

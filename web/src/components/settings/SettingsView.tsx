@@ -27,6 +27,7 @@ import { UsersView } from '../admin/UsersView';
 import { InvitesView } from '../admin/InvitesView';
 import { TeamsView } from '../admin/TeamsView';
 import { EvalsView } from '../admin/EvalsView';
+import { FeedbackView } from '../admin/FeedbackView';
 import { useSettingsTab } from './useSettingsTab';
 import type { SettingsTab } from './useSettingsTab';
 import { AppearancePane } from './panes/AppearancePane';
@@ -52,6 +53,7 @@ const ASSET_PANES: Record<string, ComponentType> = {
   invites: InvitesView,
   teams: TeamsView,
   evals: EvalsView,
+  feedback: FeedbackView,
   diagnostics: DiagnosticsView,
 };
 

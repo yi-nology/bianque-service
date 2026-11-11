@@ -16,10 +16,21 @@ vi.mock('../../api/feedback', async (orig) => {
   };
 });
 
+// 设置页壳在 admin 角色下会拉治理配置（不 mock 会在 jsdom 里发真请求）。
+vi.mock('../../api/settings', async (orig) => {
+  const actual = await orig<typeof import('../../api/settings')>();
+  return {
+    ...actual,
+    getGovernanceSettings: vi.fn(async () => ({ overridden_fields: [] }) as never),
+  };
+});
+
 import { FeedbackView } from './FeedbackView';
 import { listFeedback } from '../../api/feedback';
 import type { FeedbackItemView } from '../../api/feedback';
 import { ROUTES, VIEW_SUBTITLES } from '../../routes';
+import { SettingsView } from '../settings/SettingsView';
+import { useAuthStore } from '../../store/authStore';
 
 const item = (over: Partial<FeedbackItemView> = {}): FeedbackItemView => ({
   id: 1,
@@ -52,6 +63,8 @@ describe('FeedbackView 反馈列表页（批次五百五十六 C）', () => {
   afterEach(() => {
     cleanup();
     vi.clearAllMocks();
+    window.location.hash = '';
+    useAuthStore.setState({ role: 'anonymous', identity: 'anon' });
   });
 
   it('列出反馈条目：类型 Tag + 备注 + 提交者 + 时间', async () => {
@@ -77,6 +90,21 @@ describe('FeedbackView 反馈列表页（批次五百五十六 C）', () => {
     expect(r).toBeTruthy();
     expect(r && 'adminOnly' in r ? r.adminOnly : false).toBe(true);
     expect(VIEW_SUBTITLES.feedback).toBeTruthy();
+  });
+
+  // 接线用例：设置组资产页的真实渲染面在 SettingsView 的 ASSET_PANES（App.tsx 的
+  // VIEW_PANES 只是 Record 穷尽性槽位，不承担渲染）⇒ 只注册路由而漏接线，
+  // 点「设置→管理→反馈」会落到基础表单列（反馈页不出现）⇒ 这里钉住真出口。
+  it('设置页「管理→反馈」能打开反馈页（资产段接线在位，不是空壳）', async () => {
+    vi.mocked(listFeedback).mockResolvedValue({ items: [item()] });
+    useAuthStore.setState({ role: 'admin', identity: 'tester' });
+    window.location.hash = '#/settings?tab=feedback';
+    render(
+      <AntApp>
+        <SettingsView />
+      </AntApp>,
+    );
+    expect(await screen.findByText('命令写错了')).toBeTruthy();
   });
 
   it('空态写「暂无反馈」（不写 antd 默认的「暂无数据」）', async () => {

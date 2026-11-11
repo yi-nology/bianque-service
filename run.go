@@ -1886,7 +1886,7 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 	})
 
 	// 决策质量面钩子：否定守门作废（agentkit/router v0.9.4）与 LLM 主备切换（见 metrics）。
-	routerkit.OnNegationHit = metrics.ObserveNegationHit
+	routerkit.SetOnNegationHit(metrics.ObserveNegationHit) // v0.14.9 起改 setter（旧 var 赋值是死写，deprecated）
 	llm.OnModelFailover = metrics.ObserveLLMFailover
 	llm.OnModelBreakerOpen = func(modelName, lastErr string) {
 		log.Errorf("模型熔断打开（冷却期内直接切备）: model=%s lastErr=%s", modelName, lastErr)

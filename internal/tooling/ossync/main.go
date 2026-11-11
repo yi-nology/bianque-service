@@ -77,13 +77,6 @@ func run() int {
 	return 0
 }
 
-func orDefault(v, d string) string {
-	if v == "" {
-		return d
-	}
-	return v
-}
-
 // reportFindings prints allowed hits (release-but-report) and real hits
 // (file:line + rule); returns true if any non-allowlisted hit exists.
 func reportFindings(tree map[string][]byte, pol *Policy) bool {

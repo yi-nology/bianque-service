@@ -6,7 +6,7 @@ require (
 	github.com/alicebob/miniredis/v2 v2.40.0
 	github.com/apache/thrift v0.13.0
 	github.com/chromedp/chromedp v0.19.1
-	github.com/cloudwego/eino v0.9.22
+	github.com/cloudwego/eino v0.9.23
 	github.com/cloudwego/eino-ext/components/model/openai v0.1.13
 	github.com/cloudwego/hertz v0.10.6
 	github.com/cloudwego/thriftgo v0.4.5
@@ -21,39 +21,39 @@ require (
 	github.com/mark3labs/mcp-go v1.5.0
 	github.com/milvus-io/milvus-sdk-go/v2 v2.4.2
 	github.com/nats-io/nats.go v1.55.0
-	github.com/oagentkit/agent v0.14.8
-	github.com/oagentkit/guardx v0.24.1
-	github.com/oagentkit/llm v0.21.8
-	github.com/oagentkit/mcpkit v0.12.8
-	github.com/oagentkit/queue v0.11.1
-	github.com/oagentkit/rag v0.11.7
-	github.com/oagentkit/runtime v0.12.6
-	github.com/oagentkit/skillkit v0.10.4
-	github.com/oagentkit/textx v0.10.7
-	github.com/oagentkit/toolgate v0.17.0
-	github.com/oagentkit/tools v0.12.0
-	github.com/oekit/bootstrap v0.7.3
+	github.com/oagentkit/agent v0.14.9
+	github.com/oagentkit/guardx v0.24.3
+	github.com/oagentkit/llm v0.21.9
+	github.com/oagentkit/mcpkit v0.13.0
+	github.com/oagentkit/queue v0.11.2
+	github.com/oagentkit/rag v0.11.8
+	github.com/oagentkit/runtime v0.12.8
+	github.com/oagentkit/skillkit v0.10.6
+	github.com/oagentkit/textx v0.10.9
+	github.com/oagentkit/toolgate v0.17.1
+	github.com/oagentkit/tools v0.14.5
+	github.com/oekit/bootstrap v0.7.6
 	github.com/oekit/bootstrap/nacos v0.3.17
-	github.com/oekit/concurrency v0.31.2
-	github.com/oekit/gormx v0.11.9
-	github.com/oekit/hertz v0.10.0
-	github.com/oekit/kitx v0.6.1
-	github.com/oekit/logx v0.9.1
-	github.com/oekit/metrics v0.2.2
-	github.com/oekit/middleware v0.15.1
-	github.com/oekit/network v0.8.1
-	github.com/oekit/pkg v0.41.1
+	github.com/oekit/concurrency v0.33.0
+	github.com/oekit/gormx v0.11.13
+	github.com/oekit/hertz v0.11.4
+	github.com/oekit/kitx v0.8.0
+	github.com/oekit/logx v0.9.2
+	github.com/oekit/metrics v0.2.4
+	github.com/oekit/middleware v0.17.0
+	github.com/oekit/network v0.10.1
+	github.com/oekit/pkg v0.44.0
 	github.com/oekit/registry/nacos v0.1.12
-	github.com/oekit/timertask v0.3.0
-	github.com/oekit/timertask/redis v0.2.17
-	github.com/oekit/tracing v0.3.10
+	github.com/oekit/timertask v0.4.0
+	github.com/oekit/timertask/redis v0.2.19
+	github.com/oekit/tracing v0.4.0
 	github.com/open-dingtalk/dingtalk-stream-sdk-go v0.9.1
 	github.com/prometheus/client_golang v1.25.0
 	github.com/prometheus/client_model v0.6.3
 	github.com/redis/go-redis/v9 v9.23.0
 	github.com/santhosh-tekuri/jsonschema/v6 v6.0.3
-	github.com/yi-nology/agent-harness v0.27.1
-	github.com/yi-nology/agent-memory v0.11.0
+	github.com/yi-nology/agent-harness v0.30.0
+	github.com/yi-nology/agent-memory v0.12.0
 	go.opentelemetry.io/otel v1.47.0
 	go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracehttp v1.47.0
 	go.opentelemetry.io/otel/sdk v1.47.0
@@ -110,8 +110,8 @@ require (
 	github.com/cockroachdb/redact v1.1.3 // indirect
 	github.com/deckarep/golang-set v1.7.1 // indirect
 	github.com/dgryski/go-rendezvous v0.0.0-20200823014737-9f7001d12a5f // indirect
-	github.com/dlclark/regexp2/v2 v2.12.0 // indirect
-	github.com/dop251/goja v0.0.0-20261105002551-2413f2132ac8 // indirect
+	github.com/dlclark/regexp2/v2 v2.13.0 // indirect
+	github.com/dop251/goja v0.0.0-20261110143652-a4433846ae5b // indirect
 	github.com/dustin/go-humanize v1.1.0 // indirect
 	github.com/eino-contrib/jsonschema v1.0.3 // indirect
 	github.com/elastic/pkcs8 v1.0.0 // indirect
@@ -140,7 +140,7 @@ require (
 	github.com/golang/mock v1.6.0 // indirect
 	github.com/golang/protobuf v1.5.4 // indirect
 	github.com/google/jsonschema-go v0.4.3 // indirect
-	github.com/google/pprof v0.0.0-20261105003125-4bf881d7fb0b // indirect
+	github.com/google/pprof v0.0.0-20261110164715-8bb1ee682bd8 // indirect
 	github.com/goph/emperror v0.17.2 // indirect
 	github.com/gorilla/context v1.1.2 // indirect
 	github.com/gorilla/securecookie v1.1.2 // indirect
@@ -186,9 +186,9 @@ require (
 	github.com/nats-io/nuid v1.0.1 // indirect
 	github.com/ncruces/go-strftime v1.1.0 // indirect
 	github.com/nikolalohinski/gonja v1.5.3 // indirect
-	github.com/oekit/core v0.13.6 // indirect
-	github.com/oekit/nns v0.5.16 // indirect
-	github.com/oekit/registry v0.5.12 // indirect
+	github.com/oekit/core v0.14.2 // indirect
+	github.com/oekit/nns v0.6.0 // indirect
+	github.com/oekit/registry v0.5.14 // indirect
 	github.com/oekit/registry/nacosimpl v0.1.13 // indirect
 	github.com/orcaman/concurrent-map v0.0.0-20210501183033-44dafcb38ecc // indirect
 	github.com/pelletier/go-toml/v2 v2.4.3 // indirect
@@ -232,14 +232,14 @@ require (
 	go.uber.org/multierr v1.11.0 // indirect
 	go.uber.org/zap v1.28.0 // indirect
 	go.yaml.in/yaml/v3 v3.0.5 // indirect
-	golang.org/x/arch v0.32.0 // indirect
-	golang.org/x/exp v0.0.0-20261014143641-f0251eb4aa3e // indirect
+	golang.org/x/arch v0.33.0 // indirect
+	golang.org/x/exp v0.0.0-20261109185158-a52e3aef5920 // indirect
 	golang.org/x/net v0.61.0 // indirect
-	golang.org/x/sync v0.24.0 // indirect
-	golang.org/x/sys v0.49.0 // indirect
-	golang.org/x/text v0.43.0 // indirect
+	golang.org/x/sync v0.25.0 // indirect
+	golang.org/x/sys v0.50.0 // indirect
+	golang.org/x/text v0.44.0 // indirect
 	golang.org/x/time v0.16.0 // indirect
-	golang.org/x/tools v0.52.0 // indirect
+	golang.org/x/tools v0.52.1-0.20261106145633-d407941a339a // indirect
 	google.golang.org/genproto/googleapis/api v0.0.0-20261019180522-ce908d29299b // indirect
 	google.golang.org/genproto/googleapis/rpc v0.0.0-20261019180522-ce908d29299b // indirect
 	google.golang.org/grpc v1.83.2 // indirect
@@ -248,8 +248,8 @@ require (
 	gopkg.in/natefinch/lumberjack.v2 v2.2.1 // indirect
 	gopkg.in/yaml.v2 v2.4.0 // indirect
 	gorm.io/driver/mysql v1.6.0 // indirect
-	modernc.org/libc v1.79.0 // indirect
+	modernc.org/libc v1.81.0 // indirect
 	modernc.org/mathutil v1.7.1 // indirect
 	modernc.org/memory v1.12.1 // indirect
-	modernc.org/sqlite v1.61.0 // indirect
+	modernc.org/sqlite v1.62.0 // indirect
 )

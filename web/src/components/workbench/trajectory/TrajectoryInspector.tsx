@@ -3,8 +3,8 @@
 // payload 默认折叠——事件载荷常有整段工具输出，全展开会把检视面撑爆，
 // 且真正的结论字段（工具名/耗时/裁决）在标题区已经可见。
 import { useState } from 'react';
-import type { TrajectoryRow } from './trajectoryModel';
-import { formatSpan } from './trajectoryModel';
+import type { TrajectoryRow } from '../../../runtime/projections/trajectoryModel';
+import { formatSpan } from '../../../runtime/projections/trajectoryModel';
 
 const KIND_LABEL: Record<TrajectoryRow['kind'], string> = {
   user: '输入',

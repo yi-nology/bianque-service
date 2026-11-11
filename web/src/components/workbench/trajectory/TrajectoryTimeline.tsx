@@ -5,8 +5,8 @@
 // 就不画宽度**（渲染成一个点），**绝不按 payload 体积估算时长**
 // （octop 的 duration 模式是这么做的，时长是编的，不可当性能数据）。
 import { useMemo } from 'react';
-import type { TrajectoryRow } from './trajectoryModel';
-import { formatSpan, laneForKind } from './trajectoryModel';
+import type { TrajectoryRow } from '../../../runtime/projections/trajectoryModel';
+import { formatSpan, laneForKind } from '../../../runtime/projections/trajectoryModel';
 
 const LANE_LABELS = ['输入 / 系统', '模型 / 环节', '工具 / 审批 / 链'];
 

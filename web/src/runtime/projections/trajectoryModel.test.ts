@@ -9,7 +9,7 @@
 //   · 指标口径单源（轮次=输入事件数、环节=distinct step、工具调用=调用事件数）。
 // @vitest-environment jsdom
 import { describe, expect, it } from 'vitest';
-import type { WireEvent } from '../../../types/domain';
+import type { WireEvent } from '../../types/domain';
 import {
   aggregateMetrics,
   buildTrajectoryRows,

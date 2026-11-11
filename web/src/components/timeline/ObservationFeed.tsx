@@ -8,7 +8,7 @@ import { Tag, Tooltip, Typography } from 'antd';
 import { BulbOutlined, CodeOutlined, MessageOutlined, ReadOutlined, ToolOutlined } from '@ant-design/icons';
 import { PRE_TEXT_STYLE } from '../../theme';
 import type { ObservationVM, RoundVM } from '../../types/domain';
-import { buildRounds } from '../../utils/rounds';
+import { buildRounds } from '../../runtime/projections/observationRounds';
 import { formatTokens } from '../../utils/usage';
 import { SpillViewer } from './SpillViewer';
 

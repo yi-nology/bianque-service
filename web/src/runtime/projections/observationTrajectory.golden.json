@@ -1,0 +1,219 @@
+{
+  "generatedBy": "task-4d2 搬迁前旧实现（utils/rounds.ts + components/workbench/trajectory/trajectoryModel.ts）",
+  "observationRounds.main": {
+    "rounds": [
+      {
+        "iteration": 1,
+        "calls": [
+          {
+            "tool": "run_shell",
+            "args": "{\"cmd\":\"df\"}",
+            "callId": "c1",
+            "output": "磁盘正常",
+            "latencyMs": 42
+          }
+        ],
+        "thought": "先想想"
+      }
+    ],
+    "others": []
+  },
+  "observationRounds.mainWithUsage": {
+    "rounds": [
+      {
+        "iteration": 1,
+        "calls": [
+          {
+            "tool": "run_shell",
+            "args": "{\"cmd\":\"df\"}",
+            "callId": "c1",
+            "output": "磁盘正常",
+            "latencyMs": 42
+          }
+        ],
+        "thought": "先想想",
+        "usage": {
+          "prompt": 10,
+          "completion": 20,
+          "calls": 1
+        }
+      }
+    ],
+    "others": []
+  },
+  "observationRounds.orphan": {
+    "rounds": [
+      {
+        "iteration": 1,
+        "calls": [
+          {
+            "tool": "run_shell",
+            "output": "孤儿输出",
+            "latencyMs": 42
+          }
+        ]
+      }
+    ],
+    "others": []
+  },
+  "observationRounds.mixed": {
+    "rounds": [
+      {
+        "iteration": 1,
+        "calls": [],
+        "thought": "x"
+      }
+    ],
+    "others": [
+      {
+        "type": "execution",
+        "seq": 1,
+        "cmd": "df -h",
+        "output": "",
+        "error": ""
+      }
+    ]
+  },
+  "observationRounds.groupByAgent": [
+    {
+      "agent": "alpha",
+      "items": [
+        {
+          "type": "thought",
+          "agent": "alpha",
+          "text": "a1"
+        },
+        {
+          "type": "thought",
+          "agent": "alpha",
+          "text": "a2"
+        }
+      ]
+    },
+    {
+      "agent": "beta",
+      "items": [
+        {
+          "type": "thought",
+          "agent": "beta",
+          "text": "b1"
+        }
+      ]
+    },
+    {
+      "agent": "executor",
+      "items": [
+        {
+          "type": "execution",
+          "seq": 1,
+          "cmd": "x",
+          "output": "",
+          "error": ""
+        }
+      ]
+    }
+  ],
+  "trajectoryModel.rows": [
+    {
+      "kind": "user",
+      "occurredAt": 1794355200000,
+      "title": "用户输入",
+      "isError": false,
+      "level": "info",
+      "payload": {
+        "text": "帮我巡检"
+      },
+      "eventIds": [
+        1
+      ],
+      "id": "e1"
+    },
+    {
+      "kind": "tool",
+      "occurredAt": 1794355201000,
+      "title": "调用 run_shell",
+      "detail": "磁盘正常",
+      "isError": false,
+      "level": "info",
+      "agent": "act",
+      "tool": "run_shell",
+      "payload": {
+        "tool": "run_shell",
+        "args": "{\"cmd\":\"df\"}",
+        "call_id": "k1",
+        "agent": "act"
+      },
+      "eventIds": [
+        2,
+        3
+      ],
+      "id": "__k1",
+      "durationMs": 120
+    },
+    {
+      "kind": "step",
+      "occurredAt": 1794355201000,
+      "title": "环节 · obs · succeeded",
+      "isError": false,
+      "level": "info",
+      "agent": "obs",
+      "payload": {
+        "agent": "obs"
+      },
+      "eventIds": [
+        4,
+        5
+      ],
+      "id": "s5",
+      "durationMs": 300
+    }
+  ],
+  "trajectoryModel.metrics": {
+    "rounds": 1,
+    "steps": 1,
+    "toolCalls": 1,
+    "approvals": 0,
+    "approvalsRejected": 0,
+    "errors": 0,
+    "spanMs": 1000
+  },
+  "trajectoryModel.classify": [
+    "user",
+    "tool",
+    "tool",
+    "step",
+    "step",
+    "assistant",
+    "approval",
+    "chain",
+    "tool",
+    "system"
+  ],
+  "trajectoryModel.laneForKind": [
+    0,
+    1,
+    2,
+    1,
+    2,
+    2,
+    0
+  ],
+  "trajectoryModel.titleOf": [
+    "用户输入",
+    "调用 run_shell",
+    "返回 run_shell",
+    "环节 · obs",
+    "环节收口"
+  ],
+  "trajectoryModel.eventTime": [
+    1794355200000,
+    0
+  ],
+  "trajectoryModel.formatSpan": [
+    "—",
+    "500ms",
+    "1.5s",
+    "1m6s",
+    "61m1s"
+  ]
+}

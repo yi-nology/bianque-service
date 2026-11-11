@@ -7,7 +7,7 @@ import { stepTone } from '../../theme';
 import type { StepNodeVM, UsageDigest } from '../../types/domain';
 import { PlanReportView } from './PlanReportView';
 import { RoundFeed } from './ObservationFeed';
-import { groupByAgent } from '../../utils/rounds';
+import { groupByAgent } from '../../runtime/projections/observationRounds';
 import { UsageMuted } from '../shared/UsageMuted';
 import { useExpertNames } from '../../hooks/useExpertNames';
 import { envelopeDurationText } from '../../utils/datetime';

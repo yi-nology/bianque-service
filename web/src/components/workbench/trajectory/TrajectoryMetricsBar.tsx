@@ -2,8 +2,8 @@
 //
 // ⭐ 口径**单源**：全部指标由 trajectoryModel.aggregateMetrics 一处算出，
 // 本组件只格式化展示（不在组件里另算一遍——两处算就会对不上数）。
-import type { TrajectoryMetrics } from './trajectoryModel';
-import { formatSpan } from './trajectoryModel';
+import type { TrajectoryMetrics } from '../../../runtime/projections/trajectoryModel';
+import { formatSpan } from '../../../runtime/projections/trajectoryModel';
 
 export function TrajectoryMetricsBar({ metrics }: { metrics: TrajectoryMetrics }) {
   const chips: { key: string; label: string; value: string; tone?: 'error' | 'warn' }[] = [

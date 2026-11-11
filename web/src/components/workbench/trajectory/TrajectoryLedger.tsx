@@ -3,8 +3,8 @@
 // ⭐ **虚拟滚动**：长会话事件动辄数千条（LLM delta 逐条落库），全量渲染会拖垮
 // 面板——octop 的账本正是**零虚拟化 + 每帧全量重算**（其性能热点，本批不抄）。
 import { useEffect, useRef, useState } from 'react';
-import type { TrajectoryRow } from './trajectoryModel';
-import { formatSpan } from './trajectoryModel';
+import type { TrajectoryRow } from '../../../runtime/projections/trajectoryModel';
+import { formatSpan } from '../../../runtime/projections/trajectoryModel';
 
 const ROW_HEIGHT = 28;
 /** 视口外额外渲染的行数（overscan）。 */

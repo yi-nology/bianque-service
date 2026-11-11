@@ -14,7 +14,7 @@ import { TrajectoryTimeline } from './TrajectoryTimeline';
 import { TrajectoryLedger } from './TrajectoryLedger';
 import { TrajectoryInspector } from './TrajectoryInspector';
 import { TrajectoryMetricsBar } from './TrajectoryMetricsBar';
-import { aggregateMetrics, buildTrajectoryRows } from './trajectoryModel';
+import { aggregateMetrics, buildTrajectoryRows } from '../../../runtime/projections/trajectoryModel';
 
 export function TrajectoryPanel({ sessionId }: { sessionId: string }) {
   const events = useSessionStore((s) => s.events);

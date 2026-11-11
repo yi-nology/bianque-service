@@ -18,7 +18,7 @@ BQ_TOOLS_BIN ?= $(CURDIR)/tools/dist/bianque-tools
 # cover-gate 覆盖率阈值（internal/ 业务代码；生成层 biz/ 与 main.go 装配不计）。
 COV_MIN  := 58
 
-.PHONY: run build build-console console-build idl-gen ts-gen vet fmt-check lint test race cover cover-gate pack-lint doctor tools-dist web-test e2e eval-golden release-standalone architecture-check probe-check alert-metrics-check scheduler-pkg-check api-body-types-check ledger-sections-check makefile-refs-check ci-gate-parity-check ci-modes-check shell-var-boundary-check doctor-env-check deploy-gate-check deploy-preflight-check config-ref-check config-check vuln pkgcov-check pkgcov-baseline prompt-surface-check web-lint ci-verify ci-static ci-web ci-go-test ci-deps verify check clean
+.PHONY: run build build-console console-build idl-gen ts-gen vet fmt-check lint test race cover cover-gate pack-lint doctor tools-dist web-test e2e eval-golden release-standalone architecture-check probe-check alert-metrics-check scheduler-pkg-check api-body-types-check ledger-sections-check makefile-refs-check ci-gate-parity-check ci-modes-check shell-var-boundary-check doctor-env-check deploy-gate-check deploy-preflight-check config-ref-check config-check vuln pkgcov-check pkgcov-baseline prompt-surface-check legacy-projection-check web-lint ci-verify ci-static ci-web ci-go-test ci-deps verify check clean
 
 run: ## 本地启动（standalone，默认 -env local；工具面缺 tools/dist 产物时告警降级，make tools-dist 构建）
 	$(EXPORT) BQ_TOOLS_BIN='$(BQ_TOOLS_BIN)' go run . -env $(ENV)
@@ -118,7 +118,7 @@ ci-static: fmt-check vet architecture-check api-body-types-check \
 	deploy-preflight-check \
 	tenant-check rbac-check guard-check probe-check alert-metrics-check \
 	scheduler-pkg-check config-ref-check config-check pack-lint event-check write-owner-check \
-	prompt-surface-check ci-gate-parity-check shell-var-boundary-check ci-modes-check ## 静态与结构类门禁（只需 Go 工具链；秒级）
+	prompt-surface-check legacy-projection-check ci-gate-parity-check shell-var-boundary-check ci-modes-check ## 静态与结构类门禁（只需 Go 工具链；秒级）
 
 ci-web: web-test web-lint ## 前端门禁（需 node/pnpm）
 
@@ -225,6 +225,9 @@ write-owner-check: ## 状态列写者单源门禁（docs/write-owners.yaml × AS
 
 prompt-surface-check: ## 模型可见文本面门禁（预算 ratchet / 未完成标记 / 未渲染模板 / includes 重复；批次五百一十五）
 	$(EXPORT) go run ./cmd/tool prompt-surface-check
+
+legacy-projection-check: ## 视图层直引派生工具门禁（派生逻辑单源=runtime/projections；直引即红；豁免=docs/LEGACY_PROJECTION_ALLOWLIST.txt；批次五百五十六 P3-c）
+	@$(EXPORT) bash scripts/check-legacy-projection-paths.sh
 
 pack-lint: ## 领域包静态校验（与 reload 同一矩阵；./experts 优先，缺目录回退内嵌 seed）
 	go run ./cmd/tool pack-lint

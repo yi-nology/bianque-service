@@ -19,7 +19,7 @@ import {
   regionOf,
   type StepMeta,
   stepSegments,
-} from '../../utils/brain';
+} from './brain';
 // 数据常量（WF_DENSITY_BUCKETS/WF_LANES_MAX）随派生函数一起驻本层——投影直接消费它们。
 // 旧模块 utils/waterfall.ts 从本层 re-export 保持对外路径不变（且不再互引，解除 4c1 的常量⇄函数循环依赖）。
 export const WF_DENSITY_BUCKETS = 60;

@@ -10,8 +10,9 @@
 //
 // 事件窗 → 脑区活跃度/状态环/通路流量/盲区/异常判定/聚合统计/事件卡文本/代谢/
 // 工具时延/回放叙述/病灶链/审批等待/环节章回/基线等确定性派生。零 LLM、零编造。
-// 等价性判据 = 本目录 brain.golden.json（4c2a 批 15 函数）+ brain.golden2.json
-//（4c2b 批常量 + 链路/回放/基线函数），均由搬迁前旧实现固化。
+// 等价性判据：4c2a 批 15 函数 = 本目录 brain.golden.json（搬迁前旧实现固化）；
+// 4c2b 批（常量 + 链路/回放/基线函数）由 byte-identity（与搬迁前逐字 diff 一致）+
+// utils/brain.test.ts 经 re-export 壳的直接值断言覆盖。
 
 import type { WireEvent } from '../../types/domain';
 import { lsGetJSON, lsSetJSON } from '../../utils/localStorage';

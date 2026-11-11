@@ -1,5 +1,12 @@
-// 等价性测试（批次五百五十六 P3-b）：钉住「trajectory/brain/waterfall 三投影转调版
-// ⇔ utils 旧实现」逐导出等价，且输出非平凡（空断言/恒真 JSON 相等是已知假测试模式）。
+// 等价性测试（批次五百五十六 P3-b）：trajectory/brain/waterfall 三投影的回归门。
+//
+// ⚠️ 阶段说明：本文件写于「转调版」阶段（那时 brainOld/wfOld 经 utils 壳与 proj 是
+// 两份实现，逐个等价有判据力）。**4c-2b 全量搬迁后**，utils/brain、utils/waterfall 已变
+// 纯 re-export 壳 ⇒ brainOld≡brainProj、wfOld≡wfProj（同一模块对象），下方「逐个等价」
+// sweep 自比恒真、只剩**冒烟价值**（验证导出齐全可调）。真正的回归重量在：
+//   · brain.golden.json（4c-2a 批 15 函数，搬迁前旧实现固化的快照，逐字等价断言）；
+//   · utils/brain.test.ts（经 re-export 壳对第二批函数的直接值断言）；
+//   · 本文件里的非平凡具体值断言（regionActivities/regionStates/failureChain 等）。
 // 夹具覆盖：execTimeline（≥2 步成图、单步不成图、状态→视觉态映射）；brain 的
 // regionOf/unmapped/regionActivities/regionStates/failureChain/stepSegments/approvalWaits；
 // waterfall 的 buildWaterfall/刻度工具——全部用真实 WireEvent 夹具断言具体输出值。

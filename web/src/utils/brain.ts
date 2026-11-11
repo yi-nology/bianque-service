@@ -1,7 +1,8 @@
 // 「诊断大脑」纯逻辑面——**实现体已全量搬入投影层**
 // （runtime/projections/brain.ts，批次五百五十六 P3-b task-4c2a+4c2b，byte-identical）。
 // 此处为纯 re-export 壳：对外导出路径与名字完全不变 ⇒ 全部调用点零改动；
-// 等价性判据 = runtime/projections/brain.golden.json + brain.golden2.json（搬迁前旧实现固化）。
+// 等价性判据 = runtime/projections/brain.golden.json（4c2a 批，搬迁前旧实现固化）+
+// byte-identity（4c2b 批与搬迁前逐字 diff 一致）+ 本目录 brain.test.ts 直接值断言。
 // 常量/类型/函数均驻投影层（本层不再定义任何东西 ⇒ 单向 projections，无 ESM 环）。
 export {
   regionOf,

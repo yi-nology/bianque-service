@@ -242,6 +242,9 @@ func (s *WebhookSvc) record(ctx context.Context, source, reason, sessionID, snap
 
 // allowRate 每源滑动窗口限频（0=不限；ekit ratelimit.SlidingWindow，1min 窗）。
 // 内存态：cluster 按副本计（文档已注明）。换档（perMin 变更）经 Replace 重建窗口。
+// ⭐ concurrency#135 修复后（v0.26+）：NewSlidingWindow(…, 0)=不限流恒放行、负值 panic
+// ——0 短路与库语义一致（省建桶），负值经配置面校验拒载（webhook_svc.go RatePerMin
+// 越界检查）不到达此处；库不再静默恒拒（修复前 0 会静默拒绝一切流量）。
 func (s *WebhookSvc) allowRate(name string, perMin int) bool {
 	if perMin <= 0 {
 		return true

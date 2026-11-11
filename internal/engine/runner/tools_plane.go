@@ -18,7 +18,6 @@ import (
 
 	"git.enjoye.top/enjoydream/bianque/internal/agents"
 	"git.enjoye.top/enjoydream/bianque/internal/mcpclient"
-	toolgatepolicy "github.com/oagentkit/toolgate/policy"
 	"github.com/yi-nology/agent-harness/policy"
 
 	slicex "github.com/oekit/pkg/slicex"
@@ -275,7 +274,7 @@ func (r *Runner) wrapMCPTool(req RunRequest, server, name string, safe, readOnly
 			mutating = false
 		}
 		op := policy.Op{Type: policy.OpToolCall, Mode: policy.Normalize(req.PolicyMode),
-			Tool: name, Mutating: toolgatepolicy.Mutating(mutating)}
+			Tool: name, Mutating: policy.Mutating(mutating)}
 		wrapped = WithAuditGate(r.auditGate, op,
 			func(_ policy.Op, dec policy.Decision) { r.auditEmitter(req, name, dec) }, wrapped)
 	}
@@ -417,7 +416,7 @@ func (r *Runner) InvokeTool(ctx context.Context, req RunRequest, server, name, a
 			mutating = false
 		}
 		op := policy.Op{Type: policy.OpToolCall, Mode: policy.Normalize(req.PolicyMode),
-			Tool: name, Mutating: toolgatepolicy.Mutating(mutating)}
+			Tool: name, Mutating: policy.Mutating(mutating)}
 		wrapped = WithAuditGate(r.auditGate, op,
 			func(_ policy.Op, dec policy.Decision) { r.auditEmitter(req, name, dec) }, wrapped)
 	}

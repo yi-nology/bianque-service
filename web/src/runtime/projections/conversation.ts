@@ -18,7 +18,7 @@ import type {
   WireEvent,
 } from '../../types/domain';
 import { num, str } from '../../utils/coerce';
-import { queueStateOf } from '../../utils/timeline/queueState';
+import { queueStateOf } from './queueState';
 import { auditNotice, alertNotice, identityViolationNotice, pairingLeakNotice, sessionFinishedNotice, turnNotice } from '../../utils/noticeText';
 import {
   clarifyOptionsFrom,
@@ -30,8 +30,8 @@ import {
   slotsFrom,
   stubStep,
   usageDigestFromEvent,
-} from '../../utils/timeline/mappers';
-import { aggregateAuditNotices, collapseRetriedSteps, mergeGeneralistShells } from '../../utils/timeline/postprocess';
+} from './mappers';
+import { aggregateAuditNotices, collapseRetriedSteps, mergeGeneralistShells } from './postprocess';
 
 export interface ConversationInput {
   session: SessionView | null;

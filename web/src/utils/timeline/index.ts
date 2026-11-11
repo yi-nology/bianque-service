@@ -4,6 +4,9 @@
 // 批次五百五十六 P3-b：`buildTimeline` 的**实现体**已搬入投影层
 // （runtime/projections/conversation.ts）。此处保留同名同参的转调壳 ⇒ 调用点零改动
 // （既有测试与调用点一行不改），回归面收窄到新投影内部。
+// task-4d1：mappers/rounds/findText/queueState/postprocess 实现体亦已搬入投影层
+// （runtime/projections/*.ts），本目录各子模块同为纯 re-export 转调壳；
+// 等价性判据 = runtime/projections/timelineDerived.golden.json。
 import { conversationItems } from '../../runtime/projections/conversation';
 import type { ApprovalView, SessionView, StepView } from '../../types/api';
 import type { TimelineItem, WireEvent } from '../../types/domain';

@@ -10,7 +10,7 @@
 import { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react';
 import { Think } from '@ant-design/x';
 import { useSessionStore } from '../../store/sessionStore';
-import { isReportShaped } from '../../utils/timeline';
+import { isReportShaped } from '../../runtime/projections/mappers';
 import { stabilizeStreamingMarkdown } from '../../utils/markdownStabilize';
 import { BianquePulse } from '../shared/BianqueMark';
 import type { DeltaBucket } from '../../store/sessionStore';

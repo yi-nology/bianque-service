@@ -21,7 +21,7 @@ import { stepTone } from '../../theme';
 import { useComposerDraftStore } from '../../store/composerDraftStore';
 import type { ChartSpecVM, TimelineItem, WireEvent } from '../../types/domain';
 import type { StepView } from '../../types/api/sessions';
-import type { RoundSegment } from '../../utils/timeline';
+import type { RoundSegment } from '../../runtime/projections/rounds';
 import { ApprovalCard } from './ApprovalCard';
 import { QuestionCard } from './QuestionCard';
 import { AutomationSuggestCard } from './AutomationSuggestCard';

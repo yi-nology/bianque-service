@@ -1,0 +1,381 @@
+{
+  "mappers.obsFromEvent": [
+    {
+      "type": "thought",
+      "agent": "obs",
+      "text": "想一下",
+      "iteration": 2
+    },
+    {
+      "type": "reply",
+      "agent": "obs",
+      "text": "中间答复"
+    },
+    null,
+    {
+      "type": "tool-call",
+      "agent": "act",
+      "tool": "run_shell",
+      "args": "{\"cmd\":\"df\"}",
+      "callId": "c9"
+    }
+  ],
+  "mappers.unwrapToolResult.envelope": "{\n  \"ok\": true,\n  \"items\": [\n    1,\n    2\n  ]\n}",
+  "mappers.spillHintOf": [
+    {
+      "locator": "ops.log",
+      "truncated": true
+    },
+    {
+      "truncated": true
+    },
+    {
+      "truncated": false
+    }
+  ],
+  "mappers.programOf": [
+    "console.log(1)",
+    null,
+    null
+  ],
+  "rounds.succeeded": [
+    {
+      "kind": "item",
+      "item": {
+        "kind": "user-msg",
+        "text": "帮我巡检",
+        "queued": false,
+        "consumed": false,
+        "takeover": false,
+        "dropped": false,
+        "removed": false,
+        "ev": {
+          "id": 1,
+          "type": "user_input",
+          "level": "info",
+          "session_id": "s1",
+          "occurred_at": "",
+          "payload": {}
+        }
+      },
+      "key": "e1",
+      "count": 1,
+      "collapsible": false
+    },
+    {
+      "kind": "group",
+      "items": [
+        {
+          "kind": "step",
+          "node": {
+            "step": {
+              "id": 10,
+              "agent_slug": "obs",
+              "status": "succeeded"
+            },
+            "observations": [
+              {
+                "type": "tool-call",
+                "agent": "obs",
+                "tool": "run_shell",
+                "args": "{}"
+              }
+            ]
+          }
+        },
+        {
+          "kind": "step",
+          "node": {
+            "step": {
+              "id": 11,
+              "agent_slug": "act",
+              "status": "succeeded"
+            },
+            "observations": [],
+            "usage": {
+              "prompt": 100,
+              "completion": 50,
+              "calls": 1
+            }
+          }
+        }
+      ],
+      "key": "g-s10",
+      "status": "succeeded",
+      "count": 2,
+      "stats": {
+        "tools": 1,
+        "approvals": 0,
+        "tokens": 150
+      },
+      "endedAt": "2026-11-11T00:00:10Z",
+      "collapsible": true
+    }
+  ],
+  "rounds.live": [
+    {
+      "kind": "group",
+      "items": [
+        {
+          "kind": "step",
+          "node": {
+            "step": {
+              "id": 10,
+              "agent_slug": "obs",
+              "status": "succeeded"
+            },
+            "observations": [
+              {
+                "type": "tool-call",
+                "agent": "obs",
+                "tool": "run_shell",
+                "args": "{}"
+              }
+            ]
+          }
+        },
+        {
+          "kind": "step",
+          "node": {
+            "step": {
+              "id": 11,
+              "agent_slug": "act",
+              "status": "succeeded"
+            },
+            "observations": [],
+            "usage": {
+              "prompt": 100,
+              "completion": 50,
+              "calls": 1
+            }
+          }
+        }
+      ],
+      "key": "g-s10",
+      "status": "live",
+      "count": 2,
+      "stats": {
+        "tools": 1,
+        "approvals": 0,
+        "tokens": 150
+      },
+      "collapsible": false
+    }
+  ],
+  "rounds.failed": [
+    {
+      "kind": "group",
+      "items": [
+        {
+          "kind": "step",
+          "node": {
+            "step": {
+              "id": 10,
+              "agent_slug": "obs",
+              "status": "succeeded"
+            },
+            "observations": [
+              {
+                "type": "tool-call",
+                "agent": "obs",
+                "tool": "run_shell",
+                "args": "{}"
+              }
+            ]
+          }
+        },
+        {
+          "kind": "step",
+          "node": {
+            "step": {
+              "id": 11,
+              "agent_slug": "act",
+              "status": "succeeded"
+            },
+            "observations": [],
+            "usage": {
+              "prompt": 100,
+              "completion": 50,
+              "calls": 1
+            }
+          }
+        }
+      ],
+      "key": "g-s10",
+      "status": "failed",
+      "count": 2,
+      "stats": {
+        "tools": 1,
+        "approvals": 0,
+        "tokens": 150
+      },
+      "endedAt": "2026-11-11T00:00:10Z",
+      "collapsible": false
+    }
+  ],
+  "findText.obsFindText": "run_shell {\"cmd\":\"df\"}",
+  "findText.step": "obs-agent high run_shell {\"cmd\":\"df\"}",
+  "findText.notice": "预算余量 80%",
+  "queueState.consumed": {
+    "state": {
+      "queued": true,
+      "takeover": false,
+      "consumed": true,
+      "removed": false,
+      "dropped": false
+    },
+    "count": 0
+  },
+  "queueState.removed": {
+    "state": {
+      "queued": true,
+      "takeover": false,
+      "consumed": false,
+      "removed": true,
+      "dropped": false
+    },
+    "count": 0
+  },
+  "queueState.dropped": {
+    "state": {
+      "queued": true,
+      "takeover": false,
+      "consumed": false,
+      "removed": false,
+      "dropped": true
+    },
+    "count": 0
+  },
+  "queueState.pending": {
+    "state": {
+      "queued": true,
+      "takeover": false,
+      "consumed": false,
+      "removed": false,
+      "dropped": false
+    },
+    "count": 1
+  },
+  "queueState.mixed": {
+    "count": 1,
+    "state": {
+      "queued": true,
+      "takeover": false,
+      "consumed": false,
+      "removed": false,
+      "dropped": false
+    }
+  },
+  "postprocess.aggregate": [
+    {
+      "kind": "notice",
+      "level": "info",
+      "subtle": true,
+      "ev": {
+        "id": 1,
+        "type": "operation_audited",
+        "level": "info",
+        "session_id": "s1",
+        "occurred_at": "",
+        "payload": {}
+      },
+      "text": "操作审计：3 次工具调用全部自动放行（只读白名单）：run_shell×2、kubectl"
+    },
+    {
+      "kind": "notice",
+      "level": "info",
+      "subtle": true,
+      "text": "预算余量 80%",
+      "ev": {
+        "id": 1,
+        "type": "operation_audited",
+        "level": "info",
+        "session_id": "s1",
+        "occurred_at": "",
+        "payload": {}
+      }
+    }
+  ],
+  "postprocess.collapse.folded": [
+    {
+      "kind": "step",
+      "node": {
+        "step": {
+          "id": 2,
+          "agent_slug": "heal",
+          "status": "succeeded"
+        },
+        "observations": [],
+        "retries": {
+          "count": 1,
+          "errors": [
+            "连接超时"
+          ]
+        }
+      }
+    }
+  ],
+  "postprocess.collapse.crossRound": [
+    {
+      "kind": "step",
+      "node": {
+        "step": {
+          "id": 1,
+          "agent_slug": "heal",
+          "status": "failed",
+          "error": "连接超时"
+        },
+        "observations": []
+      }
+    },
+    {
+      "kind": "user-msg",
+      "text": "再来",
+      "queued": false,
+      "consumed": false,
+      "takeover": false,
+      "dropped": false,
+      "removed": false,
+      "ev": {
+        "id": 5,
+        "type": "user_input",
+        "level": "info",
+        "session_id": "s1",
+        "occurred_at": "",
+        "payload": {}
+      }
+    },
+    {
+      "kind": "step",
+      "node": {
+        "step": {
+          "id": 4,
+          "agent_slug": "heal",
+          "status": "succeeded"
+        },
+        "observations": [],
+        "retries": {
+          "count": 1,
+          "errors": [
+            "运行失败（含重试）"
+          ]
+        }
+      }
+    }
+  ],
+  "postprocess.mergeGeneralist": [
+    {
+      "kind": "step",
+      "node": {
+        "step": {
+          "id": 2,
+          "agent_slug": "platform/generalist",
+          "status": "succeeded",
+          "parent_step_id": 1
+        },
+        "observations": [],
+        "confidence": "高"
+      }
+    }
+  ]
+}

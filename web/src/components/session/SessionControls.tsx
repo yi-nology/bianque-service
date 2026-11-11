@@ -6,7 +6,7 @@ import { AimOutlined, ApartmentOutlined, DeleteOutlined, FieldTimeOutlined, Play
 import { useEffect, useMemo, useState } from 'react';
 import type { ModelOptionView, QueueItemView, SessionView } from '../../types/api';
 import { useSessionStore } from '../../store/sessionStore';
-import { pendingQueueCount } from '../../utils/timeline';
+import { pendingQueueCount } from '../../runtime/projections/queueState';
 import {
   cancelSessionGoal,
   deleteQueueItem,

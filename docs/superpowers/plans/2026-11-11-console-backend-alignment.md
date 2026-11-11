@@ -1281,3 +1281,68 @@ git commit -m "台账回填：批次五百五十六 收官（控制台适配后�
 | §3.4 A 会话分叉 | Task 10 |
 | §3.5 C 反馈列表 | Task 11 |
 | §5 验收 | Task 12 |
+
+---
+
+## Part 1.5 — 搬实现体任务（转调任务的后续，Task 6 门禁前置）
+
+> Tasks 2/3/4/5 的实施被刻意收窄到「转调版 + 等价性测试」。但 Task 6 的门禁要求
+> 「实现体真的搬进 projections/、旧文件转调、视图改读」——光有转调壳不够。
+> 本节的 4 个任务把实现体真正搬过去。每个都遵循 Task 1 的先例：
+> **金标准快照（搬迁前旧实现生成）+ byte-identical 搬迁 + 旧文件转调 + 视图改读**。
+
+### Task 4a: 搬 steps 实现体（承 Task 2 转调）
+
+**Files:** `web/src/runtime/projections/steps.ts`（实现体搬入）、`web/src/utils/stepTree.ts`（转调）、
+`web/src/components/timeline/EventTimeline.tsx`（改读投影）、`web/src/runtime/projections/steps.golden.json`（新增快照）。
+
+- 金标准快照：搬迁前用 `utils/stepTree.ts` 的 `buildStepTree`/`buildTreeFind` 对非空夹具生成快照固化。
+- 搬 `buildStepTree` + `buildTreeFind` 实现体进 `steps.ts`（byte-identical）；`treeContextOf` 一并搬入（Task 2 reviewer 登记项）。
+- `utils/stepTree.ts` 改转调（保持导出名字）；`EventTimeline.tsx:20,149` 改读 `stepTree`/`treeFindIndex`。
+- 跑等价性测试 + `npx tsc --noEmit`；一次提交。
+
+### Task 4b: 搬 thought 实现体（承 Task 3 转调，含 deltaKey 迁移）
+
+**Files:** `web/src/runtime/projections/thought.ts`（实现体搬入）、`web/src/utils/thoughtStream.ts`（转调）、
+`web/src/components/timeline/{ThoughtStream,EventTimeline}.tsx`（改读投影）、`web/src/store/sessionStore.ts`（**deltaKey 迁出**）、
+`web/src/runtime/projections/thought.golden.json`（新增快照）。
+
+- **先解除循环依赖（Task 3 reviewer 前置登记）**：把 `deltaKey`/`DeltaBucket`/`ThinkSpan` 从 `store/sessionStore.ts`
+  迁到 `runtime/projections/thought.ts`（或独立 `runtime/delta.ts`），store 改从投影 import。
+  否则 store import thought.ts 时成环：`thought.ts → utils/thoughtStream.ts → store(deltaKey)`。
+- **冻结 new Date()**：`buildThoughtStream` 的活卡路径用到 `new Date()`（当前时刻）⇒ 搬入时改为可注入时钟
+  （参数或模块级 `now()` 缝），测试里冻结；不要留不可控的当前时刻依赖。
+- 金标准快照（搬迁前旧实现生成，冻结时钟后）；搬实现体；旧文件转调；两视图改读 `thoughtStream(...)`。
+- 跑等价性测试 + `npx tsc --noEmit`；一次提交。
+
+### Task 4c: 搬 trajectory/brain/waterfall 实现体（承 Task 4 转调）
+
+**Files:** `web/src/runtime/projections/{trajectory,brain,waterfall}.ts`（实现体搬入）、
+`web/src/utils/{execTimeline,brain,waterfall}.ts`（转调）、`web/src/components/session/BrainView.tsx` 与
+`web/src/components/timeline/EventTimeline.tsx`（改读投影）、金标准快照。
+
+- `execTimeline`（小）先搬：金标准 + byte-identical + 转调 + `EventTimeline.tsx:18,103` 改读。
+- `brain.ts`（852 行，31 个导出）与 `waterfall.ts`（199 行）：**逐导出函数**搬（不整目录复制）。
+  常量（`REGION_DEFS`/`GROUP_COLORS`/`TYPE_NOUN` 等）**留在 utils**（它们是数据不是派生，
+  搬进投影反而让投影层变成「常量库」，与 Task 6 reviewer 的观察一致）。只搬**派生函数**
+  （`regionActivities`/`regionStates`/`failureChain`/`stepSegments` 等）。
+- `BrainView.tsx` 改读投影的派生函数；渲染职责（SVG 几何/回放引擎）留在组件内。
+- 跑等价性测试 + `npx tsc --noEmit`；一次提交。
+
+### Task 4d: 搬剩余派生实现体（承 Task 5 转调）
+
+**Files:** `web/src/runtime/projections/{mappers,rounds,findText,queueState,postprocess,observationRounds,trajectoryModel}.ts`
+（实现体搬入）、对应 `utils/timeline/*.ts` / `utils/rounds.ts` / `components/workbench/trajectory/trajectoryModel.ts`（转调）、
+消费视图改读、金标准快照。
+
+- 逐个搬（queueState → findText → mappers → rounds → observationRounds → trajectoryModel），每个金标准 + byte-identical。
+- `trajectoryModel.ts` 在组件目录下：搬入 projections 后，5 个 trajectory 组件的 import 路径改
+  `../../../runtime/projections/trajectoryModel`；`trajectoryModel.test.ts`（187 行）随迁改路径。
+- **mappers.ts 的导出多半是「纯映射/纯函数」（`obsFromEvent`/`unwrapToolResult`/`levelOf` 等）**——
+  它们是「事件 → 观测」的派生，搬进 projections/mappers.ts 合理；但 `stubStep`/`placeholderApproval`
+  这类「造占位对象」的也要一并搬（它们是 buildTimeline 的内部依赖）。
+- 消费视图：`SessionControls.tsx`（pendingQueueCount）、`ObservationFeed.tsx`+`SpecialistGroup.tsx`
+  （buildRounds/groupByAgent）、`LiveOutputStream.tsx`（isReportShaped）、`timelineItems.tsx`（RoundSegment 类型）、
+  trajectory 5 组件。
+- 跑等价性测试 + `npx tsc --noEmit`；可按模块分多次提交。
+

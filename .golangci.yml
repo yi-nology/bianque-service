@@ -3,7 +3,10 @@
 version: "2"
 
 run:
-  timeout: 5m
+  # 10m（批次五百六十四抬升）：5m 在负载期会打出「0 issues」后仍撞
+  # 「Timeout exceeded」exit 4——判据已全绿、仅退出超时 = 门禁假红
+  # （修门禁便宜于重跑绕过）。机器并发高时全量分析本就要 5m+。
+  timeout: 10m
 
 linters:
   default: none

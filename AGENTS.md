@@ -960,7 +960,7 @@ cd ~/my_project/bq-verify && GOFLAGS=-mod=mod GOPROXY=off CGO_ENABLED=0 \
   编排内核的通用机制面已从本仓下沉——`protocol` / `eventbus` / `spill` / `pii` /
   `netguard` / `statemachine` / `policy` / `dispatch`（L1 整包搬）+ `ptc` /
   `watchdog` / `delta` / `pending` / `reminder` / `drain`（L2 逐能力抽）。
-  **改这些能力必须去 ../agent-harness 改**（本地 checkout 仍是旧目录名，仓已改名），
+  **改这些能力必须去 ../goagent-kernel 改**（本地 checkout 已随仓改名，2026-11-11 批次五百六十四），
   本仓只剩适配层（`internal/engine/dispatch/guard.go`、
   `internal/engine/scheduler/harness_facade.go`）。
 - **引入方式：版本化引入、零 replace**（⚠️ 2026-10-21 核实：本仓 `go.mod`
@@ -971,7 +971,7 @@ cd ~/my_project/bq-verify && GOFLAGS=-mod=mod GOPROXY=off CGO_ENABLED=0 \
   （`go list -m` 读到的不是真地板，审计与门禁都被骗）。
   ⇒ 顺带自查「replace 的等价物」：`go.work`（workspace 覆盖）、blank-import
   版本钉子文件、`GOFLAGS`/`GOPRIVATE` 残留——它们一样会替人做版本决策。
-- **拆分的完整设计与验证口径见 `../agent-harness/docs/SPLIT_PLAN.md`**，含一条
+- **拆分的完整设计与验证口径见 `../goagent-kernel/docs/SPLIT_PLAN.md`**，含一条
   关键结论：L2 机械抽取止于「编排状态模型归谁」——`model.Session` 37 字段带
   `Host`/`Cluster`/`TargetPending`/`Entry`/`PolicyMode` 等纯运维域语义，
   **只要它是宿主资产，环节执行机制就不可能下沉**。继续 L2 前先定编排状态契约。
@@ -1284,7 +1284,7 @@ unset GOFLAGS        # -mod=mod 会触发模块图重解析 → 需要联网，�
 ```
 
 - 两个缓存目录体积约 2.4GB，已在 `.gitignore`，**可安全删除**；删除后按
-  `../agent-harness/docs/SPLIT_PLAN.md` §六 重建，否则本机无法离线构建。
+  `../goagent-kernel/docs/SPLIT_PLAN.md` §六 重建，否则本机无法离线构建。
 - **三类静默失败（都不指向真实原因，实弹在案）**：
   1. `no required module provides package X` —— 模块目录哈希与 `go.sum` 不符时
      **模块被静默跳过**，错误信息完全误导；`go mod verify` 才能看出真相；

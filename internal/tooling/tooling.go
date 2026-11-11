@@ -50,7 +50,7 @@ type tool struct {
 
 // tools 是工具面子命令单一事实源。
 var tools = []tool{
-	{"archcheck", "架构治理门禁（消费 docs/architecture-policy.yaml，判据复用 agent-harness）", archcheck.Main},
+	{"archcheck", "架构治理门禁（消费 docs/architecture-policy.yaml，判据复用 goagent-kernel）", archcheck.Main},
 	{"pack-lint", "领域包静态校验（与 reload 同一矩阵；只读，不改文件/不触 DB）", packlint.Main},
 	{"prompt-surface-check", "模型可见文本面门禁（预算 ratchet / 未完成标记 / 未渲染模板 / includes 重复）", promptsurface.Main},
 	{"routecheck", "路由 golden 回归检查（重放 golden_routing.yaml，可指向运行时 experts/）", routecheck.Main},

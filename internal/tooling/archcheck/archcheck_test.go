@@ -194,7 +194,7 @@ func TestMainCoverageLineReportsRuleCount(t *testing.T) {
 		t.Fatalf("合规夹具应退出码 0，得 %d（stderr=%q）", code, errOut)
 	}
 	first := strings.SplitN(out, "\n", 2)[0]
-	if !strings.Contains(first, "执行体：agent-harness/archcheck") {
+	if !strings.Contains(first, "执行体：goagent-kernel/archcheck") {
 		t.Errorf("首行应是覆盖行（执行体），得 %q", first)
 	}
 	m := regexp.MustCompile(`规则 (\d+) 条`).FindStringSubmatch(first)

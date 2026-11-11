@@ -16,6 +16,7 @@
 import { describe, expect, it } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { chunkOfPackage, isMarkdownPackage, MD_EXTRA_PACKAGES } from './chunking';
 
 /** markdown 生态的根包（它们才是把生态拉进来的入口）。 */
@@ -30,7 +31,12 @@ const REACT_PKGS = new Set([
   'use-sync-external-store',
 ]);
 
-const NM = path.resolve(process.cwd(), 'node_modules');
+// ⚠️ **按文件位置解析，不按 process.cwd()**（批次五百五十六收官实弹）：
+//   cwd 一旦不是 web/（例如从仓库根直接调 vitest），node_modules 与 package.json 就会
+//   解析到仓库根 ⇒ 「markdown 根包未安装：react-markdown」假红（依赖其实装在 web/ 下）。
+//   ⇒ 钉成**文件相对**：web/src/utils/ → 上溯两级 = web/。
+const WEB_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
+const NM = path.join(WEB_DIR, 'node_modules');
 
 /** 解析真实路径（pnpm 的 node_modules 下是符号链接）。 */
 function real(p: string): string {
@@ -104,7 +110,7 @@ function markdownClosure(): { closure: Set<string>; deps: Map<string, string[]> 
  */
 function runtimePackages(): string[] {
   const appPkg = JSON.parse(
-    fs.readFileSync(path.join(process.cwd(), 'package.json'), 'utf8'),
+    fs.readFileSync(path.join(WEB_DIR, 'package.json'), 'utf8'),
   ) as { dependencies?: Record<string, string> };
   const out = new Set<string>();
   const seen = new Set<string>();

@@ -1,11 +1,26 @@
 import { defineConfig } from 'vitest/config';
 import react from '@vitejs/plugin-react';
+import { fileURLToPath } from 'node:url';
 import { chunkForModule } from './src/utils/chunking';
+
+// root 钉死在本配置文件所在目录（= web/）：vite 的 root 缺省取 process.cwd() ⇒
+// 从仓库根跑 vitest 时 root 会变成仓库根 ⇒ 测试范围被静默放大（批次五百五十六收官
+// 实弹：扫到 .gomodcache-mavis/** 里第三方模块自带的 *.spec.js/*.test.js ⇒ 一堆假失败）。
+// ⇒ 钉死 root 后，**从哪个目录跑**，测试范围都是 web/src。
 
 // dev 代理：/api → bianque 服务（standalone 默认 8900；cluster 指向 leader 副本或 LB）
 export default defineConfig({
+  root: fileURLToPath(new URL('.', import.meta.url)),
   plugins: [react()],
   test: {
+    // ⚠️ **判定面钉死**（批次五百五十六收官实弹）：vitest 的 root 由「cwd 找到的配置文件」
+    //   决定 ⇒ root 一旦不是 web/，默认 include 会变成**全仓扫描**，把仓库里第三方模块
+    //   自带的 *.spec.js/*.test.js（.gomodcache-mavis/** 里 thrift/grpc-gateway 的那些，
+    //   依赖 QUnit/tape/swagger-client ⇒ 必然失败）一并拉进来 ⇒ 一堆假失败 +
+    //   node_modules 解析错根。⇒ 这里把 include 显式钉在 src/ 下（root 对不对都不会越界），
+    //   exclude 兜住依赖目录。★ 判据面要显式，不能靠「谁 cd 到哪儿」。
+    include: ['src/**/*.{test,spec}.?(c|m)[jt]s?(x)'],
+    exclude: ['**/node_modules/**', '**/dist/**'],
     // 全量并发负载假红治理（批一百四十四/一百六十九/二百四十八）：56 文件 jsdom 全开时
     // 慢渲染超 5s 缺省超时——失败清单逐轮漂移、隔离单跑全绿=纯时序假红。只放宽渲染
     // 等待窗口，断言失败语义不变（真实回归照样红）。

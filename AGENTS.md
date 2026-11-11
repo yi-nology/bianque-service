@@ -17,6 +17,15 @@ docs/ 各 spec；本文件只收「代理容易踩」的硬纪律。
   envelope.ts）由 `make ts-gen` 从 `idl/*.thrift` 生成，**禁手编**；改 IDL 必须
   `make idl-gen && make ts-gen` 成对跑，漂移由 biz/handler/bianque 的 TS 契约
   测试拦截（改 IDL 忘跑 ts-gen 会在 go test 直接红）。
+- **注册了路由 ≠ 能打开**（批次五百五十六 C 实弹，verifier 判 Critical）：新增
+  **设置组**资产页时，`web/src/App.tsx` 的 `VIEW_PANES` **不是**真实渲染面——它只为
+  Record 穷尽性（漏补编译报错 TS2741）；设置组键由 `web/src/store/assetNavStore.ts`
+  统一翻译成 `#/settings?tab=<key>`、view 变 `'settings'`，真实渲染面是
+  `web/src/components/settings/SettingsView.tsx` 的 `ASSET_PANES`（**非穷尽**
+  Record，漏补**不报错** ⇒ 内容区整片空白）。
+  ⇒ 两处**一起改**（前例：诊断包 471 批 `e065dfe4`）；判定面=「深链能不能渲染出
+  条目」，不是「菜单里有没有该项」。本批反馈页首版只注册了路由（`routes.ts` +
+  `App.tsx`）⇒ 菜单有、点进去是空页——「后端已实现但界面零出口」的洞没真堵上。
 - 插件容器（批次五十三，契约细节见 docs/PACK_GUIDE.md §4.2.x）：包声明 MCP
   definition 缺省硬关（激活=conf 覆盖，装包≠开洞）；`server: platform` 是内置
   工具保留授予名（非 MCP server）；平台治理/执行链 slug 单源在

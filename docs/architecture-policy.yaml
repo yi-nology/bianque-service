@@ -188,7 +188,7 @@ modules:
     managed: true
   - id: dialect
     roots: [internal/dialect]
-    requires: [] # 数据库方言差异吸收（批次三百八十）：纯 stdlib 叶子层，零内部导入。
+    requires: [ext:github.com/oekit] # 数据库方言差异吸收（批次三百八十）；批次五百五十九起文本兜底内核收编 gormx.IsUniqueViolation（方言吸收单源）⇒ 需 ext:github.com/oekit（gormx）。
     # 唯一索引冲突的判定面**单源**在此——SQLite 的冲突文案是**大写 UNIQUE**（"… (2067)"）、PG 是**小写 duplicate** ⇒ 上层用文本匹配必然各漏一方方言
     # （本仓实测：service/identity 按小写判 ⇒ SQLite（本仓默认驱动）漏判；credentials 按大写判 ⇒ PG 漏判）。
     # 判定顺序：类型面优先（SQLite Code()==2067 / PG SQLState()=="23505"，**零 import 驱动**的鸭子类型）+ 大小写不敏感文本兜底。

@@ -136,3 +136,26 @@ func TestIsUniqueViolationNil(t *testing.T) {
 		t.Fatal("nil 不应判真")
 	}
 }
+
+// ── 批次五百五十九收编增量（gormx.IsUniqueViolation 内核）──
+
+// TestIsUniqueViolationGormxDedupSentinel gorm.ErrDuplicatedKey 哨兵（GORM 类型化）
+// 此前被本层漏判——旧版文本兜底看文案含不含 unique/duplicate，哨兵文案若不含
+// 这两个词即漏判。收编 gormx 单源后哨兵命中（errors.Is 链）。
+func TestIsUniqueViolationGormxDedupSentinel(t *testing.T) {
+	if !IsUniqueViolation(gorm.ErrDuplicatedKey) {
+		t.Fatal("gorm.ErrDuplicatedKey 哨兵应判唯一冲突（收编增量）")
+	}
+	if !IsUniqueViolation(fmt.Errorf("wrapped: %w", gorm.ErrDuplicatedKey)) {
+		t.Fatal("包装后的哨兵应经 errors.Is 链命中")
+	}
+}
+
+// TestIsUniqueViolationSQLState23505TextForm pgconn.Error() 的码邻接文案形态
+// ("(SQLSTATE 23505)")——旧裸词兜底不覆盖（不含 unique/duplicate 词），
+// gormx 单源覆盖（收编增量）。
+func TestIsUniqueViolationSQLState23505TextForm(t *testing.T) {
+	if !IsUniqueViolation(errors.New("insert failed (SQLSTATE 23505)")) {
+		t.Fatal("23505 邻接文案应命中（gormx 单源增量）")
+	}
+}

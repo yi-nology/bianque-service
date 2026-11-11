@@ -1,4 +1,10 @@
-// Package dialect 数据库**方言差异吸收**（纯 stdlib 叶子层，零内部导入）。
+// Package dialect 数据库**方言差异吸收**（叶子层：gormx 方言单源 + 本仓强语义层，
+// 零驱动 import——鸭子类型取结构化面不变）。
+//
+// ⭐ 批次五百五十九收编：文本兜底内核换成 gormx.IsUniqueViolation（gormx#77/#163
+// 修复族的方言吸收单源——补本仓版漏掉的 gorm.ErrDuplicatedKey 哨兵、
+// pgconn 的 "(SQLSTATE 23505)" 邻接文案、mysql 方言），本仓保留两层强语义：
+// 类型面优先不翻案 + 大小写不敏感裸词最后防线（防方言文案漂移漏判）。
 //
 // # 为什么需要它
 //
@@ -45,6 +51,8 @@ package dialect
 import (
 	"errors"
 	"strings"
+
+	"github.com/oekit/gormx"
 )
 
 const (
@@ -77,6 +85,7 @@ func IsUniqueViolation(err error) bool {
 	if err == nil {
 		return false
 	}
+	// 1. 类型面优先（不翻案）：命中类型但码不符 ⇒ false，文本面不翻案。
 	var sq sqliteCoder
 	if errors.As(err, &sq) {
 		return sq.Code() == sqliteUniqueCode
@@ -85,6 +94,13 @@ func IsUniqueViolation(err error) bool {
 	if errors.As(err, &pg) {
 		return pg.SQLState() == pgUniqueViolationState
 	}
+	// 2. gormx 方言吸收单源兜底（批次五百五十九收编）：gorm.ErrDuplicatedKey
+	//    哨兵（本层旧版漏判面）+ pgconn "(SQLSTATE 23505)" 邻接文案 + mysql 方言。
+	if gormx.IsUniqueViolation(err) {
+		return true
+	}
+	// 3. 裸词最后防线（旧语义宽兜底，大小写不敏感——防方言文案漂移漏判；
+	//    误命中方向是「当已存在返回 409」，保守侧仍是 false 原样上抛）。
 	msg := strings.ToLower(err.Error())
 	return strings.Contains(msg, "unique") || strings.Contains(msg, "duplicate")
 }

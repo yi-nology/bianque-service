@@ -17,7 +17,7 @@ import { isTerminalStatus } from '../../utils/sessionStatus';
 import { policyModePlain } from '../../utils/vocab';
 import { expertFallbackName, useExpertNames } from '../../hooks/useExpertNames';
 import { distillSession, type SkillDraftView } from '../../api/inventory';
-import { compactSession, setSessionInstruction, setSessionTeam } from '../../api/sessions';
+import { compactSession, forkSession, setSessionInstruction, setSessionTeam } from '../../api/sessions';
 import { getExpertSoul, type ExpertSoulView } from '../../api/experts';
 import { toTeamOptions, useTeamInfos } from '../../hooks/useTeamInfos';
 import { Select } from 'antd';
@@ -236,6 +236,43 @@ function TeamTag({ session, readonly }: { session: SessionView; readonly?: boole
   );
 }
 
+// 分叉入口（批次五百五十六 A）：把当前会话开出一条新分支。后端语义「源读权限即可，
+// 产出归属操作者」（sessGuard + 归属 viewer）；分享 token 被 blockedShareReader 拒写
+// ——分享语义只读，而分叉是写面（新会话烧额度）⇒ 只读面一律不给入口。
+//
+// 分叉会开新会话并烧额度 ⇒ 二次确认后才真发；成功后跳到新会话。
+//
+// ⚠️ 「分叉」恰为两字中文 ⇒ antd 默认在两字按钮里插空格（可访问名变「分 叉」），
+//   故必须 autoInsertSpace={false}，否则按可访问名定位的用例与读屏都找不到它。
+function ForkButton({ session }: { session: SessionView }) {
+  const { message } = AntApp.useApp();
+  const [forking, setForking] = useState(false);
+  const doFork = () => {
+    setForking(true);
+    void forkSession(session.session_id)
+      .then((r) => {
+        message.success('已分叉为新会话');
+        // 回调里不能调 hook ⇒ 取 store 快照跳新会话（useSessionStore.getState()）。
+        useSessionStore.getState().selectSession(r.session_id);
+      })
+      .catch((e) => message.error(errMsg(e, '分叉失败')))
+      .finally(() => setForking(false));
+  };
+  return (
+    <Popconfirm
+      title="分叉当前会话？"
+      description="将开出一条新会话承接原会话上下文；新会话归属你，并会消耗额度。"
+      okText="确认分叉"
+      cancelText="取消"
+      onConfirm={doFork}
+    >
+      <Button size="small" loading={forking} autoInsertSpace={false}>
+        分叉
+      </Button>
+    </Popconfirm>
+  );
+}
+
 export function SessionHeader({ session, readonly = false }: { session: SessionView; readonly?: boolean }) {
   const needsReview = useSessionStore((s) => s.needsReview);
   const connected = useSessionStore((s) => s.connected);
@@ -318,6 +355,8 @@ export function SessionHeader({ session, readonly = false }: { session: SessionV
           {/* 工作台入口（批次四百五十五）：终端/轨迹/工作区/改动都是**这个会话的
               上下文**⇒ 入口跟着会话走，不做全局入口、不收进设置页。 */}
           {!readonly && <WorkbenchButton />}
+          {/* 分叉入口（批次五百五十六 A）：写面才给——只读面（分享页）不给，后端也拒写。 */}
+          {!readonly && <ForkButton session={session} />}
         </div>
         <div className="session-topbar-meta">
           {/* 断连指示放次行元信息首位：不挤主行行动按钮群，出现/消失不再推移「提炼/链拓扑」 */}

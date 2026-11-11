@@ -17,6 +17,7 @@ import type {
   CompactSessionView,
   CreateSessionReq,
   CreateSessionView,
+  ForkSessionReq,
   InjectInputReq,
   InjectInputView,
   ListSessionsView,
@@ -240,6 +241,17 @@ export function renameSession(sessionId: string, title: string): Promise<void> {
 // 终态会话硬删（级联清事件/环节/审批；非终态 409）。
 export function deleteSession(sessionId: string): Promise<void> {
   return post(`${BASE}/sessions/${sessionId}/delete`, { session_id: sessionId } satisfies Partial<SessionIDReq>);
+}
+
+// ── 会话分叉（批次五百五十六 A）──
+// forkSession 会话分叉（后端：源读权限即可，产出归属操作者；分享 token 禁写）。
+// 响应是 CreateSessionView{session_id, case_id}——IDL 里**没有** ForkSessionView
+// 这个类型（生成件只有请求体 ForkSessionReq{session_id, input}）。
+export function forkSession(sessionId: string, input = ''): Promise<CreateSessionView> {
+  return post(`${BASE}/sessions/${encodeURIComponent(sessionId)}/fork`, {
+    session_id: sessionId,
+    input,
+  } satisfies Partial<ForkSessionReq>);
 }
 
 // ── 只读分享（token 制，可撤销）──

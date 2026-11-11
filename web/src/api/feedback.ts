@@ -18,8 +18,10 @@ export function createFeedback(sessionID: string, kind: 'helpful' | 'issue', com
   return post(`${BASE}/sessions/${encodeURIComponent(sessionID)}/feedback`, { kind, comment } satisfies Partial<CreateFeedbackReq>);
 }
 
-// listFeedback 反馈列表（后端 GET /api/v1/feedback，PermFeedbackRead 门；
-// limit 缺省 50、上限 200）。
+// listFeedback 反馈列表（后端 GET /api/v1/feedback，PermFeedbackRead 门）。
+//
+// limit 口径（**回落型**，非钳制型）：缺省 50；非正或 >200 一律**回落 50**
+// （不是钳到 200）——见 repo.ClampLimitFallback。⇒ 页面按缺省取 50 条。
 //
 // ⚠️ 形态口径：返回**原始视图**（ListFeedbackView{items}），由调用方解包 .items ——
 // 与 listInvites / listAlertRoutes / listWebhookSources 同款，不是本模块特例。

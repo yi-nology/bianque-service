@@ -35,6 +35,14 @@ export function FeedbackView() {
     },
     { title: '备注', dataIndex: 'comment', width: 280, ellipsis: true },
     {
+      title: '案例号',
+      dataIndex: 'case_id',
+      width: 140,
+      ellipsis: true,
+      // case_id 是后端回填的案例号（bq_case 侧）⇒ 与 session_id 并列，便于按案例溯源。
+      render: (v: string) => (v ? <code>{v}</code> : '—'),
+    },
+    {
       title: '报告快照',
       dataIndex: 'report',
       width: 220,
@@ -61,6 +69,11 @@ export function FeedbackView() {
 
   return (
     <div className="page">
+      {/* 上限提示（诚实面）：后端 limit 是**回落型**钳制（缺省 50；非正或 >200 回落 50）
+          ⇒ 本页展示的是**最近 50 条**。不写这句，读者会把「50 条」当成「全部」。 */}
+      <div style={{ color: 'var(--text-tertiary, #999)', fontSize: 12, marginBottom: 8 }}>
+        仅显示最近 50 条反馈
+      </div>
       <Table
         size="small"
         rowKey="id"
@@ -69,7 +82,7 @@ export function FeedbackView() {
         dataSource={items}
         pagination={false}
         locale={{ emptyText: '暂无反馈' }}
-        scroll={{ x: 1090 }}
+        scroll={{ x: 1230 }}
       />
     </div>
   );

@@ -75,6 +75,10 @@ describe('FeedbackView 反馈列表页（批次五百五十六 C）', () => {
     expect(screen.getByText('admin')).toBeTruthy();
     expect(screen.getByText('2026-01-01 00:00')).toBeTruthy();
     expect(screen.getByText('sess-1')).toBeTruthy();
+    // 案例号（后端回填的 case_id）也要在列上——按案例溯源用。
+    expect(screen.getByText('C-1')).toBeTruthy();
+    // 上限提示（诚实面）：后端 limit 缺省 50 ⇒ 不写这句会被读成「全部」。
+    expect(screen.getByText(/仅显示最近 50 条/)).toBeTruthy();
   });
 
   it('未知 kind 不崩：原样显示 kind（不假装认识它）', async () => {

@@ -242,8 +242,8 @@ doctor: ## 平台自检（一条命令看全貌：工具面二进制/领域包/�
 check: ci-verify race tools-test ## 完成度门禁聚合（DONE_CHECKLIST §2；门禁清单源 = ci-verify）
 
 
-web-test: ## 前端单测（vitest；pnpm 生态；worker 上限在 vite.config.ts 的 maxWorkers，不走 CLI——**pnpm 不转发 CLI 参数给 vitest**，实测 `pnpm test -- <文件>` 不过滤 ⇒ 批四百六十把上限挪进配置，消掉「4 文件渲染超时假红」；testTimeout=15s 裕度同在 vite.config 段〔批二百四十八〕）
-	cd web && pnpm test
+web-test: ## 前端单测（vitest；**经 scripts/run-web-test.sh**：输出落文件(verbose reporter，可定位卡点) + 计时 + 超时看门狗(超预算即带诊断 exit 124) + 并发 pnpm 预检——批次五百五十六收官实弹：裸跑被拖到 900s 超时且零诊断（输出被管道吞掉 + 机器被并发榨干），故把「可诊断」与「不踩并发」钉进执行入口；worker 上限在 vite.config.ts 的 maxWorkers，不走 CLI——**pnpm 不转发 CLI 参数给 vitest**，实测 `pnpm test -- <文件>` 不过滤 ⇒ 批四百六十把上限挪进配置，消掉「4 文件渲染超时假红」；testTimeout=15s 裕度同在 vite.config 段〔批二百四十八〕）
+	@bash scripts/run-web-test.sh
 
 e2e: ## 端到端验收（mock 模式一键跑 DONE_CHECKLIST §1 核心用例）
 	./scripts/e2e-acceptance.sh

@@ -62,6 +62,23 @@ docs/ 各 spec；本文件只收「代理容易踩」的硬纪律。
   包定义的提交源在 `internal/agents/seed/`，直接改 experts/ 的改动会被冲掉。
 - 改 web/ 后 `make console-build` 与 go build 必须**成对**：控制台 embed 进二进制，
   只跑一边=跑旧产物。
+- **前端全量测试：一律走 `make web-test` + 别把输出过管道**（批次五百五十六收官实弹
+  取证）：那次后台跑前端全量（`pnpm test 2>&1 | tail -25`，900s 上限）**超时被杀且
+  零诊断**，同分钟并发的前台 `go build ./...` **同样 600s 超时** ⇒ 两个**互相独立**的
+  重任务同时被拖爆 ⇒ 病根不是「套件慢」也不是「vitest 挂死」，而是**机器被并发榨干**
+  （本机 10 核；同刻另有会话在跑 go build，自己又同时起了 vitest + go 构建）。
+  套件本身健康：load1≈4 时 **78s / 137 文件 / 1010 用例 / exit 0**，load1≈11 时
+  **113s 全绿** ⇒ 套件不慢，别再怀疑它。
+  ⇒ ① 一律走 `make web-test`（= `scripts/run-web-test.sh`：**输出永远落文件**（verbose
+    reporter ⇒ 逐条带文件路径）、打印耗时与 exit code、**超时看门狗**：超预算即打印
+    「最后完成的测试文件」+ 诊断动作并 exit 124、**并发 pnpm 改写依赖/产物 ⇒ 拒绝
+    启动**）；别再手敲 `pnpm test`。
+  ⇒ ② 后台任务的输出**不要过管道**（`| tail` 把输出缓冲吞掉，进程被杀时管道另一端
+    一起没了 ⇒ 超时=零线索，只能重跑猜）；要留证据就落文件。
+  ⚠️ **刻意没做「load 平均值闸」**：macOS 的 load average 被 I/O 等待放大，**分不清**
+  「桌面常驻负载」与「构建风暴」（实测常驻 11 时套件 113s 全绿）⇒ 按 load 设闸会
+  **误伤正常运行**；误报闸比没闸更坏（人只会学会绕过它）⇒ 改用「只在真慢时才触发」
+  的看门狗（无误报）。预算 `BQ_WEB_TEST_BUDGET`（默认 600s）。
 - **内容资产单源纪律（2026-10-01）**：包内容唯一编辑点=上游仓 yi-nology/bianque-hub
   （GitHub main 分支）；本仓 `internal/agents/seed/` 只是同步快照——改内容走
   「hub → `bq-markettool seed-sync --hub <hub> --apply` → pack-lint（无 experts/ 的

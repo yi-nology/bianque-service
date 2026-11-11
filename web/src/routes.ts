@@ -28,6 +28,7 @@ export const ROUTES = [
   { key: 'invites', label: '邀请码', group: 'settings', sub: '管理', adminOnly: true },
   { key: 'teams', label: '团队', group: 'settings', sub: '管理' }, // 批次一百一十四：非 admin 可见（团队长自治视图；名册仍 admin）
   { key: 'evals', label: '评测', group: 'settings', sub: '管理', adminOnly: true },
+  { key: 'feedback', label: '反馈', group: 'settings', sub: '管理', adminOnly: true }, // 批次五百五十六 C：后端 GET /api/v1/feedback 已有读面，此前界面零出口
   { key: 'diagnostics', label: '诊断包', group: 'settings', sub: '管理', adminOnly: true }, // 批次四百四十七：早实现但零曝光的能力（台账 §1.5）
   { key: 'settings', label: '设置', group: 'settings' },
 ] as const;
@@ -106,6 +107,7 @@ export const VIEW_SUBTITLES: Partial<Record<AssetView, string>> = {
   invites: '邀请码与注册',
   teams: '团队与成员',
   evals: '评测集与运行',
+  feedback: '诊断质量反馈与用户意见',
   diagnostics: '一键诊断包（排障取证）',
   settings: '平台配置',
 };

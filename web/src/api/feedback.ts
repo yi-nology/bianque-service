@@ -3,11 +3,28 @@
 import type {
   CreateFeedbackReq,
   CreateFeedbackView,
+  ListFeedbackView,
 } from '../types/api';
-import { BASE, post } from './client';
+import { BASE, get, post } from './client';
 
-export type { CreateFeedbackReq, CreateFeedbackView } from '../types/api';
+export type {
+  CreateFeedbackReq,
+  CreateFeedbackView,
+  FeedbackItemView,
+  ListFeedbackView,
+} from '../types/api';
 
 export function createFeedback(sessionID: string, kind: 'helpful' | 'issue', comment = ''): Promise<CreateFeedbackView> {
   return post(`${BASE}/sessions/${encodeURIComponent(sessionID)}/feedback`, { kind, comment } satisfies Partial<CreateFeedbackReq>);
+}
+
+// listFeedback 反馈列表（后端 GET /api/v1/feedback，PermFeedbackRead 门；
+// limit 缺省 50、上限 200）。
+//
+// ⚠️ 形态口径：返回**原始视图**（ListFeedbackView{items}），由调用方解包 .items ——
+// 与 listInvites / listAlertRoutes / listWebhookSources 同款，不是本模块特例。
+// GET 不受 api-body-types-check 约束（该门禁只判 post 的 body）。
+export function listFeedback(limit = 50): Promise<ListFeedbackView> {
+  const q = new URLSearchParams({ limit: String(limit) });
+  return get<ListFeedbackView>(`${BASE}/feedback?${q.toString()}`);
 }

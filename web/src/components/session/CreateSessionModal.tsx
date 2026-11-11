@@ -4,11 +4,29 @@
 // 二百一十三起发起类入口（侧栏「新会话」/命令面板/总览「对话」）已直回欢迎台空态直发，
 // 本弹窗只承接显式绑定入口：欢迎台「更多选项」高级表单（执行策略）与专家粘性
 // （ExpertsView「与 TA 对话」，pinnedExpert 直派）。
-import { App as AntApp, Form, Input, Modal, Select, Typography } from 'antd';
+import { App as AntApp, Button, Form, Input, Modal, Select, Typography } from 'antd';
 import { useState } from 'react';
-import { ApiError } from '../../api/client';
+import { ApiError, errMsg } from '../../api/client';
+import { probeHost } from '../../api/hosts';
 import { createSession } from '../../api/sessions';
+import type { HostProbeView } from '../../types/api';
 import { POLICY_MODE_OPTIONS, policyModePlain } from '../../utils/vocab';
+
+// 主机预检结果三态措辞（**互斥，勿合并**）：
+// - available=false：平台侧探测面没就绪（ask-ops 未启用 / probe_host 工具不可达），
+//   这是「平台没配探测面」，**不是机器坏了** ⇒ 禁用「不可达」措辞（否则把平台配置
+//   问题误报成主机故障，用户会去查错方向）。
+// - available && !reachable：SSH 真连不上 ⇒ 「不可达」。
+// - available && reachable：通 ⇒ 「可达（xxms）」；local=host 指向服务本机时补「本机」。
+function probeVerdict(v: HostProbeView): { text: string; tone: 'success' | 'warning' | 'danger' } {
+  if (!v.available) {
+    return { text: v.reason ? `探测面未就绪：${v.reason}` : '探测面未就绪', tone: 'warning' };
+  }
+  if (!v.reachable) {
+    return { text: v.reason ? `不可达：${v.reason}` : '不可达', tone: 'danger' };
+  }
+  return { text: `可达（${v.latency_ms}ms${v.local ? '，本机' : ''}）`, tone: 'success' };
+}
 
 export function CreateSessionModal(props: {
   open: boolean;
@@ -25,6 +43,27 @@ export function CreateSessionModal(props: {
   // （CSS 隐藏而非条件渲染），保证 submit 时 policy_mode 值必在。
   const [advOpen, setAdvOpen] = useState(false);
   const policyValue = Form.useWatch('policy_mode', form);
+
+  // ── 主机预检（批次五百五十六 D）────────────────────────────────────────────
+  // 独立受控 state，**不进 Form**：本弹窗 createSession 故意不传 host（目标由意图
+  // 路由识别或系统反问），把主机写成表单字段等于改掉创建语义；预检结果只作参考。
+  const [probeHostVal, setProbeHostVal] = useState('');
+  const [probeResult, setProbeResult] = useState<HostProbeView | null>(null);
+  const [probing, setProbing] = useState(false);
+
+  const runProbe = async () => {
+    const h = probeHostVal.trim();
+    if (!h) return;
+    setProbing(true);
+    try {
+      setProbeResult(await probeHost(h));
+    } catch (e) {
+      message.error(errMsg(e, '预检失败'));
+    } finally {
+      setProbing(false);
+    }
+  };
+  const verdict = probeResult ? probeVerdict(probeResult) : null;
 
   const submit = () => {
     form
@@ -115,6 +154,32 @@ export function CreateSessionModal(props: {
           <Input.TextArea rows={4} placeholder="例：web-3 机器 load 飙高，SSH 变慢，请排查" />
         </Form.Item>
       </Form>
+      {/* 主机预检（可选）：放在 Form 外——受控输入不落表单字段，也不参与提交。 */}
+      <div style={{ marginTop: 12, padding: 10, border: '1px solid #f0f0f0', borderRadius: 6 }}>
+        <Typography.Text type="secondary" style={{ display: 'block', fontSize: 11, marginBottom: 6 }}>
+          主机预检（可选）：发起前先探一次 SSH 可达性，结果仅作参考，不写入会话。
+        </Typography.Text>
+        <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+          <Input
+            size="small"
+            value={probeHostVal}
+            onChange={(e) => setProbeHostVal(e.target.value)}
+            onPressEnter={runProbe}
+            placeholder="主机名或 IP（例：10.0.0.1、web-3）"
+            style={{ flex: 1 }}
+          />
+          <Button size="small" loading={probing} disabled={probing} onClick={runProbe}>
+            主机预检
+          </Button>
+        </div>
+        {verdict && (
+          <div style={{ marginTop: 6 }}>
+            <Typography.Text type={verdict.tone} style={{ fontSize: 12 }}>
+              {verdict.text}
+            </Typography.Text>
+          </div>
+        )}
+      </div>
     </Modal>
   );
 }

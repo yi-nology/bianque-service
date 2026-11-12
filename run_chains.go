@@ -4,7 +4,7 @@ package main
 
 import (
 	"context"
-	"sort"
+	"slices"
 
 	"git.enjoye.top/enjoydream/bianque/internal/agents"
 	"git.enjoye.top/enjoydream/bianque/internal/service"
@@ -32,7 +32,7 @@ func chainRefsFunc(rootCtx context.Context, chainsSvc *service.ChainSvc) func() 
 			})
 		}
 		for k := range out {
-			sort.Strings(out[k])
+			slices.Sort(out[k])
 		}
 		return out
 	}

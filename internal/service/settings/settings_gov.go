@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -380,10 +381,8 @@ func CheckRolePolicy(label, profile string, allowed []string) error {
 	if len(allowed) == 0 || profile == "" {
 		return nil
 	}
-	for _, a := range allowed {
-		if a == profile {
-			return nil
-		}
+	if slices.Contains(allowed, profile) {
+		return nil
 	}
 	return ekiterrors.NewBadRequestError(fmt.Sprintf(
 		"角色 %s 指向档案 %q 不在策略允许集 [%s] 内（可在「模型策略」调整允许集）",

@@ -5,6 +5,7 @@ package runner
 // 强调不重复全文；未挂专家的技能也能钉（无视挂摘）；库缺失=跳过回落自由委派。
 
 import (
+	"slices"
 	"strings"
 	"testing"
 
@@ -76,10 +77,5 @@ func TestAssemblePinnedDedupAndGhost(t *testing.T) {
 }
 
 func containsStr(list []string, s string) bool {
-	for _, v := range list {
-		if v == s {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(list, s)
 }

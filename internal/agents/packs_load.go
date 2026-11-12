@@ -6,10 +6,10 @@ import (
 	"encoding/json"
 	"fmt"
 	"io/fs"
+	"maps"
 	"net/url"
 	"path"
 	"slices"
-	"sort"
 	"strings"
 
 	ekitstringx "github.com/oekit/pkg/stringx"
@@ -81,7 +81,7 @@ func LoadExperts(fsys fs.FS, maxDepth int, opts ...LoadOption) (*LoadOutcome, er
 		}
 	}
 	// 包名字典序：跨包判定与条目排序都与文件系统遍历顺序无关（确定性排序契约）。
-	sort.Strings(packs)
+	slices.Sort(packs)
 
 	l := newPackLoader()
 	l.graphBudget = o.graphBudget
@@ -287,11 +287,7 @@ func (l *packLoader) checkChainSkills(out *LoadOutcome, skillLib *skills.Library
 	if len(l.chains) == 0 {
 		return nil
 	}
-	order := make([]string, 0, len(l.chains))
-	for slug := range l.chains {
-		order = append(order, slug)
-	}
-	sort.Strings(order)
+	order := slices.Sorted(maps.Keys(l.chains))
 	bySlug := make(map[string]*AgentDef, len(l.defs))
 	for _, d := range l.defs {
 		bySlug[d.Slug] = d

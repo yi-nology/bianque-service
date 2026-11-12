@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -334,13 +335,7 @@ func (s *Store) checkFields(ctx context.Context, t *CredentialType, fields map[s
 				return fmt.Errorf("字段 %s 须为整数", f.Name)
 			}
 		case "enum":
-			ok := false
-			for _, o := range f.Options {
-				if o == v {
-					ok = true
-					break
-				}
-			}
+			ok := slices.Contains(f.Options, v)
 			if !ok {
 				return fmt.Errorf("字段 %s 取值 %q 不在枚举内", f.Name, v)
 			}

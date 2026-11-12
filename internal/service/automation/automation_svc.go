@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	ekiterrors "github.com/oekit/pkg/errors"
+	"maps"
 	"strings"
 	"time"
 
@@ -152,9 +153,7 @@ func (s *AutomationSvc) errorf(format string, args ...any) {
 // 丢审计），批次二十七 §3 收敛修复。
 func (s *AutomationSvc) emitAudit(ctx context.Context, typ string, a *model.Automation, extra map[string]any) {
 	payload := map[string]any{"id": a.ID, "title": a.Title, "trigger_type": a.TriggerType, "entry": a.Entry}
-	for k, v := range extra {
-		payload[k] = v
-	}
+	maps.Copy(payload, extra)
 	common.PublishEvent(s.db, s.bus, "", "", nil, typ, "info", payload, func(err error) {
 		s.warnf("自动化审计落库失败: type=%s id=%s err=%v", typ, a.ID, err)
 	})

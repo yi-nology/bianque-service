@@ -11,17 +11,19 @@ package ragbench
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"flag"
 	"fmt"
 	"io"
 	"log"
+	"maps"
 	"net/http"
 	"os"
 	"path/filepath"
 	"runtime"
-	"sort"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -248,7 +250,9 @@ func collectCorpus(root string) []doc {
 		docs = append(docs, doc{rel: rel, title: t, group: groupFromTitle(t)})
 		return nil
 	})
-	sort.Slice(docs, func(i, j int) bool { return docs[i].rel < docs[j].rel })
+	slices.SortFunc(docs, func(a, b doc) int {
+		return cmp.Compare(a.rel, b.rel)
+	})
 	return docs
 }
 
@@ -283,7 +287,7 @@ func strideSample(docs []doc, n int) []doc {
 		return docs
 	}
 	out := make([]doc, 0, n)
-	for i := 0; i < n; i++ {
+	for i := range n {
 		out = append(out, docs[i*step])
 	}
 	return out
@@ -313,11 +317,7 @@ func runIndex(ctx context.Context, store *rag.MilvusStore, contents map[string]s
 		return st
 	}
 	t0 := time.Now()
-	rels := make([]string, 0, len(contents))
-	for rel := range contents {
-		rels = append(rels, rel)
-	}
-	sort.Strings(rels)
+	rels := slices.Sorted(maps.Keys(contents))
 
 	var mu sync.Mutex
 	var wg sync.WaitGroup
@@ -330,7 +330,7 @@ func runIndex(ctx context.Context, store *rag.MilvusStore, contents map[string]s
 			defer func() { <-sem }()
 			ft0 := time.Now()
 			var err error
-			for attempt := 0; attempt < 3; attempt++ {
+			for attempt := range 3 {
 				if attempt > 0 {
 					time.Sleep(time.Duration(500*(1<<attempt)) * time.Millisecond)
 				}
@@ -454,7 +454,9 @@ func loadOrGenParaphrases(work string, docs []doc, n int, llmURL, model, key str
 	if len(out) == 0 {
 		return nil, genFail, genErrSamples, fmt.Errorf("LLM 改写零产出（失败 %d，样本 %v）", genFail, genErrSamples)
 	}
-	sort.Slice(out, func(i, j int) bool { return out[i].Target < out[j].Target })
+	slices.SortFunc(out, func(a, b qcase) int {
+		return cmp.Compare(a.Target, b.Target)
+	})
 	data, _ := json.MarshalIndent(out, "", "  ")
 	_ = os.WriteFile(cache, data, 0o644)
 	return out, genFail, genErrSamples, nil
@@ -562,11 +564,7 @@ func evaluate(ctx context.Context, methods map[string]rag.KnowledgeService, quer
 	aggs := map[key]*agg{}
 	details := make([]map[string]any, 0, len(queries)*len(methods))
 
-	names := make([]string, 0, len(methods))
-	for m := range methods {
-		names = append(names, m)
-	}
-	sort.Strings(names)
+	names := slices.Sorted(maps.Keys(methods))
 
 	for _, m := range names {
 		for _, q := range queries {
@@ -650,7 +648,7 @@ func evaluate(ctx context.Context, methods map[string]rag.KnowledgeService, quer
 			if !ok || a.n == 0 {
 				continue
 			}
-			sort.Float64s(a.lat)
+			slices.Sort(a.lat)
 			p50 := a.lat[len(a.lat)/2]
 			p95 := a.lat[int(float64(len(a.lat))*0.95)]
 			fmt.Fprintf(&b, "| %s | %s | %d | %d（%.1f%%） | %d（%.1f%%） | %.3f | %.3f | %.0f | %.0f |\n",
@@ -711,11 +709,7 @@ func inspectCollection(ctx context.Context, addr, coll string) int {
 	if err != nil {
 		return fatalf("取统计失败: %v", err)
 	}
-	keys := make([]string, 0, len(stats))
-	for k := range stats {
-		keys = append(keys, k)
-	}
-	sort.Strings(keys)
+	keys := slices.Sorted(maps.Keys(stats))
 	for _, k := range keys {
 		fmt.Printf("%s=%s\n", k, stats[k])
 	}

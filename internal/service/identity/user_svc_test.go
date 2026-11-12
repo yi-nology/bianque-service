@@ -86,7 +86,7 @@ func TestSeedAndLogin(t *testing.T) {
 	}
 
 	// 登录失败限频：同 用户名+IP 连续失败达阈值 → 429 锁定；其他键不受连带。
-	for i := 0; i < loginFailMax; i++ {
+	for i := range loginFailMax {
 		if _, err := svc.Login(ctx, "admin", "wrong", "", "7.7.7.7"); err == nil || httpStatus(t, err) != 401 {
 			t.Fatalf("第 %d 次错口令应 401, got %v", i+1, err)
 		}
@@ -179,7 +179,7 @@ func TestQuestionQuota(t *testing.T) {
 	ctx := context.Background()
 	v := Viewer{Identity: "anon:c1", Role: bianqueauth.RoleAnonymous, IP: "5.6.7.8"}
 
-	for i := 0; i < 2; i++ {
+	for i := range 2 {
 		if err := svc.CheckQuestionQuota(ctx, v); err != nil {
 			t.Fatalf("第 %d 问不应限: %v", i+1, err)
 		}

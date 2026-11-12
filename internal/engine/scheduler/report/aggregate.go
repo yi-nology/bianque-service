@@ -10,7 +10,7 @@ package report
 
 import (
 	"fmt"
-	"sort"
+	"slices"
 	"strings"
 
 	"github.com/yi-nology/agent-harness/protocol"
@@ -23,7 +23,7 @@ import (
 // 那是「共享实现依赖上层」，方向反了。词汇归词汇包，裁决簇反过来引用它。
 func RecStepsKey(rec protocol.Rec) string {
 	steps := append([]string{}, rec.Steps.Std()...)
-	sort.Strings(steps)
+	slices.Sort(steps)
 	return strings.Join(steps, "\n")
 }
 

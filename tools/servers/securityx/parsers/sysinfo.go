@@ -82,11 +82,8 @@ func ParseFree(output string) *FreeInfo {
 func freeRow(nums []string) *MemStats {
 	row := &MemStats{}
 	targets := [...]*string{&row.Total, &row.Used, &row.Free, &row.Shared, &row.BuffCache, &row.Available}
-	n := len(nums)
-	if len(targets) < n {
-		n = len(targets)
-	}
-	for i := 0; i < n; i++ {
+	n := min(len(targets), len(nums))
+	for i := range n {
 		*targets[i] = nums[i]
 	}
 	return row

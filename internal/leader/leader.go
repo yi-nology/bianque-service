@@ -34,7 +34,7 @@ package leader
 
 import (
 	"context"
-	"sort"
+	"slices"
 	"sync"
 	"time"
 
@@ -135,6 +135,6 @@ func (g *Gate) compute(ctx context.Context) (string, bool) {
 	if len(cands) == 0 {
 		return "", false
 	}
-	sort.Strings(cands)
+	slices.Sort(cands)
 	return cands[0], true
 }

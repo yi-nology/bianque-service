@@ -1,12 +1,14 @@
 package credentials
 
 import (
+	"cmp"
 	"embed"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"path"
-	"sort"
+	"slices"
 	"strings"
 	"sync"
 
@@ -130,7 +132,7 @@ func (r *Registry) ReloadPacks(expertsDir string) []string {
 			packOrder = append(packOrder, e.Name())
 		}
 	}
-	sort.Strings(packOrder)
+	slices.Sort(packOrder)
 
 	candidates := map[string]loadedDef{} // 类型名 → 生效来源
 	var warns []string
@@ -232,14 +234,12 @@ func (r *Registry) List() []*CredentialType {
 	merged := r.snapshotBuiltin()
 	r.mu.RLock()
 	defer r.mu.RUnlock()
-	for n, t := range r.pack {
-		merged[n] = t
-	}
+	maps.Copy(merged, r.pack)
 	out := make([]*CredentialType, 0, len(merged))
 	for _, t := range merged {
 		out = append(out, t)
 	}
-	sort.Slice(out, func(i, j int) bool { return out[i].Metadata.Name < out[j].Metadata.Name })
+	slices.SortFunc(out, func(a, b *CredentialType) int { return cmp.Compare(a.Metadata.Name, b.Metadata.Name) })
 	return out
 }
 
@@ -248,8 +248,6 @@ func (r *Registry) snapshotBuiltin() map[string]*CredentialType {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 	out := make(map[string]*CredentialType, len(r.builtin))
-	for n, t := range r.builtin {
-		out[n] = t
-	}
+	maps.Copy(out, r.builtin)
 	return out
 }

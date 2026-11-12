@@ -123,7 +123,7 @@ func TestValidateChainStepsParallel(t *testing.T) {
 
 func TestValidateChainStepsNodeBudget(t *testing.T) {
 	var ok []ChainStep
-	for i := 0; i < ChainNodeMax; i++ {
+	for range ChainNodeMax {
 		ok = append(ok, agentStep())
 	}
 	if probs := ValidateChainSteps("workflow/custom/a", ok); len(probs) != 0 {

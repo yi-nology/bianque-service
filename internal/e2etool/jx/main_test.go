@@ -2,6 +2,7 @@ package jx
 
 import (
 	"encoding/json"
+	"maps"
 	"strings"
 	"testing"
 )
@@ -37,9 +38,7 @@ func TestFiltersAndPick(t *testing.T) {
 func TestBodyExtra(t *testing.T) {
 	obj := map[string]any{"entry": "incident", "input": "查一下", "host": "localhost"}
 	merged := map[string]any{}
-	for k, v := range obj {
-		merged[k] = v
-	}
+	maps.Copy(merged, obj)
 	if err := json.Unmarshal([]byte(`{"policy_mode":"auto"}`), &merged); err != nil {
 		t.Fatal(err)
 	}

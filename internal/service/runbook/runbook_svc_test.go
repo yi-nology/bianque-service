@@ -230,7 +230,7 @@ func TestDistillMaterialTruncation(t *testing.T) {
 	db.Model(&model.CaseStep{}).Where("session_id = ?", "sess-t1").
 		Update("report_json", []byte(`{"r":"`+strings.Repeat("步", 2000)+`"}`)) // 合法 JSON（report_json 走 gorm json 序列化器）
 	// 追加 maxSteps+2 个带报告的环节，验证数量封顶
-	for i := 0; i < maxSteps+2; i++ {
+	for range maxSteps + 2 {
 		db.Create(&model.CaseStep{SessionID: "sess-t1", AgentSlug: "a", Status: "succeeded", ReportJSON: []byte(`{}`)})
 	}
 

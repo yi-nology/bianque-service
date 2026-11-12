@@ -24,7 +24,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"sort"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -86,7 +86,7 @@ func (w *WecomChannel) Start(_ context.Context, handler func(InboundMessage)) er
 // 签名前缀命中时有逐字节时序差。
 func (w *WecomChannel) VerifySignature(timestamp, nonce, encrypt, msgSignature string) bool {
 	parts := []string{w.token, timestamp, nonce, encrypt}
-	sort.Strings(parts)
+	slices.Sort(parts)
 	sum := sha1Sum(strings.Join(parts, ""))
 	return subtle.ConstantTimeCompare([]byte(sum), []byte(msgSignature)) == 1
 }
@@ -151,7 +151,7 @@ func (w *WecomChannel) Encrypt(msg, receiveid, timestamp, nonce string) (encrypt
 	// 签名与 VerifySignature 同式：字典序排序后拼接（企微协议要求；未排序签名
 	// 会被自家 VerifySignature 拒——本轮单测自洽断言实弹揪出）。
 	parts := []string{w.token, timestamp, nonce, encrypted}
-	sort.Strings(parts)
+	slices.Sort(parts)
 	signature = sha1Sum(strings.Join(parts, ""))
 	return encrypted, signature, nil
 }

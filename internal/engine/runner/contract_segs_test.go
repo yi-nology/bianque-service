@@ -11,7 +11,7 @@ package runner
 import (
 	"os"
 	"regexp"
-	"sort"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -56,8 +56,8 @@ func TestCompositionSegContract(t *testing.T) {
 			dead = append(dead, k)
 		}
 	}
-	sort.Strings(missing)
-	sort.Strings(dead)
+	slices.Sort(missing)
+	slices.Sort(dead)
 	if len(missing) > 0 {
 		t.Errorf("后端段名前端缺渲染（构成条丢段）: %v", missing)
 	}

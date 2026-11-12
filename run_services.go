@@ -4,13 +4,14 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	cryptorand "crypto/rand"
 	"database/sql"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
-	"sort"
+	"slices"
 	"strings"
 	"time"
 
@@ -270,7 +271,7 @@ func setupInventory(rootCtx context.Context, cfg *conf.Config, db *gorm.DB, bus 
 			}
 			res.Tools = append(res.Tools, d)
 		}
-		sort.Slice(res.Tools, func(i, j int) bool { return res.Tools[i].Name < res.Tools[j].Name })
+		slices.SortFunc(res.Tools, func(a, b service.McpToolDetail) int { return cmp.Compare(a.Name, b.Name) })
 		if res.ToolCount == 0 {
 			res.ToolCount = len(res.Tools)
 		}

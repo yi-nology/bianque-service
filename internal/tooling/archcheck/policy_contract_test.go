@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"sort"
+	"slices"
 	"strings"
 	"testing"
 
@@ -31,7 +31,7 @@ import (
 const policyTestPath = "../../../docs/architecture-policy.yaml"
 
 // loadPolicy 读仓库 policy（宿主与上游执行体共用同一个文件——单一事实源）。
-func loadPolicy(t *testing.T) (*harness.Policy, map[string]interface{}) {
+func loadPolicy(t *testing.T) (*harness.Policy, map[string]any) {
 	t.Helper()
 	raw, err := os.ReadFile(policyTestPath)
 	if err != nil {
@@ -41,7 +41,7 @@ func loadPolicy(t *testing.T) (*harness.Policy, map[string]interface{}) {
 	if err != nil {
 		t.Fatalf("上游 policy 解析: %v", err)
 	}
-	var doc map[string]interface{}
+	var doc map[string]any
 	if err := yaml.Unmarshal(raw, &doc); err != nil {
 		t.Fatalf("policy 解析: %v", err)
 	}
@@ -279,9 +279,9 @@ func TestPolicyUsesOnlyUpstreamFields(t *testing.T) {
 		"include": true, "ignore_test": true, "only_test": true,
 		"forbid_import_regex": true, "forbid_regex": true, "negative_follow": true,
 	}
-	rules, _ := doc["rules"].([]interface{})
+	rules, _ := doc["rules"].([]any)
 	for _, rawRule := range rules {
-		m, ok := rawRule.(map[string]interface{})
+		m, ok := rawRule.(map[string]any)
 		if !ok {
 			continue
 		}
@@ -309,7 +309,7 @@ func runRule(t *testing.T, root string, r harness.Rule, ruleID string) []string 
 			keys = append(keys, violationKey(v.Path, v.Line))
 		}
 	}
-	sort.Strings(keys)
+	slices.Sort(keys)
 	return keys
 }
 

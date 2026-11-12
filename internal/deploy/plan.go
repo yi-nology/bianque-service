@@ -3,6 +3,7 @@ package deploy
 import (
 	"context"
 	"fmt"
+	"maps"
 	"net/http"
 	"os"
 	"os/exec"
@@ -109,9 +110,7 @@ func Plan(ctx context.Context, opt Options) (*Result, error) {
 
 	// ── 2. 密钥：外部优先，其次生成（复用在 .env 那步做）──
 	values := map[string]string{}
-	for k, v := range opt.Secrets {
-		values[k] = v
-	}
+	maps.Copy(values, opt.Secrets)
 
 	// ── 4. .env：密钥的唯一真相源 ──
 	//

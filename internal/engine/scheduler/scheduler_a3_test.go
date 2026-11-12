@@ -44,7 +44,7 @@ func TestA3ReviseFlow(t *testing.T) {
 	// 两阶段审批者：第 1 个审批单驳回，第 2 个批准。
 	var rejected int32
 	go func() {
-		for i := 0; i < 200; i++ {
+		for range 200 {
 			var as []model.Approval
 			f.db.Where("case_id = ? AND status = ?", sess.CaseID, "pending").Order("id").Find(&as)
 			for _, a := range as {

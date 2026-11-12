@@ -3,12 +3,13 @@
 package inventory
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
-	"sort"
 	"strings"
 	"time"
 
@@ -129,7 +130,7 @@ func (s *InventorySvc) PreseedMCPToolMetrics() {
 			continue
 		}
 		names := append([]string(nil), e.Tools...)
-		sort.Strings(names)
+		slices.Sort(names)
 		for _, t := range names {
 			if t != "" {
 				metrics.PreseedMCPTool(server, t)
@@ -301,15 +302,11 @@ func (s *InventorySvc) MCPServers(ctx context.Context) ([]McpRow, error) {
 				for _, t := range m.Tools {
 					declared[server] = append(declared[server], t.Name)
 				}
-				sort.Strings(declared[server])
+				slices.Sort(declared[server])
 			}
 		}
 	}
-	names := make([]string, 0, len(s.mcpServers))
-	for n := range s.mcpServers {
-		names = append(names, n)
-	}
-	sort.Strings(names)
+	names := slices.Sorted(maps.Keys(s.mcpServers))
 	// 治理覆盖行一次读入（批次一百八十七；读失败降级零覆盖——视图只读面不因 DB 抖动挂掉）
 	toggBySrv := map[string]model.McpToggle{}
 	if toggles, err := repo.ListMcpToggles(ctx, s.db); err == nil {
@@ -359,7 +356,9 @@ func (s *InventorySvc) MCPServers(ctx context.Context) ([]McpRow, error) {
 			for toolName, level := range st.Risks {
 				row.ToolRisks = append(row.ToolRisks, ToolRisk{Name: toolName, Level: level})
 			}
-			sort.Slice(row.ToolRisks, func(i, j int) bool { return row.ToolRisks[i].Name < row.ToolRisks[j].Name })
+			slices.SortFunc(row.ToolRisks, func(a, b ToolRisk) int {
+				return cmp.Compare(a.Name, b.Name)
+			})
 			row.AuthURL = st.AuthURL
 		default:
 			row.Status = "unknown"
@@ -372,12 +371,12 @@ func (s *InventorySvc) MCPServers(ctx context.Context) ([]McpRow, error) {
 				row.UndeclaredTools = append(row.UndeclaredTools, t)
 			}
 		}
-		sort.Strings(row.ToolNames)
-		sort.Strings(row.UndeclaredTools)
+		slices.Sort(row.ToolNames)
+		slices.Sort(row.UndeclaredTools)
 		if unlimited[n] {
 			row.ToolNames = append(row.ToolNames, McpToolUnlimited)
 		}
-		sort.Strings(row.GrantedBy)
+		slices.Sort(row.GrantedBy)
 		out = append(out, row)
 	}
 	return out, nil
@@ -497,12 +496,14 @@ func (s *InventorySvc) Plugins(ctx context.Context) []PluginView {
 			v.ProvidesSkills = append([]string(nil), m.Provides.Skills...)
 			v.ProvidesExperts = append([]string(nil), m.Provides.Experts...)
 		}
-		sort.Strings(v.Skills)
-		sort.Strings(v.Chains)
-		sort.Strings(v.MCPManifests)
-		sort.Strings(v.CredentialTypes)
+		slices.Sort(v.Skills)
+		slices.Sort(v.Chains)
+		slices.Sort(v.MCPManifests)
+		slices.Sort(v.CredentialTypes)
 		out = append(out, v)
 	}
-	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
+	slices.SortFunc(out, func(a, b PluginView) int {
+		return cmp.Compare(a.Name, b.Name)
+	})
 	return out
 }

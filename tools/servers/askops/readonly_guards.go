@@ -5,7 +5,9 @@ package askops
 
 import (
 	"fmt"
+	"maps"
 	"regexp"
+	"slices"
 	"strings"
 )
 
@@ -659,10 +661,8 @@ func kafkaGuard(bin string, argv []string) string {
 
 func hasFlag(argv []string, flags ...string) bool {
 	for i := 1; i < len(argv); i++ {
-		for _, f := range flags {
-			if argv[i] == f {
-				return true
-			}
+		if slices.Contains(flags, argv[i]) {
+			return true
 		}
 	}
 	return false
@@ -686,9 +686,7 @@ func keyList(m map[string]bool) string {
 
 func cloneMap(m map[string]bool) map[string]bool {
 	out := make(map[string]bool, len(m))
-	for k, v := range m {
-		out[k] = v
-	}
+	maps.Copy(out, m)
 	return out
 }
 

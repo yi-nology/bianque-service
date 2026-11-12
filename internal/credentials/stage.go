@@ -1,13 +1,14 @@
 package credentials
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
-	"sort"
 	"strings"
 	"sync"
 
@@ -321,11 +322,7 @@ func (st *Stager) assembleEnv(res *stageResolver, refs []string, order []string,
 			envOrder = append(envOrder, name)
 		}
 	}
-	typs := make([]string, 0, len(boundTypes))
-	for typ := range boundTypes {
-		typs = append(typs, typ)
-	}
-	sort.Strings(typs)
+	typs := slices.Sorted(maps.Keys(boundTypes))
 	for _, typ := range typs {
 		t, ok := st.reg.Get(typ)
 		if !ok {
@@ -373,7 +370,7 @@ func pruneStale(dir string, keep map[string]bool) {
 		}
 		return nil
 	})
-	sort.Slice(dirs, func(i, j int) bool { return dirs[i] > dirs[j] }) // 深度优先自底向上
+	slices.SortFunc(dirs, func(a, b string) int { return cmp.Compare(b, a) }) // 深度优先自底向上（按路径降序，先删深层）
 	for _, d := range dirs {
 		_ = os.Remove(d) // 仅空目录会成功
 	}
@@ -414,11 +411,8 @@ func (st *Stager) StagedServers(instance string) []string {
 	defer st.mu.Unlock()
 	out := []string{}
 	for server, names := range st.loadedNames {
-		for _, n := range names {
-			if n == instance {
-				out = append(out, server)
-				break
-			}
+		if slices.Contains(names, instance) {
+			out = append(out, server)
 		}
 	}
 	return out

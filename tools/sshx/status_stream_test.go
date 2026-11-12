@@ -164,7 +164,7 @@ func TestSyncBufRollingCap(t *testing.T) {
 	b := newSyncBuf(0)
 	chunk := strings.Repeat("x", 64*1024)
 	total := 0
-	for i := 0; i < 24; i++ { // 1.5MB
+	for range 24 { // 1.5MB
 		if _, err := b.Write([]byte(chunk)); err != nil {
 			t.Fatal(err)
 		}
@@ -185,7 +185,7 @@ func TestSyncBufRollingCap(t *testing.T) {
 // TestSyncBufZeroValueUncapped cap=0 直构造不做滚动（测试桩自由写入口径）。
 func TestSyncBufZeroValueUncapped(t *testing.T) {
 	var b syncBuf
-	for i := 0; i < 3; i++ {
+	for range 3 {
 		if _, err := b.Write([]byte(strings.Repeat("x", 512*1024))); err != nil {
 			t.Fatal(err)
 		}
@@ -200,7 +200,7 @@ func TestSyncBufZeroValueUncapped(t *testing.T) {
 func TestCapBufferTruncationNotice(t *testing.T) {
 	b := newSyncBuf(0)
 	chunk := strings.Repeat("y", 512*1024)
-	for i := 0; i < 3; i++ { // 1.5MB
+	for range 3 { // 1.5MB
 		if _, err := b.Write([]byte(chunk)); err != nil {
 			t.Fatal(err)
 		}

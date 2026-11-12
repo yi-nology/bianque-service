@@ -56,14 +56,8 @@ func ScanInjectionDetail(text string) (int, string) {
 	}
 	for i, p := range injectionPatterns {
 		if loc := p.FindStringIndex(text); loc != nil {
-			start := loc[0] - 80
-			if start < 0 {
-				start = 0
-			}
-			end := start + 160
-			if end > len(text) {
-				end = len(text)
-			}
+			start := max(loc[0]-80, 0)
+			end := min(start+160, len(text))
 			return i, text[start:end]
 		}
 	}

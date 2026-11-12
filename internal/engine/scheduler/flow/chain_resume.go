@@ -15,7 +15,7 @@ import (
 	"context"
 	"encoding/json"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
-	"sort"
+	"slices"
 	"strings"
 
 	"github.com/oekit/pkg/encoding"
@@ -96,7 +96,7 @@ func (e *Engine) loadChainResume(ctx context.Context, db *gorm.DB, sessionID,
 		}
 	}
 	if len(dropped) > 0 {
-		sort.Strings(dropped)
+		slices.Sort(dropped)
 		// 裁掉的是「锚点里有、当前链图里没有」的条目——链定义被编辑过（节点增删），
 		// chainSlug 与输入哈希都不变，故走不到上面的整体重置分支。
 		e.c.LogWarn("session=%s 链续跑锚点裁掉 %d 条已不在链图内的陈旧条目（链定义被编辑）: %s",

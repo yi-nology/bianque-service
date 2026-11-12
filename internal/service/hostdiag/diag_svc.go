@@ -9,6 +9,7 @@ package hostdiag
 
 import (
 	"context"
+	"maps"
 	"os"
 	"runtime"
 	"time"
@@ -42,9 +43,7 @@ func (s *DiagSvc) SetAudit(a *audit.AuditSvc) { s.audit = a }
 
 // SetConfigSummary 装配期收配置摘要（白名单字段；调用方保证脱敏）。
 func (s *DiagSvc) SetConfigSummary(m map[string]any) {
-	for k, v := range m {
-		s.summary[k] = v
-	}
+	maps.Copy(s.summary, m)
 }
 
 // Bundle 组装诊断包（v 视角归因；actor 归因于调用者）。

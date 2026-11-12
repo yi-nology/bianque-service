@@ -18,10 +18,8 @@ func TestKeyedGateCap(t *testing.T) {
 	g := NewKeyedGate(2)
 	var inFlight, maxInFlight atomic.Int64
 	var wg sync.WaitGroup
-	for i := 0; i < 10; i++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+	for range 10 {
+		wg.Go(func() {
 			release, err := g.Acquire(context.Background(), "m1")
 			if err != nil {
 				t.Errorf("Acquire: %v", err)
@@ -37,7 +35,7 @@ func TestKeyedGateCap(t *testing.T) {
 			time.Sleep(10 * time.Millisecond)
 			inFlight.Add(-1)
 			release()
-		}()
+		})
 	}
 	wg.Wait()
 	if maxInFlight.Load() > 2 {
@@ -83,7 +81,7 @@ func TestKeyedGateCtxCancelWhileQueued(t *testing.T) {
 
 func TestUnlimitedGatePassThrough(t *testing.T) {
 	g := NewKeyedGate(0)
-	for i := 0; i < 100; i++ {
+	for range 100 {
 		r, err := g.Acquire(context.Background(), "k")
 		if err != nil {
 			t.Fatal(err)
@@ -127,14 +125,12 @@ func TestGovernorModelCapsInFlight(t *testing.T) {
 	mock := &inflightMock{}
 	sut := NewGovernorModel(mock, "m1", NewKeyedGate(2))
 	var wg sync.WaitGroup
-	for i := 0; i < 8; i++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+	for range 8 {
+		wg.Go(func() {
 			if _, err := sut.Generate(context.Background(), []*schema.Message{{Content: "q"}}); err != nil {
 				t.Errorf("Generate: %v", err)
 			}
-		}()
+		})
 	}
 	wg.Wait()
 	if mock.maxInFlight.Load() > 2 {

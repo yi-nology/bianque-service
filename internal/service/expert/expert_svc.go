@@ -5,12 +5,13 @@
 package expert
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
-	"sort"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -181,7 +182,7 @@ func (s *ExpertSvc) List(ctx context.Context) ([]ExpertRow, []string, []skills.S
 	for _, n := range snap.Skills.Names() {
 		allSkills = append(allSkills, snap.Skills.Describe(n))
 	}
-	sort.Slice(allSkills, func(i, j int) bool { return allSkills[i].Name < allSkills[j].Name })
+	slices.SortFunc(allSkills, func(a, b skills.SkillMeta) int { return cmp.Compare(a.Name, b.Name) })
 	var chainRefs map[string][]string
 	if s.chainRefs != nil {
 		chainRefs = s.chainRefs()
@@ -210,8 +211,8 @@ func (s *ExpertSvc) List(ctx context.Context) ([]ExpertRow, []string, []skills.S
 				Server: g.Server, Tools: g.Allow, Unlimited: len(g.Allow) == 0,
 			})
 		}
-		sort.Strings(row.Grants)
-		sort.Slice(row.GrantTools, func(i, j int) bool { return row.GrantTools[i].Server < row.GrantTools[j].Server })
+		slices.Sort(row.Grants)
+		slices.SortFunc(row.GrantTools, func(a, b ExpertGrantDetail) int { return cmp.Compare(a.Server, b.Server) })
 		for _, sn := range effective {
 			row.Skills = append(row.Skills, snap.Skills.Describe(sn))
 		}
@@ -223,11 +224,11 @@ func (s *ExpertSvc) List(ctx context.Context) ([]ExpertRow, []string, []skills.S
 		row.ChainRefs = chainRefs[slug]
 		out = append(out, row)
 	}
-	sort.Slice(out, func(i, j int) bool {
-		if out[i].Pack != out[j].Pack {
-			return out[i].Pack < out[j].Pack
+	slices.SortFunc(out, func(a, b ExpertRow) int {
+		if a.Pack != b.Pack {
+			return cmp.Compare(a.Pack, b.Pack)
 		}
-		return out[i].Slug < out[j].Slug
+		return cmp.Compare(a.Slug, b.Slug)
 	})
 	groups := []string{}
 	seen := map[string]bool{}
@@ -237,7 +238,7 @@ func (s *ExpertSvc) List(ctx context.Context) ([]ExpertRow, []string, []skills.S
 			groups = append(groups, e.RouteGroup)
 		}
 	}
-	sort.Strings(groups)
+	slices.Sort(groups)
 	return out, groups, allSkills, nil
 }
 
@@ -321,7 +322,7 @@ func (s *ExpertSvc) Reload(ctx context.Context) ([]string, []Impact, error) {
 	// 解耦 MVP：弃用窗口到期且仍被引用 → fail-fast（逼迁移）。
 	usedSkills := common.CollectUsedSkills(reg)
 	if expired := skillLib.DeprecatedExpiredInUse(usedSkills, time.Now()); len(expired) > 0 {
-		sort.Strings(expired)
+		slices.Sort(expired)
 		return nil, nil, fmt.Errorf("技能弃用窗口已过且仍被引用: %s（请迁移后删除或延长 remove_after）",
 			strings.Join(expired, ", "))
 	}
@@ -357,7 +358,7 @@ func (s *ExpertSvc) Reload(ctx context.Context) ([]string, []Impact, error) {
 			}
 		}
 		if missing := s.credCheck(reqTypes); len(missing) > 0 {
-			sort.Strings(missing)
+			slices.Sort(missing)
 			warns = append(warns, fmt.Sprintf("包 requires_credentials 无 enabled 实例: %s（凭证页录入后重载消除）", strings.Join(missing, ", ")))
 		}
 	}

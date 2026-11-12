@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -122,10 +123,8 @@ func resolveClusterVariantOf(servers []string, disabled map[string]bool, server,
 	if disabled[variant] {
 		return "", false
 	}
-	for _, s := range servers {
-		if s == variant {
-			return variant, true
-		}
+	if slices.Contains(servers, variant) {
+		return variant, true
 	}
 	return server, true
 }

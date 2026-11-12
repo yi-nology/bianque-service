@@ -11,7 +11,7 @@ import (
 	"context"
 	"fmt"
 	"os"
-	"sort"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -456,7 +456,7 @@ func (r *ModelRouter) ProfileNames() []string {
 	for k := range st.profiles {
 		out = append(out, k)
 	}
-	sort.Strings(out)
+	slices.Sort(out)
 	return out
 }
 

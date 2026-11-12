@@ -128,10 +128,7 @@ func optionNegated(option, answer string) bool {
 			continue
 		}
 		occurrences++
-		lo := i - 12
-		if lo < 0 {
-			lo = 0
-		}
+		lo := max(i-12, 0)
 		prefix := a[lo:i]
 		negated := false
 		for _, c := range negCues {

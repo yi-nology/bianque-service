@@ -1,6 +1,7 @@
 package agents
 
 import (
+	"slices"
 	"strings"
 	"testing"
 )
@@ -93,10 +94,5 @@ func TestGraphVarKeysViewIsDeepCopied(t *testing.T) {
 }
 
 func containsKey(keys []string, want string) bool {
-	for _, k := range keys {
-		if k == want {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(keys, want)
 }

@@ -77,7 +77,7 @@ func TestBreakerModelIgnoresCallerCancel(t *testing.T) {
 	bm := NewBreakerModel(inner, "m-primary", 2, time.Minute)
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	for i := 0; i < 5; i++ {
+	for range 5 {
 		if _, err := bm.Generate(ctx, nil); err == nil {
 			t.Fatal("ctx 已取消，调用应失败")
 		}

@@ -25,6 +25,7 @@
 package tenantcheck
 
 import (
+	"cmp"
 	"flag"
 	"fmt"
 	"go/ast"
@@ -33,7 +34,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
-	"sort"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -248,14 +249,14 @@ func Check(root string) (Report, error) {
 		}
 	}
 
-	sort.Slice(rep.Violations, func(i, j int) bool {
-		if rep.Violations[i].File != rep.Violations[j].File {
-			return rep.Violations[i].File < rep.Violations[j].File
+	slices.SortFunc(rep.Violations, func(a, b Violation) int {
+		if a.File != b.File {
+			return cmp.Compare(a.File, b.File)
 		}
-		if rep.Violations[i].Line != rep.Violations[j].Line {
-			return rep.Violations[i].Line < rep.Violations[j].Line
+		if a.Line != b.Line {
+			return cmp.Compare(a.Line, b.Line)
 		}
-		return rep.Violations[i].Rule < rep.Violations[j].Rule
+		return cmp.Compare(a.Rule, b.Rule)
 	})
 	return rep, nil
 }
@@ -675,11 +676,11 @@ func Main(args []string) int {
 		return 2
 	}
 	rep.Violations = append(rep.Violations, drift...)
-	sort.Slice(rep.Violations, func(i, j int) bool {
-		if rep.Violations[i].File != rep.Violations[j].File {
-			return rep.Violations[i].File < rep.Violations[j].File
+	slices.SortFunc(rep.Violations, func(a, b Violation) int {
+		if a.File != b.File {
+			return cmp.Compare(a.File, b.File)
 		}
-		return rep.Violations[i].Line < rep.Violations[j].Line
+		return cmp.Compare(a.Line, b.Line)
 	})
 	if len(rep.Violations) == 0 {
 		fmt.Printf("tenant-check: 通过（租户读面 %d 处隔离判定齐备；带 Viewer 形参函数 %d 处；租户表 %d 张已登记行级安全策略）\n",

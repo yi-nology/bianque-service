@@ -87,7 +87,7 @@ func TestRoundToolFindingsCapTakesLatest(t *testing.T) {
 	db := findingsTestDB(t)
 	cx := New(fakeCore{deps: &contract.Deps{DB: db}})
 	insertFindingsEvent(t, db, "s1", eventbus.EventTurnStarted, "")
-	for i := 0; i < contract.MaxToolFindings+4; i++ {
+	for i := range contract.MaxToolFindings + 4 {
 		insertFindingsEvent(t, db, "s1", eventbus.EventToolResult,
 			`{"tool":"get_logs","result":"error line `+string(rune('A'+i))+`"}`)
 	}

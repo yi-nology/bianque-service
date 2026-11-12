@@ -105,10 +105,10 @@ func TestJudgeReasonExcludesPlaceholder(t *testing.T) {
 
 func TestClipForJudge(t *testing.T) {
 	big := protocol.Report{AgentName: "a", Conclusion: "c", Confidence: protocol.ConfidenceLow}
-	for i := 0; i < 10; i++ {
+	for range 10 {
 		big.Evidence = append(big.Evidence, protocol.Evidence{Tool: "t"})
 	}
-	for i := 0; i < 12; i++ {
+	for range 12 {
 		big.ExecutedSteps = append(big.ExecutedSteps, "workflow/x")
 	}
 	out := ClipForJudge([]protocol.Report{rep("b", protocol.ConfidenceHigh, ""), big}, 8)

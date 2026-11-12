@@ -76,7 +76,7 @@ func TestListLLMUsageSamplesSinceDescBias(t *testing.T) {
 	db, ctx := repoFixture(t)
 	base := time.Now()
 	var ids []uint64
-	for i := 0; i < 4; i++ {
+	for i := range 4 {
 		e := seedInsightEvent(t, db, "s1", "llm_usage", base.Add(time.Duration(i)*time.Second))
 		ids = append(ids, e.ID)
 	}

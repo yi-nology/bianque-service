@@ -10,11 +10,12 @@
 package agents
 
 import (
+	"cmp"
 	"fmt"
 	"io/fs"
 	"path"
 	"regexp"
-	"sort"
+	"slices"
 	"strings"
 
 	"gopkg.in/yaml.v3"
@@ -202,7 +203,7 @@ func changeParamTainted(value string) string {
 func changeTainted(s string) string {
 	inSingle := false
 	runes := []rune(s)
-	for i := 0; i < len(runes); i++ {
+	for i := range runes {
 		r := runes[i]
 		if inSingle {
 			if r == '\'' {
@@ -271,7 +272,9 @@ func loadPackChanges(fsys fs.FS, pack string) ([]*ChangeDef, error) {
 		def.Pack = pack
 		defs = append(defs, def)
 	}
-	sort.Slice(defs, func(i, j int) bool { return defs[i].Slug < defs[j].Slug })
+	slices.SortFunc(defs, func(a, b *ChangeDef) int {
+		return cmp.Compare(a.Slug, b.Slug)
+	})
 	return defs, nil
 }
 
@@ -293,6 +296,8 @@ func (r *Registry) Changes() []*ChangeDef {
 	for _, d := range r.changes {
 		out = append(out, d)
 	}
-	sort.Slice(out, func(i, j int) bool { return out[i].Slug < out[j].Slug })
+	slices.SortFunc(out, func(a, b *ChangeDef) int {
+		return cmp.Compare(a.Slug, b.Slug)
+	})
 	return out
 }

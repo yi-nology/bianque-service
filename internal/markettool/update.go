@@ -9,7 +9,8 @@ package markettool
 import (
 	"flag"
 	"fmt"
-	"sort"
+	"maps"
+	"slices"
 )
 
 // updateAction 单包更新计划行。
@@ -59,11 +60,7 @@ func updatePlan(rows []adminPlugin, remote map[string]hubIndexEntry) ([]updateAc
 	}
 	var acts []updateAction
 	var skips []updateSkip
-	names := make([]string, 0, len(remote))
-	for n := range remote {
-		names = append(names, n)
-	}
-	sort.Strings(names)
+	names := slices.Sorted(maps.Keys(remote))
 	for _, n := range names {
 		re := remote[n]
 		// 互斥先行：迷你包在位即跳过（含整包+迷你包并存的异常态——升级会撞

@@ -300,7 +300,7 @@ func TestMainWithoutGoModFailsClosed(t *testing.T) {
 // 10 条并给出「另有 N 处」的提示，全量档必须一条不少地列出来。
 func TestMainReportFlagListsAllViolations(t *testing.T) {
 	files := map[string]string{"internal/alpha/a.go": "package alpha\n"}
-	for i := 0; i < 11; i++ {
+	for i := range 11 {
 		files[filepath.Join("internal/beta", "b"+strconv.Itoa(i)+".go")] =
 			"package beta\n\nimport _ \"example.com/fixture/internal/alpha\"\n"
 	}

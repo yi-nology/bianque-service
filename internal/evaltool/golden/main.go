@@ -195,7 +195,7 @@ func startEvalServer(e evalEnv) (*exec.Cmd, error) {
 		fmt.Println("起服务:", err)
 		return nil, &exitErr{code: 1}
 	}
-	for i := 0; i < 40; i++ {
+	for range 40 {
 		if _, code := httpJSON(http.MethodGet, e.base+"/health", nil, ""); code == 200 {
 			fmt.Printf("服务就绪 :%d，报告目录 %s\n", e.port, e.outDir)
 			return srv, nil

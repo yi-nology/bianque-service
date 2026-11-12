@@ -60,7 +60,7 @@ func freeAddr(t *testing.T) string {
 func startFakeIDP(t *testing.T, extra ...string) string {
 	t.Helper()
 	lastErr := ""
-	for attempt := 0; attempt < 3; attempt++ {
+	for range 3 {
 		addr := freeAddr(t)
 		port := addr[strings.LastIndex(addr, ":")+1:]
 		args := append([]string{port}, extra...)
@@ -419,7 +419,7 @@ func TestFakeIDPTokenIssuesAccessToken(t *testing.T) {
 	base := startFakeIDP(t, token)
 	form := url.Values{"grant_type": {"authorization_code"}, "code": {"fake-code"}}
 
-	for i := 0; i < 2; i++ {
+	for i := range 2 {
 		resp, body := postForm(t, base+"/token", form)
 		if resp.StatusCode != http.StatusOK {
 			t.Fatalf("第 %d 次兑换应 200: got %d body=%s", i+1, resp.StatusCode, body)

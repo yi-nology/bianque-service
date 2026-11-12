@@ -6,10 +6,12 @@
 package content
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
 	"math"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -753,7 +755,7 @@ func (s *MemorySvc) SearchTool() tool.BaseTool {
 					addHit(a, n*10-memoryImportanceRank[a.Importance])
 				}
 			}
-			sort.SliceStable(hits, func(i, j int) bool { return hits[i].rank > hits[j].rank })
+			slices.SortStableFunc(hits, func(a, b scored) int { return cmp.Compare(b.rank, a.rank) })
 			if len(hits) == 0 {
 				return "未检索到相关历史记忆。", nil
 			}
@@ -905,8 +907,8 @@ func (s *MemorySvc) llmSubjectPage(ctx context.Context, atoms []model.MemoryAtom
 func subjectPageFacts(atoms []model.MemoryAtom, limit int) string {
 	sorted := make([]model.MemoryAtom, len(atoms))
 	copy(sorted, atoms)
-	sort.SliceStable(sorted, func(i, j int) bool {
-		return memoryImportanceRank[sorted[i].Importance] < memoryImportanceRank[sorted[j].Importance]
+	slices.SortStableFunc(sorted, func(a, b model.MemoryAtom) int {
+		return cmp.Compare(memoryImportanceRank[a.Importance], memoryImportanceRank[b.Importance])
 	})
 	truncated := false
 	if limit > 0 && len(sorted) > limit {

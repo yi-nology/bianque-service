@@ -21,8 +21,9 @@ package agents
 
 import (
 	"fmt"
+	"maps"
 	"regexp"
-	"sort"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -343,9 +344,7 @@ func (n GraphNode) GraphNodeToStep() ChainStep {
 	var args map[string]any
 	if n.Args != nil {
 		args = make(map[string]any, len(n.Args))
-		for k, v := range n.Args {
-			args[k] = v
-		}
+		maps.Copy(args, n.Args)
 	}
 	return ChainStep{
 		Type:        n.GraphNodeType(),
@@ -599,7 +598,7 @@ func graphDepth(g *GraphDef) int {
 			queue = append(queue, id)
 		}
 	}
-	sort.Strings(queue) // 确定性（与 graphCycleNodes 同款）
+	slices.Sort(queue) // 确定性（与 graphCycleNodes 同款）
 	removed := 0
 	depth := 0
 	for len(queue) > 0 {
@@ -614,7 +613,7 @@ func graphDepth(g *GraphDef) int {
 				}
 			}
 		}
-		sort.Strings(next)
+		slices.Sort(next)
 		queue = next
 	}
 	if removed != len(indeg) {
@@ -680,11 +679,7 @@ func validateGraphCaseMerge(g *GraphDef, byID map[string]GraphNode) []string {
 		if len(gs) < 2 || reported[e.To] {
 			continue
 		}
-		keys := make([]string, 0, len(gs))
-		for k := range gs {
-			keys = append(keys, k)
-		}
-		sort.Strings(keys)
+		keys := slices.Sorted(maps.Keys(gs))
 		reported[e.To] = true
 		probs = append(probs, fmt.Sprintf(
 			"edges[%d](%s→%s): 不同 case 的出边汇入同一节点 %s（激活组 %s 与 %s）——"+
@@ -870,7 +865,7 @@ func graphCaseIDs(cases []GraphCase) []string {
 	for _, c := range cases {
 		out = append(out, c.ID)
 	}
-	sort.Strings(out)
+	slices.Sort(out)
 	return out
 }
 
@@ -894,7 +889,7 @@ func graphRoots(g *GraphDef, byID map[string]GraphNode) []string {
 			roots = append(roots, id)
 		}
 	}
-	sort.Strings(roots)
+	slices.Sort(roots)
 	return roots
 }
 
@@ -945,7 +940,7 @@ func graphCycleNodes(g *GraphDef) []string {
 			queue = append(queue, id)
 		}
 	}
-	sort.Strings(queue)
+	slices.Sort(queue)
 	seen := 0
 	for len(queue) > 0 {
 		cur := queue[0]
@@ -955,7 +950,7 @@ func graphCycleNodes(g *GraphDef) []string {
 			indeg[nxt]--
 			if indeg[nxt] == 0 {
 				queue = append(queue, nxt)
-				sort.Strings(queue)
+				slices.Sort(queue)
 			}
 		}
 	}
@@ -969,7 +964,7 @@ func graphCycleNodes(g *GraphDef) []string {
 			cyc = append(cyc, id)
 		}
 	}
-	sort.Strings(cyc)
+	slices.Sort(cyc)
 	return cyc
 }
 

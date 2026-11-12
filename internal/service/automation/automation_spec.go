@@ -6,6 +6,7 @@ import (
 	"context"
 	"fmt"
 	ekiterrors "github.com/oekit/pkg/errors"
+	"slices"
 	"strings"
 	"time"
 
@@ -114,10 +115,8 @@ func (s *AutomationSvc) validateCluster(ctx context.Context, cluster string) err
 	if err != nil {
 		return ekiterrors.NewBadRequestError("集群凭证校验失败，请重试")
 	}
-	for _, n := range names {
-		if n == cluster {
-			return nil
-		}
+	if slices.Contains(names, cluster) {
+		return nil
 	}
 	return ekiterrors.NewBadRequestError(fmt.Sprintf("cluster %q 不是启用中的 kubeconfig 凭证（「配置」页维护）", cluster))
 }

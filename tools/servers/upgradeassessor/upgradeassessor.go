@@ -10,11 +10,11 @@ package upgradeassessor
 
 import (
 	"context"
-
 	"git.enjoye.top/enjoydream/bianque/tools/platform"
 	"git.enjoye.top/enjoydream/bianque/tools/result"
 	"git.enjoye.top/enjoydream/bianque/tools/serverkit"
 	"git.enjoye.top/enjoydream/bianque/tools/sshx"
+	"maps"
 
 	"github.com/mark3labs/mcp-go/mcp"
 )
@@ -112,9 +112,7 @@ func invResult(inv map[string]string) string { return result.Marshal(inv) }
 // （system_type 在前；os_version 缺失时 DetectSystemType("") = "unknown"）。
 func deriveSystemType(inv map[string]string) map[string]string {
 	out := map[string]string{"system_type": platform.DetectSystemType(inv["os_version"])}
-	for k, v := range inv {
-		out[k] = v
-	}
+	maps.Copy(out, inv)
 	return out
 }
 

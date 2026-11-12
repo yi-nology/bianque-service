@@ -17,6 +17,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"time"
 
 	"gorm.io/gorm"
@@ -265,10 +266,8 @@ func AppendErasedUser(ctx context.Context, db *gorm.DB, username string) error {
 	if err != nil {
 		return err
 	}
-	for _, n := range names {
-		if n == username {
-			return nil
-		}
+	if slices.Contains(names, username) {
+		return nil
 	}
 	names = append(names, username)
 	buf, err := json.Marshal(names)

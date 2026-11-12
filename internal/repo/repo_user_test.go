@@ -34,7 +34,7 @@ func TestConsumeQuotaCAS(t *testing.T) {
 	ctx := context.Background()
 	day := "20260921"
 
-	for i := 0; i < 3; i++ {
+	for i := range 3 {
 		if ok, err := ConsumeQuota(ctx, db, "anon:c1", day, 3); err != nil || !ok {
 			t.Fatalf("第 %d 次扣减应成功: ok=%v err=%v", i+1, ok, err)
 		}
@@ -60,10 +60,8 @@ func TestConsumeQuotaCAS(t *testing.T) {
 	var mu sync.Mutex
 	won := 0
 	var wg sync.WaitGroup
-	for i := 0; i < workers; i++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+	for range workers {
+		wg.Go(func() {
 			ok, err := ConsumeQuota(ctx, db, "anon:race", day, limit)
 			if err != nil {
 				t.Errorf("并发扣减错误: %v", err)
@@ -73,7 +71,7 @@ func TestConsumeQuotaCAS(t *testing.T) {
 				won++
 				mu.Unlock()
 			}
-		}()
+		})
 	}
 	wg.Wait()
 	if won != limit {

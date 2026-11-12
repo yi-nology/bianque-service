@@ -29,12 +29,9 @@ func ParseStatLines(output string) []*KV {
 			continue
 		}
 		parts := strings.Split(line, "|")
-		n := len(parts)
-		if len(statFields) < n {
-			n = len(statFields)
-		}
+		n := min(len(statFields), len(parts))
 		row := NewKV()
-		for i := 0; i < n; i++ {
+		for i := range n {
 			row.Set(statFields[i], strings.TrimSpace(parts[i]))
 		}
 		rows = append(rows, row)

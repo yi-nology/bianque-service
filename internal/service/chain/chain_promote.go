@@ -8,11 +8,12 @@
 package chain
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
 	"regexp"
-	"sort"
+	"slices"
 	"strings"
 
 	"gopkg.in/yaml.v3"
@@ -167,7 +168,9 @@ func promoteStepEvents(ctx context.Context, db *gorm.DB, sessionID string) ([]pr
 	for _, e := range toolEvs {
 		out = append(out, promoteEvOf(e))
 	}
-	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
+	slices.SortFunc(out, func(a, b promoteEv) int {
+		return cmp.Compare(a.ID, b.ID)
+	})
 	return out, nil
 }
 

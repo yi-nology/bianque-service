@@ -43,14 +43,12 @@ func runN(t *testing.T, t_ tool.BaseTool, n int) {
 		t.Fatal("应为 InvokableTool")
 	}
 	var wg sync.WaitGroup
-	for i := 0; i < n; i++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+	for range n {
+		wg.Go(func() {
 			if _, err := it.InvokableRun(context.Background(), "{}"); err != nil {
 				t.Errorf("调用失败: %v", err)
 			}
-		}()
+		})
 	}
 	wg.Wait()
 }

@@ -10,10 +10,11 @@
 package intent
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"math"
-	"sort"
+	"slices"
 	"strings"
 	"time"
 
@@ -88,7 +89,9 @@ func (r *IntentRouter) semanticRoute(ctx context.Context, lower string, en func(
 			hits = append(hits, semScore{slug: e.slug, priority: e.priority, score: s})
 		}
 	}
-	sort.Slice(hits, func(i, j int) bool { return hits[i].score > hits[j].score })
+	slices.SortFunc(hits, func(a, b semScore) int {
+		return cmp.Compare(b.score, a.score)
+	})
 	explicitSlug, explicitKw, _ := longestDomainKeyword(r.table.Entries(), lower, en)
 	// 插拔闸门即时生效：最高分候选被禁时顺位取下一个启用条目（与 LLM 面构建期过滤不同——
 	// 语义面跨 SwapPlug 存活，闸门只能在判定时点执行）。
@@ -154,7 +157,9 @@ func (r *IntentRouter) SemanticConfusables(minScore float64) []SemanticConfusabl
 			}
 		}
 	}
-	sort.Slice(out, func(i, j int) bool { return out[i].Score > out[j].Score })
+	slices.SortFunc(out, func(a, b SemanticConfusable) int {
+		return cmp.Compare(b.Score, a.Score)
+	})
 	return out
 }
 

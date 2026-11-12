@@ -9,8 +9,9 @@ package agents
 import (
 	"fmt"
 	"io/fs"
+	"maps"
 	"path"
-	"sort"
+	"slices"
 	"strings"
 
 	"gopkg.in/yaml.v3"
@@ -97,7 +98,7 @@ func LoadMCPDecls(fsys fs.FS) (map[string]MCPDecl, []string, error) {
 			packs = append(packs, d.Name())
 		}
 	}
-	sort.Strings(packs)
+	slices.Sort(packs)
 	for _, p := range packs {
 		if err := adopt(path.Join(p, "mcp"), p, false); err != nil {
 			return nil, nil, err
@@ -114,9 +115,7 @@ func LoadMCPDecls(fsys fs.FS) (map[string]MCPDecl, []string, error) {
 // 带 FromPack 溯源——/health 与清单页可见、日志不噪音，激活后 FromPack 保留。
 func EffectiveMCPServers(servers map[string]conf.MCPServer, decls map[string]MCPDecl) map[string]conf.MCPServer {
 	out := make(map[string]conf.MCPServer, len(servers)+len(decls))
-	for name, s := range servers {
-		out[name] = s
-	}
+	maps.Copy(out, servers)
 	for name, d := range decls {
 		if _, exists := out[name]; exists {
 			continue // conf 覆盖包声明
@@ -146,9 +145,7 @@ type McpOverlay struct {
 // （包卸载后的残留行自然失活，不复活任何东西）。
 func ApplyMCPOverlay(servers map[string]conf.MCPServer, overlay map[string]McpOverlay) map[string]conf.MCPServer {
 	out := make(map[string]conf.MCPServer, len(servers))
-	for name, s := range servers {
-		out[name] = s
-	}
+	maps.Copy(out, servers)
 	for name, o := range overlay {
 		s, ok := out[name]
 		if !ok {

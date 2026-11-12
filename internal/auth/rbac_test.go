@@ -9,6 +9,7 @@
 package auth
 
 import (
+	"slices"
 	"testing"
 
 	"github.com/golang-jwt/jwt/v4"
@@ -18,11 +19,8 @@ import (
 func writePermsOf(role string) []Permission {
 	var out []Permission
 	for _, p := range PermissionsOf(role) {
-		for _, w := range writePermissions {
-			if p == w {
-				out = append(out, p)
-				break
-			}
+		if slices.Contains(writePermissions, p) {
+			out = append(out, p)
 		}
 	}
 	return out

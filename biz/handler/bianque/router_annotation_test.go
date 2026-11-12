@@ -20,7 +20,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"sort"
+	"slices"
 	"strings"
 	"testing"
 
@@ -115,8 +115,8 @@ func TestRouterAnnotationsMatchRuntimeRoutes(t *testing.T) {
 		}
 	}
 	if len(orphan) > 0 || len(missing) > 0 {
-		sort.Strings(orphan)
-		sort.Strings(missing)
+		slices.Sort(orphan)
+		slices.Sort(missing)
 		t.Errorf("路由注解面漂移：\n  注解指向的路由不存在（照注解调用必然 404）%v\n  运行时已注册但缺 @router 注解%v",
 			orphan, missing)
 	}

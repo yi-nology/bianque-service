@@ -4,9 +4,10 @@
 package overview
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
-	"sort"
+	"slices"
 	"strings"
 	"time"
 
@@ -100,7 +101,7 @@ func (s *OverviewSvc) latencyStats(ctx context.Context, since time.Time, creator
 	if len(samples) == 0 {
 		return &OverviewLatency{}
 	}
-	sort.Slice(samples, func(i, j int) bool { return samples[i] < samples[j] })
+	slices.Sort(samples)
 	return &OverviewLatency{
 		P50MS:   percentile(samples, 50),
 		P95MS:   percentile(samples, 95),
@@ -113,13 +114,7 @@ func percentile(sorted []int64, p int) int64 {
 	if len(sorted) == 0 {
 		return 0
 	}
-	idx := (p*len(sorted) + 99) / 100
-	if idx < 1 {
-		idx = 1
-	}
-	if idx > len(sorted) {
-		idx = len(sorted)
-	}
+	idx := min(max((p*len(sorted)+99)/100, 1), len(sorted))
 	return sorted[idx-1]
 }
 
@@ -187,7 +182,7 @@ func (s *OverviewSvc) failureStats(ctx context.Context, since time.Time, daily [
 	for k, n := range counts {
 		buckets = append(buckets, OverviewFailureBucket{Key: k, N: n})
 	}
-	sort.Slice(buckets, func(i, j int) bool { return buckets[i].N > buckets[j].N })
+	slices.SortFunc(buckets, func(a, b OverviewFailureBucket) int { return cmp.Compare(b.N, a.N) })
 	out := &OverviewFailures{Total: total, Buckets: buckets,
 		Daily: make([]OverviewFailureDaily, 0, len(daily))}
 	for _, t := range daily {
@@ -291,11 +286,11 @@ func (s *OverviewSvc) routeStats(ctx context.Context, since time.Time, creator s
 	for k, n := range bySource {
 		out.Sources = append(out.Sources, OverviewRouteSource{Source: k, N: n})
 	}
-	sort.Slice(out.Sources, func(i, j int) bool {
-		if out.Sources[i].N != out.Sources[j].N {
-			return out.Sources[i].N > out.Sources[j].N
+	slices.SortFunc(out.Sources, func(a, b OverviewRouteSource) int {
+		if a.N != b.N {
+			return cmp.Compare(b.N, a.N)
 		}
-		return out.Sources[i].Source < out.Sources[j].Source // 同分键字典序（聚合确定性）
+		return cmp.Compare(a.Source, b.Source) // 同分键字典序（聚合确定性）
 	})
 	if len(out.Sources) > 6 {
 		out.Sources = out.Sources[:6]

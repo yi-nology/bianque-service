@@ -84,7 +84,7 @@ func TestInviteListLimitClamp(t *testing.T) {
 	db := openUserSvcDBFull(t)
 	ctx := context.Background()
 	svc := NewUserSvc(db, time.Hour)
-	for i := 0; i < 60; i++ {
+	for range 60 {
 		if _, err := svc.CreateInvite(ctx, "boss"); err != nil {
 			t.Fatal(err)
 		}
@@ -195,7 +195,7 @@ func TestMeAnonymousRemaining(t *testing.T) {
 		t.Fatalf("剩余应取两层较小值 3: %+v err=%v", info, err)
 	}
 	// IP 层用满 3 次（第 4 次起被 IP 层拒）。
-	for i := 0; i < 3; i++ {
+	for i := range 3 {
 		if err := svc.CheckQuestionQuota(ctx, Viewer{Identity: "anon:c2", Role: bianqueauth.RoleAnonymous, IP: "7.7.7.7"}); err != nil {
 			t.Fatalf("第 %d 问不应限: %v", i+1, err)
 		}

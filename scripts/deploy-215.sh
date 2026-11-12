@@ -35,10 +35,20 @@ JUMP="${BQ_DEPLOY_JUMP:-}"
 # ⇒ 缺省抬到 40：**显式 -o ConnectTimeout 会盖掉 ~/.ssh/config 里的同名项**，
 #   这里给的值就是最终生效值（给 15 就等于主动踩「慢握手=宕机」那个坑）。
 CONN_TIMEOUT="${BQ_DEPLOY_CONNECT_TIMEOUT:-40}"
+# ⭐ SSH 保活（2026-11-12 实弹）：本机→215 走 tailnet DERP 中继，链路**突发型**——
+# 实测速率在 46KB/s ↔ 1.8MB/s 之间反复塌陷；空闲/停滞期若没有保活包，中间设备会
+# 静默丢掉这条 TCP ⇒ rsync 侧表现为「server not responding」。
+# ⇒ 显式开保活（间隔/次数都可配），让「链路活着但慢」与「链路死了」可区分。
+KEEPALIVE="-o ServerAliveInterval=${BQ_DEPLOY_KEEPALIVE_INTERVAL:-30} -o ServerAliveCountMax=${BQ_DEPLOY_KEEPALIVE_COUNT:-60}"
+# ⭐ rsync 的 I/O 超时（2026-11-12 实弹）：openrsync 默认 I/O 超时远小于本链路的
+# 实际传输耗时（116MB 二进制在本链路上实测需数十分钟，注释里早有「裸传 109MB
+# 用了 37 分钟」的旧记录）⇒ 默认超时必然击穿，实弹报「Timeout, server not
+# responding」并中断。⇒ 显式抬到 3600s（可用环境变量调）。
+RSYNC_TIMEOUT="${BQ_DEPLOY_RSYNC_TIMEOUT:-3600}"
 if [ -n "${JUMP}" ]; then
-  SSH="ssh -o ProxyJump=${JUMP} -o ConnectTimeout=${CONN_TIMEOUT} ${REMOTE}"
+  SSH="ssh -o ProxyJump=${JUMP} -o ConnectTimeout=${CONN_TIMEOUT} ${KEEPALIVE} ${REMOTE}"
   # RSYNC_RSH 环境变量携带 ssh 参数（-e 拼多参数会被 rsync 当源路径，实弹在案）
-  export RSYNC_RSH="ssh -o ProxyJump=${JUMP} -o ConnectTimeout=${CONN_TIMEOUT}"
+  export RSYNC_RSH="ssh -o ProxyJump=${JUMP} -o ConnectTimeout=${CONN_TIMEOUT} ${KEEPALIVE}"
   echo "── 跳板：${JUMP}（连接超时 ${CONN_TIMEOUT}s）"
 else
   # ⚠️ 缺省**不要**再传 `-o ProxyJump=none`（2026-10-29 实弹修正）：
@@ -46,9 +56,9 @@ else
   #   必 Connection refused（脚本原本的「缺省=直连」在本机视角根本不成立）。
   #   改成让 ssh 自己读 config（config 的 `Host 215 10.44.129.215` 块已配子网
   #   路由器跳板），并把**实际生效**的跳板打出来排障。
-  SSH="ssh -o ConnectTimeout=${CONN_TIMEOUT} ${REMOTE}"
+  SSH="ssh -o ConnectTimeout=${CONN_TIMEOUT} ${KEEPALIVE} ${REMOTE}"
   # RSYNC_RSH 环境变量携带 ssh 参数（-e 拼多参数会被 rsync 当源路径，实弹在案）
-  export RSYNC_RSH="ssh -o ConnectTimeout=${CONN_TIMEOUT}"
+  export RSYNC_RSH="ssh -o ConnectTimeout=${CONN_TIMEOUT} ${KEEPALIVE}"
     # NOTE two traps in this line (2026-11-09 live: the gate stub run made the script exit 255 with ZERO output):
   #   (1) awk with exit is a hit-and-exit consumer => it can SIGPIPE(141) the upstream ssh
   #       => under pipefail the whole pipeline fails => set -e kills the script SILENTLY (no output).
@@ -218,8 +228,25 @@ RUNTIME_DOCKERFILE="deploy/compose/Dockerfile"
 RUNTIME_COMPOSE="deploy/compose/docker-compose.yml"
 
 echo "── 交叉编译（内嵌控制台 + tools）"
-make release-standalone >/dev/null
-[ -x "$TOOLS_BIN" ] || make -C tools cross >/dev/null
+# ⚠️ **可跳过重建**（BQ_DEPLOY_SKIP_BUILD=1，2026-11-12 实弹）：release-standalone 的
+#   ldflags 里嵌了 BuildTime（`date -u`）⇒ **每次重建字节都不同** ⇒ 内容判等（sha256）
+#   永远判「非同版」⇒ 116MB 每次全量重传（本链路只有几十 KB/s ⇒ 要几十分钟）。
+#   ⇒ 需要「同一 commit 重发」时，跳过重建 + 内容判等才真能免传（产物必须就是该
+#   commit 构建出来的——用前请核对 sha256）。
+if [ "${BQ_DEPLOY_SKIP_BUILD:-0}" = "1" ]; then
+  echo "  BQ_DEPLOY_SKIP_BUILD=1 ⇒ 沿用现有产物（不重建）"
+  [ -x "$REL_BIN" ] || { echo "  ✗ 缺少产物 ${REL_BIN}" >&2; exit 1; }
+  [ -x "$TOOLS_BIN" ] || { echo "  ✗ 缺少产物 ${TOOLS_BIN}" >&2; exit 1; }
+else
+  make release-standalone >/dev/null
+  # ⚠️ tools 产物**存在不等于最新**（2026-11-12 实弹）：原判定「缺了才建」会把
+  #   **陈旧**产物发上生产（tools/ 源码在批次 562 改过模块路径，而产物还是 11-07 的）。
+  #   ⇒ 改成「产物比源码旧就重建」。
+  if [ ! -x "$TOOLS_BIN" ] || [ -n "$(find tools -type f -newer "$TOOLS_BIN" -name '*.go' -print -quit 2>/dev/null)" ]; then
+    echo "  tools 产物缺失或早于源码 ⇒ 重建"
+    make -C tools cross >/dev/null
+  fi
+fi
 
 # 装配面（纯函数，与门禁同源）：缺件即点名退出，不留 cryptic 的 cp 报错。
 # shellcheck source=scripts/lib/deploy-context.sh
@@ -258,6 +285,43 @@ done | sort -u | while read -r base; do
   echo "  ${base}: 保留最新 ${BAK_KEEP} 份，清掉 $((n - BAK_KEEP)) 份"
 done
 REMOTE_PRUNE
+
+# ── 同版判等（**内容**口径，2026-11-12 实弹）──
+# 脚本每次都重建 ⇒ 二进制 mtime 必变 ⇒ rsync 的 quick check（size+mtime）永远判
+# 「不同」⇒ 116MB 每次全量重传；而本链路实测只有几十 KB/s ⇒ 单次要几十分钟
+# （脚本里早有「裸传 109MB 用了 37 分钟」的旧记录）。
+# ⇒ 改成**内容判等**：远端 sha256 == 本地 sha256 ⇒ 跳过传输。
+#    ⭐ 远端在**服务器本地**算哈希、只回传 32 字节 ⇒ 不占链路（关键：不能把整份
+#    文件拉回本地算哈希，那比重传还慢）。
+# ── 传输后**逐字节校验**（2026-11-12 实弹补）──
+# ⚠️ rsync 退出码 0 **不等于**内容正确：openrsync 的 --partial 路径会产出「尺寸对、
+#   内容错」的文件（见 rsync 调用处的注释）。⇒ 传输后必须核对 sha256，不符即中止
+#   ——**绝不能**带着坏二进制去 compose build（那会把坏产物推到生产）。
+verify_transferred() {
+  local local_file="$1" remote_file="$2"
+  local lh rh
+  lh="$(sha256sum "${local_file}" 2>/dev/null | cut -d' ' -f1)"
+  rh="$($SSH "sha256sum ${remote_file} 2>/dev/null | cut -d' ' -f1" 2>/dev/null | tr -d '\r')"
+  if [ "${lh}" != "${rh}" ]; then
+    echo "  ✗ 传输后校验不符（local=${lh:0:12}… remote=${rh:0:12}…）⇒ 中止发版（不带坏产物进生产）" >&2
+    return 1
+  fi
+  echo "  传输后校验通过（sha256 一致）"
+  return 0
+}
+
+same_version_skip() {
+  local local_file="$1" remote_file="$2"
+  local lh rh
+  lh="$(sha256sum "${local_file}" 2>/dev/null | cut -d' ' -f1)"
+  rh="$($SSH "sha256sum ${remote_file} 2>/dev/null | cut -d' ' -f1" 2>/dev/null | tr -d '\r')"
+  if [ -n "${lh}" ] && [ "${lh}" = "${rh}" ]; then
+    echo "  同版跳过传输（sha256 一致）：${remote_file}"
+    return 0
+  fi
+  echo "  非同版（local=${lh:0:12}… remote=${rh:0:12}…）⇒ 走传输"
+  return 1
+}
 
 if [ "${MODE}" = "image" ]; then
   echo "── 拼装产物上下文 + buildx（${RUNTIME_DOCKERFILE}，tag: bianque:${VER}）"
@@ -331,11 +395,23 @@ else
   # 传输吃掉。
   #
   # ⭐ 为什么用 `rsync -z` 而不是「先 gzip 再传」：gzip 方案每次都**全量**传 .gz
-  # （约 35 MB），而 `rsync -z` 压的是**线上的 delta 流**——既有 rsync 的增量语义
-  # （二进制已同版时几乎不传），又有压缩 ⇒ 冷传与热传都快。
-  # （增量 + 压缩 + 原子替换：rsync 本来就是先写临时文件再改名。）
-  rsync -z "$REL_BIN" "$REMOTE:${DIR}/bianque-linux-amd64"
-  rsync -z "$TOOLS_BIN" "$REMOTE:${DIR}/bianque-tools-linux-amd64"
+  # （约 35 MB），而 `rsync -z` 压的是**线上的 delta 流**——既压缩又保留 rsync 的
+  # 原子替换语义（先写临时文件再改名）。
+  # ⚠️ **更正（原注释说「二进制已同版时几乎不传」——实为假）**：rsync 的 quick check
+  #   比的是 size + mtime，而脚本每次都重建 ⇒ mtime 必变 ⇒ **每次都全量重传**。
+  #   「同版不传」这件事由上面的**内容判等（sha256）**真做，不是靠 rsync 的增量语义。
+  # ⚠️ **不要用 --partial**（2026-11-12 实弹踩坑）：rsync 中断后留下**半截目标文件**，
+  #   重试时 openrsync 会拿这份半截文件做 delta 重建（它假定目标与源等长、按块原地
+  #   打补丁）⇒ 拼出来的文件**尺寸对但内容错**（实测 12169376 字节全对、sha256 不对）。
+  #   ⇒ 宁可整块重传，也不用 --partial。
+  # ⭐ -t（保时间戳）：让远端 mtime = 构建时刻（不是「传输时刻」）⇒ 远端文件的时间戳
+  #   有意义（排查时能看出是哪个 build）。⚠️ 但它**不会**带来「同版免传」——ldflags 里
+  #   嵌了 BuildTime ⇒ 每次重建字节都不同 ⇒ 免传靠上面的**内容判等（sha256）**。
+  # ⭐ --timeout：默认 I/O 超时对本链路必然击穿（见 RSYNC_TIMEOUT 处注释）。
+  same_version_skip "$REL_BIN" "${DIR}/bianque-linux-amd64" \
+    || { rsync -z -t --timeout="${RSYNC_TIMEOUT}" "$REL_BIN" "$REMOTE:${DIR}/bianque-linux-amd64" && verify_transferred "$REL_BIN" "${DIR}/bianque-linux-amd64"; }
+  same_version_skip "$TOOLS_BIN" "${DIR}/bianque-tools-linux-amd64" \
+    || { rsync -z -t --timeout="${RSYNC_TIMEOUT}" "$TOOLS_BIN" "$REMOTE:${DIR}/bianque-tools-linux-amd64" && verify_transferred "$TOOLS_BIN" "${DIR}/bianque-tools-linux-amd64"; }
   # 运行时定义同步（批次三百八十七实弹修复）：215 上构建用的 Dockerfile 与 compose
   # 必须来自仓库 —— 否则仓库侧的基镜像钉版、healthcheck 探针（/readyz）、curl 依赖面
   # 对生产全是**空操作**（215 上曾是手工副本：compose 探针还指着 /health 深检）。

@@ -57,7 +57,7 @@ func TestListEventsGtID(t *testing.T) {
 	db, ctx := repoFixture(t)
 	base := time.Now()
 	var ids []uint64
-	for i := 0; i < 3; i++ {
+	for i := range 3 {
 		e := seedEvent(t, db, "s1", "a", base.Add(time.Duration(i)*time.Second))
 		ids = append(ids, e.ID)
 	}
@@ -92,7 +92,7 @@ func TestListEventsByTypeTakesNewestReversed(t *testing.T) {
 	db, ctx := repoFixture(t)
 	base := time.Now()
 	var ids []uint64
-	for i := 0; i < 5; i++ {
+	for i := range 5 {
 		e := seedEvent(t, db, "s1", "user_input", base.Add(time.Duration(i)*time.Second))
 		ids = append(ids, e.ID)
 	}

@@ -1,6 +1,7 @@
 package flow
 
 import (
+	"slices"
 	"strings"
 	"testing"
 
@@ -50,13 +51,7 @@ func TestVarKeysMatchExecutorWrites(t *testing.T) {
 		"output.has_exec_advice",
 	}
 	for _, k := range written {
-		found := false
-		for _, listed := range agents.GraphVarKeys[agents.GraphNodeAgent] {
-			if listed == k {
-				found = true
-				break
-			}
-		}
+		found := slices.Contains(agents.GraphVarKeys[agents.GraphNodeAgent], k)
 		if !found {
 			t.Fatalf("执行面写了 %q，但键表没列（用户选不到这个键）", k)
 		}

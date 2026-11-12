@@ -27,7 +27,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"os/exec"
-	"sort"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -214,7 +214,7 @@ func TestMainToolsListPrintsToolNames(t *testing.T) {
 	if err := json.Unmarshal([]byte(out), &names); err != nil {
 		t.Fatalf("输出应是 JSON 字符串数组: %v（原文 %q）", err, out)
 	}
-	sort.Strings(names)
+	slices.Sort(names)
 	want := []string{"echo", "empty", "image"}
 	if len(names) != len(want) {
 		t.Fatalf("工具名清单应含 %v，得 %v", want, names)

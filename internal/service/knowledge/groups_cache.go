@@ -28,9 +28,10 @@
 package knowledge
 
 import (
+	"cmp"
 	"os"
 	"path/filepath"
-	"sort"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -152,11 +153,11 @@ func ListDocsCached(dir string) []DocEntry {
 	groupsCache.mu.Unlock()
 
 	docs := ListDocs(dir)
-	sort.Slice(docs, func(i, j int) bool {
-		if docs[i].UpdatedAt != docs[j].UpdatedAt {
-			return docs[i].UpdatedAt > docs[j].UpdatedAt
+	slices.SortFunc(docs, func(a, b DocEntry) int {
+		if a.UpdatedAt != b.UpdatedAt {
+			return cmp.Compare(b.UpdatedAt, a.UpdatedAt)
 		}
-		return docs[i].Path < docs[j].Path
+		return cmp.Compare(a.Path, b.Path)
 	})
 
 	groupsCache.mu.Lock()

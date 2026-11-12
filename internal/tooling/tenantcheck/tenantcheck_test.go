@@ -1,10 +1,11 @@
 package tenantcheck
 
 import (
+	"maps"
 	"os"
 	"path"
 	"path/filepath"
-	"sort"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -54,11 +55,7 @@ func writeStubSurfaces(t *testing.T, root string) {
 	for _, s := range sharedSurfaces {
 		byDir[s.Dir] = append(byDir[s.Dir], s.Name)
 	}
-	dirs := make([]string, 0, len(byDir))
-	for d := range byDir {
-		dirs = append(dirs, d)
-	}
-	sort.Strings(dirs)
+	dirs := slices.Sorted(maps.Keys(byDir))
 	for _, dir := range dirs {
 		var b strings.Builder
 		b.WriteString("package " + path.Base(dir) + "\n\n")
@@ -90,12 +87,7 @@ func rulesOf(rep Report) []string {
 }
 
 func hasRule(rep Report, rule string) bool {
-	for _, r := range rulesOf(rep) {
-		if r == rule {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(rulesOf(rep), rule)
 }
 
 // TestCheckFlagsMissingEvidence 漏拼即红：租户读面既无共享判定面、也无 team_id

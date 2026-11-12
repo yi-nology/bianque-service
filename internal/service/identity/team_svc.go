@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -453,12 +454,7 @@ func (s *TeamSvc) IsOwner(ctx context.Context, teamSlug, username string) bool {
 	if err != nil {
 		return false
 	}
-	for _, o := range owners {
-		if o == username {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(owners, username)
 }
 
 // Owners 团队长名清单（member 行 role=owner ∪ CreatedBy 兜底，去重）。

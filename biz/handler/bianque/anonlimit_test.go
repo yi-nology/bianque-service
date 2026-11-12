@@ -30,7 +30,7 @@ func TestAnonIPRateGuard(t *testing.T) {
 	defer func() { deps.TrustedProxies = nil }()
 
 	h := AnonIPRateGuard(3)
-	for i := 0; i < 3; i++ {
+	for i := range 3 {
 		if got := runGuard(t, h, "/api/v1/shares/tok", "1.1.1.1"); got != 200 {
 			t.Fatalf("阈值内第 %d 次应放行, got %d", i+1, got)
 		}

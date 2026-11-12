@@ -62,6 +62,7 @@
 package guardcheck
 
 import (
+	"cmp"
 	"flag"
 	"fmt"
 	"go/ast"
@@ -72,7 +73,7 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
-	"sort"
+	"slices"
 	"strings"
 
 	"gopkg.in/yaml.v3"
@@ -157,14 +158,14 @@ func Check(root string) (Report, error) {
 		return rep, err
 	}
 
-	sort.Slice(rep.Violations, func(i, j int) bool {
-		if rep.Violations[i].File != rep.Violations[j].File {
-			return rep.Violations[i].File < rep.Violations[j].File
+	slices.SortFunc(rep.Violations, func(a, b Violation) int {
+		if a.File != b.File {
+			return cmp.Compare(a.File, b.File)
 		}
-		if rep.Violations[i].Line != rep.Violations[j].Line {
-			return rep.Violations[i].Line < rep.Violations[j].Line
+		if a.Line != b.Line {
+			return cmp.Compare(a.Line, b.Line)
 		}
-		return rep.Violations[i].Rule < rep.Violations[j].Rule
+		return cmp.Compare(a.Rule, b.Rule)
 	})
 	return rep, nil
 }
@@ -504,7 +505,7 @@ func analyzeLocks(fn *ast.FuncDecl, recvName string, mutexFields map[string]bool
 		evs = append(evs, ev{fn.Body.End(), "unlock", mi.lockField})
 	}
 
-	sort.Slice(evs, func(i, j int) bool { return evs[i].pos < evs[j].pos })
+	slices.SortFunc(evs, func(a, b ev) int { return cmp.Compare(a.pos, b.pos) })
 	depth := 0
 	for _, e := range evs {
 		switch e.kind {
@@ -616,7 +617,7 @@ func checkLockCallback(files []parsedFile, rep *Report) {
 			if len(heldSeams) == 0 {
 				continue
 			}
-			sort.Strings(heldSeams)
+			slices.Sort(heldSeams)
 			rep.Scanned[RuleLockCallback]++
 			if _, ok := declTag(fn, pf.file, TagLockCallback); ok {
 				continue
@@ -892,7 +893,7 @@ func runbookFiles(root string) ([]string, error) {
 			out = append(out, "docs/"+name)
 		}
 	}
-	sort.Strings(out)
+	slices.Sort(out)
 	return out, nil
 }
 
@@ -928,7 +929,7 @@ func chainSpecFiles(root string) ([]string, error) {
 		}
 		return nil
 	})
-	sort.Strings(out)
+	slices.Sort(out)
 	return out, err
 }
 
@@ -1005,7 +1006,7 @@ func sortedKeys(m map[string]bool) []string {
 	for k := range m {
 		out = append(out, k)
 	}
-	sort.Strings(out)
+	slices.Sort(out)
 	return out
 }
 

@@ -5,6 +5,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -13,7 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"sort"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -1211,7 +1212,9 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 			}
 			out = append(out, scheduler.ChainRoute{Slug: slug, Desc: desc, Priority: cd.RoutePriority})
 		}
-		sort.Slice(out, func(i, j int) bool { return out[i].Slug < out[j].Slug })
+		slices.SortFunc(out, func(a, b scheduler.ChainRoute) int {
+			return cmp.Compare(a.Slug, b.Slug)
+		})
 		return out
 	})
 

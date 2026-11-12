@@ -5,6 +5,7 @@ package jx
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"os"
 	"strconv"
 	"strings"
@@ -209,9 +210,7 @@ func cmdBody() int {
 	obj := map[string]any{"entry": entry, "input": input, "host": host}
 	if extra != "" {
 		merged := map[string]any{}
-		for k, v := range obj {
-			merged[k] = v
-		}
+		maps.Copy(merged, obj)
 		if err := json.Unmarshal([]byte("{"+extra+"}"), &merged); err != nil {
 			return die("extra 段非法: %v", err)
 		}

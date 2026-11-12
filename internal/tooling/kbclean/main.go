@@ -23,7 +23,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"sort"
+	"slices"
 	"strings"
 	"time"
 
@@ -128,7 +128,7 @@ func Main(args []string) int {
 	for name := range files {
 		names = append(names, name)
 	}
-	sort.Strings(names)
+	slices.Sort(names)
 	for _, name := range names {
 		fmt.Printf("  %-6s %s\n", files[name], name)
 	}
@@ -198,12 +198,20 @@ func dedupeFlow(kbDir string, keepN int, apply bool, milvusAddr, collection stri
 			continue
 		}
 		overGroups++
-		sort.Slice(es, func(i, j int) bool { return es[i].mod.After(es[j].mod) })
+		slices.SortFunc(es, func(a, b entry) int {
+			if a.mod.After(b.mod) {
+				return -1
+			}
+			if a.mod.Before(b.mod) {
+				return 1
+			}
+			return 0
+		})
 		for _, e := range es[keepN:] {
 			del = append(del, "cases/"+e.name)
 		}
 	}
-	sort.Strings(del)
+	slices.Sort(del)
 	fmt.Printf("知识库 %s/cases：%d 文件 / %d 组；超限组 %d（keep=%d），将清理 %d 份重复\n",
 		kbDir, total, len(groups), overGroups, keepN, len(del))
 	for _, n := range del {
@@ -337,10 +345,7 @@ func milvusPurge(addr, collection string, files []string) error {
 	const chunk = 500
 	ok := 0
 	for start := 0; start < len(files); start += chunk {
-		end := start + chunk
-		if end > len(files) {
-			end = len(files)
-		}
+		end := min(start+chunk, len(files))
 		quoted := make([]string, 0, end-start)
 		for _, f := range files[start:end] {
 			quoted = append(quoted, `"`+strings.ReplaceAll(f, `"`, `\"`)+`"`)

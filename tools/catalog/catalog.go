@@ -16,7 +16,7 @@ package catalog
 import (
 	"fmt"
 	"os"
-	"sort"
+	"slices"
 	"strings"
 
 	"git.enjoye.top/enjoydream/bianque/tools/serverkit"
@@ -171,6 +171,6 @@ func Names() []string {
 	for _, s := range all {
 		out = append(out, s.Name)
 	}
-	sort.Strings(out)
+	slices.Sort(out)
 	return out
 }

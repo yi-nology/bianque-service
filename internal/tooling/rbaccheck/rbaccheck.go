@@ -35,6 +35,7 @@
 package rbaccheck
 
 import (
+	"cmp"
 	"flag"
 	"fmt"
 	"go/ast"
@@ -42,7 +43,7 @@ import (
 	"go/token"
 	"os"
 	"path/filepath"
-	"sort"
+	"slices"
 	"strings"
 
 	"git.enjoye.top/enjoydream/bianque/internal/auth"
@@ -220,11 +221,11 @@ func Check(root string) (Report, error) {
 	}
 	rep.Violations = append(rep.Violations, team...)
 
-	sort.Slice(rep.Violations, func(i, j int) bool {
-		if rep.Violations[i].File != rep.Violations[j].File {
-			return rep.Violations[i].File < rep.Violations[j].File
+	slices.SortFunc(rep.Violations, func(a, b Violation) int {
+		if a.File != b.File {
+			return cmp.Compare(a.File, b.File)
 		}
-		return rep.Violations[i].Line < rep.Violations[j].Line
+		return cmp.Compare(a.Line, b.Line)
 	})
 	return rep, nil
 }
@@ -255,13 +256,7 @@ func checkMatrixSemantics() []Violation {
 		}
 	}
 	for r := range snap {
-		known := false
-		for _, k := range roles {
-			if r == k {
-				known = true
-				break
-			}
-		}
+		known := slices.Contains(roles, r)
 		if !known {
 			out = append(out, Violation{File: matrixFile, Rule: RuleVocabDrift,
 				Msg: fmt.Sprintf("矩阵含词表外角色 %q（角色常量与矩阵漂移）", r)})

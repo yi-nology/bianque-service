@@ -27,8 +27,10 @@
 package resourcegraph
 
 import (
+	"cmp"
 	"context"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -201,11 +203,11 @@ func (s *Svc) Build(ctx context.Context, creator string, days int) (*Graph, erro
 	for _, e := range edgeIdx {
 		g.Edges = append(g.Edges, *e)
 	}
-	sort.SliceStable(g.Edges, func(i, j int) bool {
-		if g.Edges[i].From != g.Edges[j].From {
-			return g.Edges[i].From < g.Edges[j].From
+	slices.SortStableFunc(g.Edges, func(a, b Edge) int {
+		if a.From != b.From {
+			return cmp.Compare(a.From, b.From)
 		}
-		return g.Edges[i].To < g.Edges[j].To
+		return cmp.Compare(a.To, b.To)
 	})
 	for _, n := range g.Nodes {
 		if n.Kind == KindHost || n.Kind == KindCluster {

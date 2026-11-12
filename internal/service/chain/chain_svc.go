@@ -7,10 +7,12 @@ package chain
 // 校验两源同法（包链 chain.yaml 与模板共用 agents.ValidateChainSteps）。
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
-	"sort"
+	"maps"
+	"slices"
 	"strings"
 	"time"
 
@@ -401,7 +403,9 @@ func (s *ChainSvc) List(ctx context.Context, v identity.Viewer) ([]model.ChainTe
 			CreatedAt: now, UpdatedAt: now,
 		})
 	}
-	sort.Slice(custom, func(i, j int) bool { return custom[i].Slug < custom[j].Slug })
+	slices.SortFunc(custom, func(a, b model.ChainTemplate) int {
+		return cmp.Compare(a.Slug, b.Slug)
+	})
 	return custom, nil
 }
 
@@ -741,9 +745,7 @@ func (s *ChainSvc) warnf(format string, args ...any) {
 // §3 与 automation emitAudit 同款收敛修复。
 func (s *ChainSvc) emitAudit(ctx context.Context, typ string, t *model.ChainTemplate, extra map[string]any) {
 	payload := map[string]any{"id": t.ID, "slug": t.Slug, "name": t.Name, "enabled": t.Enabled}
-	for k, v := range extra {
-		payload[k] = v
-	}
+	maps.Copy(payload, extra)
 	common.PublishEvent(s.db, s.bus, "", "", nil, typ, "info", payload, func(err error) {
 		s.warnf("链模板审计落库失败: type=%s slug=%s err=%v", typ, t.Slug, err)
 	})

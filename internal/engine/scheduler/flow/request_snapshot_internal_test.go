@@ -58,7 +58,7 @@ func TestRequestSnapshotSinkGateAndPrune(t *testing.T) {
 	}
 
 	// 写侧会话保留修剪：超量写后钳在 repo 侧保留上限（16 份）。
-	for i := 0; i < 25; i++ {
+	for range 25 {
 		sink("S", "Q")
 	}
 	rows, _ = repo.ListRequestSnapshots(ctx, db, "s1", 0)

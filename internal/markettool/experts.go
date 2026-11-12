@@ -7,11 +7,12 @@ package markettool
 // packExperts 同时是 install --expert-all 的展开源（同一套枚举=所见即所装）。
 
 import (
+	"cmp"
 	"flag"
 	"fmt"
 	"os"
 	"path/filepath"
-	"sort"
+	"slices"
 	"strings"
 
 	"gopkg.in/yaml.v3"
@@ -153,7 +154,9 @@ func packExperts(packDir string) ([]expertSummary, error) {
 		sum.Analyzers = agent.Slug != "" && analyzerSlugs[agent.Slug]
 		out = append(out, sum)
 	}
-	sort.Slice(out, func(i, j int) bool { return out[i].Dir < out[j].Dir })
+	slices.SortFunc(out, func(a, b expertSummary) int {
+		return cmp.Compare(a.Dir, b.Dir)
+	})
 	return out, nil
 }
 

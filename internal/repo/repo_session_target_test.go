@@ -184,7 +184,7 @@ func TestTransitionSessionTargetCASAndColumnWrites(t *testing.T) {
 func TestListEventsByTypeGt(t *testing.T) {
 	db, ctx := repoFixture(t)
 	var ids []uint64
-	for i := 0; i < 3; i++ {
+	for range 3 {
 		e := &model.Event{Type: "cancel_requested", Payload: MustPayload(nil)}
 		if err := db.Create(e).Error; err != nil {
 			t.Fatal(err)

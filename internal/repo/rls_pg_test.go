@@ -23,6 +23,7 @@ package repo_test
 import (
 	"context"
 	"fmt"
+	"maps"
 	"net/url"
 	"strings"
 	"testing"
@@ -48,8 +49,8 @@ const (
 //
 // 症状像「授权丢了」（PG 对无权访问的表也报 does not exist），但真因是**对象没建**
 // ⇒ 排查方向容易被带偏。**清单缺项 = 注册表与探针脱节**，不是权限问题。
-func rlsProbeModels() []interface{} {
-	return []interface{}{
+func rlsProbeModels() []any {
+	return []any{
 		&model.Session{}, &model.MemoryAtom{}, &model.MemorySubjectPage{},
 		&model.ChainTemplate{}, &model.EvalSet{},
 		&model.AlertRoute{}, &model.WebhookSource{}, &model.Automation{},
@@ -153,7 +154,7 @@ func rlsSessionIDs(t *testing.T, ctx context.Context, db *gorm.DB) []string {
 }
 
 // rlsInsertAs 以指定身份在租户上下文里插入一行。
-func rlsInsertAs(t *testing.T, ctx context.Context, db *gorm.DB, who string, row interface{}) error {
+func rlsInsertAs(t *testing.T, ctx context.Context, db *gorm.DB, who string, row any) error {
 	t.Helper()
 	return repo.InTenantContext(ctx, db, repo.TenantContext{UserID: who}, func(tx *gorm.DB) error {
 		return tx.Create(row).Error
@@ -190,9 +191,7 @@ func TestPGTenantRLSBlocksCrossTenantReads(t *testing.T) {
 	err := repo.InTenantContext(ctx, db, repo.TenantContext{
 		UserID: "u-a", TeamID: "team-a",
 	}, func(tx *gorm.DB) error {
-		for k, v := range rlsVisible(t, ctx, tx) {
-			visA[k] = v
-		}
+		maps.Copy(visA, rlsVisible(t, ctx, tx))
 		return nil
 	})
 	if err != nil {
@@ -241,9 +240,7 @@ func TestPGTenantRLSAdminSeesAll(t *testing.T) {
 	err := repo.InTenantContext(ctx, db, repo.TenantContext{
 		UserID: "u-admin", IsAdmin: true,
 	}, func(tx *gorm.DB) error {
-		for k, v := range rlsVisible(t, ctx, tx) {
-			vis[k] = v
-		}
+		maps.Copy(vis, rlsVisible(t, ctx, tx))
 		return nil
 	})
 	if err != nil {

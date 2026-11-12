@@ -6,6 +6,7 @@ package bianque
 
 import (
 	"fmt"
+	"maps"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -22,9 +23,7 @@ func sseCounters() (total int, perIdentity map[string]int) {
 	sseConn.Lock()
 	defer sseConn.Unlock()
 	perIdentity = make(map[string]int, len(sseConn.perIdentity))
-	for k, v := range sseConn.perIdentity {
-		perIdentity[k] = v
-	}
+	maps.Copy(perIdentity, sseConn.perIdentity)
 	return sseConn.total, perIdentity
 }
 
@@ -33,7 +32,7 @@ func TestSSEAcquireLimits(t *testing.T) {
 	resetSSE()
 	defer resetSSE()
 
-	for i := 0; i < ssePerIdentityLimit; i++ {
+	for i := range ssePerIdentityLimit {
 		if !sseAcquire("a") {
 			t.Fatalf("第 %d 条应放行", i+1)
 		}
@@ -53,7 +52,7 @@ func TestSSEAcquireLimits(t *testing.T) {
 
 	// 总量封顶：多身份铺满 512（单一身份会先撞每身份 8 上限——自坑实录）后新身份也拒
 	resetSSE()
-	for i := 0; i < sseTotalLimit; i++ {
+	for i := range sseTotalLimit {
 		if !sseAcquire(fmt.Sprintf("bulk%d", i/ssePerIdentityLimit)) {
 			t.Fatalf("总量未满应放行（第 %d 条）", i+1)
 		}
@@ -91,12 +90,12 @@ func TestSSEConcurrentAcquireRelease(t *testing.T) {
 	const rounds = 50
 	var acquired atomic.Int64
 	var wg sync.WaitGroup
-	for i := 0; i < goroutines; i++ {
+	for i := range goroutines {
 		wg.Add(1)
 		go func(i int) {
 			defer wg.Done()
 			id := []string{"u1", "u2", "u3", "u4", "u5"}[i%5]
-			for j := 0; j < rounds; j++ {
+			for range rounds {
 				if sseAcquire(id) {
 					acquired.Add(1)
 					sseRelease(id)

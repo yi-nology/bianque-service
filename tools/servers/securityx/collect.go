@@ -16,6 +16,7 @@ package securityx
 
 import (
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -38,12 +39,7 @@ func rcIn(res RunResult, set ...int) bool {
 	if res.ReturnCode == nil {
 		return false
 	}
-	for _, v := range set {
-		if *res.ReturnCode == v {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(set, *res.ReturnCode)
 }
 
 // parsedT _parsed 等价：rc==0 → parser(stdout)，否则 default。
@@ -170,13 +166,7 @@ func collectSecurityLogsJSON(host, startTime, endTime, logType, keyword string, 
 	}
 	lt = strings.ToLower(strings.TrimSpace(lt))
 	sortedTypes := []string{"all", "audit", "auth", "journal", "ssh", "sudo"}
-	valid := false
-	for _, v := range sortedTypes {
-		if v == lt {
-			valid = true
-			break
-		}
-	}
+	valid := slices.Contains(sortedTypes, lt)
 	if !valid {
 		return SError("log_type 参数非法",
 			fmt.Sprintf("允许值: %s, 实际: %s", pyList(sortedTypes), pyQuote(logType)))

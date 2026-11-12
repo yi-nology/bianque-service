@@ -30,7 +30,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"sort"
+	"slices"
 	"strings"
 	"time"
 
@@ -100,7 +100,7 @@ func (s *PluginSvc) GCTrash(ctx context.Context) (int, error) {
 	for _, e := range entries {
 		names = append(names, e.Name())
 	}
-	sort.Strings(names) // 目录名内时间戳定序 ⇒ 稳定输出
+	slices.Sort(names) // 目录名内时间戳定序 ⇒ 稳定输出
 	for _, name := range names {
 		m := trashStampRe.FindStringSubmatch(name)
 		if m == nil {

@@ -7,6 +7,7 @@ import (
 	cryptoRand "crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -184,7 +185,7 @@ func TestA2ApprovalFullChain(t *testing.T) {
 
 	// 后台等审批单出现即批准（模拟交互用户）。
 	go func() {
-		for i := 0; i < 100; i++ {
+		for range 100 {
 			var a model.Approval
 			if err := f.db.Where("case_id = ? AND status = ?", sess.CaseID, "pending").First(&a).Error; err == nil {
 				if ok, _ := f.gate.Decide(context.Background(), a.ApprovalID, "approved", "tester", "同意", ""); ok {
@@ -324,7 +325,7 @@ func TestConcurrentDecide(t *testing.T) {
 	var wg sync.WaitGroup
 	var mu sync.Mutex
 	success := 0
-	for i := 0; i < 10; i++ {
+	for i := range 10 {
 		wg.Add(1)
 		go func(i int) {
 			defer wg.Done()
@@ -433,12 +434,7 @@ func TestPatrolTrimsDomains(t *testing.T) {
 		return out
 	}
 	has := func(slugs []string, want string) bool {
-		for _, s := range slugs {
-			if s == want {
-				return true
-			}
-		}
-		return false
+		return slices.Contains(slugs, want)
 	}
 
 	// 域词巡检：磁盘 → ask-ops + io-analysis，不再 5 域全量。

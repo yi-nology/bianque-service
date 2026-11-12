@@ -15,6 +15,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -4924,10 +4925,7 @@ func pageKnowledgeDocs(listing []*knowledge.KnowledgeDocView, page, pageSize int
 	if start >= len(listing) {
 		return nil
 	}
-	end := start + pageSize
-	if end > len(listing) {
-		end = len(listing)
-	}
+	end := min(start+pageSize, len(listing))
 	return listing[start:end]
 }
 
@@ -5119,10 +5117,8 @@ func safeKnowledgeDocPath(root, rel string) (string, error) {
 	if strings.HasPrefix(norm, "/") {
 		return "", ekiterrors.NewForbiddenError("非法路径")
 	}
-	for _, seg := range strings.Split(norm, "/") {
-		if seg == ".." {
-			return "", ekiterrors.NewForbiddenError("非法路径")
-		}
+	if slices.Contains(strings.Split(norm, "/"), "..") {
+		return "", ekiterrors.NewForbiddenError("非法路径")
 	}
 	cleaned := path.Clean("/" + norm)
 	cleaned = strings.TrimPrefix(cleaned, "/")
@@ -6090,10 +6086,7 @@ func filterGroupsByTeam(view *kbsvc.GroupView, mine map[string]bool) *kbsvc.Grou
 		ng := g
 		ng.Docs = docs
 		ng.Cases = len(docs)
-		ng.Redundant = len(docs) - 1
-		if ng.Redundant < 0 {
-			ng.Redundant = 0
-		}
+		ng.Redundant = max(len(docs)-1, 0)
 		ng.Saturated = g.Cap > 0 && ng.Cases >= g.Cap
 		out.Groups = append(out.Groups, ng)
 	}

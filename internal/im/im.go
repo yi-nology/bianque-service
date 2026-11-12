@@ -15,7 +15,8 @@ import (
 	"context"
 	"fmt"
 	"io"
-	"sort"
+	"maps"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -277,11 +278,7 @@ func (m *Manager) launch(ctx context.Context, s ChannelSpec) {
 func (m *Manager) Statuses() []ChannelStatus {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	ids := make([]string, 0, len(m.chans))
-	for id := range m.chans {
-		ids = append(ids, id)
-	}
-	sort.Strings(ids)
+	ids := slices.Sorted(maps.Keys(m.chans))
 	out := make([]ChannelStatus, 0, len(ids))
 	for _, id := range ids {
 		e := m.chans[id]

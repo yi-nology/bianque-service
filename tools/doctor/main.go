@@ -22,11 +22,12 @@ package main
 
 import (
 	"fmt"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
-	"sort"
+	"slices"
 	"strings"
 	"syscall"
 
@@ -176,11 +177,7 @@ func checkMCPServers(cfg *rawConfig) {
 		note("mcp.servers 未配置（无 MCP 工具面，专家无采集工具可用）")
 		return
 	}
-	names := make([]string, 0, len(cfg.MCP.Servers))
-	for name := range cfg.MCP.Servers {
-		names = append(names, name)
-	}
-	sort.Strings(names)
+	names := slices.Sorted(maps.Keys(cfg.MCP.Servers))
 
 	var dropped []string
 	byArg := map[string][]string{}

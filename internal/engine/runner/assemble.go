@@ -4,6 +4,7 @@ package runner
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	skill "github.com/oagentkit/skillkit/skill"
@@ -283,10 +284,8 @@ func defHasDispatchAgent(def *agents.AgentDef) bool {
 		if g.Server != "platform" {
 			continue
 		}
-		for _, a := range g.Allow {
-			if a == "dispatch_agent" {
-				return true
-			}
+		if slices.Contains(g.Allow, "dispatch_agent") {
+			return true
 		}
 	}
 	return false

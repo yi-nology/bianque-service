@@ -26,13 +26,14 @@
 package routecheck
 
 import (
+	"cmp"
 	"context"
 	"flag"
 	"fmt"
 	"io/fs"
 	"math"
 	"os"
-	"sort"
+	"slices"
 	"strings"
 
 	"gopkg.in/yaml.v3"
@@ -235,7 +236,9 @@ func runSemanticCalibration(tbl *agents.RoutingTable, cases []goldenCase, cfg *c
 				scores = append(scores, semScore{i, entries[j].slug, entries[j].prio, s})
 			}
 		}
-		sort.Slice(scores, func(a, b int) bool { return scores[a].score > scores[b].score })
+		slices.SortFunc(scores, func(a, b semScore) int {
+			return cmp.Compare(b.score, a.score)
+		})
 		if len(scores) > 0 {
 			tops[i] = scores[0]
 		}
@@ -327,7 +330,9 @@ func runSemanticCalibration(tbl *agents.RoutingTable, cases []goldenCase, cfg *c
 			}
 		}
 	}
-	sort.Slice(conf, func(a, b int) bool { return conf[a].score > conf[b].score })
+	slices.SortFunc(conf, func(a, b pair) int {
+		return cmp.Compare(b.score, a.score)
+	})
 	fmt.Printf("\n== 自混淆审计（条目对 cosine ≥ %.2f）==\n共 %d 对\n", th, len(conf))
 	for i, c := range conf {
 		if i >= 25 {
@@ -390,12 +395,7 @@ func cosine(a, b []float32) float64 {
 }
 
 func contains(list []string, s string) bool {
-	for _, x := range list {
-		if x == s {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(list, s)
 }
 
 // fatalf 打印错误并返回退出码 1。

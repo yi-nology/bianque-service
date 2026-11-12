@@ -30,7 +30,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"sort"
+	"slices"
 
 	"git.enjoye.top/enjoydream/bianque/internal/conf"
 )
@@ -110,7 +110,7 @@ func etcConfigs() ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	sort.Strings(matches)
+	slices.Sort(matches)
 	if len(matches) == 0 {
 		return nil, fmt.Errorf("etc/ 下没找到配置文件（当前目录 %s 及其上级都没有 etc/）", mustCwd())
 	}
@@ -126,7 +126,7 @@ func repoRoot() string {
 	if err != nil {
 		return "."
 	}
-	for i := 0; i < 8; i++ { // 向上 8 层足够（etc/ → 仓根通常 1–3 层）
+	for range 8 { // 向上 8 层足够（etc/ → 仓根通常 1–3 层）
 		if st, err := os.Stat(filepath.Join(dir, "etc")); err == nil && st.IsDir() {
 			return dir
 		}

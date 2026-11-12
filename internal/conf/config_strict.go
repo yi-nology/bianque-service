@@ -23,8 +23,9 @@ package conf
 
 import (
 	"fmt"
+	"maps"
 	"reflect"
-	"sort"
+	"slices"
 	"strings"
 
 	"gopkg.in/yaml.v3"
@@ -234,15 +235,11 @@ func structYamlKeys(t reflect.Type) map[string]reflect.Type {
 		}
 		if f.Anonymous && name == "" {
 			// 匿名内嵌且无 tag：yaml.v3 默认内联（键并入父级）。
-			for k, v := range structYamlKeys(f.Type) {
-				out[k] = v
-			}
+			maps.Copy(out, structYamlKeys(f.Type))
 			continue
 		}
 		if strings.Contains(opts, "inline") {
-			for k, v := range structYamlKeys(f.Type) {
-				out[k] = v
-			}
+			maps.Copy(out, structYamlKeys(f.Type))
 			continue
 		}
 		if name == "" {
@@ -259,6 +256,6 @@ func sortedYamlKeys(keys map[string]reflect.Type) []string {
 	for k := range keys {
 		out = append(out, k)
 	}
-	sort.Strings(out)
+	slices.Sort(out)
 	return out
 }

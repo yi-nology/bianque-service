@@ -123,7 +123,7 @@ type pricingExample struct {
 func scanPricingExamples(file, src string) []pricingExample {
 	var out []pricingExample
 	lines := strings.Split(src, "\n")
-	for i := 0; i < len(lines); i++ {
+	for i := range lines {
 		m := priceModelRe.FindStringSubmatch(lines[i])
 		if m == nil {
 			continue

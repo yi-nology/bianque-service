@@ -181,7 +181,7 @@ func TestWebhookIngestPipeline(t *testing.T) {
 
 	// 正路径 ×2 → 第 3 次 429；过滤不命中 → filtered
 	svc.rlWindows = map[string]*srcWindow{} // 清窗
-	for i := 0; i < 2; i++ {
+	for i := range 2 {
 		res, err := svc.Ingest(ctx, "ops", "Bearer "+secret, "", "", body)
 		if err != nil || !res.Accepted {
 			t.Fatalf("第 %d 次触发失败: %v %+v", i+1, err, res)

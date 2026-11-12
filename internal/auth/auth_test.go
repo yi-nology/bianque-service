@@ -2,6 +2,7 @@ package auth
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -353,13 +354,7 @@ func TestWecomCallbackAnonymousAllow(t *testing.T) {
 func TestAnonymousPrefixesOAuthCallbacks(t *testing.T) {
 	need := []string{"/api/v1/mcp/oauth/callback", "/api/v1/credentials/oauth/callback", "/api/v1/auth/oidc/"}
 	for _, p := range need {
-		found := false
-		for _, pre := range anonymousPrefixes {
-			if p == pre {
-				found = true
-				break
-			}
-		}
+		found := slices.Contains(anonymousPrefixes, p)
 		if !found {
 			t.Fatalf("OAuth 回调豁免缺席（浏览器重定向裸 GET 必 401）: %s", p)
 		}

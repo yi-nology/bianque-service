@@ -9,6 +9,7 @@ package credential
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 
 	einoschema "github.com/cloudwego/eino/schema"
@@ -215,13 +216,7 @@ func (s *CredentialSvc) nlValidate(raw string) (nlDraftParsed, []string) {
 				return p, []string{truncNLIssue(fmt.Sprintf("字段 %s 须为整数", k))}
 			}
 		case "enum":
-			hit := false
-			for _, o := range f.Options {
-				if o == v {
-					hit = true
-					break
-				}
-			}
+			hit := slices.Contains(f.Options, v)
 			if !hit {
 				return p, []string{truncNLIssue(fmt.Sprintf("字段 %s 取值 %q 不在枚举内（%s）", k, v, strings.Join(f.Options, "|")))}
 			}

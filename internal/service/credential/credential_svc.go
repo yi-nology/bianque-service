@@ -3,13 +3,14 @@
 package credential
 
 import (
+	"cmp"
 	"context"
 	"crypto/tls"
 	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
-	"sort"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -193,11 +194,8 @@ func (s *CredentialSvc) usedByPacks(typ string) []string {
 	}
 	out := []string{}
 	for _, m := range s.packRequires() {
-		for _, t := range m.RequiresCredentials {
-			if t == typ {
-				out = append(out, m.Name)
-				break
-			}
+		if slices.Contains(m.RequiresCredentials, typ) {
+			out = append(out, m.Name)
 		}
 	}
 	return out
@@ -455,7 +453,9 @@ func (s *CredentialSvc) restageAll(ctx context.Context, operator, via string) []
 		out = append(out, ResyncResult{Server: server, Refs: refs, Staged: staged.Staged, Skipped: skipped})
 		s.EmitStaged(server, refs, staged, operator, via)
 	}
-	sort.Slice(out, func(i, j int) bool { return out[i].Server < out[j].Server })
+	slices.SortFunc(out, func(a, b ResyncResult) int {
+		return cmp.Compare(a.Server, b.Server)
+	})
 	return out
 }
 

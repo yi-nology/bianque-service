@@ -14,6 +14,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"sync/atomic"
 	"time"
 
@@ -49,9 +50,7 @@ func (r *Runner) emitSpawn(ctx context.Context, sessionID, target, mode, typ, le
 		"target":   target,
 		"mode":     mode,
 	}
-	for k, v := range extra {
-		payload[k] = v
-	}
+	maps.Copy(payload, extra)
 	var stepID *uint64
 	if v, ok := ctx.Value(ctxParentStepKey{}).(uint64); ok && v > 0 {
 		s := v

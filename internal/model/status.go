@@ -4,6 +4,8 @@
 // 裸字面量缺口已关）。
 package model
 
+import "slices"
+
 import "strings"
 
 // 会话状态（bq_session.status，见 models.go Session.Status 契约注释）。
@@ -46,12 +48,7 @@ func CanTransitionSession(from, to string) bool {
 	if from == "" {
 		return true
 	}
-	for _, t := range SessionTransitions[from] {
-		if t == to {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(SessionTransitions[from], to)
 }
 
 // SessionTerminalStatuses 会话终态全集（成功/失败/取消/超时——行内容不再变化）。
@@ -70,12 +67,7 @@ func IsSessionTerminal(status string) bool { return statusIn(status, SessionTerm
 func IsSessionReopenable(status string) bool { return statusIn(status, SessionReopenableStatuses) }
 
 func statusIn(status string, set []string) bool {
-	for _, s := range set {
-		if s == status {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(set, status)
 }
 
 // 审批状态（bq_approval.status）。

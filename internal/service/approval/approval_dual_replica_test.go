@@ -114,7 +114,7 @@ func TestDualReplicaConcurrentDecide(t *testing.T) {
 		err error
 	}
 	ch := make(chan res, n)
-	for i := 0; i < n; i++ {
+	for i := range n {
 		svc := svcA
 		if i%2 == 1 {
 			svc = svcB
@@ -129,7 +129,7 @@ func TestDualReplicaConcurrentDecide(t *testing.T) {
 		}(svc, who)
 	}
 	hits := 0
-	for i := 0; i < n; i++ {
+	for range n {
 		r := <-ch
 		if r.ok {
 			hits++

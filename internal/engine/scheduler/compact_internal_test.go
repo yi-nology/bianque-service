@@ -132,7 +132,7 @@ func TestFoldBreakerAfterThreeFailures(t *testing.T) {
 	s := New(Deps{DB: db, Bus: eventbus.New(), Reg: reg,
 		Guard: dispatch.NewGuard(reg, 5), Runner: runner.NewRunner(reg, nil, llm.NewStaticRouter(m)),
 		CompactThresholdTokens: 10})
-	for i := 0; i < compact.CompactFailLimit; i++ {
+	for i := range compact.CompactFailLimit {
 		s.Compactor().FoldHistoryOnOverwrite(db, &model.Session{SessionID: "s1", CaseID: "c1",
 			FinalReport: longCJKReport("结论"+string(rune('A'+i)), 30)})
 	}
@@ -175,7 +175,7 @@ func TestFoldPendingCapacityGuard(t *testing.T) {
 	db := compactTestDB(t)
 	// 高阈值（LLM 永不触发）下连续折叠超过容量护栏 → 丢最旧
 	s := New(Deps{DB: db, Bus: eventbus.New(), CompactThresholdTokens: 1 << 20})
-	for i := 0; i < compact.MaxCompactPendings+2; i++ {
+	for i := range compact.MaxCompactPendings + 2 {
 		s.Compactor().FoldHistoryOnOverwrite(db, &model.Session{SessionID: "s1", CaseID: "c1",
 			FinalReport: "结论" + string(rune('A'+i))})
 	}

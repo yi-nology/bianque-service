@@ -49,7 +49,7 @@ func TestAggregateChartsPassthrough(t *testing.T) {
 	}
 	// 上限 8：10 张只留前 8。
 	many := []protocol.Report{{AgentName: "x"}}
-	for i := 0; i < 10; i++ {
+	for i := range 10 {
 		many[0].Charts = append(many[0].Charts, protocol.ChartSpec{Type: "bar", Title: fmt.Sprintf("图 %d", i)})
 	}
 	agg2, _ := Aggregate("workflow/fault-diagnosis", many)

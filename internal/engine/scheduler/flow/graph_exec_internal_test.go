@@ -12,7 +12,7 @@ package flow
 import (
 	"context"
 	"fmt"
-	"sort"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -183,7 +183,7 @@ func (f *graphFixture) skippedStepIDs(t *testing.T) []string {
 			out = append(out, r.AgentSlug)
 		}
 	}
-	sort.Strings(out)
+	slices.Sort(out)
 	return out
 }
 

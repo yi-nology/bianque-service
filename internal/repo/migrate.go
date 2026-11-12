@@ -15,9 +15,11 @@
 package repo
 
 import (
+	"cmp"
 	"context"
 	"fmt"
-	"sort"
+	"maps"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -138,14 +140,12 @@ func MigrateDown(ctx context.Context, db *gorm.DB) error {
 		if err != nil {
 			return err
 		}
-		versions := make([]int, 0, len(applied))
-		for v := range applied {
-			versions = append(versions, v)
-		}
+		// 账本版本取最新：升序收集后反转（原 sort.Reverse(intSlice) 降序语义）。
+		versions := slices.Sorted(maps.Keys(applied))
 		if len(versions) == 0 {
 			return fmt.Errorf("账本为空，无可回退")
 		}
-		sort.Sort(sort.Reverse(sort.IntSlice(versions)))
+		slices.Reverse(versions)
 		top := versions[0]
 		var m *Migration
 		for i := range migrations {
@@ -201,7 +201,9 @@ func MigrateStatus(ctx context.Context, db *gorm.DB) ([]MigrationStatus, error) 
 			out = append(out, MigrationStatus{Version: v, Name: row.Name + " (orphan)", Applied: true, AppliedAt: row.AppliedAt})
 		}
 	}
-	sort.Slice(out, func(i, j int) bool { return out[i].Version < out[j].Version })
+	slices.SortFunc(out, func(a, b MigrationStatus) int {
+		return cmp.Compare(a.Version, b.Version)
+	})
 	return out, nil
 }
 

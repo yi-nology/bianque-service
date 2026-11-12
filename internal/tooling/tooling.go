@@ -15,9 +15,10 @@
 package tooling
 
 import (
+	"cmp"
 	"fmt"
 	"os"
-	"sort"
+	"slices"
 	"strings"
 
 	"git.enjoye.top/enjoydream/bianque/internal/tooling/archcheck"
@@ -87,7 +88,9 @@ func usage() {
 	fmt.Fprintf(os.Stderr, "用法: bianque tool <子命令> [参数...]\n\n可用子命令:\n")
 	names := make([]tool, len(tools))
 	copy(names, tools)
-	sort.Slice(names, func(i, j int) bool { return names[i].name < names[j].name })
+	slices.SortFunc(names, func(a, b tool) int {
+		return cmp.Compare(a.name, b.name)
+	})
 	for _, t := range names {
 		fmt.Fprintf(os.Stderr, "  %-16s %s\n", t.name, t.desc)
 	}

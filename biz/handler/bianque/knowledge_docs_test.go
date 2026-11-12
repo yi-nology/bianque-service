@@ -148,7 +148,7 @@ func TestFilterKnowledgeDocs(t *testing.T) {
 // TestPageKnowledgeDocs 服务端分页（批次四百四十九）：页码/页大小/越界。
 func TestPageKnowledgeDocs(t *testing.T) {
 	var docs []*knowledge.KnowledgeDocView
-	for i := 0; i < 25; i++ {
+	for i := range 25 {
 		v := knowledge.NewKnowledgeDocView()
 		v.Path = string(rune('a'+i)) + ".md"
 		docs = append(docs, v)

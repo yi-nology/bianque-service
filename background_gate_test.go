@@ -35,7 +35,7 @@ func TestKnowledgeGroupGate(t *testing.T) {
 	}
 	// cap=0 = 去重关闭恒放行
 	off := newKnowledgeGroupGate(cases, 0)
-	for i := 0; i < 10; i++ {
+	for range 10 {
 		if !off.checkDir(cases, "oom排查") {
 			t.Fatal("cap=0 应恒放行")
 		}

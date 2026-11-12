@@ -23,10 +23,11 @@ package knowledge
 
 import (
 	"bufio"
+	"cmp"
 	"fmt"
 	"os"
 	"path/filepath"
-	"sort"
+	"slices"
 	"strings"
 	"time"
 
@@ -263,27 +264,26 @@ func GroupsOf(dir string, cap int) *GroupView {
 		}
 	}
 	for _, g := range byKey {
-		sort.Slice(g.Docs, func(i, j int) bool {
-			if g.Docs[i].UpdatedAt != g.Docs[j].UpdatedAt {
-				return g.Docs[i].UpdatedAt > g.Docs[j].UpdatedAt
+		slices.SortFunc(g.Docs, func(a, b GroupDoc) int {
+			if a.UpdatedAt != b.UpdatedAt {
+				return cmp.Compare(b.UpdatedAt, a.UpdatedAt)
 			}
-			return g.Docs[i].Path < g.Docs[j].Path
+			return cmp.Compare(a.Path, b.Path)
 		})
 		if len(g.Docs) > 0 {
 			g.LastAt = fmtTime(time.Unix(g.Docs[0].UpdatedAt, 0))
 		}
 		g.Saturated = cap > 0 && g.Cases >= cap
-		g.Redundant = g.Cases - 1 // 保最新一条
-		if g.Redundant < 0 {
-			g.Redundant = 0
-		}
+		g.Redundant = max(
+			// 保最新一条
+			g.Cases-1, 0)
 		view.Groups = append(view.Groups, *g)
 	}
-	sort.Slice(view.Groups, func(i, j int) bool {
-		if view.Groups[i].Cases != view.Groups[j].Cases {
-			return view.Groups[i].Cases > view.Groups[j].Cases
+	slices.SortFunc(view.Groups, func(a, b Group) int {
+		if a.Cases != b.Cases {
+			return cmp.Compare(b.Cases, a.Cases)
 		}
-		return view.Groups[i].LastAt > view.Groups[j].LastAt
+		return cmp.Compare(b.LastAt, a.LastAt)
 	})
 	view.TotalGroups = len(view.Groups)
 	view.TotalCases = totalCases

@@ -13,7 +13,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
-	"sort"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -36,7 +36,7 @@ func wecomTestEncrypt(t *testing.T, key []byte, msg, receiveid string) string {
 	binary.BigEndian.PutUint32(lenBytes, uint32(len(msg)))
 	plain := append(append(random, lenBytes...), []byte(msg)...)
 	pad := 32 - len(plain)%32
-	for i := 0; i < pad; i++ {
+	for range pad {
 		plain = append(plain, byte(pad))
 	}
 	block, err := aes.NewCipher(key)
@@ -50,7 +50,7 @@ func wecomTestEncrypt(t *testing.T, key []byte, msg, receiveid string) string {
 }
 
 func wecomTestSig(parts ...string) string {
-	sort.Strings(parts)
+	slices.Sort(parts)
 	sum := sha1.Sum([]byte(strings.Join(parts, "")))
 	return fmt.Sprintf("%x", sum)
 }

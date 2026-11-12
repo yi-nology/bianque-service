@@ -15,6 +15,7 @@ package markettool
 // 不损安装；对账由 hub CI 兜底。
 
 import (
+	"cmp"
 	"encoding/json"
 	"flag"
 	"fmt"
@@ -23,7 +24,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"sort"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -153,7 +154,9 @@ func scanHubPacks(bundle string) ([]hubIndexEntry, []string) {
 			}
 		}
 	}
-	sort.Slice(entries, func(i, j int) bool { return entries[i].Name < entries[j].Name })
+	slices.SortFunc(entries, func(a, b hubIndexEntry) int {
+		return cmp.Compare(a.Name, b.Name)
+	})
 	return entries, notes
 }
 
@@ -220,7 +223,9 @@ func cmdIndexGen(args []string) error {
 	if len(idx.Packs) == 0 {
 		return fmt.Errorf("%s 下未发现任何包（缺 pack.yaml）", packsDir)
 	}
-	sort.Slice(idx.Packs, func(i, j int) bool { return idx.Packs[i].Name < idx.Packs[j].Name })
+	slices.SortFunc(idx.Packs, func(a, b hubIndexEntry) int {
+		return cmp.Compare(a.Name, b.Name)
+	})
 	out, err := json.MarshalIndent(idx, "", "  ")
 	if err != nil {
 		return err
@@ -584,7 +589,9 @@ func outdatedFromDest(dest string, remote map[string]hubIndexEntry) ([]outdatedR
 		row.Note, row.UpToDate = diffNote(localVer, re.Version, false)
 		rows = append(rows, row)
 	}
-	sort.Slice(rows, func(i, j int) bool { return rows[i].Plugin < rows[j].Plugin })
+	slices.SortFunc(rows, func(a, b outdatedRow) int {
+		return cmp.Compare(a.Plugin, b.Plugin)
+	})
 	return rows, nil
 }
 

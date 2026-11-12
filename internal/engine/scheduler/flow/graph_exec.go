@@ -20,7 +20,8 @@ package flow
 import (
 	"context"
 	"fmt"
-	"sort"
+	"maps"
+	"slices"
 	"strings"
 	"time"
 
@@ -123,15 +124,13 @@ func compileGraph(g *agents.GraphDef) (*graphPlan, error) {
 			p.roots = append(p.roots, id)
 		}
 	}
-	sort.Strings(p.roots)
+	slices.Sort(p.roots)
 	// 环检测：分层放不下的节点即环上节点。
 	//
 	// 用 done 集合标记已分层节点，**不从 indeg 里删**——删了之后 `indeg[ed.to]--`
 	// 会把已处理的节点重新建出来（值 -1），既分层不完又误报成环。
 	indeg := make(map[string]int, len(p.inCount))
-	for k, v := range p.inCount {
-		indeg[k] = v
-	}
+	maps.Copy(indeg, p.inCount)
 	done := make(map[string]bool, len(p.nodes))
 	placed := 0
 	for {
@@ -144,7 +143,7 @@ func compileGraph(g *agents.GraphDef) (*graphPlan, error) {
 		if len(layer) == 0 {
 			break
 		}
-		sort.Strings(layer)
+		slices.Sort(layer)
 		placed += len(layer)
 		for _, id := range layer {
 			done[id] = true
@@ -278,7 +277,7 @@ func (e *Engine) execGraphWith(ctx context.Context, sess *model.Session, topID *
 			st.Aborted = "图调度停滞（存在未就绪节点且无可推进者）"
 			break
 		}
-		sort.Strings(ready)
+		slices.Sort(ready)
 		// AND 汇聚（spec §5.6 决策 1）：全部入边都被激活才运行；任一入边未激活
 		// ⇒ 该节点跳过。跳过的节点仍要解析自己的出边（未激活）——否则下游会
 		// 永远等不到「已解析」，调度死等。
@@ -403,7 +402,7 @@ func (e *Engine) execGraphWith(ctx context.Context, sess *model.Session, topID *
 				rest = append(rest, id)
 			}
 		}
-		sort.Strings(rest)
+		slices.Sort(rest)
 		for _, id := range rest {
 			node := plan.nodes[id]
 			nst := &contract.ChainRunState{ChainSlug: st.ChainSlug, Input: st.Input, Seq: st.Seq, Last: st.Last, Graph: true}
@@ -423,12 +422,7 @@ func (e *Engine) execGraphWith(ctx context.Context, sess *model.Session, topID *
 // 普通节点成功 ⇒ 激活 "out"；condition ⇒ 激活命中的 case id；fail-branch ⇒ 激活 "fail"。
 // "out" 是所有普通出边的缺省端口，故节点激活 out 即激活其全部 out 边。
 func graphPortActivated(ports []string, port string) bool {
-	for _, p := range ports {
-		if p == port {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(ports, port)
 }
 
 // graphBudget 图执行预算（conf 覆盖，0=缺省）。

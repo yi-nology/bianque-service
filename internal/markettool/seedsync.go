@@ -15,13 +15,14 @@ package markettool
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"flag"
 	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
-	"sort"
+	"slices"
 	"strings"
 
 	"github.com/oekit/pkg/encoding"
@@ -215,7 +216,9 @@ func planDirSync(src, dst string) ([]syncOp, error) {
 			return nil, err
 		}
 	}
-	sort.Slice(ops, func(i, j int) bool { return ops[i].dst < ops[j].dst })
+	slices.SortFunc(ops, func(a, b syncOp) int {
+		return cmp.Compare(a.dst, b.dst)
+	})
 	return ops, nil
 }
 

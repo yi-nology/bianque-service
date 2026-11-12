@@ -9,6 +9,7 @@ import (
 	"embed"
 	"fmt"
 	"io/fs"
+	"slices"
 
 	skill "github.com/oagentkit/skillkit/skill"
 )
@@ -91,12 +92,7 @@ type AgentDef struct {
 
 // SpawnableByCaller spawn 许可判定（笼子 1：可 spawn 名单=拓扑裁定）。
 func (d *AgentDef) SpawnableByCaller(caller string) bool {
-	for _, c := range d.SpawnableBy {
-		if c == caller {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(d.SpawnableBy, caller)
 }
 
 // HasSpawnTool spawn 原语持有判定（笼子 2：深度=1 层——spawn 目标工具面含任一 spawn

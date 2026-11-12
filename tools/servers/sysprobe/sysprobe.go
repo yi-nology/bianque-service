@@ -13,7 +13,7 @@ import (
 	"context"
 	"fmt"
 	"os"
-	"sort"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -301,7 +301,7 @@ func Groups() []string {
 			out = append(out, a.Group)
 		}
 	}
-	sort.Strings(out)
+	slices.Sort(out)
 	return out
 }
 
@@ -588,12 +588,7 @@ func selectAnalyzers(groups, ids []string) ([]analyzer, error) {
 }
 
 func knownGroup(g string) bool {
-	for _, k := range Groups() {
-		if k == g {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(Groups(), g)
 }
 
 func knownID(id string) bool {

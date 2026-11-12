@@ -8,7 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"sort"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -448,7 +448,15 @@ func rescanMilvusIndex(ms milvusIndexer, dir string, maxFiles int, st *kbIndexSt
 	// 小时级——超限按修改时间取最近 N 个，更旧的不入向量面（Local TF-IDF 仍全量
 	// 覆盖，两面互补）。被截断文件的既有台账/向量行原样保留（内容未变仍可检索）。
 	if maxFiles > 0 && len(cands) > maxFiles {
-		sort.Slice(cands, func(i, j int) bool { return cands[i].mod.After(cands[j].mod) })
+		slices.SortFunc(cands, func(a, b candidate) int {
+			if a.mod.After(b.mod) {
+				return -1
+			}
+			if a.mod.Before(b.mod) {
+				return 1
+			}
+			return 0
+		})
 		log.Warnf("milvus 索引面截断: 共 %d 个文档，按修改时间取最近 %d 个（其余由 Local TF-IDF 覆盖；放宽走 rag.milvus.max_index_files）",
 			len(cands), maxFiles)
 		cands = cands[:maxFiles]

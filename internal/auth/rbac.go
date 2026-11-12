@@ -26,6 +26,8 @@
 // 不得再出现裸角色比较。
 package auth
 
+import "slices"
+
 // RoleViewer 只读账户档（批次二百六十七新增）：可读一切其身份可见的读面，
 // 任何写操作（POST/PUT/DELETE，豁免表除外）一律 403。企业「给某组人只读」诉求档。
 const RoleViewer = "viewer"
@@ -187,12 +189,7 @@ var rolePermissions = map[string][]Permission{
 
 // Can 矩阵查表（未知角色按 anonymous 收敛——roleOf 同款宁紧勿松纪律）。
 func Can(role string, p Permission) bool {
-	for _, have := range rolePermissions[role] {
-		if have == p {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(rolePermissions[role], p)
 }
 
 // PermissionsOf 角色能力全集（观测/钉测面；返回副本防外部改写单源）。
@@ -206,10 +203,8 @@ func PermissionsOf(role string) []Permission {
 // HasWriteCapability 角色是否持有任一写类能力（只读档判定面；矩阵派生）。
 func HasWriteCapability(role string) bool {
 	for _, have := range rolePermissions[role] {
-		for _, w := range writePermissions {
-			if have == w {
-				return true
-			}
+		if slices.Contains(writePermissions, have) {
+			return true
 		}
 	}
 	return false

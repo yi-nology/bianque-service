@@ -3,12 +3,13 @@
 package flow
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/adjudicate"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
-	"sort"
+	"slices"
 	"strings"
 
 	"github.com/oekit/concurrency/syncx"
@@ -60,7 +61,7 @@ func (e *Engine) collectAnalyzerGroups(domains []contract.FanoutChild, wantSourc
 	for g := range groupSet {
 		groups = append(groups, g)
 	}
-	sort.Strings(groups)
+	slices.Sort(groups)
 	return groups, groupDomain, groupSource, unmapped
 }
 
@@ -202,11 +203,11 @@ func findingsDomainChart(title string, byDomain map[string][]patrolFinding) *pro
 		}
 		items = append(items, protocol.ChartItem{Label: label, Value: float64(len(fs))})
 	}
-	sort.Slice(items, func(i, j int) bool {
-		if items[i].Value != items[j].Value {
-			return items[i].Value > items[j].Value
+	slices.SortFunc(items, func(a, b protocol.ChartItem) int {
+		if a.Value != b.Value {
+			return cmp.Compare(b.Value, a.Value)
 		}
-		return items[i].Label < items[j].Label
+		return cmp.Compare(a.Label, b.Label)
 	})
 	return &protocol.ChartSpec{Type: "pie", Title: title, Unit: "条", Items: items}
 }

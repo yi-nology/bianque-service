@@ -51,7 +51,7 @@ func TestEvalDomainListOrderingAndLinkage(t *testing.T) {
 	}
 
 	// 运行行
-	for i := 0; i < 3; i++ {
+	for range 3 {
 		if err := CreateEvalRun(ctx, db, &model.EvalRun{SetID: set.ID, SetName: set.Name, Status: "running", Total: 3}); err != nil {
 			t.Fatal(err)
 		}

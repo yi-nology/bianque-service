@@ -12,7 +12,7 @@ package common
 
 import (
 	"fmt"
-	"sort"
+	"slices"
 	"strings"
 
 	"git.enjoye.top/enjoydream/bianque/internal/agents"
@@ -179,7 +179,7 @@ func ProvidesDupWarn(lib *skills.Library) []string {
 	var warns []string
 	for p, names := range owner {
 		if len(names) > 1 {
-			sort.Strings(names)
+			slices.Sort(names)
 			warns = append(warns, fmt.Sprintf("provides 能力 %q 由 %d 个技能重复声明（%s）——仅登记不选型，请人工确认", p, len(names), strings.Join(names, ", ")))
 		}
 	}

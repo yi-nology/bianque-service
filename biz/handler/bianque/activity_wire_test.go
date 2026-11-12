@@ -33,8 +33,9 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"reflect"
-	"sort"
+	"slices"
 	"testing"
 	"time"
 
@@ -173,11 +174,7 @@ func shapeOf(t *testing.T, raw []byte) map[string]string {
 // diffShape 比对两张形态表，返回人读差异（无差异返回空串）。
 func diffShape(declared, produced map[string]string) string {
 	var b []string
-	keys := make([]string, 0, len(declared))
-	for k := range declared {
-		keys = append(keys, k)
-	}
-	sort.Strings(keys)
+	keys := slices.Sorted(maps.Keys(declared))
 	for _, k := range keys {
 		got, ok := produced[k]
 		if !ok {
@@ -194,7 +191,7 @@ func diffShape(declared, produced map[string]string) string {
 			extra = append(extra, k)
 		}
 	}
-	sort.Strings(extra)
+	slices.Sort(extra)
 	for _, k := range extra {
 		b = append(b, fmt.Sprintf("  键 %q：生产者多吐了（IDL 声明漏了该字段 → 前端类型缺字段）", k))
 	}

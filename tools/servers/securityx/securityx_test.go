@@ -413,7 +413,7 @@ func TestCollectNetworkStatusIfacePort(t *testing.T) {
 func TestCollectNetworkStatusEstablishedCap(t *testing.T) {
 	// bound 1000 行后再截 [:300]
 	lines := []string{"Netid State Recv-Q Send-Q Local-Address:Port Peer-Address:Port Process"}
-	for i := 0; i < 305; i++ {
+	for i := range 305 {
 		lines = append(lines, ssLine("tcp", "ESTAB", fmt.Sprintf("10.0.0.%d:%d", i%250+1, 40000+i), "10.0.0.254:443", ""))
 	}
 	withRun(t, netSteps(strings.Join(lines, "\n")))

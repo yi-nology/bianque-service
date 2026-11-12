@@ -18,7 +18,7 @@ func repoRoot(t *testing.T) string {
 	if err != nil {
 		t.Fatalf("取工作目录失败: %v", err)
 	}
-	for i := 0; i < 8; i++ {
+	for range 8 {
 		if _, err := os.Stat(filepath.Join(dir, "go.mod")); err == nil {
 			if _, err := os.Stat(filepath.Join(dir, "background.go")); err == nil {
 				return dir

@@ -12,9 +12,10 @@
 package e2etool
 
 import (
+	"cmp"
 	"fmt"
 	"os"
-	"sort"
+	"slices"
 
 	"git.enjoye.top/enjoydream/bianque/internal/e2etool/fakeidp"
 	"git.enjoye.top/enjoydream/bianque/internal/e2etool/fakeoidc"
@@ -63,7 +64,7 @@ func usage() {
 	fmt.Fprintf(os.Stderr, "用法: bianque e2e <子命令> [参数...]\n\n可用子命令:\n")
 	names := make([]tool, len(tools))
 	copy(names, tools)
-	sort.Slice(names, func(i, j int) bool { return names[i].name < names[j].name })
+	slices.SortFunc(names, func(a, b tool) int { return cmp.Compare(a.name, b.name) })
 	for _, t := range names {
 		fmt.Fprintf(os.Stderr, "  %-12s %s\n", t.name, t.desc)
 	}

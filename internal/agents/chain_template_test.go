@@ -11,7 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"sort"
+	"slices"
 	"testing"
 
 	"git.enjoye.top/enjoydream/bianque/internal/agents"
@@ -67,7 +67,7 @@ func TestSeedChainTemplateVariablesKnown(t *testing.T) {
 		for k := range allow {
 			keys = append(keys, k)
 		}
-		sort.Strings(keys)
+		slices.Sort(keys)
 		t.Logf("允许的模板变量: %v", keys)
 	}
 }

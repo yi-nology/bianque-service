@@ -300,7 +300,7 @@ func TestValidateGraphEnforcesNodeBudget(t *testing.T) {
 	g := validGraph()
 	// 造一条超预算的链：n5 之后串一串通知节点。
 	prev := "n5"
-	for i := 0; i < GraphNodeMax; i++ {
+	for i := range GraphNodeMax {
 		id := "x" + string(rune('a'+i%26)) + string(rune('a'+i/26))
 		g.Nodes = append(g.Nodes, GraphNode{ID: id, Type: GraphNodeNotify, Message: "m"})
 		g.Edges = append(g.Edges, GraphEdge{From: prev, To: id})

@@ -29,10 +29,11 @@
 package conf
 
 import (
+	"cmp"
 	"fmt"
 	"os"
 	"reflect"
-	"sort"
+	"slices"
 	"strings"
 
 	"gopkg.in/yaml.v3"
@@ -111,7 +112,7 @@ func StaticCheck(path string, data []byte) StaticCheckResult {
 			res.Issues = append(res.Issues, StaticIssue{Path: path, Msg: strictErr.Error()})
 		}
 	}
-	sort.SliceStable(res.Issues, func(i, j int) bool { return res.Issues[i].Path < res.Issues[j].Path })
+	slices.SortStableFunc(res.Issues, func(a, b StaticIssue) int { return cmp.Compare(a.Path, b.Path) })
 	return res
 }
 

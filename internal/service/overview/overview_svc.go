@@ -4,9 +4,10 @@
 package overview
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
-	"sort"
+	"slices"
 	"time"
 
 	"gorm.io/gorm"
@@ -485,14 +486,14 @@ func (s *OverviewSvc) UsageReport(ctx context.Context, days int, teamSlug string
 	for _, d := range daily {
 		rep.Daily = append(rep.Daily, *d)
 	}
-	sort.Slice(rep.Daily, func(i, j int) bool { return rep.Daily[i].Date < rep.Daily[j].Date })
+	slices.SortFunc(rep.Daily, func(a, b UsageDailyRow) int {
+		return cmp.Compare(a.Date, b.Date)
+	})
 	for _, c := range creators {
 		rep.ByCreator = append(rep.ByCreator, *c)
 	}
-	sort.Slice(rep.ByCreator, func(i, j int) bool {
-		ti := rep.ByCreator[i].PromptTokens + rep.ByCreator[i].CompletionTokens
-		tj := rep.ByCreator[j].PromptTokens + rep.ByCreator[j].CompletionTokens
-		return ti > tj
+	slices.SortFunc(rep.ByCreator, func(a, b UsageCreatorRow) int {
+		return cmp.Compare(b.PromptTokens+b.CompletionTokens, a.PromptTokens+a.CompletionTokens)
 	})
 	if len(rep.ByCreator) > 10 {
 		rep.ByCreator = rep.ByCreator[:10]
@@ -500,10 +501,8 @@ func (s *OverviewSvc) UsageReport(ctx context.Context, days int, teamSlug string
 	for _, t := range teamAgg {
 		rep.ByTeam = append(rep.ByTeam, *t)
 	}
-	sort.Slice(rep.ByTeam, func(i, j int) bool {
-		ti := rep.ByTeam[i].PromptTokens + rep.ByTeam[i].CompletionTokens
-		tj := rep.ByTeam[j].PromptTokens + rep.ByTeam[j].CompletionTokens
-		return ti > tj
+	slices.SortFunc(rep.ByTeam, func(a, b UsageTeamRow) int {
+		return cmp.Compare(b.PromptTokens+b.CompletionTokens, a.PromptTokens+a.CompletionTokens)
 	})
 	if len(rep.ByTeam) > 10 {
 		rep.ByTeam = rep.ByTeam[:10]
@@ -560,8 +559,8 @@ func (s *OverviewSvc) UsageReport(ctx context.Context, days int, teamSlug string
 		}
 		rep.ByModel = append(rep.ByModel, *m)
 	}
-	sort.Slice(rep.ByModel, func(i, j int) bool {
-		return rep.ByModel[i].Calls > rep.ByModel[j].Calls
+	slices.SortFunc(rep.ByModel, func(a, b UsageModelRow) int {
+		return cmp.Compare(b.Calls, a.Calls)
 	})
 	if len(rep.ByModel) > 10 {
 		rep.ByModel = rep.ByModel[:10]

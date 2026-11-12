@@ -9,7 +9,7 @@ import (
 	"bufio"
 	"os"
 	"regexp"
-	"sort"
+	"slices"
 	"strings"
 	"testing"
 
@@ -88,8 +88,8 @@ func TestContractRoutesRegistered(t *testing.T) {
 		}
 	}
 	if len(orphan) > 0 || len(missing) > 0 {
-		sort.Strings(orphan)
-		sort.Strings(missing)
+		slices.Sort(orphan)
+		slices.Sort(missing)
 		t.Errorf("契约漂移：已注册但契约缺失 %v；契约声明但未注册 %v", orphan, missing)
 	}
 }
@@ -118,7 +118,7 @@ func TestHandWrittenRoutesRegistered(t *testing.T) {
 		}
 	}
 	if len(missing) > 0 {
-		sort.Strings(missing)
+		slices.Sort(missing)
 		t.Errorf("手写路由未注册：%v（`hz update` 只认 IDL 声明 ⇒ 会删掉生成文件里的"+
 			"手写路由行；必须手工补回 biz/router/bianque/bianque.go。补不回就把它移出"+
 			"例外清单并改走 IDL 声明）", missing)

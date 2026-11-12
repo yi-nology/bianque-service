@@ -274,10 +274,7 @@ func ApplyCalibration(rep *protocol.Report, valid []protocol.Report) (int, strin
 		}
 	}
 	rep.Confidence = final
-	delta := confRank[final] - floorRank
-	if delta > 1 {
-		delta = 1
-	}
+	delta := min(confRank[final]-floorRank, 1)
 	return delta, clamp
 }
 

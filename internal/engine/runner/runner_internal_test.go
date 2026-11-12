@@ -61,15 +61,15 @@ func TestToolsForDoesNotMutateSharedDef(t *testing.T) {
 	// 并发 Run 形态的竞态烟测（-race 下验证无共享写）。
 	r.WithMCPDisabled(map[string]bool{"ask-ops": true})
 	done := make(chan struct{})
-	for i := 0; i < 8; i++ {
+	for range 8 {
 		go func() {
 			defer func() { done <- struct{}{} }()
-			for j := 0; j < 20; j++ {
+			for range 20 {
 				_, _, _, _ = r.toolsFor(context.Background(), def, RunRequest{})
 			}
 		}()
 	}
-	for i := 0; i < 8; i++ {
+	for range 8 {
 		<-done
 	}
 	if got := len(def.Tools); got != before {

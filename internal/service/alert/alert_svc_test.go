@@ -101,7 +101,7 @@ func TestAlertStormMerge(t *testing.T) {
 			Severity: "warning", Title: "alert " + string(rune('a'+i)),
 			StartsAt: time.Now().UTC().Format(time.RFC3339)}
 	}
-	for i := 0; i < 3; i++ {
+	for i := range 3 {
 		if _, err := svc.Webhook(ctx, mk(i)); err != nil {
 			t.Fatalf("第 %d 条应新建: %v", i, err)
 		}
@@ -173,7 +173,7 @@ func TestAlertConcurrentDuplicate(t *testing.T) {
 	var wg sync.WaitGroup
 	results := make([]*AlertWebhookResult, n)
 	errs := make([]error, n)
-	for i := 0; i < n; i++ {
+	for i := range n {
 		wg.Add(1)
 		go func(i int) {
 			defer wg.Done()

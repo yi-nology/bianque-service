@@ -3,12 +3,13 @@
 package inventory
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
-	"sort"
+	"slices"
 	"strings"
 
 	akskill "github.com/oagentkit/skillkit/skill"
@@ -50,7 +51,7 @@ func (s *InventorySvc) Skills(ctx context.Context) ([]SkillRow, error) {
 	for _, name := range snap.Skills.Names() {
 		meta := snap.Skills.Describe(name)
 		refs := usedBy[name]
-		sort.Strings(refs)
+		slices.Sort(refs)
 		out = append(out, SkillRow{
 			Name: name, Description: meta.Description, Mode: meta.Mode,
 			Source: meta.Source, UsedBy: refs, Path: meta.Path,
@@ -59,7 +60,9 @@ func (s *InventorySvc) Skills(ctx context.Context) ([]SkillRow, error) {
 			Provides: meta.Provides,
 		})
 	}
-	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
+	slices.SortFunc(out, func(a, b SkillRow) int {
+		return cmp.Compare(a.Name, b.Name)
+	})
 	return out, nil
 }
 

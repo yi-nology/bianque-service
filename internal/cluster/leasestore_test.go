@@ -90,7 +90,7 @@ func TestPGLeaseConcurrentSingleWinner(t *testing.T) {
 	var wg sync.WaitGroup
 	var mu sync.Mutex
 	winners := 0
-	for i := 0; i < n; i++ {
+	for i := range n {
 		wg.Add(1)
 		go func(i int) {
 			defer wg.Done()

@@ -25,11 +25,11 @@ func TestSetConfigDoesNotLoseReloadDeps(t *testing.T) {
 	// 旧的「读-改-写」实现在此必然丢更新（后写覆盖先写）；CAS 重试实现不会。
 	// 用 InstanceID 当「reload 换了新依赖」的替身，避免真注册表。
 	const N = 50
-	for round := 0; round < 50; round++ {
+	for round := range 50 {
 		s := New(Deps{InstanceID: "i-old"})
 		var wg sync.WaitGroup
 		wg.Add(2 * N)
-		for i := 0; i < N; i++ {
+		for range N {
 			// reload 侧：读快照 → 改依赖 → Swap（旧语义，本次不改）
 			go func() {
 				defer wg.Done()
@@ -66,7 +66,7 @@ func TestSetConfigConcurrentWriters(t *testing.T) {
 	const N = 20
 	var wg sync.WaitGroup
 	wg.Add(4 * N)
-	for i := 0; i < N; i++ {
+	for range N {
 		go func() { defer wg.Done(); s.SetGovernance(true, false) }()
 		go func() { defer wg.Done(); s.SetIntentModel("m-1") }()
 		go func() { defer wg.Done(); s.SetTimeouts(11*time.Minute, 3*time.Minute) }()

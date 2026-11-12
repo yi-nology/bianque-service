@@ -27,9 +27,10 @@
 package knowledge
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
-	"sort"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -276,27 +277,27 @@ func aggregateSearchEvents(evs []model.Event, days int) *Insights {
 	for doc, n := range docHits {
 		out.DocHeat = append(out.DocHeat, DocHeat{Doc: doc, Hits: n, LastAt: fmtTime(docLast[doc])})
 	}
-	sort.Slice(out.DocHeat, func(i, j int) bool {
-		if out.DocHeat[i].Hits != out.DocHeat[j].Hits {
-			return out.DocHeat[i].Hits > out.DocHeat[j].Hits
+	slices.SortFunc(out.DocHeat, func(a, b DocHeat) int {
+		if a.Hits != b.Hits {
+			return cmp.Compare(b.Hits, a.Hits)
 		}
-		return out.DocHeat[i].Doc < out.DocHeat[j].Doc
+		return cmp.Compare(a.Doc, b.Doc)
 	})
 
 	for q, n := range zeroQ {
 		out.ZeroHitQueries = append(out.ZeroHitQueries, ZeroHitQuery{Query: q, Count: n, LastAt: fmtTime(zeroLast[q])})
 	}
-	sort.Slice(out.ZeroHitQueries, func(i, j int) bool {
-		if out.ZeroHitQueries[i].Count != out.ZeroHitQueries[j].Count {
-			return out.ZeroHitQueries[i].Count > out.ZeroHitQueries[j].Count
+	slices.SortFunc(out.ZeroHitQueries, func(a, b ZeroHitQuery) int {
+		if a.Count != b.Count {
+			return cmp.Compare(b.Count, a.Count)
 		}
-		return out.ZeroHitQueries[i].Query < out.ZeroHitQueries[j].Query
+		return cmp.Compare(a.Query, b.Query)
 	})
 
 	for wk, n := range weekCalls {
 		out.Trend = append(out.Trend, TrendPoint{Week: wk, Calls: n, ZeroHits: weekZero[wk]})
 	}
-	sort.Slice(out.Trend, func(i, j int) bool { return out.Trend[i].Week < out.Trend[j].Week })
+	slices.SortFunc(out.Trend, func(a, b TrendPoint) int { return cmp.Compare(a.Week, b.Week) })
 
 	return out
 }

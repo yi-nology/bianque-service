@@ -3,7 +3,7 @@ package repo
 import (
 	"context"
 	"fmt"
-	"sort"
+	"slices"
 	"strings"
 
 	"git.enjoye.top/enjoydream/bianque/internal/tenantpolicy"
@@ -485,7 +485,7 @@ func rlsVerdict(st TenantRLSStatus) (bool, string) {
 // sortStrings 排序辅助（报告输出稳定）。
 func sortStrings(in []string) []string {
 	out := append([]string{}, in...)
-	sort.Strings(out)
+	slices.Sort(out)
 	return out
 }
 

@@ -350,11 +350,8 @@ func brainProcessDigest(events []model.Event) []string {
 		}
 	}
 	const stepCap = 16
-	shown := len(order)
-	if shown > stepCap {
-		shown = stepCap
-	}
-	for n := 0; n < shown; n++ {
+	shown := min(len(order), stepCap)
+	for n := range shown {
 		a := agg[order[n]]
 		parts := []string{fmt.Sprintf("环节%d", n+1)}
 		if a.agent != "" {

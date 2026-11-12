@@ -14,7 +14,7 @@ import (
 
 func digestReports(n int) []protocol.Report {
 	out := make([]protocol.Report, 0, n)
-	for i := 0; i < n; i++ {
+	for i := range n {
 		out = append(out, protocol.Report{
 			AgentName: "specialists/domain-" + string(rune('a'+i)), Domain: "d",
 			Confidence: protocol.ConfidenceMedium,

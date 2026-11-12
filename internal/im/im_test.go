@@ -172,7 +172,7 @@ func TestBindingReuseAndFollowup(t *testing.T) {
 	}
 	// 第二条消息：绑定命中 → 注入不建新会话。收尾等注入发生（异步派发时点后移）。
 	go func() {
-		for i := 0; i < 200; i++ {
+		for range 200 {
 			fs.mu.Lock()
 			n := len(fs.injected)
 			fs.mu.Unlock()
@@ -223,7 +223,7 @@ func TestMergeBurstIntoOneTurn(t *testing.T) {
 	go func() {
 		time.Sleep(400 * time.Millisecond)
 		fs.finish("sess-1", model.SessionSucceeded, "第一轮")
-		for i := 0; i < 200; i++ {
+		for range 200 {
 			fs.mu.Lock()
 			n := len(fs.injected)
 			fs.mu.Unlock()
@@ -397,7 +397,7 @@ func TestGroupSharedRouting(t *testing.T) {
 	}
 	// 成员 B 同群追问 → 同键（同一会话注入，不建新会话）
 	go func() {
-		for i := 0; i < 200; i++ {
+		for range 200 {
 			fs.mu.Lock()
 			n := len(fs.injected)
 			fs.mu.Unlock()
@@ -519,7 +519,7 @@ func TestMergeBurstCarriesFiles(t *testing.T) {
 	}
 	// 首轮收敛释放 worker，忙时连发才进得了 pickup 合并；合并轮注入出现后再收敛释放。
 	go func() {
-		for i := 0; i < 200; i++ {
+		for range 200 {
 			fs.mu.Lock()
 			n := len(fs.created)
 			fs.mu.Unlock()
@@ -529,7 +529,7 @@ func TestMergeBurstCarriesFiles(t *testing.T) {
 			time.Sleep(50 * time.Millisecond)
 		}
 		fs.finish("sess-1", model.SessionSucceeded, "第一轮")
-		for i := 0; i < 200; i++ {
+		for range 200 {
 			fs.mu.Lock()
 			n := len(fs.injected)
 			fs.mu.Unlock()

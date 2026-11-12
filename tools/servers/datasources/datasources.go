@@ -12,6 +12,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/url"
 	"os"
@@ -331,9 +332,8 @@ func n8nSource(cfg *config) *Source {
 	clone := *src
 	clone.Token = "" // token 已映射为 API key 头，清掉防 getJSON 再发一份 Bearer
 	clone.Headers = map[string]string{}
-	for k, v := range src.Headers { // 显式 headers 优先于 token 映射
-		clone.Headers[k] = v
-	}
+	// 显式 headers 优先于 token 映射
+	maps.Copy(clone.Headers, src.Headers)
 	if _, dup := clone.Headers["X-N8N-API-KEY"]; !dup {
 		clone.Headers["X-N8N-API-KEY"] = src.Token
 	}

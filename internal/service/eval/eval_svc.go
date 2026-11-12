@@ -186,13 +186,6 @@ func parseEvalTSV(tsv string) ([]evalCase, error) {
 	return out, nil
 }
 
-func min(a, b int) int {
-	if a < b {
-		return a
-	}
-	return b
-}
-
 // ListSets / GetSetCases 名册与案例明细。
 // ListSets 名册（批次一百一十六接 Viewer：admin 全量；成员=global+本队；authn 关闭
 // 特权视图全量）。

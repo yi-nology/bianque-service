@@ -3,6 +3,7 @@ package guardcheck
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -49,12 +50,7 @@ func rulesOf(rep Report) []string {
 }
 
 func hasRule(rep Report, rule string) bool {
-	for _, r := range rulesOf(rep) {
-		if r == rule {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(rulesOf(rep), rule)
 }
 
 // TestSharedMutexInjectionDetected 互斥锁当形参注入 ⇒ 红。

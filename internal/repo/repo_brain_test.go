@@ -51,7 +51,7 @@ func TestBrainBaselineCapPrunesOldest(t *testing.T) {
 	db := newBrainTestDB(t)
 	ctx := context.Background()
 	// 灌 Cap+5 个会话（updated_at 由 GORM 自动维护，逐条写入时间单调）
-	for i := 0; i < BrainBaselineCap+5; i++ {
+	for i := range BrainBaselineCap + 5 {
 		if _, err := UpsertBrainBaseline(ctx, db, "host-ops", "s"+string(rune('a'+i)), []int64{int64(i)}); err != nil {
 			t.Fatalf("写入 %d 失败: %v", i, err)
 		}

@@ -51,7 +51,7 @@ func TestRepeatGuardArgNormalization(t *testing.T) {
 	ctx := context.Background()
 
 	// 属性序无关：{"a":1,"b":2} 与 {"b":2,"a":1} 是同键。
-	for i := 0; i < 2; i++ {
+	for range 2 {
 		if out, _ := g.InvokableRun(ctx, `{"a":1,"b":2}`); strings.Contains(out, "重复调用提醒") {
 			t.Fatal("前 2 次不应提醒")
 		}
@@ -61,7 +61,7 @@ func TestRepeatGuardArgNormalization(t *testing.T) {
 		t.Fatalf("属性序不同应算同一键（第 3 次提醒）: %q", out)
 	}
 	// 数组序敏感：[1,2] 与 [2,1] 是不同键。
-	for i := 0; i < 2; i++ {
+	for range 2 {
 		out, _ = g.InvokableRun(ctx, `{"q":[1,2]}`)
 		if strings.Contains(out, "重复调用提醒") {
 			t.Fatal("新键前 2 次不应提醒")
@@ -72,7 +72,7 @@ func TestRepeatGuardArgNormalization(t *testing.T) {
 		t.Fatalf("数组序不同应算不同键: %q", out)
 	}
 	// 非法 JSON 参数：按原文回退，字面相同仍计数。
-	for i := 0; i < 3; i++ {
+	for i := range 3 {
 		out, _ = g.InvokableRun(ctx, `not-json`)
 		if i < 2 && strings.Contains(out, "重复调用提醒") {
 			t.Fatal("非法 JSON 前 2 次不应提醒")
@@ -95,7 +95,7 @@ func TestRepeatGuardExcludeAndErrorPath(t *testing.T) {
 	ctx := context.Background()
 	var lastOut string
 	var lastErr error
-	for i := 0; i < 3; i++ {
+	for range 3 {
 		lastOut, lastErr = g.InvokableRun(ctx, `{"cmd":"systemctl status x"}`)
 	}
 	if lastErr == nil {
@@ -111,7 +111,7 @@ func TestRepeatStateIsolation(t *testing.T) {
 	g1 := WithRepeatGuard(newRepeatState(), "x", fakeTool{out: "a"})
 	g2 := WithRepeatGuard(newRepeatState(), "x", fakeTool{out: "a"})
 	ctx := context.Background()
-	for i := 0; i < 3; i++ {
+	for range 3 {
 		g1.InvokableRun(ctx, `{}`)
 	}
 	out, _ := g2.InvokableRun(ctx, `{}`)

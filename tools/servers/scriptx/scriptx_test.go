@@ -499,7 +499,7 @@ func TestRandomDelimiter(t *testing.T) {
 	if batchDelimFn == nil {
 		t.Fatal("batchDelimFn 缺省不应为 nil")
 	}
-	for i := 0; i < 8; i++ {
+	for range 8 {
 		d, err := batchDelimFn()
 		if err != nil {
 			t.Fatalf("randomDelimiter: %v", err)

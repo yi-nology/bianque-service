@@ -217,8 +217,15 @@ drain_running() {
 # 一份字面量，镜像模式把工具二进制写成 bin/release/…（实际在 tools/dist/）⇒
 # `--image` 模式**从未跑通过**（一跑就 cp: No such file or directory）。
 # 路径单源化 ⇒ 两模式不可能再分叉。
-REL_BIN="bin/release/bianque-linux-amd64"
-TOOLS_BIN="tools/dist/bianque-tools-linux-amd64"
+# ⭐ 产物路径**可覆盖**（BQ_DEPLOY_REL_BIN / BQ_DEPLOY_TOOLS_BIN，2026-11-12 实弹）：
+#   门禁要真跑一遍 rsync 路径（判定「发版到底同步了什么」），但 CI/fresh clone 上
+#   **没有**预构建产物（release-standalone 不在 CI 门禁面里）⇒ 门禁若依赖真实产物，
+#   在 CI 上必然红（本地有 ⇒ CI 没有 ⇒ 两地结论不一致 ⇒ 门禁的结论不可复现）。
+#   ⇒ 门禁用**占位产物**跑通整条路径（文件名保持真实 basename ⇒「同步了什么」的
+#   判据依然成立），且**不往仓内写任何文件**。
+#   缺省仍是仓内真实路径（产物路径单源不被破坏）。
+REL_BIN="${BQ_DEPLOY_REL_BIN:-bin/release/bianque-linux-amd64}"
+TOOLS_BIN="${BQ_DEPLOY_TOOLS_BIN:-tools/dist/bianque-tools-linux-amd64}"
 CERT_BIN="/etc/ssl/cert.pem"
 ZONE_BIN="$(go env GOROOT)/lib/time/zoneinfo.zip"
 
@@ -302,12 +309,18 @@ REMOTE_PRUNE
 # ⚠️ rsync 退出码 0 **不等于**内容正确：openrsync 的 --partial 路径会产出「尺寸对、
 #   内容错」的文件（见 rsync 调用处的注释）。⇒ 传输后必须核对 sha256，不符即中止
 #   ——**绝不能**带着坏二进制去 compose build（那会把坏产物推到生产）。
+# 判定点抽在 scripts/lib/deploy-transfer.sh（纯函数，与 check-deploy-gate.sh 同一入口）——
+# 判定写在脚本主体里时，测试只能是文本匹配（自指、恒绿）；抽成纯函数后，门禁能直接
+# 喂边界值并断言退出码（含「空哈希」这个最容易漏的边界）。
+# shellcheck source=scripts/lib/deploy-transfer.sh
+source "${ROOT}/scripts/lib/deploy-transfer.sh"
+
 verify_transferred() {
   local local_file="$1" remote_file="$2"
   local lh rh
   lh="$(sha256sum "${local_file}" 2>/dev/null | cut -d' ' -f1)"
   rh="$($SSH "sha256sum ${remote_file} 2>/dev/null | cut -d' ' -f1" 2>/dev/null | tr -d '\r')"
-  if [ "${lh}" != "${rh}" ]; then
+  if ! deploy_transfer_verify_verdict "${lh}" "${rh}"; then
     echo "  ✗ 传输后校验不符（local=${lh:0:12}… remote=${rh:0:12}…）⇒ 中止发版（不带坏产物进生产）" >&2
     return 1
   fi
@@ -320,7 +333,7 @@ same_version_skip() {
   local lh rh
   lh="$(sha256sum "${local_file}" 2>/dev/null | cut -d' ' -f1)"
   rh="$($SSH "sha256sum ${remote_file} 2>/dev/null | cut -d' ' -f1" 2>/dev/null | tr -d '\r')"
-  if [ -n "${lh}" ] && [ "${lh}" = "${rh}" ]; then
+  if deploy_transfer_same_verdict "${lh}" "${rh}"; then
     echo "  同版跳过传输（sha256 一致）：${remote_file}"
     return 0
   fi

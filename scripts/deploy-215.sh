@@ -79,7 +79,12 @@ for a in "$@"; do
 done
 
 cd "${ROOT}"
-VER="$(git rev-parse --short HEAD)"
+# ⚠️ 版本号有两个来源：① **二进制内嵌的**（构建时的 commit）② **HEAD**。
+#   BQ_DEPLOY_SKIP_BUILD=1 时两者可以不同（产物来自上一次构建）⇒ 版本核对必须比对
+#   **产物真正携带的版本**，否则门禁会拿 HEAD 去对旧产物 ⇒ 假红。
+#   ⇒ 允许用 BQ_DEPLOY_VER 显式声明「本次产物的版本」；缺省仍取 HEAD（此时若产物
+#     来自旧 commit，版本核对会红——**那是对的**，它在告诉你产物不是 HEAD 构建的）。
+VER="${BQ_DEPLOY_VER:-$(git rev-parse --short HEAD)}"
 echo "── 部署版本 ${VER}（模式: ${MODE}）"
 
 # ── 连通性预检（批次五百四十九）──

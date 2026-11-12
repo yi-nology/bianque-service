@@ -232,6 +232,19 @@ export const useSessionStore = create<SessionState>((set, get) => {
 
     // 切换会话：重置全部会话内切片，再拉详情（竞态防护：回包时校验选中态）。
     selectSession: (id) => {
+      // ⭐ 选中即写 URL（2026-11-12 实弹，D1 根因修复）：`#/sessions/<id>` 此前**唯一**写点
+      //   在 assetNavStore.openSession —— 只有列表/命令面板等 13 处入口接了它，而裸调
+      //   selectSession 的入口（直发建会话、CreateSessionModal、分叉、ShareView、
+      //   ExpertsView、ChainsView）全漏 ⇒ 详情在渲染、URL 却停在 #/sessions 或**源会话**
+      //   （分叉实弹：POST /fork 200、新会话已建、URL 恒源会话 ⇒ 刷新回旧会话，
+      //   分享链接指错对象）。这正是批次二百「URL 恒 #/sessions 刷新即丢选中」修列表
+      //   入口时**收敛不彻底**留下的病——第二次靠「逐调用点补」补不住了，收进单源：
+      //   谁选中谁写 URL，新调用点结构性不可能漏。
+      //   用 replaceState（不触发 hashchange）⇒ 与 App 深链 handler 无回环；同值不写。
+      if (typeof window !== 'undefined' && window.history?.replaceState) {
+        const target = id ? `#/sessions/${id}` : '#/sessions';
+        if (window.location.hash !== target) window.history.replaceState(null, '', target);
+      }
       // 同 id 重选幂等短路（sess-1030 实弹）：深链 mount/StrictMode 双击效、侧栏重点击、
       // openSession 回跳都会对当前会话再打一发 selectSession。若按切换处理：connected
       // 被踩 false 而 useSessionEvents 依赖（sessionID/reconnectTick）不变不重连 → 芯片

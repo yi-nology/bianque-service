@@ -13,6 +13,7 @@ import { useSessionStore } from '../../store/sessionStore';
 import { buildThoughtStream, streamAgents } from '../../runtime/projections/thought';
 import { formatTokens } from '../../utils/usage';
 import { useExpertNames } from '../../hooks/useExpertNames';
+import { isTerminalStatus } from '../../utils/sessionStatus';
 import { useNow } from '../../hooks/useNow';
 
 // 用户交互优先（对标 autoCollapseKey/userInteractedRef）：VM 每帧全量重建，交互状态
@@ -142,6 +143,7 @@ export function ThoughtStream({
   const events = useSessionStore((s) => s.events);
   const deltas = useSessionStore((s) => s.deltas);
   const thinkSpans = useSessionStore((s) => s.thinkSpans);
+  const status = useSessionStore((s) => s.session?.status);
   const agentName = useExpertNames();
 
   // 真流式：仍在生成中的轮次以活卡挂在尾部，文本随分片实时增长（权威到达后由常规卡接管）
@@ -164,7 +166,14 @@ export function ThoughtStream({
   const filtered = agent === 'all' ? items : items.filter((i) => i.agent === agent);
   if (items.length === 0) {
     // fallback=引擎正在编排的等待屏（EventTimeline 注入，与流式/树形同款）
-    return <>{fallback ?? <Empty description="暂无思考流：等待专家开始推理" style={{ marginTop: 48 }} />}</>;
+    // ⭐ 文案随会话状态（D3，2026-11-12 实弹）：**终态**会话显示「等待专家开始推理」
+    //   是进行时语义错位（实弹：已完成会话思维流空态写着「等待…」）——终态=压根没有
+    //   思考流记录，如实说；非终态（在途/等待编排）保留原等待文案。
+    //   终态判定复用 isTerminalStatus 单源（批次二百六十一），不自造集合。
+    const desc = isTerminalStatus(status)
+      ? '本会话无思考流记录'
+      : '暂无思考流：等待专家开始推理';
+    return <>{fallback ?? <Empty description={desc} style={{ marginTop: 48 }} />}</>;
   }
 
   return (

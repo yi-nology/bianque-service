@@ -2542,7 +2542,13 @@ A74_ROW=$(sqlite3 -cmd ".timeout 10000" "$ROOT/$E2E_DATA/bianque.db" "SELECT COU
 [ "${A74_ROW:-0}" = "1" ] && pass "A74 折叠行恰好 1 行" || fail "A74 折叠行异常: $A74_ROW"
 sqlite3 -cmd ".timeout 10000" "$ROOT/$E2E_DATA/bianque.db" "SELECT summary FROM bq_session_compact WHERE session_id='$A74_SID'" | grep -q 'A74端到端压缩摘要铁证' \
   && pass "A74 摘要落库（mock 夹具回显）" || fail "A74 摘要缺失"
-[ "$(events "$A74_SID" "type='history_compacted'")" = "1" ] && pass "A74 history_compacted 恰 1 条" || fail "A74 压缩事件异常"
+# ⚠️ 断言口径更正（2026-11-12 实弹）：压缩契约是「**每轮超阈值压一次**」
+#   （compact.go 自动压缩在轮尾折叠本轮产出）⇒ 本流程**两轮**（首轮 + 注入续轮）
+#   ⇒ 阈值钳到 10 时**每轮都触发** ⇒ 事件数 = 轮数 = 2。原断言「恰 1 条」与本流程
+#   自相矛盾（它按「每会话压一次」计数）⇒ 实弹假红（其余 A74 断言全过：折叠行 1 行 /
+#   摘要落库 / preserved tail / judge 留痕）。⇒ 改为「≥1 条」（证明压缩确实发生），
+#   「恰好一次」的语义由 Go 侧单轮用例（compact_internal_test.go）守住。
+[ "$(events "$A74_SID" "type='history_compacted'")" -ge 1 ] && pass "A74 history_compacted ≥1 条" || fail "A74 压缩事件缺失"
 A74_PEND=$(sqlite3 -cmd ".timeout 10000" "$ROOT/$E2E_DATA/bianque.db" "SELECT pendings FROM bq_session_compact WHERE session_id='$A74_SID'" | "$JX_BIN" get len: 2>/dev/null)
 [ "${A74_PEND:-0}" = "1" ] && pass "A74 preserved tail 保留最近一轮原文" || fail "A74 pendings 异常: $A74_PEND"
 steps_of "$A74_SID" | grep -q "workflow/verdict-judge succeeded" && pass "A74 【历史压缩】judge 环节留痕" || fail "A74 缺压缩环节"

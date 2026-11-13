@@ -13,15 +13,17 @@ import (
 	"github.com/glebarez/sqlite"
 	"gorm.io/gorm"
 
+	"github.com/yi-nology/agent-harness/eventbus"
+
 	bianqueauth "git.enjoye.top/enjoydream/bianque/internal/auth"
 	"git.enjoye.top/enjoydream/bianque/internal/credentials"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler"
+	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
 	"git.enjoye.top/enjoydream/bianque/internal/service/identity"
 	servicetest "git.enjoye.top/enjoydream/bianque/internal/service/servicetest"
 	"git.enjoye.top/enjoydream/bianque/internal/service/session"
-	"github.com/yi-nology/agent-harness/eventbus"
 )
 
 func newTicketSourceSvc(t *testing.T) (*TicketSourceSvc, *session.SessionSvc, *credentials.Store, *gorm.DB) {
@@ -46,7 +48,7 @@ func newTicketSourceSvc(t *testing.T) (*TicketSourceSvc, *session.SessionSvc, *c
 		t.Fatal(err)
 	}
 	store := credentials.NewStore(db, key, reg)
-	sessions := session.NewSessionSvc(db, scheduler.New(scheduler.Deps{DB: db, Bus: eventbus.New()}), nil)
+	sessions := session.NewSessionSvc(db, scheduler.New(contract.Deps{DB: db, Bus: eventbus.New()}), nil)
 	svc := NewTicketSourceSvc(db, sessions, store)
 	svc.SetTeams(identity.NewTeamSvc(db))
 	return svc, sessions, store, db

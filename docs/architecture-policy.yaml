@@ -66,12 +66,7 @@ modules:
     managed: true
   - id: agents
     roots: [internal/agents]
-    requires: [conf, skills, ext:github.com/oagentkit, ext:github.com/oekit] # 专家/技能/包注册面
-    owner: platform
-    managed: true
-  - id: skills
-    roots: [internal/skills]
-    requires: [ext:github.com/oagentkit] # 技能资产面：只认外部资产库
+    requires: [conf, ext:github.com/oagentkit, ext:github.com/oekit] # 专家/技能/包注册面（技能面直引 oagentkit skillkit）
     owner: platform
     managed: true
   - id: repo
@@ -143,13 +138,13 @@ modules:
     notes: 多副本下只让 leader 跑全局控制面作业；选主口径=心跳新鲜者中 instance_id 字典序最小者（无协调、无新增状态面），心跳表读不到即失败开放（自任 leader）
   - id: engine
     roots: [internal/engine]
-    requires: [model, agents, llm, repo, mcpclient, metrics, search, skills, egress, redact, ext:github.com/oagentkit, ext:github.com/oekit, ext:github.com/yi-nology/agent-harness]
+    requires: [model, agents, llm, repo, mcpclient, metrics, search, egress, redact, ext:github.com/oagentkit, ext:github.com/oekit, ext:github.com/yi-nology/agent-harness]
     owner: platform
     managed: true
     notes: engine 不得依赖 service（测试文件反向导入豁免，Go 外部测试包语义）；executors/runner/scheduler/dispatch 是 engine 的子模块，内部互引允许
   - id: service
     roots: [internal/service]
-    requires: [model, repo, memstore, conf, agents, engine, llm, credentials, auth, accesslog, mcpclient, metrics, im, approvaltoken, skills, egress, redact, dialect, kbgroup, ext:github.com/oagentkit, ext:github.com/oekit, ext:github.com/yi-nology/agent-harness]
+    requires: [model, repo, memstore, conf, agents, engine, llm, credentials, auth, accesslog, mcpclient, metrics, im, approvaltoken, egress, redact, dialect, kbgroup, ext:github.com/oagentkit, ext:github.com/oekit, ext:github.com/yi-nology/agent-harness]
     owner: platform
     managed: true
   - id: kbgroup
@@ -365,13 +360,13 @@ rules:
     scope: [internal/mcpserver]
     include: ["*.go"]
     ignore_test: true
-    forbid_import_regex: "git\\.enjoye\\.top/enjoydream/bianque/internal/(engine|llm|agents|auth|accesslog|mcpclient|obs|search|skills|metrics|cluster|console|netguard|credentials)(/|$)"
+    forbid_import_regex: "git\\.enjoye\\.top/enjoydream/bianque/internal/(engine|llm|agents|auth|accesslog|mcpclient|obs|search|metrics|cluster|console|netguard|credentials)(/|$)"
   - id: openaicompat-leaf-boundary
     desc: OpenAI 兼容形态只依 service/repo/eventbus 面（投影纯函数件）；内部其他模块不得上溯 openaicompat（装配仅 run.go/run_http.go）
     scope: [internal/openaicompat]
     include: ["*.go"]
     ignore_test: true
-    forbid_import_regex: "git\\.enjoye\\.top/enjoydream/bianque/internal/(engine/runner|engine/scheduler|llm|agents|auth|accesslog|mcpclient|obs|search|skills|metrics|cluster|console|netguard|credentials)(/|$)"
+    forbid_import_regex: "git\\.enjoye\\.top/enjoydream/bianque/internal/(engine/runner|engine/scheduler|llm|agents|auth|accesslog|mcpclient|obs|search|metrics|cluster|console|netguard|credentials)(/|$)"
   - id: repo-no-upward
     desc: 数据访问层不得上溯业务/编排/模型治理层
     scope: [internal/repo]
@@ -385,7 +380,7 @@ rules:
     #
     # 判据面是 **import 路径**（AST，无引号）：收边界只能用 `(/|$)`——写 `["/]`
     # 里的引号在路径面里永远匹配不到，等于把这条规则变成永不报警的活规则。
-    forbid_import_regex: "git\\.enjoye\\.top/enjoydream/bianque/internal/(service|engine|llm|agents|auth|accesslog|mcpclient|obs|search|skills|metrics|cluster|console)(/|$)"
+    forbid_import_regex: "git\\.enjoye\\.top/enjoydream/bianque/internal/(service|engine|llm|agents|auth|accesslog|mcpclient|obs|search|metrics|cluster|console)(/|$)"
     negative_follow: # 等价原 engine/(?!statemachine/)：engine 后紧跟 statemachine 豁免
       # anchor 写在**路径片段**上：豁免的判据面 = 被匹配的那段文本（文本分支是源码
       # 行、import 分支是 import 路径），其后紧跟 forbid_follow 即豁免。

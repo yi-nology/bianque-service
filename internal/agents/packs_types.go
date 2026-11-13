@@ -2,6 +2,8 @@
 // 平台治理链成员常量。校验规则见 chain_v2.go ValidateChainSteps。
 package agents
 
+import skill "github.com/oagentkit/skillkit/skill"
+
 // 包来源（批次五十三：手写核心包与市场导入包统一身份，市场运行时按此裁决可卸载性）。
 const (
 	PackSourceCore   = "core"   // 手写/种子包：随平台治理，不可卸载不可禁用
@@ -63,9 +65,9 @@ type ChainStep struct {
 	Instruction string `yaml:"instruction"` // agent 节点：委派指令模板，{{input}} 占位用户输入
 	// Skill agent 节点专用可选（链钉技能，spec 2026-09-30-chain-skill-pin）：钉扎技能=
 	// 该步强制 static 注入技能全文执行（不靠 LLM 自觉 use_skill）；instruction 可留空
-	//（技能即指令）。YAML 兼容裸串与 {name,version} 双形态（SkillRef）。技能库联动
+	//（技能即指令）。YAML 兼容裸串与 {name,version} 双形态（skill.Decl）。技能库联动
 	// 校验（存在性/版本=error、未挂专家=warning）在装载/保存两调用点，不在本结构体。
-	Skill    *SkillRef      `yaml:"skill,omitempty"`
+	Skill    *skill.Decl    `yaml:"skill,omitempty"`
 	Tool     string         `yaml:"tool"`     // tool 节点：MCP 工具真名（只读面）
 	Args     map[string]any `yaml:"args"`     // tool 节点：参数模板（值支持 {{input}}/{{host}}）
 	When     *ChainWhen     `yaml:"when"`     // condition 节点：判定条件
@@ -134,7 +136,7 @@ type PackMCPDep struct {
 // PackDepends 包声明的环境前提（Phase D）：装这个包需要什么。与专家实例装配
 // （agent.yaml skills/tools）职责不同，不注入、不替代——二者都校验，漂移靠血缘可见。
 type PackDepends struct {
-	Skills []SkillRef   `yaml:"skills"` // 裸串或 {name,version}（SkillRef 兼容；optional 无意义忽略）
+	Skills []skill.Decl `yaml:"skills"` // 裸串或 {name,version}（skill.Decl 兼容；optional 无意义忽略）
 	MCP    []PackMCPDep `yaml:"mcp"`
 }
 

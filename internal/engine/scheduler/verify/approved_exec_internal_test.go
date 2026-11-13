@@ -3,10 +3,11 @@ package verify
 import (
 	"context"
 	"encoding/json"
-	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
 	"strings"
 	"testing"
 	"time"
+
+	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
 
 	"github.com/cloudwego/eino/components/tool"
 	"github.com/cloudwego/eino/schema"

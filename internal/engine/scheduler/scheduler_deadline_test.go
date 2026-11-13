@@ -6,20 +6,22 @@ import (
 	"testing"
 	"time"
 
+	"github.com/yi-nology/agent-harness/eventbus"
+
 	"git.enjoye.top/enjoydream/bianque/internal/agents"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/dispatch"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/runner"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler"
+	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
 	"git.enjoye.top/enjoydream/bianque/internal/llm"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
-	"github.com/yi-nology/agent-harness/eventbus"
 )
 
 // 会话级墙钟上限（scheduler.session_timeout）：到点强制 timed_out 终态，不落 succeeded
 // 也不自动续跑——「各层有界但不封顶」的契约化收敛（deferred 批次十七③）。
 // mock 的可中断延时（BQ_LLM_MOCK_DELAY_MS）让首个 LLM 调用挂起超过 100ms 时限，
-// ctx 以 ErrSessionDeadline 原因中止，错误路径命中专属分支落 timed_out。
+// ctx 以 contract.ErrSessionDeadline 原因中止，错误路径命中专属分支落 timed_out。
 func TestSessionDeadlineTimedOut(t *testing.T) {
 	t.Setenv("BQ_LLM_MOCK_DELAY_MS", "2000")
 	f := newFixture(t, 30*time.Second)
@@ -28,7 +30,7 @@ func TestSessionDeadlineTimedOut(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	sched := scheduler.New(scheduler.Deps{
+	sched := scheduler.New(contract.Deps{
 		DB:             f.db,
 		Reg:            reg,
 		Guard:          dispatch.NewGuard(reg, 5),
@@ -83,7 +85,7 @@ func TestSessionDeadlineBeatsQueuedInput(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	sched := scheduler.New(scheduler.Deps{
+	sched := scheduler.New(contract.Deps{
 		DB:             f.db,
 		Reg:            reg,
 		Guard:          dispatch.NewGuard(reg, 5),

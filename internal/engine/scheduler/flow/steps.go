@@ -5,23 +5,25 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
-	rpt "git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/report"
 	"runtime/debug"
 	"strings"
 	"sync/atomic"
 	"time"
 
+	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
+	rpt "git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/report"
+
 	"github.com/cloudwego/eino/components/tool"
 	agentkitmcp "github.com/oagentkit/mcpkit/mcp"
+
+	"github.com/yi-nology/agent-harness/eventbus"
+	"github.com/yi-nology/agent-harness/protocol"
 
 	"git.enjoye.top/enjoydream/bianque/internal/agents"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/dispatch"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/runner"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
-	"github.com/yi-nology/agent-harness/eventbus"
-	"github.com/yi-nology/agent-harness/protocol"
 )
 
 // ── 单环节动态上限（批次一百八十：意图/目标驱动的超时决策）──

@@ -10,7 +10,6 @@ import (
 	"github.com/yi-nology/agent-harness/protocol"
 
 	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
-	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/intent"
 )
 
 func TestGeneralistMaxExploreRounds(t *testing.T) {
@@ -54,7 +53,7 @@ func TestGapLenses(t *testing.T) {
 	if len(lenses) != 2 {
 		t.Fatalf("镜头数不符: %v", lenses)
 	}
-	if lenses[0].Label != "勘探·成本" || lenses[0].Slug != intent.TargetGeneralist {
+	if lenses[0].Label != "勘探·成本" || lenses[0].Slug != contract.TargetGeneralist {
 		t.Fatalf("镜头标签/成员不符: %+v", lenses[0])
 	}
 	if !strings.Contains(lenses[0].Instruction, "许可费用") {

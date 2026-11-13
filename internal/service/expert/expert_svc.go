@@ -22,8 +22,9 @@ import (
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
 	"git.enjoye.top/enjoydream/bianque/internal/service/common"
 	"git.enjoye.top/enjoydream/bianque/internal/service/content"
-	"git.enjoye.top/enjoydream/bianque/internal/skills"
 	"github.com/oagentkit/skillkit/lineage"
+	akskill "github.com/oagentkit/skillkit/skill"
+	skill "github.com/oagentkit/skillkit/skill"
 	ekiterrors "github.com/oekit/pkg/errors"
 	"github.com/yi-nology/agent-harness/eventbus"
 	"gorm.io/gorm"
@@ -53,8 +54,8 @@ type ExpertRow struct {
 	Enabled    bool
 	Locked     bool
 	Extras     map[string]string
-	Skills     []skills.SkillMeta  // 有效技能（覆盖感知：页面挂摘 > agent.yaml 基座）
-	SkillRefs  []agents.SkillRef   // 文件基座结构化引用（版本区间/optional 随行下发，契约清单用）
+	Skills     []akskill.LibMeta   // 有效技能（覆盖感知：页面挂摘 > agent.yaml 基座）
+	SkillRefs  []skill.Decl        // 文件基座结构化引用（版本区间/optional 随行下发，契约清单用）
 	Grants     []string            // 授予的 MCP server（血缘边）
 	GrantTools []ExpertGrantDetail // 工具级授权明细（批次三百二十五：server+allow 白名单）
 	FileSkills []string            // 文件基座技能名（agent.yaml skills 原样）
@@ -173,16 +174,16 @@ func (s *ExpertSvc) Soul(_ context.Context, slug string) (*ExpertSoulRow, error)
 }
 
 // List 名册：注册表全量 + 路由元数据 + 启停态 + 锁标记 + 有效技能。排序（包名, slug）稳定。
-func (s *ExpertSvc) List(ctx context.Context) ([]ExpertRow, []string, []skills.SkillMeta, error) {
+func (s *ExpertSvc) List(ctx context.Context) ([]ExpertRow, []string, []akskill.LibMeta, error) {
 	snap := s.store.Load()
 	if snap == nil {
 		return nil, nil, nil, fmt.Errorf("引擎快照未就绪")
 	}
-	allSkills := make([]skills.SkillMeta, 0, len(snap.Skills.Names()))
+	allSkills := make([]akskill.LibMeta, 0, len(snap.Skills.Names()))
 	for _, n := range snap.Skills.Names() {
 		allSkills = append(allSkills, snap.Skills.Describe(n))
 	}
-	slices.SortFunc(allSkills, func(a, b skills.SkillMeta) int { return cmp.Compare(a.Name, b.Name) })
+	slices.SortFunc(allSkills, func(a, b akskill.LibMeta) int { return cmp.Compare(a.Name, b.Name) })
 	var chainRefs map[string][]string
 	if s.chainRefs != nil {
 		chainRefs = s.chainRefs()

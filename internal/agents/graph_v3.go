@@ -27,6 +27,7 @@ import (
 	"strconv"
 	"strings"
 
+	skill "github.com/oagentkit/skillkit/skill"
 	"gopkg.in/yaml.v3"
 )
 
@@ -252,9 +253,9 @@ type GraphNode struct {
 	Title string `yaml:"title,omitempty"` // 人读名（画布节点标题/事件标题）
 
 	// agent 节点
-	Agent       string    `yaml:"agent,omitempty"`
-	Instruction string    `yaml:"instruction,omitempty"`
-	Skill       *SkillRef `yaml:"skill,omitempty"`
+	Agent       string      `yaml:"agent,omitempty"`
+	Instruction string      `yaml:"instruction,omitempty"`
+	Skill       *skill.Decl `yaml:"skill,omitempty"`
 
 	// tool 节点
 	Tool string         `yaml:"tool,omitempty"`
@@ -1121,7 +1122,7 @@ type ChainNodeView struct {
 	Type  string
 	Agent string
 	Tool  string
-	Skill *SkillRef
+	Skill *skill.Decl
 }
 
 // WalkChainStepPaths 路径先序遍历（v2 树模型；路径约定与画布节点 id 同构：

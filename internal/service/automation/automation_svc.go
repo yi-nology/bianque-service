@@ -3,15 +3,20 @@ package automation
 import (
 	"context"
 	"fmt"
-	ekiterrors "github.com/oekit/pkg/errors"
 	"maps"
 	"strings"
 	"time"
 
+	ekiterrors "github.com/oekit/pkg/errors"
+
 	"github.com/oekit/timertask"
 	"gorm.io/gorm"
 
-	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler"
+	"github.com/yi-nology/agent-harness/eventbus"
+	"github.com/yi-nology/agent-harness/policy"
+	"github.com/yi-nology/agent-harness/statemachine"
+
+	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
 	"git.enjoye.top/enjoydream/bianque/internal/llm"
 	"git.enjoye.top/enjoydream/bianque/internal/metrics"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
@@ -19,9 +24,6 @@ import (
 	"git.enjoye.top/enjoydream/bianque/internal/service/common"
 	"git.enjoye.top/enjoydream/bianque/internal/service/identity"
 	"git.enjoye.top/enjoydream/bianque/internal/service/session"
-	"github.com/yi-nology/agent-harness/eventbus"
-	"github.com/yi-nology/agent-harness/policy"
-	"github.com/yi-nology/agent-harness/statemachine"
 )
 
 // AutomationSvc 定时自动化（spec 2026-09-11-automation）：规则 CRUD + 到点创建会话。
@@ -32,7 +34,7 @@ type AutomationSvc struct {
 	bus      *eventbus.Bus
 	sessions *session.SessionSvc
 	notifier *common.Notifier
-	log      scheduler.Logger
+	log      contract.Logger
 	// teams 团队域（批次一百零六入口平面团队化延伸；SetTeams 注入，可 nil=退化
 	// global 语义——与 credential/im 同款降级）。
 	teams *identity.TeamSvc
@@ -120,7 +122,7 @@ func (s *AutomationSvc) SetTeams(t *identity.TeamSvc) { s.teams = t }
 func (s *AutomationSvc) SetBackend(b automationQueue) { s.backend = b }
 
 // SetLog 注入日志（可缺省：测试静默）。
-func (s *AutomationSvc) SetLog(l scheduler.Logger) { s.log = l }
+func (s *AutomationSvc) SetLog(l contract.Logger) { s.log = l }
 
 // SetMaxTotal 注入规则配额（0=缺省 200）。
 func (s *AutomationSvc) SetMaxTotal(n int) {

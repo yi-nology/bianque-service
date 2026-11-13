@@ -8,7 +8,8 @@ import (
 	"testing"
 	"testing/fstest"
 
-	"git.enjoye.top/enjoydream/bianque/internal/skills"
+	akskill "github.com/oagentkit/skillkit/skill"
+	skill "github.com/oagentkit/skillkit/skill"
 )
 
 // TestValidateChainStepsSkillRules 结构层：skill 仅 agent 节点、name 必填、
@@ -17,21 +18,21 @@ func TestValidateChainStepsSkillRules(t *testing.T) {
 	// 非 agent 节点带 skill → 拒绝
 	probs := ValidateChainSteps("workflow/custom/x", []ChainStep{{
 		Type: "tool", Tool: "ask-ops.check",
-		Skill: &SkillRef{Name: "disk-sop"},
+		Skill: &skill.Decl{Name: "disk-sop"},
 	}})
 	if len(probs) == 0 || !strings.Contains(probs[0], "仅 agent 节点支持") {
 		t.Fatalf("tool 节点带 skill 应拒绝: %v", probs)
 	}
 	// skill 缺 name → 拒绝
 	probs = ValidateChainSteps("workflow/custom/x", []ChainStep{{
-		Agent: "specialists/disk", Skill: &SkillRef{},
+		Agent: "specialists/disk", Skill: &skill.Decl{},
 	}})
 	if len(probs) == 0 || !containsProbs(probs, "skill 缺 name") {
 		t.Fatalf("skill 缺 name 应拒绝: %v", probs)
 	}
 	// 钉技能 + 无 instruction → 通过（技能即指令）
 	probs = ValidateChainSteps("workflow/custom/x", []ChainStep{{
-		Agent: "specialists/disk", Skill: &SkillRef{Name: "disk-sop"},
+		Agent: "specialists/disk", Skill: &skill.Decl{Name: "disk-sop"},
 	}})
 	if len(probs) != 0 {
 		t.Fatalf("钉技能应豁免 instruction 必填: %v", probs)
@@ -48,9 +49,9 @@ func containsProbs(probs []string, sub string) bool {
 }
 
 // pinnedSkillLib 单技能库夹具（static 模式，v1.0.0）。
-func pinnedSkillLib(t *testing.T) *skills.Library {
+func pinnedSkillLib(t *testing.T) *akskill.Library {
 	t.Helper()
-	lib, err := skills.LoadFromFS(fstest.MapFS{
+	lib, err := akskill.LoadFromFS(fstest.MapFS{
 		"p/skills/disk-sop/SKILL.md": &fstest.MapFile{Data: []byte("---\nname: disk-sop\ndescription: 磁盘 SOP\nversion: 1.0.0\n---\n\n按序执行。\n")},
 	})
 	if err != nil {
@@ -62,25 +63,25 @@ func pinnedSkillLib(t *testing.T) *skills.Library {
 // TestChainSkillProblem 裁定两态：存在性/版本=阻断文案；未挂=⚠ 前缀建议；挂摘在位=空。
 func TestChainSkillProblem(t *testing.T) {
 	lib := pinnedSkillLib(t)
-	if p := ChainSkillProblem(lib, nil, SkillRef{Name: "ghost-sop"}); !strings.Contains(p, "不存在") {
+	if p := ChainSkillProblem(lib, nil, skill.Decl{Name: "ghost-sop"}); !strings.Contains(p, "不存在") {
 		t.Fatalf("缺失技能应阻断: %q", p)
 	}
-	if p := ChainSkillProblem(lib, nil, SkillRef{Name: "disk-sop", Version: ">=2.0.0"}); !strings.Contains(p, "不满足") {
+	if p := ChainSkillProblem(lib, nil, skill.Decl{Name: "disk-sop", Version: ">=2.0.0"}); !strings.Contains(p, "不满足") {
 		t.Fatalf("版本不满足应阻断: %q", p)
 	}
-	if p := ChainSkillProblem(lib, nil, SkillRef{Name: "disk-sop", Version: ">=1.0.0"}); p != "" {
+	if p := ChainSkillProblem(lib, nil, skill.Decl{Name: "disk-sop", Version: ">=1.0.0"}); p != "" {
 		t.Fatalf("版本满足不应有问题: %q", p)
 	}
 	// attached=nil 跳过挂摘检查（专家未注册等场景）
-	if p := ChainSkillProblem(lib, nil, SkillRef{Name: "disk-sop"}); p != "" {
+	if p := ChainSkillProblem(lib, nil, skill.Decl{Name: "disk-sop"}); p != "" {
 		t.Fatalf("nil 技能集应跳过挂摘检查: %q", p)
 	}
 	// 未挂 → ⚠ 前缀（blockingProbs 过滤约定）
-	p := ChainSkillProblem(lib, []string{"other-sop"}, SkillRef{Name: "disk-sop"})
+	p := ChainSkillProblem(lib, []string{"other-sop"}, skill.Decl{Name: "disk-sop"})
 	if !strings.HasPrefix(p, "⚠ ") || !strings.Contains(p, "未挂") {
 		t.Fatalf("未挂应为 ⚠ 建议: %q", p)
 	}
-	if p := ChainSkillProblem(lib, []string{"disk-sop"}, SkillRef{Name: "disk-sop"}); p != "" {
+	if p := ChainSkillProblem(lib, []string{"disk-sop"}, skill.Decl{Name: "disk-sop"}); p != "" {
 		t.Fatalf("挂摘在位不应有问题: %q", p)
 	}
 }

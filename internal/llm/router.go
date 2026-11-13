@@ -10,6 +10,7 @@ package llm
 import (
 	"context"
 	"fmt"
+	ekitsyncx "github.com/oekit/concurrency/syncx"
 	"os"
 	"slices"
 	"strings"
@@ -18,8 +19,9 @@ import (
 
 	einomodel "github.com/cloudwego/eino/components/model"
 
-	"git.enjoye.top/enjoydream/bianque/internal/conf"
 	agentkitllm "github.com/oagentkit/llm"
+
+	"git.enjoye.top/enjoydream/bianque/internal/conf"
 )
 
 // MockEnv 开关：置 "1" 时全链走 mock 桩（测试/演示，不花钱）。
@@ -118,7 +120,7 @@ func BuildRoleModelRouter(ctx context.Context, base conf.LLMConfig, fast, deep, 
 		return atomicRouterState(&routerState{def: NewMockChatModel(), defName: "mock-model", judgeSlug: JudgeSlug, mock: true}), nil
 	}
 
-	gate := NewKeyedGate(base.CallConcurrency) // 0=不限（直通）；按模型名限在飞（批次四十四）
+	gate := ekitsyncx.NewKeyedGate(base.CallConcurrency) // 0=不限（直通）；按模型名限在飞（批次四十四）
 
 	build := func(spec RoleSpec, modelName string) (einomodel.BaseChatModel, error) {
 		p, err := agentkitllm.NewOpenAIProvider(ctx, agentkitllm.OpenAIProviderConfig{
@@ -288,7 +290,7 @@ func BuildSpecChain(ctx context.Context, base conf.LLMConfig, spec RoleSpec) (ei
 	if !spec.usable() {
 		return nil, "", fmt.Errorf("档案档位不可用（缺模型名或密钥）")
 	}
-	gate := NewKeyedGate(base.CallConcurrency)
+	gate := ekitsyncx.NewKeyedGate(base.CallConcurrency)
 	build := func(modelName string) (einomodel.BaseChatModel, error) {
 		p, err := agentkitllm.NewOpenAIProvider(ctx, agentkitllm.OpenAIProviderConfig{
 			BaseURL: spec.BaseURL, APIKey: spec.APIKey, Model: modelName,

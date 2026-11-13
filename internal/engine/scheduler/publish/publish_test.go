@@ -23,12 +23,13 @@ import (
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
 
-	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
-	"git.enjoye.top/enjoydream/bianque/internal/model"
-	"git.enjoye.top/enjoydream/bianque/internal/repo"
 	"github.com/yi-nology/agent-harness/eventbus"
 	"github.com/yi-nology/agent-harness/pii"
 	"github.com/yi-nology/agent-harness/policy"
+
+	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
+	"git.enjoye.top/enjoydream/bianque/internal/model"
+	"git.enjoye.top/enjoydream/bianque/internal/repo"
 )
 
 // ── 测试替身 ────────────────────────────────────────────────────────────────

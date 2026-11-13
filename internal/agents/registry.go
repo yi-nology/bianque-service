@@ -52,11 +52,6 @@ type ToolGrant struct {
 	MinVersion string   `yaml:"min_version"` // Phase B：对 tool_manifest.version 的契约声明（警告级对账，非运行时探测）
 }
 
-// SkillRef 专家对技能的结构化引用（完整版规划 Phase A）。已沉淀为 agentkit/skill.Decl
-// （v0.9.2，裸串与 {name,version,optional} 双形态兼容在其上）；alias 保持调用点零改动。
-// version 是 semver 区间表达式（"≥1.0.0 <2.0.0"，空格=AND）；缺省=任意。
-type SkillRef = skill.Decl
-
 // AgentDef 单个 agent 的声明式定义（延续 kyaiops frontmatter 心智）。
 type AgentDef struct {
 	Slug           string   `yaml:"slug"`
@@ -69,11 +64,11 @@ type AgentDef struct {
 	PromptIncludes []string `yaml:"prompt_includes"` // 共享 prompt 段（路径语义同上，按序拼于主文件之后）
 	// SkillRefs 技能引用声明（skills 键的结构化形态，Phase A）；Skills 为加载期派生的
 	// 名字列表（optional 缺失者剔除）——运行时消费方（runner/页面/血缘）只读 Skills。
-	SkillRefs       []SkillRef  `yaml:"skills"`
-	Skills          []string    `yaml:"-"`
-	Tools           []ToolGrant `yaml:"tools"`
-	DispatchAllow   []string    `yaml:"dispatch_allow"`   // 原 permission.task 白名单；缺省基线 = 全部 deny
-	ApprovalSubject bool        `yaml:"approval_subject"` // 产出须进审批（decision 恒 pending_approval）
+	SkillRefs       []skill.Decl `yaml:"skills"`
+	Skills          []string     `yaml:"-"`
+	Tools           []ToolGrant  `yaml:"tools"`
+	DispatchAllow   []string     `yaml:"dispatch_allow"`   // 原 permission.task 白名单；缺省基线 = 全部 deny
+	ApprovalSubject bool         `yaml:"approval_subject"` // 产出须进审批（decision 恒 pending_approval）
 	// Pluggable 插拔开关（平台化新字段）：nil=true；false=基座锁定（页面不可禁用）。
 	Pluggable *bool `yaml:"pluggable"`
 	// SpawnableBy spawn 白名单（批次二百零九 R4 二期/GE 二期，spec §3.4）：声明「谁可以

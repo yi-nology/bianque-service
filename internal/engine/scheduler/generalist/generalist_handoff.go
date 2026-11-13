@@ -16,16 +16,17 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/adjudicate"
-	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
-	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/intent"
 	"strings"
 
-	"git.enjoye.top/enjoydream/bianque/internal/model"
-	"git.enjoye.top/enjoydream/bianque/internal/repo"
+	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/adjudicate"
+	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
+
 	"github.com/yi-nology/agent-harness/eventbus"
 	"github.com/yi-nology/agent-harness/policy"
 	"github.com/yi-nology/agent-harness/protocol"
+
+	"git.enjoye.top/enjoydream/bianque/internal/model"
+	"git.enjoye.top/enjoydream/bianque/internal/repo"
 )
 
 // adviceHandoffPhrases 交接确认构式（代码钉死清单；写入侧幂——构式含「审批/执行」
@@ -129,7 +130,7 @@ func (g *Generalist) AdviceHandoffDecision(ctx context.Context, sess *model.Sess
 		label = "计划执行交接"
 		detail = "plan 档已认可方案底稿在场，切回执行档后进唯一治理管线（认可已发生，本轮补兑现执行）"
 	}
-	return contract.Decision{Priority: "mode", Target: intent.TargetGeneralist, Source: "handoff",
+	return contract.Decision{Priority: "mode", Target: contract.TargetGeneralist, Source: "handoff",
 		Reason: "评估建议交接：显式确认进入治理审批管线（方案→审批→受审执行）",
 		Trace:  []contract.TraceNode{{Layer: "mode", Label: label, Detail: detail}}}
 }
@@ -144,5 +145,5 @@ func (g *Generalist) LastStepIsGeneralist(ctx context.Context, sessionID string)
 	if err != nil || len(steps) == 0 {
 		return false
 	}
-	return steps[len(steps)-1].AgentSlug == intent.TargetGeneralist
+	return steps[len(steps)-1].AgentSlug == contract.TargetGeneralist
 }

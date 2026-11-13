@@ -6,9 +6,11 @@ package service
 
 import (
 	"context"
-	"git.enjoye.top/enjoydream/bianque/internal/service/chain"
 	"strings"
 	"testing"
+
+	"git.enjoye.top/enjoydream/bianque/internal/service/automation"
+	"git.enjoye.top/enjoydream/bianque/internal/service/chain"
 
 	einomodel "github.com/cloudwego/eino/components/model"
 	einoschema "github.com/cloudwego/eino/schema"
@@ -112,7 +114,7 @@ func TestChainNlDraftRepairStillBad(t *testing.T) {
 }
 
 func TestAutomationNlDraftExtraction(t *testing.T) {
-	svc := &AutomationSvc{}
+	svc := &automation.AutomationSvc{}
 	svc.SetNlLLM(llm.NewStaticRouter(&nlStubModel{reply: "```json\n{\"title\":\"每天巡检\",\"trigger_type\":\"cron\",\"cron_expr\":\"0 9 * * *\",\"entry\":\"patrol\",\"input\":\"执行例行巡检\",\"host\":\"\"}\n```"}))
 	d, err := svc.NlDraft(context.Background(), "每天早上九点巡检一下")
 	if err != nil {
@@ -125,7 +127,7 @@ func TestAutomationNlDraftExtraction(t *testing.T) {
 
 func TestAutomationNlDraftNormalize(t *testing.T) {
 	// entry 白名单外回落 patrol；trigger 白名单外回落 cron。
-	svc := &AutomationSvc{}
+	svc := &automation.AutomationSvc{}
 	svc.SetNlLLM(llm.NewStaticRouter(&nlStubModel{reply: `{"title":"t","trigger_type":"monthly","cron_expr":"@daily","entry":"hack","input":""}`}))
 	d, err := svc.NlDraft(context.Background(), "每天检查一次")
 	if err != nil {
@@ -137,7 +139,7 @@ func TestAutomationNlDraftNormalize(t *testing.T) {
 }
 
 func TestAutomationNlDraftBadCron(t *testing.T) {
-	svc := &AutomationSvc{}
+	svc := &automation.AutomationSvc{}
 	svc.SetNlLLM(llm.NewStaticRouter(&nlStubModel{reply: `{"title":"t","trigger_type":"cron","cron_expr":"每秒钟","entry":"patrol"}`}))
 	d, err := svc.NlDraft(context.Background(), "每秒检查")
 	if err != nil {
@@ -149,7 +151,7 @@ func TestAutomationNlDraftBadCron(t *testing.T) {
 }
 
 func TestAutomationNlDraftGuardrails(t *testing.T) {
-	svc := &AutomationSvc{}
+	svc := &automation.AutomationSvc{}
 	// 未装配
 	if _, err := svc.NlDraft(context.Background(), "x"); err == nil || !strings.Contains(err.Error(), "未装配") {
 		t.Fatalf("nil 路由应报未装配: %v", err)

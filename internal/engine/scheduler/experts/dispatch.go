@@ -13,14 +13,15 @@ import (
 
 	"gorm.io/gorm"
 
-	"git.enjoye.top/enjoydream/bianque/internal/agents"
-	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
-	"git.enjoye.top/enjoydream/bianque/internal/repo"
 	toolgatepolicy "github.com/oagentkit/toolgate/policy"
 	"github.com/oekit/pkg/cache"
 	"github.com/yi-nology/agent-harness/eventbus"
 	"github.com/yi-nology/agent-harness/protocol"
 	"github.com/yi-nology/agent-harness/toolfail"
+
+	"git.enjoye.top/enjoydream/bianque/internal/agents"
+	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
+	"git.enjoye.top/enjoydream/bianque/internal/repo"
 )
 
 // 派发面子结构（god object 分解 · 第 9 簇：dispatch 8 方法 / 两文件 + 2 处自有状态）。

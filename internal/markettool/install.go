@@ -38,9 +38,10 @@ import (
 	"strings"
 	"time"
 
-	"git.enjoye.top/enjoydream/bianque/internal/service"
 	"github.com/oekit/pkg/encoding"
 	"gopkg.in/yaml.v3"
+
+	"git.enjoye.top/enjoydream/bianque/internal/service/plugin"
 )
 
 // packAPIVersion 与平台 internal/agents.PackAPIVersion 同步（cmd 不引重包，漂移在
@@ -681,7 +682,7 @@ func enrichProvenance(packDir, srcURL, ref, commit, packName, packVersion string
 }
 
 func copyTree(src, dst string) error {
-	return service.CopyDir(src, dst, func(name string) bool {
+	return plugin.CopyDir(src, dst, func(name string) bool {
 		return name == ".DS_Store" || name == ".git" // macOS/仓库垃圾文件不入包
 	})
 }

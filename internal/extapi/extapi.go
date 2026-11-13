@@ -47,10 +47,13 @@ import (
 
 	ekiterrors "github.com/oekit/pkg/errors"
 
-	"git.enjoye.top/enjoydream/bianque/internal/model"
-	"git.enjoye.top/enjoydream/bianque/internal/service"
 	"github.com/yi-nology/agent-harness/eventbus"
 	"gorm.io/gorm"
+
+	"git.enjoye.top/enjoydream/bianque/internal/model"
+	"git.enjoye.top/enjoydream/bianque/internal/service/chain"
+	"git.enjoye.top/enjoydream/bianque/internal/service/identity"
+	"git.enjoye.top/enjoydream/bianque/internal/service/session"
 )
 
 // Version API 面版本（挂件与 SDK 对齐用；契约变更时递增）。
@@ -85,8 +88,8 @@ func (c Config) AddrOrDefault() string {
 
 // Server 外部接入面（会话/链服务经 service 治理链；token 逐请求校验）。
 type Server struct {
-	sessions *service.SessionSvc
-	chains   *service.ChainSvc
+	sessions *session.SessionSvc
+	chains   *chain.ChainSvc
 	hub      *eventbus.Hub
 	db       *gorm.DB
 	token    string
@@ -97,7 +100,7 @@ type Server struct {
 }
 
 // New 构造（token 空=装配侧拒绝启动；此处防御性降级为恒 401）。
-func New(sessions *service.SessionSvc, chains *service.ChainSvc, hub *eventbus.Hub,
+func New(sessions *session.SessionSvc, chains *chain.ChainSvc, hub *eventbus.Hub,
 	db *gorm.DB, cfg Config) *Server {
 	return &Server{
 		sessions: sessions, chains: chains, hub: hub, db: db,
@@ -108,7 +111,7 @@ func New(sessions *service.SessionSvc, chains *service.ChainSvc, hub *eventbus.H
 
 // machineViewer 外部调用的机器身份（与 mcpserver.machineViewer 同语义：零 Viewer=
 // 机器路径，不参与配额、不受审批分离钳制；creator 前缀 extapi: 留痕）。
-func machineViewer() service.Viewer { return service.Viewer{} }
+func machineViewer() identity.Viewer { return identity.Viewer{} }
 
 // creator 外部接入面的机器身份前缀（model.CreatorExtAPI + 形态名）。
 const creator = model.CreatorExtAPI + "server"

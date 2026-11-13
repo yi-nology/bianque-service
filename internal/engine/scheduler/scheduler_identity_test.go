@@ -24,13 +24,13 @@ import (
 	"git.enjoye.top/enjoydream/bianque/internal/engine/dispatch"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/runner"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler"
+	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
 	"git.enjoye.top/enjoydream/bianque/internal/llm"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
-	"git.enjoye.top/enjoydream/bianque/internal/skills"
 )
 
 // idSkillLib 临时技能库（同 runner 包 identity_test 夹具；跨包不复用以保持测试独立）。
-func idSkillLib(t *testing.T) *skills.Library {
+func idSkillLib(t *testing.T) *akskill.Library {
 	t.Helper()
 	dir := t.TempDir()
 	mk := func(slug, title, body string) {
@@ -46,14 +46,14 @@ func idSkillLib(t *testing.T) *skills.Library {
 	}
 	mk("skill-a", "技能A", "A 正文内容")
 	mk("skill-b", "技能B", "B 正文内容")
-	lib, err := skills.LoadFromFS(os.DirFS(dir))
+	lib, err := akskill.LoadFromFS(os.DirFS(dir))
 	if err != nil {
 		t.Fatal(err)
 	}
 	return lib
 }
 
-func idChecksum(t *testing.T, lib *skills.Library, name string) string {
+func idChecksum(t *testing.T, lib *akskill.Library, name string) string {
 	t.Helper()
 	s, err := lib.Resolve(context.Background(), akskill.Ref{Name: name})
 	if err != nil {
@@ -141,7 +141,7 @@ func TestIdentityGuardFailCall(t *testing.T) {
 	grantPlatformUseSkill(reg)
 	r := runner.NewRunner(reg, nil, llm.NewStaticRouter(tm)).WithSkills(lib).WithGuardEnabled(true).
 		WithBuiltinRegistry(map[string]tool.BaseTool{"use_skill": stub})
-	sched := scheduler.New(scheduler.Deps{
+	sched := scheduler.New(contract.Deps{
 		DB: f.db, Reg: reg, Guard: dispatch.NewGuard(reg, 5), Runner: r,
 		Bus: f.bus, Intent: mustIntent(t, reg), Gate: f.gate,
 		GuardChecksumAbort: false,
@@ -189,7 +189,7 @@ func TestIdentityGuardAbortStep(t *testing.T) {
 	grantPlatformUseSkill(reg)
 	r := runner.NewRunner(reg, nil, llm.NewStaticRouter(tm)).WithSkills(lib).WithGuardEnabled(true).
 		WithBuiltinRegistry(map[string]tool.BaseTool{"use_skill": stub})
-	sched := scheduler.New(scheduler.Deps{
+	sched := scheduler.New(contract.Deps{
 		DB: f.db, Reg: reg, Guard: dispatch.NewGuard(reg, 5), Runner: r,
 		Bus: f.bus, Intent: mustIntent(t, reg), Gate: f.gate,
 		GuardChecksumAbort: true,

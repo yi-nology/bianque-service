@@ -22,6 +22,7 @@ import (
 	"git.enjoye.top/enjoydream/bianque/internal/agents"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
+	skill "github.com/oagentkit/skillkit/skill"
 	"github.com/yi-nology/agent-harness/eventbus"
 )
 
@@ -287,7 +288,7 @@ func promoteLeafToStep(l promoteLeaf) agents.ChainStep {
 		Instruction: "对 {{input}} 执行「" + promoteLeafTitle(l) + "」相关的检查与分析，凭证据给出结论",
 	}
 	if l.skill != "" {
-		step.Skill = &agents.SkillRef{Name: l.skill}
+		step.Skill = &skill.Decl{Name: l.skill}
 	}
 	return step
 }

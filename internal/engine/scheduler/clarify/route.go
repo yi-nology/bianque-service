@@ -3,17 +3,19 @@ package clarify
 import (
 	"context"
 	"encoding/json"
-	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
 	"strings"
 
+	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
+
+	clarify "github.com/oagentkit/agent/clarify"
 	routerkit "github.com/oagentkit/agent/router"
 	"gorm.io/gorm"
 
-	"git.enjoye.top/enjoydream/bianque/internal/agents"
+	"github.com/yi-nology/agent-harness/eventbus"
+
 	"git.enjoye.top/enjoydream/bianque/internal/metrics"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
-	"github.com/yi-nology/agent-harness/eventbus"
 )
 
 // 路由决策段（自 scheduler.go 迁出，批次二十九分段提取）：healthcheck 确定性入口 /
@@ -216,7 +218,7 @@ func (cl *Clarifier) resolveClarifyPending(ctx context.Context, db *gorm.DB, ses
 	switch ps.Kind {
 	case contract.PendingTerm:
 		dec = cl.Dispatcher().ClassifyFor(ctx, sess, input, history)
-		var entry *agents.TermEntry
+		var entry *clarify.Entry
 		if reg := cl.Deps().Reg; reg != nil {
 			entry, _ = termEntryByWord(reg.Routing(), ps.Word)
 		}

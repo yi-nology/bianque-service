@@ -2,6 +2,23 @@
 
 > 本文件由 `matrix-tools/scripts/gen_changelogs.py` 从 git 历史生成，按 tag 切段、取每段内的 conventional commit 渲染。
 
+
+## [v0.2.0] — 2026-11-13
+
+### 重构(refactor)：拆包门面别名清零——internal 接线别名全删，无外部 API 影响
+
+- 删 `internal/service/facade.go`（134 类型 + 84 函数值/常量别名，272 符号）：21 个消费文件
+  （run*.go 装配面、biz/handler 接入面、tooling/openaicompat/markettool/mcpserver/evaltool 工具面）
+  改直引 `internal/service/<域>` 子包（alert/approval/chain/credential/identity/session/…）；
+  `internal/service` 目录仅留跨域集成测试 + doc.go
+- 删 `internal/engine/scheduler/facade.go`（约 72 别名）：消费方改直引
+  `scheduler/contract`、`scheduler/adjudicate`、`scheduler/intent`
+- 删 `internal/engine/scheduler/intent/aliases.go`（9 类型 + 24 常量 + 2 变量）：算法代码写 `contract.X`
+- 删沉淀粉别名：`internal/skills` 整包（→oagentkit/skillkit skill）、`agents.SkillRef`（→skill.Decl）、
+  `agents.TermClarify/TermEntry`（→clarify.Options/Entry）、`search.Result/Service`（→websearch）、
+  `llm.KeyedGate/NewKeyedGate`（→oekit concurrency/syncx）、`manifest.Tool`（→serverkit.ToolMeta）
+- docs/architecture-policy.yaml 同步：skills 模块登记与 requires/forbid 引用清出
+- 不动：`internal/openaicompat`（OpenAI 协议服务特性）、`scheduler/harness_facade.go`（agent-harness 机制下沉边界，非本批清单）、biz/model thrift 生成物
 ## [v0.1.1] — 2026-11-12
 
 - 杂务：全仓 Go 现代化——吃 1.22~1.27 语言/标准库特性，行为零变更

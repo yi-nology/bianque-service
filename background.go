@@ -19,18 +19,28 @@ import (
 
 	"github.com/oagentkit/guardx/logredact"
 
+	"github.com/yi-nology/agent-harness/eventbus"
+	"github.com/yi-nology/agent-harness/watchdog"
+	"gorm.io/gorm"
+
 	"git.enjoye.top/enjoydream/bianque/internal/accesslog"
 	"git.enjoye.top/enjoydream/bianque/internal/conf"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler"
+	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
 	"git.enjoye.top/enjoydream/bianque/internal/kbgroup"
 	"git.enjoye.top/enjoydream/bianque/internal/leader"
 	"git.enjoye.top/enjoydream/bianque/internal/metrics"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
-	"git.enjoye.top/enjoydream/bianque/internal/service"
-	"github.com/yi-nology/agent-harness/eventbus"
-	"github.com/yi-nology/agent-harness/watchdog"
-	"gorm.io/gorm"
+	"git.enjoye.top/enjoydream/bianque/internal/service/alert"
+	"git.enjoye.top/enjoydream/bianque/internal/service/approval"
+	"git.enjoye.top/enjoydream/bianque/internal/service/audit"
+	"git.enjoye.top/enjoydream/bianque/internal/service/automation"
+	"git.enjoye.top/enjoydream/bianque/internal/service/common"
+	"git.enjoye.top/enjoydream/bianque/internal/service/content"
+	"git.enjoye.top/enjoydream/bianque/internal/service/credential"
+	"git.enjoye.top/enjoydream/bianque/internal/service/eval"
+	"git.enjoye.top/enjoydream/bianque/internal/service/session"
 )
 
 // bgDeps 后台任务共享依赖集（装配期一次填充；只读）。
@@ -41,21 +51,21 @@ type bgDeps struct {
 	hub          *eventbus.Hub // 按会话键控分发（SSE 单路桥接；event-tail 跨副本补灌）
 	log          logx.Logger
 	sched        *scheduler.Scheduler
-	approvals    *service.ApprovalSvc
-	dispatcher   *service.Dispatcher
-	autoSvc      *service.AutomationSvc
-	alerts       *service.AlertSvc    // 告警回写扫描（C1：callback_url 终态回推兜底）
-	notify       *service.Notifier    // 审批/自动化/身份违规共用同一无状态通知器
+	approvals    *approval.ApprovalSvc
+	dispatcher   *common.Dispatcher
+	autoSvc      *automation.AutomationSvc
+	alerts       *alert.AlertSvc      // 告警回写扫描（C1：callback_url 终态回推兜底）
+	notify       *common.Notifier     // 审批/自动化/身份违规共用同一无状态通知器
 	kbRescan     func()               // 知识索引全量刷新（local=Rescan 重建；milvus=目录逐文件重 Index，慢）
 	kbIndexFiles func(files []string) // 知识索引增量（milvus=逐文件 Index；local 忽略列表走全量）
 	nc           *nats.Conn           // nil = 未启用 NATS 外发
 	accessLog    *accesslog.Logger    // nil = 访问日志未启用（指标采样跳过）
 	obsCtx       context.Context
-	memory       *service.MemorySvc     // nil = 未装配（分层记忆蒸馏关闭；召回/工具面仍可用）
-	titleSvc     *service.TitleSvc      // nil = 未装配（会话标题自动生成关闭；批次二百九十七）
-	evalSvc      *service.EvalSvc       // nil = 未装配（定期在线评测任务跳过；批次一百八十八 R6c）
-	credSvc      *service.CredentialSvc // OAuth2 到期续期 sweep（批次一百九十七 R8；nil=跳过）
-	audit        *service.AuditSvc      // 管理操作审计外发/清扫（批次二百六十六；nil=audit 面关闭跳过）
+	memory       *content.MemorySvc        // nil = 未装配（分层记忆蒸馏关闭；召回/工具面仍可用）
+	titleSvc     *session.TitleSvc         // nil = 未装配（会话标题自动生成关闭；批次二百九十七）
+	evalSvc      *eval.EvalSvc             // nil = 未装配（定期在线评测任务跳过；批次一百八十八 R6c）
+	credSvc      *credential.CredentialSvc // OAuth2 到期续期 sweep（批次一百九十七 R8；nil=跳过）
+	audit        *audit.AuditSvc           // 管理操作审计外发/清扫（批次二百六十六；nil=audit 面关闭跳过）
 }
 
 // controlPlaneGate 构造控制面 leader 门。
@@ -712,7 +722,7 @@ func (d *bgDeps) observeEvent(ctx context.Context, ev eventbus.Event) {
 		// 同一套词表仲裁**，故分歧观测面必须同时认它们（只认 llm 会让决策面上
 		// 的分歧静默不计数，指标看起来"没有分歧"，实则没看）。
 		if source == "llm" || source == "decision" {
-			if trace, ok := ev.Payload["trace"].([]scheduler.TraceNode); ok {
+			if trace, ok := ev.Payload["trace"].([]contract.TraceNode); ok {
 				for _, n := range trace {
 					if n.Layer == "keyword" && n.Hit && !n.Winner && n.Target != "" && n.Target != target {
 						metrics.ObserveIntentDisagreement(target, n.Target)
@@ -722,7 +732,7 @@ func (d *bgDeps) observeEvent(ctx context.Context, ev eventbus.Event) {
 		}
 		if _, arb := ev.Payload["arbitrated"]; arb {
 			// from = 被推翻的 LLM 分类落点（trace llm 节点携带），to = 仲裁落点（payload.target）。
-			if trace, ok := ev.Payload["trace"].([]scheduler.TraceNode); ok {
+			if trace, ok := ev.Payload["trace"].([]contract.TraceNode); ok {
 				for _, n := range trace {
 					if (n.Layer == "llm" || n.Layer == "decision") && n.Target != "" {
 						metrics.ObserveIntentArbitration(n.Target, target)

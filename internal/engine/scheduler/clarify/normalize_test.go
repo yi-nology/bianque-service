@@ -6,9 +6,12 @@ package clarify
 // 拆包纪律：跨包的 _test.go 不可互相 import，故「被测函数在哪个包，测试就在哪个包」——
 // 本文件只测留在本包的 resolveTermAnswer / standardNote / termEntryByWord / 反问闸门。
 import (
-	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
 	"strings"
 	"testing"
+
+	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
+
+	clarify "github.com/oagentkit/agent/clarify"
 
 	"git.enjoye.top/enjoydream/bianque/internal/agents"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/intent"
@@ -18,12 +21,12 @@ import (
 // 与 intent 包那份是**夹具复制**（跨包不可 import 对方的 _test.go）——词表数据同源，
 // 被测行为仍只有一份实现。
 func termTestTable() *agents.RoutingTable {
-	return &agents.RoutingTable{TermMap: []agents.TermEntry{
+	return &agents.RoutingTable{TermMap: []clarify.Entry{
 		{Word: "磁盘空间不足", Dimension: "disk_space", Terms: []string{"磁盘使用率", "inode 使用率"}},
 		{Word: "磁盘满", Dimension: "disk_space", Terms: []string{"磁盘使用率", "inode 使用率", "大文件定位"}},
 		{Word: "内存泄漏", Dimension: "memory", Terms: []string{"内存水位", "进程 RSS 排查"}},
 		{Word: "负载", Dimension: "system_load", Terms: []string{"系统负载 load average", "CPU 利用率"},
-			Vague: true, Clarify: &agents.TermClarify{Question: "负载高具体指哪类资源紧张？",
+			Vague: true, Clarify: &clarify.Options{Question: "负载高具体指哪类资源紧张？",
 				Options: []string{"CPU", "内存", "磁盘 IO"}, Fallback: "不清楚，全面查"}},
 	}}
 }

@@ -18,7 +18,8 @@ import (
 
 	"git.enjoye.top/enjoydream/bianque/biz/model/overview"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
-	"git.enjoye.top/enjoydream/bianque/internal/service"
+	"git.enjoye.top/enjoydream/bianque/internal/service/content"
+	svcoverview "git.enjoye.top/enjoydream/bianque/internal/service/overview"
 )
 
 // overviewSessionsExtResp 会话可靠性扩展（生成 sessions 视图无这些字段——顶层平行
@@ -47,7 +48,7 @@ type overviewBrainExtResp struct {
 }
 
 // brainExtRespOf 24h 全局直方图（错误降级为 nil=键缺省，总览主面不因附加卡失败而挂）。
-func brainExtRespOf(ctx context.Context, svc *service.BrainSvc) *overviewBrainExtResp {
+func brainExtRespOf(ctx context.Context, svc *content.BrainSvc) *overviewBrainExtResp {
 	if svc == nil {
 		return nil
 	}
@@ -63,15 +64,15 @@ func brainExtRespOf(ctx context.Context, svc *service.BrainSvc) *overviewBrainEx
 // JSON 序列化时提升展开。
 type overviewExtResp struct {
 	*overview.OverviewView
-	WindowDays  int                         `json:"window_days"`
-	SessionsExt *overviewSessionsExtResp    `json:"sessions_ext,omitempty"` // 可靠性+成功率同环比
-	UsageExt    *overviewUsageExtResp       `json:"usage_ext,omitempty"`    // 同环比+诊断负荷
-	Latency     *service.OverviewLatency    `json:"latency,omitempty"`      // nil=取数失败卡隐藏
-	Quality     *service.OverviewQuality    `json:"quality,omitempty"`      // 非 admin 为本人会话口径
-	Followups   *service.OverviewFollowup   `json:"followups,omitempty"`    // 跟进率（批次一百八十九 R5 第一步）
-	Route       *service.OverviewRouteStats `json:"route,omitempty"`        // 路由轨道观察（批次二百四十一 R3 看板；nil=取数失败卡隐藏）
-	Failures    *service.OverviewFailures   `json:"failures,omitempty"`
-	Alerts      *service.OverviewAlerts     `json:"alerts,omitempty"` // 仅 admin 视角聚合
+	WindowDays  int                             `json:"window_days"`
+	SessionsExt *overviewSessionsExtResp        `json:"sessions_ext,omitempty"` // 可靠性+成功率同环比
+	UsageExt    *overviewUsageExtResp           `json:"usage_ext,omitempty"`    // 同环比+诊断负荷
+	Latency     *svcoverview.OverviewLatency    `json:"latency,omitempty"`      // nil=取数失败卡隐藏
+	Quality     *svcoverview.OverviewQuality    `json:"quality,omitempty"`      // 非 admin 为本人会话口径
+	Followups   *svcoverview.OverviewFollowup   `json:"followups,omitempty"`    // 跟进率（批次一百八十九 R5 第一步）
+	Route       *svcoverview.OverviewRouteStats `json:"route,omitempty"`        // 路由轨道观察（批次二百四十一 R3 看板；nil=取数失败卡隐藏）
+	Failures    *svcoverview.OverviewFailures   `json:"failures,omitempty"`
+	Alerts      *svcoverview.OverviewAlerts     `json:"alerts,omitempty"` // 仅 admin 视角聚合
 
 	Brain *overviewBrainExtResp `json:"brain,omitempty"` // 仅 admin：24h 全局事件脑区聚合原料（批次二百二十三「科室脑区」卡；前端做映射）
 }
@@ -123,7 +124,7 @@ type usageReportResp struct {
 	ByModel     []usageModelRowResp   `json:"by_model"`
 }
 
-func usageReportRespOf(rep *service.UsageReport) *usageReportResp {
+func usageReportRespOf(rep *svcoverview.UsageReport) *usageReportResp {
 	out := &usageReportResp{
 		Days: rep.Days, GeneratedAt: rep.GeneratedAt,
 		Daily:     make([]usageDailyRowResp, 0, len(rep.Daily)),

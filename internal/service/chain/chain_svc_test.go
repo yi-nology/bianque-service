@@ -18,6 +18,7 @@ import (
 	bianqueauth "git.enjoye.top/enjoydream/bianque/internal/auth"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	identity "git.enjoye.top/enjoydream/bianque/internal/service/identity"
+	skill "github.com/oagentkit/skillkit/skill"
 )
 
 func chainSvcFixture(t *testing.T) (*ChainSvc, *[]string) {
@@ -64,21 +65,21 @@ func TestChainSvcPinnedSkillCheck(t *testing.T) {
 		t.Fatalf("缝未装配应跳过库校验: %v", err)
 	}
 	// 阻断：技能不存在 → 400
-	svc.SetSkillCheck(func(slug string, ref agents.SkillRef) string {
+	svc.SetSkillCheck(func(slug string, ref skill.Decl) string {
 		return "钉扎技能 ghost 不存在（包未加载或已下线）"
 	})
 	if _, err := svc.Create(ctx, "workflow/custom/pin2", "", "", "slug: workflow/custom/pin2\nversion: 3\nnodes:\n  - id: n1\n    type: agent\n    agent: specialists/io-analysis\n    skill: disk-sop\nedges: []\n", "u1", ""); err == nil || !strings.Contains(err.Error(), "不存在") {
 		t.Fatalf("缺失技能应拒绝: %v", err)
 	}
 	// 建议级（⚠ 前缀）：不阻断创建
-	svc.SetSkillCheck(func(slug string, ref agents.SkillRef) string {
+	svc.SetSkillCheck(func(slug string, ref skill.Decl) string {
 		return "⚠ 钉扎技能 disk-sop 未挂在该专家技能集"
 	})
 	if _, err := svc.Create(ctx, "workflow/custom/pin2", "", "", "slug: workflow/custom/pin2\nversion: 3\nnodes:\n  - id: n1\n    type: agent\n    agent: specialists/io-analysis\n    skill: disk-sop\nedges: []\n", "u1", ""); err != nil {
 		t.Fatalf("⚠ 建议级不应阻断: %v", err)
 	}
 	// Outline：agent 行显示钉扎技能（缝放行态）
-	svc.SetSkillCheck(func(string, agents.SkillRef) string { return "" })
+	svc.SetSkillCheck(func(string, skill.Decl) string { return "" })
 	ok, outline, _ := svc.PreviewSpec("workflow/custom/pin", pinnedSpec)
 	if !ok || !strings.Contains(outline, "技能: disk-sop") {
 		t.Fatalf("outline 应显示钉扎技能: ok=%v %q", ok, outline)

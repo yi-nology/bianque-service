@@ -10,7 +10,7 @@ import (
 	"testing"
 
 	"git.enjoye.top/enjoydream/bianque/internal/agents"
-	"git.enjoye.top/enjoydream/bianque/internal/skills"
+	akskill "github.com/oagentkit/skillkit/skill"
 )
 
 // pinnedSeedRunner seed 注册表 + seed 技能库的 Runner（on_demand 夹具：
@@ -22,7 +22,7 @@ func pinnedSeedRunner(t *testing.T) *Runner {
 	if err != nil {
 		t.Fatal(err)
 	}
-	lib, err := skills.LoadFromFS(agents.SeedFS())
+	lib, err := akskill.LoadFromFS(agents.SeedFS())
 	if err != nil {
 		t.Fatal(err)
 	}

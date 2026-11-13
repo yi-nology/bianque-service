@@ -6,19 +6,21 @@ package scheduler
 
 import (
 	"context"
-	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
 	"strings"
 	"testing"
 
-	"git.enjoye.top/enjoydream/bianque/internal/model"
-	"git.enjoye.top/enjoydream/bianque/internal/repo"
+	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
+
 	"github.com/yi-nology/agent-harness/eventbus"
 	"github.com/yi-nology/agent-harness/protocol"
+
+	"git.enjoye.top/enjoydream/bianque/internal/model"
+	"git.enjoye.top/enjoydream/bianque/internal/repo"
 )
 
 func finalizeGuardFixture(t *testing.T) *Scheduler {
 	t.Helper()
-	s := New(Deps{DB: compactTestDB(t), Bus: eventbus.New()})
+	s := New(contract.Deps{DB: compactTestDB(t), Bus: eventbus.New()})
 	if s.d().DB == nil {
 		t.Fatal("fixture DB 未装配")
 	}

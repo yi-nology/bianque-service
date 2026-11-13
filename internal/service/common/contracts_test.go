@@ -6,10 +6,11 @@ import (
 	"testing/fstest"
 
 	"github.com/oagentkit/skillkit/pack"
+	akskill "github.com/oagentkit/skillkit/skill"
+	skill "github.com/oagentkit/skillkit/skill"
 
 	"git.enjoye.top/enjoydream/bianque/internal/agents"
 	"git.enjoye.top/enjoydream/bianque/internal/conf"
-	"git.enjoye.top/enjoydream/bianque/internal/skills"
 )
 
 // mf 构造 MapFS 文件项。
@@ -39,7 +40,7 @@ func contractFS() fstest.MapFS {
 }
 
 // regFor 契约测试用最小注册表：一个专家，技能引用（可带版本区间）+ 工具授予。
-func regFor(t *testing.T, refs []agents.SkillRef, grants []agents.ToolGrant) *agents.Registry {
+func regFor(t *testing.T, refs []skill.Decl, grants []agents.ToolGrant) *agents.Registry {
 	t.Helper()
 	names := make([]string, 0, len(refs))
 	for _, r := range refs {
@@ -98,11 +99,11 @@ func TestReconcileToolContracts(t *testing.T) {
 	if err != nil {
 		t.Fatalf("load: %v", err)
 	}
-	lib, err := skills.LoadFromFS(contractFS())
+	lib, err := akskill.LoadFromFS(contractFS())
 	if err != nil {
 		t.Fatalf("lib: %v", err)
 	}
-	reg := regFor(t, []agents.SkillRef{{Name: "sop"}}, []agents.ToolGrant{
+	reg := regFor(t, []skill.Decl{{Name: "sop"}}, []agents.ToolGrant{
 		{Server: "sec", Allow: []string{"collect", "undeclared-x"}, MinVersion: "3.0.0"},
 		{Server: "unlisted", Allow: []string{"whatever"}}, // 无清单 → 不对账
 	})
@@ -129,12 +130,12 @@ func TestReconcileToolContracts(t *testing.T) {
 
 // TestValidateSkillRanges 区间不满足失败；挂摘覆盖整专家跳过；空区间不约束。
 func TestValidateSkillRanges(t *testing.T) {
-	lib, err := skills.LoadFromFS(contractFS()) // pod=0.9.0, sop=1.1.0
+	lib, err := akskill.LoadFromFS(contractFS()) // pod=0.9.0, sop=1.1.0
 	if err != nil {
 		t.Fatalf("lib: %v", err)
 	}
 	// 区间不满足 → 失败（错误带期望/实际）。
-	reg := regFor(t, []agents.SkillRef{{Name: "pod", Version: ">=1.0.0"}}, nil)
+	reg := regFor(t, []skill.Decl{{Name: "pod", Version: ">=1.0.0"}}, nil)
 	err = ValidateSkillRanges(reg, lib, map[string]bool{})
 	if err == nil || !strings.Contains(err.Error(), "0.9.0") || !strings.Contains(err.Error(), ">=1.0.0") {
 		t.Fatalf("区间不满足应失败: %v", err)
@@ -144,12 +145,12 @@ func TestValidateSkillRanges(t *testing.T) {
 		t.Fatalf("挂摘覆盖应跳过: %v", err)
 	}
 	// 满足区间/空区间 → 通过。
-	reg2 := regFor(t, []agents.SkillRef{{Name: "pod", Version: ">=0.5.0 <1.0.0"}, {Name: "sop"}}, nil)
+	reg2 := regFor(t, []skill.Decl{{Name: "pod", Version: ">=0.5.0 <1.0.0"}, {Name: "sop"}}, nil)
 	if err := ValidateSkillRanges(reg2, lib, map[string]bool{}); err != nil {
 		t.Fatalf("合法区间不应失败: %v", err)
 	}
 	// 区间语法非法 → 失败。
-	reg3 := regFor(t, []agents.SkillRef{{Name: "pod", Version: "不是区间"}}, nil)
+	reg3 := regFor(t, []skill.Decl{{Name: "pod", Version: "不是区间"}}, nil)
 	if err := ValidateSkillRanges(reg3, lib, map[string]bool{}); err == nil {
 		t.Fatal("非法区间应失败")
 	}
@@ -157,7 +158,7 @@ func TestValidateSkillRanges(t *testing.T) {
 
 // TestValidatePackDeps 包级前提：技能悬空/区间不满足=失败；mcp 未配置/版本漂移=警告。
 func TestValidatePackDeps(t *testing.T) {
-	lib, err := skills.LoadFromFS(contractFS())
+	lib, err := akskill.LoadFromFS(contractFS())
 	if err != nil {
 		t.Fatalf("lib: %v", err)
 	}
@@ -167,17 +168,17 @@ func TestValidatePackDeps(t *testing.T) {
 	}
 	conf := map[string]conf.MCPServer{"sec": {Command: []string{"x"}}}
 	metas := []agents.PackMeta{{Dir: "k8s", DependsOn: &agents.PackDepends{
-		Skills: []agents.SkillRef{{Name: "ghost"}},
+		Skills: []skill.Decl{{Name: "ghost"}},
 	}}}
 	if _, err := ValidatePackDeps(metas, lib, manifests, conf); err == nil || !strings.Contains(err.Error(), "不存在") {
 		t.Fatalf("悬空技能应失败: %v", err)
 	}
-	metas[0].DependsOn.Skills = []agents.SkillRef{{Name: "pod", Version: ">=1.0.0"}}
+	metas[0].DependsOn.Skills = []skill.Decl{{Name: "pod", Version: ">=1.0.0"}}
 	if _, err := ValidatePackDeps(metas, lib, manifests, conf); err == nil || !strings.Contains(err.Error(), "区间") {
 		t.Fatalf("区间不满足应失败: %v", err)
 	}
 	metas[0].DependsOn = &agents.PackDepends{
-		Skills: []agents.SkillRef{{Name: "sop", Version: ">=1.0.0"}},
+		Skills: []skill.Decl{{Name: "sop", Version: ">=1.0.0"}},
 		MCP:    []agents.PackMCPDep{{Name: "nomcp", MinVersion: "1.0.0"}, {Name: "sec", MinVersion: "3.0.0"}},
 	}
 	warns, err := ValidatePackDeps(metas, lib, manifests, conf)
@@ -193,7 +194,7 @@ func TestValidatePackDeps(t *testing.T) {
 
 // TestProvidesDupWarn 跨技能重复 provides → 警告。
 func TestProvidesDupWarn(t *testing.T) {
-	lib, err := skills.LoadFromFS(contractFS()) // sop 与 pod 都 provides [diag-flow]
+	lib, err := akskill.LoadFromFS(contractFS()) // sop 与 pod 都 provides [diag-flow]
 	if err != nil {
 		t.Fatalf("lib: %v", err)
 	}

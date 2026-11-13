@@ -10,7 +10,7 @@ package scheduler
 //
 // ## 为什么用适配器而不是让 Scheduler 直接实现契约
 //
-// Scheduler 已有的公开方法名（Deps() Deps 返回值拷贝）与契约面（Base.Deps() *Deps
+// Scheduler 已有的公开方法名（contract.Deps() contract.Deps 返回值拷贝）与契约面（Base.Deps() *contract.Deps
 // 返回指针）**同名不同签名**，直接实现就得改公开 API（外部 25 处引用）。适配器把两套
 // 命名空间隔开——宿主私有面留在 Scheduler，簇只认契约。
 //
@@ -49,8 +49,8 @@ import (
 // 实现方的方法集是超集即可）。
 type host struct{ s *Scheduler }
 
-// Deps 当前生效依赖集（指针语义）。
-func (h host) Deps() *Deps { return h.s.d() }
+// contract.Deps 当前生效依赖集（指针语义）。
+func (h host) Deps() *contract.Deps { return h.s.d() }
 
 // Logf 错误档日志。
 func (h host) Logf(format string, args ...any) { h.s.logf(format, args...) }
@@ -169,7 +169,7 @@ func (s *Scheduler) Dispatcher() contract.Dispatcher {
 	return s.dp
 }
 
-// IsChainInView 链视图成员判定（IntentRouter 出域层探针）。
+// IsChainInView 链视图成员判定（intent.IntentRouter 出域层探针）。
 func (s *Scheduler) IsChainInView(slug string) bool { return s.Dispatcher().IsChainInView(slug) }
 
 // 收尾簇（finalize 子包）：门面只给**窄接口**（contract.Finalizer）——编排面
@@ -265,8 +265,8 @@ func (s *Scheduler) BootedAt() time.Time { return s.bootedAt }
 // Cancel 以默认原因（用户取消）触发协作取消。
 func (s *Scheduler) Cancel(sessionID string) bool { return s.recovery().Cancel(sessionID) }
 
-// CancelCause 以指定原因触发协作取消：ErrUserCancelled=用户停止（落 cancelled 终态）、
-// ErrSteered=运行中接管（写环节摘要后回 created 续跑）。
+// CancelCause 以指定原因触发协作取消：contract.ErrUserCancelled=用户停止（落 cancelled 终态）、
+// contract.ErrSteered=运行中接管（写环节摘要后回 created 续跑）。
 func (s *Scheduler) CancelCause(sessionID string, cause error) bool {
 	return s.recovery().CancelCause(sessionID, cause)
 }

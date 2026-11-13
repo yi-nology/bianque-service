@@ -12,13 +12,13 @@ import (
 	"github.com/oagentkit/agent/agentrun"
 	"github.com/oagentkit/guardx/logredact"
 	agentkitmcp "github.com/oagentkit/mcpkit/mcp"
+	akskill "github.com/oagentkit/skillkit/skill"
 	skill "github.com/oagentkit/skillkit/skill"
 	"github.com/oagentkit/textx/textutil"
 
 	"git.enjoye.top/enjoydream/bianque/internal/agents"
 	"git.enjoye.top/enjoydream/bianque/internal/llm"
 	"git.enjoye.top/enjoydream/bianque/internal/mcpclient"
-	"git.enjoye.top/enjoydream/bianque/internal/skills"
 	"github.com/yi-nology/agent-harness/policy"
 	"github.com/yi-nology/agent-harness/protocol"
 	"github.com/yi-nology/agent-harness/ptc"
@@ -95,7 +95,7 @@ type Runner struct {
 	// warn=装配失败留痕缝（组合根注日志；nil=静默）。resolver 未注入=站点未启用 BYO
 	// 面（cred: 档案选链点如实回落缺省链）。
 	byo             *byoState
-	skills          *skills.Library                                            // 可为 nil；def.Skills 声明的技能全文静态注入系统提示
+	skills          *akskill.Library                                           // 可为 nil；def.Skills 声明的技能全文静态注入系统提示
 	skillOverrides  map[string][]string                                        // 页面挂摘覆盖（nil=无覆盖，用文件基座）
 	mcpDisabled     map[string]bool                                            // 页面禁用的 MCP server（nil=无；命中即工具不可见）
 	builtinRegistry map[string]tool.BaseTool                                   // 平台内置工具注册表（名→工具；server:platform 授予解析源）
@@ -148,7 +148,7 @@ func (r *Runner) WithTodoStore(s TodoStore) *Runner {
 func (r *Runner) ToolTimeout() time.Duration { return r.toolTimeout }
 
 // WithSkills 注入技能库（链式）。
-func (r *Runner) WithSkills(lib *skills.Library) *Runner {
+func (r *Runner) WithSkills(lib *akskill.Library) *Runner {
 	r.skills = lib
 	return r
 }

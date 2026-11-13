@@ -1,5 +1,5 @@
-// 意图路由契约类型（自 intent.go 拆出）：路由目标常量、决策树节点（TraceNode）、
-// Decision 载荷与 LLM 面/目标结构。
+// 意图路由契约类型（自 intent.go 拆出）：路由目标常量、决策树节点（contract.TraceNode）、
+// contract.Decision 载荷与 LLM 面/目标结构。
 package intent
 
 import (
@@ -10,6 +10,7 @@ import (
 	agentkitrouter "github.com/oagentkit/agent/router"
 
 	"git.enjoye.top/enjoydream/bianque/internal/agents"
+	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
 )
 
 const minLLMConfidence = 0.6
@@ -21,9 +22,9 @@ type keywordRule = agents.HardRule
 // routerSlotSpecs LLM 语义面槽位定义（与选路同一分类调用顺带提取，零额外调用；
 // 确定性词表始终优先——关键词命中不可被 LLM 槽位值推翻）。
 var routerSlotSpecs = []agentkitrouter.SlotSpec{
-	{Name: SlotPlan, Description: "用户是否要求产出方案/处置/修复/执行变更动作（true/false）；纯咨询、查询现状、解释概念为 false"},
-	{Name: SlotTarget, Description: "用户输入指向的诊断目标类型：host=远程主机（含主机名/IP）| k8s=K8s 集群或 Pod | local=本机 | none=未提及目标；不确定时省略本槽"},
-	{Name: SlotTask, Description: "任务性质：execute=要求动手执行/变更操作 | assess=评估可行性/方案建议/做法咨询类开放问题（如「能不能做X」「X怎么做」「值不值得」） | answer=纯知识问答；不确定时省略本槽"},
+	{Name: contract.SlotPlan, Description: "用户是否要求产出方案/处置/修复/执行变更动作（true/false）；纯咨询、查询现状、解释概念为 false"},
+	{Name: contract.SlotTarget, Description: "用户输入指向的诊断目标类型：host=远程主机（含主机名/IP）| k8s=K8s 集群或 Pod | local=本机 | none=未提及目标；不确定时省略本槽"},
+	{Name: contract.SlotTask, Description: "任务性质：execute=要求动手执行/变更操作 | assess=评估可行性/方案建议/做法咨询类开放问题（如「能不能做X」「X怎么做」「值不值得」） | answer=纯知识问答；不确定时省略本槽"},
 }
 
 // routerSlots 分类调用的实际槽位集：plan 槽恒在；standard_symptom 槽仅当词表声明了
@@ -32,7 +33,7 @@ func routerSlots(tbl *agents.RoutingTable) []agentkitrouter.SlotSpec {
 	specs := make([]agentkitrouter.SlotSpec, len(routerSlotSpecs))
 	copy(specs, routerSlotSpecs)
 	if dims := tbl.TermDimensions(); len(dims) > 0 {
-		specs = append(specs, agentkitrouter.SlotSpec{Name: SlotStandard,
+		specs = append(specs, agentkitrouter.SlotSpec{Name: contract.SlotStandard,
 			Description: "用户输入症状对应的标准运维维度键（只能从此清单选一，无匹配则省略本槽）：" + strings.Join(dims, "/")})
 	}
 	return specs

@@ -11,10 +11,11 @@ import (
 
 	"github.com/oekit/logx"
 
-	"git.enjoye.top/enjoydream/bianque/internal/conf"
-	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler"
-	"git.enjoye.top/enjoydream/bianque/internal/metrics"
 	"github.com/oagentkit/llm/decision"
+
+	"git.enjoye.top/enjoydream/bianque/internal/conf"
+	intentpkg "git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/intent"
+	"git.enjoye.top/enjoydream/bianque/internal/metrics"
 )
 
 // setDecisionFace 装配决策模型快路径（System One 协议：Jev 托管 / Laya 自托管）。
@@ -25,7 +26,7 @@ import (
 // 纪律：装配失败**只 WARN 不阻断**——决策面是加速件，端点没起来时整条路由链
 // 照旧走 LLM 面（fail-open）。但**不静默**：gauge 落 unconfigured，值班一眼能看出
 // 「模式开了却没端点」与「有意关掉」的区别。
-func setDecisionFace(intent *scheduler.IntentRouter, cfg *conf.Config, log logx.Logger) {
+func setDecisionFace(intent *intentpkg.IntentRouter, cfg *conf.Config, log logx.Logger) {
 	mode := cfg.Decision.DecisionMode()
 	if !cfg.Decision.DecisionOn() {
 		metrics.SetDecisionState("off")
@@ -41,7 +42,7 @@ func setDecisionFace(intent *scheduler.IntentRouter, cfg *conf.Config, log logx.
 	// 端点冷加载的等待被 http 层先砍断）。
 	timeout := time.Duration(cfg.Decision.Timeout)
 	if timeout <= 0 {
-		timeout = scheduler.DefaultDecisionTimeout
+		timeout = intentpkg.DefaultDecisionTimeout
 	}
 	client, err := decision.New(decision.Config{
 		BaseURL: cfg.Decision.BaseURL,
@@ -54,7 +55,7 @@ func setDecisionFace(intent *scheduler.IntentRouter, cfg *conf.Config, log logx.
 		metrics.SetDecisionState("unconfigured")
 		return
 	}
-	spec := scheduler.DecisionFaceSpec{
+	spec := intentpkg.DecisionFaceSpec{
 		Client:        client,
 		Mode:          mode,
 		MinConfidence: cfg.Decision.MinConfidence,

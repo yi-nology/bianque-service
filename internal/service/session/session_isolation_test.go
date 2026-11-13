@@ -2,27 +2,31 @@ package session
 
 import (
 	"context"
-	repo "git.enjoye.top/enjoydream/bianque/internal/repo"
 	"strings"
 	"testing"
 	"time"
 
+	repo "git.enjoye.top/enjoydream/bianque/internal/repo"
+
 	mw "github.com/oekit/middleware/contrib"
 
-	bianqueauth "git.enjoye.top/enjoydream/bianque/internal/auth"
 	ekiterrors "github.com/oekit/pkg/errors"
 	"gorm.io/gorm"
 
+	bianqueauth "git.enjoye.top/enjoydream/bianque/internal/auth"
+
+	"github.com/yi-nology/agent-harness/eventbus"
+
 	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler"
+	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/service/identity"
 	"git.enjoye.top/enjoydream/bianque/internal/service/servicetest"
-	"github.com/yi-nology/agent-harness/eventbus"
 )
 
 func newIsoSvcOn(t *testing.T, db *gorm.DB, isolation bool, quota func(identity.Viewer) error) *SessionSvc {
 	t.Helper()
-	s := NewSessionSvc(db, scheduler.New(scheduler.Deps{DB: db, Bus: eventbus.New()}), nil)
+	s := NewSessionSvc(db, scheduler.New(contract.Deps{DB: db, Bus: eventbus.New()}), nil)
 	s.SetIsolation(isolation)
 	if quota != nil {
 		s.SetQuotaGate(quota)

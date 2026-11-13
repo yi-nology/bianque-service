@@ -21,11 +21,14 @@ import (
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
 
+	"github.com/yi-nology/agent-harness/eventbus"
+
 	"git.enjoye.top/enjoydream/bianque/internal/agents"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler"
+	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
-	"git.enjoye.top/enjoydream/bianque/internal/service"
-	"github.com/yi-nology/agent-harness/eventbus"
+	"git.enjoye.top/enjoydream/bianque/internal/service/chain"
+	"git.enjoye.top/enjoydream/bianque/internal/service/session"
 )
 
 // chainSlug 测试链 slug（custom 形态：agents.ValidCustomChainSlug 认这个前缀）。
@@ -45,12 +48,12 @@ func newFixture(t *testing.T) (*Server, *gorm.DB) {
 		t.Fatal(err)
 	}
 	bus := eventbus.New()
-	sched := scheduler.New(scheduler.Deps{DB: db, Bus: bus,
+	sched := scheduler.New(contract.Deps{DB: db, Bus: bus,
 		Chains: map[string]*agents.ChainDef{
 			chainSlug: {Slug: chainSlug, Name: "测试链"},
 		}})
-	sessions := service.NewSessionSvc(db, sched, nil)
-	chains := service.NewChainSvc(db, bus, sessions)
+	sessions := session.NewSessionSvc(db, sched, nil)
+	chains := chain.NewChainSvc(db, bus, sessions)
 	if err := db.Create(&model.ChainTemplate{
 		ID: "tpl0000000000000000000000000001", Slug: chainSlug, Name: "测试链",
 		Spec: []byte("{}"), Enabled: true, CreatedBy: "admin",

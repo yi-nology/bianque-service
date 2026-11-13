@@ -10,18 +10,20 @@ package verify
 import (
 	"context"
 	"fmt"
-	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/adjudicate"
 	"strings"
+
+	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/adjudicate"
 
 	"gorm.io/gorm"
 
 	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
 
-	"git.enjoye.top/enjoydream/bianque/internal/model"
-	"git.enjoye.top/enjoydream/bianque/internal/repo"
 	"github.com/oagentkit/textx/textutil"
 	"github.com/yi-nology/agent-harness/eventbus"
 	"github.com/yi-nology/agent-harness/protocol"
+
+	"git.enjoye.top/enjoydream/bianque/internal/model"
+	"git.enjoye.top/enjoydream/bianque/internal/repo"
 )
 
 // goalNextActionMarker 验证器「下一步」在报告 summary 中的标记（LLM 按协议输出 summary，

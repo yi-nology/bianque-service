@@ -20,6 +20,8 @@ import (
 	mw "github.com/oekit/middleware"
 	"gorm.io/gorm"
 
+	"github.com/yi-nology/agent-harness/eventbus"
+
 	bianque "git.enjoye.top/enjoydream/bianque/biz/handler/bianque"
 	"git.enjoye.top/enjoydream/bianque/internal/accesslog"
 	bianqueauth "git.enjoye.top/enjoydream/bianque/internal/auth"
@@ -29,8 +31,9 @@ import (
 	"git.enjoye.top/enjoydream/bianque/internal/mcpclient"
 	mcpserver "git.enjoye.top/enjoydream/bianque/internal/mcpserver"
 	"git.enjoye.top/enjoydream/bianque/internal/openaicompat"
-	"git.enjoye.top/enjoydream/bianque/internal/service"
-	"github.com/yi-nology/agent-harness/eventbus"
+	"git.enjoye.top/enjoydream/bianque/internal/service/chain"
+	"git.enjoye.top/enjoydream/bianque/internal/service/content"
+	"git.enjoye.top/enjoydream/bianque/internal/service/session"
 )
 
 // buildHTTPServer HTTP 服务装配：读超时/空闲超时/头部上限（慢速请求资源耗尽守卫；
@@ -237,7 +240,7 @@ func viewerWriteBlocked(role, method, path string) bool {
 // startMCPServerForm MCP Server 形态（批次九十六，G6）：缺省硬关；enabled 而 token 空=
 // 启动失败（裸奔 MCP=任意内网进程可建会话烧 token）。工具全走 service 治理链（机器身份）。
 func startMCPServerForm(cfg *conf.Config, app *bootstrap.App, log logx.Logger,
-	sessions *service.SessionSvc, memorySvc *service.MemorySvc) (*mcpserver.Server, error) {
+	sessions *session.SessionSvc, memorySvc *content.MemorySvc) (*mcpserver.Server, error) {
 	if !cfg.McpServer.Enabled {
 		return nil, nil
 	}
@@ -263,7 +266,7 @@ func startMCPServerForm(cfg *conf.Config, app *bootstrap.App, log logx.Logger,
 // 同治理口径——缺省硬关；enabled 而 token 空=启动失败（裸奔=任意内网进程可建会话烧
 // token）。会话/事件走 service 治理链（机器身份 creator=openai:server，policy 钉 plan）。
 func startOpenAICompatForm(cfg *conf.Config, app *bootstrap.App, log logx.Logger,
-	sessions *service.SessionSvc, hub *eventbus.Hub, db *gorm.DB) (*openaicompat.Server, error) {
+	sessions *session.SessionSvc, hub *eventbus.Hub, db *gorm.DB) (*openaicompat.Server, error) {
 	if !cfg.OpenAICompat.Enabled {
 		return nil, nil
 	}
@@ -290,7 +293,7 @@ func startOpenAICompatForm(cfg *conf.Config, app *bootstrap.App, log logx.Logger
 // 挂件脚本与 REST **同源同端口**（挂件从本服务取 ⇒ 宿主页面零 CORS 配置即可用；
 // 跨源嵌入才需 ext_api.allowed_origins）。policy 钉 plan（外部程序无审批面）。
 func startExtAPIForm(cfg *conf.Config, app *bootstrap.App, log logx.Logger,
-	sessions *service.SessionSvc, chains *service.ChainSvc, hub *eventbus.Hub, db *gorm.DB) (*extapi.Server, error) {
+	sessions *session.SessionSvc, chains *chain.ChainSvc, hub *eventbus.Hub, db *gorm.DB) (*extapi.Server, error) {
 	if !cfg.ExtAPI.Enabled {
 		return nil, nil
 	}

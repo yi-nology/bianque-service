@@ -9,18 +9,18 @@ import (
 	"testing"
 
 	"git.enjoye.top/enjoydream/bianque/internal/agents"
-	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler"
+	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/intent"
 )
 
 // testRouter 用仓内真实路由表构造意图路由器（nil 模型 = 确定性路径，可重放）。
-func testRouter(t *testing.T) *scheduler.IntentRouter {
+func testRouter(t *testing.T) *intent.IntentRouter {
 	t.Helper()
 	out, err := agents.LoadExperts(agents.SeedFS(), 5)
 	reg := out.Reg
 	if err != nil {
 		t.Fatal(err)
 	}
-	r, err := scheduler.NewIntentRouter(nil, reg.Routing())
+	r, err := intent.NewIntentRouter(nil, reg.Routing())
 	if err != nil {
 		t.Fatal(err)
 	}

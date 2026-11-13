@@ -7,12 +7,14 @@ package adjudicate
 // 轮级一条事件（HandleTask 入口判据），payload 带落回缺省链模型名便于对照。
 
 import (
-	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
 	"strings"
 
-	"git.enjoye.top/enjoydream/bianque/internal/model"
+	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
+
 	"github.com/oagentkit/rag"
 	"github.com/yi-nology/agent-harness/eventbus"
+
+	"git.enjoye.top/enjoydream/bianque/internal/model"
 )
 
 // 裁决面子结构（god object 分解 · 第 14 簇：adjudicator 3 方法 / 三文件）。

@@ -16,6 +16,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
 )
 
 // TestSetConfigDoesNotLoseReloadDeps reload（换依赖）与 settings（换治理开关）并发，
@@ -26,7 +28,7 @@ func TestSetConfigDoesNotLoseReloadDeps(t *testing.T) {
 	// 用 InstanceID 当「reload 换了新依赖」的替身，避免真注册表。
 	const N = 50
 	for round := range 50 {
-		s := New(Deps{InstanceID: "i-old"})
+		s := New(contract.Deps{InstanceID: "i-old"})
 		var wg sync.WaitGroup
 		wg.Add(2 * N)
 		for range N {
@@ -59,7 +61,7 @@ func TestSetConfigDoesNotLoseReloadDeps(t *testing.T) {
 // TestSetConfigConcurrentWriters 多个配置写并发（如 settings 页多个开关同时保存），
 // 每个键都必须生效——CAS 重试保证不互相覆盖。
 func TestSetConfigConcurrentWriters(t *testing.T) {
-	s := New(Deps{})
+	s := New(contract.Deps{})
 
 	// 并发压力：N 个写者**各改不同字段**。旧「读-改-写」实现下，
 	// 后写的快照带着前写的字段的旧值，最终至少丢一个字段（可观测）。
@@ -70,7 +72,7 @@ func TestSetConfigConcurrentWriters(t *testing.T) {
 		go func() { defer wg.Done(); s.SetGovernance(true, false) }()
 		go func() { defer wg.Done(); s.SetIntentModel("m-1") }()
 		go func() { defer wg.Done(); s.SetTimeouts(11*time.Minute, 3*time.Minute) }()
-		go func() { defer wg.Done(); s.SetPricing(map[string]ModelPricing{"p": {InputPerM: 1}}) }()
+		go func() { defer wg.Done(); s.SetPricing(map[string]contract.ModelPricing{"p": {InputPerM: 1}}) }()
 	}
 	wg.Wait()
 

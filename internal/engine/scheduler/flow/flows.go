@@ -3,18 +3,20 @@ package flow
 import (
 	"context"
 	"fmt"
+	"slices"
+	"strings"
+
 	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/adjudicate"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
 	rpt "git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/report"
-	"slices"
-	"strings"
+
+	"github.com/yi-nology/agent-harness/eventbus"
+	"github.com/yi-nology/agent-harness/protocol"
 
 	"git.enjoye.top/enjoydream/bianque/internal/agents"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/runner"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
-	"github.com/yi-nology/agent-harness/eventbus"
-	"github.com/yi-nology/agent-harness/protocol"
 )
 
 // 编排流：单 agent 直派 / 故障链 / 巡检 / 包声明诊断链。

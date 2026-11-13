@@ -27,29 +27,43 @@ import (
 	"github.com/redis/go-redis/v9"
 	"gorm.io/gorm"
 
+	"github.com/oagentkit/guardx/logredact"
+	agentkitmcp "github.com/oagentkit/mcpkit/mcp"
+	"github.com/oagentkit/tools/websearch"
+	"github.com/yi-nology/agent-harness/eventbus"
+
 	bianqueauth "git.enjoye.top/enjoydream/bianque/internal/auth"
 	"git.enjoye.top/enjoydream/bianque/internal/cluster"
 	"git.enjoye.top/enjoydream/bianque/internal/conf"
 	"git.enjoye.top/enjoydream/bianque/internal/credentials"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler"
+	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
+	intentpkg "git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/intent"
 	"git.enjoye.top/enjoydream/bianque/internal/llm"
 	"git.enjoye.top/enjoydream/bianque/internal/mcpclient"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
-	"git.enjoye.top/enjoydream/bianque/internal/search"
-	"git.enjoye.top/enjoydream/bianque/internal/service"
-	"github.com/oagentkit/guardx/logredact"
-	agentkitmcp "github.com/oagentkit/mcpkit/mcp"
-	"github.com/yi-nology/agent-harness/eventbus"
+	"git.enjoye.top/enjoydream/bianque/internal/service/alert"
+	"git.enjoye.top/enjoydream/bianque/internal/service/approval"
+	"git.enjoye.top/enjoydream/bianque/internal/service/automation"
+	"git.enjoye.top/enjoydream/bianque/internal/service/common"
+	"git.enjoye.top/enjoydream/bianque/internal/service/content"
+	"git.enjoye.top/enjoydream/bianque/internal/service/credential"
+	"git.enjoye.top/enjoydream/bianque/internal/service/expert"
+	"git.enjoye.top/enjoydream/bianque/internal/service/identity"
+	"git.enjoye.top/enjoydream/bianque/internal/service/inventory"
+	"git.enjoye.top/enjoydream/bianque/internal/service/session"
+	"git.enjoye.top/enjoydream/bianque/internal/service/settings"
+	"git.enjoye.top/enjoydream/bianque/internal/service/webhook"
 )
 
 // setupNotifyApprovals 通知器单实例共享 + 审批服务：审批/自动化/身份违规/链 notify 同一
 // url/channel 配置；Notifier 无状态——url/channel/baseURL/client 只读，url 空=send 内部
 // 空操作。fast-track（N2）低风险短超时档，关闭时保持 Phase② 语义。
 func setupNotifyApprovals(cfg *conf.Config, db *gorm.DB, bus *eventbus.Bus,
-	log logx.Logger) (*service.Notifier, *service.ApprovalSvc) {
-	notify := service.NewNotifier(cfg.Notify.URL, cfg.Notify.Channel, cfg.Notify.BaseURL)
+	log logx.Logger) (*common.Notifier, *approval.ApprovalSvc) {
+	notify := common.NewNotifier(cfg.Notify.URL, cfg.Notify.Channel, cfg.Notify.BaseURL)
 	notify.SetSessionReports(cfg.Notify.SessionReportsOn()) // 终态报告卡开关（settings 页可热改）
-	approvals := service.NewApprovalSvc(db, bus, cfg.Approval.Timeout.Std(), cfg.Approval.Secret).
+	approvals := approval.NewApprovalSvc(db, bus, cfg.Approval.Timeout.Std(), cfg.Approval.Secret).
 		WithNotifier(notify)
 	approvals.SetRequireSeparateApprover(cfg.Approval.RequireSeparateApprover)
 	approvals.SetAskTimeout(cfg.Approval.AskUserTimeout.Std()) // ask_user 提问窗（批次二百五十一，缺省 5m）
@@ -156,8 +170,8 @@ func setupAuthn(cfg *conf.Config, log logx.Logger) (*bianqueauth.Authenticator, 
 // newAttachmentSvc 会话附件面（批次八十三，spec COMPETENCE_UPLIFT_SPEC §2）：conf 翻译为
 // 装配参数（service 不上溯 conf——依赖方向红线）；调度器注入面 + 会话服务绑定面共用
 // 同一实例。
-func newAttachmentSvc(cfg *conf.Config, db *gorm.DB) *service.AttachmentSvc {
-	return service.NewAttachmentSvc(db, service.AttachmentConfig{
+func newAttachmentSvc(cfg *conf.Config, db *gorm.DB) *content.AttachmentSvc {
+	return content.NewAttachmentSvc(db, content.AttachmentConfig{
 		Dir:            cfg.Attachments.Dir,
 		MaxFileBytes:   int64(cfg.Attachments.MaxFileMB) * 1024 * 1024,
 		MaxFiles:       cfg.Attachments.MaxFilesPerMessage,
@@ -167,10 +181,10 @@ func newAttachmentSvc(cfg *conf.Config, db *gorm.DB) *service.AttachmentSvc {
 }
 
 // buildPricing 定价表（可选）：conf llm.pricing → llm_usage 落库时计价并累加会话 cost_usd。
-func buildPricing(cfg *conf.Config) map[string]scheduler.ModelPricing {
-	pricing := make(map[string]scheduler.ModelPricing, len(cfg.LLM.Pricing))
+func buildPricing(cfg *conf.Config) map[string]contract.ModelPricing {
+	pricing := make(map[string]contract.ModelPricing, len(cfg.LLM.Pricing))
 	for name, p := range cfg.LLM.Pricing {
-		pricing[name] = scheduler.ModelPricing{InputPerM: p.InputPerM, OutputPerM: p.OutputPerM}
+		pricing[name] = contract.ModelPricing{InputPerM: p.InputPerM, OutputPerM: p.OutputPerM}
 	}
 	return pricing
 }
@@ -191,13 +205,13 @@ func buildJudgeFlows(cfg *conf.Config) map[string]bool {
 // （授权必需态只有 Initialize 撞 401 才暴露）。
 func setupInventory(rootCtx context.Context, cfg *conf.Config, db *gorm.DB, bus *eventbus.Bus,
 	effectiveMCP map[string]conf.MCPServer, poolFn func() *agentkitmcp.Pool, oauthMgr *mcpclient.OAuthManager,
-	lineageHub *service.LineageHub, experts *service.ExpertSvc, credReg *credentials.Registry,
-	credStore *credentials.Store) *service.InventorySvc {
-	inventory := service.NewInventorySvc(&snapStore, effectiveMCP, cfg.Experts.Dir, db, bus)
-	inventory.SetLineageHub(lineageHub)
+	lineageHub *content.LineageHub, experts *expert.ExpertSvc, credReg *credentials.Registry,
+	credStore *credentials.Store) *inventory.InventorySvc {
+	inv := inventory.NewInventorySvc(&snapStore, effectiveMCP, cfg.Experts.Dir, db, bus)
+	inv.SetLineageHub(lineageHub)
 	// 探针经池持有者 provider 每次读取（批次一百八十七：治理激活/热换面后新池即被探测；
 	// poolFn 返回 nil=未装配/无 enabled server，状态列全 unknown 不误报）。
-	inventory.SetMCPStatusProvider(func(ctx context.Context, server string) mcpclient.ServerStatus {
+	inv.SetMCPStatusProvider(func(ctx context.Context, server string) mcpclient.ServerStatus {
 		p := poolFn()
 		if p == nil {
 			return mcpclient.ServerStatus{Status: "unknown"}
@@ -225,11 +239,11 @@ func setupInventory(rootCtx context.Context, cfg *conf.Config, db *gorm.DB, bus 
 	// schema；风险级复用探测注解表）。目录有缓存（agentkit 每连接仅首次线上
 	// ListTools），重复探测廉价；OAuth 401 → authorization_required+授权 URL 与
 	// 惰性探针同口径（HandleAuthRequired 单源）。
-	inventory.SetMCPProbeProvider(func(ctx context.Context, server string) service.McpProbeResult {
+	inv.SetMCPProbeProvider(func(ctx context.Context, server string) inventory.McpProbeResult {
 		start := time.Now()
 		p := poolFn()
 		if p == nil {
-			return service.McpProbeResult{Status: "unknown"}
+			return inventory.McpProbeResult{Status: "unknown"}
 		}
 		st := mcpclient.ProbeServerStatusDial(ctx, p, server)
 		if st.Status == "failed" && oauthMgr != nil {
@@ -240,7 +254,7 @@ func setupInventory(rootCtx context.Context, cfg *conf.Config, db *gorm.DB, bus 
 				st.FailureKind = ""
 			}
 		}
-		res := service.McpProbeResult{
+		res := inventory.McpProbeResult{
 			Status: st.Status, LastError: st.LastError, FailureKind: st.FailureKind,
 			ToolCount: st.ToolCount, AuthURL: st.AuthURL,
 			ElapsedMs: time.Since(start).Milliseconds(),
@@ -261,7 +275,7 @@ func setupInventory(rootCtx context.Context, cfg *conf.Config, db *gorm.DB, bus 
 			if ierr != nil || info == nil {
 				continue
 			}
-			d := service.McpToolDetail{Name: info.Name, Description: info.Desc, Risk: st.Risks[info.Name]}
+			d := inventory.McpToolDetail{Name: info.Name, Description: info.Desc, Risk: st.Risks[info.Name]}
 			if info.ParamsOneOf != nil {
 				if js, jerr := info.ToJSONSchema(); jerr == nil && js != nil {
 					if raw, merr := json.Marshal(js); merr == nil {
@@ -271,34 +285,34 @@ func setupInventory(rootCtx context.Context, cfg *conf.Config, db *gorm.DB, bus 
 			}
 			res.Tools = append(res.Tools, d)
 		}
-		slices.SortFunc(res.Tools, func(a, b service.McpToolDetail) int { return cmp.Compare(a.Name, b.Name) })
+		slices.SortFunc(res.Tools, func(a, b inventory.McpToolDetail) int { return cmp.Compare(a.Name, b.Name) })
 		if res.ToolCount == 0 {
 			res.ToolCount = len(res.Tools)
 		}
 		return res
 	})
-	inventory.SetReload(func() error { _, _, err := experts.Reload(rootCtx); return err })
+	inv.SetReload(func() error { _, _, err := experts.Reload(rootCtx); return err })
 	// MCP 工具指标启动预播种（批次五十六 C 收尾）：带 label 的 Vec 指标首样本前
 	// 不出现在 /metrics（client_golang 语义）——按血缘授予面（确定部署清单）播 0 值
 	// 序列，t0 即完整可见（告警 absent()/看板无空窗）。
-	inventory.PreseedMCPToolMetrics()
+	inv.PreseedMCPToolMetrics()
 	// 插件总览（插件化可视化页）：包凭证类型归属 + requires_credentials 满足态。
-	inventory.SetPackCredentialTypes(credReg.PackTypes)
-	inventory.SetCredentialMissing(func(types []string) []string { return credStore.MissingTypes(rootCtx, types) })
-	inventory.SetResync(experts.Resync)
-	return inventory
+	inv.SetPackCredentialTypes(credReg.PackTypes)
+	inv.SetCredentialMissing(func(types []string) []string { return credStore.MissingTypes(rootCtx, types) })
+	inv.SetResync(experts.Resync)
+	return inv
 }
 
 // setupSessionsPlane 会话平面：会话服务构造与附件绑定、未绑定附件清扫、凭证 per-use
 // 归因、webhook 事件源（批次八十四，spec COMPETENCE_UPLIFT_SPEC §3；留痕 7 天启动清扫）、
 // 人审钳制与 dispatcher。
 func setupSessionsPlane(rootCtx context.Context, cfg *conf.Config, app *bootstrap.App, db *gorm.DB, sched *scheduler.Scheduler,
-	approvals *service.ApprovalSvc, attSvc *service.AttachmentSvc, credSvc *service.CredentialSvc,
-	memorySvc *service.MemorySvc, instanceID string, isLeader func() bool,
-	log logx.Logger) (*service.SessionSvc, *service.WebhookSvc, *service.Dispatcher) {
-	sessions := service.NewSessionSvc(db, sched, approvals).WithDefaultMode(cfg.Approval.DefaultMode)
+	approvals *approval.ApprovalSvc, attSvc *content.AttachmentSvc, credSvc *credential.CredentialSvc,
+	memorySvc *content.MemorySvc, instanceID string, isLeader func() bool,
+	log logx.Logger) (*session.SessionSvc, *webhook.WebhookSvc, *common.Dispatcher) {
+	sessions := session.NewSessionSvc(db, sched, approvals).WithDefaultMode(cfg.Approval.DefaultMode)
 	sessions.SetAttachments(attSvc)
-	sessions.WithModelProbe(func(ctx context.Context, name string, v service.Viewer) bool {
+	sessions.WithModelProbe(func(ctx context.Context, name string, v identity.Viewer) bool {
 		// 选模写面校验（批次二百五十二；cred: 分支=批次二百五十七自带端点凭证
 		// 存在/启用+对操作者可见——credentialVisibleTo 单源；执行期使用作用域另闸）。
 		if strings.HasPrefix(name, llm.CredProfilePrefix) {
@@ -316,7 +330,7 @@ func setupSessionsPlane(rootCtx context.Context, cfg *conf.Config, app *bootstra
 	})
 	// 凭证 per-use 归因（凭证平面 P2）：会话 host 命中凭证实例名 → 会话级 credential_used 留痕。
 	sessions.SetCredentialAudit(credSvc.EmitUsed)
-	webhookSvc := service.NewWebhookSvc(db, sessions)
+	webhookSvc := webhook.NewWebhookSvc(db, sessions)
 	webhookSvc.SetMemory(memorySvc) // sink=memory 事件→事实卡候选（批次九十一）
 	app.GoBackground("webhook-event-prune", func(ctx context.Context) {
 		if n, err := webhookSvc.PruneEvents(ctx); err != nil {
@@ -331,7 +345,7 @@ func setupSessionsPlane(rootCtx context.Context, cfg *conf.Config, app *bootstra
 	// dispatcher 的 ctx 需携带 obsx 可观测 callbacks（编排内的 LLM usage/trace 依赖它），
 	// 见 background.go startAll 的 dispatcher 传入 obsCtx。max_inflight=单副本在飞编排
 	// 上限（0=缺省 8；负=不限）。
-	dispatcher := service.NewDispatcher(db, sched, instanceID, isLeader, log, cfg.Scheduler.MaxInflight)
+	dispatcher := common.NewDispatcher(db, sched, instanceID, isLeader, log, cfg.Scheduler.MaxInflight)
 	return sessions, webhookSvc, dispatcher
 }
 
@@ -340,11 +354,11 @@ func setupSessionsPlane(rootCtx context.Context, cfg *conf.Config, app *bootstra
 // re-arm 重建）；cluster=RedisBackend（集群定时器，ZSet 分片 + Lua 原子 claim 多副本
 // 单触发）。告警关联降噪+变更关联（批次九十一；窗口 0/名单空=关）。
 func setupAutomationAndAlerts(cfg *conf.Config, app *bootstrap.App, db *gorm.DB,
-	bus *eventbus.Bus, sessions *service.SessionSvc, notify *service.Notifier,
-	log logx.Logger) (*service.AutomationSvc, *service.AlertSvc, *service.AlertRouteSvc) {
-	autoSvc := service.NewAutomationSvc(db, bus, sessions, notify)
-	alertSvc := service.NewAlertSvc(db, sessions, bus, cfg.Alert.WebhookToken, time.Duration(cfg.Alert.MergeWindow), cfg.Alert.MergeMax)
-	alertRouteSvc := service.NewAlertRouteSvc(db, bus)
+	bus *eventbus.Bus, sessions *session.SessionSvc, notify *common.Notifier,
+	log logx.Logger) (*automation.AutomationSvc, *alert.AlertSvc, *alert.AlertRouteSvc) {
+	autoSvc := automation.NewAutomationSvc(db, bus, sessions, notify)
+	alertSvc := alert.NewAlertSvc(db, sessions, bus, cfg.Alert.WebhookToken, time.Duration(cfg.Alert.MergeWindow), cfg.Alert.MergeMax)
+	alertRouteSvc := alert.NewAlertRouteSvc(db, bus)
 	alertSvc.SetCorrelation(time.Duration(cfg.Alert.CorrelateWindow), cfg.Alert.ChangeSources) // 关联降噪+变更关联
 	alertSvc.SetLog(log)
 	autoSvc.SetLog(log)
@@ -383,9 +397,9 @@ func setupAutomationAndAlerts(cfg *conf.Config, app *bootstrap.App, db *gorm.DB,
 // 语义路由/公开检索热更（批次二百）：AttachRoutingControls 须先于 ApplyGovernance——
 // boot 重放即把基座⊕DB 覆盖推到语义面与 SearXNG 端点（websearch boot 关闭=svc nil，
 // 热更不可达，仅改 conf 重启面）。
-func attachSettingsRuntime(rootCtx context.Context, settingsSvc *service.SettingsSvc,
-	approvals *service.ApprovalSvc, sched *scheduler.Scheduler, notify *service.Notifier,
-	intent *scheduler.IntentRouter, cfg *conf.Config, websearchSvc search.Service, log logx.Logger) {
+func attachSettingsRuntime(rootCtx context.Context, settingsSvc *settings.SettingsSvc,
+	approvals *approval.ApprovalSvc, sched *scheduler.Scheduler, notify *common.Notifier,
+	intent *intentpkg.IntentRouter, cfg *conf.Config, websearchSvc websearch.Service, log logx.Logger) {
 	settingsSvc.AttachRoutingControls(
 		func(enabled bool, minScore float64) {
 			applySemanticGov(rootCtx, cfg, sched, enabled, minScore, log)
@@ -405,10 +419,10 @@ func attachSettingsRuntime(rootCtx context.Context, settingsSvc *service.Setting
 	// 但先装后推能让后续 ApplyGovernance 的推送也落到已装的闭包上。
 	settingsSvc.AttachRuntimeAppliers(
 		rootCtx,
-		func(pm map[string]service.ModelPrice) {
-			sp := make(map[string]scheduler.ModelPricing, len(pm))
+		func(pm map[string]settings.ModelPrice) {
+			sp := make(map[string]contract.ModelPricing, len(pm))
 			for name, e := range pm {
-				sp[name] = scheduler.ModelPricing{InputPerM: e.InputPerM, OutputPerM: e.OutputPerM}
+				sp[name] = contract.ModelPricing{InputPerM: e.InputPerM, OutputPerM: e.OutputPerM}
 			}
 			sched.SetPricing(sp)
 		},

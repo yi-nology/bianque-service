@@ -6,9 +6,11 @@ package intent_test
 import (
 	"context"
 	"errors"
-	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/intent"
 	"strings"
 	"testing"
+
+	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
+	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/intent"
 
 	"github.com/oagentkit/rag"
 
@@ -72,7 +74,7 @@ func newSemanticRouter(t *testing.T, stub *semStub, minScore float64) (*intent.I
 	return r, reg
 }
 
-func traceLayers(dec intent.Decision) []string {
+func traceLayers(dec contract.Decision) []string {
 	var out []string
 	for _, n := range dec.Trace {
 		out = append(out, n.Layer)

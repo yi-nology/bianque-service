@@ -17,14 +17,16 @@ import (
 	"github.com/glebarez/sqlite"
 	"gorm.io/gorm"
 
+	"github.com/yi-nology/agent-harness/eventbus"
+
 	"git.enjoye.top/enjoydream/bianque/internal/agents"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/dispatch"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/runner"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/compact"
+	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
 	"git.enjoye.top/enjoydream/bianque/internal/llm"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
-	"github.com/yi-nology/agent-harness/eventbus"
 )
 
 func compactTestDB(t *testing.T) *gorm.DB {
@@ -48,7 +50,7 @@ func longCJKReport(tag string, n int) string {
 
 func TestFoldAppendsPendingWithoutLLM(t *testing.T) {
 	db := compactTestDB(t)
-	s := New(Deps{DB: db, Bus: eventbus.New(), CompactThresholdTokens: 1 << 20}) // 高阈值=永不触发 LLM
+	s := New(contract.Deps{DB: db, Bus: eventbus.New(), CompactThresholdTokens: 1 << 20}) // 高阈值=永不触发 LLM
 	sess := &model.Session{SessionID: "s1", CaseID: "c1", FinalReport: "## 结论A\n负载 92%"}
 	s.Compactor().FoldHistoryOnOverwrite(db, sess)
 
@@ -75,7 +77,7 @@ func TestFoldAppendsPendingWithoutLLM(t *testing.T) {
 
 func TestFoldDisabledByConfig(t *testing.T) {
 	db := compactTestDB(t)
-	s := New(Deps{DB: db, Bus: eventbus.New(), CompactThresholdTokens: -1})
+	s := New(contract.Deps{DB: db, Bus: eventbus.New(), CompactThresholdTokens: -1})
 	s.Compactor().FoldHistoryOnOverwrite(db, &model.Session{SessionID: "s1", CaseID: "c1", FinalReport: "结论"})
 	row, err := repo.GetSessionCompact(context.Background(), db, "s1")
 	if err != nil || row != nil {
@@ -90,7 +92,7 @@ func foldTestSched(t *testing.T, db *gorm.DB, m *llm.MockChatModel, threshold in
 	if err != nil {
 		t.Fatalf("注册表加载失败: %v", err)
 	}
-	return New(Deps{DB: db, Bus: eventbus.New(), Reg: reg,
+	return New(contract.Deps{DB: db, Bus: eventbus.New(), Reg: reg,
 		Guard: dispatch.NewGuard(reg, 5), Runner: runner.NewRunner(reg, nil, llm.NewStaticRouter(m)),
 		CompactThresholdTokens: threshold})
 }
@@ -129,7 +131,7 @@ func TestFoldBreakerAfterThreeFailures(t *testing.T) {
 	if err != nil {
 		t.Fatalf("注册表加载失败: %v", err)
 	}
-	s := New(Deps{DB: db, Bus: eventbus.New(), Reg: reg,
+	s := New(contract.Deps{DB: db, Bus: eventbus.New(), Reg: reg,
 		Guard: dispatch.NewGuard(reg, 5), Runner: runner.NewRunner(reg, nil, llm.NewStaticRouter(m)),
 		CompactThresholdTokens: 10})
 	for i := range compact.CompactFailLimit {
@@ -174,7 +176,7 @@ func (m *errModel) Stream(ctx context.Context, input []*schema.Message,
 func TestFoldPendingCapacityGuard(t *testing.T) {
 	db := compactTestDB(t)
 	// 高阈值（LLM 永不触发）下连续折叠超过容量护栏 → 丢最旧
-	s := New(Deps{DB: db, Bus: eventbus.New(), CompactThresholdTokens: 1 << 20})
+	s := New(contract.Deps{DB: db, Bus: eventbus.New(), CompactThresholdTokens: 1 << 20})
 	for i := range compact.MaxCompactPendings + 2 {
 		s.Compactor().FoldHistoryOnOverwrite(db, &model.Session{SessionID: "s1", CaseID: "c1",
 			FinalReport: "结论" + string(rune('A'+i))})
@@ -194,7 +196,7 @@ func TestDialogueHistoryWithCompactSlots(t *testing.T) {
 	if err := db.AutoMigrate(&model.SessionInput{}); err != nil {
 		t.Fatal(err)
 	}
-	s := New(Deps{DB: db, Bus: eventbus.New()})
+	s := New(contract.Deps{DB: db, Bus: eventbus.New()})
 	// 历史：两轮 user_input 事件 + 压缩面（摘要+一条更早结论）+ 上一轮结论
 	_ = repo.InsertEvent(context.Background(), db, &model.Event{SessionID: "s1",
 		Type: eventbus.EventUserInput, Payload: repo.MustPayload(map[string]any{"text": "查一下负载"}), CreatedAt: time.Now()})
@@ -227,7 +229,7 @@ func TestDialogueHistoryWithCompactSlots(t *testing.T) {
 
 func TestDialogueHistoryEmptyWithoutEvents(t *testing.T) {
 	db := compactTestDB(t)
-	s := New(Deps{DB: db, Bus: eventbus.New()})
+	s := New(contract.Deps{DB: db, Bus: eventbus.New()})
 	// 有结论但无 user_input 事件（直构夹具）→ 无历史面（语义保持）
 	sess := &model.Session{SessionID: "s1", CaseID: "c1", FinalReport: "结论"}
 	if got := s.Compactor().DialogueHistory(context.Background(), sess, "x"); got != "" {
@@ -238,7 +240,7 @@ func TestDialogueHistoryEmptyWithoutEvents(t *testing.T) {
 func TestCompactNow(t *testing.T) {
 	// 分支1：有会话无折叠行 → compacted=false（幂等空操作）；不存在会话 → 404
 	db := compactTestDB(t)
-	s := New(Deps{DB: db, Bus: eventbus.New()})
+	s := New(contract.Deps{DB: db, Bus: eventbus.New()})
 	if _, _, _, err := s.CompactNow(context.Background(), db, "s-none"); err == nil {
 		t.Fatal("不存在会话应 404")
 	}

@@ -10,13 +10,14 @@ import (
 
 	ekiterrors "github.com/oekit/pkg/errors"
 
-	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler"
+	"github.com/oagentkit/textx/textutil"
+	"github.com/yi-nology/agent-harness/eventbus"
+
+	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
 	"git.enjoye.top/enjoydream/bianque/internal/service/common"
 	"git.enjoye.top/enjoydream/bianque/internal/service/identity"
-	"github.com/oagentkit/textx/textutil"
-	"github.com/yi-nology/agent-harness/eventbus"
 )
 
 // InjectInput 多轮注入（P1-1 真队列化）：终态会话重置为 created 续跑新一轮；运行中
@@ -38,7 +39,7 @@ func (s *SessionSvc) InjectInput(ctx context.Context, sessionID, text string, ta
 	}
 	// 会话附件绑定（批次八十三）：归属/条数/重复引用三道校验在准入前完成，元数据
 	// 随本轮 user_input 事件下发（排队注入的芯片也即时可见）。
-	var atts []scheduler.InputAttachment
+	var atts []contract.InputAttachment
 	if len(fileIDs) > 0 {
 		if s.atts == nil {
 			return nil, false, ekiterrors.NewBadRequestError("附件面未装配")
@@ -102,7 +103,7 @@ func (s *SessionSvc) InjectInput(ctx context.Context, sessionID, text string, ta
 				continue
 			}
 			s.sched.PublishUserInput(sessionID, sess.CaseID, text, true, true, atts)
-			hit := s.sched.CancelCause(sessionID, scheduler.ErrSteered)
+			hit := s.sched.CancelCause(sessionID, contract.ErrSteered)
 			got, err := repo.GetSession(ctx, s.db, sessionID)
 			if err != nil {
 				return nil, false, err
@@ -193,13 +194,13 @@ func (s *SessionSvc) QueuePromote(ctx context.Context, sessionID string, inputID
 	}
 	// 附件元数据补发（批次八十三）：附件在排队时已绑定，Promote 只发布文本——
 	// 待消费行即本批附件，补查元数据供时间线芯片渲染。
-	var atts []scheduler.InputAttachment
+	var atts []contract.InputAttachment
 	if s.atts != nil {
 		if rows, qerr := s.atts.UnconsumedRows(ctx, sessionID); qerr == nil {
 			atts = toInputAtts(rows)
 		}
 	}
 	s.sched.PublishUserInput(sessionID, got.CaseID, content, true, true, atts)
-	hit := s.sched.CancelCause(sessionID, scheduler.ErrSteered)
+	hit := s.sched.CancelCause(sessionID, contract.ErrSteered)
 	return got, !hit, nil
 }

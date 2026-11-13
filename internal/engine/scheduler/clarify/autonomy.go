@@ -15,8 +15,9 @@ package clarify
 import (
 	"context"
 	"fmt"
-	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
 	"strings"
+
+	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
 
 	"gorm.io/gorm"
 

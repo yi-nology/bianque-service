@@ -18,7 +18,7 @@ import (
 
 	"git.enjoye.top/enjoydream/bianque/internal/agents"
 	"git.enjoye.top/enjoydream/bianque/internal/conf"
-	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler"
+	intentpkg "git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/intent"
 )
 
 // fakeSystemOne 假 System One 端点（协议同 Jev/Laya）。
@@ -39,13 +39,13 @@ func fakeSystemOne(t *testing.T, answers string) *httptest.Server {
 
 // decisionTestRouter 造一个**无 LLM**的意图路由器（决策面不依赖 LLM，见
 // decision_face.go 的解耦说明）。
-func decisionTestRouter(t *testing.T) *scheduler.IntentRouter {
+func decisionTestRouter(t *testing.T) *intentpkg.IntentRouter {
 	t.Helper()
 	out, err := agents.LoadExperts(agents.SeedFS(), 5)
 	if err != nil {
 		t.Fatal(err)
 	}
-	r, err := scheduler.NewIntentRouter(nil, out.Reg.Routing())
+	r, err := intentpkg.NewIntentRouter(nil, out.Reg.Routing())
 	if err != nil {
 		t.Fatal(err)
 	}

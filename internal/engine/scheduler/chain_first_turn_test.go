@@ -10,6 +10,8 @@ import (
 	"testing"
 
 	"git.enjoye.top/enjoydream/bianque/internal/agents"
+	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
+	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/intent"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 )
 
@@ -20,14 +22,14 @@ func chainLoyalFixture(t *testing.T) (*Scheduler, string) {
 	if err != nil {
 		t.Fatalf("注册表加载失败: %v", err)
 	}
-	ir, err := NewIntentRouter(nil, reg.Routing())
+	ir, err := intent.NewIntentRouter(nil, reg.Routing())
 	if err != nil {
 		t.Fatalf("意图路由构建失败: %v", err)
 	}
 	packChain := "workflow/t-pack-audit" // 包链形态 slug（非 custom 前缀）
 	// 生产装配（run.go）同款接线：出域层的「绑定对象是链」判定与直派分支同语义。
 	ir.SetChainProbe(func(slug string) bool { return slug == packChain })
-	s := New(Deps{Intent: ir, Chains: map[string]*agents.ChainDef{packChain: {Slug: packChain}}})
+	s := New(contract.Deps{Intent: ir, Chains: map[string]*agents.ChainDef{packChain: {Slug: packChain}}})
 	return s, packChain
 }
 

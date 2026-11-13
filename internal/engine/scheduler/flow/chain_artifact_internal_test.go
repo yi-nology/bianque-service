@@ -2,14 +2,16 @@ package flow
 
 import (
 	"context"
-	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
 	"strings"
 	"testing"
 	"unicode/utf8"
 
-	"git.enjoye.top/enjoydream/bianque/internal/model"
+	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
+
 	"github.com/glebarez/sqlite"
 	"gorm.io/gorm"
+
+	"git.enjoye.top/enjoydream/bianque/internal/model"
 )
 
 // artifactFixture 产物落库测试夹具：内存库 + 最小宿主替身（只需 DB）。

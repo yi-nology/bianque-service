@@ -10,11 +10,12 @@ import (
 	"encoding/json"
 	"strings"
 
+	"github.com/oagentkit/textx/textutil"
+	"github.com/yi-nology/agent-harness/eventbus"
+
 	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
-	"github.com/oagentkit/textx/textutil"
-	"github.com/yi-nology/agent-harness/eventbus"
 )
 
 // 对话历史组装上限（P3-3 截断链单源，limits.go）：近 8 条用户输入（单条截 300 字）+

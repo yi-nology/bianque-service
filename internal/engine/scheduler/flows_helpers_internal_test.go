@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"git.enjoye.top/enjoydream/bianque/internal/agents"
+	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
 )
 
 func TestToolingDispatchAnswerProfile(t *testing.T) {
@@ -20,7 +21,7 @@ func TestToolingDispatchAnswerProfile(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s := New(Deps{Reg: out.Reg})
+	s := New(contract.Deps{Reg: out.Reg})
 	if !s.Dispatcher().ToolingDispatch("imports/zentao-pm-analyst") {
 		t.Fatal("tooling 组专家（zentao-pm-analyst）应判 true")
 	}
@@ -37,7 +38,7 @@ func TestToolingDispatchAnswerProfile(t *testing.T) {
 		t.Fatal("空 slug 应判 false")
 	}
 	// Reg 缺席（降级装配）：不误设档。
-	if New(Deps{}).Dispatcher().ToolingDispatch("imports/zentao-pm-analyst") {
+	if New(contract.Deps{}).Dispatcher().ToolingDispatch("imports/zentao-pm-analyst") {
 		t.Fatal("Reg 缺席应判 false（降级行为）")
 	}
 }

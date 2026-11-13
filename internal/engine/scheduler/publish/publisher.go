@@ -17,14 +17,15 @@ import (
 	"context"
 	"time"
 
-	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
-	"git.enjoye.top/enjoydream/bianque/internal/model"
-	"git.enjoye.top/enjoydream/bianque/internal/redact"
-	"git.enjoye.top/enjoydream/bianque/internal/repo"
 	"github.com/oagentkit/guardx/logredact"
 	"github.com/yi-nology/agent-harness/eventbus"
 	"github.com/yi-nology/agent-harness/pii"
 	"github.com/yi-nology/agent-harness/policy"
+
+	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
+	"git.enjoye.top/enjoydream/bianque/internal/model"
+	"git.enjoye.top/enjoydream/bianque/internal/redact"
+	"git.enjoye.top/enjoydream/bianque/internal/repo"
 )
 
 // Core 子结构向宿主索取的最小能力面（装配 + 日志 + 丢事件计数）——

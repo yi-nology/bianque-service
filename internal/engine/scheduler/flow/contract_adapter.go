@@ -28,8 +28,9 @@ import (
 	"github.com/cloudwego/eino/components/tool"
 	"github.com/yi-nology/agent-harness/protocol"
 
-	"git.enjoye.top/enjoydream/bianque/internal/model"
 	hcontract "github.com/yi-nology/agent-harness/contract"
+
+	"git.enjoye.top/enjoydream/bianque/internal/model"
 )
 
 // ── RunContext 适配 ─────────────────────────────────────────────────

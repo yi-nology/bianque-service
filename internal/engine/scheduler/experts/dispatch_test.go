@@ -6,21 +6,23 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
 	"strings"
 	"syscall"
 	"testing"
 	"testing/fstest"
+
+	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
 
 	"github.com/glebarez/sqlite"
 	mcpgk "github.com/mark3labs/mcp-go/mcp"
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
 
-	"git.enjoye.top/enjoydream/bianque/internal/agents"
-	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"github.com/yi-nology/agent-harness/protocol"
 	"github.com/yi-nology/agent-harness/toolfail"
+
+	"git.enjoye.top/enjoydream/bianque/internal/agents"
+	"git.enjoye.top/enjoydream/bianque/internal/model"
 )
 
 func TestDispatchPolicyEffective(t *testing.T) {

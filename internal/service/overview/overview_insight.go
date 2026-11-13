@@ -11,7 +11,7 @@ import (
 	"strings"
 	"time"
 
-	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler"
+	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
 )
 
@@ -261,9 +261,9 @@ func (s *OverviewSvc) routeStats(ctx context.Context, since time.Time, creator s
 			continue // 坏 payload 不进分子分母（展示面宽容，Total 仍如实）
 		}
 		switch p.Track {
-		case scheduler.TrackGeneral:
+		case contract.TrackGeneral:
 			out.General++
-		case scheduler.TrackDeterministic:
+		case contract.TrackDeterministic:
 			out.Deterministic++
 		default:
 			out.NoTrack++

@@ -3,23 +3,26 @@ package automation
 import (
 	"context"
 	"fmt"
-	servicetest "git.enjoye.top/enjoydream/bianque/internal/service/servicetest"
-	"git.enjoye.top/enjoydream/bianque/internal/service/session"
 	"sync"
 	"testing"
 	"time"
+
+	servicetest "git.enjoye.top/enjoydream/bianque/internal/service/servicetest"
+	"git.enjoye.top/enjoydream/bianque/internal/service/session"
 
 	ekiterrors "github.com/oekit/pkg/errors"
 	"github.com/oekit/timertask"
 	"gorm.io/gorm"
 
+	"github.com/glebarez/sqlite"
+	"github.com/yi-nology/agent-harness/eventbus"
+
 	bianqueauth "git.enjoye.top/enjoydream/bianque/internal/auth"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler"
+	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
 	identity "git.enjoye.top/enjoydream/bianque/internal/service/identity"
-	"github.com/glebarez/sqlite"
-	"github.com/yi-nology/agent-harness/eventbus"
 )
 
 // ─── 测试装配 ───
@@ -717,7 +720,7 @@ func TestAutomationTeamScope(t *testing.T) {
 	if err := teams.AddMember(ctx, "sre", "alice", model.TeamRoleMember); err != nil {
 		t.Fatal(err)
 	}
-	sessions := session.NewSessionSvc(db, scheduler.New(scheduler.Deps{DB: db, Bus: eventbus.New()}), nil)
+	sessions := session.NewSessionSvc(db, scheduler.New(contract.Deps{DB: db, Bus: eventbus.New()}), nil)
 	svc := NewAutomationSvc(db, nil, sessions, nil)
 	svc.SetTeams(teams)
 

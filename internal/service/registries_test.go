@@ -6,14 +6,15 @@ package service
 
 import (
 	"encoding/json"
+	"reflect"
+	"testing"
+	"time"
+
 	"git.enjoye.top/enjoydream/bianque/internal/service/approval"
 	"git.enjoye.top/enjoydream/bianque/internal/service/common"
 	"git.enjoye.top/enjoydream/bianque/internal/service/identity"
 	"git.enjoye.top/enjoydream/bianque/internal/service/im"
 	"git.enjoye.top/enjoydream/bianque/internal/service/webhook"
-	"reflect"
-	"testing"
-	"time"
 
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 )
@@ -70,27 +71,27 @@ func TestExpiredFor(t *testing.T) {
 
 func TestFilterHitOps(t *testing.T) {
 	cases := []struct {
-		f    WebhookFilter
+		f    webhook.WebhookFilter
 		v    any
 		has  bool
 		want bool
 	}{
-		{WebhookFilter{Op: "eq", Value: "a"}, "a", true, true},
-		{WebhookFilter{Op: "eq", Value: "a"}, "b", true, false},
-		{WebhookFilter{Op: "eq", Value: "a"}, "a", false, false}, // 取值缺失不命中
-		{WebhookFilter{Op: "ne", Value: "a"}, "b", true, true},
-		{WebhookFilter{Op: "ne", Value: "a"}, "a", true, false},
-		{WebhookFilter{Op: "ne", Value: "a"}, nil, false, false},
-		{WebhookFilter{Op: "contains", Value: "ab"}, "xabc", true, true},
-		{WebhookFilter{Op: "contains", Value: "zz"}, "xabc", true, false},
-		{WebhookFilter{Op: "exists", Value: "true"}, nil, true, true},
-		{WebhookFilter{Op: "exists", Value: "true"}, nil, false, false},
-		{WebhookFilter{Op: "exists", Value: ""}, nil, true, true},       // 空 Value=期待存在
-		{WebhookFilter{Op: "exists", Value: "false"}, nil, false, true}, // false=期待缺失
-		{WebhookFilter{Op: "regex", Value: "^a+$"}, "aaa", true, true},
-		{WebhookFilter{Op: "regex", Value: "^a+$"}, "aab", true, false},
-		{WebhookFilter{Op: "regex", Value: "(["}, "aaa", true, false}, // 非法正则恒 false
-		{WebhookFilter{Op: "nope", Value: "a"}, "a", true, false},     // 未登记算子 deny by default
+		{webhook.WebhookFilter{Op: "eq", Value: "a"}, "a", true, true},
+		{webhook.WebhookFilter{Op: "eq", Value: "a"}, "b", true, false},
+		{webhook.WebhookFilter{Op: "eq", Value: "a"}, "a", false, false}, // 取值缺失不命中
+		{webhook.WebhookFilter{Op: "ne", Value: "a"}, "b", true, true},
+		{webhook.WebhookFilter{Op: "ne", Value: "a"}, "a", true, false},
+		{webhook.WebhookFilter{Op: "ne", Value: "a"}, nil, false, false},
+		{webhook.WebhookFilter{Op: "contains", Value: "ab"}, "xabc", true, true},
+		{webhook.WebhookFilter{Op: "contains", Value: "zz"}, "xabc", true, false},
+		{webhook.WebhookFilter{Op: "exists", Value: "true"}, nil, true, true},
+		{webhook.WebhookFilter{Op: "exists", Value: "true"}, nil, false, false},
+		{webhook.WebhookFilter{Op: "exists", Value: ""}, nil, true, true},       // 空 Value=期待存在
+		{webhook.WebhookFilter{Op: "exists", Value: "false"}, nil, false, true}, // false=期待缺失
+		{webhook.WebhookFilter{Op: "regex", Value: "^a+$"}, "aaa", true, true},
+		{webhook.WebhookFilter{Op: "regex", Value: "^a+$"}, "aab", true, false},
+		{webhook.WebhookFilter{Op: "regex", Value: "(["}, "aaa", true, false}, // 非法正则恒 false
+		{webhook.WebhookFilter{Op: "nope", Value: "a"}, "a", true, false},     // 未登记算子 deny by default
 	}
 	for _, c := range cases {
 		if got := webhook.FilterHit(c.f, c.v, c.has); got != c.want {

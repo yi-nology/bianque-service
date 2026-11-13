@@ -39,7 +39,7 @@ var (
 	ParsePendingState = contract.ParsePendingState
 )
 
-// pendingColumnValue 决策挂起值落列前的归一：term/target 路径的 Decision.Clarify 已是
+// pendingColumnValue 决策挂起值落列前的归一：term/target 路径的 contract.Decision.Clarify 已是
 // EncodePending 产物；消歧路径携带裸关键词（intent_routed/clarify_requested 事件 payload
 // 同消费该字段，协议保持裸词）——落列统一包成 disambig JSON，列内容恒 JSON。
 func pendingColumnValue(clarify string) string {

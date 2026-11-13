@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler"
+	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
 
 	"gorm.io/gorm"
@@ -29,11 +30,11 @@ type Dispatcher struct {
 	instanceID string
 	isLeader   func() bool
 	interval   time.Duration
-	log        scheduler.Logger
+	log        contract.Logger
 	slots      chan struct{} // 在飞槽位；nil=不限
 }
 
-func NewDispatcher(db *gorm.DB, sched *scheduler.Scheduler, instanceID string, isLeader func() bool, log scheduler.Logger, maxInflight int) *Dispatcher {
+func NewDispatcher(db *gorm.DB, sched *scheduler.Scheduler, instanceID string, isLeader func() bool, log contract.Logger, maxInflight int) *Dispatcher {
 	d := &Dispatcher{db: db, sched: sched, instanceID: instanceID, isLeader: isLeader,
 		interval: 300 * time.Millisecond, log: log}
 	if maxInflight >= 0 {

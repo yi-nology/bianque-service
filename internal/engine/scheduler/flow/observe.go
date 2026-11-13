@@ -6,8 +6,9 @@ package flow
 
 import (
 	"context"
-	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
 	"sync"
+
+	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
 
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"

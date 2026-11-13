@@ -12,10 +12,12 @@ import (
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
 
+	"github.com/yi-nology/agent-harness/eventbus"
+
 	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler"
+	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
-	"github.com/yi-nology/agent-harness/eventbus"
 )
 
 func openPolicyModeDB(t *testing.T) *gorm.DB {
@@ -34,7 +36,7 @@ func openPolicyModeDB(t *testing.T) *gorm.DB {
 
 func TestSetPolicyModeSwitch(t *testing.T) {
 	db := openPolicyModeDB(t)
-	s := NewSessionSvc(db, scheduler.New(scheduler.Deps{DB: db, Bus: eventbus.New()}), nil)
+	s := NewSessionSvc(db, scheduler.New(contract.Deps{DB: db, Bus: eventbus.New()}), nil)
 	db.Create(&model.Session{SessionID: "sp1", CaseID: "c1", PolicyMode: "confirm", Status: "succeeded"})
 
 	// 大小写归一 + 落库回读。
@@ -75,7 +77,7 @@ func TestSetPolicyModeSwitch(t *testing.T) {
 
 func TestSetPolicyModeSeparationClamp(t *testing.T) {
 	db := openPolicyModeDB(t)
-	s := NewSessionSvc(db, scheduler.New(scheduler.Deps{DB: db, Bus: eventbus.New()}), nil)
+	s := NewSessionSvc(db, scheduler.New(contract.Deps{DB: db, Bus: eventbus.New()}), nil)
 	s.SetEnforceHumanConfirm(true)
 	db.Create(&model.Session{SessionID: "sp2", CaseID: "c1", PolicyMode: "confirm", Status: "succeeded"})
 

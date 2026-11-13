@@ -1,6 +1,6 @@
 package scheduler_test
 
-// P5 概念自答流级形态档断言（批次二百一十七追加一）：概念题→TargetSelf→Search 未配置
+// P5 概念自答流级形态档断言（批次二百一十七追加一）：概念题→contract.TargetSelf→Search 未配置
 // 走 guidanceReport 降级路径——终报应落 answer 档直答大纲，不再是诊断大纲空壳。
 
 import (

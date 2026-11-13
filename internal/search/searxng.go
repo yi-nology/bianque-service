@@ -15,7 +15,7 @@ import (
 	"git.enjoye.top/enjoydream/bianque/internal/egress"
 )
 
-// Searxng SearXNG 自建实例客户端（零 API key、零调用成本；接口见 Service，
+// Searxng SearXNG 自建实例客户端（零 API key、零调用成本；接口见 websearch.Service，
 // 商业后端后续按同接口接入）。
 //
 // # 检索本体在上游（oagentkit/tools/websearch）
@@ -103,8 +103,8 @@ func (s *Searxng) current() (*websearch.Searxng, int) {
 	return s.inner, s.DefaultTopK
 }
 
-// Search 实现 Service。HTTP 非 200 / 响应非 JSON（实例未开 json format 时返回 HTML）一律报错。
-func (s *Searxng) Search(ctx context.Context, query string, topK int) ([]Result, error) {
+// Search 实现 websearch.Service。HTTP 非 200 / 响应非 JSON（实例未开 json format 时返回 HTML）一律报错。
+func (s *Searxng) Search(ctx context.Context, query string, topK int) ([]websearch.Result, error) {
 	inner, _ := s.current()
 	return inner.Search(ctx, query, topK)
 }

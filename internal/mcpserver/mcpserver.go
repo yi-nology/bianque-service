@@ -28,7 +28,9 @@ import (
 	"github.com/mark3labs/mcp-go/server"
 
 	"git.enjoye.top/enjoydream/bianque/internal/model"
-	"git.enjoye.top/enjoydream/bianque/internal/service"
+	"git.enjoye.top/enjoydream/bianque/internal/service/content"
+	"git.enjoye.top/enjoydream/bianque/internal/service/identity"
+	"git.enjoye.top/enjoydream/bianque/internal/service/session"
 	"git.enjoye.top/enjoydream/bianque/tools/result"
 	"git.enjoye.top/enjoydream/bianque/tools/serverkit"
 )
@@ -52,15 +54,15 @@ func (c Config) AddrOrDefault() string {
 
 // Server MCP 形态（sessions/memory 经 service 治理链；token 逐请求校验）。
 type Server struct {
-	sessions *service.SessionSvc
-	memory   *service.MemorySvc
+	sessions *session.SessionSvc
+	memory   *content.MemorySvc
 	token    string
 	addr     string
 	mcp      *server.MCPServer
 }
 
 // New 构造（token 空=panic 级错误由装配侧拒绝；此处防御性降级为恒 401）。
-func New(sessions *service.SessionSvc, memory *service.MemorySvc, cfg Config) *Server {
+func New(sessions *session.SessionSvc, memory *content.MemorySvc, cfg Config) *Server {
 	s := &Server{sessions: sessions, memory: memory, token: cfg.Token, addr: cfg.AddrOrDefault()}
 	s.mcp = server.NewMCPServer("bianque", Version)
 	s.registerTools()
@@ -109,7 +111,7 @@ func (s *Server) authorized(r *http.Request) bool {
 
 // machineViewer MCP 会话的机器身份（与 automation/alerts 同语义：零 Viewer=机器路径，
 // 不参与配额、不受审批分离钳制；creator 前缀 mcp: 留痕）。
-func machineViewer() service.Viewer { return service.Viewer{} }
+func machineViewer() identity.Viewer { return identity.Viewer{} }
 
 // registerTools 六工具白名单（缺一不补——工具面稳定，治理黄金表可枚举）。
 func (s *Server) registerTools() {

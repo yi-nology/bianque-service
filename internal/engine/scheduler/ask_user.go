@@ -14,9 +14,10 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/yi-nology/agent-harness/eventbus"
+
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
-	"github.com/yi-nology/agent-harness/eventbus"
 )
 
 // askUserMaxOptions 选项硬上限（ZCode 2~4 选项的使用纪律归提示词，6 为结构防刷屏；

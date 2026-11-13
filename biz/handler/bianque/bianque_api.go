@@ -23,6 +23,14 @@ import (
 
 	"github.com/cloudwego/hertz/pkg/protocol/consts"
 
+	"github.com/cloudwego/hertz/pkg/app"
+	"github.com/oagentkit/rag"
+	"github.com/oagentkit/textx/textutil"
+	hertzsse "github.com/oekit/hertz/sse"
+	mw "github.com/oekit/middleware"
+	"github.com/oekit/network/streamx"
+	ekiterrors "github.com/oekit/pkg/errors"
+
 	accesslog "git.enjoye.top/enjoydream/bianque/biz/model/accesslog"
 	alert "git.enjoye.top/enjoydream/bianque/biz/model/alert"
 	approval "git.enjoye.top/enjoydream/bianque/biz/model/approval"
@@ -54,22 +62,26 @@ import (
 	ticket "git.enjoye.top/enjoydream/bianque/biz/model/ticket"
 	webhook "git.enjoye.top/enjoydream/bianque/biz/model/webhook"
 	kbsvc "git.enjoye.top/enjoydream/bianque/internal/service/knowledge"
-	"github.com/cloudwego/hertz/pkg/app"
-	"github.com/oagentkit/rag"
-	"github.com/oagentkit/textx/textutil"
-	hertzsse "github.com/oekit/hertz/sse"
-	mw "github.com/oekit/middleware"
-	"github.com/oekit/network/streamx"
-	ekiterrors "github.com/oekit/pkg/errors"
+
+	"github.com/yi-nology/agent-harness/eventbus"
+	"github.com/yi-nology/agent-harness/spill"
 
 	bianqueauth "git.enjoye.top/enjoydream/bianque/internal/auth"
 	"git.enjoye.top/enjoydream/bianque/internal/credentials"
 	"git.enjoye.top/enjoydream/bianque/internal/kbgroup"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
-	"git.enjoye.top/enjoydream/bianque/internal/service"
-	"github.com/yi-nology/agent-harness/eventbus"
-	"github.com/yi-nology/agent-harness/spill"
+	svcalert "git.enjoye.top/enjoydream/bianque/internal/service/alert"
+	"git.enjoye.top/enjoydream/bianque/internal/service/content"
+	svccredential "git.enjoye.top/enjoydream/bianque/internal/service/credential"
+	svcexpert "git.enjoye.top/enjoydream/bianque/internal/service/expert"
+	"git.enjoye.top/enjoydream/bianque/internal/service/identity"
+	svcim "git.enjoye.top/enjoydream/bianque/internal/service/im"
+	"git.enjoye.top/enjoydream/bianque/internal/service/inventory"
+	svcplugin "git.enjoye.top/enjoydream/bianque/internal/service/plugin"
+	svcsettings "git.enjoye.top/enjoydream/bianque/internal/service/settings"
+	svcticket "git.enjoye.top/enjoydream/bianque/internal/service/ticket"
+	svcwebhook "git.enjoye.top/enjoydream/bianque/internal/service/webhook"
 )
 
 // 方法体填肉约定：hz update 只增量追加新方法，不覆盖以下已有方法体。
@@ -623,7 +635,7 @@ func SetExpertEnabled(ctx context.Context, c *app.RequestContext) {
 	}
 	operator := operatorOf(c)
 	if err := deps.Experts.SetEnabled(ctx, req.Slug, req.Enabled, operator); err != nil {
-		if errors.Is(err, service.ErrLocked) {
+		if errors.Is(err, svcexpert.ErrLocked) {
 			mw.ErrorResp(c, 403, "该专家为链路基座/安全红线，不允许停用")
 			return
 		}
@@ -651,7 +663,7 @@ func ReloadExperts(ctx context.Context, c *app.RequestContext) {
 }
 
 // impactViews 结构化影响面转视图（空表回 []，JSON 序列化不为 null——前端折叠面板判空约定）。
-func impactViews(impact []service.Impact) []*expert.ReloadImpactView {
+func impactViews(impact []content.Impact) []*expert.ReloadImpactView {
 	out := make([]*expert.ReloadImpactView, 0, len(impact))
 	for _, im := range impact {
 		ub := nonNil(im.UsedBy)
@@ -678,7 +690,7 @@ func SetExpertSkills(ctx context.Context, c *app.RequestContext) {
 	}
 	operator := operatorOf(c)
 	if err := deps.Experts.SetExpertSkills(ctx, req.Slug, req.Skills, req.Reset, operator); err != nil {
-		if errors.Is(err, service.ErrUnknownSkill) {
+		if errors.Is(err, svcexpert.ErrUnknownSkill) {
 			mw.ErrorResp(c, 400, err.Error())
 			return
 		}
@@ -854,7 +866,7 @@ func SetMcpEnabled(ctx context.Context, c *app.RequestContext) {
 	}
 	operator := operatorOf(c)
 	if err := deps.Inventory.SetMCPServerEnabled(ctx, req.Name, req.Enabled, operator); err != nil {
-		if errors.Is(err, service.ErrConfDisabled) {
+		if errors.Is(err, inventory.ErrConfDisabled) {
 			mw.ErrorResp(c, 400, err.Error())
 			return
 		}
@@ -895,7 +907,7 @@ func GetLineage(ctx context.Context, c *app.RequestContext) {
 // ── 凭证平面（spec 2026-09-11 §10）──
 
 // credentialViewOf service 行 → wire 视图（永不携带明文；masked 已解析）。
-func credentialViewOf(r *service.CredentialRow) *credential.CredentialView {
+func credentialViewOf(r *svccredential.CredentialRow) *credential.CredentialView {
 	v := &credential.CredentialView{
 		Name: r.Name, Type: r.Type, Enabled: r.Enabled,
 		Masked: r.Masked, Labels: r.Labels,
@@ -1492,7 +1504,7 @@ func AlertWebhook(ctx context.Context, c *app.RequestContext) {
 		mw.ErrorResp(c, 403, "告警 webhook 鉴权失败（需 alert.webhook_token 配置且 Bearer 匹配）")
 		return
 	}
-	in := service.AlertInput{
+	in := svcalert.AlertInput{
 		Source: req.Source, Fingerprint: req.Fingerprint, Severity: req.Severity,
 		Title: req.Title, Labels: req.Labels, Annotations: req.Annotations, StartsAt: req.StartsAt,
 		CallbackURL: req.CallbackURL,
@@ -1859,17 +1871,17 @@ func UpdateLLMSettings(ctx context.Context, c *app.RequestContext) {
 	if !bindReq(c, &req, "请求体非法") {
 		return
 	}
-	in := service.UpdateLLMReq{
-		Roles:      service.LLMRoles{Fast: req.Roles.Fast, Deep: req.Roles.Deep, Judge: req.Roles.Judge},
-		Pricing:    map[string]service.ModelPrice{},
+	in := svcsettings.UpdateLLMReq{
+		Roles:      svcsettings.LLMRoles{Fast: req.Roles.Fast, Deep: req.Roles.Deep, Judge: req.Roles.Judge},
+		Pricing:    map[string]svcsettings.ModelPrice{},
 		PricingSet: req.PricingSet,
 		Operator:   operatorOf(c), OperatorIP: clientIP(c), // 审计归因（批次二百六十六）
 	}
 	for name, e := range req.Pricing {
-		in.Pricing[name] = service.ModelPrice{InputPerM: e.InputPerM, OutputPerM: e.OutputPerM}
+		in.Pricing[name] = svcsettings.ModelPrice{InputPerM: e.InputPerM, OutputPerM: e.OutputPerM}
 	}
 	for _, p := range req.Profiles {
-		in.Profiles = append(in.Profiles, service.UpdateProfileReq{
+		in.Profiles = append(in.Profiles, svcsettings.UpdateProfileReq{
 			Name: p.Name, BaseURL: p.BaseURL, APIKeyEnv: p.APIKeyEnv, Model: p.Model,
 			FallbackModel: p.FallbackModel, TimeoutSeconds: int(p.TimeoutSeconds),
 			ContextTokens: int(p.ContextTokens), MaxOutputTokens: int(p.MaxOutputTokens),
@@ -1894,7 +1906,7 @@ func TestLLMSettings(ctx context.Context, c *app.RequestContext) {
 	if !bindReq(c, &req, "请求体非法") {
 		return
 	}
-	v, err := deps.Settings.TestLLM(ctx, service.TestLLMReq{
+	v, err := deps.Settings.TestLLM(ctx, svcsettings.TestLLMReq{
 		BaseURL: req.BaseURL, Model: req.Model, APIKey: req.APIKey, TimeoutSeconds: int(req.TimeoutSeconds),
 	})
 	if err != nil {
@@ -1907,7 +1919,7 @@ func TestLLMSettings(ctx context.Context, c *app.RequestContext) {
 }
 
 // toLLMSettingsView 服务视图 → 线缆视图（档案一一对应，密钥只出掩码）。
-func toLLMSettingsView(v *service.LLMSettings) *settings.LLMSettingsView {
+func toLLMSettingsView(v *svcsettings.LLMSettings) *settings.LLMSettingsView {
 	out := &settings.LLMSettingsView{
 		Mock: v.Mock, Overridden: v.Overridden,
 		Roles:   &settings.LLMRolesView{Fast: v.Roles.Fast, Deep: v.Roles.Deep, Judge: v.Roles.Judge},
@@ -1952,7 +1964,7 @@ func UpdateGovernanceSettings(ctx context.Context, c *app.RequestContext) {
 	if !bindReq(c, &req, "请求体非法") {
 		return
 	}
-	v, err := deps.Settings.UpdateGovernance(ctx, service.UpdateGovReq{
+	v, err := deps.Settings.UpdateGovernance(ctx, svcsettings.UpdateGovReq{
 		ApprovalTimeoutMinutes:  int(req.ApprovalTimeoutMinutes),
 		RequireSeparateApprover: req.RequireSeparateApprover,
 		FastTrackEnabled:        req.FastTrackEnabled,
@@ -1980,7 +1992,7 @@ func UpdateGovernanceSettings(ctx context.Context, c *app.RequestContext) {
 }
 
 // toGovernanceView 服务视图 → 线缆视图。
-func toGovernanceView(v *service.GovSettings) *settings.GovernanceSettingsView {
+func toGovernanceView(v *svcsettings.GovSettings) *settings.GovernanceSettingsView {
 	return &settings.GovernanceSettingsView{
 		ApprovalTimeoutMinutes:  int32(v.ApprovalTimeoutMinutes),
 		RequireSeparateApprover: v.RequireSeparateApprover,
@@ -2565,7 +2577,7 @@ func requireLogin(ctx context.Context, c *app.RequestContext) bool {
 // entryViewerOf 入站平面守卫视图（批次一百零四，入口平面团队化）：写权限判定在
 // service 层按 Viewer 裁决（admin 恒可；成员限本队），authn 关闭时这里升格为
 // admin 角色——对齐 requireAdmin 关闭态放行语义（identity 保留，审计留痕不变）。
-func entryViewerOf(c *app.RequestContext) service.Viewer {
+func entryViewerOf(c *app.RequestContext) identity.Viewer {
 	v := viewerOf(c)
 	if deps.Authn == nil || !deps.Authn.Enabled() {
 		v.Role = bianqueauth.RoleAdmin
@@ -2685,7 +2697,7 @@ func ListPluginAdmin(ctx context.Context, c *app.RequestContext) {
 }
 
 // mapToolSurface 服务层工具面 → 视图（nil=无授权面/取不到）。
-func mapToolSurface(s *service.ToolSurface) *plugin.PluginToolSurfaceView {
+func mapToolSurface(s *svcplugin.ToolSurface) *plugin.PluginToolSurfaceView {
 	if s == nil || s.Empty() {
 		return nil
 	}
@@ -2767,7 +2779,7 @@ func UpgradePlugin(ctx context.Context, c *app.RequestContext) {
 		v, err := deps.Plugins.UpgradeUpload(ctx, name, f, fh.Size, c.Query("expected_fingerprint"),
 			c.Query("allow_missing_deps") == "true", c.Query("allow_destructive_tools") == "true", operatorOf(c))
 		if err != nil {
-			if errors.Is(err, service.ErrCorePlugin) {
+			if errors.Is(err, svcplugin.ErrCorePlugin) {
 				mw.ErrorResp(c, 403, "core 包不可升级（治理铁律）")
 				return
 			}
@@ -2784,7 +2796,7 @@ func UpgradePlugin(ctx context.Context, c *app.RequestContext) {
 	v, err := deps.Plugins.Upgrade(ctx, req.Name, req.Path, req.GetExpectedFingerprint(),
 		req.GetAllowMissingDeps(), req.GetAllowDestructiveTools(), operatorOf(c))
 	if err != nil {
-		if errors.Is(err, service.ErrCorePlugin) {
+		if errors.Is(err, svcplugin.ErrCorePlugin) {
 			mw.ErrorResp(c, 403, "core 包不可升级（治理铁律）")
 			return
 		}
@@ -2805,7 +2817,7 @@ func UninstallPlugin(ctx context.Context, c *app.RequestContext) {
 		return
 	}
 	if err := deps.Plugins.Uninstall(ctx, req.Name, operatorOf(c)); err != nil {
-		if errors.Is(err, service.ErrCorePlugin) {
+		if errors.Is(err, svcplugin.ErrCorePlugin) {
 			mw.ErrorResp(c, 403, "core 包不可卸载（治理铁律）")
 			return
 		}
@@ -2826,7 +2838,7 @@ func SetPluginEnabled(ctx context.Context, c *app.RequestContext) {
 		return
 	}
 	if err := deps.Plugins.SetEnabled(ctx, req.Name, req.Enabled, operatorOf(c)); err != nil {
-		if errors.Is(err, service.ErrCorePlugin) {
+		if errors.Is(err, svcplugin.ErrCorePlugin) {
 			mw.ErrorResp(c, 403, "core 包不可卸载或禁用（治理铁律）")
 			return
 		}
@@ -2837,7 +2849,7 @@ func SetPluginEnabled(ctx context.Context, c *app.RequestContext) {
 }
 
 // mapDerivedFrom 血缘 DTO 转换（service 与 biz 各有同构类型；nil 透传）。
-func mapDerivedFrom(v *service.PluginDerivedFrom) *plugin.PluginDerivedFrom {
+func mapDerivedFrom(v *svcplugin.PluginDerivedFrom) *plugin.PluginDerivedFrom {
 	if v == nil {
 		return nil
 	}
@@ -2845,7 +2857,7 @@ func mapDerivedFrom(v *service.PluginDerivedFrom) *plugin.PluginDerivedFrom {
 }
 
 // pluginOpView 管理操作结果视图组装。
-func pluginOpView(v *service.PluginAdminView) *plugin.PluginOpView {
+func pluginOpView(v *svcplugin.PluginAdminView) *plugin.PluginOpView {
 	if v == nil {
 		return &plugin.PluginOpView{Ok: true}
 	}
@@ -3017,7 +3029,7 @@ func CreateMemoryAtom(ctx context.Context, c *app.RequestContext) {
 			return
 		}
 	}
-	atom, created, err := deps.Memory.CreateManual(ctx, service.MemoryManualInput{
+	atom, created, err := deps.Memory.CreateManual(ctx, content.MemoryManualInput{
 		SubjectKind: req.GetSubjectKind(), Subject: req.GetSubject(),
 		Assertion: req.GetAssertion(), Quote: req.GetQuote(),
 		Kind: kind, Importance: importance, TeamID: teamID,
@@ -3230,7 +3242,7 @@ func LoopbackInject(ctx context.Context, c *app.RequestContext) {
 	if !bindReq(c, &req, "请求体非法") {
 		return
 	}
-	if err := deps.IM.LoopbackInject(service.LoopbackInjectInput{
+	if err := deps.IM.LoopbackInject(svcim.LoopbackInjectInput{
 		Subject: req.Subject, Text: req.Text,
 		ChatType: req.ChatType, Sender: req.Sender, AttachmentNames: req.AttachmentNames,
 		Channel: req.Channel,
@@ -3339,7 +3351,7 @@ func IngestWebhook(ctx context.Context, c *app.RequestContext) {
 		return
 	}
 	body, _ := c.Body() // hertz 返回 (剩余未读, error)；请求体已全量入帧，错误按空体走载荷校验
-	if len(body) > service.WebhookBodyMaxBytes {
+	if len(body) > svcwebhook.WebhookBodyMaxBytes {
 		mw.Fail(ctx, c, ekiterrors.NewBadRequestError("载荷超过上限 512KB"))
 		return
 	}
@@ -3366,8 +3378,8 @@ func toWebhookSourceView(row *model.WebhookSource, secret string) *webhook.Webho
 }
 
 func webhookSourceInputOf(name string, entry, expertSlug, host, cluster, filters, template string,
-	sigRequired, enabled *bool, ratePerMin int32, sink, teamID string) service.WebhookSourceInput {
-	return service.WebhookSourceInput{
+	sigRequired, enabled *bool, ratePerMin int32, sink, teamID string) svcwebhook.WebhookSourceInput {
+	return svcwebhook.WebhookSourceInput{
 		Name: name, Entry: entry, ExpertSlug: expertSlug, Host: host, Cluster: cluster,
 		Filters: filters, Template: template,
 		SignatureRequired: sigRequired, Enabled: enabled, RatePerMin: int(ratePerMin), Sink: sink,
@@ -3506,7 +3518,7 @@ func RegisterSessionArtifact(ctx context.Context, c *app.RequestContext) {
 	if !manageGuard(ctx, c, req.SessionID) {
 		return
 	}
-	artifactID, seq, err := deps.Artifacts.Register(ctx, service.RegisterInput{
+	artifactID, seq, err := deps.Artifacts.Register(ctx, content.RegisterInput{
 		SessionID: req.SessionID, Kind: req.Kind, Title: req.Title,
 		MimeType: req.MimeType, Content: req.Content, Reason: req.Reason,
 		Creator: viewerOf(c).Identity,
@@ -3584,11 +3596,11 @@ func DownloadArtifact(ctx context.Context, c *app.RequestContext) {
 }
 
 // policySetOf IDL 视图 → 服务入参。
-func policySetOf(v *settings.ModelPolicySetView) service.ModelPolicySet {
-	return service.ModelPolicySet{Fast: v.Fast, Deep: v.Deep, Judge: v.Judge}
+func policySetOf(v *settings.ModelPolicySetView) svcsettings.ModelPolicySet {
+	return svcsettings.ModelPolicySet{Fast: v.Fast, Deep: v.Deep, Judge: v.Judge}
 }
 
-func policyViewOf(set service.ModelPolicySet) *settings.ModelPolicySetView {
+func policyViewOf(set svcsettings.ModelPolicySet) *settings.ModelPolicySetView {
 	return &settings.ModelPolicySetView{Fast: set.Fast, Deep: set.Deep, Judge: set.Judge}
 }
 
@@ -3748,7 +3760,7 @@ func CreateImChannel(ctx context.Context, c *app.RequestContext) {
 	if !bindReq(c, &req, "请求体非法") {
 		return
 	}
-	if err := deps.IM.CreateChannel(ctx, service.ChannelInput{
+	if err := deps.IM.CreateChannel(ctx, svcim.ChannelInput{
 		Slug: req.GetSlug(), Kind: req.GetKind(), Enabled: req.GetEnabled(),
 		Expert: req.GetExpert(), Entry: req.GetEntry(), Host: req.GetHost(),
 		GroupRouting: req.GetGroupRouting(), CredentialRef: req.GetCredentialRef(),
@@ -3767,7 +3779,7 @@ func UpdateImChannel(ctx context.Context, c *app.RequestContext) {
 	if !bindReq(c, &req, "请求体非法") {
 		return
 	}
-	if err := deps.IM.UpdateChannel(ctx, req.GetSlug(), service.ChannelInput{
+	if err := deps.IM.UpdateChannel(ctx, req.GetSlug(), svcim.ChannelInput{
 		Slug: req.GetSlug(), Kind: req.GetKind(), Enabled: req.GetEnabled(),
 		Expert: req.GetExpert(), Entry: req.GetEntry(), Host: req.GetHost(),
 		GroupRouting: req.GetGroupRouting(), CredentialRef: req.GetCredentialRef(),
@@ -3821,7 +3833,7 @@ func TestImChannel(ctx context.Context, c *app.RequestContext) {
 }
 
 // teamViewOf 名册行 → 视图（成员名平铺）。
-func teamViewOf(t *service.TeamWithMembers) *team.TeamView {
+func teamViewOf(t *identity.TeamWithMembers) *team.TeamView {
 	v := &team.TeamView{
 		Slug: t.Slug, Name: t.Name, CreatedBy: t.CreatedBy,
 		CreatedAt: isoTime(t.CreatedAt), Members: t.Members,
@@ -3911,7 +3923,7 @@ func CreateTeam(ctx context.Context, c *app.RequestContext) {
 		mw.Fail(ctx, c, err)
 		return
 	}
-	mw.SuccessResp(c, teamViewOf(&service.TeamWithMembers{Team: *t, Members: []string{}}))
+	mw.SuccessResp(c, teamViewOf(&identity.TeamWithMembers{Team: *t, Members: []string{}}))
 }
 
 // UpdateTeam 改名（admin；slug 不可变）。
@@ -4277,7 +4289,7 @@ func CreateTicketSource(ctx context.Context, c *app.RequestContext) {
 	if !bindReq(c, &req, "请求体非法") {
 		return
 	}
-	row, err := deps.TicketSources.Create(ctx, service.TicketSourceInput{
+	row, err := deps.TicketSources.Create(ctx, svcticket.TicketSourceInput{
 		Slug: req.GetSlug(), CredentialRef: req.GetCredentialRef(), JQL: req.GetJql(),
 		Entry: req.GetEntry(), Project: req.GetProject(),
 		PollIntervalSec: int(req.GetPollIntervalSec()), Enabled: req.Enabled,
@@ -4297,7 +4309,7 @@ func UpdateTicketSource(ctx context.Context, c *app.RequestContext) {
 	if !bindReq(c, &req, "请求体非法") {
 		return
 	}
-	row, err := deps.TicketSources.Update(ctx, req.GetSlug(), service.TicketSourceInput{
+	row, err := deps.TicketSources.Update(ctx, req.GetSlug(), svcticket.TicketSourceInput{
 		Slug: req.GetSlug(), CredentialRef: req.GetCredentialRef(), JQL: req.GetJql(),
 		Entry: req.GetEntry(), Project: req.GetProject(),
 		PollIntervalSec: int(req.GetPollIntervalSec()), Enabled: req.Enabled,
@@ -4375,7 +4387,7 @@ func CreateAlertRoute(ctx context.Context, c *app.RequestContext) {
 	if !bindReq(c, &req, "请求体非法") {
 		return
 	}
-	row, err := deps.AlertRoutes.Create(ctx, service.AlertRouteInput{
+	row, err := deps.AlertRoutes.Create(ctx, svcalert.AlertRouteInput{
 		Name: req.Name, Severity: req.Severity, Source: req.Source, Labels: req.Labels,
 		Chain: req.Chain, TeamID: req.TeamID, Enabled: req.Enabled,
 	}, entryViewerOf(c))
@@ -4393,7 +4405,7 @@ func UpdateAlertRoute(ctx context.Context, c *app.RequestContext) {
 	if !bindReq(c, &req, "请求体非法") {
 		return
 	}
-	row, err := deps.AlertRoutes.Update(ctx, uint64(req.ID), service.AlertRouteInput{
+	row, err := deps.AlertRoutes.Update(ctx, uint64(req.ID), svcalert.AlertRouteInput{
 		Name: req.Name, Severity: req.Severity, Source: req.Source, Labels: req.Labels,
 		Chain: req.Chain, TeamID: req.TeamID, Enabled: req.Enabled,
 	}, entryViewerOf(c))
@@ -4573,7 +4585,7 @@ func SetMcpGovernance(ctx context.Context, c *app.RequestContext) {
 		mw.ErrorResp(c, 400, "server 不能为空")
 		return
 	}
-	u := service.McpGovernanceUpdate{Activated: req.Activated}
+	u := inventory.McpGovernanceUpdate{Activated: req.Activated}
 	if req.Credentials != nil {
 		u.Credentials = &req.Credentials
 	}
@@ -5348,7 +5360,7 @@ func ListUsers(ctx context.Context, c *app.RequestContext) {
 	}
 	// 服务端分页 + 关键字过滤（批次四百四十二：账号目录是企业级规模面——万级账号
 	// 一次性全量返回在内存/传输/渲染三处都撑不住）。
-	rows, total, err := deps.Users.ListPage(ctx, service.UserQuery{
+	rows, total, err := deps.Users.ListPage(ctx, identity.UserQuery{
 		IncludeDisabled: req.GetIncludeDisabled(),
 		Keyword:         req.GetKeyword(),
 		Page:            int(req.GetPage()),
@@ -5733,7 +5745,7 @@ func ProbeMcpServer(ctx context.Context, c *app.RequestContext) {
 //
 // 语义：enabled=false=停用（**存量 token 即刻作废**，不等 JWT TTL——角色对账收敛成
 // auth.RoleDisabled ⇒ 中间件 401）；enabled=true=恢复启用（重新登录即恢复）。
-// 守卫链在 service.UserSvc.SetEnabled（不可停用自己 / 最后一个 admin 不可停用）。
+// 守卫链在 identity.UserSvc.SetEnabled（不可停用自己 / 最后一个 admin 不可停用）。
 // @router /api/v1/users/:username/enabled [POST]
 func SetUserEnabled(ctx context.Context, c *app.RequestContext) {
 	if !requirePerm(ctx, c, bianqueauth.PermUserManage) {

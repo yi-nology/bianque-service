@@ -26,10 +26,11 @@ import (
 	"github.com/oagentkit/rag"
 	"gorm.io/gorm"
 
-	"git.enjoye.top/enjoydream/bianque/internal/agents"
-	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"github.com/yi-nology/agent-harness/policy"
 	"github.com/yi-nology/agent-harness/protocol"
+
+	"git.enjoye.top/enjoydream/bianque/internal/agents"
+	"git.enjoye.top/enjoydream/bianque/internal/model"
 )
 
 // ── 宿主面 ────────────────────────────────────────────────────────────

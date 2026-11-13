@@ -18,6 +18,7 @@ import (
 
 	"git.enjoye.top/enjoydream/bianque/tools/catalog"
 	"git.enjoye.top/enjoydream/bianque/tools/manifest"
+	"git.enjoye.top/enjoydream/bianque/tools/serverkit"
 )
 
 // Check 单项自检结果。
@@ -50,7 +51,7 @@ func Checks(server string) []Check {
 }
 
 // checkTools 工具注册数：清单非空 → ok；空表 → ok=false（server 未实现/未接线）。
-func checkTools(tools []manifest.Tool) Check {
+func checkTools(tools []serverkit.ToolMeta) Check {
 	if len(tools) == 0 {
 		return Check{Name: "tools_registered", OK: false, Detail: "tools not registered yet"}
 	}

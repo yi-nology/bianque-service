@@ -2,8 +2,8 @@
 // 槽位独立于目标分类填充：确定性词表是治本兜底（既定拍板「LLM 面优先于词表层，
 // 治本靠确定性兜底」的槽位延伸——词表命中不可被 LLM 推翻），LLM 在同一分类调用里
 // 顺带提取（agentkit router 槽位扩展，零额外延迟/费用），关键词静默时补齐语义判断。
-// Decision.WantPlan/Action 保留为槽位的投影字段（faultChain/runPackChain 与既有
-// 事件消费者零改动），Slots 随 intent_routed 事件携带完整来源与证据供复盘。
+// contract.Decision.WantPlan/Action 保留为槽位的投影字段（faultChain/runPackChain 与既有
+// 事件消费者零改动），contract.Slots 随 intent_routed 事件携带完整来源与证据供复盘。
 package intent
 
 import (
@@ -11,44 +11,45 @@ import (
 	"strings"
 
 	"git.enjoye.top/enjoydream/bianque/internal/agents"
+	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
 )
 
 // KeywordPlanSlot 关键词面方案槽位（want_plan 词表命中）——治本兜底，LLM 不可推翻。
-func KeywordPlanSlot(kw string) Slot {
-	return Slot{Value: "true", Source: "keyword", Evidence: kw}
+func KeywordPlanSlot(kw string) contract.Slot {
+	return contract.Slot{Value: "true", Source: "keyword", Evidence: kw}
 }
 
 // LLMPlanSlot LLM 面方案槽位（router 槽位扩展同调用提取）：归一布尔字面量，
 // 其余值视为模型幻觉丢弃。
-func LLMPlanSlot(raw string) (Slot, bool) {
+func LLMPlanSlot(raw string) (contract.Slot, bool) {
 	switch strings.ToLower(strings.TrimSpace(raw)) {
 	case "true":
-		return Slot{Value: "true", Source: "llm"}, true
+		return contract.Slot{Value: "true", Source: "llm"}, true
 	case "false":
-		return Slot{Value: "false", Source: "llm"}, true
+		return contract.Slot{Value: "false", Source: "llm"}, true
 	}
-	return Slot{}, false
+	return contract.Slot{}, false
 }
 
 // LLMTargetKindSlot LLM 面目标类型槽位（与选路同调用顺带提取，零额外调用）：枚举校验，
 // 越界值视为幻觉丢弃。词面信号（本机/IP/主机名/凭证名，target.go）优先级恒高于本槽
 // ——确定性治本，LLM 只补词面抓不住的表述（「生产环境那台机器」）。
-func LLMTargetKindSlot(raw string) (Slot, bool) {
+func LLMTargetKindSlot(raw string) (contract.Slot, bool) {
 	switch strings.ToLower(strings.TrimSpace(raw)) {
 	case "host", "k8s", "local", "none":
-		return Slot{Value: strings.ToLower(strings.TrimSpace(raw)), Source: "llm"}, true
+		return contract.Slot{Value: strings.ToLower(strings.TrimSpace(raw)), Source: "llm"}, true
 	}
-	return Slot{}, false
+	return contract.Slot{}, false
 }
 
 // LLMTaskSlot LLM 面任务性质槽位：枚举校验，越界值视为幻觉丢弃。词面构式（assessScan）
 // 命中时词面治本，LLM 不可推翻——与 plan/target_kind 槽同一纪律。
-func LLMTaskSlot(raw string) (Slot, bool) {
+func LLMTaskSlot(raw string) (contract.Slot, bool) {
 	switch strings.ToLower(strings.TrimSpace(raw)) {
-	case TaskNatureExecute, TaskNatureAssess, TaskNatureAnswer:
-		return Slot{Value: strings.ToLower(strings.TrimSpace(raw)), Source: "llm"}, true
+	case contract.TaskNatureExecute, contract.TaskNatureAssess, contract.TaskNatureAnswer:
+		return contract.Slot{Value: strings.ToLower(strings.TrimSpace(raw)), Source: "llm"}, true
 	}
-	return Slot{}, false
+	return contract.Slot{}, false
 }
 
 // 评估/咨询构式词族（批次一百八十三，双轨轨判定词面）。
@@ -140,12 +141,12 @@ func AssessCue(lower string) (cue string, strong bool, ok bool) {
 }
 
 // AssessNatureSlot 任务性质槽位·词面（确定性治本兜底，LLM 不可推翻）。
-func AssessNatureSlot(lower string) (Slot, bool) {
+func AssessNatureSlot(lower string) (contract.Slot, bool) {
 	cue, _, ok := AssessCue(lower)
 	if !ok {
-		return Slot{}, false
+		return contract.Slot{}, false
 	}
-	return Slot{Value: TaskNatureAssess, Source: "keyword", Evidence: cue}, true
+	return contract.Slot{Value: contract.TaskNatureAssess, Source: "keyword", Evidence: cue}, true
 }
 
 // StrongCue 构式词是否属强构式族（改派档位判定用）。
@@ -156,19 +157,19 @@ func StrongCue(cue string) bool {
 // AssessStrong 强评估改派判据：任务性质=assess、构式属强族、且无方案意图（方案词在
 // 场归故障链——「能不能给个修复方案」是方案诉求不是咨询）。只消费词面来源的槽位：
 // LLM 面给出有效路由时决策即刻返回到不了这里，而仲裁翻案分支按纪律丢弃 LLM 槽。
-func AssessStrong(s Slots) bool {
-	return AssessAny(s) && StrongCue(s[SlotTask].Evidence)
+func AssessStrong(s contract.Slots) bool {
+	return AssessAny(s) && StrongCue(s[contract.SlotTask].Evidence)
 }
 
 // AssessAny 评估改派判据（强弱均含）：任务性质=assess 且无方案意图。
-func AssessAny(s Slots) bool {
-	return !s.PlanTrue() && s[SlotTask].Value == TaskNatureAssess
+func AssessAny(s contract.Slots) bool {
+	return !s.PlanTrue() && s[contract.SlotTask].Value == contract.TaskNatureAssess
 }
 
 // PlanSuffix 决策树留痕后缀：方案槽位已填充为 true 时在胜出节点上可见
 // 「目标出自本层、方案意图来自槽位」的来源分离（证据=命中词或槽位来源）。
-func PlanSuffix(s Slots) string {
-	p, ok := s[SlotPlan]
+func PlanSuffix(s contract.Slots) string {
+	p, ok := s[contract.SlotPlan]
 	if !ok || p.Value != "true" {
 		return ""
 	}

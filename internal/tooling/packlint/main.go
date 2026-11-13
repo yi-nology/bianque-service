@@ -28,7 +28,7 @@ import (
 
 	"git.enjoye.top/enjoydream/bianque/internal/agents"
 	"git.enjoye.top/enjoydream/bianque/internal/conf"
-	"git.enjoye.top/enjoydream/bianque/internal/service"
+	"git.enjoye.top/enjoydream/bianque/internal/service/common"
 	"git.enjoye.top/enjoydream/bianque/tools/catalog"
 	"git.enjoye.top/enjoydream/bianque/tools/manifest"
 )
@@ -108,7 +108,7 @@ func Main(args []string) int {
 		return code
 	}
 
-	res, err := service.LintAssets(fsys, mcpConf, actualToolSurface())
+	res, err := common.LintAssets(fsys, mcpConf, actualToolSurface())
 	if err != nil {
 		return fatalf("✗ 校验失败 [%s]: %v\n", src, err)
 	}

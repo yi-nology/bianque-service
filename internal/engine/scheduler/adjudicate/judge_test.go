@@ -2,10 +2,11 @@ package adjudicate
 
 import (
 	"errors"
-	rpt "git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/report"
 	"os"
 	"strings"
 	"testing"
+
+	rpt "git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/report"
 
 	"github.com/yi-nology/agent-harness/protocol"
 )

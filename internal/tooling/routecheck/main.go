@@ -42,7 +42,7 @@ import (
 
 	"git.enjoye.top/enjoydream/bianque/internal/agents"
 	"git.enjoye.top/enjoydream/bianque/internal/conf"
-	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler"
+	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/intent"
 )
 
 type goldenCase struct {
@@ -126,7 +126,7 @@ func Main(args []string) int {
 		return runSemanticCalibration(outcome.Table, gf.Cases, cfg, *semURL, *semModel, *semDim, *semKeyEnv, *semInstr)
 	}
 
-	router, err := scheduler.NewIntentRouter(nil, outcome.Table)
+	router, err := intent.NewIntentRouter(nil, outcome.Table)
 	if err != nil {
 		return fatalf("路由器装配失败: %v", err)
 	}

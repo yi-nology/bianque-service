@@ -64,6 +64,11 @@ export const useAssetNav = create<AssetNavState>((set) => ({
   // #/sessions/<id> 路径形态（replaceState 不触发 hashchange，与 App 深链 handler
   // 无回环）——刷新/分享/收藏带会话定位，此前 URL 恒 #/sessions 刷新即丢选中。
   openSession: (id) => {
+    // ⭐ 此处显式写与 sessionStore.selectSession 的单源写**同值幂等并存**（D1 后仍保留，
+    //   2026-11-13 裁决）：曾按「机械等价」删过它（selectSession 紧随其后必写同值），
+    //   但 assetNavStore.test 以 mock selectSession 隔离——把写 URL 钉为**本函数的显式
+    //   职责**（批次二百追加二契约），删即 3 红实证破坏契约。等价性只在未 mock 的真实
+    //   链路成立；测试是契约记录者 ⇒ 保留双写（幂等无害）。勿再做同款「等价清理」。
     const target = `#/sessions/${id}`;
     if (window.location.hash !== target) history.replaceState(null, '', target);
     set({ view: 'sessions', focus: null });
@@ -75,6 +80,7 @@ export const useAssetNav = create<AssetNavState>((set) => ({
   // URL 侧抹掉 #/sessions/<id> 会话深链（replaceState 不触发 hashchange 无回环），
   // 否则空态下刷新又被深链拉回旧会话。
   openWelcome: () => {
+    // 显式抹除同理保留（与 selectSession(null) 的 `#/sessions` 写同值幂等；契约见 openSession 注释）。
     if (window.location.hash !== '#/sessions') history.replaceState(null, '', '#/sessions');
     set({ view: 'sessions', focus: null });
     useSessionStore.getState().selectSession(null);

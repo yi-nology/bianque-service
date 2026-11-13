@@ -235,6 +235,48 @@ func TestDialogueHistoryEmptyWithoutEvents(t *testing.T) {
 	}
 }
 
+
+// TG-8 根因回归钉（2026-11-13 实弹）：新轮启动时 FoldAndClearStaleReport 已把
+// FinalReport 清位——历史组装**不得**再依赖它（旧首行守卫 `FinalReport=="" ⇒ 空` 在
+// 多轮恒真 ⇒ DialogueHistory 恒空 ⇒ MaybeTargetMigrate 的 firstTurn 恒 true ⇒
+// IP 提取永不执行、多轮目标迁移结构性失效；附带此前用户输入历史静默丢失）。
+// 与 TestDialogueHistoryEmptyWithoutEvents 成对：无事件=真首轮仍空；有事件=新轮必出。
+func TestDialogueHistoryAfterFoldAndClear(t *testing.T) {
+	db := compactTestDB(t)
+	if err := db.AutoMigrate(&model.SessionInput{}); err != nil {
+		t.Fatal(err)
+	}
+	s := New(Deps{DB: db, Bus: eventbus.New()})
+	_ = repo.InsertEvent(context.Background(), db, &model.Event{SessionID: "s1",
+		Type: eventbus.EventUserInput, Payload: repo.MustPayload(map[string]any{"text": "本机内存占用过高，帮我执行修复"}), CreatedAt: time.Now()})
+	_ = repo.InsertEvent(context.Background(), db, &model.Event{SessionID: "s1",
+		Type: eventbus.EventUserInput, Payload: repo.MustPayload(map[string]any{"text": "10.30.0.9 的磁盘也排查一下"}), CreatedAt: time.Now()})
+
+	// 新轮形态：终报位已被 FoldAndClear 清空（DB 实况：发输入后 running | final_report=0）。
+	sess := &model.Session{SessionID: "s1", CaseID: "c1", FinalReport: ""}
+	got := s.Compactor().DialogueHistory(context.Background(), sess, "10.30.0.9 的磁盘也排查一下")
+	if got == "" {
+		t.Fatal("终报已清的新轮不得返回空历史（TG-8 根因：守卫依赖的状态被 FoldAndClear 改了）")
+	}
+	if !strings.Contains(got, "本机内存占用过高，帮我执行修复") {
+		t.Fatalf("缺此前用户输入（多轮历史静默丢失):\n%s", got)
+	}
+	if strings.Contains(got, "10.30.0.9 的磁盘也排查一下") {
+		t.Fatalf("本轮输入不得入历史:\n%s", got)
+	}
+	// 上一轮结论段：报告已清则不写空段（信息在压缩摘要段兜底）。
+	if strings.Contains(got, "【上一轮系统结论】") {
+		t.Fatalf("报告已清不应写上一轮结论段:\n%s", got)
+	}
+	// 真首轮（只有本轮输入、无此前输入）仍返回空——与 EmptyWithoutEvents 同判据。
+	_ = repo.InsertEvent(context.Background(), db, &model.Event{SessionID: "s2",
+		Type: eventbus.EventUserInput, Payload: repo.MustPayload(map[string]any{"text": "首轮输入"}), CreatedAt: time.Now()})
+	sess2 := &model.Session{SessionID: "s2", CaseID: "c2"}
+	if got := s.Compactor().DialogueHistory(context.Background(), sess2, "首轮输入"); got != "" {
+		t.Fatalf("真首轮（无此前输入）应返回空: %q", got)
+	}
+}
+
 func TestCompactNow(t *testing.T) {
 	// 分支1：有会话无折叠行 → compacted=false（幂等空操作）；不存在会话 → 404
 	db := compactTestDB(t)

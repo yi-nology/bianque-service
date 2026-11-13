@@ -11,6 +11,7 @@ package target
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"regexp"
 	"strings"
 
@@ -462,7 +463,19 @@ func (s *TargetResolver) TargetEscapeMistarget(newTarget, orig string) bool {
 // 天然含主机词，规则面自会处置）；概念/检索/反问轮不迁。集群迁移复用
 // applyTargetEndpoint（补粘/路由覆盖语义同消解）。
 func (s *TargetResolver) MaybeTargetMigrate(ctx context.Context, db *gorm.DB, dec *contract.Decision, sess *model.Session, lower, history string) {
-	if dec == nil || dec.Action != "" || sess.TargetPending || model.IsMachineCreator(sess.Creator) {
+	// migrate-skip 留痕（2026-11-13 TG-8 实弹）：多轮迁移是「静默 return」密集面——
+	// 本地复现 host 未随迁时，静态推理与单测全过、运行时却没迁，只能逐守卫二分。
+	// 每个 skip 分支带 reason 落日志（每轮至多一条，量可忽略）：下次「该迁没迁」
+	// 直接 grep migrate-skip 定位，不必再加临时日志重跑。
+	skip := func(reason string) {
+		s.Logf("migrate-skip session=%s %s", sess.SessionID, reason)
+	}
+	if dec == nil {
+		skip("reason=nil-dec")
+		return
+	}
+	if dec.Action != "" || sess.TargetPending || model.IsMachineCreator(sess.Creator) {
+		skip("reason=guard action=" + dec.Action)
 		return
 	}
 	firstTurn := history == ""
@@ -470,13 +483,16 @@ func (s *TargetResolver) MaybeTargetMigrate(ctx context.Context, db *gorm.DB, de
 	// IP/主机名（流水线跑在哪台机器、job 在哪个 runner）——迁了反而给会话安上
 	// 假目标锚点，采集面被引去无关主机。
 	if s.pinnedNoneScope(sess) {
+		skip("reason=pinned-none-scope pin=" + sess.PinnedExpert)
 		return
 	}
 	switch dec.Target {
 	case contract.TargetSelf, contract.TargetWebSearch, contract.TargetHealthcheck, "":
+		skip("reason=target-excluded target=" + dec.Target)
 		return
 	}
 	if hitTargetCue(lower, targetLocalCues) {
+		skip("reason=local-cue")
 		return
 	}
 	newHost, newCluster := "", ""
@@ -493,18 +509,23 @@ func (s *TargetResolver) MaybeTargetMigrate(ctx context.Context, db *gorm.DB, de
 		}
 	}
 	if newHost == "" && newCluster == "" {
+		skip(fmt.Sprintf("reason=no-signal firstTurn=%v input=%.60q", firstTurn, lower))
 		return
 	}
 	if newHost != "" {
 		if newHost == sess.Host {
+			skip("reason=same-host host=" + newHost)
 			return
 		}
+		s.Logf("migrate-applied session=%s host %s -> %s", sess.SessionID, sess.Host, newHost)
 		s.ApplyTargetEndpoint(ctx, db, sess, dec, newHost, "", "目标切换：文本点名 "+newHost)
 		return
 	}
 	if newCluster == sess.Cluster {
+		skip("reason=same-cluster cluster=" + newCluster)
 		return
 	}
+	s.Logf("migrate-applied session=%s cluster %s -> %s", sess.SessionID, sess.Cluster, newCluster)
 	s.ApplyTargetEndpoint(ctx, db, sess, dec, "", newCluster, "目标切换：文本点名集群 "+newCluster)
 }
 

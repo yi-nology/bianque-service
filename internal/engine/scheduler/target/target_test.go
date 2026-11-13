@@ -949,3 +949,25 @@ func TestTargetAskOptionsHint(t *testing.T) {
 		t.Fatalf("hint 不应参与词面消解: %q", got)
 	}
 }
+
+// TG-8 形态复刻（2026-11-13 本地复现实锤后的二分）：迁移轮 = 粘性直派决策
+// （Source=pinned、target=workflow/fault-diagnosis）+ 会话已钉同专家 + 多轮 history 非空。
+// 本地实测 host 未随迁（sess-1113-nm2nn7es）；本用例绿 ⇒ 差异在运行时入参（history/Reg），
+// 红 ⇒ 守卫在本形态下暴露，直接二分定位。
+func TestMaybeTargetMigratePinnedTurn(t *testing.T) {
+	ctx := context.Background()
+	db := targetTestDB(t)
+	tr := testResolver()
+
+	sess := &model.Session{SessionID: "tg8", Host: "localhost", Creator: "admin",
+		PinnedExpert: "workflow/fault-diagnosis"}
+	if err := db.Create(sess).Error; err != nil {
+		t.Fatal(err)
+	}
+	dec := contract.Decision{Target: "workflow/fault-diagnosis", Source: "pinned",
+		Reason: "会话绑定专家粘性直派（零选路调用）"}
+	tr.MaybeTargetMigrate(ctx, db, &dec, sess, strings.ToLower("10.30.0.9 的磁盘也排查一下"), "首轮历史")
+	if sess.Host != "10.30.0.9" {
+		t.Fatalf("TG-8 形态应随迁: host=%q (pinned 直派轮点名 IP)", sess.Host)
+	}
+}

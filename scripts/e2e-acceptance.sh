@@ -85,7 +85,16 @@ fi
 # inet 是 tailnet 地址（100.64.x.x，**不在私网段正则里**）⇒ 先 head -1 再过滤 ⇒
 # 结果空 ⇒ A64/A86/A99 全被跳过（本轮实弹：容器跑绿了才发现 macOS 侧回归——容器只
 # 覆盖 Linux 分支 ⇒ **跨平台脚本改动必须两侧都验**）。
-[ -n "$E2E_LAN_IP" ] || E2E_LAN_IP="$(ifconfig -a 2>/dev/null | grep "inet " | grep -v 127.0.0.1 | awk '{print $2}' | grep -E "^(10\.|172\.(1[6-9]|2[0-9]|3[01])\.|192\.168\.)" | head -1)"
+# ⭐ 取值**稳定段优先**（2026-11-13 A64/A86 实弹）：旧写法 head -1 取 ifconfig 顺序首条——
+# 当时首条是 172.20.10.4（iPhone USB/热点类临时接口），脚本开头探测后该接口**中途消失**
+# ⇒ A64/A86 假 Prometheus·Loki（172.20.10.4:18940/18944）全体超时（e2e 4 FAIL 全因此）。
+# ⇒ 按稳定性排序选：192.168. > 10. > 172.（172.16-31 含 docker0/USB 热点等易变网）；
+# Linux 分支（ip route src）本就由路由决定、天然稳定，不改。容器侧单地址（172.17）
+# 排序后仍取到，A99 回连语义不变。
+_lan_cands="$(ifconfig -a 2>/dev/null | grep "inet " | grep -v 127.0.0.1 | awk '{print $2}' | grep -E "^(10\.|172\.(1[6-9]|2[0-9]|3[01])\.|192\.168\.)")"
+[ -n "$E2E_LAN_IP" ] || E2E_LAN_IP="$(printf '%s\n' "${_lan_cands}" | grep '^192\.168\.' | head -1)"
+[ -n "$E2E_LAN_IP" ] || E2E_LAN_IP="$(printf '%s\n' "${_lan_cands}" | grep '^10\.' | head -1)"
+[ -n "$E2E_LAN_IP" ] || E2E_LAN_IP="$(printf '%s\n' "${_lan_cands}" | grep '^172\.' | head -1)"
 # 输出模式（2026-10-02 token 瘦身）：非 TTY（代理/CI 管道）缺省安静——段头保留、
 # 逐条 ✅ 折叠进 RUN_LOG、❌ 恒全文打印；618 条断言的全量输出从 ~30KB 收敛到 ~3KB，
 # 套件覆盖与断言零改动。TTY（人肉终端）缺省保持旧逐条形态；BQ_E2E_QUIET=0/1 强制覆盖。

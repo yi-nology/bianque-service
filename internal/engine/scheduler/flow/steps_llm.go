@@ -2,22 +2,24 @@ package flow
 
 import (
 	"context"
-	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
-	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/pressure"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
 
-	"git.enjoye.top/enjoydream/bianque/internal/engine/runner"
-	"git.enjoye.top/enjoydream/bianque/internal/model"
-	"git.enjoye.top/enjoydream/bianque/internal/repo"
+	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
+	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/pressure"
+
 	"github.com/oagentkit/agent/agentrun"
 	"github.com/oagentkit/textx/textutil"
 	"github.com/yi-nology/agent-harness/eventbus"
 	"github.com/yi-nology/agent-harness/protocol"
 	"github.com/yi-nology/agent-harness/ptc"
 	"github.com/yi-nology/agent-harness/spill"
+
+	"git.enjoye.top/enjoydream/bianque/internal/engine/runner"
+	"git.enjoye.top/enjoydream/bianque/internal/model"
+	"git.enjoye.top/enjoydream/bianque/internal/repo"
 )
 
 // LLM 环节执行体（steps.go RunAgentStep 的 KindLLM 分支拆出，2026-10-02）：真流式增量

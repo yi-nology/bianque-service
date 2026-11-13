@@ -7,11 +7,11 @@ import (
 	"testing"
 
 	"git.enjoye.top/enjoydream/bianque/internal/agents"
-	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler"
+	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/intent"
 )
 
 // followupRouter 装配带 stub 模型的路由器（追问轮面只在该模型非 nil 时激活）。
-func followupRouter(t *testing.T, reply string) *scheduler.IntentRouter {
+func followupRouter(t *testing.T, reply string) *intent.IntentRouter {
 	t.Helper()
 	out, err := agents.LoadExperts(agents.SeedFS(), 5)
 	reg := out.Reg
@@ -19,7 +19,7 @@ func followupRouter(t *testing.T, reply string) *scheduler.IntentRouter {
 		t.Fatal(err)
 	}
 	stub := &routeStubModel{reply: reply}
-	r, err := scheduler.NewIntentRouter(stub, reg.Routing())
+	r, err := intent.NewIntentRouter(stub, reg.Routing())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -48,8 +48,8 @@ func TestFollowupSwitchesExpert(t *testing.T) {
 // 变为追问轮可路由——首轮确定性入口不变）。
 func TestFollowupChainCandidate(t *testing.T) {
 	r := followupRouter(t, `{"route":"chain:host-quick-audit","confidence":0.9,"reason":"点名快查链"}`)
-	r.SetChainCatalog(func() []scheduler.ChainRoute {
-		return []scheduler.ChainRoute{{Slug: "workflow/host-quick-audit", Desc: "主机快查链", Priority: "P3"}}
+	r.SetChainCatalog(func() []intent.ChainRoute {
+		return []intent.ChainRoute{{Slug: "workflow/host-quick-audit", Desc: "主机快查链", Priority: "P3"}}
 	})
 	dec := r.Classify(context.Background(), "跑一下主机快查", "上一轮结论")
 	if dec.Target != "workflow/host-quick-audit" {

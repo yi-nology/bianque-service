@@ -8,6 +8,8 @@ import (
 	"github.com/cloudwego/hertz/pkg/app"
 	mw "github.com/oekit/middleware"
 
+	"github.com/yi-nology/agent-harness/protocol"
+
 	approval "git.enjoye.top/enjoydream/bianque/biz/model/approval"
 	audit "git.enjoye.top/enjoydream/bianque/biz/model/audit"
 	automation "git.enjoye.top/enjoydream/bianque/biz/model/automation"
@@ -17,8 +19,9 @@ import (
 	ticket "git.enjoye.top/enjoydream/bianque/biz/model/ticket"
 	"git.enjoye.top/enjoydream/bianque/internal/agents"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
-	"git.enjoye.top/enjoydream/bianque/internal/service"
-	"github.com/yi-nology/agent-harness/protocol"
+	svcchain "git.enjoye.top/enjoydream/bianque/internal/service/chain"
+	svcexpert "git.enjoye.top/enjoydream/bianque/internal/service/expert"
+	skill "github.com/oagentkit/skillkit/skill"
 )
 
 // applyReportView 终报受众分档（批次一百四十三）：view=summary 且会话带协议投影
@@ -167,20 +170,20 @@ func toAuditItemViews(events []model.Event) []*audit.AuditItemView {
 }
 
 // toExpertView 名册行 → thrift 视图（spec 2026-09-10 §5）。
-func toExpertView(r service.ExpertRow, capRuns int64, capRate float64) *expert.ExpertView {
+func toExpertView(r svcexpert.ExpertRow, capRuns int64, capRate float64) *expert.ExpertView {
 	// thrift list 零值 nil 会序列化为 null，前端 .length 直接炸——统一归一空数组。
 	keywords, domain, symptoms := nonNil(r.Keywords), nonNil(r.Domain), nonNil(r.Symptoms)
 	if r.Extras == nil {
 		r.Extras = map[string]string{}
 	}
 	skillViews := make([]*expert.ExpertSkillView, 0, len(r.Skills))
-	refOf := func(name string) (agents.SkillRef, bool) {
+	refOf := func(name string) (skill.Decl, bool) {
 		for _, ref := range r.SkillRefs {
 			if ref.Name == name {
 				return ref, true
 			}
 		}
-		return agents.SkillRef{}, false
+		return skill.Decl{}, false
 	}
 	for _, m := range r.Skills {
 		view := &expert.ExpertSkillView{
@@ -269,7 +272,7 @@ func toAutomationViews(list []model.Automation) []*automation.AutomationView {
 // spec 坏行按 0 兜底：列表不因单行坏 spec 挂掉，详情/启停时才给完整校验错误）。
 func toChainView(t *model.ChainTemplate) *chain.ChainTemplateView {
 	nodeCount := int64(0)
-	if def, err := service.ParseChainSpec(t.Slug, t.Spec); err == nil {
+	if def, err := svcchain.ParseChainSpec(t.Slug, t.Spec); err == nil {
 		// 节点数单源（v2 树=扁平节点数 / v3 图=顶点数）——图模型下按树算会得 0，
 		// 列表页显示「0 个节点」而实际有节点。
 		nodeCount = int64(agents.ChainNodeCount(def))

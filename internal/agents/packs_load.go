@@ -16,8 +16,8 @@ import (
 	"gopkg.in/yaml.v3"
 
 	"github.com/oagentkit/skillkit/pack"
-
-	"git.enjoye.top/enjoydream/bianque/internal/skills"
+	akskill "github.com/oagentkit/skillkit/skill"
+	skill "github.com/oagentkit/skillkit/skill"
 )
 
 // LoadExperts 扫描 experts 根（fsys）全量校验后构建组件流（fail-fast；批次五十三起
@@ -32,7 +32,7 @@ func LoadExperts(fsys fs.FS, maxDepth int, opts ...LoadOption) (*LoadOutcome, er
 	}
 	// 技能库单源先行（批次五十三：引用存在性校验与运行时注入同一份扫描，
 	// 收编原 collectSkillNames 双扫描）；重名/坏 frontmatter 在此 fail-fast。
-	skillLib, err := skills.LoadFromFS(fsys)
+	skillLib, err := akskill.LoadFromFS(fsys)
 	if err != nil {
 		return nil, fmt.Errorf("技能库加载失败: %w", err)
 	}
@@ -283,7 +283,7 @@ func (l *packLoader) synthesizeChainDefs() error {
 // checkChainSkills 链钉技能联动校验（spec 2026-09-30-chain-skill-pin §2.2）：技能库先行构建，
 // 此处全量 defs 已就位——存在性/版本=error fail-fast；未挂步骤专家文件基座技能集
 // =warning 落 Diag（chain_skill_unattached）。链 slug 排序保证错误确定性。
-func (l *packLoader) checkChainSkills(out *LoadOutcome, skillLib *skills.Library) error {
+func (l *packLoader) checkChainSkills(out *LoadOutcome, skillLib *akskill.Library) error {
 	if len(l.chains) == 0 {
 		return nil
 	}
@@ -375,13 +375,13 @@ func (l *packLoader) collectAnalyzerMaps(reg *Registry) error {
 // 技能必须存在于技能库（批次五十三起与运行时注入同一份 Library 单源）；跨包引用合法
 // （全局唯一名字空间）。optional 技能缺失 → 警告 + 从有效集（def.Skills）剔除，专家照常
 // 装配；非 optional 缺失 → 失败（reload 400 旧视图继续）。版本区间求解在 service 层。
-func (l *packLoader) resolveSkillRefs(skillLib *skills.Library) error {
+func (l *packLoader) resolveSkillRefs(skillLib *akskill.Library) error {
 	for _, def := range l.defs {
 		refs := def.SkillRefs
 		if len(refs) == 0 { // 直接构造（无 skills 键声明）的 def：名字列表即引用
-			refs = make([]SkillRef, 0, len(def.Skills))
+			refs = make([]skill.Decl, 0, len(def.Skills))
 			for _, n := range def.Skills {
-				refs = append(refs, SkillRef{Name: n})
+				refs = append(refs, skill.Decl{Name: n})
 			}
 		}
 		effective := make([]string, 0, len(refs))

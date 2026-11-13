@@ -17,8 +17,8 @@ import (
 
 	"git.enjoye.top/enjoydream/bianque/internal/agents"
 	"git.enjoye.top/enjoydream/bianque/internal/conf"
-	"git.enjoye.top/enjoydream/bianque/internal/skills"
 	"github.com/oagentkit/skillkit/pack"
+	akskill "github.com/oagentkit/skillkit/skill"
 )
 
 // ToolManifest MCP 工具面契约清单（沉淀注记 2026-09-11）：类型与加载规则
@@ -31,7 +31,7 @@ type ToolManifest = pack.ToolManifest
 //   - 专家 tools.allow ⊄ manifest → 警告；
 //   - 专家 tools.min_version > manifest.version → 警告；
 //   - 技能 requires_mcp.tools ⊄ manifest → 警告；min_version 同上。
-func ReconcileToolContracts(reg *agents.Registry, lib *skills.Library,
+func ReconcileToolContracts(reg *agents.Registry, lib *akskill.Library,
 	manifests map[string]*ToolManifest, conf map[string]conf.MCPServer, declared map[string]bool) []string {
 	var warns []string
 	for server := range manifests {
@@ -40,7 +40,7 @@ func ReconcileToolContracts(reg *agents.Registry, lib *skills.Library,
 		}
 	}
 	versionWarn := func(ctx, server, min, mv string) {
-		ok, err := skills.VersionInRange(mv, min)
+		ok, err := akskill.VersionInRange(mv, min)
 		switch {
 		case err != nil:
 			warns = append(warns, fmt.Sprintf("%s: min_version 对账失败（server %q）: %v", ctx, server, err))
@@ -90,7 +90,7 @@ func ReconcileToolContracts(reg *agents.Registry, lib *skills.Library,
 // ValidateSkillRanges 技能引用版本区间求解（Phase A，失败级）：
 // 区间语法非法或（无挂摘时）库内版本 ∉ 区间 → 失败；挂摘覆盖的专家整跳过（挂摘优先）；
 // 区间为空=不约束。技能缺失由 agents 层负责（optional 警告/非 optional 失败），此处跳过。
-func ValidateSkillRanges(reg *agents.Registry, lib *skills.Library, overridden map[string]bool) error {
+func ValidateSkillRanges(reg *agents.Registry, lib *akskill.Library, overridden map[string]bool) error {
 	if lib == nil {
 		return nil
 	}
@@ -106,7 +106,7 @@ func ValidateSkillRanges(reg *agents.Registry, lib *skills.Library, overridden m
 			if !lib.Has(ref.Name) {
 				continue // 存在性归 agents 层；optional 剔除后有效集不含它
 			}
-			ok, err := skills.VersionInRange(lib.Describe(ref.Name).Version, ref.Version)
+			ok, err := akskill.VersionInRange(lib.Describe(ref.Name).Version, ref.Version)
 			if err != nil {
 				return fmt.Errorf("%s: 技能 %s %w", slug, ref.Name, err)
 			}
@@ -121,7 +121,7 @@ func ValidateSkillRanges(reg *agents.Registry, lib *skills.Library, overridden m
 
 // ValidatePackDeps 包级环境前提校验（Phase D）：skills 悬空/区间不满足=失败；
 // mcp 未配置/min_version 漂移=警告。返回追加警告。
-func ValidatePackDeps(metas []agents.PackMeta, lib *skills.Library,
+func ValidatePackDeps(metas []agents.PackMeta, lib *akskill.Library,
 	manifests map[string]*ToolManifest, conf map[string]conf.MCPServer) ([]string, error) {
 	var warns []string
 	for _, meta := range metas {
@@ -136,7 +136,7 @@ func ValidatePackDeps(metas []agents.PackMeta, lib *skills.Library,
 			if ref.Version == "" {
 				continue
 			}
-			ok, err := skills.VersionInRange(lib.Describe(ref.Name).Version, ref.Version)
+			ok, err := akskill.VersionInRange(lib.Describe(ref.Name).Version, ref.Version)
 			if err != nil {
 				return nil, fmt.Errorf("包 %s depends_on 技能 %s: %w", meta.Dir, ref.Name, err)
 			}
@@ -151,7 +151,7 @@ func ValidatePackDeps(metas []agents.PackMeta, lib *skills.Library,
 				continue
 			}
 			if m.MinVersion != "" && manifests[m.Name] != nil {
-				ok, err := skills.VersionInRange(manifests[m.Name].Version, m.MinVersion)
+				ok, err := akskill.VersionInRange(manifests[m.Name].Version, m.MinVersion)
 				switch {
 				case err != nil:
 					warns = append(warns, fmt.Sprintf("包 %s depends_on mcp %q: %v", meta.Dir, m.Name, err))
@@ -166,7 +166,7 @@ func ValidatePackDeps(metas []agents.PackMeta, lib *skills.Library,
 }
 
 // ProvidesDupWarn 跨技能重复 provides 能力标签 → 警告（Phase A 仅登记；重复会误导人工选型）。
-func ProvidesDupWarn(lib *skills.Library) []string {
+func ProvidesDupWarn(lib *akskill.Library) []string {
 	if lib == nil {
 		return nil
 	}

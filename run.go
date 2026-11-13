@@ -25,9 +25,16 @@ import (
 	routerkit "github.com/oagentkit/agent/router"
 	agentkitmcp "github.com/oagentkit/mcpkit/mcp"
 	"github.com/oagentkit/rag"
+	akskill "github.com/oagentkit/skillkit/skill"
 	"github.com/oekit/bootstrap"
 	ekitretry "github.com/oekit/concurrency/retry"
 	"github.com/oekit/logx"
+
+	"github.com/yi-nology/agent-harness/eventbus"
+	"github.com/yi-nology/agent-harness/pii"
+	"github.com/yi-nology/agent-harness/policy"
+	"github.com/yi-nology/agent-harness/ptc"
+	"gorm.io/gorm"
 
 	bianquehandlers "git.enjoye.top/enjoydream/bianque/biz/handler/bianque"
 	bianqueapi "git.enjoye.top/enjoydream/bianque/biz/router"
@@ -39,6 +46,8 @@ import (
 	"git.enjoye.top/enjoydream/bianque/internal/engine/dispatch"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/runner"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler"
+	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
+	intentpkg "git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/intent"
 	enginetools "git.enjoye.top/enjoydream/bianque/internal/engine/tools"
 	"git.enjoye.top/enjoydream/bianque/internal/license"
 	"git.enjoye.top/enjoydream/bianque/internal/llm"
@@ -47,13 +56,24 @@ import (
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/obs"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
-	"git.enjoye.top/enjoydream/bianque/internal/service"
-	"git.enjoye.top/enjoydream/bianque/internal/skills"
-	"github.com/yi-nology/agent-harness/eventbus"
-	"github.com/yi-nology/agent-harness/pii"
-	"github.com/yi-nology/agent-harness/policy"
-	"github.com/yi-nology/agent-harness/ptc"
-	"gorm.io/gorm"
+	"git.enjoye.top/enjoydream/bianque/internal/service/approval"
+	"git.enjoye.top/enjoydream/bianque/internal/service/audit"
+	"git.enjoye.top/enjoydream/bianque/internal/service/chain"
+	"git.enjoye.top/enjoydream/bianque/internal/service/common"
+	"git.enjoye.top/enjoydream/bianque/internal/service/content"
+	"git.enjoye.top/enjoydream/bianque/internal/service/credential"
+	"git.enjoye.top/enjoydream/bianque/internal/service/eval"
+	"git.enjoye.top/enjoydream/bianque/internal/service/expert"
+	"git.enjoye.top/enjoydream/bianque/internal/service/hostdiag"
+	"git.enjoye.top/enjoydream/bianque/internal/service/identity"
+	"git.enjoye.top/enjoydream/bianque/internal/service/inventory"
+	"git.enjoye.top/enjoydream/bianque/internal/service/overview"
+	"git.enjoye.top/enjoydream/bianque/internal/service/plugin"
+	"git.enjoye.top/enjoydream/bianque/internal/service/resourcegraph"
+	"git.enjoye.top/enjoydream/bianque/internal/service/runbook"
+	"git.enjoye.top/enjoydream/bianque/internal/service/session"
+	"git.enjoye.top/enjoydream/bianque/internal/service/settings"
+	"git.enjoye.top/enjoydream/bianque/internal/service/ticket"
 
 	"github.com/cloudwego/eino/components/tool"
 )
@@ -62,7 +82,7 @@ import (
 // 为 nil——WithSkillOverrides 直存字段，nil 与「不调」等价（runner.go 直存语义）。
 // todoStore nil=进程内缺省实现（单副本）；cluster 模式传 DB 后端（跨副本认领共享）。
 func buildRunner(reg *agents.Registry, pool *agentkitmcp.Pool, models *llm.ModelRouter,
-	skillsLib *skills.Library, overrides map[string][]string, cfg *conf.Config,
+	skillsLib *akskill.Library, overrides map[string][]string, cfg *conf.Config,
 	builtinRegistry map[string]tool.BaseTool,
 	urlServers map[string]bool, policyGate *policy.Gate,
 	auditEmit func(runner.RunRequest, string, policy.Decision), todoStore runner.TodoStore,
@@ -117,8 +137,8 @@ func builtinURLServers(servers map[string]conf.MCPServer) map[string]bool {
 // 注入（路由各层闸门 + LLM 候选面）+ embedding 语义层装配（批次一百一十八 A 项；embedding
 // 未配置=层旁路，构建失败=告警不阻断——语义层是覆盖增益件不是正确性依赖件）。
 func buildIntentRouter(ctx context.Context, models *llm.ModelRouter, tbl *agents.RoutingTable,
-	plug *agents.Plugboard, cfg *conf.Config, log logx.Logger) (*scheduler.IntentRouter, error) {
-	intent, err := scheduler.NewIntentRouter(intentModel(models), tbl)
+	plug *agents.Plugboard, cfg *conf.Config, log logx.Logger) (*intentpkg.IntentRouter, error) {
+	intent, err := intentpkg.NewIntentRouter(intentModel(models), tbl)
 	if err != nil {
 		return nil, fmt.Errorf("意图路由装配失败: %w", err)
 	}
@@ -136,7 +156,7 @@ func buildIntentRouter(ctx context.Context, models *llm.ModelRouter, tbl *agents
 			// 未知时语义层会乱接管（2026-10-04 假 embedding 实弹：调试假服务致 e2e 23 红）。
 			log.Warnf("意图语义层已装配但 intent.semantic.min_score 未配置（缺省 %.2f 兜底）——"+
 				"请 go run ./cmd/tool routecheck -semantic 校准后显式配置，或 intent.semantic.enabled=false 关闸",
-				scheduler.DefaultSemanticMinScore)
+				intentpkg.DefaultSemanticMinScore)
 			metrics.SetIntentSemanticState("uncalibrated")
 		} else {
 			log.Infof("意图语义层已装配: embedder=%s min_score=%.2f query_instruction=%t", emb, minScore, instr != "")
@@ -576,7 +596,7 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 
 	// 一键诊断包（批次二百七十五）：售后/支持取证单 JSON。配置摘要白名单手工收
 	//（脱敏红线：不整配置序列化——URL/密钥引用一律不进包）。
-	diagSvc := service.NewDiagSvc(db, version)
+	diagSvc := hostdiag.NewDiagSvc(db, version)
 	diagSvc.SetConfigSummary(map[string]any{
 		"mode": cfg.Mode, "storage_mode": cfg.Storage.Mode,
 		"auth_enabled": cfg.AuthEnabled(), "isolation_enabled": cfg.IsolationEnabled(),
@@ -590,9 +610,9 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 
 	// 管理操作审计面（批次二百六十六）：bq_audit_log 防篡改哈希链+SIEM 外发。
 	// audit.enable=false → nil（各 svc SetAudit 注入 nil-safe no-op，端点 403 明示）。
-	var auditSvc *service.AuditSvc
+	var auditSvc *audit.AuditSvc
 	if cfg.AuditOn() {
-		auditSvc = service.NewAuditSvc(db, cfg.Audit.RetentionDays, service.AuditForwardConfig{
+		auditSvc = audit.NewAuditSvc(db, cfg.Audit.RetentionDays, audit.AuditForwardConfig{
 			BatchSize:     cfg.Audit.Forward.BatchSize,
 			WebhookURL:    cfg.Audit.Forward.WebhookURL,
 			WebhookSecret: cfg.Audit.Forward.WebhookSecret,
@@ -633,7 +653,7 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 	// 控制台自定义诊断链服务（spec 2026-09-18-chain-v2-workflow）：须先于 Guard 建立——
 	// 启用模板的合成链顶 def 在 Guard 构建点并入（可派发不可路由：只喂 Guard，不动
 	// 路由表/名册/插拔视图）；Run 缝待 sessions 就绪回填，bus 就绪后补挂广播。
-	chainsSvc := service.NewChainSvc(db, nil, nil)
+	chainsSvc := chain.NewChainSvc(db, nil, nil)
 	// 图模型校验预算（批次四百二十）：校验期与执行期**共用同一份**（conf 驱动）。
 	// 此前校验期写死常量 20、执行期读配置 ⇒ 配大了保存无效、配小了保存全绿运行腰斩。
 	chainsSvc.SetGraphBudget(agents.GraphBudget{
@@ -675,7 +695,7 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 
 	// 设置页模型配置（多档案+角色）→ 模型链装配；无档案存档时回落文件基座单档
 	// （保留 strong/fallback 语义）。路由器随后注入回 settingsSvc，设置页保存即热换装。
-	settingsSvc := service.NewSettingsSvc(db, cfg, credKey)
+	settingsSvc := settings.NewSettingsSvc(db, cfg, credKey)
 	settingsSvc.SetAudit(auditSvc)
 	models, err := settingsSvc.BuildRouter(rootCtx)
 	if err != nil {
@@ -730,7 +750,7 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 	// NewApprovalSvc（签发）与 ask-ops 子进程 env（校验），受审执行凭据两端共享；
 	// 此前随机密钥只在 NewApprovalSvc 内部生成，子进程无从知晓（受审通道 fail-closed）。
 	if cfg.Approval.Secret == "" {
-		cfg.Approval.Secret = service.NewApprovalSecret()
+		cfg.Approval.Secret = approval.NewApprovalSecret()
 	}
 	pool, stagedRefs, stagedOut, err := setupMCPPool(rootCtx, effectiveMCP, cfg.Experts.Dir,
 		cfg.MCP.IdleReap.Std(), cfg.MCP.ConnectTimeout.Std(), credReg, credStager, log, oauthHooks,
@@ -748,7 +768,7 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 
 	// OAuth 授权单管理（批次五十六 C）：required/authorized 两事件入系统事件流。
 	oauthMgr := mcpclient.NewOAuthManager(func(typ string, payload map[string]any) {
-		service.EmitSystemEvent(rootCtx, db, bus, typ, "info", payload)
+		common.EmitSystemEvent(rootCtx, db, bus, typ, "info", payload)
 	})
 
 	// 池 OnError 接线（boot 与治理热换面共用同一闭包——换面后新池必须重接，否则建连
@@ -761,14 +781,14 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 		// 全 miss 此前只进池内静默跳过，运维侧完全不可见——统一落 mcp_pool_error 审计。
 		p.OnError = func(server string, err error) {
 			log.Warnf("MCP server %s 异常: %v", server, err)
-			service.EmitSystemEvent(rootCtx, db, bus, eventbus.EventMCPPoolError, "warn",
+			common.EmitSystemEvent(rootCtx, db, bus, eventbus.EventMCPPoolError, "warn",
 				map[string]any{"server": server, "error": err.Error()})
 		}
 	}
 	wirePoolOnError(mcpState.pool.Load())
 
 	// 凭证 API 服务层（pool 已定型，测试走其连接）；spawn 装载留痕在此补发（spec §9.1）。
-	credSvc := service.NewCredentialSvc(db, bus, credReg, credStore, credKey, pool)
+	credSvc := credential.NewCredentialSvc(db, bus, credReg, credStore, credKey, pool)
 	credSvc.SetAudit(auditSvc)
 	// 用户自带 LLM 端点（批次二百五十七，spec dialog-zcode-alignment §6 挂账清偿）：
 	// llm_api 凭证=一组自带端点，会话选模值 "cred:<实例名>" 执行期经解析缝现场装链
@@ -826,7 +846,7 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 	// 分层记忆平面（批次八十，对标 Octop octop-memory）：管理/召回/蒸馏同一服务；
 	// memory_search 平台工具无条件注册（库空时返回未检索到，不构成噪音面），授予面
 	// 由 seed 声明控制哪些专家可见。
-	memorySvc := service.NewMemorySvc(db, models)
+	memorySvc := content.NewMemorySvc(db, models)
 	if kbp.Embedder != nil {
 		memorySvc.SetEmbedder(kbp.Embedder) // 记忆语义检索（批次一百九十五 R1；rag.embedding 第三主）
 	}
@@ -843,7 +863,7 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 	// 会话标题自动生成（批次二百九十七，dsh session-title provider 对标）：成功终稿后
 	// 异步起 ≤20 字标题（只覆盖创建时自动形态，用户改名/fork 不碰）；辅助调用预算闸
 	// 与蒸馏族共享（批次二百八十三同池）。
-	titleSvc := service.NewTitleSvc(db, models)
+	titleSvc := session.NewTitleSvc(db, models)
 	titleSvc.SetAuxBudget(auxBudget)
 	// http_query 只读查询工具（批次一百八十六消费轴）：凭证平面配置完的 HTTP 服务立即可
 	// 被对话使用——专家拿实例名查 API，不再每系统一个专属 server（datasources 六源硬编码
@@ -856,7 +876,7 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 	// 授予面：seed experts/_shared/generalist.yaml（server: platform allow: [http_query]）。
 	// 凭证使用面闸（批次二百四十一，评估拍板 P1）：http_query 是 LLM 可点名实例的
 	// 入口——team 档须会话挂同队、user 档须会话创建者本人（判定单源
-	// service.CredentialUsageAllowed）；global 恒放行=存量实例零感知。staging 进程级
+	// credential.CredentialUsageAllowed）；global 恒放行=存量实例零感知。staging 进程级
 	// 装配无身份维度不设闸（models.go 契约注释同语义——静态引用面由入口资产团队守卫
 	// 间接约束）。会话身份取工具执行 ctx 的 RequestMeta（与 teamScopeKB 同通道）。
 	credUsageGate := func(ctx context.Context, row *model.Credential) error {
@@ -874,7 +894,7 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 		if err != nil {
 			return fmt.Errorf("凭证实例 %q 作用域校验失败（会话不可读）", row.Name)
 		}
-		if !service.CredentialUsageAllowed(row.Scope, row.TeamID, row.Creator, sess.TeamID, sess.Creator) {
+		if !credential.CredentialUsageAllowed(row.Scope, row.TeamID, row.Creator, sess.TeamID, sess.Creator) {
 			return fmt.Errorf("凭证实例 %q 为 %s 作用域，本会话无权使用（team 档限挂同队会话，user 档限属主会话）", row.Name, row.Scope)
 		}
 		return nil
@@ -1056,7 +1076,7 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 	// 会话附件面（批次八十三；conf 翻译见 run_services.go newAttachmentSvc）。
 	attSvc := newAttachmentSvc(cfg, db)
 
-	sched = scheduler.New(scheduler.Deps{
+	sched = scheduler.New(contract.Deps{
 		DB: db, Reg: reg, Guard: grd, Runner: rnr, Bus: bus, Hub: hub, Intent: intent, Gate: approvals, Pool: pool,
 		Attachments: attSvc,
 		PolicyGate:  policyGate,
@@ -1075,10 +1095,10 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 		MemoryHintMinSessions: cfg.Intent.MemoryHint.MinSessions,
 		Search:                websearchSvc, Plug: snap.Plug,
 		// 凭证类型名册缝（批次一百八十六接入引导卡）：注册表 live 投影，包分发热装自动进名册。
-		CredentialTypes: func() []scheduler.CredentialTypeMeta {
-			out := make([]scheduler.CredentialTypeMeta, 0, 16)
+		CredentialTypes: func() []contract.CredentialTypeMeta {
+			out := make([]contract.CredentialTypeMeta, 0, 16)
 			for _, t := range credReg.List() {
-				out = append(out, scheduler.CredentialTypeMeta{Name: t.Metadata.Name, Title: t.Metadata.Title, Category: t.Category()})
+				out = append(out, contract.CredentialTypeMeta{Name: t.Metadata.Name, Title: t.Metadata.Title, Category: t.Category()})
 			}
 			return out
 		},
@@ -1196,12 +1216,12 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 	intent.SetChainProbe(sched.IsChainInView)
 	// 追问轮选路的链候选目录（批次一百一十八 F 项）：provider 现取现建——链启停运行时
 	// 经 sched.Swap 生效，IntentRouter 不随链变更重建。
-	intent.SetChainCatalog(func() []scheduler.ChainRoute {
+	intent.SetChainCatalog(func() []intentpkg.ChainRoute {
 		chains := sched.Deps().Chains
 		if len(chains) == 0 {
 			return nil
 		}
-		out := make([]scheduler.ChainRoute, 0, len(chains))
+		out := make([]intentpkg.ChainRoute, 0, len(chains))
 		for slug, cd := range chains {
 			desc := cd.RouteDesc
 			if desc == "" {
@@ -1210,9 +1230,9 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 			if len(cd.RouteKeywords) > 0 {
 				desc += "\n触发词：" + strings.Join(cd.RouteKeywords, "、")
 			}
-			out = append(out, scheduler.ChainRoute{Slug: slug, Desc: desc, Priority: cd.RoutePriority})
+			out = append(out, intentpkg.ChainRoute{Slug: slug, Desc: desc, Priority: cd.RoutePriority})
 		}
-		slices.SortFunc(out, func(a, b scheduler.ChainRoute) int {
+		slices.SortFunc(out, func(a, b intentpkg.ChainRoute) int {
 			return cmp.Compare(a.Slug, b.Slug)
 		})
 		return out
@@ -1220,7 +1240,7 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 
 	// 会话产物面（批次八十六，spec COMPETENCE_UPLIFT_SPEC §5）：登记即发布
 	// artifact_registered（时间线产物卡与 SSE 实时刷新同一事件源）。
-	artifactSvc := service.NewArtifactSvc(db)
+	artifactSvc := content.NewArtifactSvc(db)
 	artifactSvc.SetPublisher(func(sessionID, caseID string, payload map[string]any) {
 		sched.Publish(sessionID, caseID, nil, eventbus.EventArtifactRegistered, "info", payload)
 	})
@@ -1234,8 +1254,8 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 
 	// ── 专家插拔服务（页面启停/重载；rebuild 钩子重建 Guard/Runner/Intent 并原子 Swap）──
 	// 血缘中枢：装配图单源（experts/skills/mcp 反查字段与 lineage 端点共用），reload/Resync 重建。
-	lineageHub := service.NewLineageHub()
-	experts := service.NewExpertSvc(db, bus, &snapStore, cfg.Experts.Dir, cfg.Scheduler.MaxDepth)
+	lineageHub := content.NewLineageHub()
+	experts := expert.NewExpertSvc(db, bus, &snapStore, cfg.Experts.Dir, cfg.Scheduler.MaxDepth)
 	// 凭证类型前提检查（凭证平面 P2）：reload 时对包 requires_credentials 做「无 enabled 实例」警告。
 	experts.SetCredentialCheck(func(types []string) []string { return credStore.MissingTypes(rootCtx, types) })
 	// 凭证 pack 类型热替换（P3）：reload 时重扫 <pack>/credentials/ 原子换 pack 面。
@@ -1250,7 +1270,7 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 	experts.SetLineageHub(lineageHub)
 	// MCP 治理视图引用前向声明（批次一百八十七）：SetRebuild 装配早于 inventory——
 	// 闭包捕获变量本身，setupInventory 后回填，触发时非 nil。
-	var inventoryRef *service.InventorySvc
+	var inventoryRef *inventory.InventorySvc
 	experts.SetRebuild(func(next *agents.Snapshot) error {
 		ngrd := dispatch.NewGuard(mergeReg(next.Reg), cfg.Scheduler.MaxDepth)
 		nrnr := buildRunner(next.Reg, mcpState.pool.Load(), models, next.Skills, next.SkillsOverride, cfg, builtinRegistry, builtinURLServers(mcpState.effView()), policyGate, auditEmit, todoStore, memoryRecall).WithUsageSink(usageSink).WithSpawnSink(spawnSink).WithBYO(byoResolver, byoCache, log.Warnf)
@@ -1323,7 +1343,7 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 
 	// ── 插件市场运行时（批次五十三：安装/升级/卸载/包级启停 + 市场浏览）──
 	// reload 直连 experts.Reload（校验矩阵+引擎热替换单点；安装失败由 PluginSvc 回滚目录）。
-	plugins := service.NewPluginSvc(db, &snapStore, cfg.Experts.Dir)
+	plugins := plugin.NewPluginSvc(db, &snapStore, cfg.Experts.Dir)
 	plugins.SetAudit(auditSvc)
 	plugins.SetTrashRetention(cfg.Plugin.TrashRetentionDays)
 	plugins.SetReload(func(ctx context.Context) error { _, _, err := experts.Reload(ctx); return err })
@@ -1414,16 +1434,16 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 	// 逆序关停契约的 AddResource 注册仍在下方原位。）
 	h, accessLogger := buildHTTPServer(rootCtx, cfg, log, authn, trustedCIDRs, db, sqlDB, effectiveMCP, pool)
 	// 总览页 LLM 形态动态查询：模型链热换装后总览页即时跟随（不再吃构造期快照）。
-	overviewSvc := service.NewOverviewSvc(db, experts, inventory, credSvc, autoSvc,
-		service.OverviewLLM{Mock: models.Mock(), Model: models.ModelName("")})
-	overviewSvc.SetLLMFunc(func() service.OverviewLLM {
-		return service.OverviewLLM{Mock: models.Mock(), Model: models.ModelName("")}
+	overviewSvc := overview.NewOverviewSvc(db, experts, inventory, credSvc, autoSvc,
+		overview.OverviewLLM{Mock: models.Mock(), Model: models.ModelName("")})
+	overviewSvc.SetLLMFunc(func() overview.OverviewLLM {
+		return overview.OverviewLLM{Mock: models.Mock(), Model: models.ModelName("")}
 	})
 
 	// API 路由：idl/bianque.thrift → hz 生成 biz/router（handler 依赖先注入）。
 	// 身份面（spec 2026-09-21-identity-isolation-accesslog）：UserSvc 构造+首启播种；
 	// 会话隔离与配额闸门在此注入（conf auth.isolation / anon_quota / user_quota）。
-	users := service.NewUserSvc(db, cfg.Auth.TokenTTL.Std()).
+	users := identity.NewUserSvc(db, cfg.Auth.TokenTTL.Std()).
 		SetSeed(cfg.Auth.AdminUser, cfg.Auth.AdminPassword).
 		SetQuotas(cfg.AnonDailyQuota(), cfg.AnonIPQuota(), cfg.UserDailyQuota(), cfg.RegIPDailyQuota()).
 		SetUserTokenBudget(int64(cfg.Auth.UserTokenBudget)).
@@ -1466,16 +1486,16 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 	// 403——此前只是前端提示（登录响应的 default_password 标记），API 侧不强制。
 	authn.SetMustChangeChecker(users.MustChangePassword)
 
-	evalsSvc := service.NewEvalSvc(db, sessions)
-	teamsSvc := service.NewTeamSvc(db)
+	evalsSvc := eval.NewEvalSvc(db, sessions)
+	teamsSvc := identity.NewTeamSvc(db)
 	teamsSvc.SetAudit(auditSvc)
 	sessions.SetTeams(teamsSvc)
 	credSvc.SetTeams(teamsSvc)
 
 	// 工单双向取单（批次一百零二，G8 闭环末段）：定时搜 Jira 新工单建会话，
 	// 会话终态后结论评论回写（PostComment）。源行启用才参与；ticketSvc 供 admin 面。
-	ticketSvc := service.NewTicketSvc()
-	ticketSrcSvc := service.NewTicketSourceSvc(db, sessions, credStore)
+	ticketSvc := ticket.NewTicketSvc()
+	ticketSrcSvc := ticket.NewTicketSourceSvc(db, sessions, credStore)
 	ticketSrcSvc.SetTickets(ticketSvc)
 	go func() {
 		ticker := time.NewTicker(60 * time.Second)
@@ -1538,9 +1558,9 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 	}
 	sessions.SetIsolation(cfg.IsolationEnabled())
 	sessions.SetAnonForceFast(cfg.AnonForceFastOn())
-	sessions.SetQuotaGate(func(v service.Viewer) error { return users.CheckQuestionQuota(rootCtx, v) })
+	sessions.SetQuotaGate(func(v identity.Viewer) error { return users.CheckQuestionQuota(rootCtx, v) })
 	// 主机探测走活池（批次一百八十七：治理激活后 probe_host 立即可用）
-	hostsSvc := service.NewHostSvc(mcpState.pool.Load())
+	hostsSvc := hostdiag.NewHostSvc(mcpState.pool.Load())
 	hostsSvc.SetPoolProvider(mcpState.pool.Load)
 	// IM 入站通道平面（批次八十二出站连接型；批次九十三 DB 化；装配细节见 run_im.go）。
 	// 团队域注入（批次一百零四入口平面团队化）：通道/取单源挂团队+守卫单源 TeamSvc。
@@ -1566,7 +1586,7 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 	alertRouteSvc.SetTeams(teamsSvc)
 	webhookSvc.SetTeams(teamsSvc)
 
-	brainSvc := service.NewBrainSvc(db)
+	brainSvc := content.NewBrainSvc(db)
 	brainSvc.SetLLM(models) // 病灶链 AI 叙述（二百二十四；models=平台 LLM 路由单源）
 	// 知识文档管理面元信息（批次二百三十四）：从 kbPlane 装配产物透传操作缝——
 	// 后端形态字符串按装配分支对齐 run_knowledge.go 的 boot 日志口径。
@@ -1601,14 +1621,14 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 		Hosts:   hostsSvc,
 		Experts: experts, Inventory: inventory, Plugins: plugins,
 		// 被诊断资源知识图谱（批次四百四十八）：从诊断行为里长出来的资源视图。
-		ResourceGraph: service.NewResourceGraphSvc(db),
+		ResourceGraph: resourcegraph.New(db),
 		Runbook:       newRunbookSvcWithBudget(db, models, auxBudget),
 		Memory:        memorySvc,
 		Brain:         brainSvc,
 		IM:            imSvc,
 		Credentials:   credSvc, Automations: autoSvc, Chains: chainsSvc,
 		Overview: overviewSvc,
-		Alerts:   alertSvc, Settings: settingsSvc, Users: users, Feedback: service.NewFeedbackSvc(db), KB: kb, KBDir: cfg.Knowledge.Dir, KBPlane: kbPlane, Bus: bus, Hub: hub, Log: log,
+		Alerts:   alertSvc, Settings: settingsSvc, Users: users, Feedback: session.NewFeedbackSvc(db), KB: kb, KBDir: cfg.Knowledge.Dir, KBPlane: kbPlane, Bus: bus, Hub: hub, Log: log,
 		Files: attSvc, Webhooks: webhookSvc, Artifacts: artifactSvc, SpillDir: cfg.MCP.SpillDir,
 		Teams: teamsSvc, Evals: evalsSvc, TicketSources: ticketSrcSvc, AlertRoutes: alertRouteSvc,
 		OAuth: oauthMgr, Oidc: oidcClient,
@@ -1714,7 +1734,7 @@ func warnEvalAuto(cfg *conf.Config, log logx.Logger) {
 // 上游归一化查价）：两处口径漂移过一次，就足以让运维对着两个互相矛盾的结论排查。
 //
 // mock 模式跳过：mock 调用不计真实成本，提示是噪声。
-func warnLLMPricing(ctx context.Context, settingsSvc *service.SettingsSvc, log logx.Logger) {
+func warnLLMPricing(ctx context.Context, settingsSvc *settings.SettingsSvc, log logx.Logger) {
 	st, err := settingsSvc.GetLLM(ctx)
 	if err != nil || st == nil || st.Mock {
 		return
@@ -1726,9 +1746,9 @@ func warnLLMPricing(ctx context.Context, settingsSvc *service.SettingsSvc, log l
 	if len(models) == 0 {
 		return
 	}
-	pricing := make(map[string]scheduler.ModelPricing, len(st.Pricing))
+	pricing := make(map[string]contract.ModelPricing, len(st.Pricing))
 	for name, p := range st.Pricing {
-		pricing[name] = scheduler.ModelPricing{InputPerM: p.InputPerM, OutputPerM: p.OutputPerM}
+		pricing[name] = contract.ModelPricing{InputPerM: p.InputPerM, OutputPerM: p.OutputPerM}
 	}
 	missing := scheduler.UnpricedModels(pricing, models)
 	if len(missing) == 0 {
@@ -1774,8 +1794,8 @@ func schedulerStepTimeoutOverrides(m map[string]conf.Duration) map[string]time.D
 
 // newRunbookSvcWithBudget runbook 提炼服务构造+辅助调用预算闸装配（批次二百八十三；
 // Deps 字面量内不便多行装配，抽薄构造）。
-func newRunbookSvcWithBudget(db *gorm.DB, models *llm.ModelRouter, b *llm.AuxBudget) *service.RunbookSvc {
-	svc := service.NewRunbookSvc(db, models)
+func newRunbookSvcWithBudget(db *gorm.DB, models *llm.ModelRouter, b *llm.AuxBudget) *runbook.RunbookSvc {
+	svc := runbook.NewRunbookSvc(db, models)
 	svc.SetAuxBudget(b)
 	return svc
 }

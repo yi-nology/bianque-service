@@ -1,6 +1,6 @@
 package llm
 
-// 并发治理单测（批次四十四）：KeyedGate 限在飞/按键隔离/ctx 排队取消；GovernorModel
+// 并发治理单测（批次四十四）：ekitsyncx.KeyedGate 限在飞/按键隔离/ctx 排队取消；GovernorModel
 // 在飞封顶（带在飞计数的仪器化 mock）。e2e 回归由主套件覆盖（缺省 0=不限零行为差异）。
 
 import (
@@ -12,10 +12,11 @@ import (
 
 	einomodel "github.com/cloudwego/eino/components/model"
 	"github.com/cloudwego/eino/schema"
+	ekitsyncx "github.com/oekit/concurrency/syncx"
 )
 
 func TestKeyedGateCap(t *testing.T) {
-	g := NewKeyedGate(2)
+	g := ekitsyncx.NewKeyedGate(2)
 	var inFlight, maxInFlight atomic.Int64
 	var wg sync.WaitGroup
 	for range 10 {
@@ -44,7 +45,7 @@ func TestKeyedGateCap(t *testing.T) {
 }
 
 func TestKeyedGatePerKeyIsolation(t *testing.T) {
-	g := NewKeyedGate(1)
+	g := ekitsyncx.NewKeyedGate(1)
 	r1, err := g.Acquire(context.Background(), "m1")
 	if err != nil {
 		t.Fatal(err)
@@ -59,7 +60,7 @@ func TestKeyedGatePerKeyIsolation(t *testing.T) {
 }
 
 func TestKeyedGateCtxCancelWhileQueued(t *testing.T) {
-	g := NewKeyedGate(1)
+	g := ekitsyncx.NewKeyedGate(1)
 	r1, err := g.Acquire(context.Background(), "k")
 	if err != nil {
 		t.Fatal(err)
@@ -80,7 +81,7 @@ func TestKeyedGateCtxCancelWhileQueued(t *testing.T) {
 }
 
 func TestUnlimitedGatePassThrough(t *testing.T) {
-	g := NewKeyedGate(0)
+	g := ekitsyncx.NewKeyedGate(0)
 	for range 100 {
 		r, err := g.Acquire(context.Background(), "k")
 		if err != nil {
@@ -123,7 +124,7 @@ func (m *inflightMock) WithTools(tools []*schema.ToolInfo) (einomodel.ToolCallin
 
 func TestGovernorModelCapsInFlight(t *testing.T) {
 	mock := &inflightMock{}
-	sut := NewGovernorModel(mock, "m1", NewKeyedGate(2))
+	sut := NewGovernorModel(mock, "m1", ekitsyncx.NewKeyedGate(2))
 	var wg sync.WaitGroup
 	for range 8 {
 		wg.Go(func() {

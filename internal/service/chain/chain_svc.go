@@ -19,23 +19,25 @@ import (
 	"gopkg.in/yaml.v3"
 	"gorm.io/gorm"
 
+	ekiterrors "github.com/oekit/pkg/errors"
+	"github.com/yi-nology/agent-harness/eventbus"
+
 	"git.enjoye.top/enjoydream/bianque/internal/agents"
-	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler"
+	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
 	"git.enjoye.top/enjoydream/bianque/internal/llm"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
 	"git.enjoye.top/enjoydream/bianque/internal/service/common"
 	"git.enjoye.top/enjoydream/bianque/internal/service/identity"
 	"git.enjoye.top/enjoydream/bianque/internal/service/session"
-	ekiterrors "github.com/oekit/pkg/errors"
-	"github.com/yi-nology/agent-harness/eventbus"
+	skill "github.com/oagentkit/skillkit/skill"
 )
 
 // ChainSvc 依赖缝（照 AutomationSvc：生产接真实面，测试注假实现）。
 type ChainSvc struct {
 	db  *gorm.DB
 	bus *eventbus.Bus
-	log scheduler.Logger
+	log contract.Logger
 
 	// sessionCreator 会话创建缝（生产=SessionSvc.Create；entry=chain 时 expertSlug 位携带链 slug）。
 	sessionCreator func(ctx context.Context, entry, input, host, cluster, expertSlug, policyMode, creator string) (*model.Session, error)
@@ -55,7 +57,7 @@ type ChainSvc struct {
 	// skillCheck 钉技能校验缝（spec 2026-09-30-chain-skill-pin：生产=快照技能库+专家
 	// 有效技能集（挂摘感知）；nil=跳过该两项校验，仅结构层把门）。返回文案 ⚠ 前缀=
 	// 建议级（blockingProbs 过滤），与 toolExists 同约定。
-	skillCheck func(agentSlug string, ref agents.SkillRef) string
+	skillCheck func(agentSlug string, ref skill.Decl) string
 	// toolInvoker 工具试调缝（生产=Runner.InvokeTool 合成请求；nil=端点 400 收口）。
 	// 变异工具由审计门按 confirm 策略拦截（返回待批不执行）——试调天然只读兜底。
 	toolInvoker func(ctx context.Context, server, name, argsJSON, host string) (string, error)
@@ -114,7 +116,7 @@ func (s *ChainSvc) SetRefresher(fn func() error) { s.refresher = fn }
 func (s *ChainSvc) SetToolExists(fn func(server, tool string) bool) { s.toolExists = fn }
 
 // SetSkillCheck 注入钉技能校验缝（ValidateSpec：存在性/版本=阻断，未挂专家=⚠ 建议）。
-func (s *ChainSvc) SetSkillCheck(fn func(agentSlug string, ref agents.SkillRef) string) {
+func (s *ChainSvc) SetSkillCheck(fn func(agentSlug string, ref skill.Decl) string) {
 	s.skillCheck = fn
 }
 
@@ -222,7 +224,7 @@ func (s *ChainSvc) AlertRoutes(ctx context.Context, v identity.Viewer) ([]ChainR
 }
 
 // SetLog 注入引擎侧告警出口。
-func (s *ChainSvc) SetLog(l scheduler.Logger) { s.log = l }
+func (s *ChainSvc) SetLog(l contract.Logger) { s.log = l }
 
 // PackDefYAML 包声明链 def 只读面（链 yaml 原样序列化）：会话页运行时拓扑按 slug
 // 寻结构（自定义链走模板表 List，包链走这里——同名时模板优先，与引擎视图合并序一致）。

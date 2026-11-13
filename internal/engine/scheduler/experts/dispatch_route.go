@@ -2,9 +2,10 @@ package experts
 
 import (
 	"context"
+	"strings"
+
 	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/intent"
-	"strings"
 
 	"gorm.io/gorm"
 

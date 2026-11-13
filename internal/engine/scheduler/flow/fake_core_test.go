@@ -17,12 +17,13 @@ import (
 
 	"gorm.io/gorm"
 
+	"github.com/yi-nology/agent-harness/policy"
+
 	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/adjudicate"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/experts"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
-	"github.com/yi-nology/agent-harness/policy"
 )
 
 // fakeCore 编排簇的最小宿主替身。

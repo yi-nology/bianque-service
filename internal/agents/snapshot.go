@@ -6,7 +6,7 @@ package agents
 import (
 	"sync/atomic"
 
-	"git.enjoye.top/enjoydream/bianque/internal/skills"
+	akskill "github.com/oagentkit/skillkit/skill"
 )
 
 // Snapshot 引擎可热替换的只读切片。
@@ -16,7 +16,7 @@ type Snapshot struct {
 	Plug   *Plugboard
 	Metas  []PackMeta
 	Chains map[string]*ChainDef // 包声明诊断链（dispatch 查表；nil=无链）
-	Skills *skills.Library      // 技能库（reload 随包热替换；nil=无技能）
+	Skills *akskill.Library     // 技能库（reload 随包热替换；nil=无技能）
 	// SkillsOverride 技能挂摘覆盖（页面运行时组合；key=slug，key 存在即覆盖文件基座，
 	// 空数组=显式清空）。nil=无任何覆盖。
 	SkillsOverride map[string][]string

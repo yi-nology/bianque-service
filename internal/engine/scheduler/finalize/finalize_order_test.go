@@ -40,10 +40,11 @@ import (
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
 
-	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
-	"git.enjoye.top/enjoydream/bianque/internal/model"
 	akllm "github.com/oagentkit/llm"
 	"github.com/yi-nology/agent-harness/protocol"
+
+	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
+	"git.enjoye.top/enjoydream/bianque/internal/model"
 )
 
 // ── fake 依赖 ──────────────────────────────────────────────────────────

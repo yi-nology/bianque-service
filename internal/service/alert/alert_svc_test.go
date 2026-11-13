@@ -15,11 +15,13 @@ import (
 	"github.com/glebarez/sqlite"
 	"gorm.io/gorm"
 
+	"github.com/yi-nology/agent-harness/eventbus"
+
 	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler"
+	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
 	session "git.enjoye.top/enjoydream/bianque/internal/service/session"
-	"github.com/yi-nology/agent-harness/eventbus"
 )
 
 func alertFixture(t *testing.T, token string, mergeMax int) (*AlertSvc, *gorm.DB) {
@@ -33,7 +35,7 @@ func alertFixture(t *testing.T, token string, mergeMax int) (*AlertSvc, *gorm.DB
 	if err := db.AutoMigrate(&model.Session{}, &model.SessionInput{}, &model.SessionTarget{}, &model.Event{}, &model.Alert{}, &model.WebhookEvent{}); err != nil {
 		t.Fatal(err)
 	}
-	sessions := session.NewSessionSvc(db, scheduler.New(scheduler.Deps{DB: db, Bus: eventbus.New()}), nil)
+	sessions := session.NewSessionSvc(db, scheduler.New(contract.Deps{DB: db, Bus: eventbus.New()}), nil)
 	svc := NewAlertSvc(db, sessions, eventbus.New(), token, time.Minute, mergeMax)
 	return svc, db
 }

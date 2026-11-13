@@ -7,9 +7,10 @@ package intent_test
 import (
 	"context"
 	"fmt"
-	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/intent"
 	"os"
 	"testing"
+
+	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
 
 	"gopkg.in/yaml.v3"
 )
@@ -81,5 +82,5 @@ func TestGoldenRouting(t *testing.T) {
 	t.Logf("golden 路由回归全绿：%d cases", len(gf.Cases))
 }
 
-// 编译期契约：Decision 形态即台账消费契约（意图卡/决策树），字段漂移此处即断。
-var _ = intent.Decision{}
+// 编译期契约：contract.Decision 形态即台账消费契约（意图卡/决策树），字段漂移此处即断。
+var _ = contract.Decision{}

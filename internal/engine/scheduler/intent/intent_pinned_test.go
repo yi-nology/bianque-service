@@ -6,9 +6,10 @@ package intent_test
 
 import (
 	"context"
-	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/intent"
 	"strings"
 	"testing"
+
+	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
 
 	"git.enjoye.top/enjoydream/bianque/internal/agents"
 )
@@ -121,7 +122,7 @@ func TestClassifyPinnedDisabledFallback(t *testing.T) {
 		t.Fatalf("SetPlug: %v", err)
 	}
 	d := r.ClassifyPinned(context.Background(), "继续深入看看", "specialists/security-assistant")
-	if d.Target != intent.TargetSelf && d.Target != intent.TargetWebSearch {
+	if d.Target != contract.TargetSelf && d.Target != contract.TargetWebSearch {
 		t.Fatalf("绑定专家停用应降级全量链落自答, got %s", d.Target)
 	}
 	disabled := false

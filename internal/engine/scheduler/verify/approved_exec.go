@@ -20,9 +20,10 @@ import (
 
 	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
 
+	"github.com/yi-nology/agent-harness/protocol"
+
 	"git.enjoye.top/enjoydream/bianque/internal/engine/runner"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
-	"github.com/yi-nology/agent-harness/protocol"
 )
 
 // approvedTimeoutSeconds ask-ops 变更通道的单命令预算（工具侧钳制 5-600 同源；

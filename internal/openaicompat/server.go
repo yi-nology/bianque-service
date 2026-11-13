@@ -31,11 +31,13 @@ import (
 	"strings"
 	"time"
 
-	"git.enjoye.top/enjoydream/bianque/internal/model"
-	"git.enjoye.top/enjoydream/bianque/internal/repo"
-	"git.enjoye.top/enjoydream/bianque/internal/service"
 	"github.com/yi-nology/agent-harness/eventbus"
 	"gorm.io/gorm"
+
+	"git.enjoye.top/enjoydream/bianque/internal/model"
+	"git.enjoye.top/enjoydream/bianque/internal/repo"
+	"git.enjoye.top/enjoydream/bianque/internal/service/identity"
+	"git.enjoye.top/enjoydream/bianque/internal/service/session"
 )
 
 // DefaultAddr 缺省监听地址（独立端口非主服务面，mcpserver 8976 旁）。
@@ -63,7 +65,7 @@ func (c Config) AddrOrDefault() string {
 
 // Server OpenAI 兼容形态（sessions/hub/db 经 service 治理链；token 逐请求校验）。
 type Server struct {
-	sessions *service.SessionSvc
+	sessions *session.SessionSvc
 	hub      *eventbus.Hub
 	db       *gorm.DB
 	token    string
@@ -73,7 +75,7 @@ type Server struct {
 }
 
 // New 构造（token 空=装配侧拒绝启动；此处防御性降级为恒 401）。
-func New(sessions *service.SessionSvc, hub *eventbus.Hub, db *gorm.DB, cfg Config) *Server {
+func New(sessions *session.SessionSvc, hub *eventbus.Hub, db *gorm.DB, cfg Config) *Server {
 	return &Server{
 		sessions: sessions, hub: hub, db: db,
 		token: cfg.Token, addr: cfg.AddrOrDefault(),
@@ -224,7 +226,7 @@ func (s *Server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 	// policy 钉 plan（只审不执行）+ 机器身份（不置目标反问）：OpenAI 客户端无审批面。
 	sess, err := s.sessions.Create(ctx, "query", input, "", "", expertSlug, "plan", custom,
-		model.CreatorOpenAI+"server", service.Viewer{})
+		model.CreatorOpenAI+"server", identity.Viewer{})
 	if err != nil {
 		writeAPIError(w, http.StatusInternalServerError, "建会话失败: "+err.Error())
 		return

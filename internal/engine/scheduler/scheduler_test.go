@@ -19,24 +19,29 @@ import (
 	"github.com/glebarez/sqlite"
 	"gorm.io/gorm"
 
+	"github.com/yi-nology/agent-harness/eventbus"
+	"github.com/yi-nology/agent-harness/protocol"
+
 	"git.enjoye.top/enjoydream/bianque/internal/agents"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/dispatch"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/runner"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler"
+	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
+	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/intent"
 	"git.enjoye.top/enjoydream/bianque/internal/llm"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
-	"git.enjoye.top/enjoydream/bianque/internal/service"
-	"github.com/yi-nology/agent-harness/eventbus"
-	"github.com/yi-nology/agent-harness/protocol"
+	"git.enjoye.top/enjoydream/bianque/internal/service/approval"
+	"git.enjoye.top/enjoydream/bianque/internal/service/identity"
+	"git.enjoye.top/enjoydream/bianque/internal/service/session"
 )
 
 type fixture struct {
 	db       *gorm.DB
 	bus      *eventbus.Bus
 	sched    *scheduler.Scheduler
-	gate     *service.ApprovalSvc
-	sessions *service.SessionSvc
+	gate     *approval.ApprovalSvc
+	sessions *session.SessionSvc
 }
 
 // newSchedWithMock 以自定义 mock 模型重建调度器（其余依赖复用 fixture）。
@@ -52,7 +57,7 @@ func (f fixture) newSchedWithModel(t *testing.T, m einomodel.BaseChatModel) *sch
 	if err != nil {
 		t.Fatal(err)
 	}
-	sched := scheduler.New(scheduler.Deps{
+	sched := scheduler.New(contract.Deps{
 		DB: f.db, Reg: reg, Guard: dispatch.NewGuard(reg, 5),
 		Runner: runner.NewRunner(reg, nil, llm.NewStaticRouter(m)),
 		Bus:    f.bus, Intent: mustIntent(t, reg), Gate: f.gate,
@@ -80,8 +85,8 @@ func newFixture(t *testing.T, approvalTimeout time.Duration) fixture {
 	bus := eventbus.New()
 
 	// 事件持久化已内置在发布点（scheduler.pub 同步落库），测试断言直接读 bq_event。
-	gate := service.NewApprovalSvc(db, bus, approvalTimeout, "")
-	sched := scheduler.New(scheduler.Deps{
+	gate := approval.NewApprovalSvc(db, bus, approvalTimeout, "")
+	sched := scheduler.New(contract.Deps{
 		DB:     db,
 		Reg:    reg,
 		Guard:  dispatch.NewGuard(reg, 5),
@@ -90,12 +95,12 @@ func newFixture(t *testing.T, approvalTimeout time.Duration) fixture {
 		Intent: mustIntent(t, reg),
 		Gate:   gate,
 	})
-	return fixture{db: db, bus: bus, sched: sched, gate: gate, sessions: service.NewSessionSvc(db, sched, gate)}
+	return fixture{db: db, bus: bus, sched: sched, gate: gate, sessions: session.NewSessionSvc(db, sched, gate)}
 }
 
-func mustIntent(t *testing.T, reg *agents.Registry) *scheduler.IntentRouter {
+func mustIntent(t *testing.T, reg *agents.Registry) *intent.IntentRouter {
 	t.Helper()
-	r, err := scheduler.NewIntentRouter(nil, reg.Routing()) // nil = 确定性路径直判（可重放）
+	r, err := intent.NewIntentRouter(nil, reg.Routing()) // nil = 确定性路径直判（可重放）
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -516,7 +521,7 @@ func TestMultiTurnQueueAndAutoContinue(t *testing.T) {
 	sched := f.newSchedWithModel(t, gm)
 
 	// 经 svc 创建（Create 发布 user_input 事件——首轮对话留痕）。
-	sess, err := f.sessions.Create(context.Background(), "incident", "内存OOM", "localhost", "", "", "", "", "", service.Viewer{})
+	sess, err := f.sessions.Create(context.Background(), "incident", "内存OOM", "localhost", "", "", "", "", "", identity.Viewer{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -534,7 +539,7 @@ func TestMultiTurnQueueAndAutoContinue(t *testing.T) {
 	}
 
 	// 编排运行中注入：应排队接受（状态不变），而非 409 拒绝。
-	got, _, err := f.sessions.InjectInput(context.Background(), sess.SessionID, "顺便看下磁盘 IO", false, service.Viewer{})
+	got, _, err := f.sessions.InjectInput(context.Background(), sess.SessionID, "顺便看下磁盘 IO", false, identity.Viewer{})
 	if err != nil {
 		t.Fatalf("运行中注入应排队而非拒绝: %v", err)
 	}
@@ -594,7 +599,7 @@ func TestMultiTurnQueueAndAutoContinue(t *testing.T) {
 // 终态会话注入：重置 created 续跑新一轮（存量语义回归），user_input 事件留痕。
 func TestInjectTerminalRestartsRound(t *testing.T) {
 	f := newFixture(t, 30*time.Second)
-	sess, err := f.sessions.Create(context.Background(), "incident", "检查SSH暴力破解风险", "localhost", "", "", "", "", "", service.Viewer{})
+	sess, err := f.sessions.Create(context.Background(), "incident", "检查SSH暴力破解风险", "localhost", "", "", "", "", "", identity.Viewer{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -602,7 +607,7 @@ func TestInjectTerminalRestartsRound(t *testing.T) {
 		t.Fatalf("首轮应成功: %s %v", status, err)
 	}
 
-	got, _, err := f.sessions.InjectInput(context.Background(), sess.SessionID, "那内存呢，也查一下", false, service.Viewer{})
+	got, _, err := f.sessions.InjectInput(context.Background(), sess.SessionID, "那内存呢，也查一下", false, identity.Viewer{})
 	if err != nil {
 		t.Fatalf("终态注入不应拒绝: %v", err)
 	}
@@ -772,8 +777,8 @@ func TestClarifyPendingSurvivesRestart(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	gate2 := service.NewApprovalSvc(f.db, f.bus, time.Minute, "")
-	sched2 := scheduler.New(scheduler.Deps{
+	gate2 := approval.NewApprovalSvc(f.db, f.bus, time.Minute, "")
+	sched2 := scheduler.New(contract.Deps{
 		DB: f.db, Reg: reg2, Guard: dispatch.NewGuard(reg2, 5),
 		Runner: runner.NewRunner(reg2, nil, llm.NewStaticRouter(llm.NewMockChatModel())),
 		Bus:    f.bus, Intent: mustIntent(t, reg2), Gate: gate2,
@@ -866,7 +871,7 @@ func TestInjectTakeoverFallbackNonRunning(t *testing.T) {
 	if err := f.db.Create(sess).Error; err != nil {
 		t.Fatal(err)
 	}
-	got, degraded, err := f.sessions.InjectInput(ctx, sess.SessionID, "重新查内存", true, service.Viewer{})
+	got, degraded, err := f.sessions.InjectInput(ctx, sess.SessionID, "重新查内存", true, identity.Viewer{})
 	if err != nil || degraded {
 		t.Fatalf("终态接管注入应走重启: degraded=%v err=%v", degraded, err)
 	}
@@ -880,7 +885,7 @@ func TestInjectTakeoverFallbackNonRunning(t *testing.T) {
 	if err := f.db.Create(sess2).Error; err != nil {
 		t.Fatal(err)
 	}
-	if _, degraded, err := f.sessions.InjectInput(ctx, sess2.SessionID, "补充一句", true, service.Viewer{}); err != nil || degraded {
+	if _, degraded, err := f.sessions.InjectInput(ctx, sess2.SessionID, "补充一句", true, identity.Viewer{}); err != nil || degraded {
 		t.Fatalf("created 接管注入应走排队: degraded=%v err=%v", degraded, err)
 	}
 	row, _ := repo.GetSession(ctx, f.db, sess2.SessionID)
@@ -896,7 +901,7 @@ func TestInjectTakeoverFallbackNonRunning(t *testing.T) {
 	}
 }
 
-// 运行中接管（spec 2026-09-13-interrupt-insert §4）：takeover 注入 → ErrSteered 协作中止
+// 运行中接管（spec 2026-09-13-interrupt-insert §4）：takeover 注入 → contract.ErrSteered 协作中止
 // → 收尾写环节摘要回 created（不落终态）→ 第二轮消费接管消息、摘要经 dialogueHistory 进 prompt。
 func TestSteerDuringAgentRun(t *testing.T) {
 	f := newFixture(t, time.Minute)
@@ -908,9 +913,9 @@ func TestSteerDuringAgentRun(t *testing.T) {
 	}
 	sched := f.newSchedWithModel(t, gm)
 	// svc 须绑定实际编排的 sched——取消注册表按实例隔离，f.sessions 持有的是夹具默认实例。
-	svc := service.NewSessionSvc(f.db, sched, f.gate)
+	svc := session.NewSessionSvc(f.db, sched, f.gate)
 
-	sess, err := f.sessions.Create(context.Background(), "incident", "检查本机内存", "localhost", "", "", "", "", "", service.Viewer{})
+	sess, err := f.sessions.Create(context.Background(), "incident", "检查本机内存", "localhost", "", "", "", "", "", identity.Viewer{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -926,7 +931,7 @@ func TestSteerDuringAgentRun(t *testing.T) {
 		t.Fatal("编排未进入 LLM 调用")
 	}
 
-	got, degraded, err := svc.InjectInput(context.Background(), sess.SessionID, "改查磁盘 IO", true, service.Viewer{})
+	got, degraded, err := svc.InjectInput(context.Background(), sess.SessionID, "改查磁盘 IO", true, identity.Viewer{})
 	if err != nil {
 		t.Fatalf("接管注入应受理: %v", err)
 	}
@@ -983,7 +988,7 @@ func TestCancelClearsPendingInput(t *testing.T) {
 	f := newFixture(t, time.Minute)
 	gm := &gatedModel{entered: make(chan struct{}), release: make(chan struct{}), inner: llm.NewMockChatModel()}
 	sched := f.newSchedWithModel(t, gm)
-	svc := service.NewSessionSvc(f.db, sched, f.gate) // 取消注册表按实例隔离，svc 须绑实际编排的 sched
+	svc := session.NewSessionSvc(f.db, sched, f.gate) // 取消注册表按实例隔离，svc 须绑实际编排的 sched
 
 	sess := &model.Session{SessionID: "sess-cancel-clear", CaseID: "cc-1",
 		Entry: "incident", Host: "localhost", Status: "created"}
@@ -997,7 +1002,7 @@ func TestCancelClearsPendingInput(t *testing.T) {
 		_, _ = sched.HandleTask(context.Background(), sess)
 	}()
 	<-gm.entered
-	if _, _, err := svc.InjectInput(context.Background(), sess.SessionID, "排队一句", false, service.Viewer{}); err != nil {
+	if _, _, err := svc.InjectInput(context.Background(), sess.SessionID, "排队一句", false, identity.Viewer{}); err != nil {
 		t.Fatal(err)
 	}
 	if _, _, err := svc.Cancel(context.Background(), sess.SessionID, "tester"); err != nil {
@@ -1025,7 +1030,7 @@ func TestSteerDegradedFallsBackToContinue(t *testing.T) {
 	gm := &gatedModel{entered: make(chan struct{}), release: make(chan struct{}), inner: llm.NewMockChatModel()}
 	runnerSched := f.newSchedWithModel(t, gm) // 实际编排者；f.sessions 内部持有 fixture 默认 sched（空取消注册表）
 
-	sess, err := f.sessions.Create(context.Background(), "incident", "检查本机内存", "localhost", "", "", "", "", "", service.Viewer{})
+	sess, err := f.sessions.Create(context.Background(), "incident", "检查本机内存", "localhost", "", "", "", "", "", identity.Viewer{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1041,7 +1046,7 @@ func TestSteerDegradedFallsBackToContinue(t *testing.T) {
 		t.Fatal("编排未进入 LLM 调用")
 	}
 
-	got, degraded, err := f.sessions.InjectInput(context.Background(), sess.SessionID, "改查磁盘 IO", true, service.Viewer{})
+	got, degraded, err := f.sessions.InjectInput(context.Background(), sess.SessionID, "改查磁盘 IO", true, identity.Viewer{})
 	if err != nil {
 		t.Fatalf("接管注入降级也应受理: %v", err)
 	}

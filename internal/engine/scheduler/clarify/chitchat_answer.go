@@ -8,10 +8,11 @@
 package clarify
 
 import (
-	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
 	"regexp"
 	"strings"
 	"unicode/utf8"
+
+	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
 )
 
 // chitchatMaxRunes 寒暄长度上限：客套本质短句；长句即使带问候头也是带真诉求的复合句

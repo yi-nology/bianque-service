@@ -11,12 +11,11 @@ import (
 	"github.com/cloudwego/eino/components/tool"
 	"github.com/cloudwego/eino/schema"
 
-	"git.enjoye.top/enjoydream/bianque/internal/skills"
 	akskill "github.com/oagentkit/skillkit/skill"
 )
 
 // testSkillLib 临时技能库：skill-a（frontmatter name 技能A）+ skill-b（技能B）。
-func testSkillLib(t *testing.T) *skills.Library {
+func testSkillLib(t *testing.T) *akskill.Library {
 	t.Helper()
 	dir := t.TempDir()
 	mk := func(slug, title, body string) {
@@ -32,7 +31,7 @@ func testSkillLib(t *testing.T) *skills.Library {
 	}
 	mk("skill-a", "技能A", "A 正文内容")
 	mk("skill-b", "技能B", "B 正文内容")
-	lib, err := skills.LoadFromFS(os.DirFS(dir))
+	lib, err := akskill.LoadFromFS(os.DirFS(dir))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -40,7 +39,7 @@ func testSkillLib(t *testing.T) *skills.Library {
 }
 
 // checksumOf 从库里取技能的真实 checksum（sha256[:16] hex，agentkit Library 口径）。
-func checksumOf(t *testing.T, lib *skills.Library, name string) string {
+func checksumOf(t *testing.T, lib *akskill.Library, name string) string {
 	t.Helper()
 	s, err := lib.Resolve(context.Background(), akskill.Ref{Name: name})
 	if err != nil {

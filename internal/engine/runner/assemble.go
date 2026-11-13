@@ -7,10 +7,10 @@ import (
 	"slices"
 	"strings"
 
+	akskill "github.com/oagentkit/skillkit/skill"
 	skill "github.com/oagentkit/skillkit/skill"
 
 	"git.enjoye.top/enjoydream/bianque/internal/agents"
-	"git.enjoye.top/enjoydream/bianque/internal/skills"
 )
 
 // customInstructionHeader 会话设定段头（批次二百三十五「灵魂设定」）：用户为本会话写的
@@ -109,7 +109,7 @@ func (r *Runner) assembleSegs(def *agents.AgentDef, req RunRequest) (system, que
 	var onDemandMetas []skill.Meta
 	for _, name := range effectiveSkills {
 		meta := r.skills.Describe(name)
-		if meta.Mode == skills.ModeOnDemand {
+		if meta.Mode == akskill.ModeOnDemand {
 			onDemand = append(onDemand, name)
 			onDemandMetas = append(onDemandMetas, skill.Meta{Name: name, Title: meta.Name, Description: meta.Description})
 			continue

@@ -21,21 +21,18 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-// Tool 清单中的单个工具项；desc 是描述首行（对齐 pack.ManifestTool 的 yaml 键）。
-type Tool = serverkit.ToolMeta
-
 // Manifest 对齐 agentkit pack.ToolManifest 的 YAML schema：
 // name/version/description/tools[{name,desc}]（yaml.v3；desc 是描述，不是 description）。
 type Manifest struct {
-	Name        string `yaml:"name"`
-	Version     string `yaml:"version"`
-	Description string `yaml:"description"`
-	Tools       []Tool `yaml:"tools"`
+	Name        string               `yaml:"name"`
+	Version     string               `yaml:"version"`
+	Description string               `yaml:"description"`
+	Tools       []serverkit.ToolMeta `yaml:"tools"`
 }
 
 // Tools server 的工具清单单源：注册表快照为空时按 Spec 惰性 Build 一次
 // （幂等——serve 路径已注册过则直接读快照）。
-func Tools(server string) []Tool {
+func Tools(server string) []serverkit.ToolMeta {
 	spec, ok := catalog.Get(server)
 	if !ok {
 		return nil
@@ -55,7 +52,7 @@ func Marshal(server string) ([]byte, error) {
 	}
 	tools := Tools(server)
 	if tools == nil {
-		tools = []Tool{} // nil 经 yaml.v3 会出 tools: null，归一成空列表
+		tools = []serverkit.ToolMeta{} // nil 经 yaml.v3 会出 tools: null，归一成空列表
 	}
 	return yaml.Marshal(&Manifest{
 		Name:        spec.Name,

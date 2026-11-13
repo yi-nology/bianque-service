@@ -6,15 +6,16 @@
 package clarify
 
 import (
-	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
 	"strings"
+
+	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
 
 	clarifykit "github.com/oagentkit/agent/clarify"
 
 	"git.enjoye.top/enjoydream/bianque/internal/agents"
 )
 
-func termEntryByWord(tbl *agents.RoutingTable, word string) (*agents.TermEntry, bool) {
+func termEntryByWord(tbl *agents.RoutingTable, word string) (*clarifykit.Entry, bool) {
 	if tbl == nil {
 		return nil, false
 	}
@@ -89,7 +90,7 @@ func standardNote(tbl *agents.RoutingTable, slots contract.Slots) string {
 // 否定守门（实弹审计 Critical）：消解核心是纯包含匹配，「不是CPU，是内存」会被声明序
 // 先命中的 CPU 误消解并锁定错误结论——命中选项词前窗内出现否定线索即按被否定排除，
 // 否定语境下的逃生兜底同样不消解；不消解=清挂起交给正常分类（换话题语义）。
-func resolveTermAnswer(e *agents.TermEntry, answer string) (refined string, fallback bool, ok bool) {
+func resolveTermAnswer(e *clarifykit.Entry, answer string) (refined string, fallback bool, ok bool) {
 	if e == nil || e.Clarify == nil {
 		return "", false, false
 	}
@@ -154,7 +155,7 @@ func standardRefined(value string) string {
 
 // annotateRefinedSlot 反问消解后的槽位回填：回答未自带归一槽位（更具体的口语词命中词表）
 // 时，按被问词条 + 消解结果补 clarify 槽位——维度沿用被问词条，细分来自选项词。
-func annotateRefinedSlot(dec *contract.Decision, e *agents.TermEntry, refined string) {
+func annotateRefinedSlot(dec *contract.Decision, e *clarifykit.Entry, refined string) {
 	if _, ok := dec.Slots[contract.SlotStandard]; ok {
 		return
 	}

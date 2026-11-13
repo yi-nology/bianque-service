@@ -9,9 +9,14 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
 	"maps"
 	"strings"
+
+	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
+
+	"github.com/oagentkit/guardx/logredact"
+	"github.com/yi-nology/agent-harness/eventbus"
+	"github.com/yi-nology/agent-harness/protocol"
 
 	"git.enjoye.top/enjoydream/bianque/internal/agents"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/executors"
@@ -19,9 +24,6 @@ import (
 	"git.enjoye.top/enjoydream/bianque/internal/metrics"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
-	"github.com/oagentkit/guardx/logredact"
-	"github.com/yi-nology/agent-harness/eventbus"
-	"github.com/yi-nology/agent-harness/protocol"
 )
 
 // pubChainNode 链节点执行留痕（chain_node 事件）：path 与控制台画布节点 id 同构

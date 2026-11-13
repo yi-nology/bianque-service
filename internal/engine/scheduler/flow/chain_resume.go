@@ -14,17 +14,19 @@ package flow
 import (
 	"context"
 	"encoding/json"
-	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
 	"slices"
 	"strings"
+
+	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
 
 	"github.com/oekit/pkg/encoding"
 	"gorm.io/gorm"
 
+	"github.com/yi-nology/agent-harness/protocol"
+
 	"git.enjoye.top/enjoydream/bianque/internal/agents"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
-	"github.com/yi-nology/agent-harness/protocol"
 )
 
 // chainInputHash 断点匹配锚：原始用户输入 sha256。不可用 flowInput——它含对话历史与

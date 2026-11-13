@@ -8,9 +8,10 @@
 package clarify
 
 import (
-	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
 	"regexp"
 	"strings"
+
+	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
 )
 
 // 元问题词面三族。设计纪律同 credentialGuideFace（宁可放过不可错杀）：构式自带第二人称

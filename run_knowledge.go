@@ -15,6 +15,7 @@ import (
 
 	"github.com/cloudwego/eino/components/tool"
 	"github.com/oagentkit/rag"
+	"github.com/oagentkit/tools/websearch"
 	ekitretry "github.com/oekit/concurrency/retry"
 	"github.com/oekit/logx"
 	"github.com/oekit/pkg/encoding"
@@ -276,7 +277,7 @@ func registerKnowledgeTool(kb rag.KnowledgeService, builtinRegistry map[string]t
 // setupWebSearch P5 概念类兜底检索（SearXNG 自建实例；base_url 空=关闭，概念类走引导
 // 话术降级——不注入工具、不派发节点）。必须在 buildRunner 之前装配。
 func setupWebSearch(cfg *conf.Config, log logx.Logger,
-	builtinRegistry map[string]tool.BaseTool) search.Service {
+	builtinRegistry map[string]tool.BaseTool) websearch.Service {
 	if cfg.WebSearch.BaseURL == "" {
 		return nil
 	}

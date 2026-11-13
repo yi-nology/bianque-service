@@ -7,23 +7,27 @@ import (
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/hex"
-	content "git.enjoye.top/enjoydream/bianque/internal/service/content"
-	servicetest "git.enjoye.top/enjoydream/bianque/internal/service/servicetest"
 	"strings"
 	"testing"
+
+	content "git.enjoye.top/enjoydream/bianque/internal/service/content"
+	servicetest "git.enjoye.top/enjoydream/bianque/internal/service/servicetest"
+
+	"github.com/yi-nology/agent-harness/eventbus"
 
 	bianqueauth "git.enjoye.top/enjoydream/bianque/internal/auth"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
-	"github.com/yi-nology/agent-harness/eventbus"
 
-	llm "git.enjoye.top/enjoydream/bianque/internal/llm"
-	"git.enjoye.top/enjoydream/bianque/internal/service/identity"
-	"git.enjoye.top/enjoydream/bianque/internal/service/session"
 	"github.com/glebarez/sqlite"
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
+
+	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
+	llm "git.enjoye.top/enjoydream/bianque/internal/llm"
+	"git.enjoye.top/enjoydream/bianque/internal/service/identity"
+	"git.enjoye.top/enjoydream/bianque/internal/service/session"
 )
 
 func newWhSvc(t *testing.T) (*WebhookSvc, *gorm.DB) {
@@ -36,7 +40,7 @@ func newWhSvc(t *testing.T) (*WebhookSvc, *gorm.DB) {
 		t.Fatalf("migrate: %v", err)
 	}
 	// scheduler+bus 最小装配（Create 尾部 PublishUserInput 留痕依赖；alert_svc_test 先例）。
-	sessions := session.NewSessionSvc(db, scheduler.New(scheduler.Deps{DB: db, Bus: eventbus.New()}), nil)
+	sessions := session.NewSessionSvc(db, scheduler.New(contract.Deps{DB: db, Bus: eventbus.New()}), nil)
 	svc := NewWebhookSvc(db, sessions)
 	svc.SetTeams(identity.NewTeamSvc(db))
 	return svc, db

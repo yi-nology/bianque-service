@@ -4,11 +4,13 @@ package flow
 // 模板渲染。节点执行的集成行为（分支走向/闸门等待）由 e2e 链模板段覆盖。
 
 import (
-	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
 	"testing"
 
-	"git.enjoye.top/enjoydream/bianque/internal/agents"
+	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
+
 	"github.com/yi-nology/agent-harness/protocol"
+
+	"git.enjoye.top/enjoydream/bianque/internal/agents"
 )
 
 func chainRep(conf string, action string) *protocol.Report {

@@ -19,44 +19,65 @@ import (
 
 	"github.com/oagentkit/rag"
 
+	"github.com/yi-nology/agent-harness/eventbus"
+
 	"git.enjoye.top/enjoydream/bianque/internal/auth"
 	"git.enjoye.top/enjoydream/bianque/internal/mcpclient"
-	"git.enjoye.top/enjoydream/bianque/internal/service"
-	"github.com/yi-nology/agent-harness/eventbus"
+	"git.enjoye.top/enjoydream/bianque/internal/service/alert"
+	"git.enjoye.top/enjoydream/bianque/internal/service/approval"
+	"git.enjoye.top/enjoydream/bianque/internal/service/audit"
+	"git.enjoye.top/enjoydream/bianque/internal/service/automation"
+	"git.enjoye.top/enjoydream/bianque/internal/service/chain"
+	"git.enjoye.top/enjoydream/bianque/internal/service/content"
+	"git.enjoye.top/enjoydream/bianque/internal/service/credential"
+	"git.enjoye.top/enjoydream/bianque/internal/service/eval"
+	"git.enjoye.top/enjoydream/bianque/internal/service/expert"
+	"git.enjoye.top/enjoydream/bianque/internal/service/hostdiag"
+	"git.enjoye.top/enjoydream/bianque/internal/service/identity"
+	"git.enjoye.top/enjoydream/bianque/internal/service/im"
+	"git.enjoye.top/enjoydream/bianque/internal/service/inventory"
+	"git.enjoye.top/enjoydream/bianque/internal/service/overview"
+	"git.enjoye.top/enjoydream/bianque/internal/service/plugin"
+	"git.enjoye.top/enjoydream/bianque/internal/service/resourcegraph"
+	"git.enjoye.top/enjoydream/bianque/internal/service/runbook"
+	"git.enjoye.top/enjoydream/bianque/internal/service/session"
+	"git.enjoye.top/enjoydream/bianque/internal/service/settings"
+	"git.enjoye.top/enjoydream/bianque/internal/service/ticket"
+	"git.enjoye.top/enjoydream/bianque/internal/service/webhook"
 )
 
 // Deps handler 依赖；main 启动时经 Init 注入（生成 router 只做路由接线）。
 type Deps struct {
 	DB            *gorm.DB
-	Sessions      *service.SessionSvc
-	Approvals     *service.ApprovalSvc
-	Hosts         *service.HostSvc
-	Experts       *service.ExpertSvc
-	Inventory     *service.InventorySvc
-	Runbook       *service.RunbookSvc      // 会话提炼（RunbookSvc.Distill → CreateSkill 入库）
-	Credentials   *service.CredentialSvc   // 凭证平面（spec 2026-09-11 §10）
-	Automations   *service.AutomationSvc   // 定时自动化（spec 2026-09-11-automation）
-	Chains        *service.ChainSvc        // 诊断链模板（spec 2026-09-18-chain-v2-workflow）
-	Overview      *service.OverviewSvc     // 平台总览聚合（控制台仪表盘）
-	Alerts        *service.AlertSvc        // 告警 webhook 接入（A2 告警驱动面）
-	Settings      *service.SettingsSvc     // 设置页（LLM 配置读写+模型链热换装，spec 2026-09-20-console-settings-page）
-	Users         *service.UserSvc         // 身份面（登录/注册/配额/邀请码，spec 2026-09-21-identity-isolation-accesslog）
-	Teams         *service.TeamSvc         // 团队域（批次九十四，G2b；CRUD/成员/可见性判定单源）
-	Evals         *service.EvalSvc         // 评测在线化（批次九十七，G5；案例集/运行/判分——真实 LLM 额度面）
-	Oidc          *auth.OidcClient         // OIDC SSO 客户端（批次九十二；nil/未配置=端点 404、登录页无入口）
-	Feedback      *service.FeedbackSvc     // 诊断质量反馈（批次四十七，报告卡一键提交）
-	Memory        *service.MemorySvc       // 分层记忆平面（批次八十：事实卡管理/召回/memory_search）
-	Brain         *service.BrainSvc        // 诊断大脑横向参照面（批次二百二十三：基线上云/同类对比直方图）
-	IM            *service.ImSvc           // IM 入站通道平面（批次八十二：通道状态/绑定/回环）
-	TicketSources *service.TicketSourceSvc // 工单双向取单（批次一百零二：取单源 CRUD/启停）
-	AlertRoutes   *service.AlertRouteSvc   // 告警路由规则（批次一百一十二 DB 化：守卫/seed/匹配单源）
-	Plugins       *service.PluginSvc       // 插件市场运行时（批次五十三：安装/升级/卸载/包级启停+市场浏览）
+	Sessions      *session.SessionSvc
+	Approvals     *approval.ApprovalSvc
+	Hosts         *hostdiag.HostSvc
+	Experts       *expert.ExpertSvc
+	Inventory     *inventory.InventorySvc
+	Runbook       *runbook.RunbookSvc       // 会话提炼（RunbookSvc.Distill → CreateSkill 入库）
+	Credentials   *credential.CredentialSvc // 凭证平面（spec 2026-09-11 §10）
+	Automations   *automation.AutomationSvc // 定时自动化（spec 2026-09-11-automation）
+	Chains        *chain.ChainSvc           // 诊断链模板（spec 2026-09-18-chain-v2-workflow）
+	Overview      *overview.OverviewSvc     // 平台总览聚合（控制台仪表盘）
+	Alerts        *alert.AlertSvc           // 告警 webhook 接入（A2 告警驱动面）
+	Settings      *settings.SettingsSvc     // 设置页（LLM 配置读写+模型链热换装，spec 2026-09-20-console-settings-page）
+	Users         *identity.UserSvc         // 身份面（登录/注册/配额/邀请码，spec 2026-09-21-identity-isolation-accesslog）
+	Teams         *identity.TeamSvc         // 团队域（批次九十四，G2b；CRUD/成员/可见性判定单源）
+	Evals         *eval.EvalSvc             // 评测在线化（批次九十七，G5；案例集/运行/判分——真实 LLM 额度面）
+	Oidc          *auth.OidcClient          // OIDC SSO 客户端（批次九十二；nil/未配置=端点 404、登录页无入口）
+	Feedback      *session.FeedbackSvc      // 诊断质量反馈（批次四十七，报告卡一键提交）
+	Memory        *content.MemorySvc        // 分层记忆平面（批次八十：事实卡管理/召回/memory_search）
+	Brain         *content.BrainSvc         // 诊断大脑横向参照面（批次二百二十三：基线上云/同类对比直方图）
+	IM            *im.ImSvc                 // IM 入站通道平面（批次八十二：通道状态/绑定/回环）
+	TicketSources *ticket.TicketSourceSvc   // 工单双向取单（批次一百零二：取单源 CRUD/启停）
+	AlertRoutes   *alert.AlertRouteSvc      // 告警路由规则（批次一百一十二 DB 化：守卫/seed/匹配单源）
+	Plugins       *plugin.PluginSvc         // 插件市场运行时（批次五十三：安装/升级/卸载/包级启停+市场浏览）
 	// ResourceGraph 被诊断资源知识图谱（批次四百四十八：平台诊断过哪些机器/集群、
 	// 每个资源被哪些专家覆盖过）。
-	ResourceGraph *service.ResourceGraphSvc
-	Files         *service.AttachmentSvc // 会话附件面（批次八十三：上传/下载/绑定，spec COMPETENCE_UPLIFT_SPEC §2）
-	Webhooks      *service.WebhookSvc    // 通用 webhook 事件源（批次八十四：接入管道+源 CRUD，spec §3）
-	Artifacts     *service.ArtifactSvc   // 会话产物面（批次八十六：版本化交付物登记/下载，spec §5）
+	ResourceGraph *resourcegraph.Svc
+	Files         *content.AttachmentSvc // 会话附件面（批次八十三：上传/下载/绑定，spec COMPETENCE_UPLIFT_SPEC §2）
+	Webhooks      *webhook.WebhookSvc    // 通用 webhook 事件源（批次八十四：接入管道+源 CRUD，spec §3）
+	Artifacts     *content.ArtifactSvc   // 会话产物面（批次八十六：版本化交付物登记/下载，spec §5）
 	KB            rag.KnowledgeService   // 知识检索（K2 控制台知识页；nil=knowledge.dir 未配置/不可用；实现=rag.Local 或 rag.MilvusStore，rag.backend 选择）
 	KBDir         string                 // knowledge 目录（索引文档计数展示用）
 	SpillDir      string                 // 溢出存档根目录（批三百零一，控制台取回面；conf mcp.spill_dir 归一化值）
@@ -65,9 +86,9 @@ type Deps struct {
 	KBPlane *KBMeta
 	OAuth   *mcpclient.OAuthManager // MCP OAuth 授权单（批次五十六 C 回调完成；nil=无 OAuth server）
 	// Audit 管理操作审计面（批次二百六十六；nil=audit.enable=false，端点 403 明示）。
-	Audit *service.AuditSvc
+	Audit *audit.AuditSvc
 	// Diag 一键诊断包（批次二百七十五；nil=端点 403 明示）。
-	Diag *service.DiagSvc
+	Diag *hostdiag.DiagSvc
 	Bus  *eventbus.Bus
 	Hub  *eventbus.Hub // 按会话键控分发（SSE 单路桥接）：连接只收本会话事件，不再全量订阅过滤；nil=未装配（直构测试，GetSessionEvents 走 503 明示）
 	Log  logx.Logger
@@ -147,17 +168,17 @@ func clientIP(c *app.RequestContext) string {
 // viewerOf 请求查看者（身份隔离面单源）：登录态取 JWT sub+role；匿名以 X-Client-ID
 // 锚定（缺头回落按 IP——非浏览器客户端仍受隔离与配额约束）。分享 JWT 的
 // share_session claim 同路透传（canView 据此钉会话，批次一百六十）。
-func viewerOf(c *app.RequestContext) service.Viewer {
+func viewerOf(c *app.RequestContext) identity.Viewer {
 	ip := clientIP(c)
-	identity := c.GetString(auth.OperatorContextKey)
+	opIdentity := c.GetString(auth.OperatorContextKey)
 	role := c.GetString(auth.RoleContextKey)
-	if identity == "" {
-		identity = service.AnonIdentity(strings.TrimSpace(string(c.GetHeader("X-Client-ID"))), ip)
+	if opIdentity == "" {
+		opIdentity = identity.AnonIdentity(strings.TrimSpace(string(c.GetHeader("X-Client-ID"))), ip)
 	}
 	if role == "" {
 		role = auth.RoleAnonymous
 	}
-	return service.Viewer{Identity: identity, Role: role, IP: ip, ShareSession: c.GetString(auth.ShareSessionContextKey)}
+	return identity.Viewer{Identity: opIdentity, Role: role, IP: ip, ShareSession: c.GetString(auth.ShareSessionContextKey)}
 }
 
 // blockedShareReader 分享 token 守卫（批次一百六十攻击面收敛）：经 Bearer 验签注入
@@ -183,7 +204,7 @@ func blockedShareReader(ctx context.Context, c *app.RequestContext) bool {
 // 时间线渲染审批卡必需（approval_requested 回放会经 store 拉全量视图，一百六十的
 // 无条件封锁让分享页审批卡永远拉不到数据）。跨会话审批单与 decide 决策面保持一百六十
 // 封锁不变；非分享读者（登录用户/无 claim 匿名）不走此豁免，落各自原有可见性路径。
-func shareApprovalReadAllowed(v service.Viewer, approvalSessionID string) bool {
+func shareApprovalReadAllowed(v identity.Viewer, approvalSessionID string) bool {
 	return v.Anonymous() && v.ShareSession != "" && v.ShareSession == approvalSessionID
 }
 

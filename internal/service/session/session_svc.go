@@ -11,17 +11,19 @@ import (
 	ekiterrors "github.com/oekit/pkg/errors"
 	"gorm.io/gorm"
 
+	"github.com/oagentkit/textx/textutil"
+	"github.com/yi-nology/agent-harness/eventbus"
+	"github.com/yi-nology/agent-harness/policy"
+
 	"git.enjoye.top/enjoydream/bianque/internal/agents"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler"
+	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
 	"git.enjoye.top/enjoydream/bianque/internal/service/approval"
 	"git.enjoye.top/enjoydream/bianque/internal/service/common"
 	"git.enjoye.top/enjoydream/bianque/internal/service/content"
 	"git.enjoye.top/enjoydream/bianque/internal/service/identity"
-	"github.com/oagentkit/textx/textutil"
-	"github.com/yi-nology/agent-harness/eventbus"
-	"github.com/yi-nology/agent-harness/policy"
 )
 
 // SessionSvc 会话管理：创建（dispatcher 认领拉起编排）、查询、取消、注入输入（多轮续跑）。
@@ -97,13 +99,13 @@ func (s *SessionSvc) SetAnonForceFast(v bool) { s.anonForceFast = v }
 func (s *SessionSvc) SetAttachments(a *content.AttachmentSvc) { s.atts = a }
 
 // toInputAtts 附件行 → 事件元数据（scheduler 线缆类型；payload attachments 数组）。
-func toInputAtts(rows []model.Attachment) []scheduler.InputAttachment {
+func toInputAtts(rows []model.Attachment) []contract.InputAttachment {
 	if len(rows) == 0 {
 		return nil
 	}
-	out := make([]scheduler.InputAttachment, 0, len(rows))
+	out := make([]contract.InputAttachment, 0, len(rows))
 	for _, r := range rows {
-		out = append(out, scheduler.InputAttachment{
+		out = append(out, contract.InputAttachment{
 			FileID: r.FileID, Filename: r.Filename, Size: r.Size,
 			MimeType: r.MimeType, Kind: r.Kind,
 		})
@@ -394,7 +396,7 @@ func (s *SessionSvc) Create(ctx context.Context, entry, input, host, cluster, ex
 		CustomInstruction: customInstruction,
 	}
 	// 会话附件绑定（批次八十三）：会话行落库前完成——失败即创建失败，不留半建会话。
-	var atts []scheduler.InputAttachment
+	var atts []contract.InputAttachment
 	if len(fileIDs) > 0 {
 		if s.atts == nil {
 			return nil, ekiterrors.NewBadRequestError("附件面未装配")

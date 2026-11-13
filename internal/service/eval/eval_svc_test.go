@@ -13,10 +13,12 @@ import (
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
 
+	"github.com/yi-nology/agent-harness/eventbus"
+
 	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler"
+	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/service/session"
-	"github.com/yi-nology/agent-harness/eventbus"
 )
 
 func newEvalSvc(t *testing.T) (*EvalSvc, *gorm.DB) {
@@ -31,7 +33,7 @@ func newEvalSvc(t *testing.T) (*EvalSvc, *gorm.DB) {
 		&model.Event{}, &model.CaseStep{}, &model.EvalSet{}, &model.EvalRun{}, &model.EvalCaseResult{}); err != nil {
 		t.Fatal(err)
 	}
-	sessions := session.NewSessionSvc(db, scheduler.New(scheduler.Deps{DB: db, Bus: eventbus.New()}), nil)
+	sessions := session.NewSessionSvc(db, scheduler.New(contract.Deps{DB: db, Bus: eventbus.New()}), nil)
 	return NewEvalSvc(db, sessions), db
 }
 

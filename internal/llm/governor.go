@@ -20,26 +20,19 @@ import (
 	"github.com/cloudwego/eino/schema"
 )
 
-// KeyedGate 按键在飞上限闸门：实现单源 ekit/pkg/syncx（ekit v0.34.0 起收编——
-// channel 令牌先到先得、ctx 取消排队退出、release 幂等；ekit 侧带完整单测）。
-type KeyedGate = ekitsyncx.KeyedGate
-
-// NewKeyedGate 构造；cap<=0 = 不限（Acquire 直通）。
-func NewKeyedGate(cap int) *KeyedGate { return ekitsyncx.NewKeyedGate(cap) }
-
 // GovernorModel 并发治理装饰模型（与 BreakerModel 同形态：WithTools 派生共享闸门）。
 // 在飞数按模型名封顶；Generate/Stream 皆治理（Stream 的释放点在调用返回处——扁鹊
 // 全链非流式，若未来启用流式，释放点应移到流排空处）。
 type GovernorModel struct {
 	inner einomodel.BaseChatModel
 	name  string
-	gate  *KeyedGate
+	gate  *ekitsyncx.KeyedGate
 }
 
 var _ einomodel.ToolCallingChatModel = (*GovernorModel)(nil)
 
 // NewGovernorModel 并发治理装饰（gate 由路由器构建，全链共享同一闸门）。
-func NewGovernorModel(inner einomodel.BaseChatModel, name string, gate *KeyedGate) *GovernorModel {
+func NewGovernorModel(inner einomodel.BaseChatModel, name string, gate *ekitsyncx.KeyedGate) *GovernorModel {
 	return &GovernorModel{inner: inner, name: name, gate: gate}
 }
 

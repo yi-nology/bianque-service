@@ -9,6 +9,9 @@ import (
 
 	"gorm.io/gorm"
 
+	"github.com/yi-nology/agent-harness/eventbus"
+	"github.com/yi-nology/agent-harness/protocol"
+
 	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/flow"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/intent"
@@ -16,8 +19,6 @@ import (
 	"git.enjoye.top/enjoydream/bianque/internal/metrics"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
-	"github.com/yi-nology/agent-harness/eventbus"
-	"github.com/yi-nology/agent-harness/protocol"
 )
 
 func (s *Scheduler) HandleTask(ctx context.Context, sess *model.Session) (finalStatus string, err error) {
@@ -42,12 +43,12 @@ func (s *Scheduler) HandleTask(ctx context.Context, sess *model.Session) (finalS
 				sharedExpired = true
 			} else {
 				var dcancel context.CancelFunc
-				ctx, dcancel = context.WithTimeoutCause(ctx, remain, ErrSessionDeadline)
+				ctx, dcancel = context.WithTimeoutCause(ctx, remain, contract.ErrSessionDeadline)
 				defer dcancel()
 			}
 		} else {
 			var dcancel context.CancelFunc
-			ctx, dcancel = context.WithTimeoutCause(ctx, st, ErrSessionDeadline)
+			ctx, dcancel = context.WithTimeoutCause(ctx, st, contract.ErrSessionDeadline)
 			defer dcancel()
 		}
 	}
@@ -176,20 +177,20 @@ func (s *Scheduler) HandleTask(ctx context.Context, sess *model.Session) (finalS
 	// 事件自发（routeInput 不经过，控制台决策树该轮不能空白）。
 	// 寒暄客套短路（批次二百六十一）同槽再一面：问候/感谢/道别不进编排也不落 P5 兜底
 	// 引导话术（实弹 sess-1010-akyekwwv：一句「你好啊」收配置键行话机械报告）。
-	var dec Decision
+	var dec contract.Decision
 	if handoffDec := s.Generalist().AdviceHandoffDecision(ctx, sess, input); handoffDec.Target != "" {
 		dec = handoffDec
 	} else if metaDec := s.Clarifier().MetaQuestionDecision(input); metaDec.Target != "" {
 		dec = metaDec
 		s.Publisher().Pub(sess.SessionID, sess.CaseID, nil, eventbus.EventIntentRouted, "info", map[string]any{
 			"priority": dec.Priority, "target": dec.Target, "reason": dec.Reason, "source": dec.Source,
-			"track": DecisionTrack(dec.Target), "meta": dec.Meta, "trace": dec.Trace,
+			"track": contract.DecisionTrack(dec.Target), "meta": dec.Meta, "trace": dec.Trace,
 		})
 	} else if chitDec := s.Clarifier().ChitchatDecision(input); chitDec.Target != "" {
 		dec = chitDec
 		s.Publisher().Pub(sess.SessionID, sess.CaseID, nil, eventbus.EventIntentRouted, "info", map[string]any{
 			"priority": dec.Priority, "target": dec.Target, "reason": dec.Reason, "source": dec.Source,
-			"track": DecisionTrack(dec.Target), "chitchat": dec.Chitchat, "trace": dec.Trace,
+			"track": contract.DecisionTrack(dec.Target), "chitchat": dec.Chitchat, "trace": dec.Trace,
 		})
 	} else if modeDec := s.Clarifier().ModeDecision(sess); modeDec.Target != "" {
 		dec = modeDec
@@ -209,7 +210,7 @@ func (s *Scheduler) HandleTask(ctx context.Context, sess *model.Session) (finalS
 // dispatchFlow 路由分派（HandleTask 分段提取，批次二十九）：dec 决定编排流——clarify
 // 反问、粘性链缺失引导、健康检查、故障链、巡检、包声明链（插拔闸门）、P5 概念类
 // （websearch 或引导降级）、其余已注册目标单 agent 直派（allow 边已在路由表启动校验期保证）。
-func (s *Scheduler) dispatchFlow(ctx context.Context, db *gorm.DB, sess *model.Session, input, flowInput string, dec Decision) (*protocol.Report, error) {
+func (s *Scheduler) dispatchFlow(ctx context.Context, db *gorm.DB, sess *model.Session, input, flowInput string, dec contract.Decision) (*protocol.Report, error) {
 	// 单环节上限按派发目标动态解析（批次一百八十）：内置重链缺省 → conf 覆盖 →
 	// deep 档 ×2，经 ctx 线程到全部环节调用（RunAgentStep/收敛文案同源读取）。
 	ctx = flow.WithStepTimeout(ctx, flow.ResolveStepTimeout(s.d(), sess, dec.Target))
@@ -240,28 +241,28 @@ func (s *Scheduler) dispatchFlow(ctx context.Context, db *gorm.DB, sess *model.S
 		return flow.GuidanceReport(flow.SymptomLine(sess.Host, input),
 			"您要触发的诊断链「"+sess.PinnedExpert+"」不存在或已被停用，请换一种问法或联系管理员启用。",
 			"诊断链不可用"), nil
-	case dec.Target == TargetHealthcheck:
+	case dec.Target == contract.TargetHealthcheck:
 		return s.flow().HealthcheckFlow(ctx, sess, flowInput)
-	case dec.Target == TargetFault:
+	case dec.Target == contract.TargetFault:
 		return s.flow().FaultChain(ctx, sess, flowInput, dec.WantPlan)
-	case dec.Target == TargetPatrol:
+	case dec.Target == contract.TargetPatrol:
 		return s.flow().PatrolFlow(ctx, sess, flowInput)
 	case s.d().Chains != nil && s.d().Chains[dec.Target] != nil:
 		// 包声明诊断链（平台化编排链数据化 v1）：链被禁（会话运行中被禁用场景）→
 		// 引导话术+插拔留痕，不跑半截链。
 		if !s.d().Plug.Enabled(dec.Target) {
-			dec.Trace = append(dec.Trace, TraceNode{Layer: "plug", Label: "插拔闸门（链入口）",
+			dec.Trace = append(dec.Trace, contract.TraceNode{Layer: "plug", Label: "插拔闸门（链入口）",
 				Detail: dec.Target + " 已停用，转引导话术"})
 			return flow.GuidanceReport(flow.SymptomLine(sess.Host, input),
 				"您要触发的诊断链「"+dec.Target+"」已被停用，请换一种问法或联系管理员启用。",
 				"诊断链已停用"), nil
 		}
 		return s.flow().RunPackChain(ctx, sess, flowInput, input, s.d().Chains[dec.Target], dec.WantPlan)
-	case dec.Target == TargetGeneralist:
+	case dec.Target == contract.TargetGeneralist:
 		// 通用评估流（批次一百八十三 双轨·通用轨）：三棱镜只读勘探+综合，评估报告收口。
 		// 专用分支不走 default 的直派/审批面——顾问无执行语义，绝不提请审批。
 		return s.Generalist().GeneralistFlow(ctx, sess, input, flowInput)
-	case dec.Target == TargetSelf: // P5 概念类：配了检索走 websearch 调研；未配置保持引导话术降级（零环节零 LLM 调用）
+	case dec.Target == contract.TargetSelf: // P5 概念类：配了检索走 websearch 调研；未配置保持引导话术降级（零环节零 LLM 调用）
 		if dec.Chitchat != nil {
 			// 寒暄客套直答（批次二百六十一）：同元问题零环节收口——答案卡即终报，
 			// 不落 websearch（拿「你好」去公开资料调研是错域）。
@@ -282,7 +283,7 @@ func (s *Scheduler) dispatchFlow(ctx context.Context, db *gorm.DB, sess *model.S
 				"P5 自答：凭证配置接入引导卡"), nil
 		}
 		if s.d().Search != nil {
-			rep, err := s.flow().SimpleAgentFlow(ctx, sess, TargetWebSearch, flowInput)
+			rep, err := s.flow().SimpleAgentFlow(ctx, sess, contract.TargetWebSearch, flowInput)
 			if err != nil {
 				return nil, err
 			}

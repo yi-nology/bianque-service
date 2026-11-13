@@ -15,7 +15,7 @@ import (
 
 	"github.com/cloudwego/eino/components/tool"
 
-	"git.enjoye.top/enjoydream/bianque/internal/skills"
+	akskill "github.com/oagentkit/skillkit/skill"
 )
 
 // 违规类型词表（scheduler 事件 payload / OTel span 属性同源）。
@@ -46,13 +46,13 @@ type useSkillShape struct {
 type identityGate struct {
 	tool.InvokableTool
 	next        tool.InvokableTool
-	lib         *skills.Library
+	lib         *akskill.Library
 	onViolation func(IdentityViolation)
 }
 
 // WithIdentityGate 身份守卫装饰器：仅对 use_skill 生效（其余工具原样透传）；
 // lib 或 onViolation 为 nil 时整体旁路（守卫关闭语义）。
-func WithIdentityGate(t tool.InvokableTool, lib *skills.Library, onViolation func(IdentityViolation)) tool.InvokableTool {
+func WithIdentityGate(t tool.InvokableTool, lib *akskill.Library, onViolation func(IdentityViolation)) tool.InvokableTool {
 	if lib == nil || onViolation == nil {
 		return t
 	}

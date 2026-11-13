@@ -1,7 +1,7 @@
 package scheduler
 
 // 排水**宿主集成**单测：Scheduler 满足 drain.Turns（轮注册表计数 / 批量取消），
-// 且 detachTurnCtx 门控按 Deps.DrainTimeout 生效。
+// 且 detachTurnCtx 门控按 contract.Deps.DrainTimeout 生效。
 //
 // 分工（抽取后的口径）：
 //   - **机制语义**（等待/强制收刀/关闭态/值保留）→ harness/drain 的单测，用假 Turns 钉住；
@@ -17,6 +17,8 @@ import (
 	"time"
 
 	hdrain "github.com/yi-nology/agent-harness/drain"
+
+	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
 )
 
 func TestSchedulerSatisfiesDrainTurns(t *testing.T) {
@@ -24,7 +26,7 @@ func TestSchedulerSatisfiesDrainTurns(t *testing.T) {
 }
 
 func TestDrainWaitsForTrackedTurn(t *testing.T) {
-	s := New(Deps{DrainTimeout: 5 * time.Second})
+	s := New(contract.Deps{DrainTimeout: 5 * time.Second})
 	_, cancel := context.WithCancelCause(context.Background())
 	defer cancel(nil)
 	unpin := s.recovery().TrackCancel("s1", cancel)
@@ -50,7 +52,7 @@ func TestDrainWaitsForTrackedTurn(t *testing.T) {
 }
 
 func TestDrainDeadlineCancelsTrackedTurn(t *testing.T) {
-	s := New(Deps{DrainTimeout: time.Hour})
+	s := New(contract.Deps{DrainTimeout: time.Hour})
 	turnCtx, turnCancel := context.WithCancelCause(context.Background())
 	defer turnCancel(nil)
 	unpin := s.recovery().TrackCancel("s1", turnCancel)
@@ -71,7 +73,7 @@ func TestDrainDeadlineCancelsTrackedTurn(t *testing.T) {
 
 func TestDrainDisabledAndEmpty(t *testing.T) {
 	// 负=排水关闭：立即返回且不动 registry。
-	s := New(Deps{DrainTimeout: -time.Second})
+	s := New(contract.Deps{DrainTimeout: -time.Second})
 	_, cancel := context.WithCancelCause(context.Background())
 	defer cancel(nil)
 	unpin := s.recovery().TrackCancel("s1", cancel)
@@ -83,14 +85,14 @@ func TestDrainDisabledAndEmpty(t *testing.T) {
 		t.Fatal("关闭态不应触碰轮注册表")
 	}
 	// 空 registry：立即返回。
-	s2 := New(Deps{})
+	s2 := New(contract.Deps{})
 	if err := s2.DrainTurns(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 }
 
 func TestDetachTurnCtxGate(t *testing.T) {
-	s := New(Deps{DrainTimeout: time.Minute})
+	s := New(contract.Deps{DrainTimeout: time.Minute})
 	root, cancelRoot := context.WithCancel(context.Background())
 	detached := s.detachTurnCtx(root)
 	cancelRoot()
@@ -98,7 +100,7 @@ func TestDetachTurnCtxGate(t *testing.T) {
 		t.Fatal("脱钩后根 ctx 取消不应传播")
 	}
 	// 负=关闭脱钩（存量语义：根 ctx 取消即杀轮）。
-	sOff := New(Deps{DrainTimeout: -time.Second})
+	sOff := New(contract.Deps{DrainTimeout: -time.Second})
 	root2, cancelRoot2 := context.WithCancel(context.Background())
 	kept := sOff.detachTurnCtx(root2)
 	cancelRoot2()

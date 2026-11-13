@@ -25,18 +25,20 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strings"
+
 	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/adjudicate"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/pressure"
-	"strings"
 
 	"gorm.io/gorm"
 
-	"git.enjoye.top/enjoydream/bianque/internal/model"
-	"git.enjoye.top/enjoydream/bianque/internal/repo"
 	"github.com/oagentkit/textx/textutil"
 	ekiterrors "github.com/oekit/pkg/errors"
 	"github.com/yi-nology/agent-harness/eventbus"
+
+	"git.enjoye.top/enjoydream/bianque/internal/model"
+	"git.enjoye.top/enjoydream/bianque/internal/repo"
 )
 
 // 上下文管理面（god object 分解 · 第 12 簇：Compactor 6 方法 / 四文件）。

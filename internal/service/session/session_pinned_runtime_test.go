@@ -6,19 +6,22 @@ package session
 // 测服务层（含创建面校验缝复用）——同名方法不同层，函数名错开防混淆。
 
 import (
-	identity "git.enjoye.top/enjoydream/bianque/internal/service/identity"
 	"strings"
 	"testing"
+
+	identity "git.enjoye.top/enjoydream/bianque/internal/service/identity"
 
 	"github.com/glebarez/sqlite"
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
 
+	"github.com/yi-nology/agent-harness/eventbus"
+
 	"git.enjoye.top/enjoydream/bianque/internal/agents"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler"
+	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
-	"github.com/yi-nology/agent-harness/eventbus"
 )
 
 func openPinnedRuntimeSvc(t *testing.T) (*SessionSvc, *gorm.DB) {
@@ -36,7 +39,7 @@ func openPinnedRuntimeSvc(t *testing.T) (*SessionSvc, *gorm.DB) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	sched := scheduler.New(scheduler.Deps{DB: db, Bus: eventbus.New(), Reg: out.Reg}) // Plug nil=全启用
+	sched := scheduler.New(contract.Deps{DB: db, Bus: eventbus.New(), Reg: out.Reg}) // Plug nil=全启用
 	return NewSessionSvc(db, sched, nil), db
 }
 

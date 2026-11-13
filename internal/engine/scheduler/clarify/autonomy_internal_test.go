@@ -5,9 +5,10 @@ package clarify
 
 import (
 	"context"
-	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
 	"strings"
 	"testing"
+
+	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
 
 	"github.com/glebarez/sqlite"
 	"gorm.io/gorm"

@@ -8,8 +8,9 @@ import (
 	"errors"
 	"testing"
 
-	"git.enjoye.top/enjoydream/bianque/internal/model"
 	hcontract "github.com/yi-nology/agent-harness/contract"
+
+	"git.enjoye.top/enjoydream/bianque/internal/model"
 )
 
 // 编译期断言：适配层真的实现了三个契约面。

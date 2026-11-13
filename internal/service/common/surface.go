@@ -46,9 +46,9 @@ import (
 	"slices"
 
 	"github.com/oagentkit/mcpkit/mcp"
+	akskill "github.com/oagentkit/skillkit/skill"
 
 	"git.enjoye.top/enjoydream/bianque/internal/agents"
-	"git.enjoye.top/enjoydream/bianque/internal/skills"
 )
 
 // ToolSurfaceExpect 声明面：server → 期望存在的工具名清单；
@@ -82,7 +82,7 @@ type ToolSurfaceExpect struct {
 //
 // 判据级（门禁）在 Go 测试面（internal/tooling/packlint/surface_reconcile_test.go），
 // 直接用**内嵌 seed + 真实注册表**，与运行时目录无关 ⇒ CI 无 experts/ 也恒绿可判。
-func ReconcileToolSurface(reg *agents.Registry, lib *skills.Library, actual map[string][]string) []string {
+func ReconcileToolSurface(reg *agents.Registry, lib *akskill.Library, actual map[string][]string) []string {
 	if reg == nil || len(actual) == 0 {
 		return nil
 	}
@@ -121,7 +121,7 @@ func ReconcileToolSurface(reg *agents.Registry, lib *skills.Library, actual map[
 // **空 allow = 全量授予**（既有语义，agents.ToolGrant 注释写明）：该 server 的
 // 声明面是「全部工具」，无法逐名枚举 ⇒ 不参与 Missing 判定
 // （否则会把「未列名的工具」全报成缺失）。
-func collectToolSurfaceExpect(reg *agents.Registry, lib *skills.Library) *ToolSurfaceExpect {
+func collectToolSurfaceExpect(reg *agents.Registry, lib *akskill.Library) *ToolSurfaceExpect {
 	out := &ToolSurfaceExpect{Tools: map[string][]string{}, Owners: map[string][]string{}}
 	add := func(server, tool, owner string) {
 		if server == "" || tool == "" || server == agents.BuiltinServerName {

@@ -16,12 +16,14 @@ import (
 	"git.enjoye.top/enjoydream/bianque/internal/agents"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/dispatch"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler"
+	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/adjudicate"
+	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
 	"git.enjoye.top/enjoydream/bianque/internal/llm"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 )
 
 // newJudgeFixture 通用夹具 + 合议门开（缺省 fault_chain 流，可变参指定其余流键——
-// conf flows 键 ∈ fault_chain|pack_chain|patrol|healthcheck）。scheduler.Deps() 返回快照，
+// conf flows 键 ∈ fault_chain|pack_chain|patrol|healthcheck）。contract.Deps() 返回快照，
 // 改合议三字段后 Swap 回去（与 TestStepTimeoutForcesFailure 同路径）。
 func newJudgeFixture(t *testing.T, flows ...string) fixture {
 	t.Helper()
@@ -29,7 +31,7 @@ func newJudgeFixture(t *testing.T, flows ...string) fixture {
 	deps := f.sched.Deps()
 	deps.JudgeEnabled = true
 	if len(flows) == 0 {
-		flows = []string{scheduler.FlowFaultChain}
+		flows = []string{adjudicate.FlowFaultChain}
 	}
 	jf := make(map[string]bool, len(flows))
 	for _, fl := range flows {
@@ -40,11 +42,11 @@ func newJudgeFixture(t *testing.T, flows ...string) fixture {
 	return f
 }
 
-// disableJudgePlug 在 f.sched 现有 Deps 快照上重建 Plugboard 停用 verdict-judge
+// disableJudgePlug 在 f.sched 现有 contract.Deps 快照上重建 Plugboard 停用 verdict-judge
 // （照 experts 启停页同路径：all=登记 slug 全集，disabled=被禁集合）。
-func disableJudgePlug(f fixture) scheduler.Deps {
+func disableJudgePlug(f fixture) contract.Deps {
 	deps := f.sched.Deps()
-	deps.Plug = agents.NewPlugboard(deps.Reg.Slugs(), map[string]bool{scheduler.JudgeSlug: false})
+	deps.Plug = agents.NewPlugboard(deps.Reg.Slugs(), map[string]bool{adjudicate.JudgeSlug: false})
 	return deps
 }
 
@@ -174,7 +176,7 @@ func TestFaultChainJudgeRejectBlocksApproval(t *testing.T) {
 	sched := f.newSchedWithMock(t, m)
 	deps := sched.Deps() // newSchedWithModel 重建的调度器无合议配置，补开门（同 newJudgeFixture 路径）
 	deps.JudgeEnabled = true
-	deps.JudgeFlows = map[string]bool{scheduler.FlowFaultChain: true}
+	deps.JudgeFlows = map[string]bool{adjudicate.FlowFaultChain: true}
 	sched.Swap(deps)
 
 	sess := &model.Session{SessionID: "sess-vjrej-" + randHex(4), CaseID: "0915-vj5",

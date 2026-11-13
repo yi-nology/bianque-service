@@ -4,11 +4,13 @@ import (
 	"context"
 	"time"
 
+	akllm "github.com/oagentkit/llm"
+	"github.com/yi-nology/agent-harness/eventbus"
+
+	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
 	"git.enjoye.top/enjoydream/bianque/internal/llm"
 	"git.enjoye.top/enjoydream/bianque/internal/metrics"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
-	akllm "github.com/oagentkit/llm"
-	"github.com/yi-nology/agent-harness/eventbus"
 )
 
 // LLM 用量记账与计价（llm_usage 唯一出口）。
@@ -61,7 +63,7 @@ func (s *Scheduler) PublishUsage(rec llm.UsageRecord) {
 //
 // 运维显式把某模型配成 0 单价（免费模型）时算**已定价**：那是明确的意图，
 // 不是缺口。
-func UnpricedModels(pricing map[string]ModelPricing, models []string) []string {
+func UnpricedModels(pricing map[string]contract.ModelPricing, models []string) []string {
 	if len(pricing) == 0 || len(models) == 0 {
 		return dedupModels(models, func(string) bool { return true })
 	}

@@ -7,22 +7,23 @@ import (
 	fstest "testing/fstest"
 
 	"github.com/oagentkit/skillkit/pack"
+	akskill "github.com/oagentkit/skillkit/skill"
+	skill "github.com/oagentkit/skillkit/skill"
 
 	"git.enjoye.top/enjoydream/bianque/internal/agents"
 	"git.enjoye.top/enjoydream/bianque/internal/service/common"
-	"git.enjoye.top/enjoydream/bianque/internal/skills"
 )
 
 // lineageFixture 血缘测试夹具：专家 sec 引用 sop，授予 sec server；技能 sop requires_mcp sec。
 func lineageFixture(t *testing.T) (*agents.Snapshot, map[string]*common.ToolManifest) {
 	t.Helper()
 	fsys := contractFS()
-	lib, err := skills.LoadFromFS(fsys)
+	lib, err := akskill.LoadFromFS(fsys)
 	if err != nil {
 		t.Fatalf("lib: %v", err)
 	}
 	def := &agents.AgentDef{Slug: "specialists/sec", Name: "安全", Layer: "expert", Kind: agents.KindStub,
-		SkillRefs: []agents.SkillRef{{Name: "sop"}}, Skills: []string{"sop"},
+		SkillRefs: []skill.Decl{{Name: "sop"}}, Skills: []string{"sop"},
 		Tools:     []agents.ToolGrant{{Server: "sec", Allow: []string{"collect", "undeclared-x"}}},
 		Pluggable: boolPtr(false)}
 	reg, err := agents.NewRegistry([]*agents.AgentDef{def}, 5)
@@ -110,12 +111,12 @@ func TestDiffLineage(t *testing.T) {
 	// v2：技能 sop 升版 + 弃用；manifest 增删工具；专家改挂 pod。
 	fsys := contractFS()
 	fsys["_shared/skills/sop/SKILL.md"] = mf("---\nname: sop\ndescription: SOP\nversion: 1.2.0\nmaturity: deprecated\ndeprecated:\n  remove_after: \"2026-01-01\"\n---\n正文")
-	libNext, err := skills.LoadFromFS(fsys)
+	libNext, err := akskill.LoadFromFS(fsys)
 	if err != nil {
 		t.Fatalf("lib2: %v", err)
 	}
 	def2 := &agents.AgentDef{Slug: "specialists/sec", Name: "安全", Layer: "expert", Kind: agents.KindStub,
-		SkillRefs: []agents.SkillRef{{Name: "pod"}}, Skills: []string{"pod"},
+		SkillRefs: []skill.Decl{{Name: "pod"}}, Skills: []string{"pod"},
 		Tools:     []agents.ToolGrant{{Server: "sec", Allow: []string{"collect"}}},
 		Pluggable: boolPtr(false)}
 	reg2, err := agents.NewRegistry([]*agents.AgentDef{def2}, 5)

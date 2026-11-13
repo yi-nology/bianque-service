@@ -11,6 +11,7 @@ import (
 	"github.com/glebarez/sqlite"
 	"gorm.io/gorm"
 
+	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 )
 
@@ -32,13 +33,13 @@ func TestUpdatePinned(t *testing.T) {
 
 	cases := []struct {
 		name string
-		dec  Decision
+		dec  contract.Decision
 		want string
 	}{
-		{"出域改绑真专家", Decision{Target: "workflow/system-patrol"}, "workflow/system-patrol"},
-		{"落概念自答清空", Decision{Target: TargetSelf}, ""},
-		{"落 websearch 清空", Decision{Target: TargetWebSearch}, ""},
-		{"clarify 反问轮不动", Decision{Target: TargetSelf, Action: "clarify"}, pinned},
+		{"出域改绑真专家", contract.Decision{Target: "workflow/system-patrol"}, "workflow/system-patrol"},
+		{"落概念自答清空", contract.Decision{Target: contract.TargetSelf}, ""},
+		{"落 websearch 清空", contract.Decision{Target: contract.TargetWebSearch}, ""},
+		{"clarify 反问轮不动", contract.Decision{Target: contract.TargetSelf, Action: "clarify"}, pinned},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

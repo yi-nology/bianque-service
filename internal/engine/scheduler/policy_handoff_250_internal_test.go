@@ -12,10 +12,12 @@ import (
 	"github.com/glebarez/sqlite"
 	"gorm.io/gorm"
 
+	"github.com/yi-nology/agent-harness/eventbus"
+
+	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/generalist"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
-	"github.com/yi-nology/agent-harness/eventbus"
 )
 
 func planHandoffDB(t *testing.T) *gorm.DB {
@@ -46,13 +48,13 @@ func TestPlanHandoffPhrase(t *testing.T) {
 // confirm 且无通用顾问环节不接管 / plan 无底稿不接管。
 func TestAdviceHandoffDecisionPlanGate(t *testing.T) {
 	db := planHandoffDB(t)
-	s := New(Deps{DB: db, Bus: eventbus.New()})
+	s := New(contract.Deps{DB: db, Bus: eventbus.New()})
 	db.Create(&model.Session{SessionID: "s-plan", CaseID: "c1", PolicyMode: "plan", FinalReportJSON: `{"summary":"方案已认可待执行"}`})
 	db.Create(&model.Session{SessionID: "s-confirm", CaseID: "c1", PolicyMode: "confirm", FinalReportJSON: `{}`})
 	db.Create(&model.Session{SessionID: "s-nobase", CaseID: "c1", PolicyMode: "plan"})
 
 	dec := s.Generalist().AdviceHandoffDecision(t.Context(), &model.Session{SessionID: "s-plan", PolicyMode: "plan"}, "按计划执行")
-	if dec.Target != TargetGeneralist || dec.Source != "handoff" {
+	if dec.Target != contract.TargetGeneralist || dec.Source != "handoff" {
 		t.Fatalf("plan 档+底稿应接管交接: %+v", dec)
 	}
 	if len(dec.Trace) == 0 || dec.Trace[0].Label != "计划执行交接" {
@@ -69,7 +71,7 @@ func TestAdviceHandoffDecisionPlanGate(t *testing.T) {
 // TestSwitchPlanToConfirm 切档原子面：落库+内存行同步+审计留痕；非 plan 幂等零副作用。
 func TestSwitchPlanToConfirm(t *testing.T) {
 	db := planHandoffDB(t)
-	s := New(Deps{DB: db, Bus: eventbus.New()})
+	s := New(contract.Deps{DB: db, Bus: eventbus.New()})
 	db.Create(&model.Session{SessionID: "s1", CaseID: "c1", PolicyMode: "plan"})
 
 	// 切档是通用顾问簇的**簇内私有方法**（不进 contract.Generalist 窄接口——窄接口只按

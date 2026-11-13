@@ -9,18 +9,20 @@ package clarify
 
 import (
 	"context"
-	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
 	"strconv"
 	"strings"
 	"time"
+
+	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
 
 	einomodel "github.com/cloudwego/eino/components/model"
 	"github.com/cloudwego/eino/schema"
 	"github.com/oekit/pkg/jsonrepair"
 
+	"github.com/oagentkit/textx/textutil"
+
 	"git.enjoye.top/enjoydream/bianque/internal/agents"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
-	"github.com/oagentkit/textx/textutil"
 )
 
 const supervisorTimeout = 45 * time.Second

@@ -5,10 +5,11 @@ package target
 import (
 	"context"
 	"encoding/json"
-	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/intent"
 	"strings"
 	"testing"
 	"testing/fstest"
+
+	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/intent"
 
 	einomodel "github.com/cloudwego/eino/components/model"
 	"github.com/cloudwego/eino/schema"

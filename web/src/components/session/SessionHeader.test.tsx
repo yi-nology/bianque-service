@@ -91,6 +91,9 @@ describe('SessionHeader 分叉入口', () => {
   beforeEach(() => {
     vi.mocked(forkSession).mockResolvedValue({ session_id: 'sess-new', case_id: 'C-new' });
     useSessionStore.setState({ selectedId: null, session: null, steps: [] });
+    // D1 复验前置：重置 URL——不重置则上一用例留下的 #/sessions/sess-new 会让
+    // 「分叉后 hash=新 id」断言同值恒真（假绿）。
+    window.history.replaceState(null, '', '#/sessions');
   });
 
   afterEach(() => {
@@ -114,6 +117,10 @@ describe('SessionHeader 分叉入口', () => {
     await waitFor(() => expect(forkSession).toHaveBeenCalledWith('sess-1'));
     // 成功后跳新会话（回调里不能调 hook ⇒ 走 store 快照）。
     await waitFor(() => expect(useSessionStore.getState().selectedId).toBe('sess-new'));
+    // D1 终点断言（2026-11-13 真机复验的组件级替代）：跳新会话必须**落到 URL**——
+    // 只切 store 不写 hash 即 D1 本体（实弹：POST /fork 200、新会话已建、URL 恒源会话，
+    // 刷新回旧会话）。本断言走真 store 真 selectSession ⇒ 钉住「跳=store+URL 双落」。
+    expect(window.location.hash).toBe('#/sessions/sess-new');
   });
 
   it('只读形态不给分叉入口（readonly 门控）', () => {

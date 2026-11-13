@@ -432,6 +432,19 @@ func thinkingFor(v identity.Viewer, forceFast bool) string {
 // 同时向本副本编排协程发协作信号（编排 ctx 以 ErrUserCancelled 原因中止，进行中的
 // LLM/MCP 调用随即收敛）。信号先于落库：先改库再信号会留下"状态已 cancelled 但流程
 // 仍在执行"的窗口（ waiting_approval 恰逢审批刚被批准时尤其危险——执行段会照常跑完）。
+// cancelRaceOutcome 条件更新落空后的竞态裁决（A22 收口单源，2026-11-13）：Cancel 的
+// 协作信号先于落库（既定设计）⇒ 信号可能让编排抢先迁 cancelled，随后 from→cancelled
+// 条件更新落空。此时**已 cancelled = 取消目标已达成**，按成功返回（否则「取消成功却报
+// 状态已变化」误导用户重试——A22 e2e 抖动实弹：审批单已取消、会话已 cancelled，响应
+// 却是 ErrStaleState，断言恒红）；真变成其它状态才报 stale 让调用方重试。
+// 三处分支（created/waiting_approval/running）共用本裁决——判定单源，不复制。
+func cancelRaceOutcome(ctx context.Context, db *gorm.DB, sessionID, staleMsg string) (*model.Session, bool, error) {
+	if cur, err := repo.GetSession(ctx, db, sessionID); err == nil && cur.Status == model.SessionCancelled {
+		return cur, false, nil
+	}
+	return nil, false, common.ErrStaleState(staleMsg)
+}
+
 func (s *SessionSvc) Cancel(ctx context.Context, sessionID, operator string) (*model.Session, bool, error) {
 	sess, err := repo.GetSession(ctx, s.db, sessionID)
 	if err != nil {
@@ -446,7 +459,7 @@ func (s *SessionSvc) Cancel(ctx context.Context, sessionID, operator string) (*m
 			return nil, false, err
 		}
 		if !ok {
-			return nil, false, common.ErrStaleState("会话状态已变化，请刷新后重试")
+			return cancelRaceOutcome(ctx, s.db, sessionID, "会话状态已变化，请刷新后重试")
 		}
 		// 排队输入随取消作废：真队列逐条结算（P1-1），不残留 admitted 幽灵行
 		//（取消后队列列表/气泡可溯源）。
@@ -480,8 +493,8 @@ func (s *SessionSvc) Cancel(ctx context.Context, sessionID, operator string) (*m
 		if ok, err := repo.UpdateSessionStatus(ctx, s.db, sessionID, model.SessionWaitingApproval, model.SessionCancelled); err != nil {
 			return nil, false, err
 		} else if !ok {
-			// 恰逢批准：流程已转 running——信号已发，调用方按 running 语义重试即可。
-			return nil, false, common.ErrStaleState("会话状态已变化（审批刚被决策），请重试取消")
+			// 恰逢批准转 running 由 helper 报 stale；已 cancelled（信号抢先）按成功返回。
+			return cancelRaceOutcome(ctx, s.db, sessionID, "会话状态已变化（审批刚被决策），请重试取消")
 		}
 		_, _ = repo.SettleSessionInputs(ctx, s.db, sessionID, repo.InputCancelled, repo.InputReasonCancelledByUser)
 	case model.SessionRunning:
@@ -503,7 +516,7 @@ func (s *SessionSvc) Cancel(ctx context.Context, sessionID, operator string) (*m
 			return nil, false, err
 		}
 		if !ok {
-			return nil, false, common.ErrStaleState("会话状态已变化，请刷新后重试")
+			return cancelRaceOutcome(ctx, s.db, sessionID, "会话状态已变化，请刷新后重试")
 		}
 		_, _ = repo.SettleSessionInputs(ctx, s.db, sessionID, repo.InputCancelled, repo.InputReasonCancelledByUser)
 	default:

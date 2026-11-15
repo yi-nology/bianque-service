@@ -214,7 +214,7 @@ pkgcov-baseline: cover-gate ## 更新逐包覆盖率基线（覆盖率**提升**
 guard-check: ## 纪律门禁（锁纪律 / 迁移兼容 / runbook 命令可执行性；批次三百七十二）
 	$(EXPORT) go run ./cmd/tool guard-check
 
-tenant-check: ## 租户过滤漏拼门禁（服务层租户读面须有共享判定面或显式声明；漏拼即红）
+tenant-check: ## 租户表登记面门禁（含 TeamID 的模型须在 tenantpolicy 双向登记且有 TableName；读面证据三条由 architecture-check 的 tenant_gate 承接）
 	$(EXPORT) go run ./cmd/tool tenant-check
 
 rbac-check: ## 权限矩阵反漂移门禁（能力词须有生产消费点；矩阵单调/词表闭合；handler 层禁裸角色比较；批次四百三十八）

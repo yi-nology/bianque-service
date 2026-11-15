@@ -514,6 +514,69 @@ egress_paths:
       mode: unrestricted
       notes: git rev-parse 取源仓短哈希（纯本地读）；env 走 procx.ChildEnv
 
+# ── 租户过滤漏拼门（批次五百八十一：收编 harness 的 tenant_gate 判据）──
+#
+# 判据三条（执行体在 goagent-kernel/archcheck/tenantgate.go，本仓只供形状）：
+#   ① 服务层「带 Viewer 形参 + 返回租户域类型」的函数必须有隔离判定证据
+#      （调用登记的共享判定面 / 查询条件含 team_id / `// tenant:iso <理由>` 声明）；
+#   ② 带 Viewer 形参却完全不用它 = 授权上下文被丢弃；
+#   ③ 登记的共享判定面在代码里不存在 = 清单漂移（登记项失效等于没有登记）。
+#
+# 为什么收编（批次五百八十一）：这三条此前在本仓
+# internal/tooling/tenantcheck 有一份自造实现，而上游 archcheck/tenantgate.go
+# 的头注写明它正是从本仓 tenantcheck 下沉的 —— 两份执行体判同一片代码，
+# 口径漂移不会自己暴露（「一条被静默放宽的声明等于没有声明」，同 AGENTS.md 纪律）。
+# 现在判据只剩上游一份；本仓 tenantcheck 只保留上游表达不了的 3 条
+# 「租户表 × RLS 策略注册表」判据（已提上游 yi-nology/goagent-kernel#177，
+# 上游收编后本仓可再删一层）。
+#
+# ⚠️ tenant_type_roots 必须含 internal/service：本仓有 6 处服务层自有结构体
+# 带 TeamID（webhook 源 / 凭证 / 告警路由 / 经验卡 / 工单源 / IM 通道），
+# 旧实现扫的是 model+service 两处；只写 internal/model 会让这些返回类型
+# 不再被认作租户域 ⇒ 判据面静默缩小（少判的不是「无关函数」，是真正的读面）。
+tenant_gate:
+  enabled: true
+  severity: error
+  desc: 服务层租户读面必须有隔离判定证据（共享判定面 / team_id 过滤列 / tenant:iso 声明）
+  roots: [internal/service]
+  tenant_type_roots: [internal/model, internal/service]
+  # 同时写限定名与裸名：限定名按 import 别名解析（改名绕不过），裸名兜住
+  # 包内直接引用的形态（与收编前 isViewerType 的宽松匹配逐字等价）。
+  auth_context_types: [identity.Viewer, Viewer]
+  tenant_fields: [TeamID]
+  filter_columns: [team_id]
+  shared_surfaces:
+    - dir: internal/service/identity
+      name: TeamRowsVisible
+      note: 列表读面行级团队过滤（全局行恒可见 + 本队行可见）
+    - dir: internal/service/identity
+      name: MineTeamsOf
+      note: 取操作者本队 slug 集（可见行的判据来源）
+    - dir: internal/service/identity
+      name: EntryTeamWriteAllowed
+      note: 写面团队准入（行归属 vs 操作者本队）
+    - dir: internal/service/identity
+      name: EntryTeamClaimable
+      note: 入口面（建改）团队归属校验（含团队存在性）
+    - dir: internal/service/identity
+      name: SlugsOf
+      note: 用户本队 slug 集
+    - dir: internal/service/credential
+      name: CredentialVisibleTo
+      note: 凭证可见性（admin 全见 / 本队 / 本人 / 匿名仅 global）
+    - dir: internal/service/session
+      name: canView
+      note: 会话归属可见判定（属主 / 同队成员 / 活跃分享豁免）
+    - dir: internal/service/session
+      name: CanView
+      note: 会话归属可见守卫（handler 各会话读端点调用）
+    - dir: internal/service/session
+      name: CanManage
+      note: 会话写操作守卫（属主或 admin；分享只豁免读）
+    - dir: internal/service/session
+      name: CanViewCase
+      note: 案例报告可见守卫（按 case_id 定位会话后走 canView）
+
 # ── 可执行规则（cmd/archcheck 逐条执行；ignore_test = 跳过 _test.go）──
 rules:
   - id: model-zero-internal

@@ -64,7 +64,7 @@ var tools = []tool{
 	{"event-gen", "事件词汇表生成（internal/engine/events → web/src/types/eventkinds.ts；--check 只查漂移）", eventgen.Main},
 	{"config-ref", "配置参考文档生成（从 internal/conf 结构体导出；--check 只查漂移不落盘）", configref.Main},
 	{"config-check", "配置预检（升级前查配置与当前版本兼容性；纯只读，不连 DB 不起服务）", configcheck.Main},
-	{"tenant-check", "租户过滤漏拼门禁（服务层租户读面须有共享判定面或显式声明；漏拼即红）", tenantcheck.Main},
+	{"tenant-check", "租户表登记面门禁（含 TeamID 的模型须在 tenantpolicy 双向登记且有 TableName；读面证据/Viewer 丢弃/登记面漂移三条由 architecture-check 的 tenant_gate 承接）", tenantcheck.Main},
 	{"guard-check", "纪律门禁（锁纪律 / 迁移兼容 / runbook 命令可执行性；批次三百七十二）", guardcheck.Main},
 	{"rbac-check", "权限矩阵反漂移门禁（能力词须有生产消费点；矩阵单调/词表闭合；handler 禁裸角色比较）", rbaccheck.Main},
 	{"write-owner-check", "状态列写者单源门禁（docs/write-owners.yaml 声明 × AST 扫描；判据 1 违规 / 2 死声明 / 3 空扫描面）", writeowner.Main},

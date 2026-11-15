@@ -1,27 +1,34 @@
-// Package tenantcheck 是「租户过滤漏拼」门禁的判定实现（批次三百七十一）。
+// Package tenantcheck 是「租户表 × RLS 策略注册表」门禁的判定实现
+// （批次三百七十一建立；批次五百八十一瘦身）。
 //
-// 为什么要有这个门禁：多租户隔离此前**依赖人记得在查询里拼 team_id**——忘拼一次
-// 就是跨租户越权，且没有任何机器能拦住。台账 §3.1 把「多租户数据面隔离」列为
-// Top 3 真缺口之一；本门禁是 RLS（纵深防御）的**前置网**：先让「漏拼」在提交前红。
+// # 判据为什么只剩 3 条（批次五百八十一）
 //
-// 判据面为什么落在服务层（三条都实测过，见台账 §8.27）：
-//   - repo 层不是隔离边界——按 id 的单条操作天然无 WHERE team_id（实测 64 处无
-//     过滤），拿 WHERE 谓词当判据会假红一片；
-//   - handler 层有大量「授权下沉到服务层」的合法形态（实测 22 处），同样会假红；
-//   - **服务层是面向用户的租户读面的汇聚点**：它既拿到 Viewer（授权上下文）、
-//     又返回租户数据。这里漏拼才会真的泄漏。
+// 本包原有 6 条判据。其中前 3 条——「服务层租户读面缺隔离证据」「授权上下文被丢弃」
+// 「登记的共享判定面不存在」——已由上游 goagent-kernel/archcheck 的 tenant_gate
+// 判据承接：那条判据本来就是**从本包下沉**的（上游 tenantgate.go 头注原文
+// 「把 bianque 的 tenantcheck 判据下沉为通用执行体」），形状声明在本仓
+// docs/architecture-policy.yaml 的 tenant_gate 段。
 //
-// 三条判据：
-//  1. tenant-surface-missing-evidence——服务层「带 Viewer 形参 + 返回租户类型」的
-//     函数，必须有隔离判定证据：调用已登记的共享判定面 / 查询条件含 team_id /
-//     显式声明 `// tenant:iso <理由>`。三者皆无 = 漏拼即红。
-//  2. viewer-dropped——带 Viewer 形参却完全不用它（授权上下文被丢弃）= 红。
-//  3. shared-surface-missing——登记在册的共享判定面在代码里不存在 = 清单漂移 = 红
-//     （一条被静默放宽的登记等于没有登记）。
+// 两份执行体判同一片 internal/service 的形态是技术债：口径漂移不会自己暴露
+// （「一条被静默放宽的声明等于没有声明」）。故本包删掉那份自造实现，只保留
+// 上游**表达不了**的「租户表 × RLS 策略注册表」双向核对——注册表是宿主 Go 符号
+// （internal/tenantpolicy），执行体调不到，属宿主资产。
 //
-// 真相源纪律：租户类型清单**不另立**——由代码推导（任何含 TeamID 字段的 struct），
-// 新增带 TeamID 的模型自动入面；共享判定面清单在本包内单点登记，且每条都要核对
-// 代码里真的存在（判据 3），清单不会腐化成永不报警的活规则。
+// 保留的三条判据：
+//  1. tenant-policy-missing——含 TeamID 字段的模型未在 tenantpolicy 注册表登记
+//     （该表不受行级安全保护，RLS 纵深防御缺一道网）。
+//  2. tenant-policy-drift——注册表登记了表，但模型面已没有对应的 TeamID 模型
+//     （登记漂移：会装一条指向空表的策略，且真表改名也拦不住）。
+//  3. tenant-table-name-missing——含 TeamID 的模型没有 TableName() 方法
+//     （无法确定它对应哪张表 ⇒ 登记核对会**静默漏掉**它：一条看不见的缺口 = 没有缺口）。
+//
+// 上游 issue yi-nology/goagent-kernel#177 提议由 tenant_gate 一并承接这三条
+// （清单形态）；上游收编后本包可整体删除。
+//
+// # 真相源纪律
+//
+// 租户表清单**不另立**：由代码推导（任何含 TeamID 字段的 struct + 它的
+// TableName() 字面量），新增带 TeamID 的模型自动入面。
 package tenantcheck
 
 import (
@@ -31,7 +38,6 @@ import (
 	"go/parser"
 	"go/token"
 	"os"
-	"path"
 	"path/filepath"
 	"sort"
 	"strconv"
@@ -42,12 +48,6 @@ import (
 
 // 三条判据的规则号（Violation.Rule）。
 const (
-	// RuleSurfaceMissing：租户读面缺隔离判定证据。
-	RuleSurfaceMissing = "tenant-surface-missing-evidence"
-	// RuleViewerDropped：收了 Viewer 形参却丢弃不用。
-	RuleViewerDropped = "viewer-dropped"
-	// RuleSurfaceDrift：登记的共享判定面在代码里不存在。
-	RuleSurfaceDrift = "shared-surface-missing"
 	// RulePolicyMissing：含 TeamID 字段的模型未在租户策略注册表登记
 	// （RLS 纵深防御的覆盖面缺口——该表不受行级安全保护）。
 	RulePolicyMissing = "tenant-policy-missing"
@@ -58,49 +58,13 @@ const (
 	RuleTableNameMissing = "tenant-table-name-missing"
 )
 
-// IsoTag 是「隔离在别处完成」的显式声明标签。格式：`// tenant:iso <理由>`——
-// 理由必须非空（裸标签等于没声明：谁都不知道隔离在哪一层）。
-const IsoTag = "tenant:iso"
-
-// SharedSurface 是一条已登记的**共享隔离判定面**：服务层做跨租户/跨会话判定时
-// 必须走这些面，不得各自复制判据（判据面单源，与 AGENTS.md「同一事实只留一处
-// 真相源」同纪律）。
-//
-// 匹配方式 = 调用点的选择器名（Sel.Name）。故 Name 同时是「匹配键」与「存在性
-// 核对键」——存在性核对按 Dir 目录内是否真有同名 FuncDecl 判定（判据 3）。
-type SharedSurface struct {
-	// Dir 是期望所在目录（相对仓根），用于存在性核对。
-	Dir string
-	// Name 是方法/函数名（按调用点选择器名匹配）。
-	Name string
-	// Note 说明它为什么是判定面（写给人看的）。
-	Note string
-}
-
-// sharedSurfaces 是共享隔离判定面的**单点登记处**。
-//
-// 登记纪律：新增判定面必须登记在此（否则使用它的读面会被判为「无证据」= 红），
-// 移除判定面必须同时删登记（否则判据 3 会报漂移 = 红）。两个方向都被门禁盯住。
-var sharedSurfaces = []SharedSurface{
-	{Dir: "internal/service/identity", Name: "TeamRowsVisible", Note: "列表读面行级团队过滤（全局行恒可见 + 本队行可见）"},
-	{Dir: "internal/service/identity", Name: "MineTeamsOf", Note: "取操作者本队 slug 集（可见行的判据来源）"},
-	{Dir: "internal/service/identity", Name: "EntryTeamWriteAllowed", Note: "写面团队准入（行归属 vs 操作者本队）"},
-	{Dir: "internal/service/identity", Name: "EntryTeamClaimable", Note: "入口面（建改）团队归属校验（含团队存在性）"},
-	{Dir: "internal/service/identity", Name: "SlugsOf", Note: "用户本队 slug 集"},
-	{Dir: "internal/service/credential", Name: "CredentialVisibleTo", Note: "凭证可见性（admin 全见 / 本队 / 本人 / 匿名仅 global）"},
-	{Dir: "internal/service/session", Name: "canView", Note: "会话归属可见判定（属主 / 同队成员 / 活跃分享豁免）"},
-	{Dir: "internal/service/session", Name: "CanView", Note: "会话归属可见守卫（handler 各会话读端点调用）"},
-	{Dir: "internal/service/session", Name: "CanManage", Note: "会话写操作守卫（属主或 admin；分享只豁免读）"},
-	{Dir: "internal/service/session", Name: "CanViewCase", Note: "案例报告可见守卫（按 case_id 定位会话后走 canView）"},
-}
-
 // Violation 是一条门禁违反。
 type Violation struct {
 	// File 是相对仓根的文件路径。
 	File string
 	// Line 是行号（1 起）。
 	Line int
-	// Rule 是规则号（三条判据之一）。
+	// Rule 是规则号。
 	Rule string
 	// Msg 是人读说明（必须可操作：说清缺什么、怎么补）。
 	Msg string
@@ -114,115 +78,22 @@ func (v Violation) String() string {
 type Report struct {
 	// Violations 是全部违反（空 = 通过）。
 	Violations []Violation
-	// SurfaceCount 是纳入判据的租户读面数量（有 Viewer 形参 + 返回租户类型）。
-	SurfaceCount int
-	// ViewerFuncCount 是带 Viewer 形参的函数总数（判据 2 的覆盖面）。
-	ViewerFuncCount int
-	// TenantTableCount 是推导出的租户表数量（判据 4 的覆盖面）。
+	// TenantTableCount 是推导出的租户表数量（判据的覆盖面——为 0 说明推导失效）。
 	TenantTableCount int
 }
 
-// Check 扫描仓内服务层租户读面，返回违反三条判据的位置。
+// Check 扫描仓内模型层，返回 RLS 登记面缺口。
 //
-// root 是仓根目录（须含 internal/model 与 internal/service）。
+// root 是仓根目录（须含 internal/model）。
 func Check(root string) (Report, error) {
 	modelFiles, err := parseTree(root, "internal/model")
 	if err != nil {
 		return Report{}, fmt.Errorf("解析 internal/model: %w", err)
 	}
-	serviceFiles, err := parseTree(root, "internal/service")
-	if err != nil {
-		return Report{}, fmt.Errorf("解析 internal/service: %w", err)
-	}
-
-	// 租户类型由代码推导：任何含 TeamID 字段的 struct 都承载租户维度。
-	tenants := tenantTypes(append(append([]parsedFile{}, modelFiles...), serviceFiles...))
 
 	var rep Report
 
-	// 判据 3：登记的共享判定面必须真实存在（清单漂移 = 登记项失效）。
-	dirFuncs := map[string]map[string]bool{}
-	for _, pf := range serviceFiles {
-		dir := path.Dir(pf.rel)
-		if dirFuncs[dir] == nil {
-			dirFuncs[dir] = map[string]bool{}
-		}
-		for _, decl := range pf.file.Decls {
-			if fn, ok := decl.(*ast.FuncDecl); ok {
-				dirFuncs[dir][fn.Name.Name] = true
-			}
-		}
-	}
-	for _, s := range sharedSurfaces {
-		if !dirFuncs[s.Dir][s.Name] {
-			rep.Violations = append(rep.Violations, Violation{
-				File: s.Dir,
-				Rule: RuleSurfaceDrift,
-				Msg: fmt.Sprintf("登记的共享判定面 %s（%s）在 %s 下不存在——清单与代码漂移；登记项失效等于没有登记，"+
-					"该面被改名/迁走时须同步改 sharedSurfaces 或撤下本行", s.Name, s.Note, s.Dir),
-			})
-		}
-	}
-
-	surfaceNames := map[string]bool{}
-	for _, s := range sharedSurfaces {
-		surfaceNames[s.Name] = true
-	}
-	surfaceList := make([]string, 0, len(sharedSurfaces))
-	for _, s := range sharedSurfaces {
-		surfaceList = append(surfaceList, s.Name)
-	}
-
-	for _, pf := range serviceFiles {
-		for _, decl := range pf.file.Decls {
-			fn, ok := decl.(*ast.FuncDecl)
-			if !ok || fn.Body == nil {
-				continue
-			}
-			name, hasViewer := viewerParam(fn)
-			if !hasViewer {
-				continue
-			}
-			rep.ViewerFuncCount++
-
-			// 判据 2：授权上下文被丢弃。
-			if !usesIdent(fn.Body, name) {
-				rep.Violations = append(rep.Violations, Violation{
-					File: pf.rel,
-					Line: pf.fset.Position(fn.Pos()).Line,
-					Rule: RuleViewerDropped,
-					Msg: fmt.Sprintf("函数 %s 收了 Viewer 形参 %q 却完全没用——授权上下文被丢弃，"+
-						"要么用起来（共享判定面 / team_id 过滤），要么这个形参不该存在", fn.Name.Name, name),
-				})
-				// **不 continue**：两条判据并列成立时都要报。丢弃授权上下文的函数
-				// 同时缺隔离证据时，只报前者会遮蔽后者（红点指向错的地方 = 假红
-				// 的经典形态：读者以为「补上 viewer 使用」就够了）。
-			}
-
-			// 判据 1：租户读面须有隔离判定证据。
-			tenantType, isTenant := tenantReturn(fn, pf.pkg, tenants)
-			if !isTenant {
-				continue
-			}
-			rep.SurfaceCount++
-			if _, ok := isoEvidence(fn, surfaceNames); ok {
-				continue
-			}
-			if _, ok := isoDecl(fn, pf.file); ok {
-				continue
-			}
-			rep.Violations = append(rep.Violations, Violation{
-				File: pf.rel,
-				Line: pf.fset.Position(fn.Pos()).Line,
-				Rule: RuleSurfaceMissing,
-				Msg: fmt.Sprintf("函数 %s 返回租户数据（%s）却无隔离判定证据：未调用共享判定面（%s）、"+
-					"查询条件未含 team_id、也未声明 `// %s <理由>`——若隔离确在别处（如 handler 会话守卫），"+
-					"请在函数注释里写明隔离点", fn.Name.Name, tenantType, strings.Join(surfaceList, " / "), IsoTag),
-			})
-		}
-	}
-
-	// 判据 4：租户表必须在行级安全策略注册表登记（RLS 纵深防御的覆盖面）。
+	// 判据 1/3：租户表必须在行级安全策略注册表登记，且必须能解析出表名。
 	//
 	// **只报「模型有、登记无」这一个方向**；反方向（登记有、模型无 = 登记漂移）
 	// 放在 CheckPolicyDrift —— 那个方向要求「模型集合是全集」（真仓才成立，
@@ -328,34 +199,6 @@ func parseTree(root, relDir string) ([]parsedFile, error) {
 	return out, err
 }
 
-// tenantTypes 推导租户类型：按「包名 → 类型名集」索引，判据是结构体含 TeamID 字段。
-func tenantTypes(files []parsedFile) map[string]map[string]bool {
-	out := map[string]map[string]bool{}
-	for _, pf := range files {
-		ast.Inspect(pf.file, func(n ast.Node) bool {
-			ts, ok := n.(*ast.TypeSpec)
-			if !ok {
-				return true
-			}
-			st, ok := ts.Type.(*ast.StructType)
-			if !ok {
-				return true
-			}
-			for _, fld := range st.Fields.List {
-				if len(fld.Names) > 0 && fld.Names[0].Name == "TeamID" {
-					if out[pf.pkg] == nil {
-						out[pf.pkg] = map[string]bool{}
-					}
-					out[pf.pkg][ts.Name.Name] = true
-					break
-				}
-			}
-			return true
-		})
-	}
-	return out
-}
-
 // tenantTable 一张租户表的推导结果（表名 + 模型位置）。
 type tenantTable struct {
 	// Table 表名（来自模型的 TableName() 方法）。
@@ -370,7 +213,7 @@ type tenantTable struct {
 
 // tenantTables 推导「含 TeamID 字段的模型 ⇒ 它对应的表」。
 //
-// 表名来源 = **同文件里 TableName() 方法返回的字符串字面量**（权威源，不猜 gorm 的
+// 表名来源 = **同包里 TableName() 方法返回的字符串字面量**（权威源，不猜 gorm 的
 // 复数化规则）。没有 TableName() 的租户模型单独报红——否则它会**静默漏出**登记核对
 // （一条看不见的缺口 = 没有缺口）。
 func tenantTables(files []parsedFile) ([]tenantTable, []Violation) {
@@ -470,165 +313,6 @@ func returnStringLiteral(fn *ast.FuncDecl) (string, bool) {
 	return found, ok
 }
 
-// mentionsTenant 判定类型表达式是否指向租户类型，返回可读的类型名。
-func mentionsTenant(expr ast.Expr, ownPkg string, tenants map[string]map[string]bool) (string, bool) {
-	switch t := expr.(type) {
-	case *ast.Ident:
-		if tenants[ownPkg][t.Name] {
-			return ownPkg + "." + t.Name, true
-		}
-	case *ast.SelectorExpr:
-		pkg, ok := t.X.(*ast.Ident)
-		if ok && tenants[pkg.Name][t.Sel.Name] {
-			return pkg.Name + "." + t.Sel.Name, true
-		}
-	case *ast.ArrayType:
-		return mentionsTenant(t.Elt, ownPkg, tenants)
-	case *ast.MapType:
-		if s, ok := mentionsTenant(t.Key, ownPkg, tenants); ok {
-			return s, true
-		}
-		return mentionsTenant(t.Value, ownPkg, tenants)
-	case *ast.StarExpr:
-		return mentionsTenant(t.X, ownPkg, tenants)
-	case *ast.Ellipsis:
-		return mentionsTenant(t.Elt, ownPkg, tenants)
-	}
-	return "", false
-}
-
-// tenantReturn 返回函数结果类型里的第一个租户类型。
-func tenantReturn(fn *ast.FuncDecl, pkg string, tenants map[string]map[string]bool) (string, bool) {
-	if fn.Type.Results == nil {
-		return "", false
-	}
-	for _, r := range fn.Type.Results.List {
-		if s, ok := mentionsTenant(r.Type, pkg, tenants); ok {
-			return s, true
-		}
-	}
-	return "", false
-}
-
-// viewerParam 返回函数形参里 Viewer 类型参数的形参名（匿名形参无法判定，返回 false）。
-func viewerParam(fn *ast.FuncDecl) (string, bool) {
-	if fn.Type.Params == nil {
-		return "", false
-	}
-	for _, p := range fn.Type.Params.List {
-		if len(p.Names) == 0 {
-			if isViewerType(p.Type) {
-				return "", false
-			}
-			continue
-		}
-		for _, nm := range p.Names {
-			if nm.Name == "_" {
-				continue
-			}
-			if isViewerType(p.Type) {
-				return nm.Name, true
-			}
-		}
-	}
-	return "", false
-}
-
-// isViewerType 判定类型表达式是否为授权上下文（identity.Viewer / service.Viewer）。
-func isViewerType(expr ast.Expr) bool {
-	switch t := expr.(type) {
-	case *ast.SelectorExpr:
-		return t.Sel.Name == "Viewer"
-	case *ast.Ident:
-		return t.Name == "Viewer"
-	case *ast.StarExpr:
-		return isViewerType(t.X)
-	}
-	return false
-}
-
-// usesIdent 判定函数体内是否引用了该名字（按标识符出现计；遮蔽只会漏判不会误判）。
-func usesIdent(body *ast.BlockStmt, name string) bool {
-	if name == "" {
-		return true
-	}
-	found := false
-	ast.Inspect(body, func(n ast.Node) bool {
-		if found {
-			return false
-		}
-		if id, ok := n.(*ast.Ident); ok && id.Name == name {
-			found = true
-			return false
-		}
-		return true
-	})
-	return found
-}
-
-// isoEvidence 在函数体里找隔离判定证据：调用共享判定面，或查询条件含 team_id。
-func isoEvidence(fn *ast.FuncDecl, surfaceNames map[string]bool) (string, bool) {
-	evidence := ""
-	ast.Inspect(fn.Body, func(n ast.Node) bool {
-		call, ok := n.(*ast.CallExpr)
-		if !ok {
-			return true
-		}
-		sel, ok := call.Fun.(*ast.SelectorExpr)
-		if !ok {
-			return true
-		}
-		if surfaceNames[sel.Sel.Name] && evidence == "" {
-			evidence = "共享判定面 " + sel.Sel.Name
-		}
-		if sel.Sel.Name == "Where" || sel.Sel.Name == "Raw" {
-			for _, a := range call.Args {
-				lit, ok := a.(*ast.BasicLit)
-				if !ok || lit.Kind != token.STRING {
-					continue
-				}
-				if strings.Contains(lit.Value, "team_id") && evidence == "" {
-					evidence = "查询条件含 team_id"
-				}
-			}
-		}
-		return true
-	})
-	return evidence, evidence != ""
-}
-
-// isoDecl 查「`// tenant:iso <理由>`」显式声明，返回理由（非空才算数）。
-func isoDecl(fn *ast.FuncDecl, file *ast.File) (string, bool) {
-	scan := func(g *ast.CommentGroup) (string, bool) {
-		if g == nil {
-			return "", false
-		}
-		for _, c := range g.List {
-			text := strings.TrimSpace(strings.TrimPrefix(c.Text, "//"))
-			if !strings.HasPrefix(text, IsoTag) {
-				continue
-			}
-			reason := strings.TrimSpace(strings.TrimPrefix(text, IsoTag))
-			if reason == "" {
-				return "", false
-			}
-			return reason, true
-		}
-		return "", false
-	}
-	if reason, ok := scan(fn.Doc); ok {
-		return reason, true
-	}
-	for _, g := range file.Comments {
-		if g.Pos() >= fn.Pos() && g.End() <= fn.End() {
-			if reason, ok := scan(g); ok {
-				return reason, true
-			}
-		}
-	}
-	return "", false
-}
-
 // findRepoRoot 从 start 向上找含 go.mod 的目录。
 func findRepoRoot(start string) (string, error) {
 	dir, err := filepath.Abs(start)
@@ -682,11 +366,11 @@ func Main(args []string) int {
 		return rep.Violations[i].Line < rep.Violations[j].Line
 	})
 	if len(rep.Violations) == 0 {
-		fmt.Printf("tenant-check: 通过（租户读面 %d 处隔离判定齐备；带 Viewer 形参函数 %d 处；租户表 %d 张已登记行级安全策略）\n",
-			rep.SurfaceCount, rep.ViewerFuncCount, rep.TenantTableCount)
+		fmt.Printf("tenant-check: 通过（租户表 %d 张已登记行级安全策略；读面证据/Viewer 丢弃/登记面漂移三条由 architecture-check 的 tenant_gate 判据承接）\n",
+			rep.TenantTableCount)
 		return 0
 	}
-	fmt.Fprintf(os.Stderr, "tenant-check: %d 处租户隔离缺口\n", len(rep.Violations))
+	fmt.Fprintf(os.Stderr, "tenant-check: %d 处租户表登记缺口\n", len(rep.Violations))
 	for _, v := range rep.Violations {
 		fmt.Fprintln(os.Stderr, "  "+v.String())
 	}

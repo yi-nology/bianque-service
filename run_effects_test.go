@@ -50,7 +50,7 @@ func TestEffectAlertLevel(t *testing.T) {
 	if dead.Type != events.KindEffectAlert || dead.Level != events.LevelError {
 		t.Fatalf("死信应为 effect_alert/error，实得 %s/%s", dead.Type, dead.Level)
 	}
-	if dead.Payload["key"] != "session:s1:final" || dead.Payload["parked"] != 2 {
+	if dead.Payload["effect_id"] != "session:s1:final" || dead.Payload["parked"] != 2 {
 		t.Fatalf("载荷必须能定位到具体那条效果: %+v", dead.Payload)
 	}
 	soft := effectAlertEvent(effects.Alert{Kind: effects.KindPush, Key: "k3",
@@ -84,7 +84,7 @@ func TestEffectAlerterWritesSystemEvent(t *testing.T) {
 	if err := json.Unmarshal(row.Payload, &p); err != nil {
 		t.Fatalf("载荷不是 JSON: %v", err)
 	}
-	if p["key"] != "session:s1:final" || p["reason"] != effects.AlertDeadLetter {
+	if p["effect_id"] != "session:s1:final" || p["reason"] != effects.AlertDeadLetter {
 		t.Fatalf("载荷必须带效果键与原因码: %+v", p)
 	}
 	if p["last_error"] != "dial tcp: refused" {
@@ -105,7 +105,7 @@ func TestEffectAlertClaimFailed(t *testing.T) {
 	if ev.Payload["reason"] != effects.AlertClaimFailed {
 		t.Fatalf("原因码必须原样进载荷: %+v", ev.Payload)
 	}
-	if k, ok := ev.Payload["key"]; !ok || k != "" {
+	if k, ok := ev.Payload["effect_id"]; !ok || k != "" {
 		t.Fatalf("认领失败无单条 key，必须是空串而不是省略: %+v", ev.Payload)
 	}
 	if ev.Payload["failures"] != 3 {
@@ -168,7 +168,7 @@ func TestEffectAlertStateWriteFailed(t *testing.T) {
 	if ev.Payload["reason"] != effects.AlertStateWriteFailed {
 		t.Fatalf("原因码必须原样进载荷: %+v", ev.Payload)
 	}
-	if ev.Payload["key"] != "session:s1:final" {
+	if ev.Payload["effect_id"] != "session:s1:final" {
 		t.Fatalf("记账写失败知道是哪条效果，key 不许丢: %+v", ev.Payload)
 	}
 }

@@ -18,7 +18,9 @@ import (
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
 	"github.com/oagentkit/textx/textutil"
 	"github.com/yi-nology/goagent-kernel/eventbus"
+	kfinalize "github.com/yi-nology/goagent-kernel/finalize"
 	"github.com/yi-nology/goagent-kernel/protocol"
+	ksteer "github.com/yi-nology/goagent-kernel/steer"
 )
 
 // 收尾面（god object 分解 · 第 8 簇：finalize 8 方法）。
@@ -47,19 +49,20 @@ func New(c Core) *Finalizer { return &Finalizer{Core: c} }
 // （不落终态回 created）/ 用户取消（cancelled 终态）/ 会话超时（timed_out 终态，先于
 // 停机分支）/ 进程停机（不落终态留给恢复循环）；其余走失败终态 + P1-2 排队重试裁决。
 func (f *Finalizer) FinalizeTaskError(ctx context.Context, db *gorm.DB, sess *model.Session, err error) (string, error) {
-	switch {
-	case context.Cause(ctx) == contract.ErrSteered && len(f.Queue().QueuedInputs(ctx, sess.SessionID)) > 0:
-		// 接管：不落终态——写环节摘要后回 created，contract.Dispatcher 认领即以接管消息开新一轮
-		//（与自动续跑同一管线；迁移只由本协程执行，无双跑窗口）。detached ctx：编排
-		// ctx 已取消，GORM 会直接中止查询。迁移零行 = 他路已接手：不再写任何东西。
-		dctx, dcancel := contract.DetachedCtx()
-		defer dcancel()
-		f.Compactor().FoldHistoryOnOverwrite(db, sess) // 接管摘要覆写 FinalReport 前折叠旧结论（批次三十六）
-		return f.FinalizeSteered(dctx, db, sess)
-	case context.Cause(ctx) == contract.ErrSteered:
+	switch act := kfinalize.Route(ctx); act {
+	case kfinalize.ActionTakeover:
+		// 接管臂：队列感知归 steer.Decide（有排队才回 created；队列已空按失败收敛不开空轮）。
+		if ksteer.Decide(len(f.Queue().QueuedInputs(ctx, sess.SessionID)) > 0) == ksteer.DecisionRequeue {
+			// 接管：不落终态——写环节摘要后回 created，contract.Dispatcher 认领即以接管消息开新一轮
+			//（与自动续跑同一管线；迁移只由本协程执行，无双跑窗口）。detached ctx：编排
+			// ctx 已取消，GORM 会直接中止查询。迁移零行 = 他路已接手：不再写任何东西。
+			dctx, dcancel := contract.DetachedCtx()
+			defer dcancel()
+			f.Compactor().FoldHistoryOnOverwrite(db, sess) // 接管摘要覆写 FinalReport 前折叠旧结论（批次三十六）
+			return f.FinalizeSteered(dctx, db, sess)
+		}
 		// 接管信号但队列已空：接管条目已被本轮消费（消息已处理过），本轮中断不再回
-		// created 开空轮——按失败收敛（输入单源化补的 queue-aware 判定）。收尾写走
-		// detached ctx（编排 ctx 已取消，GORM 会直接中止查询）。
+		// created 开空轮——按失败收敛。收尾写走 detached ctx（编排 ctx 已取消）。
 		dctx, dcancel := contract.DetachedCtx()
 		defer dcancel()
 		f.Compactor().FoldHistoryOnOverwrite(db, sess) // 失败说明覆写 FinalReport 前折叠旧结论
@@ -69,24 +72,24 @@ func (f *Finalizer) FinalizeTaskError(ctx context.Context, db *gorm.DB, sess *mo
 		f.Publisher().Pub(sess.SessionID, sess.CaseID, nil, eventbus.EventSessionFinished, "error",
 			map[string]any{"error": err.Error(), "steered": true})
 		return model.SessionFailed, err
-	case context.Cause(ctx) == contract.ErrUserCancelled:
+	case kfinalize.ActionCancelled:
 		// 用户取消：落 cancelled 终态（取消 API 已先行条件迁移，这里 0 行则尊重现终态）+ 取消报告。
 		// 终态写入必须用脱离 ctx——编排 ctx 已取消，GORM 会直接中止查询，终态写不进去。
 		f.Compactor().FoldHistoryOnOverwrite(db, sess) // 取消报告覆写 FinalReport 前折叠旧结论
 		f.FinalizeCancelled(db, sess, map[string]any{"error": err.Error()})
 		return model.SessionCancelled, ctx.Err()
-	case errors.Is(context.Cause(ctx), contract.ErrSessionDeadline):
-		// 会话级超时：timed_out 终态。必须先于「ctx.Err() != nil（进程停机）」分支——
-		// 停机语义是不落终态留给恢复循环，而超时恰恰要落终态强制收敛。
+	case kfinalize.ActionTimedOut:
+		// 会话级超时：timed_out 终态。kernel Route 已保证本条先于停机臂判定。
 		dctx, dcancel := contract.DetachedCtx()
 		defer dcancel()
 		return f.FinalizeTimedOut(dctx, db, sess, nil)
-	case ctx.Err() != nil:
+	case kfinalize.ActionShutdown:
 		// 进程停机：不落终态、不写"失败"报告——running/waiting_approval 留给
 		// RecoverInterrupted / RecoverApproved 按恢复语义收敛（恢复循环以心跳租约/
 		// 事件静默判死，批次一百三十三）。
 		return "", ctx.Err()
 	}
+	// ActionFailed：其余臂，落 failed 终态 + 排队重试裁决（以下为失败路径）。
 	f.Compactor().FoldHistoryOnOverwrite(db, sess) // 失败说明覆写 FinalReport 前折叠旧结论（重试轮保持连续性）
 	_ = repo.SetSessionFinal(ctx, db, sess.SessionID, "## 会话失败\n\n"+err.Error(), nil)
 	// P1-2 失败路径排队语义收口：RetryQueuedOnFailure 开启且预算未尽时自动以排队

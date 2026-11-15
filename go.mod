@@ -16,44 +16,44 @@ require (
 	github.com/google/uuid v1.6.0
 	github.com/gorilla/websocket v1.5.3 // 钉版清 GO-2026-6278（lark SDK 声明 v1.5.0）；批次一百四十三 QQ 通道转直接消费
 	github.com/hertz-contrib/websocket v0.0.1
-	github.com/jackc/pgx/v5 v5.11.0
+	github.com/jackc/pgx/v5 v5.13.0
 	github.com/larksuite/oapi-sdk-go/v3 v3.12.2
 	github.com/mark3labs/mcp-go v1.5.0
 	github.com/milvus-io/milvus-sdk-go/v2 v2.4.2
 	github.com/nats-io/nats.go v1.55.0
-	github.com/oagentkit/agent v0.14.9
-	github.com/oagentkit/guardx v0.24.3
-	github.com/oagentkit/llm v0.21.9
-	github.com/oagentkit/mcpkit v0.13.0
-	github.com/oagentkit/queue v0.11.2
-	github.com/oagentkit/rag v0.11.8
-	github.com/oagentkit/runtime v0.12.8
-	github.com/oagentkit/skillkit v0.10.6
-	github.com/oagentkit/textx v0.10.9
-	github.com/oagentkit/toolgate v0.17.1
-	github.com/oagentkit/tools v0.14.5
-	github.com/oekit/bootstrap v0.7.6
-	github.com/oekit/bootstrap/nacos v0.3.17
-	github.com/oekit/concurrency v0.33.0
-	github.com/oekit/gormx v0.11.13
-	github.com/oekit/hertz v0.11.4
-	github.com/oekit/kitx v0.8.0
-	github.com/oekit/logx v0.9.2
-	github.com/oekit/metrics v0.2.4
-	github.com/oekit/middleware v0.17.0
-	github.com/oekit/network v0.10.1
-	github.com/oekit/pkg v0.44.0
-	github.com/oekit/registry/nacos v0.1.12
-	github.com/oekit/timertask v0.4.0
-	github.com/oekit/timertask/redis v0.2.19
-	github.com/oekit/tracing v0.4.0
+	github.com/oagentkit/agent v0.15.0
+	github.com/oagentkit/guardx v0.26.0
+	github.com/oagentkit/llm v0.25.0
+	github.com/oagentkit/mcpkit v0.14.0
+	github.com/oagentkit/queue v0.12.0
+	github.com/oagentkit/rag v0.11.11
+	github.com/oagentkit/runtime v0.13.0
+	github.com/oagentkit/skillkit v0.10.7
+	github.com/oagentkit/textx v0.12.0
+	github.com/oagentkit/toolgate v0.17.4
+	github.com/oagentkit/tools v0.15.0
+	github.com/oekit/bootstrap v0.7.12
+	github.com/oekit/bootstrap/nacos v0.3.25
+	github.com/oekit/concurrency v0.37.0
+	github.com/oekit/gormx v0.12.1
+	github.com/oekit/hertz v0.12.3
+	github.com/oekit/kitx v0.9.4
+	github.com/oekit/logx v0.11.0
+	github.com/oekit/metrics v0.4.1
+	github.com/oekit/middleware v0.19.4
+	github.com/oekit/network v0.11.1
+	github.com/oekit/pkg v0.50.0
+	github.com/oekit/registry/nacos v0.2.0
+	github.com/oekit/timertask v0.5.5
+	github.com/oekit/timertask/redis v0.2.21
+	github.com/oekit/tracing v0.4.6
 	github.com/open-dingtalk/dingtalk-stream-sdk-go v0.9.1
 	github.com/prometheus/client_golang v1.25.0
 	github.com/prometheus/client_model v0.6.3
 	github.com/redis/go-redis/v9 v9.23.0
 	github.com/santhosh-tekuri/jsonschema/v6 v6.0.3
-	github.com/yi-nology/agent-memory v0.12.0
-	github.com/yi-nology/goagent-kernel v0.32.1
+	github.com/yi-nology/agent-memory v0.16.0
+	github.com/yi-nology/goagent-kernel v0.38.0
 	go.opentelemetry.io/otel v1.47.0
 	go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracehttp v1.47.0
 	go.opentelemetry.io/otel/sdk v1.47.0
@@ -65,7 +65,7 @@ require (
 )
 
 require (
-	filippo.io/edwards25519 v1.1.0 // indirect
+	filippo.io/edwards25519 v1.2.0 // indirect
 	github.com/KyleBanks/depth v1.2.1 // indirect
 	github.com/Masterminds/semver/v3 v3.5.0 // indirect
 	github.com/StackExchange/wmi v0.0.0-20190523213315-cbe66965904d // indirect
@@ -111,7 +111,7 @@ require (
 	github.com/deckarep/golang-set v1.7.1 // indirect
 	github.com/dgryski/go-rendezvous v0.0.0-20200823014737-9f7001d12a5f // indirect
 	github.com/dlclark/regexp2/v2 v2.13.0 // indirect
-	github.com/dop251/goja v0.0.0-20261110143652-a4433846ae5b // indirect
+	github.com/dop251/goja v0.0.0-20261110204830-f493a2b600d6 // indirect
 	github.com/dustin/go-humanize v1.1.0 // indirect
 	github.com/eino-contrib/jsonschema v1.0.3 // indirect
 	github.com/elastic/pkcs8 v1.0.0 // indirect
@@ -135,12 +135,12 @@ require (
 	github.com/go-openapi/swag/yamlutils v0.28.0 // indirect
 	github.com/go-redis/redis/v8 v8.11.5 // indirect
 	github.com/go-sourcemap/sourcemap v2.1.4+incompatible // indirect
-	github.com/go-sql-driver/mysql v1.8.1 // indirect
+	github.com/go-sql-driver/mysql v1.10.1 // indirect
 	github.com/gogo/protobuf v1.3.2 // indirect
 	github.com/golang/mock v1.6.0 // indirect
 	github.com/golang/protobuf v1.5.4 // indirect
 	github.com/google/jsonschema-go v0.4.3 // indirect
-	github.com/google/pprof v0.0.0-20261110164715-8bb1ee682bd8 // indirect
+	github.com/google/pprof v0.0.0-20261111200114-fac431ef4d26 // indirect
 	github.com/goph/emperror v0.17.2 // indirect
 	github.com/gorilla/context v1.1.2 // indirect
 	github.com/gorilla/securecookie v1.1.2 // indirect
@@ -163,7 +163,7 @@ require (
 	github.com/hertz-contrib/sessions v1.0.3 // indirect
 	github.com/jackc/pgpassfile v1.0.0 // indirect
 	github.com/jackc/pgservicefile v0.0.0-20240606120523-5a60cdf6a761 // indirect
-	github.com/jackc/puddle/v2 v2.2.2 // indirect
+	github.com/jackc/puddle/v2 v2.2.3 // indirect
 	github.com/jellydator/ttlcache/v2 v2.11.1 // indirect
 	github.com/jinzhu/inflection v1.0.0 // indirect
 	github.com/jinzhu/now v1.1.5 // indirect
@@ -181,15 +181,15 @@ require (
 	github.com/modern-go/concurrent v0.0.0-20180306012644-bacd9c7ef1dd // indirect
 	github.com/modern-go/reflect2 v1.0.2 // indirect
 	github.com/munnerz/goautoneg v0.0.0-20191010083416-a7dc8b61c822 // indirect
-	github.com/nacos-group/nacos-sdk-go/v2 v2.3.6-0.20260601044846-0e3d1d099507 // indirect
+	github.com/nacos-group/nacos-sdk-go/v2 v2.3.6 // indirect
 	github.com/nats-io/nkeys v0.4.16 // indirect
 	github.com/nats-io/nuid v1.0.1 // indirect
 	github.com/ncruces/go-strftime v1.1.0 // indirect
 	github.com/nikolalohinski/gonja v1.5.3 // indirect
-	github.com/oekit/core v0.14.2 // indirect
-	github.com/oekit/nns v0.6.0 // indirect
-	github.com/oekit/registry v0.5.14 // indirect
-	github.com/oekit/registry/nacosimpl v0.1.13 // indirect
+	github.com/oekit/core v0.15.3 // indirect
+	github.com/oekit/nns v0.9.1 // indirect
+	github.com/oekit/registry v0.6.1 // indirect
+	github.com/oekit/registry/nacosimpl v0.3.0 // indirect
 	github.com/orcaman/concurrent-map v0.0.0-20210501183033-44dafcb38ecc // indirect
 	github.com/pelletier/go-toml/v2 v2.4.3 // indirect
 	github.com/pkg/errors v0.9.1 // indirect
@@ -234,6 +234,7 @@ require (
 	go.yaml.in/yaml/v3 v3.0.5 // indirect
 	golang.org/x/arch v0.33.0 // indirect
 	golang.org/x/exp v0.0.0-20261109185158-a52e3aef5920 // indirect
+	golang.org/x/mod v0.42.0 // indirect
 	golang.org/x/net v0.61.0 // indirect
 	golang.org/x/sync v0.25.0 // indirect
 	golang.org/x/sys v0.50.0 // indirect

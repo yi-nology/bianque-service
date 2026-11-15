@@ -235,7 +235,6 @@ func TestDialogueHistoryEmptyWithoutEvents(t *testing.T) {
 	}
 }
 
-
 // TG-8 根因回归钉（2026-11-13 实弹）：新轮启动时 FoldAndClearStaleReport 已把
 // FinalReport 清位——历史组装**不得**再依赖它（旧首行守卫 `FinalReport=="" ⇒ 空` 在
 // 多轮恒真 ⇒ DialogueHistory 恒空 ⇒ MaybeTargetMigrate 的 firstTurn 恒 true ⇒

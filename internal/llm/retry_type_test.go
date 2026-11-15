@@ -19,7 +19,7 @@ import (
 	"testing"
 
 	"github.com/cloudwego/eino/schema"
-	"github.com/yi-nology/goagent-kernel/toolfail"
+	"github.com/oagentkit/guardx/toolfail"
 )
 
 // TestThrottleExhaustedTextUnchanged 限流耗尽的错误文案逐字不变。

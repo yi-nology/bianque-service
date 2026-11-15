@@ -11,7 +11,7 @@ import (
 	"testing"
 
 	"git.enjoye.top/enjoydream/bianque/internal/model"
-	"github.com/yi-nology/goagent-kernel/policy"
+	"github.com/oagentkit/toolgate/policy"
 )
 
 func TestForkEnforcesQuotaGate(t *testing.T) {

@@ -288,40 +288,15 @@ func (d *bgDeps) startAll(app *bootstrap.App) {
 			})
 		}
 	}
-	// event-tail 全局尾随（SSE 单路桥接的跨副本半边）：每秒读 id>游标的新事件回灌
-	// 会话 Hub——他副本发布的事件、本副本 pub 直投前的窗口缺口都由此 ≤1s 补达；
-	// 本副本实时帧由 pub 直投（零延迟），重复帧被 SSE 游标（ev.ID<=after）幂等吸收。
-	// SSE 连接自此不再各自轮询 DB——连接成本随活跃会话数而非开着的标签页数增长。
+	// event-tail 跨副本补灌：尾随器骨架已下沉 goagent-kernel/eventbus.Tailer
+	// （kernel#166，批次五百六十九收编）——初始化拍不读存量、读失败游标不动、
+	// append-only 幂等推进、scope:replica 不套 leader 门等纪律全在上游契约。
+	// 本仓只留存储适配（bq_event → eventbus.Event）与后台装配。
 	if d.hub != nil {
 		// scope:replica — 每副本的 SSE 补灌桥（Hub 是进程内内存结构）；套门会让非 leader 副本收不到他副本事件——制造空洞
+		tailer := eventbus.NewTailer(eventTailStore{db: d.db}, d.hub)
 		app.GoBackground("event-tail", func(ctx context.Context) {
-			var lastID uint64
-			inited := false
-			loopTicker(ctx, time.Second, func(ctx context.Context) {
-				if !inited {
-					max, err := repo.MaxEventID(ctx, d.db)
-					if err != nil {
-						d.log.Warnf("事件尾随游标初始化失败: %v", err)
-						return
-					}
-					lastID, inited = max, true
-					return
-				}
-				evs, err := repo.ListEventsGtID(ctx, d.db, lastID, 1000)
-				if err != nil {
-					return // 瞬时 DB 抖动：游标不动，下一拍补读（append-only 幂等）
-				}
-				for i := range evs {
-					e := evs[i]
-					var payload map[string]any
-					_ = json.Unmarshal(e.Payload, &payload)
-					d.hub.Publish(eventbus.Event{
-						ID: e.ID, SessionID: e.SessionID, CaseID: e.CaseID, StepID: e.StepID,
-						Type: e.Type, Level: e.Level, Payload: payload, OccurredAt: e.CreatedAt,
-					})
-					lastID = e.ID
-				}
-			})
+			tailer.Run(ctx)
 		})
 	}
 	// 实例心跳租约（批次一百三十三）：每 15s 一拍 upsert 本副本存活标记——RecoverInterrupted

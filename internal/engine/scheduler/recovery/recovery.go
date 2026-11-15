@@ -15,9 +15,10 @@ import (
 	"git.enjoye.top/enjoydream/bianque/internal/metrics"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
+	"github.com/oagentkit/toolgate/policy"
 	"github.com/yi-nology/goagent-kernel/eventbus"
-	"github.com/yi-nology/goagent-kernel/policy"
 	"github.com/yi-nology/goagent-kernel/protocol"
+	kreconcile "github.com/yi-nology/goagent-kernel/reconcile"
 )
 
 // 中断恢复（审批中断 / running 搁浅）、协作式取消、panic 就地收敛。
@@ -221,14 +222,15 @@ func (r *Recovery) RecoverInterrupted(ctx context.Context) error {
 		if !mine {
 			threshold = deadOwner
 		}
-		// 心跳租约判定（仅他副本）：live=免检；leaseDead=跳过静默检查直接回收。
+		// 心跳租约判定（仅他副本）：判据单源 = kernel reconcile.JudgeLease
+		// （kernel#165 下沉，批次五百六十九收编）——LeaseLive 免检、LeaseExpired
+		// 跳过静默检查直接回收、LeaseNoRow 回落事件静默。
 		leaseDead := false
-		if !mine && beats != nil {
-			if beat, ok := beats[sess.Owner]; ok {
-				quiet := now.Sub(beat)
-				if quiet < lease+recoverGrace {
-					continue // 心跳新鲜或租约刚过期（重启副本重打窗口内）：活编排名下免检
-				}
+		if !mine {
+			switch kreconcile.JudgeLease(beats, sess.Owner, now, lease, recoverGrace) {
+			case kreconcile.LeaseLive:
+				continue // 心跳新鲜或租约刚过期（重启副本重打窗口内）：活编排名下免检
+			case kreconcile.LeaseExpired:
 				leaseDead = true
 			}
 		}
@@ -240,7 +242,7 @@ func (r *Recovery) RecoverInterrupted(ctx context.Context) error {
 			if last.IsZero() {
 				last = sess.CreatedAt // 无事件（首个事件落库前即中断）：以创建时间锚定
 			}
-			if now.Sub(last) < threshold {
+			if !kreconcile.Stalled(last, now, threshold) {
 				continue
 			}
 		}
@@ -281,7 +283,8 @@ func (r *Recovery) RecoverBootOrphans(ctx context.Context) error {
 		return err
 	}
 	self := r.c.Deps().InstanceID
-	cutoff := r.bootedAt.Add(-r.c.Deps().RecoverBootGrace)
+	// 判据单源 = kernel reconcile.OrphanAtBoot（kernel#165 下沉，批次五百六十九收编）：
+	// 零值 boot / 负 grace 一律 false（「无法判定」不得写成「是孤儿」），边界严格小于。
 	for i := range sessions {
 		sess := &sessions[i]
 		if sess.Owner != "" && sess.Owner != self {
@@ -294,7 +297,7 @@ func (r *Recovery) RecoverBootOrphans(ctx context.Context) error {
 		if last.IsZero() {
 			last = sess.CreatedAt // 无事件（首个事件落库前即中断）：以创建时间锚定
 		}
-		if !last.Before(cutoff) {
+		if !kreconcile.OrphanAtBoot(last, r.bootedAt, r.c.Deps().RecoverBootGrace) {
 			continue
 		}
 		r.reclaimInterrupted(ctx, sess,

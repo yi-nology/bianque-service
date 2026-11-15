@@ -9,6 +9,7 @@ package terminal
 import (
 	"context"
 	"errors"
+	"github.com/oagentkit/textx/textutil"
 	"strings"
 	"testing"
 	"time"
@@ -25,12 +26,12 @@ func TestUTF8Stream跨块多字节不乱码(t *testing.T) {
 	// 故这里逐个偏移 1/2 字节各切一次，覆盖真实的「半个字符被读边界切开」。
 	full := []byte("扁鹊诊断")
 	for cut := 1; cut <= 2; cut++ {
-		var s utf8Stream
-		out := s.decode(full[:cut])
+		s := textutil.New()
+		out := s.Decode(full[:cut])
 		if strings.Contains(out, "�") {
 			t.Fatalf("切点 %d：半截字符被吐成替换符：%q", cut, out)
 		}
-		out2 := s.decode(full[cut:])
+		out2 := s.Decode(full[cut:])
 		got := out + out2
 		if got != "扁鹊诊断" {
 			t.Fatalf("切点 %d：跨块解码错误：期望 %q，实得 %q", cut, "扁鹊诊断", got)
@@ -39,12 +40,12 @@ func TestUTF8Stream跨块多字节不乱码(t *testing.T) {
 }
 
 func TestUTF8Stream逐字符喂入(t *testing.T) {
-	var s utf8Stream
+	s := textutil.New()
 	var b strings.Builder
 	for _, r := range "扁鹊诊断终端" {
 		enc := []byte(string(r))
 		for i := 0; i < len(enc); i++ {
-			b.WriteString(s.decode(enc[i : i+1]))
+			b.WriteString(s.Decode(enc[i : i+1]))
 		}
 	}
 	if b.String() != "扁鹊诊断终端" {
@@ -53,16 +54,16 @@ func TestUTF8Stream逐字符喂入(t *testing.T) {
 }
 
 func TestUTF8Stream非法字节吐替换符且不死循环(t *testing.T) {
-	var s utf8Stream
-	out := s.decode([]byte{0xff, 0xfe})
+	s := textutil.New()
+	out := s.Decode([]byte{0xff, 0xfe})
 	if !strings.Contains(out, "�") {
 		t.Fatalf("非法字节应吐替换符：%q", out)
 	}
 }
 
 func TestUTF8Stream空输入(t *testing.T) {
-	var s utf8Stream
-	if got := s.decode(nil); got != "" {
+	s := textutil.New()
+	if got := s.Decode(nil); got != "" {
 		t.Fatalf("空输入应返回空串：%q", got)
 	}
 }

@@ -42,7 +42,10 @@ func NoWaitBlocked(agent, tool, kind, param, value string) Event {
 // Payload 刻意不带效果载荷正文：那里可能是待发消息内容（本事件是观测面不是取证面）。
 func EffectAlert(kind, key, reason, level string, failures, parked int, lastError string) Event {
 	return Event{Type: KindEffectAlert, Level: level, Payload: map[string]any{
-		"kind": kind, "key": key, "reason": reason,
+		// 字段名 effect_id 而非裸 "key"（guardx#178 收编 `keys?` 后，裸 "key" 被
+		// 键名面脱敏整值打码——幂等键不是凭证，打码会让告警失去单条归因。
+		// 命名避让：键名面脱敏是保守方向，改字段名而不是放宽脱敏）。
+		"kind": kind, "effect_id": key, "reason": reason,
 		"failures": failures, "parked": parked, "last_error": lastError,
 	}}
 }

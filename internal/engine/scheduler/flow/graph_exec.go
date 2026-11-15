@@ -26,10 +26,10 @@ import (
 	"strings"
 	"time"
 
+	"github.com/oagentkit/guardx/toolfail"
 	toolgatepolicy "github.com/oagentkit/toolgate/policy"
 	ekitretry "github.com/oekit/concurrency/retry"
 	syncx "github.com/oekit/concurrency/syncx"
-	"github.com/yi-nology/goagent-kernel/toolfail"
 
 	"git.enjoye.top/enjoydream/bianque/internal/agents"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/adjudicate"

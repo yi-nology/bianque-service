@@ -35,7 +35,12 @@ func PublishEvent(db *gorm.DB, bus *eventbus.Bus, sessionID, caseID string, step
 	// {"password":"p@ssw0rd"} 的值匹配不上任何值模式 ⇒ 明文落库 + 广播）。
 	// 引擎侧出口（scheduler/publish）有这一层、审计链与 webhook 快照也有，
 	// 只有服务侧事件出口漏了 ⇒ 补齐（同参同掩码字面量，规则单源在 internal/redact）。
-	payload, _ = redact.RedactKeys(payload, "****", redact.ExactKey).(map[string]any)
+	// 键名面判定内核单源 = guardx/logredact.RedactValueOpts（guardx#176 收编，批次五百六十九）：
+	// KeyMatchExact = 收窄模式（内置词表退出），词元集仍由本仓 internal/redact 提供
+	// （事件面「精确匹配、不碰计量字段」的产品口径不变）；Mask 可配。
+	payload, _ = logredact.RedactValueOpts(payload, logredact.ValueOptions{
+		IsCredentialKey: redact.ExactKey, KeyMode: logredact.KeyMatchExact, Mask: "****",
+	}).(map[string]any)
 	// PII 价值面（批次二百七十八）：手机号/身份证价值模式打码。注意 dialogueHistory
 	// 以 user_input 事件重建历史——历史轮重建文本为打码后形态（当轮输入原文直达
 	// LLM 不经此出口，仅留存面收敛），scheduler.pub 同语义。

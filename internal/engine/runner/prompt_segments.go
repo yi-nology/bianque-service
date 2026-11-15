@@ -20,7 +20,7 @@ package runner
 import (
 	"strings"
 
-	"github.com/yi-nology/goagent-kernel/policy"
+	"github.com/oagentkit/toolgate/policy"
 )
 
 // 段落语义类别（见包注释）。

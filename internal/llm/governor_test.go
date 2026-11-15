@@ -1,7 +1,9 @@
 package llm
 
-// 并发治理单测（批次四十四）：KeyedGate 限在飞/按键隔离/ctx 排队取消；GovernorModel
-// 在飞封顶（带在飞计数的仪器化 mock）。e2e 回归由主套件覆盖（缺省 0=不限零行为差异）。
+// KeyedGate 单测（批次四十四）：限在飞/按键隔离/ctx 排队取消。
+//
+// GovernorModel 装饰器本体已收编 oagentkit/llm/wrap（llm#198，批次五百六十九），
+// 在飞封顶与派生共享契约由上游契约测试覆盖（governor_test.go 上游仓）。
 
 import (
 	"context"
@@ -9,9 +11,6 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
-
-	einomodel "github.com/cloudwego/eino/components/model"
-	"github.com/cloudwego/eino/schema"
 )
 
 func TestKeyedGateCap(t *testing.T) {
@@ -89,55 +88,5 @@ func TestUnlimitedGatePassThrough(t *testing.T) {
 			t.Fatal(err)
 		}
 		r()
-	}
-}
-
-// --- GovernorModel：在飞封顶经装饰器生效 ---
-
-// inflightMock 记录峰值在飞的模型桩（Generate 慢速 20ms）。
-type inflightMock struct {
-	inFlight, maxInFlight atomic.Int64
-}
-
-func (m *inflightMock) Generate(ctx context.Context, input []*schema.Message, opts ...einomodel.Option) (*schema.Message, error) {
-	n := m.inFlight.Add(1)
-	for {
-		old := m.maxInFlight.Load()
-		if n <= old || m.maxInFlight.CompareAndSwap(old, n) {
-			break
-		}
-	}
-	time.Sleep(20 * time.Millisecond)
-	m.inFlight.Add(-1)
-	return &schema.Message{Content: "ok"}, nil
-}
-
-func (m *inflightMock) Stream(ctx context.Context, input []*schema.Message, opts ...einomodel.Option) (*schema.StreamReader[*schema.Message], error) {
-	if _, err := m.Generate(ctx, input, opts...); err != nil {
-		return nil, err
-	}
-	return &schema.StreamReader[*schema.Message]{}, nil
-}
-
-func (m *inflightMock) WithTools(tools []*schema.ToolInfo) (einomodel.ToolCallingChatModel, error) {
-	return m, nil
-}
-
-func TestGovernorModelCapsInFlight(t *testing.T) {
-	mock := &inflightMock{}
-	sut := NewGovernorModel(mock, "m1", NewKeyedGate(2))
-	var wg sync.WaitGroup
-	for i := 0; i < 8; i++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			if _, err := sut.Generate(context.Background(), []*schema.Message{{Content: "q"}}); err != nil {
-				t.Errorf("Generate: %v", err)
-			}
-		}()
-	}
-	wg.Wait()
-	if mock.maxInFlight.Load() > 2 {
-		t.Fatalf("装饰器未限在飞: %d", mock.maxInFlight.Load())
 	}
 }

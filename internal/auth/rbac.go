@@ -26,7 +26,9 @@
 // 不得再出现裸角色比较。
 package auth
 
-import "slices"
+import (
+	gxrbac "github.com/oagentkit/guardx/rbac"
+)
 
 // RoleViewer 只读账户档（批次二百六十七新增）：可读一切其身份可见的读面，
 // 任何写操作（POST/PUT/DELETE，豁免表除外）一律 403。企业「给某组人只读」诉求档。
@@ -210,39 +212,61 @@ var writePermissions = []Permission{
 //
 // ⚠️ **单调性**：admin ⊇ user ⊇ viewer（钉测钉死）。anonymous 与 viewer **不可比**
 // （匿名有建会话能力而无读面）——这是事实，不是建模失误。
-var rolePermissions = map[string][]Permission{
-	RoleAdmin: allPermissions,
-	RoleUser: {
+// 矩阵内核单源 = oagentkit/guardx/rbac.Matrix（guardx#175 下沉，批次五百六十九收编：
+// fail-closed 查表 / 只读档由写面推导 / 规范序列化快照全在上游，且带契约测试）。
+// 本文件只保留**词表与产品语义**（Permission 类型、角色常量、匿名档写面豁免）。
+var rolePermissions = gxrbac.Matrix{
+	RoleAdmin: matrixOf(allPermissions...),
+	RoleUser: matrixOf(
 		PermPlatformRead, PermSessionWrite, PermApprovalDecide, PermCredentialWrite,
 		PermTeamManage,
 		// 控制台工作区面（批次四百五十五）：主机文件只读浏览（admin 独占的 shell 面不给）。
 		PermConsoleWorkspace,
-	},
-	RoleViewer:    {PermPlatformRead},
-	RoleAnonymous: {PermSessionWrite},
+	),
+	RoleViewer:    matrixOf(PermPlatformRead),
+	RoleAnonymous: matrixOf(PermSessionWrite),
+}
+
+// matrixOf 把类型化能力词表转成上游 Matrix 的行形态（字符串键空间）。
+func matrixOf(perms ...Permission) []string {
+	out := make([]string, len(perms))
+	for i, p := range perms {
+		out[i] = string(p)
+	}
+	return out
+}
+
+// writeFaceMap 写类能力词的集合视图（上游 ReadOnly 的入参形态；每次调用重建一次，
+// 词表是编译期常量，成本可忽略）。
+func writeFaceMap() map[string]bool {
+	m := make(map[string]bool, len(writePermissions))
+	for _, p := range writePermissions {
+		m[string(p)] = true
+	}
+	return m
 }
 
 // Can 矩阵查表（未知角色按 anonymous 收敛——roleOf 同款宁紧勿松纪律）。
+// 查表内核 = 上游 Matrix.Can（fail-closed：矩阵外没有能力）。
 func Can(role string, p Permission) bool {
-	return slices.Contains(rolePermissions[role], p)
+	return rolePermissions.Can(role, string(p))
 }
 
 // PermissionsOf 角色能力全集（观测/钉测面；返回副本防外部改写单源）。
 func PermissionsOf(role string) []Permission {
 	src := rolePermissions[role]
 	out := make([]Permission, len(src))
-	copy(out, src)
+	for i, p := range src {
+		out[i] = Permission(p)
+	}
 	return out
 }
 
 // HasWriteCapability 角色是否持有任一写类能力（只读档判定面；矩阵派生）。
+// 推导内核 = 上游 Matrix.ReadOnly 的取反（判据方向：writing face 声明决定只读，
+// nil/空写面集合 ⇒ 一律只读——fail-closed 与上游同向）。
 func HasWriteCapability(role string) bool {
-	for _, have := range rolePermissions[role] {
-		if slices.Contains(writePermissions, have) {
-			return true
-		}
-	}
-	return false
+	return !rolePermissions.ReadOnly(role, writeFaceMap())
 }
 
 // WriteBlocked 写面档位闸（矩阵派生；批次四百三十八）。
@@ -287,7 +311,9 @@ func MatrixSnapshot() map[string][]Permission {
 	out := make(map[string][]Permission, len(rolePermissions))
 	for role, perms := range rolePermissions {
 		cp := make([]Permission, len(perms))
-		copy(cp, perms)
+		for i, p := range perms {
+			cp[i] = Permission(p)
+		}
 		out[role] = cp
 	}
 	return out

@@ -20,6 +20,7 @@ import (
 
 	"git.enjoye.top/enjoydream/bianque/internal/conf"
 	agentkitllm "github.com/oagentkit/llm"
+	agentkitwrap "github.com/oagentkit/llm/wrap"
 )
 
 // MockEnv 开关：置 "1" 时全链走 mock 桩（测试/演示，不花钱）。
@@ -134,7 +135,7 @@ func BuildRoleModelRouter(ctx context.Context, base conf.LLMConfig, fast, deep, 
 		}
 		// 并发治理最内层包装（限的是真实端点在飞调用；failover 切备后备模型按自身
 		// 模型名另计额度）。
-		return NewGovernorModel(p.Model(), modelName, gate), nil
+		return agentkitwrap.NewGovernorModel(p.Model(), modelName, gate), nil
 	}
 
 	// wrapFailover 主模型 + 备份模型 failover 装饰（fallback 未配置/同名=原样返回）。
@@ -297,7 +298,7 @@ func BuildSpecChain(ctx context.Context, base conf.LLMConfig, spec RoleSpec) (ei
 		if err != nil {
 			return nil, err
 		}
-		return NewGovernorModel(p.Model(), modelName, gate), nil
+		return agentkitwrap.NewGovernorModel(p.Model(), modelName, gate), nil
 	}
 	primary, err := build(spec.Model)
 	if err != nil {

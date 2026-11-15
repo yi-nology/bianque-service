@@ -115,7 +115,7 @@ modules:
     managed: true
   - id: auth
     roots: [internal/auth]
-    requires: [ext:github.com/oekit] # 鉴权面：零内部模块依赖
+    requires: [ext:github.com/oekit, ext:github.com/oagentkit] # 鉴权面：零内部模块依赖；RBAC 矩阵内核收编 guardx/rbac（批次五百六十九）
     owner: platform
     managed: true
   - id: accesslog

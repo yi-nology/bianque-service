@@ -16,6 +16,7 @@ import (
 	"git.enjoye.top/enjoydream/bianque/internal/metrics"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
+	kdeadline "github.com/yi-nology/goagent-kernel/deadline"
 	"github.com/yi-nology/goagent-kernel/eventbus"
 	"github.com/yi-nology/goagent-kernel/protocol"
 )
@@ -35,22 +36,15 @@ func (s *Scheduler) HandleTask(ctx context.Context, sess *model.Session) (finalS
 	// 停机仍不落终态留给恢复循环。父 ctx 取消时子 ctx 的 Cause 传播父原因，协作取消
 	// 语义不受影响。shared 模式（P1-4）：自动续跑轮沿用首轮写入的 deadline_at 锚点，
 	// 锚点已过期则标记 sharedExpired，认领迁移后立即 timed_out 收敛。
-	sharedExpired := false
-	if st := s.d().SessionTimeout; st > 0 {
-		if s.d().SharedWallClock && sess.DeadlineAt != nil {
-			if remain := time.Until(*sess.DeadlineAt); remain <= 0 {
-				sharedExpired = true
-			} else {
-				var dcancel context.CancelFunc
-				ctx, dcancel = context.WithTimeoutCause(ctx, remain, ErrSessionDeadline)
-				defer dcancel()
-			}
-		} else {
-			var dcancel context.CancelFunc
-			ctx, dcancel = context.WithTimeoutCause(ctx, st, ErrSessionDeadline)
-			defer dcancel()
-		}
+	// 判定内核单源 = kernel deadline.Config.Begin（kernel#170 下沉，批次五百六十九收编）：
+	// 0=关闭直通 / shared 锚点有效沿用剩余 / 锚点过期 expired=true 不进编排 / 首轮新开一段。
+	wallClock := kdeadline.Config{Timeout: s.d().SessionTimeout, Shared: s.d().SharedWallClock}
+	var dlAnchor *kdeadline.Anchor
+	if sess.DeadlineAt != nil {
+		dlAnchor = &kdeadline.Anchor{DeadlineAt: *sess.DeadlineAt}
 	}
+	ctx, dcancelWall, sharedExpired := wallClock.Begin(ctx, dlAnchor, time.Now())
+	defer dcancelWall()
 
 	db := s.d().DB
 
@@ -110,8 +104,11 @@ func (s *Scheduler) HandleTask(ctx context.Context, sess *model.Session) (finalS
 	// 过期的续跑轮（认领排队窗口消耗完余量）立即 timed_out 收敛，不再进编排。
 	if s.d().SessionTimeout > 0 && s.d().SharedWallClock {
 		if sess.DeadlineAt == nil {
-			ddl := time.Now().Add(s.d().SessionTimeout)
-			_ = repo.SetSessionDeadline(ctx, db, sess.SessionID, &ddl)
+			// 首轮锚点落位：Persist 只在该写时写一次（0=关闭/非 shared/已有锚点都不写，
+			// 绝不刷新——总时限不因续跑轮重置；kernel#170 收编）。
+			// SaveAnchor 已把锚点写进 bq_session.deadline_at（deadlineStore 适配），
+			// 这里不再二次写库；写失败静默（与旧行为一致：下一轮会再试）。
+			_, _ = kdeadline.Persist(ctx, deadlineStore{db: db, sessionID: sess.SessionID}, wallClock, nil, time.Now())
 		} else if sharedExpired {
 			dctx, dcancel := contract.DetachedCtx()
 			defer dcancel()

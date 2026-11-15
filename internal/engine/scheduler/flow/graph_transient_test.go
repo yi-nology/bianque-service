@@ -13,8 +13,8 @@ import (
 	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	mcpsdk "github.com/mark3labs/mcp-go/mcp"
+	"github.com/oagentkit/guardx/toolfail"
 	"github.com/yi-nology/goagent-kernel/protocol"
-	"github.com/yi-nology/goagent-kernel/toolfail"
 )
 
 // ─────────────────────────────────────────────────────────────────────────────

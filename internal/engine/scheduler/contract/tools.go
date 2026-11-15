@@ -12,9 +12,9 @@ import (
 	"strings"
 	"time"
 
+	injectband "github.com/oagentkit/guardx/injectband"
 	hdelta "github.com/yi-nology/goagent-kernel/delta"
 	hdrain "github.com/yi-nology/goagent-kernel/drain"
-	"github.com/yi-nology/goagent-kernel/reminder"
 
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 )
@@ -110,7 +110,7 @@ func GuideTitles(c *GuideCard) []string {
 	return names
 }
 
-var SystemReminder = reminder.Wrap
+var SystemReminder = injectband.Wrap
 
 // pending kinds（决策链词表，宿主资产——内核不认识这些取值）。
 

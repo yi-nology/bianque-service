@@ -20,7 +20,7 @@ import (
 	"git.enjoye.top/enjoydream/bianque/internal/llm"
 	"git.enjoye.top/enjoydream/bianque/internal/mcpclient"
 	"git.enjoye.top/enjoydream/bianque/internal/skills"
-	"github.com/yi-nology/goagent-kernel/policy"
+	"github.com/oagentkit/toolgate/policy"
 	"github.com/yi-nology/goagent-kernel/protocol"
 	"github.com/yi-nology/goagent-kernel/ptc"
 

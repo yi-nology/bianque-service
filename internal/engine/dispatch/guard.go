@@ -1,7 +1,7 @@
 // Package dispatch 是 agent-harness 派发守卫的**扁鹊侧适配层**。
 //
 // 守卫机制（allow 矩阵物化 + 深度上限 + 自派发拒绝 + 环检测）已下沉 harness
-// [github.com/yi-nology/goagent-kernel/dispatch]；本包只做一件事——把扁鹊的
+// [github.com/oagentkit/agent/dispatch]；本包只做一件事——把扁鹊的
 // 专家注册表投影成 harness 的 EdgeSource 抽象，并保持既有调用面签名不变
 // （run.go 与各测试共 8 处 NewGuard(reg, maxDepth) 零改动）。
 //
@@ -11,7 +11,7 @@
 package dispatch
 
 import (
-	hdispatch "github.com/yi-nology/goagent-kernel/dispatch"
+	hdispatch "github.com/oagentkit/agent/dispatch"
 
 	"git.enjoye.top/enjoydream/bianque/internal/agents"
 )

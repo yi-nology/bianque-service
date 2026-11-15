@@ -19,8 +19,8 @@ import (
 	"git.enjoye.top/enjoydream/bianque/internal/service/common"
 	"git.enjoye.top/enjoydream/bianque/internal/service/identity"
 	"git.enjoye.top/enjoydream/bianque/internal/service/session"
+	"github.com/oagentkit/toolgate/policy"
 	"github.com/yi-nology/goagent-kernel/eventbus"
-	"github.com/yi-nology/goagent-kernel/policy"
 	"github.com/yi-nology/goagent-kernel/statemachine"
 )
 

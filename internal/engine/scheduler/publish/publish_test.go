@@ -26,9 +26,9 @@ import (
 	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
+	"github.com/oagentkit/toolgate/policy"
 	"github.com/yi-nology/goagent-kernel/eventbus"
 	"github.com/yi-nology/goagent-kernel/pii"
-	"github.com/yi-nology/goagent-kernel/policy"
 )
 
 // ── 测试替身 ────────────────────────────────────────────────────────────────

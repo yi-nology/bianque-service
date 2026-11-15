@@ -18,7 +18,7 @@ import (
 
 	"git.enjoye.top/enjoydream/bianque/internal/agents"
 	"git.enjoye.top/enjoydream/bianque/internal/mcpclient"
-	"github.com/yi-nology/goagent-kernel/policy"
+	"github.com/oagentkit/toolgate/policy"
 
 	slicex "github.com/oekit/pkg/slicex"
 	"github.com/yi-nology/goagent-kernel/ptc"

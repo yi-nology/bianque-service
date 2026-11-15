@@ -21,6 +21,7 @@ import (
 
 	"github.com/creack/pty"
 	"github.com/oagentkit/runtime/procx"
+	"github.com/oagentkit/textx/textutil"
 
 	"git.enjoye.top/enjoydream/bianque/tools/sshx"
 )
@@ -87,7 +88,7 @@ type Session struct {
 	mu       sync.Mutex
 	shell    shellConn
 	cmd      *exec.Cmd
-	dec      utf8Stream
+	dec      *textutil.Decoder
 	lastUsed time.Time
 	closed   bool
 	exitCode int
@@ -161,6 +162,7 @@ func startRemoteShell(id, host string, cols, rows int, onOutput func(string), on
 func newSession(id string, shell shellConn, cmd *exec.Cmd, onOutput func(string), onExit func(int)) *Session {
 	return &Session{
 		id:       id,
+		dec:      textutil.New(),
 		shell:    shell,
 		cmd:      cmd,
 		lastUsed: time.Now(),
@@ -179,7 +181,7 @@ func (s *Session) readLoop() {
 			chunk := make([]byte, n)
 			copy(chunk, buf[:n])
 			s.mu.Lock()
-			text := s.dec.decode(chunk)
+			text := s.dec.Decode(chunk)
 			s.mu.Unlock()
 			if text != "" && s.onOutput != nil {
 				s.onOutput(text)
@@ -191,7 +193,7 @@ func (s *Session) readLoop() {
 	}
 	// 收尾：把残余的半个字符吐出来（不滞留）。
 	s.mu.Lock()
-	tail := s.dec.flush()
+	tail := s.dec.Flush()
 	s.mu.Unlock()
 	if tail != "" && s.onOutput != nil {
 		s.onOutput(tail)

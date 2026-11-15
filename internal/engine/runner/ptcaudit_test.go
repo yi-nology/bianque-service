@@ -25,7 +25,7 @@ import (
 
 	"github.com/cloudwego/eino/components/tool"
 
-	"github.com/yi-nology/goagent-kernel/policy"
+	"github.com/oagentkit/toolgate/policy"
 )
 
 // TestPTCAuditedMarkerRoundTrip ctx 标记的读写契约。

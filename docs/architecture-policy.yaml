@@ -91,7 +91,7 @@ modules:
     managed: true
   - id: repo
     roots: [internal/repo]
-    requires: [model, conf, tenantpolicy, policyver, ext:github.com/oekit, ext:github.com/yi-nology/goagent-kernel] # policyver：会话诞生点快照授权策略版本（批次五百一十八）
+    requires: [model, conf, tenantpolicy, policyver, ext:github.com/oekit, ext:github.com/yi-nology/goagent-kernel, ext:github.com/yi-nology/gopkg] # policyver：会话诞生点快照授权策略版本（批次五百一十八）；gopkg/privacy = 数据主体导出/删除注册表骨架（批次五百七十三）
     owner: platform
     managed: true
   - id: effects

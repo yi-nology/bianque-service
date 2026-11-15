@@ -13,7 +13,6 @@ import (
 	"os"
 	"path"
 	"path/filepath"
-	"regexp"
 	"strings"
 	"time"
 
@@ -23,6 +22,7 @@ import (
 
 	ekituidgen "github.com/oekit/kitx/uidgen"
 	ekiterrors "github.com/oekit/pkg/errors"
+	"github.com/oekit/pkg/pathx"
 )
 
 // textExts 文本类扩展名（注入 LLM 的判定面，白名单制——运维主载荷日志/配置/结构化
@@ -37,8 +37,8 @@ var (
 		".j2": true, ".tf": true, ".hpp": true, ".h": true, ".c": true, ".cpp": true,
 		".java": true, ".rb": true, ".php": true, ".rs": true, ".pem": true, ".crt": true,
 	}
-	// unsafeNameRe 文件名里的路径分隔/控制字符兜底（含 Windows 盘符与 ..）。
-	unsafeNameRe = regexp.MustCompile(`[\\/]+|\.\.+|[\x00-\x1f]`)
+	// 文件名清洗内核 = oekit/pkg/pathx.SanitizeFileName（批次五百七十九）：
+	// 业务侧只保留两项产品口径——上限 200 字节（保扩展名）与空名回退词。
 )
 
 // AttachmentConfig 装配参数（run.go 从 conf 翻译，service 不上溯 conf——依赖方向红线）。
@@ -346,22 +346,16 @@ func mimeByExt(name, declared string) string {
 	}
 }
 
-// SanitizeFilename 文件名兜底清洗：取 base、剥路径/盘符/控制字符/连续点，超长截断
-// 保留扩展名；空结果回退「attachment」。
+// SanitizeFilename 文件名兜底清洗（内核=pathx.SanitizeFileName）：取 base、剥路径/
+// 凭符/控制字符/Windows 保留字符/保留设备名，超长按字节截断并保留扩展名（rune 边界
+// 安全）；空或纯符号名回退「attachment」。
+//
+// 比旧本地实现更严的正向差异：`:*?"<>|` 一并替换、CON/PRN/NUL 等设备名改形、
+// 非法 UTF-8 字节替换为 U+FFFD（输出恒为合法 UTF-8）。
 func SanitizeFilename(name string) string {
-	name = strings.TrimSpace(name)
-	if i := strings.LastIndexAny(name, `/\`); i >= 0 {
-		name = name[i+1:]
-	}
-	name = unsafeNameRe.ReplaceAllString(name, "_")
-	if name == "" || name == "_" {
-		return "attachment"
-	}
-	if len(name) > 200 {
-		ext := path.Ext(name)
-		name = name[:200-len(ext)] + ext
-	}
-	return name
+	return pathx.SanitizeFileName(name,
+		pathx.WithMaxFileNameLength(200),
+		pathx.WithFileNameFallback("attachment"))
 }
 
 // humanSize 人读体积（注入块与前端芯片同口径）。

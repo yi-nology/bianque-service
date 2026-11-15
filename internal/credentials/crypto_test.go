@@ -26,6 +26,31 @@ func TestSealOpenRoundtrip(t *testing.T) {
 	}
 }
 
+// TestLegacyCiphertextStillOpens 版本前缀是批次五百七十九加的（secretx 收编）：
+// 存量库里的无前缀密文必须继续解得开——形态同构（base64(nonce‖ct)），补 `v1:` 即通。
+func TestLegacyCiphertextStillOpens(t *testing.T) {
+	k, err := LoadMasterKey("", t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	enc, err := k.Seal("host-01", "ssh", []byte("legacy-secret"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(enc, "v1:") {
+		t.Fatalf("新密文应带版本前缀（主密钥轮换识别位）: %q", enc)
+	}
+	legacy := strings.TrimPrefix(enc, "v1:")
+	pt, err := k.Open("host-01", "ssh", legacy)
+	if err != nil || string(pt) != "legacy-secret" {
+		t.Fatalf("存量无前缀密文应可解: %v %q", err, pt)
+	}
+	// 兼容不等于放宽：旧密文的 AAD 绑定同样生效。
+	if _, err := k.Open("other", "ssh", legacy); err == nil {
+		t.Fatal("旧密文换名后不应解开")
+	}
+}
+
 func TestAADBinding(t *testing.T) { // 换名/换类型必须解不开（AAD 绑定实例身份）
 	k, _ := LoadMasterKey("", t.TempDir())
 	enc, _ := k.Seal("a", "ssh", []byte("x"))

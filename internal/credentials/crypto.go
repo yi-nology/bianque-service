@@ -4,8 +4,6 @@ package credentials
 
 import (
 	"context"
-	"crypto/aes"
-	"crypto/cipher"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
@@ -14,16 +12,36 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	ekitretry "github.com/oekit/concurrency/retry"
+	"github.com/oekit/pkg/secretx"
 )
 
 // DefaultKeyEnv 主密钥环境变量缺省名（conf credentials.master_key_env 可覆盖）。
 const DefaultKeyEnv = "BQ_CREDENTIAL_KEY"
 
 // MasterKey AES-256-GCM 主密钥。env 优先；否则读 <dataDir>/credentials.key（0600），缺则生成。
-type MasterKey struct{ b []byte }
+//
+// 信封加密内核 = oekit/pkg/secretx（批次五百七十九）：Seal 产出 **带版本前缀**的
+// `v1:<base64(nonce‖ct‖tag)>`（主密钥轮换识别位），AAD 仍绑定 `typ+"\n"+name`
+// （防换名/换类型粘贴密文）。旧存量密文是**无前缀的同构载荷**（base64(nonce‖ct)）
+// ——Open 遇无前缀时补 `v1:` 前缀解封，零迁移、不自留 AES 实现。
+type MasterKey struct {
+	b   []byte
+	box *secretx.Box
+}
+
+// newMasterKey 校验并装配加密盒（decodeKey 已保证 32 字节；此处仍 fail-fast
+// 而非静默带病启动）。
+func newMasterKey(b []byte) (*MasterKey, error) {
+	box, err := secretx.NewBox(b)
+	if err != nil {
+		return nil, fmt.Errorf("凭证加密盒装配失败: %w", err)
+	}
+	return &MasterKey{b: b, box: box}, nil
+}
 
 // LoadMasterKey envVal 非空时按 hex(64 字符)/base64(32B) 解码；否则落文件密钥。
 func LoadMasterKey(envVal, dataDir string) (*MasterKey, error) {
@@ -32,7 +50,7 @@ func LoadMasterKey(envVal, dataDir string) (*MasterKey, error) {
 		if err != nil {
 			return nil, fmt.Errorf("主密钥环境变量非法: %w", err)
 		}
-		return &MasterKey{b: b}, nil
+		return newMasterKey(b)
 	}
 	path := filepath.Join(dataDir, "credentials.key")
 	if raw, err := os.ReadFile(path); err == nil {
@@ -40,7 +58,7 @@ func LoadMasterKey(envVal, dataDir string) (*MasterKey, error) {
 		if err != nil {
 			return nil, fmt.Errorf("密钥文件 %s 非法: %w", path, err)
 		}
-		return &MasterKey{b: b}, nil
+		return newMasterKey(b)
 	}
 	b := make([]byte, 32)
 	if _, err := rand.Read(b); err != nil {
@@ -73,7 +91,7 @@ func LoadMasterKey(envVal, dataDir string) (*MasterKey, error) {
 	if cerr := f.Close(); cerr != nil {
 		return nil, cerr
 	}
-	return &MasterKey{b: b}, nil
+	return newMasterKey(b)
 }
 
 // readMasterKeyWithRetry 双副本首启败者回读：5 次 × 200ms 固定退避，任一次读到
@@ -89,7 +107,10 @@ func readMasterKeyWithRetry(path string) (*MasterKey, error) {
 		if derr != nil {
 			return derr
 		}
-		k = &MasterKey{b: key}
+		k, derr = newMasterKey(key)
+		if derr != nil {
+			return derr
+		}
 		return nil
 	})
 	if err != nil {
@@ -108,42 +129,30 @@ func decodeKey(v string) ([]byte, error) {
 	return nil, errors.New("须为 32 字节（hex 64 字符或标准 base64）")
 }
 
-// Seal 信封 = base64(nonce || ct || tag)，AAD 绑定 typ+name（防换名粘贴密文）。
+// aadOf AAD 绑定 typ+name（防换名/换类型粘贴密文）。逐字节沿用旧口径——AAD 变了，
+// 存量密文全部解不开。
+func aadOf(name, typ string) []byte { return []byte(typ + "\n" + name) }
+
+// Seal 信封 = secretx v1 形态：`v1:` + base64(nonce ‖ ct ‖ tag)，AAD 绑定 typ+name。
 func (k *MasterKey) Seal(name, typ string, plaintext []byte) (string, error) {
-	gcm, err := k.gcm()
-	if err != nil {
-		return "", err
-	}
-	nonce := make([]byte, gcm.NonceSize())
-	if _, err := rand.Read(nonce); err != nil {
-		return "", err
-	}
-	out := gcm.Seal(nonce, nonce, plaintext, []byte(typ+"\n"+name))
-	return base64.StdEncoding.EncodeToString(out), nil
+	return k.box.SealWithAAD(plaintext, aadOf(name, typ))
 }
 
 // Open 解封；AAD 不符（换名/换类型/错钥）返回错误。
+//
+// 存量兼容：旧密文是**无版本前缀**的同构载荷（base64(nonce‖ct)）——secretx 对
+// 无前缀输入报 ErrUnsupportedVersion，此时补 `v1:` 再解（载荷形态与 v1 逐字节
+// 相同，故不需要保留任何本地 AES 代码）。
 func (k *MasterKey) Open(name, typ, enc string) ([]byte, error) {
-	gcm, err := k.gcm()
-	if err != nil {
-		return nil, err
+	aad := aadOf(name, typ)
+	pt, err := k.box.OpenWithAAD(enc, aad)
+	if err == nil {
+		return pt, nil
 	}
-	raw, err := base64.StdEncoding.DecodeString(enc)
-	if err != nil {
-		return nil, err
+	if errors.Is(err, secretx.ErrUnsupportedVersion) && !strings.Contains(enc, ":") {
+		return k.box.OpenWithAAD(secretx.VersionV1+":"+enc, aad)
 	}
-	if len(raw) < gcm.NonceSize() {
-		return nil, errors.New("密文过短")
-	}
-	return gcm.Open(nil, raw[:gcm.NonceSize()], raw[gcm.NonceSize():], []byte(typ+"\n"+name))
-}
-
-func (k *MasterKey) gcm() (cipher.AEAD, error) {
-	blk, err := aes.NewCipher(k.b)
-	if err != nil {
-		return nil, err
-	}
-	return cipher.NewGCM(blk)
+	return nil, err
 }
 
 // Fingerprint 掩码指纹（mask: fingerprint 模式）：SHA256 前 12 hex。

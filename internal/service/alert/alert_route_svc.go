@@ -21,6 +21,7 @@ import (
 	"git.enjoye.top/enjoydream/bianque/internal/service/identity"
 	ekiterrors "github.com/oekit/pkg/errors"
 	"github.com/yi-nology/goagent-kernel/eventbus"
+	"github.com/yi-nology/gopkg/alertroute"
 )
 
 // AlertRouteSvc 告警路由规则服务（CRUD + seed + 匹配单源）。
@@ -69,19 +70,7 @@ func (in *AlertRouteInput) validateRoute() error {
 // routeLabelsMatch 匹配热路径的 labels 解码（坏 JSON 行按不命中处理——规则行写面已
 // 校验，防御历史脏行不炸告警主路径）。
 func routeLabelsMatch(raw string, in map[string]string) bool {
-	if strings.TrimSpace(raw) == "" {
-		return true
-	}
-	var m map[string]string
-	if err := json.Unmarshal([]byte(raw), &m); err != nil {
-		return false
-	}
-	for k, v := range m {
-		if in[k] != v {
-			return false
-		}
-	}
-	return true
+	return alertroute.RouteLabelsMatch(raw, in)
 }
 
 // Create 建路由（批次一百一十二接 Viewer：admin 任意含全局；成员须挂本队）。

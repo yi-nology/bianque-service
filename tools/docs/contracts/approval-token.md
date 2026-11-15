@@ -1,10 +1,12 @@
 # 契约：审批执行凭据（approval exec token）
 
-- 状态：批次九十四生效
-- 签发方：扁鹊主仓 `internal/service/approval_svc.go`（人批准后、派发执行前现签）
-- 校验方：bianque-tools `tools/servers/askops/approved.go`（run_approved_command/_s 工具）
-- 两仓无法互相 import：**本文件即单源**，口径漂移由双侧测试嵌入的同一组 golden
-  vector 钉死（主仓 `approval_exec_token_test.go` / tools `approved_test.go`）。
+- 状态：批次九十四生效；批次五百七十一升 **tokenx v2 载荷形态**
+- 签发方：扁鹊主仓 `internal/service/approval/approval_exec_token.go`（人批准后、派发执行前现签）
+- 校验方：`tools/servers/askops/approved.go`（run_approved_command/_s 工具）
+- 实现单源：`internal/approvaltoken`（2026-10-03 起两端共用同一个包；密码学内核
+  为 `github.com/yi-nology/gopkg/tokenx`，批次五百七十一收编）。本文件记录**线上
+  形态**，口径漂移由双侧测试嵌入的同一组 golden vector 钉死（`approvaltoken/
+  approvaltoken_test.go` 与 `internal/service/approval/approval_exec_token_test.go`）。
 
 ## 1. 密钥
 
@@ -22,16 +24,18 @@ token = b64url(payloadJSON) + "." + b64url(HMAC-SHA256(secret, b64url(payloadJSO
 - `b64url` = base64.RawURLEncoding（无填充，字符集 A-Za-z0-9-_）。
 - MAC 覆盖的是 **b64url 后的载荷字符串**（不是裸 JSON 字节），两端零歧义。
 
-`payloadJSON` 字段（Go struct 字段序即 JSON 序）：
+`payloadJSON` = claims map（**键字典序**，tokenx v2；批次五百七十一前的
+struct 字段序形态 `expires_at` 已随收编下线——凭据短时效现签现用，无跨版本
+存量面）：
 
-| 字段 | 类型 | 语义 |
+| 键 | 类型 | 语义 |
 |---|---|---|
 | `approval_id` | string | 审批单 id（bq_approval.approval_id，appr-<case>-<rand>） |
 | `case_id` | string | 关联 case（审计回联） |
 | `cmd_hash` | string | 命令集规范化哈希（见 §3） |
+| `exp` | string | unix 秒（**字符串**；tokenx 保留键，由 Sign 按 TTL 写入）；`now > exp` 拒 |
 | `host` | string | 目标主机（与工具入参 host 精确相等） |
 | `nonce` | string | 一次性随机串（crypto/rand hex；空 nonce 拒） |
-| `expires_at` | int64 | unix 秒；`expires_at <= now` 拒 |
 
 ## 3. cmd_hash 规范化口径（approve-what-you-execute）
 
@@ -48,7 +52,7 @@ digest = sha256( strings.Join(cmds', "\n") )   // hex 小写
 
 1. **主仓核销凭据**（既有 ConsumeToken）：批准行原子 CAS，先核销后派发——
    跨进程一次性的主保证。
-2. **expires_at**：短时效（缺省 10 分钟），过期拒。
+2. **exp**：短时效（缺省 10 分钟），过期拒。
 3. **nonce**：工具侧进程内一次性消费（LRU 上界 4096），同进程重放拒。
 
 ## 5. golden vector（双侧测试同源）
@@ -58,8 +62,8 @@ secret    = "bq-golden-secret"
 commands  = ["systemctl restart nginx"]
 cmd_hash  = af72e7d42dc52c5e6f1871d2a03807f14cf40683321425bf1388c7d8952928ae
 approval_id = "appr-case7-a1b2"
-payload   = {"approval_id":"appr-case7-a1b2","case_id":"case7","cmd_hash":"af72e7d42dc52c5e6f1871d2a03807f14cf40683321425bf1388c7d8952928ae","host":"web-1","nonce":"golden-nonce-1","expires_at":4102444800}
-token     = eyJhcHByb3ZhbF9pZCI6ImFwcHItY2FzZTctYTFiMiIsImNhc2VfaWQiOiJjYXNlNyIsImNtZF9oYXNoIjoiYWY3MmU3ZDQyZGM1MmM1ZTZmMTg3MWQyYTAzODA3ZjE0Y2Y0MDY4MzMyMTQyNWJmMTM4OGM3ZDg5NTI5MjhhZSIsImhvc3QiOiJ3ZWItMSIsIm5vbmNlIjoiZ29sZGVuLW5vbmNlLTEiLCJleHBpcmVzX2F0Ijo0MTAyNDQ0ODAwfQ.vOUfaIIuFTCzI7ZUUl8XJ9ASRXsw-InOC1dqp3xj-50
+payload   = {"approval_id":"appr-case7-a1b2","case_id":"case7","cmd_hash":"af72e7d42dc52c5e6f1871d2a03807f14cf40683321425bf1388c7d8952928ae","exp":"4102444800","host":"web-1","nonce":"golden-nonce-1"}
+token     = eyJhcHByb3ZhbF9pZCI6ImFwcHItY2FzZTctYTFiMiIsImNhc2VfaWQiOiJjYXNlNyIsImNtZF9oYXNoIjoiYWY3MmU3ZDQyZGM1MmM1ZTZmMTg3MWQyYTAzODA3ZjE0Y2Y0MDY4MzMyMTQyNWJmMTM4OGM3ZDg5NTI5MjhhZSIsImV4cCI6IjQxMDI0NDQ4MDAiLCJob3N0Ijoid2ViLTEiLCJub25jZSI6ImdvbGRlbi1ub25jZS0xIn0.VQ2wVOwLdnxLbrZhC_AxlCBCWh51YUsSJ31-ynFGoHM
 ```
 
 ## 6. 与只读面的关系

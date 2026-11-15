@@ -10,8 +10,6 @@ package hostdiag
 import (
 	"context"
 	"maps"
-	"os"
-	"runtime"
 	"time"
 
 	"gorm.io/gorm"
@@ -22,6 +20,7 @@ import (
 	"git.enjoye.top/enjoydream/bianque/internal/policyver"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
 	"git.enjoye.top/enjoydream/bianque/internal/service/audit"
+	"github.com/yi-nology/gopkg/diagbundle"
 )
 
 // AuditDiagnosticsExport 诊断包导出动作（审计词表）。
@@ -59,73 +58,120 @@ func (s *DiagSvc) SetConfigSummary(m map[string]any) {
 }
 
 // Bundle 组装诊断包（v 视角归因；actor 归因于调用者）。
+// Bundle 组装诊断包（v 视角归因；actor 归因于调用者）。
+//
+// 骨架（头部四件套 / 分节故障落 <name>_error / 审计链两键）= gopkg/diagbundle
+// （gopkg#17 下沉自本文件，批次五百七十一收编）：本仓只提供各分节 provider 与
+// 审计钩子——**分节内容仍是本仓的产品语义**（哪些面进包、每面报哪几个数）。
 func (s *DiagSvc) Bundle(ctx context.Context, actor string) (map[string]any, error) {
 	if s == nil || s.db == nil {
 		return map[string]any{}, nil
 	}
-	host, _ := os.Hostname()
-	out := map[string]any{
-		"generated_at": time.Now().UTC().Format(time.RFC3339),
-		"version":      s.version,
-		"hostname":     host,
-		"go_version":   runtime.Version(),
-		"config":       s.summary,
+	b := diagbundle.New(s.version, diagbundle.WithConfigSummary(s.summary))
+	if s.audit != nil {
+		b.SetAuditChain(func(ctx context.Context) (any, error) {
+			return s.audit.Verify(ctx, 0, s.audit.GenesisAnchored())
+		})
 	}
+	for _, sec := range []struct {
+		name string
+		fn   diagbundle.SectionProvider
+	}{
+		{"storage", s.storageSection},
+		{"migrations", s.migrationsSection},
+		{"health", s.healthSection},
+		{"recent_errors", s.recentErrorsSection},
+		{"sessions", s.sessionsSection},
+		{"policy", mapSection(s.policySection)},
+		{"stages", mapSection(s.stagesSection)},
+		{"admission", mapSection(s.admissionSection)},
+		{"mandate", mapSection(s.mandateSection)},
+		{"effects", mapSection(s.effectsSection)},
+	} {
+		if err := b.RegisterSection(sec.name, sec.fn); err != nil {
+			return nil, err
+		}
+	}
+	out, err := b.Build(ctx)
+	if err != nil {
+		return out, err
+	}
+	if s.audit != nil { // nil=未装配（no-op；不留痕也不炸）
+		s.audit.Record(audit.AuditEntry{Actor: actor, Action: AuditDiagnosticsExport,
+			ResourceType: "diagnostics", ResourceID: "bundle"})
+	}
+	return out, nil
+}
 
-	// 存储面：方言+关键表计数（行数量级是排障第一眼信息）。
+// mapSection 既有 map 形态分节 → SectionProvider：这些分节自带细分 error 键
+// （如 sessions.stalled_waiting_error），不把细分失败升级成整节 _error。
+func mapSection(fn func(context.Context) map[string]any) diagbundle.SectionProvider {
+	return func(ctx context.Context) (any, error) { return fn(ctx), nil }
+}
+
+// storageSection 存储面：方言+关键表计数（行数量级是排障第一眼信息）。
+func (s *DiagSvc) storageSection(ctx context.Context) (any, error) {
 	tables := map[string]any{}
-	for name, model := range map[string]any{
+	for name, mdl := range map[string]any{
 		"bq_session": &model.Session{}, "bq_event": &model.Event{}, "bq_user": &model.User{},
 		"bq_audit_log": &model.AuditLog{}, "bq_approval": &model.Approval{},
 		"bq_credential": &model.Credential{}, "bq_plugin": &model.Plugin{},
 		"bq_schema_migrations": &model.SchemaMigration{},
 	} {
 		var n int64
-		if err := s.db.WithContext(ctx).Model(model).Count(&n).Error; err == nil {
+		if err := s.db.WithContext(ctx).Model(mdl).Count(&n).Error; err == nil {
 			tables[name] = n
 		}
 	}
-	out["storage"] = map[string]any{"dialect": s.db.Name(), "tables": tables}
+	return map[string]any{"dialect": s.db.Name(), "tables": tables}, nil
+}
 
-	// 迁移账本对账视图（status 同款；孤/orphan 与不可逆态直接可见）。
-	if rows, err := repo.MigrateStatus(ctx, s.db); err == nil {
-		ms := make([]map[string]any, 0, len(rows))
-		for _, r := range rows {
-			ms = append(ms, map[string]any{
-				"version": r.Version, "name": r.Name, "applied": r.Applied,
-				"applied_at": r.AppliedAt, "irreversible": r.Irreversible,
-			})
-		}
-		out["migrations"] = ms
-	} else {
-		out["migrations_error"] = err.Error()
+// migrationsSection 迁移账本对账视图（status 同款；孤/orphan 与不可逆态直接可见）。
+func (s *DiagSvc) migrationsSection(ctx context.Context) (any, error) {
+	rows, err := repo.MigrateStatus(ctx, s.db)
+	if err != nil {
+		return nil, err
 	}
-
-	// 审计链校验（开启时）：断链/截断档直接进包，支持侧一眼定性。
-	if s.audit != nil {
-		if res, err := s.audit.Verify(ctx, 0, s.audit.GenesisAnchored()); err == nil {
-			out["audit_chain"] = res
-		} else {
-			out["audit_chain_error"] = err.Error()
-		}
+	ms := make([]map[string]any, 0, len(rows))
+	for _, r := range rows {
+		ms = append(ms, map[string]any{
+			"version": r.Version, "name": r.Name, "applied": r.Applied,
+			"applied_at": r.AppliedAt, "irreversible": r.Irreversible,
+		})
 	}
+	return ms, nil
+}
 
-	// 健康快探：db ping。
+// healthSection 健康快探：db ping。「db 不通」写进节内容而非整节 _error——
+// 它本身就是这一节要报的事实。
+func (s *DiagSvc) healthSection(ctx context.Context) (any, error) {
 	if err := s.db.WithContext(ctx).Exec("SELECT 1").Error; err != nil {
-		out["health"] = map[string]any{"db": "fail: " + err.Error()}
-	} else {
-		out["health"] = map[string]any{"db": "ok"}
+		return map[string]any{"db": "fail: " + err.Error()}, nil
 	}
+	return map[string]any{"db": "ok"}, nil
+}
 
-	// 近期错误/告警事件（截 20 条；payload 截 300 字防包体爆炸）。
+// recentErrorsSection 近期错误/告警事件（截 20 条；payload 截断防包体爆炸，
+// 截断口径单源 diagbundle.CompactEvents：300 字节 + 省略号，UTF-8 边界安全）。
+func (s *DiagSvc) recentErrorsSection(ctx context.Context) (any, error) {
 	var evs []model.Event
 	if err := s.db.WithContext(ctx).
 		Where("level IN ?", []string{"error", "warn", "warning"}).
-		Order("id DESC").Limit(20).Find(&evs).Error; err == nil {
-		out["recent_errors"] = compactEvents(evs, 300)
+		Order("id DESC").Limit(20).Find(&evs).Error; err != nil {
+		return nil, err
 	}
+	items := make([]diagbundle.Event, 0, len(evs))
+	for _, e := range evs {
+		items = append(items, diagbundle.Event{
+			ID: e.ID, SessionID: e.SessionID, Type: e.Type,
+			Level: e.Level, CreatedAt: e.CreatedAt, Payload: string(e.Payload),
+		})
+	}
+	return diagbundle.CompactEvents(items, diagbundle.DefaultMaxPayload), nil
+}
 
-	// 24h 会话统计（终态分布=排障常用面）。
+// sessionsSection 24h 会话统计（终态分布=排障常用面）+ 挂起/滞留/孤儿三面。
+func (s *DiagSvc) sessionsSection(ctx context.Context) (any, error) {
 	stats := map[string]any{}
 	var total int64
 	s.db.WithContext(ctx).Model(&model.Session{}).
@@ -160,41 +206,7 @@ func (s *DiagSvc) Bundle(ctx context.Context, actor string) (map[string]any, err
 	} else {
 		stats["orphan_steps_error"] = err.Error()
 	}
-	out["sessions"] = stats
-
-	// 授权策略面（批次五百一十八）：当前版本 + 四块摘要 + 落后会话数。
-	//
-	// 为什么进诊断包而不是新端点：它回答的是「这台机器的授权规则是哪一版、历史会话差
-	// 几代」，与版本/配置摘要/迁移账本属同一族问题（支持取证第一眼要看的东西）；单开
-	// 端点会让「策略可追」变成又一个没人打开的面。
-	out["policy"] = s.policySection(ctx)
-
-	// 在途会话的阶段分布（批次五百二十）：阶段表（internal/model/stage.go）的
-	// **第一处生产消费**——批次五百一十三只落了判定核，没有任何调用方，属典型
-	// 「声明了但没接执行体」。这一段把它接上，顺带回答排障第一问：这台机器此刻
-	// 有几个会话在等人、几个在自己跑。
-	out["stages"] = s.stagesSection(ctx)
-
-	// 入口准入台账（批次五百二十五，方案 §3.2）：最近 24h 的入站判定分布。
-	//
-	// 为什么进诊断包而不是新开端点：它回答的是「现在拦掉了什么 / 放开会接哪些活」，
-	// 与 policy / stages 同属排障第一眼；单开端点只会变成又一个没人打开的面。
-	// 数据源**只读 bq_admission**，不按当前规则重算——重算就是第二套判定。
-	out["admission"] = s.admissionSection(ctx)
-
-	// 授权快照面（批次五百二十六，方案 §3.3）：快照数 / 已吊销 / **受影响**数。
-	// 「受影响」不是「版本落后」——落后只是候选，是否失效要按快照依赖的面逐条重校验。
-	// 这一段就是方案里 policyEffects 的等价物：只报告受影响的，不做批量吊销。
-	out["mandate"] = s.mandateSection(ctx)
-
-	// 统一副作用队列面（批次五百二十八，方案 §4.2）：逐 kind 的积压/死信/连续失败。
-	// 「积压」与「连续失败」必须分开报：前者是「还有多少事没做完」，后者是「做的事
-	// 全失败了」——合成一个健康度就会丢掉这个区别，而后者才是故障。
-	out["effects"] = s.effectsSection(ctx)
-
-	s.audit.Record(audit.AuditEntry{Actor: actor, Action: AuditDiagnosticsExport,
-		ResourceType: "diagnostics", ResourceID: "bundle"})
-	return out, nil
+	return stats, nil
 }
 
 // policySection 授权策略面：当前版本 + 四块摘要 + 落后会话数。
@@ -338,22 +350,6 @@ func guardsSummary(g policyver.Guards) map[string]any {
 		"approval_separate_approver": g.ApprovalSeparateApprover,
 		"anon_daily_questions":       g.AnonDailyQuestions,
 	}
-}
-
-// compactEvents 事件瘦身（type/level/created_at+payload 截断字符串）。
-func compactEvents(evs []model.Event, maxPayload int) []map[string]any {
-	out := make([]map[string]any, 0, len(evs))
-	for _, e := range evs {
-		p := string(e.Payload)
-		if len(p) > maxPayload {
-			p = p[:maxPayload] + "…"
-		}
-		out = append(out, map[string]any{
-			"id": e.ID, "session_id": e.SessionID, "type": e.Type,
-			"level": e.Level, "created_at": e.CreatedAt, "payload": p,
-		})
-	}
-	return out
 }
 
 // mandateSection 授权快照面（批次五百二十六，方案 §3.3）：快照数 / 已吊销 / 受影响数。

@@ -1,161 +1,68 @@
 package openaicompat
 
+// 本包自留的判据面（协议内核已在 gopkg/openaicompat）：①鉴权闸（无凭据 401 /
+// 凭据正确才进协议层）；②宿主缝的行→事件转换；③地址缺省。协议翻译与流式投影
+// 的值判据归上游（它自带单测），这里不复制第二份。
+
 import (
 	"encoding/json"
+	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/glebarez/sqlite"
+	"gorm.io/gorm"
+	"gorm.io/gorm/logger"
+
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"github.com/yi-nology/goagent-kernel/eventbus"
 )
 
-func TestContentText(t *testing.T) {
-	if got := contentText(json.RawMessage(`"hello"`)); got != "hello" {
-		t.Fatalf("string 形态: %q", got)
-	}
-	parts := `[{"type":"text","text":"a"},{"type":"image_url","image_url":{"url":"x"}},{"type":"text","text":"b"}]`
-	if got := contentText(json.RawMessage(parts)); got != "ab" {
-		t.Fatalf("parts 形态只取 text: %q", got)
-	}
-	if got := contentText(json.RawMessage(`{"unexpected":1}`)); got != "" {
-		t.Fatalf("未知形态应空串: %q", got)
-	}
-}
-
-func TestSplitMessages(t *testing.T) {
-	msgs := []chatMessage{
-		{Role: "system", Content: json.RawMessage(`"你是运维专家"`)},
-		{Role: "user", Content: json.RawMessage(`"磁盘满了"`)},
-		{Role: "assistant", Content: json.RawMessage(`"已定位到 /var"`)},
-		{Role: "user", Content: json.RawMessage(`"怎么清理"`)},
-	}
-	input, custom := splitMessages(msgs)
-	if input != "怎么清理" {
-		t.Fatalf("末条 user 应为输入: %q", input)
-	}
-	if !strings.Contains(custom, "system: 你是运维专家") || !strings.Contains(custom, "user: 磁盘满了") ||
-		!strings.Contains(custom, "assistant: 已定位到 /var") {
-		t.Fatalf("前文应入会话设定: %q", custom)
-	}
-	if strings.Contains(custom, "怎么清理") {
-		t.Fatalf("输入不应重复入会话设定: %q", custom)
-	}
-}
-
-func TestSplitMessagesNoUser(t *testing.T) {
-	in, _ := splitMessages([]chatMessage{{Role: "assistant", Content: json.RawMessage(`"孤本"`)}})
-	if in != "孤本" {
-		t.Fatalf("无 user 时末条兜底: %q", in)
-	}
-}
-
-// TestProjectorSequence 全事件序投影（钉测面）：reasoning→思考字段、text/report→正文、
-// usage 累计到末帧、turn_ended 才收口。
-func TestProjectorSequence(t *testing.T) {
-	p := NewProjector("chatcmpl-sess-1", "gpt-4o", 1700000000)
-	if p.Done() || p.ContentEmitted() {
-		t.Fatal("初始态应无收口无正文")
-	}
-	ev := func(typ string, payload map[string]any) eventbus.Event {
-		return eventbus.Event{Type: typ, Payload: payload}
-	}
-	frames := p.Project(ev(eventbus.EventReasoningDelta, map[string]any{"text": "思考"}))
-	if len(frames) != 1 || frames[0].Choices[0].Delta.ReasoningContent != "思考" ||
-		frames[0].Choices[0].Delta.Content != "" {
-		t.Fatalf("reasoning 应走思考字段: %+v", frames)
-	}
-	frames = p.Project(ev(eventbus.EventTextDelta, map[string]any{"text": "中间答复"}))
-	if len(frames) != 1 || frames[0].Choices[0].Delta.Content != "中间答复" {
-		t.Fatalf("text 应走正文字段: %+v", frames)
-	}
-	if !p.ContentEmitted() {
-		t.Fatal("正文帧后 ContentEmitted 应真")
-	}
-	// usage 只累计不外发（float64 形态=JSON 反序列化常态）。
-	if frames = p.Project(ev(eventbus.EventLLMUsage, map[string]any{
-		"prompt_tokens": float64(10), "completion_tokens": float64(5), "total_tokens": float64(15)})); frames != nil {
-		t.Fatalf("usage 不应逐次外发: %+v", frames)
-	}
-	if frames = p.Project(ev(eventbus.EventReportDelta, map[string]any{"text": "终报正文"})); len(frames) != 1 {
-		t.Fatalf("report 应走正文: %+v", frames)
-	}
-	if p.Done() {
-		t.Fatal("turn 未关不应 Done")
-	}
-	p.Project(ev(eventbus.EventTurnEnded, map[string]any{"status": model.SessionSucceeded, "closed_by": "loop"}))
-	if !p.Done() || p.Status() != model.SessionSucceeded {
-		t.Fatalf("turn_ended 后应收口: done=%v status=%q", p.Done(), p.Status())
-	}
-	final := p.Finish()
-	if final.Choices[0].FinishReason != "stop" {
-		t.Fatalf("收口帧 finish_reason: %+v", final.Choices[0])
-	}
-	if final.Usage == nil || final.Usage.PromptTokens != 10 || final.Usage.CompletionTokens != 5 ||
-		final.Usage.TotalTokens != 15 {
-		t.Fatalf("末帧 usage 应为累计值: %+v", final.Usage)
-	}
-	if final.Object != "chat.completion.chunk" || final.ID != "chatcmpl-sess-1" || final.Model != "gpt-4o" {
-		t.Fatalf("帧头三元组: %+v", final)
-	}
-}
-
-func TestProjectorIgnoresNoise(t *testing.T) {
-	p := NewProjector("chatcmpl-x", "m", 1)
-	if frames := p.Project(eventbus.Event{Type: eventbus.EventToolCall,
-		Payload: map[string]any{"tool": "run_analyzers"}}); frames != nil {
-		t.Fatalf("tool_call 应忽略: %+v", frames)
-	}
-	if frames := p.Project(eventbus.Event{Type: eventbus.EventTextDelta,
-		Payload: map[string]any{"text": ""}}); frames != nil {
-		t.Fatalf("空正文应忽略: %+v", frames)
-	}
-	if p.ContentEmitted() {
-		t.Fatal("噪音不置正文标记")
-	}
-}
-
-// TestAuthorized 恒时 Bearer 闸（mcpserver 同口径）：空 token 恒拒、错 token 拒、对 token 过。
-func TestAuthorized(t *testing.T) {
+// TestHandlerAuthGate 恒时 Bearer 闸（mcpserver 同口径）：无/错凭据 401、对凭据
+// 才进协议层（非法 JSON 400 而非 401，两码区分闸与协议层）、空 token 恒拒。
+func TestHandlerAuthGate(t *testing.T) {
 	s := New(nil, nil, nil, Config{Token: "sk-secret"})
-	req := httptest.NewRequest("POST", "/v1/chat/completions", nil)
-	if s.authorized(req) {
-		t.Fatal("无头应拒")
+	post := func(auth, body string) int {
+		req := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(body))
+		if auth != "" {
+			req.Header.Set("Authorization", auth)
+		}
+		rec := httptest.NewRecorder()
+		s.Handler().ServeHTTP(rec, req)
+		return rec.Code
 	}
-	req.Header.Set("Authorization", "Bearer wrong")
-	if s.authorized(req) {
-		t.Fatal("错 token 应拒")
+	if code := post("", "{}"); code != http.StatusUnauthorized {
+		t.Fatalf("无凭据应 401: %d", code)
 	}
-	req.Header.Set("Authorization", "Bearer sk-secret")
-	if !s.authorized(req) {
-		t.Fatal("对 token 应过")
+	if code := post("Bearer wrong", "{}"); code != http.StatusUnauthorized {
+		t.Fatalf("错 token 应 401: %d", code)
+	}
+	if code := post("Bearer sk-secret", "not-json"); code != http.StatusBadRequest {
+		t.Fatalf("对 token 应过闸（进入协议层 → 400）: %d", code)
 	}
 	// 空 token（防御态）：恒拒。
 	s2 := New(nil, nil, nil, Config{})
+	req := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader("{}"))
 	req.Header.Set("Authorization", "Bearer whatever")
-	if s2.authorized(req) {
-		t.Fatal("空 token 配置应恒拒")
-	}
-}
-
-// TestHandlerUnauthorized 端点层 401（Handler 闸先于业务）。
-func TestHandlerUnauthorized(t *testing.T) {
-	s := New(nil, nil, nil, Config{Token: "sk-secret"})
 	rec := httptest.NewRecorder()
-	s.Handler().ServeHTTP(rec, httptest.NewRequest("POST", "/v1/chat/completions", strings.NewReader("{}")))
-	if rec.Code != 401 {
-		t.Fatalf("无凭据应 401: %d", rec.Code)
+	s2.Handler().ServeHTTP(rec, req)
+	if rec.Code != http.StatusUnauthorized {
+		t.Fatalf("空 token 配置应恒拒: %d", rec.Code)
 	}
 }
 
-// TestToBusEvent 回放转换（payload JSON 反序列化）。
-func TestToBusEvent(t *testing.T) {
+// TestToUpstreamEvent 回放转换（payload JSON 反序列化；坏载荷跳过）。
+func TestToUpstreamEvent(t *testing.T) {
 	row := model.Event{ID: 7, SessionID: "sess-1", Type: eventbus.EventTextDelta,
 		Payload: json.RawMessage(`{"text":"hi","seq":1}`), CreatedAt: time.Now()}
-	ev, err := toBusEvent(row)
-	if err != nil || ev.ID != 7 || payloadText(ev.Payload, "text") != "hi" {
-		t.Fatalf("转换失败: %+v %v", ev, err)
+	ev, ok := toUpstreamEvent(row)
+	if !ok || ev.ID != 7 || ev.Type != eventbus.EventTextDelta || ev.Payload["text"] != "hi" {
+		t.Fatalf("转换失败: %+v ok=%v", ev, ok)
+	}
+	if _, ok := toUpstreamEvent(model.Event{Payload: json.RawMessage(`{bad`)}); ok {
+		t.Fatal("坏载荷应跳过")
 	}
 }
 
@@ -165,5 +72,40 @@ func TestAddrOrDefault(t *testing.T) {
 	}
 	if got := (Config{Addr: "127.0.0.1:9999"}).AddrOrDefault(); got != "127.0.0.1:9999" {
 		t.Fatalf("自定义地址: %s", got)
+	}
+}
+
+// dbEventSource 桥 goroutine 的退订契约：内核 eventbus.Hub 的 unsub 不 close 通道，
+// 桥必须自持 done——否则客户端断开后桥永久阻塞在发送上，每条流泄漏一个 goroutine
+// （与 internal/extapi SSE 桥同一纪律，批次五百七十实弹）。
+func TestDBEventSourceUnsubStopsBridge(t *testing.T) {
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{Logger: logger.Discard})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.AutoMigrate(&model.Event{}); err != nil {
+		t.Fatal(err)
+	}
+	hub := eventbus.NewHub()
+	src := &dbEventSource{hub: hub, db: db}
+	out, unsub := src.Subscribe("sess-bridge")
+
+	// 灌满 out（256 缓冲）后不再读：桥停在发送上，正是「客户端已断开」的形态。
+	for i := 0; i < 300; i++ {
+		hub.Publish(eventbus.Event{ID: uint64(i + 1), SessionID: "sess-bridge",
+			Type: eventbus.EventTextDelta, Payload: map[string]any{"text": "x"}})
+	}
+	unsub()
+
+	deadline := time.After(2 * time.Second)
+	for {
+		select {
+		case _, ok := <-out:
+			if !ok {
+				return // 桥已退出并关闭 out：契约成立
+			}
+		case <-deadline:
+			t.Fatal("退订后桥 goroutine 未退出（out 未关闭）⇒ 每条流泄漏一个 goroutine")
+		}
 	}
 }

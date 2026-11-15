@@ -5,14 +5,17 @@ import (
 	"time"
 )
 
-// golden vector：与 bianque-tools/docs/contracts/approval-token.md 及 tools 侧
+// golden vector：与 tools/docs/contracts/approval-token.md 及 tools 侧
 // approved_test.go 三源同构——token 口径漂移在双侧测试运行期暴露。
+//
+// 形态 = tokenx v2（批次五百七十一收编 gopkg/tokenx）：claims map 字典序，
+// 时效键是保留键 `exp`（unix 秒字符串）。
 const (
 	goldenSecret   = "bq-golden-secret"
 	goldenCmd      = "systemctl restart nginx"
 	goldenCmdHash  = "af72e7d42dc52c5e6f1871d2a03807f14cf40683321425bf1388c7d8952928ae"
 	goldenApproval = "appr-case7-a1b2"
-	goldenToken    = "eyJhcHByb3ZhbF9pZCI6ImFwcHItY2FzZTctYTFiMiIsImNhc2VfaWQiOiJjYXNlNyIsImNtZF9oYXNoIjoiYWY3MmU3ZDQyZGM1MmM1ZTZmMTg3MWQyYTAzODA3ZjE0Y2Y0MDY4MzMyMTQyNWJmMTM4OGM3ZDg5NTI5MjhhZSIsImhvc3QiOiJ3ZWItMSIsIm5vbmNlIjoiZ29sZGVuLW5vbmNlLTEiLCJleHBpcmVzX2F0Ijo0MTAyNDQ0ODAwfQ.vOUfaIIuFTCzI7ZUUl8XJ9ASRXsw-InOC1dqp3xj-50"
+	goldenToken    = "eyJhcHByb3ZhbF9pZCI6ImFwcHItY2FzZTctYTFiMiIsImNhc2VfaWQiOiJjYXNlNyIsImNtZF9oYXNoIjoiYWY3MmU3ZDQyZGM1MmM1ZTZmMTg3MWQyYTAzODA3ZjE0Y2Y0MDY4MzMyMTQyNWJmMTM4OGM3ZDg5NTI5MjhhZSIsImV4cCI6IjQxMDI0NDQ4MDAiLCJob3N0Ijoid2ViLTEiLCJub25jZSI6ImdvbGRlbi1ub25jZS0xIn0.VQ2wVOwLdnxLbrZhC_AxlCBCWh51YUsSJ31-ynFGoHM"
 )
 
 func TestCanonicalCmdHashGolden(t *testing.T) {

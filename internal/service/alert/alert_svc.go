@@ -32,6 +32,7 @@ import (
 	"git.enjoye.top/enjoydream/bianque/internal/service/session"
 	"github.com/yi-nology/goagent-kernel/eventbus"
 	"github.com/yi-nology/goagent-kernel/pii"
+	"github.com/yi-nology/gopkg/alertroute"
 )
 
 // alertHostRe 与 session_svc.HostRe 同字符集（超集校验失败回落 localhost——告警
@@ -124,19 +125,21 @@ func (s *AlertSvc) Webhook(ctx context.Context, in AlertInput) (*AlertWebhookRes
 	if !s.Enabled() {
 		return nil, ekiterrors.NewForbiddenError("告警 webhook 未启用（需配置 alert.webhook_token）")
 	}
-	in.Fingerprint = strings.TrimSpace(in.Fingerprint)
-	if in.Fingerprint == "" {
+	// 幂等锚点归一（实现单源 gopkg/alertroute，gopkg#9；批次五百七十一收编）：
+	// fingerprint 去空白后必填、starts_at 去空白后空值补 now（非空原样——它是精确
+	// 比对的幂等锚点，重格式化会让发送侧重投的值对不上库内行）。
+	fp, ferr := alertroute.NormalizeFingerprint(in.Fingerprint)
+	if ferr != nil {
 		return nil, ekiterrors.NewBadRequestError("fingerprint 必填（幂等锚点）")
 	}
+	in.Fingerprint = fp
 	if in.Source == "" {
 		in.Source = "unknown"
 	}
 	if in.Severity == "" {
 		in.Severity = "warning"
 	}
-	if in.StartsAt == "" {
-		in.StartsAt = time.Now().UTC().Format(time.RFC3339)
-	}
+	in.StartsAt = alertroute.NormalizeStartsAt(in.StartsAt, time.Now())
 	// 回推地址出站守卫（SSRF）：scheme 白名单 + 拒回环/链路本地（云元数据）；私网放行
 	//（内网 IM/内部回推是合法场景）。无守卫时持有 webhook_token 的告警源可让平台向
 	// 任意内网/元数据地址 POST 终态摘要。

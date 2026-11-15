@@ -154,9 +154,9 @@ modules:
     managed: true
   - id: approvaltoken
     roots: [internal/approvaltoken]
-    # 审批令牌面：纯叶子层。ext:github.com/oekit = oekit/pkg/encoding
-    # （sha256 hex 口径单源——批次三百六十四改接，此前自造三行 sha256+hex）。
-    requires: [ext:github.com/oekit]
+    # 审批令牌面：纯叶子层。密码学内核 = gopkg/tokenx（批次五百七十一收编；
+    # 此前是 oekit/pkg/encoding 的 sha256 hex + 自造 HMAC 段）。
+    requires: [ext:github.com/yi-nology/gopkg]
     owner: platform
     managed: true
   - id: leader
@@ -173,12 +173,12 @@ modules:
     notes: engine 不得依赖 service（测试文件反向导入豁免，Go 外部测试包语义）；executors/runner/scheduler/dispatch 是 engine 的子模块，内部互引允许
   - id: service
     roots: [internal/service]
-    requires: [model, repo, memstore, conf, agents, engine, llm, credentials, auth, accesslog, mcpclient, metrics, im, approvaltoken, skills, egress, redact, dialect, kbgroup, policyver, admission, intake, mandate, effects, ext:github.com/oagentkit, ext:github.com/oekit, ext:github.com/yi-nology/goagent-kernel]
+    requires: [model, repo, memstore, conf, agents, engine, llm, credentials, auth, accesslog, mcpclient, metrics, im, approvaltoken, skills, egress, redact, dialect, kbgroup, policyver, admission, intake, mandate, effects, ext:github.com/oagentkit, ext:github.com/oekit, ext:github.com/yi-nology/goagent-kernel, ext:github.com/yi-nology/gopkg]
     owner: platform
     managed: true
   - id: kbgroup
     roots: [internal/kbgroup]
-    requires: [] # 知识组键单源（批次二百二十七）：纯 stdlib 叶子层，根包飞轮饱和去重与 cmd/bq-kbclean --dedupe 共用键语义
+    requires: [ext:github.com/yi-nology/gopkg] # 知识组键单源（批次二百二十七）：根包飞轮饱和去重与 cmd/bq-kbclean --dedupe 共用键语义；实现已收编 gopkg/kbgroup（批次五百七十一，本包变门面）
     owner: platform
     managed: true
   - id: redact
@@ -251,8 +251,8 @@ modules:
     managed: true
   - id: openaicompat
     roots: [internal/openaicompat]
-    requires: [model, service, conf, repo, ext:github.com/yi-nology/goagent-kernel] # OpenAI 兼容 chat/completions 形态（批次二百八十二）：
-    owner: platform                  # 事件→chunk 投影（project.go 纯函数件）+会话映射收口在 service；缺省硬关+token 认证
+    requires: [model, service, conf, repo, ext:github.com/yi-nology/goagent-kernel, ext:github.com/yi-nology/gopkg] # OpenAI 兼容 chat/completions 形态（批次二百八十二）：
+    owner: platform                  # 协议面（投影/SSE/鉴权/等待）在 gopkg/openaicompat（批次五百七十一收编），本包只剩会话/事件两处宿主缝；缺省硬关+token 认证
     managed: true                    # （mcpserver 同治理口径）；不得上溯 engine/llm/agents（装配仅 run.go/run_http.go）
   - id: markettool
     roots: [internal/markettool]

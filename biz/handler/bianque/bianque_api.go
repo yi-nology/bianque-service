@@ -70,6 +70,7 @@ import (
 	"git.enjoye.top/enjoydream/bianque/internal/service"
 	"github.com/yi-nology/goagent-kernel/eventbus"
 	"github.com/yi-nology/goagent-kernel/spill"
+	"github.com/yi-nology/gopkg/eventsrc"
 )
 
 // 方法体填肉约定：hz update 只增量追加新方法，不覆盖以下已有方法体。
@@ -3371,9 +3372,15 @@ func IngestWebhook(ctx context.Context, c *app.RequestContext) {
 		mw.Fail(ctx, c, ekiterrors.NewBadRequestError("载荷超过上限 512KB"))
 		return
 	}
+	// 签名头双认（批次五百七十六）：canonical = X-Webhook-Signature（eventsrc 词表），
+	// 旧头 X-Bianque-Signature 继续接受——存量发送方无需改。
+	sig := string(c.GetHeader(string(eventsrc.HeaderSignature)))
+	if sig == "" {
+		sig = string(c.GetHeader("X-Bianque-Signature"))
+	}
 	res, err := deps.Webhooks.Ingest(ctx, req.Source,
 		string(c.GetHeader("Authorization")), string(c.GetHeader("X-Webhook-Token")),
-		string(c.GetHeader("X-Bianque-Signature")), body)
+		sig, body)
 	if err != nil {
 		mw.Fail(ctx, c, err)
 		return

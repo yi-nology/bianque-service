@@ -5,97 +5,81 @@
 // 治理链零旁路：审批/执行策略与告警同语义）。每步留痕 bq_webhook_event（管理面
 // 「最近触发」+拒绝原因溯源）。告警 webhook（alert_svc：幂等+风暴合并+链路由领域
 // 语义）保持独立并存——本平面是泛化新面不是替代（A2 段守门）。
+//
+// ⭐ 五段管道（鉴权/限频/载荷形态/过滤/模板/留痕/快照）= github.com/yi-nology/gopkg/
+// eventsrc（gopkg#14 下沉自本文件，批次五百七十六收编）。本包只留**产品面**：
+//   - 源 CRUD（Viewer/团队守卫 + 产品字段 entry/expert/host/cluster/sink/team）；
+//   - Sink（第五段去向）：sink=memory → 事实卡候选；否则建会话（机器身份）并随源落团；
+//   - 留痕快照 = 本地三层脱敏（值模式 + 键名面 LooseKey + PII；见 payloadSnap 注释）——
+//     上游 WithSnapshot 注入点，**不换**成上游默认快照（它没有键名面与 PII 层）；
+//   - 错误信封：上游 RejectError → 本仓 ekierrors（状态码/文案与历史一致）。
+//
+// 兼容口径：签名头**新旧双认**——canonical 已是 `X-Webhook-Signature`（上游词表），
+// 旧 `X-Bianque-Signature` 继续接受（handler 先读新头再回落旧头）。
 package webhook
 
 import (
 	"context"
-	"crypto/hmac"
-	"crypto/sha256"
-	"crypto/subtle"
-	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"net/http"
 	"regexp"
-	"strconv"
 	"strings"
 	"time"
+
+	"github.com/oagentkit/guardx/logredact"
+	ekiterrors "github.com/oekit/pkg/errors"
+	"github.com/yi-nology/goagent-kernel/pii"
+	"github.com/yi-nology/gopkg/eventsrc"
+	"gorm.io/gorm"
 
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/redact"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
-	"github.com/oagentkit/guardx/logredact"
-	"github.com/oekit/concurrency/ratelimit"
-	ekituidgen "github.com/oekit/kitx/uidgen"
-	"github.com/yi-nology/goagent-kernel/pii"
-	"gorm.io/gorm"
-
 	"git.enjoye.top/enjoydream/bianque/internal/service/common"
 	"git.enjoye.top/enjoydream/bianque/internal/service/content"
 	"git.enjoye.top/enjoydream/bianque/internal/service/identity"
 	"git.enjoye.top/enjoydream/bianque/internal/service/session"
-	ekiterrors "github.com/oekit/pkg/errors"
 )
 
-// 源名 slug 与载荷体量口径。
-var webhookNameRe = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{1,63}$`)
+// 源名 slug（上游同口径：小写字母数字连字符，3-64 位，字母或数字开头）。
+var webhookNameRe = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{2,63}$`)
 
 const (
 	// WebhookBodyMaxBytes 请求体上限（防大载荷打爆内存；截断即拒，不静默剪）。
-	WebhookBodyMaxBytes = 512 * 1024
+	WebhookBodyMaxBytes = eventsrc.MaxBodyBytes
 	// webhookPayloadCap 留痕载荷快照上限。
-	webhookPayloadCap = 2000
-	// webhookInputCap 渲染后会话输入上限（对齐 session.MaxInputLen 语义，模板膨胀在此收口）。
-	webhookInputCap = 16000
-	// webhookEventsRetentionDays 留痕保留窗口（启动清扫）。
+	webhookPayloadCap = eventsrc.PayloadCap
+	// webhookInputCap 渲染后会话输入上限（模板膨胀在上游 RenderTemplate 内收口）。
+	webhookInputCap = eventsrc.InputCap
+	// webhookEventsRetentionDays 留痕保留窗口（启动清扫；产品留存策略，上游默认同值）。
 	webhookEventsRetentionDays = 7
 )
 
-// WebhookFilter 过滤条目（Filters 列 JSON 数组元素）：payload 按 path 取值做确定性
-// 匹配，全部条目命中才放行（AND）。op ∈ eq|ne|contains|exists|regex。
-type WebhookFilter struct {
-	Path  string `json:"path"`
-	Op    string `json:"op"`
-	Value string `json:"value,omitempty"`
-}
+// WebhookFilter 过滤条目（= eventsrc.Filter）：payload 按 path 取值做确定性匹配，
+// 全部条目命中才放行（AND）。op ∈ eq|ne|contains|exists|regex。
+type WebhookFilter = eventsrc.Filter
 
-// WebhookFilterBuilders op→判定策略表（此前词表 map 与 FilterHit switch 两处各持一半，
-// 2026-10-04 收口为注册表）：has 门槛由各算子自表（取值缺失时仅 exists 与 ne 可命中）；
-// 校验侧合法值 WebhookFilterOps 由本表键派生——新增算子只加一行，校验与执行永不分叉。
-var WebhookFilterBuilders = map[string]func(f WebhookFilter, v any, has bool) bool{
-	"exists": func(f WebhookFilter, _ any, has bool) bool { return has == (f.Value == "true" || f.Value == "") },
-	"ne":     func(f WebhookFilter, v any, has bool) bool { return has && stringify(v) != f.Value },
-	"eq":     func(f WebhookFilter, v any, has bool) bool { return has && stringify(v) == f.Value },
-	"contains": func(f WebhookFilter, v any, has bool) bool {
-		return has && strings.Contains(stringify(v), f.Value)
-	},
-	"regex": func(f WebhookFilter, v any, has bool) bool {
-		if !has {
-			return false
-		}
-		re, err := regexp.Compile(f.Value)
-		return err == nil && re.MatchString(stringify(v))
-	},
-}
+// WebhookFilterBuilders op→判定策略表（= eventsrc.FilterBuilders，实现单源）。
+var WebhookFilterBuilders = eventsrc.FilterBuilders
 
-// WebhookFilterOps 合法算子词表（由策略表键派生）。
-var WebhookFilterOps = func() map[string]bool {
-	ops := make(map[string]bool, len(WebhookFilterBuilders))
-	for op := range WebhookFilterBuilders {
-		ops[op] = true
-	}
-	return ops
-}()
+// WebhookFilterOps 合法算子词表（= eventsrc.FilterOps，由策略表键派生）。
+var WebhookFilterOps = eventsrc.FilterOps
 
-// 拒绝原因（bq_webhook_event.reason；留痕可溯源）。
+// FilterHit 单条目判定（实现单源 eventsrc.FilterHit）。
+func FilterHit(f WebhookFilter, v any, has bool) bool { return eventsrc.FilterHit(f, v, has) }
+
+// 拒绝原因（bq_webhook_event.reason；与上游词表同值，no_anchor 为本地扩展）。
 const (
-	whRejUnknownSource = "unknown_source"
-	whRejDisabled      = "disabled"
-	whRejBadToken      = "bad_token"
-	whRejBadSignature  = "bad_signature"
-	whRejRateLimited   = "rate_limited"
-	whRejBadPayload    = "bad_payload"
-	whRejFiltered      = "filtered"
-	whRejError         = "error"
+	whRejUnknownSource = eventsrc.ReasonUnknownSource
+	whRejDisabled      = eventsrc.ReasonDisabled
+	whRejBadToken      = eventsrc.ReasonBadToken
+	whRejBadSignature  = eventsrc.ReasonBadSignature
+	whRejRateLimited   = eventsrc.ReasonRateLimited
+	whRejBadPayload    = eventsrc.ReasonBadPayload
+	whRejFiltered      = eventsrc.ReasonFiltered
+	whRejError         = eventsrc.ReasonError
 	whRejNoAnchor      = "no_anchor" // sink=memory 但源未配 host/cluster 锚点（批次九十一）
 )
 
@@ -107,27 +91,24 @@ type WebhookSvc struct {
 	sessions *session.SessionSvc
 	memory   *content.MemorySvc // sink=memory 沉淀面（SetMemory 注入；nil 时该类源报 error 留痕）
 	teams    *identity.TeamSvc  // 团队域（批次一百一十二入口平面团队化收官；可 nil=退化 global 语义)
-	// rl 每源滑动窗口（批次四百七十九收编 KeyedLimiterOf：原手搓 map+mutex 无空闲
-	// 回收——停用源死窗常驻；库版带 IdleTTL 回收与容量护栏）。
-	rl *ratelimit.KeyedLimiter
-}
-
-// srcWindow 源限频档（内嵌 *SlidingWindow 承接全部 Limiter 方法集；perMin 随源
-// 配置动态变化，换档经 KeyedLimiterOf.Replace 重建窗口——档位自报，免再持一份
-// 键→档映射）。
-type srcWindow struct {
-	perMin int
-	*ratelimit.SlidingWindow
+	// svc 五段管道（限频/鉴权/过滤/模板/留痕）。
+	svc *eventsrc.Service
 }
 
 func NewWebhookSvc(db *gorm.DB, sessions *session.SessionSvc) *WebhookSvc {
-	return &WebhookSvc{db: db, sessions: sessions,
-		rl: ratelimit.NewKeyedLimiterByFunc(func(string) ratelimit.Limiter { return nil },
-			ratelimit.WithIdleTTL[string](10*time.Minute), ratelimit.WithMaxEntries[string](1000))}
+	return newWebhookSvc(db, sessions)
 }
 
-// Close 释放限频表的后台清扫协程（进程内单例通常无需调用；测试构造多实例时防堆积）。
-func (s *WebhookSvc) Close() { s.rl.Close() }
+// newWebhookSvc 带管道选项的构造（测试注入假时钟：限频窗口按注入时钟判定）。
+func newWebhookSvc(db *gorm.DB, sessions *session.SessionSvc, opts ...eventsrc.Option) *WebhookSvc {
+	s := &WebhookSvc{db: db, sessions: sessions}
+	all := append([]eventsrc.Option{eventsrc.WithSnapshot(payloadSnap)}, opts...)
+	s.svc = eventsrc.New(webhookSourceStore{db: db}, webhookEventStore{db: db}, s.deliver, all...)
+	return s
+}
+
+// Close 兼容占位：上游限频窗口按源惰性建、无常驻后台协程（进程退出即回收）。
+func (s *WebhookSvc) Close() {}
 
 // SetMemory 注入记忆面（sink=memory 沉淀用；批次九十一）。
 func (s *WebhookSvc) SetMemory(m *content.MemorySvc) { s.memory = m }
@@ -142,82 +123,70 @@ type IngestResult struct {
 	SessionID string `json:"session_id,omitempty"`
 }
 
-// Ingest 接入主流程：源查找 → 启停 → 鉴权 → 限频 → 载荷 → 过滤 → 模板 → 建会话，
-// 每步落留痕。硬拒绝（未知源/停用/鉴权/限频/坏载荷）返回 BizError（handler 直透状态
-// 码）；filtered 走 Accepted=false 正常返回。
+// Ingest 接入主流程（五段管道在上游 `eventsrc.Service.Ingest`，本函数只做三件产品事）：
+// ① sink=memory 的锚点前置校验（旧口径 400 + no_anchor 留痕——上游把 sink 失败一律
+// 记 error/500，会把「少配一个锚点」的配置问题说成「投递失败」）；② 签名头新旧双认；
+// ③ 结果/错误回到本仓形态（Reason 文案与 ekierrors 信封）。
 func (s *WebhookSvc) Ingest(ctx context.Context, name, bearer, whToken, signature string, body []byte) (*IngestResult, error) {
-	snap := payloadSnap(body)
+	if src, err := repo.GetWebhookSource(ctx, s.db, name); err == nil && src != nil && src.Enabled &&
+		src.Sink == webhookSinkMemory &&
+		strings.TrimSpace(src.Host) == "" && strings.TrimSpace(src.Cluster) == "" {
+		s.recordDirect(ctx, name, whRejNoAnchor, "", payloadSnap(body))
+		return nil, ekiterrors.NewBadRequestError("sink=memory 事件源需配置 host 或 cluster 锚点")
+	}
+	h := http.Header{}
+	if bearer != "" {
+		h.Set(eventsrc.HeaderAuthorization, bearer)
+	}
+	if whToken != "" {
+		h.Set(eventsrc.HeaderToken, whToken)
+	}
+	if signature != "" {
+		h.Set(eventsrc.HeaderSignature, signature)
+	}
+	res, err := s.svc.Ingest(ctx, eventsrc.Request{Name: name, Header: h, Body: body})
+	if err != nil {
+		return nil, translateIngestErr(err)
+	}
+	out := &IngestResult{Accepted: res.Accepted, SessionID: res.DeliveryID}
+	switch {
+	case res.Accepted:
+	case res.Reason == eventsrc.ReasonFiltered:
+		out.Reason = "filtered（" + res.FilterOp + " 未命中）"
+	default:
+		out.Reason = res.Reason
+	}
+	return out, nil
+}
+
+// deliver 第五段去向（产品语义）：sink=memory → 事实卡候选；否则建会话 + 随源落团。
+// 返回会话号作为留痕的 delivery_id。
+func (s *WebhookSvc) deliver(ctx context.Context, name, input string) (string, error) {
 	src, err := repo.GetWebhookSource(ctx, s.db, name)
 	if err != nil {
-		return nil, err
+		return "", sinkError{err}
 	}
-	if src == nil {
-		s.record(ctx, name, whRejUnknownSource, "", snap)
-		return nil, ekiterrors.NewNotFoundError("事件源不存在")
+	if src == nil { // 上游刚读过同一行：竞态删除（按投递失败上抛，留痕 error）
+		return "", sinkError{ekiterrors.NewNotFoundError("事件源不存在")}
 	}
-	if !src.Enabled {
-		s.record(ctx, name, whRejDisabled, "", snap)
-		return nil, ekiterrors.NewForbiddenError("事件源已停用")
-	}
-	// 鉴权（第一段）：signature_required 强制 HMAC；否则 Bearer/X-Webhook-Token 之一
-	// 命中即可。subtle 恒时比较防时序侧信道。
-	if src.SignatureRequired {
-		if !verifySignature(src.Secret, signature, body) {
-			s.record(ctx, name, whRejBadSignature, "", snap)
-			return nil, ekiterrors.NewUnauthorizedError("签名校验失败（X-Bianque-Signature: sha256=<hex>）")
-		}
-	} else if !tokenMatch(src.Secret, bearer, whToken) {
-		s.record(ctx, name, whRejBadToken, "", snap)
-		return nil, ekiterrors.NewUnauthorizedError("鉴权失败（Authorization: Bearer <secret> 或 X-Webhook-Token）")
-	}
-	// 限频（第二段）：超窗 429——「不跑在准入时明说」，与队列钳制同哲学。
-	if !s.allowRate(name, src.RatePerMin) {
-		s.record(ctx, name, whRejRateLimited, "", snap)
-		return nil, ekiterrors.NewBizErrorWithStatus(429, 429,
-			fmt.Sprintf("事件源触发超限（%d/分钟）", src.RatePerMin))
-	}
-	// 载荷（第三段前置）：必须是 JSON 对象（点路径过滤/模板的根形态）。
-	var payload map[string]any
-	if err := json.Unmarshal(body, &payload); err != nil {
-		s.record(ctx, name, whRejBadPayload, "", snap)
-		return nil, ekiterrors.NewBadRequestError("载荷必须是 JSON 对象: " + err.Error())
-	}
-	// 过滤（第三段）：任一条目不命中即静默放行不动作（送达成功、平台选择不响应）。
-	if ok, fop := matchFilters(src.Filters, payload); !ok {
-		s.record(ctx, name, whRejFiltered, "", snap)
-		return &IngestResult{Accepted: false, Reason: "filtered（" + fop + " 未命中）"}, nil
-	}
-	// 模板（第四段）→ 事件去向分流 → 建会话（第五段，治理链零旁路：审批/执行策略与
-	// 告警同语义；机器身份不置目标待确认、不受审批分离钳制、豁免匿名配额）。链入口与
-	// chains/run 同机制：entry=chain + expert_slug=链 slug（PinnedExpert 锚点，无输入前缀）。
-	input := renderTemplate(src.Template, src.Name, payload)
-	// 事件去向（批次九十一 G14）：sink=memory → 事实卡候选（needs_review 待裁决），
-	// 不建会话；锚点二态 cluster 优先/host 回落（memorySubjectOf 同语义），双缺配拒收。
 	if src.Sink == webhookSinkMemory {
+		// 锚点二态 cluster 优先/host 回落（memorySubjectOf 同语义）；前置校验已挡缺失。
 		kind, subject := model.MemorySubjectCluster, strings.TrimSpace(src.Cluster)
 		if subject == "" {
 			kind, subject = model.MemorySubjectHost, strings.TrimSpace(src.Host)
 		}
-		if subject == "" {
-			s.record(ctx, name, whRejNoAnchor, "", snap)
-			return nil, ekiterrors.NewBadRequestError("sink=memory 事件源需配置 host 或 cluster 锚点")
-		}
 		if s.memory == nil {
-			s.record(ctx, name, whRejError, "", snap)
-			return nil, ekiterrors.NewBizErrorWithStatus(500, 500, "记忆面未装配（sink=memory 不可用）")
+			return "", sinkError{ekiterrors.NewBizErrorWithStatus(500, 500, "记忆面未装配（sink=memory 不可用）")}
 		}
-		if _, _, err := s.memory.CreateFromEvent(ctx, kind, subject, input, src.TeamID); err != nil { // 事实卡随源落团（批次一百一十五）
-			s.record(ctx, name, whRejError, "", snap)
-			return nil, err
+		if _, _, err := s.memory.CreateFromEvent(ctx, kind, subject, input, src.TeamID); err != nil {
+			return "", sinkError{err}
 		}
-		s.record(ctx, name, "", "", snap)
-		return &IngestResult{Accepted: true}, nil
+		return "", nil
 	}
 	sess, err := s.sessions.Create(ctx, src.Entry, input, src.Host, src.Cluster, src.ExpertSlug, "", "",
 		model.CreatorWebhook+src.Name, identity.Viewer{})
 	if err != nil {
-		s.record(ctx, name, whRejError, "", snap)
-		return nil, err
+		return "", sinkError{err}
 	}
 	// 产出会话随源落团（批次一百一十二入口平面收官）：best-effort，留痕不炸主流程。
 	if src.TeamID != "" {
@@ -225,74 +194,67 @@ func (s *WebhookSvc) Ingest(ctx context.Context, name, bearer, whToken, signatur
 			fmt.Printf("[webhook] 源 %s 产出会话 %s 落团队 %s 失败: %v\n", name, sess.SessionID, src.TeamID, terr)
 		}
 	}
-	s.record(ctx, name, "", sess.SessionID, snap)
-	return &IngestResult{Accepted: true, SessionID: sess.SessionID}, nil
+	return sess.SessionID, nil
 }
 
-// record 触发留痕（失败不阻断主流程——观测有损原则）。
-func (s *WebhookSvc) record(ctx context.Context, source, reason, sessionID, snap string) {
-	status, r := "accepted", ""
+// sinkError Sink 错误包装：上游会把 sink 失败统一裹成 ErrSink（500「事件投递失败」），
+// 这层包装让我们在 translateIngestErr 里取回**原始业务错误**（保 ekierrors 的码与文案）。
+type sinkError struct{ err error }
+
+func (e sinkError) Error() string { return e.err.Error() }
+func (e sinkError) Unwrap() error { return e.err }
+
+// translateIngestErr 上游 RejectError → 本仓 ekierrors（状态码与文案口径与历史一致）。
+func translateIngestErr(err error) error {
+	var se sinkError
+	if errors.As(err, &se) {
+		return se.err
+	}
+	var re *eventsrc.RejectError
+	if !errors.As(err, &re) {
+		return err
+	}
+	msg := re.Message
+	switch re.Reason {
+	case eventsrc.ReasonUnknownSource:
+		return ekiterrors.NewNotFoundError(msg)
+	case eventsrc.ReasonDisabled:
+		return ekiterrors.NewForbiddenError(msg)
+	case eventsrc.ReasonBadToken:
+		return ekiterrors.NewUnauthorizedError(msg)
+	case eventsrc.ReasonBadSignature:
+		// 旧头名兼容说明进文案（canonical 已随上游改为 X-Webhook-Signature）。
+		return ekiterrors.NewUnauthorizedError(msg + "（旧头 X-Bianque-Signature 仍兼容）")
+	case eventsrc.ReasonRateLimited:
+		return ekiterrors.NewBizErrorWithStatus(429, 429, msg)
+	case eventsrc.ReasonBadPayload:
+		return ekiterrors.NewBadRequestError(msg)
+	}
+	return err
+}
+
+// recordDirect 触发留痕（失败不阻断主流程——观测有损原则）。上游管道自己留痕；
+// 本函数只服务上游管道之外的本地判定（no_anchor）。
+func (s *WebhookSvc) recordDirect(ctx context.Context, source, reason, sessionID, snap string) {
+	status, r := eventsrc.StatusAccepted, ""
 	if reason != "" {
-		status, r = "rejected", reason
+		status, r = eventsrc.StatusRejected, reason
 	}
 	_ = repo.CreateWebhookEvent(ctx, s.db, &model.WebhookEvent{
 		Source: source, Status: status, Reason: r, SessionID: sessionID, Payload: snap,
 	})
 }
 
-// allowRate 每源滑动窗口限频（0=不限；ekit ratelimit.SlidingWindow，1min 窗）。
-// 内存态：cluster 按副本计（文档已注明）。换档（perMin 变更）经 Replace 重建窗口。
-// ⭐ concurrency#135 修复后（v0.26+）：NewSlidingWindow(…, 0)=不限流恒放行、负值 panic
-// ——0 短路与库语义一致（省建桶），负值经配置面校验拒载（webhook_svc.go RatePerMin
-// 越界检查）不到达此处；库不再静默恒拒（修复前 0 会静默拒绝一切流量）。
-func (s *WebhookSvc) allowRate(name string, perMin int) bool {
-	if perMin <= 0 {
-		return true
-	}
-	if cur, ok := s.rl.Get(name).(*srcWindow); !ok || cur.perMin != perMin {
-		s.rl.Replace(name, &srcWindow{perMin: perMin, SlidingWindow: ratelimit.NewSlidingWindow(time.Minute, perMin)})
-	}
-	return s.rl.Allow(name)
-}
-
-// payloadSnap 载荷快照（留痕截断 + 三层脱敏，批次三百七十八）。
-//
-// # 为什么必须脱敏（缺口本体，台账 §8.32.8）
-//
-// 快照是**入站请求体原文**，而 Ingest 的**第一行**就取它 ⇒ 任何分支
-// （未知源 / 停用 / 鉴权失败 / 限频 / 坏载荷）都会把 body 落进
-// bq_webhook_event.payload。此前**零脱敏** ⇒ 外部系统推来的凭据与手机号
-// **明文进库**（探针实测：`{"password":"p@ssw0rd","phone":"13812345678"}`
-// 原样落库）。该表保留窗口 7 天（启动清扫）且 `ListEvents` 可查。
+// payloadSnap 载荷快照（留痕截断 + 三层脱敏，批次三百七十八）——注入上游
+// `eventsrc.WithSnapshot`（**不换**上游默认快照：它只有凭据键名/文本值模式两层，
+// 没有本仓的键名子串面（redact.LooseKey）与 PII 层）。
 //
 // # 三层与顺序（与事件面 publish.Pub / 审计链 audit_svc.Record 同构）
 //
 // 值模式（logredact）→ 键名面（internal/redact）→ PII（pii）。
-//
-// **先脱敏再截断**（顺序不能反）：截断在前 ⇒ JSON 变得不完整 ⇒ 键名面
-// 无从命中（只能回落文本级值模式）。
-// **实测校正**（探针，见台账 §8.34）：文本级值模式**能**覆盖 JSON 文本形态
-// （`"password":"x"` → `"password=****"`）⇒ 对**字符串值**而言顺序不敏感；
-// 但**只有键名面能覆盖的形态**（敏感键的**值是对象/数组** ⇒ 文本级值模式
-// 打不到内层明文）会漏 ⇒ 顺序一旦倒置，这类载荷的明文就留在快照里。
-//
-// # 凭据打码**不依赖 PII 开关**
-//
-// 值模式与键名面是无条件的（logredact / redact 都不看 pii 的全局开关）⇒
-// 即使生产把 PII 关掉（`run.go` 的 `pii.SetEnabled(cfg.PIIValueMaskOn())`），
-// **凭据也不会明文入库**；PII 只决定手机号/身份证这类**个人信息**打不打码。
-//
-// # 键名面用**子串**口径（`redact.LooseKey`）
-//
-// webhook 载荷由**外部系统**决定，键空间不可控 ⇒ 取严（同审计链取舍：
-// 留痕里少一个计量数字的代价，远小于留明文凭据）。
-//
-// # 形态变化（已知且刻意）
-//
-// JSON body 脱敏后**重新序列化** ⇒ 快照不再逐字等于原 body（键序按
-// json.Marshal 稳定、空白消失），但**语义等价**；非 JSON body 保留原文本
-// （只过值模式 + PII）。快照的第一用途是**排障**（看清请求体里有什么），
-// 不是「逐字回放」⇒ 语义等价足够。
+// **先脱敏再截断**（顺序不能反）：截断在前 ⇒ JSON 变得不完整 ⇒ 键名面无从命中。
+// 凭据打码**不依赖 PII 开关**：值模式与键名面无条件生效，PII 只决定手机号/身份证
+// 这类个人信息打不打码。
 func payloadSnap(body []byte) string {
 	snap := string(body)
 	var obj any
@@ -312,142 +274,129 @@ func payloadSnap(body []byte) string {
 	return snap[:min(len(snap), webhookPayloadCap)]
 }
 
-// verifySignature HMAC-SHA256 验签：头形态 `sha256=<hex hex小写>`，对原始 body 计算。
-func verifySignature(secret, header string, body []byte) bool {
-	const prefix = "sha256="
-	if secret == "" || !strings.HasPrefix(header, prefix) {
-		return false
-	}
-	got := strings.TrimPrefix(header, prefix)
-	mac := hmac.New(sha256.New, []byte(secret))
-	mac.Write(body)
-	want := hex.EncodeToString(mac.Sum(nil))
-	return subtle.ConstantTimeCompare([]byte(want), []byte(got)) == 1
-}
-
-// tokenMatch 裸 token 双通道（Bearer 优先）恒时比较。
-func tokenMatch(secret, bearer, whToken string) bool {
-	if secret == "" {
-		return false
-	}
-	ok := subtle.ConstantTimeCompare([]byte(secret), []byte(strings.TrimPrefix(bearer, "Bearer "))) == 1 ||
-		subtle.ConstantTimeCompare([]byte(secret), []byte(whToken)) == 1
-	return ok
-}
-
-// matchFilters 全条目 AND 匹配；返回未命中条目的 op 供留痕定位。
+// matchFilters 全条目 AND 匹配（实现单源 eventsrc）：返回未命中条目的 op 供留痕定位。
 func matchFilters(raw string, payload map[string]any) (bool, string) {
+	return eventsrc.MatchFilters(mustParseFilters(raw), payload)
+}
+
+// mustParseFilters Filters 列 JSON → 条目集（坏 JSON 视为「全部条目都不存在」以外的
+// 不可判形态：返回空集=放行——与历史「坏 JSON 记 filtered」不同，故这里保留历史语义：
+// 解析失败返回一个**永不命中**的条目，让调用方拿到不匹配结论）。
+func mustParseFilters(raw string) []eventsrc.Filter {
 	if strings.TrimSpace(raw) == "" {
-		return true, ""
+		return nil
 	}
-	var fs []WebhookFilter
-	if err := json.Unmarshal([]byte(raw), &fs); err != nil {
-		return false, "filters"
-	}
-	for _, f := range fs {
-		v, has := lookupPath(payload, f.Path)
-		if !FilterHit(f, v, has) {
-			return false, f.Op
-		}
-	}
-	return true, ""
-}
-
-// FilterHit 单条目判定：未登记 op 恒 false（deny by default）；has 门槛在策略表内表达。
-func FilterHit(f WebhookFilter, v any, has bool) bool {
-	build, ok := WebhookFilterBuilders[f.Op]
-	return ok && build(f, v, has)
-}
-
-// lookupPath 点分路径取值：map 逐层下钻 + 数组数字下标；返回 (值, 是否存在)。
-func lookupPath(payload map[string]any, path string) (any, bool) {
-	if path == "" {
-		return nil, false
-	}
-	var cur any = payload
-	for seg := range strings.SplitSeq(path, ".") {
-		switch node := cur.(type) {
-		case map[string]any:
-			v, ok := node[seg]
-			if !ok {
-				return nil, false
-			}
-			cur = v
-		case []any:
-			idx, err := strconv.Atoi(seg)
-			if err != nil || idx < 0 || idx >= len(node) {
-				return nil, false
-			}
-			cur = node[idx]
-		default:
-			return nil, false
-		}
-	}
-	return cur, true
-}
-
-// stringify 标量原样、容器紧凑 JSON（模板/过滤共用一个字符串化口径）。
-func stringify(v any) string {
-	switch t := v.(type) {
-	case nil:
-		return ""
-	case string:
-		return t
-	case bool:
-		return strconv.FormatBool(t)
-	case float64:
-		return strconv.FormatFloat(t, 'f', -1, 64)
-	default:
-		b, err := json.Marshal(t)
-		if err != nil {
-			return fmt.Sprintf("%v", t)
-		}
-		return string(b)
-	}
-}
-
-// tmplPlaceholderRe 模板占位：{{path}} / {{_raw}} / {{_source}}（路径段字母数字._-）。
-var tmplPlaceholderRe = regexp.MustCompile(`\{\{\s*([A-Za-z0-9_.\-]+)\s*\}\}`)
-
-// renderTemplate 模板渲染（确定性替换，占位未知路径替换为空串——不报错不阻断）。
-// 空模板回退缺省形态：来源+载荷紧凑 JSON（模板未配时事件文本仍有完整信息量）。
-func renderTemplate(tmpl, source string, payload map[string]any) string {
-	raw := compactJSON(payload)
-	if strings.TrimSpace(tmpl) == "" {
-		return fmt.Sprintf("收到外部事件（webhook 源: %s）。事件载荷：\n%s", source, raw)
-	}
-	out := tmplPlaceholderRe.ReplaceAllStringFunc(tmpl, func(m string) string {
-		path := tmplPlaceholderRe.FindStringSubmatch(m)[1]
-		switch path {
-		case "_raw":
-			return raw
-		case "_source":
-			return source
-		}
-		if v, ok := lookupPath(payload, path); ok {
-			return stringify(v)
-		}
-		return ""
-	})
-	if len(out) > webhookInputCap {
-		out = out[:webhookInputCap] + "\n…（模板渲染结果超限截断）"
-	}
-	return out
-}
-
-func compactJSON(v any) string {
-	b, err := json.Marshal(v)
+	fs, err := eventsrc.ParseFilters(raw)
 	if err != nil {
-		return "{}"
+		return []eventsrc.Filter{{Path: "", Op: "exists", Value: "true"}} // 空 path 恒不命中
 	}
-	return string(b)
+	return fs
 }
 
-// ── 管理面 CRUD ──
+// renderTemplate 模板渲染（实现单源 eventsrc.RenderTemplate）。
+func renderTemplate(tmpl, source string, payload map[string]any) string {
+	return eventsrc.RenderTemplate(tmpl, source, payload)
+}
 
-// WebhookSourceInput 创建/更新共用入参（handler 从 IDL Req 平移）。布尔用指针三态：
-// nil=保持不变（Update）/缺省（Create：signature_required=false、enabled=true）——
-// 「不带字段」绝不隐含 false，否则部分提交会静默停用源（实弹在案）。
+// ── 存储适配（上游 SourceStore/EventStore 接口 → 本仓 repo）──
+
+// webhookSourceStore 源读取适配。管理面 CRUD 仍走本包（Viewer/团队守卫 + 产品字段），
+// 适配器只服务管道读取；写方法显式拒绝，避免有人误用上游 CRUD 丢掉产品字段。
+type webhookSourceStore struct{ db *gorm.DB }
+
+func (a webhookSourceStore) Get(ctx context.Context, name string) (*eventsrc.Source, error) {
+	row, err := repo.GetWebhookSource(ctx, a.db, name)
+	if err != nil || row == nil {
+		return nil, err
+	}
+	return sourceOf(row)
+}
+
+func (a webhookSourceStore) List(ctx context.Context) ([]eventsrc.Source, error) {
+	rows, err := repo.ListWebhookSources(ctx, a.db)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]eventsrc.Source, 0, len(rows))
+	for i := range rows {
+		src, serr := sourceOf(&rows[i])
+		if serr != nil {
+			return nil, serr
+		}
+		out = append(out, *src)
+	}
+	return out, nil
+}
+
+// ErrSourceWriteUnsupported 适配器不提供写面（产品 CRUD 在本包，见 Create/Update）。
+var ErrSourceWriteUnsupported = errors.New("webhook: 源写面走本包 CRUD（适配器不提供）")
+
+func (a webhookSourceStore) Create(context.Context, *eventsrc.Source) error {
+	return ErrSourceWriteUnsupported
+}
+
+func (a webhookSourceStore) Save(context.Context, *eventsrc.Source) error {
+	return ErrSourceWriteUnsupported
+}
+
+func (a webhookSourceStore) Delete(context.Context, string) (bool, error) {
+	return false, ErrSourceWriteUnsupported
+}
+
+// sourceOf 存储行 → 上游源形态（只映射管道需要的字段；产品字段不进上游）。
+func sourceOf(row *model.WebhookSource) (*eventsrc.Source, error) {
+	var filters []eventsrc.Filter
+	if strings.TrimSpace(row.Filters) != "" {
+		fs, err := eventsrc.ParseFilters(row.Filters)
+		if err != nil {
+			return nil, fmt.Errorf("事件源 %s 的 filters 非法: %w", row.Name, err)
+		}
+		filters = fs
+	}
+	mode := eventsrc.AuthBearer
+	if row.SignatureRequired {
+		mode = eventsrc.AuthHMAC
+	}
+	return &eventsrc.Source{
+		Name:       row.Name,
+		Enabled:    row.Enabled,
+		AuthMode:   mode,
+		Secret:     row.Secret,
+		RatePerMin: row.RatePerMin,
+		Filters:    filters,
+		Template:   row.Template,
+	}, nil
+}
+
+// webhookEventStore 留痕适配（DeliveryID ← → bq_webhook_event.session_id）。
+type webhookEventStore struct{ db *gorm.DB }
+
+func (a webhookEventStore) Record(ctx context.Context, ev eventsrc.Event) error {
+	return repo.CreateWebhookEvent(ctx, a.db, &model.WebhookEvent{
+		Source: ev.Source, Status: ev.Status, Reason: ev.Reason,
+		SessionID: ev.DeliveryID, Payload: ev.Payload, CreatedAt: ev.CreatedAt,
+	})
+}
+
+func (a webhookEventStore) List(ctx context.Context, source string, limit int) ([]eventsrc.Event, error) {
+	rows, err := repo.ListWebhookEvents(ctx, a.db, source, limit)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]eventsrc.Event, 0, len(rows))
+	for _, r := range rows {
+		out = append(out, eventsrc.Event{Source: r.Source, Status: r.Status, Reason: r.Reason,
+			DeliveryID: r.SessionID, Payload: r.Payload, CreatedAt: r.CreatedAt})
+	}
+	return out, nil
+}
+
+func (a webhookEventStore) Prune(ctx context.Context, _ string, before time.Time) (int64, error) {
+	return repo.PruneWebhookEvents(ctx, a.db, before)
+}
+
+// ── 管理面 CRUD（产品语义：Viewer/团队守卫 + 产品字段）──
+
 type WebhookSourceInput struct {
 	Name              string
 	Entry             string
@@ -475,7 +424,7 @@ func validateSource(in WebhookSourceInput) (WebhookSourceInput, error) {
 	default:
 		return in, ekiterrors.NewBadRequestError("entry 非法（incident|patrol|query|chain）: " + in.Entry)
 	}
-	if in.RatePerMin < 0 || in.RatePerMin > 10000 {
+	if in.RatePerMin < 0 || in.RatePerMin > eventsrc.MaxRatePerMin {
 		return in, ekiterrors.NewBadRequestError("rate_per_min 越界（0=不限，上限 10000）")
 	}
 	if strings.TrimSpace(in.Filters) != "" {
@@ -532,8 +481,12 @@ func (s *WebhookSvc) Create(ctx context.Context, in WebhookSourceInput, v identi
 			return nil, err
 		}
 	}
+	secret, err := newWebhookSecret()
+	if err != nil {
+		return nil, err
+	}
 	row := &model.WebhookSource{
-		Name: in.Name, Secret: newWebhookSecret(), Entry: in.Entry,
+		Name: in.Name, Secret: secret, Entry: in.Entry,
 		ExpertSlug: in.ExpertSlug, Host: in.Host, Cluster: in.Cluster,
 		Filters: strings.TrimSpace(in.Filters), Template: in.Template, Sink: in.Sink,
 		SignatureRequired: in.SignatureRequired != nil && *in.SignatureRequired,
@@ -623,7 +576,11 @@ func (s *WebhookSvc) ResetSecret(ctx context.Context, name string, v identity.Vi
 	if !identity.EntryTeamWriteAllowed(v, row.TeamID, identity.MineTeamsOf(ctx, s.teams, v)) {
 		return "", ekiterrors.NewForbiddenError("仅管理员或本队成员可重置该事件源密钥")
 	}
-	row.Secret = newWebhookSecret()
+	secret, err := newWebhookSecret()
+	if err != nil {
+		return "", err
+	}
+	row.Secret = secret
 	if err := repo.SaveWebhookSource(ctx, s.db, row); err != nil {
 		return "", err
 	}
@@ -654,7 +611,7 @@ func (s *WebhookSvc) PruneEvents(ctx context.Context) (int64, error) {
 	return repo.PruneWebhookEvents(ctx, s.db, cut)
 }
 
-// newWebhookSecret 32 hex 随机接入密钥。
-func newWebhookSecret() string {
-	return ekituidgen.RandomHex(16)
+// newWebhookSecret 32 hex 随机接入密钥（实现单源 eventsrc.NewSecret）。
+func newWebhookSecret() (string, error) {
+	return eventsrc.NewSecret()
 }

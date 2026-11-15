@@ -320,7 +320,10 @@ func setupCredentialPlane(cfg *conf.Config, app *bootstrap.App, db *gorm.DB,
 		log.Warnf("未配置 %s：主密钥已生成于 %s/credentials.key（跨部署迁移请显式配置，双副本必须一致）", cfg.Credentials.MasterKeyEnv, dataDir)
 	}
 	credStore := credentials.NewStore(db, credKey, credReg)
-	credStager := credentials.NewStager(credReg, credStore, filepath.Join(dataDir, "run", "credentials"), cfg.Cluster.InstanceID)
+	credStager, err := credentials.NewStager(credReg, credStore, filepath.Join(dataDir, "run", "credentials"), cfg.Cluster.InstanceID)
+	if err != nil {
+		return nil, nil, nil, nil, fmt.Errorf("凭证 staging 装配失败: %w", err)
+	}
 	app.AddResource("credential-staging", func(ctx context.Context) error {
 		credStager.Cleanup()
 		return nil

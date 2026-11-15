@@ -8,7 +8,7 @@ import (
 	"testing"
 )
 
-func newTestStager(t *testing.T) (*Stager, *Store) {
+func newTestStager(t *testing.T) (*Stager, *Store, string) {
 	t.Helper()
 	s := testStore(t)
 	ctx := context.Background()
@@ -23,11 +23,16 @@ func newTestStager(t *testing.T) (*Stager, *Store) {
 		t.Fatal(err)
 	}
 	root := filepath.Join(t.TempDir(), "run", "credentials")
-	return NewStager(loadBuiltin(t), s, root, "inst-a"), s
+	st, err := NewStager(loadBuiltin(t), s, root, "inst-a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// staging 目录布局属于上游（root/<instance>/<server>）；测试按同一布局拼路径。
+	return st, s, filepath.Join(root, "inst-a")
 }
 
 func TestStageSSH(t *testing.T) {
-	st, _ := newTestStager(t)
+	st, _, instRoot := newTestStager(t)
 	out, err := st.Stage(context.Background(), "ask-ops", []string{"ssh:*"})
 	if err != nil {
 		t.Fatal(err)
@@ -35,14 +40,14 @@ func TestStageSSH(t *testing.T) {
 	if len(out.Staged) != 2 { // jump + host-01（via 递归物化）
 		t.Fatalf("staged = %v", out.Staged)
 	}
-	conf, err := os.ReadFile(filepath.Join(st.serverDir("ask-ops"), "ssh_config.d", "host-01.conf"))
+	conf, err := os.ReadFile(filepath.Join(instRoot, "ask-ops", "ssh_config.d", "host-01.conf"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(string(conf), "ProxyJump jump") || !strings.Contains(string(conf), "Host host-01") {
 		t.Fatalf("Host 块异常:\n%s", conf)
 	}
-	key, err := os.ReadFile(filepath.Join(st.serverDir("ask-ops"), "keys", "host-01.pem"))
+	key, err := os.ReadFile(filepath.Join(instRoot, "ask-ops", "keys", "host-01.pem"))
 	if err != nil || string(key) != "KP" {
 		t.Fatalf("私钥未物化: %q %v", key, err)
 	}
@@ -57,14 +62,14 @@ func TestStageSSH(t *testing.T) {
 		t.Fatalf("BQ_SSH_CONFIG_DIR 应去重为一条: %v", out.Env)
 	}
 	// 文件权限 0600
-	fi, _ := os.Stat(filepath.Join(st.serverDir("ask-ops"), "keys", "host-01.pem"))
+	fi, _ := os.Stat(filepath.Join(instRoot, "ask-ops", "keys", "host-01.pem"))
 	if fi.Mode().Perm() != 0600 {
 		t.Fatalf("私钥文件权限 = %v", fi.Mode().Perm())
 	}
 }
 
 func TestStageKubeconfigMulti(t *testing.T) {
-	st, s := newTestStager(t)
+	st, s, _ := newTestStager(t)
 	ctx := context.Background()
 	if _, err := s.Create(ctx, "kubeconfig", "staging", map[string]string{"kubeconfig": "apiVersion: v1\nkind: Config\n"}, nil, "global", "", "tester"); err != nil {
 		t.Fatal(err)
@@ -85,7 +90,7 @@ func TestStageKubeconfigMulti(t *testing.T) {
 }
 
 func TestStageSkipsDisabledAndMissing(t *testing.T) {
-	st, s := newTestStager(t)
+	st, s, _ := newTestStager(t)
 	ctx := context.Background()
 	if _, err := s.SetEnabled(ctx, "jump", false); err != nil {
 		t.Fatal(err)
@@ -108,7 +113,7 @@ func TestStageSkipsDisabledAndMissing(t *testing.T) {
 }
 
 func TestStagePathConfinement(t *testing.T) {
-	st, _ := newTestStager(t)
+	st, _, _ := newTestStager(t)
 	out, err := st.Stage(context.Background(), "ask-ops", []string{"ssh:*"})
 	if err != nil {
 		t.Fatal(err)
@@ -121,7 +126,7 @@ func TestStagePathConfinement(t *testing.T) {
 }
 
 func TestStagedServersReverseLookup(t *testing.T) {
-	st, _ := newTestStager(t)
+	st, _, _ := newTestStager(t)
 	ctx := context.Background()
 	if _, err := st.Stage(ctx, "ask-ops", []string{"ssh:host-01"}); err != nil {
 		t.Fatal(err)
@@ -135,7 +140,7 @@ func TestStagedServersReverseLookup(t *testing.T) {
 }
 
 func TestUnknownRefTypeFails(t *testing.T) {
-	st, _ := newTestStager(t)
+	st, _, _ := newTestStager(t)
 	if _, err := st.Stage(context.Background(), "ask-ops", []string{"mysql:*"}); err == nil {
 		t.Fatal("未声明类型引用应报错（conf fail-fast 运行时兜底）")
 	}
@@ -144,13 +149,13 @@ func TestUnknownRefTypeFails(t *testing.T) {
 // TestStagePruneStaleFiles 自挖修复回归：写-后-剪——陈旧文件与 .tmp 残留被剪除，
 // 有效文件保留（且不再先 RemoveAll，resync 期间目录始终完整）。
 func TestStagePruneStaleFiles(t *testing.T) {
-	st, _ := newTestStager(t)
+	st, _, instRoot := newTestStager(t)
 	ctx := context.Background()
 	if _, err := st.Stage(ctx, "ask-ops", []string{"ssh:*"}); err != nil {
 		t.Fatal(err)
 	}
 	// 伪装陈旧产物：上轮遗留的 conf/key 与崩溃残留 .tmp
-	serverDir := st.serverDir("ask-ops")
+	serverDir := filepath.Join(instRoot, "ask-ops")
 	stale := []string{
 		filepath.Join(serverDir, "ssh_config.d", "ghost.conf"),
 		filepath.Join(serverDir, "keys", "ghost.pem"),

@@ -104,12 +104,9 @@ func oidcS256(verifier string) string {
 	return base64.RawURLEncoding.EncodeToString(sum[:])
 }
 
-// flowOf 从客户端流转态取回 state 对应条目（PKCE verifier/nonce 只在服务端，测试对账用）。
-func flowOf(c *OidcClient, state string) oidcFlow {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	return c.flows[state]
-}
+// flowOf 已随收编删除（批次五百七十八）：PKCE verifier/nonce 的存放是上游
+// 内部态，宿主测试不再摸私有成员——改为把授权 URL 上的 challenge/nonce
+// 交给假 IdP，由 /token 端用真 verifier 反算 challenge 校验（端到端更强）。
 
 func TestOidcClientRoundtrip(t *testing.T) {
 	p := newFakeIdP(t, "bianque")
@@ -133,11 +130,9 @@ func TestOidcClientRoundtrip(t *testing.T) {
 		q.Get("code_challenge") == "" || q.Get("state") == "" || q.Get("nonce") == "" {
 		t.Fatalf("授权参数缺项: %s", q)
 	}
-	flow := flowOf(c, q.Get("state"))
-	if flow.Verifier == "" || flow.Nonce != q.Get("nonce") || flow.ClientID != "client-uuid-1" {
-		t.Fatalf("流转态缺失: %+v", flow)
-	}
-	code := p.issueCode(oidcS256(flow.Verifier), flow.Nonce)
+	// PKCE：challenge/nonce 取自授权 URL，假 IdP 用上游请求里的真 verifier
+	// 反算 challenge 校验（端到端；不再摸客户端内部流转态）。
+	code := p.issueCode(q.Get("code_challenge"), q.Get("nonce"))
 	sub, username, clientID, _, err := c.CompleteLogin(context.Background(), code, q.Get("state"), redirect)
 	if err != nil {
 		t.Fatal(err)
@@ -172,8 +167,7 @@ func TestOidcClientNegatives(t *testing.T) {
 		}
 		return u.Query()
 	}()
-	flow := flowOf(c2, q.Get("state"))
-	code := p.issueCode(oidcS256(flow.Verifier), flow.Nonce)
+	code := p.issueCode(q.Get("code_challenge"), q.Get("nonce"))
 	_, _, _, _, err = c2.CompleteLogin(context.Background(), code, q.Get("state"), "http://x/cb")
 	if err == nil || !strings.Contains(err.Error(), "aud") {
 		t.Fatalf("aud 不匹配应拒: %v", err)

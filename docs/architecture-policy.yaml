@@ -115,7 +115,7 @@ modules:
     managed: true
   - id: auth
     roots: [internal/auth]
-    requires: [ext:github.com/oekit, ext:github.com/oagentkit] # 鉴权面：零内部模块依赖；RBAC 矩阵内核收编 guardx/rbac（批次五百六十九）
+    requires: [ext:github.com/oekit, ext:github.com/oagentkit, ext:github.com/yi-nology/gopkg] # 鉴权面：零内部模块依赖；RBAC 矩阵内核收编 guardx/rbac（批次五百六十九）；OIDC IdP 往来内核收编 gopkg/oidc（批次五百七十八）
     owner: platform
     managed: true
   - id: accesslog
@@ -374,10 +374,10 @@ modules:
     managed: true
   - id: license
     roots: [internal/license]
-    requires: [] # 许可证面：纯 stdlib 叶子层（公钥编译进二进制，运行期零外部依赖）
+    requires: [ext:github.com/yi-nology/gopkg] # 许可证面：签名/验签内核 = gopkg/licensx（批次五百七十八）；公钥编译进二进制，运行期零内部依赖
     owner: platform
     managed: true
-    notes: 由仓库根的 run.go / main.go 装配（根级装配不进模块拓扑，故不声明任何 requires）
+    notes: 由仓库根的 run.go / main.go 装配（根级装配不进模块拓扑，故不声明内部 requires）
 
 # ── 依赖方向门禁（跨包规则，批次三百五十六接 harness 可导入执行体）──
 #

@@ -15,9 +15,24 @@
 //   - license 存在但**验签失败 / 已过期** → 降级 community + **明确原因**
 //     （不静默——静默会让「买了 license 却没生效」变得无从察觉）。
 //
-// 关键设计：签名覆盖**除 signature 外的全部字段**（payload 结构体固定顺序
+// 关键设计：签名覆盖**除 signature 外的全部字段**（载荷结构体固定顺序
 // 序列化），故任何字段被改动都会验签失败；判据是**类型化判定**（errors.Is
 // 语义），消费方不要去匹配错误文本。
+//
+// ⭐ 签名/验签内核 = github.com/yi-nology/gopkg/licensx（gopkg#16 下沉自本包
+// 的 Ed25519 机制面，批次五百七十八收编）：
+//
+//   - **v2 信封**（新签发一律此形态）：`{serial?, issued_at, expires_at?,
+//     payload:{edition, customer, issued_at, expires_at?, max_instances?,
+//     features?}, signature}`，签名覆盖 serial/issued_at/expires_at/payload
+//     的紧凑 JSON（字段序确定；载荷禁 map——键序随机则签名不确定）；
+//   - **v1 旧文件**（平铺字段：edition/customer/…/signature，签名覆盖产品
+//     payload struct）：**存量客户文件必须继续验得通**（客户侧持久化外置
+//     契约，不能在升级时全部失效）⇒ 保留本地 legacy 验签分支；读到 v1 文件
+//     重写时也保持 v1 形态（签名面不迁移，避免「读进来还能签出无效文件」）。
+//
+// 到期/降级语义留在本包（产品 Status 形态），吊销清单能力由上游
+// licensx.WithRevokedSerials 提供，本仓当前无分发面故未接。
 package license
 
 import (
@@ -28,7 +43,10 @@ import (
 	"fmt"
 	"os"
 	"slices"
+	"strings"
 	"time"
+
+	"github.com/yi-nology/gopkg/licensx"
 )
 
 // Edition 授权档位。
@@ -67,10 +85,12 @@ func PublicKey() (ed25519.PublicKey, error) {
 	return ed25519.PublicKey(raw), nil
 }
 
-// License license 文件内容（JSON）。
+// License license 文件内容（产品视图；线上是 v2 信封或 v1 平铺 JSON，见包注释）。
 //
 // 签名覆盖除 Signature 外的全部字段：改任何一项都会验签失败。
 type License struct {
+	// Serial 序列号（v2 信封的顶层字段；吊销对账用。v1 旧文件无此字段）。
+	Serial string `json:"serial,omitempty"`
 	// Edition 授权档位（community|enterprise；签发时写 enterprise）。
 	Edition Edition `json:"edition"`
 	// Customer 客户标识（审计与开票用，不参与签名之外的逻辑）。
@@ -85,9 +105,12 @@ type License struct {
 	Features []string `json:"features,omitempty"`
 	// Signature base64 的 Ed25519 签名。
 	Signature string `json:"signature"`
+
+	// legacy 本实例是否由 v1 平铺文件解出（决定验签面与重写形态）。
+	legacy bool
 }
 
-// payload 签名覆盖的内容（除 signature 外全部字段）。
+// payload 签名载荷的内容（v2 时嵌在信封的 payload 字段；v1 时是整个签名面）。
 //
 // 用独立 struct 序列化以保证**字段顺序确定**（encoding/json 对 struct 按声明
 // 顺序输出）→ 签与验用同一份字节，不依赖 map 迭代顺序。
@@ -112,17 +135,103 @@ func (l *License) payload() payload {
 	}
 }
 
-// Sign 对给定 license 计算签名并写回 Signature 字段（**私钥在运营方手里**；
-// 本函数供签发工具使用，不在运行期路径上）。
-func Sign(l *License, priv ed25519.PrivateKey) error {
-	if len(priv) != ed25519.PrivateKeySize {
-		return fmt.Errorf("私钥长度非法: %d 字节（期望 %d）", len(priv), ed25519.PrivateKeySize)
+// envelope v2 信封的线上形态（字段序 = licensx.License 的签名面白名单）。
+type envelope struct {
+	Serial    string          `json:"serial,omitempty"`
+	IssuedAt  time.Time       `json:"issued_at,omitempty"`
+	ExpiresAt *time.Time      `json:"expires_at,omitempty"`
+	Payload   json.RawMessage `json:"payload"`
+	Signature string          `json:"signature,omitempty"`
+}
+
+// MarshalJSON 序列化为线上形态：
+//   - v2（默认）：licensx 信封（payload = 产品 claims 的固定序 JSON）；
+//   - v1（本实例由旧平铺文件解出）：保持旧形态——签名面不迁移。
+func (l License) MarshalJSON() ([]byte, error) {
+	if l.legacy {
+		type flat License
+		return json.Marshal(flat(l))
 	}
-	b, err := json.Marshal(l.payload())
+	payloadBytes, err := json.Marshal(l.payload())
+	if err != nil {
+		return nil, fmt.Errorf("license 载荷序列化失败: %w", err)
+	}
+	return json.Marshal(envelope{
+		Serial:    l.Serial,
+		IssuedAt:  l.IssuedAt,
+		ExpiresAt: l.ExpiresAt,
+		Payload:   payloadBytes,
+		Signature: l.Signature,
+	})
+}
+
+// UnmarshalJSON 解析两种线上形态（v2 信封 / v1 平铺旧文件）。
+func (l *License) UnmarshalJSON(b []byte) error {
+	var probe struct {
+		Payload json.RawMessage `json:"payload"`
+	}
+	if err := json.Unmarshal(b, &probe); err != nil {
+		return err
+	}
+	if len(probe.Payload) > 0 { // v2 信封
+		var env envelope
+		if err := json.Unmarshal(b, &env); err != nil {
+			return err
+		}
+		var p payload
+		if err := json.Unmarshal(env.Payload, &p); err != nil {
+			return fmt.Errorf("license 载荷解析失败: %w", err)
+		}
+		l.Serial = env.Serial
+		l.Edition, l.Customer = p.Edition, p.Customer
+		l.IssuedAt, l.ExpiresAt = env.IssuedAt, env.ExpiresAt
+		l.MaxInstances, l.Features = p.MaxInstances, p.Features
+		l.Signature = env.Signature
+		l.legacy = false
+		return nil
+	}
+	var f struct {
+		Serial       string     `json:"serial,omitempty"`
+		Edition      Edition    `json:"edition"`
+		Customer     string     `json:"customer"`
+		IssuedAt     time.Time  `json:"issued_at"`
+		ExpiresAt    *time.Time `json:"expires_at,omitempty"`
+		MaxInstances int        `json:"max_instances,omitempty"`
+		Features     []string   `json:"features,omitempty"`
+		Signature    string     `json:"signature"`
+	}
+	if err := json.Unmarshal(b, &f); err != nil {
+		return err
+	}
+	l.Serial, l.Edition, l.Customer = f.Serial, f.Edition, f.Customer
+	l.IssuedAt, l.ExpiresAt = f.IssuedAt, f.ExpiresAt
+	l.MaxInstances, l.Features = f.MaxInstances, f.Features
+	l.Signature = f.Signature
+	l.legacy = true
+	return nil
+}
+
+// Sign 对给定 license 计算签名并写回 Signature 字段（**私钥在运营方手里**；
+// 本函数供签发工具使用，不在运行期路径上）。内核 = licensx.Sign。
+func Sign(l *License, priv ed25519.PrivateKey) error {
+	if l == nil {
+		return errors.New("license 为 nil")
+	}
+	payloadBytes, err := json.Marshal(l.payload())
 	if err != nil {
 		return fmt.Errorf("签名载荷序列化失败: %w", err)
 	}
-	l.Signature = base64.StdEncoding.EncodeToString(ed25519.Sign(priv, b))
+	lx := &licensx.License{
+		Serial:    l.Serial,
+		IssuedAt:  l.IssuedAt,
+		ExpiresAt: l.ExpiresAt,
+		Payload:   payloadBytes,
+	}
+	if err := licensx.Sign(lx, priv); err != nil {
+		return err
+	}
+	l.Signature = lx.Signature
+	l.legacy = false
 	return nil
 }
 
@@ -130,8 +239,32 @@ func Sign(l *License, priv ed25519.PrivateKey) error {
 // 消费方一律 errors.Is 判定，**不要**匹配错误文本。
 var ErrSignatureInvalid = errors.New("license 签名校验失败")
 
-// Verify 用给定公钥验签。失败返回 ErrSignatureInvalid 包装的错误。
+// Verify 用给定公钥验签（v2 走 licensx.Verify，v1 走本地 legacy 面）。
+// 失败返回 ErrSignatureInvalid 包装的错误。
 func (l *License) Verify(pub ed25519.PublicKey) error {
+	if l.legacy {
+		return l.verifyLegacy(pub)
+	}
+	payloadBytes, err := json.Marshal(l.payload())
+	if err != nil {
+		return fmt.Errorf("签名载荷序列化失败: %w", err)
+	}
+	lx := &licensx.License{
+		Serial:    l.Serial,
+		IssuedAt:  l.IssuedAt,
+		ExpiresAt: l.ExpiresAt,
+		Payload:   payloadBytes,
+		Signature: l.Signature,
+	}
+	if err := lx.Verify(pub); err != nil {
+		return wrapSigErr(err)
+	}
+	return nil
+}
+
+// verifyLegacy v1 旧文件验签（签名只覆盖产品 payload struct，不含信封字段）。
+// **存量客户文件的外置契约**：这段不能删——删了等于升级即全部授权失效。
+func (l *License) verifyLegacy(pub ed25519.PublicKey) error {
 	if len(pub) != ed25519.PublicKeySize {
 		return fmt.Errorf("%w: 公钥长度非法（%d 字节）", ErrSignatureInvalid, len(pub))
 	}
@@ -150,6 +283,18 @@ func (l *License) Verify(pub ed25519.PublicKey) error {
 		return fmt.Errorf("%w: 内容与签名不匹配（文件被改动，或公钥不是签发方那把）", ErrSignatureInvalid)
 	}
 	return nil
+}
+
+// wrapSigErr 上游签名哨兵 → 本包哨兵（文本去重，保留上游的具体原因）。
+func wrapSigErr(err error) error {
+	if errors.Is(err, licensx.ErrSignatureInvalid) {
+		detail := strings.TrimSpace(strings.TrimPrefix(err.Error(), licensx.ErrSignatureInvalid.Error()))
+		detail = strings.TrimSpace(strings.TrimPrefix(detail, ":"))
+		if detail != "" {
+			return fmt.Errorf("%w: %s", ErrSignatureInvalid, detail)
+		}
+	}
+	return fmt.Errorf("%w: %v", ErrSignatureInvalid, err)
 }
 
 // Status license 加载结果（自解释：为什么不是企业版写在 Reason 里）。
@@ -248,7 +393,7 @@ func (s Status) AllowsInstances(n int) bool {
 }
 
 // Keygen 生成新的签名密钥对（供轮换）。**私钥必须写到仓外路径**——调用方
-// 负责落盘位置（CLI 默认写 ~/.bianque/ 并告警）。
+// 负责落盘位置（CLI 默认写 ~/.bianque/ 并告警）。内核 = licensx.Keygen。
 func Keygen() (pub ed25519.PublicKey, priv ed25519.PrivateKey, err error) {
-	return ed25519.GenerateKey(nil)
+	return licensx.Keygen()
 }

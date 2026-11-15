@@ -2,6 +2,7 @@ package license
 
 import (
 	"crypto/ed25519"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"os"
@@ -85,6 +86,100 @@ func TestSignVerify(t *testing.T) {
 			t.Fatal("空签名应验签失败")
 		}
 	})
+}
+
+// TestLegacyV1FileStillVerifies 存量客户 v1 平铺文件（旧签名面）在收编 licensx
+// 之后必须继续验得通——客户侧持久化是**外置契约**，升级不能让它静默失效。
+func TestLegacyV1FileStillVerifies(t *testing.T) {
+	pub, priv := testKeyPair(t)
+	issued := time.Now().UTC().Truncate(time.Second)
+	exp := issued.Add(24 * time.Hour)
+	claims := payload{
+		Edition: EditionEnterprise, Customer: "legacy-acme", IssuedAt: issued,
+		ExpiresAt: &exp, MaxInstances: 2, Features: []string{"sso"},
+	}
+	signed, err := json.Marshal(claims)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// v1 平铺形态（旧版 License 的线上字节；签名只覆盖 payload struct）。
+	v1 := struct {
+		Edition      Edition    `json:"edition"`
+		Customer     string     `json:"customer"`
+		IssuedAt     time.Time  `json:"issued_at"`
+		ExpiresAt    *time.Time `json:"expires_at,omitempty"`
+		MaxInstances int        `json:"max_instances,omitempty"`
+		Features     []string   `json:"features,omitempty"`
+		Signature    string     `json:"signature"`
+	}{
+		Edition: claims.Edition, Customer: claims.Customer, IssuedAt: claims.IssuedAt,
+		ExpiresAt: claims.ExpiresAt, MaxInstances: claims.MaxInstances, Features: claims.Features,
+		Signature: base64.StdEncoding.EncodeToString(ed25519.Sign(priv, signed)),
+	}
+	raw, err := json.Marshal(v1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := filepath.Join(t.TempDir(), "legacy.json")
+	if err := os.WriteFile(p, raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	st := LoadWith(p, pub)
+	if !st.Valid || st.Edition != EditionEnterprise || st.Customer != "legacy-acme" {
+		t.Fatalf("v1 存量文件应继续有效: %+v", st)
+	}
+	if !st.HasFeature("sso") || !st.AllowsInstances(2) {
+		t.Fatalf("v1 字段未透出: %+v", st)
+	}
+
+	// v1 篡改同样必须验签失败（兼容不等于放宽）。
+	l := &License{}
+	if err := json.Unmarshal(raw, l); err != nil {
+		t.Fatal(err)
+	}
+	if !l.legacy {
+		t.Fatal("v1 平铺文件应被识别为 legacy")
+	}
+	l.Customer = "tampered"
+	tampered, err := json.Marshal(l) // legacy 实例重写仍保持 v1 形态
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := l.Verify(pub); err == nil || !errors.Is(err, ErrSignatureInvalid) {
+		t.Fatalf("v1 篡改应挂 ErrSignatureInvalid: %v", err)
+	}
+	if err := os.WriteFile(p, tampered, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if st := LoadWith(p, pub); st.Valid {
+		t.Fatalf("v1 篡改后不得有效: %+v", st)
+	}
+}
+
+// TestNewFormatIsEnvelope 新签发一律 v2 信封（payload 承载产品 claims）。
+func TestNewFormatIsEnvelope(t *testing.T) {
+	_, priv := testKeyPair(t)
+	l := &License{Edition: EditionEnterprise, Customer: "acme", IssuedAt: time.Now().UTC()}
+	if err := Sign(l, priv); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := json.Marshal(l)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var top map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &top); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := top["payload"]; !ok {
+		t.Fatalf("v2 信封应含 payload 字段: %s", raw)
+	}
+	if _, ok := top["edition"]; ok {
+		t.Fatalf("v2 信封不应在顶层平铺产品字段: %s", raw)
+	}
+	if _, ok := top["signature"]; !ok {
+		t.Fatalf("v2 信封应含 signature 字段: %s", raw)
+	}
 }
 
 // TestLoadWith 分支：无文件 / 解析失败 / 验签失败 / 过期 / 有效。

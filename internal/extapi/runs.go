@@ -3,11 +3,13 @@ package extapi
 import (
 	"context"
 	"encoding/json"
-	"io"
 	"net/http"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
+
+	"github.com/oekit/pkg/sse"
 
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
@@ -18,7 +20,9 @@ import (
 // 裁剪**必须**同时置 ReportTruncated——静默截断=调用方误以为拿到了全文。
 const maxReportChars = 32000
 
-// heartbeatInterval SSE 心跳注释帧周期（防中间层空闲超时掐流）。
+// heartbeatInterval SSE 心跳注释帧周期（防中间层空闲超时掐流）。与上游缺省
+// （pkg/sse.DefaultHeartbeat=15s）同值——仍显式传 WithHeartbeat：契约是「实际生效
+// 值写在装配点」，改上游缺省不该静默改本仓行为。
 const heartbeatInterval = 15 * time.Second
 
 // handleRun 运行态快照（状态 / 当前环节 / 环节清单 / 报告 / 用量成本）。
@@ -61,10 +65,12 @@ func (s *Server) handleReport(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// handleEvents 事件流（SSE，带游标 after）。
-//
-// 游标语义：after=上次收到的最大事件 ID ⇒ 挂件在**同一运行**上追问时不必重放
-// 上一轮的正文（否则二次提问的答复会与上一轮答复粘在一起）。
+// handleEvents 事件流（SSE，带游标 after）——应答器内核 = pkg/sse.Responder
+// （pkg#483 下沉后批次五百六十九收编）：响应头四件套 / 订阅先于回放 / 按事件 ID
+// 幂等跳帧 / 心跳注释帧 / 断开即退订全在上游；本仓只留两块适配：
+//   - 白名单（toFrame）：只放行正文与状态类事件，工具原始输出不外放；
+//   - 游标来源：对外契约是 `?after=` 查询参数（挂件既有形态），先落到
+//     Last-Event-ID 头再交给上游应答器（EventSource 重连口径同源）。
 //
 // 跨副本注意：eventbus.Hub 是**进程内**广播 ⇒ 本副本之外的编排事件收不到；
 // 因此「终态」以 REST 对账（会话状态）为准，事件流只管正文增量。
@@ -88,79 +94,93 @@ func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request) {
 		}
 		after = n
 	}
-	fl, ok := w.(http.Flusher)
-	if !ok {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "流式输出需要 ResponseWriter 支持 Flusher"})
-		return
-	}
-	w.Header().Set("Content-Type", "text/event-stream; charset=utf-8")
-	w.Header().Set("Cache-Control", "no-cache")
-	w.Header().Set("Connection", "keep-alive")
-	w.Header().Set("X-Accel-Buffering", "no")
-	w.WriteHeader(http.StatusOK)
-	fl.Flush()
+	r.Header.Set("Last-Event-ID", strconv.FormatUint(after, 10))
 
-	ch, unsub := s.hub.Subscribe(id)
-	defer unsub()
+	responder := sse.NewResponder(
+		&runEventSource{hub: s.hub, runID: id},
+		func(cursor uint64) []sse.Event {
+			rows, err := repo.ListEvents(r.Context(), s.db, id, cursor, 500)
+			if err != nil {
+				return nil // 回放失败不掐流：实时面照常（与既有语义一致）
+			}
+			out := make([]sse.Event, 0, len(rows))
+			for _, row := range rows {
+				ev, err := toBusEvent(row)
+				if err != nil {
+					continue
+				}
+				if frame := toSSEFrame(ev); frame != nil {
+					out = append(out, *frame)
+				}
+			}
+			return out
+		},
+		sse.WithHeartbeat(heartbeatInterval),
+	)
+	responder.ServeHTTP(w, r)
+}
 
-	write := func(raw string) bool {
-		if _, err := io.WriteString(w, raw); err != nil {
-			return false
-		}
-		fl.Flush()
-		return true
-	}
-	emit := func(ev eventbus.Event) bool {
-		frame := toFrame(ev)
-		if frame == nil {
-			return true
-		}
-		b, err := json.Marshal(frame)
-		if err != nil {
-			return true
-		}
-		return write("id: " + strconv.FormatUint(ev.ID, 10) + "\nevent: " + frame.Type +
-			"\ndata: " + string(b) + "\n\n")
-	}
+// runEventSource pkg/sse.Source 适配：把内核 Hub 的按运行订阅包成
+// 上游应答器要求的 (chan sse.Event, 退订)。白名单过滤在适配层做——
+// 被滤掉的事件不产生帧（与既有「onFrame 返回 nil 即跳过」同语义）。
+type runEventSource struct {
+	hub   *eventbus.Hub
+	runID string
+}
 
-	// 回放补窗口（订阅先于回放、按事件 ID 去重——建流前的漏帧由回放补齐）。
-	lastID := after
-	if rows, err := repo.ListEvents(r.Context(), s.db, id, after, 500); err == nil {
-		for _, row := range rows {
-			ev, err := toBusEvent(row)
-			if err != nil || ev.ID <= lastID {
-				continue
-			}
-			lastID = ev.ID
-			if !emit(ev) {
+// Subscribe 订阅实时面并转成 sse.Event 通道。
+//
+// ⚠️ 退订必须能**停住桥 goroutine**：内核 eventbus.Hub 的 unsub 只把 channel
+// 从订阅表摘掉，**不 close**（它与 pkg/sse.Hub 的语义不同）——照搬「range ch
+// 直到关闭」会让每条 SSE 连接泄漏一个永久阻塞的 goroutine（客户端断开后
+// responder 停止读 out，桥 goroutine 卡在发送上永不退出）。故桥自持 done：
+// 退订关 done，桥在「取事件」与「发帧」两处都受它约束。
+func (s *runEventSource) Subscribe() (<-chan sse.Event, func()) {
+	ch, unsubBus := s.hub.Subscribe(s.runID)
+	out := make(chan sse.Event, sse.DefaultSubscriberBuffer)
+	done := make(chan struct{})
+	go func() {
+		defer close(out)
+		for {
+			select {
+			case <-done:
 				return
+			case ev, ok := <-ch:
+				if !ok {
+					return
+				}
+				frame := toSSEFrame(ev)
+				if frame == nil {
+					continue
+				}
+				select {
+				case out <- *frame:
+				case <-done:
+					return
+				}
 			}
 		}
+	}()
+	var once sync.Once
+	return out, func() {
+		once.Do(func() {
+			close(done)
+			unsubBus()
+		})
 	}
+}
 
-	ticker := time.NewTicker(heartbeatInterval)
-	defer ticker.Stop()
-	for {
-		select {
-		case <-r.Context().Done(): // 客户端断连
-			return
-		case <-ticker.C:
-			if !write(": keepalive\n\n") {
-				return
-			}
-		case ev, ok := <-ch:
-			if !ok {
-				return
-			}
-			if ev.ID <= lastID { // 回放已发过（幂等去重）
-				continue
-			}
-			lastID = ev.ID
-			if !emit(ev) {
-				return
-			}
-		}
+// toSSEFrame 内核事件 → 上游帧（白名单同 toFrame；空 = 不外放）。
+func toSSEFrame(ev eventbus.Event) *sse.Event {
+	frame := toFrame(ev)
+	if frame == nil {
+		return nil
 	}
+	b, err := json.Marshal(frame)
+	if err != nil {
+		return nil
+	}
+	return &sse.Event{ID: ev.ID, Type: frame.Type, Data: string(b)}
 }
 
 // buildView 运行视图（会话 + 环节 → 线上格式）。

@@ -60,7 +60,10 @@ type AutomationSvc struct {
 	// 这个 goroutine 就永远在跑同一轮，且因为永远从第 1 行重来，后面的行一条也轮不到。
 	// 判据与告警回推同源（common.ScanRotation）：每行自带一次外部投递的扫描不能靠
 	// 「失败整轮止步」止损，否则一个坏地址永久饿死其余行。
-	outcomeSweep common.ScanRotation
+	//
+	// 指针形态：实现单源 oekit/concurrency/scanrotation（批次五百七十），上游零值
+	// 不可用（时钟未初始化）⇒ 一律经 common.NewScanRotation 构造（构造器已初始化）。
+	outcomeSweep *common.ScanRotation
 	// manualOutcome 手工会话终态报告卡缝（闭环第一公里，2026-09-19）：反查不到 automation
 	// 的会话此前终态完全静默——值班把问题丢进来，结论只躺在控制台。nil=不推。
 	manualOutcome func(sessionID, title, entry, status, reason string, needsReview bool) error
@@ -80,6 +83,8 @@ func NewAutomationSvc(db *gorm.DB, bus *eventbus.Bus, sessions *session.SessionS
 		bus:      bus,
 		sessions: sessions,
 		notifier: notifier,
+		// 预算由每轮 Begin 的 outcomeSweepBudget 给（0=用 def）。
+		outcomeSweep: common.NewScanRotation(0),
 		sessionCreator: func(ctx context.Context, entry, input, host, cluster, expertSlug, policyMode, creator string) (*model.Session, error) {
 			return sessions.Create(ctx, entry, input, host, cluster, expertSlug, policyMode, "", creator, identity.Viewer{})
 		},

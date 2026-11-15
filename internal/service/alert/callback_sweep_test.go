@@ -22,6 +22,7 @@ import (
 
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
+	"git.enjoye.top/enjoydream/bianque/internal/service/common"
 )
 
 // cbSink 回推接收端：记录每次尝试的 fingerprint（含失败），可注入延迟与状态码。
@@ -98,7 +99,7 @@ func TestSweepCallbacksBudgetYieldsRound(t *testing.T) {
 	for _, fp := range []string{"fp1", "fp2", "fp3", "fp4", "fp5"} {
 		seedCB(t, db, fp, srv.URL)
 	}
-	svc.callbackSweep.SetBudget(60 * time.Millisecond)
+	svc.callbackSweep = common.NewScanRotation(60 * time.Millisecond)
 
 	svc.SweepCallbacks(context.Background())
 
@@ -113,8 +114,10 @@ func TestSweepCallbacksBudgetYieldsRound(t *testing.T) {
 	if left == 0 {
 		t.Fatal("预算用尽后不可能所有行都已标记——那说明「没试过」被记成了「处理完」")
 	}
-	if svc.callbackSweep.Cursor() == 0 {
-		t.Fatal("预算用尽后游标应前移（否则总排在最前的坏行会永久饿死后面）")
+	// 游标前移的判据落在 Begin 的下一轮起点上（上游 ScanRotation 不暴露 Cursor；
+	// 起点 != 0 即「下轮不再从第 1 行重来」）。
+	if start, _ := svc.callbackSweep.Begin(5, 0); start == 0 {
+		t.Fatal("预算用尽后起点应前移（否则总排在最前的坏行会永久饿死后面）")
 	}
 }
 
@@ -132,7 +135,7 @@ func TestSweepCallbacksRotatesStart(t *testing.T) {
 	for _, fp := range []string{"fp1", "fp2", "fp3", "fp4", "fp5"} {
 		seedCB(t, db, fp, srv.URL)
 	}
-	svc.callbackSweep.SetBudget(60 * time.Millisecond)
+	svc.callbackSweep = common.NewScanRotation(60 * time.Millisecond)
 
 	svc.SweepCallbacks(context.Background())
 	first := sink.fps()
@@ -146,7 +149,8 @@ func TestSweepCallbacksRotatesStart(t *testing.T) {
 	}
 	for _, fp := range first {
 		if second[0] == fp {
-			t.Fatalf("第二轮应从停下的位置继续（游标 %d），实际重试了首轮已试过的 %s（首轮 %v）", svc.callbackSweep.Cursor(), fp, first)
+			start, _ := svc.callbackSweep.Begin(5, 0)
+			t.Fatalf("第二轮应从停下的位置继续（下一起点 %d），实际重试了首轮已试过的 %s（首轮 %v）", start, fp, first)
 		}
 	}
 

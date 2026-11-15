@@ -2,11 +2,10 @@ package flow
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
+	enc "github.com/oekit/pkg/encoding"
 	"sync"
 	"time"
 
@@ -128,8 +127,7 @@ func (p *toolPairer) fallbackLoads() int {
 
 // argsDigest 参数指纹（sha256 前 16 hex）：违规批注与 OTel span 的声明联查键。
 func argsDigest(s string) string {
-	sum := sha256.Sum256([]byte(s))
-	return hex.EncodeToString(sum[:])[:16]
+	return enc.Sha256(s)[:16]
 }
 
 // interruptedCauseText 编排 ctx 中止原因的人话（P1-3 中断占位）。

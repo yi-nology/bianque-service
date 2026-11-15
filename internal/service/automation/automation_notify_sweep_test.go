@@ -220,14 +220,15 @@ func TestSweepOutcomesBudgetYieldsRoundAndRotates(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	f.svc.outcomeSweep.SetBudget(60 * time.Millisecond)
+	f.svc.outcomeSweep = common.NewScanRotation(60 * time.Millisecond)
 
 	if n := f.svc.SweepUnnotifiedOutcomes(ctx, time.Now()); n < 1 || n >= 5 {
 		t.Fatalf("预算应让出本轮（尝试数 1..4），got %d", n)
 	}
 	first := append([]string(nil), attempts...)
-	if f.svc.outcomeSweep.Cursor() == 0 {
-		t.Fatal("预算用尽后游标应前移（否则头部那几行会被永远重试、后面的行轮不到）")
+	// 游标前移的判据落在 Begin 的下一轮起点上（上游 ScanRotation 不暴露 Cursor）。
+	if start, _ := f.svc.outcomeSweep.Begin(5, 0); start == 0 {
+		t.Fatal("预算用尽后起点应前移（否则头部那几行会被永远重试、后面的行轮不到）")
 	}
 	if n := f.svc.SweepUnnotifiedOutcomes(ctx, time.Now()); n < 1 {
 		t.Fatalf("第二轮应继续尝试，got %d", n)
@@ -235,8 +236,9 @@ func TestSweepOutcomesBudgetYieldsRoundAndRotates(t *testing.T) {
 	second := attempts[len(first):]
 	for _, sid := range first {
 		if second[0] == sid {
-			t.Fatalf("第二轮应从停下的位置继续（游标 %d），实际重试了首轮已试过的 %s（首轮 %v）",
-				f.svc.outcomeSweep.Cursor(), sid, first)
+			start, _ := f.svc.outcomeSweep.Begin(5, 0)
+			t.Fatalf("第二轮应从停下的位置继续（下一起点 %d），实际重试了首轮已试过的 %s（首轮 %v）",
+				start, sid, first)
 		}
 	}
 

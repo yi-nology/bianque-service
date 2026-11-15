@@ -23,8 +23,6 @@ package markettool
 
 import (
 	"bytes"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"flag"
 	"fmt"
@@ -345,8 +343,7 @@ func packFingerprint(packDir string) string {
 	if err != nil {
 		return ""
 	}
-	sum := sha256.Sum256(raw)
-	return hex.EncodeToString(sum[:])
+	return encoding.Sha256Hex(raw)
 }
 
 // withConsentHint 服务端装包闸拒装文案里说的是 API 字段名，CLI 旗标名多一层

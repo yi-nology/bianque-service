@@ -1,9 +1,8 @@
 package policyver
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
+	enc "github.com/oekit/pkg/encoding"
 	"maps"
 	"slices"
 
@@ -114,8 +113,7 @@ func (s Surface) Canonical() []byte {
 
 // Version 由规范形算出（同一 Surface 恒同值；不同规范形几乎不可能同值）。
 func (s Surface) Version() Version {
-	sum := sha256.Sum256(s.Canonical())
-	return Version(hex.EncodeToString(sum[:])[:12])
+	return Version(enc.Sha256(string(s.Canonical()))[:12])
 }
 
 // EffectiveAdmission 归一后的准入三格（观测面用）。
@@ -165,8 +163,7 @@ func versionOf(v any) Version {
 		// 规范形只含可序列化类型；失败是编程错误，不是运行期状况（与 Canonical 同）。
 		panic("policyver: facet marshal: " + err.Error())
 	}
-	sum := sha256.Sum256(b)
-	return Version(hex.EncodeToString(sum[:])[:12])
+	return Version(enc.Sha256(string(b))[:12])
 }
 
 // Diff 返回两版之间**变了哪几块**（按 Facets 顺序，空 = 同版）。

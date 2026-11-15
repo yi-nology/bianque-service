@@ -23,65 +23,52 @@
 //
 // # 并发
 //
-// 用 mutex 保护；**单飞**（singleflight 语义：并发 miss 只算一次，其余等待）——
-// 多个标签页同时打开组视图时不会各自扫一遍 5994 文件。
+// 存储/过期/单飞三件全部走上游单源（批次五百七十收编，本文件只剩「键怎么算」与
+// 「载入怎么算」两件本仓自己的事）：
+//
+//   - **TTL 存储** = oekit/pkg/cache.LocalCache（带后台清扫、世代守卫——回源途中被
+//     Del 的键不会把旧值回填回来）；
+//   - **单飞** = oekit/concurrency/singleflight.Flight（并发 miss 只算一次，其余等
+//     同一结果；多个标签页同时打开组视图不会各自扫一遍 5994 文件）。
+//
+// ⚠️ 两个面**各有各的 Flight**：视图与文档清单此前共用一个 flights map（同一个键），
+// 于是「文档清单在算」时进来的组视图请求会等到一个**只写了 docs 的** flight 上，
+// 拿到 nil view（反之亦然）——现在按面分实例，结构上不可能串。
 package knowledge
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
+
+	"github.com/oekit/concurrency/singleflight"
+	"github.com/oekit/pkg/cache"
 )
-
-// groupsCache 组视图缓存（按目录 + 指纹）。
-type groupsCacheEntry struct {
-	// view 缓存的组视图（调用方**只读**——共享同一份，不做深拷贝）。
-	view *GroupView
-	// at 写入时刻（TTL 判定）。
-	at time.Time
-}
-
-// docsCacheEntry 文档清单缓存条目。
-type docsCacheEntry struct {
-	// docs 文档清单（updated_at 降序；调用方**只读**）。
-	docs []DocEntry
-	// at 写入时刻（TTL 判定）。
-	at time.Time
-}
-
-// groupsFlight 单飞单元（并发 miss 共用一次计算）。
-type groupsFlight struct {
-	// done 计算完成信号（close 后等待方可返回）。
-	done chan struct{}
-	// view 组视图计算结果（close 前写入）。
-	view *GroupView
-	// docs 文档清单计算结果（close 前写入）。
-	docs []DocEntry
-}
-
-var groupsCache struct {
-	mu      sync.Mutex
-	entries map[string]*groupsCacheEntry
-	docs    map[string]*docsCacheEntry
-	flights map[string]*groupsFlight
-}
 
 // groupsCacheTTL 缓存有效期（治理面变化慢；30 秒内陈旧无感）。
 const groupsCacheTTL = 30 * time.Second
+
+// 两个面的缓存与单飞各自独立（键空间可以共用——键里已含目录指纹；面靠实例区分）。
+var (
+	groupsViewCache  = cache.NewLocalCache[GroupView](cache.LocalConfig[GroupView]{TTL: groupsCacheTTL})
+	groupsDocsCache  = cache.NewLocalCache[[]DocEntry](cache.LocalConfig[[]DocEntry]{TTL: groupsCacheTTL})
+	groupsViewFlight = singleflight.New[*GroupView]()
+	groupsDocsFlight = singleflight.New[[]DocEntry]()
+)
 
 // InvalidateGroups 语料变更后显式失效组视图缓存（折叠/提升后调用）。
 func InvalidateGroups(dir string) {
 	if dir == "" {
 		return
 	}
-	groupsCache.mu.Lock()
-	delete(groupsCache.entries, cacheKey(dir))
-	delete(groupsCache.docs, cacheKey(dir))
-	groupsCache.mu.Unlock()
+	ctx := context.Background()
+	key := cacheKey(dir)
+	_ = groupsViewCache.Del(ctx, key)
+	_ = groupsDocsCache.Del(ctx, key)
 }
 
 // cacheKey 缓存键 = 目录 + 目录树指纹。
@@ -133,78 +120,47 @@ func treeFingerprint(root string) string {
 //
 // 排序：updated_at 降序（与既有 docs 端点口径一致）。
 func ListDocsCached(dir string) []DocEntry {
+	ctx := context.Background()
 	key := cacheKey(dir)
-	groupsCache.mu.Lock()
-	if e, ok := groupsCache.docs[key]; ok && time.Since(e.at) < groupsCacheTTL {
-		groupsCache.mu.Unlock()
-		return e.docs
+	if v, _ := groupsDocsCache.Get(ctx, key); v != nil {
+		return *v
 	}
-	if f, ok := groupsCache.flights[key]; ok {
-		groupsCache.mu.Unlock()
-		<-f.done
-		return f.docs
-	}
-	f := &groupsFlight{done: make(chan struct{})}
-	if groupsCache.flights == nil {
-		groupsCache.flights = map[string]*groupsFlight{}
-	}
-	groupsCache.flights[key] = f
-	groupsCache.mu.Unlock()
-
-	docs := ListDocs(dir)
-	sort.Slice(docs, func(i, j int) bool {
-		if docs[i].UpdatedAt != docs[j].UpdatedAt {
-			return docs[i].UpdatedAt > docs[j].UpdatedAt
-		}
-		return docs[i].Path < docs[j].Path
+	docs, err := groupsDocsFlight.Do(ctx, key, func(context.Context) ([]DocEntry, error) {
+		d := ListDocs(dir)
+		sort.Slice(d, func(i, j int) bool {
+			if d[i].UpdatedAt != d[j].UpdatedAt {
+				return d[i].UpdatedAt > d[j].UpdatedAt
+			}
+			return d[i].Path < d[j].Path
+		})
+		_ = groupsDocsCache.Set(ctx, key, &d) // best-effort 回填
+		return d, nil
 	})
-
-	groupsCache.mu.Lock()
-	if groupsCache.docs == nil {
-		groupsCache.docs = map[string]*docsCacheEntry{}
+	if err != nil { // 载入函数不产错；防御性返回空清单（不让单飞错误形态打断页面）
+		return nil
 	}
-	groupsCache.docs[key] = &docsCacheEntry{docs: docs, at: time.Now()}
-	delete(groupsCache.flights, key)
-	f.docs = docs
-	close(f.done)
-	groupsCache.mu.Unlock()
 	return docs
 }
 
+// GroupsOfCached 组视图（带短 TTL 缓存 + 单飞）。
+//
 // 命中条件：键相同（指纹未变）且未过 TTL。miss 时重算并写回。
 //
 // **单飞**：并发 miss 只算一次，其余等待同一结果——多标签页同时打开组视图时
 // 不会各自扫一遍 5994 文件（否则 N 个标签页 = N×2~3s 的 IO 风暴）。
 func GroupsOfCached(dir string, cap int) *GroupView {
+	ctx := context.Background()
 	key := cacheKey(dir)
-	groupsCache.mu.Lock()
-	if e, ok := groupsCache.entries[key]; ok && time.Since(e.at) < groupsCacheTTL {
-		groupsCache.mu.Unlock()
-		return e.view
+	if v, _ := groupsViewCache.Get(ctx, key); v != nil {
+		return v
 	}
-	// 单飞：同一 key 的并发 miss 共用一个进行中的计算。
-	if f, ok := groupsCache.flights[key]; ok {
-		groupsCache.mu.Unlock()
-		<-f.done
-		return f.view
+	view, err := groupsViewFlight.Do(ctx, key, func(context.Context) (*GroupView, error) {
+		v := GroupsOf(dir, cap)
+		_ = groupsViewCache.Set(ctx, key, v) // best-effort 回填
+		return v, nil
+	})
+	if err != nil { // 载入函数不产错；防御性降级由调用方按 nil 处理
+		return nil
 	}
-	f := &groupsFlight{done: make(chan struct{})}
-	if groupsCache.flights == nil {
-		groupsCache.flights = map[string]*groupsFlight{}
-	}
-	groupsCache.flights[key] = f
-	groupsCache.mu.Unlock()
-
-	view := GroupsOf(dir, cap)
-
-	groupsCache.mu.Lock()
-	if groupsCache.entries == nil {
-		groupsCache.entries = map[string]*groupsCacheEntry{}
-	}
-	groupsCache.entries[key] = &groupsCacheEntry{view: view, at: time.Now()}
-	delete(groupsCache.flights, key)
-	f.view = view
-	close(f.done)
-	groupsCache.mu.Unlock()
 	return view
 }

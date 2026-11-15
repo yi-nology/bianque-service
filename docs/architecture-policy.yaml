@@ -96,7 +96,7 @@ modules:
     managed: true
   - id: effects
     roots: [internal/effects]
-    requires: [model, repo] # 统一副作用队列（方案 §4.2）：只认宿主 GORM 与队列原语，不认任何业务类型
+    requires: [model, repo, ext:github.com/oekit] # 统一副作用队列（方案 §4.2）：只认宿主 GORM 与队列原语，不认任何业务类型
     owner: platform
     managed: true
     notes: 先落库再执行；Later=延后且不计失败；UNIQUE(kind,key) 是重入语义的唯一载体（保序靠 Concurrency=1）。执行器由装配面注册——本模块不认识业务类型，也不引 service/engine
@@ -218,7 +218,7 @@ modules:
 
   - id: policyver
     roots: [internal/policyver]
-    requires: [auth, admission, tenantpolicy, conf] # 授权策略指纹（批次五百一十八）
+    requires: [auth, admission, tenantpolicy, conf, ext:github.com/oekit] # 授权策略指纹（批次五百一十八）
     # 把「谁能让我干活」的授权面折成一个可追的版本号：Surface 四块 = 角色矩阵（auth 单源）/
     # 准入矩阵（admission 单源）/ 租户策略（tenantpolicy 单源）/ 授权档位（conf 归一方法单源）。
     # 只**测量**已声明的授权面，不产生判定——自己再判一遍「谁能做什么」就是第二个事实源。

@@ -5,9 +5,8 @@ package repo
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
+	enc "github.com/oekit/pkg/encoding"
 	"strings"
 	"time"
 
@@ -36,9 +35,8 @@ func MemorySignature(subjectKind, subject, kind, teamID, assertion string) strin
 	norm := func(s string) string {
 		return strings.ToLower(strings.Join(strings.Fields(s), " "))
 	}
-	h := sha256.Sum256([]byte(norm(subjectKind) + "|" + norm(subject) + "|" + norm(kind) +
-		"|" + norm(teamID) + "|" + norm(assertion)))
-	return hex.EncodeToString(h[:])[:48]
+	return enc.Sha256(norm(subjectKind) + "|" + norm(subject) + "|" + norm(kind) +
+		"|" + norm(teamID) + "|" + norm(assertion))[:48]
 }
 
 // CreateMemoryAtom 插入事实卡（签名唯一索引兜底）；同签名已存在 → 幂等返回旧行

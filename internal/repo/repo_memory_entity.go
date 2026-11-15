@@ -23,9 +23,8 @@ package repo
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
+	enc "github.com/oekit/pkg/encoding"
 	"strings"
 	"time"
 
@@ -43,10 +42,9 @@ const memoryEntityIDPrefix = "ent_"
 // memorySubjectOf 与各写入点），这里再收一次是为了让**直接调本函数**的调用点
 // 也拿到同一个值。
 func MemoryEntityID(subjectKind, subject string) string {
-	sum := sha256.Sum256([]byte(
+	return memoryEntityIDPrefix + enc.Sha256(
 		strings.ToLower(strings.TrimSpace(subjectKind)) + "\x00" +
-			strings.ToLower(strings.TrimSpace(subject))))
-	return memoryEntityIDPrefix + hex.EncodeToString(sum[:])[:16]
+			strings.ToLower(strings.TrimSpace(subject)))[:16]
 }
 
 // UpsertMemoryEntity 按锚点 upsert 实体行，并重算活跃事实卡计数。

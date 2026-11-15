@@ -80,7 +80,10 @@ type AlertSvc struct {
 	// callbackSweep 回推扫描的「墙钟预算 + 轮转起点」（批次五百三十三；批次五百三十五
 	// 收成 common.ScanRotation，与自动化通知补推共用同一份判据：每行自带目的地的扫描
 	// 不能靠「失败整轮止步」止损，否则一个坏地址永久饿死其余行）。
-	callbackSweep common.ScanRotation
+	//
+	// 指针形态：实现单源 oekit/concurrency/scanrotation（批次五百七十），上游零值
+	// 不可用（时钟未初始化）⇒ 一律经 common.NewScanRotation 构造（构造器已初始化）。
+	callbackSweep *common.ScanRotation
 	log           AlertLogger
 }
 
@@ -89,6 +92,7 @@ type AlertSvc struct {
 func NewAlertSvc(db *gorm.DB, sessions *session.SessionSvc, bus *eventbus.Bus, token string, mergeWindow time.Duration, mergeMax int) *AlertSvc {
 	return &AlertSvc{db: db, sessions: sessions, bus: bus, token: token,
 		mergeWindow: mergeWindow, mergeMax: mergeMax,
+		callbackSweep:  common.NewScanRotation(0), // 预算由每轮 Begin 的 callbackSweepBudget 给（0=用 def）
 		callbackClient: egress.Callback.MustClient(&http.Client{Timeout: 5 * time.Second, CheckRedirect: common.NoRedirect})}
 }
 

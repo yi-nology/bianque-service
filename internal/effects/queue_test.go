@@ -3,6 +3,7 @@ package effects
 import (
 	"context"
 	"errors"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -413,6 +414,24 @@ func TestBlockedNoticeDoesNotBlockPush(t *testing.T) {
 		time.Sleep(5 * time.Millisecond)
 	}
 	close(block)
+}
+
+// TestSafeCallPreservesPanicIdentity handler `panic(err)` 抛出的错误类型经收编后
+// **身份仍在**（oekit/pkg/errors.Recovered + %w，批次五百七十）：旧写法 `%v` 把
+// panic 值拍成纯文本，IsLater/errors.Is 这类判定在 panic 路径上当场失明。
+//
+// 变异判据：把 safeCall 里的 `%w` 改回 `%v`（或去掉 Recovered），本用例必须变红。
+func TestSafeCallPreservesPanicIdentity(t *testing.T) {
+	sentinel := errors.New("typed-boom")
+	err := safeCall(context.Background(), func(context.Context, Effect) error {
+		panic(sentinel)
+	}, Effect{})
+	if !errors.Is(err, sentinel) {
+		t.Fatalf("panic 抛出的错误身份应保留（errors.Is 可判），got %v", err)
+	}
+	if err == nil || !strings.Contains(err.Error(), "handler panic") {
+		t.Fatalf("panic 收编文本应保留既有前缀，got %v", err)
+	}
 }
 
 // TestHandlerPanicIsContained 一条 handler 的 panic 不许打死整个队列。

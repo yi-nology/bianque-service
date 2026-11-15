@@ -12,6 +12,7 @@ import (
 
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
+	ekierrors "github.com/oekit/pkg/errors"
 )
 
 // Effect 交给 handler 的一条待执行效果（payload 原样，不预先反序列化——handler
@@ -493,10 +494,15 @@ func (q *Queue) stateWrite(kind, key string, err error) {
 }
 
 // safeCall 执行 handler 并收编 panic：一条 handler 的 panic 不许打死整个队列。
+//
+// panic → error 走 oekit/pkg/errors.Recovered（批次五百七十收编；pkg#381 的 org 单源）：
+// **%w 保留身份**——handler 若 `panic(err)` 抛出可判类型的错误（如 LaterError），
+// 下面 IsLater 的判定照旧成立；旧写法 `%v` 把 panic 值拍成纯文本，身份当场丢失。
+// 文本面因此多一段 "panic: <类型>: "（仅 panic 路径，落日志/告警，不进用户报告）。
 func safeCall(ctx context.Context, h Handler, e Effect) (err error) {
 	defer func() {
-		if r := recover(); r != nil {
-			err = fmt.Errorf("effects: handler panic: %v", r)
+		if perr := ekierrors.Recovered(recover()); perr != nil {
+			err = fmt.Errorf("effects: handler panic: %w", perr)
 		}
 	}()
 	return h(ctx, e)

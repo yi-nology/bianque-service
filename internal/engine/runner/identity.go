@@ -8,10 +8,9 @@ package runner
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	enc "github.com/oekit/pkg/encoding"
 
 	"github.com/cloudwego/eino/components/tool"
 
@@ -110,8 +109,7 @@ func (g *identityGate) check(ctx context.Context, args, out string) (IdentityVio
 		v.Kind = ViolationNameMismatch
 		return v, true // 返回了技能库里不存在的技能内容——身份不可溯，按名字错配处置
 	}
-	sum := sha256.Sum256([]byte(body))
-	if hex.EncodeToString(sum[:])[:16] != res.Checksum {
+	if enc.Sha256(body)[:16] != res.Checksum {
 		v.Kind = ViolationChecksumMismatch
 		return v, true // 名字对、内容与技能库不符——内容级错配（更严重，策略层升级 abort_step）
 	}

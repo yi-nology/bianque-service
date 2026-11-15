@@ -1,6 +1,10 @@
 package common
 
-import "time"
+import (
+	"time"
+
+	"github.com/oekit/concurrency/scanrotation"
+)
 
 // ScanRotation 周期扫描的「墙钟预算 + 轮转起点」（批次五百三十三 / 五百三十五）。
 //
@@ -12,37 +16,17 @@ import "time"
 //
 // 本类型只承载后者那两条不变量。「什么算错、要不要 continue」仍留给调用方——只有它知道
 // 哪些错误是行级的、哪些是整体不可用。
-type ScanRotation struct {
-	budget time.Duration
-	cursor int
-}
-
-// SetBudget 覆盖本轮预算（<=0 时用 Begin 传入的缺省值）；测试接缝，生产不设。
-func (r *ScanRotation) SetBudget(d time.Duration) { r.budget = d }
-
-// Begin 本轮起点与截止时刻。n<=0 时返回零起点 + 已过期的 deadline（调用方本应在此之前
-// 就返回；这里不 panic 也不除零）。
-func (r *ScanRotation) Begin(n int, def time.Duration) (start int, deadline time.Time) {
-	b := r.budget
-	if b <= 0 {
-		b = def
-	}
-	if n <= 0 {
-		return 0, time.Now()
-	}
-	return r.cursor % n, time.Now().Add(b)
-}
-
-// Advance 记账本轮实际处理条数并推导下一轮起点。
 //
-// attempted<=0 时游标不动：「一条都没试过」与「试完一轮」不是同一件事——按 0 推进会让
-// 本轮没轮到的行在下一轮被当成「已处理」跳过（这正是「静默漏推」的写法）。
-func (r *ScanRotation) Advance(start, attempted, n int) {
-	if n <= 0 || attempted <= 0 {
-		return
-	}
-	r.cursor = (start + attempted) % n
-}
+// ⭐ 实现单源 = oekit/concurrency/scanrotation（#339 下沉自本文件，批次五百七十）：
+// 语义逐字一致（含「attempted<=0 游标不动」这条静默漏推防线），上游另加方法级并发
+// 安全与假时钟注入（WithRotationClock）。本包只留类型别名与构造别名（装配面稳定）；
+// 本地 SetBudget 测试缝随之下线——需要小预算的用例改为 NewScanRotation(小预算)。
+type ScanRotation = scanrotation.ScanRotation
 
-// Cursor 当前游标（诊断与单测读取）。
-func (r *ScanRotation) Cursor() int { return r.cursor }
+// NewScanRotation 构造轮转器。budget 是每轮墙钟预算；budget <= 0 时每轮 Begin 用
+// 调用方传入的 def 兜底，def 也 <= 0 则该轮不限时（deadline 零值）。
+//
+// ⚠️ 上游类型的**零值不可用**（时钟函数未初始化）——一律经本构造器创建。
+func NewScanRotation(budget time.Duration) *ScanRotation {
+	return scanrotation.New(budget)
+}

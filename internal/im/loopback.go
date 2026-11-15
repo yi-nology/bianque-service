@@ -62,6 +62,16 @@ func (l *LoopbackChannel) Send(subject, chatType, text string) error {
 
 func (l *LoopbackChannel) Connected() bool { return true }
 
+// Close 终止通道（沿用本地既有 stop 语义：Start 返回 nil；重复调用安全）。
+func (l *LoopbackChannel) Close() error {
+	select {
+	case <-l.stop:
+	default:
+		close(l.stop)
+	}
+	return nil
+}
+
 // Inject 注入一条入站消息（非阻塞入队；处理异步进行）。
 func (l *LoopbackChannel) Inject(msg InboundMessage) {
 	select {

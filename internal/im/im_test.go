@@ -109,6 +109,8 @@ func (f *fakeChannel) Start(ctx context.Context, handler func(InboundMessage)) e
 	<-ctx.Done()
 	return ctx.Err()
 }
+func (f *fakeChannel) Close() error { return nil }
+
 func (f *fakeChannel) Send(subject, chatType, text string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()

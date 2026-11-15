@@ -146,10 +146,10 @@ modules:
     managed: true
   - id: im
     roots: [internal/im]
-    # IM 通道面（企微/QQ/飞书等）。ext:github.com/oagentkit = textx/textutil（QQ 消息
-    # 截断口径单源，批次四百七十九收编）；ext:github.com/oekit = kitx/uidgen（企微
-    # aibot reqID 随机源单源，同批收编）。
-    requires: [model, repo, ext:github.com/oagentkit, ext:github.com/oekit]
+    # IM 平面：通道协议族（企微/QQ/飞书/钉钉/企微 aibot）已收编 gopkg/imchan
+    # （批次五百七十二），本包只剩去重/绑定/串行/合并/回投；ext:github.com/oekit =
+    # concurrency/retry（平面侧轮询骨架）。
+    requires: [model, repo, ext:github.com/oekit, ext:github.com/yi-nology/gopkg]
     owner: platform
     managed: true
   - id: approvaltoken
@@ -261,7 +261,7 @@ modules:
     managed: true
   - id: acp
     roots: [internal/acp]
-    requires: [ext:github.com/oekit] # ACP 入站桥：只做协议桥，不引业务面
+    requires: [ext:github.com/oekit, ext:github.com/yi-nology/gopkg] # ACP 入站桥：协议内核在 gopkg/acp（批次五百七十二），本包只剩 HTTP 宿主缝；ext:github.com/oekit = retry.Poll（终态轮询）
     owner: platform
     managed: true
   - id: extapi

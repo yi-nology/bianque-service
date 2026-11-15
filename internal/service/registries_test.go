@@ -139,22 +139,35 @@ func TestChannelKindRegistry(t *testing.T) {
 // ── Notifier payload 策略表（notifier.go）──
 
 func TestNotifyPayloadBuilders(t *testing.T) {
-	wecom := common.NotifyPayloadBuilders["wecom"]("**md**", "tx")
-	if wecom.(map[string]any)["msgtype"] != "markdown" {
+	// 三个平台渠道的字节契约单源 = gopkg/bot（上游按线格式钉住）；本仓只验
+	// 「键名对得上 + 产物是合法 JSON」——字节级判据归上游用例。
+	decode := func(b []byte, err error) map[string]any {
+		t.Helper()
+		if err != nil {
+			t.Fatalf("builder 失败: %v", err)
+		}
+		var m map[string]any
+		if err := json.Unmarshal(b, &m); err != nil {
+			t.Fatalf("产物不是合法 JSON: %v (%s)", err, b)
+		}
+		return m
+	}
+	wecom := decode(common.NotifyPayloadBuilders["wecom"]("**md**", "tx"))
+	if wecom["msgtype"] != "markdown" {
 		t.Errorf("wecom payload 契约漂移: %v", wecom)
 	}
-	feishu := common.NotifyPayloadBuilders["feishu"]("**md**", "tx").(map[string]any)
+	feishu := decode(common.NotifyPayloadBuilders["feishu"]("**md**", "tx"))
 	if feishu["msg_type"] != "text" {
 		t.Errorf("feishu payload 契约漂移: %v", feishu)
 	}
-	raw := common.NotifyPayloadBuilders["raw"]("**md**", "tx").(map[string]any)
+	raw := decode(common.NotifyPayloadBuilders["raw"]("**md**", "tx"))
 	if raw["markdown"] != "**md**" || raw["text"] != "tx" {
 		t.Errorf("raw 透传契约漂移: %v", raw)
 	}
-	// 全部 builder 产物可 JSON 序列化（send 的硬前提）。
+	// 全部 builder 的非空产物必须合法（send 的硬前提）；空内容由上游 fail-closed。
 	for ch, build := range common.NotifyPayloadBuilders {
-		if _, err := json.Marshal(build("**md**", "tx")); err != nil {
-			t.Errorf("builder %q 产物不可序列化: %v", ch, err)
+		if _, err := build("**md**", "tx"); err != nil {
+			t.Errorf("builder %q 失败: %v", ch, err)
 		}
 	}
 }

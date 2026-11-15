@@ -26,6 +26,8 @@ func (c *failedChannel) Start(context.Context, func(InboundMessage)) error {
 	return errors.New(c.reason)
 }
 
+func (c *failedChannel) Close() error { return nil }
+
 func (c *failedChannel) Send(_, _, _ string) error {
 	return fmt.Errorf("通道 %s 未运行: %s", c.id, c.reason)
 }

@@ -15,7 +15,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"sort"
 	"strings"
 	"sync"
@@ -34,41 +33,9 @@ const (
 	imPollInterval        = 2 * time.Second
 )
 
-// InboundMessage 统一入站模型（各通道适配器归一到此）。
-type InboundMessage struct {
-	Channel  string // 通道实例 id（lark-1 / loopback）
-	Kind     string // 通道类型（lark/loopback）
-	Subject  string // 回投目标（私聊=用户 open_id；群=群 id）
-	ChatType string // p2p | group
-	Text     string
-	Sender   string // 发送者标识（群聊诊断用；私聊=Subject）
-	MsgID    string // 通道侧消息 id（去重键）
-	// Files 群/私聊附件（批次八十五）：惰性下载——Name/Mime 随消息带，Open 由通道
-	// 适配器闭包提供（飞书 message resource 按 message_id+file_key 现取），process
-	// 阶段才消费，通道回调线程零 IO。
-	Files []InboundFile
-}
-
-// InboundFile 通道侧附件。
-type InboundFile struct {
-	Name     string
-	MimeType string
-	Open     func() (io.ReadCloser, error)
-}
-
 // maxInboundFiles 单轮附件总量钳制（对齐附件面缺省单消息上限；超量留名弃体——
 // 防连发合并超服务侧绑定条数上限把整轮打 400）。
 const maxInboundFiles = 5
-
-// Channel 通道接口：Start 阻塞运行（ctx 取消退出），入站消息经 handler 回调；
-// Send 回投文本（缓冲合并档：一次性完整消息）。
-type Channel interface {
-	ID() string
-	Kind() string
-	Start(ctx context.Context, handler func(InboundMessage)) error
-	Send(subject, chatType, text string) error
-	Connected() bool
-}
 
 // SessionAPI 会话操作面（组合根适配 SessionSvc；Create 首轮建会话，机器身份）。
 type SessionAPI interface {
@@ -640,14 +607,6 @@ func (m *Manager) LoopbackChannelByID(id string) *LoopbackChannel {
 		return lb
 	}
 	return nil
-}
-
-// WecomCallbackChannel 企微 HTTP 回调形态通道（批次一百零一）：非阻塞 Start + 显式
-// 回调处理入口——Channel 接口的回调形态扩展。
-type WecomCallbackChannel interface {
-	Channel
-	HandleCallback(ctx context.Context, msgSignature, timestamp, nonce, body string) (encrypted, signature string, err error)
-	VerifyURL(msgSignature, timestamp, nonce, echostr string) (string, error)
 }
 
 // CallbackChannel 按 id 取回调形态通道（类型断言失败/不存在=nil）。

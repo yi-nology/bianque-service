@@ -15,6 +15,7 @@ import (
 
 	"git.enjoye.top/enjoydream/bianque/internal/effects"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
+	"github.com/yi-nology/gopkg/bot"
 )
 
 // Notifier 审批事件 IM 推送（PHASE3_PLAN WP-N1）：审批单创建/决策/超时向 webhook 发卡片。
@@ -300,20 +301,24 @@ func (n *Notifier) decisionLink(approvalID string) string {
 	return fmt.Sprintf("[去决策](%s/console#approval=%s)", n.baseURL, approvalID)
 }
 
-// NotifyPayloadBuilders channel→payload 组装策略表：机器人 JSON 契约各异，此前是
-// send 里的 switch——新渠道/模板网关只应加一行（发送骨架：出站守卫/超时/排空保持单点）。
-var NotifyPayloadBuilders = map[string]func(md, text string) any{
-	"wecom": func(md, _ string) any { // 企业微信群机器人
-		return map[string]any{"msgtype": "markdown", "markdown": map[string]string{"content": md}}
+// NotifyPayloadBuilders channel→payload 组装策略表：机器人 JSON 契约各异，
+// 新渠道/模板网关只应加一行（发送骨架：出站守卫/超时/排空保持单点）。
+//
+// 三个平台渠道的线格式单源 = gopkg/bot（gopkg#1 下沉自本文件，批次五百七十二收编；
+// 上游按「企微 markdown / 钉钉 markdown（最小形态，不含 at）/ 飞书 text」钉住字节，
+// 且空内容构造期拒绝）。**raw 是本地扩展**（octopus 网关透传，上游无对应渠道）。
+var NotifyPayloadBuilders = map[string]func(md, text string) ([]byte, error){
+	"wecom": func(md, _ string) ([]byte, error) { // 企业微信群机器人
+		return bot.WecomMarkdownPayload(md)
 	},
-	"dingtalk": func(md, _ string) any { // 钉钉群机器人
-		return map[string]any{"msgtype": "markdown", "markdown": map[string]string{"title": "扁鹊审批", "text": md}}
+	"dingtalk": func(md, _ string) ([]byte, error) { // 钉钉群机器人
+		return bot.DingtalkMarkdownPayload("扁鹊审批", md)
 	},
-	"feishu": func(_, text string) any { // 飞书自定义机器人（text 简版；交互卡片经 octopus 模板）
-		return map[string]any{"msg_type": "text", "content": map[string]string{"text": text}}
+	"feishu": func(_, text string) ([]byte, error) { // 飞书自定义机器人（text 简版）
+		return bot.FeishuTextPayload(text)
 	},
-	"raw": func(md, text string) any { // octopus 网关透传（Phase④ 模板渲染）
-		return map[string]any{"title": "扁鹊审批", "markdown": md, "text": text}
+	"raw": func(md, text string) ([]byte, error) { // octopus 网关透传（Phase④ 模板渲染）
+		return json.Marshal(map[string]any{"title": "扁鹊审批", "markdown": md, "text": text})
 	},
 }
 
@@ -330,7 +335,7 @@ func (n *Notifier) Deliver(md, text string) error {
 	if build == nil {
 		build = NotifyPayloadBuilders["raw"]
 	}
-	data, err := json.Marshal(build(md, text))
+	data, err := build(md, text)
 	if err != nil {
 		return fmt.Errorf("载荷组装失败: %w", err)
 	}

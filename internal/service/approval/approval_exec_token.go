@@ -1,6 +1,6 @@
 // 派发执行凭据（批次九十四「受审变更执行」）：人批准后、派发 ask-ops
-// run_approved_command 前现签的 HMAC 封装凭据——与既有核销凭据（signToken，
-// 审批行字段可重推导、ConsumeToken 原子 CAS）两分离：
+// run_approved_command 前现签的 HMAC 封装凭据——与核销凭据（gopkg/approval 的
+// tokenx 凭据：审批行字段可重推导、ConsumeToken 原子 CAS）两分离：
 //   - 核销凭据：跨副本无状态复验，管「批准只执行一次」；
 //   - 执行凭据：绑定命令集原文（cmd_hash）+host+nonce+短时效，只传给执行工具
 //     不落库明文，管「approve-what-you-execute」——工具侧逐字校验，批准后无

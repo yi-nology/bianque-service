@@ -69,8 +69,11 @@ func TestDecideSystemApproves(t *testing.T) {
 	if a.DecisionNote == "" || !strings.Contains(a.DecisionNote, "策略代批") {
 		t.Fatalf("决策备注应记录代批依据，got %q", a.DecisionNote)
 	}
-	// token 语义与人工批准一致：可一次性核销。
-	token := svc.signToken(a)
+	// token 语义与人工批准一致：AwaitDecision 取推导 token（公开面；不触私有签名），可一次性核销。
+	_, token, _, aerr := svc.AwaitDecision(context.Background(), aid)
+	if aerr != nil || token == "" {
+		t.Fatalf("已批准单应可取推导 token: token=%q err=%v", token, aerr)
+	}
 	if ok, err := svc.ConsumeToken(context.Background(), aid, token); err != nil || !ok {
 		t.Fatalf("代批签发的 token 应可核销: ok=%v err=%v", ok, err)
 	}

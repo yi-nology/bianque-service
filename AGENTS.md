@@ -703,6 +703,22 @@ repo 记忆层 3 个。这些方法由**上游接口**通过接口派发调用�
 4. **跨副本 seam 的接线不做「按副本数分叉」**。OIDC flow state 落 DB 后单机也走 DB——
    若写成「单副本用内存、多副本用 DB」，那条多副本路径永远只有上线当天第一次跑。
 
+**指标标签：键靠禁区清单、值靠封闭词表**（批次五百八十三）。kernel 的
+`metrics.SpecSet`（v0.39）能声明维度值域，但 `LabelDim.Values` 是**封闭枚举**（没有
+open 域）⇒ 本仓 `model` / `from` / `to` 这类配置驱动的维度声明不了，**整体收编不可行**。
+故分工：
+- **键**：`internal/metrics/forbidden_labels_test.go` 直接扫本包源码的
+  `NewXxxVec(..., []string{...})`，禁掉 kernel `ForbiddenLabels`
+  （agent_slug / session_id / run_id / task_id / key / resource…）——键是硬违例，机械可判；
+- **值**：埋点侧用封闭词表收口（`background.go` 的 `intentTargetKind` 只吐
+  `self|agent|none`，单测钉住）。
+
+本轮实弹：`bianque_intents_total{target=<agent slug>}` → `{target_kind}`。
+**逐专家明细归事件面**（`intent_routed`，控制台路由卡渲染决策树），指标面只留
+「直答 vs 派专家」——slug 随专家目录增长，正是 kernel 判死的那类基数。
+（kernel issue #178 提的「宿主用不上 ForbiddenLabels」在键这一面已被本门禁绕开；
+值这一面无法用上游机制表达，只能靠宿主词表纪律。）
+
 **门禁红的归属要先分清**：本轮 `make fmt-check` 仓级红 8 个文件，全部来自**并行会话刚提交**
 的 `d66cff30..4c824e67`（插件面），与本批无关——本批只核自己改动文件的 gofmt。跨会话共享
 工作树时，**先看 `git log` 有没有新提交**，再判断红是不是自己的。

@@ -696,13 +696,34 @@ func (d *bgDeps) metricsWriter(ctx context.Context) {
 		})
 }
 
+// intentTargetKind 把路由目标收敛到**有界**词表（批次五百八十三）。
+//
+// 为什么不在 label 里放 slug：专家目录是会随部署增长的资产，kernel
+// metrics.ForbiddenLabels 明确把 agent_slug 列为禁区（取值数随目录增长、定不出
+// 上界 ⇒ 指标时序数按目录规模膨胀且后端先爆）。逐专家明细在 `intent_routed`
+// 事件面（控制台路由卡渲染决策树，可任意维度查），指标面只需要「直答 / 派专家」
+// 这个粗分——**self 占比骤降**就是「路由面开始乱派专家」的信号。
+//
+// 三值封闭：self=直答（未派专家）、agent=派给某个专家、none=payload 缺 target
+// （存量/异常事件；与 track 的「空值不计数」不同——这里计数能暴露上游漏字段）。
+func intentTargetKind(target string) string {
+	switch target {
+	case "":
+		return "none"
+	case "self":
+		return "self"
+	default:
+		return "agent"
+	}
+}
+
 func (d *bgDeps) observeEvent(ctx context.Context, ev eventbus.Event) {
 	switch ev.Type {
 	case eventbus.EventIntentRouted:
 		source, _ := ev.Payload["source"].(string)
 		priority, _ := ev.Payload["priority"].(string)
 		target, _ := ev.Payload["target"].(string)
-		metrics.ObserveIntent(source, priority, target)
+		metrics.ObserveIntent(source, priority, intentTargetKind(target))
 		// 轨道分布面（批次二百四十一）：track 缺失=批 196 部署前存量事件，不计数。
 		track, _ := ev.Payload["track"].(string)
 		metrics.ObserveIntentTrack(track)

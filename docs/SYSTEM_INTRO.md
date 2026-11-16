@@ -251,7 +251,7 @@ web/               # React 控制台前端（Vite 构建，build tag 嵌入）
 
 全部词表命中走**否定前置守门**（`agents.KeywordHit`）：关键词紧前方窗口内出现否定短语（"没有/不是/不要/未发现"…）该处命中作废——"主机没有被入侵"不再误进安全专家、"先不要执行"不再触发硬规则；否定在后不回看。
 
-路由决策全量落 `bq_event`（intent_routed，payload 携带**决策树 trace**：每层 tried/hit/miss 留痕，LLM 胜出时被抢跑的词表命中一并记录——语义面与词表面的分歧直接可见，控制台路由卡渲染决策树）+ Prometheus `bianque_intents_total{source,priority,target}`——路由面运营可观测（哪层命中多、哪些专家高频、分歧何时发生）。巡检域裁剪结果（实际要跑的子域清单）随 patrol 的 `step_started` payload 留痕。
+路由决策全量落 `bq_event`（intent_routed，payload 携带**决策树 trace**：每层 tried/hit/miss 留痕，LLM 胜出时被抢跑的词表命中一并记录——语义面与词表面的分歧直接可见，控制台路由卡渲染决策树）+ Prometheus `bianque_intents_total{source,priority,target_kind}`（target_kind 是有界三值 self/agent/none——**专家 slug 不进 label**，逐专家高频明细查 intent_routed 事件）——路由面运营可观测（哪层命中多、直答 vs 派专家占比、分歧何时发生）。巡检域裁剪结果（实际要跑的子域清单）随 patrol 的 `step_started` payload 留痕。
 
 **编排主循环（`scheduler.HandleTask`）**：发 `session_created` → 条件 UPDATE 置 running → 意图分类 → 按 target 分派：
 

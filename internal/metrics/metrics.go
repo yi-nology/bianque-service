@@ -77,10 +77,17 @@ var (
 		Help: "LLM 调用中「价格未知」的次数（按模型）——非零=该模型未配价，成本恒记 0（价格未知≠免费）",
 	}, []string{"model"})
 
+	// intentTotal 意图路由决策计数（批次五百八十三：target → target_kind）。
+	//
+	// ⚠️ **agent slug 不进 label**：slug 取值随专家目录增长（kernel
+	// metrics.ForbiddenLabels 的 agent_slug 条：无界基数会让指标时序数按目录规模
+	// 膨胀）。逐专家的明细在 `intent_routed` 事件面（控制台路由卡渲染决策树），
+	// 指标面只留**有界**的粗档：self=直答（未派专家）/ agent=派给某专家。
+	// 三值封闭词表（none 只覆盖 payload 缺 target 的存量/异常事件）。
 	intentTotal = promauto.With(ekitmetrics.Registry).NewCounterVec(prometheus.CounterOpts{
 		Name: "bianque_intents_total",
-		Help: "意图路由决策计数（source=keyword|keyword-hard|disambig|fallback|llm|decision；priority=P0-P6；target=agent slug 或 self；decision=决策模型快路径）",
-	}, []string{"source", "priority", "target"})
+		Help: "意图路由决策计数（source=keyword|keyword-hard|disambig|fallback|llm|decision；priority=P0-P6；target_kind=self|agent|none；逐专家明细见 intent_routed 事件）",
+	}, []string{"source", "priority", "target_kind"})
 
 	// intentTrack 轨道分布计数（批次二百四十一，批 196 R3 track 字段的 Prometheus 面）：
 	// general 占比异常抬升/骤降=分界漂移的告警地基（看板面走 /overview intent_track 聚合，
@@ -400,9 +407,12 @@ func PreseedMCPTool(server, toolName string) {
 func SetAutomationQueue(n int64) { automationQueue.Set(float64(n)) }
 
 // ObserveIntent 意图路由决策（intent_routed 事件驱动）——路由面运营观测：
-// 哪层命中多（关键词/LLM/兜底）、哪些专家高频被路由。
-func ObserveIntent(source, priority, target string) {
-	intentTotal.WithLabelValues(source, priority, target).Inc()
+// 哪层命中多（关键词/LLM/兜底）、直答 vs 派专家各占多少。
+//
+// targetKind 必须是**有界词表**（self|agent|none，由调用方的 IntentTargetKind
+// 收敛）：专家 slug 本身不进 label（无界基数），逐专家明细见事件面。
+func ObserveIntent(source, priority, targetKind string) {
+	intentTotal.WithLabelValues(source, priority, targetKind).Inc()
 }
 
 // ObserveIntentTrack 路由轨道分布计数（批次二百四十一，R3 track 观测的告警面）：

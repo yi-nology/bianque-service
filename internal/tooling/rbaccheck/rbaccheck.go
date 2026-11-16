@@ -42,9 +42,10 @@ import (
 	"go/token"
 	"os"
 	"path/filepath"
-	"slices"
 	"sort"
 	"strings"
+
+	gxrbac "github.com/oagentkit/guardx/rbac"
 
 	"git.enjoye.top/enjoydream/bianque/internal/auth"
 )
@@ -185,6 +186,17 @@ func Check(root string) (Report, error) {
 		return rep, err
 	}
 	rep.ScannedFiles = scanned
+
+	// 判据 1/2/3（矩阵侧）：**判定内核=上游 rbac.Matrix.Lint**（批次五百九十一）。
+	// 本包只负责两件事：把「消费点」事实（AST 扫描结果）作为回调注入；
+	// 把 Finding 渲染成带 file:line 的违反（上游 Finding 不带位置）。
+	declByValue := make(map[string]permDecl, len(decls))
+	for _, d := range decls {
+		declByValue[d.Value] = d
+	}
+	// 判据 1（消费点）**留在宿主**：报告要能点到声明行（file:line），而上游
+	// Finding 只带 perm/role——同一事实不重复报，lintMatrix 会丢弃上游的
+	// unconsumed 疑点（见其注释）。
 	for _, d := range decls {
 		if !used[d.Name] {
 			rep.Violations = append(rep.Violations, Violation{
@@ -194,8 +206,10 @@ func Check(root string) (Report, error) {
 			})
 		}
 	}
+	rep.Violations = append(rep.Violations, lintMatrix(used, declByValue)...)
 
-	// 判据 2/3/4：矩阵语义（直接消费 internal/auth，不自造副本）。
+	// 判据 3（宿主侧：矩阵缺角色 / anonymous 不可指派）与判据 4（能力词有人持有）：
+	// 上游表达不了——它们比对的是**声明面词表**而不是矩阵本身，留在宿主。
 	rep.Violations = append(rep.Violations, checkMatrixSemantics()...)
 
 	// 判据 5：handler 层裸角色比较。
@@ -228,36 +242,59 @@ func Check(root string) (Report, error) {
 	return rep, nil
 }
 
-// checkMatrixSemantics 判据 2/3/4：单调性、角色词表闭合、能力词有人持有。
+// lintMatrix 矩阵侧三条判据的单源执行（**判定内核=上游 rbac.Matrix.Lint**）。
+//
+// 注入面（宿主资产，上游无从知晓）：
+//   - ConsumedBy：AST 扫描出的「能力词常量在生产代码被引用」事实；
+//   - Roles：角色词表全集（矩阵 role ∉ 词表 = 拼写错造出的新角色）；
+//   - Order：层级 admin ⊇ user ⊇ viewer（anonymous 与 viewer 不可比，不入链）。
+//
+// 渲染面（本包职责）：上游 Finding 只带 perm/role/detail，不带位置；
+// 契约文件:行由 declByValue 回填（报告要能点到声明行）。
+func lintMatrix(used map[string]bool, declByValue map[string]permDecl) []Violation {
+	findings := auth.LintMatrix(gxrbac.LintOptions{
+		ConsumedBy: func(perm string) bool {
+			d, ok := declByValue[perm]
+			return ok && used[d.Name]
+		},
+		Roles: []string{auth.RoleAdmin, auth.RoleUser, auth.RoleViewer, auth.RoleAnonymous},
+		Order: []string{auth.RoleAdmin, auth.RoleUser, auth.RoleViewer},
+	})
+	out := make([]Violation, 0, len(findings))
+	for _, f := range findings {
+		if f.Kind == gxrbac.FindingUnconsumedPerm {
+			// 同一事实宿主已用「带声明行位置」的面报过（判据 1）——不重复报。
+			// 上游仍照常计算（回调是真事实），这里只做渲染去重。
+			continue
+		}
+		v := Violation{File: matrixFile, Msg: f.Detail}
+		switch f.Kind {
+		case gxrbac.FindingUnknownRole:
+			v.Rule = RuleVocabDrift
+		case gxrbac.FindingNonMonotonic:
+			v.Rule = RuleNonMonotonic
+		default:
+			// 上游新增疑点类型时不得静默丢（fail-loud）：按词表类报出来。
+			v.Rule = RuleVocabDrift
+		}
+		out = append(out, v)
+	}
+	return out
+}
+
+// checkMatrixSemantics 判据 3/4 的**宿主侧**部分：矩阵缺角色、anonymous 不可指派、
+// 能力词有人持有。（矩阵含词表外角色与单调性已由 lintMatrix 交上游判定。）
 func checkMatrixSemantics() []Violation {
 	var out []Violation
 
-	// 判据 2：单调性 admin ⊇ user ⊇ viewer。
-	for _, p := range auth.AllPermissions() {
-		if auth.Can(auth.RoleUser, p) && !auth.Can(auth.RoleAdmin, p) {
-			out = append(out, Violation{File: matrixFile, Rule: RuleNonMonotonic,
-				Msg: fmt.Sprintf("单调性破坏：user 有 %s 而 admin 无", p)})
-		}
-		if auth.Can(auth.RoleViewer, p) && !auth.Can(auth.RoleUser, p) {
-			out = append(out, Violation{File: matrixFile, Rule: RuleNonMonotonic,
-				Msg: fmt.Sprintf("单调性破坏：viewer 有 %s 而 user 无", p)})
-		}
-	}
-
-	// 判据 3：角色词表闭合。
+	// 判据 3：角色词表闭合——「矩阵缺角色」这一侧。
+	// （「矩阵含词表外角色」由上游 FindingUnknownRole 判，见 lintMatrix。）
 	roles := []string{auth.RoleAdmin, auth.RoleUser, auth.RoleViewer, auth.RoleAnonymous}
 	snap := auth.MatrixSnapshot()
 	for _, r := range roles {
 		if _, ok := snap[r]; !ok {
 			out = append(out, Violation{File: matrixFile, Rule: RuleVocabDrift,
 				Msg: fmt.Sprintf("矩阵缺角色 %q 的条目（词表漂移：矩阵与角色常量各说各话）", r)})
-		}
-	}
-	for r := range snap {
-		known := slices.Contains(roles, r)
-		if !known {
-			out = append(out, Violation{File: matrixFile, Rule: RuleVocabDrift,
-				Msg: fmt.Sprintf("矩阵含词表外角色 %q（角色常量与矩阵漂移）", r)})
 		}
 	}
 	// anonymous 是「无身份」的收敛值，不可被授予 ⇒ ValidGlobalRole 必须拒它。
@@ -273,6 +310,13 @@ func checkMatrixSemantics() []Violation {
 	}
 
 	// 判据 4：每条能力词至少被一个角色持有。
+	//
+	// ⚠️ **今天这条判据按构造恒绿**（批次五百九十一实测）：admin 行 =
+	// matrixOf(allPermissions...)，而 AllPermissions() 返回的正是 allPermissions
+	// ⇒ 声明面每一条能力词天然被 admin 持有，判据只能在没有持有者时才有话说。
+	// 它仍有价值：一旦 admin 不再是「全集」（按域下放、或新增只读档位重组），
+	// 这条立刻变成活的。**别把它当成在护「装饰词」**——装饰词由判据 1（消费点）
+	// 护着，两者不是同一件事。
 	for _, p := range auth.AllPermissions() {
 		held := false
 		for _, r := range roles {

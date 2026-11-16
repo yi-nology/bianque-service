@@ -252,6 +252,16 @@ func Can(role string, p Permission) bool {
 	return rolePermissions.Can(role, string(p))
 }
 
+// LintMatrix 矩阵自检（批次五百九十一）：机制 = 上游 rbac.Matrix.Lint，
+// 事实（消费点/角色词表/层级）由宿主注入——上游不知道我们的能力词在哪被消费、
+// 角色叫什么，这三件都是宿主资产。
+//
+// 门禁侧（internal/tooling/rbaccheck）只做「Finding → 违反」的渲染映射，
+// 不再各自维护单调性/词表闭合的判定实现。
+func LintMatrix(opts gxrbac.LintOptions) []gxrbac.Finding {
+	return rolePermissions.Lint(opts)
+}
+
 // PermissionsOf 角色能力全集（观测/钉测面；返回副本防外部改写单源）。
 func PermissionsOf(role string) []Permission {
 	src := rolePermissions[role]

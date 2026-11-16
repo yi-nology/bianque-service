@@ -1101,9 +1101,26 @@ cd ~/my_project/bq-verify && GOFLAGS=-mod=mod GOPROXY=off CGO_ENABLED=0 \
        （`shutdownInspectors`：token 是参数不是命令）；新误报按同一判据追加。
        `command -v reboot` 是上游 **Wrapper 语义的有意多报**（`command reboot`
        真会执行），本仓接受，等价诊断用 `which`/`type`（已放行，用例钉住）。
-  - **未收编（待专项）**：guardx `rbac` 角色能力矩阵（v0.26 起就有）——本仓授权是
-    「团队角色（owner/admin/member）+ viewer 写闸」形态，收编要先定**能力词表**
-    （是设计活，不是升级机械面）；触发=授权面要按能力词细分时。
+  - **⚠️ 前提订正（批 591 实读）**：上文「guardx rbac 未收编」是**错的**——矩阵
+    内核（`gxrbac.Matrix` 的 `Can`/`ReadOnly`）**批次五百六十九就已收编**
+    （`internal/auth/rbac.go` 的 `rolePermissions` 就是 `rbac.Matrix`，词表 27 条
+    早已按域分好）。当时唯一没接的是上游 **`Matrix.Lint`**（见下一条）。
+- **批 591：rbaccheck 的矩阵语义判据切到上游 `Matrix.Lint`（2026-11-17）**：
+  - 切过去的两条：单调性（`Order=admin>user>viewer`，anonymous 不可比不入链）、
+    矩阵角色词表闭合的「出现词表外角色」侧（`Roles=4 档`）。判据 ID
+    （`rbac-matrix-non-monotonic` / `rbac-role-vocab-drift`）**保持不变**，
+    Finding→Violation 的渲染映射在 rbaccheck。上游 `Finding` 不带位置，契约行号
+    由声明面回填。
+  - **留在宿主的三条**（上游表达不了，因为它比对的是声明面而不是矩阵）：
+    消费点（需 file:line 定位）、矩阵**缺**角色、anonymous 不可指派 / 可授予档位
+    校验；外加 `basic` 判据 5/6/7（裸角色比较、管理伞例外、队内角色登记）。
+  - **发现一条按构造恒绿的判据**：`rbac-permission-orphaned`（能力词无人持有）——
+    admin 行 = `matrixOf(allPermissions...)`，而 `AllPermissions()` 返回的正是
+    同一份全集 ⇒ 声明面每条都天然被 admin 持有，这条今天**量不到东西**。
+    它的价值只在「admin 不再是全集」那天（按域下放/新增独立档位）才兑现；
+    **别把它当成在护装饰词**——装饰词由判据 1（消费点）护。已在代码注释就地写明。
+  - 反向验证：给 viewer 塞 `settings.write` ⇒ `non-monotonic` 红；矩阵塞
+    `superuser` 角色 ⇒ `role-vocab-drift` 红；两者还原后复绿。
 - **已勘察但刻意不引的 4 个包（2026-10-18 批次三百四十六起，勿重复调研）**：
   > **⚠️ 计数订正（2026-10-22 实测重数）**：harness 的包数与本仓引用数都变了，
   > 原标题「5 个」与正文「4 个」都已作废——**当前口径**：harness 登记 **29 个**模块

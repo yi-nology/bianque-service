@@ -57,6 +57,7 @@ describe('requestTypePlain', () => {
     expect(requestTypePlain('tune')).toBe('参数调优');
     expect(requestTypePlain('kill')).toBe('终止进程');
     expect(requestTypePlain('package_install')).toBe('安装软件包');
+    expect(requestTypePlain('mcp_tool')).toBe('Agent 工具调用');
   });
 
   it('开放枚举：未知值回落原值（L4 短语依赖原值口径）', () => {

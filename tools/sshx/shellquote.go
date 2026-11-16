@@ -1,34 +1,24 @@
-// ShellQuote：POSIX shell 词法引用（对含 shell 元字符的串加单引号；空串 → ”）。
-// 转义内核 = oekit/pkg/shellx.Quote（批次五百七十九）：单引号内唯一特殊的字符
-// 是单引号本身，关引号+转义+重开由上游单源；本包只保留 **shlex.quote 的
-// 「安全词原样」策略**（shellx 明确只做转义、不决定策略——是否省引号是宿主
-// 口径）。判定正则：
+// ShellQuote：POSIX shell 词法引用（对含 shell 元字符的串加单引号；空串 → "”"）。
+// 内核 = oekit/pkg/shellx.QuoteMinimal（批次五百八十二收编；pkg v0.51.0 按本仓
+// 下沉提案 pkg#515 补的最小引用变体）：
 //
-//	_find_unsafe = re.compile(r'[^\w@%+=:,./-]', re.ASCII)
-//	若无不安全字符原样返回；空串返回 "''"；否则交 shellx.Quote 包裹。
+//	IsSafeWord 为真原样返回；空串返回 "''"；其余走 shellx.Quote 单引号包裹。
+//	安全字符集 = shlex.quote 的 `[^\w@%+=:,./-]`（ASCII \w），非 ASCII 一律不安全。
 //
-// 注：Go 的 \w 天然 ASCII（[0-9A-Za-z_]），与 re.ASCII 语义一致；非 ASCII
-// 字符（中文等）同样判为不安全 → 加引号。
+// 此前「安全词原样」这条**策略**在本包自造（一条正则 + 三元判断），而策略与转义
+// 内核分居两仓 ⇒ 上游一旦调字符集，本包静默不同步。现两者同源，本包只剩一行转发。
 package sshx
 
 import (
-	"regexp"
 	"strings"
 
 	"github.com/oekit/pkg/shellx"
 )
 
-// shlexUnsafe shlex.quote 的不安全字符判定（安全词省引号的**策略**面）。
-var shlexUnsafe = regexp.MustCompile(`[^\w@%+=:,./-]`)
-
-// ShellQuote shlex.quote 等价：空串返回空引用；无不安全字符原样返回；否则单引号
-// 包裹（内嵌单引号的转义形态随 shellx 单源：`'\”`，与 shlex 的 `'"'"'` 语义等
-// 价——都是关引号、转义、重开）。测试逐例核对（shellquote_test.go）。
+// ShellQuote shlex.quote 等价（策略与转义同为上游单源）。测试逐例核对
+// （shellquote_test.go：黄金用例覆盖安全词/空串/内嵌单引号/非 ASCII）。
 func ShellQuote(s string) string {
-	if s != "" && !shlexUnsafe.MatchString(s) {
-		return s
-	}
-	return shellx.Quote(s)
+	return shellx.QuoteMinimal(s)
 }
 
 // ReprQuote Python repr 的字符串引号子集（跨工具面单源，2026-10-03 复用批——

@@ -3,9 +3,12 @@
 // 文档、JWKS、code 交换、ID token 校验；账号映射/签发在 UserSvc.LoginOidc。
 //
 // 治理口径：三要素（issuer/client_id/client_secret）任一空=整体关闭（零行为）。
-// flow state 进程内 map（TTL 10min + 惰性 GC）——cluster 多副本下回调可能落到另一副
-// 本，跨副本共享 state 为 Phase③ 待办（与事件扇出 NATS 化同批）；单机/粘性代理形态
-// 不受影响。redirect_uri 由调用方按请求 scheme+host 现场推导（反向代理须透传 Host）。
+// flow state 的**载体可注入**（批次五百八十二）：缺省走上游进程内 MemoryStateStore
+// （单机/粘性代理形态行为不变）；多副本部署由装配面注入 DB 实现
+// （repo.NewOidcFlowStore + WithOidcStateStore），关掉「A 副本发起、回调落 B 副本
+// ⇒ ErrFlowInvalid」这个跨副本缺口（原为 Phase③ 待办，gopkg v0.3.0 的
+// StateStore seam 就是为它开的）。redirect_uri 由调用方按请求 scheme+host 现场推导
+// （反向代理须透传 Host）。
 //
 // ⭐ IdP 往来内核 = github.com/yi-nology/gopkg/oidc（gopkg#17 下沉自本文件，批次
 // 五百七十八收编）：发现文档/JWKS 缓存、PKCE、code 交换、RS256 验签、state 单次
@@ -63,18 +66,29 @@ type OidcClient struct {
 	inner *goidc.Client
 }
 
+// OidcOption 装配期可选项（构造后不可变；不改变零参数构造的既有语义）。
+type OidcOption func(*goidc.Config)
+
+// WithOidcStateStore 注入 flow state 的**跨副本载体**（gopkg v0.3.0 的 StateStore
+// seam，批次五百八十二）。缺省（不传）= 上游进程内 MemoryStateStore——单机/粘性
+// 代理形态行为不变；多副本部署必须注入（DB 实现见 repo.NewOidcFlowStore）。
+func WithOidcStateStore(s goidc.StateStore) OidcOption {
+	return func(c *goidc.Config) { c.StateStore = s }
+}
+
 // NewOidcClient 构造；不拨网（首次 Begin/Complete 惰性发现）。
-func NewOidcClient(cfg OidcConfig) *OidcClient {
-	return &OidcClient{
-		cfg: cfg,
-		inner: goidc.New(goidc.Config{
-			Issuer:        cfg.Issuer,
-			ClientID:      cfg.ClientID,
-			ClientSecret:  cfg.ClientSecret,
-			Scopes:        cfg.Scopes,
-			UsernameClaim: cfg.UsernameClaim,
-		}),
+func NewOidcClient(cfg OidcConfig, opts ...OidcOption) *OidcClient {
+	gc := goidc.Config{
+		Issuer:        cfg.Issuer,
+		ClientID:      cfg.ClientID,
+		ClientSecret:  cfg.ClientSecret,
+		Scopes:        cfg.Scopes,
+		UsernameClaim: cfg.UsernameClaim,
 	}
+	for _, o := range opts {
+		o(&gc)
+	}
+	return &OidcClient{cfg: cfg, inner: goidc.New(gc)}
 }
 
 // Enabled 透传配置开关（handler 404 与登录页渲染判据）。

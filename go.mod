@@ -17,13 +17,12 @@ require (
 	github.com/gorilla/websocket v1.5.3 // 钉版清 GO-2026-6278（lark SDK 声明 v1.5.0）；批次一百四十三 QQ 通道转直接消费
 	github.com/hertz-contrib/websocket v0.0.1
 	github.com/jackc/pgx/v5 v5.13.0
-	github.com/larksuite/oapi-sdk-go/v3 v3.12.2
 	github.com/mark3labs/mcp-go v1.5.0
 	github.com/milvus-io/milvus-sdk-go/v2 v2.4.2
 	github.com/nats-io/nats.go v1.55.0
 	github.com/oagentkit/agent v0.15.0
-	github.com/oagentkit/guardx v0.26.0
-	github.com/oagentkit/llm v0.25.0
+	github.com/oagentkit/guardx v0.27.0
+	github.com/oagentkit/llm v0.26.0
 	github.com/oagentkit/mcpkit v0.14.0
 	github.com/oagentkit/queue v0.12.0
 	github.com/oagentkit/rag v0.11.11
@@ -34,27 +33,26 @@ require (
 	github.com/oagentkit/tools v0.15.0
 	github.com/oekit/bootstrap v0.7.12
 	github.com/oekit/bootstrap/nacos v0.3.25
-	github.com/oekit/concurrency v0.37.0
+	github.com/oekit/concurrency v0.38.0
 	github.com/oekit/gormx v0.12.1
-	github.com/oekit/hertz v0.12.3
-	github.com/oekit/kitx v0.9.4
+	github.com/oekit/hertz v0.12.4
+	github.com/oekit/kitx v0.10.0
 	github.com/oekit/logx v0.11.0
 	github.com/oekit/metrics v0.4.1
 	github.com/oekit/middleware v0.19.4
 	github.com/oekit/network v0.11.1
-	github.com/oekit/pkg v0.50.0
+	github.com/oekit/pkg v0.52.0
 	github.com/oekit/registry/nacos v0.2.0
 	github.com/oekit/timertask v0.5.5
 	github.com/oekit/timertask/redis v0.2.21
 	github.com/oekit/tracing v0.4.6
-	github.com/open-dingtalk/dingtalk-stream-sdk-go v0.9.1
 	github.com/prometheus/client_golang v1.25.0
 	github.com/prometheus/client_model v0.6.3
 	github.com/redis/go-redis/v9 v9.23.0
 	github.com/santhosh-tekuri/jsonschema/v6 v6.0.3
 	github.com/yi-nology/agent-memory v0.16.0
-	github.com/yi-nology/goagent-kernel v0.38.0
-	github.com/yi-nology/gopkg v0.2.0
+	github.com/yi-nology/goagent-kernel v0.40.0
+	github.com/yi-nology/gopkg v0.3.0
 	go.opentelemetry.io/otel v1.47.0
 	go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracehttp v1.47.0
 	go.opentelemetry.io/otel/sdk v1.47.0
@@ -174,6 +172,7 @@ require (
 	github.com/klauspost/cpuid/v2 v2.4.2 // indirect
 	github.com/kr/pretty v0.3.1 // indirect
 	github.com/kr/text v0.2.0 // indirect
+	github.com/larksuite/oapi-sdk-go/v3 v3.12.2 // indirect
 	github.com/mailru/easyjson v0.9.2 // indirect
 	github.com/mattn/go-colorable v0.1.14 // indirect
 	github.com/mattn/go-isatty v0.0.24 // indirect
@@ -191,6 +190,7 @@ require (
 	github.com/oekit/nns v0.9.1 // indirect
 	github.com/oekit/registry v0.6.1 // indirect
 	github.com/oekit/registry/nacosimpl v0.3.0 // indirect
+	github.com/open-dingtalk/dingtalk-stream-sdk-go v0.9.1 // indirect
 	github.com/orcaman/concurrent-map v0.0.0-20210501183033-44dafcb38ecc // indirect
 	github.com/pelletier/go-toml/v2 v2.4.3 // indirect
 	github.com/pkg/errors v0.9.1 // indirect

@@ -28,6 +28,7 @@ package llm
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"regexp"
 	"time"
@@ -95,8 +96,48 @@ func (m *RetryModel) WithTools(tools []*schema.ToolInfo) (einomodel.ToolCallingC
 // 实测不无害：退避是 2+4+8+16+32≈62s 串行等待，一次误判就让整个会话卡住一分钟。
 var throttleRe = regexp.MustCompile(`(?i)(?:\b429\b|\brate[_-]?limit)`)
 
+// 结构化 HTTP 状态码通道（oagentkit/llm#210 起的 provider 契约，批次五百八十二吃
+// 该红利）：错误链上实现 HTTPStatusCode() int（兼容更老的 StatusCode() int）即进入
+// 结构化通道——状态码是生产端事实，文本只是它的投影。上游 ClassifyLLMError 同款
+// 取值序（其 httpStatus 未导出，故这里按同一契约自行断言；两处都只做「取值」）。
+type httpStatusCoder interface{ HTTPStatusCode() int }
+
+type statusCodeProvider interface{ StatusCode() int }
+
+// isThrottled 限流判定：**结构化状态码优先采信，文本兜底照旧**。
+//
+// 两个通道是**并集**不是替换：状态码 429 直接命中（即使错误串里没有任何限流词），
+// 否则落回文本正则。刻意不做「状态码非 429 就否决文本」——误判方向决定代价
+// （AGENTS.md）：判成「瞬态」只是白等退避，判成「永久」= 直接放弃自愈，所以新增
+// 通道只许加覆盖、不许收窄既有判定。
+//
+// 为什么保留文本兜底：本仓错误链里仍有大量没有类型的历史形态（网关拼句、工具输出
+// 片段被 `%.600s` 拼进错误消息），且 go-openai 的 *RequestError 用字段而非方法。
+// 文本兜底**只有一条正则**（裸 429 词边界 + 无空格的 rate_limit 词族）——三条
+// 收紧教训见 AGENTS.md：不要再叠加任何上下文词限制（假精度、真漏判），也不要引入
+// throttl 散文词族（把误判源从数字换成单词，代价仍是 ≈62s 串行卡死）。
 func isThrottled(err error) bool {
-	return err != nil && throttleRe.MatchString(err.Error())
+	if err == nil {
+		return false
+	}
+	if structuredHTTPStatus(err) == 429 {
+		return true
+	}
+	return throttleRe.MatchString(err.Error())
+}
+
+// structuredHTTPStatus 取错误链上的结构化 HTTP 状态码（0=无类型信息）。
+// 判定序与上游 llm.ClassifyLLMError 一致：HTTPStatusCode() → StatusCode()。
+func structuredHTTPStatus(err error) int {
+	var sc httpStatusCoder
+	if errors.As(err, &sc) {
+		return sc.HTTPStatusCode()
+	}
+	var sp statusCodeProvider
+	if errors.As(err, &sp) {
+		return sp.StatusCode()
+	}
+	return 0
 }
 
 // throttleExhausted 限流退避耗尽的错误包装。

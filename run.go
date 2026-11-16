@@ -1791,7 +1791,11 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 		UsernameClaim:   cfg.Auth.Oidc.UsernameClaim,
 		AutoLink:        cfg.Auth.Oidc.AutoLink == nil || *cfg.Auth.Oidc.AutoLink,
 		ConsoleRedirect: cfg.Auth.Oidc.ConsoleRedirect,
-	})
+	}, bianqueauth.WithOidcStateStore(repo.NewOidcFlowStore(db)))
+	// ↑ flow state 落 DB（批次五百八十二，gopkg v0.3.0 的 StateStore seam）：
+	//   多副本下「A 发起登录、回调落 B」不再判 ErrFlowInvalid。单机同样是这条路
+	//   （行为等价，只是多一次 upsert/delete）——**不按副本数分叉**，避免「单机跑通、
+	//   扩容才炸」的形态。
 	if err := users.SeedAdmin(rootCtx); err != nil {
 		return fmt.Errorf("admin 播种失败: %w", err)
 	}
@@ -1930,6 +1934,10 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 		log.Errorf("模型熔断打开（冷却期内直接切备）: model=%s lastErr=%s", modelName, lastErr)
 		metrics.ObserveLLMBreakerOpen(modelName)
 	}
+	// 熔断全三态迁移（批次五百八十二，concurrency v0.38.0 的 WithBreakerStateChangeHandler）：
+	// 只打点不写日志——半开探测每次冷却期满都会往返一次，日志面会被淹掉；
+	// 「half-open→closed」正是 opens 指标看不到的那一半（恢复信号）。
+	llm.OnModelBreakerTransition = metrics.ObserveLLMBreakerTransition
 	// LLM 限流重试耗尽（2026-10-22 生产实弹补）：耗尽 = 失败**定型**。
 	// 此前这条面在事件/指标/告警三处都看不见 ⇒ 生产上「LLM 凭证失效 ⇒ 每个域降级 ⇒
 	// 会话仍 succeeded」整场故障静默了约 10 小时（llm_calls 一次都没成功、单一模型

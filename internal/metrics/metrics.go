@@ -193,6 +193,19 @@ var (
 		Help: "LLM 主模型熔断打开计数（model=模型名；非零=主模型持续故障，failover 已由熔断直切备模型）",
 	}, []string{"model"})
 
+	// llmBreakerTransitions 熔断**状态迁移**计数（批次五百八十二：吃 concurrency v0.38.0
+	// 的 WithBreakerStateChangeHandler 红利，concurrency#351 上游已收）。
+	//
+	// 与 opens 的关系：opens 只记「闭合→打开」且靠宿主比对前后态（上次态在锁外读，
+	// 半开探测失败的「重新打开」记不到）；本指标由熔断内核在**状态机锁内**逐次真实
+	// 迁移回调一次 ⇒ 三态往返（closed→open / open→half-open / half-open→closed /
+	// half-open→open）全部可见。持续 half-open→open = 备模型也在抖；出现
+	// half-open→closed 才是真正恢复。
+	llmBreakerTransitions = promauto.With(ekitmetrics.Registry).NewCounterVec(prometheus.CounterOpts{
+		Name: "bianque_llm_breaker_transitions_total",
+		Help: "LLM 熔断状态迁移计数（model=模型名，from/to=closed|open|half-open；half-open→open 持续=探测仍失败，half-open→closed=已恢复）",
+	}, []string{"model", "from", "to"})
+
 	// llmRetryExhausted LLM 限流重试**耗尽**计数（2026-10-22 生产实弹补）。
 	//
 	// 为什么必须单独一条：llm_calls/llm_tokens 只在**调用成功**时自增 ⇒ LLM 整体不可用时
@@ -452,6 +465,12 @@ func ObserveLLMFailover(from, to, _ string) {
 // ObserveLLMBreakerOpen LLM 主模型熔断打开（llm.OnModelBreakerOpen 钩子驱动）。
 func ObserveLLMBreakerOpen(modelName string) {
 	llmBreakerOpens.WithLabelValues(modelName).Inc()
+}
+
+// ObserveLLMBreakerTransition 熔断状态迁移（llm.OnModelBreakerTransition 钩子驱动，
+// 上游 WithBreakerStateChangeHandler 在状态机锁内逐次回调——三态往返全可见）。
+func ObserveLLMBreakerTransition(modelName, from, to string) {
+	llmBreakerTransitions.WithLabelValues(modelName, from, to).Inc()
 }
 
 // ObserveLLMRetryExhausted LLM 限流重试耗尽（llm.OnLLMRetryExhausted 钩子驱动）。

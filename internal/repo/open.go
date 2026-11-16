@@ -137,6 +137,7 @@ func migrateAll(ctx context.Context, db *gorm.DB) error {
 		&model.TicketSource{},
 		&model.TicketLink{},
 		&model.BrainBaseline{},
+		&model.OidcFlow{},
 	); err != nil {
 		return err
 	}

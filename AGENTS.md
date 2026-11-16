@@ -677,6 +677,36 @@ repo 记忆层 3 个。这些方法由**上游接口**通过接口派发调用�
 （`grep -n "func X" <modcache>/<path>@<newver>/*.go`）；③ 确认新 API 的
 **获取方式**（独立 module 要显式 require，tag 形式可能是 `subdir/vX.Y.Z`）。
 
+## 升级红利要「按名下账」：我们提的 issue 关闭了，就得去收（2026-11-16 批次五百八十二实弹）
+
+本轮升级 8 个模块（guardx/llm/concurrency/hertz/kitx/pkg/kernel/gopkg），**红利不是版本号，
+而是我们此前提的 issue 被上游收掉后留下的接缝**。逐条对账才吃到 4 处：
+
+| 上游已收的本仓提案 | 上游给的东西 | 本仓收编点 |
+|---|---|---|
+| `gopkg#29` OIDC flow state | `oidc.StateStore` 注入点（Save/Take） | `repo.OidcFlowStore`（DB）+ `WithOidcStateStore`，关掉「A 副本发起、回调落 B」的 Phase③ 缺口 |
+| `pkg#515` 最小引用 | `shellx.IsSafeWord`/`QuoteMinimal` | `tools/sshx/ShellQuote` 删自造正则，一行转发 |
+| `concurrency#351` 熔断转移 | `WithBreakerStateChangeHandler` | `bianque_llm_breaker_transitions_total{model,from,to}`，补上 half-open 两态 |
+| `llm#210` 状态码通道 | 错误链 `HTTPStatusCode() int` | `isThrottled` 加结构化通道（**并集不改文本兜底**） |
+
+**四条可复用判据**：
+
+1. **升级前先查一遍自己提过的 issue 关没关**（memory/台账里都有）。「上游未修 → 挂账」的条目
+   在下一次升级时必须重核——挂账不会自己提醒你，而接缝就在那里等着（本轮 4 处全部来自
+   既往提案的关闭）。
+2. **新通道一律做「并集」，不做「替换」**。`isThrottled` 加结构化状态码时，若写成「状态码非
+   429 就否决文本」，等于让一批老形态（无类型错误）静默失去重试——**误判方向决定代价**
+   （判瞬态=白等退避，判永久=放弃自愈）。同理 breaker 钩子是**加观测**，不动既有
+   `OnModelBreakerOpen` 判定。
+3. **上游 tag 也可能不编译**：kernel v0.39.0 的 tag 快照缺字段（上游 #253 自认），消费方
+   只能钉 v0.40.0。⇒ 升版第一步永远是 `go build ./...` + `go test ./...`，别信「新版本号」。
+4. **跨副本 seam 的接线不做「按副本数分叉」**。OIDC flow state 落 DB 后单机也走 DB——
+   若写成「单副本用内存、多副本用 DB」，那条多副本路径永远只有上线当天第一次跑。
+
+**门禁红的归属要先分清**：本轮 `make fmt-check` 仓级红 8 个文件，全部来自**并行会话刚提交**
+的 `d66cff30..4c824e67`（插件面），与本批无关——本批只核自己改动文件的 gofmt。跨会话共享
+工作树时，**先看 `git log` 有没有新提交**，再判断红是不是自己的。
+
 ## 从相关推因果：我把「缺失全在点目录下」当成「解压会跳过」，实测推翻（2026-10-20 实弹）
 
 实弹（bianque，2026-10-20）：`go mod verify` 报 6 个模块「dir has been modified」。

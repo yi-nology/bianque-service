@@ -189,3 +189,65 @@ func TestChangeRenderParamValueInjection(t *testing.T) {
 		t.Fatalf("正常参数应可渲染: %v", err)
 	}
 }
+
+func mcpChangeFS(writeTools, verifyTool string) fstest.MapFS {
+	return fstest.MapFS{
+		"p/mcp/kylin.yaml": mf("name: kylin\ntools:\n  - {name: insights_pcap_start}\n  - {name: insights_pcap_status}\n  - {name: insights_update_brief}\nwrite_tools: [" + writeTools + "]\n"),
+		"p/changes/pcap.yaml": mf(`api_version: 1
+slug: insights-pcap-start
+title: 下发抓包
+request_type: mcp_tool
+risk: 2
+kind: mcp_tool
+server: kylin
+tool: insights_pcap_start
+fixed_args: {userConfirmed: true}
+params:
+  - {name: planId, kind: string, required: true}
+  - {name: confirmCode, kind: string, required: true}
+verify_readonly_tools:
+  - {tool: ` + verifyTool + `, args: {taskId: "{{planId}}", waitSeconds: "5"}}
+`),
+	}
+}
+
+func TestLoadPackMCPToolChangeAndRender(t *testing.T) {
+	defs, err := loadPackChanges(mcpChangeFS("insights_pcap_start", "insights_pcap_status"), "p")
+	if err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	if len(defs) != 1 || defs[0].Kind != ChangeKindMCPTool {
+		t.Fatalf("defs=%+v", defs)
+	}
+	action, err := defs[0].Render(map[string]string{"planId": "p1", "confirmCode": "123"})
+	if err != nil {
+		t.Fatalf("render: %v", err)
+	}
+	want := `mcp:kylin/insights_pcap_start {"confirmCode":"123","planId":"p1","userConfirmed":true}`
+	if len(action) != 1 || action[0] != want {
+		t.Fatalf("action=%v want=%s", action, want)
+	}
+	verify, err := defs[0].RenderVerifyTools(map[string]string{"planId": "p1", "confirmCode": "123"})
+	if err != nil || len(verify) != 1 || verify[0].Args["taskId"] != "p1" {
+		t.Fatalf("verify=%+v err=%v", verify, err)
+	}
+	if _, err := defs[0].Render(map[string]string{"planId": "p1"}); err == nil || !strings.Contains(err.Error(), "必填") {
+		t.Fatalf("缺参数应拒: %v", err)
+	}
+	if _, err := defs[0].Render(map[string]string{"planId": "p1", "confirmCode": "123", "extra": "x"}); err == nil || !strings.Contains(err.Error(), "未声明") {
+		t.Fatalf("多余参数应拒: %v", err)
+	}
+}
+
+func TestLoadPackMCPToolChangeValidation(t *testing.T) {
+	// 工具不在 write_tools：拒。
+	if _, err := loadPackChanges(mcpChangeFS("insights_update_brief", "insights_pcap_status"), "p"); err == nil ||
+		!strings.Contains(err.Error(), "write_tools") {
+		t.Fatalf("未声明的写工具应拒: %v", err)
+	}
+	// 验证工具是写工具：拒。
+	if _, err := loadPackChanges(mcpChangeFS("insights_pcap_start", "insights_pcap_start"), "p"); err == nil ||
+		!strings.Contains(err.Error(), "只读") {
+		t.Fatalf("写工具不能当只读验证: %v", err)
+	}
+}

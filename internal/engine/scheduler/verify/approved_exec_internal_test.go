@@ -150,3 +150,53 @@ func TestExecutorShortName(t *testing.T) {
 		t.Fatalf("裸名应原样: %s", got)
 	}
 }
+
+type fakeMCPTool struct {
+	calls []string
+}
+
+func (f *fakeMCPTool) Info(_ context.Context) (*schema.ToolInfo, error) {
+	return &schema.ToolInfo{Name: "insights_pcap_start"}, nil
+}
+
+func (f *fakeMCPTool) InvokableRun(_ context.Context, args string, _ ...tool.Option) (string, error) {
+	f.calls = append(f.calls, args)
+	return `{"status":"waiting","taskId":"p1"}`, nil
+}
+
+func TestApprovedMCPToolApproveWhatYouExecute(t *testing.T) {
+	step := `mcp:kylin-insight/insights_pcap_start {"planId":"p1","userConfirmed":true}`
+	inner := &fakeMCPTool{}
+	toolExec := &approvedMCPTool{
+		inner: inner, approvalID: "a1", server: "kylin-insight", tool: "insights_pcap_start", step: step,
+	}
+	ctx := context.Background()
+	mismatch, _ := json.Marshal(map[string]string{"command": `mcp:kylin-insight/insights_pcap_start {"planId":"tampered"}`})
+	out, err := toolExec.InvokableRun(ctx, string(mismatch))
+	if err != nil || !strings.Contains(out, "PLAN_MISMATCH") {
+		t.Fatalf("篡改动作应被拒: out=%s err=%v", out, err)
+	}
+	if len(inner.calls) != 0 {
+		t.Fatal("篡改动作不得调用 MCP 工具")
+	}
+	approved, _ := json.Marshal(map[string]string{"command": step})
+	out, err = toolExec.InvokableRun(ctx, string(approved))
+	if err != nil || !strings.Contains(out, `"success":true`) {
+		t.Fatalf("合法动作应成功: out=%s err=%v", out, err)
+	}
+	if len(inner.calls) != 1 || inner.calls[0] != `{"planId":"p1","userConfirmed":true}` {
+		t.Fatalf("MCP 入参=%v", inner.calls)
+	}
+}
+
+func TestParseMCPAction(t *testing.T) {
+	server, name, payload, err := parseMCPAction(`mcp:kylin-insight/insights_pcap_status {"taskId":"p1"}`)
+	if err != nil || server != "kylin-insight" || name != "insights_pcap_status" || payload != `{"taskId":"p1"}` {
+		t.Fatalf("parse=%s/%s/%s err=%v", server, name, payload, err)
+	}
+	for _, bad := range []string{"", "cmd x", "mcp:only-server", "mcp:s/t not-json"} {
+		if _, _, _, err := parseMCPAction(bad); err == nil {
+			t.Fatalf("非法动作应拒: %q", bad)
+		}
+	}
+}

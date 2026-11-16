@@ -87,7 +87,16 @@ func (p *Planner) MaybeSubmitDirectPlan(ctx context.Context, sess *model.Session
 		}
 	}
 	if final.Recommendation.RequiresExecution && strings.TrimSpace(sess.Host) == "" {
-		return nil, fmt.Errorf("会话未指定目标主机，拒绝提交执行类方案（防止命令静默落在服务本机）；请重新发起并填写目标主机")
+		requiresHost := true
+		if ref := final.Recommendation.ChangeRef; ref != "" {
+			if def, ok := p.Deps().Reg.Change(ref); ok && def.Kind == agents.ChangeKindMCPTool {
+				// mcp_tool 无 host 语义：审批后由平台代调包声明写工具。
+				requiresHost = false
+			}
+		}
+		if requiresHost {
+			return nil, fmt.Errorf("会话未指定目标主机，拒绝提交执行类方案（防止命令静默落在服务本机）；请重新发起并填写目标主机")
+		}
 	}
 	steps, err := repo.ListStepsBySession(ctx, p.Deps().DB, sess.SessionID)
 	if err != nil {
@@ -211,7 +220,14 @@ func (p *Planner) PlanAndApprove(ctx context.Context, sess *model.Session, input
 		// 执行防线：要真实执行的方案必须有明确目标机——空 host 时 shell_execute 的 host
 		// 参数为空串，远端工具会按"本机"处理，处置动作静默落在 bianque 服务所在机器
 		//（黑盒，治理不可接受）。只读诊断与文字方案不受此限。
-		if plan.Recommendation.RequiresExecution && strings.TrimSpace(sess.Host) == "" {
+		requiresHost := plan.Recommendation.RequiresExecution
+		if ref := plan.Recommendation.ChangeRef; ref != "" {
+			if def, ok := p.Deps().Reg.Change(ref); ok && def.Kind == agents.ChangeKindMCPTool {
+				// mcp_tool 无 host 语义：审批后由平台代调包声明写工具。
+				requiresHost = false
+			}
+		}
+		if requiresHost && strings.TrimSpace(sess.Host) == "" {
 			return nil, fmt.Errorf("会话未指定目标主机，拒绝提交执行类方案（防止命令静默落在服务本机）；请重新发起并填写目标主机")
 		}
 		if attempt > 1 {

@@ -1,56 +1,20 @@
-// 等价性测试（批次五百五十六 P3-b）：trajectory/brain/waterfall 三投影的回归门。
+// 投影回归门（批次五百五十六 P3-b；批次 592 删除纯转发壳后的形态）：
+// trajectory/brain/waterfall 三投影的**金标准快照 + 非平凡具体值**判据。
 //
-// ⚠️ 阶段说明：本文件写于「转调版」阶段（那时 brainOld/wfOld 经 utils 壳与 proj 是
-// 两份实现，逐个等价有判据力）。**4c-2b 全量搬迁后**，utils/brain、utils/waterfall 已变
-// 纯 re-export 壳 ⇒ brainOld≡brainProj、wfOld≡wfProj（同一模块对象），下方「逐个等价」
-// sweep 自比恒真、只剩**冒烟价值**（验证导出齐全可调）。真正的回归重量在：
+// 历史：本文件最早写于「转调版」阶段，那时 utils/brain、utils/waterfall 是独立实现，
+// 逐个等价 sweep 有判据力。全量搬迁后两处 utils 壳只剩 re-export，sweep 退化为自比；
+// 批次 592 直接删除壳与本处等价 sweep，回归重量留在：
 //   · brain.golden.json（4c-2a 批 15 函数，搬迁前旧实现固化的快照，逐字等价断言）；
-//   · utils/brain.test.ts（经 re-export 壳对第二批函数的直接值断言）；
-//   · 本文件里的非平凡具体值断言（regionActivities/regionStates/failureChain 等）。
-// 夹具覆盖：execTimeline（≥2 步成图、单步不成图、状态→视觉态映射）；brain 的
+//   · utils/brain.test.ts 等（已改为直调投影层的直接值断言）；
+//   · 本文件非平凡具体值断言（regionActivities/regionStates/failureChain 等）。
+// 夹具覆盖：brain 的
 // regionOf/unmapped/regionActivities/regionStates/failureChain/stepSegments/approvalWaits；
 // waterfall 的 buildWaterfall/刻度工具——全部用真实 WireEvent 夹具断言具体输出值。
 import { describe, expect, it } from 'vitest';
-import { execTimeline } from './trajectory';
-import { buildExecTimeline } from '../../utils/execTimeline';
 import * as brainProj from './brain';
-import * as brainOld from '../../utils/brain';
 import golden from './brain.golden.json';
 import * as wfProj from './waterfall';
-import * as wfOld from '../../utils/waterfall';
 import type { WireEvent } from '../../types/domain';
-
-const eq = (a: unknown, b: unknown) => expect(JSON.stringify(a)).toBe(JSON.stringify(b));
-
-// ── execTimeline 夹具：2 步（成功只读 + 失败执行），时刻/类型/状态全齐。
-const steps = [
-  { id: 1, seq: 1, status: 'succeeded', step_type: 'readonly', agent_slug: 'obs', started_at: '2026-01-01T00:00:00Z', finished_at: '2026-01-01T00:00:05Z' },
-  { id: 2, seq: 2, status: 'failed', step_type: 'execute', agent_slug: 'plan', started_at: '2026-01-01T00:00:06Z', finished_at: '2026-01-01T00:00:09Z', error: 'exit 1' },
-];
-
-describe('execTimeline 与旧 buildExecTimeline 等价', () => {
-  it('同一输入 ⇒ 图表 spec 等价', () => {
-    eq(execTimeline(steps), buildExecTimeline(steps));
-  });
-  it('少于 2 步不成图（单步无时序语义）', () => {
-    expect(execTimeline([steps[0]])).toBeNull();
-    expect(execTimeline(undefined)).toBeNull();
-    expect(buildExecTimeline([steps[0]])).toBeNull(); // 旧实现同判据（非投影单方编造）
-  });
-  it('输出非平凡：成图 + 状态→视觉态映射 + 耗时/名词入 desc', () => {
-    const spec = execTimeline(steps);
-    expect(spec?.kind).toBe('timeline');
-    if (spec?.kind !== 'timeline') throw new Error('应成 timeline 图'); // 联合类型收窄
-    expect(spec.events.length).toBe(2);
-    expect(spec.events[0].status).toBe('ok'); // succeeded → ok
-    expect(spec.events[0].desc).toContain('只读采集');
-    expect(spec.events[0].desc).toContain('耗时 5s');
-    expect(spec.events[1].status).toBe('down'); // failed → down
-    expect(spec.events[1].desc).toContain('执行');
-    expect(spec.events[1].desc).toContain('耗时 3s');
-    expect(spec.events[1].desc).toContain('exit 1');
-  });
-});
 
 // ── brain/waterfall 共用事件窗：一个真实的失败轮次（工具报错→审批提请未决→环节
 // 收口失败→会话失败收尾）。末轮锚=session_created(0)，基底节有未决审批（waiting 判据）。
@@ -70,38 +34,7 @@ const stepMetas = [
   { id: 2, agent_slug: 'act', status: 'failed' },
 ];
 
-describe('brain 投影派生函数与旧实现逐个等价', () => {
-  it('同输入 ⇒ 同输出（全量派生函数过一遍，防转调漏项/串名）', () => {
-    eq(brainProj.regionActivities(events, cutoff), brainOld.regionActivities(events, cutoff));
-    eq(brainProj.regionStates(events, cutoff), brainOld.regionStates(events, cutoff));
-    eq(brainProj.regionEvents(events, cutoff, 'cerebellum'), brainOld.regionEvents(events, cutoff, 'cerebellum'));
-    eq(brainProj.regionStats(events), brainOld.regionStats(events));
-    eq(brainProj.regionDistribution(events), brainOld.regionDistribution(events));
-    eq(brainProj.pathwayStates(events, cutoff), brainOld.pathwayStates(events, cutoff));
-    eq(brainProj.projectionActive(events, cutoff), brainOld.projectionActive(events, cutoff));
-    eq(brainProj.unmappedEvents(events, cutoff), brainOld.unmappedEvents(events, cutoff));
-    eq(brainProj.firstAnomalyIndex(events, cutoff), brainOld.firstAnomalyIndex(events, cutoff));
-    eq(brainProj.chainWindowStart(events), brainOld.chainWindowStart(events));
-    eq(brainProj.regionShortLabel('cerebellum'), brainOld.regionShortLabel('cerebellum'));
-    eq(brainProj.failureChain(events, cutoff), brainOld.failureChain(events, cutoff));
-    eq(brainProj.stepSegments(events, cutoff, stepMetas), brainOld.stepSegments(events, cutoff, stepMetas));
-    eq(brainProj.approvalWaits(events, cutoff, Date.now()), brainOld.approvalWaits(events, cutoff, Date.now()));
-    eq(brainProj.eventCardText(events[4]), brainOld.eventCardText(events[4]));
-    eq(brainProj.expandableText(events[4]), brainOld.expandableText(events[4]));
-    eq(brainProj.playbackNarration(events, cutoff, stepMetas), brainOld.playbackNarration(events, cutoff, stepMetas));
-    eq(brainProj.regionTokenBurn(events, cutoff), brainOld.regionTokenBurn(events, cutoff));
-    // 纯函数基线数学（不触 localStorage 的）
-    eq(brainProj.distributionFromHistogram({ tool_call: 2, reasoning: 1 }), brainOld.distributionFromHistogram({ tool_call: 2, reasoning: 1 }));
-    eq(brainProj.topRegionShare([0, 0, 3, 1]), brainOld.topRegionShare([0, 0, 3, 1]));
-    eq(brainProj.meanOfSamples([]), brainOld.meanOfSamples([]));
-    eq(brainProj.baselineDelta(3, 10, [1, 2, 3], 1), brainOld.baselineDelta(3, 10, [1, 2, 3], 1));
-    for (const ev of events) {
-      expect(brainProj.eventIsAnomaly(ev)).toBe(brainOld.eventIsAnomaly(ev));
-      expect(brainProj.chainHit(ev)).toBe(brainOld.chainHit(ev));
-    }
-    eq(brainProj.regionOf('tool_call'), brainOld.regionOf('tool_call'));
-  });
-
+describe('brain 投影派生函数（非平凡具体值）', () => {
   it('regionOf/unmappedEvents 非平凡：映射命中 + 未分区事件显形', () => {
     expect(brainProj.regionOf('tool_call')?.key).toBe('cerebellum');
     expect(brainProj.regionOf('memory_recalled')?.key).toBe('hippocampus'); // 前缀通路
@@ -175,21 +108,16 @@ describe('brain 投影派生函数与旧实现逐个等价', () => {
       { id: 2, type: 'tool_result', level: 'info', session_id: 's', step_id: 1, occurred_at: '2026-01-01T00:00:03Z', payload: { tool: 'run_shell', latency_ms: 1200 } },
       { id: 3, type: 'llm_usage', level: 'info', session_id: 's', step_id: 1, occurred_at: '2026-01-01T00:00:04Z', payload: { agent: 'act', model: 'm1', prompt_tokens: 100, completion_tokens: 50, duration_ms: 800 } },
     ] as unknown as WireEvent[];
-    eq(brainProj.toolLatencyTop(toolEvents, toolEvents.length), brainOld.toolLatencyTop(toolEvents, toolEvents.length));
     const top = brainProj.toolLatencyTop(toolEvents, toolEvents.length);
     expect(top.length).toBe(1);
     expect(top[0].tool).toBe('run_shell');
     const metab = brainProj.metabolismByAgent(toolEvents, toolEvents.length);
-    eq(metab, brainOld.metabolismByAgent(toolEvents, toolEvents.length));
     expect(metab.length).toBe(1);
     expect(metab[0].agent).toBe('act');
   });
 });
 
-describe('waterfall 投影与旧实现等价且非平凡', () => {
-  it('buildWaterfall 同一输入 ⇒ 同模型', () => {
-    eq(wfProj.buildWaterfall(events, cutoff, stepMetas), wfOld.buildWaterfall(events, cutoff, stepMetas));
-  });
+describe('waterfall 投影（非平凡具体值）', () => {
   it('buildWaterfall 非平凡：轴/章回/旗标/审批 span/密度带全钉具体值', () => {
     const t0 = Date.parse('2026-01-01T00:00:00Z');
     const t1 = Date.parse('2026-01-01T00:00:20Z');
@@ -212,26 +140,22 @@ describe('waterfall 投影与旧实现等价且非平凡', () => {
     expect(m!.density.length).toBe(60); // WF_DENSITY_BUCKETS 桶数
     expect(m!.density.reduce((s, v) => s + v, 0)).toBeGreaterThan(0);
   });
-  it('buildWaterfall 空窗/全时戳缺失 ⇒ null（与旧实现同判据）', () => {
+  it('buildWaterfall 空窗/全时戳缺失 ⇒ null', () => {
     expect(wfProj.buildWaterfall([], 0, stepMetas)).toBeNull();
-    expect(wfOld.buildWaterfall([], 0, stepMetas)).toBeNull();
     const noTime = [{ id: 1, type: 'text', level: 'info', session_id: 's', occurred_at: 'not-a-time', payload: {} }] as unknown as WireEvent[];
     expect(wfProj.buildWaterfall(noTime, 1, stepMetas)).toBeNull();
   });
-  it('刻度工具等价且非平凡：cutoffForTimeMs/fmtDur/utcHMS/timeTicks', () => {
+  it('刻度工具非平凡：cutoffForTimeMs/fmtDur/utcHMS/timeTicks', () => {
     const t0 = Date.parse('2026-01-01T00:00:00Z');
-    eq(wfProj.cutoffForTimeMs(events, Date.parse('2026-01-01T00:00:03Z')), wfOld.cutoffForTimeMs(events, Date.parse('2026-01-01T00:00:03Z')));
     expect(wfProj.cutoffForTimeMs(events, Date.parse('2026-01-01T00:00:03Z'))).toBe(3); // 首个 ≥ 该时刻的事件序号
     expect(wfProj.cutoffForTimeMs(events, Date.parse('2026-01-02T00:00:00Z'))).toBe(events.length); // 超窗尾=全量
     for (const ms of [0, 59000, 60000, 65000, 3661000, -5, NaN]) {
-      eq(wfProj.fmtDur(ms), wfOld.fmtDur(ms));
+      expect(wfProj.fmtDur(ms)).toBeTypeOf('string');
     }
     expect(wfProj.fmtDur(59000)).toBe('59s');
     expect(wfProj.fmtDur(60000)).toBe('1min0s');
     expect(wfProj.fmtDur(3661000)).toBe('1h1m');
-    eq(wfProj.utcHMS(t0), wfOld.utcHMS(t0));
     expect(wfProj.utcHMS(t0)).toBe('00:00:00');
-    eq(wfProj.timeTicks(t0, t0 + 20000), wfOld.timeTicks(t0, t0 + 20000));
     const ticks = wfProj.timeTicks(t0, t0 + 20000); // span 20s → 首个 span/s≤6 的档位 5000
     expect(ticks.length).toBe(5); // t0, +5s, +10s, +15s, +20s（整窗 ≤6 根）
     expect(ticks[1] - ticks[0]).toBe(5000);

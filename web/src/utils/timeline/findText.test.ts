@@ -1,7 +1,7 @@
 // findTextOf 单测：⌘F 的条目文本提取（流式与树形共用的单源映射）——kind 覆盖、
 // step 观测并入、报告原文透出。漏登记 kind 时这里最先红（编译期 switch 无 default）。
 import { describe, expect, it } from 'vitest';
-import { findTextOf, obsFindText } from './findText';
+import { findTextOf, obsFindText } from '../../runtime/projections/findText';
 import type { ObservationVM, WireEvent } from '../../types/domain';
 
 const ev = {

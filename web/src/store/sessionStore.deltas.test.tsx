@@ -4,7 +4,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, render } from '@testing-library/react';
 import { useSessionStore, deltaKey } from './sessionStore';
-import { buildThoughtStream } from '../utils/thoughtStream';
+import { buildThoughtStream } from '../runtime/projections/thought';
 import { LiveOutputStream } from '../components/timeline/LiveOutputStream';
 import type { WireEvent } from '../types/domain';
 

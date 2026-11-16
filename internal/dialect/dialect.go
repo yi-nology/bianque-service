@@ -3,8 +3,9 @@
 //
 // ⭐ 批次五百五十九收编：文本兜底内核换成 gormx.IsUniqueViolation（gormx#77/#163
 // 修复族的方言吸收单源——补本仓版漏掉的 gorm.ErrDuplicatedKey 哨兵、
-// pgconn 的 "(SQLSTATE 23505)" 邻接文案、mysql 方言），本仓保留两层强语义：
-// 类型面优先不翻案 + 大小写不敏感裸词最后防线（防方言文案漂移漏判）。
+// pgconn 的 "(SQLSTATE 23505)" 邻接文案、mysql 方言）；批次 592 删掉本层最后的
+// 「裸词宽兜底」（小写 unique/duplicate 子串）——三方言真实措辞已被 gormx 窄判据
+// 覆盖，裸词只会把非约束错误误判成唯一冲突。本仓只保留**类型面优先不翻案**。
 //
 // # 为什么需要它
 //
@@ -35,8 +36,10 @@
 //
 //     两者都**零 import**（只用接口断言），错误被 `%w` 包装也能取回（`errors.As` 走链）。
 //
-//  2. **文本兜底**：类型面取不到时的最后一道网，**大小写不敏感**
-//     （同时承 SQLite 的 `UNIQUE` 与 PG 的 `duplicate` 两种形态）。
+//  2. **文本兜底**：类型面取不到时交 gormx 的**窄判据**（各驱动确切措辞 +
+//     gorm 哨兵 + 码邻接形态），外加一层**短语级**大小写不敏感兜底
+//     （`unique constraint failed` / `duplicate key value` / `duplicate entry`）；
+//     **不认裸词**（unique/duplicate 单独出现不构成判据）。
 //
 // 兜底留在本层（不是业务层）⇒ 不把「错误文本长什么样」的债散进上层。
 //
@@ -80,7 +83,8 @@ type pgSQLState interface{ SQLState() string }
 // 返回 true ⇒ 这次失败是**唯一约束冲突**（可安全地转成 409 之类的业务语义）。
 //
 // 判定面：**类型面优先**（命中类型但码不符 ⇒ 直接 false，不再看文本——
-// 类型面说「不是」时，文本面不该翻案）；类型面取不到 ⇒ **大小写不敏感的文本兜底**。
+// 类型面说「不是」时，文本面不该翻案）；类型面取不到 ⇒ gormx 窄判据 +
+// 短语级大小写不敏感兜底。
 func IsUniqueViolation(err error) bool {
 	if err == nil {
 		return false
@@ -99,8 +103,12 @@ func IsUniqueViolation(err error) bool {
 	if gormx.IsUniqueViolation(err) {
 		return true
 	}
-	// 3. 裸词最后防线（旧语义宽兜底，大小写不敏感——防方言文案漂移漏判；
-	//    误命中方向是「当已存在返回 409」，保守侧仍是 false 原样上抛）。
+	// 3. gormx 的方言措辞匹配**区分大小写**（SQLite 生产形态是大写 UNIQUE、MySQL
+	//    是大写 Duplicate）——补一层**短语级**大小写不敏感兜底。只认完整短语，
+	//    不认裸词（裸词宽兜底已于批次 592 删除：它会把「duplicate field name」
+	//    这类非约束错误误判成唯一冲突）。
 	msg := strings.ToLower(err.Error())
-	return strings.Contains(msg, "unique") || strings.Contains(msg, "duplicate")
+	return strings.Contains(msg, "unique constraint failed") ||
+		strings.Contains(msg, "duplicate key value") ||
+		strings.Contains(msg, "duplicate entry")
 }

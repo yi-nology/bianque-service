@@ -2,7 +2,7 @@
 // 迁入（唯一例外：活卡 occurredAt 回落从 new Date() 改为可注入时钟 now，默认
 // () => new Date() 行为等价，测试可冻结）。同时从 store/sessionStore 迁入
 // deltaKey/DeltaBucket/ThinkSpan 定义：store 改为从本层 re-export（对外导出不变），
-// 投影不引 store ⇒ store⇄投影环解除（utils/thoughtStream 转调本层，不再引 store）。
+// 投影不引 store ⇒ store⇄投影环解除（旧壳 utils/thoughtStream 已于批次 592 删除）。
 //
 // buildThoughtStream：跨步骤的思考流视图模型（全局"思维流"数据源）。
 // 从事件流抽取全部 reasoning（按事件 id 升序 = 发生序），归附所属环节的 agent slug，

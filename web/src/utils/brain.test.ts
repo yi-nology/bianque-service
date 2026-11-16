@@ -36,7 +36,7 @@ import {
   topRegionShare,
   TYPE_NOUN,
   unmappedEvents,
-} from './brain';
+} from '../runtime/projections/brain';
 import type { WireEvent } from '../types/domain';
 
 function ev(id: number, type: string, extra?: Record<string, unknown>, level = 'info', at = '2026-10-05T10:00:00Z'): WireEvent {

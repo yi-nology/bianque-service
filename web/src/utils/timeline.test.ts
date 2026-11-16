@@ -1,9 +1,21 @@
 // buildTimeline 单测：审批建卡 / step 聚合 / 观测归附 / 异常 payload 防御 / 终态报告。
 // 纯函数测试，不依赖 DOM（vitest node 环境默认即可）。
 import { describe, expect, it } from 'vitest';
-import { buildRounds, buildTimeline } from './timeline';
+import { conversationItems } from '../runtime/projections/conversation';
+import { buildRounds } from '../runtime/projections/rounds';
 import type { ApprovalView, SessionView, StepView } from '../types/api';
 import type { TimelineItem, WireEvent } from '../types/domain';
+
+// 旧签名薄包装：原 utils/timeline.ts 转调壳已删（批次 592），测试直调投影层。
+function buildTimeline(
+  session: SessionView,
+  steps: StepView[],
+  events: WireEvent[],
+  approvals: Record<string, ApprovalView>,
+  report: string | null,
+): TimelineItem[] {
+  return conversationItems({ session, steps, events, approvals, report });
+}
 
 const session: SessionView = {
   session_id: 's1',
@@ -524,18 +536,18 @@ describe('buildTimeline verdict_judged 合议卡', () => {
 // MCP 信封剥壳：tool_result 转义串 → 内层 JSON 美化；非契约形态原样。
 describe('unwrapToolResult', () => {
   it('信封形态剥壳并美化内层 JSON', async () => {
-    const { unwrapToolResult } = await import('./timeline');
+    const { unwrapToolResult } = await import('../runtime/projections/mappers');
     const raw = '{"content":[{"type":"text","text":"{\\n  \\"local\\": true,\\n  \\"reachable\\": true,\\n  \\"host\\": \\"localhost\\"\\n}"}]}';
     const out = unwrapToolResult(raw);
     expect(out).toBe('{\n  "local": true,\n  "reachable": true,\n  "host": "localhost"\n}');
   });
   it('内层非 JSON（纯文本错误）剥壳保留原文', async () => {
-    const { unwrapToolResult } = await import('./timeline');
+    const { unwrapToolResult } = await import('../runtime/projections/mappers');
     const raw = '{"content":[{"type":"text","text":"host 不可达: 连接超时"}]}';
     expect(unwrapToolResult(raw)).toBe('host 不可达: 连接超时');
   });
   it('整体非 JSON 与已是干净 JSON 的原样/透传', async () => {
-    const { unwrapToolResult } = await import('./timeline');
+    const { unwrapToolResult } = await import('../runtime/projections/mappers');
     expect(unwrapToolResult('不是 JSON')).toBe('不是 JSON');
     expect(unwrapToolResult('{"local":true}')).toBe('{\n  "local": true\n}');
   });
@@ -543,7 +555,7 @@ describe('unwrapToolResult', () => {
 
 describe('unwrapToolResult 多行值还原', () => {
   it('字符串值内的 \\n 还原为真实换行（运维多行输出可读）', async () => {
-    const { unwrapToolResult } = await import('./timeline');
+    const { unwrapToolResult } = await import('../runtime/projections/mappers');
     const raw = '{"content":[{"type":"text","text":"{\\"firewall\\": \\"no iptables\\\\n===\\\\nno firewalld\\\\n\\"}"}]}';
     const out = unwrapToolResult(raw);
     expect(out).not.toContain('\\n');
@@ -553,14 +565,14 @@ describe('unwrapToolResult 多行值还原', () => {
 
 describe('isReportShaped / text 事件去噪', () => {
   it('统一报告形态的 text 事件不产出中间答复观测', async () => {
-    const mod = await import('./timeline');
+    const mod = await import('../runtime/projections/mappers');
     const reportText = '{"agent_name":"IO Agent","domain":"IO","conclusion":"磁盘健康","confidence":"high","summary":"s"}';
     expect(mod.isReportShaped(reportText)).toBe(true);
     const ev = { id: 9, type: 'text', level: 'info', session_id: 's1', occurred_at: '2026-01-01T00:00:00Z', payload: { agent: 'specialists/io', text: reportText } } as Parameters<typeof mod.obsFromEvent>[0];
     expect(mod.obsFromEvent(ev)).toBeNull();
   });
   it('普通中间答复（散文）不受影响', async () => {
-    const mod = await import('./timeline');
+    const mod = await import('../runtime/projections/mappers');
     const ev = { id: 10, type: 'text', level: 'info', session_id: 's1', occurred_at: '2026-01-01T00:00:00Z', payload: { agent: 'specialists/io', text: '正在并行采集网络与磁盘信息' } } as Parameters<typeof mod.obsFromEvent>[0];
     const obs = mod.obsFromEvent(ev);
     expect(obs?.type).toBe('reply');

@@ -1,7 +1,7 @@
 // buildThoughtStream 单测：reasoning 抽取与排序 / agent 归附（骨架 slug 优先）/ 空 payload 防御 /
 // agent 清单去重保序。
 import { describe, expect, it } from 'vitest';
-import { buildThoughtStream, streamAgents } from './thoughtStream';
+import { buildThoughtStream, streamAgents } from '../runtime/projections/thought';
 import type { StepView } from '../types/api';
 import type { WireEvent } from '../types/domain';
 

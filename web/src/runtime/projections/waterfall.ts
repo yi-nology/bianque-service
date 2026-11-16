@@ -2,8 +2,7 @@
 //
 // 本文件承 utils/waterfall.ts 的 buildWaterfall / cutoffForTimeMs / fmtDur / utcHMS /
 // timeTicks 实现体（**搬移，非重写**——下方函数体逐字来自旧文件，只有 import 路径
-// 变化；旧模块 utils/waterfall.ts 保留常量 WF_DENSITY_BUCKETS/WF_LANES_MAX 与同名
-// 转调壳，调用点零改动）。
+// 变化；旧模块 utils/waterfall.ts 的转调壳已于批次 592 删除，调用点直指本层）。
 // 事件窗 → 墙钟时间轴瀑布模型：环节章回=行（lane，长度=时长占比、状态着色）、审批等待=
 // 琥珀 span、链节=红旗标（判据与脑图红线单源 chainHit/chainWindowStart）、全部事件=
 // 背景密度带。确定性派生、零后端、零 LLM——AI 叙述管「为什么」，这张图管「什么时候」。
@@ -21,7 +20,6 @@ import {
   stepSegments,
 } from './brain';
 // 数据常量（WF_DENSITY_BUCKETS/WF_LANES_MAX）随派生函数一起驻本层——投影直接消费它们。
-// 旧模块 utils/waterfall.ts 从本层 re-export 保持对外路径不变（且不再互引，解除 4c1 的常量⇄函数循环依赖）。
 export const WF_DENSITY_BUCKETS = 60;
 export const WF_LANES_MAX = 16; // 章回上限沿用二百二十七纪律（超出注记「其余 N 章」）
 

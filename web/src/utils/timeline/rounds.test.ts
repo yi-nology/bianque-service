@@ -1,7 +1,7 @@
 // buildRounds（timeline 轮折叠分段）单测——批次二百五十三补位：既有 rounds.test.ts
 // 测的是 utils/rounds.ts（LLM 轮次视图），本文件测会话轮分段与统计密度行（statsOf）。
 import { describe, expect, it } from 'vitest';
-import { buildRounds } from './rounds';
+import { buildRounds } from '../../runtime/projections/rounds';
 import type { ApprovalView } from '../../types/api';
 import type { ObservationVM, StepNodeVM, TimelineItem, WireEvent } from '../../types/domain';
 

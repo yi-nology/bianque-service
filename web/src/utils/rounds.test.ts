@@ -1,7 +1,7 @@
 // buildRounds 单测：轮次分组（iteration 权威 + 本地推断回退）/ 工具配对 / 执行事件透传 /
 // groupByAgent 切分（并行专家合并流的前提）。
 import { describe, expect, it } from 'vitest';
-import { buildRounds, groupByAgent } from './rounds';
+import { buildRounds, groupByAgent } from '../runtime/projections/observationRounds';
 import type { ObservationVM } from '../types/domain';
 
 describe('buildRounds', () => {

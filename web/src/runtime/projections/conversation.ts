@@ -6,8 +6,8 @@
 // 此前 `buildTimeline` 的实现体在 utils/ 下、调用面却在视图里（EventTimeline 直接
 // import 派生工具）⇒ 视图层与派生层耦合，投影单层无从谈起。搬入本目录后：
 //   · 视图只读 `runtime/projections` 的投影结果；
-//   · 旧 barrel `utils/timeline/index.ts` 保留同名 `buildTimeline` 转调新投影
-//     （对外名字与签名不变 ⇒ 调用点零改动，回归面收窄到新投影内部）。
+//   · 旧 barrel `utils/timeline/index.ts` 的转调壳已于批次 592 删除
+//     （调用点直指本层，回归面收窄到新投影内部）。
 import type { ApprovalView, SessionView, StepView } from '../../types/api';
 import type {
   ObservationVM,

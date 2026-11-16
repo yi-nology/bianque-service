@@ -10,7 +10,7 @@ import {
   utcHMS,
   WF_DENSITY_BUCKETS,
   WF_LANES_MAX,
-} from './waterfall';
+} from '../runtime/projections/waterfall';
 import type { WireEvent } from '../types/domain';
 
 function ev(id: number, type: string, opts: { payload?: Record<string, unknown>; level?: string; at?: string; step?: number } = {}): WireEvent {

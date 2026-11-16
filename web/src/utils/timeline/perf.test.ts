@@ -4,9 +4,9 @@
 // 无基准就无防退化门）。预算刻意宽松（秒级）：只拦数量级退化（O(n²) 回归/意外同步
 // IO），不拦微优化——机器差异不致假红。
 import { describe, expect, it } from 'vitest';
-import { buildRounds } from '../rounds';
+import { buildRounds } from '../../runtime/projections/observationRounds';
 import { conversationItems } from '../../runtime/projections';
-import { obsFromEvent } from './mappers';
+import { obsFromEvent } from '../../runtime/projections/mappers';
 import type { ObservationVM, WireEvent } from '../../types/domain';
 
 const N = 1000;

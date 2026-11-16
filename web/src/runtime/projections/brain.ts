@@ -2,17 +2,17 @@
 //
 // 本文件承 utils/brain.ts **全量**实现体（31 个派生函数 + 9 个数据常量 + 全部类型，
 // **搬移非重写**——函数体/常量值逐字来自旧文件，只有 import 路径变化）。旧模块
-// utils/brain.ts 变为纯 re-export 壳（对外路径/名字不变 ⇒ 调用点零改动）。
+// utils/brain.ts 作为迁移期转调壳已于批次 592 删除，回归判据直指本层。
 //
 // 常量随函数同层驻本层（它们是 brain 域数据，且被本层函数直接消费）——
 // 这同时解除了 4c2a 的「projections import utils 常量 ⇄ utils re-export projections
-// 函数」值级 ESM 环：本层不再 import utils/brain，依赖单向 utils/brain → projections。
+// 函数」值级 ESM 环。
 //
 // 事件窗 → 脑区活跃度/状态环/通路流量/盲区/异常判定/聚合统计/事件卡文本/代谢/
 // 工具时延/回放叙述/病灶链/审批等待/环节章回/基线等确定性派生。零 LLM、零编造。
 // 等价性判据：4c2a 批 15 函数 = 本目录 brain.golden.json（搬迁前旧实现固化）；
 // 4c2b 批（常量 + 链路/回放/基线函数）由 byte-identity（与搬迁前逐字 diff 一致）+
-// utils/brain.test.ts 经 re-export 壳的直接值断言覆盖。
+// utils/brain.test.ts（已改为直调本层）的直接值断言覆盖。
 
 import type { WireEvent } from '../../types/domain';
 import { lsGetJSON, lsSetJSON } from '../../utils/localStorage';

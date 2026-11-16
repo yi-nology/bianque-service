@@ -4,7 +4,7 @@ package dialect
 //
 // 钉住四件事：
 //  1. **双方言都能判中**：SQLite（2067）与 PG（23505）真实唯一冲突 ⇒ true；
-//  2. **大小写不敏感的文本兜底**：类型面取不到时，`UNIQUE` 与 `duplicate` 两种形态都命中；
+//  2. **文本兜底走窄判据**：各驱动确切措辞（含大小写变体）命中；裸词不命中（批次 592 删宽兜底）；
 //  3. **类型面优先**：错误链里带结构化码但码不对 ⇒ false，**文本面不翻案**；
 //  4. **包装不失真**：`%w` 包装后仍能取回类型面。
 
@@ -86,26 +86,31 @@ func TestIsUniqueViolationPostgres(t *testing.T) {
 }
 
 func TestIsUniqueViolationTextFallback(t *testing.T) {
-	// 类型面取不到（普通错误）时，文本兜底**大小写不敏感**：
-	// SQLite 的大写 UNIQUE 与 PG 的小写 duplicate 两种形态都要命中。
+	// 类型面取不到（普通错误）时，交 gormx 的窄判据：SQLite / PG / MySQL 的
+	// **确切措辞**都要命中。
 	for _, msg := range []string{
 		"constraint failed: UNIQUE constraint failed: bq_user.username (2067)",
+		"unique constraint failed: bq_user.username", // 小写形态（短语级大小写不敏感兜底）
 		`ERROR: duplicate key value violates unique constraint "bq_user_username_key"`,
-		"UNIQUE",
-		"duplicate",
+		"Error 1062: Duplicate entry 'x' for key 'bq_user.username'",
 	} {
 		if !IsUniqueViolation(errors.New(msg)) {
 			t.Fatalf("文本兜底应命中 %q", msg)
 		}
 	}
+	// 裸词不再是判据（批次 592 删掉旧宽兜底）：非约束错误里出现 unique/duplicate
+	// 字样不再误判成唯一冲突。
 	for _, msg := range []string{
 		"connection refused",
 		"disk I/O error",
 		"no such table: bq_user",
+		"UNIQUE",
+		"duplicate",
+		"duplicate field name in request",
 		"",
 	} {
 		if IsUniqueViolation(errors.New(msg)) {
-			t.Fatalf("文本兜底不应命中 %q", msg)
+			t.Fatalf("窄判据不应命中 %q", msg)
 		}
 	}
 }

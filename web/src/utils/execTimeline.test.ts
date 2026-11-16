@@ -1,6 +1,6 @@
 // buildExecTimeline 确定性派生：门槛/排序/状态映射/时长字面/子步骤前缀/上限截断。
 import { describe, expect, it } from 'vitest';
-import { buildExecTimeline, fmtDur, type ExecStepLike } from './execTimeline';
+import { execTimeline as buildExecTimeline, fmtDur, type ExecStepLike } from '../runtime/projections/trajectory';
 import type { ChartSpecVM } from '../types/domain';
 
 const asTimeline = (s: ChartSpecVM | null) => s as Extract<ChartSpecVM, { kind: 'timeline' }>;

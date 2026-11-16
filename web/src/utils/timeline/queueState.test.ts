@@ -1,7 +1,7 @@
 // 排队态派生单测（批三百）：徽标真值 pendingQueueCount 与气泡态 queueStateOf 同源——
 // 未排队/排队中/已续跑/已移除/已取消作废/接管六态+多条混合计数。
 import { describe, expect, it } from 'vitest';
-import { pendingQueueCount, queueStateOf } from './queueState';
+import { pendingQueueCount, queueStateOf } from '../../runtime/projections/queueState';
 import type { WireEvent } from '../../types/domain';
 
 function ev(id: number, type: string, payload: Record<string, unknown> = {}): WireEvent {

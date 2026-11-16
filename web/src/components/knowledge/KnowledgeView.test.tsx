@@ -41,6 +41,7 @@ vi.mock('../../api/knowledge', () => ({
   getKnowledgeStatus: vi.fn(async (): Promise<KnowledgeStatusView> => ({
     enabled: true, backend: 'hybrid', embedding_model: 'bge-small-zh', embedding_dim: 512,
     total_docs: 136, cases_docs: 132, manual_docs: 4, group_count: 107, flywheel_cap: 5, dir: 'knowledge',
+    pack_docs: 0,
   })),
   listKnowledgeDocs: vi.fn(async () => ({
     total: 2,
@@ -73,6 +74,7 @@ const mockedSearch = vi.mocked(searchKnowledge);
 const hybridStatus: KnowledgeStatusView = {
   enabled: true, backend: 'hybrid', embedding_model: 'bge-small-zh', embedding_dim: 512,
   total_docs: 136, cases_docs: 132, manual_docs: 4, group_count: 107, flywheel_cap: 5, dir: 'knowledge',
+  pack_docs: 0,
 };
 
 afterEach(() => {
@@ -99,7 +101,7 @@ describe('KnowledgeView', () => {
         ? { enabled: true, total_docs: 12, hits: [] }
         : {
             enabled: true, total_docs: 12,
-            hits: [{ doc: 'cases/0919.md', snippet: 'OOM 处理经验：先看 dmesg', score: 0.87, heading: '内存排查' }],
+            hits: [{ doc: 'cases/0919.md', snippet: 'OOM 处理经验：先看 dmesg', score: 0.87, heading: '内存排查', pack: '' }],
           },
     );
     render(<AntApp><KnowledgeView /></AntApp>);
@@ -117,6 +119,7 @@ describe('KnowledgeView', () => {
     vi.mocked(getKnowledgeStatus).mockResolvedValue({
       enabled: false, backend: 'disabled', embedding_model: '', embedding_dim: 0,
       total_docs: 0, cases_docs: 0, manual_docs: 0, group_count: 0, flywheel_cap: 0, dir: '',
+      pack_docs: 0,
     });
     render(<AntApp><KnowledgeView /></AntApp>);
     await waitFor(() => expect(screen.getByText('知识库未启用')).toBeTruthy());

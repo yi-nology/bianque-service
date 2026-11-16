@@ -1,7 +1,7 @@
 // 溢出存档提示解析单测（批次二百九十一）：spillHintOf 双形态 + obsFromEvent tool_result
 // 透传 spillLocator/spillTruncated（budgetTool 截断提示文案契约的消费面）。
 import { describe, expect, it } from 'vitest';
-import { obsFromEvent, programOf, spillHintOf, unwrapToolResult } from './mappers';
+import { obsFromEvent, programOf, spillHintOf, unwrapToolResult } from '../../runtime/projections/mappers';
 import type { WireEvent } from '../../types/domain';
 
 function ev(payload: Record<string, unknown>): WireEvent {

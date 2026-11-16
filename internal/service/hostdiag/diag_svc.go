@@ -8,11 +8,18 @@
 package hostdiag
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
+	"errors"
 	"maps"
 	"time"
 
 	"gorm.io/gorm"
+
+	"github.com/yi-nology/goagent-kernel/eventbus"
+	"github.com/yi-nology/goagent-kernel/trajectory"
+	"github.com/yi-nology/gopkg/diagbundle"
 
 	"git.enjoye.top/enjoydream/bianque/internal/effects"
 	"git.enjoye.top/enjoydream/bianque/internal/mandate"
@@ -20,7 +27,6 @@ import (
 	"git.enjoye.top/enjoydream/bianque/internal/policyver"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
 	"git.enjoye.top/enjoydream/bianque/internal/service/audit"
-	"github.com/yi-nology/gopkg/diagbundle"
 )
 
 // AuditDiagnosticsExport 诊断包导出动作（审计词表）。
@@ -81,6 +87,7 @@ func (s *DiagSvc) Bundle(ctx context.Context, actor string) (map[string]any, err
 		{"migrations", s.migrationsSection},
 		{"health", s.healthSection},
 		{"recent_errors", s.recentErrorsSection},
+		{"trajectory", s.trajectorySection},
 		{"sessions", s.sessionsSection},
 		{"policy", mapSection(s.policySection)},
 		{"stages", mapSection(s.stagesSection)},
@@ -168,6 +175,112 @@ func (s *DiagSvc) recentErrorsSection(ctx context.Context) (any, error) {
 		})
 	}
 	return diagbundle.CompactEvents(items, diagbundle.DefaultMaxPayload), nil
+}
+
+// trajectoryEventCap 轨迹分节的事件上限（诊断包要小；超限即截断并在节内留痕）。
+const trajectoryEventCap = 2000
+
+// trajectoryRowCap 轨迹分节的行上限（一轮满编排数十行，超出的行不影响定位问题）。
+const trajectoryRowCap = 60
+
+// trajectorySection 最近一个会话的执行轨迹（批次五百八十六：kernel trajectory 收编）。
+//
+// 为什么进诊断包：`recent_errors` 只有**被截断的事件原文**，答不了 off-site 排障
+// 最常问的两句——「这一轮每段花了多久」「工具调用有没有丢结果」。轨迹投影把事件流
+// 折成**带实测时长的行**（时长只由起止时刻相减，无实测就不写），并把四种配对缺口
+// （missing_result / duplicate_result / unpaired_result / duplicate_call）显式报出。
+//
+// 口径：取**最近更新**的会话（排障包里「刚刚发生的事」价值最高），事件按 id 升序；
+// 超过上限截断并写 `*_truncated` 标志（静默截断会让读者以为是全部）。
+func (s *DiagSvc) trajectorySection(ctx context.Context) (any, error) {
+	var sess model.Session
+	if err := s.db.WithContext(ctx).Order("updated_at DESC").Limit(1).Take(&sess).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return map[string]any{"note": "无会话"}, nil
+		}
+		return nil, err
+	}
+	var evs []model.Event
+	if err := s.db.WithContext(ctx).Where("session_id = ?", sess.SessionID).
+		Order("id ASC").Limit(trajectoryEventCap).Find(&evs).Error; err != nil {
+		return nil, err
+	}
+
+	proj := trajectory.NewProjector(trajectory.Options{})
+	for i := range evs {
+		proj.Apply(eventbus.Event{
+			ID: evs[i].ID, SessionID: evs[i].SessionID, CaseID: evs[i].CaseID,
+			StepID: evs[i].StepID, Type: evs[i].Type, Level: evs[i].Level,
+			OccurredAt: evs[i].CreatedAt, Payload: payloadMap(evs[i].Payload),
+		})
+	}
+	// Finalize 只**返回仍未收口的行**（它的副作用是把「缺结果」固化成
+	// missing_result 缺口）；全量轨迹在 Rows()。两者都要：一个报「有没跑完的」，
+	// 一个报「都发生了什么」。
+	open := proj.Finalize()
+	rows := proj.Rows()
+	issues := proj.Issues()
+
+	// 行视图：**实测才写 duration_ms**（Duration 的 ok=false 一律省略键——不拿 0
+	// 冒充瞬时完成，这是 kernel 的结构性纪律，包一层视图也必须守住）。
+	rowViews := make([]map[string]any, 0, min(len(rows), trajectoryRowCap))
+	for i, r := range rows {
+		if i >= trajectoryRowCap {
+			break
+		}
+		v := map[string]any{
+			"seq": r.Seq, "kind": string(r.Kind), "id": r.ID, "status": string(r.Status),
+		}
+		if r.Turn > 0 {
+			v["turn"] = r.Turn
+		}
+		if r.HasStep {
+			v["step"] = r.StepID
+		}
+		if r.Tool != "" {
+			v["tool"] = r.Tool
+		}
+		if r.Pairing != trajectory.PairingNone {
+			v["pairing"] = string(r.Pairing)
+		}
+		if !r.StartAt.IsZero() {
+			v["start"] = r.StartAt.UTC().Format(time.RFC3339)
+		}
+		if d, ok := r.Duration(); ok {
+			v["duration_ms"] = d.Milliseconds()
+		}
+		rowViews = append(rowViews, v)
+	}
+	issueViews := make([]map[string]any, 0, len(issues))
+	for _, is := range issues {
+		issueViews = append(issueViews, map[string]any{
+			"pairing": string(is.Pairing), "call_id": is.CallID, "seq": is.Seq,
+		})
+	}
+
+	return map[string]any{
+		"session_id":       sess.SessionID,
+		"events":           len(evs),
+		"events_truncated": len(evs) >= trajectoryEventCap,
+		"rows":             len(rows),
+		"open":             len(open),
+		"rows_truncated":   len(rows) > trajectoryRowCap,
+		"issues":           issueViews,
+		"timeline":         rowViews,
+	}, nil
+}
+
+// payloadMap 事件载荷解码（无效/空 ⇒ nil：轨迹投影按「无载荷」处理，不臆造字段）。
+func payloadMap(raw json.RawMessage) map[string]any {
+	raw = bytes.TrimSpace(raw)
+	if len(raw) == 0 {
+		return nil
+	}
+	var m map[string]any
+	if json.Unmarshal(raw, &m) != nil {
+		return nil
+	}
+	return m
 }
 
 // sessionsSection 24h 会话统计（终态分布=排障常用面）+ 挂起/滞留/孤儿三面。

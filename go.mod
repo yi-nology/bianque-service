@@ -21,7 +21,7 @@ require (
 	github.com/milvus-io/milvus-sdk-go/v2 v2.4.2
 	github.com/nats-io/nats.go v1.55.0
 	github.com/oagentkit/agent v0.15.0
-	github.com/oagentkit/guardx v0.27.0
+	github.com/oagentkit/guardx v0.28.0
 	github.com/oagentkit/llm v0.26.0
 	github.com/oagentkit/mcpkit v0.14.0
 	github.com/oagentkit/queue v0.12.0
@@ -33,7 +33,7 @@ require (
 	github.com/oagentkit/tools v0.15.0
 	github.com/oekit/bootstrap v0.7.12
 	github.com/oekit/bootstrap/nacos v0.3.25
-	github.com/oekit/concurrency v0.38.0
+	github.com/oekit/concurrency v0.38.1
 	github.com/oekit/gormx v0.12.1
 	github.com/oekit/hertz v0.12.4
 	github.com/oekit/kitx v0.10.0
@@ -51,7 +51,7 @@ require (
 	github.com/redis/go-redis/v9 v9.23.0
 	github.com/santhosh-tekuri/jsonschema/v6 v6.0.3
 	github.com/yi-nology/agent-memory v0.16.0
-	github.com/yi-nology/goagent-kernel v0.40.0
+	github.com/yi-nology/goagent-kernel v0.41.0
 	github.com/yi-nology/gopkg v0.3.0
 	go.opentelemetry.io/otel v1.47.0
 	go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracehttp v1.47.0
@@ -254,4 +254,5 @@ require (
 	modernc.org/mathutil v1.7.1 // indirect
 	modernc.org/memory v1.12.1 // indirect
 	modernc.org/sqlite v1.62.0 // indirect
+	mvdan.cc/sh/v3 v3.14.1 // indirect
 )

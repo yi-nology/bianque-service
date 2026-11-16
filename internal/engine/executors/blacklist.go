@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
+
+	"github.com/oagentkit/tools/bashguard"
 )
 
 type blacklistRule struct {
@@ -48,6 +50,92 @@ var blacklist = []blacklistRule{
 	{regexp.MustCompile(`crontab\s+-r\b`), "清空定时任务"},
 }
 
+// shutdownFamily 关机/重启/换内核族的**策略值**（批次五百九十）。
+//
+// 为什么只放这一族：本闸（ScreenSteps）是**硬拒**，不是二次确认。上游
+// bashguard 的 Destructive 语义面更宽（rm -rf / chmod -R / git push --force …），
+// 那是给「多问一次」用的；整表收进来会把「rm -rf /tmp/x」这类合法运维动作
+// 直接拒掉。故策略值仍由本仓定（只这一族），机制（AST/拆段/引号/包装器定位）
+// 走上游。
+var shutdownFamily = map[string]bashguard.Policy{
+	"shutdown": {Destructive: true},
+	"reboot":   {Destructive: true},
+	"poweroff": {Destructive: true},
+	"halt":     {Destructive: true},
+	"kexec":    {Destructive: true}, // 换内核：与重启同族（不可逆）
+	// init 0/6 是关/重启的等价形态；DestructiveArgs 是前缀匹配，只认这两个 runlevel。
+	"init": {DestructiveArgs: []string{"0", "6"}},
+	"systemctl": {Subcommands: map[string]bashguard.Policy{
+		"reboot":   {Destructive: true},
+		"halt":     {Destructive: true},
+		"poweroff": {Destructive: true},
+		"kexec":    {Destructive: true},
+	}},
+}
+
+// shutdownWrappers 「在别处执行」的包装器：内层命令会被真执行，包装不得洗白内核。
+//
+// 逐条取上游 DefaultTable().Destructive 的同名条目（**不复制字面量**）：上游补
+// 新包装器形态或修内层定位规则时，本仓自动跟上（bash -c/su -c/eval 载荷、
+// ssh/docker exec 内层、nsenter/chroot/systemd-run 等）。
+var shutdownWrappers = []string{
+	"sh", "bash", "zsh", "dash", "ksh", "eval",
+	"su", "chroot", "nsenter", "systemd-run", "ssh",
+	"docker", "podman", "kubectl",
+}
+
+// shutdownInspectors 参数检视器：它们的 token 是**参数**（要看的东西），不是要执行的命令。
+//
+// 为什么必须登记：上游对**未登记**命令做「内核兜底」扫描（把参数当可能的派发器
+// 内核）——`last reboot`、`man reboot`、`rpm -qf /sbin/reboot` 会被误判成
+// 「reboot 的内核」。而这几条恰恰是重启事件后的**标准诊断命令**，误拒代价实打实。
+// 登记后它们的参数按数据看待（与上游「echo rm -rf / 不误报」同一条纪律）。
+// 本清单只增不减地覆盖本仓运维词表；新误报出现时按此追加（判据：token 是参数）。
+//
+// ⚠️ `command` 不在清单里（登记也无效）：上游把它登记为 **Wrapper**（`command
+// reboot` 会真的执行），Wrapper 剥壳先于「参数是数据」判定 ⇒ `command -v reboot`
+// 照样被拦。这是上游语义的有意多报（多问一次 vs 漏掉 `command reboot`），本仓
+// 接受并以等价形态覆盖：`which reboot` / `type reboot` 放行。
+var shutdownInspectors = []string{
+	"last", "lastlog", "uptime", "w", "who",
+	"man", "info", "help", "apropos", "whatis",
+	"which", "whereis", "type",
+	"strings", "file", "readelf", "objdump", "nm", "ldd", "od", "xxd", "hexdump",
+	"rpm", "dpkg",
+	"ausearch", "aureport", // 审计事件检索：-m reboot 是事件类型参数
+
+	"sha256sum", "sha1sum", "md5sum",
+}
+
+// shutdownTable 关机族不可逆判据表（机制=上游 AST，值=本仓策略）。
+//
+// Commands 原样继承上游只读表（本表只读 Destructive；Commands 的作用是声明
+// 「这些命令的参数是数据」），再附加本仓的参数检视器。
+var shutdownTable = buildShutdownTable()
+
+func buildShutdownTable() *bashguard.Table {
+	base := bashguard.DefaultTable()
+	cmds := make(map[string]bashguard.Policy, len(base.Commands)+len(shutdownInspectors))
+	for name, pol := range base.Commands {
+		cmds[name] = pol
+	}
+	for _, name := range shutdownInspectors {
+		if _, ok := cmds[name]; !ok {
+			cmds[name] = bashguard.Policy{ReadOnly: true}
+		}
+	}
+	destr := make(map[string]bashguard.Policy, len(shutdownFamily)+len(shutdownWrappers))
+	for name, pol := range shutdownFamily {
+		destr[name] = pol
+	}
+	for _, name := range shutdownWrappers {
+		if pol, ok := base.Destructive[name]; ok {
+			destr[name] = pol
+		}
+	}
+	return &bashguard.Table{Commands: cmds, Destructive: destr}
+}
+
 // splitShellSegments 按未引用的 | ; & 与换行切分命令段：单双引号内的分隔符不作数
 // ——grep -iE 'sleep|shutdown' 的正则择一管道不是 shell 管道。
 func splitShellSegments(cmd string) []string {
@@ -74,16 +162,40 @@ func splitShellSegments(cmd string) []string {
 	return append(segs, cur.String())
 }
 
-// 段首关机/重启动词（允许 sudo/nohup/env 前缀；init 0/6 与 systemctl 形态独立判定）。
+// 段首关机/重启动词——**仅 Unparsed 兜底面**用（正常路径见 screenShutdown 的 AST 面）。
 var (
 	shutdownVerbRe      = regexp.MustCompile(`^(sudo\s+|nohup\s+|env\s+\S+=\S+\s+)*(shutdown|halt|poweroff|reboot)\b`)
 	shutdownInitRe      = regexp.MustCompile(`^init\s+[06]\b`)
 	shutdownSystemctlRe = regexp.MustCompile(`^systemctl\s+(reboot|halt|poweroff)\b`)
 )
 
-// screenShutdown 关机/重启类动作判定：切段后段首锚定。整串正则会把引号内择一管道
-// 误当段首锚点（见 blacklist 注释，2026-10-08 评测实弹）。
+// screenShutdown 关机/重启类动作判定（批次五百九十：判定面换成 AST，文本面降为兜底）。
+//
+// 为什么换：自造的「拆段 + 段首锚定前缀正则」有一条**断不掉的漏判族**——包装器
+// 一叠就看不见内核：`sudo -u root shutdown`（旗标带值）、`setsid reboot`、
+// `env -i reboot`、`bash -c 'shutdown'`、`su -c "reboot"`、`eval reboot`、
+// `FOO=1 reboot`、`systemctl --no-wall poweroff` 全都能过旧判据。上游
+// bashguard 的 AST 面已把这层「包装不洗白内核」做成了单源（tools#117/#134/#162/
+// #183），段级消费方的统一解包入口就是它——本仓不再自维护词法实现。
+//
+// **两层顺序不可调换**（与 dispatchErrorClass 同款纪律）：
+//  1. AST：`Analyze` 按 shell 语法拆段/剥包装/定位内核，判 shutdownFamily；
+//  2. 文本：仅当 `Unevaluated`（解析失败/超长窗口没扫到）时回落旧的段首锚定——
+//     「判不动」不等于「判净」，硬拒闸在判不动时必须留在保守侧。
 func screenShutdown(step string) bool {
+	d := bashguard.Analyze(step, shutdownTable)
+	if d.Destructive {
+		return true
+	}
+	if d.Unevaluated {
+		return textScreenShutdown(step)
+	}
+	return false
+}
+
+// textScreenShutdown 文本兜底：切段后段首锚定（旧实现，逐字保留）。
+// 整串正则会把引号内择一管道误当段首锚点（见 blacklist 注释，2026-10-08 评测实弹）。
+func textScreenShutdown(step string) bool {
 	for _, seg := range splitShellSegments(step) {
 		s := strings.TrimLeft(seg, " \t")
 		if shutdownVerbRe.MatchString(s) || shutdownInitRe.MatchString(s) || shutdownSystemctlRe.MatchString(s) {

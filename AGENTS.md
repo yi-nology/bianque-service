@@ -1078,6 +1078,32 @@ cd ~/my_project/bq-verify && GOFLAGS=-mod=mod GOPROXY=off CGO_ENABLED=0 \
     k8s-standalone 都是单副本——没有「合计超卖」问题，开着只是每次 spawn 多两次 DB 往返）。
     装配可断言：`runner.SpawnQuotaEnabled()` + `TestWithSpawnQuotaWiring`
     （**「配了」≠「生效了」**：装配期 EnsureLimit 失败会退回进程内闸，只看配置看不出来）。
+- **批 590 内核升级 v0.40.0→v0.41.0 + 关机判定收编 bashguard（2026-11-17）**：
+  - **版本面**：kernel v0.41.0（连带 guardx v0.28.0 / concurrency v0.38.1）。
+    v0.41.0 的新能力 `backend.Job.ExecSpec/JudgeExec`（作业声明 → `sandbox.Spec`，
+    容器硬约束判据：镜像 digest/挂载白名单/控制面 socket/只读 rootfs…）在本仓
+    **无消费面**——`run_program` 唯一后端是进程内 goja（LevelProcess），不跑容器。
+    记录为「无消费面」，**不是**「已收编」。
+  - **真红利在 `tools/bashguard` 的 AST 面**（本仓早已 pin tools v0.15.0，机制一直
+    没接）：`screenShutdown` 原是自造「拆段 + 段首锚定前缀正则」，包装器一叠就
+    看不见内核 ⇒ **八族全漏**：`sudo -u root shutdown`（带值旗）/`setsid reboot`/
+    `env -i reboot`/`bash -c 'shutdown'`/`su -c "reboot"`/`eval reboot`/
+    `FOO=1 reboot`/`systemctl --no-wall poweroff`。现改 `bashguard.Analyze`
+    （AST/引号/包装剥壳单源）+ 本仓策略表；`Unevaluated` 时回落旧文本兜底
+    （「判不动」≠「判净」，与 dispatchErrorClass 同款两层纪律）。
+  - **两条踩坑（勿重复）**：
+    ① **上游 `Destructive` 是「二次确认」语义，不是「硬拒」**：整表收进来会把
+       `rm -rf /tmp/x`、`chmod -R <dir>` 这类合法运维动作直接拒掉 ⇒ 只挑
+       「关机/重启/换内核族 + 在别处执行包装器」条目，**策略值仍宿主定**。
+    ② **未登记命令会走「内核兜底」扫参数**：`last reboot`、`man reboot`、
+       `rpm -qf /sbin/reboot`、`ausearch -m reboot` 会被误判成动作——而
+       `last reboot` 恰是重启事件后的**标准诊断**。修法=登记「参数检视器」
+       （`shutdownInspectors`：token 是参数不是命令）；新误报按同一判据追加。
+       `command -v reboot` 是上游 **Wrapper 语义的有意多报**（`command reboot`
+       真会执行），本仓接受，等价诊断用 `which`/`type`（已放行，用例钉住）。
+  - **未收编（待专项）**：guardx `rbac` 角色能力矩阵（v0.26 起就有）——本仓授权是
+    「团队角色（owner/admin/member）+ viewer 写闸」形态，收编要先定**能力词表**
+    （是设计活，不是升级机械面）；触发=授权面要按能力词细分时。
 - **已勘察但刻意不引的 4 个包（2026-10-18 批次三百四十六起，勿重复调研）**：
   > **⚠️ 计数订正（2026-10-22 实测重数）**：harness 的包数与本仓引用数都变了，
   > 原标题「5 个」与正文「4 个」都已作废——**当前口径**：harness 登记 **29 个**模块

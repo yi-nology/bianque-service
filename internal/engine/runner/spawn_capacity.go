@@ -37,6 +37,10 @@ import (
 	"context"
 	"fmt"
 	"sync/atomic"
+
+	"github.com/yi-nology/goagent-kernel/scheduling"
+
+	"git.enjoye.top/enjoydream/bianque/internal/metrics"
 )
 
 // spawnCapacityDefault 缺省全局并发上限（与 dsh maxActive=8 同款）。
@@ -52,6 +56,16 @@ type spawnCapacityState struct {
 	peak   atomic.Int32
 	// rejected 因容量满被拒的次数（可观测面：拒绝是「明确告知」而非静默丢弃）。
 	rejected atomic.Int64
+}
+
+// decide 背压裁决（kernel scheduling.Policy，批次五百八十五）。
+//
+// 本闸是**单轴**（只有在途，没有等待队列）⇒ MaxQueue 留 0（不设限）；
+// limit<=0（不限档）⇒ MaxInFlight<=0 恒放行（与 Policy 零值语义一致）。
+// 抽成方法是为了让「拒绝原因」可单测：调用方拿到的必须是 in_flight_full
+// 这一档（与 input_queue 的 queue_full 同族、处置不同）。
+func (s *spawnCapacityState) decide(inFlight int) scheduling.Decision {
+	return scheduling.Policy{MaxInFlight: int(s.limit)}.Decide(0, inFlight)
 }
 
 // acquire 申请一个名额。
@@ -82,8 +96,14 @@ func (s *spawnCapacityState) acquire(ctx context.Context) bool {
 	// CAS 循环：读-判-写三步要原子，否则并发下会超卖（两个调用都读到 active=7）。
 	for {
 		cur := s.active.Load()
-		if cur >= limit {
+		// 判定面 = kernel scheduling 的背压裁决（批次五百八十五）：本闸是**单轴**
+		// （只有在途，没有等待队列）⇒ MaxQueue 留 0（不设限），MaxInFlight=limit。
+		// 用 kernel 的 Decision 而不是裸比较，是为了让「拒绝原因」是**机器可判词表**
+		// （in_flight_full，与 input_queue 的 queue_full 同一族）——指标按 reason 分档，
+		// 处置动作不同：容量问题重试无用，拥塞问题退避有用。
+		if d := s.decide(int(cur)); !d.Admit {
 			s.rejected.Add(1)
+			metrics.ObserveAdmissionRejected("spawn", string(d.Reason))
 			return false
 		}
 		if s.active.CompareAndSwap(cur, cur+1) {

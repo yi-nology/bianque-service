@@ -21,6 +21,19 @@ var (
 		Help: "审批单生命周期计数（requested / decided / expired）",
 	}, []string{"type", "status"})
 
+	// admissionRejected 准入/容量拒绝计数（批次五百八十五，kernel scheduling 的
+	// Decision.Reason 驱动）。
+	//
+	// 为什么要有：三处「满了就拒」此前**只有本进程的诊断快照**（spawn 的 Stats()），
+	// Prometheus 面完全看不见——「拒了多少、因为容量还是因为排队」在故障复盘里
+	// 只能靠猜。reason 是 kernel 的**机器可判词表**，两值处置不同：
+	//   in_flight_full —— 容量问题（重试无用，要加容量/收敛在途）；
+	//   queue_full     —— 拥塞问题（退避重试有意义，等本轮消化）。
+	admissionRejected = promauto.With(ekitmetrics.Registry).NewCounterVec(prometheus.CounterOpts{
+		Name: "bianque_admission_rejected_total",
+		Help: "准入拒绝计数（gate=spawn|input_queue，reason=in_flight_full|queue_full；非零=该面在拒活儿，按 reason 定处置）",
+	}, []string{"gate", "reason"})
+
 	// sessionStatusWriteFailed 会话状态迁移写失败计数（from→to），批次五百四十四。
 	//
 	// 为什么必须有：挂起期（waiting_approval）的会话状态迁移写此前**丢弃返回值**——
@@ -470,6 +483,12 @@ func ObserveTermNormalized(source string) {
 // ObserveLLMFailover LLM 主备切换（agentkit/llm.FailoverModel 切换回调驱动）。
 func ObserveLLMFailover(from, to, _ string) {
 	llmFailovers.WithLabelValues(from, to).Inc()
+}
+
+// ObserveAdmissionRejected 准入拒绝（gate=spawn|input_queue；reason 取 kernel
+// scheduling.Decision.Reason 的字面值）。调用点是**拒绝分支**，不是每次判定。
+func ObserveAdmissionRejected(gate, reason string) {
+	admissionRejected.WithLabelValues(gate, reason).Inc()
 }
 
 // ObserveLLMBreakerOpen LLM 主模型熔断打开（llm.OnModelBreakerOpen 钩子驱动）。

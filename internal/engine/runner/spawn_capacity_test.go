@@ -5,6 +5,8 @@ import (
 	"strings"
 	"sync"
 	"testing"
+
+	"github.com/yi-nology/goagent-kernel/scheduling"
 )
 
 // TestSpawnCapacityAdmitsUpToLimit 容量闸：不超过上限的申请全部放行。
@@ -195,5 +197,25 @@ func TestSpawnCapacityReleaseNotNegative(t *testing.T) {
 	s.release()
 	if got := s.Stats().Active; got != 0 {
 		t.Fatalf("active=%d，期望 0（重复 release 不得打成负数）", got)
+	}
+}
+
+// TestSpawnCapacityDecisionVocabulary 判定面收编 kernel scheduling（批次五百八十五）：
+// 触顶的拒绝原因必须是**机器可判**的 in_flight_full（与 input_queue 的 queue_full
+// 同族、处置不同）；不限档（limit<=0）恒放行——Policy 零值语义与旧行为逐字一致。
+func TestSpawnCapacityDecisionVocabulary(t *testing.T) {
+	s := &spawnCapacityState{limit: 2}
+	if d := s.decide(1); !d.Admit {
+		t.Fatalf("在途 1/2 应放行")
+	}
+	d := s.decide(2)
+	if d.Admit {
+		t.Fatal("在途 2/2 应拒")
+	}
+	if d.Reason != scheduling.ReasonInFlightFull {
+		t.Fatalf("拒绝原因必须是 %q，实际 %q", scheduling.ReasonInFlightFull, d.Reason)
+	}
+	if d := (&spawnCapacityState{limit: 0}).decide(9999); !d.Admit {
+		t.Fatal("不限档（limit<=0）应恒放行")
 	}
 }

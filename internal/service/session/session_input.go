@@ -10,8 +10,10 @@ import (
 	"strings"
 
 	ekiterrors "github.com/oekit/pkg/errors"
+	"github.com/yi-nology/goagent-kernel/scheduling"
 
 	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler"
+	"git.enjoye.top/enjoydream/bianque/internal/metrics"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
 	"git.enjoye.top/enjoydream/bianque/internal/service/common"
@@ -19,6 +21,16 @@ import (
 	"github.com/oagentkit/textx/textutil"
 	"github.com/yi-nology/goagent-kernel/eventbus"
 )
+
+// queueAdmission 排队准入裁决（纯函数，批次五百八十五）。
+//
+// 判定面 = kernel scheduling 的背压裁决：排队面是**单轴**（只有等待队列深度，
+// 在途由会话状态本身表达）⇒ MaxInFlight 留 0（不设限）。用 Decision 而不是裸比较，
+// 是为了与 spawn 容量闸共用**同一套拒绝原因词表**（queue_full vs in_flight_full）——
+// 两值的处置动作不同：前者退避重试有意义，后者要加容量/收敛在途。
+func queueAdmission(queued int) scheduling.Decision {
+	return scheduling.Policy{MaxQueue: repo.QueueMaxItems}.Decide(queued, 0)
+}
 
 // InjectInput 多轮注入（P1-1 真队列化）：终态会话重置为 created 续跑新一轮；运行中
 // （created/waiting_approval）准入 bq_session_input 行排队，本轮成功收尾后由 HandleTask
@@ -186,7 +198,8 @@ func (s *SessionSvc) queueClampCheck(ctx context.Context, sessionID string, inco
 	if err != nil {
 		return err
 	}
-	if len(rows) >= repo.QueueMaxItems {
+	if d := queueAdmission(len(rows)); !d.Admit {
+		metrics.ObserveAdmissionRejected("input_queue", string(d.Reason))
 		return ekiterrors.NewBadRequestError(fmt.Sprintf("排队已满（≥%d 条），请等待本轮结束后再补充输入", repo.QueueMaxItems))
 	}
 	total := incoming

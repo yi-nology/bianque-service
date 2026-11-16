@@ -5,6 +5,8 @@ import (
 	"context"
 	"time"
 
+	"github.com/yi-nology/goagent-kernel/scheduling"
+
 	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
 
@@ -61,10 +63,14 @@ func (d *Dispatcher) Loop(ctx context.Context) {
 		}
 		free := 64 // 不限流形态的单拍认领批量
 		if d.slots != nil {
+			// 判定面收编 kernel scheduling（批次五百八十五）：与 spawn 容量闸、
+			// 排队准入闸共用同一套 Decision/Reason。这里**不落拒绝指标**——它不是
+			// 「拒绝一次请求」，而是「本拍不认领」，饱和时每拍都会命中，落指标会把
+			// 信号淹成噪音（在途量看 slots 占用即可）。
+			if dec := (scheduling.Policy{MaxInFlight: cap(d.slots)}).Decide(0, len(d.slots)); !dec.Admit {
+				continue // 在飞已满：本轮不认领，排队会话等下一拍
+			}
 			free = cap(d.slots) - len(d.slots)
-		}
-		if free <= 0 {
-			continue // 在飞已满：本轮不认领，排队会话等下一拍
 		}
 		claimed, err := repo.ClaimPendingSessions(ctx, d.db, d.instanceID, free)
 		if err != nil {

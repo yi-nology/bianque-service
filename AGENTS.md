@@ -1057,6 +1057,21 @@ cd ~/my_project/bq-verify && GOFLAGS=-mod=mod GOPROXY=off CGO_ENABLED=0 \
   ③`sideeffect` 与 `internal/effects` 的保证方向相反（at-most-once vs at-least-once）。
   **复审方法**：判死理由必须写成**可证伪的句子**（「本仓没有 X」「X 与本仓语义相反」），
   复审时逐句找反例；「重复实现」类判据要读**保证强度**，不只读功能名。
+- **批 588 迁移判定（2026-11-16，用户令「可以重构逻辑 进行迁移到 goagent-kernel」）**：
+  - **派发面不迁 `worker.Loop`**：本仓的「任务」= 会话行，**一次认领后立即进 running、
+    终态写有状态 CAS、永不被重新认领** ⇒ kernel 的 lease/fence 要防的那个竞态
+    （租约到期被接管后旧持有者仍写）**在本仓不存在**；等价物是实例心跳
+    （`bq_instance_heartbeat` + recovery 宽限窗），已有。硬迁会引入「租约到期要续期」
+    这个**新**失败面，还要把 `taskboard.Task` 撑成 37 字段会话行。
+  - **迁的是跨副本并发配额**（`scheduling.QuotaStore`）：`runner/spawn_capacity.go`
+    头注自己写着「跨副本是另一层问题，明写不做」——本轮补上：
+    `repo.QuotaStore`（账本 + **凭令牌归还** + 过期租约惰性 sweep）+
+    `generalist.spawn_quota_global`（**缺省关**，不改变既有行为）。账本故障
+    **fail-open**（本地闸仍生效）+ 指标 `bianque_spawn_quota_errors_total` + 日志：
+    拒绝一切 spawn 会把一次 DB 抖动放大成「所有专家派工全挂」。
+  - **判据（可复用）**：判断「该不该迁某机制」看的不是**形状像不像**，而是
+    **「kernel 那个机制要防的竞态/失效在我们这里存不存在」**。形状同构但竞态不存在
+    ⇒ 迁进来只会加失败面（lease/续期/令牌都是新的可坏零件）。
 - **已勘察但刻意不引的 4 个包（2026-10-18 批次三百四十六起，勿重复调研）**：
   > **⚠️ 计数订正（2026-10-22 实测重数）**：harness 的包数与本仓引用数都变了，
   > 原标题「5 个」与正文「4 个」都已作废——**当前口径**：harness 登记 **29 个**模块

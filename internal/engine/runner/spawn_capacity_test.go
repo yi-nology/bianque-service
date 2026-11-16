@@ -14,7 +14,7 @@ func TestSpawnCapacityAdmitsUpToLimit(t *testing.T) {
 	s := &spawnCapacityState{limit: 3}
 	ctx := context.Background()
 	for i := 0; i < 3; i++ {
-		if !s.acquire(ctx) {
+		if _, ok := s.acquire(ctx); !ok {
 			t.Fatalf("第 %d 次申请被拒（上限 3，应全部放行）", i+1)
 		}
 	}
@@ -34,9 +34,9 @@ func TestSpawnCapacityAdmitsUpToLimit(t *testing.T) {
 func TestSpawnCapacityRejectsBeyondLimit(t *testing.T) {
 	s := &spawnCapacityState{limit: 2}
 	ctx := context.Background()
-	s.acquire(ctx)
-	s.acquire(ctx)
-	if s.acquire(ctx) {
+	_, _ = s.acquire(ctx)
+	_, _ = s.acquire(ctx)
+	if _, ok := s.acquire(ctx); ok {
 		t.Fatal("第 3 次申请被放行（上限 2，应拒）")
 	}
 	st := s.Stats()
@@ -52,14 +52,14 @@ func TestSpawnCapacityRejectsBeyondLimit(t *testing.T) {
 func TestSpawnCapacityReleaseFreesSlot(t *testing.T) {
 	s := &spawnCapacityState{limit: 1}
 	ctx := context.Background()
-	if !s.acquire(ctx) {
+	if _, ok := s.acquire(ctx); !ok {
 		t.Fatal("首次申请被拒")
 	}
-	if s.acquire(ctx) {
+	if _, ok := s.acquire(ctx); ok {
 		t.Fatal("满员时申请被放行")
 	}
 	s.release()
-	if !s.acquire(ctx) {
+	if _, ok := s.acquire(ctx); !ok {
 		t.Fatal("归还名额后申请仍被拒（闸未释放）")
 	}
 }
@@ -69,7 +69,7 @@ func TestSpawnCapacityUnlimited(t *testing.T) {
 	s := &spawnCapacityState{limit: 0}
 	ctx := context.Background()
 	for i := 0; i < 20; i++ {
-		if !s.acquire(ctx) {
+		if _, ok := s.acquire(ctx); !ok {
 			t.Fatalf("不限档第 %d 次申请被拒（limit=0 应永不拒）", i+1)
 		}
 	}
@@ -101,7 +101,7 @@ func TestSpawnCapacityConcurrentNoOversell(t *testing.T) {
 		go func() {
 			defer wg.Done()
 			<-start
-			if s.acquire(ctx) {
+			if _, ok := s.acquire(ctx); ok {
 				mu.Lock()
 				admitted++
 				mu.Unlock()
@@ -153,7 +153,7 @@ func TestSpawnCapacityContextCancelledParent(t *testing.T) {
 	s := &spawnCapacityState{limit: 1}
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	if s.acquire(ctx) {
+	if _, ok := s.acquire(ctx); ok {
 		t.Fatal("已取消的 ctx 仍被放行（会给死掉的父任务占名额）")
 	}
 	st := s.Stats()

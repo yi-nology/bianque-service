@@ -138,6 +138,8 @@ func migrateAll(ctx context.Context, db *gorm.DB) error {
 		&model.TicketLink{},
 		&model.BrainBaseline{},
 		&model.OidcFlow{},
+		&model.QuotaLedger{},
+		&model.QuotaLease{},
 	); err != nil {
 		return err
 	}

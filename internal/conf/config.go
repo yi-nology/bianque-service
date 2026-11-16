@@ -523,6 +523,12 @@ type Config struct {
 		// 语义=**准入不排队**：满即拒（报错文本自带成因与处置），不阻塞等待——
 		// 排队会把「容量已满」变成「任务卡住」，用户无从分辨。
 		MaxConcurrentSpawns int `yaml:"max_concurrent_spawns"`
+		// SpawnQuotaGlobal spawn 并发配额是否**跨副本**（批次五百八十八，kernel
+		// scheduling.QuotaStore 收编）：
+		//   false（缺省）= 进程内计数（现状：多副本实际合计上限 = N × max_concurrent_spawns）；
+		//   true        = 走 DB 账本（bq_quota_ledger/bq_quota_lease），多副本合计不超上限。
+		// 依赖 DB；上限 0/负（不限档）时账本自动不启用。**缺省关=不改变既有行为**。
+		SpawnQuotaGlobal bool `yaml:"spawn_quota_global"`
 	} `yaml:"generalist"`
 
 	// PTC 程序化工具编排三预算（批三百零五，设计档 docs/PTC_RUNTIME_DESIGN_20261011.md

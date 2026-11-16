@@ -87,6 +87,30 @@ func buildRunner(reg *agents.Registry, pool *agentkitmcp.Pool, models *llm.Model
 		WithNoWaitGuard(noWaitEmit)                 // 方案 §5.4：路由角色阻塞等待闸（阈值为常量，作用域=agents.IsRoutingSlug）
 }
 
+// withSpawnQuota 装配跨副本 spawn 配额账本（批次五百八十八，kernel scheduling.QuotaStore）。
+//
+// 开关缺省关（generalist.spawn_quota_global）——**不改变既有行为**：关着就是进程内
+// 计数（多副本实际合计上限 = N × max_concurrent_spawns），开着才走 DB 账本。
+// 开启后装配期 EnsureLimit 失败 ⇒ 记 ERROR 并退回进程内闸（**不是**静默：日志留痕），
+// 因为启动期 DB 抖一下就拒绝装配会把整个进程带下去。
+func withSpawnQuota(r *runner.Runner, db *gorm.DB, cfg *conf.Config, log logx.Logger) *runner.Runner {
+	if r == nil || db == nil || cfg == nil || !cfg.Generalist.SpawnQuotaGlobal {
+		return r
+	}
+	limit := runner.EffectiveSpawnLimit(cfg.Generalist.MaxConcurrentSpawns)
+	if limit <= 0 { // 不限档：没有上限可共享，账本无意义
+		return r
+	}
+	store := repo.NewQuotaStore(db)
+	if err := store.EnsureLimit(context.Background(), "spawn", int64(limit)); err != nil {
+		if log != nil {
+			log.Errorf("spawn 跨副本配额账本初始化失败（退回进程内闸）: %v", err)
+		}
+		return r
+	}
+	return r.WithSpawnQuota(store, "spawn", limit)
+}
+
 // spawnCapacityLimit 从配置解析 spawn 全局并发容量上限（批次五百五十）。
 //
 // 口径：conf generalist.max_concurrent_spawns
@@ -1230,7 +1254,7 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 			"attempt": attempt, "error": lastErr.Error(),
 		})
 	}
-	rnr := buildRunner(reg, pool, models, skillLib, nil, cfg, builtinRegistry, builtinURLServers(effectiveMCP), policyGate, auditEmit, todoStore, memoryRecall, noWaitEmit).
+	rnr := withSpawnQuota(buildRunner(reg, pool, models, skillLib, nil, cfg, builtinRegistry, builtinURLServers(effectiveMCP), policyGate, auditEmit, todoStore, memoryRecall, noWaitEmit), db, cfg, log).
 		WithUsageSink(usageSink).                 // 流式用量面（agentrun 专用通道，与 callbacks 面板互斥不双计）
 		WithSpawnSink(spawnSink).                 // spawn 生命周期事件面（批次二百四十一）
 		WithBYO(byoResolver, byoCache, log.Warnf) // 自带端点执行期装配（批次二百五十七）
@@ -1462,7 +1486,7 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 	var inventoryRef *service.InventorySvc
 	experts.SetRebuild(func(next *agents.Snapshot) error {
 		ngrd := dispatch.NewGuard(mergeReg(next.Reg), cfg.Scheduler.MaxDepth)
-		nrnr := buildRunner(next.Reg, mcpState.pool.Load(), models, next.Skills, next.SkillsOverride, cfg, builtinRegistry, builtinURLServers(mcpState.effView()), policyGate, auditEmit, todoStore, memoryRecall, noWaitEmit).WithUsageSink(usageSink).WithSpawnSink(spawnSink).WithBYO(byoResolver, byoCache, log.Warnf)
+		nrnr := withSpawnQuota(buildRunner(next.Reg, mcpState.pool.Load(), models, next.Skills, next.SkillsOverride, cfg, builtinRegistry, builtinURLServers(mcpState.effView()), policyGate, auditEmit, todoStore, memoryRecall, noWaitEmit), db, cfg, log).WithUsageSink(usageSink).WithSpawnSink(spawnSink).WithBYO(byoResolver, byoCache, log.Warnf)
 		nintent, err := buildIntentRouter(rootCtx, models, mergeTable(next.Table), next.Plug, cfg, log)
 		if err != nil {
 			return err
@@ -1938,6 +1962,12 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 	// 只打点不写日志——半开探测每次冷却期满都会往返一次，日志面会被淹掉；
 	// 「half-open→closed」正是 opens 指标看不到的那一半（恢复信号）。
 	llm.OnModelBreakerTransition = metrics.ObserveLLMBreakerTransition
+	// spawn 跨副本配额账本交互失败（批次五百八十八）：reserve 失败走 fail-open
+	// （本次放行，本地闸仍生效），release 失败靠租约 TTL sweep 回收——两者都打日志，
+	// 因为「全局配额悄悄退回 N×limit」在指标上看不出来（除新加的 counter）。
+	runner.OnSpawnQuotaError = func(err error) {
+		log.Errorf("spawn 跨副本配额账本交互失败（本地闸仍生效）: %v", err)
+	}
 	// LLM 限流重试耗尽（2026-10-22 生产实弹补）：耗尽 = 失败**定型**。
 	// 此前这条面在事件/指标/告警三处都看不见 ⇒ 生产上「LLM 凭证失效 ⇒ 每个域降级 ⇒
 	// 会话仍 succeeded」整场故障静默了约 10 小时（llm_calls 一次都没成功、单一模型

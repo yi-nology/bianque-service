@@ -27,16 +27,22 @@
 //	① **进程内计数而非跨副本计数**：本仓 spawn 子任务跑在**同一个 Runner 实例**内
 //	   （dispatch_explore/dispatch_agent 都经 r.runSpawned → r.Run），而 Runner 是
 //	   组合根装配的**单例**（run.go:73 / 1444 每次 buildRunner 造一个但全局复用）⇒
-//	   进程内计数器即可覆盖真实并发面。跨副本（水平扩展）的全局配额是**另一层**问题
-//	   （需要 DB 计数或分布式租约），不在本批范围——**明写不做**，不假装做了。
+//	   进程内计数器即可覆盖单副本的真实并发面。
+//	   **跨副本那一层已补（批次五百八十八）**：装配了 kernel `scheduling.QuotaStore`
+//	   账本时（conf generalist.spawn_quota_global），`acquire` 在本地闸之后再做一次
+//	   全局预占——多副本合计不超过上限（此前是 N × limit）。未装配 = 纯进程内语义，
+//	   零行为变化。账本故障走 **fail-open**（本地闸仍生效）+ 指标/日志留痕：拒绝一切
+//	   spawn 会把一次 DB 抖动放大成「所有专家派工全挂」。
 //	② **默认开启且有缺省上限**：缺省值取 dsh 同款 8。缺省开启的理由=「无界并发」是
 //	   缺陷面而非特性；缺省值可由配置覆盖（0=不限，兼容旧行为）。
 package runner
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sync/atomic"
+	"time"
 
 	"github.com/yi-nology/goagent-kernel/scheduling"
 
@@ -56,6 +62,34 @@ type spawnCapacityState struct {
 	peak   atomic.Int32
 	// rejected 因容量满被拒的次数（可观测面：拒绝是「明确告知」而非静默丢弃）。
 	rejected atomic.Int64
+	// quota 跨副本配额账本（批次五百八十八，kernel scheduling.QuotaStore）。
+	// nil = 未装配 ⇒ 纯进程内语义（单副本，旧行为）。
+	quota scheduling.QuotaStore
+	// quotaResource 账本资源键（宿主词表）。
+	quotaResource string
+	// quotaFails 配额账本交互失败次数（存储故障时 fail-open，但必须留痕——
+	// 静默降级等于「以为全局配额在管、其实只剩本地闸」）。
+	quotaFails atomic.Int64
+}
+
+// OnSpawnQuotaError spawn 配额账本交互失败观测钩子（main 装配到日志+metrics；nil=静默）。
+//
+// 触发面两类：Reserve 存储故障（fail-open：本次放行，本地闸仍生效）、Release 归还失败
+// （租约泄漏，靠 TTL sweep 回收）。两者都**必须可见**——配额面静默失效的形态是
+// 「跨副本上限悄悄退回 N×limit」，从面板上完全看不出来。
+var OnSpawnQuotaError func(err error)
+
+// EffectiveSpawnLimit 配置口径归一（与 spawnCapacityState 的构造口径单源）：
+// 0 = 缺省 8；负 = 不限（归 0）；>0 = 硬上限。
+func EffectiveSpawnLimit(v int) int {
+	switch {
+	case v < 0:
+		return 0
+	case v == 0:
+		return spawnCapacityDefault
+	default:
+		return v
+	}
 }
 
 // decide 背压裁决（kernel scheduling.Policy，批次五百八十五）。
@@ -68,7 +102,7 @@ func (s *spawnCapacityState) decide(inFlight int) scheduling.Decision {
 	return scheduling.Policy{MaxInFlight: int(s.limit)}.Decide(0, inFlight)
 }
 
-// acquire 申请一个名额。
+// acquire 申请一个名额，返回**必须调用一次**的 release（defer 用）。
 //
 // ⭐ **准入不排队**（dsh 同款）：容量满时**立即返回 false**，不阻塞等待——
 //
@@ -76,14 +110,18 @@ func (s *spawnCapacityState) decide(inFlight int) scheduling.Decision {
 //	成因（「等一下再试」是可行动的，沉默的等待不是）。
 //	ctx 只用于让调用方在**已取消**时立刻放弃（避免给已死掉的父任务占名额）；
 //	满员判定**不看** ctx（等容量不是本闸的语义）。
-func (s *spawnCapacityState) acquire(ctx context.Context) bool {
+//
+// 两段式（批次五百八十八）：①本地闸（进程内 CAS，保证单副本内不超卖）；
+// ②跨副本配额（装配了 QuotaStore 时 Reserve 一个全局额度；nil=未装配，跳过）。
+// 顺序固定：先本地后全局——本地拒掉的请求不需要碰 DB（DB 只在真正要放行时才写）。
+func (s *spawnCapacityState) acquire(ctx context.Context) (func(), bool) {
 	if s == nil {
-		return true
+		return func() {}, true
 	}
 	if ctx != nil {
 		select {
 		case <-ctx.Done():
-			return false
+			return nil, false
 		default:
 		}
 	}
@@ -91,7 +129,7 @@ func (s *spawnCapacityState) acquire(ctx context.Context) bool {
 	if limit <= 0 {
 		// 不限档：仍计数（诊断面要看得见峰值），但不拦。
 		s.incActive()
-		return true
+		return s.reserveGlobal(ctx)
 	}
 	// CAS 循环：读-判-写三步要原子，否则并发下会超卖（两个调用都读到 active=7）。
 	for {
@@ -104,14 +142,64 @@ func (s *spawnCapacityState) acquire(ctx context.Context) bool {
 		if d := s.decide(int(cur)); !d.Admit {
 			s.rejected.Add(1)
 			metrics.ObserveAdmissionRejected("spawn", string(d.Reason))
-			return false
+			return nil, false
 		}
 		if s.active.CompareAndSwap(cur, cur+1) {
 			s.notePeak(cur + 1)
-			return true
+			return s.reserveGlobal(ctx)
 		}
 	}
 }
+
+// reserveGlobal 本地名额已占后的跨副本预占（批次五百八十八）。
+//
+// 未装配账本 ⇒ 原样返回本地 release（零行为变化）。
+//
+// 失败分两类，处置**刻意不同**：
+//   - 额度不足（ErrQuotaExhausted）：跨副本真满了 ⇒ 回滚本地名额并拒绝，原因仍是
+//     in_flight_full（容量问题，重试无用）——与本地满员的语义一致。
+//   - 存储故障：**fail-open**（本次放行，本地闸仍生效）+ 留痕。口径理由：账本不可用时
+//     拒绝一切 spawn 会把一次 DB 抖动放大成「所有专家派工全挂」；本地闸仍保证单副本
+//     不超卖，退化的只是「跨副本合计」这一层。留痕（hook + 计数）保证它不被当成正常。
+func (s *spawnCapacityState) reserveGlobal(_ context.Context) (func(), bool) {
+	if s.quota == nil {
+		return s.release, true
+	}
+	// 账本用独立 ctx：预占不该被父任务取消打断（取消会导致「占了又退」的抖动），
+	// 且失败要能记账；超时兜底防 DB 挂死拖住派工。
+	rctx, cancel := context.WithTimeout(context.Background(), spawnQuotaTimeout)
+	defer cancel()
+	lease, err := s.quota.Reserve(rctx, s.quotaResource, 1)
+	if err != nil {
+		if errors.Is(err, scheduling.ErrQuotaExhausted) {
+			s.decActive()
+			s.rejected.Add(1)
+			metrics.ObserveAdmissionRejected("spawn", string(scheduling.ReasonInFlightFull))
+			return nil, false
+		}
+		s.quotaFails.Add(1)
+		metrics.ObserveSpawnQuotaError("reserve")
+		if OnSpawnQuotaError != nil {
+			OnSpawnQuotaError(err)
+		}
+		return s.release, true // fail-open：本地闸仍生效
+	}
+	return func() {
+		s.decActive()
+		cctx, ccancel := context.WithTimeout(context.Background(), spawnQuotaTimeout)
+		defer ccancel()
+		if rerr := s.quota.Release(cctx, lease); rerr != nil {
+			s.quotaFails.Add(1)
+			metrics.ObserveSpawnQuotaError("release")
+			if OnSpawnQuotaError != nil {
+				OnSpawnQuotaError(rerr)
+			}
+		}
+	}, true
+}
+
+// spawnQuotaTimeout 配额账本单次交互超时（预占/归还都要快，DB 挂死不能拖住派工）。
+const spawnQuotaTimeout = 3 * time.Second
 
 // release 归还名额（defer 调用；不限档也要减，否则计数漂移）。
 func (s *spawnCapacityState) release() {
@@ -162,10 +250,11 @@ func (s *spawnCapacityState) notePeak(v int32) {
 
 // SpawnCapacityStats 容量面快照（诊断/可观测用）。
 type SpawnCapacityStats struct {
-	Limit    int   // 上限（<=0=不限）
-	Active   int32 // 当前在跑
-	Peak     int32 // 历史峰值
-	Rejected int64 // 因满员被拒次数
+	Limit      int   // 上限（<=0=不限）
+	Active     int32 // 当前在跑
+	Peak       int32 // 历史峰值
+	Rejected   int64 // 因满员被拒次数
+	QuotaFails int64 // 跨副本账本交互失败次数（fail-open 留痕；非零=全局配额面在退化）
 }
 
 // Stats 取容量面快照。
@@ -174,10 +263,11 @@ func (s *spawnCapacityState) Stats() SpawnCapacityStats {
 		return SpawnCapacityStats{}
 	}
 	return SpawnCapacityStats{
-		Limit:    int(s.limit),
-		Active:   s.active.Load(),
-		Peak:     s.peak.Load(),
-		Rejected: s.rejected.Load(),
+		Limit:      int(s.limit),
+		Active:     s.active.Load(),
+		Peak:       s.peak.Load(),
+		Rejected:   s.rejected.Load(),
+		QuotaFails: s.quotaFails.Load(),
 	}
 }
 
@@ -191,6 +281,21 @@ func (r *Runner) WithSpawnCapacity(limit int) *Runner {
 		limit = 0
 	}
 	r.spawnCapacity = &spawnCapacityState{limit: int32(limit)}
+	return r
+}
+
+// WithSpawnQuota 注入跨副本配额账本（批次五百八十八，kernel scheduling.QuotaStore）。
+//
+// resource 由装配面给定（本期 "spawn"）；limit 口径与本地闸一致
+// （EffectiveSpawnLimit 归一后的正整数；<=0 表示不限 ⇒ 不启用账本）。
+// 必须在 WithSpawnCapacity 之后调用（它构造状态对象）。
+func (r *Runner) WithSpawnQuota(store scheduling.QuotaStore, resource string, limit int) *Runner {
+	if store == nil || limit <= 0 {
+		return r
+	}
+	st := r.spawnCapacityState()
+	st.quota = store
+	st.quotaResource = resource
 	return r
 }
 

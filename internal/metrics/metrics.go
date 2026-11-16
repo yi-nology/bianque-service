@@ -34,6 +34,13 @@ var (
 		Help: "准入拒绝计数（gate=spawn|input_queue，reason=in_flight_full|queue_full；非零=该面在拒活儿，按 reason 定处置）",
 	}, []string{"gate", "reason"})
 
+	// spawnQuotaErrors spawn 跨副本配额账本交互失败（批次五百八十八，kernel
+	// scheduling.QuotaStore）。非零 = 全局配额面在退化（fail-open / 租约泄漏）。
+	spawnQuotaErrors = promauto.With(ekitmetrics.Registry).NewCounterVec(prometheus.CounterOpts{
+		Name: "bianque_spawn_quota_errors_total",
+		Help: "spawn 跨副本配额账本交互失败（op=reserve|release；非零=全局配额在退化，reserve 失败已 fail-open 放行）",
+	}, []string{"op"})
+
 	// sessionStatusWriteFailed 会话状态迁移写失败计数（from→to），批次五百四十四。
 	//
 	// 为什么必须有：挂起期（waiting_approval）的会话状态迁移写此前**丢弃返回值**——
@@ -489,6 +496,15 @@ func ObserveLLMFailover(from, to, _ string) {
 // scheduling.Decision.Reason 的字面值）。调用点是**拒绝分支**，不是每次判定。
 func ObserveAdmissionRejected(gate, reason string) {
 	admissionRejected.WithLabelValues(gate, reason).Inc()
+}
+
+// ObserveSpawnQuotaError spawn 跨副本配额账本交互失败（op=reserve|release）。
+//
+// 非零 = 全局配额面在退化（reserve 失败走 fail-open：本次放行但只剩本地闸；
+// release 失败=租约泄漏，靠 TTL sweep 回收）。静默降级的形态是「跨副本上限悄悄
+// 退回 N×limit」，从其它指标上完全看不出来——所以这条必须有。
+func ObserveSpawnQuotaError(op string) {
+	spawnQuotaErrors.WithLabelValues(op).Inc()
 }
 
 // ObserveLLMBreakerOpen LLM 主模型熔断打开（llm.OnModelBreakerOpen 钩子驱动）。

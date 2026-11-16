@@ -20,7 +20,7 @@ func TestDispatchAgentRespectsSpawnCapacity(t *testing.T) {
 	r := testRunner(t, llm.NewMockChatModel())
 	// 上限 1，且**先占满**唯一名额 ⇒ 本次单派必被拒。
 	r.spawnCapacity = &spawnCapacityState{limit: 1}
-	if !r.spawnCapacity.acquire(context.Background()) {
+	if _, ok := r.spawnCapacity.acquire(context.Background()); !ok {
 		t.Fatal("预占名额失败（夹具问题）")
 	}
 	_, err := r.DispatchAgent(spawnCtx(1), "sess-1009-spawn", "platform/generalist", "localhost", "",

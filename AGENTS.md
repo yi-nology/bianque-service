@@ -1072,6 +1072,12 @@ cd ~/my_project/bq-verify && GOFLAGS=-mod=mod GOPROXY=off CGO_ENABLED=0 \
   - **判据（可复用）**：判断「该不该迁某机制」看的不是**形状像不像**，而是
     **「kernel 那个机制要防的竞态/失效在我们这里存不存在」**。形状同构但竞态不存在
     ⇒ 迁进来只会加失败面（lease/续期/令牌都是新的可坏零件）。
+  - **已启用（批 589）**：`etc/config-cluster.yaml` / `config-cluster-a` / `config-cluster-b`
+    三份**入库**的多副本配置已置 `generalist.spawn_quota_global: true`；`config-cluster-x7/y7`
+    是 gitignore 的**环境私有**配置，同样已置。**单机配置刻意不开**（local/real/
+    k8s-standalone 都是单副本——没有「合计超卖」问题，开着只是每次 spawn 多两次 DB 往返）。
+    装配可断言：`runner.SpawnQuotaEnabled()` + `TestWithSpawnQuotaWiring`
+    （**「配了」≠「生效了」**：装配期 EnsureLimit 失败会退回进程内闸，只看配置看不出来）。
 - **已勘察但刻意不引的 4 个包（2026-10-18 批次三百四十六起，勿重复调研）**：
   > **⚠️ 计数订正（2026-10-22 实测重数）**：harness 的包数与本仓引用数都变了，
   > 原标题「5 个」与正文「4 个」都已作废——**当前口径**：harness 登记 **29 个**模块

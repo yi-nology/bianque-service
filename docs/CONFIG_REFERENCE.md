@@ -6,7 +6,7 @@
 > 生成器：`internal/tooling/configref`（AST 读取声明处注释，故说明与代码同源）。
 > 未在此列出的键**会被拒载**（顶层配置严格模式：未知键启动即失败）。
 
-共 237 个配置键。
+共 238 个配置键。
 
 ## access_log
 
@@ -185,6 +185,7 @@
 | `generalist.iterative_explore` | `bool` |  |
 | `generalist.max_concurrent_spawns` | `int` | MaxConcurrentSpawns 全局 spawn 并发容量上限（批次五百五十）：跨会话合计 在跑的子任务数硬上限（dispatch_explore 每次调用起 3 路并行 + dispatch_agent 单派 1 路，无此闸则总量随会话数**无界**——每个子任务是完整 LLM 会话， 无界并发直接放大成无界模型并发与配额消耗）。 0=缺省 8（与 dsh maxActiveSubagents 同款）；负值=不限（兼容旧行为，慎用）。 语义=**准入不排队**：满即拒（报错文本自带成因与处置），不阻塞等待—— 排队会把「容量已满」变成「任务卡住」，用户无从分辨。 |
 | `generalist.max_explore_rounds` | `int` |  |
+| `generalist.spawn_quota_global` | `bool` | SpawnQuotaGlobal spawn 并发配额是否**跨副本**（批次五百八十八，kernel scheduling.QuotaStore 收编）： false（缺省）= 进程内计数（现状：多副本实际合计上限 = N × max_concurrent_spawns）； true        = 走 DB 账本（bq_quota_ledger/bq_quota_lease），多副本合计不超上限。 依赖 DB；上限 0/负（不限档）时账本自动不启用。**缺省关=不改变既有行为**。 |
 
 ## identity_guard
 

@@ -299,6 +299,15 @@ func (r *Runner) WithSpawnQuota(store scheduling.QuotaStore, resource string, li
 	return r
 }
 
+// SpawnQuotaEnabled 跨副本配额账本是否已装配（诊断面/装配自检用）。
+//
+// 存在的理由：`spawn_quota_global: true` 但装配期 EnsureLimit 失败会**退回进程内闸**
+// （见 run.go 的 withSpawnQuota）——那种情况下配置看起来开着、实际没开。用一个可断言
+// 的读面把「配了」与「生效了」分开，装配测试才能钉住它。
+func (r *Runner) SpawnQuotaEnabled() bool {
+	return r.spawnCapacityState().quota != nil
+}
+
 // spawnCapacityState 实体的缺省装配（NewRunner 走这里；未显式注入时给 8）。
 func (r *Runner) spawnCapacityState() *spawnCapacityState {
 	if r.spawnCapacity == nil {

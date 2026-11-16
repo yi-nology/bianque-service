@@ -140,7 +140,6 @@ struct ChainDefGetView {
 struct ChainVarKeysView {
     1: map<string,list<string>> node_keys (api.json="node_keys") // 节点类型 → 可引用的产出键
     2: list<string> sys_vars   (api.json="sys_vars")   // 系统变量键（sys.*）
-    3: list<string> legacy_vars (api.json="legacy_vars") // v2 兼容占位键
 }
 
 struct ChainAlertRouteView {

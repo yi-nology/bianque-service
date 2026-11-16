@@ -154,18 +154,12 @@ var GraphSysVars = []string{
 	"sys.now",
 }
 
-// GraphLegacyVars v2 兼容占位（单段名、不带节点作用域；语义=「最近一份报告」，
-// 随执行顺序漂，是历史包袱；图模型推荐 {{nX.output.*}}）。
-var GraphLegacyVars = []string{"input", "host", "summary", "followups"}
-
 // GraphVarKeysView 变量键表的对外视图（API 载荷形态）。
 type GraphVarKeysView struct {
 	// NodeKeys 节点类型 → 可引用的产出键。
 	NodeKeys map[string][]string `json:"node_keys"`
 	// SysVars 系统变量键。
 	SysVars []string `json:"sys_vars"`
-	// LegacyVars v2 兼容占位键。
-	LegacyVars []string `json:"legacy_vars"`
 }
 
 // NewGraphVarKeysView 组装对外视图（**导出即导出这份表**，不另写一份）。
@@ -178,9 +172,7 @@ func NewGraphVarKeysView() GraphVarKeysView {
 	}
 	sys := make([]string, len(GraphSysVars))
 	copy(sys, GraphSysVars)
-	legacy := make([]string, len(GraphLegacyVars))
-	copy(legacy, GraphLegacyVars)
-	return GraphVarKeysView{NodeKeys: nodeKeys, SysVars: sys, LegacyVars: legacy}
+	return GraphVarKeysView{NodeKeys: nodeKeys, SysVars: sys}
 }
 
 // ── 节点类型 ──
@@ -972,22 +964,6 @@ func graphCycleNodes(g *GraphDef) []string {
 	return cyc
 }
 
-// graphLegacyVars 兼容占位与遗留判定域（v2 语义）：单段名，不带节点作用域。
-//
-//   - 模板占位：{{input}}/{{host}} 取会话面；{{summary}}/{{followups}} 取「最近一份
-//     产出报告」——语义随执行顺序漂移是它们的历史包袱，图模型推荐改用
-//     {{nX.output.summary}}。
-//   - 判定域：confidence/has_exec_advice/keyword 是 v2 的三个固定判定对象
-//     （恒为「最近一份报告」）——图模型把它们当 sugar 保留（不与变量路径混淆：
-//     变量路径必含点）。
-//
-// 这两族都**不是节点 id**——判定域校验里必须先排除它们，否则「confidence」会被
-// 当成「引用了不存在的节点 confidence」。
-var graphLegacyVars = map[string]bool{
-	"input": true, "host": true, "summary": true, "followups": true,
-	"confidence": true, "has_exec_advice": true, "keyword": true,
-}
-
 // validateGraphVarRefs 变量引用可解析性校验。
 //
 // 规则：引用的首段若是节点 id，则该节点必须存在，且必须是**引用者的上游**
@@ -1001,7 +977,7 @@ func validateGraphVarRefs(g *GraphDef, byID map[string]GraphNode) []string {
 		at := fmt.Sprintf("nodes[%d](%s)", i, n.ID)
 		for _, ref := range graphNodeVarRefs(n) {
 			head := ref.Path[0]
-			if head == "" || head == "sys" || graphLegacyVars[head] {
+			if head == "" || head == "sys" {
 				continue
 			}
 			if _, ok := byID[head]; !ok {
@@ -1020,8 +996,11 @@ func validateGraphVarRefs(g *GraphDef, byID map[string]GraphNode) []string {
 			if c.When == nil || c.When.Field == "" {
 				continue
 			}
+			if !strings.Contains(c.When.Field, ".") {
+				continue // 短名判定域已退役；ValidateGraphWhen 已报「必须引用变量路径」
+			}
 			head, _, _ := strings.Cut(c.When.Field, ".")
-			if head == "" || head == "sys" || graphLegacyVars[head] {
+			if head == "" || head == "sys" {
 				continue
 			}
 			if _, ok := byID[head]; !ok {
@@ -1088,21 +1067,16 @@ func graphAncestors(g *GraphDef, byID map[string]GraphNode) map[string]map[strin
 
 // ValidateGraphWhen 图模型条件判定域合法性。
 //
-// 与 v2 的 ValidateChainWhen 的差别：v2 的判定域是**固定三域**（confidence /
-// has_exec_advice / keyword），对象恒为「最近一份产出报告」；图模型的判定对象是
-// **变量池里的任意上游节点产出**（`n1.output.confidence` 这类路径），故：
-//
-//   - field 含 "." ⇒ 变量路径：op 走通用词表（eq/ne/in/contains）；
-//   - field 不含 "." ⇒ v2 短名 sugar（按「最近一份报告」判定）：op 仍走受限词表。
-//
-// 两条路的分界放在**是否含点**上——不引入第三套写法，也不让 v2 的受限 op
-// 词表悄悄放宽（那会让「confidence 只支持 eq/ne/in」这条既有约束失效）。
+// 图模型的判定对象是**变量池里的任意上游节点产出**（`n1.output.confidence` 这类路径）：
+// field 必须含 "."（变量路径），op 走通用词表（eq/ne/in/contains）。v2 的三个固定短名
+// （confidence/has_exec_advice/keyword）已随 v2 兼容面退役——短名会与节点 id 混淆，
+// 且「最近一份报告」的语义随执行顺序漂，不属于图模型。
 func ValidateGraphWhen(w ChainWhen) string {
 	if w.Field == "" {
 		return "判定域缺 field"
 	}
 	if !strings.Contains(w.Field, ".") {
-		return ValidateChainWhen(w)
+		return fmt.Sprintf("判定域 %q 必须引用变量路径（如 n1.output.confidence；v2 短名已退役）", w.Field)
 	}
 	switch w.Op {
 	case "eq", "ne", "in", "contains":

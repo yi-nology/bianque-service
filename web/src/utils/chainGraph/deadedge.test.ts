@@ -53,7 +53,7 @@ describe('validateGraph：死边族（Go 侧 validateGraphDeadEdges 镜像）', 
     const probs = validateGraph(
       [
         cond('n1', [
-          { id: 'low', when: { field: 'confidence', op: 'eq', value: 'low' } },
+          { id: 'low', when: { field: 'sys.input', op: 'eq', value: 'low' } },
           { id: 'default' },
         ]),
         node('n2', 'agent'),
@@ -69,7 +69,7 @@ describe('validateGraph：死边族（Go 侧 validateGraphDeadEdges 镜像）', 
     const probs = validateGraph(
       [
         cond('n1', [
-          { id: 'low', when: { field: 'confidence', op: 'eq', value: 'low' } },
+          { id: 'low', when: { field: 'sys.input', op: 'eq', value: 'low' } },
           { id: 'default' },
         ]),
         node('n2', 'agent'),
@@ -96,7 +96,7 @@ describe('validateGraph：死边族（Go 侧 validateGraphDeadEdges 镜像）', 
     const probs = validateGraph(
       [
         cond('n1', [
-          { id: 'low', when: { field: 'confidence', op: 'eq', value: 'low' } },
+          { id: 'low', when: { field: 'sys.input', op: 'eq', value: 'low' } },
           { id: 'default' },
         ]),
         node('n2', 'agent'),
@@ -124,7 +124,7 @@ describe('validateGraph：死边族（Go 侧 validateGraphDeadEdges 镜像）', 
       [
         node('n1', 'agent'),
         cond('n2', [
-          { id: 'low', when: { field: 'confidence', op: 'eq', value: 'low' } },
+          { id: 'low', when: { field: 'sys.input', op: 'eq', value: 'low' } },
           { id: 'default' },
         ]),
         node('n3', 'agent'),
@@ -151,7 +151,7 @@ describe('validateGraph：死边族（Go 侧 validateGraphDeadEdges 镜像）', 
       [
         node('n1', 'agent', { on_error: 'fail-branch' }),
         cond('n2', [
-          { id: 'low', when: { field: 'confidence', op: 'eq', value: 'low' } },
+          { id: 'low', when: { field: 'sys.input', op: 'eq', value: 'low' } },
           { id: 'default' },
         ]),
         node('n3', 'agent'),

@@ -12,7 +12,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"strings"
 	"time"
 
 	ekitretry "github.com/oekit/concurrency/retry"
@@ -26,8 +25,8 @@ const DefaultKeyEnv = "BQ_CREDENTIAL_KEY"
 //
 // 信封加密内核 = oekit/pkg/secretx（批次五百七十九）：Seal 产出 **带版本前缀**的
 // `v1:<base64(nonce‖ct‖tag)>`（主密钥轮换识别位），AAD 仍绑定 `typ+"\n"+name`
-// （防换名/换类型粘贴密文）。旧存量密文是**无前缀的同构载荷**（base64(nonce‖ct)）
-// ——Open 遇无前缀时补 `v1:` 前缀解封，零迁移、不自留 AES 实现。
+// （防换名/换类型粘贴密文）。旧存量无前缀密文由启动期一次性迁移（批次 593），
+// 之后 Open 只认 v1 信封。
 type MasterKey struct {
 	b   []byte
 	box *secretx.Box
@@ -140,19 +139,16 @@ func (k *MasterKey) Seal(name, typ string, plaintext []byte) (string, error) {
 
 // Open 解封；AAD 不符（换名/换类型/错钥）返回错误。
 //
-// 存量兼容：旧密文是**无版本前缀**的同构载荷（base64(nonce‖ct)）——secretx 对
-// 无前缀输入报 ErrUnsupportedVersion，此时补 `v1:` 再解（载荷形态与 v1 逐字节
-// 相同，故不需要保留任何本地 AES 代码）。
+// 只接受**带版本前缀**的信封（`v1:`）。旧无前缀密文由启动期
+// Store.MigrateLegacyCiphertexts 一次性迁移为 v1 信封——运行期不再保留兼容分支。
 func (k *MasterKey) Open(name, typ, enc string) ([]byte, error) {
-	aad := aadOf(name, typ)
-	pt, err := k.box.OpenWithAAD(enc, aad)
-	if err == nil {
-		return pt, nil
-	}
-	if errors.Is(err, secretx.ErrUnsupportedVersion) && !strings.Contains(enc, ":") {
-		return k.box.OpenWithAAD(secretx.VersionV1+":"+enc, aad)
-	}
-	return nil, err
+	return k.box.OpenWithAAD(enc, aadOf(name, typ))
+}
+
+// openLegacy 仅迁移路径使用：旧密文无版本前缀，补 `v1:` 再解（载荷同构）。
+// 运行期读路径不得调用——迁移完成后旧格式应不存在。
+func (k *MasterKey) openLegacy(name, typ, enc string) ([]byte, error) {
+	return k.box.OpenWithAAD(secretx.VersionV1+":"+enc, aadOf(name, typ))
 }
 
 // Fingerprint 掩码指纹（mask: fingerprint 模式）：SHA256 前 12 hex。

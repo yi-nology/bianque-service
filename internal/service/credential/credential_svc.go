@@ -703,6 +703,10 @@ func (s *CredentialSvc) runHTTPTest(ctx context.Context, row *model.Credential, 
 		req.Header.Set(k, credentials.Interpolate(v, row.Name, fields, ""))
 	}
 	transport := http.DefaultTransport.(*http.Transport).Clone()
+	// 出站守卫必须挂在**拨号层**：Proxy 非 nil 时拨号只见代理地址，守卫判据全落在
+	// 代理上、真实目标一道判据都不过 ⇒ netguard 拒绝挂载（MustClient panic）。
+	// 探针面按「守卫直连」设计（egress 明确要求去掉环境代理）⇒ 显式置 nil。
+	transport.Proxy = nil
 	if h.InsecureSkip {
 		transport.TLSClientConfig = &tls.Config{InsecureSkipVerify: true} //nolint:gosec // 自签证书的本地集成场景显式声明
 	}

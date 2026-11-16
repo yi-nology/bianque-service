@@ -520,20 +520,6 @@ function goQuote(s: string): string {
   return `"${s.replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/\n/g, '\\n').replace(/\t/g, '\\t')}"`;
 }
 
-// 兼容占位与遗留判定域（Go graphLegacyVars）：单段名不带节点作用域，语义按 v2 遗留
-// 规则解析。模板占位 = input/host/summary/followups；v2 三个固定判定域 =
-// confidence/has_exec_advice/keyword（图模型当 sugar 保留，与变量路径不混淆——
-// 变量路径必含点）。这两族都**不是节点 id**，判定域校验必须先排除它们。
-const GRAPH_LEGACY_VARS = new Set([
-  'input',
-  'host',
-  'summary',
-  'followups',
-  'confidence',
-  'has_exec_advice',
-  'keyword',
-]);
-
 // 模板变量引用（Go varRefRe / ParseVarRefs）：{{ 路径 }}，路径段点分隔。
 const VAR_REF_RE = /\{\{([^{}]+)\}\}/g;
 
@@ -696,10 +682,11 @@ function graphReachable(edges: GraphEdgeVM[], roots: string[]): Set<string> {
 }
 
 // 图模型条件判定域合法性（Go ValidateGraphWhen）：
-// field 含 "." ⇒ 变量路径（op 走通用词表）；不含 "." ⇒ v2 短名 sugar（受限词表）。
+// field 必须含 "."（变量路径，op 走通用词表）；v2 短名已退役。
 export function validateGraphWhen(w: GraphWhenVM): string {
   if (!w.field) return '判定域缺 field';
-  if (!w.field.includes('.')) return validateChainWhen(w);
+  if (!w.field.includes('.'))
+    return `判定域 ${goQuote(w.field)} 必须引用变量路径（如 n1.output.confidence；v2 短名已退役）`;
   switch (w.op) {
     case 'eq':
     case 'ne':
@@ -895,7 +882,7 @@ function validateGraphVarRefs(
     const at = `nodes[${i}](${n.id})`;
     for (const ref of graphNodeVarRefs(n)) {
       const head = ref.path[0];
-      if (!head || head === 'sys' || GRAPH_LEGACY_VARS.has(head)) continue;
+      if (!head || head === 'sys') continue;
       if (!byID.has(head)) {
         probs.push(`${at}: 变量 {{${ref.raw}}} 引用了不存在的节点 ${goQuote(head)}`);
         continue;
@@ -911,8 +898,9 @@ function validateGraphVarRefs(
     }
     for (const c of n.cases ?? []) {
       if (!c.when?.field) continue;
+      if (!c.when.field.includes('.')) continue; // 短名已退役；validateGraphWhen 已报
       const head = c.when.field.split('.')[0];
-      if (!head || head === 'sys' || GRAPH_LEGACY_VARS.has(head)) continue;
+      if (!head || head === 'sys') continue;
       if (!byID.has(head)) {
         probs.push(`${at}: case ${goQuote(c.id)} 判定域 ${goQuote(c.when.field)} 引用了不存在的节点 ${goQuote(head)}`);
         continue;

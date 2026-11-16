@@ -171,7 +171,7 @@ nodes:
   - id: n1
     type: agent
     agent: specialists/pod
-    instruction: "分析 {{input}}"
+    instruction: "分析 {{sys.input}}"
   - id: n2
     type: notify
     message: "完成"

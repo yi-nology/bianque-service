@@ -28,7 +28,6 @@ describe('变量键表（后端导出，前端消费）', () => {
   it('空表形态安全（无 Provider / 未加载时不列任何键）', () => {
     expect(EMPTY_VAR_KEYS.nodeKeys).toEqual({});
     expect(EMPTY_VAR_KEYS.sysVars).toEqual([]);
-    expect(EMPTY_VAR_KEYS.legacyVars).toEqual([]);
   });
 
   it('前端不再有手抄的键表常量（键表单一来源在后端）', () => {

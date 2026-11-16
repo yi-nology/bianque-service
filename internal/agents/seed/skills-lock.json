@@ -34,7 +34,7 @@
       "size": 6643
     },
     "chain-starter/pack.yaml": {
-      "sha256": "9b578d68e2d2d8723e2f9074e17990dcbd319fda4adaf3a8bcbbc626324f8341",
+      "sha256": "c24839a3adfbe7cd7755847bd5182d93314ec8e1064aee79466dfcf750933028",
       "size": 327
     },
     "chain-starter/skills/starter-method/SKILL.md": {
@@ -94,7 +94,7 @@
       "size": 2371
     },
     "os-basics/pack.yaml": {
-      "sha256": "046a24cfce88a0a5ca605bcf065c4a3b1d964ce245581d56a0ee466582d290e9",
+      "sha256": "46eaf4c5eccf1e4c0f0d41a67581de31e04b0cad5c02371c4ea6bd97dc32beb1",
       "size": 839
     },
     "os-basics/perf-tuning/agent.yaml": {

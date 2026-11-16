@@ -172,8 +172,6 @@ export interface ChainVarKeysView {
   node_keys: Record<string, string[]>;
   // 系统变量键（sys.*）
   sys_vars: string[];
-  // v2 兼容占位键
-  legacy_vars: string[];
 }
 
 export interface ChainAlertRouteView {

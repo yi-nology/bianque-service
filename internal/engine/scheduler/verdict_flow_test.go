@@ -219,8 +219,8 @@ func perfChainDefs() map[string]*agents.ChainDef {
 			Graph: &agents.GraphDef{
 				Version: agents.GraphVersion,
 				Nodes: []agents.GraphNode{
-					{ID: "n1", Type: agents.GraphNodeAgent, Agent: "specialists/memory-analysis", Instruction: "【专项诊断】针对 {{input}} 做内存域专项检查"},
-					{ID: "n2", Type: agents.GraphNodeAgent, Agent: "specialists/io-analysis", Instruction: "对 {{input}} 做 IO 域协查"},
+					{ID: "n1", Type: agents.GraphNodeAgent, Agent: "specialists/memory-analysis", Instruction: "【专项诊断】针对 {{sys.input}} 做内存域专项检查"},
+					{ID: "n2", Type: agents.GraphNodeAgent, Agent: "specialists/io-analysis", Instruction: "对 {{sys.input}} 做 IO 域协查"},
 				},
 				Edges: []agents.GraphEdge{{From: "n1", To: "n2"}},
 			},

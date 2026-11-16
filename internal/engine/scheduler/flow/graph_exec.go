@@ -221,21 +221,6 @@ func (e *Engine) execGraphWith(ctx context.Context, sess *model.Session, topID *
 	// 取「运行开始时刻」而非每次渲染时刻——同一张图多次引用要一致（否则同一次运行里
 	// 两个引用点拿到不同时刻，产出不可复现）。
 	vars.SetSys("now", time.Now().Format(time.RFC3339))
-	// 兼容占位（v2 语义）：{{input}}/{{host}} 取会话面；{{summary}}/{{followups}} 取
-	// 「最近一份报告」——波起点状态（层内节点看到的上游产出，确定性可重放）。
-	vars.legacy = func(name string) (any, bool) {
-		switch name {
-		case "input":
-			return st.Input, true
-		case "host":
-			return sess.Host, true
-		case "summary":
-			return summaryOf(st.Last), true
-		case "followups":
-			return followupsOf(st.Last), true
-		}
-		return nil, false
-	}
 
 	maxNodes, maxDepth := e.graphBudget()
 	e.c.Publisher().Pub(sess.SessionID, sess.CaseID, topID, EventChainGraphStarted, "info",

@@ -1,6 +1,6 @@
 package model
 
-// 表面不变量（批次五百一十一）：包内 49 个持久化类型与它们认领的表名必须**单源对齐**，
+// 表面不变量（批次五百一十一）：包内 52 个持久化类型与它们认领的表名必须**单源对齐**，
 // 且都在 repo.Migrate 的 AutoMigrate 清单内。
 //
 // 为什么需要这层判据：表的注册面此前散在三处——
@@ -54,7 +54,9 @@ var registrations = []interface{ TableName() string }{
 	// 诊断链域
 	ChainTemplate{}, ChainResume{},
 	// 身份与配额域
-	User{}, Team{}, TeamMember{}, InviteCode{}, QuotaUsage{}, Setting{},
+	User{}, Team{}, TeamMember{}, InviteCode{}, QuotaUsage{}, QuotaLease{}, QuotaLedger{}, Setting{},
+	// OIDC 跨副本 flow state（批次五百八十二）
+	OidcFlow{},
 	// 审计与运维域
 	AccessLog{}, AuditLog{}, SchemaMigration{}, InstanceHeartbeat{},
 	// 入口准入域（批次五百二十五）

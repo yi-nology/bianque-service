@@ -202,11 +202,11 @@ describe('validateGraph（Go ValidateGraph 镜像）', () => {
     const probs = validateGraph(
       [
         node('n1', 'condition'),
-        node('n2', 'condition', { cases: [{ id: 'low', when: { field: 'confidence', op: 'eq', value: 'low' } }] }),
+        node('n2', 'condition', { cases: [{ id: 'low', when: { field: 'sys.input', op: 'eq', value: 'low' } }] }),
         node('n3', 'condition', {
           cases: [
-            { id: 'low', when: { field: 'confidence', op: 'eq', value: 'low' } },
-            { id: 'low', when: { field: 'confidence', op: 'eq', value: 'low' } },
+            { id: 'low', when: { field: 'sys.input', op: 'eq', value: 'low' } },
+            { id: 'low', when: { field: 'sys.input', op: 'eq', value: 'low' } },
             { id: 'default' },
           ],
         }),
@@ -220,7 +220,7 @@ describe('validateGraph（Go ValidateGraph 镜像）', () => {
     expect(probs).toContain('nodes[1](n2): condition 缺 default case（必须有兜底分支，否则条件不命中时无路可走）');
     expect(probs).toContain('nodes[2](n3): condition case id "low" 重复');
     expect(probs).toContain('nodes[3](n4): condition case "x" 缺 when');
-    expect(probs).toContain('nodes[4](n5): case "x": 非法 when.field "wat"（confidence|has_exec_advice|keyword）');
+    expect(probs).toContain('nodes[4](n5): case "x": 判定域 "wat" 必须引用变量路径（如 n1.output.confidence；v2 短名已退役）');
     expect(probs).toContain('nodes[5](n6): case "x": 变量路径判定域只支持 eq/ne/in/contains（实际 "wat"）');
   });
 
@@ -299,11 +299,11 @@ describe('validateGraph（Go ValidateGraph 镜像）', () => {
     expect(probs).toContain(
       'nodes[2](n3): 变量 {{n4.output.summary}} 引用了非上游节点 "n4"（并行分支之间不可直接引用，请经汇聚节点取值）',
     );
-    // 系统变量与兼容占位不校验
+    // 系统变量不校验
     expect(probs.some((p) => p.includes('sys.input'))).toBe(false);
   });
 
-  it('v2 短名判定域与兼容占位是 sugar，不是节点 id（不报「引用了不存在的节点」）', () => {
+  it('v2 短名判定域与兼容占位已退役（误用即报）', () => {
     const nodes = [
       node('n1', 'condition', { cases: [{ id: 'a', when: { field: 'confidence', op: 'eq', value: 'low' } }, { id: 'default' }] }),
       node('n2', 'condition', { cases: [{ id: 'a', when: { field: 'keyword', op: 'contains', value: ['io'] } }, { id: 'default' }] }),
@@ -316,7 +316,12 @@ describe('validateGraph（Go ValidateGraph 镜像）', () => {
       { from: 'n3', to: 'n4' },
     ];
     const probs = validateGraph(nodes, edges);
-    expect(probs.some((p) => p.includes('引用了不存在的节点'))).toBe(false);
+    for (const field of ['confidence', 'keyword', 'has_exec_advice']) {
+      expect(probs.some((p) => p.includes(`判定域 "${field}" 必须引用变量路径`))).toBe(true);
+    }
+    for (const v of ['summary', 'input', 'host', 'followups']) {
+      expect(probs.some((p) => p.includes(`引用了不存在的节点 "${v}"`))).toBe(true);
+    }
   });
 
   it('case 判定域：不存在节点 / 非上游节点', () => {

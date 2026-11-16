@@ -18,15 +18,14 @@
 import { getChainVarKeys } from '../../api/chains';
 import type { ChainVarKeysView } from '../../types/api';
 
-/** 键表形态：节点类型 → 可引用的产出键；系统变量键；v2 兼容占位键。 */
+/** 键表形态：节点类型 → 可引用的产出键；系统变量键。 */
 export interface GraphVarKeys {
   nodeKeys: Record<string, string[]>;
   sysVars: string[];
-  legacyVars: string[];
 }
 
 /** 键表为空时的**兜底**（后端不可达时用；**刻意保守**）。 */
-export const EMPTY_VAR_KEYS: GraphVarKeys = { nodeKeys: {}, sysVars: [], legacyVars: [] };
+export const EMPTY_VAR_KEYS: GraphVarKeys = { nodeKeys: {}, sysVars: [] };
 
 /**
  * 兜底键表（后端不可达时用）。
@@ -45,7 +44,6 @@ export const FALLBACK_VAR_KEYS: GraphVarKeys = {
     execute: [],
   },
   sysVars: ['sys.input', 'sys.host', 'sys.session_id', 'sys.chain'],
-  legacyVars: ['input', 'host', 'summary', 'followups'],
 };
 
 let cache: GraphVarKeys | null = null;
@@ -68,7 +66,6 @@ export async function loadVarKeys(): Promise<GraphVarKeys> {
       const keys: GraphVarKeys = {
         nodeKeys: v.node_keys ?? {},
         sysVars: v.sys_vars ?? [],
-        legacyVars: v.legacy_vars ?? [],
       };
       cache = keys;
       return keys;

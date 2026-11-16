@@ -8,7 +8,7 @@
         "id": "n2",
         "type": "condition",
         "cases": [
-          { "id": "low", "when": { "field": "confidence", "op": "eq", "value": "low" } },
+          { "id": "low", "when": { "field": "sys.input", "op": "eq", "value": "low" } },
           { "id": "default" }
         ]
       },

@@ -77,7 +77,7 @@ func newChainNlSvc(t *testing.T, mdl einomodel.BaseChatModel) *chain.ChainSvc {
 func TestChainNlDraftSelfRepair(t *testing.T) {
 	mdl := &nlSeqModel{replies: []string{
 		"slug: workflow/custom/nl-test\nname: NL链\nversion: 3\nnodes:\n  - id: n1\n    type: agent\n    agent: specialists/ghost\n    instruction: x\nedges: []\n",
-		"slug: workflow/custom/nl-test\nname: NL链\nversion: 3\nnodes:\n  - id: n1\n    type: agent\n    agent: specialists/memory-analysis\n    instruction: 分析 {{input}}\nedges: []\n",
+		"slug: workflow/custom/nl-test\nname: NL链\nversion: 3\nnodes:\n  - id: n1\n    type: agent\n    agent: specialists/memory-analysis\n    instruction: 分析 {{sys.input}}\nedges: []\n",
 	}}
 	svc := newChainNlSvc(t, mdl)
 	d, err := svc.NlDraft(context.Background(), "先做内存分析")
@@ -172,7 +172,7 @@ func TestChainNlDraftExtraction(t *testing.T) {
 		t.Fatal(err)
 	}
 	svc := chain.NewChainSvc(db, nil, nil)
-	svc.SetNlLLM(llm.NewStaticRouter(&nlStubModel{reply: "slug: workflow/custom/nl-test\nname: NL链\nversion: 3\nnodes:\n  - id: n1\n    type: agent\n    agent: specialists/memory-analysis\n    instruction: 分析 {{input}}\nedges: []\n"}))
+	svc.SetNlLLM(llm.NewStaticRouter(&nlStubModel{reply: "slug: workflow/custom/nl-test\nname: NL链\nversion: 3\nnodes:\n  - id: n1\n    type: agent\n    agent: specialists/memory-analysis\n    instruction: 分析 {{sys.input}}\nedges: []\n"}))
 	svc.SetNlRoster(func() []string { return []string{"specialists/memory-analysis — 内存分析Agent"} })
 	// registered 缝放行（名册内专家）
 	svc.SetRegistered(func(slug string) bool { return slug == "specialists/memory-analysis" })

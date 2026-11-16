@@ -84,7 +84,7 @@ func TestValidateGraphDetectsCaseWithoutOutEdge(t *testing.T) {
 			{
 				ID: "n1", Type: GraphNodeCondition,
 				Cases: []GraphCase{
-					{ID: "low", When: &ChainWhen{Field: "confidence", Op: "eq", Value: "low"}},
+					{ID: "low", When: &ChainWhen{Field: "sys.input", Op: "eq", Value: "low"}},
 					{ID: GraphCaseDefault},
 				},
 			},
@@ -111,7 +111,7 @@ func TestValidateGraphAcceptsAllCasesWithOutEdge(t *testing.T) {
 			{
 				ID: "n1", Type: GraphNodeCondition,
 				Cases: []GraphCase{
-					{ID: "low", When: &ChainWhen{Field: "confidence", Op: "eq", Value: "low"}},
+					{ID: "low", When: &ChainWhen{Field: "sys.input", Op: "eq", Value: "low"}},
 					{ID: GraphCaseDefault},
 				},
 			},
@@ -154,7 +154,7 @@ func TestValidateGraphDetectsOutPortOnConditionNode(t *testing.T) {
 			{
 				ID: "n1", Type: GraphNodeCondition,
 				Cases: []GraphCase{
-					{ID: "low", When: &ChainWhen{Field: "confidence", Op: "eq", Value: "low"}},
+					{ID: "low", When: &ChainWhen{Field: "sys.input", Op: "eq", Value: "low"}},
 					{ID: GraphCaseDefault},
 				},
 			},

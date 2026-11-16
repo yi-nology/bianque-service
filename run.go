@@ -345,6 +345,13 @@ func setupCredentialPlane(cfg *conf.Config, app *bootstrap.App, db *gorm.DB,
 		log.Warnf("未配置 %s：主密钥已生成于 %s/credentials.key（跨部署迁移请显式配置，双副本必须一致）", cfg.Credentials.MasterKeyEnv, dataDir)
 	}
 	credStore := credentials.NewStore(db, credKey, credReg)
+	// 旧无前缀密文一次性迁移（批次 593）：迁移后运行期 Open 只认 v1 信封。
+	// 失败即拒绝启动——fallback 已移除，迁移不了的凭证静默带病比失败更坏。
+	if n, merr := credStore.MigrateLegacyCiphertexts(context.Background()); merr != nil {
+		return nil, nil, nil, nil, fmt.Errorf("凭证旧密文迁移失败: %w", merr)
+	} else if n > 0 {
+		log.Infof("凭证旧密文已迁移 %d 条到 v1 信封", n)
+	}
 	credStager, err := credentials.NewStager(credReg, credStore, filepath.Join(dataDir, "run", "credentials"), cfg.Cluster.InstanceID)
 	if err != nil {
 		return nil, nil, nil, nil, fmt.Errorf("凭证 staging 装配失败: %w", err)

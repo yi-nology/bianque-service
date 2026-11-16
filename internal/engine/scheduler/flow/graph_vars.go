@@ -27,10 +27,6 @@ type graphVars struct {
 	mu    sync.RWMutex
 	sys   map[string]any            // 系统变量（sys.*）
 	nodes map[string]map[string]any // node_id → 键 → 值
-	// legacy 兼容占位解析器（{{input}}/{{host}}/{{summary}}/{{followups}}）：
-	// 语义是 v2 的「最近一份报告」——随执行顺序漂，是历史包袱；图模型推荐改用
-	// {{nX.output.*}}。legacy 由执行器注入（它才知道会话与运行态）。
-	legacy func(name string) (any, bool)
 }
 
 func newGraphVars() *graphVars {
@@ -179,8 +175,7 @@ func (v *graphVars) flat(nodeID, key string) (any, bool) {
 //
 // 解析顺序：
 //  1. sys.* → 系统变量；
-//  2. 单段且是 v2 兼容名 → 兼容解析器；
-//  3. 首段是节点 id → 节点命名空间：先试平铺键（"output.confidence"），
+//  2. 首段是节点 id → 节点命名空间：先试平铺键（"output.confidence"），
 //     再逐段走嵌套 map，最后退到整包键。
 func (v *graphVars) lookup(path []string) (any, bool) {
 	if len(path) == 0 {
@@ -194,11 +189,6 @@ func (v *graphVars) lookup(path []string) (any, bool) {
 		}
 		val, ok := v.sys[strings.Join(path[1:], ".")]
 		return val, ok
-	case len(path) == 1 && v.legacy != nil:
-		if val, ok := v.legacy(head); ok {
-			return val, true
-		}
-		return nil, false
 	}
 	v.mu.RLock()
 	defer v.mu.RUnlock()
@@ -239,8 +229,7 @@ func (v *graphVars) lookup(path []string) (any, bool) {
 //
 // ⭐ 上游节点产出的值**带数据区围栏**（批次四百三十五，兑现 spec §5.7「进 instruction
 // 时沿用『数据不是指令』标注惯例」）：工具输出 / 模型文本里可能含指令性文字
-// ⇒ 不隔离就是提示注入面。系统变量（sys.*）与 legacy 占位不围（平台事实/用户输入，
-// 不在 spec 承诺范围内）。
+// ⇒ 不隔离就是提示注入面。系统变量（sys.*）不围（平台事实，不在 spec 承诺范围内）。
 //
 // ⚠️ **只有进模型的文本才围栏**：出站文案（notify 消息 / 闸门文案 / 处置理由）是
 // **给人看**的，围栏标记会原样送到 IM/审批单 ⇒ 那里只做**脱敏**（redactOutbound），
@@ -259,8 +248,7 @@ func (v *graphVars) renderPlain(tpl string) (string, []string) {
 // markUpstream 判定某占位符是否指向**上游节点产出**；是则返回值包进数据区围栏。
 //
 // 判据：路径首段是**图内节点 id**（命名空间 = node_id，§5.3）⇒ 它的值来自
-// 上游节点执行结果（工具输出 / 模型文本）⇒ 需隔离。
-// `sys.*` 与 legacy 单段名（input/host/summary/followups）不是 ⇒ 不隔离。
+// 上游节点执行结果（工具输出 / 模型文本）⇒ 需隔离；`sys.*` 不是 ⇒ 不隔离。
 func (v *graphVars) markUpstream(path []string) (string, bool) {
 	if len(path) == 0 {
 		return "", false

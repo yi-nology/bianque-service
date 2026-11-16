@@ -5281,8 +5281,6 @@ type ChainVarKeysView struct {
 	NodeKeys map[string][]string `thrift:"node_keys,1,default,map<string:list<string>>" form:"node_keys" json:"node_keys" query:"node_keys"`
 	// 系统变量键（sys.*）
 	SysVars []string `thrift:"sys_vars,2,default,list<string>" form:"sys_vars" json:"sys_vars" query:"sys_vars"`
-	// v2 兼容占位键
-	LegacyVars []string `thrift:"legacy_vars,3,default,list<string>" form:"legacy_vars" json:"legacy_vars" query:"legacy_vars"`
 }
 
 func NewChainVarKeysView() *ChainVarKeysView {
@@ -5300,14 +5298,9 @@ func (p *ChainVarKeysView) GetSysVars() (v []string) {
 	return p.SysVars
 }
 
-func (p *ChainVarKeysView) GetLegacyVars() (v []string) {
-	return p.LegacyVars
-}
-
 var fieldIDToName_ChainVarKeysView = map[int16]string{
 	1: "node_keys",
 	2: "sys_vars",
-	3: "legacy_vars",
 }
 
 func (p *ChainVarKeysView) Read(iprot thrift.TProtocol) (err error) {
@@ -5340,14 +5333,6 @@ func (p *ChainVarKeysView) Read(iprot thrift.TProtocol) (err error) {
 		case 2:
 			if fieldTypeId == thrift.LIST {
 				if err = p.ReadField2(iprot); err != nil {
-					goto ReadFieldError
-				}
-			} else if err = iprot.Skip(fieldTypeId); err != nil {
-				goto SkipFieldError
-			}
-		case 3:
-			if fieldTypeId == thrift.LIST {
-				if err = p.ReadField3(iprot); err != nil {
 					goto ReadFieldError
 				}
 			} else if err = iprot.Skip(fieldTypeId); err != nil {
@@ -5446,29 +5431,6 @@ func (p *ChainVarKeysView) ReadField2(iprot thrift.TProtocol) error {
 	p.SysVars = _field
 	return nil
 }
-func (p *ChainVarKeysView) ReadField3(iprot thrift.TProtocol) error {
-	_, size, err := iprot.ReadListBegin()
-	if err != nil {
-		return err
-	}
-	_field := make([]string, 0, size)
-	for i := 0; i < size; i++ {
-
-		var _elem string
-		if v, err := iprot.ReadString(); err != nil {
-			return err
-		} else {
-			_elem = v
-		}
-
-		_field = append(_field, _elem)
-	}
-	if err := iprot.ReadListEnd(); err != nil {
-		return err
-	}
-	p.LegacyVars = _field
-	return nil
-}
 
 func (p *ChainVarKeysView) Write(oprot thrift.TProtocol) (err error) {
 	var fieldId int16
@@ -5482,10 +5444,6 @@ func (p *ChainVarKeysView) Write(oprot thrift.TProtocol) (err error) {
 		}
 		if err = p.writeField2(oprot); err != nil {
 			fieldId = 2
-			goto WriteFieldError
-		}
-		if err = p.writeField3(oprot); err != nil {
-			fieldId = 3
 			goto WriteFieldError
 		}
 	}
@@ -5565,31 +5523,6 @@ WriteFieldBeginError:
 	return thrift.PrependError(fmt.Sprintf("%T write field 2 begin error: ", p), err)
 WriteFieldEndError:
 	return thrift.PrependError(fmt.Sprintf("%T write field 2 end error: ", p), err)
-}
-
-func (p *ChainVarKeysView) writeField3(oprot thrift.TProtocol) (err error) {
-	if err = oprot.WriteFieldBegin("legacy_vars", thrift.LIST, 3); err != nil {
-		goto WriteFieldBeginError
-	}
-	if err := oprot.WriteListBegin(thrift.STRING, len(p.LegacyVars)); err != nil {
-		return err
-	}
-	for _, v := range p.LegacyVars {
-		if err := oprot.WriteString(v); err != nil {
-			return err
-		}
-	}
-	if err := oprot.WriteListEnd(); err != nil {
-		return err
-	}
-	if err = oprot.WriteFieldEnd(); err != nil {
-		goto WriteFieldEndError
-	}
-	return nil
-WriteFieldBeginError:
-	return thrift.PrependError(fmt.Sprintf("%T write field 3 begin error: ", p), err)
-WriteFieldEndError:
-	return thrift.PrependError(fmt.Sprintf("%T write field 3 end error: ", p), err)
 }
 
 func (p *ChainVarKeysView) String() string {
@@ -6963,7 +6896,7 @@ func (p *ChainMigrateView) String() string {
 
 // StaleChainImpactView 一条「引用了未注册专家」的已启用链（存量体检项）。
 //
-// 为什么需要它（2026-10-30 实弹，生产环境）：包级停用 = 整包跳过（专家不注册）
+// 为什么需要它（2026-10-30 生产实弹）：包级停用 = 整包跳过（专家不注册）
 // ⇒ 引用该包专家的已启用链运行期瘫（派发被 Guard 拒，not_allowed）⇒
 // 此前**零告警**，直到运行期才爆出来。本视图把「已经处于该状态」的链显性化。
 type StaleChainImpactView struct {

@@ -48,7 +48,7 @@ nodes:
   - id: n1
     type: agent
     agent: specialists/io-analysis
-    instruction: "分析 {{input}}"
+    instruction: "分析 {{sys.input}}"
 edges: []
 `
 
@@ -231,14 +231,14 @@ func TestChainSvcAlertRoutes(t *testing.T) {
 		t.Fatalf("无路由 DB 行应返回 nil")
 	}
 	// 建一条启用链 + 一条停用链；路由行指向 启用/停用/包链/缺失 四态（批次二百零三 DB 形态）
-	ok, err := svc.Create(ctx, "workflow/custom/on", "", "", "slug: workflow/custom/on\nversion: 3\nnodes:\n  - id: n1\n    type: agent\n    agent: specialists/io-analysis\n    instruction: x {{input}}\nedges: []\n", "u1", "")
+	ok, err := svc.Create(ctx, "workflow/custom/on", "", "", "slug: workflow/custom/on\nversion: 3\nnodes:\n  - id: n1\n    type: agent\n    agent: specialists/io-analysis\n    instruction: x {{sys.input}}\nedges: []\n", "u1", "")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if _, err := svc.SetEnabled(ctx, ok.ID, true); err != nil {
 		t.Fatal(err)
 	}
-	off, _ := svc.Create(ctx, "workflow/custom/off", "", "", "slug: workflow/custom/off\nversion: 3\nnodes:\n  - id: n1\n    type: agent\n    agent: specialists/io-analysis\n    instruction: x {{input}}\nedges: []\n", "u1", "")
+	off, _ := svc.Create(ctx, "workflow/custom/off", "", "", "slug: workflow/custom/off\nversion: 3\nnodes:\n  - id: n1\n    type: agent\n    agent: specialists/io-analysis\n    instruction: x {{sys.input}}\nedges: []\n", "u1", "")
 	_ = off
 	rows := []model.AlertRoute{
 		{Name: "r1", Severity: "critical", Labels: `{"host":"db-01"}`, Chain: "workflow/custom/on", Enabled: true},
@@ -444,7 +444,7 @@ func TestChainSvcPackChainGraphSpecNotEmpty(t *testing.T) {
 	ctx := context.Background()
 	g := &agents.GraphDef{
 		Slug: "workflow/graph-pack-chain", Name: "图包链", Version: agents.GraphVersion,
-		Nodes: []agents.GraphNode{{ID: "n1", Type: agents.GraphNodeAgent, Agent: "specialists/io-analysis", Instruction: "分析 {{input}}"}},
+		Nodes: []agents.GraphNode{{ID: "n1", Type: agents.GraphNodeAgent, Agent: "specialists/io-analysis", Instruction: "分析 {{sys.input}}"}},
 	}
 	svc.SetPackChains(func() map[string]*agents.ChainDef {
 		return map[string]*agents.ChainDef{

@@ -53,7 +53,7 @@ nodes:
     - id: n1
       type: agent
       agent: imports/starter-analyst
-      instruction: 巡检 {{input}}
+      instruction: 巡检 {{sys.input}}
 edges: []
 `
 	k8sChain := `slug: workflow/custom/k8s-chain
@@ -63,7 +63,7 @@ nodes:
     - id: n1
       type: agent
       agent: specialists/k8s-health
-      instruction: 巡检 {{input}}
+      instruction: 巡检 {{sys.input}}
 edges: []
 `
 	for _, row := range []struct{ slug, name, spec string }{

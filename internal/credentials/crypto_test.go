@@ -26,9 +26,9 @@ func TestSealOpenRoundtrip(t *testing.T) {
 	}
 }
 
-// TestLegacyCiphertextStillOpens 版本前缀是批次五百七十九加的（secretx 收编）：
-// 存量库里的无前缀密文必须继续解得开——形态同构（base64(nonce‖ct)），补 `v1:` 即通。
-func TestLegacyCiphertextStillOpens(t *testing.T) {
+// TestLegacyCiphertextRequiresMigration 旧无前缀密文不再走运行期 Open（批次 593）：
+// 迁移由 Store.MigrateLegacyCiphertexts 一次性完成；openLegacy 仅供迁移路径。
+func TestLegacyCiphertextRequiresMigration(t *testing.T) {
 	k, err := LoadMasterKey("", t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -41,12 +41,16 @@ func TestLegacyCiphertextStillOpens(t *testing.T) {
 		t.Fatalf("新密文应带版本前缀（主密钥轮换识别位）: %q", enc)
 	}
 	legacy := strings.TrimPrefix(enc, "v1:")
-	pt, err := k.Open("host-01", "ssh", legacy)
-	if err != nil || string(pt) != "legacy-secret" {
-		t.Fatalf("存量无前缀密文应可解: %v %q", err, pt)
+	// 运行期读路径只认 v1：旧格式必须由启动期迁移收敛，不能在 Open 里静默兼容。
+	if _, err := k.Open("host-01", "ssh", legacy); err == nil {
+		t.Fatal("运行期 Open 不应再接受旧无前缀密文（须启动期迁移）")
 	}
-	// 兼容不等于放宽：旧密文的 AAD 绑定同样生效。
-	if _, err := k.Open("other", "ssh", legacy); err == nil {
+	// 迁移路径仍能解旧格式（载荷同构），且 AAD 绑定同样生效。
+	pt, err := k.openLegacy("host-01", "ssh", legacy)
+	if err != nil || string(pt) != "legacy-secret" {
+		t.Fatalf("迁移路径应可解旧密文: %v %q", err, pt)
+	}
+	if _, err := k.openLegacy("other", "ssh", legacy); err == nil {
 		t.Fatal("旧密文换名后不应解开")
 	}
 }

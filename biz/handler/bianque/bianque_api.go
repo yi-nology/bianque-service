@@ -2237,9 +2237,8 @@ func SetSessionThinking(ctx context.Context, c *app.RequestContext) {
 func GetChainVarKeys(ctx context.Context, c *app.RequestContext) {
 	view := deps.Chains.VarKeys()
 	mw.SuccessResp(c, &chain.ChainVarKeysView{
-		NodeKeys:   view.NodeKeys,
-		SysVars:    view.SysVars,
-		LegacyVars: view.LegacyVars,
+		NodeKeys: view.NodeKeys,
+		SysVars:  view.SysVars,
 	})
 }
 

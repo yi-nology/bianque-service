@@ -52,8 +52,8 @@ func chainResumeFixture(t *testing.T) (*Engine, *gorm.DB, *atomic.Int64) {
 	ch := &agents.ChainDef{Slug: chainResumeSlug, Graph: &agents.GraphDef{
 		Version: agents.GraphVersion,
 		Nodes: []agents.GraphNode{
-			{ID: "n1", Type: agents.GraphNodeAgent, Agent: "specialists/memory-analysis", Instruction: "内存分析 {{input}}"},
-			{ID: "n2", Type: agents.GraphNodeAgent, Agent: "specialists/io-analysis", Instruction: "IO 分析 {{input}}"},
+			{ID: "n1", Type: agents.GraphNodeAgent, Agent: "specialists/memory-analysis", Instruction: "内存分析 {{sys.input}}"},
+			{ID: "n2", Type: agents.GraphNodeAgent, Agent: "specialists/io-analysis", Instruction: "IO 分析 {{sys.input}}"},
 		},
 		Edges: []agents.GraphEdge{{From: "n1", To: "n2"}},
 	}}

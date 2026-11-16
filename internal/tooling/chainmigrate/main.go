@@ -96,13 +96,37 @@ func run(ctx context.Context, db *gorm.DB, apply bool) int {
 	}
 	var migrated, skipped, failed int
 	for _, r := range rows {
-		// 已是图模型 ⇒ 幂等跳过。
-		if def, err := agents.ParseChainDefYAML([]byte(r.Spec)); err == nil && def.IsGraph() {
-			skipped++
-			fmt.Printf("· %s：已是 v3 图模型，跳过\n", r.Slug)
+		def, err := agents.ParseChainDefYAML([]byte(r.Spec))
+		if err == nil && def.IsGraph() {
+			// v3 模板：幂等重写 legacy 变量（早期 v3 模板可能还带 {{input}} 等）。
+			changed, unresolved := agents.RewriteLegacyVars(def.Graph)
+			if len(unresolved) > 0 {
+				failed++
+				fmt.Printf("✗ %s：legacy 变量无法自动迁移（不改写）：%s\n", r.Slug, strings.Join(unresolved, "；"))
+				continue
+			}
+			if !changed {
+				skipped++
+				fmt.Printf("· %s：已是 v3 图模型且无 legacy 变量，跳过\n", r.Slug)
+				continue
+			}
+			raw, merr := yaml.Marshal(def.Graph)
+			if merr != nil {
+				failed++
+				fmt.Printf("✗ %s：序列化失败：%v\n", r.Slug, merr)
+				continue
+			}
+			migrated++
+			fmt.Printf("→ %s：v3 图 legacy 变量已改写（%d 节点）\n", r.Slug, len(def.Graph.Nodes))
+			if apply {
+				if uerr := db.Model(&model.ChainTemplate{}).Where("id = ?", r.ID).
+					Update("spec", string(raw)).Error; uerr != nil {
+					failed++
+					fmt.Printf("✗ %s：写库失败：%v\n", r.Slug, uerr)
+				}
+			}
 			continue
 		}
-		def, err := agents.ParseChainDefYAML([]byte(r.Spec))
 		if err != nil {
 			failed++
 			fmt.Printf("✗ %s：解析失败（不迁）：%v\n", r.Slug, err)

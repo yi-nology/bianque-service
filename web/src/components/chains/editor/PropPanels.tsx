@@ -447,7 +447,7 @@ function VarPicker({
       ...nodeGroups,
       {
         label: '系统变量',
-        options: [...varKeys.sysVars, ...varKeys.legacyVars].map((v) => ({ value: `{{${v}}}`, label: `{{${v}}}` })),
+        options: varKeys.sysVars.map((v) => ({ value: `{{${v}}}`, label: `{{${v}}}` })),
       },
     ];
   }, [upstream, varKeys]);

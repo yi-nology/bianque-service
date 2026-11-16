@@ -1049,6 +1049,14 @@ cd ~/my_project/bq-verify && GOFLAGS=-mod=mod GOPROXY=off CGO_ENABLED=0 \
   `thresholds.max_methods_per_type`（当前 60，`god_object_scan_roots` 排除
   hz 生成码——`biz/` 里单个 client 接口就挂 190 方法，不排除真信号会被淹没）。
   `Scheduler` 是手写码唯一超限类型（165 方法），由 `make architecture-check` 持续监控。
+- **判死清单复审批次 587（2026-11-16）**：51 包全量逐条核实，证据表见
+  `docs/KERNEL_DEATHLIST_REVIEW_20261116.md`。**三条判死理由已订正**：
+  ①`taskboard`/`worker`/`controlplane` 的「本仓无跨进程任务板」**不成立**（会话派发面
+  就是任务板，仍不接但换成租约语义/任务形状差异，且留「派发面迁 worker.Loop」待拍板）；
+  ②`skilldisclose` 不是「没需求」而是已有 `skill_budget.go`，增量只值数百篇规模；
+  ③`sideeffect` 与 `internal/effects` 的保证方向相反（at-most-once vs at-least-once）。
+  **复审方法**：判死理由必须写成**可证伪的句子**（「本仓没有 X」「X 与本仓语义相反」），
+  复审时逐句找反例；「重复实现」类判据要读**保证强度**，不只读功能名。
 - **已勘察但刻意不引的 4 个包（2026-10-18 批次三百四十六起，勿重复调研）**：
   > **⚠️ 计数订正（2026-10-22 实测重数）**：harness 的包数与本仓引用数都变了，
   > 原标题「5 个」与正文「4 个」都已作废——**当前口径**：harness 登记 **29 个**模块
@@ -1096,12 +1104,15 @@ cd ~/my_project/bq-verify && GOFLAGS=-mod=mod GOPROXY=off CGO_ENABLED=0 \
     对本仓也不存在 ⇒ **增量为零**。
   - `sidetest`：**随 `sideeffect` 一并定**（它是 `sideeffect.Store` 的验收面，
     本仓不实现 `sideeffect` 就没有可验收的对象）。
-  - `sideeffect`：**待需求触发**（机制面已就绪，本仓无缺口之外的阻碍）。本仓当前
-    **无通用幂等机制**——全仓「幂等」只命中两处非注释用法：告警 fingerprint
-    （域内去重锚点）与一处 mock 文案；而重试侧靠「不重试」**保守规避**重复施加。
-    ⇒ 接 `sideeffect` 的前提是本仓**想开启「已产生副作用后的安全重试」**
-    （而不是现在的「不重试」）。触发条件：出现「变更已落地但需要重跑」的实弹需求。
-    届时 `sideeffect` + `sidetest` + `retryplan` 三件配套接入。
+  - `sideeffect`：**待需求触发**（机制面已就绪，本仓无缺口之外的阻碍）。
+    **判据精确化（批 587）**：原写「本仓无通用幂等机制」不够准——本仓有
+    `internal/effects`（统一副作用队列），不变量是「同一 `(kind,key)` 恒一行，重入=替换
+    payload 并立即到期」。但它是 **at-least-once 投递**（保证最终送达，重复由消费方幂等），
+    而 `sideeffect.Store` 是 **at-most-once**（幂等键 + 租约 + 结果已知/未知态，未知态须对账）。
+    **两种保证方向相反**：对外通知/回写重复一次无害，而「重复执行变更命令」不可接受。
+    ⇒ 本仓用 `effects` 走通知、用「变更后不重试」规避重复施加，是**各自正确的选择**。
+    触发条件不变：出现「变更已落地但需要安全重跑」的实弹需求；届时
+    `sideeffect` + `sidetest` + `retryplan` 三件配套接入。
   - `gatecheck`：**当前形态不接**（冗余）。查证结论：本仓 `run_program` 走
     `sandbox.Execute`（档位下限与预算可兑现性由此强制），**审批门那一层也已有着落**——
     程序**内部**的每次绑定调用都逐笔过审计门（工具表快照取自已包装的审计门工具，
@@ -1206,8 +1217,19 @@ cd ~/my_project/bq-verify && GOFLAGS=-mod=mod GOPROXY=off CGO_ENABLED=0 \
     触发=policy mode 组合面需要具名预设时。
   - `sessionref`（跨会话引用快照）：本仓无消费点，纯挂账。
   - `skilldisclose`（技能披露确定性挑选，与 tooldisclose 分工：技能是带资源文件的工作流）：对位本仓 skills 注入面。
-    触发=技能数多到需要检索式披露时。
-  - `taskboard`（任务板认领并发判据）：对位本仓 dispatch 认领面。触发=dispatch 判据需要单源时。
+    **判据订正（批 587）**：不是「没需求」——本仓已有 `runner/skill_budget.go`（清单预算 + 全文上限，
+    确定性降级）；增量是 kernel 的「相关度 + 用户点名双信号」挑选，而本仓技能总数 **18 篇 / 6 包**，
+    按相关度挑的收益低于漏挑风险。**触发=技能数进入数百量级或清单预算开始稳定截断**时再接。
+  - `taskboard`（任务板认领并发判据）：**判据订正（批 587）——原写「本仓子任务跑在单进程 Runner，
+    无跨进程任务板」对会话派发面不成立**：`repo.ClaimPendingSessions` 是
+    `FOR UPDATE SKIP LOCKED ... RETURNING` 的跨副本原子认领，`bq_instance_heartbeat` 是存活租约，
+    recovery 是死主回收，`ORDER BY priority` 是优先级——**会话派发面就是一张任务板**。
+    仍不接的理由换成三条可验证差异：①租约语义（kernel 是 TTL + 存储铸令牌 + 显式 Renew；
+    本仓是 owner 字段 + 心跳宽限，**没有令牌**，而 owner 被 recovery/事件/诊断多处消费）；
+    ②任务形状（`taskboard.Task` 带依赖图，本仓「任务」是 37 字段的会话行）；
+    ③收益 vs 风险（worker.Loop 的并发池/续期/panic 隔离本仓已有等价约束，迁移是核心调度面重构）。
+    ⇒ **待拍板专项**：会话派发面是否迁 `worker.Loop`；在此之前 `worker`/`controlplane` 随之不接
+    （后者还缺「裁决未知结果」的对位概念——本仓没有 sideeffect 的 uncertain 态）。
   - pkg `pathx`（MatchesPath/SanitizeRel 相对路径清洗）：与 SanitizeFilename **语义不同**（文件名 vs 路径段序列）判死；
     workspace normalizeRemotePath 是远端绝对路径语义也不匹配。
   - pkg `secretx`（AES-GCM 信封加密）：本仓 credentials/crypto.go **AAD 绑定 typ+name（防换名粘贴）语义更强**

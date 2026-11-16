@@ -17,6 +17,8 @@ export interface KnowledgeHitView {
   score: number;
   // 命中块所属章节标题（空=文档无标题结构）
   heading: string;
+  // 包来源（packs/<pack>/ 派生；空=非包知识）
+  pack: string;
 }
 
 export interface KnowledgeSearchReq {
@@ -62,6 +64,8 @@ export interface KnowledgeStatusView {
   flywheel_cap: number;
   // 知识目录（相对工作目录）
   dir: string;
+  // 包知识文档数（packs/<pack>/ 下）
+  pack_docs: number;
 }
 
 export interface KnowledgeDocView {
@@ -69,7 +73,7 @@ export interface KnowledgeDocView {
   name: string;
   // 相对 knowledge 根（slash 形态；docs/doc/delete 的寻址键）
   path: string;
-  // cases（飞轮归档，含团队归档）|manual（手册/人工）
+  // cases（飞轮归档，含团队归档）|manual（手册/人工）|pack（包知识）
   source: string;
   // 首个一级标题或首行（截 80 字）
   title: string;
@@ -80,6 +84,8 @@ export interface KnowledgeDocView {
   updated_at: number;
   // 团队档归属（teams/<slug>/ 路径派生，批次二百三十九；空=global 语料）
   team_slug: string;
+  // 包来源（source=pack 时非空）
+  pack: string;
 }
 
 export interface KnowledgeDocListView {

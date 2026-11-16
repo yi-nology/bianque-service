@@ -259,6 +259,11 @@ func (r *Runner) toolsFor(ctx context.Context, def *agents.AgentDef, req RunRequ
 //  6. 输出预算（per-server 覆盖全局；负=关，0=跟全局）。
 func (r *Runner) wrapMCPTool(req RunRequest, server, name string, safe, readOnly, retrievable bool,
 	it tool.InvokableTool) tool.InvokableTool {
+	// 图表规则（最内层）：解析 bq-structured 标记、产出 ChartSpec、剥离标记；
+	// 无规则/无标记时原样透传。必须在预算/掩码/标注之前，拿到原始文本。
+	if req.render != nil {
+		it = withRenderCollector(name, req.render, it)
+	}
 	it = withMCPMetrics(server, name, it)
 	it = mcpclient.WithURLConcurrency(server, r.urlMode(server), safe, it).(tool.InvokableTool)
 	if r.guardEnabled && req.OnViolation != nil {

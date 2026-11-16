@@ -88,6 +88,10 @@ func LoadExperts(fsys fs.FS, maxDepth int, opts ...LoadOption) (*LoadOutcome, er
 	if err := l.loadAllPacks(fsys, packs, o.disabledPacks); err != nil {
 		return nil, err
 	}
+	knowledge, renderRules, err := l.loadAssets(fsys)
+	if err != nil {
+		return nil, err
+	}
 	// 平台级 def（_shared/）：scheduler/change-control/post-verify/链条成员等——不属于任何领域包。
 	sharedDefs, sharedEntries, err := loadSharedDefs(fsys, l.packOf, l.kwOwner, l.dgs)
 	if err != nil {
@@ -95,6 +99,11 @@ func LoadExperts(fsys fs.FS, maxDepth int, opts ...LoadOption) (*LoadOutcome, er
 	}
 	l.defs = append(l.defs, sharedDefs...)
 	l.entries = append(l.entries, sharedEntries...)
+	// 写工具治理（fail-fast）：包声明 write_tools 的工具不得出现在任何 agent.yaml 的
+	// tools.allow——写操作唯一通道是 changes kind=mcp_tool + 审批（P2）。
+	if err := validateWriteToolGrants(l.defs, decls); err != nil {
+		return nil, err
+	}
 
 	if err := l.synthesizeChainDefs(); err != nil {
 		return nil, err
@@ -110,6 +119,7 @@ func LoadExperts(fsys fs.FS, maxDepth int, opts ...LoadOption) (*LoadOutcome, er
 	}
 	reg.assets = fsys
 	reg.packOf = l.packOf
+	reg.renderRules = indexRenderRules(renderRules)
 	reg.changes = l.changeDefs // 编目变更块（批次九十四）：包级禁用即整包不可见（构造期已过滤）
 	if err := l.collectAnalyzerMaps(reg); err != nil {
 		return nil, err
@@ -181,6 +191,9 @@ func LoadExperts(fsys fs.FS, maxDepth int, opts ...LoadOption) (*LoadOutcome, er
 		}
 	}
 	out.Reg, out.Table, out.Metas, out.Chains = reg, built, l.metas, l.chains
+	out.Knowledge = knowledge
+	out.RenderRules = renderRules
+	out.WriteTools = applyWriteTools(l.metas, decls)
 	out.Diag = append(out.Diag, l.dgs.items...)
 	return out, nil
 }
@@ -479,6 +492,10 @@ func loadPack(fsys fs.FS, pack string, defs *[]*AgentDef, entries *[]*RouteEntry
 		case "credentials": // 凭证平面 P3：包分发的凭证类型定义（<包>/credentials/<type>.yaml），非专家
 			continue
 		case "changes": // 编目变更块目录（<包>/changes/<slug>.yaml，批次九十四），非专家
+			continue
+		case "knowledge": // 包内知识资产（<包>/knowledge/**），非专家；安装时物化进全局 KB
+			continue
+		case "render": // 包内图表映射规则（<包>/render/charts.yaml），非专家
 			continue
 		}
 		baseDir := path.Join(pack, d.Name())

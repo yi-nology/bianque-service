@@ -174,4 +174,7 @@ type PackMeta struct {
 	Changelog           string              `json:"changelog,omitempty"`
 	AnalyzerMap         map[string][]string `json:"analyzers,omitempty"`        // A1 确定性巡检：域 slug → 检查器组（analyzers.yaml）
 	AnalyzerSources     map[string]string   `json:"analyzer_sources,omitempty"` // A7：域 slug → 检查源（缺省 sysprobe；k8sgpt）
+	KnowledgeDocs       int                 `json:"knowledge_docs,omitempty"`   // 包内知识文档数（knowledge/）
+	RenderRules         int                 `json:"render_rules,omitempty"`     // 包内图表规则数（render/charts.yaml）
+	WriteTools          []string            `json:"write_tools,omitempty"`      // 包声明写工具（治理展示）
 }

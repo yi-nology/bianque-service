@@ -149,6 +149,8 @@ type Registry struct {
 	// changes 编目变更块（批次九十四）：<包>/changes/*.yaml 装载；scheduler 处方
 	// 渲染（change_ref → 模板代入）唯一消费面。nil=无编目（存量包零影响）。
 	changes map[string]*ChangeDef
+	// renderRules 图表映射规则（render/charts.yaml）：tool → rules；runner 消费。
+	renderRules map[string][]PackRenderRule
 	// soulOverride 平台灵魂段覆盖（_shared/prompts/soul.md，空=用 DefaultSoul）；
 	// envNotes 环境事实速查（_shared/env-notes.md 注释剥离后内容，空=未配置不注入）。
 	// 均 LoadExperts 装载、专家包热替换即热改。
@@ -158,6 +160,19 @@ type Registry struct {
 
 // Routing 返回路由注册表（agents.yaml；LoadExperts 启动时已通过校验矩阵）。
 func (r *Registry) Routing() *RoutingTable { return r.routing }
+
+// RenderRulesFor 返回工具名对应的图表规则（跨包合并；无规则=nil）。
+func (r *Registry) RenderRulesFor(tool string) []PackRenderRule {
+	if r == nil {
+		return nil
+	}
+	return r.renderRules[tool]
+}
+
+// HasRenderRules 是否装载了任意图表规则（runner 零开销短路用）。
+func (r *Registry) HasRenderRules() bool {
+	return r != nil && len(r.renderRules) > 0
+}
 
 // NewRegistry 由 defs 构建并校验注册表（悬空引用/唯一性/静态深度）。
 func NewRegistry(defs []*AgentDef, maxDepth int) (*Registry, error) {

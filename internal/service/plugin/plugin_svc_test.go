@@ -391,3 +391,90 @@ func TestPluginListDerivedFrom(t *testing.T) {
 		t.Fatalf("整包不得误标血缘: %+v", plain)
 	}
 }
+
+// TestPluginKnowledgeSyncHook 包生命周期触发知识同步：安装/启用=物化，禁用/卸载=清理；
+// 同步失败只告警，不影响安装/启停结果。
+func TestPluginKnowledgeSyncHook(t *testing.T) {
+	svc, _, _ := pluginFixture(t)
+	var calls []string
+	svc.SetPackKnowledgeSync(func(_ context.Context, pack, _ string, enabled bool) error {
+		calls = append(calls, pack+":"+map[bool]string{true: "on", false: "off"}[enabled])
+		return nil
+	})
+	bundle := mkBundle(t, filepath.Join(os.TempDir(), "bqtest-kb", time.Now().Format("150405.000000000")), "demo")
+	defer func() { _ = os.RemoveAll(filepath.Dir(bundle)) }()
+	ctx := context.Background()
+	if _, err := svc.Install(ctx, bundle, "", false, false, "tester"); err != nil {
+		t.Fatalf("install: %v", err)
+	}
+	if err := svc.SetEnabled(ctx, "demo", false, "tester"); err != nil {
+		t.Fatalf("disable: %v", err)
+	}
+	if err := svc.SetEnabled(ctx, "demo", true, "tester"); err != nil {
+		t.Fatalf("enable: %v", err)
+	}
+	if err := svc.Uninstall(ctx, "demo", "tester"); err != nil {
+		t.Fatalf("uninstall: %v", err)
+	}
+	want := []string{"demo:on", "demo:off", "demo:on", "demo:off"}
+	if len(calls) != len(want) {
+		t.Fatalf("calls=%v want=%v", calls, want)
+	}
+	for i := range want {
+		if calls[i] != want[i] {
+			t.Fatalf("calls=%v want=%v", calls, want)
+		}
+	}
+
+	// 同步失败不阻断安装。
+	svc.SetPackKnowledgeSync(func(context.Context, string, string, bool) error { return errReloadDenied{} })
+	bundle2 := mkBundle(t, filepath.Join(os.TempDir(), "bqtest-kb2", time.Now().Format("150405.000000000")), "demo2")
+	defer func() { _ = os.RemoveAll(filepath.Dir(bundle2)) }()
+	if _, err := svc.Install(ctx, bundle2, "", false, false, "tester"); err != nil {
+		t.Fatalf("同步失败不应阻断安装: %v", err)
+	}
+}
+
+// TestPluginKnowledgeSyncErrorExposed 同步失败进管理视图；启动补同步只处理带知识资产的包。
+func TestPluginKnowledgeSyncErrorExposed(t *testing.T) {
+	svc, root, _ := pluginFixture(t)
+	svc.SetPackKnowledgeSync(func(context.Context, string, string, bool) error { return errReloadDenied{} })
+	svc.syncKnowledge(context.Background(), "demo", root, true)
+	if svc.knowledgeError("demo") == "" {
+		t.Fatal("同步失败应记录错误")
+	}
+	svc.SetPackKnowledgeSync(func(context.Context, string, string, bool) error { return nil })
+	svc.syncKnowledge(context.Background(), "demo", root, true)
+	if svc.knowledgeError("demo") != "" {
+		t.Fatalf("成功应清空错误: %q", svc.knowledgeError("demo"))
+	}
+
+	var calls []string
+	svc.SetPackKnowledgeSync(func(_ context.Context, pack, _ string, enabled bool) error {
+		calls = append(calls, pack)
+		return nil
+	})
+	svc.store.Store(&agents.Snapshot{
+		Metas: []agents.PackMeta{{Name: "with-kb", KnowledgeDocs: 1}, {Name: "no-kb"}},
+		Plug:  agents.NewPlugboard(nil, nil),
+	})
+	svc.SyncAllKnowledge(context.Background())
+	if len(calls) != 1 || calls[0] != "with-kb" {
+		t.Fatalf("启动补同步 calls=%v", calls)
+	}
+}
+
+// TestPluginInstallKnowledgeErrorVisible 安装时同步失败不阻断，但视图可见原因。
+func TestPluginInstallKnowledgeErrorVisible(t *testing.T) {
+	svc, _, _ := pluginFixture(t)
+	svc.SetPackKnowledgeSync(func(context.Context, string, string, bool) error { return errReloadDenied{} })
+	bundle := mkBundle(t, filepath.Join(os.TempDir(), "bqtest-kberr", time.Now().Format("150405.000000000")), "demo")
+	defer func() { _ = os.RemoveAll(filepath.Dir(bundle)) }()
+	view, err := svc.Install(context.Background(), bundle, "", false, false, "tester")
+	if err != nil {
+		t.Fatalf("同步失败不应阻断安装: %v", err)
+	}
+	if view.KnowledgeSyncError == "" {
+		t.Fatal("管理视图应显示知识同步失败原因")
+	}
+}

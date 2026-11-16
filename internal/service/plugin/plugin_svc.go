@@ -19,6 +19,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/oekit/pkg/encoding"
@@ -58,6 +59,8 @@ type PluginAdminView struct {
 	// 放开了哪些 server/工具、其中多少是变更面（破坏性）工具。
 	// nil=无工具授权（纯技能包）或快照未就绪（取不到不报错误）。
 	ToolSurface *ToolSurface `json:"tool_surface,omitempty"`
+	// KnowledgeSyncError 最近一次包知识同步失败原因（成功/未同步为空）。
+	KnowledgeSyncError string `json:"knowledge_sync_error,omitempty"`
 }
 
 // PluginDerivedFrom 专家级迷你包的派生血缘（bq-markettool install --expert 写入
@@ -92,6 +95,12 @@ type PluginSvc struct {
 	// 判定面在**装配根**（run.go）注入：本服务不直接依赖链服务（依赖方向：
 	// service 子包之间不互相 import——插件面与链面是两套治理）。
 	chainImpact ChainImpactChecker
+	// knowledgeSync 包知识同步面（run.go 注入；nil=不启用）。安装/升级/启用=物化并
+	// 索引，卸载/禁用=删除缓存并清理向量。失败只告警，不回滚包生命周期。
+	knowledgeSync func(ctx context.Context, pack, packDir string, enabled bool) error
+	// knowledgeErr 包知识同步失败原因（管理视图显形；进程内状态，重启后由启动重同步收敛）。
+	knowledgeErrMu sync.Mutex
+	knowledgeErr   map[string]string
 }
 
 // ChainImpactChecker 判定「停用某包会影响哪些已启用的链模板」。
@@ -133,12 +142,65 @@ type DependencyChecker func(deps *agents.PackDepends) []string
 // SetDependencyChecker 注入环境前提判定面（run.go 装配）。
 func (s *PluginSvc) SetDependencyChecker(fn DependencyChecker) { s.depCheck = fn }
 
+// SetPackKnowledgeSync 注入包知识同步面（run.go 装配）。
+func (s *PluginSvc) SetPackKnowledgeSync(fn func(ctx context.Context, pack, packDir string, enabled bool) error) {
+	s.knowledgeSync = fn
+}
+
+// syncKnowledge 包知识同步（失败只告警：知识索引是派生面，不能把包安装/启停拖成
+// 两阶段失败；调用方在 reload 后重试即可收敛）。
+func (s *PluginSvc) syncKnowledge(ctx context.Context, pack, packDir string, enabled bool) {
+	if s.knowledgeSync == nil {
+		return
+	}
+	if err := s.knowledgeSync(ctx, pack, packDir, enabled); err != nil {
+		log.Printf("[plugin] 包 %s 知识同步失败（不影响包安装/启停）：%v", pack, err)
+		s.setKnowledgeError(pack, err.Error())
+		return
+	}
+	s.setKnowledgeError(pack, "")
+}
+
+func (s *PluginSvc) setKnowledgeError(pack, msg string) {
+	s.knowledgeErrMu.Lock()
+	defer s.knowledgeErrMu.Unlock()
+	if s.knowledgeErr == nil {
+		s.knowledgeErr = map[string]string{}
+	}
+	if msg == "" {
+		delete(s.knowledgeErr, pack)
+		return
+	}
+	s.knowledgeErr[pack] = msg
+}
+
+func (s *PluginSvc) knowledgeError(pack string) string {
+	s.knowledgeErrMu.Lock()
+	defer s.knowledgeErrMu.Unlock()
+	return s.knowledgeErr[pack]
+}
+
+// SyncAllKnowledge 启动时对已装且启用的、携带知识资产的包补同步（安装成功但当时
+// KB 不可用/同步失败的重试路径；无知识资产的包跳过）。
+func (s *PluginSvc) SyncAllKnowledge(ctx context.Context) {
+	snap := s.store.Load()
+	if snap == nil {
+		return
+	}
+	for _, meta := range snap.Metas {
+		if meta.KnowledgeDocs == 0 {
+			continue
+		}
+		s.syncKnowledge(ctx, meta.Name, filepath.Join(s.expertsDir, meta.Name), true)
+	}
+}
+
 // SetAudit 注入审计面（run.go 装配；包装卸/启停是专家能力面变更，必须长期留痕）。
 func (s *PluginSvc) SetAudit(a *audit.AuditSvc) { s.audit = a }
 
 // NewPluginSvc 构造。
 func NewPluginSvc(db *gorm.DB, store *agents.SnapshotStore, expertsDir string) *PluginSvc {
-	return &PluginSvc{db: db, store: store, expertsDir: expertsDir}
+	return &PluginSvc{db: db, store: store, expertsDir: expertsDir, knowledgeErr: map[string]string{}}
 }
 
 // SetReload 注入热替换钩子（= experts.Reload）。
@@ -188,7 +250,7 @@ func (s *PluginSvc) List(ctx context.Context) ([]PluginAdminView, error) {
 		v := PluginAdminView{Name: r.Name, Source: r.Source, Origin: r.Origin, Version: r.Version,
 			Description: metas[r.Name].Description, Disabled: r.Disabled,
 			Fingerprint: r.Fingerprint, InstalledAt: r.InstalledAt.Format(time.RFC3339),
-			DirPresent: true}
+			DirPresent: true, KnowledgeSyncError: s.knowledgeError(r.Name)}
 		if m, ok := metas[r.Name]; ok {
 			v.Experts = m.Experts
 			// 工具授权面（批次四百四十三）：包级聚合（per-expert 的最小权限 lint
@@ -262,6 +324,7 @@ func (s *PluginSvc) Install(ctx context.Context, src, expectedFingerprint string
 		Detail: map[string]any{"source": src, "version": readPackVersion(target),
 			// 工具授权面摘要（批次四百四十三）：事后可查「装它那一刻放开了什么」。
 			"tool_surface": s.surfaceSummaryOf(name)}})
+	s.syncKnowledge(ctx, name, target, true)
 	return s.viewOf(ctx, name)
 }
 
@@ -349,6 +412,7 @@ func (s *PluginSvc) Upgrade(ctx context.Context, name, src, expectedFingerprint 
 		Detail: map[string]any{"source": src, "takeover": takeover, "version": readPackVersion(target),
 			// 工具授权面摘要（批次四百四十三）。
 			"tool_surface": s.surfaceSummaryOf(name)}})
+	s.syncKnowledge(ctx, name, target, true)
 	return s.viewOf(ctx, name)
 }
 
@@ -380,6 +444,7 @@ func (s *PluginSvc) Uninstall(ctx context.Context, name, operator string) error 
 	if err := repo.DeletePlugin(ctx, s.db, name); err != nil {
 		return err
 	}
+	s.syncKnowledge(ctx, name, target, false)
 	s.audit.Record(audit.AuditEntry{Actor: operator, Action: audit.AuditPluginUninstall,
 		ResourceType: "plugin", ResourceID: name})
 	return nil
@@ -425,6 +490,7 @@ func (s *PluginSvc) SetEnabled(ctx context.Context, name string, enabled bool, o
 	if !enabled {
 		action = audit.AuditPluginDisable
 	}
+	s.syncKnowledge(ctx, name, filepath.Join(s.expertsDir, name), enabled)
 	s.audit.Record(audit.AuditEntry{Actor: operator, Action: action,
 		ResourceType: "plugin", ResourceID: name})
 	return nil

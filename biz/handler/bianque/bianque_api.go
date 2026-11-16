@@ -1828,6 +1828,7 @@ func SearchKnowledge(ctx context.Context, c *app.RequestContext) {
 				Snippet: textutil.TruncEllipsis(strings.TrimSpace(ch.Content), 200),
 				Score:   ch.Score,
 				Heading: ch.Metadata["heading"],
+				Pack:    packOfKnowledgeDoc(doc),
 			})
 		}
 	}
@@ -4857,12 +4858,15 @@ func KnowledgeStatus(ctx context.Context, c *app.RequestContext) {
 	listing := listKnowledgeDocs(deps.KBDir)
 	resp.TotalDocs = int64(len(listing))
 	for _, d := range listing {
-		if d.Source == "cases" {
+		switch d.Source {
+		case "cases":
 			resp.CasesDocs++
 			if d.Group != "" {
 				groups[d.Group] = true
 			}
-		} else {
+		case "pack":
+			resp.PackDocs++
+		default:
 			resp.ManualDocs++
 		}
 	}
@@ -5242,6 +5246,7 @@ func listKnowledgeDocs(dir string) []*knowledge.KnowledgeDocView {
 		view.Source = d.Source
 		view.TeamSlug = d.TeamSlug
 		view.Group = d.Group
+		view.Pack = d.Pack
 		view.SizeBytes = d.SizeBytes
 		view.UpdatedAt = d.UpdatedAt
 		view.Title = d.Title
@@ -6360,4 +6365,13 @@ func GetSessionSnapshot(ctx context.Context, c *app.RequestContext) {
 		Approvals:   toApprovalViews(snap.Approvals),
 		LastEventID: int64(snap.LastEventID),
 	})
+}
+
+// packOfKnowledgeDoc 包知识来源派生：knowledge/packs/<pack>/... → <pack>。
+func packOfKnowledgeDoc(doc string) string {
+	parts := strings.Split(filepath.ToSlash(doc), "/")
+	if len(parts) > 1 && parts[0] == "packs" {
+		return parts[1]
+	}
+	return ""
 }

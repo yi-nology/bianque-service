@@ -409,6 +409,82 @@ golden vector）单源在 `bianque-tools/docs/contracts/approval-token.md`，主
 方式（三种受控机制固定在类型 schema 里）、决定哪个 server 注入什么（那是 conf
 `mcp.servers.<name>.credentials` 的事，缺省不注入）。
 
+## 4.4 包内知识资产（knowledge/，可选——P1）
+
+包可以携带 `knowledge/` 目录，安装/升级/启用时物化到全局知识库目录，卸载/禁用时清理：
+
+```
+<包>/knowledge/
+  manifest.yaml
+  upstream/*.md      # 上游导出的知识子集（可选）
+  bianque/*.md       # 包作者手写的知识（可选）
+```
+
+`knowledge/manifest.yaml`：
+
+```yaml
+api_version: 1
+pack: <包名>
+docs:
+  - { path: upstream/a.md, layer: upstream }
+  - { path: bianque/b.md, layer: bianque }
+```
+
+每篇文档必须有 YAML frontmatter：`title` 必填；`layer` 可由 frontmatter 或 manifest
+`docs.layer` 提供；`scope` 本期只允许 `global`（缺省）；`tags` 可选。
+
+- **物化**：安装/升级/启用 → `knowledge.dir/packs/<包>/`（原子替换）；卸载/禁用 → 删除
+  缓存目录并按文件路径清理向量索引，然后 `Rescan`。
+- **可见性**：位于 `knowledge.dir` 根下，全局可检索；`ListDocs` 标 `Source=pack`、
+  `Pack=<包名>`，不参与案例组键/折叠。
+- **失败语义**：知识同步失败只告警，不回滚包安装/启停；reload/重装时重试。
+- **校验**：manifest `api_version`/`docs` 非空、路径存在、frontmatter `title`/`layer`、
+  `scope=global`；非法即 reload 失败。目录存在但缺 manifest = 失败（不留空壳）。
+
+## 4.5 包内图表规则（render/charts.yaml，可选——P1）
+
+包可以声明「工具结果 → 扁鹊 Report.ChartSpec」的确定性映射：
+
+```yaml
+api_version: 1
+rules:
+  - id: metrics-line
+    match: { tool: insights_query_metrics }
+    foreach: "$.results[*].charts[*]"
+    chart:
+      type: line
+      title: "$.title"
+      unit: "$.unit"
+      series: "$.series"
+      pointFormat: unix_ms
+```
+
+- `match.tool`：MCP 裸工具名；`foreach` 可选，受限路径只支持 `$`、`.field`、`[n]`、`[*]`。
+- `chart.type`：`pie|bar|line|topo|timeline`；`title` 必填；`items`（pie/bar）、
+  `series`（line/bar）、`nodes/edges`（topo）、`events`（timeline）。
+- 值可以是字面量或受限路径；`seriesLabel` 用于 map 形态标签（缺省拼接 `k=v`）；
+  `pointFormat`：`raw|unix_ms|unix_s`；`barValue`：`last|avg|max|min`。
+- **结构化通道**：扁鹊 MCP 池开 `TextResult`，宿主只拿文本；工具服务在请求头
+  `X-Kylin-Render: 1` 时于文本尾部附加 `bq-structured` JSON 块，runner 剥离后求值。
+- **上限**：单报告 6 图、单图 6 系列、单系列 300 点；运行时未命中只跳过，装载期非法
+  → reload 失败。
+
+## 4.6 写工具声明（mcp/*.yaml 的 write_tools，可选——P2）
+
+```yaml
+name: kylin-insight
+write_tools: [insights_pcap_start, insights_kb_add_case]
+```
+
+- `write_tools` 是治理元数据：这些工具**不得**出现在任何 `agent.yaml` 的 `tools.allow`
+  （装载期 fail-fast）；写操作只走 `changes kind=mcp_tool` + 审批。
+- 写工具必须同时出现在同文件 `tools` 清单；否则校验失败。
+- `changes/*.yaml` 的 `kind: mcp_tool` 扩展（P2）：声明 `server/tool/params/fixed_args/
+  verify_readonly_tools`；平台渲染为单行 `mcp:<server>/<tool> <json>`（固定参数 + LLM
+  参数，JSON 键排序），审批后由平台代调，执行器逐字比对审批步骤原文。`verify_readonly_tools`
+  只能引用同 server 的只读工具（不得在 `write_tools` 内）。
+- 默认只读；`KYLIN_INSIGHTS_READONLY` 等上游开关仍可进一步收紧。
+
 ## 5. 硬性校验（配错 = 启动/重载失败，错误清单逐条定位）
 
 | 规则 | 说明 |

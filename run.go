@@ -50,6 +50,7 @@ import (
 	"git.enjoye.top/enjoydream/bianque/internal/policyver"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
 	"git.enjoye.top/enjoydream/bianque/internal/service"
+	"git.enjoye.top/enjoydream/bianque/internal/service/packknowledge"
 	"git.enjoye.top/enjoydream/bianque/internal/skills"
 	"github.com/oagentkit/toolgate/policy"
 	"github.com/yi-nology/goagent-kernel/eventbus"
@@ -1539,6 +1540,40 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 	plugins.SetAudit(auditSvc)
 	plugins.SetTrashRetention(cfg.Plugin.TrashRetentionDays)
 	plugins.SetReload(func(ctx context.Context) error { _, _, err := experts.Reload(ctx); return err })
+	// 包知识同步（P1 通用能力）：knowledge/ → knowledge/packs/<pack>/ → RAG 索引；
+	// 卸载/禁用删除缓存并清理 Milvus 向量。失败只告警，不回滚包生命周期。
+	plugins.SetPackKnowledgeSync(func(ctx context.Context, pack, packDir string, enabled bool) error {
+		if strings.TrimSpace(cfg.Knowledge.Dir) == "" {
+			return fmt.Errorf("knowledge.dir 未配置，跳过包知识同步")
+		}
+		if enabled {
+			files, err := packknowledge.Sync(packDir, cfg.Knowledge.Dir, pack)
+			if err != nil {
+				return err
+			}
+			if len(files) > 0 && kbp.IndexFiles != nil {
+				kbp.IndexFiles(files)
+			}
+			kbp.Rescan()
+			return nil
+		}
+		files, err := packknowledge.Remove(cfg.Knowledge.Dir, pack)
+		if err != nil {
+			return err
+		}
+		if kbp.Milvus != nil {
+			for _, file := range files {
+				if derr := kbp.Milvus.DeleteFile(ctx, file); derr != nil {
+					log.Warnf("包知识向量清理失败 %s: %v", file, derr)
+				}
+			}
+		}
+		kbp.Rescan()
+		return nil
+	})
+	// 启动补同步：已装且启用的包若自带 knowledge/，安装时 KB 不可用/同步失败会在
+	// 进程重启后收敛；异步执行，避免 Rescan 拖慢启动。
+	go plugins.SyncAllKnowledge(context.Background())
 	// 环境前提判定面（批次四百四十二）：装包前核 depends_on（技能 + MCP）。
 	// ⚠️ **判定面在装配根注入**——插件服务不直接引技能库/MCP 配置（依赖方向：service
 	// 不上探装配面；本服务只负责「读出声明 → 问判定面 → 放行或拒绝」）。

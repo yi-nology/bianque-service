@@ -11,6 +11,7 @@ struct KnowledgeHitView {
     2: string snippet (api.json="snippet") // 命中片段（截断）
     3: double score   (api.json="score")   // 相关度（后端相关：TF-IDF 原始分 / hybrid RRF 融合分，跨后端不可横比）
     4: string heading (api.json="heading") // 命中块所属章节标题（空=文档无标题结构）
+    5: string pack    (api.json="pack")    // 包来源（packs/<pack>/ 派生；空=非包知识）
 }
 
 struct KnowledgeSearchReq {
@@ -39,17 +40,19 @@ struct KnowledgeStatusView {
     8: i64 group_count             (api.json="group_count")      // 知识组数（组键单源 internal/kbgroup，仅案例文档参与）
     9: i32 flywheel_cap            (api.json="flywheel_cap")     // 飞轮同组饱和上限（0=关闭去重）
     10: string dir                 (api.json="dir")              // 知识目录（相对工作目录）
+    11: i64 pack_docs              (api.json="pack_docs")        // 包知识文档数（packs/<pack>/ 下）
 }
 
 struct KnowledgeDocView {
     1: string name       (api.json="name")        // 文件名（含相对子目录，如 0908-abcd.md）
     2: string path       (api.json="path")        // 相对 knowledge 根（slash 形态；docs/doc/delete 的寻址键）
-    3: string source     (api.json="source")      // cases（飞轮归档，含团队归档）|manual（手册/人工）
+    3: string source     (api.json="source")      // cases（飞轮归档，含团队归档）|manual（手册/人工）|pack（包知识）
     4: string title      (api.json="title")       // 首个一级标题或首行（截 80 字）
     5: string group      (api.json="group")       // 知识组键（internal/kbgroup；空=非案例格式）
     6: i64 size_bytes    (api.json="size_bytes")
     7: i64 updated_at    (api.json="updated_at")  // unix 秒
     8: string team_slug  (api.json="team_slug")   // 团队档归属（teams/<slug>/ 路径派生，批次二百三十九；空=global 语料）
+    9: string pack       (api.json="pack")        // 包来源（source=pack 时非空）
 }
 
 struct KnowledgeDocListView {

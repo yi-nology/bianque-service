@@ -241,14 +241,18 @@ token 数、行号、PID、端口里出现 3 位数字是常态。
 **留给下轮的判定纪律**：出现新的错误文本判定点时，**先问「生产者能不能给类型/码」**，
 再问「判定式怎么写」。生产者侧补一个哨兵的成本远低于在每个消费方各写一次匹配。
 
-**两处刻意保留文本判定（勿重复评估）**：`repo.isBusyErr`（SQLite busy）与
-`service.isDuplicateErr` / `credentials.Store` 的 UNIQUE 判定。二者都有类型化正解
-（驱动 `*sqlite.Error.Code()` / PG `*pgconn.PgError`），但：
-- busy 那条**无法在本仓验证等价**——构造「真 busy」需要第二条连接持锁，实测挂住
-  （共享缓存内存库下写入阻塞而非立即报错）。误判方向是重试面，宁可保留两个精确稳定的
-  SQLite 英文文案，也不在无验证的情况下动它。待办：搭独立进程持锁的集成用例后再收口。
-- UNIQUE 那条类型化会把 **driver 实现耦合进业务层**（credentials/service 直接 import
-  sqlite 驱动），架构上是**倒退**；正解是方言吸收下沉到 repo 层单一谓词，属独立批次。
+**两处曾刻意保留的文本判定：均已收口（2026-11-16 批次五百八十四复核，勿再按旧结论处理）**
+
+- `repo.isBusyErr` → `gormx.IsBusyErr`（**类型化优先**：modernc `*sqlite.Error.Code()`
+  == SQLITE_BUSY/LOCKED，局部接口断言、根包零驱动链接；mattn 文本仅兜底）。旧「无法在
+  本仓验证等价」的待办已由上游「两连接、A 持 IMMEDIATE 锁 B 立撞 BUSY」的集成用例闭合
+  （`repo_session_input.go:54` 头注）。**迁移还顺带修了一个漏判**：modernc 的文案是
+  "The database file is locked (SQLITE_BUSY)"，不含旧判据的 "database is locked" 子串。
+- UNIQUE 判定 → `internal/dialect.IsUniqueViolation`（批次三百八十 D1 + 批次五百五十九
+  改用 `gormx.IsUniqueViolation` 兜底）：**类型面优先、命中类型但码不符即 false（文本
+  不翻案）**，类型取不到才落大小写不敏感文本兜底。方言吸收落在 `internal/dialect`，
+  消费方（`service/identity.IsDuplicateErr`、`credentials.Store`）只调谓词、不再各自
+  import 驱动——正是原结论要的「单一谓词」，只是落点叫 dialect 而不是 repo。
 
 ## 错误链优先：判定面先读链、再读文本（2026-10-19 批次三百五十四实弹）
 
@@ -1152,15 +1156,22 @@ cd ~/my_project/bq-verify && GOFLAGS=-mod=mod GOPROXY=off CGO_ENABLED=0 \
     两者都不是纯改善。若该路径将来变为可达，修法是**一行级**的：拿返回值决定
     发不发事件；**不必**接 `commitgate`（那要把收尾路径整体重写成租约形态，
     代价远大于收益）。
-  - `guardset`：**不接（暂）**——但它指向的痛点是**真的**。
-    本仓工具链是**装饰器式短路**（identity → schema → timeout → audit → budget →
-    injection scan，每个装饰器独立拒、第一个拒就收口）⇒ 模型**一轮只听得到一个
-    理由**，修完再撞下一个 ⇒ N 轮往返。`guardset` 的「一并求值 + 拒绝合成一条」
-    正是补这个。
-    ⇒ 但接入**不能直接照搬**：本仓链里**守卫与变换混在一起**——identity/schema/audit
-    是纯判定（可当 guard），而 output budget/mask/injection scan 是**变换**
-    （改输入改输出、有副作用，**不是** guardset 那种「无副作用、彼此独立」的判定）。
-    ⇒ 接入的前提是**先把链拆成「守卫」与「变换」两类** ⇒ 中等偏大改造 ⇒ **待排期**。
+  - `guardset`：**定案不适用（2026-11-16 批次五百八十四实读核实，撤销此前「待排期」）**。
+    此前结论的前提是「identity/schema/audit 是纯判定，可当 guard」——**实读不成立**：
+    - `WithIdentityGate`（`runner/identity.go:64`）**先执行工具再判出参**（requested 与
+      resolved 的自证名/checksum）⇒ 后置判定，调用前无从判起；
+    - `WithSchemaGuard`（`runner/schema_guard.go:45`）同样**后置**，且**不拒绝**——校验
+      失败只是往输出追加 `schemaDriftNote`（advisory 变换，不是门）；
+    - 唯一前置判定是 `policy.AuditGate`（`oagentkit/toolgate/policy/toolgate.go:34`）：
+      `gate.Decide` 在调用前裁决，但它**自带副作用**（onAudit 落审计事件、need_human
+      带外等人）——正是 guardset 契约明确排除的那类（「只适用于纯判定、无副作用、
+      彼此独立」）。
+    - 其余（timeout / output budget / injection scan）是变换，没有判定面。
+
+    ⇒ 本仓**前置纯判定 = 0 个**，也就不存在「多个守卫同时拒、模型一轮只听一个理由」的
+    场景；硬接等于把一个带副作用的判定塞进无副作用契约里。**再触发条件**：将来出现第二个
+    **前置且纯**的判定（参数级策略校验、资格预检一类）且与审计门彼此独立时，再按 kernel
+    的 `guardset.Set` 形态接——届时不需要「拆链」，因为新判定本来就长在前置位上。
 - **`trajectory`：不接（暂）——harness v0.15.0 新增包勘察定案（2026-11-04 批次四百八十一，勿重复调研）**：
   它是「eventbus 事件流 → 一轮 turn 的轨迹行」投影器（工具调用按 call_id 配对、
   实测耗时结构上只能是起止相减、四种配对缺口进 `Issues()` 显式可见、增量投影）。

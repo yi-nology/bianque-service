@@ -256,7 +256,21 @@ func (r *Runner) toolsFor(ctx context.Context, def *agents.AgentDef, req RunRequ
 //  5. 操作审计门：Mutating 判定（批次五十六）注解显式只读 → 覆盖动词启发式（根治
 //     「run_analyzers」类「run*」误报）；注解缺失/非只读回落动词启发——注解只降不升，
 //     第三方无注解工具不因缺注解升风险；
-//  6. 输出预算（per-server 覆盖全局；负=关，0=跟全局）。
+//  6. 输出预算（per-server 覆盖全局；负=关，0=跟全局）；
+//  7. 注入嫌疑扫描（最外层：模型见面=预算截断后的最终文本）。
+//
+// # 链上判定面分类（批次五百八十四实读核对；改这条链前先读这张表）
+//
+//	层        位次   性质
+//	identity  后置   判**出参**（requested vs resolved 的自证名/checksum）——会拒绝
+//	schema    后置   判**出参**（结构化契约）——**不拒绝**，只追加 schemaDriftNote
+//	audit     前置   唯一前置判定；**带副作用**（onAudit 落审计事件 + need_human 等人）
+//	timeout / budget / scan  后置  变换，无判定面
+//
+// ⇒ **前置纯判定 = 0 个** ⇒ kernel 的 `guardset`（「多个纯判定一并求值、拒绝合成一条」）
+// 在本仓**没有适用面**，硬接等于把带副作用的审计判定塞进无副作用契约（判定与依据
+// 见 AGENTS.md 的 guardset 条）。两条次序不变量：identity 必须在 budget **之内**
+// （截断后 checksum 校验必然失效）、audit 必须在执行**之前**（它负责的就是放不放行）。
 func (r *Runner) wrapMCPTool(req RunRequest, server, name string, safe, readOnly, retrievable bool,
 	it tool.InvokableTool) tool.InvokableTool {
 	// 图表规则（最内层）：解析 bq-structured 标记、产出 ChartSpec、剥离标记；

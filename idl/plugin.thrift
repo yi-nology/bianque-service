@@ -148,4 +148,5 @@ struct ListMarketView {
 
 struct MarketInstallReq {
     1: string name (api.path="name") // hub 索引中的包名
+    2: optional bool allow_destructive_tools (api.json="allow_destructive_tools") // 批598：知情同意（包带入变更面/破坏性工具授权时须显式确认；缺省=即拒）——市场路径与手工 bundle 安装同一披露闭环
 }

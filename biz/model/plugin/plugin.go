@@ -5643,6 +5643,8 @@ func (p *ListMarketView) String() string {
 type MarketInstallReq struct {
 	// hub 索引中的包名
 	Name string `thrift:"name,1" json:"name" path:"name"`
+	// 批598：知情同意（包带入变更面/破坏性工具授权时须显式确认；缺省=即拒）——市场路径与手工 bundle 安装同一披露闭环
+	AllowDestructiveTools *bool `thrift:"allow_destructive_tools,2,optional" form:"allow_destructive_tools" json:"allow_destructive_tools,omitempty" query:"allow_destructive_tools"`
 }
 
 func NewMarketInstallReq() *MarketInstallReq {
@@ -5656,8 +5658,22 @@ func (p *MarketInstallReq) GetName() (v string) {
 	return p.Name
 }
 
+var MarketInstallReq_AllowDestructiveTools_DEFAULT bool
+
+func (p *MarketInstallReq) GetAllowDestructiveTools() (v bool) {
+	if !p.IsSetAllowDestructiveTools() {
+		return MarketInstallReq_AllowDestructiveTools_DEFAULT
+	}
+	return *p.AllowDestructiveTools
+}
+
 var fieldIDToName_MarketInstallReq = map[int16]string{
 	1: "name",
+	2: "allow_destructive_tools",
+}
+
+func (p *MarketInstallReq) IsSetAllowDestructiveTools() bool {
+	return p.AllowDestructiveTools != nil
 }
 
 func (p *MarketInstallReq) Read(iprot thrift.TProtocol) (err error) {
@@ -5682,6 +5698,14 @@ func (p *MarketInstallReq) Read(iprot thrift.TProtocol) (err error) {
 		case 1:
 			if fieldTypeId == thrift.STRING {
 				if err = p.ReadField1(iprot); err != nil {
+					goto ReadFieldError
+				}
+			} else if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		case 2:
+			if fieldTypeId == thrift.BOOL {
+				if err = p.ReadField2(iprot); err != nil {
 					goto ReadFieldError
 				}
 			} else if err = iprot.Skip(fieldTypeId); err != nil {
@@ -5727,6 +5751,17 @@ func (p *MarketInstallReq) ReadField1(iprot thrift.TProtocol) error {
 	p.Name = _field
 	return nil
 }
+func (p *MarketInstallReq) ReadField2(iprot thrift.TProtocol) error {
+
+	var _field *bool
+	if v, err := iprot.ReadBool(); err != nil {
+		return err
+	} else {
+		_field = &v
+	}
+	p.AllowDestructiveTools = _field
+	return nil
+}
 
 func (p *MarketInstallReq) Write(oprot thrift.TProtocol) (err error) {
 	var fieldId int16
@@ -5736,6 +5771,10 @@ func (p *MarketInstallReq) Write(oprot thrift.TProtocol) (err error) {
 	if p != nil {
 		if err = p.writeField1(oprot); err != nil {
 			fieldId = 1
+			goto WriteFieldError
+		}
+		if err = p.writeField2(oprot); err != nil {
+			fieldId = 2
 			goto WriteFieldError
 		}
 	}
@@ -5771,6 +5810,25 @@ WriteFieldBeginError:
 	return thrift.PrependError(fmt.Sprintf("%T write field 1 begin error: ", p), err)
 WriteFieldEndError:
 	return thrift.PrependError(fmt.Sprintf("%T write field 1 end error: ", p), err)
+}
+
+func (p *MarketInstallReq) writeField2(oprot thrift.TProtocol) (err error) {
+	if p.IsSetAllowDestructiveTools() {
+		if err = oprot.WriteFieldBegin("allow_destructive_tools", thrift.BOOL, 2); err != nil {
+			goto WriteFieldBeginError
+		}
+		if err := oprot.WriteBool(*p.AllowDestructiveTools); err != nil {
+			return err
+		}
+		if err = oprot.WriteFieldEnd(); err != nil {
+			goto WriteFieldEndError
+		}
+	}
+	return nil
+WriteFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 2 begin error: ", p), err)
+WriteFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 2 end error: ", p), err)
 }
 
 func (p *MarketInstallReq) String() string {

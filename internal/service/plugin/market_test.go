@@ -125,7 +125,7 @@ func TestMarketCatalogMergesInstalledState(t *testing.T) {
 func TestMarketInstallFullChain(t *testing.T) {
 	svc, hub, db, calls := marketFixture(t)
 	ctx := context.Background()
-	v, err := svc.MarketInstall(ctx, "demo-pack", "tester")
+	v, err := svc.MarketInstall(ctx, "demo-pack", false, "tester")
 	if err != nil {
 		t.Fatalf("market install: %v", err)
 	}
@@ -166,7 +166,7 @@ func TestMarketInstallFullChain(t *testing.T) {
 		t.Fatalf("staging 残留: %v", entries)
 	}
 	// 再装同名 →「已存在」拒绝（升级走既有 upgrade 端点），不产生第二条安装审计。
-	if _, err := svc.MarketInstall(ctx, "demo-pack", "tester"); err == nil ||
+	if _, err := svc.MarketInstall(ctx, "demo-pack", false, "tester"); err == nil ||
 		!strings.Contains(err.Error(), "已存在") {
 		t.Fatalf("重复安装应拒且说明升级路径: %v", err)
 	}
@@ -179,7 +179,7 @@ func TestMarketInstallFullChain(t *testing.T) {
 
 func TestMarketInstallUnknownPackIsDiscernible(t *testing.T) {
 	svc, _, _, _ := marketFixture(t)
-	_, err := svc.MarketInstall(context.Background(), "no-such-pack", "tester")
+	_, err := svc.MarketInstall(context.Background(), "no-such-pack", false, "tester")
 	if !errors.Is(err, markettool.ErrPackNotFound) {
 		t.Fatalf("未知包应判别为 ErrPackNotFound: %v", err)
 	}

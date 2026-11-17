@@ -177,5 +177,7 @@ export interface ListMarketView {
 export interface MarketInstallReq {
   // hub 索引中的包名
   name: string;
+  // 批598：知情同意（包带入变更面/破坏性工具授权时须显式确认；缺省=即拒）——市场路径与手工 bundle 安装同一披露闭环
+  allow_destructive_tools?: boolean;
 }
 

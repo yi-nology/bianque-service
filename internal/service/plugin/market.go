@@ -111,10 +111,11 @@ func (s *PluginSvc) MarketCatalog(ctx context.Context) (*MarketCatalog, error) {
 // 复用 Install 原子管线。预期闸门与手工 bundle 安装完全一致：
 //
 //	TOFU（expectedFingerprint 空=首装信任，市场源无预知哈希可比）、缺前提即拒
-//	（allow_missing_deps=false）、破坏性工具授权即拒（allow_destructive_tools=false）
-//	——三者共同构成「从市场一键装」与「手工装 bundle」同一披露闭环，前端复用
+//	（allow_missing_deps=false）、破坏性工具授权即拒（allowDestructiveTools 缺省 false，
+//	前端披露确认后带标志重试——与手工安装同一闭环）
+//	——三者共同构成「从市场一键装」与「手工 bundle 安装」同一披露闭环，前端复用
 //	既有披露 UI，无需新授权通道。同名已存在即拒（升级走既有 upgrade 端点）。
-func (s *PluginSvc) MarketInstall(ctx context.Context, name, operator string) (*PluginAdminView, error) {
+func (s *PluginSvc) MarketInstall(ctx context.Context, name string, allowDestructiveTools bool, operator string) (*PluginAdminView, error) {
 	staging, cleanup, err := markettool.PreparePackFromHub(s.hubURL, s.hubRef, name)
 	if err != nil {
 		return nil, err
@@ -126,5 +127,5 @@ func (s *PluginSvc) MarketInstall(ctx context.Context, name, operator string) (*
 	if s.hubRef != "" {
 		src = s.hubURL + "@" + s.hubRef
 	}
-	return s.installFrom(ctx, staging, src, "", false, false, operator)
+	return s.installFrom(ctx, staging, src, "", false, allowDestructiveTools, operator)
 }

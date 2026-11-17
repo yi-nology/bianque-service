@@ -6446,7 +6446,13 @@ func InstallMarketPlugin(ctx context.Context, c *app.RequestContext) {
 		mw.ErrorResp(c, 400, "缺少包名（路径 :name）")
 		return
 	}
-	v, err := deps.Plugins.MarketInstall(ctx, name, operatorOf(c))
+	// 知情同意通道（批598）：市场路径与手工 bundle 安装同一披露闭环——
+	// 服务端先拒（词面与手工安装同源）→ 前端弹披露 → 带标志重试。
+	allowDestructive := false
+	if req.AllowDestructiveTools != nil {
+		allowDestructive = *req.AllowDestructiveTools
+	}
+	v, err := deps.Plugins.MarketInstall(ctx, name, allowDestructive, operatorOf(c))
 	if err != nil {
 		switch {
 		case errors.Is(err, markettool.ErrPackNotFound):

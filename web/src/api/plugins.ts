@@ -3,6 +3,7 @@ import type {
   InstallPluginReq,
   ListMarketView,
   ListPluginsView,
+  MarketInstallReq,
   PluginAdminView,
   PluginNameReq,
   PluginOpView,
@@ -110,13 +111,11 @@ export function listMarket(): Promise<ListMarketView> {
 }
 
 // installMarketPlugin 市场按名安装（hub 备 staging → 复用 Install 原子管线）。
-// ⚠️ 生成件 MarketInstallReq（498b2f50）仅 name——服务端 consent 通道
-//（allow_destructive_tools）未随批落地，MarketInstall 服务面硬编码 false。此处先行
-// 上送该键（服务端绑定层对未知键忽略，无害），后端 IDL 补字段后披露重试即闭合，
-// 前端无须再改——故不用 satisfies 钉键集（有意超出生成件声明面，理由如上）。
+// allowDestructiveTools 知情同意（批598）：服务端先拒 → 披露 Modal → 带标志重试
+// ——与手工 bundle 安装同一披露闭环（MarketInstallReq 字段 2，debc8aa5 同款语义）。
 export function installMarketPlugin(name: string, allowDestructiveTools = false): Promise<PluginOpView> {
   return post(`${BASE}/market/plugins/${encodeURIComponent(name)}/install`, {
     name,
-    ...(allowDestructiveTools ? { allow_destructive_tools: true } : {}),
-  });
+    allow_destructive_tools: allowDestructiveTools,
+  } satisfies Partial<MarketInstallReq>);
 }

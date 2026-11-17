@@ -161,6 +161,18 @@ func (s *Scheduler) HandleTask(ctx context.Context, sess *model.Session) (finalS
 		}
 	}
 
+	// 轮次根 span（批次五百九十三）：一次会话轮 = 一条 Langfuse trace。
+	// 没有它每个环节各成孤岛；有了它 intent → agent → tool/generation 归成一棵树，
+	// langfuse.session.id 让多轮归入同一 session。span 在收尾出口统一收口
+	// （defer 读命名返回 err；panic 由 recoverPanic 兜，迟到 End 对已结束 span 无操作）。
+	// 正文采集规则与 flow/observe 同源（conf otel.capture_content，缺省关）。
+	turnRules := flow.ContentRules{Capture: s.d().OTelCaptureContent, MaxChars: s.d().OTelContentMaxChars}
+	ctx, turnSpan := flow.TurnSpan(ctx, sess.SessionID, sess.CaseID, input, turnRules)
+	var traceTarget, traceSummary string
+	defer func() {
+		flow.TurnSpanEnd(turnSpan, traceTarget, traceSummary, err, turnRules)
+	}()
+
 	// 会话级用量归因：意图路由等环节外 LLM 调用也计入会话（无 StepID，事件不挂环节，
 	// agent 标 intent 供账本按环节分解时不落 unknown 桶）；环节内调用在 runner.Run 里覆写。
 	ctx = llm.WithAttribution(ctx, llm.Attribution{
@@ -201,9 +213,13 @@ func (s *Scheduler) HandleTask(ctx context.Context, sess *model.Session) (finalS
 		flowInput, dec = s.Clarifier().RouteInput(rctx, db, sess, input, history, flowInput)
 		flow.IntentSpanEnd(rsp, dec)
 	}
+	traceTarget = dec.Target
 	final, err := s.dispatchFlow(ctx, db, sess, input, flowInput, dec)
 	if err != nil {
 		return s.finalize().FinalizeTaskError(ctx, db, sess, err)
+	}
+	if final != nil {
+		traceSummary = final.Summary
 	}
 	return s.finalize().FinalizeTaskSuccess(ctx, db, sess, final)
 }

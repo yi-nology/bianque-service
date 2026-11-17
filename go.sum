@@ -664,8 +664,8 @@ github.com/oagentkit/agent v0.15.0 h1:KxFfah+hq1dEqGElFeBXGOpQ610mqF5jhy53SzJR8z
 github.com/oagentkit/agent v0.15.0/go.mod h1:li5g9dkl6z93b4jj8fVE9+jv74yCIvaziJMJMpyDMXg=
 github.com/oagentkit/guardx v0.28.0 h1:+7aKnaJ4HqZLqSMd5QfgI5bTbWy3QYpgPQ1tkIpysQs=
 github.com/oagentkit/guardx v0.28.0/go.mod h1:OzgOOEn1E7MsoRhtywx2d9WhzEYxzK/o2px+EpBXnUg=
-github.com/oagentkit/llm v0.26.0 h1:3SjFgc2W79BqtagycrCsBgOxzwZVrR3ZdYLFCP69UKE=
-github.com/oagentkit/llm v0.26.0/go.mod h1:M+MNQTivTtlvn6AZIXc+BUX0oovJzljh6+NVSLPlw7k=
+github.com/oagentkit/llm v0.27.0 h1:cGhAFo03/O9IRIuhT5rCvrLZzSCeQxpWySTdAEiIW+g=
+github.com/oagentkit/llm v0.27.0/go.mod h1:UoKlVGV0ZvsQq0YKdM+roJ94NrR9YEglzvXqiyA3ALs=
 github.com/oagentkit/mcpkit v0.14.0 h1:yA1jFwk4ycEnUtNpXbEPQEBd/i7HR2vx6dohCtV7S9M=
 github.com/oagentkit/mcpkit v0.14.0/go.mod h1:XDWrxYUGQG6yf2rxepA+NNmZa9J36d4ogiMLtlHiHs0=
 github.com/oagentkit/queue v0.12.0 h1:AgCnhpw19dSpAkEgGgRPZ+nJ1+m8KAehxzBv+BVEfxk=

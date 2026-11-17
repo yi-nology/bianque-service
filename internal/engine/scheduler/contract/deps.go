@@ -106,6 +106,11 @@ type Deps struct {
 	// DrainTurns closer 等在途轮自然收敛至本预算，遗留轮强制中断留启动对账。负=
 	// 整体关闭（存量语义：停机即杀轮）。部署侧 stop grace 须 ≥ 本值+启动对账余量。
 	DrainTimeout time.Duration
+	// 观测面正文采集（批次五百九十三，conf otel.capture_content / content_max_chars）：
+	// trace store 是永久留存面 ⇒ 缺省关；开启时各 span 出口先脱敏再截断。
+	// 引擎只读这两个值（flow.ContentRules 翻译），不认配置键名。
+	OTelCaptureContent  bool
+	OTelContentMaxChars int
 	// 实例心跳租约 TTL（批次一百三十三，conf cluster.lease_ttl；0=包内缺省 60s，负=关闭
 	// 心跳判定回落纯事件静默）。打点间隔 15s（background.go instance-heartbeat，与本处
 	// 耦合——调 TTL 至少留 3 拍余量）。owner=本副本/空的会话不走心跳判定，仍按事件静默

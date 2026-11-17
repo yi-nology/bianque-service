@@ -7,6 +7,7 @@ package flow
 import (
 	"context"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
+	"git.enjoye.top/enjoydream/bianque/internal/llm"
 	"sync"
 
 	"go.opentelemetry.io/otel"
@@ -43,7 +44,89 @@ const (
 	attrIntentTgt  = "bq.intent.target"
 	attrIntentPrio = "bq.intent.priority"
 	attrIntentSrc  = "bq.intent.source"
+
+	// Langfuse 观测面属性（批次五百九十三）。词表是 Langfuse 官方 OTel 摄取规范
+	// （generation 级属性在 internal/llm/langfuse.go，此处是 trace/span 级）：
+	//   - observation.type 显式声明 span 语义（agent/tool/chain），Langfuse 按它渲染树；
+	//   - session.id 让同一会话的多条 trace 归入同一 session（否则一轮一条孤岛）；
+	//   - trace.name 取路由目标（「这条 trace 是干什么的」一列可读）。
+	attrLfObsType   = "langfuse.observation.type"
+	attrLfSessionID = "langfuse.session.id"
+	attrLfInput     = "langfuse.observation.input"
+	attrLfOutput    = "langfuse.observation.output"
+	attrLfTraceName = "langfuse.trace.name"
+	attrLfLevel     = "langfuse.observation.level"
+	attrLfStatusMsg = "langfuse.observation.status_message"
 )
+
+// ContentRules 观测面正文采集规则（conf otel.capture_content / content_max_chars
+// 的 flow 侧翻译）。为零值 = 不采正文（只记长度与元数据）。
+//
+// 放在 flow 而不是直接读 conf：Engine 的装配面是 contract.Deps（批次五百九十三），
+// 本包不该知道配置键名。
+type ContentRules struct {
+	Capture  bool
+	MaxChars int // ≤0 按 4000
+}
+
+func (r ContentRules) capChars() int {
+	if r.MaxChars <= 0 {
+		return 4000
+	}
+	return r.MaxChars
+}
+
+// contentAttr 正文属性的统一出口：脱敏 + 截断单源在 internal/llm（trace 出口
+// 与 generation span 共用同一条纪律），规则关时返回空串（调用方据此不下属性）。
+func (r ContentRules) contentAttr(s string) string {
+	if !r.Capture || s == "" {
+		return ""
+	}
+	return llm.TruncateTraceText(llm.SanitizeTraceText(s), r.capChars())
+}
+
+// TurnSpan 轮次根 span（批次五百九十三）：一次会话轮 = 一条 Langfuse trace。
+//
+// 为什么要有根 span：Langfuse 从根 span 建 trace，没有它每个 agent 环节各成一条
+// 孤岛；有了它，intent → agent → tool/generation 归成一棵树，且 session.id 让多轮
+// 归入同一 session（Langfuse 里可按会话回看「这轮到底做了什么」）。
+//
+// input 受 ContentRules 控制（缺省不采正文）：用户输入的原文进 trace store 是
+// 永久留存面，必须显式开启。
+func TurnSpan(ctx context.Context, sid, cid, input string, rules ContentRules) (context.Context, trace.Span) {
+	attrs := []attribute.KeyValue{
+		attribute.String(attrLfObsType, "agent"),
+		attribute.String(attrLfSessionID, sid),
+		attribute.String(attrSession, sid),
+		attribute.String(attrCase, cid),
+	}
+	if in := rules.contentAttr(input); in != "" {
+		attrs = append(attrs, attribute.String(attrLfInput, in))
+	}
+	return tracer.Start(ctx, "bianque.turn", trace.WithAttributes(attrs...))
+}
+
+// TurnSpanEnd 轮次收口：写 trace 名（路由目标）与终态。
+//
+// output 传终报摘要（有则写，受采集开关控制）——Langfuse 的 trace 列表用
+// 「名字 + 输出摘要」两列判断这条 trace 值不值得点进去。
+func TurnSpanEnd(sp trace.Span, target, output string, err error, rules ContentRules) {
+	if target != "" {
+		sp.SetAttributes(attribute.String(attrLfTraceName, target))
+	}
+	if out := rules.contentAttr(output); out != "" {
+		sp.SetAttributes(attribute.String(attrLfOutput, out))
+	}
+	if err != nil {
+		msg := llm.TruncateTraceText(llm.SanitizeTraceText(err.Error()), rules.capChars())
+		sp.SetAttributes(
+			attribute.String(attrLfLevel, "ERROR"),
+			attribute.String(attrLfStatusMsg, msg),
+		)
+		sp.SetStatus(codes.Error, msg)
+	}
+	sp.End()
+}
 
 // intentSpan 意图路由段 span（HandleTask 路由决策段包裹；otel.enable=false 时全局 noop
 // tracer 零开销）。收口补决策落点三属性——路由质量与模型成本在同一 trace 内对账。
@@ -54,6 +137,8 @@ func IntentSpan(ctx context.Context, sid, cid, model string) (context.Context, t
 		attribute.String(attrGenAIModel, model),
 		attribute.String(attrSession, sid),
 		attribute.String(attrCase, cid),
+		attribute.String(attrLfObsType, "chain"),
+		attribute.String(attrLfSessionID, sid),
 	))
 }
 
@@ -74,22 +159,28 @@ type stepObserve struct {
 	base  context.Context       // 携带环节 span 的上下文（工具 span 的父）
 	step  trace.Span            // 环节 span
 	spans map[string]trace.Span // 短 call_id → tool span
+	rule  ContentRules          // 正文采集规则（批次五百九十三；零值=不采）
 }
 
 // newStepObserve 开启环节 span（name=agent.<slug>）。
-func newStepObserve(ctx context.Context, slug, sid, cid string, stepID uint64, depth int) *stepObserve {
+func newStepObserve(ctx context.Context, slug, sid, cid string, stepID uint64, depth int,
+	rules ContentRules) *stepObserve {
 	ctx, sp := tracer.Start(ctx, "agent."+slug, trace.WithAttributes(
 		attribute.String(attrAgent, slug),
 		attribute.String(attrSession, sid),
 		attribute.String(attrCase, cid),
 		attribute.Int64(attrStep, int64(stepID)),
 		attribute.Int(attrDepth, depth),
+		attribute.String(attrLfObsType, "agent"),
+		attribute.String(attrLfSessionID, sid),
 	))
-	return &stepObserve{base: ctx, step: sp, spans: map[string]trace.Span{}}
+	return &stepObserve{base: ctx, step: sp, spans: map[string]trace.Span{}, rule: rules}
 }
 
 // toolStart 工具声明点：开 tool_call span（父=环节 span）。
-func (o *stepObserve) toolStart(callID, nativeID, toolName, digest string, iteration int) {
+//
+// args 只在采集开启时落到 span（缺省只记 digest——参数里可能有凭据/长文本）。
+func (o *stepObserve) toolStart(callID, nativeID, toolName, digest, args string, iteration int) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	_, sp := tracer.Start(o.base, "tool_call."+toolName, trace.WithAttributes(
@@ -98,12 +189,16 @@ func (o *stepObserve) toolStart(callID, nativeID, toolName, digest string, itera
 		attribute.String(attrTool, toolName),
 		attribute.String(attrDigest, digest),
 		attribute.Int(attrIter, iteration),
+		attribute.String(attrLfObsType, "tool"),
 	))
+	if in := o.rule.contentAttr(args); in != "" {
+		sp.SetAttributes(attribute.String(attrLfInput, in))
+	}
 	o.spans[callID] = sp
 }
 
-// toolEnd 工具结果点：补实际工具名/耗时/身份裁决后收口。
-func (o *stepObserve) toolEnd(callID, actualTool, verdict string, latencyMS int64) {
+// toolEnd 工具结果点：补实际工具名/耗时/身份裁决/结果正文后收口。
+func (o *stepObserve) toolEnd(callID, actualTool, verdict string, latencyMS int64, result string) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	sp, ok := o.spans[callID]
@@ -111,11 +206,15 @@ func (o *stepObserve) toolEnd(callID, actualTool, verdict string, latencyMS int6
 		return // 声明未入跟踪（异常事件流）：静默跳过，配对异常由 pairer/watchdog 留痕
 	}
 	delete(o.spans, callID)
-	sp.SetAttributes(
+	attrs := []attribute.KeyValue{
 		attribute.String(attrActual, actualTool),
 		attribute.Int64(attrLatency, latencyMS),
 		attribute.String(attrVerdict, verdictOrOK(verdict)),
-	)
+	}
+	if out := o.rule.contentAttr(result); out != "" {
+		attrs = append(attrs, attribute.String(attrLfOutput, out))
+	}
+	sp.SetAttributes(attrs...)
 	sp.End()
 }
 

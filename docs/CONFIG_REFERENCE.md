@@ -6,7 +6,7 @@
 > 生成器：`internal/tooling/configref`（AST 读取声明处注释，故说明与代码同源）。
 > 未在此列出的键**会被拒载**（顶层配置严格模式：未知键启动即失败）。
 
-共 238 个配置键。
+共 240 个配置键。
 
 ## access_log
 
@@ -349,6 +349,8 @@
 
 | 键 | 类型 | 说明 |
 |---|---|---|
+| `otel.capture_content` | `*bool` | CaptureContent 是否把 LLM prompt/completion 与工具参数/结果正文写进 trace （批次五百九十三 Langfuse 接入）——**指针三态，缺省 false（只记元数据）**。 |
+| `otel.content_max_chars` | `int` | ContentMaxChars 单条正文抓取上限（rune；缺省 4000，≤0 按缺省）。 超限截断并在尾部留痕（…[truncated N chars]）——截断事实必须可见，不静默丢尾。 |
 | `otel.enable` | `bool` | 默认关（无 collector 部署不空转） |
 | `otel.endpoint` | `string` | protocol=grpc（缺省）：host:port 如 collector:4317；protocol=http：完整 URL（Langfuse 形态 https://<lf>/api/public/otel/v1/traces） |
 | `otel.headers` | `map[string]string` | Headers http 形态的导出请求头；值支持 $VAR/${VAR} 环境引用（expandOTelHeaders 启动展开，空展开=剔除该头——密钥不落配置文件纪律，同 mcp headers）。 |

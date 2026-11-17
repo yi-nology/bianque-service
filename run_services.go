@@ -17,6 +17,7 @@ import (
 	"github.com/cloudwego/eino/callbacks"
 	einomodel "github.com/cloudwego/eino/components/model"
 	"github.com/nats-io/nats.go"
+	akllm "github.com/oagentkit/llm"
 	"github.com/oagentkit/llm/obsx"
 	agentkitworker "github.com/oagentkit/queue/worker"
 	"github.com/oekit/bootstrap"
@@ -97,9 +98,49 @@ func connectNATS(cfg *conf.Config, app *bootstrap.App, log logx.Logger) (*nats.C
 // leader：副本写库、leader 轮询认领编排（isLeader 缺省恒真=standalone）。
 func setupObservability(rootCtx context.Context, cfg *conf.Config, app *bootstrap.App, log logx.Logger,
 	sqlDB *sql.DB, instanceID string, usageSink func(llm.UsageRecord)) (context.Context, func() bool, error) {
-	obsCtx := callbacks.InitCallbacks(rootCtx, nil,
+	// ③ Generation span 出口（批次五百九十三）：**上游 obsx 实现**
+	// （oagentkit/llm v0.27.0，issue #216）——四路回调/流式异步排空/Langfuse
+	// 词表都在上游；本仓只注入三样宿主语义：
+	//   Sanitize  = 本仓脱敏面（logredact→pii；上游不引宿主 PII 库）
+	//   Labels    = 归因标签（账本与 trace 读同一份快照，晚定型模型名不会分叉）
+	//   ModelName = 选链后实际模型名（eino 回调的 Config.Model 常缺）
+	// 只在 otel 真启用时注册——otel 关时连消息序列化都不做（span 恒 noop 也不该
+	// 付序列化成本）。
+	//
+	// 显性化纪律（「配置齐即激活须显性化」的同款要求）：采集开关的两个方向都要留痕，
+	// 否则「Langfuse 里为什么没有正文」和「我明明关了为什么有正文」都无从判断。
+	handlers := []callbacks.Handler{
 		llm.NewUsageHandler(usageSink),
-		obsx.NewTracingHandler(log, obsx.Options{SlowThreshold: 30 * time.Second}))
+		obsx.NewTracingHandler(log, obsx.Options{SlowThreshold: 30 * time.Second}),
+	}
+	otelOn := cfg.OTel.Enable && cfg.OTel.Endpoint != ""
+	capture := cfg.OTel.CaptureContentOn()
+	switch {
+	case otelOn && capture:
+		log.Warnf("otel 正文采集已开启（capture_content=true）：LLM prompt/completion 与工具参数/结果进入 trace store（已脱敏，单条≤%d 字符）", cfg.OTel.ContentCapChars())
+	case otelOn:
+		log.Infof("otel 已启用但 capture_content=false：Langfuse/Jaeger 只有元数据（模型/token/耗时），不含 prompt/completion 正文")
+	case capture:
+		log.Warnf("otel.capture_content=true 但 otel.enable/endpoint 未启用：正文采集不生效（配置错位）")
+	}
+	if otelOn {
+		handlers = append(handlers, obsx.NewOTelGenerationHandler(obsx.GenTraceOptions{
+			CaptureContent:  capture,
+			MaxChars:        cfg.OTel.ContentCapChars(),
+			Sanitize:        llm.SanitizeTraceText,
+			Labels:          akllm.UsageLabelsFrom,
+			AttributePrefix: "bq",      // bq.session_id / bq.case_id / bq.agent / bq.step_id
+			SystemName:      "bianque", // gen_ai.system
+			ModelName: func(ctx context.Context) string {
+				// 选链回填的实际模型名（归因面）；空=上游回落组件标识。
+				if a, ok := llm.AttributionFrom(ctx); ok {
+					return a.Model
+				}
+				return ""
+			},
+		}))
+	}
+	obsCtx := callbacks.InitCallbacks(rootCtx, nil, handlers...)
 	isLeader := func() bool { return true }
 	if cfg.Mode == "cluster" {
 		ls := cluster.NewPGLeaseStore(sqlDB)

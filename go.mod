@@ -22,7 +22,7 @@ require (
 	github.com/nats-io/nats.go v1.55.0
 	github.com/oagentkit/agent v0.15.0
 	github.com/oagentkit/guardx v0.28.0
-	github.com/oagentkit/llm v0.26.0
+	github.com/oagentkit/llm v0.27.0
 	github.com/oagentkit/mcpkit v0.14.0
 	github.com/oagentkit/queue v0.12.0
 	github.com/oagentkit/rag v0.11.11

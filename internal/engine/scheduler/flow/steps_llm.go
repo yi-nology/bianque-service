@@ -38,7 +38,13 @@ func (e *Engine) runLLMStep(ctx context.Context, sess *model.Session, slug, inst
 	toolDone := 0 // 已收口工具调用数（批次一百二十七 Meta.ToolCalls）
 	started := time.Now()
 	pairer := newToolPairer()
-	obs := newStepObserve(ctx, slug, sid, cid, stepID, depth)
+	// 观测面正文采集规则（批次五百九十三）：conf 的 otel.capture_content /
+	// content_max_chars 由 Deps 透传，工具参数/结果在 span 上按同一纪律脱敏截断。
+	deps := e.c.Deps()
+	obs := newStepObserve(ctx, slug, sid, cid, stepID, depth, ContentRules{
+		Capture:  deps.OTelCaptureContent,
+		MaxChars: deps.OTelContentMaxChars,
+	})
 	pac := contract.NewDeltaPacer() // 真流式增量节流（agentkit 开流后 reasoning/text 分片经此合并发布）
 	defer func() {
 		// 增量残尾收口（调用轮正文无权威快照，只在此落地），先于环节观测收尾
@@ -59,9 +65,14 @@ func (e *Engine) runLLMStep(ctx context.Context, sess *model.Session, slug, inst
 	// 收敛为环节失败（走既有降级占位语义），编排得以推进或收尾。
 	// runCtx 恒可取消：身份守卫 abort_step 策略（checksum 违规内容级污染不可自纠）
 	// 经同一句柄整环中断（spec 2026-09-15-tool-identity-otel-guard-design P2）。
-	runCtx, abortCancel := context.WithCancel(ctx)
+	//
+	// ⭐ 基座取 obs.base 而不是 ctx（批次五百九十三）：obs.base 携带环节 span——
+	// 由此 ReAct 每轮 LLM 调用的 generation span 才是 agent span 的子节点
+	// （取 ctx 会让两者成兄弟，Langfuse 树里「这次调用属于哪个专家」就断了）。
+	// 取消语义不变（obs.base 由 ctx 派生，只多了一个 span 值）。
+	runCtx, abortCancel := context.WithCancel(obs.base)
 	defer abortCancel()
-	limit := e.c.Deps().StepTimeout
+	limit := deps.StepTimeout
 	if v := stepTimeoutFromCtx(ctx); v > 0 {
 		limit = v // 派发作用域动态上限（批次一百八十：意图/目标驱动的覆盖优先于全局缺省）
 	}
@@ -218,7 +229,7 @@ func (e *Engine) runLLMStep(ctx context.Context, sess *model.Session, slug, inst
 				}
 				digest := argsDigest(ev.Args)
 				callID := pairer.call(ev.CallID, ev.Tool, digest)
-				obs.toolStart(callID, ev.CallID, ev.Tool, digest, round)
+				obs.toolStart(callID, ev.CallID, ev.Tool, digest, ev.Args, round)
 				e.c.Publisher().PubEvent(sid, cid, &stepID,
 					events.ToolCall(slug, round, ev.Tool, callID, textutil.TruncEllipsis(ev.Args, contract.CapToolArgs)))
 			case agentrun.EventToolResult:
@@ -241,7 +252,7 @@ func (e *Engine) runLLMStep(ctx context.Context, sess *model.Session, slug, inst
 					latency := time.Since(pc.Start).Milliseconds()
 					opt.LatencyMS = &latency         // 指针：0ms 是合法时延，不能靠零值判缺席
 					opt.IdentityVerdict = pc.Verdict // 空串由构造器判空（守卫违规另有独立 error 事件）
-					obs.toolEnd(pc.ID, ev.Tool, pc.Verdict, latency)
+					obs.toolEnd(pc.ID, ev.Tool, pc.Verdict, latency, ev.Text)
 				}
 				e.c.Publisher().PubEvent(sid, cid, &stepID,
 					events.ToolResult(slug, ev.Tool,

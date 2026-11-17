@@ -27,6 +27,7 @@ import (
 	"gorm.io/gorm"
 
 	"git.enjoye.top/enjoydream/bianque/internal/agents"
+	"git.enjoye.top/enjoydream/bianque/internal/fsutil"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
 	"git.enjoye.top/enjoydream/bianque/internal/service/audit"
@@ -109,6 +110,10 @@ type PluginSvc struct {
 	// 磁盘现状现算，状态更新）。
 	reconcileMu   sync.Mutex
 	lastReconcile map[string][]PluginDiagnostic
+	// hubURL/hubRef 市场来源（批598；SetMarketSource 注入，hubURL 空=缺省官方
+	// hub——补缺省在 setter 内完成，消费面 MarketCatalog/MarketInstall 不再判空）。
+	hubURL string
+	hubRef string
 }
 
 // ChainImpactChecker 判定「停用某包会影响哪些已启用的链模板」。
@@ -287,6 +292,14 @@ func (s *PluginSvc) List(ctx context.Context) ([]PluginAdminView, error) {
 // expectedFingerprint：**供应链完整性期望值**（批次四百三十八）——非空则逐字比对
 // 包内容 pack.yaml 的 sha256，不符即拒（首装无已知哈希时留空 = TOFU 语义不变）。
 func (s *PluginSvc) Install(ctx context.Context, src, expectedFingerprint string, allowMissingDeps, allowDestructiveTools bool, operator string) (*PluginAdminView, error) {
+	return s.installFrom(ctx, src, src, expectedFingerprint, allowMissingDeps, allowDestructiveTools, operator)
+}
+
+// installFrom 安装管线本体（Install 与 MarketInstall 共用；批598 拆出）。
+// srcLabel 是**审计面的来源描述**——src 常是临时路径（zip 落盘/市场 staging，
+// 装完即清），审计里记一个死路径回答不了「装它那一刻从哪来」；市场安装传
+// hub 来源描述，其余调用方传 src 本身（行为与拆分前逐字一致）。
+func (s *PluginSvc) installFrom(ctx context.Context, src, srcLabel, expectedFingerprint string, allowMissingDeps, allowDestructiveTools bool, operator string) (*PluginAdminView, error) {
 	name, staged, err := s.stagePack(ctx, src)
 	if err != nil {
 		return nil, err
@@ -327,7 +340,7 @@ func (s *PluginSvc) Install(ctx context.Context, src, expectedFingerprint string
 	}
 	s.audit.Record(audit.AuditEntry{Actor: operator, Action: audit.AuditPluginInstall,
 		ResourceType: "plugin", ResourceID: name,
-		Detail: map[string]any{"source": src, "version": readPackVersion(target),
+		Detail: map[string]any{"source": srcLabel, "version": readPackVersion(target),
 			// 工具授权面摘要（批次四百四十三）：事后可查「装它那一刻放开了什么」。
 			"tool_surface": s.surfaceSummaryOf(name)}})
 	s.syncKnowledge(ctx, name, target, true)
@@ -694,35 +707,10 @@ func readDerivedFrom(path string) *PluginDerivedFrom {
 	return prov.DerivedFrom
 }
 
-// copyDir 递归拷贝目录（无跳过表；单源 CopyDir）。
-func copyDir(src, dst string) error { return CopyDir(src, dst, nil) }
-
-// CopyDir 递归拷贝目录树（导出单源：插件运行时安装与 bq-markettool install
-// CLI 此前的两份同构 WalkDir 拷贝收敛，2026-10-03 复用批）。skip 非 nil 时
-// 按文件名跳过（macOS .DS_Store / .git 等垃圾文件）；目录结构原样重建。
-func CopyDir(src, dst string, skip func(name string) bool) error {
-	return filepath.WalkDir(src, func(p string, d os.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		rel, err := filepath.Rel(src, p)
-		if err != nil {
-			return err
-		}
-		target := filepath.Join(dst, rel)
-		if d.IsDir() {
-			return os.MkdirAll(target, 0o755)
-		}
-		if skip != nil && skip(d.Name()) {
-			return nil
-		}
-		data, err := os.ReadFile(p)
-		if err != nil {
-			return err
-		}
-		return os.WriteFile(target, data, 0o644)
-	})
-}
+// copyDir 递归拷贝目录（无跳过表；单源=internal/fsutil.CopyDir，2026-10-03 收敛、
+// 批598 下沉叶层——service 门面落点曾迫使 markettool 反向 import service，见
+// internal/fsutil 包注释）。
+func copyDir(src, dst string) error { return fsutil.CopyDir(src, dst, nil) }
 
 // unzipPack 解压 zip 到 dst（含 zip-slip 拦截：条目名禁 .. 与绝对路径）。
 func unzipPack(src, dst string) error {

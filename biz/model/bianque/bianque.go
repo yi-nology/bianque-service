@@ -330,7 +330,12 @@ type BianqueAPI interface {
 	// 此前**无任何入口能装回去** ⇒ 装到坏包只能手工搬目录。当前版本亦退场进 _trash
 	// ⇒ 回滚可再回滚。
 	RollbackPlugin(ctx context.Context, req *plugin.PluginNameReq) (r *plugin.PluginOpView, err error)
-	// 市场浏览（mirror index.json；无 mirror 部署返回空列表）
+	// 市场浏览（批598 A 段：hub index.json 目录源 × 本机登记态合并视图；
+	// hub 取件失败 500 带原因——降级假空列表会把「市场不可用」伪装成「市场是空的」）
+	ListMarket(ctx context.Context) (r *plugin.ListMarketView, err error)
+	// 市场按名安装（批598 A 段：hub 包备 staging → 复用 Install 原子管线；TOFU 指纹+
+	// 缺前提即拒+破坏性授权即拒——披露闭环与手工 bundle 安装同一套，前端复用）
+	InstallMarketPlugin(ctx context.Context, req *plugin.MarketInstallReq) (r *plugin.PluginOpView, err error)
 	// ─── 自动化（spec 2026-09-11-automation）───
 	// 规则名册（新建在前）
 	ListAutomations(ctx context.Context) (r *automation.ListAutomationsView, err error)
@@ -1632,6 +1637,23 @@ func (p *BianqueAPIClient) RollbackPlugin(ctx context.Context, req *plugin.Plugi
 	}
 	return _result.GetSuccess(), nil
 }
+func (p *BianqueAPIClient) ListMarket(ctx context.Context) (r *plugin.ListMarketView, err error) {
+	var _args BianqueAPIListMarketArgs
+	var _result BianqueAPIListMarketResult
+	if err = p.Client_().Call(ctx, "ListMarket", &_args, &_result); err != nil {
+		return
+	}
+	return _result.GetSuccess(), nil
+}
+func (p *BianqueAPIClient) InstallMarketPlugin(ctx context.Context, req *plugin.MarketInstallReq) (r *plugin.PluginOpView, err error) {
+	var _args BianqueAPIInstallMarketPluginArgs
+	_args.Req = req
+	var _result BianqueAPIInstallMarketPluginResult
+	if err = p.Client_().Call(ctx, "InstallMarketPlugin", &_args, &_result); err != nil {
+		return
+	}
+	return _result.GetSuccess(), nil
+}
 func (p *BianqueAPIClient) ListAutomations(ctx context.Context) (r *automation.ListAutomationsView, err error) {
 	var _args BianqueAPIListAutomationsArgs
 	var _result BianqueAPIListAutomationsResult
@@ -2501,6 +2523,8 @@ func NewBianqueAPIProcessor(handler BianqueAPI) *BianqueAPIProcessor {
 	self.AddToProcessorMap("UninstallPlugin", &bianqueAPIProcessorUninstallPlugin{handler: handler})
 	self.AddToProcessorMap("SetPluginEnabled", &bianqueAPIProcessorSetPluginEnabled{handler: handler})
 	self.AddToProcessorMap("RollbackPlugin", &bianqueAPIProcessorRollbackPlugin{handler: handler})
+	self.AddToProcessorMap("ListMarket", &bianqueAPIProcessorListMarket{handler: handler})
+	self.AddToProcessorMap("InstallMarketPlugin", &bianqueAPIProcessorInstallMarketPlugin{handler: handler})
 	self.AddToProcessorMap("ListAutomations", &bianqueAPIProcessorListAutomations{handler: handler})
 	self.AddToProcessorMap("CreateAutomation", &bianqueAPIProcessorCreateAutomation{handler: handler})
 	self.AddToProcessorMap("UpdateAutomation", &bianqueAPIProcessorUpdateAutomation{handler: handler})
@@ -8538,6 +8562,102 @@ func (p *bianqueAPIProcessorRollbackPlugin) Process(ctx context.Context, seqId i
 		result.Success = retval
 	}
 	if err2 = oprot.WriteMessageBegin("RollbackPlugin", thrift.REPLY, seqId); err2 != nil {
+		err = err2
+	}
+	if err2 = result.Write(oprot); err == nil && err2 != nil {
+		err = err2
+	}
+	if err2 = oprot.WriteMessageEnd(); err == nil && err2 != nil {
+		err = err2
+	}
+	if err2 = oprot.Flush(ctx); err == nil && err2 != nil {
+		err = err2
+	}
+	if err != nil {
+		return
+	}
+	return true, err
+}
+
+type bianqueAPIProcessorListMarket struct {
+	handler BianqueAPI
+}
+
+func (p *bianqueAPIProcessorListMarket) Process(ctx context.Context, seqId int32, iprot, oprot thrift.TProtocol) (success bool, err thrift.TException) {
+	args := BianqueAPIListMarketArgs{}
+	if err = args.Read(iprot); err != nil {
+		iprot.ReadMessageEnd()
+		x := thrift.NewTApplicationException(thrift.PROTOCOL_ERROR, err.Error())
+		oprot.WriteMessageBegin("ListMarket", thrift.EXCEPTION, seqId)
+		x.Write(oprot)
+		oprot.WriteMessageEnd()
+		oprot.Flush(ctx)
+		return false, err
+	}
+
+	iprot.ReadMessageEnd()
+	var err2 error
+	result := BianqueAPIListMarketResult{}
+	var retval *plugin.ListMarketView
+	if retval, err2 = p.handler.ListMarket(ctx); err2 != nil {
+		x := thrift.NewTApplicationException(thrift.INTERNAL_ERROR, "Internal error processing ListMarket: "+err2.Error())
+		oprot.WriteMessageBegin("ListMarket", thrift.EXCEPTION, seqId)
+		x.Write(oprot)
+		oprot.WriteMessageEnd()
+		oprot.Flush(ctx)
+		return true, err2
+	} else {
+		result.Success = retval
+	}
+	if err2 = oprot.WriteMessageBegin("ListMarket", thrift.REPLY, seqId); err2 != nil {
+		err = err2
+	}
+	if err2 = result.Write(oprot); err == nil && err2 != nil {
+		err = err2
+	}
+	if err2 = oprot.WriteMessageEnd(); err == nil && err2 != nil {
+		err = err2
+	}
+	if err2 = oprot.Flush(ctx); err == nil && err2 != nil {
+		err = err2
+	}
+	if err != nil {
+		return
+	}
+	return true, err
+}
+
+type bianqueAPIProcessorInstallMarketPlugin struct {
+	handler BianqueAPI
+}
+
+func (p *bianqueAPIProcessorInstallMarketPlugin) Process(ctx context.Context, seqId int32, iprot, oprot thrift.TProtocol) (success bool, err thrift.TException) {
+	args := BianqueAPIInstallMarketPluginArgs{}
+	if err = args.Read(iprot); err != nil {
+		iprot.ReadMessageEnd()
+		x := thrift.NewTApplicationException(thrift.PROTOCOL_ERROR, err.Error())
+		oprot.WriteMessageBegin("InstallMarketPlugin", thrift.EXCEPTION, seqId)
+		x.Write(oprot)
+		oprot.WriteMessageEnd()
+		oprot.Flush(ctx)
+		return false, err
+	}
+
+	iprot.ReadMessageEnd()
+	var err2 error
+	result := BianqueAPIInstallMarketPluginResult{}
+	var retval *plugin.PluginOpView
+	if retval, err2 = p.handler.InstallMarketPlugin(ctx, args.Req); err2 != nil {
+		x := thrift.NewTApplicationException(thrift.INTERNAL_ERROR, "Internal error processing InstallMarketPlugin: "+err2.Error())
+		oprot.WriteMessageBegin("InstallMarketPlugin", thrift.EXCEPTION, seqId)
+		x.Write(oprot)
+		oprot.WriteMessageEnd()
+		oprot.Flush(ctx)
+		return true, err2
+	} else {
+		result.Success = retval
+	}
+	if err2 = oprot.WriteMessageBegin("InstallMarketPlugin", thrift.REPLY, seqId); err2 != nil {
 		err = err2
 	}
 	if err2 = result.Write(oprot); err == nil && err2 != nil {
@@ -47728,6 +47848,531 @@ func (p *BianqueAPIRollbackPluginResult) String() string {
 		return "<nil>"
 	}
 	return fmt.Sprintf("BianqueAPIRollbackPluginResult(%+v)", *p)
+
+}
+
+type BianqueAPIListMarketArgs struct {
+}
+
+func NewBianqueAPIListMarketArgs() *BianqueAPIListMarketArgs {
+	return &BianqueAPIListMarketArgs{}
+}
+
+func (p *BianqueAPIListMarketArgs) InitDefault() {
+}
+
+var fieldIDToName_BianqueAPIListMarketArgs = map[int16]string{}
+
+func (p *BianqueAPIListMarketArgs) Read(iprot thrift.TProtocol) (err error) {
+
+	var fieldTypeId thrift.TType
+	var fieldId int16
+
+	if _, err = iprot.ReadStructBegin(); err != nil {
+		goto ReadStructBeginError
+	}
+
+	for {
+		_, fieldTypeId, fieldId, err = iprot.ReadFieldBegin()
+		if err != nil {
+			goto ReadFieldBeginError
+		}
+		if fieldTypeId == thrift.STOP {
+			break
+		}
+		if err = iprot.Skip(fieldTypeId); err != nil {
+			goto SkipFieldTypeError
+		}
+		if err = iprot.ReadFieldEnd(); err != nil {
+			goto ReadFieldEndError
+		}
+	}
+	if err = iprot.ReadStructEnd(); err != nil {
+		goto ReadStructEndError
+	}
+
+	return nil
+ReadStructBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T read struct begin error: ", p), err)
+ReadFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T read field %d begin error: ", p, fieldId), err)
+SkipFieldTypeError:
+	return thrift.PrependError(fmt.Sprintf("%T skip field type %d error", p, fieldTypeId), err)
+
+ReadFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T read field end error", p), err)
+ReadStructEndError:
+	return thrift.PrependError(fmt.Sprintf("%T read struct end error: ", p), err)
+}
+
+func (p *BianqueAPIListMarketArgs) Write(oprot thrift.TProtocol) (err error) {
+	if err = oprot.WriteStructBegin("ListMarket_args"); err != nil {
+		goto WriteStructBeginError
+	}
+	if p != nil {
+	}
+	if err = oprot.WriteFieldStop(); err != nil {
+		goto WriteFieldStopError
+	}
+	if err = oprot.WriteStructEnd(); err != nil {
+		goto WriteStructEndError
+	}
+	return nil
+WriteStructBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write struct begin error: ", p), err)
+WriteFieldStopError:
+	return thrift.PrependError(fmt.Sprintf("%T write field stop error: ", p), err)
+WriteStructEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write struct end error: ", p), err)
+}
+
+func (p *BianqueAPIListMarketArgs) String() string {
+	if p == nil {
+		return "<nil>"
+	}
+	return fmt.Sprintf("BianqueAPIListMarketArgs(%+v)", *p)
+
+}
+
+type BianqueAPIListMarketResult struct {
+	Success *plugin.ListMarketView `thrift:"success,0,optional"`
+}
+
+func NewBianqueAPIListMarketResult() *BianqueAPIListMarketResult {
+	return &BianqueAPIListMarketResult{}
+}
+
+func (p *BianqueAPIListMarketResult) InitDefault() {
+}
+
+var BianqueAPIListMarketResult_Success_DEFAULT *plugin.ListMarketView
+
+func (p *BianqueAPIListMarketResult) GetSuccess() (v *plugin.ListMarketView) {
+	if !p.IsSetSuccess() {
+		return BianqueAPIListMarketResult_Success_DEFAULT
+	}
+	return p.Success
+}
+
+var fieldIDToName_BianqueAPIListMarketResult = map[int16]string{
+	0: "success",
+}
+
+func (p *BianqueAPIListMarketResult) IsSetSuccess() bool {
+	return p.Success != nil
+}
+
+func (p *BianqueAPIListMarketResult) Read(iprot thrift.TProtocol) (err error) {
+
+	var fieldTypeId thrift.TType
+	var fieldId int16
+
+	if _, err = iprot.ReadStructBegin(); err != nil {
+		goto ReadStructBeginError
+	}
+
+	for {
+		_, fieldTypeId, fieldId, err = iprot.ReadFieldBegin()
+		if err != nil {
+			goto ReadFieldBeginError
+		}
+		if fieldTypeId == thrift.STOP {
+			break
+		}
+
+		switch fieldId {
+		case 0:
+			if fieldTypeId == thrift.STRUCT {
+				if err = p.ReadField0(iprot); err != nil {
+					goto ReadFieldError
+				}
+			} else if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		default:
+			if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		}
+		if err = iprot.ReadFieldEnd(); err != nil {
+			goto ReadFieldEndError
+		}
+	}
+	if err = iprot.ReadStructEnd(); err != nil {
+		goto ReadStructEndError
+	}
+
+	return nil
+ReadStructBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T read struct begin error: ", p), err)
+ReadFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T read field %d begin error: ", p, fieldId), err)
+ReadFieldError:
+	return thrift.PrependError(fmt.Sprintf("%T read field %d '%s' error: ", p, fieldId, fieldIDToName_BianqueAPIListMarketResult[fieldId]), err)
+SkipFieldError:
+	return thrift.PrependError(fmt.Sprintf("%T field %d skip type %d error: ", p, fieldId, fieldTypeId), err)
+
+ReadFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T read field end error", p), err)
+ReadStructEndError:
+	return thrift.PrependError(fmt.Sprintf("%T read struct end error: ", p), err)
+}
+
+func (p *BianqueAPIListMarketResult) ReadField0(iprot thrift.TProtocol) error {
+	_field := plugin.NewListMarketView()
+	if err := _field.Read(iprot); err != nil {
+		return err
+	}
+	p.Success = _field
+	return nil
+}
+
+func (p *BianqueAPIListMarketResult) Write(oprot thrift.TProtocol) (err error) {
+	var fieldId int16
+	if err = oprot.WriteStructBegin("ListMarket_result"); err != nil {
+		goto WriteStructBeginError
+	}
+	if p != nil {
+		if err = p.writeField0(oprot); err != nil {
+			fieldId = 0
+			goto WriteFieldError
+		}
+	}
+	if err = oprot.WriteFieldStop(); err != nil {
+		goto WriteFieldStopError
+	}
+	if err = oprot.WriteStructEnd(); err != nil {
+		goto WriteStructEndError
+	}
+	return nil
+WriteStructBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write struct begin error: ", p), err)
+WriteFieldError:
+	return thrift.PrependError(fmt.Sprintf("%T write field %d error: ", p, fieldId), err)
+WriteFieldStopError:
+	return thrift.PrependError(fmt.Sprintf("%T write field stop error: ", p), err)
+WriteStructEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write struct end error: ", p), err)
+}
+
+func (p *BianqueAPIListMarketResult) writeField0(oprot thrift.TProtocol) (err error) {
+	if p.IsSetSuccess() {
+		if err = oprot.WriteFieldBegin("success", thrift.STRUCT, 0); err != nil {
+			goto WriteFieldBeginError
+		}
+		if err := p.Success.Write(oprot); err != nil {
+			return err
+		}
+		if err = oprot.WriteFieldEnd(); err != nil {
+			goto WriteFieldEndError
+		}
+	}
+	return nil
+WriteFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 0 begin error: ", p), err)
+WriteFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 0 end error: ", p), err)
+}
+
+func (p *BianqueAPIListMarketResult) String() string {
+	if p == nil {
+		return "<nil>"
+	}
+	return fmt.Sprintf("BianqueAPIListMarketResult(%+v)", *p)
+
+}
+
+type BianqueAPIInstallMarketPluginArgs struct {
+	Req *plugin.MarketInstallReq `thrift:"req,1"`
+}
+
+func NewBianqueAPIInstallMarketPluginArgs() *BianqueAPIInstallMarketPluginArgs {
+	return &BianqueAPIInstallMarketPluginArgs{}
+}
+
+func (p *BianqueAPIInstallMarketPluginArgs) InitDefault() {
+}
+
+var BianqueAPIInstallMarketPluginArgs_Req_DEFAULT *plugin.MarketInstallReq
+
+func (p *BianqueAPIInstallMarketPluginArgs) GetReq() (v *plugin.MarketInstallReq) {
+	if !p.IsSetReq() {
+		return BianqueAPIInstallMarketPluginArgs_Req_DEFAULT
+	}
+	return p.Req
+}
+
+var fieldIDToName_BianqueAPIInstallMarketPluginArgs = map[int16]string{
+	1: "req",
+}
+
+func (p *BianqueAPIInstallMarketPluginArgs) IsSetReq() bool {
+	return p.Req != nil
+}
+
+func (p *BianqueAPIInstallMarketPluginArgs) Read(iprot thrift.TProtocol) (err error) {
+
+	var fieldTypeId thrift.TType
+	var fieldId int16
+
+	if _, err = iprot.ReadStructBegin(); err != nil {
+		goto ReadStructBeginError
+	}
+
+	for {
+		_, fieldTypeId, fieldId, err = iprot.ReadFieldBegin()
+		if err != nil {
+			goto ReadFieldBeginError
+		}
+		if fieldTypeId == thrift.STOP {
+			break
+		}
+
+		switch fieldId {
+		case 1:
+			if fieldTypeId == thrift.STRUCT {
+				if err = p.ReadField1(iprot); err != nil {
+					goto ReadFieldError
+				}
+			} else if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		default:
+			if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		}
+		if err = iprot.ReadFieldEnd(); err != nil {
+			goto ReadFieldEndError
+		}
+	}
+	if err = iprot.ReadStructEnd(); err != nil {
+		goto ReadStructEndError
+	}
+
+	return nil
+ReadStructBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T read struct begin error: ", p), err)
+ReadFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T read field %d begin error: ", p, fieldId), err)
+ReadFieldError:
+	return thrift.PrependError(fmt.Sprintf("%T read field %d '%s' error: ", p, fieldId, fieldIDToName_BianqueAPIInstallMarketPluginArgs[fieldId]), err)
+SkipFieldError:
+	return thrift.PrependError(fmt.Sprintf("%T field %d skip type %d error: ", p, fieldId, fieldTypeId), err)
+
+ReadFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T read field end error", p), err)
+ReadStructEndError:
+	return thrift.PrependError(fmt.Sprintf("%T read struct end error: ", p), err)
+}
+
+func (p *BianqueAPIInstallMarketPluginArgs) ReadField1(iprot thrift.TProtocol) error {
+	_field := plugin.NewMarketInstallReq()
+	if err := _field.Read(iprot); err != nil {
+		return err
+	}
+	p.Req = _field
+	return nil
+}
+
+func (p *BianqueAPIInstallMarketPluginArgs) Write(oprot thrift.TProtocol) (err error) {
+	var fieldId int16
+	if err = oprot.WriteStructBegin("InstallMarketPlugin_args"); err != nil {
+		goto WriteStructBeginError
+	}
+	if p != nil {
+		if err = p.writeField1(oprot); err != nil {
+			fieldId = 1
+			goto WriteFieldError
+		}
+	}
+	if err = oprot.WriteFieldStop(); err != nil {
+		goto WriteFieldStopError
+	}
+	if err = oprot.WriteStructEnd(); err != nil {
+		goto WriteStructEndError
+	}
+	return nil
+WriteStructBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write struct begin error: ", p), err)
+WriteFieldError:
+	return thrift.PrependError(fmt.Sprintf("%T write field %d error: ", p, fieldId), err)
+WriteFieldStopError:
+	return thrift.PrependError(fmt.Sprintf("%T write field stop error: ", p), err)
+WriteStructEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write struct end error: ", p), err)
+}
+
+func (p *BianqueAPIInstallMarketPluginArgs) writeField1(oprot thrift.TProtocol) (err error) {
+	if err = oprot.WriteFieldBegin("req", thrift.STRUCT, 1); err != nil {
+		goto WriteFieldBeginError
+	}
+	if err := p.Req.Write(oprot); err != nil {
+		return err
+	}
+	if err = oprot.WriteFieldEnd(); err != nil {
+		goto WriteFieldEndError
+	}
+	return nil
+WriteFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 1 begin error: ", p), err)
+WriteFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 1 end error: ", p), err)
+}
+
+func (p *BianqueAPIInstallMarketPluginArgs) String() string {
+	if p == nil {
+		return "<nil>"
+	}
+	return fmt.Sprintf("BianqueAPIInstallMarketPluginArgs(%+v)", *p)
+
+}
+
+type BianqueAPIInstallMarketPluginResult struct {
+	Success *plugin.PluginOpView `thrift:"success,0,optional"`
+}
+
+func NewBianqueAPIInstallMarketPluginResult() *BianqueAPIInstallMarketPluginResult {
+	return &BianqueAPIInstallMarketPluginResult{}
+}
+
+func (p *BianqueAPIInstallMarketPluginResult) InitDefault() {
+}
+
+var BianqueAPIInstallMarketPluginResult_Success_DEFAULT *plugin.PluginOpView
+
+func (p *BianqueAPIInstallMarketPluginResult) GetSuccess() (v *plugin.PluginOpView) {
+	if !p.IsSetSuccess() {
+		return BianqueAPIInstallMarketPluginResult_Success_DEFAULT
+	}
+	return p.Success
+}
+
+var fieldIDToName_BianqueAPIInstallMarketPluginResult = map[int16]string{
+	0: "success",
+}
+
+func (p *BianqueAPIInstallMarketPluginResult) IsSetSuccess() bool {
+	return p.Success != nil
+}
+
+func (p *BianqueAPIInstallMarketPluginResult) Read(iprot thrift.TProtocol) (err error) {
+
+	var fieldTypeId thrift.TType
+	var fieldId int16
+
+	if _, err = iprot.ReadStructBegin(); err != nil {
+		goto ReadStructBeginError
+	}
+
+	for {
+		_, fieldTypeId, fieldId, err = iprot.ReadFieldBegin()
+		if err != nil {
+			goto ReadFieldBeginError
+		}
+		if fieldTypeId == thrift.STOP {
+			break
+		}
+
+		switch fieldId {
+		case 0:
+			if fieldTypeId == thrift.STRUCT {
+				if err = p.ReadField0(iprot); err != nil {
+					goto ReadFieldError
+				}
+			} else if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		default:
+			if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		}
+		if err = iprot.ReadFieldEnd(); err != nil {
+			goto ReadFieldEndError
+		}
+	}
+	if err = iprot.ReadStructEnd(); err != nil {
+		goto ReadStructEndError
+	}
+
+	return nil
+ReadStructBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T read struct begin error: ", p), err)
+ReadFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T read field %d begin error: ", p, fieldId), err)
+ReadFieldError:
+	return thrift.PrependError(fmt.Sprintf("%T read field %d '%s' error: ", p, fieldId, fieldIDToName_BianqueAPIInstallMarketPluginResult[fieldId]), err)
+SkipFieldError:
+	return thrift.PrependError(fmt.Sprintf("%T field %d skip type %d error: ", p, fieldId, fieldTypeId), err)
+
+ReadFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T read field end error", p), err)
+ReadStructEndError:
+	return thrift.PrependError(fmt.Sprintf("%T read struct end error: ", p), err)
+}
+
+func (p *BianqueAPIInstallMarketPluginResult) ReadField0(iprot thrift.TProtocol) error {
+	_field := plugin.NewPluginOpView()
+	if err := _field.Read(iprot); err != nil {
+		return err
+	}
+	p.Success = _field
+	return nil
+}
+
+func (p *BianqueAPIInstallMarketPluginResult) Write(oprot thrift.TProtocol) (err error) {
+	var fieldId int16
+	if err = oprot.WriteStructBegin("InstallMarketPlugin_result"); err != nil {
+		goto WriteStructBeginError
+	}
+	if p != nil {
+		if err = p.writeField0(oprot); err != nil {
+			fieldId = 0
+			goto WriteFieldError
+		}
+	}
+	if err = oprot.WriteFieldStop(); err != nil {
+		goto WriteFieldStopError
+	}
+	if err = oprot.WriteStructEnd(); err != nil {
+		goto WriteStructEndError
+	}
+	return nil
+WriteStructBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write struct begin error: ", p), err)
+WriteFieldError:
+	return thrift.PrependError(fmt.Sprintf("%T write field %d error: ", p, fieldId), err)
+WriteFieldStopError:
+	return thrift.PrependError(fmt.Sprintf("%T write field stop error: ", p), err)
+WriteStructEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write struct end error: ", p), err)
+}
+
+func (p *BianqueAPIInstallMarketPluginResult) writeField0(oprot thrift.TProtocol) (err error) {
+	if p.IsSetSuccess() {
+		if err = oprot.WriteFieldBegin("success", thrift.STRUCT, 0); err != nil {
+			goto WriteFieldBeginError
+		}
+		if err := p.Success.Write(oprot); err != nil {
+			return err
+		}
+		if err = oprot.WriteFieldEnd(); err != nil {
+			goto WriteFieldEndError
+		}
+	}
+	return nil
+WriteFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 0 begin error: ", p), err)
+WriteFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 0 end error: ", p), err)
+}
+
+func (p *BianqueAPIInstallMarketPluginResult) String() string {
+	if p == nil {
+		return "<nil>"
+	}
+	return fmt.Sprintf("BianqueAPIInstallMarketPluginResult(%+v)", *p)
 
 }
 

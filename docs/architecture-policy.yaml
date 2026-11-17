@@ -173,7 +173,18 @@ modules:
     notes: engine 不得依赖 service（测试文件反向导入豁免，Go 外部测试包语义）；executors/runner/scheduler/dispatch 是 engine 的子模块，内部互引允许
   - id: service
     roots: [internal/service]
-    requires: [model, repo, memstore, conf, agents, engine, llm, credentials, auth, accesslog, mcpclient, metrics, im, approvaltoken, skills, egress, redact, dialect, kbgroup, policyver, admission, intake, mandate, effects, ext:github.com/oagentkit, ext:github.com/oekit, ext:github.com/yi-nology/goagent-kernel, ext:github.com/yi-nology/gopkg]
+    # 批598：+markettool（插件市场目录/安装服务面 MarketList/MarketInstall 直引
+    # markettool 导出层 FetchHubBundle/CatalogFromBundle/PreparePackFromHub——设计
+    # 前提「markettool 不 import service」此前不实（install.go 为 CopyDir 反向引
+    # service 门面 ⇒ service/plugin 再引 markettool 即 import cycle）；破环=CopyDir
+    # 下沉 fsutil 叶层，markettool 摘除 service 边，方向转为 service→markettool）；
+    # +fsutil（CopyDir 单源所在叶层）。
+    requires: [model, repo, memstore, conf, agents, engine, llm, credentials, auth, accesslog, mcpclient, metrics, im, approvaltoken, skills, egress, redact, dialect, kbgroup, policyver, admission, intake, mandate, effects, markettool, fsutil, ext:github.com/oagentkit, ext:github.com/oekit, ext:github.com/yi-nology/goagent-kernel, ext:github.com/yi-nology/gopkg]
+    owner: platform
+    managed: true
+  - id: fsutil
+    roots: [internal/fsutil]
+    requires: [] # 文件系统通用原语（批598）：CopyDir 递归拷贝单源。纯 stdlib 叶子层；消费者=service/plugin（stagePack 安装拷贝）与 markettool（install CLI staging 拷贝）。原单源落点在 service 门面（2026-10-03 收敛），markettool 反向引 service 的边由本下沉消除
     owner: platform
     managed: true
   - id: kbgroup
@@ -256,7 +267,10 @@ modules:
     managed: true                    # （mcpserver 同治理口径）；不得上溯 engine/llm/agents（装配仅 run.go/run_http.go）
   - id: markettool
     roots: [internal/markettool]
-    requires: [service, ext:github.com/oekit, ext:github.com/oagentkit] # 市场工具面：工具面收口在 service；ext:oagentkit = procx.ChildEnv（git 子进程白名单环境）
+    # 批598：摘除 service 边——install.go 此前为 CopyDir 反向引 service 门面
+    # （service/plugin → markettool 时成 import cycle）；CopyDir 下沉 fsutil 后
+    # 本模块只引 fsutil。方向现为 service→markettool（见 service.requires 批598 注）。
+    requires: [fsutil, ext:github.com/oekit, ext:github.com/oagentkit] # 市场工具面：hub 浏览/安装/检索 CLI + 服务面导出层；ext:oagentkit = procx.ChildEnv（git 子进程白名单环境）
     owner: platform
     managed: true
   - id: acp

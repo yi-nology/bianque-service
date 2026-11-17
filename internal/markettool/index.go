@@ -177,7 +177,7 @@ func loadHubIndex(bundle string) (hubIndex, error) {
 func hubEntries(bundle string) ([]hubIndexEntry, error) {
 	idx, err := loadHubIndex(bundle)
 	if err != nil {
-		return nil, fmt.Errorf("hub 索引不可用: %w（确认 hub 仓根有 index.json，缺失时 hub 侧 `bq-markettool index-gen` 生成后提交）", err)
+		return nil, fmt.Errorf("%w: %w（确认 hub 仓根有 index.json，缺失时 hub 侧 `bq-markettool index-gen` 生成后提交）", ErrHubIndexUnavailable, err)
 	}
 	if len(idx.Packs) == 0 {
 		return nil, fmt.Errorf("hub 索引为空（hub 侧重跑 `bq-markettool index-gen` 后提交）")

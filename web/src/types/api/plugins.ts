@@ -141,15 +141,41 @@ export interface SetPluginEnabledReq {
   enabled: boolean;
 }
 
+// MarketEntryView 市场目录行（批598 A 段：hub 索引 × 本机登记态合并视图）。
+// 1-4 为历史残留字段（本市场此前无真实数据源，恒空/恒缺省）：
+// id=包名（与 name 同值，前端旧渲染面兼容）；category 恒空（index.json 无
+// 分类面，商店卡只做搜索+徽标，YAGNI）；installable=可装（未装=可装；已装
+// 再点安装会被「已存在」拒绝，升级走既有 upgrade 端点）。
+// 5-14 为批598 实数据面（index.json 事实源 + bq_plugin 登记态徽标）。
 export interface MarketEntryView {
   id: string;
   name: string;
   category: string;
-  // 资源 zip 在本地 mirror
   installable: boolean;
+  version: string;
+  api_version: number;
+  description: string;
+  experts: string[];
+  skills: number;
+  changes: number;
+  // 自带诊断链（chain.yaml）
+  chain: boolean;
+  installed: boolean;
+  installed_version: string;
+  // 已装且与 hub 版本不同（可升级徽标）
+  version_stale?: boolean;
 }
 
 export interface ListMarketView {
   entries: MarketEntryView[];
+  // 本次目录实际来源（conf market.hub_url 或缺省官方 hub）
+  hub_url: string;
+  // index.json 生成时间（读不到=空）
+  generated_at: string;
+}
+
+export interface MarketInstallReq {
+  // hub 索引中的包名
+  name: string;
 }
 

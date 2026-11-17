@@ -1572,6 +1572,10 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 	plugins := service.NewPluginSvc(db, &snapStore, cfg.Experts.Dir)
 	plugins.SetAudit(auditSvc)
 	plugins.SetTrashRetention(cfg.Plugin.TrashRetentionDays)
+	// 市场来源（批598 A 段）：conf market.hub_url/market.ref 注入（service 不 import
+	// conf）；hub_url 空=缺省官方 hub（缺省常量单源在 markettool.DefaultHubURL，
+	// setter 内补缺省——conf 是配置形状层，不引 markettool）。
+	plugins.SetMarketSource(cfg.Market.HubURL, cfg.Market.Ref)
 	plugins.SetReload(func(ctx context.Context) error { _, _, err := experts.Reload(ctx); return err })
 	// 包知识同步（P1 通用能力）：knowledge/ → knowledge/packs/<pack>/ → RAG 索引；
 	// 卸载/禁用删除缓存并清理 Milvus 向量。失败只告警，不回滚包生命周期。

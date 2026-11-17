@@ -420,7 +420,13 @@ service BianqueAPI {
     // ⇒ 回滚可再回滚。
     plugin.PluginOpView RollbackPlugin(1: plugin.PluginNameReq req) (api.post="/api/v1/plugins/:name/rollback")
 
-    // 市场浏览（mirror index.json；无 mirror 部署返回空列表）
+    // 市场浏览（批598 A 段：hub index.json 目录源 × 本机登记态合并视图；
+    // hub 取件失败 500 带原因——降级假空列表会把「市场不可用」伪装成「市场是空的」）
+    plugin.ListMarketView ListMarket() (api.get="/api/v1/market/plugins")
+
+    // 市场按名安装（批598 A 段：hub 包备 staging → 复用 Install 原子管线；TOFU 指纹+
+    // 缺前提即拒+破坏性授权即拒——披露闭环与手工 bundle 安装同一套，前端复用）
+    plugin.PluginOpView InstallMarketPlugin(1: plugin.MarketInstallReq req) (api.post="/api/v1/market/plugins/:name/install")
 
     // ─── 自动化（spec 2026-09-11-automation）───
     // 规则名册（新建在前）

@@ -306,6 +306,18 @@ type Config struct {
 		TrashRetentionDays int `yaml:"trash_retention_days"`
 	} `yaml:"plugin"`
 
+	// Market 插件市场源（批598 A 段）：市场页浏览（GET /api/v1/market/plugins）与
+	// 按名安装（POST /api/v1/market/plugins/:name/install）取件的来源。取件面=
+	// git URL（浅克隆）或本机目录（沙盘/e2e 用；resolveBundle 本地路径透传不 clone）。
+	// 空值=缺省官方 hub——缺省常量单源在 internal/markettool.DefaultHubURL（conf 是
+	// 配置形状层，不 import markettool；装配根 run.go 注入 PluginSvc 时补缺省）。
+	Market struct {
+		// HubURL hub 来源：git URL 或本地目录；空=官方 hub（markettool.DefaultHubURL）。
+		HubURL string `yaml:"hub_url"`
+		// Ref 可选 git 分支/标签；空=远端默认分支（本地目录来源忽略本项）。
+		Ref string `yaml:"ref"`
+	} `yaml:"market"`
+
 	// Skills 技能上下文预算（批次五十三，对标 ZCode 渐进披露预算）：清单超限确定性
 	// 降级、use_skill 全文截断。0=缺省（list 20000 / cap 100000）；负数=显式不限。
 	Skills struct {

@@ -160,6 +160,10 @@ type PluginDiagnostic = plugin.PluginDiagnostic
 type PluginDerivedFrom = plugin.PluginDerivedFrom
 type PluginSvc = plugin.PluginSvc
 
+// MarketCatalog/MarketEntry 市场目录视图（批598 A 段；biz/handler 消费）。
+type MarketCatalog = plugin.MarketCatalog
+type MarketEntry = plugin.MarketEntry
+
 // ToolSurface 包级工具授权面（批次四百四十三，供应链透明面）。
 type ToolSurface = plugin.ToolSurface
 type PluginView = inventory.PluginView
@@ -224,7 +228,6 @@ var AnonIdentity = identity.AnonIdentity
 var BuildLineage = content.BuildLineage
 var CanonicalCmdHash = approval.CanonicalCmdHash
 var CollectUsedSkills = common.CollectUsedSkills
-var CopyDir = plugin.CopyDir
 var CredentialUsageAllowed = credential.CredentialUsageAllowed
 var CredentialVisibleTo = credential.CredentialVisibleTo
 var EmitSystemEvent = common.EmitSystemEvent

@@ -36,7 +36,7 @@ import (
 	"strings"
 	"time"
 
-	"git.enjoye.top/enjoydream/bianque/internal/service"
+	"git.enjoye.top/enjoydream/bianque/internal/fsutil"
 	"github.com/oagentkit/runtime/procx"
 	"github.com/oekit/pkg/encoding"
 	"gopkg.in/yaml.v3"
@@ -742,7 +742,7 @@ func stagePackCopy(packDir string) (string, func(), error) {
 }
 
 func copyTree(src, dst string) error {
-	return service.CopyDir(src, dst, func(name string) bool {
+	return fsutil.CopyDir(src, dst, func(name string) bool {
 		return name == ".DS_Store" || name == ".git" // macOS/仓库垃圾文件不入包
 	})
 }

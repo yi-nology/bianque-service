@@ -337,6 +337,15 @@ func Register(r *server.Hertz) {
 				_knowledge.GET("/status", append(_knowledgestatusMw(), bianque.KnowledgeStatus)...)
 			}
 			{
+				_market := _v1.Group("/market", _marketMw()...)
+				_market.GET("/plugins", append(_listmarketMw(), bianque.ListMarket)...)
+				_plugins0 := _market.Group("/plugins", _plugins0Mw()...)
+				{
+					_name1 := _plugins0.Group("/:name", _name1Mw()...)
+					_name1.POST("/install", append(_installmarketpluginMw(), bianque.InstallMarketPlugin)...)
+				}
+			}
+			{
 				_memory := _v1.Group("/memory", _memoryMw()...)
 				_memory.GET("/atoms", append(_listmemoryatomsMw(), bianque.ListMemoryAtoms)...)
 				_atoms := _memory.Group("/atoms", _atomsMw()...)

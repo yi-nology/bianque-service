@@ -65,6 +65,7 @@ import (
 	bianqueauth "git.enjoye.top/enjoydream/bianque/internal/auth"
 	"git.enjoye.top/enjoydream/bianque/internal/credentials"
 	"git.enjoye.top/enjoydream/bianque/internal/kbgroup"
+	"git.enjoye.top/enjoydream/bianque/internal/markettool"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
 	"git.enjoye.top/enjoydream/bianque/internal/service"
@@ -6387,4 +6388,75 @@ func packOfKnowledgeDoc(doc string) string {
 		return parts[1]
 	}
 	return ""
+}
+
+// ListMarket 市场浏览（批598 A 段）：hub 索引 × 本机登记态合并视图
+// （条目 + hub 来源/索引生成时间展示元数据）。取件失败 500 带原因——降级假空
+// 列表会把「市场不可用」伪装成「市场是空的」。
+// @router /api/v1/market/plugins [GET]
+func ListMarket(ctx context.Context, c *app.RequestContext) {
+	if !requirePerm(ctx, c, bianqueauth.PermPluginManage) {
+		return
+	}
+	cat, err := deps.Plugins.MarketCatalog(ctx)
+	if err != nil {
+		mw.ErrorResp(c, 500, "市场目录取件失败: "+err.Error())
+		return
+	}
+	resp := &plugin.ListMarketView{Entries: []*plugin.MarketEntryView{}, HubURL: cat.HubURL, GeneratedAt: cat.GeneratedAt}
+	for _, e := range cat.Entries {
+		resp.Entries = append(resp.Entries, mapMarketEntry(e))
+	}
+	mw.SuccessResp(c, resp)
+}
+
+// mapMarketEntry 服务层市场条目 → IDL 视图。
+// 历史残留字段（1-4）：id=包名（与 name 同值，旧渲染面兼容）；category 恒空
+// （index.json 无分类面）；installable=未装（已装再装会被「已存在」拒，升级走
+// 既有 upgrade 端点）。version_stale 是 optional 字段——nil=未装（无过时概念）。
+func mapMarketEntry(e service.MarketEntry) *plugin.MarketEntryView {
+	v := &plugin.MarketEntryView{
+		ID: e.Name, Name: e.Name, Category: "", Installable: !e.Installed,
+		Version: e.Version, APIVersion: int32(e.APIVersion), Description: e.Description,
+		Experts: e.Experts, Skills: int32(e.Skills), Changes: int32(e.Changes),
+		Chain: e.Chain, Installed: e.Installed, InstalledVersion: e.InstalledVersion,
+	}
+	if e.Installed {
+		stale := e.VersionStale
+		v.VersionStale = &stale
+	}
+	return v
+}
+
+// InstallMarketPlugin 市场按名安装（批598 A 段）：hub 包备 staging → 复用 Install
+// 原子管线；闸门与手工 bundle 安装同一套（TOFU/缺前提即拒/破坏性授权即拒），
+// 前端披露闭环复用。未知包 404（名字拼错/已下架）；hub 不可达 502（上游来源
+// 故障，重试有意义）；其余 400（与 InstallPlugin 同口径）。
+// @router /api/v1/market/plugins/:name/install [POST]
+func InstallMarketPlugin(ctx context.Context, c *app.RequestContext) {
+	if !requirePerm(ctx, c, bianqueauth.PermPluginManage) {
+		return
+	}
+	var req plugin.MarketInstallReq
+	if !bindReq(c, &req, "请求参数非法") {
+		return
+	}
+	name := strings.TrimSpace(req.Name)
+	if name == "" {
+		mw.ErrorResp(c, 400, "缺少包名（路径 :name）")
+		return
+	}
+	v, err := deps.Plugins.MarketInstall(ctx, name, operatorOf(c))
+	if err != nil {
+		switch {
+		case errors.Is(err, markettool.ErrPackNotFound):
+			mw.ErrorResp(c, 404, "市场无此包: "+err.Error())
+		case errors.Is(err, markettool.ErrHubIndexUnavailable):
+			mw.ErrorResp(c, 502, "市场来源不可用: "+err.Error())
+		default:
+			mw.ErrorResp(c, 400, "市场安装失败: "+err.Error())
+		}
+		return
+	}
+	mw.SuccessResp(c, pluginOpView(v))
 }

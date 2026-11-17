@@ -117,13 +117,35 @@ struct SetPluginEnabledReq {
     2: bool enabled    (api.json="enabled")
 }
 
+// MarketEntryView 市场目录行（批598 A 段：hub 索引 × 本机登记态合并视图）。
+// 1-4 为历史残留字段（本市场此前无真实数据源，恒空/恒缺省）：
+//   id=包名（与 name 同值，前端旧渲染面兼容）；category 恒空（index.json 无
+//   分类面，商店卡只做搜索+徽标，YAGNI）；installable=可装（未装=可装；已装
+//   再点安装会被「已存在」拒绝，升级走既有 upgrade 端点）。
+// 5-14 为批598 实数据面（index.json 事实源 + bq_plugin 登记态徽标）。
 struct MarketEntryView {
     1: string id          (api.json="id")
     2: string name        (api.json="name")
     3: string category    (api.json="category")
-    4: bool installable   (api.json="installable") // 资源 zip 在本地 mirror
+    4: bool installable   (api.json="installable")
+    5: string version     (api.json="version")
+    6: i32 api_version    (api.json="api_version")
+    7: string description (api.json="description")
+    8: list<string> experts (api.json="experts")
+    9: i32 skills         (api.json="skills")
+    10: i32 changes       (api.json="changes")
+    11: bool chain        (api.json="chain")   // 自带诊断链（chain.yaml）
+    12: bool installed    (api.json="installed")
+    13: string installed_version (api.json="installed_version")
+    14: optional bool version_stale (api.json="version_stale") // 已装且与 hub 版本不同（可升级徽标）
 }
 
 struct ListMarketView {
     1: list<MarketEntryView> entries (api.json="entries")
+    2: string hub_url      (api.json="hub_url")       // 本次目录实际来源（conf market.hub_url 或缺省官方 hub）
+    3: string generated_at (api.json="generated_at")  // index.json 生成时间（读不到=空）
+}
+
+struct MarketInstallReq {
+    1: string name (api.path="name") // hub 索引中的包名
 }

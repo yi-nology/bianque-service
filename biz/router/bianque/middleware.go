@@ -1417,3 +1417,28 @@ func _getsessionsnapshotMw() []app.HandlerFunc {
 	// your code...
 	return nil
 }
+
+func _marketMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _plugins0Mw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _listmarketMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _name1Mw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _installmarketpluginMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}

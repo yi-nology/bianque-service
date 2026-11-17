@@ -190,3 +190,175 @@ func TestQuotaStoreEnsureLimitUpdates(t *testing.T) {
 		t.Fatalf("新上限下应可再占 3，实际 %v", err)
 	}
 }
+
+// fakeTaskOracle 可编程任务租约判定面：alive/err 决定 Reclaim 的归属判据。
+type fakeTaskOracle struct {
+	alive  bool
+	err    error
+	called int
+}
+
+func (f *fakeTaskOracle) TaskLeaseAlive(context.Context, string) (bool, error) {
+	f.called++
+	return f.alive, f.err
+}
+
+// TestQuotaStoreReserveLeaseFields ReserveLease 必须把归属与有效期**落库**并回填
+// （只看返回值不看库 = 假验证：SweepExpired 读的是存储行）。
+func TestQuotaStoreReserveLeaseFields(t *testing.T) {
+	now := time.Unix(1_700_000_000, 0)
+	s, _ := quotaFixture(t, WithQuotaClock(func() time.Time { return now }))
+	ctx := context.Background()
+	if err := s.EnsureLimit(ctx, "spawn", 2); err != nil {
+		t.Fatal(err)
+	}
+	lease, err := s.ReserveLease(ctx, scheduling.QuotaRequest{
+		Resource: "spawn", Amount: 1, TaskID: "task-1", Owner: "replica-a", TTL: time.Minute,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if lease.TaskID != "task-1" || lease.Owner != "replica-a" ||
+		!lease.Until.Equal(now.Add(time.Minute)) {
+		t.Fatalf("返回值未回填归属/有效期: %+v", lease)
+	}
+	var rows []model.QuotaLease
+	if err := s.db.Where("token = ?", lease.Token).Find(&rows).Error; err != nil {
+		t.Fatal(err)
+	}
+	if len(rows) != 1 || rows[0].TaskID != "task-1" || rows[0].Owner != "replica-a" ||
+		!rows[0].ExpiresAt.Equal(now.Add(time.Minute)) {
+		t.Fatalf("存储行未落归属/有效期: %+v", rows)
+	}
+}
+
+// TestQuotaStoreReclaimJudgments Reclaim 三条判据：未到期拒 / 关联任务无判定面
+// fail-closed / 任务仍活拒 / 任务已死才回收；回收后迟到 Release 必 ErrOverRelease。
+func TestQuotaStoreReclaimJudgments(t *testing.T) {
+	now := time.Unix(1_700_000_000, 0)
+	clock := func() time.Time { return now }
+	oracle := &fakeTaskOracle{alive: true}
+	s, _ := quotaFixture(t, WithQuotaClock(clock), WithQuotaLeaseOracle(oracle))
+	ctx := context.Background()
+	if err := s.EnsureLimit(ctx, "spawn", 4); err != nil {
+		t.Fatal(err)
+	}
+
+	// ① 未到期：不得回收（Worker 可能还在真跑）。
+	lease, err := s.ReserveLease(ctx, scheduling.QuotaRequest{
+		Resource: "spawn", Amount: 1, TaskID: "task-live", TTL: time.Minute,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Reclaim(ctx, lease); !errors.Is(err, scheduling.ErrLeaseNotExpired) {
+		t.Fatalf("未到期应报 ErrLeaseNotExpired，实际 %v", err)
+	}
+	if u, _ := s.Usage(ctx, "spawn"); u.Used != 1 {
+		t.Fatalf("未到期回收不得改账，实际 used=%d", u.Used)
+	}
+
+	// ② 到期 + 任务租约仍有效：不得抢配额。
+	now = now.Add(2 * time.Minute)
+	if err := s.Reclaim(ctx, lease); !errors.Is(err, scheduling.ErrLeaseStillHeld) {
+		t.Fatalf("任务仍活应报 ErrLeaseStillHeld，实际 %v", err)
+	}
+	if u, _ := s.Usage(ctx, "spawn"); u.Used != 1 {
+		t.Fatalf("任务仍活时回收不得改账，实际 used=%d", u.Used)
+	}
+
+	// ③ 任务租约失效：回收成功 + 账回到 0；迟到的 Release 被拒且不改账。
+	oracle.alive = false
+	if err := s.Reclaim(ctx, lease); err != nil {
+		t.Fatalf("任务失效后应可回收，实际 %v", err)
+	}
+	if u, _ := s.Usage(ctx, "spawn"); u.Used != 0 {
+		t.Fatalf("回收后账应清零，实际 used=%d", u.Used)
+	}
+	if err := s.Release(ctx, lease); !errors.Is(err, scheduling.ErrOverRelease) {
+		t.Fatalf("回收后迟到 Release 应报 ErrOverRelease，实际 %v", err)
+	}
+	if u, _ := s.Usage(ctx, "spawn"); u.Used != 0 {
+		t.Fatalf("迟到 Release 不得改账，实际 used=%d", u.Used)
+	}
+
+	// ④ 判定面故障：判不动 ⇒ 不回收且错误上抛（不能让一次 DB 抖动变成抢配额）。
+	lease2, err := s.ReserveLease(ctx, scheduling.QuotaRequest{
+		Resource: "spawn", Amount: 1, TaskID: "task-err", TTL: time.Minute,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	now = now.Add(2 * time.Minute)
+	oracle.err = errors.New("oracle down")
+	if err := s.Reclaim(ctx, lease2); err == nil || errors.Is(err, scheduling.ErrLeaseStillHeld) {
+		t.Fatalf("判定面故障应原样上抛（不得当可回收），实际 %v", err)
+	}
+	if u, _ := s.Usage(ctx, "spawn"); u.Used != 1 {
+		t.Fatalf("判定面故障时不得改账，实际 used=%d", u.Used)
+	}
+}
+
+// TestQuotaStoreReclaimNoOracleFailsClosed 带 TaskID 但未注入判定面 ⇒ fail-closed
+// （「判不动」≠「可以回收」）。
+func TestQuotaStoreReclaimNoOracleFailsClosed(t *testing.T) {
+	now := time.Unix(1_700_000_000, 0)
+	s, _ := quotaFixture(t, WithQuotaClock(func() time.Time { return now }))
+	ctx := context.Background()
+	if err := s.EnsureLimit(ctx, "spawn", 1); err != nil {
+		t.Fatal(err)
+	}
+	lease, err := s.ReserveLease(ctx, scheduling.QuotaRequest{
+		Resource: "spawn", Amount: 1, TaskID: "task-1", TTL: time.Minute,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	now = now.Add(2 * time.Minute)
+	if err := s.Reclaim(ctx, lease); !errors.Is(err, scheduling.ErrNoLeaseOracle) {
+		t.Fatalf("缺判定面应报 ErrNoLeaseOracle，实际 %v", err)
+	}
+	if u, _ := s.Usage(ctx, "spawn"); u.Used != 1 {
+		t.Fatalf("fail-closed 不得改账，实际 used=%d", u.Used)
+	}
+}
+
+// TestQuotaStoreSweepExpiredCountAndNoExpiry SweepExpired 返回实际回收条数；
+// **不限期租约（TTL=0）永不被回收**（零值到期时间不得被当成「很久以前」）。
+func TestQuotaStoreSweepExpiredCountAndNoExpiry(t *testing.T) {
+	now := time.Unix(1_700_000_000, 0)
+	s, _ := quotaFixture(t, WithQuotaClock(func() time.Time { return now }))
+	ctx := context.Background()
+	if err := s.EnsureLimit(ctx, "spawn", 4); err != nil {
+		t.Fatal(err)
+	}
+	// 两条限期租约 + 一条不限期租约。
+	for _, ttl := range []time.Duration{time.Minute, time.Minute, 0} {
+		if _, err := s.ReserveLease(ctx, scheduling.QuotaRequest{
+			Resource: "spawn", Amount: 1, TTL: ttl,
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if u, _ := s.Usage(ctx, "spawn"); u.Used != 3 {
+		t.Fatalf("预占后 used 应为 3，实际 %d", u.Used)
+	}
+	now = now.Add(2 * time.Minute)
+	n, err := s.SweepExpired(ctx)
+	if err != nil {
+		t.Fatalf("sweep 应成功，实际 %v", err)
+	}
+	if n != 2 {
+		t.Fatalf("应回收 2 条限期租约（不限期不回收），实际 %d", n)
+	}
+	if u, _ := s.Usage(ctx, "spawn"); u.Used != 1 {
+		t.Fatalf("回收后只剩不限期那条（used=1），实际 %d", u.Used)
+	}
+	// 再扫一次：无可回收 ⇒ 0（幂等，不重复减账）。
+	if n, err := s.SweepExpired(ctx); err != nil || n != 0 {
+		t.Fatalf("重复 sweep 应 0/无错，实际 n=%d err=%v", n, err)
+	}
+	if u, _ := s.Usage(ctx, "spawn"); u.Used != 1 {
+		t.Fatalf("重复 sweep 不得重复减账，实际 used=%d", u.Used)
+	}
+}

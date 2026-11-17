@@ -182,6 +182,12 @@ func (s *AuditSvc) Record(e AuditEntry) {
 	if detail == nil {
 		detail = map[string]any{}
 	}
+	// 形状归一放在三层脱敏**之前**（kernel v0.42 pii#295）：命名 map/slice 类型与
+	// 结构体在 logredact/键名面/pii 三处都是「看不懂的形状」——不归一就会被 pii
+	// 整段红块，或让前两层静默跳过（嵌套 map[string]string 即历史盲区）。
+	if normalized, ok := redact.NormalizePayload(detail).(map[string]any); ok {
+		detail = normalized
+	}
 	redacted, _ := logredact.RedactValue(detail).(map[string]any)
 	if redacted == nil {
 		redacted = map[string]any{}

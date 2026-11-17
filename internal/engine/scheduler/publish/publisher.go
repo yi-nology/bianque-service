@@ -72,6 +72,12 @@ func (p *Publisher) Pub(sessionID, caseID string, stepID *uint64, typ, level str
 	// 收窄，prompt_tokens 等不再被打码——**主要触发源已消**；本豁免按批次四百九十
 	// 三裁定保留作防线：它兜未来任何键名面（上游或本仓 redact.RedactKeys）误伤
 	// 数值的回归，成本是两次浅遍历）。
+	// 形状归一（kernel v0.42 pii#295 配套）：未登记形状（命名 map/slice 类型、
+	// 结构体、[]byte…）会被 pii 整段红块——事件载荷大量是 contract.Slots /
+	// []contract.TraceNode 这类命名类型，必须先归一再脱敏（细节见
+	// internal/redact/normalize.go）。归一化在数值快照**之前**：命名数值类型
+	// 也由此变成 int64，快照豁免才认得出。
+	payload, _ = redact.NormalizePayload(payload).(map[string]any)
 	nums := snapshotNumerics(payload)
 	payload, _ = logredact.RedactValue(payload).(map[string]any)
 	// PII 价值面（批次二百七十八）：面=出口面——本面是 bq_event 留存 + SSE 回放

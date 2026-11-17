@@ -591,6 +591,8 @@ rules:
     examples:
       - text: "git.enjoye.top/enjoydream/bianque/internal/repo"
         want: hit
+      - text: "git.enjoye.top/enjoydream/bianque/internal" # `$` 支：恰好以 internal 结尾
+        want: hit
       - text: "github.com/oekit/pkg/errors"
         want: miss
   - id: mcpserver-leaf-boundary
@@ -601,6 +603,37 @@ rules:
     forbid_import_regex: "git\\.enjoye\\.top/enjoydream/bianque/internal/(engine|llm|agents|auth|accesslog|mcpclient|obs|search|skills|metrics|cluster|console|netguard|credentials)(/|$)"
     examples:
       - text: "git.enjoye.top/enjoydream/bianque/internal/engine/scheduler"
+        want: hit
+      # 分支钉样（kernel v0.43 harness-policy-self-check）：正则每个备选分支都要有
+      # 一条 want: hit 走它——否则该支被删/改名后其余正例仍命中别的分支，门禁变绿。
+      # 下面 13 条逐一钉住组内每个备选词；末条钉 `$`（无尾斜杠）那一支。
+      - text: "git.enjoye.top/enjoydream/bianque/internal/llm/chat"
+        want: hit
+      - text: "git.enjoye.top/enjoydream/bianque/internal/agents/seed"
+        want: hit
+      - text: "git.enjoye.top/enjoydream/bianque/internal/auth/rbac"
+        want: hit
+      - text: "git.enjoye.top/enjoydream/bianque/internal/accesslog/x"
+        want: hit
+      - text: "git.enjoye.top/enjoydream/bianque/internal/mcpclient/x"
+        want: hit
+      - text: "git.enjoye.top/enjoydream/bianque/internal/obs/x"
+        want: hit
+      - text: "git.enjoye.top/enjoydream/bianque/internal/search/x"
+        want: hit
+      - text: "git.enjoye.top/enjoydream/bianque/internal/skills/x"
+        want: hit
+      - text: "git.enjoye.top/enjoydream/bianque/internal/metrics/x"
+        want: hit
+      - text: "git.enjoye.top/enjoydream/bianque/internal/cluster/x"
+        want: hit
+      - text: "git.enjoye.top/enjoydream/bianque/internal/console/x"
+        want: hit
+      - text: "git.enjoye.top/enjoydream/bianque/internal/netguard/x"
+        want: hit
+      - text: "git.enjoye.top/enjoydream/bianque/internal/credentials/x"
+        want: hit
+      - text: "git.enjoye.top/enjoydream/bianque/internal/llm" # `$` 支
         want: hit
       - text: "git.enjoye.top/enjoydream/bianque/internal/service"
         want: miss
@@ -614,6 +647,35 @@ rules:
     forbid_import_regex: "git\\.enjoye\\.top/enjoydream/bianque/internal/(engine/runner|engine/scheduler|llm|agents|auth|accesslog|mcpclient|obs|search|skills|metrics|cluster|console|netguard|credentials)(/|$)"
     examples:
       - text: "git.enjoye.top/enjoydream/bianque/internal/engine/runner"
+        want: hit
+      # 分支钉样（kernel v0.43 harness-policy-self-check）：逐支一条正例。
+      - text: "git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/x" # 钉 scheduler 支，同时钉 `/` 支
+        want: hit
+      - text: "git.enjoye.top/enjoydream/bianque/internal/llm/chat"
+        want: hit
+      - text: "git.enjoye.top/enjoydream/bianque/internal/agents/seed"
+        want: hit
+      - text: "git.enjoye.top/enjoydream/bianque/internal/auth/rbac"
+        want: hit
+      - text: "git.enjoye.top/enjoydream/bianque/internal/accesslog/x"
+        want: hit
+      - text: "git.enjoye.top/enjoydream/bianque/internal/mcpclient/x"
+        want: hit
+      - text: "git.enjoye.top/enjoydream/bianque/internal/obs/x"
+        want: hit
+      - text: "git.enjoye.top/enjoydream/bianque/internal/search/x"
+        want: hit
+      - text: "git.enjoye.top/enjoydream/bianque/internal/skills/x"
+        want: hit
+      - text: "git.enjoye.top/enjoydream/bianque/internal/metrics/x"
+        want: hit
+      - text: "git.enjoye.top/enjoydream/bianque/internal/cluster/x"
+        want: hit
+      - text: "git.enjoye.top/enjoydream/bianque/internal/console/x"
+        want: hit
+      - text: "git.enjoye.top/enjoydream/bianque/internal/netguard/x"
+        want: hit
+      - text: "git.enjoye.top/enjoydream/bianque/internal/credentials/x"
         want: hit
       - text: "git.enjoye.top/enjoydream/bianque/internal/service"
         want: miss
@@ -635,6 +697,29 @@ rules:
       - text: "git.enjoye.top/enjoydream/bianque/internal/service"
         want: hit
       - text: "git.enjoye.top/enjoydream/bianque/internal/engine/scheduler" # 同组内但不在 negative_follow 豁免里 ⇒ 必判
+        want: hit
+      # 分支钉样（kernel v0.43 harness-policy-self-check）：逐支一条正例。
+      - text: "git.enjoye.top/enjoydream/bianque/internal/llm/chat"
+        want: hit
+      - text: "git.enjoye.top/enjoydream/bianque/internal/agents/seed"
+        want: hit
+      - text: "git.enjoye.top/enjoydream/bianque/internal/auth/rbac"
+        want: hit
+      - text: "git.enjoye.top/enjoydream/bianque/internal/accesslog/x"
+        want: hit
+      - text: "git.enjoye.top/enjoydream/bianque/internal/mcpclient/x"
+        want: hit
+      - text: "git.enjoye.top/enjoydream/bianque/internal/obs/x"
+        want: hit
+      - text: "git.enjoye.top/enjoydream/bianque/internal/search/x"
+        want: hit
+      - text: "git.enjoye.top/enjoydream/bianque/internal/skills/x"
+        want: hit
+      - text: "git.enjoye.top/enjoydream/bianque/internal/metrics/x"
+        want: hit
+      - text: "git.enjoye.top/enjoydream/bianque/internal/cluster/x"
+        want: hit
+      - text: "git.enjoye.top/enjoydream/bianque/internal/console/x"
         want: hit
       # 反例走 negative_follow 的活体：这条豁免今天指向一个已迁走的包（见上方锚注），
       # 但样例证明**豁免机制本身**还在判——锚点被格式化改写时会立刻变红。
@@ -704,6 +789,8 @@ rules:
     examples:
       - text: "git.enjoye.top/enjoydream/bianque/internal/service"
         want: hit
+      - text: "git.enjoye.top/enjoydream/bianque/internal/service/audit" # 钉 `/` 支（子包形态）
+        want: hit
       - text: "git.enjoye.top/enjoydream/bianque/internal/services" # 边界反例：service 后接 s ⇒ 不是 / 也不是末尾
         want: miss
   - id: service-no-biz
@@ -715,6 +802,8 @@ rules:
     examples:
       - text: "git.enjoye.top/enjoydream/bianque/biz/model"
         want: hit
+      - text: "git.enjoye.top/enjoydream/bianque/biz" # `$` 支：恰好 biz 根
+        want: hit
       - text: "git.enjoye.top/enjoydream/bianque/internal/repo"
         want: miss
   - id: llm-isolated
@@ -725,6 +814,14 @@ rules:
     forbid_import_regex: "git\\.enjoye\\.top/enjoydream/bianque/internal/(engine|service|repo|agents)(/|$)"
     examples:
       - text: "git.enjoye.top/enjoydream/bianque/internal/engine"
+        want: hit
+      # 分支钉样（kernel v0.43 harness-policy-self-check）：service/repo/agents 三支
+      # 各一条；`/` 支由这三条的子包形态一并钉住。
+      - text: "git.enjoye.top/enjoydream/bianque/internal/service/audit"
+        want: hit
+      - text: "git.enjoye.top/enjoydream/bianque/internal/repo/x"
+        want: hit
+      - text: "git.enjoye.top/enjoydream/bianque/internal/agents/seed"
         want: hit
       - text: "git.enjoye.top/enjoydream/bianque/internal/model"
         want: miss
@@ -739,6 +836,22 @@ rules:
     forbid_import_regex: "git\\.enjoye\\.top/enjoydream/bianque/internal/(service|engine|llm|agents|auth|accesslog|mcpserver|openaicompat)(/|$)"
     examples:
       - text: "git.enjoye.top/enjoydream/bianque/internal/service"
+        want: hit
+      # 分支钉样（kernel v0.43 harness-policy-self-check）：其余七支各一条；
+      # `$` 支由上面 service 那条钉住，`/` 支由子包形态钉住。
+      - text: "git.enjoye.top/enjoydream/bianque/internal/engine/scheduler"
+        want: hit
+      - text: "git.enjoye.top/enjoydream/bianque/internal/llm/chat"
+        want: hit
+      - text: "git.enjoye.top/enjoydream/bianque/internal/agents/seed"
+        want: hit
+      - text: "git.enjoye.top/enjoydream/bianque/internal/auth/rbac"
+        want: hit
+      - text: "git.enjoye.top/enjoydream/bianque/internal/accesslog/x"
+        want: hit
+      - text: "git.enjoye.top/enjoydream/bianque/internal/mcpserver/x"
+        want: hit
+      - text: "git.enjoye.top/enjoydream/bianque/internal/openaicompat/x"
         want: hit
       - text: "git.enjoye.top/enjoydream/bianque/internal/repo"
         want: miss
@@ -771,6 +884,8 @@ rules:
     examples:
       # 判据面是**源码行**（与 import 规则不同）：样例就是一行真实形态的调用。
       - text: 'const r = await fetch("/api/x")'
+        want: hit
+      - text: 'fetch("/api/x")' # `^` 支：行首即裸 fetch(
         want: hit
       - text: 'const r = await api.fetch("/api/x")' # 方法调用不是裸 fetch
         want: miss

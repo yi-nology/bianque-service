@@ -32,12 +32,22 @@ func (f *fakeQuotaStore) Reserve(_ context.Context, resource string, n int64) (s
 	return l, nil
 }
 
+func (f *fakeQuotaStore) ReserveLease(_ context.Context, req scheduling.QuotaRequest) (scheduling.QuotaLease, error) {
+	return f.Reserve(context.Background(), req.Resource, req.Amount)
+}
+
 func (f *fakeQuotaStore) Release(_ context.Context, lease scheduling.QuotaLease) error {
 	f.mu.Lock()
 	f.releases = append(f.releases, lease)
 	f.mu.Unlock()
 	return nil
 }
+
+// Reclaim / SweepExpired 桩：本包的 spawn 容量判定不触发回收（回收是账本自身维护），
+// 实现只为满足 kernel 接口（编译期断言）。
+func (f *fakeQuotaStore) Reclaim(context.Context, scheduling.QuotaLease) error { return nil }
+
+func (f *fakeQuotaStore) SweepExpired(context.Context) (int, error) { return 0, nil }
 
 func quotaCap(store scheduling.QuotaStore, limit int32) *spawnCapacityState {
 	return &spawnCapacityState{limit: limit, quota: store, quotaResource: "spawn"}

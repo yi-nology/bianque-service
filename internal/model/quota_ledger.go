@@ -39,7 +39,17 @@ type QuotaLease struct {
 	// Amount 预占数量快照（同上）。
 	Amount int64
 	// ExpiresAt 租约到期时刻：持有进程崩溃后由惰性 sweep 回收（不加就会永久漏账）。
+	//
+	// 零值 = **不限期**（kernel `QuotaLease.Until` 同义）：到期只说明「可能失联」，
+	// 不是可回收判据；不限期租约**永不**被 sweep 回收（`ReserveLease` 的 TTL=0 形态）。
 	ExpiresAt time.Time `gorm:"index"`
+	// TaskID 关联任务标识（kernel `QuotaLease.TaskID`；空 = 未关联，只能按 TTL 回收）。
+	//
+	// 非空时 `Reclaim` 必须先经 `TaskLeaseOracle` 确认该任务租约已失效才回收：
+	// 关联任务仍活着时配额不得被抢走（旧任务可能还在真跑）。
+	TaskID string `gorm:"index;size:128"`
+	// Owner 预占者标识（观测/排查用；回收判据不凭它认人）。
+	Owner string `gorm:"size:128"`
 }
 
 func (QuotaLease) TableName() string { return "bq_quota_lease" }

@@ -35,15 +35,17 @@ func (s *Scheduler) HandleTask(ctx context.Context, sess *model.Session) (finalS
 	// 进程停机三分——超时落 timed_out 终态（deny-by-default 家族：超时的产出不可信），
 	// 停机仍不落终态留给恢复循环。父 ctx 取消时子 ctx 的 Cause 传播父原因，协作取消
 	// 语义不受影响。shared 模式（P1-4）：自动续跑轮沿用首轮写入的 deadline_at 锚点，
-	// 锚点已过期则标记 sharedExpired，认领迁移后立即 timed_out 收敛。
+	// 锚点已过期则标记 wallConstraint=expired，认领迁移后立即 timed_out 收敛。
 	// 判定内核单源 = kernel deadline.Config.Begin（kernel#170 下沉，批次五百六十九收编）：
-	// 0=关闭直通 / shared 锚点有效沿用剩余 / 锚点过期 expired=true 不进编排 / 首轮新开一段。
+	// v0.43 起返回值是**三态** Constraint（issue #318：off/active/expired）——「关闭直通」
+	// 与「受约束」不再同为 false，本轮是否过期只认 `.Expired()`（off 也算不受约束但
+	// 不是过期，混用会把关闭模式的每一轮都判成 timed_out）。
 	wallClock := kdeadline.Config{Timeout: s.d().SessionTimeout, Shared: s.d().SharedWallClock}
 	var dlAnchor *kdeadline.Anchor
 	if sess.DeadlineAt != nil {
 		dlAnchor = &kdeadline.Anchor{DeadlineAt: *sess.DeadlineAt}
 	}
-	ctx, dcancelWall, sharedExpired := wallClock.Begin(ctx, dlAnchor, time.Now())
+	ctx, dcancelWall, wallConstraint := wallClock.Begin(ctx, dlAnchor, time.Now())
 	defer dcancelWall()
 
 	db := s.d().DB
@@ -109,7 +111,7 @@ func (s *Scheduler) HandleTask(ctx context.Context, sess *model.Session) (finalS
 			// SaveAnchor 已把锚点写进 bq_session.deadline_at（deadlineStore 适配），
 			// 这里不再二次写库；写失败静默（与旧行为一致：下一轮会再试）。
 			_, _ = kdeadline.Persist(ctx, deadlineStore{db: db, sessionID: sess.SessionID}, wallClock, nil, time.Now())
-		} else if sharedExpired {
+		} else if wallConstraint.Expired() {
 			dctx, dcancel := contract.DetachedCtx()
 			defer dcancel()
 			s.Compactor().FoldHistoryOnOverwrite(db, sess) // 超时报告覆写 FinalReport 前折叠旧结论（续跑轮过期分支）

@@ -72,7 +72,8 @@ const (
 	AuditPluginUninstall = "plugin.uninstall"
 	AuditPluginEnable    = "plugin.enable"
 	AuditPluginDisable   = "plugin.disable"
-	AuditPluginRollback  = "plugin.rollback" // 批次四百三十八（回滚到历史版本）
+	AuditPluginRollback  = "plugin.rollback"  // 批次四百三十八（回滚到历史版本）
+	AuditPluginReconcile = "plugin.reconcile" // 批597 boot 对账摘要（filled/refreshed 非空才发，无漂移零噪声）
 
 	AuditTeamCreate     = "team.create"
 	AuditTeamUpdate     = "team.update"

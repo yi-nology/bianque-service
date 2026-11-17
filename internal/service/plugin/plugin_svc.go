@@ -61,6 +61,9 @@ type PluginAdminView struct {
 	ToolSurface *ToolSurface `json:"tool_surface,omitempty"`
 	// KnowledgeSyncError 最近一次包知识同步失败原因（成功/未同步为空）。
 	KnowledgeSyncError string `json:"knowledge_sync_error,omitempty"`
+	// Diagnostics 包诊断（批597 封闭词表）：warning=需人工（磁盘现状现算），
+	// informational=发生过漂移且已自愈（最近一次 boot 对账记录）。干净=nil 不下发。
+	Diagnostics []PluginDiagnostic `json:"diagnostics,omitempty"`
 }
 
 // PluginDerivedFrom 专家级迷你包的派生血缘（bq-markettool install --expert 写入
@@ -101,6 +104,11 @@ type PluginSvc struct {
 	// knowledgeErr 包知识同步失败原因（管理视图显形；进程内状态，重启后由启动重同步收敛）。
 	knowledgeErrMu sync.Mutex
 	knowledgeErr   map[string]string
+	// lastReconcile boot 对账（Reconcile，reconcile.go）的 per-pack informational 诊断：
+	// Reconcile 整表换新写、List 加锁读合并进视图。warning 类诊断不落这里（List 从
+	// 磁盘现状现算，状态更新）。
+	reconcileMu   sync.Mutex
+	lastReconcile map[string][]PluginDiagnostic
 }
 
 // ChainImpactChecker 判定「停用某包会影响哪些已启用的链模板」。
@@ -200,36 +208,29 @@ func (s *PluginSvc) SetAudit(a *audit.AuditSvc) { s.audit = a }
 
 // NewPluginSvc 构造。
 func NewPluginSvc(db *gorm.DB, store *agents.SnapshotStore, expertsDir string) *PluginSvc {
-	return &PluginSvc{db: db, store: store, expertsDir: expertsDir, knowledgeErr: map[string]string{}}
+	return &PluginSvc{db: db, store: store, expertsDir: expertsDir,
+		knowledgeErr: map[string]string{}, lastReconcile: map[string][]PluginDiagnostic{}}
 }
 
 // SetReload 注入热替换钩子（= experts.Reload）。
 func (s *PluginSvc) SetReload(fn func(ctx context.Context) error) { s.reload = fn }
 
-// SeedCore boot 播种：快照装配里未登记的包按**快照声明的来源**登记（幂等；已有行
-// 不覆盖——market 升级写入的版本等不被 boot 重置）。此前硬编码 core：经 harvest/
-// install --dest/手工落盘进 experts/ 的 market 包（目录带 provenance.json，装载
-// meta.Source=market）重启后被误登记为 core——插件页显示错档，卸载/禁用保护语义
-// 与目录事实不一致（2026-10-01 修）。
+// SeedCore boot 播种（批597 起为 Reconcile 薄壳，装配点 run.go:1648 名字/签名零改动）：
+// fill（快照有、登记无行 → 按快照声明来源登记，幂等）+ refresh-on-mismatch +
+// diagnose-only，演进理由与漂移根因见 reconcile.go 头注。此前硬编码 core 的教训
+// （2026-10-01 修）与「boot 不覆盖已有行」语义均由 Reconcile 判据承接。
+// Filled/Refreshed 非空才发一条 plugin.reconcile 审计摘要（无漂移=零噪声）。
 func (s *PluginSvc) SeedCore(ctx context.Context) error {
-	snap := s.store.Load()
-	if snap == nil {
+	res, err := s.Reconcile(ctx)
+	if err != nil {
+		return err
+	}
+	if len(res.Filled) == 0 && len(res.Refreshed) == 0 {
 		return nil
 	}
-	now := time.Now()
-	for _, m := range snap.Metas {
-		if existing, err := repo.GetPlugin(ctx, s.db, m.Name); err != nil {
-			return err
-		} else if existing != nil {
-			continue
-		}
-		if err := repo.UpsertPlugin(ctx, s.db, &model.Plugin{
-			Name: m.Name, Source: m.Source, Origin: m.Origin, Version: m.Version,
-			APIVersion: m.APIVersion, InstalledAt: now, UpdatedAt: now,
-		}); err != nil {
-			return err
-		}
-	}
+	s.audit.Record(audit.AuditEntry{Actor: "system", Action: audit.AuditPluginReconcile,
+		ResourceType: "plugin", ResourceID: "boot",
+		Detail: map[string]any{"filled": res.Filled, "refreshed": res.Refreshed}})
 	return nil
 }
 
@@ -251,7 +252,9 @@ func (s *PluginSvc) List(ctx context.Context) ([]PluginAdminView, error) {
 			Description: metas[r.Name].Description, Disabled: r.Disabled,
 			Fingerprint: r.Fingerprint, InstalledAt: r.InstalledAt.Format(time.RFC3339),
 			DirPresent: true, KnowledgeSyncError: s.knowledgeError(r.Name)}
+		metaOK := false
 		if m, ok := metas[r.Name]; ok {
+			metaOK = true
 			v.Experts = m.Experts
 			// 工具授权面（批次四百四十三）：包级聚合（per-expert 的最小权限 lint
 			// 看单个专家，包级聚合面此前没有）。取不到（快照未就绪）⇒ 留 nil 不报错。
@@ -270,6 +273,9 @@ func (s *PluginSvc) List(ctx context.Context) ([]PluginAdminView, error) {
 		} else {
 			v.DirPresent = false // 登记在而目录不在：漂移（手工删目录/发版清理），reload 会清行
 		}
+		// 诊断装配（批597）：warning 现算、informational 取最近一次 boot 对账记录
+		// （reconcile.go diagnosticsFor）。
+		v.Diagnostics = s.diagnosticsFor(ctx, r, metaOK)
 		out = append(out, v)
 	}
 	return out, nil

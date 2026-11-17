@@ -1,0 +1,215 @@
+// 批597 boot 对账（spec 2026-11-17-plugin-console-refactor-design §4）：SeedCore 演进为
+// 「fill + refresh-on-mismatch + diagnose-only」三合一。此前 boot 只 fill 缺行、不刷新
+// version/fingerprint——rsync/seed 升级改了 experts/ 文件却不动登记行 ⇒ 插件页显旧版
+// （批274 挂账的漂移根因）。「文件管定义、DB 管状态」：目录是定义源，refresh 方向恒
+// row←dir；手工 DB 改动本就该被目录纠正。诊断码封闭词表（DiagCodes）一期共 5 码，
+// 与 IDL 注释互指，词表锁测试（reconcile_test.go TestDiagCodesLockedVocabulary）钉住。
+package plugin
+
+import (
+	"context"
+	"log"
+	"os"
+	"path/filepath"
+	"time"
+
+	"git.enjoye.top/enjoydream/bianque/internal/model"
+	"git.enjoye.top/enjoydream/bianque/internal/repo"
+)
+
+// 诊断码（封闭词表，一期 5 码；常量顺序即 DiagCodes 词表顺序，勿乱）。
+const (
+	// DiagRegisterMissing 目录有包、登记无行——fill 消解。
+	DiagRegisterMissing = "register_missing"
+	// DiagFingerprintDrift 行指纹≠目录指纹——refresh 消解（观测+已处置）。
+	DiagFingerprintDrift = "fingerprint_drift"
+	// DiagSourceMismatch 行 Source≠快照声明来源——refresh 翻转（观测+已处置）。
+	DiagSourceMismatch = "source_mismatch"
+	// DiagDirMissing 登记在而目录不在——不自动修（reload 清行语义不变），需人工。
+	DiagDirMissing = "dir_missing"
+	// DiagPackManifestMissing 目录在但 pack.yaml 缺失——不 refresh 不删，需人工。
+	DiagPackManifestMissing = "pack_manifest_missing"
+)
+
+// 诊断严重级：informational=观测+已处置（管理员看到「发生过漂移且已自愈」）；
+// warning=观测+需人工。
+const (
+	DiagSeverityInformational = "informational"
+	DiagSeverityWarning       = "warning"
+)
+
+// DiagCodes 诊断码封闭词表（顺序固定；词表锁测试逐字钉住，IDL 注释与此互指）。
+var DiagCodes = []string{
+	DiagRegisterMissing,
+	DiagFingerprintDrift,
+	DiagSourceMismatch,
+	DiagDirMissing,
+	DiagPackManifestMissing,
+}
+
+// PluginDiagnostic 插件诊断（管理视图 per-plugin 携带；json 形态即前端契约面）。
+type PluginDiagnostic struct {
+	Code     string `json:"code"`
+	Severity string `json:"severity"`
+	Detail   string `json:"detail"`
+}
+
+// ReconcileResult boot 对账摘要。
+type ReconcileResult struct {
+	// Filled 本次补登记的包（登记缺行→建行）。
+	Filled []string
+	// Refreshed 本次刷新的包（指纹漂移/TOFU 指纹补齐/仅来源翻转）。
+	Refreshed []string
+	// Diagnostics 本次全部诊断（informational=已自愈，warning=需人工）。
+	Diagnostics []PluginDiagnostic
+}
+
+// Reconcile 登记行 × experts/ 实盘对账：
+//
+//   - fill：快照有、登记无行 → 按快照声明建行，目录 pack.yaml 指纹一并落库
+//     （SeedCore 旧语义逐字保留）+ register_missing(informational)；
+//   - refresh-on-mismatch：行指纹≠目录指纹 → 行向目录看齐
+//     （Source/Origin/Version/APIVersion/Fingerprint/UpdatedAt；Disabled/InstalledAt
+//     由 UpsertPlugin conflict 列天然保留）+ fingerprint_drift(informational)，
+//     来源随声明翻转时再加 source_mismatch(informational)；
+//   - TOFU 旧行：行指纹为空 → 只补齐指纹不判漂移（无诊断）；
+//   - diagnose-only：登记在而目录不在 → dir_missing(warning) 不删行
+//     （reload 清行语义不变）；目录在而 pack.yaml 缺 → pack_manifest_missing(warning)
+//     不 refresh 不删。
+//
+// 幂等：无漂移时零写零诊断（审计零噪声由 SeedCore 薄壳保证——Filled/Refreshed
+// 非空才发 plugin.reconcile）。per-pack informational 诊断存 lastReconcile 供 List
+// 装配（warning 类在 List 现算，状态比 lastReconcile 新）。
+func (s *PluginSvc) Reconcile(ctx context.Context) (ReconcileResult, error) {
+	snap := s.store.Load()
+	if snap == nil {
+		return ReconcileResult{}, nil
+	}
+	res := ReconcileResult{}
+	perPack := map[string][]PluginDiagnostic{}
+	// note 记 informational（观测+已处置）：进结果、进 per-pack 记录（List 装配用）。
+	note := func(pack, code, detail string) {
+		d := PluginDiagnostic{Code: code, Severity: DiagSeverityInformational, Detail: detail}
+		res.Diagnostics = append(res.Diagnostics, d)
+		perPack[pack] = append(perPack[pack], d)
+	}
+	// warnOnly 记 warning（观测+需人工）：只进结果；List 侧从磁盘现状现算。
+	warnOnly := func(pack, code, detail string) {
+		res.Diagnostics = append(res.Diagnostics, PluginDiagnostic{Code: code, Severity: DiagSeverityWarning, Detail: detail})
+	}
+	now := time.Now()
+	for _, m := range snap.Metas {
+		row, err := repo.GetPlugin(ctx, s.db, m.Name)
+		if err != nil {
+			return ReconcileResult{}, err
+		}
+		dirFP, fpErr := fileFingerprint(filepath.Join(s.expertsDir, m.Name, "pack.yaml"))
+		if row == nil {
+			// fill：目录指纹读得到就一并落库（读不到=空，行照建——旧 SeedCore 语义）。
+			fp := ""
+			if fpErr == nil {
+				fp = dirFP
+			}
+			if err := repo.UpsertPlugin(ctx, s.db, &model.Plugin{
+				Name: m.Name, Source: m.Source, Origin: m.Origin, Version: m.Version,
+				APIVersion: m.APIVersion, Fingerprint: fp, InstalledAt: now, UpdatedAt: now,
+			}); err != nil {
+				return ReconcileResult{}, err
+			}
+			res.Filled = append(res.Filled, m.Name)
+			note(m.Name, DiagRegisterMissing, "登记缺行，boot 对账已按快照补登记")
+			continue
+		}
+		if fpErr != nil {
+			warnOnly(m.Name, DiagPackManifestMissing, "包目录在位而 pack.yaml 读取失败（不 refresh 不删行）")
+			continue
+		}
+		if row.Fingerprint == "" {
+			// TOFU 旧行：补齐指纹不判漂移（无诊断）。
+			p := *row
+			p.Fingerprint = dirFP
+			p.UpdatedAt = now
+			if err := repo.UpsertPlugin(ctx, s.db, &p); err != nil {
+				return ReconcileResult{}, err
+			}
+			res.Refreshed = append(res.Refreshed, m.Name)
+			continue
+		}
+		if row.Fingerprint != dirFP {
+			// refresh：行向目录看齐（Disabled/InstalledAt 不在 conflict 更新列，天然保留）。
+			p := *row
+			p.Source = m.Source
+			p.Origin = m.Origin
+			p.Version = m.Version
+			p.APIVersion = m.APIVersion
+			p.Fingerprint = dirFP
+			p.UpdatedAt = now
+			if err := repo.UpsertPlugin(ctx, s.db, &p); err != nil {
+				return ReconcileResult{}, err
+			}
+			res.Refreshed = append(res.Refreshed, m.Name)
+			note(m.Name, DiagFingerprintDrift, "登记指纹≠目录指纹（rsync/seed 换内容），已刷新到目录值")
+			if row.Source != m.Source {
+				note(m.Name, DiagSourceMismatch, "登记来源 "+row.Source+" ≠ 目录声明 "+m.Source+"，已随 refresh 翻转")
+			}
+			continue
+		}
+		if row.Source != m.Source {
+			// 指纹相同、仅来源漂移：翻转来源（Origin 随声明对齐）。
+			p := *row
+			p.Source = m.Source
+			p.Origin = m.Origin
+			p.UpdatedAt = now
+			if err := repo.UpsertPlugin(ctx, s.db, &p); err != nil {
+				return ReconcileResult{}, err
+			}
+			res.Refreshed = append(res.Refreshed, m.Name)
+			note(m.Name, DiagSourceMismatch, "登记来源 "+row.Source+" ≠ 目录声明 "+m.Source+"，已翻转")
+		}
+	}
+	// diagnose-only：DB 行不在快照 = 登记在而目录不在——不删行。
+	rows, err := repo.ListPlugins(ctx, s.db)
+	if err != nil {
+		return ReconcileResult{}, err
+	}
+	inSnap := make(map[string]struct{}, len(snap.Metas))
+	for _, m := range snap.Metas {
+		inSnap[m.Name] = struct{}{}
+	}
+	for _, r := range rows {
+		if _, ok := inSnap[r.Name]; !ok {
+			warnOnly(r.Name, DiagDirMissing, "登记在而 experts/ 无此包目录（reload 清行语义不变）")
+		}
+	}
+	// 整表换新：上次对账的 informational 记录不残留（漂移已被更晚的对账消解就不再报）。
+	s.reconcileMu.Lock()
+	s.lastReconcile = perPack
+	s.reconcileMu.Unlock()
+	if len(res.Filled)+len(res.Refreshed) > 0 {
+		log.Printf("[plugin] boot 对账：fill=%d refresh=%d diag=%d", len(res.Filled), len(res.Refreshed), len(res.Diagnostics))
+	}
+	return res, nil
+}
+
+// diagnosticsFor 管理视图的单包诊断装配：warning 类从磁盘现状现算（比 lastReconcile
+// 新）；informational 类取自最近一次 Reconcile 的 per-pack 记录（「发生过漂移且已自愈」
+// 观测面）。干净 = nil（视图 omitempty 不下发）。
+func (s *PluginSvc) diagnosticsFor(ctx context.Context, row model.Plugin, metaOK bool) []PluginDiagnostic {
+	_ = ctx // 预留：诊断面将来接外部判定（如市场源可达性）时的取消缝
+	if !metaOK {
+		return []PluginDiagnostic{{Code: DiagDirMissing, Severity: DiagSeverityWarning,
+			Detail: "登记在而 experts/ 无此包目录"}}
+	}
+	if _, err := os.Stat(filepath.Join(s.expertsDir, row.Name, "pack.yaml")); err != nil {
+		return []PluginDiagnostic{{Code: DiagPackManifestMissing, Severity: DiagSeverityWarning,
+			Detail: "包目录在位而 pack.yaml 缺失"}}
+	}
+	s.reconcileMu.Lock()
+	defer s.reconcileMu.Unlock()
+	if ds := s.lastReconcile[row.Name]; len(ds) > 0 {
+		out := make([]PluginDiagnostic, len(ds))
+		copy(out, ds)
+		return out
+	}
+	return nil
+}

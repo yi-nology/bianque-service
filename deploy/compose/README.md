@@ -136,3 +136,38 @@ TencentDB-Agent-Memory 三容器（memory-core 8420 / memory-hub 8125+8424 / mem
 试点（主诊断链 deep 档案 base_url 指 `http://memory-proxy:8096/proxy/<space>`，开闸前
 必须实测记忆注入对诊断链 JSON 嵌出/思维流的影响）；②/v3/tools 包装为 MCP 专家工具
 （二期）。镜像版本钉定与 daocloud 可达性待实测（文件头注）；生命周期三坑见文件头注。
+
+## 观测面 overlay（obs/，批次五百九十三）
+
+观测栈（Langfuse + OTel Collector + Jaeger）与指标面（Prometheus + Grafana）**不在
+主 compose 里**——主 compose `up -d` 零观测容器，需要时显式叠加：
+
+```bash
+# 观测面（复用主 compose 的 postgres，库 langfuse）
+scripts/deploy-obs.sh --dir /opt/bianque
+# 指标面
+scripts/deploy-obs.sh --dir /opt/bianque --metrics
+# 只验收
+scripts/deploy-obs.sh --dir /opt/bianque --check
+```
+
+手工等价形态（不跑脚本时）：
+
+```bash
+docker compose -f docker-compose.yml -f obs/docker-compose.obs.yml up -d
+docker compose -f docker-compose.yml -f obs/docker-compose.obs.yml -f obs/docker-compose.metrics.yml up -d
+```
+
+要点：
+
+- **overlay 必须与主文件叠加**（`--project-directory` 取部署根）——`obs/` 里的
+  `./obs/...` 相对路径按项目目录解析；
+- 复用主 compose 的 postgres（库 `langfuse`，`deploy-obs.sh` 自动建）；不建库时
+  langfuse-web 迁移失败、health 一直不过；
+- 每容器带 `deploy.resources.limits`（观测面可以慢，不能把宿主拖进 swap）；
+- 镜像现实：**官方 `minio/minio` 已从 Docker Hub 下架**，用 `pgsty/minio`（可覆盖
+  `MINIO_IMAGE`）；Jaeger tag 形如 `1.76.0`（`1.72` 不存在）；
+- 应用侧接线（`etc/config-prod.yaml`）：`otel.enable: true` + `endpoint: otel-collector:4317`；
+  想把 prompt/completion 正文写进 trace 才开 `otel.capture_content: true`（缺省关，
+  开启时已脱敏+截断）；
+- 访问面 / 故障速查 / 拆除见 `docs/OBSERVABILITY_RUNBOOK.md`。

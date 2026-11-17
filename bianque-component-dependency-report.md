@@ -211,7 +211,7 @@
 
 ### 5.2 Langfuse v4 — LLM 追踪 / 质量 / 成本 【可选】
 
-**它自己是一整套 4 件套**（`deploy/compose/obs/obs-services.yaml`）：
+**它自己是一整套 4 件套**（`deploy/compose/obs/docker-compose.obs.yml`）：
 
 | 子件 | 镜像 | 作用 |
 |---|---|---|
@@ -339,7 +339,7 @@
 | 集群真实配置 | `etc/config-cluster.yaml` |
 | 生产配置模板 | `deploy/compose/config-prod.yaml.example` |
 | 部署编排 | `deploy/compose/docker-compose.yml` · `deploy/docker-compose.yml` · `deploy/kubernetes/helm/bianque/` |
-| 观测栈编排 | `deploy/compose/obs/obs-services.yaml` · `deploy/compose/obs/otel-collector-config.yaml` |
+| 观测栈编排 | `deploy/compose/obs/docker-compose.obs.yml` · `deploy/compose/obs/otel-collector-config.yaml` |
 | 工具面清单 | `tools/catalog/catalog.go` · `tools/servers/` |
 | 凭据类型 | `internal/credentials/defs/` |
 | 决策模型设计 | `docs/SYSTEM_ONE_TWO_DESIGN.md` · `internal/decision/` · `tools/servers/decisionx/` |

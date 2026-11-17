@@ -1,10 +1,28 @@
-# ── 观测面（批次三百一十三）：Langfuse v4 + OTel Collector + Jaeger ──────────────
-# 架构：bianque --OTLP(4317/4318)--> otel-collector --扇出--> Langfuse(LLM 追踪/质量/成本)
-#                                                  └--> Jaeger(全量 span 检索)。
-# 密钥全走 .env（LANGFUSE_* 前缀）；ClickHouse 内存闸 obs/clickhouse-limits.xml（215 多租户
-# 盒，观测面不与业务面抢内存）。复用现有 postgres（建 langfuse 库，备份链覆盖）。
+# ── 观测面 overlay（批次三百一十三建立，批次五百九十三拆出为独立 overlay）──────────
+#
+# 用法（与主 compose **叠加**，项目名/网络/卷名沿用主文件）：
+#
+#   cd deploy/compose
+#   docker compose -f docker-compose.yml -f obs/docker-compose.obs.yml up -d
+#
+# 为什么拆出来（批次五百九十三）：观测栈日常占 ~1.5GB（Langfuse v4 要 ClickHouse
+# + Redis + MinIO + web + worker）。此前它内联在主 compose 里 ⇒ `up -d` 即拉起
+# ⇒ 2026-10-12 的 215 swap 颠簸就是被它放大（随后 compose stop 止血）。
+# 拆成 overlay 后：业务栈 `up -d` 零观测服务；需要观测时显式叠加本文件。
+#
+# 架构：bianque --OTLP(4317/4318)--> otel-collector --扇出--> Langfuse（LLM 追踪/
+#       质量/成本）└--> Jaeger（全量 span 检索）。
+#
+# 前置：复用主 compose 的 postgres（库 langfuse，DATABASE_URL 在 .env 提供）。
+# 密钥全走 .env（LANGFUSE_* 前缀，模板见 .env.example）；ClickHouse 内存闸
+# obs/clickhouse-limits.xml（多租户盒，观测面不与业务面抢内存）。
+#
+# 资源闸（deploy.resources.limits）：每容器都给上限——观测面是「可以慢、不能拖垮
+# 业务」的面，内存爆掉应该 OOM 自己而不是把宿主拖进 swap。
+
+services:
   langfuse-clickhouse:
-    image: clickhouse/clickhouse-server:25.12
+    image: ${CLICKHOUSE_IMAGE:-clickhouse/clickhouse-server:25.12}
     restart: unless-stopped
     user: "101:101"
     environment:
@@ -20,9 +38,14 @@
       interval: 5s
       timeout: 5s
       retries: 20
+    deploy:
+      resources:
+        limits:
+          cpus: "1.0"
+          memory: 768M
 
   langfuse-redis:
-    image: redis:7-alpine
+    image: ${REDIS_IMAGE:-redis:7-alpine}
     restart: unless-stopped
     command: >
       --requirepass ${LANGFUSE_REDIS_AUTH:?请在 .env 提供 LANGFUSE_REDIS_AUTH}
@@ -36,9 +59,18 @@
       retries: 10
     environment:
       LANGFUSE_REDIS_AUTH: ${LANGFUSE_REDIS_AUTH:?请在 .env 提供 LANGFUSE_REDIS_AUTH}
+    deploy:
+      resources:
+        limits:
+          cpus: "0.5"
+          memory: 192M
 
+  # ⚠️ 镜像现实（2026-11-17 实测）：官方 minio/minio 已从 Docker Hub 下架
+  # （https://hub.docker.com/v2/repositories/minio/minio/ → 404），215 上那份是
+  # 存量缓存。本仓改用社区延续镜像 pgsty/minio（同二进制、同 env/CLI，tag 带日期，
+  # 支持 amd64/arm64）。内网离线部署可覆盖 MINIO_IMAGE 指向本地已有镜像。
   langfuse-minio:
-    image: minio/minio:latest
+    image: ${MINIO_IMAGE:-pgsty/minio:RELEASE.2026-08-04T00-00-00Z}
     restart: unless-stopped
     entrypoint: sh
     command: -c 'mkdir -p /data/langfuse && exec minio server --address ":9000" --console-address ":9001" /data'
@@ -52,14 +84,23 @@
       interval: 3s
       timeout: 5s
       retries: 20
+    deploy:
+      resources:
+        limits:
+          cpus: "0.5"
+          memory: 256M
 
   langfuse-web:
     image: ${LANGFUSE_IMAGE:-docker.langfuse.com/langfuse/langfuse:4}
     restart: unless-stopped
     ports:
-      - "3210:3000"
+      # 绑定面可覆盖：生产缺省全接口（内网 UI 访问），本机验证建议 LANGFUSE_BIND=127.0.0.1。
+      - "${LANGFUSE_BIND:-0.0.0.0}:${LANGFUSE_PORT:-3210}:3000"
     environment: &langfuse-env
-      NEXTAUTH_URL: http://10.44.129.215:3210
+      # 缺省 localhost 只对「本机浏览器直连」成立；生产必须在 .env 显式设成
+      # 用户实际访问的 URL（http://<host>:<port>），否则登录回调会跳错地址。
+      NEXTAUTH_URL: ${LANGFUSE_PUBLIC_URL:-http://localhost:3210}
+      HOSTNAME: 0.0.0.0
       NEXTAUTH_SECRET: ${LANGFUSE_NEXTAUTH_SECRET:?请在 .env 提供 LANGFUSE_NEXTAUTH_SECRET}
       SALT: ${LANGFUSE_SALT:?请在 .env 提供 LANGFUSE_SALT}
       ENCRYPTION_KEY: ${LANGFUSE_ENCRYPTION_KEY:?请在 .env 提供 LANGFUSE_ENCRYPTION_KEY}
@@ -111,6 +152,11 @@
       timeout: 5s
       retries: 30
       start_period: 60s
+    deploy:
+      resources:
+        limits:
+          cpus: "1.0"
+          memory: 768M
 
   langfuse-worker:
     image: ${LANGFUSE_WORKER_IMAGE:-docker.langfuse.com/langfuse/langfuse-worker:4}
@@ -125,9 +171,14 @@
       timeout: 5s
       retries: 30
       start_period: 30s
+    deploy:
+      resources:
+        limits:
+          cpus: "1.0"
+          memory: 768M
 
   otel-collector:
-    image: otel/opentelemetry-collector-contrib:0.145.0
+    image: ${OTELCOL_IMAGE:-otel/opentelemetry-collector-contrib:0.145.0}
     restart: unless-stopped
     command: ["--config=/etc/otelcol/config.yaml"]
     environment:
@@ -135,14 +186,21 @@
     volumes:
       - ./obs/otel-collector-config.yaml:/etc/otelcol/config.yaml:ro
     ports:
+      # 只绑宿主本地：bianque 走容器网络直连 collector 服务名，不需要对外。
       - "127.0.0.1:4317:4317"
       - "127.0.0.1:4318:4318"
     depends_on:
       langfuse-web:
         condition: service_healthy
+    deploy:
+      resources:
+        limits:
+          cpus: "0.5"
+          memory: 256M
 
   jaeger:
-    image: jaegertracing/all-in-one:1.72
+    # ⚠️ tag 形态是 1.76.0（不是 1.76/1.72）——批次三百一十三 实测 1.72 不存在。
+    image: ${JAEGER_IMAGE:-jaegertracing/all-in-one:1.76.0}
     restart: unless-stopped
     environment:
       COLLECTOR_OTLP_ENABLED: "true"
@@ -151,8 +209,13 @@
     depends_on:
       otel-collector:
         condition: service_started
+    deploy:
+      resources:
+        limits:
+          cpus: "0.5"
+          memory: 256M
 
-# 观测面持久卷
+volumes:
   langfuse_clickhouse_data:
     driver: local
   langfuse_clickhouse_logs:

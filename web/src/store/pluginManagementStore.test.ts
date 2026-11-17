@@ -1,8 +1,14 @@
-// pluginManagementStore：清单/组成双拉、操作队列与披露分类、诊断摘要聚合（批597）。
+// pluginManagementStore：清单/组成双拉、操作队列与披露分类、诊断摘要聚合（批597）
+// + 市场切片（批598 A：目录拉取/按名安装/搜索过滤）。
 // mock 手法沿用 expertsStore.test.ts（vi.spyOn 动态 import 的 api 模块命名空间）。
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { usePluginManagementStore, selectVisiblePlugins, selectDiagnosticsSummary } from './pluginManagementStore';
-import type { PluginAdminView, PluginView } from '../types/api';
+import {
+  usePluginManagementStore,
+  selectVisiblePlugins,
+  selectDiagnosticsSummary,
+  selectMarketVisible,
+} from './pluginManagementStore';
+import type { MarketEntryView, PluginAdminView, PluginView } from '../types/api';
 
 const admin = (over: Partial<PluginAdminView>): PluginAdminView => ({
   name: 'os-basics',
@@ -39,6 +45,23 @@ const comp = (over: Partial<PluginView>): PluginView => ({
   ...over,
 });
 
+const entry = (over: Partial<MarketEntryView>): MarketEntryView => ({
+  id: 'demo',
+  name: 'demo',
+  category: '',
+  installable: true,
+  version: '1.2.0',
+  api_version: 1,
+  description: '演示包',
+  experts: [],
+  skills: 0,
+  changes: 0,
+  chain: false,
+  installed: false,
+  installed_version: '',
+  ...over,
+});
+
 describe('pluginManagementStore', () => {
   beforeEach(() => {
     usePluginManagementStore.setState({
@@ -51,6 +74,12 @@ describe('pluginManagementStore', () => {
       searchQuery: '',
       activeTab: 'plugins',
       detailName: null,
+      marketEntries: [],
+      marketLoading: false,
+      marketFetchError: null,
+      marketHubUrl: '',
+      marketView: 'installed',
+      marketQuery: '',
     });
     vi.restoreAllMocks();
   });
@@ -216,5 +245,104 @@ describe('pluginManagementStore', () => {
     expect(usePluginManagementStore.getState().togglingPluginName).toBe('os-basics');
     st.setToggling(null);
     expect(usePluginManagementStore.getState().togglingPluginName).toBeNull();
+    // 市场切片分段与搜索词（批598 A）
+    st.setMarketView('market');
+    st.setMarketQuery('os-basics');
+    expect(usePluginManagementStore.getState().marketView).toBe('market');
+    expect(usePluginManagementStore.getState().marketQuery).toBe('os-basics');
+  });
+
+  // ── 市场切片（批598 A）──
+
+  it('fetchMarket 成功：entries/hubUrl 落位、loading false、fetchError 清空', async () => {
+    vi.spyOn(await import('../api/plugins'), 'listMarket').mockResolvedValue({
+      entries: [entry({ name: 'demo', installed: true, installed_version: '1.0.0', version_stale: true })],
+      hub_url: 'https://hub.example',
+      generated_at: '2026-11-18T00:00:00Z',
+    });
+    await usePluginManagementStore.getState().fetchMarket();
+    const s = usePluginManagementStore.getState();
+    expect(s.marketLoading).toBe(false);
+    expect(s.marketFetchError).toBeNull();
+    expect(s.marketHubUrl).toBe('https://hub.example');
+    expect(s.marketEntries).toHaveLength(1);
+    expect(s.marketEntries[0].version_stale).toBe(true);
+  });
+
+  it('fetchMarket 失败：marketFetchError 有值、loading false（不弹 UI、不伪装空目录）', async () => {
+    vi.spyOn(await import('../api/plugins'), 'listMarket').mockRejectedValue(new Error('502 市场来源不可用'));
+    await usePluginManagementStore.getState().fetchMarket();
+    const s = usePluginManagementStore.getState();
+    expect(s.marketLoading).toBe(false);
+    expect(s.marketFetchError).toBe('502 市场来源不可用');
+    expect(s.marketEntries).toEqual([]);
+  });
+
+  it('installFromMarket 成功：走 install 端点，fetchAll+fetchMarket 均被再次调用', async () => {
+    const adminSpy = vi.spyOn(await import('../api/plugins'), 'listPluginAdmin').mockResolvedValue({ plugins: [] });
+    vi.spyOn(await import('../api/plugins'), 'listPlugins').mockResolvedValue({ plugins: [] });
+    const marketSpy = vi
+      .spyOn(await import('../api/plugins'), 'listMarket')
+      .mockResolvedValue({ entries: [], hub_url: '', generated_at: '' });
+    const installSpy = vi
+      .spyOn(await import('../api/plugins'), 'installMarketPlugin')
+      .mockResolvedValue({ ok: true, name: 'demo', plugin: admin({ name: 'demo' }) });
+
+    const r = await usePluginManagementStore.getState().installFromMarket('demo');
+    expect(r.ok).toBe(true);
+    expect(installSpy).toHaveBeenCalledWith('demo', false);
+    // runOperation 成功后 fetchAll（已安装徽标）+ installFromMarket 追加 fetchMarket（市场徽标）
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(adminSpy).toHaveBeenCalledTimes(1);
+    expect(marketSpy).toHaveBeenCalledTimes(1);
+    // 操作队列落 success（kind=install，label 带市场词面）
+    const ops = usePluginManagementStore.getState().operations;
+    expect(ops[0].kind).toBe('install');
+    expect(ops[0].label).toBe('安装（市场） demo');
+    expect(ops[0].status).toBe('success');
+  });
+
+  it('installFromMarket 破坏性拒绝：consent=destructive_tools 透传、allow 标志随重试上送', async () => {
+    vi.spyOn(await import('../api/plugins'), 'listPluginAdmin').mockResolvedValue({ plugins: [] });
+    vi.spyOn(await import('../api/plugins'), 'listPlugins').mockResolvedValue({ plugins: [] });
+    vi.spyOn(await import('../api/plugins'), 'listMarket').mockResolvedValue({ entries: [], hub_url: '', generated_at: '' });
+    const installSpy = vi
+      .spyOn(await import('../api/plugins'), 'installMarketPlugin')
+      .mockRejectedValueOnce(new Error('包 demo 带入变更面（破坏性）工具授权：browser-ops/browser_eval'))
+      .mockResolvedValue({ ok: true, name: 'demo', plugin: admin({ name: 'demo' }) });
+
+    const st = usePluginManagementStore.getState();
+    const r1 = await st.installFromMarket('demo');
+    expect(r1.ok).toBe(false);
+    expect(r1.consent).toBe('destructive_tools');
+    // 披露确认后的重试带 allowDestructiveTools=true（服务端 consent 通道补字段前该键
+    // 被忽略——api 层注释；此处钉的是前端链路把标志带到了端点调用面）
+    const r2 = await st.installFromMarket('demo', true);
+    expect(r2.ok).toBe(true);
+    expect(installSpy).toHaveBeenNthCalledWith(1, 'demo', false);
+    expect(installSpy).toHaveBeenNthCalledWith(2, 'demo', true);
+  });
+
+  it('selectMarketVisible：marketQuery 过滤 name/description/experts 词面 + 空查询全量', () => {
+    usePluginManagementStore.setState({
+      marketEntries: [
+        entry({ name: 'os-basics', description: '基础运维包', experts: ['io-analysis'] }),
+        entry({ name: 'web-ops', description: 'Web 运维包', experts: [] }),
+      ],
+    });
+    // 空查询全量
+    expect(selectMarketVisible(usePluginManagementStore.getState())).toHaveLength(2);
+    // name 词面
+    usePluginManagementStore.setState({ marketQuery: 'web-ops' });
+    expect(selectMarketVisible(usePluginManagementStore.getState()).map((e) => e.name)).toEqual(['web-ops']);
+    // description 词面 + 大小写/空白裁剪
+    usePluginManagementStore.setState({ marketQuery: '  基础运维 ' });
+    expect(selectMarketVisible(usePluginManagementStore.getState()).map((e) => e.name)).toEqual(['os-basics']);
+    // experts 词面（市场行自带 experts 数组，直接命中）
+    usePluginManagementStore.setState({ marketQuery: 'IO-Analysis' });
+    expect(selectMarketVisible(usePluginManagementStore.getState()).map((e) => e.name)).toEqual(['os-basics']);
+    // 无命中
+    usePluginManagementStore.setState({ marketQuery: '不存在' });
+    expect(selectMarketVisible(usePluginManagementStore.getState())).toEqual([]);
   });
 });

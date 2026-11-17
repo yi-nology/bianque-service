@@ -23,6 +23,7 @@ export function usePluginOperations() {
   const { message, modal } = AntApp.useApp();
   const runOperation = usePluginManagementStore((s) => s.runOperation);
   const setToggling = usePluginManagementStore((s) => s.setToggling);
+  const installFromMarket = usePluginManagementStore((s) => s.installFromMarket);
 
   // installOrUpgrade：装/升两通道（路径/zip）× 两动词共用一套披露闭环——
   // 首次不带 allow_destructive_tools ⇒ 服务端拒绝词面命中 destructive_tools 时
@@ -136,5 +137,43 @@ export function usePluginOperations() {
     });
   };
 
-  return { installOrUpgrade, uninstall, rollback, toggle, reload };
+  // marketInstall 市场按名安装（批598 A）：与 installOrUpgrade 同款披露闭环——首次不带
+  // allow_destructive_tools ⇒ 服务端拒绝词面命中 destructive_tools 时弹**同一披露 Modal**
+  //（title/okText/cancelText 逐字同款）⇒ 确认后带标记重试一次。
+  // ⚠️ 本批后端 MarketInstallReq 仅 name（consent 通道未随批落地，MarketInstall 硬编码
+  // false）：重试的 allow_destructive_tools 先行上送（api 层注释见 installMarketPlugin），
+  // 服务端补字段之前带破坏性工具授权的包重试仍会被拒——如实显形，不静默吞。
+  const marketInstall = async (name: string): Promise<OperationResult> => {
+    const attempt = async (allowDestructiveTools: boolean): Promise<OperationResult> => {
+      // 按名安装的服务端回执包名恒等于入参 name（成功文案与 installOrUpgrade 同款词面）。
+      const r = await installFromMarket(name, allowDestructiveTools);
+      if (r.ok) message.success(`安装成功：${name}（已热生效）`);
+      return r;
+    };
+
+    const r = await attempt(false);
+    if (r.ok) return r;
+    if (r.consent === 'destructive_tools') {
+      // 披露弹窗：文案与 installOrUpgrade 逐字同款（交互不变式，一字不改）。
+      modal.confirm({
+        title: '该包带入了变更面（破坏性）工具授权',
+        content: (
+          <div>
+            <p style={{ marginBottom: 6 }}>{r.error}</p>
+            <p style={{ color: 'var(--ant-color-text-tertiary, #999)', fontSize: 12 }}>
+              「装包 = 放开一批工具」——确认知情后再继续。
+            </p>
+          </div>
+        ),
+        okText: '知情确认，继续安装',
+        cancelText: '取消',
+        onOk: () => attempt(true),
+      });
+      return r;
+    }
+    message.error(r.error);
+    return r;
+  };
+
+  return { installOrUpgrade, marketInstall, uninstall, rollback, toggle, reload };
 }

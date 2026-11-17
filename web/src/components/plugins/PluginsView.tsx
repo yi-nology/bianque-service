@@ -11,6 +11,7 @@ import type { PluginHubTab } from '../../store/pluginManagementStore';
 import { PluginInstallModal } from './PluginInstallModal';
 import type { InstallSubmitParams } from './PluginInstallModal';
 import { PluginListView } from './PluginListView';
+import { MarketListView } from './MarketListView';
 import { usePluginOperations } from './usePluginOperations';
 import { SkillsView } from '../skills/SkillsView';
 import { McpView } from '../mcp/McpView';
@@ -19,6 +20,8 @@ export function PluginsView() {
   const ops = usePluginOperations();
   const hub = usePluginManagementStore((s) => s.activeTab);
   const setHub = usePluginManagementStore((s) => s.setActiveTab);
+  // 插件 Tab 双视图分段（批598 A）：market=市场目录视图（MarketListView 内含分段控制）
+  const marketView = usePluginManagementStore((s) => s.marketView);
   // 安装 Modal 打开态 + 升级目标（null=安装 bundle）：纯 UI 态，壳内 useState。
   const [installOpen, setInstallOpen] = useState(false);
   const [upgradeName, setUpgradeName] = useState<string | null>(null);
@@ -83,6 +86,9 @@ export function PluginsView() {
           <SkillsView />
         ) : hub === 'mcp' ? (
           <McpView />
+        ) : marketView === 'market' ? (
+          // 市场视图（分段控制在 MarketListView 内；切回「已安装」即换回清单视图）
+          <MarketListView />
         ) : (
           <PluginListView
             // 卡片「升级…」菜单：开壳的安装 Modal 并锚定升级目标

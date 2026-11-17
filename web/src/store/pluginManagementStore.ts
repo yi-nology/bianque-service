@@ -6,7 +6,7 @@
 import { errMsg } from '../api/client';
 import { create } from 'zustand';
 import * as pluginsApi from '../api/plugins';
-import type { PluginAdminView, PluginView } from '../types/api';
+import type { MarketEntryView, PluginAdminView, PluginView } from '../types/api';
 
 // 操作种类词表：rollback=回滚到上一历史版本（批次四百三十八）；toggle=包级启停；
 // reload=全量重载。错误兜底文案映射见 OP_FALLBACK（逐字沿用旧组件）。
@@ -41,6 +41,9 @@ export interface ClassifiedError {
 
 export type PluginHubTab = 'plugins' | 'skills' | 'mcp';
 
+// 插件 Tab 双视图分段（批598 A）：installed=已安装清单（批597 产物）；market=市场目录。
+export type PluginMarketView = 'installed' | 'market';
+
 // 诊断摘要行（selectDiagnosticsSummary）：只聚合 severity==='warning'
 // （informational=观测+已自愈，不进需人工摘要）。
 export interface DiagnosticsSummaryRow {
@@ -65,13 +68,30 @@ export interface PluginManagementState {
   // 详情抽屉当前包名（组件从 components 按名解析 PluginView）
   detailName: string | null;
 
+  // ── 市场切片（批598 A）──
+  // 市场目录行（hub 索引 × 本机登记态合并视图）；Loading/Error 分离——失败落
+  // marketFetchError 由组件层显形（不弹 toast、不伪装空目录），同 fetchError 纪律。
+  marketEntries: MarketEntryView[];
+  marketLoading: boolean;
+  marketFetchError: string | null;
+  // 本次目录实际来源（hub_url 展示面）
+  marketHubUrl: string;
+  // 插件 Tab 分段控制态（默认已安装）
+  marketView: PluginMarketView;
+  // 市场搜索词（独立于已安装搜索 searchQuery）
+  marketQuery: string;
+
   fetchAll: () => Promise<void>;
+  fetchMarket: () => Promise<void>;
+  installFromMarket: (name: string, allowDestructiveTools?: boolean) => Promise<OperationResult>;
   runOperation: (kind: PluginOpKind, label: string, fn: () => Promise<unknown>) => Promise<OperationResult>;
   classifyError: (rawMsg: string) => ClassifiedError;
   setToggling: (name: string | null) => void;
   setSearchQuery: (q: string) => void;
   setActiveTab: (tab: PluginHubTab) => void;
   setDetailName: (name: string | null) => void;
+  setMarketView: (v: PluginMarketView) => void;
+  setMarketQuery: (q: string) => void;
   dismissOperation: (id: number) => void;
   clearFinishedOperations: () => void;
 }
@@ -98,6 +118,13 @@ export const usePluginManagementStore = create<PluginManagementState>((set, get)
   searchQuery: '',
   activeTab: 'plugins',
   detailName: null,
+
+  marketEntries: [],
+  marketLoading: false,
+  marketFetchError: null,
+  marketHubUrl: '',
+  marketView: 'installed',
+  marketQuery: '',
 
   // 登记视图与组成视图并行拉取；失败态如实显形（专家名册同款纪律：静默吞会把
   // 故障伪装成「清单为空」误导空态）。
@@ -146,6 +173,29 @@ export const usePluginManagementStore = create<PluginManagementState>((set, get)
   setSearchQuery: (q) => set({ searchQuery: q }),
   setActiveTab: (tab) => set({ activeTab: tab }),
   setDetailName: (name) => set({ detailName: name }),
+  setMarketView: (v) => set({ marketView: v }),
+  setMarketQuery: (q) => set({ marketQuery: q }),
+
+  // 市场目录拉取（单请求，无并行）；失败落 marketFetchError 不弹 UI（组件层显形）。
+  fetchMarket: async () => {
+    set({ marketLoading: true });
+    try {
+      const v = await pluginsApi.listMarket();
+      set({ marketEntries: v.entries ?? [], marketHubUrl: v.hub_url, marketLoading: false, marketFetchError: null });
+    } catch (e) {
+      set({ marketLoading: false, marketFetchError: errMsg(e, '市场目录加载失败') });
+    }
+  },
+
+  // 市场按名安装：走同一操作队列与披露分类（runOperation 内部成功即 fetchAll 刷新
+  // 已安装视图）；再拉市场目录刷新 installed/可升级徽标。
+  installFromMarket: async (name, allowDestructiveTools = false) => {
+    const r = await get().runOperation('install', `安装（市场） ${name}`, () =>
+      pluginsApi.installMarketPlugin(name, allowDestructiveTools),
+    );
+    if (r.ok) void get().fetchMarket();
+    return r;
+  },
 
   dismissOperation: (id) => set({ operations: get().operations.filter((op) => op.id !== id) }),
   // 清理已完成/已失败项；in-flight 的 running 项保留（清掉会丢「操作进行中」的可见性）。
@@ -184,4 +234,14 @@ export function selectDiagnosticsSummary(s: PluginManagementState): DiagnosticsS
     }
   }
   return order.map((code) => ({ code, severity: 'warning', count: counts.get(code) ?? 0 }));
+}
+
+// 市场搜索过滤（批598 A）：词面 = name/description/experts，空查询全量返回；
+// 大小写不敏感 + 前后空白裁剪（selectVisiblePlugins 同款纪律）。
+export function selectMarketVisible(s: PluginManagementState): MarketEntryView[] {
+  const q = s.marketQuery.trim().toLowerCase();
+  if (!q) return s.marketEntries;
+  return s.marketEntries.filter((e) =>
+    [e.name, e.description ?? '', ...e.experts].join(' ').toLowerCase().includes(q),
+  );
 }

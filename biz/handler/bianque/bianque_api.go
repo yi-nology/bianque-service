@@ -2708,6 +2708,8 @@ func ListPluginAdmin(ctx context.Context, c *app.RequestContext) {
 			DerivedStale: r.DerivedStale,
 			// 包级工具授权面（批次四百四十三，供应链透明面；nil=无工具授权/取不到）。
 			ToolSurface: mapToolSurface(r.ToolSurface),
+			// 批597 对账诊断（informational=已自愈观测；warning=需人工；空=不下发）。
+			Diagnostics: mapPluginDiagnostics(r.Diagnostics),
 		})
 	}
 	mw.SuccessResp(c, resp)
@@ -2722,6 +2724,18 @@ func mapToolSurface(s *service.ToolSurface) *plugin.PluginToolSurfaceView {
 		Servers: s.Servers, Tools: s.Tools, Destructive: s.Destructive,
 		Grants: int32(s.Grants),
 	}
+}
+
+// mapPluginDiagnostics 服务层对账诊断 → 视图（空=nil，omitempty 面不下发）。
+func mapPluginDiagnostics(list []service.PluginDiagnostic) []*plugin.PluginDiagnosticView {
+	if len(list) == 0 {
+		return nil
+	}
+	out := make([]*plugin.PluginDiagnosticView, 0, len(list))
+	for _, d := range list {
+		out = append(out, &plugin.PluginDiagnosticView{Code: d.Code, Severity: d.Severity, Detail: d.Detail})
+	}
+	return out
 }
 
 // InstallPlugin 安装 bundle（目录或 zip 路径；multipart 直传 zip——批次一百四十

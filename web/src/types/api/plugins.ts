@@ -53,6 +53,17 @@ export interface PluginToolSurfaceView {
   destructive: string[];
 }
 
+// PluginDiagnosticView 插件登记 × experts/ 实盘对账诊断（批597，对标 ZCode
+// PluginDiagnosticCode）。codes 封闭词表与 internal/service/plugin/reconcile.go 的
+// DiagCodes 逐字互指（词表锁测试 reconcile_test.go TestDiagCodesLockedVocabulary 钉住）：
+// register_missing / fingerprint_drift / source_mismatch / dir_missing / pack_manifest_missing
+// severity: informational=观测+已自愈；warning=观测+需人工。
+export interface PluginDiagnosticView {
+  code: string;
+  severity: string;
+  detail: string;
+}
+
 export interface PluginAdminView {
   name: string;
   // core|market
@@ -75,6 +86,8 @@ export interface PluginAdminView {
   derived_stale?: boolean;
   // 批次四百四十三：包级工具授权面（供应链透明）
   tool_surface?: PluginToolSurfaceView;
+  // 批597：对账诊断（informational=已自愈观测；warning=需人工）
+  diagnostics: PluginDiagnosticView[];
 }
 
 // 专家级迷你包派生血缘（bq-markettool install --expert 写入 provenance.json；

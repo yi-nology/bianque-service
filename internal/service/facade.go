@@ -155,6 +155,8 @@ type OverviewSvc = overview.OverviewSvc
 type OverviewTrendPoint = overview.OverviewTrendPoint
 type OverviewUsage = overview.OverviewUsage
 type PluginAdminView = plugin.PluginAdminView
+// PluginDiagnostic 插件对账诊断（批597；封闭词表见 internal/service/plugin/reconcile.go DiagCodes）。
+type PluginDiagnostic = plugin.PluginDiagnostic
 type PluginDerivedFrom = plugin.PluginDerivedFrom
 type PluginSvc = plugin.PluginSvc
 

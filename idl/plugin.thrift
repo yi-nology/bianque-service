@@ -47,6 +47,17 @@ struct PluginToolSurfaceView {
     4: list<string> destructive (api.json="destructive") // 变更面（破坏性）工具
 }
 
+// PluginDiagnosticView 插件登记 × experts/ 实盘对账诊断（批597，对标 ZCode
+// PluginDiagnosticCode）。codes 封闭词表与 internal/service/plugin/reconcile.go 的
+// DiagCodes 逐字互指（词表锁测试 reconcile_test.go TestDiagCodesLockedVocabulary 钉住）：
+//   register_missing / fingerprint_drift / source_mismatch / dir_missing / pack_manifest_missing
+// severity: informational=观测+已自愈；warning=观测+需人工。
+struct PluginDiagnosticView {
+    1: string code     (api.json="code")
+    2: string severity (api.json="severity")
+    3: string detail   (api.json="detail")
+}
+
 struct PluginAdminView {
     1: string name        (api.json="name")
     2: string source      (api.json="source")      // core|market
@@ -61,6 +72,7 @@ struct PluginAdminView {
     11: optional PluginDerivedFrom derived_from (api.json="derived_from") // 专家级迷你包血缘（子集安装产物，2026-10-05 批）
     12: optional bool derived_stale (api.json="derived_stale") // 源包在位版本 ≠ 派生时版本（源包升级后未重派生）
     13: optional PluginToolSurfaceView tool_surface (api.json="tool_surface") // 批次四百四十三：包级工具授权面（供应链透明）
+    14: list<PluginDiagnosticView> diagnostics (api.json="diagnostics") // 批597：对账诊断（informational=已自愈观测；warning=需人工）
 }
 
 // 专家级迷你包派生血缘（bq-markettool install --expert 写入 provenance.json；

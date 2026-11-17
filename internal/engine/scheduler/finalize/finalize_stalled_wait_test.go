@@ -49,7 +49,7 @@ func stalledFixture(t *testing.T, status string) (*gorm.DB, *stallCore) {
 	}
 	sqlDB, _ := db.DB()
 	sqlDB.SetMaxOpenConns(1)
-	if err := db.AutoMigrate(&model.Session{}); err != nil {
+	if err := db.AutoMigrate(&model.Session{}, &model.FinalizeOutbox{}); err != nil {
 		t.Fatal(err)
 	}
 	sess := &model.Session{SessionID: "sess-stalled", CaseID: "c1", Status: status}

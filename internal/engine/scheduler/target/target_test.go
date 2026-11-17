@@ -347,7 +347,7 @@ func targetTestDB(t *testing.T) *gorm.DB {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := db.AutoMigrate(&model.Session{}, &model.Credential{}); err != nil {
+	if err := db.AutoMigrate(&model.Session{}, &model.FinalizeOutbox{}, &model.Credential{}); err != nil {
 		t.Fatal(err)
 	}
 	for _, c := range []model.Credential{

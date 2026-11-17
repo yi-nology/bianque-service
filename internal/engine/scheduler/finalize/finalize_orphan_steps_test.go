@@ -35,7 +35,7 @@ func orphanFixture(t *testing.T, sessStatus string) (*gorm.DB, *stallCore) {
 	}
 	sqlDB, _ := db.DB()
 	sqlDB.SetMaxOpenConns(1)
-	if err := db.AutoMigrate(&model.Session{}, &model.CaseStep{}); err != nil {
+	if err := db.AutoMigrate(&model.Session{}, &model.FinalizeOutbox{}, &model.CaseStep{}); err != nil {
 		t.Fatal(err)
 	}
 	sess := &model.Session{SessionID: "sess-orphan", CaseID: "c1", Status: sessStatus}

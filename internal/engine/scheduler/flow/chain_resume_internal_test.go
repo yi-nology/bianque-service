@@ -33,7 +33,7 @@ func chainResumeFixture(t *testing.T) (*Engine, *gorm.DB, *atomic.Int64) {
 	}
 	sqlDB, _ := db.DB()
 	sqlDB.SetMaxOpenConns(1)
-	if err := db.AutoMigrate(&model.Session{}, &model.ChainResume{}, &model.CaseStep{}, &model.Event{}); err != nil {
+	if err := db.AutoMigrate(&model.Session{}, &model.FinalizeOutbox{}, &model.ChainResume{}, &model.CaseStep{}, &model.Event{}); err != nil {
 		t.Fatalf("迁移失败: %v", err)
 	}
 	out, err := agents.LoadExperts(agents.SeedFS(), 5)

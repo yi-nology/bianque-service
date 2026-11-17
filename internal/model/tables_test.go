@@ -57,6 +57,8 @@ var registrations = []interface{ TableName() string }{
 	User{}, Team{}, TeamMember{}, InviteCode{}, QuotaUsage{}, QuotaLease{}, QuotaLedger{}, Setting{},
 	// OIDC 跨副本 flow state（批次五百八十二）
 	OidcFlow{},
+	// 终态事件 Outbox（批五百九十六，kernel reconcile #272）
+	FinalizeOutbox{},
 	// 审计与运维域
 	AccessLog{}, AuditLog{}, SchemaMigration{}, InstanceHeartbeat{},
 	// 入口准入域（批次五百二十五）

@@ -68,7 +68,7 @@ func newFixture(t *testing.T, approvalTimeout time.Duration) fixture {
 	// :memory: 每连接独立库——限单连接保证表可见性。
 	sqlDB, _ := db.DB()
 	sqlDB.SetMaxOpenConns(1)
-	if err := db.AutoMigrate(&model.Session{}, &model.SessionInput{}, &model.SessionTarget{}, &model.CaseStep{}, &model.Approval{}, &model.Event{}, &model.InstanceHeartbeat{}, &model.SessionCompact{}); err != nil {
+	if err := db.AutoMigrate(&model.Session{}, &model.FinalizeOutbox{}, &model.SessionInput{}, &model.SessionTarget{}, &model.CaseStep{}, &model.Approval{}, &model.Event{}, &model.InstanceHeartbeat{}, &model.SessionCompact{}); err != nil {
 		t.Fatalf("迁移失败: %v", err)
 	}
 	out, err := agents.LoadExperts(agents.SeedFS(), 5)

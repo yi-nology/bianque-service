@@ -148,19 +148,19 @@ func ListDocs(dir string) []DocEntry {
 		// 组标题用**用户输入段**（人读形态）——案例 id 前缀（「案例 0930-7vfs：」）
 		// 对治理者无意义，治理台要看的是「用户当时说了什么」。
 		e.Input = head.input
-if strings.HasPrefix(scoped, "cases/") {
-				e.Source = "cases"
+		if strings.HasPrefix(scoped, "cases/") {
+			e.Source = "cases"
+		}
+		if strings.HasPrefix(scoped, "packs/") {
+			parts := strings.Split(scoped, "/")
+			if len(parts) > 1 && parts[1] != "" {
+				e.Source = "pack"
+				e.Pack = parts[1]
+				// 包知识不是案例：不参与组键/案例折叠。
+				e.Group = ""
+				e.Input = ""
 			}
-			if strings.HasPrefix(scoped, "packs/") {
-				parts := strings.Split(scoped, "/")
-				if len(parts) > 1 && parts[1] != "" {
-					e.Source = "pack"
-					e.Pack = parts[1]
-					// 包知识不是案例：不参与组键/案例折叠。
-					e.Group = ""
-					e.Input = ""
-				}
-			}
+		}
 		if info, ierr := d.Info(); ierr == nil {
 			e.SizeBytes = info.Size()
 			e.UpdatedAt = info.ModTime().Unix()

@@ -245,20 +245,32 @@ func resolveBundle(url, ref string) (string, func(), error) {
 	if err != nil {
 		return "", nil, err
 	}
+	if err := cloneGit(tmp, url, ref); err != nil {
+		os.RemoveAll(tmp)
+		return "", nil, err
+	}
+	return tmp, func() { os.RemoveAll(tmp) }, nil
+}
+
+// cloneGit git 浅克隆到 dst（含失败文案与提示）。包级变量：缓存测试矩阵需要
+// 「第 N 次 clone」与「clone 失败」的可观测/可注入点（cache_test.go 覆盖后还原），
+// 生产路径恒为 cloneGitReal。
+var cloneGit = cloneGitReal
+
+func cloneGitReal(dst, url, ref string) error {
 	args := []string{"clone", "--depth", "1", "--quiet"}
 	if ref != "" {
 		args = append(args, "--branch", ref)
 	}
-	args = append(args, url, tmp)
+	args = append(args, url, dst)
 	cmd := exec.Command("git", args...)
 	// 白名单环境（批次五百零一）：clone 只需 PATH/HOME/代理/CA + 私仓的
 	// SSH_AUTH_SOCK；宿主其余变量（BQ_* 凭证、内部配置）不该进 git 子进程。
 	cmd.Env = procx.ChildEnv([]string{"SSH_AUTH_SOCK", "GIT_SSH_COMMAND", "GIT_CONFIG_GLOBAL"})
 	if out, err := cmd.CombinedOutput(); err != nil {
-		os.RemoveAll(tmp)
-		return "", nil, fmt.Errorf("git clone 失败: %v\n%s%s", err, out, cloneErrorHint(url))
+		return fmt.Errorf("git clone 失败: %v\n%s%s", err, out, cloneErrorHint(url))
 	}
-	return tmp, func() { os.RemoveAll(tmp) }, nil
+	return nil
 }
 
 // findPackDir 定位包目录：显式包名找 <bundle>/<pack> 或 <bundle>/packs/<pack>；

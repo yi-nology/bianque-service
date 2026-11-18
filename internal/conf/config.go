@@ -316,6 +316,12 @@ type Config struct {
 		HubURL string `yaml:"hub_url"`
 		// Ref 可选 git 分支/标签；空=远端默认分支（本地目录来源忽略本项）。
 		Ref string `yaml:"ref"`
+		// CacheTTL hub bundle 取件缓存 TTL（批599 B）：>0 启用（缓存目录
+		// <data>/market-cache/，命中期内直接复用、过期重取、源 clone 失败回落陈旧
+		// 缓存并打日志——降级可见不伪装新鲜）；0=禁用（缺省，per-request clone，
+		// 行为与批598 一致——「配置齐即激活须显性化」纪律：缓存是性能优化，启用=
+		// 显式配置而非存在即接管）。
+		CacheTTL Duration `yaml:"cache_ttl"`
 	} `yaml:"market"`
 
 	// Skills 技能上下文预算（批次五十三，对标 ZCode 渐进披露预算）：清单超限确定性

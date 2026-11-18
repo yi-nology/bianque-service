@@ -6596,3 +6596,43 @@ func mapUserConfigSchema(schema []service.PackUserConfigOption) []*plugin.Plugin
 	}
 	return out
 }
+
+// UpgradeMarketPlugin 市场在线升级（批599 A）：hub 取新版 → 复用 Upgrade 原子管线
+// （旧版进 _trash 可回滚；保留启停组合/安装时间；reload 失败自动还原）。闸门与手工
+// bundle 升级同一套（api_version 门禁/缺前提即拒/破坏性授权即拒），前端披露闭环复用。
+// 未登记包拒绝指路 install（400）；未知市场包 404（名字拼错/已下架）；hub 不可达 502
+// （上游来源故障，重试有意义）；其余 400——错误映射同 InstallMarketPlugin 先例。
+// @router /api/v1/market/plugins/:name/upgrade [POST]
+func UpgradeMarketPlugin(ctx context.Context, c *app.RequestContext) {
+	if !requirePerm(ctx, c, bianqueauth.PermPluginManage) {
+		return
+	}
+	var req plugin.MarketUpgradeReq
+	if !bindReq(c, &req, "请求参数非法") {
+		return
+	}
+	name := strings.TrimSpace(req.Name)
+	if name == "" {
+		mw.ErrorResp(c, 400, "缺少包名（路径 :name）")
+		return
+	}
+	// 知情同意通道（批599）：市场路径与手工 bundle 升级同一披露闭环——闸门词面↔
+	// req 字段↔服务面透传三件套成对（批598 实弹纪律：不许再断一次）。
+	allowDestructive := false
+	if req.AllowDestructiveTools != nil {
+		allowDestructive = *req.AllowDestructiveTools
+	}
+	v, err := deps.Plugins.MarketUpgrade(ctx, name, allowDestructive, operatorOf(c))
+	if err != nil {
+		switch {
+		case errors.Is(err, markettool.ErrPackNotFound):
+			mw.ErrorResp(c, 404, "市场无此包: "+err.Error())
+		case errors.Is(err, markettool.ErrHubIndexUnavailable):
+			mw.ErrorResp(c, 502, "市场来源不可用: "+err.Error())
+		default:
+			mw.ErrorResp(c, 400, "市场升级失败: "+err.Error())
+		}
+		return
+	}
+	mw.SuccessResp(c, pluginOpView(v))
+}

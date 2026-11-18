@@ -202,6 +202,13 @@ export interface MarketInstallReq {
   allow_destructive_tools?: boolean;
 }
 
+export interface MarketUpgradeReq {
+  // hub 索引中的包名
+  name: string;
+  // 批599：知情同意（同 MarketInstallReq——升级带入变更面/破坏性工具授权时须显式确认；缺省=即拒）——市场路径与手工 bundle 升级同一披露闭环（闸门词面↔req 字段↔服务面透传三件套成对）
+  allow_destructive_tools?: boolean;
+}
+
 // ── 包级用户配置（批598E：schema 声明面 × 实际值读写）──
 // PluginUserConfigView 单包用户配置整页视图（GET /api/v1/plugins/:name/user-config）。
 // values 为**打码回显**：sensitive→__redacted__（真实值不回显），bool→"true"/数字→

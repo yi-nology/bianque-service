@@ -6438,6 +6438,205 @@ func (p *MarketInstallReq) String() string {
 
 }
 
+type MarketUpgradeReq struct {
+	// hub 索引中的包名
+	Name string `thrift:"name,1" json:"name" path:"name"`
+	// 批599：知情同意（同 MarketInstallReq——升级带入变更面/破坏性工具授权时须显式确认；缺省=即拒）——市场路径与手工 bundle 升级同一披露闭环（闸门词面↔req 字段↔服务面透传三件套成对）
+	AllowDestructiveTools *bool `thrift:"allow_destructive_tools,2,optional" form:"allow_destructive_tools" json:"allow_destructive_tools,omitempty" query:"allow_destructive_tools"`
+}
+
+func NewMarketUpgradeReq() *MarketUpgradeReq {
+	return &MarketUpgradeReq{}
+}
+
+func (p *MarketUpgradeReq) InitDefault() {
+}
+
+func (p *MarketUpgradeReq) GetName() (v string) {
+	return p.Name
+}
+
+var MarketUpgradeReq_AllowDestructiveTools_DEFAULT bool
+
+func (p *MarketUpgradeReq) GetAllowDestructiveTools() (v bool) {
+	if !p.IsSetAllowDestructiveTools() {
+		return MarketUpgradeReq_AllowDestructiveTools_DEFAULT
+	}
+	return *p.AllowDestructiveTools
+}
+
+var fieldIDToName_MarketUpgradeReq = map[int16]string{
+	1: "name",
+	2: "allow_destructive_tools",
+}
+
+func (p *MarketUpgradeReq) IsSetAllowDestructiveTools() bool {
+	return p.AllowDestructiveTools != nil
+}
+
+func (p *MarketUpgradeReq) Read(iprot thrift.TProtocol) (err error) {
+
+	var fieldTypeId thrift.TType
+	var fieldId int16
+
+	if _, err = iprot.ReadStructBegin(); err != nil {
+		goto ReadStructBeginError
+	}
+
+	for {
+		_, fieldTypeId, fieldId, err = iprot.ReadFieldBegin()
+		if err != nil {
+			goto ReadFieldBeginError
+		}
+		if fieldTypeId == thrift.STOP {
+			break
+		}
+
+		switch fieldId {
+		case 1:
+			if fieldTypeId == thrift.STRING {
+				if err = p.ReadField1(iprot); err != nil {
+					goto ReadFieldError
+				}
+			} else if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		case 2:
+			if fieldTypeId == thrift.BOOL {
+				if err = p.ReadField2(iprot); err != nil {
+					goto ReadFieldError
+				}
+			} else if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		default:
+			if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		}
+		if err = iprot.ReadFieldEnd(); err != nil {
+			goto ReadFieldEndError
+		}
+	}
+	if err = iprot.ReadStructEnd(); err != nil {
+		goto ReadStructEndError
+	}
+
+	return nil
+ReadStructBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T read struct begin error: ", p), err)
+ReadFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T read field %d begin error: ", p, fieldId), err)
+ReadFieldError:
+	return thrift.PrependError(fmt.Sprintf("%T read field %d '%s' error: ", p, fieldId, fieldIDToName_MarketUpgradeReq[fieldId]), err)
+SkipFieldError:
+	return thrift.PrependError(fmt.Sprintf("%T field %d skip type %d error: ", p, fieldId, fieldTypeId), err)
+
+ReadFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T read field end error", p), err)
+ReadStructEndError:
+	return thrift.PrependError(fmt.Sprintf("%T read struct end error: ", p), err)
+}
+
+func (p *MarketUpgradeReq) ReadField1(iprot thrift.TProtocol) error {
+
+	var _field string
+	if v, err := iprot.ReadString(); err != nil {
+		return err
+	} else {
+		_field = v
+	}
+	p.Name = _field
+	return nil
+}
+func (p *MarketUpgradeReq) ReadField2(iprot thrift.TProtocol) error {
+
+	var _field *bool
+	if v, err := iprot.ReadBool(); err != nil {
+		return err
+	} else {
+		_field = &v
+	}
+	p.AllowDestructiveTools = _field
+	return nil
+}
+
+func (p *MarketUpgradeReq) Write(oprot thrift.TProtocol) (err error) {
+	var fieldId int16
+	if err = oprot.WriteStructBegin("MarketUpgradeReq"); err != nil {
+		goto WriteStructBeginError
+	}
+	if p != nil {
+		if err = p.writeField1(oprot); err != nil {
+			fieldId = 1
+			goto WriteFieldError
+		}
+		if err = p.writeField2(oprot); err != nil {
+			fieldId = 2
+			goto WriteFieldError
+		}
+	}
+	if err = oprot.WriteFieldStop(); err != nil {
+		goto WriteFieldStopError
+	}
+	if err = oprot.WriteStructEnd(); err != nil {
+		goto WriteStructEndError
+	}
+	return nil
+WriteStructBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write struct begin error: ", p), err)
+WriteFieldError:
+	return thrift.PrependError(fmt.Sprintf("%T write field %d error: ", p, fieldId), err)
+WriteFieldStopError:
+	return thrift.PrependError(fmt.Sprintf("%T write field stop error: ", p), err)
+WriteStructEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write struct end error: ", p), err)
+}
+
+func (p *MarketUpgradeReq) writeField1(oprot thrift.TProtocol) (err error) {
+	if err = oprot.WriteFieldBegin("name", thrift.STRING, 1); err != nil {
+		goto WriteFieldBeginError
+	}
+	if err := oprot.WriteString(p.Name); err != nil {
+		return err
+	}
+	if err = oprot.WriteFieldEnd(); err != nil {
+		goto WriteFieldEndError
+	}
+	return nil
+WriteFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 1 begin error: ", p), err)
+WriteFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 1 end error: ", p), err)
+}
+
+func (p *MarketUpgradeReq) writeField2(oprot thrift.TProtocol) (err error) {
+	if p.IsSetAllowDestructiveTools() {
+		if err = oprot.WriteFieldBegin("allow_destructive_tools", thrift.BOOL, 2); err != nil {
+			goto WriteFieldBeginError
+		}
+		if err := oprot.WriteBool(*p.AllowDestructiveTools); err != nil {
+			return err
+		}
+		if err = oprot.WriteFieldEnd(); err != nil {
+			goto WriteFieldEndError
+		}
+	}
+	return nil
+WriteFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 2 begin error: ", p), err)
+WriteFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 2 end error: ", p), err)
+}
+
+func (p *MarketUpgradeReq) String() string {
+	if p == nil {
+		return "<nil>"
+	}
+	return fmt.Sprintf("MarketUpgradeReq(%+v)", *p)
+
+}
+
 // ── 包级用户配置（批598E：schema 声明面 × 实际值读写）──
 // PluginUserConfigView 单包用户配置整页视图（GET /api/v1/plugins/:name/user-config）。
 // values 为**打码回显**：sensitive→__redacted__（真实值不回显），bool→"true"/数字→

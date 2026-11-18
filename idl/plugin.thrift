@@ -167,6 +167,11 @@ struct MarketInstallReq {
     2: optional bool allow_destructive_tools (api.json="allow_destructive_tools") // 批598：知情同意（包带入变更面/破坏性工具授权时须显式确认；缺省=即拒）——市场路径与手工 bundle 安装同一披露闭环
 }
 
+struct MarketUpgradeReq {
+    1: string name (api.path="name") // hub 索引中的包名
+    2: optional bool allow_destructive_tools (api.json="allow_destructive_tools") // 批599：知情同意（同 MarketInstallReq——升级带入变更面/破坏性工具授权时须显式确认；缺省=即拒）——市场路径与手工 bundle 升级同一披露闭环（闸门词面↔req 字段↔服务面透传三件套成对）
+}
+
 // ── 包级用户配置（批598E：schema 声明面 × 实际值读写）──
 
 // PluginUserConfigView 单包用户配置整页视图（GET /api/v1/plugins/:name/user-config）。

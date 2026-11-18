@@ -43,6 +43,7 @@ import (
 	enginetools "git.enjoye.top/enjoydream/bianque/internal/engine/tools"
 	"git.enjoye.top/enjoydream/bianque/internal/license"
 	"git.enjoye.top/enjoydream/bianque/internal/llm"
+	"git.enjoye.top/enjoydream/bianque/internal/markettool"
 	"git.enjoye.top/enjoydream/bianque/internal/mcpclient"
 	"git.enjoye.top/enjoydream/bianque/internal/metrics"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
@@ -1576,6 +1577,12 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 	// conf）；hub_url 空=缺省官方 hub（缺省常量单源在 markettool.DefaultHubURL，
 	// setter 内补缺省——conf 是配置形状层，不引 markettool）。
 	plugins.SetMarketSource(cfg.Market.HubURL, cfg.Market.Ref)
+	// 取件 TTL 缓存（批599 B）：market.cache_ttl 显式配置才启用（缺省 0=禁用，
+	// per-request clone 行为与批598 一致——「配置齐即激活须显性化」纪律）；缓存目录
+	// 挂 data 根（与上面 userConfig 目录同推导：SQLite 库文件父目录，BQ_SQLITE_PATH
+	// 环境隔离随之生效）。dir 空/ttl<=0 时 SetCache 内部归禁用，无需装配侧分叉。
+	markettool.SetCache(filepath.Join(filepath.Dir(cfg.Storage.SQLite.Path), "market-cache"),
+		cfg.Market.CacheTTL.Std())
 	// 包用户配置落盘面（批598E）：data/plugins/<pack>/config.yaml。目录推导依据=
 	// SQLite 库文件父目录（conf 缺省 storage.sqlite.path=data/bianque.db ⇒ data/；
 	// BQ_SQLITE_PATH 环境隔离随之生效）——与凭证面 setupCredentialPlane 的 dataDir

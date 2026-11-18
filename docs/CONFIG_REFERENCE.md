@@ -6,7 +6,7 @@
 > 生成器：`internal/tooling/configref`（AST 读取声明处注释，故说明与代码同源）。
 > 未在此列出的键**会被拒载**（顶层配置严格模式：未知键启动即失败）。
 
-共 242 个配置键。
+共 243 个配置键。
 
 ## access_log
 
@@ -268,6 +268,7 @@
 
 | 键 | 类型 | 说明 |
 |---|---|---|
+| `market.cache_ttl` | `Duration` | CacheTTL hub bundle 取件缓存 TTL（批599 B）：>0 启用（缓存目录 <data>/market-cache/，命中期内直接复用、过期重取、源 clone 失败回落陈旧 缓存并打日志——降级可见不伪装新鲜）；0=禁用（缺省，per-request clone， 行为与批598 一致——「配置齐即激活须显性化」纪律：缓存是性能优化，启用= 显式配置而非存在即接管）。 |
 | `market.hub_url` | `string` | HubURL hub 来源：git URL 或本地目录；空=官方 hub（markettool.DefaultHubURL）。 |
 | `market.ref` | `string` | Ref 可选 git 分支/标签；空=远端默认分支（本地目录来源忽略本项）。 |
 

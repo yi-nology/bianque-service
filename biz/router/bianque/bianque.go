@@ -345,6 +345,7 @@ func Register(r *server.Hertz) {
 				{
 					_name1 := _plugins0.Group("/:name", _name1Mw()...)
 					_name1.POST("/install", append(_installmarketpluginMw(), bianque.InstallMarketPlugin)...)
+					_name1.POST("/upgrade", append(_upgrademarketpluginMw(), bianque.UpgradeMarketPlugin)...)
 				}
 			}
 			{

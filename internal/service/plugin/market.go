@@ -1,10 +1,12 @@
 // 市场浏览与按名安装（批598 A 段，spec 2026-11-18-plugin-market-phase2-design §2）：
 //
-//	MarketList/MarketCatalog  hub 索引 × 本机登记态合并视图（per-request 取件，
-//	无缓存——管理页低频可接受，零新持久态；慢了再加 TTL 缓存，挂账）；
+//	MarketList/MarketCatalog  hub 索引 × 本机登记态合并视图（取件经 markettool
+//	FetchHubBundle；TTL 缓存见批599 B——缺省禁用，conf market.cache_ttl 显式启用）；
 //	MarketInstall             hub 包按名安装 → 复用 Install 原子管线（staging→预检→
 //	rename→reload→登记→审计→知识同步）与既有披露闸（TOFU 指纹空=首装信任、
-//	缺前提即拒、破坏性工具授权即拒——前端披露闭环复用，无需新通道）。
+//	缺前提即拒、破坏性工具授权即拒——前端披露闭环复用，无需新通道）；
+//	MarketUpgrade             市场在线升级（批599 A）→ 复用 Upgrade 原子管线（旧版
+//	进 _trash 可回滚；闸门与手工升级同一套，allow_destructive_tools 通道成对）。
 //
 // 取件事实单源=internal/markettool 导出层（FetchHubBundle/CatalogFromBundle/
 // PreparePackFromHub）；hub 来源经 SetMarketSource 注入（run.go 装配从 conf
@@ -128,4 +130,32 @@ func (s *PluginSvc) MarketInstall(ctx context.Context, name string, allowDestruc
 		src = s.hubURL + "@" + s.hubRef
 	}
 	return s.installFrom(ctx, staging, src, "", false, allowDestructiveTools, operator)
+}
+
+// MarketUpgrade 市场在线升级（批599 A）：备 staging（索引查包→拷贝→provenance 落账）→
+// 复用 Upgrade 原子管线（旧版进 experts/_trash 可回滚、保留 Disabled/InstalledAt、
+// reload 失败自动还原；core→market 接管闸门与手工升级同一套）。预期闸门与手工
+// bundle 升级完全一致：
+//
+//	api_version 契约门禁（与 reload 严格相等门同判据提前拒）、缺前提即拒
+//	（allow_missing_deps=false，市场通道不暴露强装开关——同 MarketInstall）、
+//	破坏性工具授权即拒（allowDestructiveTools 缺省 false，前端披露确认后带标志
+//	重试——与手工升级同一闭环）
+//	——披露闭环纪律（批598 实弹）：闸门词面↔req 字段↔服务面透传三件套成对，
+//	新升级端点带同款 allow_destructive_tools 通道。未登记包 = 拒绝并指路 install
+//	（Upgrade 既有语义）；同名不同版 hub 条目可直接升，无「版本相同再升」拦截
+//	（Upgrade 不比版本号，重升=原位替换，旧版照常进 _trash——幂等语义如实）。
+func (s *PluginSvc) MarketUpgrade(ctx context.Context, name string, allowDestructiveTools bool, operator string) (*PluginAdminView, error) {
+	staging, cleanup, err := markettool.PreparePackFromHub(s.hubURL, s.hubRef, name)
+	if err != nil {
+		return nil, err
+	}
+	defer cleanup()
+	// 审计 source 记 hub 来源（形态照 MarketInstall——staging 临时路径升完即清；
+	// provenance.json 已随包落账 base_url/resolved_ref/resolved_commit 供机读面）。
+	src := s.hubURL
+	if s.hubRef != "" {
+		src = s.hubURL + "@" + s.hubRef
+	}
+	return s.upgradeFrom(ctx, name, staging, src, "", false, allowDestructiveTools, operator)
 }

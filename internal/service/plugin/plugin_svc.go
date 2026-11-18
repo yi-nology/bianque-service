@@ -407,6 +407,14 @@ func (s *PluginSvc) installFrom(ctx context.Context, src, srcLabel, expectedFing
 // 上游版替换、登记翻为 market（此后可正常升级/卸载；卸载后 `--init-experts`
 // 补缺即还原内置版）。无来源标记的匿名 bundle 仍不得动 core 包（铁律不破）。
 func (s *PluginSvc) Upgrade(ctx context.Context, name, src, expectedFingerprint string, allowMissingDeps, allowDestructiveTools bool, operator string) (*PluginAdminView, error) {
+	return s.upgradeFrom(ctx, name, src, src, expectedFingerprint, allowMissingDeps, allowDestructiveTools, operator)
+}
+
+// upgradeFrom 升级管线本体（Upgrade 与 MarketUpgrade 共用，批599 拆出；形态照
+// installFrom）。srcLabel 是**审计面的来源描述**——src 常是临时路径（市场 staging，
+// 装完即清），审计里记一个死路径回答不了「升它那一刻从哪来」；市场升级传 hub 来源
+// 描述，其余调用方传 src 本身（行为与拆分前逐字一致）。
+func (s *PluginSvc) upgradeFrom(ctx context.Context, name, src, srcLabel, expectedFingerprint string, allowMissingDeps, allowDestructiveTools bool, operator string) (*PluginAdminView, error) {
 	row, err := repo.GetPlugin(ctx, s.db, name)
 	if err != nil {
 		return nil, err
@@ -501,7 +509,7 @@ func (s *PluginSvc) Upgrade(ctx context.Context, name, src, expectedFingerprint 
 		// 让「市场页版本没变」类报告有据可查。
 		log.Printf("[plugin] 包 %s 激活成功但登记行更新失败（版本元数据停留旧值）: %v", name, err)
 	}
-	upgradeDetail := map[string]any{"source": src, "takeover": takeover, "version": readPackVersion(target),
+	upgradeDetail := map[string]any{"source": srcLabel, "takeover": takeover, "version": readPackVersion(target),
 		// 工具授权面摘要（批次四百四十三）。
 		"tool_surface": s.surfaceSummaryOf(name)}
 	if skippedClosure != nil {

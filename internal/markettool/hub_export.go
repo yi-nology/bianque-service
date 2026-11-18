@@ -51,14 +51,30 @@ type CatalogEntry struct {
 	Chain       bool     `json:"chain"`   // 自带诊断链（chain.yaml）
 }
 
-// FetchHubBundle 取 hub bundle：本地路径直接透传（不 clone）；URL 走 git 浅克隆
-// 到临时目录，由调用方负责 cleanup()（RemoveAll）。
+// FetchHubBundle 取 hub bundle：本地路径直接透传（不 clone、不进缓存——沙盘/e2e
+// 语义）；URL 走 git 浅克隆。缓存禁用（缺省，SetCache 未启用）= 每次克隆到临时
+// 目录，调用方负责 cleanup()（RemoveAll）。缓存启用 = TTL 内直接用缓存目录，
+// cleanup 为 no-op（缓存模式拿到的目录是共享资产；调用方 defer cleanup() 契约
+// 两种模式下都安全——no-op 或删临时目录）。语义细节见 cache.go 头注。
 //
 // 白名单 env 语义（批次五百零一）：clone 子进程经 procx.ChildEnv 只继承
 // PATH/HOME/代理/CA 与 SSH_AUTH_SOCK/GIT_SSH_COMMAND/GIT_CONFIG_GLOBAL（私仓
 // SSH 取件必需）——宿主其余变量（BQ_* 凭证、内部配置）不进 git 子进程。
 func FetchHubBundle(url, ref string) (dir string, cleanup func(), err error) {
-	return resolveBundle(url, ref)
+	if _, err := os.Stat(url); err == nil {
+		return url, func() {}, nil
+	}
+	if !strings.Contains(url, "://") && !strings.HasPrefix(url, "git@") {
+		return "", nil, fmt.Errorf("--url 既不是存在的本地路径也不是 URL：%q", url)
+	}
+	cacheMu.Lock()
+	root, ttl := cacheDir, cacheTTL
+	if root == "" || ttl <= 0 {
+		cacheMu.Unlock()
+		return resolveBundle(url, ref) // 缓存禁用：per-request，行为与批598 一致
+	}
+	defer cacheMu.Unlock()
+	return fetchViaCache(url, ref, root, ttl)
 }
 
 // CatalogFromBundle 读 bundle 根 index.json 的包清单（检索面唯一事实源；hub CI

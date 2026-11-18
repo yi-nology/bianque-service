@@ -1452,3 +1452,8 @@ func _setpluginuserconfigMw() []app.HandlerFunc {
 	// your code...
 	return nil
 }
+
+func _upgrademarketpluginMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}

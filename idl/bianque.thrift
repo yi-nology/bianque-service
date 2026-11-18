@@ -428,6 +428,12 @@ service BianqueAPI {
     // 缺前提即拒+破坏性授权即拒——披露闭环与手工 bundle 安装同一套，前端复用）
     plugin.PluginOpView InstallMarketPlugin(1: plugin.MarketInstallReq req) (api.post="/api/v1/market/plugins/:name/install")
 
+    // 市场在线升级（批599 A：hub 取新版 → 复用 Upgrade 原子管线——旧版进 _trash 可
+    // 回滚、保留启停组合/安装时间、reload 失败自动还原；api_version 门禁/缺前提/
+    // 破坏性授权闸门与手工升级同一套。未登记包拒绝指路 install；未知市场包 404、
+    // hub 不可达 502、其余 400——同安装先例）
+    plugin.PluginOpView UpgradeMarketPlugin(1: plugin.MarketUpgradeReq req) (api.post="/api/v1/market/plugins/:name/upgrade")
+
     // 读包用户配置（批598E：打码回显——sensitive→__redacted__，bool/number 字符串化；
     // 附 schema 声明面与 required 缺失判定；未登记包 404）
     plugin.PluginUserConfigView GetPluginUserConfig(1: plugin.PluginNameReq req) (api.get="/api/v1/plugins/:name/user-config")

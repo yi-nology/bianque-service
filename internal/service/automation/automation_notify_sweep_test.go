@@ -320,3 +320,102 @@ func TestNotifyOutcomeUnmarkedWhenQueueMissingAndDeliveryFails(t *testing.T) {
 		t.Fatalf("已标记后扫描应 0, got %d", n)
 	}
 }
+
+// ─── 批608 T4:run 台账 outcome 回写 ───
+// 判据:automation 会话终态 → 该会话名下 outcome 空 run 行回写(succeeded/failed/needs_review);
+// 幂等(二次不覆盖);手工会话(a=nil)不回写。
+
+func TestNotifyOutcomeRecordsRunOutcome(t *testing.T) {
+	f := NewAutoFixture(t)
+	ctx := context.Background()
+	f.svc.SetOutcomeHook(func(_ *model.Automation, _, _, _ string, _ bool) error { return nil })
+
+	a := &model.Automation{ID: "auto-oc1", Enabled: true, Status: "active",
+		TriggerType: "cron", CronExpr: "0 9 * * *"}
+	if err := f.db.Create(a).Error; err != nil {
+		t.Fatal(err)
+	}
+	sess := &model.Session{SessionID: "sess-oc1", Status: "failed"}
+	if err := f.db.Create(sess).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := f.db.Create(&model.AutomationRun{AutomationID: a.ID,
+		FireTS: time.Now().Unix(), Status: "created", SessionID: sess.SessionID}).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	// failed 终态 → outcome=failed。
+	f.svc.NotifySessionOutcome(ctx, sess.SessionID, map[string]any{"status": "failed", "error": "boom"})
+	var got model.AutomationRun
+	if err := f.db.Where("automation_id = ?", a.ID).Order("id DESC").First(&got).Error; err != nil {
+		t.Fatal(err)
+	}
+	if got.Outcome != model.AutomationRunOutcomeFailed {
+		t.Fatalf("failed 终态应回写 outcome=failed: %q", got.Outcome)
+	}
+
+	// 幂等:再推一次(模拟重推),outcome 不覆盖。
+	f.svc.NotifySessionOutcome(ctx, sess.SessionID, map[string]any{"status": "failed", "error": "boom2"})
+	f.db.Where("automation_id = ?", a.ID).Order("id DESC").First(&got)
+	if got.Outcome != model.AutomationRunOutcomeFailed {
+		t.Fatalf("outcome 应幂等不覆盖: %q", got.Outcome)
+	}
+}
+
+func TestNotifyOutcomeSucceededAndNeedsReview(t *testing.T) {
+	f := NewAutoFixture(t)
+	ctx := context.Background()
+	f.svc.SetOutcomeHook(func(_ *model.Automation, _, _, _ string, _ bool) error { return nil })
+
+	a := &model.Automation{ID: "auto-oc2", Enabled: true, Status: "active",
+		TriggerType: "cron", CronExpr: "0 9 * * *"}
+	if err := f.db.Create(a).Error; err != nil {
+		t.Fatal(err)
+	}
+	// 成功无复核 → succeeded。
+	s1 := &model.Session{SessionID: "sess-ok", Status: "succeeded"}
+	if err := f.db.Create(s1).Error; err != nil {
+		t.Fatal(err)
+	}
+	f.db.Create(&model.AutomationRun{AutomationID: a.ID, FireTS: time.Now().Unix(), Status: "created", SessionID: "sess-ok"})
+	f.svc.NotifySessionOutcome(ctx, "sess-ok", map[string]any{"status": "succeeded"})
+	// needs_review → needs_review。
+	s2 := &model.Session{SessionID: "sess-nr", Status: "succeeded", NeedsReview: true}
+	if err := f.db.Create(s2).Error; err != nil {
+		t.Fatal(err)
+	}
+	f.db.Create(&model.AutomationRun{AutomationID: a.ID, FireTS: time.Now().Unix() + 1, Status: "created", SessionID: "sess-nr"})
+	f.svc.NotifySessionOutcome(ctx, "sess-nr", map[string]any{"status": "succeeded", "needs_review": true})
+
+	// needs_review 路径会读会话行/判据——断言最终态:sess-ok=succeeded,sess-nr=needs_review。
+	assertOutcome := func(sessionID, want string) {
+		t.Helper()
+		var run model.AutomationRun
+		if err := f.db.Where("session_id = ?", sessionID).First(&run).Error; err != nil {
+			t.Fatal(err)
+		}
+		if run.Outcome != want {
+			t.Fatalf("session=%s outcome=%q,期望 %q", sessionID, run.Outcome, want)
+		}
+	}
+	assertOutcome("sess-ok", model.AutomationRunOutcomeSucceeded)
+	assertOutcome("sess-nr", model.AutomationRunOutcomeNeedsReview)
+}
+
+func TestNotifyOutcomeManualSessionNoRunOutcome(t *testing.T) {
+	f := NewAutoFixture(t)
+	ctx := context.Background()
+	f.svc.SetManualOutcomeHook(func(_, _, _, _, _ string, _ bool) error { return nil })
+	// 手工会话(无 automation 行):不回写任何 run。
+	sess := &model.Session{SessionID: "sess-manual", Status: "failed"}
+	if err := f.db.Create(sess).Error; err != nil {
+		t.Fatal(err)
+	}
+	f.svc.NotifySessionOutcome(ctx, sess.SessionID, map[string]any{"status": "failed", "error": "x"})
+	// 无 run 行可断言——核心判据是 NotifySessionOutcome 不 panic、手工卡路径正常(a=nil 跳过回写)。
+	var cnt int64
+	f.db.Model(&model.AutomationRun{}).Where("session_id = ?", "sess-manual").Count(&cnt)
+	if cnt != 0 {
+		t.Fatalf("手工会话不应产生 run outcome 行: %d", cnt)
+	}
+}

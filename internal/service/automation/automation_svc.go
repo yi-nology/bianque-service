@@ -574,6 +574,23 @@ func (s *AutomationSvc) notifyOutcome(ctx context.Context, sessionID, status str
 		s.warnf("终态通知反查自动化行失败（不标记，下轮重试）: session=%s err=%v", sessionID, err)
 		return
 	}
+	// run 台账 outcome 回写（批608，FR-12 顺势接线）：会话终态落到该会话名下的 run 行——
+	// automation 会话(a!=nil)终态即可回写,不等推送结果(推送是通知面,outcome 是台账面,
+	// 二者解耦)。映射:succeeded→succeeded、needs_review→needs_review、其余→failed;
+	// SetRunOutcomeBySession 幂等(只写空行)。best-effort:回写失败 warn 不炸推送。
+	// 不单独发审计事件:outcome 是台账投影面,治理留痕由 automation_fired/toggled 承担。
+	if a != nil {
+		outcome := model.AutomationRunOutcomeFailed
+		switch {
+		case status == model.SessionSucceeded && !needsReview:
+			outcome = model.AutomationRunOutcomeSucceeded
+		case needsReview:
+			outcome = model.AutomationRunOutcomeNeedsReview
+		}
+		if _, oerr := repo.SetRunOutcomeBySession(ctx, s.db, sessionID, outcome); oerr != nil {
+			s.warnf("run 台账 outcome 回写失败: session=%s outcome=%s err=%v", sessionID, outcome, oerr)
+		}
+	}
 	if a == nil {
 		// 真手工会话：终态报告卡（cancelled 静默）。送达才落标记。
 		if perr := s.notifyManualOutcome(ctx, sessionID, status, needsReview); perr != nil {

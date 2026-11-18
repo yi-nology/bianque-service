@@ -21,8 +21,15 @@ type Automation struct {
 	ExpertSlug    string     `gorm:"size:64" json:"expert_slug"`   // 绑定执行专家；空=按 entry 自动路由（存量不变）
 	OverlapPolicy string     `gorm:"size:8" json:"overlap_policy"` // skip（默认）| parallel
 	MaxRuns       int        `json:"max_runs"`                     // 0=无限
-	RunCount      int        `json:"run_count"`                    // 已实跑次数（不含 skipped）
-	Status        string     `gorm:"size:16;index" json:"status"`  // active | completed（一次性已触发 / max_runs 达到）
+	RunCount      int        `json:"run_count"`                    // 已实跑次数（不含 skipped；排期口径——TriggerNow 走 TouchAutomationLastRun 不 bump）
+	Status        string     `gorm:"size:16;index" json:"status"`  // active|paused|completed|failed（词表见 AutomationStatus*；批608 起 paused/failed 词表面先行——Svc.SetEnabled 映射 pause/resume/restart，运行期不自动置 failed）
+	// ScheduleRule 权威调度事实（批608，对标 ZCode scheduleRule）：JSON 文本列（ScheduleRule
+	// 结构在 service/automation——model 零内部导入红线，这里只存串）；**空=存量 cron-only
+	// 规则，调度回退解析 CronExpr，行为与批608 前逐字一致**。CronExpr 在 schedule_rule 非空
+	// 时退化为「兼容展示」（调度不认它），展示优先 schedule_rule。
+	ScheduleRule string `gorm:"type:text" json:"schedule_rule,omitempty"`
+	// LastError 失败终态留痕（last_error；人工可读后决定 restart 或删除）。
+	LastError string `gorm:"size:512" json:"last_error,omitempty"`
 	NextRunAt     *time.Time `json:"next_run_at"`                  // 冗余下次触发锚点（列表展示 + 扫描兜底判据）
 	LastRunAt     *time.Time `json:"last_run_at"`
 	LastSessionID string     `gorm:"size:64" json:"last_session_id"`
@@ -46,7 +53,8 @@ type AutomationRun struct {
 	ID           uint64    `gorm:"primaryKey" json:"id"`
 	AutomationID string    `gorm:"size:32;uniqueIndex:uq_auto_fire" json:"automation_id"`
 	FireTS       int64     `gorm:"uniqueIndex:uq_auto_fire" json:"fire_ts"` // 预约触发锚点（Unix 秒，非实际时刻）
-	Status       string    `gorm:"size:24;index" json:"status"`             // created | skipped_overlap | failed_enqueue
+	Status       string    `gorm:"size:24;index" json:"status"`       // created | skipped_overlap | failed_enqueue（词表见 AutomationRun*）
+	Outcome      string    `gorm:"size:16;index" json:"outcome"`      // 会话终态回写（批608，FR-12 顺势接线）：空=未回写;succeeded|failed|needs_review；只写一次不覆盖
 	SessionID    string    `gorm:"size:64;index" json:"session_id"`
 	Error        string    `gorm:"size:512" json:"error,omitempty"` // failed_enqueue 时的最后一次失败原因
 	CreatedAt    time.Time `json:"created_at"`

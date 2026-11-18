@@ -269,3 +269,57 @@ func GetAutomationForSession(ctx context.Context, db *gorm.DB, sessionID string)
 	}
 	return &a, nil
 }
+
+// ─── 批608 状态迁移原语（四态生命周期）───
+// 全部 CAS 谓词防复活：UPDATE 必须带当前行状态判据(ZCode markDispatched 同款纪律)——
+// 一条被静默放宽的声明等于没有声明;bq_automation.status 写者单源(write-owner 门禁,
+// 批次五百一十四),四态迁移原语也落在本文件,不新造第二写者。
+
+// TransitionAutomationStatus 规则状态机迁移（status 单源 + enabled 写通 + 锚点可控）。
+// enabled 是 status 的兼容读面(to==active ⇒ true,否则 false)——不再各说各话。
+// clearNext=true 时清空 next_run_at(pause 路径不再预约下一拍);resume 重锚由调用方
+// scheduleNext 落,本函数不动锚点。返回 ok=false 表示 CAS 谓词未命中(当前态非 from,
+// 行不被改)。
+func TransitionAutomationStatus(ctx context.Context, db *gorm.DB, id, from, to string, clearNext bool) (bool, error) {
+	updates := map[string]any{"status": to, "enabled": to == model.AutomationStatusActive}
+	if clearNext {
+		updates["next_run_at"] = nil
+	}
+	res := db.WithContext(ctx).Model(&model.Automation{}).
+		Where("id = ? AND status = ?", id, from).
+		Updates(updates)
+	if res.Error != nil {
+		return false, res.Error
+	}
+	return res.RowsAffected > 0, nil
+}
+
+// FailAutomationIfActive active→failed 终态迁移(人工留痕;运行期不自动置 failed——
+// 韧性重试面已足,自动 failed 会静默停巡检)。lastError 写入前由调用方截断(TruncEllipsis)。
+func FailAutomationIfActive(ctx context.Context, db *gorm.DB, id, lastError string) (bool, error) {
+	res := db.WithContext(ctx).Model(&model.Automation{}).
+		Where("id = ? AND status = ?", id, model.AutomationStatusActive).
+		Updates(map[string]any{
+			"status":      model.AutomationStatusFailed,
+			"enabled":     false,
+			"next_run_at": nil,
+			"last_error":  lastError,
+		})
+	if res.Error != nil {
+		return false, res.Error
+	}
+	return res.RowsAffected > 0, nil
+}
+
+// SetRunOutcomeBySession 会话终态回写该会话名下 outcome 为空的 run 行(FR-12 顺势接线,
+// 批608)。幂等:只写 outcome 空行(Where outcome=”),二次调用 0 行不覆盖首写值。
+// 返回受影响行数;会话可能对应多条 run(重派),一并回写。
+func SetRunOutcomeBySession(ctx context.Context, db *gorm.DB, sessionID, outcome string) (int64, error) {
+	res := db.WithContext(ctx).Model(&model.AutomationRun{}).
+		Where("session_id = ? AND outcome = ?", sessionID, "").
+		Update("outcome", outcome)
+	if res.Error != nil {
+		return 0, res.Error
+	}
+	return res.RowsAffected, nil
+}

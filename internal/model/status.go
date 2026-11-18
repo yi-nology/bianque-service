@@ -127,6 +127,26 @@ const (
 	AutomationRunFailedEnqueue  = "failed_enqueue"
 )
 
+// 自动化规则生命周期（bq_automation.status，批608 起四态；此前仅 active|completed）。词表
+// 先行、Svc.SetEnabled 映射 pause/resume/restart；**运行期不自动置 failed**——现有
+// failed_enqueue + takeover + 死信 + notifier 已是韧性重试面，自动置 failed 反而静默停巡检。
+// paused=人工暂停（不再预约下一拍，锚点清空，可 resume 重锚）；failed=人工重启或终态留痕
+// 后可 restart（restart 语义在 SetEnabled(true)）。
+const (
+	AutomationStatusActive    = "active"
+	AutomationStatusPaused    = "paused"
+	AutomationStatusCompleted = "completed"
+	AutomationStatusFailed    = "failed"
+)
+
+// 自动化 run 会话终态回写词表（bq_automation_run.outcome，批608 FR-12 顺势接线；会话
+// 终态推送面回写：succeeded→succeeded、needs_review→needs_review、其余→failed）。
+const (
+	AutomationRunOutcomeSucceeded    = "succeeded"
+	AutomationRunOutcomeFailed       = "failed"
+	AutomationRunOutcomeNeedsReview  = "needs_review"
+)
+
 // 机器身份会话 creator 前缀（告警 webhook / 定时自动化派发）。机器身份不参与
 // 审批分离钳制——其代批语义由 DecideSystem 设计承担（session_svc 钳制注释）。
 const (

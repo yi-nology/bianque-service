@@ -567,3 +567,112 @@ func TestUpdateAutomationRunTerminalState(t *testing.T) {
 		t.Fatalf("终态应落库: %+v", got)
 	}
 }
+
+// ─── 批608 状态迁移原语（SetAutomationStatus / FailAutomationIfActive / SetRunOutcomeBySession）───
+// 判据：CAS 谓词防复活（from 不符=0 行不动）；enabled 与 status 写通（status 单源，
+// enabled 是兼容读面）；outcome 只写一次不覆盖。
+
+func TestSetAutomationStatus(t *testing.T) {
+	db, ctx := repoFixture(t)
+	now := time.Now()
+	next := now.Add(time.Hour)
+	a := seedAutomation(t, db, "auto-s1", true, model.AutomationStatusActive, &next)
+	_ = a
+
+	// active→paused：成功，enabled 写 false，锚点清空。
+	ok, err := TransitionAutomationStatus(ctx, db, "auto-s1", model.AutomationStatusActive, model.AutomationStatusPaused, true)
+	if err != nil || !ok {
+		t.Fatalf("active→paused 应成功: ok=%v err=%v", ok, err)
+	}
+	got, _ := GetAutomation(ctx, db, "auto-s1")
+	if got.Status != model.AutomationStatusPaused || got.Enabled || got.NextRunAt != nil {
+		t.Fatalf("paused 态应 enabled=false+锚点空: status=%s enabled=%v next=%v", got.Status, got.Enabled, got.NextRunAt)
+	}
+
+	// paused→active：成功，enabled 写 true，锚点不清（重锚由调用方 scheduleNext 落）。
+	ok, err = TransitionAutomationStatus(ctx, db, "auto-s1", model.AutomationStatusPaused, model.AutomationStatusActive, false)
+	if err != nil || !ok {
+		t.Fatalf("paused→active 应成功: ok=%v err=%v", ok, err)
+	}
+	got, _ = GetAutomation(ctx, db, "auto-s1")
+	if got.Status != model.AutomationStatusActive || !got.Enabled {
+		t.Fatalf("active 态应 enabled=true: status=%s enabled=%v", got.Status, got.Enabled)
+	}
+
+	// completed→active 用 from=completed 允许（restart 路径）；from=paused 则 CAS 拒（防复活）。
+	seedAutomation(t, db, "auto-s2", false, model.AutomationStatusCompleted, nil)
+	ok, err = TransitionAutomationStatus(ctx, db, "auto-s2", model.AutomationStatusCompleted, model.AutomationStatusActive, false)
+	if err != nil || !ok {
+		t.Fatalf("completed→active(restart) 应成功: ok=%v err=%v", ok, err)
+	}
+	got, _ = GetAutomation(ctx, db, "auto-s2")
+	if got.Status != model.AutomationStatusActive || !got.Enabled {
+		t.Fatalf("restart 应 enabled=true: status=%s enabled=%v", got.Status, got.Enabled)
+	}
+	// 已是 active 再用 from=completed 判 → CAS 拒（0 行，当前态不被覆盖）。
+	ok, err = TransitionAutomationStatus(ctx, db, "auto-s2", model.AutomationStatusCompleted, model.AutomationStatusPaused, true)
+	if err != nil || ok {
+		t.Fatalf("from=completed 对 active 行应 CAS 拒: ok=%v err=%v", ok, err)
+	}
+	got, _ = GetAutomation(ctx, db, "auto-s2")
+	if got.Status != model.AutomationStatusActive {
+		t.Fatalf("CAS 拒后状态不应被改: %s", got.Status)
+	}
+}
+
+func TestFailAutomationIfActive(t *testing.T) {
+	db, ctx := repoFixture(t)
+	seedAutomation(t, db, "auto-f1", true, model.AutomationStatusActive, nil)
+
+	// active→failed：落 last_error。
+	ok, err := FailAutomationIfActive(ctx, db, "auto-f1", "配额耗尽")
+	if err != nil || !ok {
+		t.Fatalf("active→failed 应成功: ok=%v err=%v", ok, err)
+	}
+	got, _ := GetAutomation(ctx, db, "auto-f1")
+	if got.Status != model.AutomationStatusFailed || got.LastError != "配额耗尽" || got.Enabled {
+		t.Fatalf("failed 态应 last_error+enabled=false: status=%s err=%q enabled=%v", got.Status, got.LastError, got.Enabled)
+	}
+
+	// 已 failed 再调 → CAS 拒（只对 active）。
+	ok, err = FailAutomationIfActive(ctx, db, "auto-f1", "二次")
+	if err != nil || ok {
+		t.Fatalf("对已 failed 应 CAS 拒: ok=%v err=%v", ok, err)
+	}
+	got, _ = GetAutomation(ctx, db, "auto-f1")
+	if got.LastError != "配额耗尽" {
+		t.Fatalf("last_error 不应被二次覆盖: %q", got.LastError)
+	}
+}
+
+func TestSetRunOutcomeBySession(t *testing.T) {
+	db, ctx := repoFixture(t)
+	seedAutomation(t, db, "auto-o1", true, model.AutomationStatusActive, nil)
+	created, err := CreateAutomationRun(ctx, db, &model.AutomationRun{
+		AutomationID: "auto-o1", FireTS: 1700000001, Status: model.AutomationRunCreated, SessionID: "sess-1",
+	})
+	if err != nil || !created {
+		t.Fatalf("建拍失败: created=%v err=%v", created, err)
+	}
+
+	// 首写成功。
+	n, err := SetRunOutcomeBySession(ctx, db, "sess-1", model.AutomationRunOutcomeSucceeded)
+	if err != nil || n != 1 {
+		t.Fatalf("首写应 1 行: n=%d err=%v", n, err)
+	}
+	// 二次写不覆盖（outcome 非空才更新）。
+	n, err = SetRunOutcomeBySession(ctx, db, "sess-1", model.AutomationRunOutcomeFailed)
+	if err != nil || n != 0 {
+		t.Fatalf("二次写应 0 行(不覆盖): n=%d err=%v", n, err)
+	}
+	got, _ := GetAutomationRun(ctx, db, "auto-o1", 1700000001)
+	if got.Outcome != model.AutomationRunOutcomeSucceeded {
+		t.Fatalf("outcome 应保留首写值: %q", got.Outcome)
+	}
+
+	// 无关会话：0 行。
+	n, _ = SetRunOutcomeBySession(ctx, db, "sess-other", model.AutomationRunOutcomeFailed)
+	if n != 0 {
+		t.Fatalf("无关会话应 0 行: %d", n)
+	}
+}

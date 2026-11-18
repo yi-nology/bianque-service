@@ -1165,6 +1165,24 @@ cd ~/my_project/bq-verify && GOFLAGS=-mod=mod GOPROXY=off CGO_ENABLED=0 \
   - **两条环境坑（复用）**：`go mod download all` 会**灌肥 go.sum**（30+ 行传递
     哈希）⇒ 缓存重灌后 `git restore go.sum` + `tidy -diff` 复验；并行会话清共享
     缓存后 `go: downloading` 全量重灌即可自愈（别慌，构建错误全是缓存噪声）。
+- **批 606：内核升级 v0.46.1→v0.48.0 + family_exclude 强制迁移（2026-11-18）**：
+  - **版本面**：差量薄——v0.47.0 = 词表门禁第十四阶段（族归属改「各表/各条目声明
+    前缀 + 最长匹配前缀优先」派生，**`family_exclude` 废弃且自校验阻断**）+ 第十五
+    阶段 ledgercheck（内核内部）；v0.48.0 = examples/sqlitestore 参考实现 + 部署矩阵
+    转 available，**宿主零消费面**（如实记「无红利」，不当「已收编」凑数）。依赖地板
+    零变更。
+  - **唯一强制项 = family_exclude 迁移**：`DiagSeverity*` 改由 not_registered 条目
+    声明 `pkg + prefixes: [BqSeverity, DiagSeverity]` 持有（最长前缀天然压过 DiagCodes
+    的 Diag 族声明）——一个条目同时承接批 603 判死条目与原豁免。判据：升级 v0.47+
+    前先 grep policy 的 `family_exclude`，有即同步迁移，否则 archcheck 必红。
+  - **反向验证**：塞回 family_exclude ⇒ `word_table_family_exclude_stale`（前缀在
+    族里一个常量都匹配不到 = 归属已移走）+ `policy_self_check` 废弃阻断双红，还原
+    复绿。
+  - **两条坑（勿重复）**：① policy YAML 散文里嵌 ASCII `key: value`（冒号+空格）=
+    YAML 键语法 ⇒ 解析炸「mapping values not allowed」——policy 的 reason/desc 散文
+    禁裸 ASCII 冒号，要写就整行加引号；② **后台套件运行期间不得动工作树**（stash/
+    checkout/编辑全禁）——TestUpstreamRunClean 的 22s 窗口吃到 stash 态出假红，
+    与 AGENTS「别在脚本运行期间编辑它」同族：stash 也是编辑。
 - **已勘察但刻意不引的 4 个包（2026-10-18 批次三百四十六起，勿重复调研）**：
   > **⚠️ 计数订正（2026-10-22 实测重数）**：harness 的包数与本仓引用数都变了，
   > 原标题「5 个」与正文「4 个」都已作废——**当前口径**：harness 登记 **29 个**模块

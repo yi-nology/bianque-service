@@ -56,8 +56,8 @@ export interface PluginToolSurfaceView {
 // PluginDiagnosticView 插件登记 × experts/ 实盘对账诊断（批597，对标 ZCode
 // PluginDiagnosticCode）。codes 封闭词表与 internal/service/plugin/reconcile.go 的
 // DiagCodes 逐字互指（词表锁测试 reconcile_test.go TestDiagCodesLockedVocabulary 钉住）：
-// register_missing / fingerprint_drift / source_mismatch / dir_missing / pack_manifest_missing / config_missing（批602 改名，前名 config_incomplete——消与 IDL 字段名同形）
-// severity: informational=观测面（漂移已自愈 / config_missing 补齐即消）；
+// register_missing / fingerprint_drift / source_mismatch / dir_missing / pack_manifest_missing / config_incomplete
+// severity: informational=观测面（漂移已自愈 / config_incomplete 补齐即消）；
 // warning=观测+需人工。
 export interface PluginDiagnosticView {
   code: string;

@@ -972,13 +972,12 @@ word_tables:
       backing: DiagCodes
       enum: AllDiagCodes
       predicate: IsKnownDiagCode
-      family: Diag
-      family_exclude:
-        # DiagSeverityInformational/DiagSeverityWarning 属 severity 词表（批603
-        # not_registered 判死理由），非诊断码——最长前缀归属 Diag 族但语义分家。
-        - prefix: DiagSeverity
-          reason: 诊断严重级取值（informational/warning）属 severity 语义，非诊断码——批603 实弹判定 severity 表全域登记不划算（横跨 5+ 包+生成件假阳），DiagSeverity* 别名仅作诊断面本地符号引用
+      family: [Diag]
   # not_registered：有意不登记的判定词表候选（与 exceptions 同款纪律，理由非空）。
+  # v0.47 第十四阶段起族归属由「各表/各条目自己声明前缀 + 最长匹配前缀优先」派生
+  # （family_exclude 已废弃，自校验阻断）——severity 族在此声明归属。
   not_registered:
-    - subject: bq_severity（internal/service/plugin BqSeverities 表：warning/critical/informational）
-      reason: 批603 实弹判定不登记——severity 词表横跨 5+ 包的真手抄消费面（alert_svc 5 处/loadoutcome 2 处/compact 1 处），全域治理收益低于逐包改造+生成件假阳（overview/alert 等 IDL 字段名 critical/warning 同形，豁免粒度对生成件多行无效）。severity 字面量手抄治理留待出现「severity 判定面真漂移」实弹再登记（判定式升级优先，规模登记次之）。
+    - subject: severity 词表（internal/service/plugin：BqSeverity* 三取值 + DiagSeverity* 诊断面别名）
+      pkg: internal/service/plugin
+      prefixes: [BqSeverity, DiagSeverity]
+      reason: 批603 实弹判定不登记——severity 词表横跨 5+ 包的真手抄消费面（alert_svc 5 处/loadoutcome 2 处/compact 1 处），全域治理收益低于逐包改造+生成件假阳（overview/alert 等 IDL 字段名 critical/warning 同形，豁免粒度对生成件多行无效）。DiagSeverity* 两个别名（reconcile.go 起别名 BqSeverity*）属诊断面本地符号引用，前缀声明取代批602 的 family_exclude——最长前缀 DiagSeverity 压过 DiagCodes 表的 Diag 族声明，归属本条目而非误归诊断码；severity 字面量手抄治理留待出现「severity 判定面真漂移」实弹再登记（判定式升级优先，规模登记次之）。

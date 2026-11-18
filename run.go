@@ -353,6 +353,13 @@ func setupCredentialPlane(cfg *conf.Config, app *bootstrap.App, db *gorm.DB,
 	} else if n > 0 {
 		log.Infof("凭证旧密文已迁移 %d 条到 v1 信封", n)
 	}
+	// 设定行旧密文迁移（批600）：llm.profile_key.* 档案密钥行同用主密钥密封，593
+	// 迁移器只扫 bq_credential——覆盖缺口在 215 发版实弹坐实（模型链装配 fail-closed）。
+	if n2, serr := credStore.MigrateLegacySettings(context.Background()); serr != nil {
+		return nil, nil, nil, nil, fmt.Errorf("设定行旧密文迁移失败: %w", serr)
+	} else if n2 > 0 {
+		log.Infof("设定行旧密文已迁移 %d 条到 v1 信封", n2)
+	}
 	credStager, err := credentials.NewStager(credReg, credStore, filepath.Join(dataDir, "run", "credentials"), cfg.Cluster.InstanceID)
 	if err != nil {
 		return nil, nil, nil, nil, fmt.Errorf("凭证 staging 装配失败: %w", err)

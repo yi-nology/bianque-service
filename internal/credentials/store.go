@@ -294,6 +294,50 @@ func (s *Store) MigrateLegacyCiphertexts(ctx context.Context) (int, error) {
 	return migrated, nil
 }
 
+// MigrateLegacySettings 重封 bq_setting 前缀化密封行的旧密文（批600：593 迁移器的
+// 覆盖缺口——MigrateLegacyCiphertexts 只扫 bq_credential，而 llm.profile_key.* 档案
+// API Key 行同用主密钥密封；运行期 Open 删 fallback 后，无前缀密文在「模型链装配」
+// fail-closed（215 发版实弹崩点）。语义与 MigrateLegacyCiphertexts 同判据：
+// 无前缀 → openLegacy（补 v1: 前缀解）→ v1 重封 → 写回；失败行聚合报错
+// （调用方拒绝启动）；幂等：已是 v1 的行跳过。name/typ 与密封时同口径（llm/api_key）。
+func (s *Store) MigrateLegacySettings(ctx context.Context) (int, error) {
+	var rows []struct {
+		Key   string
+		Value string
+	}
+	if err := s.db.WithContext(ctx).Table("bq_setting").
+		Where("key LIKE ?", "llm.profile_key.%").Find(&rows).Error; err != nil {
+		return 0, err
+	}
+	migrated := 0
+	var failed []string
+	for _, r := range rows {
+		if r.Value == "" || strings.HasPrefix(r.Value, secretx.VersionV1+":") {
+			continue
+		}
+		pt, derr := s.key.openLegacy("llm", "api_key", r.Value)
+		if derr != nil {
+			failed = append(failed, r.Key+"（解密失败: "+derr.Error()+"）")
+			continue
+		}
+		sealed, serr := s.key.Seal("llm", "api_key", pt)
+		if serr != nil {
+			failed = append(failed, r.Key+"（重封失败: "+serr.Error()+"）")
+			continue
+		}
+		if uerr := s.db.WithContext(ctx).Table("bq_setting").
+			Where("key = ?", r.Key).Update("value", sealed).Error; uerr != nil {
+			failed = append(failed, r.Key+"（写库失败: "+uerr.Error()+"）")
+			continue
+		}
+		migrated++
+	}
+	if len(failed) > 0 {
+		return migrated, fmt.Errorf("设定行旧密文迁移失败 %d 条：%s", len(failed), strings.Join(failed, "；"))
+	}
+	return migrated, nil
+}
+
 // sealWith 指定密钥重封（掩码视图与密钥无关，不动）。
 func (s *Store) sealWith(key *MasterKey, name, typ string, fields map[string]string) (string, error) {
 	pt, err := json.Marshal(fields)

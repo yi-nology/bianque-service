@@ -116,7 +116,7 @@ func memoryHintDB(t *testing.T) *gorm.DB {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := db.AutoMigrate(&model.Session{}); err != nil {
+	if err := db.AutoMigrate(&model.Session{}, &model.FinalizeOutbox{}); err != nil {
 		t.Fatal(err)
 	}
 	rows := []model.Session{

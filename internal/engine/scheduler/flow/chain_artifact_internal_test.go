@@ -21,7 +21,7 @@ func artifactFixture(t *testing.T) (*Engine, *gorm.DB) {
 	}
 	sqlDB, _ := db.DB()
 	sqlDB.SetMaxOpenConns(1)
-	if err := db.AutoMigrate(&model.Session{}, &model.Artifact{}, &model.ArtifactVersion{},
+	if err := db.AutoMigrate(&model.Session{}, &model.FinalizeOutbox{}, &model.Artifact{}, &model.ArtifactVersion{},
 		&model.CaseStep{}, &model.Event{}); err != nil {
 		t.Fatalf("迁移失败: %v", err)
 	}

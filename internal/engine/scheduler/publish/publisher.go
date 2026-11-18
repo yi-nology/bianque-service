@@ -56,13 +56,64 @@ type Publisher struct {
 
 func New(c Core) *Publisher { return &Publisher{c: c} }
 
-// pub 会话/环节事件主出口。载荷脱敏在落库与 SSE 同一处完成：
+// Pub 会话/环节事件主出口。载荷脱敏在落库与 SSE 同一处完成：
 // 工具参数/返回文本可能携带凭据（logredact），手机号/身份证按价值模式打码（pii）——
 // bq_event 永久留存 + SSE 回放，值本身即敏感，与键名无关。
+//
+// 落库失败 = 降级为「记数 + 日志」（普通事件面不中断主链）；需要**可判投递结果**
+// 的出口走 PubErr（终态 Outbox 补做面）。
 func (p *Publisher) Pub(sessionID, caseID string, stepID *uint64, typ, level string, payload map[string]any) {
-	if h := p.testHookPub; h != nil && h(typ, level, payload) {
-		return
+	if err := p.PubErr(sessionID, caseID, stepID, typ, level, payload); err != nil {
+		n := p.c.Dropped()
+		p.c.Logf("事件落库失败（已丢弃，不进 SSE/审计；累计 %d）: type=%s session=%s err=%v", n, typ, sessionID, err)
 	}
+}
+
+// PubErr 与 Pub 同管线，但把「落库失败」作为**可判错误**返回。
+//
+// 为什么需要它：终态 Outbox 的补做投递必须能分辨「投出去了」与「没投出去」——
+// 失败 ⇒ Outbox 行保留、恢复循环幂等重投；普通事件面仍走 Pub 的「记数+日志」
+// 降级（不中断主链）。广播段不返回错误：进程内广播无失败概念（有损总线），
+// 落库成功即视为投递完成（bq_event 是 SSE 回放与审计的持久真相）。
+func (p *Publisher) PubErr(sessionID, caseID string, stepID *uint64, typ, level string, payload map[string]any) error {
+	if h := p.testHookPub; h != nil && h(typ, level, payload) {
+		return nil
+	}
+	payload = RedactPayload(payload)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	row := model.Event{
+		SessionID: sessionID, CaseID: caseID, StepID: stepID,
+		Type: typ, Level: level, Payload: repo.MustPayload(payload), CreatedAt: time.Now(),
+	}
+	if err := repo.InsertEvent(ctx, p.c.Deps().DB, &row); err != nil {
+		return err
+	}
+	ev := eventbus.Event{
+		ID: row.ID, SessionID: sessionID, CaseID: caseID, StepID: stepID,
+		Type: typ, Level: level, Payload: payload, OccurredAt: row.CreatedAt,
+	}
+	p.c.Deps().Bus.Broadcast(ev)
+	// Hub 直投：本副本 SSE 连接零延迟收到（跨副本/丢帧由 event-tail ≤1s 从 bq_event
+	// 补灌 Hub，重复帧被 SSE 游标幂等吸收）。
+	if h := p.c.Deps().Hub; h != nil {
+		h.Publish(ev)
+	}
+	return nil
+}
+
+// RedactPayload 发布载荷的三层脱敏管道**单源**：Pub（bq_event 落库）与终态 Outbox
+// 写入（bq_finalize_outbox，同为持久留存面）共用同一套——Outbox 行不是绕过脱敏的
+// 第二条明文进库通道。
+//
+// 步骤与原 Pub 内联版逐字一致（顺序不可调换）：
+func RedactPayload(payload map[string]any) map[string]any {
+	// 形状归一（kernel v0.42 pii#295 配套）：未登记形状（命名 map/slice 类型、
+	// 结构体、[]byte…）会被 pii 整段红块——事件载荷大量是 contract.Slots /
+	// []contract.TraceNode 这类命名类型，必须先归一再脱敏（细节见
+	// internal/redact/normalize.go）。归一化在数值快照**之前**：命名数值类型
+	// 也由此变成 int64，快照豁免才认得出。
+	payload, _ = redact.NormalizePayload(payload).(map[string]any)
 	// 数值快照须在 logredact 之前取（guardx v0.18.0 连带修复，批次四百八十八）：
 	// logredact 的结构化键名面把「以凭证词结尾」的键整值打码——其词表含 tokens?/
 	// auths?，OpenAI 兼容 usage 块的 prompt_tokens/total_tokens 会被打成 ****
@@ -72,12 +123,6 @@ func (p *Publisher) Pub(sessionID, caseID string, stepID *uint64, typ, level str
 	// 收窄，prompt_tokens 等不再被打码——**主要触发源已消**；本豁免按批次四百九十
 	// 三裁定保留作防线：它兜未来任何键名面（上游或本仓 redact.RedactKeys）误伤
 	// 数值的回归，成本是两次浅遍历）。
-	// 形状归一（kernel v0.42 pii#295 配套）：未登记形状（命名 map/slice 类型、
-	// 结构体、[]byte…）会被 pii 整段红块——事件载荷大量是 contract.Slots /
-	// []contract.TraceNode 这类命名类型，必须先归一再脱敏（细节见
-	// internal/redact/normalize.go）。归一化在数值快照**之前**：命名数值类型
-	// 也由此变成 int64，快照豁免才认得出。
-	payload, _ = redact.NormalizePayload(payload).(map[string]any)
 	nums := snapshotNumerics(payload)
 	payload, _ = logredact.RedactValue(payload).(map[string]any)
 	// PII 价值面（批次二百七十八）：面=出口面——本面是 bq_event 留存 + SSE 回放
@@ -99,27 +144,7 @@ func (p *Publisher) Pub(sessionID, caseID string, stepID *uint64, typ, level str
 	// 规则单源在 internal/redact（引擎不得依赖 service ⇒ 规则不能住在审计包里）。
 	payload, _ = redact.RedactKeys(payload, "****", redact.ExactKey).(map[string]any)
 	payload, _ = restoreMaskedNumerics(nums, payload).(map[string]any)
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	row := model.Event{
-		SessionID: sessionID, CaseID: caseID, StepID: stepID,
-		Type: typ, Level: level, Payload: repo.MustPayload(payload), CreatedAt: time.Now(),
-	}
-	if err := repo.InsertEvent(ctx, p.c.Deps().DB, &row); err != nil {
-		n := p.c.Dropped()
-		p.c.Logf("事件落库失败（已丢弃，不进 SSE/审计；累计 %d）: type=%s session=%s err=%v", n, typ, sessionID, err)
-		return
-	}
-	ev := eventbus.Event{
-		ID: row.ID, SessionID: sessionID, CaseID: caseID, StepID: stepID,
-		Type: typ, Level: level, Payload: payload, OccurredAt: row.CreatedAt,
-	}
-	p.c.Deps().Bus.Broadcast(ev)
-	// Hub 直投：本副本 SSE 连接零延迟收到（跨副本/丢帧由 event-tail ≤1s 从 bq_event
-	// 补灌 Hub，重复帧被 SSE 游标幂等吸收）。
-	if h := p.c.Deps().Hub; h != nil {
-		h.Publish(ev)
-	}
+	return payload
 }
 
 // PubEvent 是构造器路径的统一入口（批次五百一十）：载荷由 internal/engine/events

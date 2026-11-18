@@ -53,7 +53,7 @@ func newRecoveryFixture(t *testing.T) (*recoveryFixtureSvc, *model.Session, func
 	if err != nil {
 		t.Fatalf("sqlite: %v", err)
 	}
-	if err := db.AutoMigrate(&model.Event{}, &model.Session{}); err != nil {
+	if err := db.AutoMigrate(&model.Event{}, &model.Session{}, &model.FinalizeOutbox{}); err != nil {
 		t.Fatalf("migrate: %v", err)
 	}
 	sess := &model.Session{SessionID: "sess-recovery-1", CaseID: "case-x", Status: model.SessionRunning, Host: "web-1"}

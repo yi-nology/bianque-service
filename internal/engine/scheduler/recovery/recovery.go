@@ -12,6 +12,7 @@ import (
 	"gorm.io/gorm"
 
 	"git.enjoye.top/enjoydream/bianque/internal/agents"
+	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/publish"
 	"git.enjoye.top/enjoydream/bianque/internal/metrics"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
@@ -59,6 +60,16 @@ type Recovery struct {
 // （防零值锚点误收全量，见该方法注释）。
 func NewRecovery(c Core) *Recovery {
 	return &Recovery{c: c, bootedAt: c.BootedAt()}
+}
+
+// flushFinalizeOutbox 终态事件 Outbox 补做（kernel #272：恢复循环每轮开始先补做）。
+// 失败只留痕：补做是幂等的好事，不能让它把一次 DB 抖动放大成恢复面故障。
+func (r *Recovery) flushFinalizeOutbox(ctx context.Context, db *gorm.DB) {
+	if n, err := publish.DeliverFinalizeOutbox(ctx, db, r.c.Publisher()); err != nil {
+		r.c.Logf("终态事件 Outbox 补做失败（行保留，下轮重试）: %v", err)
+	} else if n > 0 {
+		r.c.Logf("终态事件 Outbox 补做 %d 条（中断窗口内提交未投递的终态事件）", n)
+	}
 }
 
 // recoverPanic 编排 panic 的就地收敛：报告/状态落终态 + 补审计事件，进程存活。
@@ -188,6 +199,10 @@ const recoverLease = 60 * time.Second
 //     事件静默（recoverDeadOwner）。
 func (r *Recovery) RecoverInterrupted(ctx context.Context) error {
 	db := r.c.Deps().DB
+	// 终态事件 Outbox 补做（kernel #272：恢复循环每轮开始先补做——进程重启或上一轮
+	// 「Finalize 已提交、投递未完成」留下的行无需宿主额外接线就会重试）。失败留痕不阻断：
+	// 补做是幂等的好事，不能让它把一次 DB 抖动放大成恢复面故障。
+	r.flushFinalizeOutbox(ctx, db)
 	sessions, err := repo.ListAllRunningSessions(ctx, db, 50)
 	if err != nil {
 		return err
@@ -278,6 +293,8 @@ func (r *Recovery) RecoverBootOrphans(ctx context.Context) error {
 		return nil
 	}
 	db := r.c.Deps().DB
+	// 终态事件 Outbox 补做（kernel #272：与 RecoverInterrupted 同款，每轮开始先补做）。
+	r.flushFinalizeOutbox(ctx, db)
 	sessions, err := repo.ListAllRunningSessions(ctx, db, 200)
 	if err != nil {
 		return err

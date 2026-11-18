@@ -141,7 +141,7 @@ func TestFinalizeSuccessStatusSettledBeforeReportStream(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := db.AutoMigrate(&model.Session{}); err != nil {
+	if err := db.AutoMigrate(&model.Session{}, &model.FinalizeOutbox{}); err != nil {
 		t.Fatal(err)
 	}
 	sess := &model.Session{SessionID: "sess-order-probe", CaseID: "c1", Status: model.SessionRunning}

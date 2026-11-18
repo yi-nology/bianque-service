@@ -53,7 +53,7 @@ func usageEventPayload(t *testing.T, pricing map[string]ModelPricing, rec llm.Us
 	}
 	sqlDB, _ := db.DB()
 	sqlDB.SetMaxOpenConns(1)
-	if err := db.AutoMigrate(&model.Session{}, &model.Event{}); err != nil {
+	if err := db.AutoMigrate(&model.Session{}, &model.FinalizeOutbox{}, &model.Event{}); err != nil {
 		t.Fatalf("迁移失败: %v", err)
 	}
 

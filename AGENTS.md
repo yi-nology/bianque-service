@@ -1121,6 +1121,50 @@ cd ~/my_project/bq-verify && GOFLAGS=-mod=mod GOPROXY=off CGO_ENABLED=0 \
     **别把它当成在护装饰词**——装饰词由判据 1（消费点）护。已在代码注释就地写明。
   - 反向验证：给 viewer 塞 `settings.write` ⇒ `non-monotonic` 红；矩阵塞
     `superuser` 角色 ⇒ `role-vocab-drift` 红；两者还原后复绿。
+- **批 596：内核升级 v0.41.0→v0.43.0 + 配额租约语义 + 终态事件 Outbox（2026-11-17）**：
+  - **版本面**：v0.42/v0.43 区间无依赖地板变更；唯一编译破口 =
+    `scheduling.QuotaStore` 三新方法（`ReserveLease`/`Reclaim`/`SweepExpired`，
+    内核 issue #267——本仓 `repo.QuotaStore` 是实现方）。`finalize.Route` 是变参
+    （`Route(ctx, userCancel ...error)`）、哨兵统一为 `contract.ErrUserCancelled`
+    别名，**都不破编译**；本仓取消哨兵就是内核单源，`==` 判定无需改写。
+  - **配额租约语义**（收编 #267）：`Reclaim` 三判据（已到期 + 关联任务租约经
+    `TaskLeaseOracle` 确认失效 + DELETE RETURNING 认领；判定面在存储事务**外**，
+    AGENTS「持锁不调回调」同款）；`SweepExpired` **显式排除不限期租约**
+   （`Until` 零值——SQLite 文本比较里零值会小于 now，不排除就被误回收，这是
+    「零值=永不回收」契约在存储层的落地形态）；`WithQuotaLeaseOracle` 接缝保留
+    但本期不注入——spawn 槽位无任务租约，TaskID 留空=只按 TTL 回收（如实声明）。
+  - **升级回归三处（均为上游有意变更，宿主侧配套）**：
+    ① **pii#295 未登记形状 fail-closed**：`pii.ApplyValue` 只对登记形状逐值脱敏，
+    命名类型（`contract.Slots`、`[]contract.TraceNode`）整段 `"[redacted]"`。
+    宿主配套 = `internal/redact.NormalizePayload`（结构体走 JSON 往返展开——正是
+    载荷落库形态；命名 map/slice 按底层种类展开），在 publish 与 service/common
+    两条脱敏入口**之前**归一。归一化**不放松**脱敏（每字符串真过规则），但注意
+    它也顺带让 `redact.RedactKeys`/`logredact` 多看见一层嵌套（旧行为是跳过）。
+    ② **pii#297 身份证打码**「前4+12星+后2」→「前4+14星」（尾部不再保留，更严）；
+    钉形态的用例随上游口径更新。
+    ③ **severity 词表外值 rank=6**（高于 critical，#324）：任何「拿 rank 做
+    钳位/比较」的宿主点必须加 `IsSeverityValid` 前置，否则「读不懂」被静默
+    改写成 medium（替没做过的判断签字）。本仓落点=`adjudicate.ApplyDisputeCap`。
+  - **deadline.Begin 三态**（#318）：返回值从 bool 改 `Constraint`（off/active/
+    expired）——「关闭直通」与「受约束」不再同为 false；宿主判「本轮过期」
+    只认 `.Expired()`。误用 bool 会把关闭模式的每一轮判成 timed_out。
+  - **终态事件 Outbox**（`reconcile.FinalizeStore` #272，独立提交）：堵
+    「终态已落库、事件永久缺失」。存储侧 `bq_finalize_outbox`（EventID 稳定幂等键）
+    + `repo.FinalizeSessionStatus`（条件迁移+Outbox 行同事务；Outbox 写失败⇒状态
+    回滚）+ `ReopenSessionDroppingFinalize`（接管撤回未投递事件）；发布侧
+    `publish.PubErr` + `RedactPayload` 单源（Outbox 是持久留存面，**不得**绕过
+    bq_event 脱敏管道）；收尾面 `convergeTerminalEvent` 四条终态路径收口
+    （needs_review 判定前移：判据改「结算前非 succeeded 即存疑」，与旧口径集合
+    恒等）；恢复循环每轮开始幂等补做。**刻意不接线**：`FinalizeBudgetExhausted`
+    （自带事件语义）与 `RecoverPanic`——挂账留专项。
+  - **archcheck 自校验门禁**（v0.43 新增 `harness-policy-self-check`）：每条正则
+    备选分支必须有 `want: hit` 样例钉住——**升级内核必跑**
+    `make architecture-check`（本轮 42 条缺样例当场被抓）。样例怎么写：`/` 支
+    用子包形态、`$` 支用恰好根包形态；公因子分解支（如 `a(?:gents|uth|ccesslog)`）
+    被父支遮住时只报父支，父支补齐后**内层支会继续报**——逐支补齐到绿。
+  - **两条环境坑（复用）**：`go mod download all` 会**灌肥 go.sum**（30+ 行传递
+    哈希）⇒ 缓存重灌后 `git restore go.sum` + `tidy -diff` 复验；并行会话清共享
+    缓存后 `go: downloading` 全量重灌即可自愈（别慌，构建错误全是缓存噪声）。
 - **已勘察但刻意不引的 4 个包（2026-10-18 批次三百四十六起，勿重复调研）**：
   > **⚠️ 计数订正（2026-10-22 实测重数）**：harness 的包数与本仓引用数都变了，
   > 原标题「5 个」与正文「4 个」都已作废——**当前口径**：harness 登记 **29 个**模块

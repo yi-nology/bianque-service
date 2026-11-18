@@ -36,11 +36,43 @@ const (
 	DiagConfigIncomplete = "config_missing" // 批602 改名消同形：IDL 字段名 config_incomplete（布尔旗标，不同概念）与诊断码取值同拼写会让内核 word_tables 门禁把 hz 生成件的 json tag 判成手抄
 )
 
-// 诊断严重级：informational=观测面（漂移已自愈取 boot 记录；config_incomplete 现算
-// ——补齐即消，无平台处置动作）；warning=观测+需人工。
+// bq_severity 单一符号表（批603 红利：升 severity 封闭词表进内核 word_tables 门禁——
+// 告警服务（alert）与诊断面（plugin）共享 warning/critical 取值，但各属一张表
+// （告警档 vs 诊断档，最长前缀族归属分家）；字面量手抄改走符号引用，谓词判定同源）。
 const (
-	DiagSeverityInformational = "informational"
-	DiagSeverityWarning       = "warning"
+	BqSeverityWarning       = "warning"
+	BqSeverityCritical      = "critical"
+	BqSeverityInformational = "informational"
+)
+
+// AllBqSeverities 导出枚举出口（内核 word_tables 登记要求：「这张表有哪些取值」只有
+// 一个对外答案）。读同一张 BqSeverities。
+func AllBqSeverities() []string { return BqSeverities }
+
+// IsKnownBqSeverity 判定谓词（与枚举出口同读一张表——消费方判「字符串是不是合法
+// 严重级」一律走这里，不再自抄词表）。
+func IsKnownBqSeverity(sev string) bool {
+	for _, s := range BqSeverities {
+		if s == sev {
+			return true
+		}
+	}
+	return false
+}
+
+// BqSeverities severity 单一符号表（扁平表形状，取值派生=常量名；批603 登记进
+// 内核 word_tables 门禁，包内分两张消费面表）。
+var BqSeverities = []string{
+	BqSeverityWarning,
+	BqSeverityCritical,
+	BqSeverityInformational,
+}
+
+// 诊断严重级别名（批603：诊断面取词自 bq_severity 单一符号表——重导出保持既有
+// 引用点不改；新增代码用 BqSeverityXxx）。
+const (
+	DiagSeverityInformational = BqSeverityInformational
+	DiagSeverityWarning       = BqSeverityWarning
 )
 
 // DiagCodes 诊断码封闭词表（顺序固定；词表锁测试逐字钉住，IDL 注释与此互指）。

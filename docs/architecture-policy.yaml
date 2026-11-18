@@ -972,3 +972,13 @@ word_tables:
       backing: DiagCodes
       enum: AllDiagCodes
       predicate: IsKnownDiagCode
+      family: Diag
+      family_exclude:
+        # DiagSeverityInformational/DiagSeverityWarning 属 severity 词表（批603
+        # not_registered 判死理由），非诊断码——最长前缀归属 Diag 族但语义分家。
+        - prefix: DiagSeverity
+          reason: 诊断严重级取值（informational/warning）属 severity 语义，非诊断码——批603 实弹判定 severity 表全域登记不划算（横跨 5+ 包+生成件假阳），DiagSeverity* 别名仅作诊断面本地符号引用
+  # not_registered：有意不登记的判定词表候选（与 exceptions 同款纪律，理由非空）。
+  not_registered:
+    - subject: bq_severity（internal/service/plugin BqSeverities 表：warning/critical/informational）
+      reason: 批603 实弹判定不登记——severity 词表横跨 5+ 包的真手抄消费面（alert_svc 5 处/loadoutcome 2 处/compact 1 处），全域治理收益低于逐包改造+生成件假阳（overview/alert 等 IDL 字段名 critical/warning 同形，豁免粒度对生成件多行无效）。severity 字面量手抄治理留待出现「severity 判定面真漂移」实弹再登记（判定式升级优先，规模登记次之）。

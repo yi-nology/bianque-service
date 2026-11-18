@@ -63,6 +63,20 @@ func (s *AutomationSvc) armTask(automationID string, fireAt time.Time) {
 	}
 }
 
+// nextFireUnified 权威下一拍(批608):schedule_rule 非空→rule.NextAfter(锚点/日历);
+// 空=存量 cron-only 规则→nextFireCron(行为与批608 前逐字不变)。调度桥唯一取下一拍入口
+// (链式续约/ArmAll/SweepDue 全走它)——scheduleRule 是权威,cron 只是兼容展示。
+func nextFireUnified(a *model.Automation, from time.Time) (time.Time, error) {
+	if a.ScheduleRule != "" {
+		rule, err := ParseScheduleRule(a.ScheduleRule)
+		if err != nil {
+			return time.Time{}, fmt.Errorf("schedule_rule 解析失败: %w", err)
+		}
+		return rule.NextAfter(from)
+	}
+	return nextFireCron(a.CronExpr, from)
+}
+
 // scheduleNext 排期推进。hasFired=false（Create/ArmAll 的首次预约）：
 // cron 从当前时间起算、run_at 用其自带时刻，落库锚点并挂任务；
 // hasFired=true（拍后推进）：run_at 已兑现即完结，cron 按错拍向前锚定算下一拍，
@@ -98,7 +112,7 @@ func (s *AutomationSvc) scheduleNext(ctx context.Context, a *model.Automation, f
 		s.armTask(a.ID, *a.RunAt)
 		return nil
 	}
-	next, err := nextFireCron(a.CronExpr, firedAnchor)
+	next, err := nextFireUnified(a, firedAnchor)
 	if err != nil {
 		return err
 	}

@@ -23,7 +23,9 @@ import (
 // session.ValidateSessionInput 真复用——到点即创建会话，同一约束同一文案；此前注释自称复用
 // 实为复制且 entry 文案漏列 chain，与 validEntry 白名单不符）。
 // cron 限 5 字段或 @ 简语：ekit Parse 兼容 6 字段（秒级），运维排期刻意不暴露。
-func validateSpec(triggerType, cronExpr, runAt, entry, input, host, overlap string, maxRuns int) (*time.Time, error) {
+// 批608:skipCron=true(scheduleRule 权威)时跳过 cron 表达式校验——cron 只是兼容展示产物,
+// minute/hourly 单位无 cron 可校验;空 cron 也合法(展示侧走 HumanSummary)。
+func validateSpec(triggerType, cronExpr, runAt, entry, input, host, overlap string, maxRuns int, skipCron bool) (*time.Time, error) {
 	if entry == "" {
 		entry = "patrol" // 自动化以巡检为主场景；显式入口见前端下拉
 	}
@@ -42,6 +44,9 @@ func validateSpec(triggerType, cronExpr, runAt, entry, input, host, overlap stri
 	var at *time.Time
 	switch triggerType {
 	case "cron":
+		if skipCron {
+			break
+		}
 		if err := validateCronExpr(cronExpr); err != nil {
 			return nil, err
 		}
@@ -131,7 +136,8 @@ func normalizeSpec(a *model.Automation, requireFutureRunAt bool) error {
 		return ekiterrors.NewBadRequestError("title 必填（建议保留排期原话，如「每天早上9点巡检」）")
 	}
 	a.Title = textutil.TruncEllipsis(strings.TrimSpace(a.Title), 128)
-	at, err := validateSpec(a.TriggerType, a.CronExpr, optionalTime(a.RunAt), a.Entry, a.Input, a.Host, a.OverlapPolicy, a.MaxRuns)
+	hasScheduleRule := strings.TrimSpace(a.ScheduleRule) != ""
+	at, err := validateSpec(a.TriggerType, a.CronExpr, optionalTime(a.RunAt), a.Entry, a.Input, a.Host, a.OverlapPolicy, a.MaxRuns, hasScheduleRule)
 	if err != nil {
 		return err
 	}
@@ -143,8 +149,33 @@ func normalizeSpec(a *model.Automation, requireFutureRunAt bool) error {
 	if a.Cluster = strings.TrimSpace(a.Cluster); a.Cluster != "" {
 		a.Host = ""
 	}
-	if a.OverlapPolicy == "" {
+	if a.OverlapPolicy = strings.TrimSpace(a.OverlapPolicy); a.OverlapPolicy == "" {
 		a.OverlapPolicy = "skip"
+	}
+	// scheduleRule 权威调度(批608):非空即权威——校验整体拒绝、cron_expr 退化为
+	// CompatCron 兼容展示(调度不认它);空=存量 cron-only 规则,cron 权威(逐字不变)。
+	// 锚点语义:改排期=anchorAt 重置为本次修改时刻(ZCode「每N分钟锚点」同款)。
+	if a.ScheduleRule = strings.TrimSpace(a.ScheduleRule); hasScheduleRule {
+		rule, perr := ParseScheduleRule(a.ScheduleRule)
+		if perr != nil {
+			return perr
+		}
+		if r := rule.CompatCron(); r != "" {
+			a.CronExpr = r
+		} else if a.TriggerType == "cron" {
+			a.CronExpr = "" // minute/hourly 无兼容 cron:置空防旧值残留(展示侧走 HumanSummary)
+		}
+	}
+	// run_at(一次性)不适用 scheduleRule——清掉防误带。
+	if a.TriggerType == "run_at" {
+		a.ScheduleRule = ""
+	}
+	if !hasScheduleRule && a.TriggerType == "cron" {
+		// 存量 cron-only 路径的 cron 校验(逐字不变;validateSpec 里已按 skipCron 跳过,
+		// 此处是 normalizeSpec 层的 cron-only 权威补校——run_at 无 cron 不走这里)。
+		if err := validateCronExpr(a.CronExpr); err != nil {
+			return err
+		}
 	}
 	if a.TriggerType == "run_at" {
 		if requireFutureRunAt && !at.After(time.Now()) {
@@ -152,6 +183,7 @@ func normalizeSpec(a *model.Automation, requireFutureRunAt bool) error {
 		}
 		a.RunAt = at
 		a.CronExpr = ""
+		a.ScheduleRule = "" // run_at 一次性:scheduleRule 只适用周期 cron
 	} else {
 		a.RunAt = nil
 	}

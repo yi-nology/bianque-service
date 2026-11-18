@@ -209,6 +209,19 @@ func (s *AutomationSvc) Create(ctx context.Context, a *model.Automation, v ident
 	a.Enabled = true
 	a.Status = "active"
 	a.CreatedBy = v.Identity
+	// scheduleRule 权威(批608):首拍锚点=规则下一拍(锚点/日历语义),覆盖 scheduleNext
+	// 的 cron 计算——cron 只是兼容展示,调度只认 scheduleRule。
+	if a.ScheduleRule != "" {
+		rule, err := ParseScheduleRule(a.ScheduleRule)
+		if err != nil {
+			return nil, err // normalizeSpec 已校验,此处兜底
+		}
+		next, err := rule.NextAfter(time.Now())
+		if err != nil {
+			return nil, ekiterrors.NewBadRequestError("schedule_rule 无未来触发点: " + err.Error())
+		}
+		a.NextRunAt = &next
+	}
 	if err := repo.CreateAutomation(ctx, s.db, a); err != nil {
 		return nil, err
 	}
@@ -331,8 +344,14 @@ func (s *AutomationSvc) Update(ctx context.Context, id string, in *model.Automat
 	return a, nil
 }
 
-// SetEnabled 启停：只改开关，已挂任务到点自愈丢弃（不续约），恢复启用由 ArmAll/扫描兜底重挂。
-// 批次一百零六：非 admin 仅本队规则。
+// SetEnabled 启停——批608 起映射生命周期四态（status 单源，enabled 是兼容读面）：
+//   - enabled=false → pause（active→paused，清 next_run_at 不再预约下一拍；已挂任务到点自愈丢弃）
+//   - enabled=true  → resume/restart：paused→active 重锚 now；failed→active 清 last_error 重锚；
+//     completed（一次性已触发/已达上限）→ 409 明确错误「请复制重建」（不静默复活重触发）；
+//     已 active → 幂等（重挂预约）。
+//
+// 状态写一律经 repo 原语（write-owner 门禁：bq_automation.status 写者单源），每条迁移
+// 带 CAS 谓词防复活（ZCode markDispatched 同款纪律）。批次一百零六：非 admin 仅本队规则。
 func (s *AutomationSvc) SetEnabled(ctx context.Context, id string, enabled bool, v identity.Viewer) (*model.Automation, error) {
 	a, err := repo.GetAutomation(ctx, s.db, id)
 	if err != nil {
@@ -341,24 +360,52 @@ func (s *AutomationSvc) SetEnabled(ctx context.Context, id string, enabled bool,
 	if !identity.EntryTeamWriteAllowed(v, a.TeamID, identity.MineTeamsOf(ctx, s.teams, v)) {
 		return nil, ekiterrors.NewForbiddenError("仅管理员或本队成员可启停该规则")
 	}
-	ok, err := repo.SetAutomationEnabled(ctx, s.db, id, enabled)
-	if err != nil {
-		return nil, err
-	}
-	if !ok {
-		return nil, ekiterrors.NewNotFoundError(fmt.Sprintf("自动化不存在: %s", id))
+	if enabled {
+		if a.Status == model.AutomationStatusCompleted {
+			return nil, ekiterrors.NewConflictError("该任务已完结（一次性已触发/已达上限），请复制重建后再启用")
+		}
+		if a.Status == model.AutomationStatusActive {
+			// 已 active：幂等重挂预约（现有 armTask 幂等,同锚点重复预约无副作用）。
+			if err := s.scheduleNext(ctx, a, time.Now(), false); err != nil {
+				return a, fmt.Errorf("重挂预约失败，请稍后重试: %w", err)
+			}
+		} else {
+			// paused/failed → active（CAS 带 from 谓词）。
+			from := a.Status
+			ok, err := repo.TransitionAutomationStatus(ctx, s.db, id, from, model.AutomationStatusActive, false)
+			if err != nil {
+				return nil, err
+			}
+			if !ok {
+				return nil, ekiterrors.NewConflictError(fmt.Sprintf("规则状态已变更（现为非 %s），请刷新后重试", from))
+			}
+			if from == model.AutomationStatusFailed {
+				// restart 清失败留痕。
+				_ = repo.ClearAutomationLastError(ctx, s.db, id)
+			}
+		}
+	} else {
+		if a.Status != model.AutomationStatusActive {
+			// 非 active 无需 pause（completed 本就完结；paused/failed 已停）。
+			return a, nil
+		}
+		if ok, err := repo.TransitionAutomationStatus(ctx, s.db, id, model.AutomationStatusActive, model.AutomationStatusPaused, true); err != nil {
+			return nil, err
+		} else if !ok {
+			return nil, ekiterrors.NewConflictError("规则状态已变更，请刷新后重试")
+		}
 	}
 	a, err = repo.GetAutomation(ctx, s.db, id)
 	if err != nil {
 		return nil, err
 	}
-	if enabled && a.Status == "active" {
+	// resume/restart 后重锚（pause 路径锚点已清,active 幂等路径锚点已有效）。
+	if enabled && a.Status == model.AutomationStatusActive && a.NextRunAt == nil {
 		if err := s.scheduleNext(ctx, a, time.Now(), false); err != nil {
-			// 开关已落库但预约失败：如实报错（UI 提示重试）——NULL 锚点规则扫描兜底
-			// 接不到，静默成功会让用户误以为已排期（重启 ArmAll 可自愈）。
 			s.errorf("自动化启用预约失败: id=%s err=%v", id, err)
 			return a, fmt.Errorf("已启用但排期预约失败，请稍后重试: %w", err)
 		}
+		a, _ = repo.GetAutomation(ctx, s.db, id)
 	}
 	s.emitAudit(ctx, eventbus.EventAutomationToggled, a, map[string]any{"operator": v.Identity, "enabled": enabled})
 	return a, nil

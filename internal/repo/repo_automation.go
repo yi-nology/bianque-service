@@ -323,3 +323,10 @@ func SetRunOutcomeBySession(ctx context.Context, db *gorm.DB, sessionID, outcome
 	}
 	return res.RowsAffected, nil
 }
+
+// ClearAutomationLastError restart 清失败留痕（failed→active 由 TransitionAutomationStatus
+// 负责状态/开关；last_error 单列清,避免 restart 后仍显示旧失败原因）。
+func ClearAutomationLastError(ctx context.Context, db *gorm.DB, id string) error {
+	return db.WithContext(ctx).Model(&model.Automation{}).Where("id = ?", id).
+		Update("last_error", "").Error
+}

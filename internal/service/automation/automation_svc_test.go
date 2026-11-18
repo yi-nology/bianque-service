@@ -829,3 +829,109 @@ func TestAutomationRunsGlobalTeamScope(t *testing.T) {
 		t.Fatalf("非空 id 应保持单规则语义: %+v", single)
 	}
 }
+
+// ─── 批608 T3:scheduleRule 接入 CRUD/调度桥 + 四态生命周期语义 ───
+// 判据:scheduleRule 权威(每61分钟 cron 表达不了的形态可建且首拍=锚点+interval);
+// SetEnabled 映射 pause/resume/restart(status 单源);存量 cron-only 规则逐字兼容。
+
+// TestCreateWithScheduleRule 每 61 分钟:scheduleRule 权威,CronExpr 退化为兼容展示,
+// 首拍锚点+61min(锚点语义——不按墙钟 cron 刻度)。
+func TestCreateWithScheduleRule(t *testing.T) {
+	f := NewAutoFixture(t)
+	anchor := time.Now().Unix()
+	a := autoSpec()
+	a.TriggerType = "cron"
+	a.CronExpr = "" // scheduleRule 权威下 cron_expr 由 CompatCron 生成
+	a.ScheduleRule = fmt.Sprintf(`{"unit":"minute","interval":61,"anchor_at":%d}`, anchor)
+	got := f.create(t, a)
+	// Create 返回的是请求载体(scheduleNext 落库不回填返回体);锚点断言读库(fireDue 同款基线)。
+	fresh, err := repo.GetAutomation(context.Background(), f.db, got.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fresh.ScheduleRule == "" {
+		t.Fatal("schedule_rule 应落库")
+	}
+	if fresh.CronExpr != "" {
+		t.Fatalf("minute 单位的兼容 cron 不可表达,应为空,得到 %q", fresh.CronExpr)
+	}
+	if fresh.NextRunAt == nil {
+		t.Fatal("首拍锚点应已计算")
+	}
+	want := time.Unix(anchor, 0).Add(61 * time.Minute)
+	if !fresh.NextRunAt.Equal(want) {
+		t.Fatalf("首拍 = %v,期望 锚点+61min = %v", fresh.NextRunAt, want)
+	}
+}
+
+// TestSetEnabledLifecycle 四态语义:pause(清锚点+停约)/resume(重锚)/completed 拒 resume。
+func TestSetEnabledLifecycle(t *testing.T) {
+	f := NewAutoFixture(t)
+	a := f.create(t, autoSpec())
+
+	// pause:active→paused,enabled=false,锚点清空。
+	paused, err := f.svc.SetEnabled(context.Background(), a.ID, false, adminViewerOf())
+	if err != nil {
+		t.Fatalf("pause: %v", err)
+	}
+	if paused.Status != model.AutomationStatusPaused || paused.Enabled || paused.NextRunAt != nil {
+		t.Fatalf("paused 应 status=paused enabled=false next=nil: %+v", paused)
+	}
+
+	// resume:paused→active,enabled=true,重锚(now 起算下一拍)。
+	resumed, err := f.svc.SetEnabled(context.Background(), a.ID, true, adminViewerOf())
+	if err != nil {
+		t.Fatalf("resume: %v", err)
+	}
+	if resumed.Status != model.AutomationStatusActive || !resumed.Enabled {
+		t.Fatalf("resumed 应 status=active enabled=true: %+v", resumed)
+	}
+	if resumed.NextRunAt == nil || !resumed.NextRunAt.After(time.Now().Add(-time.Minute)) {
+		t.Fatalf("resume 应重锚到未来: next=%v", resumed.NextRunAt)
+	}
+
+	// 完结(改 max_runs=1 后触发一次)后 resume → 409 明确错误。
+	done := f.create(t, autoSpec())
+	_, err = f.svc.Update(context.Background(), done.ID, &model.Automation{MaxRuns: 1}, adminViewerOf())
+	if err != nil {
+		t.Fatalf("update max_runs: %v", err)
+	}
+	if err := f.fireDue(t, done); err != nil {
+		t.Fatalf("fire: %v", err)
+	}
+	fresh, _ := repo.GetAutomation(context.Background(), f.db, done.ID)
+	if fresh.Status != model.AutomationStatusCompleted {
+		t.Fatalf("max_runs=1 触发后应 completed: %s", fresh.Status)
+	}
+	_, err = f.svc.SetEnabled(context.Background(), done.ID, true, adminViewerOf())
+	if err == nil {
+		t.Fatal("completed 规则 resume 应 409")
+	}
+}
+
+// TestLegacyCronOnlyUnchanged 存量兼容:无 schedule_rule 的 cron-only 规则,行为与批608 前
+// 逐字一致(cron 权威调度、首拍=cron 下一拍、pause/resume 语义等价)。
+func TestLegacyCronOnlyUnchanged(t *testing.T) {
+	f := NewAutoFixture(t)
+	a := f.create(t, autoSpec()) // autoSpec 无 ScheduleRule
+	// Create 返回请求载体:首拍读库断言(fireDue 同款基线)。
+	fresh, err := repo.GetAutomation(context.Background(), f.db, a.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fresh.ScheduleRule != "" {
+		t.Fatal("存量规则不应带 schedule_rule")
+	}
+	if fresh.NextRunAt == nil {
+		t.Fatal("cron-only 规则首拍应已计算(cron 权威)")
+	}
+	// 首拍=「0 9 * * *」的下一次 09:00(本地墙钟)。
+	if fresh.NextRunAt.Hour() != 9 || fresh.NextRunAt.Minute() != 0 {
+		t.Fatalf("cron-only 首拍应是 09:00: %v", fresh.NextRunAt)
+	}
+	// pause/resume 语义等价(enabled 端点仍工作,状态落 paused/active)。
+	paused, err := f.svc.SetEnabled(context.Background(), a.ID, false, adminViewerOf())
+	if err != nil || paused.Status != model.AutomationStatusPaused {
+		t.Fatalf("存量规则 pause: status=%v err=%v", paused.Status, err)
+	}
+}

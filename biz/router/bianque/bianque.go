@@ -116,14 +116,9 @@ func Register(r *server.Hertz) {
 			_v1.GET("/overview", append(_getoverviewMw(), bianque.GetOverview)...)
 			_overview := _v1.Group("/overview", _overviewMw()...)
 			_overview.GET("/usage-report", append(_getusagereportMw(), bianque.GetUsageReport)...)
-			// ⚠️ **手写路由**（批次四百二十一）：本路由**刻意不在 IDL 声明**——真实实现
-			// 是手写的 SSE 流（biz/handler/bianque/overview_extra.go 的 GetOverviewActivity），
-			// IDL 只能给出 common.EmptyResp 占位 ⇒ hz update 会生成同名空壳 ⇒ 函数重名冲突
-			// ⇒ 整个 biz 包编译不过。⇒ 改由 biz/router/bianque/middleware.go 的
-			// _getoverviewactivityMw 提供装饰链，**路由行在此手写**。
-			// ⚠️ **`hz update` 会把本行删掉**（生成器只认 IDL 声明）⇒ 每次跑 make idl-gen
-			// 必须手工补回本行；漏补时 biz/handler/bianque/contract_test.go 的
-			// TestHandWrittenRoutesRegistered 会精准变红。
+			// GetOverviewActivity 手写 SSE 路由（批次四百二十一登记例外）：刻意不在 IDL 声明
+			// （帧是逐条活动记录非总览视图），hz update 不会生成——须在此显式挂回，否则
+			// 契约门禁 TestHandWrittenRoutesRegistered 红（批421 实弹：hz 删手写路由行）。
 			_overview.GET("/activity", append(_getoverviewactivityMw(), bianque.GetOverviewActivity)...)
 			_v1.POST("/packs", append(_createpackMw(), bianque.CreatePack)...)
 			_v1.GET("/plugins", append(_listpluginsMw(), bianque.ListPlugins)...)

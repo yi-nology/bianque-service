@@ -14,7 +14,7 @@ type AutomationSpecReq struct {
 	Title string `thrift:"title,1" form:"title" json:"title" query:"title"`
 	// cron | run_at
 	TriggerType string `thrift:"trigger_type,2" form:"trigger_type" json:"trigger_type" query:"trigger_type"`
-	// 5 字段（分 时 日 月 周）或 @daily/@every 等简语
+	// 5 字段（分 时 日 月 周）或 @daily/@every 等简语；schedule_rule 非空时退化为兼容展示（调度不认它）
 	CronExpr string `thrift:"cron_expr,3" form:"cron_expr" json:"cron_expr" query:"cron_expr"`
 	// RFC3339；trigger_type=run_at 必填
 	RunAt string `thrift:"run_at,4" form:"run_at" json:"run_at" query:"run_at"`
@@ -36,6 +36,8 @@ type AutomationSpecReq struct {
 	Cluster string `thrift:"cluster,12" form:"cluster" json:"cluster" query:"cluster"`
 	// 团队作用域（批次一百零六；空=全局仅 admin，非空=成员可管本队、产出落团）
 	TeamID string `thrift:"team_id,13" form:"team_id" json:"team_id" query:"team_id"`
+	// 权威调度规则（批608，对标 ZCode）；非空即权威（cron 兼容展示），空=存量 cron-only 规则
+	ScheduleRule *ScheduleRule `thrift:"schedule_rule,14,optional" form:"schedule_rule" json:"schedule_rule,omitempty" query:"schedule_rule"`
 }
 
 func NewAutomationSpecReq() *AutomationSpecReq {
@@ -102,6 +104,15 @@ func (p *AutomationSpecReq) GetTeamID() (v string) {
 	return p.TeamID
 }
 
+var AutomationSpecReq_ScheduleRule_DEFAULT *ScheduleRule
+
+func (p *AutomationSpecReq) GetScheduleRule() (v *ScheduleRule) {
+	if !p.IsSetScheduleRule() {
+		return AutomationSpecReq_ScheduleRule_DEFAULT
+	}
+	return p.ScheduleRule
+}
+
 var fieldIDToName_AutomationSpecReq = map[int16]string{
 	1:  "title",
 	2:  "trigger_type",
@@ -116,10 +127,15 @@ var fieldIDToName_AutomationSpecReq = map[int16]string{
 	11: "policy_mode",
 	12: "cluster",
 	13: "team_id",
+	14: "schedule_rule",
 }
 
 func (p *AutomationSpecReq) IsSetPolicyMode() bool {
 	return p.PolicyMode != nil
+}
+
+func (p *AutomationSpecReq) IsSetScheduleRule() bool {
+	return p.ScheduleRule != nil
 }
 
 func (p *AutomationSpecReq) Read(iprot thrift.TProtocol) (err error) {
@@ -240,6 +256,14 @@ func (p *AutomationSpecReq) Read(iprot thrift.TProtocol) (err error) {
 		case 13:
 			if fieldTypeId == thrift.STRING {
 				if err = p.ReadField13(iprot); err != nil {
+					goto ReadFieldError
+				}
+			} else if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		case 14:
+			if fieldTypeId == thrift.STRUCT {
+				if err = p.ReadField14(iprot); err != nil {
 					goto ReadFieldError
 				}
 			} else if err = iprot.Skip(fieldTypeId); err != nil {
@@ -417,6 +441,14 @@ func (p *AutomationSpecReq) ReadField13(iprot thrift.TProtocol) error {
 	p.TeamID = _field
 	return nil
 }
+func (p *AutomationSpecReq) ReadField14(iprot thrift.TProtocol) error {
+	_field := NewScheduleRule()
+	if err := _field.Read(iprot); err != nil {
+		return err
+	}
+	p.ScheduleRule = _field
+	return nil
+}
 
 func (p *AutomationSpecReq) Write(oprot thrift.TProtocol) (err error) {
 	var fieldId int16
@@ -474,6 +506,10 @@ func (p *AutomationSpecReq) Write(oprot thrift.TProtocol) (err error) {
 		}
 		if err = p.writeField13(oprot); err != nil {
 			fieldId = 13
+			goto WriteFieldError
+		}
+		if err = p.writeField14(oprot); err != nil {
+			fieldId = 14
 			goto WriteFieldError
 		}
 	}
@@ -717,11 +753,611 @@ WriteFieldEndError:
 	return thrift.PrependError(fmt.Sprintf("%T write field 13 end error: ", p), err)
 }
 
+func (p *AutomationSpecReq) writeField14(oprot thrift.TProtocol) (err error) {
+	if p.IsSetScheduleRule() {
+		if err = oprot.WriteFieldBegin("schedule_rule", thrift.STRUCT, 14); err != nil {
+			goto WriteFieldBeginError
+		}
+		if err := p.ScheduleRule.Write(oprot); err != nil {
+			return err
+		}
+		if err = oprot.WriteFieldEnd(); err != nil {
+			goto WriteFieldEndError
+		}
+	}
+	return nil
+WriteFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 14 begin error: ", p), err)
+WriteFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 14 end error: ", p), err)
+}
+
 func (p *AutomationSpecReq) String() string {
 	if p == nil {
 		return "<nil>"
 	}
 	return fmt.Sprintf("AutomationSpecReq(%+v)", *p)
+
+}
+
+// ScheduleRule 权威调度事实（批608，对标 ZCode Automations）：五段 cron 表达不了的形态
+// （每 61 分钟/每 29 个月/每 2 天）由本类型承载。unit ∈ minute|hourly|daily|weekly|monthly|yearly；
+// interval 1..200（monthly 上限 1200）；minute/hourly 按 anchor_at 锚点步进（从创建/修改时刻
+// 起算，不按墙钟 cron 刻度）；非法规则整体拒绝，不无解静默。
+type ScheduleRule struct {
+	// minute|hourly|daily|weekly|monthly|yearly
+	Unit string `thrift:"unit,1" form:"unit" json:"unit" query:"unit"`
+	// 步进；1..200（monthly 1..1200）
+	Interval int64 `thrift:"interval,2" form:"interval" json:"interval" query:"interval"`
+	// 0..23（日/周/月/年单位）
+	Hour int64 `thrift:"hour,3" form:"hour" json:"hour" query:"hour"`
+	// 0..59（日/周/月/年单位）
+	Minute int64 `thrift:"minute,4" form:"minute" json:"minute" query:"minute"`
+	// Unix 秒锚点；minute/hourly 必填，interval>1 各单位必填
+	AnchorAt int64 `thrift:"anchor_at,5" form:"anchor_at" json:"anchor_at" query:"anchor_at"`
+	// 0=周日..6=周六（weekly）
+	Weekdays []int64 `thrift:"weekdays,6,default,list<i64>" form:"weekdays" json:"weekdays" query:"weekdays"`
+	// 1..31（monthly/yearly）
+	MonthDays []int64 `thrift:"month_days,7,default,list<i64>" form:"month_days" json:"month_days" query:"month_days"`
+	// 1..12（yearly）
+	Months []int64 `thrift:"months,8,default,list<i64>" form:"months" json:"months" query:"months"`
+	// 空|date（v1 只支持 date）
+	MonthlyMode string `thrift:"monthly_mode,9" form:"monthly_mode" json:"monthly_mode" query:"monthly_mode"`
+}
+
+func NewScheduleRule() *ScheduleRule {
+	return &ScheduleRule{}
+}
+
+func (p *ScheduleRule) InitDefault() {
+}
+
+func (p *ScheduleRule) GetUnit() (v string) {
+	return p.Unit
+}
+
+func (p *ScheduleRule) GetInterval() (v int64) {
+	return p.Interval
+}
+
+func (p *ScheduleRule) GetHour() (v int64) {
+	return p.Hour
+}
+
+func (p *ScheduleRule) GetMinute() (v int64) {
+	return p.Minute
+}
+
+func (p *ScheduleRule) GetAnchorAt() (v int64) {
+	return p.AnchorAt
+}
+
+func (p *ScheduleRule) GetWeekdays() (v []int64) {
+	return p.Weekdays
+}
+
+func (p *ScheduleRule) GetMonthDays() (v []int64) {
+	return p.MonthDays
+}
+
+func (p *ScheduleRule) GetMonths() (v []int64) {
+	return p.Months
+}
+
+func (p *ScheduleRule) GetMonthlyMode() (v string) {
+	return p.MonthlyMode
+}
+
+var fieldIDToName_ScheduleRule = map[int16]string{
+	1: "unit",
+	2: "interval",
+	3: "hour",
+	4: "minute",
+	5: "anchor_at",
+	6: "weekdays",
+	7: "month_days",
+	8: "months",
+	9: "monthly_mode",
+}
+
+func (p *ScheduleRule) Read(iprot thrift.TProtocol) (err error) {
+
+	var fieldTypeId thrift.TType
+	var fieldId int16
+
+	if _, err = iprot.ReadStructBegin(); err != nil {
+		goto ReadStructBeginError
+	}
+
+	for {
+		_, fieldTypeId, fieldId, err = iprot.ReadFieldBegin()
+		if err != nil {
+			goto ReadFieldBeginError
+		}
+		if fieldTypeId == thrift.STOP {
+			break
+		}
+
+		switch fieldId {
+		case 1:
+			if fieldTypeId == thrift.STRING {
+				if err = p.ReadField1(iprot); err != nil {
+					goto ReadFieldError
+				}
+			} else if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		case 2:
+			if fieldTypeId == thrift.I64 {
+				if err = p.ReadField2(iprot); err != nil {
+					goto ReadFieldError
+				}
+			} else if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		case 3:
+			if fieldTypeId == thrift.I64 {
+				if err = p.ReadField3(iprot); err != nil {
+					goto ReadFieldError
+				}
+			} else if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		case 4:
+			if fieldTypeId == thrift.I64 {
+				if err = p.ReadField4(iprot); err != nil {
+					goto ReadFieldError
+				}
+			} else if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		case 5:
+			if fieldTypeId == thrift.I64 {
+				if err = p.ReadField5(iprot); err != nil {
+					goto ReadFieldError
+				}
+			} else if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		case 6:
+			if fieldTypeId == thrift.LIST {
+				if err = p.ReadField6(iprot); err != nil {
+					goto ReadFieldError
+				}
+			} else if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		case 7:
+			if fieldTypeId == thrift.LIST {
+				if err = p.ReadField7(iprot); err != nil {
+					goto ReadFieldError
+				}
+			} else if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		case 8:
+			if fieldTypeId == thrift.LIST {
+				if err = p.ReadField8(iprot); err != nil {
+					goto ReadFieldError
+				}
+			} else if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		case 9:
+			if fieldTypeId == thrift.STRING {
+				if err = p.ReadField9(iprot); err != nil {
+					goto ReadFieldError
+				}
+			} else if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		default:
+			if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		}
+		if err = iprot.ReadFieldEnd(); err != nil {
+			goto ReadFieldEndError
+		}
+	}
+	if err = iprot.ReadStructEnd(); err != nil {
+		goto ReadStructEndError
+	}
+
+	return nil
+ReadStructBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T read struct begin error: ", p), err)
+ReadFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T read field %d begin error: ", p, fieldId), err)
+ReadFieldError:
+	return thrift.PrependError(fmt.Sprintf("%T read field %d '%s' error: ", p, fieldId, fieldIDToName_ScheduleRule[fieldId]), err)
+SkipFieldError:
+	return thrift.PrependError(fmt.Sprintf("%T field %d skip type %d error: ", p, fieldId, fieldTypeId), err)
+
+ReadFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T read field end error", p), err)
+ReadStructEndError:
+	return thrift.PrependError(fmt.Sprintf("%T read struct end error: ", p), err)
+}
+
+func (p *ScheduleRule) ReadField1(iprot thrift.TProtocol) error {
+
+	var _field string
+	if v, err := iprot.ReadString(); err != nil {
+		return err
+	} else {
+		_field = v
+	}
+	p.Unit = _field
+	return nil
+}
+func (p *ScheduleRule) ReadField2(iprot thrift.TProtocol) error {
+
+	var _field int64
+	if v, err := iprot.ReadI64(); err != nil {
+		return err
+	} else {
+		_field = v
+	}
+	p.Interval = _field
+	return nil
+}
+func (p *ScheduleRule) ReadField3(iprot thrift.TProtocol) error {
+
+	var _field int64
+	if v, err := iprot.ReadI64(); err != nil {
+		return err
+	} else {
+		_field = v
+	}
+	p.Hour = _field
+	return nil
+}
+func (p *ScheduleRule) ReadField4(iprot thrift.TProtocol) error {
+
+	var _field int64
+	if v, err := iprot.ReadI64(); err != nil {
+		return err
+	} else {
+		_field = v
+	}
+	p.Minute = _field
+	return nil
+}
+func (p *ScheduleRule) ReadField5(iprot thrift.TProtocol) error {
+
+	var _field int64
+	if v, err := iprot.ReadI64(); err != nil {
+		return err
+	} else {
+		_field = v
+	}
+	p.AnchorAt = _field
+	return nil
+}
+func (p *ScheduleRule) ReadField6(iprot thrift.TProtocol) error {
+	_, size, err := iprot.ReadListBegin()
+	if err != nil {
+		return err
+	}
+	_field := make([]int64, 0, size)
+	for i := 0; i < size; i++ {
+
+		var _elem int64
+		if v, err := iprot.ReadI64(); err != nil {
+			return err
+		} else {
+			_elem = v
+		}
+
+		_field = append(_field, _elem)
+	}
+	if err := iprot.ReadListEnd(); err != nil {
+		return err
+	}
+	p.Weekdays = _field
+	return nil
+}
+func (p *ScheduleRule) ReadField7(iprot thrift.TProtocol) error {
+	_, size, err := iprot.ReadListBegin()
+	if err != nil {
+		return err
+	}
+	_field := make([]int64, 0, size)
+	for i := 0; i < size; i++ {
+
+		var _elem int64
+		if v, err := iprot.ReadI64(); err != nil {
+			return err
+		} else {
+			_elem = v
+		}
+
+		_field = append(_field, _elem)
+	}
+	if err := iprot.ReadListEnd(); err != nil {
+		return err
+	}
+	p.MonthDays = _field
+	return nil
+}
+func (p *ScheduleRule) ReadField8(iprot thrift.TProtocol) error {
+	_, size, err := iprot.ReadListBegin()
+	if err != nil {
+		return err
+	}
+	_field := make([]int64, 0, size)
+	for i := 0; i < size; i++ {
+
+		var _elem int64
+		if v, err := iprot.ReadI64(); err != nil {
+			return err
+		} else {
+			_elem = v
+		}
+
+		_field = append(_field, _elem)
+	}
+	if err := iprot.ReadListEnd(); err != nil {
+		return err
+	}
+	p.Months = _field
+	return nil
+}
+func (p *ScheduleRule) ReadField9(iprot thrift.TProtocol) error {
+
+	var _field string
+	if v, err := iprot.ReadString(); err != nil {
+		return err
+	} else {
+		_field = v
+	}
+	p.MonthlyMode = _field
+	return nil
+}
+
+func (p *ScheduleRule) Write(oprot thrift.TProtocol) (err error) {
+	var fieldId int16
+	if err = oprot.WriteStructBegin("ScheduleRule"); err != nil {
+		goto WriteStructBeginError
+	}
+	if p != nil {
+		if err = p.writeField1(oprot); err != nil {
+			fieldId = 1
+			goto WriteFieldError
+		}
+		if err = p.writeField2(oprot); err != nil {
+			fieldId = 2
+			goto WriteFieldError
+		}
+		if err = p.writeField3(oprot); err != nil {
+			fieldId = 3
+			goto WriteFieldError
+		}
+		if err = p.writeField4(oprot); err != nil {
+			fieldId = 4
+			goto WriteFieldError
+		}
+		if err = p.writeField5(oprot); err != nil {
+			fieldId = 5
+			goto WriteFieldError
+		}
+		if err = p.writeField6(oprot); err != nil {
+			fieldId = 6
+			goto WriteFieldError
+		}
+		if err = p.writeField7(oprot); err != nil {
+			fieldId = 7
+			goto WriteFieldError
+		}
+		if err = p.writeField8(oprot); err != nil {
+			fieldId = 8
+			goto WriteFieldError
+		}
+		if err = p.writeField9(oprot); err != nil {
+			fieldId = 9
+			goto WriteFieldError
+		}
+	}
+	if err = oprot.WriteFieldStop(); err != nil {
+		goto WriteFieldStopError
+	}
+	if err = oprot.WriteStructEnd(); err != nil {
+		goto WriteStructEndError
+	}
+	return nil
+WriteStructBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write struct begin error: ", p), err)
+WriteFieldError:
+	return thrift.PrependError(fmt.Sprintf("%T write field %d error: ", p, fieldId), err)
+WriteFieldStopError:
+	return thrift.PrependError(fmt.Sprintf("%T write field stop error: ", p), err)
+WriteStructEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write struct end error: ", p), err)
+}
+
+func (p *ScheduleRule) writeField1(oprot thrift.TProtocol) (err error) {
+	if err = oprot.WriteFieldBegin("unit", thrift.STRING, 1); err != nil {
+		goto WriteFieldBeginError
+	}
+	if err := oprot.WriteString(p.Unit); err != nil {
+		return err
+	}
+	if err = oprot.WriteFieldEnd(); err != nil {
+		goto WriteFieldEndError
+	}
+	return nil
+WriteFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 1 begin error: ", p), err)
+WriteFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 1 end error: ", p), err)
+}
+
+func (p *ScheduleRule) writeField2(oprot thrift.TProtocol) (err error) {
+	if err = oprot.WriteFieldBegin("interval", thrift.I64, 2); err != nil {
+		goto WriteFieldBeginError
+	}
+	if err := oprot.WriteI64(p.Interval); err != nil {
+		return err
+	}
+	if err = oprot.WriteFieldEnd(); err != nil {
+		goto WriteFieldEndError
+	}
+	return nil
+WriteFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 2 begin error: ", p), err)
+WriteFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 2 end error: ", p), err)
+}
+
+func (p *ScheduleRule) writeField3(oprot thrift.TProtocol) (err error) {
+	if err = oprot.WriteFieldBegin("hour", thrift.I64, 3); err != nil {
+		goto WriteFieldBeginError
+	}
+	if err := oprot.WriteI64(p.Hour); err != nil {
+		return err
+	}
+	if err = oprot.WriteFieldEnd(); err != nil {
+		goto WriteFieldEndError
+	}
+	return nil
+WriteFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 3 begin error: ", p), err)
+WriteFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 3 end error: ", p), err)
+}
+
+func (p *ScheduleRule) writeField4(oprot thrift.TProtocol) (err error) {
+	if err = oprot.WriteFieldBegin("minute", thrift.I64, 4); err != nil {
+		goto WriteFieldBeginError
+	}
+	if err := oprot.WriteI64(p.Minute); err != nil {
+		return err
+	}
+	if err = oprot.WriteFieldEnd(); err != nil {
+		goto WriteFieldEndError
+	}
+	return nil
+WriteFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 4 begin error: ", p), err)
+WriteFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 4 end error: ", p), err)
+}
+
+func (p *ScheduleRule) writeField5(oprot thrift.TProtocol) (err error) {
+	if err = oprot.WriteFieldBegin("anchor_at", thrift.I64, 5); err != nil {
+		goto WriteFieldBeginError
+	}
+	if err := oprot.WriteI64(p.AnchorAt); err != nil {
+		return err
+	}
+	if err = oprot.WriteFieldEnd(); err != nil {
+		goto WriteFieldEndError
+	}
+	return nil
+WriteFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 5 begin error: ", p), err)
+WriteFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 5 end error: ", p), err)
+}
+
+func (p *ScheduleRule) writeField6(oprot thrift.TProtocol) (err error) {
+	if err = oprot.WriteFieldBegin("weekdays", thrift.LIST, 6); err != nil {
+		goto WriteFieldBeginError
+	}
+	if err := oprot.WriteListBegin(thrift.I64, len(p.Weekdays)); err != nil {
+		return err
+	}
+	for _, v := range p.Weekdays {
+		if err := oprot.WriteI64(v); err != nil {
+			return err
+		}
+	}
+	if err := oprot.WriteListEnd(); err != nil {
+		return err
+	}
+	if err = oprot.WriteFieldEnd(); err != nil {
+		goto WriteFieldEndError
+	}
+	return nil
+WriteFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 6 begin error: ", p), err)
+WriteFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 6 end error: ", p), err)
+}
+
+func (p *ScheduleRule) writeField7(oprot thrift.TProtocol) (err error) {
+	if err = oprot.WriteFieldBegin("month_days", thrift.LIST, 7); err != nil {
+		goto WriteFieldBeginError
+	}
+	if err := oprot.WriteListBegin(thrift.I64, len(p.MonthDays)); err != nil {
+		return err
+	}
+	for _, v := range p.MonthDays {
+		if err := oprot.WriteI64(v); err != nil {
+			return err
+		}
+	}
+	if err := oprot.WriteListEnd(); err != nil {
+		return err
+	}
+	if err = oprot.WriteFieldEnd(); err != nil {
+		goto WriteFieldEndError
+	}
+	return nil
+WriteFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 7 begin error: ", p), err)
+WriteFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 7 end error: ", p), err)
+}
+
+func (p *ScheduleRule) writeField8(oprot thrift.TProtocol) (err error) {
+	if err = oprot.WriteFieldBegin("months", thrift.LIST, 8); err != nil {
+		goto WriteFieldBeginError
+	}
+	if err := oprot.WriteListBegin(thrift.I64, len(p.Months)); err != nil {
+		return err
+	}
+	for _, v := range p.Months {
+		if err := oprot.WriteI64(v); err != nil {
+			return err
+		}
+	}
+	if err := oprot.WriteListEnd(); err != nil {
+		return err
+	}
+	if err = oprot.WriteFieldEnd(); err != nil {
+		goto WriteFieldEndError
+	}
+	return nil
+WriteFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 8 begin error: ", p), err)
+WriteFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 8 end error: ", p), err)
+}
+
+func (p *ScheduleRule) writeField9(oprot thrift.TProtocol) (err error) {
+	if err = oprot.WriteFieldBegin("monthly_mode", thrift.STRING, 9); err != nil {
+		goto WriteFieldBeginError
+	}
+	if err := oprot.WriteString(p.MonthlyMode); err != nil {
+		return err
+	}
+	if err = oprot.WriteFieldEnd(); err != nil {
+		goto WriteFieldEndError
+	}
+	return nil
+WriteFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 9 begin error: ", p), err)
+WriteFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 9 end error: ", p), err)
+}
+
+func (p *ScheduleRule) String() string {
+	if p == nil {
+		return "<nil>"
+	}
+	return fmt.Sprintf("ScheduleRule(%+v)", *p)
 
 }
 
@@ -744,6 +1380,8 @@ type UpdateAutomationReq struct {
 	Cluster string `thrift:"cluster,13" form:"cluster" json:"cluster" query:"cluster"`
 	// 覆盖团队作用域；空=不改（同 host 只覆盖不清空 MVP）
 	TeamID string `thrift:"team_id,14" form:"team_id" json:"team_id" query:"team_id"`
+	// 覆盖权威调度规则（批608）；携带即重锚（改排期=anchorAt 重置为修改时刻）
+	ScheduleRule *ScheduleRule `thrift:"schedule_rule,15,optional" form:"schedule_rule" json:"schedule_rule,omitempty" query:"schedule_rule"`
 }
 
 func NewUpdateAutomationReq() *UpdateAutomationReq {
@@ -814,6 +1452,15 @@ func (p *UpdateAutomationReq) GetTeamID() (v string) {
 	return p.TeamID
 }
 
+var UpdateAutomationReq_ScheduleRule_DEFAULT *ScheduleRule
+
+func (p *UpdateAutomationReq) GetScheduleRule() (v *ScheduleRule) {
+	if !p.IsSetScheduleRule() {
+		return UpdateAutomationReq_ScheduleRule_DEFAULT
+	}
+	return p.ScheduleRule
+}
+
 var fieldIDToName_UpdateAutomationReq = map[int16]string{
 	1:  "automation_id",
 	2:  "title",
@@ -829,10 +1476,15 @@ var fieldIDToName_UpdateAutomationReq = map[int16]string{
 	12: "policy_mode",
 	13: "cluster",
 	14: "team_id",
+	15: "schedule_rule",
 }
 
 func (p *UpdateAutomationReq) IsSetPolicyMode() bool {
 	return p.PolicyMode != nil
+}
+
+func (p *UpdateAutomationReq) IsSetScheduleRule() bool {
+	return p.ScheduleRule != nil
 }
 
 func (p *UpdateAutomationReq) Read(iprot thrift.TProtocol) (err error) {
@@ -963,6 +1615,14 @@ func (p *UpdateAutomationReq) Read(iprot thrift.TProtocol) (err error) {
 		case 14:
 			if fieldTypeId == thrift.STRING {
 				if err = p.ReadField14(iprot); err != nil {
+					goto ReadFieldError
+				}
+			} else if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		case 15:
+			if fieldTypeId == thrift.STRUCT {
+				if err = p.ReadField15(iprot); err != nil {
 					goto ReadFieldError
 				}
 			} else if err = iprot.Skip(fieldTypeId); err != nil {
@@ -1157,6 +1817,14 @@ func (p *UpdateAutomationReq) ReadField14(iprot thrift.TProtocol) error {
 	p.TeamID = _field
 	return nil
 }
+func (p *UpdateAutomationReq) ReadField15(iprot thrift.TProtocol) error {
+	_field := NewScheduleRule()
+	if err := _field.Read(iprot); err != nil {
+		return err
+	}
+	p.ScheduleRule = _field
+	return nil
+}
 
 func (p *UpdateAutomationReq) Write(oprot thrift.TProtocol) (err error) {
 	var fieldId int16
@@ -1218,6 +1886,10 @@ func (p *UpdateAutomationReq) Write(oprot thrift.TProtocol) (err error) {
 		}
 		if err = p.writeField14(oprot); err != nil {
 			fieldId = 14
+			goto WriteFieldError
+		}
+		if err = p.writeField15(oprot); err != nil {
+			fieldId = 15
 			goto WriteFieldError
 		}
 	}
@@ -1476,6 +2148,25 @@ WriteFieldBeginError:
 	return thrift.PrependError(fmt.Sprintf("%T write field 14 begin error: ", p), err)
 WriteFieldEndError:
 	return thrift.PrependError(fmt.Sprintf("%T write field 14 end error: ", p), err)
+}
+
+func (p *UpdateAutomationReq) writeField15(oprot thrift.TProtocol) (err error) {
+	if p.IsSetScheduleRule() {
+		if err = oprot.WriteFieldBegin("schedule_rule", thrift.STRUCT, 15); err != nil {
+			goto WriteFieldBeginError
+		}
+		if err := p.ScheduleRule.Write(oprot); err != nil {
+			return err
+		}
+		if err = oprot.WriteFieldEnd(); err != nil {
+			goto WriteFieldEndError
+		}
+	}
+	return nil
+WriteFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 15 begin error: ", p), err)
+WriteFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 15 end error: ", p), err)
 }
 
 func (p *UpdateAutomationReq) String() string {
@@ -2928,9 +3619,9 @@ type AutomationView struct {
 	Overlap  string `thrift:"overlap,10" form:"overlap" json:"overlap" query:"overlap"`
 	MaxRuns  int64  `thrift:"max_runs,11" form:"max_runs" json:"max_runs" query:"max_runs"`
 	RunCount int64  `thrift:"run_count,12" form:"run_count" json:"run_count" query:"run_count"`
-	// active | completed
+	// active|paused|completed|failed（批608 四态；paused=人工暂停，failed=人工重启或留痕后可 restart）
 	Status string `thrift:"status,13" form:"status" json:"status" query:"status"`
-	// RFC3339；完结后为空
+	// RFC3339；完结/暂停后为空
 	NextRunAt     string `thrift:"next_run_at,14" form:"next_run_at" json:"next_run_at" query:"next_run_at"`
 	LastRunAt     string `thrift:"last_run_at,15" form:"last_run_at" json:"last_run_at" query:"last_run_at"`
 	LastSessionID string `thrift:"last_session_id,16" form:"last_session_id" json:"last_session_id" query:"last_session_id"`
@@ -2945,6 +3636,10 @@ type AutomationView struct {
 	Cluster string `thrift:"cluster,22" form:"cluster" json:"cluster" query:"cluster"`
 	// 团队作用域（批次一百零六；空=全局）
 	TeamID string `thrift:"team_id,23" form:"team_id" json:"team_id" query:"team_id"`
+	// 权威调度规则（批608）；空=存量 cron-only
+	ScheduleRule *ScheduleRule `thrift:"schedule_rule,24,optional" form:"schedule_rule" json:"schedule_rule,omitempty" query:"schedule_rule"`
+	// 失败终态留痕（批608）
+	LastError string `thrift:"last_error,25" form:"last_error" json:"last_error" query:"last_error"`
 }
 
 func NewAutomationView() *AutomationView {
@@ -3046,6 +3741,19 @@ func (p *AutomationView) GetTeamID() (v string) {
 	return p.TeamID
 }
 
+var AutomationView_ScheduleRule_DEFAULT *ScheduleRule
+
+func (p *AutomationView) GetScheduleRule() (v *ScheduleRule) {
+	if !p.IsSetScheduleRule() {
+		return AutomationView_ScheduleRule_DEFAULT
+	}
+	return p.ScheduleRule
+}
+
+func (p *AutomationView) GetLastError() (v string) {
+	return p.LastError
+}
+
 var fieldIDToName_AutomationView = map[int16]string{
 	1:  "id",
 	2:  "title",
@@ -3070,6 +3778,12 @@ var fieldIDToName_AutomationView = map[int16]string{
 	21: "policy_mode",
 	22: "cluster",
 	23: "team_id",
+	24: "schedule_rule",
+	25: "last_error",
+}
+
+func (p *AutomationView) IsSetScheduleRule() bool {
+	return p.ScheduleRule != nil
 }
 
 func (p *AutomationView) Read(iprot thrift.TProtocol) (err error) {
@@ -3270,6 +3984,22 @@ func (p *AutomationView) Read(iprot thrift.TProtocol) (err error) {
 		case 23:
 			if fieldTypeId == thrift.STRING {
 				if err = p.ReadField23(iprot); err != nil {
+					goto ReadFieldError
+				}
+			} else if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		case 24:
+			if fieldTypeId == thrift.STRUCT {
+				if err = p.ReadField24(iprot); err != nil {
+					goto ReadFieldError
+				}
+			} else if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		case 25:
+			if fieldTypeId == thrift.STRING {
+				if err = p.ReadField25(iprot); err != nil {
 					goto ReadFieldError
 				}
 			} else if err = iprot.Skip(fieldTypeId); err != nil {
@@ -3557,6 +4287,25 @@ func (p *AutomationView) ReadField23(iprot thrift.TProtocol) error {
 	p.TeamID = _field
 	return nil
 }
+func (p *AutomationView) ReadField24(iprot thrift.TProtocol) error {
+	_field := NewScheduleRule()
+	if err := _field.Read(iprot); err != nil {
+		return err
+	}
+	p.ScheduleRule = _field
+	return nil
+}
+func (p *AutomationView) ReadField25(iprot thrift.TProtocol) error {
+
+	var _field string
+	if v, err := iprot.ReadString(); err != nil {
+		return err
+	} else {
+		_field = v
+	}
+	p.LastError = _field
+	return nil
+}
 
 func (p *AutomationView) Write(oprot thrift.TProtocol) (err error) {
 	var fieldId int16
@@ -3654,6 +4403,14 @@ func (p *AutomationView) Write(oprot thrift.TProtocol) (err error) {
 		}
 		if err = p.writeField23(oprot); err != nil {
 			fieldId = 23
+			goto WriteFieldError
+		}
+		if err = p.writeField24(oprot); err != nil {
+			fieldId = 24
+			goto WriteFieldError
+		}
+		if err = p.writeField25(oprot); err != nil {
+			fieldId = 25
 			goto WriteFieldError
 		}
 	}
@@ -4063,6 +4820,42 @@ WriteFieldBeginError:
 	return thrift.PrependError(fmt.Sprintf("%T write field 23 begin error: ", p), err)
 WriteFieldEndError:
 	return thrift.PrependError(fmt.Sprintf("%T write field 23 end error: ", p), err)
+}
+
+func (p *AutomationView) writeField24(oprot thrift.TProtocol) (err error) {
+	if p.IsSetScheduleRule() {
+		if err = oprot.WriteFieldBegin("schedule_rule", thrift.STRUCT, 24); err != nil {
+			goto WriteFieldBeginError
+		}
+		if err := p.ScheduleRule.Write(oprot); err != nil {
+			return err
+		}
+		if err = oprot.WriteFieldEnd(); err != nil {
+			goto WriteFieldEndError
+		}
+	}
+	return nil
+WriteFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 24 begin error: ", p), err)
+WriteFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 24 end error: ", p), err)
+}
+
+func (p *AutomationView) writeField25(oprot thrift.TProtocol) (err error) {
+	if err = oprot.WriteFieldBegin("last_error", thrift.STRING, 25); err != nil {
+		goto WriteFieldBeginError
+	}
+	if err := oprot.WriteString(p.LastError); err != nil {
+		return err
+	}
+	if err = oprot.WriteFieldEnd(); err != nil {
+		goto WriteFieldEndError
+	}
+	return nil
+WriteFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 25 begin error: ", p), err)
+WriteFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 25 end error: ", p), err)
 }
 
 func (p *AutomationView) String() string {
@@ -4577,6 +5370,8 @@ type AutomationRunView struct {
 	SessionID string `thrift:"session_id,6" form:"session_id" json:"session_id" query:"session_id"`
 	Error     string `thrift:"error,7" form:"error" json:"error" query:"error"`
 	CreatedAt string `thrift:"created_at,8" form:"created_at" json:"created_at" query:"created_at"`
+	// 会话终态回写（批608 FR-12）：空=未回写;succeeded|failed|needs_review
+	Outcome string `thrift:"outcome,9" form:"outcome" json:"outcome" query:"outcome"`
 }
 
 func NewAutomationRunView() *AutomationRunView {
@@ -4618,6 +5413,10 @@ func (p *AutomationRunView) GetCreatedAt() (v string) {
 	return p.CreatedAt
 }
 
+func (p *AutomationRunView) GetOutcome() (v string) {
+	return p.Outcome
+}
+
 var fieldIDToName_AutomationRunView = map[int16]string{
 	1: "id",
 	2: "automation_id",
@@ -4627,6 +5426,7 @@ var fieldIDToName_AutomationRunView = map[int16]string{
 	6: "session_id",
 	7: "error",
 	8: "created_at",
+	9: "outcome",
 }
 
 func (p *AutomationRunView) Read(iprot thrift.TProtocol) (err error) {
@@ -4707,6 +5507,14 @@ func (p *AutomationRunView) Read(iprot thrift.TProtocol) (err error) {
 		case 8:
 			if fieldTypeId == thrift.STRING {
 				if err = p.ReadField8(iprot); err != nil {
+					goto ReadFieldError
+				}
+			} else if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		case 9:
+			if fieldTypeId == thrift.STRING {
+				if err = p.ReadField9(iprot); err != nil {
 					goto ReadFieldError
 				}
 			} else if err = iprot.Skip(fieldTypeId); err != nil {
@@ -4829,6 +5637,17 @@ func (p *AutomationRunView) ReadField8(iprot thrift.TProtocol) error {
 	p.CreatedAt = _field
 	return nil
 }
+func (p *AutomationRunView) ReadField9(iprot thrift.TProtocol) error {
+
+	var _field string
+	if v, err := iprot.ReadString(); err != nil {
+		return err
+	} else {
+		_field = v
+	}
+	p.Outcome = _field
+	return nil
+}
 
 func (p *AutomationRunView) Write(oprot thrift.TProtocol) (err error) {
 	var fieldId int16
@@ -4866,6 +5685,10 @@ func (p *AutomationRunView) Write(oprot thrift.TProtocol) (err error) {
 		}
 		if err = p.writeField8(oprot); err != nil {
 			fieldId = 8
+			goto WriteFieldError
+		}
+		if err = p.writeField9(oprot); err != nil {
+			fieldId = 9
 			goto WriteFieldError
 		}
 	}
@@ -5020,6 +5843,23 @@ WriteFieldBeginError:
 	return thrift.PrependError(fmt.Sprintf("%T write field 8 begin error: ", p), err)
 WriteFieldEndError:
 	return thrift.PrependError(fmt.Sprintf("%T write field 8 end error: ", p), err)
+}
+
+func (p *AutomationRunView) writeField9(oprot thrift.TProtocol) (err error) {
+	if err = oprot.WriteFieldBegin("outcome", thrift.STRING, 9); err != nil {
+		goto WriteFieldBeginError
+	}
+	if err := oprot.WriteString(p.Outcome); err != nil {
+		return err
+	}
+	if err = oprot.WriteFieldEnd(); err != nil {
+		goto WriteFieldEndError
+	}
+	return nil
+WriteFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 9 begin error: ", p), err)
+WriteFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 9 end error: ", p), err)
 }
 
 func (p *AutomationRunView) String() string {

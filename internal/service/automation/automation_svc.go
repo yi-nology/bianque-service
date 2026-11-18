@@ -309,19 +309,39 @@ func (s *AutomationSvc) Update(ctx context.Context, id string, in *model.Automat
 	if in.RunAt != nil {
 		a.RunAt = in.RunAt
 	}
+	// scheduleRule 覆盖(批608):ClearScheduleRule=显式改回 cron-only;携带非空=覆盖(改排期=
+	// anchorAt 重置为修改时刻,由 normalizeSpec/重锚面处理);未携带不动(部分提交)。
+	if in.ClearScheduleRule {
+		a.ScheduleRule = ""
+	} else if in.ScheduleRule != "" {
+		a.ScheduleRule = in.ScheduleRule
+	}
+	// triggerChanged 须纳入 scheduleRule 覆盖:改排期即触发面变更(决定锚点重算与完结复活)。
+	if in.ClearScheduleRule || in.ScheduleRule != "" {
+		triggerChanged = true
+	}
 	if err := normalizeSpec(a, false); err != nil {
 		return nil, err
 	}
 	if triggerChanged {
-		// 重算锚点：cron 从 now 起算（任务 ID 幂等，同锚点重复预约无副作用）；run_at 用新时刻。
-		// 旧锚点的在途任务到点被 HandleFire 锚点校验丢弃，不会双链并行。
+		// 重算锚点：scheduleRule 权威用规则下一拍;cron-only 用 cron 从 now 起算;
+		// run_at 用新时刻。旧锚点的在途任务到点被 HandleFire 锚点校验丢弃，不会双链并行。
 		var next time.Time
-		if a.TriggerType == "cron" {
+		switch {
+		case a.TriggerType == "run_at":
+			next = *a.RunAt
+		case a.ScheduleRule != "":
+			rule, rerr := ParseScheduleRule(a.ScheduleRule)
+			if rerr != nil {
+				return nil, rerr
+			}
+			if next, rerr = rule.NextAfter(time.Now()); rerr != nil {
+				return nil, ekiterrors.NewBadRequestError("schedule_rule 无未来触发点: " + rerr.Error())
+			}
+		default:
 			if next, err = nextFireCron(a.CronExpr, time.Now()); err != nil {
 				return nil, ekiterrors.NewBadRequestError("cron 表达式非法: " + err.Error())
 			}
-		} else {
-			next = *a.RunAt
 		}
 		a.NextRunAt = &next
 	}

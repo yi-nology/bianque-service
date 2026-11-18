@@ -142,9 +142,9 @@ const (
 // 自动化 run 会话终态回写词表（bq_automation_run.outcome，批608 FR-12 顺势接线；会话
 // 终态推送面回写：succeeded→succeeded、needs_review→needs_review、其余→failed）。
 const (
-	AutomationRunOutcomeSucceeded    = "succeeded"
-	AutomationRunOutcomeFailed       = "failed"
-	AutomationRunOutcomeNeedsReview  = "needs_review"
+	AutomationRunOutcomeSucceeded   = "succeeded"
+	AutomationRunOutcomeFailed      = "failed"
+	AutomationRunOutcomeNeedsReview = "needs_review"
 )
 
 // 机器身份会话 creator 前缀（告警 webhook / 定时自动化派发）。机器身份不参与

@@ -1223,7 +1223,8 @@ func CreateAutomation(ctx context.Context, c *app.RequestContext) {
 		Title: req.Title, TriggerType: req.TriggerType, CronExpr: req.CronExpr, RunAt: runAt,
 		Entry: req.Entry, Input: req.Input, Host: req.Host, Cluster: req.Cluster, ExpertSlug: req.ExpertSlug,
 		OverlapPolicy: req.Overlap, MaxRuns: int(req.MaxRuns), PolicyMode: req.GetPolicyMode(),
-		TeamID: req.GetTeamID(),
+		TeamID:       req.GetTeamID(),
+		ScheduleRule: scheduleRuleIDLToJSON(req.ScheduleRule),
 	}, entryViewerOf(c))
 	if err != nil {
 		mw.Fail(ctx, c, err)
@@ -1243,11 +1244,17 @@ func UpdateAutomation(ctx context.Context, c *app.RequestContext) {
 	if !ok {
 		return
 	}
+	// ClearScheduleRule:携带 schedule_rule 字段但为 null/未携带难分——用「清空 cron_expr
+	// 且 schedule_rule 为 null」近似不可靠;显式约定:req.ScheduleRule==nil 且 req.CronExpr
+	// 非空 ⇒ 视为改回 cron-only(携带 cron 即意向)。故 Clear = (req.ScheduleRule==nil && req.CronExpr!="")。
+	clearScheduleRule := req.ScheduleRule == nil && req.CronExpr != ""
 	a, err := deps.Automations.Update(ctx, req.AutomationID, &model.Automation{
 		Title: req.Title, TriggerType: req.TriggerType, CronExpr: req.CronExpr, RunAt: runAt,
 		Entry: req.Entry, Input: req.Input, Host: req.Host, Cluster: req.Cluster, ExpertSlug: req.ExpertSlug,
 		OverlapPolicy: req.Overlap, MaxRuns: int(req.MaxRuns), PolicyMode: req.GetPolicyMode(),
-		TeamID: req.GetTeamID(),
+		TeamID:            req.GetTeamID(),
+		ScheduleRule:      scheduleRuleIDLToJSON(req.ScheduleRule),
+		ClearScheduleRule: clearScheduleRule,
 	}, entryViewerOf(c))
 	if err != nil {
 		mw.Fail(ctx, c, err)

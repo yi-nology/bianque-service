@@ -2,6 +2,7 @@
 package bianque
 
 import (
+	"encoding/json"
 	"strings"
 	"time"
 
@@ -262,8 +263,37 @@ func toAutomationView(a *model.Automation) *automation.AutomationView {
 		LastSessionID: a.LastSessionID, CreatedBy: a.CreatedBy,
 		CreatedAt: isoTime(a.CreatedAt), UpdatedAt: isoTime(a.UpdatedAt),
 		ExpertSlug: a.ExpertSlug, PolicyMode: a.PolicyMode, Cluster: a.Cluster,
-		TeamID: a.TeamID,
+		TeamID:       a.TeamID,
+		ScheduleRule: scheduleRuleJSONToIDL(a.ScheduleRule),
+		LastError:    a.LastError,
 	}
+}
+
+// scheduleRuleJSONToIDL model 的 schedule_rule JSON text 列 → IDL ScheduleRule struct。
+// 坏数据(存量手填/迁移残留)返回 nil 不炸列表——展示侧降级为 cron 兼容回退。
+func scheduleRuleJSONToIDL(s string) *automation.ScheduleRule {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return nil
+	}
+	var r automation.ScheduleRule
+	if err := json.Unmarshal([]byte(s), &r); err != nil {
+		return nil
+	}
+	return &r
+}
+
+// scheduleRuleIDLToJSON IDL ScheduleRule struct → model 的 schedule_rule JSON text 列。
+// req 为 nil(未携带)返回 ""——部分提交语义的空=不改。
+func scheduleRuleIDLToJSON(r *automation.ScheduleRule) string {
+	if r == nil {
+		return ""
+	}
+	b, err := json.Marshal(r)
+	if err != nil {
+		return ""
+	}
+	return string(b)
 }
 
 func toAutomationViews(list []model.Automation) []*automation.AutomationView {
@@ -310,6 +340,7 @@ func toAutomationRunView(r *model.AutomationRun) *automation.AutomationRunView {
 	return &automation.AutomationRunView{
 		ID: int64(r.ID), AutomationID: r.AutomationID, FireTs: fire, Manual: manual,
 		Status: r.Status, SessionID: r.SessionID, Error: r.Error, CreatedAt: isoTime(r.CreatedAt),
+		Outcome: r.Outcome,
 	}
 }
 

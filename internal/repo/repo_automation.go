@@ -47,7 +47,7 @@ func UpdateAutomationSpec(ctx context.Context, db *gorm.DB, a *model.Automation)
 		"title": a.Title, "trigger_type": a.TriggerType, "cron_expr": a.CronExpr,
 		"run_at": a.RunAt, "entry": a.Entry, "input": a.Input, "host": a.Host,
 		"overlap_policy": a.OverlapPolicy, "max_runs": a.MaxRuns, "next_run_at": a.NextRunAt,
-		"expert_slug": a.ExpertSlug, "policy_mode": a.PolicyMode,
+		"expert_slug": a.ExpertSlug, "policy_mode": a.PolicyMode, "schedule_rule": a.ScheduleRule,
 	}).Error
 }
 

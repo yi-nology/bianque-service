@@ -8,7 +8,7 @@ export interface AutomationSpecReq {
   title: string;
   // cron | run_at
   trigger_type: string;
-  // 5 字段（分 时 日 月 周）或 @daily/@every 等简语
+  // 5 字段（分 时 日 月 周）或 @daily/@every 等简语；schedule_rule 非空时退化为兼容展示（调度不认它）
   cron_expr: string;
   // RFC3339；trigger_type=run_at 必填
   run_at: string;
@@ -30,6 +30,33 @@ export interface AutomationSpecReq {
   cluster: string;
   // 团队作用域（批次一百零六；空=全局仅 admin，非空=成员可管本队、产出落团）
   team_id: string;
+  // 权威调度规则（批608，对标 ZCode）；非空即权威（cron 兼容展示），空=存量 cron-only 规则
+  schedule_rule?: ScheduleRule;
+}
+
+// ScheduleRule 权威调度事实（批608，对标 ZCode Automations）：五段 cron 表达不了的形态
+// （每 61 分钟/每 29 个月/每 2 天）由本类型承载。unit ∈ minute|hourly|daily|weekly|monthly|yearly；
+// interval 1..200（monthly 上限 1200）；minute/hourly 按 anchor_at 锚点步进（从创建/修改时刻
+// 起算，不按墙钟 cron 刻度）；非法规则整体拒绝，不无解静默。
+export interface ScheduleRule {
+  // minute|hourly|daily|weekly|monthly|yearly
+  unit: string;
+  // 步进；1..200（monthly 1..1200）
+  interval: number;
+  // 0..23（日/周/月/年单位）
+  hour: number;
+  // 0..59（日/周/月/年单位）
+  minute: number;
+  // Unix 秒锚点；minute/hourly 必填，interval>1 各单位必填
+  anchor_at: number;
+  // 0=周日..6=周六（weekly）
+  weekdays: number[];
+  // 1..31（monthly/yearly）
+  month_days: number[];
+  // 1..12（yearly）
+  months: number[];
+  // 空|date（v1 只支持 date）
+  monthly_mode: string;
 }
 
 export interface UpdateAutomationReq {
@@ -51,6 +78,8 @@ export interface UpdateAutomationReq {
   cluster: string;
   // 覆盖团队作用域；空=不改（同 host 只覆盖不清空 MVP）
   team_id: string;
+  // 覆盖权威调度规则（批608）；携带即重锚（改排期=anchorAt 重置为修改时刻）
+  schedule_rule?: ScheduleRule;
 }
 
 export interface AutomationIDReq {
@@ -112,9 +141,9 @@ export interface AutomationView {
   overlap: string;
   max_runs: number;
   run_count: number;
-  // active | completed
+  // active|paused|completed|failed（批608 四态；paused=人工暂停，failed=人工重启或留痕后可 restart）
   status: string;
-  // RFC3339；完结后为空
+  // RFC3339；完结/暂停后为空
   next_run_at: string;
   last_run_at: string;
   last_session_id: string;
@@ -129,6 +158,10 @@ export interface AutomationView {
   cluster: string;
   // 团队作用域（批次一百零六；空=全局）
   team_id: string;
+  // 权威调度规则（批608）；空=存量 cron-only
+  schedule_rule?: ScheduleRule;
+  // 失败终态留痕（批608）
+  last_error: string;
 }
 
 export interface ListAutomationsView {
@@ -156,6 +189,8 @@ export interface AutomationRunView {
   session_id: string;
   error: string;
   created_at: string;
+  // 会话终态回写（批608 FR-12）：空=未回写;succeeded|failed|needs_review
+  outcome: string;
 }
 
 export interface ListAutomationRunsView {

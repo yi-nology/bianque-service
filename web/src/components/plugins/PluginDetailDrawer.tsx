@@ -1,17 +1,22 @@
 // 详情抽屉（批597 前端第二步自 PluginsView 单文件迁出）：装配图 SVG + 组成分节 +
-// 对账诊断分节。Drawer/Section/AssemblyGraph 的 JSX 与文案逐字沿用旧组件（装配图
-// SVG 零依赖、原样迁移，交互不变式之一）；诊断分节是本批唯一新增面。
+// 对账诊断分节 + 包用户配置分节（批598E）。Drawer/Section/AssemblyGraph 的 JSX 与
+// 文案逐字沿用旧组件（装配图 SVG 零依赖、原样迁移，交互不变式之一）。
 import { Drawer, Space, Tag, Typography } from 'antd';
 import { useAssetNav } from '../../store/assetNavStore';
-import type { PluginDiagnosticView, PluginView } from '../../types/api';
+import type { PluginAdminView, PluginDiagnosticView, PluginView } from '../../types/api';
+import { PluginUserConfigSection } from './PluginUserConfigSection';
 import { PluginDiagnosticsPanel } from './PluginDiagnosticsPanel';
 
 export function PluginDetailDrawer({
   detail,
+  admin,
   diagnostics,
   onClose,
 }: {
   detail: PluginView | null;
+  // 管理登记视图（宿主按 detailName 从 store 的 plugins 解析）：带 user_config_schema
+  // 时渲染配置分节（批598E；未声明 user_config 的包不下发该字段=零噪声）
+  admin?: PluginAdminView | null;
   // 单包对账诊断（宿主按 detailName 从 store 的 plugins 解析）
   diagnostics: PluginDiagnosticView[];
   onClose: () => void;
@@ -39,6 +44,9 @@ export function PluginDetailDrawer({
             <AssemblyGraph p={detail} />
           </Section>
           <PluginDiagnosticsPanel variant="section" diagnostics={diagnostics} title="诊断" />
+          {/* 包用户配置（批598E）：管理视图带 schema 声明才渲染；config_incomplete 徽标
+              已在诊断 chips（同码），此处不重复。key=name：切包重挂配置表单（拉取态与新初值）。 */}
+          {admin?.user_config_schema?.length ? <PluginUserConfigSection key={admin.name} name={admin.name} /> : null}
           <Section title={`专家（${detail.experts.length}）`}>
             {detail.experts.map((slug) => (
               <Tag key={slug} color="blue" style={{ cursor: 'pointer' }} onClick={() => navigate('experts', slug)}>

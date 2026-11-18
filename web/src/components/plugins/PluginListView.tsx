@@ -54,7 +54,8 @@ export function PluginListView({ onUpgrade }: { onUpgrade: (name: string) => voi
   };
 
   const detailComp = detailName ? composeByName.get(detailName) ?? null : null;
-  const detailDiagnostics = detailName ? plugins.find((p) => p.name === detailName)?.diagnostics ?? [] : [];
+  const detailAdmin = detailName ? plugins.find((p) => p.name === detailName) ?? null : null;
+  const detailDiagnostics = detailAdmin?.diagnostics ?? [];
 
   return (
     <div style={{ flex: 1, overflowY: 'auto', padding: '4px 44px 28px' }}>
@@ -95,9 +96,15 @@ export function PluginListView({ onUpgrade }: { onUpgrade: (name: string) => voi
         </div>
       </Spin>
 
-      {/* 详情抽屉（装配图 + 组成分节 + 对账诊断分节）；detailName 存 store，切 Tab
-          卸载本组件即收抽屉、切回按 store 复原——与旧组件局部 state 持有同款行为。 */}
-      <PluginDetailDrawer detail={detailComp} diagnostics={detailDiagnostics} onClose={() => setDetailName(null)} />
+      {/* 详情抽屉（装配图 + 组成分节 + 对账诊断分节 + 包用户配置分节）；detailName 存
+          store，切 Tab 卸载本组件即收抽屉、切回按 store 复原——与旧组件局部 state 持有
+          同款行为。 */}
+      <PluginDetailDrawer
+        detail={detailComp}
+        admin={detailAdmin}
+        diagnostics={detailDiagnostics}
+        onClose={() => setDetailName(null)}
+      />
     </div>
   );
 }

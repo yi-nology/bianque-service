@@ -345,4 +345,49 @@ describe('pluginManagementStore', () => {
     usePluginManagementStore.setState({ marketQuery: '不存在' });
     expect(selectMarketVisible(usePluginManagementStore.getState())).toEqual([]);
   });
+
+  // ── 包用户配置切片（批598E）──
+
+  it('saveUserConfig 成功：走 config 端点（values 原样上送）、队列 success、成功后 refetchAll', async () => {
+    const adminSpy = vi
+      .spyOn(await import('../api/plugins'), 'listPluginAdmin')
+      .mockResolvedValue({ plugins: [admin({})] });
+    vi.spyOn(await import('../api/plugins'), 'listPlugins').mockResolvedValue({ plugins: [comp({})] });
+    const setSpy = vi
+      .spyOn(await import('../api/plugins'), 'setPluginUserConfig')
+      .mockResolvedValue({ ok: true, name: 'demo', plugin: admin({ name: 'demo' }) });
+    await usePluginManagementStore.getState().fetchAll();
+
+    const values = { endpoint: 'https://host', insecure: 'true', token: '__redacted__' };
+    const r = await usePluginManagementStore.getState().saveUserConfig('demo', values);
+    expect(r.ok).toBe(true);
+    expect(setSpy).toHaveBeenCalledWith('demo', values);
+    // 操作队列：kind=config、label 带「配置」词面、终态 success
+    const ops = usePluginManagementStore.getState().operations;
+    expect(ops[0].kind).toBe('config');
+    expect(ops[0].label).toBe('配置 demo');
+    expect(ops[0].status).toBe('success');
+    // 成功后重拉真值（打码回显与 config_incomplete 徽标随之刷新）
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(adminSpy).toHaveBeenCalledTimes(2);
+  });
+
+  it('saveUserConfig 失败：OP_FALLBACK 有 config 词条（非 Error 拒绝回落「配置保存失败」）；Error 拒绝透传服务端可读原文', async () => {
+    vi.spyOn(await import('../api/plugins'), 'listPluginAdmin').mockResolvedValue({ plugins: [] });
+    vi.spyOn(await import('../api/plugins'), 'listPlugins').mockResolvedValue({ plugins: [] });
+    const setSpy = vi.spyOn(await import('../api/plugins'), 'setPluginUserConfig');
+    // 非 Error throw：errMsg 取不到 message ⇒ 落 OP_FALLBACK 的 config 词条
+    setSpy.mockRejectedValueOnce('boom');
+    const r1 = await usePluginManagementStore.getState().saveUserConfig('demo', { endpoint: 'x' });
+    expect(r1.ok).toBe(false);
+    expect(r1.error).toBe('配置保存失败');
+    // Error throw（服务端 400 可读错误）：原文透传给组件层，不覆盖
+    setSpy.mockRejectedValueOnce(new Error('配置键 endpoint 为必填项，不能缺失'));
+    const r2 = await usePluginManagementStore.getState().saveUserConfig('demo', {});
+    expect(r2.ok).toBe(false);
+    expect(r2.error).toContain('必填项，不能缺失');
+    // 配置失败不属披露面（generic）⇒ 无 consent
+    expect(r2.consent).toBeUndefined();
+    expect(usePluginManagementStore.getState().operations[0].status).toBe('error');
+  });
 });

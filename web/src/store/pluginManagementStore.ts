@@ -9,8 +9,9 @@ import * as pluginsApi from '../api/plugins';
 import type { MarketEntryView, PluginAdminView, PluginView } from '../types/api';
 
 // 操作种类词表：rollback=回滚到上一历史版本（批次四百三十八）；toggle=包级启停；
-// reload=全量重载。错误兜底文案映射见 OP_FALLBACK（逐字沿用旧组件）。
-export type PluginOpKind = 'install' | 'upgrade' | 'uninstall' | 'rollback' | 'toggle' | 'reload';
+// reload=全量重载；config=包用户配置保存（批598E）。错误兜底文案映射见 OP_FALLBACK
+//（逐字沿用旧组件）。
+export type PluginOpKind = 'install' | 'upgrade' | 'uninstall' | 'rollback' | 'toggle' | 'reload' | 'config';
 export type PluginOpStatus = 'running' | 'success' | 'error';
 
 // 需要管理员「知情同意」的两类拒绝面（服务端词面判定）：
@@ -84,6 +85,7 @@ export interface PluginManagementState {
   fetchAll: () => Promise<void>;
   fetchMarket: () => Promise<void>;
   installFromMarket: (name: string, allowDestructiveTools?: boolean) => Promise<OperationResult>;
+  saveUserConfig: (name: string, values: Record<string, string>) => Promise<OperationResult>;
   runOperation: (kind: PluginOpKind, label: string, fn: () => Promise<unknown>) => Promise<OperationResult>;
   classifyError: (rawMsg: string) => ClassifiedError;
   setToggling: (name: string | null) => void;
@@ -104,6 +106,7 @@ const OP_FALLBACK: Record<PluginOpKind, string> = {
   rollback: '回滚失败',
   toggle: '启停失败',
   reload: '重载失败',
+  config: '配置保存失败',
 };
 
 let operationSeq = 0;
@@ -196,6 +199,12 @@ export const usePluginManagementStore = create<PluginManagementState>((set, get)
     if (r.ok) void get().fetchMarket();
     return r;
   },
+
+  // 包用户配置保存（批598E）：走同一操作队列（kind=config，成功后 runOperation 内部
+  // 已重拉 fetchAll——打码回显与 config_incomplete 徽标随之刷新）；values 全字符串化
+  // （组装与占位往返在组件层，store 不感知 schema 形态）。
+  saveUserConfig: async (name, values) =>
+    get().runOperation('config', `配置 ${name}`, () => pluginsApi.setPluginUserConfig(name, values)),
 
   dismissOperation: (id) => set({ operations: get().operations.filter((op) => op.id !== id) }),
   // 清理已完成/已失败项；in-flight 的 running 项保留（清掉会丢「操作进行中」的可见性）。

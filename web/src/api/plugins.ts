@@ -7,7 +7,9 @@ import type {
   PluginAdminView,
   PluginNameReq,
   PluginOpView,
+  PluginUserConfigView,
   SetPluginEnabledReq,
+  SetPluginUserConfigReq,
   UpgradePluginReq,
 } from '../types/api';
 import { BASE, get, post, postForm } from './client';
@@ -118,4 +120,23 @@ export function installMarketPlugin(name: string, allowDestructiveTools = false)
     name,
     allow_destructive_tools: allowDestructiveTools,
   } satisfies Partial<MarketInstallReq>);
+}
+
+// ── 包级用户配置读写（批598 E，后端 a12c7d66）──
+
+// getPluginUserConfig 单包配置整页（schema 声明面 × 打码回显值 × required 完整性）。
+// values 为**打码回显**：sensitive→__redacted__（真实值不回显），bool/number 字符串化。
+export function getPluginUserConfig(name: string): Promise<PluginUserConfigView> {
+  return get(`${BASE}/plugins/${encodeURIComponent(name)}/user-config`);
+}
+
+// setPluginUserConfig 写包配置（服务端 Set=**整份替换**：payload 必须覆盖全部 schema
+// 键——缺席的可选键会被删掉、缺席的 required 键 400 拒，故调用方组装时未改动键也要
+// 带上（sensitive 未改=占位 __redacted__，服务端回填现值；该字面量是保留字）。
+// values 全字符串化传输（bool→"true"/数字→十进制串），服务端按 schema.type 解析回
+// typed；required 空串/未知键/类型不符均 400 可读错误。
+export function setPluginUserConfig(name: string, values: Record<string, string>): Promise<PluginOpView> {
+  return post(`${BASE}/plugins/${encodeURIComponent(name)}/user-config`, {
+    values,
+  } satisfies Partial<SetPluginUserConfigReq>);
 }

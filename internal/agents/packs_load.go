@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"net/url"
 	"path"
+	"regexp"
 	"slices"
 	"sort"
 	"strings"
@@ -451,9 +452,14 @@ func loadPack(fsys fs.FS, pack string, defs *[]*AgentDef, entries *[]*RouteEntry
 	if manifest.APIVersion != PackAPIVersion {
 		return nil, fmt.Errorf("%s pack.yaml api_version=%d 与平台契约 %d 不兼容（须升/降级包或平台）", pack, manifest.APIVersion, PackAPIVersion)
 	}
+	// 用户配置声明面（批598E）：逐项法度校验 fail-fast（声明非法 ⇒ 包 reload 失败，
+	// 旧视图继续服务——与 api_version 门同一失效面）。
+	if err := validatePackUserConfig(pack, manifest.UserConfig); err != nil {
+		return nil, err
+	}
 	meta := &PackMeta{Name: ekitstringx.TakeOne(manifest.Name, pack), Dir: pack, Description: manifest.Description, Version: manifest.Version, APIVersion: manifest.APIVersion,
 		DependsOn: manifest.DependsOn, Provides: manifest.Provides, Changelog: manifest.Changelog,
-		RequiresCredentials: manifest.RequiresCredentials, Source: PackSourceCore}
+		RequiresCredentials: manifest.RequiresCredentials, Source: PackSourceCore, UserConfig: manifest.UserConfig}
 	if raw, err := fs.ReadFile(fsys, path.Join(pack, "provenance.json")); err == nil {
 		meta.Source = PackSourceMarket
 		var prov struct {
@@ -573,6 +579,64 @@ func loadPack(fsys fs.FS, pack string, defs *[]*AgentDef, entries *[]*RouteEntry
 		}
 	}
 	return meta, nil
+}
+
+// packUserConfigKeyRe 用户配置键法度（批598E）：小写字母开头，[a-z0-9_]，1~64 字符。
+// 键会出现在 wire 面（map 键）、落盘 YAML 与 ${cfg:key} 运行时占位（挂账）——
+// 收紧到这一族可避免键形态在各消费面再各自设防。
+var packUserConfigKeyRe = regexp.MustCompile(`^[a-z][a-z0-9_]{0,63}$`)
+
+// packUserConfigTypes 用户配置值类型封闭词表（string|bool|number）。
+var packUserConfigTypes = map[string]bool{"string": true, "bool": true, "number": true}
+
+// validatePackUserConfig 装载期校验 pack.yaml user_config 声明（批598E，fail-fast
+// 与既有同款）：key 正则/包内唯一/type 词表/default 类型匹配。声明非法 ⇒ 包 reload
+// 失败（旧视图继续服务）。
+//
+// ⚠️ default 类型匹配按 yaml.v3 解码面判：整数量→int，小数量→float64，其余 bool/string。
+// `default: null`/缺省（any=nil）视为「未声明」，不参与匹配。
+func validatePackUserConfig(pack string, opts []PackUserConfigOption) error {
+	seen := map[string]bool{}
+	for i := range opts {
+		o := &opts[i]
+		if !packUserConfigKeyRe.MatchString(o.Key) {
+			return fmt.Errorf("%s pack.yaml user_config[%d]: 键 %q 非法（须 ^[a-z][a-z0-9_]{0,63}$）", pack, i, o.Key)
+		}
+		if seen[o.Key] {
+			return fmt.Errorf("%s pack.yaml user_config: 键 %q 重复声明", pack, o.Key)
+		}
+		seen[o.Key] = true
+		if !packUserConfigTypes[o.Type] {
+			return fmt.Errorf("%s pack.yaml user_config[%s]: 类型 %q 非法（词表 string|bool|number）", pack, o.Key, o.Type)
+		}
+		if o.Default == nil {
+			continue
+		}
+		if !userConfigDefaultMatches(o.Type, o.Default) {
+			return fmt.Errorf("%s pack.yaml user_config[%s]: default 值 %v 与声明类型 %q 不匹配", pack, o.Key, o.Default, o.Type)
+		}
+	}
+	return nil
+}
+
+// userConfigDefaultMatches default 值类型是否与声明类型匹配（yaml.v3 解码面：
+// 整数=int、小数=float64；bool/string 直判）。
+func userConfigDefaultMatches(typ string, v any) bool {
+	switch typ {
+	case "string":
+		_, ok := v.(string)
+		return ok
+	case "bool":
+		_, ok := v.(bool)
+		return ok
+	case "number":
+		switch v.(type) {
+		case int, int8, int16, int32, int64, uint, uint8, uint16, uint32, uint64, float32, float64:
+			return true
+		}
+		return false
+	}
+	return false
 }
 
 // loadPackChain 解析包内可选 chain.yaml（缺失即无链，读失败同缺省语义）。workflow/ 保留

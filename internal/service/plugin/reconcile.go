@@ -2,8 +2,9 @@
 // 「fill + refresh-on-mismatch + diagnose-only」三合一。此前 boot 只 fill 缺行、不刷新
 // version/fingerprint——rsync/seed 升级改了 experts/ 文件却不动登记行 ⇒ 插件页显旧版
 // （批274 挂账的漂移根因）。「文件管定义、DB 管状态」：目录是定义源，refresh 方向恒
-// row←dir；手工 DB 改动本就该被目录纠正。诊断码封闭词表（DiagCodes）一期共 5 码，
-// 与 IDL 注释互指，词表锁测试（reconcile_test.go TestDiagCodesLockedVocabulary）钉住。
+// row←dir；手工 DB 改动本就该被目录纠正。诊断码封闭词表（DiagCodes）一期 5 码、
+// 批598E 增 config_incomplete 共 6 码，与 IDL 注释互指，词表锁测试
+// （reconcile_test.go TestDiagCodesLockedVocabulary）钉住。
 package plugin
 
 import (
@@ -11,13 +12,14 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
 )
 
-// 诊断码（封闭词表，一期 5 码；常量顺序即 DiagCodes 词表顺序，勿乱）。
+// 诊断码（封闭词表，批598E 起 6 码；常量顺序即 DiagCodes 词表顺序，勿乱）。
 const (
 	// DiagRegisterMissing 目录有包、登记无行——fill 消解。
 	DiagRegisterMissing = "register_missing"
@@ -29,10 +31,13 @@ const (
 	DiagDirMissing = "dir_missing"
 	// DiagPackManifestMissing 目录在但 pack.yaml 缺失——不 refresh 不删，需人工。
 	DiagPackManifestMissing = "pack_manifest_missing"
+	// DiagConfigIncomplete 包声明 user_config 且 required 键缺失（批598E）——
+	// 管理页补配置即消（SetUserConfig），无平台处置动作。informational=观测面。
+	DiagConfigIncomplete = "config_incomplete"
 )
 
-// 诊断严重级：informational=观测+已处置（管理员看到「发生过漂移且已自愈」）；
-// warning=观测+需人工。
+// 诊断严重级：informational=观测面（漂移已自愈取 boot 记录；config_incomplete 现算
+// ——补齐即消，无平台处置动作）；warning=观测+需人工。
 const (
 	DiagSeverityInformational = "informational"
 	DiagSeverityWarning       = "warning"
@@ -45,6 +50,7 @@ var DiagCodes = []string{
 	DiagSourceMismatch,
 	DiagDirMissing,
 	DiagPackManifestMissing,
+	DiagConfigIncomplete,
 }
 
 // PluginDiagnostic 插件诊断（管理视图 per-plugin 携带；json 形态即前端契约面）。
@@ -194,6 +200,10 @@ func (s *PluginSvc) Reconcile(ctx context.Context) (ReconcileResult, error) {
 // diagnosticsFor 管理视图的单包诊断装配：warning 类从磁盘现状现算（比 lastReconcile
 // 新）；informational 类取自最近一次 Reconcile 的 per-pack 记录（「发生过漂移且已自愈」
 // 观测面）。干净 = nil（视图 omitempty 不下发）。
+//
+// 批598E 追加 config_incomplete（informational）：**现算**而非取 boot 记录——配置值
+// 随时可经 SetUserConfig 改写，boot 对账快照会过时（补齐即消，语义=观测面而非平台
+// 处置动作；其余 informational 的「已自愈」语义不适用，但词表归同一条封闭词表管理）。
 func (s *PluginSvc) diagnosticsFor(ctx context.Context, row model.Plugin, metaOK bool) []PluginDiagnostic {
 	_ = ctx // 预留：诊断面将来接外部判定（如市场源可达性）时的取消缝
 	if !metaOK {
@@ -205,11 +215,17 @@ func (s *PluginSvc) diagnosticsFor(ctx context.Context, row model.Plugin, metaOK
 			Detail: "包目录在位而 pack.yaml 缺失"}}
 	}
 	s.reconcileMu.Lock()
-	defer s.reconcileMu.Unlock()
+	var out []PluginDiagnostic
 	if ds := s.lastReconcile[row.Name]; len(ds) > 0 {
-		out := make([]PluginDiagnostic, len(ds))
+		out = make([]PluginDiagnostic, len(ds))
 		copy(out, ds)
-		return out
 	}
-	return nil
+	s.reconcileMu.Unlock()
+	// required 键缺失观测（批598E）：判据单源 missingRequiredUserConfig（未装配/
+	// 读面故障=判据不可得 ⇒ 不误报，见该函数注释）。
+	if missing := s.missingRequiredUserConfig(row.Name); len(missing) > 0 {
+		out = append(out, PluginDiagnostic{Code: DiagConfigIncomplete, Severity: DiagSeverityInformational,
+			Detail: "用户配置必填项缺失: " + strings.Join(missing, "、") + "（在管理页补齐即消）"})
+	}
+	return out
 }

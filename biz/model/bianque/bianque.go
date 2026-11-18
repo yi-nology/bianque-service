@@ -336,6 +336,12 @@ type BianqueAPI interface {
 	// 市场按名安装（批598 A 段：hub 包备 staging → 复用 Install 原子管线；TOFU 指纹+
 	// 缺前提即拒+破坏性授权即拒——披露闭环与手工 bundle 安装同一套，前端复用）
 	InstallMarketPlugin(ctx context.Context, req *plugin.MarketInstallReq) (r *plugin.PluginOpView, err error)
+	// 读包用户配置（批598E：打码回显——sensitive→__redacted__，bool/number 字符串化；
+	// 附 schema 声明面与 required 缺失判定；未登记包 404）
+	GetPluginUserConfig(ctx context.Context, req *plugin.PluginNameReq) (r *plugin.PluginUserConfigView, err error)
+	// 写包用户配置（批598E：values 全字符串化传输，服务端按 schema.type 解析回 typed；
+	// 整份替换——required 缺席/置空=拒绝，未知键=拒绝；审计 plugin.config_set 只记键名）
+	SetPluginUserConfig(ctx context.Context, req *plugin.SetPluginUserConfigReq) (r *plugin.PluginOpView, err error)
 	// ─── 自动化（spec 2026-09-11-automation）───
 	// 规则名册（新建在前）
 	ListAutomations(ctx context.Context) (r *automation.ListAutomationsView, err error)
@@ -1654,6 +1660,24 @@ func (p *BianqueAPIClient) InstallMarketPlugin(ctx context.Context, req *plugin.
 	}
 	return _result.GetSuccess(), nil
 }
+func (p *BianqueAPIClient) GetPluginUserConfig(ctx context.Context, req *plugin.PluginNameReq) (r *plugin.PluginUserConfigView, err error) {
+	var _args BianqueAPIGetPluginUserConfigArgs
+	_args.Req = req
+	var _result BianqueAPIGetPluginUserConfigResult
+	if err = p.Client_().Call(ctx, "GetPluginUserConfig", &_args, &_result); err != nil {
+		return
+	}
+	return _result.GetSuccess(), nil
+}
+func (p *BianqueAPIClient) SetPluginUserConfig(ctx context.Context, req *plugin.SetPluginUserConfigReq) (r *plugin.PluginOpView, err error) {
+	var _args BianqueAPISetPluginUserConfigArgs
+	_args.Req = req
+	var _result BianqueAPISetPluginUserConfigResult
+	if err = p.Client_().Call(ctx, "SetPluginUserConfig", &_args, &_result); err != nil {
+		return
+	}
+	return _result.GetSuccess(), nil
+}
 func (p *BianqueAPIClient) ListAutomations(ctx context.Context) (r *automation.ListAutomationsView, err error) {
 	var _args BianqueAPIListAutomationsArgs
 	var _result BianqueAPIListAutomationsResult
@@ -2525,6 +2549,8 @@ func NewBianqueAPIProcessor(handler BianqueAPI) *BianqueAPIProcessor {
 	self.AddToProcessorMap("RollbackPlugin", &bianqueAPIProcessorRollbackPlugin{handler: handler})
 	self.AddToProcessorMap("ListMarket", &bianqueAPIProcessorListMarket{handler: handler})
 	self.AddToProcessorMap("InstallMarketPlugin", &bianqueAPIProcessorInstallMarketPlugin{handler: handler})
+	self.AddToProcessorMap("GetPluginUserConfig", &bianqueAPIProcessorGetPluginUserConfig{handler: handler})
+	self.AddToProcessorMap("SetPluginUserConfig", &bianqueAPIProcessorSetPluginUserConfig{handler: handler})
 	self.AddToProcessorMap("ListAutomations", &bianqueAPIProcessorListAutomations{handler: handler})
 	self.AddToProcessorMap("CreateAutomation", &bianqueAPIProcessorCreateAutomation{handler: handler})
 	self.AddToProcessorMap("UpdateAutomation", &bianqueAPIProcessorUpdateAutomation{handler: handler})
@@ -8658,6 +8684,102 @@ func (p *bianqueAPIProcessorInstallMarketPlugin) Process(ctx context.Context, se
 		result.Success = retval
 	}
 	if err2 = oprot.WriteMessageBegin("InstallMarketPlugin", thrift.REPLY, seqId); err2 != nil {
+		err = err2
+	}
+	if err2 = result.Write(oprot); err == nil && err2 != nil {
+		err = err2
+	}
+	if err2 = oprot.WriteMessageEnd(); err == nil && err2 != nil {
+		err = err2
+	}
+	if err2 = oprot.Flush(ctx); err == nil && err2 != nil {
+		err = err2
+	}
+	if err != nil {
+		return
+	}
+	return true, err
+}
+
+type bianqueAPIProcessorGetPluginUserConfig struct {
+	handler BianqueAPI
+}
+
+func (p *bianqueAPIProcessorGetPluginUserConfig) Process(ctx context.Context, seqId int32, iprot, oprot thrift.TProtocol) (success bool, err thrift.TException) {
+	args := BianqueAPIGetPluginUserConfigArgs{}
+	if err = args.Read(iprot); err != nil {
+		iprot.ReadMessageEnd()
+		x := thrift.NewTApplicationException(thrift.PROTOCOL_ERROR, err.Error())
+		oprot.WriteMessageBegin("GetPluginUserConfig", thrift.EXCEPTION, seqId)
+		x.Write(oprot)
+		oprot.WriteMessageEnd()
+		oprot.Flush(ctx)
+		return false, err
+	}
+
+	iprot.ReadMessageEnd()
+	var err2 error
+	result := BianqueAPIGetPluginUserConfigResult{}
+	var retval *plugin.PluginUserConfigView
+	if retval, err2 = p.handler.GetPluginUserConfig(ctx, args.Req); err2 != nil {
+		x := thrift.NewTApplicationException(thrift.INTERNAL_ERROR, "Internal error processing GetPluginUserConfig: "+err2.Error())
+		oprot.WriteMessageBegin("GetPluginUserConfig", thrift.EXCEPTION, seqId)
+		x.Write(oprot)
+		oprot.WriteMessageEnd()
+		oprot.Flush(ctx)
+		return true, err2
+	} else {
+		result.Success = retval
+	}
+	if err2 = oprot.WriteMessageBegin("GetPluginUserConfig", thrift.REPLY, seqId); err2 != nil {
+		err = err2
+	}
+	if err2 = result.Write(oprot); err == nil && err2 != nil {
+		err = err2
+	}
+	if err2 = oprot.WriteMessageEnd(); err == nil && err2 != nil {
+		err = err2
+	}
+	if err2 = oprot.Flush(ctx); err == nil && err2 != nil {
+		err = err2
+	}
+	if err != nil {
+		return
+	}
+	return true, err
+}
+
+type bianqueAPIProcessorSetPluginUserConfig struct {
+	handler BianqueAPI
+}
+
+func (p *bianqueAPIProcessorSetPluginUserConfig) Process(ctx context.Context, seqId int32, iprot, oprot thrift.TProtocol) (success bool, err thrift.TException) {
+	args := BianqueAPISetPluginUserConfigArgs{}
+	if err = args.Read(iprot); err != nil {
+		iprot.ReadMessageEnd()
+		x := thrift.NewTApplicationException(thrift.PROTOCOL_ERROR, err.Error())
+		oprot.WriteMessageBegin("SetPluginUserConfig", thrift.EXCEPTION, seqId)
+		x.Write(oprot)
+		oprot.WriteMessageEnd()
+		oprot.Flush(ctx)
+		return false, err
+	}
+
+	iprot.ReadMessageEnd()
+	var err2 error
+	result := BianqueAPISetPluginUserConfigResult{}
+	var retval *plugin.PluginOpView
+	if retval, err2 = p.handler.SetPluginUserConfig(ctx, args.Req); err2 != nil {
+		x := thrift.NewTApplicationException(thrift.INTERNAL_ERROR, "Internal error processing SetPluginUserConfig: "+err2.Error())
+		oprot.WriteMessageBegin("SetPluginUserConfig", thrift.EXCEPTION, seqId)
+		x.Write(oprot)
+		oprot.WriteMessageEnd()
+		oprot.Flush(ctx)
+		return true, err2
+	} else {
+		result.Success = retval
+	}
+	if err2 = oprot.WriteMessageBegin("SetPluginUserConfig", thrift.REPLY, seqId); err2 != nil {
 		err = err2
 	}
 	if err2 = result.Write(oprot); err == nil && err2 != nil {
@@ -48373,6 +48495,594 @@ func (p *BianqueAPIInstallMarketPluginResult) String() string {
 		return "<nil>"
 	}
 	return fmt.Sprintf("BianqueAPIInstallMarketPluginResult(%+v)", *p)
+
+}
+
+type BianqueAPIGetPluginUserConfigArgs struct {
+	Req *plugin.PluginNameReq `thrift:"req,1"`
+}
+
+func NewBianqueAPIGetPluginUserConfigArgs() *BianqueAPIGetPluginUserConfigArgs {
+	return &BianqueAPIGetPluginUserConfigArgs{}
+}
+
+func (p *BianqueAPIGetPluginUserConfigArgs) InitDefault() {
+}
+
+var BianqueAPIGetPluginUserConfigArgs_Req_DEFAULT *plugin.PluginNameReq
+
+func (p *BianqueAPIGetPluginUserConfigArgs) GetReq() (v *plugin.PluginNameReq) {
+	if !p.IsSetReq() {
+		return BianqueAPIGetPluginUserConfigArgs_Req_DEFAULT
+	}
+	return p.Req
+}
+
+var fieldIDToName_BianqueAPIGetPluginUserConfigArgs = map[int16]string{
+	1: "req",
+}
+
+func (p *BianqueAPIGetPluginUserConfigArgs) IsSetReq() bool {
+	return p.Req != nil
+}
+
+func (p *BianqueAPIGetPluginUserConfigArgs) Read(iprot thrift.TProtocol) (err error) {
+
+	var fieldTypeId thrift.TType
+	var fieldId int16
+
+	if _, err = iprot.ReadStructBegin(); err != nil {
+		goto ReadStructBeginError
+	}
+
+	for {
+		_, fieldTypeId, fieldId, err = iprot.ReadFieldBegin()
+		if err != nil {
+			goto ReadFieldBeginError
+		}
+		if fieldTypeId == thrift.STOP {
+			break
+		}
+
+		switch fieldId {
+		case 1:
+			if fieldTypeId == thrift.STRUCT {
+				if err = p.ReadField1(iprot); err != nil {
+					goto ReadFieldError
+				}
+			} else if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		default:
+			if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		}
+		if err = iprot.ReadFieldEnd(); err != nil {
+			goto ReadFieldEndError
+		}
+	}
+	if err = iprot.ReadStructEnd(); err != nil {
+		goto ReadStructEndError
+	}
+
+	return nil
+ReadStructBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T read struct begin error: ", p), err)
+ReadFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T read field %d begin error: ", p, fieldId), err)
+ReadFieldError:
+	return thrift.PrependError(fmt.Sprintf("%T read field %d '%s' error: ", p, fieldId, fieldIDToName_BianqueAPIGetPluginUserConfigArgs[fieldId]), err)
+SkipFieldError:
+	return thrift.PrependError(fmt.Sprintf("%T field %d skip type %d error: ", p, fieldId, fieldTypeId), err)
+
+ReadFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T read field end error", p), err)
+ReadStructEndError:
+	return thrift.PrependError(fmt.Sprintf("%T read struct end error: ", p), err)
+}
+
+func (p *BianqueAPIGetPluginUserConfigArgs) ReadField1(iprot thrift.TProtocol) error {
+	_field := plugin.NewPluginNameReq()
+	if err := _field.Read(iprot); err != nil {
+		return err
+	}
+	p.Req = _field
+	return nil
+}
+
+func (p *BianqueAPIGetPluginUserConfigArgs) Write(oprot thrift.TProtocol) (err error) {
+	var fieldId int16
+	if err = oprot.WriteStructBegin("GetPluginUserConfig_args"); err != nil {
+		goto WriteStructBeginError
+	}
+	if p != nil {
+		if err = p.writeField1(oprot); err != nil {
+			fieldId = 1
+			goto WriteFieldError
+		}
+	}
+	if err = oprot.WriteFieldStop(); err != nil {
+		goto WriteFieldStopError
+	}
+	if err = oprot.WriteStructEnd(); err != nil {
+		goto WriteStructEndError
+	}
+	return nil
+WriteStructBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write struct begin error: ", p), err)
+WriteFieldError:
+	return thrift.PrependError(fmt.Sprintf("%T write field %d error: ", p, fieldId), err)
+WriteFieldStopError:
+	return thrift.PrependError(fmt.Sprintf("%T write field stop error: ", p), err)
+WriteStructEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write struct end error: ", p), err)
+}
+
+func (p *BianqueAPIGetPluginUserConfigArgs) writeField1(oprot thrift.TProtocol) (err error) {
+	if err = oprot.WriteFieldBegin("req", thrift.STRUCT, 1); err != nil {
+		goto WriteFieldBeginError
+	}
+	if err := p.Req.Write(oprot); err != nil {
+		return err
+	}
+	if err = oprot.WriteFieldEnd(); err != nil {
+		goto WriteFieldEndError
+	}
+	return nil
+WriteFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 1 begin error: ", p), err)
+WriteFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 1 end error: ", p), err)
+}
+
+func (p *BianqueAPIGetPluginUserConfigArgs) String() string {
+	if p == nil {
+		return "<nil>"
+	}
+	return fmt.Sprintf("BianqueAPIGetPluginUserConfigArgs(%+v)", *p)
+
+}
+
+type BianqueAPIGetPluginUserConfigResult struct {
+	Success *plugin.PluginUserConfigView `thrift:"success,0,optional"`
+}
+
+func NewBianqueAPIGetPluginUserConfigResult() *BianqueAPIGetPluginUserConfigResult {
+	return &BianqueAPIGetPluginUserConfigResult{}
+}
+
+func (p *BianqueAPIGetPluginUserConfigResult) InitDefault() {
+}
+
+var BianqueAPIGetPluginUserConfigResult_Success_DEFAULT *plugin.PluginUserConfigView
+
+func (p *BianqueAPIGetPluginUserConfigResult) GetSuccess() (v *plugin.PluginUserConfigView) {
+	if !p.IsSetSuccess() {
+		return BianqueAPIGetPluginUserConfigResult_Success_DEFAULT
+	}
+	return p.Success
+}
+
+var fieldIDToName_BianqueAPIGetPluginUserConfigResult = map[int16]string{
+	0: "success",
+}
+
+func (p *BianqueAPIGetPluginUserConfigResult) IsSetSuccess() bool {
+	return p.Success != nil
+}
+
+func (p *BianqueAPIGetPluginUserConfigResult) Read(iprot thrift.TProtocol) (err error) {
+
+	var fieldTypeId thrift.TType
+	var fieldId int16
+
+	if _, err = iprot.ReadStructBegin(); err != nil {
+		goto ReadStructBeginError
+	}
+
+	for {
+		_, fieldTypeId, fieldId, err = iprot.ReadFieldBegin()
+		if err != nil {
+			goto ReadFieldBeginError
+		}
+		if fieldTypeId == thrift.STOP {
+			break
+		}
+
+		switch fieldId {
+		case 0:
+			if fieldTypeId == thrift.STRUCT {
+				if err = p.ReadField0(iprot); err != nil {
+					goto ReadFieldError
+				}
+			} else if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		default:
+			if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		}
+		if err = iprot.ReadFieldEnd(); err != nil {
+			goto ReadFieldEndError
+		}
+	}
+	if err = iprot.ReadStructEnd(); err != nil {
+		goto ReadStructEndError
+	}
+
+	return nil
+ReadStructBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T read struct begin error: ", p), err)
+ReadFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T read field %d begin error: ", p, fieldId), err)
+ReadFieldError:
+	return thrift.PrependError(fmt.Sprintf("%T read field %d '%s' error: ", p, fieldId, fieldIDToName_BianqueAPIGetPluginUserConfigResult[fieldId]), err)
+SkipFieldError:
+	return thrift.PrependError(fmt.Sprintf("%T field %d skip type %d error: ", p, fieldId, fieldTypeId), err)
+
+ReadFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T read field end error", p), err)
+ReadStructEndError:
+	return thrift.PrependError(fmt.Sprintf("%T read struct end error: ", p), err)
+}
+
+func (p *BianqueAPIGetPluginUserConfigResult) ReadField0(iprot thrift.TProtocol) error {
+	_field := plugin.NewPluginUserConfigView()
+	if err := _field.Read(iprot); err != nil {
+		return err
+	}
+	p.Success = _field
+	return nil
+}
+
+func (p *BianqueAPIGetPluginUserConfigResult) Write(oprot thrift.TProtocol) (err error) {
+	var fieldId int16
+	if err = oprot.WriteStructBegin("GetPluginUserConfig_result"); err != nil {
+		goto WriteStructBeginError
+	}
+	if p != nil {
+		if err = p.writeField0(oprot); err != nil {
+			fieldId = 0
+			goto WriteFieldError
+		}
+	}
+	if err = oprot.WriteFieldStop(); err != nil {
+		goto WriteFieldStopError
+	}
+	if err = oprot.WriteStructEnd(); err != nil {
+		goto WriteStructEndError
+	}
+	return nil
+WriteStructBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write struct begin error: ", p), err)
+WriteFieldError:
+	return thrift.PrependError(fmt.Sprintf("%T write field %d error: ", p, fieldId), err)
+WriteFieldStopError:
+	return thrift.PrependError(fmt.Sprintf("%T write field stop error: ", p), err)
+WriteStructEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write struct end error: ", p), err)
+}
+
+func (p *BianqueAPIGetPluginUserConfigResult) writeField0(oprot thrift.TProtocol) (err error) {
+	if p.IsSetSuccess() {
+		if err = oprot.WriteFieldBegin("success", thrift.STRUCT, 0); err != nil {
+			goto WriteFieldBeginError
+		}
+		if err := p.Success.Write(oprot); err != nil {
+			return err
+		}
+		if err = oprot.WriteFieldEnd(); err != nil {
+			goto WriteFieldEndError
+		}
+	}
+	return nil
+WriteFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 0 begin error: ", p), err)
+WriteFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 0 end error: ", p), err)
+}
+
+func (p *BianqueAPIGetPluginUserConfigResult) String() string {
+	if p == nil {
+		return "<nil>"
+	}
+	return fmt.Sprintf("BianqueAPIGetPluginUserConfigResult(%+v)", *p)
+
+}
+
+type BianqueAPISetPluginUserConfigArgs struct {
+	Req *plugin.SetPluginUserConfigReq `thrift:"req,1"`
+}
+
+func NewBianqueAPISetPluginUserConfigArgs() *BianqueAPISetPluginUserConfigArgs {
+	return &BianqueAPISetPluginUserConfigArgs{}
+}
+
+func (p *BianqueAPISetPluginUserConfigArgs) InitDefault() {
+}
+
+var BianqueAPISetPluginUserConfigArgs_Req_DEFAULT *plugin.SetPluginUserConfigReq
+
+func (p *BianqueAPISetPluginUserConfigArgs) GetReq() (v *plugin.SetPluginUserConfigReq) {
+	if !p.IsSetReq() {
+		return BianqueAPISetPluginUserConfigArgs_Req_DEFAULT
+	}
+	return p.Req
+}
+
+var fieldIDToName_BianqueAPISetPluginUserConfigArgs = map[int16]string{
+	1: "req",
+}
+
+func (p *BianqueAPISetPluginUserConfigArgs) IsSetReq() bool {
+	return p.Req != nil
+}
+
+func (p *BianqueAPISetPluginUserConfigArgs) Read(iprot thrift.TProtocol) (err error) {
+
+	var fieldTypeId thrift.TType
+	var fieldId int16
+
+	if _, err = iprot.ReadStructBegin(); err != nil {
+		goto ReadStructBeginError
+	}
+
+	for {
+		_, fieldTypeId, fieldId, err = iprot.ReadFieldBegin()
+		if err != nil {
+			goto ReadFieldBeginError
+		}
+		if fieldTypeId == thrift.STOP {
+			break
+		}
+
+		switch fieldId {
+		case 1:
+			if fieldTypeId == thrift.STRUCT {
+				if err = p.ReadField1(iprot); err != nil {
+					goto ReadFieldError
+				}
+			} else if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		default:
+			if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		}
+		if err = iprot.ReadFieldEnd(); err != nil {
+			goto ReadFieldEndError
+		}
+	}
+	if err = iprot.ReadStructEnd(); err != nil {
+		goto ReadStructEndError
+	}
+
+	return nil
+ReadStructBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T read struct begin error: ", p), err)
+ReadFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T read field %d begin error: ", p, fieldId), err)
+ReadFieldError:
+	return thrift.PrependError(fmt.Sprintf("%T read field %d '%s' error: ", p, fieldId, fieldIDToName_BianqueAPISetPluginUserConfigArgs[fieldId]), err)
+SkipFieldError:
+	return thrift.PrependError(fmt.Sprintf("%T field %d skip type %d error: ", p, fieldId, fieldTypeId), err)
+
+ReadFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T read field end error", p), err)
+ReadStructEndError:
+	return thrift.PrependError(fmt.Sprintf("%T read struct end error: ", p), err)
+}
+
+func (p *BianqueAPISetPluginUserConfigArgs) ReadField1(iprot thrift.TProtocol) error {
+	_field := plugin.NewSetPluginUserConfigReq()
+	if err := _field.Read(iprot); err != nil {
+		return err
+	}
+	p.Req = _field
+	return nil
+}
+
+func (p *BianqueAPISetPluginUserConfigArgs) Write(oprot thrift.TProtocol) (err error) {
+	var fieldId int16
+	if err = oprot.WriteStructBegin("SetPluginUserConfig_args"); err != nil {
+		goto WriteStructBeginError
+	}
+	if p != nil {
+		if err = p.writeField1(oprot); err != nil {
+			fieldId = 1
+			goto WriteFieldError
+		}
+	}
+	if err = oprot.WriteFieldStop(); err != nil {
+		goto WriteFieldStopError
+	}
+	if err = oprot.WriteStructEnd(); err != nil {
+		goto WriteStructEndError
+	}
+	return nil
+WriteStructBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write struct begin error: ", p), err)
+WriteFieldError:
+	return thrift.PrependError(fmt.Sprintf("%T write field %d error: ", p, fieldId), err)
+WriteFieldStopError:
+	return thrift.PrependError(fmt.Sprintf("%T write field stop error: ", p), err)
+WriteStructEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write struct end error: ", p), err)
+}
+
+func (p *BianqueAPISetPluginUserConfigArgs) writeField1(oprot thrift.TProtocol) (err error) {
+	if err = oprot.WriteFieldBegin("req", thrift.STRUCT, 1); err != nil {
+		goto WriteFieldBeginError
+	}
+	if err := p.Req.Write(oprot); err != nil {
+		return err
+	}
+	if err = oprot.WriteFieldEnd(); err != nil {
+		goto WriteFieldEndError
+	}
+	return nil
+WriteFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 1 begin error: ", p), err)
+WriteFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 1 end error: ", p), err)
+}
+
+func (p *BianqueAPISetPluginUserConfigArgs) String() string {
+	if p == nil {
+		return "<nil>"
+	}
+	return fmt.Sprintf("BianqueAPISetPluginUserConfigArgs(%+v)", *p)
+
+}
+
+type BianqueAPISetPluginUserConfigResult struct {
+	Success *plugin.PluginOpView `thrift:"success,0,optional"`
+}
+
+func NewBianqueAPISetPluginUserConfigResult() *BianqueAPISetPluginUserConfigResult {
+	return &BianqueAPISetPluginUserConfigResult{}
+}
+
+func (p *BianqueAPISetPluginUserConfigResult) InitDefault() {
+}
+
+var BianqueAPISetPluginUserConfigResult_Success_DEFAULT *plugin.PluginOpView
+
+func (p *BianqueAPISetPluginUserConfigResult) GetSuccess() (v *plugin.PluginOpView) {
+	if !p.IsSetSuccess() {
+		return BianqueAPISetPluginUserConfigResult_Success_DEFAULT
+	}
+	return p.Success
+}
+
+var fieldIDToName_BianqueAPISetPluginUserConfigResult = map[int16]string{
+	0: "success",
+}
+
+func (p *BianqueAPISetPluginUserConfigResult) IsSetSuccess() bool {
+	return p.Success != nil
+}
+
+func (p *BianqueAPISetPluginUserConfigResult) Read(iprot thrift.TProtocol) (err error) {
+
+	var fieldTypeId thrift.TType
+	var fieldId int16
+
+	if _, err = iprot.ReadStructBegin(); err != nil {
+		goto ReadStructBeginError
+	}
+
+	for {
+		_, fieldTypeId, fieldId, err = iprot.ReadFieldBegin()
+		if err != nil {
+			goto ReadFieldBeginError
+		}
+		if fieldTypeId == thrift.STOP {
+			break
+		}
+
+		switch fieldId {
+		case 0:
+			if fieldTypeId == thrift.STRUCT {
+				if err = p.ReadField0(iprot); err != nil {
+					goto ReadFieldError
+				}
+			} else if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		default:
+			if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		}
+		if err = iprot.ReadFieldEnd(); err != nil {
+			goto ReadFieldEndError
+		}
+	}
+	if err = iprot.ReadStructEnd(); err != nil {
+		goto ReadStructEndError
+	}
+
+	return nil
+ReadStructBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T read struct begin error: ", p), err)
+ReadFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T read field %d begin error: ", p, fieldId), err)
+ReadFieldError:
+	return thrift.PrependError(fmt.Sprintf("%T read field %d '%s' error: ", p, fieldId, fieldIDToName_BianqueAPISetPluginUserConfigResult[fieldId]), err)
+SkipFieldError:
+	return thrift.PrependError(fmt.Sprintf("%T field %d skip type %d error: ", p, fieldId, fieldTypeId), err)
+
+ReadFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T read field end error", p), err)
+ReadStructEndError:
+	return thrift.PrependError(fmt.Sprintf("%T read struct end error: ", p), err)
+}
+
+func (p *BianqueAPISetPluginUserConfigResult) ReadField0(iprot thrift.TProtocol) error {
+	_field := plugin.NewPluginOpView()
+	if err := _field.Read(iprot); err != nil {
+		return err
+	}
+	p.Success = _field
+	return nil
+}
+
+func (p *BianqueAPISetPluginUserConfigResult) Write(oprot thrift.TProtocol) (err error) {
+	var fieldId int16
+	if err = oprot.WriteStructBegin("SetPluginUserConfig_result"); err != nil {
+		goto WriteStructBeginError
+	}
+	if p != nil {
+		if err = p.writeField0(oprot); err != nil {
+			fieldId = 0
+			goto WriteFieldError
+		}
+	}
+	if err = oprot.WriteFieldStop(); err != nil {
+		goto WriteFieldStopError
+	}
+	if err = oprot.WriteStructEnd(); err != nil {
+		goto WriteStructEndError
+	}
+	return nil
+WriteStructBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write struct begin error: ", p), err)
+WriteFieldError:
+	return thrift.PrependError(fmt.Sprintf("%T write field %d error: ", p, fieldId), err)
+WriteFieldStopError:
+	return thrift.PrependError(fmt.Sprintf("%T write field stop error: ", p), err)
+WriteStructEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write struct end error: ", p), err)
+}
+
+func (p *BianqueAPISetPluginUserConfigResult) writeField0(oprot thrift.TProtocol) (err error) {
+	if p.IsSetSuccess() {
+		if err = oprot.WriteFieldBegin("success", thrift.STRUCT, 0); err != nil {
+			goto WriteFieldBeginError
+		}
+		if err := p.Success.Write(oprot); err != nil {
+			return err
+		}
+		if err = oprot.WriteFieldEnd(); err != nil {
+			goto WriteFieldEndError
+		}
+	}
+	return nil
+WriteFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 0 begin error: ", p), err)
+WriteFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 0 end error: ", p), err)
+}
+
+func (p *BianqueAPISetPluginUserConfigResult) String() string {
+	if p == nil {
+		return "<nil>"
+	}
+	return fmt.Sprintf("BianqueAPISetPluginUserConfigResult(%+v)", *p)
 
 }
 

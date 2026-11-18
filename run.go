@@ -1576,6 +1576,14 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 	// conf）；hub_url 空=缺省官方 hub（缺省常量单源在 markettool.DefaultHubURL，
 	// setter 内补缺省——conf 是配置形状层，不引 markettool）。
 	plugins.SetMarketSource(cfg.Market.HubURL, cfg.Market.Ref)
+	// 包用户配置落盘面（批598E）：data/plugins/<pack>/config.yaml。目录推导依据=
+	// SQLite 库文件父目录（conf 缺省 storage.sqlite.path=data/bianque.db ⇒ data/；
+	// BQ_SQLITE_PATH 环境隔离随之生效）——与凭证面 setupCredentialPlane 的 dataDir
+	// 同一推导（本文件 setupCredentialPlane 内 filepath.Dir(cfg.Storage.SQLite.Path)
+	// 前例）。刻意**不走** filepath.Dir(expertsDir)+"/data"：experts/ 与 data/ 的相对
+	// 位置不是契约（conf 可把两者指到任意根），跨界假设会在分离部署下静默写错地方。
+	// 注入而非新配置键：目录是纯派生物（跟数据根走），不值得占一个 conf 键（YAGNI）。
+	plugins.SetUserConfigDir(filepath.Join(filepath.Dir(cfg.Storage.SQLite.Path), "plugins"))
 	plugins.SetReload(func(ctx context.Context) error { _, _, err := experts.Reload(ctx); return err })
 	// 包知识同步（P1 通用能力）：knowledge/ → knowledge/packs/<pack>/ → RAG 索引；
 	// 卸载/禁用删除缓存并清理 Milvus 向量。失败只告警，不回滚包生命周期。

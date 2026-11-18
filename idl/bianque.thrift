@@ -428,6 +428,14 @@ service BianqueAPI {
     // 缺前提即拒+破坏性授权即拒——披露闭环与手工 bundle 安装同一套，前端复用）
     plugin.PluginOpView InstallMarketPlugin(1: plugin.MarketInstallReq req) (api.post="/api/v1/market/plugins/:name/install")
 
+    // 读包用户配置（批598E：打码回显——sensitive→__redacted__，bool/number 字符串化；
+    // 附 schema 声明面与 required 缺失判定；未登记包 404）
+    plugin.PluginUserConfigView GetPluginUserConfig(1: plugin.PluginNameReq req) (api.get="/api/v1/plugins/:name/user-config")
+
+    // 写包用户配置（批598E：values 全字符串化传输，服务端按 schema.type 解析回 typed；
+    // 整份替换——required 缺席/置空=拒绝，未知键=拒绝；审计 plugin.config_set 只记键名）
+    plugin.PluginOpView SetPluginUserConfig(1: plugin.SetPluginUserConfigReq req) (api.post="/api/v1/plugins/:name/user-config")
+
     // ─── 自动化（spec 2026-09-11-automation）───
     // 规则名册（新建在前）
     automation.ListAutomationsView ListAutomations() (api.get="/api/v1/automations")

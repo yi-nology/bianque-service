@@ -1442,3 +1442,13 @@ func _installmarketpluginMw() []app.HandlerFunc {
 	// your code...
 	return nil
 }
+
+func _getpluginuserconfigMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _setpluginuserconfigMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}

@@ -56,12 +56,27 @@ export interface PluginToolSurfaceView {
 // PluginDiagnosticView 插件登记 × experts/ 实盘对账诊断（批597，对标 ZCode
 // PluginDiagnosticCode）。codes 封闭词表与 internal/service/plugin/reconcile.go 的
 // DiagCodes 逐字互指（词表锁测试 reconcile_test.go TestDiagCodesLockedVocabulary 钉住）：
-// register_missing / fingerprint_drift / source_mismatch / dir_missing / pack_manifest_missing
-// severity: informational=观测+已自愈；warning=观测+需人工。
+// register_missing / fingerprint_drift / source_mismatch / dir_missing / pack_manifest_missing / config_incomplete
+// severity: informational=观测面（漂移已自愈 / config_incomplete 补齐即消）；
+// warning=观测+需人工。
 export interface PluginDiagnosticView {
   code: string;
   severity: string;
   detail: string;
+}
+
+// PluginUserConfigOptionView 包级用户配置项声明（批598E）：pack.yaml user_config 段
+// 逐项透出（schema 面，真实值不在此——回显走 user_config_values 打码面）。
+// default 为字符串化缺省值（bool→"true"/数字→十进制串；未声明=空串）。
+export interface PluginUserConfigOptionView {
+  key: string;
+  label: string;
+  // string|bool|number
+  type: string;
+  required: boolean;
+  sensitive: boolean;
+  // 字符串化；未声明=空串
+  default: string;
 }
 
 export interface PluginAdminView {
@@ -86,8 +101,14 @@ export interface PluginAdminView {
   derived_stale?: boolean;
   // 批次四百四十三：包级工具授权面（供应链透明）
   tool_surface?: PluginToolSurfaceView;
-  // 批597：对账诊断（informational=已自愈观测；warning=需人工）
+  // 批597：对账诊断（informational=观测面；warning=需人工）
   diagnostics: PluginDiagnosticView[];
+  // 批598E：用户配置声明面（包未声明=不下发）
+  user_config_schema?: PluginUserConfigOptionView[];
+  // 批598E：当前实际值（**打码回显**——sensitive→__redacted__，bool/number 字符串化；未配置=不下发）
+  user_config_values?: Record<string, string>;
+  // 批598E：required 键缺失（与诊断 config_incomplete 同一判据；未声明 user_config 的包不下发）
+  config_incomplete?: boolean;
 }
 
 // 专家级迷你包派生血缘（bq-markettool install --expert 写入 provenance.json；
@@ -179,5 +200,33 @@ export interface MarketInstallReq {
   name: string;
   // 批598：知情同意（包带入变更面/破坏性工具授权时须显式确认；缺省=即拒）——市场路径与手工 bundle 安装同一披露闭环
   allow_destructive_tools?: boolean;
+}
+
+// ── 包级用户配置（批598E：schema 声明面 × 实际值读写）──
+// PluginUserConfigView 单包用户配置整页视图（GET /api/v1/plugins/:name/user-config）。
+// values 为**打码回显**：sensitive→__redacted__（真实值不回显），bool→"true"/数字→
+// 十进制串（wire 统一字符串化；服务端按 schema.type 解析回 typed）。schema 空列表=
+// 包未声明 user_config。
+export interface PluginUserConfigView {
+  // 打码回显（空=未配置）
+  values: Record<string, string>;
+  // 声明面（pack.yaml user_config 透出）
+  schema: PluginUserConfigOptionView[];
+  // required 键缺失
+  config_incomplete: boolean;
+  // 缺失的 required 键名（补齐即消）
+  missing_required: string[];
+}
+
+// SetPluginUserConfigReq 写包用户配置（POST /api/v1/plugins/:name/user-config）。
+// values 全字符串化传输（bool→"true"/数字→十进制串）；服务端按 schema.type 解析回
+// typed，解析失败=400 可读错误。**整份替换**语义：required 键缺席/置空=拒绝
+// （required 不可删到缺失）；未知键=拒绝。sensitive 项传 __redacted__ 占位=
+// 「此键未改」（服务端回填现值——打码回显原样传回不会覆盖真实值；该字面量为
+// 保留字，不能作为真实值写入）。审计 plugin.config_set 只记键名集
+// （sensitive 值不进审计）。
+export interface SetPluginUserConfigReq {
+  name: string;
+  values: Record<string, string>;
 }
 

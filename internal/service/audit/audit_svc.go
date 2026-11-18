@@ -72,8 +72,9 @@ const (
 	AuditPluginUninstall = "plugin.uninstall"
 	AuditPluginEnable    = "plugin.enable"
 	AuditPluginDisable   = "plugin.disable"
-	AuditPluginRollback  = "plugin.rollback"  // 批次四百三十八（回滚到历史版本）
-	AuditPluginReconcile = "plugin.reconcile" // 批597 boot 对账摘要（filled/refreshed 非空才发，无漂移零噪声）
+	AuditPluginRollback  = "plugin.rollback"   // 批次四百三十八（回滚到历史版本）
+	AuditPluginReconcile = "plugin.reconcile"  // 批597 boot 对账摘要（filled/refreshed 非空才发，无漂移零噪声）
+	AuditPluginConfigSet = "plugin.config_set" // 批598E：包级用户配置写入（detail 只记键名集——sensitive 值不进审计）
 
 	AuditTeamCreate     = "team.create"
 	AuditTeamUpdate     = "team.update"

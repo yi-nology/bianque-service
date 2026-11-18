@@ -155,10 +155,15 @@ type OverviewSvc = overview.OverviewSvc
 type OverviewTrendPoint = overview.OverviewTrendPoint
 type OverviewUsage = overview.OverviewUsage
 type PluginAdminView = plugin.PluginAdminView
+
 // PluginDiagnostic 插件对账诊断（批597；封闭词表见 internal/service/plugin/reconcile.go DiagCodes）。
 type PluginDiagnostic = plugin.PluginDiagnostic
 type PluginDerivedFrom = plugin.PluginDerivedFrom
 type PluginSvc = plugin.PluginSvc
+
+// PackUserConfigOption 包级用户配置项声明（批598E；类型单源在 internal/agents，
+// plugin 包转发别名——biz/handler 映射 schema 面用）。
+type PackUserConfigOption = plugin.PackUserConfigOption
 
 // MarketCatalog/MarketEntry 市场目录视图（批598 A 段；biz/handler 消费）。
 type MarketCatalog = plugin.MarketCatalog
@@ -299,12 +304,14 @@ var TeamRowVisible = identity.TeamRowVisible
 var ValidHost = hostdiag.ValidHost
 var ValidatePackDeps = common.ValidatePackDeps
 var ValidateSessionInput = session.ValidateSessionInput
+var ParseUserConfigValues = plugin.ParseUserConfigValues // 批598E：wire 字符串化值 → typed
 var ValidateSkillRanges = common.ValidateSkillRanges
 var DestructiveTools = common.DestructiveTools
 var DiffLineage = content.DiffLineage
 var ErrAnchorDrifted = automation.ErrAnchorDrifted
 var ErrConfDisabled = inventory.ErrConfDisabled
 var ErrCorePlugin = plugin.ErrCorePlugin
+var ErrPluginNotFound = plugin.ErrPluginNotFound // 批598E：包用户配置面 404 判定
 var ErrLocked = expert.ErrLocked
 var ErrUnknownSkill = expert.ErrUnknownSkill
 var GoldenExpectRoutes = eval.GoldenExpectRoutes

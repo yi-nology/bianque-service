@@ -50,12 +50,25 @@ struct PluginToolSurfaceView {
 // PluginDiagnosticView 插件登记 × experts/ 实盘对账诊断（批597，对标 ZCode
 // PluginDiagnosticCode）。codes 封闭词表与 internal/service/plugin/reconcile.go 的
 // DiagCodes 逐字互指（词表锁测试 reconcile_test.go TestDiagCodesLockedVocabulary 钉住）：
-//   register_missing / fingerprint_drift / source_mismatch / dir_missing / pack_manifest_missing
-// severity: informational=观测+已自愈；warning=观测+需人工。
+//   register_missing / fingerprint_drift / source_mismatch / dir_missing / pack_manifest_missing / config_incomplete
+// severity: informational=观测面（漂移已自愈 / config_incomplete 补齐即消）；
+// warning=观测+需人工。
 struct PluginDiagnosticView {
     1: string code     (api.json="code")
     2: string severity (api.json="severity")
     3: string detail   (api.json="detail")
+}
+
+// PluginUserConfigOptionView 包级用户配置项声明（批598E）：pack.yaml user_config 段
+// 逐项透出（schema 面，真实值不在此——回显走 user_config_values 打码面）。
+// default 为字符串化缺省值（bool→"true"/数字→十进制串；未声明=空串）。
+struct PluginUserConfigOptionView {
+    1: string key      (api.json="key")
+    2: string label    (api.json="label")
+    3: string type     (api.json="type")     // string|bool|number
+    4: bool required   (api.json="required")
+    5: bool sensitive  (api.json="sensitive")
+    6: string default  (api.json="default")  // 字符串化；未声明=空串
 }
 
 struct PluginAdminView {
@@ -72,7 +85,10 @@ struct PluginAdminView {
     11: optional PluginDerivedFrom derived_from (api.json="derived_from") // 专家级迷你包血缘（子集安装产物，2026-10-05 批）
     12: optional bool derived_stale (api.json="derived_stale") // 源包在位版本 ≠ 派生时版本（源包升级后未重派生）
     13: optional PluginToolSurfaceView tool_surface (api.json="tool_surface") // 批次四百四十三：包级工具授权面（供应链透明）
-    14: list<PluginDiagnosticView> diagnostics (api.json="diagnostics") // 批597：对账诊断（informational=已自愈观测；warning=需人工）
+    14: list<PluginDiagnosticView> diagnostics (api.json="diagnostics") // 批597：对账诊断（informational=观测面；warning=需人工）
+    15: optional list<PluginUserConfigOptionView> user_config_schema (api.json="user_config_schema") // 批598E：用户配置声明面（包未声明=不下发）
+    16: optional map<string,string> user_config_values (api.json="user_config_values") // 批598E：当前实际值（**打码回显**——sensitive→__redacted__，bool/number 字符串化；未配置=不下发）
+    17: optional bool config_incomplete (api.json="config_incomplete") // 批598E：required 键缺失（与诊断 config_incomplete 同一判据；未声明 user_config 的包不下发）
 }
 
 // 专家级迷你包派生血缘（bq-markettool install --expert 写入 provenance.json；
@@ -149,4 +165,29 @@ struct ListMarketView {
 struct MarketInstallReq {
     1: string name (api.path="name") // hub 索引中的包名
     2: optional bool allow_destructive_tools (api.json="allow_destructive_tools") // 批598：知情同意（包带入变更面/破坏性工具授权时须显式确认；缺省=即拒）——市场路径与手工 bundle 安装同一披露闭环
+}
+
+// ── 包级用户配置（批598E：schema 声明面 × 实际值读写）──
+
+// PluginUserConfigView 单包用户配置整页视图（GET /api/v1/plugins/:name/user-config）。
+// values 为**打码回显**：sensitive→__redacted__（真实值不回显），bool→"true"/数字→
+// 十进制串（wire 统一字符串化；服务端按 schema.type 解析回 typed）。schema 空列表=
+// 包未声明 user_config。
+struct PluginUserConfigView {
+    1: map<string,string> values (api.json="values")                     // 打码回显（空=未配置）
+    2: list<PluginUserConfigOptionView> schema (api.json="schema")       // 声明面（pack.yaml user_config 透出）
+    3: bool config_incomplete (api.json="config_incomplete")             // required 键缺失
+    4: list<string> missing_required (api.json="missing_required")       // 缺失的 required 键名（补齐即消）
+}
+
+// SetPluginUserConfigReq 写包用户配置（POST /api/v1/plugins/:name/user-config）。
+// values 全字符串化传输（bool→"true"/数字→十进制串）；服务端按 schema.type 解析回
+// typed，解析失败=400 可读错误。**整份替换**语义：required 键缺席/置空=拒绝
+// （required 不可删到缺失）；未知键=拒绝。sensitive 项传 __redacted__ 占位=
+// 「此键未改」（服务端回填现值——打码回显原样传回不会覆盖真实值；该字面量为
+// 保留字，不能作为真实值写入）。审计 plugin.config_set 只记键名集
+// （sensitive 值不进审计）。
+struct SetPluginUserConfigReq {
+    1: string name (api.path="name")
+    2: map<string,string> values (api.json="values")
 }

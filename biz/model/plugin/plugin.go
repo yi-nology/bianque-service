@@ -1923,9 +1923,10 @@ func (p *PluginToolSurfaceView) String() string {
 // PluginDiagnosticCode）。codes 封闭词表与 internal/service/plugin/reconcile.go 的
 // DiagCodes 逐字互指（词表锁测试 reconcile_test.go TestDiagCodesLockedVocabulary 钉住）：
 //
-//	register_missing / fingerprint_drift / source_mismatch / dir_missing / pack_manifest_missing
+//	register_missing / fingerprint_drift / source_mismatch / dir_missing / pack_manifest_missing / config_incomplete
 //
-// severity: informational=观测+已自愈；warning=观测+需人工。
+// severity: informational=观测面（漂移已自愈 / config_incomplete 补齐即消）；
+// warning=观测+需人工。
 type PluginDiagnosticView struct {
 	Code     string `thrift:"code,1" form:"code" json:"code" query:"code"`
 	Severity string `thrift:"severity,2" form:"severity" json:"severity" query:"severity"`
@@ -2158,6 +2159,381 @@ func (p *PluginDiagnosticView) String() string {
 
 }
 
+// PluginUserConfigOptionView 包级用户配置项声明（批598E）：pack.yaml user_config 段
+// 逐项透出（schema 面，真实值不在此——回显走 user_config_values 打码面）。
+// default 为字符串化缺省值（bool→"true"/数字→十进制串；未声明=空串）。
+type PluginUserConfigOptionView struct {
+	Key   string `thrift:"key,1" form:"key" json:"key" query:"key"`
+	Label string `thrift:"label,2" form:"label" json:"label" query:"label"`
+	// string|bool|number
+	Type      string `thrift:"type,3" form:"type" json:"type" query:"type"`
+	Required  bool   `thrift:"required,4" form:"required" json:"required" query:"required"`
+	Sensitive bool   `thrift:"sensitive,5" form:"sensitive" json:"sensitive" query:"sensitive"`
+	// 字符串化；未声明=空串
+	Default string `thrift:"default,6" form:"default" json:"default" query:"default"`
+}
+
+func NewPluginUserConfigOptionView() *PluginUserConfigOptionView {
+	return &PluginUserConfigOptionView{}
+}
+
+func (p *PluginUserConfigOptionView) InitDefault() {
+}
+
+func (p *PluginUserConfigOptionView) GetKey() (v string) {
+	return p.Key
+}
+
+func (p *PluginUserConfigOptionView) GetLabel() (v string) {
+	return p.Label
+}
+
+func (p *PluginUserConfigOptionView) GetType() (v string) {
+	return p.Type
+}
+
+func (p *PluginUserConfigOptionView) GetRequired() (v bool) {
+	return p.Required
+}
+
+func (p *PluginUserConfigOptionView) GetSensitive() (v bool) {
+	return p.Sensitive
+}
+
+func (p *PluginUserConfigOptionView) GetDefault() (v string) {
+	return p.Default
+}
+
+var fieldIDToName_PluginUserConfigOptionView = map[int16]string{
+	1: "key",
+	2: "label",
+	3: "type",
+	4: "required",
+	5: "sensitive",
+	6: "default",
+}
+
+func (p *PluginUserConfigOptionView) Read(iprot thrift.TProtocol) (err error) {
+
+	var fieldTypeId thrift.TType
+	var fieldId int16
+
+	if _, err = iprot.ReadStructBegin(); err != nil {
+		goto ReadStructBeginError
+	}
+
+	for {
+		_, fieldTypeId, fieldId, err = iprot.ReadFieldBegin()
+		if err != nil {
+			goto ReadFieldBeginError
+		}
+		if fieldTypeId == thrift.STOP {
+			break
+		}
+
+		switch fieldId {
+		case 1:
+			if fieldTypeId == thrift.STRING {
+				if err = p.ReadField1(iprot); err != nil {
+					goto ReadFieldError
+				}
+			} else if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		case 2:
+			if fieldTypeId == thrift.STRING {
+				if err = p.ReadField2(iprot); err != nil {
+					goto ReadFieldError
+				}
+			} else if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		case 3:
+			if fieldTypeId == thrift.STRING {
+				if err = p.ReadField3(iprot); err != nil {
+					goto ReadFieldError
+				}
+			} else if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		case 4:
+			if fieldTypeId == thrift.BOOL {
+				if err = p.ReadField4(iprot); err != nil {
+					goto ReadFieldError
+				}
+			} else if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		case 5:
+			if fieldTypeId == thrift.BOOL {
+				if err = p.ReadField5(iprot); err != nil {
+					goto ReadFieldError
+				}
+			} else if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		case 6:
+			if fieldTypeId == thrift.STRING {
+				if err = p.ReadField6(iprot); err != nil {
+					goto ReadFieldError
+				}
+			} else if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		default:
+			if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		}
+		if err = iprot.ReadFieldEnd(); err != nil {
+			goto ReadFieldEndError
+		}
+	}
+	if err = iprot.ReadStructEnd(); err != nil {
+		goto ReadStructEndError
+	}
+
+	return nil
+ReadStructBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T read struct begin error: ", p), err)
+ReadFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T read field %d begin error: ", p, fieldId), err)
+ReadFieldError:
+	return thrift.PrependError(fmt.Sprintf("%T read field %d '%s' error: ", p, fieldId, fieldIDToName_PluginUserConfigOptionView[fieldId]), err)
+SkipFieldError:
+	return thrift.PrependError(fmt.Sprintf("%T field %d skip type %d error: ", p, fieldId, fieldTypeId), err)
+
+ReadFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T read field end error", p), err)
+ReadStructEndError:
+	return thrift.PrependError(fmt.Sprintf("%T read struct end error: ", p), err)
+}
+
+func (p *PluginUserConfigOptionView) ReadField1(iprot thrift.TProtocol) error {
+
+	var _field string
+	if v, err := iprot.ReadString(); err != nil {
+		return err
+	} else {
+		_field = v
+	}
+	p.Key = _field
+	return nil
+}
+func (p *PluginUserConfigOptionView) ReadField2(iprot thrift.TProtocol) error {
+
+	var _field string
+	if v, err := iprot.ReadString(); err != nil {
+		return err
+	} else {
+		_field = v
+	}
+	p.Label = _field
+	return nil
+}
+func (p *PluginUserConfigOptionView) ReadField3(iprot thrift.TProtocol) error {
+
+	var _field string
+	if v, err := iprot.ReadString(); err != nil {
+		return err
+	} else {
+		_field = v
+	}
+	p.Type = _field
+	return nil
+}
+func (p *PluginUserConfigOptionView) ReadField4(iprot thrift.TProtocol) error {
+
+	var _field bool
+	if v, err := iprot.ReadBool(); err != nil {
+		return err
+	} else {
+		_field = v
+	}
+	p.Required = _field
+	return nil
+}
+func (p *PluginUserConfigOptionView) ReadField5(iprot thrift.TProtocol) error {
+
+	var _field bool
+	if v, err := iprot.ReadBool(); err != nil {
+		return err
+	} else {
+		_field = v
+	}
+	p.Sensitive = _field
+	return nil
+}
+func (p *PluginUserConfigOptionView) ReadField6(iprot thrift.TProtocol) error {
+
+	var _field string
+	if v, err := iprot.ReadString(); err != nil {
+		return err
+	} else {
+		_field = v
+	}
+	p.Default = _field
+	return nil
+}
+
+func (p *PluginUserConfigOptionView) Write(oprot thrift.TProtocol) (err error) {
+	var fieldId int16
+	if err = oprot.WriteStructBegin("PluginUserConfigOptionView"); err != nil {
+		goto WriteStructBeginError
+	}
+	if p != nil {
+		if err = p.writeField1(oprot); err != nil {
+			fieldId = 1
+			goto WriteFieldError
+		}
+		if err = p.writeField2(oprot); err != nil {
+			fieldId = 2
+			goto WriteFieldError
+		}
+		if err = p.writeField3(oprot); err != nil {
+			fieldId = 3
+			goto WriteFieldError
+		}
+		if err = p.writeField4(oprot); err != nil {
+			fieldId = 4
+			goto WriteFieldError
+		}
+		if err = p.writeField5(oprot); err != nil {
+			fieldId = 5
+			goto WriteFieldError
+		}
+		if err = p.writeField6(oprot); err != nil {
+			fieldId = 6
+			goto WriteFieldError
+		}
+	}
+	if err = oprot.WriteFieldStop(); err != nil {
+		goto WriteFieldStopError
+	}
+	if err = oprot.WriteStructEnd(); err != nil {
+		goto WriteStructEndError
+	}
+	return nil
+WriteStructBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write struct begin error: ", p), err)
+WriteFieldError:
+	return thrift.PrependError(fmt.Sprintf("%T write field %d error: ", p, fieldId), err)
+WriteFieldStopError:
+	return thrift.PrependError(fmt.Sprintf("%T write field stop error: ", p), err)
+WriteStructEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write struct end error: ", p), err)
+}
+
+func (p *PluginUserConfigOptionView) writeField1(oprot thrift.TProtocol) (err error) {
+	if err = oprot.WriteFieldBegin("key", thrift.STRING, 1); err != nil {
+		goto WriteFieldBeginError
+	}
+	if err := oprot.WriteString(p.Key); err != nil {
+		return err
+	}
+	if err = oprot.WriteFieldEnd(); err != nil {
+		goto WriteFieldEndError
+	}
+	return nil
+WriteFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 1 begin error: ", p), err)
+WriteFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 1 end error: ", p), err)
+}
+
+func (p *PluginUserConfigOptionView) writeField2(oprot thrift.TProtocol) (err error) {
+	if err = oprot.WriteFieldBegin("label", thrift.STRING, 2); err != nil {
+		goto WriteFieldBeginError
+	}
+	if err := oprot.WriteString(p.Label); err != nil {
+		return err
+	}
+	if err = oprot.WriteFieldEnd(); err != nil {
+		goto WriteFieldEndError
+	}
+	return nil
+WriteFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 2 begin error: ", p), err)
+WriteFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 2 end error: ", p), err)
+}
+
+func (p *PluginUserConfigOptionView) writeField3(oprot thrift.TProtocol) (err error) {
+	if err = oprot.WriteFieldBegin("type", thrift.STRING, 3); err != nil {
+		goto WriteFieldBeginError
+	}
+	if err := oprot.WriteString(p.Type); err != nil {
+		return err
+	}
+	if err = oprot.WriteFieldEnd(); err != nil {
+		goto WriteFieldEndError
+	}
+	return nil
+WriteFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 3 begin error: ", p), err)
+WriteFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 3 end error: ", p), err)
+}
+
+func (p *PluginUserConfigOptionView) writeField4(oprot thrift.TProtocol) (err error) {
+	if err = oprot.WriteFieldBegin("required", thrift.BOOL, 4); err != nil {
+		goto WriteFieldBeginError
+	}
+	if err := oprot.WriteBool(p.Required); err != nil {
+		return err
+	}
+	if err = oprot.WriteFieldEnd(); err != nil {
+		goto WriteFieldEndError
+	}
+	return nil
+WriteFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 4 begin error: ", p), err)
+WriteFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 4 end error: ", p), err)
+}
+
+func (p *PluginUserConfigOptionView) writeField5(oprot thrift.TProtocol) (err error) {
+	if err = oprot.WriteFieldBegin("sensitive", thrift.BOOL, 5); err != nil {
+		goto WriteFieldBeginError
+	}
+	if err := oprot.WriteBool(p.Sensitive); err != nil {
+		return err
+	}
+	if err = oprot.WriteFieldEnd(); err != nil {
+		goto WriteFieldEndError
+	}
+	return nil
+WriteFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 5 begin error: ", p), err)
+WriteFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 5 end error: ", p), err)
+}
+
+func (p *PluginUserConfigOptionView) writeField6(oprot thrift.TProtocol) (err error) {
+	if err = oprot.WriteFieldBegin("default", thrift.STRING, 6); err != nil {
+		goto WriteFieldBeginError
+	}
+	if err := oprot.WriteString(p.Default); err != nil {
+		return err
+	}
+	if err = oprot.WriteFieldEnd(); err != nil {
+		goto WriteFieldEndError
+	}
+	return nil
+WriteFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 6 begin error: ", p), err)
+WriteFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 6 end error: ", p), err)
+}
+
+func (p *PluginUserConfigOptionView) String() string {
+	if p == nil {
+		return "<nil>"
+	}
+	return fmt.Sprintf("PluginUserConfigOptionView(%+v)", *p)
+
+}
+
 type PluginAdminView struct {
 	Name string `thrift:"name,1" form:"name" json:"name" query:"name"`
 	// core|market
@@ -2180,8 +2556,14 @@ type PluginAdminView struct {
 	DerivedStale *bool `thrift:"derived_stale,12,optional" form:"derived_stale" json:"derived_stale,omitempty" query:"derived_stale"`
 	// 批次四百四十三：包级工具授权面（供应链透明）
 	ToolSurface *PluginToolSurfaceView `thrift:"tool_surface,13,optional" form:"tool_surface" json:"tool_surface,omitempty" query:"tool_surface"`
-	// 批597：对账诊断（informational=已自愈观测；warning=需人工）
+	// 批597：对账诊断（informational=观测面；warning=需人工）
 	Diagnostics []*PluginDiagnosticView `thrift:"diagnostics,14,default,list<PluginDiagnosticView>" form:"diagnostics" json:"diagnostics" query:"diagnostics"`
+	// 批598E：用户配置声明面（包未声明=不下发）
+	UserConfigSchema []*PluginUserConfigOptionView `thrift:"user_config_schema,15,optional,list<PluginUserConfigOptionView>" form:"user_config_schema" json:"user_config_schema,omitempty" query:"user_config_schema"`
+	// 批598E：当前实际值（**打码回显**——sensitive→__redacted__，bool/number 字符串化；未配置=不下发）
+	UserConfigValues map[string]string `thrift:"user_config_values,16,optional" form:"user_config_values" json:"user_config_values,omitempty" query:"user_config_values"`
+	// 批598E：required 键缺失（与诊断 config_incomplete 同一判据；未声明 user_config 的包不下发）
+	ConfigIncomplete *bool `thrift:"config_incomplete,17,optional" form:"config_incomplete" json:"config_incomplete,omitempty" query:"config_incomplete"`
 }
 
 func NewPluginAdminView() *PluginAdminView {
@@ -2262,6 +2644,33 @@ func (p *PluginAdminView) GetDiagnostics() (v []*PluginDiagnosticView) {
 	return p.Diagnostics
 }
 
+var PluginAdminView_UserConfigSchema_DEFAULT []*PluginUserConfigOptionView
+
+func (p *PluginAdminView) GetUserConfigSchema() (v []*PluginUserConfigOptionView) {
+	if !p.IsSetUserConfigSchema() {
+		return PluginAdminView_UserConfigSchema_DEFAULT
+	}
+	return p.UserConfigSchema
+}
+
+var PluginAdminView_UserConfigValues_DEFAULT map[string]string
+
+func (p *PluginAdminView) GetUserConfigValues() (v map[string]string) {
+	if !p.IsSetUserConfigValues() {
+		return PluginAdminView_UserConfigValues_DEFAULT
+	}
+	return p.UserConfigValues
+}
+
+var PluginAdminView_ConfigIncomplete_DEFAULT bool
+
+func (p *PluginAdminView) GetConfigIncomplete() (v bool) {
+	if !p.IsSetConfigIncomplete() {
+		return PluginAdminView_ConfigIncomplete_DEFAULT
+	}
+	return *p.ConfigIncomplete
+}
+
 var fieldIDToName_PluginAdminView = map[int16]string{
 	1:  "name",
 	2:  "source",
@@ -2277,6 +2686,9 @@ var fieldIDToName_PluginAdminView = map[int16]string{
 	12: "derived_stale",
 	13: "tool_surface",
 	14: "diagnostics",
+	15: "user_config_schema",
+	16: "user_config_values",
+	17: "config_incomplete",
 }
 
 func (p *PluginAdminView) IsSetDerivedFrom() bool {
@@ -2289,6 +2701,18 @@ func (p *PluginAdminView) IsSetDerivedStale() bool {
 
 func (p *PluginAdminView) IsSetToolSurface() bool {
 	return p.ToolSurface != nil
+}
+
+func (p *PluginAdminView) IsSetUserConfigSchema() bool {
+	return p.UserConfigSchema != nil
+}
+
+func (p *PluginAdminView) IsSetUserConfigValues() bool {
+	return p.UserConfigValues != nil
+}
+
+func (p *PluginAdminView) IsSetConfigIncomplete() bool {
+	return p.ConfigIncomplete != nil
 }
 
 func (p *PluginAdminView) Read(iprot thrift.TProtocol) (err error) {
@@ -2417,6 +2841,30 @@ func (p *PluginAdminView) Read(iprot thrift.TProtocol) (err error) {
 		case 14:
 			if fieldTypeId == thrift.LIST {
 				if err = p.ReadField14(iprot); err != nil {
+					goto ReadFieldError
+				}
+			} else if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		case 15:
+			if fieldTypeId == thrift.LIST {
+				if err = p.ReadField15(iprot); err != nil {
+					goto ReadFieldError
+				}
+			} else if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		case 16:
+			if fieldTypeId == thrift.MAP {
+				if err = p.ReadField16(iprot); err != nil {
+					goto ReadFieldError
+				}
+			} else if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		case 17:
+			if fieldTypeId == thrift.BOOL {
+				if err = p.ReadField17(iprot); err != nil {
 					goto ReadFieldError
 				}
 			} else if err = iprot.Skip(fieldTypeId); err != nil {
@@ -2623,6 +3071,69 @@ func (p *PluginAdminView) ReadField14(iprot thrift.TProtocol) error {
 	p.Diagnostics = _field
 	return nil
 }
+func (p *PluginAdminView) ReadField15(iprot thrift.TProtocol) error {
+	_, size, err := iprot.ReadListBegin()
+	if err != nil {
+		return err
+	}
+	_field := make([]*PluginUserConfigOptionView, 0, size)
+	values := make([]PluginUserConfigOptionView, size)
+	for i := 0; i < size; i++ {
+		_elem := &values[i]
+		_elem.InitDefault()
+
+		if err := _elem.Read(iprot); err != nil {
+			return err
+		}
+
+		_field = append(_field, _elem)
+	}
+	if err := iprot.ReadListEnd(); err != nil {
+		return err
+	}
+	p.UserConfigSchema = _field
+	return nil
+}
+func (p *PluginAdminView) ReadField16(iprot thrift.TProtocol) error {
+	_, _, size, err := iprot.ReadMapBegin()
+	if err != nil {
+		return err
+	}
+	_field := make(map[string]string, size)
+	for i := 0; i < size; i++ {
+		var _key string
+		if v, err := iprot.ReadString(); err != nil {
+			return err
+		} else {
+			_key = v
+		}
+
+		var _val string
+		if v, err := iprot.ReadString(); err != nil {
+			return err
+		} else {
+			_val = v
+		}
+
+		_field[_key] = _val
+	}
+	if err := iprot.ReadMapEnd(); err != nil {
+		return err
+	}
+	p.UserConfigValues = _field
+	return nil
+}
+func (p *PluginAdminView) ReadField17(iprot thrift.TProtocol) error {
+
+	var _field *bool
+	if v, err := iprot.ReadBool(); err != nil {
+		return err
+	} else {
+		_field = &v
+	}
+	p.ConfigIncomplete = _field
+	return nil
+}
 
 func (p *PluginAdminView) Write(oprot thrift.TProtocol) (err error) {
 	var fieldId int16
@@ -2684,6 +3195,18 @@ func (p *PluginAdminView) Write(oprot thrift.TProtocol) (err error) {
 		}
 		if err = p.writeField14(oprot); err != nil {
 			fieldId = 14
+			goto WriteFieldError
+		}
+		if err = p.writeField15(oprot); err != nil {
+			fieldId = 15
+			goto WriteFieldError
+		}
+		if err = p.writeField16(oprot); err != nil {
+			fieldId = 16
+			goto WriteFieldError
+		}
+		if err = p.writeField17(oprot); err != nil {
+			fieldId = 17
 			goto WriteFieldError
 		}
 	}
@@ -2962,6 +3485,82 @@ WriteFieldBeginError:
 	return thrift.PrependError(fmt.Sprintf("%T write field 14 begin error: ", p), err)
 WriteFieldEndError:
 	return thrift.PrependError(fmt.Sprintf("%T write field 14 end error: ", p), err)
+}
+
+func (p *PluginAdminView) writeField15(oprot thrift.TProtocol) (err error) {
+	if p.IsSetUserConfigSchema() {
+		if err = oprot.WriteFieldBegin("user_config_schema", thrift.LIST, 15); err != nil {
+			goto WriteFieldBeginError
+		}
+		if err := oprot.WriteListBegin(thrift.STRUCT, len(p.UserConfigSchema)); err != nil {
+			return err
+		}
+		for _, v := range p.UserConfigSchema {
+			if err := v.Write(oprot); err != nil {
+				return err
+			}
+		}
+		if err := oprot.WriteListEnd(); err != nil {
+			return err
+		}
+		if err = oprot.WriteFieldEnd(); err != nil {
+			goto WriteFieldEndError
+		}
+	}
+	return nil
+WriteFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 15 begin error: ", p), err)
+WriteFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 15 end error: ", p), err)
+}
+
+func (p *PluginAdminView) writeField16(oprot thrift.TProtocol) (err error) {
+	if p.IsSetUserConfigValues() {
+		if err = oprot.WriteFieldBegin("user_config_values", thrift.MAP, 16); err != nil {
+			goto WriteFieldBeginError
+		}
+		if err := oprot.WriteMapBegin(thrift.STRING, thrift.STRING, len(p.UserConfigValues)); err != nil {
+			return err
+		}
+		for k, v := range p.UserConfigValues {
+			if err := oprot.WriteString(k); err != nil {
+				return err
+			}
+			if err := oprot.WriteString(v); err != nil {
+				return err
+			}
+		}
+		if err := oprot.WriteMapEnd(); err != nil {
+			return err
+		}
+		if err = oprot.WriteFieldEnd(); err != nil {
+			goto WriteFieldEndError
+		}
+	}
+	return nil
+WriteFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 16 begin error: ", p), err)
+WriteFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 16 end error: ", p), err)
+}
+
+func (p *PluginAdminView) writeField17(oprot thrift.TProtocol) (err error) {
+	if p.IsSetConfigIncomplete() {
+		if err = oprot.WriteFieldBegin("config_incomplete", thrift.BOOL, 17); err != nil {
+			goto WriteFieldBeginError
+		}
+		if err := oprot.WriteBool(*p.ConfigIncomplete); err != nil {
+			return err
+		}
+		if err = oprot.WriteFieldEnd(); err != nil {
+			goto WriteFieldEndError
+		}
+	}
+	return nil
+WriteFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 17 begin error: ", p), err)
+WriteFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 17 end error: ", p), err)
 }
 
 func (p *PluginAdminView) String() string {
@@ -5836,5 +6435,583 @@ func (p *MarketInstallReq) String() string {
 		return "<nil>"
 	}
 	return fmt.Sprintf("MarketInstallReq(%+v)", *p)
+
+}
+
+// ── 包级用户配置（批598E：schema 声明面 × 实际值读写）──
+// PluginUserConfigView 单包用户配置整页视图（GET /api/v1/plugins/:name/user-config）。
+// values 为**打码回显**：sensitive→__redacted__（真实值不回显），bool→"true"/数字→
+// 十进制串（wire 统一字符串化；服务端按 schema.type 解析回 typed）。schema 空列表=
+// 包未声明 user_config。
+type PluginUserConfigView struct {
+	// 打码回显（空=未配置）
+	Values map[string]string `thrift:"values,1" form:"values" json:"values" query:"values"`
+	// 声明面（pack.yaml user_config 透出）
+	Schema []*PluginUserConfigOptionView `thrift:"schema,2,default,list<PluginUserConfigOptionView>" form:"schema" json:"schema" query:"schema"`
+	// required 键缺失
+	ConfigIncomplete bool `thrift:"config_incomplete,3" form:"config_incomplete" json:"config_incomplete" query:"config_incomplete"`
+	// 缺失的 required 键名（补齐即消）
+	MissingRequired []string `thrift:"missing_required,4,default,list<string>" form:"missing_required" json:"missing_required" query:"missing_required"`
+}
+
+func NewPluginUserConfigView() *PluginUserConfigView {
+	return &PluginUserConfigView{}
+}
+
+func (p *PluginUserConfigView) InitDefault() {
+}
+
+func (p *PluginUserConfigView) GetValues() (v map[string]string) {
+	return p.Values
+}
+
+func (p *PluginUserConfigView) GetSchema() (v []*PluginUserConfigOptionView) {
+	return p.Schema
+}
+
+func (p *PluginUserConfigView) GetConfigIncomplete() (v bool) {
+	return p.ConfigIncomplete
+}
+
+func (p *PluginUserConfigView) GetMissingRequired() (v []string) {
+	return p.MissingRequired
+}
+
+var fieldIDToName_PluginUserConfigView = map[int16]string{
+	1: "values",
+	2: "schema",
+	3: "config_incomplete",
+	4: "missing_required",
+}
+
+func (p *PluginUserConfigView) Read(iprot thrift.TProtocol) (err error) {
+
+	var fieldTypeId thrift.TType
+	var fieldId int16
+
+	if _, err = iprot.ReadStructBegin(); err != nil {
+		goto ReadStructBeginError
+	}
+
+	for {
+		_, fieldTypeId, fieldId, err = iprot.ReadFieldBegin()
+		if err != nil {
+			goto ReadFieldBeginError
+		}
+		if fieldTypeId == thrift.STOP {
+			break
+		}
+
+		switch fieldId {
+		case 1:
+			if fieldTypeId == thrift.MAP {
+				if err = p.ReadField1(iprot); err != nil {
+					goto ReadFieldError
+				}
+			} else if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		case 2:
+			if fieldTypeId == thrift.LIST {
+				if err = p.ReadField2(iprot); err != nil {
+					goto ReadFieldError
+				}
+			} else if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		case 3:
+			if fieldTypeId == thrift.BOOL {
+				if err = p.ReadField3(iprot); err != nil {
+					goto ReadFieldError
+				}
+			} else if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		case 4:
+			if fieldTypeId == thrift.LIST {
+				if err = p.ReadField4(iprot); err != nil {
+					goto ReadFieldError
+				}
+			} else if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		default:
+			if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		}
+		if err = iprot.ReadFieldEnd(); err != nil {
+			goto ReadFieldEndError
+		}
+	}
+	if err = iprot.ReadStructEnd(); err != nil {
+		goto ReadStructEndError
+	}
+
+	return nil
+ReadStructBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T read struct begin error: ", p), err)
+ReadFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T read field %d begin error: ", p, fieldId), err)
+ReadFieldError:
+	return thrift.PrependError(fmt.Sprintf("%T read field %d '%s' error: ", p, fieldId, fieldIDToName_PluginUserConfigView[fieldId]), err)
+SkipFieldError:
+	return thrift.PrependError(fmt.Sprintf("%T field %d skip type %d error: ", p, fieldId, fieldTypeId), err)
+
+ReadFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T read field end error", p), err)
+ReadStructEndError:
+	return thrift.PrependError(fmt.Sprintf("%T read struct end error: ", p), err)
+}
+
+func (p *PluginUserConfigView) ReadField1(iprot thrift.TProtocol) error {
+	_, _, size, err := iprot.ReadMapBegin()
+	if err != nil {
+		return err
+	}
+	_field := make(map[string]string, size)
+	for i := 0; i < size; i++ {
+		var _key string
+		if v, err := iprot.ReadString(); err != nil {
+			return err
+		} else {
+			_key = v
+		}
+
+		var _val string
+		if v, err := iprot.ReadString(); err != nil {
+			return err
+		} else {
+			_val = v
+		}
+
+		_field[_key] = _val
+	}
+	if err := iprot.ReadMapEnd(); err != nil {
+		return err
+	}
+	p.Values = _field
+	return nil
+}
+func (p *PluginUserConfigView) ReadField2(iprot thrift.TProtocol) error {
+	_, size, err := iprot.ReadListBegin()
+	if err != nil {
+		return err
+	}
+	_field := make([]*PluginUserConfigOptionView, 0, size)
+	values := make([]PluginUserConfigOptionView, size)
+	for i := 0; i < size; i++ {
+		_elem := &values[i]
+		_elem.InitDefault()
+
+		if err := _elem.Read(iprot); err != nil {
+			return err
+		}
+
+		_field = append(_field, _elem)
+	}
+	if err := iprot.ReadListEnd(); err != nil {
+		return err
+	}
+	p.Schema = _field
+	return nil
+}
+func (p *PluginUserConfigView) ReadField3(iprot thrift.TProtocol) error {
+
+	var _field bool
+	if v, err := iprot.ReadBool(); err != nil {
+		return err
+	} else {
+		_field = v
+	}
+	p.ConfigIncomplete = _field
+	return nil
+}
+func (p *PluginUserConfigView) ReadField4(iprot thrift.TProtocol) error {
+	_, size, err := iprot.ReadListBegin()
+	if err != nil {
+		return err
+	}
+	_field := make([]string, 0, size)
+	for i := 0; i < size; i++ {
+
+		var _elem string
+		if v, err := iprot.ReadString(); err != nil {
+			return err
+		} else {
+			_elem = v
+		}
+
+		_field = append(_field, _elem)
+	}
+	if err := iprot.ReadListEnd(); err != nil {
+		return err
+	}
+	p.MissingRequired = _field
+	return nil
+}
+
+func (p *PluginUserConfigView) Write(oprot thrift.TProtocol) (err error) {
+	var fieldId int16
+	if err = oprot.WriteStructBegin("PluginUserConfigView"); err != nil {
+		goto WriteStructBeginError
+	}
+	if p != nil {
+		if err = p.writeField1(oprot); err != nil {
+			fieldId = 1
+			goto WriteFieldError
+		}
+		if err = p.writeField2(oprot); err != nil {
+			fieldId = 2
+			goto WriteFieldError
+		}
+		if err = p.writeField3(oprot); err != nil {
+			fieldId = 3
+			goto WriteFieldError
+		}
+		if err = p.writeField4(oprot); err != nil {
+			fieldId = 4
+			goto WriteFieldError
+		}
+	}
+	if err = oprot.WriteFieldStop(); err != nil {
+		goto WriteFieldStopError
+	}
+	if err = oprot.WriteStructEnd(); err != nil {
+		goto WriteStructEndError
+	}
+	return nil
+WriteStructBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write struct begin error: ", p), err)
+WriteFieldError:
+	return thrift.PrependError(fmt.Sprintf("%T write field %d error: ", p, fieldId), err)
+WriteFieldStopError:
+	return thrift.PrependError(fmt.Sprintf("%T write field stop error: ", p), err)
+WriteStructEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write struct end error: ", p), err)
+}
+
+func (p *PluginUserConfigView) writeField1(oprot thrift.TProtocol) (err error) {
+	if err = oprot.WriteFieldBegin("values", thrift.MAP, 1); err != nil {
+		goto WriteFieldBeginError
+	}
+	if err := oprot.WriteMapBegin(thrift.STRING, thrift.STRING, len(p.Values)); err != nil {
+		return err
+	}
+	for k, v := range p.Values {
+		if err := oprot.WriteString(k); err != nil {
+			return err
+		}
+		if err := oprot.WriteString(v); err != nil {
+			return err
+		}
+	}
+	if err := oprot.WriteMapEnd(); err != nil {
+		return err
+	}
+	if err = oprot.WriteFieldEnd(); err != nil {
+		goto WriteFieldEndError
+	}
+	return nil
+WriteFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 1 begin error: ", p), err)
+WriteFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 1 end error: ", p), err)
+}
+
+func (p *PluginUserConfigView) writeField2(oprot thrift.TProtocol) (err error) {
+	if err = oprot.WriteFieldBegin("schema", thrift.LIST, 2); err != nil {
+		goto WriteFieldBeginError
+	}
+	if err := oprot.WriteListBegin(thrift.STRUCT, len(p.Schema)); err != nil {
+		return err
+	}
+	for _, v := range p.Schema {
+		if err := v.Write(oprot); err != nil {
+			return err
+		}
+	}
+	if err := oprot.WriteListEnd(); err != nil {
+		return err
+	}
+	if err = oprot.WriteFieldEnd(); err != nil {
+		goto WriteFieldEndError
+	}
+	return nil
+WriteFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 2 begin error: ", p), err)
+WriteFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 2 end error: ", p), err)
+}
+
+func (p *PluginUserConfigView) writeField3(oprot thrift.TProtocol) (err error) {
+	if err = oprot.WriteFieldBegin("config_incomplete", thrift.BOOL, 3); err != nil {
+		goto WriteFieldBeginError
+	}
+	if err := oprot.WriteBool(p.ConfigIncomplete); err != nil {
+		return err
+	}
+	if err = oprot.WriteFieldEnd(); err != nil {
+		goto WriteFieldEndError
+	}
+	return nil
+WriteFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 3 begin error: ", p), err)
+WriteFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 3 end error: ", p), err)
+}
+
+func (p *PluginUserConfigView) writeField4(oprot thrift.TProtocol) (err error) {
+	if err = oprot.WriteFieldBegin("missing_required", thrift.LIST, 4); err != nil {
+		goto WriteFieldBeginError
+	}
+	if err := oprot.WriteListBegin(thrift.STRING, len(p.MissingRequired)); err != nil {
+		return err
+	}
+	for _, v := range p.MissingRequired {
+		if err := oprot.WriteString(v); err != nil {
+			return err
+		}
+	}
+	if err := oprot.WriteListEnd(); err != nil {
+		return err
+	}
+	if err = oprot.WriteFieldEnd(); err != nil {
+		goto WriteFieldEndError
+	}
+	return nil
+WriteFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 4 begin error: ", p), err)
+WriteFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 4 end error: ", p), err)
+}
+
+func (p *PluginUserConfigView) String() string {
+	if p == nil {
+		return "<nil>"
+	}
+	return fmt.Sprintf("PluginUserConfigView(%+v)", *p)
+
+}
+
+// SetPluginUserConfigReq 写包用户配置（POST /api/v1/plugins/:name/user-config）。
+// values 全字符串化传输（bool→"true"/数字→十进制串）；服务端按 schema.type 解析回
+// typed，解析失败=400 可读错误。**整份替换**语义：required 键缺席/置空=拒绝
+// （required 不可删到缺失）；未知键=拒绝。sensitive 项传 __redacted__ 占位=
+// 「此键未改」（服务端回填现值——打码回显原样传回不会覆盖真实值；该字面量为
+// 保留字，不能作为真实值写入）。审计 plugin.config_set 只记键名集
+// （sensitive 值不进审计）。
+type SetPluginUserConfigReq struct {
+	Name   string            `thrift:"name,1" json:"name" path:"name"`
+	Values map[string]string `thrift:"values,2" form:"values" json:"values" query:"values"`
+}
+
+func NewSetPluginUserConfigReq() *SetPluginUserConfigReq {
+	return &SetPluginUserConfigReq{}
+}
+
+func (p *SetPluginUserConfigReq) InitDefault() {
+}
+
+func (p *SetPluginUserConfigReq) GetName() (v string) {
+	return p.Name
+}
+
+func (p *SetPluginUserConfigReq) GetValues() (v map[string]string) {
+	return p.Values
+}
+
+var fieldIDToName_SetPluginUserConfigReq = map[int16]string{
+	1: "name",
+	2: "values",
+}
+
+func (p *SetPluginUserConfigReq) Read(iprot thrift.TProtocol) (err error) {
+
+	var fieldTypeId thrift.TType
+	var fieldId int16
+
+	if _, err = iprot.ReadStructBegin(); err != nil {
+		goto ReadStructBeginError
+	}
+
+	for {
+		_, fieldTypeId, fieldId, err = iprot.ReadFieldBegin()
+		if err != nil {
+			goto ReadFieldBeginError
+		}
+		if fieldTypeId == thrift.STOP {
+			break
+		}
+
+		switch fieldId {
+		case 1:
+			if fieldTypeId == thrift.STRING {
+				if err = p.ReadField1(iprot); err != nil {
+					goto ReadFieldError
+				}
+			} else if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		case 2:
+			if fieldTypeId == thrift.MAP {
+				if err = p.ReadField2(iprot); err != nil {
+					goto ReadFieldError
+				}
+			} else if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		default:
+			if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		}
+		if err = iprot.ReadFieldEnd(); err != nil {
+			goto ReadFieldEndError
+		}
+	}
+	if err = iprot.ReadStructEnd(); err != nil {
+		goto ReadStructEndError
+	}
+
+	return nil
+ReadStructBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T read struct begin error: ", p), err)
+ReadFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T read field %d begin error: ", p, fieldId), err)
+ReadFieldError:
+	return thrift.PrependError(fmt.Sprintf("%T read field %d '%s' error: ", p, fieldId, fieldIDToName_SetPluginUserConfigReq[fieldId]), err)
+SkipFieldError:
+	return thrift.PrependError(fmt.Sprintf("%T field %d skip type %d error: ", p, fieldId, fieldTypeId), err)
+
+ReadFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T read field end error", p), err)
+ReadStructEndError:
+	return thrift.PrependError(fmt.Sprintf("%T read struct end error: ", p), err)
+}
+
+func (p *SetPluginUserConfigReq) ReadField1(iprot thrift.TProtocol) error {
+
+	var _field string
+	if v, err := iprot.ReadString(); err != nil {
+		return err
+	} else {
+		_field = v
+	}
+	p.Name = _field
+	return nil
+}
+func (p *SetPluginUserConfigReq) ReadField2(iprot thrift.TProtocol) error {
+	_, _, size, err := iprot.ReadMapBegin()
+	if err != nil {
+		return err
+	}
+	_field := make(map[string]string, size)
+	for i := 0; i < size; i++ {
+		var _key string
+		if v, err := iprot.ReadString(); err != nil {
+			return err
+		} else {
+			_key = v
+		}
+
+		var _val string
+		if v, err := iprot.ReadString(); err != nil {
+			return err
+		} else {
+			_val = v
+		}
+
+		_field[_key] = _val
+	}
+	if err := iprot.ReadMapEnd(); err != nil {
+		return err
+	}
+	p.Values = _field
+	return nil
+}
+
+func (p *SetPluginUserConfigReq) Write(oprot thrift.TProtocol) (err error) {
+	var fieldId int16
+	if err = oprot.WriteStructBegin("SetPluginUserConfigReq"); err != nil {
+		goto WriteStructBeginError
+	}
+	if p != nil {
+		if err = p.writeField1(oprot); err != nil {
+			fieldId = 1
+			goto WriteFieldError
+		}
+		if err = p.writeField2(oprot); err != nil {
+			fieldId = 2
+			goto WriteFieldError
+		}
+	}
+	if err = oprot.WriteFieldStop(); err != nil {
+		goto WriteFieldStopError
+	}
+	if err = oprot.WriteStructEnd(); err != nil {
+		goto WriteStructEndError
+	}
+	return nil
+WriteStructBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write struct begin error: ", p), err)
+WriteFieldError:
+	return thrift.PrependError(fmt.Sprintf("%T write field %d error: ", p, fieldId), err)
+WriteFieldStopError:
+	return thrift.PrependError(fmt.Sprintf("%T write field stop error: ", p), err)
+WriteStructEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write struct end error: ", p), err)
+}
+
+func (p *SetPluginUserConfigReq) writeField1(oprot thrift.TProtocol) (err error) {
+	if err = oprot.WriteFieldBegin("name", thrift.STRING, 1); err != nil {
+		goto WriteFieldBeginError
+	}
+	if err := oprot.WriteString(p.Name); err != nil {
+		return err
+	}
+	if err = oprot.WriteFieldEnd(); err != nil {
+		goto WriteFieldEndError
+	}
+	return nil
+WriteFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 1 begin error: ", p), err)
+WriteFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 1 end error: ", p), err)
+}
+
+func (p *SetPluginUserConfigReq) writeField2(oprot thrift.TProtocol) (err error) {
+	if err = oprot.WriteFieldBegin("values", thrift.MAP, 2); err != nil {
+		goto WriteFieldBeginError
+	}
+	if err := oprot.WriteMapBegin(thrift.STRING, thrift.STRING, len(p.Values)); err != nil {
+		return err
+	}
+	for k, v := range p.Values {
+		if err := oprot.WriteString(k); err != nil {
+			return err
+		}
+		if err := oprot.WriteString(v); err != nil {
+			return err
+		}
+	}
+	if err := oprot.WriteMapEnd(); err != nil {
+		return err
+	}
+	if err = oprot.WriteFieldEnd(); err != nil {
+		goto WriteFieldEndError
+	}
+	return nil
+WriteFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 2 begin error: ", p), err)
+WriteFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 2 end error: ", p), err)
+}
+
+func (p *SetPluginUserConfigReq) String() string {
+	if p == nil {
+		return "<nil>"
+	}
+	return fmt.Sprintf("SetPluginUserConfigReq(%+v)", *p)
 
 }

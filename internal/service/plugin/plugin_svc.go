@@ -63,8 +63,17 @@ type PluginAdminView struct {
 	// KnowledgeSyncError 最近一次包知识同步失败原因（成功/未同步为空）。
 	KnowledgeSyncError string `json:"knowledge_sync_error,omitempty"`
 	// Diagnostics 包诊断（批597 封闭词表）：warning=需人工（磁盘现状现算），
-	// informational=发生过漂移且已自愈（最近一次 boot 对账记录）。干净=nil 不下发。
+	// informational=观测面（漂移已自愈取 boot 记录；config_incomplete 现算——配置值
+	// 随时可被改写，boot 快照会过时）。干净=nil 不下发。
 	Diagnostics []PluginDiagnostic `json:"diagnostics,omitempty"`
+	// UserConfigSchema 包用户配置声明面（批598E；pack.yaml user_config 透出；
+	// nil=包未声明）。真实值**不在此结构**——回显走 UserConfigValues 打码面。
+	UserConfigSchema []agents.PackUserConfigOption `json:"user_config_schema,omitempty"`
+	// UserConfigValues 当前实际值（sensitive→__redacted__ 打码；真实值不回显；
+	// nil=未声明或未配置）。
+	UserConfigValues map[string]any `json:"user_config_values,omitempty"`
+	// ConfigIncomplete required 键缺失（诊断 config_incomplete 同一判据）。
+	ConfigIncomplete bool `json:"config_incomplete"`
 }
 
 // PluginDerivedFrom 专家级迷你包的派生血缘（bq-markettool install --expert 写入
@@ -114,6 +123,10 @@ type PluginSvc struct {
 	// hub——补缺省在 setter 内完成，消费面 MarketCatalog/MarketInstall 不再判空）。
 	hubURL string
 	hubRef string
+	// userConfigDir 包用户配置落盘根（批598E；SetUserConfigDir 注入，run.go 装配传
+	// <dataDir>/plugins——配置值落 data 侧不进包目录，理由见 userconfig.go 文件头）。
+	// 空=未装配（读写面明确报错；诊断面判据不可得不误报）。
+	userConfigDir string
 }
 
 // ChainImpactChecker 判定「停用某包会影响哪些已启用的链模板」。
@@ -261,6 +274,15 @@ func (s *PluginSvc) List(ctx context.Context) ([]PluginAdminView, error) {
 		if m, ok := metas[r.Name]; ok {
 			metaOK = true
 			v.Experts = m.Experts
+			// 用户配置面（批598E）：schema 声明透出 + 实际值打码回显（sensitive 真实值
+			// 不回显）+ required 缺失显形。声明缺席 ⇒ 三件全零值（不读盘）。
+			if len(m.UserConfig) > 0 {
+				v.UserConfigSchema = m.UserConfig
+				if mv, merr := s.MaskedValues(ctx, r.Name); merr == nil {
+					v.UserConfigValues = mv
+				}
+				v.ConfigIncomplete = len(s.missingRequiredUserConfig(r.Name)) > 0
+			}
 			// 工具授权面（批次四百四十三）：包级聚合（per-expert 的最小权限 lint
 			// 看单个专家，包级聚合面此前没有）。取不到（快照未就绪）⇒ 留 nil 不报错。
 			if surface, serr := s.ToolSurface(ctx, r.Name); serr == nil {

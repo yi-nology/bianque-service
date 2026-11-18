@@ -156,6 +156,27 @@ type PackManifest struct {
 	// RequiresCredentials 包声明的凭证类型前提（凭证平面 P2，spec §16）：声明本包专家
 	// 采集需要哪类凭证（如 [ssh]）。警告级——实例是运行数据，缺失只提示不阻塞 reload。
 	RequiresCredentials []string `yaml:"requires_credentials"`
+	// UserConfig 包级用户配置项声明（批598E，spec plugin-market-phase2 §6）：可选项，
+	// 逐项法度校验在装载期 fail-fast（validatePackUserConfig）。
+	UserConfig []PackUserConfigOption `yaml:"user_config,omitempty"`
+}
+
+// PackUserConfigOption 包级用户配置项声明（批598E）：pack.yaml `user_config:` 列表的
+// 一项。这是**声明面**（包作者写死在包里）；用户的实际值落盘在 data/plugins/<pack>/
+// config.yaml（服务层 userconfig.go），运行时消费（${cfg:key} 注入）挂账——触发条件
+// 见 spec §6（出现首个真包声明且需要运行时取值）。
+//
+// 字段语义：Key 键名（法度 ^[a-z][a-z0-9_]{0,63}$，包内唯一）；Label 展示名（管理页
+// 表单用）；Type 值类型（string|bool|number，封闭词表）；Required 必填（缺=诊断
+// config_incomplete，SetUserConfig 拒绝写缺）；Sensitive 敏感值（回显打码、审计只记
+// 键名）；Default 缺省值（可选，类型须与 Type 匹配——装载期校验）。
+type PackUserConfigOption struct {
+	Key       string `yaml:"key" json:"key"`
+	Label     string `yaml:"label" json:"label"`
+	Type      string `yaml:"type" json:"type"` // string|bool|number
+	Required  bool   `yaml:"required" json:"required"`
+	Sensitive bool   `yaml:"sensitive" json:"sensitive"`
+	Default   any    `yaml:"default,omitempty" json:"default,omitempty"`
 }
 
 // PackMeta 包元数据（名册 API 与 reload 反馈用）。
@@ -177,4 +198,7 @@ type PackMeta struct {
 	KnowledgeDocs       int                 `json:"knowledge_docs,omitempty"`   // 包内知识文档数（knowledge/）
 	RenderRules         int                 `json:"render_rules,omitempty"`     // 包内图表规则数（render/charts.yaml）
 	WriteTools          []string            `json:"write_tools,omitempty"`      // 包声明写工具（治理展示）
+	// UserConfig 包级用户配置项声明（批598E）：schema 面透给管理视图
+	// （PluginAdminView.UserConfigSchema）；用户实际值在服务层 userconfig.go 落盘面。
+	UserConfig []PackUserConfigOption `json:"user_config,omitempty"`
 }

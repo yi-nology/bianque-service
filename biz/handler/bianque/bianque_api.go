@@ -2700,7 +2700,7 @@ func ListPluginAdmin(ctx context.Context, c *app.RequestContext) {
 	}
 	resp := &plugin.ListPluginAdminView{Plugins: []*plugin.PluginAdminView{}}
 	for _, r := range rows {
-		resp.Plugins = append(resp.Plugins, &plugin.PluginAdminView{
+		av := &plugin.PluginAdminView{
 			Name: r.Name, Source: r.Source, Origin: r.Origin, Version: r.Version,
 			Description: r.Description, Disabled: r.Disabled, Experts: r.Experts,
 			Fingerprint: r.Fingerprint, InstalledAt: r.InstalledAt, DirPresent: r.DirPresent,
@@ -2709,9 +2709,19 @@ func ListPluginAdmin(ctx context.Context, c *app.RequestContext) {
 			DerivedStale: r.DerivedStale,
 			// 包级工具授权面（批次四百四十三，供应链透明面；nil=无工具授权/取不到）。
 			ToolSurface: mapToolSurface(r.ToolSurface),
-			// 批597 对账诊断（informational=已自愈观测；warning=需人工；空=不下发）。
+			// 批597 对账诊断（informational=观测面；warning=需人工；空=不下发）。
 			Diagnostics: mapPluginDiagnostics(r.Diagnostics),
-		})
+		}
+		// 用户配置面（批598E）：schema 声明 + 打码值回显（sensitive 真实值不回显）+
+		// required 缺失判定。包未声明 user_config ⇒ 三件全不下发（optional 字段，
+		// 存量前端/测试 fixture 零感知）。
+		if len(r.UserConfigSchema) > 0 {
+			av.UserConfigSchema = mapUserConfigSchema(r.UserConfigSchema)
+			av.UserConfigValues = stringifyUserConfigValues(r.UserConfigValues)
+			incomplete := r.ConfigIncomplete
+			av.ConfigIncomplete = &incomplete
+		}
+		resp.Plugins = append(resp.Plugins, av)
 	}
 	mw.SuccessResp(c, resp)
 }
@@ -6465,4 +6475,124 @@ func InstallMarketPlugin(ctx context.Context, c *app.RequestContext) {
 		return
 	}
 	mw.SuccessResp(c, pluginOpView(v))
+}
+
+// GetPluginUserConfig 读包用户配置（批598E）：打码回显（sensitive→__redacted__，真实值
+// 不回显；bool/number 字符串化）+ schema 声明面 + required 缺失判定。未登记包 404。
+// @router /api/v1/plugins/:name/user-config [GET]
+func GetPluginUserConfig(ctx context.Context, c *app.RequestContext) {
+	if !requirePerm(ctx, c, bianqueauth.PermPluginManage) {
+		return
+	}
+	var req plugin.PluginNameReq
+	if !bindReq(c, &req, "请求参数非法") {
+		return
+	}
+	data, err := deps.Plugins.UserConfigOf(ctx, req.Name)
+	if err != nil {
+		if errors.Is(err, service.ErrPluginNotFound) {
+			mw.ErrorResp(c, 404, "插件未登记: "+err.Error())
+			return
+		}
+		mw.ErrorResp(c, 400, "读包用户配置失败: "+err.Error())
+		return
+	}
+	mw.SuccessResp(c, &plugin.PluginUserConfigView{
+		Values:           stringifyUserConfigValues(data.Values),
+		Schema:           mapUserConfigSchema(data.Schema),
+		ConfigIncomplete: data.Incomplete,
+		MissingRequired:  data.MissingRequired,
+	})
+}
+
+// SetPluginUserConfig 写包用户配置（批598E）：values 全字符串化传输，服务端按
+// schema.type 解析回 typed（解析失败 400 可读错误）；整份替换语义——required 缺席/
+// 置空=拒绝、未知键=拒绝；sensitive 的 __redacted__ 占位=「此键未改」（服务层回填
+// 现值，打码回显原样传回不会覆盖真实值）。审计 plugin.config_set 只记键名集。
+// 未登记包 404。
+// @router /api/v1/plugins/:name/user-config [POST]
+func SetPluginUserConfig(ctx context.Context, c *app.RequestContext) {
+	if !requirePerm(ctx, c, bianqueauth.PermPluginManage) {
+		return
+	}
+	var req plugin.SetPluginUserConfigReq
+	if !bindReq(c, &req, "请求参数非法") {
+		return
+	}
+	name := strings.TrimSpace(req.Name)
+	if name == "" {
+		mw.ErrorResp(c, 400, "缺少包名（路径 :name）")
+		return
+	}
+	// schema 先行：解析要按声明类型逐键回 typed（未声明 user_config 的包无可写项）。
+	data, err := deps.Plugins.UserConfigOf(ctx, name)
+	if err != nil {
+		if errors.Is(err, service.ErrPluginNotFound) {
+			mw.ErrorResp(c, 404, "插件未登记: "+err.Error())
+			return
+		}
+		mw.ErrorResp(c, 400, "读包用户配置声明失败: "+err.Error())
+		return
+	}
+	values, err := service.ParseUserConfigValues(data.Schema, req.Values)
+	if err != nil {
+		mw.ErrorResp(c, 400, "配置值非法: "+err.Error())
+		return
+	}
+	if err := deps.Plugins.SetUserConfig(ctx, name, values, operatorOf(c)); err != nil {
+		if errors.Is(err, service.ErrPluginNotFound) {
+			mw.ErrorResp(c, 404, "插件未登记: "+err.Error())
+			return
+		}
+		mw.ErrorResp(c, 400, "写入包用户配置失败: "+err.Error())
+		return
+	}
+	mw.SuccessResp(c, &plugin.PluginOpView{Ok: true, Name: name})
+}
+
+// stringifyUserConfigValues typed 值 → wire 字符串化（bool→"true"/数字→十进制串；
+// string 直通；__redacted__ 占位串直通）。
+func stringifyUserConfigValues(values map[string]any) map[string]string {
+	out := make(map[string]string, len(values))
+	for k, v := range values {
+		out[k] = stringifyUserConfigValue(v)
+	}
+	return out
+}
+
+// stringifyUserConfigValue 单值字符串化（nil→空串；整数/浮点十进制——不带指数）。
+func stringifyUserConfigValue(v any) string {
+	switch t := v.(type) {
+	case nil:
+		return ""
+	case string:
+		return t
+	case bool:
+		return strconv.FormatBool(t)
+	case int:
+		return strconv.FormatInt(int64(t), 10)
+	case int32:
+		return strconv.FormatInt(int64(t), 10)
+	case int64:
+		return strconv.FormatInt(t, 10)
+	case float32:
+		return strconv.FormatFloat(float64(t), 'f', -1, 32)
+	case float64:
+		return strconv.FormatFloat(t, 'f', -1, 64)
+	default:
+		return fmt.Sprint(t)
+	}
+}
+
+// mapUserConfigSchema 服务层声明面 → IDL 视图（default 字符串化；未声明=空串）。
+func mapUserConfigSchema(schema []service.PackUserConfigOption) []*plugin.PluginUserConfigOptionView {
+	out := make([]*plugin.PluginUserConfigOptionView, 0, len(schema))
+	for _, o := range schema {
+		out = append(out, &plugin.PluginUserConfigOptionView{
+			Key: o.Key, Label: o.Label, Type: o.Type,
+			Required: o.Required, Sensitive: o.Sensitive,
+			Default: stringifyUserConfigValue(o.Default),
+		})
+	}
+	return out
 }

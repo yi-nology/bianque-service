@@ -1661,6 +1661,15 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 	} else if n > 0 {
 		log.Infof("插件历史版本清扫：清理 %d 个过期条目（保留期 %d 天）", n, cfg.Plugin.TrashRetentionDays)
 	}
+	// 安装管线暂存面清扫（批598 D）：崩溃/中断安装的孤儿 staging（experts/_staging/，
+	// stagePack 物化到 rename 之间进程死亡 ⇒ UnixNano 命名跨进程无人认领 ⇒ 永久残留）
+	// mtime 超 1h 即清（在途安装的暂存必然是新的 ⇒ 不会误删）。⚠️ 失败**不阻启动**
+	// ——housekeeping 失败不该拖垮平台（与上行 GCTrash 同纪律）。
+	if n, gcErr := plugins.GCStaging(rootCtx, time.Hour); gcErr != nil {
+		log.Warnf("插件暂存面清扫失败（不阻启动）: %v", gcErr)
+	} else if n > 0 {
+		log.Infof("插件暂存面清扫：清理 %d 个孤儿 staging", n)
+	}
 	// 可观测 callbacks + cluster leader 选举（见 run_services.go setupObservability）。
 	obsCtx, isLeader, err := setupObservability(rootCtx, cfg, app, log, sqlDB, instanceID, usageSink)
 	if err != nil {

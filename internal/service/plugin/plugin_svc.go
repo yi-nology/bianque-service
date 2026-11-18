@@ -308,12 +308,37 @@ func (s *PluginSvc) installFrom(ctx context.Context, src, srcLabel, expectedFing
 		_ = os.RemoveAll(staged)
 		return nil, err
 	}
+	// 契约版本门禁（批598 C）：与 reload 严格相等门同判据提前拒。
+	if err := verifyAPIVersion(name, staged); err != nil {
+		_ = os.RemoveAll(staged)
+		return nil, err
+	}
 	// 环境前提校验（批次四百四十二）：声明的依赖未满足 ⇒ 装上去也是「专家链断、工具
 	// 不可用」，而用户要等到运行期才看得出来 ⇒ **装之前**拦，并说清缺什么。
 	// allowMissingDeps=true ⇒ 强制装（审计留痕被跳过的前提）。
 	if missing := s.missingDependencies(staged, allowMissingDeps); len(missing) > 0 {
 		_ = os.RemoveAll(staged)
 		return nil, fmt.Errorf("包 %s 的环境前提未满足：%s（确认要强制安装请带 allow_missing_deps）", name, strings.Join(missing, "；"))
+	}
+	// 依赖闭包+环检测（批598 B）：存在性检查之后的第二层——技能→提供包→传递闭包。
+	// 判定面缺席（depCheck 未装配）⇒ 同款纪律放行（加强面不堵死安装流）。
+	// allowMissingDeps=true ⇒ 跳过闭包拒绝但审计留痕被跳过的链路（语义定案见
+	// dependency.go 头注：与第一层同走一个知情强装开关）。
+	var skippedClosure []string
+	if s.depCheck != nil {
+		_, _, _, notes, cerr := s.ResolveClosure(ctx, staged)
+		if cerr != nil {
+			if !allowMissingDeps {
+				_ = os.RemoveAll(staged)
+				return nil, cerr
+			}
+			if de := dependencyErrorOf(cerr); de != nil {
+				skippedClosure = de.Lines()
+			}
+		}
+		if len(notes) > 0 {
+			log.Printf("[plugin] 包 %s 依赖闭包解析: %s", name, strings.Join(notes, "；"))
+		}
 	}
 	// 供应链闸（批次四百四十三）：包**带入变更面（破坏性）工具授权** ⇒ 装之前拦，
 	// 并说清带进来的是什么——「装包 = 放开一批工具」是必须知情同意的动作。
@@ -338,11 +363,16 @@ func (s *PluginSvc) installFrom(ctx context.Context, src, srcLabel, expectedFing
 	if _, err := s.register(ctx, name, agents.PackSourceMarket, target, operator); err != nil {
 		return nil, err
 	}
+	installDetail := map[string]any{"source": srcLabel, "version": readPackVersion(target),
+		// 工具授权面摘要（批次四百四十三）：事后可查「装它那一刻放开了什么」。
+		"tool_surface": s.surfaceSummaryOf(name)}
+	if skippedClosure != nil {
+		// 闭包层被 allow_missing_deps 跳过 ⇒ 审计留痕被跳过的链路（批598 B 定案：
+		// 知情强装的跳过不留痕=「不报警」且「不留痕」，与既有前提跳过留痕同款）。
+		installDetail["skipped_dependency_closure"] = skippedClosure
+	}
 	s.audit.Record(audit.AuditEntry{Actor: operator, Action: audit.AuditPluginInstall,
-		ResourceType: "plugin", ResourceID: name,
-		Detail: map[string]any{"source": srcLabel, "version": readPackVersion(target),
-			// 工具授权面摘要（批次四百四十三）：事后可查「装它那一刻放开了什么」。
-			"tool_surface": s.surfaceSummaryOf(name)}})
+		ResourceType: "plugin", ResourceID: name, Detail: installDetail})
 	s.syncKnowledge(ctx, name, target, true)
 	return s.viewOf(ctx, name)
 }
@@ -370,9 +400,32 @@ func (s *PluginSvc) Upgrade(ctx context.Context, name, src, expectedFingerprint 
 		_ = os.RemoveAll(staged)
 		return nil, err
 	}
+	// 契约版本门禁（批598 C）：与 reload 严格相等门同判据提前拒（升级同判据）。
+	if err := verifyAPIVersion(name, staged); err != nil {
+		_ = os.RemoveAll(staged)
+		return nil, err
+	}
 	if missing := s.missingDependencies(staged, allowMissingDeps); len(missing) > 0 {
 		_ = os.RemoveAll(staged)
 		return nil, fmt.Errorf("包 %s 的环境前提未满足：%s（确认要强制升级请带 allow_missing_deps）", name, strings.Join(missing, "；"))
+	}
+	// 依赖闭包+环检测（批598 B）：同 Install——存在性检查之后的第二层；
+	// allowMissingDeps=true ⇒ 跳过但审计留痕（语义定案见 dependency.go 头注）。
+	var skippedClosure []string
+	if s.depCheck != nil {
+		_, _, _, notes, cerr := s.ResolveClosure(ctx, staged)
+		if cerr != nil {
+			if !allowMissingDeps {
+				_ = os.RemoveAll(staged)
+				return nil, cerr
+			}
+			if de := dependencyErrorOf(cerr); de != nil {
+				skippedClosure = de.Lines()
+			}
+		}
+		if len(notes) > 0 {
+			log.Printf("[plugin] 包 %s 依赖闭包解析: %s", name, strings.Join(notes, "；"))
+		}
 	}
 	// 供应链闸（批次四百四十三）：同 Install——升级同样可能带入变更面工具授权。
 	if surface := s.stagedToolSurface(staged); surface != nil && len(surface.Destructive) > 0 && !allowDestructiveTools {
@@ -426,11 +479,14 @@ func (s *PluginSvc) Upgrade(ctx context.Context, name, src, expectedFingerprint 
 		// 让「市场页版本没变」类报告有据可查。
 		log.Printf("[plugin] 包 %s 激活成功但登记行更新失败（版本元数据停留旧值）: %v", name, err)
 	}
+	upgradeDetail := map[string]any{"source": src, "takeover": takeover, "version": readPackVersion(target),
+		// 工具授权面摘要（批次四百四十三）。
+		"tool_surface": s.surfaceSummaryOf(name)}
+	if skippedClosure != nil {
+		upgradeDetail["skipped_dependency_closure"] = skippedClosure
+	}
 	s.audit.Record(audit.AuditEntry{Actor: operator, Action: audit.AuditPluginUpgrade,
-		ResourceType: "plugin", ResourceID: name,
-		Detail: map[string]any{"source": src, "takeover": takeover, "version": readPackVersion(target),
-			// 工具授权面摘要（批次四百四十三）。
-			"tool_surface": s.surfaceSummaryOf(name)}})
+		ResourceType: "plugin", ResourceID: name, Detail: upgradeDetail})
 	s.syncKnowledge(ctx, name, target, true)
 	return s.viewOf(ctx, name)
 }
@@ -618,20 +674,18 @@ func (s *PluginSvc) stagePack(ctx context.Context, src string) (string, string, 
 }
 
 // readPackName 读 staged 包名（pack.yaml name，缺省目录名）并做法度校验。
+// ⚠️ api_version 判定不在此处——批598 C 把契约版本门禁挪到 install 管线的显式预检
+// verifyAPIVersion（stagePack 之后、指纹之后、依赖校验之前），报错带两个版本值。
 func (s *PluginSvc) readPackName(packDir string) (string, error) {
 	raw, err := os.ReadFile(filepath.Join(packDir, "pack.yaml"))
 	if err != nil {
 		return "", fmt.Errorf("读取 pack.yaml: %w", err)
 	}
 	var mf struct {
-		Name       string `yaml:"name"`
-		APIVersion int    `yaml:"api_version"`
+		Name string `yaml:"name"`
 	}
 	if err := yaml.Unmarshal(raw, &mf); err != nil {
 		return "", fmt.Errorf("pack.yaml 解析: %w", err)
-	}
-	if mf.APIVersion != agents.PackAPIVersion {
-		return "", fmt.Errorf("pack.yaml api_version=%d 与平台 %d 不兼容", mf.APIVersion, agents.PackAPIVersion)
 	}
 	name := mf.Name
 	if name == "" {

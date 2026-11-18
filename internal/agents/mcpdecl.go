@@ -24,7 +24,7 @@ type MCPDecl struct {
 	Server  string // server 名（文件名去 .yaml；= conf mcp.servers 键）
 	Pack    string // 声明方（"_shared" 或包名）
 	Def     conf.MCPServer
-	Enabled bool     // 定义内 enabled 缺省 false（激活必须 conf 覆盖时为 true 才有意义）
+	Enabled bool // 定义内 enabled 缺省 false（激活必须 conf 覆盖时为 true 才有意义）
 	// WriteTools 写工具治理元数据：这些工具不得出现在 agent.yaml tools.allow，
 	// 写操作只能走 changes kind=mcp_tool + 审批（P2）。
 	WriteTools []string

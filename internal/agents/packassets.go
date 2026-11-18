@@ -105,8 +105,8 @@ type knowledgeFrontmatter struct {
 type renderManifest struct {
 	APIVersion int `yaml:"api_version"`
 	Rules      []struct {
-		ID      string `yaml:"id"`
-		Match   struct {
+		ID    string `yaml:"id"`
+		Match struct {
 			Tool string `yaml:"tool"`
 		} `yaml:"match"`
 		Foreach string      `yaml:"foreach"`

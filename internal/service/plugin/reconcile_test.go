@@ -99,7 +99,7 @@ func rowOf(t *testing.T, svc *PluginSvc, name string) *model.Plugin {
 }
 
 // TestDiagCodesLockedVocabulary 词表锁：诊断码封闭词表（reconcile.go 常量）逐字钉住
-// ——IDL 注释词表与此互指，一侧漂移即红（spec §4.2 一期 5 码 + 批598E config_incomplete，
+// ——IDL 注释词表与此互指，一侧漂移即红（spec §4.2 一期 5 码 + 批598E 起 config_missing〔批602 前名 config_incomplete，改名消与 IDL 字段名的同形〕，
 // 共 6 码，顺序固定）。
 func TestDiagCodesLockedVocabulary(t *testing.T) {
 	want := []string{
@@ -108,7 +108,7 @@ func TestDiagCodesLockedVocabulary(t *testing.T) {
 		"source_mismatch",
 		"dir_missing",
 		"pack_manifest_missing",
-		"config_incomplete",
+		"config_missing",
 	}
 	if len(DiagCodes) != len(want) {
 		t.Fatalf("DiagCodes=%v want=%v（词表长度漂移）", DiagCodes, want)

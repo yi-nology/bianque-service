@@ -33,7 +33,7 @@ const (
 	DiagPackManifestMissing = "pack_manifest_missing"
 	// DiagConfigIncomplete 包声明 user_config 且 required 键缺失（批598E）——
 	// 管理页补配置即消（SetUserConfig），无平台处置动作。informational=观测面。
-	DiagConfigIncomplete = "config_incomplete"
+	DiagConfigIncomplete = "config_missing" // 批602 改名消同形：IDL 字段名 config_incomplete（布尔旗标，不同概念）与诊断码取值同拼写会让内核 word_tables 门禁把 hz 生成件的 json tag 判成手抄
 )
 
 // 诊断严重级：informational=观测面（漂移已自愈取 boot 记录；config_incomplete 现算
@@ -51,6 +51,21 @@ var DiagCodes = []string{
 	DiagDirMissing,
 	DiagPackManifestMissing,
 	DiagConfigIncomplete,
+}
+
+// AllDiagCodes 导出枚举出口（批602：内核 v0.44+ word_tables 登记门禁要求——
+// 「这张表有哪些值」只有一个对外答案，缺了它下游只能手抄）。读同一张 DiagCodes。
+func AllDiagCodes() []string { return DiagCodes }
+
+// IsKnownDiagCode 判定谓词（批602：与枚举出口同读一张表——判定面另抄清单会让
+// 判定与词表分叉）。消费方判「字符串是不是合法诊断码」一律走这里，不再自抄词表。
+func IsKnownDiagCode(code string) bool {
+	for _, c := range DiagCodes {
+		if c == code {
+			return true
+		}
+	}
+	return false
 }
 
 // PluginDiagnostic 插件诊断（管理视图 per-plugin 携带；json 形态即前端契约面）。

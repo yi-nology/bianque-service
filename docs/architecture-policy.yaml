@@ -960,3 +960,15 @@ exceptions:
 #   rule: engine-no-service
 #   reason: "xxx 过渡期依赖，拆除条件=yyy"
 #   until: "2026-Q4"
+
+# 判定词表登记（批602 红利：内核 v0.44~v0.46 word_tables 门禁）——取值不许散落成
+# 无名字字面量；手抄/谓词分叉/族漏登记由内核执行体机判，替代宿主自写词表锁的单点。
+word_tables:
+  enabled: true
+  severity: error
+  tables:
+    # 插件对账诊断码（批597~600 封闭词表；扁平表形状=DiagCodes 常量名切片）。
+    - pkg: internal/service/plugin
+      backing: DiagCodes
+      enum: AllDiagCodes
+      predicate: IsKnownDiagCode

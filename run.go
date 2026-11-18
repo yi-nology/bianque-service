@@ -1732,6 +1732,22 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 	// setupAutomationAndAlerts）──
 	autoSvc, alertSvc, alertRouteSvc := setupAutomationAndAlerts(cfg, app, db, bus, sessions, notify, log)
 	autoSvc.SetNlLLM(models) // 自然语言创建（批次一百七十九）：定时任务抽取同 router
+	// 会话侧定时任务五工具（批609，对标 ZCode CronCreate/List/Update/Delete/PauseSelf）：
+	// 注册进 platform 内置工具表（server:platform 授予按名解析）；须在 autoSvc 构造之后
+	// ——adapter 需 autoSvc（builtinRegistry 主装配段在 1040 行，早于本处，故 cron 工具单独在此挂）。
+	cronPort := service.NewCronPortAdapter(autoSvc)
+	if cronTools, cerr := enginetools.NewCronTools(cronPort); cerr != nil {
+		log.Warnf("cron 五工具装配失败（授予面无 cron 工具）: %v", cerr)
+	} else {
+		// 工具名=注册键(server:platform 授予按名解析);InferTool 的 Name 是构造常量,钉死同序。
+		cronNames := []string{"cron_create", "cron_list", "cron_update", "cron_delete", "cron_pause_self"}
+		for i, ct := range cronTools {
+			if i < len(cronNames) {
+				builtinRegistry[cronNames[i]] = ct
+			}
+		}
+		log.Infof("cron 五工具已装配进 platform 注册表: %v", cronNames)
+	}
 	// 链服务补装配（sessions/experts 此刻就绪）：Run 缝回填 + 启停/改版触发 Resync 重建视图。
 	chainsSvc.SetSessions(sessions)
 	chainsSvc.SetRefresher(experts.Resync)

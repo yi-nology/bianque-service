@@ -256,6 +256,10 @@ var NewAssetSvc = asset.NewAssetSvc
 var NewAttachmentSvc = content.NewAttachmentSvc
 var NewAuditSvc = audit.NewAuditSvc
 var NewAutomationSvc = automation.NewAutomationSvc
+
+// NewCronPortAdapter 会话侧定时任务五工具的 CronPort adapter（批609；组合根注入 runner
+// 内置工具注册表——engine 不依赖 service，经门面再导出）。
+var NewCronPortAdapter = automation.NewCronPortAdapter
 var NewBrainSvc = content.NewBrainSvc
 var NewChainSvc = chain.NewChainSvc
 var NewCredentialSvc = credential.NewCredentialSvc

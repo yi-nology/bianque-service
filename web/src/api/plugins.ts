@@ -4,6 +4,7 @@ import type {
   ListMarketView,
   ListPluginsView,
   MarketInstallReq,
+  MarketUpgradeReq,
   PluginAdminView,
   PluginNameReq,
   PluginOpView,
@@ -120,6 +121,17 @@ export function installMarketPlugin(name: string, allowDestructiveTools = false)
     name,
     allow_destructive_tools: allowDestructiveTools,
   } satisfies Partial<MarketInstallReq>);
+}
+
+// upgradeMarketPlugin 市场在线升级（批599 C，后端 812daace）：hub 取新版 → 复用 Upgrade
+// 原子管线（旧版进 _trash 可回滚；保留启停组合；同版本重升=原位替换，无版本比较）。
+// 披露闭环与 installMarketPlugin 同款（闸门词面同族：破坏性授权先拒 → 前端确认 →
+// 带标志重试）；市场通道无 allow_missing_deps（缺前提/闭包缺失服务端直接拒，前端如实显形）。
+export function upgradeMarketPlugin(name: string, allowDestructiveTools = false): Promise<PluginOpView> {
+  return post(`${BASE}/market/plugins/${encodeURIComponent(name)}/upgrade`, {
+    name,
+    allow_destructive_tools: allowDestructiveTools,
+  } satisfies Partial<MarketUpgradeReq>);
 }
 
 // ── 包级用户配置读写（批598 E，后端 a12c7d66）──

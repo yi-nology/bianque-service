@@ -323,6 +323,51 @@ describe('pluginManagementStore', () => {
     expect(installSpy).toHaveBeenNthCalledWith(2, 'demo', true);
   });
 
+  it('upgradeFromMarket 成功：走市场升级端点，fetchAll+fetchMarket 均被再次调用', async () => {
+    const adminSpy = vi.spyOn(await import('../api/plugins'), 'listPluginAdmin').mockResolvedValue({ plugins: [] });
+    vi.spyOn(await import('../api/plugins'), 'listPlugins').mockResolvedValue({ plugins: [] });
+    const marketSpy = vi
+      .spyOn(await import('../api/plugins'), 'listMarket')
+      .mockResolvedValue({ entries: [], hub_url: '', generated_at: '' });
+    const upgradeSpy = vi
+      .spyOn(await import('../api/plugins'), 'upgradeMarketPlugin')
+      .mockResolvedValue({ ok: true, name: 'demo', plugin: admin({ name: 'demo' }) });
+
+    const r = await usePluginManagementStore.getState().upgradeFromMarket('demo');
+    expect(r.ok).toBe(true);
+    expect(upgradeSpy).toHaveBeenCalledWith('demo', false);
+    // 与 installFromMarket 同款双刷：runOperation 成功后 fetchAll（已安装徽标/版本）+
+    // upgradeFromMarket 追加 fetchMarket（可升级橙徽标消失）
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(adminSpy).toHaveBeenCalledTimes(1);
+    expect(marketSpy).toHaveBeenCalledTimes(1);
+    // 操作队列落 success（kind=upgrade 复用既有词条，label 带市场词面）
+    const ops = usePluginManagementStore.getState().operations;
+    expect(ops[0].kind).toBe('upgrade');
+    expect(ops[0].label).toBe('升级（市场） demo');
+    expect(ops[0].status).toBe('success');
+  });
+
+  it('upgradeFromMarket 破坏性拒绝：consent=destructive_tools 透传、allow 标志随重试上送', async () => {
+    vi.spyOn(await import('../api/plugins'), 'listPluginAdmin').mockResolvedValue({ plugins: [] });
+    vi.spyOn(await import('../api/plugins'), 'listPlugins').mockResolvedValue({ plugins: [] });
+    vi.spyOn(await import('../api/plugins'), 'listMarket').mockResolvedValue({ entries: [], hub_url: '', generated_at: '' });
+    const upgradeSpy = vi
+      .spyOn(await import('../api/plugins'), 'upgradeMarketPlugin')
+      .mockRejectedValueOnce(new Error('包 demo 带入变更面（破坏性）工具授权：browser-ops/browser_eval'))
+      .mockResolvedValue({ ok: true, name: 'demo', plugin: admin({ name: 'demo' }) });
+
+    const st = usePluginManagementStore.getState();
+    const r1 = await st.upgradeFromMarket('demo');
+    expect(r1.ok).toBe(false);
+    expect(r1.consent).toBe('destructive_tools');
+    // 披露确认后的重试带 allowDestructiveTools=true（闸门词面↔req 字段↔服务面透传三件套）
+    const r2 = await st.upgradeFromMarket('demo', true);
+    expect(r2.ok).toBe(true);
+    expect(upgradeSpy).toHaveBeenNthCalledWith(1, 'demo', false);
+    expect(upgradeSpy).toHaveBeenNthCalledWith(2, 'demo', true);
+  });
+
   it('selectMarketVisible：marketQuery 过滤 name/description/experts 词面 + 空查询全量', () => {
     usePluginManagementStore.setState({
       marketEntries: [

@@ -1,5 +1,6 @@
-// MarketListView 组件测试（批598 A）：卡片徽标渲染（已安装/可升级/自带链）、按钮三态、
-// 市场搜索过滤、分段切换（setMarketView）、hub 不可达页内 Alert、安装按钮走市场端点。
+// MarketListView 组件测试（批598 A）：卡片徽标渲染（已安装/可升级/自带链）、按钮三态
+//（批599 C 起 stale 卡「升级」可点走市场升级端点）、市场搜索过滤、分段切换
+//（setMarketView）、hub 不可达页内 Alert、安装按钮走市场端点、升级披露闭环。
 // @vitest-environment jsdom
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
@@ -99,7 +100,7 @@ describe('MarketListView', () => {
     expect(screen.getByText('2 变更')).toBeTruthy();
   });
 
-  it('按钮三态：未装=可点「安装」；已装同版=disabled「已安装」；version_stale=disabled「升级」', async () => {
+  it('按钮三态：未装=可点「安装」；已装同版=disabled「已安装」；version_stale=可点「升级」（批599C 激活）', async () => {
     await mockListMarket([
       entry({ name: 'fresh' }),
       entry({ name: 'same', installed: true, installed_version: '1.2.0' }),
@@ -109,7 +110,74 @@ describe('MarketListView', () => {
     await waitFor(() => expect(screen.getByText('stale')).toBeTruthy());
     expect(buttonSpan('安装').disabled).toBe(false);
     expect(buttonSpan('已安装').disabled).toBe(true);
-    expect(buttonSpan('升级').disabled).toBe(true);
+    expect(buttonSpan('升级').disabled).toBe(false);
+  });
+
+  it('点「升级」走市场升级端点（upgradeMarketPlugin 被调）；成功双刷后卡片回到「已安装」disabled', async () => {
+    // 首次目录 stale，升级成功后的 fetchMarket 重拉返回同版 ⇒ 卡片按钮态翻转
+    //（installed/version_stale 徽标随之刷新——双刷的可见效果）。
+    const listMarketSpy = vi
+      .spyOn(await import('../../api/plugins'), 'listMarket')
+      .mockResolvedValueOnce({
+        entries: [entry({ name: 'stale', installed: true, installed_version: '1.0.0', version_stale: true })],
+        hub_url: 'https://hub.example',
+        generated_at: '',
+      })
+      .mockResolvedValue({
+        entries: [entry({ name: 'stale', installed: true, installed_version: '2.0.0' })],
+        hub_url: 'https://hub.example',
+        generated_at: '',
+      });
+    const upgradeSpy = vi
+      .spyOn(await import('../../api/plugins'), 'upgradeMarketPlugin')
+      .mockResolvedValue({ ok: true, name: 'stale', plugin: {
+        name: 'stale', source: 'market', origin: '', version: '2.0.0', description: '', disabled: false,
+        experts: [], fingerprint: '', installed_at: '', dir_present: true, diagnostics: [],
+      } });
+    vi.spyOn(await import('../../api/plugins'), 'listPluginAdmin').mockResolvedValue({ plugins: [] });
+    vi.spyOn(await import('../../api/plugins'), 'listPlugins').mockResolvedValue({ plugins: [] });
+    mount();
+    await waitFor(() => expect(buttonSpan('升级')).toBeTruthy());
+    expect(listMarketSpy).toHaveBeenCalledTimes(1);
+    fireEvent.click(buttonSpan('升级'));
+    await waitFor(() => expect(upgradeSpy).toHaveBeenCalledWith('stale', false));
+    // fetchAll + fetchMarket 双刷（目录重拉一次）
+    await waitFor(() => expect(listMarketSpy).toHaveBeenCalledTimes(2));
+    // 点击后的按钮态：stale 徽标消失，卡片回到「已安装」disabled
+    await waitFor(() => expect(buttonSpan('已安装')).toBeTruthy());
+    expect(buttonSpan('已安装').disabled).toBe(true);
+    expect(screen.queryByText('可升级 → v2.0.0')).toBeNull();
+  });
+
+  it('破坏性拒绝弹披露 Modal（词面同款），知情确认后带 allow 标志重试', async () => {
+    await mockListMarket([
+      entry({ name: 'stale', installed: true, installed_version: '1.0.0', version_stale: true }),
+    ]);
+    const upgradeSpy = vi
+      .spyOn(await import('../../api/plugins'), 'upgradeMarketPlugin')
+      .mockRejectedValueOnce(new Error('包 stale 带入变更面（破坏性）工具授权：browser-ops/browser_eval'))
+      .mockResolvedValue({ ok: true, name: 'stale', plugin: {
+        name: 'stale', source: 'market', origin: '', version: '2.0.0', description: '', disabled: false,
+        experts: [], fingerprint: '', installed_at: '', dir_present: true, diagnostics: [],
+      } });
+    vi.spyOn(await import('../../api/plugins'), 'listPluginAdmin').mockResolvedValue({ plugins: [] });
+    vi.spyOn(await import('../../api/plugins'), 'listPlugins').mockResolvedValue({ plugins: [] });
+    mount();
+    await waitFor(() => expect(buttonSpan('升级')).toBeTruthy());
+    fireEvent.click(buttonSpan('升级'));
+    // 披露 Modal（title/okText 与 marketInstall 逐字同款）在 portal 里渲染。
+    // ⚠️ 断言写法（UsersView.test 同款）：antd Modal.confirm 标题被拆成多个文本节点 ⇒
+    //   整句 findByText 匹配不到 ⇒ 改「确认框容器存在 + 容器内含关键片段」。
+    const confirmBox = await waitFor(() => {
+      const el = document.querySelector('.ant-modal-confirm');
+      expect(el).toBeTruthy();
+      return el as HTMLElement;
+    });
+    expect(confirmBox.textContent ?? '').toContain('该包带入了变更面（破坏性）工具授权');
+    expect(confirmBox.textContent ?? '').toContain('知情确认，继续安装');
+    // 知情确认（容器内主按钮）→ 重试带 allowDestructiveTools=true（闸门词面↔req 字段成对）
+    fireEvent.click(confirmBox.querySelector('.ant-btn-primary') as HTMLElement);
+    await waitFor(() => expect(upgradeSpy).toHaveBeenNthCalledWith(2, 'stale', true));
   });
 
   it('点「安装」走市场端点（installMarketPlugin 被调，allow 标志缺省 false）', async () => {

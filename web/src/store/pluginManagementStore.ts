@@ -85,6 +85,7 @@ export interface PluginManagementState {
   fetchAll: () => Promise<void>;
   fetchMarket: () => Promise<void>;
   installFromMarket: (name: string, allowDestructiveTools?: boolean) => Promise<OperationResult>;
+  upgradeFromMarket: (name: string, allowDestructiveTools?: boolean) => Promise<OperationResult>;
   saveUserConfig: (name: string, values: Record<string, string>) => Promise<OperationResult>;
   runOperation: (kind: PluginOpKind, label: string, fn: () => Promise<unknown>) => Promise<OperationResult>;
   classifyError: (rawMsg: string) => ClassifiedError;
@@ -195,6 +196,19 @@ export const usePluginManagementStore = create<PluginManagementState>((set, get)
   installFromMarket: async (name, allowDestructiveTools = false) => {
     const r = await get().runOperation('install', `安装（市场） ${name}`, () =>
       pluginsApi.installMarketPlugin(name, allowDestructiveTools),
+    );
+    if (r.ok) void get().fetchMarket();
+    return r;
+  },
+
+  // 市场在线升级（批599 C）：与 installFromMarket 同款双刷——runOperation 内部成功即
+  // fetchAll（已安装徽标/版本），此处再 fetchMarket（可升级橙徽标消失）。kind=upgrade
+  // 复用既有「升级失败」兜底词面（OP_FALLBACK，不新增词条）；披露分类走同一 classifyError
+  //（破坏性词面与手工 bundle 升级同款）。市场通道无 allow_missing_deps：缺前提/闭包
+  // 缺失直接落 generic 拒绝（message.error 如实显形，不弹同意框）。
+  upgradeFromMarket: async (name, allowDestructiveTools = false) => {
+    const r = await get().runOperation('upgrade', `升级（市场） ${name}`, () =>
+      pluginsApi.upgradeMarketPlugin(name, allowDestructiveTools),
     );
     if (r.ok) void get().fetchMarket();
     return r;

@@ -1,7 +1,8 @@
 // 市场目录视图（批598 A，对标 ZCode PluginStorePage 商店视图）：分段控制（已安装 |
 // 市场）+ 市场搜索 + 卡片网格。数据单源 = pluginManagementStore 市场切片（fetchMarket
-// 失败落 marketFetchError 由本组件 Alert 显形，不弹 toast）；安装动作经 usePlugin
-// Operations 的 marketInstall（披露闭环同款）。已安装视图不动（PluginListView，批597 产物）。
+// 失败落 marketFetchError 由本组件 Alert 显形，不弹 toast）；安装/升级动作经 usePlugin
+// Operations 的 marketInstall/marketUpgrade（批599 C 激活 stale 卡升级按钮，披露闭环
+// 同款）。已安装视图不动（PluginListView，批597 产物）。
 import { useEffect, useMemo } from 'react';
 import { Alert, Button, Card, Empty, Input, Segmented, Space, Spin, Tag, Typography } from 'antd';
 import { SearchOutlined } from '@ant-design/icons';
@@ -77,7 +78,12 @@ export function MarketListView() {
       <Spin spinning={marketLoading}>
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(430px, 1fr))', gap: 12 }}>
           {visible.map((e) => (
-            <MarketCard key={e.name} entry={e} onInstall={() => void ops.marketInstall(e.name)} />
+            <MarketCard
+              key={e.name}
+              entry={e}
+              onInstall={() => void ops.marketInstall(e.name)}
+              onUpgrade={() => void ops.marketUpgrade(e.name)}
+            />
           ))}
           {visible.length === 0 && !marketLoading && (
             <div style={{ gridColumn: '1 / -1', display: 'grid', placeItems: 'center', padding: 40 }}>
@@ -91,12 +97,12 @@ export function MarketListView() {
 }
 
 // MarketCard 市场卡片：Tile 图标+名称+版本+描述（ellipsis 2 行）+ 徽标行（experts/
-// skills/changes 计数、自带链、已安装、可升级）+ 右下安装按钮。
-// 按钮三态：未装=「安装」（走披露闭环）；已装且同版=「已安装」disabled；已装且
-// version_stale=「升级」文案 disabled——市场在线升级通道本批未落地（后端仅
-// browse/install，MarketInstall 对已装包回「已存在（升级请用 upgrade）」），点了必败
-// 的按钮不如如实禁用+hover 说明（假绿比没有这个功能更坏）；升级走壳的「安装 bundle」。
-function MarketCard({ entry, onInstall }: { entry: MarketEntryView; onInstall: () => void }) {
+// skills/changes 计数、自带链、已安装、可升级）+ 右下安装/升级按钮。
+// 按钮三态（批599 C 起全部有着落）：未装=「安装」（走披露闭环）；已装且同版=「已安装」
+// disabled（已装恒如此，市场重装无意义）；已装且 version_stale=可点「升级」——走
+// usePluginOperations.marketUpgrade（市场在线升级端点，披露闭环同款；同版本重升=
+// 原位替换，旧版进 _trash 可回滚）。
+function MarketCard({ entry, onInstall, onUpgrade }: { entry: MarketEntryView; onInstall: () => void; onUpgrade: () => void }) {
   const stale = entry.installed && entry.version_stale === true;
   return (
     <Card size="small" styles={{ body: { padding: '14px 16px' } }}>
@@ -132,7 +138,7 @@ function MarketCard({ entry, onInstall }: { entry: MarketEntryView; onInstall: (
               )}
             </Space>
             {stale ? (
-              <Button size="small" disabled title="市场暂无在线升级通道；请下载新版 bundle 后经「安装 bundle」升级">
+              <Button size="small" onClick={onUpgrade} title={`升级到 v${entry.version}（市场在线升级；旧版可回滚）`}>
                 升级
               </Button>
             ) : (

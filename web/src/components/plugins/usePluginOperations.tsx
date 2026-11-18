@@ -24,6 +24,7 @@ export function usePluginOperations() {
   const runOperation = usePluginManagementStore((s) => s.runOperation);
   const setToggling = usePluginManagementStore((s) => s.setToggling);
   const installFromMarket = usePluginManagementStore((s) => s.installFromMarket);
+  const upgradeFromMarket = usePluginManagementStore((s) => s.upgradeFromMarket);
 
   // installOrUpgrade：装/升两通道（路径/zip）× 两动词共用一套披露闭环——
   // 首次不带 allow_destructive_tools ⇒ 服务端拒绝词面命中 destructive_tools 时
@@ -175,5 +176,43 @@ export function usePluginOperations() {
     return r;
   };
 
-  return { installOrUpgrade, marketInstall, uninstall, rollback, toggle, reload };
+  // marketUpgrade 市场在线升级（批599 C，后端 812daace）：披露闭环与 marketInstall
+  // 同款——首次不带 allow_destructive_tools ⇒ 服务端拒绝词面命中 destructive_tools 时
+  // 弹**同一披露 Modal**（title/content/okText/cancelText 逐字同款）⇒ 确认后带标记重试。
+  // 与 bundle 升级的差异：市场通道无 allow_missing_deps 勾选面（缺前提/闭包缺失走
+  // message.error 如实显形）；未装拒绝（指路安装）/hub 不可达 502 同走 message.error。
+  // 成功文案如实：市场升级无版本比较（同版本重升=原位替换），旧版进 _trash 可回滚
+  //（已安装页回滚按钮照旧）。
+  const marketUpgrade = async (name: string): Promise<OperationResult> => {
+    const attempt = async (allowDestructiveTools: boolean): Promise<OperationResult> => {
+      const r = await upgradeFromMarket(name, allowDestructiveTools);
+      if (r.ok) message.success(`已升级 ${name}（旧版可回滚）`);
+      return r;
+    };
+
+    const r = await attempt(false);
+    if (r.ok) return r;
+    if (r.consent === 'destructive_tools') {
+      // 披露弹窗：文案与 marketInstall/installOrUpgrade 逐字同款（交互不变式，一字不改）。
+      modal.confirm({
+        title: '该包带入了变更面（破坏性）工具授权',
+        content: (
+          <div>
+            <p style={{ marginBottom: 6 }}>{r.error}</p>
+            <p style={{ color: 'var(--ant-color-text-tertiary, #999)', fontSize: 12 }}>
+              「装包 = 放开一批工具」——确认知情后再继续。
+            </p>
+          </div>
+        ),
+        okText: '知情确认，继续安装',
+        cancelText: '取消',
+        onOk: () => attempt(true),
+      });
+      return r;
+    }
+    message.error(r.error);
+    return r;
+  };
+
+  return { installOrUpgrade, marketInstall, marketUpgrade, uninstall, rollback, toggle, reload };
 }

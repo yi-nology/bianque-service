@@ -57,7 +57,10 @@ RUN CGO_ENABLED=0 go build -o /out/bianque-tools ./cmd/bianque-tools
 FROM alpine:3.20
 COPY --from=build /out/bianque /app/bianque
 COPY --from=tools /out/bianque-tools /app/bin/bianque-tools
-RUN apk add --no-cache ca-certificates tzdata wget && chmod +x /app/bianque /app/bin/bianque-tools
+# git：插件市场 browse/install/upgrade 的服务端取件面（批599 静态核查：此前运行级
+# 无 git，容器内市场端点恒撞 clone 失败；本地路径 hub 模式不受影响）。ca-certificates
+# 已在——TLS clone 前提就绪。
+RUN apk add --no-cache ca-certificates tzdata wget git && chmod +x /app/bianque /app/bin/bianque-tools
 WORKDIR /app
 ENV TZ=Asia/Shanghai
 EXPOSE 8900

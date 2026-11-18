@@ -5,6 +5,7 @@ import (
 	"fmt"
 	servicetest "git.enjoye.top/enjoydream/bianque/internal/service/servicetest"
 	"git.enjoye.top/enjoydream/bianque/internal/service/session"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -15,6 +16,7 @@ import (
 
 	bianqueauth "git.enjoye.top/enjoydream/bianque/internal/auth"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler"
+	"git.enjoye.top/enjoydream/bianque/internal/engine/tools"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
 	identity "git.enjoye.top/enjoydream/bianque/internal/service/identity"
@@ -58,7 +60,7 @@ func NewAutoFixture(t *testing.T) *AutoFixture {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := db.AutoMigrate(&model.Automation{}, &model.AutomationRun{}, &model.Event{}, &model.Session{}); err != nil {
+	if err := db.AutoMigrate(&model.Automation{}, &model.AutomationRun{}, &model.Event{}, &model.Session{}, &model.User{}); err != nil {
 		t.Fatal(err)
 	}
 	f := &AutoFixture{db: db}
@@ -933,5 +935,121 @@ func TestLegacyCronOnlyUnchanged(t *testing.T) {
 	paused, err := f.svc.SetEnabled(context.Background(), a.ID, false, adminViewerOf())
 	if err != nil || paused.Status != model.AutomationStatusPaused {
 		t.Fatalf("存量规则 pause: status=%v err=%v", paused.Status, err)
+	}
+}
+
+// ─── 批609 T8:CronPortAdapter 身份反解/防递归/PauseSelf ───
+// 判据:automation 执行轮 Create 拒(防递归);普通用户会话 Create 落库+TeamID 随会话;
+// PauseSelf 仅 automation 会话可调;机器身份(alerts/webhook)mutation 拒。
+
+func seedSessionForCron(t *testing.T, f *AutoFixture, id, creator, teamID string) {
+	t.Helper()
+	sess := &model.Session{SessionID: id, Creator: creator, TeamID: teamID, Status: "running"}
+	if err := f.db.Create(sess).Error; err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestCronAdapterCreateBlocksAutomationTurn(t *testing.T) {
+	f := NewAutoFixture(t)
+	seedSessionForCron(t, f, "sess-auto-turn", model.CreatorAutomation+"auto-1", "")
+	ad := NewCronPortAdapter(f.svc)
+	_, err := ad.Create(context.Background(), "sess-auto-turn", tools.CronCreateSpec{
+		Title: "x", TriggerType: "cron", CronExpr: "0 9 * * *", Input: "y",
+	})
+	if err == nil || !strings.Contains(err.Error(), "防递归") {
+		t.Fatalf("automation 执行轮 Create 应拒(防递归): %v", err)
+	}
+}
+
+func TestCronAdapterCreateSuccessUserSession(t *testing.T) {
+	f := NewAutoFixture(t)
+	seedUser(t, f, "alice", bianqueauth.RoleAdmin)
+	seedSessionForCron(t, f, "sess-user", "alice", "")
+	ad := NewCronPortAdapter(f.svc)
+	created, err := ad.Create(context.Background(), "sess-user", tools.CronCreateSpec{
+		Title: "早巡", TriggerType: "cron", CronExpr: "0 9 * * *", Input: "巡检",
+	})
+	if err != nil {
+		t.Fatalf("用户会话 Create 应成功: %v", err)
+	}
+	if created.AutomationID == "" || created.Status != "active" {
+		t.Fatalf("出参缺 automation_id/status: %+v", created)
+	}
+	fresh, _ := repo.GetAutomation(context.Background(), f.db, created.AutomationID)
+	if fresh.CreatedBy != "alice" {
+		t.Fatalf("CreatedBy 应=会话 creator(alice): %q", fresh.CreatedBy)
+	}
+}
+
+func TestCronAdapterCreateBlocksMachineIdentity(t *testing.T) {
+	f := NewAutoFixture(t)
+	seedSessionForCron(t, f, "sess-webhook", model.CreatorWebhook+"srv", "")
+	ad := NewCronPortAdapter(f.svc)
+	_, err := ad.Create(context.Background(), "sess-webhook", tools.CronCreateSpec{
+		Title: "x", TriggerType: "cron", CronExpr: "0 9 * * *", Input: "y",
+	})
+	if err == nil || !strings.Contains(err.Error(), "机器身份") {
+		t.Fatalf("webhook 会话 Create 应拒(机器身份): %v", err)
+	}
+}
+
+func TestCronAdapterPauseSelfOnlyAutomationTurn(t *testing.T) {
+	f := NewAutoFixture(t)
+	// automation 派生会话:creator=automation:<id>,PauseSelf 应停掉该规则。
+	a := f.create(t, autoSpec())
+	seedUser(t, f, "tester", bianqueauth.RoleAdmin)
+	seedSessionForCron(t, f, "sess-pause", model.CreatorAutomation+a.ID, "")
+	ad := NewCronPortAdapter(f.svc)
+	if err := ad.PauseSelf(context.Background(), "sess-pause"); err != nil {
+		t.Fatalf("automation 会话 PauseSelf 应成功: %v", err)
+	}
+	fresh, _ := repo.GetAutomation(context.Background(), f.db, a.ID)
+	if fresh.Status != model.AutomationStatusPaused {
+		t.Fatalf("PauseSelf 后规则应 paused: %s", fresh.Status)
+	}
+
+	// 普通用户会话 PauseSelf 应拒。
+	seedSessionForCron(t, f, "sess-plain", "alice", "")
+	if err := ad.PauseSelf(context.Background(), "sess-plain"); err == nil {
+		t.Fatal("普通会话 PauseSelf 应拒")
+	}
+}
+
+func TestCronAdapterListAndUpdate(t *testing.T) {
+	f := NewAutoFixture(t)
+	seedUser(t, f, "alice", bianqueauth.RoleAdmin)
+	seedSessionForCron(t, f, "sess-list", "alice", "")
+	ad := NewCronPortAdapter(f.svc)
+	created, err := ad.Create(context.Background(), "sess-list", tools.CronCreateSpec{
+		Title: "早巡", TriggerType: "cron", CronExpr: "0 9 * * *", Input: "巡检",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows, err := ad.List(context.Background(), "sess-list")
+	if err != nil || len(rows) != 1 || rows[0].AutomationID != created.AutomationID {
+		t.Fatalf("List 应含新建规则: rows=%v err=%v", rows, err)
+	}
+	// Update 改标题。
+	if err := ad.Update(context.Background(), "sess-list", tools.CronUpdateSpec{
+		AutomationID: created.AutomationID, Title: "改名",
+	}); err != nil {
+		t.Fatalf("Update 应成功: %v", err)
+	}
+	fresh, _ := repo.GetAutomation(context.Background(), f.db, created.AutomationID)
+	if fresh.Title != "改名" {
+		t.Fatalf("标题应被改: %q", fresh.Title)
+	}
+	// Delete。
+	if err := ad.Delete(context.Background(), "sess-list", created.AutomationID); err != nil {
+		t.Fatalf("Delete 应成功: %v", err)
+	}
+}
+
+func seedUser(t *testing.T, f *AutoFixture, username, role string) {
+	t.Helper()
+	if err := f.db.Create(&model.User{Username: username, Role: role}).Error; err != nil {
+		t.Fatal(err)
 	}
 }

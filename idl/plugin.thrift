@@ -154,6 +154,8 @@ struct MarketEntryView {
     12: bool installed    (api.json="installed")
     13: string installed_version (api.json="installed_version")
     14: optional bool version_stale (api.json="version_stale") // 已装且与 hub 版本不同（可升级徽标）
+    15: list<string> requires_credentials (api.json="requires_credentials") // 批601：包声明凭证类型清单（「需凭证」徽标数据面）
+    16: i32 user_config (api.json="user_config") // 批601：user_config 声明项数（「可配置」徽标数据面；0=未声明）
 }
 
 struct ListMarketView {

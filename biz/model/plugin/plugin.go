@@ -5231,6 +5231,10 @@ type MarketEntryView struct {
 	InstalledVersion string `thrift:"installed_version,13" form:"installed_version" json:"installed_version" query:"installed_version"`
 	// 已装且与 hub 版本不同（可升级徽标）
 	VersionStale *bool `thrift:"version_stale,14,optional" form:"version_stale" json:"version_stale,omitempty" query:"version_stale"`
+	// 批601：包声明凭证类型清单（「需凭证」徽标数据面）
+	RequiresCredentials []string `thrift:"requires_credentials,15,default,list<string>" form:"requires_credentials" json:"requires_credentials" query:"requires_credentials"`
+	// 批601：user_config 声明项数（「可配置」徽标数据面；0=未声明）
+	UserConfig int32 `thrift:"user_config,16" form:"user_config" json:"user_config" query:"user_config"`
 }
 
 func NewMarketEntryView() *MarketEntryView {
@@ -5301,6 +5305,14 @@ func (p *MarketEntryView) GetVersionStale() (v bool) {
 	return *p.VersionStale
 }
 
+func (p *MarketEntryView) GetRequiresCredentials() (v []string) {
+	return p.RequiresCredentials
+}
+
+func (p *MarketEntryView) GetUserConfig() (v int32) {
+	return p.UserConfig
+}
+
 var fieldIDToName_MarketEntryView = map[int16]string{
 	1:  "id",
 	2:  "name",
@@ -5316,6 +5328,8 @@ var fieldIDToName_MarketEntryView = map[int16]string{
 	12: "installed",
 	13: "installed_version",
 	14: "version_stale",
+	15: "requires_credentials",
+	16: "user_config",
 }
 
 func (p *MarketEntryView) IsSetVersionStale() bool {
@@ -5448,6 +5462,22 @@ func (p *MarketEntryView) Read(iprot thrift.TProtocol) (err error) {
 		case 14:
 			if fieldTypeId == thrift.BOOL {
 				if err = p.ReadField14(iprot); err != nil {
+					goto ReadFieldError
+				}
+			} else if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		case 15:
+			if fieldTypeId == thrift.LIST {
+				if err = p.ReadField15(iprot); err != nil {
+					goto ReadFieldError
+				}
+			} else if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		case 16:
+			if fieldTypeId == thrift.I32 {
+				if err = p.ReadField16(iprot); err != nil {
 					goto ReadFieldError
 				}
 			} else if err = iprot.Skip(fieldTypeId); err != nil {
@@ -5648,6 +5678,40 @@ func (p *MarketEntryView) ReadField14(iprot thrift.TProtocol) error {
 	p.VersionStale = _field
 	return nil
 }
+func (p *MarketEntryView) ReadField15(iprot thrift.TProtocol) error {
+	_, size, err := iprot.ReadListBegin()
+	if err != nil {
+		return err
+	}
+	_field := make([]string, 0, size)
+	for i := 0; i < size; i++ {
+
+		var _elem string
+		if v, err := iprot.ReadString(); err != nil {
+			return err
+		} else {
+			_elem = v
+		}
+
+		_field = append(_field, _elem)
+	}
+	if err := iprot.ReadListEnd(); err != nil {
+		return err
+	}
+	p.RequiresCredentials = _field
+	return nil
+}
+func (p *MarketEntryView) ReadField16(iprot thrift.TProtocol) error {
+
+	var _field int32
+	if v, err := iprot.ReadI32(); err != nil {
+		return err
+	} else {
+		_field = v
+	}
+	p.UserConfig = _field
+	return nil
+}
 
 func (p *MarketEntryView) Write(oprot thrift.TProtocol) (err error) {
 	var fieldId int16
@@ -5709,6 +5773,14 @@ func (p *MarketEntryView) Write(oprot thrift.TProtocol) (err error) {
 		}
 		if err = p.writeField14(oprot); err != nil {
 			fieldId = 14
+			goto WriteFieldError
+		}
+		if err = p.writeField15(oprot); err != nil {
+			fieldId = 15
+			goto WriteFieldError
+		}
+		if err = p.writeField16(oprot); err != nil {
+			fieldId = 16
 			goto WriteFieldError
 		}
 	}
@@ -5975,6 +6047,48 @@ WriteFieldBeginError:
 	return thrift.PrependError(fmt.Sprintf("%T write field 14 begin error: ", p), err)
 WriteFieldEndError:
 	return thrift.PrependError(fmt.Sprintf("%T write field 14 end error: ", p), err)
+}
+
+func (p *MarketEntryView) writeField15(oprot thrift.TProtocol) (err error) {
+	if err = oprot.WriteFieldBegin("requires_credentials", thrift.LIST, 15); err != nil {
+		goto WriteFieldBeginError
+	}
+	if err := oprot.WriteListBegin(thrift.STRING, len(p.RequiresCredentials)); err != nil {
+		return err
+	}
+	for _, v := range p.RequiresCredentials {
+		if err := oprot.WriteString(v); err != nil {
+			return err
+		}
+	}
+	if err := oprot.WriteListEnd(); err != nil {
+		return err
+	}
+	if err = oprot.WriteFieldEnd(); err != nil {
+		goto WriteFieldEndError
+	}
+	return nil
+WriteFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 15 begin error: ", p), err)
+WriteFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 15 end error: ", p), err)
+}
+
+func (p *MarketEntryView) writeField16(oprot thrift.TProtocol) (err error) {
+	if err = oprot.WriteFieldBegin("user_config", thrift.I32, 16); err != nil {
+		goto WriteFieldBeginError
+	}
+	if err := oprot.WriteI32(p.UserConfig); err != nil {
+		return err
+	}
+	if err = oprot.WriteFieldEnd(); err != nil {
+		goto WriteFieldEndError
+	}
+	return nil
+WriteFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 16 begin error: ", p), err)
+WriteFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 16 end error: ", p), err)
 }
 
 func (p *MarketEntryView) String() string {

@@ -49,6 +49,10 @@ type CatalogEntry struct {
 	Skills      int      `json:"skills"`  // 技能条目数
 	Changes     int      `json:"changes"` // 变更块数
 	Chain       bool     `json:"chain"`   // 自带诊断链（chain.yaml）
+	// RequiresCredentials 包声明凭证类型清单（批601：「需凭证」徽标数据面）。
+	RequiresCredentials []string `json:"requires_credentials,omitempty"`
+	// UserConfig 包声明 user_config 项数（批601：「可配置」徽标数据面；0=未声明）。
+	UserConfig int `json:"user_config,omitempty"`
 }
 
 // FetchHubBundle 取 hub bundle：本地路径直接透传（不 clone、不进缓存——沙盘/e2e

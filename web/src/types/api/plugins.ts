@@ -185,6 +185,10 @@ export interface MarketEntryView {
   installed_version: string;
   // 已装且与 hub 版本不同（可升级徽标）
   version_stale?: boolean;
+  // 批601：包声明凭证类型清单（「需凭证」徽标数据面）
+  requires_credentials: string[];
+  // 批601：user_config 声明项数（「可配置」徽标数据面；0=未声明）
+  user_config: number;
 }
 
 export interface ListMarketView {

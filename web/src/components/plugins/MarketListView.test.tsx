@@ -18,6 +18,8 @@ const entry = (over: Partial<MarketEntryView>): MarketEntryView => ({
   api_version: 1,
   description: '演示包',
   experts: ['io-analysis'],
+  requires_credentials: [],
+  user_config: 0,
   skills: 0,
   changes: 0,
   chain: false,

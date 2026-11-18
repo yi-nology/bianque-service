@@ -126,6 +126,12 @@ function MarketCard({ entry, onInstall, onUpgrade }: { entry: MarketEntryView; o
               <Tag style={{ marginRight: 0 }}>{entry.experts.length} 专家</Tag>
               <Tag style={{ marginRight: 0 }}>{entry.skills} 技能</Tag>
               {entry.changes > 0 && <Tag style={{ marginRight: 0 }}>{entry.changes} 变更</Tag>}
+              {(entry.requires_credentials ?? []).map((c) => (
+                <Tag key={c} color="magenta" style={{ marginRight: 0 }}>需凭证 {c}</Tag>
+              ))}
+              {(entry.user_config ?? 0) > 0 && (
+                <Tag color="cyan" style={{ marginRight: 0 }}>可配置 {entry.user_config} 项</Tag>
+              )}
               {entry.installed && (
                 <Tag color="default" style={{ marginRight: 0 }}>
                   已安装{entry.installed_version ? ` v${entry.installed_version}` : ''}

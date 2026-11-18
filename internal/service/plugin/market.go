@@ -35,6 +35,10 @@ type MarketEntry struct {
 	Skills      int      `json:"skills"`
 	Changes     int      `json:"changes"`
 	Chain       bool     `json:"chain"`
+	// RequiresCredentials 包声明凭证类型清单（批601：市场卡片「需凭证」徽标数据面）。
+	RequiresCredentials []string `json:"requires_credentials,omitempty"`
+	// UserConfig 包声明 user_config 项数（批601：「可配置」徽标数据面；0=未声明）。
+	UserConfig int `json:"user_config,omitempty"`
 	// Installed/InstalledVersion 本机登记态（bq_plugin；按名对齐）。
 	Installed        bool   `json:"installed"`
 	InstalledVersion string `json:"installed_version,omitempty"`
@@ -98,7 +102,8 @@ func (s *PluginSvc) MarketCatalog(ctx context.Context) (*MarketCatalog, error) {
 	for _, e := range entries {
 		me := MarketEntry{Name: e.Name, Version: e.Version, APIVersion: e.APIVersion,
 			Description: e.Description, Path: e.Path, Experts: e.Experts,
-			Skills: e.Skills, Changes: e.Changes, Chain: e.Chain}
+			Skills: e.Skills, Changes: e.Changes, Chain: e.Chain,
+			RequiresCredentials: e.RequiresCredentials, UserConfig: e.UserConfig}
 		if row, ok := installed[e.Name]; ok {
 			me.Installed = true
 			me.InstalledVersion = row.Version

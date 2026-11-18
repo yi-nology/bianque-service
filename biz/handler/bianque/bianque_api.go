@@ -6430,6 +6430,7 @@ func mapMarketEntry(e service.MarketEntry) *plugin.MarketEntryView {
 		Version: e.Version, APIVersion: int32(e.APIVersion), Description: e.Description,
 		Experts: e.Experts, Skills: int32(e.Skills), Changes: int32(e.Changes),
 		Chain: e.Chain, Installed: e.Installed, InstalledVersion: e.InstalledVersion,
+		RequiresCredentials: e.RequiresCredentials, UserConfig: int32(e.UserConfig),
 	}
 	if e.Installed {
 		stale := e.VersionStale

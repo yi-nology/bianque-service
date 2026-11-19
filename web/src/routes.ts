@@ -87,6 +87,8 @@ export function visibleSettingsTabs(role: 'admin' | 'user' | 'anonymous'): reado
 
 // 页面副标题（octop PageShell 标题行契约：标题 20px/600 + 副标题 13px 次级色）。
 // 写「这一页管什么」的事实短句，不写形容词——副标题是导航信息不是文案位。
+// 设置页基础段（外观/账户/模型/治理/通知）不属资产 ROUTES，元数据见
+// SETTINGS_BASE_META；两侧共用 settingsTabLabel/settingsTabSubtitle 读口。
 export const VIEW_SUBTITLES: Partial<Record<AssetView, string>> = {
   overview: '平台运行态与近期会话',
   approvals: '执行审批队列与决策留痕',
@@ -111,3 +113,45 @@ export const VIEW_SUBTITLES: Partial<Record<AssetView, string>> = {
   diagnostics: '一键诊断包（排障取证）',
   settings: '平台配置',
 };
+
+// ── 设置页基础段（非资产 Tab）元数据（批次六百一十五）──
+// 单源纪律：菜单文案（SettingsView）与标题行（TopBar）此前各写一份——基础五段的
+// 文案散落在两个组件里，副标题干脆只有「平台配置」一句（21 个 Tab 共用，等于没有
+// 导航信息）。现在 label/subtitle/可见性都从这里取。
+export type SettingsBaseTab = 'appearance' | 'account' | 'model' | 'governance' | 'notify';
+
+export const SETTINGS_BASE_META: Record<SettingsBaseTab, {
+  label: string;
+  subtitle: string;
+  group: '个人' | '平台';
+  adminOnly?: boolean;
+}> = {
+  appearance: { label: '外观', subtitle: '主题模式与品牌色板', group: '个人' },
+  account: { label: '账户', subtitle: '身份、口令与我的团队', group: '个人' },
+  model: { label: '模型', subtitle: '模型档案、角色分配与成本定价', group: '平台', adminOnly: true },
+  governance: { label: '治理', subtitle: '审批超时、执行闸与语义路由', group: '平台', adminOnly: true },
+  notify: { label: '通知', subtitle: 'IM 群机器人与终态报告推送', group: '平台', adminOnly: true },
+};
+
+export function isSettingsBaseTab(key: string): key is SettingsBaseTab {
+  return Object.prototype.hasOwnProperty.call(SETTINGS_BASE_META, key);
+}
+
+// 设置 Tab 可见性（菜单与标题行同源）：基础段按 adminOnly；资产段复用
+// visibleSettingsTabs（匿名整段不可见）。
+export function settingsTabVisible(key: string, role: 'admin' | 'user' | 'anonymous'): boolean {
+  if (isSettingsBaseTab(key)) {
+    const m = SETTINGS_BASE_META[key];
+    return !m.adminOnly || role === 'admin';
+  }
+  return (visibleSettingsTabs(role) as readonly string[]).includes(key);
+}
+
+// 设置 Tab 标签/副标题（未知键回落键名/空）。TopBar 用它渲染「设置 · X / 一句话说明」。
+export function settingsTabLabel(key: string): string {
+  return isSettingsBaseTab(key) ? SETTINGS_BASE_META[key].label : routeLabel(key as AssetView);
+}
+
+export function settingsTabSubtitle(key: string): string | undefined {
+  return isSettingsBaseTab(key) ? SETTINGS_BASE_META[key].subtitle : VIEW_SUBTITLES[key as AssetView];
+}

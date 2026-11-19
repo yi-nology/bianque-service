@@ -15,6 +15,7 @@ import {
   ExclamationCircleOutlined,
   ExperimentOutlined,
   FileProtectOutlined,
+  FileSearchOutlined,
   GiftOutlined,
   GroupOutlined,
   KeyOutlined,
@@ -54,5 +55,6 @@ export const NAV_ICONS: Record<string, ReactNode> = {
   // 反馈页（批次五百五十六 C）：NAV_ICONS 是非穷尽 Record ⇒ 漏补不报错，
   // 但设置段菜单项会**无图标**（其余资产段都有）⇒ 补齐。
   feedback: <CommentOutlined />,
+  diagnostics: <FileSearchOutlined />,
   settings: <SettingOutlined />,
 };

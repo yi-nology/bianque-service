@@ -171,9 +171,9 @@ export function TicketsView() {
 
   return (
     <div className="page">
+      {/* 页名由设置页标题行渲染（批次六百一十五）——此处只留取单链路说明。 */}
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: 12 }}>
         <div>
-          <Typography.Title level={3} style={{ margin: 0 }}>工单取单源</Typography.Title>
           <Typography.Text type="secondary">
             定时按 JQL 搜 Jira 新工单 → 自动建诊断会话 → 结论评论回写（批次一百零二 G8 闭环）
           </Typography.Text>

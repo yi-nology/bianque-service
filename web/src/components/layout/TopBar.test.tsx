@@ -59,3 +59,40 @@ describe('TopBar 身份区已删除（批次四百四十九）', () => {
     expect(screen.getByText('默认口令')).toBeTruthy();
   });
 });
+
+// 批次六百一十五：设置页标题行从「设置 · X / 平台配置」升级为「设置 · X / 该 Tab
+// 的一句话职能」。副标题此前 21 个 Tab 共用「平台配置」一句（等于没有导航信息），
+// 现在与菜单文案同源（routes 的 SETTINGS_BASE_META + VIEW_SUBTITLES）。
+describe('TopBar 设置页标题行（批次六百一十五）', () => {
+  afterEach(() => {
+    cleanup();
+    window.location.hash = '';
+    useAuthStore.setState({ identity: 'admin', role: 'admin', remaining: -1, defaultPassword: false });
+  });
+
+  it('基础段：标题带 Tab 名 + 一句话副标题', () => {
+    window.location.hash = '#/settings?tab=governance';
+    useAuthStore.setState({ role: 'admin', identity: 'admin' });
+    render(<TopBar view="settings" showDisconnect={false} />);
+    expect(screen.getByText('设置 · 治理')).toBeTruthy();
+    expect(screen.getByText('审批超时、执行闸与语义路由')).toBeTruthy();
+  });
+
+  it('资产段：副标题取该页职能说明，不再统一「平台配置」', () => {
+    window.location.hash = '#/settings?tab=diagnostics';
+    useAuthStore.setState({ role: 'admin', identity: 'admin' });
+    render(<TopBar view="settings" showDisconnect={false} />);
+    expect(screen.getByText('设置 · 诊断包')).toBeTruthy();
+    expect(screen.getByText('一键诊断包（排障取证）')).toBeTruthy();
+    expect(screen.queryByText('平台配置')).toBeNull();
+  });
+
+  it('非 admin 深链平台段被钳制：标题回落「外观」（内容落哪标题写哪）', () => {
+    window.location.hash = '#/settings?tab=governance';
+    useAuthStore.setState({ role: 'user', identity: 'u1' });
+    render(<TopBar view="settings" showDisconnect={false} />);
+    expect(screen.queryByText('设置 · 治理')).toBeNull();
+    expect(screen.getByText('设置 · 外观')).toBeTruthy();
+    expect(screen.getByText('主题模式与品牌色板')).toBeTruthy();
+  });
+});

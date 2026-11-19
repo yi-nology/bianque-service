@@ -1,14 +1,15 @@
-// 设置页·平台段「通知」Tab：IM 群机器人推送表单。form 实例与保存（saveGov）在壳——
-// 治理/通知两 Tab 共用同一 form store（未挂载 Tab 的字段值仍在 store，任一侧保存都是
-// 整份治理载荷）；本组件只做取值渲染，推送渠道选项随行。
+// 设置页·平台段「通知」Tab（批次六百一十五重排）：IM 群机器人推送表单。form 实例与
+// 保存（saveGov）在壳——治理/通知两 Tab 共用同一 form store（未挂载 Tab 的字段值仍在
+// store，任一侧保存都是整份治理载荷）；本组件只做取值渲染，推送渠道选项随行。
+// 保存动作在底部粘性保存条（壳统一渲染），本页不再自带按钮。
 //
 // 三态控件（批次四百七十一）：清空/清选择=跟随文件基座；文本留空=显式空=不推送，
 // ↺ 链接回落基座（tri.tsx TriExtra）。
-import { Button, Card, Col, Form, Input, Row, Select, Typography } from 'antd';
-import { SaveOutlined } from '@ant-design/icons';
+import { Col, Form, Input, Row, Select, Typography } from 'antd';
 import type { GovernanceSettingsView } from '../../../types/api';
 import { PLATFORM_FOOTNOTE } from './constants';
 import { TriExtra } from './tri';
+import { SettingCard } from '../ui';
 
 const CHANNEL_OPTIONS = [
   { value: 'wecom', label: '企业微信' },
@@ -22,20 +23,12 @@ const TRI_BOOL_OPTIONS = [
   { value: false, label: '关闭' },
 ];
 
-export function NotifyPane({ gov, saving, onSave }: {
-  gov: GovernanceSettingsView | null;
-  saving: boolean;
-  onSave: () => void;
-}) {
+export function NotifyPane({ gov }: { gov: GovernanceSettingsView | null }) {
   return (
     <>
-      <Card
+      <SettingCard
         title="通知推送（IM 群机器人）"
-        extra={
-          <Button type="primary" icon={<SaveOutlined />} loading={saving} onClick={onSave}>
-            保存并生效
-          </Button>
-        }
+        desc="审批单决策与会话终态报告推送到 IM 群。未配置 Webhook 时不推送，其余功能不受影响。"
       >
         <Form.Item
           name="notify_url"
@@ -53,7 +46,7 @@ export function NotifyPane({ gov, saving, onSave }: {
             <Form.Item
               name="notify_channel"
               label="推送渠道"
-              extra={<TriExtra name="notify_channel" note="留空=跟随基座" />}
+              extra={<TriExtra name="notify_channel" note="决定消息体格式（各 IM 的 markdown 方言不同）；留空=跟随基座" />}
             >
               <Select allowClear options={CHANNEL_OPTIONS}
                 placeholder={gov?.notify_channel ? `跟随基座（当前生效 ${gov.notify_channel}）` : '跟随基座'} />
@@ -80,7 +73,7 @@ export function NotifyPane({ gov, saving, onSave }: {
         >
           <Input placeholder="https://bianque.example.com" allowClear />
         </Form.Item>
-      </Card>
+      </SettingCard>
       <Typography.Text type="secondary" style={{ fontSize: 12 }}>
         {PLATFORM_FOOTNOTE}
       </Typography.Text>

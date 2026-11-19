@@ -1,16 +1,24 @@
-// 设置页壳（spec 2026-09-20-console-settings-page；批次一百零五左 Tab 分层，一百二十五收编侧栏平台/管理十二项为三段资产 Tab）：
-// Tab 聚合 + hash 深链/角色钳制（useSettingsTab）+ 左菜单 + 资产段十二视图 ASSET_PANES 全宽嵌入；治理/通知两 Tab
-// 共用的 form 实例与保存在本壳（跨 pane 共享留在壳），个人段与模型/治理/通知内容在 panes/。
+// 设置页壳（spec 2026-09-20-console-settings-page；批次一百零五左 Tab 分层，一百二十五
+// 收编侧栏平台/管理十二项为三段资产 Tab；批次六百一十五统一骨架）：
+// Tab 聚合 + hash 深链/角色钳制（useSettingsTab）+ 左菜单 + 资产段视图 ASSET_PANES 全宽
+// 嵌入；治理/通知两 Tab 共用的 form 实例、保存与**脏态**在本壳（跨 pane 共享留在壳）。
+//
+// 批次六百一十五（用户令「设置里面每一个页面都好好设计下，不那么粗制滥造」）：
+//   - 基础五段统一 SettingsPane 内容列 + SettingCard 分组；菜单文案/标题副标题单源在
+//     routes（SETTINGS_BASE_META + VIEW_SUBTITLES）。
+//   - 治理/通知的两处「保存并生效」收成一条粘性保存条：脏态=表单值与加载/上次保存
+//     快照不一致；「放弃修改」还原快照。治理页的「全部回落文件基座」批量操作经
+//     onDirty 显式标脏（setFieldsValue 不触发 onValuesChange）。
 import { App as AntApp, Form, Menu } from 'antd';
 import type { MenuProps } from 'antd';
 import { ApiOutlined, NotificationOutlined, SafetyCertificateOutlined, SkinOutlined, UserOutlined } from '@ant-design/icons';
 import type { ComponentType } from 'react';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { getGovernanceSettings, updateGovernanceSettings, type UpdateGovernanceSettingsReq } from '../../api/settings';
 import type { GovernanceSettingsView } from '../../types/api';
 import { errMsg } from '../../api/client';
 import { useAuthStore } from '../../store/authStore';
-import { routeLabel, ROUTES, subOf, visibleSettingsTabs } from '../../routes';
+import { routeLabel, ROUTES, SETTINGS_BASE_META, subOf, visibleSettingsTabs } from '../../routes';
 import { NAV_ICONS } from '../layout/navIcons';
 import { ExpertsView } from '../experts/ExpertsView';
 import { PluginsView } from '../plugins/PluginsView';
@@ -35,6 +43,8 @@ import { AccountPane } from './panes/AccountPane';
 import { LlmPane } from './panes/LlmPane';
 import { GovernancePane } from './panes/GovernancePane';
 import { NotifyPane } from './panes/NotifyPane';
+import { TRI_FIELDS } from './panes/constants';
+import { SettingsPane, SettingsSaveBar } from './ui';
 
 // 资产段视图映射：键集=SETTINGS_TAB_KEYS，与 routes 注册表一一对应（批次一百二十五）。
 // chains 已于批次一百七十二撤出设置页（并入侧栏「工作流」面）。
@@ -56,17 +66,6 @@ const ASSET_PANES: Record<string, ComponentType> = {
   feedback: FeedbackView,
   diagnostics: DiagnosticsView,
 };
-
-// 治理/通知三态载荷（批次四百七十一）：字段缺席=回落文件基座，显式值=覆盖。
-// 表单值 null/undefined=跟随基座 ⇒ 不出键；显式 0/false/'' 是**该值本身**照发
-// （旧「0/空串=回落」契约是死条文且会抹掉 session_timeout=0 的关闭墙钟语义）。
-const TRI_FIELDS = [
-  'session_timeout_minutes', 'step_timeout_seconds', 'approval_timeout_minutes',
-  'fast_track_timeout_minutes', 'fast_track_max_risk', 'semantic_min_score', 'websearch_top_k',
-  'require_separate_approver', 'fast_track_enabled', 'chain_allow_execute',
-  'judge_enabled', 'session_reports', 'semantic_enabled',
-  'notify_url', 'notify_channel', 'notify_base_url', 'websearch_base_url',
-] as const;
 
 function toGovPayload(v: Record<string, any>): UpdateGovernanceSettingsReq {
   const p: Record<string, unknown> = {};
@@ -92,7 +91,7 @@ export function SettingsView() {
   const role = useAuthStore((s) => s.role);
   const isAdmin = role === 'admin';
   const { activeTab, switchTab } = useSettingsTab(role);
-  // 资产段当前 Tab 对应的视图组件（基础五键为 undefined → 走 860px 表单列）。
+  // 资产段当前 Tab 对应的视图组件（基础五键为 undefined → 走 SettingsPane 表单列）。
   const AssetPane: ComponentType | undefined = ASSET_PANES[activeTab];
 
   // 治理/通知两个 Tab 共用同一 form 实例（Form component={false} 无 DOM 包裹）：
@@ -100,16 +99,25 @@ export function SettingsView() {
   const [govForm] = Form.useForm();
   const [gov, setGov] = useState<GovernanceSettingsView | null>(null);
   const [govSaving, setGovSaving] = useState(false);
+  // 脏态与快照（批次六百一十五）：加载/保存后记录「已生效的表单值」，任一 Tab 的
+  // 编辑都会让底栏出现「有未保存的修改」；「放弃修改」还原到该快照。
+  const govSnapshot = useRef<Record<string, any>>({});
+  const [govDirty, setGovDirty] = useState(false);
+
+  const applyGov = (g: GovernanceSettingsView) => {
+    const vals = toGovFormValues(g);
+    setGov(g);
+    govForm.setFieldsValue(vals);
+    govSnapshot.current = vals;
+    setGovDirty(false);
+  };
 
   // 治理配置按角色门控拉取：非 admin 不发必然 403 的请求（bootstrap 异步恢复 admin 身份
   // 后本 effect 随 role 重跑补拉；后端 requireAdmin 兜底不变）。
   useEffect(() => {
     if (role !== 'admin') return;
     void getGovernanceSettings()
-      .then((g) => {
-        setGov(g);
-        govForm.setFieldsValue(toGovFormValues(g));
-      })
+      .then(applyGov)
       .catch((e) => message.error(errMsg(e, '读取治理设置失败')));
   }, [role, govForm]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -117,12 +125,16 @@ export function SettingsView() {
     setGovSaving(true);
     void updateGovernanceSettings(toGovPayload(govForm.getFieldsValue()))
       .then((r) => {
-        setGov(r.settings);
-        govForm.setFieldsValue(toGovFormValues(r.settings));
+        applyGov(r.settings);
         message.success('已保存并热生效');
       })
       .catch((e) => message.error(errMsg(e, '保存失败')))
       .finally(() => setGovSaving(false));
+  };
+
+  const resetGov = () => {
+    govForm.setFieldsValue(govSnapshot.current);
+    setGovDirty(false);
   };
 
   // 资产段菜单（批次一百二十五）：小标题=routes 的 sub（能力/集成/管理），条目=
@@ -141,35 +153,35 @@ export function SettingsView() {
       children: g.keys.map((k) => ({ key: k, icon: NAV_ICONS[k], label: routeLabel(k) })),
     }));
 
+  const personalItems = (['appearance', 'account'] as const).map((k) => ({
+    key: k,
+    icon: k === 'appearance' ? <SkinOutlined /> : <UserOutlined />,
+    label: SETTINGS_BASE_META[k].label,
+  }));
+  const platformIcons = { model: <ApiOutlined />, governance: <SafetyCertificateOutlined />, notify: <NotificationOutlined /> };
+  const platformItems = (['model', 'governance', 'notify'] as const).map((k) => ({
+    key: k,
+    icon: platformIcons[k],
+    label: SETTINGS_BASE_META[k].label,
+  }));
+
   const menuItems: MenuProps['items'] = [
-    {
-      key: 'g-personal',
-      type: 'group',
-      label: '个人',
-      children: [
-        { key: 'appearance', icon: <SkinOutlined />, label: '外观' },
-        { key: 'account', icon: <UserOutlined />, label: '账户' },
-      ],
-    },
-    ...(isAdmin
-      ? [
-          {
-            key: 'g-platform',
-            type: 'group' as const,
-            label: '平台',
-            children: [
-              { key: 'model', icon: <ApiOutlined />, label: '模型' },
-              { key: 'governance', icon: <SafetyCertificateOutlined />, label: '治理' },
-              { key: 'notify', icon: <NotificationOutlined />, label: '通知' },
-            ],
-          },
-        ]
-      : []),
+    { key: 'g-personal', type: 'group', label: '个人', children: personalItems },
+    ...(isAdmin ? [{ key: 'g-platform', type: 'group' as const, label: '平台', children: platformItems }] : []),
     ...assetGroupItems,
   ];
 
+  // 治理/通知共用一份载荷 ⇒ 共用一条保存条（哪个 Tab 改的都从这条存）。
+  const showGovBar = isAdmin && (activeTab === 'governance' || activeTab === 'notify');
+
   return (
-    <Form form={govForm} layout="vertical" requiredMark={false} component={false}>
+    <Form
+      form={govForm}
+      layout="vertical"
+      requiredMark={false}
+      component={false}
+      onValuesChange={() => setGovDirty(true)}
+    >
       <div className="settings-shell">
         <div className="settings-menu">
           <Menu
@@ -183,23 +195,32 @@ export function SettingsView() {
         <div className="settings-content">
           {AssetPane ? (
             /* 资产段（批次一百二十五）：全宽嵌入原视图——.page/flex 根在本壳内自适应，
-               留白与内部滚动由各视图自带样式承担 */
+               留白与内部滚动由各视图自带样式承担。标题/副标题由 TopBar 按 tab 渲染
+               （批次六百一十五：每 Tab 一句话说明，不再是统一的「平台配置」）。 */
             <div className="settings-embed">
-              {/* 横向滚动提示由 App.tsx 的内容区根统一包裹（覆盖所有页面），
-                  此处不再嵌套一层。 */}
               <AssetPane />
             </div>
           ) : (
-          <div style={{ maxWidth: 860, margin: '0 auto', display: 'flex', flexDirection: 'column', gap: 16, paddingBottom: 24 }}>
-            {activeTab === 'appearance' && <AppearancePane />}
-            {activeTab === 'account' && <AccountPane />}
+            <SettingsPane wide={activeTab === 'model'}>
+              {activeTab === 'appearance' && <AppearancePane />}
+              {activeTab === 'account' && <AccountPane />}
 
-            {isAdmin && activeTab === 'model' && <LlmPane />}
+              {isAdmin && activeTab === 'model' && <LlmPane />}
 
-            {isAdmin && activeTab === 'governance' && <GovernancePane gov={gov} saving={govSaving} onSave={saveGov} />}
+              {isAdmin && activeTab === 'governance' && <GovernancePane gov={gov} onDirty={() => setGovDirty(true)} />}
 
-            {isAdmin && activeTab === 'notify' && <NotifyPane gov={gov} saving={govSaving} onSave={saveGov} />}
-          </div>
+              {isAdmin && activeTab === 'notify' && <NotifyPane gov={gov} />}
+
+              {showGovBar && (
+                <SettingsSaveBar
+                  dirty={govDirty}
+                  saving={govSaving}
+                  onSave={saveGov}
+                  onReset={resetGov}
+                  note="· 治理与通知共用一份载荷"
+                />
+              )}
+            </SettingsPane>
           )}
         </div>
       </div>

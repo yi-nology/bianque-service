@@ -49,12 +49,11 @@ export function PluginsView() {
 
   return (
     <div style={{ flex: 1, display: 'flex', flexDirection: 'column', minHeight: 0 }}>
-      {/* 头部：扩展中心标题（插件市场/技能资产/MCP 服务三 Tab，常驻可切）+ 右侧动作 */}
+      {/* 头部：Tab 说明 + 右侧动作。页名与一句话职能由设置页标题行统一渲染
+          （批次六百一十五：TopBar「设置 · 插件市场 / 插件包与扩展能力」）——此处不再
+          重复 H3 标题（嵌入设置页后同一页会出现两遍标题）。 */}
       <div style={{ padding: '28px 44px 0', display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
         <div>
-          <Typography.Title level={3} style={{ margin: 0 }}>
-            插件市场
-          </Typography.Title>
           <Typography.Text type="secondary">用插件为扁鹊扩展专家、技能与 MCP 能力；技能与 MCP 服务在此统一管理</Typography.Text>
         </div>
         <Space size={8}>

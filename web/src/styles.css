@@ -725,7 +725,7 @@ body {
 
 .settings-menu {
   flex: none;
-  width: 172px;
+  width: 188px;
   overflow-y: auto;
 }
 
@@ -743,6 +743,279 @@ body {
   display: flex;
   flex-direction: column;
   min-height: 100%;
+}
+
+/* ── 设置页统一骨架（批次六百一十五）──
+   基础五段（外观/账户/模型/治理/通知）共用：内容列 + 分组卡说明 + 粘性保存条。
+   资产段仍走各自整页视图（.settings-embed），标题与副标题由 TopBar 按 tab 渲染。 */
+.settings-pane {
+  max-width: 860px;
+  margin: 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding-bottom: 8px;
+}
+
+.settings-pane--wide {
+  max-width: 1040px;
+}
+
+/* 卡片说明行：写「这组设置管什么」的事实短句（不是形容词），与卡片标题同屏。 */
+.setting-card-desc {
+  margin: -4px 0 16px;
+  font-size: 12.5px;
+  line-height: 1.6;
+  color: var(--fn-text-secondary);
+}
+
+/* 裸控件标签（模型档案块）：与 Form.Item 标签的 12px 次级色对齐。 */
+.setting-field-label {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 12px;
+  color: var(--fn-text-secondary);
+}
+
+/* 页脚说明 + 批量操作行（治理页「全部回落文件基座」）。 */
+.settings-pane-note {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 0 4px;
+}
+
+.settings-pane-inline-actions {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-top: 16px;
+  padding-top: 16px;
+  border-top: 1px solid var(--fn-border-primary);
+}
+
+.settings-pane-empty {
+  padding: 16px;
+  border: 1px dashed var(--fn-border-primary);
+  border-radius: 8px;
+  margin-bottom: 12px;
+}
+
+/* 粘性保存条：设置内容列滚动时贴在底部——改完不用回到页面顶端找保存按钮。
+   脏态文案从「当前无改动」变「有未保存的修改」，由保存按钮承担强调。 */
+.settings-save-bar {
+  position: sticky;
+  bottom: 0;
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 14px;
+  border: 1px solid var(--fn-border-primary);
+  border-radius: 10px;
+  background: var(--fn-bg-container);
+  box-shadow: 0 -6px 18px rgb(0 0 0 / 8%);
+}
+
+.settings-save-info {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+}
+
+.settings-save-state {
+  font-size: 12.5px;
+  color: var(--fn-text-secondary);
+}
+
+.settings-save-state--dirty {
+  color: var(--fn-color-warning, #d97706);
+  font-weight: 500;
+}
+
+.settings-save-note {
+  color: var(--fn-text-tertiary);
+}
+
+.settings-save-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+/* 菜单小节标题：比条目更弱（导航层级=分段 > 条目），字号小一档 + 字距放宽。 */
+.settings-menu .ant-menu-item-group-title {
+  padding: 12px 12px 4px;
+  font-size: 11px;
+  letter-spacing: 0.08em;
+  color: var(--fn-text-tertiary);
+}
+
+/* 外观页：模式预览卡（明亮/暗黑各一枚小样窗口）。 */
+.appearance-mode-grid {
+  display: flex;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.appearance-mode-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px;
+  border: 1px solid var(--fn-border-primary);
+  border-radius: 10px;
+  background: transparent;
+  cursor: pointer;
+  text-align: left;
+}
+
+.appearance-mode-card:hover {
+  border-color: var(--fn-color-brand);
+}
+
+.appearance-mode-card.is-active {
+  border-color: var(--fn-color-brand);
+  box-shadow: 0 0 0 2px var(--fn-color-brand-glow, rgb(0 0 0 / 10%));
+}
+
+.appearance-mode-shot {
+  display: flex;
+  width: 148px;
+  height: 84px;
+  border-radius: 6px;
+  overflow: hidden;
+  border: 1px solid rgb(0 0 0 / 12%);
+}
+
+.appearance-mode-shot--light {
+  background: #ffffff;
+}
+
+.appearance-mode-shot--dark {
+  background: #1b1d22;
+}
+
+.appearance-mode-shot-side {
+  width: 30px;
+  height: 100%;
+}
+
+.appearance-mode-shot-main {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 8px;
+}
+
+.appearance-mode-shot-line {
+  height: 6px;
+  border-radius: 3px;
+}
+
+.appearance-mode-name {
+  font-size: 13px;
+}
+
+.appearance-mode-check {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  font-size: 12px;
+  color: var(--fn-color-brand);
+}
+
+/* 色板网格：色点 + 名称（名称可见，不再只藏在 Tooltip）。 */
+.appearance-swatch-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(124px, 1fr));
+  gap: 8px;
+}
+
+.appearance-swatch {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  border: 1px solid var(--fn-border-primary);
+  border-radius: 8px;
+  background: transparent;
+  cursor: pointer;
+  text-align: left;
+}
+
+.appearance-swatch:hover {
+  border-color: var(--fn-color-brand);
+}
+
+.appearance-swatch.is-active {
+  border-color: var(--fn-color-brand);
+  box-shadow: 0 0 0 2px var(--fn-color-brand-glow, rgb(0 0 0 / 10%));
+}
+
+.appearance-swatch-dot {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
+  font-size: 11px;
+  color: #fff;
+}
+
+.appearance-swatch-name {
+  font-size: 12.5px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.appearance-custom-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 12px;
+}
+
+.appearance-preview {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.appearance-preview-text {
+  font-size: 13px;
+  color: var(--fn-text-secondary);
+}
+
+/* 模型页：档案块与定价表头。 */
+.llm-profile-card {
+  border: 1px solid var(--fn-border-primary);
+  border-radius: 10px;
+  padding: 12px 14px;
+  margin-bottom: 12px;
+}
+
+.llm-profile-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 10px;
+  flex-wrap: wrap;
+}
+
+.llm-price-head {
+  margin-bottom: 6px;
 }
 
 /* 页面标题行（octop PageShell 标题行契约，PageShell.tsx:77-92 / :139-172）：

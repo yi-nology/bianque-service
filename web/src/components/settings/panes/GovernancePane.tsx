@@ -1,16 +1,18 @@
-// 设置页·平台段「治理」Tab：审批治理 + 工作流/结论合议 + 语义路由三卡表单。
+// 设置页·平台段「治理」Tab（批次六百一十五重排）：审批超时 / 工作流执行 / 语义路由
+// 三组卡片，保存动作统一收到底部粘性保存条（此前每组卡各挂一个「保存并生效」——
+// 三个按钮提交的是同一份治理载荷，是纯冗余且制造「改到哪存到哪」的错觉）。
 // form 实例与保存（saveGov）在壳——治理/通知两 Tab 共用同一 form store（未挂载 Tab
-// 的字段值仍在 store，任一侧保存都是整份治理载荷）；本组件只做取值渲染，风险等级
-// 选项随行。
+// 的字段值仍在 store，任一侧保存都是整份治理载荷）；本组件只做取值渲染。
 //
 // 三态控件（批次四百七十一）：清空/清选择=跟随文件基座（保存省略键=回落基座）；
 // 显式值（含 0/false/''）=覆盖。文本留空=显式空=关闭（推送/检索的空是业务值），
 // ↺ 链接回落基座（tri.tsx TriExtra）。
-import { Button, Card, Col, Form, Input, InputNumber, Row, Select, Space, Tooltip, Typography } from 'antd';
-import { QuestionCircleOutlined, SaveOutlined } from '@ant-design/icons';
+import { Col, Form, Input, InputNumber, Row, Select, Space, Tooltip, Typography } from 'antd';
+import { QuestionCircleOutlined } from '@ant-design/icons';
 import type { GovernanceSettingsView } from '../../../types/api';
-import { FIELD_TIP, PLATFORM_FOOTNOTE } from './constants';
+import { FIELD_TIP, PLATFORM_FOOTNOTE, TRI_FIELDS } from './constants';
 import { TriExtra, baseHint } from './tri';
+import { SettingCard } from '../ui';
 
 const RISK_OPTIONS = [
   { value: 1, label: 'L1 仅低危' },
@@ -30,22 +32,23 @@ function boolHint(gov: GovernanceSettingsView | null, key: keyof GovernanceSetti
   return `跟随基座（当前生效 ${v === undefined || v === null ? '—' : v ? '开' : '关'}）`;
 }
 
-export function GovernancePane({ gov, saving, onSave }: {
+export function GovernancePane({ gov, onDirty }: {
   gov: GovernanceSettingsView | null;
-  saving: boolean;
-  onSave: () => void;
+  onDirty?: () => void;
 }) {
   // form 实例从壳的 <Form> context 取（Form.useFormInstance）：与通知 Tab 同一 store。
   const form = Form.useFormInstance();
+  // 全部回落文件基座：所有三态字段置 null（=跟随基座），保存后生效。批量操作走
+  // setFieldsValue（不触发 onValuesChange）⇒ 显式通知壳标记脏态。
+  const resetAllToBase = () => {
+    form.setFieldsValue(Object.fromEntries(TRI_FIELDS.map((k) => [k, null])));
+    onDirty?.();
+  };
   return (
     <>
-      <Card
+      <SettingCard
         title="审批治理"
-        extra={
-          <Button type="primary" icon={<SaveOutlined />} loading={saving} onClick={onSave}>
-            保存并生效
-          </Button>
-        }
+        desc="三道超时（会话墙钟 / 单环节 / 审批单）与审批分离、低风险快速通道。留空=跟随文件基座，显式 0=关闭该项限制。"
       >
         <Row gutter={16}>
           <Col span={12}>
@@ -83,36 +86,42 @@ export function GovernancePane({ gov, saving, onSave }: {
             </Form.Item>
           </Col>
         </Row>
-        <Form.Item
-          name="approval_timeout_minutes"
-          label="审批默认超时（分钟）"
-          extra={
-            <TriExtra name="approval_timeout_minutes"
-              note="留空=跟随基座；超时未决策=自动拒绝（deny by default），进行中单据不受影响" />
-          }
-        >
-          <InputNumber min={1} max={1440} style={{ width: 200 }}
-            placeholder={baseHint(gov, 'approval_timeout_minutes', '')} />
-        </Form.Item>
-        <Form.Item
-          name="require_separate_approver"
-          label={
-            <Space size={8}>
-              审批人≠提审人
-              <Tooltip title="开启后人为会话的审批不得由发起人本人决策（防自提自批）；拒绝恒允许；L4 双确认不受影响。">
-                <QuestionCircleOutlined style={FIELD_TIP} />
-              </Tooltip>
-            </Space>
-          }
-          extra={
-            <TriExtra name="require_separate_approver"
-              note={gov?.require_separate_approver
-                ? '当前生效：开启（人为会话强制分离）。⚠️ 开启前确认部署里有第二个能批的人'
-                : '当前生效：关闭（自提自批允许，默认）'} />
-          }
-        >
-          <Select allowClear options={TRI_BOOL_OPTIONS} placeholder={boolHint(gov, 'require_separate_approver')} />
-        </Form.Item>
+        <Row gutter={16}>
+          <Col span={12}>
+            <Form.Item
+              name="approval_timeout_minutes"
+              label="审批默认超时（分钟）"
+              extra={
+                <TriExtra name="approval_timeout_minutes"
+                  note="留空=跟随基座；超时未决策=自动拒绝（deny by default），进行中单据不受影响" />
+              }
+            >
+              <InputNumber min={1} max={1440} style={{ width: '100%' }}
+                placeholder={baseHint(gov, 'approval_timeout_minutes', '')} />
+            </Form.Item>
+          </Col>
+          <Col span={12}>
+            <Form.Item
+              name="require_separate_approver"
+              label={
+                <Space size={8}>
+                  审批人≠提审人
+                  <Tooltip title="开启后人为会话的审批不得由发起人本人决策（防自提自批）；拒绝恒允许；L4 双确认不受影响。">
+                    <QuestionCircleOutlined style={FIELD_TIP} />
+                  </Tooltip>
+                </Space>
+              }
+              extra={
+                <TriExtra name="require_separate_approver"
+                  note={gov?.require_separate_approver
+                    ? '当前生效：开启（人为会话强制分离）。⚠️ 开启前确认部署里有第二个能批的人'
+                    : '当前生效：关闭（自提自批允许，默认）'} />
+              }
+            >
+              <Select allowClear options={TRI_BOOL_OPTIONS} placeholder={boolHint(gov, 'require_separate_approver')} />
+            </Form.Item>
+          </Col>
+        </Row>
         <Form.Item
           name="fast_track_enabled"
           label={
@@ -156,15 +165,11 @@ export function GovernancePane({ gov, saving, onSave }: {
             ) : null
           }
         </Form.Item>
-      </Card>
+      </SettingCard>
 
-      <Card
+      <SettingCard
         title="工作流与结论合议"
-        extra={
-          <Button type="primary" icon={<SaveOutlined />} loading={saving} onClick={onSave}>
-            保存并生效
-          </Button>
-        }
+        desc="链内 execute 节点是否真实执行命令，以及多专家结论是否交合议 Agent 裁决。"
       >
         <Form.Item
           name="chain_allow_execute"
@@ -199,15 +204,11 @@ export function GovernancePane({ gov, saving, onSave }: {
         >
           <Select allowClear options={TRI_BOOL_OPTIONS} placeholder={boolHint(gov, 'judge_enabled')} />
         </Form.Item>
-      </Card>
+      </SettingCard>
 
-      <Card
+      <SettingCard
         title="语义路由与公开检索"
-        extra={
-          <Button type="primary" icon={<SaveOutlined />} loading={saving} onClick={onSave}>
-            保存并生效
-          </Button>
-        }
+        desc="embedding 语义快层（省一次分类 LLM）与 SearXNG 概念检索兜底。端点复用 rag.embedding 配置。"
       >
         <Form.Item
           name="semantic_enabled"
@@ -226,21 +227,35 @@ export function GovernancePane({ gov, saving, onSave }: {
         >
           <Select allowClear options={TRI_BOOL_OPTIONS} placeholder={boolHint(gov, 'semantic_enabled')} />
         </Form.Item>
-        <Form.Item
-          name="semantic_min_score"
-          label={
-            <Space size={8}>
-              语义命中下限（cosine）
-              <Tooltip title="低于该分数不接管、落后续路由层。宁缺勿滥：误派进错专家烧一轮 LLM，漏派只多一次分类。阈值校准可用 bq-routecheck 扫 golden 路由集。">
-                <QuestionCircleOutlined style={FIELD_TIP} />
-              </Tooltip>
-            </Space>
-          }
-          extra={<TriExtra name="semantic_min_score" note="留空=跟随基座；范围 [0,1)，0=全命中" />}
-        >
-          <InputNumber min={0} max={0.99} step={0.05} style={{ width: 160 }}
-            placeholder={baseHint(gov, 'semantic_min_score', '')} />
-        </Form.Item>
+        <Row gutter={16}>
+          <Col span={12}>
+            <Form.Item
+              name="semantic_min_score"
+              label={
+                <Space size={8}>
+                  语义命中下限（cosine）
+                  <Tooltip title="低于该分数不接管、落后续路由层。宁缺勿滥：误派进错专家烧一轮 LLM，漏派只多一次分类。阈值校准可用 bq-routecheck 扫 golden 路由集。">
+                    <QuestionCircleOutlined style={FIELD_TIP} />
+                  </Tooltip>
+                </Space>
+              }
+              extra={<TriExtra name="semantic_min_score" note="留空=跟随基座；范围 [0,1)，0=全命中" />}
+            >
+              <InputNumber min={0} max={0.99} step={0.05} style={{ width: '100%' }}
+                placeholder={baseHint(gov, 'semantic_min_score', '')} />
+            </Form.Item>
+          </Col>
+          <Col span={12}>
+            <Form.Item
+              name="websearch_top_k"
+              label="检索条数"
+              extra={<TriExtra name="websearch_top_k" note="留空=跟随基座；显式值 [1,20]（缺省 5 只属文件基座）" />}
+            >
+              <InputNumber min={1} max={20} style={{ width: '100%' }}
+                placeholder={baseHint(gov, 'websearch_top_k', '')} />
+            </Form.Item>
+          </Col>
+        </Row>
         <Form.Item
           name="websearch_base_url"
           label={
@@ -255,18 +270,16 @@ export function GovernancePane({ gov, saving, onSave }: {
         >
           <Input placeholder="http://searxng.internal:8888" maxLength={200} allowClear />
         </Form.Item>
-        <Form.Item
-          name="websearch_top_k"
-          label="检索条数"
-          extra={<TriExtra name="websearch_top_k" note="留空=跟随基座；显式值 [1,20]（缺省 5 只属文件基座）" />}
-        >
-          <InputNumber min={1} max={20} style={{ width: 160 }}
-            placeholder={baseHint(gov, 'websearch_top_k', '')} />
-        </Form.Item>
-      </Card>
-      <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-        {PLATFORM_FOOTNOTE}
-      </Typography.Text>
+      </SettingCard>
+
+      <div className="settings-pane-note">
+        <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+          {PLATFORM_FOOTNOTE}
+        </Typography.Text>
+        <Typography.Link style={{ fontSize: 12 }} onClick={resetAllToBase}>
+          全部回落文件基座（保存后生效）
+        </Typography.Link>
+      </div>
     </>
   );
 }

@@ -1,9 +1,17 @@
-// 设置页·平台段「模型」Tab：模型档案行编辑 + 角色分配 + 成本定价 + 模型策略卡，取数/保存/
-// 连通性探测自包含。保存写 DB 覆盖层并触发模型链按角色热重建（fast 切片 / deep 深度思考 /
-// judge 裁决）；API Key 写-only，留空保持现有；探测直打目标端点，不受 BQ_LLM_MOCK 影响。
-import { App as AntApp, Alert, Button, Card, Col, Input, InputNumber, Popconfirm, Row, Select, Space, Tooltip, Typography } from 'antd';
-import { ApiOutlined, PlusOutlined, QuestionCircleOutlined, SaveOutlined } from '@ant-design/icons';
-import { useEffect, useState } from 'react';
+// 设置页·平台段「模型」Tab（批次六百一十五重设计）：模型档案 + 角色分配 + 成本定价 +
+// 模型策略卡，取数/保存/连通性探测自包含。保存写 DB 覆盖层并触发模型链按角色热重建
+// （fast 切片 / deep 深度思考 / judge 裁决）；API Key 写-only，留空保持现有；探测直打
+// 目标端点，不受 BQ_LLM_MOCK 影响。
+//
+// 本批只改呈现层（零语义变更）：
+//   - 三张卡各挂一个「保存并生效」→ 收成底部一条粘性保存条（一次提交整份载荷，
+//     并给出「有未保存的修改 / 当前无改动」的脏态反馈 + 放弃修改）。策略卡是独立
+//     API（UpdateModelPolicies），保存按钮留在卡内不动。
+//   - 档案块内的裸 Typography.Text 标签 → FieldLabel（与 Form.Item 标签视觉对齐）。
+//   - 角色归属从「档案 N 后的括号注」→ 角色 Tag，一眼看清哪个档案被哪些角色引用。
+import { App as AntApp, Alert, Button, Col, Input, InputNumber, Popconfirm, Row, Select, Space, Tag, Tooltip, Typography } from 'antd';
+import { ApiOutlined, PlusOutlined, QuestionCircleOutlined } from '@ant-design/icons';
+import { useEffect, useRef, useState } from 'react';
 import {
   getLLMSettings,
   testLLMSettings,
@@ -13,6 +21,7 @@ import {
 import type { TestLLMView, LLMRolesView, LLMSettingsView } from '../../../types/api';
 import { errMsg } from '../../../api/client';
 import { ModelPolicyCard } from '../ModelPolicyCard';
+import { FieldLabel, SettingCard, SettingsSaveBar } from '../ui';
 import { FIELD_TIP, PLATFORM_FOOTNOTE } from './constants';
 
 // 档案编辑行：提交载荷 + 掩码态 + 新建标记（新档桉名可填，既有档案名=ID 禁改）。
@@ -60,6 +69,22 @@ const ROLE_LABELS: { key: keyof LLMRolesView; label: string; hint: string; extra
   { key: 'judge', label: '裁决模型（结论合议）', hint: '多专家结论逐份仲裁+校准置信度', extra: '留空=回落快速模型' },
 ];
 
+// 提交载荷归一（脏态判定与保存共用同一份投影）：剥掉纯展示字段。
+function toPayload(rows: ProfileRow[], roles: LLMRolesView, priceRows: PriceRow[]) {
+  return {
+    profiles: rows.map(({ api_key_set: _s, api_key_masked: _m, api_key_env_set: _e, api_key_source: _k, isNew: _n, _id, ...p }) => p),
+    roles,
+    pricing: Object.fromEntries(priceRows.map((r) => [r.name, { input_per_m: r.input_per_m, output_per_m: r.output_per_m }])),
+    pricing_set: true,
+  };
+}
+
+function toPriceRows(pricing: LLMSettingsView['pricing'] | undefined): PriceRow[] {
+  return Object.entries(pricing ?? {}).map(([name, e]) => ({
+    name, input_per_m: e.input_per_m, output_per_m: e.output_per_m, _id: nextRowId(),
+  }));
+}
+
 export function LlmPane() {
   const { message } = AntApp.useApp();
   const [llm, setLlm] = useState<LLMSettingsView | null>(null);
@@ -69,21 +94,32 @@ export function LlmPane() {
   const [saveBusy, setSaveBusy] = useState(false);
   const [testBusy, setTestBusy] = useState<number | null>(null); // 正在探测的档案下标
   const [probe, setProbe] = useState<{ idx: number; result: TestLLMView } | null>(null);
+  // 已保存快照（脏态基准 + 放弃修改的还原源）；null=尚未加载完成。
+  const savedRef = useRef<{ rows: ProfileRow[]; roles: LLMRolesView; priceRows: PriceRow[] } | null>(null);
+  const [baseline, setBaseline] = useState(''); // JSON 快照，脏态比较用
+
+  const applySettings = (s: LLMSettingsView) => {
+    const nextRows = s.profiles.map(toProfileRow);
+    const nextRoles = s.roles;
+    const nextPrices = toPriceRows(s.pricing);
+    setLlm(s);
+    setRows(nextRows);
+    setRoles(nextRoles);
+    setPriceRows(nextPrices);
+    savedRef.current = {
+      rows: nextRows.map((r) => ({ ...r })),
+      roles: { ...nextRoles },
+      priceRows: nextPrices.map((r) => ({ ...r })),
+    };
+    setBaseline(JSON.stringify(toPayload(nextRows, nextRoles, nextPrices)));
+    setProbe(null);
+  };
 
   // 取数随本 pane：挂载即拉模型设置（本 pane 仅在 admin +「模型」Tab 挂载；bootstrap
   // 异步恢复 admin 身份后随挂载补拉）。
   useEffect(() => {
     void getLLMSettings()
-      .then((s) => {
-        setLlm(s);
-        setRows(s.profiles.map(toProfileRow));
-        setRoles(s.roles);
-        setPriceRows(
-          Object.entries(s.pricing ?? {}).map(([name, e]) => ({
-            name, input_per_m: e.input_per_m, output_per_m: e.output_per_m, _id: nextRowId(),
-          })),
-        );
-      })
+      .then(applySettings)
       .catch((e) => message.error(errMsg(e, '读取模型设置失败')));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -94,6 +130,17 @@ export function LlmPane() {
   const removeRow = (idx: number) => setRows((rs) => rs.filter((_, i) => i !== idx));
 
   const addRow = () => setRows((rs) => [...rs, emptyProfile()]);
+
+  const dirty = baseline !== '' && JSON.stringify(toPayload(rows, roles, priceRows)) !== baseline;
+
+  const resetAll = () => {
+    const s = savedRef.current;
+    if (!s) return;
+    setRows(s.rows.map((r) => ({ ...r })));
+    setRoles({ ...s.roles });
+    setPriceRows(s.priceRows.map((r) => ({ ...r })));
+    setProbe(null);
+  };
 
   const saveLLM = () => {
     if (rows.length === 0) {
@@ -109,22 +156,9 @@ export function LlmPane() {
       return;
     }
     setSaveBusy(true);
-    void updateLLMSettings({
-      profiles: rows.map(({ api_key_set: _s, api_key_masked: _m, api_key_env_set: _e, api_key_source: _k, isNew: _n, ...p }) => p),
-      roles,
-      pricing: Object.fromEntries(priceRows.map((r) => [r.name, { input_per_m: r.input_per_m, output_per_m: r.output_per_m }])),
-      pricing_set: true,
-    })
+    void updateLLMSettings(toPayload(rows, roles, priceRows))
       .then((r) => {
-        setLlm(r.settings);
-        setRows(r.settings.profiles.map(toProfileRow));
-        setRoles(r.settings.roles);
-        setPriceRows(
-          Object.entries(r.settings.pricing ?? {}).map(([name, e]) => ({
-            name, input_per_m: e.input_per_m, output_per_m: e.output_per_m, _id: nextRowId(),
-          })),
-        );
-        setProbe(null);
+        applySettings(r.settings);
         message.success(r.settings.mock ? '已保存（当前仍为 mock：缺 Key/模型或 BQ_LLM_MOCK=1）' : '已保存，模型链已按角色热切换');
       })
       .catch((e) => message.error(errMsg(e, '保存失败')))
@@ -157,45 +191,37 @@ export function LlmPane() {
   );
 
   const roleOptions = rows.map((r) => ({ value: r.name, label: r.name }));
+  // 档案被哪些角色引用（头部 Tag 用）。
+  const rolesOf = (name: string): string[] =>
+    ROLE_LABELS.filter((r) => roles[r.key] === name).map((r) => (r.key === 'fast' ? '快速' : r.key === 'deep' ? '深度' : '裁决'));
 
   return (
     <>
       {mockAlert}
-      <Card
-        title="模型档案与角色分配"
-        extra={
-          <Button type="primary" icon={<SaveOutlined />} loading={saveBusy} onClick={saveLLM}>
-            保存并生效
-          </Button>
-        }
+
+      <SettingCard
+        title="模型档案"
+        desc="每个档案 = 一套 OpenAI 兼容端点 + 模型 + 密钥；档案名是角色分配的引用键，创建后不可改名。"
       >
+        {rows.length === 0 && (
+          <div className="settings-pane-empty">
+            <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+              还没有模型档案。添加一个档案并配置端点/模型/密钥后，保存即热切换到真实模型。
+            </Typography.Text>
+          </div>
+        )}
         {rows.map((row, idx) => (
-          <div
-            key={row._id}
-            style={{ border: '1px solid var(--border)', borderRadius: 10, padding: '12px 14px', marginBottom: 12 }}
-          >
-            <Space style={{ width: '100%', justifyContent: 'space-between', marginBottom: 8 }}>
-              <Space size={8}>
-                <Typography.Text strong>档案 {idx + 1}</Typography.Text>
-                {row.api_key_set && <Typography.Text type="secondary">密钥 {row.api_key_masked}</Typography.Text>}
+          <div key={row._id} className="llm-profile-card">
+            <div className="llm-profile-head">
+              <Space size={8} wrap>
+                <Typography.Text strong>档案 {idx + 1} · {row.name || '未命名'}</Typography.Text>
+                {rolesOf(row.name).map((t) => (
+                  <Tag key={t} color="blue" style={{ marginInlineEnd: 0 }}>{t}</Tag>
+                ))}
+                {row.api_key_set && <Typography.Text type="secondary" style={{ fontSize: 12 }}>密钥 {row.api_key_masked}</Typography.Text>}
                 {row.api_key_env_set && (
                   <Typography.Text type="warning" style={{ fontSize: 11 }}>
                     环境变量 {row.api_key_env} 供钥中
-                  </Typography.Text>
-                )}
-                {roles.fast === row.name && (
-                  <Typography.Text type="secondary" style={{ fontSize: 11 }}>
-                    （快速模型）
-                  </Typography.Text>
-                )}
-                {roles.deep === row.name && roles.deep !== roles.fast && (
-                  <Typography.Text type="secondary" style={{ fontSize: 11 }}>
-                    （深度思考）
-                  </Typography.Text>
-                )}
-                {roles.judge === row.name && roles.judge !== roles.fast && roles.judge !== roles.deep && (
-                  <Typography.Text type="secondary" style={{ fontSize: 11 }}>
-                    （裁决）
                   </Typography.Text>
                 )}
               </Space>
@@ -227,7 +253,7 @@ export function LlmPane() {
                   </Button>
                 )}
               </Space>
-            </Space>
+            </div>
             {probe?.idx === idx && (
               <Alert
                 style={{ marginBottom: 10 }}
@@ -242,7 +268,7 @@ export function LlmPane() {
             )}
             <Row gutter={12}>
               <Col span={8}>
-                <Typography.Text type="secondary" style={{ fontSize: 12 }}>档案名（角色分配的引用名）</Typography.Text>
+                <FieldLabel>档案名（角色分配的引用名）</FieldLabel>
                 <Input
                   value={row.name}
                   placeholder="如 deepseek-main"
@@ -252,7 +278,7 @@ export function LlmPane() {
                 />
               </Col>
               <Col span={16}>
-                <Typography.Text type="secondary" style={{ fontSize: 12 }}>接口地址（OpenAI 兼容）</Typography.Text>
+                <FieldLabel>接口地址（OpenAI 兼容）</FieldLabel>
                 <Input
                   value={row.base_url}
                   placeholder="https://dashscope.aliyuncs.com/compatible-mode/v1"
@@ -263,7 +289,7 @@ export function LlmPane() {
             </Row>
             <Row gutter={12} style={{ marginTop: 10 }}>
               <Col span={12}>
-                <Typography.Text type="secondary" style={{ fontSize: 12 }}>模型名</Typography.Text>
+                <FieldLabel>模型名</FieldLabel>
                 <Input
                   value={row.model}
                   placeholder="如 qwen-plus / deepseek-r1"
@@ -272,9 +298,7 @@ export function LlmPane() {
                 />
               </Col>
               <Col span={12}>
-                <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-                  API Key（写-only）
-                </Typography.Text>
+                <FieldLabel>API Key（写-only，留空保持现有）</FieldLabel>
                 <Input.Password
                   value={row.api_key}
                   placeholder={row.api_key_set ? `••••••••${row.api_key_masked.replace('••••••••', '')}（留空保持）` : 'sk-...'}
@@ -294,14 +318,13 @@ export function LlmPane() {
             </Row>
             <Row gutter={12} style={{ marginTop: 10 }}>
               <Col span={12}>
-                <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-                  <Space size={4}>
-                    Key 环境变量名
-                    <Tooltip title="部署侧主通道：该档案优先从该环境变量读 Key。env 已设置时，此处提交的新密钥会被保存拒绝（防静默遮蔽）；env 未设时平台密封值生效。">
-                      <QuestionCircleOutlined style={FIELD_TIP} />
-                    </Tooltip>
-                  </Space>
-                </Typography.Text>
+                <FieldLabel tip={
+                  <Tooltip title="部署侧主通道：该档案优先从该环境变量读 Key。env 已设置时，此处提交的新密钥会被保存拒绝（防静默遮蔽）；env 未设时平台密封值生效。">
+                    <QuestionCircleOutlined style={FIELD_TIP} />
+                  </Tooltip>
+                }>
+                  Key 环境变量名
+                </FieldLabel>
                 <Input
                   value={row.api_key_env}
                   placeholder="OPENAI_API_KEY"
@@ -310,7 +333,7 @@ export function LlmPane() {
                 />
               </Col>
               <Col span={12}>
-                <Typography.Text type="secondary" style={{ fontSize: 12 }}>备份模型（同端点 failover，可空）</Typography.Text>
+                <FieldLabel>备份模型（同端点 failover，可空）</FieldLabel>
                 <Input
                   value={row.fallback_model}
                   placeholder="留空=不启用 failover"
@@ -321,53 +344,56 @@ export function LlmPane() {
             </Row>
           </div>
         ))}
-        <Button icon={<PlusOutlined />} onClick={addRow} style={{ marginBottom: 4 }}>
+        <Button icon={<PlusOutlined />} onClick={addRow}>
           添加模型档案
         </Button>
+      </SettingCard>
 
-        <div style={{ borderTop: '1px solid var(--border)', margin: '12px 0', paddingTop: 12 }}>
-          <Typography.Text strong>角色分配</Typography.Text>
-          {ROLE_LABELS.map((r) => (
-            <Row key={r.key} gutter={12} style={{ marginTop: 10 }} align="middle">
-              <Col span={9}>
-                <Space size={4}>
-                  <Typography.Text style={{ fontSize: 13 }}>{r.label}</Typography.Text>
-                  <Tooltip title={r.hint}>
-                    <QuestionCircleOutlined style={FIELD_TIP} />
-                  </Tooltip>
-                </Space>
-                <div>
-                  <Typography.Text type="secondary" style={{ fontSize: 11 }}>{r.extra}</Typography.Text>
-                </div>
-              </Col>
-              <Col span={15}>
-                <Select
-                  style={{ width: '100%' }}
-                  placeholder="选择档案"
-                  allowClear={r.key !== 'fast'}
-                  value={roles[r.key] || undefined}
-                  options={roleOptions}
-                  onChange={(v) => setRoles((old) => ({ ...old, [r.key]: v ?? '' }))}
-                />
-              </Col>
-            </Row>
-          ))}
-        </div>
-      </Card>
+      <SettingCard
+        title="角色分配"
+        desc="引擎按角色取档案：快速档必选，深度思考与裁决留空时各自回落上一档。"
+      >
+        {ROLE_LABELS.map((r) => (
+          <Row key={r.key} gutter={12} style={{ marginBottom: 10 }} align="middle">
+            <Col span={9}>
+              <Space size={4}>
+                <Typography.Text style={{ fontSize: 13 }}>{r.label}</Typography.Text>
+                <Tooltip title={r.hint}>
+                  <QuestionCircleOutlined style={FIELD_TIP} />
+                </Tooltip>
+              </Space>
+              <div>
+                <Typography.Text type="secondary" style={{ fontSize: 11 }}>{r.extra}</Typography.Text>
+              </div>
+            </Col>
+            <Col span={15}>
+              <Select
+                style={{ width: '100%' }}
+                placeholder="选择档案"
+                allowClear={r.key !== 'fast'}
+                value={roles[r.key] || undefined}
+                options={roleOptions}
+                onChange={(v) => setRoles((old) => ({ ...old, [r.key]: v ?? '' }))}
+              />
+            </Col>
+          </Row>
+        ))}
+      </SettingCard>
 
       <ModelPolicyCard />
 
-      <Card
+      <SettingCard
         title="成本定价（USD / 1M tokens）"
-        extra={
-          <Button type="primary" icon={<SaveOutlined />} loading={saveBusy} onClick={saveLLM}>
-            保存并生效
-          </Button>
-        }
+        desc="键=模型名精确匹配（与档案模型名一致才计价）；未配价的调用成本记 0。清空全部行=回落文件基座定价。"
       >
-        <Typography.Text type="secondary" style={{ fontSize: 12, display: 'block', marginBottom: 10 }}>
-          键=模型名精确匹配（与档案模型名一致才计价）；未配价的调用成本记 0。清空全部行=回落文件基座定价。
-        </Typography.Text>
+        {priceRows.length > 0 && (
+          <Row gutter={8} className="llm-price-head">
+            <Col span={10}><Typography.Text type="secondary" style={{ fontSize: 12 }}>模型名</Typography.Text></Col>
+            <Col span={6}><Typography.Text type="secondary" style={{ fontSize: 12 }}>输入价 / 1M</Typography.Text></Col>
+            <Col span={6}><Typography.Text type="secondary" style={{ fontSize: 12 }}>输出价 / 1M</Typography.Text></Col>
+            <Col span={2} />
+          </Row>
+        )}
         {priceRows.map((r, i) => (
           <Row key={r._id} gutter={8} style={{ marginBottom: 8 }} align="middle">
             <Col span={10}>
@@ -413,10 +439,18 @@ export function LlmPane() {
         >
           添加模型定价
         </Button>
-      </Card>
+      </SettingCard>
+
       <Typography.Text type="secondary" style={{ fontSize: 12 }}>
         {PLATFORM_FOOTNOTE}
       </Typography.Text>
+      <SettingsSaveBar
+        dirty={dirty}
+        saving={saveBusy}
+        onSave={saveLLM}
+        onReset={resetAll}
+        note="· 档案/角色/定价为一份载荷"
+      />
     </>
   );
 }

@@ -229,12 +229,9 @@ export function WebhooksView() {
 
   return (
     <div className="page">
-      {/* 页头 */}
+      {/* 页头：只留接入事实。页名由设置页标题行渲染（批次六百一十五），嵌入后不重复标题。 */}
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: 12 }}>
         <div>
-          <Typography.Title level={3} style={{ margin: 0 }}>
-            事件源
-          </Typography.Title>
           <Typography.Text type="secondary">
             外部系统 POST /api/v1/hooks/&lt;源名&gt; 触发诊断会话；鉴权 Bearer 密钥或 HMAC 签名
           </Typography.Text>

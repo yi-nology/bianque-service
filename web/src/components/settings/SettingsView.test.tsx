@@ -165,4 +165,47 @@ describe('SettingsView', () => {
     fireEvent.click(testBtns[0].closest('button')!);
     expect(await screen.findByText(/输入框新密钥（尚未保存）/)).toBeTruthy();
   });
+
+  // 批次六百一十五：治理/通知此前每张卡挂一个「保存并生效」（三/两个按钮提交同一份
+  // 载荷）⇒ 收成一条粘性保存条。判据：干净态文案、编辑后脏态文案、放弃修改还原值。
+  it('治理保存条：脏态提示 + 放弃修改还原', async () => {
+    renderSettings('governance');
+    expect(await screen.findByText('当前无改动')).toBeTruthy();
+    const url = await screen.findByPlaceholderText('http://searxng.internal:8888');
+    fireEvent.change(url, { target: { value: 'http://searxng.local:8888' } });
+    expect(await screen.findByText('有未保存的修改')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: '放弃修改' }));
+    expect((url as HTMLInputElement).value).toBe('');
+    expect(await screen.findByText('当前无改动')).toBeTruthy();
+  });
+
+  it('通知页共用同一保存条', async () => {
+    renderSettings('notify');
+    expect(await screen.findByText('通知推送（IM 群机器人）')).toBeTruthy();
+    expect(await screen.findByText('当前无改动')).toBeTruthy();
+  });
+
+  it('外观页不渲染治理保存条（个人段无平台载荷）', async () => {
+    renderSettings('appearance');
+    expect(await screen.findByText('主题模式')).toBeTruthy();
+    expect(screen.queryByText(/当前无改动|有未保存的修改/)).toBeNull();
+  });
+
+  // 批次六百一十五：外观页模式选择从 Segmented 文字段改为两张预览卡（名称仍可见）。
+  it('外观页：模式预览卡与色板名称可见', async () => {
+    renderSettings('appearance');
+    expect(await screen.findByRole('button', { name: /明亮/ })).toBeTruthy();
+    expect(screen.getByRole('button', { name: /暗黑/ })).toBeTruthy();
+    // 色板名称直接可读（旧实现只藏在 Tooltip）
+    expect(screen.getByText('石板灰')).toBeTruthy();
+    expect(screen.getByText('预览')).toBeTruthy();
+  });
+
+  // 批次六百一十五：账户页此前只有身份/团队两块裸文本，改密入口只藏在侧栏菜单里。
+  it('账户页：身份/角色 + 改密入口 + 团队管理直达', async () => {
+    renderSettings('account');
+    expect(await screen.findByText('身份与安全')).toBeTruthy();
+    expect(await screen.findByRole('button', { name: /修改口令/ })).toBeTruthy();
+    expect(await screen.findByRole('button', { name: '团队管理' })).toBeTruthy();
+  });
 });

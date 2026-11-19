@@ -438,3 +438,19 @@ describe('pluginManagementStore', () => {
     expect(usePluginManagementStore.getState().operations[0].status).toBe('error');
   });
 });
+
+// 批613 实弹：后端 diagnostics=null 时 selectDiagnosticsSummary 不得崩（?? [] 兜底）。
+describe('selectDiagnosticsSummary null 兜底', () => {
+  it('diagnostics=null 不崩且不产生摘要行', () => {
+    const s = {
+      ...usePluginManagementStore.getState(),
+      plugins: [
+        // 模拟旧后端/异常形状：diagnostics 为 null
+        { name: 'x', diagnostics: null } as unknown as PluginAdminView,
+        { name: 'y', diagnostics: [{ code: 'pack_manifest_missing', severity: 'warning', detail: '' }] } as unknown as PluginAdminView,
+      ],
+    };
+    const rows = selectDiagnosticsSummary(s);
+    expect(rows).toEqual([{ code: 'pack_manifest_missing', severity: 'warning', count: 1 }]);
+  });
+});

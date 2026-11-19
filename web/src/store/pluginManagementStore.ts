@@ -247,7 +247,8 @@ export function selectDiagnosticsSummary(s: PluginManagementState): DiagnosticsS
   const order: string[] = [];
   const counts = new Map<string, number>();
   for (const p of s.plugins) {
-    for (const d of p.diagnostics) {
+    // ?? []：后端历史/旧镜像可能回 null（批613 实弹 null 崩整页），消费侧兜底
+    for (const d of p.diagnostics ?? []) {
       if (d.severity !== 'warning') continue;
       if (!counts.has(d.code)) {
         counts.set(d.code, 0);

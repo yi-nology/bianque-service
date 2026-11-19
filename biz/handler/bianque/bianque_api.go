@@ -2746,9 +2746,8 @@ func mapToolSurface(s *service.ToolSurface) *plugin.PluginToolSurfaceView {
 
 // mapPluginDiagnostics 服务层对账诊断 → 视图（空=nil，omitempty 面不下发）。
 func mapPluginDiagnostics(list []service.PluginDiagnostic) []*plugin.PluginDiagnosticView {
-	if len(list) == 0 {
-		return nil
-	}
+	// 恒返回非 nil 切片（批613 实弹：IDL diagnostics 是**非 optional** list，nil 会被
+	// thrift 序列化成 JSON null ⇒ 前端 `for...of` 直接 TypeError 整页崩。空=空数组。）
 	out := make([]*plugin.PluginDiagnosticView, 0, len(list))
 	for _, d := range list {
 		out = append(out, &plugin.PluginDiagnosticView{Code: d.Code, Severity: d.Severity, Detail: d.Detail})
@@ -2914,6 +2913,7 @@ func pluginOpView(v *service.PluginAdminView) *plugin.PluginOpView {
 		Name: v.Name, Source: v.Source, Origin: v.Origin, Version: v.Version,
 		Description: v.Description, Disabled: v.Disabled, Experts: v.Experts,
 		Fingerprint: v.Fingerprint, InstalledAt: v.InstalledAt, DirPresent: v.DirPresent,
+		Diagnostics: mapPluginDiagnostics(v.Diagnostics),
 	}}
 }
 

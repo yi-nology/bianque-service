@@ -236,6 +236,7 @@ export function toTimelineItem(
             goalContinuation={item.goalContinuation}
             readonly={readonly}
             ev={item.ev}
+            sessionCreator={item.sessionCreator}
           />,
         ),
       };

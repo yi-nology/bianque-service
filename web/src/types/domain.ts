@@ -285,6 +285,7 @@ export type TimelineItem =
       dropped: boolean; // 排队消息随取消/失败/预算尽作废（其后取消终局或 queue_abandoned 且无新一轮）
       removed: boolean; // 排队消息被用户从队列移除（queue_removed 按文本前缀关联）
       goalContinuation?: number; // 目标续跑合成消息（payload.iteration；>0 时按系统续跑卡渲染）
+      sessionCreator?: string; // 会话创建者身份（批610定时来源徽标；conversationItems 从 session.creator 投影）
       ev: WireEvent;
     }
   | {

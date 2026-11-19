@@ -126,3 +126,56 @@ describe('ObsBubble 展开态 Markdown', () => {
     expect(document.querySelector('.report-md li')?.textContent).toContain('磁盘水位 78%');
   });
 });
+
+// cron 工具结果卡（批610）：cron_create/cron_update/cron_delete 成功出参带 automation_id——
+// 时间线渲染结果卡 + 「去到定时任务」深链（hash 编辑态）；无 automation_id 的失败形态回落原文。
+describe('cron 工具结果卡（批610）', () => {
+  afterEach(() => cleanup());
+
+  const created: ObservationVM[] = [
+    {
+      type: 'tool-result', agent: '日志分析', tool: 'cron_create', callId: 'c9',
+      output: JSON.stringify({
+        automation_id: 'auto-xyz', title: '每天巡检', status: 'active',
+        next_run_at: '2026-11-20T09:00:00+08:00', message: '已创建定时任务',
+      }),
+    },
+  ];
+
+  it('cron_create 成功出参渲染结果卡（消息/标题/ID/下次）与深链钮', () => {
+    window.location.hash = '#/session';
+    render(<ObservationFeed items={created} />);
+    expect(screen.getByText('已创建定时任务')).toBeTruthy();
+    expect(screen.getByText('「每天巡检」')).toBeTruthy();
+    expect(screen.getByText('auto-xyz')).toBeTruthy();
+    fireEvent.click(screen.getByText('去到定时任务'));
+    expect(window.location.hash).toBe('#/workflows?tab=schedules&edit=auto-xyz');
+  });
+
+  it('cron_delete 出参同样成卡；失败形态（无 automation_id）回落原文视口', () => {
+    const deleted: ObservationVM[] = [
+      {
+        type: 'tool-result', agent: '', tool: 'cron_delete', callId: 'c10',
+        output: JSON.stringify({ ok: true, automation_id: 'auto-del', message: '已删除' }),
+      },
+    ];
+    const failed: ObservationVM[] = [
+      { type: 'tool-result', agent: '', tool: 'cron_create', callId: 'c11', output: '{"error":"配额已达上限"}' },
+    ];
+    const { container, unmount } = render(<ObservationFeed items={deleted} />);
+    expect(screen.getByText('已删除')).toBeTruthy();
+    unmount();
+    const { container: c2 } = render(<ObservationFeed items={failed} />);
+    expect(c2.querySelector('.obs-output')).not.toBeNull(); // 通用原文视口，不吞错误
+    expect(screen.getByText('展开全文')).toBeTruthy();
+  });
+
+  it('非 cron 工具结果不成卡（原文视口）', () => {
+    const other: ObservationVM[] = [
+      { type: 'tool-result', agent: '', tool: 'disk_usage', callId: 'c12', output: '{"automation_id":"not-a-cron"}' },
+    ];
+    const { container } = render(<ObservationFeed items={other} />);
+    expect(screen.queryByText('去到定时任务')).toBeNull();
+    expect(container.querySelector('.obs-output')).not.toBeNull();
+  });
+});

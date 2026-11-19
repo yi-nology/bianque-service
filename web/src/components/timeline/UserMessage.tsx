@@ -10,7 +10,7 @@
 import { Button, Tag, Tooltip, Typography } from 'antd';
 import { memo, useEffect, useRef, useState } from 'react';
 import { fmtClock } from '../../utils/datetime';
-import { AimOutlined, EditOutlined, PaperClipOutlined, ReloadOutlined } from '@ant-design/icons';
+import { AimOutlined, ClockCircleOutlined, EditOutlined, PaperClipOutlined, ReloadOutlined } from '@ant-design/icons';
 import { downloadFile, humanSize } from '../../api/files';
 import { CopyButton } from '../shared/CopyButton';
 import { useComposerDraftStore } from '../../store/composerDraftStore';
@@ -78,6 +78,7 @@ export const UserMessage = memo(function UserMessage({
   goalContinuation,
   readonly = false,
   ev,
+  sessionCreator,
 }: {
   text: string;
   queued: boolean;
@@ -88,6 +89,8 @@ export const UserMessage = memo(function UserMessage({
   goalContinuation?: number;
   readonly?: boolean;
   ev: WireEvent;
+  // 会话创建者身份（批610定时来源徽标；creator=automation: 前缀的执行轮显示「由定时任务发送」）。
+  sessionCreator?: string;
 }) {
   const time = fmtClock(ev.occurred_at);
   const attachments = evAttachments(ev);
@@ -134,6 +137,13 @@ export const UserMessage = memo(function UserMessage({
     <div className="user-msg-bubble-wrap">
       <div className="user-msg-bubble">
         <div className="user-msg-meta">
+          {sessionCreator?.startsWith('automation:') && (
+            <Tooltip title="本条输入由定时任务到点自动发送（非人工键入）">
+              <Tag color="geekblue" style={tagStyle} icon={<ClockCircleOutlined />}>
+                由定时任务发送
+              </Tag>
+            </Tooltip>
+          )}
           {stateTag}
           {time && <span>{time}</span>}
           {!readonly && (

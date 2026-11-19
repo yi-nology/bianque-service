@@ -4,12 +4,14 @@
 // 行组件带值相等 memo：每条 SSE 事件都会全量重建时间线 VM（行对象引用全变），
 // 按字段值比较跳过未变行——高频观测流下这是长会话渲染卡顿的主要缓解。
 import { lazy, memo, Suspense, useEffect, useMemo, useRef, useState } from 'react';
-import { Tag, Tooltip, Typography } from 'antd';
-import { BulbOutlined, CodeOutlined, MessageOutlined, ReadOutlined, ToolOutlined } from '@ant-design/icons';
+import { Button, Tag, Tooltip, Typography } from 'antd';
+import { BulbOutlined, ClockCircleOutlined, CodeOutlined, MessageOutlined, ReadOutlined, ToolOutlined } from '@ant-design/icons';
 import { PRE_TEXT_STYLE } from '../../theme';
 import type { ObservationVM, RoundVM } from '../../types/domain';
 import { buildRounds } from '../../runtime/projections/observationRounds';
 import { formatTokens } from '../../utils/usage';
+import { fmtDateTime } from '../../utils/datetime';
+import { switchWorkflowEdit } from '../workflows/workflowTab';
 import { SpillViewer } from './SpillViewer';
 
 // Markdown 渲染（与报告卡共用同一懒加载 chunk，不新增包体）：ObsBubble 展开态才挂载——
@@ -218,8 +220,7 @@ function ProgramRow({ obs }: { obs: Extract<ObservationVM, { type: 'tool-call' }
 
 // ProgramResultSummary run_program 结果摘要徽标（批三百零八）：{ok,calls,bytes} /
 // {error_kind} 拍成一行状态——程序卡面的另一半（程序体在调用行，账目在结果行）。
-function ProgramResultSummary({ output }: { output: string }) {
-  let ok = false;
+function ProgramResultSummary({ output }: { output: string }) {  let ok = false;
   let calls = 0;
   let bytes = 0;
   let kind = '';
@@ -266,9 +267,71 @@ function SkillRow({ obs }: { obs: Extract<ObservationVM, { type: 'tool-call' }> 
   );
 }
 
+// cronResultOf 会话侧定时工具（批609 后端五工具）结果反解：cron_create/cron_update/cron_delete
+// 成功出参都带 automation_id（internal/engine/tools/cron.go 的 CronCreated/{ok,automation_id,message}）
+// ——反解失败返回 null（回落通用原文渲染，不静默吞）。失败形态（toolFailJSON）无 automation_id，
+// 自然走原文面，LLM 自纠看得见错误（errorAsObservation 语义不破）。
+function cronResultOf(
+  tool: string | undefined,
+  output: string,
+): { automationId: string; message: string; title?: string; nextRunAt?: string } | null {
+  if (tool !== 'cron_create' && tool !== 'cron_update' && tool !== 'cron_delete') return null;
+  try {
+    const parsed = JSON.parse(output) as {
+      automation_id?: unknown; message?: unknown; title?: unknown; next_run_at?: unknown;
+    };
+    if (typeof parsed.automation_id !== 'string' || !parsed.automation_id) return null;
+    return {
+      automationId: parsed.automation_id,
+      message: typeof parsed.message === 'string' ? parsed.message : '',
+      title: typeof parsed.title === 'string' ? parsed.title : undefined,
+      nextRunAt: typeof parsed.next_run_at === 'string' ? parsed.next_run_at : undefined,
+    };
+  } catch {
+    return null;
+  }
+}
+
+// CronResultCard 定时任务工具结果卡（批610，对标 ZCode 轮尾 cron 卡）：成功创建/更新/删除后
+// 时间线显形一张结果卡 + 「去到定时任务」深链（编辑页直达）；卡片替代 JSON 原文阅读面。
+function CronResultCard({ cron }: { cron: NonNullable<ReturnType<typeof cronResultOf>> }) {
+  return (
+    <div
+      style={{
+        display: 'inline-flex', alignItems: 'center', gap: 8, flexWrap: 'wrap',
+        border: '1px solid var(--border)', borderRadius: 6, padding: '5px 10px',
+        background: 'color-mix(in srgb, var(--fn-color-brand) 5%, transparent)',
+      }}
+    >
+      <ClockCircleOutlined style={{ color: 'var(--fn-color-brand)' }} />
+      <Typography.Text style={{ fontSize: 12 }}>{cron.message || '已完成'}</Typography.Text>
+      {cron.title && (
+        <Typography.Text type="secondary" style={{ fontSize: 12 }}>「{cron.title}」</Typography.Text>
+      )}
+      <Typography.Text type="secondary" className="mono" style={{ fontSize: 11 }}>
+        {cron.automationId}
+      </Typography.Text>
+      {cron.nextRunAt && (
+        <Typography.Text type="secondary" style={{ fontSize: 11 }}>
+          下次 {fmtDateTime(cron.nextRunAt)}
+        </Typography.Text>
+      )}
+      <Button
+        size="small"
+        type="link"
+        style={{ padding: 0, height: 18, fontSize: 12 }}
+        onClick={() => switchWorkflowEdit(cron.automationId)}
+      >
+        去到定时任务
+      </Button>
+    </div>
+  );
+}
+
 function ToolResultRow({ obs }: { obs: Extract<ObservationVM, { type: 'tool-result' }> }) {
   const [viewerOpen, setViewerOpen] = useState(false);
   if (!obs.output) return null;
+  const cron = cronResultOf(obs.tool, obs.output);
   return (
     <div>
       <Typography.Text type="secondary" className="mono" style={{ fontSize: 11 }}>
@@ -298,7 +361,7 @@ function ToolResultRow({ obs }: { obs: Extract<ObservationVM, { type: 'tool-resu
         </Tooltip>
       )}
       {obs.spillLocator && <SpillViewer locator={obs.spillLocator} open={viewerOpen} onClose={() => setViewerOpen(false)} />}
-      <OutputPre text={obs.output} />
+      {cron ? <div style={{ marginTop: 4 }}><CronResultCard cron={cron} /></div> : <OutputPre text={obs.output} />}
     </div>
   );
 }

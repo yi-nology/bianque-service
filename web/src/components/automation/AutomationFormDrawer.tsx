@@ -2,7 +2,7 @@
 // （automationDraftStore 驱动）两个入口共用。editing 优先于 draft——编辑态整行回填，
 // 建议态按草稿预填（标题/入口/输入/目标机/cron 提示）。
 import { App as AntApp, Alert, Button, Collapse, DatePicker, Drawer, Form, Input, InputNumber, Radio, Segmented, Select, Space, Tag, Typography } from 'antd';
-import { fmtDateTime } from '../../utils/datetime';
+import { fmtDateTime, toLocalRFC3339 } from '../../utils/datetime';
 import { useEffect, useState } from 'react';
 import * as autoApi from '../../api/automations';
 import { listCredentials } from '../../api/credentials';
@@ -25,15 +25,6 @@ const CRON_TEMPLATES: { label: string; expr: string }[] = [
   { label: '工作日 18:00', expr: '0 18 * * 1-5' },
   { label: '每周一 09:00', expr: '0 9 * * 1' },
 ];
-
-// 本地时间 → RFC3339（带时区偏移，服务端 time.Parse(RFC3339) 可解）。
-function localRFC3339(d: Date): string {
-  const pad = (n: number) => String(n).padStart(2, '0');
-  const off = -d.getTimezoneOffset();
-  const sign = off >= 0 ? '+' : '-';
-  const abs = Math.abs(off);
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}${sign}${pad(Math.floor(abs / 60))}:${pad(abs % 60)}`;
-}
 
 interface FormValues {
   title: string;
@@ -179,7 +170,7 @@ export function AutomationFormDrawer({
       title: v.title,
       trigger_type: v.trigger_type,
       cron_expr: v.trigger_type === 'cron' ? v.cron_expr : '',
-      run_at: v.trigger_type === 'run_at' && v.run_at_d ? localRFC3339(v.run_at_d.toDate()) : '',
+      run_at: v.trigger_type === 'run_at' && v.run_at_d ? toLocalRFC3339(v.run_at_d.toDate()) : '',
       entry: v.entry,
       input: v.input,
       host: v.target_kind === 'host' ? v.host || '' : '',

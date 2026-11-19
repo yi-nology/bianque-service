@@ -1,267 +1,135 @@
-// 定时任务页（spec 2026-09-11-automation §7；批次一百七十二由「自动化页」正名）：定时规则表
-// （启停/立即执行/编辑/删除/运行历史）+ 新建/编辑走共享抽屉 AutomationFormDrawer
-// （时间线建议卡复用同一抽屉）+ 运行历史抽屉（跳转会话时间线）。
-// 语义提醒：到点动作=创建会话，编排/审批全链与手工会话一致；停用后已挂任务到点自愈丢弃。
-// 工作流统一面下本页是「定时任务」Tab——定时触发器既可指向工作流（entry=chain）也可直派专家。
-import { App as AntApp, Alert, Badge, Button, Drawer, Segmented, Space, Spin, Switch, Table, Tag, Tooltip, Typography } from 'antd';
-import { fmtDateTime } from '../../utils/datetime';
-import { CaretRightOutlined, HistoryOutlined, PlusOutlined, ReloadOutlined } from '@ant-design/icons';
-import { useMemo, useState } from 'react';
+// 定时任务页（spec 2026-09-11-automation；批610 对标 ZCode AutomationsSection 卡片列表化）：
+// 表格 → 卡片列表——状态筛选胶囊四态（全部/运行中/已暂停/已完结/失败，基于 status 单源，
+// enabled 只是兼容读面）；卡片承载标题/指令摘要/状态胶囊/调度摘要/下次运行/已跑次数；
+// 操作收敛进「更多」Dropdown（痛点 10：操作列平铺），Run now 单飞（模块级 Set 防连点）。
+// 新建/编辑不再是 Drawer——页内切到 AutomationEditView（Settings/History 双 tab），深链
+// #/workflows?tab=schedules&edit=<id> 直达（workflowTab useWorkflowEditId）。
+// 数据面：workflowsStore（mount 无 loaded 则 loadAll；写操作 refreshAll 全量重拉）。
+import {
+  App as AntApp, Alert, Button, Card, Dropdown, Segmented, Space, Spin, Tag, Tooltip, Typography,
+} from 'antd';
+import {
+  CaretRightOutlined, ClockCircleOutlined, MoreOutlined, PlusOutlined, ReloadOutlined,
+} from '@ant-design/icons';
+import { useEffect, useMemo, useState } from 'react';
 import * as autoApi from '../../api/automations';
-import type { AutomationRunView, AutomationView } from '../../types/api';
+import type { AutomationView } from '../../types/api';
+import { useWorkflowsStore } from '../../store/workflowsStore';
 import { useAssetNav } from '../../store/assetNavStore';
-import { AutomationFormDrawer } from './AutomationFormDrawer';
-import { BianqueEmpty } from '../shared/BianqueEmpty';
 import { errMsg } from '../../api/client';
 import { confirmOnDisable } from '../shared/confirmOnDisable';
-import { useListResource } from '../../hooks/useListResource';
-import { entryPlain, RUN_STATUS_TAG } from '../../utils/vocab';
-import { describeCron } from '../../utils/cron';
+import { AUTOMATION_STATUS_TAG, entryPlain } from '../../utils/vocab';
+import { fmtDateTime } from '../../utils/datetime';
+import { summarizeAutomationSchedule } from '../../utils/scheduleRule';
+import { useWorkflowEditId } from '../workflows/workflowTab';
+import { AutomationEditView } from './AutomationEditView';
+import { BianqueEmpty } from '../shared/BianqueEmpty';
+
+type StatusFilter = 'all' | 'active' | 'paused' | 'completed' | 'failed';
+
+// 模块级运行中集合（批610）：防连点跨卡片共享——trigger 请求在途时重复点击直接忽略，
+// 成功/失败后移除；后端 duplicate 语义经 errMsg 原样透出（toast 提示）。
+const runningNow = new Set<string>();
 
 export function AutomationsView() {
   const { message, modal } = AntApp.useApp();
-  const [formOpen, setFormOpen] = useState(false);
-  const [editing, setEditing] = useState<AutomationView | null>(null);
-  const [runsFor, setRunsFor] = useState<AutomationView | null>(null);
-  const [runs, setRuns] = useState<AutomationRunView[]>([]);
-  const [runsLoading, setRunsLoading] = useState(false);
-  // 状态筛选胶囊（批次三十七，对标 ZCode AutomationsSection）：全部/启用/停用/已完结
-  const [statusFilter, setStatusFilter] = useState<'all' | 'enabled' | 'disabled' | 'completed'>('all');
+  const [editId, setEditId] = useWorkflowEditId();
+  const [creating, setCreating] = useState(false);
+  // 状态筛选胶囊（批610 四态，status 单源；不再用 enabled 布尔）
+  const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
 
+  const automations = useWorkflowsStore((s) => s.automations);
+  const loading = useWorkflowsStore((s) => s.loading);
+  const loaded = useWorkflowsStore((s) => s.loaded);
+  const loadAll = useWorkflowsStore((s) => s.loadAll);
+  const refreshAll = useWorkflowsStore((s) => s.refreshAll);
   const openSession = useAssetNav((s) => s.openSession);
 
-  const { rows, loading, refetch: fetchList } = useListResource<AutomationView>(
-    async () => (await autoApi.listAutomations()).automations ?? [],
-    '定时任务清单加载失败',
+  useEffect(() => {
+    if (!loaded) void loadAll();
+  }, [loaded, loadAll]);
+
+  const counts = useMemo(() => {
+    const c: Record<Exclude<StatusFilter, 'all'>, number> = { active: 0, paused: 0, completed: 0, failed: 0 };
+    for (const a of automations) {
+      if (a.status === 'active') c.active += 1;
+      else if (a.status === 'paused') c.paused += 1;
+      else if (a.status === 'completed') c.completed += 1;
+      else if (a.status === 'failed') c.failed += 1;
+    }
+    return c;
+  }, [automations]);
+
+  const filtered = useMemo(
+    () => (statusFilter === 'all' ? automations : automations.filter((a) => a.status === statusFilter)),
+    [automations, statusFilter],
   );
 
-  const openCreate = () => {
-    setEditing(null);
-    setFormOpen(true);
+  // ── 页内编辑视图（新建=本地态不占 edit 参；编辑=hash edit 参驱动，深链可直达/后退）──
+  if (creating || editId) {
+    return (
+      <AutomationEditView
+        editingId={editId}
+        onExit={() => {
+          setCreating(false);
+          if (editId) setEditId(null);
+        }}
+      />
+    );
+  }
+
+  const runNow = (a: AutomationView) => {
+    if (runningNow.has(a.id)) return;
+    runningNow.add(a.id);
+    void autoApi
+      .triggerAutomation(a.id)
+      .then((res) => {
+        message.success('已触发，正在编排');
+        void refreshAll();
+        openSession(res.session_id);
+      })
+      .catch((e) => message.error(errMsg(e, '触发失败'))) // duplicate/状态冲突：后端文案原样透出
+      .finally(() => runningNow.delete(a.id));
   };
 
-  const openEdit = (r: AutomationView) => {
-    setEditing(r);
-    setFormOpen(true);
-  };
-
-  const toggle = (r: AutomationView, enabled: boolean) => {
+  const toggle = (a: AutomationView, enabled: boolean) => {
     const apply = () =>
       void autoApi
-        .setAutomationEnabled(r.id, enabled)
+        .setAutomationEnabled(a.id, enabled)
         .then(() => {
-          message.success(enabled ? `已启用「${r.title}」` : `已停用「${r.title}」（已挂任务到点自动丢弃）`);
-          fetchList();
+          message.success(enabled ? `已启用「${a.title}」` : `已暂停「${a.title}」（已挂任务到点自动丢弃）`);
+          void refreshAll();
         })
         .catch((e) => message.error(errMsg(e, '操作失败')));
     confirmOnDisable(modal, enabled, {
-      title: `停用「${r.title}」？`,
-      content: '停用后不再到点触发；历史保留，可随时重新启用。',
-      okText: '停用',
+      title: `暂停「${a.title}」？`,
+      content: '暂停后不再到点触发；历史保留，可随时恢复。',
+      okText: '暂停',
     }, apply);
   };
 
-  const remove = (r: AutomationView) => {
+  const remove = (a: AutomationView) => {
     modal.confirm({
-      title: `删除「${r.title}」？`,
+      title: `删除「${a.title}」？`,
       content: '规则将被删除（运行历史保留可追溯）。此操作不可恢复。',
       okText: '删除',
       okButtonProps: { danger: true },
       cancelText: '取消',
       onOk: () =>
         void autoApi
-          .deleteAutomation(r.id)
+          .deleteAutomation(a.id)
           .then(() => {
             message.success('已删除');
-            fetchList();
+            void refreshAll();
           })
           .catch((e) => message.error(errMsg(e, '删除失败'))),
     });
   };
 
-  const runNow = (r: AutomationView) => {
-    void autoApi
-      .triggerAutomation(r.id)
-      .then((res) => {
-        message.success('已触发，正在编排');
-        fetchList();
-        openSession(res.session_id);
-      })
-      .catch((e) => message.error(errMsg(e, '触发失败')));
-  };
+  const statusMeta = (a: AutomationView) =>
+    AUTOMATION_STATUS_TAG[a.status] ?? { color: 'default', label: a.status || '未知' };
 
-  const openRuns = (r: AutomationView) => {
-    setRunsFor(r);
-    setRunsLoading(true);
-    void autoApi
-      .listAutomationRuns(r.id)
-      .then((res) => setRuns(res.runs ?? []))
-      .catch(() => message.error('运行历史加载失败'))
-      .finally(() => setRunsLoading(false));
-  };
-
-  const gotoSession = (sessionID: string) => {
-    openSession(sessionID);
-  };
-
-  const triggerTag = (r: AutomationView) => {
-    if (r.trigger_type !== 'cron') {
-      return <Tag color="purple">一次性 {fmtDateTime(r.run_at)}</Tag>;
-    }
-    const plain = describeCron(r.cron_expr);
-    return (
-      <Tooltip title={plain ? `cron：${r.cron_expr}` : ''}>
-        <Tag color="blue" style={{ cursor: 'default' }}>
-          {plain ?? `${r.cron_expr}（自定义）`}
-        </Tag>
-      </Tooltip>
-    );
-  };
-
-  const filtered = useMemo(() => {
-    if (statusFilter === 'all') return rows;
-    if (statusFilter === 'enabled') return rows.filter((r) => r.enabled);
-    if (statusFilter === 'disabled') return rows.filter((r) => !r.enabled);
-    return rows.filter((r) => r.status === 'completed');
-  }, [rows, statusFilter]);
-
-  const columns = [
-    {
-      title: '规则',
-      dataIndex: 'title',
-      render: (_: string, r: AutomationView) => (
-        <Space size={6}>
-          <Badge status={r.enabled ? (r.status === 'active' ? 'processing' : 'default') : 'warning'} />
-          <Space size={4} direction="vertical" style={{ lineHeight: 1.2 }}>
-            <Space size={4}>
-              <b style={{ fontSize: 13 }}>{r.title}</b>
-              {r.team_id ? (
-                <Tooltip title="团队规则：本队成员可管理，到点产出的会话归属该团队">
-                  <Tag color="geekblue" style={{ fontSize: 11, lineHeight: '16px' }}>团队 {r.team_id}</Tag>
-                </Tooltip>
-              ) : (
-                <Tooltip title="全局规则：仅管理员可管理，产出的会话为全局机器会话">
-                  <Tag style={{ fontSize: 11, lineHeight: '16px' }}>全局</Tag>
-                </Tooltip>
-              )}
-            </Space>
-            <Typography.Text type="secondary" style={{ fontSize: 11 }}>
-              {entryPlain(r.entry, '巡检')}
-              {/* 集群目标如实显示，不冒认 localhost（与会话头/起点卡诚实化同原则） */}
-              {r.cluster ? ` @ K8s·${r.cluster}` : r.host ? ` @ ${r.host}` : ' @ localhost'} · 由 {r.created_by || '-'} 创建
-            </Typography.Text>
-          </Space>
-        </Space>
-      ),
-    },
-    {
-      title: '触发',
-      key: 'trigger',
-      width: 190,
-      render: (_: unknown, r: AutomationView) => (
-        <Space size={2} direction="vertical" style={{ lineHeight: 1.2 }}>
-          {triggerTag(r)}
-          {r.trigger_type === 'cron' && (
-            <Typography.Text code className="mono" style={{ fontSize: 11 }}>
-              {r.cron_expr}
-            </Typography.Text>
-          )}
-        </Space>
-      ),
-    },
-    {
-      title: '进度',
-      key: 'progress',
-      width: 90,
-      render: (_: unknown, r: AutomationView) =>
-        r.status === 'completed' ? (
-          <Tag color="default">已完结 {r.run_count} 次</Tag>
-        ) : (
-          <Typography.Text style={{ fontSize: 12 }}>
-            {r.run_count}
-            {r.max_runs > 0 ? ` / ${r.max_runs}` : ' 次'}
-          </Typography.Text>
-        ),
-    },
-    {
-      title: '下次触发',
-      dataIndex: 'next_run_at',
-      width: 160,
-      render: (v: string, r: AutomationView) =>
-        !r.enabled ? <Tag color="orange">已停用</Tag> : r.status === 'completed' ? '-' : v ? fmtDateTime(v) : '-',
-    },
-    {
-      title: '最近',
-      key: 'last',
-      width: 170,
-      render: (_: unknown, r: AutomationView) => (
-        <Space size={4} direction="vertical" style={{ lineHeight: 1.2 }}>
-          <Typography.Text style={{ fontSize: 12 }}>{fmtDateTime(r.last_run_at)}</Typography.Text>
-          {r.last_session_id && (
-            <Button size="small" type="link" style={{ padding: 0, height: 18, fontSize: 11 }} onClick={() => gotoSession(r.last_session_id)}>
-              查看会话
-            </Button>
-          )}
-        </Space>
-      ),
-    },
-    {
-      title: '操作',
-      key: 'actions',
-      width: 250,
-      render: (_: unknown, r: AutomationView) => (
-        <Space size={2}>
-          <Switch size="small" checked={r.enabled} onChange={(v) => toggle(r, v)} />
-          <Button size="small" type="link" icon={<CaretRightOutlined />} onClick={() => runNow(r)}>
-            执行
-          </Button>
-          <Button size="small" type="link" icon={<HistoryOutlined />} onClick={() => openRuns(r)}>
-            历史
-          </Button>
-          <Button size="small" type="link" onClick={() => openEdit(r)}>
-            编辑
-          </Button>
-          <Button size="small" type="link" danger onClick={() => remove(r)}>
-            删除
-          </Button>
-        </Space>
-      ),
-    },
-  ];
-
-  const runColumns = [
-    { title: '登记时间', dataIndex: 'created_at', width: 165, render: (v: string) => fmtDateTime(v) },
-    {
-      title: '拍',
-      dataIndex: 'fire_ts',
-      width: 150,
-      render: (v: string, r: AutomationRunView) => (r.manual ? <Tag color="geekblue">手动</Tag> : fmtDateTime(v)),
-    },
-    {
-      title: '状态',
-      dataIndex: 'status',
-      width: 120,
-      render: (v: string) => {
-        const m = RUN_STATUS_TAG[v];
-        return m ? <Tag color={m.color}>{m.label}</Tag> : <Tag>{v}</Tag>;
-      },
-    },
-    {
-      title: '会话',
-      dataIndex: 'session_id',
-      render: (v: string) =>
-        v ? (
-          <Button size="small" type="link" style={{ padding: 0 }} onClick={() => gotoSession(v)}>
-            {v}
-          </Button>
-        ) : (
-          <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-            -
-          </Typography.Text>
-        ),
-    },
-    { title: '说明', dataIndex: 'error', ellipsis: true, render: (v: string) => v || '-' },
-  ];
+  const openEdit = (a: AutomationView) => setEditId(a.id);
 
   return (
     <div style={{ flex: 1, overflowY: 'auto', padding: '12px 16px' }}>
@@ -269,71 +137,145 @@ export function AutomationsView() {
         <Alert
           type="info"
           showIcon
-          message="定时任务：按排期到点自动创建会话（报障/巡检/查询/工作流）。编排、风险守门与审批链与手动发起完全一致——高危变更仍需人工批准。cron 为服务器本地时区。"
+          message="定时任务：按排期到点自动创建会话（报障/巡检/查询/工作流）。编排、风险守门与审批链与手动发起完全一致——高危变更仍需人工批准。调度按服务器本地时区。"
         />
-        <Space>
-          <Button type="primary" icon={<PlusOutlined />} onClick={openCreate}>
+        <Space wrap>
+          <Button type="primary" icon={<PlusOutlined />} onClick={() => setCreating(true)}>
             新建定时任务
           </Button>
-          <Button icon={<ReloadOutlined />} onClick={fetchList}>
+          <Button icon={<ReloadOutlined />} onClick={() => void refreshAll()}>
             刷新
           </Button>
-          <Segmented
+          <Segmented<StatusFilter>
             size="small"
             value={statusFilter}
-            onChange={(v) => setStatusFilter(v as typeof statusFilter)}
+            onChange={(v) => setStatusFilter(v)}
             options={[
-              { label: `全部 ${rows.length}`, value: 'all' },
-              { label: '启用', value: 'enabled' },
-              { label: '停用', value: 'disabled' },
-              { label: '已完结', value: 'completed' },
+              { label: `全部 ${automations.length}`, value: 'all' },
+              { label: `运行中 ${counts.active}`, value: 'active' },
+              { label: `已暂停 ${counts.paused}`, value: 'paused' },
+              { label: `已完结 ${counts.completed}`, value: 'completed' },
+              { label: `失败 ${counts.failed}`, value: 'failed' },
             ]}
           />
         </Space>
-        <Spin spinning={loading}>
-          <Table<AutomationView>
-            size="small"
-            rowKey="id"
-            columns={columns}
-            dataSource={filtered}
-            pagination={{ pageSize: 10 }}
-            locale={{
-              emptyText: (
-                <div style={{ display: 'grid', placeItems: 'center', padding: 40 }}>
-                  <BianqueEmpty />
-                  <Typography.Text type="secondary">还没有定时任务——把每天要做的巡检交给扁鹊</Typography.Text>
-                </div>
-              ),
-            }}
-          />
+        <Spin spinning={loading && !loaded}>
+          {filtered.length === 0 ? (
+            <div style={{ display: 'grid', placeItems: 'center', padding: 40 }}>
+              <BianqueEmpty />
+              <Typography.Text type="secondary">
+                {automations.length === 0 ? '还没有定时任务——把每天要做的巡检交给扁鹊' : '该状态下暂无定时任务'}
+              </Typography.Text>
+            </div>
+          ) : (
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(340px, 1fr))', gap: 10 }}>
+              {filtered.map((a) => {
+                const st = statusMeta(a);
+                const isActive = a.status === 'active';
+                return (
+                  <Card
+                    key={a.id}
+                    size="small"
+                    styles={{ body: { padding: '10px 12px' } }}
+                  >
+                    <Space direction="vertical" size={6} style={{ width: '100%' }}>
+                      {/* 标题行：状态胶囊 + 标题 + 团队/全局 + 操作 */}
+                      <Space size={6} style={{ width: '100%', justifyContent: 'space-between' }}>
+                        <Space size={6} wrap>
+                          <Tag color={st.color} style={{ marginInlineEnd: 0 }}>{st.label}</Tag>
+                          <b style={{ fontSize: 13 }}>{a.title}</b>
+                          {a.team_id ? (
+                            <Tooltip title="团队规则：本队成员可管理，到点产出的会话归属该团队">
+                              <Tag color="geekblue" style={{ fontSize: 11, lineHeight: '16px' }}>团队 {a.team_id}</Tag>
+                            </Tooltip>
+                          ) : (
+                            <Tooltip title="全局规则：仅管理员可管理，产出的会话为全局机器会话">
+                              <Tag style={{ fontSize: 11, lineHeight: '16px' }}>全局</Tag>
+                            </Tooltip>
+                          )}
+                        </Space>
+                        <Space size={2}>
+                          <Tooltip title={isActive ? '立即运行一拍' : '非运行中状态也可手动补一拍'}>
+                            <Button
+                              size="small"
+                              type="text"
+                              icon={<CaretRightOutlined />}
+                              aria-label="立即运行"
+                              onClick={() => runNow(a)}
+                            />
+                          </Tooltip>
+                          <Dropdown
+                            trigger={['click']}
+                            menu={{
+                              items: [
+                                a.status === 'active'
+                                  ? { key: 'pause', label: '暂停', onClick: () => toggle(a, false) }
+                                  : {
+                                      key: 'resume',
+                                      label: a.status === 'failed' ? '重启（清失败留痕）' : '恢复',
+                                      disabled: a.status === 'completed',
+                                      onClick: () => toggle(a, true),
+                                    },
+                                { key: 'edit', label: '编辑', onClick: () => openEdit(a) },
+                                { key: 'delete', label: '删除', danger: true, onClick: () => remove(a) },
+                              ],
+                            }}
+                          >
+                            <Button size="small" type="text" icon={<MoreOutlined />} aria-label="更多操作" />
+                          </Dropdown>
+                        </Space>
+                      </Space>
+                      {/* 指令摘要（~80 字截断） */}
+                      <Typography.Text type="secondary" style={{ fontSize: 12 }} ellipsis={{ tooltip: a.input }}>
+                        {(a.input || '').length > 80 ? `${a.input.slice(0, 80)}…` : a.input || '（无指令）'}
+                      </Typography.Text>
+                      {/* 失败留痕（批608 last_error）：失败卡显形错误，不静默 */}
+                      {a.status === 'failed' && a.last_error && (
+                        <Typography.Text type="danger" style={{ fontSize: 12 }} ellipsis={{ tooltip: a.last_error }}>
+                          {a.last_error}
+                        </Typography.Text>
+                      )}
+                      {/* 调度摘要 + 目标/入口 */}
+                      <Space size={6} wrap>
+                        <Tooltip title={a.schedule_rule ? 'schedule_rule 权威调度（cron 为兼容展示）' : ''}>
+                          <Tag icon={<ClockCircleOutlined />} color="blue" style={{ cursor: 'default', marginInlineEnd: 0 }}>
+                            {summarizeAutomationSchedule(a)}
+                          </Tag>
+                        </Tooltip>
+                        <Typography.Text type="secondary" style={{ fontSize: 11 }}>
+                          {entryPlain(a.entry, '巡检')}
+                          {a.cluster ? ` @ K8s·${a.cluster}` : a.host ? ` @ ${a.host}` : ' @ localhost'}
+                        </Typography.Text>
+                      </Space>
+                      {/* 底部簿记：下次运行 / 已跑次数 / 最近会话 */}
+                      <Space size={12} wrap style={{ fontSize: 11 }}>
+                        <Typography.Text type="secondary">
+                          下次运行：
+                          {a.status === 'active' && a.next_run_at ? fmtDateTime(a.next_run_at) : '—'}
+                        </Typography.Text>
+                        <Typography.Text type="secondary">
+                          已跑 {a.run_count}
+                          {a.max_runs > 0 ? ` / ${a.max_runs}` : ''} 次
+                        </Typography.Text>
+                        {a.last_session_id && (
+                          <Button
+                            size="small"
+                            type="link"
+                            style={{ padding: 0, height: 16, fontSize: 11 }}
+                            onClick={() => openSession(a.last_session_id)}
+                          >
+                            最近会话
+                          </Button>
+                        )}
+                      </Space>
+                    </Space>
+                  </Card>
+                );
+              })}
+            </div>
+          )}
         </Spin>
       </Space>
-
-      <AutomationFormDrawer
-        open={formOpen}
-        editing={editing}
-        draft={null}
-        onClose={() => setFormOpen(false)}
-        onSaved={fetchList}
-      />
-
-      <Drawer
-        title={`运行历史：${runsFor?.title ?? ''}`}
-        width={640}
-        open={!!runsFor}
-        onClose={() => setRunsFor(null)}
-      >
-        <Spin spinning={runsLoading}>
-          <Table<AutomationRunView>
-            size="small"
-            rowKey="id"
-            columns={runColumns}
-            dataSource={runs}
-            pagination={{ pageSize: 15 }}
-          />
-        </Spin>
-      </Drawer>
     </div>
   );
 }
-

@@ -60,6 +60,7 @@ func toSessionView(s *model.Session) *session.SessionView {
 		TargetPending:     s.TargetPending,
 		TeamSlug:          optStr(s.TeamID),
 		ModelProfile:      optStr(s.ModelProfile),
+		Creator:           optStr(s.Creator),
 	}
 }
 

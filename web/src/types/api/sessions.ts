@@ -52,6 +52,8 @@ export interface SessionView {
   team_slug?: string;
   // 会话级选模档案（批次二百五十二；空=平台角色路由）
   model_profile?: string;
+  // 会话创建者身份（批610定时来源徽标；user:<名>=人工/automation:<id>=定时任务/alerts:=告警——同 model.Creator* 前缀族）
+  creator?: string;
 }
 
 // ── 会话对话模式（批次四十，对标 ZCode runtime_mode）──

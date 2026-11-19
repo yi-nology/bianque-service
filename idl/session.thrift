@@ -39,6 +39,7 @@ struct SessionView {
     30: string custom_instruction (api.json="custom_instruction") // 会话级自定义设定（批次二百三十五「灵魂设定」；空=未设置）
     31: optional string team_slug  (api.json="team_slug")  // 团队作用域（批次二百四十前端面透出；空=未挂团）
     32: optional string model_profile (api.json="model_profile") // 会话级选模档案（批次二百五十二；空=平台角色路由）
+    33: optional string creator    (api.json="creator")    // 会话创建者身份（批610定时来源徽标；user:<名>=人工/automation:<id>=定时任务/alerts:=告警——同 model.Creator* 前缀族）
 }
 
 // ── 会话对话模式（批次四十，对标 ZCode runtime_mode）──

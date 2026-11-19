@@ -77,6 +77,23 @@ export const RUN_STATUS_TAG: Record<string, { color: string; label: string }> = 
   run_pending: { color: 'default', label: '处理中' },
 };
 
+// 定时任务生命周期四态（批608 状态单源 + 批610 卡片列表 Segmented/状态胶囊）：
+// active 绿 / paused 橙 / completed 默认 / failed 红（enabled 只是兼容读面，判定只认 status）。
+export const AUTOMATION_STATUS_TAG: Record<string, { color: string; label: string }> = {
+  active: { color: 'green', label: '运行中' },
+  paused: { color: 'orange', label: '已暂停' },
+  completed: { color: 'default', label: '已完结' },
+  failed: { color: 'red', label: '失败' },
+};
+
+// 定时任务运行 outcome（批608 FR-12 会话终态回写；空=未回写）：succeeded 绿 /
+// failed 红 / needs_review 橙——编辑页 History tab 胶囊词表。
+export const AUTOMATION_OUTCOME_TAG: Record<string, { color: string; label: string }> = {
+  succeeded: { color: 'green', label: '成功' },
+  failed: { color: 'red', label: '失败' },
+  needs_review: { color: 'orange', label: '待复核' },
+};
+
 // 结论合议立场（VerdictCard 时间线卡 / ReportCard 报告尾部裁决区块同词表）。
 export const VERDICT_STANCE_META: Record<string, { color: string; label: string }> = {
   adopt: { color: 'green', label: '采信' },

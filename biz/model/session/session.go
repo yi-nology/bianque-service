@@ -58,6 +58,8 @@ type SessionView struct {
 	TeamSlug *string `thrift:"team_slug,31,optional" form:"team_slug" json:"team_slug,omitempty" query:"team_slug"`
 	// 会话级选模档案（批次二百五十二；空=平台角色路由）
 	ModelProfile *string `thrift:"model_profile,32,optional" form:"model_profile" json:"model_profile,omitempty" query:"model_profile"`
+	// 会话创建者身份（批610定时来源徽标；user:<名>=人工/automation:<id>=定时任务/alerts:=告警——同 model.Creator* 前缀族）
+	Creator *string `thrift:"creator,33,optional" form:"creator" json:"creator,omitempty" query:"creator"`
 }
 
 func NewSessionView() *SessionView {
@@ -201,6 +203,15 @@ func (p *SessionView) GetModelProfile() (v string) {
 	return *p.ModelProfile
 }
 
+var SessionView_Creator_DEFAULT string
+
+func (p *SessionView) GetCreator() (v string) {
+	if !p.IsSetCreator() {
+		return SessionView_Creator_DEFAULT
+	}
+	return *p.Creator
+}
+
 var fieldIDToName_SessionView = map[int16]string{
 	1:  "session_id",
 	2:  "case_id",
@@ -233,6 +244,7 @@ var fieldIDToName_SessionView = map[int16]string{
 	30: "custom_instruction",
 	31: "team_slug",
 	32: "model_profile",
+	33: "creator",
 }
 
 func (p *SessionView) IsSetTeamSlug() bool {
@@ -241,6 +253,10 @@ func (p *SessionView) IsSetTeamSlug() bool {
 
 func (p *SessionView) IsSetModelProfile() bool {
 	return p.ModelProfile != nil
+}
+
+func (p *SessionView) IsSetCreator() bool {
+	return p.Creator != nil
 }
 
 func (p *SessionView) Read(iprot thrift.TProtocol) (err error) {
@@ -505,6 +521,14 @@ func (p *SessionView) Read(iprot thrift.TProtocol) (err error) {
 		case 32:
 			if fieldTypeId == thrift.STRING {
 				if err = p.ReadField32(iprot); err != nil {
+					goto ReadFieldError
+				}
+			} else if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		case 33:
+			if fieldTypeId == thrift.STRING {
+				if err = p.ReadField33(iprot); err != nil {
 					goto ReadFieldError
 				}
 			} else if err = iprot.Skip(fieldTypeId); err != nil {
@@ -880,6 +904,17 @@ func (p *SessionView) ReadField32(iprot thrift.TProtocol) error {
 	p.ModelProfile = _field
 	return nil
 }
+func (p *SessionView) ReadField33(iprot thrift.TProtocol) error {
+
+	var _field *string
+	if v, err := iprot.ReadString(); err != nil {
+		return err
+	} else {
+		_field = &v
+	}
+	p.Creator = _field
+	return nil
+}
 
 func (p *SessionView) Write(oprot thrift.TProtocol) (err error) {
 	var fieldId int16
@@ -1009,6 +1044,10 @@ func (p *SessionView) Write(oprot thrift.TProtocol) (err error) {
 		}
 		if err = p.writeField32(oprot); err != nil {
 			fieldId = 32
+			goto WriteFieldError
+		}
+		if err = p.writeField33(oprot); err != nil {
+			fieldId = 33
 			goto WriteFieldError
 		}
 	}
@@ -1558,6 +1597,25 @@ WriteFieldBeginError:
 	return thrift.PrependError(fmt.Sprintf("%T write field 32 begin error: ", p), err)
 WriteFieldEndError:
 	return thrift.PrependError(fmt.Sprintf("%T write field 32 end error: ", p), err)
+}
+
+func (p *SessionView) writeField33(oprot thrift.TProtocol) (err error) {
+	if p.IsSetCreator() {
+		if err = oprot.WriteFieldBegin("creator", thrift.STRING, 33); err != nil {
+			goto WriteFieldBeginError
+		}
+		if err := oprot.WriteString(*p.Creator); err != nil {
+			return err
+		}
+		if err = oprot.WriteFieldEnd(); err != nil {
+			goto WriteFieldEndError
+		}
+	}
+	return nil
+WriteFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 33 begin error: ", p), err)
+WriteFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 33 end error: ", p), err)
 }
 
 func (p *SessionView) String() string {

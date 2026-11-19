@@ -1,0 +1,139 @@
+// 定时任务编辑页（批610）：Settings/History 双 tab、schedule builder 回填与人话摘要、
+// History tab 运行 outcome 胶囊、返回 dirty 确认。store/api 全桩，视图行为冒烟。
+// @vitest-environment jsdom
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { App as AntApp } from 'antd';
+
+const storeState: {
+  automations: unknown[];
+  chains: unknown[];
+  loaded: boolean;
+  refreshAll: ReturnType<typeof vi.fn>;
+  loadRuns: ReturnType<typeof vi.fn>;
+} = {
+  automations: [],
+  chains: [],
+  loaded: true,
+  refreshAll: vi.fn(),
+  loadRuns: vi.fn(),
+};
+vi.mock('../../store/workflowsStore', () => ({
+  useWorkflowsStore: (sel: (s: typeof storeState) => unknown) => sel(storeState),
+}));
+vi.mock('../../api/automations', () => ({
+  nlDraftAutomation: vi.fn(),
+  previewCron: vi.fn().mockResolvedValue({ times: [] }),
+  createAutomation: vi.fn(),
+  updateAutomation: vi.fn(),
+}));
+vi.mock('../../api/credentials', () => ({
+  listCredentials: vi.fn().mockResolvedValue({ credentials: [] }),
+}));
+vi.mock('../../hooks/useExpertNames', () => ({
+  useExpertOptions: () => ({ experts: [], bySlug: {} }),
+}));
+vi.mock('../../hooks/useTeamInfos', () => ({
+  useTeamInfos: () => [],
+  toTeamOptions: () => [],
+}));
+vi.mock('../../store/authStore', () => ({
+  useAuthStore: (sel: (s: { role: string }) => unknown) => sel({ role: 'admin' }),
+}));
+
+import { AutomationEditView } from './AutomationEditView';
+
+const auto = (over: Record<string, unknown>) =>
+  ({
+    id: 'a1', title: '每天巡检', input: '执行全量巡检', enabled: true, trigger_type: 'cron',
+    cron_expr: '', run_at: '', entry: 'patrol', host: '', overlap: 'skip', max_runs: 0, run_count: 2,
+    status: 'active', next_run_at: '2026-11-20T09:00:00+08:00', last_run_at: '', last_session_id: '',
+    created_by: 'u', created_at: '', updated_at: '', expert_slug: '', policy_mode: 'confirm',
+    cluster: '', team_id: '',
+    schedule_rule: { unit: 'minute', interval: 61, hour: 0, minute: 0, anchor_at: 1, weekdays: [], month_days: [], months: [], monthly_mode: '' },
+    last_error: '',
+    ...over,
+  }) as never;
+
+beforeEach(() => {
+  window.matchMedia = ((q: string) => ({
+    matches: false, media: q, onchange: null,
+    addListener() {}, removeListener() {}, addEventListener() {}, removeEventListener() {},
+    dispatchEvent() { return false; },
+  })) as unknown as typeof window.matchMedia;
+  vi.clearAllMocks();
+  storeState.automations = [];
+  storeState.chains = [];
+  window.location.hash = '#/workflows?tab=schedules';
+});
+
+afterEach(() => cleanup());
+
+describe('AutomationEditView（批610）', () => {
+  it('新建态：NL 入口显形 + builder 默认「每天 09:00」摘要；History tab 禁用', () => {
+    render(<AntApp><AutomationEditView editingId={null} onExit={() => undefined} /></AntApp>);
+    expect(screen.getByText('用一句话创建')).toBeTruthy();
+    expect(screen.getByText('每天 09:00')).toBeTruthy();
+    expect((screen.getByText('运行历史').closest('.ant-tabs-tab') as HTMLElement).className).toContain('ant-tabs-tab-disabled');
+  });
+
+  it('编辑态回填 schedule_rule → builder 摘要「每 61 分钟」，NL 入口不显形', () => {
+    storeState.automations = [auto({})];
+    render(<AntApp><AutomationEditView editingId="a1" onExit={() => undefined} /></AntApp>);
+    expect(screen.getByDisplayValue('每天巡检')).toBeTruthy();
+    expect(screen.getByText('每 61 分钟')).toBeTruthy();
+    expect(screen.queryByText('用一句话创建')).toBeNull();
+  });
+
+  it('编辑态 cron-only 回填 → cron 态显示表达式；一次性回填 → DatePicker 值', () => {
+    storeState.automations = [
+      auto({ id: 'a1', title: 'cron 规则', schedule_rule: undefined, cron_expr: '0 18 * * *' }),
+    ];
+    const { unmount } = render(<AntApp><AutomationEditView editingId="a1" onExit={() => undefined} /></AntApp>);
+    expect(screen.getByDisplayValue('0 18 * * *')).toBeTruthy();
+    unmount();
+    storeState.automations = [
+      auto({ id: 'a1', title: '一次性规则', schedule_rule: undefined, trigger_type: 'run_at', run_at: '2026-11-21T08:00:00+08:00' }),
+    ];
+    render(<AntApp><AutomationEditView editingId="a1" onExit={() => undefined} /></AntApp>);
+    expect(screen.getByPlaceholderText('选择触发时刻')).toBeTruthy();
+  });
+
+  it('History tab：loadRuns 拉本规则运行并渲染 status/outcome 胶囊（空 outcome=未回写）', async () => {
+    storeState.automations = [auto({})];
+    storeState.loadRuns.mockResolvedValue([
+      { id: 1, automation_id: 'a1', fire_ts: '', manual: true, status: 'created', session_id: 's1', error: '', created_at: '2026-11-19T10:00:00+08:00', outcome: 'succeeded' },
+      { id: 2, automation_id: 'a1', fire_ts: '2026-11-19T09:00:00+08:00', manual: false, status: 'created', session_id: '', error: '', created_at: '2026-11-19T09:00:00+08:00', outcome: '' },
+      { id: 3, automation_id: 'a1', fire_ts: '2026-11-18T09:00:00+08:00', manual: false, status: 'failed_enqueue', session_id: '', error: 'boom', created_at: '2026-11-18T09:00:00+08:00', outcome: 'needs_review' },
+    ]);
+    render(<AntApp><AutomationEditView editingId="a1" onExit={() => undefined} /></AntApp>);
+    fireEvent.click(screen.getByText('运行历史'));
+    await waitFor(() => expect(storeState.loadRuns).toHaveBeenCalledWith('a1'));
+    expect(screen.getByText('手动')).toBeTruthy(); // manual 拍显形
+    expect(screen.getByText('成功')).toBeTruthy(); // outcome 胶囊
+    expect(screen.getByText('待复核')).toBeTruthy();
+    expect(screen.getByText('未回写')).toBeTruthy(); // 空 outcome 如实显形
+    expect(screen.getByText('触发失败')).toBeTruthy(); // status 胶囊
+    expect(screen.getByText('s1')).toBeTruthy(); // 会话深链列
+  });
+
+  it('dirty：未触碰返回直接退出；改标题后返回弹放弃确认', async () => {
+    storeState.automations = [auto({})];
+    const onExit = vi.fn();
+    const { unmount } = render(<AntApp><AutomationEditView editingId="a1" onExit={onExit} /></AntApp>);
+    // 未触碰：initial 回填后返回不弹确认
+    await waitFor(() => expect(screen.getByDisplayValue('每天巡检')).toBeTruthy());
+    fireEvent.click(screen.getByText('返回定时任务'));
+    expect(onExit).toHaveBeenCalled();
+    unmount();
+
+    const onExit2 = vi.fn();
+    render(<AntApp><AutomationEditView editingId="a1" onExit={onExit2} /></AntApp>);
+    await waitFor(() => expect(screen.getByDisplayValue('每天巡检')).toBeTruthy());
+    fireEvent.change(screen.getByDisplayValue('每天巡检'), { target: { value: '改名后的巡检' } });
+    await waitFor(() => expect(screen.getByText('未保存')).toBeTruthy()); // dirty 徽标
+    fireEvent.click(screen.getByText('返回定时任务'));
+    await waitFor(() => expect(document.querySelectorAll('.ant-modal-confirm').length).toBeGreaterThan(0));
+    expect(onExit2).not.toHaveBeenCalled(); // 弹确认拦截，未确认不退出
+  });
+});

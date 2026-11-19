@@ -9,6 +9,16 @@ export function fmtDateTime(v?: string | null, fallback = '-'): string {
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
 }
 
+// 本地时间 → RFC3339（带时区偏移，服务端 time.Parse(RFC3339) 可解）。
+// 批610 从 AutomationFormDrawer 内联提升为单源（编辑页/抽屉两处消费）。
+export function toLocalRFC3339(d: Date): string {
+  const pad = (n: number) => String(n).padStart(2, '0');
+  const off = -d.getTimezoneOffset();
+  const sign = off >= 0 ? '+' : '-';
+  const abs = Math.abs(off);
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}${sign}${pad(Math.floor(abs / 60))}:${pad(abs % 60)}`;
+}
+
 // 相对时间（紧凑行内用：总览最近会话行等）：刚刚/N 分前/N 小时前/N 天前，越过 7 天
 // 回退 MM-DD。未来时间（时钟漂移）按刚刚处理；now 参数供测试注入。
 export function fmtRelative(v?: string | null, now = Date.now(), fallback = ''): string {

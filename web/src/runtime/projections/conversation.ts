@@ -181,6 +181,7 @@ export function conversationItems(input: ConversationInput): TimelineItem[] {
           dropped: q.dropped,
           removed: q.removed,
           goalContinuation: ev.payload?.goal_continuation === true && goalIter !== undefined ? goalIter : undefined,
+          sessionCreator: session.creator, // 批610定时来源徽标（automation: 前缀 → 「由定时任务发送」）
           ev,
         });
         break;

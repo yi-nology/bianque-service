@@ -8,14 +8,19 @@ metadata:
     app.kubernetes.io/component: frontend
 spec:
   replicas: {{ .Values.frontend.replicas | default 1 }}
+  # ⚠️ 独立 selector（批613 实弹 P1）：不得复用 bianque.selectorLabels——否则后端
+  # Deployment 的 selector（name=bianque,instance=bianque）会同时匹配前端 pod
+  # ⇒ 后端 RS 删「多余」前端 pod + 后端 Service 端点混入 openresty(8080) ⇒ 反代随机 502。
   selector:
     matchLabels:
-      {{- include "bianque.selectorLabels" . | nindent 6 }}
+      app.kubernetes.io/instance: {{ .Release.Name }}
+      app.kubernetes.io/name: {{ include "bianque.name" . }}-web
       app.kubernetes.io/component: frontend
   template:
     metadata:
       labels:
-        {{- include "bianque.selectorLabels" . | nindent 8 }}
+        app.kubernetes.io/instance: {{ .Release.Name }}
+        app.kubernetes.io/name: {{ include "bianque.name" . }}-web
         app.kubernetes.io/component: frontend
       annotations:
         # dist 内容变更不触发滚动（hostPath 静态文件热更新即可，nginx 直接读新文件）

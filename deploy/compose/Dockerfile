@@ -33,7 +33,9 @@ LABEL bq.runtime.base="alpine:3.24.2"
 # om-gitlab 远程实例诊断撞 curl: not found）。
 # git：插件市场 browse/install/upgrade 的服务端取件面（批599 静态核查：此前运行级
 # 无 git，容器内市场端点恒撞 clone 失败；本地路径 hub 模式不受影响）。
-RUN apk add --no-cache curl git
+# python3：script_validate 平台工具执行 validate.py 的运行时依赖（批613 43 实弹：
+# 缺它时工具报 exec: "python3": executable file not found in $PATH，script-assistant 整步失败）。
+RUN apk add --no-cache curl git python3
 
 COPY bianque-linux-amd64 /app/bianque
 COPY bianque-tools-linux-amd64 /app/bin/bianque-tools

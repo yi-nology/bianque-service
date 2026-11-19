@@ -18,9 +18,15 @@ spec:
             pathType: Prefix
             backend:
               service:
+                {{- if .Values.frontend.enabled }}
+                name: {{ include "bianque.fullname" . }}-web
+                port:
+                  number: {{ .Values.frontend.service.port | default 8080 }}
+                {{- else }}
                 name: {{ include "bianque.fullname" . }}
                 port:
                   number: {{ .Values.service.port }}
+                {{- end }}
   {{- if .Values.ingress.tlsSecret }}
   tls:
     - hosts:

@@ -4,7 +4,9 @@ VERSION  ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev
 GIT_COMMIT := $(shell git rev-parse --short HEAD 2>/dev/null || echo unknown)
 GIT_BRANCH := $(shell git rev-parse --abbrev-ref HEAD 2>/dev/null || echo unknown)
 BUILD_TIME := $(shell date -u '+%Y-%m-%dT%H:%M:%SZ')
-EKIT_VER   := git.enjoye.top/enjoydream/ekit/version
+# buildVersion 四件套的真实符号在 oekit/core/version（ekit 模块已迁移；旧路径 -X 对不存在
+# 的符号静默无效 ⇒ /buildVersion 恒 dev/unknown，批613 实弹）
+EKIT_VER   := github.com/oekit/core/version
 # main.version 喂 -version flag；ekit/version 四件套喂 /buildVersion 端点（health 包内联渲染）。
 LDFLAGS  := -s -w -X main.version=$(VERSION) \
 	-X $(EKIT_VER).Version=$(VERSION) \

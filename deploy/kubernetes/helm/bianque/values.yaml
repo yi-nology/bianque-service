@@ -63,6 +63,29 @@ service:
   type: ClusterIP
   port: 8900
 
+# 前端独立容器（批次六百一十三架构调整）：openresty 静态站 + /api 反代。
+# 此前控制台内嵌后端二进制（embedded_console）；拆开后前后端发版解耦。
+# enable 后 Ingress 主入口指向本前端；后端 Service 仍可直连（诊断/回退面）。
+frontend:
+  enabled: false
+  replicas: 1
+  image:
+    repository: bianque-web
+    tag: local
+    pullPolicy: IfNotPresent
+  service:
+    type: ClusterIP
+    port: 8080
+  # dist 静态文件宿主目录（hostPath 必须钉节点——单节点部署时填 nodeSelector）
+  distHostPath: ""
+  # hostPath 部署必须钉节点（多节点集群不钉会调度到没有 dist 的节点 → 空白站）
+  nodeSelector: {}
+  # 上游 Service 名解析用的 DNS（缺省集群 DNS 服务名；k3s 可显式填 10.43.0.10）
+  dnsResolver: ""
+  # 或外置 ConfigMap（dist <1MB 的轻量部署可选）
+  distConfigMap: ""
+  resources: {}
+
 ingress:
   enabled: false
   className: ""

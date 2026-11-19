@@ -1,0 +1,31 @@
+# bianque 前端镜像：openresty 静态站 + /api 反代（批次六百一十三架构调整）
+#
+# 背景：此前控制台内嵌进后端二进制（embedded_console）。k8s 交付改为**前端独立容器**：
+#   - 前后端发版解耦（前端改 UI 只重建本镜像，后端改逻辑不动前端）
+#   - 后端不再需要 embedded_console 标签（仍保留兜底能力，见 console_stub.go）
+#
+# 构建上下文需先放入（本地 `pnpm build` 产物 + 本文件）：
+#   web/dist/                  vite 构建产物（index.html + assets/*）
+#   deploy/compose/frontend/nginx.conf   openresty 站点配置
+#
+# 构建（本机 arm64 mac 直接产出 linux/arm64，43 即 arm64）：
+#   cd web && pnpm build
+#   docker build -f deploy/compose/Dockerfile.frontend -t bianque-web:<ver> .
+#
+# 基镜像钉死小版本（同后端 Dockerfile 的钉版纪律：浮动 tag = 不可复现交付）。
+# 内网可达时可用麒麟源 cr.kylinos.cn/basekylin/openresty:1.31.1.1-minimal-ky10sp3_2403
+# 覆盖（43 集群该镜像已在位，离线可换）。
+FROM openresty/openresty:1.27.2.2-alpine
+
+LABEL bq.runtime.base="openresty/openresty:1.27.2.2-alpine"
+LABEL bq.runtime.role="frontend"
+
+# 静态产物 + 站点配置
+COPY web/dist /usr/local/openresty/nginx/html
+COPY deploy/compose/frontend/nginx.conf /etc/nginx/conf.d/default.conf
+
+# 与后端入口端口区分（后端 8900；前端 8080）
+EXPOSE 8080
+
+HEALTHCHECK --interval=30s --timeout=5s --start-period=5s --retries=3 \
+  CMD wget -qO- http://127.0.0.1:8080/healthz-front || exit 1

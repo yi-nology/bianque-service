@@ -121,10 +121,30 @@ func (a *CronPortAdapter) Create(ctx context.Context, sessionID string, spec too
 }
 
 // List 本会话归属范围内可见规则（svc.List 按 Viewer 团队过滤）。
+//
+// automation 执行轮（creator=automation:<id>）**只读面保留**（spec §5）：机器身份过不了
+// 用户身份闸，但它应当能看到**自己所属任务**的状态（跑了几次/还在不在）——返回本任务
+// 自身摘要，而不是 403（实弹：批613 深度测试中 LLM 在到点会话调 cron_list 被机器身份
+// 403 拒，与「CronList 只读、automation 轮保留」的设计冲突）。
 func (a *CronPortAdapter) List(ctx context.Context, sessionID string) ([]tools.CronSummary, error) {
 	sess, err := a.resolveSession(ctx, sessionID)
 	if err != nil {
 		return nil, err
+	}
+	if strings.HasPrefix(sess.Creator, model.CreatorAutomation) {
+		id := strings.TrimPrefix(sess.Creator, model.CreatorAutomation)
+		r, gerr := repo.GetAutomation(ctx, a.svc.db, id)
+		if gerr != nil || r == nil {
+			return nil, ekiterrors.NewBadRequestError("本任务已删除，无列表可查")
+		}
+		s := tools.CronSummary{
+			AutomationID: r.ID, Title: r.Title, Status: r.Status,
+			TriggerType: r.TriggerType, CronExpr: r.CronExpr, RunCount: r.RunCount,
+		}
+		if r.NextRunAt != nil {
+			s.NextRunAt = r.NextRunAt.Format(time.RFC3339)
+		}
+		return []tools.CronSummary{s}, nil
 	}
 	v, err := viewerOf(ctx, a.svc.db, sess)
 	if err != nil {

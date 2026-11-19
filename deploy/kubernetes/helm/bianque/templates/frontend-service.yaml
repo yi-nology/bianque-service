@@ -1,0 +1,18 @@
+{{- if .Values.frontend.enabled }}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "bianque.fullname" . }}-web
+  labels:
+    {{- include "bianque.labels" . | nindent 4 }}
+    app.kubernetes.io/component: frontend
+spec:
+  type: {{ .Values.frontend.service.type | default "ClusterIP" }}
+  ports:
+    - name: http
+      port: {{ .Values.frontend.service.port | default 8080 }}
+      targetPort: http
+  selector:
+    {{- include "bianque.selectorLabels" . | nindent 4 }}
+    app.kubernetes.io/component: frontend
+{{- end }}

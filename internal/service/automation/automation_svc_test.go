@@ -1053,3 +1053,23 @@ func seedUser(t *testing.T, f *AutoFixture, username, role string) {
 		t.Fatal(err)
 	}
 }
+
+// 批613 实弹修复：automation 执行轮 cron_list 只读面保留（返回自身摘要，非 403）。
+func TestCronAdapterListOnAutomationTurn(t *testing.T) {
+	f := NewAutoFixture(t)
+	a := f.create(t, autoSpec())
+	seedSessionForCron(t, f, "sess-auto-list", model.CreatorAutomation+a.ID, "")
+	ad := NewCronPortAdapter(f.svc)
+	rows, err := ad.List(context.Background(), "sess-auto-list")
+	if err != nil {
+		t.Fatalf("automation 轮 List 应成功(只读面保留): %v", err)
+	}
+	if len(rows) != 1 || rows[0].AutomationID != a.ID {
+		t.Fatalf("应只返回自身任务: %+v", rows)
+	}
+	// 删除后 List 明确报错（不 500）。
+	seedSessionForCron(t, f, "sess-auto-gone", model.CreatorAutomation+"auto-nonexistent", "")
+	if _, err := ad.List(context.Background(), "sess-auto-gone"); err == nil {
+		t.Fatal("任务不存在应明确报错")
+	}
+}

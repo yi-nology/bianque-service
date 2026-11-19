@@ -802,6 +802,11 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 	}
 	snap := snapStore.Load()
 	reg := snap.Reg
+	// 专家工具面 × 有效 MCP server 对账（批613 对接实弹）:授予了但未启用的 server 面
+	// 在运行期只表现为 LLM 的缺失声明,启动日志此前零痕迹——「静默退化」形态显性化。
+	for _, w := range agents.AuditGrantedMCPServers(reg, effectiveMCP) {
+		log.Warnf("专家工具面对账: %s", w)
+	}
 
 	// 控制台自定义诊断链服务（spec 2026-09-18-chain-v2-workflow）：须先于 Guard 建立——
 	// 启用模板的合成链顶 def 在 Guard 构建点并入（可派发不可路由：只喂 Guard，不动

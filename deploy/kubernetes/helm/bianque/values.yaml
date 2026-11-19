@@ -29,6 +29,18 @@ bianque:
     experts:
       dir: ./experts
 
+  # ── MCP server 对接示例（批613 KylinInsight 实弹）────────────────────────────
+  # 包级 mcp 声明（pack 的 mcp/*.yaml）缺省 enabled:false（装包≠开洞）；站点在
+  # bianque.config 的 mcp.servers 覆盖 url/headers/激活位。HTTP+Bearer 形态示例：
+  #   mcp:
+  #     servers:
+  #       <server名>:
+  #         enabled: true
+  #         url: "http://<可达地址>:<port>/<path>"
+  #         headers:
+  #           Authorization: "Bearer ${<TOKEN_ENV>}"   # 值经 extraEnvSecretKeys 进 Secret
+  # 令牌走 extraEnvSecretKeys（上面的 openaiApiKey 同款进 Secret，勿明文写 config）。
+  # 专家授予了但 server 未启用 ⇒ 启动日志「专家工具面对账」WARN（批613 显性化）。
   # 敏感环境变量（进 Secret；留空=不注入）
   openaiApiKey: ""
   credentialKey: ""     # BQ_CREDENTIAL_KEY 凭证主密钥（生产必配，多副本须一致）

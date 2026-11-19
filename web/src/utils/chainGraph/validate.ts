@@ -1,12 +1,18 @@
-// ── YAML ↔ 树 ↔ 图 ──
-//
-// 两套模型并存（spec 2026-10-22-workflow-orchestration-v3-design §5.1）：
-//   - v2 树模型：顶层无 version（steps 嵌套树）——存量模板路径，行为一字不改；
-//   - v3 图模型：顶层 version ≥ 3（nodes + edges）——图内核。
-// 分派口径与后端 agents.ParseChainDefYAML 一致（顶层 version 是模型闸）。
+// validate.ts -- pre-save checklists mirroring Go ValidateChainSteps / agents.ValidateGraph.
+
 import { load, dump } from 'js-yaml';
 
 import { asRecord, num, strCoerce as str } from '../coerce';
+import type {
+  ChainBranchVM,
+  ChainSpecVM,
+  ChainStepVM,
+  ChainWhenVM,
+  GraphCaseVM,
+  GraphEdgeVM,
+  GraphNodeVM,
+  GraphWhenVM,
+} from './types';
 import {
   CHAIN_NODE_MAX,
   GRAPH_CASE_DEFAULT,
@@ -24,401 +30,7 @@ import {
   isGraphSpec,
   stepType,
 } from './types';
-import type {
-  ChainBranchVM,
-  ChainSpecVM,
-  ChainStepVM,
-  ChainWhenVM,
-  GraphCaseVM,
-  GraphEdgeVM,
-  GraphNodeVM,
-  GraphWhenVM,
-} from './types';
 
-function toSteps(v: unknown): ChainStepVM[] {
-  if (!Array.isArray(v)) return [];
-  return v.map((raw) => {
-    const o = asRecord(raw);
-    const s: ChainStepVM = { type: str(o?.type) };
-    if (o) {
-      if (o.agent !== undefined) s.agent = str(o.agent);
-      if (o.instruction !== undefined) s.instruction = str(o.instruction);
-      // 钉扎技能双形态：裸串=仅名；映射 {name,version} 取名与区间（画布编辑无损往返）
-      if (typeof o.skill === 'string') {
-        s.skill = o.skill;
-      } else {
-        const sk = asRecord(o.skill);
-        if (sk) {
-          s.skill = str(sk.name);
-          if (sk.version !== undefined) s.skill_version = str(sk.version);
-        }
-      }
-      if (o.tool !== undefined) s.tool = str(o.tool);
-      if (o.args !== undefined) {
-        const args = asRecord(o.args);
-        if (args) s.args = { ...args };
-      }
-      if (o.prompt !== undefined) s.prompt = str(o.prompt);
-      if (o.message !== undefined) s.message = str(o.message);
-      if (o.reason !== undefined) s.reason = str(o.reason);
-      if (o.rollback !== undefined) s.rollback = str(o.rollback);
-      if (Array.isArray(o.steps)) s.steps = o.steps.map((c) => str(c));
-      const w = asRecord(o.when);
-      if (w) s.when = { field: str(w.field), op: str(w.op), value: w.value };
-      if (o.then !== undefined) s.then = toSteps(o.then);
-      if (o.else !== undefined) s.else = toSteps(o.else);
-      if (Array.isArray(o.branches)) {
-        s.branches = o.branches.map((b) => {
-          const bo = asRecord(b);
-          const br: ChainBranchVM = { steps: toSteps(bo?.steps) };
-          if (bo?.name !== undefined) br.name = str(bo.name);
-          return br;
-        });
-      }
-    }
-    return s;
-  });
-}
-
-// 解析链 spec YAML（服务端同结构）。格式错误抛 Error（文案带原始信息）。
-//
-// 版本分派：顶层 version ≥ 3 ⇒ 图模型（nodes/edges）；否则 ⇒ v2 树模型（steps）。
-// 分派口径与后端 agents.ParseChainDefYAML 一致——两源一条法律，漂移无处藏身。
-export function parseChainSpec(yaml: string): ChainSpecVM {
-  let doc: unknown;
-  try {
-    doc = load(yaml);
-  } catch (e) {
-    throw new Error(`YAML 解析失败：${e instanceof Error ? e.message : String(e)}`);
-  }
-  const o = asRecord(doc);
-  if (!o) throw new Error('链定义须是 YAML 映射（slug/steps 等字段）');
-  const version = specVersion(o.version);
-  if (version >= GRAPH_VERSION) return parseGraphDoc(o, version);
-  return { slug: str(o.slug), name: str(o.name), description: str(o.description), steps: toSteps(o.steps) };
-}
-
-// 顶层 version 取值：数字优先，数字串兜底（YAML 手编写成 "3" 也走图模型，
-// 后端 yaml.v3 对字符串会直接报错——这里是前端的宽容面，不改变模型分派结论）。
-function specVersion(v: unknown): number {
-  if (typeof v === 'number' && Number.isFinite(v)) return v;
-  if (typeof v === 'string') {
-    const n = Number(v.trim());
-    if (Number.isInteger(n)) return n;
-  }
-  return 0;
-}
-
-function dumpWhen(w: ChainWhenVM): Record<string, unknown> {
-  const out: Record<string, unknown> = { field: w.field, op: w.op };
-  if (w.value !== undefined) out.value = w.value;
-  return out;
-}
-
-function dumpSteps(steps: ChainStepVM[]): Record<string, unknown>[] {
-  return steps.map((s) => {
-    const t = stepType(s);
-    const out: Record<string, unknown> = {};
-    if (t !== 'agent') out.type = t;
-    if (t === 'agent') {
-      if (s.agent) out.agent = s.agent;
-      if (s.skill) out.skill = s.skill_version ? { name: s.skill, version: s.skill_version } : s.skill;
-      if (s.instruction) out.instruction = s.instruction;
-    } else if (t === 'tool') {
-      if (s.tool) out.tool = s.tool;
-      if (s.args && Object.keys(s.args).length > 0) out.args = s.args;
-    } else if (t === 'condition') {
-      if (s.when) out.when = dumpWhen(s.when);
-      out.then = dumpSteps(s.then ?? []);
-      if (s.else && s.else.length > 0) out.else = dumpSteps(s.else);
-    } else if (t === 'approval') {
-      if (s.prompt) out.prompt = s.prompt;
-    } else if (t === 'notify') {
-      if (s.message) out.message = s.message;
-    } else if (t === 'execute') {
-      if (s.reason) out.reason = s.reason;
-      if (s.steps && s.steps.length > 0) out.steps = s.steps;
-      if (s.rollback) out.rollback = s.rollback;
-    } else if (t === 'parallel') {
-      out.branches = (s.branches ?? []).map((b) => {
-        const bo: Record<string, unknown> = {};
-        if (b.name) bo.name = b.name;
-        bo.steps = dumpSteps(b.steps ?? []);
-        return bo;
-      });
-    }
-    return out;
-  });
-}
-
-// 序列化回 YAML（键序与 Go ChainStep 字段注释一致；agent 节点省略 type 与 v1 风格同）。
-// 图模型（version ≥ 3）走图序列化：键序与 Go GraphDef/GraphNode/GraphEdge 一致。
-export function dumpChainSpec(spec: ChainSpecVM): string {
-  if (isGraphSpec(spec)) return dumpGraphDoc(spec);
-  const doc: Record<string, unknown> = { slug: spec.slug };
-  if (spec.name) doc.name = spec.name;
-  if (spec.description) doc.description = spec.description;
-  doc.steps = dumpSteps(spec.steps);
-  return dump(doc, { indent: 2, lineWidth: 120, noRefs: true });
-}
-
-// 新链初始内容（新建入口默认：分析 → 低置信闸门 → 通知，画布开箱即示例）。
-export function templateChainSpec(slug: string, name: string, description: string): ChainSpecVM {
-  return {
-    slug,
-    name,
-    description,
-    steps: [
-      { type: 'agent', agent: '', instruction: '针对 {{input}} 做分析' },
-      {
-        type: 'condition',
-        when: { field: 'confidence', op: 'eq', value: 'low' },
-        then: [{ type: 'approval', prompt: '自动分析置信度不足，是否继续深度诊断？' }],
-        else: [],
-      },
-      { type: 'notify', message: '工作流完成' },
-    ],
-  };
-}
-
-// 新节点出厂值：插入即基本成形（未选专家/工具由校验清单红字提示补齐）。
-export function newStep(type: string): ChainStepVM {
-  switch (type) {
-    case 'agent':
-      return { type: 'agent', agent: '', instruction: '处理 {{input}}' };
-    case 'tool':
-      return { type: 'tool', tool: '' };
-    case 'condition':
-      return { type: 'condition', when: { field: 'confidence', op: 'eq', value: 'low' }, then: [newStep('agent')], else: [] };
-    case 'approval':
-      return { type: 'approval', prompt: '是否继续执行？' };
-    case 'notify':
-      return { type: 'notify', message: '链执行完成' };
-    case 'execute':
-      return { type: 'execute', reason: '恢复处置', steps: [''], rollback: '' };
-    case 'parallel':
-      return {
-        type: 'parallel',
-        branches: [
-          { name: '磁盘', steps: [newStep('tool')] },
-          { name: '内存', steps: [newStep('tool')] },
-        ],
-      };
-    default:
-      return newStep('agent');
-  }
-}
-
-// ── 图模型（v3）：YAML ↔ 图 ──
-
-function toStrList(v: unknown): string[] {
-  if (!Array.isArray(v)) return [];
-  return v.map((x) => str(x));
-}
-
-function parseGraphDoc(o: Record<string, unknown>, version: number): ChainSpecVM {
-  return {
-    slug: str(o.slug),
-    name: str(o.name),
-    description: str(o.description),
-    version,
-    route_priority: str(o.route_priority),
-    route_group: str(o.route_group),
-    route_keywords: toStrList(o.route_keywords),
-    symptoms: toStrList(o.symptoms),
-    route_desc: str(o.route_desc),
-    nodes: toGraphNodes(o.nodes),
-    edges: toGraphEdges(o.edges),
-    steps: [],
-  };
-}
-
-function toGraphNodes(v: unknown): GraphNodeVM[] {
-  if (!Array.isArray(v)) return [];
-  return v.map((raw) => {
-    const o = asRecord(raw);
-    // type 解析即归一（缺省 agent，与 Go GraphNodeType 同口径）——归一后往返稳定
-    const n: GraphNodeVM = { id: str(o?.id), type: str(o?.type) || 'agent' };
-    if (!o) return n;
-    if (o.title !== undefined) n.title = str(o.title);
-    if (o.agent !== undefined) n.agent = str(o.agent);
-    if (o.instruction !== undefined) n.instruction = str(o.instruction);
-    // 钉扎技能双形态：裸串=仅名；映射 {name,version} 取名与区间（画布编辑无损往返）
-    if (typeof o.skill === 'string') {
-      n.skill = o.skill;
-    } else if (o.skill !== undefined && o.skill !== null) {
-      const sk = asRecord(o.skill);
-      if (sk) {
-        n.skill = str(sk.name);
-        if (sk.version !== undefined) n.skill_version = str(sk.version);
-      }
-    }
-    if (o.tool !== undefined) n.tool = str(o.tool);
-    if (o.args !== undefined) {
-      const args = asRecord(o.args);
-      if (args) n.args = { ...args };
-    }
-    if (o.cases !== undefined) n.cases = toGraphCases(o.cases);
-    if (o.prompt !== undefined) n.prompt = str(o.prompt);
-    if (o.message !== undefined) n.message = str(o.message);
-    if (o.reason !== undefined) n.reason = str(o.reason);
-    if (o.steps !== undefined && Array.isArray(o.steps)) n.steps = o.steps.map((c) => str(c));
-    if (o.rollback !== undefined) n.rollback = str(o.rollback);
-    if (o.on_error !== undefined) n.on_error = str(o.on_error);
-    // default_value：Go 侧 any，nil（缺省/null）⇒ 缺；false/0/"" 都是有效值
-    if (o.default_value !== undefined && o.default_value !== null) n.default_value = o.default_value;
-    if (o.retry !== undefined && o.retry !== null) {
-      const r = asRecord(o.retry);
-      if (r) n.retry = { max_attempts: num(r.max_attempts) ?? 0, backoff_ms: num(r.backoff_ms) ?? 0 };
-    }
-    if (o.timeout_sec !== undefined) n.timeout_sec = num(o.timeout_sec) ?? 0;
-    return n;
-  });
-}
-
-function toGraphCases(v: unknown): GraphCaseVM[] {
-  if (!Array.isArray(v)) return [];
-  return v.map((raw) => {
-    const o = asRecord(raw);
-    const c: GraphCaseVM = { id: str(o?.id) };
-    const w = asRecord(o?.when);
-    if (w) c.when = { field: str(w.field), op: str(w.op), value: w.value };
-    return c;
-  });
-}
-
-function toGraphEdges(v: unknown): GraphEdgeVM[] {
-  if (!Array.isArray(v)) return [];
-  return v.map((raw) => {
-    const o = asRecord(raw);
-    const e: GraphEdgeVM = { from: str(o?.from), to: str(o?.to) };
-    if (o && o.port !== undefined) e.port = str(o.port);
-    return e;
-  });
-}
-
-function dumpGraphDoc(spec: ChainSpecVM): string {
-  const doc: Record<string, unknown> = { slug: spec.slug };
-  if (spec.name) doc.name = spec.name;
-  if (spec.description) doc.description = spec.description;
-  doc.version = spec.version ?? GRAPH_VERSION;
-  if (spec.route_priority) doc.route_priority = spec.route_priority;
-  if (spec.route_group) doc.route_group = spec.route_group;
-  if (spec.route_keywords?.length) doc.route_keywords = spec.route_keywords;
-  if (spec.symptoms?.length) doc.symptoms = spec.symptoms;
-  if (spec.route_desc) doc.route_desc = spec.route_desc;
-  doc.nodes = (spec.nodes ?? []).map(dumpGraphNode);
-  doc.edges = (spec.edges ?? []).map(dumpGraphEdge);
-  return dump(doc, { indent: 2, lineWidth: 120, noRefs: true });
-}
-
-// 节点回写：**键存在即落盘**（undefined=缺省）——「解析→回写→再解析」恒等，
-// 且不丢用户在 YAML 面手写的字段（不按类型裁剪，避免静默吞字段）。
-function dumpGraphNode(n: GraphNodeVM): Record<string, unknown> {
-  const out: Record<string, unknown> = { id: n.id };
-  const t = graphNodeType(n);
-  if (t !== 'agent') out.type = t; // agent 是缺省类型，省略（与 v2 同风格）
-  if (n.title !== undefined) out.title = n.title;
-  if (n.agent !== undefined) out.agent = n.agent;
-  if (n.instruction !== undefined) out.instruction = n.instruction;
-  if (n.skill !== undefined) out.skill = n.skill_version ? { name: n.skill, version: n.skill_version } : n.skill;
-  if (n.tool !== undefined) out.tool = n.tool;
-  if (n.args !== undefined) out.args = n.args;
-  if (n.cases !== undefined) out.cases = n.cases.map(dumpGraphCase);
-  if (n.prompt !== undefined) out.prompt = n.prompt;
-  if (n.message !== undefined) out.message = n.message;
-  if (n.reason !== undefined) out.reason = n.reason;
-  if (n.steps !== undefined) out.steps = n.steps;
-  if (n.rollback !== undefined) out.rollback = n.rollback;
-  if (n.on_error !== undefined) out.on_error = n.on_error;
-  if (n.default_value !== undefined) out.default_value = n.default_value;
-  if (n.retry !== undefined) out.retry = { max_attempts: n.retry.max_attempts, backoff_ms: n.retry.backoff_ms };
-  if (n.timeout_sec !== undefined) out.timeout_sec = n.timeout_sec;
-  return out;
-}
-
-function dumpGraphCase(c: GraphCaseVM): Record<string, unknown> {
-  const out: Record<string, unknown> = { id: c.id };
-  if (c.when !== undefined) {
-    const w: Record<string, unknown> = { field: c.when.field, op: c.when.op };
-    if (c.when.value !== undefined) w.value = c.when.value;
-    out.when = w;
-  }
-  return out;
-}
-
-function dumpGraphEdge(e: GraphEdgeVM): Record<string, unknown> {
-  const out: Record<string, unknown> = { from: e.from, to: e.to };
-  if (e.port !== undefined) out.port = e.port;
-  return out;
-}
-
-// 新图节点出厂值（插入即基本成形；未选专家/工具由校验清单红字提示补齐）。
-export function newGraphNode(type: string, id: string): GraphNodeVM {
-  const base: GraphNodeVM = { id, type };
-  switch (type) {
-    case 'agent':
-      return { ...base, agent: '', instruction: '处理 {{sys.input}}' };
-    case 'tool':
-      return { ...base, tool: '' };
-    case 'condition':
-      // 必有 default 兜底 case（Go GraphCaseDefault）——出厂即合法骨架
-      return {
-        ...base,
-        cases: [
-          { id: 'low', when: { field: 'confidence', op: 'eq', value: 'low' } },
-          { id: GRAPH_CASE_DEFAULT },
-        ],
-      };
-    case 'approval':
-      return { ...base, prompt: '是否继续执行？' };
-    case 'notify':
-      return { ...base, message: '工作流完成' };
-    case 'execute':
-      return { ...base, reason: '恢复处置', steps: [''], rollback: '' };
-    default:
-      return { ...base, type: 'agent', agent: '', instruction: '处理 {{sys.input}}' };
-  }
-}
-
-// 图模型新链出厂模板（v3：一条「分析 → 条件闸 → 通知」的最小合法图）。
-export function templateGraphSpec(slug: string, name: string, description: string): ChainSpecVM {
-  return {
-    slug,
-    name,
-    description,
-    version: GRAPH_VERSION,
-    route_priority: '',
-    route_group: '',
-    route_keywords: [],
-    symptoms: [],
-    route_desc: '',
-    nodes: [
-      // ⚠️ agent 必须**有值**：空 agent 会被校验判「agent 节点缺 agent」⇒
-      // 新建链点保存仍被拒（批次四百二十一）。给平台自带的通用专家
-      // （platform/generalist 在 _shared 包里 ⇒ 生产必有）⇒ 出厂模板**零问题**、
-      // 新建即可保存；用户可自行改成别的专家。
-      { id: 'n1', type: 'agent', agent: 'platform/generalist', instruction: '针对 {{sys.input}} 做分析' },
-      {
-        id: 'n2',
-        type: 'condition',
-        cases: [
-          { id: 'low', when: { field: 'n1.output.confidence', op: 'eq', value: 'low' } },
-          { id: GRAPH_CASE_DEFAULT },
-        ],
-      },
-      { id: 'n3', type: 'approval', prompt: '自动分析置信度不足，是否继续深度诊断？' },
-      { id: 'n4', type: 'notify', message: '工作流完成：{{n1.output.summary}}' },
-    ],
-    edges: [
-      { from: 'n1', to: 'n2' },
-      { from: 'n2', port: 'low', to: 'n3' },
-      { from: 'n2', port: GRAPH_CASE_DEFAULT, to: 'n4' },
-      { from: 'n3', to: 'n4' },
-    ],
-    steps: [],
-  };
-}
 
 // ── 校验清单（Go ValidateChainSteps 镜像，路径格式逐字对齐：steps[2].then[0]）──
 
@@ -486,6 +98,7 @@ export function validateChainSteps(steps: ChainStepVM[]): string[] {
   return probs;
 }
 
+
 function validateChainWhen(w: ChainWhenVM): string {
   switch (w.field) {
     case 'confidence':
@@ -505,10 +118,22 @@ function validateChainWhen(w: ChainWhenVM): string {
 
 // 校验问题行 → 节点路径前缀（"steps[2].then[0]: agent 缺 instruction" → "steps[2].then[0]"），
 // 供校验清单点击定位画布节点；无路径前缀的全局问题（如节点总数超限）返回 null。
+
+
+// 校验问题行 → 节点路径前缀（"steps[2].then[0]: agent 缺 instruction" → "steps[2].then[0]"），
+// 供校验清单点击定位画布节点；无路径前缀的全局问题（如节点总数超限）返回 null。
 export function issuePathOf(issue: string): string | null {
   const m = /^steps\[\d+\](?:\.(?:then|else|branches|steps)\[\d+\])*/.exec(issue);
   return m ? m[0] : null;
 }
+
+// ── 图模型校验清单（Go agents.ValidateGraph 镜像，问题文案逐字对齐）──
+//
+// 规则清单见 spec §5.2；服务端与控制台共用一条法律（后端是唯一法律，这里是保存前预检）。
+// 文案逐条对齐 internal/agents/graph_v3.go 的 ValidateGraph / validateGraphNode。
+
+// Go %q 的等价引号（普通标识符下与 Go 逐字一致；控制字符按 Go 惯例转义）。
+
 
 // ── 图模型校验清单（Go agents.ValidateGraph 镜像，问题文案逐字对齐）──
 //
@@ -521,12 +146,16 @@ function goQuote(s: string): string {
 }
 
 // 模板变量引用（Go varRefRe / ParseVarRefs）：{{ 路径 }}，路径段点分隔。
+
+
+// 模板变量引用（Go varRefRe / ParseVarRefs）：{{ 路径 }}，路径段点分隔。
 const VAR_REF_RE = /\{\{([^{}]+)\}\}/g;
 
 export interface VarRefVM {
   raw: string; // 原始内文（去空白）
   path: string[]; // 点分路径段
 }
+
 
 export function parseVarRefs(tpl: string): VarRefVM[] {
   const out: VarRefVM[] = [];
@@ -539,6 +168,9 @@ export function parseVarRefs(tpl: string): VarRefVM[] {
   }
   return out;
 }
+
+// 节点内全部模板引用（Go graphNodeVarRefs：instruction/message/prompt/reason/rollback/args）。
+
 
 // 节点内全部模板引用（Go graphNodeVarRefs：instruction/message/prompt/reason/rollback/args）。
 function graphNodeVarRefs(n: GraphNodeVM): VarRefVM[] {
@@ -555,6 +187,9 @@ function graphNodeVarRefs(n: GraphNodeVM): VarRefVM[] {
   }
   return refs;
 }
+
+// 每个节点的祖先集（Go graphAncestors：自身不算；环图下结果无意义——环已单独报错）。
+
 
 // 每个节点的祖先集（Go graphAncestors：自身不算；环图下结果无意义——环已单独报错）。
 function graphAncestors(edges: GraphEdgeVM[], byID: Map<string, GraphNodeVM>): Map<string, Set<string>> {
@@ -580,6 +215,9 @@ function graphAncestors(edges: GraphEdgeVM[], byID: Map<string, GraphNodeVM>): M
   }
   return anc;
 }
+
+// 环检测（Go graphCycleNodes：Kahn 拓扑；返回残余入度>0 的节点序列，已排序）。
+
 
 // 环检测（Go graphCycleNodes：Kahn 拓扑；返回残余入度>0 的节点序列，已排序）。
 function graphCycleNodes(nodes: GraphNodeVM[], edges: GraphEdgeVM[]): string[] {
@@ -611,6 +249,13 @@ function graphCycleNodes(nodes: GraphNodeVM[], edges: GraphEdgeVM[]): string[] {
   if (seen === indeg.size) return [];
   return [...indeg.entries()].filter(([, d]) => d > 0).map(([id]) => id).sort();
 }
+
+// 图的层数（拓扑深度）= 从入口到最深节点的**最长路径**节点数（Go graphDepth）。
+//
+// ⚠️ 环图上无定义（最长路径不存在）⇒ 返回 0（由环检测单独报错，深度不重复报）。
+// 口径与执行期的波次调度一致（wave 逐层推进 ⇒ 层数 = 最长路径）——两侧口径必须
+// 一致，否则「保存说 16 层、运行按 5 层腰斩」。
+
 
 // 图的层数（拓扑深度）= 从入口到最深节点的**最长路径**节点数（Go graphDepth）。
 //
@@ -651,6 +296,9 @@ function graphDepth(nodes: GraphNodeVM[], edges: GraphEdgeVM[]): number {
 }
 
 // 入口节点（Go graphRoots：无入边者，按 id 排序）。
+
+
+// 入口节点（Go graphRoots：无入边者，按 id 排序）。
 function graphRoots(edges: GraphEdgeVM[], byID: Map<string, GraphNodeVM>): string[] {
   const inDeg = new Map<string, number>();
   for (const e of edges) inDeg.set(e.to, (inDeg.get(e.to) ?? 0) + 1);
@@ -658,6 +306,9 @@ function graphRoots(edges: GraphEdgeVM[], byID: Map<string, GraphNodeVM>): strin
   for (const id of byID.keys()) if ((inDeg.get(id) ?? 0) === 0) roots.push(id);
   return roots.sort();
 }
+
+// 从入口出发的可达集（Go graphReachable）。
+
 
 // 从入口出发的可达集（Go graphReachable）。
 function graphReachable(edges: GraphEdgeVM[], roots: string[]): Set<string> {
@@ -683,6 +334,10 @@ function graphReachable(edges: GraphEdgeVM[], roots: string[]): Set<string> {
 
 // 图模型条件判定域合法性（Go ValidateGraphWhen）：
 // field 必须含 "."（变量路径，op 走通用词表）；v2 短名已退役。
+
+
+// 图模型条件判定域合法性（Go ValidateGraphWhen）：
+// field 必须含 "."（变量路径，op 走通用词表）；v2 短名已退役。
 export function validateGraphWhen(w: GraphWhenVM): string {
   if (!w.field) return '判定域缺 field';
   if (!w.field.includes('.'))
@@ -697,6 +352,9 @@ export function validateGraphWhen(w: GraphWhenVM): string {
       return `变量路径判定域只支持 eq/ne/in/contains（实际 ${goQuote(w.op)}）`;
   }
 }
+
+// 单节点字段校验（Go validateGraphNode：规则与文案逐字同款）。
+
 
 // 单节点字段校验（Go validateGraphNode：规则与文案逐字同款）。
 export function validateGraphNode(n: GraphNodeVM, at: string): string[] {
@@ -774,6 +432,9 @@ export function validateGraphNode(n: GraphNodeVM, at: string): string[] {
   if ((n.timeout_sec ?? 0) < 0) probs.push(`${at}: timeout_sec 不能为负`);
   return probs;
 }
+
+// 图模型全量校验（Go ValidateGraph 镜像；问题清单顺序与 Go 一致）。
+
 
 // 图模型全量校验（Go ValidateGraph 镜像；问题清单顺序与 Go 一致）。
 export function validateGraph(nodes: GraphNodeVM[], edges: GraphEdgeVM[]): string[] {
@@ -871,6 +532,10 @@ export function validateGraph(nodes: GraphNodeVM[], edges: GraphEdgeVM[]): strin
 
 // 变量引用可解析性校验（Go validateGraphVarRefs）：
 // 引用的首段若是节点 id，则该节点必须存在，且必须是引用者的上游。
+
+
+// 变量引用可解析性校验（Go validateGraphVarRefs）：
+// 引用的首段若是节点 id，则该节点必须存在，且必须是引用者的上游。
 function validateGraphVarRefs(
   nodes: GraphNodeVM[],
   edges: GraphEdgeVM[],
@@ -933,6 +598,29 @@ function validateGraphVarRefs(
 // 互斥口径：**(condition 节点, case id) 是一个「激活组」**——同组多条出边一起
 // 激活（安全）；不同组互斥（一个 condition 只命中一个 case）。
 // ⚠️ 普通节点的 out 边不参与（那表达的是条件分流，不是缺陷）；fail 端口同理。
+
+
+// 死边族校验（批次四百二十）——Go 侧 validateGraphDeadEdges 的镜像。
+//
+// 死边 = **运行期永不激活的边**：分支表达在边上（edge.port），端口没人监听
+// ⇒ 该边永不激活 ⇒ AND 汇聚判定不满足 ⇒ 下游节点被 skip ⇒ 链**静默截断**
+// （没有 error、没有 abort、终报显示「跑完了」）。
+//
+// ⭐ 校验期该拦的没拦，等于把一个当场就能说清的问题推到运行期变成「什么都没发生」。
+// 三类：fail-branch 无 fail 出边 / case 无出边 / 端口写错。
+//
+// 文案与 Go 侧**逐字一致**（两源一条法律：Go internal/agents/graph_v3.go
+// 的 validateGraphDeadEdges）——文案漂了没人知道，故判据逐字比对。
+// 「不同 case 的出边不得汇入同一节点」校验（批次四百三十一；Go 侧
+// validateGraphCaseMerge 镜像）。
+//
+// ⭐ 判据：节点**多条入边 = AND 汇聚**（等**全部**上游激活）+ **未命中的 case
+// 其出边永不激活** ⇒ 同一节点被两个不同 case 指向 ⇒ 至少一条入边永不激活 ⇒
+// 该节点永远等不齐 ⇒ 运行期被 skip ⇒ **静默截断**。
+//
+// 互斥口径：**(condition 节点, case id) 是一个「激活组」**——同组多条出边一起
+// 激活（安全）；不同组互斥（一个 condition 只命中一个 case）。
+// ⚠️ 普通节点的 out 边不参与（那表达的是条件分流，不是缺陷）；fail 端口同理。
 function validateGraphCaseMerge(
   nodes: GraphNodeVM[],
   edges: GraphEdgeVM[],
@@ -967,6 +655,7 @@ function validateGraphCaseMerge(
   });
   return probs;
 }
+
 
 function validateGraphDeadEdges(
   nodes: GraphNodeVM[],
@@ -1029,14 +718,23 @@ function validateGraphDeadEdges(
 }
 
 // case id 列表（Go graphCaseIDs：排序后逗号分隔，校验文案用）。
+
+
+// case id 列表（Go graphCaseIDs：排序后逗号分隔，校验文案用）。
 function graphCaseIDs(cases: GraphCaseVM[]): string[] {
   return cases.map((c) => c.id).sort();
 }
 
 // 图模型文档级校验入口（编辑器/画布用）。
+
+
+// 图模型文档级校验入口（编辑器/画布用）。
 export function validateGraphSpec(spec: ChainSpecVM): string[] {
   return validateGraph(spec.nodes ?? [], spec.edges ?? []);
 }
+
+// 校验问题行 → 节点 id（"nodes[2](n3): ..." → "n3"），供清单点击定位画布节点。
+
 
 // 校验问题行 → 节点 id（"nodes[2](n3): ..." → "n3"），供清单点击定位画布节点。
 export function graphIssueNodeId(issue: string): string | null {
@@ -1045,8 +743,10 @@ export function graphIssueNodeId(issue: string): string | null {
 }
 
 // 校验问题行 → 边下标（"edges[1]: ..." → 1），供清单点击定位画布边。
+
+
+// 校验问题行 → 边下标（"edges[1]: ..." → 1），供清单点击定位画布边。
 export function graphIssueEdgeIndex(issue: string): number | null {
   const m = /^edges\[(\d+)\]/.exec(issue);
   return m ? Number(m[1]) : null;
 }
-

@@ -1,6 +1,7 @@
 // 链画布节点属性面板分面：按节点类型的纯 props→JSX 展示件（agent/tool/condition/
 // approval/notify/execute）+ 面板注册表 TYPE_PANELS + 节点图标表 TYPE_ICONS。
-// 编辑器状态（useState 群）与保存/校验编排仍在 ChainDagEditor 主文件。
+// 编辑器状态（useState 群）与保存/校验编排在 ChainDagEditor 主文件（批611 起部分
+// 无 JSX 的 handler 簇/hooks 拆至 editor/graphEdit.ts、treeEdit.ts 等分件）。
 //
 // 两套面板共存：StepPropPanel = v2 树模型（存量路径，一字不改）；
 // GraphNodePropPanel = v3 图模型（新增：稳定 id / 错误策略 / 重试超时 / case 分支 /

@@ -40,13 +40,11 @@ export {
   isGraphSpec,
 } from './types';
 
+// spec.ts 已按批611 拆为 parse/dump/template/validate 四文件（本桶逐名重接，消费方零改动）。
+export { parseChainSpec } from './parse';
+export { dumpChainSpec } from './dump';
+export { templateChainSpec, templateGraphSpec, newStep, newGraphNode } from './template';
 export {
-  parseChainSpec,
-  dumpChainSpec,
-  templateChainSpec,
-  templateGraphSpec,
-  newStep,
-  newGraphNode,
   validateChainSteps,
   validateGraph,
   validateGraphNode,
@@ -56,8 +54,8 @@ export {
   issuePathOf,
   graphIssueNodeId,
   graphIssueEdgeIndex,
-} from './spec';
-export type { VarRefVM } from './spec';
+} from './validate';
+export type { VarRefVM } from './validate';
 
 export {
   // 图模型算子（v3）

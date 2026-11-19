@@ -6,7 +6,23 @@
 // 退化成「追加到末尾」。纯函数用例测不到这层（那是接线，不是算法）。
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+
+// 变量键表 Context 桩（批617）：判定域 AutoComplete 的候选面来自后端键表单源；
+// 测试给一份与 FALLBACK 同形的保守表（agent 有三键、sys 两键）即可断言候选逻辑。
+vi.mock('../../../utils/chainGraph/varKeysContext', () => ({
+  useVarKeys: () => ({
+    nodeKeys: {
+      agent: ['output', 'output.summary', 'output.confidence'],
+      tool: ['output', 'output.snippet'],
+      condition: ['output.case'],
+      approval: [],
+      notify: [],
+      execute: [],
+    },
+    sysVars: ['sys.input', 'sys.host'],
+  }),
+}));
 import { GraphNodePropPanel, domNodeOf } from './PropPanels';
 import type { GraphNodeVM } from '../../../utils/chainGraph';
 
@@ -85,5 +101,18 @@ describe('default_value 类型化面板', () => {
   it('不是 default-value 策略时不露出默认值编辑面', () => {
     renderPanel({ id: 'n4', type: 'agent', agent: 'x', instruction: 'y' });
     expect(screen.queryByText('字符串')).toBeNull();
+  });
+});
+
+// 批617：判定域从自由 Input 升级为 AutoComplete（候选=上游节点×权威键表+系统变量）。
+// 候选集算法由 whenOptions.test.ts 全量钉住；这里钉**接线形态**：控件已是 combobox
+// （可下拉）而非裸 textbox——此前是自由文本，typo 要等运行期「变量未解析」才显形。
+// （jsdom 下 rc-select 下拉展开不可靠，仓内无先例；不在此断言下拉项，避免脆测。）
+describe('判定域 AutoComplete（批617）', () => {
+  it('判定域控件是 combobox 形态且显示当前值', () => {
+    renderPanel(conditionNode);
+    const input = screen.getByDisplayValue('n1.output.confidence') as HTMLInputElement;
+    expect(input.getAttribute('role')).toBe('combobox');
+    expect(input.className).toContain('ant-select-selection-search-input');
   });
 });

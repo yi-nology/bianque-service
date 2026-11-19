@@ -69,6 +69,7 @@ import { GraphNodePropPanel, StepPropPanel, TYPE_ICONS } from './editor/PropPane
 import { deriveSpecValidation, issueLocate, parseEdgeSelection, useSelectionHeal } from './editor/validate';
 import { connectPortOptionsOf, reconnectTargetOptionsOf, useGraphConnect } from './editor/scheduleConn';
 import { useNlDraft } from './editor/nlDraft';
+import { slugHintOf } from './editor/helpers';
 import { useGraphEditing } from './editor/graphEdit';
 import { useTreeEditing } from './editor/treeEdit';
 import { VarKeysProvider } from '../../utils/chainGraph/varKeysContext';
@@ -88,6 +89,8 @@ export function ChainDagEditor({ open, creating, chain, initialSpec, onClose, on
   const { message, modal } = AntApp.useApp();
   const [mode, setMode] = useState<'canvas' | 'yaml'>('canvas');
   const [slug, setSlug] = useState('');
+  // slug 是否被用户/NL 显式定过（批617：新建态名称→slug 自动派生只覆盖未定过的 slug）。
+  const slugTouchedRef = useRef(false);
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
   // 团队作用域（批次一百一十六，链=资产）：creating 时可选挂本队（空=全局仅 admin）。
@@ -139,6 +142,9 @@ export function ChainDagEditor({ open, creating, chain, initialSpec, onClose, on
     setMultiSelected,
   });
   const conn = useGraphConnect({ nodes: spec.nodes ?? [], mutateGraph: graphEdit.mutateGraph });
+  // 连线态 ref 镜像（Esc 快捷键只注册一次，回调读现状——批617：Esc 先取消连线再清选中）。
+  const connectRef = useRef<{ active: boolean; end: () => void }>({ active: false, end: () => {} });
+  connectRef.current = { active: conn.connectMode, end: conn.endConnect };
 
   // 自然语言生成草稿（仅新建态显形）：一句话→LLM 产 YAML→服务端 ValidateSpec→
   // 画布预填人工审阅。issues 内联回显（改话术原地重试），生成覆盖前有确认防手搭内容被冲。
@@ -148,6 +154,8 @@ export function ChainDagEditor({ open, creating, chain, initialSpec, onClose, on
     slug,
     applySpec,
     onFill: (parsed) => {
+      // NL 给出的 slug 视为「已定」：后续改名称不再自动派生覆盖它（批617）。
+      slugTouchedRef.current = true;
       setSlug(parsed.slug || 'workflow/custom/');
       setName(parsed.name ?? '');
       setDescription(parsed.description ?? '');
@@ -168,6 +176,7 @@ export function ChainDagEditor({ open, creating, chain, initialSpec, onClose, on
     setSelectedEdge(null);
     setMultiSelected([]);
     setMode('canvas');
+    slugTouchedRef.current = false;
     nl.resetNl();
     if (creating) {
       if (initialSpec) {
@@ -277,9 +286,14 @@ export function ChainDagEditor({ open, creating, chain, initialSpec, onClose, on
     {
       id: 'ChainDagEditor',
       keys: ['escape'],
-      desc: '取消链节点选中',
+      desc: '取消连线/清除选中',
       when: () => hotkeyStateRef.current.open && hotkeyStateRef.current.mode === 'canvas',
       handler: () => {
+        // 批617：连线中按 Esc 先退出连线（否则用户以为取消了、实际仍处连线模式）。
+        if (connectRef.current.active) {
+          connectRef.current.end();
+          return;
+        }
         setSelected(null);
         setSelectedEdge(null);
         setMultiSelected([]);
@@ -568,10 +582,23 @@ export function ChainDagEditor({ open, creating, chain, initialSpec, onClose, on
             disabled={!creating}
             value={slug}
             placeholder="workflow/custom/disk-triage"
-            onChange={(e) => setSlug(e.target.value)}
+            onChange={(e) => { slugTouchedRef.current = true; setSlug(e.target.value); }}
             status={slugInvalid ? 'error' : undefined}
           />
-          <Input style={{ width: 180 }} addonBefore="名称" value={name} onChange={(e) => setName(e.target.value)} />
+          <Input
+            style={{ width: 180 }}
+            addonBefore="名称"
+            value={name}
+            onChange={(e) => {
+              const v = e.target.value;
+              setName(v);
+              // 新建态且 slug 未被定过：名称→slug 自动派生（只取 ascii，中文名派生空则不动）
+              if (creating && !slugTouchedRef.current) {
+                const hint = slugHintOf(v);
+                if (hint) setSlug(`workflow/custom/${hint}`);
+              }
+            }}
+          />
           {creating && (
             <Select
               style={{ width: 190 }}
@@ -690,13 +717,39 @@ export function ChainDagEditor({ open, creating, chain, initialSpec, onClose, on
                 <Button size="small" icon={<ReloadOutlined />} onClick={() => canvasRef.current?.fit()}>
                   适应画布
                 </Button>
-                <Button size="small" onClick={() => canvasRef.current?.zoom(1 / 1.2)}>
-                  −
-                </Button>
-                <Button size="small" onClick={() => canvasRef.current?.zoom(1.2)}>
-                  ＋
-                </Button>
+                <Tooltip title="缩小（滚轮同样可缩放）">
+                  <Button size="small" aria-label="缩小画布" onClick={() => canvasRef.current?.zoom(1 / 1.2)}>
+                    −
+                  </Button>
+                </Tooltip>
+                <Tooltip title="放大（滚轮同样可缩放）">
+                  <Button size="small" aria-label="放大画布" onClick={() => canvasRef.current?.zoom(1.2)}>
+                    ＋
+                  </Button>
+                </Tooltip>
               </Space>
+              {graphMode && conn.connectMode && (
+                <div
+                  style={{
+                    fontSize: 12,
+                    padding: '4px 10px',
+                    borderRadius: 6,
+                    background: 'rgba(91, 143, 246, 0.08)',
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: 8,
+                  }}
+                >
+                  <span>
+                    {conn.connectFrom
+                      ? `连线中：源 ${conn.connectFrom}（端口 ${conn.connectPort}）——点击目标节点完成，成环的连线会被拒绝`
+                      : '连线模式：先点源节点；或选中节点后在右侧面板点「从该节点连出」'}
+                  </span>
+                  <Button size="small" type="link" style={{ padding: 0 }} onClick={() => conn.endConnect()}>
+                    取消连线（Esc）
+                  </Button>
+                </div>
+              )}
               <ChainCanvas
                 ref={canvasRef}
                 spec={spec}
@@ -765,6 +818,11 @@ export function ChainDagEditor({ open, creating, chain, initialSpec, onClose, on
                       onRemoveCase={(caseId) => graphEdit.removeGraphCaseById(selectedGraphNode.id, caseId)}
                     />
                     <Space size={4} style={{ marginTop: 8 }} wrap>
+                      <Tooltip title="以该节点为源发起连线（等效：开连线模式后点它）——再点目标节点完成">
+                        <Button size="small" icon={<DeploymentUnitOutlined />} onClick={() => conn.beginConnect(selectedGraphNode.id)}>
+                          从该节点连出
+                        </Button>
+                      </Tooltip>
                       <Popconfirm title="删除该节点（连带摘掉它的出入边）？" onConfirm={() => graphEdit.removeGraphNodeById(selectedGraphNode.id)}>
                         <Button size="small" danger icon={<StopOutlined />}>
                           删除
@@ -785,7 +843,7 @@ export function ChainDagEditor({ open, creating, chain, initialSpec, onClose, on
                     <Select
                       style={{ width: '100%', marginTop: 4 }}
                       showSearch
-                      placeholder="选择新的终点节点"
+                      placeholder="改终点为…"
                       value={null}
                       options={reconnectTargetOptions.map((id) => ({ value: id, label: id }))}
                       onChange={(v) => graphEdit.reconnectEdgeTo(String(v))}

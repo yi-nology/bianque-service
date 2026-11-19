@@ -6,7 +6,7 @@
 // 两套面板共存：StepPropPanel = v2 树模型（存量路径，一字不改）；
 // GraphNodePropPanel = v3 图模型（新增：稳定 id / 错误策略 / 重试超时 / case 分支 /
 // 变量选择器——变量只能引上游节点的产出，见 spec §5.3）。
-import { App as AntApp, Button, Input, InputNumber, Popconfirm, Select, Space, Switch, Typography } from 'antd';
+import { App as AntApp, AutoComplete, Button, Input, InputNumber, Popconfirm, Select, Space, Switch, Typography } from 'antd';
 import {
   AimOutlined,
   ApartmentOutlined,
@@ -50,6 +50,7 @@ import type {
   GraphWhenVM,
 } from '../../../utils/chainGraph';
 import { useVarKeys } from '../../../utils/chainGraph/varKeysContext';
+import { whenFieldOptions } from './whenOptions';
 import { tryParse } from './helpers';
 import { GRAPH_TYPE_OPTIONS } from './constants';
 
@@ -631,6 +632,10 @@ function GraphConditionPanel({ node, upstream, onChange, onRenameCase, onRemoveC
     const cur = cases[idx]?.when ?? { field: '', op: 'eq', value: '' };
     setWhen(idx, { value: whenValueFromText(cur.op, text) });
   };
+  // 判定域候选（批617）：上游节点 × 权威键表 + 系统变量——与后端 ValidateGraphWhen
+  // 的合法面同源（head 必须是上游节点；sys 放行），typo 在输入时就收敛。
+  const varKeys = useVarKeys();
+  const fieldOptions = useMemo(() => whenFieldOptions(upstream, varKeys), [upstream, varKeys]);
   return (
     <>
       <Typography.Text type="secondary" style={{ fontSize: 12 }}>
@@ -679,11 +684,16 @@ function GraphConditionPanel({ node, upstream, onChange, onRenameCase, onRemoveC
             </Space.Compact>
             {c.id !== GRAPH_CASE_DEFAULT && (
               <>
-                <Input
+                <AutoComplete
                   style={{ marginTop: 4 }}
                   value={field}
                   placeholder="判定域（如 n1.output.confidence）"
-                  onChange={(e) => setWhen(i, { field: e.target.value })}
+                  options={fieldOptions}
+                  filterOption={(input, opt) =>
+                    String(opt?.value ?? '').toLowerCase().includes(input.toLowerCase())
+                  }
+                  onChange={(v) => setWhen(i, { field: v })}
+                  allowClear
                 />
                 <Space.Compact block style={{ marginTop: 4 }}>
                   <Select

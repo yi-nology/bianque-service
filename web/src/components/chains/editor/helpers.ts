@@ -20,3 +20,16 @@ export function tryParse(raw: string, fallback: unknown): unknown {
     return typeof fallback === 'string' || fallback === undefined ? raw : fallback;
   }
 }
+
+// slugHintOf 名称 → slug 片段（批617 新建态引导）：仅保留 ascii 小写/数字，其余字符
+// （含中文、空格、符号）压成单个 '-'，首尾 '-' 剥掉，截断 40 字符。无可保留字符返回 ''。
+// 判据：产出**必定**匹配 CUSTOM_SLUG_RE 的字符集（[a-z0-9-]），是否采用由调用方定。
+export function slugHintOf(name: string): string {
+  const s = name
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 40)
+    .replace(/-+$/g, '');
+  return s;
+}

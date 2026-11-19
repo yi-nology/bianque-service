@@ -4,9 +4,10 @@ package metrics
 //
 // 背景（批次五百八十一提的 kernel issue #178 / 批次五百八十二升级红利）：kernel
 // metrics.ForbiddenLabels 把「看起来像维度、实则无界」的键列成禁区（session_id /
-// agent_slug / payload / run_id / task_id / key / resource），但它的 Validate 只认
-// kernel 自有指标名 ⇒ 宿主指标用不上这条判据。本文件就是宿主侧那一半：**直接扫
-// 本包的指标定义源码**，判据单源 = kernel 的禁区清单。
+// agent_slug / payload / run_id / task_id / key / resource）。彼时它的 Validate
+// 只认 kernel 自有指标名 ⇒ 宿主指标用不上这条判据；上游 #178 已拆出
+// CheckLabels（只判禁区、与登记表无关），本文件**扫本包的指标定义源码取键、
+// 逐键调上游 CheckLabels**——判据执行体单源 = kernel，宿主只供扫描面。
 //
 // 为什么扫源码而不是查运行时：promauto 的 *Vec 不导出 label 名；而源码里
 // `[]string{...}` 是唯一事实源，读它意味着新增指标自动入面——不需要维护第二份
@@ -132,12 +133,10 @@ func stringSlice(expr ast.Expr) ([]string, bool) {
 
 // TestNoForbiddenMetricLabels 判据：本包任何指标的 label 键都不得落在 kernel
 // metrics.ForbiddenLabels（无界基数清单）。
+//
+// 判定面走上游 CheckLabels（issue #178 收编）：清单与判语是 kernel 的单一真源，
+// 本文件只负责「扫出本包埋点用到的键」这宿主侧的一半。
 func TestNoForbiddenMetricLabels(t *testing.T) {
-	forbidden := make(map[string]string, len(kmetrics.ForbiddenLabels))
-	for _, f := range kmetrics.ForbiddenLabels {
-		forbidden[f.Name] = f.Why
-	}
-
 	entries, err := os.ReadDir(".")
 	if err != nil {
 		t.Fatal(err)
@@ -160,9 +159,9 @@ func TestNoForbiddenMetricLabels(t *testing.T) {
 	}
 
 	for _, l := range all {
-		if why, bad := forbidden[l.key]; bad {
-			t.Errorf("%s [%s] 用 %q 当 label——%s（有界词表请按维度收敛，无界明细走事件/日志面）",
-				l.pos, l.metric, l.key, why)
+		if err := kmetrics.CheckLabels(kmetrics.Labels{l.key: ""}); err != nil {
+			t.Errorf("%s [%s] 用 %q 当 label——%v（有界词表请按维度收敛，无界明细走事件/日志面）",
+				l.pos, l.metric, l.key, err)
 		}
 	}
 }

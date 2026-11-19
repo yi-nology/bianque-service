@@ -213,8 +213,9 @@ modules:
     # 且**空串语义逐表不同**（bq_session 空=个人私有 / bq_memory_atom 空=global / 入口平面七表 空=全局行
     # 且**读面人人可见**、写面才「仅 admin」/ bq_credential 主判据是 scope 三档）⇒ **均匀策略是灾难性的**
     # （在 bq_session 上套 "team_id='' OR team_id=本团" ⇒ 全体用户的个人会话互相可见）。
-    # 形状集合闭集（渲染器拼不出更宽松的表达式）；表清单手写登记，由 tooling/tenantcheck 的门禁
-    # 反向核对（含 TeamID 字段的模型必须命中，否则 CI 红）。
+    # 形状集合闭集（渲染器拼不出更宽松的表达式）；表清单手写登记，由 tenant_gate 登记面三条
+    # （模型 ↔ docs/tenant_tables.txt）与 manifest_sync_test（清单 ↔ 注册表）反向核对
+    # （含 TeamID 字段的模型必须命中，否则门禁红）。
     owner: platform
     managed: true
   - id: admission
@@ -528,32 +529,44 @@ egress_paths:
       mode: unrestricted
       notes: git rev-parse 取源仓短哈希（纯本地读）；env 走 procx.ChildEnv
 
-# ── 租户过滤漏拼门（批次五百八十一：收编 harness 的 tenant_gate 判据）──
+# ── 租户过滤漏拼门（批次五百八十一收编读面三条；批次六百一十四收编登记面三条）──
 #
-# 判据三条（执行体在 goagent-kernel/archcheck/tenantgate.go，本仓只供形状）：
+# 判据六条（执行体在 goagent-kernel/archcheck/tenantgate.go + tenantmanifest.go，
+# 本仓只供形状）：
 #   ① 服务层「带 Viewer 形参 + 返回租户域类型」的函数必须有隔离判定证据
 #      （调用登记的共享判定面 / 查询条件含 team_id / `// tenant:iso <理由>` 声明）；
 #   ② 带 Viewer 形参却完全不用它 = 授权上下文被丢弃；
 #   ③ 登记的共享判定面在代码里不存在 = 清单漂移（登记项失效等于没有登记）。
+#   ④⑤⑥ 租户表登记面（声明 tenant_tables_manifest 后启用）：模型映射的表须在
+#      清单里（缺登记 = 隔离策略不覆盖）/ 清单里的表须有模型（登记漂移）/
+#      含租户字段的模型须有可解析 TableName()（核对不了即红）。
 #
 # 为什么收编（批次五百八十一）：这三条此前在本仓
 # internal/tooling/tenantcheck 有一份自造实现，而上游 archcheck/tenantgate.go
 # 的头注写明它正是从本仓 tenantcheck 下沉的 —— 两份执行体判同一片代码，
 # 口径漂移不会自己暴露（「一条被静默放宽的声明等于没有声明」，同 AGENTS.md 纪律）。
-# 现在判据只剩上游一份；本仓 tenantcheck 只保留上游表达不了的 3 条
-# 「租户表 × RLS 策略注册表」判据（已提上游 yi-nology/goagent-kernel#177，
-# 上游收编后本仓可再删一层）。
+# 现在判据只剩上游一份；原 tenantcheck 保留的 3 条「租户表 × RLS 策略注册表」
+# 判据也已随 yi-nology/goagent-kernel#177 收编（v0.49.3 起 tenant_gate 判据 4-6），
+# 本仓自造执行体已整体删除（批次六百一十四）——三段链：模型 AST ↔
+# docs/tenant_tables.txt（本段判）+ 清单 ↔ tenantpolicy 注册表
+# （internal/tenantpolicy/manifest_sync_test.go 判）。
 #
 # ⚠️ tenant_type_roots 必须含 internal/service：本仓有 6 处服务层自有结构体
 # 带 TeamID（webhook 源 / 凭证 / 告警路由 / 经验卡 / 工单源 / IM 通道），
 # 旧实现扫的是 model+service 两处；只写 internal/model 会让这些返回类型
 # 不再被认作租户域 ⇒ 判据面静默缩小（少判的不是「无关函数」，是真正的读面）。
+# ⚠️ 而 tenant_table_type_roots **反向收窄到 internal/model**：登记面只认
+# 「映射物理表的模型」，服务层载体（Input/Row DTO 带 TeamID 但无表语义）
+# 跟着扫会被误报 tenant-table-name-missing——两面推导根不同构是刻意的
+# （kernel v0.49.3 新增该字段正是为此）。
 tenant_gate:
   enabled: true
   severity: error
-  desc: 服务层租户读面必须有隔离判定证据（共享判定面 / team_id 过滤列 / tenant:iso 声明）
+  desc: 服务层租户读面必须有隔离判定证据（共享判定面 / team_id 过滤列 / tenant:iso 声明）；租户表登记面双向核对
   roots: [internal/service]
   tenant_type_roots: [internal/model, internal/service]
+  tenant_table_type_roots: [internal/model]
+  tenant_tables_manifest: docs/tenant_tables.txt
   # 同时写限定名与裸名：限定名按 import 别名解析（改名绕不过），裸名兜住
   # 包内直接引用的形态（与收编前 isViewerType 的宽松匹配逐字等价）。
   auth_context_types: [identity.Viewer, Viewer]

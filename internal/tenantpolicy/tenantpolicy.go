@@ -21,8 +21,9 @@
 //
 // 因此本包**逐表登记可见性形状**（Shape），由形状渲染成 PG 的 USING 表达式。
 // 形状集合是**闭集**——渲染器只认已定义形状，拼不出更宽松的表达式；表清单是
-// **手写登记**，由 internal/tooling/tenantcheck 的门禁反向核对（含 TeamID 字段的
-// 模型必须在本表命中，否则 CI 红）。
+// **手写登记**，由 architecture-check 的 tenant_gate 登记面三条（模型 ↔
+// docs/tenant_tables.txt）与 manifest_sync_test（清单 ↔ 本注册表）反向核对
+// （含 TeamID 字段的模型必须在本表命中，否则门禁红）。
 //
 // **v1 范围：只覆盖读面**（策略为 FOR SELECT）。理由不是省事，是三条实测约束：
 //
@@ -125,7 +126,7 @@ type Policy struct {
 	Shape Shape
 }
 
-// registry 逐表形状登记（**手写登记 = 需门禁反向核对**，见 internal/tooling/tenantcheck）。
+// registry 逐表形状登记（**手写登记 = 需门禁反向核对**，见 manifest_sync_test.go）。
 //
 // 语义来源逐条对应**应用层真实过滤**（不是模型注释——注释在「空串」上写的是
 // 写面语义，与读面不一致）：

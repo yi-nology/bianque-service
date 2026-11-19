@@ -17,7 +17,7 @@
 #
 # 注意：race 与 e2e 两面**不在** ci-verify 内——CI 单独跑（make race / make e2e，
 # e2e 另需 BQ_E2E_PORT 等环境），故本清单只登记 ci-verify 聚合的那四道面。
-ci-static	fmt-check,vet,architecture-check,api-body-types-check,ledger-sections-check,makefile-refs-check,doctor-env-check,deploy-gate-check,deploy-preflight-check,tenant-check,rbac-check,guard-check,probe-check,alert-metrics-check,scheduler-pkg-check,config-ref-check,config-check,pack-lint,event-check,write-owner-check,prompt-surface-check,legacy-projection-check,session-url-single-source-check,ci-gate-parity-check,shell-var-boundary-check,ci-modes-check
+ci-static	fmt-check,vet,architecture-check,api-body-types-check,ledger-sections-check,makefile-refs-check,doctor-env-check,deploy-gate-check,deploy-preflight-check,rbac-check,guard-check,probe-check,alert-metrics-check,scheduler-pkg-check,config-ref-check,config-check,pack-lint,event-check,write-owner-check,prompt-surface-check,legacy-projection-check,session-url-single-source-check,ci-gate-parity-check,shell-var-boundary-check,ci-modes-check
 ci-web	web-test,web-lint
 ci-go-test	cover-gate,pkgcov-check
 ci-deps	vuln

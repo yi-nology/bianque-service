@@ -118,7 +118,7 @@ web-lint: ## 前端静态检查（eslint；package.json 早有 lint 脚本，但
 ci-static: fmt-check vet architecture-check api-body-types-check \
 	ledger-sections-check makefile-refs-check doctor-env-check deploy-gate-check \
 	deploy-preflight-check \
-	tenant-check rbac-check guard-check probe-check alert-metrics-check \
+	rbac-check guard-check probe-check alert-metrics-check \
 	scheduler-pkg-check config-ref-check config-check pack-lint event-check write-owner-check \
 	prompt-surface-check legacy-projection-check session-url-single-source-check ci-gate-parity-check shell-var-boundary-check ci-modes-check ## 静态与结构类门禁（只需 Go 工具链；秒级）
 
@@ -216,8 +216,8 @@ pkgcov-baseline: cover-gate ## 更新逐包覆盖率基线（覆盖率**提升**
 guard-check: ## 纪律门禁（锁纪律 / 迁移兼容 / runbook 命令可执行性；批次三百七十二）
 	$(EXPORT) go run ./cmd/tool guard-check
 
-tenant-check: ## 租户表登记面门禁（含 TeamID 的模型须在 tenantpolicy 双向登记且有 TableName；读面证据三条由 architecture-check 的 tenant_gate 承接）
-	$(EXPORT) go run ./cmd/tool tenant-check
+tenant-manifest: ## 租户表登记面清单重生成（tenantpolicy 注册表 → docs/tenant_tables.txt；判定不在这里——一致性由 manifest_sync_test 判、登记面三条由 architecture-check 的 tenant_gate 判）
+	$(EXPORT) go run ./cmd/tool tenant-manifest -o docs/tenant_tables.txt
 
 rbac-check: ## 权限矩阵反漂移门禁（能力词须有生产消费点；矩阵单调/词表闭合；handler 层禁裸角色比较；批次四百三十八）
 	$(EXPORT) go run ./cmd/tool rbac-check

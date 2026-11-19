@@ -137,3 +137,61 @@ describe('AutomationEditView（批610）', () => {
     expect(onExit2).not.toHaveBeenCalled(); // 弹确认拦截，未确认不退出
   });
 });
+
+// ── 批616：句式调度条/cron 显形校验/草稿预填/保存并立即运行/分钟档保存死路修复 ──
+import * as autoApi from '../../api/automations';
+import { useAutomationDraftStore } from '../../store/automationDraftStore';
+import { useAutomationEditDirty } from '../../store/automationEditDirtyStore';
+
+describe('AutomationEditView（批616）', () => {
+  beforeEach(() => {
+    useAutomationDraftStore.setState({ draft: null });
+    useAutomationEditDirty.setState({ dirty: false });
+  });
+
+  it('建议卡草稿预填：draft store 消费后清空，标题/任务内容/cron 预填且 dirty 置位', () => {
+    useAutomationDraftStore.getState().show({
+      title: '巡检建议草稿', entry: 'patrol', input: '执行巡检', host: 'node-1', cron_hint: '0 8 * * *',
+    });
+    render(<AntApp><AutomationEditView editingId={null} onExit={() => undefined} /></AntApp>);
+    expect(screen.getByDisplayValue('巡检建议草稿')).toBeTruthy();
+    expect(screen.getByDisplayValue('0 8 * * *')).toBeTruthy();
+    // 读后即清（防残留污染后续手动新建）
+    expect(useAutomationDraftStore.getState().draft).toBeNull();
+    // 预填即未保存修改：dirty 置位（返回/切 Tab 走放弃确认）
+    expect(useAutomationEditDirty.getState().dirty).toBe(true);
+  });
+
+  it('cron 非法表达式显形：预览接口失败=红字提示，不再静默', async () => {
+    storeState.automations = [
+      auto({ id: 'a1', title: 'cron 规则', schedule_rule: undefined, cron_expr: 'garbage expr' }),
+    ];
+    vi.mocked(autoApi.previewCron).mockRejectedValueOnce(new Error('bad expr'));
+    render(<AntApp><AutomationEditView editingId="a1" onExit={() => undefined} /></AntApp>);
+    expect(await screen.findByText(/表达式无法解析/)).toBeTruthy();
+  });
+
+  it('builder 分钟档：hour/minute 清零 + anchor_at 注入（旧版保存必 400 的死路修复）', async () => {
+    vi.mocked(autoApi.createAutomation).mockResolvedValue({} as never);
+    render(<AntApp><AutomationEditView editingId={null} onExit={() => undefined} /></AntApp>);
+    fireEvent.change(screen.getByPlaceholderText('如：每天早上9点巡检核心机'), { target: { value: '分钟巡检' } });
+    fireEvent.change(screen.getByPlaceholderText('如：执行全量巡检并输出负载、磁盘与安全日志结论'), { target: { value: 'x' } });
+    fireEvent.click(screen.getByText('分钟'));
+    fireEvent.click(document.querySelector('button[type=submit]') as HTMLElement);
+    await waitFor(() => expect(autoApi.createAutomation).toHaveBeenCalled());
+    const req = vi.mocked(autoApi.createAutomation).mock.calls[0][0] as { schedule_rule?: { unit: string; hour: number; minute: number; anchor_at: number } };
+    expect(req.schedule_rule?.unit).toBe('minute');
+    expect(req.schedule_rule?.hour).toBe(0);
+    expect(req.schedule_rule?.minute).toBe(0);
+    expect((req.schedule_rule?.anchor_at ?? 0) > 0).toBe(true);
+  });
+
+  it('编辑态「保存并立即运行」显形；新建态不显形', () => {
+    storeState.automations = [auto({})];
+    const { unmount } = render(<AntApp><AutomationEditView editingId="a1" onExit={() => undefined} /></AntApp>);
+    expect(screen.getByText('保存并立即运行')).toBeTruthy();
+    unmount();
+    render(<AntApp><AutomationEditView editingId={null} onExit={() => undefined} /></AntApp>);
+    expect(screen.queryByText('保存并立即运行')).toBeNull();
+  });
+});

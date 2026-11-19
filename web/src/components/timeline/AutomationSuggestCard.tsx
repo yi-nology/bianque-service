@@ -1,10 +1,12 @@
-// 定时化建议卡（FR-11）：巡检成功后引擎在时间线里问「要不要变成定时任务」。
-// 创建 → 打开预填抽屉（全局 automationDraftStore 驱动）；忽略 → 本地记忆不再显示。
+// 定时化建议卡（FR-11，批616 改形）：巡检成功后引擎在时间线里问「要不要变成定时任务」。
+// 创建 → show(draft) + 深链进定时任务新建页（AutomationEditView 消费预填）——
+// AutomationFormDrawer 已退役，草稿只有编辑页一个消费面；忽略 → 本地记忆不再显示。
 import { Button, Card, Space, Tag, Typography } from 'antd';
 import { ClockCircleOutlined } from '@ant-design/icons';
 import { useState } from 'react';
 import type { AutomationSuggestDraft } from '../../types/domain';
 import { useAutomationDraftStore } from '../../store/automationDraftStore';
+import { switchWorkflowTab } from '../workflows/workflowTab';
 import { lsGetJSON, lsSetJSON } from '../../utils/localStorage';
 import { entryPlain } from '../../utils/vocab';
 
@@ -59,6 +61,8 @@ export function AutomationSuggestCard({
             onClick={() => {
               setHidden(true);
               show(draft);
+              // 深链进定时任务新建页（批616）：草稿由 AutomationEditView 消费预填
+              switchWorkflowTab('schedules');
             }}
           >
             创建定时任务

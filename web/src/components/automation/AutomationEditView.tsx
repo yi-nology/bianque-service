@@ -1,15 +1,18 @@
-// 定时任务编辑页（批610，AutomationFormDrawer 的页内视图升级版，对标 ZCode AutomationEditView
-// 的 Settings/History 双 tab——保持 antd 风格）：新建/编辑不再是 Drawer，列表页内切换（带返回），
-// 深链 #/workflows?tab=schedules&edit=<id> 可直达。调度行升级为 schedule builder
-// （schedule_rule 权威，五段 cron 表达不了的「每 61 分钟/每 29 个月」由此承载），cron 表达式
-// 降级为高级切换项。dirty 未保存确认只比较「用户触碰过的字段」（touched 集合，onChange 记录）。
+// 定时任务编辑页（批610 建，批616 重排）：新建/编辑不再是 Drawer，列表页内切换（带返回），
+// 深链 #/workflows?tab=schedules&edit=<id> 可直达。批616 对标 ZCode AutomationEditView：
+// ① 调度行改「句式条」——「每 [N] [天] 的 [09:00] …」按句子语序排布在同一个容器里，
+//    行尾实时人话摘要 + 下次触发预览（nextRunAfter 纯函数），错误内联显形不再 toast-only；
+// ② cron 态显形校验：非法表达式不再静默（预览接口失败=红边+错误文案）；
+// ③ 「保存并立即运行」复合动作（编辑态）；
+// ④ 建议卡/链触发器草稿经 automationDraftStore 预填（AutomationFormDrawer 退役后唯一预填面，
+//    读后即清防残留）；⑤ dirty 同步进 automationEditDirtyStore——Tab 切换守卫消费（WorkflowsView）。
 //
-// 保存语义（与后端批608 对齐）：
+// 保存语义（与后端批608 对齐，批616 修复 builder 分钟/小时档保存死路）：
 // - builder 形态 → 携带 schedule_rule（anchor_at=提交时刻，后端亦会重锚），cron_expr 清空；
+//   分钟/小时单位按锚点步进：hour/minute 必须清零（旧版漏清 → validate 必拒 → 保存必失败）；
 // - cron 形态 → 只发 cron_expr、不带 schedule_rule（后端按「ScheduleRule==nil && CronExpr!=""
 //   」判改回 cron-only）；
 // - 一次性 → trigger_type=run_at + run_at（RFC3339）。
-// 时间线建议卡入口仍走 AutomationFormDrawer（draft 预填），本页只管列表页内的新建/编辑。
 import {
   App as AntApp, Alert, Button, Collapse, DatePicker, Form, Input, InputNumber, Segmented, Select,
   Space, Spin, Table, Tabs, Tag, TimePicker, Typography,
@@ -23,17 +26,20 @@ import { errMsg } from '../../api/client';
 import { useAuthStore } from '../../store/authStore';
 import { useWorkflowsStore } from '../../store/workflowsStore';
 import { useAssetNav } from '../../store/assetNavStore';
+import { useAutomationDraftStore } from '../../store/automationDraftStore';
+import { useAutomationEditDirty } from '../../store/automationEditDirtyStore';
 import { useExpertOptions } from '../../hooks/useExpertNames';
 import { toTeamOptions, useTeamInfos } from '../../hooks/useTeamInfos';
 import type { AutomationRunView, AutomationView, UpdateAutomationReq } from '../../types/api';
 import {
   fromWireScheduleRule,
   humanSummaryScheduleRule,
+  nextRunAfter,
   toWireScheduleRule,
   validateScheduleRule,
   type ScheduleRuleTS,
 } from '../../utils/scheduleRule';
-import { fmtDateTime, toLocalRFC3339 } from '../../utils/datetime';
+import { fmtDateTime, fmtRelativeFuture, toLocalRFC3339 } from '../../utils/datetime';
 import { AUTOMATION_OUTCOME_TAG, RUN_STATUS_TAG } from '../../utils/vocab';
 import { switchWorkflowEdit } from '../workflows/workflowTab';
 
@@ -42,14 +48,18 @@ const { TextArea } = Input;
 // 调度行三态：规则生成器（schedule_rule 权威）/ cron 表达式（高级）/ 一次性（run_at）。
 type ScheduleMode = 'builder' | 'cron' | 'once';
 
+// 句式条单位名词（与 glue word 组句：每 [N] [名词] 的 [时刻]…）。
+const UNIT_NOUN: Record<string, string> = {
+  minute: '分钟', hourly: '小时', daily: '天', weekly: '周', monthly: '个月', yearly: '年',
+};
+
 const UNIT_OPTIONS = [
   { label: '分钟', value: 'minute' },
   { label: '小时', value: 'hourly' },
-  { label: '日', value: 'daily' },
+  { label: '天', value: 'daily' },
   { label: '周', value: 'weekly' },
-  { label: '月', value: 'monthly' },
+  { label: '个月', value: 'monthly' },
   { label: '年', value: 'yearly' },
-  { label: '一次性', value: 'once' },
 ];
 
 const WEEKDAY_OPTIONS = [
@@ -154,7 +164,11 @@ export function AutomationEditView({
   const [months, setMonths] = useState<number[]>([]);
   const [cronExpr, setCronExpr] = useState('');
   const [cronPreview, setCronPreview] = useState<string[]>([]);
+  // cron 态显形校验（批616）：预览接口失败=表达式非法，红边+文案，不再静默。
+  const [cronErr, setCronErr] = useState(false);
   const [runAt, setRunAt] = useState<Dayjs | null>(null);
+  // 提交期调度错误（cron/once 态无实时校验面，submit 时落这里内联显形）。
+  const [schedError, setSchedError] = useState('');
 
   // ── dirty（只比较触碰过的字段）：touched 集合 onChange 记录；shape() 平铺当前值 ──
   const touchedRef = useRef<Set<string>>(new Set());
@@ -163,6 +177,11 @@ export function AutomationEditView({
   const touch = (key: string) => {
     touchedRef.current.add(key);
     setDirtyTick((t) => t + 1);
+  };
+  // 调度行触碰 + 清提交期错误（schedule 面统一出口，别在 N 个 handler 里散落 setState）。
+  const touchSched = () => {
+    touch('schedule');
+    setSchedError('');
   };
   const scheduleShape = (): Record<string, unknown> =>
     schedMode === 'builder'
@@ -193,10 +212,17 @@ export function AutomationEditView({
     const init = initialRef.current;
     for (const k of touchedRef.current) {
       if (!eq(cur[k], init[k])) return true;
-    }
+      }
     return false;
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [dirtyTick, schedMode, unit, interval, hm, weekdays, monthDays, months, cronExpr, runAt, editingId]);
+
+  // dirty → 全局 store（Tab 切换守卫消费；卸载即清）。
+  const setEditDirty = useAutomationEditDirty((s) => s.setDirty);
+  useEffect(() => {
+    setEditDirty(isDirty);
+    return () => setEditDirty(false);
+  }, [isDirty, setEditDirty]);
 
   // ── 回填（editing 变化/loaded 到位时一次）：schedule_rule 权威 → builder；否则 cron/once。
   // initial 不读刚 setState 的活状态（同 effect 内未 flush）——直接从源数据算 shape 快照。──
@@ -253,6 +279,34 @@ export function AutomationEditView({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  // 建议卡/链触发器草稿预填（批616：AutomationFormDrawer 退役后唯一预填面）：
+  // 新建态 mount 消费 draft store——读后即清，防残留污染后续手动新建。
+  // 预填即「未保存修改」（touch 全字段）：返回/切 Tab 走放弃确认，与人工填写同语义。
+  const draft = useAutomationDraftStore((s) => s.draft);
+  const clearDraft = useAutomationDraftStore((s) => s.clear);
+  const draftConsumedRef = useRef(false);
+  useEffect(() => {
+    if (editingId || !draft || draftConsumedRef.current) return;
+    draftConsumedRef.current = true;
+    const d = draft;
+    clearDraft();
+    form.setFieldsValue({
+      title: d.title,
+      entry: d.entry || 'patrol',
+      input: d.input || '',
+      host: d.host || '',
+      ...(d.expert_slug ? { expert_slug: d.expert_slug } : {}),
+    });
+    ['title', 'entry', 'input', 'host'].forEach(touch);
+    // 调度预填走 cron 态（draft 只有 cron_hint；builder 化是 NL 抽取接口的职责面）
+    setSchedMode('cron');
+    setCronExpr(d.cron_hint || '0 9 * * *');
+    fetchPreview(d.cron_hint || '0 9 * * *');
+    touchSched();
+    message.success('已按建议预填——确认修改后再保存');
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [draft, editingId]);
+
   useEffect(() => {
     void listCredentials()
       .then((r) =>
@@ -265,13 +319,15 @@ export function AutomationEditView({
       .catch(() => setClusters([]));
   }, []);
 
+  // cron 未来触发预览；失败=表达式非法 → 显形（批616：不再静默吃掉）。
   const fetchPreview = (expr: string) => {
     setCronPreview([]);
+    setCronErr(false);
     if (!expr.trim()) return;
     void autoApi
       .previewCron(expr.trim())
       .then((r) => setCronPreview(r.times ?? []))
-      .catch(() => {}); // 非法表达式：预览静默，提交时后端给出明确 400
+      .catch(() => setCronErr(true));
   };
 
   // ── NL 一句话创建（治理零弱化：草稿不落库，人工确认后才提交；回填 builder/cron/once）──
@@ -300,13 +356,13 @@ export function AutomationEditView({
         if (r.trigger_type === 'run_at' && r.run_at) {
           setSchedMode('once');
           setRunAt(dayjs(r.run_at));
-          touch('schedule');
+          touchSched();
         } else {
-          // NL 抽取产出 cron_expr（无 schedule_rule）——进 cron 高级态直填，可再切 builder 微调。
+          // NL 抽取产出 cron_expr（无 schedule_rule）——进 cron 态直填，可再切 builder 微调。
           setSchedMode('cron');
           setCronExpr(r.cron_expr || '0 9 * * *');
           fetchPreview(r.cron_expr || '0 9 * * *');
-          touch('schedule');
+          touchSched();
         }
         message.success('草稿已回填表单——确认修改后再提交');
       })
@@ -331,25 +387,48 @@ export function AutomationEditView({
       if (!cronExpr.trim()) return { kind: 'error', message: '填写 cron 表达式' };
       return { kind: 'cron' };
     }
+    // 分钟/小时单位按锚点步进：hour/minute 必须清零（批616 修复：旧版漏清 → validate 必拒
+    // → builder 分钟/小时档保存必失败）；interval>1 与分钟/小时的锚点在提交时注入 now。
     const rule: ScheduleRuleTS = {
       unit,
       interval,
-      hour: hm.hour(),
-      minute: hm.minute(),
+      hour: unit === 'minute' || unit === 'hourly' ? 0 : hm.hour(),
+      minute: unit === 'minute' || unit === 'hourly' ? 0 : hm.minute(),
       weekdays,
       month_days: monthDays,
       months,
     };
-    const err = validateScheduleRule(rule);
+    const probe = { ...rule, anchor_at: Math.floor(Date.now() / 1000) };
+    const err = validateScheduleRule(probe);
     return err ? { kind: 'error', message: err } : { kind: 'builder', rule };
   };
 
-  const submit = (v: FormValues) => {
+  // 句式条实时预览（builder 态）：人话摘要 + 下次触发（锚点=now，与提交语义一致）。
+  const builderPreview = useMemo(() => {
+    if (schedMode !== 'builder') return null;
+    const rule: ScheduleRuleTS = {
+      unit,
+      interval,
+      hour: unit === 'minute' || unit === 'hourly' ? 0 : hm.hour(),
+      minute: unit === 'minute' || unit === 'hourly' ? 0 : hm.minute(),
+      weekdays, month_days: monthDays, months,
+      anchor_at: Math.floor(Date.now() / 1000),
+    };
+    const err = validateScheduleRule(rule);
+    const summary = humanSummaryScheduleRule(rule);
+    const next = err ? null : nextRunAfter(rule, new Date());
+    return { err, summary, next };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [schedMode, unit, interval, hm, weekdays, monthDays, months]);
+
+  const submit = (v: FormValues, runAfter = false) => {
     const built = buildRule();
     if (built.kind === 'error') {
-      message.error(built.message);
+      // 字段级显形（批616）：调度错误不再 toast-only——落调度行下方内联红字。
+      setSchedError(built.message);
       return;
     }
+    setSchedError('');
     const triggerType = built.kind === 'once' ? 'run_at' : 'cron';
     const nowAnchor = Math.floor(Date.now() / 1000);
     setSubmitting(true);
@@ -411,8 +490,21 @@ export function AutomationEditView({
     void autoApi
       .updateAutomation(editing.id, patch)
       .then(() => {
-        message.success('已更新');
-        done();
+        if (!runAfter) {
+          message.success('已更新');
+          done();
+          return;
+        }
+        // 保存并立即运行：更新成功 → 触发一拍 → 跳会话看编排（保存已落定，触发失败不回滚）。
+        void autoApi
+          .triggerAutomation(editing.id)
+          .then((res) => {
+            message.success('已保存并触发一拍');
+            void refreshAll();
+            openSession(res.session_id);
+          })
+          .catch((e) => message.error(errMsg(e, '已保存，但触发一拍失败')))
+          .finally(() => done());
       })
       .catch((e) => {
         setSubmitting(false);
@@ -420,7 +512,7 @@ export function AutomationEditView({
       });
   };
 
-  // ── dirty 守卫：返回 / 切 tab ──
+  // ── dirty 守卫：返回 / 切 tab（Tab 守卫经 automationEditDirtyStore，本页只管「返回」出口）──
   const confirmDiscard = (after: () => void) => {
     if (!isDirty) {
       after();
@@ -476,7 +568,7 @@ export function AutomationEditView({
                 <Form<FormValues>
                   form={form}
                   layout="vertical"
-                  onFinish={submit}
+                  onFinish={(v) => submit(v, false)}
                   initialValues={{
                     entry: 'patrol', target_kind: 'host', overlap: 'skip', policy_mode: 'confirm',
                   }}
@@ -529,14 +621,15 @@ export function AutomationEditView({
                     <TextArea rows={4} maxLength={8000} showCount placeholder="如：执行全量巡检并输出负载、磁盘与安全日志结论" />
                   </Form.Item>
 
-                  {/* ── 调度行（批610 核心新增：schedule builder；cron 降级为高级切换）── */}
+                  {/* ── 调度行（批616 句式条）：频率 Segmented + 句式容器内按语序排布控件，
+                      行尾实时摘要与下次触发预览；错误内联显形（不再 toast-only）。── */}
                   <Form.Item label="调度" required>
                     <Space direction="vertical" size={10} style={{ width: '100%' }}>
                       <Segmented
                         value={schedMode === 'builder' ? unit : schedMode}
                         onChange={(v) => {
                           const val = String(v);
-                          touch('schedule');
+                          touchSched();
                           if (val === 'cron') {
                             setSchedMode('cron');
                             fetchPreview(cronExpr);
@@ -548,105 +641,137 @@ export function AutomationEditView({
                           }
                         }}
                         options={[
-                          ...UNIT_OPTIONS.filter((u) => u.value !== 'once'),
+                          ...UNIT_OPTIONS.map((u) => ({ label: u.label, value: u.value })),
                           { label: 'cron 表达式', value: 'cron' },
                           { label: '一次性', value: 'once' },
                         ]}
                       />
                       {schedMode === 'builder' && (
                         <>
-                          <Space size={12} wrap align="center">
-                            {unit === 'minute' || unit === 'hourly' ? (
-                              <Space size={4}>
-                                <span>每</span>
-                                <InputNumber
-                                  min={1}
-                                  max={200}
-                                  value={interval}
-                                  onChange={(v) => { setInterval(v ?? 1); touch('schedule'); }}
-                                  style={{ width: 90 }}
-                                />
-                                <span>{unit === 'minute' ? '分钟（从保存时刻起算）' : '小时（从保存时刻起算）'}</span>
-                              </Space>
-                            ) : (
+                          {/* 句式条：按句子语序排布，控件 borderless/small 融进句子里 */}
+                          <div
+                            style={{
+                              border: '1px solid var(--fn-border-secondary, #d9d9d9)',
+                              borderRadius: 8,
+                              padding: '10px 12px',
+                              display: 'flex',
+                              flexWrap: 'wrap',
+                              gap: 8,
+                              alignItems: 'center',
+                              background: 'var(--fn-bg-primary, #fff)',
+                            }}
+                          >
+                            <span style={{ fontSize: 13 }}>每</span>
+                            <InputNumber
+                              size="small"
+                              min={1}
+                              max={unit === 'monthly' ? 1200 : 200}
+                              value={interval}
+                              onChange={(v) => { setInterval(v ?? 1); touchSched(); }}
+                              style={{ width: 72 }}
+                            />
+                            <span style={{ fontSize: 13 }}>{UNIT_NOUN[unit] ?? unit}</span>
+                            {unit !== 'minute' && unit !== 'hourly' && (
                               <>
-                                {unit !== 'daily' && (
-                                  <Space size={4}>
-                                    <span>每</span>
-                                    <InputNumber
-                                      min={1}
-                                      max={unit === 'monthly' ? 1200 : 200}
-                                      value={interval}
-                                      onChange={(v) => { setInterval(v ?? 1); touch('schedule'); }}
-                                      style={{ width: 90 }}
-                                    />
-                                    <span>{{ daily: '天', weekly: '周', monthly: '个月', yearly: '年' }[unit]}</span>
-                                  </Space>
-                                )}
+                                <span style={{ fontSize: 13 }}>的</span>
                                 <TimePicker
+                                  size="small"
                                   value={hm}
                                   format="HH:mm"
-                                  onChange={(v) => { setHm(v ?? dayjs().hour(9).minute(0)); touch('schedule'); }}
+                                  onChange={(v) => { setHm(v ?? dayjs().hour(9).minute(0)); touchSched(); }}
                                   allowClear={false}
                                 />
                               </>
                             )}
-                          </Space>
-                          {unit === 'weekly' && (
-                            <Select
-                              mode="multiple"
-                              placeholder="选择星期（可多选）"
-                              value={weekdays}
-                              onChange={(v) => { setWeekdays(v); touch('schedule'); }}
-                              options={WEEKDAY_OPTIONS}
-                              style={{ minWidth: 320 }}
-                            />
-                          )}
-                          {unit === 'monthly' && (
-                            <Select
-                              mode="multiple"
-                              placeholder="选择月内日期（可多选）"
-                              value={monthDays}
-                              onChange={(v) => { setMonthDays(v); touch('schedule'); }}
-                              options={MONTH_DAY_OPTIONS}
-                              style={{ minWidth: 320 }}
-                            />
-                          )}
-                          {unit === 'yearly' && (
-                            <Space size={8} wrap>
+                            {unit === 'weekly' && (
                               <Select
                                 mode="multiple"
-                                placeholder="选择月份（可多选）"
-                                value={months}
-                                onChange={(v) => { setMonths(v); touch('schedule'); }}
-                                options={MONTH_OPTIONS}
-                                style={{ minWidth: 240 }}
+                                size="small"
+                                placeholder="周几"
+                                value={weekdays}
+                                onChange={(v) => { setWeekdays(v); touchSched(); }}
+                                options={WEEKDAY_OPTIONS}
+                                style={{ minWidth: 200 }}
                               />
-                              <Select
-                                mode="multiple"
-                                placeholder="选择月内日期（可多选）"
-                                value={monthDays}
-                                onChange={(v) => { setMonthDays(v); touch('schedule'); }}
-                                options={MONTH_DAY_OPTIONS}
-                                style={{ minWidth: 240 }}
-                              />
-                            </Space>
-                          )}
+                            )}
+                            {unit === 'monthly' && (
+                              <>
+                                <span style={{ fontSize: 13 }}>的</span>
+                                <Select
+                                  mode="multiple"
+                                  size="small"
+                                  placeholder="几号"
+                                  value={monthDays}
+                                  onChange={(v) => { setMonthDays(v); touchSched(); }}
+                                  options={MONTH_DAY_OPTIONS}
+                                  style={{ minWidth: 200 }}
+                                />
+                                <span style={{ fontSize: 13 }}>日</span>
+                              </>
+                            )}
+                            {unit === 'yearly' && (
+                              <>
+                                <span style={{ fontSize: 13 }}>的</span>
+                                <Select
+                                  mode="multiple"
+                                  size="small"
+                                  placeholder="几月"
+                                  value={months}
+                                  onChange={(v) => { setMonths(v); touchSched(); }}
+                                  options={MONTH_OPTIONS}
+                                  style={{ minWidth: 160 }}
+                                />
+                                <span style={{ fontSize: 13 }}>月</span>
+                                <Select
+                                  mode="multiple"
+                                  size="small"
+                                  placeholder="几号"
+                                  value={monthDays}
+                                  onChange={(v) => { setMonthDays(v); touchSched(); }}
+                                  options={MONTH_DAY_OPTIONS}
+                                  style={{ minWidth: 160 }}
+                                />
+                                <span style={{ fontSize: 13 }}>日</span>
+                              </>
+                            )}
+                            {(unit === 'minute' || unit === 'hourly') && (
+                              <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                                （从保存时刻起算）
+                              </Typography.Text>
+                            )}
+                          </div>
                           <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-                            {humanSummaryScheduleRule({
-                              unit, interval, hour: hm.hour(), minute: hm.minute(), weekdays, month_days: monthDays, months,
-                            }) || '选择频率生成调度规则'}
+                            <span>{builderPreview?.summary || '选择频率生成调度规则'}</span>
+                            {builderPreview?.next && (
+                              <>
+                                {' · 下次触发：'}
+                                <b style={{ fontWeight: 500 }}>
+                                  {fmtRelativeFuture(builderPreview.next.toISOString()) || fmtDateTime(builderPreview.next.toISOString())}
+                                </b>
+                              </>
+                            )}
                           </Typography.Text>
+                          {builderPreview?.err && (
+                            <Typography.Text type="danger" style={{ fontSize: 12 }}>
+                              {builderPreview.err}
+                            </Typography.Text>
+                          )}
                         </>
                       )}
                       {schedMode === 'cron' && (
                         <>
                           <Input
+                            status={cronErr || !!schedError ? 'error' : undefined}
                             placeholder="0 9 * * *（分 时 日 月 周 · 本地时区；支持 @daily/@every 30m 简语）"
                             value={cronExpr}
-                            onChange={(e) => { setCronExpr(e.target.value); touch('schedule'); }}
+                            onChange={(e) => { setCronExpr(e.target.value); touchSched(); }}
                             onBlur={(e) => fetchPreview(e.target.value)}
                           />
+                          {cronErr && (
+                            <Typography.Text type="danger" style={{ fontSize: 12 }}>
+                              表达式无法解析：请检查五个字段（分 时 日 月 周）与 @简语 的拼写
+                            </Typography.Text>
+                          )}
                           {cronPreview.length > 0 && (
                             <Typography.Text type="secondary" style={{ fontSize: 12 }}>
                               未来触发：
@@ -661,9 +786,15 @@ export function AutomationEditView({
                           style={{ width: 240 }}
                           format="YYYY-MM-DD HH:mm"
                           value={runAt}
-                          onChange={(v) => { setRunAt(v); touch('schedule'); }}
+                          onChange={(v) => { setRunAt(v); touchSched(); }}
                           placeholder="选择触发时刻"
                         />
+                      )}
+                      {/* 调度错误内联显形（批616）：不再 toast-only——错误贴着它所属的控件 */}
+                      {!!schedError && (
+                        <Typography.Text type="danger" style={{ fontSize: 12 }}>
+                          {schedError}
+                        </Typography.Text>
                       )}
                     </Space>
                   </Form.Item>
@@ -791,6 +922,19 @@ export function AutomationEditView({
                     <Button type="primary" htmlType="submit" loading={submitting}>
                       {editing ? '保存' : '创建'}
                     </Button>
+                    {editing && (
+                      <Button
+                        htmlType="button"
+                        disabled={submitting}
+                        onClick={() => {
+                          form.validateFields()
+                            .then((v) => submit(v, true))
+                            .catch(() => undefined); // 字段错误由 Form.Item 就地显形
+                        }}
+                      >
+                        保存并立即运行
+                      </Button>
+                    )}
                     <Button onClick={back}>取消</Button>
                   </Space>
                 </Form>

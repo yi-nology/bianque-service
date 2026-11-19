@@ -19,6 +19,22 @@ export function toLocalRFC3339(d: Date): string {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}${sign}${pad(Math.floor(abs / 60))}:${pad(abs % 60)}`;
 }
 
+// 未来相对时间（定时任务卡「下次运行」行内用）：N 分钟后/N 小时后/N 天后，≤30 天内用
+// 相对，之外回退空串（调用方 fmtDateTime 兜底绝对时间）；已过期/脏时间同样返回空串
+// ——不显形误导（ZCode 口径：过期一律不展示）。now 参数供测试注入。
+export function fmtRelativeFuture(v?: string | null, now = Date.now(), fallback = ''): string {
+  if (!v) return fallback;
+  const d = new Date(v);
+  if (Number.isNaN(d.getTime())) return fallback;
+  const diff = d.getTime() - now;
+  if (diff <= 0) return fallback;
+  if (diff < 60_000) return '1 分钟内';
+  if (diff < 3_600_000) return `${Math.floor(diff / 60_000)} 分钟后`;
+  if (diff < 86_400_000) return `${Math.floor(diff / 3_600_000)} 小时后`;
+  if (diff <= 30 * 86_400_000) return `${Math.floor(diff / 86_400_000)} 天后`;
+  return fallback;
+}
+
 // 相对时间（紧凑行内用：总览最近会话行等）：刚刚/N 分前/N 小时前/N 天前，越过 7 天
 // 回退 MM-DD。未来时间（时钟漂移）按刚刚处理；now 参数供测试注入。
 export function fmtRelative(v?: string | null, now = Date.now(), fallback = ''): string {

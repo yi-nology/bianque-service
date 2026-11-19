@@ -1,14 +1,17 @@
 // 工作流触发器抽屉（批次一百七十二）：单个工作流的定时触发器与告警触发路由两段管理。
 // 数据是对既有 automation(entry=chain)+告警路由两张清单的视图收拢（零后端变更）；
-// 新建/编辑定时触发器复用 AutomationFormDrawer（本地挂载，onSaved 回刷徽标）。
+// 定时触发的添加/编辑不再走本地 AutomationFormDrawer（已退役）——深链进定时任务编辑页
+// （AutomationEditView，schedule builder 是唯一表单面）；添加经 automationDraftStore 预填
+// （entry=chain + 链 slug）。顺带修掉旧 Drawer 的实弹病：编辑 schedule_rule 规则会以
+// trigger_type=cron + 空 cron_expr 提交，把权威调度改坏。
 // 事件路由的 CRUD 管理面在设置→事件源（DB 化，批次一百一十二）——此处只读+跳转。
-import { App as AntApp, Badge, Button, Drawer, Empty, Space, Tag, Tooltip, Typography } from 'antd';
+import { Badge, Button, Drawer, Empty, Space, Tag, Tooltip, Typography } from 'antd';
 import { ClockCircleOutlined, PlusOutlined, ThunderboltOutlined } from '@ant-design/icons';
-import { useState } from 'react';
 import type { AutomationView, ChainTemplateView } from '../../types/api';
 import { useAssetNav } from '../../store/assetNavStore';
 import { useAuthStore } from '../../store/authStore';
-import { AutomationFormDrawer } from '../automation/AutomationFormDrawer';
+import { useAutomationDraftStore } from '../../store/automationDraftStore';
+import { switchWorkflowEdit, switchWorkflowTab } from '../workflows/workflowTab';
 import { fmtDateTime } from '../../utils/datetime';
 import { describeCron } from '../../utils/cron';
 import { CHAIN_ROUTE_STATUS } from '../../utils/vocab';
@@ -32,15 +35,22 @@ export function ChainTriggersDrawer({
   onClose: () => void;
   onChanged: () => void;
 }) {
-  const { message } = AntApp.useApp();
   const navigate = useAssetNav((s) => s.navigate);
   const isAdmin = useAuthStore((s) => s.role) === 'admin';
-  const [formOpen, setFormOpen] = useState(false);
-  const [editing, setEditing] = useState<AutomationView | null>(null);
+  const showDraft = useAutomationDraftStore((s) => s.show);
 
+  // 添加定时触发：草稿预填（entry=chain + 本链 slug）+ 深链进定时任务新建页——
+  // AutomationFormDrawer 已退役，schedule builder 是唯一表单面。
   const openCreate = () => {
-    setEditing(null);
-    setFormOpen(true);
+    showDraft({
+      title: `${chain.name || chain.slug} 定时触发`, // 空 name 兜底（生产实弹：部分存量链 name 为空串，预填变前导空格）
+      entry: 'chain',
+      input: '',
+      host: '',
+      cron_hint: '0 9 * * *',
+      expert_slug: chain.slug,
+    });
+    switchWorkflowTab('schedules');
   };
 
   const scheduleRows = triggers.schedules.map((a) => (
@@ -57,10 +67,7 @@ export function ChainTriggersDrawer({
           size="small"
           type="link"
           style={{ padding: 0 }}
-          onClick={() => {
-            setEditing(a);
-            setFormOpen(true);
-          }}
+          onClick={() => switchWorkflowEdit(a.id)}
         >
           编辑
         </Button>
@@ -150,27 +157,6 @@ export function ChainTriggersDrawer({
         )}
       </Space>
 
-      <AutomationFormDrawer
-        open={formOpen}
-        editing={editing}
-        draft={
-          editing
-            ? null
-            : {
-                title: `${chain.name || chain.slug} 定时触发`, // 空 name 兜底（生产环境实弹：部分存量链 name 为空串，预填变前导空格）
-                entry: 'chain',
-                input: '',
-                host: '',
-                cron_hint: '0 9 * * *',
-                expert_slug: chain.slug,
-              }
-        }
-        onClose={() => setFormOpen(false)}
-        onSaved={() => {
-          onChanged();
-          message.success('触发器已保存');
-        }}
-      />
     </Drawer>
   );
 }

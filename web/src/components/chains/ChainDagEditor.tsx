@@ -12,7 +12,7 @@
 //   graphEdit.ts  = v3 图结构编辑 handler 簇
 //   treeEdit.ts   = v2 树结构编辑 handler 簇
 // 本文件 = Drawer 容器：装载 effect / 撤销栈 / 快捷键 / YAML 双向 / 保存编排 / JSX 渲染。
-import { App as AntApp, Alert, Button, Drawer, Dropdown, Input, Popconfirm, Segmented, Select, Space, Tag, Tooltip, Typography } from 'antd';
+import { App as AntApp, Alert, Badge, Button, Drawer, Dropdown, Input, Popconfirm, Segmented, Select, Space, Tag, Tooltip, Typography } from 'antd';
 import {
   ApartmentOutlined,
   ArrowDownOutlined,
@@ -85,7 +85,7 @@ export interface ChainDagEditorProps {
 }
 
 export function ChainDagEditor({ open, creating, chain, initialSpec, onClose, onSaved }: ChainDagEditorProps) {
-  const { message } = AntApp.useApp();
+  const { message, modal } = AntApp.useApp();
   const [mode, setMode] = useState<'canvas' | 'yaml'>('canvas');
   const [slug, setSlug] = useState('');
   const [name, setName] = useState('');
@@ -176,6 +176,13 @@ export function ChainDagEditor({ open, creating, chain, initialSpec, onClose, on
         setDescription(initialSpec.description ?? '');
         setHistory(createHistory(initialSpec));
         setYamlText('');
+        // 脏守卫基线（批616）：统一 dump 归一化口径，避免格式差异假报脏
+        closeGuardRef.current = {
+          slug: initialSpec.slug || 'workflow/custom/',
+          name: initialSpec.name ?? '',
+          description: initialSpec.description ?? '',
+          yaml: dumpChainSpec(initialSpec),
+        };
       } else {
         setSlug('workflow/custom/');
         setName('');
@@ -190,6 +197,12 @@ export function ChainDagEditor({ open, creating, chain, initialSpec, onClose, on
         const s = templateGraphSpec('', '我的工作流', '示例：内存分析 → 低置信转人工闸门');
         setHistory(createHistory(s));
         setYamlText('');
+        closeGuardRef.current = {
+          slug: 'workflow/custom/',
+          name: '我的工作流',
+          description: '示例：内存分析 → 低置信转人工闸门',
+          yaml: dumpChainSpec(s),
+        };
       }
     } else if (chain) {
       setSlug(chain.slug);
@@ -197,11 +210,21 @@ export function ChainDagEditor({ open, creating, chain, initialSpec, onClose, on
       setDescription(chain.description);
       setYamlText(chain.spec_yaml);
       try {
-        setHistory(createHistory(parseChainSpec(chain.spec_yaml)));
+        const parsed = parseChainSpec(chain.spec_yaml);
+        setHistory(createHistory(parsed));
+        // 脏守卫基线（批616）：initial yaml 取 parse→dump 归一化后的形态——存量链
+        // spec_yaml 若与 dump 格式不一致，打开即关不应假报脏。
+        closeGuardRef.current = {
+          slug: chain.slug,
+          name: chain.name,
+          description: chain.description,
+          yaml: dumpChainSpec(parsed),
+        };
       } catch {
         setHistory(createHistory(templateGraphSpec(chain.slug, chain.name, chain.description)));
         setMode('yaml');
         message.warning('存量 spec_yaml 解析失败，请在 YAML 面修复后保存');
+        closeGuardRef.current = { slug: chain.slug, name: chain.name, description: chain.description, yaml: chain.spec_yaml };
       }
     }
     // 画布视图由 ChainCanvas 的 fitKey 机制复位（打开/切换链自动适应）
@@ -396,6 +419,31 @@ export function ChainDagEditor({ open, creating, chain, initialSpec, onClose, on
   const slugInvalid = creating && !CUSTOM_SLUG_RE.test(slug);
   const canSave = !slugInvalid && problems.length === 0;
 
+  // 关闭脏守卫（批616）：与装载快照比对 slug/名称/描述/spec（统一 dump 归一化口径）。
+  // YAML 面编辑以 yamlText 为准（未回画布的编辑也算改动）；Esc/取消/遮罩关闭同走此守卫。
+  const closeGuardRef = useRef<{ slug: string; name: string; description: string; yaml: string } | null>(null);
+  const attemptClose = () => {
+    const base = closeGuardRef.current;
+    const yamlNow = mode === 'yaml' ? yamlText : dumpChainSpec(spec);
+    const changed = !!base &&
+      (slug !== base.slug ||
+        name !== base.name ||
+        description !== base.description ||
+        yamlNow !== base.yaml);
+    if (!changed) {
+      onClose();
+      return;
+    }
+    modal.confirm({
+      title: '放弃未保存的修改？',
+      content: '画布/YAML 的修改尚未保存，关闭后将丢失。',
+      okText: '放弃修改',
+      okButtonProps: { danger: true },
+      cancelText: '继续编辑',
+      onOk: onClose,
+    });
+  };
+
   // 内容一动，服务端校验结论即过期（spec 保存前预检：客户端清单即时 + 服务端按需）
   useEffect(() => {
     setServerCheck(null);
@@ -459,14 +507,16 @@ export function ChainDagEditor({ open, creating, chain, initialSpec, onClose, on
       width={Math.min(1180, window.innerWidth - 48)}
       open={open}
       destroyOnClose
-      onClose={onClose}
+      onClose={attemptClose}
       extra={
         <Space>
-          <Button onClick={onClose}>取消</Button>
+          <Button onClick={attemptClose}>取消</Button>
           <Tooltip title={canSave ? '' : slugInvalid ? 'slug 须匹配 workflow/custom/[a-z0-9-]+' : '存在校验问题，见右侧清单'}>
-            <Button type="primary" loading={saving} disabled={!canSave} onClick={() => void save()}>
-              保存
-            </Button>
+            <Badge count={problems.length} size="small" style={{ fontSize: 10 }}>
+              <Button type="primary" loading={saving} disabled={!canSave} onClick={() => void save()}>
+                保存
+              </Button>
+            </Badge>
           </Tooltip>
         </Space>
       }

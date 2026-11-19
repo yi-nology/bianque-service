@@ -78,7 +78,7 @@ describe('WorkflowsView', () => {
     render(<WorkflowsView />);
     await flush();
     mountHeaderActions();
-    fireEvent.click(screen.getByText('运行'));
+    fireEvent.click(screen.getByText('运行记录'));
     expect(window.location.hash).toBe('#/workflows?tab=runs');
     await flush();
     // 提示文案是长句且匹配器会连父元素命中——直接断言文档文本
@@ -91,5 +91,40 @@ describe('WorkflowsView', () => {
     render(<WorkflowsView />);
     await flush();
     expect(screen.getByText('新建定时任务')).toBeTruthy();
+  });
+});
+
+// ── 批616：Tab 切换脏守卫（编辑中切 Tab 弹放弃确认；dirty 走 automationEditDirtyStore）──
+import { App as AntApp } from 'antd';
+import { useAutomationEditDirty } from '../../store/automationEditDirtyStore';
+
+describe('WorkflowsView 批616 Tab 脏守卫', () => {
+  it('编辑中（脏）切 Tab 弹放弃确认，未确认不写 hash；确认后放行', async () => {
+    useAutomationEditDirty.getState().setDirty(true);
+    render(<AntApp><WorkflowsView /></AntApp>);
+    await flush();
+    mountHeaderActions();
+    fireEvent.click(screen.getByText('定时任务'));
+    await flush();
+    // 未确认：hash 未变 + 确认弹窗在
+    expect(window.location.hash).toBe('#/workflows');
+    const ok = document.querySelector('.ant-modal-confirm .ant-btn-primary') as HTMLElement;
+    expect(ok).toBeTruthy();
+    fireEvent.click(ok);
+    await flush();
+    // 确认放弃：放行切 Tab
+    expect(window.location.hash).toBe('#/workflows?tab=schedules');
+    useAutomationEditDirty.getState().setDirty(false);
+  });
+
+  it('未脏切 Tab 直接放行（不弹确认）', async () => {
+    useAutomationEditDirty.getState().setDirty(false);
+    render(<AntApp><WorkflowsView /></AntApp>);
+    await flush();
+    mountHeaderActions();
+    fireEvent.click(screen.getByText('定时任务'));
+    await flush();
+    expect(window.location.hash).toBe('#/workflows?tab=schedules');
+    expect(document.querySelector('.ant-modal-confirm')).toBeNull();
   });
 });

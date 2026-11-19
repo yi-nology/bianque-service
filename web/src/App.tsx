@@ -46,10 +46,8 @@ import { WebhooksView } from './components/admin/WebhooksView';
 import { FeedbackView } from './components/admin/FeedbackView';
 import { TicketsView } from './components/admin/TicketsView';
 import { LoginDialog } from './components/auth/LoginDialog';
-import { AutomationFormDrawer } from './components/automation/AutomationFormDrawer';
 import { OverviewView } from './components/overview/OverviewView';
 import { ApprovalsView } from './components/approvals/ApprovalsView';
-import { useAutomationDraftStore } from './store/automationDraftStore';
 import { useCreateSessionStore } from './store/createSessionStore';
 import { EventTimeline } from './components/timeline/EventTimeline';
 import { ShareView } from './components/session/ShareView';
@@ -114,10 +112,6 @@ export default function App() {
   const createOpen = useCreateSessionStore((s) => s.open);
   const openCreate = useCreateSessionStore((s) => s.openWith);
   const closeCreate = useCreateSessionStore((s) => s.close);
-  // FR-11 定时化建议：时间线建议卡「创建定时任务」唤起的全局预填抽屉
-  const suggestOpen = useAutomationDraftStore((s) => s.open);
-  const suggestDraft = useAutomationDraftStore((s) => s.draft);
-  const closeSuggest = useAutomationDraftStore((s) => s.close);
   // 只读分享路由（#/share/<token>）：优先于常规壳渲染
   const [shareToken, setShareToken] = useState<string | null>(() => {
     const m = window.location.hash.match(/^#\/share\/([A-Za-z0-9]+)$/);
@@ -342,7 +336,6 @@ export default function App() {
         </Content>
       </Layout>
 
-      <AutomationFormDrawer open={suggestOpen} editing={null} draft={suggestDraft} onClose={closeSuggest} />
       <LoginDialog />
       <CreateSessionModal
         open={createOpen}

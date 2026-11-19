@@ -1,12 +1,11 @@
-// 定时任务页（spec 2026-09-11-automation；批610 对标 ZCode AutomationsSection 卡片列表化）：
-// 表格 → 卡片列表——状态筛选胶囊四态（全部/运行中/已暂停/已完结/失败，基于 status 单源，
-// enabled 只是兼容读面）；卡片承载标题/指令摘要/状态胶囊/调度摘要/下次运行/已跑次数；
-// 操作收敛进「更多」Dropdown（痛点 10：操作列平铺），Run now 单飞（模块级 Set 防连点）。
-// 新建/编辑不再是 Drawer——页内切到 AutomationEditView（Settings/History 双 tab），深链
-// #/workflows?tab=schedules&edit=<id> 直达（workflowTab useWorkflowEditId）。
+// 定时任务页（spec 2026-09-11-automation；批610 卡片化，批616 打磨）：状态筛选胶囊四态
+// （全部/运行中/已暂停/已完结/失败，基于 status 单源）；卡片承载标题/指令摘要/状态胶囊/
+// 调度摘要/下次运行（批616 相对时间「3 小时后」，过期回退绝对时间）；立即运行在途 spinner
+// （批616：此前点击到跳会话之间无任何反馈）；操作收敛进「更多」Dropdown。新建/编辑页内
+// 切 AutomationEditView，深链 #/workflows?tab=schedules&edit=<id> 直达。
 // 数据面：workflowsStore（mount 无 loaded 则 loadAll；写操作 refreshAll 全量重拉）。
 import {
-  App as AntApp, Alert, Button, Card, Dropdown, Segmented, Space, Spin, Tag, Tooltip, Typography,
+  App as AntApp, Button, Card, Dropdown, Segmented, Space, Spin, Tag, Tooltip, Typography,
 } from 'antd';
 import {
   CaretRightOutlined, ClockCircleOutlined, MoreOutlined, PlusOutlined, ReloadOutlined,
@@ -21,7 +20,9 @@ import { confirmOnDisable } from '../shared/confirmOnDisable';
 import { AUTOMATION_STATUS_TAG, entryPlain } from '../../utils/vocab';
 import { fmtDateTime } from '../../utils/datetime';
 import { summarizeAutomationSchedule } from '../../utils/scheduleRule';
+import { fmtRelativeFuture } from '../../utils/datetime';
 import { useWorkflowEditId } from '../workflows/workflowTab';
+import { useAutomationDraftStore } from '../../store/automationDraftStore';
 import { AutomationEditView } from './AutomationEditView';
 import { BianqueEmpty } from '../shared/BianqueEmpty';
 
@@ -35,6 +36,11 @@ export function AutomationsView() {
   const { message, modal } = AntApp.useApp();
   const [editId, setEditId] = useWorkflowEditId();
   const [creating, setCreating] = useState(false);
+  // 建议卡/链触发器草稿在途：进入新建编辑页（AutomationEditView mount 消费预填后 clear）。
+  const draftExists = useAutomationDraftStore((s) => s.draft !== null);
+  useEffect(() => {
+    if (draftExists) setCreating(true);
+  }, [draftExists]);
   // 状态筛选胶囊（批610 四态，status 单源；不再用 enabled 布尔）
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
 
@@ -78,9 +84,12 @@ export function AutomationsView() {
     );
   }
 
+  const [runPending, setRunPending] = useState<string[]>([]);
   const runNow = (a: AutomationView) => {
     if (runningNow.has(a.id)) return;
     runningNow.add(a.id);
+    // 在途镜像（批616）：Set 是同步去重，state 镜像驱动 spinner——点击立刻有视觉反馈。
+    setRunPending((p) => (p.includes(a.id) ? p : [...p, a.id]));
     void autoApi
       .triggerAutomation(a.id)
       .then((res) => {
@@ -89,7 +98,10 @@ export function AutomationsView() {
         openSession(res.session_id);
       })
       .catch((e) => message.error(errMsg(e, '触发失败'))) // duplicate/状态冲突：后端文案原样透出
-      .finally(() => runningNow.delete(a.id));
+      .finally(() => {
+        runningNow.delete(a.id);
+        setRunPending((p) => p.filter((x) => x !== a.id));
+      });
   };
 
   const toggle = (a: AutomationView, enabled: boolean) => {
@@ -134,11 +146,10 @@ export function AutomationsView() {
   return (
     <div style={{ flex: 1, overflowY: 'auto', padding: '12px 16px' }}>
       <Space direction="vertical" size={10} style={{ width: '100%' }}>
-        <Alert
-          type="info"
-          showIcon
-          message="定时任务：按排期到点自动创建会话（报障/巡检/查询/工作流）。编排、风险守门与审批链与手动发起完全一致——高危变更仍需人工批准。调度按服务器本地时区。"
-        />
+        {/* 教育文案收敛为一行次级文字（批616）：治理承诺保留，不再占一整个 Alert 框 */}
+        <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+          到点自动创建会话（报障/巡检/查询/工作流）；编排、风险守门与审批链与手动发起完全一致——高危变更仍需人工批准。调度按服务器本地时区。
+        </Typography.Text>
         <Space wrap>
           <Button type="primary" icon={<PlusOutlined />} onClick={() => setCreating(true)}>
             新建定时任务
@@ -200,6 +211,7 @@ export function AutomationsView() {
                               size="small"
                               type="text"
                               icon={<CaretRightOutlined />}
+                              loading={runPending.includes(a.id)}
                               aria-label="立即运行"
                               onClick={() => runNow(a)}
                             />
@@ -249,10 +261,14 @@ export function AutomationsView() {
                       </Space>
                       {/* 底部簿记：下次运行 / 已跑次数 / 最近会话 */}
                       <Space size={12} wrap style={{ fontSize: 11 }}>
-                        <Typography.Text type="secondary">
-                          下次运行：
-                          {a.status === 'active' && a.next_run_at ? fmtDateTime(a.next_run_at) : '—'}
-                        </Typography.Text>
+                        <Tooltip title={a.next_run_at ? `绝对时间 ${fmtDateTime(a.next_run_at)}` : ''}>
+                          <Typography.Text type="secondary">
+                            下次运行：
+                            {a.status === 'active' && a.next_run_at
+                              ? fmtRelativeFuture(a.next_run_at) || fmtDateTime(a.next_run_at)
+                              : '—'}
+                          </Typography.Text>
+                        </Tooltip>
                         <Typography.Text type="secondary">
                           已跑 {a.run_count}
                           {a.max_runs > 0 ? ` / ${a.max_runs}` : ''} 次

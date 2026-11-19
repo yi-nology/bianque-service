@@ -1,6 +1,6 @@
 # bianque 完成度检查清单（Done Checklist）
 
-> 版本 v1.0（2026-09-07）｜对应计划：`PHASE1_PLAN.md` v1.3（standalone SQLite / cluster PostgreSQL 双模式）
+> 版本 v1.0（2026-09-07）｜对应 Phase① 计划 v1.3（standalone SQLite / cluster PostgreSQL 双模式，计划已归档 git 历史）
 > **用法**：每个 Phase 宣告完成前逐项勾选；**任何一项不通过即不完成**（gate，非 best effort）。
 > 每项都给出**可执行的检查方法与通过标准**——不许"看起来没问题"，只认命令输出。
 > 勾选记录直接写在本文档（`[ ]`→`[x]` + 日期 + 备注），随代码一起提交。
@@ -107,10 +107,10 @@
 | # | 检查项 | 检查方法 | 通过标准 |
 |---|---|---|---|
 | 7.1 | README 快速上手 | 新人视角走一遍：clone→`make release-standalone`→run→发一个案例 | 10 分钟内从零到出报告，无需问人 |
-| 7.2 | 计划同步 | `PHASE1_PLAN.md` 与实现比对 | 偏差已回写计划（版本号 +1 并列变更行），无"文档说 A 代码是 B" |
+| 7.2 | 计划同步 | Phase① 计划与实现比对 | 偏差已回写计划（版本号 +1 并列变更行），无"文档说 A 代码是 B" |
 | 7.3 | 配置样例完整 | `etc/config-local.yaml` 注释逐项可照抄 | 每个配置项有注释与默认值说明 |
 | 7.4 | CHANGELOG | `CHANGELOG.md` 有 Phase① 条目 | 按 Keep-a-Changelog 格式，含行为变更说明 |
-| 7.5 | API 契约 | §4.4 七个端点逐一 curl 冒烟 | 响应均为 `{code,data,message,trace_id}`；错误码表写入 README 或 docs/api.md |
+| 7.5 | API 契约 | §4.4 七个端点逐一 curl 冒烟 | 响应均为 `{code,data,message,trace_id}`；错误码表写入 README |
 | 7.6 | 旧版对照说明 | docs/ 有一节"相对 kyaiops-agents 的差异" | 至少覆盖：治理闸门等价性、A1-A8 对应关系、已知未平移项 |
 
 ## 8. 发布纪律
@@ -124,7 +124,7 @@
 
 ## 9. Phase 交接（gate 未过项的去向）
 
-- 未达 DoD 的项**逐条登记**到 `docs/PHASE1_PLAN.md` §10 对应 Phase 的清单（含原因与影响面），不允许静默丢弃。
+- 未达 DoD 的项**逐条登记**到 Phase① 计划 §10 对应 Phase 的清单（计划已归档 git 历史）（含原因与影响面），不允许静默丢弃。
 - 范围外新需求一律进 Phase②/③ 清单（R6 防蔓延条款）。
 - 交接评审：对照本清单逐项过一遍，形成签核记录（本文档勾选 + 日期即记录）。
 

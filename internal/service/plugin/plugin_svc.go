@@ -151,8 +151,7 @@ type PluginSvc struct {
 // ⇒ `workflow/custom/host-patrol` 的节点引用它 ⇒ 该链瘫。
 //
 // 此前**零告警**：包停用与链引用之间没有一致性校验 ⇒ 直到运行期才爆出来
-// （且当时是「全体自定义链一起瘫」，根因见
-// docs/DIAG_20261030_EXTAPI_106_CHAIN_DISPATCH_DENY.md）。
+// （且当时是「全体自定义链一起瘫」）。
 type ChainImpactChecker func(ctx context.Context, packName string) []string
 
 // SetChainImpactChecker 注入停用影响判定面（run.go 装配）。

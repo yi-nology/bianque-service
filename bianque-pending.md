@@ -53,7 +53,7 @@ BQ_PG_DSN=postgres://... go test ./internal/repo ./internal/cluster -count=1  # 
 
 | 项 | 现状 | 备注 |
 |---|---|---|
-| Supervisor-lite 灰度转正 | 已实施，conf `scheduler.supervisor_enabled` 门控**缺省关**；待灰度观察低置信派发复审的误拦率后再定缺省开 | 见 docs/EXPERT_DISPATCH_DESIGN.md |
+| Supervisor-lite 灰度转正 | 已实施，conf `scheduler.supervisor_enabled` 门控**缺省关**；待灰度观察低置信派发复审的误拦率后再定缺省开 | 专家调度设计（已归档 git 历史） |
 | A2A 流式/推送 | 出向适配器仅非流式最小闭环（card + message/send）；流式与推送通道按真实需求出现再立 | 设计文档远期段 |
 | curation skillIds 精细化 + os-basics 扩域 | e524dd5 两档兜底已缓解映射缺口；精细级 curation 与 os-basics 扩域量大另批 | 批次五十三挂账 |
 | 金标准 cert-expiry 改进线 | 安全域证书词面已补（32d5106），待下轮 eval 验证转绿 | 对照 r2 基线（19/20、路由 38/40）；与 golden 打分复跑同轮 |

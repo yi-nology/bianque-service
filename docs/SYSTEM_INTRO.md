@@ -566,7 +566,7 @@ flowchart LR
 
 ### 3.19 凭证平面——第四平面：密钥永不进 LLM 上下文，API 永不回明文
 
-专家、技能、MCP 之后的第四个可管控平面。问题：目标机 SSH 私钥 / kubeconfig 此前只能塞进 MCP server 的配置或环境里——运维录入没有入口、轮换没有流程、审计没有台账、密钥离 LLM 太近。设计取「**类型声明式外置 + 内建引擎**」（方案 B，`internal/credentials`；设计稿 `docs/superpowers/specs/2026-09-11-credential-plane-design.md`，作者/运维指南 `docs/CREDENTIALS_GUIDE.md`）：
+专家、技能、MCP 之后的第四个可管控平面。问题：目标机 SSH 私钥 / kubeconfig 此前只能塞进 MCP server 的配置或环境里——运维录入没有入口、轮换没有流程、审计没有台账、密钥离 LLM 太近。设计取「**类型声明式外置 + 内建引擎**」（方案 B，`internal/credentials`；设计稿 2026-09-11-credential-plane-design（已归档），作者/运维指南 `docs/CREDENTIALS_GUIDE.md`）：
 
 - **类型引擎**：类型是 YAML schema（内建 `ssh`——密钥/密码认证 + `via` 跳板 ProxyJump 递归物化、环检测与深度上限；`kubeconfig`——experimental，多路径冒号拼接），`api_version` 门 + 12 条校验矩阵（路径逃逸 / env 名 / 枚举 / renderer 注册表…）。**注入机制只有三种受控形态**：`content_from` 直写文件 / 内建渲染器 / env 三占位符——YAML 里没有模板引擎，注入面不失控。类型可**随领域包分发**（`<包>/credentials/*.yaml`，随 reload 热替换；与内建同名拒绝覆盖，跨包同名字典序首个生效，单类型失败跳过）。
 - **信封加密存储（`bq_credential`）**：AES-256-GCM，`nonce||ct||tag`，AAD 绑定 `type+name` 防换名粘贴；主密钥两级来源（`master_key_env` 优先，缺省自动生成 `data/credentials.key` 0600）；行内同时存掩码视图（`******` / SHA256 指纹前 12 位），**密文字段 `json:"-"`，任何 API 响应永不序列化**；`cmd/cred-rotate` 逐行旧钥解 → 新钥重封（失败行保留旧密文，可重跑收敛）。双副本必须共享同一主密钥。
@@ -594,7 +594,7 @@ flowchart LR
 
 ### 3.24 专家调度三阶段——意图定了之后，专家怎么被调度
 
-设计提案（`docs/EXPERT_DISPATCH_DESIGN.md`）三阶段全量落地。**阶段一**：调度策略数据化（参数出代码进配置）+ 改派泛化（粘性失败同域自动改派一次推广为全域规则）+ 能力画像 + 交接载荷结构化（DispatchContext，专家交接不再纯文本拼接）。**阶段二**：合议泛化（直派路径可请求二次意见）+ Supervisor-lite（调度质检员复审低置信派发；conf `scheduler.supervisor_enabled` 门控缺省关，灰度后定缺省）。**阶段三**：A2A 出向适配器——`tools/servers/a2ax` 桥 + `bq-markettool a2a-import` 导入外部 agent 卡（仅非流式最小闭环，流式/推送按真需求另立）。能力画像透出+会话头入口标签诚实化收尾。
+设计提案（已归档 git 历史）三阶段全量落地。**阶段一**：调度策略数据化（参数出代码进配置）+ 改派泛化（粘性失败同域自动改派一次推广为全域规则）+ 能力画像 + 交接载荷结构化（DispatchContext，专家交接不再纯文本拼接）。**阶段二**：合议泛化（直派路径可请求二次意见）+ Supervisor-lite（调度质检员复审低置信派发；conf `scheduler.supervisor_enabled` 门控缺省关，灰度后定缺省）。**阶段三**：A2A 出向适配器——`tools/servers/a2ax` 桥 + `bq-markettool a2a-import` 导入外部 agent 卡（仅非流式最小闭环，流式/推送按真需求另立）。能力画像透出+会话头入口标签诚实化收尾。
 
 ---
 

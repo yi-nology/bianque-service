@@ -1,6 +1,6 @@
 package approval
 
-// L4 双确认 + HMAC 凭据单测（PHASE2_PLAN A16 治理语义）。
+// L4 双确认 + HMAC 凭据单测（Phase② A16 治理语义）。
 
 import (
 	"context"

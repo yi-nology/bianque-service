@@ -6,7 +6,7 @@
 //     不落库明文，管「approve-what-you-execute」——工具侧逐字校验，批准后无
 //     任何路径改写命令。
 //
-// 契约文档：docs/contracts/approval-token.md；实现单源 internal/approvaltoken
+// 契约文档：tools/docs/contracts/approval-token.md；实现单源 internal/approvaltoken
 // （2026-10-03 起与校验端 tools/servers/askops 共用，golden vector 测试在包内钉形态）。
 package approval
 

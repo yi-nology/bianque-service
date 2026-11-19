@@ -327,7 +327,7 @@ func ListAllRunningSessions(ctx context.Context, db *gorm.DB, limit int) ([]mode
 	return out, err
 }
 
-// ClaimPendingSessions 认领待编排会话（worker 拉起语义，PHASE3_PLAN WP-C1）：
+// ClaimPendingSessions 认领待编排会话（worker 拉起语义，Phase③ WP-C1）：
 // status=created 且**存在 admitted 队列行**（输入单源不变式：created 必有工可领——
 // 无工不认领，接管/续跑竞态窗口不再产出空轮）+ owner 未占/本副本。认领只打 owner
 // 标记，created→running 迁移由 HandleTask 二次条件守卫。

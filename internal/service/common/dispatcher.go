@@ -17,7 +17,7 @@ import (
 // 深度诊断单会话可达两位数 LLM 并发，8 个在飞会话已能打满供应商并发配额。
 const DefaultInflight = 8
 
-// Dispatcher 会话派发循环（worker 拉起语义，PHASE3_PLAN WP-C1）：
+// Dispatcher 会话派发循环（worker 拉起语义，Phase③ WP-C1）：
 // 仅 leader 调用 Loop——轮询待编排会话（status=created 且有 admitted 队列行），认领后
 // 触发 HandleTask。standalone 模式 isLeader 恒 true。follower 上创建的会话由 leader
 // 认领编排。双跑安全：Create 不再直起编排协程，HandleTask 入口的 created→running

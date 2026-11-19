@@ -16,7 +16,7 @@
    是三样：**授权/计量/结算层**（授权校验代码完全不存在）、
    **对外交付证据**（真机验收记录、IM 真实收卡记录、认证资质）、
    **一个真实案例的成本实测数字**。
-3. **仓内自评已经给出最锋利的战略约束**：`docs/OPEN_SOURCE_GAP_20261002.md` §5
+3. **仓内自评已经给出最锋利的战略约束**：`OPEN_SOURCE_GAP_20261002.md（已归档）` §5
    记着 incidentfox / Skyflo 失速 = 独立 AI SRE 商业化失败潮，
    幸存路径 = CNCF 化 / 带底盘 / 深耕单场景；且「国内客户预期带底盘的 Agent，
    而扁鹊底盘恰恰是最弱一环」。**这条约束应当当作边界，不是参考。**
@@ -5538,7 +5538,7 @@ Case/Metrics 类型不外泄）⇒ 「内核依赖只经一个包进入」这条
   本机无云厂商 CLI/凭据、跳板机资产表里也没有 215 ⇒ **进 215 只有 SSH 一条路**，
   本机无法自救。
   两条已登记的成因线索：① 宿主 **swap 3.9G/4G 98% 满**（§8.40.6，内存大头在邻居）
-  ⇒ OOM/宿主重启面；② `docs/OPS_N8N_ACL_20261005.md` 记着该宿主在做 **ACL 调整**
+  ⇒ OOM/宿主重启面；② `OPS_N8N_ACL_20261005.md（已归档）` 记着该宿主在做 **ACL 调整**
   ⇒ 防火墙面也可能是成因（RST 而非超时，更像主动拒绝）。
   ⇒ **宿主恢复后补发**：干净 worktree 内 `bash scripts/deploy-215.sh`（rsync 路径），
   门禁自己核对版本与健康；**恢复后先查「sshd/docker 为何不在 + swap 与 OOM 记录」再发**
@@ -5871,7 +5871,7 @@ team_id 等）导致的必然自实现。
 
 #### 8.47.1 起因：一条落地近两个月从未兑现的承诺
 
-「专家调度设计 2026-09-24」§67（`docs/EXPERT_DISPATCH_DESIGN.md:66-67`）写着：
+「专家调度设计 2026-09-24」§67（`EXPERT_DISPATCH_DESIGN.md（已归档）:66-67`）写着：
 
 > 改派策略泛化：同域 N 次（可配，缺省维持 1）+ 瞬态错误（超时/5xx）允许跨域兜底一次
 > + **权限类错误不重试（直接终态）**——对齐主流重试共识。
@@ -7550,7 +7550,7 @@ bianque_llm_retry_exhausted_total{model="deepseek-v4.1-flash"} 1
 
 用户令：「**好好地重新做一下工作流编排这块 请你学习参考dify**」。
 
-设计记录：`docs/superpowers/specs/2026-10-22-workflow-orchestration-v3-design.md`（决策单源）。
+设计记录：`2026-10-22-workflow-orchestration-v3-design.md（已归档）`（决策单源）。
 
 #### 8.62.1 ⭐ 诊断：现状是「一棵树伪装成图」
 
@@ -7565,7 +7565,7 @@ bianque_llm_retry_exhausted_total{model="deepseek-v4.1-flash"} 1
 | D7 | **路径寻址不稳定** | `chain_nodes.go` `path := prefix + fmt.Sprintf("%d", i)` | 中间插一个节点 ⇒ 后面所有 path 全变 ⇒ 断点续跑锚点与画布高亮全漂 |
 | D8 | **并行只能是容器内** | `parallel` 节点内 `branches[].steps`，分支内**禁 condition** | 「A/B 并行都完成后汇到 C」写不出来 |
 
-⚠️ **既有战略结论已漂移**：`docs/OPEN_SOURCE_GAP_20261002.md` §4 仍写「**不必做**：可视化画布低代码（Dify/n8n/Coze 已卷死）」——但画布（`ChainDagEditor.tsx` 29KB）**事实上早已在仓**，spec §9「不做画布」也早已漂移。本轮据实更新该结论。
+⚠️ **既有战略结论已漂移**：`OPEN_SOURCE_GAP_20261002.md（已归档）` §4 仍写「**不必做**：可视化画布低代码（Dify/n8n/Coze 已卷死）」——但画布（`ChainDagEditor.tsx` 29KB）**事实上早已在仓**，spec §9「不做画布」也早已漂移。本轮据实更新该结论。
 
 #### 8.62.2 对标 Dify：取什么 / 不取什么
 
@@ -7573,7 +7573,7 @@ Dify 工作流内核（`api/core/workflow/`，分层 `graph_engine → graph_eve
 
 - ✅ **取**：DAG（nodes+edges）/ **VariablePool（node_id 命名空间寻址）** / **节点级 error_strategy**（fail-branch·default-value·continue-on-error·terminate）/ 节点级 retry / 执行预算层 / 图校验（环·可达）/ 节点事件族。
 - ❌ **不取**：25 类节点（Code·HTTP·Knowledge·Iteration·Loop…）、ReactFlow 栈、队列式分布式执行、**任意循环/条件回边**（与本仓治理闭环冲突，路线 R5 另做）。
-- ❌ **不扩节点类型**是刻意决策：`docs/OPEN_SOURCE_GAP_20261002.md` §4 把「审批治理语义 + 只读铁律」列为扁鹊的**差异化领先项**（Dify/n8n/Coze 的执行是置信驱动、**无人工安全闸门**）；引任意代码/HTTP 节点会直接抹掉这条差异化并新增注入面。
+- ❌ **不扩节点类型**是刻意决策：`OPEN_SOURCE_GAP_20261002.md（已归档）` §4 把「审批治理语义 + 只读铁律」列为扁鹊的**差异化领先项**（Dify/n8n/Coze 的执行是置信驱动、**无人工安全闸门**）；引任意代码/HTTP 节点会直接抹掉这条差异化并新增注入面。
 
 #### 8.62.3 落地（本轮）
 
@@ -11869,8 +11869,8 @@ eslint 0 error · tsc 通过 · console-build + go build 成对 · **ci-verify 2
 
 #### 8.97.16 上游下沉盘点：这轮的能力哪些该进 agent-harness / agent-memory
 
-文档：`docs/UPSTREAM_SINK_PROPOSALS_20261028.md`（判据沿用
-`docs/HARNESS_MEMORY_COMPOSITION_20261020.md` 已立的边界：**harness 管「这一轮里」、
+文档：`UPSTREAM_SINK_PROPOSALS_20261028.md（已归档）`（判据沿用
+`HARNESS_MEMORY_COMPOSITION_20261020.md（已归档）` 已立的边界：**harness 管「这一轮里」、
 memory 管「这一轮之外」**）。
 
 **该下沉到 agent-harness（4 项）**：
@@ -11952,7 +11952,7 @@ harness `contract.ToolBinder` 的注释**逐字固化了 mcpkit 那个危险缺�
 `logx.NewStdLogger("terminal-test")` 换成 **`logx.Nop()`** ⇒ 测试输出零噪音
 （此前 INFO 行淹没断言失败信息）。
 
-**⭐ 修正我上一轮文档里的武断判断**（`docs/UPSTREAM_SINK_PROPOSALS_20261028.md`
+**⭐ 修正我上一轮文档里的武断判断**（`UPSTREAM_SINK_PROPOSALS_20261028.md（已归档）`
 §五已改）：初版写「harness 契约面先改 `allow` 口径」——**过于武断**。
 两处「allow 空」**不在同一层**：契约面是**编排意图面**（空=全部，由实现方翻译），
 mcpkit 是**装配缺省面**（空=不授予）⇒ 契约面**不必**改（改了反而把两层焊死）。

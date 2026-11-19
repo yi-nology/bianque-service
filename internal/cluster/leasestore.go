@@ -1,4 +1,4 @@
-// Package cluster Phase③ 集群底座（PHASE3_PLAN WP-C1）：
+// Package cluster Phase③ 集群底座（Phase③ WP-C1）：
 // 选主租约存储（委托上游 pglease）+ 会话认领（worker 拉起语义——leader 轮询待处理会话）。
 package cluster
 

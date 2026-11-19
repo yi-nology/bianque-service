@@ -1,4 +1,4 @@
-// Package service 业务逻辑层：审批闸门（PHASE1_PLAN §5）与会话管理。
+// Package service 业务逻辑层：审批闸门（Phase① §5）与会话管理。
 package approval
 
 import (

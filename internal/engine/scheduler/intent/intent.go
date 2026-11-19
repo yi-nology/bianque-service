@@ -1,4 +1,4 @@
-// Package scheduler 调度器：意图路由（混合双面之智能面）+ 环节编排（确定性代码，PHASE1_PLAN §4.2）。
+// Package scheduler 调度器：意图路由（混合双面之智能面）+ 环节编排（确定性代码，Phase① §4.2）。
 // 路由算法实现《路由表设计规范》决策链：① 治理硬规则 → ② 消歧（二阶）→ ③ P0 红线守门（确定性，
 // 先于 LLM）→ LLM 语义选路 → ④ 优先级 P1→P6（一阶关键词）→ ⑤ P6 症状兜底 → 降级自答。
 // 路由数据全部来自 agents.RoutingTable（领域包 experts/ 外置，含治理硬规则 _shared/hard_rules.yaml），

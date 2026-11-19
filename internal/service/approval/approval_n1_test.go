@@ -1,6 +1,6 @@
 package approval
 
-// N1/N2 单测：快速通道分级超时 + IM webhook 卡片推送（PHASE3_PLAN WP-N1/N2）。
+// N1/N2 单测：快速通道分级超时 + IM webhook 卡片推送（Phase③ WP-N1/N2）。
 
 import (
 	"context"

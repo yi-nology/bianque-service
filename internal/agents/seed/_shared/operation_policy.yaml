@@ -1,4 +1,4 @@
-# 操作审计门策略基座（spec docs/superpowers/specs/2026-09-14-policy-modes-audit-gate-design.md）
+# 操作审计门策略基座（spec 2026-09-14 操作策略/审计门设计，已归档 git 历史）
 # 本文件是内置基座（internal/agents/seed/_shared/，入库）；部署侧调优副本在 experts/_shared/（不入库，
 # 首启由 seed 落盘，只补缺不覆盖）。阈值加载时 clamp 到基座——外置副本只能调低不能调高
 #（调高=扩权，须改本基座走评审）。

@@ -92,7 +92,7 @@ type LLMConfig struct {
 	FastExtraBody     map[string]any `yaml:"fast_extra_body"`
 }
 
-// Config 顶层配置（语义见 PHASE1_PLAN.md §2 决策 8 / §3）。
+// Config 顶层配置（语义见 Phase① §2 决策 8 / §3）。
 // 连接池缺省（2026-10-20）：database/sql 的缺省 MaxOpenConns=0（不限）——PG 的
 // max_connections 默认 100 会被故障链并发打满 → 全站 too many clients（生产就
 // 就绪阻塞项 Top10 #2，最可能的上线首日事故）。故给有界缺省。
@@ -549,8 +549,8 @@ type Config struct {
 		SpawnQuotaGlobal bool `yaml:"spawn_quota_global"`
 	} `yaml:"generalist"`
 
-	// PTC 程序化工具编排三预算（批三百零五，设计档 docs/PTC_RUNTIME_DESIGN_20261011.md
-	// §5 风险钉档）：deadline/绑定调用次数/绑定输出累计字节——失控循环与内存的治理闸。
+	// PTC 程序化工具编排三预算（批三百零五）：deadline/绑定调用次数/绑定输出累计字节
+	// ——失控循环与内存的治理闸。
 	PTC struct {
 		Timeout        Duration `yaml:"timeout"`          // 墙钟预算（vm.Interrupt 中断）；0=缺省 30s
 		MaxCalls       int      `yaml:"max_calls"`        // 绑定调用次数上限；0=缺省 50
@@ -797,8 +797,8 @@ type Config struct {
 		RetentionDays int   `yaml:"retention_days"` // 默认 30
 	} `yaml:"access_log"`
 
-	// Audit 管理操作审计面（批次二百六十六，企业级 P0；spec
-	// docs/superpowers/specs/2026-10-10-enterprise-p0-design.md §①）：bq_audit_log
+	// Audit 管理操作审计面（批次二百六十六，企业级 P0；spec 2026-10-10 企业级 P0 设计
+	// §①，设计档已归档 git 历史）：bq_audit_log
 	// 防篡改哈希链（append-only）+ 长期保留 + SIEM 外发。与 access_log（HTTP 行为面，
 	// 30 天）和 events（运行过程面，会被保留清扫）互补：本面只收管理动作（设置变更/
 	// 审批决策/凭证操作/角色变更/插件与团队治理），是企业安全评审的审计单源。

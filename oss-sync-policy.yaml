@@ -1,6 +1,6 @@
 # oss-sync policy (single source; this file itself is exported so the public
 # repo CI re-verifies with the SAME policy -- cross-side contract pinning).
-# Spec: docs/superpowers/specs/2026-11-10-oss-export-design.md section 4.
+# Spec: 2026-11-10 oss export design section 4 (design doc archived in git history).
 public:
   repo: github.com/tuxbuddy/bianque
   commit_template: "sync: import through {{.InternalSHA}} ({{.Date}})"

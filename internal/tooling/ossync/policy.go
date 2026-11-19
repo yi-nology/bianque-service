@@ -8,7 +8,7 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-// Policy is the in-memory form of docs/oss-sync-policy.yaml (spec section 4).
+// Policy is the in-memory form of the repo-root oss-sync-policy.yaml (spec section 4).
 // All literals live in the policy file; ossync embeds none, so ossync itself
 // stays exportable.
 type Policy struct {

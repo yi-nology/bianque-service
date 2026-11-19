@@ -1,4 +1,4 @@
-// bianque —— Linux 智能运维多智能体平台（Ubuntu/CentOS/麒麟/openEuler 等，见 docs/PHASE1_PLAN.md）。
+// bianque —— Linux 智能运维多智能体平台（Ubuntu/CentOS/麒麟/openEuler 等）。
 // 本文件只留进程入口与命令行便利面：装配主流程见 run.go，后台任务见 background.go
 // （批次二十七拆分）。
 package main

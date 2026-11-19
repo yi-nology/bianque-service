@@ -1,4 +1,4 @@
-// Package metrics Prometheus 指标（PHASE3_PLAN WP-E2）：会话/审批/LLM tokens 三域。
+// Package metrics Prometheus 指标（Phase③ WP-E2）：会话/审批/LLM tokens 三域。
 // 采集经事件订阅与 obsx OnUsage 回调驱动——引擎与审批逻辑零侵入；
 // 指标统一注册进 ekit metrics.Registry（与中间件 HTTP 指标同源），/metrics 由 ekit hertz/metrics 暴露。
 package metrics

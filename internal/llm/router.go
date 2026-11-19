@@ -1,4 +1,4 @@
-// Package llm 组装 LLM 模型链：缺省快链 + 强模型前缀链（PHASE1_PLAN §2 决策 6）。
+// Package llm 组装 LLM 模型链：缺省快链 + 强模型前缀链（Phase① §2 决策 6）。
 // 选链语义对齐 agentkit llm.StageRouter（精确/最长前缀/缺省链）；因 agentrun 直用
 // eino BaseChatModel（无 ctx stage 注入），这里按 agent slug 显式选链，接口形态保持一致。
 //

@@ -140,7 +140,7 @@ func countEvents(t *testing.T, f fixture, typ string) int64 {
 }
 
 // A1 只读分诊：OOM 输入 → 故障链（3 stub + ask-ops mock）→ 聚合无执行建议 → succeeded。
-// 输入不带「检查」（消歧域内检查语义会把带域词的检查直派单专家，见 intent_test）；对齐 PHASE1_PLAN A1 DoD 原输入。
+// 输入不带「检查」（消歧域内检查语义会把带域词的检查直派单专家，见 intent_test）；对齐 Phase① A1 DoD 原输入。
 func TestA1ReadOnlyTriage(t *testing.T) {
 	f := newFixture(t, 30*time.Second)
 	sess := newSession(t, f, "内存OOM")

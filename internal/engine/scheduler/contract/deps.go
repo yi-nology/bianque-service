@@ -26,7 +26,7 @@ type Logger interface {
 	Warnf(format string, args ...any)
 }
 
-// ApprovalGate 审批闸门抽象（service/approval_svc 实现，PHASE1_PLAN §5）。
+// ApprovalGate 审批闸门抽象（service/approval_svc 实现，Phase① §5）。
 type ApprovalGate interface {
 	// Submit 创建审批单并注册超时撤销任务（token 在 approve 时才签发，§5.2）。
 	Submit(ctx context.Context, sess *model.Session, step *model.CaseStep, plan *protocol.Report, riskLevel int, llmAssessment json.RawMessage) (approvalID string, err error)

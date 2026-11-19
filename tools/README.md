@@ -30,7 +30,7 @@ servers/                  领域 server（一个目录 = 一个 server = 一条 
     askops/               采集主力（14 工具：清单/快照/日志/进程/端口/探活 + 受审只读命令对 + 受审变更命令对）
     terminalx/            执行面（8 工具：安全门黑名单/风险评级/确认令牌 + 执行审计）
     securityx/            只读安全采集（12 工具）+ parsers/（22 个输出解析器）
-                          witty 日志检测的重构设计见 docs/witty-log-detection-redesign.md（分期实施中）
+                          witty 日志检测的重构设计已归档 git 历史（分期实施中）
     datasources/          声明式数据源（10 工具：prometheus/alertmanager/loki/elastic/nightingale/n8n 渲染物化出数）
     scriptx/              脚本环境采集与多文件读取（2 工具）
     kbx/                  RAGFlow 检索与健康（2 工具）

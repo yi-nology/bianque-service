@@ -935,7 +935,7 @@ agentkit 上游 + milvus 全量重索引，跨仓且依赖部署，节奏独立�
   的**问题清单逐条一致**——「两源一条法律」保的是**触发条件与顺序**，不只是文案。
 
 ### Notes（补）
-- 设计记录：`docs/superpowers/specs/2026-10-22-workflow-orchestration-v3-design.md`；
+- 设计记录：`2026-10-22-workflow-orchestration-v3-design.md（已归档）`；
   台账 `docs/PRODUCT_EVOLUTION_20261020.md` §8.62。
 
 ## [Phase④] - 2026-10-23 · 批次四百一十二 · System One / System Two 双系统分工设计
@@ -1898,7 +1898,7 @@ agentkit 上游 + milvus 全量重索引，跨仓且依赖部署，节奏独立�
   /forward{poll_seconds=10,batch_size=200,webhook_url,webhook_secret,syslog_addr,syslog_network}
   + BQ_AUDIT_WEBHOOK_URL/SECRET、BQ_AUDIT_SYSLOG_ADDR env 覆盖；background 挂 audit-forward/
   audit-prune 两 job。
-- 设计档 docs/superpowers/specs/2026-10-10-enterprise-p0-design.md（企业级 P0 四件套共享单源，
+- 设计档 2026-10-10-enterprise-p0-design.md（已归档）（企业级 P0 四件套共享单源，
   含勘探修正：bq_event 保留清扫已存在/团队角色已细化两笔与评估原文的出入）。
 
 ### Tests
@@ -3593,7 +3593,7 @@ go build 成对；architecture-check 过；e2e 全量（见台账）。Go 侧 hz
 - **oo-devops 迁 hub A 案 runbook**（docs/OO_DEVOPS_MIGRATION_RUNBOOK.md）：再生链
   本机实证（25 专家/189 技能/7 MCP，pack-lint 过）、管线保留理由（唯一再生路径）、
   迁移六步+扰动面清单、**关键决策点**=是否随 seed 缺省分发（产品级足迹）待拍板。
-- **n8n ACL 归因材料固化**（docs/OPS_N8N_ACL_20261005.md）：给网管的证据链入仓。
+- **n8n ACL 归因材料固化**（OPS_N8N_ACL_20261005.md（已归档））：给网管的证据链入仓。
 
 ## [Phase④] - 2026-10-05 · 批次一百三十三 · checkpoint 恢复面补救：实例心跳租约+恢复冲突显式分类
 
@@ -4383,7 +4383,7 @@ go build 成对；architecture-check 过；e2e 全量（见台账）。Go 侧 hz
 
 > 编号注：原排九十四，顺延九十五（批次九十四被团队/工作区作用域占用，PHASE4_PLAN 已对齐）。
 
-设计稿：docs/superpowers/specs/2026-10-02-approved-change-channel-design.md。三仓一体：
+设计稿：2026-10-02-approved-change-channel-design.md（已归档）。三仓一体：
 tools（执行层）/ 主仓（裁决层）/ hub（声明层）。
 
 ### Added
@@ -4513,7 +4513,7 @@ tools（执行层）/ 主仓（裁决层）/ hub（声明层）。
   context_composition 含 skills_pinned + 名册反向血缘。
 
 ### Spec
-- `docs/superpowers/specs/2026-09-30-chain-skill-pin-design.md`：三层正交概念
+- `2026-09-30-chain-skill-pin-design.md（已归档）`：三层正交概念
   （市场=资产分发/专家=能力/链=流程）与否决方案（链归专家所有/技能替代指令/
   独立 skill 节点类型）留档。
 
@@ -4662,7 +4662,7 @@ tools（执行层）/ 主仓（裁决层）/ hub（声明层）。
 
 ## [Phase③] - 2026-09-25 · 批次五十六 C：MCP 远程 OAuth 全栈（授权码+PKCE，控制台授权）
 
-设计：`docs/MCP_UPLIFT_DESIGN.md` §7.3。配置：`mcp.servers.<n>.auth: {type: oauth2,
+设计：`MCP_UPLIFT_DESIGN.md（已归档）` §7.3。配置：`mcp.servers.<n>.auth: {type: oauth2,
 client_id?, client_secret?($ENV), scopes?, metadata_url?}`——授权码+PKCE 单形态，
 client_credentials 裁定不做（mcp-go 无此 grant，等真实 IdP 需求）。
 
@@ -4691,7 +4691,7 @@ client_credentials 裁定不做（mcp-go 无此 grant，等真实 IdP 需求）�
 
 ## [Phase③] - 2026-09-25 · 批次五十六 B：MCP 面对标 ZCode——状态面/超时分层/预算分级/观测面/_meta 透传
 
-设计：`docs/MCP_UPLIFT_DESIGN.md` §7.2/§7.4 批次 B。
+设计：`MCP_UPLIFT_DESIGN.md（已归档）` §7.2/§7.4 批次 B。
 
 ### Added
 - **MCP 状态面结构化**（对标 ZCode /mcp status）：`/api/v1/mcp` 清单新增
@@ -4725,7 +4725,7 @@ client_credentials 裁定不做（mcp-go 无此 grant，等真实 IdP 需求）�
 
 ## [Phase③] - 2026-09-24 · 批次五十六：MCP 面对标 ZCode 批次 A（实锤缺陷修复 + 注解消费 + 可切换并发）
 
-设计：`docs/MCP_UPLIFT_DESIGN.md`（四决策点已拍板；本批=批次 A，批次 B=状态面/_meta、C=OAuth 后续）。
+设计：`MCP_UPLIFT_DESIGN.md（已归档）`（四决策点已拍板；本批=批次 A，批次 B=状态面/_meta、C=OAuth 后续）。
 
 ### Fixed
 - **双层观察包装摘除**（实锤缺陷）：agentkit mcp 池出口本已 `WrapErrorAsObservation`，
@@ -4785,7 +4785,7 @@ client_credentials 裁定不做（mcp-go 无此 grant，等真实 IdP 需求）�
 ## [Phase③] - 2026-09-24 · 专家调度优化三阶段（设计提案全量实施）
 
 背景：意图驱动创建落地后（目标确认/意图补全），用户诉求的下一环即「意图定了之后，
-专家怎么被调度」。设计提案 6ede909（`docs/EXPERT_DISPATCH_DESIGN.md`）用户拍板
+专家怎么被调度」。设计提案 6ede909（`EXPERT_DISPATCH_DESIGN.md（已归档）`）用户拍板
 「全部都做」，三阶段全部落地。
 
 ### Added
@@ -5108,7 +5108,7 @@ UI 模式落地到扁鹊控制台。勘探结论与 file:line 证据见会话记
 背景：第一波（批次三十四）收口中断/队列/续跑/思考后，对 zai-org/ZCode 完整源码仓
 （core 包 compact/context/system-reminder）做第二波勘探。扁鹊多轮诊断的记忆面只有
 「近 8 条用户输入 + 上一轮结论截 1600 字」——final_report 单列每轮覆写，中期发现滚动
-蒸发，长会话 LLM 重复探查。设计取舍见 `docs/ZCODE_WAVE2_SPEC.md`。
+蒸发，长会话 LLM 重复探查。设计取舍见 `ZCODE_WAVE2_SPEC.md（已归档）`。
 
 ### Added
 - **跨轮结论滚动压缩**：新表 `bq_session_compact`（会话唯一行：Summary 压缩摘要 +
@@ -5181,9 +5181,9 @@ UI 模式落地到扁鹊控制台。勘探结论与 file:line 证据见会话记
 
 ## [Phase③] - 2026-09-21 · 批次三十四：对话引擎面补强（真队列 + 中断占位 + 续跑预算 + 跨副本取消 + 思考档位 + 目标驻留）
 
-背景：对标 ZCode 内核挖掘（`docs/ZCODE_RESEARCH.md`）+ 扁鹊四线现状摸底，结构性
+背景：对标 ZCode 内核挖掘（`ZCODE_RESEARCH.md（已归档）`）+ 扁鹊四线现状摸底，结构性
 问题归纳为「队列不真、中断无痕、续跑无界、跨副本不可控」。规划与拍板单见
-`docs/CONVERSATION_UPLIFT_SPEC.md`；本批次 P1-P3 全量落地（P3-4 跨供应商归一按
+`CONVERSATION_UPLIFT_SPEC.md（已归档）`；本批次 P1-P3 全量落地（P3-4 跨供应商归一按
 spec 裁定继续挂起）。
 
 ### Added
@@ -5361,7 +5361,7 @@ curl / 125 处 inline python3 提取的样板分布；本轮取保守迁移口�
 
 ## [Phase③] - 2026-09-20 · 缺陷修复：工具面缺失静默降级致真 LLM 诊断三连挂（heimdallr 复测挂因闭环）
 
-背景：heimdallr 真 LLM 稳定性复测（`lacus/heimdallr/docs/evaluations/2026-09-20-bianque-retest.md`）
+背景：heimdallr 真 LLM 稳定性复测（`lacus/heimdallr/2026-09-20-bianque-retest.md（已归档）`）
 pass^3=0/3：CPU 排查未调 get_processes、主机查询未调 get_system_inventory（各三连挂）、
 内存诊断输出证据全 `[]` 占位的报告。逐层取证（评测库事件流 + prompt tokens 侧写 +
 进程环境变量 + 双口径真机复现）定位根因链并修复。
@@ -5417,7 +5417,7 @@ pass^3=0/3：CPU 排查未调 get_processes、主机查询未调 get_system_inve
 背景：后端四轮整合（27-30）收官后转向前端 web/src（12.2k 行）。探索代理 14 项候选 →
 逐项核实 → 9 项实施；e2e 脚本样板收敛（226 处 curl/125 处 python3 断言样板）涉及
 1808 行回归网本体，留批次三十二单独做。spec 见
-`docs/superpowers/specs/2026-09-20-frontend-cohesion-design.md`。
+`2026-09-20-frontend-cohesion-design.md（已归档）`。
 
 ### Removed
 - 死导出/死类型/死 action：`stepTree.treeIsEmpty`、`planReport.parseLlmAssessment`
@@ -5468,7 +5468,7 @@ pass^3=0/3：CPU 排查未调 get_processes、主机查询未调 get_system_inve
 背景：前三轮深扫 scheduler/service-automation/repo/handler 后，本轮探索扫描转向外围面
 （agents/protocol/credentials/llm/markettool/run.go + service 存量文件），候选 12 项 →
 逐项人工核实 → 9 项实施。spec 见
-`docs/superpowers/specs/2026-09-20-backend-integration-round4-design.md`。
+`2026-09-20-backend-integration-round4-design.md（已归档）`。
 
 ### Fixed
 - **boot 期凭证 pack 双扫**：`setupMCPPool` 已做 ReloadPacks 首扫，run.go 专家插拔段又
@@ -5514,7 +5514,7 @@ pass^3=0/3：CPU 排查未调 get_processes、主机查询未调 get_system_inve
 ## [Phase③] - 2026-09-20 · 批次二十九：后端全面整合第三轮（生命周期收敛 + 日志损坏修复 + 状态/分页单源）
 
 背景：批次二十七/二十八后的第三轮全量梳理（探索代理 13 项候选 → 逐项人工核实 → 10 项
-实施）。spec 见 `docs/superpowers/specs/2026-09-20-backend-integration-round3-design.md`。
+实施）。spec 见 `2026-09-20-backend-integration-round3-design.md（已归档）`。
 
 ### Fixed
 - **日志损坏**：`Scheduler.logf` 无级别参数、恒走 Errorf；四处调用把级别串写进 format 位
@@ -5583,7 +5583,7 @@ pass^3=0/3：CPU 排查未调 get_processes、主机查询未调 get_system_inve
 背景：用户判定「给用户的认知成本太高」——盘点实证 11 项导航中 5 页为平台作者视角文案、
 读懂一轮诊断需 ~12 个概念（时间线混入引擎调试面）、总览 9 模块中 3 个纯状态无行动项。
 方案 B（角色分层+渐进披露）经拍板全量落地，spec 见
-`docs/superpowers/specs/2026-09-19-console-workbench-simplify-design.md`。
+`2026-09-19-console-workbench-simplify-design.md（已归档）`。
 
 ### Added
 - 导航分组：`routes.ts` 注册表加 `workbench`/`platform` 分组（工作台五页直出：总览/会话/
@@ -5637,7 +5637,7 @@ pass^3=0/3：CPU 排查未调 get_processes、主机查询未调 get_system_inve
 
 ## [Phase③] - 2026-09-16 · 批次十九：A5 数据源平面 + A7 k8sgpt 检查源适配器（立项即实施）
 
-背景：A5/A7 立项拍板单（`docs/superpowers/specs/2026-09-15-a5-a7-kickoff-decision.md`）决策即开工；
+背景：A5/A7 立项拍板单（`2026-09-15-a5-a7-kickoff-decision.md（已归档）`）决策即开工；
 同日完成真实模式实弹矩阵（真 LLM × 真 MCP 工具 × 真集群）与双副本审批进程级实弹。
 
 ### Added
@@ -5850,7 +5850,7 @@ pass^3=0/3：CPU 排查未调 get_processes、主机查询未调 get_system_inve
 
 ## [Phase③] - 2026-09-11 · 批次九：凭证平面（方案 B）
 
-背景：继专家/技能/MCP 之后的第四平面——凭证。类型声明式外置（YAML schema）+ 内建引擎（方案 B，用户拍板）；设计稿：`docs/superpowers/specs/2026-09-11-credential-plane-design.md`（ed17a02）；实施计划：`docs/superpowers/plans/2026-09-11-credential-plane.md`。
+背景：继专家/技能/MCP 之后的第四平面——凭证。类型声明式外置（YAML schema）+ 内建引擎（方案 B，用户拍板）；设计稿：`2026-09-11-credential-plane-design.md（已归档）`（ed17a02）；实施计划：`2026-09-11-credential-plane.md（已归档）`。
 
 ### Added（新增）
 - **凭证类型引擎**：`internal/credentials`——Registry（defs/*.yaml go:embed、api_version 门、两轮加载解 credential_ref、单类型局部失败）、schema 校验矩阵（12 条：路径逃逸/env 名/枚举/renderer 注册表等）、三种受控注入机制（content_from 直写/内建渲染器/env 三占位符——YAML 不含模板引擎，防注入面失控）。
@@ -5874,7 +5874,7 @@ pass^3=0/3：CPU 排查未调 get_processes、主机查询未调 get_system_inve
 
 ## [Phase③] - 2026-09-11 · 批次八：完整版 E/F（控制台体验 + 作者工具链）
 
-背景：三平面完整版规划收尾批次——后端 A–D 已交付（批次七），本批次把血缘/影响面/契约做成控制台可见、作者可自检。设计：`docs/superpowers/specs/2026-09-10-expert-skill-mcp-full-plan.md` §Phase E/F；包契约：`docs/PACK_GUIDE.md` §8。
+背景：三平面完整版规划收尾批次——后端 A–D 已交付（批次七），本批次把血缘/影响面/契约做成控制台可见、作者可自检。设计：`2026-09-10-expert-skill-mcp-full-plan.md（已归档）` §Phase E/F；包契约：`docs/PACK_GUIDE.md` §8。
 
 ### Added（新增）
 - **血缘「跳转对侧」（E）**：资产页视图全局化（`assetNavStore`：view+focus+seq）；技能页 MCP 依赖/被引用专家、MCP 页授予专家/技能依赖、专家卡 grants 行均可点跨页跳转并金色脉冲高亮定位（`useAssetFocus` scrollIntoView）；专家卡技能 chip tooltip 带文件基座区间/optional（契约清单）。
@@ -5899,7 +5899,7 @@ pass^3=0/3：CPU 排查未调 get_processes、主机查询未调 get_system_inve
 
 ## [Phase③] - 2026-09-11 · 批次七：三平面完整版契约（A–D 后端批）
 
-背景：完整版规划经评审修订后实施（评审硬伤：min_version 失败级与「契约记录非探测」自相矛盾→降警告；A1 挂摘×区间校验顺序未定义→钉死「有挂摘整跳过」；manifest 多包同名无规则→字典序第一生效+整文件替换；Lineage 与三 list API 双份计算→改单源）。设计：`docs/superpowers/specs/2026-09-10-expert-skill-mcp-full-plan.md`（§7 决策记录含 ★ 推翻标注）；包契约：`docs/PACK_GUIDE.md` §2/§3/§4.1/§4.2。
+背景：完整版规划经评审修订后实施（评审硬伤：min_version 失败级与「契约记录非探测」自相矛盾→降警告；A1 挂摘×区间校验顺序未定义→钉死「有挂摘整跳过」；manifest 多包同名无规则→字典序第一生效+整文件替换；Lineage 与三 list API 双份计算→改单源）。设计：`2026-09-10-expert-skill-mcp-full-plan.md（已归档）`（§7 决策记录含 ★ 推翻标注）；包契约：`docs/PACK_GUIDE.md` §2/§3/§4.1/§4.2。
 
 ### Added（新增）
 - **Phase A 契约强化**：`agent.yaml` skills 升级 `SkillRef`（裸串/`{name,version,optional}` 兼容 Unmarshal，运行时消费方读派生名字列表零波及）；版本区间（Masterminds/semver，空格=AND）**无挂摘时不满足 → reload 400**（有意推翻 MVP「仅警告」，见 spec §7）；`optional: true` 缺失 → 警告+剔出有效集；技能 `provides` 能力标签（登记+展示，跨技能重复 → 警告）；pack.yaml `changelog` 展示字段。
@@ -5919,7 +5919,7 @@ pass^3=0/3：CPU 排查未调 get_processes、主机查询未调 get_system_inve
 
 ## [Phase③] - 2026-09-10 · 批次六：三平面解耦 MVP（专家/技能/MCP 可追溯迭代）
 
-背景：平台化后插拔已成立，痛点变成「三类资产各自迭代时彼此看不见」——技能对 MCP 的依赖写在散文里、无版本/成熟度、血缘不可见、弃用无窗口。本批次交付最小闭环。设计：`docs/superpowers/specs/2026-09-10-expert-skill-mcp-decoupling.md`；完整版路线：`docs/superpowers/specs/2026-09-10-expert-skill-mcp-full-plan.md`；包契约：`docs/PACK_GUIDE.md` §4.1。
+背景：平台化后插拔已成立，痛点变成「三类资产各自迭代时彼此看不见」——技能对 MCP 的依赖写在散文里、无版本/成熟度、血缘不可见、弃用无窗口。本批次交付最小闭环。设计：`2026-09-10-expert-skill-mcp-decoupling.md（已归档）`；完整版路线：`2026-09-10-expert-skill-mcp-full-plan.md（已归档）`；包契约：`docs/PACK_GUIDE.md` §4.1。
 
 ### Added（新增）
 - **技能 frontmatter 契约升级（yaml.v3）**：`version`（SemVer，缺省 0.0.0）、`maturity`（experimental|stable|frozen|deprecated）、`requires_mcp[{server,tools}]`（机器可读 MCP 依赖，血缘+配置存在性，不拦截派发）、`deprecated{replaced_by,remove_after}`。非法 YAML/maturity/SemVer → reload fail-fast。
@@ -5973,7 +5973,7 @@ pass^3=0/3：CPU 排查未调 get_processes、主机查询未调 get_system_inve
 
 ## [Phase③] - 2026-09-10 · 平台化批次：专家可插拔体系（外置领域包 + 页面启停 + 通用诊断平台化）
 
-背景：把 bianque 从「自带专家天团的产品」升级为「通用诊断平台」——专家=外置内容包（experts/ 领域包目录，二进制零专家），平台核心=引擎+控制台+工具底座。后续 k8s/MySQL 等领域以包接入（放包 + 挂 MCP 工具），平台代码零改动。设计 spec：`docs/superpowers/specs/2026-09-10-pluggable-experts-design.md`（含两轮代码级审查修正），实施计划与验收：`docs/superpowers/plans/2026-09-10-pluggable-experts.md`。
+背景：把 bianque 从「自带专家天团的产品」升级为「通用诊断平台」——专家=外置内容包（experts/ 领域包目录，二进制零专家），平台核心=引擎+控制台+工具底座。后续 k8s/MySQL 等领域以包接入（放包 + 挂 MCP 工具），平台代码零改动。设计 spec：`2026-09-10-pluggable-experts-design.md（已归档）`（含两轮代码级审查修正），实施计划与验收：`2026-09-10-pluggable-experts.md（已归档）`。
 
 ### Added（新增）
 - **领域包加载器 `agents.LoadExperts`**（packs.go）：experts/ 目录扫描 + pack.yaml（api_version 门）+ 专家 agent.yaml（def 与路由条目合并声明）+ 消歧规则包内化（disambiguation.yaml，删包即连同卸载）；校验矩阵扩展：api_version 门、跨包冲突分层判定（同优先级重复=失败、跨层=警告高优先级胜出、消歧 keyword 跨包重复一律失败）、workflow/ 保留命名空间白名单（system-patrol/perf-tuning）、路径逃逸拦截（fs.ValidPath，FS 化新增攻击面）、引用闭包锁（硬规则 target=fault-diagnosis 必须存在且锁定）、P0 红线条目强制锁定、route_group 合法清单数据化到 _shared/agents.yaml、跨包同层多命中按（包名字典序,声明序）确定性排序。**注册即授权**：路由条目自动获得主调度器派发权限边。
@@ -6118,7 +6118,7 @@ pass^3=0/3：CPU 排查未调 get_processes、主机查询未调 get_system_inve
 - **控制台并行组标题按父环节语义区分**：`timeline.ts` 折叠组标题不再写死「专家会诊」——父环节为 `workflow/system-patrol` 时显示「巡检采集」（巡检的并行子采集本就不是会诊），故障链子诊断保持「专家会诊」；详情骨架缺失（parent_step_id=0）回退「专家会诊」。`FRONTEND_DESIGN.md` 融合规则同步。
 
 ### Changed（优化）
-- 语义变更连带：`TestClassifyMismatch`（「检查必归巡检」锁定用例）重写为 `TestClassifyCheckDomain`（域词→域专家 + 无域词→巡检兜底双断言）；`TestA1ReadOnlyTriage` 输入改回 `docs/PHASE1_PLAN.md` A1 DoD 原输入「内存OOM」（不带「检查」，回归故障链本意——此前被「检查」消歧兜底实际走的是巡检流）；README 创建会话示例输入改为故障链语义并补路由速记。
+- 语义变更连带：`TestClassifyMismatch`（「检查必归巡检」锁定用例）重写为 `TestClassifyCheckDomain`（域词→域专家 + 无域词→巡检兜底双断言）；`TestA1ReadOnlyTriage` 输入改回 `PHASE1_PLAN.md（已归档）` A1 DoD 原输入「内存OOM」（不带「检查」，回归故障链本意——此前被「检查」消歧兜底实际走的是巡检流）；README 创建会话示例输入改为故障链语义并补路由速记。
 
 ### Tests（测试）
 - `intent_test.go` 消歧用例扩充：检查+磁盘/内存/网络直派对应专家，含复盘原始 case「检查本机器磁盘空间分布」回归锁定；`scheduler_test.go` A1 输入同步；vitest `timeline.test.ts` 新增巡检/故障链双组标题断言（缺骨架回退不变）。Go 侧 agents+scheduler 全绿；前端 vitest 47/47、`tsc --noEmit` 通过。
@@ -6126,7 +6126,7 @@ pass^3=0/3：CPU 排查未调 get_processes、主机查询未调 get_system_inve
 ## [Phase③] - 2026-09-09 · 报告数据可视化（charts 饼图/折线图）
 
 ### Added（新增）
-- **统一报告协议新增可选 `charts` 字段（`protocol.Report.Charts []ChartSpec`）**：专家在报告 JSON 里结构化给出图表定义——占比类（磁盘用量、内存分布）`type=pie` 用 `items`，时序类（一段时间网络流量）`type=line` 用 `series`（4–12 采样点）。容错解码（`ChartSpec.UnmarshalJSON`）对齐 StringList 哲学「宽容留给格式」：type 漂移归一（donut→pie、line_chart/trend/timeseries→line，缺省按 items/series 形态推断）、数值字符串化容忍（`"62.4%"`）、键名回退（percent/v/name/time）、无效点丢弃；charts 单对象包数组、字符串等无结构形态删除——**任何图表畸形只损失该图表本身，绝不让整份报告解析失败**。`Validate` 不校验 charts（展示性字段无治理语义）；`Render`（markdown 分享文本）不含图表。设计 spec：`docs/superpowers/specs/2026-09-09-report-charts-design.md`。
+- **统一报告协议新增可选 `charts` 字段（`protocol.Report.Charts []ChartSpec`）**：专家在报告 JSON 里结构化给出图表定义——占比类（磁盘用量、内存分布）`type=pie` 用 `items`，时序类（一段时间网络流量）`type=line` 用 `series`（4–12 采样点）。容错解码（`ChartSpec.UnmarshalJSON`）对齐 StringList 哲学「宽容留给格式」：type 漂移归一（donut→pie、line_chart/trend/timeseries→line，缺省按 items/series 形态推断）、数值字符串化容忍（`"62.4%"`）、键名回退（percent/v/name/time）、无效点丢弃；charts 单对象包数组、字符串等无结构形态删除——**任何图表畸形只损失该图表本身，绝不让整份报告解析失败**。`Validate` 不校验 charts（展示性字段无治理语义）；`Render`（markdown 分享文本）不含图表。设计 spec：`2026-09-09-report-charts-design.md（已归档）`。
 - **控制台图表渲染（纯 SVG 零新依赖）**：`web/src/utils/charts.ts` `normalizeCharts` 二次归一（与 Go 侧同语义，产出判别联合 `ChartSpecVM`，无有效数据的 spec 剔除宁缺毋滥）；`components/charts/` `PieChart`（donut+图例 label/value/百分比+扇区 hover 高亮与 `<title>` 提示，value 降序从 12 点起画）、`LineChart`（多系列+y 轴网格刻度+x 标签抽稀≤6+数据点+hover 最近采样点竖线与提示框）、`ChartBlock` 容器；`PlanReportView` 在结论/影响之后网格排布（深色主题 8 色调色板）。
 - **四个专家 prompt 增「数据可视化（可选字段 charts）」节**：io-analysis（各挂载点已用容量 pie / 利用率采样 line）、network-analysis（`/proc/net/dev` 两次采样差值或 `sar -n DEV` 流量 line，4–12 点 / 端口连接数 pie）、memory-analysis（free 内存分布 pie / 可用内存趋势 line）、security-assistant（风险等级/端口分布 pie、失败登录时序 line）。统一铁律：**只画真实采集到的数据严禁编造，无合适图表省略该字段**。
 - **mock 默认报告自带图表样例**（磁盘用量 pie + eth0 流量双系列 line），`BQ_LLM_MOCK=1` 演示开箱见图。
@@ -6165,7 +6165,7 @@ pass^3=0/3：CPU 排查未调 get_processes、主机查询未调 get_system_inve
 
 ## [Phase③] - 2026-09-09 · 控制台可观测性（DeepSeek harness 式：token 消耗 / 思维过程 / 调用关系）
 
-设计定稿与取舍记录见 `docs/superpowers/specs/2026-09-09-console-observability-design.md`。
+设计定稿与取舍记录见 `2026-09-09-console-observability-design.md（已归档）`。
 
 ### Added（新增）
 - **LLM 用量全链采集（不改 agentkit）**：`internal/llm/obs.go` 自定义 eino callbacks.Handler——单次 ChatModel 调用取完整 TokenUsage（含 cached/reasoning tokens、finish_reason、request 级耗时），归因（session/step/agent）由 `HandleTask`（会话级）/`Runner.Run`（环节级+轮次计数）经 ctx 注入，无归因调用静默跳过；compose/adk 嵌套包装的杂散 OnEnd（无 RunInfo）跳过——防 token 双计（mock 冒烟实测抓到）。mock 模型附带 chars/4 模拟用量，演示模式 token 面板同样有数据。
@@ -6240,7 +6240,7 @@ pass^3=0/3：CPU 排查未调 get_processes、主机查询未调 get_system_inve
 - 协议容错补口（实弹）：decision 自造枚举归一（hold/none 等同义词→空）；字符串感知的结构位全角标点修复；对象形态字符串字段（redirect:{"to","reason"}）扁平化。
 
 ### Changed（变更）
-- **Web 控制台重构落地**（蓝图 [`docs/FRONTEND_DESIGN.md`](docs/FRONTEND_DESIGN.md)）：App.tsx 479→117 行纯布局壳；zustand 单 store（`applyEvent` 唯一"事件→状态"翻译器，取代 useEffect 编排，唯一新增依赖）；`buildTimeline` 纯函数；api / components（layout·session·timeline·shared）/ hooks / types / utils 分层；SSE 断线按 after 游标指数退避手动重连（1s→8s 封顶，不依赖 EventSource 原生重连）；plan_report / llm_risk_assessment JSON 串结构化解析渲染。
+- **Web 控制台重构落地**（蓝图 `FRONTEND_DESIGN.md（已归档）`（已归档））：App.tsx 479→117 行纯布局壳；zustand 单 store（`applyEvent` 唯一"事件→状态"翻译器，取代 useEffect 编排，唯一新增依赖）；`buildTimeline` 纯函数；api / components（layout·session·timeline·shared）/ hooks / types / utils 分层；SSE 断线按 after 游标指数退避手动重连（1s→8s 封顶，不依赖 EventSource 原生重连）；plan_report / llm_risk_assessment JSON 串结构化解析渲染。
 - 错误语义统一 ekit BizError：repo/service 层 `ErrNotFound`/`ErrConflict` 哨兵改 `NewNotFoundError`/`NewBadRequestError`/`NewConflictError`，中间件按 HTTPCode 直接落 404/400/409。
 - `/metrics` 指标统一注册 ekit metrics.Registry（与中间件 HTTP 指标同源），端点由 ekit hertz/metrics 暴露（main 撤自装配 expfmt）。
 - 列表接口瘦身：会话列表摘要投影（session_id/case_id/status/title 4 列）、环节列表仅取展示列，final_report / report_json 等大字段不再拖列表接口。
@@ -6252,18 +6252,18 @@ pass^3=0/3：CPU 排查未调 get_processes、主机查询未调 get_system_inve
 
 7 agent 全拓扑平移（19 节点）、真执行治理链（审批→核销→RealRun→post-verify）、L4 双确认 + HMAC 凭据、
 风险评估 agent、巡检入口、A1-A16 一键验收 13/13、知识检索去 RAGFlow 化（自研 rag.Local）、
-obsx 追踪贯穿。详见 `docs/PHASE2_PLAN.md` 与 git 历史（48d6940 收官）。
+obsx 追踪贯穿。详见 `PHASE2_PLAN.md（已归档）` 与 git 历史（48d6940 收官）。
 
 ## [Phase①] - 2026-09 上旬
 
 双模式骨架（standalone SQLite 零依赖 / cluster 契约先行）、治理闸门语义移植（kyaiops-filter.js）、
 统一报告协议（宽容解析 + 严格白名单）、事件单源双写（bq_event + SSE）、A1-A8 端到端。
-详见 `docs/PHASE1_PLAN.md`（v1.3）与 git 历史。
+详见 `PHASE1_PLAN.md（已归档）`（v1.3）与 git 历史。
 
 ## [Phase③] - 2026-09-20 · 批次二十八：后端全面整合·第二轮（骨架下沉 + 假复用修正 + 环节状态收口）
 
 批次二十七单源锚点之上的深化，纯重构行为保持，spec 见
-`docs/superpowers/specs/2026-09-20-backend-integration-round2-design.md`。
+`2026-09-20-backend-integration-round2-design.md（已归档）`。
 
 ### Changed
 - MCP 信封解析骨架下沉 `protocol.EnvelopeCandidates`：三处 JSON 解析器
@@ -6294,7 +6294,7 @@ obsx 追踪贯穿。详见 `docs/PHASE2_PLAN.md` 与 git 历史（48d6940 收官
 
 背景：用户指令「后端布局混乱、复用度低，深度优化」。全量只读审计出 19 组重复后按
 收益/风险比选型，纯重构（行为保持），spec 见
-`docs/superpowers/specs/2026-09-19-backend-cohesion-refactor-design.md`。
+`2026-09-19-backend-cohesion-refactor-design.md（已归档）`。
 
 ### Changed
 - 事件发布单源：service 侧「脱敏→落库 bq_event 拿游标 ID→广播」三步曲 10 份手写拷贝

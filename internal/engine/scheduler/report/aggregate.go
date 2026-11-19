@@ -56,7 +56,7 @@ func DegradedReport(defName string, err error) protocol.Report {
 	}
 }
 
-// Aggregate N→1 聚合（PHASE1_PLAN §4.4/AGENTS 报告协议）：
+// Aggregate N→1 聚合（Phase① §4.4/AGENTS 报告协议）：
 // evidence 透传合并下游条目（保留 snippet 原样、不二次提炼）；charts 同语义透传
 // （去重+上限）；confidence 取最低；executed_steps 汇总；severity 取最高（只升不降，
 // 批次一百三十七）；impact_scopes 去重合并；证据编号缺省补挂（合成报告兜底）。

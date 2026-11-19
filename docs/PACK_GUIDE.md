@@ -4,9 +4,7 @@ bianque 是通用诊断平台：核心=引擎（路由/编排/审批/报告）+ 
 **专家=外置内容包**。新领域（k8s、MySQL、中间件……）接入 = 放一个领域包目录 + 挂 MCP
 工具服务，平台代码零改动。本指南是包格式的对外契约：
 
-- 平台插拔：`docs/superpowers/specs/2026-09-10-pluggable-experts-design.md`
-- 三平面解耦 MVP：`docs/superpowers/specs/2026-09-10-expert-skill-mcp-decoupling.md`
-- 三平面完整版路线：`docs/superpowers/specs/2026-09-10-expert-skill-mcp-full-plan.md`
+- 平台插拔 / 三平面解耦 MVP / 三平面完整版路线（2026-09-10 三份设计档已归档 git 历史）
 
 ## 1. 目录布局
 

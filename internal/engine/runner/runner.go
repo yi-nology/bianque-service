@@ -1,4 +1,4 @@
-// Package runner LLM agent 运行时：prompt 组装 → 工具绑定 → agentrun ReAct → 协议校验（PHASE1_PLAN §4.2）。
+// Package runner LLM agent 运行时：prompt 组装 → 工具绑定 → agentrun ReAct → 协议校验（Phase① §4.2）。
 package runner
 
 import (

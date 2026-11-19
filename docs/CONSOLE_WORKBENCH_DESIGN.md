@@ -400,9 +400,8 @@ service→terminal→tools 的反向链。**正解**：终端能力收口在
 
 ## 11. 相关文档
 
-- `docs/OCTOP_RESEARCH.md` —— Octop 平台机制调研（2026-09）
-- `docs/FRONTEND_DESIGN.md` —— 控制台前端设计约定
 - `docs/PRODUCT_EVOLUTION_20261020.md` §8.97 —— 本批次台账
+- 前端分层与 Octop 对标调研（2026-09）—— 已归档 git 历史
 
 ---
 

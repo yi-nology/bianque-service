@@ -18,7 +18,7 @@ import (
 	"github.com/yi-nology/gopkg/bot"
 )
 
-// Notifier 审批事件 IM 推送（PHASE3_PLAN WP-N1）：审批单创建/决策/超时向 webhook 发卡片。
+// Notifier 审批事件 IM 推送（Phase③ WP-N1）：审批单创建/决策/超时向 webhook 发卡片。
 // channel 决定封装格式——企微/钉钉/飞书群机器人 JSON 契约各不相同；octopus 模板网关走 raw 透传
 // （模板渲染 Phase④ 接）。url 为空 = 不推送（Phase② 行为）。fire-and-forget：通知失败不阻塞审批主流程，
 // 5s 超时（N-1 验收口径：L2+ 审批单 5s 内可见）。

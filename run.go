@@ -1433,8 +1433,8 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 		}
 		builtinRegistry["read_spill"] = spillTool
 	}
-	// run_program 程序化工具编排（批三百零五，PTC P1 试点，设计档
-	// docs/PTC_RUNTIME_DESIGN_20261011.md）：模型写 JS 程序在进程内 goja VM 执行，
+	// run_program 程序化工具编排（批三百零五，PTC P1 试点）：模型写 JS 程序在进程内
+	// goja VM 执行，
 	// 经 host.<工具名> 绑定调用本环节已授予工具，N 次采集归并成一个小结果回上下文。
 	// 三预算闸=conf ptc.*（deadline/调用次数/输出字节）；授予面=agent.yaml allow 显式
 	// 声明（P1 试点只授 generalist/explore——只读面零变更风险）。

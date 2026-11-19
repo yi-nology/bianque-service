@@ -1,4 +1,4 @@
-// Package repo GORM 数据访问（双方言共用：SQLite standalone / PostgreSQL cluster，PHASE1_PLAN §6.0）。
+// Package repo GORM 数据访问（双方言共用：SQLite standalone / PostgreSQL cluster，Phase① §6.0）。
 //
 // 本包按聚合拆文件（同包纯函数，零行为语义）：
 //

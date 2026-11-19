@@ -1,7 +1,7 @@
 // Package model 定义扁鹊的全部持久化表（数据层）。
 //
 // 约定：JSON 列一律 json.RawMessage + serializer:json + type:text——双方言
-// （SQLite/PostgreSQL）同构；时间比较在应用层做，不使用数据库时间函数（PHASE1_PLAN §6.0）。
+// （SQLite/PostgreSQL）同构；时间比较在应用层做，不使用数据库时间函数（Phase① §6.0）。
 //
 // 本文件曾把 47 个 struct / 约 60 张表堆在单文件（1036 行），改为**按域分文件**：
 // 每个文件一个业务域，改一个域不必读全包。分域清单如下（新增类型请归入对应域）。

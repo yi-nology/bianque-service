@@ -1,6 +1,6 @@
 // Package handlers_test 契约一致性测试：idl/bianque.thrift 声明的全部路由必须与
 // 生成 router 实际注册的运行时路由完全一致——hz update 漏跑、router 接线被误删
-// （含 SSE / Markdown 直出两个体直写端点）在此被拦截（PHASE2_PLAN Hz-4 延续）。
+// （含 SSE / Markdown 直出两个体直写端点）在此被拦截（Phase② Hz-4 延续）。
 // 路由本身由 hz 从 IDL 生成，漂移面收敛为「IDL ↔ 生成产物」。
 // 注：method 统一小写（与 IDL api.get/api.post 捕获值一致）。
 package bianque_test

@@ -1,5 +1,5 @@
-// audit_svc 管理操作审计面（批次二百六十六，企业级 P0；spec
-// docs/superpowers/specs/2026-10-10-enterprise-p0-design.md §①）。
+// audit_svc 管理操作审计面（批次二百六十六，企业级 P0；spec 2026-10-10 企业级 P0 设计
+// §①，设计档已归档 git 历史）。
 //
 // 与既有两套留痕的分工：bq_access_log=HTTP 行为面（中间件自动、30 天）；
 // bq_event=运行过程面（PublishEvent，会被 events.retention_days 清扫）；

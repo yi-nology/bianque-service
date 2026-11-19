@@ -12,6 +12,9 @@ spec:
     - name: http
       port: {{ .Values.frontend.service.port | default 8080 }}
       targetPort: http
+      {{- with .Values.frontend.service.nodePort }}
+      nodePort: {{ . }}
+      {{- end }}
   # 同步独立 selector（见 frontend-deployment.yaml 头注；勿复用 base selectorLabels）
   selector:
     app.kubernetes.io/instance: {{ .Release.Name }}

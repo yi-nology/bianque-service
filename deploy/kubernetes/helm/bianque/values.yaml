@@ -76,6 +76,8 @@ frontend:
   service:
     type: ClusterIP
     port: 8080
+    # NodePort 直开（无 ingress controller 的环境；如 43 上 https://10.60.226.43:<nodePort>）
+    nodePort: null
   # dist 静态文件宿主目录（hostPath 必须钉节点——单节点部署时填 nodeSelector）
   distHostPath: ""
   # hostPath 部署必须钉节点（多节点集群不钉会调度到没有 dist 的节点 → 空白站）

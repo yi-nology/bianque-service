@@ -43,7 +43,7 @@ knowledge/.milvus-index-state.json
 
 # 本地工具 scratch（安全扫描历史 / 草稿 / 评测数据，均不入库）
 /.mimosa/
-/.v2c/
+.v2c/
 
 # 代理工作区状态与视检截图（ZCode 等代理的会话状态目录 / 沙盘目检截图落仓库根）
 /.zcode/
@@ -99,4 +99,6 @@ __pycache__/
 /video-governance/
 /video-elevator/
 /video-arch/
-/.video_agent/
+# .video_agent 是代理插件 scratch（plugin_root 指向本机缓存）——不锚定仓根，
+# 任意深度（实测落过 web/src/ 下）都忽略。
+.video_agent/

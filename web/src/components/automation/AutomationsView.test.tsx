@@ -8,12 +8,14 @@ import { App as AntApp } from 'antd';
 // store 桩：selector 形态直通可变状态（workflowsStore 本组件只读 + refreshAll/loadAll 动作）。
 const storeState: {
   automations: unknown[];
+  chains: unknown[];
   loading: boolean;
   loaded: boolean;
   loadAll: ReturnType<typeof vi.fn>;
   refreshAll: ReturnType<typeof vi.fn>;
 } = {
   automations: [],
+  chains: [],
   loading: false,
   loaded: true,
   loadAll: vi.fn(),
@@ -27,6 +29,21 @@ vi.mock('../../api/automations', () => ({
   triggerAutomation: vi.fn(),
   setAutomationEnabled: vi.fn(),
   deleteAutomation: vi.fn(),
+  // 批618：空态模板点击会切进 AutomationEditView——它消费的导出也要在 mock 面里
+  previewCron: vi.fn().mockResolvedValue({ times: [] }),
+  createAutomation: vi.fn(),
+  updateAutomation: vi.fn(),
+  nlDraftAutomation: vi.fn(),
+}));
+vi.mock('../../api/credentials', () => ({
+  listCredentials: vi.fn().mockResolvedValue({ credentials: [] }),
+}));
+vi.mock('../../hooks/useExpertNames', () => ({
+  useExpertOptions: () => ({ experts: [], bySlug: {} }),
+}));
+vi.mock('../../hooks/useTeamInfos', () => ({
+  useTeamInfos: () => [],
+  toTeamOptions: () => [],
 }));
 
 import * as autoApi from '../../api/automations';
@@ -137,5 +154,22 @@ describe('AutomationsView 卡片列表（批610）', () => {
       fireEvent.click(editItem);
       expect(window.location.hash).toBe('#/workflows?tab=schedules&edit=a1');
     });
+  });
+});
+
+// 批618：空态模板目录——空列表时给 4 张场景模板卡；点卡=预填进编辑页（草稿读后即清，
+// 因此断言编辑页表单已预填，而不是草稿还在 store 里）。
+describe('AutomationsView 批618 模板目录', () => {
+  it('空态显示模板卡，点击后编辑页按模板预填', async () => {
+    window.location.hash = '#/workflows?tab=schedules';
+    render(<AntApp><AutomationsView /></AntApp>);
+    const cards = screen.getAllByTestId('automation-template');
+    expect(cards.length).toBeGreaterThanOrEqual(4);
+    expect(screen.getByText('每日全量巡检')).toBeTruthy();
+    // 工作日模板的 cron 已被 describeCron 人话化（批618 扩展）
+    expect(screen.getByText('工作日 18:00')).toBeTruthy();
+    fireEvent.click(screen.getByText('每日全量巡检'));
+    // 切进编辑页并预填（草稿被 AutomationEditView 消费）
+    await waitFor(() => expect(screen.getByDisplayValue('每日全量巡检')).toBeTruthy());
   });
 });

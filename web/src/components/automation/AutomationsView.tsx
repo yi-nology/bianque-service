@@ -20,10 +20,12 @@ import { confirmOnDisable } from '../shared/confirmOnDisable';
 import { AUTOMATION_STATUS_TAG, entryPlain } from '../../utils/vocab';
 import { fmtDateTime } from '../../utils/datetime';
 import { summarizeAutomationSchedule } from '../../utils/scheduleRule';
+import { describeCron } from '../../utils/cron';
 import { fmtRelativeFuture } from '../../utils/datetime';
 import { useWorkflowEditId } from '../workflows/workflowTab';
 import { useAutomationDraftStore } from '../../store/automationDraftStore';
 import { AutomationEditView } from './AutomationEditView';
+import { AUTOMATION_TEMPLATES } from './automationTemplates';
 import { BianqueEmpty } from '../shared/BianqueEmpty';
 
 type StatusFilter = 'all' | 'active' | 'paused' | 'completed' | 'failed';
@@ -38,11 +40,15 @@ export function AutomationsView() {
   const [creating, setCreating] = useState(false);
   // 建议卡/链触发器草稿在途：进入新建编辑页（AutomationEditView mount 消费预填后 clear）。
   const draftExists = useAutomationDraftStore((s) => s.draft !== null);
+  const showDraft = useAutomationDraftStore((s) => s.show);
   useEffect(() => {
     if (draftExists) setCreating(true);
   }, [draftExists]);
   // 状态筛选胶囊（批610 四态，status 单源；不再用 enabled 布尔）
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
+  // 立即运行在途镜像（批616）。⚠️ 必须声明在「切编辑页早退」之前：hooks 顺序固定，
+  // 早退后新增 hook = 列表→编辑页切换时少跑 hook ⇒ React「Rendered fewer hooks」崩。
+  const [runPending, setRunPending] = useState<string[]>([]);
 
   const automations = useWorkflowsStore((s) => s.automations);
   const loading = useWorkflowsStore((s) => s.loading);
@@ -84,7 +90,6 @@ export function AutomationsView() {
     );
   }
 
-  const [runPending, setRunPending] = useState<string[]>([]);
   const runNow = (a: AutomationView) => {
     if (runningNow.has(a.id)) return;
     runningNow.add(a.id);
@@ -172,11 +177,36 @@ export function AutomationsView() {
         </Space>
         <Spin spinning={loading && !loaded}>
           {filtered.length === 0 ? (
-            <div style={{ display: 'grid', placeItems: 'center', padding: 40 }}>
-              <BianqueEmpty />
-              <Typography.Text type="secondary">
-                {automations.length === 0 ? '还没有定时任务——把每天要做的巡检交给扁鹊' : '该状态下暂无定时任务'}
-              </Typography.Text>
+            <div style={{ padding: '24px 8px' }}>
+              <div style={{ display: 'grid', placeItems: 'center', gap: 4, marginBottom: automations.length === 0 ? 16 : 0 }}>
+                <BianqueEmpty />
+                <Typography.Text type="secondary">
+                  {automations.length === 0 ? '还没有定时任务——从模板开始，或点「新建定时任务」' : '该状态下暂无定时任务'}
+                </Typography.Text>
+              </div>
+              {/* 模板目录（批618，对标 ZCode 模板区）：空态一键预填，人工确认后才保存 */}
+              {automations.length === 0 && (
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(250px, 1fr))', gap: 10 }}>
+                  {AUTOMATION_TEMPLATES.map((t) => (
+                    <Card
+                      key={t.key}
+                      size="small"
+                      hoverable
+                      data-testid="automation-template"
+                      styles={{ body: { padding: '10px 12px' } }}
+                      onClick={() => showDraft(t.draft)}
+                    >
+                      <Space direction="vertical" size={4}>
+                        <b style={{ fontSize: 13 }}>{t.title}</b>
+                        <Typography.Text type="secondary" style={{ fontSize: 12 }}>{t.summary}</Typography.Text>
+                        <Tag icon={<ClockCircleOutlined />} color="blue" style={{ marginInlineEnd: 0, width: 'fit-content' }}>
+                          {describeCron(t.draft.cron_hint) ?? t.draft.cron_hint}
+                        </Tag>
+                      </Space>
+                    </Card>
+                  ))}
+                </div>
+              )}
             </div>
           ) : (
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(340px, 1fr))', gap: 10 }}>

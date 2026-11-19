@@ -29,7 +29,7 @@ vi.mock('../../api/automations', () => ({
   }),
 }));
 
-import { WorkflowRunsTab } from './WorkflowRunsTab';
+import { WorkflowRunsTab, chainOptionsOf, filterChainRuns } from './WorkflowRunsTab';
 
 beforeEach(() => {
   window.matchMedia = ((q: string) => ({
@@ -54,5 +54,30 @@ describe('WorkflowRunsTab', () => {
     expect(await screen.findByText('定时触发簿记')).toBeTruthy();
     expect(screen.getByText('每天巡检')).toBeTruthy();
     expect(screen.getByText('跳过·重叠')).toBeTruthy();
+  });
+});
+
+// 批618：主表筛选纯函数（状态 + 工作流双维）与工作流候选提取。
+describe('filterChainRuns / chainOptionsOf（批618）', () => {
+  const rows = [
+    { session_id: 's1', status: 'failed', pinned_expert: 'workflow/custom/io' },
+    { session_id: 's2', status: 'succeeded', pinned_expert: 'workflow/custom/patrol' },
+    { session_id: 's3', status: 'running', pinned_expert: '' },
+    { session_id: 's4', status: 'failed', pinned_expert: 'workflow/custom/io' },
+  ] as never[];
+
+  it('状态 + 工作流双维筛选；空串=不筛', () => {
+    expect(filterChainRuns(rows, 'all', '').length).toBe(4);
+    expect(filterChainRuns(rows, 'failed', '').map((r) => r.session_id)).toEqual(['s1', 's4']);
+    expect(filterChainRuns(rows, 'all', 'workflow/custom/io').map((r) => r.session_id)).toEqual(['s1', 's4']);
+    expect(filterChainRuns(rows, 'failed', 'workflow/custom/io').map((r) => r.session_id)).toEqual(['s1', 's4']);
+    expect(filterChainRuns(rows, 'failed', 'workflow/custom/patrol')).toEqual([]);
+  });
+
+  it('工作流候选：去重 + 排序 + 空 slug 不进候选', () => {
+    expect(chainOptionsOf(rows)).toEqual([
+      { value: 'workflow/custom/io', label: 'workflow/custom/io' },
+      { value: 'workflow/custom/patrol', label: 'workflow/custom/patrol' },
+    ]);
   });
 });

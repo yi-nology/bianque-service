@@ -2,7 +2,7 @@
 // 主表=全工作流 entry=chain 会话（getChainRuns 空 slug 全局语义，覆盖手动/定时/告警全部
 // 触发来源）；下方「定时触发簿记」段=跨规则最近异常拍（skipped/failed——到点但没建成
 // 会话的触发在这里显形，团队作用域服务端裁定）。挂账语义见批一百七十二收尾注记。
-import { App as AntApp, Button, Empty, Segmented, Space, Spin, Table, Tag, Tooltip, Typography } from 'antd';
+import { App as AntApp, Button, Checkbox, Empty, Segmented, Select, Space, Spin, Table, Tag, Tooltip, Typography } from 'antd';
 import { ApartmentOutlined, HistoryOutlined, ReloadOutlined } from '@ant-design/icons';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import * as chainsApi from '../../api/chains';
@@ -21,6 +21,20 @@ import { ChainTopologyDrawer } from '../chains/ChainTopologyDrawer';
 // 簿记异常态（触发失败/重叠跳过——没建成会话的拍；run_pending 是进行中不算异常）。
 const BOOKKEEPING_ABNORMAL = new Set(['skipped_overlap', 'failed_enqueue']);
 
+// filterChainRuns 主表筛选（纯，批618）：状态 + 工作流双维；'' 表示不筛。
+export function filterChainRuns(runs: ChainRunView[], status: 'all' | 'failed', chain: string): ChainRunView[] {
+  return runs.filter(
+    (r) => (status === 'all' || r.status === 'failed') && (chain === '' || r.pinned_expert === chain),
+  );
+}
+
+// chainOptionsOf 工作流筛选项（纯）：从运行行提取去重排序的 pinned_expert。
+export function chainOptionsOf(runs: ChainRunView[]): { value: string; label: string }[] {
+  const set = new Set<string>();
+  for (const r of runs) if (r.pinned_expert) set.add(r.pinned_expert);
+  return [...set].sort().map((v) => ({ value: v, label: v }));
+}
+
 export function WorkflowRunsTab() {
   const { message } = AntApp.useApp();
   const openSession = useAssetNav((s) => s.openSession);
@@ -29,27 +43,46 @@ export function WorkflowRunsTab() {
   const [bookkeeping, setBookkeeping] = useState<AutomationRunView[]>([]);
   const [loading, setLoading] = useState(true);
   const [statusFilter, setStatusFilter] = useState<'all' | 'failed'>('all');
+  // 按工作流筛选（批618）：'' = 全部；选项从运行行提取（无需额外取数）。
+  const [chainFilter, setChainFilter] = useState('');
+  // 运行中自动刷新（批618）：只在本页有 running 行时每 12s 静默刷新（不闪 loading）。
+  const [autoRefresh, setAutoRefresh] = useState(true);
   const [topoFor, setTopoFor] = useState<{ slug: string; sessionId: string } | null>(null);
 
-  const refetch = useCallback(() => {
-    setLoading(true);
-    void Promise.all([
-      chainsApi.getChainRuns('', 50),
-      autoApi.listAutomations().catch(() => ({ automations: [] as AutomationView[] })),
-      autoApi.listAutomationRuns('', 50).catch(() => ({ runs: [] as AutomationRunView[] })),
-    ])
-      .then(([r, a, b]) => {
-        setRuns(r.runs ?? []);
-        setAutomations(a.automations ?? []);
-        setBookkeeping(b.runs ?? []);
-      })
-      .catch((e) => message.error(errMsg(e, '运行记录加载失败')))
-      .finally(() => setLoading(false));
-  }, [message]);
+  const load = useCallback(
+    (silent = false) => {
+      if (!silent) setLoading(true);
+      void Promise.all([
+        chainsApi.getChainRuns('', 50),
+        autoApi.listAutomations().catch(() => ({ automations: [] as AutomationView[] })),
+        autoApi.listAutomationRuns('', 50).catch(() => ({ runs: [] as AutomationRunView[] })),
+      ])
+        .then(([r, a, b]) => {
+          setRuns(r.runs ?? []);
+          setAutomations(a.automations ?? []);
+          setBookkeeping(b.runs ?? []);
+        })
+        .catch((e) => message.error(errMsg(e, '运行记录加载失败')))
+        .finally(() => {
+          if (!silent) setLoading(false);
+        });
+    },
+    [message],
+  );
+  const refetch = useCallback(() => load(false), [load]);
+  const silentRefetch = useCallback(() => load(true), [load]);
 
   useEffect(() => {
     refetch();
   }, [refetch]);
+
+  // 轻轮询：有 running 行且开关开时才起 interval（空转页面不打扰后端）。
+  const hasRunning = runs.some((r) => r.status === 'running');
+  useEffect(() => {
+    if (!autoRefresh || !hasRunning) return;
+    const t = setInterval(() => silentRefetch(), 12000);
+    return () => clearInterval(t);
+  }, [autoRefresh, hasRunning, silentRefetch]);
 
   const titleOf = useMemo(() => {
     const m = new Map(automations.map((a) => [a.id, a.title]));
@@ -57,7 +90,8 @@ export function WorkflowRunsTab() {
   }, [automations]);
 
   const abnormal = bookkeeping.filter((r) => BOOKKEEPING_ABNORMAL.has(r.status));
-  const filtered = statusFilter === 'all' ? runs : runs.filter((r) => r.status === 'failed');
+  const chainOptions = useMemo(() => chainOptionsOf(runs), [runs]);
+  const filtered = filterChainRuns(runs, statusFilter, chainFilter);
 
   return (
     <div style={{ padding: 16, overflowY: 'auto', flex: 1 }}>
@@ -75,6 +109,19 @@ export function WorkflowRunsTab() {
               { label: `失败 ${runs.filter((r) => r.status === 'failed').length}`, value: 'failed' },
             ]}
           />
+          <Select
+            size="small"
+            style={{ width: 240 }}
+            allowClear
+            showSearch
+            placeholder="全部工作流"
+            value={chainFilter || undefined}
+            options={chainOptions}
+            onChange={(v) => setChainFilter(v ?? '')}
+          />
+          <Checkbox checked={autoRefresh} onChange={(e) => setAutoRefresh(e.target.checked)}>
+            运行中自动刷新
+          </Checkbox>
           <Typography.Text type="secondary" style={{ fontSize: 12 }}>
             全部工作流的运行（含手动 / 定时 / 告警路由触发），新→旧最多 50 条
           </Typography.Text>

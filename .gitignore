@@ -22,11 +22,11 @@
 etc/config-local-*.yaml
 
 # 控制台前端（构建产物嵌入二进制，源码在 web/）
-web/node_modules/
 web/dist/
 
-# 仓库根误生成的 node_modules（根目录无 JS 工程，防 git add 卷入）
-/node_modules/
+# node_modules 任意深度忽略（web/src/node_modules/.vite 等工具缓存实测落子目录，
+# 仅 web/node_modules/ 与根锚定盖不到——同 .v2c 教训，a0284415）
+node_modules/
 
 # 知识飞轮运行时归档（会话成功后自动写入，属运行时数据）
 knowledge/cases/
@@ -37,6 +37,7 @@ knowledge/.milvus-index-state.json
 /bianque
 /pack-lint
 /.playwright-mcp/
+.playwright-cli/
 
 # e2e 隔离沙盘独立二进制（数据目录由 /data-*/ 统收，见 scripts/e2e-acceptance.sh 头部）
 /bin/bianque-e2e*

@@ -11,6 +11,6 @@ prompt_file: _shared/prompts/explore.md
 # 不含 dispatch_explore（R4 笼子：无孙辈 spawn，代码钉死非提示词约定）。
 tools:
 - server: platform
-  allow: [search_knowledge, memory_search, web_search, http_query, read_spill, run_program]
+  allow: [search_knowledge, memory_search, web_search, http_query, read_spill, run_program, cron_create, cron_list, cron_update, cron_delete, cron_pause_self]
 dispatch_allow: []          # 勘探子任务不派发任何 agent（权限即拓扑——最深层）
 pluggable: false

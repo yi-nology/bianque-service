@@ -37,6 +37,18 @@ func TestDefensePromptEnumVocabPinned(t *testing.T) {
 	if !strings.Contains(defensePrompt, "省略整字段") {
 		t.Error("防线段缺「枚举字段不确定时省略整字段」纪律")
 	}
+	// request_type 是提审必填字段（批次六百三十五实弹 sess-1120-vc2ezmxx）：
+	// 报告缺它 + requires_approval=true ⇒ 审批 Submit 400「case_id/request_type 不能为空」
+	// ⇒ 整轮 failed。故词表 + 必填例外必须对模型可见。
+	if !strings.Contains(defensePrompt, "request_type 限 diagnosis|tune|plan") {
+		t.Error("防线段缺 request_type 词表（diagnosis|tune|plan）")
+	}
+	if !strings.Contains(defensePrompt, "requires_approval=true 时**必填**") {
+		t.Error("防线段缺「request_type 在 requires_approval=true 时必填」例外声明")
+	}
+	if !strings.Contains(defensePrompt, "除 request_type 外") {
+		t.Error("防线段「省略整字段」未排除 request_type——两处纪律自相矛盾")
+	}
 }
 
 // TestRetryFeedbackCarriesEnumVocab 重试回喂必须带词表合法值——只回喂「不在白名单」

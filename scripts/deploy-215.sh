@@ -260,6 +260,16 @@ else
   fi
 fi
 
+# zentao-mini stdio 协议垫片（2026-11-20 实弹）：桥只实现 stateless MCP 2026-07-28
+# （initialize 恒 -32601），而平台客户端只走 initialize 握手 ⇒ 不经垫片必失败。
+# 产物随宿主 data/bin 走（容器 ./data:/app/data 挂载）而不烤进镜像：它是按 MCP
+# 连接拉起的 stdio 子进程（4MB 小二进制），塞进镜像构建上下文不划算。
+SHIM_BIN="${BQ_DEPLOY_SHIM_BIN:-bin/release/zentao-shim-linux-amd64}"
+if [ "${BQ_DEPLOY_SKIP_BUILD:-0}" != "1" ] || [ ! -x "$SHIM_BIN" ]; then
+  echo "  zentao-shim 产物重建"
+  CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -o "$SHIM_BIN" ./cmd/zentao-shim
+fi
+
 # 装配面（纯函数，与门禁同源）：缺件即点名退出，不留 cryptic 的 cp 报错。
 # shellcheck source=scripts/lib/deploy-context.sh
 source "${ROOT}/scripts/lib/deploy-context.sh"
@@ -267,7 +277,7 @@ source "${ROOT}/scripts/lib/deploy-context.sh"
 # ── 服务器侧：备份现役 ──
 # 运行时定义（Dockerfile / compose）也进备份面：它们现在会被同步覆盖 ⇒ 回滚必须能还原。
 echo "── 备份现役（*.bak-pre-${VER}）"
-$SSH "cd $DIR && for f in bianque-linux-amd64 bianque-tools-linux-amd64 Dockerfile docker-compose.yml; do [ -f \$f ] && cp \$f \$f.bak-pre-${VER}; done"
+$SSH "cd $DIR && mkdir -p data/bin && for f in bianque-linux-amd64 bianque-tools-linux-amd64 Dockerfile docker-compose.yml data/bin/zentao-shim; do [ -f \$f ] && cp \$f \$f.bak-pre-${VER}; done"
 
 # ⭐ 备份保留策略（2026-10-28 实弹）：发版每次留一份备份，**从不清理** ⇒ 215 堆积
 # 498 份 / 9.1 GB（84 份 109 MB 二进制 + 25 份 Dockerfile），把根分区吃到 69%。
@@ -430,6 +440,10 @@ else
     || { rsync -z -t --timeout="${RSYNC_TIMEOUT}" "$REL_BIN" "$REMOTE:${DIR}/bianque-linux-amd64" && verify_transferred "$REL_BIN" "${DIR}/bianque-linux-amd64"; }
   same_version_skip "$TOOLS_BIN" "${DIR}/bianque-tools-linux-amd64" \
     || { rsync -z -t --timeout="${RSYNC_TIMEOUT}" "$TOOLS_BIN" "$REMOTE:${DIR}/bianque-tools-linux-amd64" && verify_transferred "$TOOLS_BIN" "${DIR}/bianque-tools-linux-amd64"; }
+  # zentao-mini 协议垫片（2026-11-20）：宿主 data/bin 随 ./data:/app/data 进容器。
+  $SSH "mkdir -p ${DIR}/data/bin"
+  same_version_skip "$SHIM_BIN" "${DIR}/data/bin/zentao-shim" \
+    || { rsync -z -t --timeout="${RSYNC_TIMEOUT}" "$SHIM_BIN" "$REMOTE:${DIR}/data/bin/zentao-shim" && verify_transferred "$SHIM_BIN" "${DIR}/data/bin/zentao-shim"; }
   # 运行时定义同步（批次三百八十七实弹修复）：215 上构建用的 Dockerfile 与 compose
   # 必须来自仓库 —— 否则仓库侧的基镜像钉版、healthcheck 探针（/readyz）、curl 依赖面
   # 对生产全是**空操作**（215 上曾是手工副本：compose 探针还指着 /health 深检）。

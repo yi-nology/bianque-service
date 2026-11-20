@@ -39,6 +39,7 @@ import (
 	"git.enjoye.top/enjoydream/bianque/internal/tooling/tenantmanifest"
 	"git.enjoye.top/enjoydream/bianque/internal/tooling/tsgen"
 	"git.enjoye.top/enjoydream/bianque/internal/tooling/writeowner"
+	"git.enjoye.top/enjoydream/bianque/internal/tooling/zentaoshim"
 )
 
 // tool 是族内一个子命令的登记项。
@@ -69,6 +70,7 @@ var tools = []tool{
 	{"rbac-check", "权限矩阵反漂移门禁（能力词须有生产消费点；矩阵单调/词表闭合；handler 禁裸角色比较）", rbaccheck.Main},
 	{"write-owner-check", "状态列写者单源门禁（docs/write-owners.yaml 声明 × AST 扫描；判据 1 违规 / 2 死声明 / 3 空扫描面）", writeowner.Main},
 	{"deploy", "一键部署与自检（渲染配置→生成密钥→拉起→探活验收，验收不过即失败）", deploy.Main},
+	{"zentao-shim", "zentao-mini MCP 桥 stdio 协议垫片（本地应答 initialize 现代版本，透传 stateless 2026-07-28 请求；退休条件见包注释）", zentaoshim.Main},
 }
 
 // Main 是命令行入口：按 argv[1] 分发到族内子命令，返回进程退出码。

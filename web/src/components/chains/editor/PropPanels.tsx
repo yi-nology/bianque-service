@@ -426,7 +426,10 @@ function GraphConditionPanel({ node, upstream, onChange, onRenameCase, onRemoveC
             {c.id !== GRAPH_CASE_DEFAULT && (
               <>
                 <AutoComplete
-                  style={{ marginTop: 4 }}
+                  // ⚠️ 必须显式 width:100%（批623 CDP 实弹）：AutoComplete 是 inline-flex，
+                  // 纵向 flex 面板里不会像原 Input 那样自动撑满——不加宽度会塌到 24px，
+                  // **当前值不可见**（DOM 有值、视觉空白，jsdom 无布局测不出）。
+                  style={{ width: '100%', marginTop: 4 }}
                   value={field}
                   placeholder="判定域（如 n1.output.confidence）"
                   options={fieldOptions}

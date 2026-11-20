@@ -96,7 +96,8 @@ export function WorkflowRunsTab() {
   return (
     <div style={{ padding: 16, overflowY: 'auto', flex: 1 }}>
       <Space direction="vertical" size={12} style={{ width: '100%' }}>
-        <Space>
+        <Space direction="vertical" size={6} style={{ width: '100%' }}>
+          <Space wrap>
           <Button icon={<ReloadOutlined />} onClick={refetch}>
             刷新
           </Button>
@@ -119,18 +120,32 @@ export function WorkflowRunsTab() {
             options={chainOptions}
             onChange={(v) => setChainFilter(v ?? '')}
           />
-          <Checkbox checked={autoRefresh} onChange={(e) => setAutoRefresh(e.target.checked)}>
+          <Checkbox
+            checked={autoRefresh}
+            onChange={(e) => setAutoRefresh(e.target.checked)}
+            style={{ whiteSpace: 'nowrap' }}
+          >
             运行中自动刷新
           </Checkbox>
+          </Space>
           <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-            全部工作流的运行（含手动 / 定时 / 告警路由触发），新→旧最多 50 条
+            全部工作流的运行（含手动 / 定时 / 告警路由触发），新→旧最多 50 条；有运行中的行时自动刷新
           </Typography.Text>
         </Space>
         <Spin spinning={loading}>
           <Table<ChainRunView>
             rowKey="session_id"
             size="small"
-            locale={{ emptyText: <div className="bq-table-empty"><BianqueEmpty size="compact" /></div> }}
+            locale={{
+              emptyText: (
+                <div className="bq-table-empty">
+                  <BianqueEmpty size="compact" />
+                  <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                    还没有运行记录——手动运行 / 定时触发 / 告警路由触发的工作流会话会出现在这里
+                  </Typography.Text>
+                </div>
+              ),
+            }}
             dataSource={filtered}
             pagination={{ pageSize: 10 }}
             columns={[

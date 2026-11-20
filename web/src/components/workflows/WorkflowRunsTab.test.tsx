@@ -29,6 +29,8 @@ vi.mock('../../api/automations', () => ({
   }),
 }));
 
+import * as chainsApi from '../../api/chains';
+import * as autoApi from '../../api/automations';
 import { WorkflowRunsTab, chainOptionsOf, filterChainRuns } from './WorkflowRunsTab';
 
 beforeEach(() => {
@@ -79,5 +81,15 @@ describe('filterChainRuns / chainOptionsOf（批618）', () => {
       { value: 'workflow/custom/io', label: 'workflow/custom/io' },
       { value: 'workflow/custom/patrol', label: 'workflow/custom/patrol' },
     ]);
+  });
+});
+
+// 批623：空态引导语（此前只有图标，用户不知道这页是什么面）。
+describe('空态（批623）', () => {
+  it('无运行记录时显示一句引导文案', async () => {
+    vi.mocked(chainsApi.getChainRuns).mockResolvedValueOnce({ runs: [] } as never);
+    vi.mocked(autoApi.listAutomationRuns).mockResolvedValueOnce({ runs: [] } as never);
+    render(<WorkflowRunsTab />);
+    expect(await screen.findByText(/还没有运行记录/)).toBeTruthy();
   });
 });

@@ -13,20 +13,26 @@ const item: TimelineItem = { kind: 'round-report', stepId: 7, raw: '**旧结论*
 describe('round-report 历史结论（批次六百一十九）', () => {
   afterEach(() => cleanup());
 
-  it('已废弃：结论仍在 + 置灰类 + 废弃标记', () => {
+  it('已废弃：结论仍在 + 置灰类 + 废弃标记 + 默认折叠摘要（批次628）', () => {
     const p = toTimelineItem(item, [], [], false, { superseded: true });
     const { container } = render(<AntApp>{p.children}</AntApp>);
     expect(screen.getByText('本轮结论')).toBeTruthy();
     expect(screen.getByText('已废弃 · 已被后续对话取代')).toBeTruthy();
     expect(container.querySelector('.round-report-body--superseded')).not.toBeNull();
-    // 结论正文没有被丢弃（Markdown 懒加载的 fallback 就是原文，同步可取）
-    expect(container.textContent).toContain('本机磁盘健康');
+    // 默认折叠：details 不开、摘要行给两行预览与展开入口；完整报告仍在 DOM（展开即见）
+    const details = container.querySelector('details.round-report--superseded') as HTMLDetailsElement | null;
+    expect(details).not.toBeNull();
+    expect(details!.open).toBe(false);
+    expect(container.querySelector('.round-report-preview')?.textContent).toContain('本机磁盘健康');
+    expect(screen.getByText('展开全文')).toBeTruthy();
   });
 
-  it('最新结论：不降级、无废弃标记', () => {
+  it('最新结论：不降级、无废弃标记、不折叠', () => {
     const p = toTimelineItem(item, [], [], false, { superseded: false });
     const { container } = render(<AntApp>{p.children}</AntApp>);
     expect(screen.queryByText('已废弃 · 已被后续对话取代')).toBeNull();
     expect(container.querySelector('.round-report-body--superseded')).toBeNull();
+    expect(container.querySelector('details')).toBeNull();
+    expect(screen.queryByText('展开全文')).toBeNull();
   });
 });

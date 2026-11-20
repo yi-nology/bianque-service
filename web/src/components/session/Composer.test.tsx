@@ -10,7 +10,18 @@ import type { RenderResult } from '@testing-library/react';
 import { App as AntApp } from 'antd';
 import { Composer } from './Composer';
 import * as sessionsApi from '../../api/sessions';
+import { uploadFile } from '../../api/files';
 import { useComposerDraftStore } from '../../store/composerDraftStore';
+
+// jsdom 没有 ResizeObserver：上传成功后待发附件芯片（@ant-design/x Attachments）
+// 会触发 rc-resize-observer，缺桩会在测试结束后抛 unhandled error。
+if (!('ResizeObserver' in globalThis)) {
+  (globalThis as unknown as { ResizeObserver: unknown }).ResizeObserver = class {
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  };
+}
 
 vi.mock('../../api/sessions', () => ({
   setSessionMode: vi.fn(() => Promise.resolve({ session_id: 's1', mode: 'quick' })),
@@ -143,6 +154,32 @@ describe('Composer 候选键盘导航（批次623）', () => {
     fireEvent.keyDown(box(r), { key: 'Escape' });
     expect(screen.queryByRole('listbox', { name: '斜杠命令' })).toBeNull();
     expect(box(r).value).toBe('/快');
+  });
+});
+
+describe('Composer 拖拽/粘贴上传（批次628）', () => {
+  const att = { file_id: 'f1', filename: 'a.log', size: 3 } as never;
+
+  it('拖入文件走同一上传通道', async () => {
+    vi.mocked(uploadFile).mockResolvedValue(att);
+    const { r } = mount();
+    const file = new File(['log'], 'a.log', { type: 'text/plain' });
+    fireEvent.drop(r.container.querySelector('.composer-dock')!, { dataTransfer: { files: [file] } });
+    await waitFor(() => expect(uploadFile).toHaveBeenCalledWith(file));
+  });
+
+  it('粘贴文件同样上传', async () => {
+    vi.mocked(uploadFile).mockResolvedValue(att);
+    const { r } = mount();
+    const file = new File(['log'], 'a.log', { type: 'text/plain' });
+    fireEvent.paste(box(r), { clipboardData: { files: [file], getData: () => '' } });
+    await waitFor(() => expect(uploadFile).toHaveBeenCalledWith(file));
+  });
+
+  it('文件悬停显示「松开上传」覆盖提示', () => {
+    const { r } = mount();
+    fireEvent.dragOver(r.container.querySelector('.composer-dock')!, { dataTransfer: { types: ['Files'] } });
+    expect(screen.getByText('松开上传文件')).toBeTruthy();
   });
 });
 

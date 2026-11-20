@@ -100,9 +100,10 @@ export const ReportCard = memo(function ReportCard({
   // 导出为会话产物（批次八十六）：报告 Markdown 版本化入库（同标题重复导出=新版本），
   // 时间线出产物卡、可下载、可被 IM/webhook 链路引用。
   const [exporting, setExporting] = useState(false);
-  // 关键图表折叠（批次623）：多图报告里每张 ~320px 高，四张图把结论/证据埋掉——
-  // 默认展开但可一键收起；图表在报告面用 compact 高度（220px），执行过程面不变。
-  const [chartsOpen, setChartsOpen] = useState(true);
+  // 关键图表折叠（批次623/628）：多图报告里每张 ~220px 高，3 张以上会把结论/证据
+  // 推远——>2 张时默认收起（null=未手动操作，按数量决定；数据晚到也能正确取默认）。
+  const [chartsOpen, setChartsOpen] = useState<boolean | null>(null);
+  const chartsExpanded = chartsOpen ?? (charts?.length ?? 0) <= 2;
   const exportArtifact = () => {
     if (!sessionID) return;
     setExporting(true);
@@ -247,15 +248,15 @@ export const ReportCard = memo(function ReportCard({
           <button
             type="button"
             className="report-charts-toggle"
-            aria-expanded={chartsOpen}
-            onClick={() => setChartsOpen((o) => !o)}
+            aria-expanded={chartsExpanded}
+            onClick={() => setChartsOpen(!chartsExpanded)}
           >
-            {chartsOpen ? <DownOutlined style={{ fontSize: 10 }} /> : <RightOutlined style={{ fontSize: 10 }} />}
+            {chartsExpanded ? <DownOutlined style={{ fontSize: 10 }} /> : <RightOutlined style={{ fontSize: 10 }} />}
             <Typography.Text type="secondary" style={{ fontSize: 11 }}>
               关键图表（{charts.length}，来自执行过程）
             </Typography.Text>
           </button>
-          {chartsOpen && (
+          {chartsExpanded && (
             <div className="report-charts-grid">
               {charts.map((c, i) => (
                 <ChartBlock key={`${c.kind}-${c.title ?? i}`} spec={c} />

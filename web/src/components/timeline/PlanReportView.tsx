@@ -52,10 +52,11 @@ function EvidenceList({ plan }: { plan: PlanReport }) {
 
 export function PlanReportView({ raw }: { raw: unknown }) {
   const parsed = useMemo(() => parsePlanReport(raw), [raw]);
-  // 图表折叠（批次623）：与终报卡同口径——结构化报告里的图默认展开但可收起，
-  // 报告面图高收到 220px，避免多图把结论/证据埋掉。
-  const [chartsOpen, setChartsOpen] = useState(true);
+  // 图表折叠（批次623/628）：与终报卡同口径——3 张以上默认收起（null=未操作，
+  // 按数量决定），报告面图高 ≤220px，避免多图把结论/证据埋掉。
+  const [chartsOpen, setChartsOpen] = useState<boolean | null>(null);
   if (!parsed) return <pre className="mono" style={PRE_STYLE}>{rawText(raw)}</pre>;
+  const chartsExpanded = chartsOpen ?? (parsed.charts?.length ?? 0) <= 2;
 
   const rec = parsed.recommendation;
   const summary = parsed.conclusion || parsed.summary;
@@ -97,15 +98,15 @@ export function PlanReportView({ raw }: { raw: unknown }) {
           <button
             type="button"
             className="report-charts-toggle"
-            aria-expanded={chartsOpen}
-            onClick={() => setChartsOpen((o) => !o)}
+            aria-expanded={chartsExpanded}
+            onClick={() => setChartsOpen(!chartsExpanded)}
           >
-            {chartsOpen ? <DownOutlined style={{ fontSize: 10 }} /> : <RightOutlined style={{ fontSize: 10 }} />}
+            {chartsExpanded ? <DownOutlined style={{ fontSize: 10 }} /> : <RightOutlined style={{ fontSize: 10 }} />}
             <Typography.Text type="secondary" style={{ fontSize: 11 }}>
               关键图表（{parsed.charts.length}）
             </Typography.Text>
           </button>
-          {chartsOpen && (
+          {chartsExpanded && (
             <div className="report-charts-grid">
               {parsed.charts.map((c, i) => (
                 <ChartBlock key={i} spec={c} />

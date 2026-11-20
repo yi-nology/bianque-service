@@ -48,6 +48,7 @@ import {
   type RowRole,
 } from './timelineItems';
 import { diagnosingItem, GeneratingSlot, StaleNote, TimelineSkeleton } from './statusIndicators';
+import { RoundNav, type RoundRef } from './RoundNav';
 import { useSessionFind, SessionFindBar } from './useSessionFind';
 import { useReportActions } from './useReportActions';
 
@@ -119,6 +120,17 @@ export function EventTimeline({ readonly = false }: { readonly?: boolean }) {
     () => conversationItems({ session, steps, events: throttledEvents, approvals, report }),
     [session, steps, throttledEvents, approvals, report],
   );
+  // 轮次导航（批次628）：用户气泡即一轮起点（目标续跑是系统合成，不计）；事件窗里
+  // 没有 user_input 时自动隐藏（旧会话/纯系统事件）。
+  const userRounds = useMemo<RoundRef[]>(() => {
+    const out: RoundRef[] = [];
+    for (const it of items) {
+      if (it.kind === 'user-msg' && it.goalContinuation === undefined && it.ev) {
+        out.push({ evId: it.ev.id, text: it.text, at: it.ev.occurred_at });
+      }
+    }
+    return out;
+  }, [items]);
   // 轮级折叠（批次四十一，对标 ZCode ConversationTurnGroup）：已收尾轮次的工作明细
   // 默认收成一行摘要（成功/待复核可展开，异常轮强制展开，进行中恒展开）。
   const finishedEvents = useMemo(
@@ -171,6 +183,15 @@ export function EventTimeline({ readonly = false }: { readonly?: boolean }) {
   const { ref: scrollRef, pinned, stickToBottom } = useAutoScroll<HTMLDivElement>(
     view === 'stream' ? items : treeRoots,
   );
+
+  // 轮次导航跳转（批次628）：滚到该轮用户气泡并闪一下（复用 ⌘F 定位的视觉反馈）。
+  const jumpToRound = useCallback((evId: number) => {
+    const el = scrollRef.current?.querySelector(`[data-jump="ev-${evId}"]`) as HTMLElement | null;
+    if (!el) return;
+    el.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    el.classList.add('find-flash');
+    window.setTimeout(() => el.classList.remove('find-flash'), 1200);
+  }, [scrollRef]);
 
   // 「加载更早」（批二百九十三追一）：store 千条窗之前被裁的段按页补回，按钮只在
   // 有缺段（eventsDropped>0）且未补到会话起点时露出。点击时视口锚定——上方补页内容
@@ -495,6 +516,7 @@ export function EventTimeline({ readonly = false }: { readonly?: boolean }) {
               绝对定位浮层盖住首条用户气泡与思维流首卡时钟，三视图通病 */}
           <div className="timeline-switcher-left">
             <TodoProgressPanel />
+            <RoundNav rounds={userRounds} onJump={jumpToRound} />
           </div>
           <Space size={4}>
             <Segmented

@@ -18,7 +18,7 @@ import { BranchesOutlined, DeleteOutlined, PauseCircleOutlined, PaperClipOutline
 import { Attachments, Sender } from '@ant-design/x';
 import { App as AntApp, Button, Popconfirm, Popover, Tag, Tooltip, Typography, Upload } from 'antd';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import type { ReactNode } from 'react';
+import type { ClipboardEvent, DragEvent, ReactNode } from 'react';
 import { setSessionMode, setSessionPinned, setSessionPolicyMode } from '../../api/sessions';
 import { listExperts, type ExpertView } from '../../api/experts';
 import { uploadFile, type UploadFileView } from '../../api/files';
@@ -184,6 +184,9 @@ export function Composer(props: {
   const [policySwitching, setPolicySwitching] = useState(false);
   const [pendingFiles, setPendingFiles] = useState<UploadFileView[]>([]);
   const [uploading, setUploading] = useState(false);
+  // 拖拽/粘贴上传（批次628）：日志/截图场景不必再点回形针——整块输入区可拖入，
+  // 输入框可粘贴文件（图片/日志）；复用 pickOne 的单文件上传与待发芯片。
+  const [dragOver, setDragOver] = useState(false);
   // 候选面板键盘导航（批次623）：此前 @/斜杠候选只能用鼠标点；↑/↓ 选择、Enter 确认、
   // Esc 收起。suppressSubmit 防「Enter 选择候选」同时触发 Sender 的发送。
   const [slashIdx, setSlashIdx] = useState(0);
@@ -362,6 +365,32 @@ export function Composer(props: {
     }
   };
 
+  // 拖拽/粘贴上传（批次628）：多文件逐个走 pickOne（与点选上传同一校验/芯片路径）。
+  const uploadFiles = (files: File[]) => {
+    for (const f of files) void pickOne(f);
+  };
+  const onDragOver = (e: DragEvent) => {
+    if (Array.from(e.dataTransfer?.types ?? []).includes('Files')) {
+      e.preventDefault();
+      setDragOver(true);
+    }
+  };
+  const onDragLeave = (e: DragEvent) => {
+    if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDragOver(false);
+  };
+  const onDrop = (e: DragEvent) => {
+    e.preventDefault();
+    setDragOver(false);
+    uploadFiles(Array.from(e.dataTransfer?.files ?? []));
+  };
+  const onPaste = (e: ClipboardEvent) => {
+    const files = Array.from(e.clipboardData?.files ?? []);
+    if (files.length > 0) {
+      e.preventDefault();
+      uploadFiles(files);
+    }
+  };
+
   // 执行策略切换（批次二百五十，对标 ZCode 权限模式运行中可切）：下一轮生效（进行中的
   // 轮按已读档位跑完，thinking 同纪律）。审批分离开启时切 auto|full 服务端 403——
   // 原因经 errMsg 透出，不在前端复制钳制判据（单源在服务层）。
@@ -399,7 +428,13 @@ export function Composer(props: {
   };
 
   return (
-    <div className="composer-dock">
+    <div
+      className={dragOver ? 'composer-dock composer-dock--dragover' : 'composer-dock'}
+      onDragOver={onDragOver}
+      onDragLeave={onDragLeave}
+      onDrop={onDrop}
+      onPaste={onPaste}
+    >
       <Sender
         placeholder={
           // 目标占位符只在系统真在等目标时出现（批次二百六十一显示契约）：终端态会话的
@@ -672,6 +707,7 @@ export function Composer(props: {
           </div>
         }
       />
+      {dragOver && <div className="composer-drop-mask">松开上传文件</div>}
     </div>
   );
 }

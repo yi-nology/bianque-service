@@ -17,6 +17,7 @@ import { Typography } from 'antd';
 import type { TimelineItemProps } from 'antd';
 import { DownOutlined } from '@ant-design/icons';
 import { fmtClock } from '../../utils/datetime';
+import { parsePlanReport, rawText } from '../../utils/planReport';
 import { stepTone } from '../../theme';
 import { useComposerDraftStore } from '../../store/composerDraftStore';
 import type { ChartSpecVM, TimelineItem, WireEvent } from '../../types/domain';
@@ -136,23 +137,49 @@ export interface TimelineItemOptions {
 
 // 历史轮结论卡（round-report）：最新一轮=正常色；被后续对话取代=置灰+废弃标记。
 // 注：折叠轮组也必须外露这一张（只藏过程步骤）——「滚进摘要=结论消失」是原缺陷。
+// 批次628：已废弃卡默认收成「标题 + 两行结论摘要」（原生 details，无 React 状态），
+// 实测单张 1239px（图表占 ~1050px），4 轮会话里 75% 时间线是滚过去的废弃图表。
+function planPreviewOf(raw: string): string {
+  const p = parsePlanReport(raw);
+  const text = p ? [p.conclusion, p.summary].filter(Boolean).join(' · ') : rawText(raw);
+  return (text || '').replace(/\s+/g, ' ').trim();
+}
+
 function RoundReportCard({ raw, superseded }: { raw: string; superseded: boolean }) {
+  if (!superseded) {
+    return (
+      <div className="round-report">
+        <div className="round-report-head">
+          <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+            本轮结论
+          </Typography.Text>
+        </div>
+        <div className="round-report-body">
+          <PlanReportView raw={raw} />
+        </div>
+      </div>
+    );
+  }
   return (
-    <div className={superseded ? 'round-report round-report--superseded' : 'round-report'}>
-      <div className="round-report-head">
+    <details className="round-report round-report--superseded">
+      <summary className="round-report-head round-report-summary">
+        <DownOutlined className="round-report-chevron" />
         <Typography.Text type="secondary" style={{ fontSize: 12 }}>
           本轮结论
         </Typography.Text>
-        {superseded && (
-          <span className="round-report-tag" title="后续对话已开始，此结论仅作历史留档">
-            已废弃 · 已被后续对话取代
-          </span>
-        )}
-      </div>
-      <div className={superseded ? 'round-report-body round-report-body--superseded' : 'round-report-body'}>
+        <span className="round-report-tag" title="后续对话已开始，此结论仅作历史留档">
+          已废弃 · 已被后续对话取代
+        </span>
+        <span className="round-report-hint">
+          <span className="round-report-hint-open">展开全文</span>
+          <span className="round-report-hint-close">收起</span>
+        </span>
+        <span className="round-report-preview">{planPreviewOf(raw)}</span>
+      </summary>
+      <div className="round-report-body round-report-body--superseded">
         <PlanReportView raw={raw} />
       </div>
-    </div>
+    </details>
   );
 }
 

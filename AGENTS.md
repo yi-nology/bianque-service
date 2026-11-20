@@ -1203,6 +1203,33 @@ cd ~/my_project/bq-verify && GOFLAGS=-mod=mod GOPROXY=off CGO_ENABLED=0 \
     禁裸 ASCII 冒号，要写就整行加引号；② **后台套件运行期间不得动工作树**（stash/
     checkout/编辑全禁）——TestUpstreamRunClean 的 22s 窗口吃到 stash 态出假红，
     与 AGENTS「别在脚本运行期间编辑它」同族：stash 也是编辑。
+- **批 638：内核 v0.49.3→v0.51.0 + oekit 全族升级（2026-11-21）**：
+  - **内核无宿主红利（如实记）**：v0.50.0 全是 `examples/sqliteadapter`+`pgstore`+
+    `cmd/storagecheck`，v0.50.1/v0.50.2 纯文档，v0.51.0 是 examples 与内核内部门禁
+    （goroutine join 规则、storagecheck F1–F5/W1–W3）⇒ **宿主零消费面**；下游唯一
+    可感的行为面变更在 examples 的 PG 快照溢出守卫（宿主不 import examples）。
+    「examples/cmd 只增」的版本不要当红利，也不要去接它的参考实现。
+  - **thrift 0.13→0.25 挂账（勿重复试）**：thrift v0.14+ 的 Go `TProtocol` 全方法
+    加了 `context.Context`，而 **thriftgo v0.4.5（当前最新 tag）的生成模板仍产
+    pre-ctx 调用**（`iprot.ReadStructBegin()`）⇒ 全量 `biz/model/*` 编译红。这不是
+    「改几行」的问题：生成件禁手编（IDL 单一事实源），换生成器才有解。⇒ 升
+    apache/thrift 前先查 thriftgo 模板是否已支持 ctx 模式；未支持就钉 0.13。
+  - **oekit 族的红利是「零依赖新原语」，按 1:1 收编、各带可编译变异**：
+    `timex.SleepContext`（repo 的 retryMigrate）、`contextx.OrBackground`（agents 的
+    nil ctx 兜底）、`pathx.JoinURL`（deploy 探针 URL 四处）——三处都做了
+    「去掉这层语义 ⇒ 对应用例红」的反向验证。**判据面**：新原语只收编语义逐字
+    等价的点；`errors.RecoverTo`（recover 点都要自定义降级载荷）、
+    `stringx.RandomToken`（上游返回 error，宿主签名无 error）、
+    `container.VersionedCell`（宿主 atomic.Pointer 不发布代次）均**不 1:1 ⇒ 不收**。
+  - **自动受益的真修复**（不改宿主代码，但值得记）：timertask#279 requeueClaim
+    canonicalMember（redis 集群后端「同拍重发=双跑」）；pkg cache.Checker nil-ctx。
+    **无触点的行为变更**：middleware `Fail` 的 ErrNoInstances 码 503→50300（本仓零
+    用法）、kitx JTI 回读删除（无 jti）、hertz govhertz 限流信封（不用 governance）、
+    gormx MySQL 构造护栏（只用 pg/sqlite）——核对完写清「无触点」，别当已验收。
+  - **顺带修了 HEAD 存量红**：批 626 把 `UserAssetToggle` 加进 `migrateAll` 却漏进
+    `internal/model/tables_test.go` 的 `registrations` ⇒ **HEAD 的全量 go test 恒红
+    两条**（工作树绿不等于 HEAD 绿的老病）。⇒ 每次批次收尾跑「全量」而不是「定向」，
+    并先分辨红是不是自己引入的（`git show HEAD:<file>` 比名单）。
 - **已勘察但刻意不引的 4 个包（2026-10-18 批次三百四十六起，勿重复调研）**：
   > **⚠️ 计数订正（2026-10-22 实测重数）**：harness 的包数与本仓引用数都变了，
   > 原标题「5 个」与正文「4 个」都已作废——**当前口径**：harness 登记 **29 个**模块

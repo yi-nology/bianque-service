@@ -46,8 +46,13 @@ func TestDefensePromptEnumVocabPinned(t *testing.T) {
 	if !strings.Contains(defensePrompt, "requires_approval=true 时**必填**") {
 		t.Error("防线段缺「request_type 在 requires_approval=true 时必填」例外声明")
 	}
-	if !strings.Contains(defensePrompt, "除 request_type 外") {
-		t.Error("防线段「省略整字段」未排除 request_type——两处纪律自相矛盾")
+	if !strings.Contains(defensePrompt, "除 request_type 外") && !strings.Contains(defensePrompt, "除上述两处条件必填外") {
+		t.Error("防线段「省略整字段」未排除条件必填字段——两处纪律自相矛盾")
+	}
+	// 同族第二形态（同批实弹 sess-1120-8v6zuwsf）：approval_subject 专家给出可执行动作
+	// 却漏 decision ⇒ schema 白名单拦在提审之前。条件必填必须对模型可见。
+	if !strings.Contains(defensePrompt, "requires_approval=true 时**必须显式 pending_approval**") {
+		t.Error("防线段缺「requires_approval=true 时 decision 必须显式 pending_approval」")
 	}
 }
 

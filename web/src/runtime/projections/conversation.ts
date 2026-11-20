@@ -584,7 +584,11 @@ export function conversationItems(input: ConversationInput): TimelineItem[] {
       }
       break;
     }
-    items.splice(at, 0, { kind: 'round-report', stepId: s.id, raw: s.report });
+    items.splice(at, 0, {
+      kind: 'round-report', stepId: s.id, raw: s.report,
+      // 结论时刻供渲染层与「后续用户输入」比时序判废弃（不依赖渲染序）。
+      at: s.finished_at || s.started_at || '',
+    });
   }
 
   // 终态报告（succeeded 且拉取成功）

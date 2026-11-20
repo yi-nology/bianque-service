@@ -15,6 +15,7 @@ import type { StepNodeVM } from '../../types/domain';
 import { stepTone } from '../../theme';
 import { PlanReportView } from './PlanReportView';
 import { RoundFeed, obsEqual } from './ObservationFeed';
+import { useRunningPanels } from './useRunningPanels';
 import { StepStatusTag } from '../shared/StatusTag';
 import { UsageMuted } from '../shared/UsageMuted';
 import { useExpertNames } from '../../hooks/useExpertNames';
@@ -86,6 +87,10 @@ export const StepNode = memo(function StepNode({ node }: { node: StepNodeVM }) {
     return () => clearTimeout(t);
   }, [s.status]);
   const cardCls = [s.status === 'running' && 'step-running', flashCls].filter(Boolean).join(' ');
+  // 对话进行时思考可见（批次六百一十九）：运行中自动展开「执行过程」，终态自动收起；
+  // 用户手动开合后不再被状态跃迁改写。
+  const running = s.status === 'running' || s.status === 'created';
+  const panels = useRunningPanels(running);
   const collapseItems = [
     node.observations.length > 0 && {
       key: 'obs',
@@ -155,7 +160,9 @@ export const StepNode = memo(function StepNode({ node }: { node: StepNodeVM }) {
             </Typography.Text>
           </Tooltip>
         )}
-        {collapseItems.length > 0 && <Collapse size="small" items={collapseItems} />}
+        {collapseItems.length > 0 && (
+          <Collapse size="small" items={collapseItems} activeKey={panels.activeKey} onChange={panels.onChange} />
+        )}
       </Space>
     </Card>
   );

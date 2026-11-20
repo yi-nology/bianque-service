@@ -2636,6 +2636,38 @@ body.sider-resizing .ant-layout-sider {
   transition: transform var(--fn-transition);
 }
 
+/* ── 历史轮结论卡（批次六百一十九）──
+   用户令「第一次结论不应该消失，应该还在，只是被置灰标记废弃」：
+   结论之后又开始了新一轮对话 ⇒ 卡面置灰（内容降饱和+降透明），头部保留「已废弃」
+   标记；折叠轮组里也只外露这张卡（过程步骤仍收在摘要行里）。 */
+.round-report-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 4px;
+}
+
+.round-report-tag {
+  padding: 0 6px;
+  border: 1px dashed var(--fn-border-primary);
+  border-radius: 999px;
+  color: var(--fn-text-tertiary);
+  font-size: 11px;
+  line-height: 18px;
+  cursor: help;
+}
+
+.round-report-body--superseded {
+  opacity: 0.55;
+  filter: grayscale(0.6);
+}
+
+.round-report-body--superseded:hover {
+  opacity: 0.85;
+  filter: grayscale(0.2);
+  transition: opacity var(--fn-transition), filter var(--fn-transition);
+}
+
 /* 流式指示头：三点动画+品牌标签（octop ThinkingBubble 形态） */
 .live-stream-head {
   display: flex;

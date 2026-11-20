@@ -13,9 +13,10 @@ import { useAssetNav } from '../../store/assetNavStore';
 import { useSessionStore } from '../../store/sessionStore';
 import { useAuthStore } from '../../store/authStore';
 import type { DeltaBucket } from '../../store/sessionStore';
+import type { TimelineItem } from '../../types/domain';
 import { liveReportText } from '../../store/sessionStore';
 import { collectChartsFromSteps, currentRoundSteps } from '../../utils/planReport';
-import { buildRounds } from '../../runtime/projections/rounds';
+import { buildRounds, lastTurnBoundaryAt, planRoundRows } from '../../runtime/projections/rounds';
 import { findTextOf } from '../../runtime/projections/findText';
 import { conversationItems } from '../../runtime/projections';
 import { execTimeline } from '../../runtime/projections/trajectory';
@@ -351,47 +352,46 @@ export function EventTimeline({ readonly = false }: { readonly?: boolean }) {
       turnAvatarUsed = true;
       return show;
     };
-    for (const seg of rounds) {
-      if (seg.kind === 'item' && seg.item) {
-        const role = roleOfItem(seg.item);
-        if (role === 'user') turnAvatarUsed = false; // 新回合从用户输入开始
-        push(
-          toTimelineItem(seg.item, verdicts, reportCharts, readonly),
-          findTextOf(seg.item),
-          jumpKeyOf(seg.item),
-          role,
-          role === 'user' ? false : engineRow(true),
-        );
-        continue;
-      }
-      // live/failed/interrupted 恒展开；含待审批卡的组由 buildRounds 置 collapsible=false
-      //（二百一十一防御纵深）——此处必须同步认 !collapsible，否则摘要行仍会把审批卡
-      // 整组替换掉，待审批自动定位选择器落空。
-      const forceOpen = !seg.collapsible || seg.status === 'failed' || seg.status === 'interrupted';
-      if (!forceOpen && !roundExpanded[seg.key]) {
-        props.push(roundSummaryItem(seg, () => setRoundExpanded((m) => ({ ...m, [seg.key]: true }))));
+    // 历史轮结论的「已废弃」判定（批次六百一十九）：结论时刻早于**最后一处新回合起点**
+    //（用户输入/会话起点）⇒ 该结论已被后续对话取代。按**时间**判，不按渲染序——快照
+    // fallback 步骤追加在事件条目之后会让渲染序失真（CDP 实弹 2026-11-20）。终态报告
+    // 不是回合起点（见 lastTurnBoundaryAt 注释）。
+    const lastTurnMs = Date.parse(lastTurnBoundaryAt(rounds));
+    const supersededOf = (it: TimelineItem): boolean => {
+      if (it.kind !== 'round-report' || !it.at) return false;
+      const ms = Date.parse(it.at);
+      return Number.isFinite(ms) && Number.isFinite(lastTurnMs) && ms < lastTurnMs;
+    };
+    for (const row of planRoundRows(rounds, (key) => !!roundExpanded[key])) {
+      if (row.kind === 'summary') {
+        const key = row.seg.key;
+        props.push(roundSummaryItem(row.seg, () => setRoundExpanded((m) => ({ ...m, [key]: true }))));
         texts.push('');
         roles.push('engine');
-        avatars.push(engineRow(true)); // 折叠态整轮只剩这一行 ⇒ 回合头像归它
+        avatars.push(engineRow(true)); // 折叠态整轮只剩摘要行+外露结论 ⇒ 头像归摘要行
         continue;
       }
-      for (const it of seg.items ?? []) {
-        const role = roleOfItem(it);
-        push(
-          toTimelineItem(it, verdicts, reportCharts, readonly),
-          findTextOf(it),
-          jumpKeyOf(it),
-          role,
-          role === 'user' ? false : engineRow(true),
-        );
-      }
-      if (seg.collapsible) {
-        const collapseProps = roundCollapseItem(seg, () => setRoundExpanded((m) => ({ ...m, [seg.key]: false })));
+      if (row.kind === 'collapse') {
+        const key = row.seg.key;
+        const collapseProps = roundCollapseItem(row.seg, () => setRoundExpanded((m) => ({ ...m, [key]: false })));
         props.push(collapseProps);
         texts.push('');
         roles.push('engine');
         avatars.push(false); // 收尾行不重复头像
+        continue;
       }
+      const item = row.item;
+      const role = roleOfItem(item);
+      if (row.kind === 'item' && role === 'user') turnAvatarUsed = false; // 新回合从用户输入开始
+      push(
+        toTimelineItem(item, verdicts, reportCharts, readonly, {
+          superseded: supersededOf(item),
+        }),
+        findTextOf(item),
+        jumpKeyOf(item),
+        role,
+        role === 'user' ? false : engineRow(true),
+      );
     }
     // 实况报告卡（SSE 真打字机）：delta 流到达即开卡，边收边渲染；权威报告到达后
     // 本卡消失、由 conversationItems 的 report 项接管（同文 revealed 缓存秒出，无跳变）。

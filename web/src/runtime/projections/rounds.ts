@@ -144,3 +144,64 @@ export function buildRounds(items: TimelineItem[], finished: WireEvent[]): Round
   flush();
   return segs;
 }
+
+// 扁平渲染计划（批次六百一十九）：把「轮分段 + 展开态」翻译成逐行渲染计划，
+// 让折叠可见性（含「折叠不许吞掉结论」）成为可测试的纯判定，而不是埋在渲染循环里。
+export type RoundRow =
+  | { kind: 'item'; item: TimelineItem } // 独立段（用户气泡/会话起点/终态报告）
+  | { kind: 'summary'; seg: RoundSegment } // 折叠组摘要行
+  | { kind: 'row'; item: TimelineItem } // 组内外露条目
+  | { kind: 'collapse'; seg: RoundSegment }; // 展开态收尾行
+
+export function planRoundRows(segs: RoundSegment[], isExpanded: (key: string) => boolean): RoundRow[] {
+  const rows: RoundRow[] = [];
+  for (const seg of segs) {
+    if (seg.kind === 'item' && seg.item) {
+      rows.push({ kind: 'item', item: seg.item });
+      continue;
+    }
+    // live/failed/interrupted 恒展开；含待审批卡的组由 buildRounds 置 collapsible=false。
+    const forceOpen = !seg.collapsible || seg.status === 'failed' || seg.status === 'interrupted';
+    const folded = !forceOpen && !isExpanded(seg.key);
+    if (folded) rows.push({ kind: 'summary', seg });
+    for (const it of seg.items ?? []) {
+      // 折叠只吞过程步骤；历史轮结论卡必须外露，否则「第二次对话一开始第一次
+      // 结论就消失」的原缺陷会从折叠路径回归。
+      if (folded && it.kind !== 'round-report') continue;
+      rows.push({ kind: 'row', item: it });
+    }
+    // 「收起本轮」只在展开态出现（折叠态已经是摘要行 + 外露结论，无内容可收）。
+    if (!folded && seg.collapsible) rows.push({ kind: 'collapse', seg });
+  }
+  return rows;
+}
+
+// lastTurnBoundaryAt 最后一处**新回合起点**（用户输入/会话起点）的时刻（批次六百一十九）。
+// 渲染层用它比较 round-report.at：结论时刻 < 本值 ⇒ 结论之后又开始了新回合 ⇒ 该结论
+// 已被后续对话取代（置灰 + 已废弃标记，但仍渲染）。**按时间不按渲染序**——快照 fallback
+// 步骤会追加在事件条目之后，渲染序会失真（CDP 实弹 2026-11-20：新用户输入排在旧结论
+// 之前，渲染序判定永远不触发）。
+// ⚠️ 终态报告（kind=report）**不是**回合起点——它是同一轮末尾的汇总卡，若计入，
+// 同一轮的结论会在报告到达瞬间被判「已废弃」（CDP 实弹首屏即错标）。
+// 无边界/缺时间戳返回空串。
+export function lastTurnBoundaryAt(segs: RoundSegment[]): string {
+  let last = '';
+  let lastMs = -Infinity;
+  const note = (it: TimelineItem) => {
+    if (it.kind !== 'user-msg' && it.kind !== 'session-start') return;
+    const at = it.ev?.occurred_at ?? '';
+    const ms = Date.parse(at);
+    if (Number.isFinite(ms) && ms > lastMs) {
+      lastMs = ms;
+      last = at;
+    }
+  };
+  for (const seg of segs) {
+    if (seg.kind === 'item' && seg.item) {
+      note(seg.item);
+      continue;
+    }
+    for (const it of seg.items ?? []) note(it);
+  }
+  return last;
+}

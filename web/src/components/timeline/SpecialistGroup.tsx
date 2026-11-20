@@ -3,6 +3,7 @@
 // 并行专家的 iteration 序列相互独立，先切分再分组才不会串轮）+ 各成员报告。
 import { Card, Collapse, Space, Typography } from 'antd';
 import { useMemo } from 'react';
+import { useRunningPanels } from './useRunningPanels';
 import { stepTone } from '../../theme';
 import type { StepNodeVM, UsageDigest } from '../../types/domain';
 import { PlanReportView } from './PlanReportView';
@@ -89,6 +90,9 @@ export function SpecialistGroup(props: { title: string; steps: StepNodeVM[]; obs
   const reporters = steps.filter((n) => n.step.report);
   const usage = useMemo(() => sumUsage(steps), [steps]);
   const duration = useMemo(() => envelopeDurationText(steps), [steps]);
+  // 并行专家组同样「运行中思考可见」（批次六百一十九）：任一路在跑就展开执行过程，
+  // 全部进入终态后自动收起（用户手动开合优先）。
+  const panels = useRunningPanels(anyRunning);
 
   // 合并流按 agent 切分（保序），各专家独立走轮次视图；roundUsage 从成员节点取（同一 slug）。
   const perAgent = useMemo(() => groupByAgent(observations), [observations]);
@@ -152,7 +156,9 @@ export function SpecialistGroup(props: { title: string; steps: StepNodeVM[]; obs
             <StepCell key={`${n.step.id}-${n.step.agent_slug}-${i}`} node={n} />
           ))}
         </div>
-        {collapseItems.length > 0 && <Collapse size="small" items={collapseItems} />}
+        {collapseItems.length > 0 && (
+          <Collapse size="small" items={collapseItems} activeKey={panels.activeKey} onChange={panels.onChange} />
+        )}
       </Space>
     </Card>
   );

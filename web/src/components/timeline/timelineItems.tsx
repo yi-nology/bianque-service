@@ -127,11 +127,41 @@ function noticeColor(level: 'info' | 'warn' | 'error'): string {
   return level === 'error' ? 'red' : level === 'warn' ? 'gold' : 'blue';
 }
 
+// 条目渲染选项（批次六百一十九）：superseded=该历史轮结论已被后续对话取代。
+// 只对 round-report 有意义——置灰 + 「已废弃」标记，但**仍然渲染**（结论不因新一轮
+// 对话而消失，只是降级为历史留档）。
+export interface TimelineItemOptions {
+  superseded?: boolean;
+}
+
+// 历史轮结论卡（round-report）：最新一轮=正常色；被后续对话取代=置灰+废弃标记。
+// 注：折叠轮组也必须外露这一张（只藏过程步骤）——「滚进摘要=结论消失」是原缺陷。
+function RoundReportCard({ raw, superseded }: { raw: string; superseded: boolean }) {
+  return (
+    <div className={superseded ? 'round-report round-report--superseded' : 'round-report'}>
+      <div className="round-report-head">
+        <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+          本轮结论
+        </Typography.Text>
+        {superseded && (
+          <span className="round-report-tag" title="后续对话已开始，此结论仅作历史留档">
+            已废弃 · 已被后续对话取代
+          </span>
+        )}
+      </div>
+      <div className={superseded ? 'round-report-body round-report-body--superseded' : 'round-report-body'}>
+        <PlanReportView raw={raw} />
+      </div>
+    </div>
+  );
+}
+
 export function toTimelineItem(
   item: TimelineItem,
   verdicts?: { agent: string; stance: string; reason?: string }[],
   charts?: ChartSpecVM[],
   readonly = false,
+  opts?: TimelineItemOptions,
 ): TimelineItemProps {
   switch (item.kind) {
     case 'session-start':
@@ -261,16 +291,11 @@ export function toTimelineItem(
     case 'round-report':
       // 历史轮结论卡（sess-1007-fqw8ks8r 实弹）：上一轮结论以环节报告形态常驻轮组内，
       // 新一轮开始不再「一输入结论就没」；最新轮由尾部 report 项覆盖不重复出卡。
+      // 批次六百一十九：被后续对话取代的旧结论**保留但降级**（置灰 + 已废弃标记）——
+      // 用户令「第一次结论不应该消失，应该还在，只是被置灰标记废弃」。
       return {
-        color: 'green',
-        children: fadeUp(
-          <div>
-            <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-              本轮结论
-            </Typography.Text>
-            <PlanReportView raw={item.raw} />
-          </div>,
-        ),
+        color: opts?.superseded ? 'gray' : 'green',
+        children: fadeUp(<RoundReportCard raw={item.raw} superseded={!!opts?.superseded} />),
       };
   }
 }

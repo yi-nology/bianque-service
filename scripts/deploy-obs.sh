@@ -42,15 +42,15 @@ METRICS_COMPOSE="$DIR/obs/docker-compose.metrics.yml"
 die() { echo "FATAL: $*" >&2; exit 1; }
 say() { echo "== $*"; }
 
-[ -f "$BASE_COMPOSE" ] || die "缺 $BASE_COMPOSE（部署目录不对？用 --dir 指定）"
-[ -f "$OBS_COMPOSE" ] || die "缺 $OBS_COMPOSE（从本仓 deploy/compose/obs 同步过来）"
-[ -f "$ENV_FILE" ] || die "缺 $ENV_FILE（先 cp .env.example .env 并填写基础项）"
+[ -f "$BASE_COMPOSE" ] || die "缺 ${BASE_COMPOSE}（部署目录不对？用 --dir 指定）"
+[ -f "$OBS_COMPOSE" ] || die "缺 ${OBS_COMPOSE}（从本仓 deploy/compose/obs 同步过来）"
+[ -f "$ENV_FILE" ] || die "缺 ${ENV_FILE}（先 cp .env.example .env 并填写基础项）"
 command -v docker >/dev/null || die "docker 不存在"
 docker compose version >/dev/null 2>&1 || die "需要 docker compose v2（docker compose version 失败）"
 
 FILES=(-f "$BASE_COMPOSE" -f "$OBS_COMPOSE")
 if [ "$WITH_METRICS" = "1" ]; then
-  [ -f "$METRICS_COMPOSE" ] || die "缺 $METRICS_COMPOSE（从本仓 deploy/compose/obs 同步过来）"
+  [ -f "$METRICS_COMPOSE" ] || die "缺 ${METRICS_COMPOSE}（从本仓 deploy/compose/obs 同步过来）"
   FILES+=(-f "$METRICS_COMPOSE")
 fi
 # --project-directory 让 overlay 里的 ./obs/... 相对路径恒解析到部署根（与从哪个
@@ -196,7 +196,7 @@ wait_http() { # url timeout_secs desc
     i=$((i + 2))
     sleep 2
   done
-  echo "FAIL $desc（$url 在 ${budget}s 内未就绪）" >&2
+  echo "FAIL ${desc}（$url 在 ${budget}s 内未就绪）" >&2
   return 1
 }
 

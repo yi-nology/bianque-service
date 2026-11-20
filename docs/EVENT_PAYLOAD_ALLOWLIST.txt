@@ -8,8 +8,8 @@ internal/engine/scheduler/adjudicate/model_profile.go	1	P3 全量登记后收敛
 internal/engine/scheduler/ask_user.go	1	P3 全量登记后收敛（当前事件：EventApprovalRequested）
 internal/engine/scheduler/compact/compact.go	2	P3 全量登记后收敛（当前事件：EventHistoryCompacted,EventToolResult,EventTurnStarted）
 internal/engine/scheduler/compact/report_stream.go	1	P3 全量登记后收敛（当前事件：EventReportDelta）
-internal/engine/scheduler/experts/dispatch.go	2	P3 全量登记后收敛（当前事件：EventReportViolation）
-internal/engine/scheduler/finalize/finalize.go	10	P3 全量登记后收敛（当前事件：EventReportSuperseded,EventSessionFinished）
+internal/engine/scheduler/experts/dispatch.go	1	P3 全量登记后收敛（当前事件：EventReportViolation）
+internal/engine/scheduler/finalize/finalize.go	7	P3 全量登记后收敛（当前事件：EventReportSuperseded,EventSessionFinished）
 internal/engine/scheduler/flow/chain_nodes.go	3	P3 全量登记后收敛（当前事件：EventChainExecuteBlocked,EventChainGateRequested,EventChainNode,EventChainNotifySkipped）
 internal/engine/scheduler/flow/flows.go	5	P3 全量登记后收敛（当前事件：EventStepStarted）
 internal/engine/scheduler/flow/graph_exec.go	5	P3 全量登记后收敛（当前事件：EventChainCondition）

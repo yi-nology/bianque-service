@@ -44,12 +44,18 @@ while IFS= read -r f; do
     */store/sessionStore.ts) continue ;;
     *.test.ts|*.test.tsx|*.spec.ts|*.spec.tsx) continue ;;
   esac
-  # 写动作行 + 会话 URL 字面量同现（正则写法：replaceState 或 location.hash 赋值）
+  # 写动作行 + **会话详情** URL 字面量同现（正则写法：replaceState 或 location.hash 赋值）。
+  # ⚠️ 判据面边界（2026-11-20 批626 收口）：只认 `#/sessions/<…>`（带 id 的详情写点）；
+  # 裸 `#/sessions`（欢迎态）不算——它与 selectSession(null) 的写**同值幂等**，
+  # openWelcome 的显式抹除是已裁决保留的第二写点（assetNavStore.test 钉住；
+  # 见 assetNavStore.openWelcome 注释）。真正的漂移形态是「详情在渲染、URL 指着
+  # 另一个会话 id」，裸欢迎态写不出错会话。退休条件：若 openWelcome 改为只经
+  # selectSession(null) 写 URL 且测试不再钉显式写，可把判据面收回 `#/sessions`。
   while IFS= read -r line; do
     [ -n "${line}" ] || continue
     hits=$((hits + 1))
     echo "  ❌ ${f#"${ROOT}"/}: ${line}" >&2
-  done < <(grep -nE "(replaceState|location\.hash[[:space:]]*=).*#/sessions" "${f}" 2>/dev/null)
+  done < <(grep -nE "(replaceState|location\.hash[[:space:]]*=).*#/sessions/" "${f}" 2>/dev/null)
 done < <(grep -rlE "replaceState|location\.hash[[:space:]]*=" "${SRC}" 2>/dev/null)
 if [ "${hits}" -eq 0 ]; then
   PASS=$((PASS + 1))

@@ -2840,14 +2840,76 @@ details[open] .round-report-preview {
   margin: 0 auto;
 }
 
-/* 流式指示头：三点动画+品牌标签（octop ThinkingBubble 形态） */
+/* ── 流式输出卡（本次重做）──
+   缺陷本体：卡头把「相位词 + · Ns + 一句长提示」挤在一条无分隔的 flex 行里，提示语
+   与计时黏连（"正在输出 · 10s 实时生成中 · 完成后以结构化结果为准"）；卡身无边框、
+   底色与页面几乎同色 ⇒ 视觉上像几行散字浮在时间线尾部；空白分片还建过「有头无身」
+   的空壳卡（截图实弹）。
+   形态：卡身 1px 边 + 14px 圆角（与报告卡同族），头/身细分割线；相位词左、计时 chip 右、
+   解释性提示只在撰写态出现并靠右截断。 */
+.live-stream {
+  box-sizing: border-box;
+  margin-top: 10px;
+  padding: 10px 14px 12px;
+  border: 1px solid var(--fn-border-secondary);
+  border-radius: 14px;
+  background: var(--fn-bg-secondary);
+}
+
+/* 流式指示头：心电跳 + 相位词 +（撰写态提示）+ 计时 chip */
 .live-stream-head {
   display: flex;
   align-items: center;
   gap: 8px;
-  margin-bottom: 6px;
+  margin-bottom: 8px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--fn-border-secondary);
   font-size: 12px;
   color: var(--fn-text-secondary);
+}
+.live-stream-phase {
+  flex: 0 0 auto;
+  color: var(--fn-color-brand);
+  font-weight: 500;
+}
+.live-stream-hint {
+  min-width: 0;
+  margin-left: auto;
+  overflow: hidden;
+  color: var(--fn-text-tertiary);
+  font-size: 11px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.live-stream-elapsed {
+  flex: 0 0 auto;
+  margin-left: auto;
+  padding: 0 8px;
+  border-radius: var(--fn-radius-full);
+  background: var(--fn-bg-quaternary);
+  color: var(--fn-text-tertiary);
+  font-size: 11px;
+  line-height: 18px;
+  font-variant-numeric: tabular-nums;
+}
+/* 提示与计时同排时，靠右交给提示，chip 只留间距 */
+.live-stream-hint + .live-stream-elapsed {
+  margin-left: 0;
+}
+
+.live-stream-body {
+  max-height: 240px;
+  overflow-y: auto;
+  color: var(--text-secondary);
+  font-size: 12px;
+  line-height: 20px;
+}
+/* 撰写态：正文是报告 JSON 本体 ⇒ 收窄视口 + 降不透明度（结构化渲染以终态报告卡为准） */
+.live-stream--writing .live-stream-body {
+  max-height: 120px;
+  opacity: 0.72;
+  white-space: pre-wrap;
+  word-break: break-all;
 }
 .bq-dots {
   display: inline-flex;
@@ -3166,25 +3228,71 @@ details[open] .round-report-preview {
   margin: 0;
 }
 
-/* ── 生成指示槽（octop .generatingSlot）──
-   固定高度 36px 的底部指示条：有内容/无内容切换不引起布局跳动。
-   扁鹊特色：心跳用**心电跳**（octop 此处是通用三点脉冲）——对标抹平形态，不抹平标识。 */
-.chat-generating-slot {
+/* ── 会话活动条（原生成指示槽，本次重做）──
+   固定最小高度（36px）的底部状态条：有/无流式内容切换不引起布局跳动（octop 原意）。
+   形态：与消息轨同轴的胶囊 + 左心电跳 + 相位词 + 右对齐计时 chip。
+   缺陷本体：旧形态无容器、计时裸秒数（"164s"）、且与流式卡头各播一条状态
+   ⇒ 同一会话同屏出现「正在诊断」与「正在输出」。现在底部只有一个出口。 */
+.chat-activity {
+  position: relative;
   display: flex;
   align-items: center;
   gap: 8px;
+  box-sizing: border-box;
+  width: 100%;
+  max-width: var(--fn-chat-column-max);
   min-height: 36px;
-  padding: 4px 4px 8px;
+  margin: 2px auto 4px;
+  padding: 6px 12px;
+  overflow: hidden;
+  border: 1px solid var(--fn-border-secondary);
+  border-radius: var(--fn-radius-full);
+  background: var(--fn-bg-secondary);
   font-size: 12px;
 }
 
-.chat-generating-text {
-  color: var(--fn-color-brand);
+/* 不定量扫光：胶囊条满宽时只有左相位词+右计时，中间大片留白读起来像「空条」；
+   底部 2px 的品牌色扫光把「仍在推进」表达在留白里（不是进度百分比——引擎不报进度，
+   也不该假装知道）。 */
+.chat-activity::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  width: 35%;
+  height: 2px;
+  background: linear-gradient(90deg, transparent, var(--fn-color-brand), transparent);
+  opacity: 0.5;
+  animation: chat-activity-sweep 1.9s ease-in-out infinite;
+}
+@keyframes chat-activity-sweep {
+  0% { transform: translateX(-100%); }
+  100% { transform: translateX(300%); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .chat-activity::after {
+    animation: none;
+    opacity: 0.28;
+  }
 }
 
-.chat-generating-elapsed {
+.chat-activity-phase {
+  flex: 0 0 auto;
+  color: var(--fn-color-brand);
+  font-weight: 500;
+}
+
+/* 计时 chip：等宽数字防逐秒抖动（11s → 10m02s 宽度变化不挤动相位词） */
+.chat-activity-elapsed {
+  flex: 0 0 auto;
+  margin-left: auto;
+  padding: 0 8px;
+  border-radius: var(--fn-radius-full);
+  background: var(--fn-bg-quaternary);
   color: var(--fn-text-tertiary);
   font-size: 11px;
+  line-height: 18px;
+  font-variant-numeric: tabular-nums;
 }
 
 /* ── 首屏历史同步骨架（批次623）──

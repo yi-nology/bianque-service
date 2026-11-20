@@ -24,7 +24,6 @@ import { stepTree, treeFindIndex, treeContextOf } from '../../runtime/projection
 import { buildThoughtStream } from '../../runtime/projections/thought';
 import { useExpertNames } from '../../hooks/useExpertNames';
 import { BianquePulse, BianqueMark } from '../shared/BianqueMark';
-import { LiveOutputStream } from './LiveOutputStream';
 import { ReportCard } from './ReportCard';
 import { TodoProgressPanel } from '../session/TodoProgressPanel';
 
@@ -47,7 +46,7 @@ import {
   toTimelineItem,
   type RowRole,
 } from './timelineItems';
-import { diagnosingItem, GeneratingSlot, StaleNote, TimelineSkeleton } from './statusIndicators';
+import { diagnosingItem, LiveActivity, StaleNote, TimelineSkeleton } from './statusIndicators';
 import { RoundNav, type RoundRef } from './RoundNav';
 import { useSessionFind, SessionFindBar } from './useSessionFind';
 import { useReportActions } from './useReportActions';
@@ -297,15 +296,23 @@ export function EventTimeline({ readonly = false }: { readonly?: boolean }) {
     !roundTail.some((i) => SUBSTANTIVE.has(i.kind));
   // 会话在跑（不管本轮有没有实质内容）⇒ 底部常驻生成指示槽（octop generatingSlot）。
   const sessionRunning = !!session && (session.status === 'running' || session.status === 'created');
-  // 计时基准：会话起点事件时间（稳定，不随重渲染漂移）。
+  // 计时基准：**本轮**起点（最近一次轮次开始 / 用户提问）的事件时间——稳定，不随重渲染漂移。
+  //
+  // ⚠️ 曾用「会话第一个 session-start」⇒ 多轮会话里新一轮刚发起就显示「正在诊断… 5m26s」
+  // （43 实弹：02:02 发问、底部立刻 326s，用户以为新问题卡了 5 分钟）。用户要读的是
+  // **这一问**等多久 —— 本轮还没有轮次起点（极端首帧）才回落到会话起点。
   const waitingSince = useMemo(() => {
+    const boundary = roundBoundary >= 0 ? items[roundBoundary] : undefined;
+    const ev = boundary && (boundary.kind === 'session-start' || boundary.kind === 'user-msg') ? boundary.ev : undefined;
+    const boundaryAt = ev ? new Date(ev.occurred_at).getTime() : NaN;
+    if (!Number.isNaN(boundaryAt)) return boundaryAt;
     const first = items.find((i) => i.kind === 'session-start');
     if (first) {
       const t = new Date(first.ev.occurred_at).getTime();
       if (!Number.isNaN(t)) return t;
     }
     return Date.now();
-  }, [items]);
+  }, [items, roundBoundary]);
   const diagnosingNode: TimelineItemProps | null = diagnosing ? diagnosingItem(waitingSince) : null;
 
   // 报告占位节点放行尾：succeeded 但报告未拉到时不突兀
@@ -640,9 +647,13 @@ export function EventTimeline({ readonly = false }: { readonly?: boolean }) {
             })}
           </div>
         )}
-        {/* 生成指示槽（octop generatingSlot）：有内容且会话在跑时，底部常驻一条
-            固定高度指示；空态走上面那张大等待屏。 */}
-        {sessionRunning && items.length > 0 && <GeneratingSlot since={waitingSince} />}
+        {/* 底部会话状态**唯一出口**（本次）：有流式正文 ⇒ 流式卡（卡头带相位词+计时）；
+            否则 ⇒ 活动胶囊条。旧实现这里是 GeneratingSlot + 尾随 LiveOutputStream 两条
+            通道，「正在诊断」与「正在输出」同屏双写。树形视图的流式卡内嵌在环节卡里
+            （StepTree），此处只播相位词不重复建卡。 */}
+        {sessionRunning && items.length > 0 && (
+          <LiveActivity since={waitingSince} showPanel={view === 'stream'} />
+        )}
         {/* 失败终态独立成框（octop errorMessageBox）：此前失败只混在时间线里，
             与「会话加载失败」等其它失败面形态各异 ⇒ 运维看失败没有统一心智模型。 */}
         {session?.status === 'failed' && (
@@ -667,7 +678,6 @@ export function EventTimeline({ readonly = false }: { readonly?: boolean }) {
             </div>
           </div>
         )}
-        <LiveOutputStream />
       </div>
       </div>
     </div>

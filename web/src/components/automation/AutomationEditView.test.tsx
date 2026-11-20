@@ -141,6 +141,7 @@ describe('AutomationEditView（批610）', () => {
 // ── 批616：句式调度条/cron 显形校验/草稿预填/保存并立即运行/分钟档保存死路修复 ──
 import * as autoApi from '../../api/automations';
 import { useAutomationDraftStore } from '../../store/automationDraftStore';
+import { automationDraftKey, clearAutomationDraft, loadAutomationDraft, saveAutomationDraft } from './automationEditDraft';
 import { useAutomationEditDirty } from '../../store/automationEditDirtyStore';
 
 describe('AutomationEditView（批616）', () => {
@@ -193,5 +194,52 @@ describe('AutomationEditView（批616）', () => {
     unmount();
     render(<AntApp><AutomationEditView editingId={null} onExit={() => undefined} /></AntApp>);
     expect(screen.queryByText('保存并立即运行')).toBeNull();
+  });
+});
+
+// 批620：草稿自动恢复——预置 localStorage 草稿，进入编辑页弹「恢复未保存的草稿？」，
+// 确认后表单/调度回填（与装载基线比对：有差异才提示）。
+describe('AutomationEditView（批620 草稿恢复）', () => {
+  it('预置草稿与基线有差异 ⇒ 弹恢复确认 ⇒ 确认后回填', async () => {
+    storeState.automations = [auto({ id: 'a1' })];
+    saveAutomationDraft(automationDraftKey('a1'), {
+      v: 1,
+      savedAt: Date.now(),
+      form: {
+        title: '草稿里的标题', input: '草稿指令', entry: 'patrol', target_kind: 'host',
+        host: '', cluster: '', policy_mode: 'confirm', overlap: 'skip', max_runs: 0, team_id: '',
+      },
+      schedule: { mode: 'cron', cron: '0 8 * * *' },
+    });
+    render(<AntApp><AutomationEditView editingId="a1" onExit={() => undefined} /></AntApp>);
+    const ok = await waitFor(() => {
+      const btn = document.querySelector('.ant-modal-confirm .ant-btn-primary') as HTMLElement | null;
+      expect(btn).toBeTruthy();
+      return btn as HTMLElement;
+    });
+    fireEvent.click(ok);
+    await waitFor(() => expect(screen.getByDisplayValue('草稿里的标题')).toBeTruthy());
+    // 调度行回填为 cron 态
+    expect(screen.getByDisplayValue('0 8 * * *')).toBeTruthy();
+    clearAutomationDraft(automationDraftKey('a1'));
+  });
+
+  it('草稿与基线一致 ⇒ 不提示并清掉草稿', async () => {
+    storeState.automations = [auto({ id: 'a1' })];
+    // 与 auto() fixture 的初始值完全一致（title 每天巡检 / input 执行全量巡检 / builder minute 61）
+    saveAutomationDraft(automationDraftKey('a1'), {
+      v: 1,
+      savedAt: Date.now(),
+      form: {
+        title: '每天巡检', input: '执行全量巡检', entry: 'patrol', target_kind: 'host',
+        host: '', cluster: '', policy_mode: 'confirm', overlap: 'skip', max_runs: 0, team_id: '',
+      },
+      schedule: { mode: 'builder', unit: 'minute', interval: 61, hour: 0, minute: 0, weekdays: [], month_days: [], months: [] },
+    });
+    render(<AntApp><AutomationEditView editingId="a1" onExit={() => undefined} /></AntApp>);
+    await waitFor(() => expect(screen.getByDisplayValue('每天巡检')).toBeTruthy());
+    await new Promise((r) => setTimeout(r, 30));
+    expect(document.querySelector('.ant-modal-confirm')).toBeNull();
+    expect(loadAutomationDraft(automationDraftKey('a1'))).toBeNull();
   });
 });

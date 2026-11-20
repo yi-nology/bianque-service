@@ -173,3 +173,14 @@ describe('AutomationsView 批618 模板目录', () => {
     await waitFor(() => expect(screen.getByDisplayValue('每日全量巡检')).toBeTruthy());
   });
 });
+
+// 批620：非空列表「从模板新建」下拉——点模板项直接进编辑页预填（与空态卡片同一草稿面）。
+describe('AutomationsView 批620 模板下拉', () => {
+  it('从模板新建：点菜单项进入编辑页并按模板预填', async () => {
+    storeState.automations = [auto({ id: 'a1' })];
+    render(<AntApp><AutomationsView /></AntApp>);
+    fireEvent.click(screen.getByText('从模板新建'));
+    fireEvent.click(await screen.findByText('每周容量报告'));
+    await waitFor(() => expect(screen.getByDisplayValue('每周容量报告')).toBeTruthy());
+  });
+});

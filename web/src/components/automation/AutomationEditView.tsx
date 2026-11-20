@@ -42,6 +42,14 @@ import {
 import { fmtDateTime, fmtRelativeFuture, toLocalRFC3339 } from '../../utils/datetime';
 import { AUTOMATION_OUTCOME_TAG, RUN_STATUS_TAG } from '../../utils/vocab';
 import { switchWorkflowEdit } from '../workflows/workflowTab';
+import {
+  automationDraftKey,
+  clearAutomationDraft,
+  loadAutomationDraft,
+  saveAutomationDraft,
+  type AutomationScheduleDraft,
+} from './automationEditDraft';
+import { useDirtyBeforeUnload } from '../../hooks/useDirtyBeforeUnload';
 
 const { TextArea } = Input;
 
@@ -224,6 +232,13 @@ export function AutomationEditView({
     return () => setEditDirty(false);
   }, [isDirty, setEditDirty]);
 
+  // ── 草稿自动保存与恢复（批620）：hash 跳走即销毁编辑树，拦跳转救不回状态——
+  // 自动存 localStorage，回到编辑页时提示一键恢复；刷新/关标签另由 beforeunload 兜。──
+  const draftStoreKey = automationDraftKey(editingId);
+  const draftReadyRef = useRef(false);
+  const draftRestoreCheckedRef = useRef(false);
+  useDirtyBeforeUnload(isDirty);
+
   // ── 回填（editing 变化/loaded 到位时一次）：schedule_rule 权威 → builder；否则 cron/once。
   // initial 不读刚 setState 的活状态（同 effect 内未 flush）——直接从源数据算 shape 快照。──
   const captureInitial = (src: AutomationView | null) => {
@@ -330,6 +345,132 @@ export function AutomationEditView({
       .catch(() => setCronErr(true));
   };
 
+  // ── 草稿自动保存与恢复（批620）──
+  const draftShapeOf = (d: { form: Record<string, unknown>; schedule: AutomationScheduleDraft }): Shape => {
+    const sc = d.schedule;
+    const scheduleShape =
+      sc.mode === 'builder'
+        ? {
+            unit: sc.unit, interval: sc.interval, hour: sc.hour ?? 0, minute: sc.minute ?? 0,
+            weekdays: sc.weekdays ?? [], month_days: sc.month_days ?? [], months: sc.months ?? [],
+          }
+        : sc.mode === 'cron'
+          ? { cron: sc.cron ?? '' }
+          : { run_at: sc.run_at ?? '' };
+    const f = d.form;
+    const kind = String(f.target_kind ?? 'host');
+    return {
+      title: String(f.title ?? ''),
+      input: String(f.input ?? ''),
+      entry: String(f.entry ?? 'patrol'),
+      expert_slug: String(f.expert_slug ?? ''),
+      host: kind === 'host' ? String(f.host ?? '') : '',
+      cluster: kind === 'k8s' ? String(f.cluster ?? '') : '',
+      policy_mode: String(f.policy_mode ?? 'confirm'),
+      overlap: String(f.overlap ?? 'skip'),
+      max_runs: Number(f.max_runs ?? 0),
+      team_id: String(f.team_id ?? ''),
+      schedule: JSON.stringify(scheduleShape),
+    };
+  };
+
+  const applyDraft = (d: { form: Record<string, unknown>; schedule: AutomationScheduleDraft }): void => {
+    const f = d.form;
+    form.setFieldsValue({
+      title: String(f.title ?? ''),
+      input: String(f.input ?? ''),
+      entry: String(f.entry ?? 'patrol'),
+      expert_slug: f.expert_slug ? String(f.expert_slug) : undefined,
+      target_kind: String(f.target_kind ?? 'host') === 'k8s' ? 'k8s' : 'host',
+      host: String(f.host ?? ''),
+      cluster: String(f.cluster ?? ''),
+      policy_mode: String(f.policy_mode ?? 'confirm'),
+      overlap: String(f.overlap ?? 'skip'),
+      max_runs: Number(f.max_runs ?? 0),
+      team_id: f.team_id ? String(f.team_id) : undefined,
+    });
+    const sc = d.schedule;
+    if (sc.mode === 'builder') {
+      setSchedMode('builder');
+      setUnit(String(sc.unit ?? 'daily'));
+      setInterval(Number(sc.interval ?? 1));
+      setHm(dayjs().hour(Number(sc.hour ?? 0)).minute(Number(sc.minute ?? 0)));
+      setWeekdays(sc.weekdays ?? []);
+      setMonthDays(sc.month_days ?? []);
+      setMonths(sc.months ?? []);
+    } else if (sc.mode === 'cron') {
+      setSchedMode('cron');
+      setCronExpr(String(sc.cron ?? ''));
+      fetchPreview(String(sc.cron ?? ''));
+    } else {
+      setSchedMode('once');
+      setRunAt(sc.run_at ? dayjs(sc.run_at) : null);
+    }
+    ['title', 'input', 'entry', 'expert_slug', 'host', 'cluster', 'policy_mode', 'overlap', 'max_runs', 'team_id', 'schedule'].forEach(touch);
+    message.success('已恢复未保存的草稿');
+  };
+
+  // 恢复检查：装载完成且建议卡预填未发生时才读旧草稿（建议卡本次优先，旧草稿清掉）。
+  useEffect(() => {
+    if (!loaded) return;
+    if (editingId && !editing) return;
+    if (draftRestoreCheckedRef.current) return;
+    draftRestoreCheckedRef.current = true;
+    draftReadyRef.current = true;
+    if (draftConsumedRef.current) {
+      clearAutomationDraft(draftStoreKey);
+      return;
+    }
+    const saved = loadAutomationDraft(draftStoreKey);
+    if (!saved) return;
+    const init = initialRef.current;
+    const cur = draftShapeOf(saved);
+    const same = Object.keys(init).every((k) => JSON.stringify(cur[k] ?? null) === JSON.stringify(init[k] ?? null));
+    if (same) {
+      clearAutomationDraft(draftStoreKey);
+      return;
+    }
+    modal.confirm({
+      title: '恢复未保存的草稿？',
+      content: `上次离开编辑页时自动保存于 ${fmtDateTime(new Date(saved.savedAt).toISOString())}。点「丢弃草稿」从当前数据开始。`,
+      okText: '恢复草稿',
+      cancelText: '丢弃草稿',
+      onOk: () => applyDraft(saved),
+      onCancel: () => clearAutomationDraft(draftStoreKey),
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [loaded, editing, editingId, draftStoreKey]);
+
+  // 自动保存：偏离初始即存（400ms 去抖）；回基线即清。恢复检查前不写（防覆盖待恢复草稿）。
+  useEffect(() => {
+    if (!loaded || !draftReadyRef.current) return;
+    const t = setTimeout(() => {
+      if (!isDirty) {
+        clearAutomationDraft(draftStoreKey);
+        return;
+      }
+      const v = form.getFieldsValue(true) as Partial<FormValues>;
+      saveAutomationDraft(draftStoreKey, {
+        v: 1,
+        savedAt: Date.now(),
+        form: {
+          title: v.title ?? '', input: v.input ?? '', entry: v.entry ?? '',
+          expert_slug: v.expert_slug ?? '', target_kind: v.target_kind ?? 'host',
+          host: v.host ?? '', cluster: v.cluster ?? '', policy_mode: v.policy_mode ?? '',
+          overlap: v.overlap ?? '', max_runs: v.max_runs ?? 0, team_id: v.team_id ?? '',
+        },
+        schedule:
+          schedMode === 'builder'
+            ? { mode: 'builder', unit, interval, hour: hm.hour(), minute: hm.minute(), weekdays, month_days: monthDays, months }
+            : schedMode === 'cron'
+              ? { mode: 'cron', cron: cronExpr }
+              : { mode: 'once', run_at: runAt ? toLocalRFC3339(runAt.toDate()) : '' },
+      });
+    }, 400);
+    return () => clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [loaded, draftStoreKey, isDirty, dirtyTick, schedMode, unit, interval, hm, weekdays, monthDays, months, cronExpr, runAt]);
+
   // ── NL 一句话创建（治理零弱化：草稿不落库，人工确认后才提交；回填 builder/cron/once）──
   const [nlLoading, setNlLoading] = useState(false);
   const [nlText, setNlText] = useState('');
@@ -433,6 +574,8 @@ export function AutomationEditView({
     const nowAnchor = Math.floor(Date.now() / 1000);
     setSubmitting(true);
     const done = () => {
+      // 保存成功=草稿使命结束（批620）
+      clearAutomationDraft(automationDraftKey(editingId));
       setSubmitting(false);
       void refreshAll();
       onExit();
@@ -524,7 +667,11 @@ export function AutomationEditView({
       okText: '放弃修改',
       okButtonProps: { danger: true },
       cancelText: '继续编辑',
-      onOk: after,
+      onOk: () => {
+        // 主动放弃=草稿也不再需要（批620）
+        clearAutomationDraft(automationDraftKey(editingId));
+        after();
+      },
     });
   };
   const back = () => confirmDiscard(() => {

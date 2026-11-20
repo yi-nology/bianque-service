@@ -70,6 +70,9 @@ import { deriveSpecValidation, issueLocate, parseEdgeSelection, useSelectionHeal
 import { connectPortOptionsOf, reconnectTargetOptionsOf, useGraphConnect } from './editor/scheduleConn';
 import { useNlDraft } from './editor/nlDraft';
 import { slugHintOf } from './editor/helpers';
+import { fmtDateTime } from '../../utils/datetime';
+import { chainDraftKey, clearChainDraft, loadChainDraft, saveChainDraft } from './editor/chainDraft';
+import { useDirtyBeforeUnload } from '../../hooks/useDirtyBeforeUnload';
 import { useGraphEditing } from './editor/graphEdit';
 import { useTreeEditing } from './editor/treeEdit';
 import { VarKeysProvider } from '../../utils/chainGraph/varKeysContext';
@@ -167,6 +170,12 @@ export function ChainDagEditor({ open, creating, chain, initialSpec, onClose, on
     },
   });
 
+  // 草稿键与状态（批620）：编辑按链 id、新建固定 new。声明必须早于装载/自动保存/恢复
+  // 三个 effect（load effect 会重置恢复检查标记）。
+  const draftKey = chainDraftKey(chain?.id ?? null);
+  const draftReadyRef = useRef(false);
+  const draftRestoreCheckedRef = useRef<string | null>(null);
+
   // 打开时装载初始内容；YAML 脏数据兜底：解析失败留在 YAML 面修复。
   // creating 时优先消费 initialSpec 草稿（专家页生成链 P3——slug/名称/步骤全预填，
   // 技能钉扎节点直接可校验保存）；无草稿回出厂模板。
@@ -241,7 +250,65 @@ export function ChainDagEditor({ open, creating, chain, initialSpec, onClose, on
     void listMcp()
       .then((r) => setMcps(r.servers ?? []))
       .catch(() => {});
+    // 重新打开时允许恢复检查重跑（批620）
+    draftRestoreCheckedRef.current = null;
   }, [open, creating, chain, initialSpec, message]);
+
+  // ── 草稿自动保存与恢复（批620）──
+  // 自动保存：仅在偏离装载基线时写（回基线即清）；恢复检查完成前不写，防覆盖待恢复草稿。
+  useEffect(() => {
+    if (!open || !draftReadyRef.current) return;
+    const t = setTimeout(() => {
+      if (!editorDirty()) {
+        clearChainDraft(draftKey);
+        return;
+      }
+      const yamlNow = mode === 'yaml' ? yamlText : dumpChainSpec(spec);
+      saveChainDraft(draftKey, { v: 1, savedAt: Date.now(), slug, name, description, teamId, yaml: yamlNow });
+    }, 400);
+    return () => clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, draftKey, slug, name, description, teamId, mode, spec, yamlText]);
+
+  // 恢复：打开编辑器时发现与该链基线不同的草稿 → 提示一键恢复（丢弃则清）。
+  useEffect(() => {
+    if (!open) return;
+    if (draftRestoreCheckedRef.current === draftKey) return;
+    draftRestoreCheckedRef.current = draftKey;
+    draftReadyRef.current = true;
+    const d = loadChainDraft(draftKey);
+    const base = closeGuardRef.current;
+    if (!d || !base) return;
+    const same = d.yaml === base.yaml && d.slug === base.slug && d.name === base.name && d.description === base.description;
+    if (same) {
+      clearChainDraft(draftKey);
+      return;
+    }
+    modal.confirm({
+      title: '恢复上次未保存的画布草稿？',
+      content: `离开时自动保存于 ${fmtDateTime(new Date(d.savedAt).toISOString())}。点「丢弃草稿」从已保存版本开始。`,
+      okText: '恢复草稿',
+      cancelText: '丢弃草稿',
+      onOk: () => {
+        setSlug(d.slug);
+        setName(d.name);
+        setDescription(d.description);
+        if (d.teamId) setTeamId(d.teamId);
+        try {
+          setHistory(createHistory(parseChainSpec(d.yaml)));
+          setMode('canvas');
+          setYamlText('');
+        } catch {
+          setYamlText(d.yaml);
+          setMode('yaml');
+          message.warning('草稿 YAML 解析失败，已留在 YAML 面修复');
+        }
+        message.success('已恢复上次未保存的草稿');
+      },
+      onCancel: () => clearChainDraft(draftKey),
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, draftKey]);
 
   // 校验派生 + 节点预算（保存前预检，v2 树/v3 图双模型）。
   const { problems, nodeCount, nodeBudget } = useMemo(() => deriveSpecValidation(spec), [spec]);
@@ -436,27 +503,32 @@ export function ChainDagEditor({ open, creating, chain, initialSpec, onClose, on
   // 关闭脏守卫（批616）：与装载快照比对 slug/名称/描述/spec（统一 dump 归一化口径）。
   // YAML 面编辑以 yamlText 为准（未回画布的编辑也算改动）；Esc/取消/遮罩关闭同走此守卫。
   const closeGuardRef = useRef<{ slug: string; name: string; description: string; yaml: string } | null>(null);
-  const attemptClose = () => {
+  const editorDirty = (): boolean => {
     const base = closeGuardRef.current;
+    if (!base) return false;
     const yamlNow = mode === 'yaml' ? yamlText : dumpChainSpec(spec);
-    const changed = !!base &&
-      (slug !== base.slug ||
-        name !== base.name ||
-        description !== base.description ||
-        yamlNow !== base.yaml);
-    if (!changed) {
+    return slug !== base.slug || name !== base.name || description !== base.description || yamlNow !== base.yaml;
+  };
+  const attemptClose = () => {
+    if (!editorDirty()) {
       onClose();
       return;
     }
     modal.confirm({
       title: '放弃未保存的修改？',
-      content: '画布/YAML 的修改尚未保存，关闭后将丢失。',
+      content: '画布/YAML 的修改尚未保存，关闭后将丢失（也会清掉自动保存的草稿）。',
       okText: '放弃修改',
       okButtonProps: { danger: true },
       cancelText: '继续编辑',
-      onOk: onClose,
+      onOk: () => {
+        // 主动放弃 = 草稿也不再需要（批620）
+        clearChainDraft(draftKey);
+        onClose();
+      },
     });
   };
+  // 刷新/关标签原生确认（批620）；应用内跳转由草稿自动保存+恢复兜底。
+  useDirtyBeforeUnload(open && editorDirty());
 
   // 内容一动，服务端校验结论即过期（spec 保存前预检：客户端清单即时 + 服务端按需）
   useEffect(() => {
@@ -505,6 +577,7 @@ export function ChainDagEditor({ open, creating, chain, initialSpec, onClose, on
         await chainsApi.updateChain(chain.id, { name: name.trim(), description: description.trim(), spec_yaml });
         message.success('工作流已更新');
       }
+      clearChainDraft(draftKey); // 保存成功=草稿使命结束（批620）
       onClose();
       onSaved();
     } catch (e) {
@@ -762,6 +835,13 @@ export function ChainDagEditor({ open, creating, chain, initialSpec, onClose, on
                 connecting={graphMode ? conn.connectFrom : undefined}
                 multiSelected={graphMode ? multiSelected : undefined}
                 onBoxSelect={graphMode ? onBoxSelect : undefined}
+                connectable={graphMode}
+                onConnectDragStart={(id) => conn.beginConnect(id)}
+                onConnectDragEnd={(to) => {
+                  // 拖到自身/空白=取消；命中别的节点=完成连线（成环由 hook 拒绝并提示）
+                  if (to && to !== conn.connectFrom) conn.completeConnect(to);
+                  else conn.endConnect();
+                }}
                 fitKey={open ? (creating ? 'new' : chain?.id ?? '') : 'closed'}
               />
             </div>
@@ -997,12 +1077,22 @@ export function ChainDagEditor({ open, creating, chain, initialSpec, onClose, on
             </div>
           </div>
         ) : (
-          <Input.TextArea
-            style={{ flex: 1, fontFamily: 'monospace', fontSize: 12 }}
-            value={yamlText}
-            onChange={(e) => setYamlText(e.target.value)}
-            placeholder="链定义 YAML（slug/steps）"
-          />
+          <>
+            <Space size={8} wrap>
+              <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                YAML 编辑中：切回「拓扑画布」或点「应用到画布」时解析并作为一步撤销入栈；解析失败会留在本页修复。
+              </Typography.Text>
+              <Button size="small" onClick={() => switchMode('canvas')}>
+                应用到画布
+              </Button>
+            </Space>
+            <Input.TextArea
+              style={{ flex: 1, fontFamily: 'monospace', fontSize: 12 }}
+              value={yamlText}
+              onChange={(e) => setYamlText(e.target.value)}
+              placeholder="链定义 YAML（slug/steps）"
+            />
+          </>
         )}
       </div>
     </Drawer>

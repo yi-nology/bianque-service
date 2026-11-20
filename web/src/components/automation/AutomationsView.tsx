@@ -8,7 +8,7 @@ import {
   App as AntApp, Button, Card, Dropdown, Segmented, Space, Spin, Tag, Tooltip, Typography,
 } from 'antd';
 import {
-  CaretRightOutlined, ClockCircleOutlined, MoreOutlined, PlusOutlined, ReloadOutlined,
+  CaretRightOutlined, ClockCircleOutlined, DownOutlined, MoreOutlined, PlusOutlined, ReloadOutlined,
 } from '@ant-design/icons';
 import { useEffect, useMemo, useState } from 'react';
 import * as autoApi from '../../api/automations';
@@ -159,6 +159,19 @@ export function AutomationsView() {
           <Button type="primary" icon={<PlusOutlined />} onClick={() => setCreating(true)}>
             新建定时任务
           </Button>
+          {/* 从模板新建（批620）：非空列表的模板入口——经草稿预填进编辑页，人工确认后才保存 */}
+          <Dropdown
+            trigger={['click']}
+            menu={{
+              items: AUTOMATION_TEMPLATES.map((t) => ({ key: t.key, label: t.title })),
+              onClick: ({ key }) => {
+                const t = AUTOMATION_TEMPLATES.find((x) => x.key === key);
+                if (t) showDraft(t.draft);
+              },
+            }}
+          >
+            <Button icon={<DownOutlined />}>从模板新建</Button>
+          </Dropdown>
           <Button icon={<ReloadOutlined />} onClick={() => void refreshAll()}>
             刷新
           </Button>

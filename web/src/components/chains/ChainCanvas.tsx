@@ -6,7 +6,7 @@
 // 分派口径 = 顶层 version ≥ 3（isGraphSpec），与后端解析分派一致。
 import { forwardRef, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
 import { buildChainGraph, buildGraphDag, chainTypeMeta, edgeCurve, isGraphSpec } from '../../utils/chainGraph';
-import type { ChainSpecVM, DagEdgeVM } from '../../utils/chainGraph';
+import type { ChainSpecVM, DagEdgeVM, DagNodeVM } from '../../utils/chainGraph';
 import type { ChainNodeRunState } from '../../utils/chainRuntime';
 
 export interface ChainCanvasHandle {
@@ -30,6 +30,11 @@ export interface ChainCanvasProps {
   multiSelected?: string[];
   /** 图模型：Shift+拖拽框选回调（给 ids = 命中的节点 id 集合）。 */
   onBoxSelect?: (ids: string[]) => void;
+  /** 图模型编辑态：节点底部渲染连线手柄，按住拖到目标节点=连线（批620）。 */
+  connectable?: boolean;
+  onConnectDragStart?: (fromId: string) => void;
+  /** 松手时命中节点=目标 id；落在空白/自身=null（调用方取消连线）。 */
+  onConnectDragEnd?: (toId: string | null) => void;
   fitKey?: string | number; // 变化时重新自动适应画布（打开/切换链）
   emptyHint?: string;
 }
@@ -45,6 +50,16 @@ const K_MAX = 1.6;
 
 function clamp(v: number, lo: number, hi: number): number {
   return Math.min(hi, Math.max(lo, v));
+}
+
+// nodeAtPoint 命中测试（纯，批620 拖拽连线）：点落在哪个**可编辑**节点矩形内
+// （端点胶囊/分支列头不是可编辑节点，不参与——与框选同一判据）。
+export function nodeAtPoint(nodes: DagNodeVM[], p: { x: number; y: number }): string | null {
+  for (const n of nodes) {
+    if (n.kind === 'start' || n.kind === 'end' || n.kind === 'branch-label') continue;
+    if (p.x >= n.x && p.x <= n.x + n.w && p.y >= n.y && p.y <= n.y + n.h) return n.id;
+  }
+  return null;
 }
 
 // 边类着色（与 chainGraph CHAIN_TYPE_META 同源语义；join 中性色固定，与箭头 marker 一致）。
@@ -78,7 +93,7 @@ function zoomAt(v: View, mx: number, my: number, factor: number): View {
 }
 
 export const ChainCanvas = forwardRef<ChainCanvasHandle, ChainCanvasProps>(function ChainCanvas(
-  { spec, expertNames, problems, states, selected, onSelect, selectedEdge, onSelectEdge, connecting, multiSelected, onBoxSelect, fitKey, emptyHint },
+  { spec, expertNames, problems, states, selected, onSelect, selectedEdge, onSelectEdge, connecting, multiSelected, onBoxSelect, connectable, onConnectDragStart, onConnectDragEnd, fitKey, emptyHint },
   ref,
 ) {
   const [view, setView] = useState<View>({ x: 40, y: 24, k: 1 });
@@ -87,6 +102,9 @@ export const ChainCanvas = forwardRef<ChainCanvasHandle, ChainCanvasProps>(funct
   // 框选矩形（画布坐标）：起点 + 当前位置。
   const [box, setBox] = useState<{ x0: number; y0: number; x1: number; y1: number } | null>(null);
   const boxRef = useRef<{ x0: number; y0: number } | null>(null);
+  // 拖拽连线（批620）：从节点底部手柄拖出，幽灵虚线跟手，松手命中节点=目标。
+  const [dragConnect, setDragConnect] = useState<{ from: string; x1: number; y1: number; x2: number; y2: number } | null>(null);
+  const dragRef = useRef<{ from: string } | null>(null);
   // 视图变换的 ref 镜像：window 级事件回调读现状（不随渲染重建闭包）。
   const viewRef = useRef<View>(view);
   viewRef.current = view;
@@ -144,10 +162,24 @@ export const ChainCanvas = forwardRef<ChainCanvasHandle, ChainCanvasProps>(funct
       if (boxRef.current) {
         const p = toGraphPoint(e.clientX, e.clientY);
         setBox({ x0: boxRef.current.x0, y0: boxRef.current.y0, x1: p.x, y1: p.y });
+        return;
+      }
+      if (dragRef.current) {
+        const p = toGraphPoint(e.clientX, e.clientY);
+        setDragConnect((prev) => (prev ? { ...prev, x2: p.x, y2: p.y } : prev));
       }
     };
     const onUp = (e: MouseEvent): void => {
       panRef.current = null;
+      if (dragRef.current) {
+        // 拖拽连线收尾：命中可编辑节点=目标；空白/自身=null（调用方取消）。
+        dragRef.current = null;
+        setDragConnect(null);
+        const p = toGraphPoint(e.clientX, e.clientY);
+        const hit = nodeAtPoint(nodesRef.current, p);
+        onConnectDragEnd?.(hit);
+        return;
+      }
       const start = boxRef.current;
       if (!start) return;
       boxRef.current = null;
@@ -289,6 +321,17 @@ export const ChainCanvas = forwardRef<ChainCanvasHandle, ChainCanvasProps>(funct
               </g>
             );
           })}
+          {dragConnect && (
+            <line
+              x1={dragConnect.x1}
+              y1={dragConnect.y1}
+              x2={dragConnect.x2}
+              y2={dragConnect.y2}
+              stroke="#9254de"
+              strokeWidth={1.6}
+              strokeDasharray="4 4"
+            />
+          )}
         </svg>
         {box && (
           <div
@@ -360,6 +403,31 @@ export const ChainCanvas = forwardRef<ChainCanvasHandle, ChainCanvasProps>(funct
               <div className="dag-node-sub" title={n.sub}>
                 {n.sub}
               </div>
+              {connectable && onConnectDragStart && (
+                <div
+                  title="拖拽到目标节点完成连线"
+                  aria-label={`从 ${n.id} 拖拽连线`}
+                  style={{
+                    position: 'absolute',
+                    left: '50%',
+                    bottom: -5,
+                    width: 10,
+                    height: 10,
+                    marginLeft: -5,
+                    borderRadius: '50%',
+                    background: 'var(--fn-color-brand, #e85d75)',
+                    border: '2px solid var(--fn-bg-primary, #fff)',
+                    cursor: 'crosshair',
+                  }}
+                  onMouseDown={(e) => {
+                    e.stopPropagation();
+                    e.preventDefault();
+                    dragRef.current = { from: n.id };
+                    setDragConnect({ from: n.id, x1: n.x + n.w / 2, y1: n.y + n.h, x2: n.x + n.w / 2, y2: n.y + n.h });
+                    onConnectDragStart(n.id);
+                  }}
+                />
+              )}
             </div>
           );
         })}

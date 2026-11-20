@@ -298,3 +298,64 @@ describe('SessionHistory 目标待确认徽标显示契约（批次二百六十�
     expect(r.container.textContent).toContain('目标待确认');
   });
 });
+
+describe('SessionHistory 置顶分组（批次六百三十九，ZCode TaskList pinnedTasks 对标）', () => {
+  beforeAll(() => {
+    window.matchMedia = ((q: string) => ({
+      matches: false, media: q, onchange: null,
+      addListener() {}, removeListener() {}, addEventListener() {}, removeEventListener() {},
+      dispatchEvent() { return false; },
+    })) as unknown as typeof window.matchMedia;
+    Element.prototype.scrollIntoView = vi.fn();
+  });
+  beforeEach(() => {
+    localStorage.clear();
+    seedStore([]);
+  });
+  afterEach(() => {
+    cleanup();
+    vi.clearAllMocks();
+  });
+
+  it('置顶组在最顶，先于待审批组（「我要盯的」优先于「平台要审的」）', () => {
+    seedStore([todayRow, waitingRow]);
+    const { container } = render(<AntApp><SessionHistory refresh={() => {}} /></AntApp>);
+    // 置顶今天会话 → 进置顶组（每行都有同名置顶钮，须锚定到具体行）
+    fireEvent.click(screen.getByText('今晚会话').closest('.history-item')!.querySelector('button[aria-label="置顶会话"]')!);
+    const html = container.innerHTML;
+    expect(html.indexOf('置顶分组')).toBeGreaterThan(-1);
+    expect(html.indexOf('置顶分组')).toBeLessThan(html.indexOf('待审批分组'));
+    // 置顶会话不再出现在时间组（不双列）
+    const todayGroupRows = container.innerHTML.slice(html.indexOf('今天分组'));
+    expect(todayGroupRows).not.toContain('今晚会话');
+  });
+
+  it('置顶持久化：写 localStorage，重挂载保持；取消置顶回归时间组', () => {
+    seedStore([todayRow, yesterdayRow]);
+    const { unmount } = render(<AntApp><SessionHistory refresh={() => {}} /></AntApp>);
+    fireEvent.click(screen.getByText('今晚会话').closest('.history-item')!.querySelector('button[aria-label="置顶会话"]')!);
+    expect(JSON.parse(localStorage.getItem('bq.console.pinnedSessions')!)).toEqual(['s-today']);
+    unmount();
+    render(<AntApp><SessionHistory refresh={() => {}} /></AntApp>);
+    expect(screen.getByRole('button', { name: /置顶分组/ })).toBeTruthy();
+    expect(screen.getByText('今晚会话')).toBeTruthy();
+    // 取消置顶 → 回时间组
+    fireEvent.click(screen.getByRole('button', { name: '取消置顶' }));
+    expect(screen.queryByRole('button', { name: /置顶分组/ })).toBeNull();
+    expect(screen.getByRole('button', { name: /今天分组/ })).toBeTruthy();
+  });
+
+  it('删除置顶会话同步清表（死引用不脏列表）', async () => {
+    localStorage.setItem('bq.console.pinnedSessions', JSON.stringify(['s-old']));
+    seedStore([oldRow]);
+    render(<AntApp><SessionHistory refresh={() => {}} /></AntApp>);
+    expect(screen.getByRole('button', { name: /置顶分组/ })).toBeTruthy();
+    // 删除该会话（Popconfirm 确认）
+    fireEvent.click(screen.getByRole('button', { name: '删除会话' }));
+    fireEvent.click(await screen.findByText(/删\s*除/, { selector: 'button span' }));
+    await vi.waitFor(() => {
+      expect(JSON.parse(localStorage.getItem('bq.console.pinnedSessions') ?? '[]')).toEqual([]);
+    });
+    expect(screen.queryByRole('button', { name: /置顶分组/ })).toBeNull();
+  });
+});

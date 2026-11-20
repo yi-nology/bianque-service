@@ -201,8 +201,7 @@ describe('Composer 会话草稿（批次二百五十四）', () => {
   });
 });
 
-describe('Composer 输入历史与字数提示（批三百，octop 对标）', () => {
-  it('空输入 ↑/↓ 翻查历史：↑最近→更早，↓前翻，过最新一档退出回空', () => {
+describe('Composer 输入历史与字数提示（批三百，octop 对标）', () => {  it('空输入 ↑/↓ 翻查历史：↑最近→更早，↓前翻，过最新一档退出回空', () => {
     localStorage.setItem('bq-composer-hist:s1', JSON.stringify(['第一条排查', '第二条排查']));
     const { r } = mount();
     const ta = box(r);
@@ -238,5 +237,39 @@ describe('Composer 输入历史与字数提示（批三百，octop 对标）', (
     await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(2));
     expect(JSON.parse(localStorage.getItem('bq-composer-hist:s1') ?? '[]')).toEqual(['内存排查']); // 相邻重复不入史
     expect(within(r.container).queryByText(/\d+ 字$/)).toBeNull(); // 发送清空后计数隐去
+  });
+});
+
+describe('Composer Esc 中断快捷键（批次六百三十九，ZCode escapeStop 对标）', () => {
+  it('运行中+输入空+面板关 ⇒ Esc=停止编排', () => {
+    const onStop = vi.fn();
+    const { r } = mount({ running: true, onStop });
+    fireEvent.keyDown(box(r), { key: 'Escape' });
+    expect(onStop).toHaveBeenCalledTimes(1);
+  });
+
+  it('输入非空不触发（误停守卫：有字时 Esc 不停轮）', () => {
+    const onStop = vi.fn();
+    const { r } = mount({ running: true, onStop });
+    fireEvent.change(box(r), { target: { value: '补充信息' } });
+    fireEvent.keyDown(box(r), { key: 'Escape' });
+    expect(onStop).not.toHaveBeenCalled();
+  });
+
+  it('非运行态 Esc 不停止', () => {
+    const onStop = vi.fn();
+    const { r } = mount({ running: false, onStop });
+    fireEvent.keyDown(box(r), { key: 'Escape' });
+    expect(onStop).not.toHaveBeenCalled();
+  });
+
+  it('斜杠面板打开时 Esc 只收面板不停轮（面板语义优先）', async () => {
+    const onStop = vi.fn();
+    const { r } = mount({ running: true, onStop });
+    fireEvent.change(box(r), { target: { value: '/快' } });
+    expect(await screen.findByRole('listbox', { name: '斜杠命令' })).toBeTruthy();
+    fireEvent.keyDown(box(r), { key: 'Escape' });
+    expect(screen.queryByRole('listbox', { name: '斜杠命令' })).toBeNull();
+    expect(onStop).not.toHaveBeenCalled();
   });
 });

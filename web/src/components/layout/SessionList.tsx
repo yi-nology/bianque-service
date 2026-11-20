@@ -1,4 +1,4 @@
-// 侧栏会话历史（ChatGPT 式）：内联过滤框 + 时间分组（待审批组永远置顶）。
+// 侧栏会话历史（ChatGPT 式）：内联过滤框 + 时间分组（置顶组 > 待审批组 > 时间组）。
 // 批次一百二十三起全视图单源常驻（撤「非会话页 RecentSessions 紧凑块」分叉）：
 // 行点击统一走 assetNav.openSession——非会话页跳转到会话页并选中，会话页等价原 selectSession。
 // ⌘K 归命令面板（CommandPalette，全局跳转），本框只过滤当前列表——职责分离不抢键。
@@ -8,12 +8,18 @@
 // 分组头可折叠（localStorage 持久化）；过滤中强制全展开（搜不到被折叠组里的匹配会误判「无结果」）。
 // 选中会话变化时 scrollIntoView 跟随（⌘K/深链/自动化回链打开的会话在列表里可见）；
 // 切页返回恢复上次滚动位置；`/` 全局聚焦过滤框，Esc 清空/交焦。
+// 置顶分组（批次六百三十九，ZCode TaskList pinnedTasks 对标）：行操作置顶/取消置顶，
+// 置顶组永远在最顶（比待审批组更靠前——「我要盯的」优先级高于「平台要审的」）；
+// localStorage 持久化=客户端偏好（与折叠分组同款，换设备不跟随——置顶是本机视图偏好）；
+// 删除会话同步清表（死引用不脏渲染）；置顶组内保持「新→旧」排序。
 import { App as AntApp, Alert, Badge, Button, Empty, Input, Modal, Popconfirm, Select, Tag, Tooltip, Typography } from 'antd';
 import type { InputRef } from 'antd';
 import {
   DeleteOutlined,
   DeploymentUnitOutlined,
   EditOutlined,
+  PushpinFilled,
+  PushpinOutlined,
   ReloadOutlined,
   RightOutlined,
   SearchOutlined,
@@ -33,9 +39,9 @@ import { isTerminalStatus } from '../../utils/sessionStatus';
 import { SessionStatusTag } from '../shared/StatusTag';
 import { BianqueEmpty } from '../shared/BianqueEmpty';
 
-type GroupKey = '待审批' | '今天' | '昨天' | '7 天内' | '更早';
+type GroupKey = '置顶' | '待审批' | '今天' | '昨天' | '7 天内' | '更早';
 
-const GROUP_ORDER: GroupKey[] = ['待审批', '今天', '昨天', '7 天内', '更早'];
+const GROUP_ORDER: GroupKey[] = ['置顶', '待审批', '今天', '昨天', '7 天内', '更早'];
 
 const DAY_MS = 86_400_000;
 
@@ -50,6 +56,20 @@ function loadCollapsedGroups(): Set<GroupKey> {
 
 function saveCollapsedGroups(s: Set<GroupKey>): void {
   lsSetJSON(COLLAPSED_KEY, [...s]);
+}
+
+// 置顶会话持久化（批次六百三十九）：只存 session_id 数组（插入序=置顶组内展示序
+// 的辅助键，组内仍以 updated_at 新→旧为准）；读回过滤非字符串（脏数据不炸列表）。
+const PINNED_KEY = 'bq.console.pinnedSessions';
+
+function loadPinnedIds(): string[] {
+  const arr = lsGetJSON(PINNED_KEY);
+  if (!Array.isArray(arr)) return [];
+  return [...new Set(arr.filter((x): x is string => typeof x === 'string'))];
+}
+
+function savePinnedIds(ids: string[]): void {
+  lsSetJSON(PINNED_KEY, ids);
 }
 
 // 本地时区「当天零点」基准：按日历日划分而非 24h 滚动窗口（昨天=上一个日历日）。
@@ -80,6 +100,15 @@ export function SessionHistory({ refresh }: { refresh: () => void }) {
   const [renameTitle, setRenameTitle] = useState('');
   const clearSelected = useSessionStore((s) => s.clearSelected);
   const [collapsedGroups, setCollapsedGroups] = useState<Set<GroupKey>>(loadCollapsedGroups);
+  // 置顶会话（批次六百三十九）：本地持久化数组 + 行操作切换；删除会话同步清表。
+  const [pinnedIds, setPinnedIds] = useState<string[]>(loadPinnedIds);
+  const togglePin = (sid: string) =>
+    setPinnedIds((prev) => {
+      const next = prev.includes(sid) ? prev.filter((x) => x !== sid) : [...prev, sid];
+      savePinnedIds(next);
+      return next;
+    });
+  const pinnedSet = useMemo(() => new Set(pinnedIds), [pinnedIds]);
   const toggleGroup = (g: GroupKey) =>
     setCollapsedGroups((prev) => {
       const next = new Set(prev);
@@ -144,6 +173,7 @@ export function SessionHistory({ refresh }: { refresh: () => void }) {
   const groups = useMemo(() => {
     const q = query.trim().toLowerCase();
     const out = new Map<GroupKey, SessionSummaryView[]>();
+    const pinnedSet = new Set(pinnedIds);
     for (const s of sessions) {
       if (teamFilter === '__none__' && s.team_slug) continue;
       if (teamFilter && teamFilter !== '__none__' && s.team_slug !== teamFilter) continue;
@@ -156,7 +186,11 @@ export function SessionHistory({ refresh }: { refresh: () => void }) {
       ) {
         continue;
       }
-      const key: GroupKey = s.status === 'waiting_approval' ? '待审批' : bucketOf(s.updated_at);
+      const key: GroupKey = pinnedSet.has(s.session_id)
+        ? '置顶'
+        : s.status === 'waiting_approval'
+          ? '待审批'
+          : bucketOf(s.updated_at);
       const arr = out.get(key);
       if (arr) arr.push(s);
       else out.set(key, [s]);
@@ -165,7 +199,7 @@ export function SessionHistory({ refresh }: { refresh: () => void }) {
       arr.sort((a, b) => (Date.parse(b.updated_at ?? '') || 0) - (Date.parse(a.updated_at ?? '') || 0));
     }
     return out;
-  }, [sessions, query, teamFilter]);
+  }, [sessions, query, teamFilter, pinnedIds]);
 
   const matched = [...groups.values()].reduce((n, arr) => n + arr.length, 0);
   // 过滤中强制全展开：折叠组里藏着匹配项会误判「没有匹配」
@@ -188,6 +222,7 @@ export function SessionHistory({ refresh }: { refresh: () => void }) {
     void deleteSession(row.session_id)
       .then(() => {
         if (row.session_id === selectedId) clearSelected();
+        togglePin(row.session_id); // 幂等：已在置顶表才移除，顺带同步持久化（死引用不脏列表）
         refresh();
         message.success('已删除');
       })
@@ -335,6 +370,16 @@ export function SessionHistory({ refresh }: { refresh: () => void }) {
                                 {s.title || s.case_id}
                               </span>
                               <span className="history-item-actions">
+                                <Button
+                                  type="text"
+                                  size="small"
+                                  icon={pinnedSet.has(s.session_id) ? <PushpinFilled /> : <PushpinOutlined />}
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    togglePin(s.session_id);
+                                  }}
+                                  aria-label={pinnedSet.has(s.session_id) ? '取消置顶' : '置顶会话'}
+                                />
                                 <Button
                                   type="text"
                                   size="small"

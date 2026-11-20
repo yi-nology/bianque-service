@@ -7,7 +7,29 @@ import { App as AntApp } from 'antd';
 const { createSessionMock } = vi.hoisted(() => ({ createSessionMock: vi.fn() }));
 vi.mock('../../api/sessions', () => ({ createSession: createSessionMock }));
 
-import { Welcome } from './Welcome';
+import { Welcome, greetingOf } from './Welcome';
+
+describe('greetingOf 分时问候词表（批次六百三十九，ZCode 分档对标）', () => {
+  it('六档边界逐档钉住', () => {
+    expect(greetingOf(5)).toBe('早上好');
+    expect(greetingOf(8)).toBe('早上好');
+    expect(greetingOf(9)).toBe('上午好');
+    expect(greetingOf(11)).toBe('上午好');
+    expect(greetingOf(12)).toBe('中午好');
+    expect(greetingOf(13)).toBe('中午好');
+    expect(greetingOf(14)).toBe('下午好');
+    expect(greetingOf(17)).toBe('下午好');
+    expect(greetingOf(18)).toBe('晚上好');
+    expect(greetingOf(22)).toBe('晚上好');
+    expect(greetingOf(23)).toBe('夜深了');
+    expect(greetingOf(0)).toBe('夜深了');
+    expect(greetingOf(4)).toBe('夜深了');
+  });
+  it('非法输入不抛（负数/越界）', () => {
+    expect(greetingOf(-1)).toBe('夜深了');
+    expect(greetingOf(24)).toBe('夜深了');
+  });
+});
 
 function mount() {
   return render(

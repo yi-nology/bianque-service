@@ -498,6 +498,18 @@ export function Composer(props: {
               return;
             }
           }
+          // 中断快捷键（批次六百三十九，ZCode escapeStop 对标）：运行中 + 输入为空 +
+          // 无候选面板（@/斜杠上方分支已吃掉各自的 Esc）⇒ Esc=停止当前编排。
+          // 空输入守卫：有字时 Esc 的常见意图是「收起/放弃面板」而非停轮——误停代价
+          // 是把在途轮打成 cancelled 终态，宁窄勿吞。翻查态同样不触发（让位给可能的
+          // 退出翻查预期）。按钮 Popconfirm 保留——快捷键=熟练通道，按钮=谨慎通道。
+          if (key === 'Escape') {
+            if (running && !value.trim() && histIdx === -1 && onStop) {
+              stop();
+              onStop();
+            }
+            return; // 面板关闭态的 Esc 不发送不停止，其余交给浏览器默认（如失焦）
+          }
           // 输入历史 ↑/↓ 翻查（批三百）：候选弹层打开时让位；非空输入不启动翻查。
           if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return;
           if (slashOpen || atOpen) return;
@@ -692,6 +704,13 @@ export function Composer(props: {
                     cancelText="继续跑"
                     onConfirm={() => onStop?.()}
                   >
+                    {/* Esc 中断快捷键（批次六百三十九）的发现面：tooltip 注明守卫面——
+                        输入为空时按 Esc 即停，输入非空不触发（误停守卫写进提示）。 */}
+                    <Tooltip title="Esc 也可中断（输入为空时）——中止在途轮并落 cancelled 终态">
+                      <Button size="small" danger icon={<PauseCircleOutlined />}>
+                        停止
+                      </Button>
+                    </Tooltip>
                     <Button size="small" danger icon={<PauseCircleOutlined />}>
                       停止
                     </Button>

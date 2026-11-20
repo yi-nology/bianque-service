@@ -9,6 +9,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useAutoScroll } from '../../hooks/useAutoScroll';
 import { useHotkeys } from '../../hooks/useHotkeys';
 import { useThrottledValue } from '../../hooks/useThrottledValue';
+import { noteScroll, recallScroll } from '../../utils/sessionScrollMemory';
 import { useAssetNav } from '../../store/assetNavStore';
 import { useSessionStore } from '../../store/sessionStore';
 import { useAuthStore } from '../../store/authStore';
@@ -268,6 +269,47 @@ export function EventTimeline({ readonly = false }: { readonly?: boolean }) {
 
   // 打开待审批会话：首个待审批卡就绪后自动滚到它并高亮一次（不用到底部翻找）
   const sessionId = session?.session_id ?? null;
+
+  // 会话滚动记忆（批次六百三十九，ZCode chatSessionScrollMemory 对标）：切走记
+  // scrollTop，切回恢复阅读位置。判据面：仅 stream 视图 + 终态会话恢复——运行中切回
+  // = 看实时进展，吸底语义不破（跟随权不抢）；恢复点不在底部时 scroll 事件翻转
+  // pinned，「回到底部」钮自然浮出，用户仍可一键回尾。恢复动作在 hook 的 stick effect
+  // 之后执行（同提交内 hook 先声明先跑），恢复点胜出、无中间帧闪底。
+  const restorePendingRef = useRef<{ sid: string; top: number } | null>(null);
+  const prevSidRef = useRef<string | null>(null);
+  // 记录：scroll 事件 passive 直写（Map set 便宜；程序化赋值也会经此记录同值）。
+  useEffect(() => {
+    const el = scrollRef.current;
+    if (!el || !sessionId) return;
+    const onSave = () => noteScroll(sessionId, el.scrollTop);
+    el.addEventListener('scroll', onSave, { passive: true });
+    return () => el.removeEventListener('scroll', onSave);
+  }, [sessionId, scrollRef]);
+  // 切换检测：会话 id 变化时预取上次位置（终态与 stream 视图判定延迟到恢复触发——
+  // 详情/事件异步回包，切换瞬间 session 可能尚未就位）。
+  useEffect(() => {
+    if (prevSidRef.current === sessionId) return;
+    prevSidRef.current = sessionId;
+    if (!sessionId) return;
+    const top = recallScroll(sessionId);
+    if (top !== undefined && top > 0) restorePendingRef.current = { sid: sessionId, top };
+  }, [sessionId]);
+  // 恢复触发：pending 就位 + stream 视图 + 终态 + 内容首帧渲染完成。非终态清意图
+  // （运行中吸底）；内容未到保持 pending 等下一帧。
+  useEffect(() => {
+    const p = restorePendingRef.current;
+    if (!p || p.sid !== sessionId || view !== 'stream') return;
+    if (session && !['succeeded', 'failed', 'cancelled'].includes(session.status)) {
+      restorePendingRef.current = null;
+      return;
+    }
+    if (items.length === 0) return;
+    const el = scrollRef.current;
+    if (el) {
+      el.scrollTop = p.top;
+      restorePendingRef.current = null;
+    }
+  }, [sessionId, view, items.length, session?.status, scrollRef, items]);
   const hasPendingApproval = items.some((i) => i.kind === 'approval' && i.approval.status === 'pending');
   const locatedRef = useRef<string | null>(null);
   useEffect(() => {

@@ -30,6 +30,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/oagentkit/runtime/procx"
 )
 
 // modernProtocol zentao-mini 桥唯一支持的协议版本（stateless 2026-07-28）。
@@ -38,6 +40,20 @@ const modernProtocol = "2026-07-28"
 // childExitGrace 客户端 stdin 关闭后等真实桥退出的宽限（超时即强杀）。
 const childExitGrace = 5 * time.Second
 
+// defaultPassEnv 透传给真实桥的环境变量**名字**（不是值）：zentao-mini 包凭证
+// inject.env 的四个键。子进程环境一律由 procx.ChildEnv 白名单生成——平台已经
+// 把凭证以这四个名字注入本进程，垫片只按名转发，绝不整份继承父环境
+// （archcheck egress_full_env_inherit 纪律）。
+//
+// 与包凭证契约的一致性由 TestDefaultPassEnvMatchesPackCredentials 钉住：
+// seed 里 credentials/zentao-mini.yaml 的 inject.env 改名/增删 ⇒ 该用例红。
+var defaultPassEnv = []string{
+	"ZENTAO_SERVER",
+	"ZENTAO_ACCOUNT",
+	"ZENTAO_PASSWORD",
+	"ZENTAO_MINI_MCP_TOKEN",
+}
+
 // rpcHeader 只取分发所需的三个字段；其余字段原样透传不解析。
 type rpcHeader struct {
 	JSONRPC string          `json:"jsonrpc"`
@@ -45,25 +61,54 @@ type rpcHeader struct {
 	Method  string          `json:"method"`
 }
 
-// Main 命令行入口：zentao-shim -- <真实 MCP server 命令> [参数...]。
+// Main 命令行入口：zentao-shim [--pass-env NAME]... -- <真实 MCP server 命令> [参数...]。
+// 不给 --pass-env 时用 defaultPassEnv；给了就整体替换（站点可精确收窄）。
 func Main(args []string) int {
-	if len(args) < 2 || args[0] != "--" {
-		fmt.Fprintln(os.Stderr, "zentao-shim: 用法: zentao-shim -- <真实 MCP server 命令> [参数...]")
+	var passEnv []string
+	explicit := false
+	i := 0
+	for i < len(args) && args[i] != "--" {
+		if args[i] == "--pass-env" && i+1 < len(args) {
+			explicit = true
+			passEnv = append(passEnv, args[i+1])
+			i += 2
+			continue
+		}
+		usage()
 		return 2
 	}
-	if err := Run(os.Stdin, os.Stdout, args[1], args[2:]); err != nil {
+	if i >= len(args) { // 缺 "--" 分隔符
+		usage()
+		return 2
+	}
+	i++
+	if !explicit {
+		passEnv = defaultPassEnv
+	}
+	if len(args)-i < 1 {
+		usage()
+		return 2
+	}
+	if err := Run(os.Stdin, os.Stdout, args[i], args[i+1:], passEnv); err != nil {
 		fmt.Fprintf(os.Stderr, "zentao-shim: %v\n", err)
 		return 1
 	}
 	return 0
 }
 
+// usage 打印用法（参数错一律退出码 2，与 tooling 族其它子命令一致）。
+func usage() {
+	fmt.Fprintln(os.Stderr, "zentao-shim: 用法: zentao-shim [--pass-env NAME]... -- <真实 MCP server 命令> [参数...]")
+}
+
 // Run 运行垫片主循环：客户端报文从 clientIn 进入，应答写 clientOut；
-// command/args 是真实 MCP server（stdio 子进程，env 继承本进程）。
-func Run(clientIn io.Reader, clientOut io.Writer, command string, args []string) error {
+// command/args 是真实 MCP server（stdio 子进程）；passEnv 是透传给它的环境变量名
+// （值取自本进程——平台已按凭证契约注入；子进程环境由 procx.ChildEnv 白名单生成，
+// 绝不整份继承父环境）。
+func Run(clientIn io.Reader, clientOut io.Writer, command string, args, passEnv []string) error {
 	cmd := exec.Command(command, args...)
 	cmd.Stderr = os.Stderr
-	cmd.Env = os.Environ()
+	cmd.Env = procx.ChildEnv(passEnv)
 	childIn, err := cmd.StdinPipe()
 	if err != nil {
 		return fmt.Errorf("接子进程 stdin 失败: %w", err)

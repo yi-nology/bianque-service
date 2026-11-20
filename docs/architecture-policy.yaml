@@ -528,6 +528,9 @@ egress_paths:
     - path: internal/tooling/ossync/main.go
       mode: unrestricted
       notes: git rev-parse 取源仓短哈希（纯本地读）；env 走 procx.ChildEnv
+    - path: internal/tooling/zentaoshim/zentaoshim.go
+      mode: unrestricted
+      notes: zentao-mini MCP 桥的 stdio 协议垫片（批次六百三十四）：本地应答 initialize 后逐行透传给真实桥。出网面在桥自身（连站点禅道实例），落点在本进程之外；子进程 env 走 procx.ChildEnv 白名单 + 点名的 ZENTAO_* 凭证（defaultPassEnv，与包凭证 inject.env 由 TestDefaultPassEnvMatchesPackCredentials 对齐），不继承全量父环境
 
 # ── 租户过滤漏拼门（批次五百八十一收编读面三条；批次六百一十四收编登记面三条）──
 #

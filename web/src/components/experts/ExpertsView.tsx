@@ -56,10 +56,10 @@ export function ExpertsView() {
   // 「生成操作流程链」（P3，spec 2026-09-30-chain-skill-pin）：按已挂技能顺序预填
   // 钉扎草稿 → 跨页递给链编辑器（chainDraftStore 读后清）；保存仍走全量校验。
   const makeFlowChain = (e: ExpertView): void => {
-    const { spec, truncated } = expertFlowDraft(e);
+    const { spec, truncated, skillCount } = expertFlowDraft(e);
     useChainDraftStore.getState().setDraft({ spec, sourceExpert: e.slug });
     if (truncated) {
-      message.warning(`技能数超出链节点预算，草稿已截取前 ${spec.steps.length - 1} 个技能（可在编辑器调整）`);
+      message.warning(`技能数超出链节点预算，草稿已截取前 ${skillCount} 个技能（可在编辑器调整）`);
     }
     navigate('workflows');
   };

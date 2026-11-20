@@ -38,34 +38,24 @@ import {
   chainTypeMeta,
   createHistory,
   dumpChainSpec,
-  getStep,
   graphNodeType,
   historyCanRedo,
   historyCanUndo,
-  isGraphSpec,
   parseChainSpec,
   pushHistory,
   redoHistory,
   templateGraphSpec,
   undoHistory,
 } from '../../utils/chainGraph';
-import type {
-  ChainNodeType,
-  ChainSpecVM,
-  ChainStepVM,
-  GraphEdgeVM,
-  GraphNodeVM,
-  HistoryState,
-} from '../../utils/chainGraph';
-import { upgradeSpecToGraph } from './upgrade';
+import type { ChainNodeType, ChainSpecVM, GraphEdgeVM, GraphNodeVM, HistoryState } from '../../utils/chainGraph';
 import { ChainCanvas } from './ChainCanvas';
 import type { ChainCanvasHandle } from './ChainCanvas';
 import { useExpertOptions } from '../../hooks/useExpertNames';
 import { useHotkeys } from '../../hooks/useHotkeys';
 import { useAuthStore } from '../../store/authStore';
 import { toTeamOptions, useTeamInfos } from '../../hooks/useTeamInfos';
-import { CUSTOM_SLUG_RE, TYPE_OPTIONS, GRAPH_TYPE_OPTIONS } from './editor/constants';
-import { GraphNodePropPanel, StepPropPanel, TYPE_ICONS } from './editor/PropPanels';
+import { CUSTOM_SLUG_RE, GRAPH_TYPE_OPTIONS } from './editor/constants';
+import { GraphNodePropPanel, TYPE_ICONS } from './editor/PropPanels';
 import { deriveSpecValidation, issueLocate, parseEdgeSelection, useSelectionHeal } from './editor/validate';
 import { connectPortOptionsOf, reconnectTargetOptionsOf, useGraphConnect } from './editor/scheduleConn';
 import { useNlDraft } from './editor/nlDraft';
@@ -74,7 +64,6 @@ import { fmtDateTime } from '../../utils/datetime';
 import { chainDraftKey, clearChainDraft, loadChainDraft, saveChainDraft } from './editor/chainDraft';
 import { useDirtyBeforeUnload } from '../../hooks/useDirtyBeforeUnload';
 import { useGraphEditing } from './editor/graphEdit';
-import { useTreeEditing } from './editor/treeEdit';
 import { VarKeysProvider } from '../../utils/chainGraph/varKeysContext';
 
 // ── 主编辑器 ──
@@ -109,6 +98,9 @@ export function ChainDagEditor({ open, creating, chain, initialSpec, onClose, on
   const spec = history.current;
   const [yamlText, setYamlText] = useState('');
   const [selected, setSelected] = useState<string | null>(null);
+  // 旧 v2 链（已退役，批621）：装载时识别 → 只读提示，不进入编辑（数据作废，重建 v3）。
+  const [legacyV2, setLegacyV2] = useState<string | null>(null);
+  const legacyRef = useRef(false);
   // 图模型编辑态（v3）：选中边 / 框选多选（Shift+拖拽命中的节点 id 集合，批量删除用）。
   const [selectedEdge, setSelectedEdge] = useState<string | null>(null);
   const [multiSelected, setMultiSelected] = useState<string[]>([]);
@@ -131,9 +123,7 @@ export function ChainDagEditor({ open, creating, chain, initialSpec, onClose, on
     });
   };
 
-  const graphMode = isGraphSpec(spec);
   const selectedEdgeIdx = parseEdgeSelection(selectedEdge);
-  const treeEdit = useTreeEditing({ spec, applySpec, selected, setSelected });
   const graphEdit = useGraphEditing({
     spec,
     applySpec,
@@ -186,6 +176,8 @@ export function ChainDagEditor({ open, creating, chain, initialSpec, onClose, on
     setMultiSelected([]);
     setMode('canvas');
     slugTouchedRef.current = false;
+    setLegacyV2(null);
+    legacyRef.current = false;
     nl.resetNl();
     if (creating) {
       if (initialSpec) {
@@ -238,11 +230,20 @@ export function ChainDagEditor({ open, creating, chain, initialSpec, onClose, on
           description: chain.description,
           yaml: dumpChainSpec(parsed),
         };
-      } catch {
+      } catch (e) {
+        const msg = e instanceof Error ? e.message : String(e);
+        closeGuardRef.current = { slug: chain.slug, name: chain.name, description: chain.description, yaml: chain.spec_yaml };
+        if (msg.includes('v2 旧模型')) {
+          // v2 旧链已退役（批621，用户令「数据全部作废」）：只读提示，不进入编辑、不覆盖原定义。
+          setLegacyV2(msg);
+          legacyRef.current = true;
+          setYamlText(chain.spec_yaml);
+          setHistory(createHistory(templateGraphSpec('', '', '')));
+          return;
+        }
         setHistory(createHistory(templateGraphSpec(chain.slug, chain.name, chain.description)));
         setMode('yaml');
         message.warning('存量 spec_yaml 解析失败，请在 YAML 面修复后保存');
-        closeGuardRef.current = { slug: chain.slug, name: chain.name, description: chain.description, yaml: chain.spec_yaml };
       }
     }
     // 画布视图由 ChainCanvas 的 fitKey 机制复位（打开/切换链自动适应）
@@ -273,6 +274,7 @@ export function ChainDagEditor({ open, creating, chain, initialSpec, onClose, on
   // 恢复：打开编辑器时发现与该链基线不同的草稿 → 提示一键恢复（丢弃则清）。
   useEffect(() => {
     if (!open) return;
+    if (legacyRef.current) return; // v2 旧链只读态不恢复草稿（批621）
     if (draftRestoreCheckedRef.current === draftKey) return;
     draftRestoreCheckedRef.current = draftKey;
     draftReadyRef.current = true;
@@ -310,12 +312,11 @@ export function ChainDagEditor({ open, creating, chain, initialSpec, onClose, on
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, draftKey]);
 
-  // 校验派生 + 节点预算（保存前预检，v2 树/v3 图双模型）。
+  // 校验派生 + 节点预算（保存前预检，v3 图模型）。
   const { problems, nodeCount, nodeBudget } = useMemo(() => deriveSpecValidation(spec), [spec]);
-  const selectedGraphNode: GraphNodeVM | null = graphMode && selected ? ((spec.nodes ?? []).find((n) => n.id === selected) ?? null) : null;
-  const selectedStep: ChainStepVM | null = !graphMode && selected ? getStep(spec.steps, selected) : null;
+  const selectedGraphNode: GraphNodeVM | null = selected ? ((spec.nodes ?? []).find((n) => n.id === selected) ?? null) : null;
   const selectedEdgeVM: GraphEdgeVM | null =
-    graphMode && selectedEdgeIdx >= 0 ? (spec.edges ?? [])[selectedEdgeIdx] ?? null : null;
+    selectedEdgeIdx >= 0 ? (spec.edges ?? [])[selectedEdgeIdx] ?? null : null;
   // 连线端口候选（源节点可用的出边端口；纯计算在 editor/scheduleConn.ts）。
   const connectPortOptions = useMemo(
     () => connectPortOptionsOf(spec.nodes ?? [], conn.connectFrom),
@@ -323,9 +324,9 @@ export function ChainDagEditor({ open, creating, chain, initialSpec, onClose, on
   );
   // 边重连的候选终点（排除源节点自身；纯计算在 editor/scheduleConn.ts）。
   const reconnectTargetOptions = useMemo(() => {
-    if (!graphMode || selectedEdgeIdx < 0) return [];
+    if (selectedEdgeIdx < 0) return [];
     return reconnectTargetOptionsOf(spec.nodes ?? [], spec.edges ?? [], selectedEdgeIdx);
-  }, [graphMode, selectedEdgeIdx, spec.nodes, spec.edges]);
+  }, [selectedEdgeIdx, spec.nodes, spec.edges]);
 
   // Delete 删除选中节点/边 / Esc 取消选中（输入框聚焦时让位给文本编辑）——经统一注册
   // 中心（批次二百九十九）；open/mode 走 ref 镜像：注册一次的 handler 读现状，
@@ -346,7 +347,7 @@ export function ChainDagEditor({ open, creating, chain, initialSpec, onClose, on
       when: () => hotkeyStateRef.current.open && hotkeyStateRef.current.mode === 'canvas',
       handler: (e: KeyboardEvent) => {
         e.preventDefault();
-        if (keyRef.current.selected || selectedEdgeRef.current || multiSelectedRef.current.length > 0)
+        if (selectedRef.current || selectedEdgeRef.current || multiSelectedRef.current.length > 0)
           removeSelectionRef.current();
       },
     },
@@ -385,7 +386,7 @@ export function ChainDagEditor({ open, creating, chain, initialSpec, onClose, on
 
   // 画布选中：连线模式下点节点=发起/完成连线，否则=普通选中。
   const onCanvasSelect = (id: string | null): void => {
-    if (graphMode && conn.connectMode && id) {
+    if (conn.connectMode && id) {
       if (!conn.connectFrom) {
         conn.beginConnect(id);
         return;
@@ -408,39 +409,21 @@ export function ChainDagEditor({ open, creating, chain, initialSpec, onClose, on
     }
   };
 
-  // v2 树 → v3 图 迁移：**服务端做迁移**（规则单源 internal/agents.MigrateChainToGraph）。
-  // 前端曾自己复刻过一份映射——两份规则必然漂，而迁移规则漂的后果是「用户改了一版
-  // 图、引擎跑的是另一版语义」，且极难发现（界面看着对，跑起来不是那回事）。
-  const upgradeToGraph = async (): Promise<void> => {
-    const yaml = dumpChainSpec(spec);
-    const res = await upgradeSpecToGraph(spec.slug, yaml);
-    if (!res.ok || !res.spec) {
-      message.error(`升级为图模型失败：${res.issues.join('；') || '未知原因'}`);
-      return; // 画布保持原样——失败时改画布会丢用户的编辑
-    }
-    const upgraded = res.spec;
-    setHistory((h) => pushHistory(h, upgraded));
-    setSelected(null);
-    setSelectedEdge(null);
-    setMultiSelected([]);
-    message.success('已迁成图模型（v3）：请在画布核对边与入口（入口必须唯一）');
-  };
-
   // 键盘操作用 ref 镜像（监听只绑一次，回调永远拿到最新选中态）
-  const keyRef = useRef<{ selected: string | null; remove: () => void }>({ selected: null, remove: () => {} });
-  keyRef.current = { selected, remove: treeEdit.removeSelected };
+  const selectedRef = useRef<string | null>(null);
+  selectedRef.current = selected;
 
-  // 图模型：Delete 优先删选中边（边选中态与节点选中态互斥）；框选多选优先批量删。
+  // Delete：框选多选优先批量删，其次选中边，再次选中节点（边/节点选中态互斥）。
   const removeSelection = (): void => {
-    if (graphMode && multiSelected.length > 0) {
+    if (multiSelected.length > 0) {
       graphEdit.removeMultiSelected();
       return;
     }
-    if (graphMode && selectedEdge) {
+    if (selectedEdge) {
       graphEdit.removeSelectedEdge();
       return;
     }
-    treeEdit.removeSelected();
+    if (selected) graphEdit.removeGraphNodeById(selected);
   };
   removeSelectionRef.current = removeSelection;
 
@@ -455,7 +438,6 @@ export function ChainDagEditor({ open, creating, chain, initialSpec, onClose, on
 
   // 选中态自愈：撤销/删节点后，选中的节点/边可能已不存在 ⇒ 清除悬空选中。
   useSelectionHeal({
-    graphMode,
     spec,
     selected,
     selectedEdge,
@@ -510,6 +492,10 @@ export function ChainDagEditor({ open, creating, chain, initialSpec, onClose, on
     return slug !== base.slug || name !== base.name || description !== base.description || yamlNow !== base.yaml;
   };
   const attemptClose = () => {
+    if (legacyV2) {
+      onClose();
+      return;
+    }
     if (!editorDirty()) {
       onClose();
       return;
@@ -549,6 +535,10 @@ export function ChainDagEditor({ open, creating, chain, initialSpec, onClose, on
   };
 
   const save = async (): Promise<void> => {
+    if (legacyV2) {
+      message.warning('该工作流是 v2 旧模型（已退役），不能保存——请删除后按 v3 重建');
+      return;
+    }
     let final = spec;
     if (mode === 'yaml') {
       try {
@@ -609,6 +599,15 @@ export function ChainDagEditor({ open, creating, chain, initialSpec, onClose, on
       }
     >
       <div style={{ display: 'flex', flexDirection: 'column', gap: 8, height: '100%' }}>
+        {legacyV2 ? (
+          <Alert
+            type="error"
+            showIcon
+            message="该工作流是 v2 旧模型（已退役）"
+            description={`${legacyV2}。数据已作废：可在列表删除后按 v3 新建；下方只读展示原定义便于留档。`}
+          />
+        ) : (
+          <>
         {creating && (
           <div>
             <Space size={8} align="baseline" wrap>
@@ -703,55 +702,28 @@ export function ChainDagEditor({ open, creating, chain, initialSpec, onClose, on
           <div style={{ display: 'flex', gap: 8, flex: 1, minHeight: 0 }}>
             <div style={{ flex: 1, display: 'flex', flexDirection: 'column', gap: 6, minWidth: 0 }}>
               <Space size={4} wrap>
-                {graphMode ? (
-                  <>
-                    <Dropdown
-                      menu={{
-                        items: GRAPH_TYPE_OPTIONS.map((o) => ({ key: o.value, label: o.label, icon: TYPE_ICONS[o.value as ChainNodeType] })),
-                        onClick: ({ key }) => graphEdit.addGraphNodeOfType(key),
-                      }}
-                    >
-                      <Button size="small" type="primary" ghost icon={<PlusOutlined />}>
-                        {selected ? '在此之后添加节点' : '添加节点'}
-                      </Button>
-                    </Dropdown>
-                    <Tooltip title="连线模式：点源节点 → 选端口 → 点目标节点（成环的连线会被拒绝）">
-                      <Button
-                        size="small"
-                        type={conn.connectMode ? 'primary' : 'default'}
-                        icon={<DeploymentUnitOutlined />}
-                        onClick={() => conn.toggleConnectMode()}
-                      >
-                        连线模式
-                      </Button>
-                    </Tooltip>
-                  </>
-                ) : (
-                  <>
-                    <Dropdown
-                      menu={{
-                        items: TYPE_OPTIONS.map((o) => ({ key: o.value, label: o.label, icon: TYPE_ICONS[o.value as ChainNodeType] })),
-                        onClick: ({ key }) => treeEdit.addNode(key),
-                      }}
-                    >
-                      <Button size="small" type="primary" ghost icon={<PlusOutlined />}>
-                        {selected ? '在此之后添加节点' : '添加节点'}
-                      </Button>
-                    </Dropdown>
-                    {selectedStep && (selectedStep.type || 'agent') === 'condition' && (
-                      <>
-                        <Button size="small" icon={<PlusOutlined />} onClick={() => treeEdit.addToContainer(-1)}>
-                          命中分支加步骤
-                        </Button>
-                        <Button size="small" icon={<PlusOutlined />} onClick={() => treeEdit.addToContainer(-2)}>
-                          否则分支加步骤
-                        </Button>
-                      </>
-                    )}
-                  </>
-                )}
+                <Dropdown
+                  menu={{
+                    items: GRAPH_TYPE_OPTIONS.map((o) => ({ key: o.value, label: o.label, icon: TYPE_ICONS[o.value as ChainNodeType] })),
+                    onClick: ({ key }) => graphEdit.addGraphNodeOfType(key),
+                  }}
+                >
+                  <Button size="small" type="primary" ghost icon={<PlusOutlined />}>
+                    {selected ? '在此之后添加节点' : '添加节点'}
+                  </Button>
+                </Dropdown>
+                <Tooltip title="连线模式：点源节点 → 选端口 → 点目标节点（成环的连线会被拒绝）">
+                  <Button
+                    size="small"
+                    type={conn.connectMode ? 'primary' : 'default'}
+                    icon={<DeploymentUnitOutlined />}
+                    onClick={() => conn.toggleConnectMode()}
+                  >
+                    连线模式
+                  </Button>
+                </Tooltip>
                 <span style={{ flex: 1 }} />
-                {graphMode && multiSelected.length > 0 && (
+                {multiSelected.length > 0 && (
                   <>
                     <Tag color="blue">已框选 {multiSelected.length} 个节点</Tag>
                     <Popconfirm title={`删除这 ${multiSelected.length} 个节点（连带摘掉它们的出入边，可撤销）？`} onConfirm={() => graphEdit.removeMultiSelected()}>
@@ -775,15 +747,8 @@ export function ChainDagEditor({ open, creating, chain, initialSpec, onClose, on
                   </Button>
                 </Tooltip>
                 <Tag color={nodeCount > nodeBudget ? 'red' : 'default'}>
-                  {graphMode ? '节点' : '扁平节点'} {nodeCount}/{nodeBudget}
+                  节点 {nodeCount}/{nodeBudget}
                 </Tag>
-                {!graphMode && (
-                  <Tooltip title="按 spec §5.9 映射迁成图模型（v3）：顺序节点拆成节点+边，条件拆成 case 分支">
-                    <Button size="small" icon={<ApartmentOutlined />} onClick={upgradeToGraph}>
-                      升级为图模型 v3
-                    </Button>
-                  </Tooltip>
-                )}
                 <Button size="small" icon={<SafetyOutlined />} loading={validating} onClick={() => void serverValidate()}>
                   服务端校验
                 </Button>
@@ -801,7 +766,7 @@ export function ChainDagEditor({ open, creating, chain, initialSpec, onClose, on
                   </Button>
                 </Tooltip>
               </Space>
-              {graphMode && conn.connectMode && (
+              {conn.connectMode && (
                 <div
                   style={{
                     fontSize: 12,
@@ -829,13 +794,13 @@ export function ChainDagEditor({ open, creating, chain, initialSpec, onClose, on
                 expertNames={expertNames}
                 problems={problems}
                 selected={selected}
-                onSelect={graphMode ? onCanvasSelect : setSelected}
-                selectedEdge={graphMode ? selectedEdge : undefined}
-                onSelectEdge={graphMode ? setSelectedEdge : undefined}
-                connecting={graphMode ? conn.connectFrom : undefined}
-                multiSelected={graphMode ? multiSelected : undefined}
-                onBoxSelect={graphMode ? onBoxSelect : undefined}
-                connectable={graphMode}
+                onSelect={onCanvasSelect}
+                selectedEdge={selectedEdge}
+                onSelectEdge={setSelectedEdge}
+                connecting={conn.connectFrom}
+                multiSelected={multiSelected}
+                onBoxSelect={onBoxSelect}
+                connectable
                 onConnectDragStart={(id) => conn.beginConnect(id)}
                 onConnectDragEnd={(to) => {
                   // 拖到自身/空白=取消；命中别的节点=完成连线（成环由 hook 拒绝并提示）
@@ -847,7 +812,7 @@ export function ChainDagEditor({ open, creating, chain, initialSpec, onClose, on
             </div>
 
             <div className="dag-panel">
-              {graphMode ? (
+              {(
                 conn.connectFrom ? (
                   <div className="dag-branches">
                     <Typography.Text strong style={{ fontSize: 12 }}>
@@ -941,58 +906,6 @@ export function ChainDagEditor({ open, creating, chain, initialSpec, onClose, on
                     </Typography.Text>
                   </>
                 )
-              ) : selectedStep ? (
-                <>
-                  <Space size={6} style={{ marginBottom: 8 }}>
-                    <Tag color={chainTypeMeta(selectedStep.type || 'agent')?.color} style={{ margin: 0 }}>
-                      {chainTypeMeta(selectedStep.type || 'agent')?.label}
-                    </Tag>
-                    <Typography.Text type="secondary" code style={{ fontSize: 12 }}>
-                      {selected}
-                    </Typography.Text>
-                  </Space>
-                  <Select style={{ width: '100%' }} value={selectedStep.type || 'agent'} options={TYPE_OPTIONS} onChange={treeEdit.changeType} />
-                  <StepPropPanel step={selectedStep} experts={experts} mcps={mcps} onChange={treeEdit.updateSelected} />
-                  {(selectedStep.type || 'agent') === 'parallel' && (
-                    <div className="dag-branches">
-                      <Typography.Text strong style={{ fontSize: 12 }}>
-                        并行分支（仅 agent/tool）
-                      </Typography.Text>
-                      {(selectedStep.branches ?? []).map((b, bi) => (
-                        <Space.Compact key={bi} block style={{ marginTop: 4 }}>
-                          <Input defaultValue={b.name} placeholder={`分支${bi + 1} 名称`} onBlur={(e) => treeEdit.renameBranchAt(bi, e.target.value)} />
-                          <Button icon={<PlusOutlined />} title="分支尾加步骤" onClick={() => treeEdit.addToContainer(bi)} />
-                          <Popconfirm title="删除该分支（含分支内步骤）？" onConfirm={() => treeEdit.removeBranchAt(bi)}>
-                            <Button danger icon={<DeleteOutlined />} />
-                          </Popconfirm>
-                        </Space.Compact>
-                      ))}
-                      <Button size="small" block style={{ marginTop: 4 }} icon={<PlusOutlined />} onClick={treeEdit.addBranchToSelected}>
-                        添加分支
-                      </Button>
-                    </div>
-                  )}
-                  <Space size={4} style={{ marginTop: 8 }} wrap>
-                    <Tooltip title="同层上移">
-                      <Button size="small" icon={<ArrowUpOutlined />} onClick={() => treeEdit.moveSelected(-1)} />
-                    </Tooltip>
-                    <Tooltip title="同层下移">
-                      <Button size="small" icon={<ArrowDownOutlined />} onClick={() => treeEdit.moveSelected(1)} />
-                    </Tooltip>
-                    <Popconfirm title="删除该节点（分支子树一并删除）？" onConfirm={() => treeEdit.removeSelected()}>
-                      <Button size="small" danger icon={<StopOutlined />}>
-                        删除
-                      </Button>
-                    </Popconfirm>
-                  </Space>
-                </>
-              ) : (
-                <>
-                  <Typography.Text strong>节点属性</Typography.Text>
-                  <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-                    点击画布节点编辑；选中后可「在此之后添加节点」。
-                  </Typography.Text>
-                </>
               )}
               <div style={{ marginTop: 12 }}>
                 <Typography.Text strong style={{ fontSize: 12 }}>
@@ -1005,19 +918,15 @@ export function ChainDagEditor({ open, creating, chain, initialSpec, onClose, on
                 ) : (
                   <ul className="dag-problems">
                     {problems.map((p, i) => {
-                      const loc = issueLocate(p, graphMode);
+                      const loc = issueLocate(p);
                       return (
                         <li
                           key={i}
                           style={loc.target ? { cursor: 'pointer' } : undefined}
                           onClick={() => {
                             if (!loc.target) return;
-                            if (graphMode) {
-                              if (loc.path) setSelected(loc.path);
-                              else if (loc.edgeIdx !== null) setSelectedEdge(`e${loc.edgeIdx}`);
-                            } else {
-                              setSelected(loc.target);
-                            }
+                            if (loc.path) setSelected(loc.path);
+                            else if (loc.edgeIdx !== null) setSelectedEdge(`e${loc.edgeIdx}`);
                           }}
                           title={loc.target ? '点击定位该节点' : undefined}
                         >
@@ -1049,19 +958,15 @@ export function ChainDagEditor({ open, creating, chain, initialSpec, onClose, on
                       description={
                         <ul style={{ margin: 0, paddingLeft: 18 }}>
                           {serverCheck.issues.map((iss: string, k: number) => {
-                            const loc = issueLocate(iss, graphMode);
+                            const loc = issueLocate(iss);
                             return (
                               <li
                                 key={k}
                                 style={{ fontSize: 12, ...(loc.target ? { cursor: 'pointer' } : {}) }}
                                 onClick={() => {
                                   if (!loc.target) return;
-                                  if (graphMode) {
-                                    if (loc.path) setSelected(loc.path);
-                                    else if (loc.edgeIdx !== null) setSelectedEdge(`e${loc.edgeIdx}`);
-                                  } else {
-                                    setSelected(loc.target);
-                                  }
+                                  if (loc.path) setSelected(loc.path);
+                                  else if (loc.edgeIdx !== null) setSelectedEdge(`e${loc.edgeIdx}`);
                                 }}
                                 title={loc.target ? '点击定位该节点' : undefined}
                               >
@@ -1090,8 +995,10 @@ export function ChainDagEditor({ open, creating, chain, initialSpec, onClose, on
               style={{ flex: 1, fontFamily: 'monospace', fontSize: 12 }}
               value={yamlText}
               onChange={(e) => setYamlText(e.target.value)}
-              placeholder="链定义 YAML（slug/steps）"
+              placeholder="链定义 YAML（slug/version/nodes/edges）"
             />
+          </>
+        )}
           </>
         )}
       </div>

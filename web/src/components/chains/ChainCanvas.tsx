@@ -1,11 +1,9 @@
 // 链画布只读渲染层（编辑器与会话页运行时拓扑共用）：视图变换（平移/缩放/适应）、
-// 边几何（含 bypass 侧弧与箭头）、节点/列头/端点渲染、运行态叠加（states）。
+// 边几何（含侧弧与箭头）、节点/端点渲染、运行态叠加（states）、拖拽连线手柄。
 // 结构编辑与属性面板归 ChainDagEditor；这里不持有业务状态，states 由调用方折叠注入。
-//
-// 两套模型共用一张画布：v2 树模型（buildChainGraph）与 v3 图模型（buildGraphDag）——
-// 分派口径 = 顶层 version ≥ 3（isGraphSpec），与后端解析分派一致。
+// v3 图模型单模型（批621：v2 树布局 buildChainGraph 已删）。
 import { forwardRef, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
-import { buildChainGraph, buildGraphDag, chainTypeMeta, edgeCurve, isGraphSpec } from '../../utils/chainGraph';
+import { buildGraphDag, chainTypeMeta, edgeCurve } from '../../utils/chainGraph';
 import type { ChainSpecVM, DagEdgeVM, DagNodeVM } from '../../utils/chainGraph';
 import type { ChainNodeRunState } from '../../utils/chainRuntime';
 
@@ -56,7 +54,7 @@ function clamp(v: number, lo: number, hi: number): number {
 // （端点胶囊/分支列头不是可编辑节点，不参与——与框选同一判据）。
 export function nodeAtPoint(nodes: DagNodeVM[], p: { x: number; y: number }): string | null {
   for (const n of nodes) {
-    if (n.kind === 'start' || n.kind === 'end' || n.kind === 'branch-label') continue;
+    if (n.kind === 'start' || n.kind === 'end') continue;
     if (p.x >= n.x && p.x <= n.x + n.w && p.y >= n.y && p.y <= n.y + n.h) return n.id;
   }
   return null;
@@ -109,13 +107,9 @@ export const ChainCanvas = forwardRef<ChainCanvasHandle, ChainCanvasProps>(funct
   const viewRef = useRef<View>(view);
   viewRef.current = view;
 
-  const graphMode = isGraphSpec(spec);
   const graph = useMemo(
-    () =>
-      graphMode
-        ? buildGraphDag(spec.nodes ?? [], spec.edges ?? [], { expertNames, problems })
-        : buildChainGraph(spec, { expertNames, problems }),
-    [graphMode, spec, expertNames, problems],
+    () => buildGraphDag(spec.nodes ?? [], spec.edges ?? [], { expertNames, problems }),
+    [spec, expertNames, problems],
   );
   const byId = useMemo(() => Object.fromEntries(graph.nodes.map((n) => [n.id, n])), [graph]);
   const multiSet = useMemo(() => new Set(multiSelected ?? []), [multiSelected]);
@@ -249,7 +243,7 @@ export const ChainCanvas = forwardRef<ChainCanvasHandle, ChainCanvasProps>(funct
     const minY = Math.min(rect.y0, rect.y1);
     const maxY = Math.max(rect.y0, rect.y1);
     return nodesRef.current
-      .filter((n) => n.kind !== 'start' && n.kind !== 'end' && n.kind !== 'branch-label')
+      .filter((n) => n.kind !== 'start' && n.kind !== 'end')
       .filter((n) => n.x >= minX && n.x + n.w <= maxX && n.y >= minY && n.y + n.h <= maxY)
       .map((n) => n.id);
   };
@@ -355,20 +349,6 @@ export const ChainCanvas = forwardRef<ChainCanvasHandle, ChainCanvasProps>(funct
               </div>
             );
           }
-          if (n.kind === 'branch-label') {
-            return (
-              <div
-                key={n.id}
-                className="dag-branch-label"
-                style={{ left: n.x, top: n.y, width: n.w, height: n.h }}
-                onMouseDown={(e) => e.stopPropagation()}
-                onClick={() => onSelect?.(n.id.split('#')[0])}
-                title="点击选中所在节点"
-              >
-                {n.title}
-              </div>
-            );
-          }
           const st = states?.[n.id];
           const vis = st ? RUN_STATE_VISUAL[st.status] : undefined;
           const isSel = selected === n.id || connecting === n.id || multiSet.has(n.id);
@@ -432,9 +412,9 @@ export const ChainCanvas = forwardRef<ChainCanvasHandle, ChainCanvasProps>(funct
           );
         })}
       </div>
-      {graphMode
-        ? (spec.nodes ?? []).length === 0 && <div className="dag-hint">{emptyHint ?? '空图：用左上「添加节点」放入第一个节点'}</div>
-        : spec.steps.length === 0 && <div className="dag-hint">{emptyHint ?? '空链：用左上「添加节点」放入第一个步骤'}</div>}
+      {(spec.nodes ?? []).length === 0 && (
+        <div className="dag-hint">{emptyHint ?? '空图：用左上「添加节点」放入第一个节点'}</div>
+      )}
 
     </div>
   );

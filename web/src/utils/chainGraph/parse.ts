@@ -3,79 +3,9 @@
 import { load, dump } from 'js-yaml';
 
 import { asRecord, num, strCoerce as str } from '../coerce';
-import type {
-  ChainBranchVM,
-  ChainSpecVM,
-  ChainStepVM,
-  ChainWhenVM,
-  GraphCaseVM,
-  GraphEdgeVM,
-  GraphNodeVM,
-  GraphWhenVM,
-} from './types';
-import {
-  CHAIN_NODE_MAX,
-  GRAPH_CASE_DEFAULT,
-  GRAPH_NODE_ID_RE,
-  GRAPH_DEPTH_MAX,
-  GRAPH_NODE_MAX,
-  GRAPH_NODE_TYPES,
-  GRAPH_ON_ERRORS,
-  GRAPH_PORT_FAIL,
-  GRAPH_PORT_OUT,
-  GRAPH_VERSION,
-  flattenCount,
-  graphEffectiveOnError,
-  graphNodeType,
-  isGraphSpec,
-  stepType,
-} from './types';
+import type { ChainSpecVM, GraphCaseVM, GraphEdgeVM, GraphNodeVM, GraphWhenVM } from './types';
+import { GRAPH_VERSION } from './types';
 
-
-function toSteps(v: unknown): ChainStepVM[] {
-  if (!Array.isArray(v)) return [];
-  return v.map((raw) => {
-    const o = asRecord(raw);
-    const s: ChainStepVM = { type: str(o?.type) };
-    if (o) {
-      if (o.agent !== undefined) s.agent = str(o.agent);
-      if (o.instruction !== undefined) s.instruction = str(o.instruction);
-      // 钉扎技能双形态：裸串=仅名；映射 {name,version} 取名与区间（画布编辑无损往返）
-      if (typeof o.skill === 'string') {
-        s.skill = o.skill;
-      } else {
-        const sk = asRecord(o.skill);
-        if (sk) {
-          s.skill = str(sk.name);
-          if (sk.version !== undefined) s.skill_version = str(sk.version);
-        }
-      }
-      if (o.tool !== undefined) s.tool = str(o.tool);
-      if (o.args !== undefined) {
-        const args = asRecord(o.args);
-        if (args) s.args = { ...args };
-      }
-      if (o.prompt !== undefined) s.prompt = str(o.prompt);
-      if (o.message !== undefined) s.message = str(o.message);
-      if (o.reason !== undefined) s.reason = str(o.reason);
-      if (o.rollback !== undefined) s.rollback = str(o.rollback);
-      if (Array.isArray(o.steps)) s.steps = o.steps.map((c) => str(c));
-      const w = asRecord(o.when);
-      if (w) s.when = { field: str(w.field), op: str(w.op), value: w.value };
-      if (o.then !== undefined) s.then = toSteps(o.then);
-      if (o.else !== undefined) s.else = toSteps(o.else);
-      if (Array.isArray(o.branches)) {
-        s.branches = o.branches.map((b) => {
-          const bo = asRecord(b);
-          const br: ChainBranchVM = { steps: toSteps(bo?.steps) };
-          if (bo?.name !== undefined) br.name = str(bo.name);
-          return br;
-        });
-      }
-    }
-    return s;
-  });
-}
 
 // 解析链 spec YAML（服务端同结构）。格式错误抛 Error（文案带原始信息）。
 //
@@ -98,7 +28,9 @@ export function parseChainSpec(yaml: string): ChainSpecVM {
   if (!o) throw new Error('链定义须是 YAML 映射（slug/steps 等字段）');
   const version = specVersion(o.version);
   if (version >= GRAPH_VERSION) return parseGraphDoc(o, version);
-  return { slug: str(o.slug), name: str(o.name), description: str(o.description), steps: toSteps(o.steps) };
+  // v2 树模型已随 v3 单模型化退役（批621，用户令「V2 的数据全部作废」）。
+  // 显式报错而不是回落空图：静默回落会把「打开旧链」变成「打开一张空图」。
+  throw new Error('该工作流是 v2 旧模型（steps 树），已随 v3 单模型化退役——旧数据作废，请在编排链页删除后按 v3 重建');
 }
 
 // 顶层 version 取值：数字优先，数字串兜底（YAML 手编写成 "3" 也走图模型，
@@ -138,7 +70,6 @@ function parseGraphDoc(o: Record<string, unknown>, version: number): ChainSpecVM
     route_desc: str(o.route_desc),
     nodes: toGraphNodes(o.nodes),
     edges: toGraphEdges(o.edges),
-    steps: [],
   };
 }
 

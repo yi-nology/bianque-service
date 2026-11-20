@@ -1,5 +1,5 @@
 // 图模型（v3）单测：YAML↔图 round-trip / Go ValidateGraph 镜像（文案逐字）/ 图编辑算子
-// （增删节点·连边·断边·防环）/ v2 树模型不回归。
+// （增删节点·连边·断边·防环）/ v2 退役契约（解析即拒）。
 //
 // 判据纪律：每条规则都要有「会红」的用例——校验文案逐字比对 Go（internal/agents/graph_v3.go），
 // 改坏实现必须让对应用例变红（见交付报告的变异自查）。
@@ -87,7 +87,6 @@ describe('v3 图模型：YAML ↔ 图 往返', () => {
     const spec = parseChainSpec(V3_YAML);
     expect(isGraphSpec(spec)).toBe(true);
     expect(spec.version).toBe(3);
-    expect(spec.steps).toEqual([]);
     expect(spec.nodes).toHaveLength(4);
     expect(spec.nodes?.[0]).toMatchObject({ id: 'n1', type: 'agent', agent: 'specialists/io-analysis' });
     expect(spec.nodes?.[1].cases).toEqual([
@@ -124,17 +123,11 @@ describe('v3 图模型：YAML ↔ 图 往返', () => {
     expect(text).toMatch(/- id: default\n/);
   });
 
-  it('v2 树模型不回归：无 version 走树模型，steps 解析与回写原样', () => {
-    const spec = parseChainSpec(V2_YAML);
-    expect(isGraphSpec(spec)).toBe(false);
-    expect(spec.version).toBeUndefined();
-    expect(spec.steps).toHaveLength(3);
-    expect(spec.steps[1].when).toEqual({ field: 'confidence', op: 'eq', value: 'low' });
-    expect(spec.nodes).toBeUndefined();
-    const text = dumpChainSpec(spec);
-    expect(text).toContain('steps:');
-    expect(text).not.toContain('version:');
-    expect(parseChainSpec(text)).toEqual(spec);
+  it('v2 旧模型已退役：无 version 的 steps 文档解析即拒（数据作废契约，批621）', () => {
+    // ⭐ 用户令「V2 的数据全部作废」——不是静默回落空图（那会把「打开旧链」变成
+    // 「打开一张空图」并诱导保存覆盖原定义），而是显式抛「已退役」错误，由编辑器渲染只读态。
+    expect(() => parseChainSpec(V2_YAML)).toThrow(/v2 旧模型/);
+    expect(() => parseChainSpec(V2_YAML)).toThrow(/退役/);
   });
 });
 

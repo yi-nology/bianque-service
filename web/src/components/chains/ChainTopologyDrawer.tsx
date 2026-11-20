@@ -3,8 +3,8 @@
 // 二轮（对标 ZCode）：迷你轨道灯（节点扁平序点列，点击定位画布节点）+ 节点点击详情
 //（状态迁移时间线/耗时/approval_id 复制/agent 节点唯一定位时的本步结果摘要）。
 //
-// 两套模型：v2 树模型按 path 寻址（engine 的 path 与画布节点 id 同构）；v3 图模型按
-// node_id 寻址（spec §5.7：v3 以 node_id 为准，path 字段仅作 v2 兼容保留）。
+// v3 图模型单模型（批621：v2 树寻址已删）：按 node_id 寻址；缺 node_id 的旧事件
+// 回落 path（事件兼容面，不是模型面）。
 import { App as AntApp, Drawer, Empty, Space, Tag, Tooltip, Typography } from 'antd';
 import { useEffect, useMemo, useState } from 'react';
 import { listChains, getChainDef } from '../../api/chains';
@@ -12,7 +12,7 @@ import { errMsg } from '../../api/client';
 import { useSessionStore } from '../../store/sessionStore';
 import { isGraphSpec, parseChainSpec } from '../../utils/chainGraph';
 import type { ChainSpecVM } from '../../utils/chainGraph';
-import { chainRunStates, flattenChainPaths } from '../../utils/chainRuntime';
+
 import { graphRunSummary } from '../../utils/chainGraph/graphRun';
 import type { ChainNodeRunState } from '../../utils/chainRuntime';
 import type { WireEvent } from '../../types/domain';
@@ -64,35 +64,32 @@ export function graphRunStates(events: WireEvent[]): Record<string, ChainNodeRun
 function NodeDetail({ spec, path, slug, sessionId }: { spec: ChainSpecVM; path: string; slug: string; sessionId: string }) {
   const events = useSessionStore((s) => s.events);
   const steps = useSessionStore((s) => s.steps);
-  const graphMode = isGraphSpec(spec);
-  const node = graphMode
-    ? (spec.nodes ?? []).find((n) => n.id === path)
-    : flattenChainPaths(spec).find((n) => n.path === path);
-  // 图模型按 node_id 匹配事件（v3 以 node_id 为准）；树模型按 path。
+  const node = (spec.nodes ?? []).find((n) => n.id === path);
+  // 按 node_id 匹配事件（v3 以 node_id 为准；缺 node_id 的旧事件回落 path 兼容）。
   const evs = useMemo<ChainNodeEv[]>(
     () =>
       events
         .filter((e) => {
           if (e.type !== 'chain_node') return false;
           const p = e.payload ?? {};
-          return graphMode ? p.node_id === path : p.path === path;
+          return p.node_id === path || (!p.node_id && p.path === path);
         })
         .map((e) => ({
           status: typeof e.payload?.status === 'string' ? e.payload.status : '',
           occurredAt: e.occurred_at,
           extra: (e.payload ?? {}) as Record<string, unknown>,
         })),
-    [events, path, graphMode],
+    [events, path],
   );
   const childEvs = useMemo(
     () =>
       events.filter((e) => {
         if (e.type !== 'chain_node') return false;
         const p = e.payload ?? {};
-        const v = graphMode ? p.node_id : p.path;
+        const v = p.node_id ?? p.path;
         return typeof v === 'string' && v.startsWith(path + '/');
       }),
-    [events, path, graphMode],
+    [events, path],
   );
   if (!node) return null;
   const last = evs[evs.length - 1];
@@ -102,14 +99,12 @@ function NodeDetail({ spec, path, slug, sessionId }: { spec: ChainSpecVM; path: 
       : null;
   // agent 节点唯一定位环节（AgentSlug 恰好只出现一次——并行同名专家无法唯一定位则不展示
   // 报告摘要，避免张冠李戴）→ 本步结果摘要
-  const nodeType = graphMode ? (node as { type: string }).type : (node as { type: string }).type;
-  const nodeLabel = graphMode
-    ? ((spec.nodes ?? []).find((n) => n.id === path)?.agent ?? '')
-    : (node as { label: string }).label;
+  const nodeType = (node as { type: string }).type;
+  const nodeLabel = (spec.nodes ?? []).find((n) => n.id === path)?.agent ?? '';
   const matched = nodeType === 'agent' ? steps.filter((st) => st.agent_slug === nodeLabel) : [];
   const step = matched.length === 1 ? matched[0] : undefined;
   const approvalID = evs.map((e) => (typeof e.extra.approval_id === 'string' ? e.extra.approval_id : undefined)).find(Boolean);
-  const nodeTitle = graphMode ? ((spec.nodes ?? []).find((n) => n.id === path)?.title || nodeLabel || path) : (node as { label: string }).label;
+  const nodeTitle = (spec.nodes ?? []).find((n) => n.id === path)?.title || nodeLabel || path;
 
   return (
     <div style={{ borderTop: '1px solid var(--border)', marginTop: 8, paddingTop: 8 }}>
@@ -182,21 +177,18 @@ export function ChainTopologyDrawer({ open, slug, sessionId, onClose }: {
   const events = useSessionStore((s) => s.events);
   const expertNames = useExpertOptions().bySlug;
 
-  const states = useMemo(() => (spec && isGraphSpec(spec) ? graphRunStates(events) : chainRunStates(events)), [events, spec]);
+  const states = useMemo(() => graphRunStates(events), [events]);
   // ⭐ 图级事件概览（批次四百二十二）：图开始/结束（含 aborted 原因）、**变量未解析**
   // （模板写错的唯一显式信号）、节点重试。此前这三类事件前端零消费 ⇒ 用户看不到。
   const runSummary = useMemo(() => graphRunSummary(events), [events]);
   const rail = useMemo(() => {
     if (!spec) return [];
-    if (isGraphSpec(spec)) {
-      // 图模型轨道灯 = 图节点（锚点是 node_id，与事件/续跑同口径）
-      return (spec.nodes ?? []).map((n) => ({
-        path: n.id,
-        type: n.type,
-        label: n.title || n.agent || n.tool || n.id,
-      }));
-    }
-    return flattenChainPaths(spec);
+    // 轨道灯 = 图节点（锚点是 node_id，与事件/续跑同口径）
+    return (spec.nodes ?? []).map((n) => ({
+      path: n.id,
+      type: n.type,
+      label: n.title || n.agent || n.tool || n.id,
+    }));
   }, [spec]);
 
   // 打开时按 slug 寻结构：自定义链走模板表；包声明链（system-patrol/fault-diagnosis 等

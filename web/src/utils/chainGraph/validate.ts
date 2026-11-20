@@ -3,18 +3,8 @@
 import { load, dump } from 'js-yaml';
 
 import { asRecord, num, strCoerce as str } from '../coerce';
-import type {
-  ChainBranchVM,
-  ChainSpecVM,
-  ChainStepVM,
-  ChainWhenVM,
-  GraphCaseVM,
-  GraphEdgeVM,
-  GraphNodeVM,
-  GraphWhenVM,
-} from './types';
+import type { ChainSpecVM, GraphCaseVM, GraphEdgeVM, GraphNodeVM, GraphWhenVM } from './types';
 import {
-  CHAIN_NODE_MAX,
   GRAPH_CASE_DEFAULT,
   GRAPH_NODE_ID_RE,
   GRAPH_DEPTH_MAX,
@@ -23,109 +13,12 @@ import {
   GRAPH_ON_ERRORS,
   GRAPH_PORT_FAIL,
   GRAPH_PORT_OUT,
-  GRAPH_VERSION,
-  flattenCount,
   graphEffectiveOnError,
   graphNodeType,
-  isGraphSpec,
-  stepType,
 } from './types';
 
 
 // ── 校验清单（Go ValidateChainSteps 镜像，路径格式逐字对齐：steps[2].then[0]）──
-
-export function validateChainSteps(steps: ChainStepVM[]): string[] {
-  const probs: string[] = [];
-  const walk = (ss: ChainStepVM[], path: string): void => {
-    ss.forEach((s, i) => {
-      const at = `${path}steps[${i}]`;
-      if (stepType(s) !== 'agent' && s.skill) probs.push(`${at}: skill 仅 agent 节点支持（钉扎技能须有执行者）`);
-      switch (stepType(s)) {
-        case 'agent':
-          if (!s.agent) probs.push(`${at}: agent 节点缺 agent`);
-          else if (s.agent.startsWith('workflow/') || s.agent === 'ops-scheduler')
-            probs.push(`${at}: 链步骤只能是叶子专家（禁 engine/workflow/ 前缀，治理闭环由平台衔接）`);
-          // 钉技能时 instruction 可留空（技能即指令）；文案与后端逐字对齐
-          if (!s.instruction && !s.skill) probs.push(`${at}: agent 节点缺 instruction`);
-          break;
-        case 'tool':
-          if (!s.tool) probs.push(`${at}: tool 节点缺 tool（MCP 工具真名）`);
-          break;
-        case 'condition': {
-          if (!s.when) probs.push(`${at}: condition 缺 when`);
-          else {
-            const p = validateChainWhen(s.when);
-            if (p) probs.push(`${at}: ${p}`);
-          }
-          if (!s.then || s.then.length === 0) probs.push(`${at}: condition 缺 then（至少一条命中路径）`);
-          walk(s.then ?? [], `${at}.`);
-          walk(s.else ?? [], `${at}.`);
-          break;
-        }
-        case 'approval':
-          if (!s.prompt) probs.push(`${at}: approval 缺 prompt（闸门问语）`);
-          break;
-        case 'notify':
-          if (!s.message) probs.push(`${at}: notify 缺 message`);
-          break;
-        case 'execute': {
-          if (!s.reason?.trim()) probs.push(`${at}: execute 缺 reason（处置理由，审批卡/审计人读）`);
-          if (!s.steps || s.steps.length === 0) probs.push(`${at}: execute 缺 steps（预置命令至少一条）`);
-          (s.steps ?? []).forEach((cmd, j) => {
-            if (!cmd.trim()) probs.push(`${at}: steps[${j}] 为空命令`);
-          });
-          break;
-        }
-        case 'parallel': {
-          if (!s.branches || s.branches.length < 2) probs.push(`${at}: parallel 至少两个分支`);
-          (s.branches ?? []).forEach((br, bi) => {
-            (br.steps ?? []).forEach((bs, si) => {
-              const t = stepType(bs);
-              if (t !== 'agent' && t !== 'tool')
-                probs.push(`${at}.branches[${bi}].steps[${si}]: 并行分支内仅允许 agent/tool（"${t}" 须串行）`);
-            });
-          });
-          break;
-        }
-        default:
-          probs.push(`${at}: 非法节点类型 "${s.type}"（agent|tool|condition|approval|notify|execute|parallel）`);
-      }
-    });
-  };
-  walk(steps, '');
-  const n = flattenCount(steps);
-  if (n > CHAIN_NODE_MAX) probs.push(`扁平节点总数 ${n} 超上限 ${CHAIN_NODE_MAX}`);
-  return probs;
-}
-
-
-function validateChainWhen(w: ChainWhenVM): string {
-  switch (w.field) {
-    case 'confidence':
-      if (!['eq', 'ne', 'in'].includes(w.op)) return 'confidence 只支持 eq/ne/in';
-      break;
-    case 'has_exec_advice':
-      if (w.op !== 'eq') return 'has_exec_advice 只支持 eq（value true/false）';
-      break;
-    case 'keyword':
-      if (w.op !== 'contains') return 'keyword 只支持 contains（value 字符串列表）';
-      break;
-    default:
-      return `非法 when.field "${w.field}"（confidence|has_exec_advice|keyword）`;
-  }
-  return '';
-}
-
-// 校验问题行 → 节点路径前缀（"steps[2].then[0]: agent 缺 instruction" → "steps[2].then[0]"），
-// 供校验清单点击定位画布节点；无路径前缀的全局问题（如节点总数超限）返回 null。
-
-
-// 校验问题行 → 节点路径前缀（"steps[2].then[0]: agent 缺 instruction" → "steps[2].then[0]"），
-// 供校验清单点击定位画布节点；无路径前缀的全局问题（如节点总数超限）返回 null。
-export function issuePathOf(issue: string): string | null {
-  const m = /^steps\[\d+\](?:\.(?:then|else|branches|steps)\[\d+\])*/.exec(issue);
-  return m ? m[0] : null;
-}
 
 // ── 图模型校验清单（Go agents.ValidateGraph 镜像，问题文案逐字对齐）──
 //

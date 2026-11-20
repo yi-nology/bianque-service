@@ -1,46 +1,8 @@
-// ── 步骤树视图模型（镜像 Go ChainStep/ChainWhen/ChainBranch）──
-export interface ChainWhenVM {
-  field: string;
-  op: string;
-  value: unknown;
-}
-
-export interface ChainBranchVM {
-  name?: string;
-  steps: ChainStepVM[];
-}
-
-export interface ChainStepVM {
-  type: string; // ''|agent|tool|condition|approval|notify|execute|parallel（''=agent，v1 兼容）
-  agent?: string;
-  instruction?: string;
-  // agent 节点钉扎技能（spec 2026-09-30-chain-skill-pin）：skill=技能名；skill_version=
-  // 可选版本区间（YAML 往返映射形态 {name,version}，仅名=裸串；画布编辑无损保留）。
-  skill?: string;
-  skill_version?: string;
-  tool?: string;
-  args?: Record<string, unknown>;
-  when?: ChainWhenVM;
-  then?: ChainStepVM[];
-  else?: ChainStepVM[];
-  prompt?: string;
-  message?: string;
-  reason?: string;
-  steps?: string[];
-  rollback?: string;
-  branches?: ChainBranchVM[];
-}
-
 export interface ChainSpecVM {
   slug: string;
   name: string;
   description: string;
-  steps: ChainStepVM[];
-  // ── v3 图模型字段（顶层 version ≥ 3 时有值；v2 树模型恒 undefined）──
-  //
-  // 为什么挂在同一个文档类型上而不是另立一个 GraphSpec：控制台编辑器持有**一份**
-  // 文档状态，v2/v3 只是同一文档的两种模型（顶层 version 是模型闸，后端
-  // ParseChainDefYAML 同款分派）。分两个类型会让编辑器多一份同步状态。
+  // ── v3 图模型字段（v2 树模型已于批621 退役；version 仍保留在文档上=模型闸）──
   version?: number;
   nodes?: GraphNodeVM[];
   edges?: GraphEdgeVM[];
@@ -78,24 +40,6 @@ export const CHAIN_TYPE_META: Record<ChainNodeType, ChainTypeMeta> = {
 export function chainTypeMeta(t: string): ChainTypeMeta | undefined {
   return (CHAIN_TYPE_META as Record<string, ChainTypeMeta>)[t];
 }
-
-export function stepType(s: ChainStepVM): string {
-  return s.type || 'agent';
-}
-
-// 扁平节点总数（与 Go FlattenChainSteps 同口径：分支内均计入）。
-export function flattenCount(steps: ChainStepVM[]): number {
-  let n = 0;
-  for (const s of steps) {
-    n++;
-    const t = stepType(s);
-    if (t === 'condition') n += flattenCount(s.then ?? []) + flattenCount(s.else ?? []);
-    else if (t === 'parallel') for (const br of s.branches ?? []) n += flattenCount(br.steps ?? []);
-  }
-  return n;
-}
-
-export const CHAIN_NODE_MAX = 12;
 
 // ── 图模型视图模型（v3，镜像 Go agents.GraphDef/GraphNode/GraphEdge/GraphCase/GraphRetry）──
 //
@@ -148,7 +92,7 @@ export interface GraphEdgeVM {
 
 // 图模型版本闸（与 Go agents.GraphVersion 同值）：顶层 version ≥ 3 走图模型。
 export const GRAPH_VERSION = 3;
-// 图模型节点预算上限（Go agents.GraphNodeMax）：v2 树模型仍是 12，两套并存。
+// 图模型节点预算上限（Go agents.GraphNodeMax）。
 export const GRAPH_NODE_MAX = 20;
 // 图模型层数（拓扑深度）预算上限（Go agents.GraphDepthMax）。
 //

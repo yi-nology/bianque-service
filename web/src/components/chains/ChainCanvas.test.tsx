@@ -16,7 +16,6 @@ const spec: ChainSpecVM = {
   version: 3,
   nodes: [{ id: 'n1', type: 'agent', agent: 'specialists/io', instruction: 'x' }],
   edges: [],
-  steps: [],
 };
 
 // 图坐标 → 屏幕坐标 = 图 + (40,24)（画布初始变换 x=40,y=24,k=1）

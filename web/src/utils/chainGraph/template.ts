@@ -3,84 +3,12 @@
 import { load, dump } from 'js-yaml';
 
 import { asRecord, num, strCoerce as str } from '../coerce';
-import type {
-  ChainBranchVM,
-  ChainSpecVM,
-  ChainStepVM,
-  ChainWhenVM,
-  GraphCaseVM,
-  GraphEdgeVM,
-  GraphNodeVM,
-  GraphWhenVM,
-} from './types';
-import {
-  CHAIN_NODE_MAX,
-  GRAPH_CASE_DEFAULT,
-  GRAPH_NODE_ID_RE,
-  GRAPH_DEPTH_MAX,
-  GRAPH_NODE_MAX,
-  GRAPH_NODE_TYPES,
-  GRAPH_ON_ERRORS,
-  GRAPH_PORT_FAIL,
-  GRAPH_PORT_OUT,
-  GRAPH_VERSION,
-  flattenCount,
-  graphEffectiveOnError,
-  graphNodeType,
-  isGraphSpec,
-  stepType,
-} from './types';
-
-
-// 新链初始内容（新建入口默认：分析 → 低置信闸门 → 通知，画布开箱即示例）。
-export function templateChainSpec(slug: string, name: string, description: string): ChainSpecVM {
-  return {
-    slug,
-    name,
-    description,
-    steps: [
-      { type: 'agent', agent: '', instruction: '针对 {{input}} 做分析' },
-      {
-        type: 'condition',
-        when: { field: 'confidence', op: 'eq', value: 'low' },
-        then: [{ type: 'approval', prompt: '自动分析置信度不足，是否继续深度诊断？' }],
-        else: [],
-      },
-      { type: 'notify', message: '工作流完成' },
-    ],
-  };
-}
-
-// 新节点出厂值：插入即基本成形（未选专家/工具由校验清单红字提示补齐）。
+import type { ChainSpecVM, GraphNodeVM } from './types';
+import { GRAPH_CASE_DEFAULT, GRAPH_VERSION } from './types';
 
 
 // 新节点出厂值：插入即基本成形（未选专家/工具由校验清单红字提示补齐）。
-export function newStep(type: string): ChainStepVM {
-  switch (type) {
-    case 'agent':
-      return { type: 'agent', agent: '', instruction: '处理 {{input}}' };
-    case 'tool':
-      return { type: 'tool', tool: '' };
-    case 'condition':
-      return { type: 'condition', when: { field: 'confidence', op: 'eq', value: 'low' }, then: [newStep('agent')], else: [] };
-    case 'approval':
-      return { type: 'approval', prompt: '是否继续执行？' };
-    case 'notify':
-      return { type: 'notify', message: '链执行完成' };
-    case 'execute':
-      return { type: 'execute', reason: '恢复处置', steps: [''], rollback: '' };
-    case 'parallel':
-      return {
-        type: 'parallel',
-        branches: [
-          { name: '磁盘', steps: [newStep('tool')] },
-          { name: '内存', steps: [newStep('tool')] },
-        ],
-      };
-    default:
-      return newStep('agent');
-  }
-}
+
 
 // ── 图模型（v3）：YAML ↔ 图 ──
 
@@ -151,8 +79,6 @@ export function templateGraphSpec(slug: string, name: string, description: strin
       { from: 'n2', port: GRAPH_CASE_DEFAULT, to: 'n4' },
       { from: 'n3', to: 'n4' },
     ],
-    steps: [],
   };
 }
 
-// ── 校验清单（Go ValidateChainSteps 镜像，路径格式逐字对齐：steps[2].then[0]）──

@@ -1,16 +1,12 @@
-// 工作流 spec 的图模型层：两套模型并存——
-//   - v2 树模型（顶层无 version）：YAML ↔ 步骤树 ↔ DAG 拓扑 + 树结构编辑；
-//   - v3 图模型（顶层 version ≥ 3）：YAML ↔ 节点/边图 + 图校验 + 图编辑。
-// 与后端 internal/agents/chain_v2.go + graph_v3.go 同语义——服务端是唯一法律，
-// 这里只是保存前的即时预检（问题文案逐条对齐 Go 版）。
+// 工作流 spec 的图模型层（v3 单模型，批621 起 v2 树模型退役）：
+// YAML ↔ 节点/边图 + 图校验 + 图编辑 + DAG 几何布局。
+// 与后端 internal/agents/graph_v3.go 同语义——服务端是唯一法律，这里只是保存前的
+// 即时预检（问题文案逐条对齐 Go 版）。v2 旧链由 parseChainSpec 显式拒绝（数据作废）。
 //
-// 分片：types=VM 类型+元表；spec=YAML 序列化+校验清单；graphOps=图/树编辑算子；
-// layout=DAG 几何布局引擎。此处逐名全量 re-export，消费方一律从 './chainGraph' 导入。
+// 分片：types=VM 类型+元表；parse/dump/template/validate=YAML 序列化+校验清单；
+// graphOps=图编辑算子；layout=DAG 几何布局引擎。消费方一律从 './chainGraph' 导入。
 
 export type {
-  ChainWhenVM,
-  ChainBranchVM,
-  ChainStepVM,
   ChainSpecVM,
   ChainNodeType,
   ChainTypeMeta,
@@ -23,9 +19,6 @@ export type {
 export {
   CHAIN_TYPE_META,
   chainTypeMeta,
-  stepType,
-  flattenCount,
-  CHAIN_NODE_MAX,
   GRAPH_VERSION,
   GRAPH_DEPTH_MAX,
   GRAPH_NODE_MAX,
@@ -43,15 +36,13 @@ export {
 // spec.ts 已按批611 拆为 parse/dump/template/validate 四文件（本桶逐名重接，消费方零改动）。
 export { parseChainSpec } from './parse';
 export { dumpChainSpec } from './dump';
-export { templateChainSpec, templateGraphSpec, newStep, newGraphNode } from './template';
+export { templateGraphSpec, newGraphNode } from './template';
 export {
-  validateChainSteps,
   validateGraph,
   validateGraphNode,
   validateGraphSpec,
   validateGraphWhen,
   parseVarRefs,
-  issuePathOf,
   graphIssueNodeId,
   graphIssueEdgeIndex,
 } from './validate';
@@ -72,16 +63,6 @@ export {
   wouldCreateCycle,
   upstreamNodeIds,
   graphNodePorts,
-  // 树模型遗留算子（v2）
-  getStep,
-  insertAfter,
-  appendIntoBranch,
-  appendBranch,
-  removeBranch,
-  removeStep,
-  replaceStep,
-  moveStep,
-  cloneSteps,
 } from './graphOps';
 export type { GraphOpResult } from './graphOps';
 
@@ -120,8 +101,6 @@ export {
   EDGE_BOW_MAX,
   EDGE_LONG_DX,
   stepBadgeText,
-  problemNodePaths,
-  buildChainGraph,
   buildGraphDag,
   edgeCurve,
 } from './layout';

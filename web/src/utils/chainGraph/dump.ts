@@ -3,94 +3,14 @@
 import { load, dump } from 'js-yaml';
 
 import { asRecord, num, strCoerce as str } from '../coerce';
-import type {
-  ChainBranchVM,
-  ChainSpecVM,
-  ChainStepVM,
-  ChainWhenVM,
-  GraphCaseVM,
-  GraphEdgeVM,
-  GraphNodeVM,
-  GraphWhenVM,
-} from './types';
-import {
-  CHAIN_NODE_MAX,
-  GRAPH_CASE_DEFAULT,
-  GRAPH_NODE_ID_RE,
-  GRAPH_DEPTH_MAX,
-  GRAPH_NODE_MAX,
-  GRAPH_NODE_TYPES,
-  GRAPH_ON_ERRORS,
-  GRAPH_PORT_FAIL,
-  GRAPH_PORT_OUT,
-  GRAPH_VERSION,
-  flattenCount,
-  graphEffectiveOnError,
-  graphNodeType,
-  isGraphSpec,
-  stepType,
-} from './types';
+import type { ChainSpecVM, GraphCaseVM, GraphEdgeVM, GraphNodeVM } from './types';
+import { GRAPH_VERSION, graphNodeType } from './types';
 
 
-function dumpWhen(w: ChainWhenVM): Record<string, unknown> {
-  const out: Record<string, unknown> = { field: w.field, op: w.op };
-  if (w.value !== undefined) out.value = w.value;
-  return out;
-}
-
-
-function dumpSteps(steps: ChainStepVM[]): Record<string, unknown>[] {
-  return steps.map((s) => {
-    const t = stepType(s);
-    const out: Record<string, unknown> = {};
-    if (t !== 'agent') out.type = t;
-    if (t === 'agent') {
-      if (s.agent) out.agent = s.agent;
-      if (s.skill) out.skill = s.skill_version ? { name: s.skill, version: s.skill_version } : s.skill;
-      if (s.instruction) out.instruction = s.instruction;
-    } else if (t === 'tool') {
-      if (s.tool) out.tool = s.tool;
-      if (s.args && Object.keys(s.args).length > 0) out.args = s.args;
-    } else if (t === 'condition') {
-      if (s.when) out.when = dumpWhen(s.when);
-      out.then = dumpSteps(s.then ?? []);
-      if (s.else && s.else.length > 0) out.else = dumpSteps(s.else);
-    } else if (t === 'approval') {
-      if (s.prompt) out.prompt = s.prompt;
-    } else if (t === 'notify') {
-      if (s.message) out.message = s.message;
-    } else if (t === 'execute') {
-      if (s.reason) out.reason = s.reason;
-      if (s.steps && s.steps.length > 0) out.steps = s.steps;
-      if (s.rollback) out.rollback = s.rollback;
-    } else if (t === 'parallel') {
-      out.branches = (s.branches ?? []).map((b) => {
-        const bo: Record<string, unknown> = {};
-        if (b.name) bo.name = b.name;
-        bo.steps = dumpSteps(b.steps ?? []);
-        return bo;
-      });
-    }
-    return out;
-  });
-}
-
-// 序列化回 YAML（键序与 Go ChainStep 字段注释一致；agent 节点省略 type 与 v1 风格同）。
-// 图模型（version ≥ 3）走图序列化：键序与 Go GraphDef/GraphNode/GraphEdge 一致。
-
-
-// 序列化回 YAML（键序与 Go ChainStep 字段注释一致；agent 节点省略 type 与 v1 风格同）。
-// 图模型（version ≥ 3）走图序列化：键序与 Go GraphDef/GraphNode/GraphEdge 一致。
+// 序列化回 YAML：键序与 Go GraphDef/GraphNode/GraphEdge 一致（v2 树模型已退役，批621）。
 export function dumpChainSpec(spec: ChainSpecVM): string {
-  if (isGraphSpec(spec)) return dumpGraphDoc(spec);
-  const doc: Record<string, unknown> = { slug: spec.slug };
-  if (spec.name) doc.name = spec.name;
-  if (spec.description) doc.description = spec.description;
-  doc.steps = dumpSteps(spec.steps);
-  return dump(doc, { indent: 2, lineWidth: 120, noRefs: true });
+  return dumpGraphDoc(spec);
 }
-
-// 新链初始内容（新建入口默认：分析 → 低置信闸门 → 通知，画布开箱即示例）。
 
 
 function dumpGraphDoc(spec: ChainSpecVM): string {

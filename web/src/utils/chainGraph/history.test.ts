@@ -18,7 +18,9 @@ const spec = (name: string): ChainSpecVM => ({
   slug: 'workflow/custom/x',
   name,
   description: '',
-  steps: [{ type: 'agent', agent: 'a', instruction: name }],
+  version: 3,
+  nodes: [{ id: 'n1', type: 'agent', agent: 'a', instruction: name }],
+  edges: [],
 });
 
 describe('撤销/重做历史栈', () => {

@@ -12,6 +12,7 @@ import (
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"github.com/glebarez/sqlite"
 	"github.com/oekit/gormx"
+	"github.com/oekit/pkg/timex"
 	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
 )
@@ -157,14 +158,16 @@ var migrateRetryBackoff = 800 * time.Millisecond
 
 // retryMigrate 并发首启冲突的收敛：任何 migrate 错误都值得重试一次——AutoMigrate 幂等，
 // 重试的代价只有一次退避；不解析方言错误码（双方言同构），重试仍失败返回真实错误。
+//
+// 退避走 oekit/pkg/timex.SleepContext（批次六百三十八收编）：可中断 sleep 的
+// 口径单源——手写 timer+select 每次都要自己保证「取消即返回 ctx.Err()」，
+// 且 time.After 在取消分支下会留下一个未 Stop 的定时器。
 func retryMigrate(ctx context.Context, run func() error) error {
 	if err := run(); err == nil {
 		return nil
 	}
-	select {
-	case <-time.After(migrateRetryBackoff):
-	case <-ctx.Done():
-		return ctx.Err()
+	if err := timex.SleepContext(ctx, migrateRetryBackoff); err != nil {
+		return err
 	}
 	return run()
 }

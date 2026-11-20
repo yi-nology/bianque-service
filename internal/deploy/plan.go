@@ -10,6 +10,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/oekit/pkg/pathx"
 )
 
 // Options 部署选项。
@@ -252,9 +254,11 @@ func WaitHealthy(ctx context.Context, baseURL string, timeout time.Duration) (*R
 	var last *Report
 	for {
 		targets := []ProbeTarget{
-			{Name: "健康深检", URL: strings.TrimRight(baseURL, "/") + "/health", Critical: true},
-			{Name: "就绪探针", URL: strings.TrimRight(baseURL, "/") + "/readyz", Critical: true},
-			{Name: "指标出口", URL: strings.TrimRight(baseURL, "/") + "/metrics", Critical: false},
+			// URL 拼接走 pathx.JoinURL（批次六百三十八收编）：去尾斜杠 + 补前导
+			// 斜杠的口径单源，本文件不再逐处 strings.TrimRight。
+			{Name: "健康深检", URL: pathx.JoinURL(baseURL, "/health"), Critical: true},
+			{Name: "就绪探针", URL: pathx.JoinURL(baseURL, "/readyz"), Critical: true},
+			{Name: "指标出口", URL: pathx.JoinURL(baseURL, "/metrics"), Critical: false},
 		}
 		rep := Probe(ctx, &http.Client{Timeout: 5 * time.Second}, targets)
 		last = rep

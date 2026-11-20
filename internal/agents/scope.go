@@ -18,6 +18,8 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+
+	"github.com/oekit/pkg/contextx"
 )
 
 // AssetScope 单个用户的有效禁用集（已展开包级派生；nil=无作用域=全可用）。
@@ -99,10 +101,10 @@ func WithAssetScope(ctx context.Context, s *AssetScope) context.Context {
 }
 
 // AssetScopeFrom 取轮次作用域（未挂/nil ctx ⇒ nil=全可用）。
+//
+// nil ctx 的兜底走 oekit/pkg/contextx.OrBackground（批次六百三十八收编）：
+// 「nil ctx 视同 Background」是跨模块统一口径，本包不再自持一份 if ctx == nil。
 func AssetScopeFrom(ctx context.Context) *AssetScope {
-	if ctx == nil {
-		return nil
-	}
-	s, _ := ctx.Value(assetScopeCtxKey{}).(*AssetScope)
+	s, _ := contextx.OrBackground(ctx).Value(assetScopeCtxKey{}).(*AssetScope)
 	return s
 }

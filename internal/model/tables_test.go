@@ -45,6 +45,9 @@ var registrations = []interface{ TableName() string }{
 	Event{},
 	// 可插拔平面
 	ExpertToggle{}, McpToggle{}, Plugin{},
+	// 按用户启停叠加层（批次六百二十六；批次六百三十八补登记——批626 只进了
+	// migrateAll 未进本名单，HEAD 的全量 go test 一直红在这里）
+	UserAssetToggle{},
 	// 凭证域
 	Credential{},
 	// 自动化域

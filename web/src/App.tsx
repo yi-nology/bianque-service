@@ -27,7 +27,6 @@ import { isTerminalStatus } from './utils/sessionStatus';
 import { McpView } from './components/mcp/McpView';
 import { CredentialsView } from './components/credentials/CredentialsView';
 import { PluginsView } from './components/plugins/PluginsView';
-import { MyAssetScopeView } from './components/assetscope/MyAssetScopeView';
 import { SkillsView } from './components/skills/SkillsView';
 import { ExpertsView } from './components/experts/ExpertsView';
 import { WorkflowsView } from './components/workflows/WorkflowsView';
@@ -77,7 +76,6 @@ const VIEW_PANES: Record<Exclude<AssetView, 'sessions'>, ReactNode> = {
   mcp: <McpView />,
   credentials: <CredentialsView />,
   plugins: <PluginsView />,
-  myplugins: <MyAssetScopeView />,
   workflows: <WorkflowsView />,
   memory: <MemoryView />,
   extapi: <ExtApiView />,

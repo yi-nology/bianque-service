@@ -114,6 +114,38 @@ describe('Composer 目标占位符显示契约（批次二百六十一）', () =
   });
 });
 
+describe('Composer 候选键盘导航（批次623）', () => {
+  it('斜杠面板：↑/↓ 移动高亮，Enter 执行当前项且不发消息', async () => {
+    const { r, onSubmit } = mount();
+    fireEvent.change(box(r), { target: { value: '/' } });
+    expect(await screen.findByRole('listbox', { name: '斜杠命令' })).toBeTruthy();
+    fireEvent.keyDown(box(r), { key: 'ArrowDown' }); // 第 2 项=/快答
+    fireEvent.keyDown(box(r), { key: 'Enter' });
+    await waitFor(() => expect(sessionsApi.setSessionMode).toHaveBeenCalledWith('s1', 'quick'));
+    expect(onSubmit).not.toHaveBeenCalled();
+    expect(box(r).value).toBe('');
+  });
+
+  it('@ 面板：Enter 选中当前候选=钉扎并剥 token，不发消息', async () => {
+    const { r, onSubmit } = mount();
+    fireEvent.change(box(r), { target: { value: '@io' } });
+    expect(await screen.findByRole('listbox', { name: '钉扎专家候选' })).toBeTruthy();
+    fireEvent.keyDown(box(r), { key: 'Enter' });
+    await waitFor(() => expect(sessionsApi.setSessionPinned).toHaveBeenCalledWith('s1', 'specialists/io-analysis'));
+    expect(onSubmit).not.toHaveBeenCalled();
+    expect(box(r).value).toBe('');
+  });
+
+  it('Esc 收起候选面板（不改已输入文本）', async () => {
+    const { r } = mount();
+    fireEvent.change(box(r), { target: { value: '/快' } });
+    expect(await screen.findByRole('listbox', { name: '斜杠命令' })).toBeTruthy();
+    fireEvent.keyDown(box(r), { key: 'Escape' });
+    expect(screen.queryByRole('listbox', { name: '斜杠命令' })).toBeNull();
+    expect(box(r).value).toBe('/快');
+  });
+});
+
 describe('Composer 会话草稿（批次二百五十四）', () => {
   it('敲入即落盘、重挂载恢复', async () => {
     const { r } = mount();

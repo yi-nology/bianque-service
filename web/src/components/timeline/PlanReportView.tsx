@@ -4,7 +4,8 @@
 // 风险由纯文本 Tag 升级为 L1-L4 分级（复用 RiskTag）；步骤渲染统一剥离模型自带编号
 // （utils/planReport.stripStepOrdinal，与 Go 侧 Render 同语义）。
 import { Alert, Collapse, Space, Tag, Tooltip, Typography } from 'antd';
-import { useMemo } from 'react';
+import { DownOutlined, RightOutlined } from '@ant-design/icons';
+import { useMemo, useState } from 'react';
 import { PRE_TEXT_STYLE } from '../../theme';
 import type { PlanReport } from '../../types/domain';
 import { parsePlanReport, rawText, riskLevelOf, stripStepOrdinal } from '../../utils/planReport';
@@ -51,6 +52,9 @@ function EvidenceList({ plan }: { plan: PlanReport }) {
 
 export function PlanReportView({ raw }: { raw: unknown }) {
   const parsed = useMemo(() => parsePlanReport(raw), [raw]);
+  // 图表折叠（批次623）：与终报卡同口径——结构化报告里的图默认展开但可收起，
+  // 报告面图高收到 220px，避免多图把结论/证据埋掉。
+  const [chartsOpen, setChartsOpen] = useState(true);
   if (!parsed) return <pre className="mono" style={PRE_STYLE}>{rawText(raw)}</pre>;
 
   const rec = parsed.recommendation;
@@ -89,10 +93,25 @@ export function PlanReportView({ raw }: { raw: unknown }) {
         </Typography.Text>
       )}
       {parsed.charts && parsed.charts.length > 0 && (
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(320px, 1fr))', gap: 8 }}>
-          {parsed.charts.map((c, i) => (
-            <ChartBlock key={i} spec={c} />
-          ))}
+        <div className="report-charts report-charts--compact">
+          <button
+            type="button"
+            className="report-charts-toggle"
+            aria-expanded={chartsOpen}
+            onClick={() => setChartsOpen((o) => !o)}
+          >
+            {chartsOpen ? <DownOutlined style={{ fontSize: 10 }} /> : <RightOutlined style={{ fontSize: 10 }} />}
+            <Typography.Text type="secondary" style={{ fontSize: 11 }}>
+              关键图表（{parsed.charts.length}）
+            </Typography.Text>
+          </button>
+          {chartsOpen && (
+            <div className="report-charts-grid">
+              {parsed.charts.map((c, i) => (
+                <ChartBlock key={i} spec={c} />
+              ))}
+            </div>
+          )}
         </div>
       )}
       {rec && rec.steps.length > 0 && (

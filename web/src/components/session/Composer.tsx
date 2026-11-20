@@ -27,6 +27,8 @@ import { useComposerDraftStore } from '../../store/composerDraftStore';
 import { useSessionStore } from '../../store/sessionStore';
 import { policyModePlain } from '../../utils/vocab';
 import { ContextWindowRing } from './ContextWindowRing';
+import { SessionTuners } from './SessionControls';
+import type { SessionView } from '../../types/api';
 
 type ConvMode = 'auto' | 'quick' | 'deep' | 'general' | 'explore';
 type PolicyMode = 'confirm' | 'auto' | 'plan' | 'full';
@@ -163,6 +165,7 @@ function writeDraft(sid: string | undefined, text: string): void {
 
 export function Composer(props: {
   sessionID?: string;
+  session?: SessionView; // 会话级「下一轮生效」控件（思考档/模型档案）的宿主
   convMode?: ConvMode;
   policyMode?: string;
   terminal?: boolean;
@@ -172,7 +175,7 @@ export function Composer(props: {
   onTakeover?: (text: string, fileIds: string[]) => Promise<boolean> | boolean | void;
   onStop?: () => void;
 }) {
-  const { sessionID, convMode, policyMode, terminal, running, targetPending, onSubmit, onTakeover, onStop } = props;
+  const { sessionID, session, convMode, policyMode, terminal, running, targetPending, onSubmit, onTakeover, onStop } = props;
   const { message, modal } = AntApp.useApp();
   const retryDetail = useSessionStore((s) => s.retryDetail);
   // 初挂载即取回本会话草稿（批次二百五十四：刷新/再次进入不丢）；切会话走下方 effect。
@@ -181,6 +184,13 @@ export function Composer(props: {
   const [policySwitching, setPolicySwitching] = useState(false);
   const [pendingFiles, setPendingFiles] = useState<UploadFileView[]>([]);
   const [uploading, setUploading] = useState(false);
+  // 候选面板键盘导航（批次623）：此前 @/斜杠候选只能用鼠标点；↑/↓ 选择、Enter 确认、
+  // Esc 收起。suppressSubmit 防「Enter 选择候选」同时触发 Sender 的发送。
+  const [slashIdx, setSlashIdx] = useState(0);
+  const [atIdx, setAtIdx] = useState(0);
+  const [atSuppressed, setAtSuppressed] = useState(false);
+  const [slashSuppressed, setSlashSuppressed] = useState(false);
+  const suppressSubmit = useRef(false);
   const draft = useComposerDraftStore((s) => s.draft);
   const seq = useComposerDraftStore((s) => s.seq);
   const consume = useComposerDraftStore((s) => s.consume);
@@ -211,6 +221,8 @@ export function Composer(props: {
   const onInputChange = (v: string) => {
     setValue(v);
     setHistIdx(-1); // 真实编辑即退出翻查态
+    setAtSuppressed(false);
+    setSlashSuppressed(false);
     // 随敲落盘（批次二百五十四）：不只靠切换/卸载时机——浏览器崩溃/标签回收同样保内容。
     writeDraft(sessionID, v);
   };
@@ -233,6 +245,7 @@ export function Composer(props: {
   // 属性不是消息内容；解钉走 /解钉 命令或再 @ 选他队专家。
   const [experts, setExperts] = useState<ExpertView[] | null>(null);
   const atMatch = /(?:^|\s)@([^\s@]*)$/.exec(value);
+  const atQuery = atMatch ? atMatch[1] : '';
   const atCandidates = useMemo(() => {
     if (!atMatch || !experts) return [];
     const q = atMatch[1].toLowerCase();
@@ -241,7 +254,11 @@ export function Composer(props: {
       .filter((e) => !q || e.slug.toLowerCase().includes(q) || e.name.toLowerCase().includes(q))
       .slice(0, 8);
   }, [atMatch, experts]);
-  const atOpen = !!atMatch && atCandidates.length > 0;
+  const atOpen = !!atMatch && atCandidates.length > 0 && !atSuppressed;
+  const atCur = Math.min(atIdx, Math.max(atCandidates.length - 1, 0));
+  useEffect(() => {
+    setAtIdx(0);
+  }, [atQuery]);
   useEffect(() => {
     if (atMatch && experts === null) {
       listExperts()
@@ -279,7 +296,11 @@ export function Composer(props: {
     () => (slashQuery ? SLASH_CMDS.filter((c) => c.key.startsWith(slashQuery) || c.label.includes(slashQuery.slice(1))) : []),
     [slashQuery],
   );
-  const slashOpen = slashQuery.length > 0 && slashMatches.length > 0;
+  const slashOpen = slashQuery.length > 0 && slashMatches.length > 0 && !slashSuppressed;
+  const slashCur = Math.min(slashIdx, Math.max(slashMatches.length - 1, 0));
+  useEffect(() => {
+    setSlashIdx(0);
+  }, [slashQuery]);
   const execSlash = (c: SlashCmdDef) => {
     setValue('');
     writeDraft(sessionID, '');
@@ -393,6 +414,55 @@ export function Composer(props: {
         value={value}
         onChange={onInputChange}
         onKeyDown={(e) => {
+          // 候选面板键盘导航（批次623）：面板打开时 ↑/↓ 选择、Enter 确认、Esc 收起。
+          // 必须在输入历史翻查之前处理——面板内导航语义优先（与批三百的让位规则一致）。
+          const key = e.key;
+          const stop = () => {
+            e.preventDefault();
+            e.stopPropagation();
+          };
+          const guardSubmit = () => {
+            suppressSubmit.current = true;
+            window.setTimeout(() => {
+              suppressSubmit.current = false;
+            }, 200);
+          };
+          if (atOpen) {
+            if (key === 'ArrowDown' || key === 'ArrowUp') {
+              stop();
+              setAtIdx((i) => (key === 'ArrowDown' ? Math.min(i + 1, atCandidates.length - 1) : Math.max(i - 1, 0)));
+              return;
+            }
+            if (key === 'Enter') {
+              stop();
+              guardSubmit();
+              void pickExpert(atCandidates[atCur].slug);
+              return;
+            }
+            if (key === 'Escape') {
+              stop();
+              setAtSuppressed(true);
+              return;
+            }
+          }
+          if (slashOpen) {
+            if (key === 'ArrowDown' || key === 'ArrowUp') {
+              stop();
+              setSlashIdx((i) => (key === 'ArrowDown' ? Math.min(i + 1, slashMatches.length - 1) : Math.max(i - 1, 0)));
+              return;
+            }
+            if (key === 'Enter') {
+              stop();
+              guardSubmit();
+              execSlash(slashMatches[slashCur]);
+              return;
+            }
+            if (key === 'Escape') {
+              stop();
+              setSlashSuppressed(true);
+              return;
+            }
+          }
           // 输入历史 ↑/↓ 翻查（批三百）：候选弹层打开时让位；非空输入不启动翻查。
           if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return;
           if (slashOpen || atOpen) return;
@@ -422,6 +492,12 @@ export function Composer(props: {
           }
         }}
         onSubmit={(_text) => {
+          // 「Enter 选择候选」会与 Sender 的发送同帧竞态：选择分支已 guard，这里吃掉
+          // 同一帧的提交，避免把 "@专家" 或 "/命令" 当成普通消息发出去。
+          if (suppressSubmit.current) {
+            suppressSubmit.current = false;
+            return;
+          }
           const exact = SLASH_CMDS.find((c) => c.key === value.trim());
           if (exact) {
             execSlash(exact);
@@ -475,16 +551,21 @@ export function Composer(props: {
               <div
                 role="listbox"
                 aria-label="钉扎专家候选"
+                aria-activedescendant={atOpen ? `composer-at-opt-${atCur}` : undefined}
                 style={{ padding: '4px 6px', display: 'flex', flexDirection: 'column', gap: 2 }}
               >
-                {atCandidates.map((e) => (
+                {atCandidates.map((e, i) => (
                   <div
                     key={e.slug}
+                    id={`composer-at-opt-${i}`}
                     role="option"
-                    aria-selected={false}
+                    aria-selected={i === atCur}
                     onMouseDown={(ev) => ev.preventDefault()}
                     onClick={() => void pickExpert(e.slug)}
-                    style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '3px 8px', borderRadius: 6, cursor: 'pointer', fontSize: 12 }}
+                    style={{
+                      display: 'flex', alignItems: 'center', gap: 8, padding: '3px 8px', borderRadius: 6, cursor: 'pointer', fontSize: 12,
+                      background: i === atCur ? 'rgba(22,119,255,0.10)' : undefined,
+                    }}
                   >
                     <Tag className="mono" color="geekblue" style={{ marginInlineEnd: 0 }}>{e.slug}</Tag>
                     <span>{e.name}</span>
@@ -499,19 +580,21 @@ export function Composer(props: {
               <div
                 role="listbox"
                 aria-label="斜杠命令"
+                aria-activedescendant={slashOpen ? `composer-slash-opt-${slashCur}` : undefined}
                 style={{ padding: '4px 6px', display: 'flex', flexDirection: 'column', gap: 2 }}
               >
-                {slashMatches.map((c) => (
+                {slashMatches.map((c, i) => (
                   <div
                     key={c.key}
+                    id={`composer-slash-opt-${i}`}
                     role="option"
-                    aria-selected={value.trim() === c.key}
+                    aria-selected={i === slashCur}
                     onMouseDown={(e) => e.preventDefault()}
                     onClick={() => execSlash(c)}
                     style={{
                       display: 'flex', alignItems: 'center', gap: 8, padding: '3px 8px', borderRadius: 6,
                       cursor: 'pointer', fontSize: 12,
-                      background: value.trim() === c.key ? 'rgba(22,119,255,0.10)' : undefined,
+                      background: i === slashCur ? 'rgba(22,119,255,0.10)' : undefined,
                     }}
                   >
                     <Tag className="mono" style={{ marginInlineEnd: 0 }} color={c.kind === 'mode' ? 'blue' : c.kind === 'policy' ? 'purple' : 'default'}>
@@ -546,6 +629,9 @@ export function Composer(props: {
                 onChange={(v) => switchPolicy(v as PolicyMode)}
                 disabled={policySwitching}
               />
+              {/* 思考档位/模型档案（批次623 从会话头下移）：与模式/策略同属「下一轮
+                  生效」的会话级旋钮，放同一行才不会在顶栏与输入台各占一套按钮位。 */}
+              {session && <SessionTuners session={session} compact />}
               <span className="composer-mode-hint">
                 {CONV_MODE_OPTIONS.find((o) => o.value === (convMode || 'auto'))?.label}
                 {' · '}
@@ -575,7 +661,7 @@ export function Composer(props: {
                       停止
                     </Button>
                   </Popconfirm>
-                  <Tooltip title="中断当前编排，立即以这条消息开新一轮（已完成环节的摘要会带入下一轮）">
+                  <Tooltip title={value.trim() ? '中断当前编排，立即以这条消息开新一轮（已完成环节的摘要会带入下一轮）' : '先输入内容，再接管并重启（用这条输入开新一轮）'}>
                     <Button size="small" type="primary" ghost disabled={!value.trim()} onClick={takeoverSend}>
                       接管并重启
                     </Button>

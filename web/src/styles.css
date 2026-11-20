@@ -1294,8 +1294,16 @@ html[data-theme='dark'] .chat-assistant-text {
 .composer-dock {
   flex: none;
   width: 100%;
-  /* octop .chatInput 最终生效值（chatThemeOverrides:751-766）：上 10 / 下 18 / 左右随列 */
-  padding: 10px var(--fn-chat-column-pad-x) 18px;
+  /* 批次623 密度收敛：输入台在 720 高视口占 157px（22%）——上下留白与动作行
+     各收一档，空态压到 ~127px；内容/功能不变，只把「空气」还給时间线。 */
+  padding: 8px var(--fn-chat-column-pad-x) 10px;
+}
+
+/* 输入区内边距（批623）：antd X 默认 12px 上下，对单行输入过厚。 */
+.composer-dock .ant-sender-content,
+.welcome-box .ant-sender-content {
+  padding-top: 8px;
+  padding-bottom: 8px;
 }
 
 /* 输入卡本体限宽 960 居中（与消息文本轨同轴线，octop inputWrapper:78-101） */
@@ -1330,8 +1338,9 @@ html[data-theme='dark'] .chat-assistant-text {
 .composer-dock .ant-sender-footer,
 .welcome-box .ant-sender-footer {
   border-top: 1px solid var(--fn-color-brand-glow);
-  margin-top: 8px;
-  padding-top: 8px;
+  margin-top: 6px;
+  padding-top: 6px;
+  padding-bottom: 6px;
 }
 
 /* 动作行三段式（octop chatInputCore.partial.less:109-234）：
@@ -1360,20 +1369,22 @@ html[data-theme='dark'] .chat-assistant-text {
   flex: 0 0 auto;
 }
 
-/* 圆形图标钮（octop .secondaryBtn / .newChatBtn：36px 圆形 + 品牌微光边 + 次级底） */
+/* 圆形图标钮（octop .secondaryBtn / .newChatBtn：36px 圆形 + 品牌微光边 + 次级底）
+   批次623：36→32——动作行现承载 4 个旋钮（模式/策略/思考/模型），36px 在 1024 宽
+   与右侧停止/接管挤成两行；32px 仍满足点击热区（8px 间距后 40px 视觉块）。 */
 .composer-mode-btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 36px;
-  height: 36px;
+  width: 32px;
+  height: 32px;
   flex-shrink: 0;
   padding: 0;
   border-radius: var(--fn-radius-full);
   border: 1px solid var(--fn-color-brand-glow);
   background: var(--fn-bg-secondary);
   color: var(--fn-text-secondary);
-  font-size: 15px;
+  font-size: 14px;
   cursor: pointer;
   transition: background var(--fn-transition-fast), color var(--fn-transition-fast),
     box-shadow var(--fn-transition-fast), border-color var(--fn-transition-fast);
@@ -1408,6 +1419,14 @@ html[data-theme='dark'] .chat-assistant-text {
   white-space: nowrap;
   text-overflow: ellipsis;
   user-select: none;
+}
+
+/* 窄视口（批次623）：动作行已有四个旋钮的图标+tooltip，档位文字在 1100 以下让位给
+   停止/接管按钮——否则一行挤不下会折行，输入台反而更高。 */
+@media (max-width: 1100px) {
+  .composer-mode-hint {
+    display: none;
+  }
 }
 
 /* 档位菜单：项高 40px、标题 + 释义两行（octop 弹层菜单项 min-height 40px） */
@@ -1499,6 +1518,10 @@ html[data-theme='dark'] .chat-assistant-text {
 
 .session-topbar-title {
   font-size: 14px;
+  /* 批次623：flex-basis 必须为 0（不是 auto）——wrap 容器里 basis:auto 会拿「整串标题」
+   当假设宽度，先把动作区挤到下一行才轮到收缩；basis:0 才让标题吃掉剩余空间并截断。 */
+  flex: 1 1 0;
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -1507,11 +1530,24 @@ html[data-theme='dark'] .chat-assistant-text {
 .session-topbar-meta {
   display: flex;
   align-items: center;
-  flex-wrap: wrap;
+  /* 批次623：次行此前可换行，1280 宽下 9 个身份/状态徽标折成 2-3 行（实测 48px）——
+     改为单行横滑条：高度恒定一行，低价值元信息（未知事件/case_id/token）不再把
+     顶栏撑高。滚动条隐藏，触控板/Shift+滚轮可横向浏览。 */
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  scrollbar-width: none;
   gap: 10px;
   row-gap: 4px;
   font-size: 11px;
   color: var(--text-secondary);
+}
+
+.session-topbar-meta::-webkit-scrollbar {
+  display: none;
+}
+
+.session-topbar-meta > * {
+  flex-shrink: 0;
 }
 
 /* 欢迎台（无选中会话空态）：居中品牌 + 大标题 + 入口 chips + 直发输入框。
@@ -2668,6 +2704,39 @@ body.sider-resizing .ant-layout-sider {
   transition: opacity var(--fn-transition), filter var(--fn-transition);
 }
 
+/* ── 报告关键图表（批次623）──
+   报告面的图默认展开但可收起；图高从「撑满文本轨」收到 220px（执行过程面不变），
+   结论与证据先读。SVG 按视口等比缩放居中，不裁标签。 */
+.report-charts-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 6px;
+  padding: 0;
+  border: none;
+  background: none;
+  cursor: pointer;
+  color: var(--fn-text-tertiary);
+}
+
+.report-charts-toggle:hover {
+  color: var(--fn-text-secondary);
+}
+
+.report-charts-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+  gap: 8px;
+}
+
+.report-charts--compact .chart-enter svg {
+  display: block;
+  width: auto;
+  max-width: 100%;
+  max-height: 220px;
+  margin: 0 auto;
+}
+
 /* 流式指示头：三点动画+品牌标签（octop ThinkingBubble 形态） */
 .live-stream-head {
   display: flex;
@@ -3012,6 +3081,36 @@ body.sider-resizing .ant-layout-sider {
 
 .chat-generating-elapsed {
   color: var(--fn-text-tertiary);
+  font-size: 11px;
+}
+
+/* ── 首屏历史同步骨架（批次623）──
+   快照到达 → 事件页补齐之间的空窗：给三行对话形状的骨架，而不是纯白/冷空态。 */
+.chat-timeline-skeleton {
+  padding: 18px 0 6px;
+}
+
+/* ── 断连提示（批次623）──
+   内容面已有的情况下 SSE 断开：一条低噪细条，提醒「你看到的可能不是最新」，
+   并给一键重连。空内容时不渲染（骨架/等待屏已表达未就绪）。 */
+.chat-stale-note {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 6px auto 2px;
+  padding: 4px 10px;
+  width: fit-content;
+  max-width: 100%;
+  border: 1px solid var(--fn-border-secondary);
+  border-radius: var(--fn-radius-full);
+  background: var(--fn-bg-secondary);
+  color: var(--fn-text-tertiary);
+  font-size: 11px;
+}
+
+.chat-stale-note .ant-btn {
+  height: 18px;
+  padding: 0 2px;
   font-size: 11px;
 }
 

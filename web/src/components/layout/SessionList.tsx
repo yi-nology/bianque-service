@@ -22,6 +22,7 @@ import {
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useHotkeys } from '../../hooks/useHotkeys';
 import { deleteSession, renameSession } from '../../api/sessions';
+import { fmtRelative } from '../../utils/datetime';
 import { errMsg } from '../../api/client';
 import { useSessionStore } from '../../store/sessionStore';
 import { useAssetNav } from '../../store/assetNavStore';
@@ -399,6 +400,11 @@ export function SessionHistory({ refresh }: { refresh: () => void }) {
                                   {s.host}
                                 </Typography.Text>
                               ) : null}
+                              {/* 相对时间（批次623）：状态/主机之外补「多久前活动」——
+                                  分组只到天粒度，同组内多会话时看不清新旧。 */}
+                              <span style={{ marginLeft: 'auto', flexShrink: 0, fontSize: 11, color: 'var(--text-quaternary)' }}>
+                                {fmtRelative(s.updated_at)}
+                              </span>
                             </div>
                           </div>
                         </Tooltip>

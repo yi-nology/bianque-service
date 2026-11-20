@@ -1,9 +1,14 @@
 // 会话元信息条：状态 + 标题 + case_id / 入口 / 主机 + LLM 用量摘要（token 栏）。
 // 用量 = displayUsage(事件账本, 服务端账本)：两源各自精确，取 max 不相加（相加会把
 // "REST 详情 + SSE 全量回放"重复计费，实弹出现过 2× 翻倍）。
-import { App as AntApp, Badge, Button, Drawer, Input, Modal, Popconfirm, Popover, Spin, Tag, Tooltip, Typography } from 'antd';
-import { DesktopOutlined, DeploymentUnitOutlined, DatabaseOutlined, QuestionCircleOutlined, RobotOutlined, SettingOutlined, ThunderboltOutlined } from '@ant-design/icons';
-import { ShareButton } from './ShareButton';
+import { App as AntApp, Badge, Button, Drawer, Dropdown, Input, Modal, Popconfirm, Popover, Spin, Tag, Tooltip, Typography } from 'antd';
+import type { MenuProps } from 'antd';
+import {
+  ApartmentOutlined, ControlOutlined, DatabaseOutlined, DesktopOutlined, DeploymentUnitOutlined,
+  EllipsisOutlined, ForkOutlined, HistoryOutlined, QuestionCircleOutlined, RobotOutlined,
+  SettingOutlined, ShareAltOutlined, ThunderboltOutlined,
+} from '@ant-design/icons';
+import { useSessionShare } from './ShareButton';
 import { useEffect, useState } from 'react';
 import type { SessionView } from '../../types/api';
 import type { WireEvent } from '../../types/domain';
@@ -14,7 +19,6 @@ import { useAssetNav } from '../../store/assetNavStore';
 import { useExpertsStore } from '../../store/expertsStore';
 import { costVerdict, displayUsage, formatTokens } from '../../utils/usage';
 import { isTerminalStatus } from '../../utils/sessionStatus';
-import { policyModePlain } from '../../utils/vocab';
 import { expertFallbackName, useExpertNames } from '../../hooks/useExpertNames';
 import { distillSession, type SkillDraftView } from '../../api/inventory';
 import { compactSession, forkSession, setSessionInstruction, setSessionTeam } from '../../api/sessions';
@@ -25,11 +29,12 @@ import { RunbookDrawer } from '../skills/RunbookDrawer';
 import { SessionStatusTag } from '../shared/StatusTag';
 import { ConnectionChip, UnknownEventsChip } from '../shared/ConnectionChip';
 import { BianquePulse } from '../shared/BianqueMark';
-import { ChainTopologyButton } from '../chains/ChainTopologyButton';
-import { SessionControls } from './SessionControls';
+import { ChainTopologyDrawer } from '../chains/ChainTopologyDrawer';
+import { chainSlugOf } from '../../utils/chainRuntime';
+import { GoalControl, QueueControl } from './SessionControls';
 import { BrainView } from './BrainView';
-import { HistoryReportsButton } from './HistoryReportsButton';
-import { WorkbenchButton } from '../workbench/WorkbenchButton';
+import { HistoryReportsDrawer, historyReportSteps } from './HistoryReportsButton';
+import { useWorkbenchStore } from '../../store/workbenchStore';
 import { errMsg } from '../../api/client';
 
 // 大脑入口失败红点色（与 utils/brain STATUS_COLORS.error 同值——错误色单源在那边）
@@ -236,51 +241,24 @@ function TeamTag({ session, readonly }: { session: SessionView; readonly?: boole
   );
 }
 
-// 分叉入口（批次五百五十六 A）：把当前会话开出一条新分支。后端语义「源读权限即可，
-// 产出归属操作者」（sessGuard + 归属 viewer）；分享 token 被 blockedShareReader 拒写
-// ——分享语义只读，而分叉是写面（新会话烧额度）⇒ 只读面一律不给入口。
-//
-// 分叉会开新会话并烧额度 ⇒ 二次确认后才真发；成功后跳到新会话。
-//
-// ⚠️ 「分叉」恰为两字中文 ⇒ antd 默认在两字按钮里插空格（可访问名变「分 叉」），
-//   故必须 autoInsertSpace={false}，否则按可访问名定位的用例与读屏都找不到它。
-function ForkButton({ session }: { session: SessionView }) {
-  const { message } = AntApp.useApp();
-  const [forking, setForking] = useState(false);
-  const doFork = () => {
-    setForking(true);
-    void forkSession(session.session_id)
-      .then((r) => {
-        message.success('已分叉为新会话');
-        // 回调里不能调 hook ⇒ 取 store 快照跳新会话（useSessionStore.getState()）。
-        useSessionStore.getState().selectSession(r.session_id);
-      })
-      .catch((e) => message.error(errMsg(e, '分叉失败')))
-      .finally(() => setForking(false));
-  };
-  return (
-    <Popconfirm
-      title="分叉当前会话？"
-      description="将开出一条新会话承接原会话上下文；新会话归属你，并会消耗额度。"
-      okText="确认分叉"
-      cancelText="取消"
-      onConfirm={doFork}
-    >
-      <Button size="small" loading={forking} autoInsertSpace={false}>
-        分叉
-      </Button>
-    </Popconfirm>
-  );
-}
-
 export function SessionHeader({ session, readonly = false }: { session: SessionView; readonly?: boolean }) {
   const needsReview = useSessionStore((s) => s.needsReview);
   const connected = useSessionStore((s) => s.connected);
+  const headerSteps = useSessionStore((s) => s.steps);
   const role = useAuthStore((s) => s.role);
-  const { message } = AntApp.useApp();
+  const { message, modal } = AntApp.useApp();
   const [distilling, setDistilling] = useState(false);
   const [draft, setDraft] = useState<SkillDraftView | null>(null);
   const [instrOpen, setInstrOpen] = useState(false);
+  // 批次623 信息架构：分享/历史报告/链拓扑/工作台/分叉收进「更多」——主行只留
+  // 队列/目标/大脑三个高频入口（此前 9 个按钮在 1024 宽折 4 行、占视口 23%）。
+  const share = useSessionShare(session);
+  const historyCount = historyReportSteps(headerSteps).length;
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const [chainOpen, setChainOpen] = useState(false);
+  const chainSlug = chainSlugOf(session);
+  const workbenchOpen = useWorkbenchStore((s) => s.open);
+  const toggleWorkbench = useWorkbenchStore((s) => s.toggle);
   const canDistill = session.status === 'succeeded';
   // 患者画像入口（批次二百二十）：记忆档案页是 adminOnly 面——入口仅 admin 且非分享
   // 只读形态渲染（分享页访客点进登录墙是坏体验）；目标未确认（host/cluster 均空）不渲染。
@@ -294,6 +272,35 @@ export function SessionHeader({ session, readonly = false }: { session: SessionV
       .catch((e) => message.error(errMsg(e, '提炼失败')))
       .finally(() => setDistilling(false));
   };
+
+  // 分叉（原 ForkButton 的 Popconfirm 改走全局 modal.confirm）：从下拉菜单触发时
+  // 不再依赖菜单内按钮锚点（下拉收起会把 Popconfirm 一起带走）。
+  const doFork = () => {
+    modal.confirm({
+      title: '分叉当前会话？',
+      content: '将开出一条新会话承接原会话上下文；新会话归属你，并会消耗额度。',
+      okText: '确认分叉',
+      cancelText: '取消',
+      onOk: () =>
+        forkSession(session.session_id)
+          .then((r) => {
+            message.success('已分叉为新会话');
+            // 回调里不能调 hook ⇒ 取 store 快照跳新会话（useSessionStore.getState()）。
+            useSessionStore.getState().selectSession(r.session_id);
+          })
+          .catch((e) => message.error(errMsg(e, '分叉失败'))),
+    });
+  };
+
+  // 「更多」菜单（批次623）：低频但有用的动作收进来，主行只留高频入口。
+  const moreItems: MenuProps['items'] = [
+    { key: 'share', icon: <ShareAltOutlined />, label: '分享会话', disabled: share.busy },
+    ...(canDistill ? [{ key: 'distill', icon: <ThunderboltOutlined />, label: distilling ? '提炼中…' : '提炼 Runbook', disabled: distilling }] : []),
+    ...(chainSlug ? [{ key: 'chain', icon: <ApartmentOutlined />, label: '链拓扑' }] : []),
+    { type: 'divider' },
+    { key: 'workbench', icon: <ControlOutlined />, label: workbenchOpen ? '关闭工作台' : '工作台' },
+    { key: 'fork', icon: <ForkOutlined />, label: '分叉会话' },
+  ];
 
   return (
     <>
@@ -309,6 +316,55 @@ export function SessionHeader({ session, readonly = false }: { session: SessionV
               「人工审批的 7 分钟」误读成「平台慢 8 分钟」（台账 §2.3）。 */}
           <SessionElapsedChip />
           <b className="session-topbar-title">{session.title || session.case_id}</b>
+          {/* 主行只留高频会话操作（批次623）：队列/设目标/历史报告/大脑 + 更多。
+              低频动作（分享/提炼/链拓扑/工作台/分叉）收进「更多」——1024 宽下
+              9 个按钮折 4 行、顶栏吃掉视口 23% 的实弹即由此而来。 */}
+          {!readonly && (
+            <>
+              <QueueControl sessionID={session.session_id} />
+              <GoalControl session={session} />
+              {historyCount >= 2 && (
+                <Tooltip title="查看历史轮报告（抽屉内 ←/→ 翻页）">
+                  <Button size="small" icon={<HistoryOutlined />} onClick={() => setHistoryOpen(true)}>
+                    历史报告（{historyCount}）
+                  </Button>
+                </Tooltip>
+              )}
+            </>
+          )}
+          <BrainButton />
+          {!readonly ? (
+            <Dropdown
+              trigger={['click']}
+              menu={{
+                items: moreItems,
+                onClick: ({ key }) => {
+                  if (key === 'share') share.openShare();
+                  else if (key === 'distill') doDistill();
+                  else if (key === 'chain') setChainOpen(true);
+                  else if (key === 'workbench') toggleWorkbench();
+                  else if (key === 'fork') doFork();
+                },
+              }}
+            >
+              <Button size="small" icon={<EllipsisOutlined />} aria-label="更多操作">
+                更多
+              </Button>
+            </Dropdown>
+          ) : (
+            historyCount >= 2 && (
+              <Button size="small" icon={<HistoryOutlined />} onClick={() => setHistoryOpen(true)}>
+                历史报告（{historyCount}）
+              </Button>
+            )
+          )}
+        </div>
+        <div className="session-topbar-meta">
+          {/* 断连指示放次行元信息首位：不挤主行行动按钮群，出现/消失不再推移「提炼/链拓扑」 */}
+          {!connected && <ConnectionChip />}
+          <UnknownEventsChip />
+          {/* 目标身份（批次623 从主行下移）：host/cluster 属「身份类元信息」，与标题
+              争主行宽度只会让标题更早截断；待确认态同样归此。 */}
           {session.cluster ? (
             <Tooltip title="K8s 诊断目标集群（kubeconfig 凭证名）：经 k8sgpt 面做集群只读诊断">
               <Tag icon={<DeploymentUnitOutlined />} color="geekblue" style={{ cursor: 'default' }} className="mono">
@@ -334,34 +390,6 @@ export function SessionHeader({ session, readonly = false }: { session: SessionV
               </Tooltip>
             )
           )}
-          <div style={{ flex: 1 }} />
-          {/* 只读分享页不渲染任何操作面（队列/速答/设目标/分享/提炼/链拓扑）：匿名点了只会 401 */}
-          {!readonly && (
-            <>
-              <SessionControls session={session} />
-              <ShareButton session={session} />
-            </>
-          )}
-          {!readonly && canDistill && (
-            <Tooltip title="把本次会话提炼为可复用的 Runbook 技能草稿">
-              <Button size="small" loading={distilling} onClick={doDistill}>
-                提炼 Runbook
-              </Button>
-            </Tooltip>
-          )}
-          {!readonly && <ChainTopologyButton session={session} />}
-          <BrainButton />
-          <HistoryReportsButton />
-          {/* 工作台入口（批次四百五十五）：终端/轨迹/工作区/改动都是**这个会话的
-              上下文**⇒ 入口跟着会话走，不做全局入口、不收进设置页。 */}
-          {!readonly && <WorkbenchButton />}
-          {/* 分叉入口（批次五百五十六 A）：写面才给——只读面（分享页）不给，后端也拒写。 */}
-          {!readonly && <ForkButton session={session} />}
-        </div>
-        <div className="session-topbar-meta">
-          {/* 断连指示放次行元信息首位：不挤主行行动按钮群，出现/消失不再推移「提炼/链拓扑」 */}
-          {!connected && <ConnectionChip />}
-          <UnknownEventsChip />
           {/* 身份类徽标下移到次行（octop ChatTitleBar 对标：主行只留「状态 + 标题 + 目标」，
               身份/策略/模式/记忆等归次行元信息）——主行此前塞了 8 个徽标 + 6 个按钮，
               一屏里标题被挤成一小条（实弹截图）。 */}
@@ -393,30 +421,8 @@ export function SessionHeader({ session, readonly = false }: { session: SessionV
           <AnswererTag session={session} readonly={readonly} onEditInstruction={() => setInstrOpen(true)} />
           <InstructionTag session={session} readonly={readonly} onEdit={() => setInstrOpen(true)} />
           <TeamTag session={session} readonly={readonly} />
-          {session.policy_mode && session.policy_mode !== 'confirm' && (
-            <Tooltip title={`执行策略（批次二百五十起可切换：输入框下方策略切换器；plan 档获批终报上有「按计划执行」出口）：${policyModePlain(session.policy_mode)?.detail ?? ''}；灾难命令黑名单与 L4 双确认任何模式不豁免`}>
-              <Tag color={session.policy_mode === 'auto' ? 'gold' : session.policy_mode === 'plan' ? 'purple' : 'red'} style={{ cursor: 'default' }}>
-                {policyModePlain(session.policy_mode)?.label ?? session.policy_mode}
-              </Tag>
-            </Tooltip>
-          )}
-          {(session.conv_mode === 'quick' || session.conv_mode === 'deep' || session.conv_mode === 'general' || session.conv_mode === 'explore') && (
-            <Tooltip
-              title={
-                session.conv_mode === 'quick'
-                  ? '快速咨询模式：跳过分诊直派问答专家（可在输入框下方模式切换器改回）'
-                  : session.conv_mode === 'deep'
-                    ? '深度诊断模式：绑定链>绑定专家>强制故障链（可在输入框下方模式切换器改回）'
-                    : session.conv_mode === 'general'
-                      ? '通用任务模式：锁通用轨只读顾问，跨域配置/内容/评估（可在输入框下方模式切换器改回）'
-                      : '探索巡检模式：多域只读体检（可在输入框下方模式切换器改回）'
-              }
-            >
-              <Tag color={session.conv_mode === 'quick' ? 'cyan' : session.conv_mode === 'deep' ? 'purple' : session.conv_mode === 'general' ? 'geekblue' : 'gold'} style={{ cursor: 'default' }}>
-                {session.conv_mode === 'quick' ? '快答模式' : session.conv_mode === 'deep' ? '深诊模式' : session.conv_mode === 'general' ? '通用模式' : '探索模式'}
-              </Tag>
-            </Tooltip>
-          )}
+          {/* 执行策略/对话模式徽标（批次623 移除）：输入台动作行已逐轮显示同一组值
+              （「智能分诊 · 低风险自动执行」），头部重复一遍 = 同一事实两处维护。 */}
           <MemoryTag session={session} readonly={readonly} />
           <Typography.Text code copyable={{ tooltips: ['复制 case_id', '已复制'] }} className="mono" style={{ fontSize: 11 }}>
             {session.case_id}
@@ -440,6 +446,17 @@ export function SessionHeader({ session, readonly = false }: { session: SessionV
         session={session}
         onClose={() => setInstrOpen(false)}
       />
+      {/* 「更多」菜单打开的弹层/抽屉挂在这里（不放进下拉内容）——下拉收起不连带卸载。 */}
+      {share.modal}
+      <HistoryReportsDrawer steps={headerSteps} open={historyOpen} onClose={() => setHistoryOpen(false)} />
+      {chainSlug && (
+        <ChainTopologyDrawer
+          open={chainOpen}
+          slug={chainSlug}
+          sessionId={session.session_id}
+          onClose={() => setChainOpen(false)}
+        />
+      )}
     </>
   );
 }

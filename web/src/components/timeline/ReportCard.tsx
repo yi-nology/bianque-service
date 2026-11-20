@@ -10,7 +10,7 @@
 // 块/【调度上下文】等）复述进报告字段——打字机/复制/导出全走净化后文本；证据要点
 // 段折叠默认收起（技术噪声墙不顶在主流里）。
 import { App as AntApp, Button, Card, Collapse, Segmented, Space, Tag, Typography } from 'antd';
-import { ApartmentOutlined, FileSearchOutlined, ForkOutlined, PrinterOutlined, ThunderboltOutlined } from '@ant-design/icons';
+import { ApartmentOutlined, DownOutlined, FileSearchOutlined, ForkOutlined, PrinterOutlined, RightOutlined, ThunderboltOutlined } from '@ant-design/icons';
 import { Sources } from '@ant-design/x';
 import { Suspense, lazy, memo, useMemo, useState } from 'react';
 import { useTypewriter } from '../../hooks/useTypewriter';
@@ -100,6 +100,9 @@ export const ReportCard = memo(function ReportCard({
   // 导出为会话产物（批次八十六）：报告 Markdown 版本化入库（同标题重复导出=新版本），
   // 时间线出产物卡、可下载、可被 IM/webhook 链路引用。
   const [exporting, setExporting] = useState(false);
+  // 关键图表折叠（批次623）：多图报告里每张 ~320px 高，四张图把结论/证据埋掉——
+  // 默认展开但可一键收起；图表在报告面用 compact 高度（220px），执行过程面不变。
+  const [chartsOpen, setChartsOpen] = useState(true);
   const exportArtifact = () => {
     if (!sessionID) return;
     setExporting(true);
@@ -240,15 +243,25 @@ export const ReportCard = memo(function ReportCard({
       {/* 关键图表（来自执行过程各环节 plan_report.charts 聚合）：终态报告是纯 Markdown，
           图表此前只能钻执行过程才看得到——汇总到答案面，读报告即见数据面。 */}
       {charts && charts.length > 0 && (
-        <div style={{ marginTop: 10 }}>
-          <Typography.Text type="secondary" style={{ fontSize: 11, display: 'block', marginBottom: 6 }}>
-            关键图表（来自执行过程）
-          </Typography.Text>
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(300px, 1fr))', gap: 8 }}>
-            {charts.map((c, i) => (
-              <ChartBlock key={`${c.kind}-${c.title ?? i}`} spec={c} />
-            ))}
-          </div>
+        <div className="report-charts report-charts--compact" style={{ marginTop: 10 }}>
+          <button
+            type="button"
+            className="report-charts-toggle"
+            aria-expanded={chartsOpen}
+            onClick={() => setChartsOpen((o) => !o)}
+          >
+            {chartsOpen ? <DownOutlined style={{ fontSize: 10 }} /> : <RightOutlined style={{ fontSize: 10 }} />}
+            <Typography.Text type="secondary" style={{ fontSize: 11 }}>
+              关键图表（{charts.length}，来自执行过程）
+            </Typography.Text>
+          </button>
+          {chartsOpen && (
+            <div className="report-charts-grid">
+              {charts.map((c, i) => (
+                <ChartBlock key={`${c.kind}-${c.title ?? i}`} spec={c} />
+              ))}
+            </div>
+          )}
         </div>
       )}
       {Array.isArray(verdicts) && verdicts.length > 0 && (

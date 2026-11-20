@@ -4,7 +4,7 @@
 // 帧格式标准 SSE：空行分帧，帧内 event:/data:/id: 行；服务端 keepalive 无 data，忽略。
 import { useEffect, useRef } from 'react';
 import { clientId, notifyUnauthorized, token, TOKEN_CHANGED_EVENT } from '../api/client';
-import { getSessionSnapshot } from '../api/sessions';
+import { getSessionSnapshot, listEventsBefore } from '../api/sessions';
 import { useSessionStore } from '../store/sessionStore';
 import { normalizeWireEvent } from '../utils/wireEvent';
 import type { WireEvent } from '../types/domain';
@@ -148,6 +148,20 @@ export function useSessionEvents(sessionID: string | null): void {
         if (disposed) return;
         hydrateSnapshot(snap);
         cursor.current = Number.isFinite(snap.last_event_id) ? snap.last_event_id : 0;
+        // 首屏历史补齐（批次623）：快照只给 session/steps/approvals/游标——user_input、
+        // 意图路由、通知、审批等**事件面**不在快照里，刷新后对话看起来像「报告查看器」。
+        // ⇒ 取游标之前最近一页（before=游标+1，≤500 条）经 applyEvent 合并（幂等去重、
+        // 锚点裁剪豁免），游标保持 last_event_id，SSE 仍从游标续传不重放。
+        // 更早的历史由「加载更早」按需补；这里只补一页，避免回到 P2 前的多页首屏。
+        if (cursor.current > 0) {
+          try {
+            const rows = await listEventsBefore(sessionID, cursor.current + 1, EVENT_PAGE_SIZE);
+            if (disposed) return;
+            for (const e of rows ?? []) applyEvent(e);
+          } catch {
+            /* 历史补页失败不阻断 SSE 续传（时间线退回 steps/报告兜底） */
+          }
+        }
       } catch {
         /* 快照失败：下面按游标补一页兜底 */
       }

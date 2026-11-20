@@ -18,6 +18,7 @@ import {
   setSessionThinking,
 } from '../../api/sessions';
 import { errMsg } from '../../api/client';
+import { fmtClock } from '../../utils/datetime';
 
 const THINKING_OPTIONS: { key: string; label: string }[] = [
   { key: 'auto', label: '自动' },
@@ -76,7 +77,7 @@ function QueueDrawer({ sessionID, open, onClose }: { sessionID: string; open: bo
       ) : (
         <List
           dataSource={items}
-          renderItem={(it) => (
+          renderItem={(it, i) => (
             <List.Item
               actions={[
                 <Button key="run" size="small" icon={<PlayCircleOutlined />} onClick={() => void doPromote(it.input_id)}>
@@ -90,10 +91,12 @@ function QueueDrawer({ sessionID, open, onClose }: { sessionID: string; open: bo
               <List.Item.Meta
                 title={
                   <Typography.Text style={{ fontSize: 13 }} ellipsis>
-                    {it.text}
+                    {i + 1}. {it.text}
                   </Typography.Text>
                 }
-                description={it.takeover ? '接管输入（下一轮主语）' : '排队待续跑'}
+                description={
+                  `${it.takeover ? '接管输入（下一轮主语）' : '排队待续跑'}${it.created_at ? ` · ${fmtClock(it.created_at)}` : ''}`
+                }
               />
             </List.Item>
           )}
@@ -107,10 +110,11 @@ function QueueDrawer({ sessionID, open, onClose }: { sessionID: string; open: bo
 // 档案链清单（/models 单源，选中即可用；悬空由服务端写面 400 当场拒）。「平台缺省」=
 // 清除回落角色路由（thinking/前缀规则继续生效）。清单空=本站未配多档案（或匿名被锁）
 // →整体隐藏零噪音。与思考档位同族语义：下一轮生效，进行中轮不动。
-function ModelDropdown({ session, modelLocal, setModelLocal }: {
+function ModelDropdown({ session, modelLocal, setModelLocal, compact = false }: {
   session: SessionView;
   modelLocal: string | null;
   setModelLocal: (p: string) => void;
+  compact?: boolean;
 }) {
   const { message } = AntApp.useApp();
   const [options, setOptions] = useState<ModelOptionView[] | null>(null);
@@ -155,39 +159,47 @@ function ModelDropdown({ session, modelLocal, setModelLocal }: {
       }}
     >
       <Tooltip title={`模型：${cur ? `档案「${cur}」` : '平台缺省（按问题自动分档）'}——全量可选平台档案与自带端点凭证（llm_api 凭证页维护）；下一轮生效`}>
-        <Button size="small" loading={busy} icon={<ApartmentOutlined />}>
-          {cur ? cur : '模型·自动'}
-        </Button>
+        {compact ? (
+          <button type="button" className="composer-mode-btn" aria-label={`模型：${cur || '自动'}`} disabled={busy}>
+            <ApartmentOutlined />
+          </button>
+        ) : (
+          <Button size="small" loading={busy} icon={<ApartmentOutlined />}>
+            {cur ? cur : '模型·自动'}
+          </Button>
+        )}
       </Tooltip>
     </Dropdown>
   );
 }
 
-export function SessionControls({ session }: { session: SessionView }) {
-  const { message, modal } = AntApp.useApp();
+// 会话控制面按「变化时机」拆三块（批次623）：
+// ① QueueControl / GoalControl = 会话即时操作，留顶栏；
+// ② SessionTuners = 思考档位 + 模型档案，与输入台的对话模式/执行策略同属「下一轮生效」，
+//    统一收进输入台动作行（顶栏此前两套同类控件并排，且各占一个按钮位）。
+export function QueueControl({ sessionID }: { sessionID: string }) {
   const [queueOpen, setQueueOpen] = useState(false);
   // 排队徽标真值（批三百）：事件派生的在排数（queued 且未续跑/未移除/未作废）——
   // 与时间线气泡状态同源 queueState.ts，SSE 实时性即徽标实时性；此前硬编码 0。
   const events = useSessionStore((s) => s.events);
   const queueCount = useMemo(() => pendingQueueCount(events), [events]);
-  const [busy, setBusy] = useState(false);
-  // thinking/goal 的乐观本地态：session prop 来自详情快照，变更后本地覆盖 + retryDetail 兜底。
-  const [thinkingLocal, setThinkingLocal] = useState<string | null>(null);
-  const [modelLocal, setModelLocal] = useState<string | null>(null);
-  const [goalLocal, setGoalLocal] = useState<{ status: string; iteration: number } | null>(null);
+  return (
+    <>
+      <Tooltip title={queueCount > 0 ? `${queueCount} 条输入排队中；编排运行中发送的补充输入在此排队，可移除或立即执行` : '编排运行中发送的补充输入在此排队；可移除或立即执行'}>
+        <Badge count={queueCount} size="small">
+          <Button size="small" icon={<FieldTimeOutlined />} onClick={() => setQueueOpen(true)}>
+            队列
+          </Button>
+        </Badge>
+      </Tooltip>
+      <QueueDrawer sessionID={sessionID} open={queueOpen} onClose={() => setQueueOpen(false)} />
+    </>
+  );
+}
 
-  const doSetThinking = async (mode: 'auto' | 'on' | 'off') => {
-    setBusy(true);
-    try {
-      await setSessionThinking(session.session_id, mode);
-      setThinkingLocal(mode);
-      message.success(`思考档位已切为${mode === 'on' ? '深思' : mode === 'off' ? '速答' : '自动'}（下一轮生效）`);
-    } catch (e) {
-      message.error(errMsg(e, '设置失败'));
-    } finally {
-      setBusy(false);
-    }
-  };
+export function GoalControl({ session }: { session: SessionView }) {
+  const { message, modal } = AntApp.useApp();
+  const [goalLocal, setGoalLocal] = useState<{ status: string; iteration: number } | null>(null);
 
   const doCancelGoal = () => {
     modal.confirm({
@@ -237,20 +249,54 @@ export function SessionControls({ session }: { session: SessionView }) {
     });
   };
 
-  const thinkingCur = thinkingLocal ?? (session.thinking || 'auto');
   const goalStatus = goalLocal?.status ?? (session.goal_status === 'active' || session.goal_status === 'paused' ? session.goal_status : '');
   const goalIteration = goalLocal?.iteration ?? session.goal_iteration ?? 0;
   const hasGoal = !!goalStatus;
 
+  return hasGoal ? (
+    <Popconfirm
+      title="取消会话目标？"
+      description="取消后不再自动续跑该目标。"
+      onConfirm={() => doCancelGoal()}
+    >
+      <Tooltip title={`目标驻留中（${goalStatus === 'paused' ? '已暂停' : '进行中'}，已续跑 ${goalIteration} 轮）${session.goal_next_action ? `；下一步：${session.goal_next_action}` : ''}。点击取消目标`}>
+        <Tag color={goalStatus === 'paused' ? 'default' : 'purple'} style={{ cursor: 'pointer' }} icon={<AimOutlined />}>
+          目标 · 第 {goalIteration} 轮
+        </Tag>
+      </Tooltip>
+    </Popconfirm>
+  ) : (
+    <Tooltip title="给会话绑定一个长期目标：每轮结束由验证器裁决，未达成自动续跑推进">
+      <Button size="small" icon={<AimOutlined />} onClick={doSetGoal}>
+        设目标
+      </Button>
+    </Tooltip>
+  );
+}
+
+export function SessionTuners({ session, compact = false }: { session: SessionView; compact?: boolean }) {
+  const { message } = AntApp.useApp();
+  const [busy, setBusy] = useState(false);
+  const [thinkingLocal, setThinkingLocal] = useState<string | null>(null);
+  const [modelLocal, setModelLocal] = useState<string | null>(null);
+
+  const doSetThinking = async (mode: 'auto' | 'on' | 'off') => {
+    setBusy(true);
+    try {
+      await setSessionThinking(session.session_id, mode);
+      setThinkingLocal(mode);
+      message.success(`思考档位已切为${mode === 'on' ? '深思' : mode === 'off' ? '速答' : '自动'}（下一轮生效）`);
+    } catch (e) {
+      message.error(errMsg(e, '设置失败'));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const thinkingCur = thinkingLocal ?? (session.thinking || 'auto');
+  const thinkingLabel = thinkingCur === 'on' ? '深思' : thinkingCur === 'off' ? '速答' : '自动';
   return (
     <>
-      <Tooltip title={queueCount > 0 ? `${queueCount} 条输入排队中；编排运行中发送的补充输入在此排队，可移除或立即执行` : '编排运行中发送的补充输入在此排队；可移除或立即执行'}>
-        <Badge count={queueCount} size="small">
-          <Button size="small" icon={<FieldTimeOutlined />} onClick={() => setQueueOpen(true)}>
-            队列
-          </Button>
-        </Badge>
-      </Tooltip>
       <Dropdown
         menu={{
           items: THINKING_OPTIONS,
@@ -260,32 +306,18 @@ export function SessionControls({ session }: { session: SessionView }) {
         }}
       >
         <Tooltip title={THINKING_TIP[thinkingCur]}>
-          <Button size="small" loading={busy} icon={<ThunderboltOutlined />}>
-            {thinkingCur === 'on' ? '深思' : thinkingCur === 'off' ? '速答' : '自动'}
-          </Button>
+          {compact ? (
+            <button type="button" className="composer-mode-btn" aria-label={`思考档位：${thinkingLabel}`} disabled={busy}>
+              <ThunderboltOutlined />
+            </button>
+          ) : (
+            <Button size="small" loading={busy} icon={<ThunderboltOutlined />}>
+              {thinkingLabel}
+            </Button>
+          )}
         </Tooltip>
       </Dropdown>
-      <ModelDropdown session={session} modelLocal={modelLocal} setModelLocal={setModelLocal} />
-      {hasGoal ? (
-        <Popconfirm
-          title="取消会话目标？"
-          description="取消后不再自动续跑该目标。"
-          onConfirm={() => doCancelGoal()}
-        >
-          <Tooltip title={`目标驻留中（${goalStatus === 'paused' ? '已暂停' : '进行中'}，已续跑 ${goalIteration} 轮）${session.goal_next_action ? `；下一步：${session.goal_next_action}` : ''}。点击取消目标`}>
-            <Tag color={goalStatus === 'paused' ? 'default' : 'purple'} style={{ cursor: 'pointer' }} icon={<AimOutlined />}>
-              目标 · 第 {goalIteration} 轮
-            </Tag>
-          </Tooltip>
-        </Popconfirm>
-      ) : (
-        <Tooltip title="给会话绑定一个长期目标：每轮结束由验证器裁决，未达成自动续跑推进">
-          <Button size="small" icon={<AimOutlined />} onClick={doSetGoal}>
-            设目标
-          </Button>
-        </Tooltip>
-      )}
-      <QueueDrawer sessionID={session.session_id} open={queueOpen} onClose={() => setQueueOpen(false)} />
+      <ModelDropdown session={session} modelLocal={modelLocal} setModelLocal={setModelLocal} compact={compact} />
     </>
   );
 }

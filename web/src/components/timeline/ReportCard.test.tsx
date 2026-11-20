@@ -7,6 +7,27 @@ import { fireEvent, render, screen } from '@testing-library/react';
 import { App as AntApp } from 'antd';
 import { ReportCard } from './ReportCard';
 
+describe('ReportCard 关键图表折叠（批次623）', () => {
+  const charts = [{
+    kind: 'bar', title: '磁盘分布', unit: '%',
+    series: [{ name: '/data', points: [{ label: '/data', v: 45 }] }],
+  }] as never;
+
+  it('默认展开；点击标题收起图表、再点恢复', () => {
+    render(
+      <AntApp>
+        <ReportCard markdown="# 报告" animate={false} charts={charts} />
+      </AntApp>,
+    );
+    const toggle = screen.getByRole('button', { name: /关键图表（1/ });
+    expect(screen.getByText('磁盘分布')).toBeTruthy();
+    fireEvent.click(toggle);
+    expect(screen.queryByText('磁盘分布')).toBeNull();
+    fireEvent.click(toggle);
+    expect(screen.getByText('磁盘分布')).toBeTruthy();
+  });
+});
+
 describe('ReportCard 沉淀为工作流按钮', () => {
   it('promotable=false 不渲染按钮', () => {
     const { container } = render(

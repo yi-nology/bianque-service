@@ -1,12 +1,9 @@
 // @vitest-environment jsdom
-// 会话头部「分叉」入口（批次五百五十六 A）——三条判据：
+// 会话头部「分叉」入口（批次五百五十六 A；批次623 收进「更多」菜单）——三条判据：
 // ① 写面才给入口：只读面（分享页 readonly）**不给**。后端 blockedShareReader 同样
 //    拒写分享 token（分叉是写面：新会话烧额度，分享语义只读）⇒ 前后端同口径。
-// ② 分叉烧额度 ⇒ 二次确认后才真发（点按钮只开确认框）。
+// ② 分叉烧额度 ⇒ 二次确认后才真发（点菜单项只开确认框）。
 // ③ 成功后跳新会话：回调里不能调 hook ⇒ useSessionStore.getState().selectSession(id)。
-//
-// ⚠️ 「分叉」是两字中文 ⇒ antd 默认插空格（可访问名变「分 叉」）⇒ 组件侧必须
-//   autoInsertSpace={false}，否则本文件的按可访问名定位全部落空（变异验证钉住这条）。
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { App as AntApp } from 'antd';
@@ -103,12 +100,13 @@ describe('SessionHeader 分叉入口', () => {
 
   it('写面有分叉入口：二次确认后调 forkSession 并跳新会话', async () => {
     renderHeader();
-    // 可访问名保持「分叉」（两字中文不插空格）——按名定位本身就是「没插空格」的判据。
-    const btn = screen.getByRole('button', { name: /分叉/ });
-    expect(btn).toBeTruthy();
+    // 批次623：分叉收进「更多」菜单——先开菜单，再点菜单项。
+    fireEvent.click(screen.getByRole('button', { name: '更多操作' }));
+    const item = await screen.findByRole('menuitem', { name: /分叉会话/ });
+    expect(item).toBeTruthy();
 
-    // 分叉烧额度 ⇒ 点按钮只开确认框，不发请求。
-    fireEvent.click(btn);
+    // 分叉烧额度 ⇒ 点菜单项只开确认框，不发请求。
+    fireEvent.click(item);
     expect(await screen.findByText('确认分叉')).toBeTruthy();
     expect(forkSession).not.toHaveBeenCalled();
 
@@ -125,6 +123,7 @@ describe('SessionHeader 分叉入口', () => {
 
   it('只读形态不给分叉入口（readonly 门控）', () => {
     renderHeader(true);
+    expect(screen.queryByRole('button', { name: '更多操作' })).toBeNull();
     expect(screen.queryByRole('button', { name: /分叉/ })).toBeNull();
   });
 

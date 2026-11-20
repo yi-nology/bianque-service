@@ -47,7 +47,7 @@ import {
   toTimelineItem,
   type RowRole,
 } from './timelineItems';
-import { diagnosingItem, GeneratingSlot } from './statusIndicators';
+import { diagnosingItem, GeneratingSlot, StaleNote, TimelineSkeleton } from './statusIndicators';
 import { useSessionFind, SessionFindBar } from './useSessionFind';
 import { useReportActions } from './useReportActions';
 
@@ -63,6 +63,9 @@ export function EventTimeline({ readonly = false }: { readonly?: boolean }) {
   const report = useSessionStore((s) => s.report);
   const reportDeltas = useSessionStore((s) => s.reportDeltas);
   const awaitingReply = useSessionStore((s) => s.awaitingReply);
+  // 连接态（批次623）：断连时内容面给「可能不是最新」提示；首屏无内容时给骨架。
+  const connected = useSessionStore((s) => s.connected);
+  const bumpReconnect = useSessionStore((s) => s.bumpReconnect);
   const [view, setView] = useState<'stream' | 'tree' | 'thoughts'>(() => {
     // 视图偏好持久化（跨会话，同 reportView 跨会话偏好先例）：切一次记一次，重挂载/
     // 换会话/刷新沿用——每次都弹回流式，用树形复盘的人得反复重切。
@@ -484,6 +487,9 @@ export function EventTimeline({ readonly = false }: { readonly?: boolean }) {
       )}
       <div ref={scrollRef} className="chat-scroll">
       <div className="chat-wrap">
+        {/* 断连提示（批次623）：只在内容面已有东西时出现——否则骨架/等待屏已表达
+            「尚未就绪」，两条提示叠加只是噪音。 */}
+        {!connected && items.length > 0 && <StaleNote onReconnect={bumpReconnect} />}
         <div className="timeline-switcher">
           {/* 执行进程胶囊占切换条左端（todo_updated 驱动）：收起态零遮挡——旧的右上
               绝对定位浮层盖住首条用户气泡与思维流首卡时钟，三视图通病 */}
@@ -573,6 +579,10 @@ export function EventTimeline({ readonly = false }: { readonly?: boolean }) {
               </div>
               <div className="chat-msg-body">{diagnosingItem(waitingSince).children}</div>
             </div>
+          ) : !connected ? (
+            /* 首屏历史同步中（批次623）：快照已到、事件面还没补齐——给对话形状的
+               骨架，而不是「暂无事件」这种看起来像最终结论的空态。 */
+            <TimelineSkeleton />
           ) : (
             <Empty description="暂无事件：等待引擎推进或 SSE 回放" style={{ marginTop: 48 }} />
           )

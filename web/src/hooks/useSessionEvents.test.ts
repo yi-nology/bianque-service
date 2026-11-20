@@ -4,11 +4,11 @@
 // hook 级测试：P2 起首屏是「先快照、后订阅」——快照给齐事实与游标，SSE 只补之后的新帧；
 // 快照失败退回单页回填 + SSE（不白屏）；401 挂起等重新登录，重登后**重取快照**而非
 // after=0 全量回放。
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { backfillEvents, parseSSEFrame, useSessionEvents } from '../hooks/useSessionEvents';
 import { setToken, TOKEN_CHANGED_EVENT } from '../api/client';
-import { getSessionSnapshot } from '../api/sessions';
+import { getSessionSnapshot, listEventsBefore } from '../api/sessions';
 import type { WireEvent } from '../types/domain';
 
 const applyEvent = vi.fn();
@@ -32,6 +32,7 @@ vi.mock('../store/sessionStore', () => ({
 
 vi.mock('../api/sessions', () => ({
   getSessionSnapshot: vi.fn(),
+  listEventsBefore: vi.fn(),
 }));
 
 function sseResponse(frames: Array<{ type: string; id: number }>): Response {
@@ -144,6 +145,10 @@ describe('parseSSEFrame', () => {
 });
 
 describe('useSessionEvents 首屏：先快照后订阅（P2）', () => {
+  beforeEach(() => {
+    // 缺省无历史可补：各用例按需覆写（批次623 起首屏会在 last_event_id>0 时补最近一页）
+    vi.mocked(listEventsBefore).mockResolvedValue([]);
+  });
   afterEach(() => {
     vi.unstubAllGlobals();
     localStorage.clear();
@@ -152,14 +157,20 @@ describe('useSessionEvents 首屏：先快照后订阅（P2）', () => {
     setReconnectCount.mockClear();
     hydrateSnapshot.mockClear();
     vi.mocked(getSessionSnapshot).mockReset();
+    vi.mocked(listEventsBefore).mockReset();
     tickState.reconnectTick = 0;
   });
 
-  it('首屏只有 snapshot + 1 次 SSE(after=last_event_id)，零 format=json 回填', async () => {
+  it('首屏 snapshot + 最近一页历史（before=last_event_id+1）+ SSE(after=last_event_id)', async () => {
     localStorage.setItem('bianque_token', 't');
     vi.mocked(getSessionSnapshot).mockResolvedValue({
       session: { session_id: 'sess-1' }, steps: [], approvals: [], last_event_id: 4200,
     } as never);
+    // 历史页含用户气泡锚点：刷新后对话面能恢复「我说过什么」
+    vi.mocked(listEventsBefore).mockResolvedValue([
+      { id: 4199, type: 'user_input', payload: { text: '第一轮' } } as never,
+      { id: 4200, type: 'session_finished', payload: { status: 'succeeded' } } as never,
+    ]);
     const calls: string[] = [];
     vi.stubGlobal(
       'fetch',
@@ -174,11 +185,39 @@ describe('useSessionEvents 首屏：先快照后订阅（P2）', () => {
     await waitFor(() => expect(applyEvent).toHaveBeenCalledWith(expect.objectContaining({ id: 4201 })));
     expect(getSessionSnapshot).toHaveBeenCalledWith('sess-1');
     expect(hydrateSnapshot).toHaveBeenCalledTimes(1);
+    // 历史回填：只补游标之前最近一页，游标不倒退
+    expect(listEventsBefore).toHaveBeenCalledWith('sess-1', 4201, 500);
+    await waitFor(() => expect(applyEvent).toHaveBeenCalledWith(expect.objectContaining({ id: 4199 })));
     const sse = calls.filter(isSSE);
     expect(sse.length).toBe(1);
     expect(sse[0]).toContain('after=4200');
-    // 关键判据：首屏**不再**翻 REST 事件页（P2 前是 10 页 × 500 = 5000 条）
     expect(calls.filter(isBackfill)).toEqual([]);
+  });
+
+  it('空会话（last_event_id=0）：不拉 before 历史，退回 after=0 单页回填', async () => {
+    localStorage.setItem('bianque_token', 't');
+    vi.mocked(getSessionSnapshot).mockResolvedValue({
+      session: { session_id: 'sess-1' }, steps: [], approvals: [], last_event_id: 0,
+    } as never);
+    const calls: string[] = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockImplementation((url: string) => {
+        calls.push(String(url));
+        if (isBackfill(String(url))) {
+          return Promise.resolve(new Response(JSON.stringify({ code: 0, data: seqEvents(1, 2) }), { status: 200 }));
+        }
+        return Promise.resolve(sseResponse([{ type: 'session_created', id: 3 }]));
+      }),
+    );
+
+    renderHook(() => useSessionEvents('sess-1'));
+
+    await waitFor(() => expect(applyEvent).toHaveBeenCalledWith(expect.objectContaining({ id: 3 })));
+    expect(listEventsBefore).not.toHaveBeenCalled();
+    const backfills = calls.filter(isBackfill);
+    expect(backfills.length).toBe(1);
+    expect(backfills[0]).toContain('after=0');
   });
 
   it('快照失败退化成旧行为：补一页（≤500）+ SSE after=游标，不白屏', async () => {

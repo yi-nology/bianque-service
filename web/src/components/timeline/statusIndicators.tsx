@@ -6,11 +6,12 @@
 //
 // 拆出来的理由：这两块都**自持计时状态**（useState + setInterval），与「装配三视图」
 // 的状态无关 ⇒ 同簇自洽、且单独可测（不必渲染整个时间线）。
-import { Typography } from 'antd';
+import { Button, Skeleton, Typography } from 'antd';
+import { SyncOutlined } from '@ant-design/icons';
 import type { TimelineItemProps } from 'antd';
 import { useEffect, useState } from 'react';
 import { BianqueEmpty } from '../shared/BianqueEmpty';
-import { BianquePulse } from '../shared/BianqueMark';
+import { BianqueMark, BianquePulse } from '../shared/BianqueMark';
 
 // ── 诊断等待屏：会话已开跑但首个实质事件（意图路由/步骤）尚未到达的空窗期，
 // 用品牌心电动画 + 轮换阶段文案 + 等待计时告诉用户"引擎在工作"，杜绝假死观感。
@@ -65,6 +66,46 @@ export function GeneratingSlot({ since }: { since: number }) {
       <BianquePulse size={24} height={12} />
       <span className="chat-generating-text">正在诊断…</span>
       <span className="chat-generating-elapsed mono">{elapsed}s</span>
+    </div>
+  );
+}
+
+// ── 首屏历史同步（批次623）──
+// 缺陷本体：快照只给 steps + 游标，事件面（用户气泡/意图/通知）靠补页与 SSE ——
+// 到达前时间线是一整片纯白，用户不知道是在加载还是坏了。这里给「将要出现什么」
+// 的骨架行（三行对话形状），比空态文案更接近真实落点。
+export function TimelineSkeleton() {
+  return (
+    <div className="chat-timeline-skeleton" role="status" aria-label="正在同步会话历史">
+      {[0, 1, 2].map((i) => (
+        <div key={i} className="chat-msg-row chat-msg-row--engine">
+          <div className="chat-msg-avatar" aria-hidden>
+            <BianqueMark size={20} plain />
+          </div>
+          <div className="chat-msg-body">
+            <Skeleton
+              active
+              title={false}
+              paragraph={{ rows: i === 1 ? 2 : 1, width: i === 1 ? ['72%', '46%'] : ['58%'] }}
+            />
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+// 断连提示（批次623）：SSE 断开时头部有 ConnectionChip，但内容面没有任何「你可能在看
+// 旧数据」的信号——长会话里用户会以为报告已经完结。此条只出现在「已有内容 + 断连」，
+// 空内容时由骨架/等待屏接管，避免双提示。
+export function StaleNote({ onReconnect }: { onReconnect: () => void }) {
+  return (
+    <div className="chat-stale-note" role="status">
+      <SyncOutlined spin />
+      <span>实时连接断开，内容可能不是最新</span>
+      <Button size="small" type="link" onClick={onReconnect}>
+        重新连接
+      </Button>
     </div>
   );
 }

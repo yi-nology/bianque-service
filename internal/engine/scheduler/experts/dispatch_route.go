@@ -74,7 +74,7 @@ func (dp *Dispatcher) ClassifyFor(ctx context.Context, sess *model.Session, inpu
 				// 劫去全域巡检，2.14M tok 烧错对象，entry=chain+pinned=专家的僵尸态打穿
 				// 链拓扑寻址，e2e P7 包链直派回归段即此形态）。概念题逃逸不分轮次：自答
 				// 无派发副作用，两轮次都省整链 LLM。
-				routeWord := history != "" && dp.c.Deps().Intent != nil && dp.c.Deps().Intent.HasExplicitRouteWord(lower)
+				routeWord := history != "" && dp.c.Deps().Intent != nil && dp.c.Deps().Intent.HasExplicitRouteWord(ctx, lower)
 				if !intent.ChainPinnedEscape(lower, routeWord) {
 					return contract.Decision{Target: pinned, Reason: "会话绑定诊断链直派（零选路调用）", Source: "pinned"}
 				}

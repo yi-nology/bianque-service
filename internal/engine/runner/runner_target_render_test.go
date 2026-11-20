@@ -6,6 +6,7 @@ package runner
 // 缺省集群诊断并高置信下「不存在」结论）。
 
 import (
+	"context"
 	"strings"
 	"testing"
 
@@ -19,12 +20,12 @@ func TestAssembleTargetDualState(t *testing.T) {
 		t.Fatal("io-analysis 未注册")
 	}
 	// host 会话：目标机照旧渲染，无目标集群行。
-	_, q, _, _ := r.assembleSegs(def, RunRequest{AgentSlug: def.Slug, Host: "h1"})
+	_, q, _, _ := r.assembleSegs(context.Background(), def, RunRequest{AgentSlug: def.Slug, Host: "h1"})
 	if !strings.Contains(q, "目标机：h1") || strings.Contains(q, "目标集群") {
 		t.Fatalf("host 会话目标行异常: %q", q)
 	}
 	// 集群会话：渲染目标集群，不再留空目标机行。
-	_, q2, _, _ := r.assembleSegs(def, RunRequest{AgentSlug: def.Slug, Cluster: "cluster-b"})
+	_, q2, _, _ := r.assembleSegs(context.Background(), def, RunRequest{AgentSlug: def.Slug, Cluster: "cluster-b"})
 	if !strings.Contains(q2, "目标集群：cluster-b") || strings.Contains(q2, "目标机") {
 		t.Fatalf("集群会话目标行异常: %q", q2)
 	}
@@ -43,18 +44,18 @@ func TestAssembleClusterVariantAnnotation(t *testing.T) {
 		t.Fatal("k8s-health 未注册")
 	}
 	// 变体在册 + 绑定 cluster-b → 目标集群行 + 背书声明。
-	_, q, _, _ := r.assembleSegs(def, RunRequest{AgentSlug: def.Slug, Cluster: "cluster-b"})
+	_, q, _, _ := r.assembleSegs(context.Background(), def, RunRequest{AgentSlug: def.Slug, Cluster: "cluster-b"})
 	if !strings.Contains(q, "目标集群：cluster-b") || !strings.Contains(q, "工具面集群变体：k8sgpt@cluster-b") {
 		t.Fatalf("变体背书声明缺失: %q", q)
 	}
 	// 未配置变体的集群 → 只有目标集群行（硬证据纪律照旧的信号形态）。
-	_, q2, _, _ := r.assembleSegs(def, RunRequest{AgentSlug: def.Slug, Cluster: "k7s"})
+	_, q2, _, _ := r.assembleSegs(context.Background(), def, RunRequest{AgentSlug: def.Slug, Cluster: "k7s"})
 	if strings.Contains(q2, "工具面集群变体") {
 		t.Fatalf("未配置变体不应声明: %q", q2)
 	}
 	// 变体被页面禁用 → 不声明（声明必须与工具面实况一致）。
 	r.mcpDisabled = map[string]bool{"k8sgpt@cluster-b": true}
-	_, q3, _, _ := r.assembleSegs(def, RunRequest{AgentSlug: def.Slug, Cluster: "cluster-b"})
+	_, q3, _, _ := r.assembleSegs(context.Background(), def, RunRequest{AgentSlug: def.Slug, Cluster: "cluster-b"})
 	if strings.Contains(q3, "工具面集群变体") {
 		t.Fatalf("禁用变体不应声明: %q", q3)
 	}

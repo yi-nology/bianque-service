@@ -2,7 +2,7 @@
 // 页级对账诊断 banner + 搜索 + 计数 + 卡片网格（PluginCard）+ 空态 + 详情抽屉。
 // 数据单源 = pluginManagementStore（清单/组成双视图、搜索词、详情名、启停中包名）；
 // 操作 = usePluginOperations（本组件注入进卡片回调）；升级动作上抛壳接安装 Modal。
-import { useMemo } from 'react';
+import { useEffect, useMemo } from 'react';
 import { Alert, App as AntApp, Empty, Input, Spin, Typography } from 'antd';
 import { SearchOutlined } from '@ant-design/icons';
 import { usePluginManagementStore, selectVisiblePlugins } from '../../store/pluginManagementStore';
@@ -12,6 +12,7 @@ import type { PluginCardOps } from './PluginCard';
 import { PluginDetailDrawer } from './PluginDetailDrawer';
 import { PluginDiagnosticsPanel } from './PluginDiagnosticsPanel';
 import { usePluginOperations } from './usePluginOperations';
+import { useAssetScopeStore } from '../../store/assetScopeStore';
 
 export function PluginListView({ onUpgrade }: { onUpgrade: (name: string) => void }) {
   const { message } = AntApp.useApp();
@@ -25,6 +26,11 @@ export function PluginListView({ onUpgrade }: { onUpgrade: (name: string) => voi
   const setDetailName = usePluginManagementStore((s) => s.setDetailName);
 
   const ops = usePluginOperations();
+  // 用户可用面（批次六百二十六）：插件卡片的「对我启用」开关数据源。
+  const loadScope = useAssetScopeStore((s) => s.load);
+  useEffect(() => {
+    void loadScope();
+  }, [loadScope]);
 
   // 组成详情按包名索引（卡片 meta 行与详情抽屉共用；旧组件 composeByName 同款 useMemo）。
   const composeByName = useMemo(() => {

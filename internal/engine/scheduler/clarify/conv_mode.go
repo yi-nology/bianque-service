@@ -14,6 +14,7 @@ package clarify
 // 模式，让模型知道自己在什么模式下被提问。
 
 import (
+	"context"
 	"strings"
 
 	"git.enjoye.top/enjoydream/bianque/internal/agents"
@@ -25,7 +26,7 @@ import (
 // 由调用方回落既有 RouteInput。
 // deep 的目标优先级：绑定链（粘性链是更明确的用户意图）> 绑定专家（直派不改道）>
 // 故障链（无绑定时强制深诊）。
-func (cl *Clarifier) ModeDecision(sess *model.Session) contract.Decision {
+func (cl *Clarifier) ModeDecision(ctx context.Context, sess *model.Session) contract.Decision {
 	switch contract.SessionConvMode(sess) {
 	case contract.ConvModeQuick:
 		return contract.Decision{Priority: "mode", Target: agents.AskOpsSlug, Source: "mode",
@@ -46,7 +47,9 @@ func (cl *Clarifier) ModeDecision(sess *model.Session) contract.Decision {
 	case contract.ConvModeGeneral:
 		// 显性化守卫（spec §6.2）：通用顾问未在册/被插拔停用 → 温和回落 auto 分诊
 		//（与路由层同判据同行为，管理员停用时零漂移；写入侧不拦——service 不得上溯 engine）。
-		if cl.Deps().Intent != nil && cl.Deps().Intent.GeneralistRoutable(cl.Deps().Intent.Enabled()) {
+		if cl.Deps().Intent != nil && cl.Deps().Intent.GeneralistRoutable(func(slug string) bool {
+			return contract.ExpertEnabled(ctx, cl.Deps(), slug)
+		}) {
 			return contract.Decision{Priority: "mode", Target: contract.TargetGeneralist, Source: "mode",
 				Reason: "通用任务模式：只读通用顾问承接（跨域配置/内容/评估，域词不劫持）",
 				Trace:  []contract.TraceNode{{Layer: "mode", Label: "会话模式", Detail: "general 通用任务：锁通用轨只读顾问"}}}

@@ -32,6 +32,7 @@ import (
 	"git.enjoye.top/enjoydream/bianque/internal/service/alert"
 	"git.enjoye.top/enjoydream/bianque/internal/service/approval"
 	"git.enjoye.top/enjoydream/bianque/internal/service/asset"
+	"git.enjoye.top/enjoydream/bianque/internal/service/assetscope"
 	"git.enjoye.top/enjoydream/bianque/internal/service/audit"
 	"git.enjoye.top/enjoydream/bianque/internal/service/automation"
 	"git.enjoye.top/enjoydream/bianque/internal/service/chain"
@@ -72,6 +73,14 @@ type AttachmentMeta = content.AttachmentMeta
 type AttachmentSvc = content.AttachmentSvc
 type AssetNlDraft = asset.AssetNlDraft
 type AssetSvc = asset.AssetSvc
+
+// 用户资产作用域（批次六百二十六）：按用户启停插件（包/专家/MCP/技能）。
+type AssetScopeSvc = assetscope.Svc
+type AssetScopeSurface = assetscope.Surface
+type AssetScopeItem = assetscope.Item
+type AssetScopeSets = assetscope.Sets
+type AssetScopePackInfo = assetscope.PackInfo
+type AssetScopeMCPInfo = assetscope.MCPInfo
 type AuditEntry = audit.AuditEntry
 type AuditForwardConfig = audit.AuditForwardConfig
 type AuditSvc = audit.AuditSvc
@@ -252,6 +261,7 @@ var NewAlertSvc = alert.NewAlertSvc
 var NewApprovalSecret = approval.NewApprovalSecret
 var NewApprovalSvc = approval.NewApprovalSvc
 var NewArtifactSvc = content.NewArtifactSvc
+var NewAssetScopeSvc = assetscope.New
 var NewAssetSvc = asset.NewAssetSvc
 var NewAttachmentSvc = content.NewAttachmentSvc
 var NewAuditSvc = audit.NewAuditSvc
@@ -313,6 +323,9 @@ var ValidateSkillRanges = common.ValidateSkillRanges
 var DestructiveTools = common.DestructiveTools
 var DiffLineage = content.DiffLineage
 var ErrAnchorDrifted = automation.ErrAnchorDrifted
+var ErrAssetScopeLocked = assetscope.ErrLockedAsset
+var ErrAssetScopeNoUser = assetscope.ErrNoUser
+var ErrAssetScopeUnknown = assetscope.ErrUnknownAsset
 var ErrConfDisabled = inventory.ErrConfDisabled
 var ErrCorePlugin = plugin.ErrCorePlugin
 var ErrPluginNotFound = plugin.ErrPluginNotFound // 批598E：包用户配置面 404 判定

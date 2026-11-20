@@ -571,7 +571,7 @@ func (s *TargetResolver) pinK8sDefault(ctx context.Context, db *gorm.DB, sess *m
 		return false
 	}
 	def, ok := reg.Get(k8sDefaultTargetExpert)
-	if !ok || def.Kind == agents.KindStub || !s.Deps().Plug.Enabled(k8sDefaultTargetExpert) {
+	if !ok || def.Kind == agents.KindStub || !contract.ExpertEnabled(ctx, s.Deps(), k8sDefaultTargetExpert) {
 		return false
 	}
 	if err := repo.SetSessionPinned(ctx, db, sess.SessionID, k8sDefaultTargetExpert); err != nil {

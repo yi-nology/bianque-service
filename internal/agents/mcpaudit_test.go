@@ -29,8 +29,8 @@ func TestAuditGrantedMCPServers(t *testing.T) {
 	}
 	reg := mustReg(t, defs...)
 	effective := map[string]conf.MCPServer{
-		"srv-on":  {Enabled: nil},             // 缺省 true
-		"srv-off": {Enabled: boolPtr(false)},  // 显式禁用
+		"srv-on":  {Enabled: nil},            // 缺省 true
+		"srv-off": {Enabled: boolPtr(false)}, // 显式禁用
 	}
 	got := AuditGrantedMCPServers(reg, effective)
 	if len(got) != 2 {

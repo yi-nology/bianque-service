@@ -6,6 +6,7 @@ import { Alert, App as AntApp, Button, Checkbox, Collapse, Empty, Input, Modal, 
 import { ReloadOutlined } from '@ant-design/icons';
 import { useEffect, useMemo, useState } from 'react';
 import { useExpertsStore } from '../../store/expertsStore';
+import { useAssetScopeStore } from '../../store/assetScopeStore';
 import { useAuthStore } from '../../store/authStore';
 import { useSessionStore } from '../../store/sessionStore';
 import { useAssetNav } from '../../store/assetNavStore';
@@ -67,6 +68,11 @@ export function ExpertsView() {
   useEffect(() => {
     if (!loaded) void loadExperts();
   }, [loaded, loadExperts]);
+  // 用户可用面（批次六百二十六）：专家卡片的「对我启用」开关数据源。
+  const loadScope = useAssetScopeStore((s) => s.load);
+  useEffect(() => {
+    void loadScope();
+  }, [loadScope]);
   // 登录态变化即重拉名册（视觉评审：登录后陈旧的「加载失败」告示需手动重试才消）。
   const role = useAuthStore((s) => s.role);
   useEffect(() => {

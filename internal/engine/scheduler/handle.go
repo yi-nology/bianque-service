@@ -9,6 +9,7 @@ import (
 
 	"gorm.io/gorm"
 
+	"git.enjoye.top/enjoydream/bianque/internal/agents"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/flow"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/intent"
@@ -70,6 +71,16 @@ func (s *Scheduler) HandleTask(ctx context.Context, sess *model.Session) (finalS
 	// 静默，避免与 recoverPanic 双写）。pub 内部自持独立 ctx，编排 ctx 已取消也能落库。
 	s.Publisher().Pub(sess.SessionID, sess.CaseID, nil, eventbus.EventTurnStarted, "info",
 		map[string]any{"entry": sess.Entry})
+
+	// 用户资产作用域（批次六百二十六）：按会话创建者解析一次，随轮次 ctx 下传——
+	// 仅真人身份（服务层判定；机器身份/匿名返回 nil=无作用域，存量行为不变）。
+	// 解析失败由注入缝 fail-open（记 WARN），不让偏好存储抖动掐死会话：本能力是
+	// 测试隔离面，不是安全边界（边界仍由全局开关 + RBAC 守）。
+	if fn := s.d().AssetScopeFor; fn != nil {
+		if sc := fn(ctx, sess.Creator); !sc.Empty() {
+			ctx = agents.WithAssetScope(ctx, sc)
+		}
+	}
 
 	// ⚠️ 上一轮终报的处理（折叠进压缩面 + 清终报位）**不在这里**——
 	// 落点在 service 层 InjectInput 的终态续跑分支（session_input.go）：
@@ -207,7 +218,7 @@ func (s *Scheduler) HandleTask(ctx context.Context, sess *model.Session) (finalS
 			"priority": dec.Priority, "target": dec.Target, "reason": dec.Reason, "source": dec.Source,
 			"track": DecisionTrack(dec.Target), "chitchat": dec.Chitchat, "trace": dec.Trace,
 		})
-	} else if modeDec := s.Clarifier().ModeDecision(sess); modeDec.Target != "" {
+	} else if modeDec := s.Clarifier().ModeDecision(ctx, sess); modeDec.Target != "" {
 		dec = modeDec
 	} else {
 		// GenAI span 包裹（批次一百一十八 G 项）：gen_ai.* 模型归属 + bq.intent.* 决策落点。
@@ -269,11 +280,11 @@ func (s *Scheduler) dispatchFlow(ctx context.Context, db *gorm.DB, sess *model.S
 	case s.d().Chains != nil && s.d().Chains[dec.Target] != nil:
 		// 包声明诊断链（平台化编排链数据化 v1）：链被禁（会话运行中被禁用场景）→
 		// 引导话术+插拔留痕，不跑半截链。
-		if !s.d().Plug.Enabled(dec.Target) {
+		if !contract.ExpertEnabled(ctx, s.d(), dec.Target) {
 			dec.Trace = append(dec.Trace, TraceNode{Layer: "plug", Label: "插拔闸门（链入口）",
-				Detail: dec.Target + " 已停用，转引导话术"})
+				Detail: dec.Target + " 已停用（全局或本人可用面），转引导话术"})
 			return flow.GuidanceReport(flow.SymptomLine(sess.Host, input),
-				"您要触发的诊断链「"+dec.Target+"」已被停用，请换一种问法或联系管理员启用。",
+				"您要触发的诊断链「"+dec.Target+"」已被停用，请换一种问法、联系管理员启用或检查你的可用面设置。",
 				"诊断链已停用"), nil
 		}
 		return s.flow().RunPackChain(ctx, sess, flowInput, input, s.d().Chains[dec.Target], dec.WantPlan)

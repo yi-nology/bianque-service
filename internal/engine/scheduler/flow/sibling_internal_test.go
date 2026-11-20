@@ -4,6 +4,7 @@ package flow
 // 未注册空串。
 
 import (
+	"context"
 	"testing"
 	"testing/fstest"
 
@@ -42,23 +43,23 @@ func TestSiblingInDomain(t *testing.T) {
 	}
 	s := newFakeCore(&contract.Deps{Reg: out.Reg, Plug: agents.NewPlugboard(out.Reg.Slugs(), nil)})
 
-	if got := s.siblingInDomain("specialists/k8s-health"); got != "imports/k8s-emp1" {
+	if got := s.siblingInDomain(context.Background(), "specialists/k8s-health"); got != "imports/k8s-emp1" {
 		t.Fatalf("同组应按 slug 稳定选首个: %q", got)
 	}
 	// emp1 禁用 → 顺延 emp2。
 	plug2 := agents.NewPlugboard(out.Reg.Slugs(), map[string]bool{"imports/k8s-emp1": true})
 	s2 := newFakeCore(&contract.Deps{Reg: out.Reg, Plug: plug2})
-	if got := s2.siblingInDomain("specialists/k8s-health"); got != "imports/k8s-emp2" {
+	if got := s2.siblingInDomain(context.Background(), "specialists/k8s-health"); got != "imports/k8s-emp2" {
 		t.Fatalf("禁用后应顺延: %q", got)
 	}
 	// 全禁用 → 空串（不改派）。
 	plug3 := agents.NewPlugboard(out.Reg.Slugs(), map[string]bool{"imports/k8s-emp1": true, "imports/k8s-emp2": true})
 	s3 := newFakeCore(&contract.Deps{Reg: out.Reg, Plug: plug3})
-	if got := s3.siblingInDomain("specialists/k8s-health"); got != "" {
+	if got := s3.siblingInDomain(context.Background(), "specialists/k8s-health"); got != "" {
 		t.Fatalf("全禁用应返回空: %q", got)
 	}
 	// 未注册专家（不存在 slug）→ 空串。
-	if got := s.siblingInDomain("specialists/k8s-health-notexist"); got != "" {
+	if got := s.siblingInDomain(context.Background(), "specialists/k8s-health-notexist"); got != "" {
 		t.Fatalf("未注册应返回空: %q", got)
 	}
 }

@@ -5,7 +5,6 @@ import (
 	"strings"
 	"testing"
 
-
 	model "git.enjoye.top/enjoydream/bianque/internal/model"
 )
 

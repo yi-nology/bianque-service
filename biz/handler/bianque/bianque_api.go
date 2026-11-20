@@ -26,6 +26,7 @@ import (
 	approval "git.enjoye.top/enjoydream/bianque/biz/model/approval"
 	artifact "git.enjoye.top/enjoydream/bianque/biz/model/artifact"
 	asset "git.enjoye.top/enjoydream/bianque/biz/model/asset"
+	assetscope "git.enjoye.top/enjoydream/bianque/biz/model/assetscope"
 	audit "git.enjoye.top/enjoydream/bianque/biz/model/audit"
 	auth "git.enjoye.top/enjoydream/bianque/biz/model/auth"
 	automation "git.enjoye.top/enjoydream/bianque/biz/model/automation"
@@ -6643,4 +6644,154 @@ func UpgradeMarketPlugin(ctx context.Context, c *app.RequestContext) {
 		return
 	}
 	mw.SuccessResp(c, pluginOpView(v))
+}
+
+// GetMyAssetSurface 我的可用面（批次六百二十六）：四类资产 × 状态。
+// @router /api/v1/me/asset-surface [GET]
+func GetMyAssetSurface(ctx context.Context, c *app.RequestContext) {
+	if !requireLogin(ctx, c) {
+		return
+	}
+	v := viewerOf(c)
+	if deps.AssetScopes == nil {
+		mw.ErrorResp(c, 503, "用户可用面服务未装配")
+		return
+	}
+	surface, err := assetScopeSurface(ctx, v.Identity)
+	if err != nil {
+		mw.Fail(ctx, c, err)
+		return
+	}
+	mw.SuccessResp(c, assetSurfaceView(v.Identity, surface))
+}
+
+// SetMyAssetScope 我的插件开关（整层全量替换的禁用集；只做减法）。
+// @router /api/v1/me/asset-scope [POST]
+func SetMyAssetScope(ctx context.Context, c *app.RequestContext) {
+	if !requirePerm(ctx, c, bianqueauth.PermAssetScopeSelf) {
+		return
+	}
+	var req assetscope.SetAssetScopeReq
+	if !bindReq(c, &req, "请求参数非法") {
+		return
+	}
+	v := viewerOf(c)
+	if deps.AssetScopes == nil {
+		mw.ErrorResp(c, 503, "用户可用面服务未装配")
+		return
+	}
+	if err := deps.AssetScopes.SetSelf(ctx, v.Identity, service.AssetScopeSets{
+		Packs: req.Packs, Experts: req.Experts, MCPs: req.Mcps, Skills: req.Skills,
+	}); err != nil {
+		assetScopeErr(ctx, c, err)
+		return
+	}
+	surface, err := assetScopeSurface(ctx, v.Identity)
+	if err != nil {
+		mw.Fail(ctx, c, err)
+		return
+	}
+	mw.SuccessResp(c, assetSurfaceView(v.Identity, surface))
+}
+
+// GetUserAssetSurface 指定用户的可用面（admin 天花板编辑器读面）。
+// @router /api/v1/users/:username/asset-surface [GET]
+func GetUserAssetSurface(ctx context.Context, c *app.RequestContext) {
+	if !requirePerm(ctx, c, bianqueauth.PermAssetScopeManage) {
+		return
+	}
+	var req assetscope.UserAssetScopeReq
+	if !bindReq(c, &req, "请求参数非法") {
+		return
+	}
+	if strings.TrimSpace(req.Username) == "" {
+		mw.ErrorResp(c, 400, "缺少用户名")
+		return
+	}
+	if deps.AssetScopes == nil {
+		mw.ErrorResp(c, 503, "用户可用面服务未装配")
+		return
+	}
+	surface, err := assetScopeSurface(ctx, req.Username)
+	if err != nil {
+		mw.Fail(ctx, c, err)
+		return
+	}
+	mw.SuccessResp(c, assetSurfaceView(req.Username, surface))
+}
+
+// SetUserAssetScope 指定用户的天花板写入（admin；整层全量替换的禁用集）。
+// @router /api/v1/users/:username/asset-scope [POST]
+func SetUserAssetScope(ctx context.Context, c *app.RequestContext) {
+	if !requirePerm(ctx, c, bianqueauth.PermAssetScopeManage) {
+		return
+	}
+	var req assetscope.SetUserAssetScopeReq
+	if !bindReq(c, &req, "请求参数非法") {
+		return
+	}
+	if strings.TrimSpace(req.Username) == "" {
+		mw.ErrorResp(c, 400, "缺少用户名")
+		return
+	}
+	if deps.AssetScopes == nil {
+		mw.ErrorResp(c, 503, "用户可用面服务未装配")
+		return
+	}
+	if err := deps.AssetScopes.SetForUser(ctx, operatorOf(c), req.Username, service.AssetScopeSets{
+		Packs: req.Packs, Experts: req.Experts, MCPs: req.Mcps, Skills: req.Skills,
+	}); err != nil {
+		assetScopeErr(ctx, c, err)
+		return
+	}
+	surface, err := assetScopeSurface(ctx, req.Username)
+	if err != nil {
+		mw.Fail(ctx, c, err)
+		return
+	}
+	mw.SuccessResp(c, assetSurfaceView(req.Username, surface))
+}
+
+// assetScopeSurface 取用户可用面（服务未装配=503 明示）。
+func assetScopeSurface(ctx context.Context, username string) (*service.AssetScopeSurface, error) {
+	if deps.AssetScopes == nil {
+		return nil, errors.New("用户可用面服务未装配")
+	}
+	return deps.AssetScopes.Surface(ctx, username)
+}
+
+// assetScopeErr 写面错误映射：未知键/无身份=400；基座锁定=403。
+func assetScopeErr(ctx context.Context, c *app.RequestContext, err error) {
+	switch {
+	case errors.Is(err, service.ErrAssetScopeUnknown), errors.Is(err, service.ErrAssetScopeNoUser):
+		mw.ErrorResp(c, 400, err.Error())
+	case errors.Is(err, service.ErrAssetScopeLocked):
+		mw.ErrorResp(c, 403, err.Error())
+	default:
+		mw.Fail(ctx, c, err)
+	}
+}
+
+// assetSurfaceView 服务视图 → wire 视图（空组回 []，前端按组渲染不为 null）。
+func assetSurfaceView(username string, surface *service.AssetScopeSurface) *assetscope.AssetSurfaceView {
+	out := &assetscope.AssetSurfaceView{Username: username}
+	if surface == nil {
+		return out
+	}
+	conv := func(items []service.AssetScopeItem) []*assetscope.AssetScopeItemView {
+		out := make([]*assetscope.AssetScopeItemView, 0, len(items))
+		for _, it := range items {
+			out = append(out, &assetscope.AssetScopeItemView{
+				Kind: it.Kind, Key: it.Key, Label: it.Label, Pack: it.Pack,
+				GlobalEnabled: it.GlobalEnabled, AdminDenied: it.AdminDenied,
+				SelfDisabled: it.SelfDisabled, Locked: it.Locked, EffectiveEnabled: it.EffectiveEnabled,
+			})
+		}
+		return out
+	}
+	out.Packs = conv(surface.Packs)
+	out.Experts = conv(surface.Experts)
+	out.Mcps = conv(surface.MCPs)
+	out.Skills = conv(surface.Skills)
+	return out
 }

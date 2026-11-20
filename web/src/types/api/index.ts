@@ -6,6 +6,7 @@ export * from './alert';
 export * from './approvals';
 export * from './artifact';
 export * from './assets';
+export * from './assetscope';
 export * from './audit';
 export * from './auth';
 export * from './automation';

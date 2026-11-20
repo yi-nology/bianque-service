@@ -76,6 +76,12 @@ const (
 	AuditPluginReconcile = "plugin.reconcile"  // 批597 boot 对账摘要（filled/refreshed 非空才发，无漂移零噪声）
 	AuditPluginConfigSet = "plugin.config_set" // 批598E：包级用户配置写入（detail 只记键名集——sensitive 值不进审计）
 
+	// 用户资产作用域（批次六百二十六）：按用户启停插件（包/专家/MCP/技能）。
+	// 两层写面分动作：管理员天花板（对他人）与本人收窄（自助）——审计查询时
+	// "谁改了我的可用面"与"我自己关了什么"是两类问题，不该合并。
+	AuditAssetScopeAdminSet = "asset_scope.admin_set" // detail 只记禁用键名集
+	AuditAssetScopeSelfSet  = "asset_scope.self_set"
+
 	AuditTeamCreate     = "team.create"
 	AuditTeamUpdate     = "team.update"
 	AuditTeamDelete     = "team.delete"

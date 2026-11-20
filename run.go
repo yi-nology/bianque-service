@@ -1311,10 +1311,26 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 	// 会话附件面（批次八十三；conf 翻译见 run_services.go newAttachmentSvc）。
 	attSvc := newAttachmentSvc(cfg, db)
 
+	// 用户资产作用域（批次六百二十六）：按用户启停插件（包/专家/MCP/技能）。
+	// 解析缝在调度器与 runner：每轮按 Session.Creator 读一次 DB（多副本天然一致）。
+	// 包目录/MCP 有效视图 provider 在插件与 MCP 装配之后回填（下方）。
+	assetScopes := service.NewAssetScopeSvc(db, &snapStore)
+	assetScopes.SetAudit(auditSvc)
+
 	sched = scheduler.New(scheduler.Deps{
 		DB: db, Reg: reg, Guard: grd, Runner: rnr, Bus: bus, Hub: hub, Intent: intent, Gate: approvals, Pool: pool,
 		Attachments: attSvc,
 		PolicyGate:  policyGate,
+		// 用户可用面解析缝（批次六百二十六）：解析失败 fail-open（WARN）——偏好存储
+		// 抖动不得掐死会话；本能力是测试隔离面，安全边界仍由全局开关 + RBAC 守。
+		AssetScopeFor: func(ctx context.Context, creator string) *agents.AssetScope {
+			sc, err := assetScopes.Resolve(ctx, creator)
+			if err != nil {
+				log.Warnf("用户可用面解析失败（按全可用继续）: user=%s err=%v", creator, err)
+				return nil
+			}
+			return sc
+		},
 		CuratedOnly: cfg.Approval.CuratedOnly, // 编目强制门（批次九十四）：仅编目处方可执行
 		// 选模悬空探针（批次二百五十二）：档案在册性=路由器快照；回落的缺省链模型名
 		// 随 model_fallback 事件上报（空 slug=缺省链口径与 ModelName 单源一致）。
@@ -1638,6 +1654,35 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 	// 启动补同步：已装且启用的包若自带 knowledge/，安装时 KB 不可用/同步失败会在
 	// 进程重启后收敛；异步执行，避免 Rescan 拖慢启动。
 	go plugins.SyncAllKnowledge(context.Background())
+	// 用户可用面（批次六百二十六）provider 回填：包目录=PluginSvc.List（登记×磁盘的
+	// 真相，含全局停用的包）；MCP=有效配置视图 × 声明来源包（只读快照，治理热换后
+	// 自然跟活）。service 不 import conf/插件服务，只经这两个缝拿目录。
+	assetScopes.SetPackProvider(func(ctx context.Context) ([]service.AssetScopePackInfo, error) {
+		views, err := plugins.List(ctx)
+		if err != nil {
+			return nil, err
+		}
+		out := make([]service.AssetScopePackInfo, 0, len(views))
+		for _, v := range views {
+			out = append(out, service.AssetScopePackInfo{Name: v.Name, Description: v.Description, Disabled: v.Disabled})
+		}
+		return out, nil
+	})
+	assetScopes.SetMCPProvider(func(ctx context.Context) ([]service.AssetScopeMCPInfo, error) {
+		_ = ctx
+		eff, _ := mcpState.eff.Load().(map[string]conf.MCPServer)
+		decls, _ := mcpState.decls.Load().(map[string]agents.MCPDecl)
+		out := make([]service.AssetScopeMCPInfo, 0, len(eff))
+		for name, srv := range eff {
+			pack := ""
+			if d, ok := decls[name]; ok {
+				pack = d.Pack
+			}
+			out = append(out, service.AssetScopeMCPInfo{Name: name, Pack: pack, Enabled: srv.IsEnabled()})
+		}
+		sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
+		return out, nil
+	})
 	// 环境前提判定面（批次四百四十二）：装包前核 depends_on（技能 + MCP）。
 	// ⚠️ **判定面在装配根注入**——插件服务不直接引技能库/MCP 配置（依赖方向：service
 	// 不上探装配面；本服务只负责「读出声明 → 问判定面 → 放行或拒绝」）。
@@ -1713,6 +1758,11 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 	// setupSessionsPlane）。
 	sessions, webhookSvc, dispatcher := setupSessionsPlane(rootCtx, cfg, app, db, sched, approvals, attSvc,
 		credSvc, memorySvc, instanceID, isLeader, log)
+	// 绑定专家的用户可用面校验（批次六百二十六）：本人关闭的专家不可绑定（错误前移到
+	// 操作时点并指路「我的插件」；运行期闸门仍兜底）。
+	sessions.SetAssetScopeProvider(func(ctx context.Context, username string) (*agents.AssetScope, error) {
+		return assetScopes.Resolve(ctx, username)
+	})
 
 	// 审批分离·策略面接缝（决策面 approvals 已在 attachSettingsRuntime 接上）：会话服务
 	// 此刻才存在 ⇒ 此处补接并推送生效值（文件基座 ⊕ DB 覆盖）。
@@ -1969,6 +2019,7 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 		DB: db, Sessions: sessions, Approvals: approvals, Audit: auditSvc, Diag: diagSvc,
 		Hosts:   hostsSvc,
 		Experts: experts, Inventory: inventory, Plugins: plugins,
+		AssetScopes: assetScopes,
 		// 被诊断资源知识图谱（批次四百四十八）：从诊断行为里长出来的资源视图。
 		ResourceGraph: service.NewResourceGraphSvc(db),
 		Runbook:       newRunbookSvcWithBudget(db, models, auxBudget),

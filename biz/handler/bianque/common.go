@@ -52,6 +52,8 @@ type Deps struct {
 	TicketSources *service.TicketSourceSvc // 工单双向取单（批次一百零二：取单源 CRUD/启停）
 	AlertRoutes   *service.AlertRouteSvc   // 告警路由规则（批次一百一十二 DB 化：守卫/seed/匹配单源）
 	Plugins       *service.PluginSvc       // 插件市场运行时（批次五十三：安装/升级/卸载/包级启停+市场浏览）
+	// AssetScopes 用户可用面（批次六百二十六）：按用户启停插件（包/专家/MCP/技能）。
+	AssetScopes *service.AssetScopeSvc
 	// ResourceGraph 被诊断资源知识图谱（批次四百四十八：平台诊断过哪些机器/集群、
 	// 每个资源被哪些专家覆盖过）。
 	ResourceGraph *service.ResourceGraphSvc

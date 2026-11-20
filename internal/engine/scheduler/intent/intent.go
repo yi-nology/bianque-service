@@ -11,6 +11,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -61,6 +62,20 @@ func (r *IntentRouter) rebuildLLMFace() error {
 	if p := r.plug.Load(); p != nil {
 		enabledFn = r.Enabled()
 	}
+	face, err := r.buildFace(enabledFn)
+	if err != nil {
+		return err
+	}
+	r.face.Store(face)
+	// 基座面换了 ⇒ 所有按用户作用域缓存的面作废（缓存键含代次，旧条目不再命中）。
+	r.bumpScopeGen()
+	return nil
+}
+
+// buildFace 按给定启用谓词构建 LLM 候选面（全局面与按作用域缓存的收窄面共用）。
+// concept 伪路由在此追加（P5 概念自答无 agent，不属于路由表条目；漏加会让面丢概念类
+// 出口，实弹预防）。
+func (r *IntentRouter) buildFace(enabledFn func(string) bool) (*llmFace, error) {
 	routes, byPath := buildRoutes(r.table, enabledFn)
 	routes = append(routes, agentkitrouter.Route{
 		Name:        "concept",
@@ -74,10 +89,9 @@ func (r *IntentRouter) rebuildLLMFace() error {
 		Routes: routes, MinConfidence: r.minConfidence(), Slots: routerSlots(r.table),
 	})
 	if err != nil {
-		return fmt.Errorf("LLM 候选面重建失败: %w", err)
+		return nil, fmt.Errorf("LLM 候选面重建失败: %w", err)
 	}
-	r.face.Store(&llmFace{router: rr, byPath: byPath})
-	return nil
+	return &llmFace{router: rr, byPath: byPath}, nil
 }
 
 // SetChainCatalog 注入链候选目录 provider（F 项追问轮选路面）。取 provider 而非快照：
@@ -256,6 +270,7 @@ func (r *IntentRouter) SetChatModel(m model.BaseChatModel) error {
 	r.chatModel = m
 	if m == nil {
 		r.face.Store(nil)
+		r.bumpScopeGen() // 确定性模式：收窄面缓存一并作废
 		return nil
 	}
 	if err := r.rebuildLLMFace(); err != nil {
@@ -274,7 +289,8 @@ func (r *IntentRouter) SwapPlug(p *agents.Plugboard) error {
 	old := r.plug.Load()
 	r.plug.Store(p)
 	if r.chatModel == nil {
-		return nil // 确定性模式无 LLM 候选面
+		r.bumpScopeGen() // 确定性模式无 LLM 面，但插拔变了：收窄面缓存也要作废
+		return nil
 	}
 	if err := r.rebuildLLMFace(); err != nil {
 		r.plug.Store(old) // 回滚：旧候选面继续服务
@@ -283,9 +299,77 @@ func (r *IntentRouter) SwapPlug(p *agents.Plugboard) error {
 	return nil
 }
 
-// enabled 当前插拔视图的命中判定函数。
+// enabled 当前插拔视图的命中判定函数（**全局面**：不含用户作用域——只有构建全局
+// 候选面与外部探针用它；轮次内判定一律走 scopedEnabled）。
 func (r *IntentRouter) Enabled() func(string) bool {
 	return func(slug string) bool { return r.plug.Load().Enabled(slug) }
+}
+
+// scopeFaceCap 作用域候选面缓存上限：超限整体清空。用户数有限（测试面通常个位数），
+// 不做 LRU——清空后下一次分类重建，成本 = 一次纯内存 router.New。
+const scopeFaceCap = 32
+
+// scopedEnabled 轮次内的命中判定：全局插拔 ∧ 本人作用域（无作用域=只看全局）。
+func (r *IntentRouter) scopedEnabled(ctx context.Context) func(string) bool {
+	sc := agents.AssetScopeFrom(ctx)
+	plug := r.plug.Load()
+	if sc.Signature() == "" {
+		return func(slug string) bool { return plug.Enabled(slug) }
+	}
+	return func(slug string) bool {
+		if !plug.Enabled(slug) {
+			return false
+		}
+		return !sc.ExpertDisabled(slug)
+	}
+}
+
+// faceFor 当前轮次的 LLM 候选面：无作用域=全局 face（零成本）；有作用域=按签名缓存的
+// 收窄面（被禁专家不进 prompt——否则 LLM 选中后被闸门打回，收窄到一两个专家时路由
+// 质量会崩）。确定性部署（chatModel=nil）无 LLM 面，原样返回。
+func (r *IntentRouter) faceFor(ctx context.Context) *llmFace {
+	base := r.face.Load()
+	sc := agents.AssetScopeFrom(ctx)
+	if base == nil || r.chatModel == nil || sc.Signature() == "" {
+		return base
+	}
+	key := sc.Signature() + "|" + strconv.FormatUint(r.scopeGenNow(), 10)
+	r.scopeMu.Lock()
+	if f := r.scopeFaces[key]; f != nil {
+		r.scopeMu.Unlock()
+		return f
+	}
+	r.scopeMu.Unlock()
+	// 重建不持锁：agentkitrouter.New 纯内存校验；并发重复构建最多浪费一次，不会错。
+	face, err := r.buildFace(r.scopedEnabled(ctx))
+	if err != nil {
+		return base // 收窄面构建失败 ⇒ 回落全局面（候选多但闸门仍会挡，正确性不降）
+	}
+	r.scopeMu.Lock()
+	if r.scopeFaces == nil {
+		r.scopeFaces = map[string]*llmFace{}
+	}
+	if len(r.scopeFaces) >= scopeFaceCap {
+		r.scopeFaces = map[string]*llmFace{}
+	}
+	r.scopeFaces[key] = face
+	r.scopeMu.Unlock()
+	return face
+}
+
+// scopeGenNow 当前面代次（读锁）。
+func (r *IntentRouter) scopeGenNow() uint64 {
+	r.scopeMu.Lock()
+	defer r.scopeMu.Unlock()
+	return r.scopeGen
+}
+
+// bumpScopeGen 基座面变更：代次 +1 并清空缓存（旧键含旧代次，自然不再命中）。
+func (r *IntentRouter) bumpScopeGen() {
+	r.scopeMu.Lock()
+	defer r.scopeMu.Unlock()
+	r.scopeGen++
+	r.scopeFaces = nil
 }
 
 // NewIntentRouter 构造；chatModel 为 nil 时确定性路径直判。
@@ -443,7 +527,7 @@ func (r *IntentRouter) ClassifyPinned(ctx context.Context, input, pinned string,
 // 决策；面不可用/低置信回退粘性层与词表尾段（llmTried 防同一轮双 LLM 分类调用）。
 func (r *IntentRouter) ClassifyAll(ctx context.Context, input, lower, pinned string, history ...string) Decision {
 	var trace []TraceNode
-	en := r.Enabled() // 插拔视图（nil=全启用）
+	en := r.scopedEnabled(ctx) // 插拔视图 ∧ 本人作用域（无作用域=只看全局）
 	wpKw, kwSlots := r.wantPlanScan(lower)
 	// 任务性质槽位·词面（批次一百八十三 双轨）：评估/咨询构式确定性判定，随 kwSlots
 	// 走全链（LLM 槽位不可推翻）；目标由所在层决定，槽位与目标正交——域词命中照旧归

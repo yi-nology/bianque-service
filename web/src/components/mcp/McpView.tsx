@@ -7,7 +7,7 @@
 // 传输/目录工具数 + 工具标签按注解风险级着色（readOnly→low/destructive→high）。
 // 批次一百八十七治理面：包声明 server 激活位 + 凭证绑定覆盖——热生效（池重建+Resync），
 // 无需改 conf 重启；激活=开洞走 Popconfirm 确认（治理红线），不走 NL 草稿。
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { App as AntApp, Alert, Button, Card, Modal, Popconfirm, Select, Space, Spin, Switch, Tag, Tooltip, Typography } from 'antd';
 
 import * as invApi from '../../api/inventory';
@@ -19,6 +19,8 @@ import { errMsg } from '../../api/client';
 import { confirmOnDisable } from '../shared/confirmOnDisable';
 import { useListResource } from '../../hooks/useListResource';
 import { LineageDrawer } from '../lineage/LineageDrawer';
+import { useAuthStore } from '../../store/authStore';
+import { itemBlocked, useAssetScopeStore } from '../../store/assetScopeStore';
 
 // 连接态徽标（status 由后端探针惰性推导；unknown=懒建连未首次使用，非故障；
 // authorization_required=OAuth server 401 等待管理员授权）。
@@ -36,6 +38,15 @@ const RISK_COLOR: Record<string, string | undefined> = { low: 'green', medium: '
 
 export function McpView() {
   const { message, modal } = AntApp.useApp();
+  // 用户可用面（批次六百二十六）：每张卡片的「对我启用」开关数据源。
+  const role = useAuthStore((s) => s.role);
+  const surface = useAssetScopeStore((s) => s.surface);
+  const itemOf = useAssetScopeStore((s) => s.itemOf);
+  const setSelf = useAssetScopeStore((s) => s.setSelf);
+  const loadScope = useAssetScopeStore((s) => s.load);
+  useEffect(() => {
+    void loadScope();
+  }, [loadScope]);
   const navigate = useAssetNav((s) => s.navigate);
   const focused = useAssetFocus();
 
@@ -173,6 +184,24 @@ export function McpView() {
                 }
                 extra={
                   <Space size={4}>
+                    {/* 对我启用（用户可用面）：只做减法；管理员禁用/全局停用不可操作 */}
+                    {(() => {
+                      const it = itemOf('mcps', r.name);
+                      if (!it) return null;
+                      const blocked = itemBlocked(surface, it);
+                      return (
+                        <Tooltip title={blocked ?? (it.self_disabled ? '我的可用面：已关闭（点击启用）' : '我的可用面：已启用（点击关闭）')}>
+                          <span>
+                            <Switch
+                              size="small"
+                              checked={!it.self_disabled}
+                              disabled={!!blocked}
+                              onChange={(v) => void setSelf('mcps', r.name, v)}
+                            />
+                          </span>
+                        </Tooltip>
+                      );
+                    })()}
                     {/* 血缘（批次三百二十三）：谁被授予、谁依赖——焦点子图 1/2 跳 */}
                     <Tooltip title="装配血缘：哪些专家授予了该 server、哪些技能依赖它（1/2 跳焦点子图）">
                       <Button size="small" style={{ height: 20, fontSize: 11, padding: '0 8px' }} onClick={() => setLineageFocus(r.name)}>
@@ -199,11 +228,21 @@ export function McpView() {
                         <Button type="primary" size="small" style={{ height: 20, fontSize: 11, padding: '0 8px' }}>激活</Button>
                       </Popconfirm>
                     ))}
-                    <Tooltip title={r.enabled ? '启用中（点击禁用）' : r.overridden ? '运行时已禁用（点击启用）' : '配置层禁用——请改 etc 配置后重启'}>
+                    <Tooltip
+                      title={
+                        role !== 'admin'
+                          ? '全局运行时启停（仅管理员可改；上方开关是你的个人可用面）'
+                          : r.enabled
+                            ? '启用中（点击禁用）'
+                            : r.overridden
+                              ? '运行时已禁用（点击启用）'
+                              : '配置层禁用——请改 etc 配置后重启'
+                      }
+                    >
                       <Switch
                         size="small"
                         checked={r.enabled}
-                        disabled={!r.enabled && !r.overridden}
+                        disabled={(!r.enabled && !r.overridden) || role !== 'admin'}
                         onChange={(v) => toggleServer(r, v)}
                       />
                     </Tooltip>

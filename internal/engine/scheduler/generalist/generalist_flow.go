@@ -115,7 +115,7 @@ func (g *Generalist) GeneralistFlow(ctx context.Context, sess *model.Session, in
 		// 捞回案例档案才答对，归档未就绪即真丢）。
 		enabled = append(enabled, contract.FanoutChild{Slug: lens.Slug, Instruction: lens.Instruction + flowInput, Label: lens.Label})
 	}
-	enabled, disabled := g.Flow().FilterDisabled(enabled)
+	enabled, disabled := g.Flow().FilterDisabled(ctx, enabled)
 	var results []protocol.Report
 	if len(enabled) > 0 {
 		results = g.Flow().FanoutReports(ctx, sess, &evalID, "ops-scheduler", enabled)

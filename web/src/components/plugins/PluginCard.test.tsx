@@ -4,6 +4,7 @@
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { usePluginManagementStore } from '../../store/pluginManagementStore';
+import { useAuthStore } from '../../store/authStore';
 import type { PluginAdminView, PluginView } from '../../types/api';
 import { PluginCard } from './PluginCard';
 
@@ -52,6 +53,8 @@ const ops = () => ({
 });
 
 beforeAll(() => {
+  // 本页是管理面：角色置 admin（批次六百二十六起全局启停开关对非 admin 禁用）。
+  useAuthStore.setState({ role: 'admin' });
   // antd 响应式观察器在 jsdom 无 matchMedia（仓内组件测试通用垫法，同 McpView.test）。
   window.matchMedia = ((q: string) => ({
     matches: false, media: q, onchange: null,

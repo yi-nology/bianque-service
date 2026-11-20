@@ -8,6 +8,7 @@
 package runner
 
 import (
+	"context"
 	"os"
 	"regexp"
 	"strings"
@@ -161,7 +162,7 @@ func TestPolicySegmentInAssembledPrompt(t *testing.T) {
 	if !ok {
 		t.Fatal("io-analysis 未注册")
 	}
-	system, _, _, seg := r.assembleSegs(def, RunRequest{AgentSlug: def.Slug, Host: "h1", PolicyMode: "plan"})
+	system, _, _, seg := r.assembleSegs(context.Background(), def, RunRequest{AgentSlug: def.Slug, Host: "h1", PolicyMode: "plan"})
 	if !strings.Contains(system, policySegmentHeader) {
 		t.Fatalf("系统提示缺权限政策段: %.120q", system)
 	}

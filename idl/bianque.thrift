@@ -40,6 +40,7 @@ include "eval.thrift"
 include "brain.thrift"
 include "workspace.thrift"
 include "asset.thrift"
+include "assetscope.thrift"
 
 service BianqueAPI {
     // ── 身份面（spec 2026-09-21-identity-isolation-accesslog）──
@@ -441,6 +442,19 @@ service BianqueAPI {
     // 写包用户配置（批598E：values 全字符串化传输，服务端按 schema.type 解析回 typed；
     // 整份替换——required 缺席/置空=拒绝，未知键=拒绝；审计 plugin.config_set 只记键名）
     plugin.PluginOpView SetPluginUserConfig(1: plugin.SetPluginUserConfigReq req) (api.post="/api/v1/plugins/:name/user-config")
+
+    // ── 用户资产作用域（批次六百二十六：按用户启停插件）──
+    // 我的可用面：四类资产 × 状态（全局启停/管理员天花板/本人开关/锁定位/最终可用）。
+    assetscope.AssetSurfaceView GetMyAssetSurface() (api.get="/api/v1/me/asset-surface")
+
+    // 我的插件开关（整层全量替换的禁用集；只做减法，不能越权打开管理员关掉的东西）
+    assetscope.AssetSurfaceView SetMyAssetScope(1: assetscope.SetAssetScopeReq req) (api.post="/api/v1/me/asset-scope")
+
+    // 指定用户的可用面（admin：天花板编辑器读面）
+    assetscope.AssetSurfaceView GetUserAssetSurface(1: assetscope.UserAssetScopeReq req) (api.get="/api/v1/users/:username/asset-surface")
+
+    // 指定用户的天花板写入（admin；整层全量替换的禁用集）
+    assetscope.AssetSurfaceView SetUserAssetScope(1: assetscope.SetUserAssetScopeReq req) (api.post="/api/v1/users/:username/asset-scope")
 
     // ─── 自动化（spec 2026-09-11-automation）───
     // 规则名册（新建在前）

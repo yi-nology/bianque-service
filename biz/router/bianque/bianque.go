@@ -214,6 +214,8 @@ func Register(r *server.Hertz) {
 			_users := _v1.Group("/users", _usersMw()...)
 			{
 				_username0 := _users.Group("/:username", _username0Mw()...)
+				_username0.POST("/asset-scope", append(_setuserassetscopeMw(), bianque.SetUserAssetScope)...)
+				_username0.GET("/asset-surface", append(_getuserassetsurfaceMw(), bianque.GetUserAssetSurface)...)
 				_username0.POST("/enabled", append(_setuserenabledMw(), bianque.SetUserEnabled)...)
 				_username0.POST("/erase", append(_eraseuserdataMw(), bianque.EraseUserData)...)
 				_username0.GET("/export", append(_exportuserdataMw(), bianque.ExportUserData)...)
@@ -342,6 +344,11 @@ func Register(r *server.Hertz) {
 					_name1.POST("/install", append(_installmarketpluginMw(), bianque.InstallMarketPlugin)...)
 					_name1.POST("/upgrade", append(_upgrademarketpluginMw(), bianque.UpgradeMarketPlugin)...)
 				}
+			}
+			{
+				_me0 := _v1.Group("/me", _me0Mw()...)
+				_me0.POST("/asset-scope", append(_setmyassetscopeMw(), bianque.SetMyAssetScope)...)
+				_me0.GET("/asset-surface", append(_getmyassetsurfaceMw(), bianque.GetMyAssetSurface)...)
 			}
 			{
 				_memory := _v1.Group("/memory", _memoryMw()...)

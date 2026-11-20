@@ -97,7 +97,7 @@ type IntentFace interface {
 	// ClassifyPinned 粘性钉住面分类（候选受限）。
 	ClassifyPinned(ctx context.Context, input, pinned string, history ...string) Decision
 	// HasExplicitRouteWord 输入含显式路由词（复合短语）。
-	HasExplicitRouteWord(lower string) bool
+	HasExplicitRouteWord(ctx context.Context, lower string) bool
 	// ResolveClarify 消歧承接：按挂起词表回查落点。
 	ResolveClarify(keyword, answer string) (slug, priority string, ok bool)
 	// SlotProbe 目标类型槽位探针（词面抓不住的目标表述兜底）。
@@ -150,7 +150,7 @@ type Clarifier interface {
 	RouteInput(ctx context.Context, db *gorm.DB, sess *model.Session,
 		input, history, flowInput string) (string, Decision)
 	// ModeDecision 会话模式分诊（零值决策=回落既有路由）。
-	ModeDecision(sess *model.Session) Decision
+	ModeDecision(ctx context.Context, sess *model.Session) Decision
 	// MetaQuestionDecision 平台元问题短路（身份/模型/配置类问句零环节直答）。
 	MetaQuestionDecision(input string) Decision
 	// ChitchatDecision 寒暄客套短路（问候/感谢/道别/玩笑零环节直答）。
@@ -236,8 +236,8 @@ type Flow interface {
 	// FinalizeStepReport 环节收尾（终态事件 + 报告归一）。
 	FinalizeStepReport(ctx context.Context, sess *model.Session, stepID uint64,
 		agentSlug string, report *protocol.Report, validated map[string]any)
-	// FilterDisabled 过滤掉已停用的子环节（按注册表实时判定）。
-	FilterDisabled(children []FanoutChild) ([]FanoutChild, []string)
+	// FilterDisabled 过滤掉已停用的子环节（全局插拔 ∧ 本人作用域，批次六百二十六）。
+	FilterDisabled(ctx context.Context, children []FanoutChild) ([]FanoutChild, []string)
 	// SimpleAgentFlow 单专家直派流（直派专家 / 问答 / websearch 调研）。
 	SimpleAgentFlow(ctx context.Context, sess *model.Session, slug, input string) (*protocol.Report, error)
 	// FaultChain 故障诊断链（并行专业诊断 → N→1 聚合 → 方案 → 审批 → 执行 → 验证）。
@@ -298,7 +298,7 @@ type Dispatcher interface {
 	// ClassifyFor 出域/直派判定（领域专家 vs 链 vs 引擎编排面）。
 	ClassifyFor(ctx context.Context, sess *model.Session, input, history string) Decision
 	// FailoverCandidates 改派候选（按能力画像排序；无画像退化表序）。
-	FailoverCandidates(from string, tried map[string]bool, sameDomain bool) []string
+	FailoverCandidates(ctx context.Context, from string, tried map[string]bool, sameDomain bool) []string
 	// IsChainAnchor 落点是否为诊断链（链视图成员判定）。
 	IsChainAnchor(slug string) bool
 	// IsChainInView 链视图成员判定（仅成员，不含前缀兜底——停用链到不了该层）。

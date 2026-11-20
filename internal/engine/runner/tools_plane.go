@@ -90,11 +90,37 @@ const clusterVariantSep = "@"
 //     诊断绑定集群，正是本机制要根治的错集群形态；如实报工具面缺失）；
 //   - 变体未配置（conf 无此 server 或 enabled:false）→ 返回基础名（存量语义，
 //     诚实性由 os-basics 1.9.2 集群身份硬证据规则兜底）。
-func (r *Runner) resolveClusterVariant(server, cluster string) (string, bool) {
+//
+// mcpDisabledFor 本轮生效的 MCP 禁用集：全局（页面启停）∪ 本人作用域（批次六百二十六）。
+// 无作用域时返回原 map（零拷贝，存量路径零开销）。
+func (r *Runner) mcpDisabledFor(ctx context.Context) map[string]bool {
+	sc := agents.AssetScopeFrom(ctx)
+	if sc == nil || len(sc.MCPs) == 0 {
+		return r.mcpDisabled
+	}
+	out := make(map[string]bool, len(r.mcpDisabled)+len(sc.MCPs))
+	for k, v := range r.mcpDisabled {
+		out[k] = v
+	}
+	for k := range sc.MCPs {
+		out[k] = true
+	}
+	return out
+}
+
+// mcpOff 单 server 是否禁用（全局 ∪ 本人；集群变体按基名命中——作用域侧）。
+func (r *Runner) mcpOff(ctx context.Context, server string) bool {
+	if r.mcpDisabled[server] {
+		return true
+	}
+	return agents.AssetScopeFrom(ctx).MCPDisabled(server)
+}
+
+func (r *Runner) resolveClusterVariant(ctx context.Context, server, cluster string) (string, bool) {
 	if r.pool == nil {
 		return server, true
 	}
-	return resolveClusterVariantOf(r.pool.Servers(), r.mcpDisabled, server, cluster)
+	return resolveClusterVariantOf(r.pool.Servers(), r.mcpDisabledFor(ctx), server, cluster)
 }
 
 // clusterVariantServers 授予面按绑定集群实际会切换到的变体 server 清单（批次三百
@@ -139,10 +165,10 @@ func (r *Runner) toolsFor(ctx context.Context, def *agents.AgentDef, req RunRequ
 	// 注意：def 是 Registry 共享指针——严禁回写（此前 def.Tools = filtered 曾致禁用一次
 	// 后共享定义被永久截短，重新启用也无法恢复），过滤结果只走局部变量。
 	active := def.Tools
-	if len(r.mcpDisabled) > 0 {
+	if disabled := r.mcpDisabledFor(ctx); len(disabled) > 0 {
 		filtered := make([]agents.ToolGrant, 0, len(active))
 		for _, t := range active {
-			if !r.mcpDisabled[t.Server] {
+			if !disabled[t.Server] {
 				filtered = append(filtered, t)
 			}
 		}
@@ -208,7 +234,7 @@ func (r *Runner) toolsFor(ctx context.Context, def *agents.AgentDef, req RunRequ
 		// 变体时，整个授予面切到变体——工具名不变、pack 授予面零改动，K8s 单集群
 		// sidecar 类工具从此消费会话集群绑定（此前绑定只是意图锚点，错集群诊断
 		// 实弹两轮在案；批339 硬证据规则是诚实性兜底，本机制是能力补齐）。
-		srv, ok := r.resolveClusterVariant(t.Server, req.Cluster)
+		srv, ok := r.resolveClusterVariant(ctx, t.Server, req.Cluster)
 		if !ok {
 			markMissing(t.Server) // 变体被显式禁用：如实报工具面缺失，不回退基础面
 			continue
@@ -390,9 +416,14 @@ func (r *Runner) InvokeTool(ctx context.Context, req RunRequest, server, name, a
 	if r.mcpDisabled[server] {
 		return "", fmt.Errorf("MCP server %s 已被禁用", server)
 	}
+	// 本人可用面（批次六百二十六）：与全局停用同语义（编排面直调也受限——链 tool
+	// 节点不能绕过用户开关）。
+	if agents.AssetScopeFrom(ctx).MCPDisabled(server) {
+		return "", fmt.Errorf("MCP server %s 已被本人可用面关闭", server)
+	}
 	// 集群变体解析（批次三百四十）：编排面直调与 LLM 面同一解析语义——巡检/链节点
 	// 在集群绑定会话里同样打到绑定集群的工具面。
-	server, ok := r.resolveClusterVariant(server, req.Cluster)
+	server, ok := r.resolveClusterVariant(ctx, server, req.Cluster)
 	if !ok {
 		return "", fmt.Errorf("MCP server %s 的集群变体（@%s）已被禁用，不回退基础面", server, req.Cluster)
 	}
@@ -554,7 +585,7 @@ func ptcTableFrom(tools []tool.BaseTool) []ptc.ToolTableEntry {
 // **整个 ToolsNode 构造失败** ⇒ 该 agent 一个工具都调不了（比原缺陷更糟）。
 // ⇒ 冲突候选**跳过不注册**：裸名撞上别的工具规范名 ⇒ 跳过；同名裸名来自两个 server
 // ⇒ 只取第一个（上游口径「只能择一」）。
-func (r *Runner) toolAliasesFor(def *agents.AgentDef, req RunRequest, tools []tool.BaseTool) map[string]compose.ToolAliasConfig {
+func (r *Runner) toolAliasesFor(ctx context.Context, def *agents.AgentDef, req RunRequest, tools []tool.BaseTool) map[string]compose.ToolAliasConfig {
 	if len(tools) == 0 || len(def.Tools) == 0 {
 		return nil
 	}
@@ -565,7 +596,7 @@ func (r *Runner) toolAliasesFor(def *agents.AgentDef, req RunRequest, tools []to
 			continue // 平台内置工具暴露名即裸名，不产生候选
 		}
 		prefixes[g.Server] = true
-		if v, ok := r.resolveClusterVariant(g.Server, req.Cluster); ok && v != g.Server {
+		if v, ok := r.resolveClusterVariant(ctx, g.Server, req.Cluster); ok && v != g.Server {
 			prefixes[v] = true
 		}
 	}

@@ -56,6 +56,10 @@ type SessionSvc struct {
 	// atts 会话附件面（批次八十三；SetAttachments 注入，可 nil=附件面未装配——
 	// 直构服务保持旧行为，携带 file_ids 的请求 400 明示）。
 	atts *content.AttachmentSvc
+	// assetScope 用户可用面解析缝（批次六百二十六；SetAssetScopeProvider 注入，可 nil）：
+	// 绑定专家时若被本人插件开关关闭则 400 指路（运行期闸门仍会兜底，这里只是把错误
+	// 前移到操作时点、给出可执行的下一步）。解析失败 fail-open（不阻断绑定）。
+	assetScope func(ctx context.Context, username string) (*agents.AssetScope, error)
 
 	teamSessionQuota int // 团队每日挂团配额（批次一百二十；0=不限）
 }
@@ -92,6 +96,32 @@ func (s *SessionSvc) SetQuotaGate(fn func(identity.Viewer) error) { s.quotaGate 
 
 // SetAnonForceFast 注入匿名强制快档开关（conf auth.anon_force_fast，缺省 true）。
 func (s *SessionSvc) SetAnonForceFast(v bool) { s.anonForceFast = v }
+
+// SetAssetScopeProvider 注入用户可用面解析缝（批次六百二十六；可 nil=未装配）。
+// 绑定专家时用于提前拒绝"本人已关闭"的专家；解析失败 fail-open（不阻断绑定）。
+func (s *SessionSvc) SetAssetScopeProvider(fn func(ctx context.Context, username string) (*agents.AssetScope, error)) {
+	s.assetScope = fn
+}
+
+// validateAssetScope 绑定专家的用户可用面校验（机器/匿名/未装配缝一律放行）。
+func (s *SessionSvc) validateAssetScope(slug, creator string) error {
+	if s.assetScope == nil || strings.TrimSpace(slug) == "" {
+		return nil
+	}
+	u := strings.TrimSpace(creator)
+	if u == "" || model.IsMachineCreator(u) {
+		return nil
+	}
+	sc, err := s.assetScope(context.Background(), u)
+	if err != nil || sc == nil {
+		return nil // fail-open：偏好存储抖动不阻断绑定；运行期闸门仍会拦
+	}
+	if sc.ExpertDisabled(slug) {
+		return ekiterrors.NewBadRequestError(fmt.Sprintf(
+			"专家 %q 不在你的可用面（个人插件开关已关闭），请先在「我的插件」中启用", slug))
+	}
+	return nil
+}
 
 // SetAttachments 注入会话附件面（批次八十三；可 nil=未装配，直构测试保持旧行为）。
 func (s *SessionSvc) SetAttachments(a *content.AttachmentSvc) { s.atts = a }
@@ -249,6 +279,11 @@ func (s *SessionSvc) ValidateExpertSlug(slug string) error {
 // 断存量编排；专家 slug（平台单源治理面）不设团队闸。
 func (s *SessionSvc) ValidateExpertSlugFor(slug string, v identity.Viewer, creator string) error {
 	if err := s.ValidateExpertSlug(slug); err != nil {
+		return err
+	}
+	// 用户可用面（批次六百二十六）：本人关闭的专家不可绑定（与全局停用同语义，错误
+	// 文案指路"我的插件"）。机器身份/匿名/未装配缝一律放行（存量行为不变）。
+	if err := s.validateAssetScope(slug, creator); err != nil {
 		return err
 	}
 	if slug == "" || v.Admin() || s.teams == nil || model.IsMachineCreator(creator) {

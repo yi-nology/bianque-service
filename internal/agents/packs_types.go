@@ -181,14 +181,17 @@ type PackUserConfigOption struct {
 
 // PackMeta 包元数据（名册 API 与 reload 反馈用）。
 type PackMeta struct {
-	Name                string              `json:"name"`
-	Dir                 string              `json:"dir"`
-	Description         string              `json:"description,omitempty"`
-	Version             string              `json:"version,omitempty"`
-	APIVersion          int                 `json:"api_version"`
-	Source              string              `json:"source"`           // core|market（批次五十三：包身份）
-	Origin              string              `json:"origin,omitempty"` // 市场来源（provenance.json base_url 域名）
-	Experts             []string            `json:"experts"`
+	Name        string   `json:"name"`
+	Dir         string   `json:"dir"`
+	Description string   `json:"description,omitempty"`
+	Version     string   `json:"version,omitempty"`
+	APIVersion  int      `json:"api_version"`
+	Source      string   `json:"source"`           // core|market（批次五十三：包身份）
+	Origin      string   `json:"origin,omitempty"` // 市场来源（provenance.json base_url 域名）
+	Experts     []string `json:"experts"`
+	// Skills 包内技能名（<pack>/skills/*/SKILL.md 的目录名，装载期扫描；批次六百二十六）：
+	// 用户作用域"关包 ⇒ 包内技能一并不可用"的归属推导源（技能库本身不带包归属）。
+	Skills              []string            `json:"skills,omitempty"`
 	DependsOn           *PackDepends        `json:"depends_on,omitempty"` // Phase D：环境前提（service 层校验用 + 展示）
 	Provides            *PackProvides       `json:"provides,omitempty"`
 	RequiresCredentials []string            `json:"requires_credentials,omitempty"` // 凭证类型前提（警告级）

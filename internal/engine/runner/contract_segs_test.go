@@ -52,6 +52,7 @@ package runner
 // 1+2 合起来就是「双向相等」；3 兜住"运行期拼出来的、不在源码字面量里的"段名。
 
 import (
+	"context"
 	"go/ast"
 	"go/parser"
 	"go/token"
@@ -362,7 +363,7 @@ func TestCompositionSegContract(t *testing.T) {
 	if !ok {
 		t.Fatal("io-analysis 未注册")
 	}
-	_, _, _, segs := r.assembleSegs(def, RunRequest{AgentSlug: def.Slug, Host: "h1",
+	_, _, _, segs := r.assembleSegs(context.Background(), def, RunRequest{AgentSlug: def.Slug, Host: "h1",
 		CustomInstruction: "设定", PinnedSkills: []string{"brainstorming"}})
 	for k := range segs {
 		if !back[k] {

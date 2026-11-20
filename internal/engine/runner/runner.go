@@ -296,8 +296,18 @@ func (r *Runner) Run(ctx context.Context, req RunRequest) (*protocol.Report, err
 	if def.Kind != agents.KindLLM {
 		return nil, fmt.Errorf("%s: kind=%s 不经 LLM 运行", def.Slug, def.Kind)
 	}
+	// 链钉扎技能 × 本人可用面（批次六百二十六）：钉扎是链的确定程序——被本人关掉的
+	// 钉扎技能**如实失败**（不静默降级成"自由委派"：那会让同一条链在关闭前后跑出
+	// 不同语义，且失败原因不可见）。static/on_demand 的非钉扎技能由 assembleSegs 剔除。
+	if sc := agents.AssetScopeFrom(ctx); sc != nil {
+		for _, name := range req.PinnedSkills {
+			if sc.SkillDisabled(name) {
+				return nil, fmt.Errorf("%s: 链钉扎技能 %q 已被本人可用面关闭（本步骤需要它，请先在「我的插件」中启用）", def.Slug, name)
+			}
+		}
+	}
 
-	system, query, onDemandSkills, ctxSegs := r.assembleSegs(def, req)
+	system, query, onDemandSkills, ctxSegs := r.assembleSegs(ctx, def, req)
 	// 图表规则收集器：每次 Run 独立（并发安全）；无规则时 nil（零开销）。
 	req.render = newRenderCollector(r.reg)
 	// 任务清单提醒（批次四十八，对标 ZCode todo_reminder 通道）：有清单即注入系统
@@ -410,7 +420,7 @@ func (r *Runner) Run(ctx context.Context, req RunRequest) (*protocol.Report, err
 	// sideEffectObserver 的只读过滤，91aa180 只覆盖了 bianque 侧一层）放行协议级
 	// 重试。实弹 2026-10-08 评测：memory-analysis 首轮调用 run_readonly_commands
 	// 报告校验失败后守卫拒重试（「run」段误判变更），环节 failed。
-	cfg := r.buildAgentRunConfig(def, system, model, tools, req)
+	cfg := r.buildAgentRunConfig(ctx, def, system, model, tools, req)
 	cfg.RetryAfterMutation = !stepToolsetMutating(tools, readonlyTools)
 	// agentrun 内部守卫的只读豁免集（agentkit v0.14.6 NonMutatingTools，与
 	// stepToolsetMutating/sideEffectObserver 同口径）：工具集含真变更类工具时
@@ -480,7 +490,7 @@ func sideEffectObserver(tracker *agentrun.SideEffectTracker, onEvent func(agentr
 //
 // 工具名别名（ToolAliases）：把 MCP 工具的裸名注册为「带 server 前缀的规范名」的别名，
 // 让模型用任一写法都能命中（详见 toolAliasesFor 的成因与冲突规避）。
-func (r *Runner) buildAgentRunConfig(def *agents.AgentDef, system string,
+func (r *Runner) buildAgentRunConfig(ctx context.Context, def *agents.AgentDef, system string,
 	model einomodel.BaseChatModel, tools []tool.BaseTool, req RunRequest) agentrun.Config {
 	cfg := agentrun.Config{
 		Name:          def.Slug,
@@ -488,7 +498,7 @@ func (r *Runner) buildAgentRunConfig(def *agents.AgentDef, system string,
 		Instruction:   system,
 		Model:         model,
 		Tools:         tools,
-		ToolAliases:   r.toolAliasesFor(def, req, tools),
+		ToolAliases:   r.toolAliasesFor(ctx, def, req, tools),
 		MaxIterations: def.MaxIterations,
 	}
 	if r.usageSink != nil {

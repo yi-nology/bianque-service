@@ -2,12 +2,14 @@
 // Tile 图标/标签组/启停 Switch/「…」菜单/tool_surface/缺凭证 + 对账诊断 chips。
 // 操作回调经 props 注入（ops），本组件不 import api、不弹 message/modal——确认弹窗与
 // 反馈在 usePluginOperations；启停防双击用 store 的 togglingPluginName（core 保护不变）。
-import { Button, Card, Dropdown, Space, Switch, Tag, Typography } from 'antd';
+import { Button, Card, Dropdown, Space, Switch, Tag, Tooltip, Typography } from 'antd';
 import { EllipsisOutlined } from '@ant-design/icons';
 import { usePluginManagementStore } from '../../store/pluginManagementStore';
 import type { PluginAdminView, PluginView } from '../../types/api';
 import { Tile } from '../shared/Tile';
 import { PluginDiagnosticsPanel } from './PluginDiagnosticsPanel';
+import { useAuthStore } from '../../store/authStore';
+import { itemBlocked, useAssetScopeStore } from '../../store/assetScopeStore';
 
 // 卡片操作面（宿主=PluginListView 注入；upgrade 由壳接安装 Modal，其余接 usePluginOperations）。
 export interface PluginCardOps {
@@ -21,6 +23,12 @@ export interface PluginCardOps {
 export function PluginCard({ p, comp, ops }: { p: PluginAdminView; comp: PluginView | undefined; ops: PluginCardOps }) {
   // 启停 in-flight 的包名（store 全局态）：对应 Switch 禁用防双击；core 保护语义不变。
   const toggling = usePluginManagementStore((s) => s.togglingPluginName);
+  // 用户可用面（批次六百二十六）：管理员看全局启停；所有人看「对我启用」。
+  const role = useAuthStore((s) => s.role);
+  const surface = useAssetScopeStore((s) => s.surface);
+  const myItem = useAssetScopeStore((s) => s.itemOf('packs', p.name));
+  const setSelf = useAssetScopeStore((s) => s.setSelf);
+  const myBlocked = myItem ? itemBlocked(surface, myItem) : null;
   const missingCreds = comp?.requires_credentials.filter((r) => !r.satisfied) ?? [];
   const meta = comp
     ? [
@@ -43,18 +51,42 @@ export function PluginCard({ p, comp, ops }: { p: PluginAdminView; comp: PluginV
               <b style={{ cursor: 'pointer' }} onClick={openDetail}>{p.name}</b>
               {p.version && <Typography.Text type="secondary">v{p.version}</Typography.Text>}
               <Tag color={p.source === 'core' ? 'gold' : 'purple'} style={{ marginRight: 0 }}>{p.source}</Tag>
-              {p.disabled && <Tag color="warning" style={{ marginRight: 0 }}>已禁用</Tag>}
+              {p.disabled && <Tag color="warning" style={{ marginRight: 0 }}>全局已禁用</Tag>}
+              {myItem?.admin_denied && <Tag color="orange" style={{ marginRight: 0 }}>管理员禁用</Tag>}
+              {myItem?.self_disabled && <Tag color="red" style={{ marginRight: 0 }}>我关闭了</Tag>}
               {!p.dir_present && <Tag color="red" style={{ marginRight: 0 }}>目录漂移</Tag>}
               {p.derived_from && <Tag color="geekblue" style={{ marginRight: 0 }}>自 {p.derived_from.pack} v{p.derived_from.version} 派生 · {p.derived_from.expert}</Tag>}
               {p.derived_stale && <Tag color="orange" style={{ marginRight: 0 }}>源包已更新，建议重派生</Tag>}
             </Space>
             <Space size={4}>
-              <Switch
-                size="small"
-                checked={!p.disabled}
-                disabled={p.source === 'core' || toggling === p.name}
-                onChange={(next) => ops.onToggle(p.name, next)}
-              />
+              <Tooltip
+                title={
+                  role !== 'admin'
+                    ? '全局启停（仅管理员可改；下方开关是你的个人可用面）'
+                    : '全局启停（管理员）：停用会把包内专家/技能/链/声明的 MCP 一并摘除'
+                }
+              >
+                <span>
+                  <Switch
+                    size="small"
+                    checked={!p.disabled}
+                    disabled={p.source === 'core' || toggling === p.name || role !== 'admin'}
+                    onChange={(next) => ops.onToggle(p.name, next)}
+                  />
+                </span>
+              </Tooltip>
+              {myItem && (
+                <Tooltip title={myBlocked ?? (myItem.self_disabled ? '我的可用面：已关闭（点击启用）' : '我的可用面：已启用（点击关闭）')}>
+                  <span>
+                    <Switch
+                      size="small"
+                      checked={!myItem.self_disabled}
+                      disabled={!!myBlocked}
+                      onChange={(v) => void setSelf('packs', p.name, v)}
+                    />
+                  </span>
+                </Tooltip>
+              )}
               {p.source === 'market' && (
                 <Dropdown
                   menu={{

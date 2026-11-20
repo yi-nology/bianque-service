@@ -25,8 +25,9 @@ import (
 // 未登记文件生成时报错（防手滑把临时 IDL 冲进前端类型面）。
 var DomainOf = map[string]string{
 	"accesslog": "accesslog", "alert": "alert", "approval": "approvals", "artifact": "artifact",
-	"asset": "assets", // 批次四百六十三：一句话创建资产域
-	"audit": "audit", "auth": "auth", "automation": "automation", "brain": "brain", "chain": "chains",
+	"asset":      "assets",     // 批次四百六十三：一句话创建资产域
+	"assetscope": "assetscope", // 批次六百二十六：用户可用面（按用户启停插件）
+	"audit":      "audit", "auth": "auth", "automation": "automation", "brain": "brain", "chain": "chains",
 	"common": "common", "credential": "credentials", "diagnostics": "diagnostics",
 	"eval": "evals", "expert": "experts",
 	"feedback": "feedback", "file": "file", "im": "im", "knowledge": "knowledge",

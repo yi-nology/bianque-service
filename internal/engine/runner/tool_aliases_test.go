@@ -58,7 +58,7 @@ func TestToolAliasesRegistersBareName(t *testing.T) {
 		newAliasTool("ask-ops.get_logs"),
 	}
 
-	aliases := r.toolAliasesFor(def, RunRequest{}, tools)
+	aliases := r.toolAliasesFor(context.Background(), def, RunRequest{}, tools)
 
 	alias, ok := aliases["ask-ops.run_readonly_commands"]
 	if !ok {
@@ -78,7 +78,7 @@ func TestToolAliasesNoAliasForBuiltinTools(t *testing.T) {
 	def := defWithGrants(agents.ToolGrant{Server: "platform", Allow: []string{"todo_plan"}})
 	tools := []tool.BaseTool{newAliasTool("todo_plan")}
 
-	aliases := r.toolAliasesFor(def, RunRequest{}, tools)
+	aliases := r.toolAliasesFor(context.Background(), def, RunRequest{}, tools)
 
 	if len(aliases) != 0 {
 		t.Fatalf("内置工具不该有别名，实得 %v", aliases)
@@ -97,7 +97,7 @@ func TestToolAliasesSkipsConflictWithCanonical(t *testing.T) {
 		newAliasTool("run_readonly_commands"),         // 另一个工具的规范名 = 同名
 	}
 
-	aliases := r.toolAliasesFor(def, RunRequest{}, tools)
+	aliases := r.toolAliasesFor(context.Background(), def, RunRequest{}, tools)
 
 	if _, ok := aliases["ask-ops.run_readonly_commands"]; ok {
 		t.Fatalf("别名与另一个工具的规范名冲突时必须跳过（否则整个 ToolsNode 构造失败），实得 %v", aliases)
@@ -116,7 +116,7 @@ func TestToolAliasesSkipsDuplicateBareName(t *testing.T) {
 		newAliasTool("obs-ops.shared_tool"),
 	}
 
-	aliases := r.toolAliasesFor(def, RunRequest{}, tools)
+	aliases := r.toolAliasesFor(context.Background(), def, RunRequest{}, tools)
 
 	if len(aliases) != 1 {
 		t.Fatalf("同名裸名只能择一注册，实得 %d 条: %v", len(aliases), aliases)
@@ -129,7 +129,7 @@ func TestToolAliasesKeepsToolNameWithDot(t *testing.T) {
 	def := defWithGrants(agents.ToolGrant{Server: "ask-ops"})
 	tools := []tool.BaseTool{newAliasTool("ask-ops.foo.bar")}
 
-	aliases := r.toolAliasesFor(def, RunRequest{}, tools)
+	aliases := r.toolAliasesFor(context.Background(), def, RunRequest{}, tools)
 
 	alias, ok := aliases["ask-ops.foo.bar"]
 	if !ok {
@@ -145,7 +145,7 @@ func TestToolAliasesEmptyWhenNoTools(t *testing.T) {
 	r := NewRunner(testReg(t, defWithGrants(agents.ToolGrant{Server: "ask-ops"})), nil, nil)
 	def := defWithGrants(agents.ToolGrant{Server: "ask-ops"})
 
-	if aliases := r.toolAliasesFor(def, RunRequest{}, nil); aliases != nil {
+	if aliases := r.toolAliasesFor(context.Background(), def, RunRequest{}, nil); aliases != nil {
 		t.Fatalf("无工具时应返回 nil（零行为），实得 %v", aliases)
 	}
 }

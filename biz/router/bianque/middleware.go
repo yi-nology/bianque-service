@@ -1457,3 +1457,28 @@ func _upgrademarketpluginMw() []app.HandlerFunc {
 	// your code...
 	return nil
 }
+
+func _setuserassetscopeMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _getuserassetsurfaceMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _me0Mw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _setmyassetscopeMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _getmyassetsurfaceMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}

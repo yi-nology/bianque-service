@@ -1682,3 +1682,19 @@ unset GOFLAGS        # -mod=mod 会触发模块图重解析 → 需要联网，�
    「存在才跑」静默空转——「没用的」判据必须覆盖这一面。
 4. **被吞后不改写已推送历史**：用新提交恢复被活引用的文件，提交信息写清
    「恢复自哪个提交、因哪处引用」，并同步修索引（如 `docs/README.md`）。
+
+## 用户资产作用域（批次六百二十六）：按用户启停插件
+
+- 语义：有效可用 = 全局启用 ∧ 未被管理员禁用 ∧ 未被本人禁用；**只做减法**（用户不能越权打开管理员关掉的东西）。
+- **判定入口唯一**：engine 侧一律 `contract.ExpertEnabled(ctx, deps, slug)`（调度器 15 处 `Plug.Enabled` 已收口，拒绝 reason 区分 `disabled_by_user_scope` / `disabled_by_operator`）；runner 侧 MCP 用 `mcpDisabledFor/mcpOff`、技能在 `assembleSegs` 剔除、`InvokeTool` 同判；intent 候选面按 `AssetScope.Signature()` 缓存（无作用域走全局面零成本）。
+- 作用域只在 `HandleTask` 每轮按 `Session.Creator` 解析一次（`internal/service/assetscope`，失败 fail-open + WARN）；机器身份/匿名无作用域。绑定专家时 `service/session` 提前拒绝并指路「我的插件」（运行期闸门仍兜底）。
+- **新增任何「专家/MCP/技能可不可用」判定点先 grep 这两个入口**——绕开它们就是一条静默越权路径（全局允许、本人关了却仍被派到）。
+- 平台骨架（`pluggable:false`、`_shared` 专家、含锁定专家的包）两层写入都拒绝；包级禁用是**派生**（`PackMeta.Experts/Skills` + `MCPDecl.Pack`），不另维护清单。
+- 控制台单一数据源 = `web/src/store/assetScopeStore.ts`：写面按「直接禁用」重建集合（包级继承位不落库），页面不得自己算。
+
+## 用户资产作用域（批次六百二十六）验证面
+
+- Go：`go test ./internal/agents ./internal/service/assetscope ./internal/engine/... ./internal/service/session ./internal/auth`；夹具用 `agents.SeedFS()`（真实 packOf/Skills 归属）。
+- 契约：`make idl-gen && make ts-gen` 成对；`TestContractTSTypesFresh` 拦漂移。
+- 前端：`make web-test`（全量）+ `pnpm exec tsc --noEmit`。
+- 门禁：`make architecture-check`（新包在 service 根下，requires 已覆盖）。

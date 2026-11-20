@@ -4,6 +4,7 @@ package intent
 
 import (
 	"strings"
+	"sync"
 	"sync/atomic"
 
 	model "github.com/cloudwego/eino/components/model"
@@ -68,6 +69,15 @@ type IntentRouter struct {
 	chainProbe   atomic.Value // func(string) bool 链视图成员探针（nil=退回 custom 前缀正则）
 	chainCatalog atomic.Value // func() []ChainRoute 链候选目录（F 项追问轮选路面；nil=无链候选）
 	minConf      atomic.Value // float64 LLM 分类置信度门槛（零值=未设，取 minLLMConfidence 缺省）
+
+	// scopeFaces 用户作用域候选面缓存（批次六百二十六）：有偏好的用户按作用域签名
+	// 共享一份"只剩可用专家"的 LLM 候选面——被禁专家不进 prompt，LLM 不会选中再被
+	// 闸门打回（否则收窄到一两个专家时路由质量会崩）。无作用域的会话走全局 face
+	// （零成本）。scopeGen 随 SwapPlug/换模型/改门槛递增：基座面一变，所有缓存面作废
+	// （缓存键含代次，旧条目惰性不再命中；超上限整体清空）。
+	scopeMu    sync.Mutex
+	scopeGen   uint64
+	scopeFaces map[string]*llmFace
 }
 
 // ChainRoute 追问轮选路的链候选（F 项）：Slug/Desc/Priority 三元组由装配侧从链视图

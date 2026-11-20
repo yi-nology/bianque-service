@@ -164,6 +164,14 @@ const (
 	// PermDiagnosticsRead 售后诊断包读面（跨域快照）。持档：admin。
 	// ⚠️ 诊断包含主机/工具/会话信息 ⇒ 敏感度高于普通读面，故单列。
 	PermDiagnosticsRead Permission = "diagnostics.read"
+	// PermAssetScopeSelf 本人可用面（批次六百二十六）：按用户启停插件的**自助收窄**。
+	// 持档：admin/user。⚠️ 单列而不是复用 expert/mcp/plugin manage：本能力只作用于
+	// **自己的可用面**、只做减法（不能越权打开管理员关掉的东西）——与"改全局资产"
+	// 不同性质，安全评审要能分开问。
+	PermAssetScopeSelf Permission = "asset_scope.self"
+	// PermAssetScopeManage 用户可用面天花板（管理员按用户设禁用集）。持档：admin。
+	// ⚠️ 与 PermUserManage 分开：它改的是"这个用户能看到哪些插件"，不是账号本身。
+	PermAssetScopeManage Permission = "asset_scope.manage"
 )
 
 // allPermissions 词表全集（钉测遍历用；新增权限必须入集）。
@@ -176,6 +184,7 @@ var allPermissions = []Permission{
 	PermEvalManage, PermLoopbackManage, PermCredentialOAuth, PermProbeExecute,
 	PermSettingsRead, PermFeedbackRead, PermWebhookRead, PermTeamRead,
 	PermDiagnosticsRead,
+	PermAssetScopeSelf, PermAssetScopeManage,
 	// 控制台终端面（批次四百五十五）：admin 专属（服务端 shell 权限）。
 	PermConsoleTerminal,
 	// 控制台工作区面（批次四百五十五）：admin|user（主机文件只读浏览）。
@@ -197,6 +206,8 @@ var writePermissions = []Permission{
 	// ——只读档的判定=能力集不含本表任一项 ⇒ 写面全禁。
 	PermExpertManage, PermSkillManage, PermPackManage, PermMcpManage, PermMemoryManage,
 	PermEvalManage, PermLoopbackManage, PermCredentialOAuth, PermProbeExecute,
+	// 用户资产作用域（批次六百二十六）：两层写面都是"变更我的/他人的可用面"。
+	PermAssetScopeSelf, PermAssetScopeManage,
 	// 控制台终端面（批次四百五十五）：shell 权限**按定义就是写类能力**——
 	// 不入本表的话，「只读档 = 能力集不含任一写类能力」这条派生式就漏了它
 	// （将来若有档位只持 terminal，会被判成只读档）。
@@ -219,6 +230,7 @@ var rolePermissions = gxrbac.Matrix{
 	RoleAdmin: matrixOf(allPermissions...),
 	RoleUser: matrixOf(
 		PermPlatformRead, PermSessionWrite, PermApprovalDecide, PermCredentialWrite,
+		PermAssetScopeSelf,
 		PermTeamManage,
 		// 控制台工作区面（批次四百五十五）：主机文件只读浏览（admin 独占的 shell 面不给）。
 		PermConsoleWorkspace,

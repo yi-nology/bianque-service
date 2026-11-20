@@ -439,6 +439,29 @@ func (l *packLoader) checkPromptAssets(fsys fs.FS, reg *Registry) error {
 	return nil
 }
 
+// packSkillNames 包内技能名清单（<pack>/skills/<name>/SKILL.md 的目录名；目录缺失=空）。
+// 与技能库装载同一布局约定（skillkit pack.LayoutDirs），只取**存在 SKILL.md** 的子目录
+// ——与技能库"无 SKILL.md 的目录跳过"同口径，避免把任意子目录记成技能。
+func packSkillNames(fsys fs.FS, pack string) []string {
+	prefix := path.Join(pack, "skills")
+	entries, err := fs.ReadDir(fsys, prefix)
+	if err != nil {
+		return nil
+	}
+	var out []string
+	for _, e := range entries {
+		if !e.IsDir() {
+			continue
+		}
+		if _, err := fs.Stat(fsys, path.Join(prefix, e.Name(), "SKILL.md")); err != nil {
+			continue
+		}
+		out = append(out, e.Name())
+	}
+	sort.Strings(out)
+	return out
+}
+
 // loadPack 解析单领域包：pack.yaml（api_version 门）→ 专家子目录（agent.yaml+ui.yaml）
 // → disambiguation.yaml。逐词做跨包冲突分层判定；provenance.json 判定包来源
 // （存在=market，Origin 取 base_url 域名；缺省 core）。
@@ -471,6 +494,11 @@ func loadPack(fsys fs.FS, pack string, defs *[]*AgentDef, entries *[]*RouteEntry
 			}
 		}
 	}
+
+	// 包内技能归属（批次六百二十六）：技能库是全局名空间（loadPrefix 扫描 <pack>/skills），
+	// 但"关包 ⇒ 包内技能一并不可用"需要归属推导 ⇒ 装载期按目录记名字（与技能库同源：
+	// 目录名即技能名，见 skillkit loadEntry）。
+	meta.Skills = packSkillNames(fsys, pack)
 
 	// chain.yaml 可选：包声明的诊断链。workflow/ 保留命名空间的白名单=平台已知链 + 本包链声明。
 	if err := loadPackChain(fsys, pack, *chains, budget); err != nil {

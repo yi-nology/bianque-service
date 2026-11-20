@@ -65,18 +65,23 @@ type Deps struct {
 	Hub    *eventbus.Hub // 按会话键控分发（SSE 单路桥接）；nil=未装配（tests 直构免配，pub 跳过）
 	// Intent 意图路由面（interface 而非具体类型：路由器实现位于 intent 包，
 	// intent 依赖本包的 Decision/Slots——具体类型会成环，接口面是唯一无环解）。
-	Intent      IntentFace
-	Gate        ApprovalGate
-	PolicyGate  *policy.Gate                // 操作审计门（spec 2026-09-14-policy-modes-audit-gate-design）；nil=内置缺省门（confirm 语义）
-	Pool        *agentkitmcp.Pool           // 真执行用（RealRun 取 shell_execute）；nil 时回退 dry-run
-	Search      search.Service              // P5 概念类兜底检索（SearXNG）；nil 时概念类走引导话术降级
-	Log         Logger                      // 可选；事件落库失败/panic 等引擎侧告警出口
-	InstanceID  string                      // 副本标识（恢复扫描只回收本副本/无主会话；standalone=hostname）
-	Plug        *agents.Plugboard           // 专家插拔视图（平台化）；nil=全启用
-	Chains      map[string]*agents.ChainDef // 包声明诊断链（平台化编排链数据化）；nil=无链
-	MCPDisabled map[string]bool             // 运行时禁用的 MCP server（页面启停）；nil=无
-	Pricing     map[string]ModelPricing     // 可选；配置后 llm_usage 计价并累加会话 cost_usd
-	IntentModel string                      // 意图路由实际模型名（llm_usage 归因展示/定价键用；空=组件类型兜底）
+	Intent     IntentFace
+	Gate       ApprovalGate
+	PolicyGate *policy.Gate      // 操作审计门（spec 2026-09-14-policy-modes-audit-gate-design）；nil=内置缺省门（confirm 语义）
+	Pool       *agentkitmcp.Pool // 真执行用（RealRun 取 shell_execute）；nil 时回退 dry-run
+	Search     search.Service    // P5 概念类兜底检索（SearXNG）；nil 时概念类走引导话术降级
+	Log        Logger            // 可选；事件落库失败/panic 等引擎侧告警出口
+	InstanceID string            // 副本标识（恢复扫描只回收本副本/无主会话；standalone=hostname）
+	Plug       *agents.Plugboard // 专家插拔视图（平台化）；nil=全启用
+	// AssetScopeFor 用户资产作用域解析缝（批次六百二十六）：入参=会话创建者，返回其
+	// 有效禁用集（nil/空=全可用）。组合根注入（service/assetscope.Resolve 适配，失败
+	// fail-open 为空作用域并记 WARN）；nil=未装配（测试直构语义不变）。解析只在
+	// HandleTask 每轮一次，随轮次 ctx 下传（多副本天然一致，无进程内缓存）。
+	AssetScopeFor func(ctx context.Context, creator string) *agents.AssetScope
+	Chains        map[string]*agents.ChainDef // 包声明诊断链（平台化编排链数据化）；nil=无链
+	MCPDisabled   map[string]bool             // 运行时禁用的 MCP server（页面启停）；nil=无
+	Pricing       map[string]ModelPricing     // 可选；配置后 llm_usage 计价并累加会话 cost_usd
+	IntentModel   string                      // 意图路由实际模型名（llm_usage 归因展示/定价键用；空=组件类型兜底）
 	// ModelProbe 会话选模悬空检查（批次二百五十二，spec dialog-zcode-alignment §3）：
 	// 入参档案名，返回（已装配, 回落后的缺省链模型名）。HandleTask 轮级判据：悬空=发
 	// model_fallback 事件显形不炸会话。nil=未接线（测试直构），检查静默。

@@ -22,6 +22,7 @@ import { routeLabel, ROUTES, SETTINGS_BASE_META, subOf, visibleSettingsTabs } fr
 import { NAV_ICONS } from '../layout/navIcons';
 import { ExpertsView } from '../experts/ExpertsView';
 import { PluginsView } from '../plugins/PluginsView';
+import { MyAssetScopeView } from '../assetscope/MyAssetScopeView';
 import { ImView } from '../im/ImView';
 import { WebhooksView } from '../admin/WebhooksView';
 import { TicketsView } from '../admin/TicketsView';
@@ -51,6 +52,7 @@ import { SettingsPane, SettingsSaveBar } from './ui';
 const ASSET_PANES: Record<string, ComponentType> = {
   experts: ExpertsView,
   plugins: PluginsView,
+  myplugins: MyAssetScopeView,
   im: ImView,
   webhooks: WebhooksView,
   tickets: TicketsView,

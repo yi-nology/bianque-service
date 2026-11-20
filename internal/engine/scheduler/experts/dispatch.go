@@ -148,7 +148,7 @@ func (dp *Dispatcher) capabilities(ctx context.Context, db *gorm.DB) map[string]
 // FailoverCandidates 改派候选（有序）：sameDomain=true 限同 route_group；false=跨域
 // 全表。均排除 tried、仅 kind=llm 且启用中，按能力画像（成功率降序，无画像退化为
 // 优先级+slug 表序）排序。
-func (dp *Dispatcher) FailoverCandidates(from string, tried map[string]bool, sameDomain bool) []string {
+func (dp *Dispatcher) FailoverCandidates(ctx context.Context, from string, tried map[string]bool, sameDomain bool) []string {
 	def, ok := dp.c.Deps().Reg.Get(from)
 	if !ok || def.Kind != agents.KindLLM {
 		return nil
@@ -178,7 +178,7 @@ func (dp *Dispatcher) FailoverCandidates(from string, tried map[string]bool, sam
 		if d, ok := dp.c.Deps().Reg.Get(e.Slug); !ok || d.Kind != agents.KindLLM {
 			continue
 		}
-		if !dp.c.Deps().Plug.Enabled(e.Slug) {
+		if !contract.ExpertEnabled(ctx, dp.c.Deps(), e.Slug) {
 			continue
 		}
 		cands = append(cands, cand{e.Slug, e.RoutePriority})
@@ -223,7 +223,7 @@ func (dp *Dispatcher) FailoverCandidates(from string, tried map[string]bool, sam
 func (dp *Dispatcher) StickyFailover(c contract.StepCall, slug string, stepID uint64, runErr error) (*protocol.Report, error) {
 	sameDomain, crossDomain := dp.resolveDispatchPolicy(slug)
 	tried := map[string]bool{slug: true}
-	sameCands := dp.FailoverCandidates(slug, tried, true)
+	sameCands := dp.FailoverCandidates(c.Wctx, slug, tried, true)
 	sid, cid := c.Sess.SessionID, c.Sess.CaseID
 	// 首次失败的环节状态落库（展示面，不是「能不能再派」的判据——kernel 契约同款分工）。
 	// 判定面只读**首次失败的原始错误**：改派说明 %w 只进事件与最终消息（kernel 纪律①，
@@ -238,11 +238,14 @@ func (dp *Dispatcher) StickyFailover(c contract.StepCall, slug string, stepID ui
 	// 全为接缝（本包注入能力画像排序与 RunAgentStep）。本仓原实现即该下沉的参照。
 	var rep *protocol.Report
 	res := kdispatch.StickyFailover(c.Ctx, kdispatch.Request{
-		Slug:               slug,
-		FirstErr:           runErr,
-		SameDomain:         sameDomain,
-		CrossDomain:        crossDomain,
-		FailoverCandidates: dp.FailoverCandidates,
+		Slug:        slug,
+		FirstErr:    runErr,
+		SameDomain:  sameDomain,
+		CrossDomain: crossDomain,
+		// 候选枚举带轮次 ctx（批次六百二十六：用户作用域）；kernel 接缝签名无 ctx ⇒ 闭包捕获。
+		FailoverCandidates: func(from string, tried map[string]bool, sameDomain bool) []string {
+			return dp.FailoverCandidates(c.Wctx, from, tried, sameDomain)
+		},
 		Attempt: func(_ context.Context, cand string) error {
 			_, r2, err2 := dp.c.Flow().RunAgentStep(c.Ctx, c.Sess, c.Parent, c.Seq, c.Caller, cand, c.StepType, c.Instruction, c.Depth, c.Artifacts)
 			if err2 == nil {

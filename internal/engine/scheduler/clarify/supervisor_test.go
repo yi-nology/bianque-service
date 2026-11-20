@@ -2,6 +2,7 @@
 package clarify
 
 import (
+	"context"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -52,7 +53,7 @@ func TestParseSupervisorDecision(t *testing.T) {
 		{"栅栏包裹", "```json\n{\"action\":\"finish\"}\n```", "finish", ""},
 	}
 	for _, tc := range cases {
-		d := parseSupervisorDecision(tc.content, s)
+		d := parseSupervisorDecision(context.Background(), tc.content, s)
 		if d.Action != tc.wantAction || d.Target != tc.wantTarget {
 			t.Fatalf("%s: got %+v want %s/%s", tc.name, d, tc.wantAction, tc.wantTarget)
 		}
@@ -76,7 +77,7 @@ func TestParseSupervisorDecisionLenientFormats(t *testing.T) {
 		{"散文夹带", "分析如下：\n```json\n{\"action\":\"escalate\",\"reason\":\"结论存疑\"}\n```\n以上。", "escalate", ""},
 	}
 	for _, tc := range cases {
-		d := parseSupervisorDecision(tc.content, s)
+		d := parseSupervisorDecision(context.Background(), tc.content, s)
 		if d.Action != tc.wantAction || d.Target != tc.wantTarget {
 			t.Fatalf("%s: got %+v want %s/%s", tc.name, d, tc.wantAction, tc.wantTarget)
 		}
@@ -92,7 +93,7 @@ func TestParseSupervisorDecisionFailOpen(t *testing.T) {
 		"改派目标不可派":  `{"action":"reassign","target":"specialists/ghost"}`,
 		"空输出":      "",
 	} {
-		d := parseSupervisorDecision(content, s)
+		d := parseSupervisorDecision(context.Background(), content, s)
 		if d.Action != "continue" {
 			t.Fatalf("%s 应 fail-open=continue: %+v", name, d)
 		}

@@ -2,12 +2,14 @@
 // extra_fields 声明式键值直接铺在卡片上，spec §6）。
 // 完整版规划 Phase E：技能 chip 带版本区间/optional 约束（契约清单）、grants 血缘行可点跳 MCP 页、
 // 跳转 focus 高亮（data-asset-name）。
-import { Button, Card, Popover, Switch, Tag, Tooltip, Typography } from 'antd';
+import { Button, Card, Popover, Space, Switch, Tag, Tooltip, Typography } from 'antd';
 import { LockOutlined, ThunderboltOutlined, ApiOutlined} from '@ant-design/icons';
 import type { ExpertView } from '../../types/api';
 import { useAssetNav } from '../../store/assetNavStore';
 import { MaturityTag } from '../shared/MaturityTag';
 import { expertUIRegistry } from './registry';
+import { useAuthStore } from '../../store/authStore';
+import { itemBlocked, useAssetScopeStore } from '../../store/assetScopeStore';
 
 function LayerTag({ layer }: { layer: string }) {
   const names: Record<string, string> = {
@@ -39,12 +41,20 @@ function ExpertCardInner({
 }) {
   const stopped = !expert.enabled;
   const navigate = useAssetNav((s) => s.navigate);
+  // 用户可用面（批次六百二十六）：管理员看全局开关；所有人看「对我启用」开关。
+  const role = useAuthStore((s) => s.role);
+  const surface = useAssetScopeStore((s) => s.surface);
+  const myItem = useAssetScopeStore((s) => s.itemOf('experts', expert.slug));
+  const setSelf = useAssetScopeStore((s) => s.setSelf);
+  const myBlocked = myItem ? itemBlocked(surface, myItem) : null;
+  const myOff = !!myItem && (myItem.self_disabled || myItem.admin_denied);
+  const unavailable = stopped || myOff;
   return (
     <Card
       size="small"
       data-asset-name={expert.slug}
       className={focused ? 'asset-focus' : undefined}
-      style={{ opacity: stopped ? 0.55 : 1 }}
+      style={{ opacity: unavailable ? 0.55 : 1 }}
       title={
         <span style={{ fontSize: 13 }}>
           {expert.name}
@@ -54,17 +64,43 @@ function ExpertCardInner({
         </span>
       }
       extra={
-        <Tooltip title={expert.locked ? '链路基座/安全红线，不可停用' : stopped ? '已停用（点击启用）' : '启用中（点击停用）'}>
-          <span>
-            {expert.locked && <LockOutlined style={{ marginRight: 6, color: 'var(--text-secondary)' }} />}
-            <Switch
-              size="small"
-              checked={expert.enabled}
-              disabled={expert.locked}
-              onChange={(v) => onToggle(expert.slug, v)}
-            />
-          </span>
-        </Tooltip>
+        <Space size={6}>
+          {/* 全局启停（管理员）：非 admin 禁用（写这个会 403）——开关仍在位，说明"这是全局项" */}
+          <Tooltip
+            title={
+              role !== 'admin'
+                ? '全局启停（仅管理员可改；右侧开关是你的个人可用面）'
+                : expert.locked
+                  ? '链路基座/安全红线，不可停用'
+                  : stopped
+                    ? '全局已停用（点击启用）'
+                    : '全局启用中（点击停用）'
+            }
+          >
+            <span>
+              {expert.locked && <LockOutlined style={{ marginRight: 6, color: 'var(--text-secondary)' }} />}
+              <Switch
+                size="small"
+                checked={expert.enabled}
+                disabled={expert.locked || role !== 'admin'}
+                onChange={(v) => onToggle(expert.slug, v)}
+              />
+            </span>
+          </Tooltip>
+          {/* 对我启用（用户可用面）：只做减法；管理员禁用/全局停用/基座锁定不可操作 */}
+          {myItem && (
+            <Tooltip title={myBlocked ?? (myItem.self_disabled ? '我的可用面：已关闭（点击启用）' : '我的可用面：已启用（点击关闭）')}>
+              <span>
+                <Switch
+                  size="small"
+                  checked={!myItem.self_disabled}
+                  disabled={!!myBlocked}
+                  onChange={(v) => void setSelf('experts', expert.slug, v)}
+                />
+              </span>
+            </Tooltip>
+          )}
+        </Space>
       }
     >
       <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4, marginBottom: 6 }}>
@@ -75,6 +111,8 @@ function ExpertCardInner({
           <Tag style={{ marginRight: 0 }}>{expert.route_group}</Tag>
         )}
         <Tag style={{ marginRight: 0 }}>{expert.kind}</Tag>
+        {myItem?.admin_denied && <Tag color="orange" style={{ marginRight: 0 }}>管理员禁用</Tag>}
+        {myItem?.self_disabled && <Tag color="red" style={{ marginRight: 0 }}>我关闭了</Tag>}
         {/* 能力画像（专家调度设计阶段三透出）：历史执行量+成功率，无数据不显示（0 值=无数据） */}
         {expert.runs != null && expert.runs > 0 && (
           <Tooltip title="能力画像：历史执行量与成功率（调度改派排序依据）">

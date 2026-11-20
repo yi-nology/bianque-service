@@ -96,10 +96,10 @@ func (e *Engine) runFanoutChild(ctx context.Context, sess *model.Session, parent
 // siblingInDomain 同域改派选家（批次五十三续）：路由表同 route_group、注册且启用中、
 // kind=llm 的其他专家，按路由优先级（P0<P1<… 字典序即优先序）与 slug 稳定排序取首个；
 // 无同域兄弟/失败者本身不可路由时返回空串（不改派）。
-func (e *Engine) siblingInDomain(slug string) string {
+func (e *Engine) siblingInDomain(ctx context.Context, slug string) string {
 	// 专家调度设计 2026-09-24：委托能力画像排序候选（无画像数据=优先级+slug 表序，与
 	// 既有语义一致）。保留本薄壳：verdict/judge 兄弟选家等既有消费方不动。
-	cands := e.c.Dispatcher().FailoverCandidates(slug, map[string]bool{slug: true}, true)
+	cands := e.c.Dispatcher().FailoverCandidates(ctx, slug, map[string]bool{slug: true}, true)
 	if len(cands) == 0 {
 		return ""
 	}
@@ -144,19 +144,27 @@ func (e *Engine) RunAgentStep(ctx context.Context, sess *model.Session, parent *
 	// 插拔兜底闸（spec §4 闸门 4·最后防线）：所有 agent 步骤的公共入口统一拦截——覆盖
 	// 链内子步骤、clarify 衔接与竞态窗口（意图路由后、派发前被禁用）。与 Guard-deny 同构：
 	// 建环节→留痕→失败收尾，不转述不静默；调用方按既有 degraded 语义收敛，不阻塞链条。
-	if !e.c.Deps().Plug.Enabled(slug) {
+	if !contract.ExpertEnabled(ctx, e.c.Deps(), slug) {
 		step := &model.CaseStep{CaseID: sess.CaseID, SessionID: sess.SessionID, ParentStepID: parent,
 			Seq: seq, AgentSlug: slug, StepType: stepType, Depth: depth, Status: stepCreated}
 		if err := repo.CreateStep(ctx, db, step); err != nil {
 			return nil, nil, fmt.Errorf("创建环节失败: %w", err)
 		}
 		stepID := step.ID
+		// 拒绝原因区分全局停用与本人可用面关闭（批次六百二十六）：处置动作不同——
+		// 前者找管理员，后者自己勾回来。policy 文案随之如实说明。
+		reason := contract.DispatchDeniedReason(ctx, e.c.Deps(), slug)
+		policy := "专家已被管理员停用；skip 留痕，不阻塞链条"
+		msg := "专家已被停用（plug gate）"
+		if reason == "disabled_by_user_scope" {
+			policy = "专家不在本人的可用面（个人插件开关关闭）；skip 留痕，不阻塞链条"
+			msg = "专家已被本人可用面关闭（user scope gate）"
+		}
 		e.c.Publisher().Pub(sess.SessionID, sess.CaseID, &stepID, eventbus.EventDispatchDenied, "error", map[string]any{
-			"caller": caller, "callee": slug, "reason": "disabled_by_operator",
-			"policy": "专家已被管理员停用；skip 留痕，不阻塞链条",
+			"caller": caller, "callee": slug, "reason": reason, "policy": policy,
 		})
-		e.settleAgentStep(ctx, sess, stepID, slug, "", stepFailed, "专家已被停用（plug gate）")
-		return step, nil, fmt.Errorf("专家 %s 已被停用", slug)
+		e.settleAgentStep(ctx, sess, stepID, slug, "", stepFailed, msg)
+		return step, nil, fmt.Errorf("专家 %s 不可用（%s）", slug, reason)
 	}
 
 	// 会话内原子取号（批次一百四十九）：seq 跨轮累加——多轮持续对话此前每轮从传入

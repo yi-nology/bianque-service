@@ -231,7 +231,7 @@ func (e *Engine) explainInvolvedDomains(ctx context.Context, sess *model.Session
 	for slug := range byDomain {
 		enabled = append(enabled, contract.FanoutChild{Slug: slug, Instruction: instrBySlug[slug]})
 	}
-	enabled, disabled := e.FilterDisabled(enabled)
+	enabled, disabled := e.FilterDisabled(ctx, enabled)
 	var results []protocol.Report
 	for i, c := range enabled {
 		fj, _ := json.Marshal(byDomain[c.Slug])

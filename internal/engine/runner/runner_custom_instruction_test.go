@@ -4,6 +4,7 @@ package runner
 // prompt 之后、防线之前；seg 计数含 custom_instruction 段；超长防御截断。
 
 import (
+	"context"
 	"strings"
 	"testing"
 )
@@ -15,7 +16,7 @@ func TestAssembleCustomInstruction(t *testing.T) {
 		t.Fatal("io-analysis 未注册")
 	}
 	// 空=零注入（存量行为零漂移，段与 seg 计数都不出现）
-	system, _, _, segs := r.assembleSegs(def, RunRequest{AgentSlug: def.Slug, Host: "h1"})
+	system, _, _, segs := r.assembleSegs(context.Background(), def, RunRequest{AgentSlug: def.Slug, Host: "h1"})
 	if strings.Contains(system, customInstructionHeader) {
 		t.Fatal("空设定不应注入会话设定段")
 	}
@@ -24,7 +25,7 @@ func TestAssembleCustomInstruction(t *testing.T) {
 	}
 	// 非空：段居灵魂/角色之后、防线之前，原文随段注入
 	ci := "答复口吻从简，先给一句话结论。"
-	system, _, _, segs = r.assembleSegs(def, RunRequest{AgentSlug: def.Slug, Host: "h1", CustomInstruction: ci})
+	system, _, _, segs = r.assembleSegs(context.Background(), def, RunRequest{AgentSlug: def.Slug, Host: "h1", CustomInstruction: ci})
 	ciAt := strings.Index(system, customInstructionHeader)
 	defAt := strings.Index(system, "## 注入防线（引擎强制注入")
 	soulAt := strings.Index(system, "## 平台灵魂")
@@ -49,7 +50,7 @@ func TestAssembleCustomInstructionTruncated(t *testing.T) {
 		t.Fatal("io-analysis 未注册")
 	}
 	long := strings.Repeat("长", customInstructionMaxRunes+100)
-	system, _, _, _ := r.assembleSegs(def, RunRequest{AgentSlug: def.Slug, Host: "h1", CustomInstruction: long})
+	system, _, _, _ := r.assembleSegs(context.Background(), def, RunRequest{AgentSlug: def.Slug, Host: "h1", CustomInstruction: long})
 	ciAt := strings.Index(system, customInstructionHeader)
 	defAt := strings.Index(system, "## 注入防线（引擎强制注入")
 	if ciAt < 0 || defAt < 0 {

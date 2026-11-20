@@ -6,8 +6,10 @@
 package clarify
 
 import (
-	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
+	"context"
 	"strings"
+
+	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
 
 	clarifykit "github.com/oagentkit/agent/clarify"
 
@@ -174,7 +176,7 @@ func annotateRefinedSlot(dec *contract.Decision, e *agents.TermEntry, refined st
 // auto（批次一百六十一 自主压缩交互）：机器身份会话首轮跳过反问——模糊维度不做臆测
 // 细分（细分错了专家侧无从纠偏），以现有信息随链下发（standardNote 照常注入），专家侧
 // 全量排查兜底；Autonomy 标记留痕供复盘。
-func (cl *Clarifier) maybeTermClarify(dec *contract.Decision, suppress, lower string, auto bool) bool {
+func (cl *Clarifier) maybeTermClarify(ctx context.Context, dec *contract.Decision, suppress, lower string, auto bool) bool {
 	if dec == nil || dec.Action != "" {
 		return false
 	}
@@ -194,7 +196,7 @@ func (cl *Clarifier) maybeTermClarify(dec *contract.Decision, suppress, lower st
 	if dec.Target != contract.TargetFault && !dec.WantPlan {
 		return false
 	}
-	if cl.Deps().Intent != nil && cl.Deps().Intent.HasExplicitRouteWord(lower) {
+	if cl.Deps().Intent != nil && cl.Deps().Intent.HasExplicitRouteWord(ctx, lower) {
 		return false
 	}
 	// 自主压缩（批次一百六十一追加三 勘误）：反问资格全部成立才标记跳过——资格不成立
@@ -228,8 +230,8 @@ func (cl *Clarifier) maybeTermClarify(dec *contract.Decision, suppress, lower st
 // 而裸回答（「CPU」「第一个」）分类不出路由词，原目标必须由挂起态带回——否则反问反而
 // 中断了它想补齐的那个决策（确定性模式尤甚）。目标专家已停用时维持分类结果（插拔语义
 // 与澄清衔接同闸）。
-func (cl *Clarifier) restoreTermDecisionPoint(dec *contract.Decision, origTarget, wantPlan string) {
-	if origTarget != "" && origTarget != contract.TargetSelf && cl.Deps().Plug.Enabled(origTarget) {
+func (cl *Clarifier) restoreTermDecisionPoint(ctx context.Context, dec *contract.Decision, origTarget, wantPlan string) {
+	if origTarget != "" && origTarget != contract.TargetSelf && contract.ExpertEnabled(ctx, cl.Deps(), origTarget) {
 		contract.DemoteClarifyWinners(dec) // 单 winner 渲染契约：恢复节点是唯一 winner（实弹审计）
 		dec.Target = origTarget
 		dec.Priority = "P1"

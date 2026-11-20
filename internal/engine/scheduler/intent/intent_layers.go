@@ -192,7 +192,7 @@ func (r *IntentRouter) ClassifyTail(ctx context.Context, input, lower string,
 
 	// LLM 语义选路：agentkit Classify 自守门槛——低置信/未知名（含 none）/解析失败均返回
 	// 错误，此处 err != nil 一律落确定性兜底路径。多轮时把对话历史带进选路上下文。
-	if face := r.face.Load(); !llmTried && face != nil && face.router != nil {
+	if face := r.faceFor(ctx); !llmTried && face != nil && face.router != nil {
 		lctx, cancel := context.WithTimeout(ctx, llmClassifyTimeout)
 		dec, err := face.router.Classify(lctx, llmInput)
 		cancel()
@@ -543,8 +543,8 @@ func (r *IntentRouter) faultChainSupremacy(lower string, en func(string) bool, e
 // HasExplicitRouteWord 输入命中任一已启用条目的 route_keywords（P0 红线词在更早层已接管，
 // 不参与此判定）。供标准化反问做显式指令守卫：用户点名了某工作流/域（如「巡检」）时，
 // 模糊词只是产出对象（「输出负载结论」）而非求助症状，反问会对抗明确指令。
-func (r *IntentRouter) HasExplicitRouteWord(lower string) bool {
-	en := r.Enabled()
+func (r *IntentRouter) HasExplicitRouteWord(ctx context.Context, lower string) bool {
+	en := r.scopedEnabled(ctx)
 	for _, e := range r.table.Entries() {
 		if e.RoutePriority == "P0" || !en(e.Slug) {
 			continue

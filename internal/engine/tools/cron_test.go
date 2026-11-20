@@ -32,8 +32,8 @@ func (f *fakeCronPort) List(_ context.Context, _ string) ([]CronSummary, error) 
 func (f *fakeCronPort) Update(_ context.Context, _ string, _ CronUpdateSpec) error {
 	return f.updateErr
 }
-func (f *fakeCronPort) Delete(_ context.Context, _, _ string) error    { return f.deleteErr }
-func (f *fakeCronPort) PauseSelf(_ context.Context, _ string) error    { return f.pauseErr }
+func (f *fakeCronPort) Delete(_ context.Context, _, _ string) error { return f.deleteErr }
+func (f *fakeCronPort) PauseSelf(_ context.Context, _ string) error { return f.pauseErr }
 
 func cronTestCtx(sessionID string) context.Context {
 	return mcpclient.WithRequestMeta(context.Background(), map[string]any{

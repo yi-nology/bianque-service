@@ -2,7 +2,7 @@
 // 完整版规划 Phase E：成熟度总览、弃用置顶迁移黄条、provides 能力标签（另有 N 个实现）、
 // 血缘「跳转对侧」（MCP 依赖 / 被引用专家可点跳页高亮）。
 import { App as AntApp, Button, Drawer, Input, Space, Spin, Switch, Table, Tag, Tooltip, Typography } from 'antd';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import * as invApi from '../../api/inventory';
 import { MaturityTag } from '../shared/MaturityTag';
 import { RunbookDrawer } from './RunbookDrawer';
@@ -15,6 +15,7 @@ import { deprecationDaysLeft, maturityStats, providesOwners } from '../../utils/
 import { errMsg } from '../../api/client';
 import { useListResource } from '../../hooks/useListResource';
 import { BianqueEmpty } from '../shared/BianqueEmpty';
+import { itemBlocked, useAssetScopeStore } from '../../store/assetScopeStore';
 
 export function SkillsView() {
   const { message, modal } = AntApp.useApp();
@@ -27,6 +28,14 @@ export function SkillsView() {
   const [lineageFocus, setLineageFocus] = useState<string | null>(null);
   const navigate = useAssetNav((s) => s.navigate);
   const focused = useAssetFocus();
+  // 用户可用面（批次六百二十六）：技能表的「对我启用」开关数据源。
+  const surface = useAssetScopeStore((s) => s.surface);
+  const itemOf = useAssetScopeStore((s) => s.itemOf);
+  const setSelf = useAssetScopeStore((s) => s.setSelf);
+  const loadScope = useAssetScopeStore((s) => s.load);
+  useEffect(() => {
+    void loadScope();
+  }, [loadScope]);
 
   const { rows, loading, refetch: fetchList } = useListResource<SkillView>(
     async () => (await invApi.listSkills()).skills,
@@ -184,6 +193,28 @@ export function SkillsView() {
                 ),
               },
               { title: '描述', dataIndex: 'description', ellipsis: true },
+              {
+                title: '对我启用',
+                dataIndex: 'my_enabled',
+                width: 96,
+                render: (_: unknown, r) => {
+                  const it = itemOf('skills', r.name);
+                  if (!it) return null;
+                  const blocked = itemBlocked(surface, it);
+                  return (
+                    <Tooltip title={blocked ?? (it.self_disabled ? '我的可用面：已关闭（点击启用）' : '我的可用面：已启用（点击关闭）')}>
+                      <span>
+                        <Switch
+                          size="small"
+                          checked={!it.self_disabled}
+                          disabled={!!blocked}
+                          onChange={(v) => void setSelf('skills', r.name, v)}
+                        />
+                      </span>
+                    </Tooltip>
+                  );
+                },
+              },
               {
                 title: '版本/成熟度',
                 dataIndex: 'version',

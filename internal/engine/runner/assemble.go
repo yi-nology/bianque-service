@@ -3,6 +3,7 @@
 package runner
 
 import (
+	"context"
 	"fmt"
 	"slices"
 	"strings"
@@ -58,7 +59,7 @@ func MemoryRecallEcho(text string) bool { return strings.Contains(text, memoryRe
 // 批次八十一：实际实现收敛到 assembleSegs（追加返回各段字符数，构成条数据源），
 // 本签名保三返回值——存量调用方/测试零漂移。
 func (r *Runner) assemble(def *agents.AgentDef, req RunRequest) (system, query string, onDemand []string) {
-	system, query, onDemand, _ = r.assembleSegs(def, req)
+	system, query, onDemand, _ = r.assembleSegs(context.Background(), def, req)
 	return system, query, onDemand
 }
 
@@ -71,7 +72,10 @@ func (m segCounter) add(name, s string) string {
 }
 
 // assembleSegs assemble 全量实现 + 分段测量（seg 值=rune 数）。
-func (r *Runner) assembleSegs(def *agents.AgentDef, req RunRequest) (system, query string, onDemand []string, seg segCounter) {
+//
+// ctx 承载用户资产作用域（批次六百二十六）：被本人关闭的技能从生效集剔除（静态注入
+// 与 use_skill 名单同时受限）；链钉扎技能的"被关闭"在 Run 入口已先行拒绝，不走这里。
+func (r *Runner) assembleSegs(ctx context.Context, def *agents.AgentDef, req RunRequest) (system, query string, onDemand []string, seg segCounter) {
 	seg = segCounter{}
 	base, err := r.reg.Prompt(def.Slug)
 	if err != nil {
@@ -106,6 +110,17 @@ func (r *Runner) assembleSegs(def *agents.AgentDef, req RunRequest) (system, que
 		if list, ok := r.skillOverrides[req.AgentSlug]; ok {
 			effectiveSkills = list // 覆盖（含显式清空）
 		}
+	}
+	// 本人可用面（批次六百二十六）：关掉的技能从生效集剔除（静态注入与 on_demand
+	// 清单/use_skill 名单同源受限）。作用域空=零改动（共享切片不重建）。
+	if sc := agents.AssetScopeFrom(ctx); sc != nil && len(sc.Skills) > 0 {
+		kept := make([]string, 0, len(effectiveSkills))
+		for _, name := range effectiveSkills {
+			if !sc.SkillDisabled(name) {
+				kept = append(kept, name)
+			}
+		}
+		effectiveSkills = kept
 	}
 	// 技能注入分流（平台化决策式）：static 全文注入；on_demand 只注入清单——
 	// 技能多/大时不撑爆系统提示，LLM 判断任务相关后经 use_skill 取全文。
@@ -199,7 +214,7 @@ func (r *Runner) assembleSegs(def *agents.AgentDef, req RunRequest) (system, que
 		// 工具面集群变体背书声明（批次三百四十一）：仅变体真切时如实注入——专家侧
 		// 无法自行区分「已切变体」与「回退基础面」（同名工具同形态），声明缺席即
 		// 包侧硬证据纪律照旧生效的依据（os-basics 1.9.3 凭证绑定背书通道消费面）。
-		if note := r.variantAnnotation(def, req.Cluster); note != "" {
+		if note := r.variantAnnotation(ctx, def, req.Cluster); note != "" {
 			b.WriteString(note)
 		}
 	} else {
@@ -235,11 +250,11 @@ func (r *Runner) assembleSegs(def *agents.AgentDef, req RunRequest) (system, que
 // 包侧集群身份纪律以此为背书通道（os-basics 1.9.3：背书在场做软核验即可按目标集群
 // 处置；声明缺席=可能回退基础面，硬证据纪律照旧）。判定与 toolsFor/InvokeTool 的
 // resolveClusterVariant 同口径同名单，声明与工具面实况恒一致。
-func (r *Runner) variantAnnotation(def *agents.AgentDef, cluster string) string {
+func (r *Runner) variantAnnotation(ctx context.Context, def *agents.AgentDef, cluster string) string {
 	if r.pool == nil || cluster == "" {
 		return ""
 	}
-	variants := clusterVariantServers(r.pool.Servers(), r.mcpDisabled, def.Tools, cluster)
+	variants := clusterVariantServers(r.pool.Servers(), r.mcpDisabledFor(ctx), def.Tools, cluster)
 	if len(variants) == 0 {
 		return ""
 	}

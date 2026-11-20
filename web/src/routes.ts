@@ -16,6 +16,7 @@ export const ROUTES = [
   { key: 'skills', label: '技能', group: 'settings', sub: '能力' },
   { key: 'mcp', label: 'MCP', group: 'settings', sub: '能力' },
   { key: 'plugins', label: '插件市场', group: 'settings', sub: '能力' },
+  { key: 'myplugins', label: '我的插件', group: 'settings', sub: '能力' },
   { key: 'im', label: 'IM 通道', group: 'settings', sub: '集成', adminOnly: true },
   { key: 'webhooks', label: '事件源', group: 'settings', sub: '集成', adminOnly: true },
   { key: 'tickets', label: '工单源', group: 'settings', sub: '集成', adminOnly: true }, // 批次一百一十七补页（端点九十二起）
@@ -98,6 +99,7 @@ export const VIEW_SUBTITLES: Partial<Record<AssetView, string>> = {
   skills: '技能包与调用记录',
   mcp: 'MCP 服务与工具面',
   plugins: '插件包与扩展能力',
+  myplugins: '按我的账号启停插件（只做减法）',
   memory: '记忆档案与事实卡',
   im: 'IM 通道与消息接入',
   webhooks: '事件源与回调投递',

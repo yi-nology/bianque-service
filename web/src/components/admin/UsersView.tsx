@@ -11,6 +11,7 @@ import { errMsg } from '../../api/client';
 import { eraseUserData, exportUserData, listUsers, setUserEnabled, setUserRole } from '../../api/auth';
 import type { UserSummaryView } from '../../types/api';
 import { useAuthStore } from '../../store/authStore';
+import { UserAssetScopeDrawer } from './UserAssetScopeDrawer';
 
 const ROLE_META: Record<string, { label: string; color: string }> = {
   admin: { label: '管理员', color: 'red' },
@@ -40,6 +41,8 @@ export function UsersView() {
   const [pageSize, setPageSize] = useState(50);
   const [loading, setLoading] = useState(false);
   const [busy, setBusy] = useState('');
+  // 可用面天花板编辑器（批次六百二十六）：目标用户名非空=抽屉打开。
+  const [scopeUser, setScopeUser] = useState<string | null>(null);
 
   // load 拉名册（**服务端分页 + 关键字过滤**，批次四百四十二：账号目录是企业级
   // 规模面——万级账号一次性全量返回在内存/传输/渲染三处都撑不住）。
@@ -205,6 +208,10 @@ export function UsersView() {
               menu={{
                 items: [
                   {
+                    key: 'scope',
+                    label: '插件可用面…',
+                  },
+                  {
                     key: 'export',
                     label: '导出数据',
                     icon: <DownloadOutlined />,
@@ -219,6 +226,10 @@ export function UsersView() {
                   },
                 ],
                 onClick: ({ key, domEvent }) => {
+                  if (key === 'scope') {
+                    setScopeUser(r.username);
+                    return;
+                  }
                   if (key === 'export') {
                     void doExport(r.username);
                     return;
@@ -266,6 +277,7 @@ export function UsersView() {
           角色变更生效于目标用户下次登录；停用即刻使该账号的登录态失效，账号行仍留在名册中可恢复。
         </span>
       </Space>
+      <UserAssetScopeDrawer username={scopeUser} onClose={() => setScopeUser(null)} />
       <Table
         size="small"
         rowKey="username"

@@ -14,10 +14,10 @@
 //   」判改回 cron-only）；
 // - 一次性 → trigger_type=run_at + run_at（RFC3339）。
 import {
-  App as AntApp, Alert, Button, Collapse, DatePicker, Form, Input, InputNumber, Segmented, Select,
-  Space, Spin, Table, Tabs, Tag, TimePicker, Typography,
+  App as AntApp, Alert, Button, Collapse, DatePicker, Dropdown, Form, Input, InputNumber, Segmented,
+  Select, Space, Spin, Table, Tabs, Tag, TimePicker, Typography,
 } from 'antd';
-import { ArrowLeftOutlined, HistoryOutlined } from '@ant-design/icons';
+import { ArrowLeftOutlined, HistoryOutlined, MoreOutlined } from '@ant-design/icons';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import dayjs, { type Dayjs } from 'dayjs';
 import * as autoApi from '../../api/automations';
@@ -42,6 +42,7 @@ import {
 import { fmtDateTime, fmtRelativeFuture, toLocalRFC3339 } from '../../utils/datetime';
 import { AUTOMATION_OUTCOME_TAG, RUN_STATUS_TAG } from '../../utils/vocab';
 import { switchWorkflowEdit } from '../workflows/workflowTab';
+import { confirmOnDisable } from '../shared/confirmOnDisable';
 import {
   automationDraftKey,
   clearAutomationDraft,
@@ -247,9 +248,14 @@ export function AutomationEditView({
     setDirtyTick((t) => t + 1);
   };
 
+  // 回填只按 editingId 一次（批622）：暂停/恢复/删除等动作 refreshAll 会让 editing 对象
+  // 身份变化，若每次重跑回填会**静默覆盖用户正在编辑的表单**并重置 dirty 基线。
+  const filledRef = useRef<string | null>(null);
   useEffect(() => {
     if (!loaded) return;
     if (!editingId || !editing) return;
+    if (filledRef.current === editingId) return;
+    filledRef.current = editingId;
     form.setFieldsValue({
       title: editing.title,
       input: editing.input,
@@ -655,6 +661,44 @@ export function AutomationEditView({
       });
   };
 
+  // ── 编辑页管理动作（批622，对标 ZCode 编辑页 ⋯ 菜单）：暂停/恢复/删除不必回列表 ──
+  const toggleEnabled = (enabled: boolean): void => {
+    if (!editing) return;
+    const apply = () =>
+      void autoApi
+        .setAutomationEnabled(editing.id, enabled)
+        .then(() => {
+          message.success(enabled ? '已恢复' : '已暂停（到点触发自动丢弃）');
+          void refreshAll();
+        })
+        .catch((e) => message.error(errMsg(e, '操作失败')));
+    confirmOnDisable(modal, enabled, {
+      title: '暂停该定时任务？',
+      content: '暂停后不再到点触发；历史保留，可随时恢复。',
+      okText: '暂停',
+    }, apply);
+  };
+  const removeRule = (): void => {
+    if (!editing) return;
+    modal.confirm({
+      title: `删除「${editing.title}」？`,
+      content: '规则将被删除（运行历史保留可追溯）。此操作不可恢复。',
+      okText: '删除',
+      okButtonProps: { danger: true },
+      cancelText: '取消',
+      onOk: () =>
+        void autoApi
+          .deleteAutomation(editing.id)
+          .then(() => {
+            message.success('已删除');
+            clearAutomationDraft(automationDraftKey(editingId));
+            switchWorkflowEdit(null);
+            onExit();
+          })
+          .catch((e) => message.error(errMsg(e, '删除失败'))),
+    });
+  };
+
   // ── dirty 守卫：返回 / 切 tab（Tab 守卫经 automationEditDirtyStore，本页只管「返回」出口）──
   const confirmDiscard = (after: () => void) => {
     if (!isDirty) {
@@ -703,6 +747,27 @@ export function AutomationEditView({
             {editing ? `编辑定时任务：${editing.title}` : '新建定时任务'}
           </Typography.Title>
           {isDirty && <Tag color="orange">未保存</Tag>}
+          {editing && (
+            <Dropdown
+              trigger={['click']}
+              menu={{
+                items: [
+                  editing.status === 'active'
+                    ? { key: 'pause', label: '暂停', onClick: () => toggleEnabled(false) }
+                    : {
+                        key: 'resume',
+                        label: editing.status === 'failed' ? '重启（清失败留痕）' : '恢复',
+                        disabled: editing.status === 'completed',
+                        onClick: () => toggleEnabled(true),
+                      },
+                  { type: 'divider' as const },
+                  { key: 'delete', label: '删除', danger: true, onClick: removeRule },
+                ],
+              }}
+            >
+              <Button size="small" type="text" icon={<MoreOutlined />} aria-label="更多操作" />
+            </Dropdown>
+          )}
         </Space>
 
         <Tabs
@@ -1117,12 +1182,22 @@ function RunHistory({
   const [runs, setRuns] = useState<AutomationRunView[]>([]);
   const [loading, setLoading] = useState(true);
 
+  // 批622：停留本 tab 时每 5s 静默刷新（新拍/outcome 回写自己出现，不闪 loading）。
   useEffect(() => {
-    setLoading(true);
-    void loadRuns(automation.id)
-      .then(setRuns)
-      .catch((e) => message.error(errMsg(e, '运行历史加载失败')))
-      .finally(() => setLoading(false));
+    let alive = true;
+    const load = (silent: boolean) => {
+      if (!silent) setLoading(true);
+      void loadRuns(automation.id)
+        .then((r) => { if (alive) setRuns(r); })
+        .catch((e) => { if (alive) message.error(errMsg(e, '运行历史加载失败')); })
+        .finally(() => { if (alive && !silent) setLoading(false); });
+    };
+    load(false);
+    const t = setInterval(() => load(true), 5000);
+    return () => {
+      alive = false;
+      clearInterval(t);
+    };
   }, [automation.id, loadRuns, message]);
 
   return (

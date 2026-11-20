@@ -26,6 +26,8 @@ vi.mock('../../api/automations', () => ({
   previewCron: vi.fn().mockResolvedValue({ times: [] }),
   createAutomation: vi.fn(),
   updateAutomation: vi.fn(),
+  setAutomationEnabled: vi.fn().mockResolvedValue({}),
+  deleteAutomation: vi.fn().mockResolvedValue({}),
 }));
 vi.mock('../../api/credentials', () => ({
   listCredentials: vi.fn().mockResolvedValue({ credentials: [] }),
@@ -241,5 +243,27 @@ describe('AutomationEditView（批620 草稿恢复）', () => {
     await new Promise((r) => setTimeout(r, 30));
     expect(document.querySelector('.ant-modal-confirm')).toBeNull();
     expect(loadAutomationDraft(automationDraftKey('a1'))).toBeNull();
+  });
+});
+
+// 批622：编辑页 ⋯ 管理动作（对标 ZCode 编辑页头部菜单）——暂停走确认、调用 SetEnabled。
+describe('AutomationEditView（批622 ⋯ 菜单）', () => {
+  it('编辑态 ⋯ → 暂停：确认后调用 setAutomationEnabled(id, false)', async () => {
+    storeState.automations = [auto({ id: 'a1', status: 'active' })];
+    render(<AntApp><AutomationEditView editingId="a1" onExit={() => undefined} /></AntApp>);
+    fireEvent.click(screen.getByLabelText('更多操作'));
+    fireEvent.click(await screen.findByText('暂停'));
+    const ok = await waitFor(() => {
+      const btn = document.querySelector('.ant-modal-confirm .ant-btn-primary') as HTMLElement | null;
+      expect(btn).toBeTruthy();
+      return btn as HTMLElement;
+    });
+    fireEvent.click(ok);
+    await waitFor(() => expect(autoApi.setAutomationEnabled).toHaveBeenCalledWith('a1', false));
+  });
+
+  it('新建态不显示 ⋯ 菜单', () => {
+    render(<AntApp><AutomationEditView editingId={null} onExit={() => undefined} /></AntApp>);
+    expect(screen.queryByLabelText('更多操作')).toBeNull();
   });
 });

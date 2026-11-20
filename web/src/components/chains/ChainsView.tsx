@@ -33,7 +33,7 @@ import {
   ReloadOutlined,
   ThunderboltOutlined,
 } from '@ant-design/icons';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import * as chainsApi from '../../api/chains';
 import * as autoApi from '../../api/automations';
 import type {
@@ -47,6 +47,7 @@ import { useAssetNav } from '../../store/assetNavStore';
 import { useSessionStore } from '../../store/sessionStore';
 import { useChainDraftStore } from '../../store/chainDraftStore';
 import { useAuthStore } from '../../store/authStore';
+import { isLegacyChainYaml } from '../../utils/chainGraph';
 import type { ChainSpecVM } from '../../utils/chainGraph';
 import { collectWorkflowTriggers } from '../../utils/workflowTriggers';
 import { CHAIN_ROUTE_STATUS } from '../../utils/vocab';
@@ -131,6 +132,12 @@ export function ChainsView() {
   const { rows, loading, refetch: fetchList } = useListResource<ChainTemplateView>(
     async () => (await chainsApi.listChains()).chains ?? [],
     '工作流清单加载失败',
+  );
+  // v2 旧链集合（批622）：列表层显性标识「已退役」，并抑制运行/启停入口——
+  // 否则用户点「运行」才在服务端吃错误（数据作废但操作面不该装得还能用）。
+  const legacyIds = useMemo(
+    () => new Set(rows.filter((t) => isLegacyChainYaml(t.spec_yaml)).map((t) => t.id)),
+    [rows],
   );
 
   // 触发器徽标数据源：定时触发规则 + 告警路由（增强数据，拉取失败静默归空不当门禁）。
@@ -304,7 +311,12 @@ export function ChainsView() {
                     包链
                   </Tag>
                 ) : (
-                  <Switch size="small" checked={t.enabled} onChange={(v) => void toggle(t, v)} />
+                  <Switch
+                    size="small"
+                    checked={t.enabled}
+                    disabled={legacyIds.has(t.id)}
+                    onChange={(v) => void toggle(t, v)}
+                  />
                 ),
             },
             {
@@ -319,9 +331,18 @@ export function ChainsView() {
                   <Typography.Text ellipsis={{ tooltip: t.name }} style={{ maxWidth: '100%' }}>
                     <b>{t.name}</b>
                   </Typography.Text>
-                  <Typography.Text type="secondary" code style={{ fontSize: 12 }} ellipsis={{ tooltip: t.slug }}>
-                    {t.slug}
-                  </Typography.Text>
+                  <Space size={6} wrap>
+                    <Typography.Text type="secondary" code style={{ fontSize: 12 }} ellipsis={{ tooltip: t.slug }}>
+                      {t.slug}
+                    </Typography.Text>
+                    {legacyIds.has(t.id) && (
+                      <Tooltip title="v2 旧模型已退役（数据作废）：打开编辑器可只读留档；请按 v3 重建">
+                        <Tag color="orange" style={{ marginInlineEnd: 0, fontSize: 11, lineHeight: '16px' }}>
+                          v2·已退役
+                        </Tag>
+                      </Tooltip>
+                    )}
+                  </Space>
                   {t.description && (
                     <Typography.Text type="secondary" style={{ fontSize: 12 }} ellipsis={{ tooltip: t.description }}>
                       {t.description}
@@ -389,7 +410,7 @@ export function ChainsView() {
                     type="primary"
                     ghost
                     icon={<CaretRightOutlined />}
-                    disabled={!t.enabled}
+                    disabled={!t.enabled || legacyIds.has(t.id)}
                     onClick={() => setRunFor(t)}
                   >
                     运行

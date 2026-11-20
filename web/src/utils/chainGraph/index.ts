@@ -34,7 +34,7 @@ export {
 } from './types';
 
 // spec.ts 已按批611 拆为 parse/dump/template/validate 四文件（本桶逐名重接，消费方零改动）。
-export { parseChainSpec } from './parse';
+export { isLegacyChainYaml, parseChainSpec } from './parse';
 export { dumpChainSpec } from './dump';
 export { templateGraphSpec, newGraphNode } from './template';
 export {

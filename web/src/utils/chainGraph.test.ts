@@ -5,6 +5,7 @@ import { describe, expect, it } from 'vitest';
 import {
   buildGraphDag,
   dumpChainSpec,
+  isLegacyChainYaml,
   parseChainSpec,
   templateGraphSpec,
   validateGraphSpec,
@@ -23,6 +24,12 @@ describe('v2 退役契约（批621 用户令「V2 的数据全部作废」）', 
   it('无 version 的 steps 文档：解析抛「已退役」错误，不静默回落空图', () => {
     expect(() => parseChainSpec(V2_YAML)).toThrow(/v2 旧模型/);
     expect(() => parseChainSpec(V2_YAML)).toThrow(/退役/);
+  });
+
+  it('isLegacyChainYaml：v2 文档=true；v3/坏 YAML=false（坏 YAML 属于要修的问题）', () => {
+    expect(isLegacyChainYaml(V2_YAML)).toBe(true);
+    expect(isLegacyChainYaml(dumpChainSpec(templateGraphSpec('s', 'n', 'd')))).toBe(false);
+    expect(isLegacyChainYaml('not-a-mapping')).toBe(false);
   });
 
   it('v3 模板 round-trip 稳定（parse→dump→parse 恒等）', () => {

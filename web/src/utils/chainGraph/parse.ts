@@ -37,6 +37,17 @@ export function parseChainSpec(yaml: string): ChainSpecVM {
 // 后端 yaml.v3 对字符串会直接报错——这里是前端的宽容面，不改变模型分派结论）。
 
 
+// isLegacyChainYaml 是否为已退役的 v2 树模型文档（批622：列表标识/入口抑制用）。
+// 判据=解析抛「v2 旧模型」错误；其它解析错误（坏 YAML）不算 legacy（那属于要修的问题）。
+export function isLegacyChainYaml(yamlText: string): boolean {
+  try {
+    parseChainSpec(yamlText);
+    return false;
+  } catch (e) {
+    return e instanceof Error && e.message.includes('v2 旧模型');
+  }
+}
+
 // 顶层 version 取值：数字优先，数字串兜底（YAML 手编写成 "3" 也走图模型，
 // 后端 yaml.v3 对字符串会直接报错——这里是前端的宽容面，不改变模型分派结论）。
 function specVersion(v: unknown): number {

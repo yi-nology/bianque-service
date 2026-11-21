@@ -47,6 +47,14 @@ for (const t of ['cron_create', 'cron_update', 'cron_delete']) {
 }
 
 // resolveToolCard 查表（未注册 ⇒ 空对象——调用侧走通用行，结果侧走分类器兜底）。
+// 二段匹配（批642 走查实弹发现）：实况事件的工具名带 **MCP server 前缀**（`ask-ops.
+// run_readonly_command`，DB/REST/SSE 全链皆然），裸名 key 会整体落空 ⇒ 先精确匹配，
+// 落空再按「最后一个点之后的后缀」匹配（server 段可能含点，从右取最短后缀）。
 export function resolveToolCard(tool?: string): ToolCardParts {
-  return (tool && REGISTRY[tool]) || {};
+  if (!tool) return {};
+  const exact = REGISTRY[tool];
+  if (exact) return exact;
+  const dot = tool.lastIndexOf('.');
+  if (dot < 0) return {};
+  return REGISTRY[tool.slice(dot + 1)] || {};
 }

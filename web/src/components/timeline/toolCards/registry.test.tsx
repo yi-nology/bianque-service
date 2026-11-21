@@ -24,6 +24,14 @@ describe('resolveToolCard 查表', () => {
     expect(parts.callWhen?.(bad)).toBe(false);
   });
 
+  it('namespaced 工具名按后缀命中（批642 走查实弹：事件工具名带 MCP server 前缀）', () => {
+    expect(resolveToolCard('ask-ops.run_readonly_command').Call).toBeTruthy();
+    expect(resolveToolCard('ask-ops.cron_create').ResultBody).toBeTruthy();
+    expect(resolveToolCard('terminalx.ssh_execute').Call).toBeTruthy();
+    // 未注册前缀名仍落空
+    expect(resolveToolCard('ask-ops.no_such_tool')).toEqual({});
+  });
+
   it('resultWhen 谓词：cron 失败形态（无 automation_id）不出卡', () => {
     const parts = resolveToolCard('cron_create');
     const ok = { type: 'tool-result', agent: 'a', tool: 'cron_create', output: '{"automation_id":"a1"}' } as never;

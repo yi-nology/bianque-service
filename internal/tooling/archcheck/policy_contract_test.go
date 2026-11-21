@@ -121,12 +121,8 @@ func fixtures() []ruleFixture {
 			// 豁免面：internal/memstore 是唯一获准引内核的包——必须不报。
 			excluded: "internal/memstore", exclBody: "package memstore\n\nimport _ \"github.com/yi-nology/agent-memory/types\"\n",
 		},
-		{
-			id: "web-fetch-client-only", scope: "web/src", file: "w.ts",
-			body: "export const f = () => fetch('/api/v1/x')\n",
-			// 豁免面：api 客户端目录 + 两个 SSE 流式钩子——必须不报。
-			excluded: "web/src/api", exclBody: "export const f = () => fetch('/api/v1/x')\n",
-		},
+		// 批646 拆仓：web-fetch-client-only 规则随 web/ 迁出退役（scope web/src 不存在，
+		// policy 自检会红）——fetch 纪律判据面归 bianque-frontend 仓，随迁=前端仓欠账。
 	}
 }
 

@@ -153,6 +153,8 @@ export interface SessionSummaryView {
   pending_options?: string;
   // 团队作用域（批次二百四十前端面；空=未挂团）
   team_slug?: string;
+  // 处理本会话的专家（最后环节 agent_slug，与头部专家徽标 fallback 同源；批六四四列表身份位——单机场景 localhost 零信息量，空=尚无环节）
+  expert_slug?: string;
 }
 
 // PendingTargetOption 目标反问待确认卡选项（批次一百三十八；与引擎 ClarifyOption 同形）。

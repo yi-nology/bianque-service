@@ -396,6 +396,11 @@ type SessionSummary struct {
 	UpdatedAt time.Time `json:"updated_at"`
 	// PinnedExpert 所属工作流 slug（批次一百七十四：链运行全局视图列；会话列表 API 不映射不透出）。
 	PinnedExpert string `json:"pinned_expert"`
+	// ExpertSlug 处理本会话的专家（批六四四列表身份位）：最后环节的 agent_slug，与
+	// 头部专家徽标 fallback 同源（pinned_expert 为空时头部也用它）；列表行单机场景的
+	// host 恒为 localhost（零信息量），此字段让身份位显示「谁在处理」。子查询走
+	// idx_bq_case_step_session_id，200 行列表代价可忽略。
+	ExpertSlug string `json:"expert_slug"`
 	// Creator 触发来源（批次一百七十七：user:<id>/automation:<id>/alerts:webhook；字段名
 	// 对齐 bq_session.creator 列供 gorm 直扫；链运行全局视图列，会话列表 API 不映射不透出）。
 	Creator string `json:"creator"`
@@ -408,7 +413,10 @@ func ListSessionSummaries(ctx context.Context, db *gorm.DB, limit int, owner str
 	var out []SessionSummary
 	q := db.WithContext(ctx).Model(&model.Session{}).
 		Select("session_id", "case_id", "status", "title", "host",
-			"prompt_tokens", "completion_tokens", "llm_calls", "cost_usd", "updated_at", "cluster", "target_pending", "team_id")
+			"prompt_tokens", "completion_tokens", "llm_calls", "cost_usd", "updated_at", "cluster", "target_pending", "team_id",
+			// 批六四四：处理本会话的专家 = 最后一个带 agent_slug 的环节（id 序即环节
+			// 创建序，与详情接口 steps 快照顺序一致）。关联子查询走 session_id 索引。
+			"(SELECT agent_slug FROM bq_case_step WHERE session_id = bq_session.session_id AND COALESCE(agent_slug, '') != '' ORDER BY id DESC LIMIT 1) AS expert_slug")
 	if owner != "" {
 		if len(teamSlugs) > 0 {
 			q = q.Where("creator = ? OR team_id IN ?", owner, teamSlugs)

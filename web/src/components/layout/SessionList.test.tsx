@@ -286,6 +286,24 @@ describe('SessionHistory 目标待确认徽标显示契约（批次二百六十�
     useSessionStore.setState({ sessions: [], selectedId: null });
   });
 
+  it('身份槽专家名优先（批六四四）：expert_slug 显示专家名，localhost 不再出现', () => {
+    const expRow = fixture({ session_id: 's-expx', title: '巡检会话', host: 'localhost', expert_slug: 'workflow/system-patrol', updated_at: new Date().toISOString() });
+    seedStore([expRow]);
+    const r = render(<AntApp><SessionHistory refresh={() => {}} /></AntApp>);
+    // 名册未加载 → 回落尾段 system-patrol（渐进增强语义）；localhost 不出现
+    expect(r.container.textContent).toContain('system-patrol');
+    expect(r.container.textContent).not.toContain('localhost');
+    // tooltip（处理专家 · 目标主机）在 antd 是 hover 懒挂载，jsdom 无 hover 不进 DOM——
+    // 内容面靠代码评审与真浏览器走查兜，不在 jsdom 断言。
+  });
+
+  it('无专家 + 非本机 host 照旧显示主机名（远程场景连接目标是关键事实）', () => {
+    const remote = fixture({ session_id: 's-remote', title: '远程会话', host: 'web-01', updated_at: new Date().toISOString() });
+    seedStore([remote]);
+    const r = render(<AntApp><SessionHistory refresh={() => {}} /></AntApp>);
+    expect(r.container.textContent).toContain('web-01');
+  });
+
   it('终端态待确认位不挂徽标（实弹 sess-1010-akyekwwv：问候会话 succeeded 仍索主机）', () => {
     seedStore([fixture({ session_id: 's-term', title: '你好', status: 'succeeded', target_pending: true, host: '', updated_at: new Date().toISOString() })]);
     const r = render(<AntApp><SessionHistory refresh={() => {}} /></AntApp>);

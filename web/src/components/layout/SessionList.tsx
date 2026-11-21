@@ -38,6 +38,7 @@ import { lsGetJSON, lsSetJSON } from '../../utils/localStorage';
 import { isTerminalStatus } from '../../utils/sessionStatus';
 import { SessionStatusTag } from '../shared/StatusTag';
 import { BianqueEmpty } from '../shared/BianqueEmpty';
+import { useExpertNames } from '../../hooks/useExpertNames';
 
 type GroupKey = '置顶' | '待审批' | '今天' | '昨天' | '7 天内' | '更早';
 
@@ -89,6 +90,7 @@ function bucketOf(iso?: string): GroupKey {
 let lastHistoryScrollTop = 0;
 
 export function SessionHistory({ refresh }: { refresh: () => void }) {
+  const nameOf = useExpertNames();
   const sessions = useSessionStore((s) => s.sessions);
   const listFailCount = useSessionStore((s) => s.listFailCount);
   const selectedId = useSessionStore((s) => s.selectedId);
@@ -437,7 +439,18 @@ export function SessionHistory({ refresh }: { refresh: () => void }) {
                                 <Typography.Text style={{ fontSize: 11, color: '#d48806', whiteSpace: 'nowrap' }}>
                                   目标待确认
                                 </Typography.Text>
-                              ) : s.host ? (
+                              ) : s.expert_slug ? (
+                                // 专家名优先（批六四四，用户指认：localhost 是连接地址不合
+                                // 「谁在处理」的身份语义）——翻译成专家中文名（与头部专家徽标
+                                // 同源 fallback）；远程目标主机收进 tooltip 不丢事实。
+                                <Tooltip title={`处理本会话的专家 · 目标主机 ${s.host || '本机'}`}>
+                                  <Typography.Text
+                                    style={{ fontSize: 11, color: '#d48806', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}
+                                  >
+                                    {nameOf(s.expert_slug)}
+                                  </Typography.Text>
+                                </Tooltip>
+                              ) : s.host && s.host !== 'localhost' ? (
                                 <Typography.Text
                                   className="mono"
                                   style={{ fontSize: 11, color: '#d48806', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}

@@ -24,6 +24,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/yi-nology/goagent-kernel/statemachine"
+
 	"gorm.io/gorm"
 
 	"git.enjoye.top/enjoydream/bianque/internal/model"
@@ -500,5 +502,31 @@ func TestSeedSessionRowUpdatedAtIsExact(t *testing.T) {
 	}
 	if !got.UpdatedAt.Before(time.Now().Add(-time.Hour)) {
 		t.Fatalf("显式 updated_at 应逐字落库（未被 autoUpdateTime 覆盖），实际 %v", got.UpdatedAt)
+	}
+}
+
+// 判据（批六四四）：列表身份位 expert_slug = 最后一个带 agent_slug 的环节（id 序），
+// 空 agent_slug 环节（如意图/收尾类）不截胡；无环节会话回落空串（前端回退 host 位）。
+func TestListSessionSummariesExpertSlug(t *testing.T) {
+	db, ctx := repoFixture(t)
+	seedSessionRow(t, db, "s-exp", "alice", model.SessionSucceeded, time.Time{})
+	seedSessionRow(t, db, "s-none", "alice", model.SessionSucceeded, time.Time{})
+	seedStep(t, db, "s-exp", "specialists/memory-analysis", statemachine.StatusSucceeded, 1)
+	seedStep(t, db, "s-exp", "", statemachine.StatusSucceeded, 2) // 空 slug 环节不截胡
+	seedStep(t, db, "s-exp", "workflow/system-patrol", statemachine.StatusSucceeded, 3)
+
+	sums, err := ListSessionSummaries(ctx, db, 50, "alice", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	byID := map[string]string{}
+	for _, s := range sums {
+		byID[s.SessionID] = s.ExpertSlug
+	}
+	if got := byID["s-exp"]; got != "workflow/system-patrol" {
+		t.Fatalf("expert_slug 应取最后带 slug 环节（workflow/system-patrol），got %q", got)
+	}
+	if got := byID["s-none"]; got != "" {
+		t.Fatalf("无环节会话 expert_slug 应为空，got %q", got)
 	}
 }

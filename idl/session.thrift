@@ -128,6 +128,7 @@ struct SessionSummaryView {
     13: optional string pending_question (api.json="pending_question") // 目标反问问题文本（批次一百三十八待确认卡）
     14: optional string pending_options   (api.json="pending_options")  // 结构化选项 JSON 串（[{label,target,hint}]，空=无卡）
     15: optional string team_slug (api.json="team_slug")  // 团队作用域（批次二百四十前端面；空=未挂团）
+    16: optional string expert_slug (api.json="expert_slug") // 处理本会话的专家（最后环节 agent_slug，与头部专家徽标 fallback 同源；批六四四列表身份位——单机场景 localhost 零信息量，空=尚无环节）
 }
 
 // PendingTargetOption 目标反问待确认卡选项（批次一百三十八；与引擎 ClarifyOption 同形）。

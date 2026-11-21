@@ -383,9 +383,11 @@ export function SessionHeader({ session, readonly = false }: { session: SessionV
             </Tooltip>
           ) : (
             session.host && (
-              <Tooltip title="目标主机：采集与执行命令的作用机器（localhost = bianque 服务本机）">
-                <Tag icon={<DesktopOutlined />} color="gold" style={{ cursor: 'default' }} className="mono">
-                  {session.host}
+              // 批六四四（用户指认）：单机自诊场景 "localhost" 是连接地址不合场景语义，
+              // 显示「本机」；远程主机/K8s 集群照旧（目标事实在远程场景是关键信息）。
+              <Tooltip title={`目标主机：采集与执行命令的作用机器（${session.host === 'localhost' ? '本机 = bianque 服务所在机器' : session.host}）`}>
+                <Tag icon={<DesktopOutlined />} color="gold" style={{ cursor: 'default' }} className={session.host === 'localhost' ? undefined : 'mono'}>
+                  {session.host === 'localhost' ? '本机' : session.host}
                 </Tag>
               </Tooltip>
             )

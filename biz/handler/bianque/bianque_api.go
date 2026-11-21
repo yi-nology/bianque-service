@@ -105,6 +105,8 @@ func ListSessions(ctx context.Context, c *app.RequestContext) {
 			PromptTokens: s.PromptTokens, CompletionTokens: s.CompletionTokens, LlmCalls: s.LLMCalls,
 			CostUsd: s.CostUSD, UpdatedAt: s.UpdatedAt.Format(time.RFC3339), Cluster: s.Cluster,
 			TargetPending: s.TargetPending, TeamSlug: optStr(s.TeamID),
+			// 批六四四：处理本会话的专家（列表身份位——单机场景 host 恒 localhost 零信息量）。
+			ExpertSlug: optStr(s.ExpertSlug),
 		})
 	}
 	mw.SuccessResp(c, resp)

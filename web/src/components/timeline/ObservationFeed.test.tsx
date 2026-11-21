@@ -166,8 +166,11 @@ describe('cron 工具结果卡（批610）', () => {
     expect(screen.getByText('已删除')).toBeTruthy();
     unmount();
     const { container: c2 } = render(<ObservationFeed items={failed} />);
-    expect(c2.querySelector('.obs-output')).not.toBeNull(); // 通用原文视口，不吞错误
-    expect(screen.getByText('展开全文')).toBeTruthy();
+    // 批次六百四十判据变更：失败形态无 automation_id ⇒ cron 卡不落（resultWhen 谓词），
+    // 但通用层已升级——JSON 输出走 JsonCard 结构化键值卡（比原文视口可读，错误信息
+    // 直接可见），不再是裸 pre。
+    expect(c2.querySelector('.json-card')).not.toBeNull();
+    expect(c2.textContent).toContain('配额已达上限');
   });
 
   it('非 cron 工具结果不成卡（原文视口）', () => {
@@ -176,6 +179,9 @@ describe('cron 工具结果卡（批610）', () => {
     ];
     const { container } = render(<ObservationFeed items={other} />);
     expect(screen.queryByText('去到定时任务')).toBeNull();
-    expect(container.querySelector('.obs-output')).not.toBeNull();
+    // 批次六百四十判据变更：非 cron 工具的 JSON 输出 ⇒ JsonCard 结构化卡（通用层升级）；
+    // cron 深链钮不出（注册表按工具名分派，disk_usage 无卡）。
+    expect(container.querySelector('.json-card')).not.toBeNull();
+    expect(container.textContent).toContain('automation_id');
   });
 });

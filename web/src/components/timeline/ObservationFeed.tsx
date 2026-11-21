@@ -4,26 +4,21 @@
 // 行组件带值相等 memo：每条 SSE 事件都会全量重建时间线 VM（行对象引用全变），
 // 按字段值比较跳过未变行——高频观测流下这是长会话渲染卡顿的主要缓解。
 import { lazy, memo, Suspense, useEffect, useMemo, useRef, useState } from 'react';
-import { Button, Tag, Tooltip, Typography } from 'antd';
-import { BulbOutlined, ClockCircleOutlined, CodeOutlined, MessageOutlined, ReadOutlined, ToolOutlined } from '@ant-design/icons';
-import { PRE_TEXT_STYLE } from '../../theme';
+import { Tag, Tooltip, Typography } from 'antd';
+import { BulbOutlined, CodeOutlined, MessageOutlined, ToolOutlined } from '@ant-design/icons';
 import type { ObservationVM, RoundVM } from '../../types/domain';
 import { buildRounds } from '../../runtime/projections/observationRounds';
 import { formatTokens } from '../../utils/usage';
-import { fmtDateTime } from '../../utils/datetime';
-import { switchWorkflowEdit } from '../workflows/workflowTab';
 import { SpillViewer } from './SpillViewer';
+import { ArgsPre, OutputPre } from './toolCards/parts';
+import { resolveToolCard } from './toolCards/registry';
+import { JsonCard } from './toolCards/JsonCard';
+import { classifyToolOutput } from '../../utils/toolResultDisplay';
+import type { ToolCallObs, ToolResultObs } from './toolCards/cards';
 
 // Markdown 渲染（与报告卡共用同一懒加载 chunk，不新增包体）：ObsBubble 展开态才挂载——
 // 中间答复/思考常含命令、JSON、列表，纯文本展开后代码块与结构全糊成一行。
 const Markdown = lazy(() => import('./Markdown'));
-
-const PRE_STYLE: React.CSSProperties = {
-  margin: '4px 0 0',
-  fontSize: 11,
-  color: 'var(--text-secondary)',
-  ...PRE_TEXT_STYLE,
-};
 
 // 思考/答复气泡的色调对（容器左边框+底色成对出现，单源防漂移）。
 const BUBBLE_TONE = {
@@ -81,88 +76,6 @@ export function ObsBubble({ tone, icon, header, text, muted, rows = 6, defaultEx
   );
 }
 
-// args 是 JSON 串：能 parse 就美化，不能就原文
-function prettyJson(raw: string): string {
-  try {
-    return JSON.stringify(JSON.parse(raw), null, 2);
-  } catch {
-    return raw;
-  }
-}
-
-// 输出视口（对标 ZCode ToolLayout 输出 5 行视口+吸底）：收起态限高、默认吸底显示
-// 尾部（排障主证据=最后几行/错误），上滚脱离底部出现渐隐提示「下方还有」；展开看全文。
-// 输出本体不截断——视口只是阅读面收敛，展开后全文原样在 DOM（可选中复制）。
-function OutputPre({ text }: { text: string }) {
-  const boxRef = useRef<HTMLDivElement | null>(null);
-  const [open, setOpen] = useState(false);
-  const [tail, setTail] = useState(true);
-  useEffect(() => {
-    const el = boxRef.current;
-    if (el && !open) el.scrollTop = el.scrollHeight; // 收起态永远先看尾部
-  }, [text, open]);
-  const onScroll = () => {
-    const el = boxRef.current;
-    if (!el) return;
-    // 跟随权语义（同 useAutoScroll）：贴底=尾部视图无渐隐；上滚脱离=渐隐提示下方还有
-    setTail(el.scrollHeight - el.scrollTop - el.clientHeight < 24);
-  };
-  return (
-    <div>
-      <div
-        ref={boxRef}
-        className={`obs-output${open ? ' open' : ''}${!open && !tail ? ' fade' : ''}`}
-        onScroll={onScroll}
-      >
-        <pre className="mono" style={PRE_STYLE}>{text}</pre>
-      </div>
-      <Typography.Text
-        type="secondary"
-        style={{ fontSize: 11, cursor: 'pointer', userSelect: 'none' }}
-        onClick={() => setOpen((o) => !o)}
-      >
-        {open ? '收起输出' : '展开全文'}
-      </Typography.Text>
-    </div>
-  );
-}
-
-// args 默认收起为一行摘要（spec 2026-09-20-workbench-round2 M3）：参数体是排障细节
-// 而非阅读主路径，常驻 pre 会把观测流撑成长卷；点击展开完整 JSON，再点收起。
-// tool-result 输出与执行终端块不收（那是排障主证据），只收调用侧参数。
-function ArgsPre({ args }: { args: string }) {
-  const [open, setOpen] = useState(false);
-  const summary = useMemo(() => {
-    const flat = prettyJson(args).replace(/\s+/g, ' ').trim();
-    return flat.length > 110 ? `${flat.slice(0, 110)}…` : flat;
-  }, [args]);
-  if (!open) {
-    return (
-      <Typography.Text
-        className="mono"
-        style={{ fontSize: 11, color: 'var(--text-arg)', cursor: 'pointer', userSelect: 'none' }}
-        onClick={() => setOpen(true)}
-      >
-        <span style={{ color: 'var(--text-secondary)' }}>args </span>
-        {summary}
-        <span style={{ color: 'var(--text-secondary)' }}> · 展开</span>
-      </Typography.Text>
-    );
-  }
-  return (
-    <div>
-      <pre className="mono" style={{ ...PRE_STYLE, color: 'var(--text-arg)' }}>{prettyJson(args)}</pre>
-      <Typography.Text
-        type="secondary"
-        style={{ fontSize: 11, cursor: 'pointer', userSelect: 'none' }}
-        onClick={() => setOpen(false)}
-      >
-        收起参数
-      </Typography.Text>
-    </div>
-  );
-}
-
 function ThoughtRow({ obs }: { obs: Extract<ObservationVM, { type: 'thought' }> }) {
   return (
     <ObsBubble
@@ -187,9 +100,12 @@ function ReplyRow({ obs }: { obs: Extract<ObservationVM, { type: 'reply' }> }) {
   );
 }
 
-function ToolCallRow({ obs }: { obs: Extract<ObservationVM, { type: 'tool-call' }> }) {
-  if (obs.tool === 'use_skill') return <SkillRow obs={obs} />;
-  if (obs.tool === 'run_program' && obs.program) return <ProgramRow obs={obs} />;
+function ToolCallRow({ obs }: { obs: ToolCallObs }) {
+  const card = resolveToolCard(obs.tool);
+  if (card.Call && (!card.callWhen || card.callWhen(obs))) {
+    const Call = card.Call;
+    return <Call obs={obs} />;
+  }
   return (
     <div>
       <Typography.Text className="mono" style={{ fontSize: 12 }}>
@@ -202,142 +118,21 @@ function ToolCallRow({ obs }: { obs: Extract<ObservationVM, { type: 'tool-call' 
   );
 }
 
-// ProgramRow 程序卡（批三百零八，PTC P3 程序卡面）：run_program 的程序体折叠代码块
-// ——通用 args 原文展示对多行 JS 是噪音；青色系与工具蓝/技能紫三分。展开收起走
-// OutputPre 既有折叠（PRE_TEXT_STYLE 同款）。
-function ProgramRow({ obs }: { obs: Extract<ObservationVM, { type: 'tool-call' }> }) {
-  return (
-    <div>
-      <Typography.Text className="mono" style={{ fontSize: 12 }}>
-        <CodeOutlined style={{ color: '#08979c', marginRight: 4 }} />
-        run_program 程序
-        {obs.agent && <span style={{ color: 'var(--text-secondary)' }}> · {obs.agent}</span>}
-      </Typography.Text>
-      <OutputPre text={obs.program || ''} />
-    </div>
-  );
-}
-
-// ProgramResultSummary run_program 结果摘要徽标（批三百零八）：{ok,calls,bytes} /
-// {error_kind} 拍成一行状态——程序卡面的另一半（程序体在调用行，账目在结果行）。
-function ProgramResultSummary({ output }: { output: string }) {  let ok = false;
-  let calls = 0;
-  let bytes = 0;
-  let kind = '';
-  try {
-    const parsed = JSON.parse(output) as { ok?: unknown; calls?: unknown; bytes?: unknown; error_kind?: unknown };
-    ok = parsed.ok === true;
-    calls = typeof parsed.calls === 'number' ? parsed.calls : 0;
-    bytes = typeof parsed.bytes === 'number' ? parsed.bytes : 0;
-    kind = typeof parsed.error_kind === 'string' ? parsed.error_kind : '';
-  } catch {
-    return null;
-  }
-  return (
-    <Tooltip title={`绑定调用 ${calls} 次 · 原始输出累计 ${bytes.toLocaleString()} 字节${kind ? ` · 失败形态 ${kind}` : ''}`}>
-      <Tag color={ok ? 'green' : 'red'} style={{ fontSize: 10, lineHeight: '14px', marginInlineStart: 6, padding: '0 4px' }}>
-        {ok ? `归并 ${calls} 次调用` : `中断${kind ? ` · ${kind}` : ''}`}
-      </Tag>
-    </Tooltip>
-  );
-}
-
-// skillNameOf use_skill 调用参数 → 技能名（{"name":"x"} 形态；解析失败回退原文截断）。
-function skillNameOf(args?: string): string {
-  if (!args) return '';
-  try {
-    const parsed = JSON.parse(args) as { name?: unknown; skill?: unknown };
-    const name = parsed.name ?? parsed.skill;
-    return typeof name === 'string' ? name : '';
-  } catch {
-    return '';
-  }
-}
-
-// SkillRow 技能调用专用行（批次一百八十四，从通用工具行分家——对标 ZCode 技能卡：
-// 图标/措辞区分「加载方法论」与「调工具」，紫色系与工具蓝区分）。
-function SkillRow({ obs }: { obs: Extract<ObservationVM, { type: 'tool-call' }> }) {
-  const name = skillNameOf(obs.args);
-  return (
-    <Typography.Text className="mono" style={{ fontSize: 12 }}>
-      <ReadOutlined style={{ color: '#9254de', marginRight: 4 }} />
-      技能{name ? ` ${name}` : ''}
-      {obs.agent && <span style={{ color: 'var(--text-secondary)' }}> · {obs.agent}</span>}
-    </Typography.Text>
-  );
-}
-
-// cronResultOf 会话侧定时工具（批609 后端五工具）结果反解：cron_create/cron_update/cron_delete
-// 成功出参都带 automation_id（internal/engine/tools/cron.go 的 CronCreated/{ok,automation_id,message}）
-// ——反解失败返回 null（回落通用原文渲染，不静默吞）。失败形态（toolFailJSON）无 automation_id，
-// 自然走原文面，LLM 自纠看得见错误（errorAsObservation 语义不破）。
-function cronResultOf(
-  tool: string | undefined,
-  output: string,
-): { automationId: string; message: string; title?: string; nextRunAt?: string } | null {
-  if (tool !== 'cron_create' && tool !== 'cron_update' && tool !== 'cron_delete') return null;
-  try {
-    const parsed = JSON.parse(output) as {
-      automation_id?: unknown; message?: unknown; title?: unknown; next_run_at?: unknown;
-    };
-    if (typeof parsed.automation_id !== 'string' || !parsed.automation_id) return null;
-    return {
-      automationId: parsed.automation_id,
-      message: typeof parsed.message === 'string' ? parsed.message : '',
-      title: typeof parsed.title === 'string' ? parsed.title : undefined,
-      nextRunAt: typeof parsed.next_run_at === 'string' ? parsed.next_run_at : undefined,
-    };
-  } catch {
-    return null;
-  }
-}
-
-// CronResultCard 定时任务工具结果卡（批610，对标 ZCode 轮尾 cron 卡）：成功创建/更新/删除后
-// 时间线显形一张结果卡 + 「去到定时任务」深链（编辑页直达）；卡片替代 JSON 原文阅读面。
-function CronResultCard({ cron }: { cron: NonNullable<ReturnType<typeof cronResultOf>> }) {
-  return (
-    <div
-      style={{
-        display: 'inline-flex', alignItems: 'center', gap: 8, flexWrap: 'wrap',
-        border: '1px solid var(--border)', borderRadius: 6, padding: '5px 10px',
-        background: 'color-mix(in srgb, var(--fn-color-brand) 5%, transparent)',
-      }}
-    >
-      <ClockCircleOutlined style={{ color: 'var(--fn-color-brand)' }} />
-      <Typography.Text style={{ fontSize: 12 }}>{cron.message || '已完成'}</Typography.Text>
-      {cron.title && (
-        <Typography.Text type="secondary" style={{ fontSize: 12 }}>「{cron.title}」</Typography.Text>
-      )}
-      <Typography.Text type="secondary" className="mono" style={{ fontSize: 11 }}>
-        {cron.automationId}
-      </Typography.Text>
-      {cron.nextRunAt && (
-        <Typography.Text type="secondary" style={{ fontSize: 11 }}>
-          下次 {fmtDateTime(cron.nextRunAt)}
-        </Typography.Text>
-      )}
-      <Button
-        size="small"
-        type="link"
-        style={{ padding: 0, height: 18, fontSize: 12 }}
-        onClick={() => switchWorkflowEdit(cron.automationId)}
-      >
-        去到定时任务
-      </Button>
-    </div>
-  );
-}
-
 function ToolResultRow({ obs }: { obs: Extract<ObservationVM, { type: 'tool-result' }> }) {
   const [viewerOpen, setViewerOpen] = useState(false);
   if (!obs.output) return null;
-  const cron = cronResultOf(obs.tool, obs.output);
   return (
     <div>
       <Typography.Text type="secondary" className="mono" style={{ fontSize: 11 }}>
         ↳ {obs.tool || 'result'}
+        {obs.latencyMs !== undefined && Number.isFinite(obs.latencyMs) && obs.latencyMs >= 0 && (
+          <span> · {formatLatency(obs.latencyMs)}</span>
+        )}
       </Typography.Text>
-      {obs.tool === 'run_program' && <ProgramResultSummary output={obs.output} />}
+      {(() => {
+        const { ResultAdorn } = resolveToolCard(obs.tool);
+        return ResultAdorn ? <ResultAdorn obs={obs} /> : null;
+      })()}
       {obs.spillTruncated && (
         // 溢出徽标（批次二百九十一，dsh spill 面消费端）：解释输出中段省略号从何而来；
         // 有定位符=read_spill 检索闭环在位（模型可自助取回），无定位符=存量落盘路径形态。
@@ -361,7 +156,14 @@ function ToolResultRow({ obs }: { obs: Extract<ObservationVM, { type: 'tool-resu
         </Tooltip>
       )}
       {obs.spillLocator && <SpillViewer locator={obs.spillLocator} open={viewerOpen} onClose={() => setViewerOpen(false)} />}
-      {cron ? <div style={{ marginTop: 4 }}><CronResultCard cron={cron} /></div> : <OutputPre text={obs.output} />}
+      {(() => {
+        const { ResultBody, resultWhen } = resolveToolCard(obs.tool);
+        if (ResultBody && (!resultWhen || resultWhen(obs))) {
+          const Body = ResultBody;
+          return <div style={{ marginTop: 4 }}><Body obs={obs} /></div>;
+        }
+        return classifyToolOutput(obs.output) === 'json' ? <JsonCard text={obs.output} /> : <OutputPre text={obs.output} />;
+      })()}
     </div>
   );
 }
@@ -559,8 +361,18 @@ function RoundBlock({ round }: { round: RoundVM }) {
                 <span style={{ color: 'var(--text-secondary)', fontSize: 11 }}> · {formatLatency(c.latencyMs)}</span>
               )}
             </Typography.Text>
-            {c.args && <ArgsPre args={c.args} />}
-            {c.output && <OutputPre text={c.output} />}
+            {(() => {
+              const callObs = { type: 'tool-call', agent: '', tool: c.tool, args: c.args ?? '' } as ToolCallObs;
+              const { Call, callWhen } = resolveToolCard(c.tool);
+              if (Call && (!callWhen || callWhen(callObs))) {
+                const CallCard = Call;
+                return <CallCard obs={callObs} />;
+              }
+              return c.args ? <ArgsPre args={c.args} /> : null;
+            })()}
+            {c.output && (
+              classifyToolOutput(c.output) === 'json' ? <JsonCard text={c.output} /> : <OutputPre text={c.output} />
+            )}
           </div>
         ))}
         {round.reply && <ReplyRow obs={{ type: 'reply', agent: '', text: round.reply }} />}

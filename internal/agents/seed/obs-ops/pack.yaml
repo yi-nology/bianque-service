@@ -1,0 +1,14 @@
+api_version: 1
+name: obs-ops
+version: 0.4.0
+description: 可观测自诊包（社区版首批）：“监控系统的监控”——Prometheus 采集与规则面、Grafana 数据源与面板面、Elasticsearch 集群与分片面、Loki 日志查询面四技能 + 可观测自诊专家，专治监控失明场景。方法论由 oo-devops 市场包收割重写（去工具耦合），统一 ask-ops 只读采集面；编目变更块两件（flood 只读锁解除/分片分配恢复）接「诊断+处方+受审执行」范式。
+requires_credentials: [datasources] # 专家经 datasources 采集面消费外部实例（n8n/ES/loki 等）——凭证平面警告级声明（批607 披露面普及）
+provides:
+  experts:
+    - imports/obs-analyst
+  skills:
+    - prometheus-triage
+    - grafana-triage
+    - es-triage
+    - loki-triage
+changelog: CHANGELOG.md

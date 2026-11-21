@@ -84,28 +84,32 @@ docs/ 各 spec；本文件只收「代理容易踩」的硬纪律。
   「桌面常驻负载」与「构建风暴」（实测常驻 11 时套件 113s 全绿）⇒ 按 load 设闸会
   **误伤正常运行**；误报闸比没闸更坏（人只会学会绕过它）⇒ 改用「只在真慢时才触发」
   的看门狗（无误报）。预算 `BQ_WEB_TEST_BUDGET`（默认 600s）。
-- **内容资产单源纪律（2026-10-01）**：包内容唯一编辑点=上游仓 yi-nology/bianque-hub
-  （GitHub main 分支）；本仓 `internal/agents/seed/` 只是同步快照——改内容走
-  「hub → `bq-markettool seed-sync --hub <hub> --apply` → pack-lint（无 experts/ 的
-  cwd 才走内嵌源）+ go build」。直接改 seed 会在下次同步被覆盖。平台代码**不上
-  GitHub 任何形态**（主仓 origin=Forgejo git.enjoye.top/enjoydream/bianque，git push
-  直达；hub 仓 main 仅限内容资产）。
+- **内容资产单源纪律（2026-10-01 立批六四三修订）**：**分域双单源**——
+  ①**基础运维域九包**（os-basics/db-ops/docker-ops/mw-ops/nginx-ops/obs-ops/
+  k8s-ops/cicd-ops/web-ops）2026-11-21 批643 起移入本仓 `internal/agents/seed/`
+  **随二进制内置分发，编辑点=本仓 seed**（hub 侧已删，原「等位可接管」语义退役）；
+  ②**生态/站点对接包**（gitlab-ops/n8n-ops/oo-devops/kylin-insight）+贡献模板
+  chain-starter 仍在 hub（GitHub main），编辑点=hub，改动走「hub → `bq-markettool
+  seed-sync --hub <hub> --apply` → pack-lint（无 experts/ 的 cwd 才走内嵌源）+
+  go build」。⚠ seed-sync 只吃 hub 仍在的包——对九基础包跑 seed-sync 会报
+  「hub 包缺 pack.yaml」，属预期（它们已不归 hub 管）。直接改 seed 的**生态包**
+  会在下次同步被覆盖；直接改 seed 的**基础包**是正路。平台代码**不上 GitHub 任何
+  形态**（主仓 origin=Forgejo git.enjoye.top/enjoydream/bianque，git push 直达；
+  hub 仓 main 仅限内容资产）。
 - **OSS 出口例外（批次五百五十一）**：开源出口单源=github.com/tuxbuddy/bianque，**仅经
   oss-sync 同步器导出**（策略单源=仓根 oss-sync-policy.yaml + internal/tooling/ossync；
   只 commit 不 push），**禁直推 GitHub 任何形态**——直推绕过禁词门禁与管辖面。公开侧自有件
   源单=deploy/oss/（策略排除，永不导出）；公仓 CI 用同一 policy 跑 verify-only 复验；
   公开仓创建与 push=用户显式外向动作。此例外只适用于 tuxbuddy/bianque。
-- **hub 13 包 vs 内嵌 seed 6 包：这是设计，不是缺口（2026-10-20 核实）**：
-  hub 有 13 包（chain-starter/cicd-ops/db-ops/docker-ops/gitlab-ops/k8s-ops/
-  mw-ops/n8n-ops/nginx-ops/obs-ops/oo-devops/os-basics/web-ops），而内嵌
-  `internal/agents/seed/` 只有 6 包（argus-review/chain-starter/obs-insight/
-  om-gitlab-ci/os-basics/zentao-mini——后 4 个是**主仓专属**，hub 反而没有）。
-  差集 11 包 = **扩展包**（经 markettool / seed-sync 落到运行时 `experts/`，
-  不是内嵌种子的一部分）。所以：**别把它当「同步漏了」去补仓**——那会把
-  扩展包体积塞进主仓二进制，且违反内容单源。`skills-lock.json` 只锁 seed 的
-  36 个文件（锁是 seed-sync 写的），扩展包无锁属预期（packlint 对「目录里有
-  而锁里没有」只报**计数警告**，不 fatal）。真正该跟的是 hub 侧 validator 的
-  判据问题（已提 bianque-hub#1）。
+- **hub 5 包 vs 内嵌 seed 15 包（批643 后构成，2026-11-21）**：hub 只剩
+  chain-starter（贡献模板）/gitlab-ops/n8n-ops/oo-devops（生态参考库）/kylin-insight
+  （站点对接）——oo-devops 是刻意不进缺省分发的参考库（A 案 hub 单源）。内嵌
+  seed=15 包（6 原有 + 批643 基础九包），skills-lock 全 seed 锁（SKILL.md/pack.yaml/
+  agent.yaml 三类全量）。**手改 seed 基础包后必须刷锁**：走一次任意在册包的
+  seed-sync（如 --packs chain-starter，无操作也会整锁刷新），否则 pack-lint 以
+  「skills-lock 漂移」红。slug 数钉子在 `internal/agents/packs_test.go`（33→47，
+  测试注释按批留史）。路由 golden/工具卡注册表/prompt 基线都是 seed 面的联动钉子
+  （批643 实弹：nginx 502 golden 改判、prompt 基线 -update、均在内）。
 - **e2e 已全沙盘化（2026-10-01）**：experts/knowledge/RAG 三隔离件
   （BQ_EXPERTS_DIR/BQ_KNOWLEDGE_DIR/BQ_RAG_BACKEND=local）+ 沙盘空目录起步由内嵌
   seed 首启落盘——e2e 不再读写本机 `experts/`、`knowledge/` 与共享 Milvus；

@@ -30,7 +30,7 @@ platform/script-assistant	6083
 platform/terminal-assistant	6029
 platform/websearch	1466
 specialists/io-analysis	9130
-specialists/k8s-health	8139
+specialists/k8s-health	8175
 specialists/memory-analysis	9589
 specialists/network-analysis	9695
 specialists/security-assistant	10485
@@ -39,3 +39,13 @@ workflow/log-analysis	7224
 workflow/perf-tuning	8138
 workflow/rootcause-analysis	7534
 workflow/verdict-judge	6871
+imports/cache-analyst	3351
+imports/docker-analyst	6718
+imports/k8s-workload-analyst	3792
+imports/mq-analyst	3401
+imports/mysql-analyst	3144
+imports/nginx-platform-analyst	2383
+imports/obs-analyst	4644
+imports/pg-analyst	2871
+imports/pipeline-analyst	3977
+imports/web-inspector	3991

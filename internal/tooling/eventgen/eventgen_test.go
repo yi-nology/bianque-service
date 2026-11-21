@@ -13,12 +13,15 @@ import (
 // （与 ts-gen 同款形态：漂移检查挂在 go test 上，不另设 Makefile 检查目标。）
 func TestGeneratedFileUpToDate(t *testing.T) {
 	want := Render(events.All())
-	got, err := os.ReadFile("../../../web/src/types/eventkinds.ts")
+	got, err := os.ReadFile("../../../bianque-frontend/src/types/eventkinds.ts")
 	if err != nil {
+		if os.IsNotExist(err) {
+			t.Skip("前端兄弟仓不在位——eventkinds.ts 契约面由 bianque-frontend 仓承接")
+		}
 		t.Fatalf("读生成物失败（先跑 make event-gen）: %v", err)
 	}
 	if string(got) != want {
-		t.Fatalf("web/src/types/eventkinds.ts 与 Go 词汇表不一致：跑 make event-gen")
+		t.Fatalf("bianque-frontend/src/types/eventkinds.ts 与 Go 词汇表不一致：跑 make event-gen")
 	}
 }
 

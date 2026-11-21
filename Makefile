@@ -20,7 +20,7 @@ BQ_TOOLS_BIN ?= $(CURDIR)/tools/dist/bianque-tools
 # cover-gate 覆盖率阈值（internal/ 业务代码；生成层 biz/ 与 main.go 装配不计）。
 COV_MIN  := 58
 
-.PHONY: run build build-console console-build idl-gen ts-gen vet fmt-check lint test race cover cover-gate pack-lint doctor tools-dist web-test e2e eval-golden release-standalone architecture-check probe-check alert-metrics-check scheduler-pkg-check api-body-types-check ledger-sections-check makefile-refs-check ci-gate-parity-check ci-modes-check shell-var-boundary-check doctor-env-check deploy-gate-check deploy-preflight-check config-ref-check config-check vuln pkgcov-check pkgcov-baseline prompt-surface-check legacy-projection-check session-url-single-source-check web-lint ci-verify ci-static ci-web ci-go-test ci-deps verify check clean
+.PHONY: run build idl-gen ts-gen vet fmt-check lint test race cover cover-gate pack-lint doctor tools-dist e2e eval-golden release-standalone architecture-check probe-check alert-metrics-check scheduler-pkg-check api-body-types-check ledger-sections-check makefile-refs-check ci-gate-parity-check ci-modes-check shell-var-boundary-check doctor-env-check deploy-gate-check deploy-preflight-check config-ref-check config-check vuln pkgcov-check pkgcov-baseline prompt-surface-check ci-verify ci-static ci-go-test ci-deps verify check clean
 
 run: ## 本地启动（standalone，默认 -env local；工具面缺 tools/dist 产物时告警降级，make tools-dist 构建）
 	$(EXPORT) BQ_TOOLS_BIN='$(BQ_TOOLS_BIN)' go run . -env $(ENV)
@@ -37,10 +37,17 @@ tools-test: ## tools 包测试（monorepo 合并后随主门禁）
 build: ## 编译本机二进制（控制台为回退单文件页）
 	$(EXPORT) CGO_ENABLED=0 go build -ldflags "$(LDFLAGS)" -o bin/$(BIN) .
 
-console-build: ## 控制台前端构建（web/dist；embedded_console 打包前置；pnpm 生态）
-	cd web && pnpm install --frozen-lockfile && pnpm build
+# 批六四六拆仓：前端=独立仓 bianque-frontend（兄弟目录约定，同 seed-sync 的 ../bianque-hub）。
+# 控制台构建在彼仓（pnpm build → dist/）；本仓默认构建=回退单文件页（console_stub.go），
+# 内嵌兜底能力保留：把前端 dist 拷到 web/dist 后跑 build-console。
+CONSOLE_DIST ?= ../bianque-frontend/dist
+FRONTEND_DIR ?= ../bianque-frontend
 
-build-console: console-build ## 编译本机二进制（内嵌 React 控制台）
+console-build: ## 从前端兄弟仓取 dist 供内嵌（bianque-frontend pnpm build 产物）
+	@test -d $(CONSOLE_DIST) || { echo "前端 dist 不存在：$(CONSOLE_DIST)"; echo "  先在 ../bianque-frontend 跑 pnpm build，或 CONSOLE_DIST=<路径> make console-build"; exit 1; }
+	mkdir -p web/dist && cp -R $(CONSOLE_DIST)/. web/dist/
+
+build-console: ## 编译本机二进制（内嵌 React 控制台；需先 make console-build 注入前端 dist）
 	$(EXPORT) CGO_ENABLED=0 go build -tags embedded_console -ldflags "$(LDFLAGS)" -o bin/$(BIN) .
 
 architecture-check: ## 架构治理门禁（docs/architecture-policy.yaml 规则逐条执行；--report 看超长清单）
@@ -55,13 +62,8 @@ alert-metrics-check: ## 告警指标名一致性门禁（告警规则引用的�
 scheduler-pkg-check: ## 调度器簇包边界门禁（簇子包不得 import 根包；契约包必须 leaf）
 	@$(EXPORT) bash scripts/check-scheduler-pkg-boundary.sh
 
-api-body-types-check: ## 前端 API 请求体类型化门禁（post 的 body 须受 IDL Req 类型约束——防新增端点漏加）
-	@test -f web/scripts/check-api-body-types.mjs || { \
-		echo "api-body-types-check: 门禁脚本 web/scripts/check-api-body-types.mjs 缺失 —— 本门禁本次未执行"; \
-		echo "  判据：脚本已随 070d0eea 入库，缺失即仓库损坏，不是「可以跳过」的理由（批次四百二十三）"; \
-		exit 1; \
-	}
-	@cd web && node scripts/check-api-body-types.mjs
+api-body-types-check: ## （批六四六迁 bianque-frontend 仓）API 请求体类型化门禁随前端代码走
+	@echo "api-body-types-check 已随批六四六拆仓迁至 bianque-frontend 仓 CI——本仓不再执行。"
 
 ledger-sections-check: ## 台账段号连续性门禁（§8.N 无缺口、无未登记重复——防并发部分暂存丢段落）
 	@$(EXPORT) bash scripts/check-ledger-sections.sh
@@ -87,8 +89,8 @@ deploy-gate-check: ## 部署后健康闸判定面门禁（内部部署脚本 的
 deploy-preflight-check: ## 发版连通性预检判定面门禁（目标不可达要在**编译前**就拦下并归因——防白烧构建窗口 + 防「发了一半」误判）
 	@$(EXPORT) bash scripts/check-deploy-preflight.sh
 
-web-lint: ## 前端静态检查（eslint；package.json 早有 lint 脚本，但此前**无门禁调用它**——已提交文件里的未用变量错误因此长期无人拦）
-	@cd web && { [ -d node_modules ] || { echo "web/node_modules 未安装：cd web && pnpm install"; exit 1; }; } && pnpm lint
+web-lint: ## （批六四六迁 bianque-frontend 仓）前端 eslint 随前端代码走
+	@echo "web-lint 已随批六四六拆仓迁至 bianque-frontend 仓 CI——本仓不再执行。"
 
 # ── 门禁清单的**单一事实源**（批次四百二十三）─────────────────────────────
 # 本仓的门禁清单只写在**一处**：ci-verify 的依赖行。
@@ -122,24 +124,22 @@ ci-static: fmt-check vet architecture-check api-body-types-check \
 	scheduler-pkg-check config-ref-check config-check pack-lint event-check write-owner-check \
 	prompt-surface-check legacy-projection-check session-url-single-source-check ci-gate-parity-check shell-var-boundary-check ci-modes-check ## 静态与结构类门禁（只需 Go 工具链；秒级）
 
-ci-web: web-test web-lint ## 前端门禁（需 node/pnpm）
-
 ci-go-test: cover-gate pkgcov-check ## Go 测试与覆盖率面（慢）
 
 ci-deps: vuln ## 依赖漏洞面（需 govulncheck）
 
-ci-verify: ci-static ci-web ci-go-test ci-deps ## CI 门禁聚合（= 四道面的并集；判据源单一：本地 make verify 与 CI 跑同一份清单）
+ci-verify: ci-static ci-go-test ci-deps ## CI 门禁聚合（批六四六拆仓：ci-web 面迁 bianque-frontend 仓）
 
 verify: ci-verify lint ## 提交前门禁聚合（本地；= CI 门禁面 + lint；lint 判据源 .golangci.yml）
 
 idl-gen: ## IDL 变更后重建 biz 层（hz update 增量：新方法 append，已有 handler 体不覆盖；与 ts-gen 成对跑）
 	$(EXPORT) hz update --idl idl/bianque.thrift
 
-ts-gen: ## IDL 变更后重建前端 wire 类型（idl/*.thrift → web/src/types/api；与 idl-gen 成对跑，漂移由 ts 契约测试拦截）
-	$(EXPORT) go run ./cmd/tool ts-gen --idl idl --out web/src/types/api
+ts-gen: ## IDL 变更后重建前端 wire 类型（idl/*.thrift → 前端兄弟仓 src/types/api；与 idl-gen 成对跑，漂移由前端仓契约测试拦截）
+	$(EXPORT) go run ./cmd/tool ts-gen --idl idl --out $(FRONTEND_DIR)/src/types/api
 
-event-gen: ## 事件词汇表生成（Go kinds.go → web/src/types/eventkinds.ts；与 ts-gen 分文件产出，勿合并）
-	$(EXPORT) go run ./cmd/tool event-gen --out web/src/types/eventkinds.ts
+event-gen: ## 事件词汇表生成（Go kinds.go → 前端兄弟仓 src/types/eventkinds.ts；与 ts-gen 分文件产出，勿合并）
+	$(EXPORT) go run ./cmd/tool event-gen --out $(FRONTEND_DIR)/src/types/eventkinds.ts
 
 event-check: ## 事件载荷字面量门禁（裸 map[string]any 只准出现在 internal/engine/events；豁免见 docs/EVENT_PAYLOAD_ALLOWLIST.txt）
 	$(EXPORT) go run ./cmd/tool event-check
@@ -228,12 +228,10 @@ write-owner-check: ## 状态列写者单源门禁（docs/write-owners.yaml × AS
 prompt-surface-check: ## 模型可见文本面门禁（预算 ratchet / 未完成标记 / 未渲染模板 / includes 重复；批次五百一十五）
 	$(EXPORT) go run ./cmd/tool prompt-surface-check
 
-session-url-single-source-check: ## 会话 URL 写点单源门禁（#/sessions/<id> 的写只准在 selectSession 单源；第二写点/删单源即红——D1 结构防线）
-	@$(EXPORT) bash scripts/check-session-url-single-source.sh
-
-legacy-projection-check: ## 视图层直引派生工具门禁（派生逻辑单源=runtime/projections；直引即红；豁免=docs/LEGACY_PROJECTION_ALLOWLIST.txt；批次五百五十六 P3-c）
-	@$(EXPORT) bash scripts/check-legacy-projection-paths.sh
-
+session-url-single-source-check: ## （批六四六迁 bianque-frontend 仓）会话 URL 单源门禁随前端代码走
+	@echo "session-url-single-source-check 已随批六四六拆仓迁至 bianque-frontend 仓 scripts/——本仓不再执行。"
+legacy-projection-check: ## （批六四六迁 bianque-frontend 仓）前端投影单源门禁随前端代码走
+	@echo "legacy-projection-check 已随批六四六拆仓迁至 bianque-frontend 仓 scripts/——本仓不再执行。"
 pack-lint: ## 领域包静态校验（与 reload 同一矩阵；./experts 优先，缺目录回退内嵌 seed）
 	go run ./cmd/tool pack-lint
 
@@ -247,8 +245,8 @@ doctor: ## 平台自检（一条命令看全貌：工具面二进制/领域包/�
 check: ci-verify race tools-test ## 完成度门禁聚合（DONE_CHECKLIST §2；门禁清单源 = ci-verify）
 
 
-web-test: ## 前端单测（vitest；**经 scripts/run-web-test.sh**：输出落文件(verbose reporter，可定位卡点) + 计时 + 超时看门狗(超预算即带诊断 exit 124) + 并发 pnpm 预检——批次五百五十六收官实弹：裸跑被拖到 900s 超时且零诊断（输出被管道吞掉 + 机器被并发榨干），故把「可诊断」与「不踩并发」钉进执行入口；worker 上限在 vite.config.ts 的 maxWorkers，不走 CLI——**pnpm 不转发 CLI 参数给 vitest**，实测 `pnpm test -- <文件>` 不过滤 ⇒ 批四百六十把上限挪进配置，消掉「4 文件渲染超时假红」；testTimeout=15s 裕度同在 vite.config 段〔批二百四十八〕）
-	@bash scripts/run-web-test.sh
+web-test: ## （批六四六迁 bianque-frontend 仓）前端单测随前端代码走
+	@echo "web-test 已随批六四六拆仓迁至 bianque-frontend 仓——本仓不再执行。"
 
 e2e: ## 端到端验收（mock 模式一键跑 DONE_CHECKLIST §1 核心用例）
 	./scripts/e2e-acceptance.sh

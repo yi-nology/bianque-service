@@ -12,16 +12,9 @@
 # internal/console/index.html（embedded 构建由 console_dist.go 嵌 web/dist）、
 # internal/engine/tools/validate.py——对应下方 COPY，缺一编译即炸。
 
-# ── 阶段 1：控制台（pnpm+vite → web/dist；web 源不变时命中缓存层）──
-FROM node:22-alpine AS console
-WORKDIR /src/web
-RUN corepack enable
-COPY web/package.json web/pnpm-lock.yaml ./
-RUN pnpm install --frozen-lockfile
-COPY web/ ./
-RUN pnpm build
-
-# ── 阶段 2：主程序（内嵌控制台；私有模块走 GOPRIVATE+netgo 拉取）──
+# ── 主程序（批六四六拆仓：前端=独立仓 bianque-frontend 独立容器交付——
+# 控制台内嵌阶段退役；直连后端 /console 为回退单文件页（console_stub.go）。
+# 要内嵌兜底时：把前端 dist 拷到构建上下文 web/dist 并恢复 -tags embedded_console）──
 FROM golang:1.27-alpine AS build
 ARG VERSION=dev
 WORKDIR /src
@@ -38,8 +31,7 @@ COPY docs/ docs/
 COPY experts/ experts/
 COPY knowledge/ knowledge/
 COPY *.go ./
-COPY --from=console /src/web/dist web/dist
-RUN CGO_ENABLED=0 go build -tags embedded_console \
+RUN CGO_ENABLED=0 go build \
     -ldflags "-s -w -X main.version=${VERSION} \
       -X git.enjoye.top/enjoydream/ekit/version.Version=${VERSION} \
       -X git.enjoye.top/enjoydream/ekit/version.BuildCommit=${VERSION}" \

@@ -103,3 +103,4 @@ __pycache__/
 # .video_agent 是代理插件 scratch（plugin_root 指向本机缓存）——不锚定仓根，
 # 任意深度（实测落过 web/src/ 下）都忽略。
 .video_agent/
+.vite/

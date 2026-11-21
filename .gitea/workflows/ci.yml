@@ -3,7 +3,7 @@
 # ⚠️ 门禁清单的**单一事实源是 Makefile 的 ci-verify 目标**（批次四百二十三）——
 # 本文件只负责「准备环境 + 调用它」，**不手抄门禁清单**。
 #   此前本文件手搓 6 步（gofmt/vet/lint/test/coverage/e2e），而仓内 20 道门禁
-#   （architecture-check / web-test / web-lint / api-body-types-check /
+#   （architecture-check / ——批六四六拆仓：web 面迁 bianque-frontend 仓——
 #     ledger-sections-check / makefile-refs-check / doctor-env-check /
 #     deploy-gate-check / tenant-check / guard-check / probe-check /
 #     alert-metrics-check / scheduler-pkg-check / config-ref-check /
@@ -27,22 +27,8 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version: 'stable'
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '22'
-      # pnpm 走 corepack（node 自带）：不引第三方 action —— Gitea 上第三方
-      # action 的拉取/兼容是额外风险，而 corepack 只多一行。
-      - name: pnpm
-        run: |
-          corepack enable
-          corepack prepare pnpm@11 --activate
-          pnpm --version
-      # 本仓当前**无私有模块依赖**：go.mod 全为公开路径（github.com/…）且**零 replace**
-      # （批次四百二十三核实）⇒ 不再需要 netrc 凭据。此前这一步挂着
-      # PRIVATE_MODULE_NETNC secret，是「依赖面已消失但配置还在」的死配置。
-      # 若将来重新引入私有模块，在此恢复 netrc 步骤并设 GOPRIVATE。
-      - name: 前端依赖
-        run: cd web && pnpm install --frozen-lockfile
+      # 批六四六拆仓：前端=独立仓 bianque-frontend（其 CI 自跑 lint/test/build），
+      # 本仓 CI 退为纯 Go 面——node/pnpm 步骤随之退役。
       # lint 由 action 承担（判据源是 .golangci.yml；版本钉 v2.14.0 与本地一致，
       # 免得「CI 用 latest / 本地用 brew」⇒ 同一份配置两套判据）。
       - name: lint

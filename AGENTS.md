@@ -60,30 +60,23 @@ docs/ 各 spec；本文件只收「代理容易踩」的硬纪律。
   自产文件勿手编，config-local 手加 anon_quota 会撞生成器重复键。
 - `experts/` 是 gitignore 运行时目录（启动自 seed 落盘+reload 重扫）——专家/技能/
   包定义的提交源在 `internal/agents/seed/`，直接改 experts/ 的改动会被冲掉。
-- 改 web/ 后 `make console-build` 与 go build 必须**成对**：控制台 embed 进二进制，
-  只跑一边=跑旧产物。
+- **批六四六拆仓**：前端=独立仓 **bianque-frontend**（兄弟目录约定，`FRONTEND_DIR ?=
+  ../bianque-frontend`）——`web/` 不在本仓。本仓默认构建=回退单文件页（console_stub.go）；
+  **内嵌兜底**=`make console-build`（从前端仓 dist 注入 web/dist）+ `build-console`
+  （-tags embedded_console）——此时仍须成对（注入后不重编=跑旧产物）。IDL→TS 类型：
+  `make ts-gen` 出口=前端兄弟仓 `src/types/api/`（生成件在前端仓提交，其契约测试拦漂移）。
+  前端全量门禁（lint/test/build/投影单源/URL 单源/api-body-types）都在前端仓 CI。
 - **别在脚本运行期间编辑它**（2026-11-12 实弹：215 发版脚本被带崩）：bash 是按**字节
   偏移增量读取**脚本的——脚本跑到一半时改动文件，后续字节整体移位 ⇒ bash 从错误偏移
   继续读 ⇒ 解析出乱码命令（实弹：`command not found` + exit 127，崩在健康闸前，
   幸而部署本体已完成、现役 healthy）。⇒ **要么等它跑完再改，要么改副本再跑**；
   ⇒ 长任务期间要改同一脚本，先 `cp` 一份改副本。
-- **前端全量测试：一律走 `make web-test` + 别把输出过管道**（批次五百五十六收官实弹
-  取证）：那次后台跑前端全量（`pnpm test 2>&1 | tail -25`，900s 上限）**超时被杀且
-  零诊断**，同分钟并发的前台 `go build ./...` **同样 600s 超时** ⇒ 两个**互相独立**的
-  重任务同时被拖爆 ⇒ 病根不是「套件慢」也不是「vitest 挂死」，而是**机器被并发榨干**
-  （本机 10 核；同刻另有会话在跑 go build，自己又同时起了 vitest + go 构建）。
-  套件本身健康：load1≈4 时 **78s / 137 文件 / 1010 用例 / exit 0**，load1≈11 时
-  **113s 全绿** ⇒ 套件不慢，别再怀疑它。
-  ⇒ ① 一律走 `make web-test`（= `scripts/run-web-test.sh`：**输出永远落文件**（verbose
-    reporter ⇒ 逐条带文件路径）、打印耗时与 exit code、**超时看门狗**：超预算即打印
-    「最后完成的测试文件」+ 诊断动作并 exit 124、**并发 pnpm 改写依赖/产物 ⇒ 拒绝
-    启动**）；别再手敲 `pnpm test`。
-  ⇒ ② 后台任务的输出**不要过管道**（`| tail` 把输出缓冲吞掉，进程被杀时管道另一端
-    一起没了 ⇒ 超时=零线索，只能重跑猜）；要留证据就落文件。
-  ⚠️ **刻意没做「load 平均值闸」**：macOS 的 load average 被 I/O 等待放大，**分不清**
-  「桌面常驻负载」与「构建风暴」（实测常驻 11 时套件 113s 全绿）⇒ 按 load 设闸会
-  **误伤正常运行**；误报闸比没闸更坏（人只会学会绕过它）⇒ 改用「只在真慢时才触发」
-  的看门狗（无误报）。预算 `BQ_WEB_TEST_BUDGET`（默认 600s）。
+- **前端全量测试（批六四六迁 bianque-frontend 仓）**：在彼仓走 `pnpm test`（vite.config
+  内建 worker 上限与 15s 裕度；**教训全部随迁**：① 后台任务输出别过管道——`| tail` 把
+  缓冲吞掉，超时=零线索（批次五百五十六实弹：900s 超时零诊断，机器被并发榨干而非套件
+  慢——load1≈11 时 113s 全绿）；② 超预算看门狗落文件诊断，**刻意不做 load 闸**（macOS
+  load 被 I/O 等待放大，分不清常驻负载与构建风暴——误报闸比没闸更坏）。②条对**任何**
+  仓的后台任务都成立。
 - **内容资产单源纪律（2026-10-01 立批六四三修订）**：**分域双单源**——
   ①**基础运维域九包**（os-basics/db-ops/docker-ops/mw-ops/nginx-ops/obs-ops/
   k8s-ops/cicd-ops/web-ops）2026-11-21 批643 起移入本仓 `internal/agents/seed/`

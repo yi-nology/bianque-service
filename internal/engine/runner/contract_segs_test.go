@@ -202,7 +202,7 @@ func backendSegNames(t *testing.T) map[string]bool {
 // ── 前端侧：段位表按内容定位 ────────────────────────────────────────────────
 
 // frontendRoot 前端源码根（测试进程工作目录 = 包目录，三级上溯到仓根）。
-const frontendRoot = "../../../web/src"
+const frontendRoot = "../../../bianque-frontend/src"
 
 // segDeclRe 前端段位表的声明形态（const/let/var SEGMENTS = [...]）。
 // 用声明词兜住注释里的同名词（注释提到 SEGMENTS 不算定义）。
@@ -332,6 +332,9 @@ func extractSegmentsBlock(src string) (string, bool) {
 // ── 判据 ────────────────────────────────────────────────────────────────────
 
 func TestCompositionSegContract(t *testing.T) {
+	if _, err := os.Stat(frontendRoot); err != nil {
+		t.Skip("前端兄弟仓不在位——段位表契约面由 bianque-frontend 仓承接")
+	}
 	back := backendSegNames(t)
 	front, frontFile := frontendSegments(t)
 	t.Logf("后端段名全集（AST 派生，%d 段）%v", len(back), sortedKeys(back))

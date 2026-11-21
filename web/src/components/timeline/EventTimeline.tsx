@@ -10,6 +10,7 @@ import { useAutoScroll } from '../../hooks/useAutoScroll';
 import { useHotkeys } from '../../hooks/useHotkeys';
 import { useThrottledValue } from '../../hooks/useThrottledValue';
 import { noteScroll, recallScroll } from '../../utils/sessionScrollMemory';
+import { shouldPrefetchEarlier } from '../../utils/historyPrefetch';
 import { useAssetNav } from '../../store/assetNavStore';
 import { useSessionStore } from '../../store/sessionStore';
 import { useAuthStore } from '../../store/authStore';
@@ -201,7 +202,7 @@ export function EventTimeline({ readonly = false }: { readonly?: boolean }) {
   const earlierLoading = useSessionStore((s) => s.earlierLoading);
   const earlierExhausted = useSessionStore((s) => s.earlierExhausted);
   const loadEarlier = useSessionStore((s) => s.loadEarlier);
-  const onLoadEarlier = () => {
+  const onLoadEarlier = useCallback(() => {
     const el = scrollRef.current;
     const prevH = el?.scrollHeight ?? 0;
     const prevTop = el?.scrollTop ?? 0;
@@ -210,7 +211,7 @@ export function EventTimeline({ readonly = false }: { readonly?: boolean }) {
         if (el) el.scrollTop = prevTop + (el.scrollHeight - prevH);
       });
     });
-  };
+  }, [loadEarlier, scrollRef]);
 
   // 会话状态经 ref 供落点判定（刻意不进 deps：状态翻转不该重算落点——succeeded 那刻
   // 若重算，正看尾部的用户会被拽回顶部）。
@@ -294,6 +295,25 @@ export function EventTimeline({ readonly = false }: { readonly?: boolean }) {
     const top = recallScroll(sessionId);
     if (top !== undefined && top > 0) restorePendingRef.current = { sid: sessionId, top };
   }, [sessionId]);
+  // 历史分页预取（批次六百四十一，ZCode historyPrefetchTriggerPx 对标）：接近顶部前
+  // 2 个视口高度即自动补更早页——「加载更早」从手动按钮升级为滚动即得（手动钮保留为
+  // 首帧兜底与加载态指示）。判据单源 utils/historyPrefetch，防重复：loading 中不触发。
+  useEffect(() => {
+    const el = scrollRef.current;
+    if (!el) return;
+    const onScroll = () => {
+      if (shouldPrefetchEarlier(el.scrollTop, el.clientHeight, {
+        hasMore: eventsDropped > 0,
+        loading: earlierLoading,
+        exhausted: earlierExhausted,
+      })) {
+        onLoadEarlier();
+      }
+    };
+    el.addEventListener('scroll', onScroll, { passive: true });
+    return () => el.removeEventListener('scroll', onScroll);
+  }, [eventsDropped, earlierLoading, earlierExhausted, onLoadEarlier, scrollRef]);
+
   // 恢复触发：pending 就位 + stream 视图 + 终态 + 内容首帧渲染完成。非终态清意图
   // （运行中吸底）；内容未到保持 pending 等下一帧。
   useEffect(() => {

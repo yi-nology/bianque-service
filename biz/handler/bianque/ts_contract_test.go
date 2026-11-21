@@ -16,7 +16,7 @@ import (
 // 缺失（CI 只 checkout 本仓）⇒ 明确跳过——契约面由前端仓 CI 的「生成件已提交 +
 // api-body-types 门禁」承接，此处不装作检查过（静默假绿比跳过更糟）。
 func TestContractTSTypesFresh(t *testing.T) {
-	const frontendDir = "../../../bianque-frontend/src/types/api"
+	const frontendDir = "../../../../bianque-frontend/src/types/api"
 	if _, err := os.Stat(frontendDir); err != nil {
 		t.Skipf("前端兄弟仓不在位（%s）——TS 契约面由 bianque-frontend 仓 CI 承接", frontendDir)
 	}

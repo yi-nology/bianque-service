@@ -1,6 +1,0 @@
-apiVersion: v2
-name: bianque
-description: 扁鹊 · 智能运维——单副本 standalone 形态的 Kubernetes 部署（spec COMPETENCE_UPLIFT_SPEC §8）
-type: application
-version: 0.1.0
-appVersion: "1.0.0"

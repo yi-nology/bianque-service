@@ -18,7 +18,7 @@
 
 > ⚠️ **可用性口径（2026-10-20 订正）**：本节原标题写「滚动，零停机」，但**交付
 > 物料不支持零停机**——helm chart 是 `replicas: 1` + `strategy: Recreate`
-> （deploy/kubernetes/helm/bianque/templates/deployment.yaml:8-12），compose 也是
+> （伞仓 ../bianque/deploy/kubernetes/helm/bianque/templates/deployment.yaml:8-12，批646 拆仓迁出），compose 也是
 > 单副本（deploy/compose/docker-compose.yml:1-8）。单副本 + Recreate 意味着
 > **每次升级都是停机窗口**。客户按本节排期时，务必按停机窗口预留，不要按
 > 「零停机」承诺排期。

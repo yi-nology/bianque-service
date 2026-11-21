@@ -10,9 +10,10 @@ docs/ 各 spec；本文件只收「代理容易踩」的硬纪律。
 - 依赖方向红线：model 零内部导入；repo 不得上溯 service/engine；engine 不得依赖
   service（测试豁免）；llm 不得依赖 engine/service/repo；service 不得依赖 biz。
   新依赖方向先改 policy 再写代码；例外在 policy `exceptions` 显式登记+写拆除条件。
-- web 控制台 HTTP 只经 `web/src/api` 客户端（SSE 流式是**唯一**豁免面，但登记了
-  **2 个**文件：`hooks/useSessionEvents.ts` 与 `hooks/useOverviewActivity.ts`——
-  见 policy `web-fetch-client-only` 的 `scope_exclude`）。
+- **批646 拆仓后控制台 HTTP 纪律随前端仓走**：HTTP 只经 `src/api` 客户端（SSE 流式是
+  **唯一**豁免面，登记 **2 个**文件：`hooks/useSessionEvents.ts` 与
+  `hooks/useOverviewActivity.ts`；旧 policy `web-fetch-client-only` 规则与 `console-web`
+  模块登记已随 web/ 迁出而退役——判据面在前端仓，fetch 纪律门禁随迁=**前端仓欠账**）。
 - 前端 wire 类型是 IDL 生成件（批次一百六十五）：`web/src/types/api/`（除
   envelope.ts）由 `make ts-gen` 从 `idl/*.thrift` 生成，**禁手编**；改 IDL 必须
   `make idl-gen && make ts-gen` 成对跑，漂移由 biz/handler/bianque 的 TS 契约

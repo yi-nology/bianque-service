@@ -53,7 +53,7 @@ import (
 )
 
 // frontendSrcRoot 前端源码根（测试进程工作目录 = 包目录，三级上溯到仓根）。
-const frontendSrcRoot = "../../../bianque-frontend/src"
+const frontendSrcRoot = "../../../../bianque-frontend/src"
 
 // costContractKeys 成本口径的两条边界键——「没配价」与「免费」必须能分开。
 // 这不是抄后端：它是**契约本身**（后端必须能表达这两态、前端必须能读出这两态）。

@@ -26,11 +26,11 @@ COPY internal/ internal/
 COPY biz/ biz/
 COPY cmd/ cmd/
 COPY tools/ tools/
-COPY conf/ conf/
 COPY docs/ docs/
-COPY experts/ experts/
-COPY knowledge/ knowledge/
 COPY *.go ./
+# 批646 订正：COPY conf/ conf/ 是死重——conf/ 目录不存在（历史遗留清单），
+# fresh clone 必炸；experts/ knowledge/ 是 gitignore 运行时目录（首启由内嵌
+# seed 落盘到 data/，构建阶段 COPY 与 go:embed 清单无涉）⇒ 三行全删。
 RUN CGO_ENABLED=0 go build \
     -ldflags "-s -w -X main.version=${VERSION} \
       -X git.enjoye.top/enjoydream/ekit/version.Version=${VERSION} \

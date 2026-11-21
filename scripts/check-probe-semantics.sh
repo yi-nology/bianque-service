@@ -23,16 +23,27 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT" || exit 1
 
 # 扫描目标（glob 展开为空则跳过，不报错）。
+# 批646 拆仓：kubernetes/ 迁往伞仓 bianque（../bianque/deploy/kubernetes）——
+# 兄弟仓在位=一并扫描；不在位（如无伞仓的环境）=打印一行留痕，不算失败
+# （compose 定义仍在本仓，探针判据面不静默缩小）。
 targets=()
 for pat in \
   "deploy/compose/Dockerfile*" \
   "deploy/compose/docker-compose*.yml" \
-  "deploy/kubernetes/helm/*/templates/*.yaml"; do
+  "deploy/kubernetes/helm/*/templates/*.yaml" \
+  "../bianque/deploy/kubernetes/helm/*/templates/*.yaml"; do
   # shellcheck disable=SC2206
   for f in ${pat}; do
     [ -f "$f" ] && targets+=("$f")
   done
 done
+UMBRELLA_CHARTS=0
+for f in ../bianque/deploy/kubernetes/helm/*/templates/*.yaml; do
+  [ -f "$f" ] && UMBRELLA_CHARTS=$((UMBRELLA_CHARTS+1))
+done
+if [ "${UMBRELLA_CHARTS}" -eq 0 ]; then
+  echo "probe-check: 伞仓 ../bianque 不在位——k8s chart 探针面本轮未扫（拆仓后 chart 归伞仓管）" >&2
+fi
 
 if [ "${#targets[@]}" -eq 0 ]; then
   echo "probe-check: 未找到探针声明文件（范围：deploy/ 下 Dockerfile*、docker-compose*.yml、helm templates/*.yaml）" >&2

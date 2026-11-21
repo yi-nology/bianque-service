@@ -202,7 +202,7 @@ func backendSegNames(t *testing.T) map[string]bool {
 // ── 前端侧：段位表按内容定位 ────────────────────────────────────────────────
 
 // frontendRoot 前端源码根（测试进程工作目录 = 包目录，三级上溯到仓根）。
-const frontendRoot = "../../../bianque-frontend/src"
+const frontendRoot = "../../../../bianque-frontend/src"
 
 // segDeclRe 前端段位表的声明形态（const/let/var SEGMENTS = [...]）。
 // 用声明词兜住注释里的同名词（注释提到 SEGMENTS 不算定义）。

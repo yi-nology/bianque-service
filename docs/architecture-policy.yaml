@@ -331,11 +331,6 @@ modules:
     requires: [] # TS 代码生成面：工具件
     owner: platform
     managed: true
-  - id: console-web
-    roots: [web/src]
-    requires: [] # 浏览器端：HTTP 只经 src/api 客户端封装（例外见 rules.web）
-    owner: console
-    managed: true
   - id: tooling
     roots: [internal/tooling]
     # 工具面（门禁/生成/治理）的真实依赖：门禁要读策略与专家定义、路由回归要打
@@ -902,29 +897,6 @@ rules:
         want: miss
     scope_exclude:
       - internal/memstore
-  - id: web-fetch-client-only
-    desc: 控制台 HTTP 只经 src/api 客户端（例外：SSE 流式需要原生 fetch）
-    scope: [web/src]
-    include: ["*.ts", "*.tsx"]
-    ignore_test: true
-    # 判据面是**源码文本**（逐行；// 注释行不判）——它禁的是调用形态而不是
-    # import 路径。豁免面用 scope_exclude 表达（api 客户端目录 + 两个 SSE 流式
-    # 钩子），两个执行体同名机制、字段名一致。
-    forbid_regex: "(^|[^.\\w])fetch\\(" # RE2 无后顾断言：行首或非 ./字元 前缀的裸 fetch(
-    examples:
-      # 判据面是**源码行**（与 import 规则不同）：样例就是一行真实形态的调用。
-      - text: 'const r = await fetch("/api/x")'
-        want: hit
-      - text: 'fetch("/api/x")' # `^` 支：行首即裸 fetch(
-        want: hit
-      - text: 'const r = await api.fetch("/api/x")' # 方法调用不是裸 fetch
-        want: miss
-      - text: '// SSE 钩子里用 fetch( 做流式读取' # 注释行不判
-        want: miss
-    scope_exclude:
-      - web/src/api
-      - web/src/hooks/useSessionEvents.ts # SSE 流式（fetch 流式读取，EventSource 不适用）
-      - web/src/hooks/useOverviewActivity.ts # 总览实时活动流 SSE（一百五十八，同 useSessionEvents 连接纪律；拆除条件=端点改经 api 客户端流式封装）
 
 # ── 全局阈值（结构债判据；两条独立线，合并会互相掩盖）──
 thresholds:

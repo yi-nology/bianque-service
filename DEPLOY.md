@@ -74,7 +74,7 @@ bianque tool deploy --dir /opt/bianque --check-only
 ## 6. cluster 形态（Phase③）
 **推荐：docker compose 一键部署见 deploy/compose/README.md**（应用+PG+Redis+NATS 四容器，
 产物本机预构建、内网构建期零拉取；2026-09-18 已实弹部署 215:/opt/bianque）。
-三依赖最小参考 deploy/docker-compose.yml（PG+Redis+NATS）；
+三依赖最小参考伞仓 `../bianque/deploy/docker-compose.yml`（PG+Redis+NATS；批646 拆仓迁出）；
 systemd 同理多副本：各自 -env cluster-a/cluster-b（不同端口与 instance_id）。
 双副本下审批中断恢复与过期收敛由各副本 15s 周期扫描接手（条件迁移保证不双跑）。
 

@@ -213,7 +213,7 @@ func TestValidateGraphDeadEdgeParityWithTS(t *testing.T) {
 	// bianque-frontend 仓（前端 deadedge.test.ts 读其本仓文件）；Go 侧读兄弟仓。
 	// 兄弟仓缺失（CI 只 checkout 本仓）⇒ 明确跳过——单源对拍由本地开发（兄弟在位）
 	// 全检，不装作检查过。
-	parityPath := filepath.Join("..", "..", "bianque-frontend", "src", "utils", "chainGraph", "graphDeadEdgeParity.json")
+	parityPath := filepath.Join("..", "..", "..", "bianque-frontend", "src", "utils", "chainGraph", "graphDeadEdgeParity.json")
 	raw, err := os.ReadFile(parityPath)
 	if err != nil {
 		if os.IsNotExist(err) {

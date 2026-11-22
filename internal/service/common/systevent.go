@@ -10,8 +10,8 @@ import (
 	"git.enjoye.top/enjoydream/bianque/internal/redact"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
 	"github.com/oagentkit/guardx/logredact"
+	"github.com/oekit/pkg/pii"
 	"github.com/yi-nology/goagent-kernel/eventbus"
-	"github.com/yi-nology/goagent-kernel/pii"
 	"gorm.io/gorm"
 )
 

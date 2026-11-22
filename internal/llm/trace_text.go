@@ -16,7 +16,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/oagentkit/guardx/logredact"
-	"github.com/yi-nology/goagent-kernel/pii"
+	"github.com/oekit/pkg/pii"
 )
 
 // SanitizeTraceText 永久留存面正文脱敏（logredact 值模式 → PII）。

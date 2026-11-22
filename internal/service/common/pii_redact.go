@@ -8,7 +8,7 @@
 package common
 
 import (
-	"github.com/yi-nology/goagent-kernel/pii"
+	"github.com/oekit/pkg/pii"
 
 	"git.enjoye.top/enjoydream/bianque/internal/redact"
 )

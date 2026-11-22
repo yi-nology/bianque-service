@@ -30,7 +30,7 @@ import (
 
 	"github.com/oagentkit/guardx/logredact"
 	ekiterrors "github.com/oekit/pkg/errors"
-	"github.com/yi-nology/goagent-kernel/pii"
+	"github.com/oekit/pkg/pii"
 	"github.com/yi-nology/gopkg/eventsrc"
 	"gorm.io/gorm"
 

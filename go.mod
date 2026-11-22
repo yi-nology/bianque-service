@@ -40,7 +40,7 @@ require (
 	github.com/oekit/metrics v0.4.3
 	github.com/oekit/middleware v0.23.0
 	github.com/oekit/network v0.12.0
-	github.com/oekit/pkg v0.56.0
+	github.com/oekit/pkg v0.57.0
 	github.com/oekit/registry/nacos v0.2.0
 	github.com/oekit/timertask v0.5.12
 	github.com/oekit/timertask/redis v0.2.22
@@ -50,7 +50,7 @@ require (
 	github.com/redis/go-redis/v9 v9.23.0
 	github.com/santhosh-tekuri/jsonschema/v6 v6.0.3
 	github.com/yi-nology/agent-memory v0.16.0
-	github.com/yi-nology/goagent-kernel v0.64.2
+	github.com/yi-nology/goagent-kernel v0.66.1
 	github.com/yi-nology/gopkg v0.3.0
 	go.opentelemetry.io/otel v1.47.0
 	go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracehttp v1.47.0

@@ -54,8 +54,8 @@ import (
 	"git.enjoye.top/enjoydream/bianque/internal/service/packknowledge"
 	"git.enjoye.top/enjoydream/bianque/internal/skills"
 	"github.com/oagentkit/toolgate/policy"
+	"github.com/oekit/pkg/pii"
 	"github.com/yi-nology/goagent-kernel/eventbus"
-	"github.com/yi-nology/goagent-kernel/pii"
 	"github.com/yi-nology/goagent-kernel/ptc"
 	"gorm.io/gorm"
 

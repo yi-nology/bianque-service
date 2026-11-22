@@ -29,7 +29,7 @@ import (
 
 	"git.enjoye.top/enjoydream/bianque/internal/egress"
 	"git.enjoye.top/enjoydream/bianque/internal/service/common"
-	"github.com/yi-nology/goagent-kernel/pii"
+	"github.com/oekit/pkg/pii"
 	gkticket "github.com/yi-nology/gopkg/ticket"
 )
 

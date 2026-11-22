@@ -24,8 +24,8 @@ import (
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
 	"github.com/oagentkit/guardx/logredact"
 	"github.com/oagentkit/toolgate/policy"
+	"github.com/oekit/pkg/pii"
 	"github.com/yi-nology/goagent-kernel/eventbus"
-	"github.com/yi-nology/goagent-kernel/pii"
 )
 
 // Core 子结构向宿主索取的最小能力面（装配 + 日志 + 丢事件计数）——

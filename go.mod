@@ -20,7 +20,7 @@ require (
 	github.com/milvus-io/milvus-sdk-go/v2 v2.4.2
 	github.com/nats-io/nats.go v1.56.0
 	github.com/oagentkit/agent v0.15.0
-	github.com/oagentkit/guardx v0.28.0
+	github.com/oagentkit/guardx v0.29.0
 	github.com/oagentkit/llm v0.27.0
 	github.com/oagentkit/mcpkit v0.14.0
 	github.com/oagentkit/queue v0.12.0
@@ -29,6 +29,7 @@ require (
 	github.com/oagentkit/skillkit v0.10.7
 	github.com/oagentkit/textx v0.12.0
 	github.com/oagentkit/toolgate v0.17.4
+	github.com/oagentkit/toolname v0.2.0
 	github.com/oagentkit/tools v0.15.0
 	github.com/oekit/bootstrap v0.7.14
 	github.com/oekit/bootstrap/nacos v0.3.25
@@ -40,7 +41,7 @@ require (
 	github.com/oekit/metrics v0.4.3
 	github.com/oekit/middleware v0.23.0
 	github.com/oekit/network v0.12.0
-	github.com/oekit/pkg v0.57.0
+	github.com/oekit/pkg v0.59.0
 	github.com/oekit/registry/nacos v0.2.0
 	github.com/oekit/timertask v0.5.12
 	github.com/oekit/timertask/redis v0.2.22
@@ -50,7 +51,7 @@ require (
 	github.com/redis/go-redis/v9 v9.23.0
 	github.com/santhosh-tekuri/jsonschema/v6 v6.0.3
 	github.com/yi-nology/agent-memory v0.16.0
-	github.com/yi-nology/goagent-kernel v0.66.1
+	github.com/yi-nology/goagent-kernel v0.73.0
 	github.com/yi-nology/gopkg v0.3.0
 	go.opentelemetry.io/otel v1.47.0
 	go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracehttp v1.47.0

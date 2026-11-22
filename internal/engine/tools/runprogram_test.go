@@ -8,8 +8,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/oagentkit/toolname"
 	"github.com/yi-nology/goagent-kernel/ptc"
-	"github.com/yi-nology/goagent-kernel/toolname"
 
 	"git.enjoye.top/enjoydream/bianque/internal/engine/runner"
 )
@@ -98,7 +98,7 @@ func TestRunProgramGuards(t *testing.T) {
 // `.`/`-` ⇒ 模型若按原名调用会得到「函数不存在」。描述是模型唯一的信息通道，
 // 故这里钉三件事：
 //  1. 描述确实写出映射规则与实例（漏写 = 模型只能猜）；
-//  2. 实例与 kernel toolname.Normalize 的真值一致（规则单源，上游改了这里先红）；
+//  2. 实例与 oagentkit/toolname 的 Normalize 真值一致（规则单源，上游改了这里先红）；
 //  3. 端到端：按披露规则命名的绑定**真的能调到**（不是文案自说自话）。
 func TestRunProgramBindingNameDisclosure(t *testing.T) {
 	tt, err := NewRunProgram(ptc.Options{})

@@ -6,10 +6,10 @@
 // 本仓改用**一次性短时票据**：前端先用正常 Bearer 鉴权换一张 60s 的票，WS 握手
 // 只带票；票用过即焚 ⇒ 抓到 URL 的人也用不了。
 //
-// ⭐ 票据机制本身**已下沉到 agent-harness 的 `ticket` 包**（批次四百五十九）：
+// ⭐ 票据机制本身**已下沉到 guardx 的 `ticket` 包**（github.com/oagentkit/guardx/ticket，批次四百五十九）：
 // 本仓此前自写了一份（随机 id + 单次消费 + TTL + 用途绑定）——与上游机制包
 // 各写一套必然漂（上游修好了自己那份兜底就得撤）。现在本仓只留**策略面**
-// （谁能签、TTL 多长、票据用于终端面），机制面走 harness 共享原语。
+// （谁能签、TTL 多长、票据用于终端面），机制面走 guardx 共享原语。
 package terminal
 
 import (
@@ -18,8 +18,8 @@ import (
 	"sync"
 	"time"
 
+	harnessticket "github.com/oagentkit/guardx/ticket"
 	"github.com/oekit/logx"
-	harnessticket "github.com/yi-nology/goagent-kernel/ticket"
 
 	"git.enjoye.top/enjoydream/bianque/internal/auth"
 )

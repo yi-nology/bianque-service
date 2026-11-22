@@ -65,10 +65,10 @@ modules:
   # 「声明漂移无人知」正是这张表没被执行的可观测后果。
   - id: egress
     roots: [internal/egress]
-    requires: [ext:github.com/yi-nology/goagent-kernel] # 出站面（URL 面）策略：写面校验与拨号层守卫共用同一份放行面
+    requires: [ext:github.com/oagentkit] # 出站面（URL 面）策略：写面校验与拨号层守卫共用同一份放行面（netguard 已上移 oagentkit/guardx，批次六百五十六；此前登记的 ext:github.com/yi-nology/goagent-kernel 随迁零依赖即撤）
     owner: platform
     managed: true
-    notes: 纯叶子层：只认 harness 的 netguard 与 stdlib。拨号层守卫（netguard.DialFunc）闭合 DNS rebinding 窗口——写面校验是按 URL 判的，拨号层是按连接判的，两层同口径才不出现「分层放行」
+    notes: 纯叶子层：只认 guardx 的 netguard 与 stdlib。拨号层守卫（netguard.DialFunc）闭合 DNS rebinding 窗口——写面校验是按 URL 判的，拨号层是按连接判的，两层同口径才不出现「分层放行」
   - id: model
     roots: [internal/model]
     requires: [] # 纯数据层：零内部导入（含 test 文件）
@@ -296,7 +296,7 @@ modules:
     managed: true
   - id: terminal
     roots: [internal/terminal]
-    requires: [auth, ext:github.com/oekit, ext:github.com/yi-nology/goagent-kernel, ext:github.com/oagentkit] # 票据机制面走 agent-harness 的 ticket 原语（批次四百五十九）；ext:oagentkit = procx.ChildEnv（PTY 子进程白名单环境）
+    requires: [auth, ext:github.com/oekit, ext:github.com/oagentkit] # 票据机制面走 guardx 的 ticket 原语（批次四百五十九；六百五十六随 ticket 上移改指，零 kernel 依赖即撤 ext:github.com/yi-nology/goagent-kernel）；ext:oagentkit = procx.ChildEnv（PTY 子进程白名单环境）
     owner: platform
     managed: true
     # 控制台页面终端面（批次四百五十五）：本机 PTY + WebSocket。

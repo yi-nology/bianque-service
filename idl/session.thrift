@@ -129,6 +129,11 @@ struct SessionSummaryView {
     14: optional string pending_options   (api.json="pending_options")  // 结构化选项 JSON 串（[{label,target,hint}]，空=无卡）
     15: optional string team_slug (api.json="team_slug")  // 团队作用域（批次二百四十前端面；空=未挂团）
     16: optional string expert_slug (api.json="expert_slug") // 处理本会话的专家（最后环节 agent_slug，与头部专家徽标 fallback 同源；批六四四列表身份位——单机场景 localhost 零信息量，空=尚无环节）
+    17: optional bool unread (api.json="unread") // 未读标记（批六四八）：终态落定后没打开过（报告等回看）；运行中恒 false；匿名/鉴权关恒 false
+}
+
+// MarkSessionReadView 打开即落已读游标（批六四八）的空载荷回包（信封统一，无数据面）。
+struct MarkSessionReadView {
 }
 
 // PendingTargetOption 目标反问待确认卡选项（批次一百三十八；与引擎 ClarifyOption 同形）。

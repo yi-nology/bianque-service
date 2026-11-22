@@ -31,7 +31,9 @@ func OpenIsoDB(t *testing.T) *gorm.DB {
 	}
 	sqlDB, _ := db.DB()
 	sqlDB.SetMaxOpenConns(1)
-	if err := db.AutoMigrate(&model.Session{}, &model.SessionShare{}, &model.QuotaUsage{},
+	// SessionRead 未读游标（批六四八）：summary 子查询会碰该表，夹具必须跟数据契约走
+	//（批六四四 CaseStep 同款教训）。
+	if err := db.AutoMigrate(&model.Session{}, &model.SessionShare{}, &model.SessionRead{}, &model.QuotaUsage{},
 		&model.SessionInput{}, &model.ChainResume{},
 		// CaseStep：批六四四起列表 summary 的 expert_slug 走 bq_case_step 关联子查询
 		// （身份位数据契约的一部分）——夹具缺表会让 ListSummaries 直接 SQL 报错。

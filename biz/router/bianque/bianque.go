@@ -118,7 +118,8 @@ func Register(r *server.Hertz) {
 			_overview.GET("/usage-report", append(_getusagereportMw(), bianque.GetUsageReport)...)
 			// GetOverviewActivity 手写 SSE 路由（批次四百二十一登记例外）：刻意不在 IDL 声明
 			// （帧是逐条活动记录非总览视图），hz update 不会生成——须在此显式挂回，否则
-			// 契约门禁 TestHandWrittenRoutesRegistered 红（批421/批610 两次实弹：跑 idl-gen 即被删）。
+			// 契约门禁 TestHandWrittenRoutesRegistered 红（批421/批610/批644/批648 四次实弹：
+			// 跑 idl-gen 即被删）。
 			_overview.GET("/activity", append(_getoverviewactivityMw(), bianque.GetOverviewActivity)...)
 			_v1.POST("/packs", append(_createpackMw(), bianque.CreatePack)...)
 			_v1.GET("/plugins", append(_listpluginsMw(), bianque.ListPlugins)...)
@@ -161,6 +162,7 @@ func Register(r *server.Hertz) {
 			_queue.DELETE("/:input_id", append(_deletesessionqueueitemMw(), bianque.DeleteSessionQueueItem)...)
 			_input_id := _queue.Group("/:input_id", _input_idMw()...)
 			_input_id.POST("/promote", append(_promotesessionqueueitemMw(), bianque.PromoteSessionQueueItem)...)
+			_session_id.POST("/read", append(_marksessionreadMw(), bianque.MarkSessionRead)...)
 			_session_id.POST("/rename", append(_renamesessionMw(), bianque.RenameSession)...)
 			_session_id.POST("/share", append(_createsessionshareMw(), bianque.CreateSessionShare)...)
 			_share := _session_id.Group("/share", _shareMw()...)

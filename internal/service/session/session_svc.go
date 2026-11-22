@@ -572,7 +572,35 @@ func (s *SessionSvc) ListSummaries(ctx context.Context, limit int, v identity.Vi
 			teamSlugs = s.teams.SlugsOf(ctx, v.Identity)
 		}
 	}
-	return repo.ListSessionSummaries(ctx, s.db, limit, owner, teamSlugs)
+	// viewer 未读视角键（批六四八）：登录身份按身份键折算未读；匿名/鉴权关传 "local"
+	//（单机模式也有未读，落库键与 MarkRead 同一常量）；admin 不看自己的读位会漏本人
+	// 未读 ⇒ admin 同样带键（子查询按 identity 走，不影响 owner 范围过滤）。
+	viewerKey := v.Identity
+	if viewerKey == "" {
+		viewerKey = readViewerLocal
+	}
+	return repo.ListSessionSummaries(ctx, s.db, limit, owner, viewerKey, teamSlugs)
+}
+
+// readViewerLocal 鉴权关/匿名场景的未读视角键（与 MarkRead 落库键同常量）：单机
+// 无身份模式也有未读语义；多用户模式下该键只被匿名请求共享（登录面各自持键）。
+const readViewerLocal = "local"
+
+// MarkRead 打开会话即落已读游标（批六四八）：读权限守卫（不可读的会话标记无意义，
+// fetchDetail 也会先败）；幂等 upsert，重复打开无害。
+func (s *SessionSvc) MarkRead(ctx context.Context, sessionID string, v identity.Viewer) error {
+	sess, err := repo.GetSession(ctx, s.db, sessionID)
+	if err != nil {
+		return err
+	}
+	if ok := s.canView(ctx, sess, v); !ok {
+		return ekiterrors.NewForbiddenError("无权访问该会话")
+	}
+	key := v.Identity
+	if key == "" {
+		key = readViewerLocal
+	}
+	return repo.MarkSessionRead(ctx, s.db, key, sessionID)
 }
 
 // Fork 分叉会话（批次九十八，G7）：从既有会话复制出一条独立新会话——继承 entry/目标/

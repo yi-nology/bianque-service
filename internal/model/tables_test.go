@@ -41,6 +41,8 @@ import (
 var registrations = []interface{ TableName() string }{
 	// 会话域
 	Session{}, CaseStep{}, Approval{},
+	// 会话已读游标（批六四八未读标记数据面）
+	SessionRead{},
 	// 事件域
 	Event{},
 	// 可插拔平面

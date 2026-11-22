@@ -258,7 +258,7 @@ func TestListSessionSummariesScope(t *testing.T) {
 	}
 
 	// owner 非空 + 无团队 ⇒ 只取本人
-	mine, err := ListSessionSummaries(ctx, db, 50, "alice", nil)
+	mine, err := ListSessionSummaries(ctx, db, 50, "alice", "alice", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -266,7 +266,7 @@ func TestListSessionSummariesScope(t *testing.T) {
 		t.Fatalf("应只取本人会话: %+v", mine)
 	}
 	// owner 非空 + 有团队 ⇒ 本人 + 本队共享
-	withTeam, err := ListSessionSummaries(ctx, db, 50, "alice", []string{"team-1"})
+	withTeam, err := ListSessionSummaries(ctx, db, 50, "alice", "alice", []string{"team-1"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -274,7 +274,7 @@ func TestListSessionSummariesScope(t *testing.T) {
 		t.Fatalf("应含本人 + 本队会话: %+v", withTeam)
 	}
 	// owner 空 ⇒ 全量
-	all, err := ListSessionSummaries(ctx, db, 50, "", nil)
+	all, err := ListSessionSummaries(ctx, db, 50, "", "alice", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -515,7 +515,7 @@ func TestListSessionSummariesExpertSlug(t *testing.T) {
 	seedStep(t, db, "s-exp", "", statemachine.StatusSucceeded, 2) // 空 slug 环节不截胡
 	seedStep(t, db, "s-exp", "workflow/system-patrol", statemachine.StatusSucceeded, 3)
 
-	sums, err := ListSessionSummaries(ctx, db, 50, "alice", nil)
+	sums, err := ListSessionSummaries(ctx, db, 50, "alice", "alice", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -528,5 +528,84 @@ func TestListSessionSummariesExpertSlug(t *testing.T) {
 	}
 	if got := byID["s-none"]; got != "" {
 		t.Fatalf("无环节会话 expert_slug 应为空，got %q", got)
+	}
+}
+
+// 判据（批六四八未读标记）：Unread=终态 && 游标缺席或游标早于最后内容写；运行中
+// 恒 false；viewer 空（匿名面）恒 false；MarkSessionRead 幂等 upsert 后转已读。
+func TestListSessionSummariesUnread(t *testing.T) {
+	db, ctx := repoFixture(t)
+	seedSessionRow(t, db, "s-done", "alice", model.SessionSucceeded, time.Now().Add(-2*time.Hour))
+	seedSessionRow(t, db, "s-live", "alice", model.SessionRunning, time.Now().Add(-time.Hour))
+	seedSessionRow(t, db, "s-fresh", "alice", model.SessionSucceeded, time.Now())
+
+	// 初始：两个终态全未读（无游标），运行中不挂
+	sums, err := ListSessionSummaries(ctx, db, 50, "", "alice", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	byID := map[string]bool{}
+	for _, s := range sums {
+		byID[s.SessionID] = s.Unread
+	}
+	if !byID["s-done"] || !byID["s-fresh"] {
+		t.Fatalf("终态会话应未读: %+v", byID)
+	}
+	if byID["s-live"] {
+		t.Fatalf("运行中会话不应挂未读: %+v", byID)
+	}
+
+	// 打开 s-done（游标=现在）→ 已读；s-fresh 的 updated_at（刚写的种子值）晚于游标的
+	// 可能性被排除（游标更晚）→ 已读
+	if err := MarkSessionRead(ctx, db, "alice", "s-done"); err != nil {
+		t.Fatal(err)
+	}
+	sums, err = ListSessionSummaries(ctx, db, 50, "", "alice", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	byID = map[string]bool{}
+	for _, s := range sums {
+		byID[s.SessionID] = s.Unread
+	}
+	if byID["s-done"] {
+		t.Fatal("打开后应转已读")
+	}
+
+	// 内容再写（updated_at 前跳晚于游标）→ 重新未读（报告更新等回看语义）
+	if err := db.Model(&model.Session{}).Where("session_id = ?", "s-done").
+		Update("updated_at", time.Now()).Error; err != nil {
+		t.Fatal(err)
+	}
+	sums, err = ListSessionSummaries(ctx, db, 50, "", "alice", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range sums {
+		if s.SessionID == "s-done" && !s.Unread {
+			t.Fatal("游标后内容再写应重新未读")
+		}
+	}
+
+	// viewer 空（匿名/鉴权关）：恒不挂未读
+	sums, err = ListSessionSummaries(ctx, db, 50, "", "", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range sums {
+		if s.Unread {
+			t.Fatalf("匿名面不应挂未读: %+v", s)
+		}
+	}
+
+	// 游标 per-user：bob 的视角里 s-done 仍未读（alice 的游标不串）
+	sums, err = ListSessionSummaries(ctx, db, 50, "", "bob", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range sums {
+		if s.SessionID == "s-done" && !s.Unread {
+			t.Fatal("他人游标不应替 bob 消未读")
+		}
 	}
 }

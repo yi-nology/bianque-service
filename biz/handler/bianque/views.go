@@ -72,6 +72,14 @@ func optStr(s string) *string {
 	return &s
 }
 
+// optBool false → nil 不外发零值（批六四八 unread：false=无未读，wire 面省字节）。
+func optBool(b bool) *bool {
+	if !b {
+		return nil
+	}
+	return &b
+}
+
 func toStepViews(steps []model.CaseStep) []*session.StepView {
 	out := make([]*session.StepView, 0, len(steps))
 	for i := range steps {

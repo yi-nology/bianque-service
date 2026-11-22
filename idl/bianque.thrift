@@ -147,6 +147,9 @@ service BianqueAPI {
     // 他副本编排中时 accepted=true 受理，控制事件异步生效——P2-1）
     session.CancelSessionView CancelSession(1: session.CancelSessionReq req) (api.post="/api/v1/sessions/:session_id/cancel")
 
+    // 打开会话即落已读游标（批六四八未读标记）：幂等 upsert；权限=会话读权限。
+    session.MarkSessionReadView MarkSessionRead(1: session.GetSessionEventsReq req) (api.post="/api/v1/sessions/:session_id/read")
+
     // 会话标题重命名（任意状态；首条输入事件原文不动）
     common.EmptyResp RenameSession(1: session.RenameSessionReq req) (api.post="/api/v1/sessions/:session_id/rename")
 

@@ -107,6 +107,8 @@ func ListSessions(ctx context.Context, c *app.RequestContext) {
 			TargetPending: s.TargetPending, TeamSlug: optStr(s.TeamID),
 			// 批六四四：处理本会话的专家（列表身份位——单机场景 host 恒 localhost 零信息量）。
 			ExpertSlug: optStr(s.ExpertSlug),
+			// 批六四八：未读标记（终态落定后没打开过；匿名/运行中恒 false）。
+			Unread: optBool(s.Unread),
 		})
 	}
 	mw.SuccessResp(c, resp)
@@ -6796,4 +6798,23 @@ func assetSurfaceView(username string, surface *service.AssetScopeSurface) *asse
 	out.Mcps = conv(surface.MCPs)
 	out.Skills = conv(surface.Skills)
 	return out
+}
+
+// MarkSessionRead 打开会话即落已读游标（批六四八未读标记）：幂等 upsert；权限=会话
+// 读权限（service 层 canView 守卫）。
+// @router /api/v1/sessions/:session_id/read [POST]
+func MarkSessionRead(ctx context.Context, c *app.RequestContext) {
+	var err error
+	var req session.GetSessionEventsReq
+	err = c.BindAndValidate(&req)
+	if err != nil {
+		c.String(consts.StatusBadRequest, err.Error())
+		return
+	}
+	if err := deps.Sessions.MarkRead(ctx, req.SessionID, viewerOf(c)); err != nil {
+		mw.Fail(ctx, c, err)
+		return
+	}
+	resp := new(session.MarkSessionReadView)
+	c.JSON(consts.StatusOK, resp)
 }

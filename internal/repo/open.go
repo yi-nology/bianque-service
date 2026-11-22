@@ -103,6 +103,7 @@ func migrateAll(ctx context.Context, db *gorm.DB) error {
 		&model.Setting{},
 		&model.SessionShare{},
 		&model.SessionInput{},
+		&model.SessionRead{},
 		&model.SessionTarget{},
 		&model.SessionCompact{},
 		&model.RequestSnapshot{},

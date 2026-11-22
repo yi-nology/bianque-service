@@ -3929,6 +3929,8 @@ type SessionSummaryView struct {
 	TeamSlug *string `thrift:"team_slug,15,optional" form:"team_slug" json:"team_slug,omitempty" query:"team_slug"`
 	// 处理本会话的专家（最后环节 agent_slug，与头部专家徽标 fallback 同源；批六四四列表身份位——单机场景 localhost 零信息量，空=尚无环节）
 	ExpertSlug *string `thrift:"expert_slug,16,optional" form:"expert_slug" json:"expert_slug,omitempty" query:"expert_slug"`
+	// 未读标记（批六四八）：终态落定后没打开过（报告等回看）；运行中恒 false；匿名/鉴权关恒 false
+	Unread *bool `thrift:"unread,17,optional" form:"unread" json:"unread,omitempty" query:"unread"`
 }
 
 func NewSessionSummaryView() *SessionSummaryView {
@@ -4022,6 +4024,15 @@ func (p *SessionSummaryView) GetExpertSlug() (v string) {
 	return *p.ExpertSlug
 }
 
+var SessionSummaryView_Unread_DEFAULT bool
+
+func (p *SessionSummaryView) GetUnread() (v bool) {
+	if !p.IsSetUnread() {
+		return SessionSummaryView_Unread_DEFAULT
+	}
+	return *p.Unread
+}
+
 var fieldIDToName_SessionSummaryView = map[int16]string{
 	1:  "session_id",
 	2:  "case_id",
@@ -4039,6 +4050,7 @@ var fieldIDToName_SessionSummaryView = map[int16]string{
 	14: "pending_options",
 	15: "team_slug",
 	16: "expert_slug",
+	17: "unread",
 }
 
 func (p *SessionSummaryView) IsSetPendingQuestion() bool {
@@ -4055,6 +4067,10 @@ func (p *SessionSummaryView) IsSetTeamSlug() bool {
 
 func (p *SessionSummaryView) IsSetExpertSlug() bool {
 	return p.ExpertSlug != nil
+}
+
+func (p *SessionSummaryView) IsSetUnread() bool {
+	return p.Unread != nil
 }
 
 func (p *SessionSummaryView) Read(iprot thrift.TProtocol) (err error) {
@@ -4199,6 +4215,14 @@ func (p *SessionSummaryView) Read(iprot thrift.TProtocol) (err error) {
 		case 16:
 			if fieldTypeId == thrift.STRING {
 				if err = p.ReadField16(iprot); err != nil {
+					goto ReadFieldError
+				}
+			} else if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		case 17:
+			if fieldTypeId == thrift.BOOL {
+				if err = p.ReadField17(iprot); err != nil {
 					goto ReadFieldError
 				}
 			} else if err = iprot.Skip(fieldTypeId); err != nil {
@@ -4409,6 +4433,17 @@ func (p *SessionSummaryView) ReadField16(iprot thrift.TProtocol) error {
 	p.ExpertSlug = _field
 	return nil
 }
+func (p *SessionSummaryView) ReadField17(iprot thrift.TProtocol) error {
+
+	var _field *bool
+	if v, err := iprot.ReadBool(); err != nil {
+		return err
+	} else {
+		_field = &v
+	}
+	p.Unread = _field
+	return nil
+}
 
 func (p *SessionSummaryView) Write(oprot thrift.TProtocol) (err error) {
 	var fieldId int16
@@ -4478,6 +4513,10 @@ func (p *SessionSummaryView) Write(oprot thrift.TProtocol) (err error) {
 		}
 		if err = p.writeField16(oprot); err != nil {
 			fieldId = 16
+			goto WriteFieldError
+		}
+		if err = p.writeField17(oprot); err != nil {
+			fieldId = 17
 			goto WriteFieldError
 		}
 	}
@@ -4778,11 +4817,114 @@ WriteFieldEndError:
 	return thrift.PrependError(fmt.Sprintf("%T write field 16 end error: ", p), err)
 }
 
+func (p *SessionSummaryView) writeField17(oprot thrift.TProtocol) (err error) {
+	if p.IsSetUnread() {
+		if err = oprot.WriteFieldBegin("unread", thrift.BOOL, 17); err != nil {
+			goto WriteFieldBeginError
+		}
+		if err := oprot.WriteBool(*p.Unread); err != nil {
+			return err
+		}
+		if err = oprot.WriteFieldEnd(); err != nil {
+			goto WriteFieldEndError
+		}
+	}
+	return nil
+WriteFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 17 begin error: ", p), err)
+WriteFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 17 end error: ", p), err)
+}
+
 func (p *SessionSummaryView) String() string {
 	if p == nil {
 		return "<nil>"
 	}
 	return fmt.Sprintf("SessionSummaryView(%+v)", *p)
+
+}
+
+// MarkSessionReadView 打开即落已读游标（批六四八）的空载荷回包（信封统一，无数据面）。
+type MarkSessionReadView struct {
+}
+
+func NewMarkSessionReadView() *MarkSessionReadView {
+	return &MarkSessionReadView{}
+}
+
+func (p *MarkSessionReadView) InitDefault() {
+}
+
+var fieldIDToName_MarkSessionReadView = map[int16]string{}
+
+func (p *MarkSessionReadView) Read(iprot thrift.TProtocol) (err error) {
+
+	var fieldTypeId thrift.TType
+	var fieldId int16
+
+	if _, err = iprot.ReadStructBegin(); err != nil {
+		goto ReadStructBeginError
+	}
+
+	for {
+		_, fieldTypeId, fieldId, err = iprot.ReadFieldBegin()
+		if err != nil {
+			goto ReadFieldBeginError
+		}
+		if fieldTypeId == thrift.STOP {
+			break
+		}
+		if err = iprot.Skip(fieldTypeId); err != nil {
+			goto SkipFieldTypeError
+		}
+		if err = iprot.ReadFieldEnd(); err != nil {
+			goto ReadFieldEndError
+		}
+	}
+	if err = iprot.ReadStructEnd(); err != nil {
+		goto ReadStructEndError
+	}
+
+	return nil
+ReadStructBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T read struct begin error: ", p), err)
+ReadFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T read field %d begin error: ", p, fieldId), err)
+SkipFieldTypeError:
+	return thrift.PrependError(fmt.Sprintf("%T skip field type %d error", p, fieldTypeId), err)
+
+ReadFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T read field end error", p), err)
+ReadStructEndError:
+	return thrift.PrependError(fmt.Sprintf("%T read struct end error: ", p), err)
+}
+
+func (p *MarkSessionReadView) Write(oprot thrift.TProtocol) (err error) {
+	if err = oprot.WriteStructBegin("MarkSessionReadView"); err != nil {
+		goto WriteStructBeginError
+	}
+	if p != nil {
+	}
+	if err = oprot.WriteFieldStop(); err != nil {
+		goto WriteFieldStopError
+	}
+	if err = oprot.WriteStructEnd(); err != nil {
+		goto WriteStructEndError
+	}
+	return nil
+WriteStructBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write struct begin error: ", p), err)
+WriteFieldStopError:
+	return thrift.PrependError(fmt.Sprintf("%T write field stop error: ", p), err)
+WriteStructEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write struct end error: ", p), err)
+}
+
+func (p *MarkSessionReadView) String() string {
+	if p == nil {
+		return "<nil>"
+	}
+	return fmt.Sprintf("MarkSessionReadView(%+v)", *p)
 
 }
 

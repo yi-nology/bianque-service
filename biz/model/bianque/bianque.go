@@ -135,6 +135,8 @@ type BianqueAPI interface {
 	// 取消会话（created/running/waiting_approval → cancelled 终态；running 为协作式取消；
 	// 他副本编排中时 accepted=true 受理，控制事件异步生效——P2-1）
 	CancelSession(ctx context.Context, req *session.CancelSessionReq) (r *session.CancelSessionView, err error)
+	// 打开会话即落已读游标（批六四八未读标记）：幂等 upsert；权限=会话读权限。
+	MarkSessionRead(ctx context.Context, req *session.GetSessionEventsReq) (r *session.MarkSessionReadView, err error)
 	// 会话标题重命名（任意状态；首条输入事件原文不动）
 	RenameSession(ctx context.Context, req *session.RenameSessionReq) (r *common.EmptyResp, err error)
 	// 终态会话硬删（级联清事件/环节/审批；非终态 409）
@@ -937,6 +939,15 @@ func (p *BianqueAPIClient) CancelSession(ctx context.Context, req *session.Cance
 	_args.Req = req
 	var _result BianqueAPICancelSessionResult
 	if err = p.Client_().Call(ctx, "CancelSession", &_args, &_result); err != nil {
+		return
+	}
+	return _result.GetSuccess(), nil
+}
+func (p *BianqueAPIClient) MarkSessionRead(ctx context.Context, req *session.GetSessionEventsReq) (r *session.MarkSessionReadView, err error) {
+	var _args BianqueAPIMarkSessionReadArgs
+	_args.Req = req
+	var _result BianqueAPIMarkSessionReadResult
+	if err = p.Client_().Call(ctx, "MarkSessionRead", &_args, &_result); err != nil {
 		return
 	}
 	return _result.GetSuccess(), nil
@@ -2525,6 +2536,7 @@ func NewBianqueAPIProcessor(handler BianqueAPI) *BianqueAPIProcessor {
 	self.AddToProcessorMap("InjectInput", &bianqueAPIProcessorInjectInput{handler: handler})
 	self.AddToProcessorMap("GetSessionEvents", &bianqueAPIProcessorGetSessionEvents{handler: handler})
 	self.AddToProcessorMap("CancelSession", &bianqueAPIProcessorCancelSession{handler: handler})
+	self.AddToProcessorMap("MarkSessionRead", &bianqueAPIProcessorMarkSessionRead{handler: handler})
 	self.AddToProcessorMap("RenameSession", &bianqueAPIProcessorRenameSession{handler: handler})
 	self.AddToProcessorMap("DeleteSession", &bianqueAPIProcessorDeleteSession{handler: handler})
 	self.AddToProcessorMap("CreateSessionShare", &bianqueAPIProcessorCreateSessionShare{handler: handler})
@@ -4764,6 +4776,54 @@ func (p *bianqueAPIProcessorCancelSession) Process(ctx context.Context, seqId in
 		result.Success = retval
 	}
 	if err2 = oprot.WriteMessageBegin("CancelSession", thrift.REPLY, seqId); err2 != nil {
+		err = err2
+	}
+	if err2 = result.Write(oprot); err == nil && err2 != nil {
+		err = err2
+	}
+	if err2 = oprot.WriteMessageEnd(); err == nil && err2 != nil {
+		err = err2
+	}
+	if err2 = oprot.Flush(ctx); err == nil && err2 != nil {
+		err = err2
+	}
+	if err != nil {
+		return
+	}
+	return true, err
+}
+
+type bianqueAPIProcessorMarkSessionRead struct {
+	handler BianqueAPI
+}
+
+func (p *bianqueAPIProcessorMarkSessionRead) Process(ctx context.Context, seqId int32, iprot, oprot thrift.TProtocol) (success bool, err thrift.TException) {
+	args := BianqueAPIMarkSessionReadArgs{}
+	if err = args.Read(iprot); err != nil {
+		iprot.ReadMessageEnd()
+		x := thrift.NewTApplicationException(thrift.PROTOCOL_ERROR, err.Error())
+		oprot.WriteMessageBegin("MarkSessionRead", thrift.EXCEPTION, seqId)
+		x.Write(oprot)
+		oprot.WriteMessageEnd()
+		oprot.Flush(ctx)
+		return false, err
+	}
+
+	iprot.ReadMessageEnd()
+	var err2 error
+	result := BianqueAPIMarkSessionReadResult{}
+	var retval *session.MarkSessionReadView
+	if retval, err2 = p.handler.MarkSessionRead(ctx, args.Req); err2 != nil {
+		x := thrift.NewTApplicationException(thrift.INTERNAL_ERROR, "Internal error processing MarkSessionRead: "+err2.Error())
+		oprot.WriteMessageBegin("MarkSessionRead", thrift.EXCEPTION, seqId)
+		x.Write(oprot)
+		oprot.WriteMessageEnd()
+		oprot.Flush(ctx)
+		return true, err2
+	} else {
+		result.Success = retval
+	}
+	if err2 = oprot.WriteMessageBegin("MarkSessionRead", thrift.REPLY, seqId); err2 != nil {
 		err = err2
 	}
 	if err2 = result.Write(oprot); err == nil && err2 != nil {
@@ -25213,6 +25273,300 @@ func (p *BianqueAPICancelSessionResult) String() string {
 		return "<nil>"
 	}
 	return fmt.Sprintf("BianqueAPICancelSessionResult(%+v)", *p)
+
+}
+
+type BianqueAPIMarkSessionReadArgs struct {
+	Req *session.GetSessionEventsReq `thrift:"req,1"`
+}
+
+func NewBianqueAPIMarkSessionReadArgs() *BianqueAPIMarkSessionReadArgs {
+	return &BianqueAPIMarkSessionReadArgs{}
+}
+
+func (p *BianqueAPIMarkSessionReadArgs) InitDefault() {
+}
+
+var BianqueAPIMarkSessionReadArgs_Req_DEFAULT *session.GetSessionEventsReq
+
+func (p *BianqueAPIMarkSessionReadArgs) GetReq() (v *session.GetSessionEventsReq) {
+	if !p.IsSetReq() {
+		return BianqueAPIMarkSessionReadArgs_Req_DEFAULT
+	}
+	return p.Req
+}
+
+var fieldIDToName_BianqueAPIMarkSessionReadArgs = map[int16]string{
+	1: "req",
+}
+
+func (p *BianqueAPIMarkSessionReadArgs) IsSetReq() bool {
+	return p.Req != nil
+}
+
+func (p *BianqueAPIMarkSessionReadArgs) Read(iprot thrift.TProtocol) (err error) {
+
+	var fieldTypeId thrift.TType
+	var fieldId int16
+
+	if _, err = iprot.ReadStructBegin(); err != nil {
+		goto ReadStructBeginError
+	}
+
+	for {
+		_, fieldTypeId, fieldId, err = iprot.ReadFieldBegin()
+		if err != nil {
+			goto ReadFieldBeginError
+		}
+		if fieldTypeId == thrift.STOP {
+			break
+		}
+
+		switch fieldId {
+		case 1:
+			if fieldTypeId == thrift.STRUCT {
+				if err = p.ReadField1(iprot); err != nil {
+					goto ReadFieldError
+				}
+			} else if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		default:
+			if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		}
+		if err = iprot.ReadFieldEnd(); err != nil {
+			goto ReadFieldEndError
+		}
+	}
+	if err = iprot.ReadStructEnd(); err != nil {
+		goto ReadStructEndError
+	}
+
+	return nil
+ReadStructBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T read struct begin error: ", p), err)
+ReadFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T read field %d begin error: ", p, fieldId), err)
+ReadFieldError:
+	return thrift.PrependError(fmt.Sprintf("%T read field %d '%s' error: ", p, fieldId, fieldIDToName_BianqueAPIMarkSessionReadArgs[fieldId]), err)
+SkipFieldError:
+	return thrift.PrependError(fmt.Sprintf("%T field %d skip type %d error: ", p, fieldId, fieldTypeId), err)
+
+ReadFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T read field end error", p), err)
+ReadStructEndError:
+	return thrift.PrependError(fmt.Sprintf("%T read struct end error: ", p), err)
+}
+
+func (p *BianqueAPIMarkSessionReadArgs) ReadField1(iprot thrift.TProtocol) error {
+	_field := session.NewGetSessionEventsReq()
+	if err := _field.Read(iprot); err != nil {
+		return err
+	}
+	p.Req = _field
+	return nil
+}
+
+func (p *BianqueAPIMarkSessionReadArgs) Write(oprot thrift.TProtocol) (err error) {
+	var fieldId int16
+	if err = oprot.WriteStructBegin("MarkSessionRead_args"); err != nil {
+		goto WriteStructBeginError
+	}
+	if p != nil {
+		if err = p.writeField1(oprot); err != nil {
+			fieldId = 1
+			goto WriteFieldError
+		}
+	}
+	if err = oprot.WriteFieldStop(); err != nil {
+		goto WriteFieldStopError
+	}
+	if err = oprot.WriteStructEnd(); err != nil {
+		goto WriteStructEndError
+	}
+	return nil
+WriteStructBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write struct begin error: ", p), err)
+WriteFieldError:
+	return thrift.PrependError(fmt.Sprintf("%T write field %d error: ", p, fieldId), err)
+WriteFieldStopError:
+	return thrift.PrependError(fmt.Sprintf("%T write field stop error: ", p), err)
+WriteStructEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write struct end error: ", p), err)
+}
+
+func (p *BianqueAPIMarkSessionReadArgs) writeField1(oprot thrift.TProtocol) (err error) {
+	if err = oprot.WriteFieldBegin("req", thrift.STRUCT, 1); err != nil {
+		goto WriteFieldBeginError
+	}
+	if err := p.Req.Write(oprot); err != nil {
+		return err
+	}
+	if err = oprot.WriteFieldEnd(); err != nil {
+		goto WriteFieldEndError
+	}
+	return nil
+WriteFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 1 begin error: ", p), err)
+WriteFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 1 end error: ", p), err)
+}
+
+func (p *BianqueAPIMarkSessionReadArgs) String() string {
+	if p == nil {
+		return "<nil>"
+	}
+	return fmt.Sprintf("BianqueAPIMarkSessionReadArgs(%+v)", *p)
+
+}
+
+type BianqueAPIMarkSessionReadResult struct {
+	Success *session.MarkSessionReadView `thrift:"success,0,optional"`
+}
+
+func NewBianqueAPIMarkSessionReadResult() *BianqueAPIMarkSessionReadResult {
+	return &BianqueAPIMarkSessionReadResult{}
+}
+
+func (p *BianqueAPIMarkSessionReadResult) InitDefault() {
+}
+
+var BianqueAPIMarkSessionReadResult_Success_DEFAULT *session.MarkSessionReadView
+
+func (p *BianqueAPIMarkSessionReadResult) GetSuccess() (v *session.MarkSessionReadView) {
+	if !p.IsSetSuccess() {
+		return BianqueAPIMarkSessionReadResult_Success_DEFAULT
+	}
+	return p.Success
+}
+
+var fieldIDToName_BianqueAPIMarkSessionReadResult = map[int16]string{
+	0: "success",
+}
+
+func (p *BianqueAPIMarkSessionReadResult) IsSetSuccess() bool {
+	return p.Success != nil
+}
+
+func (p *BianqueAPIMarkSessionReadResult) Read(iprot thrift.TProtocol) (err error) {
+
+	var fieldTypeId thrift.TType
+	var fieldId int16
+
+	if _, err = iprot.ReadStructBegin(); err != nil {
+		goto ReadStructBeginError
+	}
+
+	for {
+		_, fieldTypeId, fieldId, err = iprot.ReadFieldBegin()
+		if err != nil {
+			goto ReadFieldBeginError
+		}
+		if fieldTypeId == thrift.STOP {
+			break
+		}
+
+		switch fieldId {
+		case 0:
+			if fieldTypeId == thrift.STRUCT {
+				if err = p.ReadField0(iprot); err != nil {
+					goto ReadFieldError
+				}
+			} else if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		default:
+			if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		}
+		if err = iprot.ReadFieldEnd(); err != nil {
+			goto ReadFieldEndError
+		}
+	}
+	if err = iprot.ReadStructEnd(); err != nil {
+		goto ReadStructEndError
+	}
+
+	return nil
+ReadStructBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T read struct begin error: ", p), err)
+ReadFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T read field %d begin error: ", p, fieldId), err)
+ReadFieldError:
+	return thrift.PrependError(fmt.Sprintf("%T read field %d '%s' error: ", p, fieldId, fieldIDToName_BianqueAPIMarkSessionReadResult[fieldId]), err)
+SkipFieldError:
+	return thrift.PrependError(fmt.Sprintf("%T field %d skip type %d error: ", p, fieldId, fieldTypeId), err)
+
+ReadFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T read field end error", p), err)
+ReadStructEndError:
+	return thrift.PrependError(fmt.Sprintf("%T read struct end error: ", p), err)
+}
+
+func (p *BianqueAPIMarkSessionReadResult) ReadField0(iprot thrift.TProtocol) error {
+	_field := session.NewMarkSessionReadView()
+	if err := _field.Read(iprot); err != nil {
+		return err
+	}
+	p.Success = _field
+	return nil
+}
+
+func (p *BianqueAPIMarkSessionReadResult) Write(oprot thrift.TProtocol) (err error) {
+	var fieldId int16
+	if err = oprot.WriteStructBegin("MarkSessionRead_result"); err != nil {
+		goto WriteStructBeginError
+	}
+	if p != nil {
+		if err = p.writeField0(oprot); err != nil {
+			fieldId = 0
+			goto WriteFieldError
+		}
+	}
+	if err = oprot.WriteFieldStop(); err != nil {
+		goto WriteFieldStopError
+	}
+	if err = oprot.WriteStructEnd(); err != nil {
+		goto WriteStructEndError
+	}
+	return nil
+WriteStructBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write struct begin error: ", p), err)
+WriteFieldError:
+	return thrift.PrependError(fmt.Sprintf("%T write field %d error: ", p, fieldId), err)
+WriteFieldStopError:
+	return thrift.PrependError(fmt.Sprintf("%T write field stop error: ", p), err)
+WriteStructEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write struct end error: ", p), err)
+}
+
+func (p *BianqueAPIMarkSessionReadResult) writeField0(oprot thrift.TProtocol) (err error) {
+	if p.IsSetSuccess() {
+		if err = oprot.WriteFieldBegin("success", thrift.STRUCT, 0); err != nil {
+			goto WriteFieldBeginError
+		}
+		if err := p.Success.Write(oprot); err != nil {
+			return err
+		}
+		if err = oprot.WriteFieldEnd(); err != nil {
+			goto WriteFieldEndError
+		}
+	}
+	return nil
+WriteFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 0 begin error: ", p), err)
+WriteFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 0 end error: ", p), err)
+}
+
+func (p *BianqueAPIMarkSessionReadResult) String() string {
+	if p == nil {
+		return "<nil>"
+	}
+	return fmt.Sprintf("BianqueAPIMarkSessionReadResult(%+v)", *p)
 
 }
 

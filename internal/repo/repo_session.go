@@ -401,6 +401,12 @@ type SessionSummary struct {
 	// host 恒为 localhost（零信息量），此字段让身份位显示「谁在处理」。子查询走
 	// idx_bq_case_step_session_id，200 行列表代价可忽略。
 	ExpertSlug string `json:"expert_slug"`
+	// ReadAt 请求者（viewer）的已读游标（批六四八未读标记）：零值=从未打开过。
+	// 与 UpdatedAt 一起在投影处折算 Unread（SQL 面不折算，保持查询可读）。
+	ReadAt time.Time `json:"-"`
+	// Unread 未读标记：终态 && 未打开过或打开早于最后一次内容写。viewer 为空
+	// （匿名/鉴权关）恒 false——未读是 per-user 语义，没有身份就没有「谁没读过」。
+	Unread bool `json:"unread"`
 	// Creator 触发来源（批次一百七十七：user:<id>/automation:<id>/alerts:webhook；字段名
 	// 对齐 bq_session.creator 列供 gorm 直扫；链运行全局视图列，会话列表 API 不映射不透出）。
 	Creator string `json:"creator"`
@@ -409,7 +415,11 @@ type SessionSummary struct {
 // ListSessionSummaries 最近 limit 条会话摘要（新→旧）。owner 非空时只取该归属的
 // 会话 + 所属团队共享会话（批次九十四：creator=owner OR team_id IN 本人团队；admin/
 // 关=owner 空串全量，系统/存量无主会话不出现）。
-func ListSessionSummaries(ctx context.Context, db *gorm.DB, limit int, owner string, teamSlugs []string) ([]SessionSummary, error) {
+//
+// viewer 请求者身份键（批六四八未读标记）：非空时逐行带出其已读游标并折算 unread；
+// 空（匿名/鉴权关）=不做未读折算（Unread 恒 false，子查询参数空串仍安全）。与 owner
+// 参数正交——owner 管「列表范围」（本人+团队共享），viewer 管「未读折算视角」。
+func ListSessionSummaries(ctx context.Context, db *gorm.DB, limit int, owner, viewer string, teamSlugs []string) ([]SessionSummary, error) {
 	var out []SessionSummary
 	q := db.WithContext(ctx).Model(&model.Session{}).
 		Select("session_id", "case_id", "status", "title", "host",
@@ -424,8 +434,39 @@ func ListSessionSummaries(ctx context.Context, db *gorm.DB, limit int, owner str
 			q = q.Where("creator = ?", owner)
 		}
 	}
-	err := q.Order("id DESC").Limit(limit).Find(&out).Error
-	return out, err
+	if err := q.Order("id DESC").Limit(limit).Find(&out).Error; err != nil {
+		return nil, err
+	}
+	// 已读游标内存合并（批六四八）：GORM Select 的 `?` 带参绑定在 SQLite 不可靠
+	//（实测「no such column: <value>」——占位符没被替换成绑定参数而是裸拼进了 SQL），
+	// 参数化 SELECT 子查询弃用；bq_session_read 是复合主键小表，viewer 单键全量取出
+	// 与逐行子查询代价同量级，且双方言一致。
+	readAts := map[string]time.Time{}
+	if viewer != "" {
+		var reads []model.SessionRead
+		if err := db.WithContext(ctx).Where("user_id = ?", viewer).Find(&reads).Error; err == nil {
+			for _, r := range reads {
+				readAts[r.SessionID] = r.ReadAt
+			}
+		}
+	}
+	for i := range out {
+		out[i].ReadAt = readAts[out[i].SessionID]
+		// 终态词表单源=kernel statemachine（会话级终态：succeeded/failed/cancelled/timed_out
+		// ——与前端 utils/sessionStatus 的 TERMINAL_STATUSES 同族，两语言各持词表、契约面由
+		// e2e/走查兜）；Unread=终态 && 未打开过或打开早于最后一次内容写。
+		st := out[i].Status
+		terminal := st == statemachine.StatusSucceeded || st == statemachine.StatusFailed ||
+			st == statemachine.StatusCancelled || st == "timed_out"
+		out[i].Unread = viewer != "" && terminal && (out[i].ReadAt.IsZero() || out[i].UpdatedAt.After(out[i].ReadAt))
+	}
+	return out, nil
+}
+
+// MarkSessionRead 打开即落已读游标（upsert，SQLite/PG 双方言 Save 语义一致：
+// 复合主键全匹配时 UPDATE，否则 INSERT）。
+func MarkSessionRead(ctx context.Context, db *gorm.DB, userID, sessionID string) error {
+	return db.WithContext(ctx).Save(&model.SessionRead{UserID: userID, SessionID: sessionID, ReadAt: time.Now()}).Error
 }
 
 // SetSessionTeamID 会话挂/摘团队（批次九十四；服务层已完成守卫与存在性校验）。

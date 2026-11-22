@@ -26,9 +26,10 @@ func newTestSessions(t *testing.T, start time.Time) (*Sessions, func(time.Durati
 var sessionIDRe = regexp.MustCompile(`^[0-9a-f]{12}$`)
 
 // --- Create ---
-// 成功才建 Session 入表；session_id = uuid.uuid4().hex[:12]）。
+// 成功才建 Session 入表；session_id = 12 位小写 hex（形态契约与 Python
+// uuid4().hex[:12] 同源；随机源 = uidgen.RandomHex(6) 单源）。
 func TestSessionsCreate(t *testing.T) {
-	t.Run("uuid4 hex[:12] 形态 + Dial 超时参数透传", func(t *testing.T) {
+	t.Run("12 位 hex 形态 + Dial 超时参数透传", func(t *testing.T) {
 		t.Setenv("AIOPS_SSH_TIMEOUT", "")
 		t.Setenv("SSH_TIMEOUT", "")
 		s, _ := newTestSessions(t, time.Unix(1700000000, 0))
@@ -43,7 +44,7 @@ func TestSessionsCreate(t *testing.T) {
 			t.Fatal(err)
 		}
 		if !sessionIDRe.MatchString(sid) {
-			t.Fatalf("session_id = %q, want 12 位小写 hex（uuid4.hex[:12]）", sid)
+			t.Fatalf("session_id = %q, want 12 位小写 hex", sid)
 		}
 		if gotHost != "web1" || gotTimeout != 30 {
 			t.Fatalf("dial 参数 = (%q, %d), want (web1, 30)", gotHost, gotTimeout)

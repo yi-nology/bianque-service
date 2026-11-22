@@ -13,7 +13,6 @@ require (
 	github.com/creack/pty v1.1.24
 	github.com/glebarez/sqlite v1.11.0
 	github.com/golang-jwt/jwt/v4 v4.5.2
-	github.com/google/uuid v1.6.0
 	github.com/gorilla/websocket v1.5.3 // 钉版清 GO-2026-6278（lark SDK 声明 v1.5.0）；批次一百四十三 QQ 通道转直接消费
 	github.com/hertz-contrib/websocket v0.2.0
 	github.com/jackc/pgx/v5 v5.13.0
@@ -33,17 +32,17 @@ require (
 	github.com/oagentkit/tools v0.15.0
 	github.com/oekit/bootstrap v0.7.14
 	github.com/oekit/bootstrap/nacos v0.3.25
-	github.com/oekit/concurrency v0.39.2
-	github.com/oekit/gormx v0.14.0
-	github.com/oekit/hertz v0.14.0
-	github.com/oekit/kitx v0.12.2
-	github.com/oekit/logx v0.12.0
-	github.com/oekit/metrics v0.4.2
-	github.com/oekit/middleware v0.22.0
-	github.com/oekit/network v0.11.4
-	github.com/oekit/pkg v0.55.1
+	github.com/oekit/concurrency v0.40.0
+	github.com/oekit/gormx v0.14.1
+	github.com/oekit/hertz v0.14.1
+	github.com/oekit/kitx v0.13.0
+	github.com/oekit/logx v0.12.1
+	github.com/oekit/metrics v0.4.3
+	github.com/oekit/middleware v0.23.0
+	github.com/oekit/network v0.12.0
+	github.com/oekit/pkg v0.56.0
 	github.com/oekit/registry/nacos v0.2.0
-	github.com/oekit/timertask v0.5.11
+	github.com/oekit/timertask v0.5.12
 	github.com/oekit/timertask/redis v0.2.22
 	github.com/oekit/tracing v0.4.8
 	github.com/prometheus/client_golang v1.25.0
@@ -51,7 +50,7 @@ require (
 	github.com/redis/go-redis/v9 v9.23.0
 	github.com/santhosh-tekuri/jsonschema/v6 v6.0.3
 	github.com/yi-nology/agent-memory v0.16.0
-	github.com/yi-nology/goagent-kernel v0.51.0
+	github.com/yi-nology/goagent-kernel v0.64.2
 	github.com/yi-nology/gopkg v0.3.0
 	go.opentelemetry.io/otel v1.47.0
 	go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracehttp v1.47.0
@@ -98,7 +97,7 @@ require (
 	github.com/bytedance/sonic/loader v0.5.3 // indirect
 	github.com/cenkalti/backoff/v5 v5.0.3 // indirect
 	github.com/cespare/xxhash/v2 v2.3.0 // indirect
-	github.com/chromedp/cdproto v0.160.7 // indirect
+	github.com/chromedp/cdproto v0.160.8 // indirect
 	github.com/clbanning/mxj/v2 v2.5.5 // indirect
 	github.com/cloudwego/base64x v0.1.7 // indirect
 	github.com/cloudwego/eino-ext/libs/acl/openai v0.1.17 // indirect
@@ -141,6 +140,7 @@ require (
 	github.com/golang/protobuf v1.5.4 // indirect
 	github.com/google/jsonschema-go v0.4.3 // indirect
 	github.com/google/pprof v0.0.0-20261111200114-fac431ef4d26 // indirect
+	github.com/google/uuid v1.6.0 // indirect
 	github.com/goph/emperror v0.17.2 // indirect
 	github.com/gorilla/context v1.1.2 // indirect
 	github.com/gorilla/securecookie v1.1.2 // indirect
@@ -187,9 +187,9 @@ require (
 	github.com/nats-io/nuid v1.0.1 // indirect
 	github.com/ncruces/go-strftime v1.1.0 // indirect
 	github.com/nikolalohinski/gonja v1.5.3 // indirect
-	github.com/oekit/core v0.17.2 // indirect
-	github.com/oekit/nns v0.10.0 // indirect
-	github.com/oekit/registry v0.8.2 // indirect
+	github.com/oekit/core v0.18.0 // indirect
+	github.com/oekit/nns v0.10.1 // indirect
+	github.com/oekit/registry v0.8.3 // indirect
 	github.com/oekit/registry/nacosimpl v0.3.0 // indirect
 	github.com/open-dingtalk/dingtalk-stream-sdk-go v0.9.1 // indirect
 	github.com/orcaman/concurrent-map v0.0.0-20210501183033-44dafcb38ecc // indirect

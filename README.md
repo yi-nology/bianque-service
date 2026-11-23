@@ -208,7 +208,7 @@ curl -H "Authorization: Bearer $TOKEN" http://127.0.0.1:8900/api/v1/diagnostics/
 | 审批通知 | IM 卡片推送（wecom/dingtalk/feishu/raw 四通道，octopus 走 raw）+ 决策回链；快速通道（低风险短超时档，缺省关，超时仍 deny by default）；手工会话终态报告卡（`notify.session_reports`，缺省开，url 非空才发送——**真实 IM 收卡联调待办**，见 bianque-pending.md） |
 | 知识飞轮 | 会话成功后自动归档 `knowledge/cases/`，rag.Rescan 增量索引 |
 | 可观测 | obsx stage 贯穿 + `/metrics`（会话/审批/LLM tokens 指标，事件订阅驱动零侵入）+ 日志脱敏（logredact） |
-| 专家面 | **种子 6 领域包 / 12 专家 / 18 技能**（os-basics 基座域 7 专家含 K8s 域（原 k8s-pack 已并入）+ argus-review / chain-starter / obs-insight / om-gitlab-ci / zentao-mini 各 1 专家；`_shared` 另带 19 个平台专家与 15 份共享提示词）；**oo-devops（归一数字员工+技能管家）是 market 管线产物、fresh clone 不存在**——装上后运行时为 55 专家/197 技能（员工↔技能亲和匹配自动补挂工具面）；`post-verify` 处置验证升级：步骤级留痕比对（缺留痕/非零退出即未通过）+ 执行前后性能快照证据 + 负载自动判定（翻倍降级+跟进提示，不翻转成功）；e2e A25 直达专家全覆盖（8 专家）+ A26 可观测性事件链 + A27 概念类降级 |
+| 专家面 | **种子 5 领域包 / 11 专家 / 16 技能**（os-basics 基座域 7 专家含 K8s 域（原 k8s-pack 已并入）+ argus-review / chain-starter / om-gitlab-ci / zentao-mini 各 1 专家；`_shared` 另带 19 个平台专家与 15 份共享提示词）；**oo-devops（归一数字员工+技能管家）是 market 管线产物、fresh clone 不存在**——装上后运行时为 55 专家/197 技能（员工↔技能亲和匹配自动补挂工具面）；`post-verify` 处置验证升级：步骤级留痕比对（缺留痕/非零退出即未通过）+ 执行前后性能快照证据 + 负载自动判定（翻倍降级+跟进提示，不翻转成功）；e2e A25 直达专家全覆盖（8 专家）+ A26 可观测性事件链 + A27 概念类降级 |
 | 专家调度 | 调度策略数据化 + 改派泛化（粘性失败同域自动改派）+ 能力画像（专家画像透出，会话头入口标签）；合议泛化（直派二次意见）+ Supervisor-lite 低置信派发复审（`scheduler.supervisor_enabled` 门控缺省关）；A2A 出向适配器（`tools/servers/a2ax` + `bq-markettool a2a-import` 导入外部 agent 卡，非流式最小闭环） |
 | 决策模型面（Jev / Laya） | **非自回归决策模型接入**（System One 协议：TypeSafe 托管 Jev 与自托管 Apache-2.0 Laya 同协议同载荷，换端点即换模型）：`internal/decision` 客户端（叶子包，零外部依赖）+ `tools/servers/decisionx` 的 `decide` 工具面（专家可用；一次前向 pass 答完 choice/score/noul 全部题，输出带概率分布与校准置信度，低置信列 `uncertain` 按「未决」处理）+ **意图分类快路径**（先问决策模型，路由题达门槛即采纳省一次 LLM 分类调用；未达门槛/端点故障/影子模式一律回落 LLM 面，fail-open）。配置 `decision:` 段（`base_url`/`api_key_env`/`model`/`timeout`/`min_confidence`/`mode`），**三态模式**：`off`（缺省）/ `shadow`（只记不采，先量一致率与延迟）/ `active`；指标 `bianque_decision_total{result}` / `bianque_decision_latency_seconds` / `bianque_decision_state`；**双系统分工契约**（S1 判定 ↔ S2 生成的边界、置信口径、升级/回落、逐面归属、标定门禁）见 [`docs/SYSTEM_ONE_TWO_DESIGN.md`](docs/SYSTEM_ONE_TWO_DESIGN.md) |
 | 意图驱动创建 | 诊断创建去手选：目标类型由意图识别+主动反问承接（`Session.TargetPending` 三态反问状态机，`@target:` 直改）；主机名直取（形状规则）+ 概念题守卫；多轮目标迁移（保守闸）；SlotProbe 语义探针补全意图槽；K8s 集群目标全链；「目标待确认」列表/侧栏/composer 多面呈现 |
@@ -286,8 +286,8 @@ internal/
 deploy/compose/    # 生产运行时定义（**单源**：rsync 与 --image 两条发版路径共用同一份）
                    #   Dockerfile.laya  决策模型（Laya）运行时：CPU torch + 模型走独立卷
                    #   laya-entrypoint.sh  模型齐⇒离线起；缺⇒先拉齐（失败响亮退出）
-experts/           # 运行时领域包目录（gitignore；首次启动自动落盘种子：_shared + 6 个领域包
-                   #   os-basics / argus-review / chain-starter / obs-insight / om-gitlab-ci / zentao-mini）
+experts/           # 运行时领域包目录（gitignore；首次启动自动落盘种子：_shared + 5 个领域包
+                   #   os-basics / argus-review / chain-starter / om-gitlab-ci / zentao-mini）
                    #   ——专家的唯一事实源，格式见 docs/PACK_GUIDE.md；
                    #   种子内容在 internal/agents/seed/（提交源），experts/ 是运行时落盘副本；
                    #   oo-devops（归一数字员工+技能管家）为 market 管线构建产物，fresh clone 不存在，

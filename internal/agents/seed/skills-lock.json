@@ -197,22 +197,6 @@
       "sha256": "2731faeecc3a83515634573a243dffc34155b8ecb44099206ecd4771153879cc",
       "size": 2935
     },
-    "obs-insight/obs-insight-analyst/agent.yaml": {
-      "sha256": "c95faa0e7b57b6deefdc531174a97bdf6cb066e28897dfd99bee99c1dc6ce2b8",
-      "size": 1173
-    },
-    "obs-insight/pack.yaml": {
-      "sha256": "b09bad8d5df136e196cc654ce97604b477b277aa5c628ac7ac3cf64642805438",
-      "size": 617
-    },
-    "obs-insight/skills/mcp-gateway-usage/SKILL.md": {
-      "sha256": "b5e83c8655601998a5f35d80d05680c514c2180ebb26ad3cf8deba8fb934fb6f",
-      "size": 8363
-    },
-    "obs-insight/skills/obs-insight-diagnosis/SKILL.md": {
-      "sha256": "1f3d79de6de932c82581b69538a02f0317f5bdfd6dde52e53ea95c64cf7be45c",
-      "size": 6578
-    },
     "obs-ops/obs-analyst/agent.yaml": {
       "sha256": "c5d7989e87d7563d327cdad361d5fab83cddda24f479cb65a7c54e2d5220b7aa",
       "size": 1755

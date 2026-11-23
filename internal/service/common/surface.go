@@ -62,7 +62,7 @@ type ToolSurfaceExpect struct {
 //
 // actual 是「server → 实际注册的工具名清单」，由调用方从 tools/manifest 注入；
 // **某 server 不在 actual 里 = 本仓无该 server 的本地清单**（外部 server，如
-// argus/obs-insight/zentao-mini/k8sgpt——它们的实际面在远端，本仓无从判定），
+// argus/zentao-mini/k8sgpt——它们的实际面在远端，本仓无从判定），
 // 这类 server **整段跳过且不报红**（否则每个外部 server 都会产出整片假红）。
 //
 // 返回告警文案（每条一个 Missing 工具，带授权方）。

@@ -189,11 +189,12 @@ func TestLoadExpertsSeedReal(t *testing.T) {
 		t.Fatalf("seed 加载失败: %v", err)
 	}
 	reg, tbl, metas := out.Reg, out.Table, out.Metas
-	if len(reg.Slugs()) != 47 {
-		t.Fatalf("seed slug 数应为 47（33 见前史 + 批六百四十三基础包内嵌：db-ops/docker-ops/mw-ops/nginx-ops/obs-ops/k8s-ops/cicd-ops/web-ops 八包 seed-sync 带入=10 个 imports/* 分析师（docker/cache/mq/pipeline/obs/k8s-workload/web-inspector/nginx/pg/mysql）+ 4 条例检链链顶 workflow/*（db/mw/obs/k8s 例检）[2026-11-21 用户令基础插件 hub→本地，hub 侧同批删除]）: %d", len(reg.Slugs()))
+	if len(reg.Slugs()) != 46 {
+		t.Fatalf("seed slug 数应为 46（33 见前史 + 批六百四十三基础包内嵌：db-ops/docker-ops/mw-ops/nginx-ops/obs-ops/k8s-ops/cicd-ops/web-ops 八包 seed-sync 带入=10 个 imports/* 分析师（docker/cache/mq/pipeline/obs/k8s-workload/web-inspector/nginx/pg/mysql）+ 4 条例检链链顶 workflow/*（db/mw/obs/k8s 例检）[2026-11-21 用户令基础插件 hub→本地，hub 侧同批删除] − 批六百六十一 obs-insight 包退役删除 1 个 imports/obs-insight-analyst [2026-11-23 用户令删除，seed 目录同批摘除]）: %d", len(reg.Slugs()))
 	}
-	if _, ok := reg.Get("imports/obs-insight-analyst"); !ok {
-		t.Fatal("imports/obs-insight-analyst 未登记（obs-insight seed-sync）")
+	// 批六百六十一：obs-insight 包退役删除（用户令）——原「未登记即红」翻转为钉「不得回潮」。
+	if _, ok := reg.Get("imports/obs-insight-analyst"); ok {
+		t.Fatal("imports/obs-insight-analyst 不应登记（obs-insight 包已退役删除，批六百六十一）")
 	}
 	if _, ok := reg.Get("imports/om-gitlab-ci-analyst"); !ok {
 		t.Fatal("imports/om-gitlab-ci-analyst 未登记（om-gitlab-ci seed-sync）")

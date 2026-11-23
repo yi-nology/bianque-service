@@ -95,15 +95,28 @@ docs/ 各 spec；本文件只收「代理容易踩」的硬纪律。
   只 commit 不 push），**禁直推 GitHub 任何形态**——直推绕过禁词门禁与管辖面。公开侧自有件
   源单=deploy/oss/（策略排除，永不导出）；公仓 CI 用同一 policy 跑 verify-only 复验；
   公开仓创建与 push=用户显式外向动作。此例外只适用于 tuxbuddy/bianque。
-- **hub 5 包 vs 内嵌 seed 15 包（批643 后构成，2026-11-21）**：hub 只剩
+- **hub 5 包 vs 内嵌 seed 13 包（批643 后构成；2026-11-23 批661 obs-insight 退役后按
+  pack.yaml 实数——原记「15」把 os-basics 在「6 原有」与「九基础包」里数了两遍）**：hub 只剩
   chain-starter（贡献模板）/gitlab-ops/n8n-ops/oo-devops（生态参考库）/kylin-insight
   （站点对接）——oo-devops 是刻意不进缺省分发的参考库（A 案 hub 单源）。内嵌
-  seed=15 包（6 原有 + 批643 基础九包），skills-lock 全 seed 锁（SKILL.md/pack.yaml/
+  seed=13 包（5 原有 + 批643 基础九包，各计一次），skills-lock 全 seed 锁（SKILL.md/pack.yaml/
   agent.yaml 三类全量）。**手改 seed 基础包后必须刷锁**：走一次任意在册包的
   seed-sync（如 --packs chain-starter，无操作也会整锁刷新），否则 pack-lint 以
-  「skills-lock 漂移」红。slug 数钉子在 `internal/agents/packs_test.go`（33→47，
+  「skills-lock 漂移」红。slug 数钉子在 `internal/agents/packs_test.go`（33→47→46，
   测试注释按批留史）。路由 golden/工具卡注册表/prompt 基线都是 seed 面的联动钉子
   （批643 实弹：nginx 502 golden 改判、prompt 基线 -update、均在内）。
+- **删内嵌 seed 包的联动面（2026-11-23 批661 obs-insight 退役实弹，六钉）**：
+  ①`git rm` 包目录；②`skills-lock.json` 摘该包条目——锁=seed 下全部
+  pack.yaml/SKILL.md/agent.yaml 的 sha256 清单（`writeSkillsLock` 确定性生成），手摘与
+  重生成等价，但**须独立重算逐字节核**；别为刷锁去跑 seed-sync（会把 hub 在途改动
+  一并同步进来）；③`packs_test.go` slug 数钉子减位，「已登记」断言翻转为「不得回潮」。
+  ④`docs/prompt-budget.tsv` 摘该包专家行（`prompt-surface-check` 兜）。
+  ⑤钉了被删专家的**真实 seed 夹具**：未登记 slug 被视为启用 ⇒ **用例照绿但走的是
+  退化路径**（路由表里没有该条目），grep slug 逐个换成在册的同构专家
+  （`followup_test.go` 的 `pinnedFixture` 已带装配期在册校验，退役即红）。
+  ⑥**已部署实例不会自动摘除**：seed 落盘只补缺不删（main.go init），各实例的
+  `experts/<包>` 须另行处置。core 包在界面没有卸载入口（卸载菜单仅 market 包、
+  启停开关对 core 禁用）⇒ 删 core 包只能走 seed。
 - **e2e 已全沙盘化（2026-10-01）**：experts/knowledge/RAG 三隔离件
   （BQ_EXPERTS_DIR/BQ_KNOWLEDGE_DIR/BQ_RAG_BACKEND=local）+ 沙盘空目录起步由内嵌
   seed 首启落盘——e2e 不再读写本机 `experts/`、`knowledge/` 与共享 Milvus；

@@ -11,6 +11,7 @@ require (
 	github.com/cloudwego/hertz v0.10.6
 	github.com/cloudwego/thriftgo v0.4.5
 	github.com/creack/pty v1.1.24
+	github.com/eino-contrib/jsonschema v1.0.3
 	github.com/glebarez/sqlite v1.11.0
 	github.com/golang-jwt/jwt/v4 v4.5.2
 	github.com/gorilla/websocket v1.5.3 // 钉版清 GO-2026-6278（lark SDK 声明 v1.5.0）；批次一百四十三 QQ 通道转直接消费
@@ -52,6 +53,7 @@ require (
 	github.com/santhosh-tekuri/jsonschema/v6 v6.0.3
 	github.com/yi-nology/agent-memory v0.16.0
 	github.com/yi-nology/goagent-kernel v0.73.0
+	github.com/yi-nology/goagent-runtime v0.6.0
 	github.com/yi-nology/gopkg v0.3.0
 	go.opentelemetry.io/otel v1.47.0
 	go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracehttp v1.47.0
@@ -112,7 +114,6 @@ require (
 	github.com/dlclark/regexp2/v2 v2.13.0 // indirect
 	github.com/dop251/goja v0.0.0-20261110204830-f493a2b600d6 // indirect
 	github.com/dustin/go-humanize v1.1.0 // indirect
-	github.com/eino-contrib/jsonschema v1.0.3 // indirect
 	github.com/elastic/pkcs8 v1.0.0 // indirect
 	github.com/evanphx/json-patch v0.5.2 // indirect
 	github.com/felixge/fgprof v0.9.3 // indirect

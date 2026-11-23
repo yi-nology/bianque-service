@@ -209,6 +209,110 @@ func TestReconcileFlagsDirMissing(t *testing.T) {
 	}
 }
 
+// 批666 清行语义三钉：退役 core 行（内嵌 seed 已不分发该包）boot 对账清行+审计；
+// 在册 core 行目录缺失=瞬时漂移，保留告警不删（重启 init 落盘自愈）；market 行
+// 目录缺失保留告警（人工通道=Uninstall）。obs-insight/os-basics 的真 seed 事实
+// （批661 删包后前者已不在 seed）是判据前提，先断言防漂移。
+
+// ⑤a 退役 core 行：seed 无此包（obs-insight 批661 退役实弹形态）→ 清行进 Pruned +
+// plugin.reconcile 审计，行不再出现在管理视图。
+func TestReconcilePrunesRetiredCoreRow(t *testing.T) {
+	svc, _, _ := pluginFixture(t)
+	attachAudit(t, svc)
+	ctx := context.Background()
+	if seedShipsPack(svc.seedFS, "obs-insight") {
+		t.Fatal("前提失效：obs-insight 又回内嵌 seed 了？清行判据钉的是它已退役")
+	}
+	if err := repo.UpsertPlugin(ctx, svc.db, &model.Plugin{Name: "obs-insight",
+		Source: agents.PackSourceCore, Version: "0.1.4", APIVersion: 1,
+		Fingerprint: "b09bad8d5df1", InstalledAt: time.Now(), UpdatedAt: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	loadSnap(t, svc) // 快照零包：experts/ 无此目录
+
+	// 第一次：Reconcile 断 Pruned 清行（SeedCore 会先清掉行，不能跑在前面）。
+	res, err := svc.Reconcile(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res.Pruned) != 1 || res.Pruned[0] != "obs-insight" {
+		t.Fatalf("Pruned=%v want [obs-insight]（退役 core 行须清行）", res.Pruned)
+	}
+	row, err := repo.GetPlugin(ctx, svc.db, "obs-insight")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if row != nil {
+		t.Fatal("退役 core 行清行后不得残留")
+	}
+	// 第二次：补回行走 SeedCore（= boot 路径），断审计摘要带 pruned。
+	if err := repo.UpsertPlugin(ctx, svc.db, &model.Plugin{Name: "obs-insight",
+		Source: agents.PackSourceCore, Version: "0.1.4", APIVersion: 1,
+		Fingerprint: "b09bad8d5df1", InstalledAt: time.Now(), UpdatedAt: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.SeedCore(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if row, err := repo.GetPlugin(ctx, svc.db, "obs-insight"); err != nil || row != nil {
+		t.Fatalf("SeedCore 路径也须清行，row=%v err=%v", row, err)
+	}
+	if n := countAudit(t, svc, audit.AuditPluginReconcile); n != 1 {
+		t.Fatalf("prune 须发一条 plugin.reconcile 审计，实得 %d", n)
+	}
+}
+
+// ⑤b 在册 core 行：seed 仍有此包（os-basics）而目录缺失 → 瞬时漂移语义不变：
+// 保留行 + dir_missing(warning)，Pruned 为空（重启 init 会重新落盘，不得删登记）。
+func TestReconcileKeepsSeededCoreDirMissing(t *testing.T) {
+	svc, _, _ := pluginFixture(t)
+	ctx := context.Background()
+	if !seedShipsPack(svc.seedFS, "os-basics") {
+		t.Fatal("前提失效：os-basics 不在内嵌 seed？在册 core 判据面漂移")
+	}
+	if err := repo.UpsertPlugin(ctx, svc.db, &model.Plugin{Name: "os-basics",
+		Source: agents.PackSourceCore, Version: "1.9.4", APIVersion: 1,
+		Fingerprint: "fp", InstalledAt: time.Now(), UpdatedAt: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	loadSnap(t, svc)
+
+	res, err := svc.Reconcile(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res.Pruned) != 0 {
+		t.Fatalf("在册 core 行 Pruned=%v want 空（不得清行）", res.Pruned)
+	}
+	if d := diagOf(t, res.Diagnostics, DiagDirMissing); d.Severity != DiagSeverityWarning {
+		t.Fatalf("dir_missing severity=%s want warning", d.Severity)
+	}
+	rowOf(t, svc, "os-basics") // 行必须还在
+}
+
+// ⑤c market 行目录缺失：批597 diagnose-only 语义不变（批666 只给退役 core 开清行），
+// 人工通道=Uninstall。
+func TestReconcileKeepsMarketDirMissing(t *testing.T) {
+	svc, _, _ := pluginFixture(t)
+	ctx := context.Background()
+	if err := repo.UpsertPlugin(ctx, svc.db, &model.Plugin{Name: "ghost-market",
+		Source: agents.PackSourceMarket, Version: "1.0.0", APIVersion: 1,
+		Fingerprint: "fp", InstalledAt: time.Now(), UpdatedAt: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	loadSnap(t, svc)
+
+	res, err := svc.Reconcile(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res.Pruned) != 0 {
+		t.Fatalf("market 行 Pruned=%v want 空（批597 语义不变）", res.Pruned)
+	}
+	diagOf(t, res.Diagnostics, DiagDirMissing)
+	rowOf(t, svc, "ghost-market")
+}
+
 // ④ 行 Source=core 而快照声明 market、指纹相同：source_mismatch + 行 Source 翻成 market
 // （无 fingerprint_drift——指纹一致仅来源漂移）。
 func TestReconcileFlipsSourceOnMismatch(t *testing.T) {

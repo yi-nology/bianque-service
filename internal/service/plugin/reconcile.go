@@ -9,12 +9,14 @@ package plugin
 
 import (
 	"context"
+	"io/fs"
 	"log"
 	"os"
 	"path/filepath"
 	"strings"
 	"time"
 
+	"git.enjoye.top/enjoydream/bianque/internal/agents"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
 )
@@ -27,7 +29,9 @@ const (
 	DiagFingerprintDrift = "fingerprint_drift"
 	// DiagSourceMismatch 行 Source≠快照声明来源——refresh 翻转（观测+已处置）。
 	DiagSourceMismatch = "source_mismatch"
-	// DiagDirMissing 登记在而目录不在——不自动修（reload 清行语义不变），需人工。
+	// DiagDirMissing 登记在而目录不在——分两种（批666）：退役 core 行（内嵌 seed 已
+	// 不分发该包）由 boot 对账清行；在册 core 行（瞬时漂移）/market 行（人工通道
+	// =Uninstall）保留告警，需人工。
 	DiagDirMissing = "dir_missing"
 	// DiagPackManifestMissing 目录在但 pack.yaml 缺失——不 refresh 不删，需人工。
 	DiagPackManifestMissing = "pack_manifest_missing"
@@ -115,6 +119,20 @@ type ReconcileResult struct {
 	Refreshed []string
 	// Diagnostics 本次全部诊断（informational=已自愈，warning=需人工）。
 	Diagnostics []PluginDiagnostic
+	// Pruned 本次清行的退役 core 包（批666：登记在而目录不在、且当前二进制
+	// 内嵌 seed 已不再随包分发——行无刷新可能，boot 对账清除 + 审计留痕）。
+	Pruned []string
+}
+
+// seedShipsPack 当前二进制内嵌 seed 是否随包分发 name（pack.yaml 在位即分发）。
+// 批666 清行判据的参照面：seed 是「平台仍持有该包」的权威——退役（seed 已删，如
+// obs-insight）与瞬时漂移（seed 仍在）靠它区分。
+func seedShipsPack(seedFS fs.FS, name string) bool {
+	if seedFS == nil {
+		return false // 无参照（理论防御：直构未注 seedFS 时从严不清行）
+	}
+	_, err := fs.Stat(seedFS, name+"/pack.yaml")
+	return err == nil
 }
 
 // Reconcile 登记行 × experts/ 实盘对账：
@@ -126,9 +144,13 @@ type ReconcileResult struct {
 //     由 UpsertPlugin conflict 列天然保留）+ fingerprint_drift(informational)，
 //     来源随声明翻转时再加 source_mismatch(informational)；
 //   - TOFU 旧行：行指纹为空 → 只补齐指纹不判漂移（无诊断）；
-//   - diagnose-only：登记在而目录不在 → dir_missing(warning) 不删行
-//     （reload 清行语义不变）；目录在而 pack.yaml 缺 → pack_manifest_missing(warning)
-//     不 refresh 不删。
+//   - diagnose-only：登记在而目录不在 → 分两种（批666 修正「reload 会清行」注释
+//     与实现不符的旧记述——全仓 DeletePlugin 唯一调用点曾是 Uninstall）：
+//     ① core 行且**当前二进制内嵌 seed 已不再随包分发**（退役包，如批661 的
+//     obs-insight）→ 行无刷新可能，清行（Pruned + plugin.reconcile 审计）；
+//     ② core 行仍在 seed（瞬时漂移，重启由 init 落盘自愈）或 market 行
+//     （人工通道=Uninstall）→ dir_missing(warning) 不删行。
+//     目录在而 pack.yaml 缺 → pack_manifest_missing(warning) 不 refresh 不删。
 //
 // 幂等：无漂移时零写零诊断（审计零噪声由 SeedCore 薄壳保证——Filled/Refreshed
 // 非空才发 plugin.reconcile）。per-pack informational 诊断存 lastReconcile 供 List
@@ -220,7 +242,7 @@ func (s *PluginSvc) Reconcile(ctx context.Context) (ReconcileResult, error) {
 			note(m.Name, DiagSourceMismatch, "登记来源 "+row.Source+" ≠ 目录声明 "+m.Source+"，已翻转")
 		}
 	}
-	// diagnose-only：DB 行不在快照 = 登记在而目录不在——不删行。
+	// diagnose-only：DB 行不在快照 = 登记在而目录不在——分退役清行/保留告警两种（批666）。
 	rows, err := repo.ListPlugins(ctx, s.db)
 	if err != nil {
 		return ReconcileResult{}, err
@@ -230,16 +252,27 @@ func (s *PluginSvc) Reconcile(ctx context.Context) (ReconcileResult, error) {
 		inSnap[m.Name] = struct{}{}
 	}
 	for _, r := range rows {
-		if _, ok := inSnap[r.Name]; !ok {
-			warnOnly(r.Name, DiagDirMissing, "登记在而 experts/ 无此包目录（reload 清行语义不变）")
+		if _, ok := inSnap[r.Name]; ok {
+			continue
 		}
+		// 退役 core 行：core 来源 + 内嵌 seed 已无此包（平台不再随包分发）⇒ 清行。
+		// 仍在 seed 的 core 行 = 瞬时漂移（重启 init 会重新落盘），保留告警不删。
+		if r.Source == agents.PackSourceCore && !seedShipsPack(s.seedFS, r.Name) {
+			if err := repo.DeletePlugin(ctx, s.db, r.Name); err != nil {
+				return ReconcileResult{}, err
+			}
+			res.Pruned = append(res.Pruned, r.Name)
+			log.Printf("[plugin] boot 对账：退役 core 包 %s 登记行已清除（内嵌 seed 不再分发该包）", r.Name)
+			continue
+		}
+		warnOnly(r.Name, DiagDirMissing, "登记在而 experts/ 无此包目录（core 在册 seed 的=瞬时漂移重启自愈；market 走 Uninstall）")
 	}
 	// 整表换新：上次对账的 informational 记录不残留（漂移已被更晚的对账消解就不再报）。
 	s.reconcileMu.Lock()
 	s.lastReconcile = perPack
 	s.reconcileMu.Unlock()
-	if len(res.Filled)+len(res.Refreshed) > 0 {
-		log.Printf("[plugin] boot 对账：fill=%d refresh=%d diag=%d", len(res.Filled), len(res.Refreshed), len(res.Diagnostics))
+	if len(res.Filled)+len(res.Refreshed)+len(res.Pruned) > 0 {
+		log.Printf("[plugin] boot 对账：fill=%d refresh=%d prune=%d diag=%d", len(res.Filled), len(res.Refreshed), len(res.Pruned), len(res.Diagnostics))
 	}
 	return res, nil
 }

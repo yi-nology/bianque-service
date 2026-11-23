@@ -13,6 +13,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"io/fs"
 	"log"
 	"net/url"
 	"os"
@@ -89,6 +90,10 @@ type PluginSvc struct {
 	db         *gorm.DB
 	store      *agents.SnapshotStore
 	expertsDir string
+	// seedFS 内嵌 seed 快照（批666）：判定「退役 core 包」的参照——当前二进制
+	// 不再随包分发（seed 无 pack.yaml）的 core 行才是清行对象；仍在 seed 的 core 包
+	// 目录缺失=瞬时漂移，重启由 init 落盘自愈，不删行。缺省 agents.SeedFS()。
+	seedFS fs.FS
 
 	reload func(ctx context.Context) error // main 注入（= experts.Reload；失败=校验矩阵拒绝）
 
@@ -225,7 +230,7 @@ func (s *PluginSvc) SetAudit(a *audit.AuditSvc) { s.audit = a }
 
 // NewPluginSvc 构造。
 func NewPluginSvc(db *gorm.DB, store *agents.SnapshotStore, expertsDir string) *PluginSvc {
-	return &PluginSvc{db: db, store: store, expertsDir: expertsDir,
+	return &PluginSvc{db: db, store: store, expertsDir: expertsDir, seedFS: agents.SeedFS(),
 		knowledgeErr: map[string]string{}, lastReconcile: map[string][]PluginDiagnostic{}}
 }
 
@@ -236,18 +241,18 @@ func (s *PluginSvc) SetReload(fn func(ctx context.Context) error) { s.reload = f
 // fill（快照有、登记无行 → 按快照声明来源登记，幂等）+ refresh-on-mismatch +
 // diagnose-only，演进理由与漂移根因见 reconcile.go 头注。此前硬编码 core 的教训
 // （2026-10-01 修）与「boot 不覆盖已有行」语义均由 Reconcile 判据承接。
-// Filled/Refreshed 非空才发一条 plugin.reconcile 审计摘要（无漂移=零噪声）。
+// Filled/Refreshed/Pruned 全非空才发一条 plugin.reconcile 审计摘要（无漂移零噪声）。
 func (s *PluginSvc) SeedCore(ctx context.Context) error {
 	res, err := s.Reconcile(ctx)
 	if err != nil {
 		return err
 	}
-	if len(res.Filled) == 0 && len(res.Refreshed) == 0 {
+	if len(res.Filled) == 0 && len(res.Refreshed) == 0 && len(res.Pruned) == 0 {
 		return nil
 	}
 	s.audit.Record(audit.AuditEntry{Actor: "system", Action: audit.AuditPluginReconcile,
 		ResourceType: "plugin", ResourceID: "boot",
-		Detail: map[string]any{"filled": res.Filled, "refreshed": res.Refreshed}})
+		Detail: map[string]any{"filled": res.Filled, "refreshed": res.Refreshed, "pruned": res.Pruned}})
 	return nil
 }
 
@@ -297,7 +302,8 @@ func (s *PluginSvc) List(ctx context.Context) ([]PluginAdminView, error) {
 				}
 			}
 		} else {
-			v.DirPresent = false // 登记在而目录不在：漂移（手工删目录/发版清理），reload 会清行
+			v.DirPresent = false // 登记在而目录不在：漂移。退役 core（内嵌 seed 已不分发）
+			// 由下次 boot 对账清行（批666 Pruned）；在册 core 重启自愈；market 走 Uninstall。
 		}
 		// 诊断装配（批597）：warning 现算、informational 取最近一次 boot 对账记录
 		// （reconcile.go diagnosticsFor）。

@@ -19,7 +19,11 @@ FROM golang:1.27-alpine AS build
 ARG VERSION=dev
 WORKDIR /src
 RUN apk add --no-cache git ca-certificates
-ENV GOPRIVATE='git.enjoye.top/*' GONOSUMCHECK='git.enjoye.top/*' GONOSUMDB='git.enjoye.top/*'
+# GOPROXY 显式 China 镜像：默认 proxy.golang.org 在部署机网络不可达（构建容器会
+# 卡死在模块下载），与开发机 go env 同源（goproxy.cn + sum.golang.google.cn 均带
+# sumdb 代理校验，不绕过校验）；GONOSUMCHECK/GONOSUMDB 为旧拼法冗余留置。
+ENV GOPROXY='https://goproxy.cn,direct' GOSUMDB=sum.golang.google.cn \
+    GOPRIVATE='git.enjoye.top/*' GONOSUMCHECK='git.enjoye.top/*' GONOSUMDB='git.enjoye.top/*'
 COPY go.mod go.sum ./
 RUN go mod download
 COPY internal/ internal/
@@ -37,13 +41,13 @@ RUN CGO_ENABLED=0 go build \
       -X git.enjoye.top/enjoydream/ekit/version.BuildCommit=${VERSION}" \
     -o /out/bianque .
 
-# ── 阶段 3：工具面（tools 模块无 embed，独立小构建）──
-FROM golang:1.27-alpine AS tools
-WORKDIR /src/tools
-COPY tools/go.mod tools/go.sum ./
-RUN go mod download
-COPY tools/ ./
-RUN CGO_ENABLED=0 go build -o /out/bianque-tools ./cmd/bianque-tools
+# ── 阶段 3：工具面（tools 无独立 go.mod：仓内无 go.work、go.mod 只在仓根，
+# tools/Makefile 实际就是靠父模块编译——原 COPY tools/go.mod 是死清单，
+# fresh clone 必炸；批646 清 conf/ 死行漏了这行，部署实弹补刀。
+# 直接复用主构建阶段（源码已在 /src/tools），不再重复 COPY/download）──
+FROM build AS tools
+WORKDIR /src
+RUN CGO_ENABLED=0 go build -o /out/bianque-tools ./tools/cmd/bianque-tools
 
 # ── 运行阶段：与旧运行时镜像同形态（alpine+免 CGO 双二进制+证书/时区）──
 FROM alpine:3.20

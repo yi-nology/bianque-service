@@ -12,14 +12,20 @@ import (
 )
 
 // fakeCronPort 记录式替身。
+//
+// 记录面扩到全方法（会话归属 + update/delete 入参）：工具层契约要证明的是
+// 「port 收到的会话与入参对得上」——只回放结果、不记录入参的替身证不了这一点。
 type fakeCronPort struct {
 	created    CronCreated
 	createErr  error
 	listed     []CronSummary
+	listErr    error
 	updateErr  error
 	deleteErr  error
 	pauseErr   error
 	lastCreate CronCreateSpec
+	lastUpdate CronUpdateSpec
+	lastDelete string
 	lastSess   string
 }
 
@@ -28,12 +34,24 @@ func (f *fakeCronPort) Create(_ context.Context, sessionID string, spec CronCrea
 	f.lastCreate = spec
 	return f.created, f.createErr
 }
-func (f *fakeCronPort) List(_ context.Context, _ string) ([]CronSummary, error) { return f.listed, nil }
-func (f *fakeCronPort) Update(_ context.Context, _ string, _ CronUpdateSpec) error {
+func (f *fakeCronPort) List(_ context.Context, sessionID string) ([]CronSummary, error) {
+	f.lastSess = sessionID
+	return f.listed, f.listErr
+}
+func (f *fakeCronPort) Update(_ context.Context, sessionID string, spec CronUpdateSpec) error {
+	f.lastSess = sessionID
+	f.lastUpdate = spec
 	return f.updateErr
 }
-func (f *fakeCronPort) Delete(_ context.Context, _, _ string) error { return f.deleteErr }
-func (f *fakeCronPort) PauseSelf(_ context.Context, _ string) error { return f.pauseErr }
+func (f *fakeCronPort) Delete(_ context.Context, sessionID, automationID string) error {
+	f.lastSess = sessionID
+	f.lastDelete = automationID
+	return f.deleteErr
+}
+func (f *fakeCronPort) PauseSelf(_ context.Context, sessionID string) error {
+	f.lastSess = sessionID
+	return f.pauseErr
+}
 
 func cronTestCtx(sessionID string) context.Context {
 	return mcpclient.WithRequestMeta(context.Background(), map[string]any{

@@ -14,7 +14,6 @@
 # 当前 7 条（2026-11-07 实测：internal 共 107 个包，其中 7 个无测试文件）。
 #
 internal/e2etool	工具族门面（批次三百五十六收拢）：只做命令行装配与子工具分发，行为由 e2e 脚本端到端覆盖。
-internal/engine/scheduler/plan	纯数据结构（计划构造的类型与常量），无行为分支可断言；其使用面由 scheduler 包用例整体覆盖。
 internal/evaltool	评测族门面：命令行装配与子工具分发，行为由金标准评测链路覆盖。
 internal/service/servicetest	测试夹具包（只被其他包的用例 import）：夹具自身正确性由使用方用例间接验证，给它写测试是自测循环。
 internal/tooling	工具面族门面：命令行装配与子工具分发。

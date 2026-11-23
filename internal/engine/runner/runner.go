@@ -17,6 +17,7 @@ import (
 	"github.com/oagentkit/textx/textutil"
 
 	"git.enjoye.top/enjoydream/bianque/internal/agents"
+	"git.enjoye.top/enjoydream/bianque/internal/engine/runtimeface"
 	"git.enjoye.top/enjoydream/bianque/internal/llm"
 	"git.enjoye.top/enjoydream/bianque/internal/mcpclient"
 	"git.enjoye.top/enjoydream/bianque/internal/skills"
@@ -75,6 +76,18 @@ type RunRequest struct {
 	// attempt_retried 事件（warn 级），时间线可解释「两段近似重复环节」。nil=静默
 	// （存量行为）。agentkit 内部 LLM 调用级重试不经本回调（实现侧在 agentkit）。
 	OnRetryAttempt func(reason string)
+	// UseAgentLoop 面1b 双路开关（批668 渐进迁移）：true=本环节回合循环走
+	// goagent-runtime agentloop（runtimeface.RunLoop），false（缺省）=既有
+	// agentrun 路径。**缺省关=面2 事件映射接线前生产不翻**：loop 路径无
+	// reasoning/tool 事件、无 llm_usage 归因、无外层协议重试（变更观测靠
+	// agentrun 事件驱动，防副作用重复优先）。回落条件（任一不满足即回落
+	// agentrun，工具面不缩不漂）：工具全为可直调形态、MaxIterations>0、
+	// 无 MCP 工具别名（ToolAliases 是 agentrun 面，loop 未接）。
+	UseAgentLoop bool
+	// OnAgentLoop loop 路径观测回调（测试与后续指标面数据源）：请求了
+	// UseAgentLoop 时必回调一次——used=true 走了 loop（status/rounds/toolCalls
+	// 为实测值），used=false 回落 agentrun（status="fallback"）。nil=静默。
+	OnAgentLoop func(status string, rounds, toolCalls int, used bool)
 	// OnMemoryRecall 记忆召回回调（批次一百三十五，「诊断大脑」海马区数据源）：分层
 	// 记忆召回装配非空时回调一次，传召回块原文（含段头）——调度器侧发布 memory_recalled
 	// 事件（chars/preview）。nil=静默（存量行为）。
@@ -459,6 +472,48 @@ func (r *Runner) Run(ctx context.Context, req RunRequest) (*protocol.Report, err
 		// agentkit v0.11 入口族收敛：Run + WithOnEvent/WithRetry 正交组合。
 		return agentrun.Run(ctx, cfg, q, agentrun.WithOnEvent(wrapEvent), agentrun.WithRetry(retryQuery(q)))
 	}
+	// 面1b 双路（批668 渐进迁移）：请求且满足条件 ⇒ 换 agentloop 装配；任一
+	// 条件不满足回落 agentrun（工具面不缩不漂）。回落与实跑都经 OnAgentLoop
+	// 显形（缺省关时零开销）。
+	if req.UseAgentLoop {
+		pipeTools, cerr := runtimeface.PipelineTools(ctx, tools)
+		switch {
+		case cerr != nil:
+			if req.OnAgentLoop != nil {
+				req.OnAgentLoop("fallback", 0, 0, false)
+			}
+			if req.OnWarn != nil {
+				req.OnWarn([]string{"agentloop 路径回落 agentrun: " + cerr.Error()})
+			}
+		case def.MaxIterations <= 0:
+			// 预算缺省（零值=不限）不进 loop——runaway 风险，回落既有路径。
+			if req.OnAgentLoop != nil {
+				req.OnAgentLoop("fallback", 0, 0, false)
+			}
+		case len(cfg.ToolAliases) > 0:
+			// MCP 工具别名是 agentrun 面（loop 未接）——回落，别名语义不漂。
+			if req.OnAgentLoop != nil {
+				req.OnAgentLoop("fallback", 0, 0, false)
+			}
+		default:
+			run = func(q string) (string, error) {
+				lr, lerr := runtimeface.RunLoop(ctx, runtimeface.LoopSpec{
+					Model:     model,
+					System:    system,
+					Tools:     pipeTools,
+					MaxRounds: def.MaxIterations,
+					SessionID: req.SessionID,
+				}, q)
+				if req.OnAgentLoop != nil {
+					req.OnAgentLoop(lr.Status, lr.Rounds, lr.ToolCalls, true)
+				}
+				if lerr != nil {
+					return "", lerr
+				}
+				return lr.Final, nil
+			}
+		}
+	}
 	report, err := r.runWithProtocolRetry(&tracker, def, run, query, req, masker)
 	if err != nil {
 		return nil, err
@@ -595,6 +650,16 @@ func (r *Runner) runWithProtocolRetry(tracker *agentrun.SideEffectTracker, def *
 		if parseErr == nil {
 			return restoredReport(report, masker), nil
 		}
+	}
+	if req.UseAgentLoop {
+		// 面1b：loop 路径禁用外层协议重试——变更观测 tracker 由 agentrun 事件
+		// 驱动，loop 无事件 ⇒ tracker 恒 false ⇒ 重试会重复施加已执行的变更
+		// 工具（防副作用重复优先于自纠成功率；面2 事件映射接线 tracker 后再放开）。
+		if runErr != nil {
+			return nil, fmt.Errorf("%s: 运行失败（agentloop 路径无整体重试）: %w", def.Slug, budgetAnnotated(def, runErr))
+		}
+		return nil, fmt.Errorf("%s: %w（agentloop 路径无整体重试；原始输出片段：%.600s…）",
+			def.Slug, parseErr, out)
 	}
 	if tracker.Called() {
 		// 重试守卫（2026-09-12 审查）：变更已落地真机，整体重跑=重复执行。agentrun

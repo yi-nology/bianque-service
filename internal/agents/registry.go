@@ -244,7 +244,15 @@ func (r *Registry) WithExtraDefs(extra []*AgentDef) (*Registry, error) {
 		defs = append(defs, r.bySlug[slug])
 	}
 	defs = append(defs, extra...)
-	return NewRegistry(defs, r.maxDepth)
+	reg, err := NewRegistry(defs, r.maxDepth)
+	if err != nil {
+		return nil, err
+	}
+	// 克隆必须保 assets（prompt/技能资产解析面）：NewRegistry 新建体不带
+	// assets ⇒ 克隆体 Prompt 解析 nil fsys panic（批668 实弹：合并注册表
+	// 直接 Run 即炸；只喂 Guard 的旧用法让该缺口一直潜伏）。
+	reg.assets = r.assets
+	return reg, nil
 }
 
 // SkippedDef 一条被跳过的额外 def 及其原因（告警载荷）。
@@ -329,6 +337,9 @@ func (r *Registry) WithExtraDefsLenient(extra []*AgentDef) (*Registry, []Skipped
 	if err != nil {
 		return r, skipped
 	}
+	// 克隆保 assets（同 WithExtraDefs：NewRegistry 新建体不带，丢了会在
+	// Prompt 解析处 nil fsys panic）。
+	reg.assets = r.assets
 	return reg, skipped
 }
 

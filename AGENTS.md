@@ -1723,3 +1723,24 @@ unset GOFLAGS        # -mod=mod 会触发模块图重解析 → 需要联网，�
 - 契约：`make idl-gen && make ts-gen` 成对；`TestContractTSTypesFresh` 拦漂移。
 - 前端：`make web-test`（全量）+ `pnpm exec tsc --noEmit`。
 - 门禁：`make architecture-check`（新包在 service 根下，requires 已覆盖）。
+
+## 会话操作纪律（腐化病防线，2026-11-23 批656 实弹）
+
+AI 编码代理在本仓长会话中会触发**输出腐化病族**（批607/640 同族，本批渗盘级复发）：
+病相阶梯=解说高密重复短句/错字突发/token 拼接伪影（前兆）→ 解说词渗入工具调用
+参数（路径撕裂/引号崩坏/\r 注入）（升级）→ **渗盘**（最重：工具报「成功」但垃圾
+落进文件）。实录：批656 一次 Edit 报成功但 new_string 带垃圾落盘
+（`internal/terminal/manager.go:22`），靠 git diff+Read 双读盘才实锤；会话前树干净
+⇒ `git checkout -- <file>` 洗盘后干净重做，盘面零残留。
+
+- **「报成功」≠安全**：写面工具返回成功后，必须用**独立读路径**核盘（git diff /
+  重新 Read = 磁盘真值）；工具自述与结果侧写都不算证据。
+- **前兆即收**：解说出现高密重复/错字/拼接伪影，立刻收解说、只发调用。病发条件=
+  长轮次+多调用块（实录每块恰有一个调用被污染）——**单调用块全程零腐化**。
+- **照抄已验证源**：工具参数里的路径/字符串一律照抄已验证源（成功命令输出、
+  Read/diff 回显），不凭记忆重组。
+- **渗盘即洗 + build 闸兜底**：会话前树干净时 `git checkout -- <file>` 回退洗盘；
+  垃圾是未终结字符串时活不过 `go build ./...`（本机纪律带 `CGO_ENABLED=0`，见
+  本机环境节）——提交前必跑 build 闸，垃圾无法存活到 commit。
+
+已上抛副本：goagent-runtime `AGENTS.md`（89e3bf6 已推 GitHub）。

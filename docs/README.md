@@ -97,7 +97,6 @@
 | [CONFIG_REFERENCE.md](CONFIG_REFERENCE.md) | `scripts/check-deploy-preflight.sh` 等 | 配置项与代码结构体对齐 |
 | [PRODUCT_EVOLUTION_20261020.md](PRODUCT_EVOLUTION_20261020.md) | `scripts/check-ledger-sections.sh` | §8.N 段号连续无缺口 |
 | [EVENT_PAYLOAD_ALLOWLIST.txt](EVENT_PAYLOAD_ALLOWLIST.txt) | 事件面门禁 | 事件 payload 键白名单 |
-| [LEGACY_PROJECTION_ALLOWLIST.txt](LEGACY_PROJECTION_ALLOWLIST.txt) | `scripts/check-legacy-projection-paths.sh` | 前端派生逻辑单源（防回退） |
 | [PKGCOV_NO_TEST.txt](PKGCOV_NO_TEST.txt) | `scripts/check-pkg-coverage.sh` | 豁免「无测试」的包清单 |
 | [pkgcov.baseline.tsv](pkgcov.baseline.tsv) | `scripts/check-pkg-coverage.sh` | 覆盖率 ratchet 基线 |
 | [VULN_ALLOWLIST.txt](VULN_ALLOWLIST.txt) | `scripts/check-vuln.sh` | 漏洞扫描豁免登记 |
@@ -105,6 +104,16 @@
 | [prompt-budget.tsv](prompt-budget.tsv) | `internal/tooling/promptsurface` | 提示词预算基线 |
 | [write-owners.yaml](write-owners.yaml) | write-owner 门禁 | 表/字段的写者单源登记 |
 | [superpowers/specs/2026-10-07-promotion-channel-generalexec-design.md](superpowers/specs/2026-10-07-promotion-channel-generalexec-design.md) | `scripts/e2e-acceptance.sh` | e2e 段契约锚点 |
+
+### 前端判据随代码迁走（批六四六拆仓）
+
+前端派生逻辑单源门禁与其豁免 ratchet 清单随前端代码迁至 **bianque-frontend** 仓
+（`scripts/check-legacy-projection-paths.sh` + `docs/LEGACY_PROJECTION_ALLOWLIST.txt`）——
+本仓 Makefile 对应目标为占位回显，**不执行**该判据；本仓原脚本副本已删（其判定面
+`web/src` 随拆仓迁走，留着只会让人误以为门禁在本仓）。
+
+★ 豁免清单必须与判定它的门禁**同仓**：清单留在本仓而门禁在前端仓 ⇒ 门禁读不到 ⇒
+未来新增的豁免被静默放过，ratchet 形同虚设。
 
 ## 决策记录与目录件
 

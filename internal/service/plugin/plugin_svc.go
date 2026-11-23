@@ -303,7 +303,7 @@ func (s *PluginSvc) List(ctx context.Context) ([]PluginAdminView, error) {
 			}
 		} else {
 			v.DirPresent = false // 登记在而目录不在：漂移。退役 core（内嵌 seed 已不分发）
-			// 由下次 boot 对账清行（批666 Pruned）；在册 core 重启自愈；market 走 Uninstall。
+			// 由 boot/reload 对账清行（批666 Pruned）；在册 core 重启自愈；market 走 Uninstall。
 		}
 		// 诊断装配（批597）：warning 现算、informational 取最近一次 boot 对账记录
 		// （reconcile.go diagnosticsFor）。

@@ -671,6 +671,16 @@ func ReloadExperts(ctx context.Context, c *app.RequestContext) {
 		mw.ErrorResp(c, 400, "重载失败（旧视图继续服务）: "+err.Error())
 		return
 	}
+	// 批666：reload 面同步插件登记对账——「reload 清行」承诺在 API 面落地（与 boot
+	// SeedCore 同一 Reconcile：退役 core 行清行 + 指纹/缺行自愈，文件管定义、DB 管状态）。
+	// 对账失败不影响 reload 成果（专家视图已换新），降级为 warn 透出。
+	if deps.Plugins != nil {
+		if res, rerr := deps.Plugins.Reconcile(ctx); rerr != nil {
+			warns = append(warns, "插件登记面对账失败（不影响重载）: "+rerr.Error())
+		} else if len(res.Pruned) > 0 {
+			warns = append(warns, "已清除退役包登记行: "+strings.Join(res.Pruned, ", "))
+		}
+	}
 	snap := deps.Experts.Count()
 	mw.SuccessResp(c, &expert.ReloadExpertsView{ExpertCount: int32(snap), Warnings: warns,
 		Impact: impactViews(impact)})

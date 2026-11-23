@@ -30,7 +30,7 @@ const (
 	// DiagSourceMismatch 行 Source≠快照声明来源——refresh 翻转（观测+已处置）。
 	DiagSourceMismatch = "source_mismatch"
 	// DiagDirMissing 登记在而目录不在——分两种（批666）：退役 core 行（内嵌 seed 已
-	// 不分发该包）由 boot 对账清行；在册 core 行（瞬时漂移）/market 行（人工通道
+	// 不分发该包）由 boot/reload 对账清行；在册 core 行（瞬时漂移）/market 行（人工通道
 	// =Uninstall）保留告警，需人工。
 	DiagDirMissing = "dir_missing"
 	// DiagPackManifestMissing 目录在但 pack.yaml 缺失——不 refresh 不删，需人工。
@@ -120,7 +120,7 @@ type ReconcileResult struct {
 	// Diagnostics 本次全部诊断（informational=已自愈，warning=需人工）。
 	Diagnostics []PluginDiagnostic
 	// Pruned 本次清行的退役 core 包（批666：登记在而目录不在、且当前二进制
-	// 内嵌 seed 已不再随包分发——行无刷新可能，boot 对账清除 + 审计留痕）。
+	// 内嵌 seed 已不再随包分发——行无刷新可能，boot/reload 对账清除（boot 路径经 SeedCore 摘要审计））。
 	Pruned []string
 }
 

@@ -115,8 +115,11 @@ docs/ 各 spec；本文件只收「代理容易踩」的硬纪律。
   退化路径**（路由表里没有该条目），grep slug 逐个换成在册的同构专家
   （`followup_test.go` 的 `pinnedFixture` 已带装配期在册校验，退役即红）。
   ⑥**已部署实例不会自动摘除**：seed 落盘只补缺不删（main.go init），各实例的
-  `experts/<包>` 须另行处置。core 包在界面没有卸载入口（卸载菜单仅 market 包、
-  启停开关对 core 禁用）⇒ 删 core 包只能走 seed。
+  `experts/<包>` 目录须另行处置——**目录才是活开关**（目录在⇒运行时装配读目录⇒
+  包仍活，与 seed 无关）。core 包在界面没有卸载入口（卸载菜单仅 market 包、
+  启停开关对 core 禁用）⇒ 删 core 包只能走 seed。**批666 起 `bq_plugin` 登记行
+  不用再手工 SQL**：实例删目录后，boot 对账或插件页「重载」（POST /experts/reload）
+  自动清行（退役判据=内嵌 seed 不再分发该包，见 plugin/reconcile.go 第四分支）。
 - **e2e 已全沙盘化（2026-10-01）**：experts/knowledge/RAG 三隔离件
   （BQ_EXPERTS_DIR/BQ_KNOWLEDGE_DIR/BQ_RAG_BACKEND=local）+ 沙盘空目录起步由内嵌
   seed 首启落盘——e2e 不再读写本机 `experts/`、`knowledge/` 与共享 Milvus；

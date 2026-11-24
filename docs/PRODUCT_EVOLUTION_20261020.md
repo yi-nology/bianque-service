@@ -12916,3 +12916,56 @@ A38 同一病根：接管注入（takeover）也要求落在轮内，否则退�
   作为唯一验收面，再加一个平行脚本会制造「两个真源」。
 - 验收：`scripts/e2e-linux-container.sh` 全量容器跑（编 HEAD 的干净 worktree）——
   **PASS=769 FAIL=0**（上批 766/3）；macOS 宿主回归 **PASS=769 FAIL=0**。
+
+### 8.107 rag v0.13.0 子包迁移的验证面补记（v0.2.0 提交信息「验证」小节空缺 ⇒ 证据落新提交，不改写已推送历史）
+
+**触发**：`522a2a49`（`chore(rag): 迁移到 rag v0.13.0 的 rag/milvus 子包`，tag `v0.2.0`）的
+提交信息里「**验证（对真发布版 rag v0.13.0）**」小节**标题在、内容空**——正文只写了 tag 落点
+（「本 tag 落在 master 祖先链上…」），没有任何验证动作与结论；全库 `docs/` 也 grep 不到
+`rag v0.13` / `rag/milvus` 的验证记录 ⇒ 这次迁移**没留下任何可复核的验证证据**。
+
+**为什么不用「改提交信息」补**（两条纪律各自独立成立，不是同一件事的两种说法）：
+
+1. **已推送历史不改写**——AGENTS.md「并行会话共享工作树」一节第 4 条：「被吞后不改写已推送历史：
+   用新提交恢复…」。要改 `522a2a49` 的 message = force-push master。
+2. **已发布 tag 不可重打**——`v0.2.0` 已指向 `522a2a49` 并推到 origin；移动/重打已发布 tag 会
+   作废下游 `go.sum` ⇒ 只能发新版本号。重打 tag 不是「顺手」的成本，是把下游依赖面打断。
+
+⇒ 验证证据落在**新提交**里（§8.107），历史与 tag 都不动。
+
+#### 8.107.1 验证面（对真发布版 rag v0.13.0）
+
+判据跑在干净 worktree 上，`go.mod` 钉 `github.com/oagentkit/rag v0.13.0`（`522a2a49` 的
+依赖状态）：
+
+| 判据 | 结果 | 覆盖面 |
+|---|---|---|
+| `go build ./...` | exit 0 | 全仓编译（`biz/handler/bianque`、`internal/tooling/ragbench`、`run_knowledge.go`） |
+| `go test ./biz/handler/bianque/... -count=1` | ok 3.378s | `kbface_test.go`：`rag.NewHybrid` 返 error ⇒ 构造期 fail-fast 分支 |
+| `go test . -count=1 -run 'Knowledge\|Kb'` | ok 1.642s | `run_knowledge_dial_test.go`：任一检索路为 nil 时降级纯向量 |
+| `go test ./internal/tooling/... -count=1` | 全 ok（9 包） | 迁移面所在的工具包（ragbench 6.095s / writeowner 12.027s / routecheck 4.950s 等） |
+| `make ci-static` | exit 0 | CI 聚合面 31 道静态门禁（含 `fmt-check`） |
+
+#### 8.107.2 ⭐ 反向验证：证明这组判据**咬住了 v0.13.0 的契约**，不是恒绿
+
+把调用点改回**旧签名**再编译（`store.Close(ctx)` → `store.Close()`）：
+
+```
+internal/tooling/ragbench/main.go:128:14: not enough arguments in call to store.Close
+	have ()
+	want ("context".Context)
+```
+
+⇒ `MilvusStore.Close(ctx) error`（v0.13.0 的生命周期契约）被**编译期**钉住：不是「跑起来没
+报错」就算过，而是**旧签名根本编不过**。改回即红 ⇒ 这组判据能红，不是绿的摆设。
+
+#### 8.107.3 顺带登记：提交信息里的「验证」小节必须有内容
+
+标题在、内容空的小节 = **没有验证**（读者按标题去找证据会落空，而提交信息是发布面的一部分）。
+⇒ 写「验证」小节时，**至少落一条可复现命令 + 它的结论**；只有落点说明（如 tag 位置、版本口径）
+不构成验证内容，放到「说明」里，别挂在「验证」标题下。
+
+#### 8.107.4 验收
+
+- 证据落在本段（新提交）；`522a2a49` 的 message 与 `v0.2.0` tag **均未改写**。
+- `make ledger-sections-check` 通过（段号连续，本段 = §8.107）。

@@ -96,6 +96,9 @@ func ToolCall(agent string, iteration int, tool, callID, args string) Event {
 // 其余三项（spill / call_id / identity_verdict）的语义是「非空即有值」，空串不可能
 // 是合法载荷，故用值 + 判空，不为它们引入指针（指针会让调用侧多两行取址样板）。
 type ToolResultOpts struct {
+	// DisplayCallID 展示序号（环节内 t1..tN，时间线渲染自留）——附加键 display_id；
+	// call_id 载荷语义=原生唯一 ID（watchdog 配对键契约），两键分工见批673。
+	DisplayCallID   string
 	SpillTruncated  bool
 	Spill           string
 	CallID          string
@@ -114,6 +117,9 @@ func ToolResult(agent, tool, result string, opt ToolResultOpts) Event {
 	}
 	if opt.CallID != "" {
 		payload["call_id"] = opt.CallID
+	}
+	if opt.DisplayCallID != "" {
+		payload["display_id"] = opt.DisplayCallID
 	}
 	if opt.LatencyMS != nil {
 		payload["latency_ms"] = *opt.LatencyMS

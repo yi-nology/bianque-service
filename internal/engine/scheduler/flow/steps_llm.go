@@ -230,8 +230,14 @@ func (e *Engine) runLLMStep(ctx context.Context, sess *model.Session, slug, inst
 				digest := argsDigest(ev.Args)
 				callID := pairer.call(ev.CallID, ev.Tool, digest)
 				obs.toolStart(callID, ev.CallID, ev.Tool, digest, ev.Args, round)
-				e.c.Publisher().PubEvent(sid, cid, &stepID,
-					events.ToolCall(slug, round, ev.Tool, callID, textutil.TruncEllipsis(ev.Args, contract.CapToolArgs)))
+				// 事件面 call_id 载荷=**原生调用 ID**（agentloop/agentrun 铸造，会话内
+				// 全局唯一）：kernel watchdog 的配对键契约（issue #336）要求会话级唯一，
+				// 展示序号 t1..tN 是环节内作用域，跨环节重号会触发 watchdog
+				// duplicate_call/duplicate_result 假阳（批671 回归实弹：workflow 多环节
+				// 会话 20 条假阳泄漏）。展示序号挪 display_id 附加键（时间线渲染自留）。
+				evt := events.ToolCall(slug, round, ev.Tool, nativeOr(ev.CallID, callID), textutil.TruncEllipsis(ev.Args, contract.CapToolArgs))
+				evt.Payload["display_id"] = callID
+				e.c.Publisher().PubEvent(sid, cid, &stepID, evt)
 			case agentrun.EventToolResult:
 				counted = false
 				toolDone++
@@ -247,8 +253,9 @@ func (e *Engine) runLLMStep(ctx context.Context, sess *model.Session, slug, inst
 					opt.SpillTruncated = true
 					opt.Spill = name // 空串由构造器判空（= 不产出该键，与原逻辑等价）
 				}
+				opt.DisplayCallID = pairer.lastDisplay(ev.CallID, ev.Tool)
 				if pc, ok := pairer.result(ev.CallID, ev.Tool); ok {
-					opt.CallID = pc.ID
+					opt.CallID = nativeOr(pc.Native, pc.ID)
 					latency := time.Since(pc.Start).Milliseconds()
 					opt.LatencyMS = &latency         // 指针：0ms 是合法时延，不能靠零值判缺席
 					opt.IdentityVerdict = pc.Verdict // 空串由构造器判空（守卫违规另有独立 error 事件）

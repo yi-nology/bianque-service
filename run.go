@@ -533,12 +533,22 @@ func (m *mcpRuntime) declsView() map[string]agents.MCPDecl {
 	return v
 }
 
+// userConfigRoot 包用户配置落盘根（SetUserConfigDir 与 ${cfg:key} 注入共用单源——
+// 两处各自拼接路径即漂移：注入读 A 目录、管理页写 B 目录，配置「保存了但不生效」）。
+func userConfigRoot(cfg *conf.Config) string {
+	return filepath.Join(filepath.Dir(cfg.Storage.SQLite.Path), "plugins")
+}
+
 // resolveEffectiveMCP 有效配置视图解析（批次一百八十七）：EffectiveMCPServers（conf ⊕
 // 包声明，声明源=mcpState.decls 持有者，随包 reload 刷新）⊕ bq_mcp_toggle 治理覆盖层
 // （激活位/绑定覆盖）。返回 soft 集=绑定覆盖来源 server（池装配对其未声明类型引用走
 // 温和降级而非 fail-fast——DB 行生命周期比 conf 宽，坏行不杀进程）。
 func resolveEffectiveMCP(ctx context.Context, cfg *conf.Config, db *gorm.DB) (map[string]conf.MCPServer, map[string]bool, error) {
 	base := agents.EffectiveMCPServers(cfg.MCP.Servers, mcpState.declsView())
+	// ${cfg:key} 包用户配置注入（批598E 挂账清偿；kylin-insight v0.5.2 首个真包）：
+	// 包声明条目的 url/headers/env 从 <root>/<pack>/config.yaml 取实际值替换，
+	// 装包后管理页补配即生效（保存后经 reload 走本函数重解析）。
+	base = agents.ExpandPackUserConfigFromDir(base, userConfigRoot(cfg))
 	rows, err := repo.ListMcpToggles(ctx, db)
 	if err != nil {
 		return nil, nil, fmt.Errorf("读 MCP 治理覆盖失败: %w", err)
@@ -1618,7 +1628,7 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 	// 前例）。刻意**不走** filepath.Dir(expertsDir)+"/data"：experts/ 与 data/ 的相对
 	// 位置不是契约（conf 可把两者指到任意根），跨界假设会在分离部署下静默写错地方。
 	// 注入而非新配置键：目录是纯派生物（跟数据根走），不值得占一个 conf 键（YAGNI）。
-	plugins.SetUserConfigDir(filepath.Join(filepath.Dir(cfg.Storage.SQLite.Path), "plugins"))
+	plugins.SetUserConfigDir(userConfigRoot(cfg))
 	plugins.SetReload(func(ctx context.Context) error { _, _, err := experts.Reload(ctx); return err })
 	// 包知识同步（P1 通用能力）：knowledge/ → knowledge/packs/<pack>/ → RAG 索引；
 	// 卸载/禁用删除缓存并清理 Milvus 向量。失败只告警，不回滚包生命周期。

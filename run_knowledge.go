@@ -15,6 +15,7 @@ import (
 
 	"github.com/cloudwego/eino/components/tool"
 	"github.com/oagentkit/rag"
+	"github.com/oagentkit/rag/milvus"
 	ekitretry "github.com/oekit/concurrency/retry"
 	"github.com/oekit/logx"
 	"github.com/oekit/pkg/encoding"
@@ -30,7 +31,7 @@ import (
 // 重建）；注释契约见 background.go rescan 闭包。
 type kbPlane struct {
 	KB         rag.KnowledgeService
-	Milvus     *rag.MilvusStore
+	Milvus     *milvus.Store
 	Local      *rag.Local
 	Rescan     func()
 	IndexFiles func(files []string)
@@ -78,7 +79,7 @@ func setupKnowledgeBackend(cfg *conf.Config, log logx.Logger,
 			log.Warnf("rag.backend=milvus 但 rag.embedding 配置不全（base_url/api_key_env/model/dim），回退 local TF-IDF")
 		} else {
 			dialCtx, dialCancel := milvusDialCtx(milvusDialWindow)
-			ms, err := rag.NewMilvusStore(dialCtx, rag.MilvusConfig{
+			ms, err := milvus.NewStore(dialCtx, milvus.Config{
 				Address:    cfg.RAG.Milvus.Address,
 				Collection: cfg.RAG.Milvus.Collection,
 			}, rag.NewOpenAIEmbedder(embedCfg.BaseURL, os.Getenv(embedCfg.APIKeyEnv), embedCfg.Model, embedCfg.Dim))
@@ -93,8 +94,16 @@ func setupKnowledgeBackend(cfg *conf.Config, log logx.Logger,
 				if l, lerr := rag.NewLocal(cfg.Knowledge.Dir); lerr == nil {
 					l.Rescan() // 词料路首扫（重启即建，毫秒级）
 					p.Local = l
-					p.KB = rag.NewHybrid(ms, l)
-					log.Infof("知识检索后端: hybrid（milvus 向量 + TF-IDF 词料，RRF 融合）addr=%s collection=%s dim=%d", cfg.RAG.Milvus.Address, cfg.RAG.Milvus.Collection, embedCfg.Dim)
+					// 混合路构造（rag v0.12.0 起 NewHybrid 返回 error：任一检索路为 nil
+					// 构造期 fail-fast）——装配失败降级纯向量，与词料路不可用同款语义
+					// （检索面永不因一路缺失禁用，双路哲学同源）。
+					if h, herr := rag.NewHybrid(ms, l); herr == nil {
+						p.KB = h
+						log.Infof("知识检索后端: hybrid（milvus 向量 + TF-IDF 词料，RRF 融合）addr=%s collection=%s dim=%d", cfg.RAG.Milvus.Address, cfg.RAG.Milvus.Collection, embedCfg.Dim)
+					} else {
+						p.KB = ms
+						log.Warnf("混合检索构造失败（回退纯向量）addr=%s collection=%s: %v", cfg.RAG.Milvus.Address, cfg.RAG.Milvus.Collection, herr)
+					}
 				} else {
 					p.KB = ms
 					log.Infof("知识检索后端: milvus（词料路不可用降级纯向量）addr=%s: %v", cfg.RAG.Milvus.Address, lerr)
@@ -381,7 +390,7 @@ func (s *kbIndexState) save() error {
 	return os.Rename(tmp, s.path)
 }
 
-// milvusIndexer 增量重扫消费的 Milvus 写面（*rag.MilvusStore 满足；单测假件挂此缝）。
+// milvusIndexer 增量重扫消费的 Milvus 写面（*milvus.Store 满足；单测假件挂此缝）。
 type milvusIndexer interface {
 	IndexQuiet(ctx context.Context, file string, content string) error
 	DeleteFile(ctx context.Context, file string) error

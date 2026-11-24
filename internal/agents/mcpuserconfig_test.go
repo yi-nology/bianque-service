@@ -12,10 +12,10 @@ import (
 // 替换生效 / 值缺失空展开 / 空头与空令牌残留丢头 / conf 原生条目零动作。
 func TestExpandPackUserConfig(t *testing.T) {
 	values := map[string]any{
-		"kylin_insights_url":   "http://10.44.56.106:30391/ai-api/mcp",
-		"kylin_insight_token":  "",
-		"has_token":            "secret-abc",
-		"flag":                 true,
+		"kylin_insights_url":  "http://10.44.56.106:30391/ai-api/mcp",
+		"kylin_insight_token": "",
+		"has_token":           "secret-abc",
+		"flag":                true,
 	}
 	lookup := func(string) map[string]any { return values }
 
@@ -25,9 +25,9 @@ func TestExpandPackUserConfig(t *testing.T) {
 			Enabled:  boolPtr(true),
 			URL:      "${cfg:kylin_insights_url}",
 			Headers: map[string]string{
-				"Authorization": "Bearer ${cfg:kylin_insight_token}", // 空令牌 → 丢头
-				"X-Kylin-Render": "1",                                // 无占位 → 原样
-				"X-Static":       "${cfg:missing_key}",               // 缺键 → 空 → 丢头
+				"Authorization":  "Bearer ${cfg:kylin_insight_token}", // 空令牌 → 丢头
+				"X-Kylin-Render": "1",                                 // 无占位 → 原样
+				"X-Static":       "${cfg:missing_key}",                // 缺键 → 空 → 丢头
 			},
 			Env: []string{"PLAIN=keep", "TOK=${cfg:has_token}", "GONE=${cfg:missing_key}"},
 		},

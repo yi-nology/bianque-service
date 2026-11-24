@@ -54,6 +54,3 @@ var (
 	DingTalkProbe   = imchan.DingTalkProbe
 	WecomAibotProbe = imchan.WecomAibotProbe
 )
-
-// ErrChannelClosed 通道已被 Close（上游哨兵别名）。
-var ErrChannelClosed = imchan.ErrClosed

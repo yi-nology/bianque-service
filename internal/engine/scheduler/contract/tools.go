@@ -30,8 +30,6 @@ func DetachTurnCtx(ctx context.Context, drainTimeout time.Duration) context.Cont
 // 队列簇（queue 子包）只依赖本包与 model/repo——它本身已独立成包，故本接口是
 // 「上层看队列」的唯一窗口：方法集按收尾面/恢复面的真实调用面收敛。
 
-type DeltaPacer = hdelta.Pacer
-
 // NewDeltaPacer 构造增量节流器（契约单源：agent-harness/delta 内核）。
 
 var NewDeltaPacer = hdelta.New

@@ -236,7 +236,5 @@ const (
 // 内核不认识宿主领域概念。适配层（internal/memstore）在读回时保留它，写入内核
 // 产出的新卡时记 fact。
 const (
-	MemoryAtomKindFact       = "fact"
-	MemoryAtomKindDecision   = "decision"
-	MemoryAtomKindPreference = "preference"
+	MemoryAtomKindFact = "fact"
 )

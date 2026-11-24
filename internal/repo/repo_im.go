@@ -9,9 +9,6 @@ import (
 	"gorm.io/gorm"
 )
 
-// ErrImBindingNotFound 绑定不存在（404 语义）。
-var ErrImBindingNotFound = errors.New("im binding not found")
-
 // GetImBinding 取绑定；无 → (nil, nil)。
 func GetImBinding(ctx context.Context, db *gorm.DB, bindKey string) (*model.ImBinding, error) {
 	return firstOrNil[model.ImBinding](ctx, db, func(q *gorm.DB) *gorm.DB {

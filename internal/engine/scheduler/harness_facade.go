@@ -50,11 +50,6 @@ func pendingColumnValue(clarify string) string {
 
 // ── drain：优雅排水 ─────────────────────────────────────────────
 
-var (
-	ErrDrainDeadline    = hdrain.ErrDeadline
-	DefaultDrainTimeout = hdrain.DefaultTimeout
-)
-
 // turnRegistry 让 Scheduler 满足 drain.Turns 的最小能力面（计数 + 批量取消）。
 // 计数与批量取消的实现已随取消注册表下沉到 recovery 簇（该表与其锁同生命周期），
 // 此处只做适配：drain 面向接口，恢复簇面向自己的具体类型。

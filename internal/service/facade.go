@@ -220,10 +220,6 @@ type UserQuery = identity.UserQuery
 // 被诊断资源知识图谱（批次四百四十八）：节点=被诊断资源（机器/集群）+ 用过它们的
 // 专家；边=「在这个资源上跑过这个专家」。
 type (
-	// ResourceGraphNode 图谱节点。
-	ResourceGraphNode = resourcegraph.Node
-	// ResourceGraphEdge 图谱边（资源 → 专家）。
-	ResourceGraphEdge = resourcegraph.Edge
 	// ResourceGraph 图谱聚合结果。
 	ResourceGraph = resourcegraph.Graph
 	// ResourceGraphSvc 被诊断资源图谱服务。
@@ -326,6 +322,7 @@ var ErrAnchorDrifted = automation.ErrAnchorDrifted
 var ErrAssetScopeLocked = assetscope.ErrLockedAsset
 var ErrAssetScopeNoUser = assetscope.ErrNoUser
 var ErrAssetScopeUnknown = assetscope.ErrUnknownAsset
+var ErrAssetScopeUnknownUser = assetscope.ErrUnknownUser
 var ErrConfDisabled = inventory.ErrConfDisabled
 var ErrCorePlugin = plugin.ErrCorePlugin
 var ErrPluginNotFound = plugin.ErrPluginNotFound // 批598E：包用户配置面 404 判定

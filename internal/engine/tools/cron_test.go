@@ -168,3 +168,19 @@ func TestCronToolsReturnsFive(t *testing.T) {
 		t.Fatalf("应五工具: %d", len(tools))
 	}
 }
+
+// 连败数透传（批681）：cron_list 出参带 consecutive_failures，agent 可据此 pause_self。
+func TestCronListCarriesConsecutiveFailures(t *testing.T) {
+	port := &fakeCronPort{listed: []CronSummary{{AutomationID: "a1", ConsecutiveFailures: 4}}}
+	tool, err := NewCronList(port)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := tool.InvokableRun(cronTestCtx("sess-1"), `{}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out, `"consecutive_failures":4`) {
+		t.Fatalf("连败数未透传: %s", out)
+	}
+}

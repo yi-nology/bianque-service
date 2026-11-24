@@ -16,6 +16,8 @@ struct AutomationSpecReq {
     12: string cluster       (api.json="cluster")         // K8s 集群目标（=kubeconfig 凭证名）；非空时 host 置空（二态互斥）；须为启用中的凭证
     13: string team_id        (api.json="team_id")         // 团队作用域（批次一百零六；空=全局仅 admin，非空=成员可管本队、产出落团）
     14: optional ScheduleRule schedule_rule (api.json="schedule_rule") // 权威调度规则（批608，对标 ZCode）；非空即权威（cron 兼容展示），空=存量 cron-only 规则
+    15: optional i64 failure_threshold (api.json="failure_threshold") // 连续失败阈值；缺省/0=3，有效 1..20（批681）
+    16: optional bool auto_pause_on_failure (api.json="auto_pause_on_failure") // 跨阈自动暂停（缺省 false=仅告警；批681）
 }
 
 // ScheduleRule 权威调度事实（批608，对标 ZCode Automations）：五段 cron 表达不了的形态
@@ -50,6 +52,8 @@ struct UpdateAutomationReq {
     13: string cluster       (api.json="cluster")         // 覆盖集群目标；空=不改（同 host 只覆盖不清空）；须为启用中的凭证
     14: string team_id        (api.json="team_id")         // 覆盖团队作用域；空=不改（同 host 只覆盖不清空 MVP）
     15: optional ScheduleRule schedule_rule (api.json="schedule_rule") // 覆盖权威调度规则（批608）；携带即重锚（改排期=anchorAt 重置为修改时刻）
+    16: optional i64 failure_threshold (api.json="failure_threshold") // 覆盖阈值；nil/0=不改（恢复默认传 3；批681）
+    17: optional bool auto_pause_on_failure (api.json="auto_pause_on_failure") // 覆盖开关；nil=不改（批681）
 }
 
 struct AutomationIDReq {
@@ -69,6 +73,7 @@ struct AutomationRunsReq {
 
 struct CronPreviewReq {
     1: required string expr (api.query="expr")
+    2: optional string schedule_rule (api.query="schedule_rule") // JSON 文本；非空时优先于 expr（批681，调度数学后端单源）
 }
 
 struct AutomationNlDraftReq {
@@ -113,6 +118,10 @@ struct AutomationView {
     23: string team_id        (api.json="team_id")         // 团队作用域（批次一百零六；空=全局）
     24: optional ScheduleRule schedule_rule (api.json="schedule_rule") // 权威调度规则（批608）；空=存量 cron-only
     25: string last_error     (api.json="last_error")      // 失败终态留痕（批608）
+    26: i64 failure_threshold (api.json="failure_threshold") // 连续失败阈值（有效值；批681）
+    27: bool auto_pause_on_failure (api.json="auto_pause_on_failure") // 跨阈自动暂停开关（批681）
+    28: i64 consecutive_failures (api.json="consecutive_failures") // 当前连败数（健康扫描维护；批681）
+    29: list<AutomationRunView> recent_runs (api.json="recent_runs") // 最近至多 5 次运行（健康条；批681）
 }
 
 struct ListAutomationsView {

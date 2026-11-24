@@ -47,6 +47,10 @@ func ApprovalDecidedKey(approvalID string) string { return "approval:" + approva
 // 于是「再次失败」会把已死信的行重新激活并立刻再次死信——卡片照样出不去，只是队列里多一行。
 func AutomationFailedKey(occurrence string) string { return "automation:failed:" + occurrence }
 
+// AutomationHealthKey 连败健康卡幂等键（批681）：id+连败档位——同档重放一张卡，
+// 不同档（3/6/9…）各自独立一条事实。
+func AutomationHealthKey(occurrence string) string { return "automation_health:" + occurrence }
+
 // SetEffectQueue 挂统一副作用队列（nil = 未装配，行为回到 fire-and-forget）。
 func (n *Notifier) SetEffectQueue(q *effects.Queue) {
 	if n == nil {

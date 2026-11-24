@@ -55,6 +55,8 @@ type AutomationSvc struct {
 	maxTotal int
 	// outcomeHook FR-12 终态推送缝（生产=notifier.AutomationOutcome；测试=记录器）。
 	outcomeHook func(a *model.Automation, sessionID, status, reason string, needsReview bool) error
+	// healthHook 连续失败健康告警缝（批681；生产=notifier.AutomationHealth；nil=不推）。
+	healthHook func(a *model.Automation, streak, threshold int, autoPaused bool, lastReason string) error
 	// outcomeSweep 补推扫描的「墙钟预算 + 轮转起点」（批次五百三十五）。此前一轮最多
 	// 100 行、每行一次**同步**送达（8s 超时）= 800s，而扫描周期是 1min：webhook 一挂，
 	// 这个 goroutine 就永远在跑同一轮，且因为永远从第 1 行重来，后面的行一条也轮不到。
@@ -185,6 +187,12 @@ func (s *AutomationSvc) Create(ctx context.Context, a *model.Automation, v ident
 	if err := normalizeSpec(a, true); err != nil {
 		return nil, err
 	}
+	// 失败处理阈值归一（批681）：0=缺省 3，越界 400。
+	th, err := normalizeFailureThreshold(a.FailureThreshold)
+	if err != nil {
+		return nil, err
+	}
+	a.FailureThreshold = th
 	// 集群目标凭证校验（normalizeSpec 已做二态互斥：cluster 非空 → host 置空）。
 	if err := s.validateCluster(ctx, a.Cluster); err != nil {
 		return nil, err
@@ -319,6 +327,17 @@ func (s *AutomationSvc) Update(ctx context.Context, id string, in *model.Automat
 	// triggerChanged 须纳入 scheduleRule 覆盖:改排期即触发面变更(决定锚点重算与完结复活)。
 	if in.ClearScheduleRule || in.ScheduleRule != "" {
 		triggerChanged = true
+	}
+	// 失败处理（批681，部分提交语义）：阈值 0/未携带=不改；开关靠 AutoPauseSet 区分。
+	if in.FailureThreshold > 0 {
+		th, terr := normalizeFailureThreshold(in.FailureThreshold)
+		if terr != nil {
+			return nil, terr
+		}
+		a.FailureThreshold = th
+	}
+	if in.AutoPauseSet {
+		a.AutoPauseOnFailure = in.AutoPauseOnFailure
 	}
 	if err := normalizeSpec(a, false); err != nil {
 		return nil, err
@@ -465,6 +484,12 @@ func (s *AutomationSvc) List(ctx context.Context, v identity.Viewer) ([]model.Au
 	return identity.TeamRowsVisible(rows, mine, func(r model.Automation) string { return r.TeamID }), nil
 }
 
+// RecentRuns 列表健康条数据（批681）：每条规则最近 limit 条运行，一条窗口查询取全
+// （handler 不直连 repo——依赖方向纪律）。
+func (s *AutomationSvc) RecentRuns(ctx context.Context, ids []string, limit int) (map[string][]model.AutomationRun, error) {
+	return repo.ListAutomationRunDigests(ctx, s.db, ids, limit)
+}
+
 // Runs 运行历史分页（规则删除后仍可查——历史独立保留，spec「删除=硬删规则、历史留追溯」）。
 // 批次一百零六：不可见规则的运行历史一并守卫（admin 全量；成员=全局+本队规则的
 // history）；规则已硬删时无团队可守卫——放行查历史（删除后留痕可溯契约）。
@@ -542,6 +567,11 @@ func (s *AutomationSvc) SetOutcomeHook(fn func(a *model.Automation, sessionID, s
 // SetManualOutcomeHook 手工会话终态报告卡回调（notifyOutcome 手工分支 + 扫描兜底共用）。
 func (s *AutomationSvc) SetManualOutcomeHook(f func(sessionID, title, entry, status, reason string, needsReview bool) error) {
 	s.manualOutcome = f
+}
+
+// SetHealthHook 注入连续失败健康告警回调（批681；nil=不推）。
+func (s *AutomationSvc) SetHealthHook(fn func(a *model.Automation, streak, threshold int, autoPaused bool, lastReason string) error) {
+	s.healthHook = fn
 }
 
 // NotifySessionOutcome 自动化触发会话的终态出口（实时入口）：failed/timed_out 或

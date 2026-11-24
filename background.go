@@ -117,6 +117,16 @@ func (d *bgDeps) startAll(app *bootstrap.App) {
 			d.autoSvc.SweepUnnotifiedOutcomes(ctx, time.Now())
 		})
 	})
+	// scope:leader — 连续失败健康扫描是全局副作用（通知+可选停用），多副本各跑一份 =
+	// 重复推卡；通知幂等键/熔断 CAS 只是二道防线（批681）。
+	app.GoBackground("automation-health", func(ctx context.Context) {
+		loopTicker(ctx, time.Minute, func(ctx context.Context) {
+			if !cpGate.IsLeader(ctx) {
+				return
+			}
+			d.autoSvc.SweepHealth(ctx)
+		})
+	})
 	// scope:leader — 到期审批是全库的；多副本各跑一份 = 重复到期收敛 + 重复结果卡
 	app.GoBackground("approval-sweep", func(ctx context.Context) {
 		loopTicker(ctx, time.Second, func(ctx context.Context) {

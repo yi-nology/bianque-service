@@ -62,6 +62,8 @@ type CronSummary struct {
 	CronExpr     string `json:"cron_expr,omitempty"`
 	NextRunAt    string `json:"next_run_at,omitempty"`
 	RunCount     int    `json:"run_count"`
+	// ConsecutiveFailures 当前连败数（批681；健康扫描维护，agent 据此决定是否 pause_self）。
+	ConsecutiveFailures int `json:"consecutive_failures,omitempty"`
 }
 
 // CronPort 会话侧定时任务执行缝（组合根注入；tools 包不依赖 service——依赖方向红线）。

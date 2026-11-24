@@ -140,6 +140,7 @@ func (a *CronPortAdapter) List(ctx context.Context, sessionID string) ([]tools.C
 		s := tools.CronSummary{
 			AutomationID: r.ID, Title: r.Title, Status: r.Status,
 			TriggerType: r.TriggerType, CronExpr: r.CronExpr, RunCount: r.RunCount,
+			ConsecutiveFailures: r.ConsecutiveFailures,
 		}
 		if r.NextRunAt != nil {
 			s.NextRunAt = r.NextRunAt.Format(time.RFC3339)
@@ -160,6 +161,7 @@ func (a *CronPortAdapter) List(ctx context.Context, sessionID string) ([]tools.C
 		s := tools.CronSummary{
 			AutomationID: r.ID, Title: r.Title, Status: r.Status,
 			TriggerType: r.TriggerType, CronExpr: r.CronExpr, RunCount: r.RunCount,
+			ConsecutiveFailures: r.ConsecutiveFailures,
 		}
 		if r.NextRunAt != nil {
 			s.NextRunAt = r.NextRunAt.Format(time.RFC3339)

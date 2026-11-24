@@ -38,6 +38,10 @@ type AutomationSpecReq struct {
 	TeamID string `thrift:"team_id,13" form:"team_id" json:"team_id" query:"team_id"`
 	// 权威调度规则（批608，对标 ZCode）；非空即权威（cron 兼容展示），空=存量 cron-only 规则
 	ScheduleRule *ScheduleRule `thrift:"schedule_rule,14,optional" form:"schedule_rule" json:"schedule_rule,omitempty" query:"schedule_rule"`
+	// 连续失败阈值；缺省/0=3，有效 1..20（批681）
+	FailureThreshold *int64 `thrift:"failure_threshold,15,optional" form:"failure_threshold" json:"failure_threshold,omitempty" query:"failure_threshold"`
+	// 跨阈自动暂停（缺省 false=仅告警；批681）
+	AutoPauseOnFailure *bool `thrift:"auto_pause_on_failure,16,optional" form:"auto_pause_on_failure" json:"auto_pause_on_failure,omitempty" query:"auto_pause_on_failure"`
 }
 
 func NewAutomationSpecReq() *AutomationSpecReq {
@@ -113,6 +117,24 @@ func (p *AutomationSpecReq) GetScheduleRule() (v *ScheduleRule) {
 	return p.ScheduleRule
 }
 
+var AutomationSpecReq_FailureThreshold_DEFAULT int64
+
+func (p *AutomationSpecReq) GetFailureThreshold() (v int64) {
+	if !p.IsSetFailureThreshold() {
+		return AutomationSpecReq_FailureThreshold_DEFAULT
+	}
+	return *p.FailureThreshold
+}
+
+var AutomationSpecReq_AutoPauseOnFailure_DEFAULT bool
+
+func (p *AutomationSpecReq) GetAutoPauseOnFailure() (v bool) {
+	if !p.IsSetAutoPauseOnFailure() {
+		return AutomationSpecReq_AutoPauseOnFailure_DEFAULT
+	}
+	return *p.AutoPauseOnFailure
+}
+
 var fieldIDToName_AutomationSpecReq = map[int16]string{
 	1:  "title",
 	2:  "trigger_type",
@@ -128,6 +150,8 @@ var fieldIDToName_AutomationSpecReq = map[int16]string{
 	12: "cluster",
 	13: "team_id",
 	14: "schedule_rule",
+	15: "failure_threshold",
+	16: "auto_pause_on_failure",
 }
 
 func (p *AutomationSpecReq) IsSetPolicyMode() bool {
@@ -136,6 +160,14 @@ func (p *AutomationSpecReq) IsSetPolicyMode() bool {
 
 func (p *AutomationSpecReq) IsSetScheduleRule() bool {
 	return p.ScheduleRule != nil
+}
+
+func (p *AutomationSpecReq) IsSetFailureThreshold() bool {
+	return p.FailureThreshold != nil
+}
+
+func (p *AutomationSpecReq) IsSetAutoPauseOnFailure() bool {
+	return p.AutoPauseOnFailure != nil
 }
 
 func (p *AutomationSpecReq) Read(iprot thrift.TProtocol) (err error) {
@@ -264,6 +296,22 @@ func (p *AutomationSpecReq) Read(iprot thrift.TProtocol) (err error) {
 		case 14:
 			if fieldTypeId == thrift.STRUCT {
 				if err = p.ReadField14(iprot); err != nil {
+					goto ReadFieldError
+				}
+			} else if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		case 15:
+			if fieldTypeId == thrift.I64 {
+				if err = p.ReadField15(iprot); err != nil {
+					goto ReadFieldError
+				}
+			} else if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		case 16:
+			if fieldTypeId == thrift.BOOL {
+				if err = p.ReadField16(iprot); err != nil {
 					goto ReadFieldError
 				}
 			} else if err = iprot.Skip(fieldTypeId); err != nil {
@@ -449,6 +497,28 @@ func (p *AutomationSpecReq) ReadField14(iprot thrift.TProtocol) error {
 	p.ScheduleRule = _field
 	return nil
 }
+func (p *AutomationSpecReq) ReadField15(iprot thrift.TProtocol) error {
+
+	var _field *int64
+	if v, err := iprot.ReadI64(); err != nil {
+		return err
+	} else {
+		_field = &v
+	}
+	p.FailureThreshold = _field
+	return nil
+}
+func (p *AutomationSpecReq) ReadField16(iprot thrift.TProtocol) error {
+
+	var _field *bool
+	if v, err := iprot.ReadBool(); err != nil {
+		return err
+	} else {
+		_field = &v
+	}
+	p.AutoPauseOnFailure = _field
+	return nil
+}
 
 func (p *AutomationSpecReq) Write(oprot thrift.TProtocol) (err error) {
 	var fieldId int16
@@ -510,6 +580,14 @@ func (p *AutomationSpecReq) Write(oprot thrift.TProtocol) (err error) {
 		}
 		if err = p.writeField14(oprot); err != nil {
 			fieldId = 14
+			goto WriteFieldError
+		}
+		if err = p.writeField15(oprot); err != nil {
+			fieldId = 15
+			goto WriteFieldError
+		}
+		if err = p.writeField16(oprot); err != nil {
+			fieldId = 16
 			goto WriteFieldError
 		}
 	}
@@ -770,6 +848,44 @@ WriteFieldBeginError:
 	return thrift.PrependError(fmt.Sprintf("%T write field 14 begin error: ", p), err)
 WriteFieldEndError:
 	return thrift.PrependError(fmt.Sprintf("%T write field 14 end error: ", p), err)
+}
+
+func (p *AutomationSpecReq) writeField15(oprot thrift.TProtocol) (err error) {
+	if p.IsSetFailureThreshold() {
+		if err = oprot.WriteFieldBegin("failure_threshold", thrift.I64, 15); err != nil {
+			goto WriteFieldBeginError
+		}
+		if err := oprot.WriteI64(*p.FailureThreshold); err != nil {
+			return err
+		}
+		if err = oprot.WriteFieldEnd(); err != nil {
+			goto WriteFieldEndError
+		}
+	}
+	return nil
+WriteFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 15 begin error: ", p), err)
+WriteFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 15 end error: ", p), err)
+}
+
+func (p *AutomationSpecReq) writeField16(oprot thrift.TProtocol) (err error) {
+	if p.IsSetAutoPauseOnFailure() {
+		if err = oprot.WriteFieldBegin("auto_pause_on_failure", thrift.BOOL, 16); err != nil {
+			goto WriteFieldBeginError
+		}
+		if err := oprot.WriteBool(*p.AutoPauseOnFailure); err != nil {
+			return err
+		}
+		if err = oprot.WriteFieldEnd(); err != nil {
+			goto WriteFieldEndError
+		}
+	}
+	return nil
+WriteFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 16 begin error: ", p), err)
+WriteFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 16 end error: ", p), err)
 }
 
 func (p *AutomationSpecReq) String() string {
@@ -1382,6 +1498,10 @@ type UpdateAutomationReq struct {
 	TeamID string `thrift:"team_id,14" form:"team_id" json:"team_id" query:"team_id"`
 	// 覆盖权威调度规则（批608）；携带即重锚（改排期=anchorAt 重置为修改时刻）
 	ScheduleRule *ScheduleRule `thrift:"schedule_rule,15,optional" form:"schedule_rule" json:"schedule_rule,omitempty" query:"schedule_rule"`
+	// 覆盖阈值；nil/0=不改（恢复默认传 3；批681）
+	FailureThreshold *int64 `thrift:"failure_threshold,16,optional" form:"failure_threshold" json:"failure_threshold,omitempty" query:"failure_threshold"`
+	// 覆盖开关；nil=不改（批681）
+	AutoPauseOnFailure *bool `thrift:"auto_pause_on_failure,17,optional" form:"auto_pause_on_failure" json:"auto_pause_on_failure,omitempty" query:"auto_pause_on_failure"`
 }
 
 func NewUpdateAutomationReq() *UpdateAutomationReq {
@@ -1461,6 +1581,24 @@ func (p *UpdateAutomationReq) GetScheduleRule() (v *ScheduleRule) {
 	return p.ScheduleRule
 }
 
+var UpdateAutomationReq_FailureThreshold_DEFAULT int64
+
+func (p *UpdateAutomationReq) GetFailureThreshold() (v int64) {
+	if !p.IsSetFailureThreshold() {
+		return UpdateAutomationReq_FailureThreshold_DEFAULT
+	}
+	return *p.FailureThreshold
+}
+
+var UpdateAutomationReq_AutoPauseOnFailure_DEFAULT bool
+
+func (p *UpdateAutomationReq) GetAutoPauseOnFailure() (v bool) {
+	if !p.IsSetAutoPauseOnFailure() {
+		return UpdateAutomationReq_AutoPauseOnFailure_DEFAULT
+	}
+	return *p.AutoPauseOnFailure
+}
+
 var fieldIDToName_UpdateAutomationReq = map[int16]string{
 	1:  "automation_id",
 	2:  "title",
@@ -1477,6 +1615,8 @@ var fieldIDToName_UpdateAutomationReq = map[int16]string{
 	13: "cluster",
 	14: "team_id",
 	15: "schedule_rule",
+	16: "failure_threshold",
+	17: "auto_pause_on_failure",
 }
 
 func (p *UpdateAutomationReq) IsSetPolicyMode() bool {
@@ -1485,6 +1625,14 @@ func (p *UpdateAutomationReq) IsSetPolicyMode() bool {
 
 func (p *UpdateAutomationReq) IsSetScheduleRule() bool {
 	return p.ScheduleRule != nil
+}
+
+func (p *UpdateAutomationReq) IsSetFailureThreshold() bool {
+	return p.FailureThreshold != nil
+}
+
+func (p *UpdateAutomationReq) IsSetAutoPauseOnFailure() bool {
+	return p.AutoPauseOnFailure != nil
 }
 
 func (p *UpdateAutomationReq) Read(iprot thrift.TProtocol) (err error) {
@@ -1623,6 +1771,22 @@ func (p *UpdateAutomationReq) Read(iprot thrift.TProtocol) (err error) {
 		case 15:
 			if fieldTypeId == thrift.STRUCT {
 				if err = p.ReadField15(iprot); err != nil {
+					goto ReadFieldError
+				}
+			} else if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		case 16:
+			if fieldTypeId == thrift.I64 {
+				if err = p.ReadField16(iprot); err != nil {
+					goto ReadFieldError
+				}
+			} else if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		case 17:
+			if fieldTypeId == thrift.BOOL {
+				if err = p.ReadField17(iprot); err != nil {
 					goto ReadFieldError
 				}
 			} else if err = iprot.Skip(fieldTypeId); err != nil {
@@ -1825,6 +1989,28 @@ func (p *UpdateAutomationReq) ReadField15(iprot thrift.TProtocol) error {
 	p.ScheduleRule = _field
 	return nil
 }
+func (p *UpdateAutomationReq) ReadField16(iprot thrift.TProtocol) error {
+
+	var _field *int64
+	if v, err := iprot.ReadI64(); err != nil {
+		return err
+	} else {
+		_field = &v
+	}
+	p.FailureThreshold = _field
+	return nil
+}
+func (p *UpdateAutomationReq) ReadField17(iprot thrift.TProtocol) error {
+
+	var _field *bool
+	if v, err := iprot.ReadBool(); err != nil {
+		return err
+	} else {
+		_field = &v
+	}
+	p.AutoPauseOnFailure = _field
+	return nil
+}
 
 func (p *UpdateAutomationReq) Write(oprot thrift.TProtocol) (err error) {
 	var fieldId int16
@@ -1890,6 +2076,14 @@ func (p *UpdateAutomationReq) Write(oprot thrift.TProtocol) (err error) {
 		}
 		if err = p.writeField15(oprot); err != nil {
 			fieldId = 15
+			goto WriteFieldError
+		}
+		if err = p.writeField16(oprot); err != nil {
+			fieldId = 16
+			goto WriteFieldError
+		}
+		if err = p.writeField17(oprot); err != nil {
+			fieldId = 17
 			goto WriteFieldError
 		}
 	}
@@ -2167,6 +2361,44 @@ WriteFieldBeginError:
 	return thrift.PrependError(fmt.Sprintf("%T write field 15 begin error: ", p), err)
 WriteFieldEndError:
 	return thrift.PrependError(fmt.Sprintf("%T write field 15 end error: ", p), err)
+}
+
+func (p *UpdateAutomationReq) writeField16(oprot thrift.TProtocol) (err error) {
+	if p.IsSetFailureThreshold() {
+		if err = oprot.WriteFieldBegin("failure_threshold", thrift.I64, 16); err != nil {
+			goto WriteFieldBeginError
+		}
+		if err := oprot.WriteI64(*p.FailureThreshold); err != nil {
+			return err
+		}
+		if err = oprot.WriteFieldEnd(); err != nil {
+			goto WriteFieldEndError
+		}
+	}
+	return nil
+WriteFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 16 begin error: ", p), err)
+WriteFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 16 end error: ", p), err)
+}
+
+func (p *UpdateAutomationReq) writeField17(oprot thrift.TProtocol) (err error) {
+	if p.IsSetAutoPauseOnFailure() {
+		if err = oprot.WriteFieldBegin("auto_pause_on_failure", thrift.BOOL, 17); err != nil {
+			goto WriteFieldBeginError
+		}
+		if err := oprot.WriteBool(*p.AutoPauseOnFailure); err != nil {
+			return err
+		}
+		if err = oprot.WriteFieldEnd(); err != nil {
+			goto WriteFieldEndError
+		}
+	}
+	return nil
+WriteFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 17 begin error: ", p), err)
+WriteFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 17 end error: ", p), err)
 }
 
 func (p *UpdateAutomationReq) String() string {
@@ -2794,6 +3026,8 @@ func (p *AutomationRunsReq) String() string {
 
 type CronPreviewReq struct {
 	Expr string `thrift:"expr,1,required" json:"expr,required" query:"expr,required"`
+	// JSON 文本；非空时优先于 expr（批681，调度数学后端单源）
+	ScheduleRule *string `thrift:"schedule_rule,2,optional" json:"schedule_rule,omitempty" query:"schedule_rule"`
 }
 
 func NewCronPreviewReq() *CronPreviewReq {
@@ -2807,8 +3041,22 @@ func (p *CronPreviewReq) GetExpr() (v string) {
 	return p.Expr
 }
 
+var CronPreviewReq_ScheduleRule_DEFAULT string
+
+func (p *CronPreviewReq) GetScheduleRule() (v string) {
+	if !p.IsSetScheduleRule() {
+		return CronPreviewReq_ScheduleRule_DEFAULT
+	}
+	return *p.ScheduleRule
+}
+
 var fieldIDToName_CronPreviewReq = map[int16]string{
 	1: "expr",
+	2: "schedule_rule",
+}
+
+func (p *CronPreviewReq) IsSetScheduleRule() bool {
+	return p.ScheduleRule != nil
 }
 
 func (p *CronPreviewReq) Read(iprot thrift.TProtocol) (err error) {
@@ -2837,6 +3085,14 @@ func (p *CronPreviewReq) Read(iprot thrift.TProtocol) (err error) {
 					goto ReadFieldError
 				}
 				issetExpr = true
+			} else if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		case 2:
+			if fieldTypeId == thrift.STRING {
+				if err = p.ReadField2(iprot); err != nil {
+					goto ReadFieldError
+				}
 			} else if err = iprot.Skip(fieldTypeId); err != nil {
 				goto SkipFieldError
 			}
@@ -2886,6 +3142,17 @@ func (p *CronPreviewReq) ReadField1(iprot thrift.TProtocol) error {
 	p.Expr = _field
 	return nil
 }
+func (p *CronPreviewReq) ReadField2(iprot thrift.TProtocol) error {
+
+	var _field *string
+	if v, err := iprot.ReadString(); err != nil {
+		return err
+	} else {
+		_field = &v
+	}
+	p.ScheduleRule = _field
+	return nil
+}
 
 func (p *CronPreviewReq) Write(oprot thrift.TProtocol) (err error) {
 	var fieldId int16
@@ -2895,6 +3162,10 @@ func (p *CronPreviewReq) Write(oprot thrift.TProtocol) (err error) {
 	if p != nil {
 		if err = p.writeField1(oprot); err != nil {
 			fieldId = 1
+			goto WriteFieldError
+		}
+		if err = p.writeField2(oprot); err != nil {
+			fieldId = 2
 			goto WriteFieldError
 		}
 	}
@@ -2930,6 +3201,25 @@ WriteFieldBeginError:
 	return thrift.PrependError(fmt.Sprintf("%T write field 1 begin error: ", p), err)
 WriteFieldEndError:
 	return thrift.PrependError(fmt.Sprintf("%T write field 1 end error: ", p), err)
+}
+
+func (p *CronPreviewReq) writeField2(oprot thrift.TProtocol) (err error) {
+	if p.IsSetScheduleRule() {
+		if err = oprot.WriteFieldBegin("schedule_rule", thrift.STRING, 2); err != nil {
+			goto WriteFieldBeginError
+		}
+		if err := oprot.WriteString(*p.ScheduleRule); err != nil {
+			return err
+		}
+		if err = oprot.WriteFieldEnd(); err != nil {
+			goto WriteFieldEndError
+		}
+	}
+	return nil
+WriteFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 2 begin error: ", p), err)
+WriteFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 2 end error: ", p), err)
 }
 
 func (p *CronPreviewReq) String() string {
@@ -3640,6 +3930,14 @@ type AutomationView struct {
 	ScheduleRule *ScheduleRule `thrift:"schedule_rule,24,optional" form:"schedule_rule" json:"schedule_rule,omitempty" query:"schedule_rule"`
 	// 失败终态留痕（批608）
 	LastError string `thrift:"last_error,25" form:"last_error" json:"last_error" query:"last_error"`
+	// 连续失败阈值（有效值；批681）
+	FailureThreshold int64 `thrift:"failure_threshold,26" form:"failure_threshold" json:"failure_threshold" query:"failure_threshold"`
+	// 跨阈自动暂停开关（批681）
+	AutoPauseOnFailure bool `thrift:"auto_pause_on_failure,27" form:"auto_pause_on_failure" json:"auto_pause_on_failure" query:"auto_pause_on_failure"`
+	// 当前连败数（健康扫描维护；批681）
+	ConsecutiveFailures int64 `thrift:"consecutive_failures,28" form:"consecutive_failures" json:"consecutive_failures" query:"consecutive_failures"`
+	// 最近至多 5 次运行（健康条；批681）
+	RecentRuns []*AutomationRunView `thrift:"recent_runs,29,default,list<AutomationRunView>" form:"recent_runs" json:"recent_runs" query:"recent_runs"`
 }
 
 func NewAutomationView() *AutomationView {
@@ -3754,6 +4052,22 @@ func (p *AutomationView) GetLastError() (v string) {
 	return p.LastError
 }
 
+func (p *AutomationView) GetFailureThreshold() (v int64) {
+	return p.FailureThreshold
+}
+
+func (p *AutomationView) GetAutoPauseOnFailure() (v bool) {
+	return p.AutoPauseOnFailure
+}
+
+func (p *AutomationView) GetConsecutiveFailures() (v int64) {
+	return p.ConsecutiveFailures
+}
+
+func (p *AutomationView) GetRecentRuns() (v []*AutomationRunView) {
+	return p.RecentRuns
+}
+
 var fieldIDToName_AutomationView = map[int16]string{
 	1:  "id",
 	2:  "title",
@@ -3780,6 +4094,10 @@ var fieldIDToName_AutomationView = map[int16]string{
 	23: "team_id",
 	24: "schedule_rule",
 	25: "last_error",
+	26: "failure_threshold",
+	27: "auto_pause_on_failure",
+	28: "consecutive_failures",
+	29: "recent_runs",
 }
 
 func (p *AutomationView) IsSetScheduleRule() bool {
@@ -4000,6 +4318,38 @@ func (p *AutomationView) Read(iprot thrift.TProtocol) (err error) {
 		case 25:
 			if fieldTypeId == thrift.STRING {
 				if err = p.ReadField25(iprot); err != nil {
+					goto ReadFieldError
+				}
+			} else if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		case 26:
+			if fieldTypeId == thrift.I64 {
+				if err = p.ReadField26(iprot); err != nil {
+					goto ReadFieldError
+				}
+			} else if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		case 27:
+			if fieldTypeId == thrift.BOOL {
+				if err = p.ReadField27(iprot); err != nil {
+					goto ReadFieldError
+				}
+			} else if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		case 28:
+			if fieldTypeId == thrift.I64 {
+				if err = p.ReadField28(iprot); err != nil {
+					goto ReadFieldError
+				}
+			} else if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		case 29:
+			if fieldTypeId == thrift.LIST {
+				if err = p.ReadField29(iprot); err != nil {
 					goto ReadFieldError
 				}
 			} else if err = iprot.Skip(fieldTypeId); err != nil {
@@ -4306,6 +4656,62 @@ func (p *AutomationView) ReadField25(iprot thrift.TProtocol) error {
 	p.LastError = _field
 	return nil
 }
+func (p *AutomationView) ReadField26(iprot thrift.TProtocol) error {
+
+	var _field int64
+	if v, err := iprot.ReadI64(); err != nil {
+		return err
+	} else {
+		_field = v
+	}
+	p.FailureThreshold = _field
+	return nil
+}
+func (p *AutomationView) ReadField27(iprot thrift.TProtocol) error {
+
+	var _field bool
+	if v, err := iprot.ReadBool(); err != nil {
+		return err
+	} else {
+		_field = v
+	}
+	p.AutoPauseOnFailure = _field
+	return nil
+}
+func (p *AutomationView) ReadField28(iprot thrift.TProtocol) error {
+
+	var _field int64
+	if v, err := iprot.ReadI64(); err != nil {
+		return err
+	} else {
+		_field = v
+	}
+	p.ConsecutiveFailures = _field
+	return nil
+}
+func (p *AutomationView) ReadField29(iprot thrift.TProtocol) error {
+	_, size, err := iprot.ReadListBegin()
+	if err != nil {
+		return err
+	}
+	_field := make([]*AutomationRunView, 0, size)
+	values := make([]AutomationRunView, size)
+	for i := 0; i < size; i++ {
+		_elem := &values[i]
+		_elem.InitDefault()
+
+		if err := _elem.Read(iprot); err != nil {
+			return err
+		}
+
+		_field = append(_field, _elem)
+	}
+	if err := iprot.ReadListEnd(); err != nil {
+		return err
+	}
+	p.RecentRuns = _field
+	return nil
+}
 
 func (p *AutomationView) Write(oprot thrift.TProtocol) (err error) {
 	var fieldId int16
@@ -4411,6 +4817,22 @@ func (p *AutomationView) Write(oprot thrift.TProtocol) (err error) {
 		}
 		if err = p.writeField25(oprot); err != nil {
 			fieldId = 25
+			goto WriteFieldError
+		}
+		if err = p.writeField26(oprot); err != nil {
+			fieldId = 26
+			goto WriteFieldError
+		}
+		if err = p.writeField27(oprot); err != nil {
+			fieldId = 27
+			goto WriteFieldError
+		}
+		if err = p.writeField28(oprot); err != nil {
+			fieldId = 28
+			goto WriteFieldError
+		}
+		if err = p.writeField29(oprot); err != nil {
+			fieldId = 29
 			goto WriteFieldError
 		}
 	}
@@ -4856,6 +5278,82 @@ WriteFieldBeginError:
 	return thrift.PrependError(fmt.Sprintf("%T write field 25 begin error: ", p), err)
 WriteFieldEndError:
 	return thrift.PrependError(fmt.Sprintf("%T write field 25 end error: ", p), err)
+}
+
+func (p *AutomationView) writeField26(oprot thrift.TProtocol) (err error) {
+	if err = oprot.WriteFieldBegin("failure_threshold", thrift.I64, 26); err != nil {
+		goto WriteFieldBeginError
+	}
+	if err := oprot.WriteI64(p.FailureThreshold); err != nil {
+		return err
+	}
+	if err = oprot.WriteFieldEnd(); err != nil {
+		goto WriteFieldEndError
+	}
+	return nil
+WriteFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 26 begin error: ", p), err)
+WriteFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 26 end error: ", p), err)
+}
+
+func (p *AutomationView) writeField27(oprot thrift.TProtocol) (err error) {
+	if err = oprot.WriteFieldBegin("auto_pause_on_failure", thrift.BOOL, 27); err != nil {
+		goto WriteFieldBeginError
+	}
+	if err := oprot.WriteBool(p.AutoPauseOnFailure); err != nil {
+		return err
+	}
+	if err = oprot.WriteFieldEnd(); err != nil {
+		goto WriteFieldEndError
+	}
+	return nil
+WriteFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 27 begin error: ", p), err)
+WriteFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 27 end error: ", p), err)
+}
+
+func (p *AutomationView) writeField28(oprot thrift.TProtocol) (err error) {
+	if err = oprot.WriteFieldBegin("consecutive_failures", thrift.I64, 28); err != nil {
+		goto WriteFieldBeginError
+	}
+	if err := oprot.WriteI64(p.ConsecutiveFailures); err != nil {
+		return err
+	}
+	if err = oprot.WriteFieldEnd(); err != nil {
+		goto WriteFieldEndError
+	}
+	return nil
+WriteFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 28 begin error: ", p), err)
+WriteFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 28 end error: ", p), err)
+}
+
+func (p *AutomationView) writeField29(oprot thrift.TProtocol) (err error) {
+	if err = oprot.WriteFieldBegin("recent_runs", thrift.LIST, 29); err != nil {
+		goto WriteFieldBeginError
+	}
+	if err := oprot.WriteListBegin(thrift.STRUCT, len(p.RecentRuns)); err != nil {
+		return err
+	}
+	for _, v := range p.RecentRuns {
+		if err := v.Write(oprot); err != nil {
+			return err
+		}
+	}
+	if err := oprot.WriteListEnd(); err != nil {
+		return err
+	}
+	if err = oprot.WriteFieldEnd(); err != nil {
+		goto WriteFieldEndError
+	}
+	return nil
+WriteFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 29 begin error: ", p), err)
+WriteFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 29 end error: ", p), err)
 }
 
 func (p *AutomationView) String() string {

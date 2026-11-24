@@ -125,6 +125,17 @@ BQ_PG_DSN=postgres://... go test ./internal/repo ./internal/cluster -count=1  # 
   （发版前先探跳板，断了就别等 40s 超时才发现）。
   ⚠️ 注意：主机上 215 **本身在跑**（容器 healthy）——断的是**我的通路**，不是 215。
 
+### 挂账（2026-11-25，批681 定时任务优化）
+
+- **编辑页机械拆分延后**：`AutomationScheduleBuilder` / `useAutomationDraft` 从
+  `AutomationEditView`（现约 1180 行）抽出——批681 只提取了 `AutomationRunHistory`
+  （编辑页/Drawer 共用）；builder 拆分与当日在途的同族文件改写冲突风险高且零行为收益。
+  触发条件=下一次编辑页功能批次顺带做。
+- **idl-gen 手写路由守卫**：`make idl-gen`（hz update）会删 `biz/router` 里的手写 SSE 路由
+  `/overview/activity`——批421/610/644/648/**681** 五次实弹。建议加生成后守卫：检查
+  `TestHandWrittenRoutesRegistered` 例外清单里的路由仍在，缺则自动补回或直接 fail。
+  触发条件=下一次动 IDL。
+
 ## 归档说明
 
 2026-09-08～09-16 各批次明细见 `CHANGELOG.md` 对应条目；本文不再重复已勾选项。

@@ -32,11 +32,21 @@ type Automation struct {
 	// false/未设=携带才覆盖,未携带不动。Create 路径不用(全量语义)。
 	ClearScheduleRule bool `gorm:"-" json:"-"`
 	// LastError 失败终态留痕（last_error；人工可读后决定 restart 或删除）。
-	LastError     string     `gorm:"size:512" json:"last_error,omitempty"`
-	NextRunAt     *time.Time `json:"next_run_at"` // 冗余下次触发锚点（列表展示 + 扫描兜底判据）
-	LastRunAt     *time.Time `json:"last_run_at"`
-	LastSessionID string     `gorm:"size:64" json:"last_session_id"`
-	PolicyMode    string     `gorm:"size:16" json:"policy_mode"` // 到点会话的执行策略模式（同 Session.PolicyMode）；空=confirm
+	LastError string `gorm:"size:512" json:"last_error,omitempty"`
+	// 健康与失败处理（批681）：FailureThreshold=连续失败阈值（0=缺省 3，有效 1..20）；
+	// AutoPauseOnFailure=跨阈自动置 failed（缺省关——缺省只告警，不静默停巡检）。
+	FailureThreshold   int  `json:"failure_threshold"`
+	AutoPauseOnFailure bool `json:"auto_pause_on_failure"`
+	// AutoPauseSet 仅 Update 部分提交语义：true=请求携带了开关值（区分「不改」与显式 false）。
+	AutoPauseSet bool `gorm:"-" json:"-"`
+	// ConsecutiveFailures / HealthNotifiedStreak：健康扫描维护（批681）。前者=当前连败数
+	// （列表直读）；后者=通知节流游标（T/2T/3T… 档位），内部字段不上 view（json:"-"）。
+	ConsecutiveFailures  int        `json:"consecutive_failures"`
+	HealthNotifiedStreak int        `json:"-"`
+	NextRunAt            *time.Time `json:"next_run_at"` // 冗余下次触发锚点（列表展示 + 扫描兜底判据）
+	LastRunAt            *time.Time `json:"last_run_at"`
+	LastSessionID        string     `gorm:"size:64" json:"last_session_id"`
+	PolicyMode           string     `gorm:"size:16" json:"policy_mode"` // 到点会话的执行策略模式（同 Session.PolicyMode）；空=confirm
 	// TeamID 团队作用域（批次一百零六，入口平面团队化延伸）：语义同 ImChannel/TicketSource
 	//——空=全局仅 admin 管理；非空=成员可管理本队规则（巡检 cron 属此平面），到点产出
 	// 会话随入口落团（成员只读可见）。只在创建/覆盖时设置（同 host 只覆盖不清空 MVP）。

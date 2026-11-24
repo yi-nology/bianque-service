@@ -537,3 +537,30 @@ func TestDispatchWithoutQueueEmptyURLIsNotFailure(t *testing.T) {
 		t.Fatalf("未配置 webhook 不是送达失败: %v", err)
 	}
 }
+
+// 连败健康卡（批681）：键含连败档位，autoPaused 时正文带「已自动暂停」。
+func TestNotifierAutomationHealth(t *testing.T) {
+	db := effectFixture(t)
+	srv, _, _ := captureServer(t, http.StatusOK)
+	n := NewNotifier(srv.URL, "raw", "https://console.example")
+	n.SkipOutboundGuard = true
+	q := effects.New(effects.Options{DB: db, Lease: time.Minute})
+	if err := q.Register(effects.KindPush, n.PushHandler()); err != nil {
+		t.Fatal(err)
+	}
+	n.SetEffectQueue(q)
+
+	if err := n.AutomationHealth(automationRow("auto-1"), 6, 3, true, "会话终态 failed", "http://x/console"); err != nil {
+		t.Fatalf("dispatch: %v", err)
+	}
+	rows := queueRows(t, db)
+	if len(rows) != 1 {
+		t.Fatalf("rows=%d want 1", len(rows))
+	}
+	if want := AutomationHealthKey("auto-1:6"); rows[0].Key != want {
+		t.Fatalf("key=%q want %q", rows[0].Key, want)
+	}
+	if !strings.Contains(rows[0].Payload, "已自动暂停") || !strings.Contains(rows[0].Payload, "连续 6 次失败") {
+		t.Fatalf("健康卡文案不对: %s", rows[0].Payload)
+	}
+}

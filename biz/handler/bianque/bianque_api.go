@@ -1220,7 +1220,16 @@ func ListAutomations(ctx context.Context, c *app.RequestContext) {
 		mw.Fail(ctx, c, err)
 		return
 	}
-	mw.SuccessResp(c, &automation.ListAutomationsView{Automations: toAutomationViews(list)})
+	// 列表健康条（批681）：一条窗口查询取每条规则最近 5 次运行；失败不拖垮名册。
+	ids := make([]string, 0, len(list))
+	for i := range list {
+		ids = append(ids, list[i].ID)
+	}
+	digests, derr := deps.Automations.RecentRuns(ctx, ids, 5)
+	if derr != nil {
+		digests = nil
+	}
+	mw.SuccessResp(c, &automation.ListAutomationsView{Automations: toAutomationViews(list, digests)})
 }
 
 // CreateAutomation 建规则（批次一百零六团队化：admin 建任意含全局，成员建本队——
@@ -1235,18 +1244,26 @@ func CreateAutomation(ctx context.Context, c *app.RequestContext) {
 	if !ok {
 		return
 	}
-	a, err := deps.Automations.Create(ctx, &model.Automation{
+	spec := &model.Automation{
 		Title: req.Title, TriggerType: req.TriggerType, CronExpr: req.CronExpr, RunAt: runAt,
 		Entry: req.Entry, Input: req.Input, Host: req.Host, Cluster: req.Cluster, ExpertSlug: req.ExpertSlug,
 		OverlapPolicy: req.Overlap, MaxRuns: int(req.MaxRuns), PolicyMode: req.GetPolicyMode(),
 		TeamID:       req.GetTeamID(),
 		ScheduleRule: scheduleRuleIDLToJSON(req.ScheduleRule),
-	}, entryViewerOf(c))
+	}
+	// 失败处理（批681）：nil=缺省（svc 归一为 3/false）。
+	if req.FailureThreshold != nil {
+		spec.FailureThreshold = int(*req.FailureThreshold)
+	}
+	if req.AutoPauseOnFailure != nil {
+		spec.AutoPauseOnFailure = *req.AutoPauseOnFailure
+	}
+	a, err := deps.Automations.Create(ctx, spec, entryViewerOf(c))
 	if err != nil {
 		mw.Fail(ctx, c, err)
 		return
 	}
-	mw.SuccessResp(c, &automation.CreateAutomationView{Automation: toAutomationView(a)})
+	mw.SuccessResp(c, &automation.CreateAutomationView{Automation: toAutomationView(a, nil)})
 }
 
 // UpdateAutomation 改规则（非 admin 限本队；团队覆盖同 host 只覆盖不清空）。
@@ -1264,19 +1281,28 @@ func UpdateAutomation(ctx context.Context, c *app.RequestContext) {
 	// 且 schedule_rule 为 null」近似不可靠;显式约定:req.ScheduleRule==nil 且 req.CronExpr
 	// 非空 ⇒ 视为改回 cron-only(携带 cron 即意向)。故 Clear = (req.ScheduleRule==nil && req.CronExpr!="")。
 	clearScheduleRule := req.ScheduleRule == nil && req.CronExpr != ""
-	a, err := deps.Automations.Update(ctx, req.AutomationID, &model.Automation{
+	upd := &model.Automation{
 		Title: req.Title, TriggerType: req.TriggerType, CronExpr: req.CronExpr, RunAt: runAt,
 		Entry: req.Entry, Input: req.Input, Host: req.Host, Cluster: req.Cluster, ExpertSlug: req.ExpertSlug,
 		OverlapPolicy: req.Overlap, MaxRuns: int(req.MaxRuns), PolicyMode: req.GetPolicyMode(),
 		TeamID:            req.GetTeamID(),
 		ScheduleRule:      scheduleRuleIDLToJSON(req.ScheduleRule),
 		ClearScheduleRule: clearScheduleRule,
-	}, entryViewerOf(c))
+	}
+	// 失败处理（批681，部分提交）：nil=不改；bool 靠 AutoPauseSet 携带标记区分。
+	if req.FailureThreshold != nil {
+		upd.FailureThreshold = int(*req.FailureThreshold)
+	}
+	if req.AutoPauseOnFailure != nil {
+		upd.AutoPauseOnFailure = *req.AutoPauseOnFailure
+		upd.AutoPauseSet = true
+	}
+	a, err := deps.Automations.Update(ctx, req.AutomationID, upd, entryViewerOf(c))
 	if err != nil {
 		mw.Fail(ctx, c, err)
 		return
 	}
-	mw.SuccessResp(c, toAutomationView(a))
+	mw.SuccessResp(c, toAutomationView(a, nil))
 }
 
 // SetAutomationEnabled 启停（非 admin 限本队）。
@@ -1291,7 +1317,7 @@ func SetAutomationEnabled(ctx context.Context, c *app.RequestContext) {
 		mw.Fail(ctx, c, err)
 		return
 	}
-	mw.SuccessResp(c, toAutomationView(a))
+	mw.SuccessResp(c, toAutomationView(a, nil))
 }
 
 // DeleteAutomation 删规则（非 admin 限本队）。
@@ -1362,7 +1388,14 @@ func PreviewAutomationCron(ctx context.Context, c *app.RequestContext) {
 	if !bindReq(c, &req, "请求参数非法") {
 		return
 	}
-	times, err := deps.Automations.PreviewCron(req.Expr)
+	// 预览（批681）：schedule_rule 非空时优先——调度数学单源在后端。
+	var times []string
+	var err error
+	if raw := req.GetScheduleRule(); raw != "" {
+		times, err = deps.Automations.PreviewSchedule(raw)
+	} else {
+		times, err = deps.Automations.PreviewCron(req.Expr)
+	}
 	if err != nil {
 		mw.Fail(ctx, c, err)
 		return

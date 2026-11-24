@@ -110,6 +110,26 @@ func (s *AutomationSvc) PreviewCron(expr string) ([]string, error) {
 	return out, nil
 }
 
+// PreviewSchedule schedule_rule 预览（批681）：未来至多 5 次，口径与 PreviewCron 一致。
+// 调度数学单源在 Go——前端不复制一套 TS 调度器（语义漂移防线）。
+func (s *AutomationSvc) PreviewSchedule(raw string) ([]string, error) {
+	rule, err := ParseScheduleRule(raw)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]string, 0, 5)
+	cur := time.Now()
+	for i := 0; i < 5; i++ {
+		next, nerr := rule.NextAfter(cur)
+		if nerr != nil {
+			break // 无未来触发点：返回已得（与 PreviewCron 的宽容口径一致）
+		}
+		out = append(out, next.Format(time.RFC3339))
+		cur = next
+	}
+	return out, nil
+}
+
 // validateCluster 集群目标须为启用中的 kubeconfig 凭证——校验缺席会变成「定时任务到点
 // 才炸/静默空转 N 天」，创建/更新时就明说（netguard 同款前移纪律）。
 func (s *AutomationSvc) validateCluster(ctx context.Context, cluster string) error {

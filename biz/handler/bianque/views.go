@@ -262,7 +262,8 @@ func toExpertView(r service.ExpertRow, capRuns int64, capRate float64) *expert.E
 	}
 }
 
-func toAutomationView(a *model.Automation) *automation.AutomationView {
+// toAutomationView 规则视图。recent=最近运行摘要（批681 健康条；单规则响应可传 nil）。
+func toAutomationView(a *model.Automation, recent []model.AutomationRun) *automation.AutomationView {
 	return &automation.AutomationView{
 		ID: a.ID, Title: a.Title, Enabled: a.Enabled,
 		TriggerType: a.TriggerType, CronExpr: a.CronExpr,
@@ -275,6 +276,11 @@ func toAutomationView(a *model.Automation) *automation.AutomationView {
 		TeamID:       a.TeamID,
 		ScheduleRule: scheduleRuleJSONToIDL(a.ScheduleRule),
 		LastError:    a.LastError,
+		// 健康面（批681）：配置 + 连败 + 最近运行。
+		FailureThreshold:    int64(a.FailureThreshold),
+		AutoPauseOnFailure:  a.AutoPauseOnFailure,
+		ConsecutiveFailures: int64(a.ConsecutiveFailures),
+		RecentRuns:          toAutomationRunViews(recent),
 	}
 }
 
@@ -305,10 +311,10 @@ func scheduleRuleIDLToJSON(r *automation.ScheduleRule) string {
 	return string(b)
 }
 
-func toAutomationViews(list []model.Automation) []*automation.AutomationView {
+func toAutomationViews(list []model.Automation, digests map[string][]model.AutomationRun) []*automation.AutomationView {
 	out := make([]*automation.AutomationView, 0, len(list))
 	for i := range list {
-		out = append(out, toAutomationView(&list[i]))
+		out = append(out, toAutomationView(&list[i], digests[list[i].ID]))
 	}
 	return out
 }

@@ -404,6 +404,10 @@ func setupAutomationAndAlerts(cfg *conf.Config, app *bootstrap.App, db *gorm.DB,
 		}
 		return notify.SessionFinished(sessionID, title, entry, status, reason, needsReview)
 	})
+	// 连败健康告警（批681）：缺省只告警；auto_pause_on_failure 由规则级开关决定。
+	autoSvc.SetHealthHook(func(a *model.Automation, streak, threshold int, autoPaused bool, lastReason string) error {
+		return notify.AutomationHealth(a, streak, threshold, autoPaused, lastReason, cfg.Notify.BaseURL)
+	})
 	onAutoFailure := func(t *timertask.Task, err error) {
 		// 批次五百三十六：卡片走可靠面，键带 t.ID（= auto:<automation>:<fireTS>，同一拍
 		// 字节级一致）——重挂/多副本重复回调仍是一张卡，不同拍各自独立。

@@ -278,6 +278,26 @@ func (n *Notifier) AutomationFailed(a *model.Automation, occurrence, reason stri
 	return n.dispatch(effects.KindPush, AutomationFailedKey(occurrence), md)
 }
 
+// AutomationHealth 定时任务连续失败健康告警（批681，spec 2026-11-25-automation-health-ux-design §4）：
+// 缺省只告警；autoPaused=true 时文案追加「已自动暂停」。走 effects 可靠队列（同键幂等）。
+// 返回错误 = 未进入可靠面，调用方留痕并留待下轮按同档重推。
+func (n *Notifier) AutomationHealth(a *model.Automation, streak, threshold int, autoPaused bool, lastReason, consoleBase string) error {
+	if n == nil || a == nil {
+		return nil
+	}
+	link := ""
+	if consoleBase != "" {
+		link = fmt.Sprintf("\n> [查看运行历史](%s/console#/workflows?tab=schedules&edit=%s)", consoleBase, a.ID)
+	}
+	pausedLine := ""
+	if autoPaused {
+		pausedLine = "\n> **已自动暂停**：修复后到控制台「重启」（清失败留痕）"
+	}
+	md := fmt.Sprintf("**扁鹊定时任务连续失败**\n> %s（%s）\n> 连续 %d 次失败（阈值 %d）：%s%s%s",
+		a.Title, a.ID, streak, threshold, lastReason, pausedLine, link)
+	return n.dispatch(effects.KindPush, AutomationHealthKey(fmt.Sprintf("%s:%d", a.ID, streak)), md)
+}
+
 // IdentityViolationAlert 工具身份守卫违规推送（spec 2026-09-15-tool-identity-otel-guard-design P4）：
 // 「声明 A 实得 B」即推群（payload 键与 tool_identity_violation 事件同源）。
 //

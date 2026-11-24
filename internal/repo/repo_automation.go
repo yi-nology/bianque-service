@@ -48,6 +48,7 @@ func UpdateAutomationSpec(ctx context.Context, db *gorm.DB, a *model.Automation)
 		"run_at": a.RunAt, "entry": a.Entry, "input": a.Input, "host": a.Host,
 		"overlap_policy": a.OverlapPolicy, "max_runs": a.MaxRuns, "next_run_at": a.NextRunAt,
 		"expert_slug": a.ExpertSlug, "policy_mode": a.PolicyMode, "schedule_rule": a.ScheduleRule,
+		"failure_threshold": a.FailureThreshold, "auto_pause_on_failure": a.AutoPauseOnFailure,
 	}).Error
 }
 
@@ -329,4 +330,36 @@ func SetRunOutcomeBySession(ctx context.Context, db *gorm.DB, sessionID, outcome
 func ClearAutomationLastError(ctx context.Context, db *gorm.DB, id string) error {
 	return db.WithContext(ctx).Model(&model.Automation{}).Where("id = ?", id).
 		Update("last_error", "").Error
+}
+
+// UpdateAutomationHealth 写健康游标（批681，扫描单源；恢复=传 0/0 清零）。
+func UpdateAutomationHealth(ctx context.Context, db *gorm.DB, id string, streak, notified int) error {
+	return db.WithContext(ctx).Model(&model.Automation{}).Where("id = ?", id).
+		Updates(map[string]any{
+			"consecutive_failures":   streak,
+			"health_notified_streak": notified,
+		}).Error
+}
+
+// ListAutomationRunDigests 每条规则最近 limit 条运行摘要（批681 列表健康条）：
+// 一条窗口查询取全，避免 N+1；sqlite(>=3.25)/PG 双兼容。id DESC=真实发生顺序
+// （手动拍 fire_ts 为负占位，不能按 fire_ts 排）。
+func ListAutomationRunDigests(ctx context.Context, db *gorm.DB, ids []string, limit int) (map[string][]model.AutomationRun, error) {
+	out := make(map[string][]model.AutomationRun, len(ids))
+	if len(ids) == 0 || limit <= 0 {
+		return out, nil
+	}
+	var rows []model.AutomationRun
+	err := db.WithContext(ctx).Raw(`
+		SELECT * FROM (
+			SELECT r.*, ROW_NUMBER() OVER (PARTITION BY automation_id ORDER BY id DESC) AS rn
+			FROM bq_automation_run r WHERE automation_id IN ?
+		) t WHERE rn <= ? ORDER BY automation_id, id DESC`, ids, limit).Scan(&rows).Error
+	if err != nil {
+		return nil, err
+	}
+	for i := range rows {
+		out[rows[i].AutomationID] = append(out[rows[i].AutomationID], rows[i])
+	}
+	return out, nil
 }

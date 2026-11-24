@@ -82,21 +82,11 @@ func (e *Engine) runLLMStep(ctx context.Context, sess *model.Session, slug, inst
 		defer cancel()
 	}
 	var violMu sync.Mutex // OnViolation 来自并行工具 goroutine（pairer/obs 共享状态）
-	// 图表 FIFO（刀2）：ChartsHook 按工具收口序入队，tool_result 消费时按名出队。
-	// 工具在环内串行收口（call/result 成对），队头名不匹配=陈旧项丢弃（防御并发外溢）。
-	var chartMu sync.Mutex
-	type chartBatch struct {
-		tool   string
-		charts []protocol.ChartSpec
-	}
-	var chartFIFO []chartBatch
+	// 图表批队列（刀2）：hook 入队 / tool_result 按名出队，配对纪律见 chart_fifo.go。
+	var charts chartQueue
 	report, runErr = e.c.Deps().Runner.Run(runCtx, runner.RunRequest{
-		ChartsHook: func(tool string, charts []protocol.ChartSpec) {
-			chartMu.Lock()
-			chartFIFO = append(chartFIFO, chartBatch{tool: tool, charts: charts})
-			chartMu.Unlock()
-		},
-		AgentSlug: slug, CaseID: cid, SessionID: sid, Depth: depth, StepID: stepID,
+		ChartsHook: charts.push,
+		AgentSlug:  slug, CaseID: cid, SessionID: sid, Depth: depth, StepID: stepID,
 		Instruction: instruction, Host: sess.Host, Cluster: sess.Cluster, Artifacts: artifacts,
 		ArtifactsView: artifactsView,     // 注入视图档位（批次一百二十八；空=standard）
 		PinnedSkills:  pinnedSkills,      // 链钉技能（空=自由委派，零行为漂移）
@@ -267,14 +257,7 @@ func (e *Engine) runLLMStep(ctx context.Context, sess *model.Session, slug, inst
 					opt.Spill = name // 空串由构造器判空（= 不产出该键，与原逻辑等价）
 				}
 				opt.DisplayCallID = pairer.lastDisplay(ev.CallID, ev.Tool)
-				chartMu.Lock()
-				if len(chartFIFO) > 0 && chartFIFO[0].tool == ev.Tool {
-					opt.Charts = chartFIFO[0].charts
-					chartFIFO = chartFIFO[1:]
-				} else if len(chartFIFO) > 0 {
-					chartFIFO = chartFIFO[1:] // 陈旧队头丢弃，防积压
-				}
-				chartMu.Unlock()
+				opt.Charts = charts.take(ev.Tool) // nil=旧事件无图表（构造器补空数组）
 				if pc, ok := pairer.result(ev.CallID, ev.Tool); ok {
 					opt.CallID = nativeOr(pc.Native, pc.ID)
 					latency := time.Since(pc.Start).Milliseconds()

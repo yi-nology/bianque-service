@@ -72,6 +72,29 @@ func TestRenderCollectorLineChart(t *testing.T) {
 	}
 }
 
+// TestMergePrunesEmptyCharts 批676：模型自产空壳图剔除（type 有、数据全空=渲染层
+// 空框比没有更糟——2026-11-24 实弹 6 图含 3 张空 bar）；非空保留；bar 的 series
+// 形态合法（前端 normalizeBar 有 items 回落）；空/未知 type 同剔。
+func TestMergePrunesEmptyCharts(t *testing.T) {
+	collector := collectorWith() // 无规则：只验 report 侧过滤
+	report := &protocol.Report{Charts: []protocol.ChartSpec{
+		{Type: "bar", Title: "空壳柱"},
+		{Type: "line", Title: "空折线"},
+		{Type: "pie", Title: "空饼"},
+		{Type: "", Title: "空type"},
+		{Type: "mystery", Title: "未知type"},
+		{Type: "bar", Title: "series形态柱", Series: []protocol.ChartSeries{{Label: "s", Points: []protocol.ChartPoint{{T: "1", V: 2}}}}},
+		{Type: "pie", Title: "有数据", Items: []protocol.ChartItem{{Label: "a", Value: 1}}},
+	}}
+	collector.Merge(report)
+	if len(report.Charts) != 2 {
+		t.Fatalf("prune 应留 2 张（series 柱+有数据饼），got %d: %+v", len(report.Charts), report.Charts)
+	}
+	if report.Charts[0].Title != "series形态柱" || report.Charts[1].Title != "有数据" {
+		t.Fatalf("保留项错序/错项: %+v", report.Charts)
+	}
+}
+
 func TestRenderCollectorBarItems(t *testing.T) {
 	rule := agents.PackRenderRule{
 		ID:      "anomalies",

@@ -54,6 +54,26 @@ func TestRetryModelRetriesThrottled(t *testing.T) {
 	}
 }
 
+// TestRetryModelWithToolsKeepsRetryConfig 钉派生配置沿用（批676）：WithTools 此前
+// 丢 maxRetries/baseDelay ⇒ 零值=首次 429 即「耗尽（0 次）」——工具路径（loop 绑工具
+// 必经）全灭退避，纯问答轮正常。行为判据=派生实例对 2 次 429 仍能重试至成功；
+// 配置丢失时会 1 次调用即耗尽报错。
+func TestRetryModelWithToolsKeepsRetryConfig(t *testing.T) {
+	inner := &fakeThrottleModel{failN: 2, scriptErr: errors.New("error, status code: 429, status: 429 Too Many Requests, message: Throttling")}
+	m := newFastRetry(inner)
+	derived, err := m.WithTools(nil)
+	if err != nil {
+		t.Fatalf("WithTools: %v", err)
+	}
+	msg, err := derived.Generate(context.Background(), []*schema.Message{{Content: "hi"}})
+	if err != nil || msg.Content != "ok" {
+		t.Fatalf("派生实例应沿用重试配置: msg=%v err=%v", msg, err)
+	}
+	if inner.calls != 3 {
+		t.Fatalf("派生后应调用 3 次（2 败+1 成，配置丢失则 1 次耗尽）: %d", inner.calls)
+	}
+}
+
 func TestRetryModelPassesThroughNon429(t *testing.T) {
 	inner := &fakeThrottleModel{failN: 99, scriptErr: errors.New("error, status code: 500, status: 500 Internal Server Error")}
 	m := newFastRetry(inner)

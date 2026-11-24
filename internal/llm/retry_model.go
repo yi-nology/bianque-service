@@ -71,7 +71,10 @@ func (m *RetryModel) WithTools(tools []*schema.ToolInfo) (einomodel.ToolCallingC
 	if err != nil {
 		return nil, err
 	}
-	return &RetryModel{inner: w, name: m.name}, nil
+	// 派生必须原样沿用重试配置：丢 maxRetries/baseDelay 会退化成零值
+	// （首次 429 即「耗尽（0 次）」——工具路径全灭退避，2026-11-24 43 实弹
+	// 诊断会话带工具轮 429 一击致命、纯问答轮正常即此分叉）。
+	return &RetryModel{inner: w, name: m.name, maxRetries: m.maxRetries, baseDelay: m.baseDelay}, nil
 }
 
 // throttleRe 限流形态判据：\b429\b，或**无空格的** rate[_-]?limit 错误码形态。

@@ -96,7 +96,22 @@ func (c *renderCollector) Observe(toolName, output string) (string, []protocol.C
 
 // Merge 把规则图表并入报告：报告已有同图优先；总数上限 6。
 func (c *renderCollector) Merge(report *protocol.Report) {
-	if c == nil || report == nil || len(c.charts) == 0 {
+	if report == nil {
+		return
+	}
+	// 空壳图剔除（批676）：模型自产 report.Charts 可能给 type 有、数据全空的占位
+	// （2026-11-24 43 实弹 6 图中 3 张空 bar）——渲染层只有空框，比没有更糟。
+	// 判据与规则产出 buildChart 的成功条件对称；剔除后腾位给规则真数据。
+	if len(report.Charts) > 0 {
+		kept := report.Charts[:0] // 原位过滤（只留非空，不扩底层数组）
+		for _, chart := range report.Charts {
+			if !isEmptyChart(chart) {
+				kept = append(kept, chart)
+			}
+		}
+		report.Charts = kept
+	}
+	if c == nil || len(c.charts) == 0 {
 		return
 	}
 	existing := make(map[string]bool, len(report.Charts))
@@ -113,6 +128,23 @@ func (c *renderCollector) Merge(report *protocol.Report) {
 		}
 		existing[key] = true
 		report.Charts = append(report.Charts, chart)
+	}
+}
+
+// isEmptyChart 图表是否空壳（type 有但载荷全空）。bar 允许 series 形态
+// （前端 normalizeBar 有 items 回落，批674），故 bar/pie 两者皆空才判空。
+func isEmptyChart(chart protocol.ChartSpec) bool {
+	switch chart.Type {
+	case "line":
+		return len(chart.Series) == 0
+	case "bar", "pie":
+		return len(chart.Items) == 0 && len(chart.Series) == 0
+	case "timeline":
+		return len(chart.Events) == 0
+	case "topo":
+		return len(chart.Nodes) == 0 && len(chart.Edges) == 0
+	default:
+		return true // 未知/空 type=无效 spec，同剔除
 	}
 }
 

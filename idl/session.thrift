@@ -435,6 +435,50 @@ struct EvToolResult {
     6: optional string call_id           (api.json="call_id")
     7: optional i64 latency_ms           (api.json="latency_ms")
     8: optional string identity_verdict  (api.json="identity_verdict")
+    9: optional list<EvChartSpec> charts (api.json="charts") // 本次调用合成图表（刀2；恒非 null，空=[]）
+}
+
+// 图表规格镜像（与内核 protocol.ChartSpec 字段与 json 标签零漂移——events 契约
+// 测试做构造器↔IDL 往返判等；空 omitempty 键不产出）。
+struct EvChartItem {
+    1: string label  (api.json="label")
+    2: double value  (api.json="value")
+}
+struct EvChartPoint {
+    1: optional string t  (api.json="t")
+    2: double v           (api.json="v")
+}
+struct EvChartSeries {
+    1: string label                        (api.json="label")
+    2: optional list<EvChartPoint> points  (api.json="points")
+}
+struct EvChartNode {
+    1: string id              (api.json="id")
+    2: string label           (api.json="label")
+    3: optional string status (api.json="status") // ok|warn|down|空
+    4: optional string group  (api.json="group")
+}
+struct EvChartEdge {
+    1: string from            (api.json="from")
+    2: string to              (api.json="to")
+    3: optional string label  (api.json="label")
+    4: optional string status (api.json="status")
+}
+struct EvChartEvent {
+    1: optional string time   (api.json="time")
+    2: string label           (api.json="label")
+    3: optional string status (api.json="status")
+    4: optional string desc   (api.json="desc")
+}
+struct EvChartSpec {
+    1: string type                        (api.json="type") // pie|line|bar|topo|timeline
+    2: optional string title              (api.json="title")
+    3: optional string unit               (api.json="unit")
+    4: optional list<EvChartItem> items    (api.json="items")
+    5: optional list<EvChartSeries> series (api.json="series")
+    6: optional list<EvChartNode> nodes    (api.json="nodes")
+    7: optional list<EvChartEdge> edges    (api.json="edges")
+    8: optional list<EvChartEvent> events  (api.json="events")
 }
 
 struct EvStepFinished {

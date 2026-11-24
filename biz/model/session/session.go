@@ -15133,6 +15133,58 @@ type EvToolResult struct {
 	CallID          *string `thrift:"call_id,6,optional" form:"call_id" json:"call_id,omitempty" query:"call_id"`
 	LatencyMs       *int64  `thrift:"latency_ms,7,optional" form:"latency_ms" json:"latency_ms,omitempty" query:"latency_ms"`
 	IdentityVerdict *string `thrift:"identity_verdict,8,optional" form:"identity_verdict" json:"identity_verdict,omitempty" query:"identity_verdict"`
+	// 本次调用合成图表（刀2；恒非 null，空=[]——json 标签不带 omitempty，
+	// nil 才产 null 而构造器恒给非 nil 空数组）
+	Charts []*EvChartSpec `thrift:"charts,9,optional" form:"charts" json:"charts" query:"charts"`
+}
+
+// 图表规格镜像（与内核 protocol.ChartSpec 字段与 json 标签零漂移——events 契约
+// 测试做构造器↔IDL 往返判等；空 omitempty 键不产出）。
+type EvChartItem struct {
+	Label string  `thrift:"label,1" form:"label" json:"label" query:"label"`
+	Value float64 `thrift:"value,2" form:"value" json:"value" query:"value"`
+}
+
+type EvChartPoint struct {
+	T *string `thrift:"t,1,optional" form:"t" json:"t,omitempty" query:"t"`
+	V float64 `thrift:"v,2" form:"v" json:"v" query:"v"`
+}
+
+type EvChartSeries struct {
+	Label  string          `thrift:"label,1" form:"label" json:"label" query:"label"`
+	Points []*EvChartPoint `thrift:"points,2,optional" form:"points" json:"points,omitempty" query:"points"`
+}
+
+type EvChartNode struct {
+	ID     string  `thrift:"id,1" form:"id" json:"id" query:"id"`
+	Label  string  `thrift:"label,2" form:"label" json:"label" query:"label"`
+	Status *string `thrift:"status,3,optional" form:"status" json:"status,omitempty" query:"status"`
+	Group  *string `thrift:"group,4,optional" form:"group" json:"group,omitempty" query:"group"`
+}
+
+type EvChartEdge struct {
+	From   string  `thrift:"from,1" form:"from" json:"from" query:"from"`
+	To     string  `thrift:"to,2" form:"to" json:"to" query:"to"`
+	Label  *string `thrift:"label,3,optional" form:"label" json:"label,omitempty" query:"label"`
+	Status *string `thrift:"status,4,optional" form:"status" json:"status,omitempty" query:"status"`
+}
+
+type EvChartEvent struct {
+	Time   *string `thrift:"time,1,optional" form:"time" json:"time,omitempty" query:"time"`
+	Label  string  `thrift:"label,2" form:"label" json:"label" query:"label"`
+	Status *string `thrift:"status,3,optional" form:"status" json:"status,omitempty" query:"status"`
+	Desc   *string `thrift:"desc,4,optional" form:"desc" json:"desc,omitempty" query:"desc"`
+}
+
+type EvChartSpec struct {
+	Type   string           `thrift:"type,1" form:"type" json:"type" query:"type"`
+	Title  *string          `thrift:"title,2,optional" form:"title" json:"title,omitempty" query:"title"`
+	Unit   *string          `thrift:"unit,3,optional" form:"unit" json:"unit,omitempty" query:"unit"`
+	Items  []*EvChartItem   `thrift:"items,4,optional" form:"items" json:"items,omitempty" query:"items"`
+	Series []*EvChartSeries `thrift:"series,5,optional" form:"series" json:"series,omitempty" query:"series"`
+	Nodes  []*EvChartNode   `thrift:"nodes,6,optional" form:"nodes" json:"nodes,omitempty" query:"nodes"`
+	Edges  []*EvChartEdge   `thrift:"edges,7,optional" form:"edges" json:"edges,omitempty" query:"edges"`
+	Events []*EvChartEvent  `thrift:"events,8,optional" form:"events" json:"events,omitempty" query:"events"`
 }
 
 func NewEvToolResult() *EvToolResult {

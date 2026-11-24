@@ -84,13 +84,14 @@ func TestToolResultOptionalKeys(t *testing.T) {
 		"agent": "x", "tool": "k8s_get", "result": "ok",
 		"spill_truncated": true, "spill": "spill-1", "call_id": "c-7",
 		"latency_ms": 37, "identity_verdict": "pass",
+		"charts": []any{}, // 刀2：恒出键（空=[])，非 optional
 	}
 	if !reflect.DeepEqual(canon(t, full.Payload), canon(t, wantFull)) {
 		t.Fatalf("全量可选键不符：%v", full.Payload)
 	}
 
 	bare := events.ToolResult("x", "k8s_get", "ok", events.ToolResultOpts{})
-	wantBare := map[string]any{"agent": "x", "tool": "k8s_get", "result": "ok"}
+	wantBare := map[string]any{"agent": "x", "tool": "k8s_get", "result": "ok", "charts": []any{}}
 	if !reflect.DeepEqual(canon(t, bare.Payload), canon(t, wantBare)) {
 		t.Fatalf("可选键零值不应产出键：%v", bare.Payload)
 	}

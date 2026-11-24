@@ -1,6 +1,9 @@
 package events
 
-import "github.com/yi-nology/goagent-kernel/eventbus"
+import (
+	"github.com/yi-nology/goagent-kernel/eventbus"
+	"github.com/yi-nology/goagent-kernel/protocol"
+)
 
 // 事件档位（与 wire 的 level 字段同值域）。
 const (
@@ -104,6 +107,9 @@ type ToolResultOpts struct {
 	CallID          string
 	LatencyMS       *int64
 	IdentityVerdict string
+	// Charts 本次调用合成的图表（刀2：前端工具卡图形化数据源）。nil=未设置时
+	// 构造器仍出空数组——批613 wire 纪律：非 optional list 生产者永不得回 null。
+	Charts []protocol.ChartSpec
 }
 
 // ToolResult 工具返回（result 已脱 MCP 信封并按 contract.CapToolResult 截断）。
@@ -127,6 +133,10 @@ func ToolResult(agent, tool, result string, opt ToolResultOpts) Event {
 	if opt.IdentityVerdict != "" {
 		payload["identity_verdict"] = opt.IdentityVerdict
 	}
+	if opt.Charts == nil {
+		opt.Charts = []protocol.ChartSpec{} // 空≠null（前端 for/length 消费面）
+	}
+	payload["charts"] = opt.Charts
 	return Event{Type: eventbus.EventToolResult, Level: LevelInfo, Payload: payload}
 }
 

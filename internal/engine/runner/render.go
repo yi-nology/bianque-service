@@ -34,16 +34,17 @@ const (
 type renderCollector struct {
 	rulesFor func(tool string) []agents.PackRenderRule
 	charts   []protocol.ChartSpec
+	hook     func(tool string, charts []protocol.ChartSpec) // 每次调用合成图表回调（刀2：tool_result 事件带 charts）
 }
 
-func newRenderCollector(reg *agents.Registry) *renderCollector {
+func newRenderCollector(reg *agents.Registry, hook func(tool string, charts []protocol.ChartSpec)) *renderCollector {
 	if !reg.HasRenderRules() {
 		return nil
 	}
-	return &renderCollector{rulesFor: reg.RenderRulesFor}
+	return &renderCollector{rulesFor: reg.RenderRulesFor, hook: hook}
 }
 
-// withRenderCollector 工具装饰：解析标记块、产出图表、剥离标记。
+// withrenderCollector 工具装饰：解析标记块、产出图表、剥离标记。
 func withRenderCollector(name string, collector *renderCollector, inner tool.InvokableTool) tool.InvokableTool {
 	if collector == nil {
 		return inner
@@ -62,29 +63,35 @@ func (t *renderTool) InvokableRun(ctx context.Context, args string, opts ...tool
 	if err != nil {
 		return out, err
 	}
-	return t.collector.Observe(t.name, out), nil
+	clean, batch := t.collector.Observe(t.name, out)
+	if t.collector.hook != nil && len(batch) > 0 {
+		t.collector.hook(t.name, batch)
+	}
+	return clean, nil
 }
 
-// Observe 解析并消费一次工具返回；无标记/无规则时原样返回。
-func (c *renderCollector) Observe(toolName, output string) string {
+// Observe 解析并消费一次工具返回；无标记/无规则时原样返回（本次合成图表=回调之外
+// 的第二出口，供 tool_result 事件携带）。返回值：剥离标记后的文本 + 本次新合成图表。
+func (c *renderCollector) Observe(toolName, output string) (string, []protocol.ChartSpec) {
 	if c == nil || c.rulesFor == nil {
-		return output
+		return output, nil
 	}
 	rules := c.rulesFor(toolName)
 	if len(rules) == 0 {
-		return output
+		return output, nil
 	}
 	clean, data, ok := extractStructured(output)
 	if !ok {
-		return output
+		return output, nil
 	}
+	before := len(c.charts)
 	for _, rule := range rules {
 		if len(c.charts) >= maxRenderCharts {
 			break
 		}
 		c.apply(rule, data)
 	}
-	return clean
+	return clean, append([]protocol.ChartSpec(nil), c.charts[before:]...)
 }
 
 // Merge 把规则图表并入报告：报告已有同图优先；总数上限 6。

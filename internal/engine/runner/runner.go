@@ -94,6 +94,10 @@ type RunRequest struct {
 	// OnTodos 任务清单变更回调（执行进程浮层数据源）：todo_plan 全量替换成功后回调，
 	// 传替换后的完整清单。nil=静默（存量行为）。发布走调度器 s.pub（落库+SSE 同一出口）。
 	OnTodos func(todos []Todo)
+	// ChartsHook 每次工具调用合成图表回调（刀2：tool_result 事件 payload 增 charts
+	// 字段，前端工具卡图形化数据源）。nil=静默。图表仍照常进 collector 由 Merge 并入
+	// 报告（模型自有图优先语义不变）。
+	ChartsHook func(tool string, charts []protocol.ChartSpec)
 	// render 本次 Run 的图表规则收集器（Run 内部按 Registry 规则创建；测试零值=nil）。
 	render *renderCollector
 }
@@ -321,7 +325,7 @@ func (r *Runner) Run(ctx context.Context, req RunRequest) (*protocol.Report, err
 
 	system, query, onDemandSkills, ctxSegs := r.assembleSegs(ctx, def, req)
 	// 图表规则收集器：每次 Run 独立（并发安全）；无规则时 nil（零开销）。
-	req.render = newRenderCollector(r.reg)
+	req.render = newRenderCollector(r.reg, req.ChartsHook)
 	// 任务清单提醒（批次四十八，对标 ZCode todo_reminder 通道）：有清单即注入系统
 	// 提示——计划一致性对齐，专家不重复已完成项。
 	if todos := r.todoStore.Get(req.SessionID); len(todos) > 0 {

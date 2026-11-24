@@ -162,11 +162,20 @@ type Registry struct {
 func (r *Registry) Routing() *RoutingTable { return r.routing }
 
 // RenderRulesFor 返回工具名对应的图表规则（跨包合并；无规则=nil）。
+// 规则索引键是包声明的裸名（charts.yaml rule.Tool），runner 装饰链传入的是
+// 运行时暴露名（如 kylin-insight.insights_query_metrics 命名空间形态）——
+// 精确 miss 且名字带 `.` 时取尾段后缀再查一次，两形态单点归一。
 func (r *Registry) RenderRulesFor(tool string) []PackRenderRule {
 	if r == nil {
 		return nil
 	}
-	return r.renderRules[tool]
+	if rules, ok := r.renderRules[tool]; ok {
+		return rules
+	}
+	if idx := strings.LastIndexByte(tool, '.'); idx >= 0 {
+		return r.renderRules[tool[idx+1:]]
+	}
+	return nil
 }
 
 // HasRenderRules 是否装载了任意图表规则（runner 零开销短路用）。

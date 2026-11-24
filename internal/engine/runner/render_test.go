@@ -42,7 +42,7 @@ func TestRenderCollectorLineChart(t *testing.T) {
 	}
 	collector := collectorWith(rule)
 	payload := `{"results":[{"charts":[{"title":"服务端时延","unit":"ms","series":[{"name":"a → b","points":[[1700000000000,10],[1700000060000,20]]}]}]}]}`
-	text := collector.Observe("insights_query_metrics", marker(payload))
+	text, _ := collector.Observe("insights_query_metrics", marker(payload))
 	if strings.Contains(text, "bq-structured") {
 		t.Fatalf("标记未剥离: %q", text)
 	}
@@ -86,12 +86,16 @@ func TestRenderCollectorBarItems(t *testing.T) {
 	}
 	collector := collectorWith(rule)
 	payload := `{"anomalies":[{"subject":"a","unit":"%","deviation":3.2},{"subject":"b","unit":"%","deviation":2.1}]}`
-	collector.Observe("insights_find_anomalies", marker(payload))
+	_, batch := collector.Observe("insights_find_anomalies", marker(payload))
 	if len(collector.charts) != 2 {
 		t.Fatalf("charts=%d", len(collector.charts))
 	}
 	if collector.charts[0].Items[0].Label != "a" || collector.charts[0].Items[0].Value != 3.2 {
 		t.Fatalf("item=%+v", collector.charts[0].Items[0])
+	}
+	// 刀2：本次调用合成图表经第二出口返回（tool_result 事件携带的数据源）。
+	if len(batch) != 2 {
+		t.Fatalf("batch=%d", len(batch))
 	}
 }
 
@@ -110,7 +114,7 @@ func TestRenderCollectorGatewaySeriesLabel(t *testing.T) {
 	}
 	collector := collectorWith(rule)
 	payload := `{"metric_key":"rrt","unit":"ms","series":[{"labels":{"pod":"p1","node":"n1"},"points":[{"t":"14:00","v":1.5}]}]}`
-	collector.Observe("query_metrics", marker(payload))
+	_, _ = collector.Observe("query_metrics", marker(payload))
 	if len(collector.charts) != 1 || len(collector.charts[0].Series) != 1 {
 		t.Fatalf("charts=%+v", collector.charts)
 	}
@@ -138,7 +142,7 @@ func TestRenderCollectorCapsCharts(t *testing.T) {
 	for i := 0; i < 10; i++ {
 		items = append(items, `{"label":"L","value":1}`)
 	}
-	collector.Observe("t", marker(`{"items":[`+strings.Join(items, ",")+`]}`))
+	_, _ = collector.Observe("t", marker(`{"items":[`+strings.Join(items, ",")+`]}`))
 	if len(collector.charts) != maxRenderCharts {
 		t.Fatalf("charts=%d", len(collector.charts))
 	}
@@ -146,7 +150,7 @@ func TestRenderCollectorCapsCharts(t *testing.T) {
 
 func TestRenderCollectorNoMarker(t *testing.T) {
 	collector := collectorWith(agents.PackRenderRule{ID: "x", Tool: "t", Chart: agents.RenderChart{Type: "bar", Title: "X"}})
-	text := collector.Observe("t", "plain text")
+	text, _ := collector.Observe("t", "plain text")
 	if text != "plain text" || len(collector.charts) != 0 {
 		t.Fatalf("text=%q charts=%d", text, len(collector.charts))
 	}

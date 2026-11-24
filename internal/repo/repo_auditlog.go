@@ -1,50 +1,78 @@
 // repo_auditlog 管理操作审计数据访问（批次二百六十六）：哈希链追加、分页查询、
-// 链校验扫描、保留期清扫与外发游标。链哈希的 canonical 单源在 AuditCanonical——
-// 写入方（AppendAuditLog）与校验方（VerifyAuditChain）必须用同一函数，任何一方
-// 私改字段序即全链假断。
+// 链校验扫描、保留期清扫与外发游标。
+//
+// 链哈希的 canonical 单源已下沉到 github.com/oekit/pkg/auditchain（本仓曾自搓
+// 一份同型实现：\x1f 分隔 + sha256 hex + 创世锚 + 首个断点即停）。现由
+// auditChain 这一个 *Chain 实例承载字段序定义——写入方（AppendAuditLog）与
+// 校验方（VerifyAuditChain）共享同一实例即共享同一 canonical，任何一方私改
+// 字段序即全链假断。
+//
+// 留在本仓的是**存储方言件**：gorm 咨询锁（pg_advisory_xact_lock）/ busyRetry
+// / 追加事务 / 批量扫描游标——这些是 PG 与 SQLite 的读写方言，纯计算内核
+// auditchain 不做 IO（零存储假设），故方言件留在宿主。
 package repo
 
 import (
 	"context"
 	"fmt"
 	"strconv"
-	"strings"
 	"time"
 
-	"github.com/oekit/pkg/encoding"
+	"github.com/oekit/pkg/auditchain"
 	"gorm.io/gorm"
 
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 )
 
-// AuditGenesisHash 创世链锚（首行 PrevHash）。
-const AuditGenesisHash = "0000000000000000000000000000000000000000000000000000000000000000"
+// AuditGenesisHash 创世链锚（首行 PrevHash）。值与 auditchain.GenesisHash 逐字
+// 相同——存量行的 PrevHash 是旧值，改动即全链假断。
+const AuditGenesisHash = auditchain.GenesisHash
 
 // auditChainLockKey PG 事务级咨询锁键（多副本并发追加串行化；sqlite 天然单写者不用）。
 // 取值任意固定 int64，仅本表使用——与其他咨询锁用户无键冲突即可。
 const auditChainLockKey int64 = 20261010
 
-// AuditCanonical 行哈希的规范化字节串（单源）：字段以 \x1f 分隔，顺序固定。
-// Ts 必须先归一（UTC+微秒截断，见 NormalizeAuditTs）再入链——PG timestamptz 精度
-// 上限微秒，纳秒入哈希则读回校验必假断。Detail 用落库原文字节（text 列保序）。
-func AuditCanonical(row *model.AuditLog) string {
-	return strings.Join([]string{
-		strconv.FormatUint(row.ID, 10),
-		strconv.FormatInt(row.Ts.UnixNano(), 10),
-		row.Actor, row.Role, row.Action,
-		row.ResourceType, row.ResourceID, row.IP,
-		string(row.Detail), row.PrevHash,
-	}, "\x1f")
+// auditChain 审计链内核（字段序单源）。零可变状态，可并发使用。
+//
+// canonical 字段序（**不可改**：改了历史行哈希重算必全断）：
+// ID / Ts(纳秒) / Actor / Role / Action / ResourceType / ResourceID / IP /
+// Detail / PrevHash，以 \x1f 分隔。Ts 必须先归一（UTC+微秒截断，见
+// NormalizeAuditTs）再入链——PG timestamptz 精度上限微秒，纳秒入哈希则读回
+// 校验必假断。Detail 用落库原文字节（text 列保序）。
+var auditChain = mustAuditChain()
+
+func mustAuditChain() *auditchain.Chain[model.AuditLog] {
+	chain, err := auditchain.NewChain(func(row model.AuditLog) []string {
+		return []string{
+			strconv.FormatUint(row.ID, 10),
+			strconv.FormatInt(row.Ts.UnixNano(), 10),
+			row.Actor, row.Role, row.Action,
+			row.ResourceType, row.ResourceID, row.IP,
+			string(row.Detail), row.PrevHash,
+		}
+	})
+	if err != nil {
+		// canonical 函数是字面量，不可能为 nil ⇒ 到这里就是构造期缺陷，
+		// 直接 panic 让它在启动时炸，而不是让第一条审计行默默用错口径。
+		panic("repo: auditChain 构造失败: " + err.Error())
+	}
+	return chain
 }
 
-// AuditHashOf canonical 串 → 链哈希（sha256 hex）。
+// AuditCanonical 行哈希的规范化字节串（单源）：委托 auditChain 实例产出。
+func AuditCanonical(row *model.AuditLog) string {
+	return auditChain.Canonicalize(*row)
+}
+
+// AuditHashOf canonical 串 → 链哈希（sha256 hex）。委托 auditchain——
+// 值与本仓旧实现逐字相同（sha256 hex），存量链校验不受影响。
 func AuditHashOf(canonical string) string {
-	return encoding.Sha256(canonical)
+	return auditchain.Hash(canonical)
 }
 
 // NormalizeAuditTs 入链时间归一：UTC + 微秒截断（双方言读回一致性的前提）。
 func NormalizeAuditTs(t time.Time) time.Time {
-	return t.UTC().Truncate(time.Microsecond)
+	return auditchain.NormalizeTs(t)
 }
 
 // AppendAuditLog 哈希链追加（事务内：PG 咨询锁串行化 → 读链尾 → INSERT 拿自增 ID →

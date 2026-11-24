@@ -7,10 +7,6 @@ import (
 	"github.com/yi-nology/goagent-kernel/protocol"
 )
 
-func batch(tool string, title string) chartBatch {
-	return chartBatch{tool: tool, charts: []protocol.ChartSpec{{Type: "bar", Title: title}}}
-}
-
 // 同名 FIFO：首条入先出。
 func TestChartQueueSameNameFIFO(t *testing.T) {
 	var q chartQueue

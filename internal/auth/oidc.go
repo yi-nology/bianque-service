@@ -47,11 +47,6 @@ type OidcConfig struct {
 	ConsoleRedirect string
 }
 
-// Enabled 三要素齐才启用（任一空=关闭，零行为）。
-func (c OidcConfig) Enabled() bool {
-	return c.Issuer != "" && c.ClientID != "" && c.ClientSecret != ""
-}
-
 // ConsoleRedirectURL 回调落回的前端地址（缺省 /console/）。
 func (c OidcConfig) ConsoleRedirectURL() string {
 	if c.ConsoleRedirect != "" {

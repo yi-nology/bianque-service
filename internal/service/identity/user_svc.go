@@ -161,13 +161,6 @@ func NewUserSvc(db *gorm.DB, ttl time.Duration) *UserSvc {
 		anonDaily:  0, anonIPDaily: 0, userDaily: 0, regIPDaily: 0, oidcAutoLink: true}
 }
 
-// Close 释放防爆破锁的后台清扫协程（进程生命周期内的单例服务通常无需调用；
-// 测试反复构造实例时 defer Close 防协程堆积）。
-func (s *UserSvc) Close() {
-	s.acctLock.Close()
-	s.ipLock.Close()
-}
-
 // SetOidc 注入 OIDC 账号解析策略（autoLink：同名本地账号自动绑定 sub；缺省开——
 // 企业 IdP 场景下存量本地账号零迁移上 SSO；显式关=冲突即拒，账号归口全靠管理员）。
 func (s *UserSvc) SetOidc(autoLink bool) *UserSvc { s.oidcAutoLink = autoLink; return s }

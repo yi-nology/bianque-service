@@ -67,16 +67,7 @@ func (s *PluginSvc) SetMarketSource(hubURL, hubRef string) {
 	s.hubRef = strings.TrimSpace(hubRef)
 }
 
-// MarketList 市场目录条目（含本机登记态徽标）。
-func (s *PluginSvc) MarketList(ctx context.Context) ([]MarketEntry, error) {
-	cat, err := s.MarketCatalog(ctx)
-	if err != nil {
-		return nil, err
-	}
-	return cat.Entries, nil
-}
-
-// MarketCatalog 市场页整页视图（MarketList 的超集：附带 hub 展示元数据；单次取件）。
+// MarketCatalog 市场页整页视图（附带 hub 展示元数据；单次取件）。
 // 取件失败原样返回 error（clone/索引问题；handler 层 500 带原因——降级展示假空列表
 // 会把「市场不可用」伪装成「市场是空的」，比报错更贵）。
 func (s *PluginSvc) MarketCatalog(ctx context.Context) (*MarketCatalog, error) {

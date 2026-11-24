@@ -85,17 +85,6 @@ func MarkFinalizeEventDelivered(ctx context.Context, db *gorm.DB, eventID string
 		UpdateColumn("delivered", true).Error
 }
 
-// DropFinalizeOutbox 按 EventID 删除**未投递**行（接管回 created 续跑时撤回
-// 「succeeded」终态事件——事件尚未投递，撤回零暴露）。
-//
-// 返回 0 = 该行已投递或不存在：撤回只在「终态写已提交、事件未投递」的窗口有效；
-// 已投递的终态事件不撤（至少一次语义下不追回）。
-func DropFinalizeOutbox(ctx context.Context, db *gorm.DB, eventID string) (int64, error) {
-	res := db.WithContext(ctx).Where("event_id = ? AND delivered = ?", eventID, false).
-		Delete(&model.FinalizeOutbox{})
-	return res.RowsAffected, res.Error
-}
-
 // ReopenSessionDroppingFinalize 接管续跑：终态回 created 与「撤回未投递的 succeeded
 // 终态事件」**同一事务**——不撤会在恢复循环把「已续跑」的会话谎报成 succeeded；
 // 已投递的行不撤（至少一次语义下不追回）。

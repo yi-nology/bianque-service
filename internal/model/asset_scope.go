@@ -16,14 +16,6 @@ const (
 	AssetKindSkill  = "skill"  // 技能名
 )
 
-// AssetLayers 合法层（写面校验）。
-func AssetLayers() []string { return []string{AssetLayerAdmin, AssetLayerSelf} }
-
-// AssetKinds 合法资产种类（写面校验/视图分组顺序）。
-func AssetKinds() []string {
-	return []string{AssetKindPack, AssetKindExpert, AssetKindMCP, AssetKindSkill}
-}
-
 // UserAssetToggle 单条用户禁用（黑名单语义：存在且 Disabled=true = 该层禁用该资产）。
 //
 // 为什么只存禁用行：缺省全允许 ⇒ 空表 = 存量用户零迁移零配置；写面按"整层全量替换"

@@ -260,7 +260,7 @@ func (r *Runner) toolsFor(ctx context.Context, def *agents.AgentDef, req RunRequ
 		for i, mt := range st {
 			if it, ok := mt.(tool.InvokableTool); ok {
 				name := toolName(mt)
-				h := hints[name]
+				h := hintsFor(hints, name)
 				if h.ReadOnly {
 					readonlyTools[name] = true
 				}
@@ -270,6 +270,22 @@ func (r *Runner) toolsFor(ctx context.Context, def *agents.AgentDef, req RunRequ
 		mcpTools = append(mcpTools, st...)
 	}
 	return r.finishTools(req, append(mcpTools, builtins...)), readonlyTools, mcpMissing, nil
+}
+
+// hintsFor/hintsForOk 目录注解查找（键形态单源）：Pool.Hints 返回的 map 键是
+// MCP server 声明的**裸名**（catalog 入表用 e.tool.Name；qualifiedName 的暴露名
+// 是宿主侧拼的）——用暴露名直接查恒 MISS ⇒ ReadOnly/并发档注解整体失效（批671
+// 回归实弹：ask-ops 采集面 run_readonly_command 被动词启发式误拒，
+// mutating_tool_guard）。判据必须按裸名查（与 stepToolsetMutating 同一批四百五
+// 十六口径）。单源成函数是为了可单测——键形态错配就是「线上恒 false」的静默劣化。
+func hintsFor(hints map[string]agentkitmcp.ToolHints, exposed string) agentkitmcp.ToolHints {
+	h, _ := hintsForOk(hints, exposed)
+	return h
+}
+
+func hintsForOk(hints map[string]agentkitmcp.ToolHints, exposed string) (agentkitmcp.ToolHints, bool) {
+	h, ok := hints[mcpclient.RawToolName(exposed)]
+	return h, ok
 }
 
 // wrapMCPTool 单个 MCP 工具的装饰链（toolsFor 主循环体拆出，次序即语义）：
@@ -453,7 +469,7 @@ func (r *Runner) InvokeTool(ctx context.Context, req RunRequest, server, name, a
 	// 契约校验（批次二百九十五）：打原始输出（预算截断后校验=假漂移）。
 	inner = WithSchemaGuard(server, name, inner)
 	if mode := r.urlMode(server); mode != "" && mode != "concurrent" {
-		inner = mcpclient.WithURLConcurrency(server, mode, hints[name].ConcurrentSafe(), inner).(tool.InvokableTool)
+		inner = mcpclient.WithURLConcurrency(server, mode, hintsFor(hints, name).ConcurrentSafe(), inner).(tool.InvokableTool)
 	}
 	wrapped := WithTimeoutFor(r.toolTimeout, inner)
 	if r.auditGate != nil && r.auditEmitter != nil {
@@ -462,7 +478,7 @@ func (r *Runner) InvokeTool(ctx context.Context, req RunRequest, server, name, a
 		// 白名单与注解显式只读双重豁免——审计门语义不变（照常留痕，readonly →
 		// auto_proceed）。
 		mutating := agentrun.IsMutatingTool(name) && !schedulerReadonlyTools[name]
-		if h, ok := hints[name]; ok && h.ReadOnly {
+		if h, ok := hintsForOk(hints, name); ok && h.ReadOnly {
 			mutating = false
 		}
 		op := policy.Op{Type: policy.OpToolCall, Mode: policy.Normalize(req.PolicyMode),

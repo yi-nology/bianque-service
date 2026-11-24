@@ -942,10 +942,10 @@ github.com/yargevad/filepathx v1.0.0 h1:SYcT+N3tYGi+NvazubCNlvgIPbzAk7i7y2dwg3I5
 github.com/yargevad/filepathx v1.0.0/go.mod h1:BprfX/gpYNJHJfc35GjRRpVcwWXS89gGulUIU5tK3tA=
 github.com/yi-nology/agent-memory v0.16.0 h1:tobWXn8rg8OVeU2a8qYfiL147Hi9fJQCUGsxHhMQKwY=
 github.com/yi-nology/agent-memory v0.16.0/go.mod h1:bkXdFYjvylq4Lw7jzb7jCeT0AJyy5LQtySV5ui54izs=
-github.com/yi-nology/goagent-kernel v0.73.0 h1:mWBHS0x56vodfFpV4WHBg7YcqilQXXoATYOumtv4svs=
-github.com/yi-nology/goagent-kernel v0.73.0/go.mod h1:hhaCU0LCohstHisvAhq7mRpPLHvVrXIAZxzIap6BoBc=
-github.com/yi-nology/goagent-runtime v0.6.3 h1:MYptkL5gODZYf/wW1prxXde6U8m/+yVMwLZJ1ywCBaw=
-github.com/yi-nology/goagent-runtime v0.6.3/go.mod h1:QWjCowT/siKyDLGtGYvxFYmqRzb6gYq4DLTWVUZKu9g=
+github.com/yi-nology/goagent-kernel v0.74.0 h1:KS4Aqa/QHv2Iqrw9Sz3/FYq/3anXXXCSDAc3ybWrtwQ=
+github.com/yi-nology/goagent-kernel v0.74.0/go.mod h1:hhaCU0LCohstHisvAhq7mRpPLHvVrXIAZxzIap6BoBc=
+github.com/yi-nology/goagent-runtime v0.6.4 h1:Es49yWisn7rgl4i7cqseI80ppuAbp8Q77c/5jIrr9dA=
+github.com/yi-nology/goagent-runtime v0.6.4/go.mod h1:QWjCowT/siKyDLGtGYvxFYmqRzb6gYq4DLTWVUZKu9g=
 github.com/yi-nology/gopkg v0.3.0 h1:hGBR0LL7tFVHNt7v7iNAT5KERVvJ+tiRLrcOC8DxH88=
 github.com/yi-nology/gopkg v0.3.0/go.mod h1:X3T2CQ7ayUgt+5kn4HE9QczIFtHLtOkFUI6UBnsUpIw=
 github.com/yosida95/uritemplate/v3 v3.0.2 h1:Ed3Oyj9yrmi9087+NczuL5BwkIc4wvTb5zIM+UJPGz4=

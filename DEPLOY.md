@@ -49,7 +49,6 @@ journalctl -u bianque -f
   `curl 127.0.0.1:8900/readyz` → `{"status":"ready"}`（就绪，db 快探；db 不可达时 503 + `status=not_ready`）
 - 控制台：`http://<host>:8900/console`（创建会话/审批/事件流/报告渲染）
 - 指标：`curl :8900/metrics`（bianque_sessions_total / bianque_approvals_total / bianque_llm_tokens_total 等）
-- 一键验收：`./scripts/e2e-acceptance.sh`（BASE 变量可指向远端；会 pkill 本机 bianque 并重置 data/，勿在生产跑）
 
 ### 5.1 一条命令部署（推荐）
 

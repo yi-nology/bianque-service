@@ -24,7 +24,6 @@ import (
 	"git.enjoye.top/enjoydream/bianque/internal/agents"
 	bianqueauth "git.enjoye.top/enjoydream/bianque/internal/auth"
 	"git.enjoye.top/enjoydream/bianque/internal/conf"
-	"git.enjoye.top/enjoydream/bianque/internal/e2etool"
 	"git.enjoye.top/enjoydream/bianque/internal/evaltool"
 	"git.enjoye.top/enjoydream/bianque/internal/license"
 	"git.enjoye.top/enjoydream/bianque/internal/llm"
@@ -68,15 +67,8 @@ func main() {
 		os.Exit(tooling.Main(os.Args[2:]))
 	}
 
-	// eval / e2e 子命令（同批次）：评测面与 e2e 夹具面各自成族。
-	// 分族而非并入 tool：评测 runner 花真实 LLM 额度、跑数十分钟且自带隔离数据目录；
-	// e2e 夹具被脚本单独构建成独立二进制（jx 高频调用、fakeoidc/fakeidp 长驻）——
-	// 形态要求不同，但实现同样下沉为可导入包，入口仍是 argv[1] 严格位。
 	if len(os.Args) > 1 && os.Args[1] == "eval" {
 		os.Exit(evaltool.Main(os.Args[2:]))
-	}
-	if len(os.Args) > 1 && os.Args[1] == "e2e" {
-		os.Exit(e2etool.Main(os.Args[2:]))
 	}
 
 	// credentials 子命令（批次二百七十六）：凭证主密钥轮换 rekey（收编原 cmd/cred-rotate

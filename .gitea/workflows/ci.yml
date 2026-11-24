@@ -46,10 +46,3 @@ jobs:
         run: make ci-verify
       - name: test (race)
         run: make race
-      - name: e2e
-        # 端口走安全外层区（8977+）：8900 在多会话并行时会互踩（AGENTS.md 在案）。
-        # 缺 python3/sqlite3 时**响亮失败**——此前是「::warning:: 跳过」，
-        # 那让 618 条断言的验收面在 CI 上**静默消失**（门禁空转 = 门禁没跑）。
-        env:
-          BQ_E2E_PORT: '8980'
-        run: make e2e

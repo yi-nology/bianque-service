@@ -356,18 +356,6 @@ modules:
                ext:github.com/oagentkit, ext:github.com/yi-nology, ext:github.com/oekit]
     owner: platform
     managed: true
-  - id: e2etool
-    roots: [internal/e2etool]
-    # e2e 夹具面：纯标准库 + eino 之外无内部依赖（jx 是纯 stdlib 解析器）。
-    # ⚠️ 批次四百四十补登记：jx 的数值解析已收编到 **oekit/pkg/convert**
-    # （commit c0fd7434 引入 `github.com/oekit/pkg/convert`）⇒ 跨仓依赖必须在本段
-    # 登记 `ext:` 前缀，否则**上游 harness 判据**（agent-harness/archcheck，与宿主
-    # 同一份 policy 同一套判据面）会判「未登记的外部包面」⇒ `TestUpstreamRunClean` 红。
-    # ⇒ 纪律：收编上游原语（哪怕只是一个数值解析）**也是一条新的依赖方向**，
-    # 先改 policy 再写代码（与「新依赖方向先改 policy」同款）。
-    requires: [ext:github.com/oekit]
-    owner: platform
-    managed: true
   - id: evaltool
     roots: [internal/evaltool]
     # 评测面：读配置 + 连库（路由日志收割与金标准判分）+ 读服务层事实
@@ -493,9 +481,6 @@ egress_paths:
     - path: tools/servers/terminalx/execute.go
       mode: unrestricted
       notes: 受管主机命令执行（sh -c）；目标是远端主机，出网归执行通道
-    - path: internal/e2etool/jx/tools.go
-      mode: unrestricted
-      notes: e2e 夹具（jms 工具二进制）；目标地址由夹具参数决定
     - path: internal/mcpclient/selfcheck_health.go
       mode: unrestricted
       notes: MCP server 自检子进程。MCP server 自己的出网行为归 server 与 toolgate 审计；env 按 server 配置逐项透传（procx.ChildEnv），不继承全量

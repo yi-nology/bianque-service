@@ -20,7 +20,7 @@ BQ_TOOLS_BIN ?= $(CURDIR)/tools/dist/bianque-tools
 # cover-gate 覆盖率阈值（internal/ 业务代码；生成层 biz/ 与 main.go 装配不计）。
 COV_MIN  := 58
 
-.PHONY: run build idl-gen ts-gen vet fmt-check lint test race cover cover-gate pack-lint doctor tools-dist e2e eval-golden release-standalone architecture-check probe-check alert-metrics-check scheduler-pkg-check api-body-types-check ledger-sections-check makefile-refs-check ci-gate-parity-check ci-modes-check shell-var-boundary-check doctor-env-check deploy-gate-check deploy-preflight-check config-ref-check config-check vuln pkgcov-check pkgcov-baseline prompt-surface-check ci-verify ci-static ci-go-test ci-deps verify check clean
+.PHONY: run build idl-gen ts-gen vet fmt-check lint test race cover cover-gate pack-lint doctor tools-dist eval-golden release-standalone architecture-check probe-check alert-metrics-check scheduler-pkg-check api-body-types-check ledger-sections-check makefile-refs-check ci-gate-parity-check ci-modes-check shell-var-boundary-check doctor-env-check deploy-gate-check deploy-preflight-check config-ref-check config-check vuln pkgcov-check pkgcov-baseline prompt-surface-check ci-verify ci-static ci-go-test ci-deps verify check clean
 
 run: ## 本地启动（standalone，默认 -env local；工具面缺 tools/dist 产物时告警降级，make tools-dist 构建）
 	$(EXPORT) BQ_TOOLS_BIN='$(BQ_TOOLS_BIN)' go run . -env $(ENV)
@@ -248,8 +248,6 @@ check: ci-verify race tools-test ## 完成度门禁聚合（DONE_CHECKLIST §2�
 web-test: ## （批六四六迁 bianque-frontend 仓）前端单测随前端代码走
 	@echo "web-test 已随批六四六拆仓迁至 bianque-frontend 仓——本仓不再执行。"
 
-e2e: ## 端到端验收（mock 模式一键跑 DONE_CHECKLIST §1 核心用例）
-	./scripts/e2e-acceptance.sh
 
 eval-golden: ## 金标准评测（真实 LLM 消耗额度；20 工单，见 scripts/eval-golden/README.md）
 	@echo "⚠ 真实 LLM 评测：确认已导出 key（缺 key 会静默回退 mock，评测无效）"

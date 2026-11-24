@@ -2187,8 +2187,7 @@ func warnLLMPricing(ctx context.Context, settingsSvc *service.SettingsSvc, log l
 // 公开，伪造者自签 {"sub":"nobody","role":"admin"} 即完全接管，**没有第二道闸**。
 //
 // 处置：**cluster 模式（部署形态）拒启**；standalone（本地单机/零依赖）保留告警
-// ——e2e 验收套件与本地联调合法地用示例值（scripts/e2e-acceptance.sh 的 config-auth
-// 实例即用 e2e-only- 前缀密钥）。明知故犯可显式开 security.allow_example_secrets。
+// ——本地联调合法地用示例值。明知故犯可显式开 security.allow_example_secrets。
 func checkInsecureSecrets(cfg *conf.Config, log logx.Logger) error {
 	leaks := cfg.ExampleSecretLeaks()
 	if len(leaks) == 0 {

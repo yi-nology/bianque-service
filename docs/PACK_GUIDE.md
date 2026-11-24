@@ -274,7 +274,6 @@ tools:
   整包/迷你包任一在位，对侧安装即拒——同 slug 撞车；已装整包时如只需某专家，
   用专家级启停或先卸整包）。插件页迷你包带血缘徽标 `derived_from`（源包/版本/
   专家）与 `derived_stale` 源包漂移提示（idl/plugin.thrift 字段 11/12，hz 重生成）。
-  沙盘实弹：`scripts/e2e-expert-install.sh`（12 断言绿，隔离端口+数据目录）。
   hub 侧配套校验：专家技能引用跨包=CI 拦、契约缺席 WARN
   （bianque-hub validator 硬规则 11）。
 - **hub 索引面与版本落账（2026-10-05，批次一百三十九）**：hub 仓根 `index.json`
@@ -574,7 +573,7 @@ MCP server 授予（tools.server）
 ```make
 make pack-lint   # 资产静态校验：./experts 优先，缺目录回退内嵌 seed（-json 供 CI 消费）
 make check       # 完成度门禁聚合（fmt/vet/lint/race/cover）
-make test && make web-test && make e2e   # 全量
+make test && make web-test   # 全量
 ```
 
 PR 改 `internal/agents/seed/` 或 `experts/` 时至少跑 `pack-lint + go test ./...`。

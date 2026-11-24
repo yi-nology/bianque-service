@@ -474,7 +474,7 @@ flowchart LR
 
 ### 3.14 Web 控制台与 JWT 鉴权
 
-- 控制台：React 18 + antd 5 + Vite + zustand 单 store（applyEvent 增量消费 SSE）。`console_dist.go`（`//go:build embedded_console`）把构建产物 `web/dist` **embed 进二进制**；`console_stub.go`（无 tag）返回 nil——**没装 Node 也能 `go build ./...`**；运行时 dist 缺失自动回退到内嵌单文件极简页。静态文件伺服带路径穿越防护。
+- 控制台：React 18 + antd 5 + Vite + zustand 单 store（applyEvent 增量消费 SSE）。`console_dist.go`（`//go:build embedded_console`，位于 `cmd/bianque/`）把构建产物 `cmd/bianque/web/dist` **embed 进二进制**；`console_stub.go`（无 tag）返回 nil——**没装 Node 也能 `go build ./...`**；运行时 dist 缺失自动回退到内嵌单文件极简页。静态文件伺服带路径穿越防护。
 - 前端能力：会话创建/列表、SSE 实时链路（Timeline 渲染 Markdown 报告）、审批卡片（含 L4 双确认进度）、`#approval=<id>` 深链（IM 卡片回链落地页）。
 - **管理视图**：顶栏 Segmented 切换 总览/会话/专家/技能/MCP/凭证/插件/自动化/审批（`assetNavStore` 全局视图+焦点：血缘边可点**跨页跳转**并金色脉冲高亮定位）。专家页：route_group 分组名册 + 启停（基座 🔒 锁定）+ 重载（成功且有 impact/警告时弹**影响面 Drawer**——按版本跃迁/成熟度/进入弃用/工具面/引用变化五类分组，主体名可点跳转）+ 技能挂摘弹窗（按 provides 能力分组）；技能页：名册（版本/成熟度 `MaturityTag`/MCP 依赖/provides 列）+ 成熟度总览统计 + deprecated 置顶迁移黄条（替代/剩余天数/仍被 X 引用）+ mode 切换 + 全文查看/编辑；MCP 页：server 清单（工具列=授予关系推导，「契约 vX.Y.Z / 无清单」徽标，声明面 vs 授权面差集灰 Tag）+ 运行时启停（禁用二次确认、三态 Tag）；凭证页：卡片（掩码/指纹、启停危险向确认、测试、已装载 server、`used_by_packs`）+ 类型选择两步新建 + schema 动态表单（编辑态 secret 留空=保持不变）+ 审计轨迹 Tab——管控机制详见 §3.17–§3.19。
 - **总览与审批中心**（对标 OpenOcta 控制台仪表盘/审批页，spec 2026-09-13-console-overview-approvals）：总览页消费 `GET /api/v1/overview` 现表聚合——统计卡（累计/今日会话、7 日成本、待审批直达、7 日 LLM 调用）+ 7 日会话/Token 双趋势图 + 专家调用分布柱状图（`agent_dist`，近 7 天环节 TOP8）+ 资产健康栅格（专家/技能/MCP/凭证/自动化，点击跳资产页；趋势在应用层按本地时区分桶，双方言不碰数据库时间函数）+ 最近审计事件，30s 轮询（页面隐藏暂停）；**资产面单面聚合失败降级计 0 + `degraded` 留痕**，仪表盘不因单面故障白屏。审批中心消费 `GET /api/v1/approvals?status=&limit=&offset=`——跨会话集中审批：按状态 Tab 分组，行展开复用会话审批卡（L4 双确认/倒计时/方案详情不重复实现），「会话」列跳时间线，10s 轮询收敛决策态；顶栏「待审批」徽标直达。
@@ -809,7 +809,7 @@ token 消耗（含 cached/reasoning）、思维链轮次、工具调用（call_i
 
 ### 9.2 30 分钟版增补
 
-- 现场跑 `BQ_LLM_MOCK=1 go run . -env local` + 控制台演示一次会话与审批（mock 不花钱）；
+- 现场跑 `BQ_LLM_MOCK=1 go run ./cmd/bianque -env local` + 控制台演示一次会话与审批（mock 不花钱）；
 - 展示 `guard_test.go` 与 `scheduler_a3_test.go` 源码——"治理是测试断言"最有说服力；
 - 展开 §8 借鉴清单（对内分享场景）。
 

@@ -908,7 +908,10 @@ thresholds:
   #
   # 旧口径里的 god_object_scan_roots 字段随之删除：harness 侧无该字段，
   # 两个口径合用一个 scan_roots（该字段的独立表达待 harness 侧补齐）。
-  scan_roots: [internal, tools, run.go]
+  #
+  # 入口归位（2026-11-25）：31 个根级 .go 迁入 cmd/bianque/（原 run.go 单文件条目随之失效，
+  # policy self-check 会拦「路径不存在」）。改为目录口径，覆盖整个入口包。
+  scan_roots: [internal, tools, cmd/bianque]
   enforce: false
 
 exceptions:

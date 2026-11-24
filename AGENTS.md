@@ -63,7 +63,7 @@ docs/ 各 spec；本文件只收「代理容易踩」的硬纪律。
   包定义的提交源在 `internal/agents/seed/`，直接改 experts/ 的改动会被冲掉。
 - **批六四六拆仓**：前端=独立仓 **bianque-frontend**（兄弟目录约定，`FRONTEND_DIR ?=
   ../bianque-frontend`）——`web/` 不在本仓。本仓默认构建=回退单文件页（console_stub.go）；
-  **内嵌兜底**=`make console-build`（从前端仓 dist 注入 web/dist）+ `build-console`
+  **内嵌兜底**=`make console-build`（从前端仓 dist 注入 cmd/bianque/web/dist）+ `build-console`
   （-tags embedded_console）——此时仍须成对（注入后不重编=跑旧产物）。IDL→TS 类型：
   `make ts-gen` 出口=前端兄弟仓 `src/types/api/`（生成件在前端仓提交，其契约测试拦漂移）。
   前端全量门禁（lint/test/build/投影单源/URL 单源/api-body-types）都在前端仓 CI。
@@ -1033,9 +1033,9 @@ checkout HEAD = build 0 + 全量 go test exit 0 + archcheck 10/10。
 ```bash
 # worktree 放哪都行（当前 go.mod 无 replace ⇒ 无相对路径解析约束；
 # 历史上因为 replace ../agent-harness 相对解析，才必须与本仓同父目录）
-git worktree add ~/my_project/bq-verify HEAD
-cd ~/my_project/bq-verify && GOFLAGS=-mod=mod GOPROXY=off CGO_ENABLED=0 \
-  GOMODCACHE=~/my_project/bianque/.gomodcache-mavis go build ./...
+git worktree add ~/my_project/bianque/worktrees/bq-verify HEAD
+cd ~/my_project/bianque/worktrees/bq-verify && GOFLAGS=-mod=mod GOPROXY=off CGO_ENABLED=0 \
+  GOMODCACHE=~/my_project/bianque/bianque-service/.gomodcache-mavis go build ./...
 ```
 
 **提交纪律（更严了一档）**：本仓长期有**并行会话的未提交在制品**。提交时

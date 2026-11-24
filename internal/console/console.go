@@ -1,5 +1,5 @@
-// Package console 控制台页面（Phase③ D1）：优先伺服 React 构建产物（web/dist，
-// 由 main 包以 embedded_console 构建标签注入）；缺省回退单文件初版页（无 node 环境
+// Package console 控制台页面（Phase③ D1）：优先伺服 React 构建产物（cmd/bianque/web/dist，
+// 由 cmd/bianque 包以 embedded_console 构建标签注入）；缺省回退单文件初版页（无 node 环境
 // 仍可编译运行，D1 产物打包见 Makefile console-build/release-standalone）。
 package console
 

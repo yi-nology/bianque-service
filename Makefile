@@ -17,13 +17,13 @@ LDFLAGS  := -s -w -X main.version=$(VERSION) \
 EXPORT   := GOPRIVATE='git.enjoye.top/*' GONOSUMCHECK='git.enjoye.top/*'
 # BQ_TOOLS_BIN 工具面二进制（etc/config-*.yaml 经 ${BQ_TOOLS_BIN} 引用；tools/ 随仓，make tools-dist 构建后即位）。
 BQ_TOOLS_BIN ?= $(CURDIR)/tools/dist/bianque-tools
-# cover-gate 覆盖率阈值（internal/ 业务代码；生成层 biz/ 与 main.go 装配不计）。
+# cover-gate 覆盖率阈值（internal/ 业务代码；生成层 biz/ 与 cmd/bianque 装配不计）。
 COV_MIN  := 58
 
 .PHONY: run build idl-gen ts-gen vet fmt-check lint test race cover cover-gate pack-lint doctor tools-dist eval-golden release-standalone architecture-check probe-check alert-metrics-check scheduler-pkg-check api-body-types-check ledger-sections-check makefile-refs-check ci-gate-parity-check ci-modes-check shell-var-boundary-check doctor-env-check deploy-gate-check deploy-preflight-check config-ref-check config-check vuln pkgcov-check pkgcov-baseline prompt-surface-check ci-verify ci-static ci-go-test ci-deps verify check clean
 
 run: ## 本地启动（standalone，默认 -env local；工具面缺 tools/dist 产物时告警降级，make tools-dist 构建）
-	$(EXPORT) BQ_TOOLS_BIN='$(BQ_TOOLS_BIN)' go run . -env $(ENV)
+	$(EXPORT) BQ_TOOLS_BIN='$(BQ_TOOLS_BIN)' go run ./cmd/bianque -env $(ENV)
 
 tools-dist: ## 构建工具面二进制（tools/cmd/bianque-tools → tools/dist/；cross 产物同式）
 	$(EXPORT) make -C tools build
@@ -35,20 +35,20 @@ tools-test: ## tools 包测试（monorepo 合并后随主门禁）
 	$(EXPORT) go test ./tools/... -count=1
 
 build: ## 编译本机二进制（控制台为回退单文件页）
-	$(EXPORT) CGO_ENABLED=0 go build -ldflags "$(LDFLAGS)" -o bin/$(BIN) .
+	$(EXPORT) CGO_ENABLED=0 go build -ldflags "$(LDFLAGS)" -o bin/$(BIN) ./cmd/bianque
 
 # 批六四六拆仓：前端=独立仓 bianque-frontend（兄弟目录约定，同 seed-sync 的 ../bianque-hub）。
 # 控制台构建在彼仓（pnpm build → dist/）；本仓默认构建=回退单文件页（console_stub.go），
-# 内嵌兜底能力保留：把前端 dist 拷到 web/dist 后跑 build-console。
+# 内嵌兜底能力保留：把前端 dist 拷到 cmd/bianque/web/dist 后跑 build-console。
 CONSOLE_DIST ?= ../bianque-frontend/dist
 FRONTEND_DIR ?= ../bianque-frontend
 
 console-build: ## 从前端兄弟仓取 dist 供内嵌（bianque-frontend pnpm build 产物）
 	@test -d $(CONSOLE_DIST) || { echo "前端 dist 不存在：$(CONSOLE_DIST)"; echo "  先在 ../bianque-frontend 跑 pnpm build，或 CONSOLE_DIST=<路径> make console-build"; exit 1; }
-	mkdir -p web/dist && cp -R $(CONSOLE_DIST)/. web/dist/
+	mkdir -p cmd/bianque/web/dist && cp -R $(CONSOLE_DIST)/. cmd/bianque/web/dist/
 
 build-console: ## 编译本机二进制（内嵌 React 控制台；需先 make console-build 注入前端 dist）
-	$(EXPORT) CGO_ENABLED=0 go build -tags embedded_console -ldflags "$(LDFLAGS)" -o bin/$(BIN) .
+	$(EXPORT) CGO_ENABLED=0 go build -tags embedded_console -ldflags "$(LDFLAGS)" -o bin/$(BIN) ./cmd/bianque
 
 architecture-check: ## 架构治理门禁（docs/architecture-policy.yaml 规则逐条执行；--report 看超长清单）
 	go run ./cmd/tool archcheck $(if $(findstring --report,$(MAKECMDGOALS)),--report,)
@@ -258,8 +258,8 @@ tidy:
 
 release-standalone: console-build ## 双平台免 CGO 交叉编译（内嵌控制台）+ sha256 清单
 	mkdir -p bin/release
-	$(EXPORT) CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -tags embedded_console -ldflags "$(LDFLAGS)" -o bin/release/$(BIN)-linux-arm64 .
-	$(EXPORT) CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -tags embedded_console -ldflags "$(LDFLAGS)" -o bin/release/$(BIN)-linux-amd64 .
+	$(EXPORT) CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -tags embedded_console -ldflags "$(LDFLAGS)" -o bin/release/$(BIN)-linux-arm64 ./cmd/bianque
+	$(EXPORT) CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -tags embedded_console -ldflags "$(LDFLAGS)" -o bin/release/$(BIN)-linux-amd64 ./cmd/bianque
 	cd bin/release && shasum -a 256 * > sha256sums.txt
 
 clean:

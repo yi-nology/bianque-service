@@ -21,8 +21,8 @@
 # 本地环境覆盖
 etc/config-local-*.yaml
 
-# 控制台前端（构建产物嵌入二进制，源码在 web/）
-web/dist/
+# 控制台前端（构建产物嵌入二进制；源码在前端仓 bianque-frontend，注入目标 cmd/bianque/web/dist/）
+/cmd/bianque/web/dist/
 
 # node_modules 任意深度忽略（web/src/node_modules/.vite 等工具缓存实测落子目录，
 # 仅 web/node_modules/ 与根锚定盖不到——同 .v2c 教训，a0284415）

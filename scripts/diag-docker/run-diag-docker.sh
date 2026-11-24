@@ -103,7 +103,7 @@ if [ "$SKIP_BUILD" = "1" ] && [ -x "$SB/bin/bianque-tools" ] && [ -x "$SB/bin/bi
   info "BQ_DIAG_SKIP_BUILD=1：复用沙盘已有二进制"
 else
   CGO_ENABLED=0 go build -ldflags "-s -w" -o "$SB/bin/bianque-tools" ./tools/cmd/bianque-tools
-  CGO_ENABLED=0 go build -o "$SB/bin/bianque" .
+  CGO_ENABLED=0 go build -o "$SB/bin/bianque" ./cmd/bianque
   info "构建完成：$SB/bin/bianque-tools, $SB/bin/bianque"
 fi
 # 平台自检：工具面必须认得 ask-ops

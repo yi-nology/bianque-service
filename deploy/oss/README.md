@@ -18,7 +18,7 @@ docker compose -f deploy/oss/quickstart/docker-compose.yml up -d
 Or run the binary directly (SQLite, zero external services):
 
 ```bash
-go build . && ./bianque -c etc/config-local.yaml
+go build -o bianque ./cmd/bianque && ./bianque -c etc/config-local.yaml
 ```
 
 ## What is inside

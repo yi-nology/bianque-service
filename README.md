@@ -31,8 +31,8 @@ make doctor
 make tools-dist                             # 构建工具面二进制（tools/ 随仓 → tools/dist/）
 BQ_LLM_MOCK=1 make run                     # ← 用 make run，不要直接 go run（见下）
 
-# ⚠️ 必须用 `make run` 而不是 `go run .`：make run 会注入 BQ_TOOLS_BIN。
-#    直接 `go run . -env local` 时该变量为空 → etc/config-local.yaml 里 6 个
+# ⚠️ 必须用 `make run` 而不是 `go run ./cmd/bianque`：make run 会注入 BQ_TOOLS_BIN。
+#    直接 `go run ./cmd/bianque -env local` 时该变量为空 → etc/config-local.yaml 里 6 个
 #    enabled 的 MCP server 的 ${BQ_TOOLS_BIN} 展开为空 → 整 server 被剔除并打
 #    ERROR 日志 → **平台能起、界面能点，但第一次诊断的每一项证据都写
 #    「工具不可用，未能采集」**。用户会判定「平台是坏的」，实际只差一个变量。
@@ -40,11 +40,11 @@ BQ_LLM_MOCK=1 make run                     # ← 用 make run，不要直接 go 
 # mock 审批演练（默认占位回复无执行类方案，审批闸门链在 mock 上黑盒不可达；
 # 置位后故障链会话确定性产出审批单，可端到端验收 提审→决策/超时 deny/L4 双确认。
 # 1=风险 2 档（restart）；4=风险 4 档（delete，触发 L4 双确认短语）。BQ_MOCK_PLAN 显式方案优先）
-BQ_LLM_MOCK=1 BQ_MOCK_FORCE_APPROVAL=1 go run . -env local
+BQ_LLM_MOCK=1 BQ_MOCK_FORCE_APPROVAL=1 go run ./cmd/bianque -env local
 
 # 实弹：真实 LLM（key 走 env 注入，名字由 etc/config-local.yaml 的 llm.api_key_env 决定）
 export OPENAI_API_KEY=sk-...
-go run . -env local
+go run ./cmd/bianque -env local
 ```
 
 > 依赖面：**全部为公开 GitHub 模块**（oekit / oagentkit / yi-nology）——`go.mod` 里
@@ -57,7 +57,7 @@ go run . -env local
 控制台（React + antd，默认构建回退单文件页）：
 
 ```bash
-make build-console        # pnpm 构建 web/ 并嵌入二进制（console-build = pnpm --frozen-lockfile + vite build）
+make build-console        # 从前端兄弟仓 dist 注入 cmd/bianque/web/dist 并嵌入二进制（前端构建在 bianque-frontend 跑 pnpm build）
 ./bin/bianque -env local  # 打开 http://127.0.0.1:8900/console
 ```
 
@@ -281,7 +281,7 @@ internal/
 ├── metrics/       # Prometheus 指标（事件订阅驱动）
 ├── logredact/     # 日志脱敏（URL 凭据/键值对/Bearer 打码）
 ├── tooling/       # 工具面族实现（各工具导出 Main(args) int；门面 tooling.go 分发，子命令表是单一事实源）
-├── console/       # 控制台页面伺服（embedded_console 嵌入 web/dist，缺省回退单文件页）
+├── console/       # 控制台页面伺服（embedded_console 嵌入 cmd/bianque/web/dist，缺省回退单文件页）
 └── conf/          # 配置
 deploy/compose/    # 生产运行时定义（**单源**：rsync 与 --image 两条发版路径共用同一份）
                    #   Dockerfile.laya  决策模型（Laya）运行时：CPU torch + 模型走独立卷

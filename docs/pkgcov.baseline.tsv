@@ -16,11 +16,6 @@ internal/console	58.7
 internal/credentials	75.1
 internal/deploy	83.9
 internal/dialect	91.7
-internal/e2etool	0.0
-internal/e2etool/fakeidp	97.9
-internal/e2etool/fakeoidc	93.1
-internal/e2etool/jx	18.0
-internal/e2etool/mcpcall	98.4
 internal/effects	90.3
 internal/egress	87.5
 internal/engine/dispatch	100.0

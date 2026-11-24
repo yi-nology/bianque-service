@@ -32,6 +32,10 @@ type LoopSpec struct {
 	// 调用携带历史（协议重试的第二次调用=全新尝试，与 agentrun 每次 Run
 	// 全新会话的语义一致）。
 	SessionID string
+	// Emitter 事件发射面（面2，批669）：宿主把 agentloop 事件映射到自己的
+	// 观测词表（bianque 侧=agentrun.Event 同形事件 + usage 归因）。nil =
+	// 零事件面（agentloop 也不挂 OnDelta ⇒ 模型整段接收，无流式开销）。
+	Emitter agentloop.Emitter
 }
 
 // LoopResult loop 路径一次收口的观测结果（OnAgentLoop 回调与测试断言的数据源）。
@@ -43,17 +47,15 @@ type LoopResult struct {
 	Final     string
 }
 
-// RunLoop 用 agentloop 执行一个无钩子 LLM 环节（面1b，批668）。
+// RunLoop 用 agentloop 执行一个无钩子 LLM 环节（面1b，批668；面2 事件面批669）。
 //
 // 装配：内存 checkpoint（单次运行自足，进程内零持久化——步骤级恢复锚点
 // 仍归 bianque 自己的事件/环节机制，两族并存=批656 判据①消解的落法）、
-// 零事件面（Emitter/Bus 不设——事件映射归面2）、预算=MaxRounds。
+// 事件面经 Emitter 透传（宿主侧映射到观测词表+usage 归因）、预算=MaxRounds。
 //
-// 缺口如实记（面2/面3 补，翻生产开关前必须闭合）：
-//   - 无 reasoning/tool 流式事件（OnEvent 静默）；
-//   - 无 llm_usage 归因（agentrun 的 cfg.OnUsage 不经此路径）；
-//   - 模型瞬态错误不内重试（agentrun 的 WithRetry 不经此路径；外层协议
-//     重试对 loop 路径同样禁用——见 runWithProtocolRetry 的防副作用重复判定）。
+// 面2 后余量（如实记）：模型瞬态错误的**内重试**归宿主侧（runner 的 run
+// 闭包复刻 agentrun WithRetry 语义——变更类工具守卫+attempt_retry 留痕），
+// 不在 loop 层做；审批闸接线归面3。
 func RunLoop(ctx context.Context, spec LoopSpec, query string) (LoopResult, error) {
 	var res LoopResult
 	if spec.MaxRounds <= 0 {
@@ -65,11 +67,12 @@ func RunLoop(ctx context.Context, spec LoopSpec, query string) (LoopResult, erro
 		return res, errors.Wrap(err, "runtimeface: 建工具管线失败")
 	}
 	loop, err := agentloop.New(agentloop.Config{
-		Model:  NewEinoModel(spec.Model),
-		Tools:  pipe,
-		Store:  mem.Checkpoints(),
-		Budget: roundguard.Budget{MaxRounds: spec.MaxRounds},
-		System: spec.System,
+		Model:   NewEinoModel(spec.Model),
+		Tools:   pipe,
+		Store:   mem.Checkpoints(),
+		Budget:  roundguard.Budget{MaxRounds: spec.MaxRounds},
+		System:  spec.System,
+		Emitter: spec.Emitter,
 	})
 	if err != nil {
 		return res, errors.Wrap(err, "runtimeface: 装配 agentloop 失败")

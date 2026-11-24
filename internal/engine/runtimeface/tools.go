@@ -71,3 +71,35 @@ func paramsJSONSchema(info *schema.ToolInfo) ([]byte, bool) {
 	}
 	return tmp.JSONSchema, true
 }
+
+// AliasTools 为既有 pipeline 工具追加**别名条目**（面2，批669）：键=规范名
+// （pipeline.Tool.Name），值=别名列表（与 eino compose.ToolAliasConfig 的
+// NameAliases 同形）。别名条目复制规范条目的全部规格（Description/Parameters/
+// Safe/NeedsApproval/IdempotencyKey），Handler 直通规范条目——模型用任一写法
+// 命中同一执行体，规格也一致（agentrun 侧 eino aliasConfigs 的等价形态）。
+//
+// 重名防护：别名若与既有规范名或已登记别名冲突则跳过该别名（pipeline.New
+// 对重名 fail-fast，装配前避开；同名裸名来自两个 server 的既有语义=只取
+// 第一个，由调用方在上游已经裁好）。
+func AliasTools(pipe []pipeline.Tool, aliases map[string][]string) []pipeline.Tool {
+	if len(aliases) == 0 {
+		return pipe
+	}
+	taken := make(map[string]bool, len(pipe)+len(aliases))
+	for _, t := range pipe {
+		taken[t.Name] = true
+	}
+	out := pipe
+	for _, t := range pipe {
+		for _, a := range aliases[t.Name] {
+			if a == "" || taken[a] {
+				continue
+			}
+			entry := t // 规格复制（值拷贝）；Handler 同一函数值=同一执行体
+			entry.Name = a
+			taken[a] = true
+			out = append(out, entry)
+		}
+	}
+	return out
+}

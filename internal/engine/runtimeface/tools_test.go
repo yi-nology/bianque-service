@@ -8,6 +8,8 @@ import (
 	"github.com/cloudwego/eino/components/tool"
 	"github.com/cloudwego/eino/schema"
 	"github.com/eino-contrib/jsonschema"
+
+	"github.com/yi-nology/goagent-runtime/pipeline"
 )
 
 // fakeInvokable 可直调工具桩（Info + InvokableRun）。
@@ -119,5 +121,38 @@ func TestPipelineToolsEmpty(t *testing.T) {
 	out, err := PipelineTools(context.Background(), nil)
 	if err != nil || len(out) != 0 {
 		t.Fatalf("空面应零错误空结果: err=%v len=%d", err, len(out))
+	}
+}
+
+// TestAliasTools 别名条目化（面2，批669）：别名条目复制规范条目全部规格、
+// Handler 直通同一执行体；重名/空名防护生效。
+func TestAliasTools(t *testing.T) {
+	handler := func(_ context.Context, _ []byte) (string, error) { return "hi", nil }
+	base := []pipeline.Tool{{
+		Name:        "mcp1.echo",
+		Description: "回显",
+		Parameters:  []byte(`{"type":"object"}`),
+		Safe:        true,
+		Handler:     handler,
+	}}
+	got := AliasTools(base, map[string][]string{"mcp1.echo": {"echo", ""}})
+	if len(got) != 2 {
+		t.Fatalf("应追加 1 条别名（空名跳过），got %d 条", len(got))
+	}
+	a := got[1]
+	if a.Name != "echo" {
+		t.Fatalf("别名条目名应为裸名，got %q", a.Name)
+	}
+	if a.Description != "回显" || string(a.Parameters) != `{"type":"object"}` || !a.Safe {
+		t.Fatalf("别名条目应复制规范条目规格: %+v", a)
+	}
+	out, err := a.Handler(context.Background(), []byte(`{}`))
+	if err != nil || out != "hi" {
+		t.Fatalf("别名 Handler 应直通同一执行体: %q %v", out, err)
+	}
+	// 冲突防护：别名与既有条目同名 ⇒ 跳过（pipeline.New 重名 fail-fast 前置避让）。
+	got2 := AliasTools(got, map[string][]string{"mcp1.echo": {"echo"}})
+	if len(got2) != 2 {
+		t.Fatalf("与既有条目同名的别名必须跳过，got %d 条", len(got2))
 	}
 }

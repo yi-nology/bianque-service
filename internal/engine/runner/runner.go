@@ -490,27 +490,42 @@ func (r *Runner) Run(ctx context.Context, req RunRequest) (*protocol.Report, err
 			if req.OnAgentLoop != nil {
 				req.OnAgentLoop("fallback", 0, 0, false)
 			}
-		case len(cfg.ToolAliases) > 0:
-			// MCP 工具别名是 agentrun 面（loop 未接）——回落，别名语义不漂。
-			if req.OnAgentLoop != nil {
-				req.OnAgentLoop("fallback", 0, 0, false)
-			}
 		default:
+			// 面2（批669）：事件映射/流式/usage 归因/别名/内重试全接线——
+			// SSE/用量观测在 loop 路径与 agentrun 路径同形态。
+			// 别名条目化：eino aliasConfigs（规范名→裸名别名）⇒ pipeline 别名
+			// 条目（规格复制+Handler 直通），裸名调用与规范名命中同一执行体。
+			if len(cfg.ToolAliases) > 0 {
+				pipeTools = runtimeface.AliasTools(pipeTools, loopAliasesFor(cfg.ToolAliases))
+			}
+			// 事件出口统一走 wrapEvent（SSE/reasoning-off/tracker 喂给同一处）。
+			em := newLoopEventMapper(wrapEvent, r.usageSink)
 			run = func(q string) (string, error) {
-				lr, lerr := runtimeface.RunLoop(ctx, runtimeface.LoopSpec{
-					Model:     model,
-					System:    system,
-					Tools:     pipeTools,
-					MaxRounds: def.MaxIterations,
-					SessionID: req.SessionID,
-				}, q)
-				if req.OnAgentLoop != nil {
-					req.OnAgentLoop(lr.Status, lr.Rounds, lr.ToolCalls, true)
+				query := q
+				for attempt := 0; ; attempt++ {
+					lr, lerr := runtimeface.RunLoop(ctx, runtimeface.LoopSpec{
+						Model:     model,
+						System:    system,
+						Tools:     pipeTools,
+						MaxRounds: def.MaxIterations,
+						SessionID: req.SessionID,
+						Emitter:   em,
+					}, query)
+					if lerr == nil {
+						if req.OnAgentLoop != nil {
+							req.OnAgentLoop(lr.Status, lr.Rounds, lr.ToolCalls, true)
+						}
+						return lr.Final, nil
+					}
+					// agentrun WithRetry 同语义内重试：仅只读工具集放行（变更类
+					// 工具已施加时重跑会重复副作用）；重试查询带完整原 query
+					// （retryQuery 单源）；attempt_retry 留痕与既有路径同词表。
+					if attempt > 0 || !cfg.RetryAfterMutation {
+						return "", lerr
+					}
+					wrapEvent(agentrun.Event{Type: agentrun.EventAttemptRetry, Text: lerr.Error()})
+					query = retryQuery(q)
 				}
-				if lerr != nil {
-					return "", lerr
-				}
-				return lr.Final, nil
 			}
 		}
 	}

@@ -17,14 +17,17 @@ type fakeStreamModel struct {
 	chunks         []*schema.Message
 	failStream     bool
 	generateCalled bool
+	optsSeen       int // 每次 Generate/Stream 调用透传的 per-call Option 数
 }
 
-func (f *fakeStreamModel) Generate(_ context.Context, _ []*schema.Message, _ ...einomodel.Option) (*schema.Message, error) {
+func (f *fakeStreamModel) Generate(_ context.Context, _ []*schema.Message, opts ...einomodel.Option) (*schema.Message, error) {
 	f.generateCalled = true
+	f.optsSeen = len(opts)
 	return &schema.Message{Role: schema.Assistant, Content: "你好"}, nil
 }
 
-func (f *fakeStreamModel) Stream(_ context.Context, _ []*schema.Message, _ ...einomodel.Option) (*schema.StreamReader[*schema.Message], error) {
+func (f *fakeStreamModel) Stream(_ context.Context, _ []*schema.Message, opts ...einomodel.Option) (*schema.StreamReader[*schema.Message], error) {
+	f.optsSeen = len(opts)
 	if f.failStream {
 		return nil, errors.New("fakeStreamModel: 流不可用")
 	}
@@ -146,4 +149,30 @@ func (m *midStreamErrorModel) Stream(_ context.Context, _ []*schema.Message, _ .
 	sw.Send(nil, errors.New("流中途炸了"))
 	sw.Close()
 	return sr, nil
+}
+
+// TestEinoModelForwardsModelOptions per-call Option 透传（批670 parity）：
+// NewEinoModelWith 附带的选项逐调用透传到模型的 Generate/Stream。
+func TestEinoModelForwardsModelOptions(t *testing.T) {
+	m := &fakeStreamModel{}
+	_, err := NewEinoModelWith(m, []einomodel.Option{einomodel.WithTemperature(0.7)}).Chat(
+		context.Background(), chat.ChatRequest{
+			Messages: []chat.Message{{Role: chat.RoleUser, Content: "hi"}},
+			OnDelta:  func(chat.Delta) {},
+		})
+	if err != nil {
+		t.Fatalf("Chat 失败: %v", err)
+	}
+	if m.optsSeen != 1 {
+		t.Fatalf("per-call Option 应透传（应 1 个），got %d", m.optsSeen)
+	}
+	// 零选项路径：NewEinoModel 不带选项，optsSeen=0。
+	m2 := &fakeStreamModel{}
+	_, _ = NewEinoModel(m2).Chat(context.Background(), chat.ChatRequest{
+		Messages: []chat.Message{{Role: chat.RoleUser, Content: "hi"}},
+		OnDelta:  func(chat.Delta) {},
+	})
+	if m2.optsSeen != 0 {
+		t.Fatalf("零选项路径不得注入（应 0），got %d", m2.optsSeen)
+	}
 }

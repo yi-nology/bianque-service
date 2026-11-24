@@ -36,6 +36,9 @@ type LoopSpec struct {
 	// 观测词表（bianque 侧=agentrun.Event 同形事件 + usage 归因）。nil =
 	// 零事件面（agentloop 也不挂 OnDelta ⇒ 模型整段接收，无流式开销）。
 	Emitter agentloop.Emitter
+	// ModelOptions 每次模型调用的 per-call eino Option（批670 parity：思考档
+	// extra_body 透传缝——agentrun 路径 cfg.ModelOptions 的等价面）。nil=零注入。
+	ModelOptions []einomodel.Option
 }
 
 // LoopResult loop 路径一次收口的观测结果（OnAgentLoop 回调与测试断言的数据源）。
@@ -67,7 +70,7 @@ func RunLoop(ctx context.Context, spec LoopSpec, query string) (LoopResult, erro
 		return res, errors.Wrap(err, "runtimeface: 建工具管线失败")
 	}
 	loop, err := agentloop.New(agentloop.Config{
-		Model:   NewEinoModel(spec.Model),
+		Model:   NewEinoModelWith(spec.Model, spec.ModelOptions),
 		Tools:   pipe,
 		Store:   mem.Checkpoints(),
 		Budget:  roundguard.Budget{MaxRounds: spec.MaxRounds},

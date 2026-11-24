@@ -54,11 +54,18 @@ import (
 //     「reasoning 是事件面资产」同口径）。
 type EinoModel struct {
 	base einomodel.BaseChatModel
+	opts []einomodel.Option // per-call Option（思考档 extra_body 透传缝，批670）
 }
 
-// NewEinoModel 包装一个 eino 模型面。
+// NewEinoModel 包装一个 eino 模型面（零 per-call 选项）。
 func NewEinoModel(base einomodel.BaseChatModel) *EinoModel {
 	return &EinoModel{base: base}
+}
+
+// NewEinoModelWith 包装一个 eino 模型面并附 per-call Option（每次
+// Generate/Stream 调用透传——与 agentrun 路径 cfg.ModelOptions 同语义）。
+func NewEinoModelWith(base einomodel.BaseChatModel, opts []einomodel.Option) *EinoModel {
+	return &EinoModel{base: base, opts: opts}
 }
 
 // Chat 实现 chat.Model。
@@ -85,7 +92,7 @@ func (m *EinoModel) chatStream(ctx context.Context, msgs []*schema.Message, req 
 	if err != nil {
 		return resp, false, err
 	}
-	stream, err := caller.Stream(ctx, msgs)
+	stream, err := caller.Stream(ctx, msgs, m.opts...)
 	if err != nil {
 		return resp, false, err
 	}
@@ -150,7 +157,7 @@ func (m *EinoModel) chatGenerate(ctx context.Context, msgs []*schema.Message, re
 	if err != nil {
 		return chat.ChatResponse{}, err
 	}
-	out, err := caller.Generate(ctx, msgs)
+	out, err := caller.Generate(ctx, msgs, m.opts...)
 	if err != nil {
 		return chat.ChatResponse{}, errors.Wrap(err, "runtimeface: 模型调用失败")
 	}
@@ -199,12 +206,12 @@ func (m *EinoModel) callerFor(req chat.ChatRequest) (chatCaller, error) {
 // toolCaller 无工具场景的调用载体（Generate/Stream 直通底层模型）。
 type toolCaller struct{ m einomodel.BaseChatModel }
 
-func (c toolCaller) Generate(ctx context.Context, msgs []*schema.Message, _ ...einomodel.Option) (*schema.Message, error) {
-	return c.m.Generate(ctx, msgs)
+func (c toolCaller) Generate(ctx context.Context, msgs []*schema.Message, opts ...einomodel.Option) (*schema.Message, error) {
+	return c.m.Generate(ctx, msgs, opts...)
 }
 
-func (c toolCaller) Stream(ctx context.Context, msgs []*schema.Message, _ ...einomodel.Option) (*schema.StreamReader[*schema.Message], error) {
-	return c.m.Stream(ctx, msgs)
+func (c toolCaller) Stream(ctx context.Context, msgs []*schema.Message, opts ...einomodel.Option) (*schema.StreamReader[*schema.Message], error) {
+	return c.m.Stream(ctx, msgs, opts...)
 }
 
 // toEinoMessages chat 消息 → eino 消息（角色映射 + tool 消息补 ToolName）。

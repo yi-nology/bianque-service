@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"git.enjoye.top/enjoydream/bianque/internal/tooling/repolayout"
 )
 
 // TestRepoGate 仓级门禁：真实仓内不得有纪律缺口。
@@ -54,14 +56,22 @@ func TestRepoGateTeeth(t *testing.T) {
 		t.Fatalf("定位真实仓根失败: %v", err)
 	}
 	root := t.TempDir()
-	// 复制真实注册源（一级子命令在 main.go、二级在 tooling.go）——规则 ⑤ 必须对着真表验。
-	for _, rel := range []string{"main.go", "internal/tooling/tooling.go"} {
-		data, err := os.ReadFile(filepath.Join(real, rel))
-		if err != nil {
-			t.Fatalf("读 %s 失败: %v", rel, err)
-		}
-		writeFile(t, root, rel, string(data))
+	// 复制真实注册源（一级子命令在 CLI 入口、二级在 tooling.go）——规则 ⑤ 必须对着真表验。
+	mainSrc, err := repolayout.MainGo(real)
+	if err != nil {
+		t.Fatalf("定位真实 CLI 入口失败: %v", err)
 	}
+	data, err := os.ReadFile(mainSrc)
+	if err != nil {
+		t.Fatalf("读 %s 失败: %v", mainSrc, err)
+	}
+	writeFile(t, root, "main.go", string(data))
+	toolingSrc := filepath.Join(real, "internal", "tooling", "tooling.go")
+	tdata, err := os.ReadFile(toolingSrc)
+	if err != nil {
+		t.Fatalf("读 %s 失败: %v", toolingSrc, err)
+	}
+	writeFile(t, root, "internal/tooling/tooling.go", string(tdata))
 	// 注入五类违规。
 	writeFile(t, root, "internal/service/svc/svc.go", `package svc
 

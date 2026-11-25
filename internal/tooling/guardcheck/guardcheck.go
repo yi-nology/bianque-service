@@ -78,6 +78,7 @@ import (
 	"gopkg.in/yaml.v3"
 
 	"git.enjoye.top/enjoydream/bianque/internal/agents"
+	"git.enjoye.top/enjoydream/bianque/internal/tooling/repolayout"
 	"git.enjoye.top/enjoydream/bianque/tools/catalog"
 	"git.enjoye.top/enjoydream/bianque/tools/manifest"
 )
@@ -765,7 +766,7 @@ func checkRunbookCommands(root string, rep *Report) error {
 					File: rel,
 					Line: i + 1,
 					Rule: RuleUnknownCommand,
-					Msg: fmt.Sprintf("文档里的 `bianque %s` 未在 main.go 注册（已注册：%s）——"+
+					Msg: fmt.Sprintf("文档里的 `bianque %s` 未在 CLI 入口注册（已注册：%s）——"+
 						"runbook 教用户敲不存在的命令，事故现场第一个动作就失败",
 						sub, strings.Join(sortedKeys(registered), " / ")),
 				})
@@ -789,11 +790,16 @@ func checkRunbookCommands(root string, rep *Report) error {
 	return nil
 }
 
-// registeredCommands 从 main.go 解析 argv[1] 子命令注册集（**单源**：不另立清单）。
+// registeredCommands 从 CLI 入口解析 argv[1] 子命令注册集（**单源**：不另立清单）。
+// 入口位置经 repolayout 单源定位（仓根 main.go 或 cmd/bianque/main.go，批 680 布局迁移）。
 func registeredCommands(root string) (map[string]bool, error) {
-	f, err := parser.ParseFile(token.NewFileSet(), filepath.Join(root, "main.go"), nil, 0)
+	entry, err := repolayout.MainGo(root)
 	if err != nil {
-		return nil, fmt.Errorf("解析 main.go: %w", err)
+		return nil, err
+	}
+	f, err := parser.ParseFile(token.NewFileSet(), entry, nil, 0)
+	if err != nil {
+		return nil, fmt.Errorf("解析 CLI 入口 %s: %w", entry, err)
 	}
 	out := map[string]bool{}
 	ast.Inspect(f, func(n ast.Node) bool {

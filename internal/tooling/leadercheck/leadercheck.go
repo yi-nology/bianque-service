@@ -56,6 +56,8 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+
+	"git.enjoye.top/enjoydream/bianque/internal/tooling/repolayout"
 )
 
 // 作用域三值。
@@ -307,9 +309,14 @@ func CheckFile(path string) ([]string, error) {
 	return out, nil
 }
 
-// CheckRepoRoot 判定仓根 background.go 的作用域声明（门禁的仓级入口）。
+// CheckRepoRoot 判定后台循环文件的作用域声明（门禁的仓级入口）。
+// 文件位置经 repolayout 单源定位（仓根 background.go 或 cmd/bianque/background.go）。
 func CheckRepoRoot(root string) ([]string, error) {
-	return CheckFile(filepath.Join(root, "background.go"))
+	f, err := repolayout.BackgroundGo(root)
+	if err != nil {
+		return nil, err
+	}
+	return CheckFile(f)
 }
 
 // commentText 注释组文本（去掉注释标记）。

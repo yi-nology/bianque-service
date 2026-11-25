@@ -4,9 +4,12 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"git.enjoye.top/enjoydream/bianque/internal/tooling/repolayout"
 )
 
-// repoRoot 向上找仓根（唯一含 go.mod 且含 background.go 的目录）。
+// repoRoot 向上找仓根（含 go.mod 的目录）。后台循环文件位置由 repolayout 单源定位
+// （仓根 background.go 或 cmd/bianque/background.go，批 680 布局迁移），此处不再写死。
 //
 // 背景：仓根是 package main，而**仓根的测试不进 `make check`**
 // （cover-gate 只跑 `go test ./internal/...`；race 目标虽跑 `./...`，
@@ -20,7 +23,7 @@ func repoRoot(t *testing.T) string {
 	}
 	for i := 0; i < 8; i++ {
 		if _, err := os.Stat(filepath.Join(dir, "go.mod")); err == nil {
-			if _, err := os.Stat(filepath.Join(dir, "background.go")); err == nil {
+			if _, berr := repolayout.BackgroundGo(dir); berr == nil {
 				return dir
 			}
 		}
@@ -30,7 +33,7 @@ func repoRoot(t *testing.T) string {
 		}
 		dir = parent
 	}
-	t.Fatalf("找不到仓根（向上 8 层内既无 go.mod 又有 background.go）——门禁无法定位被检文件")
+	t.Fatalf("找不到仓根（向上 8 层内既无 go.mod 与 background.go/cmd/bianque/background.go 可定位）——门禁无法定位被检文件")
 	return ""
 }
 

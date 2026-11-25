@@ -27,6 +27,7 @@ import (
 	"github.com/yi-nology/goagent-kernel/invocation"
 	"github.com/yi-nology/goagent-kernel/protocol"
 	"github.com/yi-nology/goagent-kernel/ptc"
+	"github.com/yi-nology/goagent-kernel/sideeffect"
 
 	einomodel "github.com/cloudwego/eino/components/model"
 	"github.com/oagentkit/llm/obsx"
@@ -165,6 +166,10 @@ type Runner struct {
 	// 续跑」，必须先把闸换成持久副作用闸**（kernel sideeffect.Store），否则
 	// 这条路径会变成重复施加。
 	journal invocation.Store
+	// effects 持久副作用闸（批694，kernel sideeffect.Store）：loop 路径工具管线的
+	// 「至多施加一次」判据面（执行意图/资源栅栏落库）。nil=沿用内存 effect store
+	// （旧行为）。与 journal 配对才闭合崩溃窗口——账本保调用身份、闸保施加一次。
+	effects sideeffect.Store
 	// spawnCapacityOnce spawnCapacity 缺省装配的懒初始化闸（批691 存量红清除）。
 	//
 	// 此前 spawnCapacityState() 是「判 nil → 赋值」两步：dispatch_explore 每次并行
@@ -229,6 +234,14 @@ func (r *Runner) WithExpertGate(fn func(ctx context.Context, slug string) bool) 
 // SideEffectTracker，两根轴不混）。
 func (r *Runner) WithInvocationJournal(j invocation.Store) *Runner {
 	r.journal = j
+	return r
+}
+
+// WithEffectGate 注入持久副作用闸（批694；nil=沿用内存 effect store，旧行为
+// 逐字不变）。只对 loop 路径生效（agentrun 路径的恢复面是 SideEffectTracker +
+// 协议重试守卫，接缝不同）。
+func (r *Runner) WithEffectGate(store sideeffect.Store) *Runner {
+	r.effects = store
 	return r
 }
 
@@ -596,6 +609,7 @@ func (r *Runner) Run(ctx context.Context, req RunRequest) (*protocol.Report, err
 						Emitter:      em,
 						ModelOptions: cfg.ModelOptions,
 						Journal:      r.journal,
+						Effects:      r.effects,
 					}, query)
 					if lerr == nil {
 						if req.OnAgentLoop != nil {

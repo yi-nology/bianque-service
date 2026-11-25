@@ -11,6 +11,7 @@ import (
 	"github.com/yi-nology/goagent-kernel/contract"
 	"github.com/yi-nology/goagent-kernel/invocation"
 	"github.com/yi-nology/goagent-kernel/roundguard"
+	"github.com/yi-nology/goagent-kernel/sideeffect"
 
 	"github.com/yi-nology/goagent-runtime/agentloop"
 	"github.com/yi-nology/goagent-runtime/pipeline"
@@ -53,6 +54,20 @@ type LoopSpec struct {
 	// 账本作用域 = SessionID（bianque 侧传「会话#环节」，见 runner 的
 	// invocationScope）：同一环节的重试共用一个账本，跨环节互不可见。
 	Journal invocation.Store
+	// Effects 持久副作用闸（批694，kernel sideeffect.Store 契约）。nil=沿用
+	// **内存** effect store（单次运行自足，旧行为逐字不变）。
+	//
+	// 装上它，工具管线获得「至多施加一次」的跨进程判据面：执行意图与资源栅栏
+	// 落库（执行前登记、完成后释放），进程死在「施加成功、记账之前」时，下一次
+	// 同一 Key 的 Acquire 会看到那条未裁决的意图 ⇒ 转未知态（先对账），**不再
+	// 重新授予执行权**。与 Journal 配对才闭合崩溃窗口：账本保调用身份跨进程
+	// 存活，闸保施加至多一次。
+	//
+	// 租约 TTL 仍为 1 分钟（与内存形态一致）：loop 内的工具调用是**串行**的，
+	// 同一资源不会在本次调用返回前被他人抢走——长工具跑过 TTL 也不影响自己的
+	// Complete（带外校验只看令牌/持有者，不看到期）。TTL 只在崩溃后续跑时起
+	// 作用：意图过期 ⇒ 转未知态（先对账，不盲重试）。
+	Effects sideeffect.Store
 }
 
 // LoopResult loop 路径一次收口的观测结果（OnAgentLoop 回调与测试断言的数据源）。
@@ -84,7 +99,11 @@ func RunLoop(ctx context.Context, spec LoopSpec, query string) (LoopResult, erro
 		return res, errors.New("runtimeface: MaxRounds 必须 >0（零值=不限会 runaway）")
 	}
 	mem := storage.NewMem()
-	pipe, err := pipeline.New(mem.Effects(), time.Minute, spec.Tools)
+	effects := mem.Effects()
+	if spec.Effects != nil {
+		effects = spec.Effects
+	}
+	pipe, err := pipeline.New(effects, time.Minute, spec.Tools)
 	if err != nil {
 		return res, errors.Wrap(err, "runtimeface: 建工具管线失败")
 	}

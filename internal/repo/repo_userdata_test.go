@@ -32,6 +32,7 @@ func openUserDataDB(t *testing.T) *gorm.DB {
 		&model.SessionTodo{}, &model.SessionGrant{}, &model.SessionShare{}, &model.Credential{},
 		&model.ImBinding{}, &model.Setting{}, &model.UserAssetToggle{},
 		&model.Invocation{},
+		&model.EffectAction{}, &model.EffectResource{},
 	); err != nil {
 		t.Fatal(err)
 	}
@@ -96,6 +97,24 @@ func seedUserData(t *testing.T, db *gorm.DB) {
 			t.Fatalf("账本夹具落库失败: %v", err)
 		}
 	}
+	// 副作用闸（批694）：动作行 key=调用 ID（与上面账本行对应）、资源行是
+	// 「会话#环节/工具」串——删除面分别按调用 ID 与前缀圈定。
+	for _, row := range []model.EffectAction{
+		{Tenant: "", Key: "call-a1", Done: true, HasResult: true, Result: []byte("alice-tool-output")},
+		{Tenant: "", Key: "call-b1", Done: true, HasResult: true, Result: []byte("bob-tool-output")},
+	} {
+		if err := db.Create(&row).Error; err != nil {
+			t.Fatalf("副作用闸动作行夹具失败: %v", err)
+		}
+	}
+	for _, res := range []string{
+		model.InvocationScope("s1", 3) + "/shell_exec",
+		model.InvocationScope("s2", 1) + "/shell_exec",
+	} {
+		if err := db.Create(&model.EffectResource{Tenant: "", Resource: res}).Error; err != nil {
+			t.Fatalf("副作用闸资源行夹具失败: %v", err)
+		}
+	}
 }
 
 func TestExportUserData(t *testing.T) {
@@ -147,8 +166,18 @@ func TestEraseUserData(t *testing.T) {
 	}
 	if rep["bq_session"] != 1 || rep["bq_event"] != 1 || rep["bq_feedback"] != 1 ||
 		rep["bq_access_log"] != 1 || rep["bq_team_member"] != 1 || rep["bq_memory_atom"] != 1 ||
-		rep["bq_attachment"] != 1 || rep["bq_user_asset_toggle"] != 1 || rep["bq_invocation"] != 1 {
+		rep["bq_attachment"] != 1 || rep["bq_user_asset_toggle"] != 1 || rep["bq_invocation"] != 1 ||
+		rep["bq_effect_action"] != 1 || rep["bq_effect_resource"] != 1 {
 		t.Fatalf("回执计数不符: %+v", rep)
+	}
+	// 副作用闸随会话级联（批694：动作行按调用 ID、资源行按会话前缀）。
+	var effectActionN int64
+	db.Model(&model.EffectAction{}).Where("key = ?", "call-a1").Count(&effectActionN)
+	var aliceEffects int64
+	db.Model(&model.EffectResource{}).
+		Where("resource LIKE ?", model.InvocationScope("s1", 3)+"/%").Count(&aliceEffects)
+	if effectActionN != 0 || aliceEffects != 0 {
+		t.Fatalf("副作用闸行未清理: action=%d resource=%d", effectActionN, aliceEffects)
 	}
 	// 工具调用账本随会话级联（批691：作用域含环节后缀 ⇒ 删除面按基会话列匹配）。
 	var invN int64
@@ -178,6 +207,11 @@ func TestEraseUserData(t *testing.T) {
 	db.Model(&model.Invocation{}).Where("base_session_id = ?", "s2").Count(&bobInv)
 	if bobInv != 1 {
 		t.Fatalf("bob 账本被波及: %d", bobInv)
+	}
+	var bobEffects int64
+	db.Model(&model.EffectAction{}).Where("key = ?", "call-b1").Count(&bobEffects)
+	if bobEffects != 1 {
+		t.Fatalf("bob 副作用闸动作行被波及: %d", bobEffects)
 	}
 	// 豁免面：审计行原样。
 	var auditN int64

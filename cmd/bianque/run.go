@@ -133,6 +133,18 @@ func withInvocationJournal(r *runner.Runner, db *gorm.DB) *runner.Runner {
 	return r.WithInvocationJournal(repo.NewInvocationStore(db))
 }
 
+// withEffectGate 装配持久副作用闸（批694，kernel sideeffect.Store 契约）。
+//
+// 与账本配对闭合崩溃窗口：账本保调用身份跨进程存活，闸保施加至多一次。
+// 只对 loop 路径生效；db 为 nil 时零注入（内存 effect store，旧行为）。
+// 表由 repo.Migrate 的 AutoMigrate 统一建（migrateAll 已登记两表）。
+func withEffectGate(r *runner.Runner, db *gorm.DB) *runner.Runner {
+	if r == nil || db == nil {
+		return r
+	}
+	return r.WithEffectGate(repo.NewEffectStore(db))
+}
+
 // spawnCapacityLimit 从配置解析 spawn 全局并发容量上限（批次五百五十）。
 //
 // 口径：conf generalist.max_concurrent_spawns
@@ -1325,7 +1337,7 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 			"attempt": attempt, "error": lastErr.Error(),
 		})
 	}
-	rnr := withInvocationJournal(withSpawnQuota(buildRunner(reg, pool, models, skillLib, nil, cfg, builtinRegistry, builtinURLServers(effectiveMCP), policyGate, auditEmit, todoStore, memoryRecall, noWaitEmit), db, cfg, log), db).
+	rnr := withEffectGate(withInvocationJournal(withSpawnQuota(buildRunner(reg, pool, models, skillLib, nil, cfg, builtinRegistry, builtinURLServers(effectiveMCP), policyGate, auditEmit, todoStore, memoryRecall, noWaitEmit), db, cfg, log), db), db).
 		WithUsageSink(usageSink).                 // 流式用量面（agentrun 专用通道，与 callbacks 面板互斥不双计）
 		WithSpawnSink(spawnSink).                 // spawn 生命周期事件面（批次二百四十一）
 		WithBYO(byoResolver, byoCache, log.Warnf) // 自带端点执行期装配（批次二百五十七）
@@ -1575,7 +1587,7 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 	var inventoryRef *service.InventorySvc
 	experts.SetRebuild(func(next *agents.Snapshot) error {
 		ngrd := dispatch.NewGuard(mergeReg(next.Reg), cfg.Scheduler.MaxDepth)
-		nrnr := withInvocationJournal(withSpawnQuota(buildRunner(next.Reg, mcpState.pool.Load(), models, next.Skills, next.SkillsOverride, cfg, builtinRegistry, builtinURLServers(mcpState.effView()), policyGate, auditEmit, todoStore, memoryRecall, noWaitEmit), db, cfg, log), db).WithUsageSink(usageSink).WithSpawnSink(spawnSink).WithBYO(byoResolver, byoCache, log.Warnf)
+		nrnr := withEffectGate(withInvocationJournal(withSpawnQuota(buildRunner(next.Reg, mcpState.pool.Load(), models, next.Skills, next.SkillsOverride, cfg, builtinRegistry, builtinURLServers(mcpState.effView()), policyGate, auditEmit, todoStore, memoryRecall, noWaitEmit), db, cfg, log), db), db).WithUsageSink(usageSink).WithSpawnSink(spawnSink).WithBYO(byoResolver, byoCache, log.Warnf)
 		nintent, err := buildIntentRouter(rootCtx, models, mergeTable(next.Table), next.Plug, cfg, log)
 		if err != nil {
 			return err

@@ -298,6 +298,49 @@ func userDataRegistry(db *gorm.DB) *privacy.Registry {
 			},
 		})
 	}
+	// 副作用闸（批694）：工具**结果载荷**可能含主体数据（模型可读的任意工具输出）。
+	// 动作行的 key = 调用 ID ⇒ 经 bq_invocation 的 base_session_id 圈定——本表必须
+	// **先于** bq_invocation 登记（后者一删，调用 ID 就取不到了）。资源行无载荷，
+	// 只有「会话#环节/工具」串，按前缀清（会话 ID 是生成格式，不含 LIKE 元字符）。
+	must(privacy.Table{
+		Name: "bq_effect_action", OwnerColumn: "key", Policy: privacy.Erase,
+		Erase: func(ctx context.Context, username string, _ int) (int64, error) {
+			ids, err := SessionIDsByCreator(ctx, db, username)
+			if err != nil || len(ids) == 0 {
+				return 0, err
+			}
+			var callIDs []string
+			if err := db.WithContext(ctx).Model(&model.Invocation{}).
+				Where("base_session_id IN ?", ids).Pluck("call_id", &callIDs).Error; err != nil {
+				return 0, err
+			}
+			if len(callIDs) == 0 {
+				return 0, nil
+			}
+			res := db.WithContext(ctx).Where("key IN ?", callIDs).Delete(&model.EffectAction{})
+			return res.RowsAffected, res.Error
+		},
+	})
+	must(privacy.Table{
+		Name: "bq_effect_resource", OwnerColumn: "resource", Policy: privacy.Erase,
+		Erase: func(ctx context.Context, username string, _ int) (int64, error) {
+			ids, err := SessionIDsByCreator(ctx, db, username)
+			if err != nil || len(ids) == 0 {
+				return 0, err
+			}
+			var n int64
+			for _, id := range ids {
+				res := db.WithContext(ctx).
+					Where("resource = ? OR resource LIKE ?", id, id+"#step:%").
+					Delete(&model.EffectResource{})
+				if res.Error != nil {
+					return n, res.Error
+				}
+				n += res.RowsAffected
+			}
+			return n, nil
+		},
+	})
 	// 工具调用账本（批691）：作用域是「会话#环节」（session_id 列不是裸会话 ID，
 	// 直接按它 IN 删不掉），删除面按**基会话列**等值删——该列由同一作用域剥壳
 	// 落库（model.InvocationBaseSession），不是另起一份真相。

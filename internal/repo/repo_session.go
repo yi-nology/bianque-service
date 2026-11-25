@@ -602,6 +602,23 @@ func DeleteSessionCascade(ctx context.Context, db *gorm.DB, sessionID string) er
 				return err
 			}
 		}
+		// 副作用闸（批694）：两表都没有 session_id 列，按各自的关联面清——
+		// 动作行的 key = 调用 ID ⇒ 经账本 base_session_id 圈定（必须在账本
+		// 级联删除**之前**取）；资源行是「会话#环节/工具」串 ⇒ 前缀清。
+		var callIDs []string
+		if err := tx.Model(&model.Invocation{}).Where("base_session_id = ?", sessionID).
+			Pluck("call_id", &callIDs).Error; err != nil {
+			return err
+		}
+		if len(callIDs) > 0 {
+			if err := tx.Where("key IN ?", callIDs).Delete(&model.EffectAction{}).Error; err != nil {
+				return err
+			}
+		}
+		if err := tx.Where("resource = ? OR resource LIKE ?", sessionID, sessionID+"#step:%").
+			Delete(&model.EffectResource{}).Error; err != nil {
+			return err
+		}
 		for _, table := range cascadeSessionTables {
 			col := table.col
 			if col == "" {

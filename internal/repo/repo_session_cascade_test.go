@@ -81,7 +81,8 @@ func TestDeleteSessionCascadeCoversAllDerivations(t *testing.T) {
 	if err := db.AutoMigrate(&model.SessionShare{}, &model.SessionCompact{}, &model.SessionTarget{},
 		&model.ChainResume{}, &model.SessionTodo{}, &model.Feedback{}, &model.SessionGrant{},
 		&model.ImBinding{}, &model.TicketLink{}, &model.Artifact{}, &model.ArtifactVersion{},
-		&model.CaseStep{}, &model.Approval{}, &model.Invocation{}); err != nil {
+		&model.CaseStep{}, &model.Approval{}, &model.Invocation{},
+		&model.EffectAction{}, &model.EffectResource{}); err != nil {
 		t.Fatal(err)
 	}
 	mkSession(t, db, "s-del", model.SessionSucceeded)
@@ -126,6 +127,15 @@ func TestDeleteSessionCascadeCoversAllDerivations(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("账本夹具落库失败: %v", err)
 	}
+	// 副作用闸（批694）：动作行 key=账本调用 ID、资源行=会话#环节/工具。
+	if err := db.Create(&model.EffectAction{Tenant: "", Key: "c-del", Done: true, HasResult: true,
+		Result: []byte("tool-output")}).Error; err != nil {
+		t.Fatalf("副作用闸动作行夹具失败: %v", err)
+	}
+	if err := db.Create(&model.EffectResource{Tenant: "",
+		Resource: model.InvocationScope("s-del", 5) + "/shell_exec"}).Error; err != nil {
+		t.Fatalf("副作用闸资源行夹具失败: %v", err)
+	}
 	if err := DeleteSessionCascade(ctx, db, "s-del"); err != nil {
 		t.Fatalf("级联删除失败: %v", err)
 	}
@@ -153,5 +163,13 @@ func TestDeleteSessionCascadeCoversAllDerivations(t *testing.T) {
 	}
 	if invN != 0 {
 		t.Fatalf("工具调用账本未级联清理（残留 %d 行）", invN)
+	}
+	// 副作用闸两表按各自关联面级联（动作行经调用 ID、资源行经前缀）。
+	var effectActionN, effectResourceN int64
+	db.Model(&model.EffectAction{}).Where("key = ?", "c-del").Count(&effectActionN)
+	db.Model(&model.EffectResource{}).
+		Where("resource LIKE ?", model.InvocationScope("s-del", 5)+"/%").Count(&effectResourceN)
+	if effectActionN != 0 || effectResourceN != 0 {
+		t.Fatalf("副作用闸未级联清理（action=%d resource=%d）", effectActionN, effectResourceN)
 	}
 }

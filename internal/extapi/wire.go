@@ -120,7 +120,7 @@ type AnswerView struct {
 type EventFrame struct {
 	// Type 事件类型（turn_started/text_delta/report_delta/step_finished/turn_ended…）。
 	Type string `json:"type"`
-	// Text 文本增量（text_delta/report_delta）。
+	// Text 文本增量（text_delta/report_delta；`?body=report` 时只发 report_delta）。
 	Text string `json:"text,omitempty"`
 	// Status 终态名（turn_ended）。
 	Status string `json:"status,omitempty"`

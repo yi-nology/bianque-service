@@ -380,6 +380,97 @@ func TestEventsStreamCursor(t *testing.T) {
 	}
 }
 
+// TestEventsStreamReplayPaging 回放翻页取尽：单页 500 条不能截断长链
+// （2026-11-25 实弹：>500 条事件时 turn_ended 落在第二页之后，挂件永远「运行中」）。
+func TestEventsStreamReplayPaging(t *testing.T) {
+	s, db := newFixture(t)
+	rec := do(t, s, http.MethodPost, "/v1/runs", "tok-1", `{"workflow":"`+chainSlug+`","input":"x"}`)
+	var view RunView
+	_ = json.Unmarshal(rec.Body.Bytes(), &view)
+
+	const n = 620 // 跨两页（500+120）
+	rows := make([]model.Event, 0, n)
+	for i := 0; i < n; i++ {
+		rows = append(rows, model.Event{
+			SessionID: view.RunID, CaseID: view.CaseID, Type: eventbus.EventTextDelta, Level: "info",
+			Payload: []byte(`{"text":"e` + itoa(i) + `"}`),
+		})
+	}
+	if err := db.CreateInBatches(rows, 200).Error; err != nil {
+		t.Fatal(err)
+	}
+	// 终态事件放最后（第二页）：回放不全就看不到它。
+	if err := db.Create(&model.Event{SessionID: view.RunID, CaseID: view.CaseID, Type: eventbus.EventTurnEnded,
+		Level: "info", Payload: []byte(`{"status":"succeeded"}`)}).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	req, _ := http.NewRequestWithContext(ctx, http.MethodGet,
+		"/v1/runs/"+view.RunID+"/events?after=0", nil)
+	req.Header.Set("Authorization", "Bearer tok-1")
+	rec2 := httptest.NewRecorder()
+	s.Handler().ServeHTTP(rec2, req)
+	body := rec2.Body.String()
+	if !strings.Contains(body, `"e619"`) {
+		t.Fatalf("回放应取尽第二页（末条 e619），实际截断于 %d 字节", len(body))
+	}
+	if !strings.Contains(body, "turn_ended") {
+		t.Fatalf("回放应含终态 turn_ended（挂件靠它收尾），得 %q", body[len(body)-200:])
+	}
+}
+
+// TestEventsStreamBodyReport body=report：只放行最终报告增量，跳过各环节中间输出
+// （多环节链的 text_delta 是原始报告 JSON 片段，拼进挂件气泡=噪声）。
+func TestEventsStreamBodyReport(t *testing.T) {
+	s, db := newFixture(t)
+	rec := do(t, s, http.MethodPost, "/v1/runs", "tok-1", `{"workflow":"`+chainSlug+`","input":"x"}`)
+	var view RunView
+	_ = json.Unmarshal(rec.Body.Bytes(), &view)
+
+	for _, ev := range []struct {
+		typ  string
+		text string
+	}{
+		{eventbus.EventTextDelta, "中间段"},
+		{eventbus.EventReportDelta, "终稿段"},
+	} {
+		if err := db.Create(&model.Event{SessionID: view.RunID, CaseID: view.CaseID, Type: ev.typ,
+			Level: "info", Payload: []byte(`{"text":"` + ev.text + `"}`)}).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	req, _ := http.NewRequestWithContext(ctx, http.MethodGet,
+		"/v1/runs/"+view.RunID+"/events?body=report&after=0", nil)
+	req.Header.Set("Authorization", "Bearer tok-1")
+	rec2 := httptest.NewRecorder()
+	s.Handler().ServeHTTP(rec2, req)
+	body := rec2.Body.String()
+	if strings.Contains(body, "中间段") {
+		t.Fatalf("body=report 不应回放中间 text_delta，得 %q", body)
+	}
+	if !strings.Contains(body, "终稿段") {
+		t.Fatalf("body=report 应回放 report_delta，得 %q", body)
+	}
+}
+
+// itoa 测试用十进制（避免额外 import strconv 与业务 import 争名）。
+func itoa(n int) string {
+	if n == 0 {
+		return "0"
+	}
+	var b []byte
+	for n > 0 {
+		b = append([]byte{byte('0' + n%10)}, b...)
+		n /= 10
+	}
+	return string(b)
+}
+
 // TestCORSAllowedOrigins CORS：缺省不放行（跨源=浏览器拦）；显式登记才发头；预检 204。
 func TestCORSAllowedOrigins(t *testing.T) {
 	s, _ := newFixture(t)

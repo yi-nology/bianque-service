@@ -72,6 +72,14 @@ func (s *Server) handleReport(w http.ResponseWriter, r *http.Request) {
 //   - 游标来源：对外契约是 `?after=` 查询参数（挂件既有形态），先落到
 //     Last-Event-ID 头再交给上游应答器（EventSource 重连口径同源）。
 //
+// `?body=report`（挂件缺省形态）：正文增量只放行 report_delta（各环节的
+// text_delta 是模型中间输出——多环节链里是逐份原始报告 JSON，拼进气泡=噪声），
+// 最终报告本身仍由 report_delta 逐段产出、终态再以 REST 对账。
+//
+// 回放必须**翻页取尽**（2026-11-25 实弹）：ListEvents 是 ASC+limit，单页 500 条
+// 对长链（reasoning/text 动辄上千条）会在回放阶段截断——末段 report_delta 与
+// turn_ended 永远到不了挂件，气泡停在「运行中」。按末条 ID 续取直到不足一页。
+//
 // 跨副本注意：eventbus.Hub 是**进程内**广播 ⇒ 本副本之外的编排事件收不到；
 // 因此「终态」以 REST 对账（会话状态）为准，事件流只管正文增量。
 func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request) {
@@ -94,38 +102,59 @@ func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request) {
 		}
 		after = n
 	}
+	// body=report：只放行最终报告增量（挂件形态）；缺省 text_delta+report_delta 全放。
+	bodyMode := strings.TrimSpace(r.URL.Query().Get("body")) == "report"
 	r.Header.Set("Last-Event-ID", strconv.FormatUint(after, 10))
 
 	responder := sse.NewResponder(
-		&runEventSource{hub: s.hub, runID: id},
+		&runEventSource{hub: s.hub, runID: id, bodyMode: bodyMode},
 		func(cursor uint64) []sse.Event {
-			rows, err := repo.ListEvents(r.Context(), s.db, id, cursor, 500)
-			if err != nil {
-				return nil // 回放失败不掐流：实时面照常（与既有语义一致）
-			}
-			out := make([]sse.Event, 0, len(rows))
-			for _, row := range rows {
-				ev, err := toBusEvent(row)
+			var out []sse.Event
+			for {
+				rows, err := repo.ListEvents(r.Context(), s.db, id, cursor, replayPageSize)
 				if err != nil {
-					continue
+					return out // 回放失败不掐流：实时面照常（与既有语义一致）
 				}
-				if frame := toSSEFrame(ev); frame != nil {
-					out = append(out, *frame)
+				if len(rows) == 0 {
+					return out
+				}
+				for _, row := range rows {
+					ev, err := toBusEvent(row)
+					if err != nil {
+						continue
+					}
+					if frame := toSSEFrame(ev, bodyMode); frame != nil {
+						out = append(out, *frame)
+					}
+				}
+				if len(rows) < replayPageSize {
+					return out
+				}
+				cursor = rows[len(rows)-1].ID
+				if len(out) >= replayMaxFrames { // 防单连接回放无界（正常长链远低于此值）
+					return out
 				}
 			}
-			return out
 		},
 		sse.WithHeartbeat(heartbeatInterval),
 	)
 	responder.ServeHTTP(w, r)
 }
 
+const (
+	// replayPageSize 回放单页条数（DB 查询批大小，不是回放上限）。
+	replayPageSize = 500
+	// replayMaxFrames 单连接回放帧数上限（防御性上限；一条长链通常 < 3k 条）。
+	replayMaxFrames = 20000
+)
+
 // runEventSource pkg/sse.Source 适配：把内核 Hub 的按运行订阅包成
 // 上游应答器要求的 (chan sse.Event, 退订)。白名单过滤在适配层做——
 // 被滤掉的事件不产生帧（与既有「onFrame 返回 nil 即跳过」同语义）。
 type runEventSource struct {
-	hub   *eventbus.Hub
-	runID string
+	hub      *eventbus.Hub
+	runID    string
+	bodyMode bool
 }
 
 // Subscribe 订阅实时面并转成 sse.Event 通道。
@@ -149,7 +178,7 @@ func (s *runEventSource) Subscribe() (<-chan sse.Event, func()) {
 				if !ok {
 					return
 				}
-				frame := toSSEFrame(ev)
+				frame := toSSEFrame(ev, s.bodyMode)
 				if frame == nil {
 					continue
 				}
@@ -171,8 +200,8 @@ func (s *runEventSource) Subscribe() (<-chan sse.Event, func()) {
 }
 
 // toSSEFrame 内核事件 → 上游帧（白名单同 toFrame；空 = 不外放）。
-func toSSEFrame(ev eventbus.Event) *sse.Event {
-	frame := toFrame(ev)
+func toSSEFrame(ev eventbus.Event, bodyMode bool) *sse.Event {
+	frame := toFrame(ev, bodyMode)
 	if frame == nil {
 		return nil
 	}
@@ -272,11 +301,16 @@ func (s *Server) waitRunView(ctx context.Context, sessionID string, timeout time
 //
 // 刻意不外放 tool_call/tool_result：工具原始输出可能含主机细节与采集数据，
 // 外部接入面是「工作流结论」面，不是「原始工具日志」面。
-func toFrame(ev eventbus.Event) *EventFrame {
+func toFrame(ev eventbus.Event, bodyMode bool) *EventFrame {
 	switch ev.Type {
 	case eventbus.EventTurnStarted:
 		return &EventFrame{Type: ev.Type}
 	case eventbus.EventTextDelta, eventbus.EventReportDelta:
+		// body=report：跳过各环节的模型中间输出（多环节链里是原始报告 JSON 片段），
+		// 只留最终报告的 report_delta——挂件气泡只应呈现「终态答案」。
+		if bodyMode && ev.Type == eventbus.EventTextDelta {
+			return nil
+		}
 		return &EventFrame{Type: ev.Type, Text: payloadText(ev.Payload, "text"), Agent: payloadText(ev.Payload, "agent")}
 	case eventbus.EventStepFinished:
 		return &EventFrame{Type: ev.Type, Agent: payloadText(ev.Payload, "agent"), StepStatus: payloadText(ev.Payload, "status")}

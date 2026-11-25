@@ -66,6 +66,8 @@
 | [KNOWLEDGE_PLANE_P2_DESIGN_20261008.md](KNOWLEDGE_PLANE_P2_DESIGN_20261008.md) | 知识平面二期：管理面 → 治理闭环 |
 | [COMPETENCE_UPLIFT_SPEC.md](COMPETENCE_UPLIFT_SPEC.md) | 能力对标迭代规划（附件/产物/webhook/用量各面 spec，代码注释溯源引用） |
 | [KERNEL_DEATHLIST_REVIEW_20261116.md](KERNEL_DEATHLIST_REVIEW_20261116.md) | goagent-kernel 判死清单复审证据表（AGENTS「编排内核外仓」段的判据来源） |
+| [BIANQUE_VS_SINGLE_MACHINE_AGENTS.md](BIANQUE_VS_SINGLE_MACHINE_AGENTS.md) | **单机 Agent 对照**：分布式四机制与双路回落条件（架构汇报配套） |
+| [reports/](reports/) | **五份取证汇报**：三框架调用关系 / 语义识别与意图路由 / 置信度 / 工具调用 / 多专家决策共识 |
 
 ## 产品与商业化
 

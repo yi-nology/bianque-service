@@ -22,6 +22,7 @@ import (
 	"git.enjoye.top/enjoydream/bianque/internal/accesslog"
 	"git.enjoye.top/enjoydream/bianque/internal/conf"
 	"git.enjoye.top/enjoydream/bianque/internal/effects"
+	"git.enjoye.top/enjoydream/bianque/internal/engine/effectgate"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler"
 	"git.enjoye.top/enjoydream/bianque/internal/kbgroup"
 	"git.enjoye.top/enjoydream/bianque/internal/leader"
@@ -157,6 +158,36 @@ func (d *bgDeps) startAll(app *bootstrap.App) {
 				return
 			}
 			d.alerts.SweepCallbacks(ctx)
+		})
+	})
+	// 未知态副作用周期裁决（批695，runtime adjudicate 的宿主接线）：持久副作用闸
+	// 把「结果未知」变成硬阻塞，本任务把它解开——静置窗（5m）外的未知 Key 由裁决器
+	// 给结论：只读/幂等动作（RetrySafetySafe）按「未生效」放行重试；变更类一律不猜
+	// （skipped，留人工或未来按工具域的专用裁决器）。
+	//
+	// scope:leader — 全库扫未知态；kernel ResolveUncertain 先到者为准（多副本并发
+	// 不重复施加），但各副本都扫只会刷重复日志与空轮，leader 单跑更省。
+	app.GoBackground("effect-adjudicate", func(ctx context.Context) {
+		store := repo.NewEffectStore(d.db)
+		gate, gerr := effectgate.New(store, nil)
+		if gerr != nil {
+			d.log.Warnf("未知态裁决装配失败（本任务跳过）: %v", gerr)
+			return
+		}
+		loopTicker(ctx, effectgate.DefaultInterval, func(ctx context.Context) {
+			if !cpGate.IsLeader(ctx) {
+				return
+			}
+			st, rerr := gate.ReconcileOnce(ctx)
+			if rerr != nil {
+				d.log.Warnf("未知态裁决本轮有未决错误: settled=%d skipped=%d deferred=%d failures=%d err=%v",
+					st.Settled, st.Skipped, st.Deferred, st.Failures, rerr)
+				return
+			}
+			if st.Scanned > 0 {
+				d.log.Infof("未知态裁决: scanned=%d settled=%d skipped=%d deferred=%d",
+					st.Scanned, st.Settled, st.Skipped, st.Deferred)
+			}
 		})
 	})
 	// OAuth2 凭证到期续期 sweep（批次一百九十七 R8）：5min 一扫，expires_at 落入

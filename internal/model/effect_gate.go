@@ -43,14 +43,22 @@ type EffectAction struct {
 	Result []byte `json:"result,omitempty"`
 	// Uncertain 结果未知（硬阻塞：先对账，不是等一等）。
 	Uncertain bool `gorm:"not null;default:false" json:"uncertain"`
+	// UncertainAt 标未知的时刻（Unix 毫秒；adjudicate 静置窗的判据——给施加方
+	// 留出「失败→标未知→释放」窗口，避免对账与在途动作抢判）。未标未知=NULL。
+	UncertainAt *int64 `json:"uncertain_at,omitempty"`
 	// Reason 标未知/放弃的原因（留痕）。
 	Reason string `gorm:"type:text;not null;default:''" json:"reason"`
 
-	// IDResource/IDSafety/IDPayloadHash 动作身份三元组（首次 Acquire 登记，
-	// 此后永久不可变；同 Key 异身份 = ErrActionConflict，不是重试）。
+	// IDResource/IDSafety/IDPayloadHash/IDPayload 动作身份四元组（首次 Acquire
+	// 登记，此后永久不可变；同 Key 异身份 = ErrActionConflict，不是重试）。
+	//
+	// IDPayload 存原文而不只是摘要：对账裁决（adjudicate → ResolveUncertain）
+	// 必须用**同一个 payload** 重建 Action 才能过身份校验——只存摘要等于把
+	// 对账路封死。
 	IDResource    *string `gorm:"size:191" json:"id_resource,omitempty"`
 	IDSafety      *int64  `json:"id_safety,omitempty"`
 	IDPayloadHash *string `gorm:"size:64" json:"id_payload_hash,omitempty"`
+	IDPayload     []byte  `json:"id_payload,omitempty"`
 
 	// IntentResource/IntentFence/IntentHolder/IntentExpires 执行意图（四列
 	// **同存同缺**；半写行是存储侧损坏，判定必须 fail-closed）。

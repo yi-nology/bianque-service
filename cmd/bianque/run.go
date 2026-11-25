@@ -1441,6 +1441,7 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 		RequestSnapshot:            cfg.Scheduler.RequestSnapshot,                        // 批次二百八十六模型可见请求存档（缺省关=显式开关）
 		ContextWindowTokens:        cfg.Scheduler.ContextWindowTokens,                    // 批次二百八十七请求压力计窗口口径（0=缺省 128K，负=压力面关）
 		DrainTimeout:               cfg.Scheduler.DrainTimeout.Std(),                     // 批次二百九十四轮次排水预算（0=缺省 60s，负=关）
+		ResumeInterrupted:          cfg.Cluster.ResumeInterrupted,                        // 批695 中断自动续跑（缺省关=存量 deny-by-default）
 		OTelCaptureContent:         cfg.OTel.CaptureContentOn(),                          // 批次五百九十三观测面正文采集（缺省关=trace 只有元数据）
 		OTelContentMaxChars:        cfg.OTel.ContentCapChars(),                           // 单条正文上限（rune；≤0 已在 conf 归一到 4000）
 		AnalyzerFirst:              cfg.Patrol.AnalyzerFirst,                             // A1 巡检分析器灰度门

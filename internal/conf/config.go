@@ -180,6 +180,14 @@ type Config struct {
 		// 消灭发版重启后「会话卡 running+输入排队死锁」窗口（sess-1010 在案）。0=判据
 		// last_event < boot；正值=额外宽限（双进程重叠部署保护垫）；负=关闭启动对账。
 		RecoverBootGrace Duration `yaml:"recover_boot_grace"`
+		// ResumeInterrupted 中断自动续跑（批695，缺省关）：进程死亡/发版重启留下的
+		// running 会话不按失败收敛，而是放回 created 并注入一条续跑说明，由派发面
+		// 认领下一轮继续（本轮未收口的工具调用已在账本/副作用闸里，按结论续跑或对账）。
+		//
+		// ⚠ 这是**轮级**续跑（新一轮重新规划，不是字节级环节重放）；反复中断由自动
+		// 续跑预算（scheduler.max_auto_continues / 会话 token 预算）兜底，达限回落
+		// 失败收敛。缺省关=存量 deny-by-default 语义（该轮结束，用户追问才重开）。
+		ResumeInterrupted bool `yaml:"resume_interrupted"`
 	} `yaml:"cluster"`
 
 	// Automation 定时自动化（spec 2026-09-11-automation）：调度引擎按 mode 自动选

@@ -146,3 +146,14 @@ func StepFinished(agent, status string) Event {
 		"agent": agent, "status": status,
 	}}
 }
+
+// TurnEndedResumed 中断自动续跑的轮次收口（批695）：本轮异常结束，但会话会开下一轮
+// 继续（**不是**终态——session_finished 由下一轮收尾时发）。
+//
+// status 恒 "failed"：中断的轮次按失败定性（审计口径），resumed=true 说明会话仍在走；
+// cause 是恢复面给的中断原因（进程重启/副本切换/心跳丢失）。
+func TurnEndedResumed(closedBy, cause string) Event {
+	return Event{Type: eventbus.EventTurnEnded, Level: LevelWarn, Payload: map[string]any{
+		"status": "failed", "closed_by": closedBy, "resumed": true, "cause": cause,
+	}}
+}

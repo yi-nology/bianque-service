@@ -106,6 +106,7 @@ func (s *EffectStore) ensureEffectAction(ctx context.Context, tx *gorm.DB, act s
 		IDResource:    &resource,
 		IDSafety:      &safety,
 		IDPayloadHash: &hash,
+		IDPayload:     append([]byte(nil), act.Payload...),
 	}
 	if err := tx.WithContext(ctx).Clauses(clause.OnConflict{DoNothing: true}).Create(&row).Error; err != nil {
 		return fmt.Errorf("repo: 登记动作行失败: %w", err)
@@ -135,10 +136,12 @@ func (s *EffectStore) ensureEffectIdentity(ctx context.Context, tx *gorm.DB, a *
 				"id_resource":     resource,
 				"id_safety":       safety,
 				"id_payload_hash": hash,
+				"id_payload":      act.Payload,
 			}).Error; err != nil {
 			return fmt.Errorf("repo: 登记动作身份失败: %w", err)
 		}
 		a.IDResource, a.IDSafety, a.IDPayloadHash = &resource, &safety, &hash
+		a.IDPayload = append([]byte(nil), act.Payload...)
 		return nil
 	}
 	if *a.IDResource != act.Resource || *a.IDSafety != int64(act.RetrySafety) ||
@@ -443,6 +446,9 @@ func (s *EffectStore) effectAcquireBody(
 		if act.RetrySafety != sideeffect.RetrySafetySafe {
 			a.Uncertain = true
 			a.Reason = "上一次尝试的租约已过期，结果未知"
+			// 标记时刻 = 转入未知态的那一刻（adjudicate 静置窗判据）。
+			ms := now.UnixMilli()
+			a.UncertainAt = &ms
 			if err := s.writeEffectAction(ctx, tx, a); err != nil {
 				return sideeffect.OutcomeContended, sideeffect.Lease{}, sideeffect.Result{}, err
 			}
@@ -616,7 +622,13 @@ func (s *EffectStore) MarkUncertain(ctx context.Context, act sideeffect.Action, 
 		if err := effectIntentOwnerErr(act, lease, a); err != nil {
 			return err
 		}
+		now, err := s.now(ctx, tx)
+		if err != nil {
+			return err
+		}
 		a.Uncertain = true
+		ms := now.UnixMilli()
+		a.UncertainAt = &ms
 		a.Reason = reason
 		effectClearIntent(a)
 		return s.writeEffectAction(ctx, tx, a)
@@ -703,6 +715,7 @@ func (s *EffectStore) effectResolveBody(
 		payload := append([]byte(nil), res.Result.Payload...)
 		a.Done = true
 		a.Uncertain = false
+		a.UncertainAt = nil
 		a.Result = payload
 		a.HasResult = true
 		if err := s.writeEffectAction(ctx, tx, a); err != nil {
@@ -719,6 +732,7 @@ func (s *EffectStore) effectResolveBody(
 		return sideeffect.OutcomeUncertain, sideeffect.Result{}, sideeffect.ErrUnsafeNotRetryable
 	}
 	a.Uncertain = false
+	a.UncertainAt = nil
 	if err := s.writeEffectAction(ctx, tx, a); err != nil {
 		return sideeffect.OutcomeContended, sideeffect.Result{}, err
 	}
@@ -765,6 +779,58 @@ func (s *EffectStore) BeginReconcile(ctx context.Context, act sideeffect.Action,
 	})
 	if err != nil {
 		return sideeffect.Reconcile{}, err
+	}
+	return out, nil
+}
+
+// UncertainEffect 一条未知态副作用（`adjudicate.Source` 的宿主枚举面元素，批695）。
+//
+// 中性结构：repo 不依赖 goagent-runtime（架构政策），由上层 effectgate 适配成
+// adjudicate.Item。Payload 是**动作身份的一部分**——对账裁决要用同一个 payload
+// 重建 Action 才能过身份校验（见 model.EffectAction.IDPayload 的注释）。
+type UncertainEffect struct {
+	Tenant      string
+	Key         string
+	Resource    string
+	Payload     []byte
+	RetrySafety int64
+	Reason      string
+	MarkedAt    time.Time
+}
+
+// ListUncertainEffects 枚举静置窗外的未知态 Key（olderThan 之前标记的，最多 limit 条，
+// 按标记时刻升序——先未知的先裁决）。
+//
+// 只列 identity 完整的行（Resource 缺失的行是存储侧损坏：重建不出合法 Action，
+// 交给人工，不在这里猜）。
+func (s *EffectStore) ListUncertainEffects(ctx context.Context, olderThan time.Time, limit int) ([]UncertainEffect, error) {
+	if limit <= 0 {
+		limit = 50
+	}
+	var rows []model.EffectAction
+	if err := s.db.WithContext(ctx).
+		Where("uncertain = ? AND uncertain_at IS NOT NULL AND uncertain_at < ?",
+			true, olderThan.UnixMilli()).
+		Order("uncertain_at ASC").
+		Limit(limit).
+		Find(&rows).Error; err != nil {
+		return nil, fmt.Errorf("repo: 枚举未知态动作失败: %w", err)
+	}
+	out := make([]UncertainEffect, 0, len(rows))
+	for i := range rows {
+		r := &rows[i]
+		if r.IDResource == nil || *r.IDResource == "" || r.IDSafety == nil || r.UncertainAt == nil {
+			continue
+		}
+		out = append(out, UncertainEffect{
+			Tenant:      r.Tenant,
+			Key:         r.Key,
+			Resource:    *r.IDResource,
+			Payload:     append([]byte(nil), r.IDPayload...),
+			RetrySafety: *r.IDSafety,
+			Reason:      r.Reason,
+			MarkedAt:    time.UnixMilli(*r.UncertainAt).UTC(),
+		})
 	}
 	return out, nil
 }

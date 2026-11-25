@@ -111,6 +111,11 @@ type Deps struct {
 	// DrainTurns closer 等在途轮自然收敛至本预算，遗留轮强制中断留启动对账。负=
 	// 整体关闭（存量语义：停机即杀轮）。部署侧 stop grace 须 ≥ 本值+启动对账余量。
 	DrainTimeout time.Duration
+	// ResumeInterrupted 中断自动续跑（批695，conf cluster.resume_interrupted，缺省关）：
+	// running 会话在进程死亡/发版重启后不按失败收敛，而是放回 created + 注入续跑说明，
+	// 让派发面认领下一轮继续（**轮级**续跑，不是字节级环节重放）；反复中断由自动续跑
+	// 预算兜底。false=存量 deny-by-default。
+	ResumeInterrupted bool
 	// 观测面正文采集（批次五百九十三，conf otel.capture_content / content_max_chars）：
 	// trace store 是永久留存面 ⇒ 缺省关；开启时各 span 出口先脱敏再截断。
 	// 引擎只读这两个值（flow.ContentRules 翻译），不认配置键名。

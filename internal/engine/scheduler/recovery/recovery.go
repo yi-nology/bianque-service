@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"git.enjoye.top/enjoydream/bianque/internal/engine/events"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
 	"runtime/debug"
 	"sync"
@@ -331,6 +332,18 @@ func (r *Recovery) RecoverBootOrphans(ctx context.Context) error {
 // 标识（recovery|recovery:dead-lease|recovery:dead-owner|boot-reconcile）。返回 false=
 // 他方已处理（条件迁移零行）。
 func (r *Recovery) reclaimInterrupted(ctx context.Context, sess *model.Session, cause, by string) bool {
+	// 中断自动续跑（批695，conf cluster.resume_interrupted，缺省关）：开=先把中断现场
+	// 交回下一轮（轮级续跑）。接不住（预算耗尽/状态竞争/输入写入失败）一律回落失败
+	// 收敛——收敛兜底不能被续跑开关吃掉。
+	if r.c.Deps().ResumeInterrupted && r.resumeInterrupted(ctx, sess, cause, by) {
+		return true
+	}
+	return r.finalizeInterrupted(ctx, sess, cause, by)
+}
+
+// finalizeInterrupted 中断失败收敛（存量语义）：deny by default 落 failed + 排队输入
+// 明示结算 + 悬挂环节收账 + 双事件留痕。
+func (r *Recovery) finalizeInterrupted(ctx context.Context, sess *model.Session, cause, by string) bool {
 	ok, err := repo.FinalizeSession(ctx, r.c.Deps().DB, sess.SessionID, model.SessionRunning, model.SessionFailed,
 		"## 会话失败\n\n"+cause+"，按 deny by default 收敛为失败。该轮已结束；"+
 			"若继续追问会重开新轮并重新分析（届时本结论会被新轮结论替换）。"+
@@ -346,6 +359,66 @@ func (r *Recovery) reclaimInterrupted(ctx context.Context, sess *model.Session, 
 		map[string]any{"status": model.SessionFailed, "closed_by": by})
 	r.c.Publisher().Pub(sess.SessionID, sess.CaseID, nil, eventbus.EventSessionFinished, "error",
 		map[string]any{"error": "编排中断恢复：会话按失败收敛（by=" + by + "）"})
+	return true
+}
+
+// resumeInterrupted 中断自动续跑（批695）：running → created + 注入续跑说明，让派发面
+// 认领下一轮继续。
+//
+// # 与失败收敛的取舍（写在这里，因为这是产品语义）
+//
+//   - 失败收敛（存量）：该轮结束，用户追问才重开；本轮未收口的工具调用留在账本 /
+//     副作用闸里无人推进（变更类未知 Key 会一直阻塞）。
+//   - 续跑：新一轮把中断现场交回模型（历史里已有已完成步骤的产物）；账本按**环节**
+//     作用域，新一轮是新环节 ⇒ 旧环节的未收口调用不会被误注入到新上下文（这正是
+//     账本作用域设计的意义）；旧环节的未知 Key 由 effect-adjudicate 周期裁决。
+//   - 这是**轮级**续跑，不是字节级环节重放（悬挂环节行已按失败收账）。真正的字节级
+//     续跑需要环节级 checkpoint + 流程重入，另立项。
+//   - 反复中断由自动续跑预算兜底（与 finalize 的 continued 同源计数），达限回落失败。
+//
+// # 事件口径
+//
+// 只发 turn_ended{warn, status=failed, closed_by, resumed=true}：本轮确实异常结束；
+// **不发** session_finished——会话没有终态，下一轮收尾时自有终态事件（发 failed 会
+// 让 UI/指标把一次续跑记成失败终态）。
+func (r *Recovery) resumeInterrupted(ctx context.Context, sess *model.Session, cause, by string) bool {
+	db := r.c.Deps().DB
+	if _, ok := r.c.Queue().BudgetState(sess); !ok {
+		return false // 续跑预算/开关不允许：回落失败收敛
+	}
+	ok, err := repo.UpdateSessionStatus(ctx, db, sess.SessionID, model.SessionRunning, model.SessionCreated)
+	if err != nil || !ok {
+		return false // 状态竞争/写失败：回落失败收敛（他方已处理时 finalize 会零行返回）
+	}
+	// 释放归属：死副本名下的 running 会话按 owner 条件只归那个 instance_id 认领
+	// （ClaimPendingSessions：owner='' OR owner=自己）——不清 owner，副本切换后的续跑
+	// 会永远没人认领（比对：finalize 的 continued 路径发生在同副本内，无需清）。
+	if err := db.WithContext(ctx).Model(&model.Session{}).
+		Where("session_id = ?", sess.SessionID).Update("owner", "").Error; err != nil {
+		_, _ = repo.UpdateSessionStatus(ctx, db, sess.SessionID, model.SessionCreated, model.SessionRunning)
+		r.c.LogWarn("续跑释放归属失败 session=%s: %v（回落失败收敛）", sess.SessionID, err)
+		return false
+	}
+	if err := repo.AddSessionAutoContinues(ctx, db, sess.SessionID, 1); err != nil {
+		// 计数失败只留痕：下一拍预算判据仍按旧计数（最多多重试一轮，不会无限）。
+		r.c.LogWarn("续跑计数失败 session=%s: %v", sess.SessionID, err)
+	}
+	// 保留用户已排队的输入（不结算）——它们是下一轮 prompt 的组成；再补一条续跑说明。
+	if err := repo.AdmitSessionInput(ctx, db, &model.SessionInput{
+		SessionID: sess.SessionID,
+		Content: "（系统）上一轮运行因进程中断而中止（" + cause + "）。请基于对话历史中已完成的" +
+			"步骤继续本轮任务；若某次工具调用结果未知，先按已有结论对账，不要盲目重复执行。",
+	}); err != nil {
+		// 输入没写进去 ⇒ created 无输入永远不会被认领：回滚状态并回落失败收敛。
+		_, _ = repo.UpdateSessionStatus(ctx, db, sess.SessionID, model.SessionCreated, model.SessionRunning)
+		r.c.LogWarn("续跑输入写入失败 session=%s: %v（回落失败收敛）", sess.SessionID, err)
+		return false
+	}
+	// 悬挂环节按失败收账（本环节不再续）：口径与终态面同款。
+	r.settleOrphanRunningSteps(ctx, sess)
+	// 事件走构造器（event-check 门禁：裸载荷字面量只准在 events 包）。
+	r.c.Publisher().PubEvent(sess.SessionID, sess.CaseID, nil, events.TurnEndedResumed(by, cause))
+	r.c.Logf("中断自动续跑 session=%s by=%s（running→created，已注入续跑说明）", sess.SessionID, by)
 	return true
 }
 

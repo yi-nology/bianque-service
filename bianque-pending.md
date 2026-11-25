@@ -138,13 +138,17 @@ BQ_PG_DSN=postgres://... go test ./internal/repo ./internal/cluster -count=1  # 
 
 ### 挂账（2026-11-25，批691 工具调用账本）
 
-- **持久副作用闸（kernel `sideeffect.Store`）**：批691 把账本（`invocation.Store`）接上了
-  loop 路径，但账本要与**持久副作用闸**配对才能完全闭合崩溃窗口——账上说 `executing`
-  的条目恢复时会重做一次，去重靠闸；而 loop 现在的闸是内存 effect store
-  （`storage.NewMem`）。该形态在当前编排下**不可达**（进程死在执行中途 ⇒ 恢复面把会话
-  按失败收敛、不重跑同一环节；同进程内重试不会留下 `executing`）。**触发条件=上
-  「环节级跨进程续跑」或 loop checkpoint 持久化**：届时先实现/接入持久闸，否则
-  `executing` 重做会变成重复施加。
+- ~~**持久副作用闸（kernel `sideeffect.Store`）**~~ **已清偿（批694/695）**：批694 落地
+  `bq_effect_action`/`bq_effect_resource` 两表 + GORM 单实现（`sidetest` 33 条契约全绿）
+  并接入 loop 工具管线；批695 接上 `adjudicate` 周期裁决（只读/幂等动作的未知态按未生效
+  放行，变更类不猜）+ 中断自动续跑开关。**残余**：账本 `executing` 条目的恢复语义依赖
+  持久闸已有的意图判据（过期⇒转未知态先对账），但**字节级环节重放**（同 StepID 续跑）
+  仍未立项——现在的续跑是轮级（新环节重新规划），见下一条。
+- **字节级环节续跑（未立项）**：`cluster.resume_interrupted`（批695）实现的是**轮级**续跑：
+  running→created + 注入续跑说明，本轮悬挂环节按失败收账，新一轮重新规划。要做到
+  「同 StepID 从断点续跑」（真正的步骤级恢复），需要环节级 checkpoint（runtime
+  `checkpoint.StoreCAS` 持久化）+ 流程重入（flow 支持从中断环节继续）——账本/副作用闸
+  两件基础设施已就位，触发条件=产品确认「中断后应原地续跑而非重开一轮」。
 - **runtime 伪版本切 tag**：本批 runtime 钉在 `v0.6.5-0.20261124183511-803521ecc47e`
   （origin/main，含 v0.6.4 未发布的执行完整性 P0 七项 + 账本接线）。上游发 v0.6.5 后
   改钉 tag（`go get github.com/yi-nology/goagent-runtime@v0.6.5` + `go mod tidy`），

@@ -6,7 +6,7 @@
 > 生成器：`internal/tooling/configref`（AST 读取声明处注释，故说明与代码同源）。
 > 未在此列出的键**会被拒载**（顶层配置严格模式：未知键启动即失败）。
 
-共 243 个配置键。
+共 244 个配置键。
 
 ## access_log
 
@@ -121,6 +121,7 @@
 | `cluster.recover_boot_grace` | `Duration` | RecoverBootGrace 启动孤儿对账宽限（批次二百八十四）：进程启动即收割「本副本 名下+running+最后事件早于进程启动」的孤儿——不等 recover_stall 事件静默， 消灭发版重启后「会话卡 running+输入排队死锁」窗口（sess-1010 在案）。0=判据 last_event < boot；正值=额外宽限（双进程重叠部署保护垫）；负=关闭启动对账。 |
 | `cluster.recover_dead_owner` | `Duration` | RecoverDeadOwner 他副本死主回收阈值（0=缺省 30m）。杀主实测可调短。 |
 | `cluster.recover_stall` | `Duration` | RecoverStall 本副本/孤儿 running 会话的事件静默回收阈值（0=缺省 10m）。 双进程杀主实测与慢链路环境可调短/调长。 |
+| `cluster.resume_interrupted` | `bool` | ResumeInterrupted 中断自动续跑（批695，缺省关）：进程死亡/发版重启留下的 running 会话不按失败收敛，而是放回 created 并注入一条续跑说明，由派发面 认领下一轮继续（本轮未收口的工具调用已在账本/副作用闸里，按结论续跑或对账）。 |
 
 ## console
 

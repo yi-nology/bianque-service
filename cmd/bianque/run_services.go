@@ -152,7 +152,11 @@ func setupObservability(rootCtx context.Context, cfg *conf.Config, app *bootstra
 			agentkitworker.WithOnLost(func() { log.Warnf("leader 失去（instance=%s）", instanceID) }),
 		)
 		elector.Start(rootCtx)
-		app.AddResource("leader-elector", func(ctx context.Context) error { elector.Stop(); return nil })
+		app.AddResource("leader-elector", func(ctx context.Context) error {
+			// queue v0.13：Stop() 收编为 Close(ctx) error 生命周期契约
+			// （幂等；ctx 为契约参数，等待目标仍是自己那一轮生命周期）。
+			return elector.Close(ctx)
+		})
 		isLeader = elector.IsLeader
 	}
 	return obsCtx, isLeader, nil

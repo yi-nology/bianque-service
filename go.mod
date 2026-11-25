@@ -21,17 +21,17 @@ require (
 	github.com/milvus-io/milvus-sdk-go/v2 v2.4.2
 	github.com/nats-io/nats.go v1.56.0
 	github.com/oagentkit/agent v0.15.0
-	github.com/oagentkit/guardx v0.29.0
+	github.com/oagentkit/guardx v0.30.0
 	github.com/oagentkit/llm v0.27.0
-	github.com/oagentkit/mcpkit v0.14.0
-	github.com/oagentkit/queue v0.12.0
+	github.com/oagentkit/mcpkit v0.15.0
+	github.com/oagentkit/queue v0.13.0
 	github.com/oagentkit/rag v0.13.0
 	github.com/oagentkit/runtime v0.13.0
 	github.com/oagentkit/skillkit v0.10.7
 	github.com/oagentkit/textx v0.13.0
-	github.com/oagentkit/toolgate v0.17.4
+	github.com/oagentkit/toolgate v0.17.5
 	github.com/oagentkit/toolname v0.2.0
-	github.com/oagentkit/tools v0.15.0
+	github.com/oagentkit/tools v0.17.0
 	github.com/oekit/bootstrap v0.7.14
 	github.com/oekit/bootstrap/nacos v0.3.25
 	github.com/oekit/concurrency v0.40.0

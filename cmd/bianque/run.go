@@ -514,7 +514,12 @@ func (m *mcpRuntime) retireAfter(grace time.Duration, old *agentkitmcp.Pool) {
 	r.list = append(live, entry)
 	r.mu.Unlock()
 	entry.t = time.AfterFunc(grace, func() {
-		old.Drain(mcpPoolDrainWait)
+		// 排空窗口由 ctx 编码（mcpkit v0.15 Close/Drain 生命周期契约统一）：
+		// 旧 Drain(mcpPoolDrainWait) 的同义形态。宽限期到期仍在飞的调用给
+		// 30s 自然收尾，期满硬断——此路径无调用方可上报，错误只用于自止。
+		dctx, cancel := context.WithTimeout(context.Background(), mcpPoolDrainWait)
+		_ = old.Drain(dctx)
+		cancel()
 		r.mu.Lock()
 		for i, e := range r.list {
 			if e == entry {
@@ -529,18 +534,33 @@ func (m *mcpRuntime) retireAfter(grace time.Duration, old *agentkitmcp.Pool) {
 // drainRetired 停机收口退役池（停定时器 + Drain 等在飞收尾）。与「mcp-pool」资源
 // 同批调用：turn-drain 已排在它之前（逆序关停首个），此刻在飞轮次已收口，Drain 通常
 // 立即返回；仍统一走 Drain 而非 Close，语义上与「持有旧池工具引用」的收口方式一致。
-func (m *mcpRuntime) drainRetired(timeout time.Duration) {
+//
+// 排空窗口由 ctx 编码（mcpkit v0.15）：timeout<=0 = context.Background()
+// （旧「不等待立即硬断」语义）。窗口期满仍有在飞调用 ⇒ Drain 返回
+// mcpkit.ErrDrainIncomplete（v0.15 起可见）——汇总上抛给资源收口面留痕，
+// 不再像旧版那样静默硬断。
+func (m *mcpRuntime) drainRetired(timeout time.Duration) error {
 	r := &m.retired
 	r.mu.Lock()
 	list := r.list
 	r.list = nil
 	r.mu.Unlock()
+	var errs []error
 	for _, e := range list {
 		if e.t != nil {
 			e.t.Stop()
 		}
-		e.pool.Drain(timeout)
+		ctx := context.Background()
+		cancel := func() {}
+		if timeout > 0 {
+			ctx, cancel = context.WithTimeout(ctx, timeout)
+		}
+		if err := e.pool.Drain(ctx); err != nil {
+			errs = append(errs, err)
+		}
+		cancel()
 	}
+	return errors.Join(errs...)
 }
 
 // effView 当前有效配置视图（未装配=nil）。
@@ -2087,11 +2107,15 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 		app.AddResource("accesslog", func(ctx context.Context) error { accessLogger.Stop(); return nil })
 	}
 	app.AddResource("mcp-pool", func(ctx context.Context) error {
+		var closeErr error
 		if p := mcpState.pool.Load(); p != nil { // 读持有者：治理热换后关的是现役池
-			p.Close()
+			// v0.15 起连接关闭错误经返回值聚合（此前只走 OnError 隐式信号）——
+			// 上抛给资源收口面，别让「有连接没收干净」重新变成静默。
+			closeErr = p.Close(ctx)
 		}
-		mcpState.drainRetired(mcpPoolDrainWait) // 退役旧池同批收口（宽限期未到的也不留）
-		return nil
+		// 退役旧池同批收口（宽限期未到的也不留）；排空窗口期满在飞硬断时
+		// Drain 返回 ErrDrainIncomplete，一并上抛留痕。
+		return errors.Join(closeErr, mcpState.drainRetired(mcpPoolDrainWait))
 	})
 	// 轮次排水（批次二百九十四，差距审计 P0-2）：注册在**最后**=逆序首个关停——
 	// mcp-pool/访问日志/HTTP/DB 全程在供，在途轮跑完（工具调用/事件落库/用户可见

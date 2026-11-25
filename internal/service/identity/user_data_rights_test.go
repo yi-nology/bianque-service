@@ -20,7 +20,10 @@ func TestUserDataRightsGuards(t *testing.T) {
 		&model.AccessLog{}, &model.TeamMember{}, &model.MemoryAtom{}, &model.QuotaUsage{},
 		&model.InviteCode{}, &model.SessionInput{}, &model.SessionTarget{}, &model.SessionCompact{},
 		&model.SessionTodo{}, &model.SessionGrant{}, &model.SessionShare{}, &model.Credential{},
-		&model.ImBinding{}, &model.UserAssetToggle{}); err != nil {
+		&model.ImBinding{}, &model.UserAssetToggle{},
+		// 工具调用账本（批691）：删除面按 base_session_id 级联——夹具缺表会让
+		// GDPR 删除整批失败（批691 全量门禁管道掩盖了这处红，批692 补）。
+		&model.Invocation{}); err != nil {
 		t.Fatal(err)
 	}
 	ctx := context.Background()

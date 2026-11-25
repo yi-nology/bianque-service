@@ -40,7 +40,8 @@ func TestAskOpsRealSmoke(t *testing.T) {
 		Env:     []string{"AIOPS_SSH_USER"},
 		Timeout: 30 * time.Second,
 	})
-	defer pool.Close()
+	// mcpkit v0.15：Pool.Close 收编为 Close(ctx) error 生命周期契约（停机路径）。
+	defer func() { _ = pool.Close(context.Background()) }()
 
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
@@ -93,7 +94,8 @@ func TestTerminalSafetyGate(t *testing.T) {
 		Command: []string{bin, "terminal-assistant"},
 		Timeout: 30 * time.Second,
 	})
-	defer pool.Close()
+	// mcpkit v0.15：Pool.Close 收编为 Close(ctx) error 生命周期契约（停机路径）。
+	defer func() { _ = pool.Close(context.Background()) }()
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
 

@@ -64,7 +64,7 @@ func TestWithAssetScopeEmptyIsNoop(t *testing.T) {
 	if got := AssetScopeFrom(WithAssetScope(ctx, s)); got != s {
 		t.Fatal("非空作用域应原样取回")
 	}
-	if got := AssetScopeFrom(nil); got != nil {
+	if got := AssetScopeFrom(nil); got != nil { //nolint:staticcheck // AssetScopeFrom 约定 nil ctx=无作用域，此处显式钉该语义
 		t.Fatal("nil ctx 应返回 nil")
 	}
 }

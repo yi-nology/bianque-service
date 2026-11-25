@@ -20,8 +20,8 @@ import (
 	"git.enjoye.top/enjoydream/bianque/internal/service/identity"
 	"git.enjoye.top/enjoydream/bianque/internal/service/session"
 	"github.com/oagentkit/toolgate/policy"
+	"github.com/yi-nology/goagent-kernel/contract"
 	"github.com/yi-nology/goagent-kernel/eventbus"
-	"github.com/yi-nology/goagent-kernel/statemachine"
 )
 
 // AutomationSvc 定时自动化（spec 2026-09-11-automation）：规则 CRUD + 到点创建会话。
@@ -728,7 +728,7 @@ func failedStepSuffix(ctx context.Context, db *gorm.DB, sessionID string) string
 		return ""
 	}
 	for _, st := range steps {
-		if st.Status == statemachine.StatusFailed && st.AgentSlug != "" {
+		if st.Status == contract.StatusFailed && st.AgentSlug != "" {
 			return "（失败环节：" + st.AgentSlug + "）"
 		}
 	}

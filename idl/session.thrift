@@ -435,7 +435,7 @@ struct EvToolResult {
     6: optional string call_id           (api.json="call_id")
     7: optional i64 latency_ms           (api.json="latency_ms")
     8: optional string identity_verdict  (api.json="identity_verdict")
-    9: optional list<EvChartSpec> charts (api.json="charts") // 本次调用合成图表（刀2；恒非 null，空=[]）
+    9: list<EvChartSpec> charts          (api.json="charts") // 本次调用合成图表（刀2；恒非 null，空=[]——非 optional：生产者须恒出键）
 }
 
 // 图表规格镜像（与内核 protocol.ChartSpec 字段与 json 标签零漂移——events 契约

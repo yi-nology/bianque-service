@@ -118,8 +118,8 @@ func Register(r *server.Hertz) {
 			_overview.GET("/usage-report", append(_getusagereportMw(), bianque.GetUsageReport)...)
 			// GetOverviewActivity 手写 SSE 路由（批次四百二十一登记例外）：刻意不在 IDL 声明
 			// （帧是逐条活动记录非总览视图），hz update 不会生成——须在此显式挂回，否则
-			// 契约门禁 TestHandWrittenRoutesRegistered 红（批421/批610/批644/批648 四次实弹：
-			// 跑 idl-gen 即被删）。
+			// 契约门禁 TestHandWrittenRoutesRegistered 红（批421/610/644/648/681 五次 + 批681 合并期
+			// 并行会话再跑 idl-gen 第六次实弹：跑 idl-gen 即被删）。
 			_overview.GET("/activity", append(_getoverviewactivityMw(), bianque.GetOverviewActivity)...)
 			_v1.POST("/packs", append(_createpackMw(), bianque.CreatePack)...)
 			_v1.GET("/plugins", append(_listpluginsMw(), bianque.ListPlugins)...)

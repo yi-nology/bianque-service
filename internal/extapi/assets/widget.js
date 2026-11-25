@@ -656,10 +656,21 @@
         return stream(bot);
       })
       .catch(function (err) {
+        // 运行已创建但事件流打不开/网络抖：**不要重试新建运行**（会开出第二条），
+        // 改走 REST 轮询接回；4xx（token/参数错）仍按错误处理，避免无意义轮询。
+        var msg = String(err.message || err);
+        if (state.runId && !/HTTP 4\d\d/.test(msg)) {
+          state.busy = true;
+          dom.send.disabled = true;
+          startTimer("运行中");
+          dom.sub.textContent = "已接回运行中 · " + state.runId;
+          pollRun(bot, state.runId);
+          return;
+        }
         state.busy = false;
         dom.send.disabled = false;
         bot.msg.remove();
-        addError(String(err.message || err), function () {
+        addError(msg, function () {
           startRun(text);
         });
       });

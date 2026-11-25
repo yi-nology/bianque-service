@@ -9,7 +9,9 @@ import (
 
 	"github.com/oagentkit/rag"
 
+	"git.enjoye.top/enjoydream/bianque/internal/agents"
 	"git.enjoye.top/enjoydream/bianque/internal/mcpclient"
+	"git.enjoye.top/enjoydream/bianque/internal/service/packknowledge"
 )
 
 // TestGroupDedupKB 同输入多案例（标题行组键）挤占 topK 的去重：超采样后组内保首个，
@@ -130,5 +132,61 @@ func TestTeamScopeKB(t *testing.T) {
 	}
 	if got = filesOf(ch); len(got) != 3 {
 		t.Fatalf("teamOf 未装配应直通，得 %v", got)
+	}
+}
+
+// TestPackScopeKB 本人可用面的包停用必须在检索结果上过滤（批 680）：此前只有全局
+// 停用会删包知识缓存，用户级「我的插件」关包后 search_knowledge 仍能召回该包语料。
+// 非包语料（cases/teams/根手册）无包归属，不受影响；过滤在截断前（不占 topK）。
+func TestPackScopeKB(t *testing.T) {
+	dir := t.TempDir()
+	write := func(rel, body string) {
+		full := filepath.Join(dir, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(full, []byte("## t\n爆盘 排查 "+body+"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("packs/os-basics/a.md", "os-basics 磁盘压力一")
+	write("packs/os-basics/b.md", "os-basics 磁盘压力二")
+	write("packs/other/c.md", "其他包磁盘压力")
+	write("cases/c1.md", "历史案例磁盘压力")
+
+	l, err := rag.NewLocal(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := &packScopeKB{inner: l}
+	base, err := w.Retrieve(context.Background(), "爆盘 排查 磁盘压力", 10, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(base) != 4 {
+		t.Fatalf("无作用域应全量直通: %d", len(base))
+	}
+	ctx := agents.WithAssetScope(context.Background(), &agents.AssetScope{
+		Packs: map[string]bool{"os-basics": true},
+	})
+	got, err := w.Retrieve(ctx, "爆盘 排查 磁盘压力", 10, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range got {
+		if packknowledge.PackOfDoc(c.Metadata["file"]) == "os-basics" {
+			t.Fatalf("被禁用包的语料不应召回: %v", c.Metadata["file"])
+		}
+	}
+	if len(got) != 2 {
+		t.Fatalf("应保留其他包+案例两条: %d", len(got))
+	}
+	// topK=1：禁用包语料不得占位（过滤先于截断）。
+	one, err := w.Retrieve(ctx, "爆盘 排查 磁盘压力", 1, nil)
+	if err != nil || len(one) != 1 {
+		t.Fatalf("topK=1: %v %v", one, err)
+	}
+	if packknowledge.PackOfDoc(one[0].Metadata["file"]) == "os-basics" {
+		t.Fatalf("禁用包语料挤占了 top1: %v", one[0].Metadata["file"])
 	}
 }

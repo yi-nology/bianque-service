@@ -223,6 +223,15 @@ func userDataRegistry(db *gorm.DB) *privacy.Registry {
 			return rows, err
 		},
 	})
+	// 个人可用面配置（批 680）：用户数据，导出可见、删除必清（同名账号重建不得继承）。
+	must(privacy.Table{
+		Name: "user_asset_toggles", OwnerColumn: "username", Policy: privacy.Export,
+		Collect: func(ctx context.Context, username string) (any, error) {
+			var rows []model.UserAssetToggle
+			err := db.WithContext(ctx).Where("username = ?", username).Find(&rows).Error
+			return rows, err
+		},
+	})
 	must(privacy.Table{
 		Name: "credentials_user_scope", OwnerColumn: "creator", Policy: privacy.Export,
 		Collect: func(ctx context.Context, username string) (any, error) {
@@ -309,6 +318,8 @@ func userDataRegistry(db *gorm.DB) *privacy.Registry {
 		{"bq_quota_usage", "identity", "identity = ?", &model.QuotaUsage{}},
 		{"bq_team_member", "username", "username = ?", &model.TeamMember{}},
 		{"bq_invite_code", "created_by", "created_by = ?", &model.InviteCode{}},
+		// 个人可用面配置（批 680）：按 username 直删（两层同表；delete 不区分 layer）。
+		{"bq_user_asset_toggle", "username", "username = ?", &model.UserAssetToggle{}},
 	} {
 		where, mdl := t.where, t.model
 		must(privacy.Table{

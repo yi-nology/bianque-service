@@ -10,6 +10,7 @@ import (
 	identity "git.enjoye.top/enjoydream/bianque/internal/service/identity"
 	"testing"
 
+	"git.enjoye.top/enjoydream/bianque/internal/agents"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"github.com/oagentkit/toolgate/policy"
 )
@@ -70,5 +71,50 @@ func TestForkClampsPolicyModeUnderSeparation(t *testing.T) {
 	}
 	if fk.PolicyMode != string(policy.ModeConfirm) {
 		t.Fatalf("人 fork 机器 full 会话应被钳制回 confirm（分离开关不得从 fork 侧绕过）, got %s", fk.PolicyMode)
+	}
+}
+
+// TestForkDropsPinnedExpertDisabledForForker 分叉继承粘性专家时必须按**分叉者**可用面
+// 再判一次（批 680）：源会话可能是别人/机器身份建的，其 pin 对 fork 者可能已禁用。
+// 继承一个用不了的 pin = 新会话首轮必被专家闸拒绝/降级，语义不可见。
+func TestForkDropsPinnedExpertDisabledForForker(t *testing.T) {
+	svc := newIsoSvc(t, true, nil)
+	ctx := context.Background()
+	src, err := svc.Create(ctx, "incident", "原始探针", "web-1", "", "", "", "", "alice", vAlice)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.db.Model(&model.Session{}).Where("session_id = ?", src.SessionID).
+		Update("pinned_expert", "specialists/k8s-health").Error; err != nil {
+		t.Fatal(err)
+	}
+	svc.SetAssetScopeProvider(func(_ context.Context, username string) (*agents.AssetScope, error) {
+		if username == "alice" {
+			return &agents.AssetScope{Experts: map[string]bool{"specialists/k8s-health": true}}, nil
+		}
+		return nil, nil
+	})
+	fk, err := svc.Fork(ctx, src.SessionID, "", vAlice)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fk.PinnedExpert != "" {
+		t.Fatalf("分叉不得继承本人已禁用的粘性专家: %q", fk.PinnedExpert)
+	}
+	// 未禁用的 pin 照常继承（证明不是一律清空）。
+	src2, err := svc.Create(ctx, "incident", "第二探针", "web-1", "", "", "", "", "alice", vAlice)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.db.Model(&model.Session{}).Where("session_id = ?", src2.SessionID).
+		Update("pinned_expert", "specialists/memory-analysis").Error; err != nil {
+		t.Fatal(err)
+	}
+	fk2, err := svc.Fork(ctx, src2.SessionID, "", vAlice)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fk2.PinnedExpert != "specialists/memory-analysis" {
+		t.Fatalf("未禁用 pin 应继承: %q", fk2.PinnedExpert)
 	}
 }

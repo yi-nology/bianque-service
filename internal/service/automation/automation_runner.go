@@ -325,8 +325,11 @@ func (s *AutomationSvc) advanceAfter(ctx context.Context, a *model.Automation, f
 // 批次二十九收敛）：建会话失败落 failed_enqueue 账后原样上交（定时拍交 timertask 重试，
 // 手动拍报给操作者）；成功回填 created——回填失败一并上交，不再静默（run 行停在
 // run_pending 会让重投递的接管判定与运行历史失据）。错误截断统一 textutil.TruncEllipsis。
-func (s *AutomationSvc) fireAndSettle(ctx context.Context, a *model.Automation, run *model.AutomationRun) (*model.Session, error) {
-	sess, err := s.fireSession(ctx, a)
+//
+// scopeUsers 附加的可用面判定身份（手动拍传操作者；定时拍为空——规则作者在
+// fireSession 内恒判）。批 680：团队规则被他人手动触发时，触发者的天花板同样生效。
+func (s *AutomationSvc) fireAndSettle(ctx context.Context, a *model.Automation, run *model.AutomationRun, scopeUsers ...string) (*model.Session, error) {
+	sess, err := s.fireSession(ctx, a, scopeUsers...)
 	if err != nil {
 		_ = repo.UpdateAutomationRun(ctx, s.db, run.ID, model.AutomationRunFailedEnqueue, "", textutil.TruncEllipsis(err.Error(), 500))
 		return nil, err
@@ -338,13 +341,31 @@ func (s *AutomationSvc) fireAndSettle(ctx context.Context, a *model.Automation, 
 }
 
 // fireSession 到点创建会话（缝：生产=SessionSvc.Create，全链继承）。绑定专家在触发时
-// 已不可用（停用/卸载）→ 降级自动路由（slug 置空），不 fail 整拍——排期任务韧性优先，
-// 与粘性路径的停用降级同语义（会话层由锚点直派前查 Plugboard 兜底）。
-func (s *AutomationSvc) fireSession(ctx context.Context, a *model.Automation) (*model.Session, error) {
+// 已不可用（全局停用/卸载/本人可用面关闭）→ 降级自动路由（slug 置空），不 fail 整拍
+// ——排期任务韧性优先，与粘性路径的停用降级同语义（会话层由锚点直派前查 Plugboard 兜底）。
+func (s *AutomationSvc) fireSession(ctx context.Context, a *model.Automation, scopeUsers ...string) (*model.Session, error) {
 	slug := strings.TrimSpace(a.ExpertSlug)
 	if slug != "" && s.validateExpert(slug) != nil {
 		s.warnf("自动化 %s 绑定专家 %s 不可用，本次触发降级自动路由", a.ID, slug)
 		slug = ""
+	}
+	// 本人可用面（批 680）：规则作者恒判；手动触发追加操作者——任一被禁用即降级。
+	// 只看全局插拔会漏掉「先建规则、后设天花板」与团队规则被他人触发两条时序。
+	if slug != "" && s.assetScope != nil {
+		for _, username := range append([]string{a.CreatedBy}, scopeUsers...) {
+			if strings.TrimSpace(username) == "" {
+				continue
+			}
+			sc, err := s.assetScope(ctx, username)
+			if err != nil || sc == nil {
+				continue // fail-open：偏好存储抖动不掐死定时任务
+			}
+			if sc.Disabled(slug) { // 专家 ∪ 链（批 680：包禁用派生的链同样不可执行）
+				s.warnf("自动化 %s 绑定目标 %s 已被 %s 的可用面关闭，本次触发降级自动路由", a.ID, slug, username)
+				slug = ""
+				break
+			}
+		}
 	}
 	// 到点会话继承规则的执行策略模式（spec 2026-09-14-policy-modes-audit-gate-design §7）：
 	// auto/full 的无人值守代批语义与会话链完全同一，自动化不提供任何绕过。

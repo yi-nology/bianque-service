@@ -310,6 +310,8 @@ func (r *IntentRouter) Enabled() func(string) bool {
 const scopeFaceCap = 32
 
 // scopedEnabled 轮次内的命中判定：全局插拔 ∧ 本人作用域（无作用域=只看全局）。
+// 批 680：链也进候选面（包禁用派生）——链 slug 不在 Plugboard 词表（Enabled 缺省 true），
+// 故额外判 ChainDisabled，否则收窄候选面仍会把禁用包的链接回路由。
 func (r *IntentRouter) scopedEnabled(ctx context.Context) func(string) bool {
 	sc := agents.AssetScopeFrom(ctx)
 	plug := r.plug.Load()
@@ -320,7 +322,7 @@ func (r *IntentRouter) scopedEnabled(ctx context.Context) func(string) bool {
 		if !plug.Enabled(slug) {
 			return false
 		}
-		return !sc.ExpertDisabled(slug)
+		return !sc.Disabled(slug)
 	}
 }
 

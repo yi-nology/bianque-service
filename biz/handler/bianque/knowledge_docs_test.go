@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"git.enjoye.top/enjoydream/bianque/biz/model/knowledge"
+	"git.enjoye.top/enjoydream/bianque/internal/agents"
 )
 
 func TestSafeKnowledgeDocPath(t *testing.T) {
@@ -202,5 +203,46 @@ func TestKnowledgeDocContentViewChunks(t *testing.T) {
 	}
 	if view.Path != "manual.md" || view.Name != "manual.md" {
 		t.Fatalf("path/name 失真: %s/%s", view.Path, view.Name)
+	}
+}
+
+// TestKnowledgePackBlocked 控制台检索的包作用域过滤（批 680）：被本人关闭的包，
+// 其语料不得出现在结果里；非包语料与未禁用的包不受影响。
+func TestKnowledgePackBlocked(t *testing.T) {
+	off := map[string]bool{"os-basics": true}
+	cases := []struct {
+		doc  string
+		want bool
+	}{
+		{"packs/os-basics/k8s.md", true},
+		{"packs/os-basics/sub/a.md", true},
+		{"packs/other/a.md", false},
+		{"cases/2026/a.md", false},
+		{"teams/sre/a.md", false},
+		{"manual.md", false},
+	}
+	for _, c := range cases {
+		if got := knowledgePackBlocked(c.doc, off); got != c.want {
+			t.Fatalf("knowledgePackBlocked(%q)=%v want %v", c.doc, got, c.want)
+		}
+	}
+	// 空禁用集=零过滤（存量路径零开销）。
+	if knowledgePackBlocked("packs/os-basics/k8s.md", nil) {
+		t.Fatal("空禁用集不应过滤")
+	}
+}
+
+// TestSkillVisibleForScope 技能读面与「我的插件」同口径（批 680）：本人关闭的技能
+// 不出现在名册、正文不可读；未装配/无作用域时保持可见（读面降级不误杀）。
+func TestSkillVisibleForScope(t *testing.T) {
+	if !skillVisible(nil, "x") {
+		t.Fatal("无作用域应可见")
+	}
+	sc := &agents.AssetScope{Skills: map[string]bool{"secret-skill": true}}
+	if skillVisible(sc, "secret-skill") {
+		t.Fatal("已关闭技能不应可见")
+	}
+	if !skillVisible(sc, "other-skill") {
+		t.Fatal("未关闭技能应可见")
 	}
 }

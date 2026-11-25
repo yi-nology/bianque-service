@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"git.enjoye.top/enjoydream/bianque/internal/agents"
+	"git.enjoye.top/enjoydream/bianque/internal/llm"
 )
 
 func scopedRunner(t *testing.T, scope *agents.AssetScope) (*Runner, *agents.AgentDef) {
@@ -48,6 +49,40 @@ func TestRunRejectsUserDisabledPinnedSkill(t *testing.T) {
 	}
 }
 
+// TestRunRejectsExpertDeniedByGate 专家闸：Run 是全链唯一执行入口（直调与 spawn 共用），
+// 必须在这里拦「全局停用 ∧ 本人作用域」——此前只在调度器契约层拦，spawn 子代理绕过。
+func TestRunRejectsExpertDeniedByGate(t *testing.T) {
+	r := testRunner(t, llm.NewMockChatModel()).WithExpertGate(func(ctx context.Context, slug string) bool {
+		return !agents.AssetScopeFrom(ctx).ExpertDisabled(slug)
+	})
+	ctx := agents.WithAssetScope(context.Background(), &agents.AssetScope{
+		Experts: map[string]bool{"specialists/security-assistant": true},
+	})
+	_, err := r.Run(ctx, baseReq("specialists/security-assistant"))
+	if err == nil || !strings.Contains(err.Error(), "可用面") {
+		t.Fatalf("本人关闭的专家不应被执行: %v", err)
+	}
+	// 同 ctx 下未禁用的专家仍可跑（证明闸只拦目标，不是全拒）。
+	if _, err := r.Run(ctx, baseReq("platform/ask-ops")); err != nil {
+		t.Fatalf("未禁用专家不应被误拦: %v", err)
+	}
+}
+
+// TestDispatchAgentRejectsExpertDeniedByGate spawn 入口同样必须拦：不能依赖 Run 兜底
+// （错误文案要能指路「我的插件」，且拒绝发生在建事件之前）。
+func TestDispatchAgentRejectsExpertDeniedByGate(t *testing.T) {
+	r := testRunner(t, llm.NewMockChatModel()).WithExpertGate(func(ctx context.Context, slug string) bool {
+		return !agents.AssetScopeFrom(ctx).ExpertDisabled(slug)
+	})
+	ctx := agents.WithAssetScope(context.Background(), &agents.AssetScope{
+		Experts: map[string]bool{"specialists/k8s-health": true},
+	})
+	if _, err := r.DispatchAgent(ctx, "sess-denied", "platform/generalist", "", "", "specialists/k8s-health", "检查内存"); err == nil ||
+		!strings.Contains(err.Error(), "可用面") {
+		t.Fatalf("本人关闭的专家不应被派出: %v", err)
+	}
+}
+
 func TestMCPDisabledMergesScopeAndVariants(t *testing.T) {
 	r := NewRunner(nil, nil, nil).WithMCPDisabled(map[string]bool{"global-off": true})
 	ctx := agents.WithAssetScope(context.Background(), &agents.AssetScope{
@@ -70,5 +105,30 @@ func TestMCPDisabledMergesScopeAndVariants(t *testing.T) {
 	base := r.mcpDisabledFor(context.Background())
 	if len(base) != 1 || !base["global-off"] {
 		t.Fatalf("无作用域应返回全局原集: %+v", base)
+	}
+}
+
+// TestDispatchAgentGateUsesSingleSource 生产同款闸（agents.ExpertEnabled）在 spawn 入口
+// 同时拦全局停用与本人作用域（批 680 原始漏洞的回归锚点）。
+func TestDispatchAgentGateUsesSingleSource(t *testing.T) {
+	plug := agents.NewPlugboard(
+		[]string{"platform/generalist", "specialists/k8s-health", "specialists/memory-analysis"},
+		map[string]bool{"specialists/k8s-health": true},
+	)
+	r := testRunner(t, llm.NewMockChatModel()).WithExpertGate(func(ctx context.Context, slug string) bool {
+		return agents.ExpertEnabled(ctx, plug, slug)
+	})
+	// ① 全局单专家停用 → spawn 拒。
+	if _, err := r.DispatchAgent(context.Background(), "s", "platform/generalist", "", "", "specialists/k8s-health", "查内存"); err == nil ||
+		!strings.Contains(err.Error(), "停用") {
+		t.Fatalf("全局停用专家不应被派出: %v", err)
+	}
+	// ② 本人作用域停用 → spawn 拒。
+	ctx := agents.WithAssetScope(context.Background(), &agents.AssetScope{
+		Experts: map[string]bool{"specialists/memory-analysis": true},
+	})
+	if _, err := r.DispatchAgent(ctx, "s", "platform/generalist", "", "", "specialists/memory-analysis", "查内存"); err == nil ||
+		!strings.Contains(err.Error(), "可用面") {
+		t.Fatalf("本人停用专家不应被派出: %v", err)
 	}
 }

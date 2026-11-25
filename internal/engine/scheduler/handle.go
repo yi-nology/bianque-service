@@ -278,11 +278,12 @@ func (s *Scheduler) dispatchFlow(ctx context.Context, db *gorm.DB, sess *model.S
 	case dec.Target == TargetPatrol:
 		return s.flow().PatrolFlow(ctx, sess, flowInput)
 	case s.d().Chains != nil && s.d().Chains[dec.Target] != nil:
-		// 包声明诊断链（平台化编排链数据化 v1）：链被禁（会话运行中被禁用场景）→
-		// 引导话术+插拔留痕，不跑半截链。
-		if !contract.ExpertEnabled(ctx, s.d(), dec.Target) {
+		// 包声明诊断链（平台化编排链数据化 v1）：链被禁（会话运行中被禁用/本人关包派生）
+		// → 引导话术+插拔留痕，不跑半截链。链无全局插拔面（停用=从 Chains 视图摘除），
+		// 此处只判本人作用域（批 680：包禁用连带其内置链）。
+		if !contract.ChainEnabled(ctx, dec.Target) {
 			dec.Trace = append(dec.Trace, TraceNode{Layer: "plug", Label: "插拔闸门（链入口）",
-				Detail: dec.Target + " 已停用（全局或本人可用面），转引导话术"})
+				Detail: dec.Target + " 已停用（本人可用面：归属包已关闭），转引导话术"})
 			return flow.GuidanceReport(flow.SymptomLine(sess.Host, input),
 				"您要触发的诊断链「"+dec.Target+"」已被停用，请换一种问法、联系管理员启用或检查你的可用面设置。",
 				"诊断链已停用"), nil

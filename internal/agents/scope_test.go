@@ -68,3 +68,50 @@ func TestWithAssetScopeEmptyIsNoop(t *testing.T) {
 		t.Fatal("nil ctx 应返回 nil")
 	}
 }
+
+// TestAssetScopeChains 链维度（批 680）：禁用包派生出的内置链必须可判定，
+// 且进签名（意图候选面缓存要随链集变化重建）。
+func TestAssetScopeChains(t *testing.T) {
+	s := &AssetScope{Chains: map[string]bool{"workflow/patrol": true}}
+	if !s.ChainDisabled("workflow/patrol") {
+		t.Fatal("链禁用应命中")
+	}
+	if s.ChainDisabled("workflow/other") {
+		t.Fatal("未禁用链不应命中")
+	}
+	if !s.Disabled("workflow/patrol") {
+		t.Fatal("Disabled 应覆盖链（绑定/运行期统一判定）")
+	}
+	if s.Empty() {
+		t.Fatal("仅链非空的集合不应视为空作用域")
+	}
+	base := (&AssetScope{Experts: map[string]bool{"a": true}}).Signature()
+	withChain := (&AssetScope{Experts: map[string]bool{"a": true}, Chains: map[string]bool{"workflow/x": true}}).Signature()
+	if base == withChain {
+		t.Fatal("链集变化必须改变签名（否则收窄候选面缓存不失效）")
+	}
+}
+
+// TestExpertEnabledSingleSource 全局插拔 ∧ 本人作用域的单源判定（批 680）：
+// 调度器契约与 Runner 专家闸共用本函数——全局停用必须独立生效（与作用域叠加）。
+func TestExpertEnabledSingleSource(t *testing.T) {
+	plug := NewPlugboard([]string{"platform/generalist", "specialists/k8s-health"}, map[string]bool{"specialists/k8s-health": true})
+	ctx := context.Background()
+	if !ExpertEnabled(ctx, plug, "platform/generalist") {
+		t.Fatal("未停用专家应可用")
+	}
+	if ExpertEnabled(ctx, plug, "specialists/k8s-health") {
+		t.Fatal("全局停用专家不可用")
+	}
+	scoped := WithAssetScope(ctx, &AssetScope{Experts: map[string]bool{"platform/generalist": true}})
+	if ExpertEnabled(scoped, plug, "platform/generalist") {
+		t.Fatal("本人作用域停用专家不可用")
+	}
+	// nil plug=全启用（存量语义），但作用域仍要判。
+	if !ExpertEnabled(ctx, nil, "specialists/k8s-health") {
+		t.Fatal("nil plug 视为全启用")
+	}
+	if !ExpertEnabled(ctx, nil, "any") {
+		t.Fatal("nil plug + 无作用域应放行")
+	}
+}

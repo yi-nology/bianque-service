@@ -140,6 +140,11 @@ type Runner struct {
 	memoryRecall    func(sessionID, host, cluster string) string               // 分层记忆召回（批次八十；批次一百一十五加 sessionID 首参——组合根按会话团队上下文分层召回；nil=未装配）
 	spawnSink       SpawnEventSink                                             // spawn 生命周期事件出口（批次二百四十一 R4 笼子四；nil=静默，与 usageSink 同注法）
 	spawnCapacity   *spawnCapacityState                                        // spawn 全局并发容量闸（批次五百五十；nil=未装配，由 spawnCapacityState() 补缺省上限 8）
+	// expertGate 专家可用闸（批 680 修 P1）：Run 是全链唯一执行入口（调度器直派与
+	// spawn 子代理共用）——此前「全局插拔 ∧ 本人作用域」只在调度器契约层拦，spawn
+	// 绕过（实测：本人关闭的专家仍可被 dispatch_agent 派出）。组合根注入同一判定；
+	// nil=不判（直构单测/极简装配，生产在 buildRunner 统一注入）。
+	expertGate func(ctx context.Context, slug string) bool
 	// thinkingExtra/fastExtra per-request 请求体扩展映射（批次二百五十八，conf
 	// llm.thinking_extra_body/fast_extra_body；nil/空=零注入，思考档维持换链实现）。
 	thinkingExtra map[string]any
@@ -187,6 +192,18 @@ func (r *Runner) WithGuardEnabled(b bool) *Runner {
 func (r *Runner) WithMCPDisabled(m map[string]bool) *Runner {
 	r.mcpDisabled = m
 	return r
+}
+
+// WithExpertGate 注入专家可用闸（链式；组合根=全局插拔 ∧ 本人作用域）。
+// nil=不判：直构单测与极简装配保持旧行为；生产由 buildRunner 统一注入，不可漏。
+func (r *Runner) WithExpertGate(fn func(ctx context.Context, slug string) bool) *Runner {
+	r.expertGate = fn
+	return r
+}
+
+// expertAllowed 专家是否可执行（nil 闸=放行；Run/DispatchAgent/名册三处同源）。
+func (r *Runner) expertAllowed(ctx context.Context, slug string) bool {
+	return r.expertGate == nil || r.expertGate(ctx, slug)
 }
 
 // WithSkillOverrides 注入技能挂摘覆盖（链式；平台化：页面运行时组合，key=slug）。
@@ -311,6 +328,13 @@ func (r *Runner) Run(ctx context.Context, req RunRequest) (*protocol.Report, err
 	}
 	if def.Kind != agents.KindLLM {
 		return nil, fmt.Errorf("%s: kind=%s 不经 LLM 运行", def.Slug, def.Kind)
+	}
+	// 专家可用闸（批 680 修 P1）：Run 是调度器直派与 spawn 子代理的唯一公共执行入口。
+	// 此前本闸只在调度器契约层（contract.ExpertEnabled）——dispatch_agent 的子代理
+	// 不走调度器，被本人/管理员停用的专家仍能执行（已实测）。放在读取 def 之后、
+	// 任何副作用之前，fail-closed。
+	if !r.expertAllowed(ctx, def.Slug) {
+		return nil, fmt.Errorf("%s: 专家已被停用或不在本人可用面（请先在「我的插件」中启用或联系管理员）", def.Slug)
 	}
 	// 链钉扎技能 × 本人可用面（批次六百二十六）：钉扎是链的确定程序——被本人关掉的
 	// 钉扎技能**如实失败**（不静默降级成"自由委派"：那会让同一条链在关闭前后跑出

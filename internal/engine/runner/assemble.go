@@ -90,7 +90,7 @@ func (r *Runner) assembleSegs(ctx context.Context, def *agents.AgentDef, req Run
 	// 可派遣名册段（批次二百七十九）：紧随角色段——专家先知道自己是谁、再知道能派谁。
 	// 段位在选择性稳定前缀区（registry 级派生，跨轮不变，装包/reload 才变），
 	// 不破坏 provider 前缀缓存。
-	if roster := r.dispatchRoster(def); roster != "" {
+	if roster := r.dispatchRoster(ctx, def); roster != "" {
 		system += "\n\n" + seg.add("dispatch_roster", roster)
 	}
 	// 权限与审批政策段（批次五百四十七）：给模型一句确定性陈述——当前档位下变更会被
@@ -269,7 +269,10 @@ func (r *Runner) variantAnnotation(ctx context.Context, def *agents.AgentDef, cl
 // 装包新专家声明 spawnable_by 后进不了名单（内容资产在 hub 单源，平台侧无法随装随
 // 更）——运行时派生后名单恒与拓扑一致，静态名单降级为兜底提示。
 // 名册为 registry 级稳定段（装包/reload 才变），置稳定前缀区不伤缓存。
-func (r *Runner) dispatchRoster(def *agents.AgentDef) string {
+//
+// 可用面过滤（批 680）：名册与 DispatchAgent/Run 同源过 expertGate——被全局停用或
+// 不在本人可用面的专家不得出现在「可派遣」清单里（否则提示词主动引导模型撞拒绝）。
+func (r *Runner) dispatchRoster(ctx context.Context, def *agents.AgentDef) string {
 	if r.reg == nil || def == nil || !defHasDispatchAgent(def) {
 		return ""
 	}
@@ -283,6 +286,9 @@ func (r *Runner) dispatchRoster(def *agents.AgentDef) string {
 			continue
 		}
 		if !d.SpawnableByCaller(def.Slug) || d.HasSpawnTool() {
+			continue
+		}
+		if !r.expertAllowed(ctx, slug) {
 			continue
 		}
 		if name := strings.TrimSpace(d.Name); name != "" && name != slug {

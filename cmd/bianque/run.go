@@ -84,6 +84,15 @@ func buildRunner(reg *agents.Registry, pool *agentkitmcp.Pool, models *llm.Model
 		WithMemoryRecall(memoryRecall).                                                                                                // 批次八十：分层记忆召回（nil=未装配；db 闭包组合根注入保依赖方向）
 		WithExtraBody(cfg.LLM.ThinkingExtraBody, cfg.LLM.FastExtraBody).                                                               // 批次二百五十八：per-request extra_body（conf llm.*_extra_body；nil/空=零注入）
 		WithAudit(policyGate, auditEmit).
+		// 专家可用闸（批 680 修 P1）：Run/spawn 与调度器同源判定（全局插拔 ∧ 本人
+		// 作用域）。闭包读 snapStore 活快照——reload/启停后新 Runner 与旧 Runner 都跟活。
+		WithExpertGate(func(ctx context.Context, slug string) bool {
+			var plug *agents.Plugboard
+			if snap := snapStore.Load(); snap != nil {
+				plug = snap.Plug
+			}
+			return agents.ExpertEnabled(ctx, plug, slug)
+		}).
 		WithSpawnCapacity(spawnCapacityLimit(cfg)). // 批次五百五十：spawn 全局并发容量闸（0=缺省 8；负=不限）
 		WithNoWaitGuard(noWaitEmit)                 // 方案 §5.4：路由角色阻塞等待闸（阈值为常量，作用域=agents.IsRoutingSlug）
 }
@@ -1797,6 +1806,9 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 	// setupAutomationAndAlerts）──
 	autoSvc, alertSvc, alertRouteSvc := setupAutomationAndAlerts(cfg, app, db, bus, sessions, notify, log)
 	autoSvc.SetNlLLM(models) // 自然语言创建（批次一百七十九）：定时任务抽取同 router
+	// 自动化运行期可用面（批 680）：规则作者/手动触发者的天花板要在到点触发时生效
+	// （只在配置面校验挡不住「先建规则后设天花板」）。assetscope 服务在本段之前已装配。
+	autoSvc.SetAssetScopeProvider(assetScopes.Resolve)
 	// 会话侧定时任务五工具（批609，对标 ZCode CronCreate/List/Update/Delete/PauseSelf）：
 	// 注册进 platform 内置工具表（server:platform 授予按名解析）；须在 autoSvc 构造之后
 	// ——adapter 需 autoSvc（builtinRegistry 主装配段在 1040 行，早于本处，故 cron 工具单独在此挂）。

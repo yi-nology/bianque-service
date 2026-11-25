@@ -4,6 +4,7 @@
 package runner
 
 import (
+	"context"
 	"strings"
 	"testing"
 )
@@ -49,13 +50,32 @@ func TestDispatchRosterAbsentWithoutGrant(t *testing.T) {
 	}
 }
 
+// TestDispatchRosterExcludesDeniedExperts 名册必须与专家闸同口径：被禁用/不在本人可用面
+// 的专家不得出现在「可派遣」清单里（否则提示词主动引导模型去撞拒绝）。
+func TestDispatchRosterExcludesDeniedExperts(t *testing.T) {
+	r := testRunnerForTools(t).WithExpertGate(func(_ context.Context, slug string) bool {
+		return slug != "specialists/io-analysis"
+	})
+	def, ok := r.reg.Get("platform/generalist")
+	if !ok {
+		t.Fatal("generalist 未注册")
+	}
+	roster := r.dispatchRoster(context.Background(), def)
+	if strings.Contains(roster, "- specialists/io-analysis") {
+		t.Fatalf("被闸拒绝的专家不应入名册: %s", roster)
+	}
+	if !strings.Contains(roster, "- specialists/memory-analysis") {
+		t.Fatalf("未拒绝的专家应仍入名册: %s", roster)
+	}
+}
+
 // TestDispatchRosterCageIsomorphism 名册内每个 slug 必须过 DispatchAgent 全部笼子
 // 校验（在册+声明含调用方+无孙辈原语）——不许出现「名单里有但派不出去」的条目，
 // 模型按名册派工零拒绝。
 func TestDispatchRosterCageIsomorphism(t *testing.T) {
 	r := testRunnerForTools(t)
 	def, _ := r.reg.Get("platform/generalist")
-	roster := r.dispatchRoster(def)
+	roster := r.dispatchRoster(context.Background(), def)
 	if roster == "" {
 		t.Fatal("generalist 名册不应为空")
 	}

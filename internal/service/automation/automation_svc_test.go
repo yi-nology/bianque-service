@@ -14,6 +14,7 @@ import (
 	"github.com/oekit/timertask"
 	"gorm.io/gorm"
 
+	"git.enjoye.top/enjoydream/bianque/internal/agents"
 	bianqueauth "git.enjoye.top/enjoydream/bianque/internal/auth"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/tools"
@@ -1071,5 +1072,84 @@ func TestCronAdapterListOnAutomationTurn(t *testing.T) {
 	seedSessionForCron(t, f, "sess-auto-gone", model.CreatorAutomation+"auto-nonexistent", "")
 	if _, err := ad.List(context.Background(), "sess-auto-gone"); err == nil {
 		t.Fatal("任务不存在应明确报错")
+	}
+}
+
+// TestCreateRejectsExpertDisabledForOperator 配置保存面必须按**操作者**查可用面：
+// 此前 automation/webhook 为避免机器豁免传 creator=""，把团队闸与可用面闸一起跳过
+// ⇒ 用户可给定时任务绑定自己被管理员禁用（或自己关闭）的专家。
+func TestCreateRejectsExpertDisabledForOperator(t *testing.T) {
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.AutoMigrate(&model.Automation{}, &model.AutomationRun{}, &model.Event{},
+		&model.Session{}, &model.SessionInput{}, &model.SessionTarget{},
+		&model.Team{}, &model.TeamMember{}, &model.User{}); err != nil {
+		t.Fatal(err)
+	}
+	out, err := agents.LoadExperts(agents.SeedFS(), 5)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sessions := session.NewSessionSvc(db, scheduler.New(scheduler.Deps{DB: db, Bus: eventbus.New(), Reg: out.Reg}), nil)
+	sessions.SetAssetScopeProvider(func(_ context.Context, username string) (*agents.AssetScope, error) {
+		if username == "boss" {
+			return &agents.AssetScope{Experts: map[string]bool{"specialists/security-assistant": true}}, nil
+		}
+		return nil, nil
+	})
+	svc := NewAutomationSvc(db, nil, sessions, nil)
+	_, err = svc.Create(context.Background(), &model.Automation{
+		Title: "定时安全评估", TriggerType: "cron", CronExpr: "0 9 * * *",
+		Entry: "query", Input: "例行安全评估", ExpertSlug: "specialists/security-assistant",
+	}, identity.Viewer{Identity: "boss", Role: bianqueauth.RoleAdmin})
+	if err == nil || !strings.Contains(err.Error(), "可用面") {
+		t.Fatalf("操作者被禁用的专家不得写入规则: %v", err)
+	}
+}
+
+// TestFireSessionDegradesExpertDisabledForScopeUser 运行期不能只查全局插拔：规则作者
+// 或手动触发者的本人可用面同样要生效（否则「先建规则，后设天花板」与团队规则触发
+// 两条时序都绕过）。不可用即降级自动路由（与全局停用同款韧性语义）。
+func TestFireSessionDegradesExpertDisabledForScopeUser(t *testing.T) {
+	f := NewAutoFixture(t)
+	f.svc.validateExpert = func(string) error { return nil }
+	var got []string
+	f.svc.sessionCreator = func(_ context.Context, _, _, _, _, expert, _, _ string) (*model.Session, error) {
+		got = append(got, expert)
+		return &model.Session{SessionID: "sess-x", CaseID: "case-x", Status: "created"}, nil
+	}
+	f.svc.SetAssetScopeProvider(func(_ context.Context, username string) (*agents.AssetScope, error) {
+		if username == "alice" || username == "bob" {
+			return &agents.AssetScope{Experts: map[string]bool{"x/expert": true}}, nil
+		}
+		return nil, nil
+	})
+	// ① 规则作者被禁用 → 降级
+	a := &model.Automation{ID: "auto-1", Entry: "query", Input: "x", ExpertSlug: "x/expert", CreatedBy: "alice", Enabled: true, Status: "active"}
+	if _, err := f.svc.fireSession(context.Background(), a); err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 || got[0] != "" {
+		t.Fatalf("作者作用域禁用应降级为空 slug: %v", got)
+	}
+	// ② 作者可用、手动触发者被禁用 → 也降级（团队规则被他人触发）
+	got = nil
+	a2 := &model.Automation{ID: "auto-2", Entry: "query", Input: "x", ExpertSlug: "x/expert", CreatedBy: "carol", Enabled: true, Status: "active"}
+	if _, err := f.svc.fireSession(context.Background(), a2, "bob"); err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 || got[0] != "" {
+		t.Fatalf("触发者作用域禁用应降级为空 slug: %v", got)
+	}
+	// ③ 都可用 → 保留绑定（证明不是一律清空）
+	got = nil
+	a3 := &model.Automation{ID: "auto-3", Entry: "query", Input: "x", ExpertSlug: "x/expert", CreatedBy: "carol", Enabled: true, Status: "active"}
+	if _, err := f.svc.fireSession(context.Background(), a3, "carol"); err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 || got[0] != "x/expert" {
+		t.Fatalf("未禁用时应保留绑定: %v", got)
 	}
 }

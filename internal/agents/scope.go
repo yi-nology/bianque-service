@@ -24,9 +24,9 @@ import (
 
 // AssetScope 单个用户的有效禁用集（已展开包级派生；nil=无作用域=全可用）。
 //
-// 四个 map 的值恒为 true（集合语义；false 不优雅，统一为"存在即禁用"）。
+// 五个 map 的值恒为 true（集合语义；false 不优雅，统一为"存在即禁用"）。
 type AssetScope struct {
-	// Packs 管理员/本人**直接**禁用的包（视图与事件用；判定已展开到下面三个集）。
+	// Packs 管理员/本人**直接**禁用的包（视图与事件用；判定已展开到下面四个集）。
 	Packs map[string]bool
 	// Experts 有效禁用专家（直接禁用 ∪ 禁用包内的专家）。
 	Experts map[string]bool
@@ -34,16 +34,30 @@ type AssetScope struct {
 	Skills map[string]bool
 	// MCPs 有效禁用 MCP server（直接禁用 ∪ 禁用包声明的 server）。
 	MCPs map[string]bool
+	// Chains 有效禁用内置链（批 680：禁用包内的链；链不是独立可勾选资产，派生自包）。
+	Chains map[string]bool
 }
 
 // Empty 无任何禁用（nil 也视为空）。
 func (s *AssetScope) Empty() bool {
-	return s == nil || (len(s.Packs) == 0 && len(s.Experts) == 0 && len(s.Skills) == 0 && len(s.MCPs) == 0)
+	return s == nil || (len(s.Packs) == 0 && len(s.Experts) == 0 && len(s.Skills) == 0 &&
+		len(s.MCPs) == 0 && len(s.Chains) == 0)
 }
 
 // ExpertDisabled 专家是否被本人作用域禁用（nil 安全）。
 func (s *AssetScope) ExpertDisabled(slug string) bool {
 	return s != nil && s.Experts[slug]
+}
+
+// ChainDisabled 内置链是否被本人作用域禁用（nil 安全）。
+func (s *AssetScope) ChainDisabled(slug string) bool {
+	return s != nil && s.Chains[slug]
+}
+
+// Disabled 绑定/运行期统一判定（专家 ∪ 链）：两者共用「slug 可用性」这一个问题，
+// 调用方不关心目标类型时用它；需要区分原因时用具体方法。
+func (s *AssetScope) Disabled(slug string) bool {
+	return s.ExpertDisabled(slug) || s.ChainDisabled(slug)
 }
 
 // SkillDisabled 技能是否被本人作用域禁用（nil 安全）。
@@ -68,17 +82,33 @@ func (s *AssetScope) MCPDisabled(server string) bool {
 	return false
 }
 
+// ExpertEnabled 专家可用判定唯一实现：全局插拔 ∧ 本人作用域（nil 语义见各分项）。
+//
+// 为什么收口在这里（批 680）：此前同一判定在调度器契约层实现（contract.ExpertEnabled），
+// 而 Runner 直调/spawn 子代理够不着该层 ⇒ 两条执行入口各判一份（或漏判）。放到 agents
+// 叶子包后，调度器契约与 Runner 专家闸都调它，判定只有一份。
+func ExpertEnabled(ctx context.Context, plug *Plugboard, slug string) bool {
+	if plug != nil && !plug.Enabled(slug) {
+		return false
+	}
+	return !AssetScopeFrom(ctx).ExpertDisabled(slug)
+}
+
 // Signature 作用域签名（意图 LLM 候选面缓存键）。
 //
-// 只有**专家集**影响路由候选面（技能/MCP 不进意图面），故签名只取有效专家集：
-// 包禁用若未改变专家集（例如只关了纯技能包）不会让候选面无谓重建。
+// 只有**专家集 ∪ 链集**影响路由候选面（技能/MCP 不进意图面），故签名取两者：
+// 包禁用若未改变专家集（例如只关了纯技能包）不会让候选面无谓重建；但包内的链
+// （批 680 纳入作用域）必须让签名变化，否则收窄后的候选面会继续缓存旧链。
 func (s *AssetScope) Signature() string {
-	if s == nil || len(s.Experts) == 0 {
+	if s == nil || (len(s.Experts) == 0 && len(s.Chains) == 0) {
 		return ""
 	}
-	keys := make([]string, 0, len(s.Experts))
+	keys := make([]string, 0, len(s.Experts)+len(s.Chains))
 	for k := range s.Experts {
-		keys = append(keys, k)
+		keys = append(keys, "e\x00"+k)
+	}
+	for k := range s.Chains {
+		keys = append(keys, "c\x00"+k)
 	}
 	sort.Strings(keys)
 	h := fnv.New64a()

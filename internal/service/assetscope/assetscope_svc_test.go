@@ -22,15 +22,21 @@ func fixture(t *testing.T) (*Svc, *agents.Snapshot) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := db.AutoMigrate(&model.UserAssetToggle{}); err != nil {
+	if err := db.AutoMigrate(&model.UserAssetToggle{}, &model.User{}); err != nil {
 		t.Fatal(err)
+	}
+	// 骨架用户：SetForUser 自批 680 起要求目标账号真实存在（防幽灵天花板行）。
+	for _, u := range []string{"admin", "alice"} {
+		if err := db.Create(&model.User{Username: u, PwdHash: "h", Role: "user"}).Error; err != nil {
+			t.Fatal(err)
+		}
 	}
 	out, err := agents.LoadExperts(agents.SeedFS(), 8)
 	if err != nil {
 		t.Fatalf("seed 装载失败: %v", err)
 	}
 	snap := &agents.Snapshot{Reg: out.Reg, Table: out.Table, Metas: out.Metas, Skills: out.Skills,
-		Plug: agents.NewPlugboard(out.Reg.Slugs(), nil)}
+		Chains: out.Chains, Plug: agents.NewPlugboard(out.Reg.Slugs(), nil)}
 	store := &agents.SnapshotStore{}
 	store.Store(snap)
 	svc := New(db, store)
@@ -214,5 +220,56 @@ func TestSurfaceStates(t *testing.T) {
 		if it.AdminDenied || it.SelfDisabled {
 			t.Fatalf("空用户不应有层标记: %+v", it)
 		}
+	}
+}
+
+// TestSetForUserRequiresExistingHuman 管理员写天花板前必须确认目标账号真实存在且是
+// 真人（批 680）：此前任意字符串都能落行——拼错用户名留下幽灵天花板，之后同名账号
+// 注册即继承；机器前缀（alerts:/automation:）也永远不消费这些行。
+func TestSetForUserRequiresExistingHuman(t *testing.T) {
+	svc, snap := fixture(t)
+	ctx := context.Background()
+	expert := findExpert(t, snap, "argus-review", false)
+	if err := svc.SetForUser(ctx, "admin", "ghost", Sets{Experts: []string{expert.Slug}}); !errors.Is(err, ErrUnknownUser) {
+		t.Fatalf("不存在账号应拒: %v", err)
+	}
+	if err := svc.SetForUser(ctx, "admin", "automation:x", Sets{Experts: []string{expert.Slug}}); !errors.Is(err, ErrNoUser) {
+		t.Fatalf("机器身份应拒: %v", err)
+	}
+	// 存在的真人账号照常可写。
+	if err := svc.SetForUser(ctx, "admin", "alice", Sets{Experts: []string{expert.Slug}}); err != nil {
+		t.Fatalf("真实账号应可写: %v", err)
+	}
+}
+
+// TestPackExpansionIncludesChains 禁用包必须连带禁用包内声明的内置链（批 680）：
+// 此前链不在作用域四维里，用户关包后工作流仍可绑定/触发，跑到步骤才被 skip。
+func TestPackExpansionIncludesChains(t *testing.T) {
+	svc, snap := fixture(t)
+	ctx := context.Background()
+	var pack, chain string
+	for slug, c := range snap.Chains {
+		if c == nil || c.Pack() == "" || c.Pack() == "_shared" {
+			continue
+		}
+		pack, chain = c.Pack(), slug
+		break
+	}
+	if chain == "" {
+		t.Skip("seed 无可归属包的内置链")
+	}
+	if err := repo.ReplaceUserAssetToggles(ctx, svc.db, "alice", model.AssetLayerSelf,
+		[]model.UserAssetToggle{{Kind: model.AssetKindPack, AssetKey: pack}}); err != nil {
+		t.Fatal(err)
+	}
+	sc, err := svc.Resolve(ctx, "alice")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sc == nil || !sc.ChainDisabled(chain) {
+		t.Fatalf("禁用包 %s 未派生禁用链 %s: %+v", pack, chain, sc)
+	}
+	if !sc.Disabled(chain) {
+		t.Fatalf("Disabled 应覆盖派生的链: %+v", sc)
 	}
 }

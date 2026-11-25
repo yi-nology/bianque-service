@@ -28,7 +28,7 @@ func openUserDataDB(t *testing.T) *gorm.DB {
 		&model.MemoryAtom{}, &model.Attachment{}, &model.QuotaUsage{}, &model.InviteCode{},
 		&model.SessionInput{}, &model.SessionTarget{}, &model.SessionCompact{},
 		&model.SessionTodo{}, &model.SessionGrant{}, &model.SessionShare{}, &model.Credential{},
-		&model.ImBinding{}, &model.Setting{},
+		&model.ImBinding{}, &model.Setting{}, &model.UserAssetToggle{},
 	); err != nil {
 		t.Fatal(err)
 	}
@@ -76,6 +76,11 @@ func seedUserData(t *testing.T, db *gorm.DB) {
 		Action: "auth.login", Detail: []byte("{}")}); err != nil {
 		t.Fatal(err)
 	}
+	// 用户资产作用域（批 680）：个人可用面配置属于用户数据，导出可见、删除必清。
+	if err := db.Create(&model.UserAssetToggle{Username: "alice", Layer: model.AssetLayerSelf,
+		Kind: model.AssetKindExpert, AssetKey: "specialists/k8s-health", Disabled: true, UpdatedAt: now}).Error; err != nil {
+		t.Fatal(err)
+	}
 }
 
 func TestExportUserData(t *testing.T) {
@@ -86,7 +91,8 @@ func TestExportUserData(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, key := range []string{"user", "sessions", "events", "feedback", "im_bindings",
-		"attachments", "access_log_recent", "quota_usage", "team_memberships", "memory_atoms_derived"} {
+		"attachments", "access_log_recent", "quota_usage", "team_memberships", "memory_atoms_derived",
+		"user_asset_toggles"} {
 		if _, ok := bundle[key]; !ok {
 			t.Fatalf("导出缺分组 %s", key)
 		}
@@ -126,8 +132,14 @@ func TestEraseUserData(t *testing.T) {
 	}
 	if rep["bq_session"] != 1 || rep["bq_event"] != 1 || rep["bq_feedback"] != 1 ||
 		rep["bq_access_log"] != 1 || rep["bq_team_member"] != 1 || rep["bq_memory_atom"] != 1 ||
-		rep["bq_attachment"] != 1 {
+		rep["bq_attachment"] != 1 || rep["bq_user_asset_toggle"] != 1 {
 		t.Fatalf("回执计数不符: %+v", rep)
+	}
+	// 个人可用面配置随删除清空（批 680：此前漏注册 ⇒ 同名账号重建会继承旧天花板）。
+	var toggleN int64
+	db.Model(&model.UserAssetToggle{}).Where("username = ?", "alice").Count(&toggleN)
+	if toggleN != 0 {
+		t.Fatalf("用户资产作用域行未清理: %d", toggleN)
 	}
 
 	// 他人数据零波及。

@@ -70,6 +70,19 @@ func Remove(knowledgeDir, pack string) ([]string, error) {
 	return files, nil
 }
 
+// PackOfDoc 知识库相对路径 → 来源包名（layout: packs/<pack>/...）。
+//
+// 非包语料（cases/ 归档、teams/<slug>/ 分片、根目录手册）返回 ""——这些没有包归属，
+// 不参与包级作用域过滤。批 680：用户级包停用/全局停用残留都要靠该键在检索结果上过滤。
+func PackOfDoc(rel string) string {
+	rel = strings.TrimPrefix(filepath.ToSlash(strings.TrimSpace(rel)), "./")
+	parts := strings.SplitN(rel, "/", 3)
+	if len(parts) < 2 || parts[0] != "packs" || parts[1] == "" {
+		return ""
+	}
+	return parts[1]
+}
+
 func listDocs(root, pack string) []string {
 	var out []string
 	_ = filepath.WalkDir(root, func(path string, entry os.DirEntry, err error) error {

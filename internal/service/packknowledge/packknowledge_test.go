@@ -90,3 +90,24 @@ func TestSyncWithoutKnowledgeRemovesStale(t *testing.T) {
 		t.Fatalf("旧缓存应被删除: %v", err)
 	}
 }
+
+// TestPackOfDoc 知识库相对路径 → 来源包（packs/<pack>/...；其余语料无包归属）。
+// 批 680：用户级包停用要在检索结果上按此键过滤（此前只删全局停用包的缓存）。
+func TestPackOfDoc(t *testing.T) {
+	cases := map[string]string{
+		"packs/os-basics/k8s.md":   "os-basics",
+		"packs/os-basics/sub/a.md": "os-basics",
+		"./packs/p/a.md":           "p",
+		"packs/":                   "",
+		"packs":                    "",
+		"cases/2026/a.md":          "",
+		"teams/sre/a.md":           "",
+		"manual.md":                "",
+		"packs//a.md":              "",
+	}
+	for in, want := range cases {
+		if got := PackOfDoc(in); got != want {
+			t.Fatalf("PackOfDoc(%q)=%q want %q", in, got, want)
+		}
+	}
+}

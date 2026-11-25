@@ -20,10 +20,12 @@ import (
 	"github.com/oekit/logx"
 	"github.com/oekit/pkg/encoding"
 
+	"git.enjoye.top/enjoydream/bianque/internal/agents"
 	"git.enjoye.top/enjoydream/bianque/internal/conf"
 	"git.enjoye.top/enjoydream/bianque/internal/kbgroup"
 	"git.enjoye.top/enjoydream/bianque/internal/mcpclient"
 	"git.enjoye.top/enjoydream/bianque/internal/search"
+	"git.enjoye.top/enjoydream/bianque/internal/service/packknowledge"
 )
 
 // kbPlane 知识检索装配产物：KB=nil 表示检索面禁用（两后端全败时）；Rescan 恒非 nil
@@ -181,8 +183,9 @@ func setupKnowledgeBackend(cfg *conf.Config, log logx.Logger,
 	// 三形态统一生效。Rescan/IndexFiles 仍持裸 Local/Milvus，包装只影响读出与工具面。
 	// 团队作用域包装（批次二百三十九）叠在去重层内：先按会话团队过滤再组内去重，
 	// 防止被过滤掉位的团队语料挤占 topK（两层均超采样补偿）。
+	// 包作用域包装（批 680）再叠在团队层内：先按用户被禁用的包过滤，再团队、再去重。
 	if p.KB != nil {
-		p.KB = &groupDedupKB{inner: &teamScopeKB{inner: p.KB, teamOf: sessionTeam}, kbDir: cfg.Knowledge.Dir}
+		p.KB = &groupDedupKB{inner: &packScopeKB{inner: &teamScopeKB{inner: p.KB, teamOf: sessionTeam}}, kbDir: cfg.Knowledge.Dir}
 	}
 	return p
 }
@@ -233,6 +236,52 @@ func (w *teamScopeKB) AsTool() tool.BaseTool {
 	t, err := rag.NewSearchTool(w)
 	if err != nil {
 		panic(fmt.Sprintf("knowledge: 构建 teamScope 检索工具失败: %v", err))
+	}
+	return t
+}
+
+// packScopeKB 包作用域包装（批 680）：本人可用面关闭的包，其知识语料不得再被召回
+// （此前只有全局包停用会删缓存；用户级「我的插件」关包后 search_knowledge 仍能答该包
+// 内容）。作用域从轮次 ctx 读（调度器每轮挂载；控制台检索面由 handler 自行收口）。
+// 先过滤后截断（超采样补偿），避免被禁用语料挤占 topK。非包语料无归属，不受影响。
+type packScopeKB struct {
+	inner rag.KnowledgeService
+}
+
+func (w *packScopeKB) Retrieve(ctx context.Context, query string, topK int, filter rag.Filter) ([]rag.Chunk, error) {
+	if topK <= 0 {
+		topK = 5
+	}
+	sc := agents.AssetScopeFrom(ctx)
+	if sc == nil || len(sc.Packs) == 0 {
+		return w.inner.Retrieve(ctx, query, topK, filter)
+	}
+	chunks, err := w.inner.Retrieve(ctx, query, topK*4, filter)
+	if err != nil {
+		return chunks, err
+	}
+	out := make([]rag.Chunk, 0, topK)
+	for _, c := range chunks {
+		doc := c.Metadata["file"]
+		if doc == "" {
+			doc = c.Metadata["path"] // 后端可插拔：Local 填 file/path 两形并存
+		}
+		if pack := packknowledge.PackOfDoc(doc); pack != "" && sc.Packs[pack] {
+			continue
+		}
+		out = append(out, c)
+		if len(out) == topK {
+			break
+		}
+	}
+	return out, nil
+}
+
+// AsTool 重建工具面（同 teamScope/groupDedup 纪律：直透 inner.AsTool 会绕过过滤语义）。
+func (w *packScopeKB) AsTool() tool.BaseTool {
+	t, err := rag.NewSearchTool(w)
+	if err != nil {
+		panic(fmt.Sprintf("knowledge: 构建 packScope 检索工具失败: %v", err))
 	}
 	return t
 }

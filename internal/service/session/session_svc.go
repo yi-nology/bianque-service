@@ -103,6 +103,15 @@ func (s *SessionSvc) SetAssetScopeProvider(fn func(ctx context.Context, username
 	s.assetScope = fn
 }
 
+// ValidateExpertScopeFor 显式绑定面的本人可用面校验（空/机器身份=跳过）。
+//
+// 与 ValidateExpertSlugFor 分离的原因（批 680）：后者把「团队派发闸」与「本人可用面
+// 闸」捆在同一个 creator 参数上——配置保存面（自动化/事件源）为了按人类语义过团队闸
+// 传 creator=""，结果可用面闸一起被跳过。两件事必须各有入参。
+func (s *SessionSvc) ValidateExpertScopeFor(slug, username string) error {
+	return s.validateAssetScope(slug, username)
+}
+
 // validateAssetScope 绑定专家的用户可用面校验（机器/匿名/未装配缝一律放行）。
 func (s *SessionSvc) validateAssetScope(slug, creator string) error {
 	if s.assetScope == nil || strings.TrimSpace(slug) == "" {
@@ -116,11 +125,29 @@ func (s *SessionSvc) validateAssetScope(slug, creator string) error {
 	if err != nil || sc == nil {
 		return nil // fail-open：偏好存储抖动不阻断绑定；运行期闸门仍会拦
 	}
-	if sc.ExpertDisabled(slug) {
+	if sc.Disabled(slug) {
+		kind := "专家"
+		if sc.ChainDisabled(slug) {
+			kind = "工作流" // 链随包派生的禁用（批 680）
+		}
 		return ekiterrors.NewBadRequestError(fmt.Sprintf(
-			"专家 %q 不在你的可用面（个人插件开关已关闭），请先在「我的插件」中启用", slug))
+			"%s %q 不在你的可用面（个人插件开关已关闭），请先在「我的插件」中启用", kind, slug))
 	}
 	return nil
+}
+
+// assetScopeDisabled slug 是否在 username 的可用面被禁用（专家 ∪ 链；未装配/机器/
+// 解析失败一律 false）。Fork 继承粘性目标时用（批 680）。
+func (s *SessionSvc) assetScopeDisabled(username, slug string) bool {
+	if s.assetScope == nil || strings.TrimSpace(slug) == "" {
+		return false
+	}
+	u := strings.TrimSpace(username)
+	if u == "" || model.IsMachineCreator(u) {
+		return false
+	}
+	sc, err := s.assetScope(context.Background(), u)
+	return err == nil && sc != nil && sc.Disabled(slug)
 }
 
 // SetAttachments 注入会话附件面（批次八十三；可 nil=未装配，直构测试保持旧行为）。
@@ -642,6 +669,13 @@ func (s *SessionSvc) Fork(ctx context.Context, sessionID, input string, v identi
 	if err != nil {
 		return nil, err
 	}
+	// 粘性目标继承 × 分叉者可用面（批 680）：源会话的 pin 可能建在别人/机器身份下，
+	// 对 fork 者已禁用——继承它会让新会话首轮必撞专家闸。清空=回落自动路由（可见降级），
+	// 不拒绝整个分叉。
+	pinned := src.PinnedExpert
+	if s.assetScopeDisabled(v.Identity, pinned) {
+		pinned = ""
+	}
 	forked := &model.Session{
 		Priority:        model.SessionPriorityFor(v.Identity), // fork 发起者身份计优先级（R12）
 		SessionID:       fmt.Sprintf("sess-%s-f%s", time.Now().Format("0102"), common.RandChars(8)),
@@ -649,7 +683,7 @@ func (s *SessionSvc) Fork(ctx context.Context, sessionID, input string, v identi
 		Entry:           src.Entry,
 		Host:            src.Host,
 		Cluster:         src.Cluster,
-		PinnedExpert:    src.PinnedExpert,
+		PinnedExpert:    pinned,
 		PolicyMode:      policyMode,
 		ConvMode:        src.ConvMode,
 		TeamID:          src.TeamID,

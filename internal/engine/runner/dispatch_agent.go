@@ -45,6 +45,11 @@ func (r *Runner) DispatchAgent(ctx context.Context, sessionID, caller, host, clu
 	if def.HasSpawnTool() {
 		return "", fmt.Errorf("spawn 拒绝：%q 工具面持有 spawn 原语（无孙辈，深度钉死 1 层）", target)
 	}
+	// 专家可用闸（批 680 修 P1）：spawn 不走调度器，必须在入口与 Run 双闸同源拦截。
+	// 放在拓扑笼子之后：先给「拓扑不允许」的精确原因，再给「可用面/全局停用」原因。
+	if !r.expertAllowed(ctx, def.Slug) {
+		return "", fmt.Errorf("spawn 拒绝：%q 已被停用或不在本人可用面（请先在「我的插件」中启用或联系管理员）", target)
+	}
 	instruction = strings.TrimSpace(instruction)
 	if instruction == "" {
 		return "", fmt.Errorf("dispatch_agent 需要 instruction（派工指令）")

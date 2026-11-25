@@ -480,6 +480,11 @@ func (s *WebhookSvc) Create(ctx context.Context, in WebhookSourceInput, v identi
 		if err := s.sessions.ValidateExpertSlugFor(in.ExpertSlug, v, ""); err != nil {
 			return nil, err
 		}
+		// 本人可用面闸（批 680）：与团队闸分离——creator="" 的语义只是「按人类过团队闸」，
+		// 不能连带跳过操作者自己的天花板/自禁用。
+		if err := s.sessions.ValidateExpertScopeFor(in.ExpertSlug, v.Identity); err != nil {
+			return nil, err
+		}
 	}
 	secret, err := newWebhookSecret()
 	if err != nil {
@@ -525,6 +530,10 @@ func (s *WebhookSvc) Update(ctx context.Context, name string, in WebhookSourceIn
 	if in.ExpertSlug != "" && in.ExpertSlug != row.ExpertSlug && s.sessions != nil {
 		// 团队派发闸（批次二百四十一）：同上，真人配置面照闸
 		if err := s.sessions.ValidateExpertSlugFor(in.ExpertSlug, v, ""); err != nil {
+			return nil, err
+		}
+		// 本人可用面闸（批 680）：同 Create。
+		if err := s.sessions.ValidateExpertScopeFor(in.ExpertSlug, v.Identity); err != nil {
 			return nil, err
 		}
 	}

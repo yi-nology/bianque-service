@@ -11,6 +11,7 @@ import (
 	"github.com/oekit/timertask"
 	"gorm.io/gorm"
 
+	"git.enjoye.top/enjoydream/bianque/internal/agents"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler"
 	"git.enjoye.top/enjoydream/bianque/internal/llm"
 	"git.enjoye.top/enjoydream/bianque/internal/metrics"
@@ -49,6 +50,9 @@ type AutomationSvc struct {
 	// validateExpertFor 配置保存面校验缝（批次二百四十一团队派发闸：Create/Update
 	// 人工路径校验团队链归属；nil=回落 validateExpert 无闸——测试注入免改）。
 	validateExpertFor func(string, identity.Viewer) error
+	// assetScope 本人可用面解析缝（批 680）：运行期按规则作者/手动触发者判定绑定专家
+	// 是否被禁用（解析失败 fail-open——偏好存储抖动不掐死定时任务）。
+	assetScope func(ctx context.Context, username string) (*agents.AssetScope, error)
 	// backend 定时任务后端（装配方注入：standalone=Local / cluster=Redis；nil=仅扫描兜底兜住到期拍）。
 	backend automationQueue
 	// maxTotal 规则总数配额（conf automation.max_total；缺省 200）。
@@ -99,12 +103,23 @@ func NewAutomationSvc(db *gorm.DB, bus *eventbus.Bus, sessions *session.SessionS
 	}
 	// 团队闸缝仅在会话服务在位时挂（nil=回落 validateExpert——测试直构免改）
 	if sessions != nil {
-		// creator 传空（配置保存是真人操作面，机器豁免交给运行时路径）
+		// creator 传空（配置保存是真人操作面，机器豁免交给运行时路径）；可用面闸
+		// 必须另按操作者身份判——两件事不能共用一个入参（批 680 修：此前 creator=""
+		// 把可用面闸一起跳过，规则可绑定操作者自己被禁用的专家）。
 		s.validateExpertFor = func(slug string, v identity.Viewer) error {
-			return sessions.ValidateExpertSlugFor(slug, v, "")
+			if err := sessions.ValidateExpertSlugFor(slug, v, ""); err != nil {
+				return err
+			}
+			return sessions.ValidateExpertScopeFor(slug, v.Identity)
 		}
 	}
 	return s
+}
+
+// SetAssetScopeProvider 注入本人可用面解析缝（批 680；组合根=assetscope.Resolve）。
+// nil=不做运行期可用面判定（直构单测/极简装配）。
+func (s *AutomationSvc) SetAssetScopeProvider(fn func(ctx context.Context, username string) (*agents.AssetScope, error)) {
+	s.assetScope = fn
 }
 
 // SetValidateExpert 注入绑定专家校验缝（测试用）。
@@ -547,7 +562,7 @@ func (s *AutomationSvc) TriggerNow(ctx context.Context, id string, v identity.Vi
 	if !created {
 		return nil, ekiterrors.NewConflictError("触发登记冲突，请重试")
 	}
-	sess, err := s.fireAndSettle(ctx, a, run)
+	sess, err := s.fireAndSettle(ctx, a, run, v.Identity)
 	if err != nil {
 		return nil, err
 	}

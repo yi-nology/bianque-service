@@ -20,10 +20,14 @@ func ExpertEnabled(ctx context.Context, d *Deps, slug string) bool {
 	if d == nil {
 		return false
 	}
-	if d.Plug != nil && !d.Plug.Enabled(slug) {
-		return false
-	}
-	return !agents.AssetScopeFrom(ctx).ExpertDisabled(slug)
+	// 判定内核单源在 agents（批 680）：Runner 专家闸与调度器同判一份，禁止两处各写。
+	return agents.ExpertEnabled(ctx, d.Plug, slug)
+}
+
+// ChainEnabled 内置链可用判定（批 680）：链没有全局插拔面（停用=从 Chains 视图摘除），
+// 只剩本人作用域——包被本人关闭 ⇒ 包内链一并不可绑定/触发。
+func ChainEnabled(ctx context.Context, slug string) bool {
+	return !agents.AssetScopeFrom(ctx).ChainDisabled(slug)
 }
 
 // DispatchDeniedReason 派发拒绝原因（事件/决策树可解释）。

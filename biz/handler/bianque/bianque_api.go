@@ -64,6 +64,7 @@ import (
 	"github.com/oekit/network/streamx"
 	ekiterrors "github.com/oekit/pkg/errors"
 
+	"git.enjoye.top/enjoydream/bianque/internal/agents"
 	bianqueauth "git.enjoye.top/enjoydream/bianque/internal/auth"
 	"git.enjoye.top/enjoydream/bianque/internal/credentials"
 	"git.enjoye.top/enjoydream/bianque/internal/kbgroup"
@@ -71,6 +72,7 @@ import (
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
 	"git.enjoye.top/enjoydream/bianque/internal/service"
+	"git.enjoye.top/enjoydream/bianque/internal/service/packknowledge"
 	"github.com/yi-nology/goagent-kernel/eventbus"
 	"github.com/yi-nology/goagent-kernel/spill"
 	"github.com/yi-nology/gopkg/eventsrc"
@@ -738,8 +740,12 @@ func ListSkills(ctx context.Context, c *app.RequestContext) {
 		mw.Fail(ctx, c, err)
 		return
 	}
+	sc := currentAssetScope(ctx, c)
 	resp := &skill.ListSkillsView{}
 	for _, r := range rows {
+		if !skillVisible(sc, r.Name) {
+			continue // 可用面（批 680）：本人关闭的技能不出现在读面名册
+		}
 		ub := nonNil(r.UsedBy)
 		depsViews := make([]*skill.SkillMcpDepView, 0, len(r.RequiresMCP))
 		for _, d := range r.RequiresMCP {
@@ -790,6 +796,11 @@ func GetSkillContent(ctx context.Context, c *app.RequestContext) {
 	}
 	// 分享 token 不配读技能正文（批次一百六十）。
 	if blockedShareReader(ctx, c) {
+		return
+	}
+	// 可用面（批 680）：本人关闭的技能正文不可读（与名册/执行面同口径）。
+	if !skillVisible(currentAssetScope(ctx, c), req.Name) {
+		mw.ErrorResp(c, 403, "技能不在你的可用面（个人插件开关已关闭），请先在「我的插件」中启用")
 		return
 	}
 	meta, body, err := deps.Inventory.SkillParts(req.Name)
@@ -1866,6 +1877,15 @@ func SearchKnowledge(ctx context.Context, c *app.RequestContext) {
 				mine[s] = true
 			}
 		}
+		// 包作用域（批 680）：被本人关闭的包，其语料不得出现在控制台检索结果里
+		// （工具侧的同一过滤在 packScopeKB 包装层；此处覆盖 vector/hybrid 直选面）。
+		// admin 不裁剪（管理面要看全量，与团队分片的 unfiltered 同口径）。
+		var packOff map[string]bool
+		if !unfiltered && deps.AssetScopes != nil {
+			if sc, serr := deps.AssetScopes.Resolve(ctx, operatorOf(c)); serr == nil && sc != nil {
+				packOff = sc.Packs
+			}
+		}
 		for _, ch := range chunks {
 			// 出处键兼容：Local 填 path（相对 knowledge 根），MilvusStore 填 file——
 			// 后端可插拔后两形并存，依次取第一个非空（此前只认 path，milvus 命中出处全空）。
@@ -1876,6 +1896,9 @@ func SearchKnowledge(ctx context.Context, c *app.RequestContext) {
 						doc = v
 					}
 				}
+			}
+			if knowledgePackBlocked(doc, packOff) {
+				continue
 			}
 			if !unfiltered && kbgroup.TeamSlugOf(doc) != "" && !mine[kbgroup.TeamSlugOf(doc)] {
 				continue
@@ -6448,12 +6471,39 @@ func GetSessionSnapshot(ctx context.Context, c *app.RequestContext) {
 }
 
 // packOfKnowledgeDoc 包知识来源派生：knowledge/packs/<pack>/... → <pack>。
-func packOfKnowledgeDoc(doc string) string {
-	parts := strings.Split(filepath.ToSlash(doc), "/")
-	if len(parts) > 1 && parts[0] == "packs" {
-		return parts[1]
+// 解析单源在 packknowledge（与检索包装层同键，避免两套路径判据漂移）。
+func packOfKnowledgeDoc(doc string) string { return packknowledge.PackOfDoc(doc) }
+
+// knowledgePackBlocked 检索命中是否来自「本人已关闭的包」（批 680）。
+// 控制台检索面不走轮次 ctx，故由 handler 解析操作者作用域后按此判定过滤。
+func knowledgePackBlocked(doc string, disabledPacks map[string]bool) bool {
+	if len(disabledPacks) == 0 {
+		return false
 	}
-	return ""
+	pack := packOfKnowledgeDoc(doc)
+	return pack != "" && disabledPacks[pack]
+}
+
+// currentAssetScope 读面裁剪用的操作者可用面（批 680）：未装配/解析失败=nil
+// （偏好存储抖动不得把读面打成 500，与执行面 fail-open 同向）。
+//
+// **admin 恒 nil**（不裁剪）：管理面要能看见/分配全部技能与知识；管理员自己的
+// 「我的插件」只约束执行面（会话/工具），不该把管理工作台也锁窄。auth-off 下
+// entryViewerOf 升格 admin，同样不裁剪（受信网络语义）。
+func currentAssetScope(ctx context.Context, c *app.RequestContext) *agents.AssetScope {
+	if deps.AssetScopes == nil || entryViewerOf(c).Admin() {
+		return nil
+	}
+	sc, err := deps.AssetScopes.Resolve(ctx, operatorOf(c))
+	if err != nil {
+		return nil
+	}
+	return sc
+}
+
+// skillVisible 技能是否对当前作用域可见（名册/正文共用同一判据）。
+func skillVisible(sc *agents.AssetScope, name string) bool {
+	return sc == nil || !sc.SkillDisabled(name)
 }
 
 // ListMarket 市场浏览（批598 A 段）：hub 索引 × 本机登记态合并视图
@@ -6808,10 +6858,11 @@ func assetScopeSurface(ctx context.Context, username string) (*service.AssetScop
 	return deps.AssetScopes.Surface(ctx, username)
 }
 
-// assetScopeErr 写面错误映射：未知键/无身份=400；基座锁定=403。
+// assetScopeErr 写面错误映射：未知键/无身份/目标账号不存在=400；基座锁定=403。
 func assetScopeErr(ctx context.Context, c *app.RequestContext, err error) {
 	switch {
-	case errors.Is(err, service.ErrAssetScopeUnknown), errors.Is(err, service.ErrAssetScopeNoUser):
+	case errors.Is(err, service.ErrAssetScopeUnknown), errors.Is(err, service.ErrAssetScopeNoUser),
+		errors.Is(err, service.ErrAssetScopeUnknownUser):
 		mw.ErrorResp(c, 400, err.Error())
 	case errors.Is(err, service.ErrAssetScopeLocked):
 		mw.ErrorResp(c, 403, err.Error())

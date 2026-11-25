@@ -31,3 +31,4 @@ internal/service/im/im_channel_svc.go	1	P3 全量登记后收敛（当前事件�
 internal/service/session/session_input.go	1	P3 全量登记后收敛（当前事件：EventQueueRemoved）
 internal/service/session/session_meta.go	4	P3 全量登记后收敛（当前事件：EventGoalSet,EventOperationAudited）
 internal/service/session/session_svc.go	1	P3 全量登记后收敛（当前事件：EventSessionCreated）
+cmd/bianque/run.go	1	布局迁移（main.go/run.go 迁入 cmd/bianque，批 680）暴露的存量裸载荷：sched.Publish attempt_retried（与 steps_llm.go 同事件，待 P3 统一构造器）

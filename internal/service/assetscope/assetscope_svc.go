@@ -35,6 +35,10 @@ var ErrNoUser = errors.New("该身份没有用户资产作用域")
 // ErrUnknownAsset 键不在当前资产目录里（拼错/已卸载——写面 400，拒绝静默存无用行）。
 var ErrUnknownAsset = errors.New("未知资产")
 
+// ErrUnknownUser 管理员写天花板时目标账号不存在（批 680；拼错/已删除一律拒，
+// 防幽灵行在之后同名账号注册时生效）。
+var ErrUnknownUser = errors.New("目标用户不存在")
+
 // ErrLockedAsset 基座锁定项不可停用（平台执行链必需或 _shared 平台骨架）。
 var ErrLockedAsset = errors.New("基座锁定资产不可停用")
 
@@ -144,6 +148,18 @@ func humanUser(username string) bool {
 	return u != "" && !model.IsMachineCreator(u)
 }
 
+// requireUser 管理员天花板写面的目标存在性校验（批 680）：拼错/已删除的用户名不得
+// 静默落行（否则之后同名账号注册即继承一套看不见的禁用/天花板）。
+func (s *Svc) requireUser(ctx context.Context, username string) error {
+	if _, err := repo.GetUserByUsername(ctx, s.db, username); err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return fmt.Errorf("%w: %q", ErrUnknownUser, username)
+		}
+		return err
+	}
+	return nil
+}
+
 // scopeFromRows 两层行 → 有效作用域（union + 包级展开）。
 func (s *Svc) scopeFromRows(ctx context.Context, rows []model.UserAssetToggle) *agents.AssetScope {
 	sets := Sets{}
@@ -170,12 +186,13 @@ func (s *Svc) scopeFromRows(ctx context.Context, rows []model.UserAssetToggle) *
 		Experts: toSet(sets.Experts),
 		Skills:  toSet(sets.Skills),
 		MCPs:    toSet(sets.MCPs),
+		Chains:  map[string]bool{},
 	}
 	s.applyPackExpansion(ctx, sc)
 	return sc
 }
 
-// applyPackExpansion 关包 ⇒ 包内专家/技能/声明 MCP 一并不可用（派生，不另维护清单）。
+// applyPackExpansion 关包 ⇒ 包内专家/技能/内置链/声明 MCP 一并不可用（派生，不另维护清单）。
 func (s *Svc) applyPackExpansion(ctx context.Context, sc *agents.AssetScope) {
 	if sc == nil || len(sc.Packs) == 0 {
 		return
@@ -190,6 +207,16 @@ func (s *Svc) applyPackExpansion(ctx context.Context, sc *agents.AssetScope) {
 			}
 			for _, sk := range m.Skills {
 				sc.Skills[sk] = true
+			}
+		}
+		// 包声明的内置链（批 680）：链不是独立可勾选资产，随包派生禁用——否则用户
+		// 关了包，工作流页仍能绑定/触发该链，跑到步骤才被 skip（半残报告）。
+		for slug, c := range snap.Chains {
+			if c == nil {
+				continue
+			}
+			if pack := c.Pack(); pack != "" && sc.Packs[pack] {
+				sc.Chains[slug] = true
 			}
 		}
 	}
@@ -350,8 +377,11 @@ func (s *Svc) SetSelf(ctx context.Context, username string, sets Sets) error {
 
 // SetForUser 管理员天花板（整层全量替换；operator=操作者，用于审计）。
 func (s *Svc) SetForUser(ctx context.Context, operator, username string, sets Sets) error {
-	if strings.TrimSpace(username) == "" {
+	if !humanUser(username) {
 		return ErrNoUser
+	}
+	if err := s.requireUser(ctx, username); err != nil {
+		return err
 	}
 	if err := s.validate(ctx, sets); err != nil {
 		return err

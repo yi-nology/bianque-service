@@ -20,7 +20,7 @@ func TestUserDataRightsGuards(t *testing.T) {
 		&model.AccessLog{}, &model.TeamMember{}, &model.MemoryAtom{}, &model.QuotaUsage{},
 		&model.InviteCode{}, &model.SessionInput{}, &model.SessionTarget{}, &model.SessionCompact{},
 		&model.SessionTodo{}, &model.SessionGrant{}, &model.SessionShare{}, &model.Credential{},
-		&model.ImBinding{}); err != nil {
+		&model.ImBinding{}, &model.UserAssetToggle{}); err != nil {
 		t.Fatal(err)
 	}
 	ctx := context.Background()

@@ -144,6 +144,7 @@ func migrateAll(ctx context.Context, db *gorm.DB) error {
 		&model.QuotaLedger{},
 		&model.QuotaLease{},
 		&model.FinalizeOutbox{},
+		&model.Invocation{},
 	); err != nil {
 		return err
 	}

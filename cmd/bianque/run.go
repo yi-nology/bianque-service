@@ -121,6 +121,18 @@ func withSpawnQuota(r *runner.Runner, db *gorm.DB, cfg *conf.Config, log logx.Lo
 	return r.WithSpawnQuota(store, "spawn", limit)
 }
 
+// withInvocationJournal 装配工具调用账本（批691，kernel invocation.Store 契约）。
+//
+// 只对 loop 路径生效（agentrun 路径的恢复面是 SideEffectTracker，两根轴不混）；
+// db 为 nil 时零注入，行为与旧版逐字一致。表由 repo.Migrate 的 AutoMigrate 统一
+// 建（migrateAll 已登记 model.Invocation），这里只做依赖注入。
+func withInvocationJournal(r *runner.Runner, db *gorm.DB) *runner.Runner {
+	if r == nil || db == nil {
+		return r
+	}
+	return r.WithInvocationJournal(repo.NewInvocationStore(db))
+}
+
 // spawnCapacityLimit 从配置解析 spawn 全局并发容量上限（批次五百五十）。
 //
 // 口径：conf generalist.max_concurrent_spawns
@@ -1293,7 +1305,7 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 			"attempt": attempt, "error": lastErr.Error(),
 		})
 	}
-	rnr := withSpawnQuota(buildRunner(reg, pool, models, skillLib, nil, cfg, builtinRegistry, builtinURLServers(effectiveMCP), policyGate, auditEmit, todoStore, memoryRecall, noWaitEmit), db, cfg, log).
+	rnr := withInvocationJournal(withSpawnQuota(buildRunner(reg, pool, models, skillLib, nil, cfg, builtinRegistry, builtinURLServers(effectiveMCP), policyGate, auditEmit, todoStore, memoryRecall, noWaitEmit), db, cfg, log), db).
 		WithUsageSink(usageSink).                 // 流式用量面（agentrun 专用通道，与 callbacks 面板互斥不双计）
 		WithSpawnSink(spawnSink).                 // spawn 生命周期事件面（批次二百四十一）
 		WithBYO(byoResolver, byoCache, log.Warnf) // 自带端点执行期装配（批次二百五十七）
@@ -1543,7 +1555,7 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 	var inventoryRef *service.InventorySvc
 	experts.SetRebuild(func(next *agents.Snapshot) error {
 		ngrd := dispatch.NewGuard(mergeReg(next.Reg), cfg.Scheduler.MaxDepth)
-		nrnr := withSpawnQuota(buildRunner(next.Reg, mcpState.pool.Load(), models, next.Skills, next.SkillsOverride, cfg, builtinRegistry, builtinURLServers(mcpState.effView()), policyGate, auditEmit, todoStore, memoryRecall, noWaitEmit), db, cfg, log).WithUsageSink(usageSink).WithSpawnSink(spawnSink).WithBYO(byoResolver, byoCache, log.Warnf)
+		nrnr := withInvocationJournal(withSpawnQuota(buildRunner(next.Reg, mcpState.pool.Load(), models, next.Skills, next.SkillsOverride, cfg, builtinRegistry, builtinURLServers(mcpState.effView()), policyGate, auditEmit, todoStore, memoryRecall, noWaitEmit), db, cfg, log), db).WithUsageSink(usageSink).WithSpawnSink(spawnSink).WithBYO(byoResolver, byoCache, log.Warnf)
 		nintent, err := buildIntentRouter(rootCtx, models, mergeTable(next.Table), next.Plug, cfg, log)
 		if err != nil {
 			return err

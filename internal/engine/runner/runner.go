@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -20,8 +21,10 @@ import (
 	"git.enjoye.top/enjoydream/bianque/internal/engine/runtimeface"
 	"git.enjoye.top/enjoydream/bianque/internal/llm"
 	"git.enjoye.top/enjoydream/bianque/internal/mcpclient"
+	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/skills"
 	"github.com/oagentkit/toolgate/policy"
+	"github.com/yi-nology/goagent-kernel/invocation"
 	"github.com/yi-nology/goagent-kernel/protocol"
 	"github.com/yi-nology/goagent-kernel/ptc"
 
@@ -149,6 +152,26 @@ type Runner struct {
 	// llm.thinking_extra_body/fast_extra_body；nil/空=零注入，思考档维持换链实现）。
 	thinkingExtra map[string]any
 	fastExtra     map[string]any
+	// journal 工具调用账本（批691，kernel invocation.Store）：loop 路径的持久
+	// 执行轴账本（执行前落身份、恢复按账本续跑）。nil=不落账本（直构单测/极简
+	// 装配），生产由组合根 withInvocationJournal 注入。
+	//
+	// 残余（如实记，登记为挂账）：账本与副作用闸是**两个机制**，只装账本时
+	// 「executing 恢复 ⇒ 重做」那一步仍依赖闸的去重——而 loop 路径的闸是
+	// **内存** effect store（storage.NewMem），重做会被真的再执行一遍。该形态
+	// 在本仓当前编排下不可达：能留下 executing 的只有「进程死在执行中途」，
+	// 而进程死亡后恢复面把会话按失败收敛（不重跑同一环节），同进程内的重试
+	// 不会留下 executing（失败/未知都已由账目收口）。**将来若上「环节级跨进程
+	// 续跑」，必须先把闸换成持久副作用闸**（kernel sideeffect.Store），否则
+	// 这条路径会变成重复施加。
+	journal invocation.Store
+	// spawnCapacityOnce spawnCapacity 缺省装配的懒初始化闸（批691 存量红清除）。
+	//
+	// 此前 spawnCapacityState() 是「判 nil → 赋值」两步：dispatch_explore 每次并行
+	// 起 3 个 goroutine，首轮并发调用会撞成数据竞争（-race 实弹：race detected in
+	// TestDispatchExploreSpawnEvents；clean HEAD 复现，非本批引入）。Once 之后写读
+	// 有 happens-before；装配期的 With* 写入仍早于任何派发。
+	spawnCapacityOnce sync.Once
 }
 
 // NewRunner 构造。
@@ -199,6 +222,28 @@ func (r *Runner) WithMCPDisabled(m map[string]bool) *Runner {
 func (r *Runner) WithExpertGate(fn func(ctx context.Context, slug string) bool) *Runner {
 	r.expertGate = fn
 	return r
+}
+
+// WithInvocationJournal 注入工具调用账本（批691；nil=不落账本，行为与旧版逐字
+// 一致）。只对 loop 路径生效（agentrun 路径没有账本接缝——它的恢复面是
+// SideEffectTracker，两根轴不混）。
+func (r *Runner) WithInvocationJournal(j invocation.Store) *Runner {
+	r.journal = j
+	return r
+}
+
+// invocationScope 账本作用域：同一会话的**同一环节**共用一个账本，跨环节互不可见。
+//
+// 为什么不是会话级：RunLoop 每次运行都是全新内存 checkpoint（历史不跨运行），
+// 会话级作用域会让上一环节留下的未收口账目在下一环节的新运行里被「续跑」——
+// 把旧工具调用及其结果注入一个全新的上下文。环节级作用域对齐的正是唯一合法的
+// 续跑面：**同一环节的重试**（协议重试/内重试共用同一 RunRequest.StepID）。
+//
+// StepID 缺省（0=无环节归属，直构调用）：退化为会话级（此时也没有「跨环节」可言）。
+//
+// 口径单源在 model.InvocationScope（落库侧的 base_session_id 列与它互逆）。
+func invocationScope(req RunRequest) string {
+	return model.InvocationScope(req.SessionID, req.StepID)
 }
 
 // expertAllowed 专家是否可执行（nil 闸=放行；Run/DispatchAgent/名册三处同源）。
@@ -535,6 +580,10 @@ func (r *Runner) Run(ctx context.Context, req RunRequest) (*protocol.Report, err
 			}
 			// 事件出口统一走 wrapEvent（SSE/reasoning-off/tracker 喂给同一处）。
 			em := newLoopEventMapper(wrapEvent, r.usageSink)
+			// 账本作用域（批691）：环节级——同一环节的重试（协议重试/内重试）
+			// 共用同一账本，跨环节互不可见。checkpoint 是内存的，改这个 ID
+			// 不改变「每次运行全新历史」的既有语义（见 runtimeface.RunLoop）。
+			loopSession := invocationScope(req)
 			run = func(q string) (string, error) {
 				query := q
 				for attempt := 0; ; attempt++ {
@@ -543,9 +592,10 @@ func (r *Runner) Run(ctx context.Context, req RunRequest) (*protocol.Report, err
 						System:       system,
 						Tools:        pipeTools,
 						MaxRounds:    def.MaxIterations,
-						SessionID:    req.SessionID,
+						SessionID:    loopSession,
 						Emitter:      em,
 						ModelOptions: cfg.ModelOptions,
+						Journal:      r.journal,
 					}, query)
 					if lerr == nil {
 						if req.OnAgentLoop != nil {

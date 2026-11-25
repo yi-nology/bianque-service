@@ -52,8 +52,11 @@ require (
 	github.com/redis/go-redis/v9 v9.23.0
 	github.com/santhosh-tekuri/jsonschema/v6 v6.0.3
 	github.com/yi-nology/agent-memory v0.16.0
-	github.com/yi-nology/goagent-kernel v0.74.0
-	github.com/yi-nology/goagent-runtime v0.6.4
+	github.com/yi-nology/goagent-kernel v0.75.1
+	// 伪版本 = origin/main 803521e（2026-11-24）：含 v0.6.4 **未发布**的执行完整性
+	// P0 七项（审批不绕过/竞争不 Panic/结果不串轮/收尾不半截）+ 工具调用账本接线。
+	// 上游发 v0.6.5 后切 tag（见 bianque-pending.md「批691 工具调用账本」挂账）。
+	github.com/yi-nology/goagent-runtime v0.6.5-0.20261124183511-803521ecc47e
 	github.com/yi-nology/gopkg v0.3.0
 	go.opentelemetry.io/otel v1.47.0
 	go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracehttp v1.47.0

@@ -298,6 +298,23 @@ func userDataRegistry(db *gorm.DB) *privacy.Registry {
 			},
 		})
 	}
+	// 工具调用账本（批691）：作用域是「会话#环节」（session_id 列不是裸会话 ID，
+	// 直接按它 IN 删不掉），删除面按**基会话列**等值删——该列由同一作用域剥壳
+	// 落库（model.InvocationBaseSession），不是另起一份真相。
+	//
+	// 导出面不单列：工具调用及其结果已经以事件形态进 bq_event（events 分组已导出），
+	// 账本是同一批数据的执行轴投影——重复导出只会让「导出包里有两份」。
+	must(privacy.Table{
+		Name: "bq_invocation", OwnerColumn: "base_session_id", Policy: privacy.Erase,
+		Erase: func(ctx context.Context, username string, _ int) (int64, error) {
+			ids, err := SessionIDsByCreator(ctx, db, username)
+			if err != nil || len(ids) == 0 {
+				return 0, err
+			}
+			res := db.WithContext(ctx).Where("base_session_id IN ?", ids).Delete(&model.Invocation{})
+			return res.RowsAffected, res.Error
+		},
+	})
 	must(privacy.Table{
 		Name: "bq_session", OwnerColumn: "creator", Policy: privacy.Erase,
 		Erase: func(ctx context.Context, username string, _ int) (int64, error) {

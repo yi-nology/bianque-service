@@ -71,6 +71,8 @@ var registrations = []interface{ TableName() string }{
 	Mandate{},
 	// 副作用队列域（批次五百二十八）
 	Effect{},
+	// 工具调用账本（批691，kernel invocation.Store 的落点）
+	Invocation{},
 	// 记忆域
 	MemoryAtom{}, MemoryEntity{}, MemoryAlias{}, MemorySubjectPage{},
 	// IM 通道域

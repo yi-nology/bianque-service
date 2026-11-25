@@ -541,19 +541,38 @@ func UpdateSessionTitle(ctx context.Context, db *gorm.DB, sessionID, title strin
 		Update("title", title).Error
 }
 
+// cascadeSessionTable 一张会话派生表 + 它的**会话引用列**（空 = session_id）。
+//
+// 为什么带列：会话引用并不总落在裸 session_id 上——工具调用账本（批691）的
+// session_id 列存的是「会话#环节」作用域（同一环节的重试共用一个账本），
+// 裸等值删不掉它 ⇒ 按基会话列（model.InvocationBaseSession 落库）删。
+type cascadeSessionTable struct {
+	name string
+	col  string
+}
+
 // cascadeSessionTables 会话派生表清单（DeleteSessionCascade 据此清理；反射守卫测试
 // repo_session_cascade_test.go 强制每个带 SessionID 的模型在此表或 keepSessionRefTables
 // 显式登记——新增会话派生表漏级联会在测试期暴露，而不是留下孤儿行）。
 // 附件（Attachment）不在此清单：service 层 Delete 走 atts.DeleteForSession 连盘上文件
 // 一并清，库行删除跟随文件面。
-var cascadeSessionTables = []string{
-	model.Event{}.TableName(), model.CaseStep{}.TableName(), model.Approval{}.TableName(),
-	model.SessionInput{}.TableName(), model.SessionTarget{}.TableName(),
-	model.SessionShare{}.TableName(), model.SessionCompact{}.TableName(),
-	model.ChainResume{}.TableName(), model.SessionTodo{}.TableName(),
-	model.Feedback{}.TableName(), model.SessionGrant{}.TableName(),
-	model.ImBinding{}.TableName(), model.TicketLink{}.TableName(),
-	model.Artifact{}.TableName(),
+var cascadeSessionTables = []cascadeSessionTable{
+	{name: model.Event{}.TableName()},
+	{name: model.CaseStep{}.TableName()},
+	{name: model.Approval{}.TableName()},
+	{name: model.SessionInput{}.TableName()},
+	{name: model.SessionTarget{}.TableName()},
+	{name: model.SessionShare{}.TableName()},
+	{name: model.SessionCompact{}.TableName()},
+	{name: model.ChainResume{}.TableName()},
+	{name: model.SessionTodo{}.TableName()},
+	{name: model.Feedback{}.TableName()},
+	{name: model.SessionGrant{}.TableName()},
+	{name: model.ImBinding{}.TableName()},
+	{name: model.TicketLink{}.TableName()},
+	{name: model.Artifact{}.TableName()},
+	// 工具调用账本：作用域列含环节后缀 ⇒ 按基会话列删（见 cascadeSessionTable 注释）。
+	{name: model.Invocation{}.TableName(), col: "base_session_id"},
 	// ArtifactVersion 无 session_id 列（经 artifact_id 关联），删除前先按会话产物
 	// id 清版本（见 DeleteSessionCascade）——不入本清单。
 }
@@ -584,7 +603,11 @@ func DeleteSessionCascade(ctx context.Context, db *gorm.DB, sessionID string) er
 			}
 		}
 		for _, table := range cascadeSessionTables {
-			if err := tx.Exec("DELETE FROM "+table+" WHERE session_id = ?", sessionID).Error; err != nil {
+			col := table.col
+			if col == "" {
+				col = "session_id"
+			}
+			if err := tx.Exec("DELETE FROM "+table.name+" WHERE "+col+" = ?", sessionID).Error; err != nil {
 				return err
 			}
 		}

@@ -310,9 +310,14 @@ func (r *Runner) SpawnQuotaEnabled() bool {
 
 // spawnCapacityState 实体的缺省装配（NewRunner 走这里；未显式注入时给 8）。
 func (r *Runner) spawnCapacityState() *spawnCapacityState {
-	if r.spawnCapacity == nil {
-		r.spawnCapacity = &spawnCapacityState{limit: spawnCapacityDefault}
-	}
+	// 懒初始化必须一次到位（批691 存量红清除）：dispatch_explore 每轮并行起多个
+	// goroutine，裸「判 nil → 赋值」在首轮并发下是数据竞争（-race 实弹，clean HEAD
+	// 可复现）；Once 之后写读有 happens-before，装配期的 With* 写入仍早于任何派发。
+	r.spawnCapacityOnce.Do(func() {
+		if r.spawnCapacity == nil {
+			r.spawnCapacity = &spawnCapacityState{limit: spawnCapacityDefault}
+		}
+	})
 	return r.spawnCapacity
 }
 

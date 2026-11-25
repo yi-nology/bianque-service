@@ -11,6 +11,8 @@ import (
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
 
+	"github.com/yi-nology/goagent-kernel/invocation"
+
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 )
 
@@ -29,6 +31,7 @@ func openUserDataDB(t *testing.T) *gorm.DB {
 		&model.SessionInput{}, &model.SessionTarget{}, &model.SessionCompact{},
 		&model.SessionTodo{}, &model.SessionGrant{}, &model.SessionShare{}, &model.Credential{},
 		&model.ImBinding{}, &model.Setting{}, &model.UserAssetToggle{},
+		&model.Invocation{},
 	); err != nil {
 		t.Fatal(err)
 	}
@@ -81,6 +84,18 @@ func seedUserData(t *testing.T, db *gorm.DB) {
 		Kind: model.AssetKindExpert, AssetKey: "specialists/k8s-health", Disabled: true, UpdatedAt: now}).Error; err != nil {
 		t.Fatal(err)
 	}
+	// 工具调用账本（批691）：作用域=会话#环节（经生产路径落库 ⇒ 基会话列由剥壳填充）。
+	st := NewInvocationStore(db)
+	for _, e := range []invocation.Entry{
+		{SessionID: model.InvocationScope("s1", 3), CallID: "call-a1", Tool: "shell_exec",
+			ArgsDigest: invocation.Digest([]byte(`{"cmd":"uptime"}`)), State: invocation.StatePlanned},
+		{SessionID: model.InvocationScope("s2", 1), CallID: "call-b1", Tool: "shell_exec",
+			ArgsDigest: invocation.Digest([]byte(`{"cmd":"uptime"}`)), State: invocation.StatePlanned},
+	} {
+		if err := st.Plan(ctx, e); err != nil {
+			t.Fatalf("账本夹具落库失败: %v", err)
+		}
+	}
 }
 
 func TestExportUserData(t *testing.T) {
@@ -132,8 +147,14 @@ func TestEraseUserData(t *testing.T) {
 	}
 	if rep["bq_session"] != 1 || rep["bq_event"] != 1 || rep["bq_feedback"] != 1 ||
 		rep["bq_access_log"] != 1 || rep["bq_team_member"] != 1 || rep["bq_memory_atom"] != 1 ||
-		rep["bq_attachment"] != 1 || rep["bq_user_asset_toggle"] != 1 {
+		rep["bq_attachment"] != 1 || rep["bq_user_asset_toggle"] != 1 || rep["bq_invocation"] != 1 {
 		t.Fatalf("回执计数不符: %+v", rep)
+	}
+	// 工具调用账本随会话级联（批691：作用域含环节后缀 ⇒ 删除面按基会话列匹配）。
+	var invN int64
+	db.Model(&model.Invocation{}).Where("base_session_id = ?", "s1").Count(&invN)
+	if invN != 0 {
+		t.Fatalf("账本行未随会话清理: %d", invN)
 	}
 	// 个人可用面配置随删除清空（批 680：此前漏注册 ⇒ 同名账号重建会继承旧天花板）。
 	var toggleN int64
@@ -152,6 +173,11 @@ func TestEraseUserData(t *testing.T) {
 	db.Model(&model.Event{}).Where("session_id = ?", "s2").Count(&bobEvents)
 	if bobEvents != 1 {
 		t.Fatal("bob 事件被波及")
+	}
+	var bobInv int64
+	db.Model(&model.Invocation{}).Where("base_session_id = ?", "s2").Count(&bobInv)
+	if bobInv != 1 {
+		t.Fatalf("bob 账本被波及: %d", bobInv)
 	}
 	// 豁免面：审计行原样。
 	var auditN int64

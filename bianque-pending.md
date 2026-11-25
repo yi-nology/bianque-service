@@ -136,6 +136,20 @@ BQ_PG_DSN=postgres://... go test ./internal/repo ./internal/cluster -count=1  # 
   `TestHandWrittenRoutesRegistered` 例外清单里的路由仍在，缺则自动补回或直接 fail。
   触发条件=下一次动 IDL。
 
+### 挂账（2026-11-25，批691 工具调用账本）
+
+- **持久副作用闸（kernel `sideeffect.Store`）**：批691 把账本（`invocation.Store`）接上了
+  loop 路径，但账本要与**持久副作用闸**配对才能完全闭合崩溃窗口——账上说 `executing`
+  的条目恢复时会重做一次，去重靠闸；而 loop 现在的闸是内存 effect store
+  （`storage.NewMem`）。该形态在当前编排下**不可达**（进程死在执行中途 ⇒ 恢复面把会话
+  按失败收敛、不重跑同一环节；同进程内重试不会留下 `executing`）。**触发条件=上
+  「环节级跨进程续跑」或 loop checkpoint 持久化**：届时先实现/接入持久闸，否则
+  `executing` 重做会变成重复施加。
+- **runtime 伪版本切 tag**：本批 runtime 钉在 `v0.6.5-0.20261124183511-803521ecc47e`
+  （origin/main，含 v0.6.4 未发布的执行完整性 P0 七项 + 账本接线）。上游发 v0.6.5 后
+  改钉 tag（`go get github.com/yi-nology/goagent-runtime@v0.6.5` + `go mod tidy`），
+  并把 `go.mod` 里的伪版本注释替换掉。
+
 ## 归档说明
 
 2026-09-08～09-16 各批次明细见 `CHANGELOG.md` 对应条目；本文不再重复已勾选项。

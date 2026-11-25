@@ -21,4 +21,5 @@
 //   - im.go — IM 通道域：通道定义与用户绑定。
 //   - ticket.go — 外部来源接入域：工单来源与链接、用户反馈。
 //   - artifact.go — 产出物域：报告/附件等产物及其版本；诊断大脑基线分布。
+//   - invocation.go — 工具调用账本域：调用身份与执行进度（kernel invocation.Store 的落点）。
 package model

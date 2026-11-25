@@ -168,6 +168,14 @@ func AssessRisk(tool, action string, command string) Risk {
 				return RiskHigh
 			}
 		}
+		// 不可逆面（批693）：正则只认 10 条原型，换写法/包装器/重定向能绕过
+		// （find -delete、chmod -R、systemctl disable、bash -c '…'）。bashguard
+		// 走真 shell AST + 独立不可逆表，命中即 high（确认令牌可放行——硬拒
+		// 只留给黑名单灾难原型）。未评估（超长/解析失败）= 判不了，按保守侧
+		// high，不得当「已判安全」放行。
+		if destructive, _, unevaluated := irreversibleVerdict(command); destructive || unevaluated {
+			return RiskHigh
+		}
 	}
 	if action != "" {
 		if _, ok := activeRules.high[action]; ok {

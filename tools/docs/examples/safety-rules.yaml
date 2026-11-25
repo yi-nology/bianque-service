@@ -2,6 +2,11 @@
 # 语义：blacklist 必填非空（缺失/空=拒绝加载回退内置默认）；文件合法时整体替换内置规则。
 # 正则按 Go regexp（re.search 语义），匹配前命令会先做 Unicode 归一化
 # （空白折叠 ASCII 空格、十进制数字折叠 0-9）——写正则时无需自行处理全角空格等。
+#
+# ⚠ 批693 起另有一层**不受本文件影响**的静态不可逆判定（oagentkit/tools/bashguard
+# 真 shell AST）：find -delete / chmod -R / systemctl disable / bash -c '…' 内层
+# 命令 / 写设备重定向等命中不可逆表即升 high（签发确认令牌，不硬拒）；超长或
+# 解析失败的命令按「未评估」保守升 high。本文件只替换**正则**规则集，不关闭该层。
 blacklist:
   - 'rm\s+-rf\s+/\s*$'
   - 'rm\s+-rf\s+/\*'

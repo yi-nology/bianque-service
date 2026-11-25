@@ -182,8 +182,8 @@ func (v *graphVars) lookup(path []string) (any, bool) {
 		return nil, false
 	}
 	head := path[0]
-	switch {
-	case head == "sys":
+	switch head {
+	case "sys":
 		if len(path) == 1 {
 			return nil, false
 		}

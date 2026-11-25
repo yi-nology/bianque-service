@@ -7,8 +7,8 @@ import (
 	"sort"
 	"strings"
 
-	slicex "github.com/oekit/pkg/slicex"
 	ekitstringx "github.com/oekit/pkg/stringx"
+	"slices"
 
 	"git.enjoye.top/enjoydream/bianque/internal/skills"
 )
@@ -195,7 +195,7 @@ func PackSkillDepProblem(lib *skills.Library, ref SkillRef) string {
 // 警告同法）。包链装载与自定义链保存两调用点共用本裁定，两源一条法律。
 func ChainSkillProblem(lib *skills.Library, attached []string, ref SkillRef) string {
 	p := skillRefProblem(lib, ref, fmt.Sprintf("钉扎技能 %s 不存在（包未加载或已下线）", ref.Name))
-	if p == "" && attached != nil && !slicex.Contains(attached, ref.Name) {
+	if p == "" && attached != nil && !slices.Contains(attached, ref.Name) {
 		return "⚠ 钉扎技能 " + ref.Name + " 未挂在该专家技能集（本步仍会注入执行，建议挂摘对齐）"
 	}
 	return p

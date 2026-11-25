@@ -24,7 +24,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/yi-nology/goagent-kernel/statemachine"
+	"github.com/yi-nology/goagent-kernel/contract"
 
 	"gorm.io/gorm"
 
@@ -511,9 +511,9 @@ func TestListSessionSummariesExpertSlug(t *testing.T) {
 	db, ctx := repoFixture(t)
 	seedSessionRow(t, db, "s-exp", "alice", model.SessionSucceeded, time.Time{})
 	seedSessionRow(t, db, "s-none", "alice", model.SessionSucceeded, time.Time{})
-	seedStep(t, db, "s-exp", "specialists/memory-analysis", statemachine.StatusSucceeded, 1)
-	seedStep(t, db, "s-exp", "", statemachine.StatusSucceeded, 2) // 空 slug 环节不截胡
-	seedStep(t, db, "s-exp", "workflow/system-patrol", statemachine.StatusSucceeded, 3)
+	seedStep(t, db, "s-exp", "specialists/memory-analysis", contract.StatusSucceeded, 1)
+	seedStep(t, db, "s-exp", "", contract.StatusSucceeded, 2) // 空 slug 环节不截胡
+	seedStep(t, db, "s-exp", "workflow/system-patrol", contract.StatusSucceeded, 3)
 
 	sums, err := ListSessionSummaries(ctx, db, 50, "alice", "alice", nil)
 	if err != nil {

@@ -10,7 +10,7 @@ import (
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/policyver"
 	"github.com/oekit/pkg/timex"
-	"github.com/yi-nology/goagent-kernel/statemachine"
+	"github.com/yi-nology/goagent-kernel/contract"
 	"gorm.io/gorm"
 )
 
@@ -452,12 +452,12 @@ func ListSessionSummaries(ctx context.Context, db *gorm.DB, limit int, owner, vi
 	}
 	for i := range out {
 		out[i].ReadAt = readAts[out[i].SessionID]
-		// 终态词表单源=kernel statemachine（会话级终态：succeeded/failed/cancelled/timed_out
+		// 终态词表单源=kernel contract（会话级终态：succeeded/failed/cancelled/timed_out
 		// ——与前端 utils/sessionStatus 的 TERMINAL_STATUSES 同族，两语言各持词表、契约面由
 		// e2e/走查兜）；Unread=终态 && 未打开过或打开早于最后一次内容写。
 		st := out[i].Status
-		terminal := st == statemachine.StatusSucceeded || st == statemachine.StatusFailed ||
-			st == statemachine.StatusCancelled || st == "timed_out"
+		terminal := st == contract.StatusSucceeded || st == contract.StatusFailed ||
+			st == contract.StatusCancelled || st == "timed_out"
 		out[i].Unread = viewer != "" && terminal && (out[i].ReadAt.IsZero() || out[i].UpdatedAt.After(out[i].ReadAt))
 	}
 	return out, nil
@@ -515,8 +515,8 @@ func ListChainRunSummaries(ctx context.Context, db *gorm.DB, slug string, limit 
 // failed 计数，残留的 running 环节两头不靠）。
 func SettleOrphanSteps(ctx context.Context, db *gorm.DB, sessionID, note string) (int64, error) {
 	res := db.WithContext(ctx).Model(&model.CaseStep{}).
-		Where("session_id = ? AND status IN ?", sessionID, []string{statemachine.StatusCreated, statemachine.StatusRunning}).
-		Updates(map[string]any{"status": statemachine.StatusFailed, "error": note})
+		Where("session_id = ? AND status IN ?", sessionID, []string{contract.StatusCreated, contract.StatusRunning}).
+		Updates(map[string]any{"status": contract.StatusFailed, "error": note})
 	return res.RowsAffected, res.Error
 }
 
@@ -527,7 +527,7 @@ func SettleOrphanSteps(ctx context.Context, db *gorm.DB, sessionID, note string)
 func CountOrphanStepsOfTerminalSessions(ctx context.Context, db *gorm.DB) (int64, error) {
 	var n int64
 	err := db.WithContext(ctx).Model(&model.CaseStep{}).
-		Where("status IN ?", []string{statemachine.StatusCreated, statemachine.StatusRunning}).
+		Where("status IN ?", []string{contract.StatusCreated, contract.StatusRunning}).
 		Where("EXISTS (SELECT 1 FROM bq_session s WHERE s.session_id = bq_case_step.session_id AND s.status IN ?)",
 			model.SessionTerminalStatuses).
 		Count(&n).Error

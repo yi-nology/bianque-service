@@ -16,7 +16,7 @@ import (
 	"encoding/json"
 	"testing"
 
-	"github.com/yi-nology/goagent-kernel/statemachine"
+	"github.com/yi-nology/goagent-kernel/contract"
 	"gorm.io/gorm"
 
 	"git.enjoye.top/enjoydream/bianque/internal/model"
@@ -40,9 +40,9 @@ func seedStep(t *testing.T, db *gorm.DB, sessionID, agent, status string, seq in
 // 判据 1：非法转移 ⇒ 报错且不落库。
 func TestTransitionStepRejectsIllegalTransition(t *testing.T) {
 	db, ctx := repoFixture(t)
-	st := seedStep(t, db, "s1", "k8sgpt", statemachine.StatusCreated, 1)
+	st := seedStep(t, db, "s1", "k8sgpt", contract.StatusCreated, 1)
 
-	ok, err := TransitionStep(ctx, db, st.ID, statemachine.StatusCreated, statemachine.StatusSucceeded)
+	ok, err := TransitionStep(ctx, db, st.ID, contract.StatusCreated, contract.StatusSucceeded)
 	if err == nil {
 		t.Fatal("created→succeeded 是非法转移，应报错")
 	}
@@ -53,7 +53,7 @@ func TestTransitionStepRejectsIllegalTransition(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.Status != statemachine.StatusCreated {
+	if got.Status != contract.StatusCreated {
 		t.Fatalf("非法转移不得落库: %s", got.Status)
 	}
 }
@@ -61,9 +61,9 @@ func TestTransitionStepRejectsIllegalTransition(t *testing.T) {
 // 判据 2：合法转移命中并补时间戳；CAS 前置态不匹配 ⇒ 零行。
 func TestTransitionStepValidTransitionAndCas(t *testing.T) {
 	db, ctx := repoFixture(t)
-	st := seedStep(t, db, "s1", "k8sgpt", statemachine.StatusCreated, 1)
+	st := seedStep(t, db, "s1", "k8sgpt", contract.StatusCreated, 1)
 
-	ok, err := TransitionStep(ctx, db, st.ID, statemachine.StatusCreated, statemachine.StatusRunning)
+	ok, err := TransitionStep(ctx, db, st.ID, contract.StatusCreated, contract.StatusRunning)
 	if err != nil || !ok {
 		t.Fatalf("created→running 应命中: ok=%v err=%v", ok, err)
 	}
@@ -71,7 +71,7 @@ func TestTransitionStepValidTransitionAndCas(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.Status != statemachine.StatusRunning {
+	if got.Status != contract.StatusRunning {
 		t.Fatalf("状态应迁至 running: %s", got.Status)
 	}
 	if got.StartedAt == nil {
@@ -80,7 +80,7 @@ func TestTransitionStepValidTransitionAndCas(t *testing.T) {
 
 	// 前置态不匹配 ⇒ 零行（他方已迁移）。
 	// 用**合法**转移 created→skipped：守卫放行，但库中状态已是 running ⇒ 条件 UPDATE 零行。
-	ok, err = TransitionStep(ctx, db, st.ID, statemachine.StatusCreated, statemachine.StatusSkipped)
+	ok, err = TransitionStep(ctx, db, st.ID, contract.StatusCreated, contract.StatusSkipped)
 	if err != nil || ok {
 		t.Fatalf("前置态不匹配应零行: ok=%v err=%v", ok, err)
 	}
@@ -88,11 +88,11 @@ func TestTransitionStepValidTransitionAndCas(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.Status != statemachine.StatusRunning {
+	if got.Status != contract.StatusRunning {
 		t.Fatalf("零行迁移不得改状态: %s", got.Status)
 	}
 	// 合法续迁 running→succeeded 补 finished_at
-	ok, err = TransitionStep(ctx, db, st.ID, statemachine.StatusRunning, statemachine.StatusSucceeded)
+	ok, err = TransitionStep(ctx, db, st.ID, contract.StatusRunning, contract.StatusSucceeded)
 	if err != nil || !ok {
 		t.Fatalf("running→succeeded 应命中: ok=%v err=%v", ok, err)
 	}
@@ -108,10 +108,10 @@ func TestTransitionStepValidTransitionAndCas(t *testing.T) {
 // 判据 3：from 空 = 不校验转移表、不加状态条件（恢复/纠偏路径）。
 func TestTransitionStepEmptyFromSkipsGuard(t *testing.T) {
 	db, ctx := repoFixture(t)
-	st := seedStep(t, db, "s1", "k8sgpt", statemachine.StatusSucceeded, 1)
+	st := seedStep(t, db, "s1", "k8sgpt", contract.StatusSucceeded, 1)
 
 	// created→succeeded 非法，但 from 空时跳过守卫
-	ok, err := TransitionStep(ctx, db, st.ID, "", statemachine.StatusFailed)
+	ok, err := TransitionStep(ctx, db, st.ID, "", contract.StatusFailed)
 	if err != nil || !ok {
 		t.Fatalf("from 空应跳过守卫并命中: ok=%v err=%v", ok, err)
 	}
@@ -119,7 +119,7 @@ func TestTransitionStepEmptyFromSkipsGuard(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.Status != statemachine.StatusFailed {
+	if got.Status != contract.StatusFailed {
 		t.Fatalf("状态应被改写: %s", got.Status)
 	}
 }
@@ -127,8 +127,8 @@ func TestTransitionStepEmptyFromSkipsGuard(t *testing.T) {
 // 判据 4：SetStepError 仅允许从 created/running 置 failed。
 func TestSetStepErrorOnlyFromLiveStates(t *testing.T) {
 	db, ctx := repoFixture(t)
-	live := seedStep(t, db, "s1", "a", statemachine.StatusRunning, 1)
-	done := seedStep(t, db, "s1", "b", statemachine.StatusSucceeded, 2)
+	live := seedStep(t, db, "s1", "a", contract.StatusRunning, 1)
+	done := seedStep(t, db, "s1", "b", contract.StatusSucceeded, 2)
 
 	ok, err := SetStepError(ctx, db, live.ID, "连接超时")
 	if err != nil || !ok {
@@ -138,7 +138,7 @@ func TestSetStepErrorOnlyFromLiveStates(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.Status != statemachine.StatusFailed || got.Error != "连接超时" {
+	if got.Status != contract.StatusFailed || got.Error != "连接超时" {
 		t.Fatalf("失败原因应落库: status=%s err=%q", got.Status, got.Error)
 	}
 	if got.FinishedAt == nil {
@@ -153,7 +153,7 @@ func TestSetStepErrorOnlyFromLiveStates(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got2.Status != statemachine.StatusSucceeded || got2.Error != "" {
+	if got2.Status != contract.StatusSucceeded || got2.Error != "" {
 		t.Fatalf("终态环节不得被改写: status=%s err=%q", got2.Status, got2.Error)
 	}
 }
@@ -168,8 +168,8 @@ func TestNextSessionSeqAccumulates(t *testing.T) {
 	if seq != 1 {
 		t.Fatalf("空会话应取号 1: %d", seq)
 	}
-	seedStep(t, db, "s1", "a", statemachine.StatusSucceeded, 1)
-	seedStep(t, db, "s1", "b", statemachine.StatusSucceeded, 4)
+	seedStep(t, db, "s1", "a", contract.StatusSucceeded, 1)
+	seedStep(t, db, "s1", "b", contract.StatusSucceeded, 4)
 	seq, err = NextSessionSeq(ctx, db, "s1")
 	if err != nil {
 		t.Fatal(err)
@@ -193,9 +193,9 @@ func TestGetStepNotFoundAndListOrdering(t *testing.T) {
 	if _, err := GetStep(ctx, db, 999); err == nil {
 		t.Fatal("不存在的环节应报错")
 	}
-	seedStep(t, db, "s1", "a", statemachine.StatusSucceeded, 2)
-	seedStep(t, db, "s1", "b", statemachine.StatusSucceeded, 1)
-	seedStep(t, db, "s1", "c", statemachine.StatusSucceeded, 1)
+	seedStep(t, db, "s1", "a", contract.StatusSucceeded, 2)
+	seedStep(t, db, "s1", "b", contract.StatusSucceeded, 1)
+	seedStep(t, db, "s1", "c", contract.StatusSucceeded, 1)
 
 	steps, err := ListStepsBySession(ctx, db, "s1")
 	if err != nil {
@@ -212,9 +212,9 @@ func TestGetStepNotFoundAndListOrdering(t *testing.T) {
 // 判据 7：报告落库与专家能力画像（成功率 = succeeded 占比）。
 func TestSetStepReportAndExpertCapability(t *testing.T) {
 	db, ctx := repoFixture(t)
-	st := seedStep(t, db, "s1", "k8sgpt", statemachine.StatusSucceeded, 1)
-	seedStep(t, db, "s1", "k8sgpt", statemachine.StatusFailed, 2)
-	seedStep(t, db, "s1", "argus", statemachine.StatusSucceeded, 3)
+	st := seedStep(t, db, "s1", "k8sgpt", contract.StatusSucceeded, 1)
+	seedStep(t, db, "s1", "k8sgpt", contract.StatusFailed, 2)
+	seedStep(t, db, "s1", "argus", contract.StatusSucceeded, 3)
 
 	raw := json.RawMessage(`{"ok":true}`)
 	if err := SetStepReport(ctx, db, st.ID, raw); err != nil {

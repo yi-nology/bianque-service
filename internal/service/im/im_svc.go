@@ -137,10 +137,16 @@ type ImSvc struct {
 	// resync 期望态对账闭包（组合根注入——DesiredSpecs+Manager.Resync 缝合在
 	// run.go，闭包持 rootCtx；写路径每次调用，动态生效）。
 	resync func() error
+	// expertValidator 钉住专家引用校验缝（组合根注入 SessionSvc.ValidateExpertSlug
+	// 单源；nil=未装配放行——存量部署零感知）。
+	expertValidator func(string) error
 }
 
 // SetTeams 注入团队域（批次一百零四；组合根装配）。
 func (s *ImSvc) SetTeams(t *identity.TeamSvc) { s.teams = t }
+
+// SetExpertValidator 注入专家引用校验缝（组合根装配）。
+func (s *ImSvc) SetExpertValidator(fn func(string) error) { s.expertValidator = fn }
 
 // NewImSvc 构造（manager/loop/creds 可为 nil=未装配，相应面回 503 语义错误）。
 func NewImSvc(db *gorm.DB, manager *im.Manager, loop *im.LoopbackChannel, creds *credentials.Store, bus *eventbus.Bus) *ImSvc {

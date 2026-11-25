@@ -2025,6 +2025,9 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 	// 主机探测走活池（批次一百八十七：治理激活后 probe_host 立即可用）
 	hostsSvc := service.NewHostSvc(mcpState.pool.Load())
 	hostsSvc.SetPoolProvider(mcpState.pool.Load)
+	// 主机建议源（表单下拉：会话目标+记忆锚点+凭证实例名册；凭据源闭包按查看者可见性收口）
+	hostsSvc.SetDB(db)
+	hostsSvc.SetCredSource(credSvc.SuggestTargetNames)
 	// 工作区面（批次四百五十五）：会话目标主机的远端只读文件视图；走活池
 	// （治理热换面后立即用新池——与 HostSvc 同款）。
 	workspaceSvc := service.NewWorkspaceSvc(sessions, mcpState.pool.Load, log, cfg.MCP.WorkspaceArchiveDir)
@@ -2033,6 +2036,10 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 	imSvc := setupIMPlane(rootCtx, cfg, app, db, sessions, attSvc, credStore, bus, log)
 	imSvc.SetTeams(teamsSvc)
 	ticketSrcSvc.SetTeams(teamsSvc)
+	// 资产引用校验缝（下拉化配套）：入口资产钉专家/链写路径单源校验（ValidateExpertSlug
+	// 兼链视图——非法 slug 此前只会在投递期静默失败）。
+	imSvc.SetExpertValidator(sessions.ValidateExpertSlug)
+	alertRouteSvc.SetChainValidator(sessions.ValidateExpertSlug)
 	// 自动化/巡检 cron 同平面团队化（批次一百零六）：规则挂团队+产出落团同款 stamp 缝。
 	autoSvc.SetTeams(teamsSvc)
 	// 记忆团队维度（批次一百一十五）：事实卡挂团+召回分层（global+本队）。

@@ -178,6 +178,16 @@ func (s *ImSvc) validateCredentialRefForKind(ctx context.Context, kind, ref stri
 	return nil
 }
 
+// validateExpertRef 钉住专家引用校验（空=自动路由放行）：slug 须在专家名册或链视图
+// （SessionSvc.ValidateExpertSlug 单源，组合根注入闭包；未装配=放行——存量部署零感知）。
+// 此前 expert 自由文本不校验，存量通道挂未知 slug 只在投递期失败（静默积压）。
+func (s *ImSvc) validateExpertRef(expert string) error {
+	if expert == "" || s.expertValidator == nil {
+		return nil
+	}
+	return s.expertValidator(expert)
+}
+
 // apply 写路径收口：写库（fn）→ Resync → 审计。Resync 失败不回滚落库（配置即
 // 事实，错误透传给调用方「已保存但生效失败」）。
 func (s *ImSvc) apply(ctx context.Context, fn func() error, typ, slug, operator string, payload map[string]any) error {
@@ -214,6 +224,9 @@ func (s *ImSvc) CreateChannel(ctx context.Context, in ChannelInput, v identity.V
 	if err := s.validateCredentialRefForKind(ctx, in.Kind, in.CredentialRef, v, mine); err != nil {
 		return err
 	}
+	if err := s.validateExpertRef(in.Expert); err != nil {
+		return err
+	}
 	if _, err := repo.GetImChannelBySlug(ctx, s.db, in.Slug); err == nil {
 		return ekiterrors.NewBadRequestError("通道 slug 已存在: " + in.Slug)
 	}
@@ -248,6 +261,9 @@ func (s *ImSvc) UpdateChannel(ctx context.Context, slug string, in ChannelInput,
 		return err
 	}
 	if err := s.validateCredentialRefForKind(ctx, in.Kind, in.CredentialRef, v, mine); err != nil {
+		return err
+	}
+	if err := s.validateExpertRef(in.Expert); err != nil {
 		return err
 	}
 	row.Kind = in.Kind

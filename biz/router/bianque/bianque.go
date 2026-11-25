@@ -297,6 +297,7 @@ func Register(r *server.Hertz) {
 			{
 				_hosts := _v1.Group("/hosts", _hostsMw()...)
 				_hosts.GET("/probe", append(_probehostMw(), bianque.ProbeHost)...)
+				_hosts.GET("/suggest", append(_hostsuggestMw(), bianque.HostSuggest)...)
 			}
 			{
 				_im := _v1.Group("/im", _imMw()...)

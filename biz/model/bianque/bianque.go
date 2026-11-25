@@ -238,6 +238,8 @@ type BianqueAPI interface {
 	GetCaseReport(ctx context.Context, req *session.GetCaseReportReq) (r string, err error)
 	// 目标机连通性预检（创建会话前；经 ask-ops MCP probe_host，继承 ssh config 别名/跳板语义）
 	ProbeHost(ctx context.Context, req *session.HostProbeReq) (r *session.HostProbeView, err error)
+	// 主机/集群建议（表单下拉数据源：历史会话目标 + 记忆锚点 + SSH 凭证实例，登录即可读）
+	HostSuggest(ctx context.Context) (r *session.HostSuggestView, err error)
 	// 专家名册（平台化：领域包元数据+路由元数据+启停态+锁标记）
 	ListExperts(ctx context.Context) (r *expert.ListExpertsView, err error)
 	// 灵魂只读透出（批次二百三十五「灵魂设定」：平台灵魂段+专家角色 prompt+路由描述，
@@ -1296,6 +1298,14 @@ func (p *BianqueAPIClient) ProbeHost(ctx context.Context, req *session.HostProbe
 	_args.Req = req
 	var _result BianqueAPIProbeHostResult
 	if err = p.Client_().Call(ctx, "ProbeHost", &_args, &_result); err != nil {
+		return
+	}
+	return _result.GetSuccess(), nil
+}
+func (p *BianqueAPIClient) HostSuggest(ctx context.Context) (r *session.HostSuggestView, err error) {
+	var _args BianqueAPIHostSuggestArgs
+	var _result BianqueAPIHostSuggestResult
+	if err = p.Client_().Call(ctx, "HostSuggest", &_args, &_result); err != nil {
 		return
 	}
 	return _result.GetSuccess(), nil
@@ -2576,6 +2586,7 @@ func NewBianqueAPIProcessor(handler BianqueAPI) *BianqueAPIProcessor {
 	self.AddToProcessorMap("Decide", &bianqueAPIProcessorDecide{handler: handler})
 	self.AddToProcessorMap("GetCaseReport", &bianqueAPIProcessorGetCaseReport{handler: handler})
 	self.AddToProcessorMap("ProbeHost", &bianqueAPIProcessorProbeHost{handler: handler})
+	self.AddToProcessorMap("HostSuggest", &bianqueAPIProcessorHostSuggest{handler: handler})
 	self.AddToProcessorMap("ListExperts", &bianqueAPIProcessorListExperts{handler: handler})
 	self.AddToProcessorMap("GetExpertSoul", &bianqueAPIProcessorGetExpertSoul{handler: handler})
 	self.AddToProcessorMap("SetExpertEnabled", &bianqueAPIProcessorSetExpertEnabled{handler: handler})
@@ -6696,6 +6707,54 @@ func (p *bianqueAPIProcessorProbeHost) Process(ctx context.Context, seqId int32,
 		result.Success = retval
 	}
 	if err2 = oprot.WriteMessageBegin("ProbeHost", thrift.REPLY, seqId); err2 != nil {
+		err = err2
+	}
+	if err2 = result.Write(oprot); err == nil && err2 != nil {
+		err = err2
+	}
+	if err2 = oprot.WriteMessageEnd(); err == nil && err2 != nil {
+		err = err2
+	}
+	if err2 = oprot.Flush(ctx); err == nil && err2 != nil {
+		err = err2
+	}
+	if err != nil {
+		return
+	}
+	return true, err
+}
+
+type bianqueAPIProcessorHostSuggest struct {
+	handler BianqueAPI
+}
+
+func (p *bianqueAPIProcessorHostSuggest) Process(ctx context.Context, seqId int32, iprot, oprot thrift.TProtocol) (success bool, err thrift.TException) {
+	args := BianqueAPIHostSuggestArgs{}
+	if err = args.Read(iprot); err != nil {
+		iprot.ReadMessageEnd()
+		x := thrift.NewTApplicationException(thrift.PROTOCOL_ERROR, err.Error())
+		oprot.WriteMessageBegin("HostSuggest", thrift.EXCEPTION, seqId)
+		x.Write(oprot)
+		oprot.WriteMessageEnd()
+		oprot.Flush(ctx)
+		return false, err
+	}
+
+	iprot.ReadMessageEnd()
+	var err2 error
+	result := BianqueAPIHostSuggestResult{}
+	var retval *session.HostSuggestView
+	if retval, err2 = p.handler.HostSuggest(ctx); err2 != nil {
+		x := thrift.NewTApplicationException(thrift.INTERNAL_ERROR, "Internal error processing HostSuggest: "+err2.Error())
+		oprot.WriteMessageBegin("HostSuggest", thrift.EXCEPTION, seqId)
+		x.Write(oprot)
+		oprot.WriteMessageEnd()
+		oprot.Flush(ctx)
+		return true, err2
+	} else {
+		result.Success = retval
+	}
+	if err2 = oprot.WriteMessageBegin("HostSuggest", thrift.REPLY, seqId); err2 != nil {
 		err = err2
 	}
 	if err2 = result.Write(oprot); err == nil && err2 != nil {
@@ -36847,6 +36906,237 @@ func (p *BianqueAPIProbeHostResult) String() string {
 		return "<nil>"
 	}
 	return fmt.Sprintf("BianqueAPIProbeHostResult(%+v)", *p)
+
+}
+
+type BianqueAPIHostSuggestArgs struct {
+}
+
+func NewBianqueAPIHostSuggestArgs() *BianqueAPIHostSuggestArgs {
+	return &BianqueAPIHostSuggestArgs{}
+}
+
+func (p *BianqueAPIHostSuggestArgs) InitDefault() {
+}
+
+var fieldIDToName_BianqueAPIHostSuggestArgs = map[int16]string{}
+
+func (p *BianqueAPIHostSuggestArgs) Read(iprot thrift.TProtocol) (err error) {
+
+	var fieldTypeId thrift.TType
+	var fieldId int16
+
+	if _, err = iprot.ReadStructBegin(); err != nil {
+		goto ReadStructBeginError
+	}
+
+	for {
+		_, fieldTypeId, fieldId, err = iprot.ReadFieldBegin()
+		if err != nil {
+			goto ReadFieldBeginError
+		}
+		if fieldTypeId == thrift.STOP {
+			break
+		}
+		if err = iprot.Skip(fieldTypeId); err != nil {
+			goto SkipFieldTypeError
+		}
+		if err = iprot.ReadFieldEnd(); err != nil {
+			goto ReadFieldEndError
+		}
+	}
+	if err = iprot.ReadStructEnd(); err != nil {
+		goto ReadStructEndError
+	}
+
+	return nil
+ReadStructBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T read struct begin error: ", p), err)
+ReadFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T read field %d begin error: ", p, fieldId), err)
+SkipFieldTypeError:
+	return thrift.PrependError(fmt.Sprintf("%T skip field type %d error", p, fieldTypeId), err)
+
+ReadFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T read field end error", p), err)
+ReadStructEndError:
+	return thrift.PrependError(fmt.Sprintf("%T read struct end error: ", p), err)
+}
+
+func (p *BianqueAPIHostSuggestArgs) Write(oprot thrift.TProtocol) (err error) {
+	if err = oprot.WriteStructBegin("HostSuggest_args"); err != nil {
+		goto WriteStructBeginError
+	}
+	if p != nil {
+	}
+	if err = oprot.WriteFieldStop(); err != nil {
+		goto WriteFieldStopError
+	}
+	if err = oprot.WriteStructEnd(); err != nil {
+		goto WriteStructEndError
+	}
+	return nil
+WriteStructBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write struct begin error: ", p), err)
+WriteFieldStopError:
+	return thrift.PrependError(fmt.Sprintf("%T write field stop error: ", p), err)
+WriteStructEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write struct end error: ", p), err)
+}
+
+func (p *BianqueAPIHostSuggestArgs) String() string {
+	if p == nil {
+		return "<nil>"
+	}
+	return fmt.Sprintf("BianqueAPIHostSuggestArgs(%+v)", *p)
+
+}
+
+type BianqueAPIHostSuggestResult struct {
+	Success *session.HostSuggestView `thrift:"success,0,optional"`
+}
+
+func NewBianqueAPIHostSuggestResult() *BianqueAPIHostSuggestResult {
+	return &BianqueAPIHostSuggestResult{}
+}
+
+func (p *BianqueAPIHostSuggestResult) InitDefault() {
+}
+
+var BianqueAPIHostSuggestResult_Success_DEFAULT *session.HostSuggestView
+
+func (p *BianqueAPIHostSuggestResult) GetSuccess() (v *session.HostSuggestView) {
+	if !p.IsSetSuccess() {
+		return BianqueAPIHostSuggestResult_Success_DEFAULT
+	}
+	return p.Success
+}
+
+var fieldIDToName_BianqueAPIHostSuggestResult = map[int16]string{
+	0: "success",
+}
+
+func (p *BianqueAPIHostSuggestResult) IsSetSuccess() bool {
+	return p.Success != nil
+}
+
+func (p *BianqueAPIHostSuggestResult) Read(iprot thrift.TProtocol) (err error) {
+
+	var fieldTypeId thrift.TType
+	var fieldId int16
+
+	if _, err = iprot.ReadStructBegin(); err != nil {
+		goto ReadStructBeginError
+	}
+
+	for {
+		_, fieldTypeId, fieldId, err = iprot.ReadFieldBegin()
+		if err != nil {
+			goto ReadFieldBeginError
+		}
+		if fieldTypeId == thrift.STOP {
+			break
+		}
+
+		switch fieldId {
+		case 0:
+			if fieldTypeId == thrift.STRUCT {
+				if err = p.ReadField0(iprot); err != nil {
+					goto ReadFieldError
+				}
+			} else if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		default:
+			if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		}
+		if err = iprot.ReadFieldEnd(); err != nil {
+			goto ReadFieldEndError
+		}
+	}
+	if err = iprot.ReadStructEnd(); err != nil {
+		goto ReadStructEndError
+	}
+
+	return nil
+ReadStructBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T read struct begin error: ", p), err)
+ReadFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T read field %d begin error: ", p, fieldId), err)
+ReadFieldError:
+	return thrift.PrependError(fmt.Sprintf("%T read field %d '%s' error: ", p, fieldId, fieldIDToName_BianqueAPIHostSuggestResult[fieldId]), err)
+SkipFieldError:
+	return thrift.PrependError(fmt.Sprintf("%T field %d skip type %d error: ", p, fieldId, fieldTypeId), err)
+
+ReadFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T read field end error", p), err)
+ReadStructEndError:
+	return thrift.PrependError(fmt.Sprintf("%T read struct end error: ", p), err)
+}
+
+func (p *BianqueAPIHostSuggestResult) ReadField0(iprot thrift.TProtocol) error {
+	_field := session.NewHostSuggestView()
+	if err := _field.Read(iprot); err != nil {
+		return err
+	}
+	p.Success = _field
+	return nil
+}
+
+func (p *BianqueAPIHostSuggestResult) Write(oprot thrift.TProtocol) (err error) {
+	var fieldId int16
+	if err = oprot.WriteStructBegin("HostSuggest_result"); err != nil {
+		goto WriteStructBeginError
+	}
+	if p != nil {
+		if err = p.writeField0(oprot); err != nil {
+			fieldId = 0
+			goto WriteFieldError
+		}
+	}
+	if err = oprot.WriteFieldStop(); err != nil {
+		goto WriteFieldStopError
+	}
+	if err = oprot.WriteStructEnd(); err != nil {
+		goto WriteStructEndError
+	}
+	return nil
+WriteStructBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write struct begin error: ", p), err)
+WriteFieldError:
+	return thrift.PrependError(fmt.Sprintf("%T write field %d error: ", p, fieldId), err)
+WriteFieldStopError:
+	return thrift.PrependError(fmt.Sprintf("%T write field stop error: ", p), err)
+WriteStructEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write struct end error: ", p), err)
+}
+
+func (p *BianqueAPIHostSuggestResult) writeField0(oprot thrift.TProtocol) (err error) {
+	if p.IsSetSuccess() {
+		if err = oprot.WriteFieldBegin("success", thrift.STRUCT, 0); err != nil {
+			goto WriteFieldBeginError
+		}
+		if err := p.Success.Write(oprot); err != nil {
+			return err
+		}
+		if err = oprot.WriteFieldEnd(); err != nil {
+			goto WriteFieldEndError
+		}
+	}
+	return nil
+WriteFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 0 begin error: ", p), err)
+WriteFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 0 end error: ", p), err)
+}
+
+func (p *BianqueAPIHostSuggestResult) String() string {
+	if p == nil {
+		return "<nil>"
+	}
+	return fmt.Sprintf("BianqueAPIHostSuggestResult(%+v)", *p)
 
 }
 

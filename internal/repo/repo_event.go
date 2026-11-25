@@ -181,15 +181,15 @@ func LastEventAt(ctx context.Context, db *gorm.DB, sessionID string) (time.Time,
 	case time.Time:
 		return v, nil
 	case string:
-		return parseEventTime(v)
+		return ParseEventTime(v)
 	case []byte:
-		return parseEventTime(string(v))
+		return ParseEventTime(string(v))
 	default:
 		return time.Time{}, fmt.Errorf("LastEventAt: 未知的 MAX(created_at) 类型 %T", last)
 	}
 }
 
-func parseEventTime(s string) (time.Time, error) {
+func ParseEventTime(s string) (time.Time, error) {
 	s = strings.TrimSpace(s)
 	// 多 layout 容错归一（oekit/pkg v0.37.0 timex.ParseFirst，first-match）：方言记录
 	// 即优先序，无值/坏值统一 (零值, false)，包装留调用方。

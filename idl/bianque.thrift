@@ -291,6 +291,9 @@ service BianqueAPI {
     // 目标机连通性预检（创建会话前；经 ask-ops MCP probe_host，继承 ssh config 别名/跳板语义）
     session.HostProbeView ProbeHost(1: session.HostProbeReq req) (api.get="/api/v1/hosts/probe")
 
+    // 主机/集群建议（表单下拉数据源：历史会话目标 + 记忆锚点 + SSH 凭证实例，登录即可读）
+    session.HostSuggestView HostSuggest() (api.get="/api/v1/hosts/suggest")
+
     // 专家名册（平台化：领域包元数据+路由元数据+启停态+锁标记）
     expert.ListExpertsView ListExperts() (api.get="/api/v1/experts")
 

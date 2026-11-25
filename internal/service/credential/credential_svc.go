@@ -395,6 +395,28 @@ func (s *CredentialSvc) List(ctx context.Context, v identity.Viewer) ([]Credenti
 	return out, nil
 }
 
+// SuggestTargetNames 主机建议面凭据源（组合根注入 hostdiag.HostSvc）：SSH 实例名 =
+// 平台侧登记的目标主机名册（~/.ssh/config 别名），kubeconfig 实例名 = 集群名册。
+// 只出 enabled 实例；可见性复用 List 单源（CredentialVisibleTo），不发掩码/明文。
+func (s *CredentialSvc) SuggestTargetNames(ctx context.Context, v identity.Viewer) (hosts []string, clusters []string) {
+	rows, err := s.List(ctx, v)
+	if err != nil {
+		return nil, nil
+	}
+	for i := range rows {
+		if !rows[i].Enabled {
+			continue
+		}
+		switch rows[i].Type {
+		case "ssh":
+			hosts = append(hosts, rows[i].Name)
+		case "kubeconfig":
+			clusters = append(clusters, rows[i].Name)
+		}
+	}
+	return hosts, clusters
+}
+
 // CredentialVisibleTo 凭证作用域可见性判定单源（批次一百零四从 List 内联抽出）：
 // global（空/词表）恒真；team=mine 含 TeamID；user=本人；未知词表=不可见。
 // 入口平面引用校验（IM 通道/工单源建改时「非 admin 只能引可见凭证」）同源消费，

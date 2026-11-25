@@ -12,6 +12,7 @@ import (
 
 	"github.com/cloudwego/eino/components/tool"
 	agentkitmcp "github.com/oagentkit/mcpkit/mcp"
+	"gorm.io/gorm"
 
 	"git.enjoye.top/enjoydream/bianque/internal/mcpclient"
 	"git.enjoye.top/enjoydream/bianque/internal/metrics"
@@ -48,6 +49,9 @@ type HostSvc struct {
 	pool *agentkitmcp.Pool
 	// poolFn 活池 provider（批次一百八十七治理热换面；非 nil 时优先于 pool 字段）
 	poolFn func() *agentkitmcp.Pool
+	// db/credSource 主机建议聚合源（Suggest 专用；nil=对应源为空，下拉降级自由输入）
+	db         *gorm.DB
+	credSource CredSourceFn
 }
 
 func NewHostSvc(pool *agentkitmcp.Pool) *HostSvc { return &HostSvc{pool: pool} }

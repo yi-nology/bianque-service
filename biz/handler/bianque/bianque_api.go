@@ -6913,3 +6913,25 @@ func MarkSessionRead(ctx context.Context, c *app.RequestContext) {
 	resp := new(session.MarkSessionReadView)
 	c.JSON(consts.StatusOK, resp)
 }
+
+// HostSuggest 主机/集群建议（表单下拉数据源）：登录即可读——主机名/IP 属内网拓扑
+// （半敏感），匿名不放行；凭据源按查看者可见性收口，会话源按属主收口（admin 全量）。
+// @router /api/v1/hosts/suggest [GET]
+func HostSuggest(ctx context.Context, c *app.RequestContext) {
+	if !requireLogin(ctx, c) {
+		return
+	}
+	sug := deps.Hosts.Suggest(ctx, viewerOf(c))
+	resp := &session.HostSuggestView{
+		Hosts:    make([]*session.HostSuggestItem, 0, len(sug.Hosts)),
+		Clusters: sug.Clusters,
+	}
+	for i := range sug.Hosts {
+		resp.Hosts = append(resp.Hosts, &session.HostSuggestItem{
+			Host:     sug.Hosts[i].Host,
+			Source:   sug.Hosts[i].Source,
+			LastUsed: sug.Hosts[i].LastUsed,
+		})
+	}
+	mw.SuccessResp(c, resp)
+}

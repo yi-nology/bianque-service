@@ -1487,3 +1487,8 @@ func _marksessionreadMw() []app.HandlerFunc {
 	// your code...
 	return nil
 }
+
+func _hostsuggestMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}

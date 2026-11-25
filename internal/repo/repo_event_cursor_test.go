@@ -201,24 +201,24 @@ func TestLastEventAt(t *testing.T) {
 	}
 }
 
-// 判据 6：parseEventTime 的解析面与失败面。
+// 判据 6：ParseEventTime 的解析面与失败面。
 func TestParseEventTime(t *testing.T) {
-	if _, err := parseEventTime("不是时间"); err == nil {
+	if _, err := ParseEventTime("不是时间"); err == nil {
 		t.Fatal("无法解析的时间应报错")
 	}
-	got, err := parseEventTime("2026-09-10 01:12:09")
+	got, err := ParseEventTime("2026-09-10 01:12:09")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if got.Year() != 2026 || got.Month() != 9 || got.Day() != 10 {
 		t.Fatalf("应解析出日期: %v", got)
 	}
-	if _, err := parseEventTime("2026-09-10T01:12:09Z"); err != nil {
+	if _, err := ParseEventTime("2026-09-10T01:12:09Z"); err != nil {
 		t.Fatalf("RFC3339 应可解析: %v", err)
 	}
 	// GORM/glebarez 的**实写 wire 形态**（带纳秒+偏移）——layout 列表首项存在的唯一
 	// 理由。断言到瞬间值而不只判 err：偏移量被忽略或该项丢失都会在这里露出来。
-	got, err = parseEventTime("2026-09-10 01:12:09.79612+08:00")
+	got, err = ParseEventTime("2026-09-10 01:12:09.79612+08:00")
 	if err != nil {
 		t.Fatalf("GORM 带偏移形态应可解析: %v", err)
 	}

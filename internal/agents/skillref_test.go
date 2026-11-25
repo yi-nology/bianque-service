@@ -89,3 +89,19 @@ func TestPackMCPDirNotExpert(t *testing.T) {
 		t.Fatal("mcp 不应注册为专家 slug")
 	}
 }
+
+// TestPackRuntimeDirNotExpert 包自带运行时代码目录（<包>/runtime/，kylin-insight v0.7.x）
+// 不得被当专家目录扫描（批697：hub 包新增 runtime/ 时 43 升级报
+// 「kylin-insight/runtime: open .../agent.yaml: no such file or directory」）。
+func TestPackRuntimeDirNotExpert(t *testing.T) {
+	fs := skillFS()
+	fs["os-basics/runtime/cmd/kylin-insight-mcp/main.go"] = mf("package main\n")
+	fs["os-basics/bin/README"] = mf("binary drop dir\n")
+	fs["os-basics/data/.keep"] = mf("")
+	reg, _, _, _ := load(t, fs, 5)
+	for _, slug := range []string{"runtime", "bin", "data"} {
+		if _, ok := reg.Get(slug); ok {
+			t.Fatalf("%s 不应注册为专家 slug", slug)
+		}
+	}
+}

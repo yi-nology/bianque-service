@@ -531,6 +531,18 @@ func loadPack(fsys fs.FS, pack string, defs *[]*AgentDef, entries *[]*RouteEntry
 			continue
 		case "render": // 包内图表映射规则（<包>/render/charts.yaml），非专家
 			continue
+		case "runtime":
+			// 包自带运行时代码（批697，kylin-insight v0.7.x 起）：`<包>/runtime/` 是
+			// 独立 Go 模块（pack 自有 MCP server 源码，构建产物另行部署），不是专家目录。
+			// 不跳过的话 loader 会去找 runtime/agent.yaml ⇒ 整个包 reload 失败（旧视图
+			// 继续服务）——hub 包先于平台引入新目录时的典型漂移面。
+			continue
+		case "bin":
+			// 包内可执行产物目录（预留：runtime 构建产物落点），非专家。
+			continue
+		case "data":
+			// 包运行时私有数据目录（预留：SQLite/缓存），非专家。
+			continue
 		}
 		baseDir := path.Join(pack, d.Name())
 		raw, err := fs.ReadFile(fsys, path.Join(baseDir, "agent.yaml"))

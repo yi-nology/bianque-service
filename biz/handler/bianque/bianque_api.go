@@ -2572,10 +2572,28 @@ func ListAccessLogs(ctx context.Context, c *app.RequestContext) {
 	if !bindReq(c, &req, "请求参数非法") {
 		return
 	}
-	rows, err := repo.ListAccessLogs(ctx, deps.DB, repo.AccessLogFilter{
+	f := repo.AccessLogFilter{
 		Identity: req.Identity, IP: req.IP, PathPrefix: req.PathPrefix,
 		Limit: int(req.Limit), Offset: int(req.Offset),
-	})
+	}
+	// 时间窗（RFC3339；解析失败 400——与 audit 面 ListAuditLog 同款口径）。
+	if req.From != "" {
+		t, err := time.Parse(time.RFC3339, req.From)
+		if err != nil {
+			mw.Fail(ctx, c, ekiterrors.NewBadRequestError("from 须为 RFC3339 时间"))
+			return
+		}
+		f.From = t
+	}
+	if req.To != "" {
+		t, err := time.Parse(time.RFC3339, req.To)
+		if err != nil {
+			mw.Fail(ctx, c, ekiterrors.NewBadRequestError("to 须为 RFC3339 时间"))
+			return
+		}
+		f.To = t
+	}
+	rows, err := repo.ListAccessLogs(ctx, deps.DB, f)
 	if err != nil {
 		mw.Fail(ctx, c, err)
 		return

@@ -18,11 +18,14 @@ func InsertAccessLogs(ctx context.Context, db *gorm.DB, rows []model.AccessLog) 
 	return db.WithContext(ctx).Create(&rows).Error
 }
 
-// AccessLogFilter 查询过滤（identity/ip 精确匹配，pathPrefix 前缀匹配；均空=不过滤）。
+// AccessLogFilter 查询过滤（identity/ip 精确匹配，pathPrefix 前缀匹配，时间窗闭区间；
+// 均零值=不过滤）。
 type AccessLogFilter struct {
 	Identity   string
 	IP         string
 	PathPrefix string
+	From       time.Time
+	To         time.Time
 	Limit      int
 	Offset     int
 }
@@ -30,6 +33,12 @@ type AccessLogFilter struct {
 // ListAccessLogs 行为日志分页查询（新→旧；管理面 admin-only）。
 func ListAccessLogs(ctx context.Context, db *gorm.DB, f AccessLogFilter) ([]model.AccessLog, error) {
 	q := db.WithContext(ctx).Model(&model.AccessLog{})
+	if !f.From.IsZero() {
+		q = q.Where("ts >= ?", f.From)
+	}
+	if !f.To.IsZero() {
+		q = q.Where("ts <= ?", f.To)
+	}
 	if f.Identity != "" {
 		q = q.Where("identity = ?", f.Identity)
 	}

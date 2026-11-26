@@ -79,12 +79,14 @@ for a in "$@"; do
 done
 
 cd "${ROOT}"
-# ⚠️ 版本号有两个来源：① **二进制内嵌的**（构建时的 commit）② **HEAD**。
+# ⚠️ 版本号有两个来源：① **二进制内嵌的**（Makefile LDFLAGS 戳）② **本仓 HEAD**。
 #   BQ_DEPLOY_SKIP_BUILD=1 时两者可以不同（产物来自上一次构建）⇒ 版本核对必须比对
 #   **产物真正携带的版本**，否则门禁会拿 HEAD 去对旧产物 ⇒ 假红。
-#   ⇒ 允许用 BQ_DEPLOY_VER 显式声明「本次产物的版本」；缺省仍取 HEAD（此时若产物
-#     来自旧 commit，版本核对会红——**那是对的**，它在告诉你产物不是 HEAD 构建的）。
-VER="${BQ_DEPLOY_VER:-$(git rev-parse --short HEAD)}"
+#   ⇒ 允许用 BQ_DEPLOY_VER 显式声明「本次产物的版本」；缺省**与 Makefile VERSION
+#     同源**（git describe --tags --always --dirty）——版本闸是精确比对，戳形错位
+#     即假红（2026-11-26 实弹：二进制带 v0.2.0-35-g417be78a，脚本期望 417be78a，
+#     部署实质成功却判红）。仓打 tag 后 describe 形态≠裸短 sha，两侧必须同形。
+VER="${BQ_DEPLOY_VER:-$(git describe --tags --always --dirty 2>/dev/null || echo dev)}"
 echo "── 部署版本 ${VER}（模式: ${MODE}）"
 
 # ── 连通性预检（批次五百四十九）──

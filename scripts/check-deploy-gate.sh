@@ -400,7 +400,9 @@ esac
 exit 0
 STUBEOF
 chmod +x "$STUB/bin"/* 2>/dev/null
-export STUB_EXPECT_VER="$(git -C "$ROOT" rev-parse --short HEAD)"
+# 与发版脚本缺省 VER 同形（Makefile VERSION=git describe）：stub 回报的「容器内版本」
+# 必须是脚本真正会期望的形态，否则 ⑭ 行为测试因戳形错位假红（2026-11-26 实弹）。
+export STUB_EXPECT_VER="$(git -C "$ROOT" describe --tags --always --dirty 2>/dev/null || echo dev)"
 # 目标指向不可达地址：万一 stub 失效，真实 ssh/rsync 也够不到生产（安全兜底）
 deploy_out="$(PATH="$STUB/bin:$PATH" \
   BQ_DEPLOY_REMOTE="deploy-gate-test@127.0.0.1:1" \

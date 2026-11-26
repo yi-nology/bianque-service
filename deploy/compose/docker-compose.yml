@@ -23,6 +23,11 @@ services:
       #    ⇒ 零新增端口，代价是主服务面要动鉴权白名单。
       - "8990:8990"
     environment:
+      # PATH 前插 /app/data/bin（批705 实弹）：stdio 型包自带 runtime（kylin-insight-pack-mcp
+      # 等）的包声明 command 走 PATH 查找，二进制按 zentao-shim 惯例落宿主 data/bin
+      # （容器 /app/data/bin 挂载可见）——不插这条，markettool 装的 stdio 包 MCP 起不来
+      # （probe 报 executable file not found in $PATH）。
+      PATH: /app/data/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
       OPENAI_API_KEY: ${OPENAI_API_KEY:?请在 .env 提供 OPENAI_API_KEY}
       BQ_CREDENTIAL_KEY: ${BQ_CREDENTIAL_KEY:-}
       TZ: Asia/Shanghai

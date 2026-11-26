@@ -7,9 +7,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"slices"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	ekiterrors "github.com/oekit/pkg/errors"
@@ -112,6 +114,50 @@ func (s *InventorySvc) ProbeMCPServer(ctx context.Context, server string) (McpPr
 		return McpProbeResult{Status: "unknown"}, nil
 	}
 	return s.probeFn(ctx, server), nil
+}
+
+// WarmupMCPServers 启动/热换面后台预热（批七百零七）：池是新装的，url/stdio server
+// 首用才建连（Pool 惰性）——首个诊断会话把「连不上/工具面空」的代价付在用户头上
+//（实弹 2026-11-26 43：重启后 kylin-insight 一直 unknown，首场会话拿不到 Kylin 面）。
+// 对 enabled server 逐个跑 probeFn（真实建连+tools/list，目录有缓存=重复探测廉价）；
+// 单 server 失败只记 Warn 不阻塞（预热是尽力而为，面还是惰性兜底）。4 并发封顶，
+// 整体 45s 封顶——预热不挡启动。
+func (s *InventorySvc) WarmupMCPServers(ctx context.Context) {
+	if s.probeFn == nil {
+		return
+	}
+	names := make([]string, 0, len(s.mcpServers))
+	for name, cfg := range s.mcpServers {
+		if cfg.IsEnabled() {
+			names = append(names, name)
+		}
+	}
+	sort.Strings(names)
+	sem := make(chan struct{}, 4)
+	var wg sync.WaitGroup
+	for _, name := range names {
+		wg.Add(1)
+		go func(name string) {
+			defer wg.Done()
+			sem <- struct{}{}
+			defer func() { <-sem }()
+			pctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+			defer cancel()
+			res := s.probeFn(pctx, name)
+			if res.Status == "connected" {
+				log.Printf("MCP 预热 connected: %s（%d 工具）", name, res.ToolCount)
+			} else {
+				log.Printf("[WARN] MCP 预热未连上: %s status=%s err=%s", name, res.Status, res.LastError)
+			}
+		}(name)
+	}
+	done := make(chan struct{})
+	go func() { wg.Wait(); close(done) }()
+	select {
+	case <-done:
+	case <-time.After(45 * time.Second):
+		log.Printf("[WARN] MCP 预热超时收口（惰性兜底照旧）")
+	}
 }
 
 // PreseedMCPToolMetrics 启动期按血缘授予面预播种 MCP 工具指标 0 值序列（批次五十

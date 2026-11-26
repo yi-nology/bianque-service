@@ -1654,6 +1654,8 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 		experts.SetMCPConf(eff)   // requires_mcp 警告数据源跟活
 		inventory.SetMCPConf(eff) // 无锁赋值：本闭包在 inventory s.mu 锁内被调
 		inventory.PreseedMCPToolMetrics()
+		// MCP 预热（批七百零七）：新池惰性建连，首个会话不该付冷启动代价
+		go inventory.WarmupMCPServers(context.Background())
 		return experts.Resync()
 	}
 	inventory.SetGovApply(govApply)

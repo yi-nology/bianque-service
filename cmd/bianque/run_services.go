@@ -326,6 +326,8 @@ func setupInventory(rootCtx context.Context, cfg *conf.Config, db *gorm.DB, bus 
 	// 不出现在 /metrics（client_golang 语义）——按血缘授予面（确定部署清单）播 0 值
 	// 序列，t0 即完整可见（告警 absent()/看板无空窗）。
 	inventory.PreseedMCPToolMetrics()
+	// MCP 预热（批七百零七）：新池惰性建连，首个会话不该付冷启动代价
+	go inventory.WarmupMCPServers(context.Background())
 	// 插件总览（插件化可视化页）：包凭证类型归属 + requires_credentials 满足态。
 	inventory.SetPackCredentialTypes(credReg.PackTypes)
 	inventory.SetCredentialMissing(func(types []string) []string { return credStore.MissingTypes(rootCtx, types) })

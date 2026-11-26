@@ -39,7 +39,9 @@ RUN CGO_ENABLED=0 go build \
     -ldflags "-s -w -X main.version=${VERSION} \
       -X git.enjoye.top/enjoydream/ekit/version.Version=${VERSION} \
       -X git.enjoye.top/enjoydream/ekit/version.BuildCommit=${VERSION}" \
-    -o /out/bianque .
+    # 批七百零九：批646 拆仓后入口在 ./cmd/bianque（仓根已无 *.go，`go build .`
+    # 报 no Go files in /src 构建必炸）；ldflags 的 ekit/version 符号批613 后已静默无效。
+    -o /out/bianque ./cmd/bianque
 
 # ── 阶段 3：工具面（tools 无独立 go.mod：仓内无 go.work、go.mod 只在仓根，
 # tools/Makefile 实际就是靠父模块编译——原 COPY tools/go.mod 是死清单，

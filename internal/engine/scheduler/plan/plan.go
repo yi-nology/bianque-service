@@ -72,6 +72,19 @@ func normalizedRequestType(plan *protocol.Report) (string, string) {
 	return "plan", "default"
 }
 
+// normalizePlanRequestType 归一并**回写**（提审 400 残余缺口实弹 sess-1126-vdr34ukn）：
+// normalizedRequestType 只算不写——Gate.Submit 的审批单取 plan.RequestType
+// （approval_svc.Submit 只读报告字段），归一值进 spec 不进方案 ⇒ 模型漏填时空值
+// 照样以「会话/方案类型不能为空」400 打死整轮。回写后提审单/方案 JSON/审计三处同源；
+// 报告已填值不动（report 来源语义原样）。
+func normalizePlanRequestType(plan *protocol.Report) (string, string) {
+	rt, src := normalizedRequestType(plan)
+	if plan != nil && strings.TrimSpace(plan.RequestType) == "" {
+		plan.RequestType = rt
+	}
+	return rt, src
+}
+
 // MaybeSubmitDirectPlan 直派审批提请（批次一百七十七，一百五十一挂账 (a) 案落地）：
 // 直派/粘性专家产出 requires_approval 方案时提请真实审批——此前直派流从不发
 // approval_requested，报告写「待审批确认后执行」但审批单不存在（用户实弹
@@ -134,7 +147,7 @@ func (p *Planner) MaybeSubmitDirectPlan(ctx context.Context, sess *model.Session
 	}
 	expert := steps[len(steps)-1] // 直派专家环节（seq 最大者=刚落库的报告载体）
 	base := expert.Seq
-	reqType, reqTypeSource := normalizedRequestType(final)
+	reqType, reqTypeSource := normalizePlanRequestType(final)
 	if reqTypeSource != "report" {
 		p.LogWarn("直派方案报告缺 request_type，已归一 session=%s request_type=%s source=%s", sess.SessionID, reqType, reqTypeSource)
 	}
@@ -312,7 +325,7 @@ func (p *Planner) SubmitForApproval(ctx context.Context, sess *model.Session,
 	mode := policy.Normalize(sess.PolicyMode)
 	// 提审前归一 request_type（批次六百三十五）：报告缺该字段时按 action 推导，
 	// 不让上游 approval 的空值校验把整轮打成 failed。来源写入审计事件，模型漏填可追。
-	requestType, rtSource := normalizedRequestType(plan)
+	requestType, rtSource := normalizePlanRequestType(plan)
 	if rtSource != "report" {
 		p.LogWarn("方案报告缺 request_type，已归一 session=%s request_type=%s source=%s", sess.SessionID, requestType, rtSource)
 	}

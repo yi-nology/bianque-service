@@ -35,3 +35,29 @@ func TestNormalizedRequestType(t *testing.T) {
 		}
 	}
 }
+
+// 回写钉（提审 400 残余缺口 sess-1126-vdr34ukn）：归一值必须写进 plan.RequestType——
+// Gate.Submit 的审批单只读报告字段，只算不写=空值照样 400 打死整轮。
+func TestNormalizePlanRequestTypeWritesBack(t *testing.T) {
+	cases := []struct {
+		name       string
+		plan       *protocol.Report
+		wantType   string
+		wantSource string
+	}{
+		{"empty-derived-default", &protocol.Report{Recommendation: &protocol.Rec{Action: "weird"}}, "plan", "default"},
+		{"empty-derived-tune", &protocol.Report{Recommendation: &protocol.Rec{Action: "tune"}}, "tune", "action"},
+		{"empty-derived-diagnosis", &protocol.Report{Recommendation: &protocol.Rec{Action: "none"}}, "diagnosis", "action"},
+		{"filled-preserved", &protocol.Report{RequestType: "restart"}, "restart", "report"},
+		{"nil-plan-safe", nil, "plan", "default"},
+	}
+	for _, c := range cases {
+		got, src := normalizePlanRequestType(c.plan)
+		if got != c.wantType || src != c.wantSource {
+			t.Errorf("%s: got (%q,%q), want (%q,%q)", c.name, got, src, c.wantType, c.wantSource)
+		}
+		if c.plan != nil && c.plan.RequestType != c.wantType {
+			t.Errorf("%s: plan.RequestType not written back: %q", c.name, c.plan.RequestType)
+		}
+	}
+}

@@ -16,8 +16,8 @@ import (
 
 	"git.enjoye.top/enjoydream/bianque/internal/auth"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
-	"github.com/oagentkit/goagent-kernel/eventbus"
-	"github.com/oagentkit/goagent-kernel/protocol"
+	"github.com/yi-nology/goagent-kernel/eventbus"
+	"github.com/yi-nology/goagent-kernel/protocol"
 )
 
 func deciderFixture(t *testing.T) *ApprovalSvc {

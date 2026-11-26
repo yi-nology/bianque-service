@@ -8,7 +8,7 @@ package contract
 
 import (
 	"git.enjoye.top/enjoydream/bianque/internal/model"
-	"github.com/oagentkit/goagent-kernel/protocol"
+	"github.com/yi-nology/goagent-kernel/protocol"
 )
 
 type ApprovalGateSpec struct {

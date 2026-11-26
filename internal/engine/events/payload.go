@@ -1,8 +1,8 @@
 package events
 
 import (
-	"github.com/oagentkit/goagent-kernel/eventbus"
-	"github.com/oagentkit/goagent-kernel/protocol"
+	"github.com/yi-nology/goagent-kernel/eventbus"
+	"github.com/yi-nology/goagent-kernel/protocol"
 )
 
 // 事件档位（与 wire 的 level 字段同值域）。

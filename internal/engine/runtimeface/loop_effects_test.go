@@ -19,9 +19,9 @@ import (
 
 	einomodel "github.com/cloudwego/eino/components/model"
 
-	"github.com/oagentkit/goagent-kernel/sideeffect"
+	"github.com/yi-nology/goagent-kernel/sideeffect"
 
-	"github.com/oagentkit/goagent-runtime/pipeline"
+	"github.com/yi-nology/goagent-runtime/pipeline"
 )
 
 // gateProbeStore sideeffect.Store 的记录桩：只实现 RunLoop 路径会用到的语义。

@@ -8,7 +8,7 @@ import (
 	"testing"
 
 	"git.enjoye.top/enjoydream/bianque/internal/agents"
-	"github.com/oagentkit/goagent-kernel/protocol"
+	"github.com/yi-nology/goagent-kernel/protocol"
 )
 
 func chainRep(conf string, action string) *protocol.Report {

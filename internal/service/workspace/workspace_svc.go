@@ -23,9 +23,9 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/oagentkit/goagent-kernel/protocol"
 	agentkitmcp "github.com/oagentkit/mcpkit/mcp"
 	"github.com/oekit/logx"
+	"github.com/yi-nology/goagent-kernel/protocol"
 
 	"git.enjoye.top/enjoydream/bianque/internal/service/hostdiag"
 	"git.enjoye.top/enjoydream/bianque/internal/service/session"

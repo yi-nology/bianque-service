@@ -17,7 +17,7 @@ import (
 	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/service"
-	"github.com/oagentkit/goagent-kernel/eventbus"
+	"github.com/yi-nology/goagent-kernel/eventbus"
 
 	"github.com/glebarez/sqlite"
 	"gorm.io/gorm"

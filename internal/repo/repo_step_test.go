@@ -16,7 +16,7 @@ import (
 	"encoding/json"
 	"testing"
 
-	"github.com/oagentkit/goagent-kernel/contract"
+	"github.com/yi-nology/goagent-kernel/contract"
 	"gorm.io/gorm"
 
 	"git.enjoye.top/enjoydream/bianque/internal/model"

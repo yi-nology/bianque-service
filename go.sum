@@ -671,10 +671,6 @@ github.com/nxadm/tail v1.4.8/go.mod h1:+ncqLTQzXmGhMZNUePPaPqPvBxHAIsmXswZKocGu+
 github.com/nyaruka/phonenumbers v1.0.55/go.mod h1:sDaTZ/KPX5f8qyV9qN+hIm+4ZBARJrupC6LuhshJq1U=
 github.com/oagentkit/agent v0.16.0 h1:M50oDn51wYPPAk3Jqal6/9FKGhQo93quKYJg5Y+NGUM=
 github.com/oagentkit/agent v0.16.0/go.mod h1:ODb9BBThR0N2G8yZCwFAeLpa9ynlXjHSJeKl7b04Dno=
-github.com/oagentkit/goagent-kernel v0.79.0 h1:jqm1bmE3nebGSrnuAoLVNldCt7f+Q4qzbJ5KHMAB7Mw=
-github.com/oagentkit/goagent-kernel v0.79.0/go.mod h1:q09MHIgnKI7CmrER+zcgoX6T23AmQfELEEuLG3HLYYw=
-github.com/oagentkit/goagent-runtime v0.7.1 h1:QblrrZmvg2S1sP09DXI+xXOrL6uuaMzpYra2j+/CidQ=
-github.com/oagentkit/goagent-runtime v0.7.1/go.mod h1:RquHKHQDzOhWwkuGFwUiQq90ZN9pzLHZOcguj7jtn0k=
 github.com/oagentkit/guardx v0.30.0 h1:qRP488xwQ9IBruUgHVr8ogqG4zp7iAQlMwMe87vbp+c=
 github.com/oagentkit/guardx v0.30.0/go.mod h1:qWTUIglBIT4ENUzNas8VjUpv0BwOYxYqklOaxbnp1WY=
 github.com/oagentkit/llm v0.27.0 h1:cGhAFo03/O9IRIuhT5rCvrLZzSCeQxpWySTdAEiIW+g=
@@ -948,6 +944,10 @@ github.com/yargevad/filepathx v1.0.0 h1:SYcT+N3tYGi+NvazubCNlvgIPbzAk7i7y2dwg3I5
 github.com/yargevad/filepathx v1.0.0/go.mod h1:BprfX/gpYNJHJfc35GjRRpVcwWXS89gGulUIU5tK3tA=
 github.com/yi-nology/agent-memory v0.16.0 h1:tobWXn8rg8OVeU2a8qYfiL147Hi9fJQCUGsxHhMQKwY=
 github.com/yi-nology/agent-memory v0.16.0/go.mod h1:bkXdFYjvylq4Lw7jzb7jCeT0AJyy5LQtySV5ui54izs=
+github.com/yi-nology/goagent-kernel v0.80.0 h1:6AxWuZvUeunlYqOvzg4+SQaA/iAGO2po74yE8gYEh+A=
+github.com/yi-nology/goagent-kernel v0.80.0/go.mod h1:B8yCjerGneYWnrnGLe1xJ5eWMT/vKPUTtUNZKcd8XRA=
+github.com/yi-nology/goagent-runtime v0.8.0 h1:14XTIfFpl9oF4JpQhMnTUotWK/j+bY23zikFTq7jWxM=
+github.com/yi-nology/goagent-runtime v0.8.0/go.mod h1:C67Yr1F0Sj4fLHaNIpBNOCK1dia2vAEzOV359QLcdx4=
 github.com/yi-nology/gopkg v0.3.0 h1:hGBR0LL7tFVHNt7v7iNAT5KERVvJ+tiRLrcOC8DxH88=
 github.com/yi-nology/gopkg v0.3.0/go.mod h1:X3T2CQ7ayUgt+5kn4HE9QczIFtHLtOkFUI6UBnsUpIw=
 github.com/yosida95/uritemplate/v3 v3.0.2 h1:Ed3Oyj9yrmi9087+NczuL5BwkIc4wvTb5zIM+UJPGz4=

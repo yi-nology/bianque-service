@@ -9,13 +9,13 @@ import (
 	"github.com/oekit/pkg/errors"
 
 	"github.com/oagentkit/agent/roundguard"
-	"github.com/oagentkit/goagent-kernel/contract"
-	"github.com/oagentkit/goagent-kernel/invocation"
-	"github.com/oagentkit/goagent-kernel/sideeffect"
+	"github.com/yi-nology/goagent-kernel/contract"
+	"github.com/yi-nology/goagent-kernel/invocation"
+	"github.com/yi-nology/goagent-kernel/sideeffect"
 
-	"github.com/oagentkit/goagent-runtime/agentloop"
-	"github.com/oagentkit/goagent-runtime/pipeline"
-	"github.com/oagentkit/goagent-runtime/storage"
+	"github.com/yi-nology/goagent-runtime/agentloop"
+	"github.com/yi-nology/goagent-runtime/pipeline"
+	"github.com/yi-nology/goagent-runtime/storage"
 )
 
 // LoopSpec 一次 loop 路径运行的装配入参。

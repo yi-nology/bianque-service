@@ -30,8 +30,8 @@ import (
 
 	"context"
 
-	"github.com/oagentkit/goagent-kernel/sideeffect"
-	"github.com/oagentkit/goagent-runtime/adjudicate"
+	"github.com/yi-nology/goagent-kernel/sideeffect"
+	"github.com/yi-nology/goagent-runtime/adjudicate"
 
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
 )

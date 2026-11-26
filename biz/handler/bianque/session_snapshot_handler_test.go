@@ -26,7 +26,7 @@ import (
 	"git.enjoye.top/enjoydream/bianque/internal/service"
 	"git.enjoye.top/enjoydream/bianque/internal/service/identity"
 	"git.enjoye.top/enjoydream/bianque/internal/service/servicetest"
-	"github.com/oagentkit/goagent-kernel/eventbus"
+	"github.com/yi-nology/goagent-kernel/eventbus"
 )
 
 // snapshotFixture 装一个只含会话面的 deps（其余字段保持零值：两个端点都只用 Sessions），

@@ -22,7 +22,7 @@ import (
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
 	identity "git.enjoye.top/enjoydream/bianque/internal/service/identity"
 	"github.com/glebarez/sqlite"
-	"github.com/oagentkit/goagent-kernel/eventbus"
+	"github.com/yi-nology/goagent-kernel/eventbus"
 )
 
 // ─── 测试装配 ───

@@ -3,7 +3,7 @@ package flow
 import (
 	"sync"
 
-	"github.com/oagentkit/goagent-kernel/protocol"
+	"github.com/yi-nology/goagent-kernel/protocol"
 )
 
 // 图表批队列（刀2）：ChartsHook（工具收口点，可能在并行工具 goroutine）入队，

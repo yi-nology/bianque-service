@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/oagentkit/goagent-kernel/protocol"
+	"github.com/yi-nology/goagent-kernel/protocol"
 
 	"git.enjoye.top/enjoydream/bianque/internal/agents"
 )

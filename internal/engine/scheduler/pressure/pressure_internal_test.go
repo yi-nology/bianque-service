@@ -10,7 +10,7 @@ import (
 	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
-	"github.com/oagentkit/goagent-kernel/eventbus"
+	"github.com/yi-nology/goagent-kernel/eventbus"
 )
 
 // insertUsageEvent 落一条 llm_usage 事件（锚定基线数据源，payload 键与 PublishUsage 同构）。

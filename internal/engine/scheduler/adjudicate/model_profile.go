@@ -11,8 +11,8 @@ import (
 	"strings"
 
 	"git.enjoye.top/enjoydream/bianque/internal/model"
-	"github.com/oagentkit/goagent-kernel/eventbus"
 	"github.com/oagentkit/rag"
+	"github.com/yi-nology/goagent-kernel/eventbus"
 )
 
 // 裁决面子结构（god object 分解 · 第 14 簇：adjudicator 3 方法 / 三文件）。

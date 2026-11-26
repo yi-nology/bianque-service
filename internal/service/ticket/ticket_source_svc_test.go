@@ -21,7 +21,7 @@ import (
 	"git.enjoye.top/enjoydream/bianque/internal/service/identity"
 	servicetest "git.enjoye.top/enjoydream/bianque/internal/service/servicetest"
 	"git.enjoye.top/enjoydream/bianque/internal/service/session"
-	"github.com/oagentkit/goagent-kernel/eventbus"
+	"github.com/yi-nology/goagent-kernel/eventbus"
 )
 
 func newTicketSourceSvc(t *testing.T) (*TicketSourceSvc, *session.SessionSvc, *credentials.Store, *gorm.DB) {

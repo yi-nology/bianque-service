@@ -19,8 +19,8 @@ import (
 	"time"
 
 	"git.enjoye.top/enjoydream/bianque/internal/mcpclient"
-	"github.com/oagentkit/goagent-kernel/eventbus"
-	"github.com/oagentkit/goagent-kernel/protocol"
+	"github.com/yi-nology/goagent-kernel/eventbus"
+	"github.com/yi-nology/goagent-kernel/protocol"
 )
 
 // SpawnEventSink spawn 生命周期出口：sessionID+父环节 stepID（可 nil）→ 事件类型/级别/载荷。

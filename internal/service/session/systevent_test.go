@@ -8,8 +8,8 @@ import (
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/service/common"
 	"github.com/glebarez/sqlite"
-	"github.com/oagentkit/goagent-kernel/eventbus"
 	agentkitmcp "github.com/oagentkit/mcpkit/mcp"
+	"github.com/yi-nology/goagent-kernel/eventbus"
 	"gorm.io/gorm"
 )
 

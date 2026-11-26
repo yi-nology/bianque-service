@@ -21,8 +21,8 @@ import (
 	"git.enjoye.top/enjoydream/bianque/internal/service/common"
 	"git.enjoye.top/enjoydream/bianque/internal/service/credential"
 	"git.enjoye.top/enjoydream/bianque/internal/service/identity"
-	"github.com/oagentkit/goagent-kernel/eventbus"
 	ekiterrors "github.com/oekit/pkg/errors"
+	"github.com/yi-nology/goagent-kernel/eventbus"
 )
 
 // ChannelInput 通道创建/更新入参（slug 建后不可改——Update 时与路径 slug 比对）。

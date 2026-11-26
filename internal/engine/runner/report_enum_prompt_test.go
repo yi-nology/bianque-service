@@ -17,7 +17,7 @@ import (
 
 	"git.enjoye.top/enjoydream/bianque/internal/agents"
 	"github.com/oagentkit/agent/agentrun"
-	"github.com/oagentkit/goagent-kernel/protocol"
+	"github.com/yi-nology/goagent-kernel/protocol"
 )
 
 // TestDefensePromptEnumVocabPinned 防线段必须枚举 scope/decision 的全部合法值——

@@ -20,7 +20,7 @@ import (
 	"context"
 	"testing"
 
-	"github.com/oagentkit/goagent-kernel/ptc"
+	"github.com/yi-nology/goagent-kernel/ptc"
 )
 
 // TestPTCEscapeHatchOpensOnlyWhenAudited 逃逸口**只在审计门在场时**开。

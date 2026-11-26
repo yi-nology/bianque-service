@@ -15,7 +15,7 @@ import (
 	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/generalist"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
-	"github.com/oagentkit/goagent-kernel/eventbus"
+	"github.com/yi-nology/goagent-kernel/eventbus"
 )
 
 func planHandoffDB(t *testing.T) *gorm.DB {

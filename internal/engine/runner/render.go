@@ -19,7 +19,7 @@ import (
 	"time"
 
 	"github.com/cloudwego/eino/components/tool"
-	"github.com/oagentkit/goagent-kernel/protocol"
+	"github.com/yi-nology/goagent-kernel/protocol"
 
 	"git.enjoye.top/enjoydream/bianque/internal/agents"
 )

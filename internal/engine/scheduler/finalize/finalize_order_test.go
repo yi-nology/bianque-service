@@ -42,8 +42,8 @@ import (
 
 	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
-	"github.com/oagentkit/goagent-kernel/protocol"
 	akllm "github.com/oagentkit/llm"
+	"github.com/yi-nology/goagent-kernel/protocol"
 )
 
 // ── fake 依赖 ──────────────────────────────────────────────────────────

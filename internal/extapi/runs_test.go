@@ -4,8 +4,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/oagentkit/goagent-kernel/eventbus"
 	"github.com/oekit/pkg/sse"
+	"github.com/yi-nology/goagent-kernel/eventbus"
 )
 
 // runEventSource 桥 goroutine 的退订契约（批次五百七十）：响应器客户端断开时

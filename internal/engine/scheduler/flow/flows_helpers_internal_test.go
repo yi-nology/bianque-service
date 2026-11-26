@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/oagentkit/goagent-kernel/protocol"
+	"github.com/yi-nology/goagent-kernel/protocol"
 )
 
 func TestGuidanceReportAnswerProfile(t *testing.T) {

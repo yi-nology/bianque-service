@@ -11,7 +11,7 @@ import (
 	"testing"
 
 	"git.enjoye.top/enjoydream/bianque/internal/model"
-	"github.com/oagentkit/goagent-kernel/protocol"
+	"github.com/yi-nology/goagent-kernel/protocol"
 )
 
 func TestRunFanoutChildRecoversPanic(t *testing.T) {

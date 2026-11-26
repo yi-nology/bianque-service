@@ -1,9 +1,9 @@
 package contract
 
 import (
-	kdeadline "github.com/oagentkit/goagent-kernel/deadline"
-	kfinalize "github.com/oagentkit/goagent-kernel/finalize"
-	ksteer "github.com/oagentkit/goagent-kernel/steer"
+	kdeadline "github.com/yi-nology/goagent-kernel/deadline"
+	kfinalize "github.com/yi-nology/goagent-kernel/finalize"
+	ksteer "github.com/yi-nology/goagent-kernel/steer"
 )
 
 // 会话级取消/超时原因（随会话生命周期流转，收尾段按此分流；与事件发布面无关）。

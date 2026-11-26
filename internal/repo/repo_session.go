@@ -9,8 +9,8 @@ import (
 
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/policyver"
-	"github.com/oagentkit/goagent-kernel/contract"
 	"github.com/oekit/pkg/timex"
+	"github.com/yi-nology/goagent-kernel/contract"
 	"gorm.io/gorm"
 )
 

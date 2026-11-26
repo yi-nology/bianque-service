@@ -23,7 +23,7 @@ import (
 	"gorm.io/gorm/logger"
 
 	"git.enjoye.top/enjoydream/bianque/internal/model"
-	"github.com/oagentkit/goagent-kernel/protocol"
+	"github.com/yi-nology/goagent-kernel/protocol"
 )
 
 // orphanFixture 造一条指定会话状态的会话 + 两条滞留环节行（created / running）。

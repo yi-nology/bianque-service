@@ -20,8 +20,8 @@ import (
 	"git.enjoye.top/enjoydream/bianque/internal/mcpclient"
 	"github.com/oagentkit/toolgate/policy"
 
-	"github.com/oagentkit/goagent-kernel/ptc"
 	slicex "github.com/oekit/pkg/slicex"
+	"github.com/yi-nology/goagent-kernel/ptc"
 )
 
 // defaultToolTimeout 单次 MCP 工具调用缺省超时（实弹教训：stdio server 串行处理 + 请求层

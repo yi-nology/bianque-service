@@ -37,7 +37,7 @@ import (
 	"strings"
 	"testing"
 
-	kmetrics "github.com/oagentkit/goagent-kernel/metrics"
+	kmetrics "github.com/yi-nology/goagent-kernel/metrics"
 )
 
 // metricLabel 一处指标 label 声明（file:line + 指标名 + 键）。

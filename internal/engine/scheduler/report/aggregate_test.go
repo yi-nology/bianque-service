@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/oagentkit/goagent-kernel/protocol"
+	"github.com/yi-nology/goagent-kernel/protocol"
 )
 
 // TestRiskFromText 严重度词表（批次四百八十二收编 reportutil 单源后钉）：

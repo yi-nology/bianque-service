@@ -6,7 +6,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/oagentkit/goagent-kernel/scheduling"
+	"github.com/yi-nology/goagent-kernel/scheduling"
 )
 
 // TestSpawnCapacityAdmitsUpToLimit 容量闸：不超过上限的申请全部放行。

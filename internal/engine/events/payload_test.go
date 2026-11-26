@@ -8,7 +8,7 @@ import (
 
 	"git.enjoye.top/enjoydream/bianque/biz/model/session"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/events"
-	"github.com/oagentkit/goagent-kernel/eventbus"
+	"github.com/yi-nology/goagent-kernel/eventbus"
 )
 
 // canon 把任意值过一遍 JSON 再摊平：map 的键序与 int/int32/float64 的差异都归一。

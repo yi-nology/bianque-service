@@ -26,9 +26,9 @@ import (
 	"git.enjoye.top/enjoydream/bianque/internal/service/common"
 	"git.enjoye.top/enjoydream/bianque/internal/service/identity"
 	"git.enjoye.top/enjoydream/bianque/internal/service/session"
-	"github.com/oagentkit/goagent-kernel/eventbus"
 	"github.com/oagentkit/textx/textutil"
 	ekiterrors "github.com/oekit/pkg/errors"
+	"github.com/yi-nology/goagent-kernel/eventbus"
 )
 
 // ChainSvc 依赖缝（照 AutomationSvc：生产接真实面，测试注假实现）。

@@ -21,8 +21,8 @@ import (
 	einomodel "github.com/cloudwego/eino/components/model"
 	"github.com/cloudwego/eino/schema"
 
-	"github.com/oagentkit/goagent-kernel/invocation"
-	"github.com/oagentkit/goagent-runtime/pipeline"
+	"github.com/yi-nology/goagent-kernel/invocation"
+	"github.com/yi-nology/goagent-runtime/pipeline"
 )
 
 // journalStub invocation.Store 记录桩：内存 map + 自增 Seq；Advance 不做转移

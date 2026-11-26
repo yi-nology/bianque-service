@@ -8,7 +8,7 @@ import (
 	einomodel "github.com/cloudwego/eino/components/model"
 	"github.com/cloudwego/eino/schema"
 
-	"github.com/oagentkit/goagent-runtime/chat"
+	"github.com/yi-nology/goagent-runtime/chat"
 )
 
 // fakeStreamModel 流式桩：chunks 逐片入 Pipe；failStream=true 时流建立即报错

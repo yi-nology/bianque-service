@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/oagentkit/goagent-kernel/invocation"
+	"github.com/yi-nology/goagent-kernel/invocation"
 )
 
 func TestLoopReconcileVerdictExposedNameMutatingRejected(t *testing.T) {

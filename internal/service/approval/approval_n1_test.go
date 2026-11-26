@@ -18,8 +18,8 @@ import (
 
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/service/common"
-	"github.com/oagentkit/goagent-kernel/eventbus"
-	"github.com/oagentkit/goagent-kernel/protocol"
+	"github.com/yi-nology/goagent-kernel/eventbus"
+	"github.com/yi-nology/goagent-kernel/protocol"
 )
 
 func n1Fixture(t *testing.T, timeout time.Duration, build func(*ApprovalSvc) *ApprovalSvc) (*ApprovalSvc, *gorm.DB) {

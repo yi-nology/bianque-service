@@ -14,11 +14,11 @@ import (
 	"time"
 
 	einomodel "github.com/cloudwego/eino/components/model"
-	hdrain "github.com/oagentkit/goagent-kernel/drain"
 	"github.com/oekit/bootstrap"
 	nacosboot "github.com/oekit/bootstrap/nacos"
 	"github.com/oekit/concurrency/async"
 	"github.com/oekit/logx"
+	hdrain "github.com/yi-nology/goagent-kernel/drain"
 
 	"git.enjoye.top/enjoydream/bianque/internal/acp"
 	"git.enjoye.top/enjoydream/bianque/internal/agents"

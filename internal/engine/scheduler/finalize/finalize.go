@@ -18,11 +18,11 @@ import (
 	"git.enjoye.top/enjoydream/bianque/internal/metrics"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
-	"github.com/oagentkit/goagent-kernel/eventbus"
-	kfinalize "github.com/oagentkit/goagent-kernel/finalize"
-	"github.com/oagentkit/goagent-kernel/protocol"
-	ksteer "github.com/oagentkit/goagent-kernel/steer"
 	"github.com/oagentkit/textx/textutil"
+	"github.com/yi-nology/goagent-kernel/eventbus"
+	kfinalize "github.com/yi-nology/goagent-kernel/finalize"
+	"github.com/yi-nology/goagent-kernel/protocol"
+	ksteer "github.com/yi-nology/goagent-kernel/steer"
 )
 
 // 收尾面（god object 分解 · 第 8 簇：finalize 8 方法）。

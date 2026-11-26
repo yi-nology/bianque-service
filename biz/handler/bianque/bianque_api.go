@@ -73,8 +73,8 @@ import (
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
 	"git.enjoye.top/enjoydream/bianque/internal/service"
 	"git.enjoye.top/enjoydream/bianque/internal/service/packknowledge"
-	"github.com/oagentkit/goagent-kernel/eventbus"
 	"github.com/oagentkit/textx/spill"
+	"github.com/yi-nology/goagent-kernel/eventbus"
 	"github.com/yi-nology/gopkg/eventsrc"
 )
 

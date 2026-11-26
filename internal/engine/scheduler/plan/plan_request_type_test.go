@@ -8,7 +8,7 @@ package plan
 import (
 	"testing"
 
-	"github.com/oagentkit/goagent-kernel/protocol"
+	"github.com/yi-nology/goagent-kernel/protocol"
 )
 
 func TestNormalizedRequestType(t *testing.T) {

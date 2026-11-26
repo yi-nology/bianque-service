@@ -34,7 +34,7 @@ import (
 	"context"
 
 	"git.enjoye.top/enjoydream/bianque/internal/engine/runner"
-	"github.com/oagentkit/goagent-kernel/ptc"
+	"github.com/yi-nology/goagent-kernel/ptc"
 )
 
 // ptcProvider 装配 PTC 执行后端（逃逸口声明见文件头）。

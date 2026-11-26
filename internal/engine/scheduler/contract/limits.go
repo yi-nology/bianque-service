@@ -1,6 +1,6 @@
 package contract
 
-import hcontract "github.com/oagentkit/goagent-kernel/contract"
+import hcontract "github.com/yi-nology/goagent-kernel/contract"
 
 // 环节状态无类型别名（单一事实源 kernel contract 的 Status* 词表；批678 升级后
 // statemachine.Status* 已弃用为别名，直接以词表主人为准；批次二十八把裸字面量收敛于此）。

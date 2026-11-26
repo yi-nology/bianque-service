@@ -12,7 +12,7 @@ import (
 
 	"github.com/oagentkit/textx/textutil"
 
-	"github.com/oagentkit/goagent-kernel/eventbus"
+	"github.com/yi-nology/goagent-kernel/eventbus"
 )
 
 const (

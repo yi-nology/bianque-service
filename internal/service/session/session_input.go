@@ -9,8 +9,8 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/oagentkit/goagent-kernel/scheduling"
 	ekiterrors "github.com/oekit/pkg/errors"
+	"github.com/yi-nology/goagent-kernel/scheduling"
 
 	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler"
 	"git.enjoye.top/enjoydream/bianque/internal/metrics"
@@ -18,8 +18,8 @@ import (
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
 	"git.enjoye.top/enjoydream/bianque/internal/service/common"
 	"git.enjoye.top/enjoydream/bianque/internal/service/identity"
-	"github.com/oagentkit/goagent-kernel/eventbus"
 	"github.com/oagentkit/textx/textutil"
+	"github.com/yi-nology/goagent-kernel/eventbus"
 )
 
 // queueAdmission 排队准入裁决（纯函数，批次五百八十五）。

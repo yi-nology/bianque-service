@@ -19,8 +19,8 @@ import (
 	"git.enjoye.top/enjoydream/bianque/internal/metrics"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
-	"github.com/yi-nology/goagent-kernel/eventbus"
-	"github.com/yi-nology/goagent-kernel/protocol"
+	"github.com/oagentkit/goagent-kernel/eventbus"
+	"github.com/oagentkit/goagent-kernel/protocol"
 )
 
 const JudgeSlug = agents.JudgeWorkflowSlug // 单源：agents 常量（批次五十三续）

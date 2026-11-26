@@ -10,8 +10,8 @@ import (
 
 	"git.enjoye.top/enjoydream/bianque/internal/llm"
 
-	"github.com/yi-nology/goagent-runtime/agentloop"
-	"github.com/yi-nology/goagent-runtime/chat"
+	"github.com/oagentkit/goagent-runtime/agentloop"
+	"github.com/oagentkit/goagent-runtime/chat"
 )
 
 // loopEventMapper agentloop 事件 → agentrun.Event 同形事件映射器（面2 主件，

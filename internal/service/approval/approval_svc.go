@@ -17,9 +17,9 @@ import (
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
 	"git.enjoye.top/enjoydream/bianque/internal/service/audit"
 	"git.enjoye.top/enjoydream/bianque/internal/service/common"
+	"github.com/oagentkit/goagent-kernel/eventbus"
+	"github.com/oagentkit/goagent-kernel/protocol"
 	ekiterrors "github.com/oekit/pkg/errors"
-	"github.com/yi-nology/goagent-kernel/eventbus"
-	"github.com/yi-nology/goagent-kernel/protocol"
 	gapproval "github.com/yi-nology/gopkg/approval"
 )
 

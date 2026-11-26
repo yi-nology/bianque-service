@@ -16,8 +16,8 @@ import (
 
 	"git.enjoye.top/enjoydream/bianque/internal/auth"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
-	"github.com/yi-nology/goagent-kernel/eventbus"
-	"github.com/yi-nology/goagent-kernel/protocol"
+	"github.com/oagentkit/goagent-kernel/eventbus"
+	"github.com/oagentkit/goagent-kernel/protocol"
 )
 
 func separationFixture(t *testing.T) *ApprovalSvc {

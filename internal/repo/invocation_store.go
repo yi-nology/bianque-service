@@ -43,7 +43,7 @@ import (
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 
-	"github.com/yi-nology/goagent-kernel/invocation"
+	"github.com/oagentkit/goagent-kernel/invocation"
 
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 )

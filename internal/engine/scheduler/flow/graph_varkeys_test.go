@@ -5,7 +5,7 @@ import (
 	"testing"
 
 	"git.enjoye.top/enjoydream/bianque/internal/agents"
-	"github.com/yi-nology/goagent-kernel/protocol"
+	"github.com/oagentkit/goagent-kernel/protocol"
 )
 
 // ─────────────────────────────────────────────────────────────────────────────

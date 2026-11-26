@@ -11,8 +11,8 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/oagentkit/goagent-kernel/protocol"
 	"github.com/oagentkit/textx/textutil"
-	"github.com/yi-nology/goagent-kernel/protocol"
 )
 
 const (

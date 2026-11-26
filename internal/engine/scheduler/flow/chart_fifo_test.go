@@ -4,7 +4,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/yi-nology/goagent-kernel/protocol"
+	"github.com/oagentkit/goagent-kernel/protocol"
 )
 
 // 同名 FIFO：首条入先出。

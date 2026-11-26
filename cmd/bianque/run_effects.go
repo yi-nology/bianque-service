@@ -4,8 +4,8 @@ package main
 import (
 	"context"
 
+	"github.com/oagentkit/goagent-kernel/eventbus"
 	"github.com/oekit/logx"
-	"github.com/yi-nology/goagent-kernel/eventbus"
 	"gorm.io/gorm"
 
 	"git.enjoye.top/enjoydream/bianque/internal/effects"

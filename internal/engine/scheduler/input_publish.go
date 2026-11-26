@@ -8,8 +8,8 @@ package scheduler
 
 import (
 	"git.enjoye.top/enjoydream/bianque/internal/model"
+	"github.com/oagentkit/goagent-kernel/eventbus"
 	"github.com/oagentkit/textx/textutil"
-	"github.com/yi-nology/goagent-kernel/eventbus"
 )
 
 // queuedInput 已被真队列消费面取代（queue.go queuedInputs，P1-1）——bq_session_input

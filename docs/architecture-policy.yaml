@@ -65,7 +65,7 @@ modules:
   # 「声明漂移无人知」正是这张表没被执行的可观测后果。
   - id: egress
     roots: [internal/egress]
-    requires: [ext:github.com/oagentkit] # 出站面（URL 面）策略：写面校验与拨号层守卫共用同一份放行面（netguard 已上移 oagentkit/guardx，批次六百五十六；此前登记的 ext:github.com/yi-nology/goagent-kernel 随迁零依赖即撤）
+    requires: [ext:github.com/oagentkit] # 出站面（URL 面）策略：写面校验与拨号层守卫共用同一份放行面（netguard 已上移 oagentkit/guardx，批次六百五十六；此前登记的 ext:github.com/oagentkit 随迁零依赖即撤）
     owner: platform
     managed: true
     notes: 纯叶子层：只认 guardx 的 netguard 与 stdlib。拨号层守卫（netguard.DialFunc）闭合 DNS rebinding 窗口——写面校验是按 URL 判的，拨号层是按连接判的，两层同口径才不出现「分层放行」
@@ -91,7 +91,7 @@ modules:
     managed: true
   - id: repo
     roots: [internal/repo]
-    requires: [model, conf, tenantpolicy, policyver, ext:github.com/oekit, ext:github.com/yi-nology/goagent-kernel, ext:github.com/yi-nology/gopkg] # policyver：会话诞生点快照授权策略版本（批次五百一十八）；gopkg/privacy = 数据主体导出/删除注册表骨架（批次五百七十三）
+    requires: [model, conf, tenantpolicy, policyver, ext:github.com/oekit, ext:github.com/oagentkit, ext:github.com/yi-nology/gopkg] # policyver：会话诞生点快照授权策略版本（批次五百一十八）；gopkg/privacy = 数据主体导出/删除注册表骨架（批次五百七十三）
     owner: platform
     managed: true
   - id: effects
@@ -125,7 +125,7 @@ modules:
     managed: true
   - id: llm
     roots: [internal/llm]
-    requires: [conf, ext:github.com/oagentkit, ext:github.com/oekit, ext:github.com/yi-nology/goagent-kernel]
+    requires: [conf, ext:github.com/oagentkit, ext:github.com/oekit, ext:github.com/oagentkit]
     owner: platform
     managed: true
     notes: 模型层装饰器（熔断/并发治理/观测）；不得依赖 engine/service/repo——注意 engine/executors 是 engine 的子模块，本模块不得引它
@@ -167,7 +167,7 @@ modules:
     notes: 多副本下只让 leader 跑全局控制面作业；选主口径=心跳新鲜者中 instance_id 字典序最小者（无协调、无新增状态面），心跳表读不到即失败开放（自任 leader）
   - id: engine
     roots: [internal/engine]
-    requires: [model, agents, llm, repo, mcpclient, metrics, search, skills, egress, redact, ext:github.com/oagentkit, ext:github.com/oekit, ext:github.com/yi-nology/goagent-kernel, ext:github.com/yi-nology/goagent-runtime]
+    requires: [model, agents, llm, repo, mcpclient, metrics, search, skills, egress, redact, ext:github.com/oagentkit, ext:github.com/oekit, ext:github.com/oagentkit]
     owner: platform
     managed: true
     notes: engine 不得依赖 service（测试文件反向导入豁免，Go 外部测试包语义）；executors/runner/scheduler/dispatch 是 engine 的子模块，内部互引允许
@@ -179,7 +179,7 @@ modules:
     # service 门面 ⇒ service/plugin 再引 markettool 即 import cycle）；破环=CopyDir
     # 下沉 fsutil 叶层，markettool 摘除 service 边，方向转为 service→markettool）；
     # +fsutil（CopyDir 单源所在叶层）。
-    requires: [model, repo, memstore, conf, agents, engine, llm, credentials, auth, accesslog, mcpclient, metrics, im, approvaltoken, skills, egress, redact, dialect, kbgroup, policyver, admission, intake, mandate, effects, markettool, fsutil, ext:github.com/oagentkit, ext:github.com/oekit, ext:github.com/yi-nology/goagent-kernel, ext:github.com/yi-nology/gopkg]
+    requires: [model, repo, memstore, conf, agents, engine, llm, credentials, auth, accesslog, mcpclient, metrics, im, approvaltoken, skills, egress, redact, dialect, kbgroup, policyver, admission, intake, mandate, effects, markettool, fsutil, ext:github.com/oagentkit, ext:github.com/oekit, ext:github.com/oagentkit, ext:github.com/yi-nology/gopkg]
     owner: platform
     managed: true
   - id: fsutil
@@ -258,12 +258,12 @@ modules:
     managed: true
   - id: mcpserver
     roots: [internal/mcpserver]
-    requires: [model, service, conf, engine, ext:github.com/yi-nology/goagent-kernel] # MCP Server 形态（批次九十六，G6）：工具面收口在 service，
+    requires: [model, service, conf, engine, ext:github.com/oagentkit] # MCP Server 形态（批次九十六，G6）：工具面收口在 service，
     owner: platform                  # 缺省硬关+token 认证；不得下探 llm/agents/repo
     managed: true
   - id: openaicompat
     roots: [internal/openaicompat]
-    requires: [model, service, conf, repo, ext:github.com/yi-nology/goagent-kernel, ext:github.com/yi-nology/gopkg] # OpenAI 兼容 chat/completions 形态（批次二百八十二）：
+    requires: [model, service, conf, repo, ext:github.com/oagentkit, ext:github.com/yi-nology/gopkg] # OpenAI 兼容 chat/completions 形态（批次二百八十二）：
     owner: platform                  # 协议面（投影/SSE/鉴权/等待）在 gopkg/openaicompat（批次五百七十一收编），本包只剩会话/事件两处宿主缝；缺省硬关+token 认证
     managed: true                    # （mcpserver 同治理口径）；不得上溯 engine/llm/agents（装配仅 run.go/run_http.go）
   - id: markettool
@@ -281,7 +281,7 @@ modules:
     managed: true
   - id: extapi
     roots: [internal/extapi]
-    requires: [model, service, repo, ext:github.com/oekit, ext:github.com/yi-nology/goagent-kernel] # 外部接入面（批次四百四十九）：工作流 REST + 可嵌入聊天挂件
+    requires: [model, service, repo, ext:github.com/oekit, ext:github.com/oagentkit] # 外部接入面（批次四百四十九）：工作流 REST + 可嵌入聊天挂件
     owner: platform                  # 工作流/会话能力收口在 service（chain.ChainSvc.RunWith + session.InjectInput）；事件流只取正文帧
     managed: true                    # （mcpserver/openaicompat 同治理口径）；不得上溯 engine/llm/agents（装配仅 run.go/run_http.go）
   - id: sdk
@@ -296,7 +296,7 @@ modules:
     managed: true
   - id: terminal
     roots: [internal/terminal]
-    requires: [auth, ext:github.com/oekit, ext:github.com/oagentkit] # 票据机制面走 guardx 的 ticket 原语（批次四百五十九；六百五十六随 ticket 上移改指，零 kernel 依赖即撤 ext:github.com/yi-nology/goagent-kernel）；ext:oagentkit = procx.ChildEnv（PTY 子进程白名单环境）
+    requires: [auth, ext:github.com/oekit, ext:github.com/oagentkit] # 票据机制面走 guardx 的 ticket 原语（批次四百五十九；六百五十六随 ticket 上移改指，零 kernel 依赖即撤 ext:github.com/oagentkit）；ext:oagentkit = procx.ChildEnv（PTY 子进程白名单环境）
     owner: platform
     managed: true
     # 控制台页面终端面（批次四百五十五）：本机 PTY + WebSocket。
@@ -878,7 +878,7 @@ rules:
     examples:
       - text: "github.com/yi-nology/agent-memory/storage/postgres"
         want: hit
-      - text: "github.com/yi-nology/goagent-kernel/memstore"
+      - text: "github.com/oagentkit/goagent-kernel/memstore"
         want: miss
     scope_exclude:
       - internal/memstore

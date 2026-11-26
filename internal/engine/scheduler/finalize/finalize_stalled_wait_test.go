@@ -22,8 +22,8 @@ import (
 	"gorm.io/gorm/logger"
 
 	"git.enjoye.top/enjoydream/bianque/internal/model"
+	"github.com/oagentkit/goagent-kernel/protocol"
 	akllm "github.com/oagentkit/llm"
-	"github.com/yi-nology/goagent-kernel/protocol"
 )
 
 // stallCore 捕获日志的宿主替身（复用同包 fakeCore 的依赖面）。

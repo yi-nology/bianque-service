@@ -13,7 +13,7 @@ import (
 	"git.enjoye.top/enjoydream/bianque/internal/engine/runner"
 	"git.enjoye.top/enjoydream/bianque/internal/metrics"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
-	"github.com/yi-nology/goagent-kernel/protocol"
+	"github.com/oagentkit/goagent-kernel/protocol"
 )
 
 // evalChainWhen 条件判定（spec §3 判定域）：确定性、可重放；判定对象=最近一份产出报告。

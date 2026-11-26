@@ -8,14 +8,14 @@ import (
 
 	"github.com/oekit/pkg/errors"
 
-	"github.com/yi-nology/goagent-kernel/contract"
-	"github.com/yi-nology/goagent-kernel/invocation"
-	"github.com/yi-nology/goagent-kernel/roundguard"
-	"github.com/yi-nology/goagent-kernel/sideeffect"
+	"github.com/oagentkit/agent/roundguard"
+	"github.com/oagentkit/goagent-kernel/contract"
+	"github.com/oagentkit/goagent-kernel/invocation"
+	"github.com/oagentkit/goagent-kernel/sideeffect"
 
-	"github.com/yi-nology/goagent-runtime/agentloop"
-	"github.com/yi-nology/goagent-runtime/pipeline"
-	"github.com/yi-nology/goagent-runtime/storage"
+	"github.com/oagentkit/goagent-runtime/agentloop"
+	"github.com/oagentkit/goagent-runtime/pipeline"
+	"github.com/oagentkit/goagent-runtime/storage"
 )
 
 // LoopSpec 一次 loop 路径运行的装配入参。
@@ -68,6 +68,15 @@ type LoopSpec struct {
 	// Complete（带外校验只看令牌/持有者，不看到期）。TTL 只在崩溃后续跑时起
 	// 作用：意图过期 ⇒ 转未知态（先对账，不盲重试）。
 	Effects sideeffect.Store
+	// Reconcile 账目对账裁决缝（批703，runtime v0.7.0 的 agentloop 新缝）：恢复
+	// 路径遇 uncertain 账目时由宿主裁决「确实已生效（回填不重做）」还是
+	// 「未生效（放行重做）」。nil = 上游缺省（uncertain 标记收口，不猜）。
+	//
+	// bianque 落法（批695 Safe 语义下沉）：**只在本步骤工具集纯只读时装**
+	// （判据单源 stepToolsetMutating）——只读工具重做不可能重复副作用；
+	// 含变更类步骤不装（loop 的 Reconcile 缝没有 skip 出口，装了反而把
+	// 「uncertain 收口」升级成「整轮失败」=倒退）。
+	Reconcile func(ctx context.Context, sessionID string, e invocation.Entry) (invocation.State, []byte, error)
 }
 
 // LoopResult loop 路径一次收口的观测结果（OnAgentLoop 回调与测试断言的数据源）。
@@ -108,13 +117,14 @@ func RunLoop(ctx context.Context, spec LoopSpec, query string) (LoopResult, erro
 		return res, errors.Wrap(err, "runtimeface: 建工具管线失败")
 	}
 	loop, err := agentloop.New(agentloop.Config{
-		Model:   NewEinoModelWith(spec.Model, spec.ModelOptions),
-		Tools:   pipe,
-		Store:   mem.Checkpoints(),
-		Budget:  roundguard.Budget{MaxRounds: spec.MaxRounds},
-		System:  spec.System,
-		Emitter: spec.Emitter,
-		Journal: spec.Journal,
+		Model:     NewEinoModelWith(spec.Model, spec.ModelOptions),
+		Tools:     pipe,
+		Store:     mem.Checkpoints(),
+		Budget:    roundguard.Budget{MaxRounds: spec.MaxRounds},
+		System:    spec.System,
+		Emitter:   spec.Emitter,
+		Journal:   spec.Journal,
+		Reconcile: spec.Reconcile,
 	})
 	if err != nil {
 		return res, errors.Wrap(err, "runtimeface: 装配 agentloop 失败")

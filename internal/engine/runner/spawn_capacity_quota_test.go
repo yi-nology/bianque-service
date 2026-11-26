@@ -10,7 +10,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/yi-nology/goagent-kernel/scheduling"
+	"github.com/oagentkit/goagent-kernel/scheduling"
 )
 
 // fakeQuotaStore 可编程账本桩：记录预占/归还，按需注入错误。

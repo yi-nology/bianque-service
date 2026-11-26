@@ -7,7 +7,7 @@ import (
 
 	"git.enjoye.top/enjoydream/bianque/internal/agents"
 	"git.enjoye.top/enjoydream/bianque/internal/llm"
-	"github.com/yi-nology/goagent-kernel/protocol"
+	"github.com/oagentkit/goagent-kernel/protocol"
 )
 
 func testRunner(t *testing.T, mock *llm.MockChatModel) *Runner {

@@ -10,7 +10,7 @@ import (
 	"github.com/cloudwego/eino/schema"
 
 	"git.enjoye.top/enjoydream/bianque/internal/engine/executors"
-	"github.com/yi-nology/goagent-kernel/protocol"
+	"github.com/oagentkit/goagent-kernel/protocol"
 )
 
 // mock 模型必须携带思考内容（ReasoningContent）：agentrun 仅在消息含该字段时发布

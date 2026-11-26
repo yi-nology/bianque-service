@@ -32,7 +32,7 @@ import (
 
 	"github.com/oekit/pkg/errors"
 
-	"github.com/yi-nology/goagent-runtime/chat"
+	"github.com/oagentkit/goagent-runtime/chat"
 )
 
 // EinoModel 把 eino BaseChatModel 适配成 runtime chat.Model 窄接口。

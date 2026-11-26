@@ -12,9 +12,9 @@ import (
 	"strings"
 	"time"
 
+	hdelta "github.com/oagentkit/goagent-kernel/delta"
+	hdrain "github.com/oagentkit/goagent-kernel/drain"
 	injectband "github.com/oagentkit/guardx/injectband"
-	hdelta "github.com/yi-nology/goagent-kernel/delta"
-	hdrain "github.com/yi-nology/goagent-kernel/drain"
 
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 )

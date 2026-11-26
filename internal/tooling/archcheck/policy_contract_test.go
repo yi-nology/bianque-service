@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	harness "github.com/yi-nology/goagent-kernel/archcheck"
+	harness "github.com/oagentkit/goagent-kernel/archcheck"
 	"gopkg.in/yaml.v3"
 )
 

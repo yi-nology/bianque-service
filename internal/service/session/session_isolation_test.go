@@ -17,7 +17,7 @@ import (
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/service/identity"
 	"git.enjoye.top/enjoydream/bianque/internal/service/servicetest"
-	"github.com/yi-nology/goagent-kernel/eventbus"
+	"github.com/oagentkit/goagent-kernel/eventbus"
 )
 
 func newIsoSvcOn(t *testing.T, db *gorm.DB, isolation bool, quota func(identity.Viewer) error) *SessionSvc {

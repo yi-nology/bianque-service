@@ -30,7 +30,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/yi-nology/goagent-kernel/eventbus"
+	"github.com/oagentkit/goagent-kernel/eventbus"
 
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 )

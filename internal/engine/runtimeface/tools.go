@@ -9,7 +9,7 @@ import (
 
 	"github.com/oekit/pkg/errors"
 
-	"github.com/yi-nology/goagent-runtime/pipeline"
+	"github.com/oagentkit/goagent-runtime/pipeline"
 )
 
 // PipelineTools 把 eino 工具面转成 runtime pipeline 工具面（面1b，批668）。

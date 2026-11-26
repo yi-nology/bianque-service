@@ -23,11 +23,11 @@ import (
 	"git.enjoye.top/enjoydream/bianque/internal/mcpclient"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/skills"
+	"github.com/oagentkit/goagent-kernel/invocation"
+	"github.com/oagentkit/goagent-kernel/protocol"
+	"github.com/oagentkit/goagent-kernel/ptc"
+	"github.com/oagentkit/goagent-kernel/sideeffect"
 	"github.com/oagentkit/toolgate/policy"
-	"github.com/yi-nology/goagent-kernel/invocation"
-	"github.com/yi-nology/goagent-kernel/protocol"
-	"github.com/yi-nology/goagent-kernel/ptc"
-	"github.com/yi-nology/goagent-kernel/sideeffect"
 
 	einomodel "github.com/cloudwego/eino/components/model"
 	"github.com/oagentkit/llm/obsx"
@@ -597,6 +597,25 @@ func (r *Runner) Run(ctx context.Context, req RunRequest) (*protocol.Report, err
 			// 共用同一账本，跨环节互不可见。checkpoint 是内存的，改这个 ID
 			// 不改变「每次运行全新历史」的既有语义（见 runtimeface.RunLoop）。
 			loopSession := invocationScope(req)
+			// 对账裁决缝（批703，runtime v0.7.0 agentloop.Reconcile 红利）：只在
+			// **本步骤工具集纯只读**时装配（判据单源 stepToolsetMutating——与
+			// RetryAfterMutation 同一双闸）——只读工具恢复重做不可能重复副作用，
+			// uncertain/executing 账目自动放行重做（批695 Safe 语义在 loop 层落法）；
+			// 含变更类步骤不装：loop 的 Reconcile 缝没有 skip 出口，装了会把
+			// 「uncertain 收口」升级成「整轮失败」=倒退（批695「变更类不猜」红线）。
+			var loopReconcile func(context.Context, string, invocation.Entry) (invocation.State, []byte, error)
+			if !stepToolsetMutating(tools, readonlyTools) {
+				loopReconcile = func(_ context.Context, _ string, e invocation.Entry) (invocation.State, []byte, error) {
+					// 双保险 fail-closed：注解配置漂移把变更类工具混进只读步骤时，
+					// 宁可恢复失败也不给重做（与批695 红线同源）。
+					if agentrun.IsMutatingTool(e.Tool) {
+						return invocation.StateApplied, nil, fmt.Errorf("对账裁决拒绝：工具 %s 为变更类（不猜）", e.Tool)
+					}
+					// 只读/幂等：未知结果按未生效放行重做（下游幂等键去重）——
+					// 与批695 SafeActionResolver 同一结论、同一文案。
+					return invocation.StateExecuting, nil, nil
+				}
+			}
 			run = func(q string) (string, error) {
 				query := q
 				for attempt := 0; ; attempt++ {
@@ -610,6 +629,7 @@ func (r *Runner) Run(ctx context.Context, req RunRequest) (*protocol.Report, err
 						ModelOptions: cfg.ModelOptions,
 						Journal:      r.journal,
 						Effects:      r.effects,
+						Reconcile:    loopReconcile,
 					}, query)
 					if lerr == nil {
 						if req.OnAgentLoop != nil {

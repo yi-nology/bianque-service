@@ -10,8 +10,8 @@ import (
 	"git.enjoye.top/enjoydream/bianque/internal/metrics"
 	"git.enjoye.top/enjoydream/bianque/tools/result"
 	"git.enjoye.top/enjoydream/bianque/tools/serverkit"
+	"github.com/oagentkit/goagent-kernel/protocol"
 	ekitstringx "github.com/oekit/pkg/stringx"
-	"github.com/yi-nology/goagent-kernel/protocol"
 
 	"github.com/cloudwego/eino/components/tool"
 )

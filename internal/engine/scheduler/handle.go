@@ -17,9 +17,9 @@ import (
 	"git.enjoye.top/enjoydream/bianque/internal/metrics"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
-	kdeadline "github.com/yi-nology/goagent-kernel/deadline"
-	"github.com/yi-nology/goagent-kernel/eventbus"
-	"github.com/yi-nology/goagent-kernel/protocol"
+	kdeadline "github.com/oagentkit/goagent-kernel/deadline"
+	"github.com/oagentkit/goagent-kernel/eventbus"
+	"github.com/oagentkit/goagent-kernel/protocol"
 )
 
 func (s *Scheduler) HandleTask(ctx context.Context, sess *model.Session) (finalStatus string, err error) {

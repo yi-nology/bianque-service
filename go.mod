@@ -20,17 +20,20 @@ require (
 	github.com/mark3labs/mcp-go v1.6.0
 	github.com/milvus-io/milvus-sdk-go/v2 v2.4.2
 	github.com/nats-io/nats.go v1.56.0
-	github.com/oagentkit/agent v0.15.0
+	github.com/oagentkit/agent v0.16.0
+	github.com/oagentkit/goagent-kernel v0.79.0
+	github.com/oagentkit/goagent-runtime v0.7.1
 	github.com/oagentkit/guardx v0.30.0
 	github.com/oagentkit/llm v0.27.0
 	github.com/oagentkit/mcpkit v0.15.0
+	github.com/oagentkit/promptx v0.11.0
 	github.com/oagentkit/queue v0.13.0
 	github.com/oagentkit/rag v0.13.0
-	github.com/oagentkit/runtime v0.13.0
+	github.com/oagentkit/runtime v0.14.0
 	github.com/oagentkit/skillkit v0.10.7
-	github.com/oagentkit/textx v0.13.0
+	github.com/oagentkit/textx v0.14.0
 	github.com/oagentkit/toolgate v0.17.5
-	github.com/oagentkit/toolname v0.2.0
+	github.com/oagentkit/toolname v0.2.1
 	github.com/oagentkit/tools v0.17.0
 	github.com/oekit/bootstrap v0.7.14
 	github.com/oekit/bootstrap/nacos v0.3.25
@@ -42,7 +45,7 @@ require (
 	github.com/oekit/metrics v0.4.3
 	github.com/oekit/middleware v0.23.0
 	github.com/oekit/network v0.12.0
-	github.com/oekit/pkg v0.60.0
+	github.com/oekit/pkg v0.61.5
 	github.com/oekit/registry/nacos v0.2.0
 	github.com/oekit/timertask v0.5.12
 	github.com/oekit/timertask/redis v0.2.22
@@ -52,11 +55,6 @@ require (
 	github.com/redis/go-redis/v9 v9.23.0
 	github.com/santhosh-tekuri/jsonschema/v6 v6.0.3
 	github.com/yi-nology/agent-memory v0.16.0
-	github.com/yi-nology/goagent-kernel v0.75.1
-	// 伪版本 = origin/main 803521e（2026-11-24）：含 v0.6.4 **未发布**的执行完整性
-	// P0 七项（审批不绕过/竞争不 Panic/结果不串轮/收尾不半截）+ 工具调用账本接线。
-	// 上游发 v0.6.5 后切 tag（见 bianque-pending.md「批691 工具调用账本」挂账）。
-	github.com/yi-nology/goagent-runtime v0.6.5-0.20261124183511-803521ecc47e
 	github.com/yi-nology/gopkg v0.3.0
 	go.opentelemetry.io/otel v1.47.0
 	go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracehttp v1.47.0

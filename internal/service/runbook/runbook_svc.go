@@ -23,8 +23,8 @@ import (
 	"git.enjoye.top/enjoydream/bianque/internal/llm"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
+	"github.com/oagentkit/goagent-kernel/eventbus"
 	ekiterrors "github.com/oekit/pkg/errors"
-	"github.com/yi-nology/goagent-kernel/eventbus"
 )
 
 // 提炼模型 slug：走 ModelRouter 选链（未配置专用链时自然回落缺省模型）。

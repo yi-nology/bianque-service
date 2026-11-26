@@ -44,7 +44,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/yi-nology/goagent-kernel/scheduling"
+	"github.com/oagentkit/goagent-kernel/scheduling"
 
 	"git.enjoye.top/enjoydream/bianque/internal/metrics"
 )

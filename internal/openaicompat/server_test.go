@@ -17,7 +17,7 @@ import (
 	"gorm.io/gorm/logger"
 
 	"git.enjoye.top/enjoydream/bianque/internal/model"
-	"github.com/yi-nology/goagent-kernel/eventbus"
+	"github.com/oagentkit/goagent-kernel/eventbus"
 )
 
 // TestHandlerAuthGate 恒时 Bearer 闸（mcpserver 同口径）：无/错凭据 401、对凭据

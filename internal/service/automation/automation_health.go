@@ -7,9 +7,9 @@ import (
 	"context"
 	"fmt"
 
+	"github.com/oagentkit/goagent-kernel/eventbus"
 	"github.com/oagentkit/textx/textutil"
 	ekiterrors "github.com/oekit/pkg/errors"
-	"github.com/yi-nology/goagent-kernel/eventbus"
 
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"

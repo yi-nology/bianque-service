@@ -15,7 +15,7 @@ import (
 	"sync"
 
 	"git.enjoye.top/enjoydream/bianque/internal/agents"
-	"github.com/yi-nology/goagent-kernel/protocol"
+	"github.com/oagentkit/goagent-kernel/protocol"
 )
 
 // graphVars 图模型变量池。

@@ -8,9 +8,9 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/oagentkit/goagent-kernel/eventbus"
+	"github.com/oagentkit/goagent-kernel/protocol"
 	"github.com/oagentkit/textx/textutil"
-	"github.com/yi-nology/goagent-kernel/eventbus"
-	"github.com/yi-nology/goagent-kernel/protocol"
 )
 
 // PublishFn 执行留痕事件回调（调度器注入 eventbus.Publish 绑定会话/案例参数后的闭包）。

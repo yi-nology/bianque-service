@@ -23,9 +23,9 @@ import (
 
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
+	"github.com/oagentkit/goagent-kernel/eventbus"
+	"github.com/oagentkit/goagent-kernel/protocol"
 	"github.com/oagentkit/toolgate/policy"
-	"github.com/yi-nology/goagent-kernel/eventbus"
-	"github.com/yi-nology/goagent-kernel/protocol"
 )
 
 // adviceHandoffPhrases 交接确认构式（代码钉死清单；写入侧幂——构式含「审批/执行」

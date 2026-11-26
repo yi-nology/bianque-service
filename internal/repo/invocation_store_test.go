@@ -27,8 +27,8 @@ import (
 	"github.com/glebarez/sqlite"
 	"gorm.io/gorm"
 
-	"github.com/yi-nology/goagent-kernel/invocation"
-	"github.com/yi-nology/goagent-kernel/invocation/invocationtest"
+	"github.com/oagentkit/goagent-kernel/invocation"
+	"github.com/oagentkit/goagent-kernel/invocation/invocationtest"
 
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 )

@@ -1,7 +1,7 @@
 package contract
 
 import (
-	"github.com/yi-nology/goagent-kernel/pending"
+	"github.com/oagentkit/promptx/pending"
 )
 
 // 决策挂起态的**契约面**（内核仍是上游轮子 agent-harness/pending——本仓只定词表）。

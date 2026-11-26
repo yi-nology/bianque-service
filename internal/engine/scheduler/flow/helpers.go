@@ -9,7 +9,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/yi-nology/goagent-kernel/protocol"
+	"github.com/oagentkit/goagent-kernel/protocol"
 )
 
 // toolPairer tool_call/tool_result 配对器（单环节一个）。

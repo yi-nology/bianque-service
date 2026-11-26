@@ -8,7 +8,7 @@ import (
 	"testing"
 
 	"git.enjoye.top/enjoydream/bianque/internal/agents"
-	"github.com/yi-nology/goagent-kernel/eventbus"
+	"github.com/oagentkit/goagent-kernel/eventbus"
 )
 
 // newInternalFixture 最小调度器（assessModeNote 只触及 Reg/Chains，无 DB/Runner 依赖）。

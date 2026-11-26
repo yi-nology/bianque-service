@@ -8,8 +8,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/oagentkit/goagent-kernel/ptc"
 	"github.com/oagentkit/toolname"
-	"github.com/yi-nology/goagent-kernel/ptc"
 
 	"git.enjoye.top/enjoydream/bianque/internal/engine/runner"
 )

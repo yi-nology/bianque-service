@@ -10,7 +10,7 @@ import (
 	"gorm.io/gorm"
 
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
-	kdeadline "github.com/yi-nology/goagent-kernel/deadline"
+	kdeadline "github.com/oagentkit/goagent-kernel/deadline"
 )
 
 // deadlineStore 锚点持久化接缝：写侧落 bq_session.deadline_at。

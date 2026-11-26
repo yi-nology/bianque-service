@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/yi-nology/goagent-kernel/protocol"
+	"github.com/oagentkit/goagent-kernel/protocol"
 )
 
 // shellEvidence 构造与 RealRun 落笔同形态的留痕条目（cmd=%q exit=%d out=%q 截断）。

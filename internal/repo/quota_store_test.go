@@ -11,7 +11,7 @@ import (
 	"time"
 
 	"github.com/glebarez/sqlite"
-	"github.com/yi-nology/goagent-kernel/scheduling"
+	"github.com/oagentkit/goagent-kernel/scheduling"
 	"gorm.io/gorm"
 
 	"git.enjoye.top/enjoydream/bianque/internal/model"

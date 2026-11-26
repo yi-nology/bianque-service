@@ -34,9 +34,9 @@ import (
 
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
+	"github.com/oagentkit/goagent-kernel/eventbus"
 	"github.com/oagentkit/textx/textutil"
 	ekiterrors "github.com/oekit/pkg/errors"
-	"github.com/yi-nology/goagent-kernel/eventbus"
 )
 
 // 上下文管理面（god object 分解 · 第 12 簇：Compactor 6 方法 / 四文件）。

@@ -7,7 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
-	kdispatch "github.com/yi-nology/goagent-kernel/dispatch"
+	kdispatch "github.com/oagentkit/goagent-kernel/dispatch"
 	"strings"
 	"syscall"
 	"testing"
@@ -20,8 +20,8 @@ import (
 
 	"git.enjoye.top/enjoydream/bianque/internal/agents"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
+	"github.com/oagentkit/goagent-kernel/protocol"
 	"github.com/oagentkit/guardx/toolfail"
-	"github.com/yi-nology/goagent-kernel/protocol"
 )
 
 func TestDispatchPolicyEffective(t *testing.T) {

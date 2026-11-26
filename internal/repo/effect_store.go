@@ -41,7 +41,7 @@ import (
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 
-	"github.com/yi-nology/goagent-kernel/sideeffect"
+	"github.com/oagentkit/goagent-kernel/sideeffect"
 
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 )

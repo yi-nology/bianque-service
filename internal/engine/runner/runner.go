@@ -606,14 +606,7 @@ func (r *Runner) Run(ctx context.Context, req RunRequest) (*protocol.Report, err
 			var loopReconcile func(context.Context, string, invocation.Entry) (invocation.State, []byte, error)
 			if !stepToolsetMutating(tools, readonlyTools) {
 				loopReconcile = func(_ context.Context, _ string, e invocation.Entry) (invocation.State, []byte, error) {
-					// 双保险 fail-closed：注解配置漂移把变更类工具混进只读步骤时，
-					// 宁可恢复失败也不给重做（与批695 红线同源）。
-					if agentrun.IsMutatingTool(e.Tool) {
-						return invocation.StateApplied, nil, fmt.Errorf("对账裁决拒绝：工具 %s 为变更类（不猜）", e.Tool)
-					}
-					// 只读/幂等：未知结果按未生效放行重做（下游幂等键去重）——
-					// 与批695 SafeActionResolver 同一结论、同一文案。
-					return invocation.StateExecuting, nil, nil
+					return loopReconcileVerdict(e)
 				}
 			}
 			run = func(q string) (string, error) {
@@ -736,6 +729,20 @@ func usageRecordFromAgent(att llm.Attribution, u agentrun.Usage, iteration int64
 
 // stepToolsetMutating 本步骤工具集经注解校正后是否仍含变更类工具（目录 hints.ReadOnly
 // + 编排面白名单双豁免，与审计门 Mutating 判定同口径）。false=纯只读工具集——
+// loopReconcileVerdict 账目对账裁决（批703）：只读/幂等 ⇒ 未知结果按未生效放行
+// 重做（StateExecuting，下游幂等键去重）；变更类 ⇒ 拒绝（不猜，批695 红线）。
+//
+// ⚠ e.Tool 可能是**暴露名**（生产 bq_invocation 43 实录 `ask-ops.get_performance_snapshot`
+// 形态——pipeline 注册名经 mcpkit 暴露名透传）⇒ 必须剥前缀按**裸名**判（批745 同源
+// 教训：暴露名判 mutating 恒 false ⇒ 不剥则「双保险」fail-open，变更类恢复被放行重做）。
+func loopReconcileVerdict(e invocation.Entry) (invocation.State, []byte, error) {
+	if agentrun.IsMutatingTool(mcpclient.RawToolName(e.Tool)) {
+		return invocation.StateApplied, nil, fmt.Errorf("对账裁决拒绝：工具 %s 为变更类（不猜）", e.Tool)
+	}
+	// 只读/幂等：未知结果按未生效放行重做——与批695 SafeActionResolver 同一结论、同一文案。
+	return invocation.StateExecuting, nil, nil
+}
+
 // agentrun 内部重试守卫放行（重跑不可能重复副作用）。
 //
 // ⭐ 必须按**裸名**判（批次四百五十六）：工具的 Info().Name 是**暴露名**

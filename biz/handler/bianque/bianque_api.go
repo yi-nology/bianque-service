@@ -25,6 +25,7 @@ import (
 
 	"github.com/cloudwego/hertz/pkg/app"
 	"github.com/oagentkit/rag"
+	"github.com/oagentkit/rag/milvus"
 	"github.com/oagentkit/textx/textutil"
 	hertzsse "github.com/oekit/hertz/sse"
 	mw "github.com/oekit/middleware"
@@ -1708,7 +1709,7 @@ func kbFaceLabel(kb rag.KnowledgeService) string {
 	switch kb.(type) {
 	case *rag.Hybrid:
 		return "hybrid"
-	case *rag.MilvusStore:
+	case *milvus.Store:
 		return "vector"
 	case *rag.Local:
 		return "keyword"

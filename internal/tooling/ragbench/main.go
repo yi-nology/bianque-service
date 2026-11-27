@@ -30,6 +30,7 @@ import (
 
 	"github.com/milvus-io/milvus-sdk-go/v2/client"
 	"github.com/oagentkit/rag"
+	"github.com/oagentkit/rag/milvus"
 	"github.com/oagentkit/textx/textutil"
 
 	"git.enjoye.top/enjoydream/bianque/internal/memstore"
@@ -117,7 +118,7 @@ func Main(args []string) int {
 		return fatalf("embedding 端点不可用 %s: %v", *embedURL, err)
 	}
 	collection := fmt.Sprintf("ragbench_%s", strings.ReplaceAll(start.Format("0102_150405"), "_", ""))
-	store, err := rag.NewMilvusStore(ctx, rag.MilvusConfig{
+	store, err := milvus.NewStore(ctx, milvus.Config{
 		Address:    *mvAddr,
 		Collection: collection,
 	}, emb)
@@ -125,7 +126,7 @@ func Main(args []string) int {
 		return fatalf("Milvus 连接失败 %s: %v", *mvAddr, err)
 	}
 	defer func() {
-		store.Close()
+		store.Close(ctx)
 		if !*keep {
 			dropCollection(ctx, *mvAddr, collection)
 		}
@@ -149,7 +150,10 @@ func Main(args []string) int {
 	localMemMB := float64(after.TotalAlloc-before.TotalAlloc) / 1024 / 1024
 	log.Printf("TF-IDF 索引构建完成（分配增量 %.0f MB）", localMemMB)
 
-	hybrid := rag.NewHybrid(store, sparse)
+	hybrid, herr := rag.NewHybrid(store, sparse)
+	if herr != nil {
+		return fatalf("hybrid 构造失败: %v", herr)
+	}
 	methods := map[string]rag.KnowledgeService{"sparse": sparse, "dense": store, "hybrid": hybrid}
 
 	// ── 4. 查询集构造（标题探针 + LLM 改写；均从向量路索引成功面采样）──────
@@ -307,7 +311,7 @@ type idxStats struct {
 
 // runIndex 逐文件 IndexQuiet + 批末统一 Flush（v0.14.3 起照抄生产 rescanMilvusIndex：
 // per-file Flush ~20s/文件是主导成本，批量收尾后单列计时以量化收益）。
-func runIndex(ctx context.Context, store *rag.MilvusStore, contents map[string]string, conc int, skip bool) *idxStats {
+func runIndex(ctx context.Context, store *milvus.Store, contents map[string]string, conc int, skip bool) *idxStats {
 	st := &idxStats{okFiles: map[string]bool{}}
 	if skip {
 		for rel := range contents {

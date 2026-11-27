@@ -134,8 +134,10 @@ func BuildRoleModelRouter(ctx context.Context, base conf.LLMConfig, fast, deep, 
 			return nil, err
 		}
 		// 并发治理最内层包装（限的是真实端点在飞调用；failover 切备后备模型按自身
-		// 模型名另计额度）。
-		return agentkitwrap.NewGovernorModel(p.Model(), modelName, gate), nil
+		// 模型名另计额度）。工具参数规范化（批711 D14）贴 provider 内侧——出站历史
+		// 的最后一跳，loop/agentrun 全链必经（空/截断/非对象 arguments 在此收敛为
+		// "{}"，防网关 400 毒丸历史）。
+		return agentkitwrap.NewGovernorModel(NewToolArgsModel(p.Model()), modelName, gate), nil
 	}
 
 	// wrapFailover 主模型 + 备份模型 failover 装饰（fallback 未配置/同名=原样返回）。
@@ -298,7 +300,8 @@ func BuildSpecChain(ctx context.Context, base conf.LLMConfig, spec RoleSpec) (ei
 		if err != nil {
 			return nil, err
 		}
-		return agentkitwrap.NewGovernorModel(p.Model(), modelName, gate), nil
+		// 工具参数规范化（批711 D14）同主链：贴 provider 内侧，出站最后一跳。
+		return agentkitwrap.NewGovernorModel(NewToolArgsModel(p.Model()), modelName, gate), nil
 	}
 	primary, err := build(spec.Model)
 	if err != nil {

@@ -581,7 +581,7 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 			idle = *cfg.Storage.Pool.MaxIdleConns
 		}
 		log.Infof("数据库连接池：max_open=%d max_idle=%d max_lifetime=%s（分摊公式：副本数 × max_open ≤ PG max_connections 的 80%%）",
-			st.MaxOpenConnections, idle, cfg.Storage.Pool.ConnMaxLifetime)
+			st.MaxOpenConnections, idle, time.Duration(cfg.Storage.Pool.ConnMaxLifetime))
 	} else {
 		log.Warnf("数据库连接池未设上限（max_open=0=不限）——PG 场景会打满 max_connections，检查 repo.Open 是否漏传 WithConnectionPool")
 	}

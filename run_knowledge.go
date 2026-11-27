@@ -15,6 +15,7 @@ import (
 
 	"github.com/cloudwego/eino/components/tool"
 	"github.com/oagentkit/rag"
+	"github.com/oagentkit/rag/milvus"
 	"github.com/oagentkit/tools/websearch"
 	ekitretry "github.com/oekit/concurrency/retry"
 	"github.com/oekit/logx"
@@ -31,7 +32,7 @@ import (
 // 重建）；注释契约见 background.go rescan 闭包。
 type kbPlane struct {
 	KB         rag.KnowledgeService
-	Milvus     *rag.MilvusStore
+	Milvus     *milvus.Store
 	Local      *rag.Local
 	Rescan     func()
 	IndexFiles func(files []string)
@@ -79,7 +80,7 @@ func setupKnowledgeBackend(cfg *conf.Config, log logx.Logger,
 			log.Warnf("rag.backend=milvus 但 rag.embedding 配置不全（base_url/api_key_env/model/dim），回退 local TF-IDF")
 		} else {
 			dialCtx, dialCancel := milvusDialCtx(milvusDialWindow)
-			ms, err := rag.NewMilvusStore(dialCtx, rag.MilvusConfig{
+			ms, err := milvus.NewStore(dialCtx, milvus.Config{
 				Address:    cfg.RAG.Milvus.Address,
 				Collection: cfg.RAG.Milvus.Collection,
 			}, rag.NewOpenAIEmbedder(embedCfg.BaseURL, os.Getenv(embedCfg.APIKeyEnv), embedCfg.Model, embedCfg.Dim))
@@ -94,8 +95,15 @@ func setupKnowledgeBackend(cfg *conf.Config, log logx.Logger,
 				if l, lerr := rag.NewLocal(cfg.Knowledge.Dir); lerr == nil {
 					l.Rescan() // 词料路首扫（重启即建，毫秒级）
 					p.Local = l
-					p.KB = rag.NewHybrid(ms, l)
-					log.Infof("知识检索后端: hybrid（milvus 向量 + TF-IDF 词料，RRF 融合）addr=%s collection=%s dim=%d", cfg.RAG.Milvus.Address, cfg.RAG.Milvus.Collection, embedCfg.Dim)
+					// rag v0.13.0 起 NewHybrid 返回 error（vector 路 nil 校验）；
+					// 构造失败降级纯向量——检索面永不因融合路禁用（同词料路降级哲学）。
+					if hy, herr := rag.NewHybrid(ms, l); herr == nil {
+						p.KB = hy
+						log.Infof("知识检索后端: hybrid（milvus 向量 + TF-IDF 词料，RRF 融合）addr=%s collection=%s dim=%d", cfg.RAG.Milvus.Address, cfg.RAG.Milvus.Collection, embedCfg.Dim)
+					} else {
+						p.KB = ms
+						log.Infof("知识检索后端: milvus（hybrid 构造失败降级纯向量）addr=%s: %v", cfg.RAG.Milvus.Address, herr)
+					}
 				} else {
 					p.KB = ms
 					log.Infof("知识检索后端: milvus（词料路不可用降级纯向量）addr=%s: %v", cfg.RAG.Milvus.Address, lerr)
@@ -219,7 +227,13 @@ func (w *teamScopeKB) Retrieve(ctx context.Context, query string, topK int, filt
 }
 
 // AsTool 重建工具面（同 groupDedupKB 语义：直透 inner.AsTool 会绕过包装检索语义）。
-func (w *teamScopeKB) AsTool() tool.BaseTool { return rag.NewSearchTool(w) }
+func (w *teamScopeKB) AsTool() tool.BaseTool {
+	t, err := rag.NewSearchTool(w)
+	if err != nil {
+		panic(err) // AsTool 接口路径无错误位——与 rag 自身实现同口径（local.go/milvus.go）
+	}
+	return t
+}
 
 // groupDedupKB 知识组去重包装（批次二百二十七）：归档语料同输入多案例是常态
 // （215 实测 4441 份仅 259 组、>94% 索引行是重复副本，docs/RAG_ASSESSMENT_20261008.md），
@@ -260,7 +274,13 @@ func (g *groupDedupKB) Retrieve(ctx context.Context, query string, topK int, fil
 
 // AsTool 重建工具面（rag.NewSearchTool，agentkit v0.14.1 导出缝）——直透
 // inner.AsTool 会把工具调用绕过包装检索语义。
-func (g *groupDedupKB) AsTool() tool.BaseTool { return rag.NewSearchTool(g) }
+func (g *groupDedupKB) AsTool() tool.BaseTool {
+	t, err := rag.NewSearchTool(g)
+	if err != nil {
+		panic(err) // AsTool 接口路径无错误位——与 rag 自身实现同口径（local.go/milvus.go）
+	}
+	return t
+}
 
 // registerKnowledgeTool 知识检索工具注册（kb 为 nil 或 AsTool 无产出=不注册）。
 func registerKnowledgeTool(kb rag.KnowledgeService, builtinRegistry map[string]tool.BaseTool) {
@@ -368,7 +388,7 @@ func (s *kbIndexState) save() error {
 	return os.Rename(tmp, s.path)
 }
 
-// milvusIndexer 增量重扫消费的 Milvus 写面（*rag.MilvusStore 满足；单测假件挂此缝）。
+// milvusIndexer 增量重扫消费的 Milvus 写面（*milvus.Store 满足；单测假件挂此缝）。
 type milvusIndexer interface {
 	IndexQuiet(ctx context.Context, file string, content string) error
 	DeleteFile(ctx context.Context, file string) error

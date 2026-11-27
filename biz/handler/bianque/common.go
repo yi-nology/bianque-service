@@ -18,6 +18,7 @@ import (
 	ekiterrors "github.com/oekit/pkg/errors"
 
 	"github.com/oagentkit/rag"
+	"github.com/oagentkit/rag/milvus"
 
 	"github.com/yi-nology/agent-harness/eventbus"
 
@@ -78,7 +79,7 @@ type Deps struct {
 	Files         *content.AttachmentSvc // 会话附件面（批次八十三：上传/下载/绑定，spec COMPETENCE_UPLIFT_SPEC §2）
 	Webhooks      *webhook.WebhookSvc    // 通用 webhook 事件源（批次八十四：接入管道+源 CRUD，spec §3）
 	Artifacts     *content.ArtifactSvc   // 会话产物面（批次八十六：版本化交付物登记/下载，spec §5）
-	KB            rag.KnowledgeService   // 知识检索（K2 控制台知识页；nil=knowledge.dir 未配置/不可用；实现=rag.Local 或 rag.MilvusStore，rag.backend 选择）
+	KB            rag.KnowledgeService   // 知识检索（K2 控制台知识页；nil=knowledge.dir 未配置/不可用；实现=rag.Local 或 milvus.Store，rag.backend 选择）
 	KBDir         string                 // knowledge 目录（索引文档计数展示用）
 	SpillDir      string                 // 溢出存档根目录（批三百零一，控制台取回面；conf mcp.spill_dir 归一化值）
 	// KBPlane 知识文档管理面（批次二百三十四，行业对标 Dify/FastGPT 文档管理）：文档
@@ -105,15 +106,15 @@ var deps Deps
 // KBMeta 知识文档管理面元信息（批次二百三十四）：run.go 从 kbPlane（run_knowledge.go
 // 装配产物）透传——handler 层不做装配判断，只消费状态与操作缝。
 type KBMeta struct {
-	Backend     string           // local|hybrid|milvus|disabled（状态显形）
-	Milvus      *rag.MilvusStore // 向量面（nil=无；删除/新建的向量同步条件执行）
-	Local       *rag.Local       // 词料面（TF-IDF；R10 对拍 mode=keyword 路，批三百一十五）
-	Rescan      func()           // 全量重扫（local 词料路毫秒级；milvus 全量重索引）
-	IndexFiles  func([]string)   // 增量索引（milvus 单文件+词料路重建；nil=local 缺省走 Rescan）
-	LocalRescan func()           // 词料路单路重建（hybrid 删除面用：只重扫 Local 不碰 milvus 全量重索引）
-	EmbedModel  string           // 向量面 embedding 模型（local 形态=空）
-	EmbedDim    int              // 向量维度（0=未配）
-	FlywheelCap int              // 飞轮同组饱和上限（0=关闭）-- 仅状态展示
+	Backend     string         // local|hybrid|milvus|disabled（状态显形）
+	Milvus      *milvus.Store  // 向量面（nil=无；删除/新建的向量同步条件执行）
+	Local       *rag.Local     // 词料面（TF-IDF；R10 对拍 mode=keyword 路，批三百一十五）
+	Rescan      func()         // 全量重扫（local 词料路毫秒级；milvus 全量重索引）
+	IndexFiles  func([]string) // 增量索引（milvus 单文件+词料路重建；nil=local 缺省走 Rescan）
+	LocalRescan func()         // 词料路单路重建（hybrid 删除面用：只重扫 Local 不碰 milvus 全量重索引）
+	EmbedModel  string         // 向量面 embedding 模型（local 形态=空）
+	EmbedDim    int            // 向量维度（0=未配）
+	FlywheelCap int            // 飞轮同组饱和上限（0=关闭）-- 仅状态展示
 }
 
 // Init 注入 handler 依赖。

@@ -17,7 +17,10 @@ func TestSelectKBFace(t *testing.T) {
 	// Milvus 面用非 nil 哨兵不可行（类型 *MilvusStore）——选择器只判 nil/非 nil，
 	// 这里用真构造失败面留 nil，vector 路的回退分支即测；命中分支由集成面覆盖。
 	plane := &KBMeta{Local: kw, Milvus: nil}
-	def := rag.NewHybrid(kw, kw) // 形态标签=hybrid（构造只需非 nil 依赖）
+	def, derr := rag.NewHybrid(kw, kw) // 形态标签=hybrid（构造只需非 nil 依赖）
+	if derr != nil {
+		t.Fatalf("NewHybrid 哨兵构造失败: %v", derr)
+	}
 
 	// 缺省=装配形态（hybrid）
 	kb, used, err := selectKBFace(def, plane, "")

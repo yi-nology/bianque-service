@@ -183,7 +183,12 @@ func TestPubRedactsCredentialsAndPIIBeforeStoringAndBroadcasting(t *testing.T) {
 	p.Pub("s1", "c1", nil, eventbus.EventToolCall, "info", payload)
 
 	want := map[string]string{
-		"auth":  "password=****",
+		// auth 命中 guardx 凭证词键表（credentialSuffixGeneral）⇒ **整值打码**
+		// ——guardx「双模式与可配掩码」起的公开契约（凭证词键整值、可配掩码体，
+		// 空串回落 "****"）。旧期望 password=****（保键形部分打码）是 guardx
+		// 地板随迁（b3d37ed1）之前的形态，已随上游契约演进作废（bianque#9：
+		// 探针实测 v0.29.0 对本 fixture 输出 auth→"****"，安全面是加强方向）。
+		"auth":  "****",
 		"dsn":   "postgres://admin:****@10.0.0.1:5432/app",
 		"phone": "我的手机号是 138****5678",
 		"keep":  "普通文本",

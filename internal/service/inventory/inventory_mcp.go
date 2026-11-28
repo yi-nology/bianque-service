@@ -118,7 +118,7 @@ func (s *InventorySvc) ProbeMCPServer(ctx context.Context, server string) (McpPr
 
 // WarmupMCPServers 启动/热换面后台预热（批七百零七）：池是新装的，url/stdio server
 // 首用才建连（Pool 惰性）——首个诊断会话把「连不上/工具面空」的代价付在用户头上
-//（实弹 2026-11-26 43：重启后 kylin-insight 一直 unknown，首场会话拿不到 Kylin 面）。
+// （实弹 2026-11-26 43：重启后 kylin-insight 一直 unknown，首场会话拿不到 Kylin 面）。
 // 对 enabled server 逐个跑 probeFn（真实建连+tools/list，目录有缓存=重复探测廉价）；
 // 单 server 失败只记 Warn 不阻塞（预热是尽力而为，面还是惰性兜底）。4 并发封顶，
 // 整体 45s 封顶——预热不挡启动。

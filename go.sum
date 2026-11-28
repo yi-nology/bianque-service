@@ -948,6 +948,8 @@ github.com/yi-nology/goagent-kernel v0.80.0 h1:6AxWuZvUeunlYqOvzg4+SQaA/iAGO2po7
 github.com/yi-nology/goagent-kernel v0.80.0/go.mod h1:B8yCjerGneYWnrnGLe1xJ5eWMT/vKPUTtUNZKcd8XRA=
 github.com/yi-nology/goagent-runtime v0.8.0 h1:14XTIfFpl9oF4JpQhMnTUotWK/j+bY23zikFTq7jWxM=
 github.com/yi-nology/goagent-runtime v0.8.0/go.mod h1:C67Yr1F0Sj4fLHaNIpBNOCK1dia2vAEzOV359QLcdx4=
+github.com/yi-nology/goagent-runtime v0.9.0 h1:61HlglhwHKK/JqGBDnkUf6B+3u54Qo/s17NRnl5sDI4=
+github.com/yi-nology/goagent-runtime v0.9.0/go.mod h1:C67Yr1F0Sj4fLHaNIpBNOCK1dia2vAEzOV359QLcdx4=
 github.com/yi-nology/gopkg v0.3.0 h1:hGBR0LL7tFVHNt7v7iNAT5KERVvJ+tiRLrcOC8DxH88=
 github.com/yi-nology/gopkg v0.3.0/go.mod h1:X3T2CQ7ayUgt+5kn4HE9QczIFtHLtOkFUI6UBnsUpIw=
 github.com/yosida95/uritemplate/v3 v3.0.2 h1:Ed3Oyj9yrmi9087+NczuL5BwkIc4wvTb5zIM+UJPGz4=

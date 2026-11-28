@@ -27,7 +27,9 @@ func (f *fakeWireModel) Stream(_ context.Context, _ []*schema.Message, _ ...eino
 	return nil, errors.New("stream not implemented in fake")
 }
 
-func (f *fakeWireModel) WithTools([]*schema.ToolInfo) (einomodel.ToolCallingChatModel, error) { return f, nil }
+func (f *fakeWireModel) WithTools([]*schema.ToolInfo) (einomodel.ToolCallingChatModel, error) {
+	return f, nil
+}
 
 func TestWireJSONObject(t *testing.T) {
 	cases := []struct {
@@ -35,15 +37,15 @@ func TestWireJSONObject(t *testing.T) {
 		want bool
 	}{
 		{`{"a":1}`, true},
-		{`  {"todos":[]}  `, true},   // 合法对象带空白：Trim 后放行
-		{"", false},                  // 空串（omitempty 吞键 → 网关 jinja2 TypeError）
-		{"   ", false},               // 纯空白同空串
-		{`{"todos":[`, false},        // finish_reason=length 截断的半截 JSON
-		{`garbage`, false},           // 非法 JSON
-		{`[1,2]`, false},             // 合法但非对象 → 网关「must be a JSON object」
-		{`5`, false},                 // 标量
-		{`null`, false},              // null
-		{`"str"`, false},             // 字符串
+		{`  {"todos":[]}  `, true}, // 合法对象带空白：Trim 后放行
+		{"", false},                // 空串（omitempty 吞键 → 网关 jinja2 TypeError）
+		{"   ", false},             // 纯空白同空串
+		{`{"todos":[`, false},      // finish_reason=length 截断的半截 JSON
+		{`garbage`, false},         // 非法 JSON
+		{`[1,2]`, false},           // 合法但非对象 → 网关「must be a JSON object」
+		{`5`, false},               // 标量
+		{`null`, false},            // null
+		{`"str"`, false},           // 字符串
 	}
 	for _, c := range cases {
 		if got := wireJSONObject(c.in); got != c.want {

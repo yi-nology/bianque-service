@@ -671,6 +671,8 @@ github.com/nxadm/tail v1.4.8/go.mod h1:+ncqLTQzXmGhMZNUePPaPqPvBxHAIsmXswZKocGu+
 github.com/nyaruka/phonenumbers v1.0.55/go.mod h1:sDaTZ/KPX5f8qyV9qN+hIm+4ZBARJrupC6LuhshJq1U=
 github.com/oagentkit/agent v0.16.0 h1:M50oDn51wYPPAk3Jqal6/9FKGhQo93quKYJg5Y+NGUM=
 github.com/oagentkit/agent v0.16.0/go.mod h1:ODb9BBThR0N2G8yZCwFAeLpa9ynlXjHSJeKl7b04Dno=
+github.com/oagentkit/agent v0.17.0 h1:OKJ/kFk9xvwvr1UFbe1Vn9rulJhfDuYl4sxgtxAOQ+o=
+github.com/oagentkit/agent v0.17.0/go.mod h1:EHtL71kcD7pRD7Y6Ic5NP5kQx4F1884i7aiSXgZzZI4=
 github.com/oagentkit/guardx v0.30.0 h1:qRP488xwQ9IBruUgHVr8ogqG4zp7iAQlMwMe87vbp+c=
 github.com/oagentkit/guardx v0.30.0/go.mod h1:qWTUIglBIT4ENUzNas8VjUpv0BwOYxYqklOaxbnp1WY=
 github.com/oagentkit/llm v0.27.0 h1:cGhAFo03/O9IRIuhT5rCvrLZzSCeQxpWySTdAEiIW+g=
@@ -950,6 +952,8 @@ github.com/yi-nology/goagent-runtime v0.8.0 h1:14XTIfFpl9oF4JpQhMnTUotWK/j+bY23z
 github.com/yi-nology/goagent-runtime v0.8.0/go.mod h1:C67Yr1F0Sj4fLHaNIpBNOCK1dia2vAEzOV359QLcdx4=
 github.com/yi-nology/goagent-runtime v0.9.0 h1:61HlglhwHKK/JqGBDnkUf6B+3u54Qo/s17NRnl5sDI4=
 github.com/yi-nology/goagent-runtime v0.9.0/go.mod h1:C67Yr1F0Sj4fLHaNIpBNOCK1dia2vAEzOV359QLcdx4=
+github.com/yi-nology/goagent-runtime v0.9.1-0.20261128112001-368e329073fc h1:wTKeLYZQjaJqGvHgC1x5bJR5D7g/niEy3NjTN8uLLLg=
+github.com/yi-nology/goagent-runtime v0.9.1-0.20261128112001-368e329073fc/go.mod h1:pnGA0dxj8IFY6zCs8cICLUlLDun7+CCY5awfLytPbik=
 github.com/yi-nology/gopkg v0.3.0 h1:hGBR0LL7tFVHNt7v7iNAT5KERVvJ+tiRLrcOC8DxH88=
 github.com/yi-nology/gopkg v0.3.0/go.mod h1:X3T2CQ7ayUgt+5kn4HE9QczIFtHLtOkFUI6UBnsUpIw=
 github.com/yosida95/uritemplate/v3 v3.0.2 h1:Ed3Oyj9yrmi9087+NczuL5BwkIc4wvTb5zIM+UJPGz4=

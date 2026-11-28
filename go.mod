@@ -20,7 +20,7 @@ require (
 	github.com/mark3labs/mcp-go v1.6.0
 	github.com/milvus-io/milvus-sdk-go/v2 v2.4.2
 	github.com/nats-io/nats.go v1.56.0
-	github.com/oagentkit/agent v0.16.0
+	github.com/oagentkit/agent v0.17.0
 	github.com/oagentkit/guardx v0.30.0
 	github.com/oagentkit/llm v0.27.0
 	github.com/oagentkit/mcpkit v0.15.0
@@ -54,7 +54,7 @@ require (
 	github.com/santhosh-tekuri/jsonschema/v6 v6.0.3
 	github.com/yi-nology/agent-memory v0.16.0
 	github.com/yi-nology/goagent-kernel v0.80.0
-	github.com/yi-nology/goagent-runtime v0.9.0
+	github.com/yi-nology/goagent-runtime v0.9.1-0.20261128112001-368e329073fc
 	github.com/yi-nology/gopkg v0.3.0
 	go.opentelemetry.io/otel v1.47.0
 	go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracehttp v1.47.0

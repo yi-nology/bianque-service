@@ -75,6 +75,8 @@ var registrations = []interface{ TableName() string }{
 	Invocation{},
 	// 副作用闸（批694，kernel sideeffect.Store 的落点：Key 级 + 资源级两表）
 	EffectAction{}, EffectResource{},
+	// 持久会话引擎（批714，kernel checkpoint.StoreCAS + eventbus.Store 的 GORM 落点）
+	EngineSnapshot{}, EngineEvent{},
 	// 记忆域
 	MemoryAtom{}, MemoryEntity{}, MemoryAlias{}, MemorySubjectPage{},
 	// IM 通道域

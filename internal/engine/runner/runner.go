@@ -12,6 +12,7 @@ import (
 
 	"github.com/cloudwego/eino/components/tool"
 	"github.com/oagentkit/agent/agentrun"
+	"github.com/oagentkit/agent/roundguard"
 	"github.com/oagentkit/guardx/logredact"
 	agentkitmcp "github.com/oagentkit/mcpkit/mcp"
 	skill "github.com/oagentkit/skillkit/skill"
@@ -24,6 +25,8 @@ import (
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/skills"
 	"github.com/oagentkit/toolgate/policy"
+	"github.com/yi-nology/goagent-kernel/contract"
+	"github.com/yi-nology/goagent-kernel/eventbus"
 	"github.com/yi-nology/goagent-kernel/invocation"
 	"github.com/yi-nology/goagent-kernel/protocol"
 	"github.com/yi-nology/goagent-kernel/ptc"
@@ -182,6 +185,11 @@ type Runner struct {
 	// 组合根注入——boot 与 reload 重建的 Runner 共用同一实例（八问按会话聚合，
 	// 跨 Runner 重建存续）。nil=不投影（直构单测/极简装配，存量行为逐字不变）。
 	traceC *trace.Collector
+	// engine 持久会话引擎（批714，runtimeface.Engine）：loop 路径会话的持久
+	// 形态——快照/事件落 engine 库（sqlitestore），同锚点续跑，账本/闸沿用
+	// 宿主注入面。nil=走 RunLoop 兼容路径（每次全新内存 checkpoint，直构
+	// 单测/极简装配逐字不变）。
+	engine *runtimeface.Engine
 }
 
 // NewRunner 构造。
@@ -300,6 +308,15 @@ func (r *Runner) WithUsageSink(fn func(llm.UsageRecord)) *Runner {
 func (r *Runner) WithTraceCollector(c *trace.Collector) *Runner {
 	if c != nil {
 		r.traceC = c
+	}
+	return r
+}
+
+// WithEngine 注入持久会话引擎（批714，链式；nil=不注入——loop 路径走 RunLoop
+// 兼容形态，直构单测/极简装配逐字不变）。
+func (r *Runner) WithEngine(e *runtimeface.Engine) *Runner {
+	if e != nil {
+		r.engine = e
 	}
 	return r
 }
@@ -607,9 +624,13 @@ func (r *Runner) Run(ctx context.Context, req RunRequest) (*protocol.Report, err
 			// 事件出口统一走 wrapEvent（SSE/reasoning-off/tracker 喂给同一处）。
 			em := newLoopEventMapper(wrapEvent, r.usageSink, r.traceC)
 			// 账本作用域（批691）：环节级——同一环节的重试（协议重试/内重试）
-			// 共用同一账本，跨环节互不可见。checkpoint 是内存的，改这个 ID
-			// 不改变「每次运行全新历史」的既有语义（见 runtimeface.RunLoop）。
+			// 共用同一账本，跨环节互不可见。
 			loopSession := invocationScope(req)
+			// Engine 会话锚点（批714）：与账本作用域同值（「会话#环节」）——
+			// 同一环节的协议重试/内重试在同锚点上续跑（历史带重），已施加的
+			// 调用由账本与副作用闸保证不重做。模型链身份键=模型对象+专家+档位
+			// （Engine 按 ModelKey 缓存 Runtime；BYO 换链=换对象=换键）。
+			loopModelKey := fmt.Sprintf("%p|%s|%s|%s", model, def.Slug, req.Thinking, req.ModelProfile)
 			// 对账裁决缝（批703，runtime v0.7.0 agentloop.Reconcile 红利）：只在
 			// **本步骤工具集纯只读**时装配（判据单源 stepToolsetMutating——与
 			// RetryAfterMutation 同一双闸）——只读工具恢复重做不可能重复副作用，
@@ -622,6 +643,56 @@ func (r *Runner) Run(ctx context.Context, req RunRequest) (*protocol.Report, err
 					return loopReconcileVerdict(e)
 				}
 			}
+			if r.engine != nil {
+				// 批714 Engine 路径：持久会话（快照/事件落 engine 库）+ 同锚点续跑。
+				// 事件经 runtime 级 Observer 分派（Bind/Unbind 环节级登记）——
+				// 逐事件持久+即时广播，流式不降级。
+				r.engine.Bind(loopSession, func(ev eventbus.Event) {
+					_ = em.Publish(ctx, ev.SessionID, ev.CaseID, ev.StepID, ev.Type, ev.Level, ev.Payload)
+				})
+				defer r.engine.Unbind(loopSession)
+				run = func(q string) (string, error) {
+					query := q
+					for attempt := 0; ; attempt++ {
+						sess, serr := r.engine.Session(ctx, runtimeface.SessionSpec{
+							ID:           loopSession,
+							System:       system,
+							ModelKey:     loopModelKey,
+							Tools:        pipeTools,
+							Budget:       roundguard.Budget{MaxRounds: def.MaxIterations},
+							Model:        model,
+							ModelOptions: cfg.ModelOptions,
+							Reconcile:    loopReconcile,
+						})
+						if serr != nil {
+							return "", serr
+						}
+						out, lerr := sess.Run(ctx, query)
+						if lerr == nil && out != nil && out.Status == contract.StatusSucceeded {
+							if req.OnAgentLoop != nil {
+								req.OnAgentLoop(out.Status, out.Rounds, out.ToolCalls, true)
+							}
+							return out.Final, nil
+						}
+						if lerr == nil {
+							lerr = fmt.Errorf("agentloop 未成功（status=%s rounds=%d uncertain=%v）", out.Status, out.Rounds, out.Uncertain)
+						}
+						// agentrun WithRetry 同语义内重试：仅只读工具集放行（变更类
+						// 工具已施加时重跑会重复副作用）；重试查询带完整原 query
+						// （retryQuery 单源）；attempt_retry 留痕与既有路径同词表。
+						// Engine 同锚点续跑：重试在同会话上继续（历史带重），已施加
+						// 的调用由账本/闸收口不重做。
+						if attempt > 0 || !cfg.RetryAfterMutation {
+							return "", lerr
+						}
+						wrapEvent(agentrun.Event{Type: agentrun.EventAttemptRetry, Text: lerr.Error()})
+						query = retryQuery(q)
+					}
+				}
+				break
+			}
+			// RunLoop 兼容路径（无引擎注入：直构单测/极简装配）——每次全新内存
+			// checkpoint，历史不跨运行（批668 既有语义逐字不变）。
 			run = func(q string) (string, error) {
 				query := q
 				for attempt := 0; ; attempt++ {

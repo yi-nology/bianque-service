@@ -39,6 +39,7 @@ import (
 	"git.enjoye.top/enjoydream/bianque/internal/engine/dispatch"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/events"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/runner"
+	"git.enjoye.top/enjoydream/bianque/internal/engine/runtimeface"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler"
 	enginetools "git.enjoye.top/enjoydream/bianque/internal/engine/tools"
 	"git.enjoye.top/enjoydream/bianque/internal/license"
@@ -144,6 +145,30 @@ func withEffectGate(r *runner.Runner, db *gorm.DB) *runner.Runner {
 		return r
 	}
 	return r.WithEffectGate(repo.NewEffectStore(db))
+}
+
+// newEngineSessions 装配持久会话引擎（批714，runtimeface.Engine）。
+//
+// loop 路径会话升级为持久形态：四面全注宿主 GORM 店——快照/事件落主库
+// （bq_engine_snapshot / bq_engine_event），账本/副作用闸沿用宿主 GORM 面
+// （withInvocationJournal/withEffectGate 同源注入——裁决续跑读的是宿主闸表，
+// 换面会把它架空）。db 为 nil ⇒ 零注入（RunLoop 兼容形态，旧行为逐字不变）。
+// 失败上抛：引擎装不上=loop 路径少持久面，不静默降级。
+func newEngineSessions(cfg *conf.Config, db *gorm.DB, log logx.Logger) (*runtimeface.Engine, error) {
+	if db == nil || cfg == nil {
+		return nil, nil
+	}
+	eng, err := runtimeface.NewEngine(context.Background(), runtimeface.EngineConfig{
+		Snapshots: repo.NewEngineSnapshotStore(db),
+		Events:    repo.NewEngineEventStore(db),
+		Effects:   repo.NewEffectStore(db),
+		Journal:   repo.NewInvocationStore(db),
+	})
+	if err != nil {
+		return nil, err
+	}
+	log.Infof("持久会话引擎已装配（快照/事件落主库 bq_engine_snapshot / bq_engine_event）")
+	return eng, nil
 }
 
 // spawnCapacityLimit 从配置解析 spawn 全局并发容量上限（批次五百五十）。
@@ -1311,6 +1336,14 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 	// boot 与 reload 重建的 Runner 共用同一实例（八问按会话聚合跨重建存续）；
 	// 纯内存读模型不落库，进程退出即失（长期留存宿主自行落库，本层不越权）。
 	traceC := trace.NewCollector()
+	// 持久会话引擎（批714，runtimeface.Engine）：进程级单例——boot 与 reload
+	// 重建的 Runner 共用（sessions/binds 登记表跨重建存续；快照/事件落 engine
+	// 库）。装配失败上抛（loop 路径少持久面不静默）；nil=零注入（RunLoop
+	// 兼容形态）。
+	eng, engErr := newEngineSessions(cfg, db, log)
+	if engErr != nil {
+		return engErr
+	}
 	// 流式用量出口（agentrun 开流专用通道，与下方 callbacks 用量面板互斥不双计）：
 	// sched 前置声明、闭包捕获——PublishUsage 仅在派发期触发，届时必已赋值。
 	usageSink := func(rec llm.UsageRecord) {
@@ -1346,7 +1379,8 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 		WithUsageSink(usageSink).                  // 流式用量面（agentrun 专用通道，与 callbacks 面板互斥不双计）
 		WithSpawnSink(spawnSink).                  // spawn 生命周期事件面（批次二百四十一）
 		WithBYO(byoResolver, byoCache, log.Warnf). // 自带端点执行期装配（批次二百五十七）
-		WithTraceCollector(traceC)                 // Trace 读模型投影（批713；单例跨 boot/reload 共享）
+		WithTraceCollector(traceC).                // Trace 读模型投影（批713；单例跨 boot/reload 共享）
+		WithEngine(eng)                            // 持久会话引擎（批714；单例跨 boot/reload 共享）
 
 	intent, err := buildIntentRouter(rootCtx, models, mergeTable(reg.Routing()), snap.Plug, cfg, log)
 	if err != nil {
@@ -1594,7 +1628,7 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 	var inventoryRef *service.InventorySvc
 	experts.SetRebuild(func(next *agents.Snapshot) error {
 		ngrd := dispatch.NewGuard(mergeReg(next.Reg), cfg.Scheduler.MaxDepth)
-		nrnr := withEffectGate(withInvocationJournal(withSpawnQuota(buildRunner(next.Reg, mcpState.pool.Load(), models, next.Skills, next.SkillsOverride, cfg, builtinRegistry, builtinURLServers(mcpState.effView()), policyGate, auditEmit, todoStore, memoryRecall, noWaitEmit), db, cfg, log), db), db).WithUsageSink(usageSink).WithSpawnSink(spawnSink).WithBYO(byoResolver, byoCache, log.Warnf).WithTraceCollector(traceC)
+		nrnr := withEffectGate(withInvocationJournal(withSpawnQuota(buildRunner(next.Reg, mcpState.pool.Load(), models, next.Skills, next.SkillsOverride, cfg, builtinRegistry, builtinURLServers(mcpState.effView()), policyGate, auditEmit, todoStore, memoryRecall, noWaitEmit), db, cfg, log), db), db).WithUsageSink(usageSink).WithSpawnSink(spawnSink).WithBYO(byoResolver, byoCache, log.Warnf).WithTraceCollector(traceC).WithEngine(eng)
 		nintent, err := buildIntentRouter(rootCtx, models, mergeTable(next.Table), next.Plug, cfg, log)
 		if err != nil {
 			return err
@@ -2151,6 +2185,14 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 	// 不变：hertz 在 db 之后注册（逆序先关 HTTP 后关 DB）。
 	app.AddResource("turn-drain", func(ctx context.Context) error {
 		return sched.DrainTurns(ctx)
+	})
+	// 持久会话引擎收尾（批714）：注册在 turn-drain 之后=逆序紧随排水——轮次
+	// 自然收场后关 Runtime 与 engine 库；幂等 Close，nil 引擎零动作。
+	app.AddResource("engine-sessions", func(ctx context.Context) error {
+		if eng == nil {
+			return nil
+		}
+		return eng.Close()
 	})
 
 	// 决策质量面钩子：否定守门作废（agentkit/router v0.9.4）与 LLM 主备切换（见 metrics）。

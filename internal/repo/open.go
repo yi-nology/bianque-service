@@ -147,6 +147,8 @@ func migrateAll(ctx context.Context, db *gorm.DB) error {
 		&model.Invocation{},
 		&model.EffectAction{},
 		&model.EffectResource{},
+		&model.EngineSnapshot{},
+		&model.EngineEvent{},
 	); err != nil {
 		return err
 	}

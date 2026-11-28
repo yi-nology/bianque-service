@@ -32,6 +32,7 @@ import (
 	"git.enjoye.top/enjoydream/bianque/internal/service"
 	"git.enjoye.top/enjoydream/bianque/internal/terminal"
 	"github.com/yi-nology/goagent-kernel/eventbus"
+	"github.com/yi-nology/goagent-runtime/trace"
 )
 
 // buildHTTPServer HTTP 服务装配：读超时/空闲超时/头部上限（慢速请求资源耗尽守卫；
@@ -328,7 +329,8 @@ func startOpenAICompatForm(cfg *conf.Config, app *bootstrap.App, log logx.Logger
 // 挂件脚本与 REST **同源同端口**（挂件从本服务取 ⇒ 宿主页面零 CORS 配置即可用；
 // 跨源嵌入才需 ext_api.allowed_origins）。policy 钉 plan（外部程序无审批面）。
 func startExtAPIForm(cfg *conf.Config, app *bootstrap.App, log logx.Logger,
-	sessions *service.SessionSvc, chains *service.ChainSvc, hub *eventbus.Hub, db *gorm.DB) (*extapi.Server, error) {
+	sessions *service.SessionSvc, chains *service.ChainSvc, hub *eventbus.Hub, db *gorm.DB,
+	traceC *trace.Collector) (*extapi.Server, error) {
 	if !cfg.ExtAPI.Enabled {
 		return nil, nil
 	}
@@ -341,6 +343,7 @@ func startExtAPIForm(cfg *conf.Config, app *bootstrap.App, log logx.Logger,
 	}
 	srv := extapi.New(sessions, chains, hub, db, extapi.Config{
 		Token: cfg.ExtAPI.Token, Addr: addr, AllowedOrigins: cfg.ExtAPI.AllowedOrigins,
+		Trace: traceC,
 	})
 	app.GoBackground("ext-api", func(ctx context.Context) {
 		log.Warnf("外部接入面已开启，监听 %s（挂件 /widget.js + 工作流 REST，token 鉴权，policy=plan）", addr)

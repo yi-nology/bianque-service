@@ -57,6 +57,7 @@ import (
 	"github.com/oekit/pkg/pii"
 	"github.com/yi-nology/goagent-kernel/eventbus"
 	"github.com/yi-nology/goagent-kernel/ptc"
+	"github.com/yi-nology/goagent-runtime/trace"
 	"gorm.io/gorm"
 
 	"github.com/cloudwego/eino/components/tool"
@@ -1306,6 +1307,10 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 		todoStore = newDBTodoStore(db)
 		log.Infof("跨副本任务清单后端已启用（cluster 模式，单行落库共享）")
 	}
+	// Trace 读模型投影器（批713，runtime v0.9.0 trace 包）：进程级单例——
+	// boot 与 reload 重建的 Runner 共用同一实例（八问按会话聚合跨重建存续）；
+	// 纯内存读模型不落库，进程退出即失（长期留存宿主自行落库，本层不越权）。
+	traceC := trace.NewCollector()
 	// 流式用量出口（agentrun 开流专用通道，与下方 callbacks 用量面板互斥不双计）：
 	// sched 前置声明、闭包捕获——PublishUsage 仅在派发期触发，届时必已赋值。
 	usageSink := func(rec llm.UsageRecord) {
@@ -1338,9 +1343,10 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 		})
 	}
 	rnr := withEffectGate(withInvocationJournal(withSpawnQuota(buildRunner(reg, pool, models, skillLib, nil, cfg, builtinRegistry, builtinURLServers(effectiveMCP), policyGate, auditEmit, todoStore, memoryRecall, noWaitEmit), db, cfg, log), db), db).
-		WithUsageSink(usageSink).                 // 流式用量面（agentrun 专用通道，与 callbacks 面板互斥不双计）
-		WithSpawnSink(spawnSink).                 // spawn 生命周期事件面（批次二百四十一）
-		WithBYO(byoResolver, byoCache, log.Warnf) // 自带端点执行期装配（批次二百五十七）
+		WithUsageSink(usageSink).                  // 流式用量面（agentrun 专用通道，与 callbacks 面板互斥不双计）
+		WithSpawnSink(spawnSink).                  // spawn 生命周期事件面（批次二百四十一）
+		WithBYO(byoResolver, byoCache, log.Warnf). // 自带端点执行期装配（批次二百五十七）
+		WithTraceCollector(traceC)                 // Trace 读模型投影（批713；单例跨 boot/reload 共享）
 
 	intent, err := buildIntentRouter(rootCtx, models, mergeTable(reg.Routing()), snap.Plug, cfg, log)
 	if err != nil {
@@ -1588,7 +1594,7 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 	var inventoryRef *service.InventorySvc
 	experts.SetRebuild(func(next *agents.Snapshot) error {
 		ngrd := dispatch.NewGuard(mergeReg(next.Reg), cfg.Scheduler.MaxDepth)
-		nrnr := withEffectGate(withInvocationJournal(withSpawnQuota(buildRunner(next.Reg, mcpState.pool.Load(), models, next.Skills, next.SkillsOverride, cfg, builtinRegistry, builtinURLServers(mcpState.effView()), policyGate, auditEmit, todoStore, memoryRecall, noWaitEmit), db, cfg, log), db), db).WithUsageSink(usageSink).WithSpawnSink(spawnSink).WithBYO(byoResolver, byoCache, log.Warnf)
+		nrnr := withEffectGate(withInvocationJournal(withSpawnQuota(buildRunner(next.Reg, mcpState.pool.Load(), models, next.Skills, next.SkillsOverride, cfg, builtinRegistry, builtinURLServers(mcpState.effView()), policyGate, auditEmit, todoStore, memoryRecall, noWaitEmit), db, cfg, log), db), db).WithUsageSink(usageSink).WithSpawnSink(spawnSink).WithBYO(byoResolver, byoCache, log.Warnf).WithTraceCollector(traceC)
 		nintent, err := buildIntentRouter(rootCtx, models, mergeTable(next.Table), next.Plug, cfg, log)
 		if err != nil {
 			return err
@@ -1987,7 +1993,7 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 	// 外部接入面（批次四百四十九）：工作流以「可嵌入聊天挂件 + REST」暴露给别的
 	// 程序——挂件右下角小气泡，右侧对话面板，背后是工作流运行与同工作流二次提问。
 	// 同治理口径：缺省硬关+token 必填+机器身份+policy 钉 plan。
-	if _, err := startExtAPIForm(cfg, app, log, sessions, chainsSvc, hub, db); err != nil {
+	if _, err := startExtAPIForm(cfg, app, log, sessions, chainsSvc, hub, db, traceC); err != nil {
 		return err
 	}
 

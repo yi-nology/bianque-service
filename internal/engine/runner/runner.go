@@ -28,6 +28,7 @@ import (
 	"github.com/yi-nology/goagent-kernel/protocol"
 	"github.com/yi-nology/goagent-kernel/ptc"
 	"github.com/yi-nology/goagent-kernel/sideeffect"
+	"github.com/yi-nology/goagent-runtime/trace"
 
 	einomodel "github.com/cloudwego/eino/components/model"
 	"github.com/oagentkit/llm/obsx"
@@ -177,6 +178,10 @@ type Runner struct {
 	// TestDispatchExploreSpawnEvents；clean HEAD 复现，非本批引入）。Once 之后写读
 	// 有 happens-before；装配期的 With* 写入仍早于任何派发。
 	spawnCapacityOnce sync.Once
+	// traceC Trace 读模型投影器（批713，runtime v0.9.0 trace 包）：进程级单例，
+	// 组合根注入——boot 与 reload 重建的 Runner 共用同一实例（八问按会话聚合，
+	// 跨 Runner 重建存续）。nil=不投影（直构单测/极简装配，存量行为逐字不变）。
+	traceC *trace.Collector
 }
 
 // NewRunner 构造。
@@ -287,6 +292,14 @@ func (r *Runner) WithBuiltinRegistry(m map[string]tool.BaseTool) *Runner {
 func (r *Runner) WithUsageSink(fn func(llm.UsageRecord)) *Runner {
 	if fn != nil {
 		r.usageSink = fn
+	}
+	return r
+}
+
+// WithTraceCollector 注入 Trace 读模型投影器（批713，链式；nil=不注入）。
+func (r *Runner) WithTraceCollector(c *trace.Collector) *Runner {
+	if c != nil {
+		r.traceC = c
 	}
 	return r
 }
@@ -592,7 +605,7 @@ func (r *Runner) Run(ctx context.Context, req RunRequest) (*protocol.Report, err
 				pipeTools = runtimeface.AliasTools(pipeTools, loopAliasesFor(cfg.ToolAliases))
 			}
 			// 事件出口统一走 wrapEvent（SSE/reasoning-off/tracker 喂给同一处）。
-			em := newLoopEventMapper(wrapEvent, r.usageSink)
+			em := newLoopEventMapper(wrapEvent, r.usageSink, r.traceC)
 			// 账本作用域（批691）：环节级——同一环节的重试（协议重试/内重试）
 			// 共用同一账本，跨环节互不可见。checkpoint 是内存的，改这个 ID
 			// 不改变「每次运行全新历史」的既有语义（见 runtimeface.RunLoop）。

@@ -9,9 +9,12 @@ import (
 	agentrun "github.com/oagentkit/agent/agentrun"
 
 	"git.enjoye.top/enjoydream/bianque/internal/llm"
+	"git.enjoye.top/enjoydream/bianque/internal/model"
 
+	"github.com/yi-nology/goagent-kernel/eventbus"
 	"github.com/yi-nology/goagent-runtime/agentloop"
 	"github.com/yi-nology/goagent-runtime/chat"
+	"github.com/yi-nology/goagent-runtime/trace"
 )
 
 // loopEventMapper agentloop 事件 → agentrun.Event 同形事件映射器（面2 主件，
@@ -37,19 +40,23 @@ type loopEventMapper struct {
 	onEvent func(agentrun.Event)
 	usage   func(llm.UsageRecord)
 	calls   atomic.Int64 // 本环节第几次 LLM 调用（usage 事件序=调用序）
+	// traceC Trace 读模型投影缝（批713，runtime v0.9.0 trace 包）。nil=不投影
+	//（存量行为逐字不变）。喂入是纯读投影——不落库不改事件面，删掉不损失状态。
+	traceC *trace.Collector
 }
 
-func newLoopEventMapper(onEvent func(agentrun.Event), usage func(llm.UsageRecord)) *loopEventMapper {
-	return &loopEventMapper{onEvent: onEvent, usage: usage}
+func newLoopEventMapper(onEvent func(agentrun.Event), usage func(llm.UsageRecord), traceC *trace.Collector) *loopEventMapper {
+	return &loopEventMapper{onEvent: onEvent, usage: usage, traceC: traceC}
 }
 
 // Publish 实现 agentloop.Emitter。逐条翻译；未知 typ 静默跳过（词表开放集）。
 // 恒返 nil：观测面失败不该中断循环（agentloop 的 OnEmitError 已有计数语义，
 // 这里不需要第二份）。
-func (m *loopEventMapper) Publish(ctx context.Context, _, _ string, _ *uint64, typ string, _ string, payload map[string]any) error {
+func (m *loopEventMapper) Publish(ctx context.Context, sessionID, _ string, _ *uint64, typ string, _ string, payload map[string]any) error {
 	if m == nil {
 		return nil
 	}
+	m.feedTrace(sessionID, typ, payload)
 	switch typ {
 	case agentloop.EventContentDelta:
 		kind, _ := payload["kind"].(string)
@@ -83,6 +90,35 @@ func (m *loopEventMapper) emit(ev agentrun.Event) {
 	if m.onEvent != nil {
 		m.onEvent(ev)
 	}
+}
+
+// feedTrace agentloop 原始事件 → trace 读模型（批713）。
+//
+// 只投影 trace 认账的四类（round_start/tool_call/tool_result/session_status
+// ——run_id 已由 agentloop 注进 payload，层级锚点齐）；content_delta 每 token
+// 一条且 trace 不投影（Handle 的 switch 无对位），喂进去只白费锁。
+//
+// SessionID 取 InvocationBaseSession 逆运算：agentloop 侧键是 invocationScope
+// （会话#环节），八问按**会话**查——多环节聚到同一 SessionTrace，各环节的
+// run_id 切分成不同 Run（同会话执行不并发，到达序即执行序，trace 包同款前提）。
+//
+// 事件不带OccurredAt（agentloop 不出墙钟）——trace 侧零值回落 time.Now()，
+// 投影时刻即观测时刻，读模型不伪造精确时序。
+func (m *loopEventMapper) feedTrace(sessionID, typ string, payload map[string]any) {
+	if m.traceC == nil || sessionID == "" {
+		return
+	}
+	switch typ {
+	case agentloop.EventRoundStart, agentloop.EventToolCall,
+		agentloop.EventToolResult, agentloop.EventSessionState:
+	default:
+		return
+	}
+	m.traceC.Handle(eventbus.Event{
+		SessionID: model.InvocationBaseSession(sessionID),
+		Type:      typ,
+		Payload:   payload,
+	})
 }
 
 // publishUsage usage 片段 → llm.UsageRecord。归因缺失（旁路调用）静默跳过

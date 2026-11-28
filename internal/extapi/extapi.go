@@ -51,6 +51,7 @@ import (
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/service"
 	"github.com/yi-nology/goagent-kernel/eventbus"
+	"github.com/yi-nology/goagent-runtime/trace"
 	"gorm.io/gorm"
 )
 
@@ -74,6 +75,9 @@ type Config struct {
 	Token          string
 	Addr           string
 	AllowedOrigins []string
+	// Trace Trace 读模型投影器（批713，runtime v0.9.0 trace 包）。nil=诊断端点
+	// 503（装配未注入，防御性降级——不猜数据）。
+	Trace *trace.Collector
 }
 
 // AddrOrDefault 监听地址（空=缺省 DefaultAddr）。
@@ -93,6 +97,8 @@ type Server struct {
 	token    string
 	addr     string
 	origins  []string
+	// traceC Trace 读模型（批713）：诊断端点的数据源；nil=未装配（503）。
+	traceC *trace.Collector
 	// now 测试缝（耗时计算取值）。
 	now func() time.Time
 }
@@ -103,7 +109,8 @@ func New(sessions *service.SessionSvc, chains *service.ChainSvc, hub *eventbus.H
 	return &Server{
 		sessions: sessions, chains: chains, hub: hub, db: db,
 		token: cfg.Token, addr: cfg.AddrOrDefault(), origins: cfg.AllowedOrigins,
-		now: time.Now,
+		traceC: cfg.Trace,
+		now:    time.Now,
 	}
 }
 
@@ -127,6 +134,7 @@ const creator = model.CreatorExtAPI + "server"
 //	GET  /v1/runs/{id}/report  定稿报告
 //	GET  /v1/runs/{id}/events  事件流（SSE，带游标 after）
 //	POST /v1/runs/{id}/questions 在同一工作流会话上二次提问
+//	GET  /v1/runs/{id}/trace    会话执行 Trace（八问诊断读模型，批713）
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /v1/meta", s.handleMeta)
@@ -140,6 +148,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /v1/runs/{id}/report", s.handleReport)
 	mux.HandleFunc("GET /v1/runs/{id}/events", s.handleEvents)
 	mux.HandleFunc("POST /v1/runs/{id}/questions", s.handleQuestion)
+	mux.HandleFunc("GET /v1/runs/{id}/trace", s.handleTrace)
 	mux.HandleFunc("GET /widget.js", s.handleWidgetJS)
 	mux.HandleFunc("GET /widget.css", s.handleWidgetCSS)
 	mux.HandleFunc("GET /", s.handleDemo)

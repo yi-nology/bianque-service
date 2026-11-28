@@ -15,7 +15,7 @@ func TestLoopEventMapperPublish(t *testing.T) {
 	var events []agentrun.Event
 	var records []llm.UsageRecord
 	m := newLoopEventMapper(func(ev agentrun.Event) { events = append(events, ev) },
-		func(r llm.UsageRecord) { records = append(records, r) })
+		func(r llm.UsageRecord) { records = append(records, r) }, nil)
 
 	ctx := llm.WithAttribution(context.Background(), llm.Attribution{
 		SessionID: "sess-m", CaseID: "case-m", Agent: "test/expert", Model: "mock-model",
@@ -79,7 +79,7 @@ func TestLoopEventMapperPublish(t *testing.T) {
 // ——与 agentrun 路径 cfg.OnUsage 同纪律。
 func TestLoopEventMapperSkipsUsageWithoutAttribution(t *testing.T) {
 	var records int
-	m := newLoopEventMapper(nil, func(llm.UsageRecord) { records++ })
+	m := newLoopEventMapper(nil, func(llm.UsageRecord) { records++ }, nil)
 	_ = m.Publish(context.Background(), "s", "", nil, "agent.content_delta", "info", map[string]any{
 		"kind":  "usage",
 		"usage": map[string]any{"prompt_tokens": 1, "completion_tokens": 2, "total_tokens": 3},

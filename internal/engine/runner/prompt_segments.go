@@ -21,6 +21,8 @@ import (
 	"strings"
 
 	"github.com/oagentkit/toolgate/policy"
+
+	"git.enjoye.top/enjoydream/bianque/internal/memstore"
 )
 
 // 段落语义类别（见包注释）。
@@ -57,7 +59,7 @@ var promptSegmentRegistry = []promptSegment{
 	{Name: "artifacts", Class: segClassQuery, Owner: "upstream/reports"},
 	{Name: "query", Class: segClassQuery, Owner: "scheduler/dispatch"},
 	{Name: "env_notes", Class: segClassData, Owner: "platform/env_notes", Header: envNotesHeader},
-	{Name: "memory", Class: segClassData, Owner: "platform/memory", Header: memoryRecallHeader},
+	{Name: "memory", Class: segClassData, Owner: "platform/memory", Header: memstore.MemoryRecallHeader},
 }
 
 // lookupPromptSegment 按段名查登记项（判据与装配面共用）。

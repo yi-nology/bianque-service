@@ -5,6 +5,8 @@ package runner
 import (
 	"strings"
 	"testing"
+
+	"git.enjoye.top/enjoydream/bianque/internal/memstore"
 )
 
 // TestAssembleMemoryRecall 记忆段注入位置与内容：技能段之后、段头带数据声明。
@@ -20,7 +22,7 @@ func TestAssembleMemoryRecall(t *testing.T) {
 		t.Fatal("io-analysis 未注册")
 	}
 	system, _, _ := r.assemble(def, RunRequest{AgentSlug: def.Slug, Host: "h1"})
-	headAt := strings.Index(system, memoryRecallHeader)
+	headAt := strings.Index(system, memstore.MemoryRecallHeader)
 	if headAt < 0 {
 		t.Fatal("应注入患者档案段头")
 	}
@@ -37,7 +39,7 @@ func TestAssembleMemoryRecallEmpty(t *testing.T) {
 	r := testRunnerForTools(t).WithMemoryRecall(func(string, string, string) string { return "" })
 	def, _ := r.reg.Get("specialists/io-analysis")
 	system, _, _ := r.assemble(def, RunRequest{AgentSlug: def.Slug, Host: "h1"})
-	if strings.Contains(system, memoryRecallHeader) {
+	if strings.Contains(system, memstore.MemoryRecallHeader) {
 		t.Fatal("空记忆不应注入段头")
 	}
 }
@@ -47,17 +49,7 @@ func TestAssembleMemoryRecallDefault(t *testing.T) {
 	r := testRunnerForTools(t)
 	def, _ := r.reg.Get("specialists/io-analysis")
 	system, _, _ := r.assemble(def, RunRequest{AgentSlug: def.Slug, Host: "h1"})
-	if strings.Contains(system, memoryRecallHeader) {
+	if strings.Contains(system, memstore.MemoryRecallHeader) {
 		t.Fatal("未装配召回不应注入")
-	}
-}
-
-// TestMemoryRecallEcho 防回声判定（蒸馏器消费）。
-func TestMemoryRecallEcho(t *testing.T) {
-	if !MemoryRecallEcho("报告……\n" + memoryRecallHeader + "\n- 历史事实") {
-		t.Fatal("含段头应判回声")
-	}
-	if MemoryRecallEcho("报告……\n## 患者档案（别的语境）") {
-		t.Fatal("不含段头不应判回声")
 	}
 }

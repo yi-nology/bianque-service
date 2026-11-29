@@ -273,27 +273,11 @@ func (s *SessionSvc) ValidateExpertSlug(slug string) error {
 	if s.sched == nil {
 		return ekiterrors.NewBadRequestError("调度器未装配，不可绑定专家")
 	}
-	dp := s.sched.Deps()
-	if (dp.Chains != nil && dp.Chains[slug] != nil) || agents.ValidCustomChainSlug(slug) {
-		// 绑定对象是诊断链（custom 前缀或链视图成员——含包声明链，2026-10-01 与
-		// classifyFor 直派判定同语义化）；不在视图=不存在/停用。
-		if dp.Chains == nil || dp.Chains[slug] == nil {
-			return ekiterrors.NewBadRequestError(fmt.Sprintf("chain slug %q 不存在或已停用", slug))
-		}
-		return nil
-	}
-	if dp.Reg == nil {
-		return ekiterrors.NewBadRequestError("专家名册未装配，不可绑定专家")
-	}
-	def, ok := dp.Reg.Get(slug)
-	if !ok {
-		return ekiterrors.NewBadRequestError(fmt.Sprintf("expert_slug 未知: %q（未注册专家）", slug))
-	}
-	if def.Kind == agents.KindStub {
-		return ekiterrors.NewBadRequestError(fmt.Sprintf("expert_slug %q 是 stub 占位，不可绑定", slug))
-	}
-	if !dp.Plug.Enabled(slug) {
-		return ekiterrors.NewBadRequestError(fmt.Sprintf("expert_slug %q 已停用，请启用后再绑定", slug))
+	// 批720 B 面：校验下沉引擎（原直接读 sched.Deps().Reg/Plug/Chains=穿透
+	// engine 内脏——名册/插拔/链视图归引擎所有）。plain error 文案逐字保留，
+	// 这里翻译成 4xx（契约测试按文案断言）。
+	if err := s.sched.ValidateExpertSlug(slug); err != nil {
+		return ekiterrors.NewBadRequestError(err.Error())
 	}
 	return nil
 }
@@ -316,8 +300,8 @@ func (s *SessionSvc) ValidateExpertSlugFor(slug string, v identity.Viewer, creat
 	if slug == "" || v.Admin() || s.teams == nil || model.IsMachineCreator(creator) {
 		return nil
 	}
-	dp := s.sched.Deps()
-	if dp.Chains == nil || dp.Chains[slug] == nil {
+	// 批720 B 面：链视图成员判定下沉引擎（HasChainSlug），session 不再读 Deps 内脏。
+	if !s.sched.HasChainSlug(slug) {
 		return nil // 非链 slug 不设团队闸
 	}
 	tpl, err := repo.GetChainTemplateBySlug(context.Background(), s.db, slug)

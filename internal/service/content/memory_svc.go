@@ -15,7 +15,6 @@ import (
 	"sync"
 	"time"
 
-	"git.enjoye.top/enjoydream/bianque/internal/engine/runner"
 	"git.enjoye.top/enjoydream/bianque/internal/llm"
 	"git.enjoye.top/enjoydream/bianque/internal/mcpclient"
 	"git.enjoye.top/enjoydream/bianque/internal/memstore"
@@ -472,7 +471,7 @@ func (s *MemorySvc) Distill(ctx context.Context, sess *model.Session) error {
 	if sess == nil || sess.Status != model.SessionSucceeded || sess.FinalReport == "" || sess.CaseID == "" {
 		return nil
 	}
-	if runner.MemoryRecallEcho(sess.FinalReport) {
+	if memstore.MemoryRecallEcho(sess.FinalReport) {
 		return nil
 	}
 	kind, subject := memorySubjectOf(sess.Host, sess.Cluster)

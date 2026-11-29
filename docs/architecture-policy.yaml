@@ -167,7 +167,7 @@ modules:
     notes: 多副本下只让 leader 跑全局控制面作业；选主口径=心跳新鲜者中 instance_id 字典序最小者（无协调、无新增状态面），心跳表读不到即失败开放（自任 leader）
   - id: engine
     roots: [internal/engine]
-    requires: [model, agents, llm, repo, mcpclient, metrics, search, skills, egress, redact, ext:github.com/oagentkit, ext:github.com/yi-nology/goagent-runtime, ext:github.com/yi-nology/goagent-kernel, ext:github.com/oekit, ext:github.com/oagentkit, ext:github.com/yi-nology/goagent-runtime, ext:github.com/yi-nology/goagent-kernel]
+    requires: [model, agents, llm, repo, mcpclient, metrics, search, skills, egress, redact, memstore, ext:github.com/oagentkit, ext:github.com/yi-nology/goagent-runtime, ext:github.com/yi-nology/goagent-kernel, ext:github.com/oekit, ext:github.com/oagentkit, ext:github.com/yi-nology/goagent-runtime, ext:github.com/yi-nology/goagent-kernel] # memstore 随批720 B 面（MemoryRecallHeader/防回声判定下沉记忆域，注入侧 runner 反向依赖叶子）
     owner: platform
     managed: true
     notes: engine 不得依赖 service（测试文件反向导入豁免，Go 外部测试包语义）；executors/runner/scheduler/dispatch 是 engine 的子模块，内部互引允许
@@ -815,6 +815,30 @@ rules:
       - text: "git.enjoye.top/enjoydream/bianque/biz" # `$` 支：恰好 biz 根
         want: hit
       - text: "git.enjoye.top/enjoydream/bianque/internal/repo"
+        want: miss
+  - id: service-engine-facade-only
+    desc: service 层对 engine 只许 import 三个根门面（scheduler/runner/tools）；根名后接子包段=穿透内脏（批720 B 面锁界）
+    scope: [internal/service]
+    include: ["*.go"]
+    ignore_test: false
+    # 判据只打「根名后跟子包段」（/[a-z]）：根包本身（scheduler$ / runner$ / tools$）
+    # 是门面，允许——service 的 8 处 engine import 全在根（批720 实测），门面纪律
+    # 就差一把锁。ignore_test=false：测试同禁（13 个 service 测试文件 import 的也是
+    # 根，不受影响）。
+    forbid_import_regex: "git\\.enjoye\\.top/enjoydream/bianque/internal/engine/(scheduler|runner|tools)/[a-z]"
+    examples:
+      - text: "git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
+        want: hit
+      # 分支钉样：三个根名各一条正例 + 根包三条反例（$/门面支）。
+      - text: "git.enjoye.top/enjoydream/bianque/internal/engine/runner/tools"
+        want: hit
+      - text: "git.enjoye.top/enjoydream/bianque/internal/engine/tools/x"
+        want: hit
+      - text: "git.enjoye.top/enjoydream/bianque/internal/engine/scheduler"
+        want: miss
+      - text: "git.enjoye.top/enjoydream/bianque/internal/engine/runner"
+        want: miss
+      - text: "git.enjoye.top/enjoydream/bianque/internal/engine/tools"
         want: miss
   - id: llm-isolated
     desc: 模型层不得依赖引擎/服务/数据访问

@@ -56,7 +56,13 @@ type EffectStore struct {
 // NewEffectStore 构造。表由 repo.Migrate 的 AutoMigrate 统一建
 // （migrateAll 已登记 model.EffectAction/EffectResource）。
 func NewEffectStore(db *gorm.DB) *EffectStore {
-	return &EffectStore{db: db, isPG: db != nil && db.Dialector.Name() == "postgres"}
+	var isPG bool
+	if db != nil { // nil-db 由 if 拦；dialector 绑局部变量——提升选择器链不进判定式
+		if dl := db.Dialector; dl != nil && dl.Name() == "postgres" {
+			isPG = true
+		}
+	}
+	return &EffectStore{db: db, isPG: isPG}
 }
 
 // UseClock 注入时钟（sidetest 契约要求：过期判定必须读注入的时钟）。
@@ -201,7 +207,9 @@ func (s *EffectStore) writeEffectAction(ctx context.Context, tx *gorm.DB, a *mod
 	var result any
 	if a.HasResult {
 		result = a.Result
-		if result != nil && len(a.Result) == 0 {
+		// HasResult 而空（nil 或 []）→ 显式存 []（不落 NULL；SA4023：原 result != nil
+		// 恒真死条件——切片入 any 后接口永非 nil，判空只能看 len）。
+		if len(a.Result) == 0 {
 			result = []byte{}
 		}
 	}

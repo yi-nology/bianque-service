@@ -65,7 +65,7 @@ func TestFaultChainJudgeRunsAndSummarizes(t *testing.T) {
 	// 专项指令带【专项诊断】标记（Task 8 Step3 注入）→ mock 走 BQ_MOCK_SPECIALIST_LOW 分支：
 	// 四个专项子环节低置信（含诚实信号「证据不足」），与日志时间线 high 报告构成置信度分裂触发门。
 	t.Setenv("BQ_MOCK_SPECIALIST_LOW", "1")
-	mustAdmit(t, f.db, sess.SessionID, "服务器负载异常波动，帮我看看是什么问题")
+	mustAdmit(t, f.db, sess.SessionID, "系统很卡，帮我看看是什么问题")
 	status, err := f.sched.HandleTask(context.Background(), sess)
 	if err != nil || status != "succeeded" {
 		t.Fatalf("故障链应成功: %s %v", status, err)
@@ -96,7 +96,7 @@ func TestFaultChainJudgeFailOpen(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv("BQ_MOCK_SPECIALIST_LOW", "1")
-	mustAdmit(t, f.db, sess.SessionID, "服务器负载异常波动，帮我看看是什么问题")
+	mustAdmit(t, f.db, sess.SessionID, "系统很卡，帮我看看是什么问题")
 	if status, err := f.sched.HandleTask(context.Background(), sess); err != nil || status != "succeeded" {
 		t.Fatalf("fail-open 下故障链应照常收敛: %s %v", status, err)
 	}
@@ -113,7 +113,7 @@ func TestFaultChainJudgeDisabledIsByteIdentical(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv("BQ_MOCK_SPECIALIST_LOW", "1")
-	mustAdmit(t, f.db, sess.SessionID, "服务器负载异常波动，帮我看看是什么问题")
+	mustAdmit(t, f.db, sess.SessionID, "系统很卡，帮我看看是什么问题")
 	if status, err := f.sched.HandleTask(context.Background(), sess); err != nil || status != "succeeded" {
 		t.Fatalf("门关时故障链应照常: %s %v", status, err)
 	}
@@ -182,7 +182,7 @@ func TestFaultChainJudgeRejectBlocksApproval(t *testing.T) {
 	if err := f.db.Create(sess).Error; err != nil {
 		t.Fatal(err)
 	}
-	mustAdmit(t, f.db, sess.SessionID, "服务器负载异常波动，帮我看看是什么问题")
+	mustAdmit(t, f.db, sess.SessionID, "系统很卡，帮我看看是什么问题")
 	if status, err := sched.HandleTask(context.Background(), sess); err != nil || status != "succeeded" {
 		t.Fatalf("合议否决后会话应只读收尾成功: %s %v", status, err)
 	}

@@ -152,7 +152,7 @@ func withEffectGate(r *runner.Runner, db *gorm.DB) *runner.Runner {
 // loop 路径会话升级为持久形态：四面全注宿主 GORM 店——快照/事件落主库
 // （bq_engine_snapshot / bq_engine_event），账本/副作用闸沿用宿主 GORM 面
 // （withInvocationJournal/withEffectGate 同源注入——裁决续跑读的是宿主闸表，
-// 换面会把它架空）。db 为 nil ⇒ 零注入（RunLoop 兼容形态，旧行为逐字不变）。
+// 换面会把它架空）。db 为 nil ⇒ 零注入（惰性内存引擎，旧行为逐字不变）。
 // 失败上抛：引擎装不上=loop 路径少持久面，不静默降级。
 func newEngineSessions(cfg *conf.Config, db *gorm.DB, log logx.Logger) (*runtimeface.Engine, error) {
 	if db == nil || cfg == nil {
@@ -1338,7 +1338,7 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 	traceC := trace.NewCollector()
 	// 持久会话引擎（批714，runtimeface.Engine）：进程级单例——boot 与 reload
 	// 重建的 Runner 共用（sessions/binds 登记表跨重建存续；快照/事件落 engine
-	// 库）。装配失败上抛（loop 路径少持久面不静默）；nil=零注入（RunLoop
+	// 库）。装配失败上抛（loop 路径少持久面不静默）；nil=零注入（惰性内存
 	// 兼容形态）。
 	eng, engErr := newEngineSessions(cfg, db, log)
 	if engErr != nil {

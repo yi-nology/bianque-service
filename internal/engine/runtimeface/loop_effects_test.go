@@ -1,4 +1,4 @@
-// 持久副作用闸接线（批694）：RunLoop 把 spec.Effects 交给工具管线（而不是内存
+// 持久副作用闸接线（批694）：Engine 把 Effects 交给工具管线（而不是内存
 // effect store）。
 //
 // 两条判据：
@@ -13,6 +13,7 @@ package runtimeface
 import (
 	"context"
 	"errors"
+	"github.com/oagentkit/agent/roundguard"
 	"sync"
 	"testing"
 	"time"
@@ -24,7 +25,7 @@ import (
 	"github.com/yi-nology/goagent-runtime/pipeline"
 )
 
-// gateProbeStore sideeffect.Store 的记录桩：只实现 RunLoop 路径会用到的语义。
+// gateProbeStore sideeffect.Store 的记录桩：只实现引擎路径会用到的语义。
 type gateProbeStore struct {
 	mu sync.Mutex
 
@@ -99,18 +100,25 @@ func echoTool(ran *int) pipeline.Tool {
 	}
 }
 
-// TestRunLoopUsesPersistentEffectGate 授予路径：闸真被使用且记账一次。
-func TestRunLoopUsesPersistentEffectGate(t *testing.T) {
+// TestEngineUsesPersistentEffectGate 授予路径：闸真被使用且记账一次。
+func TestEngineUsesPersistentEffectGate(t *testing.T) {
 	probe := &gateProbeStore{}
 	var ran int
-	res, err := RunLoop(t.Context(), LoopSpec{
-		Model:     &fakeToolModel{},
-		System:    "sys",
-		Tools:     []pipeline.Tool{echoTool(&ran)},
-		MaxRounds: 4,
-		SessionID: "sess-probe",
-		Effects:   probe,
-	}, "hi")
+	eng, err := NewEngine(t.Context(), EngineConfig{Effects: probe})
+	if err != nil {
+		t.Fatalf("引擎装配失败: %v", err)
+	}
+	defer func() { _ = eng.Close() }()
+	sess, err := eng.Session(t.Context(), SessionSpec{
+		ID: "sess-probe", ModelKey: "k1", System: "sys",
+		Tools:  []pipeline.Tool{echoTool(&ran)},
+		Budget: roundguard.Budget{MaxRounds: 4},
+		Model:  &fakeToolModel{},
+	})
+	if err != nil {
+		t.Fatalf("打开会话失败: %v", err)
+	}
+	res, err := sess.Run(t.Context(), "hi")
 	if err != nil {
 		t.Fatalf("运行失败: %v", err)
 	}
@@ -130,19 +138,26 @@ func TestRunLoopUsesPersistentEffectGate(t *testing.T) {
 	}
 }
 
-// TestRunLoopEffectGateReplaySkipsHandler 重放路径：闸说「做过」⇒ 工具不执行，
+// TestEngineEffectGateReplaySkipsHandler 重放路径：闸说「做过」⇒ 工具不执行，
 // 既有结果回喂模型。
-func TestRunLoopEffectGateReplaySkipsHandler(t *testing.T) {
+func TestEngineEffectGateReplaySkipsHandler(t *testing.T) {
 	probe := &gateProbeStore{replay: []byte("saved-result")}
 	var ran int
-	if _, err := RunLoop(t.Context(), LoopSpec{
-		Model:     &fakeToolModel{},
-		System:    "sys",
-		Tools:     []pipeline.Tool{echoTool(&ran)},
-		MaxRounds: 4,
-		SessionID: "sess-probe",
-		Effects:   probe,
-	}, "hi"); err != nil {
+	eng, err := NewEngine(t.Context(), EngineConfig{Effects: probe})
+	if err != nil {
+		t.Fatalf("引擎装配失败: %v", err)
+	}
+	defer func() { _ = eng.Close() }()
+	sess, err := eng.Session(t.Context(), SessionSpec{
+		ID: "sess-probe", ModelKey: "k1", System: "sys",
+		Tools:  []pipeline.Tool{echoTool(&ran)},
+		Budget: roundguard.Budget{MaxRounds: 4},
+		Model:  &fakeToolModel{},
+	})
+	if err != nil {
+		t.Fatalf("打开会话失败: %v", err)
+	}
+	if _, err := sess.Run(t.Context(), "hi"); err != nil {
 		t.Fatalf("运行失败: %v", err)
 	}
 	if ran != 0 {

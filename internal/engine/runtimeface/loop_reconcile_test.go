@@ -2,7 +2,7 @@
 // 恢复路径遇 uncertain 账目时宿主裁决放行重做 vs 缺省 uncertain 收口。
 //
 // 场景构造：Journal 预置一条 uncertain 账目（模拟「崩在执行、结果未知」的残留），
-// 新 RunLoop（同 SessionID + 同 Journal、内存 checkpoint=空历史）恢复时按账本续跑。
+// 新引擎会话（同 SessionID + 同 Journal）恢复时按账本续跑。
 // 两条判据：
 //  1. Reconcile=nil（上游缺省）⇒ 不盲重做：工具体零执行、账目 uncertain 收口、
 //     运行成功收尾（「标记不确定」是恢复的安全出口，不是失败）；
@@ -15,6 +15,7 @@ package runtimeface
 import (
 	"context"
 	"errors"
+	"github.com/oagentkit/agent/roundguard"
 	"sync"
 	"testing"
 
@@ -121,19 +122,26 @@ func (f *finalOnlyModel) WithTools(tools []*schema.ToolInfo) (einomodel.ToolCall
 	return f, nil
 }
 
-// TestRunLoopUncertainWithoutReconcileDoesNotRedo 缺省出口：不猜不重做。
-func TestRunLoopUncertainWithoutReconcileDoesNotRedo(t *testing.T) {
+// TestEngineUncertainWithoutReconcileDoesNotRedo 缺省出口：不猜不重做。
+func TestEngineUncertainWithoutReconcileDoesNotRedo(t *testing.T) {
 	j := &journalStub{entries: map[string]invocation.Entry{}}
 	j.seedUncertain("sess-rec", "tc-1", "echo")
 	var ran int
-	res, err := RunLoop(t.Context(), LoopSpec{
-		Model:     &finalOnlyModel{},
-		System:    "sys",
-		Tools:     []pipeline.Tool{echoTool(&ran)},
-		MaxRounds: 4,
-		SessionID: "sess-rec",
-		Journal:   j,
-	}, "hi")
+	eng, err := NewEngine(t.Context(), EngineConfig{Journal: j})
+	if err != nil {
+		t.Fatalf("引擎装配失败: %v", err)
+	}
+	defer func() { _ = eng.Close() }()
+	sess, err := eng.Session(t.Context(), SessionSpec{
+		ID: "sess-rec", ModelKey: "k1", System: "sys",
+		Tools:  []pipeline.Tool{echoTool(&ran)},
+		Budget: roundguard.Budget{MaxRounds: 4},
+		Model:  &finalOnlyModel{},
+	})
+	if err != nil {
+		t.Fatalf("打开会话失败: %v", err)
+	}
+	res, err := sess.Run(t.Context(), "hi")
 	if err != nil {
 		t.Fatalf("运行应成功收口（uncertain 标记是安全出口非失败）: %v", err)
 	}
@@ -154,24 +162,31 @@ func TestRunLoopUncertainWithoutReconcileDoesNotRedo(t *testing.T) {
 	}
 }
 
-// TestRunLoopUncertainReconcileRedo 放行出口：恢复重做恰好一次。
-func TestRunLoopUncertainReconcileRedo(t *testing.T) {
+// TestEngineUncertainReconcileRedo 放行出口：恢复重做恰好一次。
+func TestEngineUncertainReconcileRedo(t *testing.T) {
 	j := &journalStub{entries: map[string]invocation.Entry{}}
 	j.seedUncertain("sess-rec", "tc-1", "echo")
 	var ran, decided int
-	res, err := RunLoop(t.Context(), LoopSpec{
-		Model:     &finalOnlyModel{},
-		System:    "sys",
-		Tools:     []pipeline.Tool{echoTool(&ran)},
-		MaxRounds: 4,
-		SessionID: "sess-rec",
-		Journal:   j,
+	eng, err := NewEngine(t.Context(), EngineConfig{Journal: j})
+	if err != nil {
+		t.Fatalf("引擎装配失败: %v", err)
+	}
+	defer func() { _ = eng.Close() }()
+	sess, err := eng.Session(t.Context(), SessionSpec{
+		ID: "sess-rec", ModelKey: "k1", System: "sys",
+		Tools:  []pipeline.Tool{echoTool(&ran)},
+		Budget: roundguard.Budget{MaxRounds: 4},
+		Model:  &finalOnlyModel{},
 		Reconcile: func(context.Context, string, invocation.Entry) (invocation.State, []byte, error) {
 			decided++
 			// 只读工具：未知结果按未生效放行重做（与 runner 装配闭包同一结论）。
 			return invocation.StateExecuting, nil, nil
 		},
-	}, "hi")
+	})
+	if err != nil {
+		t.Fatalf("打开会话失败: %v", err)
+	}
+	res, err := sess.Run(t.Context(), "hi")
 	if err != nil {
 		t.Fatalf("恢复重做应成功: %v", err)
 	}

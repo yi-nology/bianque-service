@@ -275,7 +275,7 @@ func TestRunAgentLoopEventsParity(t *testing.T) {
 }
 
 // loopFailOnce 模型瞬态失败桩：剩余失败额度内 Stream/Generate 都失败
-// （额度=2：流建立失败回落整段会再吞一次失败 ⇒ 两次都失败才让 RunLoop
+// （额度=2：流建立失败回落整段会再吞一次失败 ⇒ 两次都失败才让引擎路径
 // 报错，runner 侧内重试第 3 次放行）。
 type loopFailOnce struct {
 	inner         *llm.MockChatModel

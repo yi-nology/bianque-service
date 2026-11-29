@@ -92,12 +92,12 @@ type SessionSpec struct {
 //	Engine（宿主组合根，进程一份）
 //	  ├─ provider 快照/事件面：宿主注入（持久）或 storage.NewMem（内存形态）
 //	  │    └─ Effects 换面：宿主注入 sideeffect.Store（内存形态可选注入）
-//	  ├─ loops/detaches：sessionID → agentloop.Loop 与其观测转发 detach
+//	  ├─ loops：sessionID → agentloop.Loop（按环节装配，Unbind 释放）
 //	  │    （每环节一个 Loop——System/Tools 按环节组装必不同，按环节装配
 //	  │      口径才不焊死；Loop 装配零连接类资源，成本可忽略；Model 适配器
 //	  │      对象（EinoModel）仍是链级复用，无浪费）
 //	  └─ binds：sessionID → 宿主事件出口（链级 Observer 单点分派，避免
-//	       每会话一次 observe.Attach 的 goroutine/detach 积累）
+//	       异步转发竞态——同步分派见 syncEmitter）
 //
 // 事件形态说明（如实记）：快照/事件同库时本可用 Joint 单事务提交，但 Joint
 // 模式下事件改为「累计到快照提交点统一广播」——流式 delta 会被攒到回合边界，
@@ -108,7 +108,6 @@ type Engine struct {
 	provider storage.Provider
 	store    checkpoint.StoreCAS
 	loops    map[string]*agentloop.Loop // sessionID → Loop（每环节一个，口径随环节 spec）
-	detaches map[string]func()          // sessionID → 观测转发 detach（与 loop 同生命周期）
 	binds    map[string]observe.Sink    // sessionID → 宿主事件出口
 	sessions map[string]string          // sessionID → ModelKey（观测元数据/报错信息）
 	journal  invocation.Store
@@ -144,7 +143,6 @@ func NewEngine(_ context.Context, cfg EngineConfig) (*Engine, error) {
 		provider: provider,
 		store:    provider.Checkpoints(),
 		loops:    map[string]*agentloop.Loop{},
-		detaches: map[string]func(){},
 		binds:    map[string]observe.Sink{},
 		sessions: map[string]string{},
 		journal:  cfg.Journal,
@@ -181,18 +179,6 @@ var (
 	_ storage.Provider = effectsProvider{}
 )
 
-// durableEmitter 把 eventbus.DurablePublisher 包成 agentloop.Emitter（形态
-// 与上游 runtime 包同款：逐事件持久拿权威游标，再广播；落库失败不广播）。
-type durableEmitter struct{ p *eventbus.DurablePublisher }
-
-func (e durableEmitter) Publish(ctx context.Context, sessionID, caseID string, stepID *uint64, typ, level string, payload map[string]any) error {
-	_, err := e.p.Publish(ctx, eventbus.Event{
-		SessionID: sessionID, CaseID: caseID, StepID: stepID,
-		Type: typ, Level: level, Payload: payload, OccurredAt: time.Now(),
-	})
-	return err
-}
-
 // Bind 登记会话事件出口（覆盖旧出口；nil = 该会话不再收事件）。
 func (e *Engine) Bind(sessionID string, sink observe.Sink) {
 	e.mu.Lock()
@@ -200,39 +186,52 @@ func (e *Engine) Bind(sessionID string, sink observe.Sink) {
 	e.mu.Unlock()
 }
 
-// Unbind 环节收尾三连（幂等，键不存在零动作）：摘 binds 事件出口、detach
-// 本环节的观测转发、删 loops/sessions 登记行。Loop 按环节装配（见 loopFor），
-// 环节结束即释放；runner 的 defer eng.Unbind(loopSession) 就是环节收尾的
-// 唯一调用点。detach 锁外调（其 join 语义要等转发 goroutine 退出，而 sink
-// 回调会抢 e.mu——持锁调用会死锁）。
+// Unbind 环节收尾（幂等，键不存在零动作）：摘 binds 事件出口、删 loops/
+// sessions 登记行。Loop 按环节装配（见 loopFor），环节结束即释放；runner 的
+// defer eng.Unbind(loopSession) 就是环节收尾的唯一调用点。批715 起事件面
+// 同步分派（无转发 goroutine），不再有 detach join。
 func (e *Engine) Unbind(sessionID string) {
 	e.mu.Lock()
 	delete(e.binds, sessionID)
-	detach, hasDetach := e.detaches[sessionID]
-	delete(e.detaches, sessionID)
 	delete(e.loops, sessionID)
 	delete(e.sessions, sessionID)
 	e.mu.Unlock()
-	if hasDetach && detach != nil {
-		detach()
-	}
 }
 
-// dispatchSink 链级 Observer 单点分派：按 ev.SessionID 查 binds 表转发
-// （锁内查锁外调——sink 是宿主回调，不得持锁调用）。
-func (e *Engine) dispatchSink() observe.Sink {
-	return func(ev eventbus.Event) {
-		e.mu.Lock()
-		sink, ok := e.binds[ev.SessionID]
-		e.mu.Unlock()
-		if ok && sink != nil {
-			sink(ev)
+// syncEmitter 同步事件发射面（批715）：agentloop 在 Publish 返回前不会继续
+// （emit 是驱动循环内的同步调用），故 Publish 内直接分派 binds——宿主出口
+// （变更守卫/SSE/usage 归因）在 Run 返回前必然收齐，消除异步转发的竞态。
+//
+// 有持久化面（dur 非 nil）先走 DurablePublisher（逐事件落库拿权威游标，
+// 失败不广播——宁可宿主少收一帧，不伪造游标），再分派；无则纯内存分派。
+type syncEmitter struct {
+	e   *Engine
+	dur *eventbus.DurablePublisher // nil = 不持久（内存形态）
+}
+
+// Publish 实现 agentloop.Emitter。
+func (s syncEmitter) Publish(ctx context.Context, sessionID, caseID string, stepID *uint64, typ, level string, payload map[string]any) error {
+	ev := eventbus.Event{
+		SessionID: sessionID, CaseID: caseID, StepID: stepID,
+		Type: typ, Level: level, Payload: payload, OccurredAt: time.Now(),
+	}
+	if s.dur != nil {
+		if _, err := s.dur.Publish(ctx, ev); err != nil {
+			return err // 持久化失败：不上抛半帧（DurablePublisher 语义）
 		}
 	}
+	// 锁内查锁外调（sink 是宿主回调，不得持锁调用）。
+	s.e.mu.Lock()
+	sink, ok := s.e.binds[sessionID]
+	s.e.mu.Unlock()
+	if ok && sink != nil {
+		sink(ev)
+	}
+	return nil
 }
 
 // ttlOr 副作用租约 TTL：宿主未给（零值）时取 bianque loop 接线的既有口径
-// 1 分钟（批694，与 RunLoop 的 pipeline.New 同值）。刻意不引 runtime 包的
+// 1 分钟（批694 口径，与批715 前 RunLoop 的 pipeline.New 同值）。刻意不引 runtime 包的
 // TTL 常量——那会把 sqlite 驱动边带回来（本引擎不经 runtime 包装配的判据）。
 func (e *Engine) ttlOr() time.Duration {
 	if e.ttl > 0 {
@@ -309,18 +308,20 @@ func (e *Engine) loopFor(_ context.Context, sessionID string, spec SessionSpec) 
 	if ok {
 		return loop, nil
 	}
-	// 事件面：有持久化面走 DurablePublisher 两步路径（逐事件持久+即时广播，
-	// 流式不塌批）；无（内存形态缺省）=裸总线只广播。
+	// 事件面（批715 修：撤 bus→observe.Attach 异步跳，改**同步** syncEmitter）——
+	// agentloop 的 Emitter.Publish 是同步调用，异步转发会让「Run 返回时工具
+	// 事件尚未到达宿主出口」：变更守卫（tracker.Called）漏判 ⇒ 协议重试空放行
+	// ⇒ 重复施加风险（实弹 TestRunAgentLoopProtocolRetryBlocked 间歇红）。
+	// 有持久化面走 DurablePublisher 两步路径（逐事件持久），再同步分派 binds；
+	// 无（内存形态缺省）=纯同步分派。分派先于 Run 返回，与 agentrun 路径的
+	// 同步 OnEvent 语义对齐。
 	bus := eventbus.New()
-	var emitter agentloop.Emitter
+	emitter := agentloop.Emitter(syncEmitter{e: e})
 	if evs := e.provider.Events(); evs != nil {
-		emitter = durableEmitter{p: eventbus.NewDurablePublisher(bus, evs)}
+		emitter = syncEmitter{e: e, dur: eventbus.NewDurablePublisher(bus, evs)}
 	}
-	// 环节级 Observer 单点分派：一个环节一个转发，Bind 出口按 sessionID 过滤。
-	detach := observe.Attach(context.Background(), bus, e.dispatchSink())
 	pipe, err := pipeline.New(e.provider.Effects(), e.ttlOr(), spec.Tools)
 	if err != nil {
-		detach()
 		return nil, errors.Wrapf(err, "runtimeface: 工具管线装配失败 session=%s model_key=%s", sessionID, spec.ModelKey)
 	}
 	loop, err = agentloop.New(agentloop.Config{
@@ -335,17 +336,14 @@ func (e *Engine) loopFor(_ context.Context, sessionID string, spec SessionSpec) 
 		Reconcile: spec.Reconcile,
 	})
 	if err != nil {
-		detach()
 		return nil, errors.Wrapf(err, "runtimeface: agentloop 装配失败 session=%s model_key=%s", sessionID, spec.ModelKey)
 	}
 	e.mu.Lock()
 	if existing, exists := e.loops[sessionID]; exists {
 		e.mu.Unlock()
-		detach() // 双检收编：先到者已在册（共享同一存储面），后来者多余，当场收尾
-		return existing, nil
+		return existing, nil // 双检收编：先到者已在册（共享同一存储面），后来者多余
 	}
 	e.loops[sessionID] = loop
-	e.detaches[sessionID] = detach
 	e.mu.Unlock()
 	return loop, nil
 }
@@ -411,17 +409,9 @@ func (e *Engine) Close() error {
 		return nil
 	}
 	e.closed = true
-	detaches := make([]func(), 0, len(e.detaches))
-	for _, d := range e.detaches {
-		detaches = append(detaches, d)
-	}
 	e.loops = map[string]*agentloop.Loop{}
-	e.detaches = map[string]func(){}
 	e.binds = map[string]observe.Sink{}
 	e.sessions = map[string]string{}
 	e.mu.Unlock()
-	for _, d := range detaches {
-		d()
-	}
 	return nil
 }

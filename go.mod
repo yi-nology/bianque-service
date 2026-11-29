@@ -53,8 +53,8 @@ require (
 	github.com/redis/go-redis/v9 v9.23.0
 	github.com/santhosh-tekuri/jsonschema/v6 v6.0.3
 	github.com/yi-nology/agent-memory v0.16.0
-	github.com/yi-nology/goagent-kernel v0.80.0
-	github.com/yi-nology/goagent-runtime v0.9.1-0.20261129022857-e76d8186cdaf
+	github.com/yi-nology/goagent-kernel v0.80.1-0.20261129022858-308ad1a25061
+	github.com/yi-nology/goagent-runtime v0.10.0
 	github.com/yi-nology/goagent-runtime/bridge v0.2.0
 	github.com/yi-nology/gopkg v0.3.0
 	go.opentelemetry.io/otel v1.47.0

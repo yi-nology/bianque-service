@@ -89,12 +89,6 @@ func (g *Gate) IsLeader(ctx context.Context) bool {
 	return leader == g.instanceID
 }
 
-// LeaderID 当前算出的 leader 实例 ID（空串 = 读不到心跳表，调用方按失败开放处理）。
-func (g *Gate) LeaderID(ctx context.Context) string {
-	leader, _ := g.resolve(ctx)
-	return leader
-}
-
 // resolve 解析当前 leader（带短缓存）。返回 (leaderID, ok)；ok=false = 无有效候选
 // （心跳表读不到或全员心跳过期）→ 失败开放。
 func (g *Gate) resolve(ctx context.Context) (string, bool) {

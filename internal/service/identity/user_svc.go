@@ -606,30 +606,16 @@ func (s *UserSvc) checkTokenBudget(ctx context.Context, v Viewer) error {
 	return nil
 }
 
-// List 用户名册（批次二百四十九：团队加成员选择器数据源；admin 面——handler 守卫，
-// 非特权身份不做用户枚举）。停用账号不回（不可入队）。
-// List 活跃账号名册（**停用账号不回**；成员选择器的数据源）。
+// List 活跃账号名册（**停用账号不回**；团队加成员选择器数据源。批次二百四十九：
+// admin 面——handler 守卫，非特权身份不做用户枚举）。
 //
-// ⚠️ 与 ListAll 分面（批次四百三十八）：同一个名册端点服务两个**需求相反**的消费面
-// ——账号生命周期管理台要**看得见**停用账号（否则无从恢复），而团队加成员选择器
-// **不该**列出停用账号（不能把停用账号加进团队）。⇒ 两个方法分面，各按需取用，
-// 不让一个语义同时满足两个相反要求。
+// ⚠️ 与 ListPage 的 IncludeDisabled 分面（批次四百三十八）：同一个名册端点服务
+// 两个**需求相反**的消费面——账号生命周期管理台要**看得见**停用账号（否则无从恢复，
+// ListPage{IncludeDisabled:true}），而团队加成员选择器**不该**列出停用账号（不能把
+// 停用账号加进团队）。⇒ 各按需取用，不让一个语义同时满足两个相反要求。
 func (s *UserSvc) List(ctx context.Context) ([]model.User, error) {
 	var out []model.User
 	err := s.db.WithContext(ctx).Where("disabled_at IS NULL").Order("username ASC").Find(&out).Error
-	return out, err
-}
-
-// ListAll 全量账号名册（**含停用账号**；账号生命周期管理台的数据源）。
-//
-// 批次四百三十八：此前停用是**不可达的能力**（执行面齐备、控制面缺失），本方法
-// 与 SetEnabled 一同补齐闭环——管理台看得见停用态，才能恢复启用。
-//
-// ⚠️ **全量拉取，仅用于小规模场景**（成员选择器等）；账号目录（管理台）走 ListPage
-// （服务端分页 + 关键字过滤）——万级账号一次性全量返回在内存/传输/渲染三处都撑不住。
-func (s *UserSvc) ListAll(ctx context.Context) ([]model.User, error) {
-	var out []model.User
-	err := s.db.WithContext(ctx).Order("username ASC").Find(&out).Error
 	return out, err
 }
 

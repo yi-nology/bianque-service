@@ -16,13 +16,9 @@ func GetImBinding(ctx context.Context, db *gorm.DB, bindKey string) (*model.ImBi
 	})
 }
 
-// UpsertImBinding 建绑定（唯一键命中则改指新会话——旧会话失效重建路径）。
-func UpsertImBinding(ctx context.Context, db *gorm.DB, bindKey, sessionID, creator string) (*model.ImBinding, error) {
-	return UpsertImBindingMeta(ctx, db, &model.ImBinding{BindKey: bindKey, SessionID: sessionID, Creator: creator})
-}
-
 // UpsertImBindingMeta 带群态元数据的绑定 upsert（批次八十五：chat_id/sender/routing
 // 随键写入；命中行同步刷元数据——p2p 存量行首次群路径不涉及，字段零值不回写污染）。
+// 命中既有键 ⇒ **改指新会话**（旧会话失效重建路径）；未命中 ⇒ 建行。
 func UpsertImBindingMeta(ctx context.Context, db *gorm.DB, bind *model.ImBinding) (*model.ImBinding, error) {
 	var row model.ImBinding
 	err := db.WithContext(ctx).Where("bind_key = ?", bind.BindKey).First(&row).Error

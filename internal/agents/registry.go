@@ -143,7 +143,7 @@ type Registry struct {
 	assets    fs.FS               // 资产根（领域包 FS 或旧 prompts embed）；Prompt 解析用
 	packOf    map[string]string   // slug → 来源包（"_shared"=平台级；""=未知/旧装配）
 	analyzers map[string][]string // slug → 巡检检查器组（包 analyzers.yaml；A1 确定性巡检）
-	maxDepth  int                 // 静态最深链上限（WithExtraDefs 克隆重校验复用）
+	maxDepth  int                 // 静态最深链上限（克隆重校验复用）
 	// analyzerSource slug → 检查源（A7："k8sgpt"；缺省/未登记=sysprobe）。采集面按源分区。
 	analyzerSource map[string]string
 	// changes 编目变更块（批次九十四）：<包>/changes/*.yaml 装载；scheduler 处方
@@ -240,30 +240,6 @@ func NewRegistry(defs []*AgentDef, maxDepth int) (*Registry, error) {
 	return reg, nil
 }
 
-// WithExtraDefs 克隆注册表并追加额外 def（诊断链模板的合成链顶，spec
-// 2026-09-18-chain-v2-workflow §4「可派发不可路由」：链顶不进路由表，但要拿到
-// Guard 派发边——Guard 是唯一边检查者，克隆体只喂 Guard，路由/名册/插拔视图不动）。
-// 追加后重跑唯一性/悬空 allow/静态深度全量校验，失败返回错误（调用方 fail-open 用基座）。
-func (r *Registry) WithExtraDefs(extra []*AgentDef) (*Registry, error) {
-	if len(extra) == 0 {
-		return r, nil
-	}
-	defs := make([]*AgentDef, 0, len(r.order)+len(extra))
-	for _, slug := range r.order {
-		defs = append(defs, r.bySlug[slug])
-	}
-	defs = append(defs, extra...)
-	reg, err := NewRegistry(defs, r.maxDepth)
-	if err != nil {
-		return nil, err
-	}
-	// 克隆必须保 assets（prompt/技能资产解析面）：NewRegistry 新建体不带
-	// assets ⇒ 克隆体 Prompt 解析 nil fsys panic（批668 实弹：合并注册表
-	// 直接 Run 即炸；只喂 Guard 的旧用法让该缺口一直潜伏）。
-	reg.assets = r.assets
-	return reg, nil
-}
-
 // SkippedDef 一条被跳过的额外 def 及其原因（告警载荷）。
 type SkippedDef struct {
 	Slug   string
@@ -274,7 +250,8 @@ type SkippedDef struct {
 //
 // # 为什么不能「一坏全塌」（2026-10-30 实弹，生产故障）
 //
-// `WithExtraDefs`（严格版）把「基座 + 全部额外 def」一次性丢给 `NewRegistry`，
+// 原严格版 `WithExtraDefs`（批717 删除：生产零调用，行为=把「基座 + 全部额外
+// def」一次性丢给 `NewRegistry`），
 // 而 `NewRegistry` 的悬空 dispatch_allow 校验是**全表级**的：只要**一条** def
 // 引用了未注册的目标，整个注册表构建就失败。调用方（`run.go` 的 mergeReg）是
 // fail-open 的——构建失败就回落基座 ⇒ **一条链顶 def 都没进 Guard** ⇒
@@ -289,11 +266,6 @@ type SkippedDef struct {
 //
 // ⇒ 故障域从「一条坏链」放大成「全体自定义链」，这是**架构级缺陷**：
 // 坏链只该影响自己。本方法把故障域收回来。
-//
-// # 与严格版的分工
-//
-//   - 严格版 `WithExtraDefs`：**启动期**装配用（一次性整体校验，坏了就该报出来）；
-//   - 容错版 `WithExtraDefsLenient`：**运行期**增量并入用（坏 def 跳过 + 显式告警）。
 //
 // 坏 def 被跳过后，它对应的链顶**不注册** ⇒ 该链运行期仍会被 Guard 拒
 // （not_allowed）——这是**如实反馈**（该链的步骤确实引用了不存在的专家），
@@ -346,7 +318,7 @@ func (r *Registry) WithExtraDefsLenient(extra []*AgentDef) (*Registry, []Skipped
 	if err != nil {
 		return r, skipped
 	}
-	// 克隆保 assets（同 WithExtraDefs：NewRegistry 新建体不带，丢了会在
+	// 克隆保 assets（NewRegistry 新建体不带，丢了会在
 	// Prompt 解析处 nil fsys panic）。
 	reg.assets = r.assets
 	return reg, skipped

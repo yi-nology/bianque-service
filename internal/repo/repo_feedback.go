@@ -35,11 +35,6 @@ func SaveSessionTodoRow(ctx context.Context, db *gorm.DB, row *model.SessionTodo
 	return db.WithContext(ctx).Save(row).Error
 }
 
-// DeleteSessionTodoRow 清空任务清单行。
-func DeleteSessionTodoRow(ctx context.Context, db *gorm.DB, sessionID string) error {
-	return db.WithContext(ctx).Where("session_id = ?", sessionID).Delete(&model.SessionTodo{}).Error
-}
-
 // ── 会话同类授权（批次五十一）──
 
 // CreateSessionGrant 写会话同类授权（同会话同 grant_key 唯一，重复授予幂等保留首任

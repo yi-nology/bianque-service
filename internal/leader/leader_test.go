@@ -126,14 +126,14 @@ func TestResolveCachesWithinWindow(t *testing.T) {
 	}
 	// 改表不改结论（缓存窗口内）——窗口过后才生效。
 	beat(t, db, "b-node", time.Now())
-	got := g.LeaderID(ctx)
+	got, _ := g.resolve(ctx)
 	if got != "a-node" {
 		t.Fatalf("缓存窗口内结论应不变，得到 %q", got)
 	}
 	g.mu.Lock()
 	g.cachedAt = time.Now().Add(-2 * cacheTTL) // 强制过期
 	g.mu.Unlock()
-	got = g.LeaderID(ctx)
+	got, _ = g.resolve(ctx)
 	if got != "a-node" {
 		t.Fatalf("a-node 字典序更小，仍应是 leader，得到 %q", got)
 	}

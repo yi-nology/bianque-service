@@ -58,11 +58,10 @@ func chainResumeFixture(t *testing.T) (*Engine, *gorm.DB, *atomic.Int64) {
 		Edges: []agents.GraphEdge{{From: "n1", To: "n2"}},
 	}}
 	// 链顶合成 def 并入注册表喂 Guard（与 run.go「可派发不可路由」同语义）。双注册表：
-	// WithExtraDefs 产出的合并表丢失 assets（既有装配问题，与本批无关），Runner 仍持
-	// 原表——叶子专家的提示词解析不受影响。
-	guardReg, err := reg.WithExtraDefs([]*agents.AgentDef{agents.ChainTopDef(ch)})
-	if err != nil {
-		t.Fatalf("链顶 def 并入失败: %v", err)
+	// 合并表与 Runner 原表并存——叶子专家的提示词解析不受影响。
+	guardReg, skipped := reg.WithExtraDefsLenient([]*agents.AgentDef{agents.ChainTopDef(ch)})
+	if len(skipped) > 0 {
+		t.Fatalf("链顶 def 并入被跳过: %v", skipped)
 	}
 	s := newFakeCore(&contract.Deps{DB: db, Bus: eventbus.New(), Reg: guardReg,
 		Guard: dispatch.NewGuard(guardReg, 5), Runner: runner.NewRunner(reg, nil, llm.NewStaticRouter(m)),

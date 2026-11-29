@@ -54,11 +54,10 @@ var defaultPassEnv = []string{
 	"ZENTAO_MINI_MCP_TOKEN",
 }
 
-// rpcHeader 只取分发所需的三个字段；其余字段原样透传不解析。
+// rpcHeader 只取分发所需的两个字段（id/method）；其余字段原样透传不解析。
 type rpcHeader struct {
-	JSONRPC string          `json:"jsonrpc"`
-	ID      json.RawMessage `json:"id"`
-	Method  string          `json:"method"`
+	ID     json.RawMessage `json:"id"`
+	Method string          `json:"method"`
 }
 
 // Main 命令行入口：zentao-shim [--pass-env NAME]... -- <真实 MCP server 命令> [参数...]。

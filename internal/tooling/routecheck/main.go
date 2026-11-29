@@ -161,10 +161,9 @@ func Main(args []string) int {
 
 // semScore 单用例对单条目的相似度判定（校准报告行）。
 type semScore struct {
-	caseIdx int
-	slug    string
-	prio    string
-	score   float64
+	slug  string
+	prio  string
+	score float64
 }
 
 // runSemanticCalibration 语义校准（-semantic）：条目描述与 golden 输入各一次批量向量化
@@ -233,7 +232,7 @@ func runSemanticCalibration(tbl *agents.RoutingTable, cases []goldenCase, cfg *c
 		var scores []semScore
 		for j, ev := range evs {
 			if s := cosine(iv, ev); s > 0 {
-				scores = append(scores, semScore{i, entries[j].slug, entries[j].prio, s})
+				scores = append(scores, semScore{entries[j].slug, entries[j].prio, s})
 			}
 		}
 		sort.Slice(scores, func(a, b int) bool { return scores[a].score > scores[b].score })

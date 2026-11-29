@@ -29,7 +29,7 @@ func TestRecallMarksTruncation(t *testing.T) {
 			t.Fatalf("建条目 %d: %v", i, err)
 		}
 	}
-	out := s.Recall(ctx, "h9", "")
+	out := s.RecallForTeam(ctx, "h9", "", "")
 	if !strings.Contains(out, "未注入") {
 		t.Fatalf("预算截断必须显式标注，实得：%q", out)
 	}
@@ -40,7 +40,7 @@ func TestRecallMarksTruncation(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if got := s.Recall(ctx, "h10", ""); strings.Contains(got, "未注入") {
+	if got := s.RecallForTeam(ctx, "h10", "", ""); strings.Contains(got, "未注入") {
 		t.Fatalf("未截断时不得标注：%q", got)
 	}
 }

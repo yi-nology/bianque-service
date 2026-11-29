@@ -6,7 +6,8 @@ package agents_test
 //
 // `chain-starter` 包被管理员停用 ⇒ 其专家 `imports/starter-analyst` 不注册 ⇒
 // 自定义链 `workflow/custom/host-patrol` 的合成链顶 allow 边悬空 ⇒
-// 严格版 `WithExtraDefs` 走 `NewRegistry` 的**全表级**悬空校验 ⇒ 整个注册表构建失败 ⇒
+// 原严格版 `WithExtraDefs`（批717 删除）走 `NewRegistry` 的**全表级**悬空校验 ⇒
+// 整个注册表构建失败 ⇒
 // 调用方 fail-open 回落基座 ⇒ **一条链顶 def 都没进 Guard** ⇒
 // **所有**自定义链的 agent 节点派发全被拒（reason=not_allowed）。
 //
@@ -20,7 +21,7 @@ package agents_test
 //   ②坏链**确实没进**（Get 取不到）；
 //   ③跳过清单**点名了坏链与坏目标**（否则运维无从知道哪条链坏了）。
 //
-// 反向验证：把 `WithExtraDefsLenient` 改回严格版（整体失败）⇒ ①必红。
+// 反向验证：把逐条跳过改回「一坏全塌」（整体失败）⇒ ①必红。
 
 import (
 	"strings"

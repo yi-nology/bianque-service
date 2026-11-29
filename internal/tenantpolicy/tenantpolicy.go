@@ -175,16 +175,6 @@ func Tables() []string {
 	return out
 }
 
-// ShapeFor 查表名对应的形状；未登记返回 (0, false)。
-func ShapeFor(table string) (Shape, bool) {
-	for _, p := range registry {
-		if p.Table == table {
-			return p.Shape, true
-		}
-	}
-	return 0, false
-}
-
 // UsingExpr 渲染某表某形状的 USING 表达式（读面）。
 //
 // ⚠️ 外层列一律**用表名限定**（`bq_session.team_id`）：策略里的 EXISTS 子查询

@@ -101,7 +101,7 @@ func TestRunAgentLoopConversionFailExplicit(t *testing.T) {
 	}
 	// 自定义 def：平台授予一个 streamable 型工具（agentrun 认、转换不认；
 	// prompt 走 seed 真实资产）。
-	reg, err := out.Reg.WithExtraDefs([]*agents.AgentDef{{
+	reg, skipped := out.Reg.WithExtraDefsLenient([]*agents.AgentDef{{
 		Slug:          "test/fallback-plain",
 		Name:          "回落测试",
 		Layer:         "expert",
@@ -113,8 +113,8 @@ func TestRunAgentLoopConversionFailExplicit(t *testing.T) {
 			Allow:  []string{"stream_only"},
 		}},
 	}})
-	if err != nil {
-		t.Fatalf("追加 def 失败: %v", err)
+	if len(skipped) > 0 {
+		t.Fatalf("追加 def 被跳过: %v", skipped)
 	}
 	mock := &loopMock{inner: llm.NewMockChatModel()}
 	r := NewRunner(reg, nil, llm.NewStaticRouter(mock))
@@ -196,7 +196,7 @@ func TestRunAgentLoopEventsParity(t *testing.T) {
 	if err != nil {
 		t.Fatalf("注册表加载失败: %v", err)
 	}
-	reg, err := out.Reg.WithExtraDefs([]*agents.AgentDef{{
+	reg, skipped := out.Reg.WithExtraDefsLenient([]*agents.AgentDef{{
 		Slug:          "test/loop-events",
 		Name:          "事件面测试",
 		Layer:         "expert",
@@ -208,8 +208,8 @@ func TestRunAgentLoopEventsParity(t *testing.T) {
 			Allow:  []string{"loop_echo"},
 		}},
 	}})
-	if err != nil {
-		t.Fatalf("追加 def 失败: %v", err)
+	if len(skipped) > 0 {
+		t.Fatalf("追加 def 被跳过: %v", skipped)
 	}
 	mock := &loopScriptMock{inner: llm.NewMockChatModel()}
 	r := NewRunner(reg, nil, llm.NewStaticRouter(mock))
@@ -306,7 +306,7 @@ func TestRunAgentLoopInnerRetry(t *testing.T) {
 	if err != nil {
 		t.Fatalf("注册表加载失败: %v", err)
 	}
-	reg, err := out.Reg.WithExtraDefs([]*agents.AgentDef{{
+	reg, skipped := out.Reg.WithExtraDefsLenient([]*agents.AgentDef{{
 		Slug:          "test/loop-retry",
 		Name:          "内重试测试",
 		Layer:         "expert",
@@ -314,8 +314,8 @@ func TestRunAgentLoopInnerRetry(t *testing.T) {
 		PromptFile:    "prompt.md",
 		MaxIterations: 4,
 	}})
-	if err != nil {
-		t.Fatalf("追加 def 失败: %v", err)
+	if len(skipped) > 0 {
+		t.Fatalf("追加 def 被跳过: %v", skipped)
 	}
 	mock := &loopFailOnce{inner: llm.NewMockChatModel(), failsLeft: 2}
 	r := NewRunner(reg, nil, llm.NewStaticRouter(mock))
@@ -377,7 +377,7 @@ func TestRunAgentLoopProtocolRetryBlocked(t *testing.T) {
 	if err != nil {
 		t.Fatalf("注册表加载失败: %v", err)
 	}
-	reg, err := out.Reg.WithExtraDefs([]*agents.AgentDef{{
+	reg, skipped := out.Reg.WithExtraDefsLenient([]*agents.AgentDef{{
 		Slug:          "test/loop-mutating",
 		Name:          "变更守卫测试",
 		Layer:         "expert",
@@ -389,8 +389,8 @@ func TestRunAgentLoopProtocolRetryBlocked(t *testing.T) {
 			Allow:  []string{"run_chaos_command"},
 		}},
 	}})
-	if err != nil {
-		t.Fatalf("追加 def 失败: %v", err)
+	if len(skipped) > 0 {
+		t.Fatalf("追加 def 被跳过: %v", skipped)
 	}
 	// 首轮请求变更类工具、次轮散文（协议违规）——守卫应拒绝重跑。
 	mock := &loopMutatingMock{inner: llm.WithProseReply()}

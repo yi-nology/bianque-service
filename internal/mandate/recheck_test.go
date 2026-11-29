@@ -35,7 +35,18 @@ func admissionCfg(c admission.Config) admission.Config {
 
 func granted(m *model.Mandate, s policyver.Surface) *model.Mandate {
 	m.PolicyVersion = s.Version().String()
-	m.FacetsJSON = FacetJSON(s)
+	// 全量面指纹（原 mandate.FacetJSON；批717 删零调用导出面后测试自持序列化。
+	// prod 授权方 im_gate 只钉 admission 单面——部分快照是 Recheck 的设计语义）。
+	vs := s.FacetVersions()
+	out := make(map[string]string, len(vs))
+	for f, v := range vs {
+		out[string(f)] = v.String()
+	}
+	b, err := json.Marshal(out)
+	if err != nil {
+		panic("mandate test: facet json: " + err.Error())
+	}
+	m.FacetsJSON = string(b)
 	return m
 }
 
@@ -126,25 +137,6 @@ func TestCorruptFacetsFailsClosed(t *testing.T) {
 	dec := Recheck(m, grantedSurface)
 	if dec.Allow || dec.Outcome != OutcomeCorrupt {
 		t.Fatalf("坏快照必须 fail-closed，got allow=%v outcome=%q", dec.Allow, dec.Outcome)
-	}
-}
-
-// TestFacetJSONMatchesSurface FacetJSON 与 Surface.FacetVersions 必须逐字一致
-// （两处各写一份序列化就是两个事实源）。
-func TestFacetJSONMatchesSurface(t *testing.T) {
-	s := surface("read", "write")
-	var got map[string]string
-	if err := json.Unmarshal([]byte(FacetJSON(s)), &got); err != nil {
-		t.Fatalf("FacetJSON 不可解析: %v", err)
-	}
-	want := s.FacetVersions()
-	if len(got) != len(want) {
-		t.Fatalf("面数不一致：got %d want %d", len(got), len(want))
-	}
-	for f, v := range want {
-		if got[string(f)] != v.String() {
-			t.Fatalf("面 %s 指纹不一致：got %q want %q", f, got[string(f)], v)
-		}
 	}
 }
 

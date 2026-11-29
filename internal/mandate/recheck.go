@@ -104,18 +104,3 @@ func Recheck(m *model.Mandate, today policyver.Surface) Decision {
 	return Decision{Allow: false, Outcome: OutcomePolicyChanged, Changed: changed,
 		Note: fmt.Sprintf("授权面已变更（%v），按今天的规则该授权不成立", changed)}
 }
-
-// FacetJSON 授权时点的面指纹 → 落库形式（供授权方在 Grant 时调用，单源）。
-func FacetJSON(s policyver.Surface) string {
-	vs := s.FacetVersions()
-	out := make(map[string]string, len(vs))
-	for f, v := range vs {
-		out[string(f)] = v.String()
-	}
-	b, err := json.Marshal(out)
-	if err != nil {
-		// map[string]string 不会序列化失败；真失败说明类型被改坏。
-		panic("mandate: facet json: " + err.Error())
-	}
-	return string(b)
-}

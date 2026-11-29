@@ -162,14 +162,14 @@ func TestRecallRankAndBudget(t *testing.T) {
 	if _, _, err := repo.CreateMemoryAtom(ctx, db, high); err != nil {
 		t.Fatal(err)
 	}
-	out := s.Recall(ctx, "h1", "")
+	out := s.RecallForTeam(ctx, "h1", "", "")
 	if !strings.Contains(out, "该主机根因曾为内存泄漏") {
 		t.Fatalf("high 应优先入选: %q", out)
 	}
 	if len([]rune(out)) > memoryRecallBudget+200 { // 行内截断余量
 		t.Fatalf("召回应受预算约束: %d runes", len([]rune(out)))
 	}
-	if got := s.Recall(ctx, "", ""); got != "" {
+	if got := s.RecallForTeam(ctx, "", "", ""); got != "" {
 		t.Fatalf("无锚点不应召回: %q", got)
 	}
 }

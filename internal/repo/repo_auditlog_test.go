@@ -136,10 +136,6 @@ func TestAuditListAfterAndPrune(t *testing.T) {
 	if len(rows) != 1 || rows[0].Action != "a2" {
 		t.Fatalf("游标取批应只回 r1 之后: %+v", rows)
 	}
-	maxID, err := MaxAuditID(ctx, db)
-	if err != nil || maxID != rows[0].ID {
-		t.Fatalf("MaxAuditID 应为链尾: %d %v", maxID, err)
-	}
 
 	// 清扫：把 r1 拨到过去，按时间窗删。
 	if err := db.Model(&model.AuditLog{}).Where("id = ?", r1.ID).

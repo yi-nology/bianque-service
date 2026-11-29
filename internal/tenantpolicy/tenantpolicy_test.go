@@ -139,16 +139,6 @@ func TestQuoteIdentEscapesQuotes(t *testing.T) {
 	}
 }
 
-// 契约：ShapeFor 未登记返回 false（注册表与真实 schema 的差异由 status 暴露）。
-func TestShapeForUnknownTable(t *testing.T) {
-	if _, ok := ShapeFor("bq_not_registered"); ok {
-		t.Fatal("未登记表不应命中形状")
-	}
-	if s, ok := ShapeFor("bq_session"); !ok || s != ShapeSession {
-		t.Fatalf("bq_session 形状不对: %v %v", s, ok)
-	}
-}
-
 // 契约：形状的可读名稳定（CLI 报告与门禁报错靠它定位；改名会打断历史排查）。
 func TestShapeStringIsStable(t *testing.T) {
 	want := map[Shape]string{

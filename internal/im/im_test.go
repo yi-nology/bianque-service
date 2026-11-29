@@ -336,7 +336,9 @@ func TestStaleBindingRebuild(t *testing.T) {
 	m, ch := newTestManager(t, fs)
 	// 预置失效绑定（会话查不到）→ 首轮即重建。
 	db := m.db
-	if _, err := repo.UpsertImBinding(context.Background(), db, "fake:u5:p2p", "sess-gone", "im:fake"); err != nil {
+	if _, err := repo.UpsertImBindingMeta(context.Background(), db, &model.ImBinding{
+		BindKey: "fake:u5:p2p", SessionID: "sess-gone", Creator: "im:fake",
+	}); err != nil {
 		t.Fatal(err)
 	}
 	fs.missing["sess-gone"] = true

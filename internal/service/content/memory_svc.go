@@ -145,13 +145,7 @@ func memorySubjectOf(host, cluster string) (kind, subject string) {
 
 var memoryImportanceRank = map[string]int{"high": 0, "medium": 1, "low": 2}
 
-// Recall 渲染召回段正文（runner 经闭包消费；空串=无记忆不注入）。排序：重要性
-// 降序（同级新→旧），预算内截断；命中计数 best-effort。
-func (s *MemorySvc) Recall(ctx context.Context, host, cluster string) string {
-	return s.RecallForTeam(ctx, host, cluster, "")
-}
-
-// RecallForTeam 团队分层召回（批次一百一十五）：global + 本队两层（teamID 空=仅
+// RecallForTeam 团队分层召回（批次一百一十五）。global + 本队两层（teamID 空=仅
 // global，引擎兼容路径）。
 //
 // # 过滤在**取数层**，不是取数后滤

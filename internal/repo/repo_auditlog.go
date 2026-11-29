@@ -231,19 +231,6 @@ func ListAuditLogsAfter(ctx context.Context, db *gorm.DB, afterID uint64, limit 
 	return out, err
 }
 
-// MaxAuditID 链尾 ID（空表 0）。
-func MaxAuditID(ctx context.Context, db *gorm.DB) (uint64, error) {
-	var row model.AuditLog
-	err := db.WithContext(ctx).Order("id DESC").First(&row).Error
-	if err == gorm.ErrRecordNotFound {
-		return 0, nil
-	}
-	if err != nil {
-		return 0, err
-	}
-	return row.ID, nil
-}
-
 // DeleteAuditLogsBefore 保留期清扫（缺省永保留，仅显式配置 retention_days>0 时调用）。
 // 注意：清扫会截断链头——Verify 对余链仍自洽（首行 PrevHash 指向已删行，校验时
 // fromID=0 走创世锚会判断裂）。语义上长期审计不建议清扫；清扫部署应以外发 SIEM

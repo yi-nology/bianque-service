@@ -173,9 +173,6 @@ func (d DecisionConfig) DecisionMode() string {
 // DecisionOn 是否会发起决策模型调用（off=false ⇒ 链路上完全不碰决策面）。
 func (d DecisionConfig) DecisionOn() bool { return d.DecisionMode() != DecisionModeOff }
 
-// DecisionShadow 是否影子模式（调用但不采纳）。
-func (d DecisionConfig) DecisionShadow() bool { return d.DecisionMode() == DecisionModeShadow }
-
 // DecisionConfigured 端点是否已配（未配时即便 mode=active 也无对象可调——
 // 装配面据此 WARN，不静默假装生效）。
 func (d DecisionConfig) DecisionConfigured() bool { return strings.TrimSpace(d.BaseURL) != "" }

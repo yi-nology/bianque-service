@@ -175,16 +175,22 @@ func run(ctx context.Context, db *gorm.DB, apply bool) int {
 	return 0
 }
 
-// runStatus v2 存量盘点 + 「v2 执行路径退役前置」判定。
+// runStatus v2 存量盘点 + 「v2 解析面退役前置」判定。
 //
-// 为什么要有这个面：**退役 v2 代码路径的前提是「DB 侧没有 v2 模板了」**——
+// 为什么要有这个面：**退役 v2 解析/校验面的前提是「DB 侧没有 v2 模板了」**——
 // 而这个前提**不在代码里、不在文档里**，只在运行库的状态里 ⇒ 靠人记必然漏。
 // 本命令把它变成**可查、可判**的事实：
 //
-//   - DB 侧还有 v2 模板 ⇒ 退役未就绪（模板是用户自建内容，删 v2 路径会让它们
-//     **静默失效**：EnabledChainDefs 对解析失败的行是跳过+告警，不报错——用户的工作流
-//     会「悄悄不跑了」，这是最危险的形态）；
-//   - DB 侧 v2 = 0 ⇒ 退役就绪（可下一批删 execChainSteps/ChainStep 树面/parallel）。
+//   - DB 侧还有 v2 模板 ⇒ 退役未就绪（模板是用户自建内容，删 v2 解析面会让
+//     迁移器失去输入——存量模板连「迁成 v3」这条路都没了）；
+//   - DB 侧 v2 = 0 ⇒ 解析面退役就绪（chain_v2 解析/校验 + 本迁移器可一并退役）。
+//
+// ⚠️ 现状（批715 复核）：**v2 执行路径已在批418 退役**——RunPackChain 对 v2
+// 链响亮失败（chain_v2_retire_test 钉判据），execChainSteps 已不存在；本工具
+// 早前注释里的「下一批可删 execChainSteps/ChainStep 树面」清单已过时。剩余
+// v2 面=解析/校验面（chain_v2.go）+ 迁移器本身，且 ChainStep 类型被 v3 图
+// 执行器复用为节点形状（graph_exec GraphNodeToStep）——**不是纯 v2 面，不随
+// 解析面退役删除**。
 //
 // 包侧不在阻塞面：v2 包链在**装载期自动迁移**成图（internal/agents/packs_load.go），
 // 且仓内可提交的 chain.yaml 由 guardcheck 的 chain-spec-v3 规则强制 v3。
@@ -216,14 +222,14 @@ func runStatus(ctx context.Context, db *gorm.DB) int {
 		fmt.Printf("  v2 待迁：%s\n", s)
 	}
 	fmt.Println()
-	fmt.Println("=== v2 执行路径退役前置 ===")
+	fmt.Println("=== v2 解析面退役前置（执行面已于批418 退役）===")
 	if v2 == 0 {
-		fmt.Println("✅ DB 侧无 v2 模板 ⇒ 退役就绪（下一批可删 v2 执行路径）")
+		fmt.Println("✅ DB 侧无 v2 模板 ⇒ 解析面退役就绪（chain_v2 解析/校验 + 本迁移器可一并退役）")
 		return 0
 	}
-	fmt.Printf("❌ DB 侧仍有 %d 条 v2 模板 ⇒ 退役未就绪\n", v2)
+	fmt.Printf("❌ DB 侧仍有 %d 条 v2 模板 ⇒ 解析面退役未就绪\n", v2)
 	fmt.Println("   迁移命令：bianque tool chain-migrate --apply")
-	fmt.Println("   （删 v2 路径前必须先迁完：模板是用户自建内容，v2 路径一删，它们会**静默失效**）")
+	fmt.Println("   （迁移器靠 v2 解析面输入：模板没迁完就删解析面，存量模板连「迁成 v3」的路都没了）")
 	return 1
 }
 

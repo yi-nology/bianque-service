@@ -116,6 +116,9 @@ func (a *intakeAdapter) OnAccepted(ctx context.Context, v channel.IntakeVerdict,
 		return firstErr
 	}
 	surf := policyver.Current().Surface
+	// 只钉 admission 单面是**故意的**（批717/718 裁定）：Recheck 按「快照登记的面」
+	// 逐块比——没登记的面不因变更失效（部分快照=设计语义）。会话授权只依赖准入面，
+	// 改用全量面序列化会把会话单绑到所有面的变更上（更严=行为变更，非等价收编）。
 	facets, err := json.Marshal(map[string]string{
 		string(policyver.FacetAdmission): surf.FacetVersions()[policyver.FacetAdmission].String(),
 	})

@@ -23,24 +23,29 @@ func (r *Runner) WithExtraBody(thinkingExtra, fastExtra map[string]any) *Runner 
 	return r
 }
 
-// modelOptionsFor 按思考档 + 环节 slug 组 per-call Option：judge 链或未配 map 或非
-// on/off 档 → nil（零漂移）。返回单元素切片承载 WithExtraFields（eino 实现专属
-// option，穿过装饰链到 openai.ChatModel 顶层请求体）。
-func (r *Runner) modelOptionsFor(slug, thinking string) []einomodel.Option {
+// modelOptionsFor 按思考档 + 环节 slug + 专家 temperature 组 per-call Option：
+// judge 链恒不下发（合议质量不随档位/温度漂移）；extra_body 只在 on/off 档且配了
+// map 时注入（auto/空档不下发——既有换链语义足够）；temperature>0 恒注入
+// （agent.yaml 的 temperature 此前是未接线死配置面，批718 接线——seed packs
+// 十余处在配）。全空 → nil（零漂移，与旧判据同形）。
+func (r *Runner) modelOptionsFor(slug, thinking string, temperature float64) []einomodel.Option {
 	if slug == llm.JudgeSlug {
 		return nil
 	}
-	var body map[string]any
+	var opts []einomodel.Option
 	switch thinking {
 	case "on":
-		body = r.thinkingExtra
+		if len(r.thinkingExtra) > 0 {
+			opts = append(opts, openai.WithExtraFields(r.thinkingExtra))
+		}
 	case "off":
-		body = r.fastExtra
-	default: // auto/空：不下发（既有换链语义足够，参数直传是端点特定升级）
-		return nil
+		if len(r.fastExtra) > 0 {
+			opts = append(opts, openai.WithExtraFields(r.fastExtra))
+		}
+	default: // auto/空：extra_body 不下发（参数直传是端点特定升级）
 	}
-	if len(body) == 0 {
-		return nil
+	if temperature > 0 {
+		opts = append(opts, einomodel.WithTemperature(float32(temperature)))
 	}
-	return []einomodel.Option{openai.WithExtraFields(body)}
+	return opts
 }

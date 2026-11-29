@@ -113,10 +113,14 @@ type Runner struct {
 	// 依赖 credentials——policy 红线同 http_query 打法）；cache=执行期链缓存；
 	// warn=装配失败留痕缝（组合根注日志；nil=静默）。resolver 未注入=站点未启用 BYO
 	// 面（cred: 档案选链点如实回落缺省链）。
-	byo             *byoState
-	skills          *skills.Library          // 可为 nil；def.Skills 声明的技能全文静态注入系统提示
-	skillOverrides  map[string][]string      // 页面挂摘覆盖（nil=无覆盖，用文件基座）
-	mcpDisabled     map[string]bool          // 页面禁用的 MCP server（nil=无；命中即工具不可见）
+	byo            *byoState
+	skills         *skills.Library     // 可为 nil；def.Skills 声明的技能全文静态注入系统提示
+	skillOverrides map[string][]string // 页面挂摘覆盖（nil=无覆盖，用文件基座）
+	mcpDisabled    map[string]bool     // 页面禁用的 MCP server（nil=无；命中即工具不可见）
+	// mcpDisabledOf 禁用集**活读**缝（批718）：组合根闭包读 snapStore 活快照——
+	// 页面启停（bq_mcp_toggle）经快照换新即刻生效，新旧 Runner 都跟活
+	// （与 WithExpertGate 同款；静态 mcpDisabled=测试注入形态，两者并集）。
+	mcpDisabledOf   func() map[string]bool
 	builtinRegistry map[string]tool.BaseTool // 平台内置工具注册表（名→工具；server:platform 授予解析源）
 	urlServers      map[string]bool          // url 模式 server 集（批次五十三续）
 	urlConcurrency  map[string]string        // url server 并发档 serial|annotations|concurrent（批次五十六；nil=全 serial 兼容旧装配）
@@ -222,8 +226,18 @@ func (r *Runner) WithGuardEnabled(b bool) *Runner {
 }
 
 // WithMCPDisabled 注入运行时禁用的 MCP server 集（链式；页面启停）。
+// 测试注入形态；生产活读走 WithMCPDisabledFunc（批718），两者并集。
 func (r *Runner) WithMCPDisabled(m map[string]bool) *Runner {
 	r.mcpDisabled = m
+	return r
+}
+
+// WithMCPDisabledFunc 注入禁用集的**活读**缝（链式；批718）：闭包每次派发时读
+// 当前值（组合根读 snapStore 活快照）——页面启停经快照换新即刻在授予面/直调面
+// 生效，无需重建 Runner，新旧 Runner 都跟活（与 WithExpertGate 同款纪律）。
+// 返回的 map 只读（调用方不得改写；快照换新=换新 map 不原地改）。
+func (r *Runner) WithMCPDisabledFunc(fn func() map[string]bool) *Runner {
+	r.mcpDisabledOf = fn
 	return r
 }
 
@@ -547,7 +561,7 @@ func (r *Runner) Run(ctx context.Context, req RunRequest) (*protocol.Report, err
 	toolAliases := r.toolAliasesFor(ctx, def, req, tools)
 	// per-request extra_body（批次二百五十八）：thinking=on/off 档各按 conf 映射下发
 	// provider 扩展字段；judge 链/未配/自动档=零注入（既有换链语义不动）。
-	modelOptions := r.modelOptionsFor(def.Slug, req.Thinking)
+	modelOptions := r.modelOptionsFor(def.Slug, req.Thinking, def.Temperature)
 
 	// 变更类工具观测：首轮 ReAct 循环里改过真机状态（执行/重启/写入类）即置位，
 	// 供重试守卫判定（判定内核已沉淀 agentrun.IsMutatingTool）。事件回调透传不截断。

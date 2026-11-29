@@ -95,6 +95,16 @@ func buildRunner(reg *agents.Registry, pool *agentkitmcp.Pool, models *llm.Model
 			}
 			return agents.ExpertEnabled(ctx, plug, slug)
 		}).
+		// MCP 页面启停活读（批718 丢失接线补齐）：bq_mcp_toggle → snapStore.MCPDisabled
+		// 此前只到 scheduler Deps（k8sgpt 流闸）与展示面，授予面/直调面从未消费 ⇒
+		// 全局禁用在 LLM 工具面不生效。闭包活读（WithExpertGate 同款）：启停经
+		// Resync 换快照即刻生效，新旧 Runner 都跟活，无需重建链。
+		WithMCPDisabledFunc(func() map[string]bool {
+			if snap := snapStore.Load(); snap != nil {
+				return snap.MCPDisabled
+			}
+			return nil
+		}).
 		WithSpawnCapacity(spawnCapacityLimit(cfg)). // 批次五百五十：spawn 全局并发容量闸（0=缺省 8；负=不限）
 		WithNoWaitGuard(noWaitEmit)                 // 方案 §5.4：路由角色阻塞等待闸（阈值为常量，作用域=agents.IsRoutingSlug）
 }

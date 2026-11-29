@@ -152,11 +152,13 @@ func MarkMemoryAtomDeprecated(ctx context.Context, db *gorm.DB, id uint64, fromS
 // ListActiveMemoryAtoms 召回查询（**不带团队过滤**）：global 锚点 + 指定 host/cluster
 // 锚点的 active 行（updated_at 新→旧，limit 硬顶防全表；排序与预算裁剪在 service）。
 //
-// # 用途面：管理面（admin 的显式动作，如画像重生成）
+// # 用途面（批717 订正：原注释称「管理面如画像重生成」——仓内无管理面调用方）
 //
-// **进模型/进 prompt 的读路径一律用 ListActiveMemoryAtomsForTeam**——
-// 管理面按 admin 权限看全量是设计（各资产 List 的 admin 前置短路同款），
-// 而提示面按会话团队分层，否则别队的事实会跟着进 prompt（内容泄漏）。
+// 管理台列表实际走 ListMemoryAtoms（GET /api/v1/memory/atoms，状态/类型过滤分页）；
+// 画像摘要走 ListActiveMemoryAtomsForPageTeam；**进模型/进 prompt 一律 ForTeam**
+// （团队分层，否则别队事实进 prompt=泄漏）。本面=召回语义（subject-join+active+
+// 排序）的**无团队过滤直查面**——测试/诊断直查召回语义时用；新增管理动作优先
+// 复用上面三个已接线面，别再给本面派活。
 func ListActiveMemoryAtoms(ctx context.Context, db *gorm.DB, subjectKind, subject string, limit int) ([]model.MemoryAtom, error) {
 	return listActiveMemoryAtoms(ctx, db, subjectKind, subject, "", false, limit)
 }

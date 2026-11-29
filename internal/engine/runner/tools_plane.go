@@ -91,15 +91,17 @@ const clusterVariantSep = "@"
 //   - 变体未配置（conf 无此 server 或 enabled:false）→ 返回基础名（存量语义，
 //     诚实性由 os-basics 1.9.2 集群身份硬证据规则兜底）。
 //
-// mcpDisabledFor 本轮生效的 MCP 禁用集：全局（页面启停）∪ 本人作用域（批次六百二十六）。
-// 无作用域时返回原 map（零拷贝，存量路径零开销）。
+// mcpDisabledFor 本轮生效的 MCP 禁用集：全局（页面启停=静态注入 ∪ 活读快照，
+// 批718）∪ 本人作用域（批次六百二十六）。无叠加时返回原 map（零拷贝，存量路径
+// 零开销）；返回值只读（活读面=快照 map，不得改写）。
 func (r *Runner) mcpDisabledFor(ctx context.Context) map[string]bool {
+	base := r.mcpDisabledGlobal()
 	sc := agents.AssetScopeFrom(ctx)
 	if sc == nil || len(sc.MCPs) == 0 {
-		return r.mcpDisabled
+		return base
 	}
-	out := make(map[string]bool, len(r.mcpDisabled)+len(sc.MCPs))
-	for k, v := range r.mcpDisabled {
+	out := make(map[string]bool, len(base)+len(sc.MCPs))
+	for k, v := range base {
 		out[k] = v
 	}
 	for k := range sc.MCPs {
@@ -108,9 +110,33 @@ func (r *Runner) mcpDisabledFor(ctx context.Context) map[string]bool {
 	return out
 }
 
+// mcpDisabledGlobal 全局禁用集（静态注入 ∪ 活读快照；批718 丢失接线补齐——
+// bq_mcp_toggle → snapStore.MCPDisabled 此前只到 scheduler Deps/展示面，
+// 授予面/直调面从未消费）。两者皆空返回原静态 map（零拷贝）。
+func (r *Runner) mcpDisabledGlobal() map[string]bool {
+	if r.mcpDisabledOf == nil {
+		return r.mcpDisabled
+	}
+	live := r.mcpDisabledOf()
+	if len(live) == 0 {
+		return r.mcpDisabled
+	}
+	if len(r.mcpDisabled) == 0 {
+		return live
+	}
+	merged := make(map[string]bool, len(r.mcpDisabled)+len(live))
+	for k, v := range r.mcpDisabled {
+		merged[k] = v
+	}
+	for k, v := range live {
+		merged[k] = v
+	}
+	return merged
+}
+
 // mcpOff 单 server 是否禁用（全局 ∪ 本人；集群变体按基名命中——作用域侧）。
 func (r *Runner) mcpOff(ctx context.Context, server string) bool {
-	if r.mcpDisabled[server] {
+	if r.mcpDisabledGlobal()[server] {
 		return true
 	}
 	return agents.AssetScopeFrom(ctx).MCPDisabled(server)
@@ -429,7 +455,7 @@ func (r *Runner) InvokeTool(ctx context.Context, req RunRequest, server, name, a
 	if r.pool == nil {
 		return "", fmt.Errorf("MCP 池未装配")
 	}
-	if r.mcpDisabled[server] {
+	if r.mcpDisabledGlobal()[server] {
 		return "", fmt.Errorf("MCP server %s 已被禁用", server)
 	}
 	// 本人可用面（批次六百二十六）：与全局停用同语义（编排面直调也受限——链 tool
@@ -516,7 +542,7 @@ func (r *Runner) InvokeTool(ctx context.Context, req RunRequest, server, name, a
 // ToolAvailable 工具在当前 MCP 面是否可用（池装配+页面未禁用+真名存在；不发起调用）。
 // 链模板保存期「工具存在性」校验（chain_svc ⚠ 级警告）与试调前置提示的数据源。
 func (r *Runner) ToolAvailable(server, name string) bool {
-	if r.pool == nil || r.mcpDisabled[server] {
+	if r.pool == nil || r.mcpDisabledGlobal()[server] {
 		return false
 	}
 	res, err := r.pool.Tools(context.Background(), []agentkitmcp.ToolSpec{{Server: server, Allow: []string{name}}})

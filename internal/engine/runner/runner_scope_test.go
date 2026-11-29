@@ -108,6 +108,38 @@ func TestMCPDisabledMergesScopeAndVariants(t *testing.T) {
 	}
 }
 
+// TestMCPDisabledFuncLiveRead 批718 丢失接线补齐：活读缝（组合根闭包读
+// snapStore.MCPDisabled）与静态面并集；闭包换值即刻生效=页面启停经 Resync
+// 换快照后新旧 Runner 都跟活，无需重建。
+func TestMCPDisabledFuncLiveRead(t *testing.T) {
+	off := true
+	r := NewRunner(nil, nil, nil).WithMCPDisabledFunc(func() map[string]bool {
+		if off {
+			return map[string]bool{"live-off": true}
+		}
+		return nil
+	})
+	ctx := context.Background()
+	if !r.mcpOff(ctx, "live-off") {
+		t.Fatal("活读禁用应命中")
+	}
+	if r.mcpOff(ctx, "argus") {
+		t.Fatal("未禁用项不应命中")
+	}
+	// 换快照语义：闭包返回值变化即刻生效（快照换新=换新 map，非原地改）。
+	off = false
+	if r.mcpOff(ctx, "live-off") {
+		t.Fatal("闭包换值后旧禁用应失效")
+	}
+	// 静态 ∪ 活读并集（测试注入面与生产活读面共存）。
+	r.WithMCPDisabled(map[string]bool{"static-off": true})
+	off = true
+	merged := r.mcpDisabledFor(ctx)
+	if !merged["static-off"] || !merged["live-off"] || len(merged) != 2 {
+		t.Fatalf("静态与活读应并集: %+v", merged)
+	}
+}
+
 // TestDispatchAgentGateUsesSingleSource 生产同款闸（agents.ExpertEnabled）在 spawn 入口
 // 同时拦全局停用与本人作用域（批 680 原始漏洞的回归锚点）。
 func TestDispatchAgentGateUsesSingleSource(t *testing.T) {

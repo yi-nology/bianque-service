@@ -402,11 +402,58 @@ func (r *Runner) WithOutputMasking(enabled bool) *Runner {
 	return r
 }
 
+// runPlan 一次 Run 的跨段状态载体（批719 A 面：Run() 295 行拆五段）。
+// 段内局部不进本结构；段间必经字段。段方法开头把字段绑回局部（搬移块零改名、
+// 注释原文随行），段尾回写——拆段是结构手术，不是语义重写。
+type runPlan struct {
+	req RunRequest
+	def *agents.AgentDef
+	ctx context.Context
+
+	// 段2 上下文装配产出（模型可见的初始请求 + 最终工具表）。
+	system        string
+	query         string
+	model         einomodel.BaseChatModel
+	modelName     string
+	modelWindow   int
+	tools         []tool.BaseTool
+	readonlyTools map[string]bool
+
+	// 段3 观测面装配产出。
+	masker *logredact.Masker
+
+	// 段4 执行的变更类观测（wrapEvent 持 &tracker 地址——段5 经 &p.tracker
+	// 读写同一变量，拆段不产生拷贝分叉）。
+	tracker agentrun.SideEffectTracker
+}
+
 // Run 执行单个 agent：prompt 组装 → 工具绑定 → agentrun（事件回调透传）→ ParseReport + Validate。
 // 协议违规/非报告输出：重试 1 次（回喂反馈），仍失败返回错误（拦截不传递，标失败）。
 // 重试守卫：变更类（非幂等）工具已被调用后不整体重跑——重跑会重复副作用（脚本执行/
 // 服务操作类工具在首轮已生效），宁可降级待人工，不可静默双跑。
+//
+// 批719 A 面：295 行拆五段（归因与身份→上下文装配→观测面装配→执行→报告收口），
+// 段边界=数据流边界；签名/错误文案/行为零变化，测试面兜底。
 func (r *Runner) Run(ctx context.Context, req RunRequest) (*protocol.Report, error) {
+	p := &runPlan{req: req, ctx: ctx}
+	if err := r.runIdentify(p); err != nil {
+		return nil, err
+	}
+	if err := r.runAssemble(p); err != nil {
+		return nil, err
+	}
+	r.runObserve(p)
+	run, cleanup, err := r.runExecute(p)
+	if err != nil {
+		return nil, err
+	}
+	defer cleanup()
+	return r.runReport(p, run)
+}
+
+// runIdentify 段1 归因与身份：stage 归段、LLM 归因/计数注入、注册表读取、kind 校验、专家可用闸（fail-closed）、链钉扎技能×本人可用面。
+func (r *Runner) runIdentify(p *runPlan) error {
+	ctx, req := p.ctx, p.req
 	ctx = obsx.WithStage(ctx, req.AgentSlug) // E2: usage/trace 日志按 agent 归段
 	// LLM 用量归因 + 轮次计数（obs.go）：本作用域内每次 LLM 调用（含重试）都带
 	// session/step/agent/model 归因，llm_usage 事件由 main 装配的 UsageHandler 经 sink 发布。
@@ -418,17 +465,17 @@ func (r *Runner) Run(ctx context.Context, req RunRequest) (*protocol.Report, err
 	ctx = llm.WithCallCounter(ctx)
 	def, ok := r.reg.Get(req.AgentSlug)
 	if !ok {
-		return nil, fmt.Errorf("未注册的 agent: %s", req.AgentSlug)
+		return fmt.Errorf("未注册的 agent: %s", req.AgentSlug)
 	}
 	if def.Kind != agents.KindLLM {
-		return nil, fmt.Errorf("%s: kind=%s 不经 LLM 运行", def.Slug, def.Kind)
+		return fmt.Errorf("%s: kind=%s 不经 LLM 运行", def.Slug, def.Kind)
 	}
 	// 专家可用闸（批 680 修 P1）：Run 是调度器直派与 spawn 子代理的唯一公共执行入口。
 	// 此前本闸只在调度器契约层（contract.ExpertEnabled）——dispatch_agent 的子代理
 	// 不走调度器，被本人/管理员停用的专家仍能执行（已实测）。放在读取 def 之后、
 	// 任何副作用之前，fail-closed。
 	if !r.expertAllowed(ctx, def.Slug) {
-		return nil, fmt.Errorf("%s: 专家已被停用或不在本人可用面（请先在「我的插件」中启用或联系管理员）", def.Slug)
+		return fmt.Errorf("%s: 专家已被停用或不在本人可用面（请先在「我的插件」中启用或联系管理员）", def.Slug)
 	}
 	// 链钉扎技能 × 本人可用面（批次六百二十六）：钉扎是链的确定程序——被本人关掉的
 	// 钉扎技能**如实失败**（不静默降级成"自由委派"：那会让同一条链在关闭前后跑出
@@ -436,11 +483,18 @@ func (r *Runner) Run(ctx context.Context, req RunRequest) (*protocol.Report, err
 	if sc := agents.AssetScopeFrom(ctx); sc != nil {
 		for _, name := range req.PinnedSkills {
 			if sc.SkillDisabled(name) {
-				return nil, fmt.Errorf("%s: 链钉扎技能 %q 已被本人可用面关闭（本步骤需要它，请先在「我的插件」中启用）", def.Slug, name)
+				return fmt.Errorf("%s: 链钉扎技能 %q 已被本人可用面关闭（本步骤需要它，请先在「我的插件」中启用）", def.Slug, name)
 			}
 		}
 	}
+	p.ctx, p.def = ctx, def
+	return nil
+}
 
+// runAssemble 段2 上下文装配：assemble 分段→todo 提醒→选模链→工具面→缺失声明→按需技能→todo 工具→构成测量→PTC 绑定/审计标记→请求存档。
+// 产出=模型可见的最终初始请求与最终工具表（测量点在全部追加之后——P2-5）。
+func (r *Runner) runAssemble(p *runPlan) error {
+	ctx, def, req := p.ctx, p.def, p.req
 	system, query, onDemandSkills, ctxSegs := r.assembleSegs(ctx, def, req)
 	// 图表规则收集器：每次 Run 独立（并发安全）；无规则时 nil（零开销）。
 	req.render = newRenderCollector(r.reg, req.ChartsHook)
@@ -458,7 +512,7 @@ func (r *Runner) Run(ctx context.Context, req RunRequest) (*protocol.Report, err
 	ctx = llm.WithAttributionModel(ctx, modelName)
 	tools, readonlyTools, mcpMissing, err := r.toolsFor(ctx, def, req)
 	if err != nil {
-		return nil, fmt.Errorf("%s: 绑定工具失败: %w", def.Slug, err)
+		return fmt.Errorf("%s: 绑定工具失败: %w", def.Slug, err)
 	}
 	if len(mcpMissing) > 0 {
 		// prompt-tools 一致性守卫（2026-09-20 真 LLM 评测挂因）：prompt 通告了采集工具
@@ -475,7 +529,7 @@ func (r *Runner) Run(ctx context.Context, req RunRequest) (*protocol.Report, err
 		st, terr := skill.AsSkillTool(r.skills, onDemandSkills,
 			skill.WithContentCap(r.skillContentCapOrDefault()))
 		if terr != nil {
-			return nil, fmt.Errorf("%s: use_skill 工具注册失败: %w", def.Slug, terr)
+			return fmt.Errorf("%s: use_skill 工具注册失败: %w", def.Slug, terr)
 		}
 		if it, ok := st.(tool.InvokableTool); ok && r.guardEnabled && req.OnViolation != nil {
 			st = WithIdentityGate(it, r.skills, req.OnViolation) // 身份守卫（包在全文上限外）
@@ -510,7 +564,16 @@ func (r *Runner) Run(ctx context.Context, req RunRequest) (*protocol.Report, err
 	if req.OnRequestSnapshot != nil {
 		req.OnRequestSnapshot(system, query)
 	}
+	p.ctx, p.req = ctx, req
+	p.system, p.query = system, query
+	p.model, p.modelName, p.modelWindow = model, modelName, modelWindow
+	p.tools, p.readonlyTools = tools, readonlyTools
+	return nil
+}
 
+// runObserve 段3 观测面装配：低敏感掩码装饰（工具输出进 LLM 前）、请求侧 ctx 注入（session/caller meta）、父环节 id、循环卫生守卫（最外层装饰）。
+func (r *Runner) runObserve(p *runPlan) {
+	ctx, def, req, tools := p.ctx, p.def, p.req, p.tools
 	var masker *logredact.Masker
 	if r.maskEnabled {
 		masker = logredact.NewMasker()
@@ -545,7 +608,14 @@ func (r *Runner) Run(ctx context.Context, req RunRequest) (*protocol.Report, err
 			tools[i] = WithRepeatGuard(repeatState, toolName(t), it)
 		}
 	}
+	p.ctx, p.tools = ctx, tools
+	p.masker = masker
+}
 
+// runExecute 段4 执行：重试放行判定→别名→模型选项→事件出口（reasoning-off/tracker 喂给）→工具面转换三 fail-closed→循环映射器→引擎装配/绑定→内重试 run 闭包。
+// cleanup=引擎解绑+（内存形态）关闭——必须活到段5 协议重试结束，交 Run defer。
+func (r *Runner) runExecute(p *runPlan) (func(string) (string, error), func(), error) {
+	ctx, def, req, system, model, modelName, tools, readonlyTools := p.ctx, p.def, p.req, p.system, p.model, p.modelName, p.tools, p.readonlyTools
 	// agentkit 层重试守卫放行判定（cfg 组装必须在全部工具注入/装饰完成后——tools
 	// 切片在上方还会被 todo/use_skill 注入与掩码装饰改写，提前捕获=跑在旧工具表上，
 	// 实弹 2026-10-08：todo_plan 注入被吞）。本步骤工具集经注解校正（目录
@@ -569,7 +639,6 @@ func (r *Runner) Run(ctx context.Context, req RunRequest) (*protocol.Report, err
 	// 动词段启发式对 run_readonly_commands/run_analyzers 类「run*」只读执行器误报，
 	// 首轮合法调用即挡死协议级重试（实弹 2026-10-07 生产：memory/network 报告校验
 	// 失败后守卫拒重试，用户拿错误串收场）。
-	var tracker agentrun.SideEffectTracker
 	onEvent := req.OnEvent
 	if req.Thinking == "off" && req.OnEvent != nil {
 		// 会话级思考档位 off（P2-4）：快档链不产思维链——reasoning 事件在调度器出口
@@ -582,7 +651,7 @@ func (r *Runner) Run(ctx context.Context, req RunRequest) (*protocol.Report, err
 			req.OnEvent(ev)
 		}
 	}
-	wrapEvent := sideEffectObserver(&tracker, onEvent, readonlyTools)
+	wrapEvent := sideEffectObserver(&p.tracker, onEvent, readonlyTools)
 
 	// 批715：agentrun 回落执行路径已删——loop 是唯一执行路径。原三回落条件
 	// 改显式失败（fail-closed，工具面不缩不漂的另一面：失败就说清，不静默换
@@ -590,13 +659,13 @@ func (r *Runner) Run(ctx context.Context, req RunRequest) (*protocol.Report, err
 	// 预算/模型链全带 WithTools），此处是装配期防御。
 	pipeTools, cerr := runtimeface.PipelineTools(ctx, tools)
 	if cerr != nil {
-		return nil, fmt.Errorf("%s: 工具面转换失败（agentloop 只接 InvokableTool）: %w", def.Slug, cerr)
+		return nil, nil, fmt.Errorf("%s: 工具面转换失败（agentloop 只接 InvokableTool）: %w", def.Slug, cerr)
 	}
 	if def.MaxIterations <= 0 {
-		return nil, fmt.Errorf("%s: max_iterations 未配置正整数（注册表加载期应已拒）", def.Slug)
+		return nil, nil, fmt.Errorf("%s: max_iterations 未配置正整数（注册表加载期应已拒）", def.Slug)
 	}
 	if !isToolCallingModel(model) {
-		return nil, fmt.Errorf("%s: 模型 %s 缺 WithTools 绑定面（loop 路径要求 ToolCallingChatModel）", def.Slug, modelName)
+		return nil, nil, fmt.Errorf("%s: 模型 %s 缺 WithTools 绑定面（loop 路径要求 ToolCallingChatModel）", def.Slug, modelName)
 	}
 	// 面2（批669）：事件映射/流式/usage 归因/别名/内重试全接线——
 	// SSE/用量观测在 loop 路径与 agentrun 路径同形态。
@@ -632,6 +701,7 @@ func (r *Runner) Run(ctx context.Context, req RunRequest) (*protocol.Report, err
 	// 引擎——直构单测/极简装配的缺省。整次 Run 一个引擎：环节内重试
 	// 与协议重试同锚点续跑（与注入面同一语义）。
 	eng := r.engine
+	owned := false
 	if eng == nil {
 		var merr error
 		// 内存形态继承 runner 注入面（journal/effects——直构单测与
@@ -641,17 +711,24 @@ func (r *Runner) Run(ctx context.Context, req RunRequest) (*protocol.Report, err
 			Effects: r.effects,
 		})
 		if merr != nil {
-			return nil, fmt.Errorf("%s: 内存会话引擎装配失败: %w", def.Slug, merr)
+			return nil, nil, fmt.Errorf("%s: 内存会话引擎装配失败: %w", def.Slug, merr)
 		}
-		defer func() { _ = eng.Close() }()
+		owned = true
 	}
 	// 事件经 runtime 级 Observer 分派（Bind/Unbind 环节级登记）：
 	// 注入面逐事件持久+即时广播，内存面只广播——流式均不降级。
 	eng.Bind(loopSession, func(ev eventbus.Event) {
 		_ = em.Publish(ctx, ev.SessionID, ev.CaseID, ev.StepID, ev.Type, ev.Level, ev.Payload)
 	})
-	defer eng.Unbind(loopSession)
-	run := func(q string) (string, error) {
+	// 批719 拆段：原 Run 作用域的两条 defer（LIFO=先 Unbind 后 Close）收进
+	// cleanup——段5 协议重试期间绑定必须存活，cleanup 交 Run 的 defer（语义逐字不变）。
+	cleanup := func() {
+		eng.Unbind(loopSession)
+		if owned {
+			_ = eng.Close()
+		}
+	}
+	runFn := func(q string) (string, error) {
 		query := q
 		for attempt := 0; ; attempt++ {
 			sess, serr := eng.Session(ctx, runtimeface.SessionSpec{
@@ -693,12 +770,16 @@ func (r *Runner) Run(ctx context.Context, req RunRequest) (*protocol.Report, err
 			query = retryQuery(q)
 		}
 	}
+	return runFn, cleanup, nil
+}
 
-	report, err := r.runWithProtocolRetry(&tracker, def, run, query, req, masker)
+// runReport 段5 报告收口：协议级重试执行 + 渲染合并（图表规则并入报告）。
+func (r *Runner) runReport(p *runPlan, run func(string) (string, error)) (*protocol.Report, error) {
+	report, err := r.runWithProtocolRetry(&p.tracker, p.def, run, p.query, p.req, p.masker)
 	if err != nil {
 		return nil, err
 	}
-	req.render.Merge(report)
+	p.req.render.Merge(report)
 	return report, nil
 }
 

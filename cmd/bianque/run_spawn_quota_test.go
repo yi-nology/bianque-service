@@ -26,7 +26,7 @@ func TestWithSpawnQuotaWiring(t *testing.T) {
 	ctx := context.Background()
 
 	newRunner := func() *runner.Runner {
-		return (&runner.Runner{}).WithSpawnCapacity(4)
+		return (&runner.Runner{}).WithGuards(runner.GuardOptions{SpawnCapacity: 4})
 	}
 	cfg := &conf.Config{}
 	cfg.Generalist.SpawnQuotaGlobal = true

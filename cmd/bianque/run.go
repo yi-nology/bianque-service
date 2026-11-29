@@ -74,39 +74,62 @@ func buildRunner(reg *agents.Registry, pool *agentkitmcp.Pool, models *llm.Model
 	auditEmit func(runner.RunRequest, string, policy.Decision), todoStore runner.TodoStore,
 	memoryRecall func(sessionID, host, cluster string) string,
 	noWaitEmit func(runner.RunRequest, string, string, string, string)) *runner.Runner {
-	return runner.NewRunner(reg, pool, models).WithSkills(skillsLib).WithSkillOverrides(overrides).
-		WithToolTimeout(cfg.MCP.ToolTimeout.Std()).WithBuiltinRegistry(builtinRegistry).WithURLServers(urlServers).                    // 内置工具：platform 授予注册表（legacy 按 slug 注入已删）
-		WithURLConcurrencyModes(urlConcurrencyModes(cfg.MCP.Servers, cfg.MCP.Concurrency, urlServers)).                                // 批次五十六：url 并发档（serial|annotations|concurrent 可切换）
-		WithBudgetConf(cfg.MCP.OutputBudget, cfg.MCP.SpillDir, time.Duration(cfg.MCP.SpillTTL)).WithOutputMasking(cfg.MCP.MaskOutput). // A3/A4 输出治理
-		WithServerBudgets(serverBudgets(cfg.MCP.Servers)).                                                                             // 批次五十六 B：per-server 预算覆盖
-		WithSkillBudget(cfg.Skills.ListBudget, cfg.Skills.ContentCap).                                                                 // 批次五十三：技能清单预算/全文上限
-		WithArtifactsBudget(cfg.Scheduler.ArtifactsBudget).                                                                            // 批次一百二十七：上游产物注入视图总预算（分级摘要+超限降级）
-		WithGuardEnabled(cfg.GuardOn()).                                                                                               // 身份守卫（spec 2026-09-15-tool-identity-otel-guard-design P2；reload 重建不丢开关）
-		WithTodoStore(todoStore).                                                                                                      // 批次四十九：跨副本任务清单（nil=缺省进程内）
-		WithMemoryRecall(memoryRecall).                                                                                                // 批次八十：分层记忆召回（nil=未装配；db 闭包组合根注入保依赖方向）
-		WithExtraBody(cfg.LLM.ThinkingExtraBody, cfg.LLM.FastExtraBody).                                                               // 批次二百五十八：per-request extra_body（conf llm.*_extra_body；nil/空=零注入）
-		WithAudit(policyGate, auditEmit).
-		// 专家可用闸（批 680 修 P1）：Run/spawn 与调度器同源判定（全局插拔 ∧ 本人
-		// 作用域）。闭包读 snapStore 活快照——reload/启停后新 Runner 与旧 Runner 都跟活。
-		WithExpertGate(func(ctx context.Context, slug string) bool {
+	r := runner.NewRunner(reg, pool, models)
+	// ── 批719 A 面：装配知识按 4 组组织（个体 With* 保留为字段级原语）──
+	//
+	// 工具与调用面：技能/超时/内置与 URL server/预算与掩码/MCP 禁用活读/extra_body。
+	r.WithTooling(runner.ToolingOptions{
+		Skills:          skillsLib,
+		SkillOverrides:  overrides,
+		ToolTimeout:     cfg.MCP.ToolTimeout.Std(),
+		BuiltinRegistry: builtinRegistry, // 内置工具：platform 授予注册表（legacy 按 slug 注入已删）
+		URLServers:      urlServers,
+		URLConcurrency:  urlConcurrencyModes(cfg.MCP.Servers, cfg.MCP.Concurrency, urlServers), // 批次五十六：url 并发档（serial|annotations|concurrent）
+		OutputBudget:    cfg.MCP.OutputBudget,                                                  // A3/A4 输出治理
+		SpillRoot:       cfg.MCP.SpillDir,
+		SpillTTL:        time.Duration(cfg.MCP.SpillTTL),
+		OutputMasking:   cfg.MCP.MaskOutput,
+		ServerBudgets:   serverBudgets(cfg.MCP.Servers), // 批次五十六 B：per-server 预算覆盖
+		SkillListBudget: cfg.Skills.ListBudget,          // 批次五十三：技能清单预算/全文上限
+		SkillContentCap: cfg.Skills.ContentCap,
+		ArtifactsBudget: cfg.Scheduler.ArtifactsBudget, // 批次一百二十七：上游产物注入视图总预算（分级摘要+超限降级）
+		// MCP 页面启停活读（批718 丢失接线补齐）：bq_mcp_toggle → snapStore.MCPDisabled
+		// 此前只到 scheduler Deps（k8sgpt 流闸）与展示面，授予面/直调面从未消费 ⇒
+		// 全局禁用在 LLM 工具面不生效。闭包活读（专家闸同款）：启停经 Resync 换
+		// 快照即刻生效，新旧 Runner 都跟活，无需重建链。
+		MCPDisabledFunc: func() map[string]bool {
+			if snap := snapStore.Load(); snap != nil {
+				return snap.MCPDisabled
+			}
+			return nil
+		},
+		ThinkingExtraBody: cfg.LLM.ThinkingExtraBody, // 批次二百五十八：per-request extra_body（nil/空=零注入）
+		FastExtraBody:     cfg.LLM.FastExtraBody,
+	})
+	// 闸面：身份守卫（spec 2026-09-15 P2）/专家可用闸（批 680：Run/spawn 与调度器
+	// 同源判定，闭包读 snapStore 活快照——reload/启停后新旧 Runner 都跟活）/spawn
+	// 容量/操作审计门/路由角色等待留痕（方案 §5.4）。
+	r.WithGuards(runner.GuardOptions{
+		GuardEnabled: cfg.GuardOn(),
+		ExpertGate: func(ctx context.Context, slug string) bool {
 			var plug *agents.Plugboard
 			if snap := snapStore.Load(); snap != nil {
 				plug = snap.Plug
 			}
 			return agents.ExpertEnabled(ctx, plug, slug)
-		}).
-		// MCP 页面启停活读（批718 丢失接线补齐）：bq_mcp_toggle → snapStore.MCPDisabled
-		// 此前只到 scheduler Deps（k8sgpt 流闸）与展示面，授予面/直调面从未消费 ⇒
-		// 全局禁用在 LLM 工具面不生效。闭包活读（WithExpertGate 同款）：启停经
-		// Resync 换快照即刻生效，新旧 Runner 都跟活，无需重建链。
-		WithMCPDisabledFunc(func() map[string]bool {
-			if snap := snapStore.Load(); snap != nil {
-				return snap.MCPDisabled
-			}
-			return nil
-		}).
-		WithSpawnCapacity(spawnCapacityLimit(cfg)). // 批次五百五十：spawn 全局并发容量闸（0=缺省 8；负=不限）
-		WithNoWaitGuard(noWaitEmit)                 // 方案 §5.4：路由角色阻塞等待闸（阈值为常量，作用域=agents.IsRoutingSlug）
+		},
+		SpawnCapacity: spawnCapacityLimit(cfg), // 批次五百五十（0=缺省 8；负=不限）
+		AuditGate:     policyGate,
+		AuditEmit:     auditEmit,
+		NoWaitEmit:    noWaitEmit,
+	})
+	// 注入/持久面：跨副本任务清单（批次四十九）/分层记忆召回（批次八十，nil=未装配）。
+	// 会话引擎与 BYO 凭证链在调用点尾链装配（Observability/Persistence 组承接）。
+	r.WithPersistence(runner.PersistenceOptions{
+		TodoStore:    todoStore,
+		MemoryRecall: memoryRecall,
+	})
+	return r
 }
 
 // withSpawnQuota 装配跨副本 spawn 配额账本（批次五百八十八，kernel scheduling.QuotaStore）。
@@ -130,7 +153,7 @@ func withSpawnQuota(r *runner.Runner, db *gorm.DB, cfg *conf.Config, log logx.Lo
 		}
 		return r
 	}
-	return r.WithSpawnQuota(store, "spawn", limit)
+	return r.WithGuards(runner.GuardOptions{SpawnQuotaStore: store, SpawnQuotaResource: "spawn", SpawnQuotaLimit: limit})
 }
 
 // withInvocationJournal 装配工具调用账本（批691，kernel invocation.Store 契约）。
@@ -142,7 +165,7 @@ func withInvocationJournal(r *runner.Runner, db *gorm.DB) *runner.Runner {
 	if r == nil || db == nil {
 		return r
 	}
-	return r.WithInvocationJournal(repo.NewInvocationStore(db))
+	return r.WithGuards(runner.GuardOptions{InvocationJournal: repo.NewInvocationStore(db)})
 }
 
 // withEffectGate 装配持久副作用闸（批694，kernel sideeffect.Store 契约）。
@@ -154,7 +177,7 @@ func withEffectGate(r *runner.Runner, db *gorm.DB) *runner.Runner {
 	if r == nil || db == nil {
 		return r
 	}
-	return r.WithEffectGate(repo.NewEffectStore(db))
+	return r.WithGuards(runner.GuardOptions{EffectGate: repo.NewEffectStore(db)})
 }
 
 // newEngineSessions 装配持久会话引擎（批714，runtimeface.Engine）。
@@ -1385,12 +1408,18 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 			"attempt": attempt, "error": lastErr.Error(),
 		})
 	}
-	rnr := withEffectGate(withInvocationJournal(withSpawnQuota(buildRunner(reg, pool, models, skillLib, nil, cfg, builtinRegistry, builtinURLServers(effectiveMCP), policyGate, auditEmit, todoStore, memoryRecall, noWaitEmit), db, cfg, log), db), db).
-		WithUsageSink(usageSink).                  // 流式用量面（agentrun 专用通道，与 callbacks 面板互斥不双计）
-		WithSpawnSink(spawnSink).                  // spawn 生命周期事件面（批次二百四十一）
-		WithBYO(byoResolver, byoCache, log.Warnf). // 自带端点执行期装配（批次二百五十七）
-		WithTraceCollector(traceC).                // Trace 读模型投影（批713；单例跨 boot/reload 共享）
-		WithEngine(eng)                            // 持久会话引擎（批714；单例跨 boot/reload 共享）
+	rnr := withEffectGate(withInvocationJournal(withSpawnQuota(buildRunner(reg, pool, models, skillLib, nil, cfg, builtinRegistry, builtinURLServers(effectiveMCP), policyGate, auditEmit, todoStore, memoryRecall, noWaitEmit), db, cfg, log), db), db)
+	// 观测面 + 注入/持久面尾链（批719 4 组装配）。
+	rnr.WithObservability(runner.ObservabilityOptions{
+		UsageSink:      usageSink, // 流式用量面（agentrun 专用通道，与 callbacks 面板互斥不双计）
+		SpawnSink:      spawnSink, // spawn 生命周期事件面（批次二百四十一）
+		TraceCollector: traceC,    // Trace 读模型投影（批713；单例跨 boot/reload 共享）
+	}).WithPersistence(runner.PersistenceOptions{
+		BYOResolver: byoResolver, // 自带端点执行期装配（批次二百五十七）
+		BYOCache:    byoCache,
+		BYOWarn:     log.Warnf,
+		Engine:      eng, // 持久会话引擎（批714；单例跨 boot/reload 共享）
+	})
 
 	intent, err := buildIntentRouter(rootCtx, models, mergeTable(reg.Routing()), snap.Plug, cfg, log)
 	if err != nil {
@@ -1638,7 +1667,13 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 	var inventoryRef *service.InventorySvc
 	experts.SetRebuild(func(next *agents.Snapshot) error {
 		ngrd := dispatch.NewGuard(mergeReg(next.Reg), cfg.Scheduler.MaxDepth)
-		nrnr := withEffectGate(withInvocationJournal(withSpawnQuota(buildRunner(next.Reg, mcpState.pool.Load(), models, next.Skills, next.SkillsOverride, cfg, builtinRegistry, builtinURLServers(mcpState.effView()), policyGate, auditEmit, todoStore, memoryRecall, noWaitEmit), db, cfg, log), db), db).WithUsageSink(usageSink).WithSpawnSink(spawnSink).WithBYO(byoResolver, byoCache, log.Warnf).WithTraceCollector(traceC).WithEngine(eng)
+		nrnr := withEffectGate(withInvocationJournal(withSpawnQuota(buildRunner(next.Reg, mcpState.pool.Load(), models, next.Skills, next.SkillsOverride, cfg, builtinRegistry, builtinURLServers(mcpState.effView()), policyGate, auditEmit, todoStore, memoryRecall, noWaitEmit), db, cfg, log), db), db)
+		// 观测面 + 注入/持久面尾链（批719 4 组装配；与 boot 初始链同形）。
+		nrnr.WithObservability(runner.ObservabilityOptions{
+			UsageSink: usageSink, SpawnSink: spawnSink, TraceCollector: traceC,
+		}).WithPersistence(runner.PersistenceOptions{
+			BYOResolver: byoResolver, BYOCache: byoCache, BYOWarn: log.Warnf, Engine: eng,
+		})
 		nintent, err := buildIntentRouter(rootCtx, models, mergeTable(next.Table), next.Plug, cfg, log)
 		if err != nil {
 			return err

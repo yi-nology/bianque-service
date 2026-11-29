@@ -94,6 +94,11 @@ type toolCallModel struct {
 	toolMsg  atomic.Pointer[string]
 }
 
+// WithTools 实现绑定面（批715 回落删除前置）：脚本语义不经绑定表，返回自身。
+func (m *toolCallModel) WithTools(_ []*schema.ToolInfo) (einomodel.ToolCallingChatModel, error) {
+	return m, nil
+}
+
 func (m *toolCallModel) Generate(_ context.Context, input []*schema.Message, _ ...einomodel.Option) (*schema.Message, error) {
 	if m.calls.Add(1) == 1 {
 		return &schema.Message{Role: schema.Assistant,

@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	"github.com/cloudwego/eino/components/tool"
@@ -84,16 +83,9 @@ type RunRequest struct {
 	// attempt_retried 事件（warn 级），时间线可解释「两段近似重复环节」。nil=静默
 	// （存量行为）。agentkit 内部 LLM 调用级重试不经本回调（实现侧在 agentkit）。
 	OnRetryAttempt func(reason string)
-	// DisableAgentLoop 双路开关（批668 面1b 缺省关 → 批670 缺省开）：缺省
-	// （false）回合循环走 goagent-runtime agentloop（runtimeface.Engine）——
-	// 面2 已接线（事件映射/流式/usage 归因/别名/内重试）且协议重试守卫经
-	// 事件映射恢复 tracker 观测；显式 true=回落既有 agentrun 路径（逃生门）。
-	// 回落条件（任一不满足即回落 agentrun，工具面不缩不漂）：工具全为可直调
-	// 形态（含流式型等非 Invokable 工具）、MaxIterations>0。
-	DisableAgentLoop bool
-	// OnAgentLoop loop 路径观测回调（测试与指标面数据源）：走了 loop 分支时
-	// 必回调一次——used=true 走了 loop（status/rounds/toolCalls 为实测值），
-	// used=false 回落 agentrun（status="fallback"，含显式关闭）。nil=静默。
+	// OnAgentLoop loop 路径观测回调（测试与指标面数据源）：loop 是唯一执行
+	// 路径（批715 回落已删），装配成功即回调一次（status/rounds/toolCalls
+	// 为实测值）。nil=静默。
 	OnAgentLoop func(status string, rounds, toolCalls int, used bool)
 	// OnMemoryRecall 记忆召回回调（批次一百三十五，「诊断大脑」海马区数据源）：分层
 	// 记忆召回装配非空时回调一次，传召回块原文（含段头）——调度器侧发布 memory_recalled
@@ -543,24 +535,19 @@ func (r *Runner) Run(ctx context.Context, req RunRequest) (*protocol.Report, err
 	// agentkit 层重试守卫放行判定（cfg 组装必须在全部工具注入/装饰完成后——tools
 	// 切片在上方还会被 todo/use_skill 注入与掩码装饰改写，提前捕获=跑在旧工具表上，
 	// 实弹 2026-10-08：todo_plan 注入被吞）。本步骤工具集经注解校正（目录
-	// hints.ReadOnly + 编排面白名单）后不含任何变更类工具时，重跑不可能重复副作用
-	// ——置 RetryAfterMutation 让 agentrun 内部守卫（自带名字启发式 tracker，不经
-	// sideEffectObserver 的只读过滤，91aa180 只覆盖了 bianque 侧一层）放行协议级
-	// 重试。实弹 2026-10-08 评测：memory-analysis 首轮调用 run_readonly_commands
-	// 报告校验失败后守卫拒重试（「run」段误判变更），环节 failed。
-	cfg := r.buildAgentRunConfig(ctx, def, system, model, tools, req)
-	cfg.RetryAfterMutation = !stepToolsetMutating(tools, readonlyTools)
-	// agentrun 内部守卫的只读豁免集（agentkit v0.14.6 NonMutatingTools，与
-	// stepToolsetMutating/sideEffectObserver 同口径）：工具集含真变更类工具时
-	// RetryAfterMutation=false 守卫必须留着，但内部 tracker 是纯名字启发式——
-	// run_readonly_command 的「run」段误报变更，首轮合法只读采集即挡死内部重试
-	// （实弹 2026-10-10 Docker 被测体：memory-analysis 429 后拒重试，环节 failed，
-	// 终报收一串限流错误）。豁免集修正判定输入，真变更调用（run_approved_command）
-	// 不在集内、守卫语义不变。
-	cfg.NonMutatingTools = nonMutatingExempt(readonlyTools)
+	// hints.ReadOnly + 编排面白名单）后不含任何变更类工具时，重跑不可能重复
+	// 副作用 ⇒ 放行协议级/内重试；含变更类 ⇒ 拒绝整体重跑（防副作用重复优先
+	// 于自纠成功率）。实弹 2026-10-08 评测：memory-analysis 首轮调用
+	// run_readonly_commands 报告校验失败后守卫拒重试（「run」段误判变更），
+	// 环节 failed——注解校正即修此误报（批715 前 NonMutatingTools 豁免集
+	// 服务 agentrun 内部守卫，随回落路径一并退役）。
+	retryAllowed := !stepToolsetMutating(tools, readonlyTools)
+	// 工具名别名（toolAliasesFor）：把 MCP 工具的裸名注册为「带 server 前缀的
+	// 规范名」的别名，让模型用任一写法都能命中（成因与冲突规避见该函数）。
+	toolAliases := r.toolAliasesFor(ctx, def, req, tools)
 	// per-request extra_body（批次二百五十八）：thinking=on/off 档各按 conf 映射下发
 	// provider 扩展字段；judge 链/未配/自动档=零注入（既有换链语义不动）。
-	cfg.ModelOptions = r.modelOptionsFor(def.Slug, req.Thinking)
+	modelOptions := r.modelOptionsFor(def.Slug, req.Thinking)
 
 	// 变更类工具观测：首轮 ReAct 循环里改过真机状态（执行/重启/写入类）即置位，
 	// 供重试守卫判定（判定内核已沉淀 agentrun.IsMutatingTool）。事件回调透传不截断。
@@ -583,136 +570,116 @@ func (r *Runner) Run(ctx context.Context, req RunRequest) (*protocol.Report, err
 	}
 	wrapEvent := sideEffectObserver(&tracker, onEvent, readonlyTools)
 
-	run := func(q string) (string, error) {
-		// agentkit v0.11 入口族收敛：Run + WithOnEvent/WithRetry 正交组合。
-		return agentrun.Run(ctx, cfg, q, agentrun.WithOnEvent(wrapEvent), agentrun.WithRetry(retryQuery(q)))
+	// 批715：agentrun 回落执行路径已删——loop 是唯一执行路径。原三回落条件
+	// 改显式失败（fail-closed，工具面不缩不漂的另一面：失败就说清，不静默换
+	// 执行路径）：生产面三条件均不可达（工具全 Invokable/registry 加载期拒零
+	// 预算/模型链全带 WithTools），此处是装配期防御。
+	pipeTools, cerr := runtimeface.PipelineTools(ctx, tools)
+	if cerr != nil {
+		return nil, fmt.Errorf("%s: 工具面转换失败（agentloop 只接 InvokableTool）: %w", def.Slug, cerr)
 	}
-	// 面1b 双路（批668 渐进迁移）：请求且满足条件 ⇒ 换 agentloop 装配；任一
-	// 条件不满足回落 agentrun（工具面不缩不漂）。回落与实跑都经 OnAgentLoop
-	// 显形（缺省关时零开销）。
-	if !req.DisableAgentLoop {
-		pipeTools, cerr := runtimeface.PipelineTools(ctx, tools)
-		switch {
-		case cerr != nil:
-			if req.OnAgentLoop != nil {
-				req.OnAgentLoop("fallback", 0, 0, false)
-			}
-			if req.OnWarn != nil {
-				req.OnWarn([]string{"agentloop 路径回落 agentrun: " + cerr.Error()})
-			}
-		case def.MaxIterations <= 0:
-			// 预算缺省（零值=不限）不进 loop——runaway 风险，回落既有路径。
-			if req.OnAgentLoop != nil {
-				req.OnAgentLoop("fallback", 0, 0, false)
-			}
-		case !isToolCallingModel(model):
-			// loop 路径要求模型实现 WithTools 绑定面（ToolCallingChatModel——
-			// 工具面经绑定后调用）；裸 BaseChatModel（mock 桩/无绑定面的适配层）
-			// 回落 agentrun（agentrun 不要求绑定面）。批670 翻开关实弹炸出：
-			// 无此回落时裸模型环节在 loop 路径整步失败。
-			if req.OnAgentLoop != nil {
-				req.OnAgentLoop("fallback", 0, 0, false)
-			}
-		default:
-			// 面2（批669）：事件映射/流式/usage 归因/别名/内重试全接线——
-			// SSE/用量观测在 loop 路径与 agentrun 路径同形态。
-			// 别名条目化：eino aliasConfigs（规范名→裸名别名）⇒ pipeline 别名
-			// 条目（规格复制+Handler 直通），裸名调用与规范名命中同一执行体。
-			if len(cfg.ToolAliases) > 0 {
-				pipeTools = runtimeface.AliasTools(pipeTools, loopAliasesFor(cfg.ToolAliases))
-			}
-			// 事件出口统一走 wrapEvent（SSE/reasoning-off/tracker 喂给同一处）。
-			em := newLoopEventMapper(wrapEvent, r.usageSink, r.traceC)
-			// 账本作用域（批691）：环节级——同一环节的重试（协议重试/内重试）
-			// 共用同一账本，跨环节互不可见。
-			loopSession := invocationScope(req)
-			// Engine 会话锚点（批714）：与账本作用域同值（「会话#环节」）——
-			// 同一环节的协议重试/内重试在同锚点上续跑（历史带重），已施加的
-			// 调用由账本与副作用闸保证不重做。模型链身份键=模型对象+专家+档位
-			// （Engine 按 ModelKey 缓存 Runtime；BYO 换链=换对象=换键）。
-			loopModelKey := fmt.Sprintf("%p|%s|%s|%s", model, def.Slug, req.Thinking, req.ModelProfile)
-			// 对账裁决缝（批703，runtime v0.7.0 agentloop.Reconcile 红利）：只在
-			// **本步骤工具集纯只读**时装配（判据单源 stepToolsetMutating——与
-			// RetryAfterMutation 同一双闸）——只读工具恢复重做不可能重复副作用，
-			// uncertain/executing 账目自动放行重做（批695 Safe 语义在 loop 层落法）；
-			// 含变更类步骤不装：loop 的 Reconcile 缝没有 skip 出口，装了会把
-			// 「uncertain 收口」升级成「整轮失败」=倒退（批695「变更类不猜」红线）。
-			var loopReconcile func(context.Context, string, invocation.Entry) (invocation.State, []byte, error)
-			if !stepToolsetMutating(tools, readonlyTools) {
-				loopReconcile = func(_ context.Context, _ string, e invocation.Entry) (invocation.State, []byte, error) {
-					return loopReconcileVerdict(e)
-				}
-			}
-			// 执行引擎装配（批715 B 面：RunLoop 兼容面已删，单路径）：
-			// 注入=持久会话引擎（批714 快照/事件落库）；未注入=惰性**内存**
-			// 引擎——直构单测/极简装配的缺省。整次 Run 一个引擎：环节内重试
-			// 与协议重试同锚点续跑（与注入面同一语义）。
-			eng := r.engine
-			if eng == nil {
-				var merr error
-				// 内存形态继承 runner 注入面（journal/effects——直构单测与
-				// 极简装配的账本/闸接缝，批715 前 RunLoop 同款传参）。
-				eng, merr = runtimeface.NewEngine(ctx, runtimeface.EngineConfig{
-					Journal: r.journal,
-					Effects: r.effects,
-				})
-				if merr != nil {
-					return nil, fmt.Errorf("%s: 内存会话引擎装配失败: %w", def.Slug, merr)
-				}
-				defer func() { _ = eng.Close() }()
-			}
-			{
-				// 事件经 runtime 级 Observer 分派（Bind/Unbind 环节级登记）：
-				// 注入面逐事件持久+即时广播，内存面只广播——流式均不降级。
-				eng.Bind(loopSession, func(ev eventbus.Event) {
-					_ = em.Publish(ctx, ev.SessionID, ev.CaseID, ev.StepID, ev.Type, ev.Level, ev.Payload)
-				})
-				defer eng.Unbind(loopSession)
-				run = func(q string) (string, error) {
-					query := q
-					for attempt := 0; ; attempt++ {
-						sess, serr := eng.Session(ctx, runtimeface.SessionSpec{
-							ID:           loopSession,
-							System:       system,
-							ModelKey:     loopModelKey,
-							Tools:        pipeTools,
-							Budget:       roundguard.Budget{MaxRounds: def.MaxIterations},
-							Model:        model,
-							ModelOptions: cfg.ModelOptions,
-							Reconcile:    loopReconcile,
-						})
-						if serr != nil {
-							return "", serr
-						}
-						out, lerr := sess.Run(ctx, query)
-						if lerr == nil && out != nil && out.Status == contract.StatusSucceeded {
-							if req.OnAgentLoop != nil {
-								req.OnAgentLoop(out.Status, out.Rounds, out.ToolCalls, true)
-							}
-							return out.Final, nil
-						}
-						if lerr == nil {
-							if out == nil {
-								lerr = fmt.Errorf("agentloop 运行失败（无结果返回）")
-							} else {
-								lerr = fmt.Errorf("agentloop 未成功（status=%s rounds=%d uncertain=%v）", out.Status, out.Rounds, out.Uncertain)
-							}
-						}
-						// agentrun WithRetry 同语义内重试：仅只读工具集放行（变更类
-						// 工具已施加时重跑会重复副作用）；重试查询带完整原 query
-						// （retryQuery 单源）；attempt_retry 留痕与既有路径同词表。
-						// 同锚点续跑：重试在同会话上继续（历史带重），已施加的
-						// 调用由账本/闸收口不重做。
-						if attempt > 0 || !cfg.RetryAfterMutation {
-							return "", lerr
-						}
-						wrapEvent(agentrun.Event{Type: agentrun.EventAttemptRetry, Text: lerr.Error()})
-						query = retryQuery(q)
-					}
-				}
-			}
+	if def.MaxIterations <= 0 {
+		return nil, fmt.Errorf("%s: max_iterations 未配置正整数（注册表加载期应已拒）", def.Slug)
+	}
+	if !isToolCallingModel(model) {
+		return nil, fmt.Errorf("%s: 模型 %s 缺 WithTools 绑定面（loop 路径要求 ToolCallingChatModel）", def.Slug, modelName)
+	}
+	// 面2（批669）：事件映射/流式/usage 归因/别名/内重试全接线——
+	// SSE/用量观测在 loop 路径与 agentrun 路径同形态。
+	// 别名条目化：eino aliasConfigs（规范名→裸名别名）⇒ pipeline 别名
+	// 条目（规格复制+Handler 直通），裸名调用与规范名命中同一执行体。
+	if len(toolAliases) > 0 {
+		pipeTools = runtimeface.AliasTools(pipeTools, loopAliasesFor(toolAliases))
+	}
+	// 事件出口统一走 wrapEvent（SSE/reasoning-off/tracker 喂给同一处）。
+	em := newLoopEventMapper(wrapEvent, r.usageSink, r.traceC)
+	// 账本作用域（批691）：环节级——同一环节的重试（协议重试/内重试）
+	// 共用同一账本，跨环节互不可见。
+	loopSession := invocationScope(req)
+	// Engine 会话锚点（批714）：与账本作用域同值（「会话#环节」）——
+	// 同一环节的协议重试/内重试在同锚点上续跑（历史带重），已施加的
+	// 调用由账本与副作用闸保证不重做。模型链身份键=模型对象+专家+档位
+	// （Engine 按 ModelKey 缓存 Runtime；BYO 换链=换对象=换键）。
+	loopModelKey := fmt.Sprintf("%p|%s|%s|%s", model, def.Slug, req.Thinking, req.ModelProfile)
+	// 对账裁决缝（批703，runtime v0.7.0 agentloop.Reconcile 红利）：只在
+	// **本步骤工具集纯只读**时装配（判据单源 stepToolsetMutating——与
+	// RetryAfterMutation 同一双闸）——只读工具恢复重做不可能重复副作用，
+	// uncertain/executing 账目自动放行重做（批695 Safe 语义在 loop 层落法）；
+	// 含变更类步骤不装：loop 的 Reconcile 缝没有 skip 出口，装了会把
+	// 「uncertain 收口」升级成「整轮失败」=倒退（批695「变更类不猜」红线）。
+	var loopReconcile func(context.Context, string, invocation.Entry) (invocation.State, []byte, error)
+	if !stepToolsetMutating(tools, readonlyTools) {
+		loopReconcile = func(_ context.Context, _ string, e invocation.Entry) (invocation.State, []byte, error) {
+			return loopReconcileVerdict(e)
 		}
 	}
+	// 执行引擎装配（批715 B 面：RunLoop 兼容面已删，单路径）：
+	// 注入=持久会话引擎（批714 快照/事件落库）；未注入=惰性**内存**
+	// 引擎——直构单测/极简装配的缺省。整次 Run 一个引擎：环节内重试
+	// 与协议重试同锚点续跑（与注入面同一语义）。
+	eng := r.engine
+	if eng == nil {
+		var merr error
+		// 内存形态继承 runner 注入面（journal/effects——直构单测与
+		// 极简装配的账本/闸接缝，批715 前 RunLoop 同款传参）。
+		eng, merr = runtimeface.NewEngine(ctx, runtimeface.EngineConfig{
+			Journal: r.journal,
+			Effects: r.effects,
+		})
+		if merr != nil {
+			return nil, fmt.Errorf("%s: 内存会话引擎装配失败: %w", def.Slug, merr)
+		}
+		defer func() { _ = eng.Close() }()
+	}
+	// 事件经 runtime 级 Observer 分派（Bind/Unbind 环节级登记）：
+	// 注入面逐事件持久+即时广播，内存面只广播——流式均不降级。
+	eng.Bind(loopSession, func(ev eventbus.Event) {
+		_ = em.Publish(ctx, ev.SessionID, ev.CaseID, ev.StepID, ev.Type, ev.Level, ev.Payload)
+	})
+	defer eng.Unbind(loopSession)
+	run := func(q string) (string, error) {
+		query := q
+		for attempt := 0; ; attempt++ {
+			sess, serr := eng.Session(ctx, runtimeface.SessionSpec{
+				ID:           loopSession,
+				System:       system,
+				ModelKey:     loopModelKey,
+				Tools:        pipeTools,
+				Budget:       roundguard.Budget{MaxRounds: def.MaxIterations},
+				Model:        model,
+				ModelOptions: modelOptions,
+				Reconcile:    loopReconcile,
+			})
+			if serr != nil {
+				return "", serr
+			}
+			out, lerr := sess.Run(ctx, query)
+			if lerr == nil && out != nil && out.Status == contract.StatusSucceeded {
+				if req.OnAgentLoop != nil {
+					req.OnAgentLoop(out.Status, out.Rounds, out.ToolCalls, true)
+				}
+				return out.Final, nil
+			}
+			if lerr == nil {
+				if out == nil {
+					lerr = fmt.Errorf("agentloop 运行失败（无结果返回）")
+				} else {
+					lerr = fmt.Errorf("agentloop 未成功（status=%s rounds=%d uncertain=%v）", out.Status, out.Rounds, out.Uncertain)
+				}
+			}
+			// agentrun WithRetry 同语义内重试：仅只读工具集放行（变更类
+			// 工具已施加时重跑会重复副作用）；重试查询带完整原 query
+			// （retryQuery 单源）；attempt_retry 留痕与既有路径同词表。
+			// 同锚点续跑：重试在同会话上继续（历史带重），已施加的
+			// 调用由账本/闸收口不重做。
+			if attempt > 0 || !retryAllowed {
+				return "", lerr
+			}
+			wrapEvent(agentrun.Event{Type: agentrun.EventAttemptRetry, Text: lerr.Error()})
+			query = retryQuery(q)
+		}
+	}
+
 	report, err := r.runWithProtocolRetry(&tracker, def, run, query, req, masker)
 	if err != nil {
 		return nil, err
@@ -742,60 +709,6 @@ func sideEffectObserver(tracker *agentrun.SideEffectTracker, onEvent func(agentr
 func isToolCallingModel(m einomodel.BaseChatModel) bool {
 	_, ok := m.(einomodel.ToolCallingChatModel)
 	return ok
-}
-
-// buildAgentRunConfig agentrun 配置组装：用量回调（usageSink 装配时逐轮回捞归因记录，
-// 旁路无归因调用静默跳过；轮次为本环节内单调 1 起）在此闭包收敛，Run 主体只保
-// ReAct 编排次序。
-//
-// 工具名别名（ToolAliases）：把 MCP 工具的裸名注册为「带 server 前缀的规范名」的别名，
-// 让模型用任一写法都能命中（详见 toolAliasesFor 的成因与冲突规避）。
-func (r *Runner) buildAgentRunConfig(ctx context.Context, def *agents.AgentDef, system string,
-	model einomodel.BaseChatModel, tools []tool.BaseTool, req RunRequest) agentrun.Config {
-	cfg := agentrun.Config{
-		Name:          def.Slug,
-		Description:   def.Name,
-		Instruction:   system,
-		Model:         model,
-		Tools:         tools,
-		ToolAliases:   r.toolAliasesFor(ctx, def, req, tools),
-		MaxIterations: def.MaxIterations,
-	}
-	if r.usageSink != nil {
-		var calls atomic.Int64 // 本环节 LLM 调用轮次（1 起；OnUsage 每轮一次）
-		cfg.OnUsage = func(uctx context.Context, u agentrun.Usage) {
-			att, ok := llm.AttributionFrom(uctx)
-			if !ok || att.SessionID == "" {
-				return // 无归因（旁路调用）：静默跳过
-			}
-			r.usageSink(usageRecordFromAgent(att, u, calls.Add(1)))
-		}
-	}
-	return cfg
-}
-
-// usageRecordFromAgent：上游 agentrun.Usage → 本仓 llm.UsageRecord 的归因映射。
-//
-// 抽成纯函数（而非内联闭包）是为了**可单测**：透传字段（尤其 DurationMS）一旦被
-// 漏掉，线上是「有数但全 0」这种静默劣化，没有单测就会一直挂着
-// （DurationMS 的来龙去脉见台账 §8.51~§8.53）。
-func usageRecordFromAgent(att llm.Attribution, u agentrun.Usage, iteration int64) llm.UsageRecord {
-	return llm.UsageRecord{
-		SessionID: att.SessionID, CaseID: att.CaseID, StepID: att.StepID,
-		Agent: att.Agent, Model: att.Model,
-		PromptTokens:     u.PromptTokens,
-		CachedTokens:     u.CachedTokens,
-		CompletionTokens: u.CompletionTokens,
-		ReasoningTokens:  u.ReasoningTokens,
-		TotalTokens:      u.TotalTokens,
-		FinishReason:     u.FinishReason,
-		// DurationMS：上游 oagentkit/agent v0.10.5 起 agentrun.Usage 补了这个字段
-		// （此前载荷里没有 duration，消费方无从填起 ⇒ 流式调用耗时在消费侧恒为 0，
-		// 实录见台账 §8.51~§8.53）。上游补字段只是**一半**——宿主不把它填进
-		// UsageRecord，修复照样到不了生产 ⇒ 此处显式透传。
-		DurationMS: u.DurationMS,
-		Iteration:  iteration,
-	}
 }
 
 // stepToolsetMutating 本步骤工具集经注解校正后是否仍含变更类工具（目录 hints.ReadOnly
@@ -838,19 +751,6 @@ func stepToolsetMutating(tools []tool.BaseTool, readonlyTools map[string]bool) b
 		}
 	}
 	return false
-}
-
-// nonMutatingExempt 合并两路只读豁免（目录 hints.ReadOnly + 编排面白名单）为
-// agentrun Config.NonMutatingTools 集——内部守卫 tracker 的名字启发式校正输入。
-func nonMutatingExempt(readonlyTools map[string]bool) map[string]bool {
-	exempt := make(map[string]bool, len(readonlyTools)+len(schedulerReadonlyTools))
-	for name := range schedulerReadonlyTools {
-		exempt[name] = true
-	}
-	for name := range readonlyTools {
-		exempt[name] = true
-	}
-	return exempt
 }
 
 // runWithProtocolRetry 协议级重试编排（Run 尾段拆出）：首跑 → ParseReport+Validate；

@@ -40,6 +40,11 @@ func (m *captureModel) capture(input []*schema.Message) {
 	}
 }
 
+// WithTools 实现绑定面（批715 回落删除前置）：脚本语义不经绑定表，返回自身。
+func (m *captureModel) WithTools(_ []*schema.ToolInfo) (einomodel.ToolCallingChatModel, error) {
+	return m, nil
+}
+
 func (m *captureModel) Generate(ctx context.Context, input []*schema.Message,
 	opts ...einomodel.Option) (*schema.Message, error) {
 	m.capture(input)

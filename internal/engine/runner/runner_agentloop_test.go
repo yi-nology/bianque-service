@@ -91,10 +91,10 @@ func (t streamableTool) StreamableRun(_ context.Context, _ string, _ ...tool.Opt
 	return nil, errors.New("streamableTool: 测试桩不执行")
 }
 
-// TestRunAgentLoopFallbackConversionFail 回落用例：工具面含非可直调工具 ⇒
-// PipelineTools 整体失败 ⇒ 回落 agentrun（used=false + OnWarn 点名），报告
-// 仍产出（工具面不缩不漂：回落路径带原工具表）。
-func TestRunAgentLoopFallbackConversionFail(t *testing.T) {
+// TestRunAgentLoopConversionFailExplicit 显式失败（批715 回落删除）：工具面含
+// 非可直调工具 ⇒ PipelineTools 整体失败 ⇒ fail-closed 上抛点名工具（不再静默
+// 换执行路径——工具面不缩不漂的另一面：失败就说清）。
+func TestRunAgentLoopConversionFailExplicit(t *testing.T) {
 	out, err := agents.LoadExperts(agents.SeedFS(), 5)
 	if err != nil {
 		t.Fatalf("注册表加载失败: %v", err)
@@ -121,24 +121,12 @@ func TestRunAgentLoopFallbackConversionFail(t *testing.T) {
 	r.WithBuiltinRegistry(map[string]tool.BaseTool{"stream_only": streamableTool{name: "stream_only"}})
 
 	req := baseReq("test/fallback-plain")
-	var gotUsed = true // 非零初值：未回调即红
-	var warns []string
-	req.OnAgentLoop = func(_ string, _, _ int, used bool) { gotUsed = used }
-	req.OnWarn = func(w []string) { warns = append(warns, w...) }
-
-	report, err := r.Run(t.Context(), req)
-	if err != nil {
-		t.Fatalf("回落路径应正常产出报告: %v", err)
+	_, err = r.Run(t.Context(), req)
+	if err == nil {
+		t.Fatal("非可直调工具应显式失败（回落已删，不静默换路径）")
 	}
-	if gotUsed {
-		t.Fatal("非可直调工具必须回落 agentrun（used 应 false）")
-	}
-	if report.AgentName == "" {
-		t.Fatalf("回落报告不完整: %+v", report)
-	}
-	joined := strings.Join(warns, "\n")
-	if !strings.Contains(joined, "回落 agentrun") {
-		t.Fatalf("回落应经 OnWarn 点名，got %v", warns)
+	if !strings.Contains(err.Error(), "stream_only") {
+		t.Fatalf("错误应点名转换失败的工具, got: %v", err)
 	}
 }
 
@@ -352,29 +340,6 @@ func TestRunAgentLoopInnerRetry(t *testing.T) {
 	}
 	if !strings.Contains(retries[0], "模型瞬态失败") {
 		t.Fatalf("留痕应带失败原因，got %q", retries[0])
-	}
-}
-
-// TestRunAgentLoopDisabled 显式关闭逃生门（批670 缺省反转后的回落开关）：
-// DisableAgentLoop=true ⇒ 回落 agentrun（used=false），报告照常产出。
-func TestRunAgentLoopDisabled(t *testing.T) {
-	mock := &loopMock{inner: llm.NewMockChatModel()}
-	r := loopRunner(t, mock)
-	req := baseReq("platform/ask-ops")
-	req.DisableAgentLoop = true
-	// OnAgentLoop 只在 loop 分支内回调——显式关闭时分支不进 ⇒ 无回调即
-	// 正确形态（非零初值陷阱在此不适用）。
-	var loopCalled bool
-	req.OnAgentLoop = func(_ string, _, _ int, _ bool) { loopCalled = true }
-	report, err := r.Run(t.Context(), req)
-	if err != nil {
-		t.Fatalf("回落路径应正常产出报告: %v", err)
-	}
-	if loopCalled {
-		t.Fatal("显式关闭不得进入 loop 分支（应无 OnAgentLoop 回调）")
-	}
-	if report.AgentName == "" {
-		t.Fatalf("回落报告不完整: %+v", report)
 	}
 }
 

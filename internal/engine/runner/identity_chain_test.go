@@ -43,6 +43,11 @@ func (m *scriptedCallModel) Generate(ctx context.Context, input []*schema.Messag
 	return m.inner.Generate(ctx, input, opts...)
 }
 
+// WithTools 实现绑定面（批715 回落删除前置）：脚本语义不经绑定表，返回自身。
+func (m *scriptedCallModel) WithTools(_ []*schema.ToolInfo) (model.ToolCallingChatModel, error) {
+	return m, nil
+}
+
 func (m *scriptedCallModel) Stream(ctx context.Context, input []*schema.Message, opts ...model.Option) (*schema.StreamReader[*schema.Message], error) {
 	// 开流后 adk 走 Stream：脚本语义同步到流路径（经 Generate 保持「首轮工具调用」
 	// 脚本），包成单片流——agentkit 增量通道对本测试透明（权威完整消息逻辑不变）。

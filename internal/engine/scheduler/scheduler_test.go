@@ -350,6 +350,11 @@ func TestConcurrentDecide(t *testing.T) {
 // 桩必须同时实现 Generate 与 Stream——agentkit 已知坑）。
 type blockingModel struct{ entered chan struct{} }
 
+// WithTools 实现绑定面（批715 回落删除前置）：桩语义不经绑定表，返回自身。
+func (b *blockingModel) WithTools(_ []*schema.ToolInfo) (einomodel.ToolCallingChatModel, error) {
+	return b, nil
+}
+
 func (b *blockingModel) Generate(ctx context.Context, input []*schema.Message, opts ...einomodel.Option) (*schema.Message, error) {
 	select {
 	case <-b.entered:
@@ -479,6 +484,11 @@ type gatedModel struct {
 	entered chan struct{}
 	release chan struct{}
 	inner   *llm.MockChatModel
+}
+
+// WithTools 实现绑定面（批715 回落删除前置）：桩语义不经绑定表，返回自身。
+func (g *gatedModel) WithTools(_ []*schema.ToolInfo) (einomodel.ToolCallingChatModel, error) {
+	return g, nil
 }
 
 func (g *gatedModel) Generate(ctx context.Context, msgs []*schema.Message, opts ...einomodel.Option) (*schema.Message, error) {
@@ -805,6 +815,11 @@ func TestClarifyPendingSurvivesRestart(t *testing.T) {
 
 // slowModel LLM 桩：每次 Generate 睡眠 sleep——环节级超时测试用。
 type slowModel struct{ sleep time.Duration }
+
+// WithTools 实现绑定面（批715 回落删除前置）：桩语义不经绑定表，返回自身。
+func (m *slowModel) WithTools(_ []*schema.ToolInfo) (einomodel.ToolCallingChatModel, error) {
+	return m, nil
+}
 
 func (m *slowModel) Generate(ctx context.Context, _ []*schema.Message, _ ...einomodel.Option) (*schema.Message, error) {
 	select {

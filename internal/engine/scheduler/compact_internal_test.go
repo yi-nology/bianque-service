@@ -159,6 +159,11 @@ type errModel struct {
 	calls atomic.Int64
 }
 
+// WithTools 实现绑定面（批715 回落删除前置）：桩语义不经绑定表，返回自身。
+func (m *errModel) WithTools(_ []*schema.ToolInfo) (einomodel.ToolCallingChatModel, error) {
+	return m, nil
+}
+
 func (m *errModel) Generate(ctx context.Context, input []*schema.Message,
 	opts ...einomodel.Option) (*schema.Message, error) {
 	m.calls.Add(1)

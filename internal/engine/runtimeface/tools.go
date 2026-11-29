@@ -2,13 +2,12 @@ package runtimeface
 
 import (
 	"context"
-	"encoding/json"
 
 	"github.com/cloudwego/eino/components/tool"
-	"github.com/cloudwego/eino/schema"
 
 	"github.com/oekit/pkg/errors"
 
+	"github.com/yi-nology/goagent-runtime/bridge/einotool"
 	"github.com/yi-nology/goagent-runtime/pipeline"
 )
 
@@ -18,14 +17,14 @@ import (
 // 调用方据此回落 agentrun。**不静默丢工具**：静默丢=系统提示通告的工具面与
 // 实际能力面失配（prompt-tools 一致性纪律的反面）。
 //
-// 转换语义：
+// 转换语义（形状转换本体在 bridge/einotool.Adapt——家族钦定适配器，批716
+// 收编；本仓保留的只有 InvokableTool 断言与点名错误）：
 //   - Handler = InvokableRun 直通（入参 JSON 文本原样进、出参原样出；执行
 //     前的装饰——repeat guard/掩码/身份——都在被包装的工具本体里，随转换继承）；
 //   - Safe 不声明（false=最弱处理）：本仓工具幂等性未经宿主逐个断言，施加
-//     失败按结果未知处理，不冒领幂等；
-//   - Parameters：eino ToolInfo 的 json_schema 形态回转 JSON Schema 原文
-//     （params 形态不硬造——参数模式不进模型提示只影响提示质量，执行面不受
-//     影响；如实缺省）。
+//     失败按结果未知处理，不冒领幂等（einotool 同口径落零值）；
+//   - Parameters：json_schema 形态回转 JSON Schema 原文（params 形态不硬造，
+//     如实缺省——参数模式不进模型提示只影响提示质量，执行面不受影响）。
 func PipelineTools(ctx context.Context, tools []tool.BaseTool) ([]pipeline.Tool, error) {
 	out := make([]pipeline.Tool, 0, len(tools))
 	for _, t := range tools {
@@ -37,39 +36,18 @@ func PipelineTools(ctx context.Context, tools []tool.BaseTool) ([]pipeline.Tool,
 		if !ok {
 			return nil, errors.Newf("runtimeface: 工具 %s 非可直调形态（agentloop 只接 InvokableTool）", info.Name)
 		}
-		pt := pipeline.Tool{
-			Name:        info.Name,
-			Description: info.Desc,
-			Handler: func(hctx context.Context, args []byte) (string, error) {
-				return it.InvokableRun(hctx, string(args))
-			},
-		}
-		if raw, ok := paramsJSONSchema(info); ok {
-			pt.Parameters = raw
+		// 形状转换收编上游家族钦定适配器（bridge/einotool，批716）：Handler 直通 +
+		// json_schema 回转由上游维护（其形态兼容覆盖 eino 的 string/object 两种
+		// 版本形态，比本仓早前 paramsJSONSchema 的单一形态更健壮）；本仓只保留
+		// BaseTool→InvokableTool 的显式断言与点名错误（prompt-tools 一致性纪律
+		// 的 fail-closed 面，上游 Adapt 入参已是 InvokableTool 不含此判定）。
+		pt, aerr := einotool.Adapt(ctx, it)
+		if aerr != nil {
+			return nil, errors.Wrap(aerr, "runtimeface: 工具形状转换失败", "tool", info.Name)
 		}
 		out = append(out, pt)
 	}
 	return out, nil
-}
-
-// paramsJSONSchema 从 eino ToolInfo 回转 JSON Schema 原文。只认 json_schema
-// 形态（MarshalJSON 直取）；params 形态返回 false（不硬造 Schema——转换出
-// 一个与原义有出入的模式比缺省更坏）。
-func paramsJSONSchema(info *schema.ToolInfo) ([]byte, bool) {
-	if info.ParamsOneOf == nil {
-		return nil, false
-	}
-	b, err := json.Marshal(info)
-	if err != nil {
-		return nil, false
-	}
-	var tmp struct {
-		JSONSchema json.RawMessage `json:"json_schema,omitempty"`
-	}
-	if err := json.Unmarshal(b, &tmp); err != nil || len(tmp.JSONSchema) == 0 {
-		return nil, false
-	}
-	return tmp.JSONSchema, true
 }
 
 // AliasTools 为既有 pipeline 工具追加**别名条目**（面2，批669）：键=规范名

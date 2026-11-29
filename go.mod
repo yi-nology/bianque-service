@@ -54,7 +54,8 @@ require (
 	github.com/santhosh-tekuri/jsonschema/v6 v6.0.3
 	github.com/yi-nology/agent-memory v0.16.0
 	github.com/yi-nology/goagent-kernel v0.80.0
-	github.com/yi-nology/goagent-runtime v0.9.1-0.20261128112001-368e329073fc
+	github.com/yi-nology/goagent-runtime v0.9.1-0.20261129022857-e76d8186cdaf
+	github.com/yi-nology/goagent-runtime/bridge v0.2.0
 	github.com/yi-nology/gopkg v0.3.0
 	go.opentelemetry.io/otel v1.47.0
 	go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracehttp v1.47.0

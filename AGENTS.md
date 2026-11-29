@@ -40,6 +40,45 @@ docs/ 各 spec；本文件只收「代理容易踩」的硬纪律。
 - 批次号以仓库 `BATCHES.md` 领用为准：多会话并行共用 master，开新批次先领号
   再提交（2026-10-04 一天五连撞在案）。
 
+## 上游能力映射与升级节奏（批716 起，2026-11-29）
+
+**发展纪律：上游长出来的能力优先收编，不在仓里养第二份。** 手写面只留
+「宿主语义」（环节锚点/专家闸/协议校验），形状转换/装配生命周期/存储判据
+这类平台件跟上游走。
+
+### 当前映射（实测核过，改这里前先跑对应验证）
+
+| 上游能力 | 本仓面 | 状态 |
+|---|---|---|
+| `bridge/einotool.Adapt`（eino→pipeline 工具桥） | `runtimeface.PipelineTools` 内部 | ✅ 已收编（批716）；本仓只留 InvokableTool 断言+点名错误 |
+| `runtime` trace 八问 | `loopEventMapper`→traceC→extapi `/v1/runs/{id}/trace` | ✅ 已收编（批713） |
+| `Config.Journal` + `SessionOptions.Reconcile` | Engine 装配透传（批714 上抛的两缝） | ✅ 已收编（368e329） |
+| `runtime.NewSession/Status/Approve` + `preset.Longrunning` | `runtimeface.Engine` 417 行手写 | ⛔ **被驱动边挡住**：runtime 包顶层 import sqlitestore(modernc) 与主库 glebarez 双注册 init 必炸（批714 实锤，`go list -deps` 判据=`grep -c '^modernc.org/sqlite$'`=0 才算干净）；解锁钥匙=上游把 NewStandalone/sqlitestore 拆出 runtime 主包（议题已备，见下） |
+| `bridge/llmchat`（llm.Generator→chat.Model） | `runtimeface.EinoModel` 277 行 | ⚠️ **形状不匹配不硬换**：本仓模型链是 `eino BaseChatModel` 形状（`ModelRouter.Resolve` 返回），非 `llm.Generator`；且 EinoModel 的 per-call ModelOptions（thinking 档 extra_body 透传）llmchat 没有等价面。内部 `toEinoMessages/toToolInfos` 与 llmchat 高度重复——**转换函数共享=候选上游议题**（见下） |
+| `agentiface` 三入口窄接口 | 无（直接用 agentloop） | ⏸ 暂无消费需求，出现「多入口按窄接口分发」需求时再收 |
+| `containerbackend`（Docker/K8sJob/OpenSandbox 执行后端） | 无容器执行面（runprogram=goja 进程内） | ⏸ 未来新能力面（安全沙箱执行用户代码时）；纪律=**抄参考实现不 import**（ADR-0006，Experimental 不在兼容承诺内） |
+| `preset` 五形态标准装配 | 被驱动边挡住（依赖 runtime 包） | ⛔ 同 Session 面；解锁后 Simple/Longrunning 可替 Engine 装配壳 |
+
+### 升级节奏
+
+1. **追平点**：`goagent-runtime` 钉 `origin/main` 的完整 SHA（`go get
+   github.com/yi-nology/goagent-runtime@<sha>`），不追 tag——本仓吃的是
+   main 上持续长的能力（v0.9.0 后 4 提交全是 containerbackend/docs）。
+   bridge 是**嵌套模块独立发版**：`go get .../bridge@vX.Y.Z`（tag 形如
+   `bridge/v0.2.0`，go get 版本串去前缀）。
+2. **升级前对三面**：① eino/oagentkit-llm 版本与 bridge/go.mod 要求逐版本
+   对齐（当前 eino v0.9.23 / llm v0.27.0 对齐）；② `go build ./...` +
+   `go list -deps ./cmd/bianque | grep -c '^modernc.org/sqlite$'` 必须 =0
+   （驱动边不许被上游带回来）；③ 全量测试（预存红基线见 BATCHES）。
+3. **收编判据**：替换前先核**形状兼容**（入参类型/错误语义/per-call 能力
+   三件），形状不匹配就等上游补面或提议题，不硬换（llmchat 教训在案）。
+4. **上游两议题（备好未提，提之前过目）**：
+   - 驱动边纯化：`runtime` 主包拆 `NewStandalone`/sqlitestore 到子包，让
+     `runtime.NewSession/preset` 可被 glebarez 宿主 import（解锁上表 ⛔ 两行）；
+     证据=批714 双注册 panic + `go list -deps` 判据。
+   - eino↔chat 转换函数共享：`toEinoMessages/toToolInfos` 在 EinoModel 与
+     llmchat 两份，提炼进 bridge 供两侧复用。
+
 ## 本机环境（实弹在案）
 
 - macOS 新 SDK（27.0）与 CLT linker 不兼容 + Xcode 许可未接受：**一切 go build/test

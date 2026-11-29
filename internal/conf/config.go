@@ -467,7 +467,7 @@ type Config struct {
 
 	// Credentials 凭证平面（spec 2026-09-11-credential-plane-design §12）：目前仅主密钥来源。
 	Credentials struct {
-		MasterKeyEnv string `yaml:"master_key_env"` // 缺省 BQ_CREDENTIAL_KEY（internal/credentials DefaultKeyEnv）；未配置时自动生成 data/credentials.key
+		MasterKeyEnv string `yaml:"master_key_env"` // 缺省 BQ_CREDENTIAL_KEY；未配置时自动生成 data/credentials.key
 		// KeyCommand KMS 对接命令（批次二百七十六 密钥治理；env BQ_CREDENTIAL_KEY_COMMAND）：
 		// 执行取 stdout 的 32 字节 hex/base64 密钥（Vault/云 KMS CLI 直对接）。加载链
 		// env → command → file → 生成；command 按空白切 argv 直 exec 不过 sh -c。

@@ -39,7 +39,7 @@ func applyDefaults(c *Config) {
 		c.Experts.Dir = "./experts"
 	}
 	if c.Credentials.MasterKeyEnv == "" {
-		c.Credentials.MasterKeyEnv = "BQ_CREDENTIAL_KEY" // 与 internal/credentials.DefaultKeyEnv 一致（conf 不反向 import 保持轻依赖）
+		c.Credentials.MasterKeyEnv = "BQ_CREDENTIAL_KEY" // 主密钥 env 缺省名（conf 不反向 import credentials，字面量单源在此）
 	}
 	if c.LLM.APIKeyEnv == "" {
 		c.LLM.APIKeyEnv = "BAILIAN_API_KEY"

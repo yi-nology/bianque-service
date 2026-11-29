@@ -25,9 +25,6 @@ import (
 	"github.com/yi-nology/gopkg/credstage"
 )
 
-// SkipNote 跳过实例与原因（禁用/缺失/解密失败/引用环）——不阻塞其他实例（降级哲学）。
-type SkipNote = credstage.SkipNote
-
 // Staged 一次 Stage 的产物（spec §7）。
 type Staged = credstage.Staged
 

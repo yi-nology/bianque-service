@@ -125,11 +125,6 @@ func (s *AutomationSvc) SetAssetScopeProvider(fn func(ctx context.Context, usern
 // SetValidateExpert 注入绑定专家校验缝（测试用）。
 func (s *AutomationSvc) SetValidateExpert(fn func(string) error) { s.validateExpert = fn }
 
-// SetValidateExpertFor 注入配置保存面校验缝（测试用；nil 恒回落 validateExpert）。
-func (s *AutomationSvc) SetValidateExpertFor(fn func(string, identity.Viewer) error) {
-	s.validateExpertFor = fn
-}
-
 // validateExpertSlugFor Create/Update 人工路径校验入口（批次二百四十一：优先团队闸缝）。
 func (s *AutomationSvc) validateExpertSlugFor(slug string, v identity.Viewer) error {
 	if s.validateExpertFor != nil {

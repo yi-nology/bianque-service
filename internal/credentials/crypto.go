@@ -18,9 +18,6 @@ import (
 	"github.com/oekit/pkg/secretx"
 )
 
-// DefaultKeyEnv 主密钥环境变量缺省名（conf credentials.master_key_env 可覆盖）。
-const DefaultKeyEnv = "BQ_CREDENTIAL_KEY"
-
 // MasterKey AES-256-GCM 主密钥。env 优先；否则读 <dataDir>/credentials.key（0600），缺则生成。
 //
 // 信封加密内核 = oekit/pkg/secretx（批次五百七十九）：Seal 产出 **带版本前缀**的

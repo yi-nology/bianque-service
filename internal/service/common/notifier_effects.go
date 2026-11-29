@@ -59,14 +59,6 @@ func (n *Notifier) SetEffectQueue(q *effects.Queue) {
 	n.effects = q
 }
 
-// EffectQueue 当前挂的队列（诊断/单测读取）。
-func (n *Notifier) EffectQueue() *effects.Queue {
-	if n == nil {
-		return nil
-	}
-	return n.effects
-}
-
 // dispatch 终态卡出口：有队列走队列，无队列/入队失败一律回落**同步**送达。
 //
 // 回落必须**同步可判**、不能 fire-and-forget：队列是新增的可靠面，它挂了不该让原本能

@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/oekit/pkg/timex/clocktest"
 	"golang.org/x/crypto/ssh"
 
 	"git.enjoye.top/enjoydream/bianque/tools/sshx"
@@ -32,10 +33,10 @@ func withProbeFn(t *testing.T, fn func(host string) error) {
 func withProbeClock(t *testing.T) func(time.Duration) {
 	t.Helper()
 	orig := probeNow
-	cur := time.Unix(1_000_000, 0)
-	probeNow = func() time.Time { return cur }
+	clk := clocktest.NewFakeClock(time.Unix(1_000_000, 0)) // 批732：换掉手搓 cur 闭包
+	probeNow = clk.Now
 	t.Cleanup(func() { probeNow = orig })
-	return func(d time.Duration) { cur = cur.Add(d) }
+	return clk.Advance
 }
 
 // resetProbeState 清空探针缓存。

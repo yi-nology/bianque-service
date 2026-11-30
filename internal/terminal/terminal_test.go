@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/oekit/logx"
+	"github.com/oekit/pkg/timex/clocktest"
 
 	"git.enjoye.top/enjoydream/bianque/internal/auth"
 )
@@ -149,15 +150,55 @@ func Test会话上限(t *testing.T) {
 }
 
 func Test空闲回收(t *testing.T) {
+	clk := clocktest.NewFakeClock(time.Now())
 	m := New(Config{Enabled: true, IdleTimeout: time.Millisecond}, logx.Nop())
+	m.clock = clk
 	m.mu.Lock()
-	m.sessions["stale"] = &Session{lastUsed: time.Now().Add(-time.Hour)}
+	m.sessions["stale"] = &Session{lastUsed: clk.Now().Add(-time.Hour)}
 	m.mu.Unlock()
 	if n := m.ReapIdle(); n != 1 {
 		t.Fatalf("应回收 1 条，实际 %d", n)
 	}
 	if m.Sessions() != 0 {
 		t.Fatalf("回收后会话数应为 0，实际 %d", m.Sessions())
+	}
+}
+
+// Test回收协程按时钟滴答 回收协程的 ticker 走注入钟（批732）：BlockUntil 等协程挂上
+// ticker 后 Advance 一格即触发一次回收——不依赖真实 interval，也不靠 sleep 估窗。
+// 只钉正向路径（到点⇒回收）：「未到点不回收」没有 ReapIdle 执行钩子无法正向观测，
+// 不写弱断言。
+func Test回收协程按时钟滴答(t *testing.T) {
+	clk := clocktest.NewFakeClock(time.Now())
+	m := New(Config{Enabled: true, IdleTimeout: time.Minute}, logx.Nop())
+	m.clock = clk
+	m.mu.Lock()
+	m.sessions["stale"] = &Session{lastUsed: clk.Now()}
+	m.mu.Unlock()
+	stop := make(chan struct{})
+	defer close(stop)
+	const interval = time.Hour
+	m.StartReaper(stop, interval)
+	clk.BlockUntil(1)
+
+	if got := m.Sessions(); got != 1 {
+		t.Fatalf("推进前会话应仍在，实际 %d", got)
+	}
+	clk.Advance(interval) // 闲置一个 interval（远超 1 分钟阈值）⇒ 本格必回收
+	waitSessions(t, m, 0)
+}
+
+// waitSessions 等 ReapIdle 的结果落到会话表（协程异步跑，轮询等的是调度，不是时长）。
+func waitSessions(t *testing.T, m *Manager, want int) {
+	t.Helper()
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		if got := m.Sessions(); got == want {
+			return
+		} else if time.Now().After(deadline) {
+			t.Fatalf("会话数应为 %d，实际 %d", want, got)
+		}
+		time.Sleep(time.Millisecond)
 	}
 }
 

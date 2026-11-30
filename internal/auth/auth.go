@@ -200,28 +200,10 @@ func (a *Authenticator) Middleware() app.HandlerFunc {
 			// 不强制登录模式：有 Bearer 就解析（成功注入身份供隔离面用），失败按匿名放行。
 			if token, ok := strings.CutPrefix(string(c.GetHeader("Authorization")), "Bearer "); ok && token != "" {
 				if claims, err := jwtmw.JWTParse(token); err == nil && claims["exp"] != nil {
-					sub, _ := claims["sub"].(string)
-					if sub != "" {
-						claimRole := roleOf(claims, a.user)
-						role := a.resolveRole(sub, claimRole)
-						// 停用档：账号已作废 ⇒ token 即刻失效（不等 TTL）。
-						if role == RoleDisabled {
-							unauthorized(c, "账户已停用")
+					if sub, _ := claims["sub"].(string); sub != "" {
+						if !a.admit(c, claims, sub) {
 							return
 						}
-						// 令牌代次对账（批次四百四十三）：改密/停用等安全事件递增代次 ⇒
-						// 该账号**所有**存量 token 一次性作废（不等 TTL 到期）。
-						if a.tokenRevoked != nil && a.tokenRevoked(sub, claimRole, claimEpochOf(claims)) {
-							unauthorized(c, "登录态已失效（凭据或权限已变更，请重新登录）")
-							return
-						}
-						if a.mustChangeBlocked(sub, string(c.Request.URI().Path())) {
-							mw.ErrorResp(c, 403, "必须先修改初始密码")
-							return
-						}
-						c.Set(OperatorContextKey, sub)
-						c.Set(RoleContextKey, role)
-						setShareSession(c, claims)
 					}
 				}
 			}
@@ -264,31 +246,44 @@ func (a *Authenticator) Middleware() app.HandlerFunc {
 		if sub == "" {
 			sub = a.user
 		}
-		claimRole := roleOf(claims, a.user)
-		role := a.resolveRole(sub, claimRole)
-		// 停用档：账号已作废 ⇒ token 即刻失效（不等 TTL；批次四百三十八）。
-		if role == RoleDisabled {
-			unauthorized(c, "账户已停用")
+		if !a.admit(c, claims, sub) {
 			return
 		}
-		// 令牌代次对账（批次四百四十三）：改密/停用等安全事件递增代次 ⇒ 该账号**所有**
-		// 存量 token 一次性作废（不等 TTL 到期）。
-		if a.tokenRevoked != nil && a.tokenRevoked(sub, claimRole, claimEpochOf(claims)) {
-			unauthorized(c, "登录态已失效（凭据或权限已变更，请重新登录）")
-			return
-		}
-		if a.mustChangeBlocked(sub, string(c.Request.URI().Path())) {
-			mw.ErrorResp(c, 403, "必须先修改初始密码")
-			return
-		}
-		c.Set(OperatorContextKey, sub)
-		c.Set(RoleContextKey, role)
-		setShareSession(c, claims)
 		if shareReaderBlocked(c) {
 			return
 		}
 		c.Next(ctx)
 	}
+}
+
+// admit 落地一个**已解析且已定主体**的 claims：角色解析 → 停用档 / 令牌代次 / 改密闸
+// 三道闸 → 三键注入。返回 false 表示已写出拒绝响应，调用方不得再 c.Next。
+//
+// 容错与启用两条中间件路径共用——此前两分支逐字各持一份（批732 重裁定 identity
+// 采纳面时顺带收编：单一校验源）。两分支的差异只在 admit **之前**（容错=解析失败
+// 按匿名放行、无 sub 不回落；启用=缺/坏 token 即拒、无 sub 回落配置账号）。
+func (a *Authenticator) admit(c *app.RequestContext, claims jwt.MapClaims, sub string) bool {
+	claimRole := roleOf(claims, a.user)
+	role := a.resolveRole(sub, claimRole)
+	// 停用档：账号已作废 ⇒ token 即刻失效（不等 TTL）。
+	if role == RoleDisabled {
+		unauthorized(c, "账户已停用")
+		return false
+	}
+	// 令牌代次对账（批次四百四十三）：改密/停用等安全事件递增代次 ⇒
+	// 该账号**所有**存量 token 一次性作废（不等 TTL 到期）。
+	if a.tokenRevoked != nil && a.tokenRevoked(sub, claimRole, claimEpochOf(claims)) {
+		unauthorized(c, "登录态已失效（凭据或权限已变更，请重新登录）")
+		return false
+	}
+	if a.mustChangeBlocked(sub, string(c.Request.URI().Path())) {
+		mw.ErrorResp(c, 403, "必须先修改初始密码")
+		return false
+	}
+	c.Set(OperatorContextKey, sub)
+	c.Set(RoleContextKey, role)
+	setShareSession(c, claims)
+	return true
 }
 
 // setShareSession 分享 JWT 的 share_session claim 注入（claim 缺省不注入，读侧空串

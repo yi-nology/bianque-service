@@ -13,6 +13,7 @@ import (
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
 	ekierrors "github.com/oekit/pkg/errors"
+	"github.com/oekit/pkg/timex"
 )
 
 // Effect 交给 handler 的一条待执行效果（payload 原样，不预先反序列化——handler
@@ -90,9 +91,12 @@ type Options struct {
 	Poll time.Duration
 	// AlertAfter 连续失败多少次才告警（单次抖动不告警）。
 	AlertAfter int
-	Now        func() time.Time
-	OnAlert    func(Alert)
-	Logf       func(format string, args ...any)
+	// Clock 时间源 + worker 轮询 ticker（批732）：nil = timex.SystemClock。ticker 走
+	// clock 而非 time.NewTicker ⇒ worker 循环可被 clocktest.FakeClock 确定性驱动
+	// （原版 5ms 真 ticker + 5ms 轮询的估时窗形态）。
+	Clock   timex.Clock
+	OnAlert func(Alert)
+	Logf    func(format string, args ...any)
 }
 
 // KindHealth 单个 kind 的进程内健康面（诊断面读取；与库内统计互补——
@@ -133,7 +137,7 @@ type Queue struct {
 	lease      time.Duration
 	poll       time.Duration
 	alertAfter int
-	now        func() time.Time
+	clock      timex.Clock
 	onAlert    func(Alert)
 	logf       func(string, ...any)
 
@@ -152,7 +156,7 @@ func New(opt Options) *Queue {
 		lease:      opt.Lease,
 		poll:       opt.Poll,
 		alertAfter: opt.AlertAfter,
-		now:        opt.Now,
+		clock:      opt.Clock,
 		onAlert:    opt.OnAlert,
 		logf:       opt.Logf,
 		handlers:   map[string]Handler{},
@@ -167,8 +171,8 @@ func New(opt Options) *Queue {
 	if q.alertAfter <= 0 {
 		q.alertAfter = DefaultAlertAfter
 	}
-	if q.now == nil {
-		q.now = time.Now
+	if q.clock == nil {
+		q.clock = timex.SystemClock{}
 	}
 	if q.logf == nil {
 		q.logf = func(string, ...any) {}
@@ -304,7 +308,7 @@ func (q *Queue) Enqueue(ctx context.Context, kind, key string, payload any) erro
 // 免得长任务让这个 worker 永远不回头检查 ctx）。
 func (q *Queue) worker(ctx context.Context, spec Spec) {
 	defer q.wg.Done()
-	t := time.NewTicker(q.poll)
+	t := q.clock.NewTicker(q.poll)
 	defer t.Stop()
 	for {
 		select {
@@ -385,7 +389,7 @@ func (q *Queue) execute(ctx context.Context, spec Spec, h Handler, row model.Eff
 	}
 	if d, ok := IsLater(err); ok {
 		// 延后：只推后到期时刻。**不写 last_error、不动 attempts**（方案判据 3）。
-		derr := repo.DeferEffect(ctx, q.db, row.ID, q.now().Add(d))
+		derr := repo.DeferEffect(ctx, q.db, row.ID, q.clock.Now().Add(d))
 		if derr != nil {
 			q.logf("[WARN] 副作用延后落库失败（租约到期后会重试）: kind=%s key=%s err=%v", spec.Kind, row.Key, derr)
 		}
@@ -416,7 +420,7 @@ func (q *Queue) governFailure(ctx context.Context, spec Spec, row model.Effect, 
 		q.alert(Alert{Kind: spec.Kind, Key: row.Key, Reason: AlertDeadLetter, Failures: attempts, Parked: parked, LastError: msg})
 		return
 	}
-	next := q.now().Add(Backoff(spec, attempts))
+	next := q.clock.Now().Add(Backoff(spec, attempts))
 	ferr := repo.FailEffect(ctx, q.db, row.ID, next, msg)
 	if ferr != nil {
 		q.logf("[WARN] 副作用失败落库失败: kind=%s key=%s err=%v", spec.Kind, row.Key, ferr)
@@ -534,7 +538,7 @@ func (q *Queue) recordDelivered(kind string) {
 	st.Delivered++
 	st.ConsecutiveFailures = 0
 	st.Alerting = false
-	st.LastSuccessAt = q.now()
+	st.LastSuccessAt = q.clock.Now()
 	q.mu.Unlock()
 }
 

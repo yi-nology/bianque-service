@@ -8,11 +8,13 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/oekit/pkg/timex/clocktest"
 )
 
-// fakeClock 假单调时钟：advance 手动推进，驱动 BatchLocal 的共享预算消耗
-// （不依赖真实 sleep，超限分支确定性覆盖）。
-type fakeClock struct{ now time.Time }
+// 假时钟 = clocktest.FakeClock（批732 替换原手搓 fakeClock 结构）：按步推进驱动
+// BatchLocal 的共享预算消耗（不依赖真实 sleep，超限分支确定性覆盖）；生产缝仍是
+// func() time.Time，clk.Now 方法值直接喂入。
 
 type execCall struct {
 	cmd     string
@@ -28,11 +30,11 @@ type execStep struct {
 }
 
 // withFakes 注入假时钟与脚本化 execLocal，返回假时钟与调用记录。
-func withFakes(t *testing.T, steps []execStep) (*fakeClock, *[]execCall) {
+func withFakes(t *testing.T, steps []execStep) (*clocktest.FakeClock, *[]execCall) {
 	t.Helper()
-	fc := &fakeClock{now: time.Unix(0, 0)}
+	fc := clocktest.NewFakeClock(time.Unix(0, 0))
 	origClock, origExec := clock, execLocal
-	clock = func() time.Time { return fc.now }
+	clock = fc.Now
 	calls := []execCall{}
 	execLocal = func(c string, timeout time.Duration, _ int64) (string, string, error) {
 		if len(calls) >= len(steps) {
@@ -41,7 +43,7 @@ func withFakes(t *testing.T, steps []execStep) (*fakeClock, *[]execCall) {
 		}
 		st := steps[len(calls)]
 		calls = append(calls, execCall{cmd: c, timeout: timeout})
-		fc.now = fc.now.Add(st.advance)
+		fc.Advance(st.advance)
 		return st.out, st.errOut, st.err
 	}
 	t.Cleanup(func() { clock, execLocal = origClock, origExec })

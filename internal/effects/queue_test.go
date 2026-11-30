@@ -12,6 +12,8 @@ import (
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
 
+	"github.com/oekit/pkg/timex/clocktest"
+
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 )
 
@@ -357,13 +359,20 @@ func TestSuccessResetsFailureStreak(t *testing.T) {
 }
 
 // TestBlockedNoticeDoesNotBlockPush 判据 2：一个 notice 卡住 ⇒ 只挡 notice，push 照跑。
+//
+// 批732 改 clocktest.FakeClock 驱动：原版 Poll=5ms 真 ticker + 5ms 轮询 + 5s 封顶
+// （估时窗形态——负载下靠 5s 余量兜底）；现在 BlockUntil 等全部 worker 挂上 ticker
+// 后 Advance 一格=全体同时到点，后续等待全是通道事件（claimed/pushed），零轮询。
 func TestBlockedNoticeDoesNotBlockPush(t *testing.T) {
 	db := effectDB(t)
+	clk := clocktest.NewFakeClock(time.Now())
+	const poll = time.Second // 任意值：到点由 Advance 决定，与真实时长无关
 	var mu sync.Mutex
 	pushed := 0
+	pushedCh := make(chan struct{}, 1)
 	block := make(chan struct{})
 	claimed := make(chan struct{}, 1)
-	q := New(Options{DB: db, Lease: time.Minute, Poll: 5 * time.Millisecond})
+	q := New(Options{DB: db, Lease: time.Minute, Poll: poll, Clock: clk})
 	if err := q.Register(KindNotice, func(ctx context.Context, e Effect) error {
 		select {
 		case claimed <- struct{}{}:
@@ -378,6 +387,10 @@ func TestBlockedNoticeDoesNotBlockPush(t *testing.T) {
 		mu.Lock()
 		pushed++
 		mu.Unlock()
+		select {
+		case pushedCh <- struct{}{}:
+		default:
+		}
 		return nil
 	}); err != nil {
 		t.Fatal(err)
@@ -387,6 +400,9 @@ func TestBlockedNoticeDoesNotBlockPush(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { cancel(); q.Stop() })
+	// worker 数 = Σ concurrency：notice×1 + push×4 ⇒ 5 只 ticker 全部挂上再推进
+	// （先 Advance 后挂上 = 该 worker 本轮不触发，用例假败）。
+	clk.BlockUntil(1 + 4)
 
 	if err := q.Enqueue(ctx, KindNotice, "n1", nil); err != nil {
 		t.Fatal(err)
@@ -394,24 +410,23 @@ func TestBlockedNoticeDoesNotBlockPush(t *testing.T) {
 	if err := q.Enqueue(ctx, KindPush, "p1", nil); err != nil {
 		t.Fatal(err)
 	}
+	clk.Advance(poll)
 	// 先等 notice 真的被卡住，否则这条用例可能「在 notice 还没被认领时就通过」。
 	select {
 	case <-claimed:
 	case <-time.After(5 * time.Second):
 		t.Fatal("notice 未被认领（用例没进入被卡住的状态）")
 	}
-	deadline := time.Now().Add(5 * time.Second)
-	for {
-		mu.Lock()
-		got := pushed
-		mu.Unlock()
-		if got > 0 {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("notice 卡住时 push 也被挡住了（判据 2 失效）")
-		}
-		time.Sleep(5 * time.Millisecond)
+	select {
+	case <-pushedCh:
+	case <-time.After(5 * time.Second):
+		t.Fatal("notice 卡住时 push 也被挡住了（判据 2 失效）")
+	}
+	mu.Lock()
+	got := pushed
+	mu.Unlock()
+	if got != 1 {
+		t.Fatalf("push 应恰好处理 1 条，实际 %d", got)
 	}
 	close(block)
 }

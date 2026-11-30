@@ -20,6 +20,7 @@ import (
 
 	harnessticket "github.com/oagentkit/guardx/ticket"
 	"github.com/oekit/logx"
+	"github.com/oekit/pkg/timex"
 
 	"git.enjoye.top/enjoydream/bianque/internal/auth"
 )
@@ -66,7 +67,9 @@ type Manager struct {
 	sessions map[string]*Session
 
 	tickets *harnessticket.Store
-	now     func() time.Time
+	// clock 空闲判定时刻 + 回收协程 ticker 共用一只钟（批732）：nil 不可
+	// 能——New 恒填 timex.SystemClock，测试可直接覆写为 clocktest.FakeClock。
+	clock timex.Clock
 
 	// authn 鉴权器（装配面注入）：判定「鉴权总闸是否开启」。
 	// ⭐ 终端面与平台其余部分**同语义**：auth-off（受信网络模式）下匿名=运维、放行；
@@ -95,7 +98,7 @@ func New(cfg Config, log logx.Logger) *Manager {
 		log:      log,
 		sessions: map[string]*Session{},
 		tickets:  harnessticket.New(),
-		now:      time.Now,
+		clock:    timex.SystemClock{},
 	}
 }
 
@@ -236,7 +239,7 @@ func (m *Manager) Sessions() int {
 
 // ReapIdle 回收空闲超时的会话（后台定时调用）。
 func (m *Manager) ReapIdle() int {
-	now := m.now()
+	now := m.clock.Now()
 	m.mu.Lock()
 	var stale []string
 	for id, s := range m.sessions {
@@ -259,7 +262,7 @@ func (m *Manager) StartReaper(stop <-chan struct{}, interval time.Duration) {
 		interval = time.Minute
 	}
 	go func() {
-		t := time.NewTicker(interval)
+		t := m.clock.NewTicker(interval)
 		defer t.Stop()
 		for {
 			select {

@@ -91,6 +91,10 @@ func (d *bgDeps) startAll(app *bootstrap.App) {
 	// 两者多副本可并存：run (automation_id, fire_ts) 唯一约束裁定唯一 winner（spec §4.4）。
 	// scope:replica — 天然多副本安全：唯一约束 (automation_id, fire_ts) 裁定唯一 winner
 	app.GoBackground("automation-timer", func(ctx context.Context) {
+		// 刻意只静音 Canceled、不换 contextx.IsCancellation（批732 重裁定钉死）：GoBackground
+		// 传的是 App 根 ctx（无 deadline，关停时 cancel）⇒ Canceled = 关停收场；而
+		// DeadlineExceeded 在这里只可能来自 backend.Start 内层操作自己的超时 = 真故障，
+		// 必须留日志（换 IsCancellation 会把它一起吞掉）。
 		if err := d.autoSvc.Run(ctx); err != nil && !errors.Is(err, context.Canceled) {
 			d.log.Errorf("自动化定时消费退出: %v", err)
 		}

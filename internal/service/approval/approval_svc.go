@@ -18,6 +18,7 @@ import (
 	"git.enjoye.top/enjoydream/bianque/internal/service/audit"
 	"git.enjoye.top/enjoydream/bianque/internal/service/common"
 	ekiterrors "github.com/oekit/pkg/errors"
+	"github.com/oekit/pkg/timex"
 	"github.com/yi-nology/goagent-kernel/eventbus"
 	"github.com/yi-nology/goagent-kernel/protocol"
 	gapproval "github.com/yi-nology/gopkg/approval"
@@ -51,6 +52,12 @@ type ApprovalSvc struct {
 
 	// svc 状态机内核（上游）。
 	svc *gapproval.Service
+
+	// clock 时间源+计时器（批732）：进程内到期撤销的 timer 与上游内核的到期判定
+	// **共用同一只钟**——上游 Config.Now 取本钟的 Now 方法值（方法值即
+	// func() time.Time，两种注入惯例在此咬合）。只假一边=假时钟推进了 timer 而
+	// 内核仍按真实时间判未到期，测试照样得真睡（原版 Sleep 300ms/400ms）。
+	clock timex.Clock
 
 	// 读回镜像：上游 Service 不导出 getter，而这些值在治理热更断言/诊断面要读。
 	// 唯一写入口是本文件的 Set*（同时写镜像与上游），不存在第二事实源。
@@ -196,8 +203,14 @@ func (s *ApprovalSvc) SetFastTrack(enabled bool, fastTimeout time.Duration, maxR
 	s.svc.SetFastTrack(true, fastTimeout, maxRisk)
 }
 
-// NewApprovalSvc 构造。
+// NewApprovalSvc 构造（真实时钟）。
 func NewApprovalSvc(db *gorm.DB, bus *eventbus.Bus, timeout time.Duration, secret string) *ApprovalSvc {
+	return NewApprovalSvcWithClock(db, bus, timeout, secret, nil)
+}
+
+// NewApprovalSvcWithClock 构造并指定时钟（nil = timex.SystemClock）。时钟必须在构造期
+// 给定：上游内核在 gapproval.New 时捕获 Now，事后 WithClock 换不掉它。
+func NewApprovalSvcWithClock(db *gorm.DB, bus *eventbus.Bus, timeout time.Duration, secret string, clock timex.Clock) *ApprovalSvc {
 	if secret == "" {
 		// 未配置时每次启动随机——重启后未消费凭据校验必然失败（deny by default，安全默认）
 		secret = common.RandToken()
@@ -205,12 +218,16 @@ func NewApprovalSvc(db *gorm.DB, bus *eventbus.Bus, timeout time.Duration, secre
 	if timeout <= 0 {
 		timeout = gapproval.DefaultTimeout
 	}
-	s := &ApprovalSvc{db: db, bus: bus, secret: []byte(secret), timeout: timeout}
+	if clock == nil {
+		clock = timex.SystemClock{}
+	}
+	s := &ApprovalSvc{db: db, bus: bus, secret: []byte(secret), timeout: timeout, clock: clock}
 	svc, err := gapproval.New(gapproval.Config{
 		Store:     approvalStore{db: db},
 		Publisher: approvalPublisher{s: s},
 		Secret:    secret,
 		Timeout:   timeout,
+		Now:       clock.Now,
 	})
 	if err != nil { // Store 恒非 nil：装配期编程错误，fail-fast
 		panic("approval: 状态机装配失败: " + err.Error())
@@ -358,6 +375,12 @@ func (s *ApprovalSvc) HasSamePlanHash(ctx context.Context, caseID, planHash stri
 }
 
 // SweepExpired 周期扫描到期待批单（与会话级惰性判定的双保险；可测试注入短周期）。
+//
+// ⚠️ 刻意只静音 context.Canceled、**不换 contextx.IsCancellation**（批732 重裁定钉死）：
+// 本方法的两个调用方传入的 ctx 都**没有 deadline**（scheduleExpiry 传 context.Background()，
+// 周期循环传 App 根 ctx）⇒ DeadlineExceeded 在这里只可能来自内层 DB 操作自己的超时
+// = 真故障，必须留日志；IsCancellation 连 DeadlineExceeded 一起静音 = 可观测性回退。
+// 「取消不是失败」的矩阵口径针对的是**本操作被取消**，这里不适用。
 func (s *ApprovalSvc) SweepExpired(ctx context.Context) {
 	if _, err := s.svc.SweepExpired(ctx); err != nil {
 		if !errors.Is(err, context.Canceled) {
@@ -374,11 +397,17 @@ func (s *ApprovalSvc) scheduleExpiry(a *model.Approval) {
 	if a == nil {
 		return
 	}
-	d := time.Until(a.ExpiresAt)
+	d := a.ExpiresAt.Sub(s.clock.Now())
 	if d < 0 {
 		d = 0
 	}
-	time.AfterFunc(d, func() { s.SweepExpired(context.Background()) })
+	// 与 time.AfterFunc 同语义（到点在自己的 goroutine 里跑一次）；走 clock.NewTimer
+	// 而非裸 AfterFunc = 到期时点可被 clocktest.FakeClock.Advance 确定性推进。
+	t := s.clock.NewTimer(d)
+	go func() {
+		<-t.C
+		s.SweepExpired(context.Background())
+	}()
 }
 
 // approvalRemindAfter 审批单创建后仍未决策多久补推一次卡片：丢帧兜底与未决催办二合一

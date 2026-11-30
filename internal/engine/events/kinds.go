@@ -130,6 +130,12 @@ const (
 	// 平台级（无会话归属）——队列是进程级后台件，它坏了不属任何一次请求；
 	// 而「报告卡再也不会发出去」这件事必须有人看得见，不能只写日志。
 	KindEffectAlert = "effect_alert"
+	// KindMandateRevoked 授权唤醒被重校验拒绝（service/session mandate 重校验面发布；
+	// 批728 单源回填——此前 service 层手写常量绕过本表，前端词表缺帧落 unknown 桶，
+	// 批727 控制台走查实弹「未知事件 1 类」芯片）。
+	KindMandateRevoked = "mandate_revoked"
+	// KindMandateWeak 放行了，但该会话的授权依据缺失或本就为 ignore（显形）。
+	KindMandateWeak = "mandate_weak"
 )
 
 // owned 本仓自有事件类型（单源在上的 const 块；按值排序，与上游区不混排）。
@@ -137,6 +143,8 @@ var owned = []string{
 	KindEffectAlert,
 	KindExecutionError,
 	KindExecutionResult,
+	KindMandateRevoked,
+	KindMandateWeak,
 	KindNoWaitBlocked,
 	KindSchemaViolation,
 }

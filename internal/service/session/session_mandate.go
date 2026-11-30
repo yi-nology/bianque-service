@@ -22,6 +22,7 @@ import (
 	"context"
 	"time"
 
+	"git.enjoye.top/enjoydream/bianque/internal/engine/events"
 	"git.enjoye.top/enjoydream/bianque/internal/mandate"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/policyver"
@@ -29,12 +30,15 @@ import (
 	"git.enjoye.top/enjoydream/bianque/internal/service/common"
 )
 
-// 事件类型（枚举而非文案：消费方按 type 分桶，本仓禁止解析文本做判定）。
+// 事件类型单源回填（批728）：常量定义移至 internal/engine/events/kinds.go（owned 区，
+// 与本仓其他自有事件同一单源——此前 service 层手写常量绕过单源，前端 eventkinds 词表
+// 缺这两条，帧落 unknown 桶=批727 控制台「未知事件」芯片）。此处保留别名引用，
+// 消费方按既有名零改动。
 const (
 	// EventMandateRevoked 唤醒被重校验拒绝（已落吊销）。
-	EventMandateRevoked = "mandate_revoked"
+	EventMandateRevoked = events.KindMandateRevoked
 	// EventMandateWeak 放行了，但该会话的授权依据缺失或本就为 ignore（显形）。
-	EventMandateWeak = "mandate_weak"
+	EventMandateWeak = events.KindMandateWeak
 )
 
 // recheckMandate 唤醒前的授权重校验。返回 (回投文案, 是否拒绝)。

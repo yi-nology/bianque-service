@@ -17,8 +17,8 @@ import (
 	"gorm.io/gorm"
 
 	bianqueauth "git.enjoye.top/enjoydream/bianque/internal/auth"
+	ekituidgen "github.com/oekit/authx/uidgen"
 	"github.com/oekit/concurrency/ratelimit"
-	ekituidgen "github.com/oekit/kitx/uidgen"
 	mw "github.com/oekit/middleware/contrib"
 	ekiterrors "github.com/oekit/pkg/errors"
 	"github.com/oekit/pkg/timex"

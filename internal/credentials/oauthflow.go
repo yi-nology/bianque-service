@@ -17,7 +17,7 @@ import (
 	"sync"
 	"time"
 
-	ekituidgen "github.com/oekit/kitx/uidgen"
+	ekituidgen "github.com/oekit/authx/uidgen"
 )
 
 // OAuth2TypeName 类型名（与 defs/oauth2.yaml metadata.name 对账；registry_test 计数钉两表一致）。

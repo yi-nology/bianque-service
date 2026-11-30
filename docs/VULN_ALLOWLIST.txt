@@ -12,5 +12,8 @@
 # 判定面只有 govulncheck 的 Symbol Results（代码可达）；「模块里有但代码不调用」的漏洞
 # 不计入（那是依赖升级的常规议题，不是本门禁的裁决对象）。
 
-# ── 当前登记（1 条）─────────────────────────────────────────────────────
-GO-2026-6911  理由：github.com/mark3labs/mcp-go v1.5.0 的 HTTP 传输未校验重定向 Location 头（SSRF/凭证泄漏）；govulncheck 报 Fixed in: N/A（v1.5.0 是唯一最新版），本仓经 mcpkit 间接依赖；可达路径为 mcpclient 状态探针/自愈/自检等 StreamableHTTP 调用，而 MCP server 端点由运维在 conf 与治理面配置（非模型可选），stdio server 不受影响。| 拆除条件：上游发出含修复的 mcp-go 版本（升版并删本行）；或 mcpclient 在拨号前接 harness/netguard 校验 Location 后重评。
+# ── 当前登记（0 条）─────────────────────────────────────────────────────
+# （GO-2026-6911 已于批731 清除：mcpkit 地板抬高带出含修复的 mcp-go，豁免过期即删
+#   ——门禁第 3 条纪律；GO-2026-6278 gorilla/websocket 弱 mask-key PRNG 经钉修复
+#   提交 v1.5.4-0.20240701-d67f41855da4 清除，修复提交晚于最后 tag、@latest 拿不到，
+#   批143 的 v1.5.3 钉版注释「钉版清」名不副实、被 pack-lint 预存红遮蔽多日。）

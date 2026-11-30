@@ -90,8 +90,20 @@ func TestDBEventSourceUnsubStopsBridge(t *testing.T) {
 	src := &dbEventSource{hub: hub, db: db}
 	out, unsub := src.Subscribe("sess-bridge")
 
+	// 先钉「桥活跃转发」形态（确定性）：发布一个实时事件并**读到它**——证明桥
+	// 已过回放段、正在实时循环里转发。原版 300 连发后立即 unsub，负载下桥可能
+	// 还卡在回放段的 ListEvents 未进实时循环 ⇒ 发送支路从未走到（覆盖三态漂移
+	// 54.8/48.6/45.2，pkgcov ratchet 间歇红实弹）。事件驱动等待，不估时窗。
+	hub.Publish(eventbus.Event{ID: 1, SessionID: "sess-bridge",
+		Type: eventbus.EventTextDelta, Payload: map[string]any{"text": "x"}})
+	select {
+	case <-out:
+	case <-time.After(2 * time.Second):
+		t.Fatal("桥未转发首个实时事件（回放段未收敛）")
+	}
+
 	// 灌满 out（256 缓冲）后不再读：桥停在发送上，正是「客户端已断开」的形态。
-	for i := 0; i < 300; i++ {
+	for i := 1; i < 300; i++ {
 		hub.Publish(eventbus.Event{ID: uint64(i + 1), SessionID: "sess-bridge",
 			Type: eventbus.EventTextDelta, Payload: map[string]any{"text": "x"}})
 	}

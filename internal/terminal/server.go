@@ -20,7 +20,7 @@ import (
 	"github.com/cloudwego/hertz/pkg/app/server"
 	"github.com/cloudwego/hertz/pkg/protocol/consts"
 	"github.com/hertz-contrib/websocket"
-	ekituidgen "github.com/oekit/kitx/uidgen"
+	ekituidgen "github.com/oekit/authx/uidgen"
 	"github.com/oekit/logx"
 	mw "github.com/oekit/middleware"
 

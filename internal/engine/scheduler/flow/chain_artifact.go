@@ -28,7 +28,7 @@ import (
 	"github.com/oagentkit/textx/textutil"
 	"github.com/yi-nology/goagent-kernel/protocol"
 
-	ekituidgen "github.com/oekit/kitx/uidgen"
+	ekituidgen "github.com/oekit/authx/uidgen"
 )
 
 // artifactNotePrefix 产物登记号在报告里的**结构化前缀**（批次四百二十一）。

@@ -39,7 +39,7 @@ import (
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 
-	"github.com/oekit/kitx/uidgen"
+	"github.com/oekit/authx/uidgen"
 	"github.com/yi-nology/goagent-kernel/scheduling"
 
 	"git.enjoye.top/enjoydream/bianque/internal/model"

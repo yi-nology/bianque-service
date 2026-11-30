@@ -222,8 +222,8 @@
       "size": 3993
     },
     "om-gitlab-ci/om-gitlab-ci-analyst/agent.yaml": {
-      "sha256": "6b55193511e59c569b259da9dfddea0acd2a6b15ebbc53337fb71f2e86c72bcb",
-      "size": 2049
+      "sha256": "76ca72504ffcccd89b217f138f5bd81c01dc93f59c802bef3ad8e0a2ce07e029",
+      "size": 2110
     },
     "om-gitlab-ci/pack.yaml": {
       "sha256": "e93fcebf990bc0ae6bddf8895a150ef035444795ffea8d913e98cdf15ef7fc4e",
@@ -242,8 +242,8 @@
       "size": 2242
     },
     "os-basics/k8s-health/agent.yaml": {
-      "sha256": "40ee30858fc2f9e40db9ec5dd9e28974b1b53257402d8be578a45ceb9c2b7aa0",
-      "size": 2380
+      "sha256": "7046382d12486e0e82363144c5a5b5d1b579e327ef1c045992db329d81740a0e",
+      "size": 2390
     },
     "os-basics/memory-analysis/agent.yaml": {
       "sha256": "112a1dad466e9b9b8dac1c1542a115b45710dd3175ab57e52b8eefa49aff1073",

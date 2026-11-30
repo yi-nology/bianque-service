@@ -28,7 +28,7 @@ import (
 	"sync"
 	"time"
 
-	ekituidgen "github.com/oekit/kitx/uidgen"
+	ekituidgen "github.com/oekit/authx/uidgen"
 
 	"git.enjoye.top/enjoydream/bianque/tools/sshx"
 )

@@ -48,8 +48,13 @@ func TestDispatchAgentRespectsSpawnCapacity(t *testing.T) {
 // （不得静默丢弃：静默丢弃会让调用方以为「只跑了 N 路」）。
 func TestDispatchExploreRespectsSpawnCapacity(t *testing.T) {
 	r := testRunner(t, llm.NewMockChatModel())
-	// 上限 1，扇出 3 路 ⇒ 至少 2 路必须被容量闸拒。
+	// 上限 1 且**测试预占**唯一名额 ⇒ 三路全拒（确定性——原版靠「3 路并发在飞」
+	// 假设：mock 秒回时三路串行拿放同一槽位 ⇒ 零拒绝假败形态，负载下实测两红；
+	// 与姊妹用例 dispatch_agent 的预占法同款判据形态）。
 	r.spawnCapacity = &spawnCapacityState{limit: 1}
+	if _, ok := r.spawnCapacity.acquire(context.Background()); !ok {
+		t.Fatal("预占名额失败（夹具问题）")
+	}
 	out, err := r.DispatchExplore(spawnCtx(9), "sess-1009-spawn", "localhost", "",
 		[]string{"命题甲", "命题乙", "命题丙"})
 	if err != nil {

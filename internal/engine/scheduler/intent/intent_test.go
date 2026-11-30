@@ -928,7 +928,7 @@ func TestExplicitHitGuardProtectsTwoRuneDomainWords(t *testing.T) {
 
 // TestOmGitlabNaturalPhrasingRoutesExpert 词表卫生（批725 实弹回归钉）：om-gitlab-ci
 // 词表旧形态=动作复合词（CI失败**定位**），用户自然问法「gitlab 上的 CI 流水线一直
-// 失败，什么原因」零命中 → 通用词劫持（两次实弹两种误路由：log-analysis / 
+// 失败，什么原因」零命中 → 通用词劫持（两次实弹两种误路由：log-analysis /
 // rootcause-analysis，同输入非确定路由）。补自然问法域词（CI失败/流水线失败/构建
 // 失败/job失败/报错族）后：词表 P1 直击进专家；LLM 面误判时显式点名守卫（批725
 // 扩面）兜底护住。两面判据：stub 判 log-analysis 仍被 P1 词表拉回专家；stub 判对

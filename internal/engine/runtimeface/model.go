@@ -23,24 +23,24 @@ package runtimeface
 
 import (
 	"context"
-	"encoding/json"
 	"io"
 
 	einomodel "github.com/cloudwego/eino/components/model"
 	"github.com/cloudwego/eino/schema"
-	"github.com/eino-contrib/jsonschema"
 
 	"github.com/oekit/pkg/errors"
 
+	"github.com/yi-nology/goagent-runtime/bridge/einochat/convert"
 	"github.com/yi-nology/goagent-runtime/chat"
 )
 
 // EinoModel 把 eino BaseChatModel 适配成 runtime chat.Model 窄接口。
 //
-// 转换语义：
+// 转换语义（形状映射底座 = runtime 共享包 bridge/einochat/convert，#60
+// ——llmchat 与宿主各持一份必然漂移，单源收敛）：
 //   - 消息角色 system/user/assistant/tool 一一映射；tool 消息的 ToolName 从
 //     历史里 assistant 的工具调用反查（chat.Message 不带工具名，eino/部分
-//     供应商需要它）；
+//     供应商需要它；宿主增强，convert 裸映射不反查）；
 //   - 工具面：chat.ToolSpec → eino ToolInfo（Parameters 原文解析成
 //     jsonschema.Schema）；经 WithTools 绑定后调用；
 //   - 流式（面2，批669）：ChatRequest.OnDelta 非 nil 时优先走 eino Stream
@@ -164,16 +164,7 @@ func (m *EinoModel) chatGenerate(ctx context.Context, msgs []*schema.Message, re
 	if out == nil {
 		return chat.ChatResponse{}, errors.New("runtimeface: 模型返回空响应")
 	}
-	var resp chat.ChatResponse
-	resp.Content = out.Content
-	for _, fc := range out.ToolCalls {
-		resp.ToolCalls = append(resp.ToolCalls, chat.ToolCall{
-			ID:        fc.ID,
-			Name:      fc.Function.Name,
-			Arguments: fc.Function.Arguments,
-		})
-	}
-	return resp, nil
+	return convert.FromEinoMessage(out), nil
 }
 
 // chatCaller 流/整段两用的调用载体（Generate+Stream 二方法最小面）。
@@ -192,7 +183,7 @@ func (m *EinoModel) callerFor(req chat.ChatRequest) (chatCaller, error) {
 	if !ok {
 		return nil, errors.New("runtimeface: 模型不支持工具调用（未实现 ToolCallingChatModel.WithTools）")
 	}
-	infos, err := toToolInfos(req.Tools)
+	infos, err := convert.ToEinoTools(req.Tools)
 	if err != nil {
 		return nil, err
 	}
@@ -214,7 +205,12 @@ func (c toolCaller) Stream(ctx context.Context, msgs []*schema.Message, opts ...
 	return c.m.Stream(ctx, msgs, opts...)
 }
 
-// toEinoMessages chat 消息 → eino 消息（角色映射 + tool 消息补 ToolName）。
+// toEinoMessages chat 消息 → eino 消息。形状映射底座 = runtime 共享包
+// bridge/einochat/convert（#60：llmchat 与宿主各持一份必然漂移 ⇒ 单源）；
+// 宿主在转换结果上叠两层批667 语义（convert 刻意不做宿主语义）：
+//   - tool 消息 ToolName 从 assistant 历史反查（chat.Message 不带工具名，
+//     eino/部分供应商需要它——convert 只做裸映射不反查）；
+//   - ToolCall Type:"function" 显式声明（部分供应商要）。
 func toEinoMessages(msgs []chat.Message) ([]*schema.Message, error) {
 	// 第一遍：assistant 的工具调用 id→name（tool 消息只有 ToolCallID，
 	// eino/供应商需要 ToolName——从历史反查，不猜）。
@@ -226,52 +222,17 @@ func toEinoMessages(msgs []chat.Message) ([]*schema.Message, error) {
 			}
 		}
 	}
-	out := make([]*schema.Message, 0, len(msgs))
-	for _, m := range msgs {
-		em := &schema.Message{Content: m.Content}
-		switch m.Role {
-		case chat.RoleSystem:
-			em.Role = schema.System
-		case chat.RoleUser:
-			em.Role = schema.User
-		case chat.RoleAssistant:
-			em.Role = schema.Assistant
-			for _, c := range m.ToolCalls {
-				em.ToolCalls = append(em.ToolCalls, schema.ToolCall{
-					ID:   c.ID,
-					Type: "function",
-					Function: schema.FunctionCall{
-						Name:      c.Name,
-						Arguments: c.Arguments,
-					},
-				})
-			}
-		case chat.RoleTool:
-			em.Role = schema.Tool
-			em.ToolCallID = m.ToolCallID
-			em.ToolName = toolNames[m.ToolCallID]
-		default:
-			return nil, errors.Newf("runtimeface: 未知消息角色 %q", m.Role)
+	out, err := convert.ToEinoMessages(msgs)
+	if err != nil {
+		return nil, errors.Wrap(err, "runtimeface: 消息转换失败")
+	}
+	for _, em := range out {
+		if em.Role == schema.Tool {
+			em.ToolName = toolNames[em.ToolCallID]
 		}
-		out = append(out, em)
+		for i := range em.ToolCalls {
+			em.ToolCalls[i].Type = "function"
+		}
 	}
 	return out, nil
-}
-
-// toToolInfos chat 工具面 → eino ToolInfo（Parameters 原文解析成
-// jsonschema；空 = 不声明参数模式，与 chat.ToolSpec 语义一致）。
-func toToolInfos(specs []chat.ToolSpec) ([]*schema.ToolInfo, error) {
-	infos := make([]*schema.ToolInfo, 0, len(specs))
-	for _, s := range specs {
-		info := &schema.ToolInfo{Name: s.Name, Desc: s.Description}
-		if s.Parameters != "" {
-			var js jsonschema.Schema
-			if err := json.Unmarshal([]byte(s.Parameters), &js); err != nil {
-				return nil, errors.Wrapf(err, "runtimeface: 工具 %s 参数模式解析失败", s.Name)
-			}
-			info.ParamsOneOf = schema.NewParamsOneOfByJSONSchema(&js)
-		}
-		infos = append(infos, info)
-	}
-	return infos, nil
 }

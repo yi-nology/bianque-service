@@ -18,8 +18,8 @@ import (
 	"github.com/yi-nology/goagent-runtime/chat"
 
 	"git.enjoye.top/enjoydream/bianque/internal/conf"
-	"git.enjoye.top/enjoydream/bianque/internal/llm"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/runtimeface"
+	"git.enjoye.top/enjoydream/bianque/internal/llm"
 )
 
 // wireGateway 捕获最后一个请求体顶层键值。

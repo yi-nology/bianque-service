@@ -964,3 +964,35 @@ func TestOmGitlabNaturalPhrasingRoutesExpert(t *testing.T) {
 		t.Fatalf("被点名时同级不应仲裁: %+v", decOK)
 	}
 }
+
+// TestK8sNotReadyKeywordBeatsGeneralistDispatch 词表卫生（批726 实弹回归钉）：
+// 「k8s 节点 NotReady 怎么处理」实弹掉 generalist（「怎么处理」方法咨询改派 P4 抢在
+// P6 症状兜底之前，NotReady 只在 symptoms 且被「节点 NotReady」空格断词）——补
+// route_keywords 裸 NotReady 后 P2 词表直击压过改派。两面判据：LLM 面失效时词表
+// 直击 k8s-health；LLM 判对保持。
+func TestK8sNotReadyKeywordBeatsGeneralistDispatch(t *testing.T) {
+	out, err := agents.LoadExperts(agents.SeedFS(), 5)
+	if err != nil || out == nil || out.Reg == nil {
+		t.Fatalf("seed 加载失败: %v", err)
+	}
+	reg := out.Reg
+	input := "k8s 节点 NotReady 怎么处理"
+	stubBad := &routeStubModel{reply: `不是JSON`}
+	rBad, err := intent.NewIntentRouter(stubBad, reg.Routing())
+	if err != nil {
+		t.Fatal(err)
+	}
+	dec := rBad.Classify(context.Background(), input)
+	if dec.Target != "specialists/k8s-health" {
+		t.Fatalf("NotReady 应 P2 词表直击 k8s-health: target=%s source=%s reason=%s", dec.Target, dec.Source, dec.Reason)
+	}
+	stubOK := &routeStubModel{reply: `{"route":"k8s-health","confidence":0.95,"reason":"节点状态异常"}`}
+	rOK, err := intent.NewIntentRouter(stubOK, reg.Routing())
+	if err != nil {
+		t.Fatal(err)
+	}
+	decOK := rOK.Classify(context.Background(), input)
+	if decOK.Target != "specialists/k8s-health" {
+		t.Fatalf("LLM 判对应保持: target=%s", decOK.Target)
+	}
+}

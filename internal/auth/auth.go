@@ -194,6 +194,19 @@ func shareReaderBlocked(c *app.RequestContext) bool {
 // 匿名前缀放行，其余强制 Bearer JWT）。校验在 bianque 侧自行完成（ekit JWTParse 同一
 // secret 同一语义）：校验通过即把 sub/role 注入上下文，handler 不再依赖 hertz-contrib
 // 中间件的内部存储取身份。
+//
+// ⚠️ 刻意不换 oekit/middleware.BearerTokenAuth/identity（批732 重裁定钉死；三条行为
+// 面，前提不变勿再议）：
+//   1. 框架把全部 401/403 渲染成固定文案 "unauthorized"/"forbidden"（mw v0.26.0
+//      auth.go:418-461 / identity.go:236-246 的 ErrorResp 恒定文本），丢掉本文件的用户
+//      可见诊断——「账户已停用」/「登录态已失效…请重新登录」/「必须先改初始密码」/
+//      「分享链接只读」；
+//   2. 容错模式（disabled 时带 Bearer 就解析、失败按匿名放行，隔离面靠它拿身份）无
+//      框架等价物——WithAuthDisabled 是纯放行不解析（mw auth.go:393-395 Disabled 分支
+//      直接 c.Next），迁过去隔离面丢身份；
+//   3. 缺 exp 返 400（fail-closed）被测试钉死（auth_test.go「缺 exp claim」用例），
+//      框架只有 401/403 两态，迁移即破钉。
+// 框架的「单一校验源」原则已采纳 = admit() 抽出两分支共用（本文件下方）。
 func (a *Authenticator) Middleware() app.HandlerFunc {
 	if !a.enabled {
 		return func(ctx context.Context, c *app.RequestContext) {

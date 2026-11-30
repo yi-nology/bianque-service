@@ -99,6 +99,27 @@ func longestDomainKeyword(entries []*agents.RouteEntry, lower string, en func(st
 	return bestSlug, bestKw, true
 }
 
+// explicitHitForSlug 输入是否显式命中指定条目的任一 route_keyword（≥2 字非单字域词；
+// lower 已归一；en=启停视图）。与 longestDomainKeyword 同一命中判据，长度下限从 ≥4
+// 放宽到 ≥2：2 字域词（脚本/日志/巡检）与更长词**等长相撞**时「最长者胜」的旧口径
+// 会让显式点名保护漏护（批725 实弹：LLM conf=0.98 判 script-assistant 被无干域的
+// 「日志」P2 翻案——「脚本」命中因短于地板进不了守卫）。守卫语义=决策对称：护的是
+// 「LLM 所选条目被输入点名」这件事，不是特定条目。
+func explicitHitForSlug(entries []*agents.RouteEntry, lower string, en func(string) bool, slug string) bool {
+	for _, e := range entries {
+		if e.Slug != slug || (en != nil && !en(e.Slug)) {
+			continue
+		}
+		for _, kw := range e.RouteKeywords {
+			if utf8.RuneCountInString(kw) < 2 || !strings.Contains(lower, strings.ToLower(kw)) {
+				continue
+			}
+			return true
+		}
+	}
+	return false
+}
+
 func (r *IntentRouter) classifyDisambigMerged(lower string, en func(string) bool,
 	wpKw string, kwSlots Slots, trace *[]TraceNode) (Decision, bool) {
 	if d, ok := r.classifyDisambig(lower, trace, en); ok {
@@ -397,10 +418,17 @@ func (r *IntentRouter) closeLLMWin(lower string, en func(string) bool, trace *[]
 		winner = "决策面"
 	}
 	sups := r.suppressedKeywordHits(lower, en)
-	// 域词短路一致性（P0 配套）：LLM 命中的条目被输入显式点名（route_keyword 包含）
-	// 时，其他域词不得仲裁翻案——显式点名优先于优先级（k8s 集群诊断 不被「检查健康」P1 压制）。
-	if hitSlug, _, explicitHit := longestDomainKeyword(r.table.Entries(), lower, en); explicitHit && hitSlug == slug {
-		sups = nil
+	// 域词短路一致性（P0 配套）：LLM 命中的条目被输入显式点名（route_keyword **任一**
+	// 命中，≥2 字非单字域词也算）时，其他域词（route_keyword 类命中）不得仲裁翻案——
+	// 显式点名优先于优先级（k8s 集群诊断 不被「检查健康」P1 压制）。扩面（批725 实弹）：
+	// 旧口径只认 ≥4 字最长命中，2 字域词（脚本/日志）等长相撞时「写脚本统计 nginx
+	// 日志」LLM conf=0.98 判对 script-assistant 被无干域的「日志」P2 翻案。
+	// 两处豁免纪律：①**方案词（want_plan）不豁免**——方案词是行动意图（P1），域点名
+	// 是域归属，行动意图优先级更高不被失权（TestClassifyPlanSlotKeywordOverLLM 既有
+	// 钉：磁盘满+修复方案仍翻 P6 专家判进方案链）；②≥4 字复合词的消歧让位口径照旧由
+	// longestDomainKeyword 服务（ClassifyTail 显式点名让位面）。
+	if explicitHitForSlug(r.table.Entries(), lower, en, slug) {
+		sups = keepPlanHits(sups)
 	}
 	// 咨询句式守卫（批次三百三十五）：文档/咨询构式在场（「官方文档…步骤…出处链接」）
 	// 时 rune<4 短泛词失仲裁权——要文档的问题不再被动作泛词（「扩容」）劫进故障链；
@@ -558,8 +586,24 @@ func (r *IntentRouter) HasExplicitRouteWord(ctx context.Context, lower string) b
 	return false
 }
 
-// suppressedHit 词表层被 LLM 抢跑的命中（分歧仲裁与留痕的数据载体）。
-type suppressedHit struct{ kw, slug, prio string }
+// suppressedHit 词表层被 LLM 抢跑的命中（分歧仲裁与留痕的数据载体）。plan=true 标记
+// want_plan 词（行动意图；批725 显式点名守卫扩面后只清 route_keyword 类命中——方案
+// 词 P1 行动意图不被域点名失权）。
+type suppressedHit struct {
+	kw, slug, prio string
+	plan           bool
+}
+
+// keepPlanHits 守卫扩面后的豁免过滤：只留 want_plan 类命中（行动意图不被域点名失权）。
+func keepPlanHits(sups []suppressedHit) []suppressedHit {
+	var kept []suppressedHit
+	for _, s := range sups {
+		if s.plan {
+			kept = append(kept, s)
+		}
+	}
+	return kept
+}
 
 // ruleExcluded 输入含本条硬规则的任一非处置构式即 true（ex 携带首个命中的构式）。
 // 仅作决策树留痕用——命中判定以 KeywordHitExcept 的位置感知结果为准。
@@ -587,7 +631,7 @@ func (r *IntentRouter) suppressedKeywordHits(lower string, en func(string) bool)
 		}
 		for _, kw := range e.WantPlanKeywords {
 			if agents.KeywordHit(lower, kw) {
-				hits = append(hits, suppressedHit{kw: kw, slug: e.Slug, prio: e.RoutePriority})
+				hits = append(hits, suppressedHit{kw: kw, slug: e.Slug, prio: e.RoutePriority, plan: true})
 			}
 		}
 	}

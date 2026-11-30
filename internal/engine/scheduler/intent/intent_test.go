@@ -893,3 +893,74 @@ func TestDocSeekingGuardMutesShortWordArbitration(t *testing.T) {
 		t.Fatalf("复合词仲裁权应保留: target=%s arbitrated=%v", dec3.Target, dec3.Arbitrated)
 	}
 }
+
+// TestExplicitHitGuardProtectsTwoRuneDomainWords 显式点名守卫扩面（批725 实弹回归钉）：
+// 「写个脚本统计 nginx 日志里的 IP 访问数」LLM 面 conf=0.98 判 script-assistant（判据
+// 全对），被「日志」P2 盲优先级仲裁翻进日志链——输入里「脚本」同样是显式命中，但旧
+// 守卫只认 ≥4 字（longestDomainKeyword 的泛词地板）等长双域词（脚本/日志同 2 字）漏护。
+// 扩面口径：LLM 所选条目的 route_keyword **任一命中**（≥2 字非单字）即护——显式点名
+// 优先于优先级。两面零退化对照：LLM 未被点名的条目照旧可被仲裁（守卫只护被点名者）。
+func TestExplicitHitGuardProtectsTwoRuneDomainWords(t *testing.T) {
+	out, err := agents.LoadExperts(agents.SeedFS(), 5)
+	reg := out.Reg
+	if err != nil {
+		t.Fatal(err)
+	}
+	stub := &routeStubModel{reply: `{"route":"script-assistant","confidence":0.98,"reason":"用户明确要求写脚本"}`}
+	r, err := intent.NewIntentRouter(stub, reg.Routing())
+	if err != nil {
+		t.Fatal(err)
+	}
+	dec := r.Classify(context.Background(), "写个脚本统计 nginx 日志里的 IP 访问数")
+	if dec.Target != "platform/script-assistant" {
+		t.Fatalf("显式点名守卫应护住 LLM 判定: target=%s arbitrated=%v source=%s", dec.Target, dec.Arbitrated, dec.Source)
+	}
+	if dec.Arbitrated || dec.Source != "llm" {
+		t.Fatalf("不应被仲裁翻案: arbitrated=%v source=%s", dec.Arbitrated, dec.Source)
+	}
+	// 零退化对照：LLM 判日志链（未点名 script-assistant）时，「脚本」不护日志链——
+	// 「日志」P2 对日志链=被点名（守卫护它），其他词不得翻——守卫语义决策对称。
+	dec2 := r.Classify(context.Background(), "分析 nginx 日志，排查 5xx 突增")
+	if dec2.Target != "workflow/log-analysis" {
+		t.Fatalf("日志诉求照旧应归日志链: target=%s source=%s", dec2.Target, dec2.Source)
+	}
+}
+
+// TestOmGitlabNaturalPhrasingRoutesExpert 词表卫生（批725 实弹回归钉）：om-gitlab-ci
+// 词表旧形态=动作复合词（CI失败**定位**），用户自然问法「gitlab 上的 CI 流水线一直
+// 失败，什么原因」零命中 → 通用词劫持（两次实弹两种误路由：log-analysis / 
+// rootcause-analysis，同输入非确定路由）。补自然问法域词（CI失败/流水线失败/构建
+// 失败/job失败/报错族）后：词表 P1 直击进专家；LLM 面误判时显式点名守卫（批725
+// 扩面）兜底护住。两面判据：stub 判 log-analysis 仍被 P1 词表拉回专家；stub 判对
+// 专家时同级不仲裁保持 LLM。
+func TestOmGitlabNaturalPhrasingRoutesExpert(t *testing.T) {
+	out, err := agents.LoadExperts(agents.SeedFS(), 5)
+	reg := out.Reg
+	if err != nil {
+		t.Fatal(err)
+	}
+	input := "gitlab 上的 CI 流水线一直失败，什么原因"
+	// 词表刀确定性生效域（LLM 面失效）：兜底词表层「流水线一直失败」P3 直击进专家。
+	stubBad := &routeStubModel{reply: `不是JSON`}
+	rBad, err := intent.NewIntentRouter(stubBad, reg.Routing())
+	if err != nil {
+		t.Fatal(err)
+	}
+	dec := rBad.Classify(context.Background(), input)
+	if dec.Target != "imports/om-gitlab-ci-analyst" {
+		t.Fatalf("LLM 面失效时自然问法应被词表直击 om-gitlab 专家: target=%s source=%s reason=%s", dec.Target, dec.Source, dec.Reason)
+	}
+	// 守卫刀（高 conf 判对）：LLM 判 om-gitlab 被点名护住，同级不仲裁保持 LLM。
+	stubOK := &routeStubModel{reply: `{"route":"om-gitlab-ci-analyst","confidence":0.95,"reason":"CI 失败定位"}`}
+	rOK, err := intent.NewIntentRouter(stubOK, reg.Routing())
+	if err != nil {
+		t.Fatal(err)
+	}
+	decOK := rOK.Classify(context.Background(), input)
+	if decOK.Target != "imports/om-gitlab-ci-analyst" {
+		t.Fatalf("LLM 判对应保持: target=%s", decOK.Target)
+	}
+	if decOK.Arbitrated {
+		t.Fatalf("被点名时同级不应仲裁: %+v", decOK)
+	}
+}

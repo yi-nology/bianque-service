@@ -99,7 +99,14 @@ ssh $SSH_OPTS "${REMOTE}" "gzip -dc /tmp/bq43-image.tgz | ctr -n k8s.io images i
 log "健康闸取证"
 ssh $SSH_OPTS "${REMOTE}" "export KUBECONFIG=/etc/rancher/k3s/k3s.yaml; \
   POD=\$(kubectl -n ${NS} get pods -o name | grep -v web | head -1); \
-  kubectl -n ${NS} exec \${POD} -- ./bianque -version | head -1; \
+  PODVER=\$(kubectl -n ${NS} exec \${POD} -- ./bianque -version 2>/dev/null | head -1); \
+  echo pod-version=\${PODVER}; \
+  case \"\${PODVER}\" in *\"${VER}\"*) echo version-gate-ok ;; *) \
+    echo '版本失配——同提交重发=同镜像 tag=helm 零变化不滚动（批726 实弹事故），强制滚动重启'; \
+    kubectl -n ${NS} rollout restart deployment; kubectl -n ${NS} rollout status deployment --timeout=180s; \
+    POD=\$(kubectl -n ${NS} get pods -o name | grep -v web | head -1); \
+    kubectl -n ${NS} exec \${POD} -- ./bianque -version | head -1; \
+  ;; esac; \
   kubectl -n ${NS} exec \${POD} -- wget -qO- http://127.0.0.1:8900/readyz; echo"
 
 log "完成：rev+1 已上。回滚=helm upgrade ${REL} -n ${NS} ${CHART} --reuse-values --set image.tag=<旧tag>（旧镜像 ctr 仍在）"

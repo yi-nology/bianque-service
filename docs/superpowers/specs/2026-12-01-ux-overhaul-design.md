@@ -2,6 +2,7 @@
 
 - 日期：2026-12-01
 - 状态：已批准（用户令：方案 B，允许破坏性重构，extapi 同步适配）
+- **接管声明（2026-12-02，四轮评审 G39）**：批 D–H 由 [LoopForge 全生命周期程序 spec](2026-12-02-loopforge-full-lifecycle-design.md) 接管（其 §1：D/E/F 被 M2 吸收、G/H 被取代），**不再按本文独立执行**；批 A/B/C 后端契约面按原文并入其 M1a，前端消费面移交 M2。另注（其四轮评审实锤）：批 F「后端增加 plan_mode」与既有 `policy_mode=plan` 重叠，增量仅「批准后放行执行」；批 E「排队消息」的队列抽屉与 takeover 打断均已存在（`SessionControls.tsx`、`injectInput(takeover)`），增量仅编辑/引导/自动 promote。
 - 参照物：MiniMax Code（MCode）/ ZCode 会话交互范式
 - 仓库：后端 `bianque-service/`、前端 `bianque-frontend/`
 

@@ -28,6 +28,7 @@ import (
 	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/adjudicate"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/pressure"
+	"github.com/oekit/gormx/tenant"
 	"strings"
 
 	"gorm.io/gorm"
@@ -178,7 +179,7 @@ func (cx *Compactor) FoldAndClearStaleReport(db *gorm.DB, sess *model.Session) {
 	cx.FoldHistoryOnOverwrite(db, sess)
 	// ② 清终报位（读者不再看到上一轮结论）。经 SetSessionFinal 走**写边界单源**
 	// （禁直写 final_report 列），nil 投影 ⇒ 协议投影一并清空。
-	if err := repo.SetSessionFinal(context.Background(), db, sess.SessionID, "", nil); err != nil {
+	if err := repo.SetSessionFinal(tenant.WithoutScope(context.Background()), db, sess.SessionID, "", nil); err != nil { // 批734 治理面豁免
 		cx.LogWarn("session=%s 清旧终报失败（本轮读者仍会看到上一轮结论）: %v", sess.SessionID, err)
 	}
 }

@@ -9,6 +9,7 @@ package contract
 
 import (
 	"context"
+	"github.com/oekit/gormx/tenant"
 	"strings"
 	"time"
 
@@ -41,7 +42,10 @@ var NewDeltaPacer = hdelta.New
 // 也收这类极小的共享实现。
 
 func DetachedCtx() (context.Context, context.CancelFunc) {
-	return context.WithTimeout(context.Background(), 5*time.Second)
+	// 批734：编排 detached 面 = 跨会话治理面， WithoutScope（tenant 谓词按「当前
+	// 请求用户」过滤，而编排写目标由 sessionID 显式定位、与用户查询面无关；裸
+	// ctx 会落 default 桶把终态/恢复/收敛写面全部静默拦成 0 行——rev48 实弹）。
+	return context.WithTimeout(tenant.WithoutScope(context.Background()), 5*time.Second)
 }
 
 // DetachedFinalizeCtx 终态落库专用上下文（比 DetachedCtx 宽裕）。
@@ -62,7 +66,7 @@ func DetachedCtx() (context.Context, context.CancelFunc) {
 // 作用是给「DB 慢 / 竞争激烈」留余量；不影响会话级时限（另由
 // `contract.ErrSessionDeadline` 与 shared wall-clock 锚点管）。
 func DetachedFinalizeCtx() (context.Context, context.CancelFunc) {
-	return context.WithTimeout(context.Background(), 30*time.Second)
+	return context.WithTimeout(tenant.WithoutScope(context.Background()), 30*time.Second) // 批734 同上
 }
 
 // ApprovalGateSpec 审批闸门环节参数（plan 提审与链内人工闸门共用同一生命周期骨架，

@@ -27,6 +27,7 @@ import (
 	"context"
 	"encoding/json"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
+	"github.com/oekit/gormx/tenant"
 	"strings"
 	"time"
 
@@ -171,7 +172,7 @@ func (m *PressureMonitor) MeasurePressure(db *gorm.DB, sessionID string, segs ma
 	for _, n := range segs {
 		chars += n
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	ctx, cancel := context.WithTimeout(tenant.WithoutScope(context.Background()), 3*time.Second) // 批734 压力基线读=治理面
 	defer cancel()
 	return m.RequestPressure(ctx, db, sessionID, chars, routeWindow)
 }

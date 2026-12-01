@@ -7,6 +7,7 @@ import (
 	"crypto/tls"
 	"encoding/json"
 	"fmt"
+	"github.com/oekit/gormx/tenant"
 	"io"
 	"net/http"
 	"slices"
@@ -175,7 +176,7 @@ func (s *CredentialSvc) SetPackRequires(fn func() []agents.PackMeta) { s.packReq
 // 审计轨迹可见；时间线对未知类型静默）。局限：会话级归因（一次会话=一次运维接入），
 // 工具调用级回传需 ask-ops 扩展，暂缺。
 func (s *CredentialSvc) EmitUsed(sessionID, caseID, host string) {
-	row, err := s.store.Get(context.Background(), host)
+	row, err := s.store.Get(tenant.WithoutScope(context.Background()), host) // 批734 编排凭据解析=治理面
 	if err != nil || !row.Enabled {
 		return // 无同名凭证/已禁用：静默（localhost 等常规路径零开销）
 	}

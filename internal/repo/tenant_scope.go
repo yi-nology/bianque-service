@@ -10,6 +10,9 @@
 //	tenant ID := creator 列值（operator sub / anon:<cid> / 机器前缀身份）
 //	admin / 后台治理 / 分享主体 / isolation 关 → tenant.WithoutScope（显式逃生门，
 //	每处调用点带理由注释；这是此前「admin 隐式传空 creator 看全部」的显式化）
+//	编排 detached ctx（contract.DetachedCtx/FinalizeCtx 与同族散点：用量记账/
+//	终报清理/压力基线/凭据解析）→ WithoutScope：编排写目标由 sessionID 显式
+//	定位、跨会话治理面——裸 ctx 会落 default 桶把写面静默拦成 0 行（rev48 实弹）
 //	by-ID 单行取行（GetSession 等）→ 不设防（service 守卫面：CanView/CanManage
 //	必须先跨用户取行才能做 403 裁决；谓词会把跨用户取行打成 404 降级）
 //	Raw/Exec/字符串子查询/JOIN 列限定 → 回调不进（现状手拼条件保留）

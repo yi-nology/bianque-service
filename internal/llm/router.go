@@ -119,7 +119,8 @@ func BuildRoleModelRouter(ctx context.Context, base conf.LLMConfig, fast, deep, 
 		return atomicRouterState(&routerState{def: NewMockChatModel(), defName: "mock-model", judgeSlug: JudgeSlug, mock: true}), nil
 	}
 
-	gate := NewKeyedGate(base.CallConcurrency) // 0=不限（直通）；按模型名限在飞（批次四十四）
+	gate := NewKeyedGate(base.CallConcurrency)       // 0=不限（直通）；按模型名限在飞（批次四十四）
+	rpm := newRPMStore(base.RPMLimit, base.RPMBurst) // nil=不限直通（批739c：nil=链上无此层）
 
 	build := func(spec RoleSpec, modelName string) (einomodel.BaseChatModel, error) {
 		p, err := agentkitllm.NewOpenAIProvider(ctx, agentkitllm.OpenAIProviderConfig{
@@ -137,7 +138,7 @@ func BuildRoleModelRouter(ctx context.Context, base conf.LLMConfig, fast, deep, 
 		// 模型名另计额度）。工具参数规范化（批711 D14）贴 provider 内侧——出站历史
 		// 的最后一跳，loop/agentrun 全链必经（空/截断/非对象 arguments 在此收敛为
 		// "{}"，防网关 400 毒丸历史）。
-		return agentkitwrap.NewGovernorModel(NewToolArgsModel(p.Model()), modelName, gate), nil
+		return withRPM(agentkitwrap.NewGovernorModel(NewToolArgsModel(p.Model()), modelName, gate), modelName, rpm), nil
 	}
 
 	// wrapFailover 主模型 + 备份模型 failover 装饰（fallback 未配置/同名=原样返回）。
@@ -292,6 +293,7 @@ func BuildSpecChain(ctx context.Context, base conf.LLMConfig, spec RoleSpec) (ei
 		return nil, "", fmt.Errorf("档案档位不可用（缺模型名或密钥）")
 	}
 	gate := NewKeyedGate(base.CallConcurrency)
+	rpm := newRPMStore(base.RPMLimit, base.RPMBurst) // nil=不限直通（批739c）
 	build := func(modelName string) (einomodel.BaseChatModel, error) {
 		p, err := agentkitllm.NewOpenAIProvider(ctx, agentkitllm.OpenAIProviderConfig{
 			BaseURL: spec.BaseURL, APIKey: spec.APIKey, Model: modelName,
@@ -301,7 +303,7 @@ func BuildSpecChain(ctx context.Context, base conf.LLMConfig, spec RoleSpec) (ei
 			return nil, err
 		}
 		// 工具参数规范化（批711 D14）同主链：贴 provider 内侧，出站最后一跳。
-		return agentkitwrap.NewGovernorModel(NewToolArgsModel(p.Model()), modelName, gate), nil
+		return withRPM(agentkitwrap.NewGovernorModel(NewToolArgsModel(p.Model()), modelName, gate), modelName, rpm), nil
 	}
 	primary, err := build(spec.Model)
 	if err != nil {

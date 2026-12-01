@@ -10,12 +10,10 @@ import (
 	"strings"
 
 	"github.com/cloudwego/hertz/pkg/app"
-	"github.com/cloudwego/hertz/pkg/protocol/consts"
 	"github.com/oekit/logx"
 	"gorm.io/gorm"
 
 	mw "github.com/oekit/middleware"
-	"github.com/oekit/middleware/hmw"
 	"github.com/oekit/pkg/convert"
 	ekiterrors "github.com/oekit/pkg/errors"
 
@@ -23,7 +21,6 @@ import (
 	"github.com/oagentkit/rag/milvus"
 
 	"git.enjoye.top/enjoydream/bianque/internal/auth"
-	"git.enjoye.top/enjoydream/bianque/internal/errcode"
 	"git.enjoye.top/enjoydream/bianque/internal/mcpclient"
 	"git.enjoye.top/enjoydream/bianque/internal/service"
 	"github.com/yi-nology/goagent-kernel/eventbus"
@@ -235,69 +232,4 @@ func bindReq(c *app.RequestContext, req any, msgPrefix string) bool {
 		return false
 	}
 	return true
-}
-
-// codedResponse 扩展错误/语义码响应信封（批A2）：与 oekit mw.Response 同构（含顶层 "code"，
-// mw.ResponseMiddleware 识别 hasCodeField 不二次包壳），增量携带机器可读 error_code 字段。
-type codedResponse struct {
-	Code      int          `json:"code"`
-	ErrorCode errcode.Code `json:"error_code,omitempty"`
-	Data      any          `json:"data"`
-	Message   string       `json:"message"`
-	TraceID   string       `json:"trace_id"`
-}
-
-// failCodedLog 未注入 deps.Log 时的兜底日志器（与 oekit/middleware/fail.go 同款 Delegating 模式）。
-var failCodedLog = logx.Delegating("bianque-fail")
-
-func logCodedError(ctx context.Context, msg string, kvs ...any) {
-	if deps.Log != nil {
-		deps.Log.CtxError(ctx, msg, kvs...)
-		return
-	}
-	failCodedLog.CtxError(ctx, msg, kvs...)
-}
-
-// codedErrorResp 写入带机器可读 error_code 的统一错误信封并中断后续处理（c.Abort）。
-// wire 格式：{code: httpStatus, error_code: code, data: data, message: msg, trace_id: ...}。
-func codedErrorResp(c *app.RequestContext, httpStatus int, code errcode.Code, msg string, data any) {
-	if httpStatus < 100 || httpStatus >= 600 {
-		httpStatus = consts.StatusInternalServerError
-	}
-	c.JSON(httpStatus, codedResponse{
-		Code:      httpStatus,
-		ErrorCode: code,
-		Data:      data,
-		Message:   msg,
-		TraceID:   hmw.FromRequestContext(c),
-	})
-	c.Abort()
-}
-
-// failCoded 统一错误出口（批A2 信封桥）：依次匹配
-//  1. errcode.As(err) → 原样写出 CodedError（含 error_code 与可选 data）
-//  2. errcode.FromBizError(err) → 桥接 oekit BizError，按 HTTP 状态映射默认 error_code
-//  3. 其余未分类错误 → 落日志并回 500 INTERNAL_ERROR（不透传原始内部错误细节）
-func failCoded(ctx context.Context, c *app.RequestContext, err error) {
-	if err == nil {
-		return
-	}
-	if ce, ok := errcode.As(err); ok {
-		if cause := ce.Unwrap(); cause != nil {
-			logCodedError(ctx, "coded error cause", "error_code", ce.Code, "http_code", ce.HTTPCode, "msg", ce.Message, "cause", cause)
-		}
-		codedErrorResp(c, ce.HTTPCode, ce.Code, ce.Message, ce.Data)
-		return
-	}
-	if ce := errcode.FromBizError(err); ce != nil {
-		if be, ok := ekiterrors.AsBizError(err); ok {
-			if cause := be.Unwrap(); cause != nil {
-				logCodedError(ctx, "biz error cause", "biz_code", be.BizCode, "error_code", ce.Code, "msg", be.Message, "cause", cause)
-			}
-		}
-		codedErrorResp(c, ce.HTTPCode, ce.Code, ce.Message, ce.Data)
-		return
-	}
-	logCodedError(ctx, "internal error", logx.ErrKey, err)
-	codedErrorResp(c, consts.StatusInternalServerError, errcode.InternalError, "internal server error", nil)
 }

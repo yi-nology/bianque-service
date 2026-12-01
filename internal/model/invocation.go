@@ -72,6 +72,12 @@ func (Invocation) TableName() string { return "bq_invocation" }
 // InvocationScopeSep 账本作用域的环节分隔符（会话 + sep + 环节号）。
 const InvocationScopeSep = "#step:"
 
+// InvocationSpawnSep 账本作用域的派生子代理分隔符（批739d）：spawn 子代理与主环
+// 并发跑同一父会话，若共用裸会话锚点，kernel 快照序号闸与存储 CAS 会把后到者判
+// 「编排进度快照序号回退」拒掉（43 实弹 sess-1201-jsqt7xau dispatch_explore 3 路并发
+// 实锤）。子代理锚点 = 会话锚点 + 本分隔符 + spawn_id，天然独立 Loop/独立闸/独立行。
+const InvocationSpawnSep = "#spawn:"
+
 // InvocationScope 账本作用域：同一会话的**同一环节**共用一个账本，跨环节互不可见。
 //
 // 为什么不是会话级：loop 每次运行都是全新内存 checkpoint（历史不跨运行），
@@ -87,12 +93,15 @@ func InvocationScope(sessionID string, stepID uint64) string {
 	return sessionID + InvocationScopeSep + strconv.FormatUint(stepID, 10)
 }
 
-// InvocationBaseSession 作用域 → 所属会话（InvocationScope 的逆运算）。
+// InvocationBaseSession 作用域 → 所属会话（InvocationScope/spawn 后缀的逆运算）。
 //
-// 只在「含分隔符」时截断：会话 ID 本身不含 '#'（生成格式 sess-<mmdd>-<rand>），
-// 但外部导入/直构调用可能给出任意字符串——没有分隔符就原样返回（不猜）。
+// 按**首个 '#'** 截断（批739d）：会话 ID 生成格式不含 '#'（sess-<mmdd>-<rand>），
+// 作用域串的一切后缀（#step:N / #spawn:<id>）都接在首个 '#' 之后——按首 '#' 截断对
+// #step 与 #spawn 两种后缀都成立，且 GDPR 基会话列（repo_userdata/repo_session 按
+// 基会话删行）对 spawn 行不再漏删。此前按 "#step:" LastIndex 截断，spawn 后缀串会
+// 原样返回（无 #step: 分隔符）⇒ 基会话错。外部导入/直构的任意串：无 '#' 原样返回。
 func InvocationBaseSession(scope string) string {
-	if i := strings.LastIndex(scope, InvocationScopeSep); i >= 0 {
+	if i := strings.IndexByte(scope, '#'); i >= 0 {
 		return scope[:i]
 	}
 	return scope

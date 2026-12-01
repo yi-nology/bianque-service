@@ -6,7 +6,7 @@
 > 生成器：`internal/tooling/configref`（AST 读取声明处注释，故说明与代码同源）。
 > 未在此列出的键**会被拒载**（顶层配置严格模式：未知键启动即失败）。
 
-共 244 个配置键。
+共 246 个配置键。
 
 ## access_log
 
@@ -260,6 +260,8 @@
 | `llm.model` | `string` | 缺省链（快模型）：意图/聚合/stub |
 | `llm.pricing.<key>.input_per_m` | `float64` |  |
 | `llm.pricing.<key>.output_per_m` | `float64` |  |
+| `llm.rpm_burst` | `int` | RPMBurst 令牌桶突发容量（可选；缺省=rpm 本身）。 |
+| `llm.rpm_limit` | `int` | RPMLimit 单模型每分钟调用配额（批739c：43 实弹 sess-1201-jsqt7xau——dispatch_explore 3 路并发+主环+spawn 专家打爆网关 per-model RPM，attempt_retried×23/49 调用 12 分钟）。 按模型名令牌桶（rps=rpm/60，burst 缺省=整分钟配额容单分钟突刺），Wait 排队节奏化， 与在飞闸正交（等待不计在飞额度）。0=不限（缺省，行为不变）。 |
 | `llm.strong_model` | `string` | 强模型链：StrongPrefixes 前缀的 agent 走该模型 |
 | `llm.strong_prefixes` | `[]string` | StrongPrefixes 强模型链前缀（agent slug 前缀匹配）。空=内置默认 [workflow/heal-plan, specialists/security-assistant]（治理敏感/生成类）。 |
 | `llm.thinking_extra_body` | `map[string]any` | ThinkingExtraBody / FastExtraBody per-request 请求体扩展（批次二百五十八，经 agentkit v0.14.5 agentrun.ModelOptions→eino WithExtraFields 透传）：会话思考档 on/off 各自下发给供应商的 provider-specific 字段（如 DeepSeek 的 {"thinking":{"type":"enabled"}}、GLM 的 {"thinking":{"type":"enable"}}、部分端点 的 {"enable_thinking":true}/{"reasoning_effort":"high"}）。map[string]any 原样 并入 OpenAI 兼容请求体顶层。缺省空=零注入——思考档维持既有「换模型链」实现 （deep/fast 角色档切换），本字段是给「支持 thinking 参数直传而非仅换链」的端点 的可选升级，二者可并用。auto 档不下发（两 map 任一都不适用）。judge 治理链恒不 下发（合议质量不随会话档位漂移，同选模纪律）。 |

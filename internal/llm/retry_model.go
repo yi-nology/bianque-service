@@ -36,6 +36,7 @@ import (
 	einomodel "github.com/cloudwego/eino/components/model"
 	"github.com/cloudwego/eino/schema"
 	"github.com/oekit/concurrency/retry"
+	retryhttpx "github.com/oekit/concurrency/retry/httpx"
 )
 
 // 限流重试参数（全链通用常量；429 重试对生产同样是无害自愈，不做配置面）。
@@ -168,13 +169,16 @@ func (m *RetryModel) Stream(ctx context.Context, input []*schema.Message, opts .
 	return m.inner.Stream(ctx, input, opts...)
 }
 
-// retryConfig 退避参数（委派上游 retry 的单一实现）。
+// retryConfig 退避参数（委派上游 retry 的单一实现）。DelayHint 接 oekit retry/httpx
+// 的 Retry-After 提取（批739c 白捡红利：网关回 Retry-After 时按服务端建议退避，
+// 仍受 MaxDelay 封顶——网关侧调节信号优先于本地猜测）。
 func (m *RetryModel) retryConfig() retry.Config {
 	return retry.Config{
 		Attempts:    m.maxRetries + 1, // 总尝试次数（含首次）：5 次重试 = 6 次尝试
 		Delay:       m.baseDelay,
 		Exponential: true, // Delay*2^(n-1)：2s/4s/8s/16s/32s
 		JitterRatio: retryJitterRatio,
+		DelayHint:   retryhttpx.RetryAfterHint(),
 		// 只有限流形态才重试；其余错误原样透传（与旧实现同语义）。
 		Retryable: isThrottled,
 	}

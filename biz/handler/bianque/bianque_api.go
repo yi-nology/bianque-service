@@ -329,7 +329,16 @@ func GetSessionEvents(ctx context.Context, c *app.RequestContext) {
 	}
 	// frames=report 帧档（批C1）：报告档两路（JSON 回填 + SSE emit）都按白名单单源
 	// events.AllowReportFrame 过滤；缺省（空）全量语义不变——老前端零回归。
+	// 批740 I-1 清偿：JSON 回填两路升级为 repo 级 WHERE type IN 下推——kind 集合单源
+	// events.ReportFrameKinds（repo-no-upward 禁 repo 上溯本包，由本层搬运），密集单
+	// 类型带不再把白名单帧挤出取页窗口（取页后过滤形态下 before= 空页假放尽、after=
+	// 恒空）。filterReportRows 保留为线缆面兜底闸（下推后逐页恒等，零增量成本）；
+	// SSE emit 闸不变（实时直投不经 repo 查询）。
 	reportOnly := q.Frames == FramesReport
+	var reportKinds []string // nil=不推下（缺省全量语义零变化）
+	if reportOnly {
+		reportKinds = events.ReportFrameKinds()
+	}
 	// JSON 回填模式（批次一百八十）：选会话时 REST 拉存量事件，时间线渲染不再依赖
 	// SSE 连接健康（容器重启/断线窗口不丢对话上下文）；SSE 流式路径只管实时增量。
 	// 不走 sseAcquire（非长连接，无连接数配额面）。
@@ -338,7 +347,7 @@ func GetSessionEvents(ctx context.Context, c *app.RequestContext) {
 		// 最近 limit 条（升序）——前端「加载更早」补拉 store 千条窗之前的段；与 after=
 		// 前向分页互斥（批B4 契约化：同传 400 而非静默优先）。
 		if q.Before > 0 {
-			evs, err := repo.ListEventsBefore(ctx, deps.DB, req.SessionID, q.Before, q.Limit)
+			evs, err := repo.ListEventsKindsBefore(ctx, deps.DB, req.SessionID, q.Before, q.Limit, reportKinds)
 			if err != nil {
 				failCoded(ctx, c, err)
 				return
@@ -346,7 +355,7 @@ func GetSessionEvents(ctx context.Context, c *app.RequestContext) {
 			mw.SuccessResp(c, filterReportRows(reportOnly, toBusEventRows(evs)))
 			return
 		}
-		evs, err := repo.ListEvents(ctx, deps.DB, req.SessionID, q.After, q.Limit)
+		evs, err := repo.ListEventsKinds(ctx, deps.DB, req.SessionID, q.After, q.Limit, reportKinds)
 		if err != nil {
 			failCoded(ctx, c, err)
 			return

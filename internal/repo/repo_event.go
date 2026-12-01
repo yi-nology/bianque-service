@@ -93,8 +93,25 @@ func PruneOldEvents(ctx context.Context, db *gorm.DB, olderThan time.Time, batch
 
 // ListEvents 会话事件（SSE 断线续看按 afterID）。
 func ListEvents(ctx context.Context, db *gorm.DB, sessionID string, afterID uint64, limit int) ([]model.Event, error) {
+	return ListEventsKinds(ctx, db, sessionID, afterID, limit, nil)
+}
+
+// ListEventsKinds 会话事件的帧类型下推形态（批740，C1 评审 I-1 清偿）：kinds 非空 ⇒
+// 追加 WHERE type IN (kinds)——取页即在类型子集上执行。报告档（frames=report）据此
+// 把白名单四帧收窄推到 SQL 侧：密集单类型带（数百行连续 text_delta）不再把白名单帧
+// 挤出取页窗口——取页后过滤形态下 before= 翻页遇带空页假放尽（无游标可续、中段
+// 白名单帧永远到不了）、after= 续传恒空且游标无法越带。
+//
+// kinds 为 nil/空集 ⇒ 不加 type 条件（缺省全量语义不变：无 frames 参数的查询零变化，
+// NULL/空集参数=不推下）。repo 不 import engine/events（architecture-policy
+// repo-no-upward 禁数据层上溯编排层）：kind 集合由调用方从 events.ReportFrameKinds()
+// 搬运，repo 只认 []string。
+func ListEventsKinds(ctx context.Context, db *gorm.DB, sessionID string, afterID uint64, limit int, kinds []string) ([]model.Event, error) {
 	var out []model.Event
 	q := db.WithContext(ctx).Where("session_id = ?", sessionID)
+	if len(kinds) > 0 {
+		q = q.Where("type IN ?", kinds)
+	}
 	if afterID > 0 {
 		q = q.Where("id > ?", afterID)
 	}
@@ -106,8 +123,19 @@ func ListEvents(ctx context.Context, db *gorm.DB, sessionID string, afterID uint
 // 最近 limit 条，升序返回（与 ListEvents 同线序契约）——DESC 取尾再反转（ASC+Limit
 // 只会拿到最早 N 条，同 ListEventsByType 打法）。beforeID=0 当全量头部（id 下无界）。
 func ListEventsBefore(ctx context.Context, db *gorm.DB, sessionID string, beforeID uint64, limit int) ([]model.Event, error) {
+	return ListEventsKindsBefore(ctx, db, sessionID, beforeID, limit, nil)
+}
+
+// ListEventsKindsBefore 向后翻页的帧类型下推形态（批740，同 ListEventsKinds 口径）：
+// kinds 非空 ⇒ WHERE type IN (kinds)——DESC 取尾在**类型子集**上执行（每页必含
+// kinds 内帧、游标可越密集单类型带推进），不是取页后过滤。kinds 为 nil/空集 ⇒ 语义
+// 与 ListEventsBefore 全等（缺省全量零变化）。
+func ListEventsKindsBefore(ctx context.Context, db *gorm.DB, sessionID string, beforeID uint64, limit int, kinds []string) ([]model.Event, error) {
 	var out []model.Event
 	q := db.WithContext(ctx).Where("session_id = ?", sessionID)
+	if len(kinds) > 0 {
+		q = q.Where("type IN ?", kinds)
+	}
 	if beforeID > 0 {
 		q = q.Where("id < ?", beforeID)
 	}

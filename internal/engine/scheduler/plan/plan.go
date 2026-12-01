@@ -129,10 +129,14 @@ func (p *Planner) MaybeSubmitDirectPlan(ctx context.Context, sess *model.Session
 			expert = &steps[len(steps)-1] // 直派专家环节（seq 最大者=刚落库的报告载体）
 		} else {
 			// 修订重提（批F1）：带驳回意见重跑直派专家一轮（挂会话最新环节之后）。
-			plan, _ = p.reviseDirectPlan(ctx, sess, target, plan, reviseNote)
-			if plan == nil {
-				return final, nil // 修订环节失败已被 reviseDirectPlan 记账，按原报告收口
+			revised, rerr := p.reviseDirectPlan(ctx, sess, target, plan, reviseNote)
+			if rerr != nil {
+				// 修订是增益面：环节失败不炸整轮，按原报告收口（直派驳回收口既有兜底）。
+				// 内部已有细粒度 LogWarn，这里补记驳回意见上下文便于排障对账。
+				p.LogWarn("直派修订重提失败（按原报告收口）: session=%s revise_note=%q err=%v", sess.SessionID, reviseNote, rerr)
+				return final, nil
 			}
+			plan = revised
 			if plan.Recommendation == nil || plan.Recommendation.Action == protocol.ActionNone || !plan.Recommendation.RequiresApproval {
 				return plan, nil // 修订后权衡无需执行/无需审批
 			}
@@ -750,6 +754,10 @@ func planExecuteRequested(ctx context.Context, db *gorm.DB, sessionID, approvalI
 					return true
 				}
 			}
+		}
+		// 末次迭代不再睡（批F1 fix I-1①）：读不到就是读不到，白等 150ms 纯延迟。
+		if i == planExecuteRequestedRetry-1 {
+			return false
 		}
 		select {
 		case <-ctx.Done():

@@ -226,6 +226,133 @@ func TestPlanDecideExecuteContract(t *testing.T) {
 	if frameFor("ap-plan-f1-default") {
 		t.Fatalf("缺省（execute=false）不得落意图帧——现状 FinalizePlanOnly 语义零漂移")
 	}
+
+	// (d) delegate + execute 互斥（批F1 fix I-1②）：委派不是决策（单据保持 pending、
+	// 不签执行 token），execute 意图无承载点——静默丢弃=参数被忽略的哑错误，显式
+	// 400 + REQ_INVALID（与「非 plan 单 execute=true」同一互斥拒绝口径）。
+	mkApproval("ap-plan-f1-delegate", "plan")
+	w = ut.PerformRequest(h.Engine, http.MethodPost, "/api/v1/approvals/ap-plan-f1-delegate/decide",
+		&ut.Body{Body: strings.NewReader(`{"decision":"delegate","execute":true,"delegate_to":"bob"}`), Len: 58},
+		ut.Header{Key: "Content-Type", Value: "application/json"})
+	if w.Code != http.StatusBadRequest {
+		t.Fatalf("delegate+execute 组合应 400 拒收（互斥参数显式拒），实得 %d: %s", w.Code, w.Body.String())
+	}
+	env = decodeEnvelope(t, w.Body.Bytes())
+	if env["error_code"] != "REQ_INVALID" {
+		t.Fatalf("delegate+execute 应 error_code=REQ_INVALID，信封: %#v", env)
+	}
+	if rowStatus("ap-plan-f1-delegate") != model.ApprovalPending {
+		t.Fatalf("互斥拒收后单据必须仍 pending（委派未发生），实得 %s", rowStatus("ap-plan-f1-delegate"))
+	}
+}
+
+// TestPlanDecideExecuteL4TwoStrikeContract 批F1 fix I-1：L4 双确认×execute 契约钉。
+//
+// 合同显性化：意图帧只在「落定 approved 终态的那一击」携带 execute=true 才生效——
+// 第一击是对上游 MarkL4First 的首确认受理（ok=true 但单仍 pending，非终态），刻意
+// 不落帧（帧语义=终态 approved 的执行意图，抢跑会让第二击否决不了第一击的 execute）；
+// 因此 **第二击必须再次携带 execute=true**，否则第一击的意图静默丢弃、引擎回落
+// plan-only（FinalizePlanOnly 兜底由引擎钉 TestPlanModeApprovedWithoutIntentFinalizesOnly
+// 合围）。三个分支全钉：
+//  (a) 第一击 approve+execute：受理 200、单仍 pending、L4FirstAt 落定、无意图帧（正确形态）；
+//  (b) 第二击 approve+execute：终态 approved + 意图帧落定（执行分支生效）；
+//  (c) 第二击 approve 不带 execute：终态 approved + 无意图帧（意图丢弃=plan-only，合同内行为）。
+func TestPlanDecideExecuteL4TwoStrikeContract(t *testing.T) {
+	ctx := context.Background()
+	db := servicetest.OpenIsoDB(t)
+	if err := db.AutoMigrate(&model.Approval{}, &model.Event{}); err != nil {
+		t.Fatalf("migrate: %v", err)
+	}
+	bus := eventbus.New()
+	svc := service.NewApprovalSvc(db, bus, time.Hour, "test-secret")
+	old := deps
+	t.Cleanup(func() { deps = old })
+	deps = Deps{DB: db, Approvals: svc}
+	h := server.New()
+	h.POST("/api/v1/approvals/:approval_id/decide", Decide)
+
+	const phrase = "确认执行 plan" // = gapproval.L4Phrase("plan")（上游 store.go:162）
+	mkL4Plan := func(id string) {
+		t.Helper()
+		if err := repo.CreateApproval(ctx, db, &model.Approval{
+			ApprovalID: id, SessionID: "sess-f1-l4", CaseID: "case-f1-l4", PlanHash: "hash-" + id,
+			RequestType: "plan", RiskLevel: 4, Status: model.ApprovalPending, // RiskL4=4
+			ExpiresAt: time.Now().Add(time.Hour),
+		}); err != nil {
+			t.Fatalf("落 L4 plan 审批单 %s: %v", id, err)
+		}
+	}
+	decide := func(id, body string, n int) *ut.ResponseRecorder {
+		t.Helper()
+		return ut.PerformRequest(h.Engine, http.MethodPost, "/api/v1/approvals/"+id+"/decide",
+			&ut.Body{Body: strings.NewReader(body), Len: n},
+			ut.Header{Key: "Content-Type", Value: "application/json"})
+	}
+	rowOf := func(id string) *model.Approval {
+		t.Helper()
+		row, err := repo.GetApproval(ctx, db, id)
+		if err != nil {
+			t.Fatalf("读审批单 %s: %v", id, err)
+		}
+		return row
+	}
+	frameFor := func(approvalID string) bool {
+		t.Helper()
+		evs, err := repo.ListEventsByType(ctx, db, "sess-f1-l4", kindApprovalExecuteRequested, 10)
+		if err != nil {
+			t.Fatalf("读意图帧: %v", err)
+		}
+		for _, ev := range evs {
+			var p struct {
+				ApprovalID string `json:"approval_id"`
+			}
+			if json.Unmarshal(ev.Payload, &p) == nil && p.ApprovalID == approvalID {
+				return true
+			}
+		}
+		return false
+	}
+
+	// (a)(b) 同一张单走完两击：第二击带 execute → 意图帧落定生效。
+	mkL4Plan("ap-l4-exec")
+	w := decide("ap-l4-exec", `{"decision":"approved","execute":true,"confirm_phrase":"`+phrase+`"}`, 75)
+	if w.Code != http.StatusOK {
+		t.Fatalf("L4 第一击（带短语+execute）应受理 200，实得 %d: %s", w.Code, w.Body.String())
+	}
+	first := rowOf("ap-l4-exec")
+	if first.Status != model.ApprovalPending || first.L4FirstAt == nil {
+		t.Fatalf("L4 第一击应=首确认受理（仍 pending + L4FirstAt 落定），实得 status=%s l4_first_at=%v",
+			first.Status, first.L4FirstAt)
+	}
+	if frameFor("ap-l4-exec") {
+		t.Fatalf("第一击非终态不得落意图帧（帧语义=approved 终态的执行意图）")
+	}
+	w = decide("ap-l4-exec", `{"decision":"approved","execute":true,"confirm_phrase":"`+phrase+`"}`, 75)
+	if w.Code != http.StatusOK {
+		t.Fatalf("L4 第二击（带短语+execute）应 200，实得 %d: %s", w.Code, w.Body.String())
+	}
+	if rowOf("ap-l4-exec").Status != model.ApprovalApproved {
+		t.Fatalf("L4 第二击应落 approved 终态，实得 %s", rowOf("ap-l4-exec").Status)
+	}
+	if !frameFor("ap-l4-exec") {
+		t.Fatalf("第二击携带 execute=true 必须落意图帧（执行分支生效——「第二击必须带 execute」合同的正例）")
+	}
+
+	// (c) 独立一张单：第一击带 execute、第二击不带 → 意图静默丢弃（无帧，plan-only 回落）。
+	mkL4Plan("ap-l4-noexec")
+	if w = decide("ap-l4-noexec", `{"decision":"approved","execute":true,"confirm_phrase":"`+phrase+`"}`, 75); w.Code != http.StatusOK {
+		t.Fatalf("L4 第一击应受理 200，实得 %d: %s", w.Code, w.Body.String())
+	}
+	w = decide("ap-l4-noexec", `{"decision":"approved","confirm_phrase":"`+phrase+`"}`, 60)
+	if w.Code != http.StatusOK {
+		t.Fatalf("L4 第二击（不带 execute）应 200，实得 %d: %s", w.Code, w.Body.String())
+	}
+	if rowOf("ap-l4-noexec").Status != model.ApprovalApproved {
+		t.Fatalf("L4 第二击应落 approved 终态，实得 %s", rowOf("ap-l4-noexec").Status)
+	}
+	if frameFor("ap-l4-noexec") {
+		t.Fatalf("第二击不带 execute 不得落意图帧——第一击意图被丢弃、引擎回落 plan-only（合同内行为，F2 卡片两击都须带 execute）")
+	}
 }
 
 // ── 引擎侧测试替身（recovery_test fakeCore 同款形态）────────────────────────

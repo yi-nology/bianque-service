@@ -610,6 +610,14 @@ func Decide(ctx context.Context, c *app.RequestContext) {
 	// 决策——单据保持 pending，confirm_phrase/approved_steps/scope 均不适用（红线：
 	// 不触 approved/rejected 的决策内核，不签执行 token）。
 	if req.Decision == "delegate" {
+		// 批F1 fix I-1：delegate 与 execute 互斥——委派不触决策内核，execute 意图没有
+		// 承载点，静默丢弃=参数被忽略的哑错误；显式 400 与「非 plan 单 execute=true」
+		// 同一互斥拒绝口径（互斥参数一律显式拒，不做静默降级）。
+		if req.GetExecute() {
+			codedErrorResp(c, consts.StatusBadRequest, errcode.ReqInvalid,
+				"decision=delegate 不受理 execute（委派不是决策，无执行意图承载点）", nil)
+			return
+		}
 		delegateTo := strings.TrimSpace(req.GetDelegateTo()) // M-1：回显与校验同用归一值（svc 层再 Trim 一次是幂等防御）
 		a, derr := deps.Approvals.Delegate(ctx, req.ApprovalID, operator, delegateTo, req.Note)
 		if derr != nil {

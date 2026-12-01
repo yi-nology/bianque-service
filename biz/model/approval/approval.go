@@ -31,6 +31,8 @@ type ApprovalView struct {
 	CreatedAt string `thrift:"created_at,14" form:"created_at" json:"created_at" query:"created_at"`
 	// 批736：部分放行步骤集 JSON 串（空=全量放行）
 	ApprovedSteps string `thrift:"approved_steps,15" form:"approved_steps" json:"approved_steps" query:"approved_steps"`
+	// 批C3：pending 单当前被委派决策人（bq_event approval_delegated 帧投影，零 DDL；未委派为空）
+	DelegatedTo *string `thrift:"delegated_to,16,optional" form:"delegated_to" json:"delegated_to,omitempty" query:"delegated_to"`
 }
 
 func NewApprovalView() *ApprovalView {
@@ -110,6 +112,15 @@ func (p *ApprovalView) GetApprovedSteps() (v string) {
 	return p.ApprovedSteps
 }
 
+var ApprovalView_DelegatedTo_DEFAULT string
+
+func (p *ApprovalView) GetDelegatedTo() (v string) {
+	if !p.IsSetDelegatedTo() {
+		return ApprovalView_DelegatedTo_DEFAULT
+	}
+	return *p.DelegatedTo
+}
+
 var fieldIDToName_ApprovalView = map[int16]string{
 	1:  "approval_id",
 	2:  "case_id",
@@ -126,6 +137,7 @@ var fieldIDToName_ApprovalView = map[int16]string{
 	13: "decided_at",
 	14: "created_at",
 	15: "approved_steps",
+	16: "delegated_to",
 }
 
 func (p *ApprovalView) IsSetL4FirstAt() bool {
@@ -134,6 +146,10 @@ func (p *ApprovalView) IsSetL4FirstAt() bool {
 
 func (p *ApprovalView) IsSetDecidedAt() bool {
 	return p.DecidedAt != nil
+}
+
+func (p *ApprovalView) IsSetDelegatedTo() bool {
+	return p.DelegatedTo != nil
 }
 
 func (p *ApprovalView) Read(iprot thrift.TProtocol) (err error) {
@@ -270,6 +286,14 @@ func (p *ApprovalView) Read(iprot thrift.TProtocol) (err error) {
 		case 15:
 			if fieldTypeId == thrift.STRING {
 				if err = p.ReadField15(iprot); err != nil {
+					goto ReadFieldError
+				}
+			} else if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		case 16:
+			if fieldTypeId == thrift.STRING {
+				if err = p.ReadField16(iprot); err != nil {
 					goto ReadFieldError
 				}
 			} else if err = iprot.Skip(fieldTypeId); err != nil {
@@ -469,6 +493,17 @@ func (p *ApprovalView) ReadField15(iprot thrift.TProtocol) error {
 	p.ApprovedSteps = _field
 	return nil
 }
+func (p *ApprovalView) ReadField16(iprot thrift.TProtocol) error {
+
+	var _field *string
+	if v, err := iprot.ReadString(); err != nil {
+		return err
+	} else {
+		_field = &v
+	}
+	p.DelegatedTo = _field
+	return nil
+}
 
 func (p *ApprovalView) Write(oprot thrift.TProtocol) (err error) {
 	var fieldId int16
@@ -534,6 +569,10 @@ func (p *ApprovalView) Write(oprot thrift.TProtocol) (err error) {
 		}
 		if err = p.writeField15(oprot); err != nil {
 			fieldId = 15
+			goto WriteFieldError
+		}
+		if err = p.writeField16(oprot); err != nil {
+			fieldId = 16
 			goto WriteFieldError
 		}
 	}
@@ -813,6 +852,25 @@ WriteFieldEndError:
 	return thrift.PrependError(fmt.Sprintf("%T write field 15 end error: ", p), err)
 }
 
+func (p *ApprovalView) writeField16(oprot thrift.TProtocol) (err error) {
+	if p.IsSetDelegatedTo() {
+		if err = oprot.WriteFieldBegin("delegated_to", thrift.STRING, 16); err != nil {
+			goto WriteFieldBeginError
+		}
+		if err := oprot.WriteString(*p.DelegatedTo); err != nil {
+			return err
+		}
+		if err = oprot.WriteFieldEnd(); err != nil {
+			goto WriteFieldEndError
+		}
+	}
+	return nil
+WriteFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 16 begin error: ", p), err)
+WriteFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 16 end error: ", p), err)
+}
+
 func (p *ApprovalView) String() string {
 	if p == nil {
 		return "<nil>"
@@ -830,6 +888,8 @@ type DecideReq struct {
 	Scope string `thrift:"scope,6" form:"scope" json:"scope" query:"scope"`
 	// 批736：部分放行步骤集（1-based 与 plan steps 对齐）；空/缺省=全量放行
 	ApprovedSteps []int64 `thrift:"approved_steps,7,optional,list<i64>" form:"approved_steps" json:"approved_steps,omitempty" query:"approved_steps"`
+	// 批C3：decision="delegate" 时的受委派人（校验链见 ApprovalSvc.Delegate：非空/≠委派人/单 pending/非 L4/目标持 PermApprovalDecide 且未停用）
+	DelegateTo *string `thrift:"delegate_to,8,optional" form:"delegate_to" json:"delegate_to,omitempty" query:"delegate_to"`
 }
 
 func NewDecideReq() *DecideReq {
@@ -868,6 +928,15 @@ func (p *DecideReq) GetApprovedSteps() (v []int64) {
 	return p.ApprovedSteps
 }
 
+var DecideReq_DelegateTo_DEFAULT string
+
+func (p *DecideReq) GetDelegateTo() (v string) {
+	if !p.IsSetDelegateTo() {
+		return DecideReq_DelegateTo_DEFAULT
+	}
+	return *p.DelegateTo
+}
+
 var fieldIDToName_DecideReq = map[int16]string{
 	1: "approval_id",
 	2: "decision",
@@ -875,10 +944,15 @@ var fieldIDToName_DecideReq = map[int16]string{
 	5: "confirm_phrase",
 	6: "scope",
 	7: "approved_steps",
+	8: "delegate_to",
 }
 
 func (p *DecideReq) IsSetApprovedSteps() bool {
 	return p.ApprovedSteps != nil
+}
+
+func (p *DecideReq) IsSetDelegateTo() bool {
+	return p.DelegateTo != nil
 }
 
 func (p *DecideReq) Read(iprot thrift.TProtocol) (err error) {
@@ -945,6 +1019,14 @@ func (p *DecideReq) Read(iprot thrift.TProtocol) (err error) {
 		case 7:
 			if fieldTypeId == thrift.LIST {
 				if err = p.ReadField7(iprot); err != nil {
+					goto ReadFieldError
+				}
+			} else if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		case 8:
+			if fieldTypeId == thrift.STRING {
+				if err = p.ReadField8(iprot); err != nil {
 					goto ReadFieldError
 				}
 			} else if err = iprot.Skip(fieldTypeId); err != nil {
@@ -1063,6 +1145,17 @@ func (p *DecideReq) ReadField7(iprot thrift.TProtocol) error {
 	p.ApprovedSteps = _field
 	return nil
 }
+func (p *DecideReq) ReadField8(iprot thrift.TProtocol) error {
+
+	var _field *string
+	if v, err := iprot.ReadString(); err != nil {
+		return err
+	} else {
+		_field = &v
+	}
+	p.DelegateTo = _field
+	return nil
+}
 
 func (p *DecideReq) Write(oprot thrift.TProtocol) (err error) {
 	var fieldId int16
@@ -1092,6 +1185,10 @@ func (p *DecideReq) Write(oprot thrift.TProtocol) (err error) {
 		}
 		if err = p.writeField7(oprot); err != nil {
 			fieldId = 7
+			goto WriteFieldError
+		}
+		if err = p.writeField8(oprot); err != nil {
+			fieldId = 8
 			goto WriteFieldError
 		}
 	}
@@ -1224,6 +1321,25 @@ WriteFieldEndError:
 	return thrift.PrependError(fmt.Sprintf("%T write field 7 end error: ", p), err)
 }
 
+func (p *DecideReq) writeField8(oprot thrift.TProtocol) (err error) {
+	if p.IsSetDelegateTo() {
+		if err = oprot.WriteFieldBegin("delegate_to", thrift.STRING, 8); err != nil {
+			goto WriteFieldBeginError
+		}
+		if err := oprot.WriteString(*p.DelegateTo); err != nil {
+			return err
+		}
+		if err = oprot.WriteFieldEnd(); err != nil {
+			goto WriteFieldEndError
+		}
+	}
+	return nil
+WriteFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 8 begin error: ", p), err)
+WriteFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 8 end error: ", p), err)
+}
+
 func (p *DecideReq) String() string {
 	if p == nil {
 		return "<nil>"
@@ -1234,6 +1350,8 @@ func (p *DecideReq) String() string {
 
 type DecideView struct {
 	Status string `thrift:"status,1" form:"status" json:"status" query:"status"`
+	// 批C3：decision="delegate" 时回显受委派人（status 恒 pending）；常规决策为空
+	DelegatedTo *string `thrift:"delegated_to,2,optional" form:"delegated_to" json:"delegated_to,omitempty" query:"delegated_to"`
 }
 
 func NewDecideView() *DecideView {
@@ -1247,8 +1365,22 @@ func (p *DecideView) GetStatus() (v string) {
 	return p.Status
 }
 
+var DecideView_DelegatedTo_DEFAULT string
+
+func (p *DecideView) GetDelegatedTo() (v string) {
+	if !p.IsSetDelegatedTo() {
+		return DecideView_DelegatedTo_DEFAULT
+	}
+	return *p.DelegatedTo
+}
+
 var fieldIDToName_DecideView = map[int16]string{
 	1: "status",
+	2: "delegated_to",
+}
+
+func (p *DecideView) IsSetDelegatedTo() bool {
+	return p.DelegatedTo != nil
 }
 
 func (p *DecideView) Read(iprot thrift.TProtocol) (err error) {
@@ -1273,6 +1405,14 @@ func (p *DecideView) Read(iprot thrift.TProtocol) (err error) {
 		case 1:
 			if fieldTypeId == thrift.STRING {
 				if err = p.ReadField1(iprot); err != nil {
+					goto ReadFieldError
+				}
+			} else if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		case 2:
+			if fieldTypeId == thrift.STRING {
+				if err = p.ReadField2(iprot); err != nil {
 					goto ReadFieldError
 				}
 			} else if err = iprot.Skip(fieldTypeId); err != nil {
@@ -1318,6 +1458,17 @@ func (p *DecideView) ReadField1(iprot thrift.TProtocol) error {
 	p.Status = _field
 	return nil
 }
+func (p *DecideView) ReadField2(iprot thrift.TProtocol) error {
+
+	var _field *string
+	if v, err := iprot.ReadString(); err != nil {
+		return err
+	} else {
+		_field = &v
+	}
+	p.DelegatedTo = _field
+	return nil
+}
 
 func (p *DecideView) Write(oprot thrift.TProtocol) (err error) {
 	var fieldId int16
@@ -1327,6 +1478,10 @@ func (p *DecideView) Write(oprot thrift.TProtocol) (err error) {
 	if p != nil {
 		if err = p.writeField1(oprot); err != nil {
 			fieldId = 1
+			goto WriteFieldError
+		}
+		if err = p.writeField2(oprot); err != nil {
+			fieldId = 2
 			goto WriteFieldError
 		}
 	}
@@ -1362,6 +1517,25 @@ WriteFieldBeginError:
 	return thrift.PrependError(fmt.Sprintf("%T write field 1 begin error: ", p), err)
 WriteFieldEndError:
 	return thrift.PrependError(fmt.Sprintf("%T write field 1 end error: ", p), err)
+}
+
+func (p *DecideView) writeField2(oprot thrift.TProtocol) (err error) {
+	if p.IsSetDelegatedTo() {
+		if err = oprot.WriteFieldBegin("delegated_to", thrift.STRING, 2); err != nil {
+			goto WriteFieldBeginError
+		}
+		if err := oprot.WriteString(*p.DelegatedTo); err != nil {
+			return err
+		}
+		if err = oprot.WriteFieldEnd(); err != nil {
+			goto WriteFieldEndError
+		}
+	}
+	return nil
+WriteFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 2 begin error: ", p), err)
+WriteFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 2 end error: ", p), err)
 }
 
 func (p *DecideView) String() string {

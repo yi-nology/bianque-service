@@ -56,6 +56,7 @@ import (
 	workspace "git.enjoye.top/enjoydream/bianque/biz/model/workspace"
 	kbsvc "git.enjoye.top/enjoydream/bianque/internal/service/knowledge"
 	"github.com/cloudwego/hertz/pkg/app"
+	"github.com/oekit/gormx/tenant"
 	"github.com/oagentkit/rag"
 	"github.com/oagentkit/rag/milvus"
 	"github.com/oagentkit/textx/textutil"
@@ -484,7 +485,13 @@ func GetApproval(ctx context.Context, c *app.RequestContext) {
 		return
 	}
 	// 不回显 decide_token_hash（安全）。session_id 供 IM 卡片决策回链定位会话。
-	mw.SuccessResp(c, toApprovalView(a))
+	// 批C3：pending 单透出当前被委派人（bq_event approval_delegated 帧投影）——
+	// 详情卡据此渲染「已委派给 X」；列表面不填（逐行投影是 N 次事件查询，列表无此消费）。
+	view := toApprovalView(a)
+	if a.Status == model.ApprovalPending {
+		view.DelegatedTo = optStr(deps.Approvals.DelegatedTo(ctx, a.ApprovalID))
+	}
+	mw.SuccessResp(c, view)
 }
 
 // Decide .
@@ -515,8 +522,23 @@ func Decide(ctx context.Context, c *app.RequestContext) {
 		}
 		a, err := deps.Approvals.Get(ctx, req.ApprovalID)
 		if err != nil {
-			failCoded(ctx, c, err)
-			return
+			// 委派救援读（批C3 现场调整）：isolation 开启时 bq_approval 的 creator 谓词把
+			// 被委派人锁在自己的桶里——提审人的单对被委派人是 404（属主闸与委派放行闸
+			// 都到不了，委派决策链断裂）。仅当「单真实存在 + 委派投影命中本人 + 被委派人
+			// ≠提审人」三条件齐时才以 WithoutScope 续行（与分享主体同一逃生门纪律，
+			// 授权依据=委派投影本身）；否则按原 404 口径放行（不泄露存在性，批735 口径零变）。
+			if !repo.IsNotFound(err) {
+				failCoded(ctx, c, err)
+				return
+			}
+			a2, gerr := deps.Approvals.Get(tenant.WithoutScope(ctx), req.ApprovalID)
+			delegated := deps.Approvals.DelegatedTo(tenant.WithoutScope(ctx), req.ApprovalID)
+			if gerr != nil || delegated != viewer.Identity || a2.CreatedBy == viewer.Identity {
+				failCoded(ctx, c, err)
+				return
+			}
+			a = a2
+			ctx = tenant.WithoutScope(ctx) // 后续 svc.Decide 的条件更新同样受 creator 谓词罩，必须同口径逃生
 		}
 		// ask_user 提问卡（批次二百五十一）：提审人恒空（引擎自提，无「本人提审」面），
 		// 回答者是会话对象而非提审方——决策权=会话属主或 admin（manageGuard 同口径）。
@@ -531,8 +553,16 @@ func Decide(ctx context.Context, c *app.RequestContext) {
 				return
 			}
 		} else if a.CreatedBy != viewer.Identity {
-			failCoded(ctx, c, errcode.New(errcode.ApprovalForbidden, consts.StatusForbidden, "仅可决策本人提审的审批单"))
-			return
+			// 委派放行（批C3）：单据已被委派给当前登录者且被委派人≠提审人 ⇒ 决策权
+			// 已合法转移，属主闸放行。校验链在 svc.Delegate 单源——被委派人必持
+			// PermApprovalDecide，故本分支不会为无决策档位打开；delegatedTo==提审人
+			// 的帧（如 admin 把单委派回提审人）不放行，审批分离语义不被委派绕开。
+			if d := deps.Approvals.DelegatedTo(ctx, req.ApprovalID); d == viewer.Identity && d != a.CreatedBy {
+				// fallthrough：被委派人放行
+			} else {
+				failCoded(ctx, c, errcode.New(errcode.ApprovalForbidden, consts.StatusForbidden, "仅可决策本人提审的审批单"))
+				return
+			}
 		} else if deps.Approvals.RequireSeparateApprover() {
 			// 审批分离已开启 + 提审人本人：决策面会拒（提审人不得自批），而普通操作者
 			// 又无权决策他人提审的审批单 ⇒ **该单在本档位下无人可批**。
@@ -541,6 +571,18 @@ func Decide(ctx context.Context, c *app.RequestContext) {
 			failCoded(ctx, c, errcode.New(errcode.ApprovalForbidden, consts.StatusForbidden, "审批分离已开启：该审批单须由管理员决策（普通操作者仅可决策本人提审的审批单）"))
 			return
 		}
+	}
+	// 批C3 委派分支：decision=delegate 走 Delegate（校验链在 svc 层单源）。委派不是
+	// 决策——单据保持 pending，confirm_phrase/approved_steps/scope 均不适用（红线：
+	// 不触 approved/rejected 的决策内核，不签执行 token）。
+	if req.Decision == "delegate" {
+		a, derr := deps.Approvals.Delegate(ctx, req.ApprovalID, operator, req.GetDelegateTo(), req.Note)
+		if derr != nil {
+			failCoded(ctx, c, derr)
+			return
+		}
+		mw.SuccessResp(c, &approval.DecideView{Status: a.Status, DelegatedTo: optStr(req.GetDelegateTo())})
+		return
 	}
 	// IDL 生成 []int64（thrift i64），svc 层收 []int（JSON 落库对齐）——薄转换在此。
 	steps := make([]int, 0, len(req.ApprovedSteps))

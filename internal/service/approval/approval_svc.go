@@ -13,6 +13,8 @@ import (
 	"gorm.io/gorm"
 
 	"git.enjoye.top/enjoydream/bianque/internal/auth"
+	"git.enjoye.top/enjoydream/bianque/internal/engine/events"
+	"git.enjoye.top/enjoydream/bianque/internal/errcode"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
 	"git.enjoye.top/enjoydream/bianque/internal/service/audit"
@@ -368,6 +370,68 @@ func (s *ApprovalSvc) DecideSystem(ctx context.Context, approvalID, decision, re
 		return false, translateApprovalErr(err)
 	}
 	return ok, nil
+}
+
+// ── 委派面（批C3：decision=delegate；零 DDL——委派事实只落 bq_event 投影 + 审计链）──
+
+// Delegate 审批权委派：把 pending 单的决策权从 from 转交给 to（单据状态不动）。
+//
+// 校验链（逐条 400/409 显式拒，deny by default）：to 非空 → to≠from（不可自委派）→
+// 单据 pending（终态/过期不可委派）→ 非 L4（RiskLevel≥4 禁委派，高危单须合规审批人
+// 双确认，委派会绕开双确认的人际链）→ to 存在且未停用且持 auth.PermApprovalDecide。
+// 通过后发 approval_delegated 事件（前端时间线 + DelegatedTo 投影的事实源）+
+// audit.Record("approval.delegate")（哈希链留痕）。零 DDL：不写 approval 行。
+func (s *ApprovalSvc) Delegate(ctx context.Context, approvalID, from, to, note string) (*model.Approval, error) {
+	to = strings.TrimSpace(to)
+	if to == "" {
+		return nil, errcode.New(errcode.ReqInvalid, 400, "delegate_to 不能为空")
+	}
+	if to == from {
+		return nil, errcode.New(errcode.ReqInvalid, 400, "不可将审批权委派给自己")
+	}
+	a, err := repo.GetApproval(ctx, s.db, approvalID)
+	if err != nil {
+		return nil, err
+	}
+	if a.Status != model.ApprovalPending {
+		return nil, errcode.New(errcode.ApprovalAlreadyDecided, 409, "审批单已非待决策状态，无法委派")
+	}
+	if a.RiskLevel >= gapproval.RiskL4 {
+		return nil, errcode.New(errcode.ReqInvalid, 400, "L4 高危审批单禁止委派，须由合规审批人双确认")
+	}
+	var target model.User
+	if err := s.db.WithContext(ctx).Where("username = ? AND disabled_at IS NULL", to).First(&target).Error; err != nil || !auth.Can(target.Role, auth.PermApprovalDecide) {
+		return nil, errcode.New(errcode.ReqInvalid, 400, "委派目标不存在、已停用或无审批决策权限")
+	}
+	s.emit(a, a.StepID, events.KindApprovalDelegated, "info", map[string]any{"approval_id": a.ApprovalID, "from": from, "delegate_to": to, "note": note})
+	s.audit.Record(audit.AuditEntry{Actor: from, Action: "approval.delegate", ResourceType: "approval", ResourceID: a.ApprovalID, Detail: map[string]any{"delegate_to": to, "session_id": a.SessionID, "note": note}})
+	return a, nil
+}
+
+// DelegatedTo 委派投影读取：从 bq_event 取该单最新一条 approval_delegated 的
+// delegate_to（零 DDL 的事件投影；未委派/读不到返回空串——委派事件落库本就是
+// 「落库失败静默降级」语义，投影读取同口径，不给审批主链加错误分支）。
+func (s *ApprovalSvc) DelegatedTo(ctx context.Context, approvalID string) string {
+	a, err := repo.GetApproval(ctx, s.db, approvalID)
+	if err != nil {
+		return ""
+	}
+	evs, err := repo.ListEventsByType(ctx, s.db, a.SessionID, events.KindApprovalDelegated, 20)
+	if err != nil {
+		return ""
+	}
+	// ListEventsByType id 升序返回 ⇒ 从尾向头找最新一帧；approval_id 对齐防跨单串帧
+	// （同会话多张单时 session+type 会捞到别人的委派帧）。
+	for i := len(evs) - 1; i >= 0; i-- {
+		var p struct {
+			ApprovalID string `json:"approval_id"`
+			DelegateTo string `json:"delegate_to"`
+		}
+		if json.Unmarshal(evs[i].Payload, &p) == nil && p.ApprovalID == approvalID && p.DelegateTo != "" {
+			return p.DelegateTo
+		}
+	}
+	return ""
 }
 
 // CancelPending 用户取消待批审批单（会话取消 API 的 waiting_approval 分支）。

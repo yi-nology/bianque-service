@@ -1,0 +1,267 @@
+package approval
+
+// 审批委派（批C3）单测：decision=delegate 校验链 + 事件/审计留痕 + 事件投影 DelegatedTo。
+//
+// 零 DDL 约束：委派事实只落两处既有出口——bq_event（approval_delegated 帧）与
+// bq_audit_log（approval.delegate 动作），不加列、不改表。
+
+import (
+	"context"
+	"encoding/json"
+	"testing"
+	"time"
+
+	"github.com/glebarez/sqlite"
+	"gorm.io/gorm"
+
+	"git.enjoye.top/enjoydream/bianque/internal/auth"
+	"git.enjoye.top/enjoydream/bianque/internal/engine/events"
+	"git.enjoye.top/enjoydream/bianque/internal/errcode"
+	"git.enjoye.top/enjoydream/bianque/internal/model"
+	"git.enjoye.top/enjoydream/bianque/internal/service/audit"
+	"github.com/yi-nology/goagent-kernel/eventbus"
+	"github.com/yi-nology/goagent-kernel/protocol"
+)
+
+func delegateFixture(t *testing.T) (*ApprovalSvc, *gorm.DB) {
+	t.Helper()
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sqlDB, _ := db.DB()
+	sqlDB.SetMaxOpenConns(1)
+	if err := db.AutoMigrate(&model.Session{}, &model.SessionInput{}, &model.SessionTarget{}, &model.CaseStep{}, &model.Approval{}, &model.Event{}, &model.User{}, &model.AuditLog{}); err != nil {
+		t.Fatal(err)
+	}
+	svc := NewApprovalSvc(db, eventbus.New(), time.Minute, "test-secret")
+	svc.SetAudit(audit.NewAuditSvc(db, 0, audit.AuditForwardConfig{}))
+	return svc, db
+}
+
+func seedDelegateUser(t *testing.T, db *gorm.DB, username, role string, disabled bool) {
+	t.Helper()
+	u := &model.User{Username: username, Role: role}
+	if disabled {
+		now := time.Now()
+		u.DisabledAt = &now
+	}
+	if err := db.Create(u).Error; err != nil {
+		t.Fatal(err)
+	}
+}
+
+// delegateSubmit 提审一张 risk=2（L1-L3 档）的 pending 审批单，提审人=creator。
+func delegateSubmit(t *testing.T, svc *ApprovalSvc, caseID, creator string) string {
+	t.Helper()
+	plan := &protocol.Report{
+		AgentName: "自愈方案Agent", Domain: "自愈方案",
+		Symptom: "检测对象：localhost。服务异常。", Conclusion: "需重启服务",
+		Recommendation: &protocol.Rec{
+			Action: protocol.ActionKillAndRestart, Steps: protocol.StringList{"systemctl restart demo"},
+			RequiresApproval: true,
+		},
+		RequestType: "restart", Risk: "服务中断数秒", Rollback: "再次启动",
+		Confidence: protocol.ConfidenceHigh, Summary: "重启方案", Decision: protocol.DecisionPending, Scope: "in",
+	}
+	sess := &model.Session{SessionID: "sess-" + caseID, CaseID: caseID, Creator: creator, Status: "waiting_approval"}
+	step := &model.CaseStep{CaseID: caseID, SessionID: sess.SessionID, AgentSlug: "workflow/heal-plan", Status: "waiting_approval"}
+	if err := svc.db.Create(step).Error; err != nil {
+		t.Fatal(err)
+	}
+	id, err := svc.Submit(context.Background(), sess, step, plan, 2, []byte("{}"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return id
+}
+
+// wantReqInvalid 断言错误为 400 + REQ_INVALID（委派校验链的契约口径）。
+func wantReqInvalid(t *testing.T, err error) {
+	t.Helper()
+	if err == nil {
+		t.Fatal("应被拒（err=nil）")
+	}
+	ce, ok := errcode.As(err)
+	if !ok {
+		t.Fatalf("应返回 CodedError: %v", err)
+	}
+	if ce.Code != errcode.ReqInvalid || ce.HTTPCode != 400 {
+		t.Fatalf("应 400+REQ_INVALID: code=%s http=%d msg=%s", ce.Code, ce.HTTPCode, ce.Message)
+	}
+}
+
+// wantAlreadyDecided 断言错误为 409 + APPROVAL_ALREADY_DECIDED。
+func wantAlreadyDecided(t *testing.T, err error) {
+	t.Helper()
+	if err == nil {
+		t.Fatal("应被拒（err=nil）")
+	}
+	ce, ok := errcode.As(err)
+	if !ok {
+		t.Fatalf("应返回 CodedError: %v", err)
+	}
+	if ce.Code != errcode.ApprovalAlreadyDecided || ce.HTTPCode != 409 {
+		t.Fatalf("应 409+APPROVAL_ALREADY_DECIDED: code=%s http=%d msg=%s", ce.Code, ce.HTTPCode, ce.Message)
+	}
+}
+
+// delegateEventCount 数 bq_event 里指向指定审批单的 approval_delegated 帧数。
+func delegateEventCount(t *testing.T, db *gorm.DB, approvalID string) int {
+	t.Helper()
+	var evs []model.Event
+	if err := db.Where("type = ?", events.KindApprovalDelegated).Find(&evs).Error; err != nil {
+		t.Fatal(err)
+	}
+	n := 0
+	for _, ev := range evs {
+		var p map[string]any
+		if json.Unmarshal(ev.Payload, &p) == nil && p["approval_id"] == approvalID {
+			n++
+		}
+	}
+	return n
+}
+
+// ① 合法委派：pending 保持、事件与审计落账、DelegatedTo 投影命中、被委派人后续 approved 成功。
+func TestDelegateHappyPath(t *testing.T) {
+	ctx := context.Background()
+	svc, db := delegateFixture(t)
+	seedDelegateUser(t, db, "alice", auth.RoleUser, false) // 提审人
+	seedDelegateUser(t, db, "bob", auth.RoleUser, false)   // 被委派人（user 档持有 PermApprovalDecide）
+
+	id := delegateSubmit(t, svc, "case-dlg1", "alice")
+
+	a, err := svc.Delegate(ctx, id, "alice", "bob", "我休假，请 bob 代批")
+	if err != nil {
+		t.Fatalf("合法委派应成功: %v", err)
+	}
+	if a.Status != model.ApprovalPending {
+		t.Fatalf("委派后状态应保持 pending: %s", a.Status)
+	}
+	if n := delegateEventCount(t, db, id); n != 1 {
+		t.Fatalf("应落一条 approval_delegated 事件: n=%d", n)
+	}
+	var logs []model.AuditLog
+	if err := db.Where("action = ?", "approval.delegate").Find(&logs).Error; err != nil {
+		t.Fatal(err)
+	}
+	if len(logs) != 1 || logs[0].Actor != "alice" || logs[0].ResourceID != id {
+		t.Fatalf("审计应落 approval.delegate 一条（actor=alice）: %+v", logs)
+	}
+	var detail map[string]any
+	if err := json.Unmarshal(logs[0].Detail, &detail); err != nil {
+		t.Fatal(err)
+	}
+	if detail["delegate_to"] != "bob" {
+		t.Fatalf("审计 detail.delegate_to 应为 bob: %v", detail["delegate_to"])
+	}
+	if got := svc.DelegatedTo(ctx, id); got != "bob" {
+		t.Fatalf("DelegatedTo 投影应为 bob: %q", got)
+	}
+
+	// 被委派人后续批准成功。
+	if ok, derr := svc.Decide(ctx, id, "approved", "bob", "代批同意", "", nil); derr != nil || !ok {
+		t.Fatalf("被委派人 approved 应成功: ok=%v err=%v", ok, derr)
+	}
+	var after model.Approval
+	db.Where("approval_id = ?", id).First(&after)
+	if after.Status != model.ApprovalApproved || after.DecidedBy != "bob" {
+		t.Fatalf("终态应为 approved（decided_by=bob）: %+v", after)
+	}
+
+	// 未委派过的单投影为空串（零值语义）。
+	id2 := delegateSubmit(t, svc, "case-dlg2", "alice")
+	if got := svc.DelegatedTo(ctx, id2); got != "" {
+		t.Fatalf("未委派单 DelegatedTo 应为空: %q", got)
+	}
+}
+
+// ② 自委派（to == from）→ 400 + REQ_INVALID。
+func TestDelegateSelfRejected(t *testing.T) {
+	ctx := context.Background()
+	svc, db := delegateFixture(t)
+	seedDelegateUser(t, db, "alice", auth.RoleUser, false)
+
+	id := delegateSubmit(t, svc, "case-dlg2s", "alice")
+	_, err := svc.Delegate(ctx, id, "alice", "alice", "")
+	wantReqInvalid(t, err)
+	if n := delegateEventCount(t, db, id); n != 0 {
+		t.Fatalf("被拒不落事件: n=%d", n)
+	}
+}
+
+// ③ 目标无 PermApprovalDecide / 已停用 / 不存在 / 空目标 → 400 + REQ_INVALID（各形态
+// 独立单据断言，互不污染）。
+func TestDelegateTargetValidationCases(t *testing.T) {
+	ctx := context.Background()
+	svc, db := delegateFixture(t)
+	seedDelegateUser(t, db, "alice", auth.RoleUser, false)
+	seedDelegateUser(t, db, "carol", auth.RoleViewer, false)
+	seedDelegateUser(t, db, "dave", auth.RoleUser, true)
+
+	cases := []struct {
+		name string
+		to   string
+	}{
+		{"无决策权(viewer)", "carol"},
+		{"已停用", "dave"},
+		{"不存在", "nobody"},
+		{"空目标", " "},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			id := delegateSubmit(t, svc, "case-dlg3-"+tc.to, "alice")
+			_, err := svc.Delegate(ctx, id, "alice", tc.to, "")
+			wantReqInvalid(t, err)
+			var after model.Approval
+			db.Where("approval_id = ?", id).First(&after)
+			if after.Status != model.ApprovalPending {
+				t.Fatalf("被拒后状态应不动: %s", after.Status)
+			}
+		})
+	}
+}
+
+// ④ L4 高危单禁止委派 → 400 + REQ_INVALID。
+func TestDelegateL4Rejected(t *testing.T) {
+	ctx := context.Background()
+	svc, db := delegateFixture(t)
+	seedDelegateUser(t, db, "alice", auth.RoleUser, false)
+	seedDelegateUser(t, db, "bob", auth.RoleUser, false)
+
+	id := delegateSubmit(t, svc, "case-dlg4", "alice")
+	db.Model(&model.Approval{}).Where("approval_id = ?", id).Update("risk_level", 4)
+
+	_, err := svc.Delegate(ctx, id, "alice", "bob", "")
+	wantReqInvalid(t, err)
+	var after model.Approval
+	db.Where("approval_id = ?", id).First(&after)
+	if after.Status != model.ApprovalPending {
+		t.Fatalf("被拒后状态应保持 pending: %s", after.Status)
+	}
+}
+
+// ⑤ 非 pending 单不可委派 → 409 + APPROVAL_ALREADY_DECIDED。
+func TestDelegateNonPendingRejected(t *testing.T) {
+	ctx := context.Background()
+	svc, db := delegateFixture(t)
+	seedDelegateUser(t, db, "alice", auth.RoleUser, false)
+	seedDelegateUser(t, db, "bob", auth.RoleUser, false)
+
+	// rejected 终态。
+	id := delegateSubmit(t, svc, "case-dlg5", "alice")
+	if ok, err := svc.Decide(ctx, id, "rejected", "alice", "不批", "", nil); err != nil || !ok {
+		t.Fatalf("先拒一单失败: ok=%v err=%v", ok, err)
+	}
+	_, err := svc.Delegate(ctx, id, "alice", "bob", "")
+	wantAlreadyDecided(t, err)
+
+	// expired 终态同口径。
+	id2 := delegateSubmit(t, svc, "case-dlg5e", "alice")
+	db.Model(&model.Approval{}).Where("approval_id = ?", id2).
+		Update("expires_at", time.Now().Add(-time.Second))
+	svc.SweepExpired(ctx)
+	_, err2 := svc.Delegate(ctx, id2, "alice", "bob", "")
+	wantAlreadyDecided(t, err2)
+}

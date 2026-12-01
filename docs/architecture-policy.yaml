@@ -290,7 +290,7 @@ modules:
     roots: [internal/extapi]
     requires: [model, service, repo, engine, ext:github.com/oekit, ext:github.com/oagentkit, ext:github.com/yi-nology/goagent-runtime, ext:github.com/yi-nology/goagent-kernel] # 外部接入面（批次四百四十九）：工作流 REST + 可嵌入聊天挂件
     owner: platform                  # 工作流/会话能力收口在 service（chain.ChainSvc.RunWith + session.InjectInput）；事件流只取正文帧
-    managed: true                    # （mcpserver/openaicompat 同治理口径）；engine 依赖仅指 internal/engine/events 报告帧白名单单源（批C2，AllowExtAPIFrame），装配仍不得上溯 engine 其余子包/llm/agents（run.go/run_http.go 口径不变）
+    managed: true                    # （mcpserver/openaicompat 同治理口径）；engine 依赖仅指 internal/engine/events 报告帧白名单单源（批C2，AllowExtAPIFrame），装配仍不得上溯 engine 其余子包/llm/agents（run.go/run_http.go 口径不变）——收窄有牙齿：见规则 extapi-engine-events-only（requires 是根前缀放行、收不了；批C2 评审案底，批7405 清偿）
   - id: sdk
     roots: [sdk/bianque]
     requires: [] # 外部接入 SDK（批次四百四十九）：纯 stdlib 客户端，零内部依赖（外部程序直接 import，不得拖平台入宿主二进制）
@@ -913,6 +913,41 @@ rules:
         want: miss
     scope_exclude:
       - internal/memstore
+  - id: extapi-engine-events-only
+    desc: 外部接入面对 engine 只许 import internal/engine/events 单包（报告帧白名单单源 AllowExtAPIFrame）；其余 engine 子包全禁
+    scope: [internal/extapi]
+    include: ["*.go"]
+    ignore_test: true
+    # 批C2 评审案底清偿（批7405）：C2 给 extapi.requires 加了 engine 依赖（frames
+    # 白名单单源 internal/engine/events/filter.go），但 requires 的解析是模块根
+    # 前缀（HasPrefix）——"requires: engine" 放行 extapi→任意 internal/engine/*，
+    # 收窄不了。C2 评审给的修法即本条：forbid_import_regex 全禁 + 豁免 events。
+    #
+    # 豁免用 import_exempt 而不用 negative_follow：negative_follow（anchor
+    # engine/ + forbid_follow events）按「engine 后紧跟 events」豁免，会把 events
+    # 的**将来子包**一起放行（等于放宽整棵子树——kernel 对 import_exempt 的
+    # 设计动机原话）；import_exempt 按「整条路径相等」精确匹配——engine 新增
+    # 子包、events 新增子包都仍被拒，要放行就得再登记，新增不会静默放行。
+    #
+    # ignore_test=true：extapi 两个测试文件（trace_test / extapi_test）为装配
+    # 真实调度器 fixture import engine 根门面 scheduler——门面根与 service 侧
+    # 口径一致（见 service-engine-facade-only：根名是门面，子包段才是穿透）。
+    # 本条管的是**生产码**的方向面（run.go 装配口径不变），测试 fixture 不在案。
+    forbid_import_regex: "git\\.enjoye\\.top/enjoydream/bianque/internal/engine(/|$)"
+    import_exempt:
+      - git.enjoye.top/enjoydream/bianque/internal/engine/events
+    examples:
+      - text: "git.enjoye.top/enjoydream/bianque/internal/engine/scheduler"
+        want: hit
+      # 分支钉样：`/` 支由上面 scheduler 钉住（子包形态顺带钉深层），这里钉 `$` 支。
+      - text: "git.enjoye.top/enjoydream/bianque/internal/engine" # `$` 支：恰好以 engine 结尾
+        want: hit
+      - text: "git.enjoye.top/enjoydream/bianque/internal/engine/events" # 白名单单包：import_exempt 精确豁免 ⇒ 必不判
+        want: miss
+      - text: "git.enjoye.top/enjoydream/bianque/internal/engine/events/sub" # 豁免不前缀化：events 将来子包仍被拒
+        want: hit
+      - text: "git.enjoye.top/enjoydream/bianque/internal/enginex" # 边界反例：engine 后接 x 不是 / 也不是末尾 ⇒ 不得命中
+        want: miss
 
 # ── 全局阈值（结构债判据；两条独立线，合并会互相掩盖）──
 thresholds:

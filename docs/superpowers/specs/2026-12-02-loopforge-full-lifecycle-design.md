@@ -1,7 +1,7 @@
 # bianque × LoopForge 全生命周期改进 — 设计文档
 
 - 日期：2026-12-02
-- 状态：设计定稿待用户审阅
+- 状态：二轮审计修订完成，待用户审阅（修订记录见 §0.1）
 - 参照物：Tencent/LoopForge（MIT，语义范式对标）+ MCode/ZCode 会话即产品范式（2026-12-01 头脑风暴结论合并）
 - 仓库：后端 `bianque-service/`（大改）、前端 `bianque-frontend/`（重写，React 底座重建）
 - 前置讨论：[[2026-12-01-ux-overhaul-design.md]]（关系见 §1）
@@ -15,10 +15,26 @@
 | 重构深度 | **前端重写 + 后端大改**（可破坏性重构） |
 | 前端底座 | **React 底座重建**：api/types/runtime/store 四层保留，壳+组件层+设计系统+页面全重建 |
 | 范围节奏 | **核心链先行**：需求/运行/审批 → 编排 → 度量进化 → 平台面 |
-| 沙箱与执行机器 | **两者都做**：Docker per-run 沙箱 + Runner 池；混合模型=破坏性操作面走沙箱、只读诊断工具走真机 |
+| 沙箱与执行机器 | **两者都做**：Docker per-run 沙箱 + Runner 池；边界（二轮审计收紧）=自由命令面（终端/Script 节点）一律沙箱（不做事前破坏性分类）、结构化只读工具走真机 |
 | 框架缺口处理 | **先核后提**：M0 双实据核查（bianque 形状 × 框架实际 API）→ 确认缺口提上游 issue（库内通用视角） |
 | 产线纪律 | 每里程碑前后端一起走 + 43 验证，产线不断供（hostPath 原地覆盖 + 版本失配闸配方沿用） |
 | 部署形态 | **多副本 k8s + 分布式 Runner 为一等公民约束**（用户 2026-12-02 补充裁定）：单副本单机（43）只是形态之一；跨副本/跨节点语义全按 §5A 横切约束设计 |
+
+### 0.1 二轮审计修订记录（2026-12-02，用户令「审计哪里不合理，可破坏性修」）
+
+| 级 | 发现 | 修订落点 |
+|---|---|---|
+| A1 | §5A 致命前提缺失：产线 DB=SQLite（单写者文件库），多 pod 并发认领不成立 | 多副本硬前提=PG/MySQL；SQLite=单副本专用+启动自检告警（§5A 开头/§5A.1/§5A.3） |
+| A2 | §4.4 审批超时「按策略放行」=安全洞（LoopForge 3 分钟超时是 AI 建议类语义，误移植到安全闸） | 超时分级：安全闸类永不自动放行（escalate/hold/cancel），建议类才可交回 AI（§4.4） |
+| A3 | §5.2 沙箱边界依赖事前破坏性分类=未分类命令落真机裸奔 | 收紧：自由命令面一律沙箱，结构化只读工具走真机（§5.2/§0） |
+| A4 | §4.3 auto_review 无硬边界，「不弹卡」易读成全批 | 硬边界成文：只自动批 Safe 档，高危/不可逆永远转人工（§4.3） |
+| B5 | §4.1 requirement 挂 session_id 单数=换会话丢历史，FK 方向反 | 翻转：sessions 挂 requirement_id，需求天然拥有会话历史（§4.1） |
+| B6 | §1「批 A/B/C 按原文执行」会做一遍旧前端适配再被 M2 扔掉 | 分治：后端契约面按原文，前端消费面移交 M2（§1/§10 M1a） |
+| B7 | M1 单里程碑塞五块工作，违「每批独立可部署」 | 拆 M1a 契约/M1b 领域/M1c 权限审批/M1d 排队认领（§10） |
+| C8 | §8.1「不引入 react-router」是旧前提（不重写前端）的遗产禁令 | 撤禁令改实测裁定：默认沿用单源注册表模型，M2 实测定（§8.1） |
+| C9 | M2 验收笔误「旧壳下」 | 改「新壳下」（§10） |
+| C10 | 模板市场与既有插件市场易混同 | 域澄清（§6.3） |
+| C11 | §9 #6 仓库列误标 runtime（待核包实为 kernel steer） | 修正（§9） |
 
 ---
 
@@ -28,11 +44,11 @@
 
 | 旧 spec 内容 | 处置 | 理由 |
 |---|---|---|
-| 批 A/B/C（契约线：错误码单源/keyset 分页/SSE 统一/审批 delegate/approved_steps DTO） | **保留，并入 M1** | 契约不依赖前端形态；M1 领域底座建立在契约之上；F7/approved_steps 已由批737 落地 |
+| 批 A/B/C（契约线：错误码单源/keyset 分页/SSE 统一/审批 delegate/approved_steps DTO） | **保留，并入 M1a**（后端契约面；前端消费面移交 M2，见下方口径） | 契约不依赖前端形态；M1 领域底座建立在契约之上；F7/approved_steps 已由批737 落地 |
 | 批 D/E/F（范式线：斜杠命令/@引用/排队/中断回填/计划模式/双模式） | **被本程序 M2 前端重写吸收** | 这些是「会话即产品」工作台的特性，新工作台按构造内置；不单独按旧前端实现一遍 |
 | 批 G/H（视觉线：token 清理/三态组件/稳定 key/分包/巨石拆分） | **被本程序前端重写取代** | 重建的组件层按构造满足（token 单源/稳定 key/懒加载/小组件）；旧文件里的存量债随重写消亡 |
 
-本 spec 不修改旧 spec 正文；旧 spec 的 A/B/C 批继续按其原文执行即可。
+本 spec 不修改旧 spec 正文。批 A/B/C 执行口径（二轮审计修订 B6）：**后端契约面按原文执行；其前端消费面（ApiError errorCode 分派/keyset 分页消费/ErrorBoundary 等）移交 M2 新前端按构造落地，不按旧前端单独实现一遍**——否则 M1 做一遍、M2 重写扔一遍。
 
 ---
 
@@ -98,9 +114,9 @@
 
 ### 4.1 Requirement 实体（新）
 
-- 表 `bq_requirement`：id/title/priority/owner/status/source_type(webhook|ticket|im|manual)/source_ref/session_id/created_at/updated_at
+- 表 `bq_requirement`：id/title/priority/owner/status/source_type(webhook|ticket|im|manual)/source_ref/created_at/updated_at（**不含 session_id——二轮审计 B5 翻转 FK**）
 - 状态机（学 LoopForge）：`pending(待澄清) → running → awaiting_approval → delivered → failed / cancelled`；删除前置条件=无活跃 run 或强制删除清理执行数据
-- 绑定：会话建会话时可挂需求；会话→需求回链；需求列表/看板按状态列聚合
+- 绑定（FK 在会话侧，二轮审计 B5 翻转）：sessions 挂 `requirement_id`（可空）——一个需求可跨多个会话（重开/续诊），需求的 run 历史=按 requirement_id 反查会话，不因更换会话丢历史；会话可关联/更换/解除需求（学 LoopForge 关联语义）；需求列表/看板按状态列聚合
 - 来源三通道：IM/webhooks/tickets 既有事件驱动面自动建需求（source_type 落档）；手动 Web 创建
 - 交付判定（PR 合入的运维诊断改译）：报告 delivered 判定=报告产出且处置建议确认（或工单回写完成），口径成文
 - 迁移：新表 AutoMigrate 纯加表（批734 事故案底：不做列改名，双活迁移窗纪律）
@@ -118,20 +134,21 @@
 - 会话级 `permission_mode`：`approve`（请求批准，现状缺省）/ `auto_review`（帮我批准）/ `full`（完全权限）
 - `approve`：现状缺省——bashguard 确认闸+副作用闸+审批收件箱，行为不变
 - `auto_review`：**帮我批准**=独立审查自动决定，不弹卡不转人工。实现优先级：① oagentkit bashguard 若核查出「自动批准=模型独立审查」面则采纳；② 否则宿主自建 adjudicator（复用 internal/adjudicate 既有裁决件——批693 裁决器只裁决 Safe 动作的语义扩为「自动批准判定器」）
+- **auto_review 硬边界（二轮审计 A4，红线级）**：只自动批 **Safe 只读/低危**动作（adjudicate 既有 Safe 语义为判据）；高危/不可逆动作**永远转人工**——「不弹卡」只适用于 Safe 档。编码域「帮我批准」（丢分支可重做）与运维域（真基础设施不可逆）风险级不同，不得照抄 LoopForge 全批语义
 - `full`：两闸关闭（终端命令+副作用面直接放行），审计留痕（bq_audit 哈希链既有面），前端明显警示标
 - 会话配置面/斜杠命令（/policy）双入口；审计记录 mode 变更
 
 ### 4.4 Needs review 每卡独立决策 + 超时交回
 
 - 每张审批卡独立决策集合（批736/737 approved_steps 已奠基：勾选+SKIPPED 双保险）：扩为统一「决策选项集」——确认通过/重试本节点/直接继续/不重试/取消/更新为最新版本
-- 超时交回：审批单挂 `expires_at`，服务端定时器（复用批693 adjudicate 定时器基建）到点后按策略交回（转 auto_review 判定/放行/失败），**服务端不依赖浏览器**
+- 超时分级（二轮审计 A2 订正，原「按策略放行」是安全洞）：**安全闸类审批超时永不自动放行**——到点只做升级通知（SLA 转派/逐级上报）或保持挂起/取消，绝不放行；**建议类**（AI 编排建议等非安全语义，学 LoopForge timing=start 3 分钟）才可超时交回 AI 自理。审批单挂 `expires_at`+`timeout_policy(escalate|hold|cancel)`，服务端定时器（复用批693 adjudicate 定时器基建）执行，**服务端不依赖浏览器**
 - 审批 delegate（旧 spec 批 C）：`decision=delegate`+`delegate_to`，审批权转移落审计
 - 跨副本纪律：超时定时器禁止各副本各跑各的（双发）——leader 选举单实例执行或 DB 原子认领，见 §5A.3/§5A.8
 
 ### 4.5 消息排队 + Steer
 
 - 后端：队列 API 族已有（批736 既有 queue/promote/delete）→ 补 steer 语义（运行中打断注入）：M0 核 kernel steer；框架可采纳则接线，否则宿主自建（当轮 LLM 调用前注入 user 消息=下一轮触发词）
-- 跨副本纪律：队列状态 DB/Redis 单源，禁止 pod 内存态；steer 注入必须送达**持有会话所有权的 pod**（经所有权锁定位），见 §5A.2/§5A.3
+- 跨副本纪律：队列状态 DB 单源，禁止 pod 内存态；steer 注入必须送达**持有会话所有权的 pod**（经所有权锁定位），见 §5A.2/§5A.3
 - 前端：排队托盘（引导/编辑/删除）M2 落地
 
 ---
@@ -148,7 +165,7 @@
 
 ### 5.2 Docker per-run 沙箱（混合模型）
 
-- **混合模型裁定**（用户拍板「两者都做」的落法）：诊断只读工具（采集/查询类）走真机（需真实集群访问）；破坏性操作面（终端命令/脚本节点）走 per-run Docker 沙箱
+- **混合模型裁定（二轮审计 A3 收紧）**：**自由命令面（terminalx/终端命令/Script 节点）一律沙箱**——不做事前破坏性分类（bashguard 分级只能覆盖已知模式，未分类命令落真机=裸奔；「沙箱内默认执行+写外审批」正是 LoopForge 语义的正着用）；**结构化只读工具**（MCP 采集/查询类，需真实集群访问）走真机
 - per-run 沙箱：每 run 一个容器，私有 home（模型/MCP 配置挂载），run 结束回收；**sandbox backend 双形态**（§5A.5）：k8s 部署=集群原生 Pod/Job（K8s API+RBAC 最小权，不碰宿主 Docker socket）；本地/单机开发=Docker（LoopForge 式）；接口单一、按部署形态自动选择
 - 审批联动：沙箱内原生操作默认执行；**写沙箱外**（真集群/真机操作）走审批闸——审批面只在「写越界」时出现（学 LoopForge）
 - 安全边界成文：Docker socket=宿主 daemon 控制（LoopForge 官方警告沿用），沙箱镜像面/资源限额/网络策略入 runbook
@@ -163,15 +180,17 @@
 
 ## 5A. 多副本与分布式部署形态（横切约束，2026-12-02 用户补充裁定）
 
-单副本单机（43）只是形态之一；控制面多副本（HPA）与 Runner 分布式（跨集群/跨网段）为一等公民设计约束。**判定纪律：任何跨请求语义的状态一律 DB/Redis 单源；pod 内存态只许读加速。**
+单副本单机（43）只是形态之一；控制面多副本（HPA）与 Runner 分布式（跨集群/跨网段）为一等公民设计约束。**判定纪律：任何跨请求语义的状态一律 DB 单源；pod 内存态只许读加速。**
+
+**存储前提（二轮审计 A1 补，全章成立的前提）：多副本形态要求 PG/MySQL**（GORM 双方言+pgstore 既有能力，批663 案底）；**SQLite=单副本形态专用**——SQLite 是单写者文件库，多 pod 共享卷并发写不可靠，不作为多副本协调面。部署文档/启动自检明示该约束（SQLite+多副本配置=启动告警）。
 
 ### 5A.1 部署形态矩阵
 
-| 形态 | 定位 |
-|---|---|
-| 单副本单机（43 K3s 单节点，现状产线） | 全功能基线，每里程碑的最低验收形态 |
-| 控制面多副本（HPA，多 pod 同库） | 一等公民：M1/M3/M6 全部按多副本语义实现+验收 |
-| 分布式 Runner（跨集群/跨网段，如 43+106+用户集群） | M3 Runner 池设计边界；控制面单套，Runner 侧 dial-out |
+| 形态 | DB | 定位 |
+|---|---|---|
+| 单副本单机（43 K3s 单节点，现状产线） | SQLite（现状） | 全功能基线，每里程碑的最低验收形态 |
+| 控制面多副本（HPA，多 pod） | **PG/MySQL（硬前提）** | 一等公民：M1/M3/M6 全部按多副本语义实现+验收；双副本竞态验收形态=双 pod+PG（43 加 PG 或 CI 容器 PG） |
+| 分布式 Runner（跨集群/跨网段，如 43+106+用户集群） | 控制面 DB 同上 | M3 Runner 池设计边界；控制面单套，Runner 侧 dial-out |
 
 ### 5A.2 单写者与所有权
 
@@ -181,13 +200,13 @@
 
 ### 5A.3 共享状态与原子认领
 
-- 队列/Steer/审批超时定时器/定时任务/幂等发布基线核对：全部 DB（或 Redis）单源；跨副本动作 = **DB 原子认领（claim）模式**（`UPDATE ... WHERE claimant IS NULL` 单行抢占）
+- 队列/Steer/审批超时定时器/定时任务/幂等发布基线核对：全部 DB 单源；跨副本动作 = **DB 原子认领（claim）模式**——PG 用 `SELECT ... FOR UPDATE SKIP LOCKED` / `DELETE ... RETURNING` 认领原语，MySQL 用单行 UPDATE 抢占；SQLite 形态=单副本豁免（无并发认领面）
 - leader 选举仅用于「单实例后台作业」类（定时器扫描/清理/聚合），不承载 per-request 语义
 - 内存缓存只作读加速，失效以 DB 为准（批734 案底：ctx 形态盘点盲区——认领站点同样全查裸 ctx）
 
 ### 5A.4 SSE 跨副本
 
-- 现状 PG 兜底轮询（每流 1 QPS）天然跨副本，保留为可达性兜底；M1 契约批 B 的 fanout 增效按「**同 pod** 共享订阅」实现，不得引入 pod 间内存总线
+- 现状 DB 兜底轮询（每流 1 QPS 量级）天然跨副本，保留为可达性兜底；M1 契约批 B 的 fanout 增效按「**同 pod** 共享订阅」实现，不得引入 pod 间内存总线
 - 跨副本事件到达性以 DB 为准：客户端断线重连+游标续传既有件（不重构承诺沿用）
 
 ### 5A.5 沙箱 k8s 原生形态（M3 修正）
@@ -234,7 +253,7 @@
 ### 6.3 可视化设计器（前端）
 
 - 画布：节点/边/条件路由/重做边；版本发布/回滚 UI；AI 编排助手（低优先，M4 尾）
-- 模板市场：版本化模板+新需求自动派发 LOOP（低优先）
+- 模板市场：版本化模板+新需求自动派发 LOOP（低优先）；**域澄清（审计 C10）=工作流模板归 workflows 域**，与既有插件市场（hub 包扩展中心）并存不混同
 
 ### 6.4 定时任务（M6 并入此处设计）
 
@@ -277,7 +296,7 @@
 
 - React+Vite 保留；**api/types/runtime/store 四层保留**（SSE 接线/类型契约/状态管理已实弹验证）
 - 重建范围：App.tsx/routes/壳（SideNav/TopBar）/components 全部/设计系统
-- 组件库不换（antd v6 保留）；不引入 react-router/react-query（旧 spec 非目标延续）
+- 组件库不换（antd v6 保留）。路由/数据层库裁定（审计 C8）：旧 spec「不引入 react-router/react-query」的前提=不重写前端仓，前提已被本程序推翻——**不再继承禁令**；默认沿用单源路由注册表模型（routes.ts 单源是好资产，保留其模型），react-router/react-query 是否引入由 M2 重写实测裁定（hash 深链/assetNavStore 深链翻译机器在新壳中仍显笨重则换，否则不换）
 
 ### 8.2 新壳 IA（M2）
 
@@ -325,7 +344,7 @@
 | 3 | goagent-kernel·cost 聚合 | 按日/维度归集 token/cost（7.1） | cost/budget | 聚合 API 有无；缺口→issue |
 | 4 | goagent-runtime·per-run 沙箱 | Docker per-run+私有 home+审批联动（5.2） | containerbackend | 隔离语义可采纳性；缺口→issue |
 | 5 | goagent-runtime·Runner 池 | 三态+负载+并发上限+自动分配（5.1） | cluster | Runner 池语义有无；缺口→issue |
-| 6 | goagent-runtime·排队+Steer | 排队托盘+打断注入（4.5） | kernel steer + agentloop 输入模型 | steer 语义覆盖面；缺口→issue |
+| 6 | goagent-kernel·排队+Steer | 排队托盘+打断注入（4.5） | kernel steer + agentloop 输入模型 | steer 语义覆盖面；缺口→issue |
 | 7 | oagentkit·审批模式 | 帮我批准=独立审查自动决定（4.3） | bashguard | 自动批准面有无；缺口→issue |
 | 8 | oekit·trace 贯穿 | trace= 日志一致+前端一键复制（6.4） | trace/obs 相关件 | 贯穿面有无；预期缺口少 |
 | 9 | goagent-kernel·多副本协调 | 单写者/任务认领/drain/看门狗（5A） | ownership/coord/drain/watchdog/reconcile | 机制可采纳性；缺口→issue |
@@ -340,20 +359,23 @@
 | 里程碑 | 范围 | 验收判据 |
 |---|---|---|
 | M0 | 框架核查 10 项 + issue 提报 + 采纳/自建裁定表 | 缺口清单成文；每项三值裁定有双实据；issue 已提并回拉核盘 |
-| M1 | 旧 spec 批 A/B/C（契约线）+ Requirement/Run-Node/权限模式/审批升级/排队 Steer 后端 | 全量测试 0 FAIL + lint 0 + 43 实弹（契约产线指纹+需求实体 CRUD+审批语义三值） |
-| M2 | 前端重写一期（新壳+设计系统+核心链五页+工作台范式） | 旧壳下核心链五页全走查 PASS；CDP 走查（批727 配方）；extapi 批700 判据回归；dist 首屏对比 |
+| M1a | 旧 spec 批 A/B/C 后端契约面（错误码单源/keyset 分页/SSE 统一/审批 delegate）；前端消费面移交 M2 | 全量 0 FAIL+lint 0+43 实弹（契约产线指纹） |
+| M1b | Requirement（FK 会话侧）+Run-Node 分层成文+需求来源三通道 | 需求实体 CRUD+状态机+看板聚合 SQL 实弹 |
+| M1c | 三级权限模式（auto_review Safe 硬边界）+Needs review 决策集+超时分级（安全闸永不放行） | 审批语义三值实弹（approve/auto_review/full 各一）+超时分级实弹 |
+| M1d | 排队/Steer 后端+所有权认领（M1 多副本语义主战场） | 双副本竞态测试钉死（双 pod+PG）；steer 送达所有权 pod 实弹 |
+| M2 | 前端重写一期（新壳+设计系统+核心链五页+工作台范式；含 M1a 前端消费面落地） | 新壳下核心链五页全走查 PASS；CDP 走查（批727 配方）；extapi 批700 判据回归；dist 首屏对比 |
 | M3 | Runner 池+沙箱混合模型+节点级重跑 | Runner 三态 CRUD+派发实弹；沙箱 run 实弹（写越界审批联动）；重跑实弹 |
 | M4 | 工作流版本化+节点类型+设计器+模板市场 | 版本化幂等发布实弹；Script/Human gate/子链节点实弹；设计器走查 |
 | M5 | 成本/效能/RSI/知识审核流+前端三期收尾 | 旧文件清零判据+dashboard 聚合对账（服务端聚合 vs llm_usage 原始记账）+RSI 回放验证实弹 |
 | M6 | 一键安装+定时任务 | start.sh 式配方+定时任务实弹（Trace 贯穿判据） |
 
-多副本判据贯穿全里程碑：M1（定时器/队列/认领）、M3（Runner 派发防双发）、M6（定时任务防双发）验收含**双副本竞态语义测试**（双副本并发认领单测/集成测试钉死；43 单机为最低验收形态，多副本语义不降级）。
+多副本判据贯穿全里程碑：M1d（定时器/队列/认领）、M3（Runner 派发防双发）、M6（定时任务防双发）验收含**双副本竞态语义测试**——形态=**双 pod+PG**（43 加 PG 或 CI 容器 PG；并发认领单测/集成测试钉死；43 单机 SQLite 为最低验收形态，多副本语义不降级、不因 SQLite 缺席而免验）。
 
 ---
 
 ## 11. 非目标
 
-- 不换后端框架（Hertz/Kitex/SQLite/GORM/SSE 底座保留）；不换前端组件库与状态管理（antd v6 保留）
+- 不换后端框架（Hertz/Kitex/SQLite/GORM/SSE 底座保留）；不换前端组件库与状态管理（antd v6 保留）；**不引入 Redis 新依赖**——多副本协调面=PG/MySQL 单源（§5A），SQLite=单副本形态专用
 - 不做**多控制面跨区域多活**（边界=单控制面多副本 + 分布式 Runner dial-out；跨区域只做 Runner 侧分布式，控制面数据面单套 DB）
 - 不动 kylin/106 对接面与 hub 包生态（chains 钉链保持，编排层引用不改造）
 - 不做 LoopForge 的 Git 平台深度集成（PR 追踪改译为工单回写/修复验证，不接 GitHub/GitLab 平台）
@@ -369,7 +391,7 @@
 | 产线不断供 vs 大重构 | 每里程碑独立可部署；43 hostPath 原地覆盖+版本失配闸配方沿用；破坏性 schema 变更走批734 双活窗纪律（只加表/列，不改名） |
 | 框架缺口伪缺口（宿主接线缺口误提 issue） | M0 双实据纪律；批732 案底（五条裁定三错） |
 | 前端重写与并行会话赛跑 | strangler 式迁移+每批触面隔离全绿后再提交；活跃期禁 stash（批665 事故案底） |
-| LoopForge 语义改译失真 | 每面落 §3 映射表逐项对账；改译点（PR→工单回写/交付判定口径）成文入验收判据 |
+| LoopForge 安全语义照抄风险（二轮审计实锤两处已收窄：超时自动放行/帮我批准全批） | 每面落 §3 映射表逐项对账；**安全闸类语义（审批超时/自动批准/写外判定）逐条过运维域收窄问**：可重做吗？不可逆吗？；改译点（PR→工单回写/交付判定口径）成文入验收判据 |
 | 沙箱安全边界 | Docker socket=宿主 daemon 控制（LoopForge 官方警告沿用）；沙箱镜像/资源限额/网络策略入 runbook；写越界审批联动必测 |
 | 契约批（旧 A/B/C）部署窗 | sessions 列表响应形状破坏性变更→前后端同窗切换（旧 spec §7 预案沿用） |
 | 多副本竞态（双发/丢失/内存态漂移） | DB 原子认领+单写者纪律（§5A）；双副本并发认领测试钉死；批734 ctx 形态盘点纪律延伸到认领站点 |

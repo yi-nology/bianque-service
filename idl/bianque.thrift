@@ -127,8 +127,9 @@ service BianqueAPI {
     // 源读权限即可（CanView），产出归属操作者
     session.CreateSessionView ForkSession(1: session.ForkSessionReq req) (api.post="/api/v1/sessions/:session_id/fork")
 
-    // 会话列表（最近 20 条）
-    session.ListSessionsView ListSessions() (api.get="/api/v1/sessions")
+    // 会话列表（批B1：keyset 分页，游标=base64url(rfc3339nano|id)，序=updated_at DESC,id DESC；
+    // limit 缺省 50 上限 200。响应形状破坏性变更 {sessions}→{items, next_cursor}，前端 B3 同窗适配）
+    session.ListSessionsView ListSessions(1: session.ListSessionsReq req) (api.get="/api/v1/sessions")
 
     // 创建会话（报障/巡检入口）
     session.CreateSessionView CreateSession(1: session.CreateSessionReq req) (api.post="/api/v1/sessions")

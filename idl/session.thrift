@@ -144,8 +144,17 @@ struct PendingTargetOption {
     3: optional string hint   (api.json="hint")  // 展示辅助提示（批次三百三十：集群凭证标签摘要；消解语义只认 label）
 }
 
+// ListSessionsReq 会话列表 keyset 分页请求（批B1；响应形状破坏性变更
+// {sessions}→{items, next_cursor}，前端 B3 同窗适配）。
+struct ListSessionsReq {
+    1: optional string cursor (api.query="cursor") // keyset 游标 base64url(rfc3339nano|id)；空=首页
+    2: optional i32 limit     (api.query="limit")  // 缺省 50，上限 200
+    3: optional string team   (api.query="team")   // 团队切片（下沉 SQL，见 B2）
+}
+
 struct ListSessionsView {
-    1: list<SessionSummaryView> sessions (api.json="sessions")
+    1: list<SessionSummaryView> items (api.json="items")
+    2: string next_cursor             (api.json="next_cursor") // 空串=已尽
 }
 
 // ── 会话 ──

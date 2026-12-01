@@ -3,8 +3,11 @@ package repo
 
 import (
 	"context"
+	"encoding/base64"
 	"errors"
 	"fmt"
+	"strconv"
+	"strings"
 	"time"
 
 	"git.enjoye.top/enjoydream/bianque/internal/model"
@@ -380,6 +383,9 @@ func ClaimPendingSessions(ctx context.Context, db *gorm.DB, owner string, limit 
 // SessionSummary 会话列表 API 的摘要投影——避免拖 final_report/pending_input 大字段；
 // 用量三列与成本估算供列表页摘要展示。
 type SessionSummary struct {
+	// ID 行主键（批B1 keyset 分页决胜键）：不透出 wire（json:"-"），只作
+	// (updated_at, id) 游标的第二键位——同 updated_at 的会话以 id 定序续页。
+	ID               uint64  `json:"-"`
 	SessionID        string  `json:"session_id"`
 	CaseID           string  `json:"case_id"`
 	Status           string  `json:"status"`
@@ -412,21 +418,29 @@ type SessionSummary struct {
 	Creator string `json:"creator"`
 }
 
-// ListSessionSummaries 最近 limit 条会话摘要（新→旧）。owner 非空时只取该归属的
+// sessionSummarySelect 会话摘要投影列单源（ListSessionSummaries 与
+// ListSessionSummariesPage 同源传给 GORM Select 的静态串；无绑定参数，故不受
+// SQLite Select 带参绑定不可靠问题影响，双方言列名无需引号）。批B1 增补首列 id：
+// 行主键是 keyset 游标的第二键位（SessionSummary.ID，json:"-" 不透出 wire）。
+// 末列批六四四：处理本会话的专家 = 最后一个带 agent_slug 的环节（id 序即环节
+// 创建序，与详情接口 steps 快照顺序一致）。关联子查询走 session_id 索引。
+const sessionSummarySelect = "id, session_id, case_id, status, title, host, " +
+	"prompt_tokens, completion_tokens, llm_calls, cost_usd, updated_at, cluster, target_pending, team_id, " +
+	"(SELECT agent_slug FROM bq_case_step WHERE session_id = bq_session.session_id AND COALESCE(agent_slug, '') != '' ORDER BY id DESC LIMIT 1) AS expert_slug"
+
+// ListSessionSummaries 最近 limit 条会话摘要（新→旧，id 序）。owner 非空时只取该归属的
 // 会话 + 所属团队共享会话（批次九十四：creator=owner OR team_id IN 本人团队；admin/
 // 关=owner 空串全量，系统/存量无主会话不出现）。
 //
 // viewer 请求者身份键（批六四八未读标记）：非空时逐行带出其已读游标并折算 unread；
 // 空（匿名/鉴权关）=不做未读折算（Unread 恒 false，子查询参数空串仍安全）。与 owner
 // 参数正交——owner 管「列表范围」（本人+团队共享），viewer 管「未读折算视角」。
+//
+// 批B1 起列表 API 走 ListSessionSummariesPage（(updated_at,id) keyset 分页）；本函数
+// 保留给非分页消费方（行为不变，仅投影多带 id 列）。
 func ListSessionSummaries(ctx context.Context, db *gorm.DB, limit int, owner, viewer string, teamSlugs []string) ([]SessionSummary, error) {
 	var out []SessionSummary
-	q := db.WithContext(ctx).Model(&model.Session{}).
-		Select("session_id", "case_id", "status", "title", "host",
-			"prompt_tokens", "completion_tokens", "llm_calls", "cost_usd", "updated_at", "cluster", "target_pending", "team_id",
-			// 批六四四：处理本会话的专家 = 最后一个带 agent_slug 的环节（id 序即环节
-			// 创建序，与详情接口 steps 快照顺序一致）。关联子查询走 session_id 索引。
-			"(SELECT agent_slug FROM bq_case_step WHERE session_id = bq_session.session_id AND COALESCE(agent_slug, '') != '' ORDER BY id DESC LIMIT 1) AS expert_slug")
+	q := db.WithContext(ctx).Model(&model.Session{}).Select(sessionSummarySelect)
 	if owner != "" {
 		if len(teamSlugs) > 0 {
 			q = q.Where("creator = ? OR team_id IN ?", owner, teamSlugs)
@@ -437,10 +451,93 @@ func ListSessionSummaries(ctx context.Context, db *gorm.DB, limit int, owner, vi
 	if err := q.Order("id DESC").Limit(limit).Find(&out).Error; err != nil {
 		return nil, err
 	}
-	// 已读游标内存合并（批六四八）：GORM Select 的 `?` 带参绑定在 SQLite 不可靠
-	//（实测「no such column: <value>」——占位符没被替换成绑定参数而是裸拼进了 SQL），
-	// 参数化 SELECT 子查询弃用；bq_session_read 是复合主键小表，viewer 单键全量取出
-	// 与逐行子查询代价同量级，且双方言一致。
+	foldSessionUnread(ctx, db, viewer, out)
+	return out, nil
+}
+
+// SessionCursor 会话列表 keyset 分页游标（批B1）：(updated_at, id) 双键位，与查询
+// 全序 ORDER BY updated_at DESC, id DESC 严格对应——时间并列由行主键 id 决胜，
+// 同刻会话翻页不重不漏。
+type SessionCursor struct {
+	UpdatedAt time.Time
+	ID        uint64
+}
+
+// EncodeSessionCursor 编码游标为 base64url(rfc3339nano|id)：RawURLEncoding 无 +/=
+// 填充符（URL query 安全免转义）；rfc3339nano 保留纳秒精度。恒编码**库读回值**
+// （非内存原值），故等值条件不会因存储精度截断而失配。
+func EncodeSessionCursor(c SessionCursor) string {
+	raw := c.UpdatedAt.UTC().Format(time.RFC3339Nano) + "|" + strconv.FormatUint(c.ID, 10)
+	return base64.RawURLEncoding.EncodeToString([]byte(raw))
+}
+
+// DecodeSessionCursor 解析游标；任何畸形输入（非 base64url、缺分隔符、时间不可
+// 解析、id 段非数字）返回错误——调用方须回 400 REQ_INVALID，不得静默按首页处理
+// （静默会把「脏游标」伪装成「回到列表顶部」，翻页跳变且老游标永久失效无解释）。
+func DecodeSessionCursor(s string) (SessionCursor, error) {
+	raw, err := base64.RawURLEncoding.DecodeString(s)
+	if err != nil {
+		return SessionCursor{}, fmt.Errorf("游标不是合法 base64url: %w", err)
+	}
+	parts := strings.SplitN(string(raw), "|", 2)
+	if len(parts) != 2 {
+		return SessionCursor{}, errors.New("游标载荷缺 rfc3339nano|id 分隔符")
+	}
+	ts, err := time.Parse(time.RFC3339Nano, parts[0])
+	if err != nil {
+		return SessionCursor{}, fmt.Errorf("游标时间段不可解析: %w", err)
+	}
+	id, err := strconv.ParseUint(parts[1], 10, 64)
+	if err != nil {
+		return SessionCursor{}, fmt.Errorf("游标 id 段非数字: %w", err)
+	}
+	return SessionCursor{UpdatedAt: ts, ID: id}, nil
+}
+
+// ListSessionSummariesPage 会话列表 keyset 分页（批B1，GET /api/v1/sessions 数据面）：
+// cur=nil=首页（无游标条件）；否则自 (updated_at, id) 游标严格续页。owner/viewer/
+// teamSlugs 语义同 ListSessionSummaries。
+//
+// limit+1 探测式取页：多取 1 条只为判定 hasMore，实际返回截断为 limit 条——
+// 「本页内容」与「还有没有下一页」一次查询同时确定，避免额外 COUNT。
+// 返回 items（≤limit 条）与 hasMore；next_cursor 由服务层对末条
+// (UpdatedAt, ID) 调 EncodeSessionCursor 编码（hasMore=false ⇒ 空串=已尽）。
+//
+// 双方言安全形态：游标条件写成 OR 展开的等值/比较谓词（不依赖 PG 的行构造
+// 比较 (updated_at,id) < (?,?)——SQLite 无该语法），time.Time 绑定参数两侧
+// 同驱动同精度，SQLite（测试）与 PG（产线）语义一致。
+func ListSessionSummariesPage(ctx context.Context, db *gorm.DB, cur *SessionCursor, limit int, owner, viewer string, teamSlugs []string) ([]SessionSummary, bool, error) {
+	var out []SessionSummary
+	q := db.WithContext(ctx).Model(&model.Session{}).Select(sessionSummarySelect)
+	if cur != nil {
+		q = q.Where("(updated_at < ?) OR (updated_at = ? AND id < ?)", cur.UpdatedAt, cur.UpdatedAt, cur.ID)
+	}
+	if owner != "" {
+		if len(teamSlugs) > 0 {
+			q = q.Where("creator = ? OR team_id IN ?", owner, teamSlugs)
+		} else {
+			q = q.Where("creator = ?", owner)
+		}
+	}
+	if err := q.Order("updated_at DESC, id DESC").Limit(limit + 1).Find(&out).Error; err != nil {
+		return nil, false, err
+	}
+	hasMore := len(out) > limit
+	if hasMore {
+		out = out[:limit]
+	}
+	foldSessionUnread(ctx, db, viewer, out)
+	return out, hasMore, nil
+}
+
+// foldSessionUnread 已读游标内存合并与未读折算（批六四八；自 ListSessionSummaries
+// 抽出，两条列表查询同源）。viewer 空（匿名/鉴权关）=不做未读折算（Unread 恒 false）。
+//
+// 为什么内存合并而非 SELECT 子查询：GORM Select 的 `?` 带参绑定在 SQLite 不可靠
+// （实测「no such column: <value>」——占位符没被替换成绑定参数而是裸拼进了 SQL），
+// 参数化 SELECT 子查询弃用；bq_session_read 是复合主键小表，viewer 单键全量取出
+// 与逐行子查询代价同量级，且双方言一致。
+func foldSessionUnread(ctx context.Context, db *gorm.DB, viewer string, out []SessionSummary) {
 	readAts := map[string]time.Time{}
 	if viewer != "" {
 		var reads []model.SessionRead
@@ -460,7 +557,6 @@ func ListSessionSummaries(ctx context.Context, db *gorm.DB, limit int, owner, vi
 			st == contract.StatusCancelled || st == "timed_out"
 		out[i].Unread = viewer != "" && terminal && (out[i].ReadAt.IsZero() || out[i].UpdatedAt.After(out[i].ReadAt))
 	}
-	return out, nil
 }
 
 // MarkSessionRead 打开即落已读游标（upsert，SQLite/PG 双方言 Save 语义一致：

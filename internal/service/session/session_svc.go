@@ -8,12 +8,14 @@ import (
 	"strings"
 	"time"
 
+	"github.com/cloudwego/hertz/pkg/protocol/consts"
 	"github.com/oekit/gormx/tenant"
 	ekiterrors "github.com/oekit/pkg/errors"
 	"gorm.io/gorm"
 
 	"git.enjoye.top/enjoydream/bianque/internal/agents"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler"
+	"git.enjoye.top/enjoydream/bianque/internal/errcode"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
 	"git.enjoye.top/enjoydream/bianque/internal/service/approval"
@@ -573,28 +575,78 @@ func (s *SessionSvc) Cancel(ctx context.Context, sessionID, operator string) (*m
 	return got, false, err
 }
 
+// sessionListLimitDefault / sessionListLimitMax 会话列表分页钳制（批B1）：limit 缺省
+// 50、上限 200；出界回落缺省——口径对齐仓内既有惯例（identity.UserSvc.ListInvites
+// 的 limit<=0||>200 回落 50），不回 400（超限属「要多了」不是「参数坏了」，与
+// 游标畸形的 REQ_INVALID 分档）。
+const (
+	sessionListLimitDefault = 50
+	sessionListLimitMax     = 200
+)
+
+// listScopeOf 列表归属范围（批次九十四）：隔离开启且非 admin ⇒ 限定本人+本队共享
+// （owner 非空）；admin/关=全量（owner 空串，系统/存量无主会话不出现——同旧行为）。
+func (s *SessionSvc) listScopeOf(ctx context.Context, v identity.Viewer) (owner string, teamSlugs []string) {
+	if !s.isolation || v.Admin() {
+		return "", nil
+	}
+	if s.teams != nil && v.LoggedIn() {
+		return v.Identity, s.teams.SlugsOf(ctx, v.Identity)
+	}
+	return v.Identity, nil
+}
+
+// listViewerKeyOf 未读折算视角键（批六四八）：登录身份按身份键折算未读；匿名/鉴权关
+// 传 "local"（单机模式也有未读，落库键与 MarkRead 同一常量）；admin 不看自己的读位
+// 会漏本人未读 ⇒ admin 同样带键（子查询按 identity 走，不影响 owner 范围过滤）。
+func listViewerKeyOf(v identity.Viewer) string {
+	if v.Identity == "" {
+		return readViewerLocal
+	}
+	return v.Identity
+}
+
 // ListSummaries 会话列表摘要（API 列表页；此前 handler 直连 repo）。隔离开时按
 // viewer 过滤：admin/关=全量，否则本人会话 + 所属团队共享会话（批次九十四；系统/
 // 存量无主会话不出现）。
+//
+// 批B1 起 GET /sessions 走 ListSummariesPage（keyset 分页）；本函数保留给非分页
+// 消费方（MCP 工具等），行为不变。
 func (s *SessionSvc) ListSummaries(ctx context.Context, limit int, v identity.Viewer) ([]repo.SessionSummary, error) {
-	owner, teamSlugs := "", []string(nil)
-	if s.isolation && !v.Admin() {
-		owner = v.Identity
-		if s.teams != nil && v.LoggedIn() {
-			teamSlugs = s.teams.SlugsOf(ctx, v.Identity)
-		}
-	}
-	// viewer 未读视角键（批六四八）：登录身份按身份键折算未读；匿名/鉴权关传 "local"
-	//（单机模式也有未读，落库键与 MarkRead 同一常量）；admin 不看自己的读位会漏本人
-	// 未读 ⇒ admin 同样带键（子查询按 identity 走，不影响 owner 范围过滤）。
-	viewerKey := v.Identity
-	if viewerKey == "" {
-		viewerKey = readViewerLocal
-	}
+	owner, teamSlugs := s.listScopeOf(ctx, v)
 	// 批733 豁免：团队共享 OR 面等值谓词表达不了（creator=x OR team_id IN ...），
-	// tenant 谓词会剔除团队行 ⇒ WithoutScope + 手挂 owner/team 过滤保留（本函数
-	// 的 owner/teamSlugs 参数即隔离事实源）。
-	return repo.ListSessionSummaries(tenant.WithoutScope(ctx), s.db, limit, owner, viewerKey, teamSlugs)
+	// tenant 谓词会剔除团队行 ⇒ WithoutScope + 手挂 owner/team 过滤保留（owner/
+	// teamSlugs 参数即隔离事实源）。
+	return repo.ListSessionSummaries(tenant.WithoutScope(ctx), s.db, limit, owner, listViewerKeyOf(v), teamSlugs)
+}
+
+// ListSummariesPage 会话列表 keyset 分页（批B1，GET /api/v1/sessions 数据面）：
+// cursor 空=首页；非空须为合法 base64url(rfc3339nano|id) 游标——畸形回 REQ_INVALID
+// (400)（CodedError，handler failCoded 直通），不静默按首页处理。
+// 返回 items（≤limit 条）与 next_cursor（hasMore=false ⇒ 空串=已尽）。
+func (s *SessionSvc) ListSummariesPage(ctx context.Context, cursor string, limit int, v identity.Viewer) ([]repo.SessionSummary, string, error) {
+	if limit <= 0 || limit > sessionListLimitMax {
+		limit = sessionListLimitDefault
+	}
+	var cur *repo.SessionCursor
+	if cursor != "" {
+		c, err := repo.DecodeSessionCursor(cursor)
+		if err != nil {
+			return nil, "", errcode.New(errcode.ReqInvalid, consts.StatusBadRequest, "游标非法："+err.Error())
+		}
+		cur = &c
+	}
+	owner, teamSlugs := s.listScopeOf(ctx, v)
+	// 批733 豁免（同 ListSummaries）：团队共享 OR 面 ⇒ WithoutScope + 手挂过滤。
+	items, hasMore, err := repo.ListSessionSummariesPage(tenant.WithoutScope(ctx), s.db, cur, limit, owner, listViewerKeyOf(v), teamSlugs)
+	if err != nil {
+		return nil, "", err
+	}
+	if !hasMore || len(items) == 0 {
+		return items, "", nil
+	}
+	last := items[len(items)-1]
+	return items, repo.EncodeSessionCursor(repo.SessionCursor{UpdatedAt: last.UpdatedAt, ID: last.ID}), nil
 }
 
 // readViewerLocal 鉴权关/匿名场景的未读视角键（与 MarkRead 落库键同常量）：单机

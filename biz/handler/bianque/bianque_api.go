@@ -85,27 +85,36 @@ import (
 //（404/409/400 自带 HTTPCode），非业务错误兜底 500 并落日志。
 // GetSessionEvents（SSE 流式）与 GetCaseReport（Markdown 直出）为体直写例外，不经 resp JSON 序列化。
 
-// ListSessions .
+// ListSessions 会话列表（批B1 keyset 分页：(updated_at,id) 游标续页，序=
+// updated_at DESC, id DESC；limit 缺省 50 上限 200。响应形状破坏性变更
+// {sessions}→{items, next_cursor}，前端 B3 同窗适配；非法游标 400+REQ_INVALID）。
 // @router /api/v1/sessions [GET]
 func ListSessions(ctx context.Context, c *app.RequestContext) {
-	// 200：侧栏时间分组（昨天/7 天内/更早）要见着老会话才有意义——写死 20 时第 21 条
-	// 以前根本不出现，「更早」组形同虚设。摘要列轻查询，200 条无压力。
-	list, err := deps.Sessions.ListSummaries(ctx, 200, viewerOf(c))
+	var req session.ListSessionsReq
+	if !bindReq(c, &req, "请求参数非法") {
+		return
+	}
+	items, nextCursor, err := deps.Sessions.ListSummariesPage(ctx, req.GetCursor(), int(req.GetLimit()), viewerOf(c))
 	if err != nil {
 		failCoded(ctx, c, err)
 		return
 	}
-	// 团队过滤（批次二百四十前端面；零 IDL 变更走 query 参数，批次一百四十三先例）：
+	// 团队切片（批次二百四十前端面；零 IDL 变更走 query 参数，批次一百四十三先例）：
 	// 可见性已在服务层收口（creator OR 本队），此处只做团队切片——非本队团队过滤
 	// 结果为空集，无泄露面。
-	teamFilter := strings.TrimSpace(c.Query("team"))
-	resp := &session.ListSessionsView{Sessions: make([]*session.SessionSummaryView, 0, len(list))}
-	for i := range list {
-		s := &list[i]
+	// ⚠️ 批B1 仍为页内内存过滤：keyset 分页后带 team 的页会稀疏（页大小 < limit 甚至
+	// 空页，游标锚在 DB 行上故不丢行）；下沉 SQL 归 Task B2。
+	teamFilter := strings.TrimSpace(req.GetTeam())
+	resp := &session.ListSessionsView{
+		Items:      make([]*session.SessionSummaryView, 0, len(items)),
+		NextCursor: nextCursor, // 空串=已尽
+	}
+	for i := range items {
+		s := &items[i]
 		if teamFilter != "" && s.TeamID != teamFilter {
 			continue
 		}
-		resp.Sessions = append(resp.Sessions, &session.SessionSummaryView{
+		resp.Items = append(resp.Items, &session.SessionSummaryView{
 			SessionID: s.SessionID, CaseID: s.CaseID, Status: s.Status, Title: s.Title, Host: s.Host,
 			PromptTokens: s.PromptTokens, CompletionTokens: s.CompletionTokens, LlmCalls: s.LLMCalls,
 			CostUsd: s.CostUSD, UpdatedAt: s.UpdatedAt.Format(time.RFC3339), Cluster: s.Cluster,
@@ -572,7 +581,7 @@ func GetCaseReport(ctx context.Context, c *app.RequestContext) {
 
 // CancelSession 取消会话（created/running/waiting_approval → cancelled 终态；
 // running 为协作式取消——本副本编排 ctx 中止；cluster 他副本编排中则 200 受理
-//（error_code=CANCEL_ACCEPTED，异步生效——P2-1）。
+// （error_code=CANCEL_ACCEPTED，异步生效——P2-1）。
 // @router /api/v1/sessions/:session_id/cancel [POST]
 func CancelSession(ctx context.Context, c *app.RequestContext) {
 	var req session.CancelSessionReq

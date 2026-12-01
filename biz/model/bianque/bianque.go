@@ -120,8 +120,9 @@ type BianqueAPI interface {
 	// 会话分叉（批次九十八，G7）：复制既有会话为独立新会话（锚点接管+承接上下文）；
 	// 源读权限即可（CanView），产出归属操作者
 	ForkSession(ctx context.Context, req *session.ForkSessionReq) (r *session.CreateSessionView, err error)
-	// 会话列表（最近 20 条）
-	ListSessions(ctx context.Context) (r *session.ListSessionsView, err error)
+	// 会话列表（批B1：keyset 分页，游标=base64url(rfc3339nano|id)，序=updated_at DESC,id DESC；
+	// limit 缺省 50 上限 200。响应形状破坏性变更 {sessions}→{items, next_cursor}，前端 B3 同窗适配）
+	ListSessions(ctx context.Context, req *session.ListSessionsReq) (r *session.ListSessionsView, err error)
 	// 创建会话（报障/巡检入口）
 	CreateSession(ctx context.Context, req *session.CreateSessionReq) (r *session.CreateSessionView, err error)
 	// 会话详情（含环节树）
@@ -883,8 +884,9 @@ func (p *BianqueAPIClient) ForkSession(ctx context.Context, req *session.ForkSes
 	}
 	return _result.GetSuccess(), nil
 }
-func (p *BianqueAPIClient) ListSessions(ctx context.Context) (r *session.ListSessionsView, err error) {
+func (p *BianqueAPIClient) ListSessions(ctx context.Context, req *session.ListSessionsReq) (r *session.ListSessionsView, err error) {
 	var _args BianqueAPIListSessionsArgs
+	_args.Req = req
 	var _result BianqueAPIListSessionsResult
 	if err = p.Client_().Call(ctx, "ListSessions", &_args, &_result); err != nil {
 		return
@@ -4488,7 +4490,7 @@ func (p *bianqueAPIProcessorListSessions) Process(ctx context.Context, seqId int
 	var err2 error
 	result := BianqueAPIListSessionsResult{}
 	var retval *session.ListSessionsView
-	if retval, err2 = p.handler.ListSessions(ctx); err2 != nil {
+	if retval, err2 = p.handler.ListSessions(ctx, args.Req); err2 != nil {
 		x := thrift.NewTApplicationException(thrift.INTERNAL_ERROR, "Internal error processing ListSessions: "+err2.Error())
 		oprot.WriteMessageBegin("ListSessions", thrift.EXCEPTION, seqId)
 		x.Write(oprot)
@@ -23341,6 +23343,7 @@ func (p *BianqueAPIForkSessionResult) String() string {
 }
 
 type BianqueAPIListSessionsArgs struct {
+	Req *session.ListSessionsReq `thrift:"req,1"`
 }
 
 func NewBianqueAPIListSessionsArgs() *BianqueAPIListSessionsArgs {
@@ -23350,7 +23353,22 @@ func NewBianqueAPIListSessionsArgs() *BianqueAPIListSessionsArgs {
 func (p *BianqueAPIListSessionsArgs) InitDefault() {
 }
 
-var fieldIDToName_BianqueAPIListSessionsArgs = map[int16]string{}
+var BianqueAPIListSessionsArgs_Req_DEFAULT *session.ListSessionsReq
+
+func (p *BianqueAPIListSessionsArgs) GetReq() (v *session.ListSessionsReq) {
+	if !p.IsSetReq() {
+		return BianqueAPIListSessionsArgs_Req_DEFAULT
+	}
+	return p.Req
+}
+
+var fieldIDToName_BianqueAPIListSessionsArgs = map[int16]string{
+	1: "req",
+}
+
+func (p *BianqueAPIListSessionsArgs) IsSetReq() bool {
+	return p.Req != nil
+}
 
 func (p *BianqueAPIListSessionsArgs) Read(iprot thrift.TProtocol) (err error) {
 
@@ -23369,8 +23387,20 @@ func (p *BianqueAPIListSessionsArgs) Read(iprot thrift.TProtocol) (err error) {
 		if fieldTypeId == thrift.STOP {
 			break
 		}
-		if err = iprot.Skip(fieldTypeId); err != nil {
-			goto SkipFieldTypeError
+
+		switch fieldId {
+		case 1:
+			if fieldTypeId == thrift.STRUCT {
+				if err = p.ReadField1(iprot); err != nil {
+					goto ReadFieldError
+				}
+			} else if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		default:
+			if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
 		}
 		if err = iprot.ReadFieldEnd(); err != nil {
 			goto ReadFieldEndError
@@ -23385,8 +23415,10 @@ ReadStructBeginError:
 	return thrift.PrependError(fmt.Sprintf("%T read struct begin error: ", p), err)
 ReadFieldBeginError:
 	return thrift.PrependError(fmt.Sprintf("%T read field %d begin error: ", p, fieldId), err)
-SkipFieldTypeError:
-	return thrift.PrependError(fmt.Sprintf("%T skip field type %d error", p, fieldTypeId), err)
+ReadFieldError:
+	return thrift.PrependError(fmt.Sprintf("%T read field %d '%s' error: ", p, fieldId, fieldIDToName_BianqueAPIListSessionsArgs[fieldId]), err)
+SkipFieldError:
+	return thrift.PrependError(fmt.Sprintf("%T field %d skip type %d error: ", p, fieldId, fieldTypeId), err)
 
 ReadFieldEndError:
 	return thrift.PrependError(fmt.Sprintf("%T read field end error", p), err)
@@ -23394,11 +23426,25 @@ ReadStructEndError:
 	return thrift.PrependError(fmt.Sprintf("%T read struct end error: ", p), err)
 }
 
+func (p *BianqueAPIListSessionsArgs) ReadField1(iprot thrift.TProtocol) error {
+	_field := session.NewListSessionsReq()
+	if err := _field.Read(iprot); err != nil {
+		return err
+	}
+	p.Req = _field
+	return nil
+}
+
 func (p *BianqueAPIListSessionsArgs) Write(oprot thrift.TProtocol) (err error) {
+	var fieldId int16
 	if err = oprot.WriteStructBegin("ListSessions_args"); err != nil {
 		goto WriteStructBeginError
 	}
 	if p != nil {
+		if err = p.writeField1(oprot); err != nil {
+			fieldId = 1
+			goto WriteFieldError
+		}
 	}
 	if err = oprot.WriteFieldStop(); err != nil {
 		goto WriteFieldStopError
@@ -23409,10 +23455,29 @@ func (p *BianqueAPIListSessionsArgs) Write(oprot thrift.TProtocol) (err error) {
 	return nil
 WriteStructBeginError:
 	return thrift.PrependError(fmt.Sprintf("%T write struct begin error: ", p), err)
+WriteFieldError:
+	return thrift.PrependError(fmt.Sprintf("%T write field %d error: ", p, fieldId), err)
 WriteFieldStopError:
 	return thrift.PrependError(fmt.Sprintf("%T write field stop error: ", p), err)
 WriteStructEndError:
 	return thrift.PrependError(fmt.Sprintf("%T write struct end error: ", p), err)
+}
+
+func (p *BianqueAPIListSessionsArgs) writeField1(oprot thrift.TProtocol) (err error) {
+	if err = oprot.WriteFieldBegin("req", thrift.STRUCT, 1); err != nil {
+		goto WriteFieldBeginError
+	}
+	if err := p.Req.Write(oprot); err != nil {
+		return err
+	}
+	if err = oprot.WriteFieldEnd(); err != nil {
+		goto WriteFieldEndError
+	}
+	return nil
+WriteFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 1 begin error: ", p), err)
+WriteFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 1 end error: ", p), err)
 }
 
 func (p *BianqueAPIListSessionsArgs) String() string {

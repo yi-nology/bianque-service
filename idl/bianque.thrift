@@ -134,14 +134,16 @@ service BianqueAPI {
     // 创建会话（报障/巡检入口）
     session.CreateSessionView CreateSession(1: session.CreateSessionReq req) (api.post="/api/v1/sessions")
 
-    // 会话详情（含环节树）
+    // 会话详情（含环节树；批B4：裸 Query view=full|summary 档位，空=完整档，非法 400+REQ_INVALID）
     session.SessionDetailView GetSession(1: session.GetSessionEventsReq req) (api.get="/api/v1/sessions/:session_id")
     session.SessionSnapshotView GetSessionSnapshot(1: session.GetSessionEventsReq req) (api.get="/api/v1/sessions/:session_id/snapshot")
 
     // 注入输入（多轮续跑；终态会话可重新触发）
     session.InjectInputView InjectInput(1: session.InjectInputReq req) (api.post="/api/v1/sessions/:session_id/input")
 
-    // 事件流（SSE 流式——handler 体手写，不经生成 resp 序列化）
+    // 事件流（SSE 流式——handler 体手写，不经生成 resp 序列化）。JSON 回填模式 format=json；
+    // 批B4：before/after 互斥（同传 400+PAGINATION_INVALID_COMBINATION），limit/before
+    // 非法 400+REQ_INVALID（详见 session.GetSessionEventsReq 注记）
     common.EmptyResp GetSessionEvents(1: session.GetSessionEventsReq req) (api.get="/api/v1/sessions/:session_id/events")
 
     // 取消会话（created/running/waiting_approval → cancelled 终态；running 为协作式取消；
@@ -230,7 +232,8 @@ service BianqueAPI {
     // 审批单列表（跨会话审批中心；status 过滤 + 分页）
     approval.ApprovalListView ListApprovals(1: approval.ListApprovalsReq req) (api.get="/api/v1/approvals")
 
-    // 平台总览聚合（控制台仪表盘；单面聚合失败降级不 500）
+    // 平台总览聚合（控制台仪表盘；单面聚合失败降级不 500）。days query 聚合窗口档位
+    // 7|14|30（批B4：缺省 7，非法 400+REQ_INVALID，不再静默回落）
     overview.OverviewView GetOverview() (api.get="/api/v1/overview")
 
     // 总览实时活动流（SSE 直写；handler 体手写，不经生成 resp 序列化）。
@@ -286,7 +289,7 @@ service BianqueAPI {
     // 审批决策（L4 需 confirm_phrase 两次）
     approval.DecideView Decide(1: approval.DecideReq req) (api.post="/api/v1/approvals/:approval_id/decide")
 
-    // 案例报告（Markdown 直出——custom handler 体）
+    // 案例报告（Markdown 直出——custom handler 体；批B4：裸 Query view=full|summary，非法 400+REQ_INVALID）
     string GetCaseReport(1: session.GetCaseReportReq req) (api.get="/api/v1/cases/:case_id/report")
 
     // 目标机连通性预检（创建会话前；经 ask-ops MCP probe_host，继承 ssh config 别名/跳板语义）

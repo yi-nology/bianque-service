@@ -164,7 +164,7 @@ struct OverviewView {
     8: OverviewLlmView llm              (api.json="llm")
     // ── 洞察面扩展（批次一百五十八 handler 直出，批一百六十五回填 IDL；缺省=旧服务端/
     // 取数失败，对应卡隐藏）──
-    9:  optional i32 window_days             (api.json="window_days")
+    9:  optional i32 window_days             (api.json="window_days")  // 回显聚合窗口档位（批B4：days query 7|14|30，缺省 7，非法 400+REQ_INVALID）
     10: optional OverviewSessionsExtView sessions_ext (api.json="sessions_ext") // 可靠性+成功率同环比
     11: optional OverviewUsageExtView usage_ext       (api.json="usage_ext")    // 同环比+诊断负荷
     12: optional OverviewLatencyView latency   (api.json="latency")     // nil=取数失败卡隐藏

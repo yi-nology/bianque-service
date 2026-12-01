@@ -165,11 +165,13 @@ func CreateSession(ctx context.Context, c *app.RequestContext) {
 // 为什么必须抽出来：快照的 session 字段要与 GET /sessions/:id 逐字段相等，复制一份
 // 必然漂移——P1 已吃过「两处生产点文案不一致＝至少一处漏判」的亏，这里是同一个坑的
 // 另一面（两处装配点不一致＝至少一处少字段）。steps 不在本函数内，调用方各自转。
-func buildSessionView(ctx context.Context, c *app.RequestContext, sess *model.Session) *session.SessionView {
+// viewParam 终报受众分档（批次一百四十三）：GetSession 经 parseReportView 校验后传入
+// （批B4）；快照未在本批收编站点清单，沿用 raw query 透传（行为不变）。
+func buildSessionView(ctx context.Context, c *app.RequestContext, sess *model.Session, viewParam string) *session.SessionView {
 	view := toSessionView(sess)
 	// 终报受众分档（批次一百四十三）：view=summary 且带协议投影时服务端重渲染摘要档，
 	// 存量前端零感知（同字段同形态，内容按请求切换）。
-	applyReportView(view, sess, string(c.Query("view")))
+	applyReportView(view, sess, viewParam)
 	if tgt, gerr := deps.Sessions.GetGoal(ctx, sess.SessionID); gerr == nil && tgt != nil {
 		// 目标驻留状态随详情下发（P3-1；paused 也算有目标——前端显示「已暂停」）。
 		view.GoalStatus = tgt.Status
@@ -191,7 +193,8 @@ func buildSessionView(ctx context.Context, c *app.RequestContext, sess *model.Se
 	return view
 }
 
-// GetSession .
+// GetSession 会话详情（批B4：裸 Query view=full|summary 收编——非法 400+REQ_INVALID，
+// 此前静默按完整档出）。
 // @router /api/v1/sessions/:session_id [GET]
 func GetSession(ctx context.Context, c *app.RequestContext) {
 	var req session.GetSessionEventsReq
@@ -201,6 +204,11 @@ func GetSession(ctx context.Context, c *app.RequestContext) {
 	if !sessGuard(ctx, c, req.SessionID) {
 		return
 	}
+	view, verr := parseReportView(c)
+	if verr != nil {
+		failCoded(ctx, c, verr)
+		return
+	}
 
 	sess, steps, err := deps.Sessions.Get(ctx, req.SessionID)
 	if err != nil {
@@ -208,7 +216,7 @@ func GetSession(ctx context.Context, c *app.RequestContext) {
 		return
 	}
 	mw.SuccessResp(c, &session.SessionDetailView{
-		Session: buildSessionView(ctx, c, sess),
+		Session: buildSessionView(ctx, c, sess, view),
 		Steps:   toStepViews(steps),
 	})
 }
@@ -293,19 +301,23 @@ func GetSessionEvents(ctx context.Context, c *app.RequestContext) {
 	if !sessGuard(ctx, c, req.SessionID) {
 		return
 	}
+	// 批B4 定参器（裸 Query 收编单源）：before+after 同传 400+PAGINATION_INVALID_COMBINATION
+	// （此前 before 静默优先）；limit/before 非法 400+REQ_INVALID（此前静默回落缺省）。
+	// JSON 回填与 SSE 两路共用同一解析结果。
+	q, qerr := parseSessionEventsQuery(c, &req)
+	if qerr != nil {
+		failCoded(ctx, c, qerr)
+		return
+	}
 	// JSON 回填模式（批次一百八十）：选会话时 REST 拉存量事件，时间线渲染不再依赖
 	// SSE 连接健康（容器重启/断线窗口不丢对话上下文）；SSE 流式路径只管实时增量。
 	// 不走 sseAcquire（非长连接，无连接数配额面）。
-	if c.Query("format") == "json" {
-		limit := 500
-		if v, err := strconv.Atoi(c.Query("limit")); err == nil && v > 0 && v <= 2000 {
-			limit = v
-		}
+	if q.Format == "json" {
 		// before= 向后翻页（批次二百九十三，长会话事件面可见性）：返回 id<before 的
 		// 最近 limit 条（升序）——前端「加载更早」补拉 store 千条窗之前的段；与 after=
-		// 前向分页互斥（before 优先）。沿用 limit 参数的裸 Query 形态（先例同款，零 IDL）。
-		if v, err := strconv.ParseUint(c.Query("before"), 10, 64); err == nil && v > 0 {
-			evs, err := repo.ListEventsBefore(ctx, deps.DB, req.SessionID, v, limit)
+		// 前向分页互斥（批B4 契约化：同传 400 而非静默优先）。
+		if q.Before > 0 {
+			evs, err := repo.ListEventsBefore(ctx, deps.DB, req.SessionID, q.Before, q.Limit)
 			if err != nil {
 				failCoded(ctx, c, err)
 				return
@@ -313,11 +325,7 @@ func GetSessionEvents(ctx context.Context, c *app.RequestContext) {
 			mw.SuccessResp(c, toBusEventRows(evs))
 			return
 		}
-		var after uint64
-		if req.After != nil && *req.After > 0 {
-			after = uint64(*req.After)
-		}
-		evs, err := repo.ListEvents(ctx, deps.DB, req.SessionID, after, limit)
+		evs, err := repo.ListEvents(ctx, deps.DB, req.SessionID, q.After, q.Limit)
 		if err != nil {
 			failCoded(ctx, c, err)
 			return
@@ -333,10 +341,7 @@ func GetSessionEvents(ctx context.Context, c *app.RequestContext) {
 	defer sseRelease(viewerOf(c).Identity)
 
 	sessionID := req.SessionID
-	var after uint64
-	if req.After != nil && *req.After > 0 {
-		after = uint64(*req.After)
-	}
+	after := q.After
 
 	stream := hertzsse.NewStream(c)
 	sink := streamx.NewSSESinkFromFuncs(stream.Send, stream.SendRaw, stream.KeepAlive, stream.Close)
@@ -549,11 +554,17 @@ func Decide(ctx context.Context, c *app.RequestContext) {
 	mw.SuccessResp(c, &approval.DecideView{Status: a.Status})
 }
 
-// GetCaseReport Markdown 直出（非 JSON 信封）。
+// GetCaseReport Markdown 直出（非 JSON 信封；批B4：裸 Query view=full|summary 收编——
+// 非法 400+REQ_INVALID，此前静默按完整档出）。
 // @router /api/v1/cases/:case_id/report [GET]
 func GetCaseReport(ctx context.Context, c *app.RequestContext) {
 	var req session.GetCaseReportReq
 	if !bindReq(c, &req, "请求参数非法") {
+		return
+	}
+	view, verr := parseReportView(c)
+	if verr != nil {
+		failCoded(ctx, c, verr)
 		return
 	}
 	// 报告按会话归属守卫（此前完全绕过隔离：枚举 case_id 可读任意终态报告）。
@@ -566,7 +577,7 @@ func GetCaseReport(ctx context.Context, c *app.RequestContext) {
 		failCoded(ctx, c, ekiterrors.NewForbiddenError("无权访问该案例报告"))
 		return
 	}
-	report, err := deps.Sessions.ReportByCase(ctx, req.CaseID, string(c.Query("view")))
+	report, err := deps.Sessions.ReportByCase(ctx, req.CaseID, view)
 	if err != nil {
 		failCoded(ctx, c, err)
 		return
@@ -1508,7 +1519,8 @@ func ListApprovals(ctx context.Context, c *app.RequestContext) {
 
 // GetOverview 平台总览聚合（控制台仪表盘）：DB 面失败上抛；资产面单面降级（degraded 留痕）。
 // 非 admin 按属主过滤统计面，审计/资产健康运营面不返回（svc 层 creator 语义）。
-// days 聚合窗口（7/14/30 档位，非法值回落 7）；洞察面扩展字段见 overview_extra.go。
+// days 聚合窗口（批B4 收编：7/14/30 档位，缺省 7，非法 400+REQ_INVALID——原「非法值
+// 回落 7」静默容错退役）；洞察面扩展字段见 overview_extra.go。
 // @router /api/v1/overview [GET]
 func GetOverview(ctx context.Context, c *app.RequestContext) {
 	// 分享 token 不配看总览（批次一百六十）：anonymous 角色走 creator 空分支=全平台统计。
@@ -1520,9 +1532,10 @@ func GetOverview(ctx context.Context, c *app.RequestContext) {
 	if viewer.LoggedIn() && !viewer.Admin() {
 		creator = viewer.Identity
 	}
-	days := 7
-	if v, err := strconv.ParseUint(string(c.QueryArgs().Peek("days")), 10, 32); err == nil && v > 0 {
-		days = int(v)
+	days, derr := parseOverviewDays(c)
+	if derr != nil {
+		failCoded(ctx, c, derr)
+		return
 	}
 	ov, err := deps.Overview.Aggregate(ctx, creator, days)
 	if err != nil {
@@ -6501,7 +6514,7 @@ func GetSessionSnapshot(ctx context.Context, c *app.RequestContext) {
 		return
 	}
 	mw.SuccessResp(c, &session.SessionSnapshotView{
-		Session:     buildSessionView(ctx, c, &snap.Session),
+		Session:     buildSessionView(ctx, c, &snap.Session, string(c.Query("view"))),
 		Steps:       toStepViews(snap.Steps),
 		Approvals:   toApprovalViews(snap.Approvals),
 		LastEventID: int64(snap.LastEventID),

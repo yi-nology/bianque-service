@@ -250,21 +250,19 @@ func assertCodedWire(t *testing.T, w *ut.ResponseRecorder, wantStatus int, wantC
 // TestErrorCodeEnvelopeContract 批A6 表驱动钉死全必选码线缆形态（A1/A2 定稿 12 必选码
 // + INTERNAL_ERROR 兜底 + 恢复面 BizCode 透传形态）。有确定性端点的码走真实站点真选路链
 // （含 4090=已终态会话二次 cancel：CancelSession→failSessionCoded→failCoded；
-// UNAUTHORIZED=Login 失败桥 user_svc NewUnauthorizedError→FromBizError）；
-// 无确定性站点的形态经探针路由按生产同款调用形打真线缆——
-// PAGINATION_INVALID_COMBINATION 站点挂账 B4；4091/4092 真站点在竞态窗分支
-// （session_svc.go:538 ErrInFlight / :492 ErrStaleState、session_input.go:160/249）
-// 无法确定性驱动；cmd metrics 闸端到端另见 run_http_test.go。
+// UNAUTHORIZED=Login 失败桥 user_svc NewUnauthorizedError→FromBizError；
+// PAGINATION_INVALID_COMBINATION=events before+after 同传真站点，批B4 接线后由探针
+// 换真链——A6 评审 M-1）；无确定性站点的形态经探针路由按生产同款调用形打真线缆——
+// 4091/4092 真站点在竞态窗分支（session_svc.go:538 ErrInFlight / :492 ErrStaleState、
+// session_input.go:160/249）无法确定性驱动；cmd metrics 闸端到端另见 run_http_test.go。
 func TestErrorCodeEnvelopeContract(t *testing.T) {
 	svc, _, db, h := errCodeFixture(t)
 
 	// ── 探针路由（仅本测试注册；各 case 与生产站点同调用形）──
 	// encoding 契约单源=writeCodedErrorResp：探针钉「码 × 调用形」的线缆编码，
-	// 生产站点接线后（B4/恢复面端点/metrics 闸）线缆形态不变即契约不破。
+	// 生产站点接线后（B4 已换真链/恢复面端点/metrics 闸）线缆形态不变即契约不破。
 	h.POST("/api/v1/test/coded-exit", func(ctx context.Context, c *app.RequestContext) {
 		switch c.Query("probe") {
-		case "pagination": // 站点挂账 B4（task-B4-brief Step 1 落 parseSessionEventsQuery）；此处钉 CodedError 编码形态
-			failCoded(ctx, c, errcode.New(errcode.PaginationInvalidCombination, http.StatusBadRequest, "before 与 after 不可同传"))
 		case "biz4091": // 真站点在竞态窗分支（session_svc.go:538），无法确定性驱动 → 探针钉编码形态
 			failCoded(ctx, c, service.ErrInFlight("他副本编排中，信号未命中"))
 		case "biz4092": // 真站点在竞态窗分支（session_svc.go:492 cancelRaceOutcome），同上
@@ -375,8 +373,11 @@ func TestErrorCodeEnvelopeContract(t *testing.T) {
 				&ut.Body{Body: strings.NewReader("{bad json"), Len: 9},
 				ut.Header{Key: "Content-Type", Value: "application/json"})
 		}, http.StatusBadRequest, errcode.ReqInvalid, -1},
-		{"pagination_400_probe", func(t *testing.T) *ut.ResponseRecorder {
-			return ut.PerformRequest(h.Engine, http.MethodPost, "/api/v1/test/coded-exit?probe=pagination", nil)
+		// PAGINATION_INVALID_COMBINATION 真站点（批B4 换真链，A6 评审 M-1）：events
+		// before+after 同传 → parseSessionEventsQuery → failCoded 真选路链出线缆。
+		{"pagination_400_events_before_after", func(t *testing.T) *ut.ResponseRecorder {
+			return ut.PerformRequest(h.Engine, http.MethodGet,
+				"/api/v1/sessions/"+sess.SessionID+"/events?format=json&before=10&after=5", nil)
 		}, http.StatusBadRequest, errcode.PaginationInvalidCombination, -1},
 		// 真站点=GetMyAssetSurface（bianque_api.go:6787 处 AssetScopes nil → codedRespOfStatus）
 		// ——走 codeByHTTP 503→DEPENDENCY_UNAVAILABLE 桥接出口，与 codedErrorResp 直发站点

@@ -195,9 +195,15 @@ struct InjectInputView {
     3: bool degraded              (api.json="degraded")  // true=取消句柄未命中，接管降级为排队续跑
 }
 
+// GetSessionEventsReq 事件面请求（SSE 与 JSON 回填共用；批B4 裸 Query 契约注记——
+// format/limit/before 沿用裸 Query 形态，零 IDL 字段变更）：
+//   format=json  REST 回填存量事件（缺省=SSE 流式）
+//   limit        回填页大小 1~2000（缺省 500；非法 400+REQ_INVALID）
+//   before       向后翻页游标（正整数事件 ID；非法 400+REQ_INVALID），与 after 互斥——
+//                同传 400+PAGINATION_INVALID_COMBINATION
 struct GetSessionEventsReq {
     1: string session_id          (api.path="session_id")
-    2: optional i64 after         (api.query="after")  // SSE 回放游标（上次收到的事件 ID）
+    2: optional i64 after         (api.query="after")  // SSE 回放游标（上次收到的事件 ID；批B4 起与裸 Query before 互斥）
 }
 
 struct CancelSessionReq {
@@ -356,6 +362,8 @@ struct ModelsView {
 struct ListModelsReq {
 }
 
+// GetCaseReportReq 案例报告请求（批B4 注记：裸 Query view=full|summary，空=完整档；
+// 非法 400+REQ_INVALID。沿用裸 Query 形态，零 IDL 字段变更）。
 struct GetCaseReportReq {
     1: string case_id             (api.path="case_id")
 }

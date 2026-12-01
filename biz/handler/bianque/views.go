@@ -3,6 +3,7 @@ package bianque
 
 import (
 	"encoding/json"
+	"strconv"
 	"strings"
 	"time"
 
@@ -172,6 +173,77 @@ func parseRunAt(c *app.RequestContext, raw string) (*time.Time, bool) {
 		return nil, false
 	}
 	return &t, true
+}
+
+// ── 批B4 裸 Query 定参器（收编散布 handler 的裸 Query 校验；非法一律 400+REQ_INVALID，
+// 互斥类 400+PAGINATION_INVALID_COMBINATION——error_code 信封经 failCoded 单源出线）──
+
+// eventsQuery GetSessionEvents 定参结果（format/limit/before 裸 Query 与 after IDL
+// query 字段归一后的单一查询形态，JSON 回填与 SSE 两路共用）。
+type eventsQuery struct {
+	Format        string
+	Limit         int
+	Before, After uint64
+}
+
+// parseSessionEventsQuery 事件面查询参数定参（批B4）：format=json 为 REST 回填模式，
+// limit 回填页大小（缺省 500，1~2000），before 向后翻页游标与 after 前向游标**互斥**
+// ——此前 before 静默优先、同传无告警，契约化后同传 400+PAGINATION_INVALID_COMBINATION。
+// after 沿用 IDL query 字段（req.After）；before/limit/format 沿用裸 Query 形态（零 IDL）。
+func parseSessionEventsQuery(c *app.RequestContext, req *session.GetSessionEventsReq) (eventsQuery, *errcode.CodedError) {
+	q := eventsQuery{Format: strings.TrimSpace(c.Query("format")), Limit: 500}
+	rawBefore, rawAfter := strings.TrimSpace(c.Query("before")), strings.TrimSpace(c.Query("after"))
+	hasAfter := rawAfter != "" || (req.After != nil && *req.After > 0)
+	if rawBefore != "" && hasAfter {
+		return q, errcode.New(errcode.PaginationInvalidCombination, 400, "before 与 after 参数互斥，不可同时传入")
+	}
+	if rawLimit := strings.TrimSpace(c.Query("limit")); rawLimit != "" {
+		v, err := strconv.Atoi(rawLimit)
+		if err != nil || v <= 0 || v > 2000 {
+			return q, errcode.New(errcode.ReqInvalid, 400, "limit 须为 1~2000 之间的整数")
+		}
+		q.Limit = v
+	}
+	if rawBefore != "" {
+		v, err := strconv.ParseUint(rawBefore, 10, 64)
+		if err != nil || v == 0 {
+			return q, errcode.New(errcode.ReqInvalid, 400, "before 须为正整数事件游标")
+		}
+		q.Before = v
+	}
+	if req.After != nil && *req.After > 0 {
+		q.After = uint64(*req.After)
+	}
+	return q, nil
+}
+
+// parseReportView 终报受众分档参数（批B4 收编）：空=完整档、full、summary 三态合法，
+// 其余 400+REQ_INVALID——此前 view=bad 静默按完整档出，契约化后显式拒绝。
+func parseReportView(c *app.RequestContext) (string, *errcode.CodedError) {
+	view := strings.TrimSpace(c.Query("view"))
+	switch view {
+	case "", string(protocol.ViewFull), string(protocol.ViewSummary):
+		return view, nil
+	}
+	return "", errcode.New(errcode.ReqInvalid, 400, "view 须为 full|summary（空=完整档）")
+}
+
+// overviewDaysValid 总览聚合窗口档位（与 service 层 overviewWindows 同值；service
+// clampWindowDays 兜底保留，handler 侧契约化显式拒绝为第一道闸）。
+var overviewDaysValid = map[int]bool{7: true, 14: true, 30: true}
+
+// parseOverviewDays 总览聚合窗口（批B4 收编）：缺省 7；仅 7/14/30 合法，其余（垃圾
+// 字面量/0/99 等）400+REQ_INVALID——此前非法值静默回落 7。
+func parseOverviewDays(c *app.RequestContext) (int, *errcode.CodedError) {
+	raw := strings.TrimSpace(c.Query("days"))
+	if raw == "" {
+		return 7, nil
+	}
+	v, err := strconv.Atoi(raw)
+	if err != nil || !overviewDaysValid[v] {
+		return 7, errcode.New(errcode.ReqInvalid, 400, "days 须为 7/14/30 档位之一")
+	}
+	return v, nil
 }
 
 // toAuditItemViews 事件行 → IDL 审计视图（ListAudit/Overview 共用映射）。

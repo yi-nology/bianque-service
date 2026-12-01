@@ -7149,9 +7149,16 @@ func (p *InjectInputView) String() string {
 
 }
 
+// GetSessionEventsReq 事件面请求（SSE 与 JSON 回填共用；批B4 裸 Query 契约注记——
+// format/limit/before 沿用裸 Query 形态，零 IDL 字段变更）：
+//
+//	format=json  REST 回填存量事件（缺省=SSE 流式）
+//	limit        回填页大小 1~2000（缺省 500；非法 400+REQ_INVALID）
+//	before       向后翻页游标（正整数事件 ID；非法 400+REQ_INVALID），与 after 互斥——
+//	             同传 400+PAGINATION_INVALID_COMBINATION
 type GetSessionEventsReq struct {
 	SessionID string `thrift:"session_id,1" json:"session_id" path:"session_id"`
-	// SSE 回放游标（上次收到的事件 ID）
+	// SSE 回放游标（上次收到的事件 ID；批B4 起与裸 Query before 互斥）
 	After *int64 `thrift:"after,2,optional" json:"after,omitempty" query:"after"`
 }
 
@@ -12787,6 +12794,8 @@ func (p *ListModelsReq) String() string {
 
 }
 
+// GetCaseReportReq 案例报告请求（批B4 注记：裸 Query view=full|summary，空=完整档；
+// 非法 400+REQ_INVALID。沿用裸 Query 形态，零 IDL 字段变更）。
 type GetCaseReportReq struct {
 	CaseID string `thrift:"case_id,1" json:"case_id" path:"case_id"`
 }

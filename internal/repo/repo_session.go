@@ -494,9 +494,27 @@ func DecodeSessionCursor(s string) (SessionCursor, error) {
 	return SessionCursor{UpdatedAt: ts, ID: id}, nil
 }
 
-// ListSessionSummariesPage 会话列表 keyset 分页（批B1，GET /api/v1/sessions 数据面）：
-// cur=nil=首页（无游标条件）；否则自 (updated_at, id) 游标严格续页。owner/viewer/
-// teamSlugs 语义同 ListSessionSummaries。
+// SessionListOpts 会话列表 keyset 分页查询参数（批B2 自 B1 位置参数收口成结构体——
+// 过滤维度继续长，位置参数串已到可读性边界）。字段语义：
+//   - Cursor: nil=首页（无游标条件）；否则自 (updated_at, id) 游标严格续页；
+//   - Limit: 页大小（调用方钳制；repo 只按 Limit+1 探测取页）；
+//   - Owner/Viewer/TeamSlugs: 隔离三件套，语义同 ListSessionSummaries（owner 管
+//     「列表范围」本人+团队共享，viewer 管未读折算视角，teamSlugs 是 owner 的共享面）；
+//   - TeamFilter: 团队切片（批次二百四十前端面，批B2 下沉）：非空=追加 team_id 等值
+//     条件，与隔离条件同层 AND——keyset 分页在**过滤后集合**上翻页，页恒满 limit
+//     （原 handler 内存后滤会把交错页滤成稀疏页，页大小 < limit 甚至空页）。
+type SessionListOpts struct {
+	Cursor     *SessionCursor
+	Limit      int
+	Owner      string
+	Viewer     string
+	TeamSlugs  []string
+	TeamFilter string
+}
+
+// ListSessionSummariesPage 会话列表 keyset 分页（批B1，GET /api/v1/sessions 数据面；
+// 批B2 参数收口 SessionListOpts 并下沉 team 过滤）。owner/viewer/teamSlugs 语义同
+// ListSessionSummaries；opts.TeamFilter 非空时与隔离条件同层叠加 team_id 等值。
 //
 // limit+1 探测式取页：多取 1 条只为判定 hasMore，实际返回截断为 limit 条——
 // 「本页内容」与「还有没有下一页」一次查询同时确定，避免额外 COUNT。
@@ -506,27 +524,32 @@ func DecodeSessionCursor(s string) (SessionCursor, error) {
 // 双方言安全形态：游标条件写成 OR 展开的等值/比较谓词（不依赖 PG 的行构造
 // 比较 (updated_at,id) < (?,?)——SQLite 无该语法），time.Time 绑定参数两侧
 // 同驱动同精度，SQLite（测试）与 PG（产线）语义一致。
-func ListSessionSummariesPage(ctx context.Context, db *gorm.DB, cur *SessionCursor, limit int, owner, viewer string, teamSlugs []string) ([]SessionSummary, bool, error) {
+func ListSessionSummariesPage(ctx context.Context, db *gorm.DB, opts SessionListOpts) ([]SessionSummary, bool, error) {
 	var out []SessionSummary
 	q := db.WithContext(ctx).Model(&model.Session{}).Select(sessionSummarySelect)
-	if cur != nil {
-		q = q.Where("(updated_at < ?) OR (updated_at = ? AND id < ?)", cur.UpdatedAt, cur.UpdatedAt, cur.ID)
+	if opts.Cursor != nil {
+		q = q.Where("(updated_at < ?) OR (updated_at = ? AND id < ?)", opts.Cursor.UpdatedAt, opts.Cursor.UpdatedAt, opts.Cursor.ID)
 	}
-	if owner != "" {
-		if len(teamSlugs) > 0 {
-			q = q.Where("creator = ? OR team_id IN ?", owner, teamSlugs)
+	if opts.Owner != "" {
+		if len(opts.TeamSlugs) > 0 {
+			q = q.Where("creator = ? OR team_id IN ?", opts.Owner, opts.TeamSlugs)
 		} else {
-			q = q.Where("creator = ?", owner)
+			q = q.Where("creator = ?", opts.Owner)
 		}
 	}
-	if err := q.Order("updated_at DESC, id DESC").Limit(limit + 1).Find(&out).Error; err != nil {
+	// 批B2：team 切片与隔离条件同层 AND——过滤先行，分页游标锚在过滤后集合的
+	// (updated_at,id) 上，翻页不稀疏不丢行（handler 内存后滤退役）。
+	if opts.TeamFilter != "" {
+		q = q.Where("team_id = ?", opts.TeamFilter)
+	}
+	if err := q.Order("updated_at DESC, id DESC").Limit(opts.Limit + 1).Find(&out).Error; err != nil {
 		return nil, false, err
 	}
-	hasMore := len(out) > limit
+	hasMore := len(out) > opts.Limit
 	if hasMore {
-		out = out[:limit]
+		out = out[:opts.Limit]
 	}
-	foldSessionUnread(ctx, db, viewer, out)
+	foldSessionUnread(ctx, db, opts.Viewer, out)
 	return out, hasMore, nil
 }
 

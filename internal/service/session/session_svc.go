@@ -623,8 +623,10 @@ func (s *SessionSvc) ListSummaries(ctx context.Context, limit int, v identity.Vi
 // ListSummariesPage 会话列表 keyset 分页（批B1，GET /api/v1/sessions 数据面）：
 // cursor 空=首页；非空须为合法 base64url(rfc3339nano|id) 游标——畸形回 REQ_INVALID
 // (400)（CodedError，handler failCoded 直通），不静默按首页处理。
+// teamFilter 非空=团队切片（批次二百四十前端面；批B2 起随 SessionListOpts.TeamFilter
+// 下沉 SQL，与隔离条件同层生效——分页在过滤后集合上翻页，页恒满 limit）。
 // 返回 items（≤limit 条）与 next_cursor（hasMore=false ⇒ 空串=已尽）。
-func (s *SessionSvc) ListSummariesPage(ctx context.Context, cursor string, limit int, v identity.Viewer) ([]repo.SessionSummary, string, error) {
+func (s *SessionSvc) ListSummariesPage(ctx context.Context, cursor string, limit int, teamFilter string, v identity.Viewer) ([]repo.SessionSummary, string, error) {
 	if limit <= 0 || limit > sessionListLimitMax {
 		limit = sessionListLimitDefault
 	}
@@ -638,7 +640,11 @@ func (s *SessionSvc) ListSummariesPage(ctx context.Context, cursor string, limit
 	}
 	owner, teamSlugs := s.listScopeOf(ctx, v)
 	// 批733 豁免（同 ListSummaries）：团队共享 OR 面 ⇒ WithoutScope + 手挂过滤。
-	items, hasMore, err := repo.ListSessionSummariesPage(tenant.WithoutScope(ctx), s.db, cur, limit, owner, listViewerKeyOf(v), teamSlugs)
+	// 批B2：owner/teamSlugs 隔离与 teamFilter 切片同层进 SQL（repo SessionListOpts）。
+	items, hasMore, err := repo.ListSessionSummariesPage(tenant.WithoutScope(ctx), s.db, repo.SessionListOpts{
+		Cursor: cur, Limit: limit, Owner: owner, Viewer: listViewerKeyOf(v),
+		TeamSlugs: teamSlugs, TeamFilter: teamFilter,
+	})
 	if err != nil {
 		return nil, "", err
 	}

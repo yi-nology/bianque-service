@@ -71,7 +71,7 @@ func TestListSessionSummariesPage(t *testing.T) {
 			}
 			cur = &c
 		}
-		page, hasMore, err := ListSessionSummariesPage(ctx, db, cur, 2, "", "", nil)
+		page, hasMore, err := ListSessionSummariesPage(ctx, db, SessionListOpts{Cursor: cur, Limit: 2})
 		if err != nil {
 			t.Fatalf("第 %d 页查询失败: %v", pageNo+1, err)
 		}

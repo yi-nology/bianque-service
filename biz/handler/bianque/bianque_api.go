@@ -94,26 +94,22 @@ func ListSessions(ctx context.Context, c *app.RequestContext) {
 	if !bindReq(c, &req, "请求参数非法") {
 		return
 	}
-	items, nextCursor, err := deps.Sessions.ListSummariesPage(ctx, req.GetCursor(), int(req.GetLimit()), viewerOf(c))
+	// 团队切片（批次二百四十前端面；零 IDL 变更走 query 参数，批次一百四十三先例）：
+	// 批B2 起 team 过滤下沉 SQL（service ListSummariesPage → repo SessionListOpts.
+	// TeamFilter），与 owner/teamSlugs 隔离条件同层生效——keyset 分页在过滤后集合上
+	// 翻页，页恒满 limit（原页内内存后滤会把交错页滤成稀疏页，已退役）；可见性仍在
+	// 服务层收口（creator OR 本队），非本队团队过滤为空集，无泄露面。
+	items, nextCursor, err := deps.Sessions.ListSummariesPage(ctx, req.GetCursor(), int(req.GetLimit()), strings.TrimSpace(req.GetTeam()), viewerOf(c))
 	if err != nil {
 		failCoded(ctx, c, err)
 		return
 	}
-	// 团队切片（批次二百四十前端面；零 IDL 变更走 query 参数，批次一百四十三先例）：
-	// 可见性已在服务层收口（creator OR 本队），此处只做团队切片——非本队团队过滤
-	// 结果为空集，无泄露面。
-	// ⚠️ 批B1 仍为页内内存过滤：keyset 分页后带 team 的页会稀疏（页大小 < limit 甚至
-	// 空页，游标锚在 DB 行上故不丢行）；下沉 SQL 归 Task B2。
-	teamFilter := strings.TrimSpace(req.GetTeam())
 	resp := &session.ListSessionsView{
 		Items:      make([]*session.SessionSummaryView, 0, len(items)),
 		NextCursor: nextCursor, // 空串=已尽
 	}
 	for i := range items {
 		s := &items[i]
-		if teamFilter != "" && s.TeamID != teamFilter {
-			continue
-		}
 		resp.Items = append(resp.Items, &session.SessionSummaryView{
 			SessionID: s.SessionID, CaseID: s.CaseID, Status: s.Status, Title: s.Title, Host: s.Host,
 			PromptTokens: s.PromptTokens, CompletionTokens: s.CompletionTokens, LlmCalls: s.LLMCalls,

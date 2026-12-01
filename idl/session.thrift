@@ -201,6 +201,10 @@ struct InjectInputView {
 //   limit        回填页大小 1~2000（缺省 500；非法 400+REQ_INVALID）
 //   before       向后翻页游标（正整数事件 ID；非法 400+REQ_INVALID），与 after 互斥——
 //                同传 400+PAGINATION_INVALID_COMBINATION
+//   frames       帧档（批C1 裸 Query 契约注记，零 IDL 字段变更）：report=报告档
+//                （仅 turn_started/report_delta/step_finished/turn_ended 四帧，
+//                白名单单源 internal/engine/events/filter.go）；缺省=全量（老前端
+//                零回归）；非法 400+REQ_INVALID
 struct GetSessionEventsReq {
     1: string session_id          (api.path="session_id")
     2: optional i64 after         (api.query="after")  // SSE 回放游标（上次收到的事件 ID；批B4 起与裸 Query before 互斥）

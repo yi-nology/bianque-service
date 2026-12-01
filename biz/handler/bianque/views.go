@@ -178,20 +178,34 @@ func parseRunAt(c *app.RequestContext, raw string) (*time.Time, bool) {
 // ── 批B4 裸 Query 定参器（收编散布 handler 的裸 Query 校验；非法一律 400+REQ_INVALID，
 // 互斥类 400+PAGINATION_INVALID_COMBINATION——error_code 信封经 failCoded 单源出线）──
 
-// eventsQuery GetSessionEvents 定参结果（format/limit/before 裸 Query 与 after IDL
-// query 字段归一后的单一查询形态，JSON 回填与 SSE 两路共用）。
+// eventsQuery GetSessionEvents 定参结果（format/limit/before/frames 裸 Query 与
+// after IDL query 字段归一后的单一查询形态，JSON 回填与 SSE 两路共用）。
 type eventsQuery struct {
 	Format        string
 	Limit         int
 	Before, After uint64
+	// Frames 帧档（批C1）：空=全量（缺省，老前端零回归）；"report"=报告档
+	// （AllowReportFrame 四帧白名单）。合法值单源在本结构体与 parseSessionEventsQuery。
+	Frames string
 }
+
+// FramesReport frames=report 帧档取值（批C1）：报告档唯一合法档位字面量。
+const FramesReport = "report"
 
 // parseSessionEventsQuery 事件面查询参数定参（批B4）：format=json 为 REST 回填模式，
 // limit 回填页大小（缺省 500，1~2000），before 向后翻页游标与 after 前向游标**互斥**
 // ——此前 before 静默优先、同传无告警，契约化后同传 400+PAGINATION_INVALID_COMBINATION。
 // after 沿用 IDL query 字段（req.After）；before/limit/format 沿用裸 Query 形态（零 IDL）。
+// frames 帧档（批C1）：report=报告档；缺省=全量；非法值 400+REQ_INVALID（此前无此参
+// 数，全量是唯一形态——缺省语义零变化）。
 func parseSessionEventsQuery(c *app.RequestContext, req *session.GetSessionEventsReq) (eventsQuery, *errcode.CodedError) {
 	q := eventsQuery{Format: strings.TrimSpace(c.Query("format")), Limit: 500}
+	if rawFrames := strings.TrimSpace(c.Query("frames")); rawFrames != "" {
+		if rawFrames != FramesReport {
+			return q, errcode.New(errcode.ReqInvalid, 400, "frames 须为 report（缺省=全量）")
+		}
+		q.Frames = rawFrames
+	}
 	rawBefore, rawAfter := strings.TrimSpace(c.Query("before")), strings.TrimSpace(c.Query("after"))
 	hasAfter := rawAfter != "" || (req.After != nil && *req.After > 0)
 	if rawBefore != "" && hasAfter {

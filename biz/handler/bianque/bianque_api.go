@@ -67,6 +67,7 @@ import (
 	"git.enjoye.top/enjoydream/bianque/internal/agents"
 	bianqueauth "git.enjoye.top/enjoydream/bianque/internal/auth"
 	"git.enjoye.top/enjoydream/bianque/internal/credentials"
+	"git.enjoye.top/enjoydream/bianque/internal/engine/events"
 	"git.enjoye.top/enjoydream/bianque/internal/errcode"
 	"git.enjoye.top/enjoydream/bianque/internal/kbgroup"
 	"git.enjoye.top/enjoydream/bianque/internal/markettool"
@@ -293,6 +294,22 @@ func toBusEventRows(evs []model.Event) []eventbus.Event {
 	return out
 }
 
+// filterReportRows frames=report 帧闸（批C1）：报告档仅放行四帧白名单——判定单源
+// events.AllowReportFrame（与 SSE emit 闸、extapi 报告档 C2 共用一张表）。
+// reportOnly=false 原样返回（缺省全量语义零变化，老前端/A6 契约面零回归）。
+func filterReportRows(reportOnly bool, rows []eventbus.Event) []eventbus.Event {
+	if !reportOnly {
+		return rows
+	}
+	out := make([]eventbus.Event, 0, len(rows))
+	for _, r := range rows {
+		if events.AllowReportFrame(r.Type) {
+			out = append(out, r)
+		}
+	}
+	return out
+}
+
 func GetSessionEvents(ctx context.Context, c *app.RequestContext) {
 	var req session.GetSessionEventsReq
 	if !bindReq(c, &req, "请求参数非法") {
@@ -309,6 +326,9 @@ func GetSessionEvents(ctx context.Context, c *app.RequestContext) {
 		failCoded(ctx, c, qerr)
 		return
 	}
+	// frames=report 帧档（批C1）：报告档两路（JSON 回填 + SSE emit）都按白名单单源
+	// events.AllowReportFrame 过滤；缺省（空）全量语义不变——老前端零回归。
+	reportOnly := q.Frames == FramesReport
 	// JSON 回填模式（批次一百八十）：选会话时 REST 拉存量事件，时间线渲染不再依赖
 	// SSE 连接健康（容器重启/断线窗口不丢对话上下文）；SSE 流式路径只管实时增量。
 	// 不走 sseAcquire（非长连接，无连接数配额面）。
@@ -322,7 +342,7 @@ func GetSessionEvents(ctx context.Context, c *app.RequestContext) {
 				failCoded(ctx, c, err)
 				return
 			}
-			mw.SuccessResp(c, toBusEventRows(evs))
+			mw.SuccessResp(c, filterReportRows(reportOnly, toBusEventRows(evs)))
 			return
 		}
 		evs, err := repo.ListEvents(ctx, deps.DB, req.SessionID, q.After, q.Limit)
@@ -331,7 +351,7 @@ func GetSessionEvents(ctx context.Context, c *app.RequestContext) {
 			return
 		}
 		// 必须经 toBusEventRows 转线格式：直吐 model.Event 缺 occurred_at（二百一十一）。
-		mw.SuccessResp(c, toBusEventRows(evs))
+		mw.SuccessResp(c, filterReportRows(reportOnly, toBusEventRows(evs)))
 		return
 	}
 	if !sseAcquire(viewerOf(c).Identity) {
@@ -346,6 +366,15 @@ func GetSessionEvents(ctx context.Context, c *app.RequestContext) {
 	stream := hertzsse.NewStream(c)
 	sink := streamx.NewSSESinkFromFuncs(stream.Send, stream.SendRaw, stream.KeepAlive, stream.Close)
 	emit := func(ev eventbus.Event) bool {
+		// frames=report 帧闸（批C1）：报告档白名单单源 events.AllowReportFrame——
+		// 回放与实时直投共用本闸，与 JSON 回填 filterReportRows 同一判定。
+		// 被滤帧游标照常推进：不推进则回放分页窗口原样重拉，页循环永不放尽。
+		if reportOnly && !events.AllowReportFrame(ev.Type) {
+			if ev.ID > after {
+				after = ev.ID
+			}
+			return true
+		}
 		err := sink.Emit(ctx, streamx.Event{ID: strconv.FormatUint(ev.ID, 10), Type: ev.Type, Data: mustJSON(ev)})
 		if err != nil {
 			deps.warnf("SSE 推送失败，断开: session=%s event=%d err=%v", sessionID, ev.ID, err)
@@ -357,14 +386,14 @@ func GetSessionEvents(ctx context.Context, c *app.RequestContext) {
 		return true
 	}
 	replay := func(drained *bool) bool {
-		events, err := repo.ListEvents(ctx, deps.DB, sessionID, after, 500)
+		evs, err := repo.ListEvents(ctx, deps.DB, sessionID, after, 500)
 		if err != nil {
 			deps.warnf("SSE 历史回放失败（流继续，仅实时/轮询）: session=%s err=%v", sessionID, err)
 			*drained = true // 查询失败按放尽处理，流继续
 			return true
 		}
-		*drained = len(events) < 500
-		for _, ev := range toBusEventRows(events) {
+		*drained = len(evs) < 500
+		for _, ev := range toBusEventRows(evs) {
 			if !emit(ev) {
 				return false
 			}

@@ -29,6 +29,8 @@ type ApprovalView struct {
 	DecidedAt *string `thrift:"decided_at,13,optional" form:"decided_at" json:"decided_at,omitempty" query:"decided_at"`
 	// RFC3339（审批中心列表列）
 	CreatedAt string `thrift:"created_at,14" form:"created_at" json:"created_at" query:"created_at"`
+	// 批736：部分放行步骤集 JSON 串（空=全量放行）
+	ApprovedSteps string `thrift:"approved_steps,15" form:"approved_steps" json:"approved_steps" query:"approved_steps"`
 }
 
 func NewApprovalView() *ApprovalView {
@@ -104,6 +106,10 @@ func (p *ApprovalView) GetCreatedAt() (v string) {
 	return p.CreatedAt
 }
 
+func (p *ApprovalView) GetApprovedSteps() (v string) {
+	return p.ApprovedSteps
+}
+
 var fieldIDToName_ApprovalView = map[int16]string{
 	1:  "approval_id",
 	2:  "case_id",
@@ -119,6 +125,7 @@ var fieldIDToName_ApprovalView = map[int16]string{
 	12: "decided_by",
 	13: "decided_at",
 	14: "created_at",
+	15: "approved_steps",
 }
 
 func (p *ApprovalView) IsSetL4FirstAt() bool {
@@ -255,6 +262,14 @@ func (p *ApprovalView) Read(iprot thrift.TProtocol) (err error) {
 		case 14:
 			if fieldTypeId == thrift.STRING {
 				if err = p.ReadField14(iprot); err != nil {
+					goto ReadFieldError
+				}
+			} else if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		case 15:
+			if fieldTypeId == thrift.STRING {
+				if err = p.ReadField15(iprot); err != nil {
 					goto ReadFieldError
 				}
 			} else if err = iprot.Skip(fieldTypeId); err != nil {
@@ -443,6 +458,17 @@ func (p *ApprovalView) ReadField14(iprot thrift.TProtocol) error {
 	p.CreatedAt = _field
 	return nil
 }
+func (p *ApprovalView) ReadField15(iprot thrift.TProtocol) error {
+
+	var _field string
+	if v, err := iprot.ReadString(); err != nil {
+		return err
+	} else {
+		_field = v
+	}
+	p.ApprovedSteps = _field
+	return nil
+}
 
 func (p *ApprovalView) Write(oprot thrift.TProtocol) (err error) {
 	var fieldId int16
@@ -504,6 +530,10 @@ func (p *ApprovalView) Write(oprot thrift.TProtocol) (err error) {
 		}
 		if err = p.writeField14(oprot); err != nil {
 			fieldId = 14
+			goto WriteFieldError
+		}
+		if err = p.writeField15(oprot); err != nil {
+			fieldId = 15
 			goto WriteFieldError
 		}
 	}
@@ -766,6 +796,23 @@ WriteFieldEndError:
 	return thrift.PrependError(fmt.Sprintf("%T write field 14 end error: ", p), err)
 }
 
+func (p *ApprovalView) writeField15(oprot thrift.TProtocol) (err error) {
+	if err = oprot.WriteFieldBegin("approved_steps", thrift.STRING, 15); err != nil {
+		goto WriteFieldBeginError
+	}
+	if err := oprot.WriteString(p.ApprovedSteps); err != nil {
+		return err
+	}
+	if err = oprot.WriteFieldEnd(); err != nil {
+		goto WriteFieldEndError
+	}
+	return nil
+WriteFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 15 begin error: ", p), err)
+WriteFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 15 end error: ", p), err)
+}
+
 func (p *ApprovalView) String() string {
 	if p == nil {
 		return "<nil>"
@@ -781,10 +828,8 @@ type DecideReq struct {
 	ConfirmPhrase string `thrift:"confirm_phrase,5" form:"confirm_phrase" json:"confirm_phrase" query:"confirm_phrase"`
 	// 批次五十一：approved 时可授 session_same（本会话同类不再确认）；L4 拒绝授予
 	Scope string `thrift:"scope,6" form:"scope" json:"scope" query:"scope"`
-	// ApprovedSteps 部分放行步骤集（批736；1-based 与 plan steps 对齐）：空/缺省=
-	// 全量放行（现状）；非空=只放行所列步骤，未列步骤执行期确定性 SKIPPED 跳过
-	// （承接变更管控「建议仅放行子集」评估的决策输入）。
-	ApprovedSteps []int `thrift:"approved_steps,7,optional" form:"approved_steps" json:"approved_steps,omitempty" query:"approved_steps"`
+	// 批736：部分放行步骤集（1-based 与 plan steps 对齐）；空/缺省=全量放行
+	ApprovedSteps []int64 `thrift:"approved_steps,7,optional,list<i64>" form:"approved_steps" json:"approved_steps,omitempty" query:"approved_steps"`
 }
 
 func NewDecideReq() *DecideReq {
@@ -814,12 +859,26 @@ func (p *DecideReq) GetScope() (v string) {
 	return p.Scope
 }
 
+var DecideReq_ApprovedSteps_DEFAULT []int64
+
+func (p *DecideReq) GetApprovedSteps() (v []int64) {
+	if !p.IsSetApprovedSteps() {
+		return DecideReq_ApprovedSteps_DEFAULT
+	}
+	return p.ApprovedSteps
+}
+
 var fieldIDToName_DecideReq = map[int16]string{
 	1: "approval_id",
 	2: "decision",
 	4: "note",
 	5: "confirm_phrase",
 	6: "scope",
+	7: "approved_steps",
+}
+
+func (p *DecideReq) IsSetApprovedSteps() bool {
+	return p.ApprovedSteps != nil
 }
 
 func (p *DecideReq) Read(iprot thrift.TProtocol) (err error) {
@@ -878,6 +937,14 @@ func (p *DecideReq) Read(iprot thrift.TProtocol) (err error) {
 		case 6:
 			if fieldTypeId == thrift.STRING {
 				if err = p.ReadField6(iprot); err != nil {
+					goto ReadFieldError
+				}
+			} else if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		case 7:
+			if fieldTypeId == thrift.LIST {
+				if err = p.ReadField7(iprot); err != nil {
 					goto ReadFieldError
 				}
 			} else if err = iprot.Skip(fieldTypeId); err != nil {
@@ -973,6 +1040,29 @@ func (p *DecideReq) ReadField6(iprot thrift.TProtocol) error {
 	p.Scope = _field
 	return nil
 }
+func (p *DecideReq) ReadField7(iprot thrift.TProtocol) error {
+	_, size, err := iprot.ReadListBegin()
+	if err != nil {
+		return err
+	}
+	_field := make([]int64, 0, size)
+	for i := 0; i < size; i++ {
+
+		var _elem int64
+		if v, err := iprot.ReadI64(); err != nil {
+			return err
+		} else {
+			_elem = v
+		}
+
+		_field = append(_field, _elem)
+	}
+	if err := iprot.ReadListEnd(); err != nil {
+		return err
+	}
+	p.ApprovedSteps = _field
+	return nil
+}
 
 func (p *DecideReq) Write(oprot thrift.TProtocol) (err error) {
 	var fieldId int16
@@ -998,6 +1088,10 @@ func (p *DecideReq) Write(oprot thrift.TProtocol) (err error) {
 		}
 		if err = p.writeField6(oprot); err != nil {
 			fieldId = 6
+			goto WriteFieldError
+		}
+		if err = p.writeField7(oprot); err != nil {
+			fieldId = 7
 			goto WriteFieldError
 		}
 	}
@@ -1101,6 +1195,33 @@ WriteFieldBeginError:
 	return thrift.PrependError(fmt.Sprintf("%T write field 6 begin error: ", p), err)
 WriteFieldEndError:
 	return thrift.PrependError(fmt.Sprintf("%T write field 6 end error: ", p), err)
+}
+
+func (p *DecideReq) writeField7(oprot thrift.TProtocol) (err error) {
+	if p.IsSetApprovedSteps() {
+		if err = oprot.WriteFieldBegin("approved_steps", thrift.LIST, 7); err != nil {
+			goto WriteFieldBeginError
+		}
+		if err := oprot.WriteListBegin(thrift.I64, len(p.ApprovedSteps)); err != nil {
+			return err
+		}
+		for _, v := range p.ApprovedSteps {
+			if err := oprot.WriteI64(v); err != nil {
+				return err
+			}
+		}
+		if err := oprot.WriteListEnd(); err != nil {
+			return err
+		}
+		if err = oprot.WriteFieldEnd(); err != nil {
+			goto WriteFieldEndError
+		}
+	}
+	return nil
+WriteFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 7 begin error: ", p), err)
+WriteFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 7 end error: ", p), err)
 }
 
 func (p *DecideReq) String() string {

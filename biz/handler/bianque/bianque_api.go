@@ -501,7 +501,12 @@ func Decide(ctx context.Context, c *app.RequestContext) {
 			return
 		}
 	}
-	okDecided, err := deps.Approvals.Decide(ctx, req.ApprovalID, req.Decision, operator, req.Note, req.ConfirmPhrase, req.ApprovedSteps)
+	// IDL 生成 []int64（thrift i64），svc 层收 []int（JSON 落库对齐）——薄转换在此。
+	steps := make([]int, 0, len(req.ApprovedSteps))
+	for _, n := range req.ApprovedSteps {
+		steps = append(steps, int(n))
+	}
+	okDecided, err := deps.Approvals.Decide(ctx, req.ApprovalID, req.Decision, operator, req.Note, req.ConfirmPhrase, steps)
 	if err != nil {
 		mw.Fail(ctx, c, err)
 		return

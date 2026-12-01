@@ -16,6 +16,7 @@ struct ApprovalView {
     12: string decided_by         (api.json="decided_by")
     13: optional string decided_at  (api.json="decided_at")
     14: string created_at         (api.json="created_at")           // RFC3339（审批中心列表列）
+    15: string approved_steps     (api.json="approved_steps")       // 批736：部分放行步骤集 JSON 串（空=全量放行）
 }
 
 struct DecideReq {
@@ -24,6 +25,7 @@ struct DecideReq {
     4: string note                (api.json="note")
     5: string confirm_phrase      (api.json="confirm_phrase")
     6: string scope               (api.json="scope")  // 批次五十一：approved 时可授 session_same（本会话同类不再确认）；L4 拒绝授予
+    7: optional list<i64> approved_steps (api.json="approved_steps")  // 批736：部分放行步骤集（1-based 与 plan steps 对齐）；空/缺省=全量放行
 }
 
 struct DecideView {

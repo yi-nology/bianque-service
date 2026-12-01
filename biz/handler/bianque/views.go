@@ -121,6 +121,7 @@ func toApprovalView(a *model.Approval) *approval.ApprovalView {
 		DecidedBy:         a.DecidedBy,
 		DecidedAt:         optTime(a.DecidedAt),
 		CreatedAt:         a.CreatedAt.Format(time.RFC3339),
+		ApprovedSteps:     a.ApprovedSteps, // 批736：部分放行步骤集 JSON 串（空=全量）
 	}
 }
 

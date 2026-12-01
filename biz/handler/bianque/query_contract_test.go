@@ -1,7 +1,9 @@
 // query_contract_test.go — 批B4 裸 Query 收编的端点级契约钉（真 hertz 路由 + 隔离内存库）。
 //
 // 三个定参器（parseSessionEventsQuery / parseReportView / parseOverviewDays）接线前
-// 本用例必红（符号不存在=编译红），接线后锁线缆形态：
+// 本用例必红——**行为红而非编译红**：用例只走线缆断言、不直接引用定参器符号（真路由
+// +隔离库范式下实现前后测试体不变），红=旧宽容行为不满足新契约（11 个校验子测全 200
+// 形态），绿=新行为满足；与 task-B4-report.md 偏差 1 同口径。接线后锁线缆形态：
 //  1. events before+after 同传        → 400 + PAGINATION_INVALID_COMBINATION
 //  2. events 单传 before / after       → 200（JSON 回填空集也是合法信封）
 //  3. events limit / before 非法        → 400 + REQ_INVALID

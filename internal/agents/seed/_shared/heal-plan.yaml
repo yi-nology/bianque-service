@@ -12,8 +12,11 @@ approval_subject: true
 # verification-before-completion 技能挂载（frontmatter mode=static）：方案即宣称——
 # 「方案已就绪」是完成宣称，须证据先行（步骤可执行性/风险/回退有据）才落 JSON 报告；
 # 与 approval_subject 铁律同向（证据不足 confidence 如实降级）。
+# writing-plans 技能挂载（批739e）：方案即计划——设计到执行的翻译层（动的面盘点/
+# 最小可验证任务五件套/全局约束单源前置），steps 契约咬合（仅收可执行单命令）。
 skills:
 - verification-before-completion
+- writing-plans
 dispatch_allow:
 - platform/knowledge-base
 route_priority: P3

@@ -576,12 +576,13 @@ func Decide(ctx context.Context, c *app.RequestContext) {
 	// 决策——单据保持 pending，confirm_phrase/approved_steps/scope 均不适用（红线：
 	// 不触 approved/rejected 的决策内核，不签执行 token）。
 	if req.Decision == "delegate" {
-		a, derr := deps.Approvals.Delegate(ctx, req.ApprovalID, operator, req.GetDelegateTo(), req.Note)
+		delegateTo := strings.TrimSpace(req.GetDelegateTo()) // M-1：回显与校验同用归一值（svc 层再 Trim 一次是幂等防御）
+		a, derr := deps.Approvals.Delegate(ctx, req.ApprovalID, operator, delegateTo, req.Note)
 		if derr != nil {
 			failCoded(ctx, c, derr)
 			return
 		}
-		mw.SuccessResp(c, &approval.DecideView{Status: a.Status, DelegatedTo: optStr(req.GetDelegateTo())})
+		mw.SuccessResp(c, &approval.DecideView{Status: a.Status, DelegatedTo: optStr(delegateTo)})
 		return
 	}
 	// IDL 生成 []int64（thrift i64），svc 层收 []int（JSON 落库对齐）——薄转换在此。

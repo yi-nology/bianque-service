@@ -14,6 +14,9 @@ import (
 	"github.com/glebarez/sqlite"
 	"gorm.io/gorm"
 
+	"git.enjoye.top/enjoydream/bianque/internal/repo"
+	"github.com/oekit/gormx/tenant"
+
 	"git.enjoye.top/enjoydream/bianque/internal/auth"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/events"
 	"git.enjoye.top/enjoydream/bianque/internal/errcode"
@@ -243,8 +246,7 @@ func TestDelegateL4Rejected(t *testing.T) {
 }
 
 // ⑤ 非 pending 单不可委派 → 409 + APPROVAL_ALREADY_DECIDED。
-func TestDelegateNonPendingRejected(t *testing.T) {
-	ctx := context.Background()
+func TestDelegateNonPendingRejected(t *testing.T) {	ctx := context.Background()
 	svc, db := delegateFixture(t)
 	seedDelegateUser(t, db, "alice", auth.RoleUser, false)
 	seedDelegateUser(t, db, "bob", auth.RoleUser, false)
@@ -264,4 +266,57 @@ func TestDelegateNonPendingRejected(t *testing.T) {
 	svc.SweepExpired(ctx)
 	_, err2 := svc.Delegate(ctx, id2, "alice", "bob", "")
 	wantAlreadyDecided(t, err2)
+}
+
+// ── 隔离面（批C3 fix I-1：creator 谓词开启形态——handler 救援读所依赖的 svc 级事实）──
+
+// delegateIsoFixture 在 delegateFixture 基础上挂 repo.EnableCreatorScope（isolation-on
+// 实弹形态，uiopt 档 auth.isolation=true；批733 谓词回调不进测试夹具，须显式手挂——
+// approval_decidesystem_test.go dsFixture 同款）。
+func delegateIsoFixture(t *testing.T) (*ApprovalSvc, *gorm.DB) {
+	t.Helper()
+	svc, db := delegateFixture(t)
+	repo.EnableCreatorScope(db)
+	return svc, db
+}
+
+// TestDelegateCreatorScopeFacts creator 谓词开启下委派面的三条 svc 级事实（handler
+// 救援读的设计依据，回归闸钉死防漂移）：
+//  1. 委派人=提审人（alice 桶内）：Delegate 可达（属主行可见）；
+//  2. 被委派人（bob 桶）视角：DelegatedTo 返回空串——投影内嵌的 bq_approval 行读被
+//     谓词罩住，handler 必须以 WithoutScope 调它（事件表本身无 creator 列，跳桶即命中）；
+//  3. bob 桶直调 svc.Decide：行读即 404（上游 store.Get 原样上抛）——被委派人在自己
+//     桶里既读不到也批不了，handler 不救援则委派链在 404 处断裂。
+func TestDelegateCreatorScopeFacts(t *testing.T) {
+	svc, db := delegateIsoFixture(t)
+	seedDelegateUser(t, db, "alice", auth.RoleUser, false)
+	seedDelegateUser(t, db, "bob", auth.RoleUser, false)
+
+	aliceCtx := tenant.NewContext(context.Background(), "alice")
+	bobCtx := tenant.NewContext(context.Background(), "bob")
+
+	id := delegateSubmit(t, svc, "case-dlg-iso", "alice")
+
+	// 事实 1：提审人桶内委派可达。
+	if _, err := svc.Delegate(aliceCtx, id, "alice", "bob", "iso 委派"); err != nil {
+		t.Fatalf("提审人桶内委派应可达: %v", err)
+	}
+	if got := svc.DelegatedTo(tenant.WithoutScope(context.Background()), id); got != "bob" {
+		t.Fatalf("跳桶投影应命中 bob: %q", got)
+	}
+	// 事实 2：被委派人桶内投影读被罩（handler 救援必须跳桶调用）。
+	if got := svc.DelegatedTo(bobCtx, id); got != "" {
+		t.Fatalf("bob 桶内投影读应被 creator 谓词罩成空串: %q", got)
+	}
+	// 事实 3：bob 桶直调决策 → 行不可见 404（deny 方向，存在性不泄露；批735 口径）。
+	ok, err := svc.Decide(bobCtx, id, "approved", "bob", "", "", nil)
+	if ok || err == nil || !repo.IsNotFound(err) {
+		t.Fatalf("bob 桶内未救援的决策应 404 不可见: ok=%v err=%v", ok, err)
+	}
+	var after model.Approval
+	// 验证读必须跳桶（夹具 db 已挂 creator 谓词，裸 ctx 落 default 桶读不到 alice 的行）。
+	db.WithContext(tenant.WithoutScope(context.Background())).Where("approval_id = ?", id).First(&after)
+	if after.Status != model.ApprovalPending {
+		t.Fatalf("被拒决策不得改状态: %s", after.Status)
+	}
 }

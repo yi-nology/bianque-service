@@ -624,7 +624,10 @@ func Decide(ctx context.Context, c *app.RequestContext) {
 	for _, n := range req.ApprovedSteps {
 		steps = append(steps, int(n))
 	}
-	okDecided, err := deps.Approvals.Decide(ctx, req.ApprovalID, req.Decision, operator, req.Note, req.ConfirmPhrase, steps)
+	// 批F1：execute 意图透传（GetExecute nil 安全缺省 false=仅认可方案）。校验链在
+	// svc.Decide 单源：非 plan 单传 true → 400 + REQ_INVALID；plan 单受理后落
+	// approval_execute_requested 意图帧，引擎 plan.go 获批分支据此决定执行或收尾。
+	okDecided, err := deps.Approvals.Decide(ctx, req.ApprovalID, req.Decision, operator, req.Note, req.ConfirmPhrase, steps, req.GetExecute())
 	if err != nil {
 		failCoded(ctx, c, err)
 		return

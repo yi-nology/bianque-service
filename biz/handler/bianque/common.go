@@ -258,14 +258,18 @@ func logCodedError(ctx context.Context, msg string, kvs ...any) {
 	failCodedLog.CtxError(ctx, msg, kvs...)
 }
 
-// codedErrorResp 写入带机器可读 error_code 的统一错误信封并中断后续处理（c.Abort）。
-// wire 格式：{code: httpStatus, error_code: code, data: data, message: msg, trace_id: ...}。
-func codedErrorResp(c *app.RequestContext, httpStatus int, code errcode.Code, msg string, data any) {
+// writeCodedErrorResp 写入带机器可读 error_code 的统一错误信封并中断后续处理（c.Abort）。
+// 支持 HTTP 状态码与信封业务码（bodyCode）分离，以兼容 oekit BizError 的分离语义
+// （如恢复面冲突 4090/4091/4092 恒走 HTTP 409、信封 code 保持业务码）。
+func writeCodedErrorResp(c *app.RequestContext, httpStatus, bodyCode int, code errcode.Code, msg string, data any) {
 	if httpStatus < 100 || httpStatus >= 600 {
 		httpStatus = consts.StatusInternalServerError
 	}
+	if bodyCode == 0 {
+		bodyCode = httpStatus
+	}
 	c.JSON(httpStatus, codedResponse{
-		Code:      httpStatus,
+		Code:      bodyCode,
 		ErrorCode: code,
 		Data:      data,
 		Message:   msg,
@@ -274,9 +278,19 @@ func codedErrorResp(c *app.RequestContext, httpStatus int, code errcode.Code, ms
 	c.Abort()
 }
 
+// codedErrorResp 写入带机器可读 error_code 的统一错误信封并中断后续处理（c.Abort）。
+// wire 格式：{code: httpStatus, error_code: code, data: data, message: msg, trace_id: ...}。
+func codedErrorResp(c *app.RequestContext, httpStatus int, code errcode.Code, msg string, data any) {
+	if httpStatus < 100 || httpStatus >= 600 {
+		httpStatus = consts.StatusInternalServerError
+	}
+	writeCodedErrorResp(c, httpStatus, httpStatus, code, msg, data)
+}
+
 // failCoded 统一错误出口（批A2 信封桥）：依次匹配
 //  1. errcode.As(err) → 原样写出 CodedError（含 error_code 与可选 data）
-//  2. errcode.FromBizError(err) → 桥接 oekit BizError，按 HTTP 状态映射默认 error_code
+//  2. errcode.FromBizError(err) → 桥接 oekit BizError，按 HTTP 状态映射默认 error_code，
+//     并透传分离的 BizCode 至信封 code 字段（与 mw.Fail/writeBizError 同口径）
 //  3. 其余未分类错误 → 落日志并回 500 INTERNAL_ERROR（不透传原始内部错误细节）
 func failCoded(ctx context.Context, c *app.RequestContext, err error) {
 	if err == nil {
@@ -290,12 +304,16 @@ func failCoded(ctx context.Context, c *app.RequestContext, err error) {
 		return
 	}
 	if ce := errcode.FromBizError(err); ce != nil {
+		bodyCode := ce.HTTPCode
 		if be, ok := ekiterrors.AsBizError(err); ok {
+			if be.BizCode != 0 {
+				bodyCode = be.BizCode
+			}
 			if cause := be.Unwrap(); cause != nil {
 				logCodedError(ctx, "biz error cause", "biz_code", be.BizCode, "error_code", ce.Code, "msg", be.Message, "cause", cause)
 			}
 		}
-		codedErrorResp(c, ce.HTTPCode, ce.Code, ce.Message, ce.Data)
+		writeCodedErrorResp(c, ce.HTTPCode, bodyCode, ce.Code, ce.Message, ce.Data)
 		return
 	}
 	logCodedError(ctx, "internal error", logx.ErrKey, err)

@@ -81,8 +81,11 @@ func (e *CodedError) Unwrap() error {
 	return e.Cause
 }
 
-// WithData 附加面向调用方的结构化错误数据（如审批委派候选人清单）并返回自身。
+// WithData 附加面向调用方的结构化错误数据（如审批委派候选人清单）并返回自身；对 nil 接收者安全返回 nil。
 func (e *CodedError) WithData(d any) *CodedError {
+	if e == nil {
+		return nil
+	}
 	e.Data = d
 	return e
 }

@@ -86,12 +86,13 @@ func TestFailCodedDispatch(t *testing.T) {
 	})
 
 	cases := []struct {
-		name       string
-		err        error
-		wantStatus int
-		wantCode   errcode.Code
-		wantMsg    string
-		wantData   bool
+		name         string
+		err          error
+		wantStatus   int
+		wantBodyCode int // 0 表示与 wantStatus 相同
+		wantCode     errcode.Code
+		wantMsg      string
+		wantData     bool
 	}{
 		{
 			name:       "CodedError direct with data",
@@ -130,6 +131,22 @@ func TestFailCodedDispatch(t *testing.T) {
 			wantMsg:    "状态冲突",
 		},
 		{
+			name:         "BizError separated BizCode 4090 preserved in envelope code (HTTP 409)",
+			err:          ekiterrors.NewBizErrorWithStatus(4090, 409, "会话已终态"),
+			wantStatus:   409,
+			wantBodyCode: 4090,
+			wantCode:     errcode.Conflict,
+			wantMsg:      "会话已终态",
+		},
+		{
+			name:         "BizError zero BizCode falls back to HTTPCode",
+			err:          ekiterrors.NewBizErrorWithStatus(0, 503, "依赖未装配"),
+			wantStatus:   503,
+			wantBodyCode: 503,
+			wantCode:     errcode.DependencyUnavailable,
+			wantMsg:      "依赖未装配",
+		},
+		{
 			name:       "BizError 503 bridged",
 			err:        ekiterrors.NewBizErrorWithStatus(503, 503, "服务未就绪"),
 			wantStatus: 503,
@@ -157,9 +174,13 @@ func TestFailCodedDispatch(t *testing.T) {
 			if got := c.Response.StatusCode(); got != tc.wantStatus {
 				t.Fatalf("HTTP status = %d, want %d", got, tc.wantStatus)
 			}
+			wantBodyCode := tc.wantBodyCode
+			if wantBodyCode == 0 {
+				wantBodyCode = tc.wantStatus
+			}
 			env := decodeEnvelope(t, c.Response.Body())
-			if got := env["code"]; got != float64(tc.wantStatus) {
-				t.Errorf("code = %v, want %d", got, tc.wantStatus)
+			if got := env["code"]; got != float64(wantBodyCode) {
+				t.Errorf("code = %v, want %d", got, wantBodyCode)
 			}
 			if got := env["error_code"]; got != string(tc.wantCode) {
 				t.Errorf("error_code = %v, want %s", got, tc.wantCode)
@@ -262,5 +283,21 @@ func TestFailCodedLogsInternalAndCause(t *testing.T) {
 	}
 	if strings.Contains(string(c2.Response.Body()), "secret-upstream-dial") {
 		t.Fatalf("BizError response must not leak cause: %s", string(c2.Response.Body()))
+	}
+
+	// CodedError 带 Cause 路径必须落日志且不回显 Cause
+	buf.Reset()
+	c3 := &app.RequestContext{}
+	failCoded(context.Background(), c3, &errcode.CodedError{
+		Code:     errcode.SessionNotFound,
+		HTTPCode: 404,
+		Message:  "会话不存在",
+		Cause:    errors.New("secret-coded-cause"),
+	})
+	if !strings.Contains(buf.String(), "secret-coded-cause") {
+		t.Fatalf("expected CodedError cause to be logged, got log=%q", buf.String())
+	}
+	if strings.Contains(string(c3.Response.Body()), "secret-coded-cause") {
+		t.Fatalf("CodedError response must not leak cause: %s", string(c3.Response.Body()))
 	}
 }

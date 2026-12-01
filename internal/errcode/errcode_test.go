@@ -80,6 +80,9 @@ func TestNewWithDataAndAs(t *testing.T) {
 	if nilCE.Unwrap() != nil {
 		t.Fatalf("nil CodedError.Unwrap() = %v, want nil", nilCE.Unwrap())
 	}
+	if got := nilCE.WithData(map[string]any{"k": "v"}); got != nil {
+		t.Fatalf("nil CodedError.WithData() = %v, want nil", got)
+	}
 }
 
 func TestFromBizErrorMapping(t *testing.T) {

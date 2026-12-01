@@ -8,6 +8,12 @@ max_iterations: 18
 prompt_file: _shared/prompts/rootcause-analysis.md
 prompt_includes:
 - _shared/prompts/platform-matrix.md
+# systematic-debugging 技能挂载（frontmatter mode=static：全文拼进系统提示）：根因
+# 分析环节是「单个问题怎么想」的方法论消费点——四阶段（根因调查→模式分析→假设
+# 最小验证→实现复验）与本环节职责直接咬合；与 fault-diagnosis 的编排 SOP（diagnosis-sop）
+# 正交（链怎么走 vs 单问题怎么想）。
+skills:
+- systematic-debugging
 tools:
 - server: ask-ops
   allow:

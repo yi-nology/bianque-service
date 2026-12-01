@@ -13,6 +13,14 @@
       "sha256": "c7c698a8337b6d83f16259e7a1787f66058671d78662fc3295812d264c7e4a91",
       "size": 2867
     },
+    "_shared/skills/systematic-debugging/SKILL.md": {
+      "sha256": "65f8c8c89affd90ab612afd841c442d3dde95d33ae8d2424ea02b4b0b5f3f1ad",
+      "size": 4915
+    },
+    "_shared/skills/verification-before-completion/SKILL.md": {
+      "sha256": "d335e4de4fa020c9cd8684ff6ab6fc3cf6ad5ac86af9dda7cfeba33c085c023f",
+      "size": 3017
+    },
     "argus-review/argus-review-analyst/agent.yaml": {
       "sha256": "615d39d4b3c2cced82eff911c34b95efb4d928ce6afa685ecc40067fc30a21b5",
       "size": 1367

@@ -9,6 +9,11 @@ prompt_file: _shared/prompts/heal-plan.md
 prompt_includes:
 - _shared/prompts/platform-matrix.md
 approval_subject: true
+# verification-before-completion 技能挂载（frontmatter mode=static）：方案即宣称——
+# 「方案已就绪」是完成宣称，须证据先行（步骤可执行性/风险/回退有据）才落 JSON 报告；
+# 与 approval_subject 铁律同向（证据不足 confidence 如实降级）。
+skills:
+- verification-before-completion
 dispatch_allow:
 - platform/knowledge-base
 route_priority: P3

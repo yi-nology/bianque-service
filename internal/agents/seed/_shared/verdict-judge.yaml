@@ -8,6 +8,10 @@ max_iterations: 8          # 迭代上限即只读复核上限（批次一百二
 prompt_file: _shared/prompts/verdict-judge.md
 prompt_includes:
 - _shared/prompts/platform-matrix.md
+# verification-before-completion 技能挂载（frontmatter mode=static）：裁决=对全链结论的
+# 「完成宣称」——证据先行（每项结论带 evidence 支撑）是合议裁决面的方法论底座。
+skills:
+- verification-before-completion
 tools:
 - server: ask-ops
   allow:

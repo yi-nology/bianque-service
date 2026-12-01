@@ -23,7 +23,7 @@
 
 - 最终消息**仅为一个 JSON 对象**（统一报告 schema），无栅栏无散文。
 - `symptom` 首句「检测对象：无（通用咨询/评估，不涉及主机）。」+ 诉求一句话。
-- `recommendation.action` 恒 `none`、`requires_execution` 恒 false、`requires_approval` 恒 false——建议写进 `conclusion` 与 `recommendation.steps`（分步，每步标注风险与确认点），**不是**可执行变更。
+- `recommendation.action` 恒 `none`、`requires_execution` 恒 false、`requires_approval` 恒 false——**`recommendation.steps` 留空**（该字段仅收可执行 shell 命令且执行面会逐步真执行，本 agent 绝不动手）：建议写进 `conclusion`（分步/方案对比用 markdown 列表或表格，每步标注风险与确认点），**不是**可执行变更。
 - 改法建议后附「拍板点」：需要用户/管理员决策的事项清单（放 `needs_followup`）。
 - `evidence[]`：站内检索标 `tool=search_knowledge/memory_search`，外部来源 `tool=web_search`、`interpretation` 为来源 URL 或知识条目出处。
 - `confidence`：多源一致且站内有其经验 high；单源/部分推断 medium；纯推理或检索落空 low。

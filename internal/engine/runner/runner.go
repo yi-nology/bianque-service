@@ -881,7 +881,7 @@ func (r *Runner) runWithProtocolRetry(tracker *agentrun.SideEffectTracker, def *
 	// 词表随错误回喂（批六百零五）：43 实弹证明只回喂「不在白名单」不回喂**合法值**
 	// 时，小模型重试照样写词表外值——回喂值从 protocol.AllScopes/AllDecisions 取
 	//（枚举与判定同源，内核扩词表自动跟随），并显式给「省略字段」这条出路。
-	feedback := fmt.Sprintf("上次输出未通过协议校验：%v；枚举字段合法值——scope 限 %s、decision 限 %s（不确定就省略该字段，严禁写自由文本）；原始输出片段：%.300s",
+	feedback := fmt.Sprintf("上次输出未通过协议校验：%v；枚举字段合法值——scope 限 %s、decision 限 %s（不确定就省略该字段，严禁写自由文本）；steps 字段仅收可执行 shell 命令，说明性/建议性内容放 conclusion 或 needs_followup；原始输出片段：%.300s",
 		parseErr, strings.Join(protocol.AllScopes(), "|"), strings.Join(protocol.AllDecisions(), "|"), out)
 	if runErr != nil {
 		feedback = fmt.Sprintf("上次调用失败：%v", runErr)

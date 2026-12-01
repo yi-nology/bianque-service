@@ -54,6 +54,12 @@ func TestDefensePromptEnumVocabPinned(t *testing.T) {
 	if !strings.Contains(defensePrompt, "requires_approval=true 时**必须显式 pending_approval**") {
 		t.Error("防线段缺「requires_approval=true 时 decision 必须显式 pending_approval」")
 	}
+	// steps 执行契约（批739 实弹 sess-1201-jsqt7xau）：评估类建议曾被教进 recommendation.steps
+	// ⇒ kernel steps 契约判 critical ⇒ 实质成立的评估结论被降级占位整份替换（批727
+	// 「报告空壳」病相根因）。契约必须对模型可见——防线段若失此句，漂移当场红。
+	if !strings.Contains(defensePrompt, "recommendation.steps 仅收可执行 shell 命令") {
+		t.Error("防线段缺 steps 执行契约（仅收可执行命令，说明性内容放 conclusion/needs_followup）")
+	}
 }
 
 // TestRetryFeedbackCarriesEnumVocab 重试回喂必须带词表合法值——只回喂「不在白名单」

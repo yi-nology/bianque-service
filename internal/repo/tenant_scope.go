@@ -13,8 +13,11 @@
 //	编排 detached ctx（contract.DetachedCtx/FinalizeCtx 与同族散点：用量记账/
 //	终报清理/压力基线/凭据解析）→ WithoutScope：编排写目标由 sessionID 显式
 //	定位、跨会话治理面——裸 ctx 会落 default 桶把写面静默拦成 0 行（rev48 实弹）
-//	by-ID 单行取行（GetSession 等）→ 不设防（service 守卫面：CanView/CanManage
-//	必须先跨用户取行才能做 403 裁决；谓词会把跨用户取行打成 404 降级）
+//	by-ID 单行取行（GetSession 等）→ **同样受罩**（批735 实测订正：设计期预判
+//	「守卫面须跨用户取行→不设防」，实现里 ctx 照带租户桶 ⇒ 跨用户 by-ID 读返回
+//	404「不存在」而非 canView 的 403「他人不可见」。语义自洽且安全更强——不泄露
+//	存在性=防枚举增强；admin/share 主体=WithoutScope 不受影响；属主/守卫路径
+//	全通。403→404 语义迁移即成事实，前端与文档按 404 口径）
 //	Raw/Exec/字符串子查询/JOIN 列限定 → 回调不进（现状手拼条件保留）
 //
 // # 覆盖表清单（与迁移 0006 对齐）

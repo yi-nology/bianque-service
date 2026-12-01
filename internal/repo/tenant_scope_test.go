@@ -8,6 +8,7 @@ package repo
 
 import (
 	"context"
+	"errors"
 	"sync"
 	"testing"
 	"time"
@@ -226,6 +227,34 @@ func TestMigration0006DualColumnConverge(t *testing.T) {
 	}
 	if len(got) != 2 || got[0] != "alice" || got[1] != "half-done" {
 		t.Fatalf("数据应补齐且半程值不覆盖: %v", got)
+	}
+}
+
+// TestCrossUserByIDRead404 跨用户 by-ID 读=404「不存在」（批735 实测语义钉）：
+// 谓词罩 by-ID 面 ⇒ 他人会话对查询者不可见且不泄露存在性（防枚举）；属主 200。
+// admin（WithoutScope）可见。防止未来「守卫面豁免 by-ID」的重构悄悄改掉此语义。
+func TestCrossUserByIDRead404(t *testing.T) {
+	db, base := tenantFixture(t)
+	aliceCtx := tenant.NewContext(base, "alice")
+	bobCtx := tenant.NewContext(base, "bob")
+	sess := map[string]string{"sess-a": "alice", "sess-b": "bob"}
+	for sid, creator := range sess {
+		s := &model.Session{SessionID: sid, CaseID: "c-" + sid, Status: "running",
+			Creator: creator}
+		if err := db.WithContext(tenant.NewContext(base, s.Creator)).Create(s).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	var got model.Session
+	err := db.WithContext(bobCtx).Where("session_id = ?", "sess-a").First(&got).Error
+	if !errors.Is(err, gorm.ErrRecordNotFound) {
+		t.Fatalf("bob 读 alice 会话应 NotFound，实得 %v", err)
+	}
+	if err := db.WithContext(aliceCtx).Where("session_id = ?", "sess-a").First(&got).Error; err != nil {
+		t.Fatalf("属主读应命中: %v", err)
+	}
+	if err := db.WithContext(tenant.WithoutScope(base)).Where("session_id = ?", "sess-a").First(&got).Error; err != nil {
+		t.Fatalf("admin 面读应命中: %v", err)
 	}
 }
 

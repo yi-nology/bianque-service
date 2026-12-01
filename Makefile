@@ -134,6 +134,10 @@ verify: ci-verify lint ## 提交前门禁聚合（本地；= CI 门禁面 + lint
 
 idl-gen: ## IDL 变更后重建 biz 层（hz update 增量：新方法 append，已有 handler 体不覆盖；与 ts-gen 成对跑）
 	$(EXPORT) hz update --idl idl/bianque.thrift
+	# 手写路由三保险之二（批B5）：hz update 曾八次吞掉 /overview/activity 手写路由
+	# （批B5 落闸当日验闸实弹第九次，闸当场抓红）——生成完立即验手写路由存活
+	# （注册表+保护注释标记双校验），吞路由当场红而非静默。
+	@CGO_ENABLED=0 go test ./biz/handler/bianque -run TestHandWrittenRoutesRegistered
 
 ts-gen: ## IDL 变更后重建前端 wire 类型（idl/*.thrift → 前端兄弟仓 src/types/api；与 idl-gen 成对跑，漂移由前端仓契约测试拦截）
 	$(EXPORT) go run ./cmd/tool ts-gen --idl idl --out $(FRONTEND_DIR)/src/types/api

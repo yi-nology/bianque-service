@@ -41,6 +41,7 @@
 | 2.6 | 状态机转移全覆盖 | `go test ./engine/statemachine/ -v` | 合法转移表每条 ≥1 正用例；每条非法转移 ≥1 负用例 |
 | 2.7 | 无遗留标记 | `grep -rn "TODO\|FIXME\|XXX" --include="*.go" internal/ \| grep -v _test` | 0 条（或全部登记进 Phase② 清单并在行尾注 issue 号） |
 | 2.8 | mock 桩双方法 | 检查测试桩 | 实现 eino ChatModel 的 **Generate + Stream 双方法**（agentkit 已知坑）；有单测各跑一遍 |
+| 2.9 | idl-gen 后核验 activity 路由存活 | `CGO_ENABLED=0 go test ./biz/handler/bianque -run TestHandWrittenRoutesRegistered -v` | 退出码 0，保护注释与路由均在场 |
 
 ## 3. 安全检查
 

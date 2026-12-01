@@ -152,6 +152,13 @@ modules:
     requires: [model, repo, ext:github.com/oekit, ext:github.com/yi-nology/gopkg]
     owner: platform
     managed: true
+  - id: errcode
+    roots: [internal/errcode]
+    # 机器可读错误码词表单源（批A2/批739 收编 GitHub 线）：纯叶子层——只依赖
+    # stdlib 与 oekit/pkg/errors（BizError 桥接），零仓内模块依赖。
+    requires: [ext:github.com/oekit/pkg]
+    owner: platform
+    managed: true
   - id: approvaltoken
     roots: [internal/approvaltoken]
     # 审批令牌面：纯叶子层。密码学内核 = gopkg/tokenx（批次五百七十一收编；

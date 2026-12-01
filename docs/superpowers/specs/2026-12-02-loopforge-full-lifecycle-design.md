@@ -1,7 +1,7 @@
 # bianque × LoopForge 全生命周期改进 — 设计文档
 
 - 日期：2026-12-02
-- 状态：二轮审计修订完成，待用户审阅（修订记录见 §0.1）
+- 状态：三轮审计修订完成（二轮 11 项+三轮 9 项），待用户审阅（修订记录见 §0.1）
 - 参照物：Tencent/LoopForge（MIT，语义范式对标）+ MCode/ZCode 会话即产品范式（2026-12-01 头脑风暴结论合并）
 - 仓库：后端 `bianque-service/`（大改）、前端 `bianque-frontend/`（重写，React 底座重建）
 - 前置讨论：[[2026-12-01-ux-overhaul-design.md]]（关系见 §1）
@@ -35,6 +35,15 @@
 | C9 | M2 验收笔误「旧壳下」 | 改「新壳下」（§10） |
 | C10 | 模板市场与既有插件市场易混同 | 域澄清（§6.3） |
 | C11 | §9 #6 仓库列误标 runtime（待核包实为 kernel steer） | 修正（§9） |
+| D12 | §4.3「internal/adjudicate」不存在（实查 internal/ 无此包） | 订正双真身：internal/engine/scheduler/adjudicate（宿主裁决器）+ runtime/adjudicate 宿主接线 effect-adjudicate 循环（批695）（§4.3） |
+| D13 | §4.4「复用 adjudicate 定时器基建」——审批过期扫描已存在（approvals.SweepExpired+EventApprovalExpired） | timeout_policy=在 SweepExpired 之上扩展策略，不新建定时器（§4.4） |
+| E14 | LoopForge 基线证据等级不足：design.md 实为前端约定文档，引擎语义系反推 | §2 加证据等级标注；M0 增第 11 项源码级对读，差异回写（§2/§9/§10） |
+| E15 | 自动建需求缺幂等键，事件风暴会炸出重复需求 | UNIQUE(source_type,source_ref)+风暴限流（§4.1） |
+| E16 | Runner 侧安全模型缺失（凭据下发/审计/个人机器信任边界） | §5.1 补三件（凭据 run 级子集/审计回传/信任边界成文） |
+| E17 | 沙箱镜像供给未对齐 43 离线现实（批729 案底） | 私有 registry/离线拼装，禁公网拉取依赖（§5A.5） |
+| E18 | 批 F 后端增量「并入 M1」落点未钉 | @注入→M1b；plan_mode/双模式→M1c（§8.4） |
+| E19 | M0→M1→M2 严格串行浪费并行度 | M2 壳/设计系统层可与 M1b-d 并行开工（§10） |
+| E20 | 分支策略未裁定（程序级长线工作） | 契约线 feat/ux-contracts；领域线 feat/lifecycle 或逐批直推（§10） |
 
 ---
 
@@ -55,6 +64,8 @@
 ## 2. LoopForge 对标基线（调研结论，2026-12-02 抓取）
 
 **定位**：腾讯开源自托管编码智能体交付平台（MIT）。主链路：聊天驱动 → Docker 沙箱 → LOOP 可视化工作流 → PR 交付 → 效能度量 → RSI 进化。与 bianque（运维诊断 Agent 平台）域同构：**需求 → 编排 → 运行 → 审批 → 交付 → 度量 → 进化**全生命周期。借鉴的是语义范式；Docker 沙箱、PR 追踪等编码域概念按运维诊断场景改译（PR→工单回写/修复验证）。
+
+**证据等级标注（三轮审计 E14）**：本节语义来自 LoopForge README+design.md，而 design.md 实为**前端约定文档**，执行引擎语义系从交互规则反推。M0 第 11 项做 Go 后端源码级对读（引擎/审批/认领三面），反推语义与实现对账，差异回写本 spec；对账完成前 §4/§5 语义一律视为「候选语义」。
 
 ### 2.1 领域模型
 - **LOOP**（版本化可视化工作流/SOP）：草稿/修订/发布/共享范围/健康指标；节点=画布，AI 编排助手生成草稿；子 LOOP 嵌套
@@ -117,7 +128,7 @@
 - 表 `bq_requirement`：id/title/priority/owner/status/source_type(webhook|ticket|im|manual)/source_ref/created_at/updated_at（**不含 session_id——二轮审计 B5 翻转 FK**）
 - 状态机（学 LoopForge）：`pending(待澄清) → running → awaiting_approval → delivered → failed / cancelled`；删除前置条件=无活跃 run 或强制删除清理执行数据
 - 绑定（FK 在会话侧，二轮审计 B5 翻转）：sessions 挂 `requirement_id`（可空）——一个需求可跨多个会话（重开/续诊），需求的 run 历史=按 requirement_id 反查会话，不因更换会话丢历史；会话可关联/更换/解除需求（学 LoopForge 关联语义）；需求列表/看板按状态列聚合
-- 来源三通道：IM/webhooks/tickets 既有事件驱动面自动建需求（source_type 落档）；手动 Web 创建
+- 来源三通道：IM/webhooks/tickets 既有事件驱动面自动建需求（source_type 落档）；手动 Web 创建；**自动建需求幂等（三轮审计 E15）=UNIQUE(source_type, source_ref) 去重+风暴限流**——事件重复/风暴不得炸出重复需求行
 - 交付判定（PR 合入的运维诊断改译）：报告 delivered 判定=报告产出且处置建议确认（或工单回写完成），口径成文
 - 迁移：新表 AutoMigrate 纯加表（批734 事故案底：不做列改名，双活迁移窗纪律）
 - IDL：`idl/requirement.thrift`（idl-gen→ts-gen→映射三链，批737 正道纪律）
@@ -133,7 +144,7 @@
 
 - 会话级 `permission_mode`：`approve`（请求批准，现状缺省）/ `auto_review`（帮我批准）/ `full`（完全权限）
 - `approve`：现状缺省——bashguard 确认闸+副作用闸+审批收件箱，行为不变
-- `auto_review`：**帮我批准**=独立审查自动决定，不弹卡不转人工。实现优先级：① oagentkit bashguard 若核查出「自动批准=模型独立审查」面则采纳；② 否则宿主自建 adjudicator（复用 internal/adjudicate 既有裁决件——批693 裁决器只裁决 Safe 动作的语义扩为「自动批准判定器」）
+- `auto_review`：**帮我批准**=独立审查自动决定，不弹卡不转人工。实现优先级：① oagentkit bashguard 若核查出「自动批准=模型独立审查」面则采纳；② 否则宿主自建 adjudicator——宿主已有两件现成件可复用（三轮审计 D12 订正路径：`internal/adjudicate` 不存在）：`internal/engine/scheduler/adjudicate`（宿主裁决器，批693 只裁决 Safe 动作的语义扩为「自动批准判定器」）+ `runtime/adjudicate` 宿主接线 `effect-adjudicate` 后台裁决循环（批695）
 - **auto_review 硬边界（二轮审计 A4，红线级）**：只自动批 **Safe 只读/低危**动作（adjudicate 既有 Safe 语义为判据）；高危/不可逆动作**永远转人工**——「不弹卡」只适用于 Safe 档。编码域「帮我批准」（丢分支可重做）与运维域（真基础设施不可逆）风险级不同，不得照抄 LoopForge 全批语义
 - `full`：两闸关闭（终端命令+副作用面直接放行），审计留痕（bq_audit 哈希链既有面），前端明显警示标
 - 会话配置面/斜杠命令（/policy）双入口；审计记录 mode 变更
@@ -141,7 +152,7 @@
 ### 4.4 Needs review 每卡独立决策 + 超时交回
 
 - 每张审批卡独立决策集合（批736/737 approved_steps 已奠基：勾选+SKIPPED 双保险）：扩为统一「决策选项集」——确认通过/重试本节点/直接继续/不重试/取消/更新为最新版本
-- 超时分级（二轮审计 A2 订正，原「按策略放行」是安全洞）：**安全闸类审批超时永不自动放行**——到点只做升级通知（SLA 转派/逐级上报）或保持挂起/取消，绝不放行；**建议类**（AI 编排建议等非安全语义，学 LoopForge timing=start 3 分钟）才可超时交回 AI 自理。审批单挂 `expires_at`+`timeout_policy(escalate|hold|cancel)`，服务端定时器（复用批693 adjudicate 定时器基建）执行，**服务端不依赖浏览器**
+- 超时分级（二轮审计 A2 订正，原「按策略放行」是安全洞）：**安全闸类审批超时永不自动放行**——到点只做升级通知（SLA 转派/逐级上报）或保持挂起/取消，绝不放行；**建议类**（AI 编排建议等非安全语义，学 LoopForge timing=start 3 分钟）才可超时交回 AI 自理。审批单挂 `expires_at`+`timeout_policy(escalate|hold|cancel)`，**服务端不依赖浏览器**。宿主已有两件现成机制（三轮审计 D13 订正）：`approvals.SweepExpired` 审批过期扫描（background.go，EventApprovalExpired 事件+metrics expired 均已有）与 `effect-adjudicate` 周期裁决循环（批695）——timeout_policy 是 SweepExpired 之上的策略扩展，不新建定时器
 - 审批 delegate（旧 spec 批 C）：`decision=delegate`+`delegate_to`，审批权转移落审计
 - 跨副本纪律：超时定时器禁止各副本各跑各的（双发）——leader 选举单实例执行或 DB 原子认领，见 §5A.3/§5A.8
 
@@ -162,6 +173,7 @@
 - 43 现实约束：产线是单机 ARM64；Runner 池模型按「多 Runner 注册、单平台 Runner 起步」设计，单机不阻塞模型落地
 - 分布式纪律（§5A.6）：Runner 反向连接（dial-out）优先，NAT/防火墙友好；控制面多副本时任一副本可接待注册/心跳，任务派发经 DB 原子认领防双发；离线判定=心跳超时（DB 时间戳）
 - 前端执行机器页（三态列表+负载+并发上限+自动分配开关）
+- Runner 侧安全模型（三轮审计 E16）：凭据按最小授权下发（run 级子集，接批736 凭据子集签发语义）；动作审计回传落 bq_audit；个人绑定机器信任边界成文（Runner 只读拉任务，不反向开放控制面能力）
 
 ### 5.2 Docker per-run 沙箱（混合模型）
 
@@ -214,6 +226,7 @@
 - 控制面部署于 k8s 时，per-run 沙箱=**集群原生 Pod/Job**：控制面经 K8s API 创建（ServiceAccount+RBAC 最小权），**不依赖宿主 Docker socket**
 - 本地/单机开发形态=Docker socket（LoopForge 式）；运行时按部署形态自动选择 backend（`docker | k8s-job`），接口单一
 - 沙箱网络策略/资源限额/节点亲和（数据面贴近 Runner 机器）入 runbook；安全边界成文沿用 §5.2
+- 沙箱基镜像供给（三轮审计 E17）：43 离线现实（批729 案底：镜像库清空+源四堵）——基镜像走私有 registry/离线拼装配方，沙箱运行面禁公网拉取依赖
 
 ### 5A.6 Runner 分布式（M3 修正）
 
@@ -317,9 +330,9 @@
 - 排队消息托盘（引导/编辑/删除；立即发送=打断）+ Steer
 - 中断回填（取消/失败/超时后草稿回填 Composer；sessionStore draft 持久化）
 - 斜杠命令（/compact /model /expert /policy /share /fork /rename /export /help + 新增 /runner /mode）
-- @ 引用（资源面板+chip；结构化标记 `[@type:name]` 后端注入——旧 spec 批 F 的后端增量并入 M1）
-- 计划模式（后端 plan_mode 复用审批机制——旧 spec 批 F 并入 M1）
-- 双模式切换（fast/deep）+/compact 上下文用量指示条（llm_usage 累计）
+- @ 引用（资源面板+chip；结构化标记 `[@type:name]` 后端注入——旧 spec 批 F 的后端增量**并入 M1b**（三轮审计 E18 钉落点））
+- 计划模式（后端 plan_mode 复用审批机制——旧 spec 批 F **并入 M1c**（E18））
+- 双模式切换（fast/deep）+/compact 上下文用量指示条（llm_usage 累计）——双模式落 **M1c**（后端 mode 配置已有，核对+暴露）
 - 权限模式快捷切换（M1 permission_mode 的前端面）
 
 ### 8.5 迁移序（M2 一期 → M4 二期 → M5 三期）
@@ -349,6 +362,7 @@
 | 8 | oekit·trace 贯穿 | trace= 日志一致+前端一键复制（6.4） | trace/obs 相关件 | 贯穿面有无；预期缺口少 |
 | 9 | goagent-kernel·多副本协调 | 单写者/任务认领/drain/看门狗（5A） | ownership/coord/drain/watchdog/reconcile | 机制可采纳性；缺口→issue |
 | 10 | goagent-runtime·分布式集群面 | Runner dial-out/多副本接待（5A.6） | cluster | 连接模型语义；缺口→issue |
+| 11 | Tencent/LoopForge·源码级对读 | §2.2 引擎语义系反推（E14） | LoopForge Go backend internal/（引擎/审批/认领三面） | 反推 vs 实现对账；差异回写本 spec |
 
 ---
 
@@ -356,9 +370,11 @@
 
 每批流程沿用项目惯例：现场核实 → 实现 → 测试 → commit → push → memory 记账 → 43 部署需用户令。
 
+并行性与分支裁定（三轮审计 E19/E20）：M2 的壳/设计系统/令牌层不依赖 M1b-d 数据面，可与 M1b-d **并行开工**（M1a 契约先行仍是 M2 数据面页的前置）；分支=契约线沿用 feat/ux-contracts，领域线（M1b 起）另起 feat/lifecycle 或经用户裁定逐批直推。
+
 | 里程碑 | 范围 | 验收判据 |
 |---|---|---|
-| M0 | 框架核查 10 项 + issue 提报 + 采纳/自建裁定表 | 缺口清单成文；每项三值裁定有双实据；issue 已提并回拉核盘 |
+| M0 | 框架核查 11 项（含 LoopForge 源码级对读）+ issue 提报 + 采纳/自建裁定表 | 缺口清单成文；每项三值裁定有双实据；issue 已提并回拉核盘；LoopForge 反推语义对账差异回写 |
 | M1a | 旧 spec 批 A/B/C 后端契约面（错误码单源/keyset 分页/SSE 统一/审批 delegate）；前端消费面移交 M2 | 全量 0 FAIL+lint 0+43 实弹（契约产线指纹） |
 | M1b | Requirement（FK 会话侧）+Run-Node 分层成文+需求来源三通道 | 需求实体 CRUD+状态机+看板聚合 SQL 实弹 |
 | M1c | 三级权限模式（auto_review Safe 硬边界）+Needs review 决策集+超时分级（安全闸永不放行） | 审批语义三值实弹（approve/auto_review/full 各一）+超时分级实弹 |

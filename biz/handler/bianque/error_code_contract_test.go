@@ -29,6 +29,7 @@ import (
 	"github.com/cloudwego/hertz/pkg/app"
 	"github.com/cloudwego/hertz/pkg/app/server"
 	"github.com/cloudwego/hertz/pkg/common/ut"
+	"github.com/oekit/gormx/tenant"
 	"gorm.io/gorm"
 
 	bianqueauth "git.enjoye.top/enjoydream/bianque/internal/auth"
@@ -40,6 +41,7 @@ import (
 	"git.enjoye.top/enjoydream/bianque/internal/service/identity"
 	"git.enjoye.top/enjoydream/bianque/internal/service/servicetest"
 	"github.com/yi-nology/goagent-kernel/eventbus"
+	"github.com/yi-nology/goagent-kernel/protocol"
 )
 
 // errCodeFixture 装会话+审批两个域的最小 deps 与真路由引擎，返回 svc/db/引擎。
@@ -209,6 +211,146 @@ func TestErrorCodeSites(t *testing.T) {
 			t.Fatalf("受理 data.accepted 应为 true，data: %#v", env["data"])
 		}
 	})
+}
+
+// ── 批C4：审批分离闸 403 的 data 契约（can_delegate + 候选审批人名单）──
+
+// c4Submit 走真实 Submit 管道落一张 alice 的 risk=risk pending 单（creator 谓词实弹
+// 形态：会话/步骤种子写走 WithoutScope、提审走 alice 桶——approval_delegate_isolation_
+// test.go delegateIsoSubmit 同款；分离闸的提审前置自检由夹具里的 frank 满足）。
+func c4Submit(t *testing.T, db *gorm.DB, svc *service.ApprovalSvc, caseID string, risk int) string {
+	t.Helper()
+	plan := &protocol.Report{
+		AgentName: "自愈方案Agent", Domain: "自愈方案",
+		Symptom: "检测对象：localhost。服务异常。", Conclusion: "需重启服务",
+		Recommendation: &protocol.Rec{
+			Action: protocol.ActionKillAndRestart, Steps: protocol.StringList{"systemctl restart demo"},
+			RequiresApproval: true,
+		},
+		RequestType: "restart", Risk: "服务中断数秒", Rollback: "再次启动",
+		Confidence: protocol.ConfidenceHigh, Summary: "重启方案", Decision: protocol.DecisionPending, Scope: "in",
+	}
+	sess := &model.Session{SessionID: "sess-" + caseID, CaseID: caseID, Creator: "alice", Status: "waiting_approval"}
+	step := &model.CaseStep{CaseID: caseID, SessionID: sess.SessionID, AgentSlug: "workflow/heal-plan", Status: "waiting_approval"}
+	if err := db.WithContext(tenant.WithoutScope(context.Background())).Create(sess).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.WithContext(tenant.WithoutScope(context.Background())).Create(step).Error; err != nil {
+		t.Fatal(err)
+	}
+	id, err := svc.Submit(tenant.NewContext(context.Background(), "alice"), sess, step, plan, risk, []byte("{}"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return id
+}
+
+// c4AssertPayload 403 data 契约断言单点：can_delegate 布尔值 + candidates 精确列表。
+// 回信封便于调用方续断言 message 等字段。
+func c4AssertPayload(t *testing.T, w *ut.ResponseRecorder, wantCanDelegate bool, wantCandidates ...string) map[string]any {
+	t.Helper()
+	if w.Code != http.StatusForbidden {
+		t.Fatalf("分离闸下本人批本人单应 403，实得 %d: %s", w.Code, w.Body.String())
+	}
+	env := envelopeOf(t, w)
+	if env["error_code"] != "APPROVAL_FORBIDDEN" {
+		t.Fatalf("403 应带 error_code=APPROVAL_FORBIDDEN，信封: %#v", env)
+	}
+	data, ok := env["data"].(map[string]any)
+	if !ok {
+		t.Fatalf("403 data 应为对象（wire 面不得为 null）: %#v", env)
+	}
+	if data["can_delegate"] != wantCanDelegate {
+		t.Fatalf("can_delegate = %v, want %v: %#v", data["can_delegate"], wantCanDelegate, data)
+	}
+	raw, ok := data["candidates"].([]any)
+	if !ok {
+		t.Fatalf("candidates 应为数组（空集须 [] 而非 null）: %#v", data)
+	}
+	if len(raw) != len(wantCandidates) {
+		t.Fatalf("candidates = %v, want %v: %#v", raw, wantCandidates, data)
+	}
+	for i, v := range raw {
+		if s, _ := v.(string); s != wantCandidates[i] {
+			t.Fatalf("candidates[%d] = %v, want %q: %#v", i, v, wantCandidates[i], data)
+		}
+	}
+	return env
+}
+
+// TestApprovalForbiddenDelegatePayload 批C4：审批分离闸 403 附 can_delegate + 候选名单。
+//
+// 判据（brief Step 1）：分离模式下普通用户批本人 L2 单 → 403+APPROVAL_FORBIDDEN+
+// data.can_delegate==true+candidates 仅含持 PermApprovalDecide 的其他活跃用户（不含
+// 本人与 CreatedBy/viewer，停用出局）；同场景 L4 单 → can_delegate==false+candidates:[]。
+// 另钉两条纪律：
+//  1. 候选名单是信息暴露面——只进 403 data，不进任何 GET 面（救援读同纪律）；
+//  2. 「可转交」承诺必须真实可达——alice 按名单 delegate→bob 200，bob 代批 approved
+//     200（分离闸对 decision=delegate 放行，审批分离语义不被绕开：实际决策人≠提审人）。
+func TestApprovalForbiddenDelegatePayload(t *testing.T) {
+	svc, db, do := delegateIsoHandlerFixture(t)
+	svc.SetRequireSeparateApprover(true)
+
+	// 补种子（夹具已有 alice/bob/carol 三个活跃 user 档）：dave=停用、eve=viewer 档
+	//（无 PermApprovalDecide）、frank=admin（持档）。期望候选=bob,carol,frank。
+	disabledAt := time.Now()
+	for _, u := range []model.User{
+		{Username: "dave", Role: bianqueauth.RoleUser, DisabledAt: &disabledAt},
+		{Username: "eve", Role: bianqueauth.RoleViewer},
+		{Username: "frank", Role: bianqueauth.RoleAdmin},
+	} {
+		if err := db.Create(&u).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	idL2 := c4Submit(t, db, svc, "case-c4-l2", 2)
+	idL4 := c4Submit(t, db, svc, "case-c4-l4", 4)
+
+	// L2：alice 批本人单 → 403 + can_delegate=true + candidates=[bob carol frank]。
+	w := do("alice", bianqueauth.RoleUser, http.MethodPost, "/api/v1/approvals/"+idL2+"/decide", `{"decision":"rejected"}`)
+	env := c4AssertPayload(t, w, true, "bob", "carol", "frank")
+	// 文案换「无权限决策，可转交」语义（批C4：不再是无出路的死锁文案）。
+	if msg, _ := env["message"].(string); !strings.Contains(msg, "转交") {
+		t.Fatalf("L2 403 文案应含「可转交」语义: %q", msg)
+	}
+
+	// 信息暴露纪律：候选名单不进 GET 面（详情响应无 candidates 键）。
+	wg := do("alice", bianqueauth.RoleUser, http.MethodGet, "/api/v1/approvals/"+idL2, "")
+	if wg.Code != http.StatusOK {
+		t.Fatalf("提审人 GET 本人单应 200，实得 %d: %s", wg.Code, wg.Body.String())
+	}
+	if gdata, ok := envelopeOf(t, wg)["data"].(map[string]any); ok {
+		if _, has := gdata["candidates"]; has {
+			t.Fatalf("GET 面不得透出 candidates: %#v", gdata)
+		}
+	}
+
+	// L4：委派红线（svc.Delegate 同源）→ can_delegate=false + candidates=[]（名单不透出，
+	// 高危单不给「可转交」误导信号）。
+	w = do("alice", bianqueauth.RoleUser, http.MethodPost, "/api/v1/approvals/"+idL4+"/decide", `{"decision":"rejected"}`)
+	c4AssertPayload(t, w, false)
+
+	// 「可转交」真实可达：alice 委派给候选 bob → 200；bob 代批 approved → 200 终态。
+	w = do("alice", bianqueauth.RoleUser, http.MethodPost, "/api/v1/approvals/"+idL2+"/decide",
+		`{"decision":"delegate","delegate_to":"bob","note":"转交代批"}`)
+	if w.Code != http.StatusOK {
+		t.Fatalf("提审人按候选名单转交应 200，实得 %d: %s", w.Code, w.Body.String())
+	}
+	w = do("bob", bianqueauth.RoleUser, http.MethodPost, "/api/v1/approvals/"+idL2+"/decide",
+		`{"decision":"approved","note":"代批同意"}`)
+	if w.Code != http.StatusOK {
+		t.Fatalf("被转交人代批应 200，实得 %d: %s", w.Code, w.Body.String())
+	}
+	if data, ok := envelopeOf(t, w)["data"].(map[string]any); !ok || data["status"] != model.ApprovalApproved {
+		t.Fatalf("代批后 status 应 approved: %#v", envelopeOf(t, w))
+	}
+	// L4 单即使放行了 delegate 决策字面量，svc 校验链仍拒（红线单源在 svc 层）。
+	w = do("alice", bianqueauth.RoleUser, http.MethodPost, "/api/v1/approvals/"+idL4+"/decide",
+		`{"decision":"delegate","delegate_to":"bob"}`)
+	if w.Code != http.StatusBadRequest {
+		t.Fatalf("L4 单委派应 400（svc 红线），实得 %d: %s", w.Code, w.Body.String())
+	}
 }
 
 // assertCodedWire 批A6 线缆断言单点（表驱动全行共用）：HTTP 状态、信封 code

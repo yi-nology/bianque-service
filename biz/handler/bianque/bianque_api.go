@@ -56,10 +56,10 @@ import (
 	workspace "git.enjoye.top/enjoydream/bianque/biz/model/workspace"
 	kbsvc "git.enjoye.top/enjoydream/bianque/internal/service/knowledge"
 	"github.com/cloudwego/hertz/pkg/app"
-	"github.com/oekit/gormx/tenant"
 	"github.com/oagentkit/rag"
 	"github.com/oagentkit/rag/milvus"
 	"github.com/oagentkit/textx/textutil"
+	"github.com/oekit/gormx/tenant"
 	hertzsse "github.com/oekit/hertz/sse"
 	mw "github.com/oekit/middleware"
 	"github.com/oekit/network/streamx"
@@ -565,11 +565,36 @@ func Decide(ctx context.Context, c *app.RequestContext) {
 			}
 		} else if deps.Approvals.RequireSeparateApprover() {
 			// 审批分离已开启 + 提审人本人：决策面会拒（提审人不得自批），而普通操作者
-			// 又无权决策他人提审的审批单 ⇒ **该单在本档位下无人可批**。
-			// 文案必须指出真实出路（管理员），否则用户按「换个同事批就行」操作仍被拒，
-			// 只会在审批中心反复碰壁（决策面 service 层只知「其他操作者」，不知档位）。
-			failCoded(ctx, c, errcode.New(errcode.ApprovalForbidden, consts.StatusForbidden, "审批分离已开启：该审批单须由管理员决策（普通操作者仅可决策本人提审的审批单）"))
-			return
+			// 又无权直接决策他人提审的审批单 ⇒ 本人档位下**无权限决策**。批C4：文案由
+			// 「无人可批」死锁改为「无权限决策，可转交」语义，403 data 附 can_delegate +
+			// 候选审批人名单（DelegateCandidates），前端据此出「转交给 X」动作。委派不是
+			// 决策（单据保持 pending、不签执行 token），decision=delegate 放行到下方委派
+			// 分支——否则 can_delegate:true 成空头支票：用户按名单转交仍被本闸拦死。
+			if req.Decision != "delegate" {
+				// can_delegate 判据 = 非 L4 且候选非空。L4 禁委派（svc.Delegate 同一
+				// 红线，常量经 service 门面同源转发）：名单不查询不透出——高危单不给
+				// 「可转交」误导信号。候选名单是信息暴露面：只回给已认证且确实撞 403
+				// 的请求方（本分支=提审人本人，属主行读已过），不进任何 GET 面。
+				canDelegate, cands := false, []string{}
+				if a.RiskLevel < service.ApprovalL4RiskLevel {
+					var derr error
+					if cands, derr = deps.Approvals.DelegateCandidates(ctx, viewer.Identity, a.CreatedBy); derr != nil {
+						// 候选枚举失败不掩盖 403 主语义：降级空名单，留日志可观测。
+						deps.warnf("委派候选名单查询失败（降级为空名单）: approval=%s err=%v", req.ApprovalID, derr)
+						cands = []string{}
+					}
+					canDelegate = len(cands) > 0
+				}
+				msg := "审批分离已开启：无权限决策本人提审的审批单，可将审批权转交给候选审批人后由其代批"
+				switch {
+				case a.RiskLevel >= service.ApprovalL4RiskLevel:
+					msg = "审批分离已开启：无权限决策本人提审的审批单；L4 高危单禁止委派，须由管理员双确认"
+				case !canDelegate:
+					msg = "审批分离已开启：无权限决策本人提审的审批单，且当前无可用候选审批人，请联系管理员"
+				}
+				codedErrorResp(c, consts.StatusForbidden, errcode.ApprovalForbidden, msg, map[string]any{"can_delegate": canDelegate, "candidates": cands})
+				return
+			}
 		}
 	}
 	// 批C3 委派分支：decision=delegate 走 Delegate（校验链在 svc 层单源）。委派不是

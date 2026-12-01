@@ -374,6 +374,11 @@ func (s *ApprovalSvc) DecideSystem(ctx context.Context, approvalID, decision, re
 
 // ── 委派面（批C3：decision=delegate；零 DDL——委派事实只落 bq_event 投影 + 审计链）──
 
+// L4RiskLevel L4 高危档阈值（= 上游 gapproval.RiskL4 的本仓出口）：svc.Delegate 的
+// 禁委派校验链与 handler 403 data 的 can_delegate 判据共用同一常量，防两处字面量漂移
+// （handler 不直依赖上游内核——经本包转发，与门面纪律同源）。
+const L4RiskLevel = gapproval.RiskL4
+
 // Delegate 审批权委派：把 pending 单的决策权从 from 转交给 to（单据状态不动）。
 //
 // 校验链（逐条 400/409 显式拒，deny by default）：to 非空 → to≠from（不可自委派）→
@@ -396,7 +401,7 @@ func (s *ApprovalSvc) Delegate(ctx context.Context, approvalID, from, to, note s
 	if a.Status != model.ApprovalPending {
 		return nil, errcode.New(errcode.ApprovalAlreadyDecided, 409, "审批单已非待决策状态，无法委派")
 	}
-	if a.RiskLevel >= gapproval.RiskL4 {
+	if a.RiskLevel >= L4RiskLevel {
 		return nil, errcode.New(errcode.ReqInvalid, 400, "L4 高危审批单禁止委派，须由合规审批人双确认")
 	}
 	var target model.User
@@ -432,6 +437,36 @@ func (s *ApprovalSvc) DelegatedTo(ctx context.Context, approvalID string) string
 		}
 	}
 	return ""
+}
+
+// DelegateCandidates 委派候选审批人名单（批C4）：未停用用户（disabled_at IS NULL）中
+// 持 auth.PermApprovalDecide（admin|user）者，排除 excludeUsers（调用方传
+// viewer.Identity 与提审人 a.CreatedBy），username 升序确定序；空集回**空切片非 nil**
+// （wire 面契约：candidates 序列化为 [] 而非 null）。
+//
+// 与 separationDeciders 的口径差异：后者只列 admin（分离闸「谁能**直接**决策」——
+// 属主预检下普通操作者无权决策他人单据）；本方法列**能力面**——user 档虽无直接
+// 决策权，但可经委派获得（handler 委派放行闸：DelegatedTo==本人 即放行，svc.Delegate
+// 校验 to 持同款能力）。消费面唯一：decide 分离闸 403 的 data.candidates——候选名单
+// 是信息暴露面，只回给已认证且确实撞 403 的请求方（handler 侧纪律），不进任何 GET 面。
+func (s *ApprovalSvc) DelegateCandidates(ctx context.Context, excludeUsers ...string) ([]string, error) {
+	q := s.db.WithContext(ctx).Model(&model.User{}).
+		Where("disabled_at IS NULL").
+		Order("username")
+	if len(excludeUsers) > 0 {
+		q = q.Where("username NOT IN ?", excludeUsers)
+	}
+	var users []model.User
+	if err := q.Find(&users).Error; err != nil {
+		return nil, err
+	}
+	names := make([]string, 0, len(users))
+	for _, u := range users {
+		if auth.Can(u.Role, auth.PermApprovalDecide) {
+			names = append(names, u.Username)
+		}
+	}
+	return names, nil
 }
 
 // CancelPending 用户取消待批审批单（会话取消 API 的 waiting_approval 分支）。

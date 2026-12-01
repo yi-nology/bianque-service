@@ -246,7 +246,8 @@ func TestDelegateL4Rejected(t *testing.T) {
 }
 
 // ⑤ 非 pending 单不可委派 → 409 + APPROVAL_ALREADY_DECIDED。
-func TestDelegateNonPendingRejected(t *testing.T) {	ctx := context.Background()
+func TestDelegateNonPendingRejected(t *testing.T) {
+	ctx := context.Background()
 	svc, db := delegateFixture(t)
 	seedDelegateUser(t, db, "alice", auth.RoleUser, false)
 	seedDelegateUser(t, db, "bob", auth.RoleUser, false)
@@ -266,6 +267,60 @@ func TestDelegateNonPendingRejected(t *testing.T) {	ctx := context.Background()
 	svc.SweepExpired(ctx)
 	_, err2 := svc.Delegate(ctx, id2, "alice", "bob", "")
 	wantAlreadyDecided(t, err2)
+}
+
+// wantCands 候选名单断言单点（逐元素相等；升序确定序是 DelegateCandidates 的口径之一）。
+func wantCands(t *testing.T, got []string, want ...string) {
+	t.Helper()
+	if len(got) != len(want) {
+		t.Fatalf("候选 = %v, want %v", got, want)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("候选 = %v, want %v（第 %d 位 %q≠%q）", got, want, i, got[i], want[i])
+		}
+	}
+}
+
+// ⑥ DelegateCandidates（批C4）：委派候选审批人名单口径——活跃（disabled_at IS NULL）
+// + 持 auth.PermApprovalDecide（admin|user；viewer 档出局），排除 excludeUsers
+// （调用方传 viewer.Identity 与提审人 CreatedBy）；username 升序确定序；空集回空
+// 切片（JSON 序列化须为 [] 而非 null——403 data.candidates 的 wire 契约）。
+func TestDelegateCandidates(t *testing.T) {
+	ctx := context.Background()
+	svc, db := delegateFixture(t)
+	seedDelegateUser(t, db, "alice", auth.RoleUser, false)   // 提审人（将被排除）
+	seedDelegateUser(t, db, "bob", auth.RoleUser, false)     // user 档持 PermApprovalDecide
+	seedDelegateUser(t, db, "carol", auth.RoleViewer, false) // viewer 档无 PermApprovalDecide
+	seedDelegateUser(t, db, "dave", auth.RoleUser, true)     // 停用
+	seedDelegateUser(t, db, "frank", auth.RoleAdmin, false)  // admin 持 PermApprovalDecide
+
+	// 排除提审人 → 只剩活跃持档的 bob/frank（carol/dave 双过滤出局），升序确定序。
+	cands, err := svc.DelegateCandidates(ctx, "alice")
+	if err != nil {
+		t.Fatalf("候选名单查询应成功: %v", err)
+	}
+	wantCands(t, cands, "bob", "frank")
+
+	// 多值排除（viewer+CreatedBy 同人时去重交给调用方——名单语义只认排除集）。
+	if cands, err = svc.DelegateCandidates(ctx, "alice", "bob"); err != nil {
+		t.Fatalf("多值排除查询应成功: %v", err)
+	}
+	wantCands(t, cands, "frank")
+
+	// 无排除 → 全量活跃持档名单。
+	if cands, err = svc.DelegateCandidates(ctx); err != nil {
+		t.Fatalf("无排除查询应成功: %v", err)
+	}
+	wantCands(t, cands, "alice", "bob", "frank")
+
+	// 全排除 → 空集，且回**空切片非 nil**（wire 面契约：[] 而非 null）。
+	if cands, err = svc.DelegateCandidates(ctx, "alice", "bob", "frank"); err != nil {
+		t.Fatalf("全排除查询应成功: %v", err)
+	}
+	if cands == nil || len(cands) != 0 {
+		t.Fatalf("全排除应回空切片非 nil: %#v", cands)
+	}
 }
 
 // ── 隔离面（批C3 fix I-1：creator 谓词开启形态——handler 救援读所依赖的 svc 级事实）──

@@ -331,6 +331,7 @@ var ErrUnknownSkill = expert.ErrUnknownSkill
 var GoldenExpectRoutes = eval.GoldenExpectRoutes
 var HostRe = session.HostRe
 
+const ApprovalL4RiskLevel = approval.L4RiskLevel // 批C4：handler 403 data 的 can_delegate 判据与 svc.Delegate 禁委派校验链同源
 const ArtifactKindData = content.ArtifactKindData
 const ArtifactKindFile = content.ArtifactKindFile
 const ArtifactKindReport = content.ArtifactKindReport

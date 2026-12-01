@@ -72,6 +72,13 @@ type LLMConfig struct {
 	// -governor）：按模型名限并发——扇出（故障链 4 路并行/巡检多域/并行链分支）同时打
 	// 同一端点时的 429 风暴治理。0=不限（缺省，保守默认）；排队等待计入调用耗时。
 	CallConcurrency int `yaml:"call_concurrency"`
+	// RPMLimit 单模型每分钟调用配额（批739c：43 实弹 sess-1201-jsqt7xau——dispatch_explore
+	// 3 路并发+主环+spawn 专家打爆网关 per-model RPM，attempt_retried×23/49 调用 12 分钟）。
+	// 按模型名令牌桶（rps=rpm/60，burst 缺省=整分钟配额容单分钟突刺），Wait 排队节奏化，
+	// 与在飞闸正交（等待不计在飞额度）。0=不限（缺省，行为不变）。
+	RPMLimit int `yaml:"rpm_limit"`
+	// RPMBurst 令牌桶突发容量（可选；缺省=rpm 本身）。
+	RPMBurst int `yaml:"rpm_burst"`
 	// AuxHourlyCalls 蒸馏族辅助 LLM 调用每小时上限（批次二百八十三，octop-harness
 	// 1.0.2 反面教训——推理档模型跑蒸馏辅助调用成本失控被迫紧急封顶）。按模型链
 	// slug 独立滑窗，覆盖 platform/memory-distill、platform/memory-page、

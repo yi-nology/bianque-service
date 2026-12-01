@@ -90,8 +90,57 @@
 **建议的下一步不是直接转实施计划，而是**：
 1. 以**代码为唯一依据**重写 §3 缺口定性（每行带文件:行证据），据此收敛 §4–§7 的真实增量
 2. 三个需用户裁定的前置问题：**① M1d 是否摘 leader-only 门**（=执行能否水平扩展，代价是 8 项会话键控状态改造）；**② §5.2 自由命令面远程访问走宿主侧代理还是凭据进沙箱**；**③ 多副本验收环境定 CI 容器 PG、43 维持单副本**是否接受
-3. M2 前端重写**功能对等清单**先出、用户裁定去留，再谈 M2a 开工
+3. M2 前端重写**功能对等清单**仍待用户裁定去留，M2a 不在本轮开工（M0 结论对 M2 数据面页的前置=M1a 已由批740 交付，契约无缺口）
 4. 将本 spec 重排为 v2（去掉留痕块、以订正后事实为正文），旧版留 git 史
+
+---
+
+## 0.3 M0 核查结论（2026-12-02，11 项双实据核查完成，裁定表见 [m0-verdicts](2026-12-02-loopforge-m0-verdicts.md)）
+
+六代理并行核查（含 LoopForge Go 后端源码级对读 #11）后，对本文前提的**订正与钉实**：
+
+| 落点 | 订正/钉实 | 证据 |
+|---|---|---|
+| §4.3 | **auto 档并非空转**：plan_submit 面矩阵代批实链已在跑（`internal/engine/scheduler/plan/plan.go:155-186` → Gate.Decide → DecideSystem，decided_by=system_policy）；空转面=RetrySafety 机械裁决面（Safe 零赋值）。M1c 判据表可基于实链写，不必从零建判定器 | 核查代理 #7 |
+| §6.4 | trace_id 实为 **12 位 hex**（oekit hmw 缺省），非 32 位；HTTP 面 trace 一致性已由 mw.DefaultMiddleware+logx 单源闭合，零缺口 | 核查代理 #8 |
+| §5A.0 | 「8 项会话键控进程内状态」**订正为 7 项**——「每会话 agentloop 实例」不属实（Runner 进程单例+每步临时 runPlan，无长活 per-session loop）；另抓到真多副本 bug：**askops 确认 nonce 进程内核销跨副本可重复消费**（`tools/servers/askops/approved.go:91-117`）——M1d 新增工作项=nonce 迁 DB 一次性核销表 | 核查代理 #9 |
+| §2.2 | LoopForge 对读订正五处：①assisted=纯 AI 终审（无人工卡）、auto 对必然失败草稿降级带警告确认卡；②**3 分钟超时交回=会话级 LOOP 建议卡语义，不属于 run 审批闸**（run 闸无超时、状态落库天然不依赖浏览器）；③写越界判定=命令文本正则清单（guardrail 非安全边界）；④需求状态机=backlog/todo/in_progress/in_review/done/closed/blocked/cancelled（交付态独立字段，非 pending/running/… 枚举）；⑤**会话绑定=粘性单向**（LoopForge 无更换/解除端点）——宿主 B5 翻转 FK 后仍应提供更换/解除，LoopForge 无此面是简化不是范式 | 核查代理 #11（源码级） |
+| §5A/§2 | **多副本防双发范式印证**：LoopForge 无 leader，纯 DB 租约（owner+generation+lease_until，FOR UPDATE 条件更新+易主 bump generation+非持有者拒写 run 状态）；SSE=DB revision 轮询——宿主 M1d 路径（PG CTE 认领补铸 claim token+fence + taskboard.LeaseHeld 判据 + 不引 ownership）与该范式同构 | 标 #9/#11 |
+| §6.2/M4 | kernel 无工作流资产生命周期语义（ADR-0011 划界），M4 版本化=宿主自建（ChainTemplate 修订行+发布态+回滚指针）；节点级重跑改挂 kernel checkpoint.BuildPlan+Reconcile（宿主 StoreCAS 已就位 engine_store.go:18-96）；**kernel issue K1 已提**：终态运行显式重开无 API 出口 | 核查代理 #1/#2 |
+| §5.2/M3 | containerbackend 三任务式后端（Docker/K8sJob/OpenSandbox）+ApprovalGate 齐备=**采纳接线**；缺会话驻留形态（Create→Exec*→Destroy）→**issue R1 已提**；Runner 池/dial-out 自建，缺远程执行机接待缝→**issue R2 已提** | 核查代理 #4/#5/#10 |
+| §4.3/M1c | toolgate Arbiter 契约完整、宿主已留适配器孔位（conf.go:526-527+run.go:1333-1336）——**框架不缺判定缝，无 issue**；bashguard 只读档（tools/bashguard）可直连补动词启发式漏判面 | 核查代理 #7 |
+| M1a | **已由批740 UX 契约线交付**（批A errcode 单源+批B1 keyset 分页+批B2 team SQL 下沉+批B4 events 互斥+批C1/C2 frames=report 单源+批C3/C4 delegate 委派；均已合入 master）；本程序 M1a 验收=对批740 的验收继承 | git 史 5491b49b/cc2f17ea/8f85650f/b347b31d/41454b11/7a355f55/57567081 |
+
+### 0.3.1 上游 issue 提报记录（提后回拉核盘，结果回填）
+
+| ID | 仓库 | 标题 | 提报 |
+|---|---|---|---|
+| [kernel#561](https://github.com/yi-nology/goagent-kernel/issues/561) | goagent-kernel | checkpoint：终态运行被 BuildPlan 划 Blocked 后「显式重开/重跑指定已完成步骤」无 API 出口（提案 BuildPlanWithOptions Reopen/ForceRun） | 已提+回拉核盘通过 |
+| [kernel#562](https://github.com/yi-nology/goagent-kernel/issues/562) | goagent-kernel | cost：包注释 budget 悬空引用；规范 Kind/Dims 词表缺「金额」与「时间」锚点 | 已提+回拉核盘通过 |
+| [runtime#66](https://github.com/yi-nology/goagent-runtime/issues/66) | goagent-runtime | containerbackend 缺会话驻留形态（Create/Exec*/Destroy 分立生命周期） | 已提+回拉核盘通过 |
+| [runtime#67](https://github.com/yi-nology/goagent-runtime/issues/67) | goagent-runtime | cluster 缺「远程执行机」接待缝（注册/心跳/负载/跨网段拉取式派发） | 已提+回拉核盘通过 |
+| [middleware#366](https://github.com/oekit/middleware/issues/366) | oekit/middleware | hmw 与 OTel TraceID 双轨断开：span 桥接开关+IDLength 可配 | 已提+回拉核盘通过 |
+| [timertask#341](https://github.com/oekit/timertask/issues/341) | oekit/timertask | Task 无 trace 槽位、Handler ctx 无桥 | 已提+回拉核盘通过 |
+
+### 0.3.2 issue 正文骨架（库内通用视角，提报时展开）
+
+**K1（kernel checkpoint）**——现状：BuildPlan 对「快照 Status=终态 × 图内仍有未完成步骤」报 AnomalyCompleteWithPending 并清空 Skip/Run，文案承诺「内核不自动重开，需宿主**显式决定**」（resume.go:268-277），但包内无 API 表达该决定：唯一路径=伪造快照 Status 再喂判据面，与「续跑前提=快照可信」直接冲突。建议：`BuildPlanWithOptions(graph, snap, opt)`，opt 含 Reopen/ForceRun []string，内核仍用同一份依赖闭包算可信边界与 Run 序，终态检查按声明豁免并在 Plan 带 Reopened 标记。宿主实测佐证（中性）：接入方确有「已终态运行上换参数重跑指定环节」诉求。
+
+**K2（kernel cost）**——①不自洽：cost.go 包注释「…见其包注释」指向仓内 budget 包，budget 已上抛 oagentkit/textx（CHANGELOG 有载），仓内 budget/ 目录现为空，后来者按图索骥扑空；scheduling/quota_store.go「budget 词表对齐」注释同源同病。②分型缺口：规范 Kind 无「货币金额」项（Amount int64，币种小数标度无人约定）；规范 Dims 无「时间窗」「责任人」——按日出账是跨宿主共性报表形态。建议：①budget 引用改中性表述+同步修 quota_store.go；②文档注记时间维/金额标度建议；若认可进词表则新增 DimTime/DimOwner/KindMoney。
+
+**R1（runtime containerbackend）**——现状：Backend 接口仅 `Exec(Job)` 一步式（contract.go:23-43），三份参考实现同构；交互式命令序列（shell 会话、工作目录/已装依赖延续）只能每命令重建环境或宿主自拼挂载。建议：可选 `Session` 面——`Create(Spec)→Exec(callID)→Destroy`，ExecutionID 幂等对账复用现有机制；驻留面单列 Experimental。宿主实测佐证（中性）：接入方确有 per-run 驻留诉求。
+
+**R2（runtime cluster）**——现状：cluster 的 worker 是副本进程内 goroutine（worker.go:97-166），副本外无「执行能力」登记与存活面；全仓无网络连接面。场景：执行机与控制面跨网段、执行机不可被 dial-in。建议：机器面（注册/心跳 TTL 判离线，复用租约 DB 时钟纪律）+负载/并发上限自报（与 Backend 自报四条同「如实声明」纪律）+拉取式派发（DB 认领即可）。
+
+**E1（oekit/middleware）**——现状：`hmw.Middleware()` 只认 X-Trace-Id 头（hmw.go:67-93），自生成走 12 位 hex（traceid/core.go:27）；OTel server span（32 位）与日志/envelope trace_id 不同源，APM 按日志 trace_id 搜不到 trace；`traceid.FromSpanContext`（core.go:75-80）已备好桥但 hmw 未接。建议：hmw 增可选「span 优先」开关（otel SpanContext 有效时覆盖，缺省行为不变）；顺带暴露 IDLength 可配。宿主过渡：自建小中间件或网关恒传 32 位 X-Trace-Id（白名单 ≤64 已放行）。
+
+**E2（oekit/timertask）**——现状：Task（interface.go:34-47）无 trace 字段；processTask（local.go:328-331）用后端自造 ctx 调 handler，Send 时 ctx 全丢；根包日志仅 slog.Default（logging.go:14-19）。建议：Task 增 TraceID（Send 时从 ctx 提取落 Task），执行时 ContextWith 回注 handler ctx；redis 后端随 member JSON 天然持久化。宿主过渡：HandleFire 入口自建 ctx 桥。
+
+### 0.3.3 补充钉实（§8.6 之外的新事实）
+
+- 前端仓批B3/C3/C5/C6 已适配批B1 {items,next_cursor} 破坏性变更与 delegate UI（前端 main 已推），后端+前端契约同窗成立。
+- 批740 台账行 65529c1d 记录十七任务终审闭环；本程序 M1a 验收=继承批740 验收（全量 0 FAIL+lint 0+43 实弹契约指纹）。
+- idl-gen 注释被吞第 9 次实弹（本会话亲历+原样补回，案底延续）。
 
 ---
 

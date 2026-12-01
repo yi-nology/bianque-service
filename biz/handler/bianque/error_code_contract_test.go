@@ -248,9 +248,13 @@ func assertCodedWire(t *testing.T, w *ut.ResponseRecorder, wantStatus int, wantC
 }
 
 // TestErrorCodeEnvelopeContract 批A6 表驱动钉死全必选码线缆形态（A1/A2 定稿 12 必选码
-// + 恢复面 4090 族透传）。有存量端点的码走真实站点；无独立端点的三种形态
-// （PAGINATION_INVALID_COMBINATION 站点挂账 B4 / 4090 族构造单源无直连端点 /
-// UNAUTHORIZED 唯一线缆站点在 cmd metrics 闸）经探针路由按生产同款调用形打真线缆。
+// + INTERNAL_ERROR 兜底 + 恢复面 BizCode 透传形态）。有确定性端点的码走真实站点真选路链
+// （含 4090=已终态会话二次 cancel：CancelSession→failSessionCoded→failCoded；
+// UNAUTHORIZED=Login 失败桥 user_svc NewUnauthorizedError→FromBizError）；
+// 无确定性站点的形态经探针路由按生产同款调用形打真线缆——
+// PAGINATION_INVALID_COMBINATION 站点挂账 B4；4091/4092 真站点在竞态窗分支
+// （session_svc.go:538 ErrInFlight / :492 ErrStaleState、session_input.go:160/249）
+// 无法确定性驱动；cmd metrics 闸端到端另见 run_http_test.go。
 func TestErrorCodeEnvelopeContract(t *testing.T) {
 	svc, _, db, h := errCodeFixture(t)
 
@@ -261,11 +265,9 @@ func TestErrorCodeEnvelopeContract(t *testing.T) {
 		switch c.Query("probe") {
 		case "pagination": // 站点挂账 B4（task-B4-brief Step 1 落 parseSessionEventsQuery）；此处钉 CodedError 编码形态
 			failCoded(ctx, c, errcode.New(errcode.PaginationInvalidCombination, http.StatusBadRequest, "before 与 after 不可同传"))
-		case "biz4090": // 恢复面冲突族构造单源 internal/service/common/conflicts.go（facade 导出）
-			failCoded(ctx, c, service.ErrNoPending("会话已终态，无待取消对象"))
-		case "biz4091":
+		case "biz4091": // 真站点在竞态窗分支（session_svc.go:538），无法确定性驱动 → 探针钉编码形态
 			failCoded(ctx, c, service.ErrInFlight("他副本编排中，信号未命中"))
-		case "biz4092":
+		case "biz4092": // 真站点在竞态窗分支（session_svc.go:492 cancelRaceOutcome），同上
 			failCoded(ctx, c, service.ErrStaleState("状态已翻动，请重取后重试"))
 		case "unauthorized": // 生产站点=cmd/bianque/run_http.go:232 metrics 令牌闸（端到端断言见 run_http_test.go 批A6 增补）
 			codedErrorResp(c, http.StatusUnauthorized, errcode.Unauthorized, "metrics 抓取需令牌（security.metrics_token）", nil)
@@ -290,9 +292,26 @@ func TestErrorCodeEnvelopeContract(t *testing.T) {
 	// 用户可用面 503 真站点（GetMyAssetSurface；夹具 deps.AssetScopes=nil，deps.Authn=nil
 	// → requireLogin 放行兼容形态）。
 	h.GET("/api/v1/me/asset-surface", GetMyAssetSurface)
+	// UNAUTHORIZED 桥真站点（批A6 fix I-2）：Login 失败（不存在用户/坏口令 → user_svc
+	// NewUnauthorizedError → failCoded→FromBizError → 401+UNAUTHORIZED）。audit 未注入
+	// = Record typed-nil no-op（留痕降级安全）。
+	if err := db.AutoMigrate(&model.User{}); err != nil {
+		t.Fatalf("migrate user: %v", err)
+	}
+	oldUsers := deps.Users
+	deps.Users = service.NewUserSvc(db, time.Hour)
+	t.Cleanup(func() { deps.Users = oldUsers })
+	h.POST("/api/v1/auth/login", Login)
 
 	// ── 夹具数据 ──
 	sess := createSess(t, svc, "批A6 契约面")
+	// 4090 真站点夹具（批A6 fix I-1）：已终态（failed）会话 → svc.Cancel default 分支
+	// ErrNoPending（session_svc.go:570）。
+	sessDone := createSess(t, svc, "批A6 4090 真站点")
+	if err := db.Model(&model.Session{}).Where("session_id = ?", sessDone.SessionID).
+		Update("status", model.SessionFailed).Error; err != nil {
+		t.Fatalf("置 failed（终态）: %v", err)
+	}
 	if err := repo.CreateApproval(t.Context(), db, &model.Approval{
 		ApprovalID: "ap-a6-decided", SessionID: sess.SessionID, CaseID: sess.CaseID, PlanHash: "plan-a6",
 		RequestType: "kill", RiskLevel: 2, Status: model.ApprovalApproved, CreatedBy: "alice",
@@ -381,9 +400,11 @@ func TestErrorCodeEnvelopeContract(t *testing.T) {
 			return ut.PerformRequest(h.Engine, http.MethodPost, "/api/v1/test/coded-exit", nil) // 未分类裸 error → 500 兜底
 		}, http.StatusInternalServerError, errcode.InternalError, -1},
 
-		// ── BizCode 透传形态（恢复面 4090 族：HTTP 409 恒定，信封 code=业务码）──
-		{"biz_4090_no_pending", func(t *testing.T) *ut.ResponseRecorder {
-			return ut.PerformRequest(h.Engine, http.MethodPost, "/api/v1/test/coded-exit?probe=biz4090", nil)
+		// ── BizCode 透传形态（恢复面冲突族：HTTP 409 恒定，信封 code=业务码）──
+		// 4090 真站点（批A6 fix I-1）：已终态会话二次 cancel → svc.Cancel default 分支
+		// ErrNoPending（session_svc.go:570）→ CancelSession→failSessionCoded 真选路链出线缆。
+		{"cancel_terminal_409_biz_4090", func(t *testing.T) *ut.ResponseRecorder {
+			return ut.PerformRequest(h.Engine, http.MethodPost, "/api/v1/sessions/"+sessDone.SessionID+"/cancel", nil)
 		}, http.StatusConflict, errcode.Conflict, 4090},
 		{"biz_4091_in_flight", func(t *testing.T) *ut.ResponseRecorder {
 			return ut.PerformRequest(h.Engine, http.MethodPost, "/api/v1/test/coded-exit?probe=biz4091", nil)
@@ -391,6 +412,15 @@ func TestErrorCodeEnvelopeContract(t *testing.T) {
 		{"biz_4092_stale_state", func(t *testing.T) *ut.ResponseRecorder {
 			return ut.PerformRequest(h.Engine, http.MethodPost, "/api/v1/test/coded-exit?probe=biz4092", nil)
 		}, http.StatusConflict, errcode.Conflict, 4092},
+
+		// ── UNAUTHORIZED 桥真站点（批A6 fix I-2）：不存在用户登录失败 → user_svc
+		// NewUnauthorizedError（user_svc.go:284）→ failCoded→FromBizError 401 桥形态。
+		{"login_fail_401_unauthorized", func(t *testing.T) *ut.ResponseRecorder {
+			body := `{"username":"ghost-a6","password":"wrong-a6"}`
+			return ut.PerformRequest(h.Engine, http.MethodPost, "/api/v1/auth/login",
+				&ut.Body{Body: strings.NewReader(body), Len: len(body)},
+				ut.Header{Key: "Content-Type", Value: "application/json"})
+		}, http.StatusUnauthorized, errcode.Unauthorized, -1},
 	}
 
 	for _, tc := range cases {

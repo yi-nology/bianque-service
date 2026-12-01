@@ -46,6 +46,15 @@ func TestMetricsTokenGuard(t *testing.T) {
 		if env["error_code"] != "UNAUTHORIZED" {
 			t.Fatalf("401 信封应带 error_code=UNAUTHORIZED, got %v: %#v", env["error_code"], env)
 		}
+		// 批A6 fix M-2：凑齐五段 wire 在场断言（message 非空 + trace_id/data 字段在场）。
+		if msg, ok := env["message"].(string); !ok || msg == "" {
+			t.Fatalf("401 信封 message 应为非空字符串: %#v", env)
+		}
+		for _, key := range []string{"trace_id", "data"} {
+			if _, ok := env[key]; !ok {
+				t.Fatalf("401 信封 %s 字段应在场（五段 wire）: %#v", key, env)
+			}
+		}
 		if nested, ok := env["data"].(map[string]any); ok {
 			if _, hasCode := nested["code"]; hasCode {
 				t.Fatalf("二次包壳：401 信封 data 内嵌套 code 字段: %#v", env)

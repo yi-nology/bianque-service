@@ -702,10 +702,10 @@ func CancelSession(ctx context.Context, c *app.RequestContext) {
 		failSessionCoded(ctx, c, err)
 		return
 	}
-	// accepted=true = 他副本编排中，取消控制事件已发布（202 受理，异步生效——P2-1）：
-	// 写 200 语义码受理信封（批A3 交接口径④）——HTTP 仍 200（oekit 信封顶层 code 字段
-	// 使 ResponseMiddleware 不二次包壳），机器可读 CANCEL_ACCEPTED 让调用方区分
-	//「本地终态取消」与「受理异步生效」两种成功形态。
+	// accepted=true = 他副本编排中，取消控制事件已发布（跨副本受理，异步生效——P2-1）：
+	// 受理=HTTP 200 + 信封顶层语义码 CANCEL_ACCEPTED（批A3 交接口径④；**非 HTTP 202**，
+	// 202 口径已废）——oekit 信封顶层 code 字段使 ResponseMiddleware 不二次包壳，
+	// 机器可读 CANCEL_ACCEPTED 让调用方区分「本地终态取消」与「受理异步生效」两种成功形态。
 	if accepted {
 		codedAcceptedResp(c, errcode.CancelAccepted, &session.CancelSessionView{SessionID: sess.SessionID, Status: sess.Status, Accepted: true}, "accepted")
 		return

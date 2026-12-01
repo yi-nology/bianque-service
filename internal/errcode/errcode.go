@@ -3,13 +3,19 @@
 //
 // 纯叶子层：只依赖 stdlib 与 github.com/oekit/pkg/errors，零仓内模块依赖。
 //
-// ── 批A1 ErrorResp 全量盘点与分档定稿（2026-12-01 实测）──────────────────────
+// ── 批A1 ErrorResp 全量盘点与分档定稿（2026-12-01 实测，**盘点期快照**）─────────
 //
 // 扫描范围：biz/handler/ + cmd/bianque/ + internal/extapi/（含装饰接线面
-// run_http.go / anonlimit.go / overview_extra.go，防批718 漏扫），共 100 处
+// run_http.go / anonlimit.go / overview_extra.go，防批718 漏扫），盘点期共 100 处
 // ErrorResp 调用（bianque_api.go 94、run_http.go 2、common.go 1、views.go 1、
 // overview_extra.go 1、anonlimit.go 1、extapi/ 0；extapi 走独立 writeErr/writeJSON
-// 且按红线只加不删，不迁入本信封）。另 biz/handler/bianque/ 含 239 处 mw.Fail。
+// 且按红线只加不删，不迁入本信封）；另 biz/handler/bianque/ 盘点期含 239 处 mw.Fail。
+// 注意：以下分档计数与上述两处均为**盘点期快照，非现状**——批A2/A3 已把扫描范围
+// 内调用全量迁入 coded 信封出口（codedRespOfStatus/failCoded 系），2026-12-02 终审
+// 复核 grep 实测：原扫描范围 mw.ErrorResp/mw.Fail 生产残留 0 处；mw.ErrorResp 仅剩
+// 装饰面挂账 internal/auth 4 处 + internal/terminal 6 处（即本头 401 段所述挂账面），
+// mw.Fail 仅剩 internal/service 各 *_http_test.go 8 处测试面直写（验证 FromBizError
+// 桥接口径用，非生产出口）。
 //
 // 按 HTTP 状态码分档结论（高频 ≥3 处 + 设计点名站点入首版；罕见 <3 处归通用码并挂账）：
 //   - 400（47 处，高频+点名）→ REQ_INVALID（通用） / PAGINATION_INVALID_COMBINATION（events before+after 互斥）

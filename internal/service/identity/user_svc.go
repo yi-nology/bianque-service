@@ -19,6 +19,7 @@ import (
 	bianqueauth "git.enjoye.top/enjoydream/bianque/internal/auth"
 	ekituidgen "github.com/oekit/authx/uidgen"
 	"github.com/oekit/concurrency/ratelimit"
+	"github.com/oekit/gormx/tenant"
 	mw "github.com/oekit/middleware/contrib"
 	ekiterrors "github.com/oekit/pkg/errors"
 	"github.com/oekit/pkg/timex"
@@ -1018,7 +1019,9 @@ func (s *UserSvc) claimAnonSessions(ctx context.Context, username, clientID stri
 	if clientID == "" {
 		return
 	}
-	s.db.WithContext(ctx).Model(&model.Session{}).
+	// 批733 豁免：收编语义本身就是「改 creator 列」——用户 ctx 谓词会拼出
+	// creator=username AND creator=anon:<cid> 恒零行。WithoutScope + 显式 where。
+	s.db.WithContext(tenant.WithoutScope(ctx)).Model(&model.Session{}).
 		Where("creator = ?", AnonIdentity(clientID, "")).
 		Update("creator", username)
 }

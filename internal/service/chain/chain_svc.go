@@ -27,6 +27,7 @@ import (
 	"git.enjoye.top/enjoydream/bianque/internal/service/identity"
 	"git.enjoye.top/enjoydream/bianque/internal/service/session"
 	"github.com/oagentkit/textx/textutil"
+	"github.com/oekit/gormx/tenant"
 	ekiterrors "github.com/oekit/pkg/errors"
 	"github.com/yi-nology/goagent-kernel/eventbus"
 )
@@ -775,7 +776,8 @@ func (s *ChainSvc) ChainRuns(ctx context.Context, v identity.Viewer, slug string
 			teamSlugs = s.teams.SlugsOf(ctx, v.Identity)
 		}
 	}
-	return repo.ListChainRunSummaries(ctx, s.db, slug, limit, owner, teamSlugs)
+	// 批733 豁免：团队共享 OR 面（同 ListSessionSummaries 口径）。
+	return repo.ListChainRunSummaries(tenant.WithoutScope(ctx), s.db, slug, limit, owner, teamSlugs)
 }
 
 // PreviewSpec 保存前校验+结构回显（不落库）：复用 ValidateSpec 全量校验（含专家注册/

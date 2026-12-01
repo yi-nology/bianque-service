@@ -6,6 +6,7 @@ import (
 	"context"
 
 	"github.com/oekit/bootstrap"
+	"github.com/oekit/gormx/tenant"
 	"github.com/oekit/logx"
 	"gorm.io/gorm"
 
@@ -60,6 +61,7 @@ func setupIMPlane(rootCtx context.Context, cfg *conf.Config, app *bootstrap.App,
 			log.Errorf("IM 通道首拉对账失败: %v", err)
 		}
 		app.GoBackground("im-channels", func(ctx context.Context) {
+			ctx = tenant.WithoutScope(ctx) // 批733豁免：后台=跨用户治理面（sweep/恢复/自动化的受众是全库行）
 			if err := imMgr.Run(ctx); err != nil && ctx.Err() == nil {
 				log.Errorf("IM 通道平面退出: %v", err)
 			}

@@ -6,6 +6,7 @@ package overview
 import (
 	"context"
 	"encoding/json"
+	"github.com/oekit/gormx/tenant"
 	"sort"
 	"time"
 
@@ -141,6 +142,13 @@ func (s *OverviewSvc) SetLLMFunc(fn func() OverviewLLM) { s.llmFn = fn }
 // （之前全量透出，普通用户可读全系统 token 用量与凭证审计记录，越权在案）。
 // days 聚合窗口（7/14/30 档位，非法值回落 7；批次一百五十八窗口化+同环比）。
 func (s *OverviewSvc) Aggregate(ctx context.Context, creator string, days int) (*Overview, error) {
+	// 批733：creator 参数即隔离事实源（空=admin 全量视角 → WithoutScope；非空 →
+	// creator 桶）。生产面 handler ctx 已由中间件注入同值——双写同值无害。
+	if creator == "" {
+		ctx = tenant.WithoutScope(ctx)
+	} else {
+		ctx = tenant.NewContext(ctx, creator)
+	}
 	days = clampWindowDays(days)
 	now := time.Now()
 	out := &Overview{LLM: s.llm, WindowDays: days}

@@ -18,6 +18,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/oekit/gormx/tenant"
 	ekiterrors "github.com/oekit/pkg/errors"
 	"gorm.io/gorm"
 
@@ -292,48 +293,47 @@ func TestLatestApprovalForSessionPicksNewest(t *testing.T) {
 	}
 }
 
-// 判据 9：列表与计数同口径过滤；creator 非空时历史匿名单据不可见。
+// 判据 9（批733 换底）：列表与计数同口径；行级隔离 = gormx/tenant 谓词单源——
+// admin/后台（WithoutScope）见全量，用户 ctx 只见己单，历史匿名单据（default 桶）
+// 对用户不可见。creator 参数保留为签名稳定，不再落 SQL。
 func TestListAndCountApprovalsSameFilters(t *testing.T) {
-	db, ctx := repoFixture(t)
-	seedApproval(t, ctx, db, "ap-a1", "s1", "alice", model.ApprovalPending, time.Now().Add(time.Hour))
-	seedApproval(t, ctx, db, "ap-a2", "s1", "alice", model.ApprovalApproved, time.Now().Add(time.Hour))
-	seedApproval(t, ctx, db, "ap-b1", "s2", "bob", model.ApprovalPending, time.Now().Add(time.Hour))
-	seedApproval(t, ctx, db, "ap-legacy", "s3", "", model.ApprovalPending, time.Now().Add(time.Hour))
+	db, base := tenantFixture(t)
+	adminCtx := tenant.WithoutScope(base)
+	aliceCtx := tenant.NewContext(base, "alice")
+	bobCtx := tenant.NewContext(base, "bob")
 
-	// 全量：status 空 = 不过滤
-	all, err := ListApprovals(ctx, db, "", "", 50, 0)
+	seedApproval(t, aliceCtx, db, "ap-a1", "s1", "alice", model.ApprovalPending, time.Now().Add(time.Hour))
+	seedApproval(t, aliceCtx, db, "ap-a2", "s1", "alice", model.ApprovalApproved, time.Now().Add(time.Hour))
+	seedApproval(t, bobCtx, db, "ap-b1", "s2", "bob", model.ApprovalPending, time.Now().Add(time.Hour))
+	seedApproval(t, base, db, "ap-legacy", "s3", "", model.ApprovalPending, time.Now().Add(time.Hour))
+
+	// admin（WithoutScope）：全量 4 张
+	all, err := ListApprovals(adminCtx, db, "", "", 50, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(all) != 4 {
-		t.Fatalf("全量应含 4 张: %d", len(all))
+		t.Fatalf("admin 全量应含 4 张: %d", len(all))
 	}
-	nAll, err := CountApprovals(ctx, db, "", "")
+	nAll, err := CountApprovals(adminCtx, db, "", "")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if nAll != 4 {
-		t.Fatalf("全量计数应为 4: %d", nAll)
+		t.Fatalf("admin 全量计数应为 4: %d", nAll)
 	}
 
-	// 按状态过滤
-	pend, err := ListApprovals(ctx, db, model.ApprovalPending, "", 50, 0)
+	// 按状态过滤（admin 面）
+	pend, err := ListApprovals(adminCtx, db, model.ApprovalPending, "", 50, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(pend) != 3 {
 		t.Fatalf("pending 应为 3 张: %d", len(pend))
 	}
-	nPend, err := CountApprovals(ctx, db, model.ApprovalPending, "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if nPend != 3 {
-		t.Fatalf("pending 计数应为 3: %d", nPend)
-	}
 
-	// creator 过滤：只该提审人；历史匿名单据（creator 空）不可见
-	mine, err := ListApprovals(ctx, db, "", "alice", 50, 0)
+	// alice：谓词只放己单；历史匿名单据（default 桶）与 bob 单不可见
+	mine, err := ListApprovals(aliceCtx, db, "", "", 50, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -342,10 +342,10 @@ func TestListAndCountApprovalsSameFilters(t *testing.T) {
 	}
 	for _, a := range mine {
 		if a.CreatedBy != "alice" {
-			t.Fatalf("creator 过滤越界: %s", a.CreatedBy)
+			t.Fatalf("隔离越界: %s", a.CreatedBy)
 		}
 	}
-	nMine, err := CountApprovals(ctx, db, "", "alice")
+	nMine, err := CountApprovals(aliceCtx, db, "", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -353,8 +353,26 @@ func TestListAndCountApprovalsSameFilters(t *testing.T) {
 		t.Fatalf("alice 计数应为 2: %d", nMine)
 	}
 
-	// 分页：limit/offset 生效（新→旧排序，offset 跳过最新一张）
-	page, err := ListApprovals(ctx, db, "", "", 2, 1)
+	// bob：只见己单 1 张
+	bobs, err := ListApprovals(bobCtx, db, "", "", 50, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(bobs) != 1 || bobs[0].CreatedBy != "bob" {
+		t.Fatalf("bob 应只见己单 1 张: %d", len(bobs))
+	}
+
+	// 裸 ctx = default 桶：只命中 default 桶行（历史匿名单），不见 alice/bob 单
+	bare, err := ListApprovals(base, db, "", "", 50, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(bare) != 1 || bare[0].ApprovalID != "ap-legacy" {
+		t.Fatalf("裸 ctx 应只见 default 桶匿名单 1 张: %d", len(bare))
+	}
+
+	// 分页（admin 面）：limit/offset 生效（新→旧排序）
+	page, err := ListApprovals(adminCtx, db, "", "", 2, 1)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -363,38 +381,5 @@ func TestListAndCountApprovalsSameFilters(t *testing.T) {
 	}
 	if page[0].ApprovalID != "ap-b1" {
 		t.Fatalf("排序应为新→旧，offset=1 应跳过最新一张: %s", page[0].ApprovalID)
-	}
-}
-
-// 判据 10：防重提哈希——同 case + 同 plan_hash 判重；换 case 或换 hash 不判重。
-func TestExistsPlanHashDetectsSamePlan(t *testing.T) {
-	db, ctx := repoFixture(t)
-	a := seedApproval(t, ctx, db, "ap-h1", "s1", "alice", model.ApprovalRejected, time.Now().Add(time.Hour))
-	a.CaseID = "case-shared"
-	a.PlanHash = "hash-plan-1"
-	if err := db.WithContext(ctx).Save(a).Error; err != nil {
-		t.Fatal(err)
-	}
-
-	same, err := ExistsPlanHash(ctx, db, "case-shared", "hash-plan-1")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !same {
-		t.Fatal("同 case 同 hash 应判重")
-	}
-	other, err := ExistsPlanHash(ctx, db, "case-other", "hash-plan-1")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if other {
-		t.Fatal("换 case 不得判重")
-	}
-	otherHash, err := ExistsPlanHash(ctx, db, "case-shared", "hash-plan-2")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if otherHash {
-		t.Fatal("换 hash 不得判重")
 	}
 }

@@ -33,6 +33,7 @@ func newOverviewFixture(t *testing.T) (*OverviewSvc, *approval.ApprovalSvc, *gor
 		&model.Credential{}, &model.Automation{}, &model.ExpertToggle{}, &model.McpToggle{}, &model.Team{}, &model.Alert{}); err != nil {
 		t.Fatal(err)
 	}
+	repo.EnableCreatorScope(db) // 批733：待审批过滤已收编谓词，夹具挂真实回调
 	// 空快照：专家/技能面走降级路径（degraded 留痕、计 0），仪表盘不失败
 	store := &agents.SnapshotStore{}
 	experts := expert.NewExpertSvc(db, nil, store, t.TempDir(), 2)

@@ -19,6 +19,7 @@ import (
 	"github.com/cloudwego/hertz/pkg/app"
 	"github.com/golang-jwt/jwt/v4"
 
+	"github.com/oekit/gormx/tenant"
 	mw "github.com/oekit/middleware"
 	jwtmw "github.com/oekit/middleware/contrib"
 )
@@ -107,13 +108,20 @@ type Authenticator struct {
 	// 注入）：账号仍持初始口令 ⇒ 除改密面外的 API 一律拒（403）。
 	// nil=不检查（零开销）。
 	mustChangePwd func(username string) bool
+	// isolation 会话隔离开关（conf auth.isolation；批733 起同时驱动 tenant 谓词的
+	// ctx 注入：开=按身份进 creator 桶，关=WithoutScope 保留「旧全见」语义）。
+	// New 缺省 true（fail-closed），run.go 从 conf 显式注入。
+	isolation bool
+	// anonScope 无 token 匿名身份解析（SetAnonScope 注入；签名纯字符串，装配处
+	// 可直传 service.AnonIdentity——hertz 类型留在本包）。nil=裸 ctx（default 桶）。
+	anonScope func(clientID, ip string) string
 }
 
 // New 构造并初始化 ekit 全局 JWT 状态（签发与中间件校验共用同一 secret）。
 // 初始化无条件执行：auth.enabled=false（不强制登录）时 UserSvc 的登录/注册签发
 // 同样依赖全局态，不能只在强制鉴权下可用。
 func New(cfg Config) *Authenticator {
-	a := &Authenticator{enabled: cfg.Enabled, user: cfg.User, secret: []byte(cfg.JWTSecret)}
+	a := &Authenticator{enabled: cfg.Enabled, user: cfg.User, secret: []byte(cfg.JWTSecret), isolation: true}
 	jwtmw.JWTAuth(
 		jwtmw.WithJWTSecret([]byte(cfg.JWTSecret)),
 		jwtmw.WithJWTTimeout(cfg.TokenTTL),
@@ -197,27 +205,39 @@ func shareReaderBlocked(c *app.RequestContext) bool {
 //
 // ⚠️ 刻意不换 oekit/middleware.BearerTokenAuth/identity（批732 重裁定钉死；三条行为
 // 面，前提不变勿再议）：
-//   1. 框架把全部 401/403 渲染成固定文案 "unauthorized"/"forbidden"（mw v0.26.0
-//      auth.go:418-461 / identity.go:236-246 的 ErrorResp 恒定文本），丢掉本文件的用户
-//      可见诊断——「账户已停用」/「登录态已失效…请重新登录」/「必须先改初始密码」/
-//      「分享链接只读」；
-//   2. 容错模式（disabled 时带 Bearer 就解析、失败按匿名放行，隔离面靠它拿身份）无
-//      框架等价物——WithAuthDisabled 是纯放行不解析（mw auth.go:393-395 Disabled 分支
-//      直接 c.Next），迁过去隔离面丢身份；
-//   3. 缺 exp 返 400（fail-closed）被测试钉死（auth_test.go「缺 exp claim」用例），
-//      框架只有 401/403 两态，迁移即破钉。
+//  1. 框架把全部 401/403 渲染成固定文案 "unauthorized"/"forbidden"（mw v0.26.0
+//     auth.go:418-461 / identity.go:236-246 的 ErrorResp 恒定文本），丢掉本文件的用户
+//     可见诊断——「账户已停用」/「登录态已失效…请重新登录」/「必须先改初始密码」/
+//     「分享链接只读」；
+//  2. 容错模式（disabled 时带 Bearer 就解析、失败按匿名放行，隔离面靠它拿身份）无
+//     框架等价物——WithAuthDisabled 是纯放行不解析（mw auth.go:393-395 Disabled 分支
+//     直接 c.Next），迁过去隔离面丢身份；
+//  3. 缺 exp 返 400（fail-closed）被测试钉死（auth_test.go「缺 exp claim」用例），
+//     框架只有 401/403 两态，迁移即破钉。
+//
 // 框架的「单一校验源」原则已采纳 = admit() 抽出两分支共用（本文件下方）。
 func (a *Authenticator) Middleware() app.HandlerFunc {
 	if !a.enabled {
 		return func(ctx context.Context, c *app.RequestContext) {
 			// 不强制登录模式：有 Bearer 就解析（成功注入身份供隔离面用），失败按匿名放行。
+			scoped := false
 			if token, ok := strings.CutPrefix(string(c.GetHeader("Authorization")), "Bearer "); ok && token != "" {
 				if claims, err := jwtmw.JWTParse(token); err == nil && claims["exp"] != nil {
 					if sub, _ := claims["sub"].(string); sub != "" {
-						if !a.admit(c, claims, sub) {
+						nctx, ok := a.admit(ctx, c, claims, sub)
+						if !ok {
 							return
 						}
+						ctx = nctx
+						scoped = true
 					}
+				}
+			}
+			// 无 token（或解析失败）按匿名桶注入：与 viewerOf 兜底同一锚点格式
+			//（anon:<client-id|ip>）——隔离语义与旧「viewerOf 显式传 anon creator」一致。
+			if !scoped && a.anonScope != nil {
+				if id := a.anonScope(string(c.GetHeader("X-Client-ID")), c.ClientIP()); id != "" {
+					ctx = tenant.NewContext(ctx, id)
 				}
 			}
 			if shareReaderBlocked(c) {
@@ -235,7 +255,11 @@ func (a *Authenticator) Middleware() app.HandlerFunc {
 			// 才触发的潜伏 bug，生产开鉴权后首日暴露）。
 			base := strings.TrimSuffix(pre, "/")
 			if p == base || strings.HasPrefix(p, base+"/") {
-				c.Next(ctx)
+				// 匿名前缀 = 鉴权前公开面（分享 resolve/oauth 回调/控制台静态）：
+				// WithoutScope——此面无身份可言，可见性由 service 守卫钉死（分享
+				// token 匹配 + canView 的 share_session claim 绑定）。tenant 谓词若
+				// 罩这里，分享 resolve 查 share 行会被 default 桶打空（批733）。
+				c.Next(tenant.WithoutScope(ctx))
 				return
 			}
 		}
@@ -259,13 +283,14 @@ func (a *Authenticator) Middleware() app.HandlerFunc {
 		if sub == "" {
 			sub = a.user
 		}
-		if !a.admit(c, claims, sub) {
+		nctx, ok := a.admit(ctx, c, claims, sub)
+		if !ok {
 			return
 		}
 		if shareReaderBlocked(c) {
 			return
 		}
-		c.Next(ctx)
+		c.Next(nctx)
 	}
 }
 
@@ -275,28 +300,64 @@ func (a *Authenticator) Middleware() app.HandlerFunc {
 // 容错与启用两条中间件路径共用——此前两分支逐字各持一份（批732 重裁定 identity
 // 采纳面时顺带收编：单一校验源）。两分支的差异只在 admit **之前**（容错=解析失败
 // 按匿名放行、无 sub 不回落；启用=缺/坏 token 即拒、无 sub 回落配置账号）。
-func (a *Authenticator) admit(c *app.RequestContext, claims jwt.MapClaims, sub string) bool {
+func (a *Authenticator) admit(ctx context.Context, c *app.RequestContext, claims jwt.MapClaims, sub string) (context.Context, bool) {
 	claimRole := roleOf(claims, a.user)
 	role := a.resolveRole(sub, claimRole)
 	// 停用档：账号已作废 ⇒ token 即刻失效（不等 TTL）。
 	if role == RoleDisabled {
 		unauthorized(c, "账户已停用")
-		return false
+		return ctx, false
 	}
 	// 令牌代次对账（批次四百四十三）：改密/停用等安全事件递增代次 ⇒
 	// 该账号**所有**存量 token 一次性作废（不等 TTL 到期）。
 	if a.tokenRevoked != nil && a.tokenRevoked(sub, claimRole, claimEpochOf(claims)) {
 		unauthorized(c, "登录态已失效（凭据或权限已变更，请重新登录）")
-		return false
+		return ctx, false
 	}
 	if a.mustChangeBlocked(sub, string(c.Request.URI().Path())) {
 		mw.ErrorResp(c, 403, "必须先修改初始密码")
-		return false
+		return ctx, false
 	}
 	c.Set(OperatorContextKey, sub)
 	c.Set(RoleContextKey, role)
 	setShareSession(c, claims)
-	return true
+	return a.tenantCtx(ctx, c, sub, role), true
+}
+
+// tenantCtx 按请求身份产出 tenant 谓词的 ctx（批733；gormx/tenant 回调读它）：
+//   - isolation 关 → WithoutScope（保留 conf auth.isolation「关=旧全见」语义）；
+//   - admin → WithoutScope（此前「admin 刻意传空 creator 看全部」的显式化）；
+//   - 分享主体（share_session claim）→ WithoutScope（可见性由 canView 四层守卫的
+//     claim 绑定钉死，批160 语义保持；谓词会把分享读者锁进 "share-reader" 桶零行）；
+//   - 登录主体 → creator 桶 = operator sub；
+//   - 无 token → anonScope 闭包（anon:<cid|ip> 桶；容错模式无 token 请求的隔离
+//     与旧「viewerOf 显式传 anon creator」同口径）。
+func (a *Authenticator) tenantCtx(ctx context.Context, c *app.RequestContext, sub, role string) context.Context {
+	if !a.isolation || role == RoleAdmin {
+		return tenant.WithoutScope(ctx)
+	}
+	v, _ := c.Get(ShareSessionContextKey)
+	if ss, _ := v.(string); ss != "" {
+		return tenant.WithoutScope(ctx)
+	}
+	if sub != "" {
+		return tenant.NewContext(ctx, sub)
+	}
+	if a.anonScope != nil {
+		if id := a.anonScope(string(c.GetHeader("X-Client-ID")), c.ClientIP()); id != "" {
+			return tenant.NewContext(ctx, id)
+		}
+	}
+	return ctx
+}
+
+// SetTenantIsolation 注入隔离开关（conf auth.isolation；run.go 装配期一次）。
+func (a *Authenticator) SetTenantIsolation(v bool) { a.isolation = v }
+
+// SetAnonScope 注入无 token 匿名身份解析（容错模式无 token 请求进 anon 桶；
+// 装配处直传 service.AnonIdentity 即可）。
+func (a *Authenticator) SetAnonScope(fn func(clientID, ip string) string) {
+	a.anonScope = fn
 }
 
 // setShareSession 分享 JWT 的 share_session claim 注入（claim 缺省不注入，读侧空串

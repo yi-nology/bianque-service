@@ -109,11 +109,13 @@ func ConsumeToken(ctx context.Context, db *gorm.DB, approvalID, tokenHash string
 }
 
 // ListApprovals 审批单列表（审批中心页，新→旧）：status 空 = 全部；limit/offset 分页。
-// 复用 bq_approval 的 status 索引，纯读无副作用。creator 非空时仅返回该提审人的单据
-// （总览/审批中心普通用户态——CreatedBy 为空的历史单据属匿名时代，非 admin 不可见）。
+// 复用 bq_approval 的 status 索引，纯读无副作用。行级隔离 = gormx/tenant 谓词
+// （批733：creator 列强制注入，用户 ctx 只见己单、admin ctx WithoutScope 见全部），
+// 这里不再手挂 creator 过滤——**单一事实源**（此前 `created_by = ?` 手挂与谓词双写，
+// 空串 admin 分支语义不变）。
 func ListApprovals(ctx context.Context, db *gorm.DB, status, creator string, limit, offset int) ([]model.Approval, error) {
 	var out []model.Approval
-	err := approvalFilters(db.WithContext(ctx).Model(&model.Approval{}), status, creator).
+	err := approvalFilters(db.WithContext(ctx).Model(&model.Approval{}), status).
 		Order("id DESC").Limit(limit).Offset(offset).Find(&out).Error
 	return out, err
 }
@@ -131,22 +133,21 @@ func ListApprovalsBySession(ctx context.Context, db *gorm.DB, sessionID string) 
 	return out, err
 }
 
-// approvalFilters List/Count 共用的条件过滤（空串=不过滤；两入口同口径单源）。
-func approvalFilters(q *gorm.DB, status, creator string) *gorm.DB {
+// approvalFilters List/Count 共用的条件过滤（status 空=不过滤；两入口同口径单源）。
+// creator 过滤已收编进 tenant 谓词（批733，见 ListApprovals 注释）——参数保留只为
+// 调用方签名稳定，不再落 SQL。
+func approvalFilters(q *gorm.DB, status string) *gorm.DB {
 	if status != "" {
 		q = q.Where("status = ?", status)
-	}
-	if creator != "" {
-		q = q.Where("created_by = ?", creator)
 	}
 	return q
 }
 
 // CountApprovals 计数：status 空 = 全部总数，非空 = 该状态总数（分页判据）。
-// creator 非空时仅该提审人（与 ListApprovals 同口径）。
+// creator 行级隔离由 tenant 谓词承担（同 ListApprovals）。
 func CountApprovals(ctx context.Context, db *gorm.DB, status, creator string) (int64, error) {
 	var n int64
-	err := approvalFilters(db.WithContext(ctx).Model(&model.Approval{}), status, creator).Count(&n).Error
+	err := approvalFilters(db.WithContext(ctx).Model(&model.Approval{}), status).Count(&n).Error
 	return n, err
 }
 

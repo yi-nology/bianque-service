@@ -24,7 +24,9 @@ type Approval struct {
 	DecidedBy         string          `json:"decided_by,omitempty"`
 	// CreatedBy 提审人（会话 Creator 顺流而下；审批分离开启时决策人不得与之相同——
 	// reject 恒允许，deny 方向不受分离约束）。空 = 创建期无身份（鉴权关闭），分离不生效。
-	CreatedBy    string     `gorm:"size:64" json:"created_by,omitempty"`
+	// 列名 = creator（批733 列名统一 0006：created_by→creator，归入 gormx/tenant 强制
+	// 谓词罩；Go 字段名与 json wire 不动，前端零影响）。
+	CreatedBy    string     `gorm:"size:64;column:creator" json:"created_by,omitempty"`
 	DecisionNote string     `json:"decision_note,omitempty"`
 	ExpiresAt    time.Time  `json:"expires_at,omitempty"`
 	DecidedAt    *time.Time `json:"decided_at,omitempty"`

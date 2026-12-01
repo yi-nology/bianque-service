@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"git.enjoye.top/enjoydream/bianque/internal/conf"
-	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"github.com/glebarez/sqlite"
 	"github.com/oekit/gormx"
 	"github.com/oekit/pkg/timex"
@@ -85,71 +84,7 @@ func Migrate(ctx context.Context, db *gorm.DB) error {
 }
 
 func migrateAll(ctx context.Context, db *gorm.DB) error {
-	if err := db.WithContext(ctx).AutoMigrate(
-		&model.Session{},
-		&model.CaseStep{},
-		&model.Approval{},
-		&model.Event{},
-		&model.ExpertToggle{},
-		&model.McpToggle{},
-		&model.UserAssetToggle{},
-		&model.Plugin{},
-		&model.Credential{},
-		&model.Automation{},
-		&model.AutomationRun{},
-		&model.Alert{},
-		&model.AlertRoute{},
-		&model.ChainTemplate{},
-		&model.Setting{},
-		&model.SessionShare{},
-		&model.SessionInput{},
-		&model.SessionRead{},
-		&model.SessionTarget{},
-		&model.SessionCompact{},
-		&model.RequestSnapshot{},
-		&model.ChainResume{},
-		&model.InstanceHeartbeat{},
-		&model.Feedback{},
-		&model.AdmissionLog{},
-		&model.Mandate{},
-		&model.Effect{},
-		&model.SessionTodo{},
-		&model.SessionGrant{},
-		&model.User{},
-		&model.InviteCode{},
-		&model.QuotaUsage{},
-		&model.AccessLog{},
-		&model.AuditLog{},
-		&model.SchemaMigration{},
-		&model.MemoryAtom{},
-		&model.MemorySubjectPage{},
-		&model.MemoryEntity{},
-		&model.MemoryAlias{},
-		&model.ImBinding{},
-		&model.ImChannel{},
-		&model.Attachment{},
-		&model.Team{},
-		&model.EvalSet{},
-		&model.EvalRun{},
-		&model.EvalCaseResult{},
-		&model.TeamMember{},
-		&model.WebhookSource{},
-		&model.WebhookEvent{},
-		&model.Artifact{},
-		&model.ArtifactVersion{},
-		&model.TicketSource{},
-		&model.TicketLink{},
-		&model.BrainBaseline{},
-		&model.OidcFlow{},
-		&model.QuotaLedger{},
-		&model.QuotaLease{},
-		&model.FinalizeOutbox{},
-		&model.Invocation{},
-		&model.EffectAction{},
-		&model.EffectResource{},
-		&model.EngineSnapshot{},
-		&model.EngineEvent{},
-	); err != nil {
+	if err := db.WithContext(ctx).AutoMigrate(migrateModels()...); err != nil {
 		return err
 	}
 	// 版本化迁移（批次二百六十九）：AutoMigrate 基线之后跑编号注册表。原

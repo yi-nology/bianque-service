@@ -17,6 +17,7 @@ import (
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
 	"git.enjoye.top/enjoydream/bianque/internal/service/audit"
 	"git.enjoye.top/enjoydream/bianque/internal/service/common"
+	"github.com/oekit/gormx/tenant"
 	ekiterrors "github.com/oekit/pkg/errors"
 	"github.com/oekit/pkg/timex"
 	"github.com/yi-nology/goagent-kernel/eventbus"
@@ -486,6 +487,12 @@ func (s *ApprovalSvc) Get(ctx context.Context, approvalID string) (*model.Approv
 // List 审批单列表（审批中心页，新→旧）：status 空=全部；返回过滤后的总数供分页。
 // creator 非空时仅返回该提审人的单据（普通用户只见自己的审批面，admin 传空看全量）。
 func (s *ApprovalSvc) List(ctx context.Context, status, creator string, limit, offset int) ([]model.Approval, int64, error) {
+	// 批733：creator 参数即隔离事实源（生产面 handler ctx 已由 auth 中间件注入同值
+	// ——双写同值无害；测试/CLI 无中间件时由参数补注）。参数空=admin 全量视角，
+	// ctx 维持原样（中间件已 WithoutScope）。
+	if creator != "" {
+		ctx = tenant.NewContext(ctx, creator)
+	}
 	rows, err := repo.ListApprovals(ctx, s.db, status, creator, limit, offset)
 	if err != nil {
 		return nil, 0, err

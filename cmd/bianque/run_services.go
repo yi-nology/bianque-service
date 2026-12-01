@@ -21,6 +21,7 @@ import (
 	"github.com/oagentkit/llm/obsx"
 	agentkitworker "github.com/oagentkit/queue/worker"
 	"github.com/oekit/bootstrap"
+	"github.com/oekit/gormx/tenant"
 	"github.com/oekit/logx"
 	"github.com/oekit/timertask"
 	tredis "github.com/oekit/timertask/redis"
@@ -140,7 +141,9 @@ func setupObservability(rootCtx context.Context, cfg *conf.Config, app *bootstra
 			},
 		}))
 	}
-	obsCtx := callbacks.InitCallbacks(rootCtx, nil, handlers...)
+	// dispatcher 观测 ctx 同样豁免（批733：分派循环的受众是全库待认领会话，
+	// 认领走 Raw CTE 本不经回调，但其恢复/推进写面经 GORM——治理面显式跨用户）。
+	obsCtx := tenant.WithoutScope(callbacks.InitCallbacks(rootCtx, nil, handlers...))
 	isLeader := func() bool { return true }
 	if cfg.Mode == "cluster" {
 		ls := cluster.NewPGLeaseStore(sqlDB)
@@ -354,6 +357,7 @@ func setupSessionsPlane(rootCtx context.Context, cfg *conf.Config, app *bootstra
 	})
 	// 未绑定附件清扫（先传后绑的孤儿面：上传后未随会话提交的行+盘上文件，超期即清）。
 	app.GoBackground("attachment-sweep", func(ctx context.Context) {
+		ctx = tenant.WithoutScope(ctx) // 批733豁免：后台=跨用户治理面（sweep/恢复/自动化的受众是全库行）
 		if n, err := attSvc.SweepUnbound(ctx, time.Duration(cfg.Attachments.UnboundRetentionHours)*time.Hour); err != nil {
 			log.Warnf("附件清扫失败: %v", err)
 		} else if n > 0 {
@@ -365,6 +369,7 @@ func setupSessionsPlane(rootCtx context.Context, cfg *conf.Config, app *bootstra
 	webhookSvc := service.NewWebhookSvc(db, sessions)
 	webhookSvc.SetMemory(memorySvc) // sink=memory 事件→事实卡候选（批次九十一）
 	app.GoBackground("webhook-event-prune", func(ctx context.Context) {
+		ctx = tenant.WithoutScope(ctx) // 批733豁免：后台=跨用户治理面（sweep/恢复/自动化的受众是全库行）
 		if n, err := webhookSvc.PruneEvents(ctx); err != nil {
 			log.Warnf("事件源留痕清扫失败: %v", err)
 		} else if n > 0 {

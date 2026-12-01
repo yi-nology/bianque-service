@@ -833,6 +833,10 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 	if err := repo.Migrate(rootCtx, db); err != nil {
 		return fmt.Errorf("migrate: %w", err)
 	}
+	// creator 行级隔离强制面（批733）：服务进程装配处使能（不进 repo.Open——CLI
+	// 子命令/独立工具必须裸跑）。此后带 creator 列的表由 gormx/tenant 谓词罩，
+	// 身份 ctx 由 auth 中间件注入（admit 尾部）。
+	repo.EnableCreatorScope(db)
 	sqlDB, err := db.DB()
 	if err != nil {
 		return fmt.Errorf("acquire sql.DB: %w", err)
@@ -2025,6 +2029,11 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 	// 角色对账（批次二百七十二 即时吊销面）：authn 的 JWT claim 角色自此被 DB 真相源
 	// 覆盖——SetRole 后旧 token 不再吃 TTL 窗口（本副本即刻失效，跨副本 ≤ roleCacheTTL）。
 	authn.SetRoleOverride(users.ResolveRole)
+	// creator 隔离的 ctx 注入面（批733）：isolation 开关同源 conf auth.isolation；
+	// 匿名锚点与 viewerOf 兜底同一单源（service.AnonIdentity）——auth 不 import
+	// service，经装配层组合注入。
+	authn.SetTenantIsolation(cfg.IsolationEnabled())
+	authn.SetAnonScope(service.AnonIdentity)
 	// 令牌代次对账（批次四百四十三：全量吊销面）：改密/停用/恢复启用递增代次 ⇒ 该
 	// 账号**所有**存量 JWT 一次性作废（不等 TTL；企业标准：改密后其它设备须重新登录）。
 	authn.SetTokenRevokedChecker(users.IsTokenRevoked)

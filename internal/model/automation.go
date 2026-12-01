@@ -51,7 +51,7 @@ type Automation struct {
 	//——空=全局仅 admin 管理；非空=成员可管理本队规则（巡检 cron 属此平面），到点产出
 	// 会话随入口落团（成员只读可见）。只在创建/覆盖时设置（同 host 只覆盖不清空 MVP）。
 	TeamID    string    `gorm:"size:32;index" json:"team_id,omitempty"`
-	CreatedBy string    `gorm:"size:64" json:"created_by"` // JWT sub
+	CreatedBy string    `gorm:"size:64;column:creator" json:"created_by"` // JWT sub；列名统一批733（迁移0006）
 	CreatedAt time.Time `json:"created_at"`
 	UpdatedAt time.Time `json:"updated_at"`
 }

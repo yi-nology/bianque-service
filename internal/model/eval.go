@@ -12,7 +12,7 @@ type EvalSet struct {
 	CaseCount int    `json:"case_count"`
 	// TeamID 团队作用域（批次一百一十六）：空=全局；非空=团队案例集（异队不可见）。
 	TeamID    string    `gorm:"size:32;index" json:"team_id,omitempty"`
-	CreatedBy string    `gorm:"size:64" json:"created_by,omitempty"`
+	CreatedBy string    `gorm:"size:64;column:creator" json:"created_by,omitempty"` // 列名统一批733（迁移0006）
 	CreatedAt time.Time `json:"created_at"`
 }
 
@@ -30,7 +30,7 @@ type EvalRun struct {
 	Done      int       `json:"done"`
 	RouteHits int       `json:"route_hits"` // 路由维度自动判分命中数（宽口径=期望 slug 命中任一步骤）
 	Note      string    `gorm:"size:255" json:"note,omitempty"`
-	CreatedBy string    `gorm:"size:64" json:"created_by,omitempty"`
+	CreatedBy string    `gorm:"size:64;column:creator" json:"created_by,omitempty"` // 列名统一批733（迁移0006）
 	CreatedAt time.Time `json:"created_at"`
 	UpdatedAt time.Time `json:"updated_at"`
 }

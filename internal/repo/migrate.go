@@ -75,6 +75,14 @@ var migrations = []Migration{
 		Up:      addTeamToMemorySubjectPage,
 		Down:    nil, // 主键收窄后多队页并存，回滚会丢队页（还原走备份）
 	},
+	{
+		Version: 6,
+		Name:    "unify_created_by_to_creator",
+		Up:      unifyCreatedByToCreator,
+		// 可逆 rename：回滚到旧二进制前先 bianque migrate down（旧二进制按
+		// created_by 取列，不回退列名旧代码查询直接列缺失）。
+		Down: splitCreatorToCreatedBy,
+	},
 }
 
 func init() {
@@ -620,4 +628,117 @@ func addTeamColumnPostgres(ctx context.Context, db *gorm.DB) error {
 	}
 	return db.WithContext(ctx).Exec(
 		`ALTER TABLE bq_memory_subject_page ADD PRIMARY KEY (subject_kind, subject, team_id)`).Error
+}
+
+// unifyCreatedByToCreator 迁移 0006：6 张隔离键表 created_by → creator（批733 列名
+// 统一，归入 gormx/tenant 强制谓词罩，列名单列注册的前置）。
+//
+// # 为什么必须改列名而不是只加 gorm tag
+//
+// gormx/tenant 每库单列注册（WithColumn("creator")，按 Schema.LookUpField 匹配），
+// created_by 列的表拿不到谓词 = 隔离静默缺口。六表（approval/session_share/artifact/
+// eval_set/eval_run/automation）都是 per-user 私有面，语义就是行归属者 ⇒ 统一到
+// creator。AutoMigrate 表达不了改列名 ⇒ 归编号迁移（0005 同款判据）。
+//
+// 探测式条件 rename（幂等可重入）：新库 AutoMigrate 已按新 tag 直接建 creator 列
+// ⇒ 跳过；存量库 RENAME；两列并存/全无 = schema 漂移，fail-loud。
+//
+// 逆操作 Down 反向 rename（回滚到旧二进制前先 `bianque migrate down`——旧代码按
+// created_by 取列）。
+func unifyCreatedByToCreator(ctx context.Context, db *gorm.DB) error {
+	for _, tbl := range []string{
+		"bq_approval", "bq_session_share", "bq_artifact", "bq_eval_set", "bq_eval_run", "bq_automation",
+	} {
+		// 表不存在 ⇒ no-op（家规容忍度：框架用例裸库跑注册表，探测式跳过；
+		// 生产面 migrateAll 先行，表恒在）。
+		exists, err := tableExists(ctx, db, tbl)
+		if err != nil {
+			return err
+		}
+		if !exists {
+			continue
+		}
+		hasOld, err := columnExists(ctx, db, tbl, "created_by")
+		if err != nil {
+			return err
+		}
+		hasNew, err := columnExists(ctx, db, tbl, "creator")
+		if err != nil {
+			return err
+		}
+		switch {
+		case hasOld && hasNew:
+			return fmt.Errorf("迁移0006: %s 两列并存（created_by+creator），schema 漂移", tbl)
+		case hasNew:
+			continue // 新库 AutoMigrate 已建 creator，幂等跳过
+		case hasOld:
+			if err := db.WithContext(ctx).Exec(
+				fmt.Sprintf(`ALTER TABLE %s RENAME COLUMN created_by TO creator`, tbl)).Error; err != nil {
+				return err
+			}
+		default:
+			return fmt.Errorf("迁移0006: %s 表在而两列全无，schema 漂移", tbl)
+		}
+	}
+	return nil
+}
+
+// splitCreatorToCreatedBy 迁移 0006 的回退：反向 rename，恢复旧二进制兼容
+// （helm 回滚前必须先跑本迁移 down——runbook 决策树见 docs/UPGRADE_ROLLBACK_RUNBOOK.md）。
+func splitCreatorToCreatedBy(ctx context.Context, db *gorm.DB) error {
+	for _, tbl := range []string{
+		"bq_approval", "bq_session_share", "bq_artifact", "bq_eval_set", "bq_eval_run", "bq_automation",
+	} {
+		exists, err := tableExists(ctx, db, tbl)
+		if err != nil {
+			return err
+		}
+		if !exists {
+			continue
+		}
+		hasOld, err := columnExists(ctx, db, tbl, "created_by")
+		if err != nil {
+			return err
+		}
+		hasNew, err := columnExists(ctx, db, tbl, "creator")
+		if err != nil {
+			return err
+		}
+		switch {
+		case hasOld && hasNew:
+			return fmt.Errorf("迁移0006-down: %s 两列并存，schema 漂移", tbl)
+		case hasOld:
+			continue // 已是旧形态，幂等跳过
+		case hasNew:
+			if err := db.WithContext(ctx).Exec(
+				fmt.Sprintf(`ALTER TABLE %s RENAME COLUMN creator TO created_by`, tbl)).Error; err != nil {
+				return err
+			}
+		default:
+			return fmt.Errorf("迁移0006-down: %s 表在而两列全无", tbl)
+		}
+	}
+	return nil
+}
+
+// columnExists 双方言列探测（pragma_table_info / information_schema，与 tableExists
+// 同一探测纪律：不拿错误文本做判定）。
+func columnExists(ctx context.Context, db *gorm.DB, table, column string) (bool, error) {
+	var n int
+	switch db.Name() {
+	case "sqlite":
+		if err := db.WithContext(ctx).Raw(
+			`SELECT count(*) FROM pragma_table_info(?) WHERE name = ?`, table, column).Scan(&n).Error; err != nil {
+			return false, err
+		}
+	case "postgres":
+		if err := db.WithContext(ctx).Raw(
+			`SELECT count(*) FROM information_schema.columns WHERE table_name = ? AND column_name = ?`,
+			table, column).Scan(&n).Error; err != nil {
+			return false, err
+		}
+	default:
+		return false, nil
+	}
+	return n > 0, nil
 }

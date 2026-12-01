@@ -2,6 +2,7 @@ package auth
 
 import (
 	"context"
+	"github.com/oekit/gormx/tenant"
 	"strings"
 	"testing"
 	"time"
@@ -394,5 +395,38 @@ func TestMustChangeBlocked(t *testing.T) {
 	// 判定为假（已改过密）⇒ 不拦。
 	if a.mustChangeBlocked("bob", "/api/v1/sessions") {
 		t.Fatal("非目标账号不应拦")
+	}
+}
+
+// TestTenantCtxRules 批733：tenant 谓词 ctx 注入的五条规则（isolation 关/admin/
+// 分享主体→WithoutScope；登录→creator 桶；匿名→anonScope 桶；全无→裸 default）。
+func TestTenantCtxRules(t *testing.T) {
+	a := New(Config{Enabled: true, JWTSecret: "k", TokenTTL: time.Hour, User: "op"})
+	base := context.Background()
+	c := app.NewContext(1) // tenantCtx 读 c 上的 share claim，恒传非 nil
+
+	a.SetTenantIsolation(false)
+	if got := a.tenantCtx(base, c, "alice", RoleUser); !tenant.ScopeSkipped(got) {
+		t.Fatal("isolation 关应 WithoutScope")
+	}
+	a.SetTenantIsolation(true)
+	if got := a.tenantCtx(base, c, "alice", RoleAdmin); !tenant.ScopeSkipped(got) {
+		t.Fatal("admin 应 WithoutScope")
+	}
+	c.Set(ShareSessionContextKey, "sess-share")
+	if got := a.tenantCtx(base, c, "share-reader", RoleAnonymous); !tenant.ScopeSkipped(got) {
+		t.Fatal("分享主体应 WithoutScope")
+	}
+	c2 := app.NewContext(1)
+	if got := a.tenantCtx(base, c2, "alice", RoleUser); tenant.ScopeSkipped(got) || tenant.FromContext(got) != "alice" {
+		t.Fatalf("登录主体应进己桶: %q", tenant.FromContext(got))
+	}
+	a.SetAnonScope(func(clientID, ip string) string { return "anon:c1" })
+	if got := a.tenantCtx(base, c2, "", RoleAnonymous); tenant.ScopeSkipped(got) || tenant.FromContext(got) != "anon:c1" {
+		t.Fatalf("匿名应进 anon 桶: %q", tenant.FromContext(got))
+	}
+	a.SetAnonScope(nil)
+	if got := a.tenantCtx(base, c2, "", RoleAnonymous); tenant.ScopeSkipped(got) || tenant.FromContext(got) != tenant.Default {
+		t.Fatalf("全无应落 default 桶: %q", tenant.FromContext(got))
 	}
 }

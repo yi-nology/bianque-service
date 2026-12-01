@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/oekit/gormx/tenant"
 	ekiterrors "github.com/oekit/pkg/errors"
 	"gorm.io/gorm"
 
@@ -590,7 +591,10 @@ func (s *SessionSvc) ListSummaries(ctx context.Context, limit int, v identity.Vi
 	if viewerKey == "" {
 		viewerKey = readViewerLocal
 	}
-	return repo.ListSessionSummaries(ctx, s.db, limit, owner, viewerKey, teamSlugs)
+	// 批733 豁免：团队共享 OR 面等值谓词表达不了（creator=x OR team_id IN ...），
+	// tenant 谓词会剔除团队行 ⇒ WithoutScope + 手挂 owner/team 过滤保留（本函数
+	// 的 owner/teamSlugs 参数即隔离事实源）。
+	return repo.ListSessionSummaries(tenant.WithoutScope(ctx), s.db, limit, owner, viewerKey, teamSlugs)
 }
 
 // readViewerLocal 鉴权关/匿名场景的未读视角键（与 MarkRead 落库键同常量）：单机

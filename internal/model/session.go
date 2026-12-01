@@ -192,7 +192,7 @@ func (SessionTarget) TableName() string { return "bq_session_target" }
 type SessionShare struct {
 	Token     string     `gorm:"primaryKey;size:32" json:"token"`
 	SessionID string     `gorm:"size:64;uniqueIndex:uq_share_session" json:"session_id"`
-	CreatedBy string     `gorm:"size:64" json:"created_by,omitempty"`
+	CreatedBy string     `gorm:"size:64;column:creator" json:"created_by,omitempty"` // 列名统一批733（迁移0006），同 Approval.CreatedBy 注释
 	CreatedAt time.Time  `json:"created_at"`
 	RevokedAt *time.Time `json:"revoked_at,omitempty"`
 }

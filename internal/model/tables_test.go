@@ -6,7 +6,7 @@ package model
 // 为什么需要这层判据：表的注册面此前散在三处——
 //
 //  1. 各类型上的 `func (X) TableName() string`（决定 SQL 表名）；
-//  2. `internal/repo/open.go` 的 `migrateAll`（决定谁被建表）；
+//  2. `internal/repo/migrate_models.go` 的 `migrateModels`（决定谁被建表）；
 //  3. 各处 repo/service 里的手写表名字面量（WHERE/JOIN）。
 //
 // 三者之间**没有任何机制**保证同步。后果都是静默的：漏进 migrateAll ⇒ 该表
@@ -231,7 +231,7 @@ func TestTableNamesAreRegistered(t *testing.T) {
 // **漏进 migrateAll** 是运行期炸（表不存在）——所以这里要求严格相等，
 // 宁可让多发版的人红一次去登记，也不让漏登记静默上线。
 func TestTableNamesAreMigrated(t *testing.T) {
-	migrated, err := migratedModels(filepath.Join("..", "repo", "open.go"))
+	migrated, err := migratedModels(filepath.Join("..", "repo", "migrate_models.go"))
 	if err != nil {
 		t.Fatalf("%v\n（若 migrateAll 已迁移位置，本测试需同步——判据必须指向真实建表清单，"+
 			"不能因为重构而静默失效）", err)
@@ -252,7 +252,7 @@ func TestTableNamesAreMigrated(t *testing.T) {
 	}
 }
 
-// migratedModels 从 repo.open.go 的 migrateAll 里取 `&model.X{}` 的 X 清单。
+// migratedModels 从 repo.migrate_models.go 的 migrateModels 里取 `&model.X{}` 的 X 清单。
 func migratedModels(path string) ([]string, error) {
 	fset := token.NewFileSet()
 	file, err := parser.ParseFile(fset, path, nil, 0)
@@ -261,13 +261,13 @@ func migratedModels(path string) ([]string, error) {
 	}
 	var fn *ast.FuncDecl
 	for _, decl := range file.Decls {
-		if d, ok := decl.(*ast.FuncDecl); ok && d.Name.Name == "migrateAll" {
+		if d, ok := decl.(*ast.FuncDecl); ok && d.Name.Name == "migrateModels" {
 			fn = d
 			break
 		}
 	}
 	if fn == nil || fn.Body == nil {
-		return nil, fmt.Errorf("%s 里没有 migrateAll 函数", path)
+		return nil, fmt.Errorf("%s 里没有 migrateModels 函数", path)
 	}
 	var out []string
 	ast.Inspect(fn.Body, func(n ast.Node) bool {
@@ -287,7 +287,7 @@ func migratedModels(path string) ([]string, error) {
 		return true
 	})
 	if len(out) == 0 {
-		return nil, fmt.Errorf("%s 的 migrateAll 里没找到任何 &model.X{} 字面量", path)
+		return nil, fmt.Errorf("%s 的 migrateModels 里没找到任何 &model.X{} 字面量", path)
 	}
 	return out, nil
 }

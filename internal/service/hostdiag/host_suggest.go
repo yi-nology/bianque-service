@@ -9,6 +9,7 @@ package hostdiag
 
 import (
 	"context"
+	"github.com/oekit/gormx/tenant"
 	"sort"
 
 	"gorm.io/gorm"
@@ -75,7 +76,10 @@ func (s *HostSvc) Suggest(ctx context.Context, v identity.Viewer) HostSuggestVie
 			return q.Where("creator = ?", v.Identity)
 		}
 		var hostRows []hostSuggestRow
-		hostQ := own(s.db.WithContext(ctx).Model(&model.Session{}).
+		// 批733 豁免：host 候选是按 host 聚合的跨会话面（GROUP BY host）+ own() 手挂
+		// creator 过滤——tenant 谓词与本 own() 同值叠加无害，但 admin 分支需要跨用户
+		// ⇒ 整面 WithoutScope，隔离语义由 own() 单源承担。
+		hostQ := own(s.db.WithContext(tenant.WithoutScope(ctx)).Model(&model.Session{}).
 			Select("host, MAX(created_at) AS last_used").
 			Where("host != ''")).Group("host").Limit(suggestCap).
 			Order("last_used DESC")
@@ -85,7 +89,7 @@ func (s *HostSvc) Suggest(ctx context.Context, v identity.Viewer) HostSuggestVie
 			}
 		}
 		var clusterRows []hostSuggestRow
-		clusterQ := own(s.db.WithContext(ctx).Model(&model.Session{}).
+		clusterQ := own(s.db.WithContext(tenant.WithoutScope(ctx)).Model(&model.Session{}).
 			Select("cluster, MAX(created_at) AS last_used").
 			Where("cluster != ''")).Group("cluster").Limit(suggestCap).
 			Order("last_used DESC")

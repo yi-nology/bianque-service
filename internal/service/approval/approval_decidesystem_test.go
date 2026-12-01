@@ -15,6 +15,8 @@ import (
 
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"github.com/yi-nology/goagent-kernel/eventbus"
+
+	"git.enjoye.top/enjoydream/bianque/internal/repo"
 	"github.com/yi-nology/goagent-kernel/protocol"
 )
 
@@ -35,6 +37,7 @@ func dsFixture(t *testing.T, risk int, requestType string) (*ApprovalSvc, *gorm.
 	step := &model.CaseStep{CaseID: sess.CaseID, SessionID: sess.SessionID,
 		AgentSlug: "compliance/change-control", StepType: "approval", Depth: 1, Status: "waiting_approval"}
 	db.Create(step)
+	repo.EnableCreatorScope(db) // 批733：手挂过滤已收编谓词，夹具挂真实回调
 	svc := NewApprovalSvc(db, eventbus.New(), time.Minute, "test-secret")
 	plan := &protocol.Report{
 		AgentName: "自愈方案Agent", Domain: "自愈方案",

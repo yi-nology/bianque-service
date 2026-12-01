@@ -15,6 +15,7 @@ import (
 
 	"github.com/nats-io/nats.go"
 	"github.com/oekit/bootstrap"
+	"github.com/oekit/gormx/tenant"
 	"github.com/oekit/logx"
 
 	"github.com/oagentkit/guardx/logredact"
@@ -91,6 +92,7 @@ func (d *bgDeps) startAll(app *bootstrap.App) {
 	// 两者多副本可并存：run (automation_id, fire_ts) 唯一约束裁定唯一 winner（spec §4.4）。
 	// scope:replica — 天然多副本安全：唯一约束 (automation_id, fire_ts) 裁定唯一 winner
 	app.GoBackground("automation-timer", func(ctx context.Context) {
+		ctx = tenant.WithoutScope(ctx) // 批733豁免：后台=跨用户治理面（sweep/恢复/自动化的受众是全库行）
 		// 刻意只静音 Canceled、不换 contextx.IsCancellation（批732 重裁定钉死）：GoBackground
 		// 传的是 App 根 ctx（无 deadline，关停时 cancel）⇒ Canceled = 关停收场；而
 		// DeadlineExceeded 在这里只可能来自 backend.Start 内层操作自己的超时 = 真故障，
@@ -115,6 +117,7 @@ func (d *bgDeps) startAll(app *bootstrap.App) {
 	app.GoBackground("pairing-watchdog", func(ctx context.Context) { pairWatch.Run(ctx, d.bus) })
 	// scope:replica — 天然多副本安全：到期扫描幂等靠 outcome_notified_at 标记
 	app.GoBackground("automation-sweep", func(ctx context.Context) {
+		ctx = tenant.WithoutScope(ctx) // 批733豁免：后台=跨用户治理面（sweep/恢复/自动化的受众是全库行）
 		loopTicker(ctx, time.Minute, func(ctx context.Context) {
 			d.autoSvc.SweepDue(ctx)
 			// FR-11/12 通知扫描兜底：实时入口建在有损总线上，丢帧在此补推（幂等靠
@@ -125,6 +128,7 @@ func (d *bgDeps) startAll(app *bootstrap.App) {
 	// scope:leader — 连续失败健康扫描是全局副作用（通知+可选停用），多副本各跑一份 =
 	// 重复推卡；通知幂等键/熔断 CAS 只是二道防线（批681）。
 	app.GoBackground("automation-health", func(ctx context.Context) {
+		ctx = tenant.WithoutScope(ctx) // 批733豁免：后台=跨用户治理面（sweep/恢复/自动化的受众是全库行）
 		loopTicker(ctx, time.Minute, func(ctx context.Context) {
 			if !cpGate.IsLeader(ctx) {
 				return
@@ -134,6 +138,7 @@ func (d *bgDeps) startAll(app *bootstrap.App) {
 	})
 	// scope:leader — 到期审批是全库的；多副本各跑一份 = 重复到期收敛 + 重复结果卡
 	app.GoBackground("approval-sweep", func(ctx context.Context) {
+		ctx = tenant.WithoutScope(ctx) // 批733豁免：后台=跨用户治理面（sweep/恢复/自动化的受众是全库行）
 		loopTicker(ctx, time.Second, func(ctx context.Context) {
 			if !cpGate.IsLeader(ctx) { // 全局作业：多副本各跑一份 = 重复到期收敛与结果卡
 				return
@@ -147,6 +152,7 @@ func (d *bgDeps) startAll(app *bootstrap.App) {
 	// 标记；url 未配置时 Notifier.send 内部空操作（与 identity-watch 兜底同构）。
 	// scope:replica — 幂等靠推送后的落库标记（at-least-once：宁可重推不可标记先行漏推）
 	app.GoBackground("approval-notify-sweep", func(ctx context.Context) {
+		ctx = tenant.WithoutScope(ctx) // 批733豁免：后台=跨用户治理面（sweep/恢复/自动化的受众是全库行）
 		loopTicker(ctx, 2*time.Minute, func(ctx context.Context) {
 			d.approvals.SweepUnnotifiedRequests(ctx, time.Now())
 		})
@@ -157,6 +163,7 @@ func (d *bgDeps) startAll(app *bootstrap.App) {
 	// 即失效；实时总线入口未接线时回推整体不可达）。
 	// scope:leader — 全库扫待回推告警；多副本各推一份 = 重复外部回调
 	app.GoBackground("alert-callback-sweep", func(ctx context.Context) {
+		ctx = tenant.WithoutScope(ctx) // 批733豁免：后台=跨用户治理面（sweep/恢复/自动化的受众是全库行）
 		loopTicker(ctx, time.Minute, func(ctx context.Context) {
 			if !cpGate.IsLeader(ctx) { // 全局作业：待回推告警是全库的（callback_url<>'' AND notified_at IS NULL），多副本各推一份 = 重复外部回调
 				return
@@ -172,6 +179,7 @@ func (d *bgDeps) startAll(app *bootstrap.App) {
 	// scope:leader — 全库扫未知态；kernel ResolveUncertain 先到者为准（多副本并发
 	// 不重复施加），但各副本都扫只会刷重复日志与空轮，leader 单跑更省。
 	app.GoBackground("effect-adjudicate", func(ctx context.Context) {
+		ctx = tenant.WithoutScope(ctx) // 批733豁免：后台=跨用户治理面（sweep/恢复/自动化的受众是全库行）
 		store := repo.NewEffectStore(d.db)
 		gate, gerr := effectgate.New(store, nil)
 		if gerr != nil {
@@ -199,6 +207,7 @@ func (d *bgDeps) startAll(app *bootstrap.App) {
 	if d.credSvc != nil {
 		// scope:leader — 凭证表是全库的；refresh_token 一次性 ⇒ 多副本各刷一份 = 一成一败
 		app.GoBackground("credential-oauth-sweep", func(ctx context.Context) {
+			ctx = tenant.WithoutScope(ctx) // 批733豁免：后台=跨用户治理面（sweep/恢复/自动化的受众是全库行）
 			loopTicker(ctx, 5*time.Minute, func(ctx context.Context) {
 				if !cpGate.IsLeader(ctx) { // 全局作业：凭证表是全库的；refresh_token 一次性（进程内 oauthMu 互斥跨副本无效）⇒ 多副本各刷一份 = 一成一败
 					return
@@ -222,6 +231,7 @@ func (d *bgDeps) startAll(app *bootstrap.App) {
 		d.log.Warnf("memory.subject_page_auto_refresh 已开启：每 %d 分钟扫置脏画像重生成（每轮至多 %d 张，真实 LLM 面）", interval, maxPerRound)
 		// scope:leader — dirty 画像是全库的且每轮真跑 LLM；多副本各跑 = 重复烧钱
 		app.GoBackground("memory-page-sweep", func(ctx context.Context) {
+			ctx = tenant.WithoutScope(ctx) // 批733豁免：后台=跨用户治理面（sweep/恢复/自动化的受众是全库行）
 			loopTicker(ctx, time.Duration(interval)*time.Minute, func(ctx context.Context) {
 				if !cpGate.IsLeader(ctx) { // 全局作业且**烧 LLM 钱**——dirty 画像是全库的，多副本各跑一份 = 重复生成重复付费
 					return
@@ -238,6 +248,7 @@ func (d *bgDeps) startAll(app *bootstrap.App) {
 	if d.cfg.EvalAuto.Enabled && d.evalSvc != nil {
 		// scope:leader — 评测对象是配置案例集；多副本各跑一份 = 重复烧 LLM 配额
 		app.GoBackground("eval-auto", func(ctx context.Context) {
+			ctx = tenant.WithoutScope(ctx) // 批733豁免：后台=跨用户治理面（sweep/恢复/自动化的受众是全库行）
 			loopTicker(ctx, d.cfg.EvalAuto.Interval.Std(), func(ctx context.Context) {
 				if !cpGate.IsLeader(ctx) { // 全局作业且**烧 LLM 钱**——多副本各跑一份=重复花费
 					return
@@ -277,6 +288,7 @@ func (d *bgDeps) startAll(app *bootstrap.App) {
 	// 在执行副本信号未命中时发布（202 受理），秒级异步生效；回放对非运行会话 no-op。
 	// scope:replica — 只命中本副本的取消句柄（Cancel API 在执行副本信号未命中时发布）
 	app.GoBackground("cancel-watcher", func(ctx context.Context) {
+		ctx = tenant.WithoutScope(ctx) // 批733豁免：后台=跨用户治理面（sweep/恢复/自动化的受众是全库行）
 		d.sched.WatchCancelRequests(ctx, time.Second)
 	})
 	// bq_event 保留清扫（2026-10-03 会话平面审计）：append-only 表无保留策略即无限
@@ -288,6 +300,7 @@ func (d *bgDeps) startAll(app *bootstrap.App) {
 		}
 		// scope:leader — 事件保留清扫是全库范围的
 		app.GoBackground("event-prune", func(ctx context.Context) {
+			ctx = tenant.WithoutScope(ctx) // 批733豁免：后台=跨用户治理面（sweep/恢复/自动化的受众是全库行）
 			loopTicker(ctx, 10*time.Minute, func(ctx context.Context) {
 				if !cpGate.IsLeader(ctx) { // 全局作业：事件保留清扫是全库范围的
 					return
@@ -311,6 +324,7 @@ func (d *bgDeps) startAll(app *bootstrap.App) {
 			}
 			// scope:leader — SIEM 外发游标是全局的
 			app.GoBackground("audit-forward", func(ctx context.Context) {
+				ctx = tenant.WithoutScope(ctx) // 批733豁免：后台=跨用户治理面（sweep/恢复/自动化的受众是全库行）
 				loopTicker(ctx, poll, func(ctx context.Context) {
 					if !cpGate.IsLeader(ctx) { // 全局作业：SIEM 外发游标是全局的
 						return
@@ -324,6 +338,7 @@ func (d *bgDeps) startAll(app *bootstrap.App) {
 		if ret := d.audit.RetentionDays(); ret > 0 {
 			// scope:leader — 审计保留期清扫是全库范围的
 			app.GoBackground("audit-prune", func(ctx context.Context) {
+				ctx = tenant.WithoutScope(ctx) // 批733豁免：后台=跨用户治理面（sweep/恢复/自动化的受众是全库行）
 				loopTicker(ctx, 6*time.Hour, func(ctx context.Context) {
 					if !cpGate.IsLeader(ctx) { // 全局作业：审计保留期清扫是全库范围的
 						return
@@ -341,6 +356,7 @@ func (d *bgDeps) startAll(app *bootstrap.App) {
 		// scope:replica — 每副本的 SSE 补灌桥（Hub 是进程内内存结构）；套门会让非 leader 副本收不到他副本事件——制造空洞
 		tailer := eventbus.NewTailer(eventTailStore{db: d.db}, d.hub)
 		app.GoBackground("event-tail", func(ctx context.Context) {
+			ctx = tenant.WithoutScope(ctx) // 批733豁免：后台=跨用户治理面（sweep/恢复/自动化的受众是全库行）
 			tailer.Run(ctx)
 		})
 	}
@@ -350,6 +366,7 @@ func (d *bgDeps) startAll(app *bootstrap.App) {
 	// scheduler.LeaseTTL 注释。
 	// scope:replica — 本副本存活租约，每副本各打自己的
 	app.GoBackground("instance-heartbeat", func(ctx context.Context) {
+		ctx = tenant.WithoutScope(ctx) // 批733豁免：后台=跨用户治理面（sweep/恢复/自动化的受众是全库行）
 		instanceID := d.sched.Deps().InstanceID
 		beat := func(ctx context.Context) {
 			if err := repo.BeatInstance(ctx, d.db, instanceID, time.Now()); err != nil {
@@ -365,6 +382,7 @@ func (d *bgDeps) startAll(app *bootstrap.App) {
 	// 启动：常规恢复循环仍按既有路径兜底。
 	// scope:replica — 只回收本副本名下 + running + 最后事件早于进程启动的孤儿
 	app.GoBackground("boot-reconcile", func(ctx context.Context) {
+		ctx = tenant.WithoutScope(ctx) // 批733豁免：后台=跨用户治理面（sweep/恢复/自动化的受众是全库行）
 		if err := d.sched.RecoverBootOrphans(ctx); err != nil {
 			d.log.Warnf("启动孤儿对账失败（回落常规恢复循环）: %v", err)
 		}
@@ -374,6 +392,7 @@ func (d *bgDeps) startAll(app *bootstrap.App) {
 	// 不自动重跑。条件迁移防多副本双跑；执行中被打断（token 已核销）的不自动重跑。
 	// scope:replica — 认领走条件迁移（WaitingApproval→Running），多副本/重入安全
 	app.GoBackground("approval-recovery", func(ctx context.Context) {
+		ctx = tenant.WithoutScope(ctx) // 批733豁免：后台=跨用户治理面（sweep/恢复/自动化的受众是全库行）
 		loopTicker(ctx, 15*time.Second, func(ctx context.Context) {
 			if err := d.sched.RecoverApproved(ctx); err != nil {
 				d.log.Errorf("审批恢复扫描失败: %v", err)
@@ -598,6 +617,7 @@ func (d *bgDeps) startKnowledgeFlywheel(app *bootstrap.App) {
 	}
 	// scope:mixed — 事件半边=消费本副本 bus（不套门）；兜底扫描半边=扫全库 succeeded 会话（套门）
 	app.GoBackground("knowledge-flywheel", func(ctx context.Context) {
+		ctx = tenant.WithoutScope(ctx) // 批733豁免：后台=跨用户治理面（sweep/恢复/自动化的受众是全库行）
 		consumeBusWithTicker(ctx, d.bus, 5*time.Minute, true,
 			func(ctx context.Context, ev eventbus.Event) {
 				if ev.Type != eventbus.EventSessionFinished {
@@ -686,6 +706,7 @@ func (g *knowledgeGroupGate) loadDirLocked(dir string) {
 func (d *bgDeps) startMemoryDistill(app *bootstrap.App) {
 	// scope:replica — 消费本副本 bus 的会话终态事件
 	app.GoBackground("memory-distill", func(ctx context.Context) {
+		ctx = tenant.WithoutScope(ctx) // 批733豁免：后台=跨用户治理面（sweep/恢复/自动化的受众是全库行）
 		consumeBus(ctx, d.bus, func(ctx context.Context, ev eventbus.Event) {
 			if ev.Type != eventbus.EventSessionFinished {
 				return
@@ -878,6 +899,7 @@ func consumeBusWithTicker(ctx context.Context, bus *eventbus.Bus, interval time.
 func (d *bgDeps) startSessionTitle(app *bootstrap.App) {
 	// scope:replica — 消费本副本 bus 的会话终态事件
 	app.GoBackground("session-title", func(ctx context.Context) {
+		ctx = tenant.WithoutScope(ctx) // 批733豁免：后台=跨用户治理面（sweep/恢复/自动化的受众是全库行）
 		consumeBus(ctx, d.bus, func(ctx context.Context, ev eventbus.Event) {
 			if ev.Type != eventbus.EventSessionFinished {
 				return

@@ -41,6 +41,7 @@ include "brain.thrift"
 include "workspace.thrift"
 include "asset.thrift"
 include "assetscope.thrift"
+include "requirement.thrift"
 
 service BianqueAPI {
     // ── 身份面（spec 2026-09-21-identity-isolation-accesslog）──
@@ -694,4 +695,25 @@ service BianqueAPI {
 
     // 病灶链 AI 叙述（LLM 润色，服务端提取链节；CanView 读语义；无链=空 narrative）
     brain.BrainNarrativeView GetBrainNarrative(1: brain.GetBrainNarrativeReq req) (api.get="/api/v1/sessions/:session_id/brain-narrative")
+
+    // ─── 需求域（M1b，spec 2026-12-02-loopforge-full-lifecycle §4.1）───
+    // 手动通道（Web）：登录态；自动通道（webhook/ticket/im）为服务端摄取钩子，无 wire 面。
+    // keyset 分页镜像批B1：?cursor=&limit=（缺省 50 钳 1..200；坏游标 400）。
+    requirement.RequirementList ListRequirements() (api.get="/api/v1/requirements")
+
+    requirement.RequirementBoard GetRequirementBoard() (api.get="/api/v1/requirements/board")
+
+    requirement.RequirementView GetRequirement(1: requirement.GetRequirementReq req) (api.get="/api/v1/requirements/:requirement_id")
+
+    requirement.RequirementActionView CreateRequirement(1: requirement.CreateRequirementReq req) (api.post="/api/v1/requirements")
+
+    requirement.RequirementActionView UpdateRequirement(1: requirement.UpdateRequirementReq req) (api.post="/api/v1/requirements/:requirement_id/update")
+
+    requirement.RequirementActionView DeliverRequirement(1: requirement.GetRequirementReq req) (api.post="/api/v1/requirements/:requirement_id/deliver")
+
+    requirement.RequirementActionView LinkRequirement(1: requirement.LinkRequirementReq req) (api.post="/api/v1/requirements/:requirement_id/link")
+
+    requirement.RequirementActionView UnlinkRequirement(1: requirement.UnlinkRequirementReq req) (api.post="/api/v1/requirements/:requirement_id/unlink")
+
+    common.EmptyResp DeleteRequirement(1: requirement.DeleteRequirementReq req) (api.post="/api/v1/requirements/:requirement_id/delete")
 }

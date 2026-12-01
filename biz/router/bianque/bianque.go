@@ -116,14 +116,6 @@ func Register(r *server.Hertz) {
 			_v1.GET("/overview", append(_getoverviewMw(), bianque.GetOverview)...)
 			_overview := _v1.Group("/overview", _overviewMw()...)
 			_overview.GET("/usage-report", append(_getusagereportMw(), bianque.GetUsageReport)...)
-			// DO NOT DELETE: HANDWRITTEN_ROUTE get /api/v1/overview/activity
-			// GetOverviewActivity 手写 SSE 路由（批次四百二十一登记例外）：刻意不在 IDL 声明
-			// （帧是逐条活动记录非总览视图），hz update 不会生成——须在此显式挂回，否则
-			// 契约门禁 TestHandWrittenRoutesRegistered 红（批421/610/644/648/681 五次 + 批681 合并期
-			// 并行会话再跑 idl-gen 第六次实弹：跑 idl-gen 即被删；批701/702 又两度复发；批B1 第七次
-			// 复发；批B4 第八次复发；批B5 验闸实弹第九次复发（闸当场抓红）——批B5 起三保险终结
-			// 此病：①本标准标记行 ②Makefile idl-gen 末尾契约测试闸 ③DONE_CHECKLIST §2.9 步骤）。
-			_overview.GET("/activity", append(_getoverviewactivityMw(), bianque.GetOverviewActivity)...)
 			_v1.POST("/packs", append(_createpackMw(), bianque.CreatePack)...)
 			_v1.GET("/plugins", append(_listpluginsMw(), bianque.ListPlugins)...)
 			_plugins := _v1.Group("/plugins", _pluginsMw()...)
@@ -138,6 +130,25 @@ func Register(r *server.Hertz) {
 				_name.GET("/user-config", append(_getpluginuserconfigMw(), bianque.GetPluginUserConfig)...)
 				_name.POST("/user-config", append(_setpluginuserconfigMw(), bianque.SetPluginUserConfig)...)
 			}
+			// DO NOT DELETE: HANDWRITTEN_ROUTE get /api/v1/overview/activity
+			// GetOverviewActivity 手写 SSE 路由（批次四百二十一登记例外）：刻意不在 IDL 声明
+			// （帧是逐条活动记录非总览视图），hz update 不会生成——须在此显式挂回，否则
+			// 契约门禁 TestHandWrittenRoutesRegistered 红（批421/610/644/648/681 五次 + 批681 合并期
+			// 并行会话再跑 idl-gen 第六次实弹：跑 idl-gen 即被删；批701/702 又两度复发；批B1 第七次
+			// 复发；批B4 第八次复发；批B5 验闸实弹第九次复发（闸当场抓红）——批B5 起三保险终结
+			// 此病：①本标准标记行 ②Makefile idl-gen 末尾契约测试闸 ③DONE_CHECKLIST §2.9 步骤）。
+			_overview.GET("/activity", append(_getoverviewactivityMw(), bianque.GetOverviewActivity)...)
+			_v1.GET("/requirements", append(_listrequirementsMw(), bianque.ListRequirements)...)
+			_requirements := _v1.Group("/requirements", _requirementsMw()...)
+			_requirements.GET("/board", append(_getrequirementboardMw(), bianque.GetRequirementBoard)...)
+			_requirements.GET("/:requirement_id", append(_getrequirementMw(), bianque.GetRequirement)...)
+			_requirement_id := _requirements.Group("/:requirement_id", _requirement_idMw()...)
+			_requirement_id.POST("/delete", append(_deleterequirementMw(), bianque.DeleteRequirement)...)
+			_requirement_id.POST("/deliver", append(_deliverrequirementMw(), bianque.DeliverRequirement)...)
+			_requirement_id.POST("/link", append(_linkrequirementMw(), bianque.LinkRequirement)...)
+			_requirement_id.POST("/unlink", append(_unlinkrequirementMw(), bianque.UnlinkRequirement)...)
+			_requirement_id.POST("/update", append(_updaterequirementMw(), bianque.UpdateRequirement)...)
+			_v1.POST("/requirements", append(_createrequirementMw(), bianque.CreateRequirement)...)
 			_v1.GET("/resource-graph", append(_getresourcegraphMw(), bianque.GetResourceGraph)...)
 			_v1.GET("/sessions", append(_listsessionsMw(), bianque.ListSessions)...)
 			_sessions := _v1.Group("/sessions", _sessionsMw()...)

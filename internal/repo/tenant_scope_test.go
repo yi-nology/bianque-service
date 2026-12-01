@@ -269,6 +269,8 @@ func TestCreatorScopeCensus(t *testing.T) {
 		// 迁移 0006 rename 后归入
 		"Approval": true, "SessionShare": true, "Artifact": true,
 		"EvalSet": true, "EvalRun": true, "Automation": true,
+		// M1b：需求域（creator 隔离自动罩；ShapeOwnerOrTeam 读面形状）
+		"Requirement": true,
 	}
 	excluded := map[string]bool{
 		"MemoryAtom": true, "MemoryAlias": true, // CreatedBy=枚举 provenance，永不进谓词
@@ -306,8 +308,8 @@ func TestCreatorScopeCensus(t *testing.T) {
 			t.Errorf("%s 带 created_by 列但未登记排除清单（新表须显式分类）", name)
 		}
 	}
-	if len(enforced) != 12 {
-		t.Fatalf("受罩清单应为 12 表: %d", len(enforced))
+	if len(enforced) != 13 {
+		t.Fatalf("受罩清单应为 13 表: %d", len(enforced))
 	}
 	if len(excluded) != 7 {
 		t.Fatalf("排除清单应为 7 表: %d", len(excluded))

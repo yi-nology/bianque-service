@@ -1492,3 +1492,58 @@ func _hostsuggestMw() []app.HandlerFunc {
 	// your code...
 	return nil
 }
+
+func _requirementsMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _listrequirementsMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _getrequirementboardMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _requirement_idMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _getrequirementMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _deleterequirementMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _deliverrequirementMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _linkrequirementMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _unlinkrequirementMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _updaterequirementMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _createrequirementMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}

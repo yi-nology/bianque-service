@@ -131,8 +131,8 @@ func TestQueryParamContract(t *testing.T) {
 		if w.Code != http.StatusOK {
 			t.Fatalf("report view=%q 应 200，实得 %d: %s", v, w.Code, w.Body.String())
 		}
-		if string(w.Body.Bytes()) != "## 批B4 完整档" {
-			t.Fatalf("report body 应为完整档 markdown，实得 %q", string(w.Body.Bytes()))
+		if w.Body.String() != "## 批B4 完整档" {
+			t.Fatalf("report body 应为完整档 markdown，实得 %q", w.Body.String())
 		}
 	}
 

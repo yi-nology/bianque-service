@@ -160,7 +160,7 @@ func TestEventsFramesSSEStream(t *testing.T) {
 		<-done
 		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 		defer cancel()
-		_ = h.Engine.Shutdown(ctx)
+		_ = h.Shutdown(ctx)
 	}()
 	t.Cleanup(func() { close(done) })
 

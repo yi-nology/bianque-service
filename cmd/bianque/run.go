@@ -2047,11 +2047,16 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 	sessions.SetTeams(teamsSvc)
 	credSvc.SetTeams(teamsSvc)
 
+	// 需求域（M1b，spec 2026-12-02-loopforge-full-lifecycle §4.1）：手动 Web 通道 +
+	// 来源三通道自动建档（webhook/ticket/im 摄取钩子，各自 nil=关闭）。
+	reqSvc := service.NewRequirementSvc(db, cfg.IsolationEnabled())
+
 	// 工单双向取单（批次一百零二，G8 闭环末段）：定时搜 Jira 新工单建会话，
 	// 会话终态后结论评论回写（PostComment）。源行启用才参与；ticketSvc 供 admin 面。
 	ticketSvc := service.NewTicketSvc()
 	ticketSrcSvc := service.NewTicketSourceSvc(db, sessions, credStore)
 	ticketSrcSvc.SetTickets(ticketSvc)
+	ticketSrcSvc.SetRequirements(reqSvc)
 	go func() {
 		ticker := time.NewTicker(60 * time.Second)
 		defer ticker.Stop()
@@ -2129,7 +2134,7 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 	workspaceSvc := service.NewWorkspaceSvc(sessions, mcpState.pool.Load, log, cfg.MCP.WorkspaceArchiveDir)
 	// IM 入站通道平面（批次八十二出站连接型；批次九十三 DB 化；装配细节见 run_im.go）。
 	// 团队域注入（批次一百零四入口平面团队化）：通道/取单源挂团队+守卫单源 TeamSvc。
-	imSvc := setupIMPlane(rootCtx, cfg, app, db, sessions, attSvc, credStore, bus, log)
+	imSvc := setupIMPlane(rootCtx, cfg, app, db, sessions, attSvc, credStore, bus, reqSvc, log)
 	imSvc.SetTeams(teamsSvc)
 	ticketSrcSvc.SetTeams(teamsSvc)
 	// 资产引用校验缝（下拉化配套）：入口资产钉专家/链写路径单源校验（ValidateExpertSlug
@@ -2154,6 +2159,7 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 	// 入口平面团队化收官（批次一百一十二）：告警路由/webhook 源挂团+产出落团。
 	alertRouteSvc.SetTeams(teamsSvc)
 	webhookSvc.SetTeams(teamsSvc)
+	webhookSvc.SetRequirements(reqSvc)
 
 	brainSvc := service.NewBrainSvc(db)
 	brainSvc.SetLLM(models) // 病灶链 AI 叙述（二百二十四；models=平台 LLM 路由单源）
@@ -2201,6 +2207,7 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 		Overview: overviewSvc,
 		Alerts:   alertSvc, Settings: settingsSvc, Users: users, Feedback: service.NewFeedbackSvc(db), KB: kb, KBDir: cfg.Knowledge.Dir, KBPlane: kbPlane, Bus: bus, Hub: hub, Log: log,
 		Files: attSvc, Webhooks: webhookSvc, Artifacts: artifactSvc, SpillDir: cfg.MCP.SpillDir,
+		Requirements: reqSvc,
 		Workspace: workspaceSvc,
 		Teams:     teamsSvc, Evals: evalsSvc, TicketSources: ticketSrcSvc, AlertRoutes: alertRouteSvc,
 		OAuth: oauthMgr, Oidc: oidcClient,

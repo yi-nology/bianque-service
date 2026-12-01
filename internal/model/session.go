@@ -57,6 +57,9 @@ type Session struct {
 	//（失败/取消/超时/接管/预算收敛说明）清投影——两列同源由签名保证，禁直写本列。
 	FinalReportJSON string `gorm:"type:text" json:"final_report_json,omitempty"`
 	TraceID         string `json:"trace_id,omitempty"`
+	// RequirementID 关联需求（M1b，spec §4.1 B5 翻转 FK：需求跨会话、会话可关联/
+	// 更换/解除需求）。空=未关联。AutoMigrate 纯加列（批734 双活窗纪律）。
+	RequirementID string `gorm:"size:64;index" json:"requirement_id,omitempty"`
 	// PolicyMode 执行策略模式（spec 2026-09-14-policy-modes-audit-gate-design）：
 	// confirm（缺省，变更前确认）| auto（低风险系统代批）| plan（只审不执行）| full（L1-L3 代批）。
 	// 空 = confirm。运行中可切换（批次二百五十 SetPolicyMode，下一轮生效；审批分离开启

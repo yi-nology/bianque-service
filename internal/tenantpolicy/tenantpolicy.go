@@ -61,6 +61,10 @@ const (
 	// ShapeCredentialScope 读面：scope 三档（global 全见 / team 限本队成员 /
 	// user 限 creator）。team_id 仅在 scope=team 时有意义。
 	ShapeCredentialScope Shape = iota + 1
+
+	// ShapeOwnerOrTeam 读面：本人恒可见；挂团行本队成员可见。=ShapeSession 去掉
+	// 分享豁免（需求无分享语义）。首住户 bq_requirement（M1b 需求域）。
+	ShapeOwnerOrTeam Shape = iota + 1
 )
 
 // String 形状的可读名（CLI 报告与门禁报错用）。
@@ -74,6 +78,8 @@ func (s Shape) String() string {
 		return "session-team"
 	case ShapeCredentialScope:
 		return "credential-scope"
+	case ShapeOwnerOrTeam:
+		return "owner-or-team"
 	default:
 		return fmt.Sprintf("unknown(%d)", int(s))
 	}
@@ -157,6 +163,7 @@ var registry = []Policy{
 	{Table: "bq_im_channel", Shape: ShapeMemberOrGlobal},
 	{Table: "bq_ticket_source", Shape: ShapeMemberOrGlobal},
 	{Table: "bq_credential", Shape: ShapeCredentialScope},
+	{Table: "bq_requirement", Shape: ShapeOwnerOrTeam},
 }
 
 // Policies 返回登记的全部策略（副本，调用方不得改）。
@@ -210,6 +217,10 @@ func UsingExpr(table string, s Shape) (string, error) {
 				"OR (%s.scope = 'team' AND %s) "+
 				"OR (%s.scope = 'user' AND %s.creator = %s))",
 			sqlAdmin, table, table, memberExists(table), table, table, sqlUser), nil
+	case ShapeOwnerOrTeam:
+		// 本人恒可见 + 挂团行本队成员可见（无分享豁免）。
+		return fmt.Sprintf("(%s = 'on' OR %s.creator = %s OR %s)",
+			sqlAdmin, table, sqlUser, memberExists(table)), nil
 	default:
 		return "", fmt.Errorf("未定义的租户可见性形状: %d（表 %s）", int(s), table)
 	}

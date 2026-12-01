@@ -83,6 +83,14 @@ var migrations = []Migration{
 		// created_by 取列，不回退列名旧代码查询直接列缺失）。
 		Down: splitCreatorToCreatedBy,
 	},
+	{
+		Version: 7,
+		Name:    "requirement_source_identity_index",
+		Up:      createRequirementSourceIndex,
+		// 幂等 CREATE UNIQUE INDEX IF NOT EXISTS，重跑无害；回滚=删索引
+		//（幂等 DROP INDEX IF EXISTS）。
+		Down: dropRequirementSourceIndex,
+	},
 }
 
 func init() {
@@ -757,4 +765,30 @@ func columnExists(ctx context.Context, db *gorm.DB, table, column string) (bool,
 		return false, nil
 	}
 	return n > 0, nil
+}
+
+
+// createRequirementSourceIndex 需求自动来源幂等索引（M1b，spec §4.1 E15/F25）：
+// 部分唯一索引只约束**自动来源**（webhook/ticket/im）的 (source_type, source_ref)，
+// 手动行（source_type='manual'，source_ref 恒空）不受约束——否则手动建两条同类
+// 需求会撞约束（F25）。SQLite 与 PG 部分索引语法同形，双方言一条 SQL。
+// 幂等形态：IF NOT EXISTS；重入/双活窗（批734 纪律）重跑无害。
+func createRequirementSourceIndex(ctx context.Context, db *gorm.DB) error {
+	// 表不存在 ⇒ no-op（0006 同款家规容忍度：注册表用例裸库跑注册表；生产面
+	// migrateAll 先行，表恒在）。
+	exists, err := tableExists(ctx, db, "bq_requirement")
+	if err != nil {
+		return err
+	}
+	if !exists {
+		return nil
+	}
+	sql := `CREATE UNIQUE INDEX IF NOT EXISTS bq_requirement_source_identity ` +
+		`ON bq_requirement (source_type, source_ref) WHERE source_type <> 'manual'`
+	return db.WithContext(ctx).Exec(sql).Error
+}
+
+func dropRequirementSourceIndex(ctx context.Context, db *gorm.DB) error {
+	return db.WithContext(ctx).Exec(
+		`DROP INDEX IF EXISTS bq_requirement_source_identity`).Error
 }

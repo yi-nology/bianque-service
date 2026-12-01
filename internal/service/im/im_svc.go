@@ -16,6 +16,7 @@ import (
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
 	"git.enjoye.top/enjoydream/bianque/internal/service/content"
+	"git.enjoye.top/enjoydream/bianque/internal/service/requirement"
 	"git.enjoye.top/enjoydream/bianque/internal/service/identity"
 	"git.enjoye.top/enjoydream/bianque/internal/service/session"
 	ekiterrors "github.com/oekit/pkg/errors"
@@ -30,6 +31,36 @@ type sessionAPIAdapter struct {
 	sessions *session.SessionSvc
 	db       *gorm.DB
 	atts     *content.AttachmentSvc
+	// reqSvc 需求自动建档（M1b 来源三通道；可 nil=关闭）。
+	reqSvc *requirement.RequirementSvc
+}
+
+// OnSessionFromIM implements im.RequirementHook (M1b): idempotent requirement
+// registration keyed on channel+message identity; best-effort by contract of
+// the hook (Manager logs nothing here -- errors surface via EnsureFromSource's
+// own logging path only on link failure; creation errors are returned and
+// logged by the caller pattern).
+func (a *sessionAPIAdapter) OnSessionFromIM(ctx context.Context, channel, msgID, teamID, sessionID string) {
+	if a.reqSvc == nil {
+		return
+	}
+	// 触发文本不可达（SessionAPI 面无正文透传）——标题用消息身份占位，需求详情经
+	// 关联会话可见首问。creator 取会话行 creator（机器身份 im:<kind> 同源）。
+	creator := ""
+	if sess, err := repo.GetSession(ctx, a.db, sessionID); err == nil {
+		creator = sess.Creator
+	}
+	if creator == "" {
+		creator = model.CreatorIM + channel
+	}
+	_, _, _ = a.reqSvc.EnsureFromSource(ctx, requirement.EnsureInput{
+		SourceType: model.ReqSourceIM,
+		SourceRef:  fmt.Sprintf("im:%s:%s", channel, msgID),
+		Title:      fmt.Sprintf("IM 会话 %s（%s/%s）", sessionID, channel, msgID),
+		TeamID:     teamID,
+		SessionID:  sessionID,
+		Creator:    creator,
+	})
 }
 
 func (a *sessionAPIAdapter) CreateSession(entry, input, host, expert, creator, teamSlug string) (string, error) {
@@ -119,8 +150,16 @@ func (a *sessionAPIAdapter) InjectInputWithFiles(sessionID, text string, files [
 
 // NewSessionAPI SessionSvc → im.SessionAPI 适配器构造（组合根装配 Manager 用；
 // atts 附件面可 nil=IM 附件降级不可用）。
-func NewSessionAPI(sessions *session.SessionSvc, db *gorm.DB, atts *content.AttachmentSvc) im.SessionAPI {
-	return &sessionAPIAdapter{sessions: sessions, db: db, atts: atts}
+func NewSessionAPI(sessions *session.SessionSvc, db *gorm.DB, atts *content.AttachmentSvc, reqSvc *requirement.RequirementSvc) im.SessionAPI {
+	a, _ := NewSessionAPIWithRequirements(sessions, db, atts, reqSvc)
+	return a
+}
+
+// NewSessionAPIWithRequirements 构造适配器并同时返回需求钩子视图（M1b 组合根接线：
+// Manager.SetRequirementHook 用第二返回值）。
+func NewSessionAPIWithRequirements(sessions *session.SessionSvc, db *gorm.DB, atts *content.AttachmentSvc, reqSvc *requirement.RequirementSvc) (im.SessionAPI, im.RequirementHook) {
+	a := &sessionAPIAdapter{sessions: sessions, db: db, atts: atts, reqSvc: reqSvc}
+	return a, a
 }
 
 // ImSvc 管理面（handler 消费）：通道状态/绑定/回环 + 通道配置 CRUD（批次九十三

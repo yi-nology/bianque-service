@@ -53,6 +53,12 @@ type SessionAPI interface {
 	InjectInputWithFiles(sessionID, text string, files []InboundFile) error
 }
 
+// RequirementHook 需求自动建档钩子（M1b 来源三通道；消费侧窄接口，本包保持平面
+// 叶子——实现方在 service/im 适配层桥到需求域服务）。nil=关闭，行为与接线前逐字一致。
+type RequirementHook interface {
+	OnSessionFromIM(ctx context.Context, channel, msgID, teamID, sessionID string)
+}
+
 // ChannelDefaults 通道默认参数（首轮建会话用；来自通道配置）。
 type ChannelDefaults struct {
 	Entry  string // 缺省 incident
@@ -146,6 +152,7 @@ type Manager struct {
 	db       *gorm.DB
 	sessions SessionAPI
 	intake   IntakeGate
+	reqHook  RequirementHook
 	defaults map[string]ChannelDefaults
 
 	mu      sync.Mutex
@@ -171,6 +178,9 @@ func NewManager(db *gorm.DB, sessions SessionAPI) *Manager {
 // 调试件走此路径——真实通道经 Resync（批次九十三 DB 化动态生命周期）。
 // SetIntake 装配入口准入闸（nil = 不判，存量行为）。
 func (m *Manager) SetIntake(g IntakeGate) { m.intake = g }
+
+// SetRequirementHook 注入需求自动建档钩子（M1b；nil=关闭）。
+func (m *Manager) SetRequirementHook(h RequirementHook) { m.reqHook = h }
 
 func (m *Manager) Register(ch Channel, defaults ChannelDefaults) {
 	m.mu.Lock()
@@ -506,6 +516,11 @@ func (m *Manager) resolveBinding(ctx context.Context, msg InboundMessage, def Ch
 	}
 	if err != nil {
 		return nil, err
+	}
+	// 需求自动建档（M1b 来源三通道）：best-effort——失败留痕不炸本轮诊断；
+	// msg.MsgID 为空（通道不给）则跳过（无稳定事件身份不做弱幂等）。
+	if m.reqHook != nil && msg.MsgID != "" {
+		m.reqHook.OnSessionFromIM(ctx, msg.Channel, msg.MsgID, def.TeamID, sid)
 	}
 	nb, err := repo.UpsertImBindingMeta(ctx, m.db, &model.ImBinding{
 		BindKey: key, SessionID: sid, Creator: creator,

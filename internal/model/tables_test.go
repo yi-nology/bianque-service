@@ -77,6 +77,8 @@ var registrations = []interface{ TableName() string }{
 	EffectAction{}, EffectResource{},
 	// 持久会话引擎（批714，kernel checkpoint.StoreCAS + eventbus.Store 的 GORM 落点）
 	EngineSnapshot{}, EngineEvent{},
+	// 需求域（M1b，bq_requirement；creator 隔离自动罩 + ShapeOwnerOrTeam 读面）
+	Requirement{},
 	// 记忆域
 	MemoryAtom{}, MemoryEntity{}, MemoryAlias{}, MemorySubjectPage{},
 	// IM 通道域

@@ -2,7 +2,9 @@
 package bianque
 
 import (
+	"context"
 	"encoding/json"
+	"fmt"
 	"strconv"
 	"strings"
 	"time"
@@ -14,6 +16,7 @@ import (
 	automation "git.enjoye.top/enjoydream/bianque/biz/model/automation"
 	chain "git.enjoye.top/enjoydream/bianque/biz/model/chain"
 	expert "git.enjoye.top/enjoydream/bianque/biz/model/expert"
+	requirement "git.enjoye.top/enjoydream/bianque/biz/model/requirement"
 	session "git.enjoye.top/enjoydream/bianque/biz/model/session"
 	ticket "git.enjoye.top/enjoydream/bianque/biz/model/ticket"
 	"git.enjoye.top/enjoydream/bianque/internal/agents"
@@ -465,4 +468,43 @@ func ticketSourceViewOf(s *model.TicketSource) *ticket.TicketSourceView {
 		v.LastPollAt = isoTime(*s.LastPollAt)
 	}
 	return v
+}
+
+// toRequirementView requirement row -> IDL view (M1b). sessionIDs non-nil only
+// for the detail endpoint; runState derived badge (empty = idle).
+func toRequirementView(row *model.Requirement, sessionIDs []string, runState string) *requirement.RequirementView {
+	v := &requirement.RequirementView{
+		Title:         row.Title,
+		Status:        row.Status,
+		Priority:      row.Priority,
+		Owner:         optStr(row.Owner),
+		DeliveryState: optStr(row.DeliveryState),
+		SourceType:    row.SourceType,
+		TeamSlug:      optStr(row.TeamID),
+		RunState:      optStr(runState),
+		RequirementID: int64(row.ID),
+		CreatedAt:     isoTime(row.CreatedAt),
+		UpdatedAt:     isoTime(row.UpdatedAt),
+	}
+	if row.SourceType != "manual" {
+		v.SourceRef = optStr(row.SourceRef)
+	}
+	if sessionIDs != nil {
+		v.SessionIds = append([]string(nil), sessionIDs...)
+	}
+	return v
+}
+
+// toRequirementViews bulk mapping with derived run states (service-backed).
+func toRequirementViews(svc *service.RequirementSvc, ctx context.Context, items []model.Requirement, sessionIDs map[string][]string) []*requirement.RequirementView {
+	ids := make([]string, 0, len(items))
+	for i := range items {
+		ids = append(ids, fmt.Sprintf("%d", items[i].ID))
+	}
+	runStates, _ := svc.RunStates(ctx, ids)
+	views := make([]*requirement.RequirementView, 0, len(items))
+	for i := range items {
+		views = append(views, toRequirementView(&items[i], sessionIDs[fmt.Sprintf("%d", items[i].ID)], runStates[fmt.Sprintf("%d", items[i].ID)]))
+	}
+	return views
 }

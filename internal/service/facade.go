@@ -47,6 +47,7 @@ import (
 	"git.enjoye.top/enjoydream/bianque/internal/service/inventory"
 	"git.enjoye.top/enjoydream/bianque/internal/service/overview"
 	"git.enjoye.top/enjoydream/bianque/internal/service/plugin"
+	"git.enjoye.top/enjoydream/bianque/internal/service/requirement"
 	"git.enjoye.top/enjoydream/bianque/internal/service/resourcegraph"
 	"git.enjoye.top/enjoydream/bianque/internal/service/runbook"
 	"git.enjoye.top/enjoydream/bianque/internal/service/session"
@@ -110,6 +111,14 @@ type ExpertRow = expert.ExpertRow
 type ExpertSoulRow = expert.ExpertSoulRow
 type ExpertSvc = expert.ExpertSvc
 type FeedbackSvc = session.FeedbackSvc
+
+type RequirementSvc = requirement.RequirementSvc
+
+type RequirementEnsurer = requirement.Ensurer
+
+type RequirementUpdateInput = requirement.UpdateInput
+
+type RequirementEnsureInput = requirement.EnsureInput
 type GovSettings = settings.GovSettings
 type HostProbe = hostdiag.HostProbe
 type HostSvc = hostdiag.HostSvc
@@ -256,6 +265,10 @@ var NewAlertRouteSvc = alert.NewAlertRouteSvc
 var NewAlertSvc = alert.NewAlertSvc
 var NewApprovalSecret = approval.NewApprovalSecret
 var NewApprovalSvc = approval.NewApprovalSvc
+
+var NewRequirementSvc = requirement.NewRequirementSvc
+
+var NewSessionAPIWithRequirements = im.NewSessionAPIWithRequirements
 var NewArtifactSvc = content.NewArtifactSvc
 var NewAssetScopeSvc = assetscope.New
 var NewAssetSvc = asset.NewAssetSvc

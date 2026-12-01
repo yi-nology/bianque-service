@@ -24,13 +24,15 @@ import (
 // 增删改启停，写后 Resync 动态生效。装包≠开洞：全空时不拉起平面。
 func setupIMPlane(rootCtx context.Context, cfg *conf.Config, app *bootstrap.App, db *gorm.DB,
 	sessions *service.SessionSvc, attSvc *service.AttachmentSvc, credStore *credentials.Store,
-	bus *eventbus.Bus, log logx.Logger) *service.ImSvc {
+	bus *eventbus.Bus, reqSvc *service.RequirementSvc, log logx.Logger) *service.ImSvc {
 	var imLoop *im.LoopbackChannel
 	var imMgr *im.Manager
 	imSvc := service.NewImSvc(db, nil, nil, credStore, bus)
 	imDBRows, _ := repo.ListImChannels(rootCtx, db)
 	if cfg.IM.Loopback || cfg.IM.Enabled || cfg.IM.LoopbackMember || len(imDBRows) > 0 {
-		imMgr = im.NewManager(db, service.NewSessionAPI(sessions, db, attSvc))
+		api, reqHook := service.NewSessionAPIWithRequirements(sessions, db, attSvc, reqSvc)
+		imMgr = im.NewManager(db, api)
+		imMgr.SetRequirementHook(reqHook)
 		if cfg.IM.Loopback {
 			imLoop = im.NewLoopback("loopback")
 			imMgr.Register(imLoop, im.ChannelDefaults{Entry: "incident", Host: "localhost"})

@@ -136,7 +136,30 @@
 
 **E2（oekit/timertask）**——现状：Task（interface.go:34-47）无 trace 字段；processTask（local.go:328-331）用后端自造 ctx 调 handler，Send 时 ctx 全丢；根包日志仅 slog.Default（logging.go:14-19）。建议：Task 增 TraceID（Send 时从 ctx 提取落 Task），执行时 ContextWith 回注 handler ctx；redis 后端随 member JSON 天然持久化。宿主过渡：HandleFire 入口自建 ctx 桥。
 
-### 0.3.3 补充钉实（§8.6 之外的新事实）
+### 0.3.3 M1b 状态机重对成文（LoopForge 对读订正 4 落地，2026-12-02 批741）
+
+§4.1 原状态机 `pending→running→awaiting_approval→delivered→failed/cancelled`（运行态照搬）
+**作废**，按对读订正 4 重对为（实现于 internal/service/requirement，判据表钉测试）：
+
+- **status = 工作流态**（落表）：`open(待处理) → in_progress(处理中) → done(已闭环) | failed(失败关闭) | cancelled(终态)`；
+  done 仅经交付判定端点（报告确认/工单回写回执）可达——闭环必须过交付口径；cancelled 终态
+- **delivery_state = 交付判定独立维度**（落表）：`''/delivered/reopened`——done 后挂新会话=复发
+  （in_progress+reopened），工单复开/复发语义与 LoopForge DeliveryState 同构
+- **运行态不落表**：running/awaiting_approval/pending_clarify 从关联会话派生
+  （RequirementSvc.RunStates），看板徽标消费；LoopForge 同构（运行态由 run 推导）
+- 合法迁移表（闭集）：open→in_progress|cancelled|failed；in_progress→cancelled|failed；
+  done→in_progress(复发)|cancelled；failed→in_progress|cancelled；cancelled 终态
+- 删除前置：有关联会话 409+原因；force=解除关联后删行（会话历史保留）
+- 三通道自动建档幂等：部分唯一索引 (source_type,source_ref) WHERE <>manual（迁移 0007）；
+  source_ref 推导=wh:<源>:<sha256(input)[:16]> / ticket:<源>:<工单键> / im:<通道>:<消息ID>
+  （G59 定义钉死）；风暴限流=沿用各通道摄取层既有 per-source/per-channel 限频
+- 新表登记：bq_requirement（ShapeOwnerOrTeam 新形状=creator OR 团队成员，无分享豁免）+
+  tenant manifest 重生成 + 普查 13 表；creator 隔离 gormx/tenant 自动罩
+- 来源三通道接线：webhook（deliver 后 best-effort）+ ticket（建链后 best-effort）+ im
+  （internal/im Manager 消费侧 RequirementHook，SessionAPI 面零变更；msg.MsgID 为空跳过=
+  无稳定身份不做弱幂等）
+
+### 0.3.4 补充钉实（§8.6 之外的新事实）
 
 - 前端仓批B3/C3/C5/C6 已适配批B1 {items,next_cursor} 破坏性变更与 delegate UI（前端 main 已推），后端+前端契约同窗成立。
 - 批740 台账行 65529c1d 记录十七任务终审闭环；本程序 M1a 验收=继承批740 验收（全量 0 FAIL+lint 0+43 实弹契约指纹）。

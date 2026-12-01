@@ -72,5 +72,6 @@ func migrateModels() []any {
 		&model.EffectResource{},
 		&model.EngineSnapshot{},
 		&model.EngineEvent{},
+		&model.Requirement{},
 	}
 }

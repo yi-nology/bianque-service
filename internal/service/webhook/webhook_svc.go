@@ -20,6 +20,8 @@ package webhook
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -40,6 +42,7 @@ import (
 	"git.enjoye.top/enjoydream/bianque/internal/service/common"
 	"git.enjoye.top/enjoydream/bianque/internal/service/content"
 	"git.enjoye.top/enjoydream/bianque/internal/service/identity"
+	"git.enjoye.top/enjoydream/bianque/internal/service/requirement"
 	"git.enjoye.top/enjoydream/bianque/internal/service/session"
 )
 
@@ -91,6 +94,8 @@ type WebhookSvc struct {
 	sessions *session.SessionSvc
 	memory   *content.MemorySvc // sink=memory 沉淀面（SetMemory 注入；nil 时该类源报 error 留痕）
 	teams    *identity.TeamSvc  // 团队域（批次一百一十二入口平面团队化收官；可 nil=退化 global 语义)
+	// requirements 需求自动建档钩子（M1b 来源三通道；nil=关闭，行为与接线前逐字一致）。
+	requirements requirement.Ensurer
 	// svc 五段管道（限频/鉴权/过滤/模板/留痕）。
 	svc *eventsrc.Service
 }
@@ -109,6 +114,9 @@ func newWebhookSvc(db *gorm.DB, sessions *session.SessionSvc, opts ...eventsrc.O
 
 // Close 兼容占位：上游限频窗口按源惰性建、无常驻后台协程（进程退出即回收）。
 func (s *WebhookSvc) Close() {}
+
+// SetRequirements 注入需求自动建档钩子（M1b 来源三通道；nil=关闭）。
+func (s *WebhookSvc) SetRequirements(r requirement.Ensurer) { s.requirements = r }
 
 // SetMemory 注入记忆面（sink=memory 沉淀用；批次九十一）。
 func (s *WebhookSvc) SetMemory(m *content.MemorySvc) { s.memory = m }
@@ -194,7 +202,37 @@ func (s *WebhookSvc) deliver(ctx context.Context, name, input string) (string, e
 			fmt.Printf("[webhook] 源 %s 产出会话 %s 落团队 %s 失败: %v\n", name, sess.SessionID, src.TeamID, terr)
 		}
 	}
+	// 需求自动建档（M1b 来源三通道）：source_ref=事件身份（源名+渲染后文本指纹，
+	// 同文重投=同事件去重命中）；best-effort，失败留痕不炸投递主流程。
+	s.ensureRequirementBestEffort(ctx, src, name, input, sess.SessionID)
 	return sess.SessionID, nil
+}
+
+// ensureRequirementBestEffort requirement auto-registration (M1b). source_ref =
+// wh:<source>:<sha256(input) prefix 16> -- same rendered text re-delivered hits
+// the same row (idempotent); distinct events differ. Creator carries the
+// webhook machine identity so owner joins and tenant scope align.
+func (s *WebhookSvc) ensureRequirementBestEffort(ctx context.Context, src *model.WebhookSource, name, input, sessionID string) {
+	if s.requirements == nil {
+		return
+	}
+	sum := sha256.Sum256([]byte(input))
+	ref := fmt.Sprintf("wh:%s:%s", name, hex.EncodeToString(sum[:])[:16])
+	title := strings.TrimSpace(input)
+	if idx := strings.IndexAny(title, "\r\n"); idx > 0 {
+		title = title[:idx]
+	}
+	_, _, err := s.requirements.EnsureFromSource(ctx, requirement.EnsureInput{
+		SourceType: model.ReqSourceWebhook,
+		SourceRef:  ref,
+		Title:      title,
+		TeamID:     src.TeamID,
+		SessionID:  sessionID,
+		Creator:    model.CreatorWebhook + src.Name,
+	})
+	if err != nil {
+		fmt.Printf("[webhook] 源 %s 需求自动建档失败（session=%s）: %v\n", name, sessionID, err)
+	}
 }
 
 // sinkError Sink 错误包装：上游会把 sink 失败统一裹成 ErrSink（500「事件投递失败」），

@@ -46,6 +46,7 @@ import (
 	memory "git.enjoye.top/enjoydream/bianque/biz/model/memory"
 	overview "git.enjoye.top/enjoydream/bianque/biz/model/overview"
 	plugin "git.enjoye.top/enjoydream/bianque/biz/model/plugin"
+	requirement "git.enjoye.top/enjoydream/bianque/biz/model/requirement"
 	resourcegraph "git.enjoye.top/enjoydream/bianque/biz/model/resourcegraph"
 	session "git.enjoye.top/enjoydream/bianque/biz/model/session"
 	settings "git.enjoye.top/enjoydream/bianque/biz/model/settings"
@@ -7082,4 +7083,235 @@ func HostSuggest(ctx context.Context, c *app.RequestContext) {
 		})
 	}
 	mw.SuccessResp(c, resp)
+}
+
+// ListRequirements 需求列表（M1b）：keyset 分页（批B1 镜像口径）?cursor=&limit=&status=&team=&priority=。
+// @router /api/v1/requirements [GET]
+func ListRequirements(ctx context.Context, c *app.RequestContext) {
+	if blockedShareReader(ctx, c) {
+		return
+	}
+	if !requireLogin(ctx, c) {
+		return
+	}
+	limit := 50
+	if v, err2 := strconv.Atoi(c.Query("limit")); err2 == nil && v > 0 {
+		limit = v
+	}
+	if limit > 200 {
+		limit = 200
+	}
+	items, next, err := deps.Requirements.ListPage(ctx, viewerOf(c),
+		c.Query("cursor"), limit,
+		strings.TrimSpace(c.Query("status")), strings.TrimSpace(c.Query("team")),
+		strings.TrimSpace(c.Query("priority")))
+	if err != nil {
+		failCoded(ctx, c, err)
+		return
+	}
+	views := toRequirementViews(deps.Requirements, ctx, items, nil)
+	mw.SuccessResp(c, &requirement.RequirementList{Items: views, NextCursor: next})
+}
+
+// GetRequirementBoard 看板聚合（M1b）：状态列计数 + 活跃需求派生运行态徽标
+// （非终态列按首屏游标取样；终态列无运行会话语义不派生）。
+// @router /api/v1/requirements/board [GET]
+func GetRequirementBoard(ctx context.Context, c *app.RequestContext) {
+	if blockedShareReader(ctx, c) {
+		return
+	}
+	if !requireLogin(ctx, c) {
+		return
+	}
+	counts, err := deps.Requirements.Board(ctx, viewerOf(c))
+	if err != nil {
+		failCoded(ctx, c, err)
+		return
+	}
+	items, _, lerr := deps.Requirements.ListPage(ctx, viewerOf(c), "", 50, "", "", "")
+	if lerr != nil {
+		failCoded(ctx, c, lerr)
+		return
+	}
+	views := toRequirementViews(deps.Requirements, ctx, items, nil)
+	runStatesWire := make(map[string]string, len(views))
+	for i := range views {
+		if views[i].RunState != nil {
+			runStatesWire[fmt.Sprintf("%d", views[i].RequirementID)] = *views[i].RunState
+		}
+	}
+	mw.SuccessResp(c, &requirement.RequirementBoard{Counts: counts, RunStates: runStatesWire})
+}
+
+// GetRequirement 需求详情（M1b）：含关联会话清单与派生运行态。
+// @router /api/v1/requirements/:requirement_id [GET]
+func GetRequirement(ctx context.Context, c *app.RequestContext) {
+	if blockedShareReader(ctx, c) {
+		return
+	}
+	if !requireLogin(ctx, c) {
+		return
+	}
+	var req requirement.GetRequirementReq
+	if !bindReq(c, &req, "请求参数非法") {
+		return
+	}
+	row, ids, err := deps.Requirements.Get(ctx, uint64(req.RequirementID), viewerOf(c))
+	if err != nil {
+		failCoded(ctx, c, err)
+		return
+	}
+	mw.SuccessResp(c, toRequirementView(row, ids, requirementRunState(deps.Requirements, ctx, row)))
+}
+
+// requirementRunState single-row derived run state helper.
+func requirementRunState(svc *service.RequirementSvc, ctx context.Context, row *model.Requirement) string {
+	states, _ := svc.RunStates(ctx, []string{fmt.Sprintf("%d", row.ID)})
+	return states[fmt.Sprintf("%d", row.ID)]
+}
+
+// CreateRequirement 手动建需求（M1b）：登录态；分享 token 不配建（分享只读，同会话先例）；
+// owner 缺省=创建者本人（建单即认领，LoopForge 语义）。
+// @router /api/v1/requirements [POST]
+func CreateRequirement(ctx context.Context, c *app.RequestContext) {
+	if blockedShareReader(ctx, c) {
+		return
+	}
+	if !requireLogin(ctx, c) {
+		return
+	}
+	var req requirement.CreateRequirementReq
+	if !bindReq(c, &req, "请求体非法") {
+		return
+	}
+	viewer := viewerOf(c)
+	owner := ""
+	if req.Owner != nil {
+		owner = *req.Owner
+	}
+	if owner == "" {
+		owner = viewer.Identity
+	}
+	row, err := deps.Requirements.Create(ctx, req.Title, req.Priority, owner, req.TeamSlug, viewer)
+	if err != nil {
+		failCoded(ctx, c, err)
+		return
+	}
+	mw.SuccessResp(c, &requirement.RequirementActionView{Requirement: toRequirementView(row, nil, "")})
+}
+
+// UpdateRequirement 改字段/状态迁移（M1b）：非法迁移 409（legalTransition 闭集表）。
+// @router /api/v1/requirements/:requirement_id/update [POST]
+func UpdateRequirement(ctx context.Context, c *app.RequestContext) {
+	if blockedShareReader(ctx, c) {
+		return
+	}
+	if !requireLogin(ctx, c) {
+		return
+	}
+	var req requirement.UpdateRequirementReq
+	if !bindReq(c, &req, "请求体非法") {
+		return
+	}
+	in := service.RequirementUpdateInput{
+		Title: req.Title, Priority: req.Priority, Owner: req.Owner, Status: req.Status,
+	}
+	row, err := deps.Requirements.Update(ctx, uint64(req.RequirementID), viewerOf(c), in)
+	if err != nil {
+		failCoded(ctx, c, err)
+		return
+	}
+	mw.SuccessResp(c, &requirement.RequirementActionView{Requirement: toRequirementView(row, nil, requirementRunState(deps.Requirements, ctx, row))})
+}
+
+// DeliverRequirement 交付判定（M1b）：报告确认/工单回写回执 → done+delivered；幂等。
+// @router /api/v1/requirements/:requirement_id/deliver [POST]
+func DeliverRequirement(ctx context.Context, c *app.RequestContext) {
+	if blockedShareReader(ctx, c) {
+		return
+	}
+	if !requireLogin(ctx, c) {
+		return
+	}
+	var req requirement.GetRequirementReq
+	if !bindReq(c, &req, "请求参数非法") {
+		return
+	}
+	row, err := deps.Requirements.Deliver(ctx, uint64(req.RequirementID), viewerOf(c))
+	if err != nil {
+		failCoded(ctx, c, err)
+		return
+	}
+	mw.SuccessResp(c, &requirement.RequirementActionView{Requirement: toRequirementView(row, nil, requirementRunState(deps.Requirements, ctx, row))})
+}
+
+// LinkRequirement 关联会话（M1b）：会话可见性经 sessGuard（与既有会话端点同闸）；
+// done 需求挂新会话=复发（in_progress+reopened）。
+// @router /api/v1/requirements/:requirement_id/link [POST]
+func LinkRequirement(ctx context.Context, c *app.RequestContext) {
+	if blockedShareReader(ctx, c) {
+		return
+	}
+	if !requireLogin(ctx, c) {
+		return
+	}
+	var req requirement.LinkRequirementReq
+	if !bindReq(c, &req, "请求体非法") {
+		return
+	}
+	if !sessGuard(ctx, c, req.SessionID) {
+		return
+	}
+	if err := deps.Requirements.LinkSession(ctx, uint64(req.RequirementID), req.SessionID, viewerOf(c)); err != nil {
+		failCoded(ctx, c, err)
+		return
+	}
+	mw.SuccessResp(c, &requirement.RequirementActionView{})
+}
+
+// UnlinkRequirement 解除关联（M1b）：幂等（已解除=成功）；挂他需求=409。
+// @router /api/v1/requirements/:requirement_id/unlink [POST]
+func UnlinkRequirement(ctx context.Context, c *app.RequestContext) {
+	if blockedShareReader(ctx, c) {
+		return
+	}
+	if !requireLogin(ctx, c) {
+		return
+	}
+	var req requirement.UnlinkRequirementReq
+	if !bindReq(c, &req, "请求体非法") {
+		return
+	}
+	if !sessGuard(ctx, c, req.SessionID) {
+		return
+	}
+	if err := deps.Requirements.UnlinkSession(ctx, uint64(req.RequirementID), req.SessionID, viewerOf(c)); err != nil {
+		failCoded(ctx, c, err)
+	}
+	mw.SuccessResp(c, &requirement.RequirementActionView{})
+}
+
+// DeleteRequirement 删除（M1b）：正常删除要求零关联会话（409+原因）；force=true
+// 解除全部关联后删行（会话历史保留，执行数据=关联位清空）。
+// @router /api/v1/requirements/:requirement_id/delete [POST]
+func DeleteRequirement(ctx context.Context, c *app.RequestContext) {
+	if blockedShareReader(ctx, c) {
+		return
+	}
+	if !requireLogin(ctx, c) {
+		return
+	}
+	var req requirement.DeleteRequirementReq
+	if !bindReq(c, &req, "请求参数非法") {
+		return
+	}
+	force := false
+	if req.Force != nil {
+		force = *req.Force
+	}
+	if err := deps.Requirements.Delete(ctx, uint64(req.RequirementID), viewerOf(c), force); err != nil {
+		failCoded(ctx, c, err)
+		return
+	}
+	mw.SuccessResp(c, new(common.EmptyResp))
 }

@@ -154,8 +154,8 @@ modules:
     managed: true
   - id: errcode
     roots: [internal/errcode]
-    # 机器可读错误码词表单源（批A2/批739 收编 GitHub 线）：纯叶子层——只依赖
-    # stdlib 与 oekit/pkg/errors（BizError 桥接），零仓内模块依赖。
+    # 机器可读错误码词表单源（批A2/批740 契约线；批739 合并轮登记去重）：纯叶子层——只依赖
+    # stdlib 与 oekit/pkg/errors（BizError 桥接），零仓内模块依赖；消费方=service（批B/C）与 biz/handler（批A2/A3）。
     requires: [ext:github.com/oekit/pkg]
     owner: platform
     managed: true
@@ -187,11 +187,6 @@ modules:
     # 下沉 fsutil 叶层，markettool 摘除 service 边，方向转为 service→markettool）；
     # +fsutil（CopyDir 单源所在叶层）。
     requires: [model, repo, memstore, conf, agents, engine, llm, credentials, auth, accesslog, mcpclient, metrics, im, approvaltoken, skills, egress, redact, dialect, kbgroup, policyver, admission, intake, mandate, effects, markettool, fsutil, errcode, ext:github.com/oagentkit, ext:github.com/yi-nology/goagent-runtime, ext:github.com/yi-nology/goagent-kernel, ext:github.com/oekit, ext:github.com/oagentkit, ext:github.com/yi-nology/goagent-runtime, ext:github.com/yi-nology/goagent-kernel, ext:github.com/yi-nology/gopkg]
-    owner: platform
-    managed: true
-  - id: errcode
-    roots: [internal/errcode]
-    requires: [ext:github.com/oekit] # 错误码枚举单源与 BizError 桥（批A2）：纯叶子层，只认 oekit/pkg/errors，零内部模块依赖；消费方=service（批B/C）与 biz/handler（批A2/A3）
     owner: platform
     managed: true
   - id: fsutil

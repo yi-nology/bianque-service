@@ -437,22 +437,6 @@ func (f *Finalizer) FinalizeCancelled(db *gorm.DB, sess *model.Session, extra ma
 	f.flushFinalizeOutbox(dctx, db)
 }
 
-// finalizeSteered 接管收尾：流程产出作废为环节摘要（接管消息才是下一轮主语），迁移回
-// created 续跑（与自动续跑同一管线）。供 contract.ErrSteered 错误路径与成功收尾段复用。
-func (f *Finalizer) FinalizeSteered(ctx context.Context, db *gorm.DB, sess *model.Session) (string, error) {
-	// P1-3：接管摘要附被中断环节清单——接管消息开新轮时，上一轮结论槽（即本报告）
-	// 让 LLM 知道哪些环节半途而废。
-	_ = repo.SetSessionFinal(ctx, db, sess.SessionID,
-		steeredReport(ctx, db, sess.SessionID)+f.Queue().InterruptedStepsNote(ctx, db, sess.SessionID, false), nil)
-	if ok, _ := repo.UpdateSessionStatus(ctx, db, sess.SessionID, model.SessionRunning, model.SessionCreated); ok {
-		f.Publisher().Pub(sess.SessionID, sess.CaseID, nil, eventbus.EventSessionFinished, "info",
-			map[string]any{"status": model.SessionCancelled, "steered": true, "continued": true})
-		return model.SessionCreated, nil
-	}
-	// 迁移零行 = 他路已接手：不再写任何东西。
-	return "", nil
-}
-
 // finalizeTimedOut 会话级超时收敛：timed_out 终态 + 超时说明报告。final 非空时保留
 // 超时前已完成的降级产物（结果存疑显性化）；终态事件带 timed_out 供 FR-12/自动化链路
 // 消费（notifier/automation_svc 既有分支直接复用）。等待审批亦计入时限——审批单自身

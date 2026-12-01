@@ -42,6 +42,10 @@ type ApprovalGate interface {
 	// approve-what-you-execute。只传不存；一次性由 ConsumeToken（先核销后派发）
 	// 与工具侧 nonce 消费共同保证。审批单须已 approved。
 	MintExecToken(ctx context.Context, approvalID, host string, cmds []string) (string, error)
+	// RedeemExecNonce mint 执行凭据的一次性核销（M1d 派发站闸）：派发
+	// run_approved_command 前调用；false = 重放或凭据不可信（确定性拒绝派发）。
+	// 表层持久（bq_exec_nonce），跨重启/跨副本有效；工具侧进程内 nonce 为第二层。
+	RedeemExecNonce(ctx context.Context, host, approvalID, command, token string) (bool, error)
 	// HasSamePlanHash 该案例是否已提交过相同方案哈希（防驳回后原样重提）。
 	HasSamePlanHash(ctx context.Context, caseID, planHash string) (bool, error)
 	// DecideSystem 操作审计门的策略代批（auto/full 矩阵放行）：决策者=system_policy，

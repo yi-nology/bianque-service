@@ -255,3 +255,43 @@ func TestApprovedExecToolSkipSlot(t *testing.T) {
 		t.Fatalf("耗尽应 INVALID_TOKEN 拒绝: %s", out3)
 	}
 }
+
+// redeemGateStub M1d 派发闸桩：只实现核销（其余经既有 gateStub 兜底或内嵌接口）。
+type redeemGateStub struct {
+	results               []bool
+	contract.ApprovalGate // 内嵌 nil 接口：仅 RedeemExecNonce 被派发闸调用
+}
+
+func (g *redeemGateStub) RedeemExecNonce(_ context.Context, _, _, _, _ string) (bool, error) {
+	r := g.results[0]
+	g.results = g.results[1:]
+	return r, nil
+}
+
+// TestApprovedExecAdapterReplayRefusal M1d 派发站闸：核销 false = 重放拒，
+// 不触达 ask-ops 子进程；nil gate = 旧形态零行为变化。
+func TestApprovedExecAdapterReplayRefusal(t *testing.T) {
+	ask := &fakeAskTool{resps: []string{okPayload("ran", 0)}}
+	adapter := &approvedExecTool{ask: ask, approvalID: "appr-1", host: "web-1",
+		tokens: []string{"tok-1"}, timeoutSec: 120,
+		gate: &redeemGateStub{results: []bool{false}}}
+	args, _ := json.Marshal(map[string]string{"host": "web-1", "command": "cmd"})
+	out, err := adapter.InvokableRun(context.Background(), string(args))
+	if err != nil {
+		t.Fatalf("refusal must be deterministic (no transport error): %v", err)
+	}
+	if !strings.Contains(out, "INVALID_TOKEN") || !strings.Contains(out, "重放拒绝") {
+		t.Fatalf("want INVALID_TOKEN replay refusal, got %s", out)
+	}
+	if len(ask.calls) != 0 {
+		t.Fatalf("subprocess must not be reached, calls=%v", len(ask.calls))
+	}
+
+	// nil gate = 旧行为（直接派发，不经核销）
+	legacy := &approvedExecTool{ask: &fakeAskTool{resps: []string{okPayload("ran", 0)}},
+		approvalID: "appr-1", host: "web-1", tokens: []string{"tok-1"}, timeoutSec: 120}
+	out, err = legacy.InvokableRun(context.Background(), string(args))
+	if err != nil || !strings.Contains(out, "success") {
+		t.Fatalf("nil gate must dispatch directly: %v %s", err, out)
+	}
+}

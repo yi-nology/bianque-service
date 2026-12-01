@@ -60,6 +60,12 @@ type Session struct {
 	// RequirementID 关联需求（M1b，spec §4.1 B5 翻转 FK：需求跨会话、会话可关联/
 	// 更换/解除需求）。空=未关联。AutoMigrate 纯加列（批734 双活窗纪律）。
 	RequirementID string `gorm:"size:64;index" json:"requirement_id,omitempty"`
+	// ClaimToken/LeaseUntil 认领租约地基（M1d，spec §5A；AutoMigrate 纯加列）：
+	// 认领时铸造 token+租约（taskboard 语义：token 由存储铸造、续期不递增），
+	// LeaseUntil 零值=不限期（taskboard.LeaseHeld 同口径）。本批资格判定不动
+	//（owner 语义照旧），租约列为摘门裁定预留活判据。
+	ClaimToken string    `gorm:"size:64" json:"claim_token,omitempty"`
+	LeaseUntil time.Time `json:"lease_until,omitempty"`
 	// PolicyMode 执行策略模式（spec 2026-09-14-policy-modes-audit-gate-design）：
 	// confirm（缺省，变更前确认）| auto（低风险系统代批）| plan（只审不执行）| full（L1-L3 代批）。
 	// 空 = confirm。运行中可切换（批次二百五十 SetPolicyMode，下一轮生效；审批分离开启

@@ -12,8 +12,10 @@ import (
 
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/policyver"
+	"github.com/oekit/authx/uidgen"
 	"github.com/oekit/pkg/timex"
 	"github.com/yi-nology/goagent-kernel/contract"
+	kstaskboard "github.com/yi-nology/goagent-kernel/taskboard"
 	"gorm.io/gorm"
 )
 
@@ -340,8 +342,9 @@ func ListAllRunningSessions(ctx context.Context, db *gorm.DB, limit int) ([]mode
 func ClaimPendingSessions(ctx context.Context, db *gorm.DB, owner string, limit int) ([]model.Session, error) {
 	if db.Name() == "postgres" {
 		var claimed []model.Session
+		now := time.Now()
 		err := db.WithContext(ctx).Raw(`
-			UPDATE bq_session SET owner = ?
+			UPDATE bq_session SET owner = ?, claim_token = ?, lease_until = ?
 			WHERE id IN (
 				SELECT id FROM bq_session
 				WHERE status = ? AND (owner = '' OR owner IS NULL OR owner = ?)
@@ -353,7 +356,7 @@ func ClaimPendingSessions(ctx context.Context, db *gorm.DB, owner string, limit 
 				ORDER BY priority ASC, id ASC LIMIT ?
 				FOR UPDATE SKIP LOCKED
 			) RETURNING *`,
-			owner, model.SessionCreated, owner, InputAdmitted, limit).
+			owner, uidgen.RandomHex(12), now.Add(ClaimLeaseTTL), model.SessionCreated, owner, InputAdmitted, limit).
 			Scan(&claimed).Error
 		return claimed, err
 	}
@@ -369,11 +372,15 @@ func ClaimPendingSessions(ctx context.Context, db *gorm.DB, owner string, limit 
 	}
 	var claimed []model.Session
 	for _, s := range candidates {
+		token := uidgen.RandomHex(12)
+		until := time.Now().Add(ClaimLeaseTTL)
 		res := db.WithContext(ctx).Model(&model.Session{}).
 			Where("id = ? AND status = ? AND (owner = '' OR owner IS NULL OR owner = ?)", s.ID, model.SessionCreated, owner).
-			Update("owner", owner)
+			Updates(map[string]any{"owner": owner, "claim_token": token, "lease_until": until})
 		if res.Error == nil && res.RowsAffected > 0 {
 			s.Owner = owner
+			s.ClaimToken = token
+			s.LeaseUntil = until
 			claimed = append(claimed, s)
 		}
 	}
@@ -814,4 +821,31 @@ func ListRecentHostExperts(ctx context.Context, db *gorm.DB, host, excludeSessio
 		Order("updated_at DESC").Limit(limit).
 		Pluck("pinned_expert", &out).Error
 	return out, err
+}
+
+// ClaimLeaseTTL 认领租约缺省时限（M1d）：派发循环每拍续期（30s ≈ 100 拍 @300ms），
+// 持有者进程死亡后租约过期 → SessionLeaseHeld=false（摘门裁定的活判据）。
+const ClaimLeaseTTL = 30 * time.Second
+
+// SessionLeaseHeld 认领租约活持有判据（M1d）：**单源 = kernel taskboard.LeaseHeld**
+// （issue #335 的跨实现单点判据；宿主把会话行折成 Task 适配形状调用，不另写第二份
+// 等价判据）。owner 非空=claimed 态；LeaseUntil 零值=不限期按在持判。
+func SessionLeaseHeld(s *model.Session, now time.Time) bool {
+	state := kstaskboard.StateOpen
+	if s.Owner != "" {
+		state = kstaskboard.StateClaimed
+	}
+	return kstaskboard.LeaseHeld(kstaskboard.Task{
+		State: state,
+		Lease: kstaskboard.Lease{Until: s.LeaseUntil},
+	}, now)
+}
+
+// RenewSessionLeases 本副本在飞会话租约批量续期（M1d 派发循环每拍调用）：
+// owner=本副本且在飞态（running/waiting_approval）的行延长 lease_until。
+// 只续本副本在飞行——续期不是接管（taskboard renew 语义），claim_token 不动。
+func RenewSessionLeases(ctx context.Context, db *gorm.DB, owner string, ttl time.Duration) error {
+	return db.WithContext(ctx).Model(&model.Session{}).
+		Where("owner = ? AND status IN ?", owner, []string{model.SessionRunning, model.SessionWaitingApproval}).
+		Update("lease_until", time.Now().Add(ttl)).Error
 }

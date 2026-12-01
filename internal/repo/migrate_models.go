@@ -73,5 +73,6 @@ func migrateModels() []any {
 		&model.EngineSnapshot{},
 		&model.EngineEvent{},
 		&model.Requirement{},
+		&model.ExecNonce{},
 	}
 }

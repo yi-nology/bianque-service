@@ -767,7 +767,6 @@ func columnExists(ctx context.Context, db *gorm.DB, table, column string) (bool,
 	return n > 0, nil
 }
 
-
 // createRequirementSourceIndex 需求自动来源幂等索引（M1b，spec §4.1 E15/F25）：
 // 部分唯一索引只约束**自动来源**（webhook/ticket/im）的 (source_type, source_ref)，
 // 手动行（source_type='manual'，source_ref 恒空）不受约束——否则手动建两条同类

@@ -72,6 +72,12 @@ func (d *Dispatcher) Loop(ctx context.Context) {
 			}
 			free = cap(d.slots) - len(d.slots)
 		}
+		// 在飞租约续期（M1d 派发站闸，认领前执行）：本副本 running/waiting_approval
+		// 行的 lease_until 延长——租约列本批只记录不仲裁（资格判定不动），续期维持
+		// 「活持有」语义，为摘 leader 门裁定预留活判据（LeaseUntil 过期=可接管）。
+		if err := repo.RenewSessionLeases(ctx, d.db, d.instanceID, repo.ClaimLeaseTTL); err != nil && d.log != nil {
+			d.log.Warnf("在飞租约续期失败（下一拍重试）: %v", err)
+		}
 		claimed, err := repo.ClaimPendingSessions(ctx, d.db, d.instanceID, free)
 		if err != nil {
 			// 认领失败此前静默 continue：派发停摆（如 DB 抖动）完全不可见。

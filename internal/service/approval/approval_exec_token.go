@@ -21,6 +21,7 @@ import (
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
 	"git.enjoye.top/enjoydream/bianque/internal/service/common"
+	"github.com/oekit/gormx/tenant"
 )
 
 // execTokenTTL 派发执行凭据时效：一次性主保证在核销凭据（先核销后派发），
@@ -68,3 +69,16 @@ func (s *ApprovalSvc) MintExecToken(ctx context.Context, approvalID, host string
 // 随机密钥只在 NewApprovalSvc 内部生成，子进程侧无从知晓，受审通道会
 // fail-closed）。
 func NewApprovalSecret() string { return common.RandToken() }
+
+// RedeemExecNonce mint 执行凭据的一次性核销（M1d，派发站闸）：引擎在派发
+// run_approved_command 前调用——验签（MAC/时效/host/approval_id/cmd_hash 逐字
+// 绑定）通过后 INSERT 一次性核销行；false = 重放或凭据不可信（确定性拒绝派发，
+// 非传输错误）。工具侧进程内 nonce 保留为第二层；本表保证跨重启/跨副本的
+// durable 一次性（decide-token 的 CAS 面不覆盖 mint token——m0-verdicts #9）。
+func (s *ApprovalSvc) RedeemExecNonce(ctx context.Context, host, approvalID, command, token string) (bool, error) {
+	p, err := approvaltoken.Verify(string(s.secret), token, host, approvalID, []string{command}, time.Now())
+	if err != nil {
+		return false, nil // 凭据不可信：确定性拒绝（错误文案归工具侧逐字校验面）
+	}
+	return repo.RedeemExecNonceOneTime(tenant.WithoutScope(ctx), s.db, p.Nonce, approvalID)
+}

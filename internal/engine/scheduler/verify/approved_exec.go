@@ -49,6 +49,8 @@ type approvedExecTool struct {
 	tokens     []string
 	timeoutSec int
 	next       int
+	// gate mint 凭据一次性核销闸（M1d 派发站；nil=旧形态不核销——测试桩兼容）。
+	gate contract.ApprovalGate
 }
 
 // approvedResult askops runApprovedPayload 形态（工具侧裸 dict；错误形态 {"error":...}）。
@@ -97,6 +99,18 @@ func (a *approvedExecTool) InvokableRun(ctx context.Context, args string, _ ...t
 		// 部分放行（批736）：未放行步骤确定性跳过——成功形态携带 skipped 标记，
 		// 执行器循环继续（RealRun evidence 如实标注；不经 LLM 判断、不落目标机）。
 		return synthShellOK("[skipped] 该步骤未被本次审批放行（部分放行模式），未执行", 0), nil
+	}
+	// mint 凭据一次性核销（M1d 派发站闸）：表层持久（bq_exec_nonce），跨重启/
+	// 跨副本有效——工具侧进程内 nonce 为第二层。false = 重放或凭据不可信，
+	// 确定性拒绝派发（不触达目标机）。
+	if a.gate != nil {
+		ok, rerr := a.gate.RedeemExecNonce(ctx, a.host, a.approvalID, in.Command, tok)
+		if rerr != nil {
+			return "", rerr
+		}
+		if !ok {
+			return synthShellErr("INVALID_TOKEN", "执行凭据已被核销（重放拒绝），未执行"), nil
+		}
 	}
 	call, _ := json.Marshal(map[string]any{
 		"host": a.host, "command": in.Command,
@@ -226,7 +240,7 @@ func (v *Verifier) BuildExecutor(ctx context.Context, sess *model.Session, appro
 		toks = append(toks, tok)
 	}
 	sec := approvedTimeoutSeconds(contract.ExecTimeout(v.Deps()))
-	base := &approvedExecTool{ask: at, approvalID: approvalID, host: sess.Host, tokens: toks, timeoutSec: sec}
+	base := &approvedExecTool{ask: at, approvalID: approvalID, host: sess.Host, tokens: toks, timeoutSec: sec, gate: v.Deps().Gate}
 	return runner.WithTimeoutFor(max(contract.ExecTimeout(v.Deps()), time.Duration(sec+30)*time.Second), base),
 		"ask-ops/run_approved_command", nil
 }

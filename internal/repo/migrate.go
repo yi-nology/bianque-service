@@ -640,11 +640,18 @@ func addTeamColumnPostgres(ctx context.Context, db *gorm.DB) error {
 // eval_set/eval_run/automation）都是 per-user 私有面，语义就是行归属者 ⇒ 统一到
 // creator。AutoMigrate 表达不了改列名 ⇒ 归编号迁移（0005 同款判据）。
 //
-// 探测式条件 rename（幂等可重入）：新库 AutoMigrate 已按新 tag 直接建 creator 列
-// ⇒ 跳过；存量库 RENAME；两列并存/全无 = schema 漂移，fail-loud。
+// 探测式条件收敛（幂等可重入），三种形态三路径：
+//   - 只有 created_by（未滚过的存量库）⇒ RENAME（最快，数据零拷贝）；
+//   - 只有 creator（新库）⇒ 跳过；
+//   - **双列并存（created_by + creator）⇒ 收敛：UPDATE 补数据 + DROP 旧列**。
+//     这不是漂移，是必然中间态：GORM AutoMigrate「只加列不改名」铁律 ⇒ 带新 tag
+//     的 AutoMigrate 先行会给存量表补一个空 creator 列（rev48 首滚实弹：旧 pod
+//     在 RollingUpdate 双活窗口与新 pod 同跑迁移，AutoMigrate 加列成功、0006
+//     rename 撞双列 fail-loud 拒启 ⇒ atomic 回滚 ⇒ 库里留下加了一半的列）。
+//     收敛语义与 rename 等价（creator 最终含全部归属数据，created_by 消失）。
 //
 // 逆操作 Down 反向 rename（回滚到旧二进制前先 `bianque migrate down`——旧代码按
-// created_by 取列）。
+// created_by 取列；Down 只会见到 Up 成功后的单 creator 形态）。
 func unifyCreatedByToCreator(ctx context.Context, db *gorm.DB) error {
 	for _, tbl := range []string{
 		"bq_approval", "bq_session_share", "bq_artifact", "bq_eval_set", "bq_eval_run", "bq_automation",
@@ -668,7 +675,16 @@ func unifyCreatedByToCreator(ctx context.Context, db *gorm.DB) error {
 		}
 		switch {
 		case hasOld && hasNew:
-			return fmt.Errorf("迁移0006: %s 两列并存（created_by+creator），schema 漂移", tbl)
+			// 必然中间态收敛（AutoMigrate 先加列）：补数据 + 删旧列 ≡ rename。
+			// creator 空位补 created_by；creator 已有值（重入/半程）不覆盖。
+			if err := db.WithContext(ctx).Exec(fmt.Sprintf(
+				`UPDATE %s SET creator = created_by WHERE creator IS NULL OR creator = ''`, tbl)).Error; err != nil {
+				return err
+			}
+			if err := db.WithContext(ctx).Exec(
+				fmt.Sprintf(`ALTER TABLE %s DROP COLUMN created_by`, tbl)).Error; err != nil {
+				return err
+			}
 		case hasNew:
 			continue // 新库 AutoMigrate 已建 creator，幂等跳过
 		case hasOld:

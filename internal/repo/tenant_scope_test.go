@@ -185,6 +185,50 @@ func TestMigration0006Rename(t *testing.T) {
 	}
 }
 
+// TestMigration0006DualColumnConverge 双列中间态收敛（rev48 首滚实弹形态）：
+// AutoMigrate 先加空 creator 列 + created_by 带数据 ⇒ Up 必须收敛成单 creator 列
+// 且数据完整（rev48 二滚的解锁路径）。creator 已有值（半程重入）不覆盖。
+func TestMigration0006DualColumnConverge(t *testing.T) {
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{Logger: logger.Discard})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sqlDB, _ := db.DB()
+	sqlDB.SetMaxOpenConns(1)
+	ctx := context.Background()
+	for _, tbl := range []string{
+		"bq_approval", "bq_session_share", "bq_artifact", "bq_eval_set", "bq_eval_run", "bq_automation",
+	} {
+		if err := db.Exec("CREATE TABLE " + tbl + " (id INTEGER PRIMARY KEY AUTOINCREMENT, created_by TEXT, creator TEXT)").Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := db.Exec(`INSERT INTO bq_approval (id, created_by, creator) VALUES (1, 'alice', NULL)`).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Exec(`INSERT INTO bq_approval (id, created_by, creator) VALUES (2, 'bob', 'half-done')`).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	if err := unifyCreatedByToCreator(ctx, db); err != nil {
+		t.Fatalf("Up 收敛: %v", err)
+	}
+	var nOld int
+	if err := db.Raw(`SELECT count(*) FROM pragma_table_info('bq_approval') WHERE name = 'created_by'`).Scan(&nOld).Error; err != nil {
+		t.Fatal(err)
+	}
+	if nOld != 0 {
+		t.Fatalf("收敛后旧列应已删除，实得 %d", nOld)
+	}
+	var got []string
+	if err := db.Raw(`SELECT creator FROM bq_approval ORDER BY id`).Scan(&got).Error; err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 2 || got[0] != "alice" || got[1] != "half-done" {
+		t.Fatalf("数据应补齐且半程值不覆盖: %v", got)
+	}
+}
+
 // TestCreatorScopeCensus 强制面普查：遍历 migrateModels 全清单，每个「带 creator 列」
 // 的模型必须在受罩清单；每个「显式排除」模型必须仍带 created_by 原名且不在受罩清单。
 // 新增模型带 creator 列而未分类 = 红（防静默隔离缺口）。

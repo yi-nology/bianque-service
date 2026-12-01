@@ -106,6 +106,7 @@ func (r *Runner) runSpawned(ctx context.Context, sessionID, slug, mode, instruct
 	rep, err := r.Run(ctx, RunRequest{
 		SessionID:   sessionID,
 		AgentSlug:   slug,
+		SpawnScope:  spawnID, // 批739d：子代理独立引擎锚点（#spawn:<id> 后缀），并行互不踩序号闸
 		Instruction: instruction,
 		Host:        host,
 		Cluster:     cluster,

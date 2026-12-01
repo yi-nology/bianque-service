@@ -55,10 +55,16 @@ type RunRequest struct {
 	// skill-pin）：assembleSegs 强制 static 全文注入（skills_pinned 段），无视挂摘/
 	// 运行模式——链步骤的确定程序优先于专家自由裁量。
 	PinnedSkills []string
-	OnEvent      func(agentrun.Event)
-	OnWarn       func(warns []string)    // 协议 warn（snippet 超长/缺数据点等）——放行但留痕
-	OnViolation  func(IdentityViolation) // 身份守卫违规回调（守卫开启时必填；来自并行工具 goroutine，消费方自行加锁）
-	Thinking     string                  // 会话级思考档位（P2-4）：auto|on|off，空=auto——llm.Resolve 按档位选模型链	// ModelProfile 会话级选模档案名（批次二百五十二，spec dialog-zcode-alignment §3）：
+	// SpawnScope 派生子代理锚点后缀（批739d）：dispatch_explore/dispatch_agent 的子代理
+	// 经 runSpawned 携带 spawn_id，invocationScope 给引擎快照锚点追加 `#spawn:<id>` 后缀
+	// ——多路并行子代理各自独立 Loop/序号闸/快照行，不再互踩「编排进度快照序号回退」。
+	// 空=无后缀（主环/调度器直派存量行为不变）。事件面 SessionID 仍是裸会话 ID（前端
+	// 时间线归属不变），仅引擎锚点分键。
+	SpawnScope  string
+	OnEvent     func(agentrun.Event)
+	OnWarn      func(warns []string)    // 协议 warn（snippet 超长/缺数据点等）——放行但留痕
+	OnViolation func(IdentityViolation) // 身份守卫违规回调（守卫开启时必填；来自并行工具 goroutine，消费方自行加锁）
+	Thinking    string                  // 会话级思考档位（P2-4）：auto|on|off，空=auto——llm.Resolve 按档位选模型链	// ModelProfile 会话级选模档案名（批次二百五十二，spec dialog-zcode-alignment §3）：
 	// 非空且已装配=恒该档案链（压过 thinking；裁决 slug 治理件除外）；悬空=Resolve 按
 	// thinking 规则回落，调度侧 model_fallback 事件显形。空=平台角色路由（存量行为）。
 	ModelProfile string
@@ -274,8 +280,13 @@ func (r *Runner) WithEffectGate(store sideeffect.Store) *Runner {
 // StepID 缺省（0=无环节归属，直构调用）：退化为会话级（此时也没有「跨环节」可言）。
 //
 // 口径单源在 model.InvocationScope（落库侧的 base_session_id 列与它互逆）。
+// 批739d：SpawnScope 非空时追加 `#spawn:<id>` 后缀——并行子代理独立快照锚点。
 func invocationScope(req RunRequest) string {
-	return model.InvocationScope(req.SessionID, req.StepID)
+	scope := model.InvocationScope(req.SessionID, req.StepID)
+	if req.SpawnScope != "" {
+		scope += model.InvocationSpawnSep + req.SpawnScope
+	}
+	return scope
 }
 
 // expertAllowed 专家是否可执行（nil 闸=放行；Run/DispatchAgent/名册三处同源）。

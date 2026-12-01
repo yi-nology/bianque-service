@@ -286,9 +286,9 @@ modules:
     managed: true
   - id: extapi
     roots: [internal/extapi]
-    requires: [model, service, repo, ext:github.com/oekit, ext:github.com/oagentkit, ext:github.com/yi-nology/goagent-runtime, ext:github.com/yi-nology/goagent-kernel] # 外部接入面（批次四百四十九）：工作流 REST + 可嵌入聊天挂件
+    requires: [model, service, repo, engine, ext:github.com/oekit, ext:github.com/oagentkit, ext:github.com/yi-nology/goagent-runtime, ext:github.com/yi-nology/goagent-kernel] # 外部接入面（批次四百四十九）：工作流 REST + 可嵌入聊天挂件
     owner: platform                  # 工作流/会话能力收口在 service（chain.ChainSvc.RunWith + session.InjectInput）；事件流只取正文帧
-    managed: true                    # （mcpserver/openaicompat 同治理口径）；不得上溯 engine/llm/agents（装配仅 run.go/run_http.go）
+    managed: true                    # （mcpserver/openaicompat 同治理口径）；engine 依赖仅指 internal/engine/events 报告帧白名单单源（批C2，AllowExtAPIFrame），装配仍不得上溯 engine 其余子包/llm/agents（run.go/run_http.go 口径不变）
   - id: sdk
     roots: [sdk/bianque]
     requires: [] # 外部接入 SDK（批次四百四十九）：纯 stdlib 客户端，零内部依赖（外部程序直接 import，不得拖平台入宿主二进制）

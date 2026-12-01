@@ -11,6 +11,7 @@ import (
 
 	"github.com/oekit/pkg/sse"
 
+	"git.enjoye.top/enjoydream/bianque/internal/engine/events"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
 	"github.com/yi-nology/goagent-kernel/eventbus"
@@ -299,18 +300,27 @@ func (s *Server) waitRunView(ctx context.Context, sessionID string, timeout time
 
 // toFrame 事件 → 线上帧（**白名单**：只放行正文与状态类事件）。
 //
-// 刻意不外放 tool_call/tool_result：工具原始输出可能含主机细节与采集数据，
-// 外部接入面是「工作流结论」面，不是「原始工具日志」面。
+// 放行判定走 events.AllowExtAPIFrame 单源（批C2）：报告四帧（turn_started/
+// report_delta/step_finished/turn_ended）恒放行，text_delta 仅缺省形态放行
+// （body=report 跳过各环节的模型中间输出——多环节链里是原始报告 JSON 片段，
+// 挂件气泡只应呈现「终态答案」），tool_call/tool_result 等其余一概拦下——
+// 工具原始输出可能含主机细节与采集数据，外部接入面是「工作流结论」面，
+// 不是「原始工具日志」面。帧面收录只有 internal/engine/events 一张表，
+// 与主 API frames=report 同源，不再各写各的 switch。
+//
+// 取页后过滤口径（批C2，评审 I-1 现场结论）：本仓回放是**翻页取尽**循环
+// （500/页按末条 ID 续取直到不足一页），不是单窗语义——密集单类型带不会
+// 造成「窗内零白名单帧」的假放尽，取页后过滤等价于全量拉取后内存过滤；
+// replayMaxFrames（20000 帧）是既有防御上限兜底。repo 级 WHERE type IN
+// 白名单下推留待后续批次（纯省拉取的优化，语义不变）。
 func toFrame(ev eventbus.Event, bodyMode bool) *EventFrame {
+	if !events.AllowExtAPIFrame(ev.Type, bodyMode) {
+		return nil
+	}
 	switch ev.Type {
 	case eventbus.EventTurnStarted:
 		return &EventFrame{Type: ev.Type}
 	case eventbus.EventTextDelta, eventbus.EventReportDelta:
-		// body=report：跳过各环节的模型中间输出（多环节链里是原始报告 JSON 片段），
-		// 只留最终报告的 report_delta——挂件气泡只应呈现「终态答案」。
-		if bodyMode && ev.Type == eventbus.EventTextDelta {
-			return nil
-		}
 		return &EventFrame{Type: ev.Type, Text: payloadText(ev.Payload, "text"), Agent: payloadText(ev.Payload, "agent")}
 	case eventbus.EventStepFinished:
 		return &EventFrame{Type: ev.Type, Agent: payloadText(ev.Payload, "agent"), StepStatus: payloadText(ev.Payload, "status")}

@@ -423,6 +423,7 @@ func TestEventsStreamReplayPaging(t *testing.T) {
 
 // TestEventsStreamBodyReport body=report：只放行最终报告增量，跳过各环节中间输出
 // （多环节链的 text_delta 是原始报告 JSON 片段，拼进挂件气泡=噪声）。
+// 批700 判据：报告四帧齐全、零 text_delta/tool_call 混入、缺省仍放行 text_delta。
 func TestEventsStreamBodyReport(t *testing.T) {
 	s, db := newFixture(t)
 	rec := do(t, s, http.MethodPost, "/v1/runs", "tok-1", `{"workflow":"`+chainSlug+`","input":"x"}`)
@@ -430,31 +431,60 @@ func TestEventsStreamBodyReport(t *testing.T) {
 	_ = json.Unmarshal(rec.Body.Bytes(), &view)
 
 	for _, ev := range []struct {
-		typ  string
-		text string
+		typ     string
+		payload string
 	}{
-		{eventbus.EventTextDelta, "中间段"},
-		{eventbus.EventReportDelta, "终稿段"},
+		{eventbus.EventTurnStarted, `{}`},
+		{eventbus.EventTextDelta, `{"text":"中间段"}`},
+		{eventbus.EventTextDelta, `{"text":"中间段2"}`},
+		{eventbus.EventToolCall, `{"tool":"secret-tool"}`},
+		{eventbus.EventReportDelta, `{"text":"终稿段"}`},
+		{eventbus.EventStepFinished, `{"agent":"a","status":"succeeded"}`},
+		{eventbus.EventTurnEnded, `{"status":"succeeded"}`},
 	} {
 		if err := db.Create(&model.Event{SessionID: view.RunID, CaseID: view.CaseID, Type: ev.typ,
-			Level: "info", Payload: []byte(`{"text":"` + ev.text + `"}`)}).Error; err != nil {
+			Level: "info", Payload: []byte(ev.payload)}).Error; err != nil {
 			t.Fatal(err)
 		}
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-	defer cancel()
-	req, _ := http.NewRequestWithContext(ctx, http.MethodGet,
-		"/v1/runs/"+view.RunID+"/events?body=report&after=0", nil)
-	req.Header.Set("Authorization", "Bearer tok-1")
-	rec2 := httptest.NewRecorder()
-	s.Handler().ServeHTTP(rec2, req)
-	body := rec2.Body.String()
+	// stream 拉一次事件流（query 原样拼在 events 端点后），返回 SSE 全文。
+	stream := func(t *testing.T, query string) string {
+		t.Helper()
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		req, _ := http.NewRequestWithContext(ctx, http.MethodGet,
+			"/v1/runs/"+view.RunID+"/events?"+query, nil)
+		req.Header.Set("Authorization", "Bearer tok-1")
+		rec := httptest.NewRecorder()
+		s.Handler().ServeHTTP(rec, req)
+		return rec.Body.String()
+	}
+
+	// body=report：报告四帧齐全，过程帧（text_delta/tool_call）零混入。
+	body := stream(t, "body=report&after=0")
+	for _, typ := range []string{
+		eventbus.EventTurnStarted, eventbus.EventReportDelta,
+		eventbus.EventStepFinished, eventbus.EventTurnEnded,
+	} {
+		if n := strings.Count(body, "event: "+typ+"\n"); n != 1 {
+			t.Fatalf("body=report 应恰好一帧 %s，得 %d 帧：%q", typ, n, body)
+		}
+	}
 	if strings.Contains(body, "中间段") {
 		t.Fatalf("body=report 不应回放中间 text_delta，得 %q", body)
 	}
+	if strings.Contains(body, "tool_call") {
+		t.Fatalf("body=report 不应回放 tool_call（工具原始输出不外放），得 %q", body)
+	}
 	if !strings.Contains(body, "终稿段") {
 		t.Fatalf("body=report 应回放 report_delta，得 %q", body)
+	}
+
+	// 缺省（无 body 参数）：text_delta 照常放行（既有挂件形态零回归）。
+	body = stream(t, "after=0")
+	if !strings.Contains(body, "中间段") {
+		t.Fatalf("缺省形态应放行 text_delta（中间段），得 %q", body)
 	}
 }
 

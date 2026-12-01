@@ -30,6 +30,12 @@ func AllowReportFrame(eventType string) bool {
 
 // AllowExtAPIFrame extapi 帧闸（批C2 消费面，本批先落单源）：报告四帧恒放行
 // （复用 AllowReportFrame）；text_delta 仅非 reportOnly 形态放行；其余一概拦下。
+//
+// 过滤时机口径（评审 I-1 挂账，批C2 现场结论）：extapi 侧过滤发生在**取页后**
+// （回放循环 500/页翻页取尽，不是单窗语义）——密集单类型带不会造成「窗内零
+// 白名单帧」的假放尽，等价于全量拉取后内存过滤，extapi replayMaxFrames=20000
+// 防御上限兜底；repo 级 WHERE type IN 白名单下推留待后续批次。窗式消费方
+// （主 API JSON before/after 取页后过滤）若沿用本表，须警惕单窗假放尽问题。
 func AllowExtAPIFrame(eventType string, reportOnly bool) bool {
 	if AllowReportFrame(eventType) {
 		return true

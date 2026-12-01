@@ -3,6 +3,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"testing"
 
 	"github.com/cloudwego/hertz/pkg/app"
@@ -15,25 +16,43 @@ func TestMetricsTokenGuard(t *testing.T) {
 		t.Fatal("token 空应返回 nil（缺省零行为）")
 	}
 	h := metricsTokenGuard("tok-123")
-	run := func(path, auth string) int {
+	run := func(path, auth string) (int, []byte) {
 		c := &app.RequestContext{}
 		c.Request.URI().SetPath(path)
 		if auth != "" {
 			c.Request.Header.Set("Authorization", auth)
 		}
 		h(context.Background(), c)
-		return c.Response.StatusCode()
+		return c.Response.StatusCode(), c.Response.Body()
 	}
-	if got := run("/metrics", "Bearer tok-123"); got != 200 {
+	if got, _ := run("/metrics", "Bearer tok-123"); got != 200 {
 		t.Fatalf("正确令牌应放行, got %d", got)
 	}
-	if got := run("/metrics", ""); got != 401 {
+	if got, _ := run("/metrics", ""); got != 401 {
 		t.Fatalf("缺令牌应 401, got %d", got)
 	}
-	if got := run("/metrics", "Bearer wrong"); got != 401 {
+	// 批A6：401 拒绝线缆须带 error_code=UNAUTHORIZED 且无嵌套 data.code
+	// （UNAUTHORIZED 全服务唯一线缆站点=本闸，编码出口=bianque.CodedErrorResp）。
+	if got, body := run("/metrics", "Bearer wrong"); got != 401 {
 		t.Fatalf("错令牌应 401, got %d", got)
+	} else {
+		var env map[string]any
+		if err := json.Unmarshal(body, &env); err != nil {
+			t.Fatalf("401 拒绝体应为 JSON 信封: %v, raw=%s", err, string(body))
+		}
+		if env["code"] != float64(401) {
+			t.Fatalf("401 信封 code 应为 401, got %v: %#v", env["code"], env)
+		}
+		if env["error_code"] != "UNAUTHORIZED" {
+			t.Fatalf("401 信封应带 error_code=UNAUTHORIZED, got %v: %#v", env["error_code"], env)
+		}
+		if nested, ok := env["data"].(map[string]any); ok {
+			if _, hasCode := nested["code"]; hasCode {
+				t.Fatalf("二次包壳：401 信封 data 内嵌套 code 字段: %#v", env)
+			}
+		}
 	}
-	if got := run("/health", ""); got != 200 {
+	if got, _ := run("/health", ""); got != 200 {
 		t.Fatalf("非 metrics 路径不应受闸, got %d", got)
 	}
 }

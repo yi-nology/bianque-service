@@ -1,12 +1,18 @@
-// error_code_contract_test.go — 批A3 高频与点名错误站点按 errcode 重发的端点级契约钉。
+// error_code_contract_test.go — error_code 响应契约面的端点级契约钉。
 //
-// 覆盖（task-A3-brief Step 1 五站点 + 交接口径④ CancelSession 跨副本受理）：
-//   1. bindReq 400                      → REQ_INVALID
-//   2. 会话 404（sessGuard 站点）         → SESSION_NOT_FOUND
-//   3. GetSessionEvents SSE 429          → STREAM_QUOTA_EXCEEDED
-//   4. Decide 409（条件更新零行）          → APPROVAL_ALREADY_DECIDED
-//   5. 审批 403（非本人提审决策）          → APPROVAL_FORBIDDEN
-//   6. CancelSession accepted=true（200） → error_code=CANCEL_ACCEPTED
+// 批A3（TestErrorCodeSites）：高频与点名错误站点按 errcode 重发的五站点
+// + 交接口径④ CancelSession 跨副本受理：
+//  1. bindReq 400                      → REQ_INVALID
+//  2. 会话 404（sessGuard 站点）         → SESSION_NOT_FOUND
+//  3. GetSessionEvents SSE 429          → STREAM_QUOTA_EXCEEDED
+//  4. Decide 409（条件更新零行）          → APPROVAL_ALREADY_DECIDED
+//  5. 审批 403（非本人提审决策）          → APPROVAL_FORBIDDEN
+//  6. CancelSession accepted=true（200） → error_code=CANCEL_ACCEPTED
+//
+// 批A6（TestErrorCodeEnvelopeContract）：表驱动钉死全必选码线缆形态——
+// A1/A2 定稿的 12 个必选码逐一断言 {code, error_code, data, message, trace_id}
+// 五段 wire，含防二次包壳（无嵌套 data.code）与 BizCode 4090 族透传
+// （业务码出现在信封 code 字段的分离形态）。
 //
 // 全部走真 hertz 路由 + 隔离内存库（session_snapshot_handler_test.go 同款夹具范式）；
 // 断言押 error_code 字段——改码前 mw.ErrorResp/mw.Fail 信封无该字段，用例必红。
@@ -14,6 +20,7 @@ package bianque
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"strings"
 	"testing"
@@ -26,6 +33,7 @@ import (
 
 	bianqueauth "git.enjoye.top/enjoydream/bianque/internal/auth"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler"
+	"git.enjoye.top/enjoydream/bianque/internal/errcode"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
 	"git.enjoye.top/enjoydream/bianque/internal/service"
@@ -201,4 +209,193 @@ func TestErrorCodeSites(t *testing.T) {
 			t.Fatalf("受理 data.accepted 应为 true，data: %#v", env["data"])
 		}
 	})
+}
+
+// assertCodedWire 批A6 线缆断言单点（表驱动全行共用）：HTTP 状态、信封 code
+// （含 BizCode 透传形态：bodyCode!=0 时业务码出现在信封 code 字段）、error_code
+// 钉死值、message/trace_id/data 四段在场，以及**无嵌套 data.code**——
+// ResponseMiddleware 跳过包壳的机制行为已由 A2 专项测试
+// （TestCodedErrorRespNoDoubleWrapByResponseMiddleware）钉死，本断言押真路由线缆形态。
+func assertCodedWire(t *testing.T, w *ut.ResponseRecorder, wantStatus int, wantCode errcode.Code, wantBodyCode int) {
+	t.Helper()
+	if w.Code != wantStatus {
+		t.Fatalf("HTTP status = %d, want %d: %s", w.Code, wantStatus, w.Body.String())
+	}
+	env := decodeEnvelope(t, w.Body.Bytes())
+	if wantBodyCode == -1 {
+		wantBodyCode = wantStatus // -1 哨兵：信封 code 与 HTTP 状态同值（0 与 BizCode 分离形态是合法显式值，不可作缺省）
+	}
+	if got, ok := env["code"].(float64); !ok || got != float64(wantBodyCode) {
+		t.Fatalf("信封 code = %v, want %d: %#v", env["code"], wantBodyCode, env)
+	}
+	if env["error_code"] != string(wantCode) {
+		t.Fatalf("error_code = %v, want %s: %#v", env["error_code"], wantCode, env)
+	}
+	if msg, ok := env["message"].(string); !ok || msg == "" {
+		t.Fatalf("message 应为非空字符串: %#v", env)
+	}
+	if _, ok := env["trace_id"]; !ok {
+		t.Fatalf("trace_id 字段应在场（五段 wire）: %#v", env)
+	}
+	if _, ok := env["data"]; !ok {
+		t.Fatalf("data 字段应在场（显式 null 亦算在场）: %#v", env)
+	}
+	if nested, ok := env["data"].(map[string]any); ok {
+		if _, hasCode := nested["code"]; hasCode {
+			t.Fatalf("二次包壳：data 内嵌套 code 字段: %#v", env)
+		}
+	}
+}
+
+// TestErrorCodeEnvelopeContract 批A6 表驱动钉死全必选码线缆形态（A1/A2 定稿 12 必选码
+// + 恢复面 4090 族透传）。有存量端点的码走真实站点；无独立端点的三种形态
+// （PAGINATION_INVALID_COMBINATION 站点挂账 B4 / 4090 族构造单源无直连端点 /
+// UNAUTHORIZED 唯一线缆站点在 cmd metrics 闸）经探针路由按生产同款调用形打真线缆。
+func TestErrorCodeEnvelopeContract(t *testing.T) {
+	svc, _, db, h := errCodeFixture(t)
+
+	// ── 探针路由（仅本测试注册；各 case 与生产站点同调用形）──
+	// encoding 契约单源=writeCodedErrorResp：探针钉「码 × 调用形」的线缆编码，
+	// 生产站点接线后（B4/恢复面端点/metrics 闸）线缆形态不变即契约不破。
+	h.POST("/api/v1/test/coded-exit", func(ctx context.Context, c *app.RequestContext) {
+		switch c.Query("probe") {
+		case "pagination": // 站点挂账 B4（task-B4-brief Step 1 落 parseSessionEventsQuery）；此处钉 CodedError 编码形态
+			failCoded(ctx, c, errcode.New(errcode.PaginationInvalidCombination, http.StatusBadRequest, "before 与 after 不可同传"))
+		case "biz4090": // 恢复面冲突族构造单源 internal/service/common/conflicts.go（facade 导出）
+			failCoded(ctx, c, service.ErrNoPending("会话已终态，无待取消对象"))
+		case "biz4091":
+			failCoded(ctx, c, service.ErrInFlight("他副本编排中，信号未命中"))
+		case "biz4092":
+			failCoded(ctx, c, service.ErrStaleState("状态已翻动，请重取后重试"))
+		case "unauthorized": // 生产站点=cmd/bianque/run_http.go:232 metrics 令牌闸（端到端断言见 run_http_test.go 批A6 增补）
+			codedErrorResp(c, http.StatusUnauthorized, errcode.Unauthorized, "metrics 抓取需令牌（security.metrics_token）", nil)
+		default: // 未分类裸 error → 500 兜底（顺带钉 INTERNAL_ERROR 线缆形态）
+			failCoded(ctx, c, errors.New("unknown probe"))
+		}
+	})
+	// 分享读者形态（operator 注入 + role=anonymous）打 Decide → blockedShareReader
+	// 403 FORBIDDEN（common.go:185 通用 403 码站点；先于审批查找，ID 任意）。
+	h.POST("/api/v1/test/share/approvals/:approval_id/decide", func(ctx context.Context, c *app.RequestContext) {
+		c.Set(bianqueauth.OperatorContextKey, "carol")
+		c.Set(bianqueauth.RoleContextKey, bianqueauth.RoleAnonymous)
+		Decide(ctx, c)
+	})
+	// 匿名预鉴权 per-IP 限流面（anonlimit.go AnonIPRateGuard 单源）：阈值 1，第 2 请求必 429。
+	// 路径须落在 anonLimitPrefixes 族内（/api/v1/shares/），否则守卫直通不耗桶。
+	deps.TrustedProxies = []string{"0.0.0.0/0"} // 采信 XFF → 分桶 key 钉死为 9.9.9.9（与 anonlimit_test 同款，cleanup 还原）
+	t.Cleanup(func() { deps.TrustedProxies = nil })
+	h.GET("/api/v1/shares/:token", AnonIPRateGuard(1), func(ctx context.Context, c *app.RequestContext) {
+		c.JSON(http.StatusOK, map[string]any{"ok": true})
+	})
+	// 用户可用面 503 真站点（GetMyAssetSurface；夹具 deps.AssetScopes=nil，deps.Authn=nil
+	// → requireLogin 放行兼容形态）。
+	h.GET("/api/v1/me/asset-surface", GetMyAssetSurface)
+
+	// ── 夹具数据 ──
+	sess := createSess(t, svc, "批A6 契约面")
+	if err := repo.CreateApproval(t.Context(), db, &model.Approval{
+		ApprovalID: "ap-a6-decided", SessionID: sess.SessionID, CaseID: sess.CaseID, PlanHash: "plan-a6",
+		RequestType: "kill", RiskLevel: 2, Status: model.ApprovalApproved, CreatedBy: "alice",
+		ExpiresAt: time.Now().Add(time.Hour),
+	}); err != nil {
+		t.Fatalf("落已决策审批单: %v", err)
+	}
+	if err := repo.CreateApproval(t.Context(), db, &model.Approval{
+		ApprovalID: "ap-a6-pending", SessionID: sess.SessionID, CaseID: sess.CaseID, PlanHash: "plan-a6",
+		RequestType: "kill", RiskLevel: 2, Status: model.ApprovalPending, CreatedBy: "alice",
+		ExpiresAt: time.Now().Add(time.Hour),
+	}); err != nil {
+		t.Fatalf("落待批审批单: %v", err)
+	}
+	if err := db.Model(&model.Session{}).Where("session_id = ?", sess.SessionID).
+		Update("status", model.SessionRunning).Error; err != nil {
+		t.Fatalf("置 running（CANCEL_ACCEPTED 受理态）: %v", err)
+	}
+
+	cases := []struct {
+		name         string
+		hit          func(t *testing.T) *ut.ResponseRecorder
+		wantStatus   int
+		wantCode     errcode.Code
+		wantBodyCode int // -1=与 HTTP 状态同值（哨兵）；0=受理语义（code:0）；正数=BizCode 透传形态
+	}{
+		// ── 设计点名业务码 ──
+		{"session_404_session_not_found", func(t *testing.T) *ut.ResponseRecorder {
+			return ut.PerformRequest(h.Engine, http.MethodGet, "/api/v1/sessions/s-a6-absent", nil)
+		}, http.StatusNotFound, errcode.SessionNotFound, -1},
+		{"decide_409_already_decided", func(t *testing.T) *ut.ResponseRecorder {
+			return decideReq(h, "/api/v1/approvals/ap-a6-decided/decide")
+		}, http.StatusConflict, errcode.ApprovalAlreadyDecided, -1},
+		{"approval_403_forbidden", func(t *testing.T) *ut.ResponseRecorder {
+			return decideReq(h, "/api/v1/test/approvals/ap-a6-pending/decide") // bob 决策 alice 提审 → 属主预检拒
+		}, http.StatusForbidden, errcode.ApprovalForbidden, -1},
+		{"sse_429_stream_quota_exceeded", func(t *testing.T) *ut.ResponseRecorder {
+			resetSSE()
+			defer resetSSE()
+			for i := 0; i < ssePerIdentityLimit; i++ { // 占满 anon:a6-sse 的 SSE 配额
+				if !sseAcquire("anon:a6-sse") {
+					t.Fatalf("第 %d 条预热流应放行", i+1)
+				}
+			}
+			return ut.PerformRequest(h.Engine, http.MethodGet, "/api/v1/sessions/"+sess.SessionID+"/events", nil,
+				ut.Header{Key: "X-Client-ID", Value: "a6-sse"})
+		}, http.StatusTooManyRequests, errcode.StreamQuotaExceeded, -1},
+		{"anonlimit_429_rate_limited", func(t *testing.T) *ut.ResponseRecorder {
+			ut.PerformRequest(h.Engine, http.MethodGet, "/api/v1/shares/a6tok", nil, // 第 1 请求消费配额（200）
+				ut.Header{Key: "X-Forwarded-For", Value: "9.9.9.9"})
+			return ut.PerformRequest(h.Engine, http.MethodGet, "/api/v1/shares/a6tok", nil, // 第 2 请求达阈 429
+				ut.Header{Key: "X-Forwarded-For", Value: "9.9.9.9"})
+		}, http.StatusTooManyRequests, errcode.RateLimited, -1},
+		{"cancel_accepted_200", func(t *testing.T) *ut.ResponseRecorder {
+			return ut.PerformRequest(h.Engine, http.MethodPost, "/api/v1/sessions/"+sess.SessionID+"/cancel", nil)
+		}, http.StatusOK, errcode.CancelAccepted, 0}, // 受理信封：HTTP 200 且信封 code=0（bodyCode 显式钉 0）
+
+		// ── 高频通用码 ──
+		{"bind_400_req_invalid", func(t *testing.T) *ut.ResponseRecorder {
+			return ut.PerformRequest(h.Engine, http.MethodPost, "/api/v1/sessions",
+				&ut.Body{Body: strings.NewReader("{bad json"), Len: 9},
+				ut.Header{Key: "Content-Type", Value: "application/json"})
+		}, http.StatusBadRequest, errcode.ReqInvalid, -1},
+		{"pagination_400_probe", func(t *testing.T) *ut.ResponseRecorder {
+			return ut.PerformRequest(h.Engine, http.MethodPost, "/api/v1/test/coded-exit?probe=pagination", nil)
+		}, http.StatusBadRequest, errcode.PaginationInvalidCombination, -1},
+		// 真站点=GetMyAssetSurface（bianque_api.go:6787 处 AssetScopes nil → codedRespOfStatus）
+		// ——走 codeByHTTP 503→DEPENDENCY_UNAVAILABLE 桥接出口，与 codedErrorResp 直发站点
+		// 同一编码单源。503 档另一点名站点 GetSessionEvents Hub-nil（bianque_api.go:375）
+		// 的调用点在 hertzsse.NewStream 急劫持响应写手之后，ut 无连接写手必 panic（实测）；
+		// 生产真机线缆不受影响（JSONRender 无条件覆写 Content-Type=application/json，
+		// 状态/信封原样）——真站点线缆验证挂账真传输层 e2e。
+		{"asset_surface_503_dependency_unavailable", func(t *testing.T) *ut.ResponseRecorder {
+			return ut.PerformRequest(h.Engine, http.MethodGet, "/api/v1/me/asset-surface", nil)
+		}, http.StatusServiceUnavailable, errcode.DependencyUnavailable, -1},
+		{"share_reader_403_forbidden", func(t *testing.T) *ut.ResponseRecorder {
+			return decideReq(h, "/api/v1/test/share/approvals/ap-a6-pending/decide") // carol(share-reader) → blockedShareReader
+		}, http.StatusForbidden, errcode.Forbidden, -1},
+		{"approval_absent_404_not_found", func(t *testing.T) *ut.ResponseRecorder {
+			return decideReq(h, "/api/v1/test/approvals/ap-a6-absent/decide") // bob Get 不存在审批单 → repo getOr404 404 桥接
+		}, http.StatusNotFound, errcode.NotFound, -1},
+		{"unauthorized_401_probe", func(t *testing.T) *ut.ResponseRecorder {
+			return ut.PerformRequest(h.Engine, http.MethodPost, "/api/v1/test/coded-exit?probe=unauthorized", nil)
+		}, http.StatusUnauthorized, errcode.Unauthorized, -1},
+		{"internal_error_500_probe", func(t *testing.T) *ut.ResponseRecorder {
+			return ut.PerformRequest(h.Engine, http.MethodPost, "/api/v1/test/coded-exit", nil) // 未分类裸 error → 500 兜底
+		}, http.StatusInternalServerError, errcode.InternalError, -1},
+
+		// ── BizCode 透传形态（恢复面 4090 族：HTTP 409 恒定，信封 code=业务码）──
+		{"biz_4090_no_pending", func(t *testing.T) *ut.ResponseRecorder {
+			return ut.PerformRequest(h.Engine, http.MethodPost, "/api/v1/test/coded-exit?probe=biz4090", nil)
+		}, http.StatusConflict, errcode.Conflict, 4090},
+		{"biz_4091_in_flight", func(t *testing.T) *ut.ResponseRecorder {
+			return ut.PerformRequest(h.Engine, http.MethodPost, "/api/v1/test/coded-exit?probe=biz4091", nil)
+		}, http.StatusConflict, errcode.Conflict, 4091},
+		{"biz_4092_stale_state", func(t *testing.T) *ut.ResponseRecorder {
+			return ut.PerformRequest(h.Engine, http.MethodPost, "/api/v1/test/coded-exit?probe=biz4092", nil)
+		}, http.StatusConflict, errcode.Conflict, 4092},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			assertCodedWire(t, tc.hit(t), tc.wantStatus, tc.wantCode, tc.wantBodyCode)
+		})
+	}
 }

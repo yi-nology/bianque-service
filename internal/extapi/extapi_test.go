@@ -23,6 +23,7 @@ import (
 	"gorm.io/gorm/logger"
 
 	"git.enjoye.top/enjoydream/bianque/internal/agents"
+	"git.enjoye.top/enjoydream/bianque/internal/engine/events"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/service"
@@ -477,6 +478,9 @@ func TestEventsStreamBodyReport(t *testing.T) {
 	if strings.Contains(body, "tool_call") {
 		t.Fatalf("body=report 不应回放 tool_call（工具原始输出不外放），得 %q", body)
 	}
+	if n := strings.Count(body, "event: "+eventbus.EventTextDelta+"\n"); n != 0 {
+		t.Fatalf("body=report 不应外放 text_delta 帧（类型级断言），得 %d 帧：%q", n, body)
+	}
 	if !strings.Contains(body, "终稿段") {
 		t.Fatalf("body=report 应回放 report_delta，得 %q", body)
 	}
@@ -485,6 +489,34 @@ func TestEventsStreamBodyReport(t *testing.T) {
 	body = stream(t, "after=0")
 	if !strings.Contains(body, "中间段") {
 		t.Fatalf("缺省形态应放行 text_delta（中间段），得 %q", body)
+	}
+}
+
+// TestToFrameMatchesExtAPIGate 闸放行集==switch 覆盖集对齐表：AllowExtAPIFrame
+// 放行的类型 toFrame 必须出帧，拦下的必须返回 nil（reportOnly 两形态都验）。
+// 漂移方向（批C2 评审钉死）：主 API 无 switch、按白名单泛化透传 ⇒ 单源加帧而
+// toFrame 的 switch 未跟时，表现为 extapi **静默丢帧**（fail-closed，switch
+// fall-through return nil）而主 API 照常出帧——不是空字段帧外放。
+func TestToFrameMatchesExtAPIGate(t *testing.T) {
+	types := []string{
+		// 闸放行面：报告四帧 + 缺省形态的 text_delta。
+		eventbus.EventTurnStarted, eventbus.EventReportDelta,
+		eventbus.EventStepFinished, eventbus.EventTurnEnded,
+		eventbus.EventTextDelta,
+		// 闸拦下面（抽样：过程帧 + 旁路留痕帧）。
+		eventbus.EventToolCall, eventbus.EventToolResult,
+		eventbus.EventReasoningDelta, eventbus.EventStepStarted,
+		eventbus.EventLLMUsage, eventbus.EventReportValidated,
+	}
+	for _, typ := range types {
+		for _, reportOnly := range []bool{true, false} {
+			gate := events.AllowExtAPIFrame(typ, reportOnly)
+			frame := toFrame(eventbus.Event{Type: typ}, reportOnly)
+			if gate != (frame != nil) {
+				t.Fatalf("闸/switch 漂移：%s reportOnly=%v AllowExtAPIFrame=%v 但 toFrame 出帧=%v",
+					typ, reportOnly, gate, frame != nil)
+			}
+		}
 	}
 }
 

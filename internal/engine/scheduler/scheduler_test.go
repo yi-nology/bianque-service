@@ -187,7 +187,7 @@ func TestA2ApprovalFullChain(t *testing.T) {
 		for i := 0; i < 100; i++ {
 			var a model.Approval
 			if err := f.db.Where("case_id = ? AND status = ?", sess.CaseID, "pending").First(&a).Error; err == nil {
-				if ok, _ := f.gate.Decide(context.Background(), a.ApprovalID, "approved", "tester", "同意", ""); ok {
+				if ok, _ := f.gate.Decide(context.Background(), a.ApprovalID, "approved", "tester", "同意", "", nil); ok {
 					return
 				}
 			}
@@ -328,7 +328,7 @@ func TestConcurrentDecide(t *testing.T) {
 		wg.Add(1)
 		go func(i int) {
 			defer wg.Done()
-			ok, err := f.gate.Decide(context.Background(), approvalID, "approved", "user", "n", "")
+			ok, err := f.gate.Decide(context.Background(), approvalID, "approved", "user", "n", "", nil)
 			if err == nil && ok {
 				mu.Lock()
 				success++

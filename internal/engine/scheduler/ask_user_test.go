@@ -49,7 +49,7 @@ func TestAskUserBySessionAnswered(t *testing.T) {
 	}()
 
 	row := waitAskRow(t, f, "s-au-1")
-	if _, err := f.gate.Decide(t.Context(), row.ApprovalID, model.ApprovalApproved, "murph", "B 机", ""); err != nil {
+	if _, err := f.gate.Decide(t.Context(), row.ApprovalID, model.ApprovalApproved, "murph", "B 机", "", nil); err != nil {
 		t.Fatal(err)
 	}
 	select {
@@ -106,7 +106,7 @@ func TestAskUserSessionStatusWriteFailureIsVisible(t *testing.T) {
 		done <- res{a, o, err}
 	}()
 	row := waitAskRow(t, f, "s-au-3")
-	if _, err := f.gate.Decide(t.Context(), row.ApprovalID, model.ApprovalApproved, "murph", "继续", ""); err != nil {
+	if _, err := f.gate.Decide(t.Context(), row.ApprovalID, model.ApprovalApproved, "murph", "继续", "", nil); err != nil {
 		t.Fatal(err)
 	}
 	select {

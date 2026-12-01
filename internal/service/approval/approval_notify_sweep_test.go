@@ -167,7 +167,7 @@ func TestSweepMarksDecidedWithoutPush(t *testing.T) {
 	svc, db, counter := sweepFixture(t)
 	a := submitN1(t, svc, db, 3)
 	waitCount(t, counter, 1) // 创建卡
-	if ok, err := svc.Decide(context.Background(), a.ApprovalID, "approved", "op1", "", ""); err != nil || !ok {
+	if ok, err := svc.Decide(context.Background(), a.ApprovalID, "approved", "op1", "", "", nil); err != nil || !ok {
 		t.Fatalf("决策失败: ok=%v err=%v", ok, err)
 	}
 	waitCount(t, counter, 2) // 决策卡

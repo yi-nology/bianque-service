@@ -10,6 +10,9 @@ import (
 
 	"github.com/cloudwego/eino/components/tool"
 	"github.com/cloudwego/eino/schema"
+	"github.com/glebarez/sqlite"
+	"gorm.io/gorm"
+	"gorm.io/gorm/logger"
 )
 
 // fakeAskTool 假 ask-ops run_approved_command：记录逐次调用入参，返回预置文本。
@@ -198,5 +201,57 @@ func TestParseMCPAction(t *testing.T) {
 		if _, _, _, err := parseMCPAction(bad); err == nil {
 			t.Fatalf("非法动作应拒: %q", bad)
 		}
+	}
+}
+
+// TestApprovedStepsFromRow 部分放行判据单源（批736）：行带子集→set；行空串/缺失/
+// 库 nil→nil（全量放行 fail-open，与 plan.approvedStepFilter 同口径）。
+func TestApprovedStepsFromRow(t *testing.T) {
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{Logger: logger.Discard})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Exec(`CREATE TABLE bq_approval (approval_id TEXT PRIMARY KEY, approved_steps TEXT)`).Error; err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	if got := approvedStepsFromRow(ctx, nil, "a1"); got != nil {
+		t.Fatalf("nil db 应全量放行: %v", got)
+	}
+	db.Exec(`INSERT INTO bq_approval VALUES ('a1', '')`)
+	if got := approvedStepsFromRow(ctx, db, "a1"); got != nil {
+		t.Fatalf("空串应全量放行: %v", got)
+	}
+	db.Exec(`INSERT INTO bq_approval VALUES ('a2', '[1,3]')`)
+	got := approvedStepsFromRow(ctx, db, "a2")
+	if !got[1] || !got[3] || got[2] {
+		t.Fatalf("子集应 {1,3}: %v", got)
+	}
+	if approvedStepsFromRow(ctx, db, "missing") != nil {
+		t.Fatal("行缺失应全量放行")
+	}
+}
+
+// TestApprovedExecToolSkipSlot 部分放行的 SKIPPED 形态（批736）：空凭据位 ⇒
+// 成功形态携带 [skipped] 前缀（执行器循环跳过继续，不调 ask 工具不落目标机）。
+func TestApprovedExecToolSkipSlot(t *testing.T) {
+	// 全 skip 位（skip 分支不触 ask 工具=可零依赖直测；放行步正常形态已由 askops
+	// 受审通道生产实测背书）。
+	at := &approvedExecTool{tokens: []string{"", ""}, approvalID: "a1", host: "h1"}
+	out1, err := at.InvokableRun(context.Background(), `{"host":"h1","command":"step-one"}`)
+	if err != nil || !strings.Contains(out1, "[skipped]") || !strings.Contains(out1, `"success":true`) {
+		t.Fatalf("未放行步应 SKIPPED 成功形态: %s err=%v", out1, err)
+	}
+	out2, err := at.InvokableRun(context.Background(), `{"host":"h1","command":"step-two"}`)
+	if err != nil || !strings.Contains(out2, "[skipped]") {
+		t.Fatalf("第二空位应同形态: %s err=%v", out2, err)
+	}
+	if at.next != 2 {
+		t.Fatalf("凭据游标应推进到 2: %d", at.next)
+	}
+	// 耗尽防线在 skip 位之后照常生效。
+	out3, _ := at.InvokableRun(context.Background(), `{"host":"h1","command":"step-three"}`)
+	if !strings.Contains(out3, "INVALID_TOKEN") {
+		t.Fatalf("耗尽应 INVALID_TOKEN 拒绝: %s", out3)
 	}
 }

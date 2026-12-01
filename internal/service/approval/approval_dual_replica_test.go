@@ -59,7 +59,7 @@ func TestDualReplicaApproveOnAConsumeOnB(t *testing.T) {
 	svcA, svcB, _, aid := dualReplicaFixture(t, "shared-cluster-secret")
 	ctx := context.Background()
 
-	if ok, err := svcA.Decide(ctx, aid, "approved", "op-a", "", ""); err != nil || !ok {
+	if ok, err := svcA.Decide(ctx, aid, "approved", "op-a", "", "", nil); err != nil || !ok {
 		t.Fatalf("A 批准失败: ok=%v err=%v", ok, err)
 	}
 	// B 侧 AwaitDecision：从 DB 读终态 + 本地 HMAC 推导 token（不依赖 A 的内存 waiter）
@@ -90,7 +90,7 @@ func TestDualReplicaSecretMismatchRejects(t *testing.T) {
 	svcB := NewApprovalSvc(db, eventbus.New(), time.Minute, "secret-on-b")
 	ctx := context.Background()
 
-	if ok, err := svcA.Decide(ctx, aid, "approved", "op-a", "", ""); err != nil || !ok {
+	if ok, err := svcA.Decide(ctx, aid, "approved", "op-a", "", "", nil); err != nil || !ok {
 		t.Fatalf("A 批准失败: ok=%v err=%v", ok, err)
 	}
 	_, tokenA, _, err := svcA.AwaitDecision(ctx, aid)
@@ -124,7 +124,7 @@ func TestDualReplicaConcurrentDecide(t *testing.T) {
 			who = "op-b"
 		}
 		go func(svc *ApprovalSvc, who string) {
-			ok, err := svc.Decide(ctx, aid, "approved", who, "", "")
+			ok, err := svc.Decide(ctx, aid, "approved", who, "", "", nil)
 			ch <- res{ok, err}
 		}(svc, who)
 	}

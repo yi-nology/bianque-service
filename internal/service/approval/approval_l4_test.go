@@ -57,7 +57,7 @@ func l4Fixture(t *testing.T) (*ApprovalSvc, *gorm.DB, *model.Approval) {
 // L4-1 无短语批准 → 拒绝并提示短语（状态不动）；带短语首次批准 → 受理保持 pending。
 func TestL4FirstConfirm(t *testing.T) {
 	svc, db, a := l4Fixture(t)
-	ok, err := svc.Decide(context.Background(), a.ApprovalID, "approved", "user1", "", "")
+	ok, err := svc.Decide(context.Background(), a.ApprovalID, "approved", "user1", "", "", nil)
 	if ok || err == nil || !strings.Contains(err.Error(), "二次确认") {
 		t.Fatalf("无短语批准应被拒并提示: ok=%v err=%v", ok, err)
 	}
@@ -67,7 +67,7 @@ func TestL4FirstConfirm(t *testing.T) {
 		t.Fatalf("拒绝后状态不应变化: %+v", untouched)
 	}
 	phrase := l4Phrase(a.RequestType)
-	if ok, err := svc.Decide(context.Background(), a.ApprovalID, "approved", "user1", "", phrase); !ok || err != nil {
+	if ok, err := svc.Decide(context.Background(), a.ApprovalID, "approved", "user1", "", phrase, nil); !ok || err != nil {
 		t.Fatalf("带短语首次批准应受理: ok=%v err=%v", ok, err)
 	}
 	var after model.Approval
@@ -75,7 +75,7 @@ func TestL4FirstConfirm(t *testing.T) {
 	if after.Status != "pending" || after.L4FirstAt == nil {
 		t.Fatalf("首次确认后应保持 pending 且记录 L4FirstAt: %+v", after)
 	}
-	if ok2, err2 := svc.Decide(context.Background(), a.ApprovalID, "approved", "user1", "", "错误的短语"); ok2 || err2 == nil {
+	if ok2, err2 := svc.Decide(context.Background(), a.ApprovalID, "approved", "user1", "", "错误的短语", nil); ok2 || err2 == nil {
 		t.Fatalf("错误短语二次批准应被拒: ok=%v err=%v", ok2, err2)
 	}
 }
@@ -84,10 +84,10 @@ func TestL4FirstConfirm(t *testing.T) {
 func TestL4SecondConfirmIssuesToken(t *testing.T) {
 	svc, db, a := l4Fixture(t)
 	phrase := l4Phrase(a.RequestType)
-	if ok, err := svc.Decide(context.Background(), a.ApprovalID, "approved", "user1", "", phrase); err != nil || !ok {
+	if ok, err := svc.Decide(context.Background(), a.ApprovalID, "approved", "user1", "", phrase, nil); err != nil || !ok {
 		t.Fatalf("首次确认失败: %v", err)
 	}
-	ok, err := svc.Decide(context.Background(), a.ApprovalID, "approved", "user2", "复核同意", phrase)
+	ok, err := svc.Decide(context.Background(), a.ApprovalID, "approved", "user2", "复核同意", phrase, nil)
 	if err != nil || !ok {
 		t.Fatalf("二次批准失败: %v", err)
 	}
@@ -102,8 +102,8 @@ func TestL4SecondConfirmIssuesToken(t *testing.T) {
 func TestHMACConsumeOnce(t *testing.T) {
 	svc, db, a := l4Fixture(t)
 	phrase := l4Phrase(a.RequestType)
-	_, _ = svc.Decide(context.Background(), a.ApprovalID, "approved", "u1", "", "")
-	ok, _ := svc.Decide(context.Background(), a.ApprovalID, "approved", "u2", "复核", phrase)
+	_, _ = svc.Decide(context.Background(), a.ApprovalID, "approved", "u1", "", "", nil)
+	ok, _ := svc.Decide(context.Background(), a.ApprovalID, "approved", "u2", "复核", phrase, nil)
 	if !ok {
 		t.Fatal("二次批准失败")
 	}
@@ -128,7 +128,7 @@ func TestExpiredApprovalNotApprovable(t *testing.T) {
 	db.Model(&model.Approval{}).Where("approval_id = ?", a.ApprovalID).
 		Update("expires_at", time.Now().Add(-time.Second))
 
-	ok, err := svc.Decide(context.Background(), a.ApprovalID, "approved", "user1", "", l4Phrase(a.RequestType))
+	ok, err := svc.Decide(context.Background(), a.ApprovalID, "approved", "user1", "", l4Phrase(a.RequestType), nil)
 	if ok || err == nil || !strings.Contains(err.Error(), "过期") {
 		t.Fatalf("过期单批准应被拒: ok=%v err=%v", ok, err)
 	}
@@ -145,7 +145,7 @@ func TestExpiredApprovalRejectable(t *testing.T) {
 	db.Model(&model.Approval{}).Where("approval_id = ?", a.ApprovalID).
 		Update("expires_at", time.Now().Add(-time.Second))
 
-	ok, err := svc.Decide(context.Background(), a.ApprovalID, "rejected", "user1", "已人工处置", "")
+	ok, err := svc.Decide(context.Background(), a.ApprovalID, "rejected", "user1", "已人工处置", "", nil)
 	if err != nil || !ok {
 		t.Fatalf("过期单 reject 应允许: ok=%v err=%v", ok, err)
 	}
@@ -160,7 +160,7 @@ func TestExpiredApprovalRejectable(t *testing.T) {
 // 自拼），自动重试逻辑若能从 400 错误体读到答案回填重发，双确认对任何脚本退化为虚设。
 func TestL4PhraseNotEchoed(t *testing.T) {
 	svc, _, a := l4Fixture(t)
-	_, err := svc.Decide(context.Background(), a.ApprovalID, "approved", "u1", "", "")
+	_, err := svc.Decide(context.Background(), a.ApprovalID, "approved", "u1", "", "", nil)
 	if err == nil {
 		t.Fatal("无短语批准应被拒")
 	}

@@ -72,7 +72,7 @@ func TestRequireSeparateApprover(t *testing.T) {
 
 	// 提审人 alice 自己 approve → 403 拦截。
 	id := separationSubmit(t, svc, "case-sep1", "alice")
-	if _, err := svc.Decide(ctx, id, "approved", "alice", "", ""); err == nil {
+	if _, err := svc.Decide(ctx, id, "approved", "alice", "", "", nil); err == nil {
 		t.Fatal("提审人自批应被拒绝")
 	} else {
 		var be *ekiterrors.BizError
@@ -81,26 +81,26 @@ func TestRequireSeparateApprover(t *testing.T) {
 		}
 	}
 	// 其他操作者 bob approve → 放行。
-	if ok, err := svc.Decide(ctx, id, "approved", "bob", "", ""); err != nil || !ok {
+	if ok, err := svc.Decide(ctx, id, "approved", "bob", "", "", nil); err != nil || !ok {
 		t.Fatalf("他人批准应放行: ok=%v err=%v", ok, err)
 	}
 
 	// reject 方向：提审人拒绝自己的方案恒允许（deny 方向不受分离约束）。
 	id2 := separationSubmit(t, svc, "case-sep2", "alice")
-	if ok, err := svc.Decide(ctx, id2, "rejected", "alice", "", ""); err != nil || !ok {
+	if ok, err := svc.Decide(ctx, id2, "rejected", "alice", "", "", nil); err != nil || !ok {
 		t.Fatalf("提审人 reject 应放行: ok=%v err=%v", ok, err)
 	}
 
 	// 提审人无身份（鉴权关闭期 CreatedBy 空）→ 分离不生效。
 	id3 := separationSubmit(t, svc, "case-sep3", "")
-	if ok, err := svc.Decide(ctx, id3, "approved", "anonymous", "", ""); err != nil || !ok {
+	if ok, err := svc.Decide(ctx, id3, "approved", "anonymous", "", "", nil); err != nil || !ok {
 		t.Fatalf("无身份提审不触发分离: ok=%v err=%v", ok, err)
 	}
 
 	// 开关关闭（缺省部署形态）：同一身份自批放行。
 	svc4 := separationFixture(t)
 	id4 := separationSubmit(t, svc4, "case-sep4", "alice")
-	if ok, err := svc4.Decide(ctx, id4, "approved", "alice", "", ""); err != nil || !ok {
+	if ok, err := svc4.Decide(ctx, id4, "approved", "alice", "", "", nil); err != nil || !ok {
 		t.Fatalf("开关关闭时自批应放行: ok=%v err=%v", ok, err)
 	}
 }

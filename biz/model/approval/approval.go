@@ -781,6 +781,10 @@ type DecideReq struct {
 	ConfirmPhrase string `thrift:"confirm_phrase,5" form:"confirm_phrase" json:"confirm_phrase" query:"confirm_phrase"`
 	// 批次五十一：approved 时可授 session_same（本会话同类不再确认）；L4 拒绝授予
 	Scope string `thrift:"scope,6" form:"scope" json:"scope" query:"scope"`
+	// ApprovedSteps 部分放行步骤集（批736；1-based 与 plan steps 对齐）：空/缺省=
+	// 全量放行（现状）；非空=只放行所列步骤，未列步骤执行期确定性 SKIPPED 跳过
+	// （承接变更管控「建议仅放行子集」评估的决策输入）。
+	ApprovedSteps []int `thrift:"approved_steps,7,optional" form:"approved_steps" json:"approved_steps,omitempty" query:"approved_steps"`
 }
 
 func NewDecideReq() *DecideReq {

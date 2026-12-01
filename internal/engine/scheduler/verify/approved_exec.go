@@ -12,6 +12,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"gorm.io/gorm"
 	"strings"
 	"time"
 
@@ -92,6 +93,11 @@ func (a *approvedExecTool) InvokableRun(ctx context.Context, args string, _ ...t
 	}
 	tok := a.tokens[a.next]
 	a.next++
+	if tok == "" {
+		// 部分放行（批736）：未放行步骤确定性跳过——成功形态携带 skipped 标记，
+		// 执行器循环继续（RealRun evidence 如实标注；不经 LLM 判断、不落目标机）。
+		return synthShellOK("[skipped] 该步骤未被本次审批放行（部分放行模式），未执行", 0), nil
+	}
 	call, _ := json.Marshal(map[string]any{
 		"host": a.host, "command": in.Command,
 		"approval_id": a.approvalID, "token": tok,
@@ -159,6 +165,29 @@ func firstLineOf(s string) string {
 	return s
 }
 
+// approvedStepsFromRow 读审批行的部分放行步骤集（批736）：返回 nil=行缺失/
+// 空串/解析失败=全量放行（与 plan.approvedStepFilter 同口径 fail-open）。
+func approvedStepsFromRow(ctx context.Context, db *gorm.DB, approvalID string) map[int]bool {
+	if db == nil {
+		return nil
+	}
+	var row struct{ ApprovedSteps string }
+	if err := db.WithContext(ctx).Table("bq_approval").
+		Select("approved_steps").Where("approval_id = ?", approvalID).
+		Scan(&row).Error; err != nil || row.ApprovedSteps == "" {
+		return nil
+	}
+	var seqs []int
+	if err := json.Unmarshal([]byte(row.ApprovedSteps), &seqs); err != nil || len(seqs) == 0 {
+		return nil
+	}
+	allow := make(map[int]bool, len(seqs))
+	for _, n := range seqs {
+		allow[n] = true
+	}
+	return allow
+}
+
 // buildExecutor 受审执行器（批次九十四）：每步一张执行凭据（cmd_hash 绑定该步命令
 // 原文），approve-what-you-execute 由工具侧强制。
 func (v *Verifier) BuildExecutor(ctx context.Context, sess *model.Session, approvalID string, plan *protocol.Report) (tool.InvokableTool, string, error) {
@@ -181,7 +210,15 @@ func (v *Verifier) BuildExecutor(ctx context.Context, sess *model.Session, appro
 		return nil, "", fmt.Errorf("ask-ops run_approved_command 不是可调用工具")
 	}
 	toks := make([]string, 0, len(steps))
-	for _, st := range steps {
+	// 部分放行（批736）：审批行声明了步骤子集 ⇒ 只为放行步签发凭据，未放行位
+	// 留空 ⇒ InvokableRun 对空凭据位返回确定性 SKIPPED 成功形态（执行器循环
+	// 跳过继续，不经 LLM 判断）。空集=全量放行，行为与既往逐字一致。
+	allow := approvedStepsFromRow(ctx, v.Deps().DB, approvalID)
+	for i, st := range steps {
+		if len(allow) > 0 && !allow[i+1] {
+			toks = append(toks, "") // 未放行位：SKIPPED 占位（见 InvokableRun）
+			continue
+		}
 		tok, merr := v.Deps().Gate.MintExecToken(ctx, approvalID, sess.Host, []string{st})
 		if merr != nil {
 			return nil, "", fmt.Errorf("执行凭据签发失败: %w", merr)

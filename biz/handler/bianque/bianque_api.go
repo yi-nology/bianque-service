@@ -501,7 +501,7 @@ func Decide(ctx context.Context, c *app.RequestContext) {
 			return
 		}
 	}
-	okDecided, err := deps.Approvals.Decide(ctx, req.ApprovalID, req.Decision, operator, req.Note, req.ConfirmPhrase)
+	okDecided, err := deps.Approvals.Decide(ctx, req.ApprovalID, req.Decision, operator, req.Note, req.ConfirmPhrase, req.ApprovedSteps)
 	if err != nil {
 		mw.Fail(ctx, c, err)
 		return

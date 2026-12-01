@@ -64,7 +64,7 @@ func TestAskUserSubmitAndAnswer(t *testing.T) {
 	}
 
 	// 决策即回答：approved 的 note=答案文本（无 L4/分离拦截路径——risk<4 且 CreatedBy 空）。
-	okDec, err := g.Decide(t.Context(), aid, model.ApprovalApproved, "murph", "B 机", "")
+	okDec, err := g.Decide(t.Context(), aid, model.ApprovalApproved, "murph", "B 机", "", nil)
 	if err != nil || !okDec {
 		t.Fatalf("回答决策失败: ok=%v err=%v", okDec, err)
 	}

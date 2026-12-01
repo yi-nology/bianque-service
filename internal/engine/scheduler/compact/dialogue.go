@@ -51,7 +51,9 @@ func (cx *Compactor) DialogueHistory(ctx context.Context, sess *model.Session, c
 		evs = evs[:n-1]
 	}
 	if len(evs) == 0 {
-		cx.Logf("dialogue-history-empty session=%s reason=no-prior-inputs", sess.SessionID)
+		// 批736 降级 Warn：首轮无历史=正常路径（每新会话首轮必打），Error 档在
+		// 排障时三轮误读为故障信号（批735 实弹）。
+		cx.LogWarn("dialogue-history-empty session=%s reason=no-prior-inputs", sess.SessionID)
 		return "" // 无此前输入即无历史面（直构夹具语义保持不变；压缩槽随历史一并出现）
 	}
 	var b strings.Builder

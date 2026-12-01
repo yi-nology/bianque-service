@@ -50,10 +50,10 @@ func TestA3ReviseFlow(t *testing.T) {
 			for _, a := range as {
 				if atomic.LoadInt32(&rejected) == 0 {
 					if atomic.AddInt32(&rejected, 1) == 1 {
-						_, _ = f.gate.Decide(context.Background(), a.ApprovalID, "rejected", "tester", "证据不足，先补进程级证据", "")
+						_, _ = f.gate.Decide(context.Background(), a.ApprovalID, "rejected", "tester", "证据不足，先补进程级证据", "", nil)
 					}
 				} else {
-					_, _ = f.gate.Decide(context.Background(), a.ApprovalID, "approved", "tester", "修订后同意", "")
+					_, _ = f.gate.Decide(context.Background(), a.ApprovalID, "approved", "tester", "修订后同意", "", nil)
 					return
 				}
 			}

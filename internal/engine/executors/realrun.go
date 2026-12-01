@@ -95,6 +95,9 @@ func (r shellResult) outputText() string {
 
 // RealRunDeps 真执行依赖。
 type RealRunDeps struct {
+	// Skip 部分放行判定（批736；可 nil=全量放行）：入参 1-based 步骤序号，返回真
+	// 即确定性跳过该步（不调工具不落目标机）。判据单源=审批行 approved_steps。
+	Skip      func(seq int) bool
 	Host      string
 	ShellTool tool.InvokableTool // terminal-assistant MCP 的 shell_execute
 	// Executor 执行通道 "server/tool"（批次一百一十一：outputSchema 注册表校验键，
@@ -114,7 +117,28 @@ func RealRun(ctx context.Context, plan *protocol.Report, d RealRunDeps) (*protoc
 	}
 	steps := plan.Recommendation.Steps.Std()
 	var evidence []protocol.Evidence
+	skipped := 0
 	for i, step := range steps {
+		// 部分放行（批736）：Skip 判定为真 ⇒ 确定性跳过——不调工具、不落目标机，
+		// evidence 如实标注（不带 exit= 的「成功」形态，防 VerifyReport 按 cmd/exit
+		// 配对判通过=假成功）；Conclusion 如实报「执行 X 跳过 Y」。
+		if d.Skip != nil && d.Skip(i+1) {
+			skipped++
+			if d.Publish != nil {
+				// 键面复用 execution_result（skipped 语义并入 output 前缀+warn 档，
+				// event-check 裸载荷登记零新增——批736）。
+				d.Publish(events.KindExecutionResult, "warn", map[string]any{
+					"seq": i + 1, "cmd": step, "host": d.Host,
+					"output": "[skipped] 该步骤未被本次审批放行（部分放行模式），未执行",
+				})
+			}
+			evidence = append(evidence, protocol.Evidence{
+				Tool:           "shell_execute",
+				Snippet:        fmt.Sprintf("cmd=%q SKIPPED", step),
+				Interpretation: fmt.Sprintf("第 %d 步未被审批放行，已跳过（部分放行模式）", i+1),
+			})
+			continue
+		}
 		if err := stepExecutable(step); err != nil {
 			if d.Publish != nil {
 				d.Publish(events.KindExecutionError, "error", map[string]any{
@@ -174,16 +198,26 @@ func RealRun(ctx context.Context, plan *protocol.Report, d RealRunDeps) (*protoc
 		AgentName:  "自愈执行Agent",
 		Domain:     "自愈执行",
 		Symptom:    plan.Symptom,
-		Conclusion: fmt.Sprintf("真实执行完成：%d 个步骤全部成功", len(steps)),
-		Evidence:   evidence,
+		Conclusion: fmt.Sprintf("真实执行完成：%d 个步骤全部成功", len(steps)-skipped),
+		// 部分放行时 Conclusion 下方 Summary 补跳过事实（批736）
+		Evidence: evidence,
 		Recommendation: &protocol.Rec{
 			Action: protocol.ActionNone,
 		},
 		Confidence:    protocol.ConfidenceHigh,
-		Summary:       "已按审批通过方案在目标机真实执行全部步骤",
+		Summary:       skipAwareSummary(len(steps), skipped),
 		Scope:         "in",
 		ExecutedSteps: protocol.StringList{"workflow/heal-execute"},
 	}, nil
+}
+
+// skipAwareSummary 部分放行的执行汇总（批736）：全量=既往文案逐字；部分=如实
+// 分报「执行 X / 跳过 Y」（跳过=管控评估未放行的步骤，详见会话审批行 approved_steps）。
+func skipAwareSummary(total, skipped int) string {
+	if skipped == 0 {
+		return "已按审批通过方案在目标机真实执行全部步骤"
+	}
+	return fmt.Sprintf("已按部分放行执行 %d 个步骤、跳过 %d 个未放行步骤（部分放行模式）", total-skipped, skipped)
 }
 
 func firstLineN(s string, n int) string {

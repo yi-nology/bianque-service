@@ -327,12 +327,35 @@ func ExpiredFor(a *model.Approval, decision string) bool {
 // Decide 审批决策（API 入口）：仅 pending 可迁移（条件 UPDATE，§5.3）；
 // approve 时签发一次性执行 token（明文仅入引擎内存）。上游执行全部守卫
 // （分离/L4 双确认/过期），本函数只做错误信封翻译。
-func (s *ApprovalSvc) Decide(ctx context.Context, approvalID, decision, by, note, confirmPhrase string) (bool, error) {
+func (s *ApprovalSvc) Decide(ctx context.Context, approvalID, decision, by, note, confirmPhrase string, approvedSteps []int) (bool, error) {
 	ok, err := s.svc.Decide(ctx, approvalID, gapproval.Status(decision), by, note, confirmPhrase)
 	if err != nil {
 		return false, translateApprovalErr(err)
 	}
+	// 部分放行（批736）：决策成功且声明了步骤子集 ⇒ 落审批行（执行器凭据签发
+	// 与 SKIPPED 跳过的判据单源）。空集=全量放行，行不落（现状语义零破坏）。
+	if ok && decision == "approved" && len(approvedSteps) > 0 {
+		if jerr := s.persistApprovedSteps(ctx, approvalID, approvedSteps); jerr != nil {
+			return ok, jerr
+		}
+	}
 	return ok, nil
+}
+
+// persistApprovedSteps 部分放行步骤集落审批行（ctx 无租户约束：admin/用户 decide
+// 的 ctx 已由中间件注入；审批行 creator=提审人，decide 人可能是 admin——
+// WithoutScope 保证跨主体写面，approve-what-you-execute 的命令原文不受影响）。
+func (s *ApprovalSvc) persistApprovedSteps(ctx context.Context, approvalID string, steps []int) error {
+	raw, err := json.Marshal(steps)
+	if err != nil {
+		return err
+	}
+	if err := s.db.WithContext(tenant.WithoutScope(ctx)).Model(&model.Approval{}).
+		Where("approval_id = ?", approvalID).
+		Update("approved_steps", string(raw)).Error; err != nil {
+		return err
+	}
+	return nil
 }
 
 // DecideSystem 操作审计门的策略代批（spec 2026-09-14-policy-modes-audit-gate-design §5

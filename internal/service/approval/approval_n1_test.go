@@ -161,7 +161,7 @@ func TestNotifierPushesCard(t *testing.T) {
 	})
 	a := submitN1(t, svc, db, 3)
 	waitCard(t, got)
-	if ok, err := svc.Decide(context.Background(), a.ApprovalID, "approved", "op1", "", ""); err != nil || !ok {
+	if ok, err := svc.Decide(context.Background(), a.ApprovalID, "approved", "op1", "", "", nil); err != nil || !ok {
 		t.Fatalf("决策失败: ok=%v err=%v", ok, err)
 	}
 	waitCard(t, got)
@@ -222,5 +222,30 @@ func waitCard(t *testing.T, got chan struct{}) {
 	case <-got:
 	case <-time.After(2 * time.Second):
 		t.Fatal("2s 内未收到 webhook 卡片推送")
+	}
+}
+
+// TestDecidePartialApprovalSteps 部分放行（批736）：decide 带 approved_steps ⇒
+// 落审批行（执行器凭据签发与 SKIPPED 跳过的判据单源）；空集=行不落（全量语义）。
+func TestDecidePartialApprovalSteps(t *testing.T) {
+	svc, db, aid := dsFixture(t, 1, "restart")
+	ctx := context.Background()
+	if ok, err := svc.Decide(ctx, aid, "approved", "op1", "", "", nil); err != nil || !ok {
+		t.Fatalf("全量放行: %v", err)
+	}
+	var a model.Approval
+	db.Where("approval_id = ?", aid).First(&a)
+	if a.ApprovedSteps != "" {
+		t.Fatalf("全量放行不应落步骤集: %q", a.ApprovedSteps)
+	}
+
+	svc2, db2, aid2 := dsFixture(t, 1, "restart")
+	if ok, err := svc2.Decide(ctx, aid2, "approved", "op1", "", "", []int{1, 3}); err != nil || !ok {
+		t.Fatalf("部分放行: %v", err)
+	}
+	var b model.Approval
+	db2.Where("approval_id = ?", aid2).First(&b)
+	if b.ApprovedSteps != "[1,3]" {
+		t.Fatalf("部分放行步骤集应落库: %q", b.ApprovedSteps)
 	}
 }

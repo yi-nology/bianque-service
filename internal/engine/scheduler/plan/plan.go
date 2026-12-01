@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
 	rpt "git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/report"
+	"gorm.io/gorm"
 	"strings"
 
 	"git.enjoye.top/enjoydream/bianque/internal/agents"
@@ -556,6 +557,10 @@ func (p *Planner) ExecuteAndVerify(ctx context.Context, sess *model.Session, pla
 			Host: sess.Host, ShellTool: inv,
 			Executor: executorName,
 			Publish:  func(typ, level string, payload map[string]any) { pub(typ, level, payload) },
+			// 部分放行（批736）：判据单源=审批行 approved_steps（BuildExecutor
+			// 凭据签发同源读取）——未放行步双保险（凭据位空=SKIPPED 形态 +
+			// Skip 钩子=根本不调工具不落目标机）。
+			Skip: approvedStepFilter(ctx, p.Deps().DB, approvalID),
 		})
 		if afterSnap := p.Flow().CollectSnapshot(ctx, sess.Host); beforeSnap != "" || afterSnap != "" {
 			snaps = append(snaps, executors.Snapshots{Before: beforeSnap, After: afterSnap})
@@ -670,4 +675,27 @@ func (p *Planner) ConsumeSessionGrant(ctx context.Context, sess *model.Session, 
 func planHash(plan *protocol.Report) string {
 	raw, _ := json.Marshal(plan)
 	return encoding.Sha256Hex(raw)
+}
+
+// approvedStepFilter 部分放行跳过判定（批736）：审批行 approved_steps 的闭包单源
+// （nil=行缺失/空串/解析失败=全量放行，fail-open 与凭据签发同口径）。
+func approvedStepFilter(ctx context.Context, db *gorm.DB, approvalID string) func(seq int) bool {
+	if db == nil {
+		return nil
+	}
+	var row struct{ ApprovedSteps string }
+	if err := db.WithContext(ctx).Table("bq_approval").
+		Select("approved_steps").Where("approval_id = ?", approvalID).
+		Scan(&row).Error; err != nil || row.ApprovedSteps == "" {
+		return nil
+	}
+	var seqs []int
+	if err := json.Unmarshal([]byte(row.ApprovedSteps), &seqs); err != nil || len(seqs) == 0 {
+		return nil
+	}
+	allow := make(map[int]bool, len(seqs))
+	for _, n := range seqs {
+		allow[n] = true
+	}
+	return func(seq int) bool { return !allow[seq] }
 }

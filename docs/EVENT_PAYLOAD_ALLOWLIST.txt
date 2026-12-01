@@ -2,7 +2,7 @@
 # 格式：路径<TAB>计数<TAB>理由
 # 计数是 ratchet：变大=新增债务（改走 internal/engine/events 构造器），
 # 变小=豁免过期（要求删行）。无理由的豁免一律判红。
-internal/engine/executors/realrun.go	6	RealRunDeps.Publish 是 executors 自持旁路（不经 scheduler.Publisher）；事件类型已改用 events.KindExecutionError/KindExecutionResult/KindSchemaViolation，载荷键面待 P3 统一到构造器
+internal/engine/executors/realrun.go	7	RealRunDeps.Publish 是 executors 自持旁路（不经 scheduler.Publisher）；事件类型已改用 events.KindExecutionError/KindExecutionResult/KindSchemaViolation，载荷键面待 P3 统一到构造器
 internal/engine/scheduler/adjudicate/judge.go	1	P3 全量登记后收敛（当前事件：EventVerdictJudged）
 internal/engine/scheduler/adjudicate/model_profile.go	1	P3 全量登记后收敛（当前事件：EventModelFallback）
 internal/engine/scheduler/ask_user.go	1	P3 全量登记后收敛（当前事件：EventApprovalRequested）

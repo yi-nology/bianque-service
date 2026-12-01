@@ -14,7 +14,6 @@ import (
 	"github.com/oekit/logx"
 	"gorm.io/gorm"
 
-	mw "github.com/oekit/middleware"
 	"github.com/oekit/middleware/hmw"
 	"github.com/oekit/pkg/convert"
 	ekiterrors "github.com/oekit/pkg/errors"
@@ -25,6 +24,7 @@ import (
 	"git.enjoye.top/enjoydream/bianque/internal/auth"
 	"git.enjoye.top/enjoydream/bianque/internal/errcode"
 	"git.enjoye.top/enjoydream/bianque/internal/mcpclient"
+	"git.enjoye.top/enjoydream/bianque/internal/repo"
 	"git.enjoye.top/enjoydream/bianque/internal/service"
 	"github.com/yi-nology/goagent-kernel/eventbus"
 )
@@ -182,7 +182,7 @@ func blockedShareReader(ctx context.Context, c *app.RequestContext) bool {
 		return false
 	}
 	if viewerOf(c).Anonymous() {
-		mw.Fail(ctx, c, ekiterrors.NewForbiddenError("分享链接无权访问该资源"))
+		failCoded(ctx, c, errcode.New(errcode.Forbidden, consts.StatusForbidden, "分享链接无权访问该资源"))
 		return true
 	}
 	return false
@@ -202,11 +202,11 @@ func shareApprovalReadAllowed(v service.Viewer, approvalSessionID string) bool {
 func sessGuard(ctx context.Context, c *app.RequestContext, sessionID string) bool {
 	ok, err := deps.Sessions.CanView(ctx, sessionID, viewerOf(c))
 	if err != nil {
-		mw.Fail(ctx, c, err)
+		failSessionCoded(ctx, c, err) // 404=会话不存在 → SESSION_NOT_FOUND（批A3 点名）
 		return false
 	}
 	if !ok {
-		mw.Fail(ctx, c, ekiterrors.NewForbiddenError("无权访问该会话"))
+		failCoded(ctx, c, errcode.New(errcode.Forbidden, consts.StatusForbidden, "无权访问该会话"))
 		return false
 	}
 	return true
@@ -217,11 +217,11 @@ func sessGuard(ctx context.Context, c *app.RequestContext, sessionID string) boo
 func manageGuard(ctx context.Context, c *app.RequestContext, sessionID string) bool {
 	ok, err := deps.Sessions.CanManage(ctx, sessionID, viewerOf(c))
 	if err != nil {
-		mw.Fail(ctx, c, err)
+		failSessionCoded(ctx, c, err) // 404=会话不存在 → SESSION_NOT_FOUND（批A3 点名）
 		return false
 	}
 	if !ok {
-		mw.Fail(ctx, c, ekiterrors.NewForbiddenError("无权操作该会话（仅属主或管理员）"))
+		failCoded(ctx, c, errcode.New(errcode.Forbidden, consts.StatusForbidden, "无权操作该会话（仅属主或管理员）"))
 		return false
 	}
 	return true
@@ -229,9 +229,10 @@ func manageGuard(ctx context.Context, c *app.RequestContext, sessionID string) b
 
 // bindReq 请求体绑定+校验统一入口（批次二十七收敛 39 处样板）：失败回 400 并返回 false，
 // 调用方 `if !bindReq(...) { return }`。msgPrefix 保留存量两种文案（「请求体非法/请求参数非法」）。
+// 批A3：信封带机器可读 error_code=REQ_INVALID（全服务 47 处 400 的高频单点，bindReq 收敛处）。
 func bindReq(c *app.RequestContext, req any, msgPrefix string) bool {
 	if err := c.BindAndValidate(req); err != nil {
-		mw.ErrorResp(c, 400, msgPrefix+": "+err.Error())
+		codedErrorResp(c, consts.StatusBadRequest, errcode.ReqInvalid, msgPrefix+": "+err.Error(), nil)
 		return false
 	}
 	return true
@@ -285,6 +286,49 @@ func codedErrorResp(c *app.RequestContext, httpStatus int, code errcode.Code, ms
 		httpStatus = consts.StatusInternalServerError
 	}
 	writeCodedErrorResp(c, httpStatus, httpStatus, code, msg, data)
+}
+
+// CodedErrorResp 跨包错误信封出口（批A3 导出薄封装）：cmd/bianque 装配面的中间件
+// （run_http.go viewer 只读闸 / metrics 令牌闸）不在本包，无法用私有小写口——
+// 公开包装 writeCodedErrorResp，与 codedErrorResp 同 wire 格式。
+func CodedErrorResp(c *app.RequestContext, httpStatus int, code errcode.Code, msg string, data any) {
+	writeCodedErrorResp(c, httpStatus, httpStatus, code, msg, data)
+}
+
+// codedRespOfStatus 高频通用档错误出口（批A3）：按 HTTP 状态映射首版通用 error_code。
+// 映射单源 = errcode 的 codeByHTTP 表——经 FromBizError 公开桥借用（构造对齐码
+// BizError 走同一映射），不在本包抄第二张表防漂移。适用于无点名语义的存量
+// mw.ErrorResp 站点（400→REQ_INVALID、403→FORBIDDEN、404→NOT_FOUND、409→CONFLICT、
+// 502/503→DEPENDENCY_UNAVAILABLE、500→INTERNAL_ERROR、401→UNAUTHORIZED）；
+// 点名码站点（SESSION_NOT_FOUND/APPROVAL_FORBIDDEN/APPROVAL_ALREADY_DECIDED/
+// STREAM_QUOTA_EXCEEDED 等）须显式 codedErrorResp 指定，不经本口。
+func codedRespOfStatus(c *app.RequestContext, httpStatus int, msg string) {
+	if ce := errcode.FromBizError(ekiterrors.NewBizErrorWithStatus(httpStatus, httpStatus, msg)); ce != nil {
+		codedErrorResp(c, ce.HTTPCode, ce.Code, ce.Message, nil)
+		return
+	}
+	codedErrorResp(c, httpStatus, errcode.InternalError, msg, nil)
+}
+
+// codedAcceptedResp 200 语义码受理信封（批A3）：请求已受理但未终态（CancelSession
+// 跨副本取消——取消控制事件已发布，执行副本异步收尾）。wire
+// {code:0, error_code: code, data, message, trace_id}；走 c.JSON 不 Abort（成功语义），
+// 顶层 code 字段使 ResponseMiddleware 不二次包壳（批A2 已钉测试）。
+func codedAcceptedResp(c *app.RequestContext, code errcode.Code, data any, msg string) {
+	c.JSON(consts.StatusOK, codedResponse{Code: 0, ErrorCode: code, Data: data, Message: msg, TraceID: hmw.FromRequestContext(c)})
+}
+
+// failSessionCoded 会话端点错误出口（批A3 点名）：服务层 404（会话不存在，
+// repo.getOr404 系 BizError）显式重发 SESSION_NOT_FOUND——FromBizError 通用桥的
+// 404 只能落 NOT_FOUND，会话面契约要求更精确的机器可读码；其余错误照 failCoded 单源。
+// 使用处：sessGuard/manageGuard 守卫（全部会话端点的 404 主路径）+ 守卫后仍按
+// session_id 取数的会话域调用（Get/InjectInput/Cancel/Snapshot/Fork 等，竞态窗）。
+func failSessionCoded(ctx context.Context, c *app.RequestContext, err error) {
+	if repo.IsNotFound(err) {
+		failCoded(ctx, c, errcode.New(errcode.SessionNotFound, consts.StatusNotFound, err.Error()))
+		return
+	}
+	failCoded(ctx, c, err)
 }
 
 // failCoded 统一错误出口（批A2 信封桥）：依次匹配

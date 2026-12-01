@@ -67,6 +67,7 @@ import (
 	"git.enjoye.top/enjoydream/bianque/internal/agents"
 	bianqueauth "git.enjoye.top/enjoydream/bianque/internal/auth"
 	"git.enjoye.top/enjoydream/bianque/internal/credentials"
+	"git.enjoye.top/enjoydream/bianque/internal/errcode"
 	"git.enjoye.top/enjoydream/bianque/internal/kbgroup"
 	"git.enjoye.top/enjoydream/bianque/internal/markettool"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
@@ -79,8 +80,9 @@ import (
 )
 
 // 方法体填肉约定：hz update 只增量追加新方法，不覆盖以下已有方法体。
-// 响应统一经 ekit mw.SuccessResp/ErrorResp；领域错误直接 mw.Fail——
-// repo/service 返回 ekit BizError（404/409/400 自带 HTTPCode），非业务错误兜底 500 并落日志。
+// 响应统一经 ekit mw.SuccessResp + 批A2/A3 错误信封（codedErrorResp/codedRespOfStatus/
+// failCoded/failSessionCoded，带机器可读 error_code）——repo/service 返回 ekit BizError
+//（404/409/400 自带 HTTPCode），非业务错误兜底 500 并落日志。
 // GetSessionEvents（SSE 流式）与 GetCaseReport（Markdown 直出）为体直写例外，不经 resp JSON 序列化。
 
 // ListSessions .
@@ -90,7 +92,7 @@ func ListSessions(ctx context.Context, c *app.RequestContext) {
 	// 以前根本不出现，「更早」组形同虚设。摘要列轻查询，200 条无压力。
 	list, err := deps.Sessions.ListSummaries(ctx, 200, viewerOf(c))
 	if err != nil {
-		mw.Fail(ctx, c, err)
+		failCoded(ctx, c, err)
 		return
 	}
 	// 团队过滤（批次二百四十前端面；零 IDL 变更走 query 参数，批次一百四十三先例）：
@@ -140,13 +142,13 @@ func CreateSession(ctx context.Context, c *app.RequestContext) {
 	viewer := viewerOf(c)
 	sess, err := deps.Sessions.Create(ctx, req.Entry, req.Input, req.Host, req.Cluster, req.ExpertSlug, req.GetPolicyMode(), req.CustomInstruction, viewer.Identity, viewer, req.FileIds...)
 	if err != nil {
-		mw.Fail(ctx, c, err)
+		failCoded(ctx, c, err)
 		return
 	}
 	// 团队作用域（批次九十四）：属主/成员守卫与存在性校验在服务层；机创路径不经此处。
 	if req.TeamSlug != "" {
 		if err := deps.Sessions.SetSessionTeam(ctx, sess.SessionID, req.TeamSlug, viewer); err != nil {
-			mw.Fail(ctx, c, err)
+			failCoded(ctx, c, err)
 			return
 		}
 	}
@@ -197,7 +199,7 @@ func GetSession(ctx context.Context, c *app.RequestContext) {
 
 	sess, steps, err := deps.Sessions.Get(ctx, req.SessionID)
 	if err != nil {
-		mw.Fail(ctx, c, err)
+		failSessionCoded(ctx, c, err)
 		return
 	}
 	mw.SuccessResp(c, &session.SessionDetailView{
@@ -218,7 +220,7 @@ func InjectInput(ctx context.Context, c *app.RequestContext) {
 	}
 	sess, degraded, err := deps.Sessions.InjectInput(ctx, req.SessionID, req.Text, req.GetTakeover(), viewerOf(c), req.FileIds...)
 	if err != nil {
-		mw.Fail(ctx, c, err)
+		failSessionCoded(ctx, c, err)
 		return
 	}
 	mw.SuccessResp(c, &session.InjectInputView{SessionID: sess.SessionID, Status: sess.Status, Degraded: degraded})
@@ -300,7 +302,7 @@ func GetSessionEvents(ctx context.Context, c *app.RequestContext) {
 		if v, err := strconv.ParseUint(c.Query("before"), 10, 64); err == nil && v > 0 {
 			evs, err := repo.ListEventsBefore(ctx, deps.DB, req.SessionID, v, limit)
 			if err != nil {
-				mw.Fail(ctx, c, err)
+				failCoded(ctx, c, err)
 				return
 			}
 			mw.SuccessResp(c, toBusEventRows(evs))
@@ -312,7 +314,7 @@ func GetSessionEvents(ctx context.Context, c *app.RequestContext) {
 		}
 		evs, err := repo.ListEvents(ctx, deps.DB, req.SessionID, after, limit)
 		if err != nil {
-			mw.Fail(ctx, c, err)
+			failCoded(ctx, c, err)
 			return
 		}
 		// 必须经 toBusEventRows 转线格式：直吐 model.Event 缺 occurred_at（二百一十一）。
@@ -320,7 +322,7 @@ func GetSessionEvents(ctx context.Context, c *app.RequestContext) {
 		return
 	}
 	if !sseAcquire(viewerOf(c).Identity) {
-		mw.ErrorResp(c, 429, "事件流连接数已达上限，请关闭空闲页面后重试")
+		codedErrorResp(c, 429, errcode.StreamQuotaExceeded, "事件流连接数已达上限，请关闭空闲页面后重试", nil)
 		return
 	}
 	defer sseRelease(viewerOf(c).Identity)
@@ -370,7 +372,7 @@ func GetSessionEvents(ctx context.Context, c *app.RequestContext) {
 	// 连接数 QPS 的 DB 查询；现在跨副本/丢帧由后台 event-tail（1s 全局尾随）补灌
 	// Hub，本副本实时帧由 pub 直投（零延迟），重复帧被下方游标幂等吸收。
 	if deps.Hub == nil {
-		mw.ErrorResp(c, 503, "事件流未装配（Hub 缺省），请重启服务")
+		codedErrorResp(c, 503, errcode.DependencyUnavailable, "事件流未装配（Hub 缺省），请重启服务", nil)
 		return
 	}
 	hch, hstop := deps.Hub.Subscribe(sessionID)
@@ -425,7 +427,7 @@ func GetApproval(ctx context.Context, c *app.RequestContext) {
 	}
 	a, err := deps.Approvals.Get(ctx, req.ApprovalID)
 	if err != nil {
-		mw.Fail(ctx, c, err)
+		failCoded(ctx, c, err)
 		return
 	}
 	// 权限面（2026-09-29）：审批单详情仅提审人与 admin 可见。鉴权关闭形态（匿名）不收紧，
@@ -439,7 +441,7 @@ func GetApproval(ctx context.Context, c *app.RequestContext) {
 	case blockedShareReader(ctx, c):
 		return
 	case viewer.LoggedIn() && !viewer.Admin() && a.CreatedBy != viewer.Identity:
-		mw.Fail(ctx, c, ekiterrors.NewForbiddenError("无权访问该审批单"))
+		failCoded(ctx, c, ekiterrors.NewForbiddenError("无权访问该审批单"))
 		return
 	}
 	// 不回显 decide_token_hash（安全）。session_id 供 IM 卡片决策回链定位会话。
@@ -469,12 +471,12 @@ func Decide(ctx context.Context, c *app.RequestContext) {
 		// 这里是**档位内的纵深**：登录态但不具备决策能力的档位（viewer）直接拒，
 		// 早于属主预检（原本只靠全局只读写闸兜住——端点级自持更稳）。
 		if !bianqueauth.Can(viewer.Role, bianqueauth.PermApprovalDecide) {
-			mw.Fail(ctx, c, ekiterrors.NewForbiddenError("无权决策审批单"))
+			failCoded(ctx, c, errcode.New(errcode.ApprovalForbidden, consts.StatusForbidden, "无权决策审批单"))
 			return
 		}
 		a, err := deps.Approvals.Get(ctx, req.ApprovalID)
 		if err != nil {
-			mw.Fail(ctx, c, err)
+			failCoded(ctx, c, err)
 			return
 		}
 		// ask_user 提问卡（批次二百五十一）：提审人恒空（引擎自提，无「本人提审」面），
@@ -482,22 +484,22 @@ func Decide(ctx context.Context, c *app.RequestContext) {
 		if a.RequestType == model.RequestTypeAskUser {
 			ok, gerr := deps.Sessions.CanManage(ctx, a.SessionID, viewer)
 			if gerr != nil {
-				mw.Fail(ctx, c, gerr)
+				failCoded(ctx, c, gerr)
 				return
 			}
 			if !ok {
-				mw.Fail(ctx, c, ekiterrors.NewForbiddenError("仅会话属主或管理员可回答本会话提问"))
+				failCoded(ctx, c, errcode.New(errcode.ApprovalForbidden, consts.StatusForbidden, "仅会话属主或管理员可回答本会话提问"))
 				return
 			}
 		} else if a.CreatedBy != viewer.Identity {
-			mw.Fail(ctx, c, ekiterrors.NewForbiddenError("仅可决策本人提审的审批单"))
+			failCoded(ctx, c, errcode.New(errcode.ApprovalForbidden, consts.StatusForbidden, "仅可决策本人提审的审批单"))
 			return
 		} else if deps.Approvals.RequireSeparateApprover() {
 			// 审批分离已开启 + 提审人本人：决策面会拒（提审人不得自批），而普通操作者
 			// 又无权决策他人提审的审批单 ⇒ **该单在本档位下无人可批**。
 			// 文案必须指出真实出路（管理员），否则用户按「换个同事批就行」操作仍被拒，
 			// 只会在审批中心反复碰壁（决策面 service 层只知「其他操作者」，不知档位）。
-			mw.Fail(ctx, c, ekiterrors.NewForbiddenError("审批分离已开启：该审批单须由管理员决策（普通操作者仅可决策本人提审的审批单）"))
+			failCoded(ctx, c, errcode.New(errcode.ApprovalForbidden, consts.StatusForbidden, "审批分离已开启：该审批单须由管理员决策（普通操作者仅可决策本人提审的审批单）"))
 			return
 		}
 	}
@@ -508,18 +510,18 @@ func Decide(ctx context.Context, c *app.RequestContext) {
 	}
 	okDecided, err := deps.Approvals.Decide(ctx, req.ApprovalID, req.Decision, operator, req.Note, req.ConfirmPhrase, steps)
 	if err != nil {
-		mw.Fail(ctx, c, err)
+		failCoded(ctx, c, err)
 		return
 	}
 	if !okDecided {
-		mw.ErrorResp(c, 409, "审批单已被决策或已过期（条件更新零行）")
+		codedErrorResp(c, 409, errcode.ApprovalAlreadyDecided, "审批单已被决策或已过期（条件更新零行）", nil)
 		return
 	}
 	// 回真实状态而非回显请求参数：L4 首次批准受理成功但单据仍 pending——回显
 	// req.Decision 会让调用方误以为已 approved，不再发起二次确认，高危单据僵到超时。
 	a, err := deps.Approvals.Get(ctx, req.ApprovalID)
 	if err != nil {
-		mw.Fail(ctx, c, err)
+		failCoded(ctx, c, err)
 		return
 	}
 	// 会话同类授权（批次五十一，对标 ZCode sessionRuleset 的 PG 形态）：批准时可授
@@ -527,7 +529,7 @@ func Decide(ctx context.Context, c *app.RequestContext) {
 	// 任何宽松授予都不豁免。落 PG：多副本下轮次跨副本漂移，进程内授权会失效。
 	if okDecided && req.Decision == model.ApprovalApproved && req.Scope == "session_same" {
 		if err := deps.Approvals.GrantSessionSame(ctx, a.SessionID, a.RequestType, operator, int(a.RiskLevel)); err != nil {
-			mw.Fail(ctx, c, err)
+			failCoded(ctx, c, err)
 			return
 		}
 	}
@@ -535,7 +537,7 @@ func Decide(ctx context.Context, c *app.RequestContext) {
 	// 会话全放行（批次八十一）：通配授权，L4 由服务层拒写（与同类授权同红线）。
 	if okDecided && req.Decision == model.ApprovalApproved && req.Scope == "session_all" {
 		if err := deps.Approvals.GrantSessionAll(ctx, a.SessionID, operator, int(a.RiskLevel)); err != nil {
-			mw.Fail(ctx, c, err)
+			failCoded(ctx, c, err)
 			return
 		}
 	}
@@ -552,16 +554,16 @@ func GetCaseReport(ctx context.Context, c *app.RequestContext) {
 	// 报告按会话归属守卫（此前完全绕过隔离：枚举 case_id 可读任意终态报告）。
 	ok, err := deps.Sessions.CanViewCase(ctx, req.CaseID, viewerOf(c))
 	if err != nil {
-		mw.Fail(ctx, c, err)
+		failCoded(ctx, c, err)
 		return
 	}
 	if !ok {
-		mw.Fail(ctx, c, ekiterrors.NewForbiddenError("无权访问该案例报告"))
+		failCoded(ctx, c, ekiterrors.NewForbiddenError("无权访问该案例报告"))
 		return
 	}
 	report, err := deps.Sessions.ReportByCase(ctx, req.CaseID, string(c.Query("view")))
 	if err != nil {
-		mw.Fail(ctx, c, err)
+		failCoded(ctx, c, err)
 		return
 	}
 	// 不能用 c.String：hertz 的 String 渲染无条件覆写 Content-Type 为 text/plain。
@@ -569,7 +571,8 @@ func GetCaseReport(ctx context.Context, c *app.RequestContext) {
 }
 
 // CancelSession 取消会话（created/running/waiting_approval → cancelled 终态；
-// running 为协作式取消——本副本编排 ctx 中止，cluster 他副本编排中则 409）。
+// running 为协作式取消——本副本编排 ctx 中止；cluster 他副本编排中则 200 受理
+//（error_code=CANCEL_ACCEPTED，异步生效——P2-1）。
 // @router /api/v1/sessions/:session_id/cancel [POST]
 func CancelSession(ctx context.Context, c *app.RequestContext) {
 	var req session.CancelSessionReq
@@ -583,10 +586,17 @@ func CancelSession(ctx context.Context, c *app.RequestContext) {
 	operator := operatorOf(c)
 	sess, accepted, err := deps.Sessions.Cancel(ctx, req.SessionID, operator)
 	if err != nil {
-		mw.Fail(ctx, c, err)
+		failSessionCoded(ctx, c, err)
 		return
 	}
-	// accepted=true = 他副本编排中，取消控制事件已发布（202 受理，异步生效——P2-1）。
+	// accepted=true = 他副本编排中，取消控制事件已发布（202 受理，异步生效——P2-1）：
+	// 写 200 语义码受理信封（批A3 交接口径④）——HTTP 仍 200（oekit 信封顶层 code 字段
+	// 使 ResponseMiddleware 不二次包壳），机器可读 CANCEL_ACCEPTED 让调用方区分
+	//「本地终态取消」与「受理异步生效」两种成功形态。
+	if accepted {
+		codedAcceptedResp(c, errcode.CancelAccepted, &session.CancelSessionView{SessionID: sess.SessionID, Status: sess.Status, Accepted: true}, "accepted")
+		return
+	}
 	mw.SuccessResp(c, &session.CancelSessionView{SessionID: sess.SessionID, Status: sess.Status, Accepted: accepted})
 }
 
@@ -616,7 +626,7 @@ func ProbeHost(ctx context.Context, c *app.RequestContext) {
 func ListExperts(ctx context.Context, c *app.RequestContext) {
 	rows, groups, allSkills, err := deps.Experts.List(ctx)
 	if err != nil {
-		mw.Fail(ctx, c, err)
+		failCoded(ctx, c, err)
 		return
 	}
 	resp := &expert.ListExpertsView{Groups: groups}
@@ -658,10 +668,10 @@ func SetExpertEnabled(ctx context.Context, c *app.RequestContext) {
 	operator := operatorOf(c)
 	if err := deps.Experts.SetEnabled(ctx, req.Slug, req.Enabled, operator); err != nil {
 		if errors.Is(err, service.ErrLocked) {
-			mw.ErrorResp(c, 403, "该专家为链路基座/安全红线，不允许停用")
+			codedRespOfStatus(c, 403, "该专家为链路基座/安全红线，不允许停用")
 			return
 		}
-		mw.Fail(ctx, c, err)
+		failCoded(ctx, c, err)
 		return
 	}
 	mw.SuccessResp(c, &expert.ExpertToggleView{Slug: req.Slug, Enabled: req.Enabled})
@@ -676,7 +686,7 @@ func ReloadExperts(ctx context.Context, c *app.RequestContext) {
 	warns, impact, err := deps.Experts.Reload(ctx)
 	if err != nil {
 		// 校验失败 400 + 逐条清单；旧专家视图继续服务（spec §7）
-		mw.ErrorResp(c, 400, "重载失败（旧视图继续服务）: "+err.Error())
+		codedRespOfStatus(c, 400, "重载失败（旧视图继续服务）: "+err.Error())
 		return
 	}
 	// 批666：reload 面同步插件登记对账——「reload 清行」承诺在 API 面落地（与 boot
@@ -723,10 +733,10 @@ func SetExpertSkills(ctx context.Context, c *app.RequestContext) {
 	operator := operatorOf(c)
 	if err := deps.Experts.SetExpertSkills(ctx, req.Slug, req.Skills, req.Reset, operator); err != nil {
 		if errors.Is(err, service.ErrUnknownSkill) {
-			mw.ErrorResp(c, 400, err.Error())
+			codedRespOfStatus(c, 400, err.Error())
 			return
 		}
-		mw.Fail(ctx, c, err)
+		failCoded(ctx, c, err)
 		return
 	}
 	skills, overridden := deps.Experts.EffectiveSkills(req.Slug)
@@ -742,7 +752,7 @@ func ListSkills(ctx context.Context, c *app.RequestContext) {
 	}
 	rows, err := deps.Inventory.Skills(ctx)
 	if err != nil {
-		mw.Fail(ctx, c, err)
+		failCoded(ctx, c, err)
 		return
 	}
 	sc := currentAssetScope(ctx, c)
@@ -786,7 +796,7 @@ func SetSkillMode(ctx context.Context, c *app.RequestContext) {
 	}
 	operator := operatorOf(c)
 	if err := deps.Inventory.SetSkillMode(ctx, req.Name, req.Mode, operator); err != nil {
-		mw.ErrorResp(c, 400, err.Error())
+		codedRespOfStatus(c, 400, err.Error())
 		return
 	}
 	mw.SuccessResp(c, &skill.SkillModeView{Name: req.Name, Mode: req.Mode})
@@ -805,12 +815,12 @@ func GetSkillContent(ctx context.Context, c *app.RequestContext) {
 	}
 	// 可用面（批 680）：本人关闭的技能正文不可读（与名册/执行面同口径）。
 	if !skillVisible(currentAssetScope(ctx, c), req.Name) {
-		mw.ErrorResp(c, 403, "技能不在你的可用面（个人插件开关已关闭），请先在「我的插件」中启用")
+		codedRespOfStatus(c, 403, "技能不在你的可用面（个人插件开关已关闭），请先在「我的插件」中启用")
 		return
 	}
 	meta, body, err := deps.Inventory.SkillParts(req.Name)
 	if err != nil {
-		mw.Fail(ctx, c, err)
+		failCoded(ctx, c, err)
 		return
 	}
 	mw.SuccessResp(c, &skill.SkillContentView{
@@ -831,7 +841,7 @@ func ListMcp(ctx context.Context, c *app.RequestContext) {
 	}
 	rows, err := deps.Inventory.MCPServers(ctx)
 	if err != nil {
-		mw.Fail(ctx, c, err)
+		failCoded(ctx, c, err)
 		return
 	}
 	resp := &mcp.ListMcpView{}
@@ -878,18 +888,18 @@ func SetSkillContent(ctx context.Context, c *app.RequestContext) {
 		return
 	}
 	if strings.TrimSpace(req.Body) == "" {
-		mw.ErrorResp(c, 400, "技能正文不能为空")
+		codedRespOfStatus(c, 400, "技能正文不能为空")
 		return
 	}
 	// 正文上限（实弹审计）：static 技能全文拼进系统提示——超大正文会让引用专家的每次
 	// 派发 token 成本爆炸乃至超限失败。256KB 已远超合理 SKILL.md 体量。
 	if len(req.Body) > 256<<10 {
-		mw.ErrorResp(c, 400, "技能正文超过 256KB 上限，请精简")
+		codedRespOfStatus(c, 400, "技能正文超过 256KB 上限，请精简")
 		return
 	}
 	operator := operatorOf(c)
 	if err := deps.Inventory.SetSkillContent(req.Name, req.Body, operator); err != nil {
-		mw.ErrorResp(c, 400, err.Error())
+		codedRespOfStatus(c, 400, err.Error())
 		return
 	}
 	mw.SuccessResp(c, &skill.SkillContentView{Name: req.Name, Body: req.Body})
@@ -908,10 +918,10 @@ func SetMcpEnabled(ctx context.Context, c *app.RequestContext) {
 	operator := operatorOf(c)
 	if err := deps.Inventory.SetMCPServerEnabled(ctx, req.Name, req.Enabled, operator); err != nil {
 		if errors.Is(err, service.ErrConfDisabled) {
-			mw.ErrorResp(c, 400, err.Error())
+			codedRespOfStatus(c, 400, err.Error())
 			return
 		}
-		mw.Fail(ctx, c, err)
+		failCoded(ctx, c, err)
 		return
 	}
 	mw.SuccessResp(c, &mcp.McpToggleView{Name: req.Name, Enabled: req.Enabled})
@@ -926,7 +936,7 @@ func GetLineage(ctx context.Context, c *app.RequestContext) {
 	}
 	res, err := deps.Inventory.LineageFocus(req.Focus, int(req.Depth))
 	if err != nil {
-		mw.Fail(ctx, c, err)
+		failCoded(ctx, c, err)
 		return
 	}
 	view := &lineage.LineageView{
@@ -970,17 +980,17 @@ func credentialViewOf(r *service.CredentialRow) *credential.CredentialView {
 // isoTime 统一 RFC3339。
 func isoTime(t time.Time) string { return t.Format(time.RFC3339) }
 
-// writeCredentialErr 凭证域错误映射：404 未知名 / 409 重名 / 400 参数与类型不合法 / 其余 mw.Fail。
+// writeCredentialErr 凭证域错误映射：404→NOT_FOUND / 409→CONFLICT / 400→REQ_INVALID / 其余 failCoded。
 func writeCredentialErr(ctx context.Context, c *app.RequestContext, err error) {
 	switch {
 	case errors.Is(err, credentials.ErrNotFound):
-		mw.ErrorResp(c, 404, err.Error())
+		codedRespOfStatus(c, 404, err.Error())
 	case errors.Is(err, credentials.ErrDuplicate):
-		mw.ErrorResp(c, 409, err.Error())
+		codedRespOfStatus(c, 409, err.Error())
 	case errors.Is(err, credentials.ErrInvalid):
-		mw.ErrorResp(c, 400, err.Error())
+		codedRespOfStatus(c, 400, err.Error())
 	default:
-		mw.Fail(ctx, c, err)
+		failCoded(ctx, c, err)
 	}
 }
 
@@ -1010,7 +1020,7 @@ func ListCredentialTypes(ctx context.Context, c *app.RequestContext) {
 func ListCredentials(ctx context.Context, c *app.RequestContext) {
 	rows, err := deps.Credentials.List(ctx, viewerOf(c))
 	if err != nil {
-		mw.Fail(ctx, c, err)
+		failCoded(ctx, c, err)
 		return
 	}
 	resp := &credential.ListCredentialsView{Credentials: []*credential.CredentialView{}}
@@ -1033,12 +1043,12 @@ func CreateCredential(ctx context.Context, c *app.RequestContext) {
 	switch strings.TrimSpace(req.Scope) {
 	case "", model.CredentialScopeGlobal:
 		if !v.Admin() {
-			mw.ErrorResp(c, 403, "全局作用域凭证仅管理员可建")
+			codedRespOfStatus(c, 403, "全局作用域凭证仅管理员可建")
 			return
 		}
 	case model.CredentialScopeTeam:
 		if !v.Admin() && (deps.Teams == nil || !v.LoggedIn() || !deps.Teams.IsMember(ctx, req.TeamID, v.Identity)) {
-			mw.ErrorResp(c, 403, "团队作用域凭证仅本队成员可建")
+			codedRespOfStatus(c, 403, "团队作用域凭证仅本队成员可建")
 			return
 		}
 	case model.CredentialScopeUser:
@@ -1046,7 +1056,7 @@ func CreateCredential(ctx context.Context, c *app.RequestContext) {
 		// 语义等价性：此前判据是「已登录即可建个人凭证」；矩阵下匿名档不持该能力
 		// （匿名不持 platform.read ⇒ 匿名本就不是登录身份）⇒ 与旧判据逐字一致。
 		if !bianqueauth.Can(v.Role, bianqueauth.PermCredentialWrite) {
-			mw.ErrorResp(c, 403, "个人作用域凭证须登录后创建")
+			codedRespOfStatus(c, 403, "个人作用域凭证须登录后创建")
 			return
 		}
 	}
@@ -1162,7 +1172,7 @@ func ListAudit(ctx context.Context, c *app.RequestContext) {
 	}
 	events, err := deps.Credentials.Audit(ctx, req.TypePrefix, int(req.Limit), int(req.Offset))
 	if err != nil {
-		mw.Fail(ctx, c, err)
+		failCoded(ctx, c, err)
 		return
 	}
 	resp := &audit.AuditListView{Items: toAuditItemViews(events)}
@@ -1233,7 +1243,7 @@ func ListAutomations(ctx context.Context, c *app.RequestContext) {
 	}
 	list, err := deps.Automations.List(ctx, viewerOf(c))
 	if err != nil {
-		mw.Fail(ctx, c, err)
+		failCoded(ctx, c, err)
 		return
 	}
 	// 列表健康条（批681）：一条窗口查询取每条规则最近 5 次运行；失败不拖垮名册。
@@ -1276,7 +1286,7 @@ func CreateAutomation(ctx context.Context, c *app.RequestContext) {
 	}
 	a, err := deps.Automations.Create(ctx, spec, entryViewerOf(c))
 	if err != nil {
-		mw.Fail(ctx, c, err)
+		failCoded(ctx, c, err)
 		return
 	}
 	mw.SuccessResp(c, &automation.CreateAutomationView{Automation: toAutomationView(a, nil)})
@@ -1315,7 +1325,7 @@ func UpdateAutomation(ctx context.Context, c *app.RequestContext) {
 	}
 	a, err := deps.Automations.Update(ctx, req.AutomationID, upd, entryViewerOf(c))
 	if err != nil {
-		mw.Fail(ctx, c, err)
+		failCoded(ctx, c, err)
 		return
 	}
 	mw.SuccessResp(c, toAutomationView(a, nil))
@@ -1330,7 +1340,7 @@ func SetAutomationEnabled(ctx context.Context, c *app.RequestContext) {
 	}
 	a, err := deps.Automations.SetEnabled(ctx, req.AutomationID, req.Enabled, entryViewerOf(c))
 	if err != nil {
-		mw.Fail(ctx, c, err)
+		failCoded(ctx, c, err)
 		return
 	}
 	mw.SuccessResp(c, toAutomationView(a, nil))
@@ -1344,7 +1354,7 @@ func DeleteAutomation(ctx context.Context, c *app.RequestContext) {
 		return
 	}
 	if err := deps.Automations.Delete(ctx, req.AutomationID, entryViewerOf(c)); err != nil {
-		mw.Fail(ctx, c, err)
+		failCoded(ctx, c, err)
 		return
 	}
 	mw.SuccessResp(c, &common.EmptyResp{})
@@ -1359,7 +1369,7 @@ func TriggerAutomation(ctx context.Context, c *app.RequestContext) {
 	}
 	sess, err := deps.Automations.TriggerNow(ctx, req.AutomationID, entryViewerOf(c))
 	if err != nil {
-		mw.Fail(ctx, c, err)
+		failCoded(ctx, c, err)
 		return
 	}
 	mw.SuccessResp(c, &automation.TriggerAutomationView{SessionID: sess.SessionID, CaseID: sess.CaseID})
@@ -1391,7 +1401,7 @@ func ListAutomationRuns(ctx context.Context, c *app.RequestContext) {
 	}
 	runs, err := deps.Automations.Runs(ctx, automationID, int(limit), int(offset), viewerOf(c))
 	if err != nil {
-		mw.Fail(ctx, c, err)
+		failCoded(ctx, c, err)
 		return
 	}
 	mw.SuccessResp(c, &automation.ListAutomationRunsView{Runs: toAutomationRunViews(runs)})
@@ -1413,7 +1423,7 @@ func PreviewAutomationCron(ctx context.Context, c *app.RequestContext) {
 		times, err = deps.Automations.PreviewCron(req.Expr)
 	}
 	if err != nil {
-		mw.Fail(ctx, c, err)
+		failCoded(ctx, c, err)
 		return
 	}
 	mw.SuccessResp(c, &automation.CronPreviewView{Times: times})
@@ -1432,7 +1442,7 @@ func DistillSession(ctx context.Context, c *app.RequestContext) {
 
 	draft, err := deps.Runbook.Distill(ctx, req.SessionID)
 	if err != nil {
-		mw.Fail(ctx, c, err)
+		failCoded(ctx, c, err)
 		return
 	}
 	mw.SuccessResp(c, &skill.SkillDraftView{
@@ -1454,7 +1464,7 @@ func CreateSkill(ctx context.Context, c *app.RequestContext) {
 	operator := operatorOf(c)
 	path, err := deps.Inventory.CreateSkill(req.Pack, req.Name, req.Description, req.Content, operator)
 	if err != nil {
-		mw.Fail(ctx, c, err)
+		failCoded(ctx, c, err)
 		return
 	}
 	mw.SuccessResp(c, &skill.CreateSkillView{Name: req.Name, Path: path})
@@ -1485,7 +1495,7 @@ func ListApprovals(ctx context.Context, c *app.RequestContext) {
 	}
 	rows, total, err := deps.Approvals.List(ctx, req.Status, creator, limit, offset)
 	if err != nil {
-		mw.Fail(ctx, c, err)
+		failCoded(ctx, c, err)
 		return
 	}
 	mw.SuccessResp(c, &approval.ApprovalListView{Items: toApprovalViews(rows), Total: total})
@@ -1511,7 +1521,7 @@ func GetOverview(ctx context.Context, c *app.RequestContext) {
 	}
 	ov, err := deps.Overview.Aggregate(ctx, creator, days)
 	if err != nil {
-		mw.Fail(ctx, c, err)
+		failCoded(ctx, c, err)
 		return
 	}
 	resp := &overviewExtResp{
@@ -1578,7 +1588,7 @@ func AlertWebhook(ctx context.Context, c *app.RequestContext) {
 	auth := string(c.GetHeader("Authorization"))
 	auth = strings.TrimPrefix(auth, "Bearer ")
 	if !deps.Alerts.Authorize(auth) {
-		mw.ErrorResp(c, 403, "告警 webhook 鉴权失败（需 alert.webhook_token 配置且 Bearer 匹配）")
+		codedRespOfStatus(c, 403, "告警 webhook 鉴权失败（需 alert.webhook_token 配置且 Bearer 匹配）")
 		return
 	}
 	in := service.AlertInput{
@@ -1588,7 +1598,7 @@ func AlertWebhook(ctx context.Context, c *app.RequestContext) {
 	}
 	res, err := deps.Alerts.Webhook(ctx, in)
 	if err != nil {
-		mw.Fail(ctx, c, err)
+		failCoded(ctx, c, err)
 		return
 	}
 	mw.SuccessResp(c, &alert.AlertWebhookView{SessionID: res.SessionID, Deduped: res.Deduped, Merged: res.Merged})
@@ -1604,7 +1614,7 @@ func chainManageGuard(ctx context.Context, c *app.RequestContext, tpl *model.Cha
 	if tpl.TeamID != "" && deps.Teams.IsMember(ctx, tpl.TeamID, v.Identity) {
 		return true
 	}
-	mw.Fail(ctx, c, ekiterrors.NewForbiddenError("仅管理员或本队成员可管理该链"))
+	failCoded(ctx, c, ekiterrors.NewForbiddenError("仅管理员或本队成员可管理该链"))
 	return false
 }
 
@@ -1616,7 +1626,7 @@ func ListChains(ctx context.Context, c *app.RequestContext) {
 	}
 	list, err := deps.Chains.List(ctx, viewerOf(c))
 	if err != nil {
-		mw.Fail(ctx, c, err)
+		failCoded(ctx, c, err)
 		return
 	}
 	mw.SuccessResp(c, &chain.ListChainsView{Chains: toChainViews(list)})
@@ -1638,21 +1648,21 @@ func CreateChain(ctx context.Context, c *app.RequestContext) {
 	teamID := req.GetTeamID()
 	if teamID != "" {
 		if _, err := deps.Teams.Get(ctx, teamID); err != nil {
-			mw.Fail(ctx, c, ekiterrors.NewBadRequestError("团队不存在: "+teamID))
+			failCoded(ctx, c, ekiterrors.NewBadRequestError("团队不存在: "+teamID))
 			return
 		}
 		if !v.Admin() && !deps.Teams.IsMember(ctx, teamID, v.Identity) {
-			mw.Fail(ctx, c, ekiterrors.NewForbiddenError("非团队成员不可挂团队 "+teamID))
+			failCoded(ctx, c, ekiterrors.NewForbiddenError("非团队成员不可挂团队 "+teamID))
 			return
 		}
 	} else if !v.Admin() {
-		mw.Fail(ctx, c, ekiterrors.NewForbiddenError("全局链仅管理员可建；团队链须挂本队"))
+		failCoded(ctx, c, ekiterrors.NewForbiddenError("全局链仅管理员可建；团队链须挂本队"))
 		return
 	}
 	tpl, err := deps.Chains.Create(ctx, req.Slug, req.Name, req.Description, req.SpecYaml,
 		operatorOf(c), teamID)
 	if err != nil {
-		mw.Fail(ctx, c, err)
+		failCoded(ctx, c, err)
 		return
 	}
 	mw.SuccessResp(c, &chain.CreateChainView{Chain: toChainView(tpl)})
@@ -1667,7 +1677,7 @@ func UpdateChain(ctx context.Context, c *app.RequestContext) {
 	}
 	tpl0, err0 := deps.Chains.GetByID(ctx, req.ChainID)
 	if err0 != nil {
-		mw.Fail(ctx, c, err0)
+		failCoded(ctx, c, err0)
 		return
 	}
 	if !chainManageGuard(ctx, c, tpl0) {
@@ -1675,7 +1685,7 @@ func UpdateChain(ctx context.Context, c *app.RequestContext) {
 	}
 	tpl, err := deps.Chains.Update(ctx, req.ChainID, req.Name, req.Description, req.SpecYaml)
 	if err != nil {
-		mw.Fail(ctx, c, err)
+		failCoded(ctx, c, err)
 		return
 	}
 	mw.SuccessResp(c, toChainView(tpl))
@@ -1695,14 +1705,14 @@ func GetChain(ctx context.Context, c *app.RequestContext) {
 	}
 	tpl, err := deps.Chains.Get(ctx, req.ChainID)
 	if err != nil {
-		mw.Fail(ctx, c, err)
+		failCoded(ctx, c, err)
 		return
 	}
 	// 团队链读守卫（批次二百四十一）：全局链维持登录可读（ListChains 同档）；团队链
 	// admin 或本队成员——与派发闸同语义，异队不泄露 spec 原文（命令/主机语义敏感）。
 	v := entryViewerOf(c)
 	if tpl.TeamID != "" && !v.Admin() && (deps.Teams == nil || !deps.Teams.IsMember(ctx, tpl.TeamID, v.Identity)) {
-		mw.ErrorResp(c, 403, "团队工作流仅本队成员可读")
+		codedRespOfStatus(c, 403, "团队工作流仅本队成员可读")
 		return
 	}
 	mw.SuccessResp(c, toChainView(tpl))
@@ -1717,7 +1727,7 @@ func SetChainEnabled(ctx context.Context, c *app.RequestContext) {
 	}
 	tpl0, err0 := deps.Chains.GetByID(ctx, req.ChainID)
 	if err0 != nil {
-		mw.Fail(ctx, c, err0)
+		failCoded(ctx, c, err0)
 		return
 	}
 	if !chainManageGuard(ctx, c, tpl0) {
@@ -1725,7 +1735,7 @@ func SetChainEnabled(ctx context.Context, c *app.RequestContext) {
 	}
 	tpl, err := deps.Chains.SetEnabled(ctx, req.ChainID, req.Enabled)
 	if err != nil {
-		mw.Fail(ctx, c, err)
+		failCoded(ctx, c, err)
 		return
 	}
 	mw.SuccessResp(c, toChainView(tpl))
@@ -1740,14 +1750,14 @@ func DeleteChain(ctx context.Context, c *app.RequestContext) {
 	}
 	tpl0, err0 := deps.Chains.GetByID(ctx, req.ChainID)
 	if err0 != nil {
-		mw.Fail(ctx, c, err0)
+		failCoded(ctx, c, err0)
 		return
 	}
 	if !chainManageGuard(ctx, c, tpl0) {
 		return
 	}
 	if err := deps.Chains.Delete(ctx, req.ChainID); err != nil {
-		mw.Fail(ctx, c, err)
+		failCoded(ctx, c, err)
 		return
 	}
 	mw.SuccessResp(c, &common.EmptyResp{})
@@ -1767,14 +1777,14 @@ func RunChain(ctx context.Context, c *app.RequestContext) {
 			return
 		}
 	} else if !entryViewerOf(c).Admin() {
-		mw.Fail(ctx, c, err0)
+		failCoded(ctx, c, err0)
 		return
 	}
 
 	sess, err := deps.Chains.Run(ctx, req.ChainID, req.Input, req.Host,
 		c.GetString(bianqueauth.OperatorContextKey))
 	if err != nil {
-		mw.Fail(ctx, c, err)
+		failCoded(ctx, c, err)
 		return
 	}
 	mw.SuccessResp(c, &chain.RunChainView{SessionID: sess.SessionID})
@@ -1845,7 +1855,7 @@ func SearchKnowledge(ctx context.Context, c *app.RequestContext) {
 	}
 	kb, modeUsed, ferr := selectKBFace(deps.KB, deps.KBPlane, modeReq)
 	if ferr != nil {
-		mw.Fail(ctx, c, ferr)
+		failCoded(ctx, c, ferr)
 		return
 	}
 
@@ -1868,7 +1878,7 @@ func SearchKnowledge(ctx context.Context, c *app.RequestContext) {
 	if strings.TrimSpace(req.Q) != "" {
 		chunks, rerr := kb.Retrieve(ctx, req.Q, topK, nil)
 		if rerr != nil {
-			mw.Fail(ctx, c, rerr)
+			failCoded(ctx, c, rerr)
 			return
 		}
 		// 团队分片（批次二百三十九）：控制台 ctx 无会话身份，检索包装层直通——
@@ -1945,7 +1955,7 @@ func GetLLMSettings(ctx context.Context, c *app.RequestContext) {
 	}
 	v, err := deps.Settings.GetLLM(ctx)
 	if err != nil {
-		mw.Fail(ctx, c, err)
+		failCoded(ctx, c, err)
 		return
 	}
 	mw.SuccessResp(c, toLLMSettingsView(v))
@@ -1980,7 +1990,7 @@ func UpdateLLMSettings(ctx context.Context, c *app.RequestContext) {
 	}
 	v, err := deps.Settings.UpdateLLM(ctx, in)
 	if err != nil {
-		mw.Fail(ctx, c, err)
+		failCoded(ctx, c, err)
 		return
 	}
 	mw.SuccessResp(c, &settings.UpdateLLMSettingsView{Settings: toLLMSettingsView(v)})
@@ -2000,7 +2010,7 @@ func TestLLMSettings(ctx context.Context, c *app.RequestContext) {
 		BaseURL: req.BaseURL, Model: req.Model, APIKey: req.APIKey, TimeoutSeconds: int(req.TimeoutSeconds),
 	})
 	if err != nil {
-		mw.Fail(ctx, c, err)
+		failCoded(ctx, c, err)
 		return
 	}
 	mw.SuccessResp(c, &settings.TestLLMView{
@@ -2038,7 +2048,7 @@ func GetGovernanceSettings(ctx context.Context, c *app.RequestContext) {
 	}
 	v, err := deps.Settings.GetGovernance(ctx)
 	if err != nil {
-		mw.Fail(ctx, c, err)
+		failCoded(ctx, c, err)
 		return
 	}
 	mw.SuccessResp(c, toGovernanceView(v))
@@ -2078,7 +2088,7 @@ func UpdateGovernanceSettings(ctx context.Context, c *app.RequestContext) {
 		Operator:                operatorOf(c), OperatorIP: clientIP(c), // 审计归因（批次二百六十六）
 	})
 	if err != nil {
-		mw.Fail(ctx, c, err)
+		failCoded(ctx, c, err)
 		return
 	}
 	mw.SuccessResp(c, &settings.UpdateGovernanceSettingsView{Settings: toGovernanceView(v)})
@@ -2129,7 +2139,7 @@ func ListChainRuns(ctx context.Context, c *app.RequestContext) {
 	}
 	var req chain.ChainRunsReq
 	if err := c.BindAndValidate(&req); err != nil {
-		mw.ErrorResp(c, 400, "请求参数非法: "+err.Error())
+		codedRespOfStatus(c, 400, "请求参数非法: "+err.Error())
 		return
 	}
 	limit := 20
@@ -2143,7 +2153,7 @@ func ListChainRuns(ctx context.Context, c *app.RequestContext) {
 	}
 	rows, err := deps.Chains.ChainRuns(ctx, viewerOf(c), slug, limit)
 	if err != nil {
-		mw.Fail(ctx, c, err)
+		failCoded(ctx, c, err)
 		return
 	}
 	resp := &chain.ChainRunsView{Runs: make([]*chain.ChainRunView, 0, len(rows))}
@@ -2197,7 +2207,7 @@ func ListSessionQueue(ctx context.Context, c *app.RequestContext) {
 
 	items, err := deps.Sessions.QueueList(ctx, req.SessionID)
 	if err != nil {
-		mw.Fail(ctx, c, err)
+		failCoded(ctx, c, err)
 		return
 	}
 	view := &session.SessionQueueView{SessionID: req.SessionID}
@@ -2225,11 +2235,11 @@ func DeleteSessionQueueItem(ctx context.Context, c *app.RequestContext) {
 
 	ok, err := deps.Sessions.QueueDelete(ctx, req.SessionID, uint64(req.InputID))
 	if err != nil {
-		mw.Fail(ctx, c, err)
+		failCoded(ctx, c, err)
 		return
 	}
 	if !ok {
-		mw.Fail(ctx, c, ekiterrors.NewNotFoundError("条目不存在或已不在排队中"))
+		failCoded(ctx, c, ekiterrors.NewNotFoundError("条目不存在或已不在排队中"))
 		return
 	}
 	mw.SuccessResp(c, &session.SessionQueueView{SessionID: req.SessionID})
@@ -2248,7 +2258,7 @@ func PromoteSessionQueueItem(ctx context.Context, c *app.RequestContext) {
 
 	sess, degraded, err := deps.Sessions.QueuePromote(ctx, req.SessionID, uint64(req.InputID))
 	if err != nil {
-		mw.Fail(ctx, c, err)
+		failCoded(ctx, c, err)
 		return
 	}
 	mw.SuccessResp(c, &session.PromoteQueueItemView{SessionID: sess.SessionID, Status: sess.Status, Degraded: degraded})
@@ -2267,7 +2277,7 @@ func SetSessionGoal(ctx context.Context, c *app.RequestContext) {
 
 	tgt, err := deps.Sessions.SetGoal(ctx, req.SessionID, req.Objective)
 	if err != nil {
-		mw.Fail(ctx, c, err)
+		failCoded(ctx, c, err)
 		return
 	}
 	mw.SuccessResp(c, &session.SetGoalView{SessionID: req.SessionID, Status: tgt.Status, Iteration: int32(tgt.Iteration)})
@@ -2286,7 +2296,7 @@ func CancelSessionGoal(ctx context.Context, c *app.RequestContext) {
 
 	ok, err := deps.Sessions.CancelGoal(ctx, req.SessionID)
 	if err != nil {
-		mw.Fail(ctx, c, err)
+		failCoded(ctx, c, err)
 		return
 	}
 	mw.SuccessResp(c, &session.CancelGoalView{SessionID: req.SessionID, Cancelled: ok})
@@ -2305,7 +2315,7 @@ func SetSessionThinking(ctx context.Context, c *app.RequestContext) {
 
 	sess, err := deps.Sessions.SetThinking(ctx, req.SessionID, req.Mode)
 	if err != nil {
-		mw.Fail(ctx, c, err)
+		failCoded(ctx, c, err)
 		return
 	}
 	mw.SuccessResp(c, &session.SetThinkingView{SessionID: sess.SessionID, Mode: sess.Thinking})
@@ -2341,7 +2351,7 @@ func GetChainDef(ctx context.Context, c *app.RequestContext) {
 	}
 	specYAML, err := deps.Chains.PackDefYAML(req.Slug)
 	if err != nil {
-		mw.Fail(ctx, c, err)
+		failCoded(ctx, c, err)
 		return
 	}
 	mw.SuccessResp(c, &chain.ChainDefGetView{Slug: req.Slug, SpecYaml: specYAML})
@@ -2359,7 +2369,7 @@ func RenameSession(ctx context.Context, c *app.RequestContext) {
 	}
 
 	if _, err := deps.Sessions.Rename(ctx, req.SessionID, req.Title); err != nil {
-		mw.Fail(ctx, c, err)
+		failCoded(ctx, c, err)
 		return
 	}
 	mw.SuccessResp(c, new(common.EmptyResp))
@@ -2377,7 +2387,7 @@ func DeleteSession(ctx context.Context, c *app.RequestContext) {
 	}
 
 	if err := deps.Sessions.Delete(ctx, req.SessionID); err != nil {
-		mw.Fail(ctx, c, err)
+		failCoded(ctx, c, err)
 		return
 	}
 	mw.SuccessResp(c, new(common.EmptyResp))
@@ -2396,7 +2406,7 @@ func CreateSessionShare(ctx context.Context, c *app.RequestContext) {
 
 	row, err := deps.Sessions.Share(ctx, req.SessionID, operatorOf(c))
 	if err != nil {
-		mw.Fail(ctx, c, err)
+		failCoded(ctx, c, err)
 		return
 	}
 	mw.SuccessResp(c, &session.ShareView{
@@ -2417,7 +2427,7 @@ func RevokeSessionShare(ctx context.Context, c *app.RequestContext) {
 	}
 
 	if err := deps.Sessions.RevokeShare(ctx, req.SessionID); err != nil {
-		mw.Fail(ctx, c, err)
+		failCoded(ctx, c, err)
 		return
 	}
 	mw.SuccessResp(c, new(common.EmptyResp))
@@ -2432,7 +2442,7 @@ func ResolveSessionShare(ctx context.Context, c *app.RequestContext) {
 	}
 	sid, shareToken, err := deps.Sessions.ResolveShare(ctx, req.Token)
 	if err != nil {
-		mw.Fail(ctx, c, err)
+		failCoded(ctx, c, err)
 		return
 	}
 	mw.SuccessResp(c, &session.ShareResolveView{Token: req.Token, SessionID: sid, ShareToken: shareToken})
@@ -2452,7 +2462,7 @@ func CompactSession(ctx context.Context, c *app.RequestContext) {
 
 	compacted, summary, pendingCount, err := deps.Sessions.CompactSession(ctx, req.SessionID)
 	if err != nil {
-		mw.Fail(ctx, c, err)
+		failCoded(ctx, c, err)
 		return
 	}
 	mw.SuccessResp(c, &session.CompactSessionView{
@@ -2469,7 +2479,7 @@ func Login(ctx context.Context, c *app.RequestContext) {
 	}
 	res, err := deps.Users.Login(ctx, req.Username, req.Password, req.ClientID, clientIP(c))
 	if err != nil {
-		mw.Fail(ctx, c, err)
+		failCoded(ctx, c, err)
 		return
 	}
 	mw.SuccessResp(c, &auth.LoginResultView{Token: res.Token, Username: res.Username, Role: res.Role, DefaultPassword: res.DefaultPassword})
@@ -2484,7 +2494,7 @@ func Register(ctx context.Context, c *app.RequestContext) {
 	}
 	res, err := deps.Users.Register(ctx, req.Username, req.Password, req.InviteCode, req.ClientID, clientIP(c))
 	if err != nil {
-		mw.Fail(ctx, c, err)
+		failCoded(ctx, c, err)
 		return
 	}
 	mw.SuccessResp(c, &auth.LoginResultView{Token: res.Token, Username: res.Username, Role: res.Role, DefaultPassword: res.DefaultPassword})
@@ -2495,7 +2505,7 @@ func Register(ctx context.Context, c *app.RequestContext) {
 func Me(ctx context.Context, c *app.RequestContext) {
 	info, err := deps.Users.Me(ctx, viewerOf(c))
 	if err != nil {
-		mw.Fail(ctx, c, err)
+		failCoded(ctx, c, err)
 		return
 	}
 	mw.SuccessResp(c, &auth.MeView{Identity: info.Identity, Role: info.Role, Anonymous: info.Anonymous, Remaining: info.Remaining})
@@ -2512,7 +2522,7 @@ func ChangePassword(ctx context.Context, c *app.RequestContext) {
 	// 也会作废 ⇒ 不续发就是「改完密码当场被登出」（引入代次机制时的行为回归）。
 	tok, err := deps.Users.ChangePassword(ctx, viewerOf(c).Identity, req.OldPassword, req.NewPassword)
 	if err != nil {
-		mw.Fail(ctx, c, err)
+		failCoded(ctx, c, err)
 		return
 	}
 	mw.SuccessResp(c, &auth.ChangePasswordView{Token: tok})
@@ -2526,7 +2536,7 @@ func CreateInvite(ctx context.Context, c *app.RequestContext) {
 	}
 	inv, err := deps.Users.CreateInvite(ctx, viewerOf(c).Identity)
 	if err != nil {
-		mw.Fail(ctx, c, err)
+		failCoded(ctx, c, err)
 		return
 	}
 	mw.SuccessResp(c, toInviteView(inv))
@@ -2540,7 +2550,7 @@ func ListInvites(ctx context.Context, c *app.RequestContext) {
 	}
 	rows, err := deps.Users.ListInvites(ctx, 50)
 	if err != nil {
-		mw.Fail(ctx, c, err)
+		failCoded(ctx, c, err)
 		return
 	}
 	resp := &auth.InviteListView{Items: make([]*auth.InviteCodeView, 0, len(rows))}
@@ -2561,7 +2571,7 @@ func RevokeInvite(ctx context.Context, c *app.RequestContext) {
 		return
 	}
 	if err := deps.Users.RevokeInvite(ctx, req.Code, operatorOf(c)); err != nil {
-		mw.Fail(ctx, c, err)
+		failCoded(ctx, c, err)
 		return
 	}
 	mw.SuccessResp(c, new(common.EmptyResp))
@@ -2585,7 +2595,7 @@ func ListAccessLogs(ctx context.Context, c *app.RequestContext) {
 	if req.From != "" {
 		t, err := time.Parse(time.RFC3339, req.From)
 		if err != nil {
-			mw.Fail(ctx, c, ekiterrors.NewBadRequestError("from 须为 RFC3339 时间"))
+			failCoded(ctx, c, ekiterrors.NewBadRequestError("from 须为 RFC3339 时间"))
 			return
 		}
 		f.From = t
@@ -2593,14 +2603,14 @@ func ListAccessLogs(ctx context.Context, c *app.RequestContext) {
 	if req.To != "" {
 		t, err := time.Parse(time.RFC3339, req.To)
 		if err != nil {
-			mw.Fail(ctx, c, ekiterrors.NewBadRequestError("to 须为 RFC3339 时间"))
+			failCoded(ctx, c, ekiterrors.NewBadRequestError("to 须为 RFC3339 时间"))
 			return
 		}
 		f.To = t
 	}
 	rows, err := repo.ListAccessLogs(ctx, deps.DB, f)
 	if err != nil {
-		mw.Fail(ctx, c, err)
+		failCoded(ctx, c, err)
 		return
 	}
 	resp := &accesslog.AccessLogListView{Items: make([]*accesslog.AccessLogItemView, 0, len(rows))}
@@ -2628,13 +2638,13 @@ func requireAdmin(ctx context.Context, c *app.RequestContext) bool {
 	v := viewerOf(c)
 	if deps.Authn != nil && deps.Authn.Enabled() {
 		if !bianqueauth.Can(v.Role, bianqueauth.PermAdminManage) {
-			mw.Fail(ctx, c, ekiterrors.NewForbiddenError("仅管理员可操作"))
+			failCoded(ctx, c, ekiterrors.NewForbiddenError("仅管理员可操作"))
 			return false
 		}
 		return true
 	}
 	if v.LoggedIn() && !bianqueauth.Can(v.Role, bianqueauth.PermAdminManage) {
-		mw.Fail(ctx, c, ekiterrors.NewForbiddenError("仅管理员可操作"))
+		failCoded(ctx, c, ekiterrors.NewForbiddenError("仅管理员可操作"))
 		return false
 	}
 	return true
@@ -2657,7 +2667,7 @@ func requirePerm(ctx context.Context, c *app.RequestContext, perm bianqueauth.Pe
 	v := viewerOf(c)
 	if deps.Authn != nil && deps.Authn.Enabled() {
 		if !bianqueauth.Can(v.Role, perm) {
-			mw.Fail(ctx, c, ekiterrors.NewForbiddenError("无权执行该操作"))
+			failCoded(ctx, c, ekiterrors.NewForbiddenError("无权执行该操作"))
 			return false
 		}
 		return true
@@ -2671,7 +2681,7 @@ func requirePerm(ctx context.Context, c *app.RequestContext, perm bianqueauth.Pe
 	// ⇒ **纪律：把 requireAdmin 换成 requirePerm 时，必须逐条搬语义**——
 	// 「矩阵派生」的改写最容易在这里漏掉**鉴权总闸关闭**这一档。
 	if v.LoggedIn() && !bianqueauth.Can(v.Role, perm) {
-		mw.Fail(ctx, c, ekiterrors.NewForbiddenError("无权执行该操作"))
+		failCoded(ctx, c, ekiterrors.NewForbiddenError("无权执行该操作"))
 		return false
 	}
 	return true
@@ -2690,7 +2700,7 @@ func requireLogin(ctx context.Context, c *app.RequestContext) bool {
 	if viewerOf(c).LoggedIn() {
 		return true
 	}
-	mw.Fail(ctx, c, ekiterrors.NewForbiddenError("登录后可见"))
+	failCoded(ctx, c, ekiterrors.NewForbiddenError("登录后可见"))
 	return false
 }
 
@@ -2732,7 +2742,7 @@ func SetSessionMode(ctx context.Context, c *app.RequestContext) {
 	}
 	sess, err := deps.Sessions.SetSessionMode(ctx, req.SessionID, req.Mode)
 	if err != nil {
-		mw.Fail(ctx, c, err)
+		failCoded(ctx, c, err)
 		return
 	}
 	mw.SuccessResp(c, &session.SetSessionModeView{SessionID: sess.SessionID, Mode: sess.ConvMode})
@@ -2756,7 +2766,7 @@ func CreateFeedback(ctx context.Context, c *app.RequestContext) {
 	// 现场快照（批次四十七）：会话案例与报告首段由服务端补齐——反馈与诊断结果可溯源。
 	fb, err := deps.Feedback.Create(ctx, req.SessionID, req.Kind, req.Comment, viewerOf(c).Identity)
 	if err != nil {
-		mw.Fail(ctx, c, err)
+		failCoded(ctx, c, err)
 		return
 	}
 	mw.SuccessResp(c, &feedback.CreateFeedbackView{ID: int64(fb.ID), SessionID: fb.SessionID})
@@ -2774,7 +2784,7 @@ func ListFeedback(ctx context.Context, c *app.RequestContext) {
 	}
 	rows, err := repo.ListFeedback(ctx, deps.DB, int(req.GetLimit()))
 	if err != nil {
-		mw.Fail(ctx, c, err)
+		failCoded(ctx, c, err)
 		return
 	}
 	resp := &feedback.ListFeedbackView{Items: make([]*feedback.FeedbackItemView, 0, len(rows))}
@@ -2797,7 +2807,7 @@ func ListPluginAdmin(ctx context.Context, c *app.RequestContext) {
 	}
 	rows, err := deps.Plugins.List(ctx)
 	if err != nil {
-		mw.ErrorResp(c, 500, "读插件登记失败: "+err.Error())
+		codedRespOfStatus(c, 500, "读插件登记失败: "+err.Error())
 		return
 	}
 	resp := &plugin.ListPluginAdminView{Plugins: []*plugin.PluginAdminView{}}
@@ -2862,19 +2872,19 @@ func InstallPlugin(ctx context.Context, c *app.RequestContext) {
 	if strings.HasPrefix(string(c.ContentType()), "multipart/form-data") {
 		fh, err := c.FormFile("file")
 		if err != nil {
-			mw.ErrorResp(c, 400, "multipart file 字段缺失: "+err.Error())
+			codedRespOfStatus(c, 400, "multipart file 字段缺失: "+err.Error())
 			return
 		}
 		f, err := fh.Open()
 		if err != nil {
-			mw.ErrorResp(c, 400, "上传文件读取失败: "+err.Error())
+			codedRespOfStatus(c, 400, "上传文件读取失败: "+err.Error())
 			return
 		}
 		defer f.Close()
 		v, err := deps.Plugins.InstallUpload(ctx, f, fh.Size, c.Query("expected_fingerprint"),
 			c.Query("allow_missing_deps") == "true", c.Query("allow_destructive_tools") == "true", operatorOf(c))
 		if err != nil {
-			mw.ErrorResp(c, 400, "安装失败: "+err.Error())
+			codedRespOfStatus(c, 400, "安装失败: "+err.Error())
 			return
 		}
 		mw.SuccessResp(c, pluginOpView(v))
@@ -2887,7 +2897,7 @@ func InstallPlugin(ctx context.Context, c *app.RequestContext) {
 	v, err := deps.Plugins.Install(ctx, req.Path, req.GetExpectedFingerprint(),
 		req.GetAllowMissingDeps(), req.GetAllowDestructiveTools(), operatorOf(c))
 	if err != nil {
-		mw.ErrorResp(c, 400, "安装失败: "+err.Error())
+		codedRespOfStatus(c, 400, "安装失败: "+err.Error())
 		return
 	}
 	mw.SuccessResp(c, pluginOpView(v))
@@ -2905,17 +2915,17 @@ func UpgradePlugin(ctx context.Context, c *app.RequestContext) {
 			name = strings.TrimSpace(c.PostForm("name"))
 		}
 		if name == "" {
-			mw.ErrorResp(c, 400, "缺少包名（路径 :name 或表单 name）")
+			codedRespOfStatus(c, 400, "缺少包名（路径 :name 或表单 name）")
 			return
 		}
 		fh, err := c.FormFile("file")
 		if err != nil {
-			mw.ErrorResp(c, 400, "multipart file 字段缺失: "+err.Error())
+			codedRespOfStatus(c, 400, "multipart file 字段缺失: "+err.Error())
 			return
 		}
 		f, err := fh.Open()
 		if err != nil {
-			mw.ErrorResp(c, 400, "上传文件读取失败: "+err.Error())
+			codedRespOfStatus(c, 400, "上传文件读取失败: "+err.Error())
 			return
 		}
 		defer f.Close()
@@ -2923,10 +2933,10 @@ func UpgradePlugin(ctx context.Context, c *app.RequestContext) {
 			c.Query("allow_missing_deps") == "true", c.Query("allow_destructive_tools") == "true", operatorOf(c))
 		if err != nil {
 			if errors.Is(err, service.ErrCorePlugin) {
-				mw.ErrorResp(c, 403, "core 包不可升级（治理铁律）")
+				codedRespOfStatus(c, 403, "core 包不可升级（治理铁律）")
 				return
 			}
-			mw.ErrorResp(c, 400, "升级失败: "+err.Error())
+			codedRespOfStatus(c, 400, "升级失败: "+err.Error())
 			return
 		}
 		mw.SuccessResp(c, pluginOpView(v))
@@ -2940,10 +2950,10 @@ func UpgradePlugin(ctx context.Context, c *app.RequestContext) {
 		req.GetAllowMissingDeps(), req.GetAllowDestructiveTools(), operatorOf(c))
 	if err != nil {
 		if errors.Is(err, service.ErrCorePlugin) {
-			mw.ErrorResp(c, 403, "core 包不可升级（治理铁律）")
+			codedRespOfStatus(c, 403, "core 包不可升级（治理铁律）")
 			return
 		}
-		mw.ErrorResp(c, 400, "升级失败: "+err.Error())
+		codedRespOfStatus(c, 400, "升级失败: "+err.Error())
 		return
 	}
 	mw.SuccessResp(c, pluginOpView(v))
@@ -2961,10 +2971,10 @@ func UninstallPlugin(ctx context.Context, c *app.RequestContext) {
 	}
 	if err := deps.Plugins.Uninstall(ctx, req.Name, operatorOf(c)); err != nil {
 		if errors.Is(err, service.ErrCorePlugin) {
-			mw.ErrorResp(c, 403, "core 包不可卸载（治理铁律）")
+			codedRespOfStatus(c, 403, "core 包不可卸载（治理铁律）")
 			return
 		}
-		mw.ErrorResp(c, 400, "卸载失败: "+err.Error())
+		codedRespOfStatus(c, 400, "卸载失败: "+err.Error())
 		return
 	}
 	mw.SuccessResp(c, &plugin.PluginOpView{Ok: true, Name: req.Name})
@@ -2982,10 +2992,10 @@ func SetPluginEnabled(ctx context.Context, c *app.RequestContext) {
 	}
 	if err := deps.Plugins.SetEnabled(ctx, req.Name, req.Enabled, operatorOf(c)); err != nil {
 		if errors.Is(err, service.ErrCorePlugin) {
-			mw.ErrorResp(c, 403, "core 包不可卸载或禁用（治理铁律）")
+			codedRespOfStatus(c, 403, "core 包不可卸载或禁用（治理铁律）")
 			return
 		}
-		mw.ErrorResp(c, 400, "启停失败: "+err.Error())
+		codedRespOfStatus(c, 400, "启停失败: "+err.Error())
 		return
 	}
 	mw.SuccessResp(c, &plugin.PluginOpView{Ok: true, Name: req.Name})
@@ -3060,7 +3070,7 @@ func GetChainAlertRoutes(ctx context.Context, c *app.RequestContext) {
 	}
 	routes, err := deps.Chains.AlertRoutes(ctx, viewerOf(c))
 	if err != nil {
-		mw.Fail(ctx, c, err)
+		failCoded(ctx, c, err)
 		return
 	}
 	out := make([]*chain.ChainAlertRouteView, 0, len(routes))
@@ -3087,7 +3097,7 @@ func ProbeChainNode(ctx context.Context, c *app.RequestContext) {
 	}
 	out, err := deps.Chains.ToolProbe(ctx, req.Tool, req.ArgsJSON, req.Host, operatorOf(c))
 	if err != nil {
-		mw.Fail(ctx, c, err)
+		failCoded(ctx, c, err)
 		return
 	}
 	mw.SuccessResp(c, &chain.ChainNodeProbeView{Output: out})
@@ -3116,7 +3126,7 @@ func ListMemoryAtoms(ctx context.Context, c *app.RequestContext) {
 	}
 	rows, total, err := deps.Memory.List(ctx, req.GetStatus(), req.GetSubjectKind(), req.GetSubject(), page, size, viewerOf(c)) // 批次一百一十五：成员=global+本队
 	if err != nil {
-		mw.Fail(ctx, c, err)
+		failCoded(ctx, c, err)
 		return
 	}
 	resp := &memory.MemoryAtomListView{Items: make([]*memory.MemoryAtomView, 0, len(rows)), Total: total}
@@ -3169,7 +3179,7 @@ func CreateMemoryAtom(ctx context.Context, c *app.RequestContext) {
 	if teamID != "" {
 		ve := entryViewerOf(c)
 		if !ve.Admin() && !deps.Teams.IsMember(ctx, teamID, ve.Identity) {
-			mw.Fail(ctx, c, ekiterrors.NewForbiddenError("非团队成员不可挂团队 "+teamID))
+			failCoded(ctx, c, ekiterrors.NewForbiddenError("非团队成员不可挂团队 "+teamID))
 			return
 		}
 	}
@@ -3179,7 +3189,7 @@ func CreateMemoryAtom(ctx context.Context, c *app.RequestContext) {
 		Kind: kind, Importance: importance, TeamID: teamID,
 	}, operatorOf(c))
 	if err != nil {
-		mw.Fail(ctx, c, err)
+		failCoded(ctx, c, err)
 		return
 	}
 	mw.SuccessResp(c, &memory.CreateMemoryAtomView{ID: int64(atom.ID), Created: created})
@@ -3195,7 +3205,7 @@ func ListMemorySubjects(ctx context.Context, c *app.RequestContext) {
 	var err error
 	rows, err := deps.Memory.Subjects(ctx)
 	if err != nil {
-		mw.Fail(ctx, c, err)
+		failCoded(ctx, c, err)
 		return
 	}
 	resp := &memory.MemorySubjectListView{Items: make([]*memory.MemorySubjectView, 0, len(rows))}
@@ -3223,7 +3233,7 @@ func DeprecateMemoryAtom(ctx context.Context, c *app.RequestContext) {
 		return
 	}
 	if err := deps.Memory.Deprecate(ctx, uint64(req.GetID())); err != nil {
-		mw.Fail(ctx, c, err)
+		failCoded(ctx, c, err)
 		return
 	}
 	mw.SuccessResp(c, &common.EmptyResp{})
@@ -3243,7 +3253,7 @@ func ResolveMemoryAtom(ctx context.Context, c *app.RequestContext) {
 		return
 	}
 	if err := deps.Memory.Resolve(ctx, uint64(req.GetID()), req.GetAction()); err != nil {
-		mw.Fail(ctx, c, err)
+		failCoded(ctx, c, err)
 		return
 	}
 	mw.SuccessResp(c, &common.EmptyResp{})
@@ -3265,7 +3275,7 @@ func GetMemorySubjectPage(ctx context.Context, c *app.RequestContext) {
 	}
 	page, err := deps.Memory.SubjectPage(ctx, req.GetKind(), req.GetSubject())
 	if err != nil {
-		mw.Fail(ctx, c, err)
+		failCoded(ctx, c, err)
 		return
 	}
 	view := &memory.MemorySubjectPageView{SubjectKind: req.GetKind(), Subject: strings.ToLower(strings.TrimSpace(req.GetSubject()))}
@@ -3303,7 +3313,7 @@ func GenerateMemorySubjectPage(ctx context.Context, c *app.RequestContext) {
 	}
 	page, err := deps.Memory.GenerateSubjectPage(ctx, req.GetKind(), req.GetSubject())
 	if err != nil {
-		mw.Fail(ctx, c, err)
+		failCoded(ctx, c, err)
 		return
 	}
 	mw.SuccessResp(c, memorySubjectPageView(page))
@@ -3323,7 +3333,7 @@ func SaveMemorySubjectNotes(ctx context.Context, c *app.RequestContext) {
 		return
 	}
 	if err := deps.Memory.SaveSubjectNotes(ctx, req.GetKind(), req.GetSubject(), req.GetNotes()); err != nil {
-		mw.Fail(ctx, c, err)
+		failCoded(ctx, c, err)
 		return
 	}
 	mw.SuccessResp(c, &common.EmptyResp{})
@@ -3338,7 +3348,7 @@ func ListImChannels(ctx context.Context, c *app.RequestContext) {
 	}
 	items, err := deps.IM.Channels(ctx, viewerOf(c))
 	if err != nil {
-		mw.Fail(ctx, c, err)
+		failCoded(ctx, c, err)
 		return
 	}
 	resp := &im.ImChannelsView{Items: make([]*im.ImChannelStatusView, 0, len(items))}
@@ -3362,7 +3372,7 @@ func ListImBindings(ctx context.Context, c *app.RequestContext) {
 	}
 	rows, err := deps.IM.Bindings(ctx, 100, viewerOf(c))
 	if err != nil {
-		mw.Fail(ctx, c, err)
+		failCoded(ctx, c, err)
 		return
 	}
 	resp := &im.ImBindingsView{Items: make([]*im.ImBindingItemView, 0, len(rows))}
@@ -3391,7 +3401,7 @@ func LoopbackInject(ctx context.Context, c *app.RequestContext) {
 		ChatType: req.ChatType, Sender: req.Sender, AttachmentNames: req.AttachmentNames,
 		Channel: req.Channel,
 	}); err != nil {
-		mw.Fail(ctx, c, err)
+		failCoded(ctx, c, err)
 		return
 	}
 	mw.SuccessResp(c, &common.EmptyResp{})
@@ -3413,7 +3423,7 @@ func ListLoopbackOutbox(ctx context.Context, c *app.RequestContext) {
 	}
 	items, err := deps.IM.LoopbackOutbox(req.GetSubject())
 	if err != nil {
-		mw.Fail(ctx, c, err)
+		failCoded(ctx, c, err)
 		return
 	}
 	resp := &im.LoopbackOutboxView{Items: make([]*im.LoopbackOutboxItemView, 0, len(items))}
@@ -3438,12 +3448,12 @@ func UploadFile(ctx context.Context, c *app.RequestContext) {
 	}
 	fh, err := c.FormFile("file")
 	if err != nil {
-		mw.Fail(ctx, c, ekiterrors.NewBadRequestError("multipart file 字段缺失"))
+		failCoded(ctx, c, ekiterrors.NewBadRequestError("multipart file 字段缺失"))
 		return
 	}
 	f, err := fh.Open()
 	if err != nil {
-		mw.Fail(ctx, c, ekiterrors.NewBadRequestError("附件读取失败"))
+		failCoded(ctx, c, ekiterrors.NewBadRequestError("附件读取失败"))
 		return
 	}
 	defer f.Close()
@@ -3453,7 +3463,7 @@ func UploadFile(ctx context.Context, c *app.RequestContext) {
 	}
 	att, err := deps.Files.Save(ctx, name, fh.Header.Get("Content-Type"), viewerOf(c).Identity, f)
 	if err != nil {
-		mw.Fail(ctx, c, err)
+		failCoded(ctx, c, err)
 		return
 	}
 	mw.SuccessResp(c, &file.UploadFileView{
@@ -3473,7 +3483,7 @@ func DownloadFile(ctx context.Context, c *app.RequestContext) {
 	viewer := viewerOf(c)
 	f, name, err := deps.Files.OpenForDownload(ctx, req.FileID, viewer.Identity, viewer.Admin())
 	if err != nil {
-		mw.Fail(ctx, c, err)
+		failCoded(ctx, c, err)
 		return
 	}
 	defer f.Close()
@@ -3496,7 +3506,7 @@ func IngestWebhook(ctx context.Context, c *app.RequestContext) {
 	}
 	body, _ := c.Body() // hertz 返回 (剩余未读, error)；请求体已全量入帧，错误按空体走载荷校验
 	if len(body) > service.WebhookBodyMaxBytes {
-		mw.Fail(ctx, c, ekiterrors.NewBadRequestError("载荷超过上限 512KB"))
+		failCoded(ctx, c, ekiterrors.NewBadRequestError("载荷超过上限 512KB"))
 		return
 	}
 	// 签名头双认（批次五百七十六）：canonical = X-Webhook-Signature（eventsrc 词表），
@@ -3509,7 +3519,7 @@ func IngestWebhook(ctx context.Context, c *app.RequestContext) {
 		string(c.GetHeader("Authorization")), string(c.GetHeader("X-Webhook-Token")),
 		sig, body)
 	if err != nil {
-		mw.Fail(ctx, c, err)
+		failCoded(ctx, c, err)
 		return
 	}
 	mw.SuccessResp(c, &webhook.IngestWebhookView{Accepted: res.Accepted, Reason: res.Reason, SessionID: res.SessionID})
@@ -3546,7 +3556,7 @@ func ListWebhookSources(ctx context.Context, c *app.RequestContext) {
 	}
 	rows, err := deps.Webhooks.ListSources(ctx, viewerOf(c))
 	if err != nil {
-		mw.Fail(ctx, c, err)
+		failCoded(ctx, c, err)
 		return
 	}
 	items := make([]*webhook.WebhookSourceView, 0, len(rows))
@@ -3569,7 +3579,7 @@ func CreateWebhookSource(ctx context.Context, c *app.RequestContext) {
 		req.TeamID)
 	row, err := deps.Webhooks.Create(ctx, in, entryViewerOf(c))
 	if err != nil {
-		mw.Fail(ctx, c, err)
+		failCoded(ctx, c, err)
 		return
 	}
 	mw.SuccessResp(c, toWebhookSourceView(row, row.Secret))
@@ -3588,7 +3598,7 @@ func UpdateWebhookSource(ctx context.Context, c *app.RequestContext) {
 		req.TeamID)
 	row, err := deps.Webhooks.Update(ctx, req.Name, in, entryViewerOf(c))
 	if err != nil {
-		mw.Fail(ctx, c, err)
+		failCoded(ctx, c, err)
 		return
 	}
 	mw.SuccessResp(c, toWebhookSourceView(row, ""))
@@ -3603,11 +3613,11 @@ func DeleteWebhookSource(ctx context.Context, c *app.RequestContext) {
 	}
 	ok, err := deps.Webhooks.Delete(ctx, req.Name, entryViewerOf(c))
 	if err != nil {
-		mw.Fail(ctx, c, err)
+		failCoded(ctx, c, err)
 		return
 	}
 	if !ok {
-		mw.Fail(ctx, c, ekiterrors.NewNotFoundError("事件源不存在"))
+		failCoded(ctx, c, ekiterrors.NewNotFoundError("事件源不存在"))
 		return
 	}
 	mw.SuccessResp(c, &common.EmptyResp{})
@@ -3622,7 +3632,7 @@ func ResetWebhookSecret(ctx context.Context, c *app.RequestContext) {
 	}
 	secret, err := deps.Webhooks.ResetSecret(ctx, req.Name, entryViewerOf(c))
 	if err != nil {
-		mw.Fail(ctx, c, err)
+		failCoded(ctx, c, err)
 		return
 	}
 	mw.SuccessResp(c, &webhook.ResetSecretView{Name: req.Name, Secret: secret})
@@ -3644,7 +3654,7 @@ func ListWebhookEvents(ctx context.Context, c *app.RequestContext) {
 	}
 	rows, err := deps.Webhooks.ListEvents(ctx, req.Name, limit)
 	if err != nil {
-		mw.Fail(ctx, c, err)
+		failCoded(ctx, c, err)
 		return
 	}
 	items := make([]*webhook.WebhookEventView, 0, len(rows))
@@ -3674,7 +3684,7 @@ func RegisterSessionArtifact(ctx context.Context, c *app.RequestContext) {
 		Creator: viewerOf(c).Identity,
 	})
 	if err != nil {
-		mw.Fail(ctx, c, err)
+		failCoded(ctx, c, err)
 		return
 	}
 	mw.SuccessResp(c, &artifact.RegisterArtifactView{ArtifactID: artifactID, Seq: int32(seq), Created: seq == 1})
@@ -3692,7 +3702,7 @@ func ListSessionArtifacts(ctx context.Context, c *app.RequestContext) {
 	}
 	views, err := deps.Artifacts.List(ctx, req.SessionID)
 	if err != nil {
-		mw.Fail(ctx, c, err)
+		failCoded(ctx, c, err)
 		return
 	}
 	items := make([]*artifact.ArtifactItemView, 0, len(views))
@@ -3723,17 +3733,17 @@ func DownloadArtifact(ctx context.Context, c *app.RequestContext) {
 	}
 	content, err := deps.Artifacts.OpenVersion(ctx, req.ArtifactID, int(req.GetVersion()))
 	if err != nil {
-		mw.Fail(ctx, c, err)
+		failCoded(ctx, c, err)
 		return
 	}
 	viewer := viewerOf(c)
 	ok, gerr := deps.Sessions.CanView(ctx, content.SessionID, viewer)
 	if gerr != nil {
-		mw.Fail(ctx, c, gerr)
+		failSessionCoded(ctx, c, gerr)
 		return
 	}
 	if !ok {
-		mw.Fail(ctx, c, ekiterrors.NewForbiddenError("无权访问该产物"))
+		failCoded(ctx, c, ekiterrors.NewForbiddenError("无权访问该产物"))
 		return
 	}
 	name := fmt.Sprintf("%s.v%d", content.Title, content.Seq)
@@ -3762,7 +3772,7 @@ func GetModelPolicies(ctx context.Context, c *app.RequestContext) {
 	}
 	set, err := deps.Settings.GetModelPolicies(ctx)
 	if err != nil {
-		mw.Fail(ctx, c, err)
+		failCoded(ctx, c, err)
 		return
 	}
 	mw.SuccessResp(c, &settings.GetModelPoliciesView{Policies: policyViewOf(set)})
@@ -3780,7 +3790,7 @@ func UpdateModelPolicies(ctx context.Context, c *app.RequestContext) {
 	}
 	set, err := deps.Settings.UpdateModelPolicies(ctx, policySetOf(req.Policies), operatorOf(c), clientIP(c))
 	if err != nil {
-		mw.Fail(ctx, c, err)
+		failCoded(ctx, c, err)
 		return
 	}
 	mw.SuccessResp(c, &settings.UpdateModelPoliciesView{Policies: policyViewOf(set)})
@@ -3801,13 +3811,13 @@ func GetUsageReport(ctx context.Context, c *app.RequestContext) {
 	teamSlug := strings.TrimSpace(req.GetTeamSlug())
 	if !v.Admin() {
 		if teamSlug == "" || deps.Teams == nil || !v.LoggedIn() || !deps.Teams.IsOwner(ctx, teamSlug, v.Identity) {
-			mw.ErrorResp(c, 403, "用量报表限管理员全量或本队团队长按团队切片")
+			codedRespOfStatus(c, 403, "用量报表限管理员全量或本队团队长按团队切片")
 			return
 		}
 	}
 	rep, err := deps.Overview.UsageReport(ctx, int(req.GetDays()), teamSlug)
 	if err != nil {
-		mw.Fail(ctx, c, err)
+		failCoded(ctx, c, err)
 		return
 	}
 	mw.SuccessResp(c, usageReportRespOf(rep))
@@ -3916,7 +3926,7 @@ func CreateImChannel(ctx context.Context, c *app.RequestContext) {
 		GroupRouting: req.GetGroupRouting(), CredentialRef: req.GetCredentialRef(),
 		TeamID: req.GetTeamID(),
 	}, entryViewerOf(c)); err != nil {
-		mw.Fail(ctx, c, err)
+		failCoded(ctx, c, err)
 		return
 	}
 	mw.SuccessResp(c, &common.EmptyResp{})
@@ -3935,7 +3945,7 @@ func UpdateImChannel(ctx context.Context, c *app.RequestContext) {
 		GroupRouting: req.GetGroupRouting(), CredentialRef: req.GetCredentialRef(),
 		TeamID: req.GetTeamID(),
 	}, entryViewerOf(c)); err != nil {
-		mw.Fail(ctx, c, err)
+		failCoded(ctx, c, err)
 		return
 	}
 	mw.SuccessResp(c, &common.EmptyResp{})
@@ -3950,7 +3960,7 @@ func DeleteImChannel(ctx context.Context, c *app.RequestContext) {
 		return
 	}
 	if err := deps.IM.DeleteChannel(ctx, req.GetSlug(), entryViewerOf(c)); err != nil {
-		mw.Fail(ctx, c, err)
+		failCoded(ctx, c, err)
 		return
 	}
 	mw.SuccessResp(c, &common.EmptyResp{})
@@ -3965,7 +3975,7 @@ func SetImChannelEnabled(ctx context.Context, c *app.RequestContext) {
 		return
 	}
 	if err := deps.IM.SetChannelEnabled(ctx, req.GetSlug(), req.GetEnabled(), entryViewerOf(c)); err != nil {
-		mw.Fail(ctx, c, err)
+		failCoded(ctx, c, err)
 		return
 	}
 	mw.SuccessResp(c, &common.EmptyResp{})
@@ -4013,7 +4023,7 @@ func requireTeamAdmin(ctx context.Context, c *app.RequestContext, teamSlug strin
 	if v.LoggedIn() && (deps.Teams.IsOwner(ctx, teamSlug, v.Identity) || deps.Teams.IsTeamAdmin(ctx, teamSlug, v.Identity)) {
 		return true
 	}
-	mw.Fail(ctx, c, ekiterrors.NewForbiddenError("仅管理员、团队长或团队管理员可管理该团队成员"))
+	failCoded(ctx, c, ekiterrors.NewForbiddenError("仅管理员、团队长或团队管理员可管理该团队成员"))
 	return false
 }
 
@@ -4030,7 +4040,7 @@ func requireTeamManager(ctx context.Context, c *app.RequestContext, teamSlug str
 	if v.LoggedIn() && deps.Teams.IsOwner(ctx, teamSlug, v.Identity) {
 		return true
 	}
-	mw.Fail(ctx, c, ekiterrors.NewForbiddenError("仅管理员或团队长可管理该团队"))
+	failCoded(ctx, c, ekiterrors.NewForbiddenError("仅管理员或团队长可管理该团队"))
 	return false
 }
 
@@ -4042,7 +4052,7 @@ func ListTeams(ctx context.Context, c *app.RequestContext) {
 	}
 	rows, err := deps.Teams.List(ctx)
 	if err != nil {
-		mw.Fail(ctx, c, err)
+		failCoded(ctx, c, err)
 		return
 	}
 	items := make([]*team.TeamView, 0, len(rows))
@@ -4070,7 +4080,7 @@ func CreateTeam(ctx context.Context, c *app.RequestContext) {
 	}
 	t, err := deps.Teams.Create(ctx, req.Slug, req.Name, operatorOf(c))
 	if err != nil {
-		mw.Fail(ctx, c, err)
+		failCoded(ctx, c, err)
 		return
 	}
 	mw.SuccessResp(c, teamViewOf(&service.TeamWithMembers{Team: *t, Members: []string{}}))
@@ -4087,12 +4097,12 @@ func UpdateTeam(ctx context.Context, c *app.RequestContext) {
 		return
 	}
 	if _, err := deps.Teams.Update(ctx, req.Slug, req.GetName(), req.Instruction, operatorOf(c)); err != nil {
-		mw.Fail(ctx, c, err)
+		failCoded(ctx, c, err)
 		return
 	}
 	row, gerr := deps.Teams.GetWithMembers(ctx, req.Slug)
 	if gerr != nil {
-		mw.Fail(ctx, c, gerr)
+		failCoded(ctx, c, gerr)
 		return
 	}
 	mw.SuccessResp(c, teamViewOf(row))
@@ -4109,7 +4119,7 @@ func DeleteTeam(ctx context.Context, c *app.RequestContext) {
 		return
 	}
 	if err := deps.Teams.Delete(ctx, req.Slug, operatorOf(c)); err != nil {
-		mw.Fail(ctx, c, err)
+		failCoded(ctx, c, err)
 		return
 	}
 	mw.SuccessResp(c, &common.EmptyResp{})
@@ -4136,12 +4146,12 @@ func AddTeamMember(ctx context.Context, c *app.RequestContext) {
 		return
 	}
 	if err := deps.Teams.AddMember(ctx, req.Slug, req.Username, reqRole, operatorOf(c)); err != nil {
-		mw.Fail(ctx, c, err)
+		failCoded(ctx, c, err)
 		return
 	}
 	row, gerr := deps.Teams.GetWithMembers(ctx, req.Slug)
 	if gerr != nil {
-		mw.Fail(ctx, c, gerr)
+		failCoded(ctx, c, gerr)
 		return
 	}
 	mw.SuccessResp(c, teamViewOf(row))
@@ -4158,7 +4168,7 @@ func RemoveTeamMember(ctx context.Context, c *app.RequestContext) {
 		return
 	}
 	if err := deps.Teams.RemoveMember(ctx, req.Slug, req.Username, operatorOf(c)); err != nil {
-		mw.Fail(ctx, c, err)
+		failCoded(ctx, c, err)
 		return
 	}
 	mw.SuccessResp(c, &common.EmptyResp{})
@@ -4200,17 +4210,17 @@ func evalTeamGuard(ctx context.Context, c *app.RequestContext, teamID string) bo
 	v := entryViewerOf(c) // authn 关闭升格 admin（受信网络模式现状零漂移）
 	if teamID == "" {
 		if !v.Admin() {
-			mw.Fail(ctx, c, ekiterrors.NewForbiddenError("全局案例集仅管理员可建；团队集须挂本队"))
+			failCoded(ctx, c, ekiterrors.NewForbiddenError("全局案例集仅管理员可建；团队集须挂本队"))
 			return false
 		}
 		return true
 	}
 	if _, err := deps.Teams.Get(ctx, teamID); err != nil {
-		mw.Fail(ctx, c, ekiterrors.NewBadRequestError("团队不存在: "+teamID))
+		failCoded(ctx, c, ekiterrors.NewBadRequestError("团队不存在: "+teamID))
 		return false
 	}
 	if !v.Admin() && !deps.Teams.IsMember(ctx, teamID, v.Identity) {
-		mw.Fail(ctx, c, ekiterrors.NewForbiddenError("非团队成员不可挂团队 "+teamID))
+		failCoded(ctx, c, ekiterrors.NewForbiddenError("非团队成员不可挂团队 "+teamID))
 		return false
 	}
 	return true
@@ -4225,7 +4235,7 @@ func ListEvalSets(ctx context.Context, c *app.RequestContext) {
 	}
 	rows, err := deps.Evals.ListSets(ctx, viewerOf(c)) // 批次一百一十六：成员=global+本队
 	if err != nil {
-		mw.Fail(ctx, c, err)
+		failCoded(ctx, c, err)
 		return
 	}
 	items := make([]*eval.EvalSetView, 0, len(rows))
@@ -4258,11 +4268,11 @@ func CreateEvalSet(ctx context.Context, c *app.RequestContext) {
 	} else if cj := strings.TrimSpace(req.CasesJSON); cj != "" {
 		row, err = deps.Evals.ImportSetJSON(ctx, req.Name, json.RawMessage(cj), operatorOf(c), req.GetTeamID())
 	} else {
-		mw.Fail(ctx, c, ekiterrors.NewBadRequestError("tsv 与 cases_json 二选一必填"))
+		failCoded(ctx, c, ekiterrors.NewBadRequestError("tsv 与 cases_json 二选一必填"))
 		return
 	}
 	if err != nil {
-		mw.Fail(ctx, c, err)
+		failCoded(ctx, c, err)
 		return
 	}
 	mw.SuccessResp(c, evalSetViewOf(row))
@@ -4276,7 +4286,7 @@ func ListEvalRuns(ctx context.Context, c *app.RequestContext) {
 	}
 	rows, err := deps.Evals.ListRuns(ctx, 50)
 	if err != nil {
-		mw.Fail(ctx, c, err)
+		failCoded(ctx, c, err)
 		return
 	}
 	items := make([]*eval.EvalRunView, 0, len(rows))
@@ -4298,7 +4308,7 @@ func CreateEvalRun(ctx context.Context, c *app.RequestContext) {
 	}
 	run, err := deps.Evals.StartRun(ctx, uint64(req.SetID), req.Note, operatorOf(c))
 	if err != nil {
-		mw.Fail(ctx, c, err)
+		failCoded(ctx, c, err)
 		return
 	}
 	mw.SuccessResp(c, evalRunViewOf(run))
@@ -4316,7 +4326,7 @@ func GetEvalRun(ctx context.Context, c *app.RequestContext) {
 	}
 	run, cases, err := deps.Evals.GetRun(ctx, uint64(req.ID))
 	if err != nil {
-		mw.Fail(ctx, c, err)
+		failCoded(ctx, c, err)
 		return
 	}
 	cvs := make([]*eval.EvalCaseView, 0, len(cases))
@@ -4337,7 +4347,7 @@ func CancelEvalRun(ctx context.Context, c *app.RequestContext) {
 		return
 	}
 	if err := deps.Evals.Cancel(ctx, uint64(req.ID)); err != nil {
-		mw.Fail(ctx, c, err)
+		failCoded(ctx, c, err)
 		return
 	}
 	mw.SuccessResp(c, &common.EmptyResp{})
@@ -4361,7 +4371,7 @@ func ForkSession(ctx context.Context, c *app.RequestContext) {
 	}
 	forked, err := deps.Sessions.Fork(ctx, req.SessionID, req.Input, viewerOf(c))
 	if err != nil {
-		mw.Fail(ctx, c, err)
+		failSessionCoded(ctx, c, err)
 		return
 	}
 	mw.SuccessResp(c, &session.CreateSessionView{SessionID: forked.SessionID, CaseID: forked.CaseID})
@@ -4421,7 +4431,7 @@ func ListTicketSources(ctx context.Context, c *app.RequestContext) {
 	}
 	rows, err := deps.TicketSources.List(ctx, viewerOf(c))
 	if err != nil {
-		mw.Fail(ctx, c, err)
+		failCoded(ctx, c, err)
 		return
 	}
 	resp := &ticket.TicketSourceList{Items: make([]*ticket.TicketSourceView, 0, len(rows))}
@@ -4446,7 +4456,7 @@ func CreateTicketSource(ctx context.Context, c *app.RequestContext) {
 		TeamID: req.GetTeamID(),
 	}, entryViewerOf(c))
 	if err != nil {
-		mw.Fail(ctx, c, err)
+		failCoded(ctx, c, err)
 		return
 	}
 	mw.SuccessResp(c, ticketSourceViewOf(row))
@@ -4466,7 +4476,7 @@ func UpdateTicketSource(ctx context.Context, c *app.RequestContext) {
 		TeamID: req.GetTeamID(),
 	}, entryViewerOf(c))
 	if err != nil {
-		mw.Fail(ctx, c, err)
+		failCoded(ctx, c, err)
 		return
 	}
 	mw.SuccessResp(c, ticketSourceViewOf(row))
@@ -4480,7 +4490,7 @@ func SetTicketSourceEnabled(ctx context.Context, c *app.RequestContext) {
 		return
 	}
 	if err := deps.TicketSources.UpdateEnabled(ctx, req.GetSlug(), req.GetEnabled(), entryViewerOf(c)); err != nil {
-		mw.Fail(ctx, c, err)
+		failCoded(ctx, c, err)
 		return
 	}
 	mw.SuccessResp(c, &common.EmptyResp{})
@@ -4494,7 +4504,7 @@ func DeleteTicketSource(ctx context.Context, c *app.RequestContext) {
 		return
 	}
 	if _, err := deps.TicketSources.Delete(ctx, req.GetSlug(), entryViewerOf(c)); err != nil {
-		mw.Fail(ctx, c, err)
+		failCoded(ctx, c, err)
 		return
 	}
 	mw.SuccessResp(c, &common.EmptyResp{})
@@ -4519,7 +4529,7 @@ func ListAlertRoutes(ctx context.Context, c *app.RequestContext) {
 	}
 	rows, err := deps.AlertRoutes.List(ctx, viewerOf(c))
 	if err != nil {
-		mw.Fail(ctx, c, err)
+		failCoded(ctx, c, err)
 		return
 	}
 	resp := &alert.AlertRouteList{Items: make([]*alert.AlertRouteView, 0, len(rows))}
@@ -4542,7 +4552,7 @@ func CreateAlertRoute(ctx context.Context, c *app.RequestContext) {
 		Chain: req.Chain, TeamID: req.TeamID, Enabled: req.Enabled,
 	}, entryViewerOf(c))
 	if err != nil {
-		mw.Fail(ctx, c, err)
+		failCoded(ctx, c, err)
 		return
 	}
 	mw.SuccessResp(c, alertRouteViewOf(row))
@@ -4560,7 +4570,7 @@ func UpdateAlertRoute(ctx context.Context, c *app.RequestContext) {
 		Chain: req.Chain, TeamID: req.TeamID, Enabled: req.Enabled,
 	}, entryViewerOf(c))
 	if err != nil {
-		mw.Fail(ctx, c, err)
+		failCoded(ctx, c, err)
 		return
 	}
 	mw.SuccessResp(c, alertRouteViewOf(row))
@@ -4575,7 +4585,7 @@ func SetAlertRouteEnabled(ctx context.Context, c *app.RequestContext) {
 	}
 	row, err := deps.AlertRoutes.SetEnabled(ctx, uint64(req.ID), req.Enabled, entryViewerOf(c))
 	if err != nil {
-		mw.Fail(ctx, c, err)
+		failCoded(ctx, c, err)
 		return
 	}
 	mw.SuccessResp(c, alertRouteViewOf(row))
@@ -4589,7 +4599,7 @@ func DeleteAlertRoute(ctx context.Context, c *app.RequestContext) {
 		return
 	}
 	if err := deps.AlertRoutes.Delete(ctx, uint64(req.ID), entryViewerOf(c)); err != nil {
-		mw.Fail(ctx, c, err)
+		failCoded(ctx, c, err)
 		return
 	}
 	mw.SuccessResp(c, &common.EmptyResp{})
@@ -4608,12 +4618,12 @@ func GetTeam(ctx context.Context, c *app.RequestContext) {
 	}
 	v := viewerOf(c)
 	if !v.Admin() && !deps.Teams.IsMember(ctx, req.Slug, v.Identity) && !deps.Teams.IsOwner(ctx, req.Slug, v.Identity) {
-		mw.Fail(ctx, c, ekiterrors.NewForbiddenError("仅团队成员可查看该团队"))
+		failCoded(ctx, c, ekiterrors.NewForbiddenError("仅团队成员可查看该团队"))
 		return
 	}
 	row, gerr := deps.Teams.GetWithMembers(ctx, req.Slug)
 	if gerr != nil {
-		mw.Fail(ctx, c, gerr)
+		failCoded(ctx, c, gerr)
 		return
 	}
 	mw.SuccessResp(c, teamViewOf(row))
@@ -4631,7 +4641,7 @@ func TransferOwnership(ctx context.Context, c *app.RequestContext) {
 	}
 	// 守卫在 service 层（admin 恒可/现任团队长；authn 关闭走特权视图升格）。
 	if err := deps.Teams.TransferOwnership(ctx, req.Slug, req.Username, entryViewerOf(c)); err != nil {
-		mw.Fail(ctx, c, err)
+		failCoded(ctx, c, err)
 		return
 	}
 	mw.SuccessResp(c, &common.EmptyResp{})
@@ -4651,7 +4661,7 @@ func NlAutomationDraft(ctx context.Context, c *app.RequestContext) {
 	}
 	d, err := deps.Automations.NlDraft(ctx, req.Text)
 	if err != nil {
-		mw.Fail(ctx, c, err)
+		failCoded(ctx, c, err)
 		return
 	}
 	mw.SuccessResp(c, &automation.AutomationNlDraftView{
@@ -4681,7 +4691,7 @@ func NlChainDraft(ctx context.Context, c *app.RequestContext) {
 		}
 		d, err := deps.Chains.NlDraftFromReport(ctx, sid)
 		if err != nil {
-			mw.Fail(ctx, c, err)
+			failCoded(ctx, c, err)
 			return
 		}
 		mw.SuccessResp(c, &chain.ChainNlDraftView{Ok: d.OK, SpecYaml: d.SpecYAML, Issues: d.Issues, Message: d.Message})
@@ -4689,7 +4699,7 @@ func NlChainDraft(ctx context.Context, c *app.RequestContext) {
 	}
 	d, err := deps.Chains.NlDraft(ctx, req.Text)
 	if err != nil {
-		mw.Fail(ctx, c, err)
+		failCoded(ctx, c, err)
 		return
 	}
 	mw.SuccessResp(c, &chain.ChainNlDraftView{Ok: d.OK, SpecYaml: d.SpecYAML, Issues: d.Issues, Message: d.Message})
@@ -4710,7 +4720,7 @@ func NlCredentialDraft(ctx context.Context, c *app.RequestContext) {
 	}
 	d, err := deps.Credentials.NlDraft(ctx, req.Text)
 	if err != nil {
-		mw.Fail(ctx, c, err)
+		failCoded(ctx, c, err)
 		return
 	}
 	mw.SuccessResp(c, &credential.CredentialNlDraftView{
@@ -4732,7 +4742,7 @@ func SetMcpGovernance(ctx context.Context, c *app.RequestContext) {
 		return
 	}
 	if strings.TrimSpace(req.Server) == "" {
-		mw.ErrorResp(c, 400, "server 不能为空")
+		codedRespOfStatus(c, 400, "server 不能为空")
 		return
 	}
 	u := service.McpGovernanceUpdate{Activated: req.Activated}
@@ -4744,7 +4754,7 @@ func SetMcpGovernance(ctx context.Context, c *app.RequestContext) {
 	}
 	operator := operatorOf(c)
 	if err := deps.Inventory.SetMCPServerGovernance(ctx, req.Server, u, operator); err != nil {
-		mw.ErrorResp(c, 400, err.Error())
+		codedRespOfStatus(c, 400, err.Error())
 		return
 	}
 	mw.SuccessResp(c, &mcp.McpGovernanceView{Server: req.Server, Activated: req.Activated != nil && *req.Activated})
@@ -4762,12 +4772,12 @@ func CredOAuthAuthorize(ctx context.Context, c *app.RequestContext) {
 		return
 	}
 	if strings.TrimSpace(req.Name) == "" {
-		mw.ErrorResp(c, 400, "name 不能为空")
+		codedRespOfStatus(c, 400, "name 不能为空")
 		return
 	}
 	u, err := deps.Credentials.OAuthAuthorizeURL(ctx, req.Name)
 	if err != nil {
-		mw.ErrorResp(c, 400, err.Error())
+		codedRespOfStatus(c, 400, err.Error())
 		return
 	}
 	mw.SuccessResp(c, &credential.CredOAuthAuthorizeView{Name: req.Name, AuthURL: u})
@@ -4822,7 +4832,7 @@ func PromoteChainDraft(ctx context.Context, c *app.RequestContext) {
 	}
 	d, err := deps.Chains.PromoteDraft(ctx, req.SessionID)
 	if err != nil {
-		mw.Fail(ctx, c, err)
+		failCoded(ctx, c, err)
 		return
 	}
 	mw.SuccessResp(c, &chain.ChainPromoteDraftView{
@@ -4844,12 +4854,12 @@ func GetBrainBaselines(ctx context.Context, c *app.RequestContext) {
 	}
 	target := strings.TrimSpace(string(c.QueryArgs().Peek("target")))
 	if target == "" {
-		mw.ErrorResp(c, 400, "target 必填")
+		codedRespOfStatus(c, 400, "target 必填")
 		return
 	}
 	samples, err := deps.Brain.GetBaselines(ctx, target)
 	if err != nil {
-		mw.Fail(ctx, c, err)
+		failCoded(ctx, c, err)
 		return
 	}
 	resp := &brain.GetBrainBaselinesResp{Target: target, Samples: make([]*brain.BrainBaselineSample, 0, len(samples))}
@@ -4876,15 +4886,15 @@ func SaveBrainBaseline(ctx context.Context, c *app.RequestContext) {
 	// 携带任意他人的 session_id 写入共享基线桶（污染他人会话的「参照系」）。
 	// 与 CompareBrainSessions 的逐 id CanView 判据同款。
 	if ok, err := deps.Sessions.CanView(ctx, req.SessionID, viewerOf(c)); err != nil {
-		mw.Fail(ctx, c, err)
+		failSessionCoded(ctx, c, err)
 		return
 	} else if !ok {
-		mw.ErrorResp(c, 403, "无权为该会话写入基线样本")
+		codedRespOfStatus(c, 403, "无权为该会话写入基线样本")
 		return
 	}
 	n, err := deps.Brain.SaveBaseline(ctx, req.Target, req.SessionID, req.Dist)
 	if err != nil {
-		mw.Fail(ctx, c, err)
+		failCoded(ctx, c, err)
 		return
 	}
 	mw.SuccessResp(c, &brain.SaveBrainBaselineResp{Samples: n})
@@ -4907,7 +4917,7 @@ func CompareBrainSessions(ctx context.Context, c *app.RequestContext) {
 		ids = append(ids, id)
 	}
 	if len(ids) == 0 {
-		mw.ErrorResp(c, 400, "ids 必填（逗号分隔 session_id，≤8 个）")
+		codedRespOfStatus(c, 400, "ids 必填（逗号分隔 session_id，≤8 个）")
 		return
 	}
 	viewable := make([]string, 0, len(ids))
@@ -4919,7 +4929,7 @@ func CompareBrainSessions(ctx context.Context, c *app.RequestContext) {
 	}
 	hists, err := deps.Brain.CompareSessions(ctx, viewable)
 	if err != nil {
-		mw.Fail(ctx, c, err)
+		failCoded(ctx, c, err)
 		return
 	}
 	resp := &brain.CompareBrainSessionsResp{Sessions: make([]*brain.EventTypeHistogram, 0, len(ids))}
@@ -4948,7 +4958,7 @@ func GetBrainNarrative(ctx context.Context, c *app.RequestContext) {
 	}
 	text, err := deps.Brain.Narrative(ctx, sessionID)
 	if err != nil {
-		mw.Fail(ctx, c, err)
+		failCoded(ctx, c, err)
 		return
 	}
 	mw.SuccessResp(c, &brain.BrainNarrativeView{Narrative: text, Cached: text != "" && deps.Brain.NarrativeIsCached(sessionID)})
@@ -5113,18 +5123,18 @@ func GetKnowledgeDoc(ctx context.Context, c *app.RequestContext) {
 		ok := deps.Teams != nil &&
 			(deps.Teams.IsMember(ctx, slug, operatorOf(c)) || deps.Teams.IsOwner(ctx, slug, operatorOf(c)))
 		if !ok {
-			mw.ErrorResp(c, 403, "无权访问该团队知识文档")
+			codedRespOfStatus(c, 403, "无权访问该团队知识文档")
 			return
 		}
 	}
 	full, err := safeKnowledgeDocPath(deps.KBDir, req.Path)
 	if err != nil {
-		mw.Fail(ctx, c, err)
+		failCoded(ctx, c, err)
 		return
 	}
 	view, err := knowledgeDocContentView(deps.KBDir, req.Path, full)
 	if err != nil {
-		mw.Fail(ctx, c, err)
+		failCoded(ctx, c, err)
 		return
 	}
 	mw.SuccessResp(c, view)
@@ -5151,29 +5161,29 @@ func CreateKnowledgeDoc(ctx context.Context, c *app.RequestContext) {
 	if teamSlug != "" {
 		// slug 形态借 TeamSlugOf 单源自校验（含 "/" 等路径字符会被判非团队档拒掉）。
 		if kbgroup.TeamSlugOf("teams/"+teamSlug+"/x.md") != teamSlug {
-			mw.ErrorResp(c, 400, "team_slug 非法")
+			codedRespOfStatus(c, 400, "team_slug 非法")
 			return
 		}
 		if deps.Teams == nil {
-			mw.ErrorResp(c, 503, "团队域未装配")
+			codedRespOfStatus(c, 503, "团队域未装配")
 			return
 		}
 		if _, err := deps.Teams.Get(ctx, teamSlug); err != nil {
-			mw.ErrorResp(c, 400, "团队不存在: "+teamSlug)
+			codedRespOfStatus(c, 400, "团队不存在: "+teamSlug)
 			return
 		}
 	}
 	if !kbTeamWriteAllowed(ctx, c, teamSlug) {
-		mw.ErrorResp(c, 403, "无权写该作用域知识文档（全局档 admin 限定；团队档 admin 或本队团队长）")
+		codedRespOfStatus(c, 403, "无权写该作用域知识文档（全局档 admin 限定；团队档 admin 或本队团队长）")
 		return
 	}
 	name := sanitizeKnowledgeDocName(req.Name)
 	if name == "" {
-		mw.ErrorResp(c, 400, "文档名非法（禁止路径分隔符）")
+		codedRespOfStatus(c, 400, "文档名非法（禁止路径分隔符）")
 		return
 	}
 	if strings.TrimSpace(req.Content) == "" {
-		mw.ErrorResp(c, 400, "内容为空")
+		codedRespOfStatus(c, 400, "内容为空")
 		return
 	}
 	rel := name
@@ -5182,21 +5192,21 @@ func CreateKnowledgeDoc(ctx context.Context, c *app.RequestContext) {
 	}
 	full := filepath.Join(deps.KBDir, filepath.FromSlash(rel))
 	if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
-		mw.Fail(ctx, c, err)
+		failCoded(ctx, c, err)
 		return
 	}
 	if _, err := os.Stat(full); err == nil {
-		mw.ErrorResp(c, 409, "同名文档已存在: "+rel)
+		codedRespOfStatus(c, 409, "同名文档已存在: "+rel)
 		return
 	}
 	if err := os.WriteFile(full, []byte(req.Content), 0o644); err != nil {
-		mw.Fail(ctx, c, err)
+		failCoded(ctx, c, err)
 		return
 	}
 	indexKnowledgeDoc(rel)
 	view, err := knowledgeDocContentView(deps.KBDir, rel, full)
 	if err != nil {
-		mw.Fail(ctx, c, err)
+		failCoded(ctx, c, err)
 		return
 	}
 	mw.SuccessResp(c, view)
@@ -5219,16 +5229,16 @@ func DeleteKnowledgeDoc(ctx context.Context, c *app.RequestContext) {
 		return
 	}
 	if !kbTeamWriteAllowed(ctx, c, kbgroup.TeamSlugOf(req.Path)) {
-		mw.ErrorResp(c, 403, "无权删除该作用域知识文档（全局档 admin 限定；团队档 admin 或本队团队长）")
+		codedRespOfStatus(c, 403, "无权删除该作用域知识文档（全局档 admin 限定；团队档 admin 或本队团队长）")
 		return
 	}
 	full, err := safeKnowledgeDocPath(deps.KBDir, req.Path)
 	if err != nil {
-		mw.Fail(ctx, c, err)
+		failCoded(ctx, c, err)
 		return
 	}
 	if err := os.Remove(full); err != nil {
-		mw.Fail(ctx, c, err)
+		failCoded(ctx, c, err)
 		return
 	}
 	vectorRemoved := false
@@ -5247,7 +5257,7 @@ func DeleteKnowledgeDoc(ctx context.Context, c *app.RequestContext) {
 // 时 503 明示，不静默。
 func knowledgeWriteGuard(_ context.Context, c *app.RequestContext) bool {
 	if deps.KBDir == "" || deps.KBPlane == nil {
-		mw.ErrorResp(c, 503, "知识文档管理面未装配（knowledge.dir 未配置）")
+		codedRespOfStatus(c, 503, "知识文档管理面未装配（knowledge.dir 未配置）")
 		return false
 	}
 	return true
@@ -5393,7 +5403,7 @@ func SetSessionInstruction(ctx context.Context, c *app.RequestContext) {
 	}
 	sess, err := deps.Sessions.SetSessionInstruction(ctx, req.SessionID, req.Instruction)
 	if err != nil {
-		mw.Fail(ctx, c, err)
+		failCoded(ctx, c, err)
 		return
 	}
 	mw.SuccessResp(c, &session.SetSessionInstructionView{SessionID: sess.SessionID, CustomInstruction: sess.CustomInstruction})
@@ -5412,7 +5422,7 @@ func GetExpertSoul(ctx context.Context, c *app.RequestContext) {
 	}
 	row, err := deps.Experts.Soul(ctx, req.Slug)
 	if err != nil {
-		mw.Fail(ctx, c, err)
+		failCoded(ctx, c, err)
 		return
 	}
 	mw.SuccessResp(c, &expert.ExpertSoulView{
@@ -5433,7 +5443,7 @@ func SetSessionTeam(ctx context.Context, c *app.RequestContext) {
 		return
 	}
 	if err := deps.Sessions.SetSessionTeam(ctx, req.SessionID, req.TeamSlug, viewerOf(c)); err != nil {
-		mw.Fail(ctx, c, err)
+		failCoded(ctx, c, err)
 		return
 	}
 	mw.SuccessResp(c, &session.SetSessionTeamView{SessionID: req.SessionID, TeamSlug: req.TeamSlug})
@@ -5451,7 +5461,7 @@ func SetTeamMemberRole(ctx context.Context, c *app.RequestContext) {
 		return
 	}
 	if err := deps.Teams.SetMemberRole(ctx, req.Slug, req.Username, req.Role, operatorOf(c)); err != nil {
-		mw.Fail(ctx, c, err)
+		failCoded(ctx, c, err)
 		return
 	}
 	mw.SuccessResp(c, &team.ChangeTeamMemberRoleView{Username: req.Username, Role: req.Role})
@@ -5472,7 +5482,7 @@ func SetSessionPolicyMode(ctx context.Context, c *app.RequestContext) {
 
 	sess, err := deps.Sessions.SetPolicyMode(ctx, req.SessionID, req.Mode)
 	if err != nil {
-		mw.Fail(ctx, c, err)
+		failCoded(ctx, c, err)
 		return
 	}
 	mw.SuccessResp(c, &session.SetPolicyModeView{SessionID: sess.SessionID, Mode: sess.PolicyMode})
@@ -5505,7 +5515,7 @@ func ListUsers(ctx context.Context, c *app.RequestContext) {
 		PageSize:        int(req.GetPageSize()),
 	})
 	if err != nil {
-		mw.Fail(ctx, c, err)
+		failCoded(ctx, c, err)
 		return
 	}
 	resp := &auth.ListUsersView{Users: make([]*auth.UserSummaryView, 0, len(rows)), Total: total}
@@ -5542,12 +5552,12 @@ func SetSessionModel(ctx context.Context, c *app.RequestContext) {
 	}
 	viewer := viewerOf(c)
 	if viewer.Anonymous() {
-		mw.Fail(ctx, c, ekiterrors.NewForbiddenError("匿名会话强制平台缺省模型（切档案请登录后操作）"))
+		failCoded(ctx, c, ekiterrors.NewForbiddenError("匿名会话强制平台缺省模型（切档案请登录后操作）"))
 		return
 	}
 	sess, err := deps.Sessions.SetModel(ctx, req.SessionID, req.Profile, viewer)
 	if err != nil {
-		mw.Fail(ctx, c, err)
+		failCoded(ctx, c, err)
 		return
 	}
 	mw.SuccessResp(c, &session.SetModelView{SessionID: sess.SessionID, Profile: sess.ModelProfile})
@@ -5596,7 +5606,7 @@ func SetSessionPinned(ctx context.Context, c *app.RequestContext) {
 	}
 	sess, err := deps.Sessions.SetSessionPinned(ctx, req.SessionID, req.Slug, viewerOf(c))
 	if err != nil {
-		mw.Fail(ctx, c, err)
+		failCoded(ctx, c, err)
 		return
 	}
 	mw.SuccessResp(c, &session.SetSessionPinnedView{SessionID: sess.SessionID, PinnedExpert: sess.PinnedExpert})
@@ -5613,7 +5623,7 @@ func ListAuditLog(ctx context.Context, c *app.RequestContext) {
 		return
 	}
 	if deps.Audit == nil {
-		mw.Fail(ctx, c, ekiterrors.NewForbiddenError("审计面未启用（audit.enable=false）"))
+		failCoded(ctx, c, ekiterrors.NewForbiddenError("审计面未启用（audit.enable=false）"))
 		return
 	}
 	f := repo.AuditLogFilter{
@@ -5623,7 +5633,7 @@ func ListAuditLog(ctx context.Context, c *app.RequestContext) {
 	if req.From != "" {
 		t, err := time.Parse(time.RFC3339, req.From)
 		if err != nil {
-			mw.Fail(ctx, c, ekiterrors.NewBadRequestError("from 须为 RFC3339 时间"))
+			failCoded(ctx, c, ekiterrors.NewBadRequestError("from 须为 RFC3339 时间"))
 			return
 		}
 		f.From = t
@@ -5631,14 +5641,14 @@ func ListAuditLog(ctx context.Context, c *app.RequestContext) {
 	if req.To != "" {
 		t, err := time.Parse(time.RFC3339, req.To)
 		if err != nil {
-			mw.Fail(ctx, c, ekiterrors.NewBadRequestError("to 须为 RFC3339 时间"))
+			failCoded(ctx, c, ekiterrors.NewBadRequestError("to 须为 RFC3339 时间"))
 			return
 		}
 		f.To = t
 	}
 	rows, err := deps.Audit.List(ctx, f)
 	if err != nil {
-		mw.Fail(ctx, c, err)
+		failCoded(ctx, c, err)
 		return
 	}
 	resp := &audit.AuditLogListView{Items: make([]*audit.AuditLogItemView, 0, len(rows))}
@@ -5664,14 +5674,14 @@ func VerifyAuditLog(ctx context.Context, c *app.RequestContext) {
 		return
 	}
 	if deps.Audit == nil {
-		mw.Fail(ctx, c, ekiterrors.NewForbiddenError("审计面未启用（audit.enable=false）"))
+		failCoded(ctx, c, ekiterrors.NewForbiddenError("审计面未启用（audit.enable=false）"))
 		return
 	}
 	fromID := uint64(req.FromID)
 	anchored := deps.Audit.GenesisAnchored() && fromID == 0
 	res, err := deps.Audit.Verify(ctx, fromID, anchored)
 	if err != nil {
-		mw.Fail(ctx, c, err)
+		failCoded(ctx, c, err)
 		return
 	}
 	mw.SuccessResp(c, &audit.VerifyAuditLogView{
@@ -5692,7 +5702,7 @@ func SetUserRole(ctx context.Context, c *app.RequestContext) {
 	}
 	u, err := deps.Users.SetRole(ctx, operatorOf(c), req.Username, req.Role)
 	if err != nil {
-		mw.Fail(ctx, c, err)
+		failCoded(ctx, c, err)
 		return
 	}
 	mw.SuccessResp(c, &auth.SetUserRoleView{Username: u.Username, Role: u.Role})
@@ -5710,7 +5720,7 @@ func ExportUserData(ctx context.Context, c *app.RequestContext) {
 	}
 	raw, err := deps.Users.ExportUserData(ctx, viewerOf(c), req.Username)
 	if err != nil {
-		mw.Fail(ctx, c, err)
+		failCoded(ctx, c, err)
 		return
 	}
 	mw.SuccessResp(c, &auth.UserDataExportView{Username: req.Username, Bundle: string(raw)})
@@ -5729,7 +5739,7 @@ func EraseUserData(ctx context.Context, c *app.RequestContext) {
 	}
 	rep, anonymized, err := deps.Users.EraseUserData(ctx, viewerOf(c), req.Username)
 	if err != nil {
-		mw.Fail(ctx, c, err)
+		failCoded(ctx, c, err)
 		return
 	}
 	var total int64
@@ -5751,17 +5761,17 @@ func GetDiagnosticsBundle(ctx context.Context, c *app.RequestContext) {
 		return
 	}
 	if deps.Diag == nil {
-		mw.Fail(ctx, c, ekiterrors.NewForbiddenError("诊断面未装配"))
+		failCoded(ctx, c, ekiterrors.NewForbiddenError("诊断面未装配"))
 		return
 	}
 	bundle, err := deps.Diag.Bundle(ctx, operatorOf(c))
 	if err != nil {
-		mw.Fail(ctx, c, err)
+		failCoded(ctx, c, err)
 		return
 	}
 	raw, err := json.Marshal(bundle)
 	if err != nil {
-		mw.Fail(ctx, c, err)
+		failCoded(ctx, c, err)
 		return
 	}
 	mw.SuccessResp(c, &diagnostics.DiagnosticsBundleView{
@@ -5782,7 +5792,7 @@ func GetSessionSpills(ctx context.Context, c *app.RequestContext) {
 	}
 	items, err := spill.List(deps.SpillDir, req.SessionID)
 	if err != nil {
-		mw.Fail(ctx, c, err)
+		failCoded(ctx, c, err)
 		return
 	}
 	view := &session.SessionSpillsView{SessionID: req.SessionID}
@@ -5818,7 +5828,7 @@ func GetSessionSpillContent(ctx context.Context, c *app.RequestContext) {
 	}
 	pg, err := spill.ReadPage(deps.SpillDir, req.SessionID, req.Name, off, limit)
 	if err != nil {
-		mw.Fail(ctx, c, err)
+		failCoded(ctx, c, err)
 		return
 	}
 	view := &session.SpillContentView{
@@ -5849,7 +5859,7 @@ func ProbeMcpServer(ctx context.Context, c *app.RequestContext) {
 	defer cancel()
 	res, err := deps.Inventory.ProbeMCPServer(pctx, req.Name)
 	if err != nil {
-		mw.Fail(ctx, c, err)
+		failCoded(ctx, c, err)
 		return
 	}
 	view := &mcp.McpProbeView{
@@ -5895,7 +5905,7 @@ func SetUserEnabled(ctx context.Context, c *app.RequestContext) {
 	}
 	u, err := deps.Users.SetEnabled(ctx, operatorOf(c), req.Username, req.GetEnabled())
 	if err != nil {
-		mw.Fail(ctx, c, err)
+		failCoded(ctx, c, err)
 		return
 	}
 	mw.SuccessResp(c, &auth.SetUserEnabledView{Username: u.Username, Enabled: req.GetEnabled()})
@@ -5919,7 +5929,7 @@ func RollbackPlugin(ctx context.Context, c *app.RequestContext) {
 	}
 	v, err := deps.Plugins.Rollback(ctx, req.Name, operatorOf(c))
 	if err != nil {
-		mw.ErrorResp(c, 400, "回滚失败: "+err.Error())
+		codedRespOfStatus(c, 400, "回滚失败: "+err.Error())
 		return
 	}
 	mw.SuccessResp(c, pluginOpView(v))
@@ -5949,7 +5959,7 @@ func GetResourceGraph(ctx context.Context, c *app.RequestContext) {
 	}
 	g, err := deps.ResourceGraph.Build(ctx, creator, int(req.Days))
 	if err != nil {
-		mw.Fail(ctx, c, err)
+		failCoded(ctx, c, err)
 		return
 	}
 	resp := &resourcegraph.ResourceGraphView{
@@ -5989,7 +5999,7 @@ func KnowledgeInsights(ctx context.Context, c *app.RequestContext) {
 		return
 	}
 	if deps.DB == nil {
-		mw.ErrorResp(c, 503, "检索观测面未装配（数据库未就绪）")
+		codedRespOfStatus(c, 503, "检索观测面未装配（数据库未就绪）")
 		return
 	}
 	creator := ""
@@ -5998,7 +6008,7 @@ func KnowledgeInsights(ctx context.Context, c *app.RequestContext) {
 	}
 	ins, err := kbsvc.InsightsOf(ctx, deps.DB, kbsvc.InsightsQuery{Days: int(req.Days), Creator: creator})
 	if err != nil {
-		mw.Fail(ctx, c, err)
+		failCoded(ctx, c, err)
 		return
 	}
 	resp := knowledge.NewKnowledgeInsightsView()
@@ -6034,7 +6044,7 @@ func KnowledgeGroups(ctx context.Context, c *app.RequestContext) {
 		return
 	}
 	if deps.KBDir == "" {
-		mw.ErrorResp(c, 503, "知识库未配置（knowledge.dir 空）")
+		codedRespOfStatus(c, 503, "知识库未配置（knowledge.dir 空）")
 		return
 	}
 	cap := 0
@@ -6092,7 +6102,7 @@ func CollapseKnowledgeGroup(ctx context.Context, c *app.RequestContext) {
 	}
 	groupKey := strings.TrimSpace(req.GroupKey)
 	if groupKey == "" {
-		mw.ErrorResp(c, 400, "group_key 为空")
+		codedRespOfStatus(c, 400, "group_key 为空")
 		return
 	}
 	cap := 0
@@ -6108,13 +6118,13 @@ func CollapseKnowledgeGroup(ctx context.Context, c *app.RequestContext) {
 		}
 	}
 	if target == nil {
-		mw.ErrorResp(c, 404, "知识组不存在: "+groupKey)
+		codedRespOfStatus(c, 404, "知识组不存在: "+groupKey)
 		return
 	}
 	// 权限：组内含他队案例时，整组需 admin（不能只凭本队一条就折叠掉别队的）。
 	for _, d := range target.Docs {
 		if d.TeamSlug != "" && !kbTeamWriteAllowed(ctx, c, d.TeamSlug) {
-			mw.ErrorResp(c, 403, "无权折叠含他队文档的知识组")
+			codedRespOfStatus(c, 403, "无权折叠含他队文档的知识组")
 			return
 		}
 	}
@@ -6182,16 +6192,16 @@ func PromoteKnowledgeDoc(ctx context.Context, c *app.RequestContext) {
 		}
 	}
 	if src == nil {
-		mw.ErrorResp(c, 404, "源文档不存在: "+req.Path)
+		codedRespOfStatus(c, 404, "源文档不存在: "+req.Path)
 		return
 	}
 	if !kbTeamWriteAllowed(ctx, c, src.TeamSlug) {
-		mw.ErrorResp(c, 403, "无权提升该作用域文档（全局档 admin 限定；团队档 admin 或本队团队长）")
+		codedRespOfStatus(c, 403, "无权提升该作用域文档（全局档 admin 限定；团队档 admin 或本队团队长）")
 		return
 	}
 	res, err := kbsvc.PromoteCase(deps.KBDir, req.Path, req.Name, req.Content)
 	if err != nil {
-		mw.ErrorResp(c, 400, err.Error())
+		codedRespOfStatus(c, 400, err.Error())
 		return
 	}
 	// 新手册进索引（增量；local 形态走全量重扫）。
@@ -6263,12 +6273,12 @@ func ListWorkspaceFiles(ctx context.Context, c *app.RequestContext) {
 		return
 	}
 	if deps.Workspace == nil {
-		mw.ErrorResp(c, 503, "工作区面未装配")
+		codedRespOfStatus(c, 503, "工作区面未装配")
 		return
 	}
 	res, err := deps.Workspace.List(ctx, req.SessionID, req.GetPath())
 	if err != nil {
-		mw.Fail(ctx, c, err)
+		failCoded(ctx, c, err)
 		return
 	}
 	entries := make([]*workspace.WorkspaceEntry, 0, len(res.Entries))
@@ -6297,12 +6307,12 @@ func ReadWorkspaceFile(ctx context.Context, c *app.RequestContext) {
 		return
 	}
 	if deps.Workspace == nil {
-		mw.ErrorResp(c, 503, "工作区面未装配")
+		codedRespOfStatus(c, 503, "工作区面未装配")
 		return
 	}
 	res, err := deps.Workspace.Read(ctx, req.SessionID, req.GetPath(), int(req.GetMaxBytes()))
 	if err != nil {
-		mw.Fail(ctx, c, err)
+		failCoded(ctx, c, err)
 		return
 	}
 	mw.SuccessResp(c, &workspace.ReadWorkspaceFileView{
@@ -6325,12 +6335,12 @@ func ListWorkspaceChanges(ctx context.Context, c *app.RequestContext) {
 		return
 	}
 	if deps.Workspace == nil {
-		mw.ErrorResp(c, 503, "工作区面未装配")
+		codedRespOfStatus(c, 503, "工作区面未装配")
 		return
 	}
 	changes, enabled, err := deps.Workspace.ListChanges(req.SessionID)
 	if err != nil {
-		mw.Fail(ctx, c, err)
+		failCoded(ctx, c, err)
 		return
 	}
 	items := make([]*workspace.WorkspaceChangeView, 0, len(changes))
@@ -6357,12 +6367,12 @@ func ReadWorkspaceChange(ctx context.Context, c *app.RequestContext) {
 		return
 	}
 	if deps.Workspace == nil {
-		mw.ErrorResp(c, 503, "工作区面未装配")
+		codedRespOfStatus(c, 503, "工作区面未装配")
 		return
 	}
 	content, ch, err := deps.Workspace.ReadChange(req.SessionID, req.GetRef())
 	if err != nil {
-		mw.Fail(ctx, c, err)
+		failCoded(ctx, c, err)
 		return
 	}
 	mw.SuccessResp(c, &workspace.ReadWorkspaceChangeView{
@@ -6384,7 +6394,7 @@ func NlAssetDraft(ctx context.Context, c *app.RequestContext) {
 	}
 	d, err := deps.Assets.NlDraft(ctx, req.Text, req.Type, req.Pack)
 	if err != nil {
-		mw.Fail(ctx, c, err)
+		failCoded(ctx, c, err)
 		return
 	}
 	mw.SuccessResp(c, &asset.AssetNlDraftView{
@@ -6409,7 +6419,7 @@ func CreateExpert(ctx context.Context, c *app.RequestContext) {
 	operator := operatorOf(c)
 	slug, path, err := deps.Inventory.CreateExpert(req.Pack, req.Dir, req.Content, req.Prompt, operator)
 	if err != nil {
-		mw.Fail(ctx, c, err)
+		failCoded(ctx, c, err)
 		return
 	}
 	mw.SuccessResp(c, &expert.CreateExpertView{Slug: slug, Path: path})
@@ -6430,7 +6440,7 @@ func CreatePack(ctx context.Context, c *app.RequestContext) {
 	operator := operatorOf(c)
 	path, err := deps.Inventory.CreatePack(req.Name, req.Content, operator)
 	if err != nil {
-		mw.Fail(ctx, c, err)
+		failCoded(ctx, c, err)
 		return
 	}
 	mw.SuccessResp(c, &asset.CreatePackView{Name: req.Name, Path: path})
@@ -6451,7 +6461,7 @@ func ListStaleChainImpacts(ctx context.Context, c *app.RequestContext) {
 	}
 	impacts, err := deps.Chains.StaleChainImpacts(ctx)
 	if err != nil {
-		mw.ErrorResp(c, 500, "体检失败: "+err.Error())
+		codedRespOfStatus(c, 500, "体检失败: "+err.Error())
 		return
 	}
 	out := make([]*chain.StaleChainImpactView, 0, len(impacts))
@@ -6482,7 +6492,7 @@ func GetSessionSnapshot(ctx context.Context, c *app.RequestContext) {
 
 	snap, err := deps.Sessions.Snapshot(ctx, req.SessionID)
 	if err != nil {
-		mw.Fail(ctx, c, err)
+		failSessionCoded(ctx, c, err)
 		return
 	}
 	mw.SuccessResp(c, &session.SessionSnapshotView{
@@ -6539,7 +6549,7 @@ func ListMarket(ctx context.Context, c *app.RequestContext) {
 	}
 	cat, err := deps.Plugins.MarketCatalog(ctx)
 	if err != nil {
-		mw.ErrorResp(c, 500, "市场目录取件失败: "+err.Error())
+		codedRespOfStatus(c, 500, "市场目录取件失败: "+err.Error())
 		return
 	}
 	resp := &plugin.ListMarketView{Entries: []*plugin.MarketEntryView{}, HubURL: cat.HubURL, GeneratedAt: cat.GeneratedAt}
@@ -6583,7 +6593,7 @@ func InstallMarketPlugin(ctx context.Context, c *app.RequestContext) {
 	}
 	name := strings.TrimSpace(req.Name)
 	if name == "" {
-		mw.ErrorResp(c, 400, "缺少包名（路径 :name）")
+		codedRespOfStatus(c, 400, "缺少包名（路径 :name）")
 		return
 	}
 	// 知情同意通道（批598）：市场路径与手工 bundle 安装同一披露闭环——
@@ -6596,11 +6606,11 @@ func InstallMarketPlugin(ctx context.Context, c *app.RequestContext) {
 	if err != nil {
 		switch {
 		case errors.Is(err, markettool.ErrPackNotFound):
-			mw.ErrorResp(c, 404, "市场无此包: "+err.Error())
+			codedRespOfStatus(c, 404, "市场无此包: "+err.Error())
 		case errors.Is(err, markettool.ErrHubIndexUnavailable):
-			mw.ErrorResp(c, 502, "市场来源不可用: "+err.Error())
+			codedRespOfStatus(c, 502, "市场来源不可用: "+err.Error())
 		default:
-			mw.ErrorResp(c, 400, "市场安装失败: "+err.Error())
+			codedRespOfStatus(c, 400, "市场安装失败: "+err.Error())
 		}
 		return
 	}
@@ -6621,10 +6631,10 @@ func GetPluginUserConfig(ctx context.Context, c *app.RequestContext) {
 	data, err := deps.Plugins.UserConfigOf(ctx, req.Name)
 	if err != nil {
 		if errors.Is(err, service.ErrPluginNotFound) {
-			mw.ErrorResp(c, 404, "插件未登记: "+err.Error())
+			codedRespOfStatus(c, 404, "插件未登记: "+err.Error())
 			return
 		}
-		mw.ErrorResp(c, 400, "读包用户配置失败: "+err.Error())
+		codedRespOfStatus(c, 400, "读包用户配置失败: "+err.Error())
 		return
 	}
 	mw.SuccessResp(c, &plugin.PluginUserConfigView{
@@ -6651,30 +6661,30 @@ func SetPluginUserConfig(ctx context.Context, c *app.RequestContext) {
 	}
 	name := strings.TrimSpace(req.Name)
 	if name == "" {
-		mw.ErrorResp(c, 400, "缺少包名（路径 :name）")
+		codedRespOfStatus(c, 400, "缺少包名（路径 :name）")
 		return
 	}
 	// schema 先行：解析要按声明类型逐键回 typed（未声明 user_config 的包无可写项）。
 	data, err := deps.Plugins.UserConfigOf(ctx, name)
 	if err != nil {
 		if errors.Is(err, service.ErrPluginNotFound) {
-			mw.ErrorResp(c, 404, "插件未登记: "+err.Error())
+			codedRespOfStatus(c, 404, "插件未登记: "+err.Error())
 			return
 		}
-		mw.ErrorResp(c, 400, "读包用户配置声明失败: "+err.Error())
+		codedRespOfStatus(c, 400, "读包用户配置声明失败: "+err.Error())
 		return
 	}
 	values, err := service.ParseUserConfigValues(data.Schema, req.Values)
 	if err != nil {
-		mw.ErrorResp(c, 400, "配置值非法: "+err.Error())
+		codedRespOfStatus(c, 400, "配置值非法: "+err.Error())
 		return
 	}
 	if err := deps.Plugins.SetUserConfig(ctx, name, values, operatorOf(c)); err != nil {
 		if errors.Is(err, service.ErrPluginNotFound) {
-			mw.ErrorResp(c, 404, "插件未登记: "+err.Error())
+			codedRespOfStatus(c, 404, "插件未登记: "+err.Error())
 			return
 		}
-		mw.ErrorResp(c, 400, "写入包用户配置失败: "+err.Error())
+		codedRespOfStatus(c, 400, "写入包用户配置失败: "+err.Error())
 		return
 	}
 	mw.SuccessResp(c, &plugin.PluginOpView{Ok: true, Name: name})
@@ -6743,7 +6753,7 @@ func UpgradeMarketPlugin(ctx context.Context, c *app.RequestContext) {
 	}
 	name := strings.TrimSpace(req.Name)
 	if name == "" {
-		mw.ErrorResp(c, 400, "缺少包名（路径 :name）")
+		codedRespOfStatus(c, 400, "缺少包名（路径 :name）")
 		return
 	}
 	// 知情同意通道（批599）：市场路径与手工 bundle 升级同一披露闭环——闸门词面↔
@@ -6756,11 +6766,11 @@ func UpgradeMarketPlugin(ctx context.Context, c *app.RequestContext) {
 	if err != nil {
 		switch {
 		case errors.Is(err, markettool.ErrPackNotFound):
-			mw.ErrorResp(c, 404, "市场无此包: "+err.Error())
+			codedRespOfStatus(c, 404, "市场无此包: "+err.Error())
 		case errors.Is(err, markettool.ErrHubIndexUnavailable):
-			mw.ErrorResp(c, 502, "市场来源不可用: "+err.Error())
+			codedRespOfStatus(c, 502, "市场来源不可用: "+err.Error())
 		default:
-			mw.ErrorResp(c, 400, "市场升级失败: "+err.Error())
+			codedRespOfStatus(c, 400, "市场升级失败: "+err.Error())
 		}
 		return
 	}
@@ -6775,12 +6785,12 @@ func GetMyAssetSurface(ctx context.Context, c *app.RequestContext) {
 	}
 	v := viewerOf(c)
 	if deps.AssetScopes == nil {
-		mw.ErrorResp(c, 503, "用户可用面服务未装配")
+		codedRespOfStatus(c, 503, "用户可用面服务未装配")
 		return
 	}
 	surface, err := assetScopeSurface(ctx, v.Identity)
 	if err != nil {
-		mw.Fail(ctx, c, err)
+		failCoded(ctx, c, err)
 		return
 	}
 	mw.SuccessResp(c, assetSurfaceView(v.Identity, surface))
@@ -6798,7 +6808,7 @@ func SetMyAssetScope(ctx context.Context, c *app.RequestContext) {
 	}
 	v := viewerOf(c)
 	if deps.AssetScopes == nil {
-		mw.ErrorResp(c, 503, "用户可用面服务未装配")
+		codedRespOfStatus(c, 503, "用户可用面服务未装配")
 		return
 	}
 	if err := deps.AssetScopes.SetSelf(ctx, v.Identity, service.AssetScopeSets{
@@ -6809,7 +6819,7 @@ func SetMyAssetScope(ctx context.Context, c *app.RequestContext) {
 	}
 	surface, err := assetScopeSurface(ctx, v.Identity)
 	if err != nil {
-		mw.Fail(ctx, c, err)
+		failCoded(ctx, c, err)
 		return
 	}
 	mw.SuccessResp(c, assetSurfaceView(v.Identity, surface))
@@ -6826,16 +6836,16 @@ func GetUserAssetSurface(ctx context.Context, c *app.RequestContext) {
 		return
 	}
 	if strings.TrimSpace(req.Username) == "" {
-		mw.ErrorResp(c, 400, "缺少用户名")
+		codedRespOfStatus(c, 400, "缺少用户名")
 		return
 	}
 	if deps.AssetScopes == nil {
-		mw.ErrorResp(c, 503, "用户可用面服务未装配")
+		codedRespOfStatus(c, 503, "用户可用面服务未装配")
 		return
 	}
 	surface, err := assetScopeSurface(ctx, req.Username)
 	if err != nil {
-		mw.Fail(ctx, c, err)
+		failCoded(ctx, c, err)
 		return
 	}
 	mw.SuccessResp(c, assetSurfaceView(req.Username, surface))
@@ -6852,11 +6862,11 @@ func SetUserAssetScope(ctx context.Context, c *app.RequestContext) {
 		return
 	}
 	if strings.TrimSpace(req.Username) == "" {
-		mw.ErrorResp(c, 400, "缺少用户名")
+		codedRespOfStatus(c, 400, "缺少用户名")
 		return
 	}
 	if deps.AssetScopes == nil {
-		mw.ErrorResp(c, 503, "用户可用面服务未装配")
+		codedRespOfStatus(c, 503, "用户可用面服务未装配")
 		return
 	}
 	if err := deps.AssetScopes.SetForUser(ctx, operatorOf(c), req.Username, service.AssetScopeSets{
@@ -6867,7 +6877,7 @@ func SetUserAssetScope(ctx context.Context, c *app.RequestContext) {
 	}
 	surface, err := assetScopeSurface(ctx, req.Username)
 	if err != nil {
-		mw.Fail(ctx, c, err)
+		failCoded(ctx, c, err)
 		return
 	}
 	mw.SuccessResp(c, assetSurfaceView(req.Username, surface))
@@ -6886,11 +6896,11 @@ func assetScopeErr(ctx context.Context, c *app.RequestContext, err error) {
 	switch {
 	case errors.Is(err, service.ErrAssetScopeUnknown), errors.Is(err, service.ErrAssetScopeNoUser),
 		errors.Is(err, service.ErrAssetScopeUnknownUser):
-		mw.ErrorResp(c, 400, err.Error())
+		codedRespOfStatus(c, 400, err.Error())
 	case errors.Is(err, service.ErrAssetScopeLocked):
-		mw.ErrorResp(c, 403, err.Error())
+		codedRespOfStatus(c, 403, err.Error())
 	default:
-		mw.Fail(ctx, c, err)
+		failCoded(ctx, c, err)
 	}
 }
 
@@ -6930,7 +6940,7 @@ func MarkSessionRead(ctx context.Context, c *app.RequestContext) {
 		return
 	}
 	if err := deps.Sessions.MarkRead(ctx, req.SessionID, viewerOf(c)); err != nil {
-		mw.Fail(ctx, c, err)
+		failCoded(ctx, c, err)
 		return
 	}
 	resp := new(session.MarkSessionReadView)

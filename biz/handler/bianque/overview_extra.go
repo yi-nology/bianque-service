@@ -13,10 +13,10 @@ import (
 
 	"github.com/cloudwego/hertz/pkg/app"
 	hertzsse "github.com/oekit/hertz/sse"
-	mw "github.com/oekit/middleware"
 	"github.com/oekit/network/streamx"
 
 	"git.enjoye.top/enjoydream/bianque/biz/model/overview"
+	"git.enjoye.top/enjoydream/bianque/internal/errcode"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
 	"git.enjoye.top/enjoydream/bianque/internal/service"
 )
@@ -174,7 +174,7 @@ func GetOverviewActivity(ctx context.Context, c *app.RequestContext) {
 		creator = viewer.Identity
 	}
 	if !sseAcquire(viewer.Identity) {
-		mw.ErrorResp(c, 429, "事件流连接数已达上限，请关闭空闲页面后重试")
+		codedErrorResp(c, 429, errcode.StreamQuotaExceeded, "事件流连接数已达上限，请关闭空闲页面后重试", nil)
 		return
 	}
 	defer sseRelease(viewer.Identity)

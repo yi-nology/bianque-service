@@ -7,7 +7,6 @@ import (
 	"time"
 
 	"github.com/cloudwego/hertz/pkg/app"
-	mw "github.com/oekit/middleware"
 
 	approval "git.enjoye.top/enjoydream/bianque/biz/model/approval"
 	audit "git.enjoye.top/enjoydream/bianque/biz/model/audit"
@@ -17,6 +16,7 @@ import (
 	session "git.enjoye.top/enjoydream/bianque/biz/model/session"
 	ticket "git.enjoye.top/enjoydream/bianque/biz/model/ticket"
 	"git.enjoye.top/enjoydream/bianque/internal/agents"
+	"git.enjoye.top/enjoydream/bianque/internal/errcode"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/service"
 	"github.com/yi-nology/goagent-kernel/protocol"
@@ -168,7 +168,7 @@ func parseRunAt(c *app.RequestContext, raw string) (*time.Time, bool) {
 	}
 	t, err := time.Parse(time.RFC3339, raw)
 	if err != nil {
-		mw.ErrorResp(c, 400, "run_at 须为 RFC3339: "+err.Error())
+		codedErrorResp(c, 400, errcode.ReqInvalid, "run_at 须为 RFC3339: "+err.Error(), nil)
 		return nil, false
 	}
 	return &t, true

@@ -24,6 +24,7 @@ import (
 	"git.enjoye.top/enjoydream/bianque/internal/accesslog"
 	bianqueauth "git.enjoye.top/enjoydream/bianque/internal/auth"
 	"git.enjoye.top/enjoydream/bianque/internal/conf"
+	"git.enjoye.top/enjoydream/bianque/internal/errcode"
 	bianqueconsole "git.enjoye.top/enjoydream/bianque/internal/console"
 	"git.enjoye.top/enjoydream/bianque/internal/extapi"
 	"git.enjoye.top/enjoydream/bianque/internal/mcpclient"
@@ -101,7 +102,7 @@ func buildHTTPServer(rootCtx context.Context, cfg *conf.Config, log logx.Logger,
 	h.Use(func(ctx context.Context, c *app.RequestContext) {
 		if viewerWriteBlocked(c.GetString(bianqueauth.RoleContextKey),
 			string(c.Method()), string(c.Request.URI().Path())) {
-			mw.ErrorResp(c, 403, "只读账户不可执行写操作（role=viewer）")
+			bianque.CodedErrorResp(c, consts.StatusForbidden, errcode.Forbidden, "只读账户不可执行写操作（role=viewer）", nil)
 			return // 不调 c.Next 即终止后续链路（auth 中间件同款语义）
 		}
 		c.Next(ctx)
@@ -229,7 +230,7 @@ func metricsTokenGuard(token string) app.HandlerFunc {
 		bearer, ok := strings.CutPrefix(string(c.GetHeader("Authorization")), "Bearer ")
 		if !ok || subtle.ConstantTimeCompare([]byte(bearer), []byte(token)) != 1 {
 			c.Header("WWW-Authenticate", `Bearer realm="bianque-metrics"`)
-			mw.ErrorResp(c, 401, "metrics 抓取需令牌（security.metrics_token）")
+			bianque.CodedErrorResp(c, consts.StatusUnauthorized, errcode.Unauthorized, "metrics 抓取需令牌（security.metrics_token）", nil)
 			return
 		}
 		c.Next(ctx)

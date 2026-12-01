@@ -6,8 +6,9 @@ status: active
 temperature: 0.3
 max_iterations: 10
 prompt_file: _shared/prompts/generalist.md
-# brainstorming 技能挂载（on_demand 清单+use_skill 决策式展开）：评估类诉求先分级
-# （探针/有界/架构级）是本专家的方法论底座——与 script-assistant 同款共享技能。
+# brainstorming 技能挂载（frontmatter mode=static：全文拼进系统提示，方法论底座
+# 恒在上下文，generalist 工具面无 use_skill 与之自洽）：评估类诉求先分级
+# （探针/有界/架构级）——与 script-assistant 同款共享技能。
 skills:
 - brainstorming
 # 只读工具面（双轨·通用轨铁律：永不持有可变更工具——白名单物理限制，不靠模型自觉）：

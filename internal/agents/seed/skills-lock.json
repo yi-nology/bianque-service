@@ -21,6 +21,10 @@
       "sha256": "d335e4de4fa020c9cd8684ff6ab6fc3cf6ad5ac86af9dda7cfeba33c085c023f",
       "size": 3017
     },
+    "_shared/skills/writing-plans/SKILL.md": {
+      "sha256": "92a4f70dbf24260875661a99a2a38cf2c2b1f2dbeec1cd06ca454f5a8f13a0ed",
+      "size": 3384
+    },
     "argus-review/argus-review-analyst/agent.yaml": {
       "sha256": "615d39d4b3c2cced82eff911c34b95efb4d928ce6afa685ecc40067fc30a21b5",
       "size": 1367

@@ -36,14 +36,14 @@ require (
 	github.com/oekit/authx v0.16.0
 	github.com/oekit/bootstrap v0.8.0
 	github.com/oekit/bootstrap/nacos v0.3.27
-	github.com/oekit/concurrency v0.42.0
+	github.com/oekit/concurrency v0.43.0
 	github.com/oekit/gormx v0.16.1
 	github.com/oekit/hertz v0.17.0
 	github.com/oekit/logx v0.14.0
 	github.com/oekit/metrics v0.4.3
 	github.com/oekit/middleware v0.26.0
 	github.com/oekit/network v0.14.0
-	github.com/oekit/pkg v0.65.0
+	github.com/oekit/pkg v0.68.2
 	github.com/oekit/registry/nacos v0.2.0
 	github.com/oekit/timertask v0.5.14
 	github.com/oekit/timertask/redis v0.2.22
@@ -53,8 +53,8 @@ require (
 	github.com/redis/go-redis/v9 v9.23.0
 	github.com/santhosh-tekuri/jsonschema/v6 v6.0.3
 	github.com/yi-nology/agent-memory v0.16.0
-	github.com/yi-nology/goagent-kernel v0.80.1-0.20261129022858-308ad1a25061
-	github.com/yi-nology/goagent-runtime v0.10.1-0.20261130115306-6afdcdba622a
+	github.com/yi-nology/goagent-kernel v0.80.1-0.20261202112008-50731a39cf30
+	github.com/yi-nology/goagent-runtime v0.10.1-0.20261202111737-d3932be5926d
 	github.com/yi-nology/goagent-runtime/bridge v0.2.1-0.20261130115306-6afdcdba622a
 	github.com/yi-nology/gopkg v0.3.0
 	go.opentelemetry.io/otel v1.47.0

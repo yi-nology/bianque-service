@@ -168,7 +168,12 @@
 - **正名（G42/F26 实查结论）**：①审批超时=deny-by-default 三层**已存在**（ExpiredFor+AwaitDecision 惰性收敛+repo expires_at 过滤），M1c 无超时面新增；②**催办已存在**（SweepUnnotifiedRequests：创建实时卡+10min 补推卡=30min TTL 的到期前位点，每单两卡，失败不落标记下轮重推）——G42 交付口径由既有面满足；③**分离钳制可读文案已存在**（session_meta.go:224-226，403+指路文案「plan/confirm 不触放行可切，或请管理员关闭分离开关」；创建面同法钳制），切档 warn 级审计事件已有；④硬边界存量钉厚（L4 双确认/DecideSystem 拒 L4/过期单拒批/GrantSession L4 拒——approval_l4_test/decidesystem_test/gap_test 五文件）
 - 审计门装配证据（run.go:1329）：LoadOverrides(seed 落盘副本)+clamp 只降不升+fail-fast；灰区仲裁器 LLMArbiter 配置存在 v1 未接线（nil=fail-safe 升人审，M0 #7 裁定不提 issue）
 
-### 0.3.5 补充钉实（§8.6 之外的新事实）
+### 0.3.5A M1b-2（@ 注入）定性钉底（2026-12-02 实查）
+
+- **前端 @ 语义实锤**：@=专家钉扎快捷面（Composer.tsx:255-273——选中=运行中钉扎 SetSessionPinned，**并从输入剥掉 @token**，「钉扎是会话属性不是消息内容」）；批 F 的「资源引用注入」是**另一语义**，两义共用一个 @ 符号会打架
+- **M1b-2 定性**：@ 扩展为多类型候选——@专家→钉扎（既有语义不动）；@技能/@知识/@文件→结构化标记 `[@type:name]` 保留在消息里，后端轮次启动时解析标记→检索资源内容→注入 prompt 上下文（注入点=dialogHistory/user_input 装配段）。需双端协同（前端候选扩展+芯片渲染、后端标记解析+per 类型检索+词表钉测试），**独立成批实施**（M2a 并行期，不塞 M2a 本身）
+
+### 0.3.5 补充钉实（§8.6 之外的新事实；M1b-2 定性见上 0.3.5A）
 
 - 前端仓批B3/C3/C5/C6 已适配批B1 {items,next_cursor} 破坏性变更与 delegate UI（前端 main 已推），后端+前端契约同窗成立。
 - 批740 台账行 65529c1d 记录十七任务终审闭环；本程序 M1a 验收=继承批740 验收（全量 0 FAIL+lint 0+43 实弹契约指纹）。

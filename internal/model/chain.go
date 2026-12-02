@@ -11,7 +11,12 @@ type ChainTemplate struct {
 	Name        string `gorm:"size:128" json:"name"`
 	Description string `gorm:"size:512" json:"description"`
 	Spec        []byte `gorm:"type:text" json:"spec"` // agents.ChainDef JSON
-	Enabled     bool   `json:"enabled"`
+	// ── M4-A 版本指针（bq_chain_revision 为历史面；Spec 仍是运行时唯一读取面）──
+	// PublishedRev 当前发布修订号（0=从未发布/legacy 直存）。
+	PublishedRev int `gorm:"not null;default:0" json:"published_rev"`
+	// LiveHash 发布时刻 spec 哈希（与当前 Spec 哈希不等 ⇒ drifted，见 chain_version.go）。
+	LiveHash string `gorm:"size:64" json:"live_hash,omitempty"`
+	Enabled  bool   `json:"enabled"`
 	// TeamID 团队作用域（批次一百一十六，拍板点落定「按资产」）：空=全局（admin 建，
 	// 全员可用）；非空=团队自有链（建团者/owner/成员建，异队不可见不可用）。包声明链
 	// （packChains）不落本表不受影响——团队化只覆盖用户创建的自定义链。

@@ -79,7 +79,8 @@ var registrations = []interface{ TableName() string }{
 	EngineSnapshot{}, EngineEvent{},
 	// 需求域（M1b，bq_requirement；creator 隔离自动罩 + ShapeOwnerOrTeam 读面）
 	Requirement{},
-	Runner{}, // M3-A 执行机器登记面（bq_runner）
+	Runner{},        // M3-A 执行机器登记面（bq_runner）
+	ChainRevision{}, // M4-A 链修订历史（bq_chain_revision）
 	// 执行凭据一次性核销（M1d，bq_exec_nonce；机器作用域无 creator 列）
 	ExecNonce{},
 	// 记忆域

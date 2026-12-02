@@ -67,6 +67,7 @@ import (
 	"git.enjoye.top/enjoydream/bianque/internal/service/hostdiag"
 	"git.enjoye.top/enjoydream/bianque/internal/service/identity"
 	"git.enjoye.top/enjoydream/bianque/internal/service/inventory"
+	"git.enjoye.top/enjoydream/bianque/internal/service/mention"
 	"git.enjoye.top/enjoydream/bianque/internal/service/overview"
 	"git.enjoye.top/enjoydream/bianque/internal/service/plugin"
 	"git.enjoye.top/enjoydream/bianque/internal/service/resourcegraph"
@@ -981,6 +982,11 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 		return memorySvc.MemoryBlock(context.Background(), host, cluster, teamID)
 	}
 
+	// @ 引用标记检索渲染面（M1b-2，service issue #17）：三检索面=平台技能库+知识
+	// 检索+会话附件（目录与 attSvc 配置同源）。nil 检索面在适配器内逐类型降级占位；
+	// 附件目录随 cfg 注入防两处配置漂移。
+	mentionSvc := mention.New(db, skillLib, kb, cfg.Attachments.Dir)
+
 	// 操作审计门（spec 2026-09-14-policy-modes-audit-gate-design）：策略外置 experts/_shared/
 	// operation_policy.yaml（seed 首启落盘；缺文件=内置基座），阈值 clamp 只降不升；
 	// 解析失败 fail-fast——宁拒不启动不带错跑。
@@ -1078,6 +1084,7 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 
 	sched = scheduler.New(contract.Deps{
 		DB: db, Reg: reg, Guard: grd, Runner: rnr, Bus: bus, Hub: hub, Intent: intent, Gate: approvals, Pool: pool,
+		Mentions:    mentionSvc,
 		Attachments: attSvc,
 		PolicyGate:  policyGate,
 		CuratedOnly: cfg.Approval.CuratedOnly, // 编目强制门（批次九十四）：仅编目处方可执行

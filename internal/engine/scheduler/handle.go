@@ -155,12 +155,24 @@ func (s *Scheduler) HandleTask(ctx context.Context, sess *model.Session) (finalS
 		}
 	}
 
+	// @ 引用标记注入（M1b-2，service issue #17）：输入中的 [@type:name] 按类型
+	// 检索资源内容渲染注入块（词表闭集 skill|knowledge|file；专家=钉扎不走标记）。
+	// 只拼 LLM 面——路由面仍用原始 input（与附件块同纪律）；面未装配/无标记/检索
+	// 失败=空块或占位，永不阻断编排（fail-open 只读增强面）。
+	mentionBlock := ""
+	if s.d().Mentions != nil {
+		mentionBlock = s.d().Mentions.RenderBlock(ctx, sess.SessionID, input)
+	}
+
 	// 跨轮对话历史（多轮续跑的记忆面）：喂给 LLM 面（路由语义选路 + 专家 prompt）；
 	// 确定性词表匹配仍用原始输入，防历史文本污染硬规则/消歧。
 	history := s.Compactor().DialogueHistory(ctx, sess, input)
 	flowInput := input
 	if attBlock != "" {
 		flowInput += "\n\n" + attBlock
+	}
+	if mentionBlock != "" {
+		flowInput += "\n\n" + mentionBlock
 	}
 	if history != "" {
 		flowInput = history + intent.CurrentInputSep + flowInput

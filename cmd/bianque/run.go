@@ -52,6 +52,7 @@ import (
 	"git.enjoye.top/enjoydream/bianque/internal/policyver"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
 	"git.enjoye.top/enjoydream/bianque/internal/service"
+	"git.enjoye.top/enjoydream/bianque/internal/service/mention"
 	"git.enjoye.top/enjoydream/bianque/internal/service/packknowledge"
 	"git.enjoye.top/enjoydream/bianque/internal/skills"
 	"github.com/oagentkit/toolgate/policy"
@@ -1323,6 +1324,11 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 		return memorySvc.MemoryBlock(context.Background(), host, cluster, teamID)
 	}
 
+	// @ 引用标记检索渲染面（M1b-2，service issue #17）：三检索面=平台技能库+知识
+	// 检索+会话附件（目录与 attSvc 配置同源）。nil 检索面在适配器内逐类型降级占位；
+	// 附件目录随 cfg 注入防两处配置漂移。
+	mentionSvc := mention.New(db, skillLib, kb, cfg.Attachments.Dir)
+
 	// 操作审计门（spec 2026-09-14-policy-modes-audit-gate-design）：策略外置 experts/_shared/
 	// operation_policy.yaml（seed 首启落盘；缺文件=内置基座），阈值 clamp 只降不升；
 	// 解析失败 fail-fast——宁拒不启动不带错跑。
@@ -1465,6 +1471,7 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 
 	sched = scheduler.New(scheduler.Deps{
 		DB: db, Reg: reg, Guard: grd, Runner: rnr, Bus: bus, Hub: hub, Intent: intent, Gate: approvals, Pool: pool,
+		Mentions:    mentionSvc,
 		Attachments: attSvc,
 		PolicyGate:  policyGate,
 		// 用户可用面解析缝（批次六百二十六）：解析失败 fail-open（WARN）——偏好存储
@@ -2208,8 +2215,8 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 		Alerts:   alertSvc, Settings: settingsSvc, Users: users, Feedback: service.NewFeedbackSvc(db), KB: kb, KBDir: cfg.Knowledge.Dir, KBPlane: kbPlane, Bus: bus, Hub: hub, Log: log,
 		Files: attSvc, Webhooks: webhookSvc, Artifacts: artifactSvc, SpillDir: cfg.MCP.SpillDir,
 		Requirements: reqSvc,
-		Workspace: workspaceSvc,
-		Teams:     teamsSvc, Evals: evalsSvc, TicketSources: ticketSrcSvc, AlertRoutes: alertRouteSvc,
+		Workspace:    workspaceSvc,
+		Teams:        teamsSvc, Evals: evalsSvc, TicketSources: ticketSrcSvc, AlertRoutes: alertRouteSvc,
 		OAuth: oauthMgr, Oidc: oidcClient,
 		Authn: authn, TrustedProxies: trustedCIDRs,
 	})

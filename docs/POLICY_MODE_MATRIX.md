@@ -63,3 +63,17 @@
 ## 7. 已知留痕面（不在本批收窄，如实记录）
 
 - `auto` 档判定器=change-control 独立风险评估（只升不降三源并集：LLM 评估∪引擎基线∪CuratedRisk）→ Gate.Decide 矩阵 → DecideSystem；**灰区仲裁器（LLMArbiter）v1 未接线**（配置存在、nil=fail-safe 升人审）——M0 #7 裁定：框架不缺判定缝，宿主有真实灰区需求时自写适配器接孔位（conf approval.llm_arbiter）
+
+## 8. 沙箱面与平台内置工具（M3-B3 定性）
+
+- **平台内置工具（builtinRegistry）不经 OpToolCall 审计门**：审计装饰只作用于 MCP 工具面
+  （`tools_plane.go:358`）与编排直调白名单路径（`tools_plane.go:501`）；`finishTools`
+  （`nowait.go`）只做身份守卫/阻塞等待闸。这是既有架构事实，M3 未改变。
+- `sandbox_exec` 的安全依据=**封闭执行面**而非审批闸：容器后端默认 `network=none`
+  （EgressDenied）且挂载缺省全拒（MountPolicy 零值 fail-closed），无宿主凭据注入
+  ⇒「沙箱内操作默认执行」成立；「写沙箱外」在该工具能力上**不可能**。
+- 真机/集群操作（SSH/kubectl/MCP 采集）仍走既有 MCP 工具面 → 本表 §3 工具面矩阵与方案
+  提审——审批面只在「写越界」时出现（§0.2 裁定 a 的落点）。
+- ⚠ 约束：给 `sandbox_exec` 加主机/集群凭据、放开挂载或网络 = 击穿上述判据，必须重新
+  过审批设计（不得以「它在沙箱里」为由豁免）。
+

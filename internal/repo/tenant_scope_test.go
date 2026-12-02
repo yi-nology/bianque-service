@@ -277,6 +277,7 @@ func TestCreatorScopeCensus(t *testing.T) {
 		"Team": true, "InviteCode": true, "AlertRoute": true,
 		"ChainTemplate": true, // admin/目录型，service 守卫管辖
 		"TicketSource":  true, // 机器 ticket:<slug> 行
+		"Runner":        true, // M3-A 执行机器=目录型共享登记面（admin 守卫），created_by 仅审计
 	}
 
 	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{Logger: logger.Discard})
@@ -311,7 +312,7 @@ func TestCreatorScopeCensus(t *testing.T) {
 	if len(enforced) != 13 {
 		t.Fatalf("受罩清单应为 13 表: %d", len(enforced))
 	}
-	if len(excluded) != 7 {
-		t.Fatalf("排除清单应为 7 表: %d", len(excluded))
+	if len(excluded) != 8 {
+		t.Fatalf("排除清单应为 8 表: %d", len(excluded))
 	}
 }

@@ -48,6 +48,7 @@ import (
 	plugin "git.enjoye.top/enjoydream/bianque/biz/model/plugin"
 	requirement "git.enjoye.top/enjoydream/bianque/biz/model/requirement"
 	resourcegraph "git.enjoye.top/enjoydream/bianque/biz/model/resourcegraph"
+	runner "git.enjoye.top/enjoydream/bianque/biz/model/runner"
 	session "git.enjoye.top/enjoydream/bianque/biz/model/session"
 	settings "git.enjoye.top/enjoydream/bianque/biz/model/settings"
 	skill "git.enjoye.top/enjoydream/bianque/biz/model/skill"
@@ -7346,4 +7347,148 @@ func DeleteRequirement(ctx context.Context, c *app.RequestContext) {
 		return
 	}
 	mw.SuccessResp(c, new(common.EmptyResp))
+}
+
+// toRunnerView service 视图 → thrift wire（int64/id、可选指针逐字段映射）。
+func toRunnerView(v service.RunnerView) *runner.RunnerView {
+	out := &runner.RunnerView{
+		RunnerID:         int64(v.Runner.ID),
+		Name:             v.Runner.Name,
+		Kind:             v.Runner.Kind,
+		Online:           v.Online,
+		LoadRunning:      int32(v.Runner.LoadRunning),
+		ConcurrencyLimit: int32(v.Runner.ConcurrencyLimit),
+		AutoAssign:       v.Runner.AutoAssign,
+		Enabled:          v.Runner.Enabled,
+		CreatedAt:        v.Runner.CreatedAt.UTC().Format(time.RFC3339),
+		UpdatedAt:        v.Runner.UpdatedAt.UTC().Format(time.RFC3339),
+	}
+	if v.Runner.Owner != "" {
+		owner := v.Runner.Owner
+		out.Owner = &owner
+	}
+	if v.Runner.TeamID != "" {
+		team := v.Runner.TeamID
+		out.TeamID = &team
+	}
+	if v.LastSeenAtString != "" {
+		seen := v.LastSeenAtString
+		out.LastSeenAt = &seen
+	}
+	return out
+}
+
+// ListRunners 执行机器名册（M3-A，spec §5.1）：admin-only；在线态服务端派生
+// （last_seen_at 超时=离线），不落库。
+// @router /api/v1/runners [GET]
+func ListRunners(ctx context.Context, c *app.RequestContext) {
+	if !requireAdmin(ctx, c) {
+		return
+	}
+	views, err := deps.Runners.List(ctx, viewerOf(c))
+	if err != nil {
+		failCoded(ctx, c, err)
+		return
+	}
+	out := &runner.RunnerList{Items: make([]*runner.RunnerView, 0, len(views))}
+	for i := range views {
+		out.Items = append(out.Items, toRunnerView(views[i]))
+	}
+	mw.SuccessResp(c, out)
+}
+
+// CreateRunner 登记执行机器（M3-A）：kind 缺省 platform/personal 缺省属主=创建者/
+// project 必填 team_id；返回的一次性明文令牌仅本响应出现一次（库内只存 sha256）。
+// @router /api/v1/runners [POST]
+func CreateRunner(ctx context.Context, c *app.RequestContext) {
+	if !requireAdmin(ctx, c) {
+		return
+	}
+	var req runner.CreateRunnerReq
+	if !bindReq(c, &req, "请求体非法") {
+		return
+	}
+	in := service.RunnerCreateInput{Name: req.Name}
+	if req.Kind != nil {
+		in.Kind = *req.Kind
+	}
+	if req.Owner != nil {
+		in.Owner = *req.Owner
+	}
+	if req.TeamID != nil {
+		in.TeamID = *req.TeamID
+	}
+	if req.ConcurrencyLimit != nil {
+		in.ConcurrencyLimit = int(*req.ConcurrencyLimit)
+	}
+	if req.AutoAssign != nil {
+		in.AutoAssign = *req.AutoAssign
+	}
+	v, token, err := deps.Runners.Create(ctx, viewerOf(c), in)
+	if err != nil {
+		failCoded(ctx, c, err)
+		return
+	}
+	mw.SuccessResp(c, &runner.CreateRunnerResp{Runner: toRunnerView(v), Token: token})
+}
+
+// UpdateRunner 改名/并发上限/自动分配/启停（M3-A）：admin-only。
+// @router /api/v1/runners/:runner_id/update [POST]
+func UpdateRunner(ctx context.Context, c *app.RequestContext) {
+	if !requireAdmin(ctx, c) {
+		return
+	}
+	var req runner.UpdateRunnerReq
+	if !bindReq(c, &req, "请求体非法") {
+		return
+	}
+	in := service.RunnerUpdateInput{Name: req.Name, AutoAssign: req.AutoAssign, Enabled: req.Enabled}
+	if req.ConcurrencyLimit != nil {
+		n := int(*req.ConcurrencyLimit)
+		in.ConcurrencyLimit = &n
+	}
+	v, err := deps.Runners.Update(ctx, uint64(req.RunnerID), viewerOf(c), in)
+	if err != nil {
+		failCoded(ctx, c, err)
+		return
+	}
+	mw.SuccessResp(c, toRunnerView(v))
+}
+
+// DeleteRunner 删除执行机器登记（M3-A）：admin-only；机器随即无法心跳。
+// @router /api/v1/runners/:runner_id/delete [POST]
+func DeleteRunner(ctx context.Context, c *app.RequestContext) {
+	if !requireAdmin(ctx, c) {
+		return
+	}
+	var req runner.DeleteRunnerReq
+	if !bindReq(c, &req, "请求参数非法") {
+		return
+	}
+	if err := deps.Runners.Delete(ctx, uint64(req.RunnerID), viewerOf(c)); err != nil {
+		failCoded(ctx, c, err)
+		return
+	}
+	mw.SuccessResp(c, new(common.EmptyResp))
+}
+
+// RunnerHeartbeat 执行机器心跳（M3-A）：机器认证通道（无登录态）——Bearer 一次性
+// 明文令牌，服务端 hash 比对；上报在跑负载，刷新 last_seen_at（在线判定事实源）。
+// @router /api/v1/runner/heartbeat [POST]
+func RunnerHeartbeat(ctx context.Context, c *app.RequestContext) {
+	var req runner.RunnerHeartbeatReq
+	if !bindReq(c, &req, "请求体非法") {
+		return
+	}
+	token := strings.TrimPrefix(string(c.GetHeader("Authorization")), "Bearer ")
+	running := 0
+	if req.LoadRunning != nil {
+		running = int(*req.LoadRunning)
+	}
+	v, err := deps.Runners.Heartbeat(ctx, token, running)
+	if err != nil {
+		failCoded(ctx, c, err)
+		return
+	}
+	mw.SuccessResp(c, &runner.RunnerHeartbeatResp{Runner: toRunnerView(v)})
 }

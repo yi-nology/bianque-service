@@ -50,6 +50,7 @@ import (
 	"git.enjoye.top/enjoydream/bianque/internal/service/requirement"
 	"git.enjoye.top/enjoydream/bianque/internal/service/resourcegraph"
 	"git.enjoye.top/enjoydream/bianque/internal/service/runbook"
+	"git.enjoye.top/enjoydream/bianque/internal/service/runner"
 	"git.enjoye.top/enjoydream/bianque/internal/service/session"
 	"git.enjoye.top/enjoydream/bianque/internal/service/settings"
 	"git.enjoye.top/enjoydream/bianque/internal/service/ticket"
@@ -113,6 +114,12 @@ type ExpertSvc = expert.ExpertSvc
 type FeedbackSvc = session.FeedbackSvc
 
 type RequirementSvc = requirement.RequirementSvc
+
+// RunnerSvc 执行机器登记面（M3-A）。
+type RunnerSvc = runner.RunnerSvc
+type RunnerCreateInput = runner.CreateInput
+type RunnerUpdateInput = runner.UpdateInput
+type RunnerView = runner.View
 
 type RequirementEnsurer = requirement.Ensurer
 
@@ -267,6 +274,7 @@ var NewApprovalSecret = approval.NewApprovalSecret
 var NewApprovalSvc = approval.NewApprovalSvc
 
 var NewRequirementSvc = requirement.NewRequirementSvc
+var NewRunnerSvc = runner.NewRunnerSvc
 
 var NewSessionAPIWithRequirements = im.NewSessionAPIWithRequirements
 var NewArtifactSvc = content.NewArtifactSvc

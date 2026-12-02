@@ -2057,6 +2057,8 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 	// 需求域（M1b，spec 2026-12-02-loopforge-full-lifecycle §4.1）：手动 Web 通道 +
 	// 来源三通道自动建档（webhook/ticket/im 摄取钩子，各自 nil=关闭）。
 	reqSvc := service.NewRequirementSvc(db, cfg.IsolationEnabled())
+	// 执行机器登记面（M3-A，spec §5.1/§5A.6）：注册/心跳/负载/自动分配选择。
+	runnerSvc := service.NewRunnerSvc(db)
 
 	// 工单双向取单（批次一百零二，G8 闭环末段）：定时搜 Jira 新工单建会话，
 	// 会话终态后结论评论回写（PostComment）。源行启用才参与；ticketSvc 供 admin 面。
@@ -2215,6 +2217,7 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 		Alerts:   alertSvc, Settings: settingsSvc, Users: users, Feedback: service.NewFeedbackSvc(db), KB: kb, KBDir: cfg.Knowledge.Dir, KBPlane: kbPlane, Bus: bus, Hub: hub, Log: log,
 		Files: attSvc, Webhooks: webhookSvc, Artifacts: artifactSvc, SpillDir: cfg.MCP.SpillDir,
 		Requirements: reqSvc,
+		Runners:      runnerSvc,
 		Workspace:    workspaceSvc,
 		Teams:        teamsSvc, Evals: evalsSvc, TicketSources: ticketSrcSvc, AlertRoutes: alertRouteSvc,
 		OAuth: oauthMgr, Oidc: oidcClient,

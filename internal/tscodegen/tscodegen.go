@@ -33,7 +33,7 @@ var DomainOf = map[string]string{
 	"feedback": "feedback", "file": "file", "im": "im", "knowledge": "knowledge",
 	"lineage": "lineage", "mcp": "mcp", "memory": "memory", "overview": "overview",
 	"resourcegraph": "resourcegraph", // 批次四百四十八：被诊断资源知识图谱域
-	"plugin":        "plugins", "requirement": "requirements", "session": "sessions", "settings": "settings", "skill": "skills",
+	"plugin":        "plugins", "requirement": "requirements", "runner": "runners", "session": "sessions", "settings": "settings", "skill": "skills",
 	"team": "teams", "ticket": "tickets", "webhook": "webhooks",
 	"workspace": "workspace", // 批次四百五十五：控制台工作区面（目标主机远端文件视图）
 }

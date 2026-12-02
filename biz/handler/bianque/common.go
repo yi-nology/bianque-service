@@ -66,7 +66,9 @@ type Deps struct {
 	// Requirements 需求域（M1b，spec 2026-12-02-loopforge-full-lifecycle §4.1）：
 	// 手动 Web 通道 + 来源三通道自动建档的服务面。
 	Requirements *service.RequirementSvc
-	Artifacts     *service.ArtifactSvc   // 会话产物面（批次八十六：版本化交付物登记/下载，spec §5）
+	// Runners 执行机器登记面（M3-A，spec §5.1/§5A.6）：admin 管理 + 机器心跳。
+	Runners   *service.RunnerSvc
+	Artifacts *service.ArtifactSvc // 会话产物面（批次八十六：版本化交付物登记/下载，spec §5）
 	// Workspace 工作区面（批次四百五十五）：会话目标主机的远端只读文件视图
 	// （目录列举 + 文件读取；走 terminal-assistant 的 file_manager）。
 	Workspace *service.WorkspaceSvc

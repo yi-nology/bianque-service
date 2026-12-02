@@ -42,6 +42,7 @@ include "workspace.thrift"
 include "asset.thrift"
 include "assetscope.thrift"
 include "requirement.thrift"
+include "runner.thrift"
 
 service BianqueAPI {
     // ── 身份面（spec 2026-09-21-identity-isolation-accesslog）──
@@ -716,4 +717,16 @@ service BianqueAPI {
     requirement.RequirementActionView UnlinkRequirement(1: requirement.UnlinkRequirementReq req) (api.post="/api/v1/requirements/:requirement_id/unlink")
 
     common.EmptyResp DeleteRequirement(1: requirement.DeleteRequirementReq req) (api.post="/api/v1/requirements/:requirement_id/delete")
+
+    // ─── 执行机器（M3-A，spec §5.1/§5A.6）───
+    // 管理面仅 admin；心跳面是机器认证通道（Bearer 一次性明文令牌，库内只存 sha256）。
+    runner.RunnerList ListRunners() (api.get="/api/v1/runners")
+
+    runner.CreateRunnerResp CreateRunner(1: runner.CreateRunnerReq req) (api.post="/api/v1/runners")
+
+    runner.RunnerView UpdateRunner(1: runner.UpdateRunnerReq req) (api.post="/api/v1/runners/:runner_id/update")
+
+    common.EmptyResp DeleteRunner(1: runner.DeleteRunnerReq req) (api.post="/api/v1/runners/:runner_id/delete")
+
+    runner.RunnerHeartbeatResp RunnerHeartbeat(1: runner.RunnerHeartbeatReq req) (api.post="/api/v1/runner/heartbeat")
 }

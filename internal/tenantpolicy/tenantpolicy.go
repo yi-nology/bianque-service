@@ -65,6 +65,11 @@ const (
 	// ShapeOwnerOrTeam 读面：本人恒可见；挂团行本队成员可见。=ShapeSession 去掉
 	// 分享豁免（需求无分享语义）。首住户 bq_requirement（M1b 需求域）。
 	ShapeOwnerOrTeam Shape = iota + 1
+
+	// ShapeAdminOnly 读面：仅管理员可见（目录型全局登记面）。
+	// 首住户 bq_runner（M3-A 执行机器：管理面 admin-only，心跳是机器通道不落身份桶；
+	// 表带 owner/team_id 描述字段但不构成「本人/本队可读」语义）。
+	ShapeAdminOnly Shape = iota + 1
 )
 
 // String 形状的可读名（CLI 报告与门禁报错用）。
@@ -80,6 +85,8 @@ func (s Shape) String() string {
 		return "credential-scope"
 	case ShapeOwnerOrTeam:
 		return "owner-or-team"
+	case ShapeAdminOnly:
+		return "admin-only"
 	default:
 		return fmt.Sprintf("unknown(%d)", int(s))
 	}
@@ -164,6 +171,8 @@ var registry = []Policy{
 	{Table: "bq_ticket_source", Shape: ShapeMemberOrGlobal},
 	{Table: "bq_credential", Shape: ShapeCredentialScope},
 	{Table: "bq_requirement", Shape: ShapeOwnerOrTeam},
+	// M3-A 执行机器：管理面 admin-only（app 层 service 守卫 + RLS 双保险）。
+	{Table: "bq_runner", Shape: ShapeAdminOnly},
 }
 
 // Policies 返回登记的全部策略（副本，调用方不得改）。
@@ -221,6 +230,9 @@ func UsingExpr(table string, s Shape) (string, error) {
 		// 本人恒可见 + 挂团行本队成员可见（无分享豁免）。
 		return fmt.Sprintf("(%s = 'on' OR %s.creator = %s OR %s)",
 			sqlAdmin, table, sqlUser, memberExists(table)), nil
+	case ShapeAdminOnly:
+		// 目录型全局登记面：仅管理员可读；写面由应用层 admin 守卫管辖。
+		return fmt.Sprintf("(%s = 'on')", sqlAdmin), nil
 	default:
 		return "", fmt.Errorf("未定义的租户可见性形状: %d（表 %s）", int(s), table)
 	}

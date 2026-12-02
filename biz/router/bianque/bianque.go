@@ -121,8 +121,8 @@ func Register(r *server.Hertz) {
 			// （帧是逐条活动记录非总览视图），hz update 不会生成——须在此显式挂回，否则
 			// 契约门禁 TestHandWrittenRoutesRegistered 红（批421/610/644/648/681 五次 + 批681 合并期
 			// 并行会话再跑 idl-gen 第六次实弹：跑 idl-gen 即被删；批701/702 又两度复发；批B1 第七次
-			// 复发；批B4 第八次复发；批B5 验闸实弹第九次复发（闸当场抓红）；批F1 第十次复发，
-			// 同一轮 idl-gen 内两删两补——闸与救援标记均当场生效）。三保险终结此病：
+			// 复发；批B4 第八次复发；批B5 验闸实弹第九次复发（闸当场抓红）；批F1 第十次复发；
+			// M3-A 批 idl-gen 第十一次复发（同一轮闸再次当场抓红）——三保险持续生效：
 			// ①本标准标记行 ②Makefile idl-gen 末尾契约测试闸 ③DONE_CHECKLIST §2.9 步骤）。
 			_overview.GET("/activity", append(_getoverviewactivityMw(), bianque.GetOverviewActivity)...)
 			_v1.POST("/packs", append(_createpackMw(), bianque.CreatePack)...)
@@ -151,6 +151,14 @@ func Register(r *server.Hertz) {
 			_requirement_id.POST("/update", append(_updaterequirementMw(), bianque.UpdateRequirement)...)
 			_v1.POST("/requirements", append(_createrequirementMw(), bianque.CreateRequirement)...)
 			_v1.GET("/resource-graph", append(_getresourcegraphMw(), bianque.GetResourceGraph)...)
+			_v1.GET("/runners", append(_listrunnersMw(), bianque.ListRunners)...)
+			_runners := _v1.Group("/runners", _runnersMw()...)
+			{
+				_runner_id := _runners.Group("/:runner_id", _runner_idMw()...)
+				_runner_id.POST("/delete", append(_deleterunnerMw(), bianque.DeleteRunner)...)
+				_runner_id.POST("/update", append(_updaterunnerMw(), bianque.UpdateRunner)...)
+			}
+			_v1.POST("/runners", append(_createrunnerMw(), bianque.CreateRunner)...)
 			_v1.GET("/sessions", append(_listsessionsMw(), bianque.ListSessions)...)
 			_sessions := _v1.Group("/sessions", _sessionsMw()...)
 			_sessions.GET("/:session_id", append(_getsessionMw(), bianque.GetSession)...)
@@ -390,6 +398,10 @@ func Register(r *server.Hertz) {
 						_page.POST("/notes", append(_savememorysubjectnotesMw(), bianque.SaveMemorySubjectNotes)...)
 					}
 				}
+			}
+			{
+				_runner := _v1.Group("/runner", _runnerMw()...)
+				_runner.POST("/heartbeat", append(_runnerheartbeatMw(), bianque.RunnerHeartbeat)...)
 			}
 			{
 				_sessions0 := _v1.Group("/sessions", _sessions0Mw()...)

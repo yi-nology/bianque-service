@@ -1547,3 +1547,43 @@ func _createrequirementMw() []app.HandlerFunc {
 	// your code...
 	return nil
 }
+
+func _runnersMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _listrunnersMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _runner_idMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _deleterunnerMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _updaterunnerMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _createrunnerMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _runnerMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _runnerheartbeatMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}

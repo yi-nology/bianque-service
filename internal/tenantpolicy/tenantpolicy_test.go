@@ -198,3 +198,14 @@ func TestTablesAndPolicyNames(t *testing.T) {
 		t.Fatalf("DELETE 策略名不对: %s", PolicyNameDelete("bq_session"))
 	}
 }
+
+// 契约：admin-only 形状只放管理员，不得泄漏给普通身份（M3-A 执行机器首住户）。
+func TestAdminOnlyShapeGatesOnAdmin(t *testing.T) {
+	expr, err := UsingExpr("bq_runner", ShapeAdminOnly)
+	if err != nil {
+		t.Fatalf("渲染失败: %v", err)
+	}
+	if !strings.Contains(expr, sqlAdmin) || strings.Contains(expr, sqlUser) {
+		t.Fatalf("admin-only 表达式应只引用 admin GUC，实得 %q", expr)
+	}
+}

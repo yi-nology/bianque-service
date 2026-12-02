@@ -7105,6 +7105,17 @@ func HostSuggest(ctx context.Context, c *app.RequestContext) {
 	mw.SuccessResp(c, resp)
 }
 
+// failRequirement 需求域错误归一：repo 哨兵 ErrRequirementNotFound（缺失与不可见同答，
+// 防枚举）→ 404；其余交 failCoded（coded/biz 错误透传，未知落 500）。
+// 出处：M2c 走查实弹——已删/不存在 id 的 by-ID 读此前落 500 INTERNAL_ERROR。
+func failRequirement(ctx context.Context, c *app.RequestContext, err error) {
+	if errors.Is(err, repo.ErrRequirementNotFound) {
+		failCoded(ctx, c, ekiterrors.NewNotFoundError("需求不存在或无权访问"))
+		return
+	}
+	failCoded(ctx, c, err)
+}
+
 // ListRequirements 需求列表（M1b）：keyset 分页（批B1 镜像口径）?cursor=&limit=&status=&team=&priority=。
 // @router /api/v1/requirements [GET]
 func ListRequirements(ctx context.Context, c *app.RequestContext) {
@@ -7178,7 +7189,7 @@ func GetRequirement(ctx context.Context, c *app.RequestContext) {
 	}
 	row, ids, err := deps.Requirements.Get(ctx, uint64(req.RequirementID), viewerOf(c))
 	if err != nil {
-		failCoded(ctx, c, err)
+		failRequirement(ctx, c, err)
 		return
 	}
 	mw.SuccessResp(c, toRequirementView(row, ids, requirementRunState(deps.Requirements, ctx, row)))
@@ -7214,7 +7225,7 @@ func CreateRequirement(ctx context.Context, c *app.RequestContext) {
 	}
 	row, err := deps.Requirements.Create(ctx, req.Title, req.Priority, owner, req.TeamSlug, viewer)
 	if err != nil {
-		failCoded(ctx, c, err)
+		failRequirement(ctx, c, err)
 		return
 	}
 	mw.SuccessResp(c, &requirement.RequirementActionView{Requirement: toRequirementView(row, nil, "")})
@@ -7238,7 +7249,7 @@ func UpdateRequirement(ctx context.Context, c *app.RequestContext) {
 	}
 	row, err := deps.Requirements.Update(ctx, uint64(req.RequirementID), viewerOf(c), in)
 	if err != nil {
-		failCoded(ctx, c, err)
+		failRequirement(ctx, c, err)
 		return
 	}
 	mw.SuccessResp(c, &requirement.RequirementActionView{Requirement: toRequirementView(row, nil, requirementRunState(deps.Requirements, ctx, row))})
@@ -7259,7 +7270,7 @@ func DeliverRequirement(ctx context.Context, c *app.RequestContext) {
 	}
 	row, err := deps.Requirements.Deliver(ctx, uint64(req.RequirementID), viewerOf(c))
 	if err != nil {
-		failCoded(ctx, c, err)
+		failRequirement(ctx, c, err)
 		return
 	}
 	mw.SuccessResp(c, &requirement.RequirementActionView{Requirement: toRequirementView(row, nil, requirementRunState(deps.Requirements, ctx, row))})
@@ -7283,7 +7294,7 @@ func LinkRequirement(ctx context.Context, c *app.RequestContext) {
 		return
 	}
 	if err := deps.Requirements.LinkSession(ctx, uint64(req.RequirementID), req.SessionID, viewerOf(c)); err != nil {
-		failCoded(ctx, c, err)
+		failRequirement(ctx, c, err)
 		return
 	}
 	mw.SuccessResp(c, &requirement.RequirementActionView{})
@@ -7306,7 +7317,8 @@ func UnlinkRequirement(ctx context.Context, c *app.RequestContext) {
 		return
 	}
 	if err := deps.Requirements.UnlinkSession(ctx, uint64(req.RequirementID), req.SessionID, viewerOf(c)); err != nil {
-		failCoded(ctx, c, err)
+		failRequirement(ctx, c, err)
+		return
 	}
 	mw.SuccessResp(c, &requirement.RequirementActionView{})
 }
@@ -7330,7 +7342,7 @@ func DeleteRequirement(ctx context.Context, c *app.RequestContext) {
 		force = *req.Force
 	}
 	if err := deps.Requirements.Delete(ctx, uint64(req.RequirementID), viewerOf(c), force); err != nil {
-		failCoded(ctx, c, err)
+		failRequirement(ctx, c, err)
 		return
 	}
 	mw.SuccessResp(c, new(common.EmptyResp))

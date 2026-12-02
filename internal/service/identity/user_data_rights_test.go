@@ -25,7 +25,10 @@ func TestUserDataRightsGuards(t *testing.T) {
 		// GDPR 删除整批失败（批691 全量门禁管道掩盖了这处红，批692 补）。
 		&model.Invocation{},
 		// 副作用闸（批694）：动作行经账本调用 ID 圈定、资源行按会话前缀清。
-		&model.EffectAction{}, &model.EffectResource{}); err != nil {
+		&model.EffectAction{}, &model.EffectResource{},
+		// M3-C2 节点产物（bq_chain_node_result）：GDPR 删除面按 session_id 级联，
+		// 夹具缺表会让删除整批失败（与批691 Invocation 缺表同型）。
+		&model.ChainNodeResult{}); err != nil {
 		t.Fatal(err)
 	}
 	ctx := context.Background()

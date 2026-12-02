@@ -436,6 +436,10 @@ type Config struct {
 		Dropped []string `yaml:"-" json:"-"`
 	} `yaml:"mcp"`
 
+	// Sandbox per-run 沙箱（M3-B，spec §5.2/§5A.5）：缺省硬关；启用必须显式 image。
+	// 关闭时执行面走既有路径（本机/远端 SSH），零行为变化。
+	Sandbox SandboxConfig `yaml:"sandbox"`
+
 	// McpServer MCP Server 形态（批次九十六，G6；对标 k8sgpt serve --mcp/MaxKB 双向）：
 	// 把平台能力（建会话/追问/状态/报告/记忆检索）暴露为 MCP server 供 IDE/IM/外部平台
 	// 编排。**缺省硬关**（装包≠开洞同纪律）；enabled 时 token 必填（空 token 启动即失败

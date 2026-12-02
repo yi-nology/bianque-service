@@ -29,6 +29,7 @@
 package service
 
 import (
+	"git.enjoye.top/enjoydream/bianque/internal/sandbox"
 	"git.enjoye.top/enjoydream/bianque/internal/service/alert"
 	"git.enjoye.top/enjoydream/bianque/internal/service/approval"
 	"git.enjoye.top/enjoydream/bianque/internal/service/asset"
@@ -117,6 +118,9 @@ type RequirementSvc = requirement.RequirementSvc
 
 // RunnerSvc 执行机器登记面（M3-A）。
 type RunnerSvc = runner.RunnerSvc
+
+// SandboxSvc per-run 沙箱生命周期（M3-B1；默认关闭）。
+type SandboxSvc = sandbox.Svc
 type RunnerCreateInput = runner.CreateInput
 type RunnerUpdateInput = runner.UpdateInput
 type RunnerView = runner.View

@@ -7,6 +7,7 @@ func applyDefaults(c *Config) {
 	if c.Mode == "" {
 		c.Mode = "standalone"
 	}
+	c.Sandbox.applySandboxDefaults()
 	if c.Server.Host == "" {
 		c.Server.Host = "0.0.0.0"
 	}

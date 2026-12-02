@@ -1,0 +1,55 @@
+# 沙箱运行手册（M3-B1）
+
+> 依据：`docs/superpowers/specs/2026-12-02-loopforge-full-lifecycle-design.md` §5.2 / §5A.5 / §5A.6。
+> 批次口径：B1 交付「生命周期 + 配置 + 回收」；工具面通道/审批联动在 B2/B3。**缺省关闭**。
+
+## 1. 开关与行为
+
+```yaml
+sandbox:
+  enabled: false        # 缺省关：执行面走既有路径（本机/远端 SSH），零行为变化
+  backend: docker       # docker（本地/单机）| k8s-job（集群原生 Pod/Job）
+  image: ""             # 启用态必填；离线环境需预热到私有 registry/本地镜像
+  work_dir: ""          # 驻留环境缺省工作目录（空=镜像缺省）
+  ttl: 3600s            # 泄漏兜底（下限 60s）；逐调用墙钟预算是另一轴
+  docker_endpoint: ""   # 空=宿主缺省 socket；unix:///path 或 http://host:port
+  k8s_namespace: ""     # k8s-job 专用命名空间（生产应显式给专用 ns）
+  k8s_service_account: "" # RBAC 由集群侧预先准备，本服务只注入名字
+```
+
+- 启用但 `image` 为空 / `backend` 非法 / `ttl < 60s` ⇒ **启动即拒**（fail-fast，不半启用）。
+- 关闭时构造禁用态服务：`Ensure/Exec` 报 `sandbox: 未启用`，调用方回落既有执行路径。
+
+## 2. 会话语义（上游 containerbackend.Session）
+
+- 一键一会话：`ExecutionID=runKey` 幂等对账（同键活会话命中复用，响应丢失不产生第二份）。
+- `Create → Exec* → Destroy`；同会话 Exec 可并发但共享环境（工作目录/依赖延续）。
+- 失败判据两层：`error`=基础设施故障（会话没了/通道断）；`Result.OK=false`=调用自身失败。
+- TTL 是泄漏兜底不是预算：到点回收；`ReapIdle` 由调用方周期驱动（B2 起随调度拍接入）。
+
+## 3. 部署形态
+
+| backend | 适用 | 宿主前提 |
+|---|---|---|
+| `docker` | 本地/单机（LoopForge 式） | Docker socket 访问；42 离线需本地镜像 |
+| `k8s-job` | 控制面部署于 k8s | 专用 ns + ServiceAccount；Role/RoleBinding 集群侧准备；不碰宿主 Docker socket |
+
+挂载缺省**全拒**（上游 MountPolicy 零值 fail-closed）：沙箱不挂宿主目录，工作区在容器内自建。
+需要挂载时必须显式装配白名单（B2 按 runbook 决策）。
+
+## 4. 安全边界（§0.2 裁定 a）
+
+- 沙箱只承担**本地草稿/采集隔离**；远端真机 ops（SSH/kubectl）**不经沙箱**，走宿主侧结构化代理 + 既有审批闸（toolgate/方案提审）。
+- 沙箱不承诺调用级「至多一次」：跨进程去重归宿主台账（SideEffect 账本），与上游契约同一边界。
+- 镜像面：禁用公网拉取（43 现状），基镜像走私有 registry/离线拼装；资源限额经 `SessionSpec.Budget.MaxMemory` 在创建期兑现。
+
+## 5. 运维检查
+
+- 启动日志确认：`sandbox.enabled` 与实际 backend（禁用态无后端构造）。
+- 泄漏兜底核对：`ReapIdle` 周期运行；`Close` 在进程退出时收割全部会话（B2 接入生命周期钩子）。
+- 失败面：创建失败上抛（引擎不可达）；销毁失败不静默（对象是泄漏面，下轮 Ensure 重建、旧对象由 TTL 兜底）。
+
+## 6. 测试
+
+`go test ./internal/sandbox`：禁用/配置校验/同键复用/TTL 回收/Exec 透传/幂等销毁/创建失败上抛。
+真实引擎语义由上游 `containerbackend` 测试覆盖（本包不重复实现后端）。

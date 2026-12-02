@@ -6,7 +6,7 @@
 > 生成器：`internal/tooling/configref`（AST 读取声明处注释，故说明与代码同源）。
 > 未在此列出的键**会被拒载**（顶层配置严格模式：未知键启动即失败）。
 
-共 246 个配置键。
+共 254 个配置键。
 
 ## access_log
 
@@ -408,6 +408,19 @@
 | 键 | 类型 | 说明 |
 |---|---|---|
 | `redis.addr` | `string` | cluster 模式：timertask Redis 后端（自动化定时任务的跨副本预约） |
+
+## sandbox
+
+| 键 | 类型 | 说明 |
+|---|---|---|
+| `sandbox.backend` | `string` | docker \| k8s-job（空=docker） |
+| `sandbox.docker_endpoint` | `string` | DockerEndpoint 空=宿主缺省 socket；unix:///path 或 http://host:port。 |
+| `sandbox.enabled` | `bool` |  |
+| `sandbox.image` | `string` | Image 启用态必填（带 digest 的引用原样携带）。 |
+| `sandbox.k8s_namespace` | `string` | K8sNamespace/K8sServiceAccount 集群原生形态（RBAC 由集群侧预先准备）。 |
+| `sandbox.k8s_service_account` | `string` |  |
+| `sandbox.ttl` | `Duration` | TTL 泄漏兜底（缺省 3600s、下限 60s；逐调用墙钟预算另轴）。 |
+| `sandbox.work_dir` | `string` | WorkDir 驻留环境缺省工作目录（空=镜像缺省）。 |
 
 ## scheduler
 

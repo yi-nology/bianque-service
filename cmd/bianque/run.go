@@ -51,6 +51,7 @@ import (
 	"git.enjoye.top/enjoydream/bianque/internal/obs"
 	"git.enjoye.top/enjoydream/bianque/internal/policyver"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
+	"git.enjoye.top/enjoydream/bianque/internal/sandbox"
 	"git.enjoye.top/enjoydream/bianque/internal/service"
 	"git.enjoye.top/enjoydream/bianque/internal/service/mention"
 	"git.enjoye.top/enjoydream/bianque/internal/service/packknowledge"
@@ -2059,6 +2060,21 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 	reqSvc := service.NewRequirementSvc(db, cfg.IsolationEnabled())
 	// 执行机器登记面（M3-A，spec §5.1/§5A.6）：注册/心跳/负载/自动分配选择。
 	runnerSvc := service.NewRunnerSvc(db)
+	// per-run 沙箱（M3-B1，spec §5.2/§5A.5）：缺省关闭；启用态 fail-fast 校验并构造
+	// runtime 后端（docker|k8s-job）。B2 工具面接线消费本服务。
+	sandboxSvc, serr := sandbox.New(sandbox.Config{
+		Enabled:           cfg.Sandbox.Enabled,
+		Backend:           cfg.Sandbox.Backend,
+		Image:             cfg.Sandbox.Image,
+		WorkDir:           cfg.Sandbox.WorkDir,
+		TTL:               time.Duration(cfg.Sandbox.TTL),
+		DockerEndpoint:    cfg.Sandbox.DockerEndpoint,
+		K8sNamespace:      cfg.Sandbox.K8sNamespace,
+		K8sServiceAccount: cfg.Sandbox.K8sServiceAccount,
+	}, nil)
+	if serr != nil {
+		return fmt.Errorf("沙箱装配: %w", serr)
+	}
 
 	// 工单双向取单（批次一百零二，G8 闭环末段）：定时搜 Jira 新工单建会话，
 	// 会话终态后结论评论回写（PostComment）。源行启用才参与；ticketSvc 供 admin 面。
@@ -2218,6 +2234,7 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 		Files: attSvc, Webhooks: webhookSvc, Artifacts: artifactSvc, SpillDir: cfg.MCP.SpillDir,
 		Requirements: reqSvc,
 		Runners:      runnerSvc,
+		Sandbox:      sandboxSvc,
 		Workspace:    workspaceSvc,
 		Teams:        teamsSvc, Evals: evalsSvc, TicketSources: ticketSrcSvc, AlertRoutes: alertRouteSvc,
 		OAuth: oauthMgr, Oidc: oidcClient,

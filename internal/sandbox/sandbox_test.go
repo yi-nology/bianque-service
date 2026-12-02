@@ -139,6 +139,27 @@ func TestEnsureReuseAndTTL(t *testing.T) {
 	}
 }
 
+func TestActivityRefreshesIdleTTL(t *testing.T) {
+	svc, fb := newSvc(t, enabledCfg())
+	ctx := context.Background()
+	now := time.Now()
+	svc.now = func() time.Time { return now }
+	s1, err := svc.Ensure(ctx, "run-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// 创建后 50min 又用了一次（刷新 used），再过 50min（累计 100min > TTL=1h）仍应复用
+	now = now.Add(50 * time.Minute)
+	if _, err := svc.Exec(ctx, "run-1", containerbackend.SessionCall{Args: []string{"true"}}); err != nil {
+		t.Fatal(err)
+	}
+	now = now.Add(50 * time.Minute)
+	s2, err := svc.Ensure(ctx, "run-1")
+	if err != nil || s2 != s1 || fb.created != 1 {
+		t.Fatalf("活跃会话不应被创建时刻一刀切: err=%v created=%d", err, fb.created)
+	}
+}
+
 func TestReapIdleAndClose(t *testing.T) {
 	svc, fb := newSvc(t, enabledCfg())
 	ctx := context.Background()
@@ -151,9 +172,9 @@ func TestReapIdleAndClose(t *testing.T) {
 	if _, err := svc.Ensure(ctx, "run-b"); err != nil {
 		t.Fatal(err)
 	}
-	// 只过期 run-a：用不同创建时间模拟（清空重设 now 前先推进再建第二个）
+	// 只让 run-a 闲置超时（TTL 判 used，不判 created）
 	svc.mu.Lock()
-	svc.entries["run-a"].created = now.Add(-2 * time.Hour)
+	svc.entries["run-a"].used = now.Add(-2 * time.Hour)
 	svc.mu.Unlock()
 	if n, err := svc.ReapIdle(ctx); n != 1 || err != nil {
 		t.Fatalf("应回收 1 个: %d %v", n, err)

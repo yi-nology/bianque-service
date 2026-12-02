@@ -43,13 +43,31 @@ sandbox:
 - 沙箱不承诺调用级「至多一次」：跨进程去重归宿主台账（SideEffect 账本），与上游契约同一边界。
 - 镜像面：禁用公网拉取（43 现状），基镜像走私有 registry/离线拼装；资源限额经 `SessionSpec.Budget.MaxMemory` 在创建期兑现。
 
-## 5. 运维检查
+## 5. 工具面（M3-B2）
+
+沙箱启用后注册 platform 内置工具 **sandbox_exec**（`sandbox.enabled=false` 时不注册——
+专家 grant 按名解析自然缺失，不产生「工具在但必失败」的空壳）：
+
+- 入参：`{"args":["bash","-lc","…"], "work_dir":"", "timeout_seconds":120}`（argv 不经 shell）。
+- 会话身份只取请求 ctx 的 `com.bianque/session_id`（模型改不了归属）；无会话拒绝。
+- 墙钟：缺省 120s、上限 600s（超限钳制）；结果 `{session_id,sandbox_id,ok,exit_code,stdout,stderr,detail}`。
+- 两层失败：工具 error=沙箱基础设施故障；`ok=false/exit_code!=0`=命令自身失败。
+- **授予默认空**（全站行为零变化）；启用后由专家声明：
+  ```yaml
+  tools:
+  - server: platform
+    allow: [sandbox_exec]
+  ```
+- 审批：本工具按既有 toolgate 风险分类（非只读）；「沙箱内默认执行、写越界才审批」的
+  联动属 B3（真机 ops 仍走既有远端工具 + 审批，不经本工具）。
+
+## 6. 运维检查
 
 - 启动日志确认：`sandbox.enabled` 与实际 backend（禁用态无后端构造）。
 - 泄漏兜底核对：`ReapIdle` 周期运行；`Close` 在进程退出时收割全部会话（B2 接入生命周期钩子）。
 - 失败面：创建失败上抛（引擎不可达）；销毁失败不静默（对象是泄漏面，下轮 Ensure 重建、旧对象由 TTL 兜底）。
 
-## 6. 测试
+## 7. 测试
 
 `go test ./internal/sandbox`：禁用/配置校验/同键复用/TTL 回收/Exec 透传/幂等销毁/创建失败上抛。
 真实引擎语义由上游 `containerbackend` 测试覆盖（本包不重复实现后端）。

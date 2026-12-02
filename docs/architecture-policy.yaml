@@ -174,7 +174,7 @@ modules:
     notes: 多副本下只让 leader 跑全局控制面作业；选主口径=心跳新鲜者中 instance_id 字典序最小者（无协调、无新增状态面），心跳表读不到即失败开放（自任 leader）
   - id: engine
     roots: [internal/engine]
-    requires: [model, agents, llm, repo, mcpclient, metrics, search, skills, egress, redact, memstore, ext:github.com/oagentkit, ext:github.com/yi-nology/goagent-runtime, ext:github.com/yi-nology/goagent-kernel, ext:github.com/oekit, ext:github.com/oagentkit, ext:github.com/yi-nology/goagent-runtime, ext:github.com/yi-nology/goagent-kernel] # memstore 随批720 B 面（MemoryRecallHeader/防回声判定下沉记忆域，注入侧 runner 反向依赖叶子）
+    requires: [model, agents, llm, repo, mcpclient, metrics, search, skills, egress, redact, memstore, sandbox, ext:github.com/oagentkit, ext:github.com/yi-nology/goagent-runtime, ext:github.com/yi-nology/goagent-kernel, ext:github.com/oekit, ext:github.com/oagentkit, ext:github.com/yi-nology/goagent-runtime, ext:github.com/yi-nology/goagent-kernel] # memstore 随批720 B 面（MemoryRecallHeader/防回声判定下沉记忆域，注入侧 runner 反向依赖叶子）
     owner: platform
     managed: true
     notes: engine 不得依赖 service（测试文件反向导入豁免，Go 外部测试包语义）；executors/runner/scheduler/dispatch 是 engine 的子模块，内部互引允许

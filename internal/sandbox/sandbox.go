@@ -60,6 +60,8 @@ type Factory func(Config) (containerbackend.SessionBackend, error)
 type entry struct {
 	sess    containerbackend.Session
 	created time.Time
+	// used 最近一次使用时刻：TTL 是**闲置**兜底（活跃会话不应被创建时刻一刀切）。
+	used time.Time
 }
 
 // Svc 沙箱生命周期服务（按 runKey 一键一会话）。
@@ -120,8 +122,9 @@ func (s *Svc) TTL() time.Duration {
 	return s.cfg.TTL
 }
 
-// Ensure 取（或建）runKey 的驻留会话。同 key 的活会话在其 TTL 内复用；过期会话先
-// 销毁（泄漏面显式收场，失败即返回错误）再重建。
+// Ensure 取（或建）runKey 的驻留会话。同 key 的活会话在**闲置 TTL** 内复用（每次
+// 命中刷新 used——活跃会话不被创建时刻一刀切）；闲置超时先销毁（泄漏面显式收场，
+// 失败即返回错误）再重建。
 func (s *Svc) Ensure(ctx context.Context, runKey string) (containerbackend.Session, error) {
 	if !s.Enabled() {
 		return nil, ErrDisabled
@@ -133,7 +136,8 @@ func (s *Svc) Ensure(ctx context.Context, runKey string) (containerbackend.Sessi
 	defer s.mu.Unlock()
 	now := s.now()
 	if e, ok := s.entries[runKey]; ok {
-		if now.Sub(e.created) <= s.cfg.TTL {
+		if now.Sub(e.used) <= s.cfg.TTL {
+			e.used = now
 			return e.sess, nil
 		}
 		if err := e.sess.Destroy(ctx); err != nil {
@@ -150,7 +154,7 @@ func (s *Svc) Ensure(ctx context.Context, runKey string) (containerbackend.Sessi
 	if err != nil {
 		return nil, fmt.Errorf("sandbox: 创建会话 %q: %w", runKey, err)
 	}
-	s.entries[runKey] = &entry{sess: sess, created: now}
+	s.entries[runKey] = &entry{sess: sess, created: now, used: now}
 	return sess, nil
 }
 
@@ -192,7 +196,7 @@ func (s *Svc) ReapIdle(ctx context.Context) (int, error) {
 	s.mu.Lock()
 	var expired []*entry
 	for key, e := range s.entries {
-		if now.Sub(e.created) > s.cfg.TTL {
+		if now.Sub(e.used) > s.cfg.TTL {
 			expired = append(expired, e)
 			delete(s.entries, key)
 		}

@@ -2076,6 +2076,17 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 		return fmt.Errorf("沙箱装配: %w", serr)
 	}
 
+	// 工具面接线（M3-B2）：仅沙箱启用时注册 platform 内置 sandbox_exec（未启用=工具
+	// 不存在，专家 grant 按名解析自然缺失，不产生「工具在但必失败」的空壳）。授予由
+	// 专家 `server: platform allow: [sandbox_exec]` 显式声明——默认无授予=全站零变化。
+	if sandboxSvc.Enabled() {
+		if st, terr := enginetools.NewSandboxExec(sandboxSvc); terr != nil {
+			log.Warnf("sandbox_exec 工具装配失败: %v", terr)
+		} else {
+			builtinRegistry["sandbox_exec"] = st
+		}
+	}
+
 	// 工单双向取单（批次一百零二，G8 闭环末段）：定时搜 Jira 新工单建会话，
 	// 会话终态后结论评论回写（PostComment）。源行启用才参与；ticketSvc 供 admin 面。
 	ticketSvc := service.NewTicketSvc()

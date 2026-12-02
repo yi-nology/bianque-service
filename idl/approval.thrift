@@ -28,6 +28,10 @@ struct DecideReq {
     6: string scope               (api.json="scope")  // 批次五十一：approved 时可授 session_same（本会话同类不再确认）；L4 拒绝授予
     7: optional list<i64> approved_steps (api.json="approved_steps")  // 批736：部分放行步骤集（1-based 与 plan steps 对齐）；空/缺省=全量放行
     8: optional string delegate_to (api.json="delegate_to")  // 批C3：decision="delegate" 时的受委派人（校验链见 ApprovalSvc.Delegate：非空/≠委派人/单 pending/非 L4/目标持 PermApprovalDecide 且未停用）
+    9: optional bool execute (api.json="execute")  // 批F1：仅 request_type=plan 的 pending 单受理——
+                                                   // true=批准并执行（引擎走 ExecuteAndVerify）；
+                                                   // false/缺省=仅认可方案（现状 FinalizePlanOnly）；
+                                                   // 非 plan 单传 true → 400 + REQ_INVALID
 }
 
 struct DecideView {

@@ -890,6 +890,8 @@ type DecideReq struct {
 	ApprovedSteps []int64 `thrift:"approved_steps,7,optional,list<i64>" form:"approved_steps" json:"approved_steps,omitempty" query:"approved_steps"`
 	// 批C3：decision="delegate" 时的受委派人（校验链见 ApprovalSvc.Delegate：非空/≠委派人/单 pending/非 L4/目标持 PermApprovalDecide 且未停用）
 	DelegateTo *string `thrift:"delegate_to,8,optional" form:"delegate_to" json:"delegate_to,omitempty" query:"delegate_to"`
+	// 批F1：仅 request_type=plan 的 pending 单受理——
+	Execute *bool `thrift:"execute,9,optional" form:"execute" json:"execute,omitempty" query:"execute"`
 }
 
 func NewDecideReq() *DecideReq {
@@ -937,6 +939,15 @@ func (p *DecideReq) GetDelegateTo() (v string) {
 	return *p.DelegateTo
 }
 
+var DecideReq_Execute_DEFAULT bool
+
+func (p *DecideReq) GetExecute() (v bool) {
+	if !p.IsSetExecute() {
+		return DecideReq_Execute_DEFAULT
+	}
+	return *p.Execute
+}
+
 var fieldIDToName_DecideReq = map[int16]string{
 	1: "approval_id",
 	2: "decision",
@@ -945,6 +956,7 @@ var fieldIDToName_DecideReq = map[int16]string{
 	6: "scope",
 	7: "approved_steps",
 	8: "delegate_to",
+	9: "execute",
 }
 
 func (p *DecideReq) IsSetApprovedSteps() bool {
@@ -953,6 +965,10 @@ func (p *DecideReq) IsSetApprovedSteps() bool {
 
 func (p *DecideReq) IsSetDelegateTo() bool {
 	return p.DelegateTo != nil
+}
+
+func (p *DecideReq) IsSetExecute() bool {
+	return p.Execute != nil
 }
 
 func (p *DecideReq) Read(iprot thrift.TProtocol) (err error) {
@@ -1027,6 +1043,14 @@ func (p *DecideReq) Read(iprot thrift.TProtocol) (err error) {
 		case 8:
 			if fieldTypeId == thrift.STRING {
 				if err = p.ReadField8(iprot); err != nil {
+					goto ReadFieldError
+				}
+			} else if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		case 9:
+			if fieldTypeId == thrift.BOOL {
+				if err = p.ReadField9(iprot); err != nil {
 					goto ReadFieldError
 				}
 			} else if err = iprot.Skip(fieldTypeId); err != nil {
@@ -1156,6 +1180,17 @@ func (p *DecideReq) ReadField8(iprot thrift.TProtocol) error {
 	p.DelegateTo = _field
 	return nil
 }
+func (p *DecideReq) ReadField9(iprot thrift.TProtocol) error {
+
+	var _field *bool
+	if v, err := iprot.ReadBool(); err != nil {
+		return err
+	} else {
+		_field = &v
+	}
+	p.Execute = _field
+	return nil
+}
 
 func (p *DecideReq) Write(oprot thrift.TProtocol) (err error) {
 	var fieldId int16
@@ -1189,6 +1224,10 @@ func (p *DecideReq) Write(oprot thrift.TProtocol) (err error) {
 		}
 		if err = p.writeField8(oprot); err != nil {
 			fieldId = 8
+			goto WriteFieldError
+		}
+		if err = p.writeField9(oprot); err != nil {
+			fieldId = 9
 			goto WriteFieldError
 		}
 	}
@@ -1338,6 +1377,25 @@ WriteFieldBeginError:
 	return thrift.PrependError(fmt.Sprintf("%T write field 8 begin error: ", p), err)
 WriteFieldEndError:
 	return thrift.PrependError(fmt.Sprintf("%T write field 8 end error: ", p), err)
+}
+
+func (p *DecideReq) writeField9(oprot thrift.TProtocol) (err error) {
+	if p.IsSetExecute() {
+		if err = oprot.WriteFieldBegin("execute", thrift.BOOL, 9); err != nil {
+			goto WriteFieldBeginError
+		}
+		if err := oprot.WriteBool(*p.Execute); err != nil {
+			return err
+		}
+		if err = oprot.WriteFieldEnd(); err != nil {
+			goto WriteFieldEndError
+		}
+	}
+	return nil
+WriteFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 9 begin error: ", p), err)
+WriteFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 9 end error: ", p), err)
 }
 
 func (p *DecideReq) String() string {

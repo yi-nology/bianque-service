@@ -95,6 +95,11 @@ const (
 // 决策权=会话属主或 admin（handler ask_user 分支）。
 const RequestTypeAskUser = "ask_user"
 
+// RequestTypePlan 计划方案单（批F1）：「方案先出后批」闭环的类型语义——引擎归一
+// （plan.normalizePlanRequestType）的最终缺省值，审批面 Submit 兜底与 decide execute
+// 校验共用同一字面单源。
+const RequestTypePlan = "plan"
+
 // 告警行状态（bq_alert.status）：received（占坑待接待）→ creating（认领在途，会话
 // 未建成）→ session_created（已接待）/ merged（风暴合并进既有会话）/ correlated
 // （批次九十一关联降噪：同拓扑键窗口内挂组进既有会话）。resolveLoser 的 CAS 认领以

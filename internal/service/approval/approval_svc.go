@@ -271,11 +271,22 @@ func (s *ApprovalSvc) Submit(ctx context.Context, sess *model.Session, step *mod
 		}
 	}
 	planJSON := repo.MustPayload(plan)
+	// 批F1 批724 案底兜底（sess-1120-vc2ezmxx / sess-1126-vdr34ukn）：上游对空
+	// request_type 以「case_id/request_type 不能为空」400 打死整轮（会话 failed、
+	// 审批环节永挂）。引擎侧归一（plan.normalizePlanRequestType）已覆盖两条提审
+	// 路径，这里是**审批面唯一收口点的最后防线**：任何未来路径/回归把空值送进来，
+	// 落缺省 plan（与引擎归一最终缺省同口径）而不是 400。类型语义单源=model.RequestTypePlan。
+	reqType := strings.TrimSpace(plan.RequestType)
+	if reqType == "" {
+		reqType = model.RequestTypePlan
+		log.Printf("[approval] WARN 提审报告缺 request_type，审批面兜底缺省 %s（引擎归一缺位，排查提审路径）: session=%s case=%s",
+			reqType, sess.SessionID, sess.CaseID)
+	}
 	id, err := s.svc.Submit(ctx, gapproval.SubmitInput{
 		CaseID:            sess.CaseID,
 		SessionID:         sess.SessionID,
 		StepID:            step.ID,
-		RequestType:       plan.RequestType,
+		RequestType:       reqType,
 		RiskLevel:         riskLevel,
 		PlanReport:        planJSON,
 		LLMRiskAssessment: llmAssessment,
@@ -329,7 +340,24 @@ func ExpiredFor(a *model.Approval, decision string) bool {
 // Decide 审批决策（API 入口）：仅 pending 可迁移（条件 UPDATE，§5.3）；
 // approve 时签发一次性执行 token（明文仅入引擎内存）。上游执行全部守卫
 // （分离/L4 双确认/过期），本函数只做错误信封翻译。
-func (s *ApprovalSvc) Decide(ctx context.Context, approvalID, decision, by, note, confirmPhrase string, approvedSteps []int) (bool, error) {
+//
+// execute 为可变参（批F1）：plan 档「批准并执行」意图。可变参形态保住 26 处存量
+// 调用点零改动；deny-by-default——缺省（不传/false）=现状仅认可方案不执行。
+// 仅 request_type=plan 的单受理：非 plan 单传 true → 400 + REQ_INVALID；校验在
+// 上游 CAS 之前（拒绝不留半截状态）。意图落 bq_event 投影（与批C3 delegate 同款
+// 零 DDL 纪律），引擎 plan.go 获批分支据此走 ExecuteAndVerify 或 FinalizePlanOnly。
+func (s *ApprovalSvc) Decide(ctx context.Context, approvalID, decision, by, note, confirmPhrase string, approvedSteps []int, execute ...bool) (bool, error) {
+	wantExec := len(execute) > 0 && execute[0]
+	if wantExec {
+		a, err := repo.GetApproval(ctx, s.db, approvalID)
+		if err != nil {
+			return false, err
+		}
+		if a.RequestType != model.RequestTypePlan {
+			return false, errcode.New(errcode.ReqInvalid, 400,
+				"execute 仅受理计划方案单（request_type=plan），本单类型 "+a.RequestType)
+		}
+	}
 	ok, err := s.svc.Decide(ctx, approvalID, gapproval.Status(decision), by, note, confirmPhrase)
 	if err != nil {
 		return false, translateApprovalErr(err)
@@ -339,6 +367,16 @@ func (s *ApprovalSvc) Decide(ctx context.Context, approvalID, decision, by, note
 	if ok && decision == "approved" && len(approvedSteps) > 0 {
 		if jerr := s.persistApprovedSteps(ctx, approvalID, approvedSteps); jerr != nil {
 			return ok, jerr
+		}
+	}
+	// 批F1「批准并执行」意图投影：CAS 成功且单据真到 approved 终态才落帧——
+	// L4 首确认同样 ok=true 但单仍 pending（非终态），重读行判终态防意图帧抢跑；
+	// 决策失败（他方已决/过期）不落帧。帧先于引擎唤醒返回落定为主路径，引擎侧
+	// 读取另有有界重试兜窄窗竞态（plan.planExecuteRequested）。
+	if ok && wantExec && decision == "approved" {
+		if a, gerr := repo.GetApproval(ctx, s.db, approvalID); gerr == nil && a.Status == model.ApprovalApproved {
+			s.emit(a, a.StepID, events.KindApprovalExecuteRequested, "info",
+				map[string]any{"approval_id": approvalID, "by": by})
 		}
 	}
 	return ok, nil

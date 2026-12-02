@@ -159,7 +159,16 @@
   （internal/im Manager 消费侧 RequirementHook，SessionAPI 面零变更；msg.MsgID 为空跳过=
   无稳定身份不做弱幂等）
 
-### 0.3.4 补充钉实（§8.6 之外的新事实）
+### 0.3.4 M1c 判据表交付与现状正名（2026-12-02 批743）
+
+§4.3 重写后的交付面收敛为「成文+钉死+正名」（实查证明大部分硬边界**已存在**）：
+
+- **判据表成文**：docs/POLICY_MODE_MATRIX.md——四档一句话文案基准（前端照抄）+ mode×risk 全格矩阵 + 执行/工具面裁决 + 硬边界八条（H1-H8 逐条代码证据+钉位）+超时催办正名+灰区仲裁器 v1 未接线留痕
+- **契约测试**：internal/agents/policy_matrix_contract_test.go——**mode×risk 全格**钉死（14 格）对真实 seed 基座×上游矩阵；L4 全模式不代批（H1）+阈值钉 seed（H7：auto=2/full=3）+执行/工具面（H8 红线 nil/true/false 三态）
+- **正名（G42/F26 实查结论）**：①审批超时=deny-by-default 三层**已存在**（ExpiredFor+AwaitDecision 惰性收敛+repo expires_at 过滤），M1c 无超时面新增；②**催办已存在**（SweepUnnotifiedRequests：创建实时卡+10min 补推卡=30min TTL 的到期前位点，每单两卡，失败不落标记下轮重推）——G42 交付口径由既有面满足；③**分离钳制可读文案已存在**（session_meta.go:224-226，403+指路文案「plan/confirm 不触放行可切，或请管理员关闭分离开关」；创建面同法钳制），切档 warn 级审计事件已有；④硬边界存量钉厚（L4 双确认/DecideSystem 拒 L4/过期单拒批/GrantSession L4 拒——approval_l4_test/decidesystem_test/gap_test 五文件）
+- 审计门装配证据（run.go:1329）：LoadOverrides(seed 落盘副本)+clamp 只降不升+fail-fast；灰区仲裁器 LLMArbiter 配置存在 v1 未接线（nil=fail-safe 升人审，M0 #7 裁定不提 issue）
+
+### 0.3.5 补充钉实（§8.6 之外的新事实）
 
 - 前端仓批B3/C3/C5/C6 已适配批B1 {items,next_cursor} 破坏性变更与 delegate UI（前端 main 已推），后端+前端契约同窗成立。
 - 批740 台账行 65529c1d 记录十七任务终审闭环；本程序 M1a 验收=继承批740 验收（全量 0 FAIL+lint 0+43 实弹契约指纹）。

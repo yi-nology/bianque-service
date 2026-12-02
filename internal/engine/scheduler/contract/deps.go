@@ -164,6 +164,11 @@ type Deps struct {
 	// 每轮消费待注入附件（文本内联、图片/二进制报名字）。接口定义在本包——engine 不得
 	// 依赖 service（架构红线），实现在 AttachmentSvc；nil=附件面未装配（tests 直构语义不变）。
 	Attachments AttachmentInjector
+	// Mentions @ 引用标记检索渲染面（M1b-2，service issue #17；nil=关闭）：
+	// 轮次启动解析输入中的 [@type:name] 标记（词表闭集 skill|knowledge|file，
+	// 专家=钉扎语义不走标记），按类型检索资源内容渲染注入块拼 LLM 面——
+	// 路由面仍用原始输入（与附件块同纪律）。解析器单源=本包 mention.go。
+	Mentions MentionResolver
 	// 编目强制门（批次九十四，conf approval.curated_only）：true=执行类方案必须引用
 	// 已装包的编目变更块（recommendation.change_ref），自由 steps 处方拒绝提审。
 	CuratedOnly bool

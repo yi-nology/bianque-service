@@ -12,7 +12,6 @@ import (
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
 
-	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 )
 
@@ -118,6 +117,6 @@ func (f fakeKB) Retrieve(_ context.Context, _ string, _ int, _ rag.Filter) ([]ra
 	return []rag.Chunk{{Content: "chunk-one"}, {Content: "chunk-two"}}, nil
 }
 
-func mkRef(typ, name string) contract.MentionRef {
-	return contract.MentionRef{Type: typ, Name: name}
+func mkRef(typ, name string) MentionRef {
+	return MentionRef{Type: typ, Name: name}
 }

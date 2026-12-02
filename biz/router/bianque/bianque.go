@@ -139,14 +139,6 @@ func Register(r *server.Hertz) {
 				_name.GET("/user-config", append(_getpluginuserconfigMw(), bianque.GetPluginUserConfig)...)
 				_name.POST("/user-config", append(_setpluginuserconfigMw(), bianque.SetPluginUserConfig)...)
 			}
-			// DO NOT DELETE: HANDWRITTEN_ROUTE get /api/v1/overview/activity
-			// GetOverviewActivity 手写 SSE 路由（批次四百二十一登记例外）：刻意不在 IDL 声明
-			// （帧是逐条活动记录非总览视图），hz update 不会生成——须在此显式挂回，否则
-			// 契约门禁 TestHandWrittenRoutesRegistered 红（批421/610/644/648/681 五次 + 批681 合并期
-			// 并行会话再跑 idl-gen 第六次实弹：跑 idl-gen 即被删；批701/702 又两度复发；批B1 第七次
-			// 复发；批B4 第八次复发；批B5 验闸实弹第九次复发（闸当场抓红）——批B5 起三保险终结
-			// 此病：①本标准标记行 ②Makefile idl-gen 末尾契约测试闸 ③DONE_CHECKLIST §2.9 步骤）。
-			_overview.GET("/activity", append(_getoverviewactivityMw(), bianque.GetOverviewActivity)...)
 			_v1.GET("/requirements", append(_listrequirementsMw(), bianque.ListRequirements)...)
 			_requirements := _v1.Group("/requirements", _requirementsMw()...)
 			_requirements.GET("/board", append(_getrequirementboardMw(), bianque.GetRequirementBoard)...)

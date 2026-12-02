@@ -17,15 +17,54 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 
 	rag "github.com/oagentkit/rag"
 	akskill "github.com/oagentkit/skillkit/skill"
 	"gorm.io/gorm"
 
-	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
 )
+
+// MentionRef 一个已解析的引用标记（Type 闭集见 MentionTypes）。
+type MentionRef struct {
+	Type string // skill | knowledge | file
+	Name string // 标记名段（非空；前后空白已裁）
+}
+
+// MentionTypes 标记类型词表（闭集）。新增类型=扩表+Resolve 适配+本注释同步。
+// 专家不在词表：@专家=运行中钉扎快捷面（既有语义），不走消息标记（spec 0.3.5A）。
+var MentionTypes = map[string]bool{
+	"skill":     true,
+	"knowledge": true,
+	"file":      true,
+}
+
+// mentionRe [@type:name] 形态：type 限词表成员（解析即校验）；name 段禁定界符
+// [ ] 与换行。
+var mentionRe = regexp.MustCompile(`\[@(skill|knowledge|file):([^\[\]\r\n]+)\]`)
+
+// ParseMentions 解析输入中的全部引用标记（出现序；去重由 RenderBlock 负责）。
+// fail-open：未知 type/空名段不产出，原文透传——标记是只读增强面。
+func ParseMentions(input string) []MentionRef {
+	if !strings.Contains(input, "[@") {
+		return nil
+	}
+	ms := mentionRe.FindAllStringSubmatch(input, -1)
+	if len(ms) == 0 {
+		return nil
+	}
+	out := make([]MentionRef, 0, len(ms))
+	for _, m := range ms {
+		name := strings.TrimSpace(m[2])
+		if name == "" {
+			continue
+		}
+		out = append(out, MentionRef{Type: m[1], Name: name})
+	}
+	return out
+}
 
 // InjectMaxBytes 单附件注入文本上限（与附件面 ConsumeForRound 同量级缺省）。
 const InjectMaxBytes = 48 * 1024
@@ -47,7 +86,7 @@ func New(db *gorm.DB, skills *akskill.Library, kb rag.KnowledgeService, attachme
 }
 
 // Resolve 单引用渲染（contract.MentionResolver）。
-func (s *Svc) Resolve(ctx context.Context, sessionID string, ref contract.MentionRef) (string, error) {
+func (s *Svc) Resolve(ctx context.Context, sessionID string, ref MentionRef) (string, error) {
 	switch ref.Type {
 	case "skill":
 		return s.resolveSkill(ref.Name), nil
@@ -63,11 +102,11 @@ func (s *Svc) Resolve(ctx context.Context, sessionID string, ref contract.Mentio
 // RenderBlock 整输入解析+渲染：无标记=空串（调用方跳过拼接）；单 ref 失败=占位行；
 // 同类同名重复标记去重（首现渲染）。
 func (s *Svc) RenderBlock(ctx context.Context, sessionID, input string) string {
-	refs := contract.ParseMentions(input)
+	refs := ParseMentions(input)
 	if len(refs) == 0 {
 		return ""
 	}
-	seen := map[contract.MentionRef]bool{}
+	seen := map[MentionRef]bool{}
 	var b strings.Builder
 	n := 0
 	for _, ref := range refs {

@@ -9,10 +9,29 @@ package scheduler
 import (
 	"context"
 
+	"fmt"
+
 	"github.com/oekit/pkg/errors"
 
 	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/rerun"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
+)
+
+// 可判别错误面（服务层映射 4xx；其余按 500）。
+var (
+	ErrNoChainRun    = errors.New("rerun: 会话无链执行记录")
+	ErrChainNotReady = errors.New("rerun: 链不在当前装配或非图模型")
+)
+
+// 服务层经 facade 消费（archcheck service-engine-facade-only）：重跑计划的类型与
+// 可判别错误在此转出，服务层不直连 rerun 子包。
+type RerunPlan = rerun.Plan
+
+var (
+	// ErrRerunInvalidMode 重跑模式非法（reopen|force）。
+	ErrRerunInvalidMode = rerun.ErrInvalidMode
+	// ErrRerunTargetNotInGraph 目标节点不在编排图内。
+	ErrRerunTargetNotInGraph = rerun.ErrTargetNotInGraph
 )
 
 // RerunPlan 计算会话中某节点的重跑计划。
@@ -31,21 +50,26 @@ func (s *Scheduler) RerunPlan(ctx context.Context, sessionID, target, mode strin
 		return nil, err
 	}
 	if chainSlug == "" {
-		return nil, errors.Newf("rerun: 会话 %s 无链执行记录（chain_node 事件为空）", sessionID)
+		return nil, fmt.Errorf("%w: session=%s", ErrNoChainRun, sessionID)
 	}
 	ch := s.d().Chains[chainSlug]
 	if ch == nil || ch.Graph == nil {
-		return nil, errors.Newf("rerun: 链 %s 不在当前装配或非图模型", chainSlug)
+		return nil, fmt.Errorf("%w: chain=%s", ErrChainNotReady, chainSlug)
 	}
 	runStatus := ""
 	if sess, err := repo.GetSession(ctx, db, sessionID); err == nil {
 		runStatus = sess.Status
 	}
-	return rerun.Build(rerun.Request{
+	plan, err := rerun.Build(rerun.Request{
 		Nodes:      rerun.NodesFromGraph(ch.Graph),
 		NodeStatus: states,
 		RunStatus:  runStatus,
 		Target:     target,
 		Mode:       rerun.Mode(mode),
 	})
+	if err != nil {
+		return nil, err
+	}
+	plan.ChainSlug = chainSlug
+	return plan, nil
 }

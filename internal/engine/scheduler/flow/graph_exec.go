@@ -328,6 +328,7 @@ func (e *Engine) execGraphWith(ctx context.Context, sess *model.Session, topID *
 			}
 			if res.resumeRep != nil {
 				e.recordChainResume(sess, st, nodeID, res.resumeRef, res.resumeRep)
+				e.recordChainNodeResult(sess, ch.Slug, nodeID, res.status, res.resumeRef, res.resumeRep)
 			}
 			if len(res.unresolved) > 0 {
 				e.c.Publisher().Pub(sess.SessionID, sess.CaseID, nil, EventChainNodeVarUnresolved, "warn",

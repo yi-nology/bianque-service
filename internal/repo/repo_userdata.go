@@ -283,6 +283,7 @@ func userDataRegistry(db *gorm.DB) *privacy.Registry {
 		{"bq_session_todo", &model.SessionTodo{}, "session_id"},
 		{"bq_session_grant", &model.SessionGrant{}, "session_id"},
 		{"bq_session_share", &model.SessionShare{}, "session_id"},
+		{"bq_chain_node_result", &model.ChainNodeResult{}, "session_id"},
 		{"bq_memory_atom", &model.MemoryAtom{}, "source_session_id"}, // 会话衍生记忆
 	} {
 		mdl, col := t.model, t.col

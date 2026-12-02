@@ -27,7 +27,7 @@ func rerunTestDB(t *testing.T) *gorm.DB {
 	}
 	sqlDB, _ := db.DB()
 	sqlDB.SetMaxOpenConns(1)
-	if err := db.AutoMigrate(&model.EngineEvent{}, &model.Session{}); err != nil {
+	if err := db.AutoMigrate(&model.Event{}, &model.Session{}); err != nil {
 		t.Fatalf("迁移失败: %v", err)
 	}
 	return db
@@ -36,8 +36,8 @@ func rerunTestDB(t *testing.T) *gorm.DB {
 func chainNodeEvent(t *testing.T, db *gorm.DB, sessionID, nodeID, status string) {
 	t.Helper()
 	payload := `{"chain":"workflow/custom/demo","node_id":"` + nodeID + `","status":"` + status + `"}`
-	if err := db.Create(&model.EngineEvent{
-		SessionID: sessionID, Type: eventbus.EventChainNode, Payload: payload, OccurredAt: time.Now(),
+	if err := db.Create(&model.Event{
+		SessionID: sessionID, Type: eventbus.EventChainNode, Payload: []byte(payload), CreatedAt: time.Now(),
 	}).Error; err != nil {
 		t.Fatalf("插事件失败: %v", err)
 	}

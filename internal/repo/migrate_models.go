@@ -31,6 +31,7 @@ func migrateModels() []any {
 		&model.SessionCompact{},
 		&model.RequestSnapshot{},
 		&model.ChainResume{},
+		&model.ChainNodeResult{},
 		&model.InstanceHeartbeat{},
 		&model.Feedback{},
 		&model.AdmissionLog{},

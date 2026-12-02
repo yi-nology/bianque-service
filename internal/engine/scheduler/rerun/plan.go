@@ -82,11 +82,13 @@ type Anomaly struct {
 
 // Plan 计划结果（kernel Plan 的宿主视图）。
 type Plan struct {
-	Target   string
-	Mode     Mode
-	Run      []string // 本次要执行的节点（含目标；Reopen 含级联后继）
-	Skip     []string // 本次不执行的节点（已完成且可信）
-	Reopened []string // 因显式重开被作废完成记录的节点（Reopen 目标+级联；Force 恒空）
+	// ChainSlug 计划所属链（调度层填充；纯 Build 不感知链名）。
+	ChainSlug string
+	Target    string
+	Mode      Mode
+	Run       []string // 本次要执行的节点（含目标；Reopen 含级联后继）
+	Skip      []string // 本次不执行的节点（已完成且可信）
+	Reopened  []string // 因显式重开被作废完成记录的节点（Reopen 目标+级联；Force 恒空）
 	// Anomalies 编排图/快照不一致（内核报告原样，不吞）。
 	Anomalies []Anomaly
 	// Blocked 内核拒绝给出可执行计划（未知状态/终态闸未豁免等）。

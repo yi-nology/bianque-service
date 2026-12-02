@@ -24,7 +24,7 @@ func chainEventDB(t *testing.T) *gorm.DB {
 	}
 	sqlDB, _ := db.DB()
 	sqlDB.SetMaxOpenConns(1)
-	if err := db.AutoMigrate(&model.EngineEvent{}); err != nil {
+	if err := db.AutoMigrate(&model.Event{}); err != nil {
 		t.Fatalf("迁移失败: %v", err)
 	}
 	return db
@@ -34,8 +34,8 @@ func TestLatestChainNodeStates(t *testing.T) {
 	db := chainEventDB(t)
 	ins := func(sessionID, payload string) {
 		t.Helper()
-		if err := db.Create(&model.EngineEvent{
-			SessionID: sessionID, Type: eventbus.EventChainNode, Payload: payload, OccurredAt: time.Now(),
+		if err := db.Create(&model.Event{
+			SessionID: sessionID, Type: eventbus.EventChainNode, Payload: []byte(payload), CreatedAt: time.Now(),
 		}).Error; err != nil {
 			t.Fatalf("插事件失败: %v", err)
 		}

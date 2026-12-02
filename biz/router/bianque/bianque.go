@@ -69,6 +69,13 @@ func Register(r *server.Hertz) {
 			_chains.POST("/update", append(_updatechainMw(), bianque.UpdateChain)...)
 			_chains.POST("/validate", append(_validatechainspecMw(), bianque.ValidateChainSpec)...)
 			_chains.GET("/var-keys", append(_getchainvarkeysMw(), bianque.GetChainVarKeys)...)
+			{
+				_chain_id := _chains.Group("/:chain_id", _chain_idMw()...)
+				_chain_id.POST("/draft", append(_savechaindraftMw(), bianque.SaveChainDraft)...)
+				_chain_id.POST("/publish", append(_publishchainMw(), bianque.PublishChain)...)
+				_chain_id.POST("/rollback", append(_rollbackchainMw(), bianque.RollbackChain)...)
+				_chain_id.GET("/versions", append(_getchainversionsMw(), bianque.GetChainVersions)...)
+			}
 			_v1.GET("/credential-types", append(_listcredentialtypesMw(), bianque.ListCredentialTypes)...)
 			_v1.GET("/credentials", append(_listcredentialsMw(), bianque.ListCredentials)...)
 			_credentials := _v1.Group("/credentials", _credentialsMw()...)
@@ -121,8 +128,8 @@ func Register(r *server.Hertz) {
 			// （帧是逐条活动记录非总览视图），hz update 不会生成——须在此显式挂回，否则
 			// 契约门禁 TestHandWrittenRoutesRegistered 红（批421/610/644/648/681 五次 + 批681 合并期
 			// 并行会话再跑 idl-gen 第六次实弹：跑 idl-gen 即被删；批701/702 又两度复发；批B1 第七次
-			// 复发；批B4 第八次复发；批B5 验闸实弹第九次复发（闸当场抓红）；批F1 第十次复发；
-			// M3-A 第十一次；M3-C3 第十二次（每轮闸均当场抓红）——三保险持续生效：
+			// 复发；批B4 第八次复发；批B5 验闸实弹第九次复发（闸当场抓红）；批F1 第十次；
+			// M3-A 第十一次；M3-C3 第十二次；M4-B 第十三次（每轮闸均当场抓红）——三保险持续生效：
 			// ①本标准标记行 ②Makefile idl-gen 末尾契约测试闸 ③DONE_CHECKLIST §2.9 步骤）。
 			_overview.GET("/activity", append(_getoverviewactivityMw(), bianque.GetOverviewActivity)...)
 			_v1.POST("/packs", append(_createpackMw(), bianque.CreatePack)...)

@@ -7530,3 +7530,164 @@ func RerunSessionNode(ctx context.Context, c *app.RequestContext) {
 	}
 	mw.SuccessResp(c, out)
 }
+
+// toChainRevisionWire 服务修订视图 → thrift wire。
+func toChainRevisionWire(r service.ChainRevisionView) *chain.ChainRevisionView {
+	out := &chain.ChainRevisionView{
+		Rev: int32(r.Rev), Hash: r.Hash, State: r.State,
+		CreatedAt: r.CreatedAt.UTC().Format(time.RFC3339),
+	}
+	if r.Note != "" {
+		n := r.Note
+		out.Note = &n
+	}
+	if r.CreatedBy != "" {
+		b := r.CreatedBy
+		out.CreatedBy = &b
+	}
+	return out
+}
+
+// toChainVersionsWire 服务版本总览 → thrift wire（非 optional list 恒空数组）。
+func toChainVersionsWire(v *service.ChainVersionInfo) *chain.ChainVersionsView {
+	out := &chain.ChainVersionsView{
+		ChainID: v.ChainID, PublishedRev: int32(v.PublishedRev),
+		LiveHash: v.LiveHash, Drifted: v.Drifted,
+		Revisions: make([]*chain.ChainRevisionView, 0, len(v.Revisions)),
+	}
+	if v.PublishedHash != "" {
+		h := v.PublishedHash
+		out.PublishedHash = &h
+	}
+	for _, r := range v.Revisions {
+		out.Revisions = append(out.Revisions, toChainRevisionWire(r))
+	}
+	return out
+}
+
+// GetChainVersions 版本总览（M4-B）：发布指针/漂移/修订清单（rev 倒序）。
+// @router /api/v1/chains/:chain_id/versions [GET]
+func GetChainVersions(ctx context.Context, c *app.RequestContext) {
+	if blockedShareReader(ctx, c) {
+		return
+	}
+	if !requireLogin(ctx, c) {
+		return
+	}
+	var req chain.ChainVersionsReq
+	if !bindReq(c, &req, "请求参数非法") {
+		return
+	}
+	tpl, err := deps.Chains.GetByID(ctx, req.ChainID)
+	if err != nil {
+		failCoded(ctx, c, err)
+		return
+	}
+	if !chainManageGuard(ctx, c, tpl) {
+		return
+	}
+	info, err := deps.Chains.ChainVersions(ctx, req.ChainID)
+	if err != nil {
+		failCoded(ctx, c, err)
+		return
+	}
+	mw.SuccessResp(c, toChainVersionsWire(info))
+}
+
+// SaveChainDraft 保存草稿修订（M4-B）：只写修订行，不切换运行时读取面；同内容幂等。
+// @router /api/v1/chains/:chain_id/draft [POST]
+func SaveChainDraft(ctx context.Context, c *app.RequestContext) {
+	if blockedShareReader(ctx, c) {
+		return
+	}
+	if !requireLogin(ctx, c) {
+		return
+	}
+	var req chain.ChainSaveDraftReq
+	if !bindReq(c, &req, "请求体非法") {
+		return
+	}
+	tpl, err := deps.Chains.GetByID(ctx, req.ChainID)
+	if err != nil {
+		failCoded(ctx, c, err)
+		return
+	}
+	if !chainManageGuard(ctx, c, tpl) {
+		return
+	}
+	note := ""
+	if req.Note != nil {
+		note = *req.Note
+	}
+	row, _, err := deps.Chains.SaveDraft(ctx, req.ChainID, req.SpecYaml, note, viewerOf(c).Identity)
+	if err != nil {
+		failCoded(ctx, c, err)
+		return
+	}
+	mw.SuccessResp(c, toChainRevisionWire(service.ChainRevisionView{
+		Rev: row.Rev, Hash: row.Hash, State: row.State, Note: row.Note,
+		CreatedBy: row.CreatedBy, CreatedAt: row.CreatedAt,
+	}))
+}
+
+// PublishChain 发布修订（M4-B）：rev 缺省=最新；重复发布幂等；发布切换 template.Spec。
+// @router /api/v1/chains/:chain_id/publish [POST]
+func PublishChain(ctx context.Context, c *app.RequestContext) {
+	if blockedShareReader(ctx, c) {
+		return
+	}
+	if !requireLogin(ctx, c) {
+		return
+	}
+	var req chain.ChainPublishReq
+	if !bindReq(c, &req, "请求体非法") {
+		return
+	}
+	tpl, err := deps.Chains.GetByID(ctx, req.ChainID)
+	if err != nil {
+		failCoded(ctx, c, err)
+		return
+	}
+	if !chainManageGuard(ctx, c, tpl) {
+		return
+	}
+	rev := 0
+	if req.Rev != nil {
+		rev = int(*req.Rev)
+	}
+	info, err := deps.Chains.PublishRevision(ctx, req.ChainID, rev, viewerOf(c).Identity)
+	if err != nil {
+		failCoded(ctx, c, err)
+		return
+	}
+	mw.SuccessResp(c, toChainVersionsWire(info))
+}
+
+// RollbackChain 回滚到历史修订（M4-B）：rev 必填；语义=发布旧修订（旧 published 归档）。
+// @router /api/v1/chains/:chain_id/rollback [POST]
+func RollbackChain(ctx context.Context, c *app.RequestContext) {
+	if blockedShareReader(ctx, c) {
+		return
+	}
+	if !requireLogin(ctx, c) {
+		return
+	}
+	var req chain.ChainRollbackReq
+	if !bindReq(c, &req, "请求体非法") {
+		return
+	}
+	tpl, err := deps.Chains.GetByID(ctx, req.ChainID)
+	if err != nil {
+		failCoded(ctx, c, err)
+		return
+	}
+	if !chainManageGuard(ctx, c, tpl) {
+		return
+	}
+	info, err := deps.Chains.RollbackRevision(ctx, req.ChainID, int(req.Rev), viewerOf(c).Identity)
+	if err != nil {
+		failCoded(ctx, c, err)
+		return
+	}
+	mw.SuccessResp(c, toChainVersionsWire(info))
+}

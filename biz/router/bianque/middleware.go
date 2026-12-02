@@ -1592,3 +1592,28 @@ func _rerunsessionnodeMw() []app.HandlerFunc {
 	// your code...
 	return nil
 }
+
+func _chain_idMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _savechaindraftMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _publishchainMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _rollbackchainMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _getchainversionsMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}

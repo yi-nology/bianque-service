@@ -541,6 +541,12 @@ service BianqueAPI {
     // 自然语言草稿：工作流编排生成（LLM 产 YAML→ValidateSpec 全量校验不落库；ok 走 DAG 编辑器预填人工审阅）
     chain.ChainNlDraftView NlChainDraft(1: chain.ChainNlDraftReq req) (api.post="/api/v1/chains/nl-draft")
 
+    // 工作流版本（M4-B，spec §6.1）：草稿只写修订行；发布/回滚切换运行时读取面。
+    chain.ChainVersionsView GetChainVersions(1: chain.ChainVersionsReq req) (api.get="/api/v1/chains/:chain_id/versions")
+    chain.ChainRevisionView SaveChainDraft(1: chain.ChainSaveDraftReq req) (api.post="/api/v1/chains/:chain_id/draft")
+    chain.ChainVersionsView PublishChain(1: chain.ChainPublishReq req) (api.post="/api/v1/chains/:chain_id/publish")
+    chain.ChainVersionsView RollbackChain(1: chain.ChainRollbackReq req) (api.post="/api/v1/chains/:chain_id/rollback")
+
     // 变量键表（批次四百二十一）：下游可引用的产出键权威表（后端单一事实源导出，控制台消费）
     chain.ChainVarKeysView GetChainVarKeys() (api.get="/api/v1/chains/var-keys")
 

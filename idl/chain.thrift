@@ -189,3 +189,46 @@ struct StaleChainImpactView {
 struct StaleChainImpactsView {
     1: list<StaleChainImpactView> impacts (api.json="impacts") // 体检结果（空=无受影响链）
 }
+
+// ── 工作流版本（M4-B，spec §6.1）──
+//
+// 草稿保存只写修订行；发布/回滚把目标修订写回运行时读取面（template.Spec）。
+// drifted=liveHash(template.Spec) 与已发布修订哈希不等（legacy 直改/DB 手改显形）。
+struct ChainRevisionView {
+    1: i32 rev                 (api.json="rev")
+    2: string hash             (api.json="hash")
+    3: string state            (api.json="state")     // draft|published|archived
+    4: optional string note    (api.json="note")
+    5: optional string created_by (api.json="created_by")
+    6: string created_at       (api.json="created_at")
+}
+
+struct ChainVersionsView {
+    1: string chain_id         (api.json="chain_id")
+    2: i32 published_rev       (api.json="published_rev")     // 0=从未发布
+    3: string live_hash        (api.json="live_hash")
+    4: optional string published_hash (api.json="published_hash")
+    5: bool drifted            (api.json="drifted")
+    6: list<ChainRevisionView> revisions (api.json="revisions")
+}
+
+struct ChainVersionsReq {
+    1: required string chain_id (api.path="chain_id")
+}
+
+struct ChainSaveDraftReq {
+    1: required string chain_id (api.path="chain_id")
+    2: string spec_yaml         (api.json="spec_yaml")
+    3: optional string note     (api.json="note")
+}
+
+struct ChainPublishReq {
+    1: required string chain_id (api.path="chain_id")
+    2: optional i32 rev         (api.json="rev")       // 缺省=最新修订
+}
+
+struct ChainRollbackReq {
+    1: required string chain_id (api.path="chain_id")
+    2: i32 rev                  (api.json="rev")       // 必填（回滚目标）
+}
+

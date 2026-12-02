@@ -7492,3 +7492,41 @@ func RunnerHeartbeat(ctx context.Context, c *app.RequestContext) {
 	}
 	mw.SuccessResp(c, &runner.RunnerHeartbeatResp{Runner: toRunnerView(v)})
 }
+
+// RerunSessionNode 节点级重跑（M3-C3，kernel#561）：仅终态会话；reopen=目标+依赖闭包
+// 级联后继、force=仅目标复用其余产物。执行面（种子/重开/同输入再跑）在服务层原子完成，
+// 本响应回显计划（run/skip/reopened）——前端按此展示「将重跑哪些节点」。
+// @router /api/v1/sessions/:session_id/rerun-node [POST]
+func RerunSessionNode(ctx context.Context, c *app.RequestContext) {
+	if blockedShareReader(ctx, c) {
+		return
+	}
+	if !requireLogin(ctx, c) {
+		return
+	}
+	var req session.RerunNodeReq
+	if !bindReq(c, &req, "请求体非法") {
+		return
+	}
+	plan, err := deps.Sessions.RerunNode(ctx, req.SessionID,
+		strings.TrimSpace(req.NodeID), strings.TrimSpace(req.Mode), viewerOf(c))
+	if err != nil {
+		failCoded(ctx, c, err)
+		return
+	}
+	// 非 optional list 的生产者恒返回空数组（batch613 案底：nil→null 会让前端 iterate 崩）
+	out := &session.RerunNodeView{
+		SessionID: req.SessionID,
+		ChainSlug: plan.ChainSlug,
+		NodeID:    plan.Target,
+		Mode:      string(plan.Mode),
+		Run:       append(make([]string, 0, len(plan.Run)), plan.Run...),
+		Skip:      append(make([]string, 0, len(plan.Skip)), plan.Skip...),
+		Reopened:  append(make([]string, 0, len(plan.Reopened)), plan.Reopened...),
+		Anomalies: make([]string, 0, len(plan.Anomalies)),
+	}
+	for _, a := range plan.Anomalies {
+		out.Anomalies = append(out.Anomalies, strings.TrimSpace(fmt.Sprintf("%s: %s %s", a.Kind, a.Step, a.Detail)))
+	}
+	mw.SuccessResp(c, out)
+}

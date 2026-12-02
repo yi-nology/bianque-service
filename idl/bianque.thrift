@@ -221,6 +221,9 @@ service BianqueAPI {
     // 挂/摘团队（批次二百四十前端面；属主或 admin，非 admin 须本队成员；团队日配额在服务层）
     session.SetSessionTeamView SetSessionTeam(1: session.SetSessionTeamReq req) (api.post="/api/v1/sessions/:session_id/team")
 
+    // 节点级重跑（M3-C3，kernel#561）：仅终态会话；reopen=级联后继、force=仅目标。
+    session.RerunNodeView RerunSessionNode(1: session.RerunNodeReq req) (api.post="/api/v1/sessions/:session_id/rerun-node")
+
     // 诊断质量反馈（批次四十七，对标 ZCode feedback 现场预填；匿名可提交，creator
     // 取请求身份）
     feedback.CreateFeedbackView CreateFeedback(1: feedback.CreateFeedbackReq req) (api.post="/api/v1/sessions/:session_id/feedback")

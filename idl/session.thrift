@@ -520,3 +520,26 @@ struct EvStepFinished {
     1: string agent     (api.json="agent")
     2: string status    (api.json="status")
 }
+
+// ── 节点级重跑（M3-C3，kernel#561 Reopen/ForceRun 的计划面出口）──
+//
+// 仅终态会话：reopen=目标+内核依赖闭包级联后继（Reopened 显形）；force=仅目标、
+// 其余复用节点产物。执行面（种子续跑/重开会话/同输入再跑）在服务层原子完成，
+// 本响应回显计划（run/skip/reopened）供前端展示「将重跑哪些节点」。
+struct RerunNodeReq {
+    1: string session_id (api.path="session_id")
+    2: string node_id    (api.json="node_id")                  // 目标节点 ID（图内）
+    3: string mode       (api.json="mode")                     // reopen|force
+}
+
+struct RerunNodeView {
+    1: string session_id  (api.json="session_id")
+    2: string chain_slug  (api.json="chain_slug")
+    3: string node_id     (api.json="node_id")
+    4: string mode        (api.json="mode")
+    5: list<string> run      (api.json="run")                  // 本次执行节点（含目标）
+    6: list<string> skip     (api.json="skip")                 // 复用产物的已完成节点
+    7: list<string> reopened (api.json="reopened")             // 被作废完成记录的节点（force 恒空）
+    8: list<string> anomalies (api.json="anomalies")           // 内核不一致报告（扁平串，不吞）
+}
+

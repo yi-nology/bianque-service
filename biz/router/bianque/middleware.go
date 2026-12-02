@@ -1587,3 +1587,8 @@ func _runnerheartbeatMw() []app.HandlerFunc {
 	// your code...
 	return nil
 }
+
+func _rerunsessionnodeMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}

@@ -7498,14 +7498,14 @@ func RunnerHeartbeat(ctx context.Context, c *app.RequestContext) {
 // 本响应回显计划（run/skip/reopened）——前端按此展示「将重跑哪些节点」。
 // @router /api/v1/sessions/:session_id/rerun-node [POST]
 func RerunSessionNode(ctx context.Context, c *app.RequestContext) {
-	if blockedShareReader(ctx, c) {
-		return
-	}
-	if !requireLogin(ctx, c) {
-		return
-	}
 	var req session.RerunNodeReq
 	if !bindReq(c, &req, "请求体非法") {
+		return
+	}
+	// 高影响变更（重开会话+同输入再跑+消耗一次配额）：与 Cancel/Delete/队列操作同一条
+	// manageGuard（属主或 admin；分享读者 403；不存在 404）。此前只有 requireLogin，
+	// 任意登录用户可凭 session_id 重跑他人会话。
+	if !manageGuard(ctx, c, req.SessionID) {
 		return
 	}
 	plan, err := deps.Sessions.RerunNode(ctx, req.SessionID,

@@ -103,6 +103,11 @@ func applyEnvOverrides(c *Config) {
 	if v := os.Getenv("BQ_CREDENTIAL_KEY_COMMAND"); v != "" {
 		c.Credentials.KeyCommand = v
 	}
+	// 示例密钥豁免（安全评测纪律）：鉴权开启时沿用仓库示例 alert token 会拒启动；
+	// 容器部署免改配置文件即可显式放行（等值 security.allow_example_secrets: true）。
+	if v := os.Getenv("BQ_ALLOW_EXAMPLE_SECRETS"); v != "" {
+		c.Security.AllowExampleSecrets = v == "1" || strings.EqualFold(v, "true")
+	}
 	if v := os.Getenv("BQ_ANON_QUOTA"); v != "" {
 		if n, err := strconv.Atoi(v); err == nil && n >= 0 {
 			c.Auth.AnonQuota.DailyQuestions = &n

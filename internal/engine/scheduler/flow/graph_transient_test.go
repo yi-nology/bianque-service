@@ -9,13 +9,12 @@ import (
 	"syscall"
 	"testing"
 
-	mcpsdk "github.com/mark3labs/mcp-go/mcp"
-	"github.com/yi-nology/agent-harness/protocol"
-	"github.com/yi-nology/agent-harness/toolfail"
-
 	"git.enjoye.top/enjoydream/bianque/internal/agents"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
+	mcpsdk "github.com/mark3labs/mcp-go/mcp"
+	"github.com/oagentkit/guardx/toolfail"
+	"github.com/yi-nology/goagent-kernel/protocol"
 )
 
 // ─────────────────────────────────────────────────────────────────────────────

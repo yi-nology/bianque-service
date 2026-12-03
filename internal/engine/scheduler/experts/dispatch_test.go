@@ -6,23 +6,22 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
+	kdispatch "github.com/yi-nology/goagent-kernel/dispatch"
 	"strings"
 	"syscall"
 	"testing"
 	"testing/fstest"
-
-	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
 
 	"github.com/glebarez/sqlite"
 	mcpgk "github.com/mark3labs/mcp-go/mcp"
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
 
-	"github.com/yi-nology/agent-harness/protocol"
-	"github.com/yi-nology/agent-harness/toolfail"
-
 	"git.enjoye.top/enjoydream/bianque/internal/agents"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
+	"github.com/oagentkit/guardx/toolfail"
+	"github.com/yi-nology/goagent-kernel/protocol"
 )
 
 func TestDispatchPolicyEffective(t *testing.T) {
@@ -175,19 +174,19 @@ func TestDispatchErrorClassProtocolLayer(t *testing.T) {
 	// JSON-RPC 哨兵：参数非法 / 方法不存在。
 	// 上游判「不可重试」，但本仓的「重试」是**换专家**——换专家可能构造出正确参数、
 	// 可能改用别的工具 ⇒ 归 other（同域重试一次，不跨域），不是终态。
-	if got := dispatchErrorClass(fmt.Errorf("调用失败: %w", mcpgk.ErrInvalidParams)); got != dispatchOther {
+	if got := dispatchErrorClass(fmt.Errorf("调用失败: %w", mcpgk.ErrInvalidParams)); got != string(kdispatch.ClassOther) {
 		t.Fatalf("invalid_params 应为 other，得到 %s", got)
 	}
-	if got := dispatchErrorClass(fmt.Errorf("调用失败: %w", mcpgk.ErrMethodNotFound)); got != dispatchOther {
+	if got := dispatchErrorClass(fmt.Errorf("调用失败: %w", mcpgk.ErrMethodNotFound)); got != string(kdispatch.ClassOther) {
 		t.Fatalf("method_not_found 应为 other，得到 %s", got)
 	}
 	// 网络层：连接被拒 → 不可达 → transient。**不靠文案里的 refused**——中文文案
 	// 「连接被拒绝」会落 fatal 词表的「拒绝」，只有类型才判得对。
-	if got := dispatchErrorClass(fmt.Errorf("拉取失败: %w", syscall.ECONNREFUSED)); got != dispatchTransient {
+	if got := dispatchErrorClass(fmt.Errorf("拉取失败: %w", syscall.ECONNREFUSED)); got != string(kdispatch.ClassTransient) {
 		t.Fatalf("ECONNREFUSED 应为 transient，得到 %s", got)
 	}
 	// 类型压过文案：类型说瞬态、文案说权限 ⇒ 听类型的（文案会被改写，类型不会）。
-	if got := dispatchErrorClass(fmt.Errorf("凭证权限不足: %w", &timeoutErr{msg: "dial boom"})); got != dispatchTransient {
+	if got := dispatchErrorClass(fmt.Errorf("凭证权限不足: %w", &timeoutErr{msg: "dial boom"})); got != string(kdispatch.ClassTransient) {
 		t.Fatalf("类型应压过文案，应为 transient，得到 %s", got)
 	}
 }
@@ -202,7 +201,7 @@ func TestDispatchErrorClassProtocolLayer(t *testing.T) {
 // 「协议层会判 transient」两种特征：若判定面绕过宿主自报，结果会是 transient。
 func TestDispatchErrorClassSelfReportedNotRetryable(t *testing.T) {
 	err := notRetryableErr{err: &timeoutErr{msg: "dial boom"}}
-	if got := dispatchErrorClass(err); got != dispatchOther {
+	if got := dispatchErrorClass(err); got != string(kdispatch.ClassOther) {
 		t.Fatalf("自报不可重试应为 other（不得被协议层翻成 transient），得到 %s", got)
 	}
 }

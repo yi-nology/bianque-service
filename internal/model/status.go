@@ -32,8 +32,18 @@ var SessionTransitions = map[string][]string{
 	// 恢复重入）。
 	SessionRunning: {SessionCreated, SessionWaitingApproval, SessionSucceeded, SessionFailed,
 		SessionCancelled, SessionTimedOut},
-	// waiting_approval：批准恢复（recovery/plan）/ 会话取消 / 会话级超时兜底收敛。
-	SessionWaitingApproval: {SessionRunning, SessionCancelled, SessionTimedOut},
+	// waiting_approval：批准恢复（recovery/plan）/ 会话取消 / 会话级超时兜底收敛 /
+	// **终态收敛（succeeded/failed，批次五百四十四）**。
+	//
+	// 为什么补这两条边（不是「宽点白名单」，是补一条缺失的不变式）：等待审批态是
+	// 审批/提问挂起的**唯一停留点**，挂起期的会话状态迁移写（进入 waiting_approval /
+	// 回迁 running）一旦丢失（DB 抖动或编排 ctx 已死），会话就永久滞留在该态 ⇒ 终态
+	// 写只认 running 起点 ⇒ 0 行 ⇒ **会话永不入终态**（终报已落、状态不落、事件谎报），
+	// 且恢复循环对它无能为力（RecoverInterrupted 只扫 running；RecoverApproved 对
+	// 「已批准且 token 已核销」的审批单按设计跳过——不自动重跑，可能已有副作用）。
+	// 超时收尾早有双起点先例（waiting_approval → timed_out 就在本行），成功/失败收尾
+	// 缺同款 = 同族两处一种纪律一种没有。本表是「谁可以到谁」的不变式，故在此补齐。
+	SessionWaitingApproval: {SessionRunning, SessionCancelled, SessionTimedOut, SessionSucceeded, SessionFailed},
 	// 终态续跑（InjectInput）：终态可携新队列输入回 created 重开一轮；succeeded→created
 	// 另服务成功收尾窗口的接管兜底（finalizeTaskSuccess 尾段）。timed_out 不回
 	// created——超时产出存疑须人工显性复核后再续（InjectInput 终态分支不含 timed_out）。
@@ -85,6 +95,11 @@ const (
 // 决策权=会话属主或 admin（handler ask_user 分支）。
 const RequestTypeAskUser = "ask_user"
 
+// RequestTypePlan 计划方案单（批F1）：「方案先出后批」闭环的类型语义——引擎归一
+// （plan.normalizePlanRequestType）的最终缺省值，审批面 Submit 兜底与 decide execute
+// 校验共用同一字面单源。
+const RequestTypePlan = "plan"
+
 // 告警行状态（bq_alert.status）：received（占坑待接待）→ creating（认领在途，会话
 // 未建成）→ session_created（已接待）/ merged（风暴合并进既有会话）/ correlated
 // （批次九十一关联降噪：同拓扑键窗口内挂组进既有会话）。resolveLoser 的 CAS 认领以
@@ -115,6 +130,26 @@ const (
 	AutomationRunCreated        = "created"
 	AutomationRunSkippedOverlap = "skipped_overlap"
 	AutomationRunFailedEnqueue  = "failed_enqueue"
+)
+
+// 自动化规则生命周期（bq_automation.status，批608 起四态；此前仅 active|completed）。词表
+// 先行、Svc.SetEnabled 映射 pause/resume/restart；**运行期不自动置 failed**——现有
+// failed_enqueue + takeover + 死信 + notifier 已是韧性重试面，自动置 failed 反而静默停巡检。
+// paused=人工暂停（不再预约下一拍，锚点清空，可 resume 重锚）；failed=人工重启或终态留痕
+// 后可 restart（restart 语义在 SetEnabled(true)）。
+const (
+	AutomationStatusActive    = "active"
+	AutomationStatusPaused    = "paused"
+	AutomationStatusCompleted = "completed"
+	AutomationStatusFailed    = "failed"
+)
+
+// 自动化 run 会话终态回写词表（bq_automation_run.outcome，批608 FR-12 顺势接线；会话
+// 终态推送面回写：succeeded→succeeded、needs_review→needs_review、其余→failed）。
+const (
+	AutomationRunOutcomeSucceeded   = "succeeded"
+	AutomationRunOutcomeFailed      = "failed"
+	AutomationRunOutcomeNeedsReview = "needs_review"
 )
 
 // 机器身份会话 creator 前缀（告警 webhook / 定时自动化派发）。机器身份不参与
@@ -206,7 +241,5 @@ const (
 // 内核不认识宿主领域概念。适配层（internal/memstore）在读回时保留它，写入内核
 // 产出的新卡时记 fact。
 const (
-	MemoryAtomKindFact       = "fact"
-	MemoryAtomKindDecision   = "decision"
-	MemoryAtomKindPreference = "preference"
+	MemoryAtomKindFact = "fact"
 )

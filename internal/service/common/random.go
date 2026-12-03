@@ -2,7 +2,7 @@
 // uidgen.RandomString/RandomHex——crypto/rand + 拒绝采样均匀，本文件只持字符集）。
 package common
 
-import ekituidgen "github.com/oekit/kitx/uidgen"
+import ekituidgen "github.com/oekit/authx/uidgen"
 
 // RandHex n 位小写十六进制串（审批 ID 等）。
 func RandHex(n int) string {

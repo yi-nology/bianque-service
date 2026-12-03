@@ -15,7 +15,7 @@ func TestListEventsBeforePaging(t *testing.T) {
 	db := openMem(t)
 	ctx := context.Background()
 	// 8 条事件 + 1 条他会话事件（隔离面）。
-	for range 8 {
+	for i := 0; i < 8; i++ {
 		if err := repo.InsertEvent(ctx, db, &model.Event{SessionID: "s1", Type: "t", Payload: []byte(`{}`)}); err != nil {
 			t.Fatal(err)
 		}

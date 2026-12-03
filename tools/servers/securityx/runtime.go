@@ -93,8 +93,7 @@ func runLocalProcess(argv []string, timeout int, payload RunResult) RunResult {
 		return payload
 	}
 	if err != nil {
-		var ee *exec.ExitError
-		if errors.As(err, &ee) {
+		if ee, ok := errors.AsType[*exec.ExitError](err); ok {
 			// 命令已退出（含 rc!=0 与信号终止）：rc 按 Python Popen.returncode
 			// 语义（信号 → -signum），输出照常返回。
 			rc := localReturnCode(ee)

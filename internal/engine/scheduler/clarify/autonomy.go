@@ -15,9 +15,8 @@ package clarify
 import (
 	"context"
 	"fmt"
-	"strings"
-
 	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
+	"strings"
 
 	"gorm.io/gorm"
 
@@ -59,9 +58,9 @@ func autonomousTurn(sess *model.Session, history string) bool {
 // 「问哪个」转为事后「选了哪个、候选还有谁」（trace 留痕全候选）；原「上下文不足 →
 // 澄清」winner 节点降级，决策树恒一 winner。候选全被停用=保留反问（分派面引导话术
 // 收口，会话完成而非挂起——比臆派一个不可用落点诚实）。
-func (cl *Clarifier) autoResolveClarify(dec contract.Decision) contract.Decision {
+func (cl *Clarifier) autoResolveClarify(ctx context.Context, dec contract.Decision) contract.Decision {
 	for _, opt := range dec.Options {
-		if opt.Target == "" || !cl.Deps().Plug.Enabled(opt.Target) {
+		if opt.Target == "" || !contract.ExpertEnabled(ctx, cl.Deps(), opt.Target) {
 			continue
 		}
 		candidates := clarifyCandidateSummary(dec.Options)
@@ -132,7 +131,7 @@ func (cl *Clarifier) memoryHintFace(ctx context.Context, db *gorm.DB, sess *mode
 	}
 	best, bestN := "", 0
 	for _, slug := range order {
-		if counts[slug] > bestN && cl.Deps().Plug.Enabled(slug) {
+		if counts[slug] > bestN && contract.ExpertEnabled(ctx, cl.Deps(), slug) {
 			best, bestN = slug, counts[slug]
 		}
 	}

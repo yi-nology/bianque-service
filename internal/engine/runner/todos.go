@@ -62,9 +62,6 @@ func (s *MemTodoStore) Get(sessionID string) []Todo {
 func (s *MemTodoStore) Replace(sessionID string, todos []Todo) []Todo {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.data == nil { // 直构零值兼容（tests）
-		s.data = map[string][]Todo{}
-	}
 	if _, exists := s.data[sessionID]; !exists {
 		s.order = append(s.order, sessionID)
 		if len(s.order) > memTodoCap {

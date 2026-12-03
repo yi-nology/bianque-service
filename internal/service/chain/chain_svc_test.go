@@ -18,7 +18,6 @@ import (
 	bianqueauth "git.enjoye.top/enjoydream/bianque/internal/auth"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	identity "git.enjoye.top/enjoydream/bianque/internal/service/identity"
-	skill "github.com/oagentkit/skillkit/skill"
 )
 
 func chainSvcFixture(t *testing.T) (*ChainSvc, *[]string) {
@@ -49,7 +48,7 @@ nodes:
   - id: n1
     type: agent
     agent: specialists/io-analysis
-    instruction: "分析 {{input}}"
+    instruction: "分析 {{sys.input}}"
 edges: []
 `
 
@@ -65,21 +64,21 @@ func TestChainSvcPinnedSkillCheck(t *testing.T) {
 		t.Fatalf("缝未装配应跳过库校验: %v", err)
 	}
 	// 阻断：技能不存在 → 400
-	svc.SetSkillCheck(func(slug string, ref skill.Decl) string {
+	svc.SetSkillCheck(func(slug string, ref agents.SkillRef) string {
 		return "钉扎技能 ghost 不存在（包未加载或已下线）"
 	})
 	if _, err := svc.Create(ctx, "workflow/custom/pin2", "", "", "slug: workflow/custom/pin2\nversion: 3\nnodes:\n  - id: n1\n    type: agent\n    agent: specialists/io-analysis\n    skill: disk-sop\nedges: []\n", "u1", ""); err == nil || !strings.Contains(err.Error(), "不存在") {
 		t.Fatalf("缺失技能应拒绝: %v", err)
 	}
 	// 建议级（⚠ 前缀）：不阻断创建
-	svc.SetSkillCheck(func(slug string, ref skill.Decl) string {
+	svc.SetSkillCheck(func(slug string, ref agents.SkillRef) string {
 		return "⚠ 钉扎技能 disk-sop 未挂在该专家技能集"
 	})
 	if _, err := svc.Create(ctx, "workflow/custom/pin2", "", "", "slug: workflow/custom/pin2\nversion: 3\nnodes:\n  - id: n1\n    type: agent\n    agent: specialists/io-analysis\n    skill: disk-sop\nedges: []\n", "u1", ""); err != nil {
 		t.Fatalf("⚠ 建议级不应阻断: %v", err)
 	}
 	// Outline：agent 行显示钉扎技能（缝放行态）
-	svc.SetSkillCheck(func(string, skill.Decl) string { return "" })
+	svc.SetSkillCheck(func(string, agents.SkillRef) string { return "" })
 	ok, outline, _ := svc.PreviewSpec("workflow/custom/pin", pinnedSpec)
 	if !ok || !strings.Contains(outline, "技能: disk-sop") {
 		t.Fatalf("outline 应显示钉扎技能: ok=%v %q", ok, outline)
@@ -232,14 +231,14 @@ func TestChainSvcAlertRoutes(t *testing.T) {
 		t.Fatalf("无路由 DB 行应返回 nil")
 	}
 	// 建一条启用链 + 一条停用链；路由行指向 启用/停用/包链/缺失 四态（批次二百零三 DB 形态）
-	ok, err := svc.Create(ctx, "workflow/custom/on", "", "", "slug: workflow/custom/on\nversion: 3\nnodes:\n  - id: n1\n    type: agent\n    agent: specialists/io-analysis\n    instruction: x {{input}}\nedges: []\n", "u1", "")
+	ok, err := svc.Create(ctx, "workflow/custom/on", "", "", "slug: workflow/custom/on\nversion: 3\nnodes:\n  - id: n1\n    type: agent\n    agent: specialists/io-analysis\n    instruction: x {{sys.input}}\nedges: []\n", "u1", "")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if _, err := svc.SetEnabled(ctx, ok.ID, true); err != nil {
 		t.Fatal(err)
 	}
-	off, _ := svc.Create(ctx, "workflow/custom/off", "", "", "slug: workflow/custom/off\nversion: 3\nnodes:\n  - id: n1\n    type: agent\n    agent: specialists/io-analysis\n    instruction: x {{input}}\nedges: []\n", "u1", "")
+	off, _ := svc.Create(ctx, "workflow/custom/off", "", "", "slug: workflow/custom/off\nversion: 3\nnodes:\n  - id: n1\n    type: agent\n    agent: specialists/io-analysis\n    instruction: x {{sys.input}}\nedges: []\n", "u1", "")
 	_ = off
 	rows := []model.AlertRoute{
 		{Name: "r1", Severity: "critical", Labels: `{"host":"db-01"}`, Chain: "workflow/custom/on", Enabled: true},
@@ -343,7 +342,7 @@ func TestChainSvcToolProbe(t *testing.T) {
 	}
 }
 
-// TestChainSvcListMergesPackChains 包链进名册（2026-10-01 rd1/106 实弹：装了包链在
+// TestChainSvcListMergesPackChains 包链进名册（2026-10-01 cluster-a/106 实弹：装了包链在
 // 控制台不可见=能力黑洞）：List 合并 packChains（id=slug、created_by="pack:<包>"、
 // 恒启用）；DB 无行故启停/编辑/删除自然 404，Run 以 slug 兜底可触发。
 func TestChainSvcListMergesPackChains(t *testing.T) {
@@ -445,7 +444,7 @@ func TestChainSvcPackChainGraphSpecNotEmpty(t *testing.T) {
 	ctx := context.Background()
 	g := &agents.GraphDef{
 		Slug: "workflow/graph-pack-chain", Name: "图包链", Version: agents.GraphVersion,
-		Nodes: []agents.GraphNode{{ID: "n1", Type: agents.GraphNodeAgent, Agent: "specialists/io-analysis", Instruction: "分析 {{input}}"}},
+		Nodes: []agents.GraphNode{{ID: "n1", Type: agents.GraphNodeAgent, Agent: "specialists/io-analysis", Instruction: "分析 {{sys.input}}"}},
 	}
 	svc.SetPackChains(func() map[string]*agents.ChainDef {
 		return map[string]*agents.ChainDef{

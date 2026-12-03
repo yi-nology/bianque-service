@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"maps"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -672,7 +671,9 @@ func TestFileManager(t *testing.T) {
 			t.Fatalf("期望 confirmation_required: %s", text)
 		}
 		out := map[string]any{}
-		maps.Copy(out, args)
+		for k, v := range args {
+			out[k] = v
+		}
 		out["confirm_token"] = env.Data.Token
 		return out
 	}
@@ -781,7 +782,9 @@ func TestConfigManager(t *testing.T) {
 			t.Fatalf("期望 confirmation_required: %s", text)
 		}
 		out := map[string]any{}
-		maps.Copy(out, args)
+		for k, v := range args {
+			out[k] = v
+		}
 		out["confirm_token"] = env.Data.Token
 		return out
 	}
@@ -972,7 +975,9 @@ func TestSystemManager(t *testing.T) {
 			t.Fatalf("期望 confirmation_required: %s", text)
 		}
 		out := map[string]any{}
-		maps.Copy(out, args)
+		for k, v := range args {
+			out[k] = v
+		}
 		out["confirm_token"] = env.Data.Token
 		return out
 	}

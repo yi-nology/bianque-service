@@ -251,7 +251,7 @@ web/               # React 控制台前端（Vite 构建，build tag 嵌入）
 
 全部词表命中走**否定前置守门**（`agents.KeywordHit`）：关键词紧前方窗口内出现否定短语（"没有/不是/不要/未发现"…）该处命中作废——"主机没有被入侵"不再误进安全专家、"先不要执行"不再触发硬规则；否定在后不回看。
 
-路由决策全量落 `bq_event`（intent_routed，payload 携带**决策树 trace**：每层 tried/hit/miss 留痕，LLM 胜出时被抢跑的词表命中一并记录——语义面与词表面的分歧直接可见，控制台路由卡渲染决策树）+ Prometheus `bianque_intents_total{source,priority,target}`——路由面运营可观测（哪层命中多、哪些专家高频、分歧何时发生）。巡检域裁剪结果（实际要跑的子域清单）随 patrol 的 `step_started` payload 留痕。
+路由决策全量落 `bq_event`（intent_routed，payload 携带**决策树 trace**：每层 tried/hit/miss 留痕，LLM 胜出时被抢跑的词表命中一并记录——语义面与词表面的分歧直接可见，控制台路由卡渲染决策树）+ Prometheus `bianque_intents_total{source,priority,target_kind}`（target_kind 是有界三值 self/agent/none——**专家 slug 不进 label**，逐专家高频明细查 intent_routed 事件）——路由面运营可观测（哪层命中多、直答 vs 派专家占比、分歧何时发生）。巡检域裁剪结果（实际要跑的子域清单）随 patrol 的 `step_started` payload 留痕。
 
 **编排主循环（`scheduler.HandleTask`）**：发 `session_created` → 条件 UPDATE 置 running → 意图分类 → 按 target 分派：
 
@@ -474,7 +474,7 @@ flowchart LR
 
 ### 3.14 Web 控制台与 JWT 鉴权
 
-- 控制台：React 18 + antd 5 + Vite + zustand 单 store（applyEvent 增量消费 SSE）。`console_dist.go`（`//go:build embedded_console`）把构建产物 `web/dist` **embed 进二进制**；`console_stub.go`（无 tag）返回 nil——**没装 Node 也能 `go build ./...`**；运行时 dist 缺失自动回退到内嵌单文件极简页。静态文件伺服带路径穿越防护。
+- 控制台：React 18 + antd 5 + Vite + zustand 单 store（applyEvent 增量消费 SSE）。`console_dist.go`（`//go:build embedded_console`，位于 `cmd/bianque/`）把构建产物 `cmd/bianque/web/dist` **embed 进二进制**；`console_stub.go`（无 tag）返回 nil——**没装 Node 也能 `go build ./...`**；运行时 dist 缺失自动回退到内嵌单文件极简页。静态文件伺服带路径穿越防护。
 - 前端能力：会话创建/列表、SSE 实时链路（Timeline 渲染 Markdown 报告）、审批卡片（含 L4 双确认进度）、`#approval=<id>` 深链（IM 卡片回链落地页）。
 - **管理视图**：顶栏 Segmented 切换 总览/会话/专家/技能/MCP/凭证/插件/自动化/审批（`assetNavStore` 全局视图+焦点：血缘边可点**跨页跳转**并金色脉冲高亮定位）。专家页：route_group 分组名册 + 启停（基座 🔒 锁定）+ 重载（成功且有 impact/警告时弹**影响面 Drawer**——按版本跃迁/成熟度/进入弃用/工具面/引用变化五类分组，主体名可点跳转）+ 技能挂摘弹窗（按 provides 能力分组）；技能页：名册（版本/成熟度 `MaturityTag`/MCP 依赖/provides 列）+ 成熟度总览统计 + deprecated 置顶迁移黄条（替代/剩余天数/仍被 X 引用）+ mode 切换 + 全文查看/编辑；MCP 页：server 清单（工具列=授予关系推导，「契约 vX.Y.Z / 无清单」徽标，声明面 vs 授权面差集灰 Tag）+ 运行时启停（禁用二次确认、三态 Tag）；凭证页：卡片（掩码/指纹、启停危险向确认、测试、已装载 server、`used_by_packs`）+ 类型选择两步新建 + schema 动态表单（编辑态 secret 留空=保持不变）+ 审计轨迹 Tab——管控机制详见 §3.17–§3.19。
 - **总览与审批中心**（对标 OpenOcta 控制台仪表盘/审批页，spec 2026-09-13-console-overview-approvals）：总览页消费 `GET /api/v1/overview` 现表聚合——统计卡（累计/今日会话、7 日成本、待审批直达、7 日 LLM 调用）+ 7 日会话/Token 双趋势图 + 专家调用分布柱状图（`agent_dist`，近 7 天环节 TOP8）+ 资产健康栅格（专家/技能/MCP/凭证/自动化，点击跳资产页；趋势在应用层按本地时区分桶，双方言不碰数据库时间函数）+ 最近审计事件，30s 轮询（页面隐藏暂停）；**资产面单面聚合失败降级计 0 + `degraded` 留痕**，仪表盘不因单面故障白屏。审批中心消费 `GET /api/v1/approvals?status=&limit=&offset=`——跨会话集中审批：按状态 Tab 分组，行展开复用会话审批卡（L4 双确认/倒计时/方案详情不重复实现），「会话」列跳时间线，10s 轮询收敛决策态；顶栏「待审批」徽标直达。
@@ -493,7 +493,7 @@ flowchart LR
 - `-env <name>` 选 `etc/config-<name>.yaml`；validate 启动期强制约束（cluster⇒PG+Redis+secret；auth.enabled⇒jwt_secret）。
 - `experts.dir`（默认 `./experts`）领域包目录：首次启动自动落盘内嵌种子（幂等只补缺不覆盖，只读 FS 落盘失败显式报错），`--init-experts` 强制补缺；`mcp.servers` 挂工具底座（配置层 `enabled` 是硬关，页面运行时只能禁不能启；工具面已由各 server 独立 Python venv 切换为单 Go 二进制 bianque-tools——子命令选 server、部署即拷贝，manifest/selfcheck 为治理辅助子命令）；`websearch.base_url` 可选接 SearXNG（P5 概念类兜底）。运行时目录 `experts/` 不入库（gitignore）。
 - 凭证：`credentials.master_key_env`（缺省 `BQ_CREDENTIAL_KEY`；未设则自动生成 `data/credentials.key` 0600；**双副本必须共享同一主密钥**）；`mcp.servers.<name>.credentials: [type:* | type:name]` 声明向该 server 注入哪些凭证（**缺省不注入=安全默认**，类型未声明 boot fail-fast）；换钥 `BQ_CREDENTIAL_KEY_NEW=<新钥> go run ./cmd/cred-rotate -env <env>` 逐行重封后配新钥重启。
-- `make check` = fmt + vet + **race** + cover + **pack-lint**（领域包静态校验，与 reload 同一矩阵）完成度门禁；`make e2e` 不花 LLM 钱一键验收（`scripts/e2e-acceptance.sh`，会重启本机服务并重置 data/）；`make build-console` / `release-standalone` = pnpm 构建控制台 + CGO_ENABLED=0 交叉编译 linux arm64/amd64 + 内嵌控制台 + ldflags 版本号 + sha256 清单——**单文件拷进目标机即运行**；systemd unit 内置 NoNewPrivileges/ProtectSystem 加固。AutoMigrate 只增不改，升级=停服务换二进制。
+- `make check` = fmt + vet + **race** + cover + **pack-lint**（领域包静态校验，与 reload 同一矩阵）完成度门禁；`make build-console` / `release-standalone` = pnpm 构建控制台 + CGO_ENABLED=0 交叉编译 linux arm64/amd64 + 内嵌控制台 + ldflags 版本号 + sha256 清单——**单文件拷进目标机即运行**；systemd unit 内置 NoNewPrivileges/ProtectSystem 加固。AutoMigrate 只增不改，升级=停服务换二进制。
 
 ### 3.17 平台化运行时管控——专家/技能/MCP 的页面级组合
 
@@ -566,7 +566,7 @@ flowchart LR
 
 ### 3.19 凭证平面——第四平面：密钥永不进 LLM 上下文，API 永不回明文
 
-专家、技能、MCP 之后的第四个可管控平面。问题：目标机 SSH 私钥 / kubeconfig 此前只能塞进 MCP server 的配置或环境里——运维录入没有入口、轮换没有流程、审计没有台账、密钥离 LLM 太近。设计取「**类型声明式外置 + 内建引擎**」（方案 B，`internal/credentials`；设计稿 `docs/superpowers/specs/2026-09-11-credential-plane-design.md`，作者/运维指南 `docs/CREDENTIALS_GUIDE.md`）：
+专家、技能、MCP 之后的第四个可管控平面。问题：目标机 SSH 私钥 / kubeconfig 此前只能塞进 MCP server 的配置或环境里——运维录入没有入口、轮换没有流程、审计没有台账、密钥离 LLM 太近。设计取「**类型声明式外置 + 内建引擎**」（方案 B，`internal/credentials`；设计稿 2026-09-11-credential-plane-design（已归档），作者/运维指南 `docs/CREDENTIALS_GUIDE.md`）：
 
 - **类型引擎**：类型是 YAML schema（内建 `ssh`——密钥/密码认证 + `via` 跳板 ProxyJump 递归物化、环检测与深度上限；`kubeconfig`——experimental，多路径冒号拼接），`api_version` 门 + 12 条校验矩阵（路径逃逸 / env 名 / 枚举 / renderer 注册表…）。**注入机制只有三种受控形态**：`content_from` 直写文件 / 内建渲染器 / env 三占位符——YAML 里没有模板引擎，注入面不失控。类型可**随领域包分发**（`<包>/credentials/*.yaml`，随 reload 热替换；与内建同名拒绝覆盖，跨包同名字典序首个生效，单类型失败跳过）。
 - **信封加密存储（`bq_credential`）**：AES-256-GCM，`nonce||ct||tag`，AAD 绑定 `type+name` 防换名粘贴；主密钥两级来源（`master_key_env` 优先，缺省自动生成 `data/credentials.key` 0600）；行内同时存掩码视图（`******` / SHA256 指纹前 12 位），**密文字段 `json:"-"`，任何 API 响应永不序列化**；`cmd/cred-rotate` 逐行旧钥解 → 新钥重封（失败行保留旧密文，可重跑收敛）。双副本必须共享同一主密钥。
@@ -594,7 +594,7 @@ flowchart LR
 
 ### 3.24 专家调度三阶段——意图定了之后，专家怎么被调度
 
-设计提案（`docs/EXPERT_DISPATCH_DESIGN.md`）三阶段全量落地。**阶段一**：调度策略数据化（参数出代码进配置）+ 改派泛化（粘性失败同域自动改派一次推广为全域规则）+ 能力画像 + 交接载荷结构化（DispatchContext，专家交接不再纯文本拼接）。**阶段二**：合议泛化（直派路径可请求二次意见）+ Supervisor-lite（调度质检员复审低置信派发；conf `scheduler.supervisor_enabled` 门控缺省关，灰度后定缺省）。**阶段三**：A2A 出向适配器——`tools/servers/a2ax` 桥 + `bq-markettool a2a-import` 导入外部 agent 卡（仅非流式最小闭环，流式/推送按真需求另立）。能力画像透出+会话头入口标签诚实化收尾。
+设计提案（已归档 git 历史）三阶段全量落地。**阶段一**：调度策略数据化（参数出代码进配置）+ 改派泛化（粘性失败同域自动改派一次推广为全域规则）+ 能力画像 + 交接载荷结构化（DispatchContext，专家交接不再纯文本拼接）。**阶段二**：合议泛化（直派路径可请求二次意见）+ Supervisor-lite（调度质检员复审低置信派发；conf `scheduler.supervisor_enabled` 门控缺省关，灰度后定缺省）。**阶段三**：A2A 出向适配器——`tools/servers/a2ax` 桥 + `bq-markettool a2a-import` 导入外部 agent 卡（仅非流式最小闭环，流式/推送按真需求另立）。能力画像透出+会话头入口标签诚实化收尾。
 
 ---
 
@@ -686,7 +686,7 @@ sequenceDiagram
 | `service/contracts_test.go` + `lineage_test.go` + `lint_test.go` + `skills/semver_test.go` + `agents/skillref_test.go` | 版本区间 / optional / manifest 对账分级、血缘构建 / DiffLineage（首帧无 diff）/ Focus 邻接、LintAssets seed 回退 + 悬空依赖负例、SkillRef 裸串与对象兼容 |
 | `credentials/*_test.go`（30 用例）+ `service/credential_svc_test.go` | 信封加密往返 + AAD 换名拒绝、schema 校验矩阵、ssh 跳板递归 / 环检测、staging 0600 + 原子落盘、ReloadPacks 四语义、换钥后旧钥不可解、测试信封解析信封优先 |
 
-工程门禁：`make check`（fmt/vet/race/cover + pack-lint，protocol 覆盖率 ≥90%）；`make e2e` 零成本一键验收（mock LLM，**527 项断言**：含 **A25 直达专家全覆盖**——rootcause/perf-tuning/knowledge-base/report-assistant/terminal-assistant/ask-ops/memory/network 八专家关键词层直达；**A26 可观测性事件链**——llm_usage 计费/轮次归因、text 中间答复、step_finished 收口、会话汇总列一致性；**A27 概念类降级**——websearch 未配置时零环节+引导话术；**A28 自动化全链**（预览/触发/停用自愈/一次性/审计）、**A29 对话式定时化建议**（巡检成功后 automation_suggested 恰一条幂等）、**A30 澄清两轮闭环**（反问携带可枚举选项 → 注入回答 → source=clarify 确定性衔接）、**A33–A35 总览聚合/审批中心/L4 双确认**、**A36–A37 专家粘性与自动化绑定执行者**、**A38 运行中接管**（takeover 注入：ErrSteered 中断当前轮 → 环节摘要回 created → 立即开新一轮，steered/continued 事件留痕）、**A39 运行中停止**（cancel 协作中断 + 排队列清空 + 无幽灵续跑；mock 延时 `BQ_LLM_MOCK_DELAY_MS` 保证 running 窗口可捕捉）；**P1–P8 平台化**——专家插拔（名册/基座锁/拷包重载零编译插拔闭环）、技能挂摘与 mode/正文管理 API（含 skill_updated 审计）、编排链挂载、MCP 清单与运行时启停；**P9–P11 三平面契约**——契约字段/弃用窗口、版本区间 400 与挂摘豁免、manifest 对账、impact、lineage 焦点、depends_on、pack-lint；**P12–P23 凭证平面**——类型名册/掩码/重名 409/staging 产物/审计倒序/泄密复检/requires_credentials 警告闭环/类型热替换/resync 即时生效/used_by 血缘；**A59–A63 结论合议**——触发门命中裁决、reject 阻塞自动进方案、fail-open 字节不变、总开关关闭（A57/A58 healthcheck findings 解释子步随本特性转绿））；`docs/DONE_CHECKLIST.md` **9 维完成度 gate**（功能/工程质量/安全/双模式可移植/性能/可观测审计/文档/发布纪律/交接）；`docs/governance/*.md` 把执行面灰度（文件管理、包管理）的**安全评审文档做成上线前置 gate——评审不过不合入**。
+工程门禁：`make check`（fmt/vet/race/cover + pack-lint，protocol 覆盖率 ≥90%）；`make e2e`（2026-11-25 批678 随 e2e 层退役；下列断言面为存档）：含 **A25 直达专家全覆盖**——rootcause/perf-tuning/knowledge-base/report-assistant/terminal-assistant/ask-ops/memory/network 八专家关键词层直达；**A26 可观测性事件链**——llm_usage 计费/轮次归因、text 中间答复、step_finished 收口、会话汇总列一致性；**A27 概念类降级**——websearch 未配置时零环节+引导话术；**A28 自动化全链**（预览/触发/停用自愈/一次性/审计）、**A29 对话式定时化建议**（巡检成功后 automation_suggested 恰一条幂等）、**A30 澄清两轮闭环**（反问携带可枚举选项 → 注入回答 → source=clarify 确定性衔接）、**A33–A35 总览聚合/审批中心/L4 双确认**、**A36–A37 专家粘性与自动化绑定执行者**、**A38 运行中接管**（takeover 注入：ErrSteered 中断当前轮 → 环节摘要回 created → 立即开新一轮，steered/continued 事件留痕）、**A39 运行中停止**（cancel 协作中断 + 排队列清空 + 无幽灵续跑；mock 延时 `BQ_LLM_MOCK_DELAY_MS` 保证 running 窗口可捕捉）；**P1–P8 平台化**——专家插拔（名册/基座锁/拷包重载零编译插拔闭环）、技能挂摘与 mode/正文管理 API（含 skill_updated 审计）、编排链挂载、MCP 清单与运行时启停；**P9–P11 三平面契约**——契约字段/弃用窗口、版本区间 400 与挂摘豁免、manifest 对账、impact、lineage 焦点、depends_on、pack-lint；**P12–P23 凭证平面**——类型名册/掩码/重名 409/staging 产物/审计倒序/泄密复检/requires_credentials 警告闭环/类型热替换/resync 即时生效/used_by 血缘；**A59–A63 结论合议**——触发门命中裁决、reject 阻塞自动进方案、fail-open 字节不变、总开关关闭（A57/A58 healthcheck findings 解释子步随本特性转绿））；`docs/DONE_CHECKLIST.md` **9 维完成度 gate**（功能/工程质量/安全/双模式可移植/性能/可观测审计/文档/发布纪律/交接）；`docs/governance/*.md` 把执行面灰度（文件管理、包管理）的**安全评审文档做成上线前置 gate——评审不过不合入**。
 
 ---
 
@@ -809,7 +809,7 @@ token 消耗（含 cached/reasoning）、思维链轮次、工具调用（call_i
 
 ### 9.2 30 分钟版增补
 
-- 现场跑 `BQ_LLM_MOCK=1 go run . -env local` + 控制台演示一次会话与审批（mock 不花钱）；
+- 现场跑 `BQ_LLM_MOCK=1 go run ./cmd/bianque -env local` + 控制台演示一次会话与审批（mock 不花钱）；
 - 展示 `guard_test.go` 与 `scheduler_a3_test.go` 源码——"治理是测试断言"最有说服力；
 - 展开 §8 借鉴清单（对内分享场景）。
 

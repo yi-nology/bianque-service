@@ -8,10 +8,21 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/yi-nology/agent-harness/ptc"
+	"github.com/oagentkit/toolname"
+	"github.com/yi-nology/goagent-kernel/ptc"
+
+	"git.enjoye.top/enjoydream/bianque/internal/engine/runner"
 )
 
+// runProg 按**生产形态**直调 run_program：打上审计标记（PTC 的未受管逃逸口
+// 只在审计门在场时开，见 ptc_escape.go）。
 func runProg(t *testing.T, ctx context.Context, program string) map[string]any {
+	t.Helper()
+	return runProgRaw(t, runner.WithPTCAudited(ctx, true), program)
+}
+
+// runProgRaw 不打审计标记的直调：审计门缺席 ⇒ 逃逸口不开 ⇒ 内核 fail-closed 拒绝。
+func runProgRaw(t *testing.T, ctx context.Context, program string) map[string]any {
 	t.Helper()
 	tt, err := NewRunProgram(ptc.Options{})
 	if err != nil {
@@ -78,5 +89,44 @@ func TestRunProgramGuards(t *testing.T) {
 	m = runProg(t, env, `  `)
 	if m["ok"] != false || !strings.Contains(m["error"].(string), "缺少 program") {
 		t.Fatalf("空 program 应拒: %v", m)
+	}
+}
+
+// TestRunProgramBindingNameDisclosure 绑定名披露契约（批次五百八十一）。
+//
+// 背景：ptc 把绑定挂在 host.<toolname.Normalize(工具名)> 上，而 MCP 工具名常含
+// `.`/`-` ⇒ 模型若按原名调用会得到「函数不存在」。描述是模型唯一的信息通道，
+// 故这里钉三件事：
+//  1. 描述确实写出映射规则与实例（漏写 = 模型只能猜）；
+//  2. 实例与 oagentkit/toolname 的 Normalize 真值一致（规则单源，上游改了这里先红）；
+//  3. 端到端：按披露规则命名的绑定**真的能调到**（不是文案自说自话）。
+func TestRunProgramBindingNameDisclosure(t *testing.T) {
+	tt, err := NewRunProgram(ptc.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	info, err := tt.Info(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(info.Desc, "host.ask_ops_foo") {
+		t.Fatalf("描述必须给出映射实例（host.ask_ops_foo），实际: %s", info.Desc)
+	}
+
+	// 规则单源：描述里的实例必须等于上游净化真值。
+	if got := toolname.Normalize("ask-ops.foo"); got != "ask_ops_foo" {
+		t.Fatalf("toolname.Normalize 真值变了（%q）⇒ 描述里的实例已过时，须同步改 runprogram.go", got)
+	}
+
+	// 端到端：按披露规则调用（`-`/`.` → `_`）。
+	env := ptc.RunEnv{Table: []ptc.ToolTableEntry{
+		{Name: "ask-ops.run_readonly_commands", Run: func(_ context.Context, args string) (string, error) {
+			return "R:" + args, nil
+		}},
+	}}
+	m := runProg(t, ptc.WithEnv(context.Background(), env),
+		`const a = await host.ask_ops_run_readonly_commands("h1"); return { got: a }`)
+	if m["ok"] != true {
+		t.Fatalf("按披露规则命名的绑定应可调用，实际: %v", m)
 	}
 }

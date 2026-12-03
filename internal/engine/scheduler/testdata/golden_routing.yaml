@@ -23,7 +23,7 @@ cases:
     want_target: specialists/k8s-health
     comment: 消歧让位+词表尾段显式优先（rune≥4 复合短语）
 
-  # ── 集群健康构式不被巡检裸词劫持（2026-10-07 215 实弹 sess-1007-zea572dx：pin
+  # ── 集群健康构式不被巡检裸词劫持（2026-10-07 生产实弹 sess-1007-zea572dx：pin
   #    k8s-health 被 P1 裸词「健康」劫去 system-patrol 重扫全域 40min，锚点被回写改道）──
   - name: 集群健康构式归 k8s-health
     input: 帮我检查K8s集群健康状态
@@ -286,8 +286,8 @@ cases:
     comment: 批277 撤词不撤红线——入侵/暴力破解/后门等强安全意图词原位保留
   - name: 归因问句归根因流
     input: 帮我看下 nginx 502 的原因
-    want_target: workflow/rootcause-analysis
-    comment: 「原因」P2 归因词面在保（知识型 why 分流出 LLM 面——批277 台账挂账项）
+    want_target: imports/nginx-platform-analyst
+    comment: 批643 基础包内嵌后语义升级——nginx-ops 域专家带显式领域词「nginx 502」（P3 显式域词命中，泛词让位纪律：显式域词 > 归因词面）；「原因」P2 归因词面对无内嵌域专家的问句仍在保（批277 台账挂账项）
   - name: 变更前检查归巡检
     input: 新上一个服务，帮我做个变更前检查
     want_target: workflow/system-patrol

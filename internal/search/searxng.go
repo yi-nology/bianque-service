@@ -15,7 +15,7 @@ import (
 	"git.enjoye.top/enjoydream/bianque/internal/egress"
 )
 
-// Searxng SearXNG 自建实例客户端（零 API key、零调用成本；接口见 websearch.Service，
+// Searxng SearXNG 自建实例客户端（零 API key、零调用成本；接口见 Service，
 // 商业后端后续按同接口接入）。
 //
 // # 检索本体在上游（oagentkit/tools/websearch）
@@ -92,6 +92,8 @@ func (s *Searxng) UpdateEndpoint(baseURL string, topK int) {
 	next.BaseURL = strings.TrimRight(strings.TrimSpace(baseURL), "/")
 	s.inner = &next
 	if topK > 0 {
+		// 防御（批次四百七十二）：写面（UpdateGovernance）已拒 top_k<1，
+		// 这里只拦非治理面直调。0 不再是「缺省」信号——缺省归一在 govBase。
 		s.DefaultTopK = topK
 	}
 }
@@ -103,8 +105,8 @@ func (s *Searxng) current() (*websearch.Searxng, int) {
 	return s.inner, s.DefaultTopK
 }
 
-// Search 实现 websearch.Service。HTTP 非 200 / 响应非 JSON（实例未开 json format 时返回 HTML）一律报错。
-func (s *Searxng) Search(ctx context.Context, query string, topK int) ([]websearch.Result, error) {
+// Search 实现 Service。HTTP 非 200 / 响应非 JSON（实例未开 json format 时返回 HTML）一律报错。
+func (s *Searxng) Search(ctx context.Context, query string, topK int) ([]Result, error) {
 	inner, _ := s.current()
 	return inner.Search(ctx, query, topK)
 }

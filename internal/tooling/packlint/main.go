@@ -28,7 +28,7 @@ import (
 
 	"git.enjoye.top/enjoydream/bianque/internal/agents"
 	"git.enjoye.top/enjoydream/bianque/internal/conf"
-	"git.enjoye.top/enjoydream/bianque/internal/service/common"
+	"git.enjoye.top/enjoydream/bianque/internal/service"
 	"git.enjoye.top/enjoydream/bianque/tools/catalog"
 	"git.enjoye.top/enjoydream/bianque/tools/manifest"
 )
@@ -37,7 +37,7 @@ import (
 //
 // 唯一权威来源是 tools/manifest（serverkit 进程内注册表：零子进程、零握手，
 // 不碰 DB/网络/凭证）——这是「实际面」与「纸面声明」分得开的根本原因。
-// 外部 server（argus / kylin-insight / zentao-mini / k8sgpt 等）本仓无实现 →
+// 外部 server（argus / zentao-mini / k8sgpt 等）本仓无实现 →
 // 不在 catalog 清单里 → 实际面不可得 → 第三面对账整段跳过（不报红）。
 //
 // 为什么在本层取：internal/service 的 requires 白名单不含 tools/manifest
@@ -108,7 +108,7 @@ func Main(args []string) int {
 		return code
 	}
 
-	res, err := common.LintAssets(fsys, mcpConf, actualToolSurface())
+	res, err := service.LintAssets(fsys, mcpConf, actualToolSurface())
 	if err != nil {
 		return fatalf("✗ 校验失败 [%s]: %v\n", src, err)
 	}

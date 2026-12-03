@@ -2,15 +2,14 @@ package scheduler
 
 import (
 	"context"
+	"github.com/oekit/gormx/tenant"
 	"time"
 
-	akllm "github.com/oagentkit/llm"
-	"github.com/yi-nology/agent-harness/eventbus"
-
-	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
 	"git.enjoye.top/enjoydream/bianque/internal/llm"
 	"git.enjoye.top/enjoydream/bianque/internal/metrics"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
+	akllm "github.com/oagentkit/llm"
+	"github.com/yi-nology/goagent-kernel/eventbus"
 )
 
 // LLM 用量记账与计价（llm_usage 唯一出口）。
@@ -46,7 +45,9 @@ func (s *Scheduler) PublishUsage(rec llm.UsageRecord) {
 	// cached 单列=缓存命中率观测基线（R11 prompt 缓存利用前置）。
 	metrics.ObserveGenAIUsage(rec.Model, rec.PromptTokens, rec.CachedTokens, rec.CompletionTokens,
 		float64(rec.DurationMS)/1000)
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	// 批734：记账独立于编排 ctx（防取消丢账）⇒ 裸 ctx 落 default 桶被谓词拦
+	// （rev48 实弹 rows=0）⇒ 治理面显式豁免。
+	ctx, cancel := context.WithTimeout(tenant.WithoutScope(context.Background()), 5*time.Second)
 	defer cancel()
 	if err := repo.AddSessionUsage(ctx, s.d().DB, rec.SessionID,
 		int64(rec.PromptTokens), int64(rec.CompletionTokens), cost); err != nil {
@@ -63,7 +64,7 @@ func (s *Scheduler) PublishUsage(rec llm.UsageRecord) {
 //
 // 运维显式把某模型配成 0 单价（免费模型）时算**已定价**：那是明确的意图，
 // 不是缺口。
-func UnpricedModels(pricing map[string]contract.ModelPricing, models []string) []string {
+func UnpricedModels(pricing map[string]ModelPricing, models []string) []string {
 	if len(pricing) == 0 || len(models) == 0 {
 		return dedupModels(models, func(string) bool { return true })
 	}

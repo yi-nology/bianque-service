@@ -11,7 +11,6 @@ import (
 	"git.enjoye.top/enjoydream/bianque/internal/conf"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
-	servicetest "git.enjoye.top/enjoydream/bianque/internal/service/servicetest"
 	"github.com/glebarez/sqlite"
 	"gorm.io/gorm"
 )
@@ -78,8 +77,8 @@ func TestMcpGovernanceValidation(t *testing.T) {
 		server string
 		u      McpGovernanceUpdate
 	}{
-		{"未知server", "ghost", McpGovernanceUpdate{Activated: servicetest.BoolPtr(true)}},
-		{"conf原生激活", "sysprobe", McpGovernanceUpdate{Activated: servicetest.BoolPtr(true)}},
+		{"未知server", "ghost", McpGovernanceUpdate{Activated: new(true)}},
+		{"conf原生激活", "sysprobe", McpGovernanceUpdate{Activated: new(true)}},
 		{"url传输带绑定", "webmcp", McpGovernanceUpdate{Credentials: strSlicePtr([]string{"gitlab:*"})}},
 		{"未声明类型", "gitlab-ops", McpGovernanceUpdate{Credentials: strSlicePtr([]string{"ghost:*"})}},
 	}
@@ -96,7 +95,7 @@ func TestMcpGovernanceValidation(t *testing.T) {
 func TestMcpGovernanceActivate(t *testing.T) {
 	inv, db, applies := govFixture(t)
 	ctx := context.Background()
-	if err := inv.SetMCPServerGovernance(ctx, "gitlab-ops", McpGovernanceUpdate{Activated: servicetest.BoolPtr(true)}, "tester"); err != nil {
+	if err := inv.SetMCPServerGovernance(ctx, "gitlab-ops", McpGovernanceUpdate{Activated: new(true)}, "tester"); err != nil {
 		t.Fatal(err)
 	}
 	row, err := repo.GetMcpToggle(ctx, db, "gitlab-ops")
@@ -119,7 +118,7 @@ func TestMcpGovernanceActivate(t *testing.T) {
 		}
 	}
 	// 关激活
-	if err := inv.SetMCPServerGovernance(ctx, "gitlab-ops", McpGovernanceUpdate{Activated: servicetest.BoolPtr(false)}, "tester"); err != nil {
+	if err := inv.SetMCPServerGovernance(ctx, "gitlab-ops", McpGovernanceUpdate{Activated: new(false)}, "tester"); err != nil {
 		t.Fatal(err)
 	}
 	row, _ = repo.GetMcpToggle(ctx, db, "gitlab-ops")
@@ -165,7 +164,7 @@ func TestMcpGovernanceCredentials(t *testing.T) {
 func TestMcpGovernanceEventEmitted(t *testing.T) {
 	inv, db, _ := govFixture(t)
 	ctx := context.Background()
-	if err := inv.SetMCPServerGovernance(ctx, "gitlab-ops", McpGovernanceUpdate{Activated: servicetest.BoolPtr(true)}, "tester"); err != nil {
+	if err := inv.SetMCPServerGovernance(ctx, "gitlab-ops", McpGovernanceUpdate{Activated: new(true)}, "tester"); err != nil {
 		t.Fatal(err)
 	}
 	var n int64

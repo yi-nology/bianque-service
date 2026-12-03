@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -23,7 +24,7 @@ import (
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
 	ekiterrors "github.com/oekit/pkg/errors"
-	"github.com/yi-nology/agent-harness/eventbus"
+	"github.com/yi-nology/goagent-kernel/eventbus"
 )
 
 // 提炼模型 slug：走 ModelRouter 选链（未配置专用链时自然回落缺省模型）。
@@ -270,8 +271,8 @@ func stripFence(s string) string {
 	}
 	lines := strings.Split(s, "\n")
 	lines = lines[1:] // 去掉开栏（``` 或 ```markdown）
-	for i := len(lines) - 1; i >= 0; i-- {
-		if strings.TrimSpace(lines[i]) == "```" {
+	for i, line := range slices.Backward(lines) {
+		if strings.TrimSpace(line) == "```" {
 			lines = append(lines[:i], lines[i+1:]...)
 			break
 		}

@@ -1,0 +1,131 @@
+# laya 决策模型运行时（System One 协议：POST {base}/v1/systemone）。
+#
+# 为什么单独一个 Dockerfile（不并入 bianque 主镜像）：
+#   bianque 主镜像是 alpine + 静态 Go 二进制（几十 MB）；Laya 是 **Python + torch**
+#   （torch CPU wheel ~200MB+ 运行期、模型权重 421M 参数）。两者的构建链、基础镜像、
+#   升级节奏**完全不同** ⇒ 合成一个镜像会让「重建决策面」变成「重建整个平台」，
+#   且 torch 升级会连带拖动主程序的发版节奏。
+#
+# 为什么是 Laya 而不是 Jev（见 docs/SYSTEM_ONE_TWO_DESIGN.md §1.1）：
+#   Jev 是 TypeSafe **托管**服务（要外网 + 要 key + 数据出本机）；
+#   Laya 是 **Apache-2.0 自托管**（离线可跑、决策不进外部）⇒ 生产可选它。
+#
+# ── 离线/内网约束（215 实测，2026-10-26）────────────────────────────
+#   215 上 huggingface.co **不可达**（连接超时），但 hf-mirror.com 与
+#   www.modelscope.cn **可达** ⇒ 模型下载走 HF_ENDPOINT=https://hf-mirror.com。
+#   ⚠️ 这不是「配个镜像就行」：huggingface_hub 的 endpoint 是**进程级 env**，
+#   下载与加载**都在同一进程**（snapshot_download 落 HF_HOME 缓存）⇒ 必须在
+#   **构建期**就把权重拉进镜像（否则运行时首次拉模型会因 HF 不通而失败，
+#   而那个失败形态是「端点起来但每个请求 500」——极隐蔽）。
+#   故本镜像在 build 期预下载权重到 /models，运行期以 HF_HUB_OFFLINE=1 离线加载。
+#
+# CPU-only：215 无 NVIDIA GPU。torch 从 CPU wheel 源装（体积比 CUDA 轮小两个数量级）。
+# 内存档位：模型 421M 参数 FP32 ≈ 1.7GB 权重 + torch 运行时 ⇒ 容器内存上限给 3G，
+#   且 LAYA_MAX_LOADED=1（只常驻一个 checkpoint，其余按需加载）——215 宿主当前
+#   可用内存仅约 3.7G，不能三个 checkpoint 全常驻。
+FROM python:3.11-slim
+
+LABEL bq.runtime.base="python:3.11-slim"
+
+# 模型权重预下载需要的工具：hf-mirror 走 HTTPS ⇒ 要 CA 证书；wheel 装 torch 要 pip。
+# git 不需要（模型是 HTTP 下载，不是 git clone）。
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends ca-certificates curl \
+ && rm -rf /var/lib/apt/lists/*
+
+# CPU-only torch 轮源（pytorch 官方 cpu 索引；普通 PyPI 的 torch 默认带 CUDA 依赖，
+# 体积 2GB+ 且在无卡机器上装 CUDA 运行时是纯浪费）。
+# ⚠️ 版本钉死：torch 浮动 ⇒ 同一份代码在不同时间装出不同数值栈（不可复现）。
+ARG TORCH_VERSION=2.5.1
+ARG TORCH_INDEX_URL=https://download.pytorch.org/whl/cpu
+
+# pip 源走内网可达的 aliyun 镜像（215 实测 pypi.org 不可达、mirrors.aliyun.com 可达）。
+ARG PIP_INDEX_URL=https://mirrors.aliyun.com/pypi/simple/
+
+# laya[serve] = laya + fastapi + uvicorn + python-multipart
+# 版本钉死（0.4.13 = 批次四百零九/四百一十七真机标定所用的版本 ⇒ 标定结论可平移）
+ARG LAYA_VERSION=0.4.13
+
+# ⚠️ **transformers 必须钉在 4.x**（215 实弹踩到，2026-10-26）：
+#   laya 只声明 `transformers>=4.48.0`（无上限）⇒ pip 会装到 5.20.2，
+#   而 transformers 5.x 的 `integrations/accelerate.py` 依赖 torch 的**新** API，
+#   配 torch 2.5.1 直接在 import 期炸：
+#     File ".../transformers/integrations/accelerate.py", line 65
+#     NameError: name 'nn' is not defined
+#   ⇒ **「装得上」不等于「import 得动」**：pip 的依赖解析不保证跨大版本组合可用。
+#   钉 4.57.6（满足 laya 的 >=4.48.0，且与 torch 2.5.1 配套）。
+#   ⇒ 纪律：**上界缺失的依赖要自己钉**，否则「今天能装」和「明天能装」会漂。
+#
+# ⚠️ **pip 重试次数要放大**（215 实弹踩到，2026-10-26）：215 到 aliyun 的链路会
+#   瞬时中断（`Network is unreachable`），pip 缺省只重试 5 次、间隔短 ⇒
+#   一次网络抖动就让整个镜像构建失败（exit 2）。
+#   ⇒ `--retries 20 --timeout 120`：**网络抖动是常态，不是配置错误**，
+#   重试次数按「链路质量」配，不按「异常就该失败」配。
+ARG TRANSFORMERS_VERSION=4.57.6
+
+RUN pip install --no-cache-dir --index-url ${PIP_INDEX_URL} \
+      --retries 20 --timeout 120 \
+      "torch==${TORCH_VERSION}" --extra-index-url ${TORCH_INDEX_URL} \
+ && pip install --no-cache-dir --index-url ${PIP_INDEX_URL} \
+      --retries 20 --timeout 120 \
+      "transformers==${TRANSFORMERS_VERSION}" \
+ && pip install --no-cache-dir --index-url ${PIP_INDEX_URL} \
+      --retries 20 --timeout 120 \
+      "laya[serve]==${LAYA_VERSION}"
+
+# ── 权重获取（运行期，见下文「为什么不在 build 期烘模型」）──
+# 三个 checkpoint：
+#   english          → convaiinnovations/laya            （根目录）
+#   multilingual     → convaiinnovations/laya-multilingual
+#   typed-decisions  → convaiinnovations/laya-typed-decisions
+# 端点自报三个 checkpoint；模型名（decision.model）与 checkpoint 的映射见 laya 文档。
+#
+# ⚠️ **HF_HUB_DISABLE_XET=1 是必需的**（215 实弹踩到，2026-10-26）：
+#   huggingface_hub 默认走 **xet** 协议，文件分块从 `cas-server.xethub.hf.co` 取
+#   ——**那个域名与 HF 官方同域，hf-mirror 并不代理它** ⇒ 直接 401：
+#     RuntimeError: File reconstruction error: CAS Client Error:
+#     HTTP status client error (401 Unauthorized),
+#     domain: https://cas-server.xethub.hf.co/v2/reconstructions/...
+#   而 hf-mirror 的**传统 resolve 路径是通的**（实测 model.safetensors 200、26MB 正常）
+#   ⇒ 禁 xet 即绕开那个未鉴权后端。
+#   失败形态值得记：报的是「401 Unauthorized」（看着像凭证问题），真因是**端点覆盖不完整**
+#   ——代理只代理了文件面、没代理分块协议面。
+#
+# ⚠️ **为什么不在 build 期烘模型**（215 实弹踩到，同日）：
+#   最初把权重烘进镜像（build 期 snapshot_download + HF_HUB_OFFLINE=1）——
+#   后果是**改任何一层 pip 依赖都会让模型层的 buildkit 缓存失效** ⇒ 每次调依赖
+#   都要重下 3.7G（实测下载 2MB/s ⇒ 单是这一层就 ~30 分钟）。
+#   ⇒ **模型是「数据」不是「镜像的一部分」**：放**独立卷**，由运行期首次拉取，
+#   依赖层随便重建都不影响它（卷跨镜像版本存活）。
+#   ⇒ 配套：卷里已有模型时**不再联网**（HF_HUB_OFFLINE 由启动脚本按目录存在性决定），
+#   避免每次重启都去探测网络。
+ENV HF_ENDPOINT=https://hf-mirror.com \
+    HF_HOME=/models/hf \
+    HF_HUB_DISABLE_XET=1
+
+# 启动脚本：模型在卷里就直接离线跑；不在则先拉齐再拉起服务。
+# ⚠️ 拉取失败要**响亮失败**（非零退出）而不是「起来了但每个请求 500」——
+#   那是本仓反复治理的「静默假生效」形态。
+COPY laya-entrypoint.sh /usr/local/bin/laya-entrypoint.sh
+RUN chmod +x /usr/local/bin/laya-entrypoint.sh
+
+# 运行期默认：模型在卷内（首次由 entrypoint 拉齐）。
+ENV LAYA_DEVICE=cpu \
+    LAYA_HOST=0.0.0.0 \
+    LAYA_PORT=8000 \
+    LAYA_MODELS=english \
+    LAYA_MAX_LOADED=1 \
+    LAYA_THREADS=4 \
+    LAYA_LOG_LEVEL=info \
+    HF_HOME=/models/hf
+
+EXPOSE 8000
+
+# 健康检查自足：laya-serve 起后 /docs 与 /v1/systemone 可用。
+# ⚠️ 探针**不能**打 /v1/systemone（那是 POST 决策接口，需要完整 body）⇒
+#   打 FastAPI 的 /openapi.json（GET、便宜、能证明进程活着）。
+HEALTHCHECK --interval=30s --timeout=10s --start-period=180s --retries=5 \
+  CMD curl -fsS http://127.0.0.1:8000/openapi.json || exit 1
+
+WORKDIR /app
+ENTRYPOINT ["/usr/local/bin/laya-entrypoint.sh"]

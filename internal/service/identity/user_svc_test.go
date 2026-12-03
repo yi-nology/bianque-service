@@ -86,7 +86,7 @@ func TestSeedAndLogin(t *testing.T) {
 	}
 
 	// 登录失败限频：同 用户名+IP 连续失败达阈值 → 429 锁定；其他键不受连带。
-	for i := range loginFailMax {
+	for i := 0; i < loginFailMax; i++ {
 		if _, err := svc.Login(ctx, "admin", "wrong", "", "7.7.7.7"); err == nil || httpStatus(t, err) != 401 {
 			t.Fatalf("第 %d 次错口令应 401, got %v", i+1, err)
 		}
@@ -179,7 +179,7 @@ func TestQuestionQuota(t *testing.T) {
 	ctx := context.Background()
 	v := Viewer{Identity: "anon:c1", Role: bianqueauth.RoleAnonymous, IP: "5.6.7.8"}
 
-	for i := range 2 {
+	for i := 0; i < 2; i++ {
 		if err := svc.CheckQuestionQuota(ctx, v); err != nil {
 			t.Fatalf("第 %d 问不应限: %v", i+1, err)
 		}
@@ -331,12 +331,12 @@ func TestLoginIPFailWindow(t *testing.T) {
 	if err := svc.SeedAdmin(ctx); err != nil {
 		t.Fatalf("播种: %v", err)
 	}
-	// 一次真实错口令走接线（recordIPFail 挂在口令失败路径）。
+	// 一次真实错口令走接线（RecordFailure 挂在口令失败路径）。
 	if _, err := svc.Login(ctx, "boss", "wrong", "", "7.7.7.7"); err == nil || httpStatus(t, err) != 401 {
 		t.Fatalf("错口令应 401, got %v", err)
 	}
 	for i := 1; i < loginIPFailMax; i++ {
-		svc.recordIPFail("7.7.7.7")
+		svc.ipLock.RecordFailure("7.7.7.7")
 	}
 	if _, err := svc.Login(ctx, "boss", "seedpass", "", "7.7.7.7"); err == nil || httpStatus(t, err) != 429 {
 		t.Fatalf("IP 级窗达阈应 429（正确口令也拒）, got %v", err)

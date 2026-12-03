@@ -61,15 +61,15 @@ func TestToolsForDoesNotMutateSharedDef(t *testing.T) {
 	// 并发 Run 形态的竞态烟测（-race 下验证无共享写）。
 	r.WithMCPDisabled(map[string]bool{"ask-ops": true})
 	done := make(chan struct{})
-	for range 8 {
+	for i := 0; i < 8; i++ {
 		go func() {
 			defer func() { done <- struct{}{} }()
-			for range 20 {
+			for j := 0; j < 20; j++ {
 				_, _, _, _ = r.toolsFor(context.Background(), def, RunRequest{})
 			}
 		}()
 	}
-	for range 8 {
+	for i := 0; i < 8; i++ {
 		<-done
 	}
 	if got := len(def.Tools); got != before {
@@ -229,7 +229,7 @@ func TestRetryRoundCarriesOriginalQuery(t *testing.T) {
 	}
 }
 
-// 重试守卫只读豁免回归（2026-10-07 215 实弹）：run_readonly_commands 类「run*」只读
+// 重试守卫只读豁免回归（2026-10-07 生产实弹）：run_readonly_commands 类「run*」只读
 // 执行器被动词段启发式判成变更类，首轮合法调用即挡死协议级重试（memory/network
 // 报告校验失败后用户拿错误串收场）。注解显式只读的工具不得置位 tracker。
 func TestSideEffectObserverReadonlyExempt(t *testing.T) {
@@ -288,28 +288,6 @@ func TestStepToolsetMutating(t *testing.T) {
 	bare := []tool.BaseTool{roFixedName{name: "run_readonly_commands"}}
 	if !stepToolsetMutating(bare, nil) {
 		t.Fatal("无豁免时名字启发式应照常判变更")
-	}
-}
-
-// agentrun 内部守卫的只读豁免集（agentkit v0.14.6 NonMutatingTools）：目录注解与
-// 编排面白名单双源合并——工具集含真变更类（RetryAfterMutation=false）时内部 tracker
-// 不再被 run_readonly_command 类「run*」命名误报挡死重试（2026-10-10 Docker 被测体
-// 实弹：memory-analysis 429 后拒重试环节 failed）。
-func TestNonMutatingExempt(t *testing.T) {
-	exempt := nonMutatingExempt(map[string]bool{"run_readonly_command": true})
-	if !exempt["run_readonly_command"] {
-		t.Fatal("目录注解只读工具应进豁免集")
-	}
-	for name := range schedulerReadonlyTools {
-		if !exempt[name] {
-			t.Fatalf("编排面白名单 %s 应进豁免集", name)
-		}
-	}
-	if exempt["run_approved_command"] {
-		t.Fatal("真变更类工具不应进豁免集")
-	}
-	if got := nonMutatingExempt(nil); len(got) != len(schedulerReadonlyTools) {
-		t.Fatalf("nil 注解面应只含白名单: %d", len(got))
 	}
 }
 

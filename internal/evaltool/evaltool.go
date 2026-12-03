@@ -12,10 +12,9 @@
 package evaltool
 
 import (
-	"cmp"
 	"fmt"
 	"os"
-	"slices"
+	"sort"
 
 	"git.enjoye.top/enjoydream/bianque/internal/evaltool/golden"
 	"git.enjoye.top/enjoydream/bianque/internal/evaltool/grade"
@@ -62,9 +61,7 @@ func usage() {
 	fmt.Fprintf(os.Stderr, "用法: bianque eval <子命令> [参数...]\n\n可用子命令:\n")
 	names := make([]tool, len(tools))
 	copy(names, tools)
-	slices.SortFunc(names, func(a, b tool) int {
-		return cmp.Compare(a.name, b.name)
-	})
+	sort.Slice(names, func(i, j int) bool { return names[i].name < names[j].name })
 	for _, t := range names {
 		fmt.Fprintf(os.Stderr, "  %-10s %s\n", t.name, t.desc)
 	}

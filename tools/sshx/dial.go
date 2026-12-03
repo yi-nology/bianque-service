@@ -119,8 +119,8 @@ func jumpAliasOf(proxyJump string) string {
 		return ""
 	}
 	tok := fields[0]
-	if i := strings.LastIndex(tok, "@"); i >= 0 {
-		return tok[i+1:]
+	if _, after, ok := strings.CutLast(tok, "@"); ok {
+		return after
 	}
 	return tok
 }

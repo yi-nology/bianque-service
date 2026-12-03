@@ -3,26 +3,26 @@ package automation
 import (
 	"context"
 	"fmt"
+	servicetest "git.enjoye.top/enjoydream/bianque/internal/service/servicetest"
+	"git.enjoye.top/enjoydream/bianque/internal/service/session"
+	"strings"
 	"sync"
 	"testing"
 	"time"
-
-	servicetest "git.enjoye.top/enjoydream/bianque/internal/service/servicetest"
-	"git.enjoye.top/enjoydream/bianque/internal/service/session"
 
 	ekiterrors "github.com/oekit/pkg/errors"
 	"github.com/oekit/timertask"
 	"gorm.io/gorm"
 
-	"github.com/glebarez/sqlite"
-	"github.com/yi-nology/agent-harness/eventbus"
-
+	"git.enjoye.top/enjoydream/bianque/internal/agents"
 	bianqueauth "git.enjoye.top/enjoydream/bianque/internal/auth"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler"
-	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
+	"git.enjoye.top/enjoydream/bianque/internal/engine/tools"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
 	identity "git.enjoye.top/enjoydream/bianque/internal/service/identity"
+	"github.com/glebarez/sqlite"
+	"github.com/yi-nology/goagent-kernel/eventbus"
 )
 
 // ─── 测试装配 ───
@@ -61,7 +61,7 @@ func NewAutoFixture(t *testing.T) *AutoFixture {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := db.AutoMigrate(&model.Automation{}, &model.AutomationRun{}, &model.Event{}, &model.Session{}); err != nil {
+	if err := db.AutoMigrate(&model.Automation{}, &model.AutomationRun{}, &model.Event{}, &model.Session{}, &model.User{}); err != nil {
 		t.Fatal(err)
 	}
 	f := &AutoFixture{db: db}
@@ -720,7 +720,7 @@ func TestAutomationTeamScope(t *testing.T) {
 	if err := teams.AddMember(ctx, "sre", "alice", model.TeamRoleMember); err != nil {
 		t.Fatal(err)
 	}
-	sessions := session.NewSessionSvc(db, scheduler.New(contract.Deps{DB: db, Bus: eventbus.New()}), nil)
+	sessions := session.NewSessionSvc(db, scheduler.New(scheduler.Deps{DB: db, Bus: eventbus.New()}), nil)
 	svc := NewAutomationSvc(db, nil, sessions, nil)
 	svc.SetTeams(teams)
 
@@ -830,5 +830,326 @@ func TestAutomationRunsGlobalTeamScope(t *testing.T) {
 	}
 	if len(single) != 1 {
 		t.Fatalf("非空 id 应保持单规则语义: %+v", single)
+	}
+}
+
+// ─── 批608 T3:scheduleRule 接入 CRUD/调度桥 + 四态生命周期语义 ───
+// 判据:scheduleRule 权威(每61分钟 cron 表达不了的形态可建且首拍=锚点+interval);
+// SetEnabled 映射 pause/resume/restart(status 单源);存量 cron-only 规则逐字兼容。
+
+// TestCreateWithScheduleRule 每 61 分钟:scheduleRule 权威,CronExpr 退化为兼容展示,
+// 首拍锚点+61min(锚点语义——不按墙钟 cron 刻度)。
+func TestCreateWithScheduleRule(t *testing.T) {
+	f := NewAutoFixture(t)
+	anchor := time.Now().Unix()
+	a := autoSpec()
+	a.TriggerType = "cron"
+	a.CronExpr = "" // scheduleRule 权威下 cron_expr 由 CompatCron 生成
+	a.ScheduleRule = fmt.Sprintf(`{"unit":"minute","interval":61,"anchor_at":%d}`, anchor)
+	got := f.create(t, a)
+	// Create 返回的是请求载体(scheduleNext 落库不回填返回体);锚点断言读库(fireDue 同款基线)。
+	fresh, err := repo.GetAutomation(context.Background(), f.db, got.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fresh.ScheduleRule == "" {
+		t.Fatal("schedule_rule 应落库")
+	}
+	if fresh.CronExpr != "" {
+		t.Fatalf("minute 单位的兼容 cron 不可表达,应为空,得到 %q", fresh.CronExpr)
+	}
+	if fresh.NextRunAt == nil {
+		t.Fatal("首拍锚点应已计算")
+	}
+	want := time.Unix(anchor, 0).Add(61 * time.Minute)
+	if !fresh.NextRunAt.Equal(want) {
+		t.Fatalf("首拍 = %v,期望 锚点+61min = %v", fresh.NextRunAt, want)
+	}
+}
+
+// TestSetEnabledLifecycle 四态语义:pause(清锚点+停约)/resume(重锚)/completed 拒 resume。
+func TestSetEnabledLifecycle(t *testing.T) {
+	f := NewAutoFixture(t)
+	a := f.create(t, autoSpec())
+
+	// pause:active→paused,enabled=false,锚点清空。
+	paused, err := f.svc.SetEnabled(context.Background(), a.ID, false, adminViewerOf())
+	if err != nil {
+		t.Fatalf("pause: %v", err)
+	}
+	if paused.Status != model.AutomationStatusPaused || paused.Enabled || paused.NextRunAt != nil {
+		t.Fatalf("paused 应 status=paused enabled=false next=nil: %+v", paused)
+	}
+
+	// resume:paused→active,enabled=true,重锚(now 起算下一拍)。
+	resumed, err := f.svc.SetEnabled(context.Background(), a.ID, true, adminViewerOf())
+	if err != nil {
+		t.Fatalf("resume: %v", err)
+	}
+	if resumed.Status != model.AutomationStatusActive || !resumed.Enabled {
+		t.Fatalf("resumed 应 status=active enabled=true: %+v", resumed)
+	}
+	if resumed.NextRunAt == nil || !resumed.NextRunAt.After(time.Now().Add(-time.Minute)) {
+		t.Fatalf("resume 应重锚到未来: next=%v", resumed.NextRunAt)
+	}
+
+	// 完结(改 max_runs=1 后触发一次)后 resume → 409 明确错误。
+	done := f.create(t, autoSpec())
+	_, err = f.svc.Update(context.Background(), done.ID, &model.Automation{MaxRuns: 1}, adminViewerOf())
+	if err != nil {
+		t.Fatalf("update max_runs: %v", err)
+	}
+	if err := f.fireDue(t, done); err != nil {
+		t.Fatalf("fire: %v", err)
+	}
+	fresh, _ := repo.GetAutomation(context.Background(), f.db, done.ID)
+	if fresh.Status != model.AutomationStatusCompleted {
+		t.Fatalf("max_runs=1 触发后应 completed: %s", fresh.Status)
+	}
+	_, err = f.svc.SetEnabled(context.Background(), done.ID, true, adminViewerOf())
+	if err == nil {
+		t.Fatal("completed 规则 resume 应 409")
+	}
+}
+
+// TestLegacyCronOnlyUnchanged 存量兼容:无 schedule_rule 的 cron-only 规则,行为与批608 前
+// 逐字一致(cron 权威调度、首拍=cron 下一拍、pause/resume 语义等价)。
+func TestLegacyCronOnlyUnchanged(t *testing.T) {
+	f := NewAutoFixture(t)
+	a := f.create(t, autoSpec()) // autoSpec 无 ScheduleRule
+	// Create 返回请求载体:首拍读库断言(fireDue 同款基线)。
+	fresh, err := repo.GetAutomation(context.Background(), f.db, a.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fresh.ScheduleRule != "" {
+		t.Fatal("存量规则不应带 schedule_rule")
+	}
+	if fresh.NextRunAt == nil {
+		t.Fatal("cron-only 规则首拍应已计算(cron 权威)")
+	}
+	// 首拍=「0 9 * * *」的下一次 09:00(本地墙钟)。
+	if fresh.NextRunAt.Hour() != 9 || fresh.NextRunAt.Minute() != 0 {
+		t.Fatalf("cron-only 首拍应是 09:00: %v", fresh.NextRunAt)
+	}
+	// pause/resume 语义等价(enabled 端点仍工作,状态落 paused/active)。
+	paused, err := f.svc.SetEnabled(context.Background(), a.ID, false, adminViewerOf())
+	if err != nil || paused.Status != model.AutomationStatusPaused {
+		t.Fatalf("存量规则 pause: status=%v err=%v", paused.Status, err)
+	}
+}
+
+// ─── 批609 T8:CronPortAdapter 身份反解/防递归/PauseSelf ───
+// 判据:automation 执行轮 Create 拒(防递归);普通用户会话 Create 落库+TeamID 随会话;
+// PauseSelf 仅 automation 会话可调;机器身份(alerts/webhook)mutation 拒。
+
+func seedSessionForCron(t *testing.T, f *AutoFixture, id, creator, teamID string) {
+	t.Helper()
+	sess := &model.Session{SessionID: id, Creator: creator, TeamID: teamID, Status: "running"}
+	if err := f.db.Create(sess).Error; err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestCronAdapterCreateBlocksAutomationTurn(t *testing.T) {
+	f := NewAutoFixture(t)
+	seedSessionForCron(t, f, "sess-auto-turn", model.CreatorAutomation+"auto-1", "")
+	ad := NewCronPortAdapter(f.svc)
+	_, err := ad.Create(context.Background(), "sess-auto-turn", tools.CronCreateSpec{
+		Title: "x", TriggerType: "cron", CronExpr: "0 9 * * *", Input: "y",
+	})
+	if err == nil || !strings.Contains(err.Error(), "防递归") {
+		t.Fatalf("automation 执行轮 Create 应拒(防递归): %v", err)
+	}
+}
+
+func TestCronAdapterCreateSuccessUserSession(t *testing.T) {
+	f := NewAutoFixture(t)
+	seedUser(t, f, "alice", bianqueauth.RoleAdmin)
+	seedSessionForCron(t, f, "sess-user", "alice", "")
+	ad := NewCronPortAdapter(f.svc)
+	created, err := ad.Create(context.Background(), "sess-user", tools.CronCreateSpec{
+		Title: "早巡", TriggerType: "cron", CronExpr: "0 9 * * *", Input: "巡检",
+	})
+	if err != nil {
+		t.Fatalf("用户会话 Create 应成功: %v", err)
+	}
+	if created.AutomationID == "" || created.Status != "active" {
+		t.Fatalf("出参缺 automation_id/status: %+v", created)
+	}
+	fresh, _ := repo.GetAutomation(context.Background(), f.db, created.AutomationID)
+	if fresh.CreatedBy != "alice" {
+		t.Fatalf("CreatedBy 应=会话 creator(alice): %q", fresh.CreatedBy)
+	}
+}
+
+func TestCronAdapterCreateBlocksMachineIdentity(t *testing.T) {
+	f := NewAutoFixture(t)
+	seedSessionForCron(t, f, "sess-webhook", model.CreatorWebhook+"srv", "")
+	ad := NewCronPortAdapter(f.svc)
+	_, err := ad.Create(context.Background(), "sess-webhook", tools.CronCreateSpec{
+		Title: "x", TriggerType: "cron", CronExpr: "0 9 * * *", Input: "y",
+	})
+	if err == nil || !strings.Contains(err.Error(), "机器身份") {
+		t.Fatalf("webhook 会话 Create 应拒(机器身份): %v", err)
+	}
+}
+
+func TestCronAdapterPauseSelfOnlyAutomationTurn(t *testing.T) {
+	f := NewAutoFixture(t)
+	// automation 派生会话:creator=automation:<id>,PauseSelf 应停掉该规则。
+	a := f.create(t, autoSpec())
+	seedUser(t, f, "tester", bianqueauth.RoleAdmin)
+	seedSessionForCron(t, f, "sess-pause", model.CreatorAutomation+a.ID, "")
+	ad := NewCronPortAdapter(f.svc)
+	if err := ad.PauseSelf(context.Background(), "sess-pause"); err != nil {
+		t.Fatalf("automation 会话 PauseSelf 应成功: %v", err)
+	}
+	fresh, _ := repo.GetAutomation(context.Background(), f.db, a.ID)
+	if fresh.Status != model.AutomationStatusPaused {
+		t.Fatalf("PauseSelf 后规则应 paused: %s", fresh.Status)
+	}
+
+	// 普通用户会话 PauseSelf 应拒。
+	seedSessionForCron(t, f, "sess-plain", "alice", "")
+	if err := ad.PauseSelf(context.Background(), "sess-plain"); err == nil {
+		t.Fatal("普通会话 PauseSelf 应拒")
+	}
+}
+
+func TestCronAdapterListAndUpdate(t *testing.T) {
+	f := NewAutoFixture(t)
+	seedUser(t, f, "alice", bianqueauth.RoleAdmin)
+	seedSessionForCron(t, f, "sess-list", "alice", "")
+	ad := NewCronPortAdapter(f.svc)
+	created, err := ad.Create(context.Background(), "sess-list", tools.CronCreateSpec{
+		Title: "早巡", TriggerType: "cron", CronExpr: "0 9 * * *", Input: "巡检",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows, err := ad.List(context.Background(), "sess-list")
+	if err != nil || len(rows) != 1 || rows[0].AutomationID != created.AutomationID {
+		t.Fatalf("List 应含新建规则: rows=%v err=%v", rows, err)
+	}
+	// Update 改标题。
+	if err := ad.Update(context.Background(), "sess-list", tools.CronUpdateSpec{
+		AutomationID: created.AutomationID, Title: "改名",
+	}); err != nil {
+		t.Fatalf("Update 应成功: %v", err)
+	}
+	fresh, _ := repo.GetAutomation(context.Background(), f.db, created.AutomationID)
+	if fresh.Title != "改名" {
+		t.Fatalf("标题应被改: %q", fresh.Title)
+	}
+	// Delete。
+	if err := ad.Delete(context.Background(), "sess-list", created.AutomationID); err != nil {
+		t.Fatalf("Delete 应成功: %v", err)
+	}
+}
+
+func seedUser(t *testing.T, f *AutoFixture, username, role string) {
+	t.Helper()
+	if err := f.db.Create(&model.User{Username: username, Role: role}).Error; err != nil {
+		t.Fatal(err)
+	}
+}
+
+// 批613 实弹修复：automation 执行轮 cron_list 只读面保留（返回自身摘要，非 403）。
+func TestCronAdapterListOnAutomationTurn(t *testing.T) {
+	f := NewAutoFixture(t)
+	a := f.create(t, autoSpec())
+	seedSessionForCron(t, f, "sess-auto-list", model.CreatorAutomation+a.ID, "")
+	ad := NewCronPortAdapter(f.svc)
+	rows, err := ad.List(context.Background(), "sess-auto-list")
+	if err != nil {
+		t.Fatalf("automation 轮 List 应成功(只读面保留): %v", err)
+	}
+	if len(rows) != 1 || rows[0].AutomationID != a.ID {
+		t.Fatalf("应只返回自身任务: %+v", rows)
+	}
+	// 删除后 List 明确报错（不 500）。
+	seedSessionForCron(t, f, "sess-auto-gone", model.CreatorAutomation+"auto-nonexistent", "")
+	if _, err := ad.List(context.Background(), "sess-auto-gone"); err == nil {
+		t.Fatal("任务不存在应明确报错")
+	}
+}
+
+// TestCreateRejectsExpertDisabledForOperator 配置保存面必须按**操作者**查可用面：
+// 此前 automation/webhook 为避免机器豁免传 creator=""，把团队闸与可用面闸一起跳过
+// ⇒ 用户可给定时任务绑定自己被管理员禁用（或自己关闭）的专家。
+func TestCreateRejectsExpertDisabledForOperator(t *testing.T) {
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.AutoMigrate(&model.Automation{}, &model.AutomationRun{}, &model.Event{},
+		&model.Session{}, &model.SessionInput{}, &model.SessionTarget{},
+		&model.Team{}, &model.TeamMember{}, &model.User{}); err != nil {
+		t.Fatal(err)
+	}
+	out, err := agents.LoadExperts(agents.SeedFS(), 5)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sessions := session.NewSessionSvc(db, scheduler.New(scheduler.Deps{DB: db, Bus: eventbus.New(), Reg: out.Reg}), nil)
+	sessions.SetAssetScopeProvider(func(_ context.Context, username string) (*agents.AssetScope, error) {
+		if username == "boss" {
+			return &agents.AssetScope{Experts: map[string]bool{"specialists/security-assistant": true}}, nil
+		}
+		return nil, nil
+	})
+	svc := NewAutomationSvc(db, nil, sessions, nil)
+	_, err = svc.Create(context.Background(), &model.Automation{
+		Title: "定时安全评估", TriggerType: "cron", CronExpr: "0 9 * * *",
+		Entry: "query", Input: "例行安全评估", ExpertSlug: "specialists/security-assistant",
+	}, identity.Viewer{Identity: "boss", Role: bianqueauth.RoleAdmin})
+	if err == nil || !strings.Contains(err.Error(), "可用面") {
+		t.Fatalf("操作者被禁用的专家不得写入规则: %v", err)
+	}
+}
+
+// TestFireSessionDegradesExpertDisabledForScopeUser 运行期不能只查全局插拔：规则作者
+// 或手动触发者的本人可用面同样要生效（否则「先建规则，后设天花板」与团队规则触发
+// 两条时序都绕过）。不可用即降级自动路由（与全局停用同款韧性语义）。
+func TestFireSessionDegradesExpertDisabledForScopeUser(t *testing.T) {
+	f := NewAutoFixture(t)
+	f.svc.validateExpert = func(string) error { return nil }
+	var got []string
+	f.svc.sessionCreator = func(_ context.Context, _, _, _, _, expert, _, _ string) (*model.Session, error) {
+		got = append(got, expert)
+		return &model.Session{SessionID: "sess-x", CaseID: "case-x", Status: "created"}, nil
+	}
+	f.svc.SetAssetScopeProvider(func(_ context.Context, username string) (*agents.AssetScope, error) {
+		if username == "alice" || username == "bob" {
+			return &agents.AssetScope{Experts: map[string]bool{"x/expert": true}}, nil
+		}
+		return nil, nil
+	})
+	// ① 规则作者被禁用 → 降级
+	a := &model.Automation{ID: "auto-1", Entry: "query", Input: "x", ExpertSlug: "x/expert", CreatedBy: "alice", Enabled: true, Status: "active"}
+	if _, err := f.svc.fireSession(context.Background(), a); err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 || got[0] != "" {
+		t.Fatalf("作者作用域禁用应降级为空 slug: %v", got)
+	}
+	// ② 作者可用、手动触发者被禁用 → 也降级（团队规则被他人触发）
+	got = nil
+	a2 := &model.Automation{ID: "auto-2", Entry: "query", Input: "x", ExpertSlug: "x/expert", CreatedBy: "carol", Enabled: true, Status: "active"}
+	if _, err := f.svc.fireSession(context.Background(), a2, "bob"); err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 || got[0] != "" {
+		t.Fatalf("触发者作用域禁用应降级为空 slug: %v", got)
+	}
+	// ③ 都可用 → 保留绑定（证明不是一律清空）
+	got = nil
+	a3 := &model.Automation{ID: "auto-3", Entry: "query", Input: "x", ExpertSlug: "x/expert", CreatedBy: "carol", Enabled: true, Status: "active"}
+	if _, err := f.svc.fireSession(context.Background(), a3, "carol"); err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 || got[0] != "x/expert" {
+		t.Fatalf("未禁用时应保留绑定: %v", got)
 	}
 }

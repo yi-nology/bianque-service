@@ -21,16 +21,16 @@ package contract
 import (
 	"context"
 
+	"git.enjoye.top/enjoydream/bianque/internal/engine/events"
 	"github.com/cloudwego/eino/components/tool"
 	akllm "github.com/oagentkit/llm"
 	"github.com/oagentkit/rag"
 	"gorm.io/gorm"
 
-	"github.com/yi-nology/agent-harness/policy"
-	"github.com/yi-nology/agent-harness/protocol"
-
 	"git.enjoye.top/enjoydream/bianque/internal/agents"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
+	"github.com/oagentkit/toolgate/policy"
+	"github.com/yi-nology/goagent-kernel/protocol"
 )
 
 // ── 宿主面 ────────────────────────────────────────────────────────────
@@ -67,6 +67,13 @@ type PublisherAware interface {
 type Publisher interface {
 	// Pub 会话/环节事件主出口（载荷脱敏在落库与 SSE 同一处完成）。
 	Pub(sessionID, caseID string, stepID *uint64, typ, level string, payload map[string]any)
+	// PubEvent 构造器路径入口（批次五百一十）：载荷由 internal/engine/events
+	// 的唯一构造器产出，实现侧只做三段解构转交 Pub。
+	//
+	// 为什么也在契约面声明而不是让调用方直接调具体实现：跨簇只认契约是本包的
+	// 既定纪律（实现 publish.Publisher 不外泄）；且类型化入口必须能被所有簇用，
+	// 否则「新增事件必须走构造器」这条约束只对 flow 一簇成立。
+	PubEvent(sessionID, caseID string, stepID *uint64, ev events.Event)
 	// StepFinished 环节收口事件（step_finished）：前端据此即时刷新环节状态/耗时。
 	StepFinished(sessionID, caseID string, stepID uint64, agent, status string)
 	// Publish 旁路面事件出口（watchdog 配对泄漏告警等）：复用同一脱敏落库+SSE 广播路径，
@@ -90,7 +97,7 @@ type IntentFace interface {
 	// ClassifyPinned 粘性钉住面分类（候选受限）。
 	ClassifyPinned(ctx context.Context, input, pinned string, history ...string) Decision
 	// HasExplicitRouteWord 输入含显式路由词（复合短语）。
-	HasExplicitRouteWord(lower string) bool
+	HasExplicitRouteWord(ctx context.Context, lower string) bool
 	// ResolveClarify 消歧承接：按挂起词表回查落点。
 	ResolveClarify(keyword, answer string) (slug, priority string, ok bool)
 	// SlotProbe 目标类型槽位探针（词面抓不住的目标表述兜底）。
@@ -143,7 +150,7 @@ type Clarifier interface {
 	RouteInput(ctx context.Context, db *gorm.DB, sess *model.Session,
 		input, history, flowInput string) (string, Decision)
 	// ModeDecision 会话模式分诊（零值决策=回落既有路由）。
-	ModeDecision(sess *model.Session) Decision
+	ModeDecision(ctx context.Context, sess *model.Session) Decision
 	// MetaQuestionDecision 平台元问题短路（身份/模型/配置类问句零环节直答）。
 	MetaQuestionDecision(input string) Decision
 	// ChitchatDecision 寒暄客套短路（问候/感谢/道别/玩笑零环节直答）。
@@ -229,8 +236,8 @@ type Flow interface {
 	// FinalizeStepReport 环节收尾（终态事件 + 报告归一）。
 	FinalizeStepReport(ctx context.Context, sess *model.Session, stepID uint64,
 		agentSlug string, report *protocol.Report, validated map[string]any)
-	// FilterDisabled 过滤掉已停用的子环节（按注册表实时判定）。
-	FilterDisabled(children []FanoutChild) ([]FanoutChild, []string)
+	// FilterDisabled 过滤掉已停用的子环节（全局插拔 ∧ 本人作用域，批次六百二十六）。
+	FilterDisabled(ctx context.Context, children []FanoutChild) ([]FanoutChild, []string)
 	// SimpleAgentFlow 单专家直派流（直派专家 / 问答 / websearch 调研）。
 	SimpleAgentFlow(ctx context.Context, sess *model.Session, slug, input string) (*protocol.Report, error)
 	// FaultChain 故障诊断链（并行专业诊断 → N→1 聚合 → 方案 → 审批 → 执行 → 验证）。
@@ -291,7 +298,7 @@ type Dispatcher interface {
 	// ClassifyFor 出域/直派判定（领域专家 vs 链 vs 引擎编排面）。
 	ClassifyFor(ctx context.Context, sess *model.Session, input, history string) Decision
 	// FailoverCandidates 改派候选（按能力画像排序；无画像退化表序）。
-	FailoverCandidates(from string, tried map[string]bool, sameDomain bool) []string
+	FailoverCandidates(ctx context.Context, from string, tried map[string]bool, sameDomain bool) []string
 	// IsChainAnchor 落点是否为诊断链（链视图成员判定）。
 	IsChainAnchor(slug string) bool
 	// IsChainInView 链视图成员判定（仅成员，不含前缀兜底——停用链到不了该层）。
@@ -313,6 +320,17 @@ type Compactor interface {
 	DialogueHistory(ctx context.Context, sess *model.Session, curInput string) string
 	// FoldHistoryOnOverwrite FinalReport 覆写前把旧结论折叠进压缩面（best-effort）。
 	FoldHistoryOnOverwrite(db *gorm.DB, sess *model.Session)
+	// FoldAndClearStaleReport **新轮开始**时处理上一轮终报：旧结论折叠进压缩面
+	//（保留给下一轮 LLM 读）+ 清空终报位（读者不再看到上一轮结论）。
+	//
+	// ⭐ 为什么需要它（2026-10-30 实弹，生产环境）：终态续跑时 final_report **不清**
+	// ⇒ 新轮在跑期间，读者读到的是上一轮的终报。实弹形态：恢复循环写了
+	// 「## 会话失败…请重新发起」，而新轮其实正在跑 ⇒ 界面显示「已失败，请重新发起」
+	// 与真实进展相反（用户据此以为要重来）。
+	//
+	// ⭐ 为什么是「先折叠再清」：裸清会**丢**上一轮结论（压缩面拿不到它 ⇒
+	// 下一轮 LLM 看不到上一轮诊断 ⇒ 多轮对话质量退化）⇒ 顺序不可换。
+	FoldAndClearStaleReport(db *gorm.DB, sess *model.Session)
 	// StreamReportDeltas 定稿报告按行边界分片发布（节奏由真实网络到达驱动）。
 	StreamReportDeltas(ctx context.Context, sessionID, caseID, markdown string)
 	// PriceOf 按模型名匹配定价表估算单次调用成本，并返回计价状态

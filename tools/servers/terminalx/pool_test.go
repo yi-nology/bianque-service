@@ -6,29 +6,33 @@ import (
 	"testing"
 	"time"
 
+	"github.com/oekit/pkg/timex/clocktest"
+
 	"git.enjoye.top/enjoydream/bianque/tools/sshx"
 )
 
 // fakeConn 会话测试桩：nil client 的零值 Conn（Close 有 nil 守卫，安全）。
 func fakeConn() *sshx.Conn { return &sshx.Conn{} }
 
-// newTestSessions 注入桩 dial/exec 与可控时钟的会话池。
-func newTestSessions(t *testing.T, start time.Time) (*Sessions, func(time.Duration)) {
+// newTestSessions 注入桩 dial/exec 与可控时钟的会话池。时钟 = clocktest.FakeClock
+// （批732：原版手搓 `now` 闭包 + advance，无锁；FakeClock 单锁保护，生产缝仍是
+// func() time.Time——框架 Now-only 组件的通行惯例，clk.Now 方法值直接喂入）。
+func newTestSessions(t *testing.T, start time.Time) (*Sessions, *clocktest.FakeClock) {
 	t.Helper()
 	s := NewSessions()
-	now := start
-	s.nowFn = func() time.Time { return now }
+	clk := clocktest.NewFakeClock(start)
+	s.nowFn = clk.Now
 	s.dialFn = func(host string, timeout int) (*sshx.Conn, error) { return fakeConn(), nil }
-	advance := func(d time.Duration) { now = now.Add(d) }
-	return s, advance
+	return s, clk
 }
 
 var sessionIDRe = regexp.MustCompile(`^[0-9a-f]{12}$`)
 
 // --- Create ---
-// 成功才建 Session 入表；session_id = uuid.uuid4().hex[:12]）。
+// 成功才建 Session 入表；session_id = 12 位小写 hex（形态契约与 Python
+// uuid4().hex[:12] 同源；随机源 = uidgen.RandomHex(6) 单源）。
 func TestSessionsCreate(t *testing.T) {
-	t.Run("uuid4 hex[:12] 形态 + Dial 超时参数透传", func(t *testing.T) {
+	t.Run("12 位 hex 形态 + Dial 超时参数透传", func(t *testing.T) {
 		t.Setenv("AIOPS_SSH_TIMEOUT", "")
 		t.Setenv("SSH_TIMEOUT", "")
 		s, _ := newTestSessions(t, time.Unix(1700000000, 0))
@@ -43,7 +47,7 @@ func TestSessionsCreate(t *testing.T) {
 			t.Fatal(err)
 		}
 		if !sessionIDRe.MatchString(sid) {
-			t.Fatalf("session_id = %q, want 12 位小写 hex（uuid4.hex[:12]）", sid)
+			t.Fatalf("session_id = %q, want 12 位小写 hex", sid)
 		}
 		if gotHost != "web1" || gotTimeout != 30 {
 			t.Fatalf("dial 参数 = (%q, %d), want (web1, 30)", gotHost, gotTimeout)
@@ -84,9 +88,9 @@ func TestSessionsCreate(t *testing.T) {
 // session_id/host/cwd/created_at/last_active，cwd 恒 "/"，迭代序=插入序）。
 func TestSessionsList(t *testing.T) {
 	base := time.Unix(1700000000, 500000000)
-	s, advance := newTestSessions(t, base)
+	s, clk := newTestSessions(t, base)
 	sid1, _ := s.Create("web1")
-	advance(10 * time.Second)
+	clk.Advance(10 * time.Second)
 	sid2, _ := s.Create("web2")
 
 	views := s.List()
@@ -153,8 +157,8 @@ func TestSessionsClose(t *testing.T) {
 // 取出即刷新 last_active 再执行）。
 func TestSessionsExecuteInTTL(t *testing.T) {
 	execCalls := 0
-	newPool := func(t *testing.T) (*Sessions, func(time.Duration), string) {
-		s, advance := newTestSessions(t, time.Unix(1700000000, 0))
+	newPool := func(t *testing.T) (*Sessions, *clocktest.FakeClock, string) {
+		s, clk := newTestSessions(t, time.Unix(1700000000, 0))
 		s.dialFn = func(string, int) (*sshx.Conn, error) { return fakeConn(), nil }
 		s.execFn = func(*sshx.Conn, string, string, int) (ExecResult, error) {
 			execCalls++
@@ -164,13 +168,13 @@ func TestSessionsExecuteInTTL(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		return s, advance, sid
+		return s, clk, sid
 	}
 
 	t.Run("TTL 内可执行", func(t *testing.T) {
 		t.Setenv("SESSION_TTL", "1800")
-		s, advance, sid := newPool(t)
-		advance(1799 * time.Second)
+		s, clk, sid := newPool(t)
+		clk.Advance(1799 * time.Second)
 		res, err := s.ExecuteIn(sid, "cmd", 5)
 		if err != nil || res.Stdout != "ok" {
 			t.Fatalf("= (%+v, %v), want ok", res, err)
@@ -179,8 +183,8 @@ func TestSessionsExecuteInTTL(t *testing.T) {
 
 	t.Run("恰好等于 TTL 仍有效（严格大于才过期）", func(t *testing.T) {
 		t.Setenv("SESSION_TTL", "1800")
-		s, advance, sid := newPool(t)
-		advance(1800 * time.Second)
+		s, clk, sid := newPool(t)
+		clk.Advance(1800 * time.Second)
 		if _, err := s.ExecuteIn(sid, "cmd", 5); err != nil {
 			t.Fatalf("恰好 TTL 不应过期: %v", err)
 		}
@@ -188,8 +192,8 @@ func TestSessionsExecuteInTTL(t *testing.T) {
 
 	t.Run("超时惰性过期：错误消息与出表、连接关闭", func(t *testing.T) {
 		t.Setenv("SESSION_TTL", "1800")
-		s, advance, sid := newPool(t)
-		advance(1801 * time.Second)
+		s, clk, sid := newPool(t)
+		clk.Advance(1801 * time.Second)
 		_, err := s.ExecuteIn(sid, "cmd", 5)
 		if !errors.Is(err, ErrSessionExpired) {
 			t.Fatalf("期望 ErrSessionExpired, got %v", err)
@@ -218,8 +222,8 @@ func TestSessionsExecuteInTTL(t *testing.T) {
 
 	t.Run("TTL 读 env SESSION_TTL", func(t *testing.T) {
 		t.Setenv("SESSION_TTL", "10")
-		s, advance, sid := newPool(t)
-		advance(11 * time.Second)
+		s, clk, sid := newPool(t)
+		clk.Advance(11 * time.Second)
 		if _, err := s.ExecuteIn(sid, "cmd", 5); !errors.Is(err, ErrSessionExpired) {
 			t.Fatalf("SESSION_TTL=10 时 11s 应过期: %v", err)
 		}
@@ -227,16 +231,16 @@ func TestSessionsExecuteInTTL(t *testing.T) {
 
 	t.Run("执行出错不影响会话存续", func(t *testing.T) {
 		t.Setenv("SESSION_TTL", "1800")
-		s, advance, sid := newPool(t)
+		s, clk, sid := newPool(t)
 		s.execFn = func(*sshx.Conn, string, string, int) (ExecResult, error) {
 			return ExecResult{}, errors.New("timed out")
 		}
-		advance(100 * time.Second)
+		clk.Advance(100 * time.Second)
 		if _, err := s.ExecuteIn(sid, "cmd", 5); err == nil {
 			t.Fatal("期望执行错误")
 		}
 		// last_active 已刷新到 T0+100：再过 1799s 内仍有效
-		advance(100 * time.Second)
+		clk.Advance(100 * time.Second)
 		s.execFn = func(*sshx.Conn, string, string, int) (ExecResult, error) {
 			return ExecResult{Stdout: "ok"}, nil
 		}

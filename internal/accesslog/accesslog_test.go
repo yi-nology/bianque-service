@@ -213,7 +213,7 @@ func TestFlushOnStop(t *testing.T) {
 	db := openLogDB(t)
 	l := New(db, nil)
 	h := l.Middleware()
-	for range 5 {
+	for i := 0; i < 5; i++ {
 		c := app.NewContext(1)
 		c.Request.Header.SetMethod("POST")
 		c.Request.URI().SetPath("/api/v1/sessions")

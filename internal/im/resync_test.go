@@ -5,9 +5,6 @@ package im
 import (
 	"context"
 	"errors"
-	"net/http"
-	"net/http/httptest"
-	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -26,6 +23,7 @@ func (c *rsysChannel) ID() string                { return c.id }
 func (c *rsysChannel) Kind() string              { return "rsys" }
 func (c *rsysChannel) Connected() bool           { return true }
 func (c *rsysChannel) Send(_, _, _ string) error { return nil }
+func (c *rsysChannel) Close() error              { return nil }
 func (c *rsysChannel) Start(ctx context.Context, _ func(InboundMessage)) error {
 	if c.mu != nil && c.gen != nil {
 		c.mu.Lock()
@@ -147,31 +145,4 @@ func TestResyncFixedEntryUntouchable(t *testing.T) {
 	if st == nil || !st.Fixed {
 		t.Fatalf("fixed 条目被 Resync 摘除: %+v", st)
 	}
-}
-
-func TestLarkProbeAgainstFakeEndpoint(t *testing.T) {
-	old := larkTokenURL
-	defer func() { larkTokenURL = old }()
-	larkTokenURL = newFakeLarkToken(t, `{"code":99991663,"msg":"invalid app_id"}`)
-	if err := LarkProbe("cli-x", "sec"); err == nil || !strings.Contains(err.Error(), "99991663") {
-		t.Fatalf("坏凭证应报 code，实得 %v", err)
-	}
-	larkTokenURL = newFakeLarkToken(t, `{"code":0,"app_access_token":"t"}`)
-	if err := LarkProbe("cli-x", "sec"); err != nil {
-		t.Fatalf("好凭证不应报错: %v", err)
-	}
-	if err := LarkProbe("", ""); err == nil {
-		t.Fatal("空凭证应报缺失")
-	}
-}
-
-// newFakeLarkToken 假飞书 token 端点（固定响应体），返回可设的 larkTokenURL。
-func newFakeLarkToken(t *testing.T, body string) string {
-	t.Helper()
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(body))
-	}))
-	t.Cleanup(srv.Close)
-	return srv.URL
 }

@@ -24,6 +24,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/oagentkit/textx/textutil"
 	"golang.org/x/crypto/ssh"
 )
 
@@ -128,11 +129,8 @@ var probeJumpSSHFn = func(proxyJump, host string, timeout float64) error {
 	return fmt.Errorf("host %s 经跳板探测异常: %v", host, err)
 }
 
-// truncateRunes 按字符截断。
+// truncateRunes 按字符截断（口径单源 = textutil.TruncRunes，批次四百七十九收编）。
 func truncateRunes(s string, n int) string {
-	r := []rune(s)
-	if len(r) <= n {
-		return s
-	}
-	return string(r[:n])
+	out, _ := textutil.TruncRunes(s, n)
+	return out
 }

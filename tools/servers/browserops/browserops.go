@@ -35,6 +35,7 @@ import (
 
 	"github.com/chromedp/chromedp"
 	"github.com/mark3labs/mcp-go/mcp"
+	"github.com/oagentkit/textx/textutil"
 )
 
 const (
@@ -298,21 +299,12 @@ func normalizeURL(raw string) (string, error) {
 	return u, nil
 }
 
-func truncateStr(s string, n int) string {
-	r := []rune(s)
-	if len(r) <= n {
-		return s
-	}
-	return string(r[:n]) + "…"
-}
+// truncateStr rune 截断 + 省略号（口径单源 = textutil.TruncEllipsis，批次四百七十九收编）。
+func truncateStr(s string, n int) string { return textutil.TruncEllipsis(s, n) }
 
-func truncateRunes(s string, n int) string {
-	r := []rune(s)
-	if len(r) <= n {
-		return s
-	}
-	return string(r[:n]) + "…（截断）"
-}
+// truncateRunes rune 截断 + 「…（截断）」尾注（口径单源 = textutil.TruncNote，
+// 批次四百七十九收编；handlers.go 消费）。
+func truncateRunes(s string, n int) string { return textutil.TruncNote(s, n, "截断") }
 
 // clampTimeout 秒数入参 → 有界时长（默认档/上限档统一收口）。
 func clampTimeout(raw string, def, cap time.Duration) (time.Duration, error) {

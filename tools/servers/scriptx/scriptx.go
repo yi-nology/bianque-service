@@ -215,7 +215,7 @@ var envCmds = []cmdEntry{
 // Go 按 \n 切 + TrimSpace——行值命中集合（dnf/yum/... 等纯 token）不含这些
 // 边界字符，两法对命中判定同结果。
 func firstHit(raw, fallback string, allowed ...string) string {
-	for _, line := range strings.Split(strings.TrimSpace(raw), "\n") {
+	for line := range strings.SplitSeq(strings.TrimSpace(raw), "\n") {
 		if s := strings.TrimSpace(line); slices.Contains(allowed, s) {
 			return s
 		}

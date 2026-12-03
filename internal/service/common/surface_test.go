@@ -55,8 +55,8 @@ func TestReconcileToolSurfaceSkipsExtra(t *testing.T) {
 // TestReconcileToolSurfaceSkipsExternalServer 本仓无本地实现的 server（外部 server，
 // 实际面在远端）必须**整段跳过**——否则每个外部 server 都会产出整片假红。
 func TestReconcileToolSurfaceSkipsExternalServer(t *testing.T) {
-	reg := mkReg(t, agents.ToolGrant{Server: "kylin-insight", Allow: []string{"diagnose_pod"}})
-	// actual 里没有 kylin-insight → 实际面不可得
+	reg := mkReg(t, agents.ToolGrant{Server: "obs-insight", Allow: []string{"diagnose_pod"}})
+	// actual 里没有 obs-insight → 实际面不可得
 	warns := ReconcileToolSurface(reg, nil, map[string][]string{"ask-ops": {"x"}})
 	if len(warns) != 0 {
 		t.Fatalf("实际面不可得的 server 应跳过，实得: %v", warns)

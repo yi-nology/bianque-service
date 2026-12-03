@@ -13,8 +13,8 @@ import (
 	"gorm.io/gorm"
 
 	"git.enjoye.top/enjoydream/bianque/internal/model"
-	"github.com/yi-nology/agent-harness/eventbus"
-	"github.com/yi-nology/agent-harness/protocol"
+	"github.com/yi-nology/goagent-kernel/eventbus"
+	"github.com/yi-nology/goagent-kernel/protocol"
 )
 
 func dualReplicaFixture(t *testing.T, secret string) (a, b *ApprovalSvc, db *gorm.DB, aid string) {
@@ -59,7 +59,7 @@ func TestDualReplicaApproveOnAConsumeOnB(t *testing.T) {
 	svcA, svcB, _, aid := dualReplicaFixture(t, "shared-cluster-secret")
 	ctx := context.Background()
 
-	if ok, err := svcA.Decide(ctx, aid, "approved", "op-a", "", ""); err != nil || !ok {
+	if ok, err := svcA.Decide(ctx, aid, "approved", "op-a", "", "", nil); err != nil || !ok {
 		t.Fatalf("A 批准失败: ok=%v err=%v", ok, err)
 	}
 	// B 侧 AwaitDecision：从 DB 读终态 + 本地 HMAC 推导 token（不依赖 A 的内存 waiter）
@@ -90,7 +90,7 @@ func TestDualReplicaSecretMismatchRejects(t *testing.T) {
 	svcB := NewApprovalSvc(db, eventbus.New(), time.Minute, "secret-on-b")
 	ctx := context.Background()
 
-	if ok, err := svcA.Decide(ctx, aid, "approved", "op-a", "", ""); err != nil || !ok {
+	if ok, err := svcA.Decide(ctx, aid, "approved", "op-a", "", "", nil); err != nil || !ok {
 		t.Fatalf("A 批准失败: ok=%v err=%v", ok, err)
 	}
 	_, tokenA, _, err := svcA.AwaitDecision(ctx, aid)
@@ -114,7 +114,7 @@ func TestDualReplicaConcurrentDecide(t *testing.T) {
 		err error
 	}
 	ch := make(chan res, n)
-	for i := range n {
+	for i := 0; i < n; i++ {
 		svc := svcA
 		if i%2 == 1 {
 			svc = svcB
@@ -124,12 +124,12 @@ func TestDualReplicaConcurrentDecide(t *testing.T) {
 			who = "op-b"
 		}
 		go func(svc *ApprovalSvc, who string) {
-			ok, err := svc.Decide(ctx, aid, "approved", who, "", "")
+			ok, err := svc.Decide(ctx, aid, "approved", who, "", "", nil)
 			ch <- res{ok, err}
 		}(svc, who)
 	}
 	hits := 0
-	for range n {
+	for i := 0; i < n; i++ {
 		r := <-ch
 		if r.ok {
 			hits++

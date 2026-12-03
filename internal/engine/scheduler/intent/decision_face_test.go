@@ -15,11 +15,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/oagentkit/llm/decision"
-
 	"git.enjoye.top/enjoydream/bianque/internal/agents"
-	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/intent"
+	"github.com/oagentkit/llm/decision"
 )
 
 // fakeDecisionServer 假 System One 端点（协议同 Jev/Laya）。
@@ -87,7 +85,7 @@ func TestDecisionFaceActiveWins(t *testing.T) {
 	if !dec.WantPlan {
 		t.Errorf("决策模型的 plan 槽（noul 0.88）应投影到 WantPlan: %+v", dec)
 	}
-	if s := dec.Slots[contract.SlotPlan]; s.Source != "decision" || s.Value != "true" {
+	if s := dec.Slots[intent.SlotPlan]; s.Source != "decision" || s.Value != "true" {
 		t.Errorf("plan 槽来源应为 decision: %+v", s)
 	}
 	if len(stub.got) != 0 {

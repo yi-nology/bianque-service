@@ -8,7 +8,8 @@ import (
 	"time"
 
 	"git.enjoye.top/enjoydream/bianque/internal/model"
-	"github.com/yi-nology/agent-harness/statemachine"
+	"github.com/yi-nology/goagent-kernel/contract"
+	"github.com/yi-nology/goagent-kernel/statemachine"
 	"gorm.io/gorm"
 )
 
@@ -60,10 +61,10 @@ func TransitionStep(ctx context.Context, db *gorm.DB, id uint64, from, to string
 		}
 	}
 	updates := map[string]any{"status": to}
-	if to == statemachine.StatusRunning {
+	if to == contract.StatusRunning {
 		updates["started_at"] = time.Now()
 	}
-	if to == statemachine.StatusSucceeded || to == statemachine.StatusFailed || to == statemachine.StatusRolledBack {
+	if to == contract.StatusSucceeded || to == contract.StatusFailed || to == contract.StatusRolledBack {
 		updates["finished_at"] = time.Now()
 	}
 	q := db.WithContext(ctx).Model(&model.CaseStep{}).Where("id = ?", id)
@@ -83,8 +84,8 @@ func SetStepReport(ctx context.Context, db *gorm.DB, id uint64, report json.RawM
 // SetStepError 记录环节失败原因并置 failed。
 func SetStepError(ctx context.Context, db *gorm.DB, id uint64, msg string) (bool, error) {
 	res := db.WithContext(ctx).Model(&model.CaseStep{}).
-		Where("id = ? AND status IN ?", id, []string{statemachine.StatusCreated, statemachine.StatusRunning}).
-		Updates(map[string]any{"status": statemachine.StatusFailed, "error": msg, "finished_at": time.Now()})
+		Where("id = ? AND status IN ?", id, []string{contract.StatusCreated, contract.StatusRunning}).
+		Updates(map[string]any{"status": contract.StatusFailed, "error": msg, "finished_at": time.Now()})
 	return res.RowsAffected > 0, res.Error
 }
 

@@ -17,15 +17,15 @@ import (
 	"context"
 	"time"
 
-	"github.com/oagentkit/guardx/logredact"
-	"github.com/yi-nology/agent-harness/eventbus"
-	"github.com/yi-nology/agent-harness/pii"
-	"github.com/yi-nology/agent-harness/policy"
-
+	"git.enjoye.top/enjoydream/bianque/internal/engine/events"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/redact"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
+	"github.com/oagentkit/guardx/logredact"
+	"github.com/oagentkit/toolgate/policy"
+	"github.com/oekit/pkg/pii"
+	"github.com/yi-nology/goagent-kernel/eventbus"
 )
 
 // Core 子结构向宿主索取的最小能力面（装配 + 日志 + 丢事件计数）——
@@ -41,14 +41,89 @@ type Core interface {
 // Publisher 事件发布面：脱敏 → 落库 → 总线广播 → Hub 直投，三出口同源。
 type Publisher struct {
 	c Core
+	// testHookPub 仅测试用：观察一次发布的三段并决定是否吞掉本次发布
+	// （返回 true = 不再落库/广播；nil = 不启用，生产零行为）。
+	//
+	// 为什么要能吞：Pub 的下一段是落库（repo.InsertEvent）+ 广播，测试若不能
+	// 短路就必须造一个真 DB 才能观察载荷——那是把「载荷是否原样透传」这个纯
+	// 结构问题，绑到了数据库装配上。
+	//
+	// 为什么不给 Core 加一个「测试用」方法：那会把测试钩子钉进生产接口，
+	// 实现方（宿主 Scheduler）被迫为此写空方法；这里留一个包内可写的字段，
+	// 只有同包测试能设，生产代码没有写它的路径。
+	testHookPub func(typ, level string, payload map[string]any) bool
 }
 
 func New(c Core) *Publisher { return &Publisher{c: c} }
 
-// pub 会话/环节事件主出口。载荷脱敏在落库与 SSE 同一处完成：
+// Pub 会话/环节事件主出口。载荷脱敏在落库与 SSE 同一处完成：
 // 工具参数/返回文本可能携带凭据（logredact），手机号/身份证按价值模式打码（pii）——
 // bq_event 永久留存 + SSE 回放，值本身即敏感，与键名无关。
+//
+// 落库失败 = 降级为「记数 + 日志」（普通事件面不中断主链）；需要**可判投递结果**
+// 的出口走 PubErr（终态 Outbox 补做面）。
 func (p *Publisher) Pub(sessionID, caseID string, stepID *uint64, typ, level string, payload map[string]any) {
+	if err := p.PubErr(sessionID, caseID, stepID, typ, level, payload); err != nil {
+		n := p.c.Dropped()
+		p.c.Logf("事件落库失败（已丢弃，不进 SSE/审计；累计 %d）: type=%s session=%s err=%v", n, typ, sessionID, err)
+	}
+}
+
+// PubErr 与 Pub 同管线，但把「落库失败」作为**可判错误**返回。
+//
+// 为什么需要它：终态 Outbox 的补做投递必须能分辨「投出去了」与「没投出去」——
+// 失败 ⇒ Outbox 行保留、恢复循环幂等重投；普通事件面仍走 Pub 的「记数+日志」
+// 降级（不中断主链）。广播段不返回错误：进程内广播无失败概念（有损总线），
+// 落库成功即视为投递完成（bq_event 是 SSE 回放与审计的持久真相）。
+func (p *Publisher) PubErr(sessionID, caseID string, stepID *uint64, typ, level string, payload map[string]any) error {
+	if h := p.testHookPub; h != nil && h(typ, level, payload) {
+		return nil
+	}
+	payload = RedactPayload(payload)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	row := model.Event{
+		SessionID: sessionID, CaseID: caseID, StepID: stepID,
+		Type: typ, Level: level, Payload: repo.MustPayload(payload), CreatedAt: time.Now(),
+	}
+	if err := repo.InsertEvent(ctx, p.c.Deps().DB, &row); err != nil {
+		return err
+	}
+	ev := eventbus.Event{
+		ID: row.ID, SessionID: sessionID, CaseID: caseID, StepID: stepID,
+		Type: typ, Level: level, Payload: payload, OccurredAt: row.CreatedAt,
+	}
+	p.c.Deps().Bus.Broadcast(ev)
+	// Hub 直投：本副本 SSE 连接零延迟收到（跨副本/丢帧由 event-tail ≤1s 从 bq_event
+	// 补灌 Hub，重复帧被 SSE 游标幂等吸收）。
+	if h := p.c.Deps().Hub; h != nil {
+		h.Publish(ev)
+	}
+	return nil
+}
+
+// RedactPayload 发布载荷的三层脱敏管道**单源**：Pub（bq_event 落库）与终态 Outbox
+// 写入（bq_finalize_outbox，同为持久留存面）共用同一套——Outbox 行不是绕过脱敏的
+// 第二条明文进库通道。
+//
+// 步骤与原 Pub 内联版逐字一致（顺序不可调换）：
+func RedactPayload(payload map[string]any) map[string]any {
+	// 形状归一（kernel v0.42 pii#295 配套）：未登记形状（命名 map/slice 类型、
+	// 结构体、[]byte…）会被 pii 整段红块——事件载荷大量是 contract.Slots /
+	// []contract.TraceNode 这类命名类型，必须先归一再脱敏（细节见
+	// internal/redact/normalize.go）。归一化在数值快照**之前**：命名数值类型
+	// 也由此变成 int64，快照豁免才认得出。
+	payload, _ = redact.NormalizePayload(payload).(map[string]any)
+	// 数值快照须在 logredact 之前取（guardx v0.18.0 连带修复，批次四百八十八）：
+	// logredact 的结构化键名面把「以凭证词结尾」的键整值打码——其词表含 tokens?/
+	// auths?，OpenAI 兼容 usage 块的 prompt_tokens/total_tokens 会被打成 ****
+	//（用量被毁=数据损坏，比漏打更坏）。数字不可能是凭据 ⇒ 三层打码后被掩的
+	// 数值位一律按原值回填。刻意不按计量键名枚举（厂商词表漂移追不起），按
+	// 「原值是数值」这一结构性判据豁免（guardx#52，v0.19.0 已修：tokens? 后缀
+	// 收窄，prompt_tokens 等不再被打码——**主要触发源已消**；本豁免按批次四百九十
+	// 三裁定保留作防线：它兜未来任何键名面（上游或本仓 redact.RedactKeys）误伤
+	// 数值的回归，成本是两次浅遍历）。
+	nums := snapshotNumerics(payload)
 	payload, _ = logredact.RedactValue(payload).(map[string]any)
 	// PII 价值面（批次二百七十八）：面=出口面——本面是 bq_event 留存 + SSE 回放
 	// （给人看），不当轮输入直进 LLM（进模型面见 service 包的记忆召回）。
@@ -68,32 +143,21 @@ func (p *Publisher) Pub(sessionID, caseID string, stepID *uint64, typ, level str
 	//
 	// 规则单源在 internal/redact（引擎不得依赖 service ⇒ 规则不能住在审计包里）。
 	payload, _ = redact.RedactKeys(payload, "****", redact.ExactKey).(map[string]any)
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	row := model.Event{
-		SessionID: sessionID, CaseID: caseID, StepID: stepID,
-		Type: typ, Level: level, Payload: repo.MustPayload(payload), CreatedAt: time.Now(),
-	}
-	if err := repo.InsertEvent(ctx, p.c.Deps().DB, &row); err != nil {
-		n := p.c.Dropped()
-		p.c.Logf("事件落库失败（已丢弃，不进 SSE/审计；累计 %d）: type=%s session=%s err=%v", n, typ, sessionID, err)
-		return
-	}
-	ev := eventbus.Event{
-		ID: row.ID, SessionID: sessionID, CaseID: caseID, StepID: stepID,
-		Type: typ, Level: level, Payload: payload, OccurredAt: row.CreatedAt,
-	}
-	p.c.Deps().Bus.Broadcast(ev)
-	// Hub 直投：本副本 SSE 连接零延迟收到（跨副本/丢帧由 event-tail ≤1s 从 bq_event
-	// 补灌 Hub，重复帧被 SSE 游标幂等吸收）。
-	if h := p.c.Deps().Hub; h != nil {
-		h.Publish(ev)
-	}
+	payload, _ = restoreMaskedNumerics(nums, payload).(map[string]any)
+	return payload
+}
+
+// PubEvent 是构造器路径的统一入口（批次五百一十）：载荷由 internal/engine/events
+// 产出，本方法只做三段解构转交 Pub。之所以不让调用方直接传 events.Event 给 Pub：
+// Pub 的 (typ, level, payload) 是上游广播/落库/SSE 的既有面，保持不动使旁路面
+// （Publish / PublishOperationAudited）零改动。
+func (p *Publisher) PubEvent(sessionID, caseID string, stepID *uint64, ev events.Event) {
+	p.Pub(sessionID, caseID, stepID, ev.Type, ev.Level, ev.Payload)
 }
 
 // stepFinished 环节收口事件（step_finished）：前端据此即时刷新环节状态/耗时。
 func (p *Publisher) StepFinished(sid, cid string, stepID uint64, agent, status string) {
-	p.Pub(sid, cid, &stepID, eventbus.EventStepFinished, "info", map[string]any{"agent": agent, "status": status})
+	p.PubEvent(sid, cid, &stepID, events.StepFinished(agent, status))
 }
 
 // publish 旁路面事件出口（watchdog 配对泄漏告警等）：复用同一脱敏落库+SSE 广播路径，
@@ -120,4 +184,70 @@ func (p *Publisher) Gate() *policy.Gate {
 		return g
 	}
 	return policy.NewGate(nil, nil)
+}
+
+// snapshotNumerics 深度快照 payload 里的全部数值型原值（map/slice 递归配对用，
+// 不按键名枚举）。数值是计量/计数字段的结构性特征——数字不可能是凭据。
+func snapshotNumerics(v any) any {
+	switch t := v.(type) {
+	case map[string]any:
+		out := make(map[string]any, len(t))
+		for k, vv := range t {
+			out[k] = snapshotNumerics(vv)
+		}
+		return out
+	case []any:
+		out := make([]any, len(t))
+		for i, vv := range t {
+			out[i] = snapshotNumerics(vv)
+		}
+		return out
+	case int, int8, int16, int32, int64, uint, uint8, uint16, uint32, uint64, float32, float64:
+		return v
+	default:
+		return nil // 非数值不快照（nil = 该位无豁免资格）
+	}
+}
+
+// restoreMaskedNumerics 三层打码后回填被误掩的数值位：原值是数值而打码结果是
+// 掩码串 ⇒ 键名面误伤，按原值回填；容器递归配对。其余形态（字符串凭据等）不受影响。
+func restoreMaskedNumerics(orig, cur any) any {
+	switch o := orig.(type) {
+	case map[string]any:
+		c, ok := cur.(map[string]any)
+		if !ok {
+			return cur
+		}
+		for k, ov := range o {
+			if cv, exists := c[k]; exists {
+				if isMaskLiteral(cv) && ov != nil {
+					c[k] = ov
+					continue
+				}
+				c[k] = restoreMaskedNumerics(ov, cv)
+			}
+		}
+		return c
+	case []any:
+		c, ok := cur.([]any)
+		if !ok {
+			return cur
+		}
+		for i := 0; i < len(o) && i < len(c); i++ {
+			if isMaskLiteral(c[i]) && o[i] != nil {
+				c[i] = o[i]
+				continue
+			}
+			c[i] = restoreMaskedNumerics(o[i], c[i])
+		}
+		return c
+	default:
+		return cur
+	}
+}
+
+// isMaskLiteral 判据与 logredact 键名面/本仓键名面共用的掩码形态逐字一致。
+func isMaskLiteral(v any) bool {
+	s, ok := v.(string)
+	return ok && s == "****"
 }

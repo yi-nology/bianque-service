@@ -10,6 +10,7 @@ import (
 	"time"
 
 	einoschema "github.com/cloudwego/eino/schema"
+	ekiterrors "github.com/oekit/pkg/errors"
 	"github.com/oekit/pkg/jsonrepair"
 
 	"git.enjoye.top/enjoydream/bianque/internal/llm"
@@ -54,13 +55,13 @@ func (s *AutomationSvc) SetNlLLM(r *llm.ModelRouter) { s.nlLLM = r }
 func (s *AutomationSvc) NlDraft(ctx context.Context, text string) (AutomationNlDraft, error) {
 	text = strings.TrimSpace(text)
 	if text == "" {
-		return AutomationNlDraft{}, fmt.Errorf("请输入一段话描述要创建的定时任务")
+		return AutomationNlDraft{}, ekiterrors.NewBadRequestError("请输入一段话描述要创建的定时任务")
 	}
 	if n := len([]rune(text)); n > 500 {
-		return AutomationNlDraft{}, fmt.Errorf("描述过长（%d 字），请压到 500 字以内", n)
+		return AutomationNlDraft{}, ekiterrors.NewBadRequestError(fmt.Sprintf("描述过长（%d 字），请压到 500 字以内", n))
 	}
 	if s.nlLLM == nil {
-		return AutomationNlDraft{}, fmt.Errorf("自然语言创建未装配（LLM 路由缺失），请联系管理员")
+		return AutomationNlDraft{}, ekiterrors.NewBizErrorWithStatus(503, 503, "自然语言创建未装配（LLM 路由缺失），请联系管理员")
 	}
 	mdl := s.nlLLM.For(automationNlModelSlug)
 	sys := fmt.Sprintf(automationNlPrompt, time.Now().Format("2006-01-02 15:04 -07:00"))
@@ -69,7 +70,7 @@ func (s *AutomationSvc) NlDraft(ctx context.Context, text string) (AutomationNlD
 		{Role: einoschema.User, Content: text},
 	})
 	if err != nil {
-		return AutomationNlDraft{}, fmt.Errorf("抽取失败（LLM 调用）: %w", err)
+		return AutomationNlDraft{}, ekiterrors.WrapBizErrorWithStatus(500, 500, fmt.Sprintf("抽取失败（LLM 调用）: %v", err), err)
 	}
 	var aux automationNlAux
 	// 宽容解析（oekit/pkg/jsonrepair）：剥围栏/抽对象/语法修复一条链走完——

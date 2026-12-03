@@ -10,10 +10,11 @@ package report
 
 import (
 	"fmt"
-	"slices"
+	"sort"
 	"strings"
 
-	"github.com/yi-nology/agent-harness/protocol"
+	"github.com/oagentkit/textx/reportutil"
+	"github.com/yi-nology/goagent-kernel/protocol"
 )
 
 // RecStepsKey 建议标的的规范化指纹（步集排序拼接）：同型建议的步集全同视为同一标的
@@ -23,7 +24,7 @@ import (
 // 那是「共享实现依赖上层」，方向反了。词汇归词汇包，裁决簇反过来引用它。
 func RecStepsKey(rec protocol.Rec) string {
 	steps := append([]string{}, rec.Steps.Std()...)
-	slices.Sort(steps)
+	sort.Strings(steps)
 	return strings.Join(steps, "\n")
 }
 
@@ -55,7 +56,7 @@ func DegradedReport(defName string, err error) protocol.Report {
 	}
 }
 
-// Aggregate N→1 聚合（PHASE1_PLAN §4.4/AGENTS 报告协议）：
+// Aggregate N→1 聚合（Phase① §4.4/AGENTS 报告协议）：
 // evidence 透传合并下游条目（保留 snippet 原样、不二次提炼）；charts 同语义透传
 // （去重+上限）；confidence 取最低；executed_steps 汇总；severity 取最高（只升不降，
 // 批次一百三十七）；impact_scopes 去重合并；证据编号缺省补挂（合成报告兜底）。
@@ -257,15 +258,12 @@ func RiskLevel(plan *protocol.Report) int {
 // RiskFromText LLM 风险评估文本 → 等级（只升不降策略中的 llm 侧值）。
 //
 // 与 RiskLevel 同域（都是「报告 → 风险档」的纯推导），故同在报告包。
+// 词表单源 = oagentkit/textx/reportutil（批四百八十二收编，批四百九十五删残根）：
+// v0.8.0 severity 四档化——critical 独立顶格档（Rank 4），P0/fatal/blocker/致命/阻断
+// 别名同档，p1/major/urgent=3、p2=2。旧版只认三词时 LLM 写「P0」会**静默落最低档**
+// 喂审批闸；本仓 4 档顶格与上游 Critical 档完全对齐 ⇒ 批 482 的 critical 消费侧特判
+// 删除（上游单源给出，残根不再必要）。越界词仍落最低档（引擎基线/编目档在外层兜底）。
 func RiskFromText(s string) int {
-	switch strings.ToLower(strings.TrimSpace(s)) {
-	case "critical":
-		return 4
-	case "high":
-		return 3
-	case "medium":
-		return 2
-	default:
-		return 1
-	}
+	norm, _ := reportutil.Normalize(s)
+	return reportutil.Rank(norm)
 }

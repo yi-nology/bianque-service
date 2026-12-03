@@ -19,8 +19,8 @@ import (
 	"time"
 
 	"git.enjoye.top/enjoydream/bianque/internal/mcpclient"
-	"github.com/yi-nology/agent-harness/eventbus"
-	"github.com/yi-nology/agent-harness/protocol"
+	"github.com/yi-nology/goagent-kernel/eventbus"
+	"github.com/yi-nology/goagent-kernel/protocol"
 )
 
 // SpawnEventSink spawn 生命周期出口：sessionID+父环节 stepID（可 nil）→ 事件类型/级别/载荷。
@@ -106,6 +106,7 @@ func (r *Runner) runSpawned(ctx context.Context, sessionID, slug, mode, instruct
 	rep, err := r.Run(ctx, RunRequest{
 		SessionID:   sessionID,
 		AgentSlug:   slug,
+		SpawnScope:  spawnID, // 批739d：子代理独立引擎锚点（#spawn:<id> 后缀），并行互不踩序号闸
 		Instruction: instruction,
 		Host:        host,
 		Cluster:     cluster,

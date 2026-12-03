@@ -5,13 +5,12 @@
 package expert
 
 import (
-	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
-	"slices"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -22,11 +21,10 @@ import (
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
 	"git.enjoye.top/enjoydream/bianque/internal/service/common"
 	"git.enjoye.top/enjoydream/bianque/internal/service/content"
+	"git.enjoye.top/enjoydream/bianque/internal/skills"
 	"github.com/oagentkit/skillkit/lineage"
-	akskill "github.com/oagentkit/skillkit/skill"
-	skill "github.com/oagentkit/skillkit/skill"
 	ekiterrors "github.com/oekit/pkg/errors"
-	"github.com/yi-nology/agent-harness/eventbus"
+	"github.com/yi-nology/goagent-kernel/eventbus"
 	"gorm.io/gorm"
 )
 
@@ -54,8 +52,8 @@ type ExpertRow struct {
 	Enabled    bool
 	Locked     bool
 	Extras     map[string]string
-	Skills     []akskill.LibMeta   // 有效技能（覆盖感知：页面挂摘 > agent.yaml 基座）
-	SkillRefs  []skill.Decl        // 文件基座结构化引用（版本区间/optional 随行下发，契约清单用）
+	Skills     []skills.SkillMeta  // 有效技能（覆盖感知：页面挂摘 > agent.yaml 基座）
+	SkillRefs  []agents.SkillRef   // 文件基座结构化引用（版本区间/optional 随行下发，契约清单用）
 	Grants     []string            // 授予的 MCP server（血缘边）
 	GrantTools []ExpertGrantDetail // 工具级授权明细（批次三百二十五：server+allow 白名单）
 	FileSkills []string            // 文件基座技能名（agent.yaml skills 原样）
@@ -174,16 +172,16 @@ func (s *ExpertSvc) Soul(_ context.Context, slug string) (*ExpertSoulRow, error)
 }
 
 // List 名册：注册表全量 + 路由元数据 + 启停态 + 锁标记 + 有效技能。排序（包名, slug）稳定。
-func (s *ExpertSvc) List(ctx context.Context) ([]ExpertRow, []string, []akskill.LibMeta, error) {
+func (s *ExpertSvc) List(ctx context.Context) ([]ExpertRow, []string, []skills.SkillMeta, error) {
 	snap := s.store.Load()
 	if snap == nil {
 		return nil, nil, nil, fmt.Errorf("引擎快照未就绪")
 	}
-	allSkills := make([]akskill.LibMeta, 0, len(snap.Skills.Names()))
+	allSkills := make([]skills.SkillMeta, 0, len(snap.Skills.Names()))
 	for _, n := range snap.Skills.Names() {
 		allSkills = append(allSkills, snap.Skills.Describe(n))
 	}
-	slices.SortFunc(allSkills, func(a, b akskill.LibMeta) int { return cmp.Compare(a.Name, b.Name) })
+	sort.Slice(allSkills, func(i, j int) bool { return allSkills[i].Name < allSkills[j].Name })
 	var chainRefs map[string][]string
 	if s.chainRefs != nil {
 		chainRefs = s.chainRefs()
@@ -212,8 +210,8 @@ func (s *ExpertSvc) List(ctx context.Context) ([]ExpertRow, []string, []akskill.
 				Server: g.Server, Tools: g.Allow, Unlimited: len(g.Allow) == 0,
 			})
 		}
-		slices.Sort(row.Grants)
-		slices.SortFunc(row.GrantTools, func(a, b ExpertGrantDetail) int { return cmp.Compare(a.Server, b.Server) })
+		sort.Strings(row.Grants)
+		sort.Slice(row.GrantTools, func(i, j int) bool { return row.GrantTools[i].Server < row.GrantTools[j].Server })
 		for _, sn := range effective {
 			row.Skills = append(row.Skills, snap.Skills.Describe(sn))
 		}
@@ -225,11 +223,11 @@ func (s *ExpertSvc) List(ctx context.Context) ([]ExpertRow, []string, []akskill.
 		row.ChainRefs = chainRefs[slug]
 		out = append(out, row)
 	}
-	slices.SortFunc(out, func(a, b ExpertRow) int {
-		if a.Pack != b.Pack {
-			return cmp.Compare(a.Pack, b.Pack)
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Pack != out[j].Pack {
+			return out[i].Pack < out[j].Pack
 		}
-		return cmp.Compare(a.Slug, b.Slug)
+		return out[i].Slug < out[j].Slug
 	})
 	groups := []string{}
 	seen := map[string]bool{}
@@ -239,7 +237,7 @@ func (s *ExpertSvc) List(ctx context.Context) ([]ExpertRow, []string, []akskill.
 			groups = append(groups, e.RouteGroup)
 		}
 	}
-	slices.Sort(groups)
+	sort.Strings(groups)
 	return out, groups, allSkills, nil
 }
 
@@ -323,7 +321,7 @@ func (s *ExpertSvc) Reload(ctx context.Context) ([]string, []Impact, error) {
 	// 解耦 MVP：弃用窗口到期且仍被引用 → fail-fast（逼迁移）。
 	usedSkills := common.CollectUsedSkills(reg)
 	if expired := skillLib.DeprecatedExpiredInUse(usedSkills, time.Now()); len(expired) > 0 {
-		slices.Sort(expired)
+		sort.Strings(expired)
 		return nil, nil, fmt.Errorf("技能弃用窗口已过且仍被引用: %s（请迁移后删除或延长 remove_after）",
 			strings.Join(expired, ", "))
 	}
@@ -359,7 +357,7 @@ func (s *ExpertSvc) Reload(ctx context.Context) ([]string, []Impact, error) {
 			}
 		}
 		if missing := s.credCheck(reqTypes); len(missing) > 0 {
-			slices.Sort(missing)
+			sort.Strings(missing)
 			warns = append(warns, fmt.Sprintf("包 requires_credentials 无 enabled 实例: %s（凭证页录入后重载消除）", strings.Join(missing, ", ")))
 		}
 	}

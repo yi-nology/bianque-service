@@ -7,6 +7,7 @@ func applyDefaults(c *Config) {
 	if c.Mode == "" {
 		c.Mode = "standalone"
 	}
+	c.Sandbox.applySandboxDefaults()
 	if c.Server.Host == "" {
 		c.Server.Host = "0.0.0.0"
 	}
@@ -39,7 +40,7 @@ func applyDefaults(c *Config) {
 		c.Experts.Dir = "./experts"
 	}
 	if c.Credentials.MasterKeyEnv == "" {
-		c.Credentials.MasterKeyEnv = "BQ_CREDENTIAL_KEY" // 与 internal/credentials.DefaultKeyEnv 一致（conf 不反向 import 保持轻依赖）
+		c.Credentials.MasterKeyEnv = "BQ_CREDENTIAL_KEY" // 主密钥 env 缺省名（conf 不反向 import credentials，字面量单源在此）
 	}
 	if c.LLM.APIKeyEnv == "" {
 		c.LLM.APIKeyEnv = "BAILIAN_API_KEY"
@@ -53,12 +54,10 @@ func applyDefaults(c *Config) {
 	if c.Approval.FastTrack.Timeout == 0 {
 		c.Approval.FastTrack.Timeout = Duration(5 * time.Minute)
 	}
-	if c.Approval.FastTrack.MaxRisk == 0 {
-		c.Approval.FastTrack.MaxRisk = 1
-	}
-	if c.Approval.DefaultMode == "" {
-		c.Approval.DefaultMode = "confirm"
-	}
+	// 缺省值的**唯一写法**在 Config 的归一方法里（policyver 的授权指纹也读它）：
+	// 这里只负责就地填值，不复制字面量。
+	c.Approval.FastTrack.MaxRisk = c.FastTrackRiskCap()
+	c.Approval.DefaultMode = c.ApprovalMode()
 	if c.AccessLog.RetentionDays == 0 {
 		c.AccessLog.RetentionDays = 30
 	}
@@ -78,6 +77,11 @@ func applyDefaults(c *Config) {
 	}
 	if c.MCP.SpillDir == "" {
 		c.MCP.SpillDir = "data/spills"
+	}
+	if c.MCP.WorkspaceArchiveDir == "" {
+		// 缺省**空** = 改动归档能力关闭（不落盘、不报错）——见 conf 注释：
+		// 这项能力要显式目录授权，不能靠「配置段存在」隐式激活。
+		c.MCP.WorkspaceArchiveDir = ""
 	}
 	if c.Alert.MergeWindow == 0 {
 		c.Alert.MergeWindow = Duration(5 * time.Minute)

@@ -10,7 +10,7 @@
 **四条对外通路**：控制台（人用）｜MCP 工具面（模型用）｜OpenAI 兼容端点（SDK 用）｜
 **外部接入面**（把工作流嵌进别的程序：挂件 + REST + Go SDK，见 [`docs/EXTERNAL_INTEGRATION.md`](docs/EXTERNAL_INTEGRATION.md)）。
 
-- 设计文档：[`docs/PHASE1_PLAN.md`](docs/PHASE1_PLAN.md)（v1.3，双模式设计）｜Phase③：[`docs/PHASE3_PLAN.md`](docs/PHASE3_PLAN.md)
+- 设计文档：[`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)（模块边界与数据流）｜工程约定：[`docs/ENGINEERING.md`](docs/ENGINEERING.md)
 - 完成度检查：[`docs/DONE_CHECKLIST.md`](docs/DONE_CHECKLIST.md)（9 维 gate）｜待办：[`bianque-pending.md`](bianque-pending.md)
 - 近期能力面（批次四百一十三~四百五十一）见下方「近期能力面」；逐批明细见 [`CHANGELOG.md`](CHANGELOG.md) 与 [`BATCHES.md`](BATCHES.md)
 
@@ -31,8 +31,8 @@ make doctor
 make tools-dist                             # 构建工具面二进制（tools/ 随仓 → tools/dist/）
 BQ_LLM_MOCK=1 make run                     # ← 用 make run，不要直接 go run（见下）
 
-# ⚠️ 必须用 `make run` 而不是 `go run .`：make run 会注入 BQ_TOOLS_BIN。
-#    直接 `go run . -env local` 时该变量为空 → etc/config-local.yaml 里 6 个
+# ⚠️ 必须用 `make run` 而不是 `go run ./cmd/bianque`：make run 会注入 BQ_TOOLS_BIN。
+#    直接 `go run ./cmd/bianque -env local` 时该变量为空 → etc/config-local.yaml 里 6 个
 #    enabled 的 MCP server 的 ${BQ_TOOLS_BIN} 展开为空 → 整 server 被剔除并打
 #    ERROR 日志 → **平台能起、界面能点，但第一次诊断的每一项证据都写
 #    「工具不可用，未能采集」**。用户会判定「平台是坏的」，实际只差一个变量。
@@ -40,11 +40,11 @@ BQ_LLM_MOCK=1 make run                     # ← 用 make run，不要直接 go 
 # mock 审批演练（默认占位回复无执行类方案，审批闸门链在 mock 上黑盒不可达；
 # 置位后故障链会话确定性产出审批单，可端到端验收 提审→决策/超时 deny/L4 双确认。
 # 1=风险 2 档（restart）；4=风险 4 档（delete，触发 L4 双确认短语）。BQ_MOCK_PLAN 显式方案优先）
-BQ_LLM_MOCK=1 BQ_MOCK_FORCE_APPROVAL=1 go run . -env local
+BQ_LLM_MOCK=1 BQ_MOCK_FORCE_APPROVAL=1 go run ./cmd/bianque -env local
 
 # 实弹：真实 LLM（key 走 env 注入，名字由 etc/config-local.yaml 的 llm.api_key_env 决定）
 export OPENAI_API_KEY=sk-...
-go run . -env local
+go run ./cmd/bianque -env local
 ```
 
 > 依赖面：**全部为公开 GitHub 模块**（oekit / oagentkit / yi-nology）——`go.mod` 里
@@ -57,7 +57,7 @@ go run . -env local
 控制台（React + antd，默认构建回退单文件页）：
 
 ```bash
-make build-console        # pnpm 构建 web/ 并嵌入二进制（console-build = pnpm --frozen-lockfile + vite build）
+make build-console        # 从前端兄弟仓 dist 注入 cmd/bianque/web/dist 并嵌入二进制（前端构建在 bianque-frontend 跑 pnpm build）
 ./bin/bianque -env local  # 打开 http://127.0.0.1:8900/console
 ```
 
@@ -152,7 +152,7 @@ bianque tool ts-gen --check # IDL → 前端类型漂移
 bianque tool config-check  # 配置预检（升级前查配置与当前版本兼容性）
 bianque tool config-ref --check # 配置参考文档漂移
 bianque tool rbac-check    # 权限矩阵反漂移（能力词须有生产消费点）
-bianque tool tenant-check  # 租户过滤漏拼门禁
+bianque tool tenant-manifest -o docs/tenant_tables.txt # 租户表清单重生成（登记面三条在 archcheck 判）
 bianque tool guard-check   # 纪律门禁（锁纪律/迁移兼容/runbook 可执行性）
 bianque tool deploy        # 一键部署与自检（渲染配置→拉起→探活验收）
 ```
@@ -198,7 +198,7 @@ curl -H "Authorization: Bearer $TOKEN" http://127.0.0.1:8900/api/v1/diagnostics/
 | **令牌代次** | 用户行的 token 版本号；改密/停用即递增 ⇒ 该账号所有存量 JWT 一次性作废 | `token_epoch`（JWT claim 对账） |
 | **挂件** | 嵌进别的程序的小气泡 + 对话面板，背后是扁鹊的工作流 | `internal/extapi/assets/widget.js` |
 
-## Phase③ 已落地能力（详见 [`docs/PHASE3_PLAN.md`](docs/PHASE3_PLAN.md) 与 [`bianque-pending.md`](bianque-pending.md)）
+## Phase③ 已落地能力（详见 [`bianque-pending.md`](bianque-pending.md)）
 
 | 能力 | 说明 |
 |---|---|
@@ -208,8 +208,8 @@ curl -H "Authorization: Bearer $TOKEN" http://127.0.0.1:8900/api/v1/diagnostics/
 | 审批通知 | IM 卡片推送（wecom/dingtalk/feishu/raw 四通道，octopus 走 raw）+ 决策回链；快速通道（低风险短超时档，缺省关，超时仍 deny by default）；手工会话终态报告卡（`notify.session_reports`，缺省开，url 非空才发送——**真实 IM 收卡联调待办**，见 bianque-pending.md） |
 | 知识飞轮 | 会话成功后自动归档 `knowledge/cases/`，rag.Rescan 增量索引 |
 | 可观测 | obsx stage 贯穿 + `/metrics`（会话/审批/LLM tokens 指标，事件订阅驱动零侵入）+ 日志脱敏（logredact） |
-| 专家面 | **种子 6 领域包 / 12 专家 / 18 技能**（os-basics 基座域 7 专家含 K8s 域（原 k8s-pack 已并入）+ argus-review / chain-starter / kylin-insight / om-gitlab-ci / zentao-mini 各 1 专家；`_shared` 另带 19 个平台专家与 15 份共享提示词）；**oo-devops（归一数字员工+技能管家）是 market 管线产物、fresh clone 不存在**——装上后运行时为 55 专家/197 技能（员工↔技能亲和匹配自动补挂工具面）；`post-verify` 处置验证升级：步骤级留痕比对（缺留痕/非零退出即未通过）+ 执行前后性能快照证据 + 负载自动判定（翻倍降级+跟进提示，不翻转成功）；e2e A25 直达专家全覆盖（8 专家）+ A26 可观测性事件链 + A27 概念类降级 |
-| 专家调度 | 调度策略数据化 + 改派泛化（粘性失败同域自动改派）+ 能力画像（专家画像透出，会话头入口标签）；合议泛化（直派二次意见）+ Supervisor-lite 低置信派发复审（`scheduler.supervisor_enabled` 门控缺省关）；A2A 出向适配器（`tools/servers/a2ax` + `bq-markettool a2a-import` 导入外部 agent 卡，非流式最小闭环）；设计见 [`docs/EXPERT_DISPATCH_DESIGN.md`](docs/EXPERT_DISPATCH_DESIGN.md) |
+| 专家面 | **种子 5 领域包 / 11 专家 / 16 技能**（os-basics 基座域 7 专家含 K8s 域（原 k8s-pack 已并入）+ argus-review / chain-starter / om-gitlab-ci / zentao-mini 各 1 专家；`_shared` 另带 19 个平台专家与 15 份共享提示词）；**oo-devops（归一数字员工+技能管家）是 market 管线产物、fresh clone 不存在**——装上后运行时为 55 专家/197 技能（员工↔技能亲和匹配自动补挂工具面）；`post-verify` 处置验证升级：步骤级留痕比对（缺留痕/非零退出即未通过）+ 执行前后性能快照证据 + 负载自动判定（翻倍降级+跟进提示，不翻转成功）；e2e A25 直达专家全覆盖（8 专家）+ A26 可观测性事件链 + A27 概念类降级 |
+| 专家调度 | 调度策略数据化 + 改派泛化（粘性失败同域自动改派）+ 能力画像（专家画像透出，会话头入口标签）；合议泛化（直派二次意见）+ Supervisor-lite 低置信派发复审（`scheduler.supervisor_enabled` 门控缺省关）；A2A 出向适配器（`tools/servers/a2ax` + `bq-markettool a2a-import` 导入外部 agent 卡，非流式最小闭环） |
 | 决策模型面（Jev / Laya） | **非自回归决策模型接入**（System One 协议：TypeSafe 托管 Jev 与自托管 Apache-2.0 Laya 同协议同载荷，换端点即换模型）：`internal/decision` 客户端（叶子包，零外部依赖）+ `tools/servers/decisionx` 的 `decide` 工具面（专家可用；一次前向 pass 答完 choice/score/noul 全部题，输出带概率分布与校准置信度，低置信列 `uncertain` 按「未决」处理）+ **意图分类快路径**（先问决策模型，路由题达门槛即采纳省一次 LLM 分类调用；未达门槛/端点故障/影子模式一律回落 LLM 面，fail-open）。配置 `decision:` 段（`base_url`/`api_key_env`/`model`/`timeout`/`min_confidence`/`mode`），**三态模式**：`off`（缺省）/ `shadow`（只记不采，先量一致率与延迟）/ `active`；指标 `bianque_decision_total{result}` / `bianque_decision_latency_seconds` / `bianque_decision_state`；**双系统分工契约**（S1 判定 ↔ S2 生成的边界、置信口径、升级/回落、逐面归属、标定门禁）见 [`docs/SYSTEM_ONE_TWO_DESIGN.md`](docs/SYSTEM_ONE_TWO_DESIGN.md) |
 | 意图驱动创建 | 诊断创建去手选：目标类型由意图识别+主动反问承接（`Session.TargetPending` 三态反问状态机，`@target:` 直改）；主机名直取（形状规则）+ 概念题守卫；多轮目标迁移（保守闸）；SlotProbe 语义探针补全意图槽；K8s 集群目标全链；「目标待确认」列表/侧栏/composer 多面呈现 |
 | 插件市场/扩展中心 | 控制台市场页（对标 ZCode marketplace 形态）+ 扩展中心三 Tab（技能/MCP 收编内嵌）；`bq_plugin` 包运行时+管理 API（安装/启停/卸载）；**包声明 MCP definition 缺省硬关**（装包≠开洞，激活=conf 覆盖）；插件容器诊断码协议+技能预算；契约见 [`docs/PACK_GUIDE.md`](docs/PACK_GUIDE.md) §4.2 |
@@ -221,7 +221,7 @@ curl -H "Authorization: Bearer $TOKEN" http://127.0.0.1:8900/api/v1/diagnostics/
 | 会话取消 | `POST /sessions/:id/cancel`：审批挂起即取消审批单；执行中协作式中止编排；取消后可注入续跑 |
 | 三平面契约与血缘 | 技能 frontmatter 版本/成熟度/依赖/弃用两段式、专家技能版本区间硬约束（挂摘豁免）、MCP 工具面契约清单对账（警告级）、pack `depends_on`；装配血缘单源 `Lineage` + reload 结构化 `impact` + `GET /lineage` 邻接查询；控制台血缘跨页跳转/影响面 Drawer/成熟度总览；`pack-lint` CLI 并入 `make check`（e2e P9–P11） |
 | 凭证平面 | 声明式类型（内建 ssh/kubeconfig + `<包>/credentials/*.yaml` 随包分发热替换）+ AES-256-GCM 信封加密存储（AAD 绑定 type+name；API 永不回明文）+ Stager 注入 MCP server（0600 文件/env，缺省不注入=安全默认；`resync` 免重启生效）+ SSH 密码认证 + 主密钥轮换 CLI + 六类审计事件 + 泄密复检；pack `requires_credentials` 前提警告与 `used_by_packs` 血缘（e2e P12–P23） |
-| 工程门禁 | **门禁清单单源**（批次四百二十三）：清单只写在 Makefile 的 `ci-verify` 依赖行（22 项）⇒ 本地 `make verify`（= ci-verify + lint）与 CI 跑同一份清单；`ci-gate-parity-check` 机械拦住再次分叉。`ci-verify` 含 fmt-check / vet / architecture-check / web-test / web-lint / api-body-types-check / ledger-sections-check / makefile-refs-check / doctor-env-check / deploy-gate-check / cover-gate / tenant-check / rbac-check / guard-check / probe-check / alert-metrics-check / scheduler-pkg-check / config-ref-check / config-check / pack-lint / ci-gate-parity-check / shell-var-boundary-check；lint 由 golangci-lint action 承担（判据源 `.golangci.yml`）、race 与 tools-test 单独跑（并行双跑有竞态）。`make check` = ci-verify + race + tools-test（完成度聚合）；Gitea Actions CI（`.gitea/workflows/ci.yml`） |
+| 工程门禁 | **门禁清单单源**（批次四百二十三）：清单只写在 Makefile 的 `ci-verify` 依赖行（22 项）⇒ 本地 `make verify`（= ci-verify + lint）与 CI 跑同一份清单；`ci-gate-parity-check` 机械拦住再次分叉。`ci-verify` 含 fmt-check / vet / architecture-check（含租户门六条）/ web-test / web-lint / api-body-types-check / ledger-sections-check / makefile-refs-check / doctor-env-check / deploy-gate-check / cover-gate / rbac-check / guard-check / probe-check / alert-metrics-check / scheduler-pkg-check / config-ref-check / config-check / pack-lint / ci-gate-parity-check / shell-var-boundary-check；lint 由 golangci-lint action 承担（判据源 `.golangci.yml`）、race 与 tools-test 单独跑（并行双跑有竞态）。`make check` = ci-verify + race + tools-test（完成度聚合）；Gitea Actions CI（`.gitea/workflows/ci.yml`） |
 
 ## Phase④ 已落地能力（2026-10-05~10-26 批次一百四十四~四百五十一；逐批明细见 [`CHANGELOG.md`](CHANGELOG.md) 与 [`BATCHES.md`](BATCHES.md) 台账，规划与实施状态见 [`docs/AGENT_OSS_GAP_ROADMAP_20261006.md`](docs/AGENT_OSS_GAP_ROADMAP_20261006.md)）
 
@@ -253,6 +253,7 @@ curl -H "Authorization: Bearer $TOKEN" http://127.0.0.1:8900/api/v1/diagnostics/
 |---|---|
 | **工作流编排 v3（图编排内核）** | 从「一棵树伪装成图」重做为**真图**（`nodes[] + edges[]`，DB/IDL 零变更）：节点级错误策略四态（terminate / continue-on-error / default-value / fail-branch）+ 节点级重试（`retry.max_attempts`/`backoff_ms`）+ 节点级超时（`timeout_sec`）；**运行时变量池**（命名空间 = `node_id`，可引用指定上游产出 `{{n1.output.confidence}}`，未解析引用**不静默**）；**波次调度 + AND 汇聚**（全入边激活才跑——与 Dify 的 OR 汇聚有意不同，否则「条件选了另一条分支」的下游照样运行）；图级校验（环/悬空边/**多入口**〔批次四百三十一拍板：允许多入口，但每个节点仍须从**某个**入口可达——「不可达」这条检查仍有牙〕/变量须上游）+ **「死边族」**三条规则（fail-branch 必须有 fail 出边 / condition 每个 case 至少一条出边 / 端口合法性）；**「不同 case 不得汇入同一节点」规则化**（批次四百三十一）；**校验期与执行期共用同一份预算**（`chain.max_graph_nodes`/`max_graph_depth`，深度按最长路径算）；断点续跑锚点 path → `node_id`（插删节点不再让后续锚点全废）；迁移器 `bianque tool chain-migrate`（幂等、缺省 dry-run、结果必过图级校验否则不写库）；**v2 树执行路径已退役** |
 | **决策面下沉与标定** | 决策模型客户端**下沉上游**（本仓自造实现删除，改用上游包）；门槛标定三件套（golden 决策集 + `bianque tool decisioncheck` + 门槛回归门禁）；补「配了却不生效」两处漏洞（`min_confidence` 未配置 ⇒ 整条面静默失效；决策端点需配两处 ⇒ 声明 `BQ_DECISION_BASE_URL` 白名单的 server 自动注入平台配置端点）；决策面 mock 模式（`BQ_DECISION_MOCK=1`，验接线不验质量）。分工契约见 [`docs/SYSTEM_ONE_TWO_DESIGN.md`](docs/SYSTEM_ONE_TWO_DESIGN.md) |
+| **决策面配套（Laya 自托管）** | 决策面是 **HTTP 端点**形态（`POST {base}/v1/systemone`；Jev 托管与 Laya 自托管**同协议同载荷**）⇒ 配套服务独立于本仓。`deploy/compose/Dockerfile.laya` + compose 服务段 `laya`（`profiles: ["decision"]` 缺省关，**不对宿主暴露端口**——内部判定面只该容器网络内可达，对外那层是 `extapi`）；模型走独立卷（**数据不是镜像的一部分**⇒ 改依赖不重下 3.7G，镜像 9.07GB→1.62GB）；**215 生产已以 `mode: shadow` 启用**（只记不采 ⇒ 路由行为零变更）。⚠️ 生产配置里 `decision.model` 须配 `multilingual`（english checkpoint 读不了汉字）；观察 `bianque_decision_total{result=shadow\|low\|error}` / `bianque_decision_state{shadow}`。⚠️ **形态 A（路由直答）实测准确率仅 55~60%、各门槛档都有误接管 ⇒ 不贸然升 `active`** |
 | **权限矩阵接上执行体** | `internal/auth/rbac.go` 的能力矩阵此前是「装饰性单源」（能力词生产零消费）⇒ 四处接线 + 域级守卫 `requirePerm` 把 57 个管理面端点接到精确能力词（能力词共 24 条：平台级 11 + 域级 13〔变更 8 + 读 5〕，全 admin 专属）；**伞例外清单门禁** `rbac-check`（禁 handler 裸角色比较 / 能力词须有生产消费点 / 矩阵单调 / 词表闭合）；**队内角色判定面**亦纳入可审计范围；**令牌代次（epoch）全量吊销**——改密/停用/恢复启用使该账号所有存量 JWT 一次性作废（存量无 epoch claim 读作 0 ⇒ 首次升级不误杀；匿名分享 token 不参与对账）；**初始口令强制改密**（改密入口迁入侧栏菜单，顶栏只留「默认口令」红标） |
 | **插件供应链闸（防半边）** | 包带入**变更面（破坏性）工具授权**时，装之前即拦并点名到工具一级（`ask-ops/run_approved_command`），知情同意标记 `allow_destructive_tools` 缺省即拒、确认后放行；装包前的工具面来自 `agents.PackToolGrants`（只解析 agent.yaml 的 tools 段，不经全量装载）与已装包快照**共用同一聚合函数** ⇒ 口径不漂移；配套**插件依赖校验**（`depends_on` 缺失/冲突即拒装） |
 | **知识平面治理闭环** | A1 **检索观测**（`GET /api/v1/knowledge/insights`：文档热度榜 / 零命中查询榜 / 检索趋势；「未配对」单列——工具异常 ≠ 语料缺口）；A2 **知识组治理台**（`GET /knowledge/groups` + `POST /knowledge/groups/collapse`，折叠=保最新删其余、复用既有删除通道、保留数可配）；A3 **案例→手册提升**（`POST /knowledge/doc/promote`，会话脚手架服务端剥除，同名拒绝）；`/knowledge/docs` 补服务端分页与过滤（生产 5998 篇 ⇒ 原「量级 ~10^3 无需分页」假设失效，5.5s/1.4MB 直接崩页）；语料扫描合并单次读 + 短 TTL 缓存 + 单飞（1.8 万次 open ⇒ 2.7s → 0.043s） |
@@ -261,7 +262,7 @@ curl -H "Authorization: Bearer $TOKEN" http://127.0.0.1:8900/api/v1/diagnostics/
 | **前端易用性与总览重整** | 耗时可见 + 零曝光能力补入口（会话/MCP/审计等面统一补齐「用得着但看不见」的入口）；24h 会话摘要人话化；总览页布局四根因修复（窄列中文逐字竖排 / 卡体未撑满行高 / 栅格 `8+10+8=26` 溢出 24 改 `7+9+8`）；⭐ **卡片不等高的真根因是 antd 栅格**（`Col` 是 `display:block` 不随行高拉伸 ⇒ `height:100%` 无参照物 ⇒ Row 必须显式 `align="stretch"`；antd Card 无 `root` 插槽 ⇒ 根 flex 只能走 `style`、body 用 `styles.body` 的 `flex:1` 而非 `height:100%`） |
 | **门禁面单源化** | 此前 `check` 与 `verify` **互为盲区**、CI 又只跑自己手搓的 6 步 ⇒ 仓内门禁一个都不进 CI（`makefile-refs-check` 实测红了 37 个提交无人知）。现门禁清单**只写一处**：Makefile 的 `ci-verify` 依赖行（22 项）⇒ 本地 `make verify`（= ci-verify + lint）与 CI 跑同一份清单；`ci-gate-parity-check` 机械拦住再次分叉（CI 必须调 `make ci-verify` / 不得直接调脚本 / 不得静默跳过 / 依赖数 ≥ 10） |
 | **上游原语收编（单源化）** | 仓内重复实现与自造副本收归上游：`oekit/pkg/shellx`（shell 转义）、`oekit/pkg/convert`（数值解析 + 客户端 IP 采信）、`oekit/pkg/cache`（能力画像/配置缓存）、`oekit/concurrency/retry`（图节点退避）、`oekit/pkg/jsonrepair`（LLM-JSON 解析）、`oekit/pkg/pagination`（条数钳制）；`agent-memory` 跟进 v0.9.0（契约面冻结，宿主适配层零改动仍编译）；**零 replace** 纪律（go.mod 写真版本号，禁 `replace` / `go.work` 覆盖） |
-| **租户隔离与行级安全** | P0 租户行级安全基座（PostgreSQL RLS 策略 + GUC 上下文化）+ 租户过滤漏拼门禁 `tenant-check`（服务层租户读面须有共享判定面或显式声明，漏拼即红） |
+| **租户隔离与行级安全** | P0 租户行级安全基座（PostgreSQL RLS 策略 + GUC 上下文化）+ 租户过滤漏拼门禁（`architecture-check` 的 tenant_gate 六条：读面隔离证据 / Viewer 丢弃 / 共享面漂移 / 租户表登记面双向核对，漏拼即红） |
 
 ## 目录速览
 
@@ -280,27 +281,30 @@ internal/
 ├── metrics/       # Prometheus 指标（事件订阅驱动）
 ├── logredact/     # 日志脱敏（URL 凭据/键值对/Bearer 打码）
 ├── tooling/       # 工具面族实现（各工具导出 Main(args) int；门面 tooling.go 分发，子命令表是单一事实源）
-├── console/       # 控制台页面伺服（embedded_console 嵌入 web/dist，缺省回退单文件页）
+├── console/       # 控制台页面伺服（embedded_console 嵌入 cmd/bianque/web/dist，缺省回退单文件页）
 └── conf/          # 配置
-experts/           # 运行时领域包目录（gitignore；首次启动自动落盘种子：_shared + 6 个领域包
-                   #   os-basics / argus-review / chain-starter / kylin-insight / om-gitlab-ci / zentao-mini）
+deploy/compose/    # 生产运行时定义（**单源**：rsync 与 --image 两条发版路径共用同一份）
+                   #   Dockerfile.laya  决策模型（Laya）运行时：CPU torch + 模型走独立卷
+                   #   laya-entrypoint.sh  模型齐⇒离线起；缺⇒先拉齐（失败响亮退出）
+experts/           # 运行时领域包目录（gitignore；首次启动自动落盘种子：_shared + 5 个领域包
+                   #   os-basics / argus-review / chain-starter / om-gitlab-ci / zentao-mini）
                    #   ——专家的唯一事实源，格式见 docs/PACK_GUIDE.md；
                    #   种子内容在 internal/agents/seed/（提交源），experts/ 是运行时落盘副本；
                    #   oo-devops（归一数字员工+技能管家）为 market 管线构建产物，fresh clone 不存在，
                    #   由 `bianque markettool` 收割归化生成（见 docs/superpowers/specs/2026-09-18-openocta-market-compat-design.md）
 cmd/               # CLI 族入口（**实现主体在 internal/ 下**，此处只做装配）：
-                   #   tool/  工具面族（14 个子命令，实现在 internal/tooling/）：
-                   #          archcheck（架构门禁）/ pack-lint（领域包静态校验）/ routecheck（路由阈值扫描）/
+                   #   tool/  工具面族（实现主体在 internal/tooling/）：
+                   #          archcheck（架构门禁，含租户门六条）/ pack-lint（领域包静态校验）/ routecheck（路由阈值扫描）/
                    #          decisioncheck（决策门槛标定）/ ragbench（检索对拍）/ kbclean（知识库残留清理）/
                    #          chain-migrate（链 v2→v3 迁移）/ ts-gen（IDL→前端类型）/ config-check / config-ref /
-                   #          tenant-check / rbac-check / guard-check / deploy（一键部署与自检）
+                   #          tenant-manifest（租户表清单重生成）/ rbac-check / guard-check / deploy（一键部署与自检）
                    #   eval/  评测面族：golden（金标准评测）/ grade（路由自动判分）
                    #   e2e/   e2e 夹具面族：fakeidp / fakeoidc / jx / mcpcall
                    #   同一份实现另有主二进制形态：`bianque tool <子命令>` / `bianque eval <子命令>`
 sdk/bianque/        # Go SDK（零第三方依赖）：外部接入面的程序化调用（Workflows/Run/Wait/Ask/Events）
 tools/             # MCP 工具面（bianque-tools 整树并入主仓：terminalx/os-basics/serverkit 等 + aiops-tools 对拍基线）
 biz/               # API 层：hz 全量生成（`make idl-gen` 产出 router/model）+ handler 手写填肉（SSE/报告直写）
-web/               # React 控制台源码（pnpm + vite + antd + zustand，分层见 docs/FRONTEND_DESIGN.md）
+web/               # React 控制台源码（pnpm + vite + antd + zustand）
 ```
 
 ## 治理铁律（不可绕过，测试钉住）

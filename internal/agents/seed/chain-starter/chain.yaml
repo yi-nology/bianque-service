@@ -1,9 +1,7 @@
 # 起步示例链：两步演示（第一步技能钉扎、第二步聚合收口）。
 #
-# 模板变量（平台侧渲染）：{{input}}=会话输入原文；{{host}}=目标机；
-# {{summary}}=最近一份上游报告的摘要（第一步执行时无上游报告，恒空串）；
-# {{followups}}=最近一份上游报告的待跟进事项（结构化接力指令，无则空串）。
-# 图模型推荐显式系统变量（{{sys.input}} 等）+ 上游产出引用（{{n1.output.summary}}）。
+# v3 模板变量：{{sys.input}}=会话输入原文；{{sys.host}}=目标机；
+# 上一步产出按节点 id 引用：{{n1.output.summary}} / {{n1.output.followups}}。
 #
 # v3 图模型（spec 2026-10-22 §5.1）：节点 + 边。节点 id 稳定；边=控制流。
 slug: workflow/starter-chain
@@ -19,11 +17,11 @@ nodes:
     title: 现象归类与信息缺口
     agent: imports/starter-analyst
     skill: starter-method # 技能钉扎：本步强制注入技能全文执行（不靠 LLM 自觉 use_skill）
-    instruction: "第一步——现象归类与信息缺口（目标机 {{host}}）：{{input}}"
+    instruction: "第一步——现象归类与信息缺口（目标机 {{sys.host}}）：{{sys.input}}"
   - id: n2
     type: agent
     title: 复核上一步并给建议
     agent: imports/starter-analyst
-    instruction: "第二步——复核上一步结论（{{summary}}）后给建议与置信度；上一步待跟进事项（无则省略）：{{followups}}；用户原始诉求：{{input}}"
+    instruction: "第二步——复核上一步结论（{{n1.output.summary}}）后给建议与置信度；上一步待跟进事项（无则省略）：{{n1.output.followups}}；用户原始诉求：{{sys.input}}"
 edges:
   - {from: n1, to: n2}

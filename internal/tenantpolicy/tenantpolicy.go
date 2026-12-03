@@ -21,8 +21,9 @@
 //
 // 因此本包**逐表登记可见性形状**（Shape），由形状渲染成 PG 的 USING 表达式。
 // 形状集合是**闭集**——渲染器只认已定义形状，拼不出更宽松的表达式；表清单是
-// **手写登记**，由 internal/tooling/tenantcheck 的门禁反向核对（含 TeamID 字段的
-// 模型必须在本表命中，否则 CI 红）。
+// **手写登记**，由 architecture-check 的 tenant_gate 登记面三条（模型 ↔
+// docs/tenant_tables.txt）与 manifest_sync_test（清单 ↔ 本注册表）反向核对
+// （含 TeamID 字段的模型必须在本表命中，否则门禁红）。
 //
 // **v1 范围：只覆盖读面**（策略为 FOR SELECT）。理由不是省事，是三条实测约束：
 //
@@ -60,6 +61,15 @@ const (
 	// ShapeCredentialScope 读面：scope 三档（global 全见 / team 限本队成员 /
 	// user 限 creator）。team_id 仅在 scope=team 时有意义。
 	ShapeCredentialScope Shape = iota + 1
+
+	// ShapeOwnerOrTeam 读面：本人恒可见；挂团行本队成员可见。=ShapeSession 去掉
+	// 分享豁免（需求无分享语义）。首住户 bq_requirement（M1b 需求域）。
+	ShapeOwnerOrTeam Shape = iota + 1
+
+	// ShapeAdminOnly 读面：仅管理员可见（目录型全局登记面）。
+	// 首住户 bq_runner（M3-A 执行机器：管理面 admin-only，心跳是机器通道不落身份桶；
+	// 表带 owner/team_id 描述字段但不构成「本人/本队可读」语义）。
+	ShapeAdminOnly Shape = iota + 1
 )
 
 // String 形状的可读名（CLI 报告与门禁报错用）。
@@ -73,6 +83,10 @@ func (s Shape) String() string {
 		return "session-team"
 	case ShapeCredentialScope:
 		return "credential-scope"
+	case ShapeOwnerOrTeam:
+		return "owner-or-team"
+	case ShapeAdminOnly:
+		return "admin-only"
 	default:
 		return fmt.Sprintf("unknown(%d)", int(s))
 	}
@@ -125,7 +139,7 @@ type Policy struct {
 	Shape Shape
 }
 
-// registry 逐表形状登记（**手写登记 = 需门禁反向核对**，见 internal/tooling/tenantcheck）。
+// registry 逐表形状登记（**手写登记 = 需门禁反向核对**，见 manifest_sync_test.go）。
 //
 // 语义来源逐条对应**应用层真实过滤**（不是模型注释——注释在「空串」上写的是
 // 写面语义，与读面不一致）：
@@ -156,6 +170,9 @@ var registry = []Policy{
 	{Table: "bq_im_channel", Shape: ShapeMemberOrGlobal},
 	{Table: "bq_ticket_source", Shape: ShapeMemberOrGlobal},
 	{Table: "bq_credential", Shape: ShapeCredentialScope},
+	{Table: "bq_requirement", Shape: ShapeOwnerOrTeam},
+	// M3-A 执行机器：管理面 admin-only（app 层 service 守卫 + RLS 双保险）。
+	{Table: "bq_runner", Shape: ShapeAdminOnly},
 }
 
 // Policies 返回登记的全部策略（副本，调用方不得改）。
@@ -172,16 +189,6 @@ func Tables() []string {
 		out = append(out, p.Table)
 	}
 	return out
-}
-
-// ShapeFor 查表名对应的形状；未登记返回 (0, false)。
-func ShapeFor(table string) (Shape, bool) {
-	for _, p := range registry {
-		if p.Table == table {
-			return p.Shape, true
-		}
-	}
-	return 0, false
 }
 
 // UsingExpr 渲染某表某形状的 USING 表达式（读面）。
@@ -219,6 +226,13 @@ func UsingExpr(table string, s Shape) (string, error) {
 				"OR (%s.scope = 'team' AND %s) "+
 				"OR (%s.scope = 'user' AND %s.creator = %s))",
 			sqlAdmin, table, table, memberExists(table), table, table, sqlUser), nil
+	case ShapeOwnerOrTeam:
+		// 本人恒可见 + 挂团行本队成员可见（无分享豁免）。
+		return fmt.Sprintf("(%s = 'on' OR %s.creator = %s OR %s)",
+			sqlAdmin, table, sqlUser, memberExists(table)), nil
+	case ShapeAdminOnly:
+		// 目录型全局登记面：仅管理员可读；写面由应用层 admin 守卫管辖。
+		return fmt.Sprintf("(%s = 'on')", sqlAdmin), nil
 	default:
 		return "", fmt.Errorf("未定义的租户可见性形状: %d（表 %s）", int(s), table)
 	}

@@ -164,7 +164,7 @@ struct OverviewView {
     8: OverviewLlmView llm              (api.json="llm")
     // ── 洞察面扩展（批次一百五十八 handler 直出，批一百六十五回填 IDL；缺省=旧服务端/
     // 取数失败，对应卡隐藏）──
-    9:  optional i32 window_days             (api.json="window_days")
+    9:  optional i32 window_days             (api.json="window_days")  // 回显聚合窗口档位（批B4：days query 7|14|30，缺省 7，非法 400+REQ_INVALID）
     10: optional OverviewSessionsExtView sessions_ext (api.json="sessions_ext") // 可靠性+成功率同环比
     11: optional OverviewUsageExtView usage_ext       (api.json="usage_ext")    // 同环比+诊断负荷
     12: optional OverviewLatencyView latency   (api.json="latency")     // nil=取数失败卡隐藏
@@ -212,6 +212,7 @@ struct UsageModelRowView {
     4: i64 completion_tokens       (api.json="completion_tokens")
     5: i64 avg_ms                  (api.json="avg_ms")    // 平均调用耗时（duration_ms 均值，批次一百五十八）
     6: double cost_usd             (api.json="cost_usd")  // 批次一百五十八
+    7: i64 unpriced_calls          (api.json="unpriced_calls") // M5-A：未配价调用数（≠免费模型）
 }
 
 struct UsageReportView {
@@ -221,6 +222,7 @@ struct UsageReportView {
     4: list<UsageCreatorRowView> by_creator (api.json="by_creator")
     5: list<UsageModelRowView> by_model     (api.json="by_model")
     6: list<UsageTeamRowView> by_team       (api.json="by_team")  // 批次一百五十八团队段
+    7: i64 unpriced_calls                   (api.json="unpriced_calls") // M5-A：窗口未配价调用总数
 }
 
 struct GetUsageReportReq {
@@ -257,3 +259,44 @@ struct ActivityItemView {
     6: string creator    (api.json="creator")     // 属主（非 admin 只收自己会话的事件）
     7: string created_at (api.json="created_at")  // RFC3339
 }
+
+// ── 效能报表（M5-B1，spec §7.2）──
+//
+// 口径：success_rate 分母=已结算（succeeded+failed；cancelled 独立计数不入分母）；
+// 耗时只采终态顶层 run；manual_decisions 排除 system_policy 代批。
+struct EfficiencyBucketView {
+    1: string bucket            (api.json="bucket")   // day=YYYY-MM-DD / week=YYYY-Www / month=YYYY-MM
+    2: i64 sessions             (api.json="sessions")
+    3: i64 succeeded            (api.json="succeeded")
+    4: i64 failed               (api.json="failed")
+    5: i64 cancelled            (api.json="cancelled")
+    6: double success_rate      (api.json="success_rate") // 0-100（仅已结算分母）
+    7: i64 tokens               (api.json="tokens")
+    8: double cost_usd          (api.json="cost_usd")
+    9: i64 manual_decisions     (api.json="manual_decisions")
+    10: i64 avg_duration_min    (api.json="avg_duration_min")
+}
+
+// 档位计数（M5 收口 issue #5「档位使用分布」）：value 原值，空串归一为 default。
+struct ModeCountView {
+    1: string value     (api.json="value")
+    2: i64 sessions     (api.json="sessions")
+}
+
+struct EfficiencyReportView {
+    1: i32 days                          (api.json="days")
+    2: string bucket_unit                (api.json="bucket_unit") // day|week|month
+    3: string generated_at               (api.json="generated_at")
+    4: list<EfficiencyBucketView> buckets (api.json="buckets")
+    5: EfficiencyBucketView totals       (api.json="totals")
+    // 三套正交档位分布（窗口全量；计数降序）。只回答「用了多少」，不作收敛依据。
+    6: optional list<ModeCountView> conv_modes    (api.json="conv_modes")
+    7: optional list<ModeCountView> policy_modes  (api.json="policy_modes")
+    8: optional list<ModeCountView> thinking_modes (api.json="thinking_modes")
+}
+
+struct GetEfficiencyReportReq {
+    1: optional i32 days      (api.query="days")    // 缺省 30，钳 7..365
+    2: optional string bucket (api.query="bucket")  // day（缺省）|week|month
+}
+

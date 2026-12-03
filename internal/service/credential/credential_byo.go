@@ -13,9 +13,8 @@ package credential
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"fmt"
+	enc "github.com/oekit/pkg/encoding"
 	"strconv"
 	"strings"
 
@@ -57,8 +56,7 @@ func llmCredFields(fields map[string]string) (llm.RoleSpec, error) {
 }
 
 func llmCredCacheKey(row *model.Credential, spec llm.RoleSpec) string {
-	sum := sha256.Sum256([]byte(spec.BaseURL + "\n" + spec.Model))
-	return fmt.Sprintf("%s@%d@%s", row.Name, row.UpdatedAt.UnixNano(), hex.EncodeToString(sum[:8]))
+	return fmt.Sprintf("%s@%d@%s", row.Name, row.UpdatedAt.UnixNano(), enc.Sha256(spec.BaseURL + "\n" + spec.Model)[:16])
 }
 
 // ResolveLLMCredential 执行期解析（组合根闭包→runner BYOResolver）：存在/启用/类型

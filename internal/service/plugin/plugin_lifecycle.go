@@ -30,11 +30,9 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"slices"
+	"sort"
 	"strings"
 	"time"
-
-	"gopkg.in/yaml.v3"
 
 	"git.enjoye.top/enjoydream/bianque/internal/agents"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
@@ -100,7 +98,7 @@ func (s *PluginSvc) GCTrash(ctx context.Context) (int, error) {
 	for _, e := range entries {
 		names = append(names, e.Name())
 	}
-	slices.Sort(names) // 目录名内时间戳定序 ⇒ 稳定输出
+	sort.Strings(names) // 目录名内时间戳定序 ⇒ 稳定输出
 	for _, name := range names {
 		m := trashStampRe.FindStringSubmatch(name)
 		if m == nil {
@@ -119,29 +117,12 @@ func (s *PluginSvc) GCTrash(ctx context.Context) (int, error) {
 		removed++
 	}
 
-	// ② 暂存残留：按 mtime 判龄。
-	stagingDir := filepath.Join(s.expertsDir, "_staging")
-	sentries, err := os.ReadDir(stagingDir)
-	if err != nil {
-		if os.IsNotExist(err) {
-			return removed, nil
-		}
-		return removed, err
+	// ② 暂存残留：按 mtime 判龄（判据单源 gcStagingBefore——GCStaging 共用）。
+	n, serr := gcStagingBefore(s.expertsDir, cutoff)
+	if serr != nil {
+		return removed, serr
 	}
-	for _, e := range sentries {
-		info, ierr := e.Info()
-		if ierr != nil {
-			continue
-		}
-		if info.ModTime().After(cutoff) {
-			continue
-		}
-		if rerr := os.RemoveAll(filepath.Join(stagingDir, e.Name())); rerr != nil {
-			return removed, rerr
-		}
-		removed++
-	}
-	return removed, nil
+	return removed + n, nil
 }
 
 // Rollback 回滚到最近一个历史版本（experts/_trash/<pkg>-<ts> 里时间戳最新的那个）。
@@ -211,7 +192,7 @@ func (s *PluginSvc) Rollback(ctx context.Context, name, operator string) (*Plugi
 	// 登记更新：版本/指纹/来源按**回滚后目录的事实**重算（社区接管回滚 ⇒ 来源翻回
 	// core；内置版回滚 ⇒ 指纹随内容重算）。
 	fingerprint, _ := fileFingerprint(filepath.Join(target, "pack.yaml"))
-	source, origin := row.Source, row.Origin
+	var source, origin string
 	if _, perr := os.Stat(filepath.Join(target, "provenance.json")); perr != nil {
 		source, origin = agents.PackSourceCore, ""
 	} else {
@@ -250,22 +231,84 @@ func verifyFingerprint(packDir, expected string) error {
 	return nil
 }
 
+// verifyAPIVersion 装前契约版本门禁（批598 C，spec §4）。
+//
+// 与 reload 的严格相等门（agents/packs_load.go loadPack 的 api_version 判）**同判据
+// 提前拒**：版本不符的包装上去也过不了 reload（激活被回滚），白付 staging/rename/
+// reload 成本，且报错混在整包校验清单里说不清。装前单独判，报错只说版本这一件事
+// （带平台契约值与包声明值两个数字，运维一眼知道差在哪）。文案形态照抄 packs_load 的门。
+//
+// 预检位置=stagePack 之后、verifyFingerprint 之后、missingDependencies 之前
+// （Install/Upgrade 两路同序）。⚠️ 此门是 install 管线的**唯一** api_version 判定点
+// （readPackName 不再判）——两点同判会让其一恒不可达（恒绿判定）。
+func verifyAPIVersion(name, packDir string) error {
+	head, err := readPackHead(packDir)
+	if err != nil {
+		return fmt.Errorf("包 %s 版本门禁不可核验: %w", name, err)
+	}
+	if head.APIVersion != agents.PackAPIVersion {
+		return fmt.Errorf("包 %s pack.yaml api_version=%d 与平台契约 %d 不兼容（须升/降级包或平台）",
+			name, head.APIVersion, agents.PackAPIVersion)
+	}
+	return nil
+}
+
 // readPackDepends 读 staged 包的 depends_on 声明（环境前提）。
 //
 // 解析失败=nil（**不拦路**）：依赖校验是**加强面**，声明本身坏了不该把安装流堵死
 // ——真装上去后 reload 的校验矩阵仍会按包的实际内容把关。
 func readPackDepends(packDir string) *agents.PackDepends {
-	raw, err := os.ReadFile(filepath.Join(packDir, "pack.yaml"))
+	head, err := readPackHead(packDir)
 	if err != nil {
 		return nil
 	}
-	var mf struct {
-		DependsOn *agents.PackDepends `yaml:"depends_on"`
+	return head.DependsOn
+}
+
+// GCStaging 清扫安装管线暂存面（experts/_staging/，批598 D，spec §5）。
+//
+// 场景：崩溃/中断安装留下的孤儿 staging——stagePack 物化到 rename 之间进程死亡，
+// 目录永久残留（UnixNano 命名只在本次进程内有意义，重启后无人认领）。mtime 超过
+// olderThan 即删（在途安装的暂存必然是新的 ⇒ 不会误删）；返回删除数。
+//
+// ⚠️ olderThan<=0 一律 no-op：非正阈值=「全删」，会把并发在途安装的暂存一起删掉
+// ——本函数没有「强制全清」的合法场景，宁可不作为也不提供误删面。
+//
+// 与 GCTrash 的关系：GCTrash ② 以保留期（缺省 7 天）清扫同目录（历史批次语义保留）；
+// 本函数是暂存面的专用快循环（boot 装配，1h）——判据单源在 gcStagingBefore。
+func (s *PluginSvc) GCStaging(ctx context.Context, olderThan time.Duration) (int, error) {
+	_ = ctx
+	if olderThan <= 0 {
+		return 0, nil
 	}
-	if yaml.Unmarshal(raw, &mf) != nil {
-		return nil
+	return gcStagingBefore(s.expertsDir, time.Now().Add(-olderThan))
+}
+
+// gcStagingBefore 暂存面清扫判据单源（mtime 早于 cutoff 即删；GCTrash ② 与 GCStaging 共用）。
+func gcStagingBefore(expertsDir string, cutoff time.Time) (int, error) {
+	stagingDir := filepath.Join(expertsDir, "_staging")
+	entries, err := os.ReadDir(stagingDir)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return 0, nil
+		}
+		return 0, err
 	}
-	return mf.DependsOn
+	removed := 0
+	for _, e := range entries {
+		info, ierr := e.Info()
+		if ierr != nil {
+			continue
+		}
+		if info.ModTime().After(cutoff) {
+			continue
+		}
+		if rerr := os.RemoveAll(filepath.Join(stagingDir, e.Name())); rerr != nil {
+			return removed, rerr
+		}
+		removed++
+	}
+	return removed, nil
 }
 
 // missingDependencies 判定 staged 包的环境前提是否满足。

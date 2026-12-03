@@ -10,7 +10,7 @@ import (
 
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
-	"github.com/yi-nology/agent-harness/eventbus"
+	"github.com/yi-nology/goagent-kernel/eventbus"
 )
 
 // suggestFixture 内存库 + 空总线位（bus=nil 时建议静默跳过——测试用真事件断言则注入 nil bus 不可行，
@@ -114,7 +114,7 @@ func TestSuggestSkipsNonPatrolOrUnsuccessful(t *testing.T) {
 // 建议草稿的输入取第一条 user_input 原文（而非 Title 截断）。
 func TestSuggestDraftUsesOriginalInput(t *testing.T) {
 	f := suggestFixture(t)
-	sess := patrolSession("succeeded", "kylin-39")
+	sess := patrolSession("succeeded", "host-01")
 	full := "执行例行巡检：负载、磁盘、内存、安全日志全量核查并输出结论"
 	seedUserInput(t, f.db, sess.SessionID, full)
 	f.MaybeSuggestAutomation(context.Background(), sess)
@@ -130,7 +130,7 @@ func TestSuggestDraftUsesOriginalInput(t *testing.T) {
 	if err := jsonUnmarshalCheck(evs[0].Payload, &draft); err != nil {
 		t.Fatal(err)
 	}
-	if draft.Input != full || draft.Host != "kylin-39" || draft.Entry != "patrol" {
+	if draft.Input != full || draft.Host != "host-01" || draft.Entry != "patrol" {
 		t.Fatalf("草稿字段不符: %+v", draft)
 	}
 }
@@ -147,8 +147,9 @@ type outcomeRecorder struct {
 func TestNotifySessionOutcomeMatrix(t *testing.T) {
 	f := suggestFixture(t)
 	rec := &outcomeRecorder{}
-	f.SetOutcomeHook(func(a *model.Automation, sessionID, status, reason string, needsReview bool) {
+	f.SetOutcomeHook(func(a *model.Automation, sessionID, status, reason string, needsReview bool) error {
 		rec.calls = append(rec.calls, sessionID+"|"+status+"|"+reason)
+		return nil
 	})
 	// 一条自动化 + 它触发的一拍（run created → 会话）
 	if err := f.db.Create(&model.Automation{ID: "auto-1", Title: "巡检定时", Enabled: true, Status: "active",

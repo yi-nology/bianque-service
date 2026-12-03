@@ -14,8 +14,10 @@ import (
 	"gorm.io/gorm"
 
 	"git.enjoye.top/enjoydream/bianque/internal/model"
-	"github.com/yi-nology/agent-harness/eventbus"
-	"github.com/yi-nology/agent-harness/protocol"
+	"github.com/yi-nology/goagent-kernel/eventbus"
+
+	"git.enjoye.top/enjoydream/bianque/internal/repo"
+	"github.com/yi-nology/goagent-kernel/protocol"
 )
 
 func dsFixture(t *testing.T, risk int, requestType string) (*ApprovalSvc, *gorm.DB, string) {
@@ -35,6 +37,7 @@ func dsFixture(t *testing.T, risk int, requestType string) (*ApprovalSvc, *gorm.
 	step := &model.CaseStep{CaseID: sess.CaseID, SessionID: sess.SessionID,
 		AgentSlug: "compliance/change-control", StepType: "approval", Depth: 1, Status: "waiting_approval"}
 	db.Create(step)
+	repo.EnableCreatorScope(db) // 批733：手挂过滤已收编谓词，夹具挂真实回调
 	svc := NewApprovalSvc(db, eventbus.New(), time.Minute, "test-secret")
 	plan := &protocol.Report{
 		AgentName: "自愈方案Agent", Domain: "自愈方案",
@@ -69,8 +72,11 @@ func TestDecideSystemApproves(t *testing.T) {
 	if a.DecisionNote == "" || !strings.Contains(a.DecisionNote, "策略代批") {
 		t.Fatalf("决策备注应记录代批依据，got %q", a.DecisionNote)
 	}
-	// token 语义与人工批准一致：可一次性核销。
-	token := svc.signToken(a)
+	// token 语义与人工批准一致：AwaitDecision 取推导 token（公开面；不触私有签名），可一次性核销。
+	_, token, _, aerr := svc.AwaitDecision(context.Background(), aid)
+	if aerr != nil || token == "" {
+		t.Fatalf("已批准单应可取推导 token: token=%q err=%v", token, aerr)
+	}
 	if ok, err := svc.ConsumeToken(context.Background(), aid, token); err != nil || !ok {
 		t.Fatalf("代批签发的 token 应可核销: ok=%v err=%v", ok, err)
 	}

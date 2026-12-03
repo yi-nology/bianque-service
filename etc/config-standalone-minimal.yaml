@@ -9,7 +9,7 @@
 #
 # 起法：
 #   cp etc/config-standalone-minimal.yaml etc/config-minimal.yaml
-#   make run                    # 或 go run . -env minimal
+#   make run                    # 或 go run ./cmd/bianque -env minimal
 #
 # 三条预期行为（先知道，免得当成故障）：
 #   - 不配 LLM key → 自动走 mock：意图走关键词表、专家回复是占位报告，

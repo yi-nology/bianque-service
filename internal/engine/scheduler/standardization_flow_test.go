@@ -4,11 +4,10 @@ import (
 	"context"
 	"strings"
 
+	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler"
 	"sync"
 	"testing"
 	"time"
-
-	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler"
 
 	"gorm.io/gorm"
 

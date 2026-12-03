@@ -1,0 +1,285 @@
+# Default values for bianque（deploy/kubernetes/README.md 有逐项说明与最小安装示例）。
+
+image:
+  repository: bianque
+  # tag 对应 deploy-215.sh --image 产出的版本 tag（镜像构建契约见 deploy/compose/Dockerfile
+  # 头注：上下文=make release-standalone 四件套）。集群内可用 registry 或 node 上 docker load。
+  tag: local
+  pullPolicy: IfNotPresent
+
+imagePullSecrets: []
+
+bianque:
+  # env 环境名（决定读取 etc/config-<env>.yaml；与下方 config 键配合）
+  env: helm
+  # 服务端口
+  port: 8900
+  # 应用配置（必填）：完整 etc/config-<env>.yaml 内容。最小 standalone 示例见 values
+  # 缺省值；生产建议 --set-file bianque.config=etc/config-prod.yaml 覆盖。
+  config: |
+    # bianque standalone（默认）——SQLite + 零外部依赖（无 MySQL/PG/Redis/Nacos/docker）
+    # 可移植性约定：MCP command/env 一律写 ${VAR} 环境引用（conf 加载期展开；展开为空的
+    # enabled server 会在启动日志告警并剔除）。本机工具面二进制只经 BQ_TOOLS_BIN 一处声明：
+    #   本机工具面二进制已随主仓收编（tools/，产物 tools/dist/；lacus/bianque-tools 已归档）：
+    #   make -C tools build && export BQ_TOOLS_BIN="$PWD/tools/dist/bianque-tools-darwin-arm64"
+    mode: standalone
+    server:
+      host: 0.0.0.0
+      port: 8900
+    storage:
+      mode: sqlite
+      sqlite:
+        path: data/bianque.db # 开库 pragma：WAL + busy_timeout=5000 + foreign_keys=ON（repo.Open 注入）
+    # nacos / redis / postgres 段缺省 = 不装配
+    mcp:
+    
+      tool_timeout: 2m # 单次工具调用统一超时（缺省 2m；慢链路目标机可调大）
+      servers:
+        # k8sgpt 集群变体的 MCP server（url 模式）。此前误写在 mcp 顶层——该位置
+        # 在 Config 结构体里不存在，每次加载都被静默丢弃，k8sgpt 从未真正接入
+        # （配置严格模式上线后当场暴露）。server 连不上不影响平台启动（惰性连接）。
+        k8sgpt:
+          # 60.43 部署无 k8sgpt sidecar（url 指向 127.0.0.1:18089）⇒ 关；需要集群诊断时
+          # 另起 sidecar 或改 url 指向远端 k8sgpt-mcp 服务。
+          enabled: false
+          url: "http://127.0.0.1:18089/mcp"
+          timeout: 2m
+        # 远程 MCP（可选）：url 与 command 二选一。headers 支持 $ENV 展开（如 Bearer $MY_TOKEN）。
+        # remote-x:
+        #   url: https://mcp.example.com/mcp
+        #   headers:
+        #     Authorization: "Bearer $REMOTE_MCP_TOKEN"
+        ask-ops: # bianque-tools 仓库的采集 server（Go 二进制：make cross 产物）
+          enabled: true
+          command: ["${BQ_TOOLS_BIN}", "ask-ops"]
+          timeout: 2m
+          credentials: ['ssh:*'] # 凭证平面：装载全部 enabled 的 ssh 凭证（BQ_SSH_CONFIG_DIR 注入；无实例时 warn 跳过）
+        security-assistant: # 只读安全采集（12 工具；Go 二进制）
+          enabled: true
+          command: ["${BQ_TOOLS_BIN}", "security-assistant"]
+          timeout: 2m
+        terminal-assistant: # 执行面（shell_execute/service_manager 带 server 端黑名单+确认令牌）
+          enabled: true
+          command: ["${BQ_TOOLS_BIN}", "terminal-assistant"]
+          timeout: 2m
+        script-assistant: # 脚本环境信息/只读文件读取（脚本本体由 LLM 生成+内置校验工具）
+          enabled: true
+          command: ["${BQ_TOOLS_BIN}", "script-assistant"]
+          timeout: 2m
+        # A2A 联邦桥（专家调度设计 2026-09-24 阶段三，默认关）：把远端 A2A agent 桥接为
+        # 工具面——专家经 a2a_task_send 委派远端 agent（bq-markettool a2a-import 导入专家包）。
+        # a2a:
+        #   enabled: false
+        #   command: ["${BQ_TOOLS_BIN}", "a2a"]
+        #   timeout: 2m
+        # K8s 场景扩展（A7 捷径，默认关；启用前装好 k8sgpt 二进制与 kubeconfig，见 os-basics 包 README「K8s 集群诊断域」段（docs/examples/k8s-pack 为历史示例））
+        # k8sgpt:
+        #   enabled: false
+        #   command: ["/usr/local/bin/k8sgpt", "serve", "--mcp"]
+        #   timeout: 2m
+        #   selfcheck: false        # 第三方二进制无 selfcheck 子命令——/health 跳过 mcp-tools 检查
+        # 声明式数据源（A5）：token 走凭证平面（datasources 类型实例），声明 YAML 由渲染器物化；
+        # 零实例时 BQ_DATASOURCES_CONFIG 指向不存在文件=工具如实报未配置，server 正常起。
+        datasources:
+          enabled: true
+          command: ["${BQ_TOOLS_BIN}", "datasources"]
+          timeout: 1m
+          credentials: ["datasources:*"]
+        sysprobe: # A1 确定性巡检分析器（12 检查器只读；BQ_SYSPROBE_MOCK=1 走固化样例）
+          enabled: true
+          command: ["${BQ_TOOLS_BIN}", "sysprobe"]
+          timeout: 1m
+          env: [BQ_SYSPROBE_MOCK] # stdio 子进程环境白名单（pool 安全模型：绝不继承全量 env）
+        knowledge-base: # RAGFlow 检索；无 KB_API_KEY 时 health 如实报未配置
+          enabled: true
+          command: ["${BQ_TOOLS_BIN}", "knowledge-base"]
+          timeout: 1m
+          env: [KB_API_KEY, KB_BASE_URL]
+    knowledge:
+      dir: knowledge
+      # M5-D 知识审核流：导入型专家/链的飞轮归档先入候选队列（人工批准后才写盘+索引）。
+      # 选型理由：imports/* 属外部导入/实验产出，先审后写；核心 os-basics 专家维持直写。
+      review_experts:
+        - imports/kylin-insight-ai
+        - imports/kylin-insight-analyst
+        - imports/kylin-insight-query
+        - workflow/kylin-insight-diagnosis
+        - imports/om-gitlab-ci-analyst
+        - workflow/om-gitlab-ci-triage
+        - imports/argus-review-analyst
+        - imports/zentao-pm-analyst
+    
+    # RAG 后端选择（2026-09-28 Milvus 解禁批）：local（缺省 TF-IDF）| milvus（向量语义检索，
+    # 需 compose --profile milvus 起 Milvus + OpenAI 兼容 embedding 面）。milvus 配置不全或
+    # 连接失败启动自动回退 local（日志告警）——检索面永不因向量面缺失而禁用。
+    rag:
+      # 60.43 环境无 Milvus/embedding 服务 ⇒ local（仓库内 TF-IDF）。
+      # 刻意不写 milvus 与 embedding 段：embedding 段存在即激活意图语义层（配置齐即激活
+      # 纪律），在无真实 embedding 服务时会让语义路由对着不可达端点工作。
+      backend: local
+    # A2 告警 webhook（Bearer 鉴权；未配置=端点 403）。生产请换强随机值，勿用示例值。
+    alert:
+      webhook_token: "" # 生产必配强随机值（经 overlay/Secret 注入，勿明文提交）
+      merge_window: 5m
+      merge_max: 10
+    experts:
+      dir: ./experts # 领域包根目录（平台化：专家定义唯一事实源；缺省时首次启动自动落盘种子包）
+    # websearch:                  # P5 概念类兜底检索（SearXNG 自建实例；缺省关闭=概念类走引导话术降级）。
+    #   base_url: http://127.0.0.1:8888   # 实例需开启 JSON 输出（settings.yml: formats: [html, json]）
+    #   top_k: 5                 # 每次检索条数
+    #   timeout: 10s             # 单次检索超时
+    #   # docker 起实例：docker run -d -p 8888:8080 searxng/searxng
+    llm:
+      base_url: http://tokens.kylinos.cn:9080/v1 # 复用集群 argus 的内网 LLM 网关 # 阿里 MaaS token plan（key 轮换 2026-10-08 起 sk-sp-H 族；与生产 config-prod 同源）（OpenAI 兼容；key 取自 lacus/.env 的 OPENAI_API_KEY）
+      api_key_env: OPENAI_API_KEY
+      call_concurrency: 3 # 二百二十九：真模型限流自护（阿里 token plan 突发 429 实证；0=不限）
+      rpm_limit: 10 # 批739c：每模型每分钟 LLM 调用配额（令牌桶；43 网关实测≈10-12 RPM 故取 10/burst 3；0=不限）
+      model: qwen3.8-flash-2 # 缺省快链
+      strong_model: qwen3.8-flash-2 # token plan 同源同名——前缀链暂同缺省，接百炼 DeepSeek 后再分档
+      # breaker:                      # 主模型熔断（缺省开，仅在配了 fallback_model 时生效）：
+      #   trip: 3                     #   连续失败 N 次开熔断，冷却期主模型秒败直接切备
+      #   cooldown: 2m                #   冷却期满半开探测，成功闭合失败重开
+      # pricing:                      # 可选：单模型定价（**USD** / 1M tokens，键=模型名精确匹配）——
+      #   deepseek-v4.1-flash:              # 配了控制台才显示成本估算（llm_usage 落库时计价累加 cost_usd）
+      #     input_per_m: 0.30               # 影子单价：百炼按量价忙时 ¥2/1M（闲时 ¥1）÷ 6.69 CNY/USD（2026-10-22 汇率）
+      #     output_per_m: 1.20              # 同上：忙时 ¥8/1M（闲时 ¥4）。⚠ 厂商按**人民币**报价，此处必须已折成美元——
+      #                                     # 直接填 ¥2/¥8 会高估 6.69 倍（成本账虚高，业务结论失真）。
+    approval:
+      timeout: 30m # 超时 deny by default；联调可临时改 30s
+      # require_separate_approver: true  # 审批人≠提审人：人为会话强制 confirm（默认关；防自选 auto 自提自批）
+      fast_track: # 快速通道（N2）：低风险短超时档；enabled 缺省 false=Phase② 语义
+        enabled: false
+        timeout: 5m # 快速档超时（超时仍 deny by default）
+        max_risk: 1 # 仅 L1 走快速档
+    # 结论合议层（spec 2026-09-15-verdict-judge-design）：多专家结论由合议 Agent 逐份
+    # 裁决+校准置信度+综合总结；默认开，裁剪 flows 可按流回退。
+    verdict_judge:
+      enabled: true
+      flows: [fault_chain, pack_chain, patrol, healthcheck]
+      max_artifacts: 8
+    notify: # 审批 IM 推送（N1）；url 空 = 不推送
+      url: "" # 企微/钉钉/飞书群机器人 webhook；octopus 网关配 raw
+      channel: wecom # wecom|dingtalk|feishu|raw
+      base_url: "" # 控制台外网前缀（决策回链 <base_url>/console#approval=<id>）；本地留空
+      # session_reports: true # 手工会话终态报告卡推送（缺省开；url 非空才实际发送）——
+      #                        # 告警/报障进来 → 诊断 → 结论回推 IM（自动化会话仍走 FR-12 语义）
+    scheduler:
+      max_depth: 5 # 总控(0)→流程(1)→流程(2)→专业(3)→叶(4) + 1 冗余
+      session_timeout: 4h # 单次编排任务墙钟上限；到点 timed_out 强制收敛（0=关；须 ≥ 审批 TTL）
+    identity_guard: # 工具身份守卫（spec 2026-09-15-tool-identity-otel-guard-design）
+      enable: true # 缺省开；use_skill 结果自证校验（声明 A 实得 B 即拒绝）
+      on_name_mismatch: fail_call # 名字错配：拒绝本次调用，模型可自纠（默认）
+      on_checksum_mismatch: abort_step # 内容错配：整环中断收敛 needs_review（默认）
+    otel: # OpenTelemetry 被动观测面（指向集群既有 jaeger: open-telemetry/jaeger:4317）
+      enable: true
+      endpoint: "jaeger.open-telemetry:4317"
+      sample_ratio: 1.0
+      insecure: true # 集群内明文（jaeger all-in-one 未开 TLS）
+      # 测试环境开启正文采集（生成式 generation span 的 prompt/completion 在 Jaeger 里可见）；
+      # 正文先过 logredact→pii 脱敏并按 rune 截断。生产请保持 false。
+      capture_content: true
+      content_max_chars: 4000
+    
+    # ── 身份面（2026-09-22 安全批）：开发实例显式关鉴权；生产配置不写此段即默认强制登录 ──
+    auth:
+      # 60.43 集群环境：不沿用「开发/联调全放行」；登录面走 JWT（密钥由 helm Secret 注入
+      # BQ_JWT_SECRET），管理员口令为本实例随机值（交付时单独告知）。
+      enabled: true
+      token_ttl: 168h # 会话 JWT 有效期（缺省 12h；无刷新机制，拉长防隔夜登录墙复发——2026-11-25 401 墙定性）
+      admin_password: "" # 生产在本实例 overlay 中注入（勿明文提交；空=不建默认管理员）
+      # 注意：勿在此加 anon_quota——eval-golden/A76 的配置生成器会文本注入自己的 anon_quota
+      # 块，重复键直接 YAML 报错（实弹 2026-09-24）；金标准评测的配额覆盖由 run.sh 生成
+      # etc/config-eval.yaml 自带。
+  # ── MCP server 对接示例（批613 KylinInsight 实弹）────────────────────────────
+  # 包级 mcp 声明（pack 的 mcp/*.yaml）缺省 enabled:false（装包≠开洞）；站点在
+  # bianque.config 的 mcp.servers 覆盖 url/headers/激活位。HTTP+Bearer 形态示例：
+  #   mcp:
+  #     servers:
+  #       <server名>:
+  #         enabled: true
+  #         url: "http://<可达地址>:<port>/<path>"
+  #         headers:
+  #           Authorization: "Bearer ${<TOKEN_ENV>}"   # 值经 extraEnvSecretKeys 进 Secret
+  # 令牌走 extraEnvSecretKeys（上面的 openaiApiKey 同款进 Secret，勿明文写 config）。
+  # 专家授予了但 server 未启用 ⇒ 启动日志「专家工具面对账」WARN（批613 显性化）。
+  # 敏感环境变量（进 Secret；留空=不注入）
+  openaiApiKey: ""
+  credentialKey: ""     # BQ_CREDENTIAL_KEY 凭证主密钥（生产必配，多副本须一致）
+  jwtSecret: ""         # auth.jwt_secret 覆盖（config 内也可写；此处优先）
+
+  # LLM Key 经 env 引用时的变量名→值（如 OPENAI_API_KEY；进同一 Secret）
+  extraEnvSecretKeys: {}
+
+# 存储卷（PVC 挂 /app/data：SQLite 与附件落盘；多副本共享一份 PVC 需 RWX 且仅 cluster 形态）
+storage:
+  existingClaim: ""    # 已有 PVC 名（留空=按 size 新建）
+  size: 5Gi
+  storageClass: ""
+
+# experts/knowledge 卷：缺省 emptyDir（每 Pod 首启由内嵌 seed 落盘）；生产建议指向
+# 预灌包内容的 PVC（hostPath/PV 均可），与 compose 的 ro 挂载同语义。
+experts:
+  existingClaim: ""    # 留空=emptyDir
+  configMap: ""        # GitOps 形态（批次九十八，G7）：填 ConfigMap 名则只读挂载为 experts 源
+                       # （包内容经 kubectl create configmap --from-file=experts/... 声明式分发，
+                       # helm upgrade 即生效；优先级高于 existingClaim；内嵌 seed 仍为空目录兜底）
+knowledge:
+  existingClaim: ""    # 指定已有 PVC（如 43 的 bianque-knowledge）；留空且 persistence.enabled=false=emptyDir
+  # 生产建议开启：emptyDir 会在每次 Pod 重建时清空知识库（仅靠启动 sweep 重归档 24h 内案例）。
+  persistence:
+    enabled: false     # true=自动创建 <fullname>-knowledge PVC（existingClaim 非空时忽略）
+    size: 5Gi
+    storageClass: ""   # 空=集群默认 StorageClass
+
+resources: {}
+
+nodeSelector: {}
+tolerations: []
+affinity: {}
+
+service:
+  type: ClusterIP
+  port: 8900
+
+# 前端独立容器（批次六百一十三架构调整）：openresty 静态站 + /api 反代。
+# 此前控制台内嵌后端二进制（embedded_console）；拆开后前后端发版解耦。
+# enable 后 Ingress 主入口指向本前端；后端 Service 仍可直连（诊断/回退面）。
+frontend:
+  enabled: false
+  replicas: 1
+  image:
+    repository: bianque-web
+    tag: local
+    pullPolicy: IfNotPresent
+  service:
+    type: ClusterIP
+    port: 8080
+    # NodePort 直开（无 ingress controller 的环境；如 43 上 https://10.60.226.43:<nodePort>）
+    nodePort: null
+  # dist 静态文件宿主目录（hostPath 必须钉节点——单节点部署时填 nodeSelector）
+  distHostPath: ""
+  # hostPath 部署必须钉节点（多节点集群不钉会调度到没有 dist 的节点 → 空白站）
+  nodeSelector: {}
+  # 上游 Service 名解析用的 DNS（缺省集群 DNS 服务名；k3s 可显式填 10.43.0.10）
+  dnsResolver: ""
+  # 或外置 ConfigMap（dist <1MB 的轻量部署可选）
+  distConfigMap: ""
+  resources: {}
+
+ingress:
+  enabled: false
+  className: ""
+  host: bianque.example.com
+  # tls secret 名（留空=不配 TLS 段）
+  tlsSecret: ""
+
+# 额外环境变量（configmap 注入；BQ_ 系列覆盖详见 internal/conf applyEnvOverrides）
+extraEnv: {}
+
+# 外部接入面（extapi）：独立端口（工作流 REST/SSE + 可嵌入挂件），缺省硬关；
+# enabled 时 token 必填（空 token 启动即失败）。/extapi/ 由前端 openresty 前缀剥离反代。
+extapi:
+  enabled: false
+  port: 8990
+  token: ""
+  allowedOrigins: ""

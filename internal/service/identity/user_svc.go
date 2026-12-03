@@ -17,6 +17,9 @@ import (
 	"gorm.io/gorm"
 
 	bianqueauth "git.enjoye.top/enjoydream/bianque/internal/auth"
+	ekituidgen "github.com/oekit/authx/uidgen"
+	"github.com/oekit/concurrency/ratelimit"
+	"github.com/oekit/gormx/tenant"
 	mw "github.com/oekit/middleware/contrib"
 	ekiterrors "github.com/oekit/pkg/errors"
 	"github.com/oekit/pkg/timex"
@@ -82,11 +85,12 @@ type UserSvc struct {
 	seedAdminPassword string
 	seedGenerated     bool // 口令为自动生成的随机值
 	seededNew         bool // SeedAdmin 实际新建了行
-	// loginFails/ipFails 登录失败限频表（loginFails key=用户名\x00IP；ipFails key=IP
+	// acctLock/ipLock 登录防爆破锁（批次四百七十九收编 oekit/concurrency/ratelimit.Lockout：
+	// 原手搓 map 无容量上界——攻击者轮换用户名/IP 可无限撑大进程内存；Lockout 带
+	// MaxEntries 容量护栏 + 滑动窗口失败计数。acctLock key=用户名\x00IP；ipLock key=IP
 	// ——批次一百六十二 IP 级撞库窗）。
-	mu          sync.Mutex
-	loginFails  map[string]*loginFailState
-	ipFails     map[string]*loginFailState
+	acctLock    *ratelimit.Lockout
+	ipLock      *ratelimit.Lockout
 	anonDaily   int // 匿名单身份每日提问限额（0=关）
 	anonIPDaily int // 匿名按 IP 每日提问限额（0=关）
 	userDaily   int // 登录用户每日提问限额（0=不限）
@@ -141,7 +145,18 @@ func (s *UserSvc) SetAudit(a *audit.AuditSvc) *UserSvc { s.audit = a; return s }
 
 // NewUserSvc 构造（ttl=签发 token 有效期；配额与播种经 Set* 注入）。
 func NewUserSvc(db *gorm.DB, ttl time.Duration) *UserSvc {
-	return &UserSvc{db: db, ttl: ttl, loginFails: map[string]*loginFailState{}, ipFails: map[string]*loginFailState{},
+	lockCfg := func(threshold int) ratelimit.LockoutConfig {
+		return ratelimit.LockoutConfig{
+			Window:       loginFailLockWindow,
+			Threshold:    threshold,
+			LockDuration: loginFailLockWindow,
+			MaxEntries:   lockoutMaxEntries,
+			IdleTTL:      lockoutIdleTTL,
+		}
+	}
+	return &UserSvc{db: db, ttl: ttl,
+		acctLock:   ratelimit.NewLockout(lockCfg(loginFailMax)),
+		ipLock:     ratelimit.NewLockout(lockCfg(loginIPFailMax)),
 		roleCache:  map[string]map[string]roleCacheEntry{},
 		epochCache: map[string]roleCacheEntry{},
 		anonDaily:  0, anonIPDaily: 0, userDaily: 0, regIPDaily: 0, oidcAutoLink: true}
@@ -233,42 +248,38 @@ var dummyPwdHash, _ = bcrypt.GenerateFromPassword([]byte("bianque-timing-equaliz
 // 登录失败闸门参数：同一 用户名+IP 15 分钟内失败 10 次即锁定；同 IP 跨用户名轮换
 // （撞库形态）由 IP 级窗兜底（阈值高于单账号锁，避免 NAT 办公网误伤）（进程内
 // 计数——多副本下各副本独立计数，锁定强度按副本数线性稀释，可接受；DB 化留给
-// RBAC 批）。
+// RBAC 批）。失败计数为**滑动窗口**（窗口外样本自然老化；锁定到期后窗口内旧失败
+// 仍在 ⇒ 首个新失败即重新锁定——累犯语义，比旧「达阈清零重来」更严）。
 const (
 	loginFailMax        = 10
 	loginFailLockWindow = 15 * time.Minute
 	loginIPFailMax      = 30
+	// lockoutMaxEntries 防爆破表容量护栏：表满且 key 未登记时丢新 key 的失败样本
+	// （fail-open——不因内部容量问题拒绝认证尝试，那会放大成对合法用户的拒绝服务）。
+	lockoutMaxEntries = 10_000
+	// lockoutIdleTTL 空闲回收线（≥ 失败窗口——库侧已保证窗口内仍有样本的条目
+	// 不回收，此处再显式放宽一档）。
+	lockoutIdleTTL = 30 * time.Minute
 )
-
-type loginFailState struct {
-	fails       int
-	lockedUntil time.Time
-}
 
 // Login 用户名密码登录：核验（口令→禁用，时序抹平）→ 失败限频 → 签发带角色 JWT →
 // 收编匿名会话 → 刷登录时间。
 func (s *UserSvc) Login(ctx context.Context, username, password, clientID, ip string) (*LoginResult, error) {
 	key := username + "\x00" + ip
-	s.mu.Lock()
-	st := s.loginFails[key]
-	if st != nil && st.lockedUntil.After(time.Now()) {
-		s.mu.Unlock()
+	if locked, _ := s.acctLock.CheckLocked(key); locked {
 		s.recordAuthFail(username, ip, "locked_account_window")
 		return nil, quotaErrf("登录失败次数过多，请 15 分钟后再试")
 	}
 	// IP 级窗（批次一百六十二）：同 IP 轮换用户名的撞库在单账号锁之外的第二道闸。
-	ips := s.ipFails[ip]
-	if ips != nil && ips.lockedUntil.After(time.Now()) {
-		s.mu.Unlock()
+	if locked, _ := s.ipLock.CheckLocked(ip); locked {
 		s.recordAuthFail(username, ip, "locked_ip_window")
 		return nil, quotaErrf("该地址登录失败次数过多，请 15 分钟后再试")
 	}
-	s.mu.Unlock()
 	u, err := repo.GetUserByUsername(ctx, s.db, username)
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		_ = bcrypt.CompareHashAndPassword(dummyPwdHash, []byte(password)) // 空转抹平时序
-		s.recordLoginFail(key)
-		s.recordIPFail(ip)
+		s.acctLock.RecordFailure(key)
+		s.ipLock.RecordFailure(ip)
 		s.recordAuthFail(username, ip, "unknown_user")
 		return nil, ekiterrors.NewUnauthorizedError("用户名或密码错误")
 	}
@@ -276,8 +287,8 @@ func (s *UserSvc) Login(ctx context.Context, username, password, clientID, ip st
 		return nil, err
 	}
 	if bcrypt.CompareHashAndPassword([]byte(u.PwdHash), []byte(password)) != nil {
-		s.recordLoginFail(key)
-		s.recordIPFail(ip)
+		s.acctLock.RecordFailure(key)
+		s.ipLock.RecordFailure(ip)
 		s.recordAuthFail(username, ip, "bad_password")
 		return nil, ekiterrors.NewUnauthorizedError("用户名或密码错误")
 	}
@@ -286,8 +297,8 @@ func (s *UserSvc) Login(ctx context.Context, username, password, clientID, ip st
 		s.recordAuthFail(username, ip, "disabled")
 		return nil, ekiterrors.NewForbiddenError("账户已停用")
 	}
-	s.clearLoginFails(key)
-	s.clearIPFails(ip)
+	s.acctLock.Reset(key)
+	s.ipLock.Reset(ip)
 	res, lerr := s.finalizeLogin(ctx, u, clientID)
 	if lerr == nil {
 		s.audit.Record(audit.AuditEntry{Actor: u.Username, Role: u.Role, Action: audit.AuditAuthLogin,
@@ -343,10 +354,7 @@ func (s *UserSvc) LoginOidc(ctx context.Context, sub, username, clientID string)
 			}
 			u = lu
 		case errors.Is(lerr, gorm.ErrRecordNotFound): // ③ 建号
-			randPwd, rerr := bianqueauth.RandomHex(16)
-			if rerr != nil {
-				return nil, rerr
-			}
+			randPwd := ekituidgen.RandomHex(16)
 			hash, herr := bcrypt.GenerateFromPassword([]byte(randPwd), bcrypt.DefaultCost)
 			if herr != nil {
 				return nil, herr
@@ -382,51 +390,6 @@ func (s *UserSvc) LoginOidc(ctx context.Context, sub, username, clientID string)
 			ResourceType: "user", ResourceID: u.Username})
 	}
 	return res, lerr
-}
-
-// recordLoginFail 登录失败计数（达阈值即锁定一个窗口；持锁重取避免覆盖并发计数）。
-func (s *UserSvc) recordLoginFail(key string) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	st := s.loginFails[key]
-	if st == nil {
-		st = &loginFailState{}
-		s.loginFails[key] = st
-	}
-	st.fails++
-	if st.fails >= loginFailMax {
-		st.lockedUntil = time.Now().Add(loginFailLockWindow)
-		st.fails = 0
-	}
-}
-
-func (s *UserSvc) clearLoginFails(key string) {
-	s.mu.Lock()
-	delete(s.loginFails, key)
-	s.mu.Unlock()
-}
-
-// recordIPFail IP 级失败计数（批次一百六十二；形态与 recordLoginFail 同——达阈值
-// 锁定一窗口后清零重来）。
-func (s *UserSvc) recordIPFail(ip string) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	st := s.ipFails[ip]
-	if st == nil {
-		st = &loginFailState{}
-		s.ipFails[ip] = st
-	}
-	st.fails++
-	if st.fails >= loginIPFailMax {
-		st.lockedUntil = time.Now().Add(loginFailLockWindow)
-		st.fails = 0
-	}
-}
-
-func (s *UserSvc) clearIPFails(ip string) {
-	s.mu.Lock()
-	delete(s.ipFails, ip)
-	s.mu.Unlock()
 }
 
 // isDefaultPassword 该账户是否仍在用缺省口令 admin（提示改密；按生效值判定——无论
@@ -644,30 +607,16 @@ func (s *UserSvc) checkTokenBudget(ctx context.Context, v Viewer) error {
 	return nil
 }
 
-// List 用户名册（批次二百四十九：团队加成员选择器数据源；admin 面——handler 守卫，
-// 非特权身份不做用户枚举）。停用账号不回（不可入队）。
-// List 活跃账号名册（**停用账号不回**；成员选择器的数据源）。
+// List 活跃账号名册（**停用账号不回**；团队加成员选择器数据源。批次二百四十九：
+// admin 面——handler 守卫，非特权身份不做用户枚举）。
 //
-// ⚠️ 与 ListAll 分面（批次四百三十八）：同一个名册端点服务两个**需求相反**的消费面
-// ——账号生命周期管理台要**看得见**停用账号（否则无从恢复），而团队加成员选择器
-// **不该**列出停用账号（不能把停用账号加进团队）。⇒ 两个方法分面，各按需取用，
-// 不让一个语义同时满足两个相反要求。
+// ⚠️ 与 ListPage 的 IncludeDisabled 分面（批次四百三十八）：同一个名册端点服务
+// 两个**需求相反**的消费面——账号生命周期管理台要**看得见**停用账号（否则无从恢复，
+// ListPage{IncludeDisabled:true}），而团队加成员选择器**不该**列出停用账号（不能把
+// 停用账号加进团队）。⇒ 各按需取用，不让一个语义同时满足两个相反要求。
 func (s *UserSvc) List(ctx context.Context) ([]model.User, error) {
 	var out []model.User
 	err := s.db.WithContext(ctx).Where("disabled_at IS NULL").Order("username ASC").Find(&out).Error
-	return out, err
-}
-
-// ListAll 全量账号名册（**含停用账号**；账号生命周期管理台的数据源）。
-//
-// 批次四百三十八：此前停用是**不可达的能力**（执行面齐备、控制面缺失），本方法
-// 与 SetEnabled 一同补齐闭环——管理台看得见停用态，才能恢复启用。
-//
-// ⚠️ **全量拉取，仅用于小规模场景**（成员选择器等）；账号目录（管理台）走 ListPage
-// （服务端分页 + 关键字过滤）——万级账号一次性全量返回在内存/传输/渲染三处都撑不住。
-func (s *UserSvc) ListAll(ctx context.Context) ([]model.User, error) {
-	var out []model.User
-	err := s.db.WithContext(ctx).Order("username ASC").Find(&out).Error
 	return out, err
 }
 
@@ -1070,7 +1019,9 @@ func (s *UserSvc) claimAnonSessions(ctx context.Context, username, clientID stri
 	if clientID == "" {
 		return
 	}
-	s.db.WithContext(ctx).Model(&model.Session{}).
+	// 批733 豁免：收编语义本身就是「改 creator 列」——用户 ctx 谓词会拼出
+	// creator=username AND creator=anon:<cid> 恒零行。WithoutScope + 显式 where。
+	s.db.WithContext(tenant.WithoutScope(ctx)).Model(&model.Session{}).
 		Where("creator = ?", AnonIdentity(clientID, "")).
 		Update("creator", username)
 }

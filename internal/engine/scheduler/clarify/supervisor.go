@@ -9,20 +9,18 @@ package clarify
 
 import (
 	"context"
+	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
 	"strconv"
 	"strings"
 	"time"
-
-	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
 
 	einomodel "github.com/cloudwego/eino/components/model"
 	"github.com/cloudwego/eino/schema"
 	"github.com/oekit/pkg/jsonrepair"
 
-	"github.com/oagentkit/textx/textutil"
-
 	"git.enjoye.top/enjoydream/bianque/internal/agents"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
+	"github.com/oagentkit/textx/textutil"
 )
 
 const supervisorTimeout = 45 * time.Second
@@ -60,11 +58,11 @@ func (cl *Clarifier) SupervisorDecide(ctx context.Context, sess *model.Session,
 	if err != nil || resp == nil {
 		return contract.SupervisorDecision{Action: "continue", Reason: "调度员调用失败，fail-open"}
 	}
-	return parseSupervisorDecision(resp.Content, cl)
+	return parseSupervisorDecision(ctx, resp.Content, cl)
 }
 
 // parseSupervisorDecision 解析调度员 JSON：非法 action/缺字段/目标不可派一律 fail-open=continue。
-func parseSupervisorDecision(content string, cl Core) contract.SupervisorDecision {
+func parseSupervisorDecision(ctx context.Context, content string, cl Core) contract.SupervisorDecision {
 	// 宽容解析（oekit/pkg/jsonrepair）：调度员输出带**格式**瑕疵（全角标点/尾逗号/
 	// 散文夹 JSON）时，此前一律解析失败 → fail-open=continue——也就是「改派/升级」
 	// 能力**静默失效**（模型明明给了可用结论，却只剩「继续」）。宽容链把这类
@@ -90,7 +88,7 @@ func parseSupervisorDecision(content string, cl Core) contract.SupervisorDecisio
 		valid := false
 		if target != "" && cl.Deps().Reg != nil {
 			if e, found := cl.Deps().Reg.Routing().BySlug(target); found && e != nil {
-				if def, ok2 := cl.Deps().Reg.Get(target); ok2 && def.Kind == agents.KindLLM && cl.Deps().Plug.Enabled(target) {
+				if def, ok2 := cl.Deps().Reg.Get(target); ok2 && def.Kind == agents.KindLLM && contract.ExpertEnabled(ctx, cl.Deps(), target) {
 					valid = true
 				}
 			}

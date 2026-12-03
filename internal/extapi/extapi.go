@@ -42,18 +42,17 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
 	ekiterrors "github.com/oekit/pkg/errors"
 
-	"github.com/yi-nology/agent-harness/eventbus"
-	"gorm.io/gorm"
-
 	"git.enjoye.top/enjoydream/bianque/internal/model"
-	"git.enjoye.top/enjoydream/bianque/internal/service/chain"
-	"git.enjoye.top/enjoydream/bianque/internal/service/identity"
-	"git.enjoye.top/enjoydream/bianque/internal/service/session"
+	"git.enjoye.top/enjoydream/bianque/internal/service"
+	"github.com/yi-nology/goagent-kernel/eventbus"
+	"github.com/yi-nology/goagent-runtime/trace"
+	"gorm.io/gorm"
 )
 
 // Version API 面版本（挂件与 SDK 对齐用；契约变更时递增）。
@@ -76,6 +75,9 @@ type Config struct {
 	Token          string
 	Addr           string
 	AllowedOrigins []string
+	// Trace Trace 读模型投影器（批713，runtime v0.9.0 trace 包）。nil=诊断端点
+	// 503（装配未注入，防御性降级——不猜数据）。
+	Trace *trace.Collector
 }
 
 // AddrOrDefault 监听地址（空=缺省 DefaultAddr）。
@@ -88,30 +90,33 @@ func (c Config) AddrOrDefault() string {
 
 // Server 外部接入面（会话/链服务经 service 治理链；token 逐请求校验）。
 type Server struct {
-	sessions *session.SessionSvc
-	chains   *chain.ChainSvc
+	sessions *service.SessionSvc
+	chains   *service.ChainSvc
 	hub      *eventbus.Hub
 	db       *gorm.DB
 	token    string
 	addr     string
 	origins  []string
+	// traceC Trace 读模型（批713）：诊断端点的数据源；nil=未装配（503）。
+	traceC *trace.Collector
 	// now 测试缝（耗时计算取值）。
 	now func() time.Time
 }
 
 // New 构造（token 空=装配侧拒绝启动；此处防御性降级为恒 401）。
-func New(sessions *session.SessionSvc, chains *chain.ChainSvc, hub *eventbus.Hub,
+func New(sessions *service.SessionSvc, chains *service.ChainSvc, hub *eventbus.Hub,
 	db *gorm.DB, cfg Config) *Server {
 	return &Server{
 		sessions: sessions, chains: chains, hub: hub, db: db,
 		token: cfg.Token, addr: cfg.AddrOrDefault(), origins: cfg.AllowedOrigins,
-		now: time.Now,
+		traceC: cfg.Trace,
+		now:    time.Now,
 	}
 }
 
 // machineViewer 外部调用的机器身份（与 mcpserver.machineViewer 同语义：零 Viewer=
 // 机器路径，不参与配额、不受审批分离钳制；creator 前缀 extapi: 留痕）。
-func machineViewer() identity.Viewer { return identity.Viewer{} }
+func machineViewer() service.Viewer { return service.Viewer{} }
 
 // creator 外部接入面的机器身份前缀（model.CreatorExtAPI + 形态名）。
 const creator = model.CreatorExtAPI + "server"
@@ -129,6 +134,7 @@ const creator = model.CreatorExtAPI + "server"
 //	GET  /v1/runs/{id}/report  定稿报告
 //	GET  /v1/runs/{id}/events  事件流（SSE，带游标 after）
 //	POST /v1/runs/{id}/questions 在同一工作流会话上二次提问
+//	GET  /v1/runs/{id}/trace    会话执行 Trace（八问诊断读模型，批713）
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /v1/meta", s.handleMeta)
@@ -142,6 +148,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /v1/runs/{id}/report", s.handleReport)
 	mux.HandleFunc("GET /v1/runs/{id}/events", s.handleEvents)
 	mux.HandleFunc("POST /v1/runs/{id}/questions", s.handleQuestion)
+	mux.HandleFunc("GET /v1/runs/{id}/trace", s.handleTrace)
 	mux.HandleFunc("GET /widget.js", s.handleWidgetJS)
 	mux.HandleFunc("GET /widget.css", s.handleWidgetCSS)
 	mux.HandleFunc("GET /", s.handleDemo)
@@ -161,14 +168,16 @@ func (s *Server) Handler() http.Handler {
 	})
 }
 
-// publicPath 免鉴权路径（静态件：挂件脚本与演示页——页面必须先加载脚本，
+// publicPath 免鉴权路径（静态件：挂件脚本/样式与演示页——页面必须先加载脚本，
 // 才有地方填 token；数据面一律要鉴权）。
+//
+// ⭐ 单一来源在 assets 目录（见 assetsRouteOf）：**路由注册与白名单都从它派生**
+// ⇒ 「加了静态件却忘了登记免鉴权」这类静默失效不可能发生。
+// 此前 `/widget.css` 只注册了路由、没进白名单 ⇒ 挂件的样式表是 `<link>` 加载的
+// （不带 Authorization 头）⇒ 401 ⇒ **挂件在外部页上无样式地裸奔**；
+// 而当时的用例只钉了 `/widget.js` 与 `/`，漏掉了这一条（见 TestAssetsHavePublicRoutes）。
 func publicPath(path string) bool {
-	switch path {
-	case "/", "/widget.js", "/favicon.ico":
-		return true
-	}
-	return false
+	return slices.Contains(publicAssetPaths(), path)
 }
 
 // authorized 常量时间比对 Bearer token（时序侧信道防护，同 mcpserver 面）。

@@ -5,7 +5,7 @@ package knowledge
 // # A2 解决什么
 //
 // 知识飞轮把每个 succeeded 会话都归档成一份案例——同输入反复诊断会攒出一整组
-// 重复副本（215 实测 4441 份归档仅 259 组，>94% 是重复内容副本，挤占检索 topK）。
+// 重复副本（生产实测 4441 份归档仅 259 组，>94% 是重复内容副本，挤占检索 topK）。
 // 写入侧有饱和闸（flywheel_group_cap，缺省 5）**增量止血**，但存量压缩只靠
 // 一次性运维脚本（bq-kbclean --dedupe CLI）⇒ 治理动作**不可见、不可持续**。
 //
@@ -23,13 +23,14 @@ package knowledge
 
 import (
 	"bufio"
-	"cmp"
 	"fmt"
 	"os"
 	"path/filepath"
-	"slices"
+	"sort"
 	"strings"
 	"time"
+
+	"github.com/oagentkit/textx/textutil"
 
 	"git.enjoye.top/enjoydream/bianque/internal/kbgroup"
 )
@@ -92,8 +93,10 @@ type DocEntry struct {
 	Input string
 	// Group 组键（空=非案例格式）。
 	Group string
-	// Source cases|manual。
+	// Source cases|manual|pack。
 	Source string
+	// Pack 包来源（Source=pack 时非空；从 packs/<pack>/ 路径派生）。
+	Pack string
 	// TeamSlug 团队档归属（空=global）。
 	TeamSlug string
 	// SizeBytes 文件大小。
@@ -148,6 +151,16 @@ func ListDocs(dir string) []DocEntry {
 		if strings.HasPrefix(scoped, "cases/") {
 			e.Source = "cases"
 		}
+		if strings.HasPrefix(scoped, "packs/") {
+			parts := strings.Split(scoped, "/")
+			if len(parts) > 1 && parts[1] != "" {
+				e.Source = "pack"
+				e.Pack = parts[1]
+				// 包知识不是案例：不参与组键/案例折叠。
+				e.Group = ""
+				e.Input = ""
+			}
+		}
 		if info, ierr := d.Info(); ierr == nil {
 			e.SizeBytes = info.Size()
 			e.UpdatedAt = info.ModTime().Unix()
@@ -178,20 +191,16 @@ func readHead(full string) headInfo {
 	}
 	defer f.Close()
 	sc := bufio.NewScanner(f)
-	first := true
 	var title, titleLine string
 	for sc.Scan() {
 		line := strings.TrimSpace(sc.Text())
 		if line == "" {
 			continue
 		}
-		if first {
-			first = false
-			titleLine = line
-			title = line
-			if strings.HasPrefix(line, "# ") {
-				title = strings.TrimSpace(strings.TrimPrefix(line, "# "))
-			}
+		titleLine = line
+		title = line
+		if after, ok := strings.CutPrefix(line, "# "); ok {
+			title = strings.TrimSpace(after)
 		}
 		break
 	}
@@ -201,32 +210,11 @@ func readHead(full string) headInfo {
 	return headInfo{title: truncateRunes(title, 80), input: kbgroup.InputFromTitleLine(titleLine)}
 }
 
-// docTitle 首个一级标题或首个非空行（读不到=空串）。
-func docTitle(full string) string {
-	b, err := os.ReadFile(full)
-	if err != nil {
-		return ""
-	}
-	for _, line := range strings.Split(string(b), "\n") {
-		line = strings.TrimSpace(line)
-		if line == "" {
-			continue
-		}
-		if strings.HasPrefix(line, "# ") {
-			line = strings.TrimSpace(strings.TrimPrefix(line, "# "))
-		}
-		return truncateRunes(line, 80)
-	}
-	return ""
-}
-
-// truncateRunes 按 rune 截断（中文按字计，不切半个字）。
+// truncateRunes 按 rune 截断（中文按字计，不切半个字）。口径单源 =
+// textutil.TruncRunes（批次四百七十九收编；n<0 不 panic，按全截处理）。
 func truncateRunes(s string, n int) string {
-	rs := []rune(s)
-	if len(rs) <= n {
-		return s
-	}
-	return string(rs[:n])
+	out, _ := textutil.TruncRunes(s, n)
+	return out
 }
 
 // GroupsOf 组视图（按组聚合）。cap=飞轮饱和上限（0=闸关闭）。
@@ -264,11 +252,11 @@ func GroupsOf(dir string, cap int) *GroupView {
 		}
 	}
 	for _, g := range byKey {
-		slices.SortFunc(g.Docs, func(a, b GroupDoc) int {
-			if a.UpdatedAt != b.UpdatedAt {
-				return cmp.Compare(b.UpdatedAt, a.UpdatedAt)
+		sort.Slice(g.Docs, func(i, j int) bool {
+			if g.Docs[i].UpdatedAt != g.Docs[j].UpdatedAt {
+				return g.Docs[i].UpdatedAt > g.Docs[j].UpdatedAt
 			}
-			return cmp.Compare(a.Path, b.Path)
+			return g.Docs[i].Path < g.Docs[j].Path
 		})
 		if len(g.Docs) > 0 {
 			g.LastAt = fmtTime(time.Unix(g.Docs[0].UpdatedAt, 0))
@@ -279,11 +267,11 @@ func GroupsOf(dir string, cap int) *GroupView {
 			g.Cases-1, 0)
 		view.Groups = append(view.Groups, *g)
 	}
-	slices.SortFunc(view.Groups, func(a, b Group) int {
-		if a.Cases != b.Cases {
-			return cmp.Compare(b.Cases, a.Cases)
+	sort.Slice(view.Groups, func(i, j int) bool {
+		if view.Groups[i].Cases != view.Groups[j].Cases {
+			return view.Groups[i].Cases > view.Groups[j].Cases
 		}
-		return cmp.Compare(b.LastAt, a.LastAt)
+		return view.Groups[i].LastAt > view.Groups[j].LastAt
 	})
 	view.TotalGroups = len(view.Groups)
 	view.TotalCases = totalCases

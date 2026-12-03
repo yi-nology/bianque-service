@@ -17,7 +17,7 @@ import (
 	"github.com/cloudwego/eino/schema"
 	"github.com/oagentkit/guardx/logredact"
 
-	"github.com/yi-nology/agent-harness/protocol"
+	"github.com/yi-nology/goagent-kernel/protocol"
 )
 
 type fakeTool struct{ out string }
@@ -103,7 +103,7 @@ func TestBudgetSpillPruneGuard(t *testing.T) {
 		t.Fatal(err)
 	}
 	// 预置 spillKeepNewest 份旧存档（mtime 递增，最旧=第 0 份）。
-	for i := range spillKeepNewest {
+	for i := 0; i < spillKeepNewest; i++ {
 		p := filepath.Join(dir, fmt.Sprintf("%02d-spill.txt", i))
 		if err := os.WriteFile(p, []byte("old"), 0o600); err != nil {
 			t.Fatal(err)

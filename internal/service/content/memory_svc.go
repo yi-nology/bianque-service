@@ -6,18 +6,15 @@
 package content
 
 import (
-	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
 	"math"
-	"slices"
 	"sort"
 	"strings"
 	"sync"
 	"time"
 
-	"git.enjoye.top/enjoydream/bianque/internal/engine/runner"
 	"git.enjoye.top/enjoydream/bianque/internal/llm"
 	"git.enjoye.top/enjoydream/bianque/internal/mcpclient"
 	"git.enjoye.top/enjoydream/bianque/internal/memstore"
@@ -34,7 +31,7 @@ import (
 
 	"git.enjoye.top/enjoydream/bianque/internal/service/common"
 	"git.enjoye.top/enjoydream/bianque/internal/service/identity"
-	"github.com/yi-nology/agent-harness/pii"
+	"github.com/oekit/pkg/pii"
 )
 
 const (
@@ -147,13 +144,7 @@ func memorySubjectOf(host, cluster string) (kind, subject string) {
 
 var memoryImportanceRank = map[string]int{"high": 0, "medium": 1, "low": 2}
 
-// Recall 渲染召回段正文（runner 经闭包消费；空串=无记忆不注入）。排序：重要性
-// 降序（同级新→旧），预算内截断；命中计数 best-effort。
-func (s *MemorySvc) Recall(ctx context.Context, host, cluster string) string {
-	return s.RecallForTeam(ctx, host, cluster, "")
-}
-
-// RecallForTeam 团队分层召回（批次一百一十五）：global + 本队两层（teamID 空=仅
+// RecallForTeam 团队分层召回（批次一百一十五）。global + 本队两层（teamID 空=仅
 // global，引擎兼容路径）。
 //
 // # 过滤在**取数层**，不是取数后滤
@@ -175,19 +166,31 @@ func (s *MemorySvc) RecallForTeam(ctx context.Context, host, cluster, teamID str
 		return memoryImportanceRank[atoms[i].Importance] < memoryImportanceRank[atoms[j].Importance]
 	})
 	var b strings.Builder
-	used, n := 0, 0
+	used, n, dropped := 0, 0, 0
 	var hits []uint64
-	for _, a := range atoms {
+	for i, a := range atoms {
 		line := fmt.Sprintf("- [%s|%s] %s（%s，案例 %s）\n",
 			a.Importance, a.Kind, a.Assertion, a.UpdatedAt.Format("2006-01-02"), a.SourceCaseID)
 		r := len([]rune(line))
 		if used+r > memoryRecallBudget || n >= memoryRecallMax {
+			dropped = len(atoms) - i
 			break
 		}
 		b.WriteString(line)
 		used += r
 		n++
 		hits = append(hits, a.ID)
+	}
+	// 裁剪显式（收 agent-harness/memorypipe 的「裁剪必须说出来」判据，批次五百零三）：
+	// 预算/条数上限截断时把「还有多少条没进」写进块尾。静默截断会让模型以为
+	// 「记忆里只有这些」，而真相是「更多被挤掉了」——据此下的结论会整类缺席，
+	// 且报告读起来完全正常（被裁掉的那条恰恰可能是否定当前判断的那条）。
+	// 这里只借用判据，不换渲染格式：行形态（[重要性|种类] 断言（日期，案例））是本仓
+	// 领域契约，被注入面测试与管理面共同断言，memorypipe 的渲染归它自己。
+	// dropped 的计数界是取数窗（ListActiveMemoryAtomsForTeam 的 100 条），故它是
+	// 「至少还有这么多条」——写进 prompt 只需方向正确，不需精确总数。
+	if dropped > 0 {
+		fmt.Fprintf(&b, "- （另有 %d 条记忆未注入：受预算/条数上限限制）\n", dropped)
 	}
 	repo.BumpMemoryHits(ctx, s.db, hits)
 	return strings.TrimRight(b.String(), "\n")
@@ -382,9 +385,9 @@ func (s *MemorySvc) Subjects(ctx context.Context) ([]repo.MemorySubjectRow, erro
 
 // Deprecate 人工作废（active/needs_review 均可作废；superseded 是版本链中间态不动作）。
 func (s *MemorySvc) Deprecate(ctx context.Context, id uint64) error {
-	err := repo.SetMemoryAtomStatus(ctx, s.db, id, model.MemoryAtomActive, model.MemoryAtomDeprecated)
+	err := repo.MarkMemoryAtomDeprecated(ctx, s.db, id, model.MemoryAtomActive, time.Time{})
 	if err == repo.ErrMemoryAtomNotFound {
-		err = repo.SetMemoryAtomStatus(ctx, s.db, id, model.MemoryAtomNeedsReview, model.MemoryAtomDeprecated)
+		err = repo.MarkMemoryAtomDeprecated(ctx, s.db, id, model.MemoryAtomNeedsReview, time.Time{})
 	}
 	if err == repo.ErrMemoryAtomNotFound {
 		return ekiterrors.NewNotFoundError(fmt.Sprintf("事实卡 #%d 不存在或不可作废", id))
@@ -468,7 +471,7 @@ func (s *MemorySvc) Distill(ctx context.Context, sess *model.Session) error {
 	if sess == nil || sess.Status != model.SessionSucceeded || sess.FinalReport == "" || sess.CaseID == "" {
 		return nil
 	}
-	if runner.MemoryRecallEcho(sess.FinalReport) {
+	if memstore.MemoryRecallEcho(sess.FinalReport) {
 		return nil
 	}
 	kind, subject := memorySubjectOf(sess.Host, sess.Cluster)
@@ -577,10 +580,12 @@ func (s *MemorySvc) promote(ctx context.Context, kind, subject string, sess *mod
 				continue
 			}
 		}
-		// 疑似矛盾/更新检测：同锚点同 kind 的 active 行 bigram Jaccard≥0.5 送审。
+		// 疑似矛盾/更新检测：同锚点同 kind 的 active 行 bigram Jaccard≥0.5 送审
+		//（批次四百七十九收编 textutil.Similarity 单源：小写化+去空白归一由上游
+		// 统一——比旧自搓版对「同一断言差个空格/大小写」更敏感，方向偏保守=多送审）。
 		if sim, _ := repo.SimilarActiveMemoryAtoms(ctx, s.db, kind, subject, in.Kind); len(sim) > 0 {
 			for _, o := range sim {
-				if jaccardBigram(in.Assertion, o.Assertion) >= 0.5 {
+				if textutil.NearDuplicate(in.Assertion, o.Assertion, 0.5) {
 					atom.Status = model.MemoryAtomNeedsReview
 					break
 				}
@@ -592,32 +597,6 @@ func (s *MemorySvc) promote(ctx context.Context, kind, subject string, sess *mod
 		}
 	}
 	return nil
-}
-
-// jaccardBigram rune 二元组 Jaccard（中英文统一；空串对=0）。
-func jaccardBigram(a, b string) float64 {
-	if len(a) < 2 || len(b) < 2 {
-		return 0
-	}
-	grams := func(s string) map[string]struct{} {
-		r := []rune(s)
-		m := make(map[string]struct{}, len(r))
-		for i := 0; i+1 < len(r); i++ {
-			m[string(r[i:i+2])] = struct{}{}
-		}
-		return m
-	}
-	ga, gb := grams(a), grams(b)
-	if len(ga) == 0 || len(gb) == 0 {
-		return 0
-	}
-	inter := 0
-	for g := range ga {
-		if _, ok := gb[g]; ok {
-			inter++
-		}
-	}
-	return float64(inter) / float64(len(ga)+len(gb)-inter)
 }
 
 // embedAtom 建卡随写随存断言向量（best-effort：embedder 缺席/失败静默留空=包含匹配
@@ -755,7 +734,7 @@ func (s *MemorySvc) SearchTool() tool.BaseTool {
 					addHit(a, n*10-memoryImportanceRank[a.Importance])
 				}
 			}
-			slices.SortStableFunc(hits, func(a, b scored) int { return cmp.Compare(b.rank, a.rank) })
+			sort.SliceStable(hits, func(i, j int) bool { return hits[i].rank > hits[j].rank })
 			if len(hits) == 0 {
 				return "未检索到相关历史记忆。", nil
 			}
@@ -907,8 +886,8 @@ func (s *MemorySvc) llmSubjectPage(ctx context.Context, atoms []model.MemoryAtom
 func subjectPageFacts(atoms []model.MemoryAtom, limit int) string {
 	sorted := make([]model.MemoryAtom, len(atoms))
 	copy(sorted, atoms)
-	slices.SortStableFunc(sorted, func(a, b model.MemoryAtom) int {
-		return cmp.Compare(memoryImportanceRank[a.Importance], memoryImportanceRank[b.Importance])
+	sort.SliceStable(sorted, func(i, j int) bool {
+		return memoryImportanceRank[sorted[i].Importance] < memoryImportanceRank[sorted[j].Importance]
 	})
 	truncated := false
 	if limit > 0 && len(sorted) > limit {

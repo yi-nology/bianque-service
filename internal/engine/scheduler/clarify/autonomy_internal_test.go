@@ -5,10 +5,9 @@ package clarify
 
 import (
 	"context"
+	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
 	"strings"
 	"testing"
-
-	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
 
 	"github.com/glebarez/sqlite"
 	"gorm.io/gorm"
@@ -70,7 +69,7 @@ func TestAutoResolveClarify(t *testing.T) {
 			{Layer: "disambig", Label: "上下文不足 → 澄清", Hit: true, Winner: true},
 		},
 	}
-	out := s.autoResolveClarify(dec)
+	out := s.autoResolveClarify(context.Background(), dec)
 	if out.Action != "" || out.Target != "specialists/security-assistant" {
 		t.Fatalf("应自动取首选分支直派: %+v", out)
 	}
@@ -106,7 +105,7 @@ func TestAutoResolveClarifyAllDisabledKeepsAsk(t *testing.T) {
 	s = New(fakeCore{deps: &contract.Deps{Reg: reg, Intent: s.Deps().Intent, Plug: plug}})
 	dec := contract.Decision{Action: "clarify", Target: contract.TargetSelf,
 		Options: []contract.ClarifyOption{{Label: "安全审计", Target: "specialists/security-assistant"}}}
-	if out := s.autoResolveClarify(dec); out.Action != "clarify" {
+	if out := s.autoResolveClarify(context.Background(), dec); out.Action != "clarify" {
 		t.Fatalf("候选全停用应保留反问: %+v", out)
 	}
 }
@@ -117,7 +116,7 @@ func memoryHintDB(t *testing.T) *gorm.DB {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := db.AutoMigrate(&model.Session{}); err != nil {
+	if err := db.AutoMigrate(&model.Session{}, &model.FinalizeOutbox{}); err != nil {
 		t.Fatal(err)
 	}
 	rows := []model.Session{

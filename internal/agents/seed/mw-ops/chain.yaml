@@ -1,0 +1,28 @@
+# 中间件例检链（mw-ops 首发资产）：缓存域 → 消息队列域两步收口。
+# 设计沿用 k8s-ops 集群巡检链的链入口形态：意图路由对「检查」类词会消歧到主机域
+# 巡检，中间件例检诉求易被劫走——链入口带自有关键词直达，不经意图路由。
+#
+# v3 图模型（spec 2026-10-22 §5.1）：节点 + 边。模板变量用 {{sys.input}}。
+slug: workflow/mw-quick-audit
+name: 中间件例检链
+version: 3
+route_priority: P2
+route_group: middleware
+route_keywords: [中间件例检链, 缓存队列例检链, 中间件快查链]
+symptoms: [中间件快查]
+route_desc: 缓存与消息队列两步例检（Redis 健康四面板 → Kafka/RabbitMQ 积压与集群面）；深度排障请走缓存/消息队列专家入口
+nodes:
+  - id: n1
+    type: agent
+    title: 缓存域例检
+    agent: imports/cache-analyst
+    skill: redis-triage # 技能钉扎：分诊方法论全文强制注入执行
+    instruction: "第一步——缓存域例检（内存与驱逐/命中率/主从/连接四面板快速采集判读，异常项标记供第二步参考）：{{sys.input}}"
+  - id: n2
+    type: agent
+    title: 消息队列域例检
+    agent: imports/mq-analyst
+    skill: kafka-triage
+    instruction: "第二步——消息队列域例检（按环境实际部署取舍：Kafka 环境按本步钉扎的 kafka-triage 分诊路径执行消费组积压/分区 ISR/水位告警面板；RabbitMQ 环境按 mq-analyst 挂载的 rabbitmq 面板执行队列积压/连接/内存告警面板，两者只跑在场者）：{{sys.input}}"
+edges:
+  - {from: n1, to: n2}

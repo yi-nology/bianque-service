@@ -20,9 +20,9 @@ import (
 	"git.enjoye.top/enjoydream/bianque/internal/service/common"
 	"git.enjoye.top/enjoydream/bianque/internal/service/identity"
 	"github.com/oagentkit/textx/textutil"
-	"github.com/yi-nology/agent-harness/eventbus"
-	"github.com/yi-nology/agent-harness/policy"
-	"github.com/yi-nology/agent-harness/protocol"
+	"github.com/oagentkit/toolgate/policy"
+	"github.com/yi-nology/goagent-kernel/eventbus"
+	"github.com/yi-nology/goagent-kernel/protocol"
 )
 
 // SetSessionTeam 会话挂团队（批次九十四）：属主或 admin 可挂；非 admin 须为团队成员；
@@ -356,7 +356,7 @@ func (s *SessionSvc) RevokeShare(ctx context.Context, sessionID string) error {
 // ResolveShare 解析活跃分享 → 会话 ID + 只读分享 JWT（撤销/不存在返回 not found 语义错误）。
 // share JWT（role=anonymous + share_session claim）：auth.enabled=true 后匿名持有者
 // 无法通过 Bearer 中间件，resolve 放行了、会话详情/事件仍全 401——分享页永远转圈
-// （2026-09-22 215 开鉴权首日实弹）。权限边界：该 token 仅在 canView 的活跃分享豁免
+// （2026-09-22 生产开鉴权首日实弹）。权限边界：该 token 仅在 canView 的活跃分享豁免
 // 下可读对应会话，撤销分享即失效；role=anonymous 不得管理面，提问走匿名配额。
 func (s *SessionSvc) ResolveShare(ctx context.Context, token string) (string, string, error) {
 	row, err := repo.GetSessionShareByToken(ctx, s.db, token)

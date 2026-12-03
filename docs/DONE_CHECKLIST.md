@@ -1,6 +1,6 @@
 # bianque 完成度检查清单（Done Checklist）
 
-> 版本 v1.0（2026-09-07）｜对应计划：`PHASE1_PLAN.md` v1.3（standalone SQLite / cluster PostgreSQL 双模式）
+> 版本 v1.0（2026-09-07）｜对应 Phase① 计划 v1.3（standalone SQLite / cluster PostgreSQL 双模式，计划已归档 git 历史）
 > **用法**：每个 Phase 宣告完成前逐项勾选；**任何一项不通过即不完成**（gate，非 best effort）。
 > 每项都给出**可执行的检查方法与通过标准**——不许"看起来没问题"，只认命令输出。
 > 勾选记录直接写在本文档（`[ ]`→`[x]` + 日期 + 备注），随代码一起提交。
@@ -41,6 +41,8 @@
 | 2.6 | 状态机转移全覆盖 | `go test ./engine/statemachine/ -v` | 合法转移表每条 ≥1 正用例；每条非法转移 ≥1 负用例 |
 | 2.7 | 无遗留标记 | `grep -rn "TODO\|FIXME\|XXX" --include="*.go" internal/ \| grep -v _test` | 0 条（或全部登记进 Phase② 清单并在行尾注 issue 号） |
 | 2.8 | mock 桩双方法 | 检查测试桩 | 实现 eino ChatModel 的 **Generate + Stream 双方法**（agentkit 已知坑）；有单测各跑一遍 |
+| 2.9 | idl-gen 后核验 activity 路由存活 | `CGO_ENABLED=0 go test ./biz/handler/bianque -run TestHandWrittenRoutesRegistered -v` | 退出码 0，保护注释与路由均在场 |
+| 2.10 | 多副本认领竞态（standalone+PG 真竞争） | `make pg-race`（一次性容器 PG；有现成 PG 时 `BQ_PG_DSN=... bash scripts/pg-race.sh`） | PG 用例绿：同拍两副本恰一方建会话、run 唯一、trace 三面同值 |
 
 ## 3. 安全检查
 
@@ -76,6 +78,18 @@
 | 5.3 | 资源占用 | standalone 空载 + 单案例运行 | 空载 RSS < 150MB；单案例（5 agent 全链路）完成后无持续增长 |
 | 5.4 | LLM 成本可见 | 单案例事件流 | 每次 LLM 调用有 usage 记录（tokens 进 obsx/日志），可算出单案例成本 |
 
+> **〔批次四百六十三 实测留档〕** §5.3 的两个口径此前**无法盖章**（e2e 只在开发机
+> macOS 上跑 ⇒ 验不到「Linux 上的二进制 + 运行时」）。现补上容器化 Linux 跑法
+> （`scripts/e2e-linux-container.sh`，linux/arm64 容器内跑全量 e2e）并把 RSS
+> 探针升级为**门禁**（e2e 尾部判定，阈值按实测分布定）：
+>
+> | 跑法 | 空载 RSS | 单案例(5 agent)后 | 增量 | 判定 |
+> |---|---|---|---|---|
+> | linux/arm64 容器 | 94112 KB（**91.9 MB**） | 102012 KB（99.6 MB） | **+7.7 MB** | ✅ < 150MB 且增量 < 50MB |
+> | macOS 宿主（dev 路径回归验） | 91008 KB（**88.9 MB**） | 86656 KB（84.6 MB） | **−4.2 MB**（GC 释放后反而降） | ✅ 同上 |
+>
+> ⇒ **两口径达标**：空载余量 ~40%；单案例后无持续增长。
+
 ## 6. 可观测与审计
 
 | # | 检查项 | 检查方法 | 通过标准 |
@@ -95,10 +109,10 @@
 | # | 检查项 | 检查方法 | 通过标准 |
 |---|---|---|---|
 | 7.1 | README 快速上手 | 新人视角走一遍：clone→`make release-standalone`→run→发一个案例 | 10 分钟内从零到出报告，无需问人 |
-| 7.2 | 计划同步 | `PHASE1_PLAN.md` 与实现比对 | 偏差已回写计划（版本号 +1 并列变更行），无"文档说 A 代码是 B" |
+| 7.2 | 计划同步 | Phase① 计划与实现比对 | 偏差已回写计划（版本号 +1 并列变更行），无"文档说 A 代码是 B" |
 | 7.3 | 配置样例完整 | `etc/config-local.yaml` 注释逐项可照抄 | 每个配置项有注释与默认值说明 |
 | 7.4 | CHANGELOG | `CHANGELOG.md` 有 Phase① 条目 | 按 Keep-a-Changelog 格式，含行为变更说明 |
-| 7.5 | API 契约 | §4.4 七个端点逐一 curl 冒烟 | 响应均为 `{code,data,message,trace_id}`；错误码表写入 README 或 docs/api.md |
+| 7.5 | API 契约 | §4.4 七个端点逐一 curl 冒烟 | 响应均为 `{code,data,message,trace_id}`；错误码表写入 README |
 | 7.6 | 旧版对照说明 | docs/ 有一节"相对 kyaiops-agents 的差异" | 至少覆盖：治理闸门等价性、A1-A8 对应关系、已知未平移项 |
 
 ## 8. 发布纪律
@@ -112,7 +126,7 @@
 
 ## 9. Phase 交接（gate 未过项的去向）
 
-- 未达 DoD 的项**逐条登记**到 `docs/PHASE1_PLAN.md` §10 对应 Phase 的清单（含原因与影响面），不允许静默丢弃。
+- 未达 DoD 的项**逐条登记**到 Phase① 计划 §10 对应 Phase 的清单（计划已归档 git 历史）（含原因与影响面），不允许静默丢弃。
 - 范围外新需求一律进 Phase②/③ 清单（R6 防蔓延条款）。
 - 交接评审：对照本清单逐项过一遍，形成签核记录（本文档勾选 + 日期即记录）。
 

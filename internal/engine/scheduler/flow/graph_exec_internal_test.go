@@ -12,7 +12,7 @@ package flow
 import (
 	"context"
 	"fmt"
-	"slices"
+	"sort"
 	"strings"
 	"sync"
 	"testing"
@@ -20,11 +20,10 @@ import (
 	"github.com/glebarez/sqlite"
 	"gorm.io/gorm"
 
-	"github.com/yi-nology/agent-harness/protocol"
-
 	"git.enjoye.top/enjoydream/bianque/internal/agents"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
+	"github.com/yi-nology/goagent-kernel/protocol"
 )
 
 // graphFixture 图执行器测试夹具：真 SQLite（环节行/事件落库）+ 假节点执行器。
@@ -69,7 +68,7 @@ func newGraphFixture(t *testing.T, g *agents.GraphDef) *graphFixture {
 	}
 	sqlDB, _ := db.DB()
 	sqlDB.SetMaxOpenConns(1)
-	if err := db.AutoMigrate(&model.Session{}, &model.CaseStep{}, &model.Event{}); err != nil {
+	if err := db.AutoMigrate(&model.Session{}, &model.FinalizeOutbox{}, &model.CaseStep{}, &model.Event{}); err != nil {
 		t.Fatalf("迁移失败: %v", err)
 	}
 	sess := &model.Session{SessionID: "s1", CaseID: "c1", Status: model.SessionCreated, Host: "h1"}
@@ -184,7 +183,7 @@ func (f *graphFixture) skippedStepIDs(t *testing.T) []string {
 			out = append(out, r.AgentSlug)
 		}
 	}
-	slices.Sort(out)
+	sort.Strings(out)
 	return out
 }
 

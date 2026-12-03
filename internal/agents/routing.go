@@ -89,6 +89,17 @@ func DefaultHardRules() []HardRule {
 	}}
 }
 
+// TermClarify 标准化反问模板（term_map 条目 vague=true 时必填）：选项即可枚举回答
+// （确定性衔接按序数/包含匹配回填细分维度），fallback 是必带的逃生选项（「不清楚，全面查」）。
+// 已沉淀 agentkit/clarify（v0.9.7），此处别名维持引用稳定。
+type TermClarify = clarify.Options
+
+// TermEntry 口语→标准症状术语映射条目（输入标准化层，spec 2026-09-14-input-standardization §3）。
+// 归一只补充语义不改路由：词表命中产出 standard_symptom 槽位（词表治本，LLM 同名槽位不可推翻）。
+// Word 子串匹配（KeywordHit 含否定守门）；声明序即匹配优先级——specific 词条须声明在泛词之前。
+// 已沉淀 agentkit/clarify（v0.9.7），此处别名维持引用稳定。
+type TermEntry = clarify.Entry
+
 // DisambigContext 消歧上下文规则：context 与用户输入取交集，非空即命中；"*" 为兜底。
 type DisambigContext struct {
 	Context []string `yaml:"context"` // 显式词表；context_from_symptoms 非空时与其派生词合并
@@ -163,7 +174,7 @@ type RoutingTable struct {
 	Disambiguation   []DisambigRule  `yaml:"disambiguation"`
 	Agents           []*RouteEntry   `yaml:"agents"`
 	HardRules        []HardRule      `yaml:"-"`                 // 治理硬规则（_shared/hard_rules.yaml，LoadExperts 装载；空 = 用 DefaultHardRules）
-	TermMap          []clarify.Entry `yaml:"-"`                 // 口语→标准症状术语（_shared/term_map.yaml，LoadExperts 装载；缺文件 = nil）
+	TermMap          []TermEntry     `yaml:"-"`                 // 口语→标准症状术语（_shared/term_map.yaml，LoadExperts 装载；缺文件 = nil）
 	DispatchDefaults *DispatchPolicy `yaml:"dispatch_defaults"` // 表级调度策略缺省（_shared/agents.yaml；条目未声明段回落至此）
 
 	entries []*RouteEntry
@@ -475,8 +486,8 @@ func validateTermMap(tbl *RoutingTable, reg *Registry, dgs *diagSink) error {
 // RouteTail slug 尾段（LLM 路由名：specialists/memory-analysis → memory-analysis）。
 // 导出供 scheduler/intent.go 同源生成 LLM 路由名时复用（原先两包各持一份私有实现）。
 func RouteTail(slug string) string {
-	if i := strings.LastIndex(slug, "/"); i >= 0 {
-		return slug[i+1:]
+	if _, after, ok := strings.CutLast(slug, "/"); ok {
+		return after
 	}
 	return slug
 }

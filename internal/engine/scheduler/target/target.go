@@ -11,6 +11,7 @@ package target
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"regexp"
 	"strings"
 
@@ -161,8 +162,8 @@ type clusterCred struct {
 	hint string
 }
 
-// clusterHint 凭证 labels JSON（["研发","10.44.56.107","main_v4"]）→ 展示摘要
-// （「研发 · 10.44.56.107 · main_v4」）：空/非法 JSON/空数组一律返回空串（选项无
+// clusterHint 凭证 labels JSON（["研发","192.0.2.107","main_v4"]）→ 展示摘要
+// （「研发 · 192.0.2.107 · main_v4」）：空/非法 JSON/空数组一律返回空串（选项无
 // 次级文案，与旧形态一致）；40 rune 截断防长标签撑爆选项行与 pending_options 列。
 func clusterHint(labelsJSON string) string {
 	s := strings.TrimSpace(labelsJSON)
@@ -259,11 +260,11 @@ func (s *TargetResolver) MaybeTargetClarify(ctx context.Context, db *gorm.DB, de
 	}
 	// 免目标确认豁免（批次二百二十五/二百三十三）：CI/外部系统域/网关取数型专家（agent.yaml
 	// target_scope: none）的工作对象是凭证实例/API 面，主机/集群锚点对其无意义——目标反问闸
-	// （本机/远程主机/K8s 三选一）对其是错域打断（215 实弹 sess-1008-kedd4cnp：钉
+	// （本机/远程主机/K8s 三选一）对其是错域打断（生产实弹 sess-1008-kedd4cnp：钉
 	// om-gitlab-ci-analyst 被反问拦下；注入恢复又落入 fault 链错域全套+真审批单）。
 	// 二百三十三把豁免面从「会话钉专家」扩到「本轮路由选中的注册专家」：钉位在 updatePinned
 	// 之后才写（本闸的位置契约先于它），首轮未钉会话里 LLM 直选的 none-scope 专家不扩即照样
-	// 被拦——215 实弹 sess-1008-4wpn2j9u：路由选中 imports/argus-review-analyst 被问「本机/
+	// 被拦——生产实弹 sess-1008-4wpn2j9u：路由选中 imports/argus-review-analyst 被问「本机/
 	// 远程主机/K8s」，三个选项对它全是无效答案，会话 6 秒以「结论=问句」的 succeeded 空转收场。
 	// 豁免=清待确认位（host/cluster 保持创建空值）+免反问直派（钉场景覆写为钉的专家，路由场景
 	// dec.Target 即落点不改写）；repairCue 改派 heal-plan 的交接不覆写（修复诉求本就出域，目标
@@ -462,7 +463,19 @@ func (s *TargetResolver) TargetEscapeMistarget(newTarget, orig string) bool {
 // 天然含主机词，规则面自会处置）；概念/检索/反问轮不迁。集群迁移复用
 // applyTargetEndpoint（补粘/路由覆盖语义同消解）。
 func (s *TargetResolver) MaybeTargetMigrate(ctx context.Context, db *gorm.DB, dec *contract.Decision, sess *model.Session, lower, history string) {
-	if dec == nil || dec.Action != "" || sess.TargetPending || model.IsMachineCreator(sess.Creator) {
+	// migrate-skip 留痕（2026-11-13 TG-8 实弹）：多轮迁移是「静默 return」密集面——
+	// 本地复现 host 未随迁时，静态推理与单测全过、运行时却没迁，只能逐守卫二分。
+	// 每个 skip 分支带 reason 落日志（每轮至多一条，量可忽略）：下次「该迁没迁」
+	// 直接 grep migrate-skip 定位，不必再加临时日志重跑。
+	skip := func(reason string) {
+		s.Logf("migrate-skip session=%s %s", sess.SessionID, reason)
+	}
+	if dec == nil {
+		skip("reason=nil-dec")
+		return
+	}
+	if dec.Action != "" || sess.TargetPending || model.IsMachineCreator(sess.Creator) {
+		skip("reason=guard action=" + dec.Action)
 		return
 	}
 	firstTurn := history == ""
@@ -470,13 +483,16 @@ func (s *TargetResolver) MaybeTargetMigrate(ctx context.Context, db *gorm.DB, de
 	// IP/主机名（流水线跑在哪台机器、job 在哪个 runner）——迁了反而给会话安上
 	// 假目标锚点，采集面被引去无关主机。
 	if s.pinnedNoneScope(sess) {
+		skip("reason=pinned-none-scope pin=" + sess.PinnedExpert)
 		return
 	}
 	switch dec.Target {
 	case contract.TargetSelf, contract.TargetWebSearch, contract.TargetHealthcheck, "":
+		skip("reason=target-excluded target=" + dec.Target)
 		return
 	}
 	if hitTargetCue(lower, targetLocalCues) {
+		skip("reason=local-cue")
 		return
 	}
 	newHost, newCluster := "", ""
@@ -493,25 +509,30 @@ func (s *TargetResolver) MaybeTargetMigrate(ctx context.Context, db *gorm.DB, de
 		}
 	}
 	if newHost == "" && newCluster == "" {
+		skip(fmt.Sprintf("reason=no-signal firstTurn=%v input=%.60q", firstTurn, lower))
 		return
 	}
 	if newHost != "" {
 		if newHost == sess.Host {
+			skip("reason=same-host host=" + newHost)
 			return
 		}
+		s.Logf("migrate-applied session=%s host %s -> %s", sess.SessionID, sess.Host, newHost)
 		s.ApplyTargetEndpoint(ctx, db, sess, dec, newHost, "", "目标切换：文本点名 "+newHost)
 		return
 	}
 	if newCluster == sess.Cluster {
+		skip("reason=same-cluster cluster=" + newCluster)
 		return
 	}
+	s.Logf("migrate-applied session=%s cluster %s -> %s", sess.SessionID, sess.Cluster, newCluster)
 	s.ApplyTargetEndpoint(ctx, db, sess, dec, "", newCluster, "目标切换：文本点名集群 "+newCluster)
 }
 
 // firstTurnClusterMigratable 首轮集群迁移窄门（批次三百三十九）：首轮创建显式给了
-// host → target_pending 不置位、反问门不跑，文本目标消解也不发生——输入点名「rd2
-// 集群」被静默无视，k8s 集群面专家拿缺省 kubeconfig 诊断错目标（sess-1013-8bz5hmr7
-// 实弹：rd1 工具面对 rd2 诉求 41 次调用后高置信结论「服务不存在」，还向患者画像写了
+// host → target_pending 不置位、反问门不跑，文本目标消解也不发生——输入点名「cluster-b
+// 集群」被静默无视，k8s 面专家拿缺省 kubeconfig 诊断错目标（变体集群实测：
+// 实弹：cluster-a 工具面对 cluster-b 诉求 41 次调用后高置信结论「服务不存在」，还向患者画像写了
 // 错误记忆原子）。三位一体收口：本轮恰好派 k8s 集群面缺省专家 + 会话已绑 host 未绑
 // 集群 + 文本点名启用中的集群凭证名（matchTargetCluster 凭证名词面匹配=高精度信号，
 // IP/主机名类低精度 token 首轮仍不迁，创建参数管辖的原拍板不变）。
@@ -550,7 +571,7 @@ func (s *TargetResolver) pinK8sDefault(ctx context.Context, db *gorm.DB, sess *m
 		return false
 	}
 	def, ok := reg.Get(k8sDefaultTargetExpert)
-	if !ok || def.Kind == agents.KindStub || !s.Deps().Plug.Enabled(k8sDefaultTargetExpert) {
+	if !ok || def.Kind == agents.KindStub || !contract.ExpertEnabled(ctx, s.Deps(), k8sDefaultTargetExpert) {
 		return false
 	}
 	if err := repo.SetSessionPinned(ctx, db, sess.SessionID, k8sDefaultTargetExpert); err != nil {
@@ -668,7 +689,7 @@ func (s *TargetResolver) askTargetHost(ctx context.Context, db *gorm.DB, orig, w
 }
 
 // askTargetCluster 推进到待选集群态：选项=启用中的 kubeconfig 凭证（批次三百三十：
-// 带凭证标签摘要 hint——「rd2 · 研发 · 10.44.56.107」形态，选集群不再靠猜名字）。
+// 带凭证标签摘要 hint——「cluster-b · 研发 · 192.0.2.107」形态，选集群不再靠猜名字）。
 func askTargetCluster(creds []clusterCred, orig, wp string) TargetStep {
 	opts := make([]contract.ClarifyOption, 0, len(creds))
 	for _, c := range creds {

@@ -5,9 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-
-	"github.com/yi-nology/agent-harness/protocol"
-
 	"git.enjoye.top/enjoydream/bianque/internal/agents"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/runner"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
@@ -15,6 +12,7 @@ import (
 	"git.enjoye.top/enjoydream/bianque/internal/metrics"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
+	"github.com/yi-nology/goagent-kernel/protocol"
 )
 
 // settleChainNode 链节点终态收口（批次三百四十七）。agent/tool/condition/execute/notify
@@ -120,7 +118,7 @@ func (e *Engine) runToolNode(ctx context.Context, sess *model.Session, topID *ui
 	if err != nil {
 		return fail("工具执行失败: "+err.Error(), err)
 	}
-	text := protocol.UnwrapMCPText(out)
+	text := out // 池已开 TextResult（批次五百一十九），无需剥壳
 	// 原文落产物（证据层）：报告体是渲染层（截断给人看），原文完整留底——
 	// 此前全文只以 400/600 截断形态进报告且截断点切在 JSON 中间，事后无法
 	// 审计与二次分析（bq_artifact 0 行）。落库失败不节点失败（采集已成功），

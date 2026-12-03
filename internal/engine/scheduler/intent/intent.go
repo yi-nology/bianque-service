@@ -1,9 +1,9 @@
-// Package scheduler 调度器：意图路由（混合双面之智能面）+ 环节编排（确定性代码，PHASE1_PLAN §4.2）。
+// Package scheduler 调度器：意图路由（混合双面之智能面）+ 环节编排（确定性代码，Phase① §4.2）。
 // 路由算法实现《路由表设计规范》决策链：① 治理硬规则 → ② 消歧（二阶）→ ③ P0 红线守门（确定性，
 // 先于 LLM）→ LLM 语义选路 → ④ 优先级 P1→P6（一阶关键词）→ ⑤ P6 症状兜底 → 降级自答。
 // 路由数据全部来自 agents.RoutingTable（领域包 experts/ 外置，含治理硬规则 _shared/hard_rules.yaml），
 // 新增专家只改注册表，本文件无需变更。
-// 全链路留痕：每层 tried/hit/miss 记入 contract.Decision.Trace，随 intent_routed 事件落台账，
+// 全链路留痕：每层 tried/hit/miss 记入 Decision.Trace，随 intent_routed 事件落台账，
 // 控制台渲染为决策树——路由出错从「看结果反推」变成「看分支」。
 package intent
 
@@ -11,6 +11,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -19,7 +20,6 @@ import (
 	agentkitrouter "github.com/oagentkit/agent/router"
 
 	"git.enjoye.top/enjoydream/bianque/internal/agents"
-	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
 	"git.enjoye.top/enjoydream/bianque/internal/metrics"
 )
 
@@ -62,12 +62,26 @@ func (r *IntentRouter) rebuildLLMFace() error {
 	if p := r.plug.Load(); p != nil {
 		enabledFn = r.Enabled()
 	}
+	face, err := r.buildFace(enabledFn)
+	if err != nil {
+		return err
+	}
+	r.face.Store(face)
+	// 基座面换了 ⇒ 所有按用户作用域缓存的面作废（缓存键含代次，旧条目不再命中）。
+	r.bumpScopeGen()
+	return nil
+}
+
+// buildFace 按给定启用谓词构建 LLM 候选面（全局面与按作用域缓存的收窄面共用）。
+// concept 伪路由在此追加（P5 概念自答无 agent，不属于路由表条目；漏加会让面丢概念类
+// 出口，实弹预防）。
+func (r *IntentRouter) buildFace(enabledFn func(string) bool) (*llmFace, error) {
 	routes, byPath := buildRoutes(r.table, enabledFn)
 	routes = append(routes, agentkitrouter.Route{
 		Name:        "concept",
 		Description: "纯概念问答（如'什么是 LVM'），不产出脚本/命令，也不涉及具体主机",
 		Handle: func(ctx context.Context, input string) (string, error) {
-			return "", fmt.Errorf("intent: 路由 %q 的 Handle 不应被调用（只取 contract.Decision）", "concept")
+			return "", fmt.Errorf("intent: 路由 %q 的 Handle 不应被调用（只取 Decision）", "concept")
 		},
 	})
 	rr, err := agentkitrouter.New(&agentkitrouter.Config{
@@ -75,10 +89,9 @@ func (r *IntentRouter) rebuildLLMFace() error {
 		Routes: routes, MinConfidence: r.minConfidence(), Slots: routerSlots(r.table),
 	})
 	if err != nil {
-		return fmt.Errorf("LLM 候选面重建失败: %w", err)
+		return nil, fmt.Errorf("LLM 候选面重建失败: %w", err)
 	}
-	r.face.Store(&llmFace{router: rr, byPath: byPath})
-	return nil
+	return &llmFace{router: rr, byPath: byPath}, nil
 }
 
 // SetChainCatalog 注入链候选目录 provider（F 项追问轮选路面）。取 provider 而非快照：
@@ -127,7 +140,7 @@ func llmFaceInput(history, input string) string {
 // 参与比较，与既有出域语义同向）。face 构建失败/分类失败/低置信 = handled=false，
 // 落回确定性路径（粘性层/词表尾段）——LLM 模式的增强层，不是正确性依赖件。
 func (r *IntentRouter) classifyFollowupFace(ctx context.Context, input, lower, history, pinned string,
-	en func(string) bool, kwSlots contract.Slots, trace *[]contract.TraceNode) (contract.Decision, bool) {
+	en func(string) bool, kwSlots Slots, trace *[]TraceNode) (Decision, bool) {
 	routes, byPath := buildRoutes(r.table, en)
 	for _, cr := range r.chainRoutes() {
 		name := "chain:" + agents.RouteTail(cr.Slug)
@@ -138,7 +151,7 @@ func (r *IntentRouter) classifyFollowupFace(ctx context.Context, input, lower, h
 		routes = append(routes, agentkitrouter.Route{
 			Name: name, Description: cr.Desc,
 			Handle: func(ctx context.Context, input string) (string, error) {
-				return "", fmt.Errorf("intent: 路由 %q 的 Handle 不应被调用（只取 contract.Decision）", name)
+				return "", fmt.Errorf("intent: 路由 %q 的 Handle 不应被调用（只取 Decision）", name)
 			},
 		})
 	}
@@ -146,7 +159,7 @@ func (r *IntentRouter) classifyFollowupFace(ctx context.Context, input, lower, h
 		Name:        "concept",
 		Description: "纯概念问答（如'什么是 LVM'），不产出脚本/命令，也不涉及具体主机",
 		Handle: func(ctx context.Context, input string) (string, error) {
-			return "", fmt.Errorf("intent: 路由 %q 的 Handle 不应被调用（只取 contract.Decision）", "concept")
+			return "", fmt.Errorf("intent: 路由 %q 的 Handle 不应被调用（只取 Decision）", "concept")
 		},
 	})
 	if pinned != "" {
@@ -155,7 +168,7 @@ func (r *IntentRouter) classifyFollowupFace(ctx context.Context, input, lower, h
 			Name:        followupStayRouteName,
 			Description: "继续当前会话绑定的专家/当前话题（追问、补充信息、上下文延续时选这个）",
 			Handle: func(ctx context.Context, input string) (string, error) {
-				return "", fmt.Errorf("intent: 路由 %q 的 Handle 不应被调用（只取 contract.Decision）", followupStayRouteName)
+				return "", fmt.Errorf("intent: 路由 %q 的 Handle 不应被调用（只取 Decision）", followupStayRouteName)
 			},
 		})
 	}
@@ -164,9 +177,9 @@ func (r *IntentRouter) classifyFollowupFace(ctx context.Context, input, lower, h
 		Routes: routes, MinConfidence: r.minConfidence(), Slots: routerSlots(r.table),
 	})
 	if err != nil {
-		*trace = append(*trace, contract.TraceNode{Layer: "llm", Label: "追问轮选路面",
+		*trace = append(*trace, TraceNode{Layer: "llm", Label: "追问轮选路面",
 			Detail: "面构建失败，落确定性路径（" + err.Error() + "）"})
-		return contract.Decision{}, false
+		return Decision{}, false
 	}
 	llmInput := llmFaceInput(history, input)
 	lctx, cancel := context.WithTimeout(ctx, llmClassifyTimeout)
@@ -177,39 +190,39 @@ func (r *IntentRouter) classifyFollowupFace(ctx context.Context, input, lower, h
 		if errors.Is(err, context.DeadlineExceeded) {
 			detail = fmt.Sprintf("追问轮选路超时（%s），落确定性路径", llmClassifyTimeout)
 		}
-		*trace = append(*trace, contract.TraceNode{Layer: "llm", Label: "追问轮选路面", Detail: detail})
-		return contract.Decision{}, false
+		*trace = append(*trace, TraceNode{Layer: "llm", Label: "追问轮选路面", Detail: detail})
+		return Decision{}, false
 	}
 	// 槽位同调用顺带提取（与 ClassifyTail 基础面同语义：词表命中优先，LLM 只补齐）。
 	llmSlots := kwSlots
-	if raw, has := dec.Slots[contract.SlotPlan]; has {
+	if raw, has := dec.Slots[SlotPlan]; has {
 		if s, ok2 := LLMPlanSlot(raw); ok2 {
-			if _, filled := llmSlots[contract.SlotPlan]; !filled {
+			if _, filled := llmSlots[SlotPlan]; !filled {
 				if llmSlots == nil {
-					llmSlots = contract.Slots{}
+					llmSlots = Slots{}
 				}
-				llmSlots[contract.SlotPlan] = s
+				llmSlots[SlotPlan] = s
 			}
 		}
 	}
-	if raw, has := dec.Slots[contract.SlotStandard]; has {
+	if raw, has := dec.Slots[SlotStandard]; has {
 		if s, ok2 := llmStandardSlot(raw, r.stdDims()); ok2 {
-			if _, filled := llmSlots[contract.SlotStandard]; !filled {
-				llmSlots = contract.WithSlot(llmSlots, contract.SlotStandard, s)
+			if _, filled := llmSlots[SlotStandard]; !filled {
+				llmSlots = withSlot(llmSlots, SlotStandard, s)
 			}
 		}
 	}
-	if raw, has := dec.Slots[contract.SlotTarget]; has {
+	if raw, has := dec.Slots[SlotTarget]; has {
 		if s, ok2 := LLMTargetKindSlot(raw); ok2 {
-			llmSlots = contract.WithSlot(llmSlots, contract.SlotTarget, s)
+			llmSlots = withSlot(llmSlots, SlotTarget, s)
 		}
 	}
 	// 任务性质槽位·LLM 面（批次一百八十三 双轨）：词面构式命中时词面治本（assessScan
 	// 已在 kwSlots），LLM 只补词面抓不住的表述。
-	if raw, has := dec.Slots[contract.SlotTask]; has {
+	if raw, has := dec.Slots[SlotTask]; has {
 		if s, ok2 := LLMTaskSlot(raw); ok2 {
-			if _, filled := llmSlots[contract.SlotTask]; !filled {
-				llmSlots = contract.WithSlot(llmSlots, contract.SlotTask, s)
+			if _, filled := llmSlots[SlotTask]; !filled {
+				llmSlots = withSlot(llmSlots, SlotTask, s)
 			}
 		}
 	}
@@ -221,16 +234,16 @@ func (r *IntentRouter) classifyFollowupFace(ctx context.Context, input, lower, h
 			dec.Confidence, "保持当前绑定专家", true, llmSlots, kwSlots); arbitrated {
 			return d, true
 		}
-		return contract.Decision{Priority: r.pinnedPriority(pinned), Target: pinned, WantPlan: llmSlots.PlanTrue(),
+		return Decision{Priority: r.pinnedPriority(pinned), Target: pinned, WantPlan: llmSlots.PlanTrue(),
 			Slots:  llmSlots,
 			Reason: fmt.Sprintf("追问轮编排器选路：stay（conf=%.2f），保持粘性", dec.Confidence),
 			Source: "llm", Trace: *trace}, true
 	case "concept":
-		if d, arbitrated := r.closeLLMWin(lower, en, trace, "llm", "concept", contract.TargetSelf, "P5",
+		if d, arbitrated := r.closeLLMWin(lower, en, trace, "llm", "concept", TargetSelf, "P5",
 			dec.Confidence, "概念类", true, nil, kwSlots); arbitrated {
 			return d, true
 		}
-		return contract.Decision{Priority: "P5", Target: contract.TargetSelf,
+		return Decision{Priority: "P5", Target: TargetSelf,
 			Reason: fmt.Sprintf("追问轮编排器选路：概念类（conf=%.2f）", dec.Confidence), Source: "llm", Trace: *trace}, true
 	default:
 		if t, ok := byPath[dec.Route]; ok {
@@ -238,14 +251,14 @@ func (r *IntentRouter) classifyFollowupFace(ctx context.Context, input, lower, h
 				dec.Confidence, dec.Reason, true, llmSlots, kwSlots); arbitrated {
 				return d, true
 			}
-			return contract.Decision{Priority: t.priority, Target: t.slug, WantPlan: llmSlots.PlanTrue(),
+			return Decision{Priority: t.priority, Target: t.slug, WantPlan: llmSlots.PlanTrue(),
 				Slots:  llmSlots,
 				Reason: fmt.Sprintf("追问轮编排器选路：%s（conf=%.2f）", t.slug, dec.Confidence),
 				Source: "llm", Trace: *trace}, true
 		}
-		*trace = append(*trace, contract.TraceNode{Layer: "llm", Label: "追问轮选路 → " + dec.Route,
+		*trace = append(*trace, TraceNode{Layer: "llm", Label: "追问轮选路 → " + dec.Route,
 			Detail: "路由名未映射，落确定性词表尾段"})
-		return contract.Decision{}, false
+		return Decision{}, false
 	}
 }
 
@@ -257,6 +270,7 @@ func (r *IntentRouter) SetChatModel(m model.BaseChatModel) error {
 	r.chatModel = m
 	if m == nil {
 		r.face.Store(nil)
+		r.bumpScopeGen() // 确定性模式：收窄面缓存一并作废
 		return nil
 	}
 	if err := r.rebuildLLMFace(); err != nil {
@@ -275,7 +289,8 @@ func (r *IntentRouter) SwapPlug(p *agents.Plugboard) error {
 	old := r.plug.Load()
 	r.plug.Store(p)
 	if r.chatModel == nil {
-		return nil // 确定性模式无 LLM 候选面
+		r.bumpScopeGen() // 确定性模式无 LLM 面，但插拔变了：收窄面缓存也要作废
+		return nil
 	}
 	if err := r.rebuildLLMFace(); err != nil {
 		r.plug.Store(old) // 回滚：旧候选面继续服务
@@ -284,9 +299,79 @@ func (r *IntentRouter) SwapPlug(p *agents.Plugboard) error {
 	return nil
 }
 
-// enabled 当前插拔视图的命中判定函数。
+// enabled 当前插拔视图的命中判定函数（**全局面**：不含用户作用域——只有构建全局
+// 候选面与外部探针用它；轮次内判定一律走 scopedEnabled）。
 func (r *IntentRouter) Enabled() func(string) bool {
 	return func(slug string) bool { return r.plug.Load().Enabled(slug) }
+}
+
+// scopeFaceCap 作用域候选面缓存上限：超限整体清空。用户数有限（测试面通常个位数），
+// 不做 LRU——清空后下一次分类重建，成本 = 一次纯内存 router.New。
+const scopeFaceCap = 32
+
+// scopedEnabled 轮次内的命中判定：全局插拔 ∧ 本人作用域（无作用域=只看全局）。
+// 批 680：链也进候选面（包禁用派生）——链 slug 不在 Plugboard 词表（Enabled 缺省 true），
+// 故额外判 ChainDisabled，否则收窄候选面仍会把禁用包的链接回路由。
+func (r *IntentRouter) scopedEnabled(ctx context.Context) func(string) bool {
+	sc := agents.AssetScopeFrom(ctx)
+	plug := r.plug.Load()
+	if sc.Signature() == "" {
+		return func(slug string) bool { return plug.Enabled(slug) }
+	}
+	return func(slug string) bool {
+		if !plug.Enabled(slug) {
+			return false
+		}
+		return !sc.Disabled(slug)
+	}
+}
+
+// faceFor 当前轮次的 LLM 候选面：无作用域=全局 face（零成本）；有作用域=按签名缓存的
+// 收窄面（被禁专家不进 prompt——否则 LLM 选中后被闸门打回，收窄到一两个专家时路由
+// 质量会崩）。确定性部署（chatModel=nil）无 LLM 面，原样返回。
+func (r *IntentRouter) faceFor(ctx context.Context) *llmFace {
+	base := r.face.Load()
+	sc := agents.AssetScopeFrom(ctx)
+	if base == nil || r.chatModel == nil || sc.Signature() == "" {
+		return base
+	}
+	key := sc.Signature() + "|" + strconv.FormatUint(r.scopeGenNow(), 10)
+	r.scopeMu.Lock()
+	if f := r.scopeFaces[key]; f != nil {
+		r.scopeMu.Unlock()
+		return f
+	}
+	r.scopeMu.Unlock()
+	// 重建不持锁：agentkitrouter.New 纯内存校验；并发重复构建最多浪费一次，不会错。
+	face, err := r.buildFace(r.scopedEnabled(ctx))
+	if err != nil {
+		return base // 收窄面构建失败 ⇒ 回落全局面（候选多但闸门仍会挡，正确性不降）
+	}
+	r.scopeMu.Lock()
+	if r.scopeFaces == nil {
+		r.scopeFaces = map[string]*llmFace{}
+	}
+	if len(r.scopeFaces) >= scopeFaceCap {
+		r.scopeFaces = map[string]*llmFace{}
+	}
+	r.scopeFaces[key] = face
+	r.scopeMu.Unlock()
+	return face
+}
+
+// scopeGenNow 当前面代次（读锁）。
+func (r *IntentRouter) scopeGenNow() uint64 {
+	r.scopeMu.Lock()
+	defer r.scopeMu.Unlock()
+	return r.scopeGen
+}
+
+// bumpScopeGen 基座面变更：代次 +1 并清空缓存（旧键含旧代次，自然不再命中）。
+func (r *IntentRouter) bumpScopeGen() {
+	r.scopeMu.Lock()
+	defer r.scopeMu.Unlock()
+	r.scopeGen++
+	r.scopeFaces = nil
 }
 
 // NewIntentRouter 构造；chatModel 为 nil 时确定性路径直判。
@@ -309,7 +394,7 @@ func NewIntentRouter(chatModel model.BaseChatModel, tbl *agents.RoutingTable) (*
 // buildRoutes LLM 路由面同源生成：条目有路由词或描述即生成一条 Route（名称=slug 尾段，
 // 唯一性已在表校验保证）。enabled 非 nil 时被禁条目不生成候选——LLM 看不见被禁专家。
 // Handle 统一给占位实现（agentkit router.New 强制每条 Route 带 Handle；本编排器只取
-// Classify 的 contract.Decision，Handle 永不触发）——构造与 SwapPlug 重建两条路径共用，缺了
+// Classify 的 Decision，Handle 永不触发）——构造与 SwapPlug 重建两条路径共用，缺了
 // 占位真实模式下启动即失败（实弹 2026-09-10：SwapPlug 直喂无 Handle 路由被拒）。
 func buildRoutes(tbl *agents.RoutingTable, enabled func(string) bool) ([]agentkitrouter.Route, map[string]llmTarget) {
 	var routes []agentkitrouter.Route
@@ -330,7 +415,7 @@ func buildRoutes(tbl *agents.RoutingTable, enabled func(string) bool) ([]agentki
 		routes = append(routes, agentkitrouter.Route{
 			Name: name, Description: desc,
 			Handle: func(ctx context.Context, input string) (string, error) {
-				return "", fmt.Errorf("intent: 路由 %q 的 Handle 不应被调用（只取 contract.Decision）", name)
+				return "", fmt.Errorf("intent: 路由 %q 的 Handle 不应被调用（只取 Decision）", name)
 			},
 		})
 	}
@@ -340,15 +425,15 @@ func buildRoutes(tbl *agents.RoutingTable, enabled func(string) bool) ([]agentki
 // GeneralistRoutable 通用顾问可承接判定（批次一百八十三 双轨）：注册表在册且插拔启用
 // ——缺一即回落既有降级自答路径（旧 experts 目录未重置/管理员停用时行为零漂移）。
 func (r *IntentRouter) GeneralistRoutable(en func(string) bool) bool {
-	if _, ok := r.table.BySlug(contract.TargetGeneralist); !ok {
+	if _, ok := r.table.BySlug(TargetGeneralist); !ok {
 		return false
 	}
-	return en == nil || en(contract.TargetGeneralist)
+	return en == nil || en(TargetGeneralist)
 }
 
 // generalistPriority 通用顾问的路由优先级（表内声明；表外兜底 P4 展示位）。
 func (r *IntentRouter) generalistPriority() string {
-	if e, ok := r.table.BySlug(contract.TargetGeneralist); ok {
+	if e, ok := r.table.BySlug(TargetGeneralist); ok {
 		return e.RoutePriority
 	}
 	return "P4"
@@ -362,7 +447,7 @@ const llmClassifyTimeout = 60 * time.Second
 // 调用本探针补一次槽位语义：只取槽位、忽略路由结论与置信门槛（低置信路由 ≠ 槽位不可用）。
 // 无 chat model（确定性部署/未装配）返回 false；探针失败静默——反问退化为通用菜单。
 // 只在「反问轮」调用：反问轮本就是廉价终态轮，多一次分类调用换来问对问题。
-func (r *IntentRouter) SlotProbe(ctx context.Context, input string) (contract.Slots, bool) {
+func (r *IntentRouter) SlotProbe(ctx context.Context, input string) (Slots, bool) {
 	face := r.face.Load()
 	if face == nil || face.router == nil {
 		return nil, false
@@ -373,20 +458,20 @@ func (r *IntentRouter) SlotProbe(ctx context.Context, input string) (contract.Sl
 	if err != nil {
 		return nil, false
 	}
-	slots := contract.Slots{}
-	if raw, has := dec.Slots[contract.SlotTarget]; has {
+	slots := Slots{}
+	if raw, has := dec.Slots[SlotTarget]; has {
 		if s, ok := LLMTargetKindSlot(raw); ok {
-			slots[contract.SlotTarget] = s
+			slots[SlotTarget] = s
 		}
 	}
-	if raw, has := dec.Slots[contract.SlotPlan]; has {
+	if raw, has := dec.Slots[SlotPlan]; has {
 		if s, ok := LLMPlanSlot(raw); ok {
-			slots[contract.SlotPlan] = s
+			slots[SlotPlan] = s
 		}
 	}
-	if raw, has := dec.Slots[contract.SlotStandard]; has {
+	if raw, has := dec.Slots[SlotStandard]; has {
 		if s, ok := llmStandardSlot(raw, r.stdDims()); ok {
-			slots[contract.SlotStandard] = s
+			slots[SlotStandard] = s
 		}
 	}
 	return slots, len(slots) > 0
@@ -408,8 +493,8 @@ func (r *IntentRouter) firstWantPlanHit(lower string) (kw string, e *agents.Rout
 }
 
 // plugNote 插拔闸门留痕（被禁条目在该层跳过命中判定；各层 helper 共用）。
-func plugNote(trace *[]contract.TraceNode, slug string) {
-	*trace = append(*trace, contract.TraceNode{Layer: "plug", Label: "插拔闸门",
+func plugNote(trace *[]TraceNode, slug string) {
+	*trace = append(*trace, TraceNode{Layer: "plug", Label: "插拔闸门",
 		Detail: slug + " 已停用，本层跳过命中判定"})
 }
 
@@ -418,7 +503,7 @@ func plugNote(trace *[]contract.TraceNode, slug string) {
 // ctx 来自会话编排协程：取消/超时随之传播（此前用 context.Background()，LLM 挂起即会话挂起）。
 // history 为可选的跨轮对话历史（多轮续跑）：只进 LLM 语义选路——确定性词表层必须只匹配
 // 本轮原始输入，历史里的「执行」「检查」等词会把追问误判成处置/巡检意图。
-func (r *IntentRouter) Classify(ctx context.Context, input string, history ...string) contract.Decision {
+func (r *IntentRouter) Classify(ctx context.Context, input string, history ...string) Decision {
 	lower := strings.ToLower(input)
 	dec := r.ClassifyAll(ctx, input, lower, "", history...)
 	return r.AttachStandard(dec, lower)
@@ -429,7 +514,7 @@ func (r *IntentRouter) Classify(ctx context.Context, input string, history ...st
 // 消歧 + 选路尾段。与全量链的差异仅两处：P0 先于消歧（守门更早更严，仅粘性路径）、
 // 域内输入直派绑定专家（跳过消歧/LLM/关键词/症状选路面，本轮零选路调用）。
 // pinned 空 = 全量链（防呆兜底）。clarify 挂起的确定性衔接在编排侧先于本入口，优先级更高。
-func (r *IntentRouter) ClassifyPinned(ctx context.Context, input, pinned string, history ...string) contract.Decision {
+func (r *IntentRouter) ClassifyPinned(ctx context.Context, input, pinned string, history ...string) Decision {
 	if strings.TrimSpace(pinned) == "" {
 		return r.Classify(ctx, input, history...)
 	}
@@ -442,15 +527,15 @@ func (r *IntentRouter) ClassifyPinned(ctx context.Context, input, pinned string,
 // 归一槽位不在此落——由 AttachStandard 在唯一出海口统一装配（词表治本）。
 // 追问轮（history!=""）LLM 模式先走编排器选路面（F 项）：粘性会话含 stay/转派/链一体
 // 决策；面不可用/低置信回退粘性层与词表尾段（llmTried 防同一轮双 LLM 分类调用）。
-func (r *IntentRouter) ClassifyAll(ctx context.Context, input, lower, pinned string, history ...string) contract.Decision {
-	var trace []contract.TraceNode
-	en := r.Enabled() // 插拔视图（nil=全启用）
+func (r *IntentRouter) ClassifyAll(ctx context.Context, input, lower, pinned string, history ...string) Decision {
+	var trace []TraceNode
+	en := r.scopedEnabled(ctx) // 插拔视图 ∧ 本人作用域（无作用域=只看全局）
 	wpKw, kwSlots := r.wantPlanScan(lower)
 	// 任务性质槽位·词面（批次一百八十三 双轨）：评估/咨询构式确定性判定，随 kwSlots
 	// 走全链（LLM 槽位不可推翻）；目标由所在层决定，槽位与目标正交——域词命中照旧归
 	// 域专家，仅无确定性承接时的兜底改派消费本槽（ClassifyTail）。
 	if s, ok := AssessNatureSlot(lower); ok {
-		kwSlots = contract.WithSlot(kwSlots, contract.SlotTask, s)
+		kwSlots = withSlot(kwSlots, SlotTask, s)
 	}
 	llmTried := false
 	if d, ok := r.classifyHard(lower, en, &trace); ok {
@@ -484,7 +569,7 @@ func (r *IntentRouter) ClassifyAll(ctx context.Context, input, lower, pinned str
 			return d
 		}
 	} else {
-		trace = append(trace, contract.TraceNode{Layer: "disambig", Label: "域词短路",
+		trace = append(trace, TraceNode{Layer: "disambig", Label: "域词短路",
 			Detail: "输入显式命中领域关键词（route_keyword），消歧让位"})
 	}
 	if pinned == "" {
@@ -499,9 +584,9 @@ func (r *IntentRouter) ClassifyAll(ctx context.Context, input, lower, pinned str
 		// 诊断尾巴排除，命中顺带省一次 LLM 调用。粘性会话不拦——用户点名专家答概念
 		// 是其本职。
 		if conceptQuestion(lower) {
-			trace = append(trace, contract.TraceNode{Layer: "self", Label: "概念题守卫", Hit: true, Winner: true,
+			trace = append(trace, TraceNode{Layer: "self", Label: "概念题守卫", Hit: true, Winner: true,
 				Detail: "纯概念发问（什么是/是什么构式）确定性自答，不经词表层防裸泛词劫持"})
-			return r.AttachStandard(contract.Decision{Target: contract.TargetSelf, Priority: "P5", Source: "keyword",
+			return r.AttachStandard(Decision{Target: TargetSelf, Priority: "P5", Source: "keyword",
 				Reason: "概念类问题（确定性识别），不派发专家", Trace: trace}, lower)
 		}
 	}
@@ -510,13 +595,13 @@ func (r *IntentRouter) ClassifyAll(ctx context.Context, input, lower, pinned str
 
 // AttachStandard 归一槽位统一落槽（两个分类入口的唯一出海口）：词表命中覆盖一切
 // （治本，LLM 同名槽位不可推翻）；词表静默时保留 ClassifyTail 校验过的 LLM 槽。
-func (r *IntentRouter) AttachStandard(dec contract.Decision, lower string) contract.Decision {
+func (r *IntentRouter) AttachStandard(dec Decision, lower string) Decision {
 	if hit, ok := normalizeTerms(r.table, lower); ok {
-		dec.Slots = contract.WithSlot(dec.Slots, contract.SlotStandard, hit)
+		dec.Slots = withSlot(dec.Slots, SlotStandard, hit)
 		metrics.ObserveTermNormalized("rule")
 		return dec
 	}
-	if s, ok := dec.Slots[contract.SlotStandard]; ok && s.Source == "llm" {
+	if s, ok := dec.Slots[SlotStandard]; ok && s.Source == "llm" {
 		metrics.ObserveTermNormalized("llm")
 	}
 	return dec
@@ -539,20 +624,20 @@ func (r *IntentRouter) stdDims() map[string]bool {
 // 显式点名=rune≥4 复合词，与 longestDomainKeyword/仲裁守卫同口径，批次三百三十八）；
 // 否则直派。Priority 用 P1 占位：粘性直派不参与优先级比较，仅决策树展示用。
 func (r *IntentRouter) ClassifyPinnedLayer(lower, pinned string, en func(string) bool,
-	kwSlots contract.Slots, trace *[]contract.TraceNode) (contract.Decision, bool) {
+	kwSlots Slots, trace *[]TraceNode) (Decision, bool) {
 	// 链会话追问出域（2026-09-28 拍板方案 B）：绑定对象是自定义链时，概念题逃逸粘性
 	// 直派落全量链（概念题守卫自答），不再重跑整链烧 LLM。显式路由词出域由下方既有
 	// 循环覆盖（链不入路由表，任何条目命中即出域）——classifyFor 的链分支放行后靠
 	// 本层放行，两处判定必须同语义（此前只改 classifyFor 被本层抓回，e2e CH-9 实锤）。
 	if r.isChainSlug(pinned) && conceptQuestion(lower) {
-		*trace = append(*trace, contract.TraceNode{Layer: "pinned", Label: "链出域（概念题）",
+		*trace = append(*trace, TraceNode{Layer: "pinned", Label: "链出域（概念题）",
 			Detail: "绑定诊断链的纯概念发问不重跑整链，接全量路由自答"})
-		return contract.Decision{}, false
+		return Decision{}, false
 	}
 	if !en(pinned) {
-		*trace = append(*trace, contract.TraceNode{Layer: "pinned", Label: "粘性直派（" + pinned + "）",
+		*trace = append(*trace, TraceNode{Layer: "pinned", Label: "粘性直派（" + pinned + "）",
 			Detail: "绑定专家已停用，降级全量路由"})
-		return contract.Decision{}, false
+		return Decision{}, false
 	}
 	// 短泛词守卫留痕：命中但被 rune≥4 守卫拦下的首个词（非胜出节点，仅决策树可观测）。
 	shortGenericHit := ""
@@ -566,7 +651,7 @@ func (r *IntentRouter) ClassifyPinnedLayer(lower, pinned string, en func(string)
 			}
 			// rune≥4 显式点名守卫（批次三百三十八，与 longestDomainKeyword 判据同口径）：
 			// 「根因/为什么/原因/故障/日志/巡检」类短泛词在诊断追问里几乎必然出现，不得
-			// 打掉用户显式钉住的专家——sess-1013-8bz5hmr7 实弹：钉 imports/kylin-insight-analyst
+			// 打掉用户显式钉住的专家——sess-1013-8bz5hmr7 实弹：钉 imports/obs-insight-analyst
 			// 的诊断请求被 2 字「根因」（workflow/rootcause-analysis 路由词）打出域，语义层
 			// cosine 0.64 劫去 k8s-health 后 41 次调用空转无结论（泛词劫持第四形态：粘性层）。
 			if utf8.RuneCountInString(kw) < 4 {
@@ -575,28 +660,28 @@ func (r *IntentRouter) ClassifyPinnedLayer(lower, pinned string, en func(string)
 				}
 				continue
 			}
-			*trace = append(*trace, contract.TraceNode{Layer: "pinned", Label: "粘性出域「" + kw + "」→ " + e.Slug,
+			*trace = append(*trace, TraceNode{Layer: "pinned", Label: "粘性出域「" + kw + "」→ " + e.Slug,
 				Hit: true, Target: e.Slug,
 				Detail: "命中 " + e.Slug + " 的路由词（" + e.RoutePriority + "），粘性失效接全量链"})
-			return contract.Decision{}, false
+			return Decision{}, false
 		}
 	}
 	if shortGenericHit != "" {
-		*trace = append(*trace, contract.TraceNode{Layer: "pinned", Label: "短泛词守卫「" + shortGenericHit + "」",
+		*trace = append(*trace, TraceNode{Layer: "pinned", Label: "短泛词守卫「" + shortGenericHit + "」",
 			Detail: "rune<4 短泛词不具粘性出域权（显式点名=rune≥4 复合词），钉专家保留"})
 	}
-	*trace = append(*trace, contract.TraceNode{Layer: "pinned", Label: "粘性直派 → " + pinned,
+	*trace = append(*trace, TraceNode{Layer: "pinned", Label: "粘性直派 → " + pinned,
 		Hit: true, Winner: true, Target: pinned,
 		Detail: "会话绑定专家，跳过消歧/LLM/关键词/症状选路面"})
-	return contract.Decision{Priority: "P1", Target: pinned, WantPlan: kwSlots.PlanTrue(), Slots: kwSlots,
+	return Decision{Priority: "P1", Target: pinned, WantPlan: kwSlots.PlanTrue(), Slots: kwSlots,
 		Reason: "会话绑定专家粘性直派（零选路调用）", Source: "pinned"}, true
 }
 
 // wantPlanScan 方案槽位·关键词面（want_plan 词表一次全表扫描）：词表命中是治本兜底，
 // 各层胜出时随决策携带、不可被 LLM 槽位值推翻；路由目标由所在层决定，槽位与目标正交。
-func (r *IntentRouter) wantPlanScan(lower string) (string, contract.Slots) {
+func (r *IntentRouter) wantPlanScan(lower string) (string, Slots) {
 	if wpKw, _, wpHit := r.firstWantPlanHit(lower); wpHit {
-		return wpKw, contract.Slots{contract.SlotPlan: KeywordPlanSlot(wpKw)}
+		return wpKw, Slots{SlotPlan: KeywordPlanSlot(wpKw)}
 	}
 	return "", nil
 }

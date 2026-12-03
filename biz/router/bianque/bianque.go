@@ -65,9 +65,17 @@ func Register(r *server.Hertz) {
 			_chains.GET("/routes", append(_getchainalertroutesMw(), bianque.GetChainAlertRoutes)...)
 			_chains.POST("/run", append(_runchainMw(), bianque.RunChain)...)
 			_chains.GET("/runs", append(_listchainrunsMw(), bianque.ListChainRuns)...)
+			_chains.GET("/stale-impacts", append(_liststalechainimpactsMw(), bianque.ListStaleChainImpacts)...)
 			_chains.POST("/update", append(_updatechainMw(), bianque.UpdateChain)...)
 			_chains.POST("/validate", append(_validatechainspecMw(), bianque.ValidateChainSpec)...)
 			_chains.GET("/var-keys", append(_getchainvarkeysMw(), bianque.GetChainVarKeys)...)
+			{
+				_chain_id := _chains.Group("/:chain_id", _chain_idMw()...)
+				_chain_id.POST("/draft", append(_savechaindraftMw(), bianque.SaveChainDraft)...)
+				_chain_id.POST("/publish", append(_publishchainMw(), bianque.PublishChain)...)
+				_chain_id.POST("/rollback", append(_rollbackchainMw(), bianque.RollbackChain)...)
+				_chain_id.GET("/versions", append(_getchainversionsMw(), bianque.GetChainVersions)...)
+			}
 			_v1.GET("/credential-types", append(_listcredentialtypesMw(), bianque.ListCredentialTypes)...)
 			_v1.GET("/credentials", append(_listcredentialsMw(), bianque.ListCredentials)...)
 			_credentials := _v1.Group("/credentials", _credentialsMw()...)
@@ -89,6 +97,7 @@ func Register(r *server.Hertz) {
 			_experts.POST("/reload", append(_reloadexpertsMw(), bianque.ReloadExperts)...)
 			_experts.POST("/skills", append(_setexpertskillsMw(), bianque.SetExpertSkills)...)
 			_experts.GET("/soul", append(_getexpertsoulMw(), bianque.GetExpertSoul)...)
+			_v1.POST("/experts", append(_createexpertMw(), bianque.CreateExpert)...)
 			_v1.GET("/feedback", append(_listfeedbackMw(), bianque.ListFeedback)...)
 			_v1.POST("/files", append(_uploadfileMw(), bianque.UploadFile)...)
 			_files := _v1.Group("/files", _filesMw()...)
@@ -113,16 +122,19 @@ func Register(r *server.Hertz) {
 			_v1.GET("/models", append(_listmodelsMw(), bianque.ListModels)...)
 			_v1.GET("/overview", append(_getoverviewMw(), bianque.GetOverview)...)
 			_overview := _v1.Group("/overview", _overviewMw()...)
-			// ⚠️ **手写路由**（批次四百二十一）：本路由**刻意不在 IDL 声明**——真实实现
-			// 是手写的 SSE 流（biz/handler/bianque/overview_extra.go 的 GetOverviewActivity），
-			// IDL 只能给出 common.EmptyResp 占位 ⇒ hz update 会生成同名空壳 ⇒ 函数重名冲突
-			// ⇒ 整个 biz 包编译不过。⇒ 改由 biz/router/bianque/middleware.go 的
-			// _getoverviewactivityMw 提供装饰链，**路由行在此手写**。
-			// ⚠️ **`hz update` 会把本行删掉**（生成器只认 IDL 声明）⇒ 每次跑 make idl-gen
-			// 必须手工补回本行；漏补时 biz/handler/bianque/contract_test.go 的
-			// TestHandWrittenRoutesRegistered 会精准变红。
-			_overview.GET("/activity", append(_getoverviewactivityMw(), bianque.GetOverviewActivity)...)
+			_overview.GET("/efficiency", append(_getefficiencyreportMw(), bianque.GetEfficiencyReport)...)
 			_overview.GET("/usage-report", append(_getusagereportMw(), bianque.GetUsageReport)...)
+			// DO NOT DELETE: HANDWRITTEN_ROUTE get /api/v1/overview/activity
+			// GetOverviewActivity 手写 SSE 路由（批次四百二十一登记例外）：刻意不在 IDL 声明
+			// （帧是逐条活动记录非总览视图），hz update 不会生成——须在此显式挂回，否则
+			// 契约门禁 TestHandWrittenRoutesRegistered 红（批421/610/644/648/681 五次 + 批681 合并期
+			// 并行会话再跑 idl-gen 第六次实弹：跑 idl-gen 即被删；批701/702 又两度复发；批B1 第七次
+			// 复发；批B4 第八次复发；批B5 验闸实弹第九次复发（闸当场抓红）；批F1 第十次；
+			// M3-A 第十一次；M3-C3 第十二次；M4-B 第十三次；M5-A 第十四次；M5-B 第十五次；
+			// M5-D 第十六次；M5-C2 第十七次；M6-B 第十八次；M5 档位分布 第十九/二十次——三保险
+			// 持续生效：①本标准标记行 ②Makefile idl-gen 末尾契约测试闸 ③DONE_CHECKLIST §2.9 步骤）。
+			_overview.GET("/activity", append(_getoverviewactivityMw(), bianque.GetOverviewActivity)...)
+			_v1.POST("/packs", append(_createpackMw(), bianque.CreatePack)...)
 			_v1.GET("/plugins", append(_listpluginsMw(), bianque.ListPlugins)...)
 			_plugins := _v1.Group("/plugins", _pluginsMw()...)
 			_plugins.GET("/admin", append(_listpluginadminMw(), bianque.ListPluginAdmin)...)
@@ -133,8 +145,35 @@ func Register(r *server.Hertz) {
 				_name.POST("/rollback", append(_rollbackpluginMw(), bianque.RollbackPlugin)...)
 				_name.POST("/uninstall", append(_uninstallpluginMw(), bianque.UninstallPlugin)...)
 				_name.POST("/upgrade", append(_upgradepluginMw(), bianque.UpgradePlugin)...)
+				_name.GET("/user-config", append(_getpluginuserconfigMw(), bianque.GetPluginUserConfig)...)
+				_name.POST("/user-config", append(_setpluginuserconfigMw(), bianque.SetPluginUserConfig)...)
 			}
+			_v1.GET("/requirements", append(_listrequirementsMw(), bianque.ListRequirements)...)
+			_requirements := _v1.Group("/requirements", _requirementsMw()...)
+			_requirements.GET("/board", append(_getrequirementboardMw(), bianque.GetRequirementBoard)...)
+			_requirements.GET("/:requirement_id", append(_getrequirementMw(), bianque.GetRequirement)...)
+			_requirement_id := _requirements.Group("/:requirement_id", _requirement_idMw()...)
+			_requirement_id.POST("/delete", append(_deleterequirementMw(), bianque.DeleteRequirement)...)
+			_requirement_id.POST("/deliver", append(_deliverrequirementMw(), bianque.DeliverRequirement)...)
+			_requirement_id.POST("/link", append(_linkrequirementMw(), bianque.LinkRequirement)...)
+			_requirement_id.POST("/unlink", append(_unlinkrequirementMw(), bianque.UnlinkRequirement)...)
+			_requirement_id.POST("/update", append(_updaterequirementMw(), bianque.UpdateRequirement)...)
+			_v1.POST("/requirements", append(_createrequirementMw(), bianque.CreateRequirement)...)
 			_v1.GET("/resource-graph", append(_getresourcegraphMw(), bianque.GetResourceGraph)...)
+			_v1.GET("/rsi", append(_listrsitasksMw(), bianque.ListRSITasks)...)
+			_rsi := _v1.Group("/rsi", _rsiMw()...)
+			_rsi.GET("/:task_id", append(_getrsitaskMw(), bianque.GetRSITask)...)
+			_task_id := _rsi.Group("/:task_id", _task_idMw()...)
+			_task_id.POST("/advance", append(_advancersitaskMw(), bianque.AdvanceRSITask)...)
+			_v1.POST("/rsi", append(_creatersitaskMw(), bianque.CreateRSITask)...)
+			_v1.GET("/runners", append(_listrunnersMw(), bianque.ListRunners)...)
+			_runners := _v1.Group("/runners", _runnersMw()...)
+			{
+				_runner_id := _runners.Group("/:runner_id", _runner_idMw()...)
+				_runner_id.POST("/delete", append(_deleterunnerMw(), bianque.DeleteRunner)...)
+				_runner_id.POST("/update", append(_updaterunnerMw(), bianque.UpdateRunner)...)
+			}
+			_v1.POST("/runners", append(_createrunnerMw(), bianque.CreateRunner)...)
 			_v1.GET("/sessions", append(_listsessionsMw(), bianque.ListSessions)...)
 			_sessions := _v1.Group("/sessions", _sessionsMw()...)
 			_sessions.GET("/:session_id", append(_getsessionMw(), bianque.GetSession)...)
@@ -161,15 +200,25 @@ func Register(r *server.Hertz) {
 			_queue.DELETE("/:input_id", append(_deletesessionqueueitemMw(), bianque.DeleteSessionQueueItem)...)
 			_input_id := _queue.Group("/:input_id", _input_idMw()...)
 			_input_id.POST("/promote", append(_promotesessionqueueitemMw(), bianque.PromoteSessionQueueItem)...)
+			_session_id.POST("/read", append(_marksessionreadMw(), bianque.MarkSessionRead)...)
 			_session_id.POST("/rename", append(_renamesessionMw(), bianque.RenameSession)...)
+			_session_id.POST("/rerun-node", append(_rerunsessionnodeMw(), bianque.RerunSessionNode)...)
 			_session_id.POST("/share", append(_createsessionshareMw(), bianque.CreateSessionShare)...)
 			_share := _session_id.Group("/share", _shareMw()...)
 			_share.POST("/revoke", append(_revokesessionshareMw(), bianque.RevokeSessionShare)...)
+			_session_id.GET("/snapshot", append(_getsessionsnapshotMw(), bianque.GetSessionSnapshot)...)
 			_session_id.GET("/spills", append(_getsessionspillsMw(), bianque.GetSessionSpills)...)
 			_spills := _session_id.Group("/spills", _spillsMw()...)
 			_spills.GET("/content", append(_getsessionspillcontentMw(), bianque.GetSessionSpillContent)...)
 			_session_id.POST("/team", append(_setsessionteamMw(), bianque.SetSessionTeam)...)
 			_session_id.POST("/thinking", append(_setsessionthinkingMw(), bianque.SetSessionThinking)...)
+			{
+				_workspace := _session_id.Group("/workspace", _workspaceMw()...)
+				_workspace.GET("/change", append(_readworkspacechangeMw(), bianque.ReadWorkspaceChange)...)
+				_workspace.GET("/changes", append(_listworkspacechangesMw(), bianque.ListWorkspaceChanges)...)
+				_workspace.GET("/file", append(_readworkspacefileMw(), bianque.ReadWorkspaceFile)...)
+				_workspace.GET("/files", append(_listworkspacefilesMw(), bianque.ListWorkspaceFiles)...)
+			}
 			_v1.POST("/sessions", append(_createsessionMw(), bianque.CreateSession)...)
 			_v1.GET("/skills", append(_listskillsMw(), bianque.ListSkills)...)
 			_skills := _v1.Group("/skills", _skillsMw()...)
@@ -206,6 +255,8 @@ func Register(r *server.Hertz) {
 			_users := _v1.Group("/users", _usersMw()...)
 			{
 				_username0 := _users.Group("/:username", _username0Mw()...)
+				_username0.POST("/asset-scope", append(_setuserassetscopeMw(), bianque.SetUserAssetScope)...)
+				_username0.GET("/asset-surface", append(_getuserassetsurfaceMw(), bianque.GetUserAssetSurface)...)
 				_username0.POST("/enabled", append(_setuserenabledMw(), bianque.SetUserEnabled)...)
 				_username0.POST("/erase", append(_eraseuserdataMw(), bianque.EraseUserData)...)
 				_username0.GET("/export", append(_exportuserdataMw(), bianque.ExportUserData)...)
@@ -232,6 +283,10 @@ func Register(r *server.Hertz) {
 			{
 				_artifacts := _v1.Group("/artifacts", _artifactsMw()...)
 				_artifacts.GET("/:artifact_id", append(_downloadartifactMw(), bianque.DownloadArtifact)...)
+			}
+			{
+				_assets := _v1.Group("/assets", _assetsMw()...)
+				_assets.POST("/nl-draft", append(_nlassetdraftMw(), bianque.NlAssetDraft)...)
 			}
 			{
 				_auth := _v1.Group("/auth", _authMw()...)
@@ -281,6 +336,7 @@ func Register(r *server.Hertz) {
 			{
 				_hosts := _v1.Group("/hosts", _hostsMw()...)
 				_hosts.GET("/probe", append(_probehostMw(), bianque.ProbeHost)...)
+				_hosts.GET("/suggest", append(_hostsuggestMw(), bianque.HostSuggest)...)
 			}
 			{
 				_im := _v1.Group("/im", _imMw()...)
@@ -318,8 +374,29 @@ func Register(r *server.Hertz) {
 				_groups := _knowledge.Group("/groups", _groupsMw()...)
 				_groups.POST("/collapse", append(_collapseknowledgegroupMw(), bianque.CollapseKnowledgeGroup)...)
 				_knowledge.GET("/insights", append(_knowledgeinsightsMw(), bianque.KnowledgeInsights)...)
+				_knowledge.GET("/review", append(_getknowledgereviewMw(), bianque.GetKnowledgeReview)...)
+				_review := _knowledge.Group("/review", _reviewMw()...)
+				_review.POST("/approve", append(_approveknowledgereviewMw(), bianque.ApproveKnowledgeReview)...)
+				_review.POST("/reject", append(_rejectknowledgereviewMw(), bianque.RejectKnowledgeReview)...)
+				_knowledge.GET("/reviews", append(_listknowledgereviewsMw(), bianque.ListKnowledgeReviews)...)
+				_knowledge.POST("/reviews", append(_submitknowledgereviewMw(), bianque.SubmitKnowledgeReview)...)
 				_knowledge.GET("/search", append(_searchknowledgeMw(), bianque.SearchKnowledge)...)
 				_knowledge.GET("/status", append(_knowledgestatusMw(), bianque.KnowledgeStatus)...)
+			}
+			{
+				_market := _v1.Group("/market", _marketMw()...)
+				_market.GET("/plugins", append(_listmarketMw(), bianque.ListMarket)...)
+				_plugins0 := _market.Group("/plugins", _plugins0Mw()...)
+				{
+					_name1 := _plugins0.Group("/:name", _name1Mw()...)
+					_name1.POST("/install", append(_installmarketpluginMw(), bianque.InstallMarketPlugin)...)
+					_name1.POST("/upgrade", append(_upgrademarketpluginMw(), bianque.UpgradeMarketPlugin)...)
+				}
+			}
+			{
+				_me0 := _v1.Group("/me", _me0Mw()...)
+				_me0.POST("/asset-scope", append(_setmyassetscopeMw(), bianque.SetMyAssetScope)...)
+				_me0.GET("/asset-surface", append(_getmyassetsurfaceMw(), bianque.GetMyAssetSurface)...)
 			}
 			{
 				_memory := _v1.Group("/memory", _memoryMw()...)
@@ -343,6 +420,10 @@ func Register(r *server.Hertz) {
 						_page.POST("/notes", append(_savememorysubjectnotesMw(), bianque.SaveMemorySubjectNotes)...)
 					}
 				}
+			}
+			{
+				_runner := _v1.Group("/runner", _runnerMw()...)
+				_runner.POST("/heartbeat", append(_runnerheartbeatMw(), bianque.RunnerHeartbeat)...)
 			}
 			{
 				_sessions0 := _v1.Group("/sessions", _sessions0Mw()...)

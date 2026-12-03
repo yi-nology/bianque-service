@@ -11,16 +11,17 @@ import (
 	"time"
 
 	"github.com/cloudwego/eino/components/tool"
+	"github.com/cloudwego/eino/compose"
 	"github.com/oagentkit/agent/agentrun"
 	"github.com/oagentkit/guardx/logredact"
 	agentkitmcp "github.com/oagentkit/mcpkit/mcp"
 
 	"git.enjoye.top/enjoydream/bianque/internal/agents"
 	"git.enjoye.top/enjoydream/bianque/internal/mcpclient"
-	"github.com/yi-nology/agent-harness/policy"
+	"github.com/oagentkit/toolgate/policy"
 
 	slicex "github.com/oekit/pkg/slicex"
-	"github.com/yi-nology/agent-harness/ptc"
+	"github.com/yi-nology/goagent-kernel/ptc"
 )
 
 // defaultToolTimeout 单次 MCP 工具调用缺省超时（实弹教训：stdio server 串行处理 + 请求层
@@ -79,7 +80,7 @@ func toolsSchemaChars(ctx context.Context, tools []tool.BaseTool) int {
 // 防空工具面下 LLM 编造调用与数据。逐 server 请求而非合并：拿到细粒度缺失名单，
 // 部分失败时可用工具照常返回（既有容忍语义不变）。
 // clusterVariantSep 集群变体 server 命名约定分隔符（批次三百四十）：`<base>@<集群凭证名>`
-// （如 k8sgpt@rd2）。站点配置注册变体即在册，无需代码/包面变更。
+// （如 k8sgpt@cluster-b）。站点配置注册变体即在册，无需代码/包面变更。
 const clusterVariantSep = "@"
 
 // resolveClusterVariant 会话绑定集群的 server 变体解析（LLM 面与编排面共用）：
@@ -89,11 +90,63 @@ const clusterVariantSep = "@"
 //     诊断绑定集群，正是本机制要根治的错集群形态；如实报工具面缺失）；
 //   - 变体未配置（conf 无此 server 或 enabled:false）→ 返回基础名（存量语义，
 //     诚实性由 os-basics 1.9.2 集群身份硬证据规则兜底）。
-func (r *Runner) resolveClusterVariant(server, cluster string) (string, bool) {
+//
+// mcpDisabledFor 本轮生效的 MCP 禁用集：全局（页面启停=静态注入 ∪ 活读快照，
+// 批718）∪ 本人作用域（批次六百二十六）。无叠加时返回原 map（零拷贝，存量路径
+// 零开销）；返回值只读（活读面=快照 map，不得改写）。
+func (r *Runner) mcpDisabledFor(ctx context.Context) map[string]bool {
+	base := r.mcpDisabledGlobal()
+	sc := agents.AssetScopeFrom(ctx)
+	if sc == nil || len(sc.MCPs) == 0 {
+		return base
+	}
+	out := make(map[string]bool, len(base)+len(sc.MCPs))
+	for k, v := range base {
+		out[k] = v
+	}
+	for k := range sc.MCPs {
+		out[k] = true
+	}
+	return out
+}
+
+// mcpDisabledGlobal 全局禁用集（静态注入 ∪ 活读快照；批718 丢失接线补齐——
+// bq_mcp_toggle → snapStore.MCPDisabled 此前只到 scheduler Deps/展示面，
+// 授予面/直调面从未消费）。两者皆空返回原静态 map（零拷贝）。
+func (r *Runner) mcpDisabledGlobal() map[string]bool {
+	if r.mcpDisabledOf == nil {
+		return r.mcpDisabled
+	}
+	live := r.mcpDisabledOf()
+	if len(live) == 0 {
+		return r.mcpDisabled
+	}
+	if len(r.mcpDisabled) == 0 {
+		return live
+	}
+	merged := make(map[string]bool, len(r.mcpDisabled)+len(live))
+	for k, v := range r.mcpDisabled {
+		merged[k] = v
+	}
+	for k, v := range live {
+		merged[k] = v
+	}
+	return merged
+}
+
+// mcpOff 单 server 是否禁用（全局 ∪ 本人；集群变体按基名命中——作用域侧）。
+func (r *Runner) mcpOff(ctx context.Context, server string) bool {
+	if r.mcpDisabledGlobal()[server] {
+		return true
+	}
+	return agents.AssetScopeFrom(ctx).MCPDisabled(server)
+}
+
+func (r *Runner) resolveClusterVariant(ctx context.Context, server, cluster string) (string, bool) {
 	if r.pool == nil {
 		return server, true
 	}
-	return resolveClusterVariantOf(r.pool.Servers(), r.mcpDisabled, server, cluster)
+	return resolveClusterVariantOf(r.pool.Servers(), r.mcpDisabledFor(ctx), server, cluster)
 }
 
 // clusterVariantServers 授予面按绑定集群实际会切换到的变体 server 清单（批次三百
@@ -132,16 +185,16 @@ func resolveClusterVariantOf(servers []string, disabled map[string]bool, server,
 func (r *Runner) toolsFor(ctx context.Context, def *agents.AgentDef, req RunRequest) ([]tool.BaseTool, map[string]bool, []string, error) {
 	var mcpMissing []string
 	if len(def.Tools) == 0 {
-		return r.applyGuard(req, nil), nil, nil, nil
+		return r.finishTools(req, nil), nil, nil, nil
 	}
 	// 运行时禁用的 MCP server：spec 直接剔除（agent 会话内如实告知工具缺失，不失败）。
 	// 注意：def 是 Registry 共享指针——严禁回写（此前 def.Tools = filtered 曾致禁用一次
 	// 后共享定义被永久截短，重新启用也无法恢复），过滤结果只走局部变量。
 	active := def.Tools
-	if len(r.mcpDisabled) > 0 {
+	if disabled := r.mcpDisabledFor(ctx); len(disabled) > 0 {
 		filtered := make([]agents.ToolGrant, 0, len(active))
 		for _, t := range active {
-			if !r.mcpDisabled[t.Server] {
+			if !disabled[t.Server] {
 				filtered = append(filtered, t)
 			}
 		}
@@ -185,13 +238,13 @@ func (r *Runner) toolsFor(ctx context.Context, def *agents.AgentDef, req RunRequ
 				allMcp = append(allMcp, g.Server)
 			}
 		}
-		return r.applyGuard(req, builtins), nil, slicex.Unique(append(mcpMissing, allMcp...)), nil
+		return r.finishTools(req, builtins), nil, slicex.Unique(append(mcpMissing, allMcp...)), nil
 	}
 	if r.pool == nil {
 		// 池未装配（server 全禁用/未配置）：声明了的 MCP 工具不可用——降级为仅内置工具继续
 		// 运行（实弹语义：工具缺失由 agent 会话内如实告知，不让整个环节失败）。
 		// 此前这里对"builtin 与 def.Tools 同时存在"的形态会 nil 解引用 panic。
-		return r.applyGuard(req, builtins), nil, append(mcpMissing, grantServers(mcpGrants)...), nil
+		return r.finishTools(req, builtins), nil, append(mcpMissing, grantServers(mcpGrants)...), nil
 	}
 	var mcpTools []tool.BaseTool
 	readonlyTools := map[string]bool{}
@@ -207,14 +260,14 @@ func (r *Runner) toolsFor(ctx context.Context, def *agents.AgentDef, req RunRequ
 		// 变体时，整个授予面切到变体——工具名不变、pack 授予面零改动，K8s 单集群
 		// sidecar 类工具从此消费会话集群绑定（此前绑定只是意图锚点，错集群诊断
 		// 实弹两轮在案；批339 硬证据规则是诚实性兜底，本机制是能力补齐）。
-		srv, ok := r.resolveClusterVariant(t.Server, req.Cluster)
+		srv, ok := r.resolveClusterVariant(ctx, t.Server, req.Cluster)
 		if !ok {
 			markMissing(t.Server) // 变体被显式禁用：如实报工具面缺失，不回退基础面
 			continue
 		}
 		// agentkit v0.11：Pool.Tools 返回 ToolsResult{Tools; Failed}——被容忍的
 		// server 级失败程序化可见（旧口径靠 len==0 间接推断）。
-		res, err := r.pool.Tools(ctx, []agentkitmcp.ToolSpec{{Server: srv, Allow: t.Allow}})
+		res, err := r.pool.Tools(ctx, []agentkitmcp.ToolSpec{mcpclient.ToolSpecFor(srv, t.Allow)})
 		// 池出口已含 errorAsObservation + 自愈双层（agentkit v0.10.19 目录缓存），
 		// 这里不再二次包裹——bianque 旧副本双层包装已摘除。
 		if err != nil {
@@ -233,7 +286,7 @@ func (r *Runner) toolsFor(ctx context.Context, def *agents.AgentDef, req RunRequ
 		for i, mt := range st {
 			if it, ok := mt.(tool.InvokableTool); ok {
 				name := toolName(mt)
-				h := hints[name]
+				h := hintsFor(hints, name)
 				if h.ReadOnly {
 					readonlyTools[name] = true
 				}
@@ -242,7 +295,23 @@ func (r *Runner) toolsFor(ctx context.Context, def *agents.AgentDef, req RunRequ
 		}
 		mcpTools = append(mcpTools, st...)
 	}
-	return r.applyGuard(req, append(mcpTools, builtins...)), readonlyTools, mcpMissing, nil
+	return r.finishTools(req, append(mcpTools, builtins...)), readonlyTools, mcpMissing, nil
+}
+
+// hintsFor/hintsForOk 目录注解查找（键形态单源）：Pool.Hints 返回的 map 键是
+// MCP server 声明的**裸名**（catalog 入表用 e.tool.Name；qualifiedName 的暴露名
+// 是宿主侧拼的）——用暴露名直接查恒 MISS ⇒ ReadOnly/并发档注解整体失效（批671
+// 回归实弹：ask-ops 采集面 run_readonly_command 被动词启发式误拒，
+// mutating_tool_guard）。判据必须按裸名查（与 stepToolsetMutating 同一批四百五
+// 十六口径）。单源成函数是为了可单测——键形态错配就是「线上恒 false」的静默劣化。
+func hintsFor(hints map[string]agentkitmcp.ToolHints, exposed string) agentkitmcp.ToolHints {
+	h, _ := hintsForOk(hints, exposed)
+	return h
+}
+
+func hintsForOk(hints map[string]agentkitmcp.ToolHints, exposed string) (agentkitmcp.ToolHints, bool) {
+	h, ok := hints[mcpclient.RawToolName(exposed)]
+	return h, ok
 }
 
 // wrapMCPTool 单个 MCP 工具的装饰链（toolsFor 主循环体拆出，次序即语义）：
@@ -255,9 +324,28 @@ func (r *Runner) toolsFor(ctx context.Context, def *agents.AgentDef, req RunRequ
 //  5. 操作审计门：Mutating 判定（批次五十六）注解显式只读 → 覆盖动词启发式（根治
 //     「run_analyzers」类「run*」误报）；注解缺失/非只读回落动词启发——注解只降不升，
 //     第三方无注解工具不因缺注解升风险；
-//  6. 输出预算（per-server 覆盖全局；负=关，0=跟全局）。
+//  6. 输出预算（per-server 覆盖全局；负=关，0=跟全局）；
+//  7. 注入嫌疑扫描（最外层：模型见面=预算截断后的最终文本）。
+//
+// # 链上判定面分类（批次五百八十四实读核对；改这条链前先读这张表）
+//
+//	层        位次   性质
+//	identity  后置   判**出参**（requested vs resolved 的自证名/checksum）——会拒绝
+//	schema    后置   判**出参**（结构化契约）——**不拒绝**，只追加 schemaDriftNote
+//	audit     前置   唯一前置判定；**带副作用**（onAudit 落审计事件 + need_human 等人）
+//	timeout / budget / scan  后置  变换，无判定面
+//
+// ⇒ **前置纯判定 = 0 个** ⇒ kernel 的 `guardset`（「多个纯判定一并求值、拒绝合成一条」）
+// 在本仓**没有适用面**，硬接等于把带副作用的审计判定塞进无副作用契约（判定与依据
+// 见 AGENTS.md 的 guardset 条）。两条次序不变量：identity 必须在 budget **之内**
+// （截断后 checksum 校验必然失效）、audit 必须在执行**之前**（它负责的就是放不放行）。
 func (r *Runner) wrapMCPTool(req RunRequest, server, name string, safe, readOnly, retrievable bool,
 	it tool.InvokableTool) tool.InvokableTool {
+	// 图表规则（最内层）：解析 bq-structured 标记、产出 ChartSpec、剥离标记；
+	// 无规则/无标记时原样透传。必须在预算/掩码/标注之前，拿到原始文本。
+	if req.render != nil {
+		it = withRenderCollector(name, req.render, it)
+	}
 	it = withMCPMetrics(server, name, it)
 	it = mcpclient.WithURLConcurrency(server, r.urlMode(server), safe, it).(tool.InvokableTool)
 	if r.guardEnabled && req.OnViolation != nil {
@@ -273,7 +361,7 @@ func (r *Runner) wrapMCPTool(req RunRequest, server, name string, safe, readOnly
 			mutating = false
 		}
 		op := policy.Op{Type: policy.OpToolCall, Mode: policy.Normalize(req.PolicyMode),
-			Tool: name, Mutating: mutating}
+			Tool: name, Mutating: policy.Mutating(mutating)}
 		wrapped = WithAuditGate(r.auditGate, op,
 			func(_ policy.Op, dec policy.Decision) { r.auditEmitter(req, name, dec) }, wrapped)
 	}
@@ -367,12 +455,17 @@ func (r *Runner) InvokeTool(ctx context.Context, req RunRequest, server, name, a
 	if r.pool == nil {
 		return "", fmt.Errorf("MCP 池未装配")
 	}
-	if r.mcpDisabled[server] {
+	if r.mcpDisabledGlobal()[server] {
 		return "", fmt.Errorf("MCP server %s 已被禁用", server)
+	}
+	// 本人可用面（批次六百二十六）：与全局停用同语义（编排面直调也受限——链 tool
+	// 节点不能绕过用户开关）。
+	if agents.AssetScopeFrom(ctx).MCPDisabled(server) {
+		return "", fmt.Errorf("MCP server %s 已被本人可用面关闭", server)
 	}
 	// 集群变体解析（批次三百四十）：编排面直调与 LLM 面同一解析语义——巡检/链节点
 	// 在集群绑定会话里同样打到绑定集群的工具面。
-	server, ok := r.resolveClusterVariant(server, req.Cluster)
+	server, ok := r.resolveClusterVariant(ctx, server, req.Cluster)
 	if !ok {
 		return "", fmt.Errorf("MCP server %s 的集群变体（@%s）已被禁用，不回退基础面", server, req.Cluster)
 	}
@@ -386,7 +479,10 @@ func (r *Runner) InvokeTool(ctx context.Context, req RunRequest, server, name, a
 	}
 	var found tool.InvokableTool
 	for _, t := range res.Tools {
-		if it, ok := t.(tool.InvokableTool); ok && toolName(t) == name {
+		// ⭐ 按「server + 裸名」精确比较（批次四百五十六）：mcpkit v0.9.0 起
+		// Info().Name 是**暴露名**（server.裸名）⇒ 拿裸名直接比**永不成立**
+		// ⇒ 编排面直调恒「工具不可用」（实测）。
+		if it, ok := t.(tool.InvokableTool); ok && toolIsRaw(toolName(t), server, name) {
 			found = it
 			break
 		}
@@ -399,7 +495,7 @@ func (r *Runner) InvokeTool(ctx context.Context, req RunRequest, server, name, a
 	// 契约校验（批次二百九十五）：打原始输出（预算截断后校验=假漂移）。
 	inner = WithSchemaGuard(server, name, inner)
 	if mode := r.urlMode(server); mode != "" && mode != "concurrent" {
-		inner = mcpclient.WithURLConcurrency(server, mode, hints[name].ConcurrentSafe(), inner).(tool.InvokableTool)
+		inner = mcpclient.WithURLConcurrency(server, mode, hintsFor(hints, name).ConcurrentSafe(), inner).(tool.InvokableTool)
 	}
 	wrapped := WithTimeoutFor(r.toolTimeout, inner)
 	if r.auditGate != nil && r.auditEmitter != nil {
@@ -408,11 +504,11 @@ func (r *Runner) InvokeTool(ctx context.Context, req RunRequest, server, name, a
 		// 白名单与注解显式只读双重豁免——审计门语义不变（照常留痕，readonly →
 		// auto_proceed）。
 		mutating := agentrun.IsMutatingTool(name) && !schedulerReadonlyTools[name]
-		if h, ok := hints[name]; ok && h.ReadOnly {
+		if h, ok := hintsForOk(hints, name); ok && h.ReadOnly {
 			mutating = false
 		}
 		op := policy.Op{Type: policy.OpToolCall, Mode: policy.Normalize(req.PolicyMode),
-			Tool: name, Mutating: mutating}
+			Tool: name, Mutating: policy.Mutating(mutating)}
 		wrapped = WithAuditGate(r.auditGate, op,
 			func(_ policy.Op, dec policy.Decision) { r.auditEmitter(req, name, dec) }, wrapped)
 	}
@@ -446,7 +542,7 @@ func (r *Runner) InvokeTool(ctx context.Context, req RunRequest, server, name, a
 // ToolAvailable 工具在当前 MCP 面是否可用（池装配+页面未禁用+真名存在；不发起调用）。
 // 链模板保存期「工具存在性」校验（chain_svc ⚠ 级警告）与试调前置提示的数据源。
 func (r *Runner) ToolAvailable(server, name string) bool {
-	if r.pool == nil || r.mcpDisabled[server] {
+	if r.pool == nil || r.mcpDisabledGlobal()[server] {
 		return false
 	}
 	res, err := r.pool.Tools(context.Background(), []agentkitmcp.ToolSpec{{Server: server, Allow: []string{name}}})
@@ -454,11 +550,27 @@ func (r *Runner) ToolAvailable(server, name string) bool {
 		return false
 	}
 	for _, t := range res.Tools {
-		if _, ok := t.(tool.InvokableTool); ok && toolName(t) == name {
+		// ⭐ 同上：按「server + 裸名」精确比较（暴露名 ≠ 裸名，批次四百五十六）。
+		if _, ok := t.(tool.InvokableTool); ok && toolIsRaw(toolName(t), server, name) {
 			return true
 		}
 	}
 	return false
+}
+
+// toolIsRaw 工具的暴露名是否就是「该 server 的裸名」。
+//
+// ⭐ 形态：暴露名 = server + "." + 裸名（mcpkit v0.9.0 起）。server 已知时
+// **精确比较**最准（不依赖后缀猜测，工具名本身含点时也不误判）。
+// 兼容旧形态（暴露名 == 裸名，无命名空间）⇒ 两种都认。
+func toolIsRaw(exposed, server, raw string) bool {
+	if exposed == "" || raw == "" {
+		return false
+	}
+	if exposed == raw {
+		return true
+	}
+	return exposed == server+"."+raw
 }
 
 // schedulerReadonlyTools 编排面可直调的只读工具白名单（A1 sysprobe / A5 datasources /
@@ -483,6 +595,83 @@ func ptcTableFrom(tools []tool.BaseTool) []ptc.ToolTableEntry {
 			Name: toolName(t),
 			Run:  func(ctx context.Context, args string) (string, error) { return it.InvokableRun(ctx, args) },
 		})
+	}
+	return out
+}
+
+// toolAliasesFor 工具名别名表：把 MCP 工具的**裸名**注册为「带 server 前缀的规范名」的别名。
+//
+// # 为什么需要（2026-10-30 实弹，生产环境）
+//
+// 暴露给模型的名字 = `server + "." + 裸名`（mcpkit v0.9.0 起 = `tool.Info().Name`，
+// 见 mcpkit/mcp/catalog.go `qualifiedName`）。模型有时用**裸名**调用
+// （如 `run_readonly_commands` 而非 `ask-ops.run_readonly_commands`）⇒
+// eino 的 ToolNode 索引里只有全名 ⇒ 报
+// `[NodeRunError] tool run_readonly_commands not found in toolsNode indexes`
+// ⇒ **整步失败**（不是单次调用失败）⇒ 链降级、报告少一环
+// （实弹：变体链第 3 步 `imports/obs-analyst` 失败；模型随后用全名自我纠正成功，
+// 但第一步已把步骤打成 failed，且变更类工具在场时整步重试会被跳过）。
+//
+// 修法：agent v0.12.0 起暴露 `Config.ToolAliases`（eino 原生能力）⇒ 本层把裸名注册为别名。
+//
+// # 推导**精确不猜**
+//
+// 只剥「**本专家实际会用的 server 前缀**」（server 名来自 `def.Tools` 授予面，
+// 集群变体名一并计入——变体下暴露名是 `server@cluster.裸名`）：
+// `ask-ops.foo.bar` ⇒ 裸名 `foo.bar`（工具名本身含点也不误判，因为只剥一层已知前缀）。
+// 平台内置工具（暴露名即裸名，如 `todo_plan`）不产生候选。
+//
+// # ⚠️ 冲突必须避开（上游硬警告）
+//
+// eino 的 `applyAliasConfigs` 在**别名与另一个工具的规范名或另一个别名冲突**时会让
+// **整个 ToolsNode 构造失败** ⇒ 该 agent 一个工具都调不了（比原缺陷更糟）。
+// ⇒ 冲突候选**跳过不注册**：裸名撞上别的工具规范名 ⇒ 跳过；同名裸名来自两个 server
+// ⇒ 只取第一个（上游口径「只能择一」）。
+func (r *Runner) toolAliasesFor(ctx context.Context, def *agents.AgentDef, req RunRequest, tools []tool.BaseTool) map[string]compose.ToolAliasConfig {
+	if len(tools) == 0 || len(def.Tools) == 0 {
+		return nil
+	}
+	// 前缀集合 = 本专家实际会用的 server 名（基础名 + 集群变体名）。
+	prefixes := map[string]bool{}
+	for _, g := range def.Tools {
+		if g.Server == agents.BuiltinServerName {
+			continue // 平台内置工具暴露名即裸名，不产生候选
+		}
+		prefixes[g.Server] = true
+		if v, ok := r.resolveClusterVariant(ctx, g.Server, req.Cluster); ok && v != g.Server {
+			prefixes[v] = true
+		}
+	}
+	// 规范名集合（冲突判定的基准）：含 MCP 工具与平台内置工具。
+	canonical := make(map[string]bool, len(tools))
+	for _, t := range tools {
+		canonical[toolName(t)] = true
+	}
+	out := make(map[string]compose.ToolAliasConfig)
+	used := make(map[string]bool, len(tools))
+	for _, t := range tools {
+		exposed := toolName(t)
+		for p := range prefixes {
+			if !strings.HasPrefix(exposed, p+".") {
+				continue
+			}
+			bare := strings.TrimPrefix(exposed, p+".")
+			if bare == "" {
+				continue
+			}
+			if canonical[bare] {
+				continue // 与另一个工具的规范名冲突 ⇒ 跳过（注册会让整个 ToolsNode 构造失败）
+			}
+			if used[bare] {
+				continue // 同名裸名来自两个 server ⇒ 只取第一个
+			}
+			out[exposed] = compose.ToolAliasConfig{NameAliases: []string{bare}}
+			used[bare] = true
+			break
+		}
+	}
+	if len(out) == 0 {
+		return nil
 	}
 	return out
 }

@@ -6,34 +6,35 @@
 // 范围（v1 如实声明）：只做「结论回写」（Jira comment / PagerDuty note）——工单创建/
 // 状态流转/双向取单为 v2 面；URL 凭证字段支持 Jira Cloud（atlassian.net）与自建
 // Server/DC 同构路径 /rest/api/2/issue/{key}/comment。
+//
+// ⭐ HTTP 与线格式 = github.com/yi-nology/gopkg/ticket（gopkg#15 下沉自本文件，批次
+// 五百七十四收编）：jira 评论 / 创建 / 流转 / JQL 搜索（含自动翻页原语）与 pagerduty
+// Events v2 备注全在上游。本包只留**产品面**：目标/回写体类型、出站守卫（egress 按
+// 目标面选 client）、外发前 PII+凭据脱敏、以及注释正文的品牌头（`[扁鹊诊断]`）。
+//
+// 文案差异（如实记录）：上游 CommentBody 的正文骨架是「品牌头(Header) 空行
+// 标题（会话 X，状态 Y）空行 摘要 空行 回链」且用「状态」——本仓旧版是
+// 「[扁鹊诊断] 标题（会话 X，终态 Y）」同行；判定面（回写体四段齐全 + 脱敏）不变，
+// 措辞随单源收口。
 package ticket
 
 import (
-	"bytes"
 	"context"
-	"encoding/base64"
-	"encoding/json"
-	"fmt"
-	"io"
 	"net/http"
-	"net/url"
 	"strings"
 	"time"
 
 	"github.com/oagentkit/guardx/logredact"
-	"github.com/oagentkit/textx/textutil"
 	ekiterrors "github.com/oekit/pkg/errors"
 
 	"git.enjoye.top/enjoydream/bianque/internal/egress"
 	"git.enjoye.top/enjoydream/bianque/internal/service/common"
-	"github.com/yi-nology/agent-harness/pii"
+	"github.com/oekit/pkg/pii"
+	gkticket "github.com/yi-nology/gopkg/ticket"
 )
 
-// jiraBaseOf Jira base 归一（包级函数便于测试换 httptest 假端点）。
-var jiraBaseOf = func(base string) string { return strings.TrimSuffix(base, "/") }
-
 // pdURL PagerDuty Events v2 端点（包级变量：测试换 httptest 假端点）。
-var pdURL = "https://events.pagerduty.com/v2/en/note"
+var pdURL = gkticket.DefaultPagerDutyURL
 
 // TicketAdapter 工单系统类型词表。
 const (
@@ -51,13 +52,16 @@ type TicketTarget struct {
 	AllowLoopback bool
 }
 
+// JiraIssue 搜索结果条目（= gkticket.JiraIssue）。
+type JiraIssue = gkticket.JiraIssue
+
 // TicketSvc 工单回写面（无状态；HTTP 客户端 10s 超时+不跟随重定向）。
 type TicketSvc struct {
 	// client 生产语义：回环不放行（工单回写是外部输入面）。
-	client *http.Client
+	client *gkticket.Client
 	// clientLoopback 测试语义：仅当目标显式 AllowLoopback=true 时才用得上
 	// （测试打 httptest 的 127.0.0.1）。**只在测试里放宽**，生产路径不放宽。
-	clientLoopback *http.Client
+	clientLoopback *gkticket.Client
 }
 
 func NewTicketSvc() *TicketSvc {
@@ -70,8 +74,8 @@ func NewTicketSvc() *TicketSvc {
 		}
 	}
 	return &TicketSvc{
-		client:         egress.Ticket(false).MustClient(base()),
-		clientLoopback: egress.Ticket(true).MustClient(base()),
+		client:         gkticket.New(gkticket.Options{HTTPClient: egress.Ticket(false).MustClient(base()), PagerDutyURL: pdURL}),
+		clientLoopback: gkticket.New(gkticket.Options{HTTPClient: egress.Ticket(true).MustClient(base()), PagerDutyURL: pdURL}),
 	}
 }
 
@@ -79,13 +83,13 @@ func NewTicketSvc() *TicketSvc {
 //
 // 为什么不能只留一个 client：拨号层是**按连接**判的，校验层是**按 URL** 判的。
 // 回环这一位是「按目标配置」的（TicketTarget.AllowLoopback）——若拨号层取
-// 「最宽」（永远放行回环），则「DNS 改口到 127.0.0.1」这种 rebinding 会在
-// 拨号层被放行，而写面拒了——**分层放行，且是安全那一侧被破**。
+// 「最宽」（永远放行回环），则「DNS 改口到 127.0.0.1」这种 rebinding 会在拨号层
+// 被放行，而写面拒了——**分层放行，且是安全那一侧被破**。
 // 若拨号层取「最严」（永远拒回环），则测试打自己的 httptest 假服务器连不上——
 // 有人会因此把生产配置一起放宽，等于把窗口重新打开。
 //
 // 故：两份 client，按目标挑。生产目标恒 AllowLoopback=false，走 client。
-func (s *TicketSvc) clientFor(t TicketTarget) *http.Client {
+func (s *TicketSvc) clientFor(t TicketTarget) *gkticket.Client {
 	if t.AllowLoopback {
 		return s.clientLoopback
 	}
@@ -101,122 +105,60 @@ type TicketPayload struct {
 	URL       string // 控制台会话回链（可选）
 }
 
-// PostComment 回写结论到工单（netguard 出站闸 → 适配器分发 → 2xx 判成功）。
+// toTarget 本地目标 → 上游目标（字段名不同：Cred→Credential）。
+func toTarget(t TicketTarget) gkticket.Target {
+	return gkticket.Target{
+		Adapter:    gkticket.Adapter(t.Adapter),
+		BaseURL:    t.BaseURL,
+		Credential: t.Cred,
+		IssueKey:   t.IssueKey,
+	}
+}
+
+// payloadOf 本地回写体 → 上游载荷：外发前**双层脱敏**（PII 价值面 + 凭据形态，
+// 批次二百七十八）由本仓负责（上游约定 Summary 由宿主先脱敏）。
+func payloadOf(p TicketPayload) gkticket.Payload {
+	return gkticket.Payload{
+		Header:    "[扁鹊诊断]",
+		SessionID: p.SessionID,
+		Status:    p.Status,
+		Title:     p.Title,
+		Summary:   common.PiiRedact(pii.SurfaceOutput, logredact.Redact(p.Summary)),
+		URL:       p.URL,
+	}
+}
+
+// PostComment 回写结论到工单（netguard 出站闸 → 上游适配器分发 → 2xx 判成功）。
 // 返回 (adapter 原始响应摘要, error)。
 func (s *TicketSvc) PostComment(ctx context.Context, t TicketTarget, p TicketPayload) (string, error) {
 	switch t.Adapter {
 	case TicketJira:
-		return s.postJira(ctx, t, p)
+		if strings.TrimSpace(t.BaseURL) == "" || strings.TrimSpace(t.Cred) == "" || strings.TrimSpace(t.IssueKey) == "" {
+			return "", ekiterrors.NewBadRequestError("jira 回写需 base_url/credential/issue_key 三项")
+		}
+		if err := egress.Ticket(t.AllowLoopback).Check(t.BaseURL); err != nil {
+			return "", ekiterrors.NewBadRequestError("base_url 被出站守卫拒绝: " + err.Error())
+		}
 	case TicketPagerDuty:
-		return s.postPagerDuty(ctx, t, p)
+		if strings.TrimSpace(t.Cred) == "" {
+			return "", ekiterrors.NewBadRequestError("pagerduty 回写需 routing key")
+		}
+		if err := egress.Ticket(t.AllowLoopback).Check(pdURL); err != nil {
+			return "", ekiterrors.NewBadRequestError("pagerduty 端点被出站守卫拒绝: " + err.Error())
+		}
 	default:
 		return "", ekiterrors.NewBadRequestError("工单适配器非法（jira|pagerduty）: " + t.Adapter)
 	}
+	return s.clientFor(t).PostComment(ctx, toTarget(t), payloadOf(p))
 }
 
-// commentBody 组装回写正文（脱敏〔凭据+PII 价值面，批次二百七十八〕+截断；
-// 标题/状态/回链/摘要四段）。
+// commentBody 组装回写正文（脱敏 + 截断 + 品牌头；判定面单测直调）。
 func commentBody(p TicketPayload) string {
-	var b strings.Builder
-	fmt.Fprintf(&b, "[扁鹊诊断] %s（会话 %s，终态 %s）\n\n", p.Title, p.SessionID, p.Status)
-	b.WriteString(textutil.TruncEllipsis(common.PiiRedact(pii.SurfaceOutput, logredact.Redact(p.Summary)), 1600))
-	if p.URL != "" {
-		b.WriteString("\n\n回链: " + p.URL)
-	}
-	return b.String()
-}
-
-// postJira Jira REST 评论：POST {base}/rest/api/2/issue/{key}/comment
-// Basic 认证（user:apiToken）；Cloud 与 Server/DC 路径同构。
-func (s *TicketSvc) postJira(ctx context.Context, t TicketTarget, p TicketPayload) (string, error) {
-	if strings.TrimSpace(t.BaseURL) == "" || strings.TrimSpace(t.Cred) == "" || strings.TrimSpace(t.IssueKey) == "" {
-		return "", ekiterrors.NewBadRequestError("jira 回写需 base_url/credential/issue_key 三项")
-	}
-	if err := egress.Ticket(t.AllowLoopback).Check(t.BaseURL); err != nil {
-		return "", ekiterrors.NewBadRequestError("base_url 被出站守卫拒绝: " + err.Error())
-	}
-	body, err := json.Marshal(map[string]string{"body": commentBody(p)})
-	if err != nil {
-		return "", err
-	}
-	url := strings.TrimSuffix(jiraBaseOf(t.BaseURL), "/") + "/rest/api/2/issue/" + t.IssueKey + "/comment"
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(body))
-	if err != nil {
-		return "", err
-	}
-	req.Header.Set("Content-Type", "application/json")
-	req.SetBasicAuth(strings.SplitN(t.Cred, ":", 2)[0], strings.SplitN(t.Cred, ":", 2)[1])
-	resp, err := s.clientFor(t).Do(req)
-	if err != nil {
-		return "", fmt.Errorf("jira 不可达: %w", err)
-	}
-	defer resp.Body.Close()
-	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 2048))
-	if resp.StatusCode/100 != 2 {
-		return "", fmt.Errorf("jira 回写 %d: %.200s", resp.StatusCode, raw)
-	}
-	return fmt.Sprintf("jira %s 已回写（HTTP %d）", t.IssueKey, resp.StatusCode), nil
-}
-
-// postPagerDuty Events API v2 备注：POST https://events.pagerduty.com/v2/en/note
-// （Routing Key + dedup_key=告警指纹）；v2 响应 202 即受理。
-func (s *TicketSvc) postPagerDuty(ctx context.Context, t TicketTarget, p TicketPayload) (string, error) {
-	if strings.TrimSpace(t.Cred) == "" {
-		return "", ekiterrors.NewBadRequestError("pagerduty 回写需 routing key")
-	}
-	body, err := json.Marshal(map[string]any{
-		"routing_key":  t.Cred,
-		"event_action": "annotate",
-		"dedup_key":    p.SessionID, // 会话 id 作去重锚（同会话多备注不重复建事件）
-		"payload": map[string]any{
-			"note": commentBody(p),
-		},
-	})
-	_ = pdURL
-	if err != nil {
-		return "", err
-	}
-	if err := egress.Ticket(t.AllowLoopback).Check(pdURL); err != nil {
-		return "", ekiterrors.NewBadRequestError("pagerduty 端点被出站守卫拒绝: " + err.Error())
-	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, pdURL, bytes.NewReader(body))
-	if err != nil {
-		return "", err
-	}
-	req.Header.Set("Content-Type", "application/json")
-	resp, err := s.clientFor(t).Do(req)
-	if err != nil {
-		return "", fmt.Errorf("pagerduty 不可达: %w", err)
-	}
-	defer resp.Body.Close()
-	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 2048))
-	if resp.StatusCode != http.StatusAccepted {
-		return "", fmt.Errorf("pagerduty 回写 %d: %.200s", resp.StatusCode, raw)
-	}
-	return fmt.Sprintf("pagerduty 备注已受理（HTTP %d）", resp.StatusCode), nil
-}
-
-// ── 工单 v2（批次一百零一续）：Jira 创建/流转/搜索原语——供后续「诊断自动开单」
-// 与双向取单消费；本批只落 adapter 原语+单测，管理面/触发器为下一段。──
-
-// JiraIssue 搜索结果条目。
-type JiraIssue struct {
-	Key     string `json:"key"`
-	Summary string `json:"summary"`
-	Status  string `json:"status"`
-}
-
-// jiraAuth Jira Basic 认证头值（user:token → Base64）。
-func jiraAuth(cred string) string {
-	pair := strings.SplitN(cred, ":", 2)
-	if len(pair) == 2 {
-		return "Basic " + base64.StdEncoding.EncodeToString([]byte(cred))
-	}
-	return "Basic " + base64.StdEncoding.EncodeToString([]byte(cred))
+	return gkticket.CommentBody(payloadOf(p))
 }
 
 // CreateJiraIssue 创建工单（project/issuetype/summary/description；description
-// logredact 后截断 4000——Jira 描述字段上限内）。
+// 脱敏后交上游截断 4000——Jira 描述字段上限内）。
 func (s *TicketSvc) CreateJiraIssue(ctx context.Context, t TicketTarget, project, issuetype, summary, description string) (string, error) {
 	if strings.TrimSpace(t.BaseURL) == "" || strings.TrimSpace(t.Cred) == "" ||
 		strings.TrimSpace(project) == "" || strings.TrimSpace(issuetype) == "" || strings.TrimSpace(summary) == "" {
@@ -225,41 +167,8 @@ func (s *TicketSvc) CreateJiraIssue(ctx context.Context, t TicketTarget, project
 	if err := egress.Ticket(t.AllowLoopback).Check(t.BaseURL); err != nil {
 		return "", ekiterrors.NewBadRequestError("base_url 被出站守卫拒绝: " + err.Error())
 	}
-	desc := textutil.TruncEllipsis(common.PiiRedact(pii.SurfaceOutput, logredact.Redact(description)), 4000)
-	body, err := json.Marshal(map[string]any{
-		"fields": map[string]any{
-			"project":     map[string]string{"key": project},
-			"issuetype":   map[string]string{"name": issuetype},
-			"summary":     common.PiiRedact(pii.SurfaceOutput, logredact.Redact(summary)),
-			"description": desc,
-		},
-	})
-	if err != nil {
-		return "", err
-	}
-	url := jiraBaseOf(t.BaseURL) + "/rest/api/2/issue"
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(body))
-	if err != nil {
-		return "", err
-	}
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Authorization", jiraAuth(t.Cred))
-	resp, err := s.clientFor(t).Do(req)
-	if err != nil {
-		return "", fmt.Errorf("jira 不可达: %w", err)
-	}
-	defer resp.Body.Close()
-	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 2048))
-	if resp.StatusCode/100 != 2 {
-		return "", fmt.Errorf("jira 创建 %d: %.200s", resp.StatusCode, raw)
-	}
-	var out struct {
-		Key string `json:"key"`
-	}
-	if err := json.Unmarshal(raw, &out); err != nil || out.Key == "" {
-		return "", fmt.Errorf("jira 创建响应缺 key（HTTP %d）", resp.StatusCode)
-	}
-	return out.Key, nil
+	redacted := func(v string) string { return common.PiiRedact(pii.SurfaceOutput, logredact.Redact(v)) }
+	return s.clientFor(t).CreateJiraIssue(ctx, toTarget(t), project, issuetype, redacted(summary), redacted(description))
 }
 
 // TransitionJiraIssue 流转工单状态（transitionID 从 Jira 工作流取； Cloud/Server 同构）。
@@ -271,27 +180,7 @@ func (s *TicketSvc) TransitionJiraIssue(ctx context.Context, t TicketTarget, iss
 	if err := egress.Ticket(t.AllowLoopback).Check(t.BaseURL); err != nil {
 		return ekiterrors.NewBadRequestError("base_url 被出站守卫拒绝: " + err.Error())
 	}
-	body, err := json.Marshal(map[string]any{"transition": map[string]string{"id": transitionID}})
-	if err != nil {
-		return err
-	}
-	url := jiraBaseOf(t.BaseURL) + "/rest/api/2/issue/" + issueKey + "/transitions"
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(body))
-	if err != nil {
-		return err
-	}
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Authorization", jiraAuth(t.Cred))
-	resp, err := s.clientFor(t).Do(req)
-	if err != nil {
-		return fmt.Errorf("jira 不可达: %w", err)
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode/100 != 2 {
-		raw, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
-		return fmt.Errorf("jira 流转 %d: %.200s", resp.StatusCode, raw)
-	}
-	return nil
+	return s.clientFor(t).TransitionJiraIssue(ctx, toTarget(t), issueKey, transitionID)
 }
 
 // SearchJiraIssues JQL 搜索（宽口径原样透传 JQL；返回 key/summary/status 列表）。
@@ -302,42 +191,8 @@ func (s *TicketSvc) SearchJiraIssues(ctx context.Context, t TicketTarget, jql st
 	if err := egress.Ticket(t.AllowLoopback).Check(t.BaseURL); err != nil {
 		return nil, ekiterrors.NewBadRequestError("base_url 被出站守卫拒绝: " + err.Error())
 	}
-	if maxResults <= 0 || maxResults > 100 {
-		maxResults = 20
+	if maxResults <= 0 || maxResults > gkticket.MaxSearchMax {
+		maxResults = gkticket.DefaultSearchMax
 	}
-	url := fmt.Sprintf("%s/rest/api/2/search?jql=%s&maxResults=%d&fields=key,summary,status",
-		jiraBaseOf(t.BaseURL), strings.ReplaceAll(strings.ReplaceAll(url.QueryEscape(jql), "+", "%20"), "%20", "+"), maxResults)
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
-	if err != nil {
-		return nil, err
-	}
-	req.Header.Set("Authorization", jiraAuth(t.Cred))
-	resp, err := s.clientFor(t).Do(req)
-	if err != nil {
-		return nil, fmt.Errorf("jira 不可达: %w", err)
-	}
-	defer resp.Body.Close()
-	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 256*1024))
-	if resp.StatusCode/100 != 2 {
-		return nil, fmt.Errorf("jira 搜索 %d: %.200s", resp.StatusCode, raw)
-	}
-	var out struct {
-		Issues []struct {
-			Key    string `json:"key"`
-			Fields struct {
-				Summary string `json:"summary"`
-				Status  struct {
-					Name string `json:"name"`
-				} `json:"status"`
-			} `json:"fields"`
-		} `json:"issues"`
-	}
-	if err := json.Unmarshal(raw, &out); err != nil {
-		return nil, fmt.Errorf("jira 搜索响应非法: %w", err)
-	}
-	issues := make([]JiraIssue, 0, len(out.Issues))
-	for _, it := range out.Issues {
-		issues = append(issues, JiraIssue{Key: it.Key, Summary: it.Fields.Summary, Status: it.Fields.Status.Name})
-	}
-	return issues, nil
+	return s.clientFor(t).SearchJiraIssues(ctx, toTarget(t), jql, maxResults)
 }

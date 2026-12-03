@@ -144,9 +144,14 @@ identity_guard: # 工具身份守卫
 
 otel: # 被动观测面；endpoint 空 = noop 零开销
   enable: false
-  endpoint: ""
+  endpoint: ""          # collector：otel-collector:4317（部署观测面后改成 true）
   sample_ratio: 1.0
   insecure: true
+  # 批次五百九十三 Langfuse 接入：capture_content=true 才把 LLM prompt/completion
+  # 与工具参数/结果写进 trace（先 logredact→pii 脱敏，再按 content_max_chars 截断）。
+  # 缺省关=trace store 只有元数据（模型/token/耗时/正文长度）。
+  # capture_content: true
+  # content_max_chars: 4000
 
 # ── 向量检索预留面（Milvus，2026-09-28 基础设施先行）──
 # compose 已备 milvus 三件套（profiles: ["milvus"]，缺省不拉起）：

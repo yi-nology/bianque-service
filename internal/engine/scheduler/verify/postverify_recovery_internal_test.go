@@ -14,13 +14,12 @@ import (
 
 	agentkitmcp "github.com/oagentkit/mcpkit/mcp"
 
-	"github.com/yi-nology/agent-harness/eventbus"
-	"github.com/yi-nology/agent-harness/protocol"
-
 	"git.enjoye.top/enjoydream/bianque/internal/agents"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
+	"github.com/yi-nology/goagent-kernel/eventbus"
+	"github.com/yi-nology/goagent-kernel/protocol"
 )
 
 // invokableStub 假可调用工具（eino InvokableTool 契约：调用入参透传给断言用）。
@@ -54,7 +53,7 @@ func newRecoveryFixture(t *testing.T) (*recoveryFixtureSvc, *model.Session, func
 	if err != nil {
 		t.Fatalf("sqlite: %v", err)
 	}
-	if err := db.AutoMigrate(&model.Event{}, &model.Session{}); err != nil {
+	if err := db.AutoMigrate(&model.Event{}, &model.Session{}, &model.FinalizeOutbox{}); err != nil {
 		t.Fatalf("migrate: %v", err)
 	}
 	sess := &model.Session{SessionID: "sess-recovery-1", CaseID: "case-x", Status: model.SessionRunning, Host: "web-1"}

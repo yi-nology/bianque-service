@@ -19,7 +19,7 @@ import (
 //   - Missing（授权了但实际没有）→ 失败（专家调用必然失败）；
 //   - Extra（实际有但没人显式授权）→ **不报**（探活/审批执行面/按站点启用的数据源
 //     工具都是有意不授权；且「空 allow = 全量授予」使该 server 的 Extra 本就无意义）；
-//   - 外部 server（argus/kylin-insight/zentao-mini/k8sgpt…）→ **整段跳过**
+//   - 外部 server（argus/zentao-mini/k8sgpt…）→ **整段跳过**
 //     （实际面在远端，本仓无从判定；不跳过 = 整片假红）。
 //
 // 本测试同时是**门禁**（make check 的 cover-gate 跑 go test ./internal/...）：

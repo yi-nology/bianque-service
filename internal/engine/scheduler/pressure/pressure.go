@@ -26,16 +26,15 @@ package pressure
 import (
 	"context"
 	"encoding/json"
+	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
+	"github.com/oekit/gormx/tenant"
 	"strings"
 	"time"
 
-	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
-
 	"gorm.io/gorm"
 
-	"github.com/yi-nology/agent-harness/eventbus"
-
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
+	"github.com/yi-nology/goagent-kernel/eventbus"
 )
 
 // 压力面子结构（god object 分解 · 第 5 簇：pressure 6 方法）。
@@ -173,7 +172,7 @@ func (m *PressureMonitor) MeasurePressure(db *gorm.DB, sessionID string, segs ma
 	for _, n := range segs {
 		chars += n
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	ctx, cancel := context.WithTimeout(tenant.WithoutScope(context.Background()), 3*time.Second) // 批734 压力基线读=治理面
 	defer cancel()
 	return m.RequestPressure(ctx, db, sessionID, chars, routeWindow)
 }

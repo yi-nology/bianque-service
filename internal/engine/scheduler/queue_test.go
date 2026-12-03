@@ -5,12 +5,11 @@ package scheduler
 import (
 	"testing"
 
-	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 )
 
 func budgetSched(max int, tokenBudget int64) *Scheduler {
-	return New(contract.Deps{MaxAutoContinues: max, SessionTokenBudget: tokenBudget})
+	return New(Deps{MaxAutoContinues: max, SessionTokenBudget: tokenBudget})
 }
 
 func TestBudgetStateSemantics(t *testing.T) {

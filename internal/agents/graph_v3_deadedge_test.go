@@ -84,7 +84,7 @@ func TestValidateGraphDetectsCaseWithoutOutEdge(t *testing.T) {
 			{
 				ID: "n1", Type: GraphNodeCondition,
 				Cases: []GraphCase{
-					{ID: "low", When: &ChainWhen{Field: "confidence", Op: "eq", Value: "low"}},
+					{ID: "low", When: &ChainWhen{Field: "sys.input", Op: "eq", Value: "low"}},
 					{ID: GraphCaseDefault},
 				},
 			},
@@ -111,7 +111,7 @@ func TestValidateGraphAcceptsAllCasesWithOutEdge(t *testing.T) {
 			{
 				ID: "n1", Type: GraphNodeCondition,
 				Cases: []GraphCase{
-					{ID: "low", When: &ChainWhen{Field: "confidence", Op: "eq", Value: "low"}},
+					{ID: "low", When: &ChainWhen{Field: "sys.input", Op: "eq", Value: "low"}},
 					{ID: GraphCaseDefault},
 				},
 			},
@@ -154,7 +154,7 @@ func TestValidateGraphDetectsOutPortOnConditionNode(t *testing.T) {
 			{
 				ID: "n1", Type: GraphNodeCondition,
 				Cases: []GraphCase{
-					{ID: "low", When: &ChainWhen{Field: "confidence", Op: "eq", Value: "low"}},
+					{ID: "low", When: &ChainWhen{Field: "sys.input", Op: "eq", Value: "low"}},
 					{ID: GraphCaseDefault},
 				},
 			},
@@ -209,8 +209,16 @@ func TestValidateGraphDeadEdgeMessagesPointAtEdgeIndex(t *testing.T) {
 // 顺序本来不同；且中文按字节序（Go sort.Strings）与按 UTF-16 码元序（JS
 // Array.sort）排序结果可能不同 ⇒ 排序比较会引入跨语言假红。
 func TestValidateGraphDeadEdgeParityWithTS(t *testing.T) {
-	raw, err := os.ReadFile(filepath.Join("..", "..", "web", "src", "utils", "chainGraph", "graphDeadEdgeParity.json"))
+	// 批六四六拆仓：共享期望单源（graphDeadEdgeParity.json）随前端代码迁
+	// bianque-frontend 仓（前端 deadedge.test.ts 读其本仓文件）；Go 侧读兄弟仓。
+	// 兄弟仓缺失（CI 只 checkout 本仓）⇒ 明确跳过——单源对拍由本地开发（兄弟在位）
+	// 全检，不装作检查过。
+	parityPath := filepath.Join("..", "..", "..", "bianque-frontend", "src", "utils", "chainGraph", "graphDeadEdgeParity.json")
+	raw, err := os.ReadFile(parityPath)
 	if err != nil {
+		if os.IsNotExist(err) {
+			t.Skipf("前端兄弟仓不在位（%s）——死边对拍单源已迁 bianque-frontend 仓", parityPath)
+		}
 		t.Fatalf("读共享期望单源失败: %v", err)
 	}
 	var parity struct {

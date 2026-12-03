@@ -35,7 +35,11 @@ import (
 // 如实记录两处**行为差异**（用框架即接受其语义）：
 //
 //  1. endpoint 非空时上游会**同时**初始化 OTLP gRPC Metrics（15s 周期 + runtime 指标）
-//     ——本仓此前只导 traces。collector 侧多一条 metrics 流（非致命）；
+//     ——本仓此前只导 traces。collector 侧多一条 metrics 流（非致命）。
+//     ⭐ 批次四百六十二起：collector **只配 traces 管线**时它对 MetricsService 回
+//     `Unimplemented`，而上游每 15s 推一次 ⇒ 日志每 15s 一条导出失败；且这些指标
+//     本就无处可去 ⇒ 本仓用 `conf.otel.metrics`（**缺省关**）停掉推送止噪，
+//     运维在 collector 配好 metrics 管线后置 true 即恢复。
 //  2. 上游会自动关闭被替换的旧 provider（重复 Init 场景）。
 //
 // # http 形态保留本仓实现
@@ -59,6 +63,12 @@ func InitOTel(ctx context.Context, c conf.OTelConfig) (func(context.Context) err
 			Endpoint:    c.Endpoint,
 			Insecure:    c.OTelInsecureOn(),
 			SampleRate:  c.SampleRatio,
+			// ⭐ 缺省**不导出 metrics**（批次四百六十二）：collector 只配了 traces 管线
+			// 时它对 MetricsService 回 Unimplemented，而上游的周期读取器每 15s 推一次
+			// ⇒ 表现为「服务正常但日志每 15s 一条导出失败」；且这些指标本就无处可去
+			// （collector 会丢弃）⇒ 推送是纯空转。
+			// ⇒ 开关在 conf（otel.metrics）：运维在 collector 配好 metrics 管线后置 true。
+			DisableMetrics: !c.Metrics,
 		})
 		if err != nil {
 			return noop, err

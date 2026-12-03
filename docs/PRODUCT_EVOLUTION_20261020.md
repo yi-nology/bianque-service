@@ -16,7 +16,7 @@
    是三样：**授权/计量/结算层**（授权校验代码完全不存在）、
    **对外交付证据**（真机验收记录、IM 真实收卡记录、认证资质）、
    **一个真实案例的成本实测数字**。
-3. **仓内自评已经给出最锋利的战略约束**：`docs/OPEN_SOURCE_GAP_20261002.md` §5
+3. **仓内自评已经给出最锋利的战略约束**：`OPEN_SOURCE_GAP_20261002.md（已归档）` §5
    记着 incidentfox / Skyflo 失速 = 独立 AI SRE 商业化失败潮，
    幸存路径 = CNCF 化 / 带底盘 / 深耕单场景；且「国内客户预期带底盘的 Agent，
    而扁鹊底盘恰恰是最弱一环」。**这条约束应当当作边界，不是参考。**
@@ -3252,7 +3252,7 @@ M5 是门禁 B 的核心价值点：它把「工作树有、clone 无」这个**
 |---|---|---|
 | **Missing**（授权了但实际没注册） | ✅ 报 | 专家调用它**必然失败**——这是真缺陷 |
 | **Extra**（实际有但没人显式授权） | ❌ 不报 | 探活面（`probe_credential`）、审批执行面（`run_approved_command(s)`，运行时按审批动态授予）、按站点启用的数据源工具（`n8n_*`）都是**有意不授权**；且「空 allow = 全量授予」使该 server 的 Extra 本就无意义。Extra 侧的真风险（超授破坏性工具）由**第 ② 面**负责，那里的判据更贴近风险 |
-| **外部 server**（argus / kylin-insight / zentao-mini / k8sgpt） | ⏭️ 整段跳过 | 实际面在**远端**，本仓无从判定；不跳过 ⇒ 这 4 个 server 声明的 **77 个工具会整片报成「缺失」= 整片假红** |
+| **外部 server**（argus / obs-insight / zentao-mini / k8sgpt） | ⏭️ 整段跳过 | 实际面在**远端**，本仓无从判定；不跳过 ⇒ 这 4 个 server 声明的 **77 个工具会整片报成「缺失」= 整片假红** |
 
 **「空 allow = 全量授予」的 server 不参与 Missing 判定**（声明面不可枚举，
 逐名比对会把未列名的工具全报成缺失）；`platform`（平台内置工具注册表，非 MCP server）同样跳过。
@@ -3265,7 +3265,7 @@ Extra   = 8        ← ask-ops 3（probe_credential / run_approved_command / run
                     ← datasources 4（n8n_get_execution / n8n_get_workflow /
                                     n8n_list_executions / n8n_list_workflows）
                     ← security-assistant 1（collect_storage，无人显式授权）
-外部跳过 = argus 14 / k8sgpt 10 / kylin-insight 39 / zentao-mini 14（声明工具数，合计 77）
+外部跳过 = argus 14 / k8sgpt 10 / obs-insight 39 / zentao-mini 14（声明工具数，合计 77）
 ```
 
 #### 8.25.3 落地三层：service 纯函数 → CLI 注入 → Go 门禁
@@ -5143,7 +5143,7 @@ health 判据取反 ⇒ 红在 ①④⑤；版本判据取反 ⇒ 红在 ①⑦�
 | 面 | 判据 | 实测 |
 |---|---|---|
 | 资源/稳定性 | 容器 CPU/内存、PG 连接数、redis 内存、宿主内存与 swap | bianque **382.7MiB / CPU 2.1%**（轻）；PG 6 连接（1 active + 5 idle，池上限 10 内）；redis 1.2MB/1 key；宿主 **swap 3.9G/4G（98% 满）**——大头在邻居（1Panel-windows 2.55G、metersphere 1.8G、jaeger 874M），**非 bianque** |
-| MCP 工具面 | 平台 API 侧 server 清单 + 对端侧逐个 initialize/tools/list | 13 个 server（12 启用、gitlab 禁用）；4 个 url 模式**握手全 200**（argus / k8sgpt / k8sgpt@rd2 / kylin-insight）；**argus 带 session-id 完整协议 19 个工具全可取**（`ask_argus`/`get_report`/`get_capabilities`/`fix_finding`…）⇒ 我刷的 token 不只是能握手，**工具真能调** |
+| MCP 工具面 | 平台 API 侧 server 清单 + 对端侧逐个 initialize/tools/list | 13 个 server（12 启用、gitlab 禁用）；4 个 url 模式**握手全 200**（argus / k8sgpt / k8sgpt@rd2 / obs-insight）；**argus 带 session-id 完整协议 19 个工具全可取**（`ask_argus`/`get_report`/`get_capabilities`/`fix_finding`…）⇒ 我刷的 token 不只是能握手，**工具真能调** |
 | 插件注册表漂移 | `bq_plugin` 登记版本/fingerprint ↔ 磁盘 `pack.yaml` 实况 | **17/17 逐字一致**（含此前漂移过的 os-basics 1.9.3）⇒ 批次二百七十四的漂移未复发 |
 | 轮次括号完整性 | 「有 turn_started 无 turn_ended」的会话数 | **0**；另 2 例「多闭合」全是恢复面**主动**闭合（`closed_by=recovery`）⇒ 真不变量成立 |
 | SSE 事件流 | 建会话 → 连 `GET /api/v1/sessions/:id/events` → 收帧 | 9 帧，`turn_started`/`llm_usage`/`report_delta`/`session_finished`/**`turn_ended`** 五类关键事件齐备 |
@@ -5538,7 +5538,7 @@ Case/Metrics 类型不外泄）⇒ 「内核依赖只经一个包进入」这条
   本机无云厂商 CLI/凭据、跳板机资产表里也没有 215 ⇒ **进 215 只有 SSH 一条路**，
   本机无法自救。
   两条已登记的成因线索：① 宿主 **swap 3.9G/4G 98% 满**（§8.40.6，内存大头在邻居）
-  ⇒ OOM/宿主重启面；② `docs/OPS_N8N_ACL_20261005.md` 记着该宿主在做 **ACL 调整**
+  ⇒ OOM/宿主重启面；② `OPS_N8N_ACL_20261005.md（已归档）` 记着该宿主在做 **ACL 调整**
   ⇒ 防火墙面也可能是成因（RST 而非超时，更像主动拒绝）。
   ⇒ **宿主恢复后补发**：干净 worktree 内 `bash scripts/deploy-215.sh`（rsync 路径），
   门禁自己核对版本与健康；**恢复后先查「sshd/docker 为何不在 + swap 与 OOM 记录」再发**
@@ -5871,7 +5871,7 @@ team_id 等）导致的必然自实现。
 
 #### 8.47.1 起因：一条落地近两个月从未兑现的承诺
 
-「专家调度设计 2026-09-24」§67（`docs/EXPERT_DISPATCH_DESIGN.md:66-67`）写着：
+「专家调度设计 2026-09-24」§67（`EXPERT_DISPATCH_DESIGN.md（已归档）:66-67`）写着：
 
 > 改派策略泛化：同域 N 次（可配，缺省维持 1）+ 瞬态错误（超时/5xx）允许跨域兜底一次
 > + **权限类错误不重试（直接终态）**——对齐主流重试共识。
@@ -7550,7 +7550,7 @@ bianque_llm_retry_exhausted_total{model="deepseek-v4.1-flash"} 1
 
 用户令：「**好好地重新做一下工作流编排这块 请你学习参考dify**」。
 
-设计记录：`docs/superpowers/specs/2026-10-22-workflow-orchestration-v3-design.md`（决策单源）。
+设计记录：`2026-10-22-workflow-orchestration-v3-design.md（已归档）`（决策单源）。
 
 #### 8.62.1 ⭐ 诊断：现状是「一棵树伪装成图」
 
@@ -7565,7 +7565,7 @@ bianque_llm_retry_exhausted_total{model="deepseek-v4.1-flash"} 1
 | D7 | **路径寻址不稳定** | `chain_nodes.go` `path := prefix + fmt.Sprintf("%d", i)` | 中间插一个节点 ⇒ 后面所有 path 全变 ⇒ 断点续跑锚点与画布高亮全漂 |
 | D8 | **并行只能是容器内** | `parallel` 节点内 `branches[].steps`，分支内**禁 condition** | 「A/B 并行都完成后汇到 C」写不出来 |
 
-⚠️ **既有战略结论已漂移**：`docs/OPEN_SOURCE_GAP_20261002.md` §4 仍写「**不必做**：可视化画布低代码（Dify/n8n/Coze 已卷死）」——但画布（`ChainDagEditor.tsx` 29KB）**事实上早已在仓**，spec §9「不做画布」也早已漂移。本轮据实更新该结论。
+⚠️ **既有战略结论已漂移**：`OPEN_SOURCE_GAP_20261002.md（已归档）` §4 仍写「**不必做**：可视化画布低代码（Dify/n8n/Coze 已卷死）」——但画布（`ChainDagEditor.tsx` 29KB）**事实上早已在仓**，spec §9「不做画布」也早已漂移。本轮据实更新该结论。
 
 #### 8.62.2 对标 Dify：取什么 / 不取什么
 
@@ -7573,7 +7573,7 @@ Dify 工作流内核（`api/core/workflow/`，分层 `graph_engine → graph_eve
 
 - ✅ **取**：DAG（nodes+edges）/ **VariablePool（node_id 命名空间寻址）** / **节点级 error_strategy**（fail-branch·default-value·continue-on-error·terminate）/ 节点级 retry / 执行预算层 / 图校验（环·可达）/ 节点事件族。
 - ❌ **不取**：25 类节点（Code·HTTP·Knowledge·Iteration·Loop…）、ReactFlow 栈、队列式分布式执行、**任意循环/条件回边**（与本仓治理闭环冲突，路线 R5 另做）。
-- ❌ **不扩节点类型**是刻意决策：`docs/OPEN_SOURCE_GAP_20261002.md` §4 把「审批治理语义 + 只读铁律」列为扁鹊的**差异化领先项**（Dify/n8n/Coze 的执行是置信驱动、**无人工安全闸门**）；引任意代码/HTTP 节点会直接抹掉这条差异化并新增注入面。
+- ❌ **不扩节点类型**是刻意决策：`OPEN_SOURCE_GAP_20261002.md（已归档）` §4 把「审批治理语义 + 只读铁律」列为扁鹊的**差异化领先项**（Dify/n8n/Coze 的执行是置信驱动、**无人工安全闸门**）；引任意代码/HTTP 节点会直接抹掉这条差异化并新增注入面。
 
 #### 8.62.3 落地（本轮）
 
@@ -9734,11 +9734,11 @@ return toolfail.PolicyOf(toolfailpolicy.Disposition(err)).Retryable
      `10.10.40.1` / `10.10.40.254` 全部 ping FAIL + TCP 22 closed（5s 超时，
      两个出口各验一遍）⇒ 站点网关本身不通 ⇒ **「只重启 bridge-work 虚机」大概率无效**，
      恢复动作应指向**站点电源/边缘路由器 + 电信专线状态**。
-  4. ⭐ **公网没有入口**（免得下次再走这条弯路）：`kylin.me` 顶级域解析到
+  4. ⭐ **公网没有入口**（免得下次再走这条弯路）：`example.com` 顶级域解析到
      `107.161.23.204` / `198.251.81.30`，**只开 80 且只做通配 302**
-     （`Location: http://bianque.kylin.me`，跟随后根路径 **403**）⇒ 是**域名跳转机，
+     （`Location: http://bianque.example.com`，跟随后根路径 **403**）⇒ 是**域名跳转机，
      不承载应用**；443 / 8900 / 3210 / 22 **全闭**（本机与 bridge-home 两个视角一致）。
-     且 `bianque.kylin.me` / `jaeger.kylin.me` / `zentao.kylin.me` **均无 A 记录**
+     且 `bianque.example.com` / `jaeger.example.com` / `zentao.example.com` **均无 A 记录**
      （只在 215 的 1Panel 站点目录里当内部名用）⇒ **公网侧无法部署、无法验证**。
   ⇒ **处置口径修正**：阻塞面 = 「该远端站点整体不可达」，修复动作在**用户侧**
     （查站点电源/边缘路由器 + 电信专线），不是仓内可解；发版与真机验证继续等恢复。
@@ -10845,3 +10845,2127 @@ slug 形如 `workflow/custom/x` ⇒ `POST /v1/workflows/{slug}/runs` 里 `{slug}
   validator 两层装包闸对账——包侧破坏面授权（除登记豁免）在 hub CI 就红，真要装
   带破坏面的包（如 web-ops）才需要走到 `--allow-destructive-tools`；此前「web-ops
   走 API 模式必 400」的挂账本批清偿。
+
+### 8.95 本轮（2026-10-26 15:45–18:10）：**Laya 决策模型面上生产（compose 同栈 + shadow 档）**（批次四百五十三）
+
+用户令「在 215 环境重新部署下，把一些配套东西全都部署上，比如 laya 啥的，也帮我配置上」。
+本轮把**决策模型面（S1 判定面）**的配套服务部署到 215 生产并配置好平台侧。
+
+#### 8.95.1 先把决策面的现状盘清楚（否则会配错档）
+
+决策面在本仓是**「HTTP 端点」形态**：平台只当客户端（`oagentkit/llm/decision`，
+协议 `POST {base}/v1/systemone`），**Laya 是独立服务、不在本仓 compose 里**
+（Jev 是 TypeSafe 托管端点；Laya 是 Apache-2.0 自托管）。本轮补的正是这段配套。
+
+三态模式（`decision.mode`）：`off`（不调用）｜`shadow`（调用但**只记不采**）｜
+`active`（达门槛即采）。⚠️ **shadow 的行为面零变更**——实测代码路径
+（`internal/engine/scheduler/intent/decision_face.go:369-375`）在 shadow 分支
+`return Decision{}, false`：判定结果被丢弃、调用方回落 LLM 面，只留指标与决策树留痕。
+
+⚠️ **为什么不能直接上 active**（本仓真机标定，批次四百一十七/四百一十九）：
+- 形态 A（路由直答，**本仓唯一有生产接线的形态**）在 **51 条真实事故集**上准确率
+  只有 **55~60%**，各门槛档都有误接管（门槛 0.6 档：覆盖 13 / 命中 8 / **误接管 5**）
+  ⇒ 直接接管会**派错专家**。
+- 形态 B（二分类门控）实测可行（门槛 0.6 准确率 92.7%），但**本仓只有 golden 集与
+  标定器，没有生产调用点** ⇒ 不是「配一下就能用」。
+⇒ 用户拍板 **shadow**：先把配套部署到位、拿生产真实命中率与延迟，误接管确认为 0
+  后再谈升 active。
+
+#### 8.95.2 配套形态：进 compose（profile 缺省关），不裸进程
+
+新增 `deploy/compose/Dockerfile.laya` + compose 服务段 `laya`（`profiles: ["decision"]`）。
+口径与既有 `milvus` 一致：「装包≠开洞」的基础设施版——**不配 `decision` 段时平台
+照旧走 LLM 面**。`docker compose --profile decision up -d laya` 显式启用。
+
+- **不并入 bianque 主镜像**：主镜像是 alpine + 静态 Go 二进制；Laya 是 Python +
+  torch（构建链、基础镜像、升级节奏全不同）⇒ 合成一个镜像会让「重建决策面」变成
+  「重建整个平台」。
+- **端口不对宿主暴露**（无 `ports` 段）：它是**平台内部的判定面**，只该由 bianque
+  容器经容器网络访问（`decision.base_url=http://laya:8000`）⇒ 对外暴露等于把一个
+  「会改变路由判定」的端点挂到公网卡上。（对外那一层是 `extapi`，它有独立鉴权与
+  治理口径。）
+- **模型放独立卷，不烘进镜像**（见 8.95.4 第三坑）。
+
+#### 8.95.3 ⭐ 三个真踩到的坑（都是「看着像配置问题、实际不是」）
+
+**坑一：hf-mirror 不代理 xet 协议面 ⇒ 构建期 401 Unauthorized**
+- 现象：`RuntimeError: File reconstruction error: CAS Client Error: HTTP status
+  client error (401 Unauthorized), domain: https://cas-server.xethub.hf.co/v2/...`
+- 真因：`huggingface_hub` 默认走 **xet** 协议，文件分块从 `cas-server.xethub.hf.co`
+  取——**那个域名与 HF 官方同域，hf-mirror 只代理了文件面、没代理分块协议面**；
+  而 hf-mirror 的**传统 resolve 路径是通的**（实测 `model.safetensors` 200、26MB 正常）。
+- 修法：`HF_HUB_DISABLE_XET=1`。
+- ⇒ **纪律**：报「401 Unauthorized」看着像凭证问题，真因是**端点覆盖不完整**——
+  代理只代理了文件面、没代理协议面。**先量「哪条路径通」再配，不要照着报错猜凭证。**
+- 环境事实：215 上 `huggingface.co` **不可达**（超时），但 `hf-mirror.com` 与
+  `www.modelscope.cn` 可达 ⇒ 模型源走 `HF_ENDPOINT=https://hf-mirror.com`。
+
+**坑二：laya 声明 `transformers>=4.48.0`（无上界）⇒ pip 装到 5.20.2 ⇒ import 期就炸**
+- 现象：容器起不来，日志 `transformers/integrations/accelerate.py:65` →
+  `NameError: name 'nn' is not defined`（transformers 5.x 依赖 torch 的**新** API，
+  配 torch 2.5.1 不兼容）。
+- 修法：钉 `transformers==4.57.6`（满足 laya 的 `>=4.48.0` 且与 torch 2.5.1 配套）。
+- ⇒ **纪律**：**上界缺失的依赖要自己钉**——「装得上」≠「import 得动」，
+  pip 的依赖解析不保证跨大版本组合可用。
+- 同批附带：`pip` 重试次数放大到 `--retries 20 --timeout 120`——215 到 aliyun 的
+  链路会瞬时中断（`Network is unreachable`），pip 缺省 5 次重试 ⇒ 一次抖动就让整个
+  镜像构建失败（exit 2）。**网络抖动是常态，不是配置错误。**
+
+**坑三：⭐⭐ 模型烘进镜像 ⇒ 改任何 pip 依赖都要重下 3.7G**
+- 现象：最初把权重烘进镜像（build 期 `snapshot_download` + `HF_HUB_OFFLINE=1`）——
+  改一层 pip 依赖就让**模型层的 buildkit 缓存失效** ⇒ 每次调依赖重下 3.7G
+  （实测下载 2MB/s ⇒ 单这一层 ~30 分钟，本轮实际撞了 3 次）。
+- 修法：模型是**数据**不是镜像的一部分 ⇒ 放**独立卷**，由**运行期**首次拉取
+  （`laya-entrypoint.sh`：卷内已有模型 ⇒ 纯离线启动；缺 ⇒ 先拉齐再起服务）。
+  依赖层随便重建都不影响它。
+- ⇒ 收益实测：镜像 **9.07GB → 1.62GB**；模型卷跨镜像版本存活。
+- 配套纪律：拉取失败必须**响亮失败**（非零退出），不能「失败也照样起服务」——
+  否则现象是「容器 healthy 但每个请求 500」，是本仓反复治理的**静默假生效**形态。
+
+#### 8.95.4 ⭐⭐ 215 的真实资源约束：3G 会被 OOM kill，4G 才稳
+
+215 实测：无 GPU、12 核、**11G 内存但可用仅 ~2.4G**（1Panel 的 8 个业务容器占着，
+**swap 4G 已 100% 用尽**）。laya 的 english checkpoint 权重 **2.26GB（FP32）**。
+
+- **3G 上限 ⇒ OOM**：`dmesg` 实锤 `Memory cgroup out of memory: Killed process
+  laya-serve`（RSS 涨到 3.1G）⇒ 容器被反复重启，**永远起不来**。
+- **4G 上限 ⇒ 稳定**：实测峰值 RSS **1.9G**（中文输入会自动路由到 multilingual
+  checkpoint），服务正常起、协议正常通。
+- ⇒ **纪律**：内存限值不能只按「当前可用内存」拍，要留 **~2 倍峰值**的余量；
+  且**限值本身是必需的**——不限的话这个服务能把同宿主 8 个服务一起拖垮。
+- ⚠️ 宿主 swap 已满 ⇒ 内存压力下 OOM 会来得更早，限值宁宽勿紧。
+
+#### 8.95.5 协议自检（真打端点，不是看日志）
+
+`POST /v1/systemone`（形态 A 路由问法，`state` = 「系统出现内存OOM告警，排查一下」，
+二选一：`k8s-health` / `fault-diagnosis`）：
+
+```
+{"model":"laya-rl-agent","answers":{"target":{"type":"choice","choice":"k8s-health",
+ "probabilities":{"k8s-health":0.8694,"fault-diagnosis":0.1306},"confidence":0.4408,
+ "answer_confidence":0.8694,"action":{"act_probability":1.0},"x_jev_confidence":0.7388}},
+ "routing":{"model":"multilingual","repo":"convaiinnovations/laya/multilingual",
+ "reason":"non-Latin script (han, 80% of letters); the English checkpoint cannot read it"}}
+```
+
+三条实弹事实：
+1. **协议与本仓客户端同构**（`/v1/systemone` + choice/score/noul + 概率分布）⇒
+   Jev↔Laya 换端点即换模型成立。
+2. ⚠️ **中文必须用 multilingual checkpoint**：路由自报「English checkpoint cannot
+   read it」（脚本检测 han 80%）⇒ `decision.model` 配 `multilingual`。
+3. ⚠️ **两端口径不一致的实弹复现**：本端点 `confidence=0.4408`（自有公式）vs
+   `x_jev_confidence=0.7388`（Jev 口径）⇒ **置信口径必须单源在我方**（本仓客户端
+   本地按 Jev 公式重算，与 `x_jev_confidence` 逐位一致）——这条已在上游包里落地。
+4. ⚠️ 加载 typed-decisions 时 laya 侧有一条告警：`this checkpoint ships invalid
+   temperatures ... Treat confidence from the affected entries as uncalibrated`
+   ⇒ **部分条目的 confidence 不可信** ⇒ 再次支持「先 shadow 观测」的选择。
+
+#### 8.95.6 平台侧配置（shadow 档）
+
+`etc/config-prod.yaml` 追加顶层 `decision` 段（已备份 `config-prod.yaml.bak-pre-decision-20261026`）：
+
+```yaml
+decision:
+  base_url: "http://laya:8000"
+  api_key_env: "BQ_DECISION_API_KEY"   # 端点未开鉴权时留空即可
+  model: "multilingual"                 # 中文诉求走多语种 checkpoint
+  timeout: 30s
+  min_confidence: 0.5
+  mode: shadow
+```
+
+- **门槛 0.5** 用的是仓内缺省口径（`min_confidence` **0=未配置**，装配时取 0.5）⇒
+  这里显式写出来是为了让「配了什么」在配置文件里可见，而不是依赖缺省。
+- shadow 下门槛只影响**指标分档**（`hit`/`shadow` vs `low`），不影响路由。
+- 观察口径：`bianque_decision_total{result=shadow|low|error|hit}` /
+  `bianque_decision_latency_seconds` / `bianque_decision_state{shadow}`。
+- 装配面 fail-open：端点故障/超时一律回落 LLM 面（决策面是**加速件**，不得阻断主链）；
+  但**不静默**——`decision_state` 落 `unconfigured` + boot WARN，值班能看出
+  「模式开了却没端点」与「有意关掉」的区别。
+
+#### 8.95.7 验证与交付
+
+- 镜像构建 ✅（1.62GB）；模型下载 ✅（3.7G 落独立卷）；容器 healthy ✅
+- 协议自检 ✅（HTTP 200 + 真实判定，见 8.95.5）
+- `config-check` ✅（15 份配置全通过）
+- 平台侧生效待观察项：`bianque_decision_state{shadow}` 与 `bianque_decision_total`
+  在真实会话后出现非零值（首启有端点预热，冷加载数十秒）。
+- 交付物：`deploy/compose/Dockerfile.laya`、`deploy/compose/laya-entrypoint.sh`、
+  `deploy/compose/docker-compose.yml`（laya 服务段）、`deploy/compose/.env.example`
+  （`LAYA_API_KEY` 说明）。
+
+#### 8.95.8 三条可复用的纪律
+
+1. **「装得上」≠「import 得动」≠「跑得动」**：三个坑分别在**装**（xet 401）、
+   **导**（transformers 5.x NameError）、**跑**（3G OOM）三层——每层都要单独实测，
+   不能用上一层的成功推断下一层。
+2. **模型是数据不是镜像**：烘进镜像 ⇒ 改依赖即重下（N MB × 每次构建）；独立卷 ⇒
+   依赖层与数据层解耦，且镜像瘦到 1/5。
+3. **代理/镜像源的覆盖可能不完整**：hf-mirror 代理了文件面、没代理 xet 协议面 ⇒
+   报的是 401（像凭证错）。**先量「哪条路径通」**（curl 传统 resolve 路径）再配。
+
+#### 8.95.9 ✅ 215 恢复可达：重启生效 + 三条验收全绿（**并推翻上一版的失联定性**）
+
+**结论先给**：215 **自始至终是健康的**——失联是**路径问题**不是主机问题；上一版（写于
+失联当时）判定的「用户态整体僵死」**被实测推翻**。收尾那一行命令已执行，
+`mode=shadow` **已在生产生效**，三条验收口径全绿。
+
+**① 失联定性的更正（本节最值钱的部分）**——恢复后第一件事是**推翻旧定性**：
+
+| 实测证据 | 指向 |
+|---|---|
+| `uptime` = **up 7 days**（宿主自 10-20 起未重启） | 主机没宕机、没重启过 |
+| 宿主 host key 指纹**逐位未变**（ED25519 `SHA256:ecQl…TaJ8` / ECDSA `SHA256:HiN4…Ty8` / RSA `SHA256:QeRD…SEok`，与本机 `known_hosts` 记录**完全一致**） | 没重装、没换机 |
+| `bianque-bianque-1` **Up 21 小时**、`bianque-laya-1` **Up 17 小时**（均 healthy） | 容器**全程没重启过** ⇒ 用户态没僵死 |
+| `dmesg` 里的 OOM **全部落在 10-26 17:19–17:20**（4 次 `laya-serve` 被 3G cgroup 限额杀掉，即 8.95.4 那个坑） | **失联窗口内零 OOM** ⇒ OOM 假设不成立 |
+| 从 bridge-work 跳板 ping 215：**0.42ms、0% 丢包**，TCP22 可握手 | 主机网络栈一直是好的 |
+
+⇒ 上一版把「ICMP 通 + 全端口拒连」判成「用户态僵死」，**错在把单路径采样当成了主机态**：
+真正坏掉的是**本机 → 10.44.129.215 的直连路由**（**至今仍不通**：直连 ping 100% 丢包、
+ssh 超时），而**唯一能走通的跳板 bridge-work 当时正在反复离线**；四条备选跳板
+（tnode10 / bridge-home / tnode8 / tnode3）恰好**都不通 10.44 段** ⇒
+「所有能试的路径都失败」被读成了「主机全死」。
+
+⇒ **更正后的纪律**：
+1. **「多条路径都失败」不证明「主机死」**，只证明「这些路径共有的那一段断了」
+   （此处共有的正是 tailnet → 10.44 的那一段）。**共因 ≠ 主机**。
+2. **判主机生死要看「只有主机能给的状态」**：`uptime` 连续性 / host key 指纹 /
+   容器 uptime / `dmesg` 时间戳。失联时拿不到 ⇒ 就该把它挂成**待证假设**，
+   而不是结论——**当时手里只有「连不上」这一条负证据**。
+3. **别让一个错的定性带着走**：本节上一版就是错定性带着走了一段。恢复后第一件事是
+   **推翻它再往下走**，而不是「站点回来了，按原计划收尾」——恰好是原计划里那句
+   「先查 dmesg 确认是不是 OOM 把 sshd 带走」把它救回来的（查出来 OOM 发生在别的时间窗）。
+
+⚠️ **容量前提（已复核，仍需盯）**：恢复后实测 11G 内存**可用 ~2.5G**、
+**swap 4G 仍 100% 用尽**（4093/4095MB），宿主同时跑着 1Panel 的 8 个业务容器
+（metersphere 2G / windows 1.4G / jenkins / openresty / minio / mysql / postgres /
+cloudbeaver）+ 本仓 8 个容器 ⇒ **内存不是宽裕的**。
+但 **laya 以 4g 限额已稳定运行 17 小时**（峰值 RSS 1.9G、无新 OOM）⇒
+**本轮加的这一个模型服务是站得住的**；真正的余量风险在**宿主那 8 个业务容器**，
+不在 laya。⇒ 留一条监控口径：`free -m` 里 `swap.used` 持续贴着 4G 且
+`available` 掉到 1G 以下时，先看业务容器而不是先动 laya。
+
+⇒ **收尾动作（已执行）**：
+```
+ssh -J root@100.64.0.6 root@10.44.129.215 'cd /opt/bianque && docker compose restart bianque'
+```
+（`etc/config-prod.yaml` 是 `./etc:/app/etc:ro` 挂载 ⇒ **改宿主文件即生效**，
+只需重启容器，**不需要重新构建镜像、不需要重装模型**。实际耗时：启动到
+healthy 约 15 秒，**端点预热 3.75s 一次成功**。）
+
+⇒ **验收结果（三条全绿，逐条实测）**：
+1. **启动日志**（`run_decision.go:68`）⇒
+   `决策面已装配: mode=shadow base_url=http://laya:8000 model=multilingual min_confidence=0.50 timeout=30s`
+   紧跟 `决策端点预热完成（3.746s，第 1 次尝试）`；
+2. **`curl :8900/metrics | grep bianque_decision_state`** ⇒
+   `bianque_decision_state{state="shadow"} 1`（四态互斥恒一为 1）；
+3. **真实会话**（`POST /api/v1/sessions`，输入「Kubernetes 里 Pod 一直
+   CrashLoopBackOff，一般是什么原因，该怎么排查？」⇒ 会话 `sess-1027-tpqaxvvr`）⇒
+   `bianque_decision_total{result="shadow"} 1`、延迟直方图
+   `bianque_decision_latency_seconds_count{result="shadow"} 1`、
+   `sum=1.32s`；且行为面**零变更**（最终路由仍由 LLM/词表层决定，
+   `bianque_intents_total{priority="P5",source="keyword",target="self"}`）⇒
+   **shadow 档语义成立：只记不采**。
+
+⇒ **⚠️ 验收时序坑（差点误判「没生效」）**：真实会话是**异步**编排，决策面调用
+发生在**前几层（硬规则→消歧→P0→语义层）都放行之后** ⇒ 我在「建会话 +25s」时读
+指标，`shadow` 计数**还是 0**；再等一轮才看到 1。
+⇒ **判据**：`result="shadow"` 这个计数**不随会话创建返回**，它随**决策面真正被问到**
+而到；实测本次决策面是在**建会话后 61 秒**才被问到的（`bq_session.created_at`
+= 02:42:16Z，Laya 侧 `POST /v1/systemone` = 02:43:17Z；而会话创建 API 早已
+返回 200 且 `llm_calls=0`、会话直接进了「目标待确认」反问）⇒ **早读必然读到 0**。
+**别在指标上「早读早下结论」**：要么等够时间，要么从**另一侧**（Laya 容器的
+access log）交叉验证——`docker logs bianque-laya-1` 里出现
+`POST /v1/systemone 200` 就是决策面**真的问了端点**（本次 02:40:12 预热 +
+02:43:17 会话，共 2 次，与 warmup/shadow 两个计数**一一对应**）。
+⇒ **附带一条口径**：这次会话的最终路由是 `bianque_intents_total{priority="P5",
+source="keyword",target="self"}` ——**决策面没有参与胜出**（shadow 档本就只记不采），
+行为面零变更，与设计一致。
+
+⇒ **本轮外部故障段的三条纪律（已按实测更正）**：
+1. **「连不上」要分层定位**：ICMP（主机层）→ 路由（路径层）→ TCP（服务层）——
+   三种结论的处置完全不同（宕机=等开机；路径断=换跳板；用户态僵死=登机查 OOM/进程组）。
+   但**分层定位到「路径层」就该停**，别顺手把结论滑到「主机层」。
+2. **备选路径要真的探测，不能只看路由表**：四个节点 `ip route get` 都有下一跳，
+   但 TCP 全不通 ⇒ **「有路由」≠「可达」**（路由是转发决策，通不通还得握手）。
+   ——**且「多路都失败」≠「主机死」**，见上文更正纪律第 1 条。
+3. **部署要能在「中途失联」后低成本续上**：本轮的设计（配置走 ro 挂载、模型走独立卷、
+   镜像独立）恰好让恢复后的收尾**只需一条 restart**——这正是「配套件分层」的额外收益。
+   **顺带**：本次恢复后发现**唯一还坏着的是本机 → 215 的直连路由**（跳板可达、直连不可达），
+   ⇒ 部署脚本仍应保留 `BQ_DEPLOY_JUMP` 跳板通道，别因为「平时直连能用」就把它删了。
+
+#### 8.95.10 ⚠️ 自查：本轮一次提交**误卷了并发会话的在途改动**（已评估：未破坏其意图）
+
+**现象**：本轮第二个提交（台账补记）本应只含 `docs/PRODUCT_EVOLUTION_20261020.md`
+一个文件，实际却卷入了 **14 个并发会话的文件**（`.gitignore`、`
+deploy/nav/*` 的索引移除、`kylin-insight` → `obs-insight` 的整树重命名）。
+**根因**：并发会话**已把改动 staged**（`git add` 过），而我执行
+`git add docs/PRODUCT_EVOLUTION_20261020.md && git commit` 时，**commit 会把
+整个索引一起提交** ⇒ 别人 staged 的内容被一并带走。
+⇒ **纪律（补进「会话协作纪律」那节）**：
+**提交前必须先看 `git status` 里有没有别人 staged 的文件**（`git status --short`
+第一列非空格 = 已 staged）⇒ 有则**先问/先确认**，或用 `git commit <path>`（pathspec
+形式只提交指定路径，**不动索引里别人的东西**）而不是 `git add X && git commit`。
+
+**影响评估（逐项实测，非「应该没事」）**：
+- `deploy/nav/*`：并发会话的 `.gitignore` 注释写明该目录是**内部运维资产、本就要
+  「磁盘保留、不入库」** ⇒ 我的提交把它从**索引**移除、文件仍在磁盘 ⇒ **正是它的意图**；
+- `.gitignore` 新增 `/deploy/nav/` 规则 ⇒ 同上意图；
+- `kylin-insight` → `obs-insight` 重命名：并发会话当时**正在做这个迁移**（工作区
+  仍有它未提交的 `pack.yaml`/`prompt.md`/`skills-lock.json` 调整）⇒ 我的提交抢跑
+  了「**文件已改名、内容未改全**」的中间态。⇒ 但实测**引用面是完整的**：
+  `grep -rn "kylin-insight" internal/ tools/` **零命中**（含测试文件）⇒
+  `go build ./...` **退出码 0** ⇒ 当前树可编译、不红。
+⇒ **结论**：并发会话的**意图未被破坏**（它要的效果都达成了），但它会在
+「下一步提交剩余调整」时发现这些文件已入库——**这是它需要知道的**（已在本节留痕）。
+⇒ **推论**：`git add X && git commit` 这个写法在**多人共用同一工作区**时是**危险的**
+——它提交的不是「我改的」，而是「我此刻索引里的全部」。**pathspec 形式
+（`git commit <path>`）才是「只提交我这条」的正确写法**。
+
+#### 8.95.11 🚀 批次 453 的正式发版：`d52cb902` 上 215（**并带出一条发版纪律**）
+
+**发版前先算清「这次发版到底会动生产的什么」**（不是「HEAD 到 215 差了几个提交」）：
+
+| 面 | 会变吗 | 依据 |
+|---|---|---|
+| 平台二进制 | ✅ 变（版本 9686aaac → d52cb902） | 内嵌 seed + 批次 452 的 `internal/markettool`（**根包 `go list -deps .` 命中 markettool ⇒ 它确实进平台二进制**，此前我误以为只在 CLI 里） |
+| `experts/` 目录（运行时装配面） | ❌ **不变** | 内嵌 seed 只在**首启 init 落盘**（`internal/agents/registry.go` 注释：「首次启动 init 落盘源；运行时装配不读它」），发版不同步 `experts/`（`--experts` 才发）⇒ **`kylin-insight` → `obs-insight` 的改名在生产上是惰性的**（实测 215 的 `experts/` 仍是 `kylin-insight`，无 `obs-insight` 残留）——**打消了「发版会把别人半成品包迁上生产」的担心** |
+| compose / Dockerfile | ❌ 不变 | 215 的 `/opt/bianque/docker-compose.yml` 与仓库 `deploy/compose/docker-compose.yml` **md5 逐字节相同**（`c227bf1dee8f60984f0b4b8e44361faa`）⇒ 批次 453 的 laya 服务段**已是生产现役**，不是「手改的影子副本」 |
+| 工具面 | ✅ 重建 | 纪律：脚本里 `[ -x "$TOOLS_BIN" ] || make -C tools cross` 是**存在性短路** ⇒ **手工先跑** `make -C tools cross`（本次产物 12034208B，与上一版同尺寸） |
+
+⇒ ⭐⭐ **本轮最值钱的一条发版纪律：工作区脏时发版 ⇒ 从「干净 worktree」构建，别在主工作区构建**
+
+**背景**：主工作区有**并发会话的在途改动**（`internal/agents/seed/obs-insight/*`、
+`skills-lock.json`、`web/src/components/credentials/CredentialFormModal.tsx` 等，
+最近改动时间 10-26 20:46，**近 60 分钟无人再动**）。若直接在主工作区跑
+`scripts/deploy-215.sh`：
+1. **版本闸必拦**——`VERSION ?= $(shell git describe --tags --always --dirty)` ⇒ 脏树
+   打出 `-dirty`，与脚本 `VER=$(git rev-parse --short HEAD)` 不一致 ⇒ 健康闸版本核对
+   必红（**这是闸门在正确工作**，不是故障）；
+2. **更糟的是它会先构建**：Go 编译读的是**工作区文件**（不是索引、更不是 HEAD）
+   ⇒ 别人的在途内容会被**打进生产二进制**——`go build` 不会拦你。
+
+⇒ **做法**（本次实跑）：
+```
+git worktree add /tmp/bq-rel-d52cb902 d52cb902      # 干净 worktree ⇒ 无 -dirty
+cd /tmp/bq-rel-d52cb902 && make -C tools cross        # 纪律：手工先编工具面
+BQ_DEPLOY_JUMP=root@100.64.0.6 scripts/deploy-215.sh  # 跳板（直连路由仍不通）
+```
+（`web/node_modules` 用符号链接指回主工作区，避开 `pnpm install` 重装；
+worktree 里的 `web/` 内容与 HEAD 一致，而主工作区的 `web/` 是脏的 ⇒ **必须用
+worktree 那份**，否则控制台也会带上别人的在途改动。）
+
+⇒ **发版结果（脚本健康闸 + 独立复核）**：
+- 脚本闸：`容器 healthy` / `/health 200`（深检）/ `/console 200` /
+  **`版本核对：d52cb902（期望 d52cb902）`** ⇒ 全绿；
+- 独立复核：远端 `/app/bianque` sha256 前 16 位 `798912ec27ca49c6`；
+  带 token 抽查 `/api/v1/resource-graph` / `/api/v1/knowledge/groups` / `/api/v1/experts`
+  **全 200**（不带 token 是 **401 鉴权**、不是故障——别把 401 当成部署坏了）；
+  重启后**零 panic/fatal**；回滚点四件齐全
+  （`Dockerfile` / `bianque-linux-amd64` / `bianque-tools-linux-amd64` / `docker-compose.yml`
+  的 `.bak-pre-d52cb902`）；
+- **决策面在发版后仍装配**（容器被 recreate ⇒ 配置走 ro 挂载 ⇒ 重新装配）：
+  `决策面已装配: mode=shadow …` + `决策端点预热完成（384ms，第 1 次尝试）`
+  （模型已驻留 ⇒ 预热从上一轮的 3.75s 降到 384ms）+
+  `bianque_decision_state{state="shadow"} 1`；
+- **真实会话复测**：`sess-1027-qnykgxp3` ⇒ `bianque_decision_total{result="shadow"} 1`
+  **在第 90 秒读到**（30s/60s 两次都没读到）⇒ 与 §8.95.9 的 61 秒同款时序
+  （**决策面在链的第 5 层，前面任一层短路就轮不到它**）⇒ 再次印证
+  **「指标早读早下结论」是错法**。
+
+⇒ **推论（可复用）**：多人共用一个工作区时，**「发版」这个动作本身需要一个
+「干净构建源」**。`git worktree` 比 stash/切分支都安全——**不碰别人的在途改动**，
+也不动主工作区的状态。⇒ 纪律落点：发版前先问一句「**这次构建读的源码，是谁的工作区状态？**」
+
+### 8.96 本轮（2026-10-27 17:00–17:40）：**外部接入面在 215 上生产 + 两处接入引导**（批次四百五十四）
+
+> 起点是用户一句「能不能把工作流变成外部嵌入网页的小气泡、让其他人容易弄、页面上给个引导」。
+> ⇒ 盘完发现：**这个能力批次四百五十一就做出来了**（`internal/extapi` + 挂件 + 演示页 +
+> Go SDK），但**缺省硬关、零曝光、没上过生产** ⇒ 本轮的工作不是「造能力」，而是
+> **① 把它开起来并放到公网路径上 ② 修两个让它「看着正常、实际半残」的缺陷
+> ③ 把「让其他人容易弄」这件事做成两页引导**。
+
+#### 8.96.1 三个决策（用户拍板）
+
+| 决策 | 取值 | 依据 |
+|---|---|---|
+| 对外暴露形态 | **走现有域名 `https://bianque.kylin.me/extapi/`**（1Panel nginx 加 location，TLS 已在该站点上） | token 是 bearer 凭据 ⇒ 明文 HTTP 等于裸奔；而 extapi 缺省只听回环，不适合直接开端口 |
+| token 策略 | **单一共享 token** | 最快；代价是**无法单独吊销某个接入方**（换发即全量换发）——写进控制台页的治理红线 |
+| 引导页形态 | **两者都要**：接入方演示页 + 控制台管理员页 | 接入方要「复制即用」，管理员要「知道怎么开、怎么登记来源」 |
+
+#### 8.96.2 ⭐ 修掉两个「看着正常、实际半残」的缺陷（都是**静默失效**）
+
+**① `/widget.css` 漏免鉴权 ⇒ 挂件在外部页上无样式裸奔**
+
+- 根因：挂件的样式表是 `<link>` 加载的（**不带 Authorization 头**）⇒ 它必须在免鉴权面；
+  而白名单是手写的 `switch`（`"/" / "/widget.js" / "/favicon.ico"`）⇒ **`/widget.css` 漏了**
+  ⇒ 401 ⇒ 挂件脚本照跑、样式表被拒 ⇒ **「一个没有样式的小气泡」**。
+- 失效形态极隐蔽：**没有任何错误码**（401 是「正常」的未授权），只是**看起来很破**。
+- 当时的用例**也漏了**：只钉了 `/widget.js` 与 `/`，没钉 `/widget.css` ⇒ 用例是「真的绿着的假覆盖」。
+- 修法：**免鉴权清单改为从 `assets/` 目录派生**（`assetsRouteOf` + `publicAssetPaths`）
+  ⇒ **新增静态件忘了登记不可能发生**；配套结构性守卫
+  `TestAssetsHavePublicRoutes`（assets 里每个静态件都必须有免鉴权路由，且无 token 时必须 200）
+  + `TestPublicAssetPathsDerived`（清单必须派生、数据面绝不能进白名单）。
+  **反向验证已做**（变异「让 css 派生为空」⇒ 红 ⇒ 还原 ⇒ 绿）。
+
+**② 演示页内联脚本被字面量 `</script>` 截断 ⇒ 整页 JS 死、交互全无**
+
+- 现象（本轮浏览器实弹）：演示页 **HTML 正常渲染**（三步向导、卡片、按钮都在），
+  但**点「保存并试一下」毫无反应**（origin/apibase 停在「—」、工作流清单永远空白）
+  ⇒ 控制台 `Uncaught SyntaxError: Invalid or unexpected token`。
+- 根因：**HTML 的 script 块按「第一个字面量 `</script>`」结束** ⇒ 片段模板里的
+  `"</script>"`（哪怕在 JS 字符串里）把脚本**截断**。旧版写的是 `<\/script>`（安全），
+  **本轮重写时改回字面量 ⇒ 踩坑**（我自己写的注释里还嵌了一个字面量，被守卫当场抓住）。
+- 失效形态隐蔽度**比 ① 还高**：无 HTTP 错误、无 5xx、无控制台外的任何信号，
+  **页面看着完全正常，只是「点了没反应」**。
+- 修法：片段模板改回 `<\/script>`（JS 语义相同，HTML 解析器看不见）。
+- 守卫：`TestDemoInlineScriptParseable` —— 内联脚本体内不得出现字面量 `</script>`、
+  整页 `</script>` 计数必须为 1、片段模板必须用转义写法。
+  **反向验证已做**（改回字面量 ⇒ 红 ⇒ 还原 ⇒ 绿）。
+- ⭐ **可复用纪律**：**任何「用字符串拼一段 HTML 片段」的地方（演示页/文档生成/邮件模板），
+  都要钉一条「字面量闭合标签」守卫**——这是浏览器端最经典的一类静默失效，
+  且**静态资源检查、go test、单测全绿都拦不住它**（它只在真实浏览器里炸）。
+
+#### 8.96.3 两处引导页（用户要的「引导」落成两页，读者不同）
+
+| 页面 | 给谁 | 形态 | 关键设计 |
+|---|---|---|---|
+| **接入演示页** `https://bianque.kylin.me/extapi/` | 接入方（拿到 token 的人） | 独立 HTML（extapi 自带） | ① 填 token（只存本机 localStorage）② **告诉你该去登记哪个 origin**（把你的站点 origin 和扁鹊基址都摆出来）③ **实时列出平台上可用的工作流**（带 token 调 `/v1/workflows`，点一条即选中并写进片段）④ 复制**绝对 URL** 的嵌入片段 |
+| **控制台「外部接入」页**（设置 → 集成 → 外部接入） | 管理员（我们自己） | 控制台内（React 组件） | ① 探活（这个面开没开）② 三步向导 ③ **可复制的 conf 片段**与嵌入片段 ④ 治理红线（机器身份 / 钉 plan / token 保管 / 换发即全量） |
+
+**两处设计取舍（都写进了代码注释）**：
+
+- **演示页的基址从「本页自身位置」推导**（`location.pathname`）⇒ 挂在任意路径前缀下都成立
+  （`/extapi/` 或 `/`），**不再写死根相对路径**（旧版写死 `/widget.js` ⇒ 挂到子路径下必 404）。
+- **控制台页**只做「探活 + 向导」，**不回显 token、不做运行统计**：
+  token 是 bearer 凭据，前端回显 = 进浏览器历史/日志/截图；运行统计要主服务面加聚合端点
+  （改 IDL + 生成 wire 类型），而它会把 token 明文带到前端——**不该带**。
+  探活刻意用 **HEAD 打公开静态件**（不是 `/v1/meta`）：`/v1/meta` 要 token ⇒ 401 会触发
+  控制台的**全局登录框**（client.ts 的 `throwIfUnauthorized`）⇒ **一次无害的探测把用户弹到
+  登录框，是最坏的探活设计**。
+  ⭐ **推论**：探「一个可能没开的独立服务」时，**别用需要鉴权的端点去探**。
+
+#### 8.96.4 215 的暴露形态（为什么上游是「宿主 IP + 已发布端口」）
+
+```
+compose: bianque 服务发布 8990:8990（默认不发布 ⇒ 缺省硬关时就不该有端口）
+conf:    ext_api.addr = "0.0.0.0:8990"（容器内绑回环 ⇒ docker 端口转发进不去）
+nginx:   location ^~ /extapi/ { proxy_pass http://10.44.129.215:8990/; ... }
+```
+
+三条「为什么」都是实测撞出来的：
+
+1. **为什么不能写 `127.0.0.1:8990`**：那是 **nginx 容器自己的**回环（1Panel openresty 跑在
+   容器里、host 网络），宿主的回环它够不着 ⇒ 实测 nginx 容器 → 宿主 `127.0.0.1:8990` 不通。
+2. **为什么不能写容器 IP（`172.25.0.2`）**：容器 IP 随 recreate 变（本次发版就 recreate 过一次）
+   ⇒ 不能写进配置文件。
+3. **为什么写宿主 IP + 已发布端口**：这正是既有 `root.conf` 反代 `10.44.129.215:8900` 走的路
+   （实测 nginx 容器 → 宿主 `:8900` HTTP 200 ✓）。
+
+⭐ **SSE 三件套**（少一条就会「能发消息但正文一次性蹦出来」）：
+`proxy_buffering off` + `proxy_cache off` + 长 `proxy_read_timeout`（3600s）——
+nginx 默认**缓冲响应** ⇒ SSE 的增量正文要等缓冲满/超时才吐出来 ⇒ 流式退化成一次性。
+
+**暴露面自评**：数据面 `/v1/*` 全部要 Bearer token；公开的只有挂件静态件（不含任何凭据）；
+CORS 缺省不放行（`allowed_origins` 空 ⇒ 跨源嵌入须逐个登记接入方 origin）。
+
+#### 8.96.5 验收（逐条实测，不是「容器起来了」）
+
+| 项 | 结果 |
+|---|---|
+| 版本 | `ec7b164a`（脚本健康闸四绿 + 独立复核） |
+| extapi 监听 | `0.0.0.0:8990` ✓，启动日志「外部接入面已开启，监听 0.0.0.0:8990」 |
+| 静态件（免鉴权） | `/widget.js` 200、`/widget.css` **200**（缺陷①的修复在生产上验到了）、`/` 200 |
+| 数据面 | `/v1/meta` 无 token **401** / 带 token **200** ✓ |
+| 经 nginx 公开路径 | `https://bianque.kylin.me/extapi/` 下 widget.js / widget.css / 演示页 全 200；`/v1/meta` 无 token 401 ✓ |
+| 工作流清单 | 带 token 返回**真实工作流**（106 K8s 每日健康巡检 / 主机巡检 / 数据库例检链…）直连与公开路径一致 ✓ |
+| 浏览器实弹 | 演示页三步向导渲染正常；**清空 localStorage 的首次接入流程**（填 token ⇒ 列出 9 条真实工作流 ⇒ 挂件挂载 ⇒ 右下角气泡出现 ⇒ 点开面板）✓ |
+| 挂件样式 | 面板有完整样式（品牌色/圆角/明暗双套）⇒ **缺陷①的修复在真浏览器里验到了**（`<link>` 指向 `/widget.css`，无 401） |
+| 消息往返 | 在气泡里发消息 ⇒ 建出真实会话 `sess-1027-tggzh4t9`（workflow=`bq215-exec-probe`）⇒ SSE 推来 `turn_started` / `step_finished(probe_host succeeded)` / `step_finished(compliance/change-control failed)` 帧 ✓ |
+| 治理口径 | 该运行停在 **`waiting_approval`**（execute 节点等人在控制台批）⇒ **policy=plan 在真实链路上生效**（外部程序无审批面 ⇒ 改动类动作必须回控制台） |
+| 控制台页 | 设置 → 集成 → 外部接入：菜单项在位、状态徽标/公开基址/探活行/三步向导/conf 片段可复制 ✓ |
+
+#### 8.96.6 三条可复用纪律
+
+1. **「配了/开了」不等于「能用」**：外部接入面这三个缺陷（样式表 401、脚本截断、
+   片段根相对）**没有一条会抛 HTTP 错误**，全是「看起来在、其实不工作」。
+   ⇒ **外部接入面这类「给别人的页面用」的能力，验收必须用真浏览器点一遍**，
+   不能只看接口 200。
+2. **结构性守卫优先于逐条枚举**：缺陷①的根因是「手写白名单 + 逐条用例」；
+   改成「**从目录派生 + 守卫判据打在目录内容上**」⇒ 同类问题一次根除。
+3. **探活别用需要鉴权的端点**：`/v1/meta` 无 token ⇒ 401 ⇒ 控制台全局登录框被弹出
+   ⇒ 用**公开静态件 + HEAD** 探，状态码足够、还不惊动鉴权面。
+
+#### 8.96.7 后补的第三个缺陷 + 两处「会坑到人」的物料修正
+
+**第三个缺陷（同样是「静默半残」，在浏览器实弹里现形）**：
+演示页「token 错了就把配置卡藏起来」——填错 token ⇒ 挂件照挂、面板里报「工作流读取失败
+（HTTP 401）」，而**接入 token 的卡片已经被 `hide` 掉了** ⇒ 用户既看不到错在哪、也改不了
+token（挂件在**挂载时**就把 token 固定住了）⇒ 只能刷新页面重来。
+⇒ 修法：**先确认 token 有效（工作流清单读得出来）再挂载挂件**；失败时保留配置卡 + 可读的
+错误；已挂载且 token 变了 ⇒ 存新 token 后自动刷新页面重挂。
+
+**两处「会坑到人」的物料**（控制台页给出、接入方会照抄的东西）：
+
+| 物料 | 原写法 | 坑 | 已改为 |
+|---|---|---|---|
+| conf 片段 | `addr: "127.0.0.1:8990"` | 与生产实际不符（compose 发布了 8990 ⇒ docker 端口转发进的是**容器网卡** ⇒ 绑回环收不到）⇒ 管理员照抄就把接入面配废 | `0.0.0.0:8990` + 写清原因 |
+| 嵌入片段 | `data-api="…/extapi/"`（带尾斜杠） | 拼出的路径成 `/extapi//v1/...` ⇒ 服务端 Go mux 触发路径清理 **301** ⇒ 浏览器把 **POST 降级成 GET** ⇒ 症状是「气泡能开、消息发不出去」 | 不带尾斜杠；片段拼装抽到 `api/extapi.ts` 的 `extapiEmbedSnippet()` 并加 vitest（4 条） |
+
+⭐ **可复用纪律**：**「给人照抄的东西」和「给人看的说明」是两种产物，判据不一样**——
+说明写错了人会来问；物料写错了**没人会来问**（挂不上就是挂不上）。
+⇒ 凡是**会被复制/粘贴出去的字符串**（嵌入片段、conf 片段、命令行、curl），
+都要抽成**可单测的函数**并钉住断言（本次：`extapiEmbedSnippet()` + 4 条 vitest）。
+
+#### 8.96.8 本轮四道结构性守卫（都有反向验证）
+
+| 守卫 | 打在什么量上 | 变异（改坏）会不会红 |
+|---|---|---|
+| `TestAssetsHavePublicRoutes` | **assets 目录的内容**（不是手写白名单） | ✅ 红 |
+| `TestPublicAssetPathsDerived` | 派生关系本身 + 数据面绝不在白名单 | ✅ 红 |
+| `TestDemoInlineScriptParseable` | 内联脚本体内的字面量 `</script>` + 整页计数 | ✅ 红 |
+| `extapi.test.ts`（4 条 vitest） | **真正拼出来的片段字符串** | ✅ 红 |
+
+⇒ 共同点：**判据都打在「真正被读取的那个量」上**，而不是打在「我们以为的规则」上。
+
+#### 8.96.9 入口形态调整（用户反馈）：从「设置页一个入口」改成「工作流页逐条入口」
+
+用户看完第一版后提的：「是不是应该嵌入现在的工作流页面里面，然后进行工作流外部嵌入的一个按钮，
+进行对应的交互」——**方向对，且比第一版合理**。改法与理由：
+
+1. **入口下沉到工作流页**：工作流列表的**操作列**加「嵌入」按钮 ⇒ 弹窗直接给出
+   **这一条**工作流的嵌入片段（已带 `data-workflow=<slug>`）+ 一键「试一试」
+   （带 `?workflow=` 打开接入演示页并预选）+ 三条「嵌入前要确认」项。
+   ⇒ 理由：被嵌入的**就是这条工作流** ⇒ 「哪条工作流 / 给谁 / 怎么嵌」是**同一次决策**；
+   放在设置页里，管理员要先「记住 slug → 去设置页 → 手工拼片段」，中间任何一步断了
+   就是「复制出去挂不上」⇒ 而挂不上**没人会来问**（见 8.96.7 物料纪律）。
+2. **设置页保留为「全局面」**（要不要开 / token / 来源登记），并回链到工作流页入口
+   ⇒ 两页分工：**一个管全局开关与凭据，一个管这一条**；不合并（合并会让设置页
+   被逐条入口淹没，也会让工作流页承担凭据面）。
+3. ⭐ **硬口径：团队私有链对外不可见 ⇒ 按钮直接禁用**。服务端 `ChainSvc.List` 对
+   非 admin viewer 用 `TeamRowsVisible` 过滤团队行 ⇒ 机器身份只看得到
+   **平台全局链 + 包声明链**。若给团队私有链也生成片段：接入方的工作流选择器里
+   **根本没有这一条**、启动运行也会被拒 ⇒ **在生成侧挡住**，而不是给一个
+   「看起来能用、必然失败」的片段（判据：`utils/extapiEmbed.ts` + 2 条 vitest，
+   与服务端同一份口径）。
+4. **演示页支持 `?workflow=` 预选** ⇒ 「试一试」直达那一条；
+   同时启动路径改为**校验 token 通过后才挂载挂件**（原先先挂载再校验 ⇒ 半残挂件先行）。
+
+### 8.97 本轮（2026-10-28 09:15–10:40）：**控制台运维工作台：停靠面板 + 运行轨迹 + 页面终端 + 工作区 + 改动 diff**（批次四百五十五）
+
+> 起点是用户一句「拉下 tencent-octop 代码，学习他的页面终端、运行轨迹、修改文件、
+> 工作区展示那块布局」，随后「全部都规划弄，落文档，写台账，然后进行」。
+> ⇒ 本轮先做**对标侦察 + 落文档 + 落台账**，再按阶段实施。
+>
+> ⚠️ 批次号：**四百五十四已被 §8.96 占用**（2026-10-27「外部接入面在 215 上
+> 生产」批次，其 BATCHES.md 条目尚未落库）⇒ 本批取 **四百五十五**。
+> **纪律**：多会话并行共用 master，**领号前必须同时查台账与 BATCHES.md**
+> （只查 BATCHES.md 会漏掉「台账已用、批次表未登记」的号）。
+
+#### 8.97.1 对标侦察：Octop 四块能力的实读结论（**含三条「它也没有」的缺口**）
+
+Octop 源码已克隆到 `/Users/zhangyi/my_project/Octop`（`TencentCloud/Octop`，MIT；
+Python/FastAPI 后端 + `dashboard/` React18+TS+Vite+antd 前端）。三路只读侦察 +
+主会话复核，结论如下（**关键项均已实读复核，非仅信侦察报告**）：
+
+1. **四块不在同一页面，靠三层布局宿主串起来**：`MainLayout`（keep-alive 手动
+   挂载，路由 `element: null` 不进 React Router 树）→ `Workbench`（browser/
+   terminal 并列 tab）→ Chat 页右侧 `ChatDock`（files/workspace/browser/terminal/
+   knowledge/toolUi **7 种 tab**，可 right/bottom/popup 三模式）。
+   ⇒ **最关键的认知**：终端/工作区/文件/浏览器是**同一面板体系的不同 tab**，
+   不是四个页面各塞一块。
+2. **页面终端三层零重叠**：`Terminal/index.tsx`（壳）→ `TerminalView.tsx`
+   （xterm 渲染层，**完全不知道 WebSocket 存在**）→ `useTerminal.ts`（会话层，
+   进程级单例 store + `useSyncExternalStore`）。硬证据：`RemoteAndroid/AdbShellPanel`
+   复用同一个 `TerminalView` 只换传输层 ⇒ 分层是真的。
+3. **运行轨迹六件套**：`TrajectoryDrawer`（唯一状态持有者）→ Toolbar / Timeline
+   （三泳道）/ Ledger / Inspector / MetricsBar；数据源是 `trajectory_events`
+   表 + SSE 增量（**REST 一次性 + SSE**，不是 WS、不是轮询）。
+   值得抄的是 `useTrajectorySession` 的**代数值守卫**（`sessionGenRef` 单调递增，
+   异步回调先比对代数再丢弃）⇒ 切线程与在途请求彻底解耦。
+4. ⭐ **Octop 自身的三处缺口（本批不能照抄成「范式」）**：
+   - **无 diff 视图**：`package.json` 无任何 diff 库、全仓无 `DiffEditor`
+     ⇒「改了文件」只是路径清单（`edited_files` → dock 的 files tab），**用户
+     看不到改了什么**。
+   - **工作区树不随 Agent 写文件自动刷新**：全仓 `workspace_changed` /
+     `file_changed` / `files_changed` **0 命中**（无 SSE、无轮询、无失效信号）
+     ⇒ agent 写完文件必须手动点刷新才出现在树里。
+   - **轨迹时间轴默认是瀑布图不是真时间轴**：`duration` 模式下 `cursor = end`
+     累加 ⇒ span **永不重叠**；且**时长是按 payload 体积估算的**
+     （assistant = `120 + size*2` ms），**不是测量** ⇒ 不可当性能数据。
+     utils 里已有用真实 `ts` 的 `"actual"` 并发模式，**但 Drawer 从不暴露**
+     （`mode = durationOn ? "duration" : "sequence"`）。
+5. ⭐ **Octop 的终端输出有 CJK 乱码缺陷**：服务端逐块独立
+   `data.decode("utf-8", errors="replace")`（`terminal.py:360`），**全仓无增量
+   解码器** ⇒ 3 字节 CJK 字符被读边界切开就变 `U+FFFD`。
+   ⇒ 本仓实现必须用增量解码器 + 单测钉住。
+6. **另两条必须避开的**：Autopilot 超时被静默吞掉（i18n 有 `autopilotTimeout`
+   文案但**全仓零引用**＝有文案没实现）；Autopilot **无人值守执行 LLM 生成的
+   命令**（无确认、无审批、无 dry-run）。
+
+#### 8.97.2 ⭐ 落点决策：形态照 Octop，落点改扁鹊（用户拍板三项全要）
+
+Octop 的终端/工作区是**本机**语义，扁鹊是**远程诊断**平台（专家跑在目标主机上）。
+三个决策点由用户拍板：**终端本机先做、目标主机后续；工作区远端树 + 产物区
+两个子视图；diff 两侧都做**。据此定的分期与判据：
+
+| 阶段 | 内容 | 后端改动 |
+|---|---|---|
+| 一 | 停靠面板骨架（宿主 + 4 个空壳 tab） | 无 |
+| 二 | 运行轨迹（时间轴 + 账本 + 检视 + 指标条） | **无**（复用已有事件流） |
+| 三 | 页面终端·本机 PTY | 新模块 `internal/terminal` |
+| 四 | 页面终端·目标主机 SSH | 同上（复用 terminalx 会话池 + 危险命令闸门） |
+| 五 | 工作区（远端树 + 产物区） | 新端点（走 terminalx `file_manager`） |
+| 六 | 改动 diff（artifact 版本 + 目标机文件改动） | 目标机改动需留痕 |
+
+#### 8.97.3 ⭐ 扁鹊侧地基盘点：**比预期好，阶段二可以零新端点**
+
+对标前先盘本仓（否则会照抄 Octop 形态而重复造已有能力）：
+
+1. **事件流已完备** ⇒ 阶段二**零新端点**：`GET /api/v1/sessions/{id}/events
+   ?format=json&after={cursor}&limit=500`（回填，`EVENT_PAGE_SIZE=500`、
+   `EVENT_PAGE_CAP=10`）+ SSE `/events`（`?after=` 续传 + 指数退避重连
+   1s→8s 封顶）。`web/src/hooks/useSessionEvents.ts` 已在消费。
+   ⇒ **轨迹与对话流必须同源同游标**（否则出现「对话里已见工具调用、轨迹里还
+   没有」的双源不一致）⇒ 轨迹面板订阅 `sessionStore` 已有事件，**不自建流**。
+2. **事件面比 Octop 的 trajectory 还丰富**：`bq_event` 既有 step 生命周期
+   （`step_started`/`step_finished`，含 `latency_ms`）也有审批
+   （`approval_requested`/`decided`/`expired`）、链节点拓扑
+   （`chain_node`/`chain_graph_*`）、`tool_call`/`tool_result`（带 `CallID` 可配对）、
+   `llm_usage`/`model_fallback`/`todo_updated` ⇒ 轨迹的 kind 分类直接落在
+   已有事件类型上，**不需要新事件类型**（除阶段五的 `workspace_changed`）。
+3. **SSH 侧能力已齐**：`tools/servers/terminalx` 有**会话池**（`pool.go`，TTL
+   1800s）、**危险命令闸门**（`safety.go`/`safety_rules.go`）、**审计**
+   （`audit.go`）、**`file_manager`**（read/write/delete/list/chmod，写走
+   `printf %s '<base64>' | base64 -d > path` 的 stdin 编码）⇒ 阶段四/五
+   **不重写 SSH**。
+4. **`ls -la` 长格式解析器已存在**：`tools/servers/securityx/parsers/complex.go`
+   的 `ParseLSLong` ⇒ 远端文件树不重写解析。
+5. **产物面端点已存在**：`idl/artifact.thrift` 有 `ListSessionArtifacts` /
+   `DownloadArtifact`（按 version 取）⇒ 产物区与 artifact 版本 diff **零新增 IDL**。
+6. **WS 依赖已在**：`github.com/gorilla/websocket v1.5.3` 已是直接依赖
+   （企微通道在用）⇒ 阶段三/四**不引入新的 WS 依赖**。
+7. ⭐ **架构红线对阶段四有实质影响**：`internal/service` 若直接 import
+   `tools/sshx` 会形成 service→tools 的反向链（`tools` 未登记为 policy 模块，
+   门禁看不见 ⇒ **隐性债**）。⇒ 正解是终端能力收口在 `internal/service/terminal`
+   （经 `mcpclient` 调 terminalx 的 MCP 工具，与 `hostdiag` 探针同款），
+   **不直接 import `tools/sshx`**。本机 PTY 则是独立模块 `internal/terminal`
+   （PTY fd / WS 连接是**系统资源面**，且**缺省硬关**——独立成模块让
+   「关掉它」在装配面一眼可见）。
+
+#### 8.97.4 落文档
+
+- 新增 `docs/CONSOLE_WORKBENCH_DESIGN.md`（实现契约，非愿望清单）：总体架构、
+  四阶段行为契约、投影模型、WS 帧协议、**Octop 三个缺陷的修法**、policy 登记
+  清单、**明确不做的事**（照抄 duration 瀑布轴 / 照抄无 diff 路径清单 / 照抄
+  逐块 UTF-8 解码 / 照抄 Autopilot 无人值守 / 把工作区做成本机目录 / 引入前端
+  diff 库）。
+- 新增 policy 登记项（`terminal` 模块 + `web-fetch-client-only` 的 WS 豁免
+  面 + 拆除条件）——**先改 policy 再写代码**。
+
+#### 8.97.5 本轮纪律复述（写下来防重复踩）
+
+1. **侦察结论必须实读复核**：本轮对「Octop 无 diff」「工作区无刷新信号」
+   「duration 是瀑布图」「逐块 UTF-8 解码」「`actual` 模式未暴露」五项**逐条
+   实跑复核**（`grep` + `sed` 看源码）才写进台账 ⇒ 子代理产出是**线索**，
+   「确实有问题」这一步必须自己给。
+2. **照抄前先盘自己的地基**：扁鹊已有事件流 / SSH 会话池 / `ls -la` 解析器 /
+   artifact 端点 / WS 依赖 ⇒ 阶段二**零新端点**。**不盘就照抄＝重复造轮子
+   且引入反向依赖**（service→tools 是门禁看不见的隐性债）。
+3. **领号要同时查两处**：台账 + BATCHES.md。只查后者会撞上「台账已用、
+   批次表未登记」的号（本轮实测：四百五十四正是这种状态）。
+
+
+#### 8.97.6 阶段一 + 阶段二实况（已落地并过门禁）
+
+**阶段一（停靠面板骨架）**——新增 `web/src/components/workbench/`（宿主 + 4 个
+tab 壳 + 拖拽 hook + 空态壳）、`web/src/store/workbenchStore.ts`（zustand 状态：
+开关/位置/尺寸/tab 集合 + localStorage 落盘）、`web/src/styles.css` 工作台样式段；
+改 `web/src/App.tsx`（会话页挂 `WorkbenchDock`）与 `web/src/components/session/
+SessionHeader.tsx`（**工作台入口按钮**）。
+
+- ⭐ **入口位置纪律落地**：入口放在**会话头**（被操作的对象旁边），不做全局入口、
+  不收进设置页——终端/轨迹/工作区/改动全是**这个会话的上下文**。
+- ⭐ **状态用 zustand 而非组件内 state**：会话头的按钮与面板本体是两处不相邻的
+  组件，必须共享同一份开关状态（house style：同 sessionStore/assetNavStore）。
+- ⭐ **拖拽期绕过 React**：resize 时直接改面板 DOM 的 `style.width/height`，
+  pointerup 才进 state + 落盘（否则每次 pointermove 重渲染整棵会话树——树里有
+  markdown 预览、iframe、图表）。拖拽期给面板打 `data-dock-resizing="1"`
+  供后续 Monaco/预览冻结用。
+- ⭐ **移动端强制 bottom 但不写持久化**（`forceMode` vs `setMode` 分离）：移动端
+  强制底栏是**布局事实**不是用户偏好，回桌面端仍按用户上次选的 right 走。
+- **判据**：`web/src/store/workbenchStore.test.ts` 7 条（尺寸夹取/非法值回落/
+  tab 增删/关到空不塌/forceMode 不写盘/commitSize 落盘/setOpen 落盘），
+  **变异 2/2 全杀**（① forceMode 改成写持久化 ⇒ 红；② clampDockSize 去掉下限 ⇒
+  红 2 条），还原复绿。
+
+**阶段二（运行轨迹）**——新增 `web/src/components/workbench/trajectory/`：
+`trajectoryModel.ts`（判定面单源）+ `TrajectoryTimeline/Ledger/Inspector/
+MetricsBar.tsx` 四件套；`tabs/TrajectoryTab.tsx` 组装。
+
+- ⭐ **零新后端端点**：数据源是 `sessionStore.events`（左侧时间线消费的**同一份**
+  事件）⇒ **轨迹与对话流同源同游标**，不会出「对话里已见工具调用、轨迹里还没
+  有」的双源不一致。REST 回填（`/sessions/{id}/events?format=json&after=`）与
+  SSE 增量（`?after=` 续传 + 退避重连）**本仓早已有**（`useSessionEvents`）。
+- ⭐ **两处刻意不抄 octop**：① **真时间轴**——横轴=实测时刻、span 宽=实测
+  `latency_ms`，**没有实测耗时就不画宽度，绝不按 payload 体积估算**（octop 的
+  duration 模式时长是编的，不可当性能数据）；② **tool_call/tool_result 按
+  `call_id` 合成一行**（账本里工具名与结果分开两行会让人看不清「调用了几次」），
+  `call_id` 缺失时**不合并**（错配比不分更坏）。
+- ⭐ **账本虚拟滚动**：octop 的账本零虚拟化 + 每帧全量重算（其性能热点）⇒ 本仓
+  用定高行 + 视口窗口化（overscan 8）。
+- ⭐ **指标口径单源**（`aggregateMetrics` 一处算）：「环节」= distinct step_id
+  数（**不是**事件总数——octop 同屏两种口径会让人对不上数）；「轮次」= 输入
+  事件数；「工具调用」= 调用事件数。
+- ⭐ **语义色板固定**（不跟主色派生）：输入=绿/模型=蓝/环节=玫瑰（主色，承担
+  品牌感）/工具=琥珀/审批=紫/链=青/失败=红——与扁鹊既有的四色语义偏好一致。
+
+#### 8.97.7 ⭐ 又一次踩到「变异没打到点上」——判据有洞，靠变异才发现
+
+轨迹模型首轮 9 条判据，跑三处变异：合并（红）/ 步骤口径（红）/ **「无实测耗时
+按体积估算」（绿——变异存活）**。
+
+- **根因**：我的变异改在 `tool_result` 分支（`durationMs = num(latency_ms) ?? …`），
+  而那条测试只造了「**没有** tool_result」的用例 ⇒ 被变异的行**根本没被执行** ⇒
+  变异存活不是判据弱，是**判据没覆盖那个分支**。
+- **修法**：补两条打在该分支上的用例——「tool_result 缺 latency_ms ⇒ 耗时不估算」
+  与「step_finished 缺 latency_ms ⇒ 耗时不估算」。补后重放：**两处变异皆红**，
+  11 条全绿。
+- ⭐ **纪律再确认（与批次二百九十四同源）**：**变异必须打在「判据真正读取的量」
+  上**。「变异存活」的第一解释不是「判据没用」，而是「**判据没覆盖那条路径**」——
+  两者处置完全不同（前者要改判据，后者要改实现）。本轮若省掉这次变异，
+  就会带着一个「保证不估算时长、实际却在估算」的实现进生产。
+
+#### 8.97.8 阶段三实况：页面终端·本机 PTY（已落地并过门禁 + 真链路实跑）
+
+**后端**：新增模块 `internal/terminal`（policy 已登记 `id: terminal`，
+`requires: [auth, ext:github.com/oekit]`——外部叶子包 hertz / hertz-contrib/websocket /
+creack/pty 按本文件既有口径**默认放行**，不扩受管面：hertz 是横切全仓的基础设施
+（auth/accesslog/console 都在用），扩进来会牵动四个模块的 requires）。
+新增配置段 `console.terminal`（**enabled 缺省 false = 缺省硬关**，配置齐即激活的纪律
+不适用于「把服务端 shell 交出去」这件事）；新增能力词 `console.terminal`
+（**admin 专属**，且列入写类能力词表——shell 权限按定义就是写类能力，不入表会让
+「只读档 = 能力集不含任一写类能力」这条派生式漏掉它）。
+
+- ⭐ **一次性票据而不是「JWT 塞 URL」**：浏览器的 WS 握手带不了 Authorization 头，
+  octop 的做法是把长期令牌放进 query（`useTerminal.ts` 的 `params.set("token", …)`）
+  ——那会落进访问日志与代理日志。本仓改为：前端先经**正常 Bearer 鉴权**换一张 60s
+  的一次性票（`GET /api/v1/console/terminal/ticket`，角色闸在此），WS 握手只带票，
+  **用过即焚**（进程内票据存储；票据只活 60s，重启即失效可接受）。
+  ⇒ 抓到 URL 的人也用不了那张票；且访问日志只记 path 不记 query，票据不落库。
+- ⭐ **WS 端点刻意不放 /api/v1 下**（挂 `/console/terminal/ws`）：挂在 /api/ 下会被
+  auth 中间件当匿名请求拒掉（浏览器 WS 带不了 Bearer 头）⇒ 票据方案让 WS 端点
+  自带凭证。端点**恒注册**（缺省时返回明确 403「未开启」而不是 404——404 会让人
+  以为是路径写错）。
+- ⭐ **UTF-8 增量解码器**（`internal/terminal/utf8stream.go`）：保留被读边界切开的
+  不完整尾字节等下一块补齐，只有真正非法的字节才吐 `U+FFFD`。
+  这是**明确不抄 octop 的缺陷**（其服务端逐块独立 `decode("utf-8", errors="replace")`、
+  全仓无增量解码器 ⇒ 3 字节 CJK 字符被切开即乱码）。
+- 分层照 octop 最值得抄的一条：渲染层（`TerminalView.tsx`）**完全不知道 WebSocket
+  存在**——只认 onInput/onResize/onReady ⇒ 传输层换成本机 PTY / 目标主机 SSH 时
+  渲染层零改动（阶段四即靠这条）。
+- 两个 xterm 实测坑都处理了：ResizeObserver 里**显式跳过宽高为 0**（父容器
+  display:none 时 fit 会把终端压成 1 行）+ 激活时 **80ms 延迟重 fit**。
+
+**前端**：新增 `web/src/api/terminal.ts`（票据 + WS URL，收在 api/ 目录让「传输面
+集中在 api/」成立）、`components/workbench/terminal/{TerminalView,useTerminalSession}.ts`、
+`tabs/TerminalTab.tsx`；npm 依赖 `@xterm/xterm@6.0.0` + `@xterm/addon-fit@0.11.0`
+（最新发布版，禁 replace）；Go 依赖 `github.com/creack/pty@v1.1.24`（最新发布版）+
+`github.com/hertz-contrib/websocket@v0.0.1`（**仓内已有**，从间接升为直接）。
+
+**⭐ 端到端集成测试抓到一个「编译通过也会崩」的真缺陷**：
+新写 `internal/terminal/integration_test.go`——**真起 hertz + 真连 WebSocket + 真 PTY**
+（「编译通过」不等于「链路通」：协议帧字段名对不上、票据时序错、PTY 尺寸不对，只有
+真跑才显形）。实弹结果：**第一个用例通过**（换票→WS→PTY→`echo BQ_TERM_OK`→收到
+输出），但**连跑时 panic**（单跑通过 ⇒ 时序依赖）。
+panic 栈显示：WS 连接已关闭后，**PTY 输出泵仍在写已关闭的连接** ⇒ goroutine 里
+panic = **整进程崩**（不只是这条连接挂掉）。
+修法：写面加 `closed` 原子闸 + `recover` 兜底（网络写面任何异常都不能带崩进程）；
+断开即封口，此后所有写丢弃。修后 **12/12 绿 + 连跑 5 次绿 + `-race` 绿**。
+⇒ ⭐ **纪律**：单跑绿 ≠ 绿；**连跑与竞态检测**才暴露时序依赖的缺陷。
+
+**判据**：`internal/terminal/terminal_test.go` 12 条（含 3 条端到端）。
+**变异 3/3 全杀**：① 改回 octop 的逐块独立解码 ⇒ 跨块/逐字节两条红；
+② 票据去掉「用过即焚」 ⇒ 红；③ 会话上限闸去掉 ⇒ 红。
+⚠️ 变异一**首轮存活**——因为测试把 3 字节 CJK 切在**第 3 字节**（恰是完整 rune
+边界 ⇒ 切完仍合法 ⇒ 测不到跨界场景）；改为切在第 1/2 字节后变异被杀。
+**又一次「变异打偏」**：切点落在字符边界上，判据是空的。
+
+**门禁**：architecture-check ✅（新模块登记）· rbac-check ✅（25 条能力词全部有生产
+消费点）· config-ref ✅（新配置段已进 docs/CONFIG_REFERENCE.md）· 全量 go test 零失败 ·
+前端 vitest 108 文件 800 测试绿 · eslint 0 error · tsc 通过 · **console-build + go build
+成对**通过。
+
+#### 8.97.9 阶段五 / 阶段六实况：工作区产物区 + 改动 diff（部分落地）
+
+**已落地**：
+- **工作区·产物区子视图**（`tabs/WorkspaceTab.tsx`）：复用**已有** artifact 端点
+  （`ListSessionArtifacts`）⇒ **零新增 IDL**、零新增后端端点。
+- **改动 diff·产物版本侧**（`tabs/ChangesTab.tsx`）：选两个版本 → 取两版内容 →
+  行级差异视图（增删行着色 + 双列行号 + 增删计数）。
+  ⭐ 取内容用 `getBlob` + `blob.text()`（**不触发浏览器保存框**——`downloadArtifact`
+  走 `<a download>` 会弹框，差异视图要的是「读回来算 diff」）⇒ **不改后端契约、
+  不加 IDL 端点**。
+- ⭐ **行级 diff 自实现，不引第三方 diff 库**（依赖地板纪律：仓里不留自研重型依赖，
+  先找现成工具，找不到就自实现并把取舍写清楚）。算法 = **公共前后缀裁剪 + 中段
+  LCS 动态规划**；两侧行数超阈值（1500）时**降级为整块替换并显式标注「已降级」**
+  ——宁可给粗但正确的 diff，也不给算很久的假精确。
+- ⭐ **主判据是性质不是行数**：diff 的 equal+add 行拼起来必须**逐字等于新文本**
+  （`reconstructNew`）。「断言行数对」在「删多行/加少行」形态下会假绿；可还原
+  性质不会。
+- **判据**：`components/workbench/diff/diffLines.test.ts` 9 条；**变异 2/2 全杀**
+  ① 破坏可还原性（reconstruct 漏掉 add）⇒ 红 2 条；② 去掉降级闸 ⇒ 红。
+
+**未落地（设计已锁，施工未做）**：
+- **阶段四**：页面终端·目标主机 SSH（复用 `terminalx` 会话池 + 危险命令闸门；
+  架构红线要求收口在 `internal/service/terminal` 经 `mcpclient` 调 terminalx 的
+  MCP 工具，**不直接 import `tools/sshx`**）。
+- **阶段五·远端文件树**：需新增后端端点（走 terminalx `file_manager`；解析复用
+  `securityx` 的 `ParseLSLong`）⇒ 须先登记 IDL 再 `make idl-gen && make ts-gen` 成对跑。
+- **阶段六·目标机文件改动 diff**：需后端在 terminalx `file_manager write` 落库
+  **改前内容**（否则算不出 diff）⇒ 会改动 terminalx 既有行为，须确认不破坏其
+  schema 契约测试。
+- **阶段五·`workspace_changed` 失效信号**（补 octop 的缺口）：新增事件类型，
+  复用已有 SSE ⇒ 零新端点。
+
+#### 8.97.10 本批的落地节奏与现状小结
+
+**已落地并过门禁**：阶段一（停靠面板骨架）· 阶段二（运行轨迹）· 阶段三（本机 PTY
+终端）· 阶段五的产物区子视图 · 阶段六的产物版本 diff。
+
+**设计已锁、施工未做**：阶段四（目标主机 SSH 终端）· 阶段五的远端文件树 +
+`workspace_changed` 失效信号 · 阶段六的目标机文件改动 diff。
+
+**四块能力对 octop 的最终对照**：
+| 能力 | octop | 本仓现状 |
+|---|---|---|
+| 页面终端 | 本机 PTY（**逐块 UTF-8 解码 ⇒ CJK 乱码**） | ✅ 本机 PTY（增量解码 + 一次性票据 + admin 专属 + 缺省硬关 + 审计留痕） |
+| 运行轨迹 | 六件套抽屉；**duration 模式是瀑布图且时长是编的**；账本零虚拟化 | ✅ 真时间轴 + 虚拟滚动账本 + 单源指标口径；**与对话流同源同游标** |
+| 改动 diff | **无 diff 视图（只有路径清单）** | ✅ 产物版本 diff（自实现行级 LCS + 可还原性质判据）；目标机侧待做 |
+| 工作区 | 目录树 + 预览；**不随 Agent 写文件自动刷新** | ◐ 产物区已落地；远端树待做；**失效信号已设计**（复用 SSE，零新端点） |
+
+#### 8.97.11 阶段五实况：远端文件树（目标主机文件系统视图）已落地
+
+**新增域** `idl/workspace.thrift`（工作区域）+ 根 IDL include + 两个只读端点：
+`GET /api/v1/sessions/:session_id/workspace/files`（列目录）与
+`GET /api/v1/sessions/:session_id/workspace/file`（读文件）。前端 wire 类型由
+`make ts-gen` 生成（`web/src/types/api/workspace.ts`）。
+
+- ⭐ **新域文件须先在 `DomainOf` 登记**（`internal/tscodegen/tscodegen.go`）：
+  未登记直接跑 `make ts-gen` 会报「idl/workspace.thrift 未在 DomainOf 登记 TS 域名」——
+  这道闸的用意是**防手滑把临时 IDL 冲进前端类型面**，本轮正面撞上（先跑 ts-gen
+  被拦 ⇒ 补登记 ⇒ 重跑）。登记面只有一行，但它把「新域进入前端契约面」变成
+  一个**显式动作**而不是副作用。
+- ⭐ **执行面复用 terminal-assistant 的 `file_manager`**（经 `mcpclient` 走 MCP 协议
+  边界，**不直接 import `tools/sshx`**——那是 service→tools 的反向链，门禁看不见的
+  隐性债）。复用而非重写的理由：terminalx 已有会话池 / 危险命令闸 / 审计 /
+  ShellQuote，自己重写等于把这些安全面绕过去。
+  ⭐ **只读面只调 action=list/read**（两者在 terminalx 风险分级里是 **RiskLow**，不走
+  确认闸）；**写面不走本域**——远端写仍走 terminalx 的受审闸门（RiskMedium/High），
+  与 LLM 侧同一道闸。
+- ⭐ **ls 解析自实现**（`internal/service/workspace/lsparse.go`）：**不复用 securityx 的
+  `ParseLSLong`**——它在 `tools/servers/securityx/parsers` 下（service→tools 反向链）
+  且返回 securityx 专用的 `*KV` 键值袋；本域要的是结构化条目（前端直接渲染）。
+  切分口径：**前 8 个字段固定、其余整段是文件名**（文件名可能含空格——用
+  `strings.Fields` 整体切会把 "my report file.txt" 切两半）。
+- ⭐ **新能力词 `console.workspace`**（admin|user，**不含 viewer**）：单列而不并进
+  `platform.read`（并进去则「谁能看平台数据」与「谁能看目标机文件」塌缩成同一句，
+  安全评审问不出更细的问题）；不给 viewer（其语义是「只看平台数据，不碰运维对象」）。
+  端点**双闸**：会话可见（`sessGuard`）+ 能力词（`requirePerm`）——只加会话闸不够，
+  分享链接的访客也能看会话，但不该因此获得主机文件浏览面。
+- ⭐ **截断不吐半个字符**：按字节截后用 `utf8.DecodeLastRune` 退掉尾部不完整序列。
+  ⚠️ **第一版实现有 bug**（按「往前找起始字节」判断）⇒ **完整的多字节串也被裁掉**
+  （"扁鹊诊断" 末字节是续字节，往前碰到起始字节就误判成半个字符）——单测直接
+  抓到（"完整串不应被裁"）。修法：只有尾部**真的解不出完整 rune** 时才退字节。
+- ⭐⭐ **`hz update` 冲掉了手写路由行**（`GET /api/v1/overview/activity`）：生成器只认
+  IDL 声明 ⇒ 每次跑 `make idl-gen` 都会删掉那行。**门禁精准抓出**
+  （`TestHandWrittenRoutesRegistered` 报「手写路由未注册」）⇒ 手工补回。
+  ⭐ 这是**周期性的坑**：每次改 IDL 都会再犯一次，而它**不报错、只少一条路由**
+  （SSE 总览活动流直接 404）。补回时连注释一起恢复（注释里本就写明了这条纪律）。
+
+**判据**：`internal/service/workspace/workspace_svc_test.go` 8 条（ls 解析：基本
+字段/文件名含空格不被切半/跳过汇总行与非法行/隐藏文件标记；路径归一；UTF-8 截断；
+mime 猜测；二进制判定）。
+
+**门禁**：architecture-check ✅ · rbac-check ✅（26 条能力词全部有生产消费点）·
+api-body-types-check ✅ · 全量 go test 零失败（含 biz 层路由登记门禁）· 前端 vitest
+109 文件 809 测试绿 · eslint 0 error · tsc 通过 · **console-build + go build 成对**通过。
+
+#### 8.97.12 阶段四实况：页面终端·目标主机 SSH（交互式 shell）已落地
+
+**形态**：终端面板的目标二选一——**本机**（扁鹊服务端 PTY）/ **目标主机**
+（会话诊断目标，SSH 交互式 shell）。⭐ **渲染层零改动**：前端 `TerminalView`
+仍只认 onInput/onResize/onReady ⇒ 「渲染层不认传输层」这条分层纪律的红利兑现
+（换传输层不用碰渲染代码）。
+
+- ⭐ **交互式 shell 能力加在 `tools/sshx`**（新增 `shell.go`：`Conn.NewShell`）。
+  为什么加在那里：sshx 是本仓的 **SSH 执行内核**（terminal-assistant 的执行核心
+  就是它）。交互式会话（开 PTY + 起 shell + 改窗口大小）与它已有的「跑一条命令」
+  共用同一套连接、凭据解析、跳板/ProxyCommand/密钥认证——**另起一套等于把这些
+  全重写一遍且必然漏**（尤其跳板）。sshx 保持**零仓内导入**（叶子库 ⇒ 被
+  internal/terminal 复用不构成层级反向链）。
+- ⭐ **目标主机地址由服务端解析**（客户端只传「目标种类」）：票据签发时用
+  **依赖注入**的 HostResolver 从会话取主机（装配面在解析器里先 `CanView` 再取
+  host）⇒ **客户端不能指定任意主机**（那是横向移动面），且终端模块**不引
+  service**（依赖注入 ⇒ policy 的 requires 不必扩大）。
+- ⭐ **真协议验证**（不 mock）：`tools/sshx/shell_test.go` 在测试内起一个
+  **x/crypto/ssh 服务端**（同一套协议库），验证「开 PTY + shell 请求 + 双向
+  数据 + 窗口尺寸变更」全通。交互式 shell 的真坑全在协议细节里（pty-req 的
+  行列参数顺序、shell 请求时序、window-change 回传、stderr 是否并入 PTY），
+  mock 掉就等于没测。
+  ⚠️ 实弹踩到两点：① `ssh.RequestPty(term, h, w, modes)` 的 **h=行数、w=列数**
+  （与直觉相反）；② sshx 的配置目录**只认 `*.conf` 后缀**（平台注入的凭证文件
+  命名口径，写成 `config` 会被当「目录内无 *.conf」而回落 `~/.ssh/config`）。
+- ⭐ **stderr 刻意不单独取管道**：分配了 PTY 时对端把 stderr 并进同一 PTY ⇒
+  读 stdout 即得全部输出（与真终端一致）；若单独取 stderr 管道，交互式提示信息
+  会走另一条通道、前端只读 stdout 就会丢提示。
+- ⭐ **会话层抽象成 `shellConn`**：本机 PTY 与远端 SSH shell 是同一套会话语义
+  （Read/Write/Resize/Close）⇒ 远程实现只多一个 Resize 适配（`pty.Setsize`
+  走 ioctl TIOCSWINSZ / SSH 走 window-change）。
+
+**判据**：`tools/sshx/shell_test.go` 3 条（真 SSH 服务端：数据双向通 / 窗口尺寸
+变更 / 未连接报错）+ `internal/terminal/terminal_test.go` 新增 3 条（票据目标由
+服务端解析·客户端注入被忽略 / 远端不可达**快速失败不挂住** / 本地与远端分派）。
+
+**门禁**：architecture-check ✅（policy 备注登记 tools/sshx 复用口径）· rbac-check ✅ ·
+全量 go test 零失败 · 前端 vitest 109 文件 809 测试绿 · eslint 0 error · tsc 通过 ·
+console-build + go build 成对通过。
+
+#### 8.97.13 阶段五收口：工作区失效信号（补 octop 的缺口）已落地
+
+**octop 的缺口**（台账 §8.97.1 实测）：全仓 `workspace_changed` 类信号 **0 命中**
+⇒ agent 写完文件，工作区树**必须手动刷新**才可见。
+
+本仓补上，且⭐ **不新增后端事件类型**——改为**复用已有的 `tool_call` 事件**（它本来
+就带工具名）：
+
+- **为什么不上 `bq_event` 新事件类型**：事件词表单源于**上游 agent-harness**
+  （`eventbus.go`）⇒ 本仓新增事件类型要么走上游发版（版本地板 + 发版流程），
+  要么在本地私开一套词表（⇒ 两个事实源）。复用已有事件的**工具名**是零成本等价物。
+- **判定面单源**：`components/workbench/workspace/workspaceEvents.ts` 的
+  `WORKSPACE_MUTATING_TOOLS` 集合（哪些工具会改写目标机文件系统）——
+  新增此类工具**只改这一处**。
+- ⭐ **不解析 args**：只要工具命中即失效（读文件也失效）。理由：① args 在事件面被
+  截断（`CapToolArgs=500B`）⇒ 解析 action 可能被切掉而**静默漏判**；
+  ② 读文件后多刷一次树，代价只是一次目录列举 ⇒ **误失效远优于漏失效**。
+- **树失效动作**：清空已加载的子节点 + 重载根目录（展开时按需重新拉）；
+  另配**手动刷新按钮**兜底（自动化之外的可靠通道）。
+
+**判据**：`components/workbench/workspace/workspaceEvents.test.ts` 6 条（文件工具命中
+/ 非文件工具不判 / 非 tool_call 不判 / 缺工具名不判 / **截断的 args 仍命中**
+（钉住「不解析 args」这条设计）/ 集合非空且含 file_manager）。
+
+**门禁**：**ci-verify 22 道门禁全绿（exit 0）**（含 architecture-check / rbac-check /
+api-body-types-check / 全量 go test / 前端 vitest 109 文件 809 测试 / eslint / tsc /
+config-ref / 台账段号 / CI 门禁面一致性等）。
+
+#### 8.97.14 ⭐ 真二进制实跑：抓到 auth-off 语义偏离（已修）+ 上游 issue 四条
+
+**为什么还要实跑**：前面的端到端测试用的是**裸 hertz**（只挂了测试中间件），
+**没经过生产中间件栈**（metrics / 安全响应头 / auth / accesslog）。⇒「WS 能不能
+穿过生产栈握手」这件事**没被验证过**。于是起真二进制实跑（临时目录 + 临时配置
+`console.terminal.enabled: true`，不动仓内配置与本机数据）。
+
+**实跑结果**：
+- 票据端点（过 auth + accesslog + metrics 全栈）⇒ **HTTP 200** ✅
+- WS 握手（过全栈 + hertz hijack）⇒ **成功** ✅（生产中间件栈不破坏 WS 升级）
+- 发命令 → PTY 回显 → 收到输出 ✅
+- 票据二次使用 ⇒ 被拒 ✅（用过即焚）；无票据的 WS ⇒ 被拒 ✅
+
+**⭐ 但真跑逮到一个真缺陷**：**auth-off（受信网络/开发档）下票据端点 403**。
+根因：终端面的权限判定写成 `auth.Can(role, PermConsoleTerminal)`，而 auth 关闭时
+中间件**不注入角色**（role 为空）⇒ 查表恒 false。
+
+⚠️ 这**偏离了平台既有语义**：`biz/handler` 的 `requirePerm` 明写「auth-off 必须与
+requireAdmin 同语义——受信网络里『匿名=运维』是既有产品语义」，且其注释还记着
+一次 e2e 实弹回归（批次四百四十六：初版在 auth-off 下一律放行 ⇒ user 档在受信
+网络模式下能碰管理面）。
+
+**修法**：`Manager.Authorize(role)` 与 `requirePerm` **同款三态**——
+鉴权开启 ⇒ 按能力词矩阵判（`console.terminal` 仅 admin）；鉴权关闭 ⇒ **匿名放行**
+（受信网络里匿名=运维），但**登录的低权角色仍拒**（低权账户不得因总闸关闭而拿到
+服务端 shell）。另：终端面比平台其余部分**多一道闸**——`console.terminal.enabled`
+缺省硬关，管理员须显式开启（受信网络部署也不豁免这一道）。
+
+**教训**：⭐ **端到端测试用裸 hertz 时，要显式确认「生产中间件栈会不会改变行为」**
+——中间件不是透明管道（auth 会决定角色是否存在、accesslog 会在 handler 返回后写响应）。
+本轮若只跑单测，这两条（auth-off 语义 / 全栈握手）都不会被发现。
+
+**上游 issue（本轮提，四条）**：
+| 仓 | issue | 主题 |
+|---|---|---|
+| `oagentkit/mcpkit` | #28 | `Allow` 空列表 = 全量授予工具（含破坏性工具）——缺省拒绝被反转 |
+| `oagentkit/mcpkit` | #29 | 工具名不带 server 命名空间 ⇒ 跨 server 同名工具在模型侧歧义 |
+| `oagentkit/mcpkit` | #30 | `Pool.Tools` 跨 server 扁平列表 ⇒ 取指定工具只能靠位置假设 |
+| `oekit/logx` | #41 | 缺静默 logger（Nop/Discard）与「关闭」档 |
+
+每条都**用 upstream main 的源码行号钉死**（`catalog.go:107` / `:145` /
+`pool.go:215` / `base.go:31`），并附**下游实测证据**（不是印象）：
+#28 附 bianque `rbaccheck` 的几十条「空 allow 全量授予」实跑告警；#29 附
+`ask-ops` 与 `upgrade-assessor` **4 组完全同名工具**的实测清单（两个 server 都在
+工具注册表里、可同时启用）；#30 附下游唯一调用骨架里的 `res.Tools[0]` 位置假设；
+#41 附「下游试过自造替代品但没造」（grep 零命中 ⇒ 大家都绕开而不是各造一份）。
+
+#### 8.97.15 阶段六收口：目标机文件改动 diff（改前内容**旁路落盘**，不进 LLM 上下文）
+
+**缺口**：控制台要显示「Agent 把这个文件改成什么样」，必须有**改前内容**——而文件已被
+覆盖，改前内容**事后不可得** ⇒ 只能在**写之前**捕获。
+
+**⭐ 核心设计：改前内容只落盘，绝不进 tool result**。
+最直觉的做法是把旧内容放进 tool result 回给模型 —— **错**：那份内容会
+① 占模型上下文（可能几百 KB）② 触发引擎侧输出预算截断（`budgetTool` 把工具输出
+落盘 + 截断，模型看到的是残缺片段）③ 对模型无用（它要的是「写成功」，不是旧内容）。
+⇒ **写侧只落盘，tool result 逐字不变**（stdout/stderr/exit_code 原样）⇒ LLM 侧零影响。
+
+**落盘格式由 `tools/workspacearchive` 单方拥有**（写侧 terminalx 工具进程 + 读侧
+扁鹊后端共用同一包）——⭐ 两侧各定义一份 JSON 结构就是经典的漂移源（字段一改，读侧
+**静默列不出条目**）。本包是叶子包（零仓内导入）⇒ 被 internal/service 引用不构成
+层级反向链（与 `tools/sshx` 同款先例）。
+
+**数据流**：
+```
+Agent 调 file_manager write(path)
+  ├─ terminalx（工具进程）：写前 `head -c (max+1) <path>` 读旧字节
+  │    → <root>/<session_id>/<ref>.old + <ref>.meta.json（路径/主机/会话/时刻/大小/截断位）
+  │    → tool result **不变**
+  └─ 控制台「改动」tab：列改动（GET /workspace/changes）→ 取改前内容
+       （GET /workspace/change?ref=）+ 现读新内容（GET /workspace/file?path=）
+       → 行级 diff（复用已落地的 diffLines）
+```
+
+**几个关键取舍**：
+- ⭐ **一次往返拿到「内容 + 是否过大」**：`head -c (max+1)` —— 读到的字节数 > max
+  ⇒ 文件超限（只留标记不落全文）；≤ max ⇒ 拿到的就是全文。（不直接 `cat` 是因为
+  大文件会把整份内容灌进内存。）
+- ⭐ **目录必须绝对路径**：工具进程的 cwd 可能与扁鹊服务器不同 ⇒ 相对路径会让
+  「写侧落盘」与「读侧读取」落到不同目录。装配面 `filepath.Abs` 后注入 env
+  `BQ_WORKSPACE_ARCHIVE_DIR`（`ask-ops` 的 `BQ_APPROVAL_SECRET` 同款机制）。
+- ⭐ **缺省 = 能力关闭**：`mcp.workspace_archive_dir` 缺省空 ⇒ 不注入 env ⇒ 不落盘、
+  不报错；控制台据此显示「该能力未开启」而**不是**「没有改动」（两者含义完全不同）。
+- ⭐ **会话归属来自请求 meta**：引擎在 `tools_plane.go:438` 注入
+  `com.bianque/session_id` ⇒ terminalx 的 `requestContext` 按 `com.bianque/` 前缀
+  读得到 ⇒ 归档天然按会话分目录（控制台按会话列，零关联歧义）。无 session id ⇒
+  不归档（避免无主目录）。
+- ⭐ **竞态窗口已知**：读旧与写新是**两次远端执行**，中间有窗口；同会话的写由
+  Agent 串行发起，窗口内被他人改写概率极低。若将来并发写同路径，需改为「同一条
+  远端命令内先备份再写」（代价：备份落在远端机上，扁鹊侧读不到）—— 已在代码注释
+  里写明。
+- ⭐ **安全面**：归档 `ref` 来自客户端 ⇒ 服务端经 `ValidRef` 校验（纯文件名、不含
+  路径分隔符与 `..`），否则就是目录穿越。
+
+**判据**：
+- `tools/workspacearchive/archive_test.go` 8 条（写→列→读往返 / 空内容不归档 /
+  超限只留标记 / **ValidRef 拒绝路径穿越** / 会话目录不越出归档根 / 不存在会话返回空
+  不报错 / 条数护栏删最旧 / 非法引用报错 / Enabled 随 env）
+- `tools/servers/terminalx/archive_test.go` 4 条（⭐ **真跑捕获链**：走真实
+  `Dispatch`→本机分支→`head -c`，不 mock ⇒ 命令拼错/路径引号错/大小判定错都被挡；
+  未启用不归档 / 无会话归属不归档 / 文件不存在不归档）
+- `internal/service/workspace/workspace_svc_test.go` 2 条（未开启⇒空+enabled=false；
+  读侧列+读回；非法引用被拒）
+
+**门禁**：全量 go test 零失败 · architecture-check ✅ · rbac-check ✅ ·
+config-ref ✅（新配置段已进 docs/CONFIG_REFERENCE.md）· 前端 vitest 全绿 ·
+eslint 0 error · tsc 通过 · console-build + go build 成对 · **ci-verify 22 道全绿**。
+
+#### 8.97.16 上游下沉盘点：这轮的能力哪些该进 agent-harness / agent-memory
+
+文档：`UPSTREAM_SINK_PROPOSALS_20261028.md（已归档）`（判据沿用
+`HARNESS_MEMORY_COMPOSITION_20261020.md（已归档）` 已立的边界：**harness 管「这一轮里」、
+memory 管「这一轮之外」**）。
+
+**该下沉到 agent-harness（4 项）**：
+1. ⭐ **执行轨迹投影器**（强）：harness 事件面**已有全部语义原语**——`EventToolCall/Result`
+   （配对）、`EventToolPairingLeak`（配对不变量，watchdog 在用）、`EventStepStarted/Finished`、
+   `EventTurnStarted/Ended`、93 个事件类型——**只缺「投影」这一步**。于是 Octop 写了一份
+   （Python projector）、扁鹊写了一份（TS）⇒ **两份已经漂移**（Octop 的 duration 模式
+   时长是按 payload 体积**估算**的、且它 utils 里已有的 `"actual"` 并发模式**从不被
+   暴露**；扁鹊改成了真时间轴）。⇒ 口径单源后「并发工具调用能否看出并行」一次解决
+   ——它是配对 + 时间戳的函数，只有拥有配对语义的那侧才算得对。
+2. **一次性短时授权票据原语**（强）：harness **无任何票据原语**（grep 只命中 vendored
+   缓存）⇒ 本轮在扁鹊做的「随机 id + 单次消费 + TTL + 用途绑定」是一般件（Octop 把
+   长期 JWT 塞 query 是缺陷）。**策略留宿主**（谁能签/签给谁）。
+3. **工具副作用留痕口**（中）：`contract.StepSink` 只覆盖**编排推进**，不覆盖「工具对
+   外部系统做了什么」⇒ 本轮的「文件改写前留痕改前内容」只是其中一个形态。
+   ⚠️ **不要塞进 `offload`**：offload 是**输入侧上下文计量**（内容寻址 + 占位文本 +
+   模型可取回）；改前内容归档是**副作用留痕**——**模型根本不需要旧内容**（它要的是
+   「写成功」）⇒ 无占位文本、无取回往返、非内容寻址、按会话+时间组织。
+4. **交互式远端会话接口**（中，抽取成本高）：`tools/sshx` 的 `Conn.NewShell`
+   （PTY+shell+resize）是运维型宿主的通用需求，但 sshx 依赖扁鹊**凭证面**
+   （`BQ_SSH_CONFIG_DIR` + staging 注入）⇒ 抽不出干净边界 ⇒ **harness 先定接口
+   （`exec.Session`），实现留宿主**。
+
+**该下沉到 agent-memory（1 项，条件式）**：轨迹事件作为 raw event 的一类——
+`types/raw.go` 已有 `EventToolResult`（高危来源，脱敏面主要针对它）+ `OriginKind`
++ `Provenance`（来源是治理判据）⇒ 宿主要「跨会话回忆某次诊断的执行过程」时现成可用。
+但 ⭐ **默认不接**：agent-memory 定位是「跨会话的长期记忆内核」，而**执行轨迹是
+「这一轮里」的流水**。⚠️ **审计事件存储明确不能下沉**：扁鹊 `bq_event` 同时是审计面
+（append-only、SSE 与审计的共同事件源、禁止 UPDATE）⇒ 留存期/导出/治理是平台责任。
+
+**明确不下沉**：改前内容的存储形态（审计治理面，宿主私有）· 前端工作台/轨迹渲染/
+行级 diff（宿主私有，**harness 不得长出领域知识**）· SSH 凭据面（平台私有）·
+终端票据**策略**（治理决策，只有机制面下沉）。
+
+**⭐⭐ 意外发现（改变了 issue #28/#30 的处置顺序）**：
+harness `contract.ToolBinder` 的注释**逐字固化了 mcpkit 那个危险缺省**——
+「**allow 为空 = 取该 server 全部工具**」（= issue #28），且同一段注释里**已经写下
+了正确判据**「该 server 级失败必须显式报错，不得静默返回空面」（= issue #30 的
+诉求）⇒ **契约面已有正确判据，缺的是 mcpkit 的实现能力**。
+⇒ 正解路径不是「等 mcpkit 有人接」，而是 **harness 契约面先改口径 → mcpkit 实现面
+跟上 → 下游扁鹊回收兜底**（单改 mcpkit 会让契约与实现再次分家）。
+⇒ agent-harness 现有 open issue **0 条**（不重复提）。
+
+#### 8.97.17 上游修复审阅 + 下游适配（mcpkit v0.9.0 / logx v0.8.0）
+
+**审阅结论：上游三条修复的设计都成立**，且有两处细节做得到位：
+- ⭐ **暴露名与传输名分离**：暴露名（给模型看、事件面落的是它）带 server 命名空间
+  （`ask-ops.get_performance_snapshot`），**发往 server 的仍是原始名**
+  （`invokableTool.wireName`）——server 那边登记的是原始名，发全名过去会被拒。
+  ⇒ 兼容两种形态的判据是必需的，而不是多余的。
+- ⭐ **白名单两种写法都命中**（原始名 / 带 server 的全名）⇒ 下游配置里两种写法
+  都常见，不必强制改配置。
+- ⭐ `Pool.Tool` 的「取不到」是**显式错误**，且能识别「匹配到 N 个」异常
+  （工具名应唯一）——正是我 issue #30 要的「别让调用方靠位置假设」。
+
+**⭐ 但这是三条破坏性变更，扁鹊必须配套适配**（否则升级即炸）。实跑暴露面清单：
+
+| # | 破面 | 性质 | 处置 |
+|---|---|---|---|
+| 1 | **5 处「空 Allow = 全给」**（专家工具面 / 链节点派发 / 状态探测 / server 自检 / 工具明细） | ⭐⭐ **最严重**：mcpkit v0.9.0 起空 = 不授予 ⇒ **专家包 allow 为空 ⇒ 工具面全空**（空 allow 是常态路径：本仓 rbaccheck 长期挂着几十条「空 allow 全量授予」告警） | 新增 `internal/mcpclient/toolspec.go` 单源翻译层：`ToolSpecFor`（空 ⇒ `AllowAll:true`）/ `ToolSpecAllFor`（探测类显式全给） |
+| 2 | `res.Tools[0]` **位置假设** | 静默调错工具 | 改用 `pool.Tool(ctx, server, name)`（issue #33 的正解） |
+| 3 | 工具**暴露名**带命名空间 ⇒ 按裸名判的判据失效 | 静默漏判 | 新增 `mcpclient.ToolNameMatches` + `web/src/utils/toolName.ts` 的 `isToolNamed`（裸名/全名都命中） |
+| 4 | `insights_svc.go` 的 `search_knowledge` 过滤 | ⭐ **生产行为**：检索统计会**静默变空** | 改用 `ToolNameMatches` |
+| 5 | 前端 `workspaceEvents.ts` 的 `'file_manager'` | ⭐ **我上一轮亲手写的**失效信号会**静默失效**（树永远不自动刷新，界面看不出异常） | 改用 `isToolNamed` |
+
+**⭐ 三处「我一度误判、实跑后确认安全」的**（写下来防后人重复踩）：
+- `run_program` / `use_skill` 是**平台内置工具**（不经 MCP 池）⇒ 暴露名不变 ⇒
+  `programOf` 与 `chain_promote` 的裸名判断**不受影响**（我仍把 `programOf` 改成
+  兼容形态——判据不依赖工具归属面更稳健，但注释写清了「它现在其实不受影响」）。
+- 声明面 vs 实际面对账（`service/common/surface.go`）：两侧都是**原始名**
+  （实际面来自各 server 自己的 `manifest.Tools()`）⇒ 同形，不受影响。
+- 凭证测试面：走 `hostdiag.InvokeMCPTool` ⇒ 原始名仍被 `Pool.Tool` 接受 ⇒ 安全
+  （**一个入口修一次、全链路受益**的收益）。
+
+**⭐ 被测试逮到的破面**（证明判据有牙）：`TestAskOpsRealSmoke` 实跑报
+「ask-ops 暴露工具 **0 个**」——正是破面 #1。改翻译层后 15 个工具全回。
+
+**⭐ 同时兑现上游 logx #41**（issue #41 的下游消费）：logx 升 v0.8.0，测试里的
+`logx.NewStdLogger("terminal-test")` 换成 **`logx.Nop()`** ⇒ 测试输出零噪音
+（此前 INFO 行淹没断言失败信息）。
+
+**⭐ 修正我上一轮文档里的武断判断**（`UPSTREAM_SINK_PROPOSALS_20261028.md（已归档）`
+§五已改）：初版写「harness 契约面先改 `allow` 口径」——**过于武断**。
+两处「allow 空」**不在同一层**：契约面是**编排意图面**（空=全部，由实现方翻译），
+mcpkit 是**装配缺省面**（空=不授予）⇒ 契约面**不必**改（改了反而把两层焊死）。
+真正的收敛在**配置层**：pack 里的「全给」应写成显式白名单（内容单源在 hub 仓），
+而 mcpkit v0.9.0 的缺省拒绝**正是逼出这件事的机制**（不改配置就会被拒 ⇒ 可见）。
+
+**判据**：`internal/mcpclient/toolspec_test.go` 4 条（空 allow ⇒ 显式 AllowAll /
+非空 allow ⇒ 按名取且**不**置 AllowAll（否则白名单被忽略 ⇒ 破坏性工具被授予）/
+探测面显式全给 / 工具名两种形态）+ `web/src/utils/toolName.test.ts` 5 条。
+
+#### 8.97.18 工具授权面收敛：hub 侧早已做完，本仓欠同步 + 顺带修掉一个真 bug
+
+**先纠正上一轮的建议**：我说「起 hub 侧清理清单」⇒ 实跑发现**前提不成立**：
+hub 侧**早已全部收敛完**——`0f5ca15`（十包最小权限清扫：cicd-ops/db-ops/docker-ops/
+gitlab-ops/k8s-ops/mw-ops/n8n-ops/nginx-ops/obs-ops/web-ops 十一分析专家 + web-inspector
+显式 8 工具白名单）与 `f7893f3`（oo-devops 31 专家显式化，hub 侧 1.3.0）。
+⇒ **本仓欠的是同步**，不是清理。
+
+**同步前的分歧点查清（避免把「改内容」做成「改快照」）**：
+- `bq-markettool outdated` ⇒ **只有 `oo-devops` 落后**（本地 1.2.0 → hub 1.3.0），
+  其余十包**已一致**（0f5ca15 那次已同步过）⇒ 本轮要做的只有这一个包。
+- 收敛效果实跑验证：pack-lint 的「最小权限」告警 **34 → 3**；剩的 3 条是
+  `web-inspector` **显式**授予 browser-ops 执行档三件套（click/type/eval）——hub
+  侧明写这是**刻意保留**的设计（技能钉扎的执行档；browser-ops server 治理缺省硬关，
+  装包≠开洞）⇒ 属设计内、非债。⭐ 但告警面**目前不区分「刻意保留」与「真超授」**
+  ⇒ 长期挂着会稀释告警效力（狼来了效应）——后续可给 hub 侧加显式标记分级。
+
+**⭐ 顺带修掉 hub 侧点名的那个 markettool 待修 bug**（「install --url <本地目录>
+会把 provenance.json 回写源仓」）：
+- 根因：装前直接对 `packDir`（= **源包目录**）写 provenance.json ⇒
+  `--url <本地目录>` 时**把用户的源仓改了**（base_url 变本地路径、resolved_ref/commit
+  被改写）⇒ 装包动作污染了源。
+- 修法：**装前把包复制到临时副本**，在副本上落账，全流程用副本（API 模式上传
+  副本 / 落盘模式拷副本 / 迷你包从副本派生）⇒ **源目录零写入**。
+- 实测证据：装前后 hub 的 `packs/oo-devops/provenance.json` **sha256 逐字节不变**
+  且 `git status` 干净；目标侧落账完整（pack_version 1.3.0 + resolved_ref/commit）。
+- 判据：`install_provenance_test.go` 3 条（落账只落在副本上·源逐字节不变 /
+  副本含源全部文件且不同目录 / clone 失败提示含请求 URL 与改写规则）。
+
+**⭐ 顺带补一条「exit status 128」的可诊断性**：克隆失败常因**本机 git 的 URL 改写
+规则**（`url.<x>.insteadOf`）把 HTTPS 悄悄改成 SSH ⇒ 端口/凭据/网络路径全变。
+本机实测：`url.git@github.com:.insteadOf https://github.com/` + `~/.ssh/config` 把
+github.com 指到 ssh.github.com:443 ⇒ **443 入口不通**（22 口同样不通）⇒ 报
+「Connection to 20.205.243.160 port 443 timed out」——没人会联想到「你的 URL 被改写」。
+⇒ 失败时把**实际生效的改写规则**与请求的 URL 摊开。
+
+#### 8.97.19 ⭐ 更正上一轮总结的误判：阶段六**已完整**（不是「目标机侧待做」）
+
+上一轮（§8.97.15）我把阶段六写成「◐ 产物版本 diff 已落地；**目标机改动待做**」——
+**这是误判**。实跑核对后确认**目标机侧早已随 §8.97.15 的归档一起落地**：
+
+```
+Agent 调 file_manager write(path)
+  ├─ terminalx：写前 head -c(max+1) 读旧字节 → 落 <root>/<session>/<ref>.old + .meta.json
+  │     （meta 记 path / host / session_id / changed_at / size / truncated）
+  └─ 控制台「改动」tab · 目标机改动子视图
+        listWorkspaceChanges → readWorkspaceChange（改前内容）+ readWorkspaceFile（现读新内容）
+        → diffLines（行级 diff）
+```
+
+⭐ 也就是说：**「改动归档」本来就是「改动 diff」的改前内容来源**——同一份设施，
+两个用途（工作区树失效信号 + 改动 diff 的旧侧）。我上一轮把后者当成「还要再做」
+⇒ 属于「做过的当成没做」的错误，与本轮反复出现的另一类错误（**没做的当成做过**）
+互为镜像，一并记下来：**盘点阶段状态时要逐条对着代码核，不靠记忆下结论。**
+
+四段链路**各有一段判据**（不是端到端一段）：
+| 段 | 判据 | 位置 |
+|---|---|---|
+| 捕获（真跑远端执行面） | 4 条 | `tools/servers/terminalx/archive_test.go` |
+| 落盘格式 | 8 条 | `tools/workspacearchive/archive_test.go` |
+| 读侧（列/读改前内容） | 2 条 | `internal/service/workspace/workspace_svc_test.go` |
+| 行级 diff（可还原性质为主判据） | 9 条 | `web/src/components/workbench/diff/diffLines.test.ts` |
+
+⇒ **六阶段至此全部落地**（阶段一~六，见 §8.97.1~§8.97.15 各段）。
+
+**⚠️ 挂账（本轮不提交）**：`seed-sync` 对内嵌 seed 的 2 项同步（os-basics 的
+chain.yaml + k8s-health/prompt.md）**拆不开**——`skills-lock.json` 是整份
+内容寻址文件，而工作树里**另有并发会话**正在做包替换（kylin-insight → obs-insight）
+⇒ 提交锁就必然把别人的在途替换一并提交；不提交锁则锁与内容漂移（CI 红）。
+⭐ **不做部分暂存**（那正是 §8.14-8.16 事故的成因）⇒ 两项随那个包替换一并提交。
+
+#### 8.97.20 部署 215 生产（版本 d30a21a3，rsync 模式）
+
+**部署动作**：`scripts/deploy-215.sh`（rsync 模式）⇒ 交叉编译（内嵌控制台 + tools）→
+备份现役（`*.bak-pre-d30a21a3`）→ 同步二进制 + 运行时定义 → **215 上** compose build
++ up -d → 健康闸（容器 healthy / `/health` 200 / `/console` 200 / 版本核对一致）。
+
+**⭐ 部署前的一处关键防错**：本仓工作树有 **47 个文件是其它并发会话的在途改动**
+（含别人正在做的包替换 `kylin-insight → obs-insight` 与一个前端文件）。而部署脚本
+的 `make release-standalone` 是**从工作树构建** ⇒ 直接部署会把别人的半成品一起发上
+生产。⇒ 用 **`git worktree` 建干净快照**（HEAD `d30a21a3`）在**那里**跑部署脚本，
+发出去的只含已提交内容。⭐ 仓内既有做法（批次四百五十三「快照 worktree 内编译」）。
+
+**⭐ 刻意不加 `--experts`**：该旗标走「把**本地** experts/ 镜像式同步到 215」的语义
+（**带删除**）⇒ ① 快照 worktree 里没有 `experts/` ⇒ 会把 215 的 20 个包**全删**；
+② 即便有，本地 experts/ 里也混着别人在途的包替换 ⇒ 不该由这次发版带上去。
+⇒ 215 的 experts **原样保留**（实测：`oo-devops` 仍 1.2.0、`kylin-insight` 仍在）。
+
+**部署后验证**：
+- 新端点已挂载且鉴权闸生效：工作区 files/changes、终端票据、终端 WS —— 未带令牌
+  **一律 401**；
+- 控制台产物**含全部新组件**（从 215 拉的 JS 实测命中：工作台 / 运行轨迹 /
+  目标机改动 / 远端文件树）⇒ 新工作台已上线；
+- 容器日志近 40 行**无 error/panic/fatal**；
+- 215 配置**无 console 段** ⇒ 终端面**缺省关闭**（本仓既定治理：缺省硬关 +
+  admin 专属 + 显式开关）⇒ 本次发版**未**在生产开启服务端 shell 能力。
+
+**留在本机未上生产的**：① `experts/oo-devops` 已升 1.3.0（31 专家授权面显式化，
+本机生效、下次启动加载），生产待下次带 `--experts` 同步；② 内嵌 seed 的 2 项
+（os-basics/chain.yaml 等）因链声明 v3/v2 纪律差异**刻意不降级同步**（见 §8.97.18）。
+
+#### 8.97.21 oo-devops 1.3.0 上生产 + 门禁红归因（master 半改名 seed）
+
+**一、oo-devops 1.3.0 定向同步到 215（补上 §8.97.20 的挂账）**
+
+§8.97.20 刻意不加 `--experts`（带删除语义 ⇒ 会清空 215 的 20 个包），代价是
+`oo-devops` 的授权面收敛没跟着上生产。⭐ 本轮**只动这一个包**、不带删除语义：
+
+- 同步前备份：`/opt/bianque/oo-devops-bak-pre-1.3.0-<ts>.tgz`（可回滚）；
+- 同步内容：本地 `experts/oo-devops/` → 215 `/opt/bianque/experts/oo-devops/`；
+  两端**文件集合本就一致**（287 个文件，rsync 空跑无新增/无删除）⇒ 无需删除语义；
+- 生效方式：容器**重启**（experts 目录无 fsnotify 监听，只有 admin 重载接口或重启
+  才重新装载；重启比走 admin 令牌面更少副作用）；
+- 验证：两端树校验和**逐字一致**；重启后 `/readyz` 200、`/health` 200（三项深检
+  db/mcp-url/mcp-tools 全 ok）、新启动日志**零** error/fatal/panic、在役二进制版本
+  仍为 `d30a21a3`。
+
+⭐ **一个测量工具层面的坑**：首轮两端树校验和**不一致**，按内容差异排查了半天，
+实际是 **`sort` 的排序规则不同**（macOS BSD sort 大小写不敏感 vs GNU sort 字节序）
+⇒ 校验和清单的行序不同 ⇒ 汇总 md5 不同。改用 `LC_ALL=C` 双端统一排序后逐字一致。
+**判据**：跨机比对前先固定排序规则，否则「不一致」可能只是量具不同。
+
+**二、master 门禁红 = 另一会话的半改名 seed（与本轮交付面无关）**
+
+`d30a21a3` 之后补跑完整 `make ci-verify`（22 道），在**干净快照 worktree** 里红在
+`cover-gate`：**13 个包失败**，根因同一处——内嵌 seed 的 `kylin-insight` →
+`obs-insight` **改名只做了一半**：
+
+- 包内**目录名**已改（`obs-insight-analyst/`、`obs-insight-diagnosis/`），
+- 但**内容里的名字**还是旧的：`pack.yaml` 仍 `name: kylin-insight`、仍提供
+  `imports/kylin-insight-analyst` 与技能 `kylin-insight-diagnosis`，
+  `skills-lock.json` 路径仍指向 `kylin-insight/...`
+  ⇒ 装载校验报「引用的技能 kylin-insight-diagnosis 不存在」。
+
+⭐ **归因用「换料重跑」而不是「猜」**：把该会话**工作树里的** seed 内容覆盖进
+scratch worktree 后重跑 ⇒ 13 个失败包中 **11 个当场转绿**；剩下 1 个
+（`internal/agents`）失败于 committed 测试 `TestLoadExpertsSeedReal` 仍断言旧专家名
+`imports/kylin-insight-analyst`——而该测试**正在他们的工作树里被改**。补上该测试
+文件后同样转绿。⇒ **红全部归属于他们的在途改名**，本轮交付面（控制台工作台六阶段
++ 部署 + 台账）无一处涉及 seed。
+
+⭐ **不卷入**：该会话的 43 个在途文件**一个都没**被本轮提交或部署（提交面只有台账
+一个文件）——多会话共用 master 时，「谁的责任」与「谁去改」是两件事。
+
+**三、生产影响判定（这一条才是要紧的）**
+
+`main.go:seedExperts` 的落盘语义：**目录非空且无 `--init-experts` ⇒ 直接返回，
+不落盘**。据此判定：
+
+| 场景 | 影响 | 依据 |
+|---|---|---|
+| 215 现役（experts 目录非空） | **安全**——坏 seed 永不落盘，重启不受影响 | `seedExperts` 早退 |
+| 空目录的**新实例**（首启落盘） | **起不来**——落进坏 seed ⇒ `LoadExperts` fail-fast 治理铁律 ⇒ 启动中止 | `run.go:328` + fail-fast 语义 |
+
+⇒ 该半改名**必须**由其属主在其在途改动里收口（改 `pack.yaml` 名字面 + 技能名 +
+`skills-lock.json` 路径 + `packs_test.go` 断言），否则「用当前 master 构建的二进制
+部署一台新实例」会直接起不来。⭐ 已部署到 215 的二进制内嵌的就是这份 seed，
+但因上表第一行，**215 现役不受影响**。
+
+⭐ **而且它不是纯文件改名，还带配置耦合**：215 `etc/config-prod.yaml:84` 按**名**
+映射 `mcp.servers.kylin-insight`（Kylin Insights MCP Gateway 消费面，rd2 集群
+NodePort 30890）。包内 MCP server 名若随包改成 `obs-insight`，该映射即失配
+⇒ 改名是「seed + 仓内配置 + 生产配置」三处协同，不能当纯文件改名就地收口；
+⇒ 更不能由本轮顺带把它发上生产（那会把别人的在途改名替他们定了名）。
+本轮**刻意未**动生产配置里的这个名字。
+
+### 8.98 收尾四批：改名收口 + 工具名判据 P1 + 发版备份治理 + 215 包对齐（批次四百五十六~四百五十八）
+
+用户令「你来删除吧」+「这几个都弄下」⇒ 四件事一并落地。⭐ 本段最要紧的不是
+做成了什么，是**过程中查实的一个 P1 缺陷**（第四小节）。
+
+#### 8.98.1 215 部署备份治理（批次四百五十八，提交 9f4b2035）
+
+实弹：215 的 `/opt/bianque` 堆积 **498 份发版备份 / 9.1 GB**（84 份 109 MB 二进制
++ 25 份 Dockerfile + tools/compose/experts 各族），把根分区吃到 69%，而**回滚价值
+只集中在最近几份**。
+
+- 清理：每族保留最新 3 份 ⇒ 顶层备份条目 149 → 27、占用 1.4 GB → 391 MB，
+  **累计回收约 8.7 GB**（根分区 69% → 65%，可用 69 G → 78 G）；
+- **不误删**：DB 备份（`backup-pre-270-*.sql.gz`）、Redis AOF、plugin 备份、
+  `etc/*.bak-*`（18 份配置历史，各几 KB）**全部保留**（命名不落在 `*.bak-pre-*` 族）；
+- 根因修复：`scripts/deploy-215.sh` 发版后按**族**分组清理（`BQ_DEPLOY_BAK_KEEP`
+  可调）⇒ 下次发版不再堆积。
+
+⭐ **两处实测踩坑（本地/远端演练各抓一次）**：
+① `for pat in *.bak-pre-*` 迭代到的是**文件名**（glob 已展开）⇒ 逐文件判「同族份数」
+永远得 1 ⇒ **一份都不删**；正确形态是先取族前缀去重再按 mtime 排序保留前 N 份。
+② heredoc 体里的 `cd "$DIR"` 在**远端**是未定义变量（`$DIR` 是本地变量，`set -u`
+直接退出）——远端命令行已经 cd 过。⇒ **「写完看着对」不等于跑得对**：两处都靠实跑抓出来。
+
+#### 8.98.2 seed 半改名收口（批次四百五十六，提交 0f1ae58c）
+
+承接 §8.97.21 的判定（红归属于另一会话的半改名，用户令「你来收口」）。**三处协同**：
+
+| 面 | 动作 | 验证 |
+|---|---|---|
+| 仓内 seed | 包内容名面全部自洽（pack.yaml / mcp 名 / 专家 slug / 技能名 / 锁路径） | 装载校验通过，13 只 MCP 工具名**逐字不变** |
+| 215 运行时包 | `experts/kylin-insight` → `experts/obs-insight`（旧目录**移入**备份目录，非删除） | 两端树校验和逐字一致（`LC_ALL=C` 统一排序） |
+| 215 生产配置 | `mcp.servers.kylin-insight` → `obs-insight`（键=包内 `mcp/<名去.yaml>`） | Gateway 直探 **200（2ms）** |
+
+⭐ **注册行也要改**：`bq_plugin` 有 `kylin-insight` 的 market 注册行，而平台**没有
+boot 期对账**（`register` 只在装包路径调用）⇒ 改名不同步注册行 ⇒ 控制台会显示
+「登记在而目录不在」且新包不入册 ⇒ 手工改行（name/version/fingerprint），
+fingerprint 算法已验证 = `sha256(pack.yaml)`（与旧行逐字相同）。顺带修掉
+`oo-devops` 的**版本漂移**：磁盘 1.3.0 / 注册行 1.2.0（本轮手工同步造成）。
+
+#### 8.98.3 上游四条 issue 的处置核实（批次四百五十五尾巴）
+
+用户令「上游无人接就自己实现并发版」⇒ 核实发现**早已实现并发版**（本账号
+2026-10-28 15:22~15:34 落地）：mcpkit **v0.9.0**（#28 缺省拒绝 + 显式 `AllowAll`、
+#29 暴露名带命名空间、#30 `Pool.Tool` + `ByServer`）与 logx **v0.8.0**（#41 `Nop()`）。
+⇒ 「回收下游兜底」的实际内容变成**审计下游有没有跟上**——而审计结果是**漏了三处**
+（见下）。
+
+#### 8.98.4 ⭐⭐ 揪出并修掉一个 P1：工具名判据拿暴露名当裸名用（批次四百五十七，提交 b23821ff）
+
+mcpkit v0.9.0 起 `tool.Info().Name` 是**暴露名**（`server + "." + 裸名`），裸名只在
+配置面/授予面 ⇒ 两者直接比较**永不成立** ⇒ 判据**静默失效**（不报错、闸门照过）。
+实测三处破口：
+
+| 面 | 症状 | 后果 |
+|---|---|---|
+| `stepToolsetMutating`（重试守卫） | 动词启发式按 `_` 分段，暴露名里动词段被 server 前缀粘住（"ask-ops.run_approved_command" 首段是 "ask-ops.run"）⇒ `IsMutating` 恒 false（实测：裸名 true / 暴露名 false） | **变更类工具被判成只读 ⇒ 重试守卫放行 ⇒ 已执行过的破坏性命令被再跑一遍**（安全面） |
+| `InvokeTool` 工具定位 | 拿裸名与暴露名比 | 编排面直调恒「工具不可用」 |
+| `ToolAvailable` | 同上 | 链模板工具存在性校验恒报缺失 |
+
+修法：`mcpclient.RawToolName(exposed)` 还原裸名（按**第一个点**切：server 名不含点、
+工具名的点在其后）+ runner 两处改按 server 精确比较；事件面/工具表/repeat-guard 键
+**继续用暴露名**（模型面语义，本就正确）。
+
+⭐ **门禁 ⑦ `tool-name-bare-compare`**（guard-check）：二元比较一侧是工具名表达式
+（`toolName(...)` / `x.Info(...).Name`）、另一侧是裸标识符或 **MCP 工具裸名字面量**
+（取自 `tools/manifest` 真实注册面）⇒ 报红。平台自建工具（`use_skill` / `read_spill`，
+**无** server 命名空间）用字面量比较**合法**，不误伤（真实仓 0 误报 + 牙齿自测）。
+⭐ **反向验证**：回退「裸名还原」后用例当场变红 ⇒ 钉得住。
+
+⭐ **一处「看着像缺陷但不是」的排除**（读源码一路读到装配点的价值）：`use_skill` 是
+**平台自建工具**（不在 manifest）⇒ 没有 server 命名空间 ⇒ 身份门那处字面量比较
+**没坏**。若只按「暴露名 = server.裸名」硬套，就会误改一处正确的门。
+
+#### 8.98.5 215 包对齐 hub 的结论
+
+逐包核对（hub 侧 `packs/*/pack.yaml` 版本 vs 215 注册行版本）：**13 个 hub 包
+版本全部一致**（含本轮升的 oo-devops 1.3.0）⇒ 「整批对齐 hub」在**版本面已达成**；
+另 4 个（argus-review / obs-insight / om-gitlab-ci / zentao-mini）**非 hub 包**
+（主仓专属，来源=内嵌 seed）。⇒ 本轮实际修掉的唯一漂移就是 oo-devops（1.2.0→1.3.0）。
+
+⭐ **215 在本段末尾失联**（基础设施侧中断，非本轮操作所致）：本机到 10.44 段走企业网
+默认网关 `172.31.2.1`，ping/22/8900/8990 全超时；tailnet 侧 `bridge-work`
+（10.44 段的子网路由器）**7 分钟前掉线**（`tailscale status` 实证），而 tailnet
+本身正常（100.64.0.1/0.2 通）⇒ **「215 不可达」是相对路径的结论**，不是主机结论。
+⇒ 挂账：①本段三项提交（含 P1 修复）**尚未发上 215**；②各包**内容**逐字核对待连通后做。
+
+### 8.99 harness 两个机制包下沉 + 扁鹊侧回收（批次四百五十九）
+
+承接 §8.98 的「上游无人接就自己实现并发版」口径，本轮把上游下沉盘点里的两项
+**强建议**做掉：agent-harness 新增 `ticket` + `trajectory` 两个机制包并发版
+（v0.15.0），扁鹊侧把自写的票据实现换成共享原语（**回收本地兜底**）。
+
+#### 8.99.1 `ticket` 包：一次性短时授权票据（机制面）
+
+宿主要把控制台 / IM / 长连接这类「先给凭据、稍后凭据进来」的面暴露出去时，绕不开
+短命 / 单次 / 用途绑定三件事；各宿主各写一套，于是常把**长期令牌塞进 query**
+（落访问日志、代理日志、浏览器历史、Referer ⇒ 名义短时、实际长期有效且到处留痕）。
+
+本包把机制面收成一处，四条语义各自钉死：
+
+| 语义 | 判据 |
+|---|---|
+| 单次消费 | 消费即作废，同一 id 第二次消费**结构上**不可能成功 |
+| 过期即失效 | 过期判定与消费判定**同一处**（两处各判一次必有一处漂） |
+| 确定性可测 | **时钟可注入**——过期语义不靠 sleep 测（靠 sleep 时「等到了」会被当成「判对了」，判定写反了测试照样绿） |
+| 空间有界 | 满了**显式拒发**（默默淘汰会让宿主以为票据还在、实际已失效 ⇒ 表现为「偶发地连不上」，极难查）；随机源失败**显式报错**（不降级成可预测 id——id 一旦可预测，单次消费就没有意义了） |
+
+机制与策略分离：谁能签、能干什么、TTL 多长、绑定字段什么语义 ⇒ 全归宿主。
+
+#### 8.99.2 `trajectory` 包：事件流 → 轨迹行（投影器）
+
+⭐ **结构保证而非纪律约束**：轨迹行**不设时长字段**，时长唯一来源是起止相减
+（`Duration()` 现算，返回 `(d, ok)`）⇒ 「按载荷体积估一个时长」这件事**无处安放**
+（不是靠纪律约束，是装不进去）。没有实测就是没有实测（ok=false），不拿 0 冒充
+「瞬时完成」。
+
+工具调用与结果按 call_id 配对，四种缺口（缺结果 / 重复结果 / 无对应调用 / 重复声明）
+都进 `Issues()` 显式可见，不静默丢弃；配对缺口语义分两层：`missing_result` /
+`unpaired_result` 是**当前状态**（等到了会被清掉），`duplicate_*` 是**发生过**（永久留档）。
+事件流追加式 ⇒ 投影是**增量的**（先喂一半再喂后半，既有行被就地更新而非追加第二条）。
+**不做前端渲染**（各宿主技术栈不同；轨迹行是数据不是视图，文案用 `Options.Summarize` 注入）。
+
+#### 8.99.3 发版与扁鹊侧回收
+
+- **发版**：agent-harness **不在** matrix-tools 的发版矩阵里（矩阵只管 oekit 系）⇒
+  手工发版：写 CHANGELOG v0.15.0 段 → 推 main → 打 annotated tag → 建 GitHub Release。
+  ⚠️ 踩到一次误用：`release_train.py pkg main=v0.15.0` 把 `pkg` 理解成 **oekit/pkg**
+  （矩阵单元名按 `MATRIX_BASE/<unit>` 解析，harness 不在其中）⇒ 报「tag 已存在于远端」
+  ——那是 oekit/pkg 的 v0.15.0，不是本仓的。**报错信息看着像「重推中毒」，实则是单元
+  选错了**（教训：先确认单元解析到哪个仓，再信它的报错）。
+- **扁鹊侧回收**（提交 6bfacade）：`internal/terminal` 的自写票据实现删掉，机制面改走
+  `ticket.Store`，本仓只留策略面（谁能签 / TTL / 用于终端面）；harness 地板抬到
+  **v0.15.0**（连带 oekit/pkg v0.30.0、oekit/core v0.12.1）。本仓接口面零变更
+  ⇒ 终端测试全绿即证行为保持。
+  ⭐ **回收时暴露的本地实现真实缺口**：本地票据实现在**随机源失败**时退化成「时间派生的
+  id」⇒ 该 id **可预测** ⇒ 票据可被伪造、单次消费语义直接失效。上游原语在这一点上
+  是显式报错 ⇒ 这类「兜底实现顺手降级了安全语义」的坑，只有在**换用共享原语**时才暴露。
+
+#### 8.99.4 本轮留下的挂账与未做项
+
+- **扁鹊侧轨迹投影改吃 harness 输出**：未做。当前控制台轨迹是**前端**从 SSE 事件流
+  现算的（TS 侧 `trajectoryModel.ts`）；要吃 harness 输出需服务端投影 + IDL 端点 +
+  前端改造 ⇒ 属独立批次（原语已就位，下一轮做）。
+- **提案 #3（harness `contract` 增副作用留痕口）+ `exec.Session` 接口**：未做。
+  已核实它与 harness 现有 `sideeffect` 包**不是一回事**（后者是编排层失败/记账语义，
+  不是「工具对外部系统做了什么」的留痕口）⇒ 提案仍成立。
+- **上游 issue 处置的另一半**：`mcpkit` 的 #28/#29/#30 与 `logx` 的 #41 早已并发版
+  （见 §8.98.3），本轮做的是**审计下游有没有跟上**——审计结果揪出一个 P1（§8.98.4）。
+
+### 8.100 215 复连与补发（含 DERP 慢路径的传输优化）
+
+§8.98 记的「215 失联」最终定性为**三层叠加**，本轮逐层剥开并补发成功。
+
+#### 8.100.1 三层定性：主机没死，是「路径 + 握手慢」
+
+| 判据 | 结果 | 结论 |
+|---|---|---|
+| 本机直连（ping / 22 / 8900 / 8990） | 全超时 | 本机到 10.44 段的**企业网路径**不通 |
+| tailnet 状态 | `bridge-work` 离线 30 分钟（10.44 段的子网路由器），tailnet 本身正常 | 备用路径也断了 ⇒ 两条路同时失 |
+| 从 `bridge-work` 探 215 的 22/8900 | **TCP 通**（同段邻机对照也通） | 主机活着、路径通 |
+| 从 `bridge-work` 直连 215 的 ssh | 出了 banner、到认证阶段（Permission denied） | **sshd 正常**（不是僵死） |
+| 经 `bridge-work` 的 ProxyJump 连 215 | banner 超时 | ⭐ **隧道路径的问题**，不是目标机的问题 |
+| 把 ConnectTimeout 从 15 提到 40 | `Authenticated to 10.44.129.215 (via proxy) using "publickey"` | **握手慢**（宿主负载高），15s 超时把「慢」误判成「断」 |
+
+⇒ 三条可复用的判据：
+1. **「不可达」是相对路径的结论**：同一台机器，从企业网不通、从 tailnet 通 ⇒ 先分层定位
+   （本机路径 / tailnet 路径 / 目标主机），别把「我这边连不上」写成「它挂了」。
+2. **握手慢 ≠ 主机死**：banner 超时先加超时重试再下结论（15s→40s 即通）。
+3. **隧道自身也可能是断点**：跳板本机直连目标正常、而经 ProxyJump 不通 ⇒ 断点在隧道。
+
+⭐ 顺带发现 `bridge-studio` 那条路**不可用**（它的下一跳 `10.10.30.254` 在堡垒机里是 err），
+而 `bridge-work`（下一跳 `10.10.40.254`）是通的 ⇒ **同一网段的两条路，一条断一条通**。
+
+#### 8.100.2 ⭐ 发版传输：DERP 中继慢路径 ⇒ `rsync -z`（15 倍提速）
+
+首个补发跑在**裸 rsync** 上：109 MB 二进制传了 **37 分钟**（≈50 KB/s，实测 86% 时
+已传 98 MB）⇒ 发版窗口几乎全被传输吃掉，60 分钟的预算不够跑完。
+
+⭐ 判据与改法（先写了一版、随即自己否掉）：
+- ❌ **先 gzip 再传**：每次都**全量**传 .gz（≈35 MB）⇒ 冷传快、**热传白传**；
+- ✅ **`rsync -z`**：压的是**线上的 delta 流**——既有 rsync 的增量语义（同版几乎不传），
+  又有压缩 ⇒ 冷传热传都快；
+- 原子性不变（rsync 本来就是先写临时文件再改名 ⇒ 中断时在役二进制仍是旧的）。
+
+⇒ 实测：改 `rsync -z` 后同一条链路 **二进制传输 ~2.5 分钟**（**≈15 倍**），
+整轮补发（构建 → 备份 → 同步 → compose build → up → 健康闸）一次过。
+
+门禁同步收紧：`check-deploy-gate.sh` 的「rsync 路径仍同步两个二进制」判据改为
+**要求线上压缩**（`^rsync -z .*<bin> `）⇒ 慢路径回退（去掉 `-z`）会被门禁挡住。
+⚠️ 过程中被门禁抓到一次**判据写法错**：我给正则加了「尾部空格」要求 ⇒ 行尾即结束的
+形态（`.gz` 后就是行尾）漏判 ⇒ **判据必须按实际被读取的形态写，不能凭直觉加约束**。
+
+#### 8.100.3 补发结果与逐包内容核对
+
+- 版本 **5d7de792**（含 P1 工具名判据修复 + 改名收口 + 备份保留策略 + 传输优化）；
+  容器 healthy、`/health` 200（db/mcp-url/mcp-tools 三项深检全 ok）、`/console` 200、
+  新启动日志**零** error/fatal/panic、控制台产物实测含「工作台 / 运行轨迹 / 目标机改动 /
+  远端文件树」与终端票据端点；
+- **逐包内容核对**（hub 13 包 vs 215 运行时，逐文件 md5）：**全部逐字一致**；唯一差异是
+  `provenance.json`（**安装来源标记**，按设计就该每处不同——它记的是「从哪装的」），
+  chain-starter 连它都没有（该包是主仓种子来源，不经市场安装）。
+
+⇒ 「215 其余包整批对齐 hub」这条（§8.98.5 的挂账）**完成**：版本面一致 + 内容面逐字一致。
+
+### 8.101 对话区右侧的能力布局：浮动能力栏 + 轨迹独立抽屉 + keep-alive 修复（批次四百六十）
+
+用户令「你来搞吧」（承接本会话上一轮的 Octop 对标与布局方案）。本批把方案落成代码，
+**三个阶段各自独立可交付**：① keep-alive 缺陷修复 ② 浮动能力栏 ③ 轨迹独立宽抽屉。
+
+#### 8.101.1 二次实读 Octop（v1.0.3b1）：三层宿主，与「轨迹被主动退役」
+
+- Octop 已 clone 到 `/Users/zhangyi/my_project/Octop`（`git fetch --all --tags` ⇒ 最新 tag
+  `v1.0.3b1`，HEAD `890111b7`）。**对标结论来自实读源码，不是印象**。
+- 四块能力**不在同一页面**，靠三层宿主串起来：`MainLayout`（keep-alive 手动挂载）→
+  `pages/Chat` → `ChatDock`（`ChatDockPanel`，7 种 tab / 3 模式 right·bottom·popup）。
+- ⭐ **最关键的一条**：Octop 把**运行轨迹主动撤出了停靠面板**。硬证据三处：
+  ① `useChatDockPanel.ts:44` 有 `ensureNoTrajectoryTab`，注释写明
+  「Drop retired dock tabs (pre-drawer trajectory)」；② `DockTab` 联合类型里
+  **根本没有 `trajectory` 这一支**；③ 浮动栏的轨迹按钮调 `setTrajectoryDrawerOpen(true)`
+  （`pages/Chat/index.tsx:1701`）⇒ 走的是独立的 `TrajectoryDrawer`（antd Drawer，
+  `width 80vw`，内部=工具条 → 泳道时间轴 → **账本 | 检视两侧分栏** → 指标条置底）。
+  ⇒ **是主动退役，不是遗漏**——因为轨迹正文是三栏，最小可用宽约 900px，
+  塞进窄侧栏必然被横向压扁。
+- 浮动栏（`chatFloatBtn`）的做法：每个图标**逐能力一步直达**（`toggleWorkspacePanel` /
+  `openFileList` / `toggleTerminalPanel`），文件带**数量角标**（`chatFloatBadge`，>99 显示
+  99+），条件不满足时**置灰禁用并给理由**（轨迹按钮 `disabled={!activeThreadId}`），
+  浏览器图标带**状态点**区分「agent 控 / 人接管」。
+
+#### 8.101.2 ⭐⭐ 揪出并修掉一个本仓缺陷：关闭工作台会杀掉正在跑的终端进程
+
+读 Octop 的 keep-alive 写法时反查本仓实现，发现**声明与实现相反**：
+
+| 段 | 位置 | 行为 |
+|---|---|---|
+| 1 | `web/src/components/workbench/WorkbenchDock.tsx` 关闭态 | `if (!dock.open) return <>{children}</>` ⇒ 面板整体**不挂载** |
+| 2 | `web/src/components/workbench/terminal/useTerminalSession.ts:164` | cleanup 里 `wsRef.current?.close()` ⇒ 连接断开 |
+| 3 | `internal/terminal/server.go:176` | `defer m.Close(sessionID)` ⇒ 会话注销 |
+| 4 | `internal/terminal/session.go:275` | `s.cmd.Process.Kill()` ⇒ **PTY 进程被杀** |
+
+⇒ **正在跑的命令被打断、scrollback 丢失，再打开是一个全新 shell**。
+
+⚠️ **矛盾点**：三处声明都写着相反的话——`docs/CONSOLE_WORKBENCH_DESIGN.md` §4.1
+「关闭时保留 tab 元数据（不 remount）」、`WorkbenchDock.tsx` 头注释「关闭面板**不卸载**
+（display:none）」、`web/src/store/workbenchStore.ts` 注释「⭐ keepAlive 纪律：关闭面板
+**不卸载**子面板（切 tab / 关面板不 remount）——终端会话、编辑器状态因此跨开关存活」。
+**声明面 ≠ 执行面**，与本仓反复出现的那类失效同族（AGENTS.md「门禁的声明必须被执行体接上」）。
+
+**修法**（照 Octop 的 `ChatDockPanels`：关闭只 `display:none`，不 remount）：
+
+- 停靠面板的槽位容器用 `display:contents`（开）↔ `display:none`（关）⇒ **关闭不卸载**；
+- 但**「从未打开过」不挂载**（`everOpened` 闸）⇒ 首屏不背 xterm/Monaco 实例开销。
+  两者不冲突：`everOpened` 闸住「首屏别挂」，`display:none` 闸住「打开过就别卸」；
+- **「结束终端会话」变成显式动作**（终端面板上的「断开」按钮），不再是「关面板」的副作用。
+
+##### 8.101.2.1 ⭐⭐ 真机端到端验证（含控制组）
+
+> 纪律出处：本仓反复强调「**提交过 ≠ 修好了**」「跨进程/跨机器的修复，单测证明不了」。
+> ⇒ 本条修复**不靠单测收尾**，起了一个真实例（mock LLM + 独立数据目录 + 端口 8981）
+> 实连本机 PTY，**服务端进程层面**逐段验证。
+
+| 步 | 操作 | 观测 | 结论 |
+|---|---|---|---|
+| 1 | 开终端面板 → 连接 | 面板状态 `已连接`；服务端出现 `/bin/bash` 子进程 **PID 28299**（父进程=实例 26211） | PTY 已起 |
+| 2 | 点会话头「工作台」**关闭面板** | 槽位 `display:none`；`terminal-host` **仍挂载**；xterm **39 行内容一行未丢** | 前端不卸载 ⇒ WS 不断 |
+| 3 | **服务端查进程** | **PID 28299 存活**（父进程仍是 26211） | ✅ **会话未被注销 ⇒ 进程没被杀** |
+| 4 | 重新打开面板 | 状态**仍是 `已连接`**（不是「已断开」也不是「重连中」） | 同一连接、同一 PTY，**没有重连** |
+| 5 | **控制组**：导航离开会话页（组件**真的卸载**） | — | — |
+| 6 | **服务端查进程** | **PID 28299 消失** | ✅ **链路被证实**：组件卸载 ⇒ WS 断 ⇒ `m.Close` ⇒ `Process.Kill` |
+
+⇒ 第 2–4 步与第 5–6 步**同一二进制、同一实例、同一会话**，唯一差别是
+「隐藏」与「卸载」⇒ **因果链是实的**（不是「服务端本来就不杀」），
+而 keep-alive 修复**确实**把「关面板」从「杀进程」变成了「只是隐藏」。
+
+
+#### 8.101.3 阶段三：运行轨迹移出停靠面板 → 独立宽抽屉
+
+- 新增 `TrajectoryDrawer`（antd Drawer，**72vw**；窄屏 100%）。取 72vw 而非 octop 的
+  80vw：80vw 在 1440px 屏上是 1152px，右侧几乎不留对话；72vw 仍放得下三栏。
+- 正文体从 `tabs/TrajectoryTab.tsx` 迁到 `trajectory/TrajectoryPanel.tsx`
+  （容器与正文解耦）⇒ **四件套判据一行未改**，只换容器。
+- 数据源仍是 `sessionStore.events`（同源同游标，§5.1 纪律不变）。
+- 停靠面板的 tab 集合由 4 个**减为 3 个**（轨迹退役）；缺省 tab 由 `trajectory` 改为
+  `workspace`（终端面是 admin 专属 + 缺省硬关 `console.terminal.enabled` 缺省 false，
+  多数人打开面板时它根本不可用）。
+- ⭐ **迁移不写额外代码但有判据钉住**：旧版本持久化的 `trajectory` tab 由
+  `readPersistedTabs()` 的 `WORKBENCH_TABS.includes()` **天然剔除**（新集合里没有它）。
+  判据打在被真正读取的量上：直接断言 `readPersistedTabs()` 对遗留持久化的返回值。
+- **窄屏降级**：抽屉内容宽 = 72% 视口 ⇒ 账本|检视 的左右分栏在中屏会压扁
+  ⇒ 新增 `@media (max-width: 1110px)` 改上下堆叠（此前 `.traj-split` **无任何媒体查询**）。
+
+#### 8.101.4 阶段二：浮动能力栏（逐能力一步直达）
+
+- 新增 `WorkbenchRail`：对话右缘一列图标（终端 / 工作区 / 改动 / 运行轨迹）。
+- **入口位置纪律**：四个能力全是**当前会话的上下文**（终端连的是这个会话正在诊断的
+  主机、轨迹是这个会话的执行流水、改动是这个会话造成的）⇒ 入口跟着会话走，
+  放对话右缘，**不做全局入口、不收进设置页**。
+- **会话头仍留一个「工作台」总开关**（`WorkbenchButton`）：它管「面板整体开/关 +
+  位置切换」，与浮动栏的「逐能力直达」分工明确、**不重复同一动作**
+  （octop 的头栏与浮动栏能力重复，本仓不跟）。
+- ⭐ **改动角标与轨迹同源**：取 `sessionStore.events` 里改写目标机文件系统的工具调用
+  次数（判定面收在 `workspaceEvents.ts` 的**单一集合**，与工作区失效信号同一判据）
+  ⇒ **零额外 HTTP**。⭐ 报「次数」而非「文件数」——事件面只有调用、没有文件维度，
+  报一个推算出来的文件数会是**编的**。
+- 窄屏（≤767px）改横排工具条，**不隐藏**（隐藏 = 砍掉入口）。
+
+#### 8.101.5 顺带修掉的两个小面（同一工作范围内的连带项）
+
+| 面 | 问题 | 修法 |
+|---|---|---|
+| `--fn-transition-fast` 用法 | 该变量展开成「时长 + 缓动函数」（`0.12s cubic-bezier(...)`）⇒ 再缀 `ease` ⇒ **整条声明被浏览器丢弃**（过渡静默失效，且**看不出任何异常**） | 去掉 `ease` 后缀（`.workbench-handle` 与新增浮动栏同款） |
+| 停靠面板的 store 订阅 | 原为 `useWorkbenchStore()` **全量订阅** ⇒ 抽屉开关也在同一 store 里 ⇒ 开关抽屉会把整棵会话树重渲染一遍（会话树里有 markdown 预览 / iframe / 图表，代价是数量级的） | 改**逐字段订阅** |
+
+#### 8.101.6 判据与验证
+
+- **新增判据**：`WorkbenchDock.test.tsx`（3 例）、`WorkbenchRail.test.tsx`（7 例）、
+  `workbenchStore.test.ts` 增补 4 例（迁移 3 + 抽屉开关 1）。
+  停靠面板的三个 tab 组件在测试里**一律替身**（真组件会实例化 xterm）⇒ 只测
+  面板的**结构与生命周期**。
+- ⭐ **变异验证 2/2 全杀**（打在决策点上，不是打在「import 存在与否」上）：
+  ① 把 `everOpened &&` 改回 `everOpened && open &&`（= 旧的「关闭即卸载」）
+  ⇒ keep-alive 两例**变红**；② 把 `readPersistedTabs` 的兜底
+  `parsed.length > 0 ? parsed : [DEFAULT_TAB]` 改成 `parsed`
+  ⇒ 迁移例**变红**（读到空集合）。两次均**还原复绿**。
+- **门禁**：`web-lint` ✅；`web-test` 全量 ✅（**113 文件 / 834 用例**，见 §8.101.7 的
+  worker 上限修正后 199s 稳定通过）；`console-build` + `go build`
+  （`CGO_ENABLED=0`，**成对**——控制台 embed 进二进制，只跑一边=跑旧产物）✅；
+  `architecture-check` ✅；`ledger-sections-check` ✅（§8.1..§8.101 连续无缺口）。
+- **目视验收**：本地 mock 例（独立数据目录 + 端口 8981）实跑，控制台产物含新的
+  **浮动能力栏**（对话右缘 4 图标：终端 / 工作区 / 改动 / 运行轨迹）、
+  **停靠面板**（3 tab，浮动栏在对话与面板之间）、
+  **运行轨迹独立宽抽屉**（指标条 + 泳道时间轴 + 账本 | 检视 三栏，对话在左侧可见）。
+- **领号纪律**：⚠️ **四百五十四/四百五十六/四百五十七/四百五十八/四百五十九已被台账
+  §8.96–§8.99 占用**（其 BATCHES.md 条目尚未落库）⇒ 本批取 **四百六十**。
+  **领号前必须同时查台账与 BATCHES.md**（只查后者会撞「台账已用、批次表未登记」的号）——
+  本轮 `grep` 实测：BATCHES.md 最大只到四百五十五，台账里已到四百五十九。
+
+#### 8.101.7 ⭐ 顺带修掉一个门禁假红：`web-test` 的 worker 上限从未生效
+
+**现象**：`make web-test` 红（4 个文件渲染超时），但隔离单跑全绿。
+用「隔离单跑全绿 + 失败清单逐轮漂移」判为时序假红后，**没有停在「机器负载」这个解释上**，
+而是去查了**上限到底有没有生效**——查出真因：
+
+| 判据 | 实测 |
+|---|---|
+| `make web-test` 的写法 | `cd web && pnpm test -- --maxWorkers 4`（批次一百四十四起加的「限 worker」） |
+| 实测 vitest 起的 worker 数 | **113 个**（= 每文件一个 ⇒ **上限完全没生效**） |
+| `npx vitest run --maxWorkers 4` | 上限生效，**113 文件 / 834 用例全绿，110s** |
+
+⇒ **pnpm 不把 `--maxWorkers` 转发给 vitest** ⇒ 上限是**写在命令行上的一句空话**。
+这与批二百四十八「CLI 传参不达 vitest ⇒ `testTimeout` 挪进 `vite.config`」**同源**——
+那一批只挪了 `testTimeout`、**漏了 `maxWorkers`** ⇒ 假红一直在。
+
+**修法**：`maxWorkers: 4` 挪进 `web/vite.config.ts` 的 `test` 段（配置是 vitest
+**真正读取**的地方），Makefile 改为 `cd web && pnpm test`（不再依赖 CLI 转发）。
+
+⇒ **门禁结论（可复用）**：
+1. ⭐ **「命令写了」≠「参数生效」**——CI/Makefile 里给测试命令加的限流参数，
+   **必须验一次它真的被下游读到**（本例：数 worker 数，不是看命令里有没有那个 flag）。
+   与本仓反复出现的「声明面 ≠ 执行面」同族（§8.101.2 的 keep-alive 声明矛盾同源）。
+2. ⭐ **门禁恒红先查「机器负载」还是「门禁自身没生效」**：本例两者**同时**成立
+   （另有一个我没清掉的探测进程把 load average 顶到 132）⇒ 只修一个仍会红。
+   ⇒ 排查顺序：先清干净旁路进程（`pkill` 后确认 `ps` 与 `uptime`），
+   再验「判据本身是否真的生效」，最后才谈「改判据宽严」。
+3. ⚠️ **本机负载有外部干扰源**：另一个 ZCode 会话的 Renderer 进程连续 2 天占 90% CPU
+   ⇒ 同一条门禁在不同时段红/绿 ⇒ 「红过一次」不能直接当「有回归」。
+
+
+### 8.102 每 tab 自适应宽度 + 浮窗态（批次四百六十一）
+
+用户令「你来继续 去弄下」⇒ 收掉 §8.101 方案里剩下的两项形态债（行动项 3 与 4）。
+本批**纯前端**（零后端改动、零新端点、零新增 IDL）。
+
+#### 8.102.1 每 tab 各自的宽度（行动项 3）
+
+**问题**：三个面板**共用一个宽度** ⇒ 拖宽终端就把工作区树撑成大空白；拉窄工作区
+就把终端压到折行/错行。三个面板的需求宽度差一个量级：
+
+| tab | 需求 | 依据 |
+|---|---|---|
+| 工作区（远端树） | ≈300px | 目录名 + 大小/时间列；窄栏反而省横向滚动 |
+| 终端 | ≈520px | xterm 80 列（≈8px/列）+ 内边距；低于此折行/错行 |
+| 改动（产物 diff） | ≈640px | 两侧对照，每侧至少一行完整内容 + 行号列 |
+
+**做法**：`TAB_MIN_WIDTH`（每 tab 的最小可用宽）+ `store.tabWidths`（每 tab 记自己的宽度）。
+切 tab ⇒ 右侧栏宽度切到该 tab 记的值；**低于其最小可用宽则自动放大**；用户拖过的宽度
+**按 tab 记**（拖终端不牵连工作区）。底部模式仍共用一个高度（宽度才是矛盾面）。
+
+**迁移**（有判据钉住）：旧版本只有一个全局宽度 ⇒ `readTabWidths()` 用它给每个 tab
+播种，再各自夹到下限；**超视口上限的播种值按上限夹取**（不越界）。
+
+#### 8.102.2 浮窗态（行动项 4）
+
+面板位置由两态（右侧 / 底部）扩到三态（+ **浮窗**），对标 octop 的
+`ChatDockPanelShell` popup 模式。
+
+| 项 | 取值 | 理由 |
+|---|---|---|
+| 形态 | `position: fixed` 卡片 | 浮在对话之上，可拖到任意位置 |
+| 拖动 | 按**标题栏**拖 | 标题栏空白区可拖；**按在 tab 按钮上不启动拖动**（否则点「关闭」会先把窗拖走） |
+| 缩放 | 右下角 16×16 把手 | 不用原生 `resize`（与 xterm/Monaco 布局打架） |
+| 遮罩 | **不加** | 浮窗的用途是「临时看一眼终端」⇒ 遮罩会把对话也挡掉 ⇒ **对话保持可交互** |
+| z-index | 900 | 高于页面正文，**低于 antd 抽屉（1000）**⇒ 运行轨迹抽屉打开时仍在浮窗之上 |
+| 全屏子态 | **不做** | 底部停靠已覆盖「要看大」；再加半吊子全屏只多一个记不住的快捷键 |
+
+**拖拽纪律**与 `useDockResize` 同款：**拖拽期直接改 DOM style，pointerup 才进 state**
+（否则每次 pointermove 都重渲染整棵会话树）。几何落盘 `bianque:workbench:popup`。
+**移动端强制 bottom**（`forceMode` 不写持久化）⇒ 窄屏不会有浮窗。
+
+#### 8.102.3 判据与验证
+
+- **判据**：`workbenchStore.test.ts` 增 6 例（每 tab 宽度记/切/夹取/迁移 3 + 浮窗模式
+  持久化）、`WorkbenchDock.test.tsx` 增 2 例（浮窗渲染 + 浮窗态下仍「隐藏不卸载」）。
+- ⭐ **变异 2/2 全杀**：① 把 `setActiveTab` 的宽度切换改回 `s.size`（= 旧的「全局一个
+  宽度」）⇒ 「按 tab 记」两例变红；② 把浮窗分支改成 `false ?`（= 不渲染浮窗）
+  ⇒ 浮窗例变红。两次均**还原复绿**。
+- ⭐ **真机目视验收**（mock 例 + 独立数据目录 + 端口 8982，实连真 PTY）：
+  | 操作 | 实测 |
+  |---|---|
+  | 点「终端」 | 面板宽 **520px**（= 该 tab 最小可用宽，非旧的 280px 全局值） |
+  | 切到「工作区」 | 面板宽 **300px** |
+  | 切回「终端」 | 面板宽 **520px**（还原） |
+  | 切到浮窗态 | 浮窗卡片 640×420 居中；**无边缘拖拽条**、有右下角把手；**对话仍可交互**（无遮罩） |
+  | 按标题栏拖 | 移动 220×120px（与指针位移一致）且**落盘** |
+  | 按 tab 按钮拖 | 位移 **0×0**（按钮守卫生效） |
+  | 拖右下角把手 | 640×420 → **760×500**（与指针位移一致） |
+  | 关闭工作台 | 浮窗内容**仍挂载**、槽位 `display:none`（keep-alive 在浮窗态同样成立） |
+- **门禁**：`web-lint` ✅；`web-test` 全量 ✅；`architecture-check` ✅；
+  `ledger-sections-check` ✅；`console-build` + `go build`（`CGO_ENABLED=0`，**成对**）✅。
+- **领号纪律**：四百六十一未被占用（`BATCHES.md` 与台账双向查过）⇒ 本批取 **四百六十一**。
+
+### 8.103 215 生产发版：控制台工作台形态（批次四百六十 + 四百六十一上生产）
+
+用户令「你来弄吧」⇒ 把批次四百六十/四百六十一的控制台改动发到 215。
+
+#### 8.103.1 发版路径与「脏工作区」纪律
+
+- **从干净 worktree 发版**（台账 §8.39.1 / §8.40.5 立的纪律）：主工作树有另一个会话的
+  **31 个在途文件**（`internal/engine/scheduler/intent/*`、`internal/service/common/*`、
+  `internal/credentials/*` 等 Go 改动）⇒ `scripts/deploy-215.sh` 的
+  `make release-standalone` 是**从当前工作树编译**的 ⇒ 直接在主树发会把在途半成品
+  一起发上生产。
+  ⇒ 处置：`git worktree add --detach /tmp/bq-215-release HEAD`（HEAD=`8f5138c7`），
+  **部署全程在 worktree 内做**，主工作树一行未动。
+- 215 侧不可达是**相对某条路径**的结论：本机无 10.44 段路由 ⇒ 经跳板
+  `root@100.64.0.6`（ssh config 的 `proxyjump`）可达，实测 0.7–0.8s。
+  ⇒ 发版脚本的 ssh 参数用 **env 传**（`BQ_DEPLOY_JUMP` / `BQ_DEPLOY_CONNECT_TIMEOUT`），
+  不改脚本文件（见下）。
+
+#### 8.103.2 ⭐ 首轮发版被健康闸拦下——**门禁拦得对，是我污染的**
+
+首轮把另一个会话修好的 `scripts/deploy-215.sh`（ssh 连接超时 15→40 + 去掉
+`-o ProxyJump=none`）**拷进 worktree** ⇒ worktree 变脏 ⇒
+`VERSION = $(git describe --tags --always --dirty)` ⇒ 版本戳成 **`8f5138c7-dirty`**
+⇒ 健康闸版本核对失败：
+
+```
+✅ 容器状态：Up 7 seconds (healthy)
+✅ /health 深检：HTTP 200
+✅ /console：HTTP 200
+❌ 版本核对：容器内 '8f5138c7-dirty' != 期望 '8f5138c7'
+❌ 部署健康闸未通过——已上线但未通过验证，勿据此认为发版成功
+```
+
+⇒ **这不是门禁误报**（台账 §8.40.5 原话：「先提交、再从干净 worktree 发版——脏树
+发版就是『发出去的东西不是 HEAD』，门禁拦得对」）。**我为了拿一个 ssh 修复而污染了
+构建面** ⇒ 修复本身成了被部署物的一部分。
+
+**正解（不改文件、只传参）**：committed 版脚本**本来就支持**
+`BQ_DEPLOY_JUMP` 与 `BQ_DEPLOY_CONNECT_TIMEOUT` 两个 env ⇒ 用 env 传同样的语义，
+**worktree 保持纯净** ⇒ 版本戳干净 ⇒ 闸通过。
+
+#### 8.103.3 第二轮：发版成功（四项闸全绿）
+
+```
+── 跳板：root@[100.64.0.6]（连接超时 40s）
+── 部署版本 8f5138c7（模式: rsync）
+── 备份现役（*.bak-pre-8f5138c7） + 清理旧备份（每族保留最新 3 份）
+── rsync 二进制 + 运行时定义 + compose build
+── 发版静默窗：在途 running 会话已清零
+── 健康验证：✅ 容器状态 healthy / ✅ /health 200 / ✅ /console 200 / ✅ 版本核对 8f5138c7
+═══ 部署完成：8f5138c7（rsync）═══
+```
+
+#### 8.103.4 上线核验（实拉生产产物，不靠「发布成功」四个字）
+
+| 核验面 | 实测 |
+|---|---|
+| 容器状态 | `Up (healthy)`，版本 `8f5138c7`（与期望一致） |
+| **实服务的 JS bundle** | `/assets/index-CITTzjaK.js`（756 KB）含 `workbench-rail`×3、`workbench-popup`×3、`workbench-rail-badge`×1、`traj-inspector`×12；新文案「运行轨迹」×6、「浮窗」×2、「面板位置」×2 |
+| **实服务的 CSS** | `/assets/index-D_DtHHwA.css` 含工作台标识 **12 处**（浮动栏 / 浮窗 / 角把手的样式都在） |
+| 控制台页面渲染 | 浏览器实开生产 `/console`：**正常渲染**（登录弹窗 + 欢迎台 + 侧栏），**无白屏** |
+| 部署门禁自检 | `deploy-gate-check` 28 项 ✅ |
+
+⚠️ **「Circular chunk: markdown-vendor -> vendor -> markdown-vendor」告警是既有的**：
+本批只动了 `vite.config.ts` 的 `maxWorkers`（**未碰 `manualChunks`**），且 `web/src`
+零 markdown 系导入（只出现在注释里）⇒ 与本批无关；实拉生产页面**渲染正常**
+⇒ 该告警当前无害（批次一百六十六已记过同族 chunk 环事故与当时的处置）。
+
+#### 8.103.5 登记：215 的一处既有隐患（**非本轮引入，只登记**）
+
+- **现象**：启动后每 15s 一条 `failed to upload metrics: rpc error: code = Unimplemented
+  desc = unknown service opentelemetry.proto.collector.metrics.v1.MetricsService`。
+- **定性**：**不是本轮引入**——`5d7de792`（本轮前的现役）→ `8f5138c7` 的差异里
+  **零 Go 代码、零配置改动**（本轮两批全是前端 + 文档）⇒ 行为面未变。
+- **根因**：215 上 `/opt/bianque/obs/otel-collector-config.yaml` 的
+  `service.pipelines` **只有 `traces`**（→ Langfuse + Jaeger），**没有 metrics 管线**
+  ⇒ bianque 推 OTLP metrics 时 collector 直接回 `Unimplemented`。
+  且该配置文件**不在仓内**（仓里没有 `obs/` 目录）⇒ 是 215 侧**手工维护件**
+  （与批次三百八十七修掉的「215 上 Dockerfile/compose 是手工副本」同族）。
+- **处置**：**本批不动**（观测面是另一条战线，卡点=要不要给 collector 加 metrics 管线
+  与扇出目标，属独立批次）；本段只登记，避免下一个看日志的人重新定性一遍。
+
+### 8.104 OTel metrics 停发 + 前端 chunk 双向环修复（批次四百六十二）
+
+用户令「你看看怎么弄」+ 问卷选定「**两件都弄**，OTel 走**先停发**方向」。
+
+#### 8.104.1 OTel metrics：先停发（等有 metrics 后端再开）
+
+**根因（三段核实，不是猜）**：
+
+1. `internal/obs/otel.go` 的 **grpc 分支**委派 `github.com/oekit/tracing.Init` ⇒ 上游会
+   **同时**初始化 OTLP gRPC Metrics（15s 周期 + Go runtime 指标）——本仓只导 traces；
+2. 215 的 `/opt/bianque/obs/otel-collector-config.yaml` 的 `service.pipelines`
+   **只有 `traces`**（→ Langfuse + Jaeger）⇒ collector **不为 metrics 注册 gRPC service**
+   ⇒ 对 MetricsService 回 `Unimplemented: unknown service
+   opentelemetry.proto.collector.metrics.v1.MetricsService`；
+3. 215 上**没有任何 metrics 后端**（prometheus/grafana/loki/tempo 全无）⇒ 这些指标
+   **本来就无处可去**（collector 会丢弃）⇒ 每 15s 一次的推送是**纯空转 + 纯噪音**
+   （5760 条/天）。
+
+⇒ **方向选定「先停发」**：不是给 collector 补 metrics 管线（那要先有后端 + 新增观测
+基础设施 + 215 手工维护件入仓），而是**没有落点就不推**。
+
+**做法（上游优先，按仓内既定规矩）**：`github.com/oekit/tracing` 是**自家仓**
+（`github.com/oekit/tracing`，本机 gh 账号 ADMIN）⇒ 直接在上游实现并发版，
+扁鹊侧只消费：
+
+- 上游 `oekit/tracing` **v0.3.2**：新增 `Config.DisableMetrics bool`
+  （**零值 false = 保持既有行为** ⇒ 新增字段不改任何既有调用方的行为面，无 opt-in 陷阱）；
+  置 true ⇒ 不建 OTLP metrics 导出器、不启动 Go runtime 指标采集、全局 MeterProvider
+  保持调用方原样；grpc 与 http 两条分支同一语义。
+  ⭐ 上游 AGENTS.md 定的发版纪律：**建分支 → PR → CI 绿 → 合入 main → 合入之后再打
+  annotated tag**（main 有分支保护，`enforce_admins=true`，直推会被 `GH006` 拒）。
+  实走：PR #44 → CI（Lint & Test 全绿）→ 合入 → tag v0.3.2 → 推远端。
+- 扁鹊侧：`conf.otel.metrics`（**缺省关**，同 `console.terminal.enabled` 的「缺省硬关」
+  纪律）⇒ 映射到上游 `DisableMetrics: !c.Metrics`；开启前提是**运维已在 collector
+  配好 metrics 管线**（打开权在管理员）。
+  ⚠️ 215 的 `etc/config-prod.yaml` **不需要改**：缺省即关。
+- 依赖升级：`go get github.com/oekit/tracing@v0.3.2`（**真实发布版本，禁 replace**）。
+  连带升级的 `modernc.org/{libc,memory,sqlite}` 等是 **tracing v0.3.2 自己的 go.mod
+  下限**（不是顺手抬的地板）⇒ 不可避免。
+
+**判据**（`internal/obs/otel_test.go` + 上游 `init_test.go`）：
+① `otel.metrics` 缺省关 ⇒ **全局 MeterProvider 不被替换**（判据面 = 推送行为面，
+   不是「函数被调用」）；② 显式 `otel.metrics=true` ⇒ 全局 MeterProvider **被替换**
+（反向判据，防「开关写反」）；③ 上游同款两例（关=不替换 / 默认=替换）⇒ **守住
+   「既有调用方行为面不变」这条纪律**。
+⭐ **变异 1/1 杀**：把 `DisableMetrics: !c.Metrics` 改成 `false`（= 永远导出）
+⇒ ①变红；还原复绿。
+
+#### 8.104.2 ⭐ 前端分包双向 chunk 环：markdown-vendor ⇄ vendor
+
+**现象**：发版构建日志出现 `Circular chunk: markdown-vendor -> vendor ->
+markdown-vendor`。⚠️ **不是无害告警**——批次一百六十六实弹记过同族事故：
+**双向 chunk 环 ⇒ 模块初始化序断裂 ⇒ 白屏**（当时是 x-markdown 落 markdown-vendor
+引发的，处理方式＝回退已知良图）。
+
+**定性（实测，不是照着告警猜）**：先从构建产物的 sourcemap 抽出 chunk 依赖图，
+确认**两条边都真实存在**：
+
+```
+markdown-vendor → vendor   （markdown 生态 import 了一批「名字不带生态特征」的包）
+vendor → markdown-vendor   （rehype-highlight（在 vendor）import 了 hast-util-to-text /
+                             unist-util-visit / vfile（在 markdown-vendor））
+```
+
+**根因**：原分包正则只按「家族名」匹配（`remark|mdast|hast|unist|…`），而 markdown 生态
+有一批**依赖名不带生态特征**的包（`bail` 之外还有 ccount / devlop / extend /
+is-plain-obj / lowlight / highlight.js …）⇒ 落进 vendor ⇒ 两头都长 ⇒ 成环。
+用**真实 node_modules 依赖图**从 `react-markdown` / `remark-gfm` / `rehype-highlight`
+三个根包算**依赖闭包**（98 个包），逐个比对 ⇒ **漏判 25 个**。
+
+**修法（不是「补几个包名」的补丁）**：**按依赖闭包切**，且判定规则**从构建期代码搬进
+普通模块**（`web/src/utils/chunking.ts`）⇒ 可被单测直接打：
+
+- 按**包名**精确匹配（不按路径子串——`extend` 按子串会误伤任何含 extend 的路径）；
+- 补齐 25 个生态独占依赖（`MD_EXTRA_PACKAGES`）；
+- ⭐ **新增闭环判据**（`web/src/utils/chunking.test.ts`，7 例）：读**已安装的
+  node_modules** 依赖图，算 markdown 生态闭包，断言
+  ① 闭包成员**全部**归 markdown-vendor（漏一个就成环）、
+  ② vendor 侧**不 import** 闭包成员（否则造出反向边）、
+  ③ 例外表里的包**确实**在闭包内（防表腐化）、
+  ④ 短包名按包名精确判（`extend` 不误伤 `extended-something`）。
+  ⇒ **「装完依赖就报」取代「等构建告警再回头查」**。
+  ⚠️ 判据② 曾报出 `eslint → debug` 假阳性 ⇒ 收窄到**运行时依赖图**
+  （devDependencies 不进浏览器包）。
+
+**验证**：重建后 `Circular chunk` 告警 **0 条**；对真实产物做 DFS 环检测 ⇒
+**chunk 图无环**；sourcemap 实查 ⇒ **markdown 闭包成员 0 个落在 vendor**；
+浏览器实开生产产物 ⇒ **渲染正常、无白屏**（仅 401，因 preview 无后端）。
+
+#### 8.104.3 门禁与发版
+
+- **门禁**：`fmt-check` / `vet` / `architecture-check` / 全量 `go test` /
+  `web-lint` / `web-test` 全绿；⭐ `configref` 漂移门禁**当场抓到**新配置键未进
+  `docs/CONFIG_REFERENCE.md` ⇒ `make config-ref` 重新生成后复跑绿（该门禁的设计
+  生效：新增 conf 键漏文档会被拦下）。
+- **发版**：仍走「**先提交、再从干净 worktree 发版**」（§8.103.1 的纪律）。
+#### 8.104.4 上生产与核验（215）
+
+**发版**：`git worktree add --detach /tmp/bq-215-release-462b HEAD`（HEAD=`072bfa69`）
+⇒ 干净 worktree 发版；ssh 参数走 **env**（`BQ_DEPLOY_JUMP` / `BQ_DEPLOY_CONNECT_TIMEOUT`）
+⇒ **版本戳干净**（不重蹈 §8.103.2 的 `-dirty` 覆辙）。`EXIT=0`，健康闸四项全绿
+（容器 healthy / /health 200 / /console 200 / 版本核对 `072bfa69` 一致）。
+
+| 核验面 | 实测 |
+|---|---|
+| **metrics 报错** | 容器启动后 **4 分钟内 0 条** `failed to upload metrics`（此前 **每 15s 一条** ≈ 4 分钟 16 条）；其它真实错误（排除 SQL `error` 列名误命中）**0 条** |
+| **traces 未受影响** | 判据面钉在**全局 TracerProvider 仍装配 + span 仍 recording**（`TestInitOTelMetricsDisabledByDefault` 增断言）——停发 metrics 是止噪，不是停可观测性本体；jaeger 侧 `bianque` service 仍在（近 1 小时无新 span 属**无会话在跑**，非导出断链） |
+| **生产 chunk 图** | 实拉生产产物：`markdown-vendor → react-vendor`（**不再指向 vendor**）、`vendor → markdown-vendor`（单向）⇒ **无环**；markdown 生态标识**只出现在 markdown-vendor**，vendor 里 0 处 |
+| **生产渲染** | 浏览器实开生产 `/console`：正常渲染（登录弹窗 + 欢迎台 + 侧栏），**无白屏** |
+
+⭐ **一个门禁分工的教训（本轮实弹）**：新增的 `chunking.test.ts` 用了 `node:fs` /
+`node:path` / `process`，但 **`@types/node` 从未在本仓 `package.json` 声明**——
+只是恰好被 pnpm 提升到根 `node_modules/@types`（本机主工作树里存在）⇒
+**主工作树 `tsc --noEmit` 绿、全新 worktree 却红**。
+⇒ 是 **`console-build` 的 `tsc --noEmit` 门禁当场抓到的**（首轮发版即失败在
+`make: *** [console-build] Error 2`），而 `web-test`（vitest）**不做类型检查** ⇒
+**测试门禁绿 ≠ 类型门禁绿**。修法：`@types/node` 显式进 `devDependencies`
+（真实发布版本、无 replace）+ 锁文件同步 ⇒ 全新 worktree 的 `tsc --noEmit` 绿。
+⇒ **纪律**：门禁之间**不可互相代偿**；「本机跑过」不等于「干净装也能过」。
+
+
+### 8.105 P0 真机交付验收：容器化 Linux 跑法 + 六个 e2e 自身缺陷（批次四百六十七）
+
+用户令「请你看看还有哪些东西还没有做 深度迭代」。本轮把
+`bianque-pending.md` 的 **P0 首项「真机交付验收记录」**（自 2026-09 起挂着）推进到
+**可盖章**——但盖章方式不是填表，而是**让 e2e 能在目标 Linux 上跑**，并在跑的过程中
+**实测出六个 e2e 自身的缺陷**（全是「只在小环境/只在一侧才暴露」那一族）。
+
+#### 8.105.1 事实源盘点：清单本身已失真（本轮第一件事）
+
+「还有哪些没做」有三个权威源，逐一读了：
+
+| 源 | 状态 | 发现 |
+|---|---|---|
+| `bianque-pending.md` | 头部写「2026-09-16 批次十九后刷新」，实际已过 300+ 批次 | 「215 发版欠账」仍写「批 306 环境阻断、现役 25902fd」——**今天已连发三次到 072bfa69** ⇒ 清单失真 |
+| `docs/DONE_CHECKLIST.md` | v1.0（2026-09-07） | §5.3「空载 RSS < 150MB；单案例后无持续增长」**无法盖章**（e2e 只在 macOS 跑） |
+| `docs/AGENT_OSS_GAP_ROADMAP_20261006.md` | 「2026-10-06 滚动更新」 | R5/R7/R11/R14 仍为 ◐（数据动作/待拍板，**非代码件**） |
+
+⇒ 结论：**未做项分三类**——① 代码件（本轮做）② 数据动作/凭据件（等真实流量、
+MaaS 续订、GitLab OAuth 注册 ⇒ **不是代码能解的**）③ 待拍板件（R11 成本路由的
+质量/成本权衡）。另做 **Octop 对标扫差**：扁鹊控制台缺 远程浏览器 / 工具 UI /
+文档预览 / 远程桌面 / 团队会话 / 子代理选择器（Octop 的「工具 UI」实为**工具结果
+在侧栏展开**，非插件自带组件）。
+
+#### 8.105.2 容器化 Linux 跑法（新增 `scripts/e2e-linux-container.sh`）
+
+四个**必须踩过才知道**的坑（全部本轮实弹）：
+
+| 坑 | 症状 | 根因 | 修法 |
+|---|---|---|---|
+| ⭐⭐ **kill_port 把 e2e 自己杀了** | 容器退出码 **143（SIGTERM）**，日志停在「启动 bianque」后一行 | `lsof -ti:$p \| xargs kill` 在**没有 lsof** 的环境里管道输出为空 ⇒ xargs 以**无参**调 kill ⇒ kill 按「无 pid 即杀同组全部进程」把脚本连同容器主进程一起杀 | 先取 pid 列表，**非空才 kill** |
+| **模块缓存是符号链接农场** | `mkdir /repo/.gomodcache-mavis/gopkg.in: file exists` | 仓内 `.gomodcache-mavis/` **不是**真实缓存，而是一堆指向宿主 `~/go/pkg/mod/...` 的符号链接 ⇒ 容器里链接目标不存在 | 直接用**真实缓存路径**（`GOMODCACHE=$(go env GOMODCACHE)`）挂进容器 |
+| **git 判 dubious ownership** | `error obtaining VCS status: exit status 128` | macOS 的 bind mount 目录在容器里**属主显示 root** ⇒ git 拒 ⇒ Go 的 VCS 版本戳失败 | `GIT_CONFIG_COUNT/KEY_0/VALUE_0` 注入 `safe.directory=*`（非交互、不写宿主 gitconfig） |
+| **编译的是主工作树** | `could not import biz/model/asset` / `undefined: expert.CreateExpertReq` | 主工作树有**并发会话的在途改动**（另一会话正在改 `biz/model/expert`）⇒ 半成品状态编不过 | ⭐ 容器跑法**自建 detached worktree 编 HEAD**（纪律同 `deploy-215.sh`）——否则测的不是 HEAD |
+
+另：**底镜像优先用本地已有的**（构建机镜像源常不可达 ⇒ 拉不动就白跑）；
+`lsof` 要装进派生镜像（否则容器里的端口占用守卫形同虚设）。
+
+#### 8.105.3 ⭐ e2e 自身六个缺陷（本轮实测修掉）
+
+| # | 缺陷 | 现象 | 修法 |
+|---|---|---|---|
+| 1 | **kill_port 自杀** | 容器退出码 143 | pid 列表非空才 kill |
+| 2 | **E2E_LAN_IP 取法不兼容 busybox** | macOS `inet 192.168.x.x` vs busybox `inet addr:172.17.0.3` ⇒ 取空 ⇒ **A99/A64/A86 三段直接判「本机无私网地址」不可跑**（容器实跑 7 红里 **6 红**是这一个根因） | 依次尝试 Linux 侧取法（`ip route` 的 src / `hostname -i`）与 macOS 侧取法 |
+| 3 | **sqlite3 CLI 缺 busy_timeout** | `Error in 2nd command line argument: database is locked` ⇒ EP-5 直改审计链那步没改成 ⇒ 断言假红 | 165 处 sqlite3 调用统一加 `-cmd ".timeout 10000"` |
+| 4 | **A99 自抄一份 IP 取法** | 容器实跑最后剩的唯一红 | 改用变量区的 `E2E_LAN_IP`（**抄一份 = 两处必然分叉**） |
+| 5 | **bash 多字节炸弹** | `WT?: unbound variable` | `$WT（` ⇒ bash 把中文全角括号当变量名的一部分 ⇒ 一律 `${VAR}`（仓内 AGENTS.md 已记的纪律，**本轮由我自己新写的脚本踩了一次** ⇒ 全仓扫了一遍） |
+| 6 | ⭐ **私网段过滤被挪出管道 ⇒ macOS 侧回归** | macOS 上第一个非回环 inet 是 **tailnet 地址 100.64.x.x（不在私网段正则里）** ⇒ 先 `head -1` 再过滤 ⇒ 结果空 ⇒ A64/A86/A99 被**静默跳过**（假绿） | 过滤**必须落在管道内** |
+
+⇒ ⭐ **第 6 条是「容器跑绿了才发现」的**：容器只覆盖 Linux 分支 ⇒ macOS 分支的回归
+**在容器里看不见**。⇒ 纪律：**跨平台脚本的改动必须两侧都验**（本轮补了双侧探针：
+macOS=10.10.30.155 / 容器=172.17.0.3）。
+
+#### 8.105.4 验收记录（两轮实跑，两侧都跑）
+
+| 跑法 | 结果 | 空载 RSS | 单案例(5 agent)后 | 增量 |
+|---|---|---|---|---|
+| **linux/arm64 容器**（`scripts/e2e-linux-container.sh`） | **PASS=766 FAIL=3** —— 3 红**全是 A39「运行中停止」**（mock 轮次过快竞态：同一段在前两轮绿、在 macOS 也绿 ⇒ **既有 flaky 段，非本轮引入**） | 94112 KB（**91.9 MB**） | 102012 KB（99.6 MB） | **+7900 KB（+7.7 MB）** |
+| **macOS 宿主**（原生 dev 路径回归验） | **PASS=769 FAIL=0，EXIT=0** ✅ | 91008 KB（**88.9 MB**） | 86656 KB（84.6 MB） | **−4352 KB（−4.2 MB**，GC 释放后反而降） |
+
+⇒ **DONE_CHECKLIST §5.3 两口径达标**：空载 RSS 91.9MB / 88.9MB **远低于 150MB**
+（余量 ~40%）；单案例后**无持续增长**（容器 +7.7MB、macOS 反而 −4.2MB）。
+
+#### 8.105.5 从「记录」升级为「门禁」
+
+RSS 探针本批**不再只记录**——按实测分布定了两个判定并写进 e2e：
+
+- ① 空载 RSS < **150MB**（标准值原样；观测 88.9–91.9MB，余量 39%）；
+- ② 单案例（完整 5 agent 链）后**无持续增长** ⇒ 增量 < **50MB**（观测上限 +7.9MB 的
+  ~6 倍）⇒ 抓得住真泄漏（每案例几十 MB 量级），又不会被环境差异（容器 CPU 配额 /
+  mock 快慢）打成假红。
+
+⇒ **「P0 真机交付验收记录」从「没法盖章」变成「有可复现的跑法 + 有判据的门禁」**。
+残余：容器 ≠ 客户**裸机** Linux（无容器封装、真实 systemd、真实网络）⇒ 裸机面仍未验
+（已登记在 pending 清单）。
+
+#### 8.105.6 顺带登记
+
+- **A39「运行中停止」是既有 flaky 段**：容器三轮里红一轮、macOS 绿 ⇒ 根因是 mock
+  轮次过快（cancel 发出前轮次已收口）⇒ 该段缺 A38 那样的「未捕捉到 running 窗口」
+  守卫 ⇒ 需给它独立实例 + 拉长 mock 窗口（留待下批，本轮只登记不擅改语义）。
+
+### 8.106 A38/A39 轮尾竞态根治：把「窗口余量」从负数拉回 4 倍（批次四百六十八）
+
+上批（§8.105.6）把 A39「运行中停止」登记为**既有 flaky 段**，并写明「需给它独立实例 +
+拉长 mock 窗口（**留待下批**，本轮只登记不擅改语义）」。本批兑现这一句——但真正要修的
+**不是「mock 太快」这个描述，而是「窗口余量为负」这个量**。
+
+#### 8.106.1 症状与判据（上批留下的三红）
+
+容器 linux/arm64 全量跑：**PASS=766 FAIL=3**，3 红全在 A39：
+
+```
+❌ A39 取消受理        ← cancel 响应里没有 "status":"cancelled"
+❌ A39 应为 cancelled  ← 终态是 succeeded（不是 cancelled）
+❌ A39 取消后状态漂移  ← 3s 后状态仍是 succeeded
+✅ A39 排队列已清空 / ✅ 排队已结算 / ✅ 取消落在环节间隙（0 个在飞环节，容忍）
+```
+
+⇒ 形态是**取消到达时轮已经收口**（会话已 succeeded ⇒ 取消 API 走「非运行态」分支拒绝）
+⇒ 不是「没抓到 running 窗口」，而是**抓到了、但太晚**。
+
+#### 8.106.2 ⭐ 根因量化：取消发出时刻与轮尾正面相撞
+
+在**容器内**（linux/arm64，与失败环境同侧）自建探针实测三组量：
+
+| 量 | 实测值 | 口径 |
+|---|---|---|
+| patrol 轮**自然时长**（建会话→终态，不发取消） | **567~855ms**（delay=250） | 轮跑到自然收口 |
+| A39「观察到 running → 取消真正发出」 | **328~385ms** | 注入 + `sleep 0.3` + 两次 curl |
+| ⇒ 取消发出时刻（建会话后） | **400~830ms** | 上两行相加 |
+| ⇒ 与轮尾（567~855ms）的关系 | **正面相撞** | 余量在 0 附近上下摆 ⇒ 掷硬币 |
+
+⇒ 这解释了「**容器红 / macOS 绿**」：宿主上轮长 431~585ms、观察延迟更短，余量恰好为正；
+容器上余量在零附近 ⇒ 一次飘红、两次侥幸绿。**同款代码不同环境的结果不同，不是玄学，
+是余量在某一侧为负。**
+
+#### 8.106.3 修法：独立实例 + 拉长 mock 窗口（把余量拉回 4 倍）
+
+A38 与 A39 **共用独立实例 8968**（`start_bianque_at 8968 local "BQ_LLM_MOCK_DELAY_MS=3000"`）：
+
+| delay | 轮自然时长（同环境实测） | 取消发出后余量 |
+|---|---|---|
+| 250（主实例缺省） | 567~855ms | **≈0 ⇒ 掷硬币** |
+| **3000（本批采用）** | **3473~3761ms** | **~3 秒 ⇒ 4 倍余量** |
+
+A38 同一病根：接管注入（takeover）也要求落在轮内，否则退化成「普通新一轮」⇒ 缺
+`steered` 标志 ⇒ 故两段放同一实例，不留第二个快窗口。
+
+#### 8.106.4 ⭐ 过程中的三个坑（本轮自己踩的，写下来防重复）
+
+1. ⭐⭐ **「轮时长」不能用「取消后的终态时刻」量**——取消会**打断 mock 睡眠**
+   （`waitMockDelay` 遇 `ctx.Done()` 立即返回）。本轮先量出「宿主 3.8s vs 容器 0.66s」
+   的矛盾，根因是**指标错了**：终态时刻量的是「取消生效点」，不是「轮的自然终点」。
+   ⇒ 容器日志里的 `llm.call.error … error="context canceled" duration_ms=601` 就是
+   铁证（3 秒的睡眠被 601ms 时的取消打断）。⇒ 正确口径：**不发取消**，单独量自然时长。
+2. ⭐ **「机制在容器里没生效」是个很自然的误判**——看到容器轮长与 delay 无关，第一反应
+   是「容器没吃到 env」。**微测直接排除**：`BQ_LLM_MOCK_DELAY_MS=3000` 时容器内
+   `MockChatModel.Generate` 实耗 **3.003s** ⇒ 机制完好，问题在别处。⇒ 纪律：**先做
+   隔离微测，再往深处挖**，否则会在错误方向上耗掉大量时间。
+3. ⭐ **同款代码两环境结果不同 ⇒ 先查「余量」，不要先查「代码对错」**。本轮的起点
+   正是「容器红、宿主绿」，若按「环境差异/玄学」处理，就只会加个重试把它盖住。
+
+#### 8.106.5 处置与验收
+
+- 改动面：`scripts/e2e-acceptance.sh`（端口保留清单 +8968；A38/A39 段前后各一次
+  `start_bianque_at` / `finish_bianque_at`；A38 的「未捕捉到 running 窗口」守卫文案
+  随之改写——窗口宽达 3.5s 仍落空**不再是竞态，是真异常**，不再按竞态放行）。
+- ⭐ **语义零改动**：没有改判据、没有加重试、没有把断言改成 tolerant——只是把「观察→取消」
+  这段固定延迟挪进一个**必然够宽的窗口**里。
+- 探针为一次性诊断工具，**不入库**：其结论已固化进 e2e 的参数与注释；仓内已有 e2e 段体系
+  作为唯一验收面，再加一个平行脚本会制造「两个真源」。
+- 验收：`scripts/e2e-linux-container.sh` 全量容器跑（编 HEAD 的干净 worktree）——
+  **PASS=769 FAIL=0**（上批 766/3）；macOS 宿主回归 **PASS=769 FAIL=0**。
+
+### 8.107 rag v0.13.0 子包迁移的验证面补记（v0.2.0 提交信息「验证」小节空缺 ⇒ 证据落新提交，不改写已推送历史）
+
+**触发**：`522a2a49`（`chore(rag): 迁移到 rag v0.13.0 的 rag/milvus 子包`，tag `v0.2.0`）的
+提交信息里「**验证（对真发布版 rag v0.13.0）**」小节**标题在、内容空**——正文只写了 tag 落点
+（「本 tag 落在 master 祖先链上…」），没有任何验证动作与结论；全库 `docs/` 也 grep 不到
+`rag v0.13` / `rag/milvus` 的验证记录 ⇒ 这次迁移**没留下任何可复核的验证证据**。
+
+**为什么不用「改提交信息」补**（两条纪律各自独立成立，不是同一件事的两种说法）：
+
+1. **已推送历史不改写**——AGENTS.md「并行会话共享工作树」一节第 4 条：「被吞后不改写已推送历史：
+   用新提交恢复…」。要改 `522a2a49` 的 message = force-push master。
+2. **已发布 tag 不可重打**——`v0.2.0` 已指向 `522a2a49` 并推到 origin；移动/重打已发布 tag 会
+   作废下游 `go.sum` ⇒ 只能发新版本号。重打 tag 不是「顺手」的成本，是把下游依赖面打断。
+
+⇒ 验证证据落在**新提交**里（§8.107），历史与 tag 都不动。
+
+#### 8.107.1 验证面（对真发布版 rag v0.13.0）
+
+判据跑在干净 worktree 上，`go.mod` 钉 `github.com/oagentkit/rag v0.13.0`（`522a2a49` 的
+依赖状态）：
+
+| 判据 | 结果 | 覆盖面 |
+|---|---|---|
+| `go build ./...` | exit 0 | 全仓编译（`biz/handler/bianque`、`internal/tooling/ragbench`、`run_knowledge.go`） |
+| `go test ./biz/handler/bianque/... -count=1` | ok 3.378s | `kbface_test.go`：`rag.NewHybrid` 返 error ⇒ 构造期 fail-fast 分支 |
+| `go test . -count=1 -run 'Knowledge\|Kb'` | ok 1.642s | `run_knowledge_dial_test.go`：任一检索路为 nil 时降级纯向量 |
+| `go test ./internal/tooling/... -count=1` | 全 ok（9 包） | 迁移面所在的工具包（ragbench 6.095s / writeowner 12.027s / routecheck 4.950s 等） |
+| `make ci-static` | exit 0 | CI 聚合面 31 道静态门禁（含 `fmt-check`） |
+
+#### 8.107.2 ⭐ 反向验证：证明这组判据**咬住了 v0.13.0 的契约**，不是恒绿
+
+把调用点改回**旧签名**再编译（`store.Close(ctx)` → `store.Close()`）：
+
+```
+internal/tooling/ragbench/main.go:128:14: not enough arguments in call to store.Close
+	have ()
+	want ("context".Context)
+```
+
+⇒ `MilvusStore.Close(ctx) error`（v0.13.0 的生命周期契约）被**编译期**钉住：不是「跑起来没
+报错」就算过，而是**旧签名根本编不过**。改回即红 ⇒ 这组判据能红，不是绿的摆设。
+
+#### 8.107.3 顺带登记：提交信息里的「验证」小节必须有内容
+
+标题在、内容空的小节 = **没有验证**（读者按标题去找证据会落空，而提交信息是发布面的一部分）。
+⇒ 写「验证」小节时，**至少落一条可复现命令 + 它的结论**；只有落点说明（如 tag 位置、版本口径）
+不构成验证内容，放到「说明」里，别挂在「验证」标题下。
+
+#### 8.107.4 验收
+
+- 证据落在本段（新提交）；`522a2a49` 的 message 与 `v0.2.0` tag **均未改写**。
+- `make ledger-sections-check` 通过（段号连续，本段 = §8.107）。

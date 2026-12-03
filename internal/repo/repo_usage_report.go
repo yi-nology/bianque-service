@@ -22,6 +22,11 @@ type UsageSessionRow struct {
 	CompletionTokens int64
 	LLMCalls         int64
 	CostUSD          float64
+	// 档位分布（M5-B 收口 issue #5「档位使用分布」评估项）：三套正交档位原值，
+	// 空串=缺省档（不臆造映射；展示层标 default）。
+	ConvMode   string
+	PolicyMode string
+	Thinking   string
 }
 
 // ListUsageSessionsSince 取时间窗内的会话用量行（含匿名/机器 creator——报表按
@@ -29,7 +34,7 @@ type UsageSessionRow struct {
 func ListUsageSessionsSince(ctx context.Context, db *gorm.DB, since time.Time) ([]UsageSessionRow, error) {
 	var rows []UsageSessionRow
 	err := db.WithContext(ctx).Model(&model.Session{}).
-		Select("session_id, creator, team_id, status, created_at, updated_at, prompt_tokens, completion_tokens, llm_calls, cost_usd").
+		Select("session_id, creator, team_id, status, created_at, updated_at, prompt_tokens, completion_tokens, llm_calls, cost_usd, conv_mode, policy_mode, thinking").
 		Where("created_at >= ?", since).
 		Order("created_at ASC").Find(&rows).Error
 	return rows, err

@@ -8,14 +8,13 @@ package runner
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	enc "github.com/oekit/pkg/encoding"
 
 	"github.com/cloudwego/eino/components/tool"
 
-	akskill "github.com/oagentkit/skillkit/skill"
+	"git.enjoye.top/enjoydream/bianque/internal/skills"
 )
 
 // 违规类型词表（scheduler 事件 payload / OTel span 属性同源）。
@@ -46,13 +45,13 @@ type useSkillShape struct {
 type identityGate struct {
 	tool.InvokableTool
 	next        tool.InvokableTool
-	lib         *akskill.Library
+	lib         *skills.Library
 	onViolation func(IdentityViolation)
 }
 
 // WithIdentityGate 身份守卫装饰器：仅对 use_skill 生效（其余工具原样透传）；
 // lib 或 onViolation 为 nil 时整体旁路（守卫关闭语义）。
-func WithIdentityGate(t tool.InvokableTool, lib *akskill.Library, onViolation func(IdentityViolation)) tool.InvokableTool {
+func WithIdentityGate(t tool.InvokableTool, lib *skills.Library, onViolation func(IdentityViolation)) tool.InvokableTool {
 	if lib == nil || onViolation == nil {
 		return t
 	}
@@ -110,8 +109,7 @@ func (g *identityGate) check(ctx context.Context, args, out string) (IdentityVio
 		v.Kind = ViolationNameMismatch
 		return v, true // 返回了技能库里不存在的技能内容——身份不可溯，按名字错配处置
 	}
-	sum := sha256.Sum256([]byte(body))
-	if hex.EncodeToString(sum[:])[:16] != res.Checksum {
+	if enc.Sha256(body)[:16] != res.Checksum {
 		v.Kind = ViolationChecksumMismatch
 		return v, true // 名字对、内容与技能库不符——内容级错配（更严重，策略层升级 abort_step）
 	}

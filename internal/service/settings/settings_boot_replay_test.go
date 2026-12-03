@@ -89,8 +89,8 @@ func TestBootReplayRuntimeOverrides(t *testing.T) {
 	})
 	svcA := svcOverDB(t, db, nil)
 	if _, err := svcA.UpdateGovernance(ctx, UpdateGovReq{
-		SessionTimeoutMinutes: 42,
-		StepTimeoutSeconds:    900,
+		SessionTimeoutMinutes: pi(42),
+		StepTimeoutSeconds:    pi(900),
 	}); err != nil {
 		t.Fatal(err)
 	}

@@ -11,3 +11,13 @@
 //
 // 本包保留的是**本仓自己的东西**：热更（设置页保存即生效）与工具契约。
 package search
+
+import (
+	"github.com/oagentkit/tools/websearch"
+)
+
+// Result 单条检索结果（= 上游 websearch.Result；类型别名，调用方零改动）。
+type Result = websearch.Result
+
+// Service 检索服务抽象。失败返回 error（调用方按降级收口）；无命中返回空切片 + nil error。
+type Service = websearch.Service

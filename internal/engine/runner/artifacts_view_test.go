@@ -9,12 +9,12 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/yi-nology/agent-harness/protocol"
+	"github.com/yi-nology/goagent-kernel/protocol"
 )
 
 func digestReports(n int) []protocol.Report {
 	out := make([]protocol.Report, 0, n)
-	for i := range n {
+	for i := 0; i < n; i++ {
 		out = append(out, protocol.Report{
 			AgentName: "specialists/domain-" + string(rune('a'+i)), Domain: "d",
 			Confidence: protocol.ConfidenceMedium,

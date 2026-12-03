@@ -6,6 +6,7 @@ import (
 	"context"
 	"strings"
 	"testing"
+	"time"
 
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"github.com/glebarez/sqlite"
@@ -79,6 +80,62 @@ func TestMemoryStatusCAS(t *testing.T) {
 	}
 	if err := SetMemoryAtomStatus(ctx, db, a.ID, model.MemoryAtomNeedsReview, model.MemoryAtomActive); err != nil {
 		t.Fatalf("合法迁移应成功: %v", err)
+	}
+}
+
+// TestMemoryRetirePrimitives 两个退役原语（批次五百一十六）的行为面。
+//
+// 钉的是「谁的合法写」而不是实现：CAS 不匹配必须**连状态带退役字段都不动**
+// （只拒一半就会留下「status 还是 active 但 superseded_by 已有值」的脏行，
+// 而 Active() 判据看的是两者）；显式退役时刻必须真的落库（零值走 GORM 自增）；
+// 不存在的行两个原语都归同一个哨兵。
+func TestMemoryRetirePrimitives(t *testing.T) {
+	db := newMemoryTestDB(t)
+	ctx := context.Background()
+	a, _, _ := CreateMemoryAtom(ctx, db, memAtom("fact", "h1", "待退役事实", model.MemoryAtomActive))
+
+	if err := MarkMemoryAtomSuperseded(ctx, db, a.ID, 999, model.MemoryAtomNeedsReview); err != ErrMemoryAtomNotFound {
+		t.Fatalf("CAS 不匹配应拒: err=%v", err)
+	}
+	if got, _ := GetMemoryAtom(ctx, db, a.ID); got.Status != model.MemoryAtomActive || got.SupersededBy != nil {
+		t.Fatalf("CAS 拒绝后行不应有任何改动: status=%s by=%v", got.Status, got.SupersededBy)
+	}
+	if err := MarkMemoryAtomSuperseded(ctx, db, a.ID, 999, model.MemoryAtomActive); err != nil {
+		t.Fatalf("合法退役应成功: %v", err)
+	}
+	if got, _ := GetMemoryAtom(ctx, db, a.ID); got.Status != model.MemoryAtomSuperseded ||
+		got.SupersededBy == nil || *got.SupersededBy != 999 {
+		t.Fatalf("应 superseded 并指回继任者: status=%s by=%v", got.Status, got.SupersededBy)
+	}
+
+	// 零值时刻 ⇒ 不显式写 updated_at（管理面历史口径，见原语注释）。
+	b, _, _ := CreateMemoryAtom(ctx, db, memAtom("fact", "h2", "待作废事实", model.MemoryAtomActive))
+	if err := MarkMemoryAtomDeprecated(ctx, db, b.ID, model.MemoryAtomActive, time.Time{}); err != nil {
+		t.Fatalf("作废应成功: %v", err)
+	}
+	if got, _ := GetMemoryAtom(ctx, db, b.ID); got.Status != model.MemoryAtomDeprecated {
+		t.Fatalf("应 deprecated: %s", got.Status)
+	} else if got.UpdatedAt.IsZero() {
+		// 零值分支的正确行为是「不显式写、让 GORM 落」，写成「恒写 at」会把 updated_at
+		// 落成零时刻——排序与「最近变更」全部失准，且没有任何症状。
+		t.Fatal("零值时刻分支不应把 updated_at 写成零时刻")
+	}
+
+	// 显式时刻必须落库（取 2020 年，证明不是被 now 顶掉）。
+	c, _, _ := CreateMemoryAtom(ctx, db, memAtom("fact", "h3", "带时刻作废", model.MemoryAtomActive))
+	at := time.Date(2020, 6, 15, 12, 0, 0, 0, time.UTC)
+	if err := MarkMemoryAtomDeprecated(ctx, db, c.ID, "", at); err != nil {
+		t.Fatalf("带时刻作废应成功: %v", err)
+	}
+	if got, _ := GetMemoryAtom(ctx, db, c.ID); got.UpdatedAt.Year() != 2020 {
+		t.Fatalf("应落显式退役时刻而不是 now: got=%v want~%v", got.UpdatedAt, at)
+	}
+
+	if err := MarkMemoryAtomDeprecated(ctx, db, 987654, "", time.Time{}); err != ErrMemoryAtomNotFound {
+		t.Fatalf("不存在的行应报哨兵: %v", err)
+	}
+	if err := MarkMemoryAtomSuperseded(ctx, db, 987654, 1, ""); err != ErrMemoryAtomNotFound {
+		t.Fatalf("不存在的行应报哨兵: %v", err)
 	}
 }
 

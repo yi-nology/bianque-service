@@ -13,6 +13,7 @@ import (
 
 	"github.com/cloudwego/hertz/pkg/app"
 	"github.com/oekit/pkg/convert"
+	"github.com/oekit/pkg/stringx"
 	"gorm.io/gorm"
 
 	bianqueauth "git.enjoye.top/enjoydream/bianque/internal/auth"
@@ -211,9 +212,9 @@ func remoteIP(c *app.RequestContext) string {
 	return trunc(strings.Trim(addr, "[]"), 64) // IPv6 去方括号
 }
 
+// trunc 字节预算截断（口径单源 = oekit/pkg/stringx.TruncBytes，批次四百七十九收编：
+// rune 对齐不碎多字节字符；n<0 不 panic。地址面为 ASCII，行为与旧裸切一致）。
 func trunc(s string, n int) string {
-	if len(s) > n {
-		return s[:n]
-	}
-	return s
+	out, _ := stringx.TruncBytes(s, n)
+	return out
 }

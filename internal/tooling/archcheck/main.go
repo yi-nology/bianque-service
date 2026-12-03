@@ -1,4 +1,4 @@
-// archcheck —— 架构治理门禁的**宿主侧薄壳**：判定执行体在 agent-harness/archcheck。
+// archcheck —— 架构治理门禁的**宿主侧薄壳**：判定执行体在 goagent-kernel/archcheck。
 //
 // # 为什么宿主不再自造执行体
 //
@@ -33,7 +33,7 @@ import (
 	"os"
 	"path/filepath"
 
-	harness "github.com/yi-nology/agent-harness/archcheck"
+	harness "github.com/yi-nology/goagent-kernel/archcheck"
 )
 
 // policyRelPath policy 文件相对仓库根的位置。
@@ -84,7 +84,7 @@ func Main(args []string) int {
 	// 覆盖行：门禁确实跑了、跑了多少条规则。规则条数取自执行体的清单，不手写——
 	// 手写的条数会与实际执行的条数漂移，而「条数对不上」正是「规则悄悄不跑了」
 	// 最容易被忽略的表现。
-	fmt.Printf("执行体：agent-harness/archcheck · 规则 %d 条（policy %d + 上游内建检查 %d：依赖方向 / policy 自检等）\n",
+	fmt.Printf("执行体：goagent-kernel/archcheck · 规则 %d 条（policy %d + 上游内建检查 %d：依赖方向 / policy 自检等）\n",
 		len(res.Rules), len(pol.Rules), len(res.Rules)-len(pol.Rules))
 	if err := harness.WriteReport(os.Stdout, res, harness.ReportOptions{Full: reportOnly}); err != nil {
 		fmt.Fprintln(os.Stderr, "archcheck: 写报告:", err)

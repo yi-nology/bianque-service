@@ -24,6 +24,156 @@ import (
 	"strings"
 )
 
+// RewriteLegacyVars 把 v3 图里的 v2 兼容占位改写为图模型写法（幂等）：
+//
+//	{{input}}     → {{sys.input}}
+//	{{host}}      → {{sys.host}}
+//	{{summary}}   → {{<唯一上游节点>.output.summary}}
+//	{{followups}} → {{<唯一上游节点>.output.followups}}
+//
+// summary/followups 的 v2 语义是「最近一份报告」——只有在**唯一上游**时才等价；
+// 无上游或多上游无法确定语义 ⇒ 不改写并返回问题（调用方应拒写库/提示人工改）。
+//
+// 返回（是否发生改写, 无法自动迁移的引用）。
+func RewriteLegacyVars(g *GraphDef) (bool, []string) {
+	if g == nil {
+		return false, nil
+	}
+	incoming := map[string][]string{}
+	for _, e := range g.Edges {
+		incoming[e.To] = append(incoming[e.To], e.From)
+	}
+	changed := false
+	var unresolved []string
+	for i := range g.Nodes {
+		n := &g.Nodes[i]
+		pred := ""
+		if len(incoming[n.ID]) == 1 {
+			pred = incoming[n.ID][0]
+		}
+		var miss []string
+		rewrite := func(s string) string {
+			out, u := rewriteLegacyTemplate(s, pred)
+			miss = append(miss, u...)
+			if out != s {
+				changed = true
+			}
+			return out
+		}
+		n.Instruction = rewrite(n.Instruction)
+		n.Prompt = rewrite(n.Prompt)
+		n.Message = rewrite(n.Message)
+		n.Reason = rewrite(n.Reason)
+		n.Rollback = rewrite(n.Rollback)
+		for j := range n.Steps {
+			n.Steps[j] = rewrite(n.Steps[j])
+		}
+		if n.Args != nil {
+			n.Args = rewriteTemplateValue(n.Args, pred, &miss, &changed).(map[string]any)
+		}
+		for _, ref := range miss {
+			unresolved = append(unresolved, fmt.Sprintf(
+				"节点 %s: v2 兼容占位 %s 无法自动迁移（%s；请人工改为 <节点id>.output.*）",
+				n.ID, ref, upstreamReason(incoming[n.ID])))
+		}
+		// v2 条件短名同样按「唯一上游」改写：confidence/has_exec_advice 有图模型产出键
+		// 可直接映射；keyword 无等价产出键（v2 判的是「最近报告文本」），必须人工改写。
+		for ci := range n.Cases {
+			w := n.Cases[ci].When
+			if w == nil || w.Field == "" || strings.Contains(w.Field, ".") {
+				continue
+			}
+			switch w.Field {
+			case "confidence", "has_exec_advice":
+				if pred == "" {
+					unresolved = append(unresolved, fmt.Sprintf(
+						"节点 %s: case %q 判定域 %q 无法自动迁移（%s；请人工改为 <节点id>.output.%s）",
+						n.ID, n.Cases[ci].ID, w.Field, upstreamReason(incoming[n.ID]), w.Field))
+					continue
+				}
+				w.Field = pred + ".output." + w.Field
+				changed = true
+			case "keyword":
+				unresolved = append(unresolved, fmt.Sprintf(
+					"节点 %s: case %q 判定域 %q 无图模型等价物（v2 判「最近报告文本」），需人工改写为上游产出路径",
+					n.ID, n.Cases[ci].ID, w.Field))
+			}
+		}
+	}
+	return changed, unresolved
+}
+
+// upstreamReason 说明 summary/followups 为何不能自动迁移。
+func upstreamReason(preds []string) string {
+	switch len(preds) {
+	case 0:
+		return "无上游节点"
+	case 1:
+		return "上游唯一但未识别"
+	default:
+		return fmt.Sprintf("上游有 %d 个：%s", len(preds), strings.Join(preds, "/"))
+	}
+}
+
+// rewriteLegacyTemplate 改写单个模板串；pred 为空时 summary/followups 原样保留并报告。
+func rewriteLegacyTemplate(s, pred string) (string, []string) {
+	if !strings.Contains(s, "{{") {
+		return s, nil
+	}
+	var unresolved []string
+	out := varRefRe.ReplaceAllStringFunc(s, func(m string) string {
+		inner := strings.TrimSpace(strings.TrimSuffix(strings.TrimPrefix(m, "{{"), "}}"))
+		switch inner {
+		case "input":
+			return "{{sys.input}}"
+		case "host":
+			return "{{sys.host}}"
+		case "summary":
+			if pred == "" {
+				unresolved = append(unresolved, m)
+				return m
+			}
+			return "{{" + pred + ".output.summary}}"
+		case "followups":
+			if pred == "" {
+				unresolved = append(unresolved, m)
+				return m
+			}
+			return "{{" + pred + ".output.followups}}"
+		default:
+			return m
+		}
+	})
+	return out, unresolved
+}
+
+// rewriteTemplateValue 递归改写 Args/DefaultValue 里的字符串模板。
+func rewriteTemplateValue(v any, pred string, miss *[]string, changed *bool) any {
+	switch x := v.(type) {
+	case string:
+		out, u := rewriteLegacyTemplate(x, pred)
+		*miss = append(*miss, u...)
+		if out != x {
+			*changed = true
+		}
+		return out
+	case []any:
+		out := make([]any, len(x))
+		for i := range x {
+			out[i] = rewriteTemplateValue(x[i], pred, miss, changed)
+		}
+		return out
+	case map[string]any:
+		out := make(map[string]any, len(x))
+		for k, val := range x {
+			out[k] = rewriteTemplateValue(val, pred, miss, changed)
+		}
+		return out
+	default:
+		return v
+	}
+}
+
 // migrateNodeID 路径 → 稳定节点 id（字符集 [A-Za-z0-9_-]，符合图模型 id 规则）。
 //
 // 序号**全部 1 基**（"0"→n1、"1/then/0"→n2_then_1、"2/branch/0/1"→n3_branch_1_2）：
@@ -102,7 +252,10 @@ func MigrateChainToGraphWithBudget(def *ChainDef, budget GraphBudget) (*GraphDef
 	// ⇒ 「图不连通」现在由**图级校验**的「每个节点都必须从某个入口可达」表达
 	// （牙口未削弱：孤立节点照样报）。
 	//
-	// 转换结果必须自洽（图级校验走同一条法律）。
+	// 转换结果必须自洽（图级校验走同一条法律）；先把 v2 兼容占位改写为 v3 写法，
+	// 否则新校验会把 {{input}} 当成「不存在的节点 input」。
+	_, unresolved := RewriteLegacyVars(m.g)
+	m.probs = append(m.probs, unresolved...)
 	m.probs = append(m.probs, ValidateGraphWithBudget(m.g, budget)...)
 	if len(m.probs) > 0 {
 		return nil, m.probs

@@ -4,21 +4,23 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"git.enjoye.top/enjoydream/bianque/internal/engine/events"
+	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
 	"runtime/debug"
 	"sync"
 	"time"
 
-	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
-
 	"gorm.io/gorm"
 
-	"github.com/yi-nology/agent-harness/eventbus"
-	"github.com/yi-nology/agent-harness/policy"
-	"github.com/yi-nology/agent-harness/protocol"
-
 	"git.enjoye.top/enjoydream/bianque/internal/agents"
+	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/publish"
+	"git.enjoye.top/enjoydream/bianque/internal/metrics"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
+	"github.com/oagentkit/toolgate/policy"
+	"github.com/yi-nology/goagent-kernel/eventbus"
+	"github.com/yi-nology/goagent-kernel/protocol"
+	kreconcile "github.com/yi-nology/goagent-kernel/reconcile"
 )
 
 // 中断恢复（审批中断 / running 搁浅）、协作式取消、panic 就地收敛。
@@ -59,6 +61,16 @@ type Recovery struct {
 // （防零值锚点误收全量，见该方法注释）。
 func NewRecovery(c Core) *Recovery {
 	return &Recovery{c: c, bootedAt: c.BootedAt()}
+}
+
+// flushFinalizeOutbox 终态事件 Outbox 补做（kernel #272：恢复循环每轮开始先补做）。
+// 失败只留痕：补做是幂等的好事，不能让它把一次 DB 抖动放大成恢复面故障。
+func (r *Recovery) flushFinalizeOutbox(ctx context.Context, db *gorm.DB) {
+	if n, err := publish.DeliverFinalizeOutbox(ctx, db, r.c.Publisher()); err != nil {
+		r.c.Logf("终态事件 Outbox 补做失败（行保留，下轮重试）: %v", err)
+	} else if n > 0 {
+		r.c.Logf("终态事件 Outbox 补做 %d 条（中断窗口内提交未投递的终态事件）", n)
+	}
 }
 
 // recoverPanic 编排 panic 的就地收敛：报告/状态落终态 + 补审计事件，进程存活。
@@ -151,7 +163,8 @@ func (r *Recovery) RecoverApproved(ctx context.Context) error {
 			}
 			_, _ = repo.TransitionStep(ctx, db, a.StepID, contract.StepWaitingApproval, contract.ApprovalToStep(a.Status))
 			r.finishSessionFailed(ctx, sess, fmt.Errorf(
-				"会话中断且审批已终态（%s）：按 deny by default 收敛，请重新发起", a.Status))
+				"会话中断且审批已终态（%s）：按 deny by default 收敛为失败。该轮已结束；"+
+					"若继续追问会重开新轮并重新分析（届时本结论会被新轮结论替换）", a.Status))
 		default: // pending：活流程等待中
 		}
 	}
@@ -187,6 +200,10 @@ const recoverLease = 60 * time.Second
 //     事件静默（recoverDeadOwner）。
 func (r *Recovery) RecoverInterrupted(ctx context.Context) error {
 	db := r.c.Deps().DB
+	// 终态事件 Outbox 补做（kernel #272：恢复循环每轮开始先补做——进程重启或上一轮
+	// 「Finalize 已提交、投递未完成」留下的行无需宿主额外接线就会重试）。失败留痕不阻断：
+	// 补做是幂等的好事，不能让它把一次 DB 抖动放大成恢复面故障。
+	r.flushFinalizeOutbox(ctx, db)
 	sessions, err := repo.ListAllRunningSessions(ctx, db, 50)
 	if err != nil {
 		return err
@@ -221,14 +238,15 @@ func (r *Recovery) RecoverInterrupted(ctx context.Context) error {
 		if !mine {
 			threshold = deadOwner
 		}
-		// 心跳租约判定（仅他副本）：live=免检；leaseDead=跳过静默检查直接回收。
+		// 心跳租约判定（仅他副本）：判据单源 = kernel reconcile.JudgeLease
+		// （kernel#165 下沉，批次五百六十九收编）——LeaseLive 免检、LeaseExpired
+		// 跳过静默检查直接回收、LeaseNoRow 回落事件静默。
 		leaseDead := false
-		if !mine && beats != nil {
-			if beat, ok := beats[sess.Owner]; ok {
-				quiet := now.Sub(beat)
-				if quiet < lease+recoverGrace {
-					continue // 心跳新鲜或租约刚过期（重启副本重打窗口内）：活编排名下免检
-				}
+		if !mine {
+			switch kreconcile.JudgeLease(beats, sess.Owner, now, lease, recoverGrace) {
+			case kreconcile.LeaseLive:
+				continue // 心跳新鲜或租约刚过期（重启副本重打窗口内）：活编排名下免检
+			case kreconcile.LeaseExpired:
 				leaseDead = true
 			}
 		}
@@ -240,7 +258,7 @@ func (r *Recovery) RecoverInterrupted(ctx context.Context) error {
 			if last.IsZero() {
 				last = sess.CreatedAt // 无事件（首个事件落库前即中断）：以创建时间锚定
 			}
-			if now.Sub(last) < threshold {
+			if !kreconcile.Stalled(last, now, threshold) {
 				continue
 			}
 		}
@@ -276,12 +294,15 @@ func (r *Recovery) RecoverBootOrphans(ctx context.Context) error {
 		return nil
 	}
 	db := r.c.Deps().DB
+	// 终态事件 Outbox 补做（kernel #272：与 RecoverInterrupted 同款，每轮开始先补做）。
+	r.flushFinalizeOutbox(ctx, db)
 	sessions, err := repo.ListAllRunningSessions(ctx, db, 200)
 	if err != nil {
 		return err
 	}
 	self := r.c.Deps().InstanceID
-	cutoff := r.bootedAt.Add(-r.c.Deps().RecoverBootGrace)
+	// 判据单源 = kernel reconcile.OrphanAtBoot（kernel#165 下沉，批次五百六十九收编）：
+	// 零值 boot / 负 grace 一律 false（「无法判定」不得写成「是孤儿」），边界严格小于。
 	for i := range sessions {
 		sess := &sessions[i]
 		if sess.Owner != "" && sess.Owner != self {
@@ -294,7 +315,7 @@ func (r *Recovery) RecoverBootOrphans(ctx context.Context) error {
 		if last.IsZero() {
 			last = sess.CreatedAt // 无事件（首个事件落库前即中断）：以创建时间锚定
 		}
-		if !last.Before(cutoff) {
+		if !kreconcile.OrphanAtBoot(last, r.bootedAt, r.c.Deps().RecoverBootGrace) {
 			continue
 		}
 		r.reclaimInterrupted(ctx, sess,
@@ -311,8 +332,21 @@ func (r *Recovery) RecoverBootOrphans(ctx context.Context) error {
 // 标识（recovery|recovery:dead-lease|recovery:dead-owner|boot-reconcile）。返回 false=
 // 他方已处理（条件迁移零行）。
 func (r *Recovery) reclaimInterrupted(ctx context.Context, sess *model.Session, cause, by string) bool {
+	// 中断自动续跑（批695，conf cluster.resume_interrupted，缺省关）：开=先把中断现场
+	// 交回下一轮（轮级续跑）。接不住（预算耗尽/状态竞争/输入写入失败）一律回落失败
+	// 收敛——收敛兜底不能被续跑开关吃掉。
+	if r.c.Deps().ResumeInterrupted && r.resumeInterrupted(ctx, sess, cause, by) {
+		return true
+	}
+	return r.finalizeInterrupted(ctx, sess, cause, by)
+}
+
+// finalizeInterrupted 中断失败收敛（存量语义）：deny by default 落 failed + 排队输入
+// 明示结算 + 悬挂环节收账 + 双事件留痕。
+func (r *Recovery) finalizeInterrupted(ctx context.Context, sess *model.Session, cause, by string) bool {
 	ok, err := repo.FinalizeSession(ctx, r.c.Deps().DB, sess.SessionID, model.SessionRunning, model.SessionFailed,
-		"## 会话失败\n\n"+cause+"，按 deny by default 收敛为失败。请重新发起或注入新输入续跑。"+
+		"## 会话失败\n\n"+cause+"，按 deny by default 收敛为失败。该轮已结束；"+
+			"若继续追问会重开新轮并重新分析（届时本结论会被新轮结论替换）。"+
 			r.c.Queue().InterruptedStepsNote(ctx, r.c.Deps().DB, sess.SessionID, true), nil)
 	if err != nil || !ok { // 他方已处理
 		return false
@@ -325,6 +359,66 @@ func (r *Recovery) reclaimInterrupted(ctx context.Context, sess *model.Session, 
 		map[string]any{"status": model.SessionFailed, "closed_by": by})
 	r.c.Publisher().Pub(sess.SessionID, sess.CaseID, nil, eventbus.EventSessionFinished, "error",
 		map[string]any{"error": "编排中断恢复：会话按失败收敛（by=" + by + "）"})
+	return true
+}
+
+// resumeInterrupted 中断自动续跑（批695）：running → created + 注入续跑说明，让派发面
+// 认领下一轮继续。
+//
+// # 与失败收敛的取舍（写在这里，因为这是产品语义）
+//
+//   - 失败收敛（存量）：该轮结束，用户追问才重开；本轮未收口的工具调用留在账本 /
+//     副作用闸里无人推进（变更类未知 Key 会一直阻塞）。
+//   - 续跑：新一轮把中断现场交回模型（历史里已有已完成步骤的产物）；账本按**环节**
+//     作用域，新一轮是新环节 ⇒ 旧环节的未收口调用不会被误注入到新上下文（这正是
+//     账本作用域设计的意义）；旧环节的未知 Key 由 effect-adjudicate 周期裁决。
+//   - 这是**轮级**续跑，不是字节级环节重放（悬挂环节行已按失败收账）。真正的字节级
+//     续跑需要环节级 checkpoint + 流程重入，另立项。
+//   - 反复中断由自动续跑预算兜底（与 finalize 的 continued 同源计数），达限回落失败。
+//
+// # 事件口径
+//
+// 只发 turn_ended{warn, status=failed, closed_by, resumed=true}：本轮确实异常结束；
+// **不发** session_finished——会话没有终态，下一轮收尾时自有终态事件（发 failed 会
+// 让 UI/指标把一次续跑记成失败终态）。
+func (r *Recovery) resumeInterrupted(ctx context.Context, sess *model.Session, cause, by string) bool {
+	db := r.c.Deps().DB
+	if _, ok := r.c.Queue().BudgetState(sess); !ok {
+		return false // 续跑预算/开关不允许：回落失败收敛
+	}
+	ok, err := repo.UpdateSessionStatus(ctx, db, sess.SessionID, model.SessionRunning, model.SessionCreated)
+	if err != nil || !ok {
+		return false // 状态竞争/写失败：回落失败收敛（他方已处理时 finalize 会零行返回）
+	}
+	// 释放归属：死副本名下的 running 会话按 owner 条件只归那个 instance_id 认领
+	// （ClaimPendingSessions：owner='' OR owner=自己）——不清 owner，副本切换后的续跑
+	// 会永远没人认领（比对：finalize 的 continued 路径发生在同副本内，无需清）。
+	if err := db.WithContext(ctx).Model(&model.Session{}).
+		Where("session_id = ?", sess.SessionID).Update("owner", "").Error; err != nil {
+		_, _ = repo.UpdateSessionStatus(ctx, db, sess.SessionID, model.SessionCreated, model.SessionRunning)
+		r.c.LogWarn("续跑释放归属失败 session=%s: %v（回落失败收敛）", sess.SessionID, err)
+		return false
+	}
+	if err := repo.AddSessionAutoContinues(ctx, db, sess.SessionID, 1); err != nil {
+		// 计数失败只留痕：下一拍预算判据仍按旧计数（最多多重试一轮，不会无限）。
+		r.c.LogWarn("续跑计数失败 session=%s: %v", sess.SessionID, err)
+	}
+	// 保留用户已排队的输入（不结算）——它们是下一轮 prompt 的组成；再补一条续跑说明。
+	if err := repo.AdmitSessionInput(ctx, db, &model.SessionInput{
+		SessionID: sess.SessionID,
+		Content: "（系统）上一轮运行因进程中断而中止（" + cause + "）。请基于对话历史中已完成的" +
+			"步骤继续本轮任务；若某次工具调用结果未知，先按已有结论对账，不要盲目重复执行。",
+	}); err != nil {
+		// 输入没写进去 ⇒ created 无输入永远不会被认领：回滚状态并回落失败收敛。
+		_, _ = repo.UpdateSessionStatus(ctx, db, sess.SessionID, model.SessionCreated, model.SessionRunning)
+		r.c.LogWarn("续跑输入写入失败 session=%s: %v（回落失败收敛）", sess.SessionID, err)
+		return false
+	}
+	// 悬挂环节按失败收账（本环节不再续）：口径与终态面同款。
+	r.settleOrphanRunningSteps(ctx, sess)
+	// 事件走构造器（event-check 门禁：裸载荷字面量只准在 events 包）。
+	r.c.Publisher().PubEvent(sess.SessionID, sess.CaseID, nil, events.TurnEndedResumed(by, cause))
+	r.c.Logf("中断自动续跑 session=%s by=%s（running→created，已注入续跑说明）", sess.SessionID, by)
 	return true
 }
 
@@ -415,9 +509,13 @@ func (r *Recovery) finishRecoveredSession(db *gorm.DB, sess *model.Session, fina
 
 // finishSessionFailed 恢复路径的失败收敛（与 HandleTask 错误尾段同语义；报告+状态单事务）。
 // 同步结算悬挂的 running 环节行——恢复收敛只落会话终态会让环节行永久滞留 running，
-// 时间线出现永不停止的「卡顿条」（215 真机「终态语义不一致」实相，2026-09-21 收口）。
+// 时间线出现永不停止的「卡顿条」（生产真机「终态语义不一致」实相，2026-09-21 收口）。
 func (r *Recovery) finishSessionFailed(ctx context.Context, sess *model.Session, err error) {
-	_, _ = repo.FinalizeSession(ctx, r.c.Deps().DB, sess.SessionID, model.SessionRunning, model.SessionFailed, "## 会话失败\n\n"+err.Error(), nil)
+	// 终态写判错（此前丢弃返回值）：写失败 ⇒ 会话仍滞留 running，恢复循环下轮再收敛
+	// （自愈路径存在，但静默会让「恢复循环停摆」与「写面抖动」不可分辨）。
+	if _, ferr := repo.FinalizeSession(ctx, r.c.Deps().DB, sess.SessionID, model.SessionRunning, model.SessionFailed, "## 会话失败\n\n"+err.Error(), nil); ferr != nil {
+		r.c.Logf("恢复收敛终态落库失败 session=%s: %v（会话仍滞留 running，恢复循环下轮再收敛）", sess.SessionID, ferr)
+	}
 	r.settleOrphanRunningSteps(ctx, sess)
 	// 轮括号收口（批次二百八十四）：审批恢复路径的失败收敛同样关闭开放轮。
 	r.c.Publisher().Pub(sess.SessionID, sess.CaseID, nil, eventbus.EventTurnEnded, "error",
@@ -428,13 +526,17 @@ func (r *Recovery) finishSessionFailed(ctx context.Context, sess *model.Session,
 // settleOrphanRunningSteps 会话收敛后把仍处 running 的环节行批量收 failed
 // （事件静默/进程死亡时环节迁移没跑完的残留）。
 func (r *Recovery) settleOrphanRunningSteps(ctx context.Context, sess *model.Session) {
-	n, err := repo.FailRunningSteps(ctx, r.c.Deps().DB, sess.SessionID, "编排中断恢复：会话已按失败收敛")
+	// 口径与终态面同款（批次五百四十五）：created + running 两类残留都收（启动迁移
+	// 丢了留下 created 行、收口迁移丢了留下 running 行）。
+	n, err := repo.SettleOrphanSteps(ctx, r.c.Deps().DB, sess.SessionID, "编排中断恢复：会话已按失败收敛：未竟环节随会话终态收 failed")
 	if err != nil {
 		r.c.Logf("恢复收敛结算悬挂环节失败 session=%s: %v", sess.SessionID, err)
+		metrics.ObserveSessionOrphanStepsSettleFailed()
 		return
 	}
 	if n > 0 {
 		r.c.Logf("恢复收敛结算悬挂环节 session=%s 收敛 %d 行", sess.SessionID, n)
+		metrics.ObserveSessionOrphanStepsSettled(model.SessionFailed, n)
 	}
 }
 

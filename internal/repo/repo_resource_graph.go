@@ -22,20 +22,20 @@ import (
 	"gorm.io/gorm"
 )
 
-// flexTime 聚合结果里的时间列（**方言容忍**）。
+// FlexTime 聚合结果里的时间列（本仓单源：聚合 SQL 的时间列统一扫本类型，勿在消费方再写第二份）（**方言容忍**）。
 //
 // ⭐ 为什么需要它：SQLite 的聚合函数（MAX）**绕过驱动的时间转换** ⇒ MAX(created_at)
 // 以**字符串**返回；而 PG 返回 time.Time ⇒ 同一个 Scan 目标两种形态 ⇒ 直接扫
 // *time.Time 会 unsupported Scan（**与 repo_event.go 的 LastEventAt 同一个坑**，
 // 那里已实弹过一次：2026-09-10 恢复循环因此永远 continue 跳过、搁浅会话永不回收）。
-// ⇒ 扫进本类型（实现 sql.Scanner），两种形态都收；字符串走 parseEventTime（多格式
+// ⇒ 扫进本类型（实现 sql.Scanner），两种形态都收；字符串走 ParseEventTime（多格式
 // 解析的既有单源）。
-type flexTime struct {
+type FlexTime struct {
 	T time.Time
 }
 
 // Scan 实现 sql.Scanner（接受 time.Time / string / []byte / nil）。
-func (f *flexTime) Scan(src any) error {
+func (f *FlexTime) Scan(src any) error {
 	switch v := src.(type) {
 	case nil:
 		f.T = time.Time{}
@@ -44,14 +44,14 @@ func (f *flexTime) Scan(src any) error {
 		f.T = v
 		return nil
 	case string:
-		t, err := parseEventTime(v)
+		t, err := ParseEventTime(v)
 		if err != nil {
 			return err
 		}
 		f.T = t
 		return nil
 	case []byte:
-		t, err := parseEventTime(string(v))
+		t, err := ParseEventTime(string(v))
 		if err != nil {
 			return err
 		}
@@ -64,7 +64,7 @@ func (f *flexTime) Scan(src any) error {
 
 // Value 实现 driver.Valuer（gorm 认它是「可扫可写的普通值类型」；只实现 Scanner
 // 时 gorm 会把该字段当成关系字段而报错「invalid field found for struct's field」）。
-func (f flexTime) Value() (driver.Value, error) { return f.T, nil }
+func (f FlexTime) Value() (driver.Value, error) { return f.T, nil }
 
 // ResourceUsageRow 「专家 × 被诊断资源」的一行聚合。
 type ResourceUsageRow struct {
@@ -101,7 +101,7 @@ func ResourceUsageSince(ctx context.Context, db *gorm.DB, since time.Time, creat
 	if creator != "" {
 		q = q.Where("s.creator = ?", creator)
 	}
-	// 扫进中间结构：时间列走 flexTime（方言容忍），其余直扫。
+	// 扫进中间结构：时间列走 FlexTime（方言容忍），其余直扫。
 	var rows []struct {
 		Agent    string
 		Host     string
@@ -109,7 +109,7 @@ func ResourceUsageSince(ctx context.Context, db *gorm.DB, since time.Time, creat
 		Sessions int64
 		Steps    int64
 		Failed   int64
-		LastAt   flexTime
+		LastAt   FlexTime
 	}
 	err := q.Group("st.agent_slug, s.host, s.cluster").
 		Order("sessions DESC, steps DESC").

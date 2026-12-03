@@ -7,19 +7,28 @@ import (
 	"testing"
 
 	"git.enjoye.top/enjoydream/bianque/internal/agents"
-	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/intent"
+	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler"
 )
 
+// pinnedFixture 本文件粘性追问用例钉的专家。**必须在册**：未登记 slug 被视为启用
+// （注册表是它的错误路径），钉一个已退役的 slug 用例照样绿、却走的是「路由表里没有
+// 该条目」的退化路径——批六百六十一 obs-insight 退役时实弹（原夹具
+// imports/obs-insight-analyst）。故装配期机械校验：退役即红，换同构在册 slug。
+const pinnedFixture = "imports/om-gitlab-ci-analyst"
+
 // followupRouter 装配带 stub 模型的路由器（追问轮面只在该模型非 nil 时激活）。
-func followupRouter(t *testing.T, reply string) *intent.IntentRouter {
+func followupRouter(t *testing.T, reply string) *scheduler.IntentRouter {
 	t.Helper()
 	out, err := agents.LoadExperts(agents.SeedFS(), 5)
 	reg := out.Reg
 	if err != nil {
 		t.Fatal(err)
 	}
+	if _, ok := reg.Get(pinnedFixture); !ok {
+		t.Fatalf("夹具钉专家 %s 不在册（已退役？换同构在册 slug，勿让用例走退化路径）", pinnedFixture)
+	}
 	stub := &routeStubModel{reply: reply}
-	r, err := intent.NewIntentRouter(stub, reg.Routing())
+	r, err := scheduler.NewIntentRouter(stub, reg.Routing())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -48,8 +57,8 @@ func TestFollowupSwitchesExpert(t *testing.T) {
 // 变为追问轮可路由——首轮确定性入口不变）。
 func TestFollowupChainCandidate(t *testing.T) {
 	r := followupRouter(t, `{"route":"chain:host-quick-audit","confidence":0.9,"reason":"点名快查链"}`)
-	r.SetChainCatalog(func() []intent.ChainRoute {
-		return []intent.ChainRoute{{Slug: "workflow/host-quick-audit", Desc: "主机快查链", Priority: "P3"}}
+	r.SetChainCatalog(func() []scheduler.ChainRoute {
+		return []scheduler.ChainRoute{{Slug: "workflow/host-quick-audit", Desc: "主机快查链", Priority: "P3"}}
 	})
 	dec := r.Classify(context.Background(), "跑一下主机快查", "上一轮结论")
 	if dec.Target != "workflow/host-quick-audit" {
@@ -73,12 +82,15 @@ func TestFollowupKeywordArbitration(t *testing.T) {
 // 追问延续守卫（批次三百三十八追加一，sess-1013-d58e4c6v 实弹回归钉）：LLM 带历史
 // 判 stay 且疑问/分析延续构式在场时，rune<4 短泛词（异常/为什么/原因）失仲裁权——
 // 钉专家追问不被话题内诊断措辞翻掉改绑。
+// 夹具钉专家：实弹 slug 是 imports/obs-insight-analyst（批六百六十一 obs-insight 包退役
+// 删除后不在册——未登记 slug 被视为启用，钉它仍绿但走的是退化路径），故换同构在册的
+// imports/om-gitlab-ci-analyst（imports/* / P3 / tooling，路由词与本组用例输入零交集）。
 func TestFollowupStayContinuationGuard(t *testing.T) {
 	r := followupRouter(t, `{"route":"stay","confidence":0.88,"reason":"延续 gateway 话题"}`)
 	dec := r.ClassifyPinned(context.Background(),
 		"这些 pod 为什么是这个运行状态？有没有什么异常，帮我分析下原因",
-		"imports/kylin-insight-analyst", "上一轮在查 insights-mcp-gateway 后端 pod")
-	if dec.Target != "imports/kylin-insight-analyst" || dec.Arbitrated {
+		pinnedFixture, "上一轮在查 insights-mcp-gateway 后端 pod")
+	if dec.Target != pinnedFixture || dec.Arbitrated {
 		t.Fatalf("延续构式在场短泛词不得翻案 stay, got %s arbitrated=%v（%s）",
 			dec.Target, dec.Arbitrated, dec.Reason)
 	}
@@ -99,7 +111,7 @@ func TestFollowupContinuationGuardKeepsCompoundArbitration(t *testing.T) {
 	r := followupRouter(t, `{"route":"stay","confidence":0.9,"reason":"继续"}`)
 	dec := r.ClassifyPinned(context.Background(),
 		"为什么要等这么久？算了，先帮我做一次健康巡检",
-		"imports/kylin-insight-analyst", "上一轮在查网关")
+		pinnedFixture, "上一轮在查网关")
 	if dec.Target != "workflow/system-patrol" || !dec.Arbitrated {
 		t.Fatalf("复合词「健康巡检」仲裁权应保留, got %s arbitrated=%v（%s）",
 			dec.Target, dec.Arbitrated, dec.Reason)
@@ -112,7 +124,7 @@ func TestFollowupContinuationGuardCoversExpertRoute(t *testing.T) {
 	r := followupRouter(t, `{"route":"k8s-health","confidence":0.95,"reason":"K8s 状态查询"}`)
 	dec := r.ClassifyPinned(context.Background(),
 		"这些 pod 为什么是这个运行状态？有没有什么异常，帮我分析下原因",
-		"imports/kylin-insight-analyst", "上一轮在查 insights-mcp-gateway 后端 pod")
+		pinnedFixture, "上一轮在查 insights-mcp-gateway 后端 pod")
 	if dec.Arbitrated || dec.Target != "specialists/k8s-health" {
 		t.Fatalf("延续构式在场短词不得仲裁，LLM 转派判定应保留, got %s arbitrated=%v（%s）",
 			dec.Target, dec.Arbitrated, dec.Reason)
@@ -124,7 +136,7 @@ func TestFollowupContinuationGuardCoversExpertRoute(t *testing.T) {
 func TestFollowupExpertRouteNoCueKeepsArbitration(t *testing.T) {
 	r := followupRouter(t, `{"route":"k8s-health","confidence":0.95,"reason":"看告警"}`)
 	dec := r.ClassifyPinned(context.Background(),
-		"顺便把最近的告警也梳理下", "imports/kylin-insight-analyst", "上一轮在查网关")
+		"顺便把最近的告警也梳理下", pinnedFixture, "上一轮在查网关")
 	if dec.Target != "workflow/fault-diagnosis" || !dec.Arbitrated {
 		t.Fatalf("无构式仲裁应照旧, got %s arbitrated=%v（%s）",
 			dec.Target, dec.Arbitrated, dec.Reason)

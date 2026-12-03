@@ -136,3 +136,37 @@ func TestDeleteAccessLogsBeforeReturnsCount(t *testing.T) {
 		t.Fatalf("只应保留 cutoff 之后的: %+v", left)
 	}
 }
+
+// 判据 4（批702）：时间窗过滤——From/To 闭区间；零值=不过滤。
+func TestListAccessLogsTimeWindow(t *testing.T) {
+	db, ctx := repoFixture(t)
+	base := time.Now()
+	seedAccessLog(t, db, "alice", "1.1.1.1", "/a", base.Add(-3*time.Hour))
+	seedAccessLog(t, db, "alice", "1.1.1.2", "/b", base.Add(-time.Hour))
+	seedAccessLog(t, db, "alice", "1.1.1.3", "/c", base)
+
+	// 只 From：左闭，含边界行。
+	got, err := ListAccessLogs(ctx, db, AccessLogFilter{From: base.Add(-time.Hour)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 2 || got[0].Path != "/c" || got[1].Path != "/b" {
+		t.Fatalf("From 应含边界（/b /c 新→旧）: %+v", got)
+	}
+	// From+To：双边界闭区间。
+	got, err = ListAccessLogs(ctx, db, AccessLogFilter{From: base.Add(-time.Hour), To: base.Add(-30 * time.Minute)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 || got[0].Path != "/b" {
+		t.Fatalf("闭区间应只含 /b: %+v", got)
+	}
+	// 窗外=空清单（不报错）。
+	got, err = ListAccessLogs(ctx, db, AccessLogFilter{From: base.Add(2 * time.Hour)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 0 {
+		t.Fatalf("窗外应空: %+v", got)
+	}
+}

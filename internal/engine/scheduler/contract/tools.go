@@ -9,26 +9,27 @@ package contract
 
 import (
 	"context"
+	"github.com/oekit/gormx/tenant"
 	"strings"
 	"time"
 
-	hdelta "github.com/yi-nology/agent-harness/delta"
-	hdrain "github.com/yi-nology/agent-harness/drain"
-	"github.com/yi-nology/agent-harness/reminder"
+	injectband "github.com/oagentkit/guardx/injectband"
+	hdelta "github.com/yi-nology/goagent-kernel/delta"
+	hdrain "github.com/yi-nology/goagent-kernel/drain"
 
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 )
 
 func DetachTurnCtx(ctx context.Context, drainTimeout time.Duration) context.Context {
-	return hdrain.DetachCtx(ctx, drainTimeout)
+	// 经 Budget 解析：负值原样透传（=不脱钩，关闭轮排水），0 补缺省——
+	// v0.17.0 起 DetachCtx 只收 DrainBudget，裸 time.Duration 不再是合法实参。
+	return hdrain.DetachCtx(ctx, hdrain.Budget(drainTimeout))
 }
 
 // Queue 输入队列面窄接口（排队续跑 + 预算闸）：收尾面与恢复面消费。
 //
 // 队列簇（queue 子包）只依赖本包与 model/repo——它本身已独立成包，故本接口是
 // 「上层看队列」的唯一窗口：方法集按收尾面/恢复面的真实调用面收敛。
-
-type DeltaPacer = hdelta.Pacer
 
 // NewDeltaPacer 构造增量节流器（契约单源：agent-harness/delta 内核）。
 
@@ -41,12 +42,15 @@ var NewDeltaPacer = hdelta.New
 // 也收这类极小的共享实现。
 
 func DetachedCtx() (context.Context, context.CancelFunc) {
-	return context.WithTimeout(context.Background(), 5*time.Second)
+	// 批734：编排 detached 面 = 跨会话治理面， WithoutScope（tenant 谓词按「当前
+	// 请求用户」过滤，而编排写目标由 sessionID 显式定位、与用户查询面无关；裸
+	// ctx 会落 default 桶把终态/恢复/收敛写面全部静默拦成 0 行——rev48 实弹）。
+	return context.WithTimeout(tenant.WithoutScope(context.Background()), 5*time.Second)
 }
 
 // DetachedFinalizeCtx 终态落库专用上下文（比 DetachedCtx 宽裕）。
 //
-// ⚠️ **为什么终态落库要更宽**（2026-10-22 215 生产实弹）：`DetachedCtx` 的 5 秒
+// ⚠️ **为什么终态落库要更宽**（2026-10-22 生产环境实弹）：`DetachedCtx` 的 5 秒
 // 对**短报告**够用，但成功收尾的写序列是「终报落库 → 排队/目标续跑判定 →
 // 终态 UPDATE → 回读」共数次 DB RTT；且本轮曾把 **SSE 报告分片下发**（40ms/片，
 // 29490 字符 ≈ 169 片 ≈ 6.8 秒）排在终态落库**之前** ⇒ 5 秒预算被展示面吃光
@@ -62,7 +66,7 @@ func DetachedCtx() (context.Context, context.CancelFunc) {
 // 作用是给「DB 慢 / 竞争激烈」留余量；不影响会话级时限（另由
 // `contract.ErrSessionDeadline` 与 shared wall-clock 锚点管）。
 func DetachedFinalizeCtx() (context.Context, context.CancelFunc) {
-	return context.WithTimeout(context.Background(), 30*time.Second)
+	return context.WithTimeout(tenant.WithoutScope(context.Background()), 30*time.Second) // 批734 同上
 }
 
 // ApprovalGateSpec 审批闸门环节参数（plan 提审与链内人工闸门共用同一生命周期骨架，
@@ -89,8 +93,8 @@ func ApprovalToStep(status string) string {
 // ExecutorShortName 执行器短名（去掉路径前缀）——报错文案用。
 
 func ExecutorShortName(name string) string {
-	if i := strings.LastIndexByte(name, '/'); i >= 0 {
-		return name[i+1:]
+	if _, after, ok := strings.CutLast(name, "/"); ok {
+		return after
 	}
 	return name
 }
@@ -108,7 +112,7 @@ func GuideTitles(c *GuideCard) []string {
 	return names
 }
 
-var SystemReminder = reminder.Wrap
+var SystemReminder = injectband.Wrap
 
 // pending kinds（决策链词表，宿主资产——内核不认识这些取值）。
 

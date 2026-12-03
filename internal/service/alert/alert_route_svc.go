@@ -20,7 +20,8 @@ import (
 	"git.enjoye.top/enjoydream/bianque/internal/service/common"
 	"git.enjoye.top/enjoydream/bianque/internal/service/identity"
 	ekiterrors "github.com/oekit/pkg/errors"
-	"github.com/yi-nology/agent-harness/eventbus"
+	"github.com/yi-nology/goagent-kernel/eventbus"
+	"github.com/yi-nology/gopkg/alertroute"
 )
 
 // AlertRouteSvc 告警路由规则服务（CRUD + seed + 匹配单源）。
@@ -28,6 +29,9 @@ type AlertRouteSvc struct {
 	db    *gorm.DB
 	bus   *eventbus.Bus
 	teams *identity.TeamSvc // 团队域（批次一百一十二；可 nil=退化 global 语义）
+	// chainValidator 链引用校验缝（组合根注入 SessionSvc.ValidateExpertSlug 单源；
+	// nil=未装配放行——存量部署零感知）。
+	chainValidator func(string) error
 }
 
 func NewAlertRouteSvc(db *gorm.DB, bus *eventbus.Bus) *AlertRouteSvc {
@@ -36,6 +40,18 @@ func NewAlertRouteSvc(db *gorm.DB, bus *eventbus.Bus) *AlertRouteSvc {
 
 // SetTeams 注入团队域（批次一百一十二；组合根装配）。
 func (s *AlertRouteSvc) SetTeams(t *identity.TeamSvc) { s.teams = t }
+
+// SetChainValidator 注入链引用校验缝（组合根装配）。
+func (s *AlertRouteSvc) SetChainValidator(fn func(string) error) { s.chainValidator = fn }
+
+// validateChainRef 链引用校验（空=纯挂团路由放行）：slug 须在链视图（启用即在），
+// 否则每条告警都落「链缺失·回落」，规则形同虚设且无提示。
+func (s *AlertRouteSvc) validateChainRef(chain string) error {
+	if chain == "" || s.chainValidator == nil {
+		return nil
+	}
+	return s.chainValidator(chain)
+}
 
 // AlertRouteInput 创建/更新入参。
 type AlertRouteInput struct {
@@ -69,19 +85,7 @@ func (in *AlertRouteInput) validateRoute() error {
 // routeLabelsMatch 匹配热路径的 labels 解码（坏 JSON 行按不命中处理——规则行写面已
 // 校验，防御历史脏行不炸告警主路径）。
 func routeLabelsMatch(raw string, in map[string]string) bool {
-	if strings.TrimSpace(raw) == "" {
-		return true
-	}
-	var m map[string]string
-	if err := json.Unmarshal([]byte(raw), &m); err != nil {
-		return false
-	}
-	for k, v := range m {
-		if in[k] != v {
-			return false
-		}
-	}
-	return true
+	return alertroute.RouteLabelsMatch(raw, in)
 }
 
 // Create 建路由（批次一百一十二接 Viewer：admin 任意含全局；成员须挂本队）。
@@ -94,6 +98,9 @@ func (s *AlertRouteSvc) Create(ctx context.Context, in AlertRouteInput, v identi
 		return nil, err
 	}
 	if err := in.validateRoute(); err != nil {
+		return nil, err
+	}
+	if err := s.validateChainRef(in.Chain); err != nil {
 		return nil, err
 	}
 	enabled := in.Enabled == nil || *in.Enabled
@@ -123,6 +130,9 @@ func (s *AlertRouteSvc) Update(ctx context.Context, id uint64, in AlertRouteInpu
 		return nil, err
 	}
 	if err := in.validateRoute(); err != nil {
+		return nil, err
+	}
+	if err := s.validateChainRef(in.Chain); err != nil {
 		return nil, err
 	}
 	row.Name, row.Severity, row.Source = in.Name, in.Severity, in.Source

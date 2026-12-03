@@ -7,14 +7,17 @@ package automation
 // 语义收敛为「到点校验后不再续约」，因为 ekit TimerTask 没有 Remove API（spec §4.2）。
 //
 // 幂等双保险（spec §4.4，本需求最高风险点）：
-//  1. 任务 ID 含 fire_ts 且 Send 显式固定 CreateTime=EndTime——RedisBackend 的 ZAdd 以
-//     整个 Task JSON 为 member 去重，CreateTime 若放任 Send 默认填 now，同拍两次 Send
-//     （arm-on-create × boot re-arm）会产出两个不同 member → 到点双跑；
+//  1. 任务 ID 含 fire_ts 且 Send 显式固定 CreateTime=EndTime——timertask#75 修后
+//     （redis v0.2.9）库内已把 member 规范化为 CreateTime=EndTime 的拷贝，「同拍重发
+//     = 同 member」成为库内不变量；本调用点仍显式钉值（数值不变，语义从「调用方
+//     纪律」退役为「与库内规范化同形的显式声明」，上游再回归时此处仍是一道防线）；
 //  2. run 表 (automation_id, fire_ts) 唯一约束裁定唯一 winner，兜住后端幂等被绕过的
 //     一切路径（含定时任务 × 扫描兜底 × 多副本并发）。
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"strings"
@@ -26,7 +29,7 @@ import (
 	"git.enjoye.top/enjoydream/bianque/internal/metrics"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
-	"github.com/yi-nology/agent-harness/eventbus"
+	"github.com/yi-nology/goagent-kernel/eventbus"
 )
 
 // fireTaskAction 到点任务动作名（Handler 按此分发；预留未来动作类型）。
@@ -41,6 +44,18 @@ var ErrAnchorDrifted = errors.New("自动化锚点已漂移（改期生效），
 // taskID 同一拍的任务唯一 ID：预约/重挂/多副本重复 Send 产出字节级一致的任务。
 func taskID(automationID string, fireTS int64) string {
 	return fmt.Sprintf("auto:%s:%d", automationID, fireTS)
+}
+
+// newAutomationTraceID 生成拍级 32 位 hex trace（spec §6.4「32 位 trace=与日志一致」）：
+// 与 HTTP 信封 trace 同构，排障时可直接在日志/会话/运行历史三面互查。
+// 随机源失败属系统级异常：退化为时间戳派生的 32 位 hex（仍保证长度与唯一性量级），
+// 不让 trace 生成失败掐死定时任务本身。
+func newAutomationTraceID() string {
+	var b [16]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		return fmt.Sprintf("%032x", time.Now().UnixNano())
+	}
+	return hex.EncodeToString(b[:])
 }
 
 // armTask 挂一条到点预约（后端未注入则跳过——扫描兜底仍会兜住到期拍）。
@@ -60,6 +75,20 @@ func (s *AutomationSvc) armTask(automationID string, fireAt time.Time) {
 	if err := s.backend.Send(context.Background(), task); err != nil {
 		s.errorf("自动化预约失败: id=%s fire=%d err=%v", automationID, fireTS, err)
 	}
+}
+
+// nextFireUnified 权威下一拍(批608):schedule_rule 非空→rule.NextAfter(锚点/日历);
+// 空=存量 cron-only 规则→nextFireCron(行为与批608 前逐字不变)。调度桥唯一取下一拍入口
+// (链式续约/ArmAll/SweepDue 全走它)——scheduleRule 是权威,cron 只是兼容展示。
+func nextFireUnified(a *model.Automation, from time.Time) (time.Time, error) {
+	if a.ScheduleRule != "" {
+		rule, err := ParseScheduleRule(a.ScheduleRule)
+		if err != nil {
+			return time.Time{}, fmt.Errorf("schedule_rule 解析失败: %w", err)
+		}
+		return rule.NextAfter(from)
+	}
+	return nextFireCron(a.CronExpr, from)
 }
 
 // scheduleNext 排期推进。hasFired=false（Create/ArmAll 的首次预约）：
@@ -97,7 +126,7 @@ func (s *AutomationSvc) scheduleNext(ctx context.Context, a *model.Automation, f
 		s.armTask(a.ID, *a.RunAt)
 		return nil
 	}
-	next, err := nextFireCron(a.CronExpr, firedAnchor)
+	next, err := nextFireUnified(a, firedAnchor)
 	if err != nil {
 		return err
 	}
@@ -203,7 +232,11 @@ func (s *AutomationSvc) HandleFire(ctx context.Context, t *timertask.Task) error
 
 	// 唯一约束裁定 winner：定时任务/扫描兜底/多副本并发只有一方登记成功。
 	// 落败方按已登记行的状态分流（见 takeoverRun）。
-	run := &model.AutomationRun{AutomationID: a.ID, FireTS: t.EndTime, Status: model.AutomationRunPending}
+	// trace 在登记前生成：失败拍也能按 trace 对账（run 行与日志同 ID）。
+	run := &model.AutomationRun{
+		AutomationID: a.ID, FireTS: t.EndTime, Status: model.AutomationRunPending,
+		TraceID: newAutomationTraceID(),
+	}
 	created, err := repo.CreateAutomationRun(ctx, s.db, run)
 	if err != nil {
 		return err // 交给 timertask 重试
@@ -231,6 +264,34 @@ func (s *AutomationSvc) HandleFire(ctx context.Context, t *timertask.Task) error
 			return nil
 		}
 		run = cur
+		// 接管方先认领孤儿会话（M6）：winner 可能「建会话成功、回写 created 前崩溃」，
+		// 直接重跑会双建会话。按 creator=automation:<id> + created_at≥run.CreatedAt
+		// 认出本拍会话（两时间戳同由 winner 时钟写入，跨副本偏差不影响比较），
+		// 认领并补账，不新建。
+		if run.Status == model.AutomationRunPending { // 仅超窗接管会走到这里（窗内已吞没）
+			if orphan, oerr := repo.LatestSessionByCreatorSince(ctx, s.db,
+				model.CreatorAutomation+a.ID, run.CreatedAt); oerr != nil {
+				s.warnf("自动化接管认领查询失败（按未建会话处理）: id=%s fire=%d err=%v", a.ID, t.EndTime, oerr)
+			} else if orphan != nil && orphan.SessionID != "" {
+				s.warnf("自动化接管认领孤儿会话（防双建): id=%s fire=%d session=%s trace=%s",
+					a.ID, t.EndTime, orphan.SessionID, run.TraceID)
+				if err := repo.UpdateAutomationRun(ctx, s.db, run.ID, model.AutomationRunCreated, orphan.SessionID, ""); err != nil {
+					return err
+				}
+				if run.TraceID != "" && orphan.TraceID == "" {
+					_ = repo.SetSessionTraceID(ctx, s.db, orphan.SessionID, run.TraceID)
+				}
+				if a.LastSessionID != orphan.SessionID {
+					_ = repo.BumpAutomationFired(ctx, s.db, a.ID, orphan.SessionID, time.Now())
+				}
+				s.emitAudit(ctx, eventbus.EventAutomationFired, a, map[string]any{
+					"session_id": orphan.SessionID, "fire_ts": t.EndTime,
+					"trace_id": run.TraceID, "adopted": true,
+				})
+				_ = repo.PruneAutomationRuns(ctx, s.db, a.ID, model.AutomationRunHistoryKeep)
+				return s.advanceAfter(ctx, a, fireAt)
+			}
+		}
 	}
 
 	// 重叠检查（skip 策略）：上一拍会话未终态则本拍跳过（防巡检堆积），锚点照常推进
@@ -243,8 +304,9 @@ func (s *AutomationSvc) HandleFire(ctx context.Context, t *timertask.Task) error
 			if err := repo.UpdateAutomationRun(ctx, s.db, run.ID, model.AutomationRunSkippedOverlap, "", "上一拍会话尚未结束"); err != nil {
 				return err
 			}
-			s.warnf("自动化拍跳过（重叠）: id=%s fire=%d", a.ID, t.EndTime)
+			s.warnf("自动化拍跳过（重叠）: id=%s fire=%d trace=%s", a.ID, t.EndTime, run.TraceID)
 			metrics.ObserveAutomation("skipped_overlap")
+			_ = repo.PruneAutomationRuns(ctx, s.db, a.ID, model.AutomationRunHistoryKeep)
 			return s.advanceAfter(ctx, a, fireAt)
 		}
 	}
@@ -257,7 +319,9 @@ func (s *AutomationSvc) HandleFire(ctx context.Context, t *timertask.Task) error
 	if err := repo.BumpAutomationFired(ctx, s.db, a.ID, sess.SessionID, time.Now()); err != nil {
 		return err
 	}
-	s.emitAudit(ctx, eventbus.EventAutomationFired, a, map[string]any{"session_id": sess.SessionID, "fire_ts": t.EndTime})
+	s.emitAudit(ctx, eventbus.EventAutomationFired, a, map[string]any{
+		"session_id": sess.SessionID, "fire_ts": t.EndTime, "trace_id": run.TraceID,
+	})
 	metrics.ObserveAutomation("created")
 	return s.advanceAfter(ctx, a, fireAt)
 }
@@ -310,26 +374,59 @@ func (s *AutomationSvc) advanceAfter(ctx context.Context, a *model.Automation, f
 // 批次二十九收敛）：建会话失败落 failed_enqueue 账后原样上交（定时拍交 timertask 重试，
 // 手动拍报给操作者）；成功回填 created——回填失败一并上交，不再静默（run 行停在
 // run_pending 会让重投递的接管判定与运行历史失据）。错误截断统一 textutil.TruncEllipsis。
-func (s *AutomationSvc) fireAndSettle(ctx context.Context, a *model.Automation, run *model.AutomationRun) (*model.Session, error) {
-	sess, err := s.fireSession(ctx, a)
+//
+// scopeUsers 附加的可用面判定身份（手动拍传操作者；定时拍为空——规则作者在
+// fireSession 内恒判）。批 680：团队规则被他人手动触发时，触发者的天花板同样生效。
+func (s *AutomationSvc) fireAndSettle(ctx context.Context, a *model.Automation, run *model.AutomationRun, scopeUsers ...string) (*model.Session, error) {
+	sess, err := s.fireSession(ctx, a, scopeUsers...)
 	if err != nil {
+		// 失败拍的 trace 已在 run 插入时落库（对账不丢）；错误原因一并留痕。
 		_ = repo.UpdateAutomationRun(ctx, s.db, run.ID, model.AutomationRunFailedEnqueue, "", textutil.TruncEllipsis(err.Error(), 500))
 		return nil, err
+	}
+	// trace 贯穿（M6）：同值回写会话——「运行历史 → 会话 → 日志」一条链可复制排障。
+	// 回写失败只告警不掐拍：会话已建成功，丢 trace 是排障信息降级，不是执行失败。
+	if run.TraceID != "" {
+		if terr := repo.SetSessionTraceID(ctx, s.db, sess.SessionID, run.TraceID); terr != nil {
+			s.warnf("自动化 trace 回写会话失败: id=%s session=%s err=%v", a.ID, sess.SessionID, terr)
+		} else {
+			sess.TraceID = run.TraceID
+		}
 	}
 	if err := repo.UpdateAutomationRun(ctx, s.db, run.ID, model.AutomationRunCreated, sess.SessionID, ""); err != nil {
 		return nil, err
 	}
+	// 运行历史滚动窗口（M6，200 条口径）：成功拍后剪旧——只在本规则范围内，幂等。
+	_ = repo.PruneAutomationRuns(ctx, s.db, a.ID, model.AutomationRunHistoryKeep)
 	return sess, nil
 }
 
 // fireSession 到点创建会话（缝：生产=SessionSvc.Create，全链继承）。绑定专家在触发时
-// 已不可用（停用/卸载）→ 降级自动路由（slug 置空），不 fail 整拍——排期任务韧性优先，
-// 与粘性路径的停用降级同语义（会话层由锚点直派前查 Plugboard 兜底）。
-func (s *AutomationSvc) fireSession(ctx context.Context, a *model.Automation) (*model.Session, error) {
+// 已不可用（全局停用/卸载/本人可用面关闭）→ 降级自动路由（slug 置空），不 fail 整拍
+// ——排期任务韧性优先，与粘性路径的停用降级同语义（会话层由锚点直派前查 Plugboard 兜底）。
+func (s *AutomationSvc) fireSession(ctx context.Context, a *model.Automation, scopeUsers ...string) (*model.Session, error) {
 	slug := strings.TrimSpace(a.ExpertSlug)
 	if slug != "" && s.validateExpert(slug) != nil {
 		s.warnf("自动化 %s 绑定专家 %s 不可用，本次触发降级自动路由", a.ID, slug)
 		slug = ""
+	}
+	// 本人可用面（批 680）：规则作者恒判；手动触发追加操作者——任一被禁用即降级。
+	// 只看全局插拔会漏掉「先建规则、后设天花板」与团队规则被他人触发两条时序。
+	if slug != "" && s.assetScope != nil {
+		for _, username := range append([]string{a.CreatedBy}, scopeUsers...) {
+			if strings.TrimSpace(username) == "" {
+				continue
+			}
+			sc, err := s.assetScope(ctx, username)
+			if err != nil || sc == nil {
+				continue // fail-open：偏好存储抖动不掐死定时任务
+			}
+			if sc.Disabled(slug) { // 专家 ∪ 链（批 680：包禁用派生的链同样不可执行）
+				s.warnf("自动化 %s 绑定目标 %s 已被 %s 的可用面关闭，本次触发降级自动路由", a.ID, slug, username)
+				slug = ""
+				break
+			}
+		}
 	}
 	// 到点会话继承规则的执行策略模式（spec 2026-09-14-policy-modes-audit-gate-design §7）：
 	// auto/full 的无人值守代批语义与会话链完全同一，自动化不提供任何绕过。

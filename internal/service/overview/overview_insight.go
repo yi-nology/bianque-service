@@ -4,14 +4,14 @@
 package overview
 
 import (
-	"cmp"
 	"context"
 	"encoding/json"
 	"slices"
+	"sort"
 	"strings"
 	"time"
 
-	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
+	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
 )
 
@@ -114,7 +114,10 @@ func percentile(sorted []int64, p int) int64 {
 	if len(sorted) == 0 {
 		return 0
 	}
-	idx := min(max((p*len(sorted)+99)/100, 1), len(sorted))
+	idx := max((p*len(sorted)+99)/100, 1)
+	if idx > len(sorted) {
+		idx = len(sorted)
+	}
 	return sorted[idx-1]
 }
 
@@ -182,7 +185,7 @@ func (s *OverviewSvc) failureStats(ctx context.Context, since time.Time, daily [
 	for k, n := range counts {
 		buckets = append(buckets, OverviewFailureBucket{Key: k, N: n})
 	}
-	slices.SortFunc(buckets, func(a, b OverviewFailureBucket) int { return cmp.Compare(b.N, a.N) })
+	sort.Slice(buckets, func(i, j int) bool { return buckets[i].N > buckets[j].N })
 	out := &OverviewFailures{Total: total, Buckets: buckets,
 		Daily: make([]OverviewFailureDaily, 0, len(daily))}
 	for _, t := range daily {
@@ -261,9 +264,9 @@ func (s *OverviewSvc) routeStats(ctx context.Context, since time.Time, creator s
 			continue // 坏 payload 不进分子分母（展示面宽容，Total 仍如实）
 		}
 		switch p.Track {
-		case contract.TrackGeneral:
+		case scheduler.TrackGeneral:
 			out.General++
-		case contract.TrackDeterministic:
+		case scheduler.TrackDeterministic:
 			out.Deterministic++
 		default:
 			out.NoTrack++
@@ -286,11 +289,11 @@ func (s *OverviewSvc) routeStats(ctx context.Context, since time.Time, creator s
 	for k, n := range bySource {
 		out.Sources = append(out.Sources, OverviewRouteSource{Source: k, N: n})
 	}
-	slices.SortFunc(out.Sources, func(a, b OverviewRouteSource) int {
-		if a.N != b.N {
-			return cmp.Compare(b.N, a.N)
+	sort.Slice(out.Sources, func(i, j int) bool {
+		if out.Sources[i].N != out.Sources[j].N {
+			return out.Sources[i].N > out.Sources[j].N
 		}
-		return cmp.Compare(a.Source, b.Source) // 同分键字典序（聚合确定性）
+		return out.Sources[i].Source < out.Sources[j].Source // 同分键字典序（聚合确定性）
 	})
 	if len(out.Sources) > 6 {
 		out.Sources = out.Sources[:6]

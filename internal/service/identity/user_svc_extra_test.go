@@ -40,8 +40,9 @@ func newUserSvcFull(t *testing.T) (*UserSvc, *gorm.DB) {
 // TestUserListFilter 活跃账号名册：按 username 升序、**停用账号不回**（既有语义）。
 //
 // ⚠️ 批次四百三十八 起名册**分面**：本方法（List）仍是「只回未停用」——它是**团队加
-// 成员选择器**的数据源（不能把停用账号列进候选）；账号生命周期管理台用 ListAll
-// （含停用，见 TestListAllIncludesDisabled）。一个名册端点服务两个需求相反的消费面
+// 成员选择器**的数据源（不能把停用账号列进候选）；账号生命周期管理台用
+// ListPage{IncludeDisabled:true}（含停用，断言见本用例尾段分面）。一个名册端点
+// 服务两个需求相反的消费面
 // ⇒ 显式分面，而不是让一个语义同时满足两个相反要求。
 func TestUserListFilter(t *testing.T) {
 	db := openUserSvcDBFull(t)
@@ -66,8 +67,9 @@ func TestUserListFilter(t *testing.T) {
 	if users[0].Username != "alice" || users[1].Username != "carol" {
 		t.Fatalf("应按 username 升序: %+v", users)
 	}
-	// 分面：全量名册（含停用）——账号生命周期管理台的数据源。
-	all, err := svc.ListAll(ctx)
+	// 分面：全量名册（含停用）——账号生命周期管理台的数据源
+	// （ListPage{IncludeDisabled:true}；批次四百三十八语义）。
+	all, _, err := svc.ListPage(ctx, UserQuery{IncludeDisabled: true, Page: 1, PageSize: 200})
 	if err != nil {
 		t.Fatalf("列全量名册失败: %v", err)
 	}
@@ -84,7 +86,7 @@ func TestInviteListLimitClamp(t *testing.T) {
 	db := openUserSvcDBFull(t)
 	ctx := context.Background()
 	svc := NewUserSvc(db, time.Hour)
-	for range 60 {
+	for i := 0; i < 60; i++ {
 		if _, err := svc.CreateInvite(ctx, "boss"); err != nil {
 			t.Fatal(err)
 		}
@@ -195,7 +197,7 @@ func TestMeAnonymousRemaining(t *testing.T) {
 		t.Fatalf("剩余应取两层较小值 3: %+v err=%v", info, err)
 	}
 	// IP 层用满 3 次（第 4 次起被 IP 层拒）。
-	for i := range 3 {
+	for i := 0; i < 3; i++ {
 		if err := svc.CheckQuestionQuota(ctx, Viewer{Identity: "anon:c2", Role: bianqueauth.RoleAnonymous, IP: "7.7.7.7"}); err != nil {
 			t.Fatalf("第 %d 问不应限: %v", i+1, err)
 		}

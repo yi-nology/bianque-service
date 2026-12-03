@@ -4,27 +4,30 @@
 //
 // 签发端（internal/service ApprovalSvc.MintExecToken）与校验端（tools/servers/
 // askops run_approved_command）共用本包——此前两侧镜像实现靠 golden vector 测试
-// 互钉口径漂移（契约文档 docs/contracts/approval-token.md），2026-10-03 复用批
-// 收敛为单源。本包只依赖标准库：askops 独立部署二进制不因共享引入平台依赖；
-// 一次性（nonce 消费）是进程内状态，留在调用方。
+// 互钉口径漂移（契约文档 tools/docs/contracts/approval-token.md），2026-10-03 复用批
+// 收敛为单源。
+//
+// ⭐ 密码学内核 = github.com/yi-nology/gopkg/tokenx（gopkg#3 下沉自本包，批次五百
+// 七十一收编）：base64url 载荷 + HMAC-SHA256 的签/验、exp 时效、命令集规范化哈希全在
+// 上游（它带六枚哨兵错误与完整单测）；本包只留**产品契约面**——Payload 字段形态、
+// host/approval_id/cmd_hash 的逐字绑定文案（askops 工具面与 e2e 断言的消费文案）、
+// nonce 必填。一次性（nonce 消费）是进程内状态，仍在调用方。
+//
+// ⚠️ 载荷编码形态为 **tokenx v2**：claims 是 map（键字典序）+ 保留键 `exp`（unix 秒
+// 字符串），不再有 `expires_at` 字段。凭据是**短时效、现签现用**的（缺省 10 分钟，
+// 签发与校验同进程/同发布件），无跨版本存量面；形态变更已同步契约文档 §2/§5。
 package approvaltoken
 
 import (
-	"crypto/hmac"
-	"crypto/sha256"
-	"crypto/subtle"
-	"encoding/base64"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"strings"
+	"strconv"
 	"time"
 
-	"github.com/oekit/pkg/encoding"
+	"github.com/yi-nology/gopkg/tokenx"
 )
 
-// Payload 执行凭据载荷（契约文档 §2）。MAC 覆盖 b64url 后载荷串，字段序只在
-// 签发侧编码、对校验无感。
+// Payload 执行凭据载荷（契约文档 §2）。绑定字段逐字比对；ExpiresAt 是 unix 秒。
 type Payload struct {
 	ApprovalID string `json:"approval_id"`
 	CaseID     string `json:"case_id"`
@@ -34,54 +37,51 @@ type Payload struct {
 	ExpiresAt  int64  `json:"expires_at"`
 }
 
-// CanonicalCmdHash 命令集规范化哈希：逐条 TrimSpace 后以 "\n" join，sha256 hex 小写。
-// approve-what-you-execute 的锚——工具侧逐字比对，批准后无任何路径改写命令。
-func CanonicalCmdHash(cmds []string) string {
-	trimmed := make([]string, len(cmds))
-	for i, c := range cmds {
-		trimmed[i] = strings.TrimSpace(c)
-	}
-	return encoding.Sha256(strings.Join(trimmed, "\n"))
-}
+// 本包对外的哨兵错误：文案与收编前逐字一致（askops 消费），底层包着 tokenx 的
+// 对应哨兵——调用方既能 errors.Is 本包哨兵，也能判上游错误族，无需匹配文本。
+var (
+	// ErrBadSignature 签名不符（密钥错/被篡改）。
+	ErrBadSignature = fmt.Errorf("invalid execution token signature: %w", tokenx.ErrBadMAC)
+	// ErrTokenExpired 已过时效。
+	ErrTokenExpired = fmt.Errorf("execution token expired: %w", tokenx.ErrExpired)
+	// ErrBadTokenForm 形态非法（分段/MAC 编码/载荷 JSON/缺 exp）。
+	ErrBadTokenForm = fmt.Errorf("invalid execution token format (expected payload.mac): %w", tokenx.ErrBadToken)
+	// ErrSecretMissing 审批密钥未配置（fail-closed）。
+	ErrSecretMissing = fmt.Errorf("approval secret 未配置: %w", tokenx.ErrNoSecret)
+)
+
+// CanonicalCmdHash 命令集规范化哈希：逐条 TrimSpace 后以 "\n" join，sha256 hex 小写
+// （实现单源 tokenx.CanonicalCmdHash）。approve-what-you-execute 的锚——工具侧逐字
+// 比对，批准后无任何路径改写命令。
+func CanonicalCmdHash(cmds []string) string { return tokenx.CanonicalCmdHash(cmds) }
 
 // Sign 封装签发（payload.b64url + "." + MAC.b64url）。secret 空串=受审通道未配置，
 // 直接拒绝（fail-closed）。
 func Sign(secret string, p Payload) (string, error) {
-	if secret == "" {
+	if secret == "" { // 文案是本包契约面（tokenx 上游文案为 ErrNoSecret 那句）
 		return "", errors.New("approval secret 未配置")
 	}
-	raw, err := json.Marshal(p)
-	if err != nil {
-		return "", err
-	}
-	body := base64.RawURLEncoding.EncodeToString(raw)
-	mac := hmac.New(sha256.New, []byte(secret))
-	mac.Write([]byte(body))
-	return body + "." + base64.RawURLEncoding.EncodeToString(mac.Sum(nil)), nil
+	return tokenx.Sign(secret, claimsOf(p), time.Unix(p.ExpiresAt, 0))
 }
 
-// Verify 三段校验（不含一次性 nonce——进程内状态归调用方）：MAC 常数时间比对 →
-// 载荷绑定（host/approval_id/cmd_hash 逐字）→ 时效（now 注入，调用方带时钟缝）。
-// 任何一段失败返回带指路的错误串（askops 工具面与 e2e 断言的消费文案）。
+// Verify 三段校验（不含一次性 nonce——进程内状态归调用方）：MAC 常数时间比对 +
+// 时效（tokenx.VerifyAt，判定次序 MAC → 时效）→ 载荷绑定（host/approval_id/cmd_hash
+// 逐字）与 nonce 必填。任何一段失败返回带指路的错误串（askops 工具面与 e2e 断言的
+// 消费文案）。
 func Verify(secret, token, host, approvalID string, cmds []string, now time.Time) (Payload, error) {
-	parts := strings.Split(token, ".")
-	if len(parts) != 2 || parts[0] == "" || parts[1] == "" {
-		return Payload{}, errors.New("invalid execution token format (expected payload.mac)")
-	}
-	mac := signMAC(secret, parts[0])
-	if subtle.ConstantTimeCompare([]byte(mac), []byte(parts[1])) != 1 {
-		return Payload{}, errors.New("invalid execution token signature")
-	}
-	raw, err := base64.RawURLEncoding.DecodeString(parts[0])
+	claims, err := tokenx.VerifyAt(secret, token, nil, now)
 	if err != nil {
-		return Payload{}, fmt.Errorf("invalid execution token payload: %v", err)
+		return Payload{}, translateVerifyErr(err)
 	}
-	var p Payload
-	if err := json.Unmarshal(raw, &p); err != nil {
-		return Payload{}, fmt.Errorf("invalid execution token payload: %v", err)
+	p := Payload{
+		ApprovalID: claims["approval_id"],
+		CaseID:     claims["case_id"],
+		CmdHash:    claims["cmd_hash"],
+		Host:       claims["host"],
+		Nonce:      claims["nonce"],
 	}
-	if p.ExpiresAt <= now.Unix() {
-		return Payload{}, fmt.Errorf("execution token expired (expires_at %d)", p.ExpiresAt)
+	if exp, perr := strconv.ParseInt(claims[tokenx.ClaimExp], 10, 64); perr == nil {
+		p.ExpiresAt = exp // VerifyAt 已判过形态；这里只回读给审计/回执
 	}
 	if p.Host != host {
 		return Payload{}, fmt.Errorf("execution token is bound to host %q, refusing to run on %q", p.Host, host)
@@ -98,9 +98,28 @@ func Verify(secret, token, host, approvalID string, cmds []string, now time.Time
 	return p, nil
 }
 
-// signMAC HMAC-SHA256(body) 的 b64url 形态。
-func signMAC(secret, body string) string {
-	mac := hmac.New(sha256.New, []byte(secret))
-	mac.Write([]byte(body))
-	return base64.RawURLEncoding.EncodeToString(mac.Sum(nil))
+// claimsOf 载荷 → tokenx claims（键名即契约文档 §2 的字段名；exp 由 Sign 写入）。
+func claimsOf(p Payload) tokenx.Claims {
+	return tokenx.Claims{
+		"approval_id": p.ApprovalID,
+		"case_id":     p.CaseID,
+		"cmd_hash":    p.CmdHash,
+		"host":        p.Host,
+		"nonce":       p.Nonce,
+	}
+}
+
+// translateVerifyErr tokenx 哨兵 → 本包契约文案（保留错误链，errors.Is 双通）。
+func translateVerifyErr(err error) error {
+	switch {
+	case errors.Is(err, tokenx.ErrNoSecret):
+		return ErrSecretMissing
+	case errors.Is(err, tokenx.ErrBadMAC):
+		return ErrBadSignature
+	case errors.Is(err, tokenx.ErrExpired):
+		return ErrTokenExpired
+	case errors.Is(err, tokenx.ErrBadToken), errors.Is(err, tokenx.ErrBinding):
+		return ErrBadTokenForm
+	}
+	return err
 }

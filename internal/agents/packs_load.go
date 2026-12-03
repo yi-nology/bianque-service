@@ -6,18 +6,19 @@ import (
 	"encoding/json"
 	"fmt"
 	"io/fs"
-	"maps"
 	"net/url"
 	"path"
+	"regexp"
 	"slices"
+	"sort"
 	"strings"
 
 	ekitstringx "github.com/oekit/pkg/stringx"
 	"gopkg.in/yaml.v3"
 
 	"github.com/oagentkit/skillkit/pack"
-	akskill "github.com/oagentkit/skillkit/skill"
-	skill "github.com/oagentkit/skillkit/skill"
+
+	"git.enjoye.top/enjoydream/bianque/internal/skills"
 )
 
 // LoadExperts 扫描 experts 根（fsys）全量校验后构建组件流（fail-fast；批次五十三起
@@ -32,7 +33,7 @@ func LoadExperts(fsys fs.FS, maxDepth int, opts ...LoadOption) (*LoadOutcome, er
 	}
 	// 技能库单源先行（批次五十三：引用存在性校验与运行时注入同一份扫描，
 	// 收编原 collectSkillNames 双扫描）；重名/坏 frontmatter 在此 fail-fast。
-	skillLib, err := akskill.LoadFromFS(fsys)
+	skillLib, err := skills.LoadFromFS(fsys)
 	if err != nil {
 		return nil, fmt.Errorf("技能库加载失败: %w", err)
 	}
@@ -81,11 +82,15 @@ func LoadExperts(fsys fs.FS, maxDepth int, opts ...LoadOption) (*LoadOutcome, er
 		}
 	}
 	// 包名字典序：跨包判定与条目排序都与文件系统遍历顺序无关（确定性排序契约）。
-	slices.Sort(packs)
+	sort.Strings(packs)
 
 	l := newPackLoader()
 	l.graphBudget = o.graphBudget
 	if err := l.loadAllPacks(fsys, packs, o.disabledPacks); err != nil {
+		return nil, err
+	}
+	knowledge, renderRules, err := l.loadAssets(fsys)
+	if err != nil {
 		return nil, err
 	}
 	// 平台级 def（_shared/）：scheduler/change-control/post-verify/链条成员等——不属于任何领域包。
@@ -95,6 +100,11 @@ func LoadExperts(fsys fs.FS, maxDepth int, opts ...LoadOption) (*LoadOutcome, er
 	}
 	l.defs = append(l.defs, sharedDefs...)
 	l.entries = append(l.entries, sharedEntries...)
+	// 写工具治理（fail-fast）：包声明 write_tools 的工具不得出现在任何 agent.yaml 的
+	// tools.allow——写操作唯一通道是 changes kind=mcp_tool + 审批（P2）。
+	if err := validateWriteToolGrants(l.defs, decls); err != nil {
+		return nil, err
+	}
 
 	if err := l.synthesizeChainDefs(); err != nil {
 		return nil, err
@@ -110,6 +120,7 @@ func LoadExperts(fsys fs.FS, maxDepth int, opts ...LoadOption) (*LoadOutcome, er
 	}
 	reg.assets = fsys
 	reg.packOf = l.packOf
+	reg.renderRules = indexRenderRules(renderRules)
 	reg.changes = l.changeDefs // 编目变更块（批次九十四）：包级禁用即整包不可见（构造期已过滤）
 	if err := l.collectAnalyzerMaps(reg); err != nil {
 		return nil, err
@@ -181,6 +192,9 @@ func LoadExperts(fsys fs.FS, maxDepth int, opts ...LoadOption) (*LoadOutcome, er
 		}
 	}
 	out.Reg, out.Table, out.Metas, out.Chains = reg, built, l.metas, l.chains
+	out.Knowledge = knowledge
+	out.RenderRules = renderRules
+	out.WriteTools = applyWriteTools(l.metas, decls)
 	out.Diag = append(out.Diag, l.dgs.items...)
 	return out, nil
 }
@@ -283,11 +297,15 @@ func (l *packLoader) synthesizeChainDefs() error {
 // checkChainSkills 链钉技能联动校验（spec 2026-09-30-chain-skill-pin §2.2）：技能库先行构建，
 // 此处全量 defs 已就位——存在性/版本=error fail-fast；未挂步骤专家文件基座技能集
 // =warning 落 Diag（chain_skill_unattached）。链 slug 排序保证错误确定性。
-func (l *packLoader) checkChainSkills(out *LoadOutcome, skillLib *akskill.Library) error {
+func (l *packLoader) checkChainSkills(out *LoadOutcome, skillLib *skills.Library) error {
 	if len(l.chains) == 0 {
 		return nil
 	}
-	order := slices.Sorted(maps.Keys(l.chains))
+	order := make([]string, 0, len(l.chains))
+	for slug := range l.chains {
+		order = append(order, slug)
+	}
+	sort.Strings(order)
 	bySlug := make(map[string]*AgentDef, len(l.defs))
 	for _, d := range l.defs {
 		bySlug[d.Slug] = d
@@ -375,13 +393,13 @@ func (l *packLoader) collectAnalyzerMaps(reg *Registry) error {
 // 技能必须存在于技能库（批次五十三起与运行时注入同一份 Library 单源）；跨包引用合法
 // （全局唯一名字空间）。optional 技能缺失 → 警告 + 从有效集（def.Skills）剔除，专家照常
 // 装配；非 optional 缺失 → 失败（reload 400 旧视图继续）。版本区间求解在 service 层。
-func (l *packLoader) resolveSkillRefs(skillLib *akskill.Library) error {
+func (l *packLoader) resolveSkillRefs(skillLib *skills.Library) error {
 	for _, def := range l.defs {
 		refs := def.SkillRefs
 		if len(refs) == 0 { // 直接构造（无 skills 键声明）的 def：名字列表即引用
-			refs = make([]skill.Decl, 0, len(def.Skills))
+			refs = make([]SkillRef, 0, len(def.Skills))
 			for _, n := range def.Skills {
-				refs = append(refs, skill.Decl{Name: n})
+				refs = append(refs, SkillRef{Name: n})
 			}
 		}
 		effective := make([]string, 0, len(refs))
@@ -421,6 +439,29 @@ func (l *packLoader) checkPromptAssets(fsys fs.FS, reg *Registry) error {
 	return nil
 }
 
+// packSkillNames 包内技能名清单（<pack>/skills/<name>/SKILL.md 的目录名；目录缺失=空）。
+// 与技能库装载同一布局约定（skillkit pack.LayoutDirs），只取**存在 SKILL.md** 的子目录
+// ——与技能库"无 SKILL.md 的目录跳过"同口径，避免把任意子目录记成技能。
+func packSkillNames(fsys fs.FS, pack string) []string {
+	prefix := path.Join(pack, "skills")
+	entries, err := fs.ReadDir(fsys, prefix)
+	if err != nil {
+		return nil
+	}
+	var out []string
+	for _, e := range entries {
+		if !e.IsDir() {
+			continue
+		}
+		if _, err := fs.Stat(fsys, path.Join(prefix, e.Name(), "SKILL.md")); err != nil {
+			continue
+		}
+		out = append(out, e.Name())
+	}
+	sort.Strings(out)
+	return out
+}
+
 // loadPack 解析单领域包：pack.yaml（api_version 门）→ 专家子目录（agent.yaml+ui.yaml）
 // → disambiguation.yaml。逐词做跨包冲突分层判定；provenance.json 判定包来源
 // （存在=market，Origin 取 base_url 域名；缺省 core）。
@@ -434,9 +475,14 @@ func loadPack(fsys fs.FS, pack string, defs *[]*AgentDef, entries *[]*RouteEntry
 	if manifest.APIVersion != PackAPIVersion {
 		return nil, fmt.Errorf("%s pack.yaml api_version=%d 与平台契约 %d 不兼容（须升/降级包或平台）", pack, manifest.APIVersion, PackAPIVersion)
 	}
+	// 用户配置声明面（批598E）：逐项法度校验 fail-fast（声明非法 ⇒ 包 reload 失败，
+	// 旧视图继续服务——与 api_version 门同一失效面）。
+	if err := validatePackUserConfig(pack, manifest.UserConfig); err != nil {
+		return nil, err
+	}
 	meta := &PackMeta{Name: ekitstringx.TakeOne(manifest.Name, pack), Dir: pack, Description: manifest.Description, Version: manifest.Version, APIVersion: manifest.APIVersion,
 		DependsOn: manifest.DependsOn, Provides: manifest.Provides, Changelog: manifest.Changelog,
-		RequiresCredentials: manifest.RequiresCredentials, Source: PackSourceCore}
+		RequiresCredentials: manifest.RequiresCredentials, Source: PackSourceCore, UserConfig: manifest.UserConfig}
 	if raw, err := fs.ReadFile(fsys, path.Join(pack, "provenance.json")); err == nil {
 		meta.Source = PackSourceMarket
 		var prov struct {
@@ -448,6 +494,11 @@ func loadPack(fsys fs.FS, pack string, defs *[]*AgentDef, entries *[]*RouteEntry
 			}
 		}
 	}
+
+	// 包内技能归属（批次六百二十六）：技能库是全局名空间（loadPrefix 扫描 <pack>/skills），
+	// 但"关包 ⇒ 包内技能一并不可用"需要归属推导 ⇒ 装载期按目录记名字（与技能库同源：
+	// 目录名即技能名，见 skillkit loadEntry）。
+	meta.Skills = packSkillNames(fsys, pack)
 
 	// chain.yaml 可选：包声明的诊断链。workflow/ 保留命名空间的白名单=平台已知链 + 本包链声明。
 	if err := loadPackChain(fsys, pack, *chains, budget); err != nil {
@@ -475,6 +526,22 @@ func loadPack(fsys fs.FS, pack string, defs *[]*AgentDef, entries *[]*RouteEntry
 		case "credentials": // 凭证平面 P3：包分发的凭证类型定义（<包>/credentials/<type>.yaml），非专家
 			continue
 		case "changes": // 编目变更块目录（<包>/changes/<slug>.yaml，批次九十四），非专家
+			continue
+		case "knowledge": // 包内知识资产（<包>/knowledge/**），非专家；安装时物化进全局 KB
+			continue
+		case "render": // 包内图表映射规则（<包>/render/charts.yaml），非专家
+			continue
+		case "runtime":
+			// 包自带运行时代码（批697，kylin-insight v0.7.x 起）：`<包>/runtime/` 是
+			// 独立 Go 模块（pack 自有 MCP server 源码，构建产物另行部署），不是专家目录。
+			// 不跳过的话 loader 会去找 runtime/agent.yaml ⇒ 整个包 reload 失败（旧视图
+			// 继续服务）——hub 包先于平台引入新目录时的典型漂移面。
+			continue
+		case "bin":
+			// 包内可执行产物目录（预留：runtime 构建产物落点），非专家。
+			continue
+		case "data":
+			// 包运行时私有数据目录（预留：SQLite/缓存），非专家。
 			continue
 		}
 		baseDir := path.Join(pack, d.Name())
@@ -552,6 +619,64 @@ func loadPack(fsys fs.FS, pack string, defs *[]*AgentDef, entries *[]*RouteEntry
 		}
 	}
 	return meta, nil
+}
+
+// packUserConfigKeyRe 用户配置键法度（批598E）：小写字母开头，[a-z0-9_]，1~64 字符。
+// 键会出现在 wire 面（map 键）、落盘 YAML 与 ${cfg:key} 运行时占位（挂账）——
+// 收紧到这一族可避免键形态在各消费面再各自设防。
+var packUserConfigKeyRe = regexp.MustCompile(`^[a-z][a-z0-9_]{0,63}$`)
+
+// packUserConfigTypes 用户配置值类型封闭词表（string|bool|number）。
+var packUserConfigTypes = map[string]bool{"string": true, "bool": true, "number": true}
+
+// validatePackUserConfig 装载期校验 pack.yaml user_config 声明（批598E，fail-fast
+// 与既有同款）：key 正则/包内唯一/type 词表/default 类型匹配。声明非法 ⇒ 包 reload
+// 失败（旧视图继续服务）。
+//
+// ⚠️ default 类型匹配按 yaml.v3 解码面判：整数量→int，小数量→float64，其余 bool/string。
+// `default: null`/缺省（any=nil）视为「未声明」，不参与匹配。
+func validatePackUserConfig(pack string, opts []PackUserConfigOption) error {
+	seen := map[string]bool{}
+	for i := range opts {
+		o := &opts[i]
+		if !packUserConfigKeyRe.MatchString(o.Key) {
+			return fmt.Errorf("%s pack.yaml user_config[%d]: 键 %q 非法（须 ^[a-z][a-z0-9_]{0,63}$）", pack, i, o.Key)
+		}
+		if seen[o.Key] {
+			return fmt.Errorf("%s pack.yaml user_config: 键 %q 重复声明", pack, o.Key)
+		}
+		seen[o.Key] = true
+		if !packUserConfigTypes[o.Type] {
+			return fmt.Errorf("%s pack.yaml user_config[%s]: 类型 %q 非法（词表 string|bool|number）", pack, o.Key, o.Type)
+		}
+		if o.Default == nil {
+			continue
+		}
+		if !userConfigDefaultMatches(o.Type, o.Default) {
+			return fmt.Errorf("%s pack.yaml user_config[%s]: default 值 %v 与声明类型 %q 不匹配", pack, o.Key, o.Default, o.Type)
+		}
+	}
+	return nil
+}
+
+// userConfigDefaultMatches default 值类型是否与声明类型匹配（yaml.v3 解码面：
+// 整数=int、小数=float64；bool/string 直判）。
+func userConfigDefaultMatches(typ string, v any) bool {
+	switch typ {
+	case "string":
+		_, ok := v.(string)
+		return ok
+	case "bool":
+		_, ok := v.(bool)
+		return ok
+	case "number":
+		switch v.(type) {
+		case int, int8, int16, int32, int64, uint, uint8, uint16, uint32, uint64, float32, float64:
+			return true
+		}
+		return false
+	}
+	return false
 }
 
 // loadPackChain 解析包内可选 chain.yaml（缺失即无链，读失败同缺省语义）。workflow/ 保留

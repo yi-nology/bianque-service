@@ -28,6 +28,7 @@ package llm
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"regexp"
 	"time"
@@ -35,6 +36,7 @@ import (
 	einomodel "github.com/cloudwego/eino/components/model"
 	"github.com/cloudwego/eino/schema"
 	"github.com/oekit/concurrency/retry"
+	retryhttpx "github.com/oekit/concurrency/retry/httpx"
 )
 
 // 限流重试参数（全链通用常量；429 重试对生产同样是无害自愈，不做配置面）。
@@ -70,7 +72,10 @@ func (m *RetryModel) WithTools(tools []*schema.ToolInfo) (einomodel.ToolCallingC
 	if err != nil {
 		return nil, err
 	}
-	return &RetryModel{inner: w, name: m.name}, nil
+	// 派生必须原样沿用重试配置：丢 maxRetries/baseDelay 会退化成零值
+	// （首次 429 即「耗尽（0 次）」——工具路径全灭退避，2026-11-24 43 实弹
+	// 诊断会话带工具轮 429 一击致命、纯问答轮正常即此分叉）。
+	return &RetryModel{inner: w, name: m.name, maxRetries: m.maxRetries, baseDelay: m.baseDelay}, nil
 }
 
 // throttleRe 限流形态判据：\b429\b，或**无空格的** rate[_-]?limit 错误码形态。
@@ -95,8 +100,48 @@ func (m *RetryModel) WithTools(tools []*schema.ToolInfo) (einomodel.ToolCallingC
 // 实测不无害：退避是 2+4+8+16+32≈62s 串行等待，一次误判就让整个会话卡住一分钟。
 var throttleRe = regexp.MustCompile(`(?i)(?:\b429\b|\brate[_-]?limit)`)
 
+// 结构化 HTTP 状态码通道（oagentkit/llm#210 起的 provider 契约，批次五百八十二吃
+// 该红利）：错误链上实现 HTTPStatusCode() int（兼容更老的 StatusCode() int）即进入
+// 结构化通道——状态码是生产端事实，文本只是它的投影。上游 ClassifyLLMError 同款
+// 取值序（其 httpStatus 未导出，故这里按同一契约自行断言；两处都只做「取值」）。
+type httpStatusCoder interface{ HTTPStatusCode() int }
+
+type statusCodeProvider interface{ StatusCode() int }
+
+// isThrottled 限流判定：**结构化状态码优先采信，文本兜底照旧**。
+//
+// 两个通道是**并集**不是替换：状态码 429 直接命中（即使错误串里没有任何限流词），
+// 否则落回文本正则。刻意不做「状态码非 429 就否决文本」——误判方向决定代价
+// （AGENTS.md）：判成「瞬态」只是白等退避，判成「永久」= 直接放弃自愈，所以新增
+// 通道只许加覆盖、不许收窄既有判定。
+//
+// 为什么保留文本兜底：本仓错误链里仍有大量没有类型的历史形态（网关拼句、工具输出
+// 片段被 `%.600s` 拼进错误消息），且 go-openai 的 *RequestError 用字段而非方法。
+// 文本兜底**只有一条正则**（裸 429 词边界 + 无空格的 rate_limit 词族）——三条
+// 收紧教训见 AGENTS.md：不要再叠加任何上下文词限制（假精度、真漏判），也不要引入
+// throttl 散文词族（把误判源从数字换成单词，代价仍是 ≈62s 串行卡死）。
 func isThrottled(err error) bool {
-	return err != nil && throttleRe.MatchString(err.Error())
+	if err == nil {
+		return false
+	}
+	if structuredHTTPStatus(err) == 429 {
+		return true
+	}
+	return throttleRe.MatchString(err.Error())
+}
+
+// structuredHTTPStatus 取错误链上的结构化 HTTP 状态码（0=无类型信息）。
+// 判定序与上游 llm.ClassifyLLMError 一致：HTTPStatusCode() → StatusCode()。
+func structuredHTTPStatus(err error) int {
+	var sc httpStatusCoder
+	if errors.As(err, &sc) {
+		return sc.HTTPStatusCode()
+	}
+	var sp statusCodeProvider
+	if errors.As(err, &sp) {
+		return sp.StatusCode()
+	}
+	return 0
 }
 
 // throttleExhausted 限流退避耗尽的错误包装。
@@ -124,13 +169,16 @@ func (m *RetryModel) Stream(ctx context.Context, input []*schema.Message, opts .
 	return m.inner.Stream(ctx, input, opts...)
 }
 
-// retryConfig 退避参数（委派上游 retry 的单一实现）。
+// retryConfig 退避参数（委派上游 retry 的单一实现）。DelayHint 接 oekit retry/httpx
+// 的 Retry-After 提取（批739c 白捡红利：网关回 Retry-After 时按服务端建议退避，
+// 仍受 MaxDelay 封顶——网关侧调节信号优先于本地猜测）。
 func (m *RetryModel) retryConfig() retry.Config {
 	return retry.Config{
 		Attempts:    m.maxRetries + 1, // 总尝试次数（含首次）：5 次重试 = 6 次尝试
 		Delay:       m.baseDelay,
 		Exponential: true, // Delay*2^(n-1)：2s/4s/8s/16s/32s
 		JitterRatio: retryJitterRatio,
+		DelayHint:   retryhttpx.RetryAfterHint(),
 		// 只有限流形态才重试；其余错误原样透传（与旧实现同语义）。
 		Retryable: isThrottled,
 	}
@@ -154,7 +202,7 @@ func (m *RetryModel) Generate(ctx context.Context, input []*schema.Message, opts
 	if err != nil && isThrottled(err) {
 		// 限流重试耗尽：文案对运维可读（框架只给最后一次错误）。
 		// 耗尽 = 失败**定型**（此前的 attempt 只是「还要再试」）⇒ 这里是唯一能直接
-		// 表达「LLM 不可用」的点，指标面必须能看见（2026-10-22 215 实弹：整场 LLM
+		// 表达「LLM 不可用」的点，指标面必须能看见（2026-10-22 生产实弹：整场 LLM
 		// 全挂却在事件/指标/告警三处全静默）。
 		if OnLLMRetryExhausted != nil {
 			OnLLMRetryExhausted(m.name, m.maxRetries+1)

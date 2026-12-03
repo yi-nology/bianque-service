@@ -17,15 +17,13 @@ import (
 	"github.com/cloudwego/eino/schema"
 	"gorm.io/gorm"
 
-	"github.com/yi-nology/agent-harness/eventbus"
-
 	"git.enjoye.top/enjoydream/bianque/internal/agents"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/dispatch"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/runner"
-	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
 	"git.enjoye.top/enjoydream/bianque/internal/llm"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
+	"github.com/yi-nology/goagent-kernel/eventbus"
 )
 
 // captureModel 委托 mock 并捕获最后一次用户侧 prompt（折叠环节输入实证用）。
@@ -40,6 +38,11 @@ func (m *captureModel) capture(input []*schema.Message) {
 			m.prompt.Store(msg.Content)
 		}
 	}
+}
+
+// WithTools 实现绑定面（批715 回落删除前置）：脚本语义不经绑定表，返回自身。
+func (m *captureModel) WithTools(_ []*schema.ToolInfo) (einomodel.ToolCallingChatModel, error) {
+	return m, nil
 }
 
 func (m *captureModel) Generate(ctx context.Context, input []*schema.Message,
@@ -76,7 +79,7 @@ func TestFoldPromptCarriesToolFindings(t *testing.T) {
 		t.Fatalf("注册表加载失败: %v", err)
 	}
 	reg := out.Reg
-	s := New(contract.Deps{DB: db, Bus: eventbus.New(), Reg: reg,
+	s := New(Deps{DB: db, Bus: eventbus.New(), Reg: reg,
 		Guard: dispatch.NewGuard(reg, 5), Runner: runner.NewRunner(reg, nil, llm.NewStaticRouter(cap)),
 		CompactThresholdTokens: 10})
 

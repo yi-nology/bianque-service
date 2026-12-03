@@ -109,6 +109,8 @@ func (f *fakeChannel) Start(ctx context.Context, handler func(InboundMessage)) e
 	<-ctx.Done()
 	return ctx.Err()
 }
+func (f *fakeChannel) Close() error { return nil }
+
 func (f *fakeChannel) Send(subject, chatType, text string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -172,7 +174,7 @@ func TestBindingReuseAndFollowup(t *testing.T) {
 	}
 	// 第二条消息：绑定命中 → 注入不建新会话。收尾等注入发生（异步派发时点后移）。
 	go func() {
-		for range 200 {
+		for i := 0; i < 200; i++ {
 			fs.mu.Lock()
 			n := len(fs.injected)
 			fs.mu.Unlock()
@@ -223,7 +225,7 @@ func TestMergeBurstIntoOneTurn(t *testing.T) {
 	go func() {
 		time.Sleep(400 * time.Millisecond)
 		fs.finish("sess-1", model.SessionSucceeded, "第一轮")
-		for range 200 {
+		for i := 0; i < 200; i++ {
 			fs.mu.Lock()
 			n := len(fs.injected)
 			fs.mu.Unlock()
@@ -334,7 +336,9 @@ func TestStaleBindingRebuild(t *testing.T) {
 	m, ch := newTestManager(t, fs)
 	// 预置失效绑定（会话查不到）→ 首轮即重建。
 	db := m.db
-	if _, err := repo.UpsertImBinding(context.Background(), db, "fake:u5:p2p", "sess-gone", "im:fake"); err != nil {
+	if _, err := repo.UpsertImBindingMeta(context.Background(), db, &model.ImBinding{
+		BindKey: "fake:u5:p2p", SessionID: "sess-gone", Creator: "im:fake",
+	}); err != nil {
 		t.Fatal(err)
 	}
 	fs.missing["sess-gone"] = true
@@ -397,7 +401,7 @@ func TestGroupSharedRouting(t *testing.T) {
 	}
 	// 成员 B 同群追问 → 同键（同一会话注入，不建新会话）
 	go func() {
-		for range 200 {
+		for i := 0; i < 200; i++ {
 			fs.mu.Lock()
 			n := len(fs.injected)
 			fs.mu.Unlock()
@@ -519,7 +523,7 @@ func TestMergeBurstCarriesFiles(t *testing.T) {
 	}
 	// 首轮收敛释放 worker，忙时连发才进得了 pickup 合并；合并轮注入出现后再收敛释放。
 	go func() {
-		for range 200 {
+		for i := 0; i < 200; i++ {
 			fs.mu.Lock()
 			n := len(fs.created)
 			fs.mu.Unlock()
@@ -529,7 +533,7 @@ func TestMergeBurstCarriesFiles(t *testing.T) {
 			time.Sleep(50 * time.Millisecond)
 		}
 		fs.finish("sess-1", model.SessionSucceeded, "第一轮")
-		for range 200 {
+		for i := 0; i < 200; i++ {
 			fs.mu.Lock()
 			n := len(fs.injected)
 			fs.mu.Unlock()

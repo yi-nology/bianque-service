@@ -28,7 +28,9 @@ func TestUpsertImBindingRedirectsAndRefreshesMeta(t *testing.T) {
 	if err != nil || got != nil {
 		t.Fatalf("无绑定应返 (nil, nil): %+v %v", got, err)
 	}
-	first, err := UpsertImBinding(ctx, db, "lark:chat-1", "sess-1", "alice")
+	first, err := UpsertImBindingMeta(ctx, db, &model.ImBinding{
+		BindKey: "lark:chat-1", SessionID: "sess-1", Creator: "alice",
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -63,7 +65,9 @@ func TestUpsertImBindingRedirectsAndRefreshesMeta(t *testing.T) {
 func TestListImBindingsOrderAndClamp(t *testing.T) {
 	db, ctx := repoFixture(t)
 	for i, key := range []string{"k1", "k2", "k3"} {
-		if _, err := UpsertImBinding(ctx, db, key, "sess-"+key, "alice"); err != nil {
+		if _, err := UpsertImBindingMeta(ctx, db, &model.ImBinding{
+			BindKey: key, SessionID: "sess-" + key, Creator: "alice",
+		}); err != nil {
 			t.Fatal(err)
 		}
 		_ = i

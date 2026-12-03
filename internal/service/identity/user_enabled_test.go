@@ -184,8 +184,8 @@ func TestListIncludesDisabled(t *testing.T) {
 	if _, err := svc.SetEnabled(ctx, "root", "alice", false); err != nil {
 		t.Fatal(err)
 	}
-	// 管理台用全量名册（含停用）——分面见 ListAll 注释。
-	rows, err := svc.ListAll(ctx)
+	// 管理台用全量名册（含停用）——ListPage{IncludeDisabled} 分面。
+	rows, _, err := svc.ListPage(ctx, UserQuery{IncludeDisabled: true, Page: 1, PageSize: 200})
 	if err != nil {
 		t.Fatal(err)
 	}

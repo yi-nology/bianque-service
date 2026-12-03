@@ -17,9 +17,10 @@ import (
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
 	"git.enjoye.top/enjoydream/bianque/internal/service/content"
 	"git.enjoye.top/enjoydream/bianque/internal/service/identity"
+	"git.enjoye.top/enjoydream/bianque/internal/service/requirement"
 	"git.enjoye.top/enjoydream/bianque/internal/service/session"
 	ekiterrors "github.com/oekit/pkg/errors"
-	"github.com/yi-nology/agent-harness/eventbus"
+	"github.com/yi-nology/goagent-kernel/eventbus"
 	"gorm.io/gorm"
 )
 
@@ -30,6 +31,36 @@ type sessionAPIAdapter struct {
 	sessions *session.SessionSvc
 	db       *gorm.DB
 	atts     *content.AttachmentSvc
+	// reqSvc 需求自动建档（M1b 来源三通道；可 nil=关闭）。
+	reqSvc *requirement.RequirementSvc
+}
+
+// OnSessionFromIM implements im.RequirementHook (M1b): idempotent requirement
+// registration keyed on channel+message identity; best-effort by contract of
+// the hook (Manager logs nothing here -- errors surface via EnsureFromSource's
+// own logging path only on link failure; creation errors are returned and
+// logged by the caller pattern).
+func (a *sessionAPIAdapter) OnSessionFromIM(ctx context.Context, channel, msgID, teamID, sessionID string) {
+	if a.reqSvc == nil {
+		return
+	}
+	// 触发文本不可达（SessionAPI 面无正文透传）——标题用消息身份占位，需求详情经
+	// 关联会话可见首问。creator 取会话行 creator（机器身份 im:<kind> 同源）。
+	creator := ""
+	if sess, err := repo.GetSession(ctx, a.db, sessionID); err == nil {
+		creator = sess.Creator
+	}
+	if creator == "" {
+		creator = model.CreatorIM + channel
+	}
+	_, _, _ = a.reqSvc.EnsureFromSource(ctx, requirement.EnsureInput{
+		SourceType: model.ReqSourceIM,
+		SourceRef:  fmt.Sprintf("im:%s:%s", channel, msgID),
+		Title:      fmt.Sprintf("IM 会话 %s（%s/%s）", sessionID, channel, msgID),
+		TeamID:     teamID,
+		SessionID:  sessionID,
+		Creator:    creator,
+	})
 }
 
 func (a *sessionAPIAdapter) CreateSession(entry, input, host, expert, creator, teamSlug string) (string, error) {
@@ -119,8 +150,16 @@ func (a *sessionAPIAdapter) InjectInputWithFiles(sessionID, text string, files [
 
 // NewSessionAPI SessionSvc → im.SessionAPI 适配器构造（组合根装配 Manager 用；
 // atts 附件面可 nil=IM 附件降级不可用）。
-func NewSessionAPI(sessions *session.SessionSvc, db *gorm.DB, atts *content.AttachmentSvc) im.SessionAPI {
-	return &sessionAPIAdapter{sessions: sessions, db: db, atts: atts}
+func NewSessionAPI(sessions *session.SessionSvc, db *gorm.DB, atts *content.AttachmentSvc, reqSvc *requirement.RequirementSvc) im.SessionAPI {
+	a, _ := NewSessionAPIWithRequirements(sessions, db, atts, reqSvc)
+	return a
+}
+
+// NewSessionAPIWithRequirements 构造适配器并同时返回需求钩子视图（M1b 组合根接线：
+// Manager.SetRequirementHook 用第二返回值）。
+func NewSessionAPIWithRequirements(sessions *session.SessionSvc, db *gorm.DB, atts *content.AttachmentSvc, reqSvc *requirement.RequirementSvc) (im.SessionAPI, im.RequirementHook) {
+	a := &sessionAPIAdapter{sessions: sessions, db: db, atts: atts, reqSvc: reqSvc}
+	return a, a
 }
 
 // ImSvc 管理面（handler 消费）：通道状态/绑定/回环 + 通道配置 CRUD（批次九十三
@@ -137,10 +176,16 @@ type ImSvc struct {
 	// resync 期望态对账闭包（组合根注入——DesiredSpecs+Manager.Resync 缝合在
 	// run.go，闭包持 rootCtx；写路径每次调用，动态生效）。
 	resync func() error
+	// expertValidator 钉住专家引用校验缝（组合根注入 SessionSvc.ValidateExpertSlug
+	// 单源；nil=未装配放行——存量部署零感知）。
+	expertValidator func(string) error
 }
 
 // SetTeams 注入团队域（批次一百零四；组合根装配）。
 func (s *ImSvc) SetTeams(t *identity.TeamSvc) { s.teams = t }
+
+// SetExpertValidator 注入专家引用校验缝（组合根装配）。
+func (s *ImSvc) SetExpertValidator(fn func(string) error) { s.expertValidator = fn }
 
 // NewImSvc 构造（manager/loop/creds 可为 nil=未装配，相应面回 503 语义错误）。
 func NewImSvc(db *gorm.DB, manager *im.Manager, loop *im.LoopbackChannel, creds *credentials.Store, bus *eventbus.Bus) *ImSvc {

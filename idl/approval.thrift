@@ -16,6 +16,8 @@ struct ApprovalView {
     12: string decided_by         (api.json="decided_by")
     13: optional string decided_at  (api.json="decided_at")
     14: string created_at         (api.json="created_at")           // RFC3339（审批中心列表列）
+    15: string approved_steps     (api.json="approved_steps")       // 批736：部分放行步骤集 JSON 串（空=全量放行）
+    16: optional string delegated_to (api.json="delegated_to")      // 批C3：pending 单当前被委派决策人（bq_event approval_delegated 帧投影，零 DDL；未委派为空）
 }
 
 struct DecideReq {
@@ -24,10 +26,17 @@ struct DecideReq {
     4: string note                (api.json="note")
     5: string confirm_phrase      (api.json="confirm_phrase")
     6: string scope               (api.json="scope")  // 批次五十一：approved 时可授 session_same（本会话同类不再确认）；L4 拒绝授予
+    7: optional list<i64> approved_steps (api.json="approved_steps")  // 批736：部分放行步骤集（1-based 与 plan steps 对齐）；空/缺省=全量放行
+    8: optional string delegate_to (api.json="delegate_to")  // 批C3：decision="delegate" 时的受委派人（校验链见 ApprovalSvc.Delegate：非空/≠委派人/单 pending/非 L4/目标持 PermApprovalDecide 且未停用）
+    9: optional bool execute (api.json="execute")  // 批F1：仅 request_type=plan 的 pending 单受理——
+                                                   // true=批准并执行（引擎走 ExecuteAndVerify）；
+                                                   // false/缺省=仅认可方案（现状 FinalizePlanOnly）；
+                                                   // 非 plan 单传 true → 400 + REQ_INVALID
 }
 
 struct DecideView {
     1: string status              (api.json="status")
+    2: optional string delegated_to (api.json="delegated_to")  // 批C3：decision="delegate" 时回显受委派人（status 恒 pending）；常规决策为空
 }
 
 struct GetApprovalReq {

@@ -121,7 +121,7 @@ func TestListWebhookEventsFiltersAndClamps(t *testing.T) {
 func TestPruneWebhookEventsDeletesByTime(t *testing.T) {
 	db, ctx := repoFixture(t)
 	base := time.Now()
-	for i := range 3 {
+	for i := 0; i < 3; i++ {
 		e := &model.WebhookEvent{Source: "a", Status: "accepted", CreatedAt: base.Add(time.Duration(i-2) * time.Hour)}
 		if err := CreateWebhookEvent(ctx, db, e); err != nil {
 			t.Fatal(err)

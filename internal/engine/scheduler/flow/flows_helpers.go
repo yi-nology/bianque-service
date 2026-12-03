@@ -3,24 +3,21 @@
 package flow
 
 import (
-	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
-	"slices"
-	"strings"
-
 	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/adjudicate"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
+	"sort"
+	"strings"
 
 	"github.com/oekit/concurrency/syncx"
-
-	"github.com/yi-nology/agent-harness/eventbus"
-	"github.com/yi-nology/agent-harness/protocol"
 
 	"git.enjoye.top/enjoydream/bianque/internal/engine/runner"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
+	"github.com/yi-nology/goagent-kernel/eventbus"
+	"github.com/yi-nology/goagent-kernel/protocol"
 )
 
 // symptomLine 报告检测对象行标准拼接（各流/链节点 Symptom 单源）。
@@ -63,7 +60,7 @@ func (e *Engine) collectAnalyzerGroups(domains []contract.FanoutChild, wantSourc
 	for g := range groupSet {
 		groups = append(groups, g)
 	}
-	slices.Sort(groups)
+	sort.Strings(groups)
 	return groups, groupDomain, groupSource, unmapped
 }
 
@@ -99,7 +96,14 @@ func (e *Engine) OpenFlowStep(ctx context.Context, sess *model.Session, slug, la
 	if err := repo.CreateStep(ctx, e.c.Deps().DB, step); err != nil {
 		return 0, fmt.Errorf("创建%s环节失败: %w", label, err)
 	}
-	_, _ = repo.TransitionStep(ctx, e.c.Deps().DB, step.ID, stepCreated, stepRunning)
+	// 启动迁移失败**留痕**（注释承诺过「留痕不致命」——此前是纯丢弃：声明与实现漂移，
+	// 批次五百四十五补上）。留痕不阻断本轮（环节行停在 created，终态兜底会把它收 failed
+	// ——created 残留也在结算口径内），但「谁没启动成功」必须看得见。
+	if ok, err := repo.TransitionStep(ctx, e.c.Deps().DB, step.ID, stepCreated, stepRunning); err != nil {
+		e.c.Logf("编排流顶部环节启动失败 session=%s %s: %v", sess.SessionID, label, err)
+	} else if !ok {
+		e.c.LogWarn("编排流顶部环节启动零行 session=%s %s（他方已处理）", sess.SessionID, label)
+	}
 	return step.ID, nil
 }
 
@@ -166,7 +170,6 @@ func (e *Engine) runSysprobeAnalyzers(ctx context.Context, req runner.RunRequest
 	if err != nil {
 		return nil, 0, 0, err
 	}
-	out = protocol.UnwrapMCPText(out)
 	var env struct {
 		Error    string              `json:"error"`
 		Run      int                 `json:"analyzers_run"`
@@ -200,16 +203,16 @@ func findingsDomainChart(title string, byDomain map[string][]patrolFinding) *pro
 	items := make([]protocol.ChartItem, 0, len(byDomain))
 	for slug, fs := range byDomain {
 		label := slug
-		if i := strings.LastIndex(slug, "/"); i >= 0 {
-			label = slug[i+1:]
+		if _, after, ok := strings.CutLast(slug, "/"); ok {
+			label = after
 		}
 		items = append(items, protocol.ChartItem{Label: label, Value: float64(len(fs))})
 	}
-	slices.SortFunc(items, func(a, b protocol.ChartItem) int {
-		if a.Value != b.Value {
-			return cmp.Compare(b.Value, a.Value)
+	sort.Slice(items, func(i, j int) bool {
+		if items[i].Value != items[j].Value {
+			return items[i].Value > items[j].Value
 		}
-		return cmp.Compare(a.Label, b.Label)
+		return items[i].Label < items[j].Label
 	})
 	return &protocol.ChartSpec{Type: "pie", Title: title, Unit: "条", Items: items}
 }
@@ -228,7 +231,7 @@ func (e *Engine) explainInvolvedDomains(ctx context.Context, sess *model.Session
 	for slug := range byDomain {
 		enabled = append(enabled, contract.FanoutChild{Slug: slug, Instruction: instrBySlug[slug]})
 	}
-	enabled, disabled := e.FilterDisabled(enabled)
+	enabled, disabled := e.FilterDisabled(ctx, enabled)
 	var results []protocol.Report
 	for i, c := range enabled {
 		fj, _ := json.Marshal(byDomain[c.Slug])

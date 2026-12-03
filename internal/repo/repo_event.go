@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"git.enjoye.top/enjoydream/bianque/internal/model"
+	"github.com/oekit/pkg/timex"
 	"gorm.io/gorm"
 )
 
@@ -31,6 +32,29 @@ func MaxEventID(ctx context.Context, db *gorm.DB) (uint64, error) {
 		return v, nil
 	default:
 		return 0, fmt.Errorf("MaxEventID: 未知的 MAX(id) 类型 %T", max)
+	}
+}
+
+// MaxSessionEventID 会话当前最大事件 ID（无事件返回 0）。会话首屏快照的增量游标来源：
+// 前端拿它作 SSE 起点（after=此值），因此**不依赖事件回放**即可渲染首屏。
+// 与 MaxEventID 的区别是带 session_id 过滤——契约是「该会话的最后一条」，
+// 用全表最大 id 会把别的会话的进度算进来（语义错，虽然不会丢事件）。
+// 单列聚合不读事件行：长会话（万级事件）下与 ListEvents 的代价差两个数量级。
+func MaxSessionEventID(ctx context.Context, db *gorm.DB, sessionID string) (uint64, error) {
+	var max any
+	err := db.WithContext(ctx).Raw(
+		"SELECT MAX(id) FROM "+model.Event{}.TableName()+" WHERE session_id = ?", sessionID,
+	).Row().Scan(&max)
+	if err != nil || max == nil {
+		return 0, err
+	}
+	switch v := max.(type) {
+	case int64:
+		return uint64(v), nil
+	case uint64:
+		return v, nil
+	default:
+		return 0, fmt.Errorf("MaxSessionEventID: 未知的 MAX(id) 类型 %T", max)
 	}
 }
 
@@ -69,8 +93,25 @@ func PruneOldEvents(ctx context.Context, db *gorm.DB, olderThan time.Time, batch
 
 // ListEvents 会话事件（SSE 断线续看按 afterID）。
 func ListEvents(ctx context.Context, db *gorm.DB, sessionID string, afterID uint64, limit int) ([]model.Event, error) {
+	return ListEventsKinds(ctx, db, sessionID, afterID, limit, nil)
+}
+
+// ListEventsKinds 会话事件的帧类型下推形态（批740，C1 评审 I-1 清偿）：kinds 非空 ⇒
+// 追加 WHERE type IN (kinds)——取页即在类型子集上执行。报告档（frames=report）据此
+// 把白名单四帧收窄推到 SQL 侧：密集单类型带（数百行连续 text_delta）不再把白名单帧
+// 挤出取页窗口——取页后过滤形态下 before= 翻页遇带空页假放尽（无游标可续、中段
+// 白名单帧永远到不了）、after= 续传恒空且游标无法越带。
+//
+// kinds 为 nil/空集 ⇒ 不加 type 条件（缺省全量语义不变：无 frames 参数的查询零变化，
+// NULL/空集参数=不推下）。repo 不 import engine/events（architecture-policy
+// repo-no-upward 禁数据层上溯编排层）：kind 集合由调用方从 events.ReportFrameKinds()
+// 搬运，repo 只认 []string。
+func ListEventsKinds(ctx context.Context, db *gorm.DB, sessionID string, afterID uint64, limit int, kinds []string) ([]model.Event, error) {
 	var out []model.Event
 	q := db.WithContext(ctx).Where("session_id = ?", sessionID)
+	if len(kinds) > 0 {
+		q = q.Where("type IN ?", kinds)
+	}
 	if afterID > 0 {
 		q = q.Where("id > ?", afterID)
 	}
@@ -82,8 +123,19 @@ func ListEvents(ctx context.Context, db *gorm.DB, sessionID string, afterID uint
 // 最近 limit 条，升序返回（与 ListEvents 同线序契约）——DESC 取尾再反转（ASC+Limit
 // 只会拿到最早 N 条，同 ListEventsByType 打法）。beforeID=0 当全量头部（id 下无界）。
 func ListEventsBefore(ctx context.Context, db *gorm.DB, sessionID string, beforeID uint64, limit int) ([]model.Event, error) {
+	return ListEventsKindsBefore(ctx, db, sessionID, beforeID, limit, nil)
+}
+
+// ListEventsKindsBefore 向后翻页的帧类型下推形态（批740，同 ListEventsKinds 口径）：
+// kinds 非空 ⇒ WHERE type IN (kinds)——DESC 取尾在**类型子集**上执行（每页必含
+// kinds 内帧、游标可越密集单类型带推进），不是取页后过滤。kinds 为 nil/空集 ⇒ 语义
+// 与 ListEventsBefore 全等（缺省全量零变化）。
+func ListEventsKindsBefore(ctx context.Context, db *gorm.DB, sessionID string, beforeID uint64, limit int, kinds []string) ([]model.Event, error) {
 	var out []model.Event
 	q := db.WithContext(ctx).Where("session_id = ?", sessionID)
+	if len(kinds) > 0 {
+		q = q.Where("type IN ?", kinds)
+	}
 	if beforeID > 0 {
 		q = q.Where("id < ?", beforeID)
 	}
@@ -157,25 +209,25 @@ func LastEventAt(ctx context.Context, db *gorm.DB, sessionID string) (time.Time,
 	case time.Time:
 		return v, nil
 	case string:
-		return parseEventTime(v)
+		return ParseEventTime(v)
 	case []byte:
-		return parseEventTime(string(v))
+		return ParseEventTime(string(v))
 	default:
 		return time.Time{}, fmt.Errorf("LastEventAt: 未知的 MAX(created_at) 类型 %T", last)
 	}
 }
 
-func parseEventTime(s string) (time.Time, error) {
+func ParseEventTime(s string) (time.Time, error) {
 	s = strings.TrimSpace(s)
-	for _, layout := range []string{
+	// 多 layout 容错归一（oekit/pkg v0.37.0 timex.ParseFirst，first-match）：方言记录
+	// 即优先序，无值/坏值统一 (零值, false)，包装留调用方。
+	if t, ok := timex.ParseFirst(s,
 		"2006-01-02 15:04:05.999999999-07:00", // GORM/glebarez 写入形如 2026-09-10 01:12:09.79612+08:00
 		"2006-01-02 15:04:05.999999999",
 		"2006-01-02 15:04:05",
 		time.RFC3339Nano,
-	} {
-		if t, err := time.Parse(layout, s); err == nil {
-			return t, nil
-		}
+	); ok {
+		return t, nil
 	}
 	return time.Time{}, fmt.Errorf("LastEventAt: 无法解析事件时间 %q", s)
 }

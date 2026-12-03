@@ -1,0 +1,70 @@
+# ── 指标面 overlay（Prometheus + Grafana；批次五百九十三，可选）───────────────
+#
+# 用法（与主 compose + 观测面叠加）：
+#
+#   cd deploy/compose
+#   docker compose -f docker-compose.yml \
+#                  -f obs/docker-compose.obs.yml \
+#                  -f obs/docker-compose.metrics.yml up -d
+#
+# 只想要指标面（不要 Langfuse/Jaeger）也可以单独叠加本文件——Prometheus 只抓
+# 业务栈的 /metrics，不依赖观测栈。
+#
+# 抓取鉴权：/metrics 在 security.metrics_token 设置后要求 Bearer。**本仓缺省不带
+# 令牌文件**（内网受信面）。若开了令牌闸，把 obs/prometheus.yml 的 scrape_configs
+# 里注释掉的 bearer_token_file 两行打开，并把令牌写进 obs/secrets/metrics_token
+# （deploy-obs.sh 会从 .env 的 METRICS_TOKEN 生成）。
+#
+# 资源闸同观测面：指标面可以慢，不能拖垮业务。
+
+services:
+  prometheus:
+    image: ${PROMETHEUS_IMAGE:-prom/prometheus:v3.1.0}
+    restart: unless-stopped
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.retention.time=${PROMETHEUS_RETENTION:-15d}
+      - --web.listen-address=0.0.0.0:9090
+    volumes:
+      - ./obs/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./obs/prometheus-rules.yml:/etc/prometheus/rules/bianque.yml:ro
+      # 令牌文件必须存在（空文件=匿名模式）；deploy-obs.sh 负责创建/写入。
+      - ./obs/secrets:/etc/prometheus/secrets:ro
+      - prometheus_data:/prometheus
+    ports:
+      - "${PROMETHEUS_BIND:-127.0.0.1}:${PROMETHEUS_PORT:-9090}:9090"
+    deploy:
+      resources:
+        limits:
+          cpus: "0.5"
+          memory: 512M
+
+  grafana:
+    image: ${GRAFANA_IMAGE:-grafana/grafana:11.5.0}
+    restart: unless-stopped
+    environment:
+      GF_SECURITY_ADMIN_USER: ${GRAFANA_ADMIN_USER:-admin}
+      # 无缺省口令：未配置时 compose 直接报错（缺省 admin/admin 是运维事故的经典形态）。
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?请在 .env 提供 GRAFANA_ADMIN_PASSWORD}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_AUTH_ANONYMOUS_ENABLED: "false"
+    volumes:
+      - ./obs/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./obs/grafana/dashboards:/var/lib/grafana/dashboards:ro
+      - grafana_data:/var/lib/grafana
+    ports:
+      - "${GRAFANA_BIND:-127.0.0.1}:${GRAFANA_PORT:-3000}:3000"
+    depends_on:
+      prometheus:
+        condition: service_started
+    deploy:
+      resources:
+        limits:
+          cpus: "0.5"
+          memory: 256M
+
+volumes:
+  prometheus_data:
+    driver: local
+  grafana_data:
+    driver: local

@@ -8,21 +8,19 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
+	rpt "git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/report"
 	"regexp"
 	"sort"
 	"strings"
-
-	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
-	rpt "git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/report"
-
-	"github.com/yi-nology/agent-harness/eventbus"
-	"github.com/yi-nology/agent-harness/protocol"
 
 	"git.enjoye.top/enjoydream/bianque/internal/agents"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/runner"
 	"git.enjoye.top/enjoydream/bianque/internal/metrics"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
+	"github.com/yi-nology/goagent-kernel/eventbus"
+	"github.com/yi-nology/goagent-kernel/protocol"
 )
 
 const JudgeSlug = agents.JudgeWorkflowSlug // 单源：agents 常量（批次五十三续）
@@ -348,6 +346,11 @@ func MergeJudge(judge, orig *protocol.Report) *protocol.Report {
 // ApplyDisputeCap dispute 存疑来源 → 最终置信度钳 ≤ medium（不阻塞，留痕在 verdicts）。
 // severity 同钳（批次一百三十七）：来源存疑时终报不得宣称高严重度——与 confidence
 // 同源降档，留痕仍在 verdicts；未评估（空）不拉。
+//
+// ⚠️ 词表外的非空 severity **也不拉**：kernel v0.43 起 `SeverityRankOf` 对读不懂的
+// 取值返回 6（高于 critical，issue #324），若不先判合法性，这里会把「读不懂」静默
+// 改写成 medium——等于替一个没做过的判断签了字。判不动就不假装判过，与「未评估
+// 不拉」同一条纪律（校验面仍以 warn 留痕，不拦整份报告）。
 func ApplyDisputeCap(final *protocol.Report, judge *protocol.Report, recSource string) {
 	if final == nil || judge == nil || recSource == "" {
 		return
@@ -358,7 +361,8 @@ func ApplyDisputeCap(final *protocol.Report, judge *protocol.Report, recSource s
 	if confRank[final.Confidence] > confRank[protocol.ConfidenceMedium] {
 		final.Confidence = protocol.ConfidenceMedium
 	}
-	if protocol.SeverityRankOf(final.Severity) > protocol.SeverityRankOf(protocol.SeverityMedium) {
+	if protocol.IsSeverityValid(final.Severity) &&
+		protocol.SeverityRankOf(final.Severity) > protocol.SeverityRankOf(protocol.SeverityMedium) {
 		final.Severity = protocol.SeverityMedium
 	}
 }

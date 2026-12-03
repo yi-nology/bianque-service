@@ -26,11 +26,9 @@ import (
 	"fmt"
 
 	"github.com/cloudwego/eino/components/tool"
-	"github.com/yi-nology/agent-harness/protocol"
-
-	hcontract "github.com/yi-nology/agent-harness/contract"
 
 	"git.enjoye.top/enjoydream/bianque/internal/model"
+	hcontract "github.com/yi-nology/goagent-kernel/contract"
 )
 
 // ── RunContext 适配 ─────────────────────────────────────────────────
@@ -208,10 +206,11 @@ func (s mcpToolSet) Invoke(ctx context.Context, name string, args map[string]any
 	if err != nil {
 		return nil, err
 	}
-	// UnwrapMCPText 取信封内层正文；工具返回体各 server 形状不一，
+	// 池已开 TextResult（mcpkit#39，批次五百一十九）：InvokableRun 返回即剥壳
+	// 文本，无需再剥。工具返回体各 server 形状不一，
 	// 这里统一成 map 交编排侧，无法解析成对象时原样塞进 text 键——
 	// 编排只做「转发与展示」，不该因某 server 的返回形状不同而失败。
-	text := protocol.UnwrapMCPText(out)
+	text := out
 	var m map[string]any
 	if err := json.Unmarshal([]byte(text), &m); err != nil {
 		m = map[string]any{"text": text}

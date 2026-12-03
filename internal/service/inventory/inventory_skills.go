@@ -3,20 +3,20 @@
 package inventory
 
 import (
-	"cmp"
 	"context"
 	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
-	"slices"
+	"sort"
 	"strings"
 
 	akskill "github.com/oagentkit/skillkit/skill"
 	ekiterrors "github.com/oekit/pkg/errors"
 
 	"git.enjoye.top/enjoydream/bianque/internal/service/content"
-	"github.com/yi-nology/agent-harness/eventbus"
+	"git.enjoye.top/enjoydream/bianque/internal/skills"
+	"github.com/yi-nology/goagent-kernel/eventbus"
 )
 
 // SkillRow 技能名册行（含解耦 MVP 血缘字段 + 完整版 provides）。
@@ -29,8 +29,8 @@ type SkillRow struct {
 	Path        string // SKILL.md 相对路径（内部写回用）
 	Version     string
 	Maturity    string
-	RequiresMCP []akskill.MCPDep
-	Deprecated  *akskill.Deprecated
+	RequiresMCP []skills.MCPDep
+	Deprecated  *skills.Deprecated
 	Provides    []string // 能力标签（Phase A：仅登记/展示）
 }
 
@@ -50,7 +50,7 @@ func (s *InventorySvc) Skills(ctx context.Context) ([]SkillRow, error) {
 	for _, name := range snap.Skills.Names() {
 		meta := snap.Skills.Describe(name)
 		refs := usedBy[name]
-		slices.Sort(refs)
+		sort.Strings(refs)
 		out = append(out, SkillRow{
 			Name: name, Description: meta.Description, Mode: meta.Mode,
 			Source: meta.Source, UsedBy: refs, Path: meta.Path,
@@ -59,9 +59,7 @@ func (s *InventorySvc) Skills(ctx context.Context) ([]SkillRow, error) {
 			Provides: meta.Provides,
 		})
 	}
-	slices.SortFunc(out, func(a, b SkillRow) int {
-		return cmp.Compare(a.Name, b.Name)
-	})
+	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
 	return out, nil
 }
 
@@ -80,15 +78,15 @@ func (s *InventorySvc) LineageFocus(focus string, depth int) (*content.LineageFo
 
 // SkillParts 技能拆解：元数据 + 可编辑正文（frontmatter 之外的 body；frontmatter 由
 // mode 切换管理，编辑器不触碰）。
-func (s *InventorySvc) SkillParts(name string) (akskill.LibMeta, string, error) {
+func (s *InventorySvc) SkillParts(name string) (skills.SkillMeta, string, error) {
 	snap := s.store.Load()
 	if snap == nil || snap.Skills == nil {
-		return akskill.LibMeta{}, "", fmt.Errorf("引擎快照未就绪")
+		return skills.SkillMeta{}, "", fmt.Errorf("引擎快照未就绪")
 	}
 	body, ok := snap.Skills.Body(name)
 	if !ok {
 		// 404 语义（实弹审计）：名字打错是用户错误，普通 error 会兜底成 500 + 告警日志。
-		return akskill.LibMeta{}, "", ekiterrors.NewNotFoundError("技能 \"" + name + "\" 不存在")
+		return skills.SkillMeta{}, "", ekiterrors.NewNotFoundError("技能 \"" + name + "\" 不存在")
 	}
 	return snap.Skills.Describe(name), body, nil
 }
@@ -134,7 +132,7 @@ func (s *InventorySvc) writeSkill(name, reloadErrLabel string, rewrite func(raw 
 // reload 热生效。正文改动即时反映（库随快照重建）。
 func (s *InventorySvc) SetSkillContent(name, body, operator string) error {
 	if err := s.writeSkill(name, "", func(raw string) (string, error) {
-		return akskill.RewriteBody(raw, body)
+		return skills.RewriteBody(raw, body)
 	}); err != nil {
 		return err
 	}
@@ -147,11 +145,11 @@ func (s *InventorySvc) SetSkillContent(name, body, operator string) error {
 // SetSkillMode 切换注入模式（static|on_demand）：写回 SKILL.md frontmatter → 自动 reload。
 // 只读文件系统/写失败明确报错（定义层变更，不做 DB 覆盖）。
 func (s *InventorySvc) SetSkillMode(ctx context.Context, name, mode, operator string) error {
-	if mode != akskill.ModeStatic && mode != akskill.ModeOnDemand {
+	if mode != skills.ModeStatic && mode != skills.ModeOnDemand {
 		return fmt.Errorf("mode 非法 %q（static|on_demand）", mode)
 	}
 	if err := s.writeSkill(name, "mode ", func(raw string) (string, error) {
-		return akskill.RewriteMode(raw, mode)
+		return skills.RewriteMode(raw, mode)
 	}); err != nil {
 		return err
 	}
@@ -161,7 +159,7 @@ func (s *InventorySvc) SetSkillMode(ctx context.Context, name, mode, operator st
 	return nil
 }
 
-// mode/正文写回已下沉 akskill.RewriteMode / akskill.RewriteBody（yaml 结构化，保留嵌套字段）。
+// mode/正文写回已下沉 skills.RewriteMode / skills.RewriteBody（yaml 结构化，保留嵌套字段）。
 
 // skillNameRe 技能名规范 slug（新建技能时硬校验；存量资产不回溯）。
 var skillNameRe = regexp.MustCompile(`^[a-z][a-z0-9-]{1,63}$`)

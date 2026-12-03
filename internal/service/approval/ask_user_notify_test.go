@@ -14,7 +14,7 @@ import (
 
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/service/common"
-	"github.com/yi-nology/agent-harness/eventbus"
+	"github.com/yi-nology/goagent-kernel/eventbus"
 )
 
 type captured struct {
@@ -84,7 +84,7 @@ func TestAskUserPushLifecycle(t *testing.T) {
 	srv2 := cap2.serve(t)
 	svc.notifier = common.NewNotifier(srv2.URL, "raw", "http://console.example")
 	svc.notifier.SkipOutboundGuard = true
-	if okDec, err := svc.Decide(t.Context(), aid, model.ApprovalApproved, "zhangyi", "B 机", ""); err != nil || !okDec {
+	if okDec, err := svc.Decide(t.Context(), aid, model.ApprovalApproved, "zhangyi", "B 机", "", nil); err != nil || !okDec {
 		t.Fatalf("回答决策失败: %v", err)
 	}
 	md2 := cap2.got(t, true)

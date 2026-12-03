@@ -1,0 +1,28 @@
+# Prometheus 抓取配置（批次五百九十三）。
+#
+# 抓取面 = 业务栈的 /metrics（指标名单源 internal/metrics；gen_ai_* 指标见
+# docs/OBSERVABILITY_EXIT_20261006.md）。告警规则在 prometheus-rules.yml。
+#
+# 鉴权：/metrics 在 security.metrics_token **未设置**时匿名可抓——此时 bearer 头
+# 被服务端忽略（metricsTokenGuard token 空=nil 零行为），抓取照常成功；
+# **设置了** token 时必须是同一个值（deploy-obs.sh 从 .env 的 METRICS_TOKEN 写入
+# 本文件引用的令牌文件；手工部署见 README「指标面」一节）。
+# 令牌文件必须存在（缺文件 Prometheus 每次抓取报错、target down）=deploy-obs.sh
+# 会创建（空文件即可，对应匿名模式）。
+global:
+  scrape_interval: 30s
+  evaluation_interval: 30s
+
+rule_files:
+  - /etc/prometheus/rules/bianque.yml
+
+scrape_configs:
+  - job_name: bianque
+    metrics_path: /metrics
+    static_configs:
+      - targets: ["bianque:8900"]
+    bearer_token_file: /etc/prometheus/secrets/metrics_token
+
+  # Jaeger / collector 自身指标不在缺省抓取面：collector 的 telemetry 端口格式随
+  # 版本变动（v0.111 起是 readers/pull 新格式），本仓不把「抓观测面自己」当验收项。
+  # 需要时按所用镜像版本的 service.telemetry 文档单独开。

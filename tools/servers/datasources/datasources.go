@@ -359,7 +359,10 @@ func makeN8nWorkflowsHandler() server.ToolHandlerFunc {
 	}
 }
 
-func makeN8nWorkflowHandler() server.ToolHandlerFunc {
+// makeN8nByIDHandler n8n「按 id 取单个资源」处理器（workflow / execution 同形：
+// 缺参/配置错 → 裸错误信封；否则 GET <prefix><pathID(id)>）。id 消毒只在这里做一次，
+// 两个调用点不会各自漂移。
+func makeN8nByIDHandler(pathPrefix string) server.ToolHandlerFunc {
 	return func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 		id, err := req.RequireString("id")
 		if err != nil {
@@ -369,8 +372,12 @@ func makeN8nWorkflowHandler() server.ToolHandlerFunc {
 		if err != nil {
 			return serverkit.Structured(map[string]string{"error": err.Error()}), nil
 		}
-		return serverkit.StructuredRawResult(getJSON(ctx, n8nSource(cfg), "/api/v1/workflows/"+pathID(id))), nil
+		return serverkit.StructuredRawResult(getJSON(ctx, n8nSource(cfg), pathPrefix+pathID(id))), nil
 	}
+}
+
+func makeN8nWorkflowHandler() server.ToolHandlerFunc {
+	return makeN8nByIDHandler("/api/v1/workflows/")
 }
 
 func makeN8nExecutionsHandler() server.ToolHandlerFunc {
@@ -391,17 +398,7 @@ func makeN8nExecutionsHandler() server.ToolHandlerFunc {
 }
 
 func makeN8nExecutionHandler() server.ToolHandlerFunc {
-	return func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-		id, err := req.RequireString("id")
-		if err != nil {
-			return serverkit.Structured(map[string]string{"error": err.Error()}), nil
-		}
-		cfg, err := loadConfig()
-		if err != nil {
-			return serverkit.Structured(map[string]string{"error": err.Error()}), nil
-		}
-		return serverkit.StructuredRawResult(getJSON(ctx, n8nSource(cfg), "/api/v1/executions/"+pathID(id))), nil
-	}
+	return makeN8nByIDHandler("/api/v1/executions/")
 }
 
 // ConfiguredSources 返回已配置源名（health 自检 detail 用；未配置合法，加载失败返回 nil）。

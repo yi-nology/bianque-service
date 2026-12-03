@@ -413,7 +413,7 @@ func TestCollectNetworkStatusIfacePort(t *testing.T) {
 func TestCollectNetworkStatusEstablishedCap(t *testing.T) {
 	// bound 1000 行后再截 [:300]
 	lines := []string{"Netid State Recv-Q Send-Q Local-Address:Port Peer-Address:Port Process"}
-	for i := range 305 {
+	for i := 0; i < 305; i++ {
 		lines = append(lines, ssLine("tcp", "ESTAB", fmt.Sprintf("10.0.0.%d:%d", i%250+1, 40000+i), "10.0.0.254:443", ""))
 	}
 	withRun(t, netSteps(strings.Join(lines, "\n")))
@@ -1282,11 +1282,11 @@ func TestRegisterAndManifest(t *testing.T) {
 	// manifest 单源互检已上移 manifest 包测试（catalog 组合根：server 测试不反向引用 manifest）。
 }
 
-// ---- BusyBox 最小镜像降级（2026-10-07 215 实弹：ps --sort/ss/ip -br 三处不支持，
+// ---- BusyBox 最小镜像降级（2026-10-07 生产实弹：ps --sort/ss/ip -br 三处不支持，
 //      collect_process_info total_count 恒 0、collect_network_status 采集面全空）----
 
 func TestCollectProcessInfoBusyBoxFallback(t *testing.T) {
-	// 215 实态：-eo + --sort 主查询失败，无 sort 的 allPs 反而成功 → 只降级主查询。
+	// 生产实态：-eo + --sort 主查询失败，无 sort 的 allPs 反而成功 → 只降级主查询。
 	calls := withRun(t, []RunResult{
 		rcResult(127, "", "ps: unrecognized option: sort=-pcpu"), // ps -eo --sort
 		okResult("0.52 0.58 0.59 2/500 1234"),                    // loadavg

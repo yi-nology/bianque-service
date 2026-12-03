@@ -116,7 +116,8 @@ func TestCommentBodyPIIMask(t *testing.T) {
 	if strings.Contains(body, "13812345678") || strings.Contains(body, "11010519491231002X") {
 		t.Fatalf("外发正文 PII 未打码: %s", body)
 	}
-	if !strings.Contains(body, "138****5678") || !strings.Contains(body, "1101************2X") {
+	// 身份证形态随 kernel v0.43：只留前 4 位（上游把尾部两位也打掉了，更严）。
+	if !strings.Contains(body, "138****5678") || !strings.Contains(body, "1101**************") {
 		t.Fatalf("应保打码形态: %s", body)
 	}
 	if !strings.Contains(body, "123456789012345678") {

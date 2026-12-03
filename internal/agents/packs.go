@@ -100,7 +100,7 @@ func loadHardRules(fsys fs.FS) ([]HardRule, error) {
 // loadTermMap 读取 _shared/term_map.yaml（输入标准化词表外置面）。加载内核已沉淀
 // agentkit/clarify（v0.9.7：缺文件=零词表零行为；存在但解析失败即报错，fail-fast
 // 拒绝半份归一词表静默上线），此处只固化路径约定。
-func loadTermMap(fsys fs.FS) ([]clarify.Entry, error) {
+func loadTermMap(fsys fs.FS) ([]TermEntry, error) {
 	return clarify.LoadVocab(fsys, path.Join("_shared", "term_map.yaml"))
 }
 

@@ -2,31 +2,27 @@ package session
 
 import (
 	"context"
+	repo "git.enjoye.top/enjoydream/bianque/internal/repo"
 	"strings"
 	"testing"
 	"time"
 
-	repo "git.enjoye.top/enjoydream/bianque/internal/repo"
-
 	mw "github.com/oekit/middleware/contrib"
 
+	bianqueauth "git.enjoye.top/enjoydream/bianque/internal/auth"
 	ekiterrors "github.com/oekit/pkg/errors"
 	"gorm.io/gorm"
 
-	bianqueauth "git.enjoye.top/enjoydream/bianque/internal/auth"
-
-	"github.com/yi-nology/agent-harness/eventbus"
-
 	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler"
-	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/service/identity"
 	"git.enjoye.top/enjoydream/bianque/internal/service/servicetest"
+	"github.com/yi-nology/goagent-kernel/eventbus"
 )
 
 func newIsoSvcOn(t *testing.T, db *gorm.DB, isolation bool, quota func(identity.Viewer) error) *SessionSvc {
 	t.Helper()
-	s := NewSessionSvc(db, scheduler.New(contract.Deps{DB: db, Bus: eventbus.New()}), nil)
+	s := NewSessionSvc(db, scheduler.New(scheduler.Deps{DB: db, Bus: eventbus.New()}), nil)
 	s.SetIsolation(isolation)
 	if quota != nil {
 		s.SetQuotaGate(quota)
@@ -319,6 +315,132 @@ func TestCanViewShareTokenBound(t *testing.T) {
 	// 此处补匿名锚点形态）。
 	if ok, _ := svc.CanView(ctx, s2.SessionID, vAnon); !ok {
 		t.Fatal("匿名锚点应维持活跃分享可见原语义")
+	}
+}
+
+// ── 批B2：team 过滤下沉 SQL（与 owner/teamSlugs 隔离同层生效）──
+
+// seedTeamPageSessions 造 A 队 3 条（alice）+ B 队 3 条（bob），updated_at 交错——
+// 全局序 t-a1 → t-b1 → t-a2 → t-b2 → t-a3 → t-b3。犬牙交错是本测的牙齿：内存后滤
+// 架构下首页 SQL 取 [t-a1, t-b1] 滤 team-a 只剩 1 条稀疏页；下沉后首页恒满 limit。
+func seedTeamPageSessions(t *testing.T, db *gorm.DB) {
+	t.Helper()
+	base := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
+	rows := []struct {
+		id, team, creator string
+		at                time.Time
+	}{
+		{"t-a1", "team-a", "alice", base.Add(5 * time.Hour)},
+		{"t-b1", "team-b", "bob", base.Add(4 * time.Hour)},
+		{"t-a2", "team-a", "alice", base.Add(3 * time.Hour)},
+		{"t-b2", "team-b", "bob", base.Add(2 * time.Hour)},
+		{"t-a3", "team-a", "alice", base.Add(1 * time.Hour)},
+		{"t-b3", "team-b", "bob", base},
+	}
+	for _, r := range rows {
+		// 直插行（同 B1 seedPageSessions）：本测钉列表读取面，造数不走 Create/挂团守卫。
+		if err := db.Create(&model.Session{
+			SessionID: r.id, CaseID: "case-" + r.id, Creator: r.creator, TeamID: r.team,
+			Status: model.SessionSucceeded, Entry: "incident", Title: "标题 " + r.id,
+		}).Error; err != nil {
+			t.Fatalf("落会话 %s: %v", r.id, err)
+		}
+		if err := db.Model(&model.Session{}).Where("session_id = ?", r.id).
+			UpdateColumn("updated_at", r.at).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// TestListSummariesTeamSQL（批B2）：GET /api/v1/sessions 的 team query 参与过滤后
+// 集合上的 keyset 分页——team 条件与 owner/teamSlugs 隔离条件同层挂在 SQL where 链
+// （repo SessionListOpts.TeamFilter），handler 不再页内内存后滤。钉三件事：
+//  1. 滤后条数补齐：A 队 3 条+B 队 3 条交错、limit=2、team=team-a ⇒ 首页满 2 条且
+//     next_cursor 非空、次页 1 条且 next_cursor==""（内存后滤下首页只有 1 条稀疏页）；
+//  2. 隔离同层：普通成员（owner/teamSlugs 隔离开）同参数翻页序与 admin 全序一致——
+//     隔离条件与 team 等值条件是同一条 SQL 的 AND 组合，不是先取后滤两段式；
+//  3. 无泄露面：非本队 team（非成员且非属主）⇒ 空集。
+func TestListSummariesTeamSQL(t *testing.T) {
+	db := servicetest.OpenIsoDB(t)
+	if err := db.AutoMigrate(&model.Team{}, &model.TeamMember{}, &model.User{}); err != nil {
+		t.Fatal(err)
+	}
+	svc := newIsoSvcOn(t, db, true, nil)
+	teams := identity.NewTeamSvc(db)
+	svc.SetTeams(teams)
+	ctx := context.Background()
+	for _, u := range []string{"alice", "bob"} {
+		if err := servicetest.CreateLocalUser(ctx, db, u); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := teams.Create(ctx, "team-a", "A 队", "boss"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := teams.Create(ctx, "team-b", "B 队", "boss"); err != nil {
+		t.Fatal(err)
+	}
+	if err := teams.AddMember(ctx, "team-a", "alice", model.TeamRoleMember); err != nil {
+		t.Fatal(err)
+	}
+	if err := teams.AddMember(ctx, "team-b", "bob", model.TeamRoleMember); err != nil {
+		t.Fatal(err)
+	}
+	seedTeamPageSessions(t, db)
+
+	// ① admin（隔离不收紧 ⇒ 6 条全可见、a/b 交错）：首页满 2 条 + 次页 1 条收口。
+	p1, next, err := svc.ListSummariesPage(ctx, "", 2, "team-a", vAdmin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(p1) != 2 {
+		t.Fatalf("team 过滤下沉后首页应满 2 条（滤后条数补齐）, got %d 条: %+v", len(p1), p1)
+	}
+	if want := []string{"t-a1", "t-a2"}; p1[0].SessionID != want[0] || p1[1].SessionID != want[1] {
+		t.Fatalf("首页序应=%v（a/b 交错下滤后仍全序）, got %q/%q", want, p1[0].SessionID, p1[1].SessionID)
+	}
+	for i := range p1 {
+		if p1[i].TeamID != "team-a" {
+			t.Fatalf("team 过滤行不应含他队行: %+v", p1[i])
+		}
+	}
+	if next == "" {
+		t.Fatal("尚有 t-a3 未取，首页 next_cursor 不应为空串")
+	}
+	p2, next2, err := svc.ListSummariesPage(ctx, next, 2, "team-a", vAdmin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(p2) != 1 || p2[0].SessionID != "t-a3" {
+		t.Fatalf("次页应恰 1 条 t-a3, got %d 条 %+v", len(p2), p2)
+	}
+	if next2 != "" {
+		t.Fatalf("末页 next_cursor 应为空串, got %q", next2)
+	}
+
+	// ② 隔离与 team 过滤同层：alice（team-a 成员）同参数翻页与 admin 全序一致。
+	ap1, anext, err := svc.ListSummariesPage(ctx, "", 2, "team-a", vAlice)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(ap1) != 2 || ap1[0].SessionID != "t-a1" || ap1[1].SessionID != "t-a2" || anext == "" {
+		t.Fatalf("隔离成员首页应同 admin（满 2 条+游标）: %d 条 next=%q", len(ap1), anext)
+	}
+	ap2, anext2, err := svc.ListSummariesPage(ctx, anext, 2, "team-a", vAlice)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(ap2) != 1 || ap2[0].SessionID != "t-a3" || anext2 != "" {
+		t.Fatalf("隔离成员次页应同 admin（1 条收口）: %d 条 next=%q", len(ap2), anext2)
+	}
+
+	// ③ 非本队 team：alice 非 team-b 成员、team-b 行亦非其属主 ⇒ SQL 空集无泄露。
+	bp, bnext, err := svc.ListSummariesPage(ctx, "", 2, "team-b", vAlice)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(bp) != 0 || bnext != "" {
+		t.Fatalf("非本队 team 应空集, got %d 条 next=%q", len(bp), bnext)
 	}
 }
 

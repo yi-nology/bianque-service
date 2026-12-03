@@ -47,7 +47,8 @@ func UpdateAutomationSpec(ctx context.Context, db *gorm.DB, a *model.Automation)
 		"title": a.Title, "trigger_type": a.TriggerType, "cron_expr": a.CronExpr,
 		"run_at": a.RunAt, "entry": a.Entry, "input": a.Input, "host": a.Host,
 		"overlap_policy": a.OverlapPolicy, "max_runs": a.MaxRuns, "next_run_at": a.NextRunAt,
-		"expert_slug": a.ExpertSlug, "policy_mode": a.PolicyMode,
+		"expert_slug": a.ExpertSlug, "policy_mode": a.PolicyMode, "schedule_rule": a.ScheduleRule,
+		"failure_threshold": a.FailureThreshold, "auto_pause_on_failure": a.AutoPauseOnFailure,
 	}).Error
 }
 
@@ -125,6 +126,18 @@ func CompleteAutomationIfAnchor(ctx context.Context, db *gorm.DB, id string, exp
 	})
 }
 
+// SetAutomationStatus 规则状态单列写（复活路径：completed → active）。
+//
+// 为什么进 repo 而不是在服务层直写：bq_automation.status 的写者必须单源，否则
+// 「谁能改规则状态」根本没有判据——服务层直写会让状态被改坏时无法回答「哪个包有权改」。
+// 本函数是那条单源（docs/write-owners.yaml 的 write-owner 门禁把第二个写者判红，
+// 批次五百一十四实测抓到本处服务层直写）。
+func SetAutomationStatus(ctx context.Context, db *gorm.DB, id, status string) error {
+	return db.WithContext(ctx).Model(&model.Automation{}).
+		Where("id = ?", id).
+		Update("status", status).Error
+}
+
 // ListActiveAutomations 启用且未完结的规则（boot re-arm 数据源）。
 func ListActiveAutomations(ctx context.Context, db *gorm.DB) ([]model.Automation, error) {
 	var out []model.Automation
@@ -163,6 +176,33 @@ func CreateAutomationRun(ctx context.Context, db *gorm.DB, r *model.AutomationRu
 func UpdateAutomationRun(ctx context.Context, db *gorm.DB, id uint64, status, sessionID, errMsg string) error {
 	return db.WithContext(ctx).Model(&model.AutomationRun{}).Where("id = ?", id).
 		Updates(map[string]any{"status": status, "session_id": sessionID, "error": errMsg}).Error
+}
+
+// SetAutomationRunTrace 补写 trace（接管老行/旧 schema 升级场景：插入时未带 trace 的行）。
+func SetAutomationRunTrace(ctx context.Context, db *gorm.DB, id uint64, traceID string) error {
+	return db.WithContext(ctx).Model(&model.AutomationRun{}).Where("id = ?", id).
+		Update("trace_id", traceID).Error
+}
+
+// PruneAutomationRuns 每规则保留最近 keep 条运行历史（M6，200 条口径）：
+// 取 fire_ts 倒序前 keep 个 id，删除规则内其余行。先查后删（不经方言相关子查询），
+// 幂等；keep<=0 时回落常量。删除规则时历史保留（追溯）——本函数只按活跃拍调用。
+func PruneAutomationRuns(ctx context.Context, db *gorm.DB, automationID string, keep int) error {
+	if keep <= 0 {
+		keep = model.AutomationRunHistoryKeep
+	}
+	var keepIDs []uint64
+	if err := db.WithContext(ctx).Model(&model.AutomationRun{}).
+		Where("automation_id = ?", automationID).
+		Order("fire_ts desc, id desc").Limit(keep).Pluck("id", &keepIDs).Error; err != nil {
+		return err
+	}
+	if len(keepIDs) == 0 {
+		return nil
+	}
+	return db.WithContext(ctx).
+		Where("automation_id = ? AND id NOT IN ?", automationID, keepIDs).
+		Delete(&model.AutomationRun{}).Error
 }
 
 // ListAutomationRuns 运行历史分页（新拍在前；回落型钳制对齐 ListAuditEvents）。
@@ -256,4 +296,97 @@ func GetAutomationForSession(ctx context.Context, db *gorm.DB, sessionID string)
 		return nil, err
 	}
 	return &a, nil
+}
+
+// ─── 批608 状态迁移原语（四态生命周期）───
+// 全部 CAS 谓词防复活：UPDATE 必须带当前行状态判据(ZCode markDispatched 同款纪律)——
+// 一条被静默放宽的声明等于没有声明;bq_automation.status 写者单源(write-owner 门禁,
+// 批次五百一十四),四态迁移原语也落在本文件,不新造第二写者。
+
+// TransitionAutomationStatus 规则状态机迁移（status 单源 + enabled 写通 + 锚点可控）。
+// enabled 是 status 的兼容读面(to==active ⇒ true,否则 false)——不再各说各话。
+// clearNext=true 时清空 next_run_at(pause 路径不再预约下一拍);resume 重锚由调用方
+// scheduleNext 落,本函数不动锚点。返回 ok=false 表示 CAS 谓词未命中(当前态非 from,
+// 行不被改)。
+func TransitionAutomationStatus(ctx context.Context, db *gorm.DB, id, from, to string, clearNext bool) (bool, error) {
+	updates := map[string]any{"status": to, "enabled": to == model.AutomationStatusActive}
+	if clearNext {
+		updates["next_run_at"] = nil
+	}
+	res := db.WithContext(ctx).Model(&model.Automation{}).
+		Where("id = ? AND status = ?", id, from).
+		Updates(updates)
+	if res.Error != nil {
+		return false, res.Error
+	}
+	return res.RowsAffected > 0, nil
+}
+
+// FailAutomationIfActive active→failed 终态迁移(人工留痕;运行期不自动置 failed——
+// 韧性重试面已足,自动 failed 会静默停巡检)。lastError 写入前由调用方截断(TruncEllipsis)。
+func FailAutomationIfActive(ctx context.Context, db *gorm.DB, id, lastError string) (bool, error) {
+	res := db.WithContext(ctx).Model(&model.Automation{}).
+		Where("id = ? AND status = ?", id, model.AutomationStatusActive).
+		Updates(map[string]any{
+			"status":      model.AutomationStatusFailed,
+			"enabled":     false,
+			"next_run_at": nil,
+			"last_error":  lastError,
+		})
+	if res.Error != nil {
+		return false, res.Error
+	}
+	return res.RowsAffected > 0, nil
+}
+
+// SetRunOutcomeBySession 会话终态回写该会话名下 outcome 为空的 run 行(FR-12 顺势接线,
+// 批608)。幂等:只写 outcome 空行(Where outcome=”),二次调用 0 行不覆盖首写值。
+// 返回受影响行数;会话可能对应多条 run(重派),一并回写。
+func SetRunOutcomeBySession(ctx context.Context, db *gorm.DB, sessionID, outcome string) (int64, error) {
+	res := db.WithContext(ctx).Model(&model.AutomationRun{}).
+		Where("session_id = ? AND outcome = ?", sessionID, "").
+		Update("outcome", outcome)
+	if res.Error != nil {
+		return 0, res.Error
+	}
+	return res.RowsAffected, nil
+}
+
+// ClearAutomationLastError restart 清失败留痕（failed→active 由 TransitionAutomationStatus
+// 负责状态/开关；last_error 单列清,避免 restart 后仍显示旧失败原因）。
+func ClearAutomationLastError(ctx context.Context, db *gorm.DB, id string) error {
+	return db.WithContext(ctx).Model(&model.Automation{}).Where("id = ?", id).
+		Update("last_error", "").Error
+}
+
+// UpdateAutomationHealth 写健康游标（批681，扫描单源；恢复=传 0/0 清零）。
+func UpdateAutomationHealth(ctx context.Context, db *gorm.DB, id string, streak, notified int) error {
+	return db.WithContext(ctx).Model(&model.Automation{}).Where("id = ?", id).
+		Updates(map[string]any{
+			"consecutive_failures":   streak,
+			"health_notified_streak": notified,
+		}).Error
+}
+
+// ListAutomationRunDigests 每条规则最近 limit 条运行摘要（批681 列表健康条）：
+// 一条窗口查询取全，避免 N+1；sqlite(>=3.25)/PG 双兼容。id DESC=真实发生顺序
+// （手动拍 fire_ts 为负占位，不能按 fire_ts 排）。
+func ListAutomationRunDigests(ctx context.Context, db *gorm.DB, ids []string, limit int) (map[string][]model.AutomationRun, error) {
+	out := make(map[string][]model.AutomationRun, len(ids))
+	if len(ids) == 0 || limit <= 0 {
+		return out, nil
+	}
+	var rows []model.AutomationRun
+	err := db.WithContext(ctx).Raw(`
+		SELECT * FROM (
+			SELECT r.*, ROW_NUMBER() OVER (PARTITION BY automation_id ORDER BY id DESC) AS rn
+			FROM bq_automation_run r WHERE automation_id IN ?
+		) t WHERE rn <= ? ORDER BY automation_id, id DESC`, ids, limit).Scan(&rows).Error
+	if err != nil {
+		return nil, err
+	}
+	for i := range rows {
+		out[rows[i].AutomationID] = append(out[rows[i].AutomationID], rows[i])
+	}
+	return out, nil
 }

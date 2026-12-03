@@ -11,7 +11,8 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/yi-nology/agent-harness/protocol"
+	"github.com/oagentkit/textx/textutil"
+	"github.com/yi-nology/goagent-kernel/protocol"
 )
 
 const (
@@ -200,16 +201,15 @@ func (r *Runner) artifactsBudgetOrDefault() int {
 	}
 }
 
+// truncRunes 归一（TrimSpace）+ rune 截断带省略号；截断口径单源 =
+// textutil.TruncEllipsis（批次四百七十九收编），TrimSpace 与 n<=0 归空是本视图
+// 特有语义（空态渲染），保留在外层。
 func truncRunes(s string, n int) string {
 	s = strings.TrimSpace(s)
 	if n <= 0 {
 		return ""
 	}
-	rs := []rune(s)
-	if len(rs) <= n {
-		return s
-	}
-	return string(rs[:n]) + "…"
+	return textutil.TruncEllipsis(s, n)
 }
 
 func orDash(s string) string {

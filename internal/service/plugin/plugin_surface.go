@@ -20,7 +20,7 @@ import (
 	"context"
 	"fmt"
 	"os"
-	"slices"
+	"sort"
 	"strings"
 
 	"git.enjoye.top/enjoydream/bianque/internal/agents"
@@ -140,7 +140,7 @@ func sortedKeys(m map[string]bool) []string {
 	for k := range m {
 		out = append(out, k)
 	}
-	slices.Sort(out)
+	sort.Strings(out)
 	return out
 }
 

@@ -251,7 +251,7 @@ printf '\n'
 check_tools_bin
 check_tool_sub "领域包静态校验" "pack-lint" first "make pack-lint    # 同一份实现，看完整清单"
 check_tool_sub "架构治理门禁" "archcheck" last "go run ./cmd/tool archcheck --report    # 超长清单/违规明细"
-check_tool_sub "IDL→前端类型漂移" "ts-gen" first "make ts-gen    # 重新生成 web/src/types/api，再跑本项" --check
+check_tool_sub "IDL→前端类型漂移" "ts-gen" first "make ts-gen    # 重新生成前端兄弟仓 src/types/api（批六四六拆仓：../bianque-frontend），再跑本项" --check
 check_config
 
 printf '\n'

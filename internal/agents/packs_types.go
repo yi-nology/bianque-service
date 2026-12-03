@@ -2,8 +2,6 @@
 // 平台治理链成员常量。校验规则见 chain_v2.go ValidateChainSteps。
 package agents
 
-import skill "github.com/oagentkit/skillkit/skill"
-
 // 包来源（批次五十三：手写核心包与市场导入包统一身份，市场运行时按此裁决可卸载性）。
 const (
 	PackSourceCore   = "core"   // 手写/种子包：随平台治理，不可卸载不可禁用
@@ -65,9 +63,9 @@ type ChainStep struct {
 	Instruction string `yaml:"instruction"` // agent 节点：委派指令模板，{{input}} 占位用户输入
 	// Skill agent 节点专用可选（链钉技能，spec 2026-09-30-chain-skill-pin）：钉扎技能=
 	// 该步强制 static 注入技能全文执行（不靠 LLM 自觉 use_skill）；instruction 可留空
-	//（技能即指令）。YAML 兼容裸串与 {name,version} 双形态（skill.Decl）。技能库联动
+	//（技能即指令）。YAML 兼容裸串与 {name,version} 双形态（SkillRef）。技能库联动
 	// 校验（存在性/版本=error、未挂专家=warning）在装载/保存两调用点，不在本结构体。
-	Skill    *skill.Decl    `yaml:"skill,omitempty"`
+	Skill    *SkillRef      `yaml:"skill,omitempty"`
 	Tool     string         `yaml:"tool"`     // tool 节点：MCP 工具真名（只读面）
 	Args     map[string]any `yaml:"args"`     // tool 节点：参数模板（值支持 {{input}}/{{host}}）
 	When     *ChainWhen     `yaml:"when"`     // condition 节点：判定条件
@@ -136,7 +134,7 @@ type PackMCPDep struct {
 // PackDepends 包声明的环境前提（Phase D）：装这个包需要什么。与专家实例装配
 // （agent.yaml skills/tools）职责不同，不注入、不替代——二者都校验，漂移靠血缘可见。
 type PackDepends struct {
-	Skills []skill.Decl `yaml:"skills"` // 裸串或 {name,version}（skill.Decl 兼容；optional 无意义忽略）
+	Skills []SkillRef   `yaml:"skills"` // 裸串或 {name,version}（SkillRef 兼容；optional 无意义忽略）
 	MCP    []PackMCPDep `yaml:"mcp"`
 }
 
@@ -158,22 +156,52 @@ type PackManifest struct {
 	// RequiresCredentials 包声明的凭证类型前提（凭证平面 P2，spec §16）：声明本包专家
 	// 采集需要哪类凭证（如 [ssh]）。警告级——实例是运行数据，缺失只提示不阻塞 reload。
 	RequiresCredentials []string `yaml:"requires_credentials"`
+	// UserConfig 包级用户配置项声明（批598E，spec plugin-market-phase2 §6）：可选项，
+	// 逐项法度校验在装载期 fail-fast（validatePackUserConfig）。
+	UserConfig []PackUserConfigOption `yaml:"user_config,omitempty"`
+}
+
+// PackUserConfigOption 包级用户配置项声明（批598E）：pack.yaml `user_config:` 列表的
+// 一项。这是**声明面**（包作者写死在包里）；用户的实际值落盘在 data/plugins/<pack>/
+// config.yaml（服务层 userconfig.go），运行时消费（${cfg:key} 注入）挂账——触发条件
+// 见 spec §6（出现首个真包声明且需要运行时取值）。
+//
+// 字段语义：Key 键名（法度 ^[a-z][a-z0-9_]{0,63}$，包内唯一）；Label 展示名（管理页
+// 表单用）；Type 值类型（string|bool|number，封闭词表）；Required 必填（缺=诊断
+// config_incomplete，SetUserConfig 拒绝写缺）；Sensitive 敏感值（回显打码、审计只记
+// 键名）；Default 缺省值（可选，类型须与 Type 匹配——装载期校验）。
+type PackUserConfigOption struct {
+	Key       string `yaml:"key" json:"key"`
+	Label     string `yaml:"label" json:"label"`
+	Type      string `yaml:"type" json:"type"` // string|bool|number
+	Required  bool   `yaml:"required" json:"required"`
+	Sensitive bool   `yaml:"sensitive" json:"sensitive"`
+	Default   any    `yaml:"default,omitempty" json:"default,omitempty"`
 }
 
 // PackMeta 包元数据（名册 API 与 reload 反馈用）。
 type PackMeta struct {
-	Name                string              `json:"name"`
-	Dir                 string              `json:"dir"`
-	Description         string              `json:"description,omitempty"`
-	Version             string              `json:"version,omitempty"`
-	APIVersion          int                 `json:"api_version"`
-	Source              string              `json:"source"`           // core|market（批次五十三：包身份）
-	Origin              string              `json:"origin,omitempty"` // 市场来源（provenance.json base_url 域名）
-	Experts             []string            `json:"experts"`
+	Name        string   `json:"name"`
+	Dir         string   `json:"dir"`
+	Description string   `json:"description,omitempty"`
+	Version     string   `json:"version,omitempty"`
+	APIVersion  int      `json:"api_version"`
+	Source      string   `json:"source"`           // core|market（批次五十三：包身份）
+	Origin      string   `json:"origin,omitempty"` // 市场来源（provenance.json base_url 域名）
+	Experts     []string `json:"experts"`
+	// Skills 包内技能名（<pack>/skills/*/SKILL.md 的目录名，装载期扫描；批次六百二十六）：
+	// 用户作用域"关包 ⇒ 包内技能一并不可用"的归属推导源（技能库本身不带包归属）。
+	Skills              []string            `json:"skills,omitempty"`
 	DependsOn           *PackDepends        `json:"depends_on,omitempty"` // Phase D：环境前提（service 层校验用 + 展示）
 	Provides            *PackProvides       `json:"provides,omitempty"`
 	RequiresCredentials []string            `json:"requires_credentials,omitempty"` // 凭证类型前提（警告级）
 	Changelog           string              `json:"changelog,omitempty"`
 	AnalyzerMap         map[string][]string `json:"analyzers,omitempty"`        // A1 确定性巡检：域 slug → 检查器组（analyzers.yaml）
 	AnalyzerSources     map[string]string   `json:"analyzer_sources,omitempty"` // A7：域 slug → 检查源（缺省 sysprobe；k8sgpt）
+	KnowledgeDocs       int                 `json:"knowledge_docs,omitempty"`   // 包内知识文档数（knowledge/）
+	RenderRules         int                 `json:"render_rules,omitempty"`     // 包内图表规则数（render/charts.yaml）
+	WriteTools          []string            `json:"write_tools,omitempty"`      // 包声明写工具（治理展示）
+	// UserConfig 包级用户配置项声明（批598E）：schema 面透给管理视图
+	// （PluginAdminView.UserConfigSchema）；用户实际值在服务层 userconfig.go 落盘面。
+	UserConfig []PackUserConfigOption `json:"user_config,omitempty"`
 }

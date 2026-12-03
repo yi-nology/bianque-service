@@ -27,6 +27,8 @@
 #   ⑭ 发版行为（**行为级**）：用 stub 真跑一遍 rsync 路径，看它**实际**同步了什么——
 #      运行时定义（Dockerfile + compose）必须真的进生产构建面。
 #      「仓库里有」不等于「发版送到了服务器」：这正是批次三百八十七的缺陷本体。
+#   ⑮⑯⑰ 版本核对（2026-10-31 实弹）：工作区编译 ⇒ 版本串带 `-dirty` ⇒ 严格相等
+#      让**每次部署假红** ⇒ 只放宽 `<sha>-dirty`；**前缀包含仍拦**；放行时显式告警。
 #
 # 退出码：0=通过；1=有判据被违反。
 set -uo pipefail
@@ -72,6 +74,69 @@ expect 1 "⑤ 503 但 body 含 status:ok"   "Up 1 minute (healthy)" 503 "$BODY_5
 expect 1 "⑥ /console 404"               "Up 1 minute (healthy)" 200 "$BODY_OK" 404 "adf4783c" "adf4783c"
 expect 1 "⑦ 版本不符"                   "Up 1 minute (healthy)" 200 "$BODY_OK" 200 "fad8715" "adf4783c"
 expect 1 "⑧ 版本为空"                   "Up 1 minute (healthy)" 200 "$BODY_OK" 200 "" "adf4783c"
+# ⑮⑯⑰（2026-10-31 实弹）：发版在**工作区**编译 ⇒ 版本串天生带 `-dirty`
+# （实测 `edee49d5-dirty`）⇒ 严格相等让**每次部署都假红**（部署其实成功）。
+# 修法 = 只放宽 `<sha>-dirty` 这一种形态；**不放宽成前缀包含**。
+expect 0 "⑮ 版本带 -dirty（工作区态）→ 放行" "Up 1 minute (healthy)" 200 "$BODY_OK" 200 "adf4783c-dirty" "adf4783c"
+expect 1 "⑯ 版本仅开头包含 want（-dirty-old）→ 拦" "Up 1 minute (healthy)" 200 "$BODY_OK" 200 "adf4783c-dirty-old" "adf4783c"
+expect 1 "⑯b 期望版本为空 → 拦"           "Up 1 minute (healthy)" 200 "$BODY_OK" 200 "adf4783c" ""
+# ⑰ 放行时必须**显式告警** dirty（可见的宽松好过静默的宽松）
+# ⚠️ 断言口径：必须**先过放行（rc=0）再查告警文案**，且查的是**告警专用文案**。
+#    只 grep "dirty" 会命中**失败分支**里的「容器内 'xxx-dirty' != 期望」⇒
+#    判据无牙（退回修复后照样绿）——本条就是这么抓出自己的。
+dirty_out="$(deploy_gate_verdict "Up 1 minute (healthy)" 200 "$BODY_OK" 200 "adf4783c-dirty" "adf4783c" 2>&1)"; dirty_rc=$?
+if [ "$dirty_rc" -eq 0 ] && printf '%s' "$dirty_out" | grep -q "产物带 -dirty"; then
+  PASS=$((PASS + 1)); echo "  ✅ 放行 dirty 产物时显式告警（含 dirty 标记）"
+else
+  FAIL=$((FAIL + 1)); echo "  ❌ 放行 dirty 产物时未告警（rc=${dirty_rc}；静默放宽 ⇒ 人误以为发出去的是仓库那份）" >&2
+fi
+
+echo "── 传输判定面（内容判等 + 传输后逐字节校验）──"
+TXLIB="$ROOT/scripts/lib/deploy-transfer.sh"
+if [ ! -f "$TXLIB" ]; then
+  FAIL=$((FAIL + 1)); echo "  ❌ 找不到传输判定面 $TXLIB" >&2
+else
+  # shellcheck source=scripts/lib/deploy-transfer.sh
+  source "$TXLIB"
+  # expect2 <期望退出码> <用例名> <函数名> <入参...>
+  expect2() {
+    local want="$1" name="$2" fn="$3"
+    shift 3
+    local rc
+    "${fn}" "$@" >/dev/null 2>&1
+    rc=$?
+    if [ "$rc" -eq "$want" ]; then
+      PASS=$((PASS + 1)); echo "  ✅ ${name}（期望 ${want} 实得 ${rc}）"
+    else
+      FAIL=$((FAIL + 1)); echo "  ❌ ${name}（期望 ${want} 实得 ${rc}）" >&2
+    fi
+  }
+  expect2 0 "同版（两端哈希一致）⇒ 免传"           deploy_transfer_same_verdict aaa111 aaa111
+  expect2 1 "远端哈希为空 ⇒ 需传输（不得判同版）"   deploy_transfer_same_verdict aaa111 ""
+  expect2 1 "本地哈希为空 ⇒ 需传输"                deploy_transfer_same_verdict "" aaa111
+  expect2 1 "两端皆空 ⇒ 需传输（空==空非内容相等）" deploy_transfer_same_verdict "" ""
+  expect2 1 "两端哈希不同 ⇒ 需传输"                deploy_transfer_same_verdict aaa111 bbb222
+  expect2 0 "传输后两端一致 ⇒ 校验通过"            deploy_transfer_verify_verdict aaa111 aaa111
+  expect2 1 "传输后两端不同 ⇒ 校验不符（须中止）"   deploy_transfer_verify_verdict aaa111 bbb222
+  expect2 1 "远端哈希为空 ⇒ 校验不符"              deploy_transfer_verify_verdict aaa111 ""
+  expect2 1 "两端皆空 ⇒ 校验不符（不得判通过）"     deploy_transfer_verify_verdict "" ""
+  # 接线：发版脚本必须**走同一判定面**（复制判定会随脚本漂移）
+  if grep -q "scripts/lib/deploy-transfer.sh" "$DEPLOY"; then
+    PASS=$((PASS + 1)); echo "  ✅ deploy-215.sh 引用了传输判定面文件"
+  else
+    FAIL=$((FAIL + 1)); echo "  ❌ deploy-215.sh 未引用传输判定面文件" >&2
+  fi
+  if grep -q "deploy_transfer_same_verdict" "$DEPLOY"; then
+    PASS=$((PASS + 1)); echo "  ✅ deploy-215.sh 调用了同版判等判定面"
+  else
+    FAIL=$((FAIL + 1)); echo "  ❌ deploy-215.sh 未调用同版判等判定面" >&2
+  fi
+  if grep -q "deploy_transfer_verify_verdict" "$DEPLOY"; then
+    PASS=$((PASS + 1)); echo "  ✅ deploy-215.sh 调用了传输后校验判定面"
+  else
+    FAIL=$((FAIL + 1)); echo "  ❌ deploy-215.sh 未调用传输后校验判定面" >&2
+  fi
+fi
 
 echo "── 接线检查（判定面必须被 deploy-215.sh 真正使用）──"
 if [ ! -f "$DEPLOY" ]; then
@@ -177,6 +242,14 @@ if grep -q "scripts/lib/deploy-context.sh" "$DEPLOY"; then
 else
   FAIL=$((FAIL + 1)); echo "  ❌ deploy-215.sh 未引用装配面文件" >&2
 fi
+# ⭐ 产物路径**可覆盖**只是门禁测试缝（CI/fresh clone 上没有预构建产物）；
+#   缺省值必须仍是仓内真实路径 ⇒ 覆盖不得悄悄改变真实发版路径。
+if grep -q 'BQ_DEPLOY_REL_BIN:-bin/release/bianque-linux-amd64' "$DEPLOY" && \
+   grep -q 'BQ_DEPLOY_TOOLS_BIN:-tools/dist/bianque-tools-linux-amd64' "$DEPLOY"; then
+  PASS=$((PASS + 1)); echo "  ✅ 产物路径缺省仍是仓内真实路径（覆盖只作门禁测试缝）"
+else
+  FAIL=$((FAIL + 1)); echo "  ❌ 产物路径缺省值漂移（测试缝不得改变真实发版路径）" >&2
+fi
 
 echo "── 运行时定义单源（基镜像钉版 + 唯一 Dockerfile + 版本不写死）──"
 DF="$ROOT/deploy/compose/Dockerfile"
@@ -239,12 +312,20 @@ fi
 echo "── 发版行为（rsync 路径实际同步了什么）──"
 # 行为级判据：用 stub 真跑一遍 deploy-215.sh 的 rsync 路径，看它**实际**同步了哪些文件。
 # 「仓库里有 Dockerfile」不等于「发版把它送到了服务器」——这正是本批的缺陷本体
-# （215 上构建用的 Dockerfile/compose 是手工副本 ⇒ 仓库侧运行时改动对生产是空操作）。
+# （生产上构建用的 Dockerfile/compose 是手工副本 ⇒ 仓库侧运行时改动对生产是空操作）。
 # 判据不 grep 脚本源码（自指=恒绿），而是读 stub 记录的**实际调用**。
 STUB="$(mktemp -d)"
-mkdir -p "$STUB/bin"
+mkdir -p "$STUB/bin" "$STUB/in"
 export STUB_LOG="$STUB/calls.log"
 : > "$STUB_LOG"
+# ⭐ **占位产物**（2026-11-12 实弹）：门禁要真跑 rsync 路径，但 CI/fresh clone 上
+#   **没有** bin/release / tools/dist 产物（release-standalone 不在 CI 门禁面里）
+#   ⇒ 门禁若依赖真实产物：本地绿、CI 红 ⇒ 两地结论不一致 ⇒ 门禁的结论不可复现。
+#   ⇒ 用占位产物跑通整条路径（basename 与真实产物一致 ⇒「同步了什么」的判据依然成立），
+#   且**不往仓内写任何文件**。
+echo "stub main binary"  > "$STUB/in/bianque-linux-amd64"
+echo "stub tools binary" > "$STUB/in/bianque-tools-linux-amd64"
+chmod +x "$STUB/in/bianque-linux-amd64" "$STUB/in/bianque-tools-linux-amd64"
 cat > "$STUB/bin/make" <<'STUBEOF'
 #!/usr/bin/env bash
 echo "make $*" >> "$STUB_LOG"
@@ -253,6 +334,43 @@ STUBEOF
 cat > "$STUB/bin/rsync" <<'STUBEOF'
 #!/usr/bin/env bash
 echo "rsync $*" >> "$STUB_LOG"
+# ⭐ 忠实建模（2026-11-12 实弹）：此前本 stub 是「空操作成功」——于是部署脚本新增的
+#   「传输后逐字节校验」在 stub 下**必然**失败（远端没有该文件、ssh 也不回答哈希）
+#   ⇒ 脚本在第一个二进制后中止 ⇒ 后面「同步了 Dockerfile/compose/第二个二进制」
+#   三条判据被**连带**判红（假红：门禁测的是假路径）。
+#   ⇒ 现在真的把源文件落到「远端」路径（假远端 = 本地目录）。
+#   STUB_CORRUPT=1 ⇒ 落**错误内容**（模拟「尺寸对、内容错」的坏传输）⇒ 门禁必须红。
+src=""
+dst=""
+n=0
+for a in "$@"; do
+  case "$a" in
+    -*) continue ;;
+  esac
+  n=$((n + 1))
+  if [ "$n" -eq 1 ]; then src="${a}"; elif [ "$n" -eq 2 ]; then dst="${a}"; fi
+done
+[ -n "${src}" ] && [ -n "${dst}" ] || exit 0
+if [ ! -f "${src}" ]; then
+  echo "rsync: source ${src} not found" >&2
+  exit 23
+fi
+# 目标形态 remote:path（路径内无冒号 ⇒ 取最后一个冒号之后的部分）
+path="${dst##*:}"
+mkdir -p "$(dirname "${path}")"
+if [ -n "${STUB_CORRUPT:-}" ]; then
+  echo "corrupted payload" > "${path}"
+elif ! ln "${src}" "${path}" 2>/dev/null; then
+  cp "${src}" "${path}" 2>/dev/null || exit 23
+fi
+exit 0
+STUBEOF
+cat > "$STUB/bin/nc" <<'STUBEOF'
+#!/usr/bin/env bash
+echo "nc $*" >> "$STUB_LOG"
+# NOTE: the connectivity preflight (batch 549) probes the target TCP port via nc.
+# This stub models a REACHABLE target, so nc must succeed -- otherwise the preflight
+# blocks the rsync path and this gate can no longer observe what it is meant to observe.
 exit 0
 STUBEOF
 cat > "$STUB/bin/docker" <<'STUBEOF'
@@ -265,6 +383,13 @@ cat > "$STUB/bin/ssh" <<'STUBEOF'
 echo "ssh $*" >> "$STUB_LOG"
 cmd="$*"
 case "$cmd" in
+  *"sha256sum "*)
+    # 忠实建模（2026-11-12 实弹）：远端 sha256sum 从**假远端目录**取真实文件哈希；
+    # 文件不存在 ⇒ 输出为空（与真机 sha256sum 2>/dev/null 的行为一致）。
+    p="$(echo "${cmd}" | awk '{for (i=1;i<=NF;i++) if ($i=="sha256sum") {print $(i+1); exit}}')"
+    sha256sum "${p}" 2>/dev/null | cut -d' ' -f1
+    exit 0
+    ;;
   *"SELECT count"*)  echo 0 ;;
   *"Health.Status"*) echo healthy ;;
   *"/health"*)       printf '%s\n' '{"code":0,"data":{"checks":[{"name":"db","status":"ok"}],"status":"ok"},"message":"success"}'; echo 200 ;;
@@ -275,12 +400,16 @@ esac
 exit 0
 STUBEOF
 chmod +x "$STUB/bin"/* 2>/dev/null
-export STUB_EXPECT_VER="$(git -C "$ROOT" rev-parse --short HEAD)"
-# 目标指向不可达地址：万一 stub 失效，真实 ssh/rsync 也够不到 215（安全兜底）
+# 与发版脚本缺省 VER 同形（Makefile VERSION=git describe）：stub 回报的「容器内版本」
+# 必须是脚本真正会期望的形态，否则 ⑭ 行为测试因戳形错位假红（2026-11-26 实弹）。
+export STUB_EXPECT_VER="$(git -C "$ROOT" describe --tags --always --dirty 2>/dev/null || echo dev)"
+# 目标指向不可达地址：万一 stub 失效，真实 ssh/rsync 也够不到生产（安全兜底）
 deploy_out="$(PATH="$STUB/bin:$PATH" \
   BQ_DEPLOY_REMOTE="deploy-gate-test@127.0.0.1:1" \
   BQ_DEPLOY_DIR="$STUB/remote" \
   BQ_DEPLOY_DRAIN_TIMEOUT=0 \
+  BQ_DEPLOY_REL_BIN="$STUB/in/bianque-linux-amd64" \
+  BQ_DEPLOY_TOOLS_BIN="$STUB/in/bianque-tools-linux-amd64" \
   bash "$DEPLOY" 2>&1)"; deploy_rc=$?
 if [ "$deploy_rc" -eq 0 ]; then
   PASS=$((PASS + 1)); echo "  ✅ rsync 路径在 stub 下跑通（健康闸放行）"
@@ -294,11 +423,48 @@ if grep -qE '^rsync .*Dockerfile ' "$STUB_LOG" && \
 else
   FAIL=$((FAIL + 1)); echo "  ❌ rsync 路径未同步 Dockerfile/compose（仓库侧运行时定义对生产是空操作）" >&2
 fi
-if grep -qE '^rsync .*bianque-linux-amd64 ' "$STUB_LOG" && \
-   grep -qE '^rsync .*bianque-tools-linux-amd64 ' "$STUB_LOG"; then
-  PASS=$((PASS + 1)); echo "  ✅ rsync 路径仍同步两个二进制（既有行为未回归）"
+# 二进制同步判据：**线上压缩**的 rsync（`rsync -z`）——慢路径（DERP 中继 ≈50 KB/s）
+# 裸传 109 MB 实测 37 分钟，发版窗口会被传输吃掉 ⇒ 压缩是这条路径的必要条件，
+# 钉住它（去掉 -z 即红：慢路径回退无人察觉）。
+if grep -qE '^rsync -z .*bianque-linux-amd64 ' "$STUB_LOG" && \
+   grep -qE '^rsync -z .*bianque-tools-linux-amd64 ' "$STUB_LOG"; then
+  PASS=$((PASS + 1)); echo "  ✅ rsync 路径仍同步两个二进制（线上压缩，既有行为未回归）"
 else
-  FAIL=$((FAIL + 1)); echo "  ❌ rsync 路径未同步二进制（既有行为回归）" >&2
+  FAIL=$((FAIL + 1)); echo "  ❌ rsync 路径未同步二进制（或未开线上压缩 -z）" >&2
+fi
+# 跑通 ⇒ 必须**真的**走到 compose build（否则「跑通」只是提前退出前的假象）
+if grep -q 'docker compose build' "$STUB_LOG"; then
+  PASS=$((PASS + 1)); echo "  ✅ 传输与校验后确实进入了 compose build（跑通 = 走完整条路）"
+else
+  FAIL=$((FAIL + 1)); echo "  ❌ 未进入 compose build（rsync 路径并未走完 ⇒ 上一条判据无牙）" >&2
+fi
+
+# ⭐ 变异验证（2026-11-12 实弹）：把「传输」改成落**错误内容**（尺寸对、内容错的
+#   坏传输）⇒ 部署脚本必须**非零退出**、且**不得**进入 compose build。
+#   这条证明「传输后校验」不是摆设：不验 ⇒ 坏产物零阻力进生产（缺陷本体）。
+: > "$STUB_LOG"
+corrupt_out="$(PATH="$STUB/bin:$PATH" \
+  STUB_CORRUPT=1 \
+  BQ_DEPLOY_REMOTE="deploy-gate-test@127.0.0.1:1" \
+  BQ_DEPLOY_DIR="$STUB/remote2" \
+  BQ_DEPLOY_DRAIN_TIMEOUT=0 \
+  BQ_DEPLOY_REL_BIN="$STUB/in/bianque-linux-amd64" \
+  BQ_DEPLOY_TOOLS_BIN="$STUB/in/bianque-tools-linux-amd64" \
+  bash "$DEPLOY" 2>&1)"; corrupt_rc=$?
+if [ "$corrupt_rc" -ne 0 ]; then
+  PASS=$((PASS + 1)); echo "  ✅ 坏传输被拦下（部署脚本非零退出，rc=${corrupt_rc}）"
+else
+  FAIL=$((FAIL + 1)); echo "  ❌ 坏传输未被拦下（部署脚本仍返回 0 ⇒ 坏产物会直接上线）" >&2
+fi
+if printf '%s' "$corrupt_out" | grep -q '传输后校验不符'; then
+  PASS=$((PASS + 1)); echo "  ✅ 坏传输时明确点名「传输后校验不符」"
+else
+  FAIL=$((FAIL + 1)); echo "  ❌ 坏传输时未点名「传输后校验不符」（读者无从判成因）" >&2
+fi
+if grep -q 'docker compose build' "$STUB_LOG"; then
+  FAIL=$((FAIL + 1)); echo "  ❌ 坏传输仍进入了 compose build（坏产物零校验进生产）" >&2
+else
+  PASS=$((PASS + 1)); echo "  ✅ 坏传输未进入 compose build（坏产物零阻力进不了生产）"
 fi
 rm -rf "$STUB"
 

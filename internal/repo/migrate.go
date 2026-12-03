@@ -15,15 +15,14 @@
 package repo
 
 import (
-	"cmp"
 	"context"
 	"fmt"
-	"maps"
-	"slices"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/oekit/gormx"
 	"github.com/oekit/pkg/encoding"
 	"gorm.io/gorm"
 
@@ -76,6 +75,22 @@ var migrations = []Migration{
 		Up:      addTeamToMemorySubjectPage,
 		Down:    nil, // 主键收窄后多队页并存，回滚会丢队页（还原走备份）
 	},
+	{
+		Version: 6,
+		Name:    "unify_created_by_to_creator",
+		Up:      unifyCreatedByToCreator,
+		// 可逆 rename：回滚到旧二进制前先 bianque migrate down（旧二进制按
+		// created_by 取列，不回退列名旧代码查询直接列缺失）。
+		Down: splitCreatorToCreatedBy,
+	},
+	{
+		Version: 7,
+		Name:    "requirement_source_identity_index",
+		Up:      createRequirementSourceIndex,
+		// 幂等 CREATE UNIQUE INDEX IF NOT EXISTS，重跑无害；回滚=删索引
+		//（幂等 DROP INDEX IF EXISTS）。
+		Down: dropRequirementSourceIndex,
+	},
 }
 
 func init() {
@@ -92,30 +107,35 @@ func MigrationChecksum(version int, name string) string {
 	return encoding.Sha256(strconv.Itoa(version) + "|" + name)
 }
 
-// RunMigrations 执行全部未应用迁移（Migrate() 尾调用；CLI up 同入口）。
-// 已应用条目校验 checksum，漂移即错（不猜、不静默重跑）。
+// RunMigrations 执行全部未应用迁移（CLI `bianque migrate up` 直接入口——自带
+// 咨询锁）。Migrate() 不经过本函数的自锁（它在外层已持锁覆盖 AutoMigrate+编号
+// 迁移全程，见 open.go），用内部的 runMigrations 避免嵌套加锁。
 func RunMigrations(ctx context.Context, db *gorm.DB) error {
-	return withMigrateLock(ctx, db, func(ctx context.Context, db *gorm.DB) error {
-		applied, err := appliedMigrations(ctx, db)
-		if err != nil {
-			return err
-		}
-		for _, m := range migrations {
-			row, ok := applied[m.Version]
-			if ok {
-				want := MigrationChecksum(m.Version, m.Name)
-				if row.Checksum != want {
-					return fmt.Errorf("迁移 %d  checksum 漂移（账本 %s != 注册表 %s，name=%q）：注册表被改或账本被篡改，禁止启动",
-						m.Version, row.Checksum, want, m.Name)
-				}
-				continue
+	return withMigrateLock(ctx, db, runMigrations)
+}
+
+// runMigrations 锁内执行体（调用方必须已持有迁移咨询锁）。
+// 已应用条目校验 checksum，漂移即错（不猜、不静默重跑）。
+func runMigrations(ctx context.Context, db *gorm.DB) error {
+	applied, err := appliedMigrations(ctx, db)
+	if err != nil {
+		return err
+	}
+	for _, m := range migrations {
+		row, ok := applied[m.Version]
+		if ok {
+			want := MigrationChecksum(m.Version, m.Name)
+			if row.Checksum != want {
+				return fmt.Errorf("迁移 %d  checksum 漂移（账本 %s != 注册表 %s，name=%q）：注册表被改或账本被篡改，禁止启动",
+					m.Version, row.Checksum, want, m.Name)
 			}
-			if err := applyOne(ctx, db, m); err != nil {
-				return fmt.Errorf("迁移 %d(%s) 失败: %w", m.Version, m.Name, err)
-			}
+			continue
 		}
-		return nil
-	})
+		if err := applyOne(ctx, db, m); err != nil {
+			return fmt.Errorf("迁移 %d(%s) 失败: %w", m.Version, m.Name, err)
+		}
+	}
+	return nil
 }
 
 // applyOne 单笔事务：Up+账本行同落。
@@ -140,12 +160,14 @@ func MigrateDown(ctx context.Context, db *gorm.DB) error {
 		if err != nil {
 			return err
 		}
-		// 账本版本取最新：升序收集后反转（原 sort.Reverse(intSlice) 降序语义）。
-		versions := slices.Sorted(maps.Keys(applied))
+		versions := make([]int, 0, len(applied))
+		for v := range applied {
+			versions = append(versions, v)
+		}
 		if len(versions) == 0 {
 			return fmt.Errorf("账本为空，无可回退")
 		}
-		slices.Reverse(versions)
+		sort.Sort(sort.Reverse(sort.IntSlice(versions)))
 		top := versions[0]
 		var m *Migration
 		for i := range migrations {
@@ -201,9 +223,7 @@ func MigrateStatus(ctx context.Context, db *gorm.DB) ([]MigrationStatus, error) 
 			out = append(out, MigrationStatus{Version: v, Name: row.Name + " (orphan)", Applied: true, AppliedAt: row.AppliedAt})
 		}
 	}
-	slices.SortFunc(out, func(a, b MigrationStatus) int {
-		return cmp.Compare(a.Version, b.Version)
-	})
+	sort.Slice(out, func(i, j int) bool { return out[i].Version < out[j].Version })
 	return out, nil
 }
 
@@ -221,21 +241,28 @@ func appliedMigrations(ctx context.Context, db *gorm.DB) (map[int]model.SchemaMi
 
 // withMigrateLock 多副本串行化：PG 会话级咨询锁（拿锁→跑→释放）；sqlite/未知方言
 // 直接跑（单写者语义已由 WAL+busy_timeout 承担）。
+//
+// 批次四百九十二收编：PG 路径委托上游 gormx.RunWithAdvisoryLock（gormx v0.10.0 /
+// gormx#79——本仓提的库级原语）。它与本仓原实现同构（拿锁→执行→解锁钉同一条
+// *sql.Conn，db.Connection 全程钉住），并多三面：解锁失败打 ERROR（本仓原实现
+// 静默）、阻塞拿锁可被 ctx 取消中断、不支持方言返回类型化 ErrAdvisoryLockUnsupported
+// 而非静默退化。历史病根（批次四百八十八实弹）：pg_advisory_lock 会话级，锁/解锁
+// 落不同连接时空操作不报错 ⇒ 锁随连接归还池泄漏 ⇒ 第二副本首启挂死；单线程池
+// LIFO 复用使其单进程不可见。
+// sqlite 有意不走上游：上游对不支持方言显式报错，本仓 sqlite 的单写者直通是
+// 既定语义（WAL+busy_timeout），在调用点按方言分流。
+// 守门员回归见 migrate_lock_internal_test.go（锁内第二条独立连接必须拿不到 /
+// 释放后立即可得——「解锁落错连接」变异精确红在泄漏判据上，真 PG16 实弹过）。
 func withMigrateLock(ctx context.Context, db *gorm.DB, fn func(context.Context, *gorm.DB) error) error {
 	if db.Name() != "postgres" {
 		return fn(ctx, db)
 	}
-	if err := db.WithContext(ctx).Exec(`SELECT pg_advisory_lock(?)`, migrateLockKey).Error; err != nil {
-		return fmt.Errorf("迁移咨询锁获取失败: %w", err)
+	if err := gormx.RunWithAdvisoryLock(ctx, db, migrateLockKey, func(tx *gorm.DB) error {
+		return fn(ctx, tx)
+	}); err != nil {
+		return fmt.Errorf("迁移咨询锁: %w", err)
 	}
-	defer func() {
-		// 释放锁用独立 ctx（调用方 ctx 可能已取消，锁必须放——否则持锁连接归还池后
-		// 后续迁移全阻塞）。
-		rctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-		_ = db.WithContext(rctx).Exec(`SELECT pg_advisory_unlock(?)`, migrateLockKey).Error
-	}()
-	return fn(ctx, db)
+	return nil
 }
 
 // dropPendingInputColumn 迁移 0001（收编自原 dropLegacyColumns，语义不变）：
@@ -609,4 +636,158 @@ func addTeamColumnPostgres(ctx context.Context, db *gorm.DB) error {
 	}
 	return db.WithContext(ctx).Exec(
 		`ALTER TABLE bq_memory_subject_page ADD PRIMARY KEY (subject_kind, subject, team_id)`).Error
+}
+
+// unifyCreatedByToCreator 迁移 0006：6 张隔离键表 created_by → creator（批733 列名
+// 统一，归入 gormx/tenant 强制谓词罩，列名单列注册的前置）。
+//
+// # 为什么必须改列名而不是只加 gorm tag
+//
+// gormx/tenant 每库单列注册（WithColumn("creator")，按 Schema.LookUpField 匹配），
+// created_by 列的表拿不到谓词 = 隔离静默缺口。六表（approval/session_share/artifact/
+// eval_set/eval_run/automation）都是 per-user 私有面，语义就是行归属者 ⇒ 统一到
+// creator。AutoMigrate 表达不了改列名 ⇒ 归编号迁移（0005 同款判据）。
+//
+// 探测式条件收敛（幂等可重入），三种形态三路径：
+//   - 只有 created_by（未滚过的存量库）⇒ RENAME（最快，数据零拷贝）；
+//   - 只有 creator（新库）⇒ 跳过；
+//   - **双列并存（created_by + creator）⇒ 收敛：UPDATE 补数据 + DROP 旧列**。
+//     这不是漂移，是必然中间态：GORM AutoMigrate「只加列不改名」铁律 ⇒ 带新 tag
+//     的 AutoMigrate 先行会给存量表补一个空 creator 列（rev48 首滚实弹：旧 pod
+//     在 RollingUpdate 双活窗口与新 pod 同跑迁移，AutoMigrate 加列成功、0006
+//     rename 撞双列 fail-loud 拒启 ⇒ atomic 回滚 ⇒ 库里留下加了一半的列）。
+//     收敛语义与 rename 等价（creator 最终含全部归属数据，created_by 消失）。
+//
+// 逆操作 Down 反向 rename（回滚到旧二进制前先 `bianque migrate down`——旧代码按
+// created_by 取列；Down 只会见到 Up 成功后的单 creator 形态）。
+func unifyCreatedByToCreator(ctx context.Context, db *gorm.DB) error {
+	for _, tbl := range []string{
+		"bq_approval", "bq_session_share", "bq_artifact", "bq_eval_set", "bq_eval_run", "bq_automation",
+	} {
+		// 表不存在 ⇒ no-op（家规容忍度：框架用例裸库跑注册表，探测式跳过；
+		// 生产面 migrateAll 先行，表恒在）。
+		exists, err := tableExists(ctx, db, tbl)
+		if err != nil {
+			return err
+		}
+		if !exists {
+			continue
+		}
+		hasOld, err := columnExists(ctx, db, tbl, "created_by")
+		if err != nil {
+			return err
+		}
+		hasNew, err := columnExists(ctx, db, tbl, "creator")
+		if err != nil {
+			return err
+		}
+		switch {
+		case hasOld && hasNew:
+			// 必然中间态收敛（AutoMigrate 先加列）：补数据 + 删旧列 ≡ rename。
+			// creator 空位补 created_by；creator 已有值（重入/半程）不覆盖。
+			if err := db.WithContext(ctx).Exec(fmt.Sprintf(
+				`UPDATE %s SET creator = created_by WHERE creator IS NULL OR creator = ''`, tbl)).Error; err != nil {
+				return err
+			}
+			if err := db.WithContext(ctx).Exec(
+				fmt.Sprintf(`ALTER TABLE %s DROP COLUMN created_by`, tbl)).Error; err != nil {
+				return err
+			}
+		case hasNew:
+			continue // 新库 AutoMigrate 已建 creator，幂等跳过
+		case hasOld:
+			if err := db.WithContext(ctx).Exec(
+				fmt.Sprintf(`ALTER TABLE %s RENAME COLUMN created_by TO creator`, tbl)).Error; err != nil {
+				return err
+			}
+		default:
+			return fmt.Errorf("迁移0006: %s 表在而两列全无，schema 漂移", tbl)
+		}
+	}
+	return nil
+}
+
+// splitCreatorToCreatedBy 迁移 0006 的回退：反向 rename，恢复旧二进制兼容
+// （helm 回滚前必须先跑本迁移 down——runbook 决策树见 docs/UPGRADE_ROLLBACK_RUNBOOK.md）。
+func splitCreatorToCreatedBy(ctx context.Context, db *gorm.DB) error {
+	for _, tbl := range []string{
+		"bq_approval", "bq_session_share", "bq_artifact", "bq_eval_set", "bq_eval_run", "bq_automation",
+	} {
+		exists, err := tableExists(ctx, db, tbl)
+		if err != nil {
+			return err
+		}
+		if !exists {
+			continue
+		}
+		hasOld, err := columnExists(ctx, db, tbl, "created_by")
+		if err != nil {
+			return err
+		}
+		hasNew, err := columnExists(ctx, db, tbl, "creator")
+		if err != nil {
+			return err
+		}
+		switch {
+		case hasOld && hasNew:
+			return fmt.Errorf("迁移0006-down: %s 两列并存，schema 漂移", tbl)
+		case hasOld:
+			continue // 已是旧形态，幂等跳过
+		case hasNew:
+			if err := db.WithContext(ctx).Exec(
+				fmt.Sprintf(`ALTER TABLE %s RENAME COLUMN creator TO created_by`, tbl)).Error; err != nil {
+				return err
+			}
+		default:
+			return fmt.Errorf("迁移0006-down: %s 表在而两列全无", tbl)
+		}
+	}
+	return nil
+}
+
+// columnExists 双方言列探测（pragma_table_info / information_schema，与 tableExists
+// 同一探测纪律：不拿错误文本做判定）。
+func columnExists(ctx context.Context, db *gorm.DB, table, column string) (bool, error) {
+	var n int
+	switch db.Name() {
+	case "sqlite":
+		if err := db.WithContext(ctx).Raw(
+			`SELECT count(*) FROM pragma_table_info(?) WHERE name = ?`, table, column).Scan(&n).Error; err != nil {
+			return false, err
+		}
+	case "postgres":
+		if err := db.WithContext(ctx).Raw(
+			`SELECT count(*) FROM information_schema.columns WHERE table_name = ? AND column_name = ?`,
+			table, column).Scan(&n).Error; err != nil {
+			return false, err
+		}
+	default:
+		return false, nil
+	}
+	return n > 0, nil
+}
+
+// createRequirementSourceIndex 需求自动来源幂等索引（M1b，spec §4.1 E15/F25）：
+// 部分唯一索引只约束**自动来源**（webhook/ticket/im）的 (source_type, source_ref)，
+// 手动行（source_type='manual'，source_ref 恒空）不受约束——否则手动建两条同类
+// 需求会撞约束（F25）。SQLite 与 PG 部分索引语法同形，双方言一条 SQL。
+// 幂等形态：IF NOT EXISTS；重入/双活窗（批734 纪律）重跑无害。
+func createRequirementSourceIndex(ctx context.Context, db *gorm.DB) error {
+	// 表不存在 ⇒ no-op（0006 同款家规容忍度：注册表用例裸库跑注册表；生产面
+	// migrateAll 先行，表恒在）。
+	exists, err := tableExists(ctx, db, "bq_requirement")
+	if err != nil {
+		return err
+	}
+	if !exists {
+		return nil
+	}
+	sql := `CREATE UNIQUE INDEX IF NOT EXISTS bq_requirement_source_identity ` +
+		`ON bq_requirement (source_type, source_ref) WHERE source_type <> 'manual'`
+	return db.WithContext(ctx).Exec(sql).Error
+}
+
+func dropRequirementSourceIndex(ctx context.Context, db *gorm.DB) error {
+	return db.WithContext(ctx).Exec(
+		`DROP INDEX IF EXISTS bq_requirement_source_identity`).Error
 }

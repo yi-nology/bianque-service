@@ -2,16 +2,14 @@ package flow
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"fmt"
+	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
+	enc "github.com/oekit/pkg/encoding"
 	"sync"
 	"time"
 
-	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
-
-	"github.com/yi-nology/agent-harness/protocol"
+	"github.com/yi-nology/goagent-kernel/protocol"
 )
 
 // toolPairer tool_call/tool_result 配对器（单环节一个）。
@@ -32,6 +30,7 @@ type toolPairer struct {
 
 type toolCallStart struct {
 	id      string
+	native  string // 上游原生调用 ID（agentloop/agentrun 铸造，会话内全局唯一）
 	tool    string
 	start   time.Time
 	digest  string // 声明参数指纹（ violByDigest 反查清理用）
@@ -40,6 +39,7 @@ type toolCallStart struct {
 
 type pairedCall struct {
 	ID      string
+	Native  string // 上游原生调用 ID（配对事件面的 call_id 载荷源——watchdog 契约=会话级全局唯一）
 	Start   time.Time
 	Verdict string // 声明上已批注的违规类型（无则空）
 }
@@ -59,7 +59,7 @@ func (p *toolPairer) call(native, name, argsDigest string) string {
 	defer p.mu.Unlock()
 	p.seq++
 	id := fmt.Sprintf("t%d", p.seq)
-	p.open[id] = &toolCallStart{id: id, tool: name, start: time.Now(), digest: argsDigest}
+	p.open[id] = &toolCallStart{id: id, native: native, tool: name, start: time.Now(), digest: argsDigest}
 	if native != "" {
 		p.openNative[native] = id
 	} else {
@@ -95,7 +95,31 @@ func (p *toolPairer) result(native, name string) (pairedCall, bool) {
 	if rec.digest != "" {
 		delete(p.violByDigest, rec.digest) // 已收口声明不再接受迟到批注
 	}
-	return pairedCall{ID: rec.id, Start: rec.start, Verdict: rec.verdict}, true
+	return pairedCall{ID: rec.id, Native: rec.native, Start: rec.start, Verdict: rec.verdict}, true
+}
+
+// lastDisplay 按原生 ID 反查展示序号（只读、不消费配对）：tool_result 载荷的
+// display_id 渲染源。native 未命中（异常流）回落工具名 FIFO 头部参考。
+func (p *toolPairer) lastDisplay(native, name string) string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if native != "" {
+		if id, ok := p.openNative[native]; ok {
+			return id
+		}
+	}
+	if q := p.fifo[name]; len(q) > 0 {
+		return q[0]
+	}
+	return ""
+}
+
+// nativeOr 原生 ID 优先，空则回落（旧事件/异常流没有原生 ID 时保持既有行为）。
+func nativeOr(native, fallback string) string {
+	if native != "" {
+		return native
+	}
+	return fallback
 }
 
 // annotateViolation 身份守卫违规批注：按 args digest 联查 open 声明写 verdict。
@@ -129,8 +153,7 @@ func (p *toolPairer) fallbackLoads() int {
 
 // argsDigest 参数指纹（sha256 前 16 hex）：违规批注与 OTel span 的声明联查键。
 func argsDigest(s string) string {
-	sum := sha256.Sum256([]byte(s))
-	return hex.EncodeToString(sum[:])[:16]
+	return enc.Sha256(s)[:16]
 }
 
 // interruptedCauseText 编排 ctx 中止原因的人话（P1-3 中断占位）。

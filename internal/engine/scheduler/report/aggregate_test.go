@@ -5,8 +5,52 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/yi-nology/agent-harness/protocol"
+	"github.com/yi-nology/goagent-kernel/protocol"
 )
+
+// TestRiskFromText 严重度词表（批次四百八十二收编 reportutil 单源后钉）：
+// 规范词直取 + 外部审查专家别名折叠 + 越界词落最低档。
+// ⭐ 别名用例（P0/Blocker/严重/fatal→3）在旧三词实现下**必红**（旧版静默落 1
+// 喂审批闸——正是本批要修的缺陷形态）。
+func TestRiskFromText(t *testing.T) {
+	cases := []struct {
+		in   string
+		want int
+	}{
+		{"critical", 4},
+		{"  CRITICAL ", 4},
+		{"high", 3},
+		{"medium", 2},
+		{"low", 1},
+		// 别名折叠（reportutil 词表）：旧三词实现全落 1。
+		// ⭐ textx v0.8.0 四档化后（批四百八十七升级）：P0/fatal/blocker/致命/阻断
+		// 提为 Critical=4（上游判断——这些词本应比 High 高，正是批 482 收编时被迫
+		// critical 特判捞回顶格的那个语义）、p1/major/urgent=High=3、p2=Medium=2。
+		{"P0", 4},
+		{"Blocker", 4},
+		{"fatal", 4},
+		{"严重", 3},
+		{"高危", 3},
+		{"urgent", 3},
+		{"P1", 3},
+		{"major", 3},
+		{"moderate", 2},
+		{"warning", 2},
+		{"中等", 2},
+		{"p2", 2},
+		{"p3", 1},
+		{"nit", 1},
+		{"提示", 1},
+		// 越界：与旧版一致落最低档（外层只升不降兜底）
+		{"", 1},
+		{"未知词", 1},
+	}
+	for _, c := range cases {
+		if got := RiskFromText(c.in); got != c.want {
+			t.Errorf("RiskFromText(%q) = %d, want %d", c.in, got, c.want)
+		}
+	}
+}
 
 func TestAggregateReturnsRecSource(t *testing.T) {
 	reports := []protocol.Report{
@@ -49,7 +93,7 @@ func TestAggregateChartsPassthrough(t *testing.T) {
 	}
 	// 上限 8：10 张只留前 8。
 	many := []protocol.Report{{AgentName: "x"}}
-	for i := range 10 {
+	for i := 0; i < 10; i++ {
 		many[0].Charts = append(many[0].Charts, protocol.ChartSpec{Type: "bar", Title: fmt.Sprintf("图 %d", i)})
 	}
 	agg2, _ := Aggregate("workflow/fault-diagnosis", many)

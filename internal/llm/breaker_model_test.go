@@ -77,7 +77,7 @@ func TestBreakerModelIgnoresCallerCancel(t *testing.T) {
 	bm := NewBreakerModel(inner, "m-primary", 2, time.Minute)
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	for range 5 {
+	for i := 0; i < 5; i++ {
 		if _, err := bm.Generate(ctx, nil); err == nil {
 			t.Fatal("ctx 已取消，调用应失败")
 		}
@@ -101,5 +101,48 @@ func TestBreakerModelWithToolsSharesState(t *testing.T) {
 	}
 	if _, err := tw.Generate(context.Background(), nil); err == nil || !strings.Contains(err.Error(), "熔断中") {
 		t.Fatalf("派生实例应共享熔断状态: %v", err)
+	}
+}
+
+// 状态迁移钩子（批次五百八十二，concurrency v0.38.0 的 WithBreakerStateChangeHandler）：
+// closed→open→half-open→closed 全链可见，且每次真实迁移**恰一次**。
+//
+// 为什么钉它：旧实现靠「记录前后 State() 比对」推「刚打开」，半开探测失败的重开与
+// 探测成功的闭合**都看不见**（上次态在锁外读）。本用例把三态往返逐条钉住——
+// 特别是 half-open→closed（恢复信号），它是指标面唯一能证明「真的恢复了」的证据。
+func TestBreakerModelStateTransitions(t *testing.T) {
+	prev := OnModelBreakerTransition
+	var got []string
+	OnModelBreakerTransition = func(name, from, to string) {
+		got = append(got, name+" "+from+"->"+to)
+	}
+	defer func() { OnModelBreakerTransition = prev }()
+
+	inner := &flakyModel{failFor: 1}
+	bm := NewBreakerModel(inner, "m-trans", 1, 30*time.Millisecond)
+	ctx := context.Background()
+
+	// 第 1 次失败：达阈值（trip=1）→ closed→open。
+	if _, err := bm.Generate(ctx, nil); err == nil {
+		t.Fatal("第 1 次应失败并触发熔断")
+	}
+	// 冷却期满 → 半开探测成功 → half-open→closed。
+	time.Sleep(60 * time.Millisecond)
+	if _, err := bm.Generate(ctx, nil); err != nil {
+		t.Fatalf("冷却期满后的探测应成功: %v", err)
+	}
+
+	want := []string{
+		"m-trans closed->open",
+		"m-trans open->half-open",
+		"m-trans half-open->closed",
+	}
+	if len(got) != len(want) {
+		t.Fatalf("迁移序列不符: got %v want %v", got, want)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("第 %d 次迁移不符: got %q want %q（全序列 %v）", i, got[i], want[i], got)
+		}
 	}
 }

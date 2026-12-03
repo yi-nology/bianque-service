@@ -49,7 +49,6 @@ journalctl -u bianque -f
   `curl 127.0.0.1:8900/readyz` → `{"status":"ready"}`（就绪，db 快探；db 不可达时 503 + `status=not_ready`）
 - 控制台：`http://<host>:8900/console`（创建会话/审批/事件流/报告渲染）
 - 指标：`curl :8900/metrics`（bianque_sessions_total / bianque_approvals_total / bianque_llm_tokens_total 等）
-- 一键验收：`./scripts/e2e-acceptance.sh`（BASE 变量可指向远端；会 pkill 本机 bianque 并重置 data/，勿在生产跑）
 
 ### 5.1 一条命令部署（推荐）
 
@@ -74,7 +73,7 @@ bianque tool deploy --dir /opt/bianque --check-only
 ## 6. cluster 形态（Phase③）
 **推荐：docker compose 一键部署见 deploy/compose/README.md**（应用+PG+Redis+NATS 四容器，
 产物本机预构建、内网构建期零拉取；2026-09-18 已实弹部署 215:/opt/bianque）。
-三依赖最小参考 deploy/docker-compose.yml（PG+Redis+NATS）；
+三依赖最小参考伞仓 `../bianque/deploy/docker-compose.yml`（PG+Redis+NATS；批646 拆仓迁出）；
 systemd 同理多副本：各自 -env cluster-a/cluster-b（不同端口与 instance_id）。
 双副本下审批中断恢复与过期收敛由各副本 15s 周期扫描接手（条件迁移保证不双跑）。
 
@@ -98,14 +97,27 @@ bq_credential 全副本共享，缺省本地生成会让各副本钥匙分叉、
 跨版本 schema 变更见 CHANGELOG 迁移说明）。重启后审批中断恢复自动接管：
 已批准未核销的审批单重入执行；审批已终态的搁浅会话按 deny by default 收敛 failed。
 
-## 8. 导航页（bianque.kylin.me 根路径，批次三百三十六）
+## 8. 导航页（bianque.example.com 根路径，批次三百三十六）
 - 源码单源：`deploy/nav/`——index.html（导航页本体）、00-nav-root.conf（站点根路径精确
-  匹配片段）、jaeger.kylin.me.conf（Jaeger 子域反代 vhost）、sync-215.sh（同步脚本）。
-- 215 部署位：`/opt/1panel/www/sites/bianque.kylin.me/index/index.html`、
-  `/opt/1panel/www/sites/bianque.kylin.me/proxy/00-nav.conf`、
-  `/opt/1panel/www/conf.d/jaeger.kylin.me.conf`。**勿在主机直改**，下次同步会覆盖。
+  匹配片段）、jaeger.example.com.conf（Jaeger 子域反代 vhost）、sync-215.sh（同步脚本）。
+- 215 部署位：`/opt/1panel/www/sites/bianque.example.com/index/index.html`、
+  `/opt/1panel/www/sites/bianque.example.com/proxy/00-nav.conf`、
+  `/opt/1panel/www/conf.d/jaeger.example.com.conf`。**勿在主机直改**，下次同步会覆盖。
 - 同步：`deploy/nav/sync-215.sh`（scp 三件套 → 容器内 `nginx -t` 闸 → reload → 三路验证；
   -t 不过则现役不动）。
 - 根路径语义：`location = /` 精确匹配出静态导航页；其余路径（/console、/api、SSE）照旧
-  经 `^~ /` 反代扁鹊 app，零影响。jaeger.kylin.me 走 *.kylin.me 泛解析（HTTP 80）。
+  经 `^~ /` 反代扁鹊 app，零影响。jaeger.example.com 走 example.com 泛解析（HTTP 80）。
 - 回滚：删上述两个 conf 后 reload——根路径回到扁鹊 app 原状（匿名 401）。
+
+## 9. 按账号启停插件（用户可用面）的生效边界
+- **需要开 `auth` 才有治理意义**：auth-off（受信网络）下中间件不注入身份，`requirePerm`
+  按「匿名=运维」放行 ⇒ 任何未认证客户端都能写任意用户的 asset-scope。多用户天花板
+  场景必须启用鉴权。
+- **生效面**：真人交互会话；自动化/事件源在配置保存时按操作者判定，自动化到点/手动
+  触发时按「规则作者 + 手动触发者」判定；机器身份（`alerts:`/`automation:`/`im:`/
+  `webhook:`/`ticket:`/`openai:`/`extapi:`）无「本人」概念，不套用户作用域。
+- **链（内置工作流）不自成可勾选维度**：禁包派生禁用包内链；被禁链不可绑定/触发
+  （不再出现「链可跑、步骤被 skip」的半残报告）。
+- **知识检索**：全局禁包删缓存并清向量；用户级禁包在检索结果上过滤
+  `packs/<pack>/` 语料。`cases/`、`teams/<slug>/` 与根目录手册无包归属，不受影响。
+- **多副本吊销延迟**：角色/停用对账缓存 TTL 30s（本副本即时；跨副本最多 30s）。

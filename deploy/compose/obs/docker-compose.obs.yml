@@ -1,0 +1,226 @@
+# ── 观测面 overlay（批次三百一十三建立，批次五百九十三拆出为独立 overlay）──────────
+#
+# 用法（与主 compose **叠加**，项目名/网络/卷名沿用主文件）：
+#
+#   cd deploy/compose
+#   docker compose -f docker-compose.yml -f obs/docker-compose.obs.yml up -d
+#
+# 为什么拆出来（批次五百九十三）：观测栈日常占 ~1.5GB（Langfuse v4 要 ClickHouse
+# + Redis + MinIO + web + worker）。此前它内联在主 compose 里 ⇒ `up -d` 即拉起
+# ⇒ 2026-10-12 的 215 swap 颠簸就是被它放大（随后 compose stop 止血）。
+# 拆成 overlay 后：业务栈 `up -d` 零观测服务；需要观测时显式叠加本文件。
+#
+# 架构：bianque --OTLP(4317/4318)--> otel-collector --扇出--> Langfuse（LLM 追踪/
+#       质量/成本）└--> Jaeger（全量 span 检索）。
+#
+# 前置：复用主 compose 的 postgres（库 langfuse，DATABASE_URL 在 .env 提供）。
+# 密钥全走 .env（LANGFUSE_* 前缀，模板见 .env.example）；ClickHouse 内存闸
+# obs/clickhouse-limits.xml（多租户盒，观测面不与业务面抢内存）。
+#
+# 资源闸（deploy.resources.limits）：每容器都给上限——观测面是「可以慢、不能拖垮
+# 业务」的面，内存爆掉应该 OOM 自己而不是把宿主拖进 swap。
+
+services:
+  langfuse-clickhouse:
+    image: ${CLICKHOUSE_IMAGE:-clickhouse/clickhouse-server:25.12}
+    restart: unless-stopped
+    user: "101:101"
+    environment:
+      CLICKHOUSE_DB: default
+      CLICKHOUSE_USER: langfuse
+      CLICKHOUSE_PASSWORD: ${LANGFUSE_CLICKHOUSE_PASSWORD:?请在 .env 提供 LANGFUSE_CLICKHOUSE_PASSWORD}
+    volumes:
+      - langfuse_clickhouse_data:/var/lib/clickhouse
+      - langfuse_clickhouse_logs:/var/log/clickhouse-server
+      - ./obs/clickhouse-limits.xml:/etc/clickhouse-server/config.d/limits.xml:ro
+    healthcheck:
+      test: wget --no-verbose --tries=1 --spider http://localhost:8123/ping || exit 1
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    deploy:
+      resources:
+        limits:
+          cpus: "1.0"
+          memory: 768M
+
+  langfuse-redis:
+    image: ${REDIS_IMAGE:-redis:7-alpine}
+    restart: unless-stopped
+    command: >
+      --requirepass ${LANGFUSE_REDIS_AUTH:?请在 .env 提供 LANGFUSE_REDIS_AUTH}
+      --maxmemory 128mb --maxmemory-policy noeviction
+    volumes:
+      - langfuse_redis_data:/data
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli -a \"$$LANGFUSE_REDIS_AUTH\" ping | grep -q PONG"]
+      interval: 3s
+      timeout: 5s
+      retries: 10
+    environment:
+      LANGFUSE_REDIS_AUTH: ${LANGFUSE_REDIS_AUTH:?请在 .env 提供 LANGFUSE_REDIS_AUTH}
+    deploy:
+      resources:
+        limits:
+          cpus: "0.5"
+          memory: 192M
+
+  # ⚠️ 镜像现实（2026-11-17 实测）：官方 minio/minio 已从 Docker Hub 下架
+  # （https://hub.docker.com/v2/repositories/minio/minio/ → 404），215 上那份是
+  # 存量缓存。本仓改用社区延续镜像 pgsty/minio（同二进制、同 env/CLI，tag 带日期，
+  # 支持 amd64/arm64）。内网离线部署可覆盖 MINIO_IMAGE 指向本地已有镜像。
+  langfuse-minio:
+    image: ${MINIO_IMAGE:-pgsty/minio:RELEASE.2026-08-04T00-00-00Z}
+    restart: unless-stopped
+    entrypoint: sh
+    command: -c 'mkdir -p /data/langfuse && exec minio server --address ":9000" --console-address ":9001" /data'
+    environment:
+      MINIO_ROOT_USER: ${LANGFUSE_S3_ACCESS_KEY_ID:?请在 .env 提供 LANGFUSE_S3_ACCESS_KEY_ID}
+      MINIO_ROOT_PASSWORD: ${LANGFUSE_S3_SECRET_ACCESS_KEY:?请在 .env 提供 LANGFUSE_S3_SECRET_ACCESS_KEY}
+    volumes:
+      - langfuse_minio_data:/data
+    healthcheck:
+      test: ["CMD-SHELL", "timeout 2 bash -c ':> /dev/tcp/127.0.0.1/9000' || exit 1"]
+      interval: 3s
+      timeout: 5s
+      retries: 20
+    deploy:
+      resources:
+        limits:
+          cpus: "0.5"
+          memory: 256M
+
+  langfuse-web:
+    image: ${LANGFUSE_IMAGE:-docker.langfuse.com/langfuse/langfuse:4}
+    restart: unless-stopped
+    ports:
+      # 绑定面可覆盖：生产缺省全接口（内网 UI 访问），本机验证建议 LANGFUSE_BIND=127.0.0.1。
+      - "${LANGFUSE_BIND:-0.0.0.0}:${LANGFUSE_PORT:-3210}:3000"
+    environment: &langfuse-env
+      # 缺省 localhost 只对「本机浏览器直连」成立；生产必须在 .env 显式设成
+      # 用户实际访问的 URL（http://<host>:<port>），否则登录回调会跳错地址。
+      NEXTAUTH_URL: ${LANGFUSE_PUBLIC_URL:-http://localhost:3210}
+      HOSTNAME: 0.0.0.0
+      NEXTAUTH_SECRET: ${LANGFUSE_NEXTAUTH_SECRET:?请在 .env 提供 LANGFUSE_NEXTAUTH_SECRET}
+      SALT: ${LANGFUSE_SALT:?请在 .env 提供 LANGFUSE_SALT}
+      ENCRYPTION_KEY: ${LANGFUSE_ENCRYPTION_KEY:?请在 .env 提供 LANGFUSE_ENCRYPTION_KEY}
+      DATABASE_URL: ${LANGFUSE_DATABASE_URL:?请在 .env 提供 LANGFUSE_DATABASE_URL}
+      TELEMETRY_ENABLED: "false"
+      CLICKHOUSE_MIGRATION_URL: clickhouse://langfuse-clickhouse:9000
+      CLICKHOUSE_URL: http://langfuse-clickhouse:8123
+      CLICKHOUSE_USER: langfuse
+      CLICKHOUSE_PASSWORD: ${LANGFUSE_CLICKHOUSE_PASSWORD:?请在 .env 提供 LANGFUSE_CLICKHOUSE_PASSWORD}
+      CLICKHOUSE_CLUSTER_ENABLED: "false"
+      REDIS_HOST: langfuse-redis
+      REDIS_PORT: "6379"
+      REDIS_AUTH: ${LANGFUSE_REDIS_AUTH:?请在 .env 提供 LANGFUSE_REDIS_AUTH}
+      LANGFUSE_S3_EVENT_UPLOAD_BUCKET: langfuse
+      LANGFUSE_S3_EVENT_UPLOAD_REGION: auto
+      LANGFUSE_S3_EVENT_UPLOAD_ACCESS_KEY_ID: ${LANGFUSE_S3_ACCESS_KEY_ID:?请在 .env 提供 LANGFUSE_S3_ACCESS_KEY_ID}
+      LANGFUSE_S3_EVENT_UPLOAD_SECRET_ACCESS_KEY: ${LANGFUSE_S3_SECRET_ACCESS_KEY:?请在 .env 提供 LANGFUSE_S3_SECRET_ACCESS_KEY}
+      LANGFUSE_S3_EVENT_UPLOAD_ENDPOINT: http://langfuse-minio:9000
+      LANGFUSE_S3_EVENT_UPLOAD_FORCE_PATH_STYLE: "true"
+      LANGFUSE_S3_EVENT_UPLOAD_PREFIX: events/
+      LANGFUSE_S3_MEDIA_UPLOAD_BUCKET: langfuse
+      LANGFUSE_S3_MEDIA_UPLOAD_REGION: auto
+      LANGFUSE_S3_MEDIA_UPLOAD_ACCESS_KEY_ID: ${LANGFUSE_S3_ACCESS_KEY_ID:?请在 .env 提供 LANGFUSE_S3_ACCESS_KEY_ID}
+      LANGFUSE_S3_MEDIA_UPLOAD_SECRET_ACCESS_KEY: ${LANGFUSE_S3_SECRET_ACCESS_KEY:?请在 .env 提供 LANGFUSE_S3_SECRET_ACCESS_KEY}
+      LANGFUSE_S3_MEDIA_UPLOAD_ENDPOINT: http://langfuse-minio:9000
+      LANGFUSE_S3_MEDIA_UPLOAD_INTERNAL_ENDPOINT: http://langfuse-minio:9000
+      LANGFUSE_S3_MEDIA_UPLOAD_FORCE_PATH_STYLE: "true"
+      LANGFUSE_S3_MEDIA_UPLOAD_PREFIX: media/
+      LANGFUSE_S3_BATCH_EXPORT_ENABLED: "false"
+      LANGFUSE_INIT_ORG_ID: org-bianque
+      LANGFUSE_INIT_ORG_NAME: bianque
+      LANGFUSE_INIT_PROJECT_ID: proj-bianque-llm
+      LANGFUSE_INIT_PROJECT_NAME: bianque-llm
+      LANGFUSE_INIT_PROJECT_PUBLIC_KEY: ${LANGFUSE_PK:?请在 .env 提供 LANGFUSE_PK}
+      LANGFUSE_INIT_PROJECT_SECRET_KEY: ${LANGFUSE_SK:?请在 .env 提供 LANGFUSE_SK}
+      LANGFUSE_INIT_USER_EMAIL: ${LANGFUSE_INIT_USER_EMAIL:?请在 .env 提供 LANGFUSE_INIT_USER_EMAIL}
+      LANGFUSE_INIT_USER_NAME: ${LANGFUSE_INIT_USER_NAME:-admin}
+      LANGFUSE_INIT_USER_PASSWORD: ${LANGFUSE_INIT_USER_PASSWORD:?请在 .env 提供 LANGFUSE_INIT_USER_PASSWORD}
+    depends_on:
+      langfuse-clickhouse:
+        condition: service_healthy
+      langfuse-redis:
+        condition: service_healthy
+      langfuse-minio:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:3000/api/public/health || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+      start_period: 60s
+    deploy:
+      resources:
+        limits:
+          cpus: "1.0"
+          memory: 768M
+
+  langfuse-worker:
+    image: ${LANGFUSE_WORKER_IMAGE:-docker.langfuse.com/langfuse/langfuse-worker:4}
+    restart: unless-stopped
+    environment: *langfuse-env
+    depends_on:
+      langfuse-web:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "timeout 2 bash -c ':> /dev/tcp/127.0.0.1/3030' || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+      start_period: 30s
+    deploy:
+      resources:
+        limits:
+          cpus: "1.0"
+          memory: 768M
+
+  otel-collector:
+    image: ${OTELCOL_IMAGE:-otel/opentelemetry-collector-contrib:0.145.0}
+    restart: unless-stopped
+    command: ["--config=/etc/otelcol/config.yaml"]
+    environment:
+      LANGFUSE_AUTH: Basic ${LANGFUSE_AUTH_B64:?请在 .env 提供 LANGFUSE_AUTH_B64}
+    volumes:
+      - ./obs/otel-collector-config.yaml:/etc/otelcol/config.yaml:ro
+    ports:
+      # 只绑宿主本地：bianque 走容器网络直连 collector 服务名，不需要对外。
+      - "127.0.0.1:4317:4317"
+      - "127.0.0.1:4318:4318"
+    depends_on:
+      langfuse-web:
+        condition: service_healthy
+    deploy:
+      resources:
+        limits:
+          cpus: "0.5"
+          memory: 256M
+
+  jaeger:
+    # ⚠️ tag 形态是 1.76.0（不是 1.76/1.72）——批次三百一十三 实测 1.72 不存在。
+    image: ${JAEGER_IMAGE:-jaegertracing/all-in-one:1.76.0}
+    restart: unless-stopped
+    environment:
+      COLLECTOR_OTLP_ENABLED: "true"
+    ports:
+      - "127.0.0.1:16686:16686"
+    depends_on:
+      otel-collector:
+        condition: service_started
+    deploy:
+      resources:
+        limits:
+          cpus: "0.5"
+          memory: 256M
+
+volumes:
+  langfuse_clickhouse_data:
+    driver: local
+  langfuse_clickhouse_logs:
+    driver: local
+  langfuse_redis_data:
+    driver: local
+  langfuse_minio_data:
+    driver: local

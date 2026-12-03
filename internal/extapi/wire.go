@@ -111,13 +111,16 @@ type AnswerView struct {
 	ElapsedMS int64 `json:"elapsed_ms,omitempty"`
 	// TimedOut true=等待超时（轮次仍在跑，调用方可用 run_id 继续看）。
 	TimedOut bool `json:"timed_out,omitempty"`
+	// Note 附注（如「卡在审批闸，追问已排队」）：**给调用方看的人话**，
+	// 解释「为什么这轮没有新答复」。空=无附注。
+	Note string `json:"note,omitempty"`
 }
 
 // EventFrame 事件流帧（SSE data 载荷）。
 type EventFrame struct {
 	// Type 事件类型（turn_started/text_delta/report_delta/step_finished/turn_ended…）。
 	Type string `json:"type"`
-	// Text 文本增量（text_delta/report_delta）。
+	// Text 文本增量（text_delta/report_delta；`?body=report` 时只发 report_delta）。
 	Text string `json:"text,omitempty"`
 	// Status 终态名（turn_ended）。
 	Status string `json:"status,omitempty"`

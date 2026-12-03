@@ -473,7 +473,7 @@ func TestReadonlyHandlerNumericTimeout(t *testing.T) {
 
 func TestReadonlyHandlerTruncation(t *testing.T) {
 	var b strings.Builder
-	for range 600 {
+	for i := 0; i < 600; i++ {
 		b.WriteString("line-xxxxxxxxxxxx\n")
 	}
 	b.WriteString("__BQ_RC_0\n")

@@ -1,4 +1,4 @@
-// Package llm 组装 LLM 模型链：缺省快链 + 强模型前缀链（PHASE1_PLAN §2 决策 6）。
+// Package llm 组装 LLM 模型链：缺省快链 + 强模型前缀链（Phase① §2 决策 6）。
 // 选链语义对齐 agentkit llm.StageRouter（精确/最长前缀/缺省链）；因 agentrun 直用
 // eino BaseChatModel（无 ctx stage 注入），这里按 agent slug 显式选链，接口形态保持一致。
 //
@@ -10,18 +10,17 @@ package llm
 import (
 	"context"
 	"fmt"
-	ekitsyncx "github.com/oekit/concurrency/syncx"
 	"os"
-	"slices"
+	"sort"
 	"strings"
 	"sync/atomic"
 	"time"
 
 	einomodel "github.com/cloudwego/eino/components/model"
 
-	agentkitllm "github.com/oagentkit/llm"
-
 	"git.enjoye.top/enjoydream/bianque/internal/conf"
+	agentkitllm "github.com/oagentkit/llm"
+	agentkitwrap "github.com/oagentkit/llm/wrap"
 )
 
 // MockEnv 开关：置 "1" 时全链走 mock 桩（测试/演示，不花钱）。
@@ -120,7 +119,8 @@ func BuildRoleModelRouter(ctx context.Context, base conf.LLMConfig, fast, deep, 
 		return atomicRouterState(&routerState{def: NewMockChatModel(), defName: "mock-model", judgeSlug: JudgeSlug, mock: true}), nil
 	}
 
-	gate := ekitsyncx.NewKeyedGate(base.CallConcurrency) // 0=不限（直通）；按模型名限在飞（批次四十四）
+	gate := NewKeyedGate(base.CallConcurrency)       // 0=不限（直通）；按模型名限在飞（批次四十四）
+	rpm := newRPMStore(base.RPMLimit, base.RPMBurst) // nil=不限直通（批739c：nil=链上无此层）
 
 	build := func(spec RoleSpec, modelName string) (einomodel.BaseChatModel, error) {
 		p, err := agentkitllm.NewOpenAIProvider(ctx, agentkitllm.OpenAIProviderConfig{
@@ -135,8 +135,10 @@ func BuildRoleModelRouter(ctx context.Context, base conf.LLMConfig, fast, deep, 
 			return nil, err
 		}
 		// 并发治理最内层包装（限的是真实端点在飞调用；failover 切备后备模型按自身
-		// 模型名另计额度）。
-		return NewGovernorModel(p.Model(), modelName, gate), nil
+		// 模型名另计额度）。工具参数规范化（批711 D14）贴 provider 内侧——出站历史
+		// 的最后一跳，loop/agentrun 全链必经（空/截断/非对象 arguments 在此收敛为
+		// "{}"，防网关 400 毒丸历史）。
+		return withRPM(agentkitwrap.NewGovernorModel(NewToolArgsModel(p.Model()), modelName, gate), modelName, rpm), nil
 	}
 
 	// wrapFailover 主模型 + 备份模型 failover 装饰（fallback 未配置/同名=原样返回）。
@@ -290,7 +292,8 @@ func BuildSpecChain(ctx context.Context, base conf.LLMConfig, spec RoleSpec) (ei
 	if !spec.usable() {
 		return nil, "", fmt.Errorf("档案档位不可用（缺模型名或密钥）")
 	}
-	gate := ekitsyncx.NewKeyedGate(base.CallConcurrency)
+	gate := NewKeyedGate(base.CallConcurrency)
+	rpm := newRPMStore(base.RPMLimit, base.RPMBurst) // nil=不限直通（批739c）
 	build := func(modelName string) (einomodel.BaseChatModel, error) {
 		p, err := agentkitllm.NewOpenAIProvider(ctx, agentkitllm.OpenAIProviderConfig{
 			BaseURL: spec.BaseURL, APIKey: spec.APIKey, Model: modelName,
@@ -299,7 +302,8 @@ func BuildSpecChain(ctx context.Context, base conf.LLMConfig, spec RoleSpec) (ei
 		if err != nil {
 			return nil, err
 		}
-		return NewGovernorModel(p.Model(), modelName, gate), nil
+		// 工具参数规范化（批711 D14）同主链：贴 provider 内侧，出站最后一跳。
+		return withRPM(agentkitwrap.NewGovernorModel(NewToolArgsModel(p.Model()), modelName, gate), modelName, rpm), nil
 	}
 	primary, err := build(spec.Model)
 	if err != nil {
@@ -458,7 +462,7 @@ func (r *ModelRouter) ProfileNames() []string {
 	for k := range st.profiles {
 		out = append(out, k)
 	}
-	slices.Sort(out)
+	sort.Strings(out)
 	return out
 }
 

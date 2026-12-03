@@ -146,7 +146,7 @@ func TestEventNotificationColumnMarkers(t *testing.T) {
 // 判据 4：反馈列表新→旧 + limit 回落钳制。
 func TestListFeedbackOrderAndClamp(t *testing.T) {
 	db, ctx := repoFixture(t)
-	for range 3 {
+	for i := 0; i < 3; i++ {
 		if err := CreateFeedback(ctx, db, &model.Feedback{
 			SessionID: "s1", Kind: "helpful", Comment: "很好",
 		}); err != nil {

@@ -14,7 +14,7 @@ import (
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
 	"git.enjoye.top/enjoydream/bianque/internal/service/common"
 	"github.com/oagentkit/textx/textutil"
-	"github.com/yi-nology/agent-harness/eventbus"
+	"github.com/yi-nology/goagent-kernel/eventbus"
 )
 
 // suggestCronHint 建议卡预填的排期（每天 09:00，本地时区；用户可在抽屉改）。

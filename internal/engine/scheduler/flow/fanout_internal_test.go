@@ -7,13 +7,11 @@ package flow
 
 import (
 	"context"
+	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
 	"testing"
 
-	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
-
-	"github.com/yi-nology/agent-harness/protocol"
-
 	"git.enjoye.top/enjoydream/bianque/internal/model"
+	"github.com/yi-nology/goagent-kernel/protocol"
 )
 
 func TestRunFanoutChildRecoversPanic(t *testing.T) {

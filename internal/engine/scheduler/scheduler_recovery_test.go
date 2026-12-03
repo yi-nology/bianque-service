@@ -8,10 +8,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/yi-nology/agent-harness/protocol"
-
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
+	"github.com/yi-nology/goagent-kernel/protocol"
 )
 
 func recoveryFixture(t *testing.T, f fixture, tokenUsed bool) *model.Approval {
@@ -46,7 +45,7 @@ func recoveryFixture(t *testing.T, f fixture, tokenUsed bool) *model.Approval {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if ok, err := f.gate.Decide(context.Background(), aid, "approved", "tester", "", ""); err != nil || !ok {
+	if ok, err := f.gate.Decide(context.Background(), aid, "approved", "tester", "", "", nil); err != nil || !ok {
 		t.Fatalf("批准失败: ok=%v err=%v", ok, err)
 	}
 	if tokenUsed {

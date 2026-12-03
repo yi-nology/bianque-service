@@ -1,20 +1,12 @@
 // repo_auditlog 管理操作审计数据访问（批次二百六十六）：哈希链追加、分页查询、
-// 链校验扫描、保留期清扫与外发游标。
-//
-// 链哈希的 canonical 单源已下沉到 github.com/oekit/pkg/auditchain（本仓曾自搓
-// 一份同型实现：\x1f 分隔 + sha256 hex + 创世锚 + 首个断点即停）。现由
-// auditChain 这一个 *Chain 实例承载字段序定义——写入方（AppendAuditLog）与
-// 校验方（VerifyAuditChain）共享同一实例即共享同一 canonical，任何一方私改
-// 字段序即全链假断。
-//
-// 留在本仓的是**存储方言件**：gorm 咨询锁（pg_advisory_xact_lock）/ busyRetry
-// / 追加事务 / 批量扫描游标——这些是 PG 与 SQLite 的读写方言，纯计算内核
-// auditchain 不做 IO（零存储假设），故方言件留在宿主。
+// 链校验扫描、保留期清扫与外发游标。链哈希的 canonical 单源在 AuditCanonical——
+// 写入方（AppendAuditLog）与校验方（VerifyAuditChain）必须用同一函数，任何一方
+// 私改字段序即全链假断。
 package repo
 
 import (
 	"context"
-	"fmt"
+	"io"
 	"strconv"
 	"time"
 
@@ -24,25 +16,16 @@ import (
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 )
 
-// AuditGenesisHash 创世链锚（首行 PrevHash）。值与 auditchain.GenesisHash 逐字
-// 相同——存量行的 PrevHash 是旧值，改动即全链假断。
+// AuditGenesisHash 创世链锚（首行 PrevHash；值单源 = pkg/auditchain.GenesisHash，
+// pkg#481 下沉后批次五百六十九收编）。
 const AuditGenesisHash = auditchain.GenesisHash
 
-// auditChainLockKey PG 事务级咨询锁键（多副本并发追加串行化；sqlite 天然单写者不用）。
-// 取值任意固定 int64，仅本表使用——与其他咨询锁用户无键冲突即可。
-const auditChainLockKey int64 = 20261010
-
-// auditChain 审计链内核（字段序单源）。零可变状态，可并发使用。
-//
-// canonical 字段序（**不可改**：改了历史行哈希重算必全断）：
-// ID / Ts(纳秒) / Actor / Role / Action / ResourceType / ResourceID / IP /
-// Detail / PrevHash，以 \x1f 分隔。Ts 必须先归一（UTC+微秒截断，见
-// NormalizeAuditTs）再入链——PG timestamptz 精度上限微秒，纳秒入哈希则读回
-// 校验必假断。Detail 用落库原文字节（text 列保序）。
+// auditChain 链内核（canonical 字段序钉成一个值：写入方与校验方共享同一实例即
+// 共享同一 canonical——pkg/auditchain 的「字段序宿主单源」纪律执行点）。
 var auditChain = mustAuditChain()
 
-func mustAuditChain() *auditchain.Chain[model.AuditLog] {
-	chain, err := auditchain.NewChain(func(row model.AuditLog) []string {
+func mustAuditChain() *auditchain.Chain[*model.AuditLog] {
+	c, err := auditchain.NewChain(func(row *model.AuditLog) []string {
 		return []string{
 			strconv.FormatUint(row.ID, 10),
 			strconv.FormatInt(row.Ts.UnixNano(), 10),
@@ -52,20 +35,23 @@ func mustAuditChain() *auditchain.Chain[model.AuditLog] {
 		}
 	})
 	if err != nil {
-		// canonical 函数是字面量，不可能为 nil ⇒ 到这里就是构造期缺陷，
-		// 直接 panic 让它在启动时炸，而不是让第一条审计行默默用错口径。
-		panic("repo: auditChain 构造失败: " + err.Error())
+		panic("repo: 审计链 canonical 函数非法: " + err.Error())
 	}
-	return chain
+	return c
 }
 
-// AuditCanonical 行哈希的规范化字节串（单源）：委托 auditChain 实例产出。
+// auditChainLockKey PG 事务级咨询锁键（多副本并发追加串行化；sqlite 天然单写者不用）。
+// 取值任意固定 int64，仅本表使用——与其他咨询锁用户无键冲突即可。
+const auditChainLockKey int64 = 20261010
+
+// AuditCanonical 行哈希的规范化字节串（单源）：字段以 \x1f 分隔，顺序固定。
+// Ts 必须先归一（UTC+微秒截断，见 NormalizeAuditTs）再入链——PG timestamptz 精度
+// 上限微秒，纳秒入哈希则读回校验必假断。Detail 用落库原文字节（text 列保序）。
 func AuditCanonical(row *model.AuditLog) string {
-	return auditChain.Canonicalize(*row)
+	return auditChain.Canonicalize(row)
 }
 
-// AuditHashOf canonical 串 → 链哈希（sha256 hex）。委托 auditchain——
-// 值与本仓旧实现逐字相同（sha256 hex），存量链校验不受影响。
+// AuditHashOf canonical 串 → 链哈希（sha256 hex）。
 func AuditHashOf(canonical string) string {
 	return auditchain.Hash(canonical)
 }
@@ -162,76 +148,77 @@ type AuditVerifyResult struct {
 	Reason        string `json:"reason,omitempty"`
 }
 
-// VerifyAuditChain 从链头（或 fromID 之后）逐行重算哈希并核对前后链接。
-// 锚定语义三档：
-//   - fromID==0 且 anchorGenesis：首行必须衔接创世锚（未开保留清扫的部署=完整证明）；
-//   - fromID==0 且 !anchorGenesis：首行只查自洽不查前链（保留清扫截断链头的部署，
-//     头行截断本身不可由本地链证明——防截断靠外发 SIEM 侧对账，注释见 DeleteAuditLogsBefore）；
-//   - fromID>0：锚行存在则首行衔接锚行哈希，锚行已删则首行只查自洽。
+// VerifyAuditChain 链校验（走查内核 = pkg/auditchain.Verify，pkg#481 下沉后批次
+// 五百六十九收编）：行哈希重算 + 前后链接核对 + 首断点即停 + 锚定三档语义全在上游；
+// 本仓只留 DB 分批行源适配（大表不一次性载入）与既有 JSON 结论形态。
 //
-// 批量扫描防大表一次性载入；首个断点即停（后续行 PrevHash 全对不上，多报无益）。
+// 锚定语义（上游三档）：
+//   - fromID==0 且 anchorGenesis：首行衔接创世锚（未开保留清扫的部署=完整证明）；
+//   - fromID==0 且 !anchorGenesis：WithUnanchoredHead——首行只查自洽（保留清扫截断
+//     链头的部署；头行截断不可由本地链证明，防截断靠外发 SIEM 对账，见 DeleteAuditLogsBefore）；
+//   - fromID>0：锚行存在则 WithAnchor(锚行哈希)，锚行已删则 WithUnanchoredHead。
 func VerifyAuditChain(ctx context.Context, db *gorm.DB, fromID uint64, anchorGenesis bool) (AuditVerifyResult, error) {
-	const batch = 500
-	res := AuditVerifyResult{OK: true}
-	prevHash := ""
-	checkLink := anchorGenesis && fromID == 0
-	if fromID > 0 {
+	var opts []auditchain.VerifyOption
+	cursor := fromID
+	switch {
+	case fromID > 0:
 		var anchor model.AuditLog
 		err := db.WithContext(ctx).Where("id = ?", fromID).First(&anchor).Error
 		switch err {
 		case nil:
-			prevHash = anchor.Hash
-			checkLink = true
+			opts = append(opts, auditchain.WithAnchor(anchor.Hash))
 		case gorm.ErrRecordNotFound:
-			checkLink = false
+			opts = append(opts, auditchain.WithUnanchoredHead())
 		default:
-			return res, err
+			return AuditVerifyResult{OK: true}, err
+		}
+	case !anchorGenesis:
+		opts = append(opts, auditchain.WithUnanchoredHead())
+	}
+	res, err := auditchain.Verify(&auditRowSource{ctx: ctx, db: db, cursor: cursor}, opts...)
+	out := AuditVerifyResult{OK: res.OK, Checked: res.Checked, Reason: res.Reason}
+	if res.FirstBrokenID != "" {
+		if id, perr := strconv.ParseUint(res.FirstBrokenID, 10, 64); perr == nil {
+			out.FirstBrokenID = id
 		}
 	}
-	cursor := fromID
-	for {
-		var rows []model.AuditLog
-		q := db.WithContext(ctx).Where("id > ?", cursor).Order("id ASC").Limit(batch)
-		if err := q.Find(&rows).Error; err != nil {
-			return res, err
-		}
-		if len(rows) == 0 {
-			return res, nil
-		}
-		for i := range rows {
-			row := &rows[i]
-			res.Checked++
-			if got := AuditHashOf(AuditCanonical(row)); got != row.Hash {
-				res.OK = false
-				res.FirstBrokenID = row.ID
-				res.Reason = "行哈希不匹配（内容被改或写入损坏）"
-				return res, nil
-			}
-			if checkLink {
-				expectPrev := prevHash
-				if expectPrev == "" {
-					expectPrev = AuditGenesisHash
-				}
-				if row.PrevHash != expectPrev {
-					res.OK = false
-					res.FirstBrokenID = row.ID
-					res.Reason = fmt.Sprintf("链衔接断裂（应指向前行 %s，实为 %s）",
-						shortHash(expectPrev), shortHash(row.PrevHash))
-					return res, nil
-				}
-			}
-			checkLink = true
-			prevHash = row.Hash
-			cursor = row.ID
-		}
+	if err != nil {
+		return out, err
 	}
+	return out, nil
 }
 
-func shortHash(h string) string {
-	if len(h) > 12 {
-		return h[:12]
+// auditRowSource DB 分批行源（auditchain.RecordSource）：按 id 升序、单批 500；
+// 行 → Record 的转换归本适配（「转换归实现」与事件尾随适配同款分工）。
+type auditRowSource struct {
+	ctx    context.Context
+	db     *gorm.DB
+	cursor uint64
+	rows   []model.AuditLog
+	idx    int
+}
+
+// Next 返回下一行（批内推进；批尽再取一批；遍历结束 io.EOF）。
+func (s *auditRowSource) Next() (auditchain.Record, error) {
+	for s.idx >= len(s.rows) {
+		var rows []model.AuditLog
+		if err := s.db.WithContext(s.ctx).Where("id > ?", s.cursor).Order("id ASC").Limit(500).Find(&rows).Error; err != nil {
+			return auditchain.Record{}, err
+		}
+		if len(rows) == 0 {
+			return auditchain.Record{}, io.EOF
+		}
+		s.rows, s.idx = rows, 0
 	}
-	return h
+	row := &s.rows[s.idx]
+	s.idx++
+	s.cursor = row.ID
+	return auditchain.Record{
+		ID:        strconv.FormatUint(row.ID, 10),
+		Canonical: AuditCanonical(row),
+		PrevHash:  row.PrevHash,
+		Hash:      row.Hash,
+	}, nil
 }
 
 // ListAuditLogsAfter 外发取批（ID 升序，游标之后）。
@@ -242,19 +229,6 @@ func ListAuditLogsAfter(ctx context.Context, db *gorm.DB, afterID uint64, limit 
 	var out []model.AuditLog
 	err := db.WithContext(ctx).Where("id > ?", afterID).Order("id ASC").Limit(limit).Find(&out).Error
 	return out, err
-}
-
-// MaxAuditID 链尾 ID（空表 0）。
-func MaxAuditID(ctx context.Context, db *gorm.DB) (uint64, error) {
-	var row model.AuditLog
-	err := db.WithContext(ctx).Order("id DESC").First(&row).Error
-	if err == gorm.ErrRecordNotFound {
-		return 0, nil
-	}
-	if err != nil {
-		return 0, err
-	}
-	return row.ID, nil
 }
 
 // DeleteAuditLogsBefore 保留期清扫（缺省永保留，仅显式配置 retention_days>0 时调用）。

@@ -1362,3 +1362,323 @@ func _knowledgeinsightsMw() []app.HandlerFunc {
 	// your code...
 	return nil
 }
+
+func _workspaceMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _readworkspacefileMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _listworkspacefilesMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _readworkspacechangeMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _listworkspacechangesMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _createexpertMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _createpackMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _assetsMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _nlassetdraftMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _liststalechainimpactsMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _getsessionsnapshotMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _marketMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _plugins0Mw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _listmarketMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _name1Mw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _installmarketpluginMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _getpluginuserconfigMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _setpluginuserconfigMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _upgrademarketpluginMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _setuserassetscopeMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _getuserassetsurfaceMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _me0Mw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _setmyassetscopeMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _getmyassetsurfaceMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _marksessionreadMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _hostsuggestMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _requirementsMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _listrequirementsMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _getrequirementboardMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _requirement_idMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _getrequirementMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _deleterequirementMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _deliverrequirementMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _linkrequirementMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _unlinkrequirementMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _updaterequirementMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _createrequirementMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _runnersMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _listrunnersMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _runner_idMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _deleterunnerMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _updaterunnerMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _createrunnerMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _runnerMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _runnerheartbeatMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _rerunsessionnodeMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _chain_idMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _savechaindraftMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _publishchainMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _rollbackchainMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _getchainversionsMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _getefficiencyreportMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _reviewMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _getknowledgereviewMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _approveknowledgereviewMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _rejectknowledgereviewMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _listknowledgereviewsMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _submitknowledgereviewMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _rsiMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _listrsitasksMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _task_idMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _getrsitaskMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _advancersitaskMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _creatersitaskMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}

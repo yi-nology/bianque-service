@@ -10,18 +10,16 @@
 package intent
 
 import (
-	"cmp"
 	"context"
 	"fmt"
 	"math"
-	"slices"
+	"sort"
 	"strings"
 	"time"
 
 	"github.com/oagentkit/rag"
 
 	"git.enjoye.top/enjoydream/bianque/internal/agents"
-	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
 	"git.enjoye.top/enjoydream/bianque/internal/metrics"
 )
 
@@ -61,10 +59,10 @@ type semScore struct {
 // 未装配/未过线/失败/显式域词让位返回 false 落后续层。各结局全量留痕（layer=semantic），
 // 观测计数 hit/miss/error/yield 四态——持续性 error 即 embedding 端点异常的告警面。
 func (r *IntentRouter) semanticRoute(ctx context.Context, lower string, en func(string) bool,
-	kwSlots contract.Slots, trace *[]contract.TraceNode) (contract.Decision, bool) {
+	kwSlots Slots, trace *[]TraceNode) (Decision, bool) {
 	face := r.semFace.Load()
 	if face == nil {
-		return contract.Decision{}, false
+		return Decision{}, false
 	}
 	lctx, cancel := context.WithTimeout(ctx, semanticTimeout)
 	defer cancel()
@@ -78,10 +76,10 @@ func (r *IntentRouter) semanticRoute(ctx context.Context, lower string, en func(
 		if err != nil {
 			detail = err.Error()
 		}
-		*trace = append(*trace, contract.TraceNode{Layer: "semantic", Label: "语义面",
+		*trace = append(*trace, TraceNode{Layer: "semantic", Label: "语义面",
 			Detail: "输入向量化失败，旁路落 LLM 面（" + detail + "）"})
 		metrics.ObserveIntentSemantic("error")
-		return contract.Decision{}, false
+		return Decision{}, false
 	}
 	input := vecs[0]
 	var hits []semScore
@@ -90,9 +88,7 @@ func (r *IntentRouter) semanticRoute(ctx context.Context, lower string, en func(
 			hits = append(hits, semScore{slug: e.slug, priority: e.priority, score: s})
 		}
 	}
-	slices.SortFunc(hits, func(a, b semScore) int {
-		return cmp.Compare(b.score, a.score)
-	})
+	sort.Slice(hits, func(i, j int) bool { return hits[i].score > hits[j].score })
 	explicitSlug, explicitKw, _ := longestDomainKeyword(r.table.Entries(), lower, en)
 	// 插拔闸门即时生效：最高分候选被禁时顺位取下一个启用条目（与 LLM 面构建期过滤不同——
 	// 语义面跨 SwapPlug 存活，闸门只能在判定时点执行）。
@@ -102,25 +98,25 @@ func (r *IntentRouter) semanticRoute(ctx context.Context, lower string, en func(
 			continue
 		}
 		// 显式域词一致性（域词短路/显式域词优先/closeLLMWin 三处同语义的第四处，
-		// 2026-10-12 sess-1012-4uv5fmqv 实弹：「Kylin Insights查询：…」被 cosine 0.66
+		// 2026-10-12 sess-1012-4uv5fmqv 实弹：「可观测平台查询：…」被 cosine 0.66
 		// 劫去 k8s-health 弹十一集群反问墙）：输入显式点名**其他**条目的 route_keyword
 		// 复合短语（rune≥4，须过否定守门；故障链统筹位例外照旧）时，embedding 近邻
 		// 不得抢跑显式点名——整个语义面让位落确定性面（LLM 面/显式域词优先层/词表层
 		// 按既有次序接管）。点名条目与语义命中同属时保持接管（省一次 LLM 分类，无劫持）。
 		if explicitSlug != "" && explicitSlug != h.slug &&
 			agents.KeywordHit(lower, explicitKw) && !r.faultChainSupremacy(lower, en, explicitSlug) {
-			*trace = append(*trace, contract.TraceNode{Layer: "semantic", Label: "语义面",
+			*trace = append(*trace, TraceNode{Layer: "semantic", Label: "语义面",
 				Detail: "显式域词「" + explicitKw + "」在场（" + explicitSlug + "），语义命中 " +
 					h.slug + " 让位落确定性面"})
 			metrics.ObserveIntentSemantic("yield")
-			return contract.Decision{}, false
+			return Decision{}, false
 		}
-		*trace = append(*trace, contract.TraceNode{Layer: "semantic", Label: "语义匹配「" + h.slug + "」",
+		*trace = append(*trace, TraceNode{Layer: "semantic", Label: "语义匹配「" + h.slug + "」",
 			Hit: true, Winner: true, Target: h.slug,
 			Detail: fmt.Sprintf("cosine=%.2f ≥ %.2f，embedding 语义层接管（省一次 LLM 分类）",
 				h.score, face.minScore)})
 		metrics.ObserveIntentSemantic("hit")
-		return contract.Decision{Priority: h.priority, Target: h.slug, WantPlan: kwSlots.PlanTrue(),
+		return Decision{Priority: h.priority, Target: h.slug, WantPlan: kwSlots.PlanTrue(),
 			Slots:  kwSlots,
 			Reason: fmt.Sprintf("embedding 语义匹配 %.2f → %s", h.score, h.slug),
 			Source: "semantic", Trace: *trace}, true
@@ -129,10 +125,10 @@ func (r *IntentRouter) semanticRoute(ctx context.Context, lower string, en func(
 	if len(hits) > 0 {
 		top = fmt.Sprintf("最高 %s %.2f", hits[0].slug, hits[0].score)
 	}
-	*trace = append(*trace, contract.TraceNode{Layer: "semantic", Label: "语义面",
+	*trace = append(*trace, TraceNode{Layer: "semantic", Label: "语义面",
 		Detail: fmt.Sprintf("无候选过线（%s < %.2f），落 LLM 面", top, face.minScore)})
 	metrics.ObserveIntentSemantic("miss")
-	return contract.Decision{}, false
+	return Decision{}, false
 }
 
 // SemanticConfusable 自混淆审计的产出条目：两 RoutingTable 条目向量近邻过阈——查询
@@ -158,9 +154,7 @@ func (r *IntentRouter) SemanticConfusables(minScore float64) []SemanticConfusabl
 			}
 		}
 	}
-	slices.SortFunc(out, func(a, b SemanticConfusable) int {
-		return cmp.Compare(b.Score, a.Score)
-	})
+	sort.Slice(out, func(i, j int) bool { return out[i].Score > out[j].Score })
 	return out
 }
 
@@ -175,7 +169,11 @@ func (r *IntentRouter) SetSemanticFace(embedder rag.Embedder, minScore float64, 
 		r.semFace.Store(nil)
 		return nil
 	}
-	if minScore <= 0 || minScore >= 1 {
+	// 阈值防御归一（批次四百七十二）：只拦**非法**区间。0 是合法值=全命中
+	//（治理显式 0 的业务语义），不能吞——旧 <=0 归一把显式 0 偷换成缺省 0.5，
+	// 是「0 兼任回落信号」的下游残留（缺省归一已在 govBase 生产者侧完成，
+	// 文件基座 0=未配=0.5 的契约不变，见 conf intent.semantic.min_score）。
+	if minScore < 0 || minScore >= 1 {
 		minScore = DefaultSemanticMinScore
 	}
 	var texts []string

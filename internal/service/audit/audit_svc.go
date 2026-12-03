@@ -1,5 +1,5 @@
-// audit_svc 管理操作审计面（批次二百六十六，企业级 P0；spec
-// docs/superpowers/specs/2026-10-10-enterprise-p0-design.md §①）。
+// audit_svc 管理操作审计面（批次二百六十六，企业级 P0；spec 2026-10-10 企业级 P0 设计
+// §①，设计档已归档 git 历史）。
 //
 // 与既有两套留痕的分工：bq_access_log=HTTP 行为面（中间件自动、30 天）；
 // bq_event=运行过程面（PublishEvent，会被 events.retention_days 清扫）；
@@ -35,7 +35,7 @@ import (
 	"git.enjoye.top/enjoydream/bianque/internal/redact"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
 	"git.enjoye.top/enjoydream/bianque/internal/service/common"
-	"github.com/yi-nology/agent-harness/pii"
+	"github.com/oekit/pkg/pii"
 )
 
 // 动作词表（单源常量；域.资源.动作 三段式，SIEM 侧按前缀路由规则）。
@@ -72,7 +72,15 @@ const (
 	AuditPluginUninstall = "plugin.uninstall"
 	AuditPluginEnable    = "plugin.enable"
 	AuditPluginDisable   = "plugin.disable"
-	AuditPluginRollback  = "plugin.rollback" // 批次四百三十八（回滚到历史版本）
+	AuditPluginRollback  = "plugin.rollback"   // 批次四百三十八（回滚到历史版本）
+	AuditPluginReconcile = "plugin.reconcile"  // 批597 boot 对账摘要（filled/refreshed 非空才发，无漂移零噪声）
+	AuditPluginConfigSet = "plugin.config_set" // 批598E：包级用户配置写入（detail 只记键名集——sensitive 值不进审计）
+
+	// 用户资产作用域（批次六百二十六）：按用户启停插件（包/专家/MCP/技能）。
+	// 两层写面分动作：管理员天花板（对他人）与本人收窄（自助）——审计查询时
+	// "谁改了我的可用面"与"我自己关了什么"是两类问题，不该合并。
+	AuditAssetScopeAdminSet = "asset_scope.admin_set" // detail 只记禁用键名集
+	AuditAssetScopeSelfSet  = "asset_scope.self_set"
 
 	AuditTeamCreate     = "team.create"
 	AuditTeamUpdate     = "team.update"
@@ -181,6 +189,12 @@ func (s *AuditSvc) Record(e AuditEntry) {
 	detail := e.Detail
 	if detail == nil {
 		detail = map[string]any{}
+	}
+	// 形状归一放在三层脱敏**之前**（kernel v0.42 pii#295）：命名 map/slice 类型与
+	// 结构体在 logredact/键名面/pii 三处都是「看不懂的形状」——不归一就会被 pii
+	// 整段红块，或让前两层静默跳过（嵌套 map[string]string 即历史盲区）。
+	if normalized, ok := redact.NormalizePayload(detail).(map[string]any); ok {
+		detail = normalized
 	}
 	redacted, _ := logredact.RedactValue(detail).(map[string]any)
 	if redacted == nil {

@@ -23,7 +23,7 @@ func TestAuxBudgetUnlimited(t *testing.T) {
 
 func TestAuxBudgetCapPerSlug(t *testing.T) {
 	b := newAuxBudgetWindow(time.Hour, 2)
-	for i := range 2 {
+	for i := 0; i < 2; i++ {
 		if !b.Allow("platform/memory-distill") {
 			t.Fatalf("第 %d 次应放行", i+1)
 		}

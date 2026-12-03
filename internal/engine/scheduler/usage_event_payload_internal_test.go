@@ -38,16 +38,14 @@ import (
 	"github.com/glebarez/sqlite"
 	"gorm.io/gorm"
 
-	ekitmetrics "github.com/oekit/metrics"
-	"github.com/yi-nology/agent-harness/eventbus"
-
-	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
 	"git.enjoye.top/enjoydream/bianque/internal/llm"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
+	ekitmetrics "github.com/oekit/metrics"
+	"github.com/yi-nology/goagent-kernel/eventbus"
 )
 
 // usageEventPayload 发一次 LLM 用量记账，回读落库的 llm_usage 事件 payload。
-func usageEventPayload(t *testing.T, pricing map[string]contract.ModelPricing, rec llm.UsageRecord) map[string]any {
+func usageEventPayload(t *testing.T, pricing map[string]ModelPricing, rec llm.UsageRecord) map[string]any {
 	t.Helper()
 	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
 	if err != nil {
@@ -55,11 +53,11 @@ func usageEventPayload(t *testing.T, pricing map[string]contract.ModelPricing, r
 	}
 	sqlDB, _ := db.DB()
 	sqlDB.SetMaxOpenConns(1)
-	if err := db.AutoMigrate(&model.Session{}, &model.Event{}); err != nil {
+	if err := db.AutoMigrate(&model.Session{}, &model.FinalizeOutbox{}, &model.Event{}); err != nil {
 		t.Fatalf("迁移失败: %v", err)
 	}
 
-	s := New(contract.Deps{DB: db, Bus: eventbus.New(), Pricing: pricing})
+	s := New(Deps{DB: db, Bus: eventbus.New(), Pricing: pricing})
 	rec.SessionID = "s-usage-cost-1"
 	s.PublishUsage(rec)
 
@@ -77,7 +75,7 @@ func usageEventPayload(t *testing.T, pricing map[string]contract.ModelPricing, r
 
 // TestPublishUsageEventPayloadCostStates 钉住事件面的三态形态。
 func TestPublishUsageEventPayloadCostStates(t *testing.T) {
-	pricing := map[string]contract.ModelPricing{
+	pricing := map[string]ModelPricing{
 		"paid-model": {InputPerM: 1, OutputPerM: 2},
 		"free-model": {InputPerM: 0, OutputPerM: 0},
 	}
@@ -128,7 +126,7 @@ func TestPublishUsageUnpricedRaisesAlertMetric(t *testing.T) {
 	const model = "unpriced-metric-probe-model"
 
 	before := unpricedCallsMetric(t, model)
-	usageEventPayload(t, map[string]contract.ModelPricing{"paid-model": {InputPerM: 1, OutputPerM: 1}},
+	usageEventPayload(t, map[string]ModelPricing{"paid-model": {InputPerM: 1, OutputPerM: 1}},
 		llm.UsageRecord{Agent: "specialists/probe", Model: model, PromptTokens: 100, CompletionTokens: 100})
 	after := unpricedCallsMetric(t, model)
 	if after != before+1 {

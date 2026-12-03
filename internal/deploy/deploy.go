@@ -27,14 +27,13 @@
 package deploy
 
 import (
-	"crypto/rand"
-	"encoding/hex"
 	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
 
+	ekituidgen "github.com/oekit/authx/uidgen"
 	"github.com/oekit/pkg/slicex"
 )
 
@@ -162,7 +161,7 @@ func splitCodeAndComment(line string) (string, string) {
 // 供「预检」用：部署前先看清哪些值还缺，而不是跑到一半才失败。
 func UnfilledPlaceholders(template string, values map[string]string) []string {
 	missing := make([]string, 0)
-	for _, line := range strings.Split(template, "\n") {
+	for line := range strings.SplitSeq(template, "\n") {
 		for _, m := range placeholdersIn(line) {
 			name := strings.TrimSuffix(strings.TrimPrefix(m, "<"), ">")
 			key := strings.TrimPrefix(name, "PLACEHOLDER_")
@@ -176,21 +175,20 @@ func UnfilledPlaceholders(template string, values map[string]string) []string {
 
 // GenerateSecret 生成 n 字节随机密钥（hex 编码）。
 //
-// 用 crypto/rand 而非 math/rand：这类值是**审批凭据 HMAC 密钥**与
-// **凭证主密钥**，它们的可预测性等于「谁都能伪造执行凭据」。
-// math/rand 的种子可预测，那是致命错误而非精度问题。
+// 随机源单源 = authx/uidgen.RandomHex（crypto/rand；批次四百七十九收编，仓后由
+// kitx 改名 authx，authx#261）：这类值是**审批凭据 HMAC 密钥**与**凭证主密钥**，
+// 可预测性等于「谁都能伪造执行凭据」。CSPRNG 拿不到时 uidgen 直接 panic 而非回落
+// ——弱密钥比不生成更危险。
 //
-// 失败即返回错误，不回落：拿不到 CSPRNG 就不能生成密钥，
-// 此时生成一个弱密钥比不生成更危险。
+// ⚠️ nBytes<=0 校验（批四百九十七）：authx（时名 kitx）v0.3.5 起 RandomHex 对非正
+// 长度**自身 panic**（kitx#50 修复——空串密钥是最危险缺省，库防线先行）⇒ 本特判
+// 从「业务校验」降为**防 panic 守卫**（库会先行 panic，此处兜底换成 error 面——
+// 调用方 plan.go 按 error 处理，panic 会绕过那层）。判据不变，职责转移。
 func GenerateSecret(nBytes int) (string, error) {
 	if nBytes <= 0 {
 		return "", fmt.Errorf("密钥字节数必须为正，实际 %d", nBytes)
 	}
-	buf := make([]byte, nBytes)
-	if _, err := rand.Read(buf); err != nil {
-		return "", fmt.Errorf("生成随机密钥失败: %w", err)
-	}
-	return hex.EncodeToString(buf), nil
+	return ekituidgen.RandomHex(nBytes), nil
 }
 
 // EnvFile 一份 .env 文件的键值。
@@ -208,7 +206,7 @@ type EnvFile struct {
 // 一个从模板复制来的值里带 `$(...)` 就会在部署机上执行。
 func ParseEnv(content string) *EnvFile {
 	env := &EnvFile{Values: map[string]string{}}
-	for _, line := range strings.Split(content, "\n") {
+	for line := range strings.SplitSeq(content, "\n") {
 		trimmed := strings.TrimSpace(line)
 		if trimmed == "" || strings.HasPrefix(trimmed, "#") {
 			continue

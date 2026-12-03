@@ -19,6 +19,7 @@ import (
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
 	"git.enjoye.top/enjoydream/bianque/internal/service/credential"
 	"git.enjoye.top/enjoydream/bianque/internal/service/identity"
+	"git.enjoye.top/enjoydream/bianque/internal/service/requirement"
 	"git.enjoye.top/enjoydream/bianque/internal/service/session"
 )
 
@@ -29,11 +30,16 @@ type TicketSourceSvc struct {
 	creds    *credentials.Store
 	tickets  *TicketSvc        // jira 原语（搜索/回写）
 	teams    *identity.TeamSvc // 团队域（批次一百零四入口平面团队化；可 nil=退化 global 语义）
+	// requirements 需求自动建档钩子（M1b 来源三通道；nil=关闭，行为与接线前逐字一致）。
+	requirements requirement.Ensurer
 	// searchIssues 等终态缝（SetSearchFn 注入；nil=生产走 tickets.SearchJiraIssues）。
 	searchFn func(ctx context.Context, tgt TicketTarget, jql string, max int) ([]JiraIssue, error)
 	// postComment 回写缝（SetPostFn 注入；nil=生产走 tickets.PostComment）。
 	postFn func(ctx context.Context, tgt TicketTarget, p TicketPayload) (string, error)
 }
+
+// SetRequirements 注入需求自动建档钩子（M1b 来源三通道；nil=关闭）。
+func (s *TicketSourceSvc) SetRequirements(r requirement.Ensurer) { s.requirements = r }
 
 // SetTeams 注入团队域（批次一百零四；组合根装配）。
 func (s *TicketSourceSvc) SetTeams(t *identity.TeamSvc) { s.teams = t }
@@ -273,6 +279,20 @@ func (s *TicketSourceSvc) pollSource(ctx context.Context, src *model.TicketSourc
 		if src.TeamID != "" {
 			if terr := repo.SetSessionTeamID(ctx, s.db, sess.SessionID, src.TeamID); terr != nil {
 				fmt.Printf("[ticket] 取单会话 %s 落团队 %s 失败: %v\n", sess.SessionID, src.TeamID, terr)
+			}
+		}
+		// 需求自动建档（M1b 来源三通道）：source_ref=工单事件身份（源+工单键，天然幂等——
+		// TicketLinkExists 去重锚已挡重投）；best-effort 不炸取单闭环。
+		if s.requirements != nil {
+			if _, _, err := s.requirements.EnsureFromSource(ctx, requirement.EnsureInput{
+				SourceType: model.ReqSourceTicket,
+				SourceRef:  fmt.Sprintf("ticket:%s:%s", src.Slug, iss.Key),
+				Title:      fmt.Sprintf("工单 %s：%s", iss.Key, iss.Summary),
+				TeamID:     src.TeamID,
+				SessionID:  sess.SessionID,
+				Creator:    model.CreatorTicket + src.Slug,
+			}); err != nil {
+				fmt.Printf("[ticket] 需求自动建档失败（issue=%s）: %v\n", iss.Key, err)
 			}
 		}
 		_ = repo.CreateTicketLink(ctx, s.db, &model.TicketLink{SourceSlug: src.Slug,

@@ -7,10 +7,16 @@
 ## 一句话
 
 ```html
-<script src="http://bianque:8990/widget.js" data-token="YOUR_TOKEN"></script>
+<script src="https://bianque.kylin.me/extapi/widget.js"
+        data-api="https://bianque.kylin.me/extapi"
+        data-token="YOUR_TOKEN"></script>
 ```
 
 挂件零构建、零依赖（一个 JS + 一份 CSS），任何宿主页面引一行即可。
+
+> 生产（215）形态：**extapi 只监听 `127.0.0.1:8990`**，对外由 1Panel nginx 反代到
+> `https://bianque.kylin.me/extapi/`（TLS 已在该站点上）⇒ **token 永不明文过网**。
+> 见下文「生产暴露形态」。
 
 ## 为什么是这个形态（缺口盘点）
 
@@ -57,6 +63,11 @@ ext_api:
 | `internal/extapi/assets/widget.js` | 挂件脚本（自包含，无第三方依赖） |
 | `internal/extapi/assets/widget.css` | 挂件样式（与控制台 `octop-tokens.css` 同源：玫瑰品牌色 / 12·18px 圆角 / 明暗双套 / 线性 SVG 图标） |
 | `internal/extapi/assets/demo.html` | 演示页（`GET /`）：看外观 + 抄嵌入片段 |
+
+> ⭐ **静态件一律免鉴权，且清单从 `assets/` 目录派生**（不手写）：挂件的样式表是
+> `<link>` 加载的（**不带 Authorization 头**）⇒ 样式表若不在免鉴权面，外部页上的挂件
+> 就是「无样式裸奔」——不报错、不 500、只是看起来很破。仓库里有结构性守卫钉住
+> （`TestAssetsHavePublicRoutes`：assets 目录里每个静态件都必须有免鉴权路由）。
 
 ### 嵌入参数（脚本标签的 data 属性，或 `window.BIANQUE_WIDGET_CONFIG`）
 
@@ -130,6 +141,63 @@ fmt.Println(ans.Answer)
 
 SDK 零第三方依赖（只用标准库），可整包拷走；事件流用 `client.Events(ctx, runID, after)`
 拿增量帧。
+
+## 生产暴露形态（215）
+
+extapi 是**独立端口的独立服务**，默认只听本机；对外由 1Panel nginx 反代到既有域名的
+子路径（不新开端口、不另购证书）：
+
+```nginx
+# /opt/1panel/www/sites/bianque.kylin.me/proxy/10-extapi.conf
+location ^~ /extapi/ {
+    proxy_pass http://10.44.129.215:8990/;   # 尾斜杠 = 剥掉 /extapi 前缀
+    proxy_set_header Host $host;
+    proxy_set_header X-Real-IP $remote_addr;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    proxy_set_header X-Forwarded-Proto $scheme;
+    proxy_http_version 1.1;
+
+    # ⭐ SSE 必须关缓冲：事件流是**增量正文**（报告正文边产出边推），
+    # nginx 默认缓冲响应 ⇒ 前端要等缓冲满/超时才看到内容 ⇒ 「流式退化成一次性」。
+    proxy_buffering off;
+    proxy_cache off;
+    proxy_read_timeout 3600s;   # 长链运行可达数分钟
+}
+```
+
+> 为什么上游写 **宿主 IP + 已发布端口**（而不是容器 IP 或 `127.0.0.1`）：
+> ① 1Panel nginx 跑在**另一个** docker 网络里 ⇒ 到本机的路径就是「宿主 IP + 已发布端口」
+> （既有 `root.conf` 反代 `10.44.129.215:8900` 正是这条）；
+> ② 容器 IP 随 recreate 变，不能写进配置文件；
+> ③ `127.0.0.1:8990` 指的是 **nginx 容器自己的**回环，宿主的回环它够不着。
+>
+> ⇒ 配套：compose 的 `bianque` 服务发布 `8990:8990`，且 `ext_api.addr` 要绑
+> `0.0.0.0:8990`（容器内绑回环则 docker 的端口转发进不去）。
+> 暴露面本身可控：数据面 `/v1/*` 全部要 Bearer token，公开的只有挂件静态件。
+>
+> **要更紧的形态**：把 `/extapi/` 反代到**主服务面**（Go 侧加一段反代到
+> `127.0.0.1:8990`）⇒ 零新增宿主端口、且挂件与控制台同源；代价是主服务面的鉴权
+> 白名单要放行 `/extapi` 前缀（那条路径由 extapi 自己的 token 鉴权）。
+
+三个要点：
+
+1. **`proxy_pass` 的尾斜杠**：`/extapi/` 前缀被剥掉 ⇒ 上游看到的仍是 `/widget.js`、
+   `/v1/...`（extapi 自己的路由不变）。
+2. **SSE 三件套**：`proxy_buffering off` + `proxy_cache off` + 长 `proxy_read_timeout`。
+   少了 buffering 这条，挂件会「能发消息但正文一次性蹦出来」。
+3. **同源优先**：挂件与 API 同在 `bianque.kylin.me` 下 ⇒ 宿主页面只要引这一个域，
+   浏览器侧无跨域问题；**只有宿主页面在别的域名**时，才需要在
+   `ext_api.allowed_origins` 登记它的 origin。
+
+### 两个引导页（谁看哪个）
+
+| 页面 | 给谁 | 地址 | 内容 |
+|---|---|---|---|
+| **接入演示页** | 接入方（拿到 token 的人） | `https://bianque.kylin.me/extapi/` | 填 token ⇒ 看挂件长什么样 ⇒ 点选工作流 ⇒ 复制**绝对 URL** 的嵌入片段 |
+| **控制台「外部接入」页** | 管理员（我们自己） | 控制台 → 设置 → 集成 → 外部接入 | 探活（这个面开没开）+ 三步向导 + 可复制的 conf 片段 / 嵌入片段 + 治理红线 |
+
+演示页的片段是**绝对地址**且随页面位置推导（挂在任意路径前缀下都成立），
+`data-api` 一并给出 ⇒ 接入方复制即用，不需要自己猜 API 基址。
 
 ## 边界与已知取舍
 

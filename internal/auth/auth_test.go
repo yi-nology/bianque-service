@@ -2,7 +2,7 @@ package auth
 
 import (
 	"context"
-	"slices"
+	"github.com/oekit/gormx/tenant"
 	"strings"
 	"testing"
 	"time"
@@ -172,7 +172,7 @@ func TestAnonymousPrefixAllow(t *testing.T) {
 
 // T5b 尾斜杠前缀回归（安全批 2026-09-22）：/api/v1/shares/ 这类自带尾斜杠的匿名
 // 前缀必须命中子路径——修复前 HasPrefix(pre+"/") 组合下分享 resolve 恒 401
-// （auth 开启才触发；215 开鉴权后分享链接全挂首日暴露）。
+// （auth 开启才触发；生产开鉴权后分享链接全挂首日暴露）。
 func TestAnonymousTrailingSlashPrefixAllow(t *testing.T) {
 	a := newAuth(t)
 	h := a.Middleware()
@@ -354,7 +354,13 @@ func TestWecomCallbackAnonymousAllow(t *testing.T) {
 func TestAnonymousPrefixesOAuthCallbacks(t *testing.T) {
 	need := []string{"/api/v1/mcp/oauth/callback", "/api/v1/credentials/oauth/callback", "/api/v1/auth/oidc/"}
 	for _, p := range need {
-		found := slices.Contains(anonymousPrefixes, p)
+		found := false
+		for _, pre := range anonymousPrefixes {
+			if p == pre {
+				found = true
+				break
+			}
+		}
 		if !found {
 			t.Fatalf("OAuth 回调豁免缺席（浏览器重定向裸 GET 必 401）: %s", p)
 		}
@@ -389,5 +395,38 @@ func TestMustChangeBlocked(t *testing.T) {
 	// 判定为假（已改过密）⇒ 不拦。
 	if a.mustChangeBlocked("bob", "/api/v1/sessions") {
 		t.Fatal("非目标账号不应拦")
+	}
+}
+
+// TestTenantCtxRules 批733：tenant 谓词 ctx 注入的五条规则（isolation 关/admin/
+// 分享主体→WithoutScope；登录→creator 桶；匿名→anonScope 桶；全无→裸 default）。
+func TestTenantCtxRules(t *testing.T) {
+	a := New(Config{Enabled: true, JWTSecret: "k", TokenTTL: time.Hour, User: "op"})
+	base := context.Background()
+	c := app.NewContext(1) // tenantCtx 读 c 上的 share claim，恒传非 nil
+
+	a.SetTenantIsolation(false)
+	if got := a.tenantCtx(base, c, "alice", RoleUser); !tenant.ScopeSkipped(got) {
+		t.Fatal("isolation 关应 WithoutScope")
+	}
+	a.SetTenantIsolation(true)
+	if got := a.tenantCtx(base, c, "alice", RoleAdmin); !tenant.ScopeSkipped(got) {
+		t.Fatal("admin 应 WithoutScope")
+	}
+	c.Set(ShareSessionContextKey, "sess-share")
+	if got := a.tenantCtx(base, c, "share-reader", RoleAnonymous); !tenant.ScopeSkipped(got) {
+		t.Fatal("分享主体应 WithoutScope")
+	}
+	c2 := app.NewContext(1)
+	if got := a.tenantCtx(base, c2, "alice", RoleUser); tenant.ScopeSkipped(got) || tenant.FromContext(got) != "alice" {
+		t.Fatalf("登录主体应进己桶: %q", tenant.FromContext(got))
+	}
+	a.SetAnonScope(func(clientID, ip string) string { return "anon:c1" })
+	if got := a.tenantCtx(base, c2, "", RoleAnonymous); tenant.ScopeSkipped(got) || tenant.FromContext(got) != "anon:c1" {
+		t.Fatalf("匿名应进 anon 桶: %q", tenant.FromContext(got))
+	}
+	a.SetAnonScope(nil)
+	if got := a.tenantCtx(base, c2, "", RoleAnonymous); tenant.ScopeSkipped(got) || tenant.FromContext(got) != tenant.Default {
+		t.Fatalf("全无应落 default 桶: %q", tenant.FromContext(got))
 	}
 }

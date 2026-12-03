@@ -30,8 +30,9 @@ import (
 	"git.enjoye.top/enjoydream/bianque/internal/service/common"
 	"git.enjoye.top/enjoydream/bianque/internal/service/identity"
 	"git.enjoye.top/enjoydream/bianque/internal/service/session"
-	"github.com/yi-nology/agent-harness/eventbus"
-	"github.com/yi-nology/agent-harness/pii"
+	"github.com/oekit/pkg/pii"
+	"github.com/yi-nology/goagent-kernel/eventbus"
+	"github.com/yi-nology/gopkg/alertroute"
 )
 
 // alertHostRe 与 session_svc.HostRe 同字符集（超集校验失败回落 localhost——告警
@@ -74,7 +75,17 @@ type AlertSvc struct {
 	corrWindow     time.Duration // 关联降噪窗口（批次九十一；0=关）
 	changeSources  []string      // 变更关联 webhook 事件源名单（空=关）
 	callbackClient *http.Client  // 轻量回写回推客户端（C1）
-	log            AlertLogger
+	// SkipOutboundGuard 跳过出站守卫——**只给回环夹具用**（与 Notifier 同款命名）；
+	// 生产恒 false：回推面拒回环正是防 DNS rebinding 的那道关。
+	SkipOutboundGuard bool
+	// callbackSweep 回推扫描的「墙钟预算 + 轮转起点」（批次五百三十三；批次五百三十五
+	// 收成 common.ScanRotation，与自动化通知补推共用同一份判据：每行自带目的地的扫描
+	// 不能靠「失败整轮止步」止损，否则一个坏地址永久饿死其余行）。
+	//
+	// 指针形态：实现单源 oekit/concurrency/scanrotation（批次五百七十），上游零值
+	// 不可用（时钟未初始化）⇒ 一律经 common.NewScanRotation 构造（构造器已初始化）。
+	callbackSweep *common.ScanRotation
+	log           AlertLogger
 }
 
 // NewAlertSvc 构造；token 空=端点 403（不裸奔）。回推客户端禁跟随重定向——重定向可把
@@ -82,6 +93,7 @@ type AlertSvc struct {
 func NewAlertSvc(db *gorm.DB, sessions *session.SessionSvc, bus *eventbus.Bus, token string, mergeWindow time.Duration, mergeMax int) *AlertSvc {
 	return &AlertSvc{db: db, sessions: sessions, bus: bus, token: token,
 		mergeWindow: mergeWindow, mergeMax: mergeMax,
+		callbackSweep:  common.NewScanRotation(0), // 预算由每轮 Begin 的 callbackSweepBudget 给（0=用 def）
 		callbackClient: egress.Callback.MustClient(&http.Client{Timeout: 5 * time.Second, CheckRedirect: common.NoRedirect})}
 }
 
@@ -113,19 +125,21 @@ func (s *AlertSvc) Webhook(ctx context.Context, in AlertInput) (*AlertWebhookRes
 	if !s.Enabled() {
 		return nil, ekiterrors.NewForbiddenError("告警 webhook 未启用（需配置 alert.webhook_token）")
 	}
-	in.Fingerprint = strings.TrimSpace(in.Fingerprint)
-	if in.Fingerprint == "" {
+	// 幂等锚点归一（实现单源 gopkg/alertroute，gopkg#9；批次五百七十一收编）：
+	// fingerprint 去空白后必填、starts_at 去空白后空值补 now（非空原样——它是精确
+	// 比对的幂等锚点，重格式化会让发送侧重投的值对不上库内行）。
+	fp, ferr := alertroute.NormalizeFingerprint(in.Fingerprint)
+	if ferr != nil {
 		return nil, ekiterrors.NewBadRequestError("fingerprint 必填（幂等锚点）")
 	}
+	in.Fingerprint = fp
 	if in.Source == "" {
 		in.Source = "unknown"
 	}
 	if in.Severity == "" {
 		in.Severity = "warning"
 	}
-	if in.StartsAt == "" {
-		in.StartsAt = time.Now().UTC().Format(time.RFC3339)
-	}
+	in.StartsAt = alertroute.NormalizeStartsAt(in.StartsAt, time.Now())
 	// 回推地址出站守卫（SSRF）：scheme 白名单 + 拒回环/链路本地（云元数据）；私网放行
 	//（内网 IM/内部回推是合法场景）。无守卫时持有 webhook_token 的告警源可让平台向
 	// 任意内网/元数据地址 POST 终态摘要。
@@ -477,24 +491,25 @@ func (s *AlertSvc) emit(sessionID, caseID string, in AlertInput, res *AlertWebho
 func composeAlertInput(in AlertInput) string {
 	labels := redactMap(in.Labels)
 	annotations := redactMap(in.Annotations)
-	b := fmt.Sprintf("【外部事件】%s：%s\n来源: %s｜指纹: %s｜开始: %s",
+	var b strings.Builder
+	fmt.Fprintf(&b, "【外部事件】%s：%s\n来源: %s｜指纹: %s｜开始: %s",
 		in.Severity, logredact.Redact(in.Title), in.Source, in.Fingerprint, in.StartsAt)
 	if len(labels) > 1 { // host 已作结构化槽位，其余 labels 随文下发
-		b += "\nlabels:"
+		b.WriteString("\nlabels:")
 		for k, v := range labels {
 			if k == "host" {
 				continue
 			}
-			b += fmt.Sprintf("\n- %s=%s", k, v)
+			fmt.Fprintf(&b, "\n- %s=%s", k, v)
 		}
 	}
 	if len(annotations) > 0 {
-		b += "\nannotations:"
+		b.WriteString("\nannotations:")
 		for k, v := range annotations {
-			b += fmt.Sprintf("\n- %s=%s", k, v)
+			fmt.Fprintf(&b, "\n- %s=%s", k, v)
 		}
 	}
-	return textutil.TruncEllipsis(b, session.MaxInputLen)
+	return textutil.TruncEllipsis(b.String(), session.MaxInputLen)
 }
 
 // alertHost labels.host 槽位提取（脏字符集回落空——host 校验失败不应拒收整条告警）。
@@ -567,24 +582,48 @@ func (s *AlertSvc) remediationOf(ctx context.Context, sessionID string) *Callbac
 	}
 }
 
+// callbackSweepBudget 单轮回推扫描的墙钟预算。缺省 20s = 扫描周期（1min）的 1/3 位点：
+// 50 行 × 8s 超时 = 400s 会把周期整个吃掉，而回推积压只会越滚越大。
+const callbackSweepBudget = 20 * time.Second
+
 // SweepCallbacks 周期扫描回推：已终态但未回推的告警行补推（background 周期调用；
 // 会话已终态才会真正发出，在途回推自等下一轮——有损不阻塞）。
+//
+// 批次五百三十三：一轮**有墙钟预算**且**轮转起点**。回推是逐行同步 POST（单行 8s 超时），
+// 存量上限 50 行 ⇒ 依赖方全线不可用时一轮可吃 400s，把 1min 的周期整个占满，下一轮更晚
+// ——「依赖故障时自伤」。这里不能像审批/身份违规补推那样失败即整轮止步：那两处是单一
+// webhook，连不上=整体不可用；本处**每行自带 callback_url**，止步会让一个坏地址永久饿死
+// 其余行。故改用「预算用尽让出本轮 + 下轮从停下的位置接着转」，并把剩余条数写进日志
+// （静默少推一步都不行）。
 func (s *AlertSvc) SweepCallbacks(ctx context.Context) {
 	rows, err := s.pendingCallbacks(ctx)
-	if err != nil {
+	if err != nil || len(rows) == 0 {
 		return
 	}
-	for i := range rows {
-		s.pushCallback(ctx, &rows[i])
+	start, deadline := s.callbackSweep.Begin(len(rows), callbackSweepBudget)
+	attempted := 0
+	for k := 0; k < len(rows); k++ {
+		if !time.Now().Before(deadline) {
+			s.warnf("告警回推本轮预算用尽：已尝试 %d/%d 条（起点 %d），其余留待下轮", attempted, len(rows), start)
+			break
+		}
+		s.pushCallback(ctx, &rows[(start+k)%len(rows)])
+		attempted++
 	}
+	s.callbackSweep.Advance(start, attempted, len(rows))
 }
 
 // pendingCallbacks 已建会话、带 callback、未回推、且会话已终态的告警行。
 func (s *AlertSvc) pendingCallbacks(ctx context.Context) ([]model.Alert, error) {
+	// Order 是批次五百三十九补的：批次五百三十三的轮转游标（callbackSweep）默认行集合
+	// 顺序**稳定**——「上一轮停在第 k 个，本轮从 k 接着转」只有在两次查询返回同一顺序时
+	// 才成立。无 ORDER BY 的 LIMIT 在 SQLite 上碰巧稳定（按 rowid），PG 不保证 ⇒ 同一轮
+	// 里既可能重复推同一行、也可能永远轮不到某些行，「多轮内覆盖全集合」这条判据
+	// 在 PG 上直接不成立。排序把轮转的前提显式钉住。
 	var rows []model.Alert
 	err := s.db.WithContext(ctx).
 		Where("callback_url <> '' AND notified_at IS NULL AND session_id <> ''").
-		Limit(50).Find(&rows).Error
+		Order("id ASC").Limit(50).Find(&rows).Error
 	return rows, err
 }
 
@@ -594,7 +633,19 @@ func (s *AlertSvc) pushCallback(ctx context.Context, row *model.Alert) {
 	defer cancel()
 	sess, err := repo.GetSession(ctx, s.db, row.SessionID)
 	if err != nil {
-		return // 会话行还没落/已清：留给下轮扫描
+		// 会话行**已不存在**（404）：回推载荷的全部内容都来自会话终态，这条回推永远无法
+		// 完成（批次五百三十九）。不收敛的话它永久留在 pending 集里，每轮白耗一份预算；
+		// 批次五百三十三的轮转让它「均匀地空转」——症状是「一条都没推出去，日志里只有
+		// 零星失败」。故落标记放弃该行并留痕。
+		//
+		// 读会话**瞬时**故障（连接/超时）不能标记：留给下轮扫描。
+		if repo.IsNotFound(err) {
+			s.warnf("告警回推的会话已不存在（落标记放弃该行，不再回推）: fingerprint=%s session=%s", row.Fingerprint, row.SessionID)
+			_ = s.db.WithContext(ctx).Model(&model.Alert{}).Where("id = ?", row.ID).
+				Update("notified_at", time.Now()).Error
+			return
+		}
+		return // 会话行还没落/读出错：留给下轮扫描
 	}
 	if !model.IsSessionTerminal(sess.Status) {
 		return // 仍在途
@@ -612,9 +663,11 @@ func (s *AlertSvc) pushCallback(ctx context.Context, row *model.Alert) {
 		return
 	}
 	// 发送前复核（存量行可能早于守卫生效；失败留痕不标记已通知，留给下轮扫描）。
-	if err := egress.Callback.Check(row.CallbackURL); err != nil {
-		s.warnf("告警回推被出站守卫拒绝 fingerprint=%s: %v", row.Fingerprint, err)
-		return
+	if !s.SkipOutboundGuard {
+		if err := egress.Callback.Check(row.CallbackURL); err != nil {
+			s.warnf("告警回推被出站守卫拒绝 fingerprint=%s: %v", row.Fingerprint, err)
+			return
+		}
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, row.CallbackURL, bytes.NewReader(buf))
 	if err != nil {

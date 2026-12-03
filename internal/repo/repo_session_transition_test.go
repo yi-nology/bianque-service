@@ -108,7 +108,7 @@ func TestClaimPendingSessionsRequiresAdmittedInput(t *testing.T) {
 
 func TestPruneOldEventsBatches(t *testing.T) {
 	db, ctx := transitionFixture(t)
-	for range 7 {
+	for i := 0; i < 7; i++ {
 		if err := InsertEvent(ctx, db, &model.Event{SessionID: "s1", Type: "x", Payload: MustPayload(nil)}); err != nil {
 			t.Fatal(err)
 		}

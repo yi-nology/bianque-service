@@ -4,9 +4,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/yi-nology/agent-harness/protocol"
-
 	"git.enjoye.top/enjoydream/bianque/internal/agents"
+	"github.com/yi-nology/goagent-kernel/protocol"
 )
 
 // ─────────────────────────────────────────────────────────────────────────────

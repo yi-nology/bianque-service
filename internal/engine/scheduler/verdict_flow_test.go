@@ -16,14 +16,12 @@ import (
 	"git.enjoye.top/enjoydream/bianque/internal/agents"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/dispatch"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler"
-	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/adjudicate"
-	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
 	"git.enjoye.top/enjoydream/bianque/internal/llm"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 )
 
 // newJudgeFixture 通用夹具 + 合议门开（缺省 fault_chain 流，可变参指定其余流键——
-// conf flows 键 ∈ fault_chain|pack_chain|patrol|healthcheck）。contract.Deps() 返回快照，
+// conf flows 键 ∈ fault_chain|pack_chain|patrol|healthcheck）。scheduler.Deps() 返回快照，
 // 改合议三字段后 Swap 回去（与 TestStepTimeoutForcesFailure 同路径）。
 func newJudgeFixture(t *testing.T, flows ...string) fixture {
 	t.Helper()
@@ -31,7 +29,7 @@ func newJudgeFixture(t *testing.T, flows ...string) fixture {
 	deps := f.sched.Deps()
 	deps.JudgeEnabled = true
 	if len(flows) == 0 {
-		flows = []string{adjudicate.FlowFaultChain}
+		flows = []string{scheduler.FlowFaultChain}
 	}
 	jf := make(map[string]bool, len(flows))
 	for _, fl := range flows {
@@ -42,11 +40,11 @@ func newJudgeFixture(t *testing.T, flows ...string) fixture {
 	return f
 }
 
-// disableJudgePlug 在 f.sched 现有 contract.Deps 快照上重建 Plugboard 停用 verdict-judge
+// disableJudgePlug 在 f.sched 现有 Deps 快照上重建 Plugboard 停用 verdict-judge
 // （照 experts 启停页同路径：all=登记 slug 全集，disabled=被禁集合）。
-func disableJudgePlug(f fixture) contract.Deps {
+func disableJudgePlug(f fixture) scheduler.Deps {
 	deps := f.sched.Deps()
-	deps.Plug = agents.NewPlugboard(deps.Reg.Slugs(), map[string]bool{adjudicate.JudgeSlug: false})
+	deps.Plug = agents.NewPlugboard(deps.Reg.Slugs(), map[string]bool{scheduler.JudgeSlug: false})
 	return deps
 }
 
@@ -67,7 +65,7 @@ func TestFaultChainJudgeRunsAndSummarizes(t *testing.T) {
 	// 专项指令带【专项诊断】标记（Task 8 Step3 注入）→ mock 走 BQ_MOCK_SPECIALIST_LOW 分支：
 	// 四个专项子环节低置信（含诚实信号「证据不足」），与日志时间线 high 报告构成置信度分裂触发门。
 	t.Setenv("BQ_MOCK_SPECIALIST_LOW", "1")
-	mustAdmit(t, f.db, sess.SessionID, "服务器负载异常波动，帮我看看是什么问题")
+	mustAdmit(t, f.db, sess.SessionID, "系统很卡，帮我看看是什么问题")
 	status, err := f.sched.HandleTask(context.Background(), sess)
 	if err != nil || status != "succeeded" {
 		t.Fatalf("故障链应成功: %s %v", status, err)
@@ -98,7 +96,7 @@ func TestFaultChainJudgeFailOpen(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv("BQ_MOCK_SPECIALIST_LOW", "1")
-	mustAdmit(t, f.db, sess.SessionID, "服务器负载异常波动，帮我看看是什么问题")
+	mustAdmit(t, f.db, sess.SessionID, "系统很卡，帮我看看是什么问题")
 	if status, err := f.sched.HandleTask(context.Background(), sess); err != nil || status != "succeeded" {
 		t.Fatalf("fail-open 下故障链应照常收敛: %s %v", status, err)
 	}
@@ -115,7 +113,7 @@ func TestFaultChainJudgeDisabledIsByteIdentical(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv("BQ_MOCK_SPECIALIST_LOW", "1")
-	mustAdmit(t, f.db, sess.SessionID, "服务器负载异常波动，帮我看看是什么问题")
+	mustAdmit(t, f.db, sess.SessionID, "系统很卡，帮我看看是什么问题")
 	if status, err := f.sched.HandleTask(context.Background(), sess); err != nil || status != "succeeded" {
 		t.Fatalf("门关时故障链应照常: %s %v", status, err)
 	}
@@ -176,7 +174,7 @@ func TestFaultChainJudgeRejectBlocksApproval(t *testing.T) {
 	sched := f.newSchedWithMock(t, m)
 	deps := sched.Deps() // newSchedWithModel 重建的调度器无合议配置，补开门（同 newJudgeFixture 路径）
 	deps.JudgeEnabled = true
-	deps.JudgeFlows = map[string]bool{adjudicate.FlowFaultChain: true}
+	deps.JudgeFlows = map[string]bool{scheduler.FlowFaultChain: true}
 	sched.Swap(deps)
 
 	sess := &model.Session{SessionID: "sess-vjrej-" + randHex(4), CaseID: "0915-vj5",
@@ -184,7 +182,7 @@ func TestFaultChainJudgeRejectBlocksApproval(t *testing.T) {
 	if err := f.db.Create(sess).Error; err != nil {
 		t.Fatal(err)
 	}
-	mustAdmit(t, f.db, sess.SessionID, "服务器负载异常波动，帮我看看是什么问题")
+	mustAdmit(t, f.db, sess.SessionID, "系统很卡，帮我看看是什么问题")
 	if status, err := sched.HandleTask(context.Background(), sess); err != nil || status != "succeeded" {
 		t.Fatalf("合议否决后会话应只读收尾成功: %s %v", status, err)
 	}
@@ -221,8 +219,8 @@ func perfChainDefs() map[string]*agents.ChainDef {
 			Graph: &agents.GraphDef{
 				Version: agents.GraphVersion,
 				Nodes: []agents.GraphNode{
-					{ID: "n1", Type: agents.GraphNodeAgent, Agent: "specialists/memory-analysis", Instruction: "【专项诊断】针对 {{input}} 做内存域专项检查"},
-					{ID: "n2", Type: agents.GraphNodeAgent, Agent: "specialists/io-analysis", Instruction: "对 {{input}} 做 IO 域协查"},
+					{ID: "n1", Type: agents.GraphNodeAgent, Agent: "specialists/memory-analysis", Instruction: "【专项诊断】针对 {{sys.input}} 做内存域专项检查"},
+					{ID: "n2", Type: agents.GraphNodeAgent, Agent: "specialists/io-analysis", Instruction: "对 {{sys.input}} 做 IO 域协查"},
 				},
 				Edges: []agents.GraphEdge{{From: "n1", To: "n2"}},
 			},

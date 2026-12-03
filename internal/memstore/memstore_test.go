@@ -384,6 +384,29 @@ func Test取不到时是哨兵(t *testing.T) {
 }
 
 // Test元数据带命名空间前缀 记忆的元数据键不能与别的域撞名。
+// Test退役哨兵翻译 宿主 repo 的 ErrMemoryAtomNotFound 必须翻成内核的
+// store.ErrNotFound，非法入参则**不得**混成 404。
+//
+// 两件事都是一个判据的两面：内核按 errors.Is(err, store.ErrNotFound) 决定 404，
+// 其余错误一律当存储故障上抛。若 repo 的哨兵裸穿过去，症状是「退役一条不存在的
+// 卡」被报成「数据库坏了」；反过来把参数错也归 not found，则「传错 id」被报成
+// 「这条卡不存在」——两者都会把排查引向错误的方向。
+func Test退役哨兵翻译(t *testing.T) {
+	ctx := context.Background()
+	db := newTestDB(t)
+	s := New(db, DefaultNamespace)
+
+	if err := s.DeprecateAtom(ctx, DefaultNamespace, "987654", time.Now().UTC()); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("作废不存在的卡应报 ErrNotFound: %v", err)
+	}
+	if err := s.SupersedeAtom(ctx, DefaultNamespace, "987654", "1"); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("退役不存在的卡应报 ErrNotFound: %v", err)
+	}
+	if err := s.SupersedeAtom(ctx, DefaultNamespace, "1", "abc"); err == nil || errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("非法继任者标识应是参数错误而不是 not found: %v", err)
+	}
+}
+
 func Test元数据带命名空间前缀(t *testing.T) {
 	ctx := context.Background()
 	db := newTestDB(t)

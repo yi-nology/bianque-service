@@ -21,7 +21,7 @@ import (
 // seedUsers 造 n 个账号（用户名 user000…）。
 func seedUsers(t *testing.T, ctx context.Context, db *gorm.DB, n int) {
 	t.Helper()
-	for i := range n {
+	for i := 0; i < n; i++ {
 		if err := db.Create(&model.User{Username: fmt.Sprintf("user%03d", i)}).Error; err != nil {
 			t.Fatal(err)
 		}

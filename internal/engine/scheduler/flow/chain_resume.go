@@ -14,19 +14,19 @@ package flow
 import (
 	"context"
 	"encoding/json"
-	"slices"
-	"strings"
-
 	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
+	"sort"
+	"strings"
 
 	"github.com/oekit/pkg/encoding"
 	"gorm.io/gorm"
 
-	"github.com/yi-nology/agent-harness/protocol"
+	"time"
 
 	"git.enjoye.top/enjoydream/bianque/internal/agents"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
+	"github.com/yi-nology/goagent-kernel/protocol"
 )
 
 // chainInputHash 断点匹配锚：原始用户输入 sha256。不可用 flowInput——它含对话历史与
@@ -98,7 +98,7 @@ func (e *Engine) loadChainResume(ctx context.Context, db *gorm.DB, sessionID,
 		}
 	}
 	if len(dropped) > 0 {
-		slices.Sort(dropped)
+		sort.Strings(dropped)
 		// 裁掉的是「锚点里有、当前链图里没有」的条目——链定义被编辑过（节点增删），
 		// chainSlug 与输入哈希都不变，故走不到上面的整体重置分支。
 		e.c.LogWarn("session=%s 链续跑锚点裁掉 %d 条已不在链图内的陈旧条目（链定义被编辑）: %s",
@@ -135,4 +135,23 @@ func (e *Engine) recordChainResume(sess *model.Session, st *contract.ChainRunSta
 // clearChainResume 链正常跑完（含人工闸门终止——重跑需重新触发，不沿用旧进度）后删锚点。
 func (e *Engine) clearChainResume(sessionID string) {
 	_ = repo.DeleteChainResume(context.Background(), e.c.Deps().DB, sessionID)
+}
+
+// recordChainNodeResult 节点产物持久（M3-C2）：链成功收尾后 bq_chain_resume 即删，
+// 节点重跑需要已完成节点的产物——另落 bq_chain_node_result（生命周期与锚点相反：
+// 成功后仍留存，供「重跑某节点、其余复用」读取）。best-effort：失败只告警，不阻断链。
+func (e *Engine) recordChainNodeResult(sess *model.Session, chainSlug, nodeID, status, ref string, rep *protocol.Report) {
+	if rep == nil || ref == "" {
+		return
+	}
+	raw, err := json.Marshal(rep)
+	if err != nil {
+		return
+	}
+	if err := repo.SaveChainNodeResult(context.Background(), e.c.Deps().DB, &model.ChainNodeResult{
+		SessionID: sess.SessionID, NodeID: nodeID, ChainSlug: chainSlug, Ref: ref,
+		Report: string(raw), Status: status, UpdatedAt: time.Now(),
+	}); err != nil {
+		e.c.LogWarn("session=%s 链节点产物落库失败（node=%s）: %v", sess.SessionID, nodeID, err)
+	}
 }

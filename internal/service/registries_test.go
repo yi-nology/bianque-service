@@ -6,15 +6,14 @@ package service
 
 import (
 	"encoding/json"
-	"reflect"
-	"testing"
-	"time"
-
 	"git.enjoye.top/enjoydream/bianque/internal/service/approval"
 	"git.enjoye.top/enjoydream/bianque/internal/service/common"
 	"git.enjoye.top/enjoydream/bianque/internal/service/identity"
 	"git.enjoye.top/enjoydream/bianque/internal/service/im"
 	"git.enjoye.top/enjoydream/bianque/internal/service/webhook"
+	"reflect"
+	"testing"
+	"time"
 
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 )
@@ -71,27 +70,27 @@ func TestExpiredFor(t *testing.T) {
 
 func TestFilterHitOps(t *testing.T) {
 	cases := []struct {
-		f    webhook.WebhookFilter
+		f    WebhookFilter
 		v    any
 		has  bool
 		want bool
 	}{
-		{webhook.WebhookFilter{Op: "eq", Value: "a"}, "a", true, true},
-		{webhook.WebhookFilter{Op: "eq", Value: "a"}, "b", true, false},
-		{webhook.WebhookFilter{Op: "eq", Value: "a"}, "a", false, false}, // 取值缺失不命中
-		{webhook.WebhookFilter{Op: "ne", Value: "a"}, "b", true, true},
-		{webhook.WebhookFilter{Op: "ne", Value: "a"}, "a", true, false},
-		{webhook.WebhookFilter{Op: "ne", Value: "a"}, nil, false, false},
-		{webhook.WebhookFilter{Op: "contains", Value: "ab"}, "xabc", true, true},
-		{webhook.WebhookFilter{Op: "contains", Value: "zz"}, "xabc", true, false},
-		{webhook.WebhookFilter{Op: "exists", Value: "true"}, nil, true, true},
-		{webhook.WebhookFilter{Op: "exists", Value: "true"}, nil, false, false},
-		{webhook.WebhookFilter{Op: "exists", Value: ""}, nil, true, true},       // 空 Value=期待存在
-		{webhook.WebhookFilter{Op: "exists", Value: "false"}, nil, false, true}, // false=期待缺失
-		{webhook.WebhookFilter{Op: "regex", Value: "^a+$"}, "aaa", true, true},
-		{webhook.WebhookFilter{Op: "regex", Value: "^a+$"}, "aab", true, false},
-		{webhook.WebhookFilter{Op: "regex", Value: "(["}, "aaa", true, false}, // 非法正则恒 false
-		{webhook.WebhookFilter{Op: "nope", Value: "a"}, "a", true, false},     // 未登记算子 deny by default
+		{WebhookFilter{Op: "eq", Value: "a"}, "a", true, true},
+		{WebhookFilter{Op: "eq", Value: "a"}, "b", true, false},
+		{WebhookFilter{Op: "eq", Value: "a"}, "a", false, false}, // 取值缺失不命中
+		{WebhookFilter{Op: "ne", Value: "a"}, "b", true, true},
+		{WebhookFilter{Op: "ne", Value: "a"}, "a", true, false},
+		{WebhookFilter{Op: "ne", Value: "a"}, nil, false, false},
+		{WebhookFilter{Op: "contains", Value: "ab"}, "xabc", true, true},
+		{WebhookFilter{Op: "contains", Value: "zz"}, "xabc", true, false},
+		{WebhookFilter{Op: "exists", Value: "true"}, nil, true, true},
+		{WebhookFilter{Op: "exists", Value: "true"}, nil, false, false},
+		{WebhookFilter{Op: "exists", Value: ""}, nil, true, true},       // 空 Value=期待存在
+		{WebhookFilter{Op: "exists", Value: "false"}, nil, false, true}, // false=期待缺失
+		{WebhookFilter{Op: "regex", Value: "^a+$"}, "aaa", true, true},
+		{WebhookFilter{Op: "regex", Value: "^a+$"}, "aab", true, false},
+		{WebhookFilter{Op: "regex", Value: "(["}, "aaa", true, false}, // 非法正则恒 false
+		{WebhookFilter{Op: "nope", Value: "a"}, "a", true, false},     // 未登记算子 deny by default
 	}
 	for _, c := range cases {
 		if got := webhook.FilterHit(c.f, c.v, c.has); got != c.want {
@@ -140,22 +139,35 @@ func TestChannelKindRegistry(t *testing.T) {
 // ── Notifier payload 策略表（notifier.go）──
 
 func TestNotifyPayloadBuilders(t *testing.T) {
-	wecom := common.NotifyPayloadBuilders["wecom"]("**md**", "tx")
-	if wecom.(map[string]any)["msgtype"] != "markdown" {
+	// 三个平台渠道的字节契约单源 = gopkg/bot（上游按线格式钉住）；本仓只验
+	// 「键名对得上 + 产物是合法 JSON」——字节级判据归上游用例。
+	decode := func(b []byte, err error) map[string]any {
+		t.Helper()
+		if err != nil {
+			t.Fatalf("builder 失败: %v", err)
+		}
+		var m map[string]any
+		if err := json.Unmarshal(b, &m); err != nil {
+			t.Fatalf("产物不是合法 JSON: %v (%s)", err, b)
+		}
+		return m
+	}
+	wecom := decode(common.NotifyPayloadBuilders["wecom"]("**md**", "tx"))
+	if wecom["msgtype"] != "markdown" {
 		t.Errorf("wecom payload 契约漂移: %v", wecom)
 	}
-	feishu := common.NotifyPayloadBuilders["feishu"]("**md**", "tx").(map[string]any)
+	feishu := decode(common.NotifyPayloadBuilders["feishu"]("**md**", "tx"))
 	if feishu["msg_type"] != "text" {
 		t.Errorf("feishu payload 契约漂移: %v", feishu)
 	}
-	raw := common.NotifyPayloadBuilders["raw"]("**md**", "tx").(map[string]any)
+	raw := decode(common.NotifyPayloadBuilders["raw"]("**md**", "tx"))
 	if raw["markdown"] != "**md**" || raw["text"] != "tx" {
 		t.Errorf("raw 透传契约漂移: %v", raw)
 	}
-	// 全部 builder 产物可 JSON 序列化（send 的硬前提）。
+	// 全部 builder 的非空产物必须合法（send 的硬前提）；空内容由上游 fail-closed。
 	for ch, build := range common.NotifyPayloadBuilders {
-		if _, err := json.Marshal(build("**md**", "tx")); err != nil {
-			t.Errorf("builder %q 产物不可序列化: %v", ch, err)
+		if _, err := build("**md**", "tx"); err != nil {
+			t.Errorf("builder %q 失败: %v", ch, err)
 		}
 	}
 }

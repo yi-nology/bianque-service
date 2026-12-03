@@ -4,10 +4,10 @@
 package overview
 
 import (
-	"cmp"
 	"context"
 	"encoding/json"
-	"slices"
+	"github.com/oekit/gormx/tenant"
+	"sort"
 	"time"
 
 	"gorm.io/gorm"
@@ -142,6 +142,13 @@ func (s *OverviewSvc) SetLLMFunc(fn func() OverviewLLM) { s.llmFn = fn }
 // （之前全量透出，普通用户可读全系统 token 用量与凭证审计记录，越权在案）。
 // days 聚合窗口（7/14/30 档位，非法值回落 7；批次一百五十八窗口化+同环比）。
 func (s *OverviewSvc) Aggregate(ctx context.Context, creator string, days int) (*Overview, error) {
+	// 批733：creator 参数即隔离事实源（空=admin 全量视角 → WithoutScope；非空 →
+	// creator 桶）。生产面 handler ctx 已由中间件注入同值——双写同值无害。
+	if creator == "" {
+		ctx = tenant.WithoutScope(ctx)
+	} else {
+		ctx = tenant.NewContext(ctx, creator)
+	}
 	days = clampWindowDays(days)
 	now := time.Now()
 	out := &Overview{LLM: s.llm, WindowDays: days}
@@ -389,6 +396,9 @@ type UsageModelRow struct {
 	PromptTokens     int64   `json:"prompt_tokens"`
 	CompletionTokens int64   `json:"completion_tokens"`
 	CostUSD          float64 `json:"cost_usd"`
+	// UnpricedCalls 未配价调用数（M5-A，llm_usage payload cost_unpriced=true）：与
+	// 「显式配 0 单价的免费模型」严格区分——未配价模型的 CostUSD 缺失不代表免费。
+	UnpricedCalls int64 `json:"unpriced_calls"`
 }
 
 // UsageReport 管理报表（daily 全量、creator/team/model 各 top 10）。
@@ -399,6 +409,8 @@ type UsageReport struct {
 	ByCreator   []UsageCreatorRow `json:"by_creator"`
 	ByTeam      []UsageTeamRow    `json:"by_team"`
 	ByModel     []UsageModelRow   `json:"by_model"`
+	// UnpricedCalls 窗口内未配价调用总数（M5-A 口径：账目缺口必须显形，不伪造 $0）。
+	UnpricedCalls int64 `json:"unpriced_calls"`
 }
 
 // UsageReport 聚合时间窗内的会话用量（按日/按 creator/按团队，源 bq_session 聚合列）与
@@ -486,14 +498,14 @@ func (s *OverviewSvc) UsageReport(ctx context.Context, days int, teamSlug string
 	for _, d := range daily {
 		rep.Daily = append(rep.Daily, *d)
 	}
-	slices.SortFunc(rep.Daily, func(a, b UsageDailyRow) int {
-		return cmp.Compare(a.Date, b.Date)
-	})
+	sort.Slice(rep.Daily, func(i, j int) bool { return rep.Daily[i].Date < rep.Daily[j].Date })
 	for _, c := range creators {
 		rep.ByCreator = append(rep.ByCreator, *c)
 	}
-	slices.SortFunc(rep.ByCreator, func(a, b UsageCreatorRow) int {
-		return cmp.Compare(b.PromptTokens+b.CompletionTokens, a.PromptTokens+a.CompletionTokens)
+	sort.Slice(rep.ByCreator, func(i, j int) bool {
+		ti := rep.ByCreator[i].PromptTokens + rep.ByCreator[i].CompletionTokens
+		tj := rep.ByCreator[j].PromptTokens + rep.ByCreator[j].CompletionTokens
+		return ti > tj
 	})
 	if len(rep.ByCreator) > 10 {
 		rep.ByCreator = rep.ByCreator[:10]
@@ -501,8 +513,10 @@ func (s *OverviewSvc) UsageReport(ctx context.Context, days int, teamSlug string
 	for _, t := range teamAgg {
 		rep.ByTeam = append(rep.ByTeam, *t)
 	}
-	slices.SortFunc(rep.ByTeam, func(a, b UsageTeamRow) int {
-		return cmp.Compare(b.PromptTokens+b.CompletionTokens, a.PromptTokens+a.CompletionTokens)
+	sort.Slice(rep.ByTeam, func(i, j int) bool {
+		ti := rep.ByTeam[i].PromptTokens + rep.ByTeam[i].CompletionTokens
+		tj := rep.ByTeam[j].PromptTokens + rep.ByTeam[j].CompletionTokens
+		return ti > tj
 	})
 	if len(rep.ByTeam) > 10 {
 		rep.ByTeam = rep.ByTeam[:10]
@@ -535,6 +549,7 @@ func (s *OverviewSvc) UsageReport(ctx context.Context, days int, teamSlug string
 			CompletionTokens int64   `json:"completion_tokens"`
 			DurationMS       int64   `json:"duration_ms"`
 			CostUSD          float64 `json:"cost_usd"`
+			CostUnpriced     bool    `json:"cost_unpriced"`
 		}
 		if json.Unmarshal(ev.Payload, &p) != nil || p.Model == "" {
 			continue
@@ -548,6 +563,10 @@ func (s *OverviewSvc) UsageReport(ctx context.Context, days int, teamSlug string
 		m.PromptTokens += p.PromptTokens
 		m.CompletionTokens += p.CompletionTokens
 		m.CostUSD += p.CostUSD
+		if p.CostUnpriced {
+			m.UnpricedCalls++
+			rep.UnpricedCalls++
+		}
 		if p.DurationMS > 0 {
 			m.AvgMS += p.DurationMS
 			durSamples[p.Model]++
@@ -559,8 +578,8 @@ func (s *OverviewSvc) UsageReport(ctx context.Context, days int, teamSlug string
 		}
 		rep.ByModel = append(rep.ByModel, *m)
 	}
-	slices.SortFunc(rep.ByModel, func(a, b UsageModelRow) int {
-		return cmp.Compare(b.Calls, a.Calls)
+	sort.Slice(rep.ByModel, func(i, j int) bool {
+		return rep.ByModel[i].Calls > rep.ByModel[j].Calls
 	})
 	if len(rep.ByModel) > 10 {
 		rep.ByModel = rep.ByModel[:10]

@@ -140,7 +140,6 @@ struct ChainDefGetView {
 struct ChainVarKeysView {
     1: map<string,list<string>> node_keys (api.json="node_keys") // 节点类型 → 可引用的产出键
     2: list<string> sys_vars   (api.json="sys_vars")   // 系统变量键（sys.*）
-    3: list<string> legacy_vars (api.json="legacy_vars") // v2 兼容占位键
 }
 
 struct ChainAlertRouteView {
@@ -175,3 +174,61 @@ struct ChainMigrateView {
     2: string spec_yaml (api.json="spec_yaml")  // 迁移后的 v3 图模型 YAML（通过时）
     3: list<string> issues (api.json="issues")  // 问题清单（空=迁移通过）
 }
+
+// StaleChainImpactView 一条「引用了未注册专家」的已启用链（存量体检项）。
+//
+// 为什么需要它（2026-10-30 生产实弹）：包级停用 = 整包跳过（专家不注册）
+// ⇒ 引用该包专家的已启用链运行期瘫（派发被 Guard 拒，not_allowed）⇒
+// 此前**零告警**，直到运行期才爆出来。本视图把「已经处于该状态」的链显性化。
+struct StaleChainImpactView {
+    1: string slug            (api.json="slug")              // 链模板 slug
+    2: string name            (api.json="name")              // 人读名
+    3: list<string> missing_experts (api.json="missing_experts") // 引用但未注册的专家
+}
+
+struct StaleChainImpactsView {
+    1: list<StaleChainImpactView> impacts (api.json="impacts") // 体检结果（空=无受影响链）
+}
+
+// ── 工作流版本（M4-B，spec §6.1）──
+//
+// 草稿保存只写修订行；发布/回滚把目标修订写回运行时读取面（template.Spec）。
+// drifted=liveHash(template.Spec) 与已发布修订哈希不等（legacy 直改/DB 手改显形）。
+struct ChainRevisionView {
+    1: i32 rev                 (api.json="rev")
+    2: string hash             (api.json="hash")
+    3: string state            (api.json="state")     // draft|published|archived
+    4: optional string note    (api.json="note")
+    5: optional string created_by (api.json="created_by")
+    6: string created_at       (api.json="created_at")
+}
+
+struct ChainVersionsView {
+    1: string chain_id         (api.json="chain_id")
+    2: i32 published_rev       (api.json="published_rev")     // 0=从未发布
+    3: string live_hash        (api.json="live_hash")
+    4: optional string published_hash (api.json="published_hash")
+    5: bool drifted            (api.json="drifted")
+    6: list<ChainRevisionView> revisions (api.json="revisions")
+}
+
+struct ChainVersionsReq {
+    1: required string chain_id (api.path="chain_id")
+}
+
+struct ChainSaveDraftReq {
+    1: required string chain_id (api.path="chain_id")
+    2: string spec_yaml         (api.json="spec_yaml")
+    3: optional string note     (api.json="note")
+}
+
+struct ChainPublishReq {
+    1: required string chain_id (api.path="chain_id")
+    2: optional i32 rev         (api.json="rev")       // 缺省=最新修订
+}
+
+struct ChainRollbackReq {
+    1: required string chain_id (api.path="chain_id")
+    2: i32 rev                  (api.json="rev")       // 必填（回滚目标）
+}
+

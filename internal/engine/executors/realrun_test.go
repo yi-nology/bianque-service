@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/yi-nology/agent-harness/protocol"
+	"github.com/yi-nology/goagent-kernel/protocol"
 
 	"github.com/cloudwego/eino/components/tool"
 	"github.com/cloudwego/eino/schema"
@@ -174,5 +174,53 @@ func TestRealRunSchemaViolation(t *testing.T) {
 	}
 	if !hasWarn {
 		t.Errorf("未发漂移告警载荷: %v", published)
+	}
+}
+
+// 部分放行（批736）：Skip 判定为真 ⇒ 步骤确定性跳过——工具零调用、evidence 标注
+// SKIPPED（不带 exit=，防 VerifyReport 假成功配对）、publish 带 skipped 标记、
+// Conclusion/Summary 如实分报「执行/跳过」。
+func TestRealRunPartialApprovalSkip(t *testing.T) {
+	plan := &protocol.Report{
+		Recommendation: &protocol.Rec{
+			Action:            protocol.ActionNone,
+			Steps:             protocol.StringList{"step-one", "step-two", "step-three"},
+			RequiresExecution: true,
+		},
+		Symptom: "检测对象：web-2。测试。",
+	}
+	var published []map[string]any
+	report, err := RealRun(context.Background(), plan, RealRunDeps{
+		Host:      "web-2",
+		ShellTool: &fakeShellTool{resp: envelope(`{"success": true, "data": {"stdout": "ok", "exit_code": 0}}`)},
+		Skip:      func(seq int) bool { return seq == 2 },
+		Publish: func(typ, level string, payload map[string]any) {
+			published = append(published, payload)
+		},
+	})
+	if err != nil {
+		t.Fatalf("期望成功，得到错误: %v", err)
+	}
+	if len(report.Evidence) != 3 {
+		t.Fatalf("应 3 条证据（2 执行+1 跳过）: %d", len(report.Evidence))
+	}
+	if !strings.Contains(report.Evidence[1].Snippet, "SKIPPED") {
+		t.Fatalf("第 2 步证据应标注 SKIPPED: %q", report.Evidence[1].Snippet)
+	}
+	if strings.Contains(report.Evidence[1].Snippet, "exit=") {
+		t.Fatalf("SKIPPED 证据不得携带 exit=（防 VerifyReport 假成功配对）: %q", report.Evidence[1].Snippet)
+	}
+	if !strings.Contains(report.Conclusion, "2 个步骤全部成功") || !strings.Contains(report.Summary, "跳过 1") {
+		t.Fatalf("结论/汇总应如实分报: %q / %q", report.Conclusion, report.Summary)
+	}
+	var skippedEvt map[string]any
+	for _, p := range published {
+		if o, ok := p["output"].(string); ok && strings.HasPrefix(o, "[skipped]") && p["seq"] == 2 {
+			skippedEvt = p
+			break
+		}
+	}
+	if skippedEvt == nil {
+		t.Fatalf("应有一发 [skipped] 事件且 seq=2: %v", published)
 	}
 }

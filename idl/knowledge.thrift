@@ -11,6 +11,7 @@ struct KnowledgeHitView {
     2: string snippet (api.json="snippet") // 命中片段（截断）
     3: double score   (api.json="score")   // 相关度（后端相关：TF-IDF 原始分 / hybrid RRF 融合分，跨后端不可横比）
     4: string heading (api.json="heading") // 命中块所属章节标题（空=文档无标题结构）
+    5: string pack    (api.json="pack")    // 包来源（packs/<pack>/ 派生；空=非包知识）
 }
 
 struct KnowledgeSearchReq {
@@ -39,17 +40,19 @@ struct KnowledgeStatusView {
     8: i64 group_count             (api.json="group_count")      // 知识组数（组键单源 internal/kbgroup，仅案例文档参与）
     9: i32 flywheel_cap            (api.json="flywheel_cap")     // 飞轮同组饱和上限（0=关闭去重）
     10: string dir                 (api.json="dir")              // 知识目录（相对工作目录）
+    11: i64 pack_docs              (api.json="pack_docs")        // 包知识文档数（packs/<pack>/ 下）
 }
 
 struct KnowledgeDocView {
     1: string name       (api.json="name")        // 文件名（含相对子目录，如 0908-abcd.md）
     2: string path       (api.json="path")        // 相对 knowledge 根（slash 形态；docs/doc/delete 的寻址键）
-    3: string source     (api.json="source")      // cases（飞轮归档，含团队归档）|manual（手册/人工）
+    3: string source     (api.json="source")      // cases（飞轮归档，含团队归档）|manual（手册/人工）|pack（包知识）
     4: string title      (api.json="title")       // 首个一级标题或首行（截 80 字）
     5: string group      (api.json="group")       // 知识组键（internal/kbgroup；空=非案例格式）
     6: i64 size_bytes    (api.json="size_bytes")
     7: i64 updated_at    (api.json="updated_at")  // unix 秒
     8: string team_slug  (api.json="team_slug")   // 团队档归属（teams/<slug>/ 路径派生，批次二百三十九；空=global 语料）
+    9: string pack       (api.json="pack")        // 包来源（source=pack 时非空）
 }
 
 struct KnowledgeDocListView {
@@ -194,4 +197,57 @@ struct KnowledgeDocPromoteView {
     2: string source       (api.json="source")        // 源案例路径
     3: i32 bytes           (api.json="bytes")         // 落盘字节数
     4: bool source_deleted (api.json="source_deleted") // 源案例是否已删
+}
+
+// ---------------------------------------------------------------------------
+// M5-D 知识审核流（慢通道）：候选 → 待审 → 批准写回 / 驳回。
+//
+// 审核对象就是知识文档本身（知识根相对路径 + 全文）；批准复用既有「写盘 + 索引」
+// 通道（与 CreateKnowledgeDoc 同语义），驳回只留审计、不触碰知识目录。
+// 飞轮治理：knowledge.review_experts 名单内专家/链的归档不直写，转候选队列。
+// 权限：提交面=任意登录用户（审的是内容，不是权限）；列表/详情/批准/驳回=admin
+// （一期先集中审核，团队长分权后置）。
+// ---------------------------------------------------------------------------
+
+struct KnowledgeReviewSubmitReq {
+    1: string doc_path (api.json="doc_path") // 目标路径（相对知识根；.md/.markdown；禁 .. 穿越）
+    2: string title    (api.json="title")    // 标题（空=取文件名）
+    3: string content  (api.json="content")  // 全文（批准时原样落盘）
+}
+
+struct KnowledgeReviewQueryReq {
+    1: i64 id (api.query="id") // 审核单 ID
+}
+
+struct KnowledgeReviewDecisionReq {
+    1: i64 id     (api.json="id")   // 审核单 ID
+    2: string note (api.json="note") // 审核意见（批准可选；驳回必填）
+}
+
+struct KnowledgeReviewListReq {
+    1: string status (api.query="status") // pending|approved|rejected|空=全部
+    2: i32 limit     (api.query="limit")  // 0=缺省 50（上限 200）
+}
+
+struct KnowledgeReviewView {
+    1: i64 id            (api.json="id")
+    2: string doc_path   (api.json="doc_path")    // 相对知识根的目标路径
+    3: string title      (api.json="title")
+    4: string status     (api.json="status")      // pending|approved|rejected
+    5: string submitted_by (api.json="submitted_by") // 提交人（flywheel=飞轮自动提交）
+    6: string reviewed_by  (api.json="reviewed_by")  // 审核人（未审=空）
+    7: string note       (api.json="note")        // 审核意见
+    8: i64 created_at    (api.json="created_at")  // unix 秒
+    9: i64 updated_at    (api.json="updated_at")  // unix 秒
+}
+
+// 详情=列表行 + 全文（列表不载荷全文：候选可能上千行）。
+struct KnowledgeReviewDetailView {
+    1: KnowledgeReviewView review (api.json="review")
+    2: string content (api.json="content") // 待写回全文
+}
+
+struct KnowledgeReviewListView {
+    1: list<KnowledgeReviewView> items (api.json="items") // created_at 降序
+    2: i32 total (api.json="total") // 当次返回条数（分页后置）
 }

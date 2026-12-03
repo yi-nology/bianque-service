@@ -3,18 +3,16 @@ package adjudicate
 // 会话级选模悬空回落（批次二百五十二，spec 2026-10-09-dialog-zcode-alignment §3）：
 // 会话存了 model_profile 但档案链已不在路由器快照（设置页删档/停用/摘密钥热换装）——
 // 编排继续按平台角色路由跑（回落是设计行为，悬空不得炸会话），但必须显形：
-// 静默换脑与 215「语义层静默关闭」同族教训（配置面变了而运行面无声=治理不可接受）。
+// 静默换脑与 生产「语义层静默关闭」同族教训（配置面变了而运行面无声=治理不可接受）。
 // 轮级一条事件（HandleTask 入口判据），payload 带落回缺省链模型名便于对照。
 
 import (
+	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
 	"strings"
 
-	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
-
-	"github.com/oagentkit/rag"
-	"github.com/yi-nology/agent-harness/eventbus"
-
 	"git.enjoye.top/enjoydream/bianque/internal/model"
+	"github.com/oagentkit/rag"
+	"github.com/yi-nology/goagent-kernel/eventbus"
 )
 
 // 裁决面子结构（god object 分解 · 第 14 簇：adjudicator 3 方法 / 三文件）。

@@ -13,54 +13,29 @@ package im
 
 import (
 	"context"
+	"errors"
 	"fmt"
-	"io"
-	"maps"
-	"slices"
+	"sort"
 	"strings"
 	"sync"
 	"time"
 
+	ekitretry "github.com/oekit/concurrency/retry"
+	"gorm.io/gorm"
+
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
-	"gorm.io/gorm"
 )
 
-// InboundMessage 统一入站模型（各通道适配器归一到此）。
-type InboundMessage struct {
-	Channel  string // 通道实例 id（lark-1 / loopback）
-	Kind     string // 通道类型（lark/loopback）
-	Subject  string // 回投目标（私聊=用户 open_id；群=群 id）
-	ChatType string // p2p | group
-	Text     string
-	Sender   string // 发送者标识（群聊诊断用；私聊=Subject）
-	MsgID    string // 通道侧消息 id（去重键）
-	// Files 群/私聊附件（批次八十五）：惰性下载——Name/Mime 随消息带，Open 由通道
-	// 适配器闭包提供（飞书 message resource 按 message_id+file_key 现取），process
-	// 阶段才消费，通道回调线程零 IO。
-	Files []InboundFile
-}
-
-// InboundFile 通道侧附件。
-type InboundFile struct {
-	Name     string
-	MimeType string
-	Open     func() (io.ReadCloser, error)
-}
+// imWaitTerminalTimeout 等会话终态上限；imPollInterval 轮询间隔。
+const (
+	imWaitTerminalTimeout = 10 * time.Minute
+	imPollInterval        = 2 * time.Second
+)
 
 // maxInboundFiles 单轮附件总量钳制（对齐附件面缺省单消息上限；超量留名弃体——
 // 防连发合并超服务侧绑定条数上限把整轮打 400）。
 const maxInboundFiles = 5
-
-// Channel 通道接口：Start 阻塞运行（ctx 取消退出），入站消息经 handler 回调；
-// Send 回投文本（缓冲合并档：一次性完整消息）。
-type Channel interface {
-	ID() string
-	Kind() string
-	Start(ctx context.Context, handler func(InboundMessage)) error
-	Send(subject, chatType, text string) error
-	Connected() bool
-}
 
 // SessionAPI 会话操作面（组合根适配 SessionSvc；Create 首轮建会话，机器身份）。
 type SessionAPI interface {
@@ -76,6 +51,12 @@ type SessionAPI interface {
 	// 无附件路径同语义。
 	CreateSessionWithFiles(entry, input, host, expert, creator, teamSlug string, files []InboundFile) (sessionID string, err error)
 	InjectInputWithFiles(sessionID, text string, files []InboundFile) error
+}
+
+// RequirementHook 需求自动建档钩子（M1b 来源三通道；消费侧窄接口，本包保持平面
+// 叶子——实现方在 service/im 适配层桥到需求域服务）。nil=关闭，行为与接线前逐字一致。
+type RequirementHook interface {
+	OnSessionFromIM(ctx context.Context, channel, msgID, teamID, sessionID string)
 }
 
 // ChannelDefaults 通道默认参数（首轮建会话用；来自通道配置）。
@@ -135,9 +116,43 @@ type chanEntry struct {
 }
 
 // Manager 通道平面：通道生命周期 + 入站处理（串行/合并/绑定/回投）。
+// IntakeGate 入口准入闸（批次五百二十五，方案 §3.2）。
+//
+// 接口放在本包、而不是让通道层依赖 internal/intake：通道只该知道「问一句能不能接」，
+// 不该知道矩阵、台账与档位——那些是治理面的事。装配为空 = 不判（存量行为逐字不变）。
+// IntakeVerdict 一次入站判定的结论。
+//
+// 为什么把事实面一起带回（而不是只回「放不放行」）：接单之后要立**授权快照**
+// （§3.3），而快照要记的正是这次判定的强度与依据——那是判定侧的产物，让调用方
+// 自己再推一遍就是第二个判定，两处必漂。
+type IntakeVerdict struct {
+	// Allow 是否接单；Reason 是拒接时的回投文案（人话 + 原因码）。
+	Allow  bool
+	Reason string
+	// LogID 台账行 id（0=没记账），供接单后回填 session_id。
+	LogID uint64
+	// Strength/Basis/Scope 授权快照的依据（判定原话，不翻译；Scope 为 JSON 快照）。
+	Strength string
+	Basis    string
+	Scope    string
+}
+
+// IntakeGate 入口准入闸。
+type IntakeGate interface {
+	// AdmitInbound 判定一条入站。
+	AdmitInbound(ctx context.Context, msg InboundMessage) IntakeVerdict
+	// OnAccepted 接单落地钩子：回填台账 session_id + 立授权快照。
+	//
+	// 为什么分成两段：判定发生在建会话**之前**（闸必须在一切副作用之前），此刻
+	// 会话 id 还不存在。两段式是事实顺序，不是设计冗余。
+	OnAccepted(ctx context.Context, v IntakeVerdict, sessionID string) error
+}
+
 type Manager struct {
 	db       *gorm.DB
 	sessions SessionAPI
+	intake   IntakeGate
+	reqHook  RequirementHook
 	defaults map[string]ChannelDefaults
 
 	mu      sync.Mutex
@@ -161,6 +176,12 @@ func NewManager(db *gorm.DB, sessions SessionAPI) *Manager {
 
 // Register 注册常驻通道（Run 前调用；defaults 为该通道建会话缺省参）。仅回环等
 // 调试件走此路径——真实通道经 Resync（批次九十三 DB 化动态生命周期）。
+// SetIntake 装配入口准入闸（nil = 不判，存量行为）。
+func (m *Manager) SetIntake(g IntakeGate) { m.intake = g }
+
+// SetRequirementHook 注入需求自动建档钩子（M1b；nil=关闭）。
+func (m *Manager) SetRequirementHook(h RequirementHook) { m.reqHook = h }
+
 func (m *Manager) Register(ch Channel, defaults ChannelDefaults) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -278,7 +299,11 @@ func (m *Manager) launch(ctx context.Context, s ChannelSpec) {
 func (m *Manager) Statuses() []ChannelStatus {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	ids := slices.Sorted(maps.Keys(m.chans))
+	ids := make([]string, 0, len(m.chans))
+	for id := range m.chans {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
 	out := make([]ChannelStatus, 0, len(ids))
 	for _, id := range ids {
 		e := m.chans[id]
@@ -408,11 +433,33 @@ func (m *Manager) process(ctx context.Context, msg InboundMessage) {
 	if ch == nil {
 		return
 	}
+	// 入口准入闸（批次五百二十五）：判在**一切副作用之前**——建会话、注入输入、
+	// 落绑定都在它后面。observe/legacy 档恒放行，只有 enforce 会在这里真的拦下。
+	var (
+		verdict    IntakeVerdict
+		hasVerdict bool
+	)
+	if m.intake != nil {
+		verdict = m.intake.AdmitInbound(ctx, msg)
+		if !verdict.Allow {
+			_ = ch.Send(msg.Subject, msg.ChatType, "未接单："+verdict.Reason)
+			return
+		}
+		hasVerdict = true
+	}
 	def := m.defaults[msg.Channel]
 	bind, err := m.resolveBinding(ctx, msg, def, model.CreatorIM+ch.Kind())
 	if err != nil {
 		_ = ch.Send(msg.Subject, msg.ChatType, "接入扁鹊失败："+err.Error())
 		return
+	}
+	// 接单落地：回填台账 + 立授权快照（§3.3）。
+	// 失败不回投：业务已经接单，治理面的断链不该变成用户看到的错误——
+	// 但也不能静默，故进 stderr（排障第一现场就是通道日志）。
+	if hasVerdict {
+		if err := m.intake.OnAccepted(ctx, verdict, bind.SessionID); err != nil {
+			fmt.Printf("[im] 接单落地失败（log=%d session=%s）: %v\n", verdict.LogID, bind.SessionID, err)
+		}
 	}
 	status, report, err := m.waitTerminal(ctx, bind.SessionID, ch, msg)
 	if err != nil {
@@ -470,6 +517,11 @@ func (m *Manager) resolveBinding(ctx context.Context, msg InboundMessage, def Ch
 	if err != nil {
 		return nil, err
 	}
+	// 需求自动建档（M1b 来源三通道）：best-effort——失败留痕不炸本轮诊断；
+	// msg.MsgID 为空（通道不给）则跳过（无稳定事件身份不做弱幂等）。
+	if m.reqHook != nil && msg.MsgID != "" {
+		m.reqHook.OnSessionFromIM(ctx, msg.Channel, msg.MsgID, def.TeamID, sid)
+	}
 	nb, err := repo.UpsertImBindingMeta(ctx, m.db, &model.ImBinding{
 		BindKey: key, SessionID: sid, Creator: creator,
 		ChatID:      groupChatID(msg),
@@ -510,17 +562,26 @@ func fileNames(files []InboundFile) []string {
 }
 
 // waitTerminal 轮询至终态（10 分钟上限）；waiting_approval 首次出现时提醒一次。
+//
+// 轮询骨架走 ekitretry.Poll（与 alert 认领等待同一单源）：手写 for+select 的副本
+// 各写各的「先判还是先睡」「超时判在 cond 前还是后」「sleep 是否感知 ctx」，
+// 三处漂移的症状都是「偶发多等一拍 / 取消后仍等满」这类不报警的形态。Poll 口径 =
+// 先判后睡、等待感知 ctx、超时返回 ErrTimeout（此处翻回本平面既有的中文错误，
+// 调用方面不变）。
 func (m *Manager) waitTerminal(ctx context.Context, sid string, ch Channel, msg InboundMessage) (string, string, error) {
-	deadline := time.Now().Add(10 * time.Minute)
-	notified := false
-	for time.Now().Before(deadline) {
-		st, report, err := m.sessions.SessionState(sid)
+	var (
+		status, report string
+		notified       bool
+	)
+	err := ekitretry.Poll(ctx, imPollInterval, imWaitTerminalTimeout, func() (bool, error) {
+		st, rep, err := m.sessions.SessionState(sid)
 		if err != nil {
-			return "", "", err
+			return false, err
 		}
+		status, report = st, rep
 		switch {
 		case model.IsSessionTerminal(st):
-			return st, report, nil
+			return true, nil
 		case st == model.SessionWaitingApproval:
 			if !notified {
 				notified = true
@@ -528,13 +589,15 @@ func (m *Manager) waitTerminal(ctx context.Context, sid string, ch Channel, msg 
 					"该操作需要审批：请到扁鹊控制台「审批」处理（会话 "+sid+"），批准后自动继续并回投结果。")
 			}
 		}
-		select {
-		case <-ctx.Done():
-			return "", "", ctx.Err()
-		case <-time.After(2 * time.Second):
-		}
+		return false, nil
+	})
+	if errors.Is(err, ekitretry.ErrTimeout) {
+		return "", "", fmt.Errorf("等待终态超时")
 	}
-	return "", "", fmt.Errorf("等待终态超时")
+	if err != nil {
+		return "", "", err
+	}
+	return status, report, nil
 }
 
 func (m *Manager) channel(id string) Channel {
@@ -559,14 +622,6 @@ func (m *Manager) LoopbackChannelByID(id string) *LoopbackChannel {
 		return lb
 	}
 	return nil
-}
-
-// WecomCallbackChannel 企微 HTTP 回调形态通道（批次一百零一）：非阻塞 Start + 显式
-// 回调处理入口——Channel 接口的回调形态扩展。
-type WecomCallbackChannel interface {
-	Channel
-	HandleCallback(ctx context.Context, msgSignature, timestamp, nonce, body string) (encrypted, signature string, err error)
-	VerifyURL(msgSignature, timestamp, nonce, echostr string) (string, error)
 }
 
 // CallbackChannel 按 id 取回调形态通道（类型断言失败/不存在=nil）。

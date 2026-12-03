@@ -57,11 +57,26 @@ type Session struct {
 	//（失败/取消/超时/接管/预算收敛说明）清投影——两列同源由签名保证，禁直写本列。
 	FinalReportJSON string `gorm:"type:text" json:"final_report_json,omitempty"`
 	TraceID         string `json:"trace_id,omitempty"`
+	// RequirementID 关联需求（M1b，spec §4.1 B5 翻转 FK：需求跨会话、会话可关联/
+	// 更换/解除需求）。空=未关联。AutoMigrate 纯加列（批734 双活窗纪律）。
+	RequirementID string `gorm:"size:64;index" json:"requirement_id,omitempty"`
+	// ClaimToken/LeaseUntil 认领租约地基（M1d，spec §5A；AutoMigrate 纯加列）：
+	// 认领时铸造 token+租约（taskboard 语义：token 由存储铸造、续期不递增），
+	// LeaseUntil 零值=不限期（taskboard.LeaseHeld 同口径）。本批资格判定不动
+	//（owner 语义照旧），租约列为摘门裁定预留活判据。
+	ClaimToken string    `gorm:"size:64" json:"claim_token,omitempty"`
+	LeaseUntil time.Time `json:"lease_until,omitempty"`
 	// PolicyMode 执行策略模式（spec 2026-09-14-policy-modes-audit-gate-design）：
 	// confirm（缺省，变更前确认）| auto（低风险系统代批）| plan（只审不执行）| full（L1-L3 代批）。
 	// 空 = confirm。运行中可切换（批次二百五十 SetPolicyMode，下一轮生效；审批分离开启
 	// 时 auto|full 切换被服务层钳拒——进行中轮按已读档跑完，无悬空审批竞态）。
 	PolicyMode string `gorm:"size:16" json:"policy_mode,omitempty"`
+
+	// PolicyVersion 会话创建时的授权策略版本（批次五百一十八，internal/policyver
+	// 指纹）：回答「这个会话**凭什么**被允许跑」——PolicyMode 只答「用什么档跑」。
+	// 写边界唯一：repo.CreateSession（诞生点快照；此后策略怎么变都不回写，本列的
+	// 价值恰是「当时那一版」）。读方 = 诊断包策略段（按当前版本比对算落后会话数）。
+	PolicyVersion string `gorm:"size:16" json:"policy_version,omitempty"`
 
 	// NeedsReview 会话成功但结果存疑（验证低置信 / 存在 failed 环节）：通知扫描兜底读列
 	// 而非重算——事件层判据的验证低置信支无法由 failed-steps 重算覆盖（实弹审计发现）。
@@ -186,7 +201,7 @@ func (SessionTarget) TableName() string { return "bq_session_target" }
 type SessionShare struct {
 	Token     string     `gorm:"primaryKey;size:32" json:"token"`
 	SessionID string     `gorm:"size:64;uniqueIndex:uq_share_session" json:"session_id"`
-	CreatedBy string     `gorm:"size:64" json:"created_by,omitempty"`
+	CreatedBy string     `gorm:"size:64;column:creator" json:"created_by,omitempty"` // 列名统一批733（迁移0006），同 Approval.CreatedBy 注释
 	CreatedAt time.Time  `json:"created_at"`
 	RevokedAt *time.Time `json:"revoked_at,omitempty"`
 }

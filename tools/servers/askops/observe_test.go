@@ -34,8 +34,8 @@ func TestShellQuote(t *testing.T) {
 		{"a(b)", `'a(b)'`},
 		{"x`y", "'x`y'"},
 		{"日本語", `'日本語'`},
-		{`it's`, `'it'"'"'s'`},
-		{`a'b'c`, `'a'"'"'b'"'"'c'`},
+		{`it's`, `'it'\''s'`},
+		{`a'b'c`, `'a'\''b'\''c'`},
 	}
 	for _, tc := range cases {
 		if got := sshx.ShellQuote(tc.in); got != tc.want {
@@ -204,7 +204,7 @@ func TestLogsHandler(t *testing.T) {
 		if _, isErr := callTool(t, logsHandler(), map[string]any{"host": "localhost", "since": "it's"}); isErr {
 			t.Fatal("since 含单引号应合法（仅加引号）")
 		}
-		if !strings.Contains((*got)[0], `--since 'it'"'"'s' `) {
+		if !strings.Contains((*got)[0], `--since 'it'\''s' `) {
 			t.Fatalf("since 未按 shlex.quote 引用: %v", *got)
 		}
 	})

@@ -11,10 +11,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/yi-nology/agent-harness/eventbus"
-
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
+	"github.com/yi-nology/goagent-kernel/eventbus"
 )
 
 // TestMetaExploreShortCircuit 实弹主场景：explore 模式「你是谁？」零环节直答，不再跑
@@ -91,7 +90,7 @@ func TestMetaKeepsPinnedAnchor(t *testing.T) {
 	}
 }
 
-// TestMetaWebsearchConfiguredStillDirect 配了检索后端时元问题仍直答——不被 contract.TargetSelf
+// TestMetaWebsearchConfiguredStillDirect 配了检索后端时元问题仍直答——不被 TargetSelf
 // 的 websearch 改派吃掉（拿「你是谁」去公开资料调研是错域）。
 func TestMetaWebsearchConfiguredStillDirect(t *testing.T) {
 	f := newFixture(t, 30*time.Second)

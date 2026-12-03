@@ -59,6 +59,7 @@ type SettingsSvc struct {
 	approvals  *approval.ApprovalSvc        // 治理组执行侧（AttachGovernance 注入）
 	sched      ChainGovernanceApplier       // 诊断链/合议开关
 	notifier   *common.Notifier             // IM 推送端点
+	sessions   HumanConfirmApplier          // 审批分离·策略面钳制（AttachApprovalSeparation 注入；装配晚于治理主接线）
 	intentSwap func(*llm.ModelRouter) error // 意图链热跟随（AttachIntentChain 注入；先建后换原子序）
 
 	applyPricing  func(map[string]ModelPrice)       // 定价热更（run.go 闭包转 scheduler 类型）

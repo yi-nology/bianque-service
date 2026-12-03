@@ -10,12 +10,11 @@ package markettool
 // 脚本与智能体消费（schema 版本随 discover.go jsonSchema 钉住）。
 
 import (
-	"cmp"
 	"flag"
 	"fmt"
 	"os"
 	"path/filepath"
-	"slices"
+	"sort"
 	"strings"
 )
 
@@ -87,9 +86,7 @@ func cmdList(args []string) error {
 			return err
 		}
 	}
-	slices.SortFunc(rows, func(a, b listRow) int {
-		return cmp.Compare(a.Name, b.Name)
-	})
+	sort.Slice(rows, func(i, j int) bool { return rows[i].Name < rows[j].Name })
 
 	if *jsonOut {
 		return emitJSON(listPayload{Schema: jsonSchema, Surface: surf,

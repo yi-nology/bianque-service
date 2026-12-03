@@ -2,15 +2,13 @@ package service
 
 // 自然语言创建单测（批次一百七十九）：假模型桩 + NewStaticRouter——验证抽取归一
 // （trigger/entry 白名单、cron 预验、围栏剥离）与未装配/空入参守卫。LLM 真实抽取质量
-// 由 215 生产实弹验证（fast 档），单测钉行为契约。
+// 由 生产环境实弹验证（fast 档），单测钉行为契约。
 
 import (
 	"context"
+	"git.enjoye.top/enjoydream/bianque/internal/service/chain"
 	"strings"
 	"testing"
-
-	"git.enjoye.top/enjoydream/bianque/internal/service/automation"
-	"git.enjoye.top/enjoydream/bianque/internal/service/chain"
 
 	einomodel "github.com/cloudwego/eino/components/model"
 	einoschema "github.com/cloudwego/eino/schema"
@@ -79,7 +77,7 @@ func newChainNlSvc(t *testing.T, mdl einomodel.BaseChatModel) *chain.ChainSvc {
 func TestChainNlDraftSelfRepair(t *testing.T) {
 	mdl := &nlSeqModel{replies: []string{
 		"slug: workflow/custom/nl-test\nname: NL链\nversion: 3\nnodes:\n  - id: n1\n    type: agent\n    agent: specialists/ghost\n    instruction: x\nedges: []\n",
-		"slug: workflow/custom/nl-test\nname: NL链\nversion: 3\nnodes:\n  - id: n1\n    type: agent\n    agent: specialists/memory-analysis\n    instruction: 分析 {{input}}\nedges: []\n",
+		"slug: workflow/custom/nl-test\nname: NL链\nversion: 3\nnodes:\n  - id: n1\n    type: agent\n    agent: specialists/memory-analysis\n    instruction: 分析 {{sys.input}}\nedges: []\n",
 	}}
 	svc := newChainNlSvc(t, mdl)
 	d, err := svc.NlDraft(context.Background(), "先做内存分析")
@@ -114,7 +112,7 @@ func TestChainNlDraftRepairStillBad(t *testing.T) {
 }
 
 func TestAutomationNlDraftExtraction(t *testing.T) {
-	svc := &automation.AutomationSvc{}
+	svc := &AutomationSvc{}
 	svc.SetNlLLM(llm.NewStaticRouter(&nlStubModel{reply: "```json\n{\"title\":\"每天巡检\",\"trigger_type\":\"cron\",\"cron_expr\":\"0 9 * * *\",\"entry\":\"patrol\",\"input\":\"执行例行巡检\",\"host\":\"\"}\n```"}))
 	d, err := svc.NlDraft(context.Background(), "每天早上九点巡检一下")
 	if err != nil {
@@ -127,7 +125,7 @@ func TestAutomationNlDraftExtraction(t *testing.T) {
 
 func TestAutomationNlDraftNormalize(t *testing.T) {
 	// entry 白名单外回落 patrol；trigger 白名单外回落 cron。
-	svc := &automation.AutomationSvc{}
+	svc := &AutomationSvc{}
 	svc.SetNlLLM(llm.NewStaticRouter(&nlStubModel{reply: `{"title":"t","trigger_type":"monthly","cron_expr":"@daily","entry":"hack","input":""}`}))
 	d, err := svc.NlDraft(context.Background(), "每天检查一次")
 	if err != nil {
@@ -139,7 +137,7 @@ func TestAutomationNlDraftNormalize(t *testing.T) {
 }
 
 func TestAutomationNlDraftBadCron(t *testing.T) {
-	svc := &automation.AutomationSvc{}
+	svc := &AutomationSvc{}
 	svc.SetNlLLM(llm.NewStaticRouter(&nlStubModel{reply: `{"title":"t","trigger_type":"cron","cron_expr":"每秒钟","entry":"patrol"}`}))
 	d, err := svc.NlDraft(context.Background(), "每秒检查")
 	if err != nil {
@@ -151,7 +149,7 @@ func TestAutomationNlDraftBadCron(t *testing.T) {
 }
 
 func TestAutomationNlDraftGuardrails(t *testing.T) {
-	svc := &automation.AutomationSvc{}
+	svc := &AutomationSvc{}
 	// 未装配
 	if _, err := svc.NlDraft(context.Background(), "x"); err == nil || !strings.Contains(err.Error(), "未装配") {
 		t.Fatalf("nil 路由应报未装配: %v", err)
@@ -174,7 +172,7 @@ func TestChainNlDraftExtraction(t *testing.T) {
 		t.Fatal(err)
 	}
 	svc := chain.NewChainSvc(db, nil, nil)
-	svc.SetNlLLM(llm.NewStaticRouter(&nlStubModel{reply: "slug: workflow/custom/nl-test\nname: NL链\nversion: 3\nnodes:\n  - id: n1\n    type: agent\n    agent: specialists/memory-analysis\n    instruction: 分析 {{input}}\nedges: []\n"}))
+	svc.SetNlLLM(llm.NewStaticRouter(&nlStubModel{reply: "slug: workflow/custom/nl-test\nname: NL链\nversion: 3\nnodes:\n  - id: n1\n    type: agent\n    agent: specialists/memory-analysis\n    instruction: 分析 {{sys.input}}\nedges: []\n"}))
 	svc.SetNlRoster(func() []string { return []string{"specialists/memory-analysis — 内存分析Agent"} })
 	// registered 缝放行（名册内专家）
 	svc.SetRegistered(func(slug string) bool { return slug == "specialists/memory-analysis" })

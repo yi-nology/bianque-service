@@ -15,7 +15,7 @@ import (
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
 	"gorm.io/gorm"
 
-	ekituidgen "github.com/oekit/kitx/uidgen"
+	ekituidgen "github.com/oekit/authx/uidgen"
 	ekiterrors "github.com/oekit/pkg/errors"
 )
 

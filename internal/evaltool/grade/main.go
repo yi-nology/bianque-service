@@ -29,7 +29,7 @@ import (
 
 	_ "github.com/glebarez/sqlite"
 
-	"git.enjoye.top/enjoydream/bianque/internal/service/eval"
+	"git.enjoye.top/enjoydream/bianque/internal/service"
 )
 
 // gradeStructure 报告结构断言（纯函数，main_test 覆盖）：返回 (通过, 未通过原因)。
@@ -180,7 +180,7 @@ func Main(args []string) int {
 			}
 		}
 		mark := ""
-		if exp, ok := eval.GoldenExpectRoutes[r.id]; ok {
+		if exp, ok := service.GoldenExpectRoutes[r.id]; ok {
 			total++
 			hitOK := false
 			for _, e := range exp {

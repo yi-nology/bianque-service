@@ -1,7 +1,7 @@
 # SIEM 对接说明（批次二百七十三，企业级 P0）
 
-> 2026-10-10。审计外发配置与语义见 docs/superpowers/specs/2026-10-10-enterprise-p0-design.md
-> §① 与 conf `audit.forward` 段；本档是 **SIEM 侧**的对接契约（字段名即契约，CEF 映射
+> 2026-10-10。审计外发配置与语义见 2026-10-10 企业级 P0 设计 §①（设计档已归档 git 历史）与 conf `audit.forward` 段；
+> 本档是 **SIEM 侧**的对接契约（字段名即契约，CEF 映射
 > 不进代码——各家 SIEM 解析器形态各异，映射留给消费侧配置层）。
 
 ## 1. 通道形态

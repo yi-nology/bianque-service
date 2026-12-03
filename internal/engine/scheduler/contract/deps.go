@@ -9,17 +9,16 @@ import (
 
 	einomodel "github.com/cloudwego/eino/components/model"
 	agentkitmcp "github.com/oagentkit/mcpkit/mcp"
-	"github.com/oagentkit/tools/websearch"
 	"gorm.io/gorm"
-
-	"github.com/yi-nology/agent-harness/eventbus"
-	"github.com/yi-nology/agent-harness/policy"
-	"github.com/yi-nology/agent-harness/protocol"
 
 	"git.enjoye.top/enjoydream/bianque/internal/agents"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/dispatch"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/runner"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
+	"git.enjoye.top/enjoydream/bianque/internal/search"
+	"github.com/oagentkit/toolgate/policy"
+	"github.com/yi-nology/goagent-kernel/eventbus"
+	"github.com/yi-nology/goagent-kernel/protocol"
 )
 
 type Logger interface {
@@ -27,7 +26,7 @@ type Logger interface {
 	Warnf(format string, args ...any)
 }
 
-// ApprovalGate 审批闸门抽象（service/approval_svc 实现，PHASE1_PLAN §5）。
+// ApprovalGate 审批闸门抽象（service/approval_svc 实现，Phase① §5）。
 type ApprovalGate interface {
 	// Submit 创建审批单并注册超时撤销任务（token 在 approve 时才签发，§5.2）。
 	Submit(ctx context.Context, sess *model.Session, step *model.CaseStep, plan *protocol.Report, riskLevel int, llmAssessment json.RawMessage) (approvalID string, err error)
@@ -43,6 +42,10 @@ type ApprovalGate interface {
 	// approve-what-you-execute。只传不存；一次性由 ConsumeToken（先核销后派发）
 	// 与工具侧 nonce 消费共同保证。审批单须已 approved。
 	MintExecToken(ctx context.Context, approvalID, host string, cmds []string) (string, error)
+	// RedeemExecNonce mint 执行凭据的一次性核销（M1d 派发站闸）：派发
+	// run_approved_command 前调用；false = 重放或凭据不可信（确定性拒绝派发）。
+	// 表层持久（bq_exec_nonce），跨重启/跨副本有效；工具侧进程内 nonce 为第二层。
+	RedeemExecNonce(ctx context.Context, host, approvalID, command, token string) (bool, error)
 	// HasSamePlanHash 该案例是否已提交过相同方案哈希（防驳回后原样重提）。
 	HasSamePlanHash(ctx context.Context, caseID, planHash string) (bool, error)
 	// DecideSystem 操作审计门的策略代批（auto/full 矩阵放行）：决策者=system_policy，
@@ -66,18 +69,23 @@ type Deps struct {
 	Hub    *eventbus.Hub // 按会话键控分发（SSE 单路桥接）；nil=未装配（tests 直构免配，pub 跳过）
 	// Intent 意图路由面（interface 而非具体类型：路由器实现位于 intent 包，
 	// intent 依赖本包的 Decision/Slots——具体类型会成环，接口面是唯一无环解）。
-	Intent      IntentFace
-	Gate        ApprovalGate
-	PolicyGate  *policy.Gate                // 操作审计门（spec 2026-09-14-policy-modes-audit-gate-design）；nil=内置缺省门（confirm 语义）
-	Pool        *agentkitmcp.Pool           // 真执行用（RealRun 取 shell_execute）；nil 时回退 dry-run
-	Search      websearch.Service           // P5 概念类兜底检索（SearXNG）；nil 时概念类走引导话术降级
-	Log         Logger                      // 可选；事件落库失败/panic 等引擎侧告警出口
-	InstanceID  string                      // 副本标识（恢复扫描只回收本副本/无主会话；standalone=hostname）
-	Plug        *agents.Plugboard           // 专家插拔视图（平台化）；nil=全启用
-	Chains      map[string]*agents.ChainDef // 包声明诊断链（平台化编排链数据化）；nil=无链
-	MCPDisabled map[string]bool             // 运行时禁用的 MCP server（页面启停）；nil=无
-	Pricing     map[string]ModelPricing     // 可选；配置后 llm_usage 计价并累加会话 cost_usd
-	IntentModel string                      // 意图路由实际模型名（llm_usage 归因展示/定价键用；空=组件类型兜底）
+	Intent     IntentFace
+	Gate       ApprovalGate
+	PolicyGate *policy.Gate      // 操作审计门（spec 2026-09-14-policy-modes-audit-gate-design）；nil=内置缺省门（confirm 语义）
+	Pool       *agentkitmcp.Pool // 真执行用（RealRun 取 shell_execute）；nil 时回退 dry-run
+	Search     search.Service    // P5 概念类兜底检索（SearXNG）；nil 时概念类走引导话术降级
+	Log        Logger            // 可选；事件落库失败/panic 等引擎侧告警出口
+	InstanceID string            // 副本标识（恢复扫描只回收本副本/无主会话；standalone=hostname）
+	Plug       *agents.Plugboard // 专家插拔视图（平台化）；nil=全启用
+	// AssetScopeFor 用户资产作用域解析缝（批次六百二十六）：入参=会话创建者，返回其
+	// 有效禁用集（nil/空=全可用）。组合根注入（service/assetscope.Resolve 适配，失败
+	// fail-open 为空作用域并记 WARN）；nil=未装配（测试直构语义不变）。解析只在
+	// HandleTask 每轮一次，随轮次 ctx 下传（多副本天然一致，无进程内缓存）。
+	AssetScopeFor func(ctx context.Context, creator string) *agents.AssetScope
+	Chains        map[string]*agents.ChainDef // 包声明诊断链（平台化编排链数据化）；nil=无链
+	MCPDisabled   map[string]bool             // 运行时禁用的 MCP server（页面启停）；nil=无
+	Pricing       map[string]ModelPricing     // 可选；配置后 llm_usage 计价并累加会话 cost_usd
+	IntentModel   string                      // 意图路由实际模型名（llm_usage 归因展示/定价键用；空=组件类型兜底）
 	// ModelProbe 会话选模悬空检查（批次二百五十二，spec dialog-zcode-alignment §3）：
 	// 入参档案名，返回（已装配, 回落后的缺省链模型名）。HandleTask 轮级判据：悬空=发
 	// model_fallback 事件显形不炸会话。nil=未接线（测试直构），检查静默。
@@ -107,6 +115,16 @@ type Deps struct {
 	// DrainTurns closer 等在途轮自然收敛至本预算，遗留轮强制中断留启动对账。负=
 	// 整体关闭（存量语义：停机即杀轮）。部署侧 stop grace 须 ≥ 本值+启动对账余量。
 	DrainTimeout time.Duration
+	// ResumeInterrupted 中断自动续跑（批695，conf cluster.resume_interrupted，缺省关）：
+	// running 会话在进程死亡/发版重启后不按失败收敛，而是放回 created + 注入续跑说明，
+	// 让派发面认领下一轮继续（**轮级**续跑，不是字节级环节重放）；反复中断由自动续跑
+	// 预算兜底。false=存量 deny-by-default。
+	ResumeInterrupted bool
+	// 观测面正文采集（批次五百九十三，conf otel.capture_content / content_max_chars）：
+	// trace store 是永久留存面 ⇒ 缺省关；开启时各 span 出口先脱敏再截断。
+	// 引擎只读这两个值（flow.ContentRules 翻译），不认配置键名。
+	OTelCaptureContent  bool
+	OTelContentMaxChars int
 	// 实例心跳租约 TTL（批次一百三十三，conf cluster.lease_ttl；0=包内缺省 60s，负=关闭
 	// 心跳判定回落纯事件静默）。打点间隔 15s（background.go instance-heartbeat，与本处
 	// 耦合——调 TTL 至少留 3 拍余量）。owner=本副本/空的会话不走心跳判定，仍按事件静默

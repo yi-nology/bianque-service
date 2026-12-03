@@ -24,11 +24,18 @@ type Approval struct {
 	DecidedBy         string          `json:"decided_by,omitempty"`
 	// CreatedBy 提审人（会话 Creator 顺流而下；审批分离开启时决策人不得与之相同——
 	// reject 恒允许，deny 方向不受分离约束）。空 = 创建期无身份（鉴权关闭），分离不生效。
-	CreatedBy    string     `gorm:"size:64" json:"created_by,omitempty"`
-	DecisionNote string     `json:"decision_note,omitempty"`
-	ExpiresAt    time.Time  `json:"expires_at,omitempty"`
-	DecidedAt    *time.Time `json:"decided_at,omitempty"`
-	CreatedAt    time.Time  `json:"created_at,omitempty"`
+	// 列名 = creator（批733 列名统一 0006：created_by→creator，归入 gormx/tenant 强制
+	// 谓词罩；Go 字段名与 json wire 不动，前端零影响）。
+	CreatedBy string `gorm:"size:64;column:creator" json:"created_by,omitempty"`
+	// ApprovedSteps 部分放行步骤集（批736）：JSON 数组（1-based 步骤序号，与
+	// plan.Recommendation.Steps 对齐）；空串=全量放行（现状语义零破坏）。decide
+	// 面承接变更管控「建议仅放行子集」评估的决策输入——执行器凭据按子集签发，
+	// 未放行步骤以 SKIPPED 形态确定性跳过（不经 LLM 判断）。
+	ApprovedSteps string     `gorm:"size:256" json:"approved_steps,omitempty"`
+	DecisionNote  string     `json:"decision_note,omitempty"`
+	ExpiresAt     time.Time  `json:"expires_at,omitempty"`
+	DecidedAt     *time.Time `json:"decided_at,omitempty"`
+	CreatedAt     time.Time  `json:"created_at,omitempty"`
 }
 
 // Event 事件审计（append-only，禁止 UPDATE；SSE 与审计共同事件源）。表 bq_event。

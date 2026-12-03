@@ -2,24 +2,23 @@ package flow
 
 import (
 	"context"
+	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
+	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/pressure"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
 
-	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
-	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/pressure"
-
-	"github.com/oagentkit/agent/agentrun"
-	"github.com/oagentkit/textx/textutil"
-	"github.com/yi-nology/agent-harness/eventbus"
-	"github.com/yi-nology/agent-harness/protocol"
-	"github.com/yi-nology/agent-harness/ptc"
-	"github.com/yi-nology/agent-harness/spill"
-
+	"git.enjoye.top/enjoydream/bianque/internal/engine/events"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/runner"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
+	"github.com/oagentkit/agent/agentrun"
+	"github.com/oagentkit/textx/spill"
+	"github.com/oagentkit/textx/textutil"
+	"github.com/yi-nology/goagent-kernel/eventbus"
+	"github.com/yi-nology/goagent-kernel/protocol"
+	"github.com/yi-nology/goagent-kernel/ptc"
 )
 
 // LLM 环节执行体（steps.go RunAgentStep 的 KindLLM 分支拆出，2026-10-02）：真流式增量
@@ -39,17 +38,24 @@ func (e *Engine) runLLMStep(ctx context.Context, sess *model.Session, slug, inst
 	toolDone := 0 // 已收口工具调用数（批次一百二十七 Meta.ToolCalls）
 	started := time.Now()
 	pairer := newToolPairer()
-	obs := newStepObserve(ctx, slug, sid, cid, stepID, depth)
+	// 观测面正文采集规则（批次五百九十三）：conf 的 otel.capture_content /
+	// content_max_chars 由 Deps 透传，工具参数/结果在 span 上按同一纪律脱敏截断。
+	deps := e.c.Deps()
+	obs := newStepObserve(ctx, slug, sid, cid, stepID, depth, ContentRules{
+		Capture:  deps.OTelCaptureContent,
+		MaxChars: deps.OTelContentMaxChars,
+	})
 	pac := contract.NewDeltaPacer() // 真流式增量节流（agentkit 开流后 reasoning/text 分片经此合并发布）
 	defer func() {
 		// 增量残尾收口（调用轮正文无权威快照，只在此落地），先于环节观测收尾
 		for _, d := range pac.FlushAll() {
-			typ := eventbus.EventReasoningDelta
+			// 残尾与实时分片同形（同一对构造器）：漏迁此处会让「分片载荷」有两套写法，
+			// 而它恰是最难被复现测试覆盖的路径（只在一轮收尾时触发）。
+			evt := events.ReasoningDelta(slug, d.Iteration, d.Seq, d.Text)
 			if d.Kind == "text" {
-				typ = eventbus.EventTextDelta
+				evt = events.TextDelta(slug, d.Iteration, d.Seq, d.Text)
 			}
-			e.c.Publisher().Pub(sid, cid, &stepID, typ, "info", map[string]any{
-				"agent": slug, "iteration": d.Iteration, "seq": d.Seq, "text": d.Text})
+			e.c.Publisher().PubEvent(sid, cid, &stepID, evt)
 		}
 		obs.end(runErr == nil, errString(runErr))
 	}()
@@ -59,9 +65,14 @@ func (e *Engine) runLLMStep(ctx context.Context, sess *model.Session, slug, inst
 	// 收敛为环节失败（走既有降级占位语义），编排得以推进或收尾。
 	// runCtx 恒可取消：身份守卫 abort_step 策略（checksum 违规内容级污染不可自纠）
 	// 经同一句柄整环中断（spec 2026-09-15-tool-identity-otel-guard-design P2）。
-	runCtx, abortCancel := context.WithCancel(ctx)
+	//
+	// ⭐ 基座取 obs.base 而不是 ctx（批次五百九十三）：obs.base 携带环节 span——
+	// 由此 ReAct 每轮 LLM 调用的 generation span 才是 agent span 的子节点
+	// （取 ctx 会让两者成兄弟，Langfuse 树里「这次调用属于哪个专家」就断了）。
+	// 取消语义不变（obs.base 由 ctx 派生，只多了一个 span 值）。
+	runCtx, abortCancel := context.WithCancel(obs.base)
 	defer abortCancel()
-	limit := e.c.Deps().StepTimeout
+	limit := deps.StepTimeout
 	if v := stepTimeoutFromCtx(ctx); v > 0 {
 		limit = v // 派发作用域动态上限（批次一百八十：意图/目标驱动的覆盖优先于全局缺省）
 	}
@@ -71,8 +82,11 @@ func (e *Engine) runLLMStep(ctx context.Context, sess *model.Session, slug, inst
 		defer cancel()
 	}
 	var violMu sync.Mutex // OnViolation 来自并行工具 goroutine（pairer/obs 共享状态）
+	// 图表批队列（刀2）：hook 入队 / tool_result 按名出队，配对纪律见 chart_fifo.go。
+	var charts chartQueue
 	report, runErr = e.c.Deps().Runner.Run(runCtx, runner.RunRequest{
-		AgentSlug: slug, CaseID: cid, SessionID: sid, Depth: depth, StepID: stepID,
+		ChartsHook: charts.push,
+		AgentSlug:  slug, CaseID: cid, SessionID: sid, Depth: depth, StepID: stepID,
 		Instruction: instruction, Host: sess.Host, Cluster: sess.Cluster, Artifacts: artifacts,
 		ArtifactsView: artifactsView,     // 注入视图档位（批次一百二十八；空=standard）
 		PinnedSkills:  pinnedSkills,      // 链钉技能（空=自由委派，零行为漂移）
@@ -174,13 +188,16 @@ func (e *Engine) runLLMStep(ctx context.Context, sess *model.Session, slug, inst
 				if !counted {
 					round, counted = round+1, true
 				}
-				kind, typ := "reasoning", eventbus.EventReasoningDelta
+				kind := "reasoning"
 				if ev.Type == agentrun.EventTextDelta {
-					kind, typ = "text", eventbus.EventTextDelta
+					kind = "text"
 				}
 				if d, ok := pac.Offer(kind, round, ev.Text); ok {
-					e.c.Publisher().Pub(sid, cid, &stepID, typ, "info", map[string]any{
-						"agent": slug, "iteration": round, "seq": d.Seq, "text": d.Text})
+					evt := events.ReasoningDelta(slug, round, d.Seq, d.Text)
+					if kind == "text" {
+						evt = events.TextDelta(slug, round, d.Seq, d.Text)
+					}
+					e.c.Publisher().PubEvent(sid, cid, &stepID, evt)
 				}
 			case agentrun.EventAttemptRetry:
 				// agentkit 内部整程重跑留痕（v0.14.7，批次三百三十八）：与 protocol 级
@@ -195,15 +212,15 @@ func (e *Engine) runLLMStep(ctx context.Context, sess *model.Session, slug, inst
 					round, counted = round+1, true
 				}
 				pac.Absorb("reasoning", round) // 权威快照收口该轮增量通道
-				e.c.Publisher().Pub(sid, cid, &stepID, eventbus.EventReasoning, "info", map[string]any{
-					"agent": slug, "iteration": round, "text": textutil.TruncEllipsis(ev.Text, contract.CapReasoning)})
+				e.c.Publisher().PubEvent(sid, cid, &stepID,
+					events.Reasoning(slug, round, textutil.TruncEllipsis(ev.Text, contract.CapReasoning)))
 			case agentrun.EventText:
 				if !counted {
 					round, counted = round+1, true
 				}
 				pac.Absorb("text", round)
-				e.c.Publisher().Pub(sid, cid, &stepID, eventbus.EventAgentText, "info", map[string]any{
-					"agent": slug, "iteration": round, "text": textutil.TruncEllipsis(ev.Text, contract.CapReasoning)})
+				e.c.Publisher().PubEvent(sid, cid, &stepID,
+					events.Text(slug, round, textutil.TruncEllipsis(ev.Text, contract.CapReasoning)))
 			case agentrun.EventToolCall:
 				if !counted {
 					round, counted = round+1, true
@@ -211,44 +228,47 @@ func (e *Engine) runLLMStep(ctx context.Context, sess *model.Session, slug, inst
 				// 调用轮前导正文没有权威快照（agentkit 只对终稿发整段 text）：冲刷+收口
 				if d, ok := pac.Flush("text", round); ok {
 					pac.Absorb("text", round)
-					e.c.Publisher().Pub(sid, cid, &stepID, eventbus.EventTextDelta, "info", map[string]any{
-						"agent": slug, "iteration": round, "seq": d.Seq, "text": d.Text})
+					e.c.Publisher().PubEvent(sid, cid, &stepID, events.TextDelta(slug, round, d.Seq, d.Text))
 				}
 				digest := argsDigest(ev.Args)
 				callID := pairer.call(ev.CallID, ev.Tool, digest)
-				obs.toolStart(callID, ev.CallID, ev.Tool, digest, round)
-				e.c.Publisher().Pub(sid, cid, &stepID, eventbus.EventToolCall, "info", map[string]any{
-					"agent": slug, "iteration": round, "tool": ev.Tool,
-					"call_id": callID, "args": textutil.TruncEllipsis(ev.Args, contract.CapToolArgs)})
+				obs.toolStart(callID, ev.CallID, ev.Tool, digest, ev.Args, round)
+				// 事件面 call_id 载荷=**原生调用 ID**（agentloop/agentrun 铸造，会话内
+				// 全局唯一）：kernel watchdog 的配对键契约（issue #336）要求会话级唯一，
+				// 展示序号 t1..tN 是环节内作用域，跨环节重号会触发 watchdog
+				// duplicate_call/duplicate_result 假阳（批671 回归实弹：workflow 多环节
+				// 会话 20 条假阳泄漏）。展示序号挪 display_id 附加键（时间线渲染自留）。
+				evt := events.ToolCall(slug, round, ev.Tool, nativeOr(ev.CallID, callID), textutil.TruncEllipsis(ev.Args, contract.CapToolArgs))
+				evt.Payload["display_id"] = callID
+				e.c.Publisher().PubEvent(sid, cid, &stepID, evt)
 			case agentrun.EventToolResult:
 				counted = false
 				toolDone++
 				// 观测面脱信封（批次一百零八）：snippet 配额留给内层有效数据而非
 				// MCP 包装层——双写后信封加倍，不脱壳 2000 字符窗会被包装层吃掉一半。
-				payload := map[string]any{
-					"agent": slug, "tool": ev.Tool, "result": textutil.TruncEllipsis(protocol.UnwrapMCPText(ev.Text), contract.CapToolResult),
-				}
+				opt := events.ToolResultOpts{}
 				// spill 结构化字段（批三百零一）：截断提示插在 0.4*budget 偏移处（默认
 				// 64KB 预算≈25.6KB），而 result 头截 2000 字符——提示文本进不了事件面，
 				// 前端徽标数据源（spillHintOf）默认配置下拿不到。从**全文**解析提示落
 				// 结构化字段（截断后仍可读）；解析判据=internal/spill.ParseHint 与前端
 				// 同契约。旧事件无字段零漂移（前端回落文本解析）。
 				if name, truncated := spill.ParseHint(ev.Text); truncated {
-					payload["spill_truncated"] = true
-					if name != "" {
-						payload["spill"] = name
-					}
+					opt.SpillTruncated = true
+					opt.Spill = name // 空串由构造器判空（= 不产出该键，与原逻辑等价）
 				}
+				opt.DisplayCallID = pairer.lastDisplay(ev.CallID, ev.Tool)
+				opt.Charts = charts.take(ev.Tool) // nil=旧事件无图表（构造器补空数组）
 				if pc, ok := pairer.result(ev.CallID, ev.Tool); ok {
-					payload["call_id"] = pc.ID
+					opt.CallID = nativeOr(pc.Native, pc.ID)
 					latency := time.Since(pc.Start).Milliseconds()
-					payload["latency_ms"] = latency
-					if pc.Verdict != "" { // 身份守卫批注随结果透出（守卫违规另有独立 error 事件）
-						payload["identity_verdict"] = pc.Verdict
-					}
-					obs.toolEnd(pc.ID, ev.Tool, pc.Verdict, latency)
+					opt.LatencyMS = &latency         // 指针：0ms 是合法时延，不能靠零值判缺席
+					opt.IdentityVerdict = pc.Verdict // 空串由构造器判空（守卫违规另有独立 error 事件）
+					obs.toolEnd(pc.ID, ev.Tool, pc.Verdict, latency, ev.Text)
 				}
-				e.c.Publisher().Pub(sid, cid, &stepID, eventbus.EventToolResult, "info", payload)
+				e.c.Publisher().PubEvent(sid, cid, &stepID,
+					events.ToolResult(slug, ev.Tool,
+						// 池已开 TextResult（批次五百一十九）：事件文本即剥壳结果。
+						textutil.TruncEllipsis(ev.Text, contract.CapToolResult), opt))
 			}
 		},
 		OnWarn: func(warns []string) {

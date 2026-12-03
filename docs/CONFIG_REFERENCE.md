@@ -6,7 +6,7 @@
 > 生成器：`internal/tooling/configref`（AST 读取声明处注释，故说明与代码同源）。
 > 未在此列出的键**会被拒载**（顶层配置严格模式：未知键启动即失败）。
 
-共 226 个配置键。
+共 255 个配置键。
 
 ## access_log
 
@@ -121,13 +121,23 @@
 | `cluster.recover_boot_grace` | `Duration` | RecoverBootGrace 启动孤儿对账宽限（批次二百八十四）：进程启动即收割「本副本 名下+running+最后事件早于进程启动」的孤儿——不等 recover_stall 事件静默， 消灭发版重启后「会话卡 running+输入排队死锁」窗口（sess-1010 在案）。0=判据 last_event < boot；正值=额外宽限（双进程重叠部署保护垫）；负=关闭启动对账。 |
 | `cluster.recover_dead_owner` | `Duration` | RecoverDeadOwner 他副本死主回收阈值（0=缺省 30m）。杀主实测可调短。 |
 | `cluster.recover_stall` | `Duration` | RecoverStall 本副本/孤儿 running 会话的事件静默回收阈值（0=缺省 10m）。 双进程杀主实测与慢链路环境可调短/调长。 |
+| `cluster.resume_interrupted` | `bool` | ResumeInterrupted 中断自动续跑（批695，缺省关）：进程死亡/发版重启留下的 running 会话不按失败收敛，而是放回 created 并注入一条续跑说明，由派发面 认领下一轮继续（本轮未收口的工具调用已在账本/副作用闸里，按结论续跑或对账）。 |
+
+## console
+
+| 键 | 类型 | 说明 |
+|---|---|---|
+| `console.terminal.enabled` | `bool` |  |
+| `console.terminal.idle_timeout` | `Duration` | IdleTimeout 会话空闲回收时限（分钟）；0=缺省 30 分钟。 |
+| `console.terminal.max_sessions` | `int` | MaxSessions 单进程并发会话上限；0=缺省 8。 |
+| `console.terminal.shell` | `string` | Shell 启动的 shell；空=从 $SHELL 推导，回落 /bin/bash。 |
 
 ## credentials
 
 | 键 | 类型 | 说明 |
 |---|---|---|
 | `credentials.key_command` | `string` | KeyCommand KMS 对接命令（批次二百七十六 密钥治理；env BQ_CREDENTIAL_KEY_COMMAND）： 执行取 stdout 的 32 字节 hex/base64 密钥（Vault/云 KMS CLI 直对接）。加载链 env → command → file → 生成；command 按空白切 argv 直 exec 不过 sh -c。 |
-| `credentials.master_key_env` | `string` | 缺省 BQ_CREDENTIAL_KEY（internal/credentials DefaultKeyEnv）；未配置时自动生成 data/credentials.key |
+| `credentials.master_key_env` | `string` | 缺省 BQ_CREDENTIAL_KEY；未配置时自动生成 data/credentials.key |
 
 ## decision
 
@@ -174,7 +184,9 @@
 | 键 | 类型 | 说明 |
 |---|---|---|
 | `generalist.iterative_explore` | `bool` |  |
+| `generalist.max_concurrent_spawns` | `int` | MaxConcurrentSpawns 全局 spawn 并发容量上限（批次五百五十）：跨会话合计 在跑的子任务数硬上限（dispatch_explore 每次调用起 3 路并行 + dispatch_agent 单派 1 路，无此闸则总量随会话数**无界**——每个子任务是完整 LLM 会话， 无界并发直接放大成无界模型并发与配额消耗）。 0=缺省 8（与 dsh maxActiveSubagents 同款）；负值=不限（兼容旧行为，慎用）。 语义=**准入不排队**：满即拒（报错文本自带成因与处置），不阻塞等待—— 排队会把「容量已满」变成「任务卡住」，用户无从分辨。 |
 | `generalist.max_explore_rounds` | `int` |  |
+| `generalist.spawn_quota_global` | `bool` | SpawnQuotaGlobal spawn 并发配额是否**跨副本**（批次五百八十八，kernel scheduling.QuotaStore 收编）： false（缺省）= 进程内计数（现状：多副本实际合计上限 = N × max_concurrent_spawns）； true        = 走 DB 账本（bq_quota_ledger/bq_quota_lease），多副本合计不超上限。 依赖 DB；上限 0/负（不限档）时账本自动不启用。**缺省关=不改变既有行为**。 |
 
 ## identity_guard
 
@@ -191,6 +203,15 @@
 | `im.enabled` | `bool` | 总闸（回环通道自证不依赖总闸） |
 | `im.loopback` | `bool` | 回环通道：HTTP 注入 + 出站回执 |
 | `im.loopback_member` | `bool` | LoopbackMember 第二回环实例（批次八十五，BQ_IM_LOOPBACK_MEMBER=1 强开）： 通道 loopback-m，群路由 member 档——e2e 同实例双态验证用。 |
+
+## intake
+
+| 键 | 类型 | 说明 |
+|---|---|---|
+| `intake.matrix.listed_unaddressed` | `string` | ListedUnaddressed 在白名单但未点名（缺省 inferred，仅当作用域接收全部消息）。 |
+| `intake.matrix.unlisted_addressed` | `string` | UnlistedAddressed 不在白名单但点名（缺省 ignore；explicit=谁点名都接）。 |
+| `intake.matrix.unlisted_unaddressed` | `string` | UnlistedUnaddressed 不在白名单且未点名（缺省 ignore）。 |
+| `intake.mode` | `string` | legacy（缺省） \| observe \| enforce |
 
 ## intent
 
@@ -213,7 +234,8 @@
 |---|---|---|
 | `knowledge.dir` | `string` | 本地知识库目录（rag.Local TF-IDF 检索；空=禁用） |
 | `knowledge.flywheel` | `*bool` | 知识飞轮：会话成功后归档进 cases/（缺省 true） |
-| `knowledge.flywheel_group_cap` | `*int` | FlywheelGroupCap 知识组饱和上限（批次二百二十七）：同用户输入（标题冒号后段， 规范化见 internal/kbgroup）归档超限即跳过写盘——同输入反复诊断各归档一份， 215 实测 4441 份仅 259 组、>94% 索引行是重复副本挤占 topK（评估文档 docs/RAG_ASSESSMENT_20261008.md）。nil=缺省 5；显式 0=关闭去重。存量压缩 走 cmd/bq-kbclean --dedupe（键语义同源 internal/kbgroup）。 |
+| `knowledge.flywheel_group_cap` | `*int` | FlywheelGroupCap 知识组饱和上限（批次二百二十七）：同用户输入（标题冒号后段， 规范化见 internal/kbgroup）归档超限即跳过写盘——同输入反复诊断各归档一份， 生产实测 4441 份仅 259 组、>94% 索引行是重复副本挤占 topK（评估文档 docs/RAG_ASSESSMENT_20261008.md）。nil=缺省 5；显式 0=关闭去重。存量压缩 走 cmd/bq-kbclean --dedupe（键语义同源 internal/kbgroup）。 |
+| `knowledge.review_experts` | `[]string` | ReviewExperts 知识审核流名单（M5-D）：命中的专家/链 slug 的飞轮归档 **不直写**，转入待审队列（bq_knowledge_review），人工批准后落盘+索引。 |
 
 ## license
 
@@ -239,10 +261,20 @@
 | `llm.model` | `string` | 缺省链（快模型）：意图/聚合/stub |
 | `llm.pricing.<key>.input_per_m` | `float64` |  |
 | `llm.pricing.<key>.output_per_m` | `float64` |  |
+| `llm.rpm_burst` | `int` | RPMBurst 令牌桶突发容量（可选；缺省=rpm 本身）。 |
+| `llm.rpm_limit` | `int` | RPMLimit 单模型每分钟调用配额（批739c：43 实弹 sess-1201-jsqt7xau——dispatch_explore 3 路并发+主环+spawn 专家打爆网关 per-model RPM，attempt_retried×23/49 调用 12 分钟）。 按模型名令牌桶（rps=rpm/60，burst 缺省=整分钟配额容单分钟突刺），Wait 排队节奏化， 与在飞闸正交（等待不计在飞额度）。0=不限（缺省，行为不变）。 |
 | `llm.strong_model` | `string` | 强模型链：StrongPrefixes 前缀的 agent 走该模型 |
 | `llm.strong_prefixes` | `[]string` | StrongPrefixes 强模型链前缀（agent slug 前缀匹配）。空=内置默认 [workflow/heal-plan, specialists/security-assistant]（治理敏感/生成类）。 |
 | `llm.thinking_extra_body` | `map[string]any` | ThinkingExtraBody / FastExtraBody per-request 请求体扩展（批次二百五十八，经 agentkit v0.14.5 agentrun.ModelOptions→eino WithExtraFields 透传）：会话思考档 on/off 各自下发给供应商的 provider-specific 字段（如 DeepSeek 的 {"thinking":{"type":"enabled"}}、GLM 的 {"thinking":{"type":"enable"}}、部分端点 的 {"enable_thinking":true}/{"reasoning_effort":"high"}）。map[string]any 原样 并入 OpenAI 兼容请求体顶层。缺省空=零注入——思考档维持既有「换模型链」实现 （deep/fast 角色档切换），本字段是给「支持 thinking 参数直传而非仅换链」的端点 的可选升级，二者可并用。auto 档不下发（两 map 任一都不适用）。judge 治理链恒不 下发（合议质量不随会话档位漂移，同选模纪律）。 |
 | `llm.timeout` | `Duration` |  |
+
+## market
+
+| 键 | 类型 | 说明 |
+|---|---|---|
+| `market.cache_ttl` | `Duration` | CacheTTL hub bundle 取件缓存 TTL（批599 B）：>0 启用（缓存目录 <data>/market-cache/，命中期内直接复用、过期重取、源 clone 失败回落陈旧 缓存并打日志——降级可见不伪装新鲜）；0=禁用（缺省，per-request clone， 行为与批598 一致——「配置齐即激活须显性化」纪律：缓存是性能优化，启用= 显式配置而非存在即接管）。 |
+| `market.hub_url` | `string` | HubURL hub 来源：git URL 或本地目录；空=官方 hub（markettool.DefaultHubURL）。 |
+| `market.ref` | `string` | Ref 可选 git 分支/标签；空=远端默认分支（本地目录来源忽略本项）。 |
 
 ## mcp
 
@@ -272,6 +304,7 @@
 | `mcp.spill_dir` | `string` | SpillDir 预算溢出落盘根目录（实际路径 <spill_dir>/<session_id>/）；空=data/spills。 |
 | `mcp.spill_ttl` | `Duration` | SpillTTL 存档按龄清理（批三百零一，dsh「retention-period cleanup」对标）： 非零时写侧顺手删除超过该龄的存档（32 份数护栏另管，量纲不同各管各）；0=不按龄 （存量行为，按数护栏即全部）。无后台任务纪律不变——清理只在写存档时顺手做。 |
 | `mcp.tool_timeout` | `Duration` | 单次 MCP 工具调用超时（覆盖 agent 采集面；调度器真执行路径暂为固定 120s），缺省 2m |
+| `mcp.workspace_archive_dir` | `string` | WorkspaceArchiveDir 目标主机文件改动归档根目录（批次四百五十五，阶段六）： Agent 在目标机上改写文件**之前**，terminalx 把**改前内容**落盘到 <dir>/<session_id>/，控制台据此算「改了什么」的差异。 ⭐ 旧内容**不进 LLM 上下文**（只落盘；tool result 逐字不变）—— 否则那份内容会占模型上下文、触发输出预算截断，而对模型无用。 ⭐ 缺省空=**该能力关闭**（不落盘、不报错）：与「配置齐即激活」相反—— 归档能力要有显式目录授权。 装配面会把它转成绝对路径注入给 terminal-assistant 工具进程 （BQ_WORKSPACE_ARCHIVE_DIR）——工具进程的 cwd 可能与服务器不同。 |
 
 ## mcp_server
 
@@ -328,10 +361,13 @@
 
 | 键 | 类型 | 说明 |
 |---|---|---|
+| `otel.capture_content` | `*bool` | CaptureContent 是否把 LLM prompt/completion 与工具参数/结果正文写进 trace （批次五百九十三 Langfuse 接入）——**指针三态，缺省 false（只记元数据）**。 |
+| `otel.content_max_chars` | `int` | ContentMaxChars 单条正文抓取上限（rune；缺省 4000，≤0 按缺省）。 超限截断并在尾部留痕（…[truncated N chars]）——截断事实必须可见，不静默丢尾。 |
 | `otel.enable` | `bool` | 默认关（无 collector 部署不空转） |
 | `otel.endpoint` | `string` | protocol=grpc（缺省）：host:port 如 collector:4317；protocol=http：完整 URL（Langfuse 形态 https://<lf>/api/public/otel/v1/traces） |
 | `otel.headers` | `map[string]string` | Headers http 形态的导出请求头；值支持 $VAR/${VAR} 环境引用（expandOTelHeaders 启动展开，空展开=剔除该头——密钥不落配置文件纪律，同 mcp headers）。 |
 | `otel.insecure` | `*bool` | Insecure 指针三态：nil=缺省明文（内网 collector）；显式 false=collector 走 TLS。 曾是 bool 且 applyDefaults 无条件强写 true——用户配 insecure: false 被静默改回明文。 |
+| `otel.metrics` | `bool` | Metrics 是否导出 OTLP Metrics（含 Go runtime 指标）——**缺省关**。 |
 | `otel.protocol` | `string` | Protocol 导出协议（批次一百八十八 R6b 观测出口）：grpc（缺省，存量语义）\| http （OTLP/HTTP protobuf——Langfuse/SaaS 类后端的通用入口）。http 形态 headers 才生效 （Langfuse Basic Auth：Authorization: Basic ${BQ_LF_BASIC}）。 |
 | `otel.sample_ratio` | `float64` | 默认 1.0 |
 
@@ -366,13 +402,26 @@
 | `rag.embedding.model` | `string` |  |
 | `rag.milvus.address` | `string` | host:port（compose 网络内 milvus:19530） |
 | `rag.milvus.collection` | `string` | 缺省 agentkit_knowledge |
-| `rag.milvus.max_index_files` | `int` | MaxIndexFiles 向量面收录文件数上限（批次三百三十五：0/缺省=默认 500， 负值同缺省）。超限按修改时间取最近 N 个，其余由 Local TF-IDF 词料路 覆盖（hybrid 双路互补）。重扫已是增量形态（sha256 台账 .milvus-index-state.json，未变文件零 embedding 调用）——上限只约束 首次建索引的一次性成本，大语料接入（如 redhat-docs 2385 篇）按 embedding 吞吐评估后放宽（215 生产 6000）。 |
+| `rag.milvus.max_index_files` | `int` | MaxIndexFiles 向量面收录文件数上限（批次三百三十五：0/缺省=默认 500， 负值同缺省）。超限按修改时间取最近 N 个，其余由 Local TF-IDF 词料路 覆盖（hybrid 双路互补）。重扫已是增量形态（sha256 台账 .milvus-index-state.json，未变文件零 embedding 调用）——上限只约束 首次建索引的一次性成本，大语料接入（如 redhat-docs 2385 篇）按 embedding 吞吐评估后放宽（生产环境 6000）。 |
 
 ## redis
 
 | 键 | 类型 | 说明 |
 |---|---|---|
 | `redis.addr` | `string` | cluster 模式：timertask Redis 后端（自动化定时任务的跨副本预约） |
+
+## sandbox
+
+| 键 | 类型 | 说明 |
+|---|---|---|
+| `sandbox.backend` | `string` | docker \| k8s-job（空=docker） |
+| `sandbox.docker_endpoint` | `string` | DockerEndpoint 空=宿主缺省 socket；unix:///path 或 http://host:port。 |
+| `sandbox.enabled` | `bool` |  |
+| `sandbox.image` | `string` | Image 启用态必填（带 digest 的引用原样携带）。 |
+| `sandbox.k8s_namespace` | `string` | K8sNamespace/K8sServiceAccount 集群原生形态（RBAC 由集群侧预先准备）。 |
+| `sandbox.k8s_service_account` | `string` |  |
+| `sandbox.ttl` | `Duration` | TTL 泄漏兜底（缺省 3600s、下限 60s；逐调用墙钟预算另轴）。 |
+| `sandbox.work_dir` | `string` | WorkDir 驻留环境缺省工作目录（空=镜像缺省）。 |
 
 ## scheduler
 

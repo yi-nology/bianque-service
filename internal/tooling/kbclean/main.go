@@ -23,7 +23,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"slices"
+	"sort"
 	"strings"
 	"time"
 
@@ -57,7 +57,7 @@ func Main(args []string) int {
 	milvusAddr := fs.String("milvus-addr", "", "Milvus 地址（空=只清盘不清向量库），如 127.0.0.1:19530")
 	collection := fs.String("collection", "agentkit_knowledge", "Milvus 集合名（缺省与平台一致）")
 	apply := fs.Bool("apply", false, "执行清理（缺省 dry-run 只出清点报告）")
-	dedupe := fs.Bool("dedupe", false, "知识组存量压缩模式：同用户输入（组键单源 internal/kbgroup）超 --keep 份删旧留新（缺省 dry-run）——215 实测 4441 份仅 259 组、>94% 索引行是重复副本挤占检索 topK（docs/RAG_ASSESSMENT_20261008.md）")
+	dedupe := fs.Bool("dedupe", false, "知识组存量压缩模式：同用户输入（组键单源 internal/kbgroup）超 --keep 份删旧留新（缺省 dry-run）——生产实测 4441 份仅 259 组、>94% 索引行是重复副本挤占检索 topK（docs/RAG_ASSESSMENT_20261008.md）")
 	keep := fs.Int("keep", 3, "--dedupe 模式每组保留的最新份数（mtime 序）")
 	filesFrom := fs.String("files-from", "", "从清单文件恢复执行（每行一个 cases/ 相对路径；磁盘已删容忍，Milvus 照删）——清理中断续跑")
 	if err := fs.Parse(args); err != nil {
@@ -84,7 +84,7 @@ func Main(args []string) int {
 			return fatal(err)
 		}
 		var names []string
-		for _, line := range strings.Split(string(raw), "\n") {
+		for line := range strings.SplitSeq(string(raw), "\n") {
 			if line = strings.TrimSpace(line); line != "" {
 				names = append(names, line)
 			}
@@ -128,7 +128,7 @@ func Main(args []string) int {
 	for name := range files {
 		names = append(names, name)
 	}
-	slices.Sort(names)
+	sort.Strings(names)
 	for _, name := range names {
 		fmt.Printf("  %-6s %s\n", files[name], name)
 	}
@@ -198,20 +198,12 @@ func dedupeFlow(kbDir string, keepN int, apply bool, milvusAddr, collection stri
 			continue
 		}
 		overGroups++
-		slices.SortFunc(es, func(a, b entry) int {
-			if a.mod.After(b.mod) {
-				return -1
-			}
-			if a.mod.Before(b.mod) {
-				return 1
-			}
-			return 0
-		})
+		sort.Slice(es, func(i, j int) bool { return es[i].mod.After(es[j].mod) })
 		for _, e := range es[keepN:] {
 			del = append(del, "cases/"+e.name)
 		}
 	}
-	slices.Sort(del)
+	sort.Strings(del)
 	fmt.Printf("知识库 %s/cases：%d 文件 / %d 组；超限组 %d（keep=%d），将清理 %d 份重复\n",
 		kbDir, total, len(groups), overGroups, keepN, len(del))
 	for _, n := range del {

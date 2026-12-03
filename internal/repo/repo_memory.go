@@ -5,9 +5,8 @@ package repo
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
+	enc "github.com/oekit/pkg/encoding"
 	"strings"
 	"time"
 
@@ -36,9 +35,8 @@ func MemorySignature(subjectKind, subject, kind, teamID, assertion string) strin
 	norm := func(s string) string {
 		return strings.ToLower(strings.Join(strings.Fields(s), " "))
 	}
-	h := sha256.Sum256([]byte(norm(subjectKind) + "|" + norm(subject) + "|" + norm(kind) +
-		"|" + norm(teamID) + "|" + norm(assertion)))
-	return hex.EncodeToString(h[:])[:48]
+	return enc.Sha256(norm(subjectKind) + "|" + norm(subject) + "|" + norm(kind) +
+		"|" + norm(teamID) + "|" + norm(assertion))[:48]
 }
 
 // CreateMemoryAtom 插入事实卡（签名唯一索引兜底）；同签名已存在 → 幂等返回旧行
@@ -76,16 +74,7 @@ func SupersedeMemoryAtom(ctx context.Context, db *gorm.DB, oldID uint64, next *m
 		if err := tx.Create(next).Error; err != nil {
 			return err
 		}
-		res := tx.Model(&model.MemoryAtom{}).
-			Where("id = ? AND status = ?", oldID, model.MemoryAtomActive).
-			Updates(map[string]any{"status": model.MemoryAtomSuperseded, "superseded_by": next.ID})
-		if res.Error != nil {
-			return res.Error
-		}
-		if res.RowsAffected == 0 {
-			return ErrMemoryAtomNotFound // 并发下旧行已非 active，弃更正
-		}
-		return nil
+		return MarkMemoryAtomSuperseded(ctx, tx, oldID, next.ID, model.MemoryAtomActive)
 	})
 	if err != nil {
 		return nil, err
@@ -93,14 +82,83 @@ func SupersedeMemoryAtom(ctx context.Context, db *gorm.DB, oldID uint64, next *m
 	return next, nil
 }
 
+// MarkMemoryAtomSuperseded 软退役（被继任者推翻）：status 与 superseded_by
+// **同一次落库**。
+//
+// # 为什么要收成 repo 原语（批次五百一十六）
+//
+// 这条退役语义在本仓有三条生产路径：原子更正（SupersedeMemoryAtom 落新行后把旧行
+// 指过去）、管理面（无直接路径，state 迁移走 SetMemoryAtomStatus）、以及
+// agent-memory 内核的 Supersede/Deprecate 语义面（memstore 适配器）。此前 memstore
+// 自己写 `Updates(map{status, superseded_by})`，与这里逐字同构、实现分裂——
+// 状态列的写者因此有两个，`write-owner-check` 只能把它登记成「已知双写债」。
+// 收成原语后写者恢复单源。
+//
+// # fromStatus 非空时是 CAS 守卫
+//
+// 命中 0 行一律归 ErrMemoryAtomNotFound：调用方无法区分「行不存在」与「状态已不是
+// fromStatus」，这两者在业务上的处置相同（弃本次迁移）。memstore 侧传空串——内核
+// 的退役调用不带源状态（它的判据是 Active()，已在读侧判过），加守卫会改变内核可用
+// 的状态面。
+func MarkMemoryAtomSuperseded(ctx context.Context, db *gorm.DB, id, supersededBy uint64, fromStatus string) error {
+	q := db.WithContext(ctx).Model(&model.MemoryAtom{}).Where("id = ?", id)
+	if fromStatus != "" {
+		q = q.Where("status = ?", fromStatus)
+	}
+	res := q.Updates(map[string]any{
+		"status":        model.MemoryAtomSuperseded,
+		"superseded_by": supersededBy,
+	})
+	if res.Error != nil {
+		return res.Error
+	}
+	if res.RowsAffected == 0 {
+		return ErrMemoryAtomNotFound
+	}
+	return nil
+}
+
+// MarkMemoryAtomDeprecated 软退役（人工作废）：status 与退役时刻同一次落库。
+//
+// at 为零值 ⇒ 不写 updated_at，交给 GORM 的自增时刻（管理面 SetMemoryAtomStatus
+// 的历史口径就是 gorm 自己落 updated_at，硬塞一个 time.Now().UTC() 会把这一列
+// 的时刻来源从「GORM 本地时刻」静默换成 UTC，同一列出现两种时区口径）。
+// 内核的 DeprecateAtom 带**明确**退役时刻（DeprecatedAt），那时才显式写。
+//
+// 状态列的写者单源理由与 MarkMemoryAtomSuperseded 同款。
+func MarkMemoryAtomDeprecated(ctx context.Context, db *gorm.DB, id uint64, fromStatus string, at time.Time) error {
+	q := db.WithContext(ctx).Model(&model.MemoryAtom{}).Where("id = ?", id)
+	if fromStatus != "" {
+		q = q.Where("status = ?", fromStatus)
+	}
+	// 两张**字面量** map 而不是先拼一个 fields 变量：AST 判据只认字面量，拼进变量会让
+	// 这一列在扫描面里变成「认不出」的盲区（--dump 的盲区行会显形），而本列写者单源
+	// 正是靠这个判据守的——门禁看不见的写点等于没有约束。
+	var res *gorm.DB
+	if at.IsZero() {
+		res = q.Updates(map[string]any{"status": model.MemoryAtomDeprecated})
+	} else {
+		res = q.Updates(map[string]any{"status": model.MemoryAtomDeprecated, "updated_at": at})
+	}
+	if res.Error != nil {
+		return res.Error
+	}
+	if res.RowsAffected == 0 {
+		return ErrMemoryAtomNotFound
+	}
+	return nil
+}
+
 // ListActiveMemoryAtoms 召回查询（**不带团队过滤**）：global 锚点 + 指定 host/cluster
 // 锚点的 active 行（updated_at 新→旧，limit 硬顶防全表；排序与预算裁剪在 service）。
 //
-// # 用途面：管理面（admin 的显式动作，如画像重生成）
+// # 用途面（批717 订正：原注释称「管理面如画像重生成」——仓内无管理面调用方）
 //
-// **进模型/进 prompt 的读路径一律用 ListActiveMemoryAtomsForTeam**——
-// 管理面按 admin 权限看全量是设计（各资产 List 的 admin 前置短路同款），
-// 而提示面按会话团队分层，否则别队的事实会跟着进 prompt（内容泄漏）。
+// 管理台列表实际走 ListMemoryAtoms（GET /api/v1/memory/atoms，状态/类型过滤分页）；
+// 画像摘要走 ListActiveMemoryAtomsForPageTeam；**进模型/进 prompt 一律 ForTeam**
+// （团队分层，否则别队事实进 prompt=泄漏）。本面=召回语义（subject-join+active+
+// 排序）的**无团队过滤直查面**——测试/诊断直查召回语义时用；新增管理动作优先
+// 复用上面三个已接线面，别再给本面派活。
 func ListActiveMemoryAtoms(ctx context.Context, db *gorm.DB, subjectKind, subject string, limit int) ([]model.MemoryAtom, error) {
 	return listActiveMemoryAtoms(ctx, db, subjectKind, subject, "", false, limit)
 }

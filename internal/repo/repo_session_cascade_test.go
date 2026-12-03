@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/yi-nology/goagent-kernel/invocation"
+
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 )
 
@@ -25,13 +27,14 @@ func allModels() []any {
 		model.SessionGrant{}, model.MemoryAtom{}, model.MemorySubjectPage{},
 		model.ImBinding{}, model.ImChannel{}, model.Attachment{},
 		model.WebhookSource{}, model.WebhookEvent{}, model.Artifact{}, model.ArtifactVersion{},
+		model.Invocation{},
 	}
 }
 
 func TestSessionRefTablesRegistered(t *testing.T) {
 	cascade := map[string]bool{}
 	for _, tb := range cascadeSessionTables {
-		cascade[tb] = true
+		cascade[tb.name] = true
 	}
 	keep := map[string]bool{}
 	for _, tb := range keepSessionRefTables {
@@ -78,7 +81,8 @@ func TestDeleteSessionCascadeCoversAllDerivations(t *testing.T) {
 	if err := db.AutoMigrate(&model.SessionShare{}, &model.SessionCompact{}, &model.SessionTarget{},
 		&model.ChainResume{}, &model.SessionTodo{}, &model.Feedback{}, &model.SessionGrant{},
 		&model.ImBinding{}, &model.TicketLink{}, &model.Artifact{}, &model.ArtifactVersion{},
-		&model.CaseStep{}, &model.Approval{}); err != nil {
+		&model.CaseStep{}, &model.Approval{}, &model.Invocation{},
+		&model.EffectAction{}, &model.EffectResource{}); err != nil {
 		t.Fatal(err)
 	}
 	mkSession(t, db, "s-del", model.SessionSucceeded)
@@ -116,6 +120,22 @@ func TestDeleteSessionCascadeCoversAllDerivations(t *testing.T) {
 	if err := db.Create(&model.ArtifactVersion{ArtifactID: "art-1", Seq: 1}).Error; err != nil {
 		t.Fatal(err)
 	}
+	// 工具调用账本（批691）：作用域是会话#环节 ⇒ 级联必须按基会话列命中。
+	if err := NewInvocationStore(db).Plan(ctx, invocation.Entry{
+		SessionID: model.InvocationScope("s-del", 5), CallID: "c-del", Tool: "shell_exec",
+		ArgsDigest: invocation.Digest([]byte(`{"cmd":"uptime"}`)), State: invocation.StatePlanned,
+	}); err != nil {
+		t.Fatalf("账本夹具落库失败: %v", err)
+	}
+	// 副作用闸（批694）：动作行 key=账本调用 ID、资源行=会话#环节/工具。
+	if err := db.Create(&model.EffectAction{Tenant: "", Key: "c-del", Done: true, HasResult: true,
+		Result: []byte("tool-output")}).Error; err != nil {
+		t.Fatalf("副作用闸动作行夹具失败: %v", err)
+	}
+	if err := db.Create(&model.EffectResource{Tenant: "",
+		Resource: model.InvocationScope("s-del", 5) + "/shell_exec"}).Error; err != nil {
+		t.Fatalf("副作用闸资源行夹具失败: %v", err)
+	}
 	if err := DeleteSessionCascade(ctx, db, "s-del"); err != nil {
 		t.Fatalf("级联删除失败: %v", err)
 	}
@@ -134,5 +154,22 @@ func TestDeleteSessionCascadeCoversAllDerivations(t *testing.T) {
 	}
 	if vn != 0 {
 		t.Fatalf("产物版本未级联清理（残留 %d 行）", vn)
+	}
+	// 账本按基会话列级联（session_id 列是作用域值，裸等值匹配不到）。
+	var invN int64
+	if err := db.Raw("SELECT COUNT(*) FROM "+model.Invocation{}.TableName()+" WHERE base_session_id = ?", "s-del").
+		Row().Scan(&invN); err != nil {
+		t.Fatal(err)
+	}
+	if invN != 0 {
+		t.Fatalf("工具调用账本未级联清理（残留 %d 行）", invN)
+	}
+	// 副作用闸两表按各自关联面级联（动作行经调用 ID、资源行经前缀）。
+	var effectActionN, effectResourceN int64
+	db.Model(&model.EffectAction{}).Where("key = ?", "c-del").Count(&effectActionN)
+	db.Model(&model.EffectResource{}).
+		Where("resource LIKE ?", model.InvocationScope("s-del", 5)+"/%").Count(&effectResourceN)
+	if effectActionN != 0 || effectResourceN != 0 {
+		t.Fatalf("副作用闸未级联清理（action=%d resource=%d）", effectActionN, effectResourceN)
 	}
 }

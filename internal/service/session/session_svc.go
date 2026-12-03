@@ -8,22 +8,23 @@ import (
 	"strings"
 	"time"
 
+	"github.com/cloudwego/hertz/pkg/protocol/consts"
+	"github.com/oekit/gormx/tenant"
 	ekiterrors "github.com/oekit/pkg/errors"
 	"gorm.io/gorm"
 
-	"github.com/oagentkit/textx/textutil"
-	"github.com/yi-nology/agent-harness/eventbus"
-	"github.com/yi-nology/agent-harness/policy"
-
 	"git.enjoye.top/enjoydream/bianque/internal/agents"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler"
-	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
+	"git.enjoye.top/enjoydream/bianque/internal/errcode"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
 	"git.enjoye.top/enjoydream/bianque/internal/service/approval"
 	"git.enjoye.top/enjoydream/bianque/internal/service/common"
 	"git.enjoye.top/enjoydream/bianque/internal/service/content"
 	"git.enjoye.top/enjoydream/bianque/internal/service/identity"
+	"github.com/oagentkit/textx/textutil"
+	"github.com/oagentkit/toolgate/policy"
+	"github.com/yi-nology/goagent-kernel/eventbus"
 )
 
 // SessionSvc 会话管理：创建（dispatcher 认领拉起编排）、查询、取消、注入输入（多轮续跑）。
@@ -58,6 +59,10 @@ type SessionSvc struct {
 	// atts 会话附件面（批次八十三；SetAttachments 注入，可 nil=附件面未装配——
 	// 直构服务保持旧行为，携带 file_ids 的请求 400 明示）。
 	atts *content.AttachmentSvc
+	// assetScope 用户可用面解析缝（批次六百二十六；SetAssetScopeProvider 注入，可 nil）：
+	// 绑定专家时若被本人插件开关关闭则 400 指路（运行期闸门仍会兜底，这里只是把错误
+	// 前移到操作时点、给出可执行的下一步）。解析失败 fail-open（不阻断绑定）。
+	assetScope func(ctx context.Context, username string) (*agents.AssetScope, error)
 
 	teamSessionQuota int // 团队每日挂团配额（批次一百二十；0=不限）
 }
@@ -95,17 +100,70 @@ func (s *SessionSvc) SetQuotaGate(fn func(identity.Viewer) error) { s.quotaGate 
 // SetAnonForceFast 注入匿名强制快档开关（conf auth.anon_force_fast，缺省 true）。
 func (s *SessionSvc) SetAnonForceFast(v bool) { s.anonForceFast = v }
 
+// SetAssetScopeProvider 注入用户可用面解析缝（批次六百二十六；可 nil=未装配）。
+// 绑定专家时用于提前拒绝"本人已关闭"的专家；解析失败 fail-open（不阻断绑定）。
+func (s *SessionSvc) SetAssetScopeProvider(fn func(ctx context.Context, username string) (*agents.AssetScope, error)) {
+	s.assetScope = fn
+}
+
+// ValidateExpertScopeFor 显式绑定面的本人可用面校验（空/机器身份=跳过）。
+//
+// 与 ValidateExpertSlugFor 分离的原因（批 680）：后者把「团队派发闸」与「本人可用面
+// 闸」捆在同一个 creator 参数上——配置保存面（自动化/事件源）为了按人类语义过团队闸
+// 传 creator=""，结果可用面闸一起被跳过。两件事必须各有入参。
+func (s *SessionSvc) ValidateExpertScopeFor(slug, username string) error {
+	return s.validateAssetScope(slug, username)
+}
+
+// validateAssetScope 绑定专家的用户可用面校验（机器/匿名/未装配缝一律放行）。
+func (s *SessionSvc) validateAssetScope(slug, creator string) error {
+	if s.assetScope == nil || strings.TrimSpace(slug) == "" {
+		return nil
+	}
+	u := strings.TrimSpace(creator)
+	if u == "" || model.IsMachineCreator(u) {
+		return nil
+	}
+	sc, err := s.assetScope(context.Background(), u)
+	if err != nil || sc == nil {
+		return nil // fail-open：偏好存储抖动不阻断绑定；运行期闸门仍会拦
+	}
+	if sc.Disabled(slug) {
+		kind := "专家"
+		if sc.ChainDisabled(slug) {
+			kind = "工作流" // 链随包派生的禁用（批 680）
+		}
+		return ekiterrors.NewBadRequestError(fmt.Sprintf(
+			"%s %q 不在你的可用面（个人插件开关已关闭），请先在「我的插件」中启用", kind, slug))
+	}
+	return nil
+}
+
+// assetScopeDisabled slug 是否在 username 的可用面被禁用（专家 ∪ 链；未装配/机器/
+// 解析失败一律 false）。Fork 继承粘性目标时用（批 680）。
+func (s *SessionSvc) assetScopeDisabled(username, slug string) bool {
+	if s.assetScope == nil || strings.TrimSpace(slug) == "" {
+		return false
+	}
+	u := strings.TrimSpace(username)
+	if u == "" || model.IsMachineCreator(u) {
+		return false
+	}
+	sc, err := s.assetScope(context.Background(), u)
+	return err == nil && sc != nil && sc.Disabled(slug)
+}
+
 // SetAttachments 注入会话附件面（批次八十三；可 nil=未装配，直构测试保持旧行为）。
 func (s *SessionSvc) SetAttachments(a *content.AttachmentSvc) { s.atts = a }
 
 // toInputAtts 附件行 → 事件元数据（scheduler 线缆类型；payload attachments 数组）。
-func toInputAtts(rows []model.Attachment) []contract.InputAttachment {
+func toInputAtts(rows []model.Attachment) []scheduler.InputAttachment {
 	if len(rows) == 0 {
 		return nil
 	}
-	out := make([]contract.InputAttachment, 0, len(rows))
+	out := make([]scheduler.InputAttachment, 0, len(rows))
 	for _, r := range rows {
-		out = append(out, contract.InputAttachment{
+		out = append(out, scheduler.InputAttachment{
 			FileID: r.FileID, Filename: r.Filename, Size: r.Size,
 			MimeType: r.MimeType, Kind: r.Kind,
 		})
@@ -218,27 +276,11 @@ func (s *SessionSvc) ValidateExpertSlug(slug string) error {
 	if s.sched == nil {
 		return ekiterrors.NewBadRequestError("调度器未装配，不可绑定专家")
 	}
-	dp := s.sched.Deps()
-	if (dp.Chains != nil && dp.Chains[slug] != nil) || agents.ValidCustomChainSlug(slug) {
-		// 绑定对象是诊断链（custom 前缀或链视图成员——含包声明链，2026-10-01 与
-		// classifyFor 直派判定同语义化）；不在视图=不存在/停用。
-		if dp.Chains == nil || dp.Chains[slug] == nil {
-			return ekiterrors.NewBadRequestError(fmt.Sprintf("chain slug %q 不存在或已停用", slug))
-		}
-		return nil
-	}
-	if dp.Reg == nil {
-		return ekiterrors.NewBadRequestError("专家名册未装配，不可绑定专家")
-	}
-	def, ok := dp.Reg.Get(slug)
-	if !ok {
-		return ekiterrors.NewBadRequestError(fmt.Sprintf("expert_slug 未知: %q（未注册专家）", slug))
-	}
-	if def.Kind == agents.KindStub {
-		return ekiterrors.NewBadRequestError(fmt.Sprintf("expert_slug %q 是 stub 占位，不可绑定", slug))
-	}
-	if !dp.Plug.Enabled(slug) {
-		return ekiterrors.NewBadRequestError(fmt.Sprintf("expert_slug %q 已停用，请启用后再绑定", slug))
+	// 批720 B 面：校验下沉引擎（原直接读 sched.Deps().Reg/Plug/Chains=穿透
+	// engine 内脏——名册/插拔/链视图归引擎所有）。plain error 文案逐字保留，
+	// 这里翻译成 4xx（契约测试按文案断言）。
+	if err := s.sched.ValidateExpertSlug(slug); err != nil {
+		return ekiterrors.NewBadRequestError(err.Error())
 	}
 	return nil
 }
@@ -253,11 +295,16 @@ func (s *SessionSvc) ValidateExpertSlugFor(slug string, v identity.Viewer, creat
 	if err := s.ValidateExpertSlug(slug); err != nil {
 		return err
 	}
+	// 用户可用面（批次六百二十六）：本人关闭的专家不可绑定（与全局停用同语义，错误
+	// 文案指路"我的插件"）。机器身份/匿名/未装配缝一律放行（存量行为不变）。
+	if err := s.validateAssetScope(slug, creator); err != nil {
+		return err
+	}
 	if slug == "" || v.Admin() || s.teams == nil || model.IsMachineCreator(creator) {
 		return nil
 	}
-	dp := s.sched.Deps()
-	if dp.Chains == nil || dp.Chains[slug] == nil {
+	// 批720 B 面：链视图成员判定下沉引擎（HasChainSlug），session 不再读 Deps 内脏。
+	if !s.sched.HasChainSlug(slug) {
 		return nil // 非链 slug 不设团队闸
 	}
 	tpl, err := repo.GetChainTemplateBySlug(context.Background(), s.db, slug)
@@ -396,7 +443,7 @@ func (s *SessionSvc) Create(ctx context.Context, entry, input, host, cluster, ex
 		CustomInstruction: customInstruction,
 	}
 	// 会话附件绑定（批次八十三）：会话行落库前完成——失败即创建失败，不留半建会话。
-	var atts []contract.InputAttachment
+	var atts []scheduler.InputAttachment
 	if len(fileIDs) > 0 {
 		if s.atts == nil {
 			return nil, ekiterrors.NewBadRequestError("附件面未装配")
@@ -434,6 +481,19 @@ func thinkingFor(v identity.Viewer, forceFast bool) string {
 // 同时向本副本编排协程发协作信号（编排 ctx 以 ErrUserCancelled 原因中止，进行中的
 // LLM/MCP 调用随即收敛）。信号先于落库：先改库再信号会留下"状态已 cancelled 但流程
 // 仍在执行"的窗口（ waiting_approval 恰逢审批刚被批准时尤其危险——执行段会照常跑完）。
+// cancelRaceOutcome 条件更新落空后的竞态裁决（A22 收口单源，2026-11-13）：Cancel 的
+// 协作信号先于落库（既定设计）⇒ 信号可能让编排抢先迁 cancelled，随后 from→cancelled
+// 条件更新落空。此时**已 cancelled = 取消目标已达成**，按成功返回（否则「取消成功却报
+// 状态已变化」误导用户重试——A22 e2e 抖动实弹：审批单已取消、会话已 cancelled，响应
+// 却是 ErrStaleState，断言恒红）；真变成其它状态才报 stale 让调用方重试。
+// 三处分支（created/waiting_approval/running）共用本裁决——判定单源，不复制。
+func cancelRaceOutcome(ctx context.Context, db *gorm.DB, sessionID, staleMsg string) (*model.Session, bool, error) {
+	if cur, err := repo.GetSession(ctx, db, sessionID); err == nil && cur.Status == model.SessionCancelled {
+		return cur, false, nil
+	}
+	return nil, false, common.ErrStaleState(staleMsg)
+}
+
 func (s *SessionSvc) Cancel(ctx context.Context, sessionID, operator string) (*model.Session, bool, error) {
 	sess, err := repo.GetSession(ctx, s.db, sessionID)
 	if err != nil {
@@ -448,7 +508,7 @@ func (s *SessionSvc) Cancel(ctx context.Context, sessionID, operator string) (*m
 			return nil, false, err
 		}
 		if !ok {
-			return nil, false, common.ErrStaleState("会话状态已变化，请刷新后重试")
+			return cancelRaceOutcome(ctx, s.db, sessionID, "会话状态已变化，请刷新后重试")
 		}
 		// 排队输入随取消作废：真队列逐条结算（P1-1），不残留 admitted 幽灵行
 		//（取消后队列列表/气泡可溯源）。
@@ -482,8 +542,8 @@ func (s *SessionSvc) Cancel(ctx context.Context, sessionID, operator string) (*m
 		if ok, err := repo.UpdateSessionStatus(ctx, s.db, sessionID, model.SessionWaitingApproval, model.SessionCancelled); err != nil {
 			return nil, false, err
 		} else if !ok {
-			// 恰逢批准：流程已转 running——信号已发，调用方按 running 语义重试即可。
-			return nil, false, common.ErrStaleState("会话状态已变化（审批刚被决策），请重试取消")
+			// 恰逢批准转 running 由 helper 报 stale；已 cancelled（信号抢先）按成功返回。
+			return cancelRaceOutcome(ctx, s.db, sessionID, "会话状态已变化（审批刚被决策），请重试取消")
 		}
 		_, _ = repo.SettleSessionInputs(ctx, s.db, sessionID, repo.InputCancelled, repo.InputReasonCancelledByUser)
 	case model.SessionRunning:
@@ -505,7 +565,7 @@ func (s *SessionSvc) Cancel(ctx context.Context, sessionID, operator string) (*m
 			return nil, false, err
 		}
 		if !ok {
-			return nil, false, common.ErrStaleState("会话状态已变化，请刷新后重试")
+			return cancelRaceOutcome(ctx, s.db, sessionID, "会话状态已变化，请刷新后重试")
 		}
 		_, _ = repo.SettleSessionInputs(ctx, s.db, sessionID, repo.InputCancelled, repo.InputReasonCancelledByUser)
 	default:
@@ -515,18 +575,105 @@ func (s *SessionSvc) Cancel(ctx context.Context, sessionID, operator string) (*m
 	return got, false, err
 }
 
+// sessionListLimitDefault / sessionListLimitMax 会话列表分页钳制（批B1）：limit 缺省
+// 50、上限 200；出界回落缺省——口径对齐仓内既有惯例（identity.UserSvc.ListInvites
+// 的 limit<=0||>200 回落 50），不回 400（超限属「要多了」不是「参数坏了」，与
+// 游标畸形的 REQ_INVALID 分档）。
+const (
+	sessionListLimitDefault = 50
+	sessionListLimitMax     = 200
+)
+
+// listScopeOf 列表归属范围（批次九十四）：隔离开启且非 admin ⇒ 限定本人+本队共享
+// （owner 非空）；admin/关=全量（owner 空串，系统/存量无主会话不出现——同旧行为）。
+func (s *SessionSvc) listScopeOf(ctx context.Context, v identity.Viewer) (owner string, teamSlugs []string) {
+	if !s.isolation || v.Admin() {
+		return "", nil
+	}
+	if s.teams != nil && v.LoggedIn() {
+		return v.Identity, s.teams.SlugsOf(ctx, v.Identity)
+	}
+	return v.Identity, nil
+}
+
+// listViewerKeyOf 未读折算视角键（批六四八）：登录身份按身份键折算未读；匿名/鉴权关
+// 传 "local"（单机模式也有未读，落库键与 MarkRead 同一常量）；admin 不看自己的读位
+// 会漏本人未读 ⇒ admin 同样带键（子查询按 identity 走，不影响 owner 范围过滤）。
+func listViewerKeyOf(v identity.Viewer) string {
+	if v.Identity == "" {
+		return readViewerLocal
+	}
+	return v.Identity
+}
+
 // ListSummaries 会话列表摘要（API 列表页；此前 handler 直连 repo）。隔离开时按
 // viewer 过滤：admin/关=全量，否则本人会话 + 所属团队共享会话（批次九十四；系统/
 // 存量无主会话不出现）。
+//
+// 批B1 起 GET /sessions 走 ListSummariesPage（keyset 分页）；本函数保留给非分页
+// 消费方（MCP 工具等），行为不变。
 func (s *SessionSvc) ListSummaries(ctx context.Context, limit int, v identity.Viewer) ([]repo.SessionSummary, error) {
-	owner, teamSlugs := "", []string(nil)
-	if s.isolation && !v.Admin() {
-		owner = v.Identity
-		if s.teams != nil && v.LoggedIn() {
-			teamSlugs = s.teams.SlugsOf(ctx, v.Identity)
-		}
+	owner, teamSlugs := s.listScopeOf(ctx, v)
+	// 批733 豁免：团队共享 OR 面等值谓词表达不了（creator=x OR team_id IN ...），
+	// tenant 谓词会剔除团队行 ⇒ WithoutScope + 手挂 owner/team 过滤保留（owner/
+	// teamSlugs 参数即隔离事实源）。
+	return repo.ListSessionSummaries(tenant.WithoutScope(ctx), s.db, limit, owner, listViewerKeyOf(v), teamSlugs)
+}
+
+// ListSummariesPage 会话列表 keyset 分页（批B1，GET /api/v1/sessions 数据面）：
+// cursor 空=首页；非空须为合法 base64url(rfc3339nano|id) 游标——畸形回 REQ_INVALID
+// (400)（CodedError，handler failCoded 直通），不静默按首页处理。
+// teamFilter 非空=团队切片（批次二百四十前端面；批B2 起随 SessionListOpts.TeamFilter
+// 下沉 SQL，与隔离条件同层生效——分页在过滤后集合上翻页，页恒满 limit）。
+// 返回 items（≤limit 条）与 next_cursor（hasMore=false ⇒ 空串=已尽）。
+func (s *SessionSvc) ListSummariesPage(ctx context.Context, cursor string, limit int, teamFilter string, v identity.Viewer) ([]repo.SessionSummary, string, error) {
+	if limit <= 0 || limit > sessionListLimitMax {
+		limit = sessionListLimitDefault
 	}
-	return repo.ListSessionSummaries(ctx, s.db, limit, owner, teamSlugs)
+	var cur *repo.SessionCursor
+	if cursor != "" {
+		c, err := repo.DecodeSessionCursor(cursor)
+		if err != nil {
+			return nil, "", errcode.New(errcode.ReqInvalid, consts.StatusBadRequest, "游标非法："+err.Error())
+		}
+		cur = &c
+	}
+	owner, teamSlugs := s.listScopeOf(ctx, v)
+	// 批733 豁免（同 ListSummaries）：团队共享 OR 面 ⇒ WithoutScope + 手挂过滤。
+	// 批B2：owner/teamSlugs 隔离与 teamFilter 切片同层进 SQL（repo SessionListOpts）。
+	items, hasMore, err := repo.ListSessionSummariesPage(tenant.WithoutScope(ctx), s.db, repo.SessionListOpts{
+		Cursor: cur, Limit: limit, Owner: owner, Viewer: listViewerKeyOf(v),
+		TeamSlugs: teamSlugs, TeamFilter: teamFilter,
+	})
+	if err != nil {
+		return nil, "", err
+	}
+	if !hasMore || len(items) == 0 {
+		return items, "", nil
+	}
+	last := items[len(items)-1]
+	return items, repo.EncodeSessionCursor(repo.SessionCursor{UpdatedAt: last.UpdatedAt, ID: last.ID}), nil
+}
+
+// readViewerLocal 鉴权关/匿名场景的未读视角键（与 MarkRead 落库键同常量）：单机
+// 无身份模式也有未读语义；多用户模式下该键只被匿名请求共享（登录面各自持键）。
+const readViewerLocal = "local"
+
+// MarkRead 打开会话即落已读游标（批六四八）：读权限守卫（不可读的会话标记无意义，
+// fetchDetail 也会先败）；幂等 upsert，重复打开无害。
+func (s *SessionSvc) MarkRead(ctx context.Context, sessionID string, v identity.Viewer) error {
+	sess, err := repo.GetSession(ctx, s.db, sessionID)
+	if err != nil {
+		return err
+	}
+	if ok := s.canView(ctx, sess, v); !ok {
+		return ekiterrors.NewForbiddenError("无权访问该会话")
+	}
+	key := v.Identity
+	if key == "" {
+		key = readViewerLocal
+	}
+	return repo.MarkSessionRead(ctx, s.db, key, sessionID)
 }
 
 // Fork 分叉会话（批次九十八，G7）：从既有会话复制出一条独立新会话——继承 entry/目标/
@@ -534,7 +681,12 @@ func (s *SessionSvc) ListSummaries(ctx context.Context, limit int, v identity.Vi
 // （bq_chain_resume 复制到新会话名下）：fork 后以「同链 + 同输入」注入续跑即命中锚点
 // 不重跑只读节点，换输入由 loadChainResume 既有语义自动重置。承接上下文语义：原
 // FinalReport 作为新会话的首条队列输入（用户可注入追问）；input 显式给定则覆写。
-// 权限：源会话读权限即可分叉（CanView），写不改源——分享只读会话同样可 fork。
+// 权限：源会话读权限即可分叉（CanView），写不改源。
+// ⚠️ **分享 token 不配 fork**（批次一百六十一；守卫在 handler 侧 blockedShareReader）：
+// 分享语义只读，而分叉是写面（新会话烧额度）⇒ handler 在调本函数**之前**就拒分享读者。
+// 早期注释写的是「分享只读会话同样可 fork」，与 handler 口径相反，已按 handler 为准
+// 更正（批次五百五十六 A 上线前端分叉入口时复核发现）。
+//
 // 准入（2026-10-03 审计修复）：Fork 走 admitSessionPolicy 单源——配额照扣、审批分离
 // 钳制对继承的 PolicyMode 照常生效（此前原样复制源模式可绕开分离开关）。
 func (s *SessionSvc) Fork(ctx context.Context, sessionID, input string, v identity.Viewer) (*model.Session, error) {
@@ -563,6 +715,13 @@ func (s *SessionSvc) Fork(ctx context.Context, sessionID, input string, v identi
 	if err != nil {
 		return nil, err
 	}
+	// 粘性目标继承 × 分叉者可用面（批 680）：源会话的 pin 可能建在别人/机器身份下，
+	// 对 fork 者已禁用——继承它会让新会话首轮必撞专家闸。清空=回落自动路由（可见降级），
+	// 不拒绝整个分叉。
+	pinned := src.PinnedExpert
+	if s.assetScopeDisabled(v.Identity, pinned) {
+		pinned = ""
+	}
 	forked := &model.Session{
 		Priority:        model.SessionPriorityFor(v.Identity), // fork 发起者身份计优先级（R12）
 		SessionID:       fmt.Sprintf("sess-%s-f%s", time.Now().Format("0102"), common.RandChars(8)),
@@ -570,7 +729,7 @@ func (s *SessionSvc) Fork(ctx context.Context, sessionID, input string, v identi
 		Entry:           src.Entry,
 		Host:            src.Host,
 		Cluster:         src.Cluster,
-		PinnedExpert:    src.PinnedExpert,
+		PinnedExpert:    pinned,
 		PolicyMode:      policyMode,
 		ConvMode:        src.ConvMode,
 		TeamID:          src.TeamID,
@@ -597,6 +756,38 @@ func (s *SessionSvc) Fork(ctx context.Context, sessionID, input string, v identi
 		map[string]any{"entry": forked.Entry, "host": forked.Host, "cluster": forked.Cluster,
 			"case_id": forked.CaseID, "forked_from": src.SessionID}, nil)
 	return forked, nil
+}
+
+// SnapshotBundle 会话首屏快照：一次装配前端渲染首屏所需的全部事实。
+type SnapshotBundle struct {
+	Session     model.Session
+	Steps       []model.CaseStep
+	Approvals   []model.Approval
+	LastEventID uint64
+}
+
+// Snapshot 首屏事实一次给齐（session / steps / approvals / 事件游标）。
+// 与 Get 的区别：Get 只给 session+steps，审批要前端另发请求——而且过去只能靠事件
+// 回放里抓 approval_requested 再逐条补详情（长会话的审批事件可能已被保留窗口裁掉）。
+// 快照把审批与游标一并给出：首屏请求数 3~4 → 1，且**零事件回放时审批卡仍可见**
+// （设计稿 §10-P2 硬验收项）。
+//
+// 装配复用 Get，不复制 session/steps 的取数逻辑；会话不存在时返回与 Get 同款错误
+// （前端 404 分支不变）。
+func (s *SessionSvc) Snapshot(ctx context.Context, sessionID string) (*SnapshotBundle, error) {
+	sess, steps, err := s.Get(ctx, sessionID)
+	if err != nil {
+		return nil, err
+	}
+	approvals, err := repo.ListApprovalsBySession(ctx, s.db, sessionID)
+	if err != nil {
+		return nil, err
+	}
+	lastID, err := repo.MaxSessionEventID(ctx, s.db, sessionID)
+	if err != nil {
+		return nil, err
+	}
+	return &SnapshotBundle{Session: *sess, Steps: steps, Approvals: approvals, LastEventID: lastID}, nil
 }
 
 // Get 会话详情 + 环节列表。

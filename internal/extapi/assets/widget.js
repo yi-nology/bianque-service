@@ -33,7 +33,15 @@
     busy: false,
     streamAbort: null,
     unread: 0,
+    timer: null,
+    phase: "",
+    startedAt: 0,
+    stepNote: "",
   };
+
+  // RUN_KEY 存「最近一次运行 id」：刷新页面后挂件能接回仍在跑的运行（否则面板
+  // 回到空态、后端还在跑，用户再发一条就变成第二条运行——2026-11-25 实弹）。
+  var RUN_KEY = "bq_widget_run";
 
   var dom = {};
 
@@ -276,6 +284,7 @@
 
     renderEmpty();
     loadWorkflows();
+    restoreRun();
     if (cfg.autoOpen) {
       setOpen(true);
     }
@@ -472,6 +481,131 @@
     }, 0);
   }
 
+  /* ── 运行接续 / 进度 ────────────────────────────────────────────── */
+
+  function saveRun(id) {
+    try {
+      if (id) {
+        sessionStorage.setItem(RUN_KEY, id);
+      } else {
+        sessionStorage.removeItem(RUN_KEY);
+      }
+    } catch (e) {
+      /* 隐私模式禁用 storage：只影响刷新接续，不影响本次会话 */
+    }
+  }
+
+  function savedRun() {
+    try {
+      return sessionStorage.getItem(RUN_KEY) || "";
+    } catch (e) {
+      return "";
+    }
+  }
+
+  function fetchRunView(id, cb) {
+    fetch(apiUrl("/v1/runs/" + encodeURIComponent(id)), { headers: authHeaders() })
+      .then(function (r) {
+        return r.ok ? r.json() : null;
+      })
+      .then(function (view) {
+        cb(view || null);
+      })
+      .catch(function () {
+        cb(null);
+      });
+  }
+
+  function startTimer(phase) {
+    stopTimer();
+    state.phase = phase;
+    state.startedAt = Date.now();
+    state.stepNote = "";
+    state.timer = setInterval(function () {
+      if (!state.busy) {
+        return;
+      }
+      var s = Math.floor((Date.now() - state.startedAt) / 1000);
+      var mm = Math.floor(s / 60);
+      var ss = s % 60;
+      var clock = (mm < 10 ? "0" : "") + mm + ":" + (ss < 10 ? "0" : "") + ss;
+      dom.sub.textContent =
+        state.phase + " · " + clock + (state.stepNote ? " · " + state.stepNote : "") + (state.runId ? " · " + state.runId : "");
+    }, 1000);
+  }
+
+  function stopTimer() {
+    if (state.timer) {
+      clearInterval(state.timer);
+      state.timer = null;
+    }
+  }
+
+  // restoreRun 刷新后接回仍在跑的运行：只认 running（终态运行不重放，避免每次
+  // 打开页面都弹出上一轮对话）；接回后轮询 REST 到终态（事件流只覆盖连接之后的增量）。
+  function restoreRun() {
+    var id = savedRun();
+    if (!id) {
+      return;
+    }
+    fetchRunView(id, function (view) {
+      if (!view || view.status !== "running") {
+        saveRun("");
+        return;
+      }
+      state.runId = id;
+      if (view.workflow) {
+        state.workflow = view.workflow;
+      }
+      if (dom.select) {
+        for (var i = 0; i < dom.select.options.length; i++) {
+          if (dom.select.options[i].value === state.workflow) {
+            dom.select.selectedIndex = i;
+          }
+        }
+      }
+      dropEmpty();
+      addUser(view.title || "（接回进行中的运行）");
+      var bot = addBot();
+      state.busy = true;
+      dom.send.disabled = true;
+      startTimer("运行中");
+      dom.sub.textContent = "已接回运行中 · " + id;
+      pollRun(bot, id);
+    });
+  }
+
+  function pollRun(bot, id) {
+    var tries = 0;
+    var timer = setInterval(function () {
+      tries += 1;
+      fetchRunView(id, function (view) {
+        if (!view) {
+          return;
+        }
+        if (view.status === "running" && tries < 400) {
+          return;
+        }
+        clearInterval(timer);
+        applyReport(bot, view);
+      });
+    }, 3000);
+  }
+
+  // applyReport 用服务端报告（REST 对账）替换累积正文——事件流只放行增量且可能断流，
+  // 气泡最终呈现必须以 report 为准。
+  function applyReport(bot, view) {
+    if (view && view.report) {
+      bot.text = view.report;
+      if (bot.typing && bot.typing.parentNode) {
+        bot.typing.remove();
+        bot.typing = null;
+      }
+      bot.bubble.innerHTML = renderText(view.report);
+    }
+    finish(bot, (view && view.status) || "");
+  }
+
   /* ── 发送 ───────────────────────────────────────────────────────── */
 
   function send() {
@@ -516,14 +650,27 @@
       })
       .then(function (body) {
         state.runId = body.run_id;
+        saveRun(state.runId);
+        startTimer("运行中");
         dom.sub.textContent = "运行中 · " + (body.run_id || "");
         return stream(bot);
       })
       .catch(function (err) {
+        // 运行已创建但事件流打不开/网络抖：**不要重试新建运行**（会开出第二条），
+        // 改走 REST 轮询接回；4xx（token/参数错）仍按错误处理，避免无意义轮询。
+        var msg = String(err.message || err);
+        if (state.runId && !/HTTP 4\d\d/.test(msg)) {
+          state.busy = true;
+          dom.send.disabled = true;
+          startTimer("运行中");
+          dom.sub.textContent = "已接回运行中 · " + state.runId;
+          pollRun(bot, state.runId);
+          return;
+        }
         state.busy = false;
         dom.send.disabled = false;
         bot.msg.remove();
-        addError(String(err.message || err), function () {
+        addError(msg, function () {
           startRun(text);
         });
       });
@@ -532,12 +679,23 @@
   function ask(text) {
     state.busy = true;
     dom.send.disabled = true;
+    saveRun(state.runId);
+    startTimer("追问中");
     dom.sub.textContent = "追问中 · " + (state.runId || "");
     var bot = addBot();
+    // ⭐ wait=true：服务端会**同步**回本轮答复（含「卡在审批闸」的说明与已产出正文）。
+    //
+    // 为什么不能只用 wait=false + 事件流（2026-10-30 实弹）：会话卡在
+    // `waiting_approval` 时编排**永远收不了尾**（外部接入面没有审批面，
+    // 需在扁鹊控制台里批）⇒ 不落 turn_ended ⇒ 事件流永不结束 ⇒
+    // 挂件只会一直显示「运行中」，用户看不到任何内容。
+    //
+    // 同步等待有上限（timeout_seconds），到点仍未终态则返回 timed_out + 已收到的正文，
+    // 不会把调用方挂死。事件流仍照常开着，用来接收本轮新产出的增量。
     fetch(apiUrl("/v1/runs/" + encodeURIComponent(state.runId) + "/questions"), {
       method: "POST",
       headers: authHeaders(),
-      body: JSON.stringify({ question: text, wait: false }),
+      body: JSON.stringify({ question: text, wait: true, timeout_seconds: 120 }),
     })
       .then(function (r) {
         return r.json().then(function (body) {
@@ -547,7 +705,12 @@
           return body;
         });
       })
-      .then(function () {
+      .then(function (body) {
+        // 服务端已回本轮答复（正文/附注）⇒ 直接渲染，不再等事件流收尾。
+        if (body && (body.answer || body.note)) {
+          renderAnswer(bot, body);
+          return;
+        }
         return stream(bot);
       })
       .catch(function (err) {
@@ -560,10 +723,27 @@
       });
   }
 
+  // renderAnswer 渲染服务端同步回传的答复（正文 + 附注）。
+  function renderAnswer(bot, body) {
+    var text = (body.answer || "").trim();
+    var note = (body.note || "").trim();
+    if (text) {
+      bot.text = text;
+      bot.bubble.innerHTML = renderText(text);
+    } else {
+      bot.bubble.innerHTML = renderText("（本轮没有产出文字）");
+    }
+    if (note) {
+      bot.msg.appendChild(h("div", "bq-meta", note));
+      bot.meta = bot.msg.lastChild;
+    }
+    finish(bot, body.status || "");
+  }
+
   /* ── 事件流（SSE over fetch：EventSource 带不了 Authorization 头） ── */
 
   function stream(bot) {
-    var url = apiUrl("/v1/runs/" + encodeURIComponent(state.runId) + "/events?after=" + state.lastEventId);
+    var url = apiUrl("/v1/runs/" + encodeURIComponent(state.runId) + "/events?body=report&after=" + state.lastEventId);
     var ctrl = window.AbortController ? new AbortController() : null;
     state.streamAbort = ctrl;
     var opts = { headers: authHeaders(), cache: "no-store" };
@@ -643,19 +823,63 @@
       bot.bubble.innerHTML = renderText(bot.text);
       return;
     }
+    if (t === "step_finished") {
+      // 环节完成只做进度提示（agent/状态不进气泡正文）：长链 4-5 分钟里让用户
+      // 看到「还在走」，而不是对着空打字泡猜是不是卡了。
+      if (data.agent) {
+        state.stepNote = data.agent + " 已完成";
+        if (state.busy) {
+          dom.sub.textContent = state.phase + " · " + state.stepNote;
+        }
+      }
+      return;
+    }
     if (t === "turn_ended") {
       finish(bot, data.status || "");
     }
   }
 
   function finish(bot, status) {
+    if (bot.done) {
+      return;
+    }
+    bot.done = true;
+    stopTimer();
     state.busy = false;
     dom.send.disabled = false;
     state.streamAbort = null;
+    saveRun("");
     if (bot.typing && bot.typing.parentNode) {
       bot.typing.remove();
       bot.typing = null;
     }
+    // 终态以 REST 对账：事件流可能断流、也可能只回放了部分分页；report 是权威正文。
+    var rid = state.runId;
+    if (!rid) {
+      applyTerminal(bot, status);
+      return;
+    }
+    fetchRunView(rid, function (view) {
+      var st = (view && view.status) || status;
+      if (view && st === "running") {
+        // 流断了但运行没完（长链常见）：继续轮询到终态，别把「还在跑」写成「已结束」。
+        bot.done = false;
+        state.busy = true;
+        dom.send.disabled = true;
+        startTimer("运行中");
+        pollRun(bot, rid);
+        return;
+      }
+      if (view && view.report) {
+        bot.text = view.report;
+        bot.bubble.innerHTML = renderText(view.report);
+      }
+      applyTerminal(bot, st);
+    });
+  }
+
+  // applyTerminal 落终态显性面（正文兜底/状态 meta/副标题/未读角标）。
+  function applyTerminal(bot, status) {
     if (!bot.text) {
       bot.bubble.innerHTML = renderText(status === "succeeded" ? "（本轮没有产出文字）" : "本轮结束：" + (status || "未知状态"));
     }
@@ -665,7 +889,16 @@
       bot.meta = meta;
     }
     // 副标题回写：跑完就不是「运行中」了（实测：停在「运行中」会让人以为还在跑）。
-    dom.sub.textContent = (status === "succeeded" ? "已完成 · " : "已结束 · ") + workflowName(state.workflow);
+    // ⭐ `waiting_approval` 单独一档：那是「**卡在人工审批闸**」，不是「跑完了」——
+    // 写成「已结束」会让人以为没戏了，写成「已完成」是撒谎（外部接入面没有审批面，
+    // 需在扁鹊控制台里批）。2026-10-30 实弹修正。
+    var prefix = "已结束 · ";
+    if (status === "succeeded") {
+      prefix = "已完成 · ";
+    } else if (status === "waiting_approval") {
+      prefix = "待审批 · ";
+    }
+    dom.sub.textContent = prefix + workflowName(state.workflow);
     if (!dom.panel.classList.contains("bq-open")) {
       state.unread += 1;
       dom.badge.textContent = String(state.unread);

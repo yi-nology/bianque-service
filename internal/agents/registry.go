@@ -10,7 +10,9 @@ import (
 	"fmt"
 	"io/fs"
 	"slices"
+	"strings"
 
+	agentrun "github.com/oagentkit/agent/agentrun"
 	skill "github.com/oagentkit/skillkit/skill"
 )
 
@@ -52,23 +54,33 @@ type ToolGrant struct {
 	MinVersion string   `yaml:"min_version"` // Phase B：对 tool_manifest.version 的契约声明（警告级对账，非运行时探测）
 }
 
+// SkillRef 专家对技能的结构化引用（完整版规划 Phase A）。已沉淀为 agentkit/skill.Decl
+// （v0.9.2，裸串与 {name,version,optional} 双形态兼容在其上）；alias 保持调用点零改动。
+// version 是 semver 区间表达式（"≥1.0.0 <2.0.0"，空格=AND）；缺省=任意。
+type SkillRef = skill.Decl
+
 // AgentDef 单个 agent 的声明式定义（延续 kyaiops frontmatter 心智）。
 type AgentDef struct {
-	Slug           string   `yaml:"slug"`
-	Name           string   `yaml:"name"`
-	Layer          string   `yaml:"layer"` // primary|flow|expert|support|governance
-	Kind           string   `yaml:"kind"`  // engine|llm|stub
-	Temperature    float64  `yaml:"temperature"`
-	MaxIterations  int      `yaml:"max_iterations"`  // agentrun.MaxIterations（原 steps 预算）
+	Slug        string  `yaml:"slug"`
+	Name        string  `yaml:"name"`
+	Layer       string  `yaml:"layer"` // primary|flow|expert|support|governance
+	Kind        string  `yaml:"kind"`  // engine|llm|stub
+	Temperature float64 `yaml:"temperature"`
+	// MaxIterations 迭代预算。语义由 oagentkit/agent v0.14.0 钉死（agent#60）：
+	// 它计的是**模型调用次数**（含产出终稿的那一次），**不是工具轮数**——一轮
+	// 「工具调用 + 终稿」至少吃 MinIterationsForToolRound(2) 次。
+	// 按「轮数」理解会得到「配 1 的纯问答专家一调工具就耗尽预算」，而终报
+	// （「未产出最终文本」）读起来像模型失语，真相是**预算配小了**。
+	MaxIterations  int      `yaml:"max_iterations"`
 	PromptFile     string   `yaml:"prompt_file"`     // kind=llm 必填（包内相对路径；_shared/ 前缀=根相对）
 	PromptIncludes []string `yaml:"prompt_includes"` // 共享 prompt 段（路径语义同上，按序拼于主文件之后）
 	// SkillRefs 技能引用声明（skills 键的结构化形态，Phase A）；Skills 为加载期派生的
 	// 名字列表（optional 缺失者剔除）——运行时消费方（runner/页面/血缘）只读 Skills。
-	SkillRefs       []skill.Decl `yaml:"skills"`
-	Skills          []string     `yaml:"-"`
-	Tools           []ToolGrant  `yaml:"tools"`
-	DispatchAllow   []string     `yaml:"dispatch_allow"`   // 原 permission.task 白名单；缺省基线 = 全部 deny
-	ApprovalSubject bool         `yaml:"approval_subject"` // 产出须进审批（decision 恒 pending_approval）
+	SkillRefs       []SkillRef  `yaml:"skills"`
+	Skills          []string    `yaml:"-"`
+	Tools           []ToolGrant `yaml:"tools"`
+	DispatchAllow   []string    `yaml:"dispatch_allow"`   // 原 permission.task 白名单；缺省基线 = 全部 deny
+	ApprovalSubject bool        `yaml:"approval_subject"` // 产出须进审批（decision 恒 pending_approval）
 	// Pluggable 插拔开关（平台化新字段）：nil=true；false=基座锁定（页面不可禁用）。
 	Pluggable *bool `yaml:"pluggable"`
 	// SpawnableBy spawn 白名单（批次二百零九 R4 二期/GE 二期，spec §3.4）：声明「谁可以
@@ -131,12 +143,14 @@ type Registry struct {
 	assets    fs.FS               // 资产根（领域包 FS 或旧 prompts embed）；Prompt 解析用
 	packOf    map[string]string   // slug → 来源包（"_shared"=平台级；""=未知/旧装配）
 	analyzers map[string][]string // slug → 巡检检查器组（包 analyzers.yaml；A1 确定性巡检）
-	maxDepth  int                 // 静态最深链上限（WithExtraDefs 克隆重校验复用）
+	maxDepth  int                 // 静态最深链上限（克隆重校验复用）
 	// analyzerSource slug → 检查源（A7："k8sgpt"；缺省/未登记=sysprobe）。采集面按源分区。
 	analyzerSource map[string]string
 	// changes 编目变更块（批次九十四）：<包>/changes/*.yaml 装载；scheduler 处方
 	// 渲染（change_ref → 模板代入）唯一消费面。nil=无编目（存量包零影响）。
 	changes map[string]*ChangeDef
+	// renderRules 图表映射规则（render/charts.yaml）：tool → rules；runner 消费。
+	renderRules map[string][]PackRenderRule
 	// soulOverride 平台灵魂段覆盖（_shared/prompts/soul.md，空=用 DefaultSoul）；
 	// envNotes 环境事实速查（_shared/env-notes.md 注释剥离后内容，空=未配置不注入）。
 	// 均 LoadExperts 装载、专家包热替换即热改。
@@ -146,6 +160,28 @@ type Registry struct {
 
 // Routing 返回路由注册表（agents.yaml；LoadExperts 启动时已通过校验矩阵）。
 func (r *Registry) Routing() *RoutingTable { return r.routing }
+
+// RenderRulesFor 返回工具名对应的图表规则（跨包合并；无规则=nil）。
+// 规则索引键是包声明的裸名（charts.yaml rule.Tool），runner 装饰链传入的是
+// 运行时暴露名（如 kylin-insight.insights_query_metrics 命名空间形态）——
+// 精确 miss 且名字带 `.` 时取尾段后缀再查一次，两形态单点归一。
+func (r *Registry) RenderRulesFor(tool string) []PackRenderRule {
+	if r == nil {
+		return nil
+	}
+	if rules, ok := r.renderRules[tool]; ok {
+		return rules
+	}
+	if idx := strings.LastIndexByte(tool, '.'); idx >= 0 {
+		return r.renderRules[tool[idx+1:]]
+	}
+	return nil
+}
+
+// HasRenderRules 是否装载了任意图表规则（runner 零开销短路用）。
+func (r *Registry) HasRenderRules() bool {
+	return r != nil && len(r.renderRules) > 0
+}
 
 // NewRegistry 由 defs 构建并校验注册表（悬空引用/唯一性/静态深度）。
 func NewRegistry(defs []*AgentDef, maxDepth int) (*Registry, error) {
@@ -167,6 +203,14 @@ func NewRegistry(defs []*AgentDef, maxDepth int) (*Registry, error) {
 		}
 		if def.Kind == KindLLM && def.MaxIterations <= 0 {
 			return nil, fmt.Errorf("%s: kind=llm 必须声明正整数 max_iterations", def.Slug)
+		}
+		// 算术下界，不是经验值（oagentkit/agent v0.14.0 MinIterationsForToolRound）：
+		// 声明了工具面就至少要「一次工具调用 + 一次终稿」= 2 次模型调用，预算小于它
+		// 必然在第一次调工具那轮耗尽。宁可启动即拒——不拒的话症状是派发后终报
+		// 「未产出最终文本」，看着像模型失语，实际是配置算错了（agent#60 的形态）。
+		if def.Kind == KindLLM && len(def.Tools) > 0 && def.MaxIterations < agentrun.MinIterationsForToolRound {
+			return nil, fmt.Errorf("%s: max_iterations=%d 不足以完成一轮工具调用（需 ≥ %d——该值计模型调用次数含终稿轮，不是工具轮数）",
+				def.Slug, def.MaxIterations, agentrun.MinIterationsForToolRound)
 		}
 		if def.TargetScope != "" && def.TargetScope != TargetScopeNone {
 			return nil, fmt.Errorf("%s: target_scope 非法 %q（当前仅 none=免主机/集群目标确认）", def.Slug, def.TargetScope)
@@ -196,20 +240,88 @@ func NewRegistry(defs []*AgentDef, maxDepth int) (*Registry, error) {
 	return reg, nil
 }
 
-// WithExtraDefs 克隆注册表并追加额外 def（诊断链模板的合成链顶，spec
-// 2026-09-18-chain-v2-workflow §4「可派发不可路由」：链顶不进路由表，但要拿到
-// Guard 派发边——Guard 是唯一边检查者，克隆体只喂 Guard，路由/名册/插拔视图不动）。
-// 追加后重跑唯一性/悬空 allow/静态深度全量校验，失败返回错误（调用方 fail-open 用基座）。
-func (r *Registry) WithExtraDefs(extra []*AgentDef) (*Registry, error) {
+// SkippedDef 一条被跳过的额外 def 及其原因（告警载荷）。
+type SkippedDef struct {
+	Slug   string
+	Reason string
+}
+
+// WithExtraDefsLenient **逐条**追加额外 def：坏的只跳过自己，其余照常并入。
+//
+// # 为什么不能「一坏全塌」（2026-10-30 实弹，生产故障）
+//
+// 原严格版 `WithExtraDefs`（批717 删除：生产零调用，行为=把「基座 + 全部额外
+// def」一次性丢给 `NewRegistry`），
+// 而 `NewRegistry` 的悬空 dispatch_allow 校验是**全表级**的：只要**一条** def
+// 引用了未注册的目标，整个注册表构建就失败。调用方（`run.go` 的 mergeReg）是
+// fail-open 的——构建失败就回落基座 ⇒ **一条链顶 def 都没进 Guard** ⇒
+//
+//	**所有**自定义链的 agent 节点派发全被 Guard 拒（reason=not_allowed）。
+//
+// 实弹形态（生产环境）：`chain-starter` 包被管理员停用 ⇒ 其专家
+// `imports/starter-analyst` 不注册 ⇒ `workflow/custom/host-patrol` 的
+// 合成链顶 allow 边悬空 ⇒ 注册表整体失败 ⇒ `106-k8s-daily-health-inspection`、
+// `host-patrol`、`cluster-b-kylin-insights-obs-inspection` 三条链同时「跑不出专家」，
+// 症状是每条链的第 2 步都 `派发被拒绝 (reason=not_allowed)`。
+//
+// ⇒ 故障域从「一条坏链」放大成「全体自定义链」，这是**架构级缺陷**：
+// 坏链只该影响自己。本方法把故障域收回来。
+//
+// 坏 def 被跳过后，它对应的链顶**不注册** ⇒ 该链运行期仍会被 Guard 拒
+// （not_allowed）——这是**如实反馈**（该链的步骤确实引用了不存在的专家），
+// 而不是像原来那样让**别的**链一起陪葬。
+func (r *Registry) WithExtraDefsLenient(extra []*AgentDef) (*Registry, []SkippedDef) {
 	if len(extra) == 0 {
 		return r, nil
 	}
-	defs := make([]*AgentDef, 0, len(r.order)+len(extra))
+	base := make([]*AgentDef, 0, len(r.order))
 	for _, slug := range r.order {
-		defs = append(defs, r.bySlug[slug])
+		base = append(base, r.bySlug[slug])
 	}
-	defs = append(defs, extra...)
-	return NewRegistry(defs, r.maxDepth)
+	// 已注册的 slug 集合（基座 + 已成功并入的额外 def）。
+	known := make(map[string]struct{}, len(base))
+	for _, d := range base {
+		known[d.Slug] = struct{}{}
+	}
+	accepted := make([]*AgentDef, 0, len(extra))
+	var skipped []SkippedDef
+	for _, d := range extra {
+		// 唯一性：与基座或先前已并入的 def 重名 ⇒ 跳过这条（不改已并入的）。
+		if _, dup := known[d.Slug]; dup {
+			skipped = append(skipped, SkippedDef{Slug: d.Slug, Reason: "slug 重复（与已注册 def 同名）"})
+			continue
+		}
+		// 悬空 allow 引用：只跳这条（其余 def 继续）。
+		var dangling []string
+		for _, target := range d.DispatchAllow {
+			if _, ok := known[target]; !ok {
+				dangling = append(dangling, target)
+			}
+		}
+		if len(dangling) > 0 {
+			skipped = append(skipped, SkippedDef{
+				Slug:   d.Slug,
+				Reason: "悬空 dispatch_allow 引用: " + strings.Join(dangling, ", ") + "（目标未注册）",
+			})
+			continue
+		}
+		known[d.Slug] = struct{}{}
+		accepted = append(accepted, d)
+	}
+	merged := make([]*AgentDef, 0, len(base)+len(accepted))
+	merged = append(merged, base...)
+	merged = append(merged, accepted...)
+	// 到这里所有校验都已逐条做过（唯一性/悬空 allow），NewRegistry 只可能因
+	// **静态深度**超限失败——那是整张表的性质，不是个别 def 的性质，
+	// 此时退回严格路径（由调用方决定 fail-open 策略）。
+	reg, err := NewRegistry(merged, r.maxDepth)
+	if err != nil {
+		return r, skipped
+	}
+	// 克隆保 assets（NewRegistry 新建体不带，丢了会在
+	// Prompt 解析处 nil fsys panic）。
+	reg.assets = r.assets
+	return reg, skipped
 }
 
 // longestChain 从 slug 出发沿 allow 边的最长路径（节点数计，含自身）。
@@ -290,7 +402,8 @@ func (r *Registry) Prompt(slug string) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("读取 prompt %s: %w", def.PromptFile, err)
 	}
-	prompt := string(data)
+	var prompt strings.Builder
+	prompt.WriteString(string(data))
 	for _, inc := range def.PromptIncludes {
 		ip, err := resolveAsset(r.assets, def, inc)
 		if err != nil {
@@ -300,7 +413,7 @@ func (r *Registry) Prompt(slug string) (string, error) {
 		if err != nil {
 			return "", fmt.Errorf("读取 prompt include %s: %w", inc, err)
 		}
-		prompt += "\n\n---\n\n" + string(idata)
+		prompt.WriteString("\n\n---\n\n" + string(idata))
 	}
-	return prompt, nil
+	return prompt.String(), nil
 }

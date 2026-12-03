@@ -11,6 +11,8 @@ import (
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
 
+	"github.com/yi-nology/goagent-kernel/invocation"
+
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 )
 
@@ -28,7 +30,12 @@ func openUserDataDB(t *testing.T) *gorm.DB {
 		&model.MemoryAtom{}, &model.Attachment{}, &model.QuotaUsage{}, &model.InviteCode{},
 		&model.SessionInput{}, &model.SessionTarget{}, &model.SessionCompact{},
 		&model.SessionTodo{}, &model.SessionGrant{}, &model.SessionShare{}, &model.Credential{},
-		&model.ImBinding{}, &model.Setting{},
+		&model.ImBinding{}, &model.Setting{}, &model.UserAssetToggle{},
+		&model.Invocation{},
+		&model.ChainNodeResult{},
+		&model.ChainArtifactDecl{},
+		&model.KnowledgeReview{},
+		&model.EffectAction{}, &model.EffectResource{},
 	); err != nil {
 		t.Fatal(err)
 	}
@@ -76,6 +83,41 @@ func seedUserData(t *testing.T, db *gorm.DB) {
 		Action: "auth.login", Detail: []byte("{}")}); err != nil {
 		t.Fatal(err)
 	}
+	// 用户资产作用域（批 680）：个人可用面配置属于用户数据，导出可见、删除必清。
+	if err := db.Create(&model.UserAssetToggle{Username: "alice", Layer: model.AssetLayerSelf,
+		Kind: model.AssetKindExpert, AssetKey: "specialists/k8s-health", Disabled: true, UpdatedAt: now}).Error; err != nil {
+		t.Fatal(err)
+	}
+	// 工具调用账本（批691）：作用域=会话#环节（经生产路径落库 ⇒ 基会话列由剥壳填充）。
+	st := NewInvocationStore(db)
+	for _, e := range []invocation.Entry{
+		{SessionID: model.InvocationScope("s1", 3), CallID: "call-a1", Tool: "shell_exec",
+			ArgsDigest: invocation.Digest([]byte(`{"cmd":"uptime"}`)), State: invocation.StatePlanned},
+		{SessionID: model.InvocationScope("s2", 1), CallID: "call-b1", Tool: "shell_exec",
+			ArgsDigest: invocation.Digest([]byte(`{"cmd":"uptime"}`)), State: invocation.StatePlanned},
+	} {
+		if err := st.Plan(ctx, e); err != nil {
+			t.Fatalf("账本夹具落库失败: %v", err)
+		}
+	}
+	// 副作用闸（批694）：动作行 key=调用 ID（与上面账本行对应）、资源行是
+	// 「会话#环节/工具」串——删除面分别按调用 ID 与前缀圈定。
+	for _, row := range []model.EffectAction{
+		{Tenant: "", Key: "call-a1", Done: true, HasResult: true, Result: []byte("alice-tool-output")},
+		{Tenant: "", Key: "call-b1", Done: true, HasResult: true, Result: []byte("bob-tool-output")},
+	} {
+		if err := db.Create(&row).Error; err != nil {
+			t.Fatalf("副作用闸动作行夹具失败: %v", err)
+		}
+	}
+	for _, res := range []string{
+		model.InvocationScope("s1", 3) + "/shell_exec",
+		model.InvocationScope("s2", 1) + "/shell_exec",
+	} {
+		if err := db.Create(&model.EffectResource{Tenant: "", Resource: res}).Error; err != nil {
+			t.Fatalf("副作用闸资源行夹具失败: %v", err)
+		}
+	}
 }
 
 func TestExportUserData(t *testing.T) {
@@ -86,7 +128,8 @@ func TestExportUserData(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, key := range []string{"user", "sessions", "events", "feedback", "im_bindings",
-		"attachments", "access_log_recent", "quota_usage", "team_memberships", "memory_atoms_derived"} {
+		"attachments", "access_log_recent", "quota_usage", "team_memberships", "memory_atoms_derived",
+		"user_asset_toggles"} {
 		if _, ok := bundle[key]; !ok {
 			t.Fatalf("导出缺分组 %s", key)
 		}
@@ -126,8 +169,30 @@ func TestEraseUserData(t *testing.T) {
 	}
 	if rep["bq_session"] != 1 || rep["bq_event"] != 1 || rep["bq_feedback"] != 1 ||
 		rep["bq_access_log"] != 1 || rep["bq_team_member"] != 1 || rep["bq_memory_atom"] != 1 ||
-		rep["bq_attachment"] != 1 {
+		rep["bq_attachment"] != 1 || rep["bq_user_asset_toggle"] != 1 || rep["bq_invocation"] != 1 ||
+		rep["bq_effect_action"] != 1 || rep["bq_effect_resource"] != 1 {
 		t.Fatalf("回执计数不符: %+v", rep)
+	}
+	// 副作用闸随会话级联（批694：动作行按调用 ID、资源行按会话前缀）。
+	var effectActionN int64
+	db.Model(&model.EffectAction{}).Where("key = ?", "call-a1").Count(&effectActionN)
+	var aliceEffects int64
+	db.Model(&model.EffectResource{}).
+		Where("resource LIKE ?", model.InvocationScope("s1", 3)+"/%").Count(&aliceEffects)
+	if effectActionN != 0 || aliceEffects != 0 {
+		t.Fatalf("副作用闸行未清理: action=%d resource=%d", effectActionN, aliceEffects)
+	}
+	// 工具调用账本随会话级联（批691：作用域含环节后缀 ⇒ 删除面按基会话列匹配）。
+	var invN int64
+	db.Model(&model.Invocation{}).Where("base_session_id = ?", "s1").Count(&invN)
+	if invN != 0 {
+		t.Fatalf("账本行未随会话清理: %d", invN)
+	}
+	// 个人可用面配置随删除清空（批 680：此前漏注册 ⇒ 同名账号重建会继承旧天花板）。
+	var toggleN int64
+	db.Model(&model.UserAssetToggle{}).Where("username = ?", "alice").Count(&toggleN)
+	if toggleN != 0 {
+		t.Fatalf("用户资产作用域行未清理: %d", toggleN)
 	}
 
 	// 他人数据零波及。
@@ -140,6 +205,16 @@ func TestEraseUserData(t *testing.T) {
 	db.Model(&model.Event{}).Where("session_id = ?", "s2").Count(&bobEvents)
 	if bobEvents != 1 {
 		t.Fatal("bob 事件被波及")
+	}
+	var bobInv int64
+	db.Model(&model.Invocation{}).Where("base_session_id = ?", "s2").Count(&bobInv)
+	if bobInv != 1 {
+		t.Fatalf("bob 账本被波及: %d", bobInv)
+	}
+	var bobEffects int64
+	db.Model(&model.EffectAction{}).Where("key = ?", "call-b1").Count(&bobEffects)
+	if bobEffects != 1 {
+		t.Fatalf("bob 副作用闸动作行被波及: %d", bobEffects)
 	}
 	// 豁免面：审计行原样。
 	var auditN int64

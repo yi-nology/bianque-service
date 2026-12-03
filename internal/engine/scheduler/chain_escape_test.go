@@ -1,9 +1,8 @@
 package scheduler
 
 import (
-	"testing"
-
 	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/intent"
+	"testing"
 )
 
 // 链会话追问出域判定（方案 B）：概念题/显式路由词逃逸，链相关追问保持链直派。

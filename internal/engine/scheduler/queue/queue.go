@@ -8,19 +8,18 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
 	"strings"
 	"time"
 
-	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
-
 	"gorm.io/gorm"
 
-	"github.com/oagentkit/textx/textutil"
-	"github.com/yi-nology/agent-harness/eventbus"
-	"github.com/yi-nology/agent-harness/protocol"
-
+	"git.enjoye.top/enjoydream/bianque/internal/metrics"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
+	"github.com/oagentkit/textx/textutil"
+	"github.com/yi-nology/goagent-kernel/eventbus"
+	"github.com/yi-nology/goagent-kernel/protocol"
 )
 
 // 排队输入子结构（god object 分解 · 第 7 簇：queue 7 方法）。
@@ -145,11 +144,28 @@ func (q *InputQueue) FinalizeBudgetExhausted(ctx context.Context, db *gorm.DB, s
 		}
 	}
 	_ = repo.SetSessionFinal(ctx, db, sess.SessionID, report, finalJSON)
-	ok, ferr := repo.UpdateSessionStatus(ctx, db, sess.SessionID, model.SessionRunning, model.SessionSucceeded)
+	// 双起点收敛写（running / waiting_approval，批次五百四十四）：挂起期迁移写丢失
+	// 时会话会滞留在 waiting_approval，只认 running 起点的终态写会零行 ⇒ 会话永不入终态。
+	from, ok, ferr := repo.ConvergeSessionStatus(ctx, db, sess.SessionID, model.SessionSucceeded,
+		model.SessionRunning, model.SessionWaitingApproval)
 	if ferr != nil {
 		q.Logf("session=%s 预算收敛终态落库失败: %v", sess.SessionID, ferr)
+		metrics.ObserveSessionStatusWriteFailure(from, model.SessionSucceeded)
+	}
+	if from == model.SessionWaitingApproval {
+		q.LogWarn("session=%s 预算收敛经修复路径从滞留等待审批态落终态（挂起期状态迁移写丢失）", sess.SessionID)
+		metrics.ObserveSessionStalledWaitConverged(model.SessionSucceeded)
 	}
 	if ok {
+		// 终态落库成功 ⇒ 结算滞留环节行（与 finalize 面同款纪律，批次五百四十五）：
+		// 预算尽的收敛也是一条真终态路径，未竟环节不能因「预算尽」而永久滞留。
+		if n, serr := repo.SettleOrphanSteps(ctx, db, sess.SessionID, "会话已按 succeeded 收敛（预算尽）：未竟环节随会话终态收 failed"); serr != nil {
+			q.Logf("session=%s 预算收敛滞留环节结算失败: %v", sess.SessionID, serr)
+			metrics.ObserveSessionOrphanStepsSettleFailed()
+		} else if n > 0 {
+			q.LogWarn("session=%s 预算收敛结算滞留环节 %d 行（未竟环节随终态收口）", sess.SessionID, n)
+			metrics.ObserveSessionOrphanStepsSettled(model.SessionSucceeded, n)
+		}
 		_ = repo.MarkSessionNeedsReview(ctx, db, sess.SessionID)
 		q.AbandonQueue(ctx, db, sess, settleReasonForBudget(reason))
 		q.Publisher().Pub(sess.SessionID, sess.CaseID, nil, eventbus.EventSessionFinished, "warn", map[string]any{

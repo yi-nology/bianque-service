@@ -21,12 +21,12 @@
 # 本地环境覆盖
 etc/config-local-*.yaml
 
-# 控制台前端（构建产物嵌入二进制，源码在 web/）
-web/node_modules/
-web/dist/
+# 控制台前端（构建产物嵌入二进制；源码在前端仓 bianque-frontend，注入目标 cmd/bianque/web/dist/）
+/cmd/bianque/web/dist/
 
-# 仓库根误生成的 node_modules（根目录无 JS 工程，防 git add 卷入）
-/node_modules/
+# node_modules 任意深度忽略（web/src/node_modules/.vite 等工具缓存实测落子目录，
+# 仅 web/node_modules/ 与根锚定盖不到——同 .v2c 教训，a0284415）
+node_modules/
 
 # 知识飞轮运行时归档（会话成功后自动写入，属运行时数据）
 knowledge/cases/
@@ -37,13 +37,14 @@ knowledge/.milvus-index-state.json
 /bianque
 /pack-lint
 /.playwright-mcp/
+.playwright-cli/
 
 # e2e 隔离沙盘独立二进制（数据目录由 /data-*/ 统收，见 scripts/e2e-acceptance.sh 头部）
 /bin/bianque-e2e*
 
 # 本地工具 scratch（安全扫描历史 / 草稿 / 评测数据，均不入库）
 /.mimosa/
-/.v2c/
+.v2c/
 
 # 代理工作区状态与视检截图（ZCode 等代理的会话状态目录 / 沙盘目检截图落仓库根）
 /.zcode/
@@ -85,6 +86,11 @@ __pycache__/
 .gomodcache-mavis/
 .gocache-mavis/
 
+# 内部运维资产（不随开源导出）：内部服务导航页 + Jaeger 子域反代 + 同步脚本。
+# 内容是生产基础设施拓扑（生产主机 IP、内网 example.com 域名、各服务端口），
+# 属内部运维资产而非平台代码 —— 磁盘保留供本机部署同步用，但不入库。
+/deploy/nav/
+
 # 视频工程 scratch 目录（本机渲染试验产物，非本仓代码）：audio/chips/frames/build.sh
 # 之类的东西每轮都在 git status 里冒头，正是「git add -A 卷入 scratch 目录」那两次
 # 实弹事故的成因——显式忽略掉，比每次靠人眼排除可靠。
@@ -94,4 +100,7 @@ __pycache__/
 /video-governance/
 /video-elevator/
 /video-arch/
-/.video_agent/
+# .video_agent 是代理插件 scratch（plugin_root 指向本机缓存）——不锚定仓根，
+# 任意深度（实测落过 web/src/ 下）都忽略。
+.video_agent/
+.vite/

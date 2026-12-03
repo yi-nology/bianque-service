@@ -7,6 +7,8 @@ struct ListAccessLogsReq {
     3: string path_prefix (api.query="path_prefix")
     4: i32 limit          (api.query="limit")
     5: i32 offset         (api.query="offset")
+    6: string from        (api.query="from")   // RFC3339；空=不限
+    7: string to          (api.query="to")     // RFC3339；空=不限
 }
 
 struct AccessLogItemView {

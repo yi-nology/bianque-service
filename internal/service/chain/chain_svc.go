@@ -7,37 +7,36 @@ package chain
 // 校验两源同法（包链 chain.yaml 与模板共用 agents.ValidateChainSteps）。
 
 import (
-	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
 	"maps"
-	"slices"
+	"sort"
 	"strings"
 	"time"
 
 	"gopkg.in/yaml.v3"
 	"gorm.io/gorm"
 
-	ekiterrors "github.com/oekit/pkg/errors"
-	"github.com/yi-nology/agent-harness/eventbus"
-
 	"git.enjoye.top/enjoydream/bianque/internal/agents"
-	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
+	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler"
 	"git.enjoye.top/enjoydream/bianque/internal/llm"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
 	"git.enjoye.top/enjoydream/bianque/internal/service/common"
 	"git.enjoye.top/enjoydream/bianque/internal/service/identity"
 	"git.enjoye.top/enjoydream/bianque/internal/service/session"
-	skill "github.com/oagentkit/skillkit/skill"
+	"github.com/oagentkit/textx/textutil"
+	"github.com/oekit/gormx/tenant"
+	ekiterrors "github.com/oekit/pkg/errors"
+	"github.com/yi-nology/goagent-kernel/eventbus"
 )
 
 // ChainSvc 依赖缝（照 AutomationSvc：生产接真实面，测试注假实现）。
 type ChainSvc struct {
 	db  *gorm.DB
 	bus *eventbus.Bus
-	log contract.Logger
+	log scheduler.Logger
 
 	// sessionCreator 会话创建缝（生产=SessionSvc.Create；entry=chain 时 expertSlug 位携带链 slug）。
 	sessionCreator func(ctx context.Context, entry, input, host, cluster, expertSlug, policyMode, creator string) (*model.Session, error)
@@ -45,6 +44,8 @@ type ChainSvc struct {
 	registered func(slug string) bool
 	// packChains 包链集合缝（生产=快照 Chains；slug 冲突裁决「包链优先」，custom 拒绝同名）。
 	packChains func() map[string]*agents.ChainDef
+	// packOf slug → 来源包名查询缝（生产=快照 Reg.PackOf）；停用包的引用影响判定用。
+	packOf func(slug string) string
 	// refresher 视图刷新缝（生产=experts.Resync：启停/删/改后重建引擎 Chains 视图）。
 	refresher func() error
 	// toolExists 工具存在性探测缝（生产=Runner.ToolAvailable；nil=跳过该警告）。
@@ -57,7 +58,7 @@ type ChainSvc struct {
 	// skillCheck 钉技能校验缝（spec 2026-09-30-chain-skill-pin：生产=快照技能库+专家
 	// 有效技能集（挂摘感知）；nil=跳过该两项校验，仅结构层把门）。返回文案 ⚠ 前缀=
 	// 建议级（blockingProbs 过滤），与 toolExists 同约定。
-	skillCheck func(agentSlug string, ref skill.Decl) string
+	skillCheck func(agentSlug string, ref agents.SkillRef) string
 	// toolInvoker 工具试调缝（生产=Runner.InvokeTool 合成请求；nil=端点 400 收口）。
 	// 变异工具由审计门按 confirm 策略拦截（返回待批不执行）——试调天然只读兜底。
 	toolInvoker func(ctx context.Context, server, name, argsJSON, host string) (string, error)
@@ -109,6 +110,15 @@ func (s *ChainSvc) SetSessions(ss *session.SessionSvc) {
 // SetPackChains 注入包链集合缝（slug 冲突检查用）。
 func (s *ChainSvc) SetPackChains(fn func() map[string]*agents.ChainDef) { s.packChains = fn }
 
+// SetPackOf 注入「slug → 来源包名」查询缝（生产=快照 Reg.PackOf）。
+//
+// 用途：停用包的引用影响判定——「本包提供哪些专家」靠注册表的 PackOf 反查
+// （比解析包目录/pack.yaml 更可靠：**注册表就是装载结果的事实**）。
+//
+// ⚠️ 只能查**当前已注册**的专家 ⇒ 判定必须在**停用之前**做（停用后该包的
+// 专家已不在注册表 ⇒ 查不到）。
+func (s *ChainSvc) SetPackOf(fn func(slug string) string) { s.packOf = fn }
+
 // SetRefresher 注入视图刷新缝（启停/删除后重建引擎 Chains）。
 func (s *ChainSvc) SetRefresher(fn func() error) { s.refresher = fn }
 
@@ -116,7 +126,7 @@ func (s *ChainSvc) SetRefresher(fn func() error) { s.refresher = fn }
 func (s *ChainSvc) SetToolExists(fn func(server, tool string) bool) { s.toolExists = fn }
 
 // SetSkillCheck 注入钉技能校验缝（ValidateSpec：存在性/版本=阻断，未挂专家=⚠ 建议）。
-func (s *ChainSvc) SetSkillCheck(fn func(agentSlug string, ref skill.Decl) string) {
+func (s *ChainSvc) SetSkillCheck(fn func(agentSlug string, ref agents.SkillRef) string) {
 	s.skillCheck = fn
 }
 
@@ -224,7 +234,7 @@ func (s *ChainSvc) AlertRoutes(ctx context.Context, v identity.Viewer) ([]ChainR
 }
 
 // SetLog 注入引擎侧告警出口。
-func (s *ChainSvc) SetLog(l contract.Logger) { s.log = l }
+func (s *ChainSvc) SetLog(l scheduler.Logger) { s.log = l }
 
 // PackDefYAML 包声明链 def 只读面（链 yaml 原样序列化）：会话页运行时拓扑按 slug
 // 寻结构（自定义链走模板表 List，包链走这里——同名时模板优先，与引擎视图合并序一致）。
@@ -375,7 +385,7 @@ func (s *ChainSvc) SetEnabled(ctx context.Context, id string, enabled bool) (*mo
 // List 单源合并：自定义模板（DB）+ 包声明链（快照，只读——启停归包级插件启停，
 // 编辑/删除对文件定义无意义）。包链以 slug 作 id（custom id 为 32 位短码，无碰撞），
 // created_by="pack:<包名>" 供前端只读标记。装了包链在控制台不可见=能力黑洞
-// （2026-10-01 rd1/106 实弹：用户装 k8s-ops 后在链页找不到集群巡检链）。
+// （2026-10-01 cluster-a/106 实弹：用户装 k8s-ops 后在链页找不到集群巡检链）。
 // List 链名册（批次一百一十六接 Viewer：admin 全量；登录成员=全局+本队 custom 行；
 // pack 声明链=平台内容恒显。匿名/authn 关闭由调用方传特权 Viewer）。
 func (s *ChainSvc) List(ctx context.Context, v identity.Viewer) ([]model.ChainTemplate, error) {
@@ -405,9 +415,7 @@ func (s *ChainSvc) List(ctx context.Context, v identity.Viewer) ([]model.ChainTe
 			CreatedAt: now, UpdatedAt: now,
 		})
 	}
-	slices.SortFunc(custom, func(a, b model.ChainTemplate) int {
-		return cmp.Compare(a.Slug, b.Slug)
-	})
+	sort.Slice(custom, func(i, j int) bool { return custom[i].Slug < custom[j].Slug })
 	return custom, nil
 }
 
@@ -580,6 +588,8 @@ func (s *ChainSvc) ValidateSpec(slug string, specYAML []byte) (*agents.ChainDef,
 		// 图模型：图级校验（环/悬空边/多入口/变量引用/预算…，spec 2026-10-22 §5.2）
 		// + 节点字段规则（agents.ValidateGraph 内含，与 v2 同款逐字文案）。
 		probs = append(probs, agents.ValidateGraphWithBudget(def.Graph, s.graphBudget)...)
+		// 子链引用（M4-C）：自环/跨链环/深度/未装配全部保存期阻断。
+		probs = append(probs, agents.ValidateChainRefs(def.Graph, s.resolveChainGraphRef, agents.GraphSubChainMaxDepth)...)
 	} else {
 		// v2 树模型：**结构问题照报**（退役 ≠ 不再校验——用户写的 v2 若同时有结构
 		// 缺陷，两条都要看见，不能让「已退役」把结构问题盖掉），**另加退役闸门**：
@@ -618,6 +628,32 @@ func (s *ChainSvc) ValidateSpec(slug string, specYAML []byte) (*agents.ChainDef,
 //
 // 工具存在性是 ⚠ 建议级（不阻断）：工具面是运行时动态拉取面，server 未装配/页面
 // 禁用/工具名漂移只警告——运行期降级留痕兜底（审计 D2 欠账）。
+// resolveChainGraphRef 子链引用解析（M4-C 保存期校验）：包链优先（与运行期
+// Chains merge 同序），其次**启用**模板的已发布 Spec；非图模型/解析失败=不可见。
+func (s *ChainSvc) resolveChainGraphRef(slug string) (*agents.GraphDef, bool) {
+	if s.packChains != nil {
+		if m := s.packChains(); m != nil {
+			if def := m[slug]; def != nil && def.Graph != nil {
+				return def.Graph, true
+			}
+		}
+	}
+	if s.db == nil {
+		return nil, false
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	tpl, err := repo.GetChainTemplateBySlug(ctx, s.db, slug)
+	if err != nil || tpl == nil || !tpl.Enabled {
+		return nil, false
+	}
+	def, err := ParseChainSpec(slug, tpl.Spec)
+	if err != nil || !def.IsGraph() {
+		return nil, false
+	}
+	return def.Graph, true
+}
+
 func (s *ChainSvc) validateServiceRules(def *agents.ChainDef) []string {
 	var probs []string
 	if s.registered != nil {
@@ -768,7 +804,8 @@ func (s *ChainSvc) ChainRuns(ctx context.Context, v identity.Viewer, slug string
 			teamSlugs = s.teams.SlugsOf(ctx, v.Identity)
 		}
 	}
-	return repo.ListChainRunSummaries(ctx, s.db, slug, limit, owner, teamSlugs)
+	// 批733 豁免：团队共享 OR 面（同 ListSessionSummaries 口径）。
+	return repo.ListChainRunSummaries(tenant.WithoutScope(ctx), s.db, slug, limit, owner, teamSlugs)
 }
 
 // PreviewSpec 保存前校验+结构回显（不落库）：复用 ValidateSpec 全量校验（含专家注册/
@@ -842,24 +879,14 @@ func graphOutline(g *agents.GraphDef) string {
 
 // chainOutlineSummary 摘要化长文本（outline 用；截断单源在 chainOutline 内）。
 func chainOutlineSummary(s string) string {
-	s = strings.TrimSpace(s)
-	if len([]rune(s)) > 40 {
-		return string([]rune(s)[:40]) + "…"
-	}
-	return s
+	return textutil.TruncEllipsis(strings.TrimSpace(s), 40)
 }
 
 // chainOutline 只读缩进结构（condition/parallel 分支缩进一层；approval/execute 摘要化）。
 func chainOutline(steps []agents.ChainStep, depth int) string {
 	pad := strings.Repeat("  ", depth)
 	var b strings.Builder
-	trunc := func(s string, n int) string {
-		r := []rune(s)
-		if len(r) > n {
-			return string(r[:n]) + "…"
-		}
-		return s
-	}
+	trunc := textutil.TruncEllipsis // 截断口径单源 = textutil（批次四百七十九收编）
 	var walk func(nodes []agents.ChainStep)
 	walk = func(nodes []agents.ChainStep) {
 		for _, n := range nodes {

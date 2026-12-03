@@ -1,14 +1,13 @@
 package credentials
 
 import (
-	"cmp"
 	"embed"
 	"fmt"
 	"io/fs"
 	"maps"
 	"os"
 	"path"
-	"slices"
+	"sort"
 	"strings"
 	"sync"
 
@@ -132,7 +131,7 @@ func (r *Registry) ReloadPacks(expertsDir string) []string {
 			packOrder = append(packOrder, e.Name())
 		}
 	}
-	slices.Sort(packOrder)
+	sort.Strings(packOrder)
 
 	candidates := map[string]loadedDef{} // 类型名 → 生效来源
 	var warns []string
@@ -239,7 +238,7 @@ func (r *Registry) List() []*CredentialType {
 	for _, t := range merged {
 		out = append(out, t)
 	}
-	slices.SortFunc(out, func(a, b *CredentialType) int { return cmp.Compare(a.Metadata.Name, b.Metadata.Name) })
+	sort.Slice(out, func(i, j int) bool { return out[i].Metadata.Name < out[j].Metadata.Name })
 	return out
 }
 

@@ -23,13 +23,12 @@ import (
 	"strings"
 	"time"
 
-	"github.com/oagentkit/textx/textutil"
-	"github.com/yi-nology/agent-harness/protocol"
-
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
+	"github.com/oagentkit/textx/textutil"
+	"github.com/yi-nology/goagent-kernel/protocol"
 
-	ekituidgen "github.com/oekit/kitx/uidgen"
+	ekituidgen "github.com/oekit/authx/uidgen"
 )
 
 // artifactNotePrefix 产物登记号在报告里的**结构化前缀**（批次四百二十一）。
@@ -61,16 +60,16 @@ func artifactNoteOf(aid string, truncated bool, err error) string {
 //
 // ⭐ 只认本包的固定前缀（不解析散文）⇒ 文案调整不会误伤。
 func artifactIDFromNote(note string) string {
-	i := strings.Index(note, artifactNotePrefix)
-	if i < 0 {
+	_, after, ok := strings.Cut(note, artifactNotePrefix)
+	if !ok {
 		return ""
 	}
-	rest := note[i+len(artifactNotePrefix):]
-	j := strings.Index(rest, "]")
-	if j < 0 {
+	rest := after
+	before0, _, ok0 := strings.Cut(rest, "]")
+	if !ok0 {
 		return ""
 	}
-	return rest[:j]
+	return before0
 }
 
 // artifactIDFromReport 从报告的证据解释里取回产物登记号（续跑回填用）。

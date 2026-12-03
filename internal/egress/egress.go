@@ -48,7 +48,7 @@ package egress
 import (
 	"net/http"
 
-	"github.com/yi-nology/agent-harness/netguard"
+	"github.com/oagentkit/guardx/netguard"
 )
 
 // Policy 是一个「URL 面」的完整出站策略：放行面 + 由它派生的两层判定。
@@ -110,7 +110,7 @@ func Ticket(allowLoopback bool) Policy {
 //
 // 测试打本机 httptest 假服务器。httptest 跑在 127.0.0.1，而拨号守卫按
 // 「回环=危险」判——不放开，测试会以「推送没到 / 检索失败」的形式**假红**
-// （agent-harness issue #6 的坑 1：httptest 撞严格拨号守卫）。
+// （goagent-kernel issue #6 的坑 1：httptest 撞严格拨号守卫）。
 //
 // # 生产路径不得使用
 //

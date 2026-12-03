@@ -2,13 +2,12 @@ package adjudicate
 
 import (
 	"errors"
+	rpt "git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/report"
 	"os"
 	"strings"
 	"testing"
 
-	rpt "git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/report"
-
-	"github.com/yi-nology/agent-harness/protocol"
+	"github.com/yi-nology/goagent-kernel/protocol"
 )
 
 var errFake = errors.New("x")
@@ -106,10 +105,10 @@ func TestJudgeReasonExcludesPlaceholder(t *testing.T) {
 
 func TestClipForJudge(t *testing.T) {
 	big := protocol.Report{AgentName: "a", Conclusion: "c", Confidence: protocol.ConfidenceLow}
-	for range 10 {
+	for i := 0; i < 10; i++ {
 		big.Evidence = append(big.Evidence, protocol.Evidence{Tool: "t"})
 	}
-	for range 12 {
+	for i := 0; i < 12; i++ {
 		big.ExecutedSteps = append(big.ExecutedSteps, "workflow/x")
 	}
 	out := ClipForJudge([]protocol.Report{rep("b", protocol.ConfidenceHigh, ""), big}, 8)

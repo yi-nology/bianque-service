@@ -23,13 +23,12 @@ import (
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
 
-	"github.com/yi-nology/agent-harness/eventbus"
-	"github.com/yi-nology/agent-harness/pii"
-	"github.com/yi-nology/agent-harness/policy"
-
 	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
+	"github.com/oagentkit/toolgate/policy"
+	"github.com/oekit/pkg/pii"
+	"github.com/yi-nology/goagent-kernel/eventbus"
 )
 
 // ── 测试替身 ────────────────────────────────────────────────────────────────
@@ -182,6 +181,9 @@ func TestPubRedactsCredentialsAndPIIBeforeStoringAndBroadcasting(t *testing.T) {
 	}
 	p.Pub("s1", "c1", nil, eventbus.EventToolCall, "info", payload)
 
+	// guardx v0.18.0 起 `auth` 进结构化凭证词表（guardx#45）⇒ 键内值**整值**打码
+	//（此前值面 kv 规则留下 "password=****" 残形）。整值打码是该版本承诺语义且更严，
+	// 期望值随迁；明文 hunter2secret 不得出现的不变量在下方的兜底门里钉着。
 	want := map[string]string{
 		// auth 命中 guardx 凭证词键表（credentialSuffixGeneral）⇒ **整值打码**
 		// ——guardx「双模式与可配掩码」起的公开契约（凭证词键整值、可配掩码体，

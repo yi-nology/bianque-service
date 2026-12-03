@@ -63,12 +63,4 @@ func TestSessionTodoRowRoundtrip(t *testing.T) {
 	if n != 1 {
 		t.Fatalf("覆写应保持单行: %d", n)
 	}
-
-	// 删除
-	if err := DeleteSessionTodoRow(ctx, db, "s1"); err != nil {
-		t.Fatal(err)
-	}
-	if row, _ := GetSessionTodoRow(ctx, db, "s1"); row != nil {
-		t.Fatal("删除后应为空")
-	}
 }

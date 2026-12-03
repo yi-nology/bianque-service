@@ -19,7 +19,7 @@ import (
 // 判据 1：写多份后只保留最新 16 份（旧的被修剪掉）。
 func TestSaveRequestSnapshotTrimsToKeepWindow(t *testing.T) {
 	db, ctx := repoFixture(t)
-	for i := range snapshotKeepPerSession + 4 {
+	for i := 0; i < snapshotKeepPerSession+4; i++ {
 		row := &model.RequestSnapshot{
 			SessionID: "s1",
 			Agent:     fmt.Sprintf("agent-%02d", i),
@@ -53,7 +53,7 @@ func TestSaveRequestSnapshotTrimsToKeepWindow(t *testing.T) {
 // 判据 2：修剪只影响本会话。
 func TestSaveRequestSnapshotTrimsOnlyOwnSession(t *testing.T) {
 	db, ctx := repoFixture(t)
-	for range snapshotKeepPerSession + 2 {
+	for i := 0; i < snapshotKeepPerSession+2; i++ {
 		if err := SaveRequestSnapshot(ctx, db, &model.RequestSnapshot{SessionID: "s1", Agent: "a", Chars: 1}); err != nil {
 			t.Fatal(err)
 		}
@@ -73,7 +73,7 @@ func TestSaveRequestSnapshotTrimsOnlyOwnSession(t *testing.T) {
 // 判据 3：limit 生效；limit<=0 回落缺省份数。
 func TestListRequestSnapshotsLimitContract(t *testing.T) {
 	db, ctx := repoFixture(t)
-	for i := range 5 {
+	for i := 0; i < 5; i++ {
 		if err := SaveRequestSnapshot(ctx, db, &model.RequestSnapshot{SessionID: "s1", Agent: fmt.Sprintf("a%d", i), Chars: 1}); err != nil {
 			t.Fatal(err)
 		}

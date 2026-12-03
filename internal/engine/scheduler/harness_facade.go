@@ -20,8 +20,8 @@ package scheduler
 import (
 	"context"
 
-	hdrain "github.com/yi-nology/agent-harness/drain"
-	hpending "github.com/yi-nology/agent-harness/pending"
+	hpending "github.com/oagentkit/promptx/pending"
+	hdrain "github.com/yi-nology/goagent-kernel/drain"
 
 	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
 )
@@ -39,7 +39,7 @@ var (
 	ParsePendingState = contract.ParsePendingState
 )
 
-// pendingColumnValue 决策挂起值落列前的归一：term/target 路径的 contract.Decision.Clarify 已是
+// pendingColumnValue 决策挂起值落列前的归一：term/target 路径的 Decision.Clarify 已是
 // EncodePending 产物；消歧路径携带裸关键词（intent_routed/clarify_requested 事件 payload
 // 同消费该字段，协议保持裸词）——落列统一包成 disambig JSON，列内容恒 JSON。
 func pendingColumnValue(clarify string) string {
@@ -49,11 +49,6 @@ func pendingColumnValue(clarify string) string {
 // ── reminder：系统注入防伪包裹 ──────────────────────────────────
 
 // ── drain：优雅排水 ─────────────────────────────────────────────
-
-var (
-	ErrDrainDeadline    = hdrain.ErrDeadline
-	DefaultDrainTimeout = hdrain.DefaultTimeout
-)
 
 // turnRegistry 让 Scheduler 满足 drain.Turns 的最小能力面（计数 + 批量取消）。
 // 计数与批量取消的实现已随取消注册表下沉到 recovery 簇（该表与其锁同生命周期），
@@ -69,7 +64,9 @@ func (r turnRegistry) CancelAll(cause error) { r.s.recovery().CancelAllTurns(cau
 func (s *Scheduler) DrainTurns(ctx context.Context) error {
 	// drain.Drain 已由并行会话改为 logx 结构化留痕（3 参，无 logf 回调）——
 	// 适配此处签名，不再从宿主注入日志函数。
-	hdrain.Drain(ctx, turnRegistry{s}, s.d().DrainTimeout)
+	// 经 Budget 解析后传：负值＝关闭轮排水（原样透传），0＝缺省——
+	// v0.17.0 起 Drain 只收 DrainBudget，裸 time.Duration 不再是合法实参。
+	hdrain.Drain(ctx, turnRegistry{s}, hdrain.Budget(s.d().DrainTimeout))
 	return nil
 }
 

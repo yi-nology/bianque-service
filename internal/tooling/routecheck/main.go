@@ -26,7 +26,6 @@
 package routecheck
 
 import (
-	"cmp"
 	"context"
 	"flag"
 	"fmt"
@@ -34,6 +33,7 @@ import (
 	"math"
 	"os"
 	"slices"
+	"sort"
 	"strings"
 
 	"gopkg.in/yaml.v3"
@@ -42,7 +42,7 @@ import (
 
 	"git.enjoye.top/enjoydream/bianque/internal/agents"
 	"git.enjoye.top/enjoydream/bianque/internal/conf"
-	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/intent"
+	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler"
 )
 
 type goldenCase struct {
@@ -126,7 +126,7 @@ func Main(args []string) int {
 		return runSemanticCalibration(outcome.Table, gf.Cases, cfg, *semURL, *semModel, *semDim, *semKeyEnv, *semInstr)
 	}
 
-	router, err := intent.NewIntentRouter(nil, outcome.Table)
+	router, err := scheduler.NewIntentRouter(nil, outcome.Table)
 	if err != nil {
 		return fatalf("路由器装配失败: %v", err)
 	}
@@ -161,10 +161,9 @@ func Main(args []string) int {
 
 // semScore 单用例对单条目的相似度判定（校准报告行）。
 type semScore struct {
-	caseIdx int
-	slug    string
-	prio    string
-	score   float64
+	slug  string
+	prio  string
+	score float64
 }
 
 // runSemanticCalibration 语义校准（-semantic）：条目描述与 golden 输入各一次批量向量化
@@ -233,12 +232,10 @@ func runSemanticCalibration(tbl *agents.RoutingTable, cases []goldenCase, cfg *c
 		var scores []semScore
 		for j, ev := range evs {
 			if s := cosine(iv, ev); s > 0 {
-				scores = append(scores, semScore{i, entries[j].slug, entries[j].prio, s})
+				scores = append(scores, semScore{entries[j].slug, entries[j].prio, s})
 			}
 		}
-		slices.SortFunc(scores, func(a, b semScore) int {
-			return cmp.Compare(b.score, a.score)
-		})
+		sort.Slice(scores, func(a, b int) bool { return scores[a].score > scores[b].score })
 		if len(scores) > 0 {
 			tops[i] = scores[0]
 		}
@@ -330,9 +327,7 @@ func runSemanticCalibration(tbl *agents.RoutingTable, cases []goldenCase, cfg *c
 			}
 		}
 	}
-	slices.SortFunc(conf, func(a, b pair) int {
-		return cmp.Compare(b.score, a.score)
-	})
+	sort.Slice(conf, func(a, b int) bool { return conf[a].score > conf[b].score })
 	fmt.Printf("\n== 自混淆审计（条目对 cosine ≥ %.2f）==\n共 %d 对\n", th, len(conf))
 	for i, c := range conf {
 		if i >= 25 {

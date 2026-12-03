@@ -256,8 +256,7 @@ type runApprovedPayload struct {
 // 预留文案在此成为真实通道。
 func approvalDeniedText(err error) string {
 	msg := err.Error() + "; approved change execution requires a platform approval: submit the change as a prescription (requires_approval) and let the human approval flow mint a one-time execution token"
-	var rej *approvedReject
-	if errors.As(err, &rej) {
+	if rej, ok := errors.AsType[*approvedReject](err); ok {
 		return result.BareErrorCode(rej.code, msg)
 	}
 	return result.BareErrorCode(result.CodeInvalidToken, msg)

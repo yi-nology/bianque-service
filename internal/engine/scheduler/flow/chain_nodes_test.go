@@ -4,13 +4,11 @@ package flow
 // 模板渲染。节点执行的集成行为（分支走向/闸门等待）由 e2e 链模板段覆盖。
 
 import (
+	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
 	"testing"
 
-	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
-
-	"github.com/yi-nology/agent-harness/protocol"
-
 	"git.enjoye.top/enjoydream/bianque/internal/agents"
+	"github.com/yi-nology/goagent-kernel/protocol"
 )
 
 func chainRep(conf string, action string) *protocol.Report {
@@ -113,8 +111,8 @@ func TestChainLowestUnknownAsLowest(t *testing.T) {
 // 这里只验渲染取值口径：chainRender 的 host 实参在 execChainSteps 内为 sess.Host。
 func TestExecChainStepsHostRender(t *testing.T) {
 	st := &contract.ChainRunState{Input: "磁盘告警", ChainSlug: "workflow/custom/a"}
-	got := chainRender("检查 {{host}} 的 {{input}}", st, "kylin-39")
-	if got != "检查 kylin-39 的 磁盘告警" {
+	got := chainRender("检查 {{host}} 的 {{input}}", st, "host-01")
+	if got != "检查 host-01 的 磁盘告警" {
 		t.Fatalf("主干 host 渲染失真: %q", got)
 	}
 }

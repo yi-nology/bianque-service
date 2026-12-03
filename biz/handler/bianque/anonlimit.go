@@ -12,7 +12,8 @@ import (
 
 	"github.com/cloudwego/hertz/pkg/app"
 	"github.com/oekit/concurrency/ratelimit"
-	mw "github.com/oekit/middleware"
+
+	"git.enjoye.top/enjoydream/bianque/internal/errcode"
 )
 
 // anonLimitPrefixes 预鉴权限流面（四族机器/匿名面；前缀匹配）：
@@ -53,7 +54,7 @@ func AnonIPRateGuard(perMin int) app.HandlerFunc {
 			return
 		}
 		if !keyed.Allow(clientIP(c)) {
-			mw.ErrorResp(c, 429, "请求过于频繁，请稍后再试")
+			codedErrorResp(c, 429, errcode.RateLimited, "请求过于频繁，请稍后再试", nil)
 			return
 		}
 		c.Next(ctx)

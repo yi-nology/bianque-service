@@ -1,0 +1,18 @@
+{{- if and (not .Values.knowledge.existingClaim) .Values.knowledge.persistence.enabled }}
+# 知识目录持久卷：emptyDir 会在每次 Pod 重建时清空 knowledge/（飞轮归档仅靠启动 sweep
+# 重归档 24h 内会话）。生产建议开启；已有 PVC 时用 knowledge.existingClaim 指过去。
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ include "bianque.fullname" . }}-knowledge
+  labels:
+    {{- include "bianque.labels" . | nindent 4 }}
+spec:
+  accessModes: ["ReadWriteOnce"]
+  {{- with .Values.knowledge.persistence.storageClass }}
+  storageClassName: {{ . | quote }}
+  {{- end }}
+  resources:
+    requests:
+      storage: {{ .Values.knowledge.persistence.size }}
+{{- end }}

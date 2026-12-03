@@ -4,21 +4,23 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"strings"
-
 	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
 	rpt "git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/report"
-
-	"github.com/oekit/pkg/encoding"
-	"github.com/yi-nology/agent-harness/eventbus"
-	"github.com/yi-nology/agent-harness/policy"
-	"github.com/yi-nology/agent-harness/protocol"
+	"gorm.io/gorm"
+	"strings"
+	"time"
 
 	"git.enjoye.top/enjoydream/bianque/internal/agents"
+	"git.enjoye.top/enjoydream/bianque/internal/engine/events"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/executors"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/runner"
+	"git.enjoye.top/enjoydream/bianque/internal/metrics"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
+	"github.com/oagentkit/toolgate/policy"
+	"github.com/oekit/pkg/encoding"
+	"github.com/yi-nology/goagent-kernel/eventbus"
+	"github.com/yi-nology/goagent-kernel/protocol"
 )
 
 // 治理闭环：方案 → 独立风险评估 → 审批闸门 → 一次性凭据执行 → 处置验证。
@@ -46,13 +48,57 @@ type Planner struct{ Core }
 
 func New(c Core) *Planner { return &Planner{Core: c} }
 
+// normalizedRequestType 提审 request_type 归一（批次六百三十五实弹）：
+// 报告 request_type 缺失时按 recommendation.action 推导，最终缺省 "plan"
+// （与 MaybeSubmitDirectPlan 既有缺省同口径）。返回来源用于留痕——
+// 「模型漏填字段」不得静默：上游 approval.Submit 只校验非空，空值会
+// 以「case_id/request_type 不能为空」400 打死整个 turn（实弹
+// sess-1120-vc2ezmxx：kylin-insight-ai 巡检报告缺该字段且
+// requires_approval=true ⇒ 提审 400 ⇒ 会话 failed、审批环节永挂）。
+//
+// action 词表见 runner defensePrompt：kill_and_restart|tune|none。
+func normalizedRequestType(plan *protocol.Report) (string, string) {
+	if plan == nil {
+		return "plan", "default"
+	}
+	if rt := strings.TrimSpace(plan.RequestType); rt != "" {
+		return rt, "report"
+	}
+	if plan.Recommendation != nil {
+		switch strings.ToLower(strings.TrimSpace(plan.Recommendation.Action)) {
+		case "tune", "kill_and_restart":
+			return "tune", "action"
+		case "none":
+			return "diagnosis", "action"
+		}
+	}
+	return "plan", "default"
+}
+
+// normalizePlanRequestType 归一并**回写**（提审 400 残余缺口实弹 sess-1126-vdr34ukn）：
+// normalizedRequestType 只算不写——Gate.Submit 的审批单取 plan.RequestType
+// （approval_svc.Submit 只读报告字段），归一值进 spec 不进方案 ⇒ 模型漏填时空值
+// 照样以「会话/方案类型不能为空」400 打死整轮。回写后提审单/方案 JSON/审计三处同源；
+// 报告已填值不动（report 来源语义原样）。
+func normalizePlanRequestType(plan *protocol.Report) (string, string) {
+	rt, src := normalizedRequestType(plan)
+	if plan != nil && strings.TrimSpace(plan.RequestType) == "" {
+		plan.RequestType = rt
+	}
+	return rt, src
+}
+
 // MaybeSubmitDirectPlan 直派审批提请（批次一百七十七，一百五十一挂账 (a) 案落地）：
 // 直派/粘性专家产出 requires_approval 方案时提请真实审批——此前直派流从不发
 // approval_requested，报告写「待审批确认后执行」但审批单不存在（用户实弹
 // sess-1006-gdb77pqb 分享页「让审批但没有审批弹窗」）。复用 RunApprovalGate 唯一
 // 治理管线（change-control 风险评估/策略代批/会话授权全继承）：RequiresExecution
 // 方案获批走 ExecuteAndVerify 兑现「审批后执行」，只读建议方案获批按 FinalizePlanOnly
-// 收尾（批准=认可方案，执行留人工）；驳回方案权衡交人工再问一轮（会话内不循环重提）。
+// 收尾（批准=认可方案，执行留人工）；plan 档获批另读 execute 意图投影（批F1）——
+// 命中即原地兑现执行，未命中保持 FinalizePlanOnly。
+// 驳回修订（批F1）：复用 PlanAndApprove 既有 reviseNote 循环形态——拒绝后带驳回
+// 意见重跑一轮直派专家修订重提（上限 1 次防打转，plan_hash 与驳回版本一致即拒提），
+// 二次拒绝按现状收口（方案报告保留，会话照常收尾，不无限循环）。
 func (p *Planner) MaybeSubmitDirectPlan(ctx context.Context, sess *model.Session, target string, final *protocol.Report) (*protocol.Report, error) {
 	// 作用域收窄（一百五十一 (a) 案原意=直派 approval_subject 专家）：仅产出恒
 	// pending_approval 的执行类专家（heal-plan/change-control 族）提请真实审批——
@@ -66,98 +112,172 @@ func (p *Planner) MaybeSubmitDirectPlan(ctx context.Context, sess *model.Session
 		final.Recommendation.Action == protocol.ActionNone || !final.Recommendation.RequiresApproval {
 		return final, nil
 	}
-	// 前置校验与 PlanAndApprove 同规（黑名单/编目/主机三闸）；直派驳回即收口，
-	// 无会话内修订重提循环（修订=人工再问一轮，由 intent.RepairCues 接力语义承接）。
-	if final.Recommendation.ChangeRef != "" {
-		if err := p.Verifier().ApplyCuratedChange(final); err != nil {
+	const maxAttempts = 2
+	mode := policy.Normalize(sess.PolicyMode)
+	reviseNote := ""
+	plan := final
+	for attempt := 1; attempt <= maxAttempts; attempt++ {
+		var expert *model.CaseStep
+		if attempt == 1 {
+			steps, err := repo.ListStepsBySession(ctx, p.Deps().DB, sess.SessionID)
+			if err != nil {
+				return nil, err
+			}
+			if len(steps) == 0 {
+				return final, nil // 无环节可挂靠（防御：直派流必有余步），按原报告收口
+			}
+			expert = &steps[len(steps)-1] // 直派专家环节（seq 最大者=刚落库的报告载体）
+		} else {
+			// 修订重提（批F1）：带驳回意见重跑直派专家一轮（挂会话最新环节之后）。
+			revised, rerr := p.reviseDirectPlan(ctx, sess, target, plan, reviseNote)
+			if rerr != nil {
+				// 修订是增益面：环节失败不炸整轮，按原报告收口（直派驳回收口既有兜底）。
+				// 内部已有细粒度 LogWarn，这里补记驳回意见上下文便于排障对账。
+				p.LogWarn("直派修订重提失败（按原报告收口）: session=%s revise_note=%q err=%v", sess.SessionID, reviseNote, rerr)
+				return final, nil
+			}
+			plan = revised
+			if plan.Recommendation == nil || plan.Recommendation.Action == protocol.ActionNone || !plan.Recommendation.RequiresApproval {
+				return plan, nil // 修订后权衡无需执行/无需审批
+			}
+			// 防原样重提（与 PlanAndApprove 同规）：修订版哈希与已驳回版本一致即拒。
+			dup, err := p.Deps().Gate.HasSamePlanHash(ctx, sess.CaseID, planHash(plan))
+			if err == nil && dup {
+				return nil, fmt.Errorf("修订方案与驳回版本相同（plan_hash 一致），拒绝重提")
+			}
+			steps, err := repo.ListStepsBySession(ctx, p.Deps().DB, sess.SessionID)
+			if err != nil {
+				return nil, err
+			}
+			if len(steps) == 0 {
+				return plan, nil
+			}
+			expert = &steps[len(steps)-1]
+		}
+		if plan.Recommendation.ChangeRef != "" {
+			if err := p.Verifier().ApplyCuratedChange(plan); err != nil {
+				return nil, err
+			}
+		} else if p.Deps().CuratedOnly && plan.Recommendation.RequiresExecution {
+			return nil, fmt.Errorf("本站点已开启 approval.curated_only：执行类方案必须引用已装包的编目变更块（recommendation.change_ref），自由 steps 处方拒绝提审")
+		}
+		if dangerous := executors.ScreenSteps(plan.Recommendation.Steps.Std()); len(dangerous) > 0 {
+			return nil, fmt.Errorf("方案包含被禁止的命令，已在提交审批前拦截: %v", dangerous)
+		}
+		// 执行内核必拒形态（$()/反引号）同闸前置：直派路径无重写循环，如实拦截
+		// （放行=过审批后死在执行，白费审批且会话失败收敛，见 ScreenKernelForms 注）。
+		// 闸条件镜像本路径真实执行分支（下方 !RequiresExecution || ModePlan → 只收尾
+		// 不执行）——不会进执行内核的方案不受筛（人工执行 $() 无害）。
+		if plan.Recommendation.RequiresExecution && mode != policy.ModePlan {
+			if bad := executors.ScreenKernelForms(plan.Recommendation.Steps.Std()); len(bad) > 0 {
+				return nil, fmt.Errorf("方案包含执行内核必拒的命令替换形态，已在提交审批前拦截: %v", bad)
+			}
+		}
+		if plan.Recommendation.RequiresExecution && strings.TrimSpace(sess.Host) == "" {
+			requiresHost := true
+			if ref := plan.Recommendation.ChangeRef; ref != "" {
+				if def, ok := p.Deps().Reg.Change(ref); ok && def.Kind == agents.ChangeKindMCPTool {
+					// mcp_tool 无 host 语义：审批后由平台代调包声明写工具。
+					requiresHost = false
+				}
+			}
+			if requiresHost {
+				return nil, fmt.Errorf("会话未指定目标主机，拒绝提交执行类方案（防止命令静默落在服务本机）；请重新发起并填写目标主机")
+			}
+		}
+		base := expert.Seq
+		reqType, reqTypeSource := normalizePlanRequestType(plan)
+		if reqTypeSource != "report" {
+			p.LogWarn("直派方案报告缺 request_type，已归一 session=%s request_type=%s source=%s", sess.SessionID, reqType, reqTypeSource)
+		}
+		// ① change-control 独立风险评估（只升不降，与 PlanAndApprove 同规）。
+		_, ccReport, ccErr := p.Flow().RunAgentStep(ctx, sess, &expert.ID, base+1, "ops-scheduler",
+			agents.ChangeControlSlug, "readonly", "对方案做独立风险评估（等级/影响面/失败概率/回退完整性）", 1, []protocol.Report{*plan})
+		if ccErr != nil || ccReport == nil {
+			return nil, fmt.Errorf("风险评估环节失败: %v", ccErr)
+		}
+		llmRisk := rpt.RiskFromText(ccReport.Risk)
+		if engineBase := rpt.RiskLevel(plan); engineBase > llmRisk {
+			llmRisk = engineBase
+		}
+		if plan.Recommendation.CuratedRisk > llmRisk {
+			llmRisk = plan.Recommendation.CuratedRisk
+		}
+		llmAssessment, _ := json.Marshal(ccReport)
+		// ② 审批闸门：策略代批/会话授权 afterSubmit 与 PlanAndApprove 同一语义。
+		apStep := &model.CaseStep{CaseID: sess.CaseID, SessionID: sess.SessionID,
+			ParentStepID: &expert.ID, Seq: base + 2, AgentSlug: agents.ChangeControlSlug,
+			StepType: "approval", Depth: 1, Status: contract.StepCreated}
+		out, err := p.RunApprovalGate(ctx, sess, contract.ApprovalGateSpec{
+			Step: apStep, Slug: agents.ChangeControlSlug, Plan: plan, Risk: llmRisk,
+			Assessment: llmAssessment, RequestType: reqType,
+			AfterSubmit: func(approvalID string) {
+				dec := p.Publisher().Gate().Decide(ctx, policy.Op{Type: policy.OpPlanSubmit, Mode: mode, Risk: llmRisk})
+				p.Publisher().Pub(sess.SessionID, sess.CaseID, &apStep.ID, eventbus.EventOperationAudited, "info", map[string]any{
+					"op_type": "plan_submit", "mode": string(mode), "verdict": string(dec.Verdict),
+					"decider": string(dec.Decider), "rule_id": dec.RuleID, "reason": dec.Reason,
+					"risk_level": llmRisk, "request_type": reqType,
+				})
+				if dec.Verdict == policy.VerdictAuto {
+					if ok, derr := p.Deps().Gate.DecideSystem(ctx, approvalID, model.ApprovalApproved, dec.Reason); derr != nil || !ok {
+						p.Logf("策略代批未落（回退人工审批）: approval=%s ok=%v err=%v", approvalID, ok, derr)
+					}
+				} else {
+					p.ConsumeSessionGrant(ctx, sess, approvalID, reqType, llmRisk)
+				}
+			},
+		})
+		if err != nil {
 			return nil, err
 		}
-	} else if p.Deps().CuratedOnly && final.Recommendation.RequiresExecution {
-		return nil, fmt.Errorf("本站点已开启 approval.curated_only：执行类方案必须引用已装包的编目变更块（recommendation.change_ref），自由 steps 处方拒绝提审")
-	}
-	if dangerous := executors.ScreenSteps(final.Recommendation.Steps.Std()); len(dangerous) > 0 {
-		return nil, fmt.Errorf("方案包含被禁止的命令，已在提交审批前拦截: %v", dangerous)
-	}
-	// 执行内核必拒形态（$()/反引号）同闸前置：直派路径无重写循环，如实拦截
-	// （放行=过审批后死在执行，白费审批且会话失败收敛，见 ScreenKernelForms 注）。
-	// 闸条件镜像本路径真实执行分支（下方 !RequiresExecution || ModePlan → 只收尾
-	// 不执行）——不会进执行内核的方案不受筛（人工执行 $() 无害）。
-	if final.Recommendation.RequiresExecution && policy.Normalize(sess.PolicyMode) != policy.ModePlan {
-		if bad := executors.ScreenKernelForms(final.Recommendation.Steps.Std()); len(bad) > 0 {
-			return nil, fmt.Errorf("方案包含执行内核必拒的命令替换形态，已在提交审批前拦截: %v", bad)
+		switch out.Status {
+		case model.ApprovalApproved:
+			if !plan.Recommendation.RequiresExecution ||
+				(mode == policy.ModePlan && !planExecuteRequested(ctx, p.Deps().DB, sess.SessionID, out.ApprovalID)) {
+				// 只读建议方案/计划模式无 execute 意图：批准=认可方案不执行（exec token 不消费）。
+				// 批F1：plan 档 + execute 意图命中 → 走下方执行分支（方案先出后批的原地兑现）。
+				return p.FinalizePlanOnly(plan), nil
+			}
+			return p.ExecuteAndVerify(ctx, sess, expert.ID, out.ApprovalID, plan, out.ExecToken)
+		case model.ApprovalRejected:
+			if attempt < maxAttempts {
+				reviseNote = out.Note // 修订后重提（上限 1 次，防打转）
+				continue
+			}
+			return plan, nil // 二次拒绝按现状收口：方案报告保留（决策留痕在审批单与时间线），会话照常收尾
+		case model.ApprovalCancelled:
+			return nil, fmt.Errorf("审批单已被用户取消，会话终止")
+		default: // expired：超时 deny by default
+			return nil, fmt.Errorf("审批超时未批准，会话按失败收敛（deny by default）")
 		}
 	}
-	if final.Recommendation.RequiresExecution && strings.TrimSpace(sess.Host) == "" {
-		return nil, fmt.Errorf("会话未指定目标主机，拒绝提交执行类方案（防止命令静默落在服务本机）；请重新发起并填写目标主机")
-	}
+	// 不可达（循环内必 return）；防御性兜底按原报告收口。
+	return plan, nil
+}
+
+// reviseDirectPlan 批F1 直派修订环节：带驳回意见重跑直派专家，产出修订版方案。
+// 环节失败不炸整轮（fail-open 记账后由调用方按原报告收口——修订是增益面，直派
+// 驳回收口的既有兜底仍是合法终点）。
+func (p *Planner) reviseDirectPlan(ctx context.Context, sess *model.Session, target string,
+	prev *protocol.Report, reviseNote string) (*protocol.Report, error) {
 	steps, err := repo.ListStepsBySession(ctx, p.Deps().DB, sess.SessionID)
 	if err != nil {
+		p.LogWarn("直派修订取环节失败（按原报告收口）: session=%s err=%v", sess.SessionID, err)
 		return nil, err
 	}
-	if len(steps) == 0 {
-		return final, nil // 无环节可挂靠（防御：直派流必有余步），按原报告收口
+	seq := 2
+	if len(steps) > 0 {
+		seq = steps[len(steps)-1].Seq + 1
 	}
-	expert := steps[len(steps)-1] // 直派专家环节（seq 最大者=刚落库的报告载体）
-	base := expert.Seq
-	reqType := final.RequestType
-	if reqType == "" {
-		reqType = "plan" // 直派方案缺省 request_type（heal-plan 链自带类型不经此路）
+	instruction := "上一版方案被审批驳回，驳回意见：" + strings.TrimSpace(reviseNote) +
+		"；必须实质修订（补齐驳回意见指出的缺口），不得原样重提。原方案以 artifacts 附上。"
+	_, revised, rerr := p.Flow().RunAgentStep(ctx, sess, nil, seq, "ops-scheduler", target,
+		"readonly", instruction, 1, []protocol.Report{*prev})
+	if rerr != nil || revised == nil {
+		p.LogWarn("直派修订环节失败（按原报告收口）: session=%s err=%v", sess.SessionID, rerr)
+		return nil, fmt.Errorf("方案修订环节失败: %v", rerr)
 	}
-	// ① change-control 独立风险评估（只升不降，与 PlanAndApprove 同规）。
-	_, ccReport, ccErr := p.Flow().RunAgentStep(ctx, sess, &expert.ID, base+1, "ops-scheduler",
-		agents.ChangeControlSlug, "readonly", "对方案做独立风险评估（等级/影响面/失败概率/回退完整性）", 1, []protocol.Report{*final})
-	if ccErr != nil || ccReport == nil {
-		return nil, fmt.Errorf("风险评估环节失败: %v", ccErr)
-	}
-	llmRisk := rpt.RiskFromText(ccReport.Risk)
-	if engineBase := rpt.RiskLevel(final); engineBase > llmRisk {
-		llmRisk = engineBase
-	}
-	if final.Recommendation.CuratedRisk > llmRisk {
-		llmRisk = final.Recommendation.CuratedRisk
-	}
-	llmAssessment, _ := json.Marshal(ccReport)
-	// ② 审批闸门：策略代批/会话授权 afterSubmit 与 PlanAndApprove 同一语义。
-	mode := policy.Normalize(sess.PolicyMode)
-	apStep := &model.CaseStep{CaseID: sess.CaseID, SessionID: sess.SessionID,
-		ParentStepID: &expert.ID, Seq: base + 2, AgentSlug: agents.ChangeControlSlug,
-		StepType: "approval", Depth: 1, Status: contract.StepCreated}
-	out, err := p.RunApprovalGate(ctx, sess, contract.ApprovalGateSpec{
-		Step: apStep, Slug: agents.ChangeControlSlug, Plan: final, Risk: llmRisk,
-		Assessment: llmAssessment, RequestType: reqType,
-		AfterSubmit: func(approvalID string) {
-			dec := p.Publisher().Gate().Decide(ctx, policy.Op{Type: policy.OpPlanSubmit, Mode: mode, Risk: llmRisk})
-			p.Publisher().Pub(sess.SessionID, sess.CaseID, &apStep.ID, eventbus.EventOperationAudited, "info", map[string]any{
-				"op_type": "plan_submit", "mode": string(mode), "verdict": string(dec.Verdict),
-				"decider": string(dec.Decider), "rule_id": dec.RuleID, "reason": dec.Reason,
-				"risk_level": llmRisk, "request_type": reqType,
-			})
-			if dec.Verdict == policy.VerdictAuto {
-				if ok, derr := p.Deps().Gate.DecideSystem(ctx, approvalID, model.ApprovalApproved, dec.Reason); derr != nil || !ok {
-					p.Logf("策略代批未落（回退人工审批）: approval=%s ok=%v err=%v", approvalID, ok, derr)
-				}
-			} else {
-				p.ConsumeSessionGrant(ctx, sess, approvalID, reqType, llmRisk)
-			}
-		},
-	})
-	if err != nil {
-		return nil, err
-	}
-	switch out.Status {
-	case model.ApprovalApproved:
-		if !final.Recommendation.RequiresExecution || mode == policy.ModePlan {
-			// 只读建议方案/计划模式：批准=认可方案不执行（exec token 不消费）。
-			return p.FinalizePlanOnly(final), nil
-		}
-		return p.ExecuteAndVerify(ctx, sess, expert.ID, out.ApprovalID, final, out.ExecToken)
-	case model.ApprovalRejected:
-		return final, nil // 驳回：方案报告保留（决策留痕在审批单与时间线），会话照常收尾
-	case model.ApprovalCancelled:
-		return nil, fmt.Errorf("审批单已被用户取消，会话终止")
-	default: // expired：超时 deny by default
-		return nil, fmt.Errorf("审批超时未批准，会话按失败收敛（deny by default）")
-	}
+	return revised, nil
 }
 
 // PlanAndApprove 方案 → 审批 → 执行 → 验证（治理闭环；驳回修订最多 1 次）。
@@ -212,7 +332,14 @@ func (p *Planner) PlanAndApprove(ctx context.Context, sess *model.Session, input
 		// 执行防线：要真实执行的方案必须有明确目标机——空 host 时 shell_execute 的 host
 		// 参数为空串，远端工具会按"本机"处理，处置动作静默落在 bianque 服务所在机器
 		//（黑盒，治理不可接受）。只读诊断与文字方案不受此限。
-		if plan.Recommendation.RequiresExecution && strings.TrimSpace(sess.Host) == "" {
+		requiresHost := plan.Recommendation.RequiresExecution
+		if ref := plan.Recommendation.ChangeRef; ref != "" {
+			if def, ok := p.Deps().Reg.Change(ref); ok && def.Kind == agents.ChangeKindMCPTool {
+				// mcp_tool 无 host 语义：审批后由平台代调包声明写工具。
+				requiresHost = false
+			}
+		}
+		if requiresHost && strings.TrimSpace(sess.Host) == "" {
 			return nil, fmt.Errorf("会话未指定目标主机，拒绝提交执行类方案（防止命令静默落在服务本机）；请重新发起并填写目标主机")
 		}
 		if attempt > 1 {
@@ -268,12 +395,18 @@ func (p *Planner) SubmitForApproval(ctx context.Context, sess *model.Session,
 	// RunApprovalGate（链内人工闸门同一管线，批次二十九收敛）；审计门代批是提审路径
 	// Submit 后的附加动作（afterSubmit），决策后续（修订重提/执行/计划收尾）是本路径语义。
 	mode := policy.Normalize(sess.PolicyMode)
+	// 提审前归一 request_type（批次六百三十五）：报告缺该字段时按 action 推导，
+	// 不让上游 approval 的空值校验把整轮打成 failed。来源写入审计事件，模型漏填可追。
+	requestType, rtSource := normalizePlanRequestType(plan)
+	if rtSource != "report" {
+		p.LogWarn("方案报告缺 request_type，已归一 session=%s request_type=%s source=%s", sess.SessionID, requestType, rtSource)
+	}
 	apStep := &model.CaseStep{CaseID: sess.CaseID, SessionID: sess.SessionID,
 		ParentStepID: &planStep.ID, Seq: 4, AgentSlug: agents.ChangeControlSlug,
 		StepType: "approval", Depth: 1, Status: contract.StepCreated}
 	out, err := p.RunApprovalGate(ctx, sess, contract.ApprovalGateSpec{
 		Step: apStep, Slug: agents.ChangeControlSlug, Plan: plan, Risk: llmRisk,
-		Assessment: llmAssessment, RequestType: plan.RequestType,
+		Assessment: llmAssessment, RequestType: requestType,
 		AfterSubmit: func(approvalID string) {
 			// 操作审计门（spec 2026-09-14-policy-modes-audit-gate-design §5 插点一）：
 			// 每个执行类方案提审必过裁决并留痕；auto/full 矩阵放行 → 系统代批（decided_by=
@@ -283,7 +416,7 @@ func (p *Planner) SubmitForApproval(ctx context.Context, sess *model.Session,
 			p.Publisher().Pub(sess.SessionID, sess.CaseID, &apStep.ID, eventbus.EventOperationAudited, "info", map[string]any{
 				"op_type": "plan_submit", "mode": string(mode), "verdict": string(dec.Verdict),
 				"decider": string(dec.Decider), "rule_id": dec.RuleID, "reason": dec.Reason,
-				"risk_level": llmRisk, "request_type": plan.RequestType,
+				"risk_level": llmRisk, "request_type": requestType, "request_type_source": rtSource,
 			})
 			if dec.Verdict == policy.VerdictAuto {
 				if ok, derr := p.Deps().Gate.DecideSystem(ctx, approvalID, model.ApprovalApproved, dec.Reason); derr != nil || !ok {
@@ -292,7 +425,7 @@ func (p *Planner) SubmitForApproval(ctx context.Context, sess *model.Session,
 			} else {
 				// 会话授权命中（批次五十一同类 + 批次八十一全放行）：同类优先通配、
 				// L4 恒不豁免（ConsumeSessionGrant 单源，链内闸门同消费——审查 P1-3）。
-				p.ConsumeSessionGrant(ctx, sess, approvalID, plan.RequestType, llmRisk)
+				p.ConsumeSessionGrant(ctx, sess, approvalID, requestType, llmRisk)
 			}
 		},
 	})
@@ -302,8 +435,17 @@ func (p *Planner) SubmitForApproval(ctx context.Context, sess *model.Session,
 	switch out.Status {
 	case model.ApprovalApproved:
 		if mode == policy.ModePlan {
-			// 计划模式：方案获批但不执行（spec §6）——token 已签不消费（一次性 HMAC
+			// 计划模式（spec §6）：获批不执行是缺省——token 已签不消费（一次性 HMAC
 			// 无副作用，随审批单 approved 终态存在），会话照常收尾，报告标注未执行。
+			// 批F1「批准并执行」：决策人携带 execute 意图（approval_execute_requested
+			// 投影命中）且方案带执行面 ⇒ 走既有 ExecuteAndVerify（凭据核销+受审执行+
+			// 后验验证）——「方案先出后批」的原地兑现正道；L4 双确认不受影响（意图帧
+			// 只在真 approved 终态落定，见 ApprovalSvc.Decide）。
+			if plan.Recommendation != nil && plan.Recommendation.RequiresExecution &&
+				planExecuteRequested(ctx, p.Deps().DB, sess.SessionID, out.ApprovalID) {
+				final, err := p.ExecuteAndVerify(ctx, sess, planStep.ID, out.ApprovalID, plan, out.ExecToken)
+				return model.ApprovalApproved, out.Note, final, err
+			}
 			return model.ApprovalApproved, out.Note, p.FinalizePlanOnly(plan), nil
 		}
 		final, err := p.ExecuteAndVerify(ctx, sess, planStep.ID, out.ApprovalID, plan, out.ExecToken)
@@ -363,9 +505,29 @@ func (p *Planner) RunApprovalGate(ctx context.Context, sess *model.Session, sp c
 	}
 	approvalID, err := p.Deps().Gate.Submit(ctx, sess, sp.Step, sp.Plan, sp.Risk, sp.Assessment)
 	if err != nil {
+		// 提交失败必须收尾环节（批次六百三十五实弹 sess-1120-vc2ezmxx）：环节已迁入
+		// waiting_approval 才提审，失败后不收尾会留下**无审批行**的「等待审批」孤儿 ——
+		// 会话 failed 而步骤永挂，恢复循环与前端都会把它当真实待批。
+		// 状态机 waiting_approval 的合法出边只有 approved/rejected/expired/cancelled，
+		// 「未真正提审成功」取 cancelled（环节作废，区别于执行失败）。
+		reason := "提交审批失败: " + err.Error()
+		_, _ = repo.SetStepError(ctx, p.Deps().DB, stepID, reason)
+		if ok, terr := repo.TransitionStep(ctx, p.Deps().DB, stepID, contract.StepWaitingApproval, contract.StepCancelled); terr != nil || !ok {
+			p.LogWarn("审批环节收尾失败（Submit 失败后迁 cancelled）step=%d ok=%v err=%v", stepID, ok, terr)
+		}
+		p.Publisher().StepFinished(sess.SessionID, sess.CaseID, stepID, sp.Slug, contract.StepCancelled)
 		return nil, fmt.Errorf("提交审批失败: %w", err)
 	}
-	_, _ = repo.UpdateSessionStatus(ctx, p.Deps().DB, sess.SessionID, model.SessionRunning, model.SessionWaitingApproval)
+	// 进入等待审批态：迁移写**判返回值**（此前丢弃 ⇒「写不进去」与「他方已处理」
+	// 都无声）。失败不阻断本轮（审批单已提交，决策仍会回来），但必须留痕 + 计数：
+	// 会话留在 running ⇒ 等待期在控制台显 running，且恢复循环的 waiting_approval
+	// 扫描扫不到它（编排进程若此时死亡，只能等 running 侧的事件静默收敛）。
+	if ok, werr := repo.UpdateSessionStatus(ctx, p.Deps().DB, sess.SessionID, model.SessionRunning, model.SessionWaitingApproval); werr != nil {
+		p.Logf("进入等待审批态失败 session=%s approval=%s: %v", sess.SessionID, approvalID, werr)
+		metrics.ObserveSessionStatusWriteFailure(model.SessionRunning, model.SessionWaitingApproval)
+	} else if !ok {
+		p.LogWarn("进入等待审批态零行 session=%s approval=%s（他方已处理：并发取消/超时）", sess.SessionID, approvalID)
+	}
 	p.Publisher().Pub(sess.SessionID, sess.CaseID, &stepID, eventbus.EventApprovalRequested, "info",
 		map[string]any{"approval_id": approvalID, "risk_level": sp.Risk, "request_type": sp.RequestType,
 			"host": sess.Host}) // host 上事件：审批卡/时间线须能展示"命令将在哪台机器执行"
@@ -374,7 +536,19 @@ func (p *Planner) RunApprovalGate(ctx context.Context, sess *model.Session, sp c
 	}
 
 	status, execToken, note, err := p.Deps().Gate.AwaitDecision(ctx, approvalID)
-	_, _ = repo.UpdateSessionStatus(ctx, p.Deps().DB, sess.SessionID, model.SessionWaitingApproval, model.SessionRunning)
+	// 回迁运行态：判返回值 + 留痕（此前丢弃 ⇒ 会话可能永久滞留在 waiting_approval：
+	// 终态写只认 running 起点 ⇒ 会话永不入终态，且恢复循环对它无能为力）。
+	//
+	// **刻意用编排 ctx 而非脱离 ctx**：取消路径的时序是「先发协作信号（编排 ctx 中止）
+	// → 再条件迁移 waiting_approval → cancelled」（service/session Cancel）。回迁若用
+	// 脱离 ctx，就**可能**在取消 API 落库前把会话改回 running ⇒ 取消 API 的条件迁移零行 ⇒
+	// 用户侧看到「请重试取消」。此处的 ctx 连坐是**设计的一部分**，不是疏漏。
+	if ok, werr := repo.UpdateSessionStatus(ctx, p.Deps().DB, sess.SessionID, model.SessionWaitingApproval, model.SessionRunning); werr != nil {
+		p.Logf("审批决策后回迁运行态失败 session=%s approval=%s: %v", sess.SessionID, approvalID, werr)
+		metrics.ObserveSessionStatusWriteFailure(model.SessionWaitingApproval, model.SessionRunning)
+	} else if !ok {
+		p.LogWarn("审批决策后回迁运行态零行 session=%s approval=%s（他方已处理：并发取消/超时）", sess.SessionID, approvalID)
+	}
 	if err != nil {
 		// 决策读取失败（用户取消/停机/DB 抖动）：环节必须收尾防搁浅——写入用脱离 ctx，
 		// 取消/停机场景编排 ctx 已中止，GORM 直接丢写，环节行会永久停在 waiting_approval
@@ -448,7 +622,7 @@ func (p *Planner) ExecuteAndVerify(ctx context.Context, sess *model.Session, pla
 		// 操作审计门（spec §5 插点二·执行面）：已批准步骤逐次审计复读（verdict 恒 auto，
 		// 审批+一次性凭据在上游把关）；deny 分支矩阵层不可达（execute_step 恒放行），留痕为审计主语义。
 		inv := runner.WithAuditGate(p.Publisher().Gate(),
-			policy.Op{Type: policy.OpExecuteStep, Mode: policy.Normalize(sess.PolicyMode), Tool: contract.ExecutorShortName(executorName), Mutating: true},
+			policy.Op{Type: policy.OpExecuteStep, Mode: policy.Normalize(sess.PolicyMode), Tool: contract.ExecutorShortName(executorName), Mutating: policy.Mutating(true)},
 			func(op policy.Op, dec policy.Decision) {
 				p.Publisher().Pub(sess.SessionID, sess.CaseID, &execStep.ID, eventbus.EventOperationAudited, "info", map[string]any{
 					"op_type": "execute_step", "tool": op.Tool, "mode": string(op.Mode),
@@ -463,6 +637,10 @@ func (p *Planner) ExecuteAndVerify(ctx context.Context, sess *model.Session, pla
 			Host: sess.Host, ShellTool: inv,
 			Executor: executorName,
 			Publish:  func(typ, level string, payload map[string]any) { pub(typ, level, payload) },
+			// 部分放行（批736）：判据单源=审批行 approved_steps（BuildExecutor
+			// 凭据签发同源读取）——未放行步双保险（凭据位空=SKIPPED 形态 +
+			// Skip 钩子=根本不调工具不落目标机）。
+			Skip: approvedStepFilter(ctx, p.Deps().DB, approvalID),
 		})
 		if afterSnap := p.Flow().CollectSnapshot(ctx, sess.Host); beforeSnap != "" || afterSnap != "" {
 			snaps = append(snaps, executors.Snapshots{Before: beforeSnap, After: afterSnap})
@@ -545,10 +723,49 @@ func (p *Planner) ExecuteAndVerify(ctx context.Context, sess *model.Session, pla
 // 前端「以此方案执行」用方案文本组装新会话（confirm 缺省）再走完整治理链。
 // 不原地二次执行的原因：执行依赖存活编排协程与 token 生命周期，跨用户决策时间点持有
 // 协程不可靠；新会话执行语义最干净（spec §6 取舍记录）。
+// 批F1 起「原地执行」有了受审正道：决策人携带 execute=true 时走 ExecuteAndVerify
+// （见 planExecuteRequested）——本方法保持「仅认可」缺省语义（deny-by-default）。
 func (p *Planner) FinalizePlanOnly(plan *protocol.Report) *protocol.Report {
 	marked := *plan
 	marked.Summary = strings.TrimSpace(marked.Summary) + "；【计划模式】方案已批准、未执行（执行请以此方案新发起会话）"
 	return &marked
+}
+
+// planExecuteExecuteRetryWindow 意图投影读取的窄窗竞态兜底总量（约 1s）：决策 CAS
+// （上游内核）与意图帧落库（ApprovalSvc.Decide 收尾）分属两处写入，引擎被 notify
+// 唤醒可能先于帧落库。plan 档获批本就是人审节拍，兜窗不构成可感延迟。
+const planExecuteRequestedRetry = 6
+
+// planExecuteRequested 批F1：plan 档「批准并执行」意图投影读取——ApprovalSvc.Decide
+// 在 CAS 成功且单到 approved 终态时落 approval_execute_requested 帧（零 DDL，与批C3
+// delegate_to 同一投影纪律），本函数是引擎侧唯一消费点。同会话多张单靠载荷 approval_id
+// 对齐防串帧。读取失败/超窗一律 false（deny-by-default：拿不准就不执行，照旧收尾）。
+func planExecuteRequested(ctx context.Context, db *gorm.DB, sessionID, approvalID string) bool {
+	if db == nil || approvalID == "" {
+		return false
+	}
+	for i := 0; i < planExecuteRequestedRetry; i++ {
+		if evs, err := repo.ListEventsByType(ctx, db, sessionID, events.KindApprovalExecuteRequested, 20); err == nil {
+			for _, ev := range evs {
+				var p struct {
+					ApprovalID string `json:"approval_id"`
+				}
+				if json.Unmarshal(ev.Payload, &p) == nil && p.ApprovalID == approvalID {
+					return true
+				}
+			}
+		}
+		// 末次迭代不再睡（批F1 fix I-1①）：读不到就是读不到，白等 150ms 纯延迟。
+		if i == planExecuteRequestedRetry-1 {
+			return false
+		}
+		select {
+		case <-ctx.Done():
+			return false
+		case <-time.After(150 * time.Millisecond):
+		}
+	}
+	return false
 }
 
 // ConsumeSessionGrant 会话授权命中 → 系统代批（同类优先于通配；risk≥4 恒不查——
@@ -577,4 +794,27 @@ func (p *Planner) ConsumeSessionGrant(ctx context.Context, sess *model.Session, 
 func planHash(plan *protocol.Report) string {
 	raw, _ := json.Marshal(plan)
 	return encoding.Sha256Hex(raw)
+}
+
+// approvedStepFilter 部分放行跳过判定（批736）：审批行 approved_steps 的闭包单源
+// （nil=行缺失/空串/解析失败=全量放行，fail-open 与凭据签发同口径）。
+func approvedStepFilter(ctx context.Context, db *gorm.DB, approvalID string) func(seq int) bool {
+	if db == nil {
+		return nil
+	}
+	var row struct{ ApprovedSteps string }
+	if err := db.WithContext(ctx).Table("bq_approval").
+		Select("approved_steps").Where("approval_id = ?", approvalID).
+		Scan(&row).Error; err != nil || row.ApprovedSteps == "" {
+		return nil
+	}
+	var seqs []int
+	if err := json.Unmarshal([]byte(row.ApprovedSteps), &seqs); err != nil || len(seqs) == 0 {
+		return nil
+	}
+	allow := make(map[int]bool, len(seqs))
+	for _, n := range seqs {
+		allow[n] = true
+	}
+	return func(seq int) bool { return !allow[seq] }
 }

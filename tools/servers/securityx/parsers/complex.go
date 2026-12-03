@@ -31,7 +31,7 @@ func ParseStatLines(output string) []*KV {
 		parts := strings.Split(line, "|")
 		n := min(len(statFields), len(parts))
 		row := NewKV()
-		for i := range n {
+		for i := 0; i < n; i++ {
 			row.Set(statFields[i], strings.TrimSpace(parts[i]))
 		}
 		rows = append(rows, row)
@@ -161,8 +161,8 @@ func ParseFindLS(output string) []FindLSEntry {
 		}
 		perms, fullPath := parts[2], parts[10]
 		name := fullPath
-		if i := strings.LastIndexByte(fullPath, '/'); i >= 0 {
-			name = fullPath[i+1:] // rsplit('/', 1)[-1]；"/x/" → ""
+		if _, after, ok := strings.CutLast(fullPath, "/"); ok {
+			name = after // rsplit('/', 1)[-1]；"/x/" → ""
 		}
 		entries = append(entries, FindLSEntry{
 			Name:       name,

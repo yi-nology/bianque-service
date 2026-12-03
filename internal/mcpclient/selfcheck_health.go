@@ -3,13 +3,13 @@ package mcpclient
 import (
 	"context"
 	"fmt"
-	"maps"
 	"os/exec"
-	"slices"
+	"sort"
 	"strings"
 	"time"
 
 	"github.com/oagentkit/mcpkit/mcp"
+	"github.com/oagentkit/runtime/procx"
 	ekitcache "github.com/oekit/pkg/cache"
 	ekitstringx "github.com/oekit/pkg/stringx"
 
@@ -33,7 +33,11 @@ func SelfcheckHealth(cfgs map[string]conf.MCPServer, ttl time.Duration, now func
 	failTTL := min(ttl, 10*time.Second)
 
 	refresh := func(ctx context.Context) error {
-		names := slices.Sorted(maps.Keys(cfgs))
+		names := make([]string, 0, len(cfgs))
+		for name := range cfgs {
+			names = append(names, name)
+		}
+		sort.Strings(names)
 		var problems []string
 		for _, name := range names {
 			cfg := cfgs[name]
@@ -41,7 +45,12 @@ func SelfcheckHealth(cfgs map[string]conf.MCPServer, ttl time.Duration, now func
 				continue
 			}
 			ctxRun, cancel := context.WithTimeout(ctx, 10*time.Second)
-			out, err := exec.CommandContext(ctxRun, cfg.Command[0], "selfcheck", name).CombinedOutput()
+			cmd := exec.CommandContext(ctxRun, cfg.Command[0], "selfcheck", name)
+			// 与 mcp 装配面同一份环境语义（批次五百零一）：cfg.Env 已是
+			// 「纯名=按名透传 / KEY=VALUE=字面注入」，procx.ChildEnv 逐字对应；
+			// 不继承全量父环境（父进程有 BQ_* 凭证）。
+			cmd.Env = procx.ChildEnv(cfg.Env)
+			out, err := cmd.CombinedOutput()
 			cancel()
 			if err != nil {
 				problems = append(problems, fmt.Sprintf("%s: %v: %s", name, err,
@@ -68,13 +77,13 @@ func SelfcheckHealth(cfgs map[string]conf.MCPServer, ttl time.Duration, now func
 // （err 只剩调用方取消类），探活须两者并判，否则死 server 误报健康。
 func PingHealth(pool *mcp.Pool, servers []string, ttl time.Duration, now func() time.Time) func(ctx context.Context) error {
 	failTTL := min(ttl, 10*time.Second)
-	slices.Sort(servers)
+	sort.Strings(servers)
 
 	probe := func(ctx context.Context) error {
 		var problems []string
 		for _, name := range servers {
 			ctxRun, cancel := context.WithTimeout(ctx, 15*time.Second)
-			res, err := pool.Tools(ctxRun, []mcp.ToolSpec{{Server: name}})
+			res, err := pool.Tools(ctxRun, []mcp.ToolSpec{ToolSpecAllFor(name)})
 			cancel()
 			if err != nil {
 				problems = append(problems, fmt.Sprintf("%s: %v", name, err))

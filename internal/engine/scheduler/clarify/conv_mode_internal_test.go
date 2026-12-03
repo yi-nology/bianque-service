@@ -4,6 +4,7 @@ package clarify
 // 声明包裹（contract.SystemReminder 单源防伪）。HandleTask 集成路径由 e2e A77 覆盖。
 
 import (
+	"context"
 	"strings"
 	"testing"
 
@@ -33,36 +34,36 @@ func TestModeDecision(t *testing.T) {
 	s := New(fakeCore{deps: &contract.Deps{}})
 
 	// quick：直派问答专家
-	dec := s.ModeDecision(&model.Session{ConvMode: contract.ConvModeQuick})
+	dec := s.ModeDecision(context.Background(), &model.Session{ConvMode: contract.ConvModeQuick})
 	if dec.Target != "platform/ask-ops" || dec.Source != "mode" {
 		t.Fatalf("quick 应直派问答专家: %+v", dec)
 	}
 
 	// deep 无绑定：强制故障链
-	dec = s.ModeDecision(&model.Session{ConvMode: contract.ConvModeDeep})
+	dec = s.ModeDecision(context.Background(), &model.Session{ConvMode: contract.ConvModeDeep})
 	if dec.Target != contract.TargetFault {
 		t.Fatalf("deep 无绑定应强制故障链: %+v", dec)
 	}
 
 	// deep + 粘性专家：直派绑定专家
-	dec = s.ModeDecision(&model.Session{ConvMode: contract.ConvModeDeep, PinnedExpert: "specialists/memory-analysis"})
+	dec = s.ModeDecision(context.Background(), &model.Session{ConvMode: contract.ConvModeDeep, PinnedExpert: "specialists/memory-analysis"})
 	if dec.Target != "specialists/memory-analysis" {
 		t.Fatalf("deep 粘性专家应直派: %+v", dec)
 	}
 
 	// auto：零值 Target，调用方回落 routeInput
-	if dec := s.ModeDecision(&model.Session{}); dec.Target != "" {
+	if dec := s.ModeDecision(context.Background(), &model.Session{}); dec.Target != "" {
 		t.Fatalf("auto 应回落 routeInput: %+v", dec)
 	}
 
 	// explore（批次二百零五）：patrol 编排无前置守卫，直锁
-	dec = s.ModeDecision(&model.Session{ConvMode: contract.ConvModeExplore})
+	dec = s.ModeDecision(context.Background(), &model.Session{ConvMode: contract.ConvModeExplore})
 	if dec.Target != contract.TargetPatrol || dec.Source != "mode" {
 		t.Fatalf("explore 应直锁巡检编排: %+v", dec)
 	}
 
 	// general（批次二百零五）：空 contract.Deps 无注册表 → 显性化守卫回落 auto（零漂移路径）
-	if dec := s.ModeDecision(&model.Session{ConvMode: contract.ConvModeGeneral}); dec.Target != "" {
+	if dec := s.ModeDecision(context.Background(), &model.Session{ConvMode: contract.ConvModeGeneral}); dec.Target != "" {
 		t.Fatalf("general 无通用顾问在册应回落 auto: %+v", dec)
 	}
 }

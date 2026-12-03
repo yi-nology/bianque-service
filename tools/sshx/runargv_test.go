@@ -28,7 +28,7 @@ func TestRunArgv(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if want := `echo 'hello world' 'it'"'"'s'`; got != want {
+		if want := `echo 'hello world' 'it'\''s'`; got != want {
 			t.Fatalf("桩收到命令 = %q, want %q", got, want)
 		}
 		if out != "out line\n" || errOut != "err line\n" || rc != 0 {

@@ -3,7 +3,7 @@ package packlint
 import (
 	"testing"
 
-	"git.enjoye.top/enjoydream/bianque/internal/service/common"
+	"git.enjoye.top/enjoydream/bianque/internal/service"
 	"git.enjoye.top/enjoydream/bianque/tools/manifest"
 )
 
@@ -14,7 +14,7 @@ import (
 // 只读工具，都会让最小权限规则失明，本测试即红。放 internal/tooling/packlint（架构扫描面外）
 // 是因为 internal/service 的 requires 白名单不含 tools/manifest（policy 单向）。
 func TestDestructiveToolsMatchManifest(t *testing.T) {
-	for srv, snapshot := range common.DestructiveTools {
+	for srv, snapshot := range service.DestructiveTools {
 		tools := manifest.Tools(srv)
 		if len(tools) == 0 {
 			t.Errorf("%s: manifest 注册面为空（catalog server 名漂移？）", srv)

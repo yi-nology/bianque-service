@@ -3,20 +3,18 @@ package flow
 import (
 	"context"
 	"fmt"
-	"slices"
-	"strings"
-
 	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/adjudicate"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
 	rpt "git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/report"
-
-	"github.com/yi-nology/agent-harness/eventbus"
-	"github.com/yi-nology/agent-harness/protocol"
+	"slices"
+	"strings"
 
 	"git.enjoye.top/enjoydream/bianque/internal/agents"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/runner"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
+	"github.com/yi-nology/goagent-kernel/eventbus"
+	"github.com/yi-nology/goagent-kernel/protocol"
 )
 
 // 编排流：单 agent 直派 / 故障链 / 巡检 / 包声明诊断链。
@@ -31,7 +29,7 @@ func (e *Engine) SimpleAgentFlow(ctx context.Context, sess *model.Session, slug,
 	// judge_flows 显式启用 "direct" 时，同域二次意见 + judge 校准——多源分裂才触发
 	// （adjudicate.JudgeReason 触发门不变），门关/无兄弟/二次失败一律 fail-open 按原报告收口。
 	if e.c.Adjudicator().JudgeEnabled("direct") && report != nil && report.Confidence == protocol.ConfidenceLow {
-		if sib := e.siblingInDomain(slug); sib != "" {
+		if sib := e.siblingInDomain(ctx, slug); sib != "" {
 			_, rep2, err2 := e.RunAgentStep(ctx, sess, nil, 2, "ops-scheduler", sib, "readonly", input, 1, nil)
 			if err2 == nil && rep2 != nil {
 				if merged := e.c.Adjudicator().RunVerdictJudge(ctx, sess, &step.ID, 3, "ops-scheduler", "direct",
@@ -54,7 +52,7 @@ func (e *Engine) FaultChain(ctx context.Context, sess *model.Session, input stri
 	e.c.Publisher().Pub(sess.SessionID, sess.CaseID, &diagID, eventbus.EventStepStarted, "info", map[string]any{"agent": agents.HardRuleTarget})
 
 	// 【专项诊断】前缀是 mock 分派嗅探标记（llm/mock.go），不得改动字面。
-	children, _ := e.FilterDisabled([]contract.FanoutChild{
+	children, _ := e.FilterDisabled(ctx, []contract.FanoutChild{
 		{Slug: "specialists/memory-analysis", Instruction: "【专项诊断】内存维度专项检查：" + input},
 		{Slug: "specialists/io-analysis", Instruction: "【专项诊断】IO 与存储维度专项检查：" + input},
 		{Slug: "specialists/network-analysis", Instruction: "【专项诊断】网络维度专项检查：" + input},
@@ -168,7 +166,7 @@ func (e *Engine) PatrolFlow(ctx context.Context, sess *model.Session, input stri
 	}
 	children := append([]contract.FanoutChild{{Slug: agents.AskOpsSlug, Instruction: "巡检采集：性能快照、系统清单、日志设施状态。巡检诉求：" + input}},
 		trimmed...)
-	children, patrolSkipped := e.FilterDisabled(children)
+	children, patrolSkipped := e.FilterDisabled(ctx, children)
 	// 裁剪留痕：实际要跑的子域清单随 step_started 落台账——审计时看得出巡检为何只有 N 个子环节。
 	domainsRun := make([]string, len(children))
 	for i, c := range children {
@@ -244,9 +242,9 @@ func (e *Engine) patrolAnalyzerFirst(ctx context.Context, sess *model.Session, p
 			e.c.Logf("session=%s k8sgpt 检查源不可用，回落全量路径: %v", sess.SessionID, err)
 			return nil, false
 		}
-		fs, ok := mapK8sgptFindings(protocol.UnwrapMCPText(out), k8sgptGroups)
+		fs, ok := mapK8sgptFindings(out, k8sgptGroups) // 池已开 TextResult（批次五百一十九）
 		if !ok {
-			e.c.Logf("session=%s k8sgpt 输出不可解析，回落全量路径: out=%.200s", sess.SessionID, protocol.UnwrapMCPText(out))
+			e.c.Logf("session=%s k8sgpt 输出不可解析，回落全量路径: out=%.200s", sess.SessionID, out)
 			return nil, false
 		}
 		findings = append(findings, fs...)
@@ -498,11 +496,11 @@ func trimPatrolDomains(tbl *agents.RoutingTable, input string, domains []contrac
 
 // FilterDisabled 插拔闸门 3（扇出构建）：被禁成员直接剔除，返回跳过清单供报告标注
 // （巡检 5 域禁 2 域跑 3 域；spec §4）。
-func (e *Engine) FilterDisabled(children []contract.FanoutChild) ([]contract.FanoutChild, []string) {
+func (e *Engine) FilterDisabled(ctx context.Context, children []contract.FanoutChild) ([]contract.FanoutChild, []string) {
 	var kept []contract.FanoutChild
 	var skipped []string
 	for _, c := range children {
-		if !e.c.Deps().Plug.Enabled(c.Slug) {
+		if !contract.ExpertEnabled(ctx, e.c.Deps(), c.Slug) {
 			skipped = append(skipped, c.Slug)
 			continue
 		}

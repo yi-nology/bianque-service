@@ -3,17 +3,32 @@ package repo
 
 import (
 	"context"
+	"encoding/base64"
 	"errors"
 	"fmt"
+	"strconv"
+	"strings"
 	"time"
 
 	"git.enjoye.top/enjoydream/bianque/internal/model"
+	"git.enjoye.top/enjoydream/bianque/internal/policyver"
+	"github.com/oekit/authx/uidgen"
 	"github.com/oekit/pkg/timex"
+	"github.com/yi-nology/goagent-kernel/contract"
+	kstaskboard "github.com/yi-nology/goagent-kernel/taskboard"
 	"gorm.io/gorm"
 )
 
 // CreateSession 插入会话。
+// CreateSession 插入会话。
+//
+// 授权策略版本在**诞生点**快照（批次五百一十八）：此后策略怎么变都不回写——这一列
+// 的价值就是「当时那一版」。「落后了」由诊断面按当前版本比对算出来，不写进列里
+// （写进去等于给同一事实留两份会各自漂移的表述）。
 func CreateSession(ctx context.Context, db *gorm.DB, s *model.Session) error {
+	if s.PolicyVersion == "" {
+		s.PolicyVersion = policyver.Current().Version.String()
+	}
 	return db.WithContext(ctx).Create(s).Error
 }
 
@@ -50,6 +65,53 @@ func TransitionSessionStatus(ctx context.Context, db *gorm.DB, sessionID, to str
 	}
 	res := q.Update("status", to)
 	return res.RowsAffected > 0, res.Error
+}
+
+// ConvergeSessionStatus 会话状态收敛写（多起点依次尝试，批次五百四十四）。
+//
+// 为什么需要它：终态写此前只认 running 一个起点，而「等待审批态」是审批/提问挂起的
+// **唯一停留点**——挂起期的会话状态迁移写（进入 waiting_approval / 回迁 running）一旦
+// 丢失（DB 抖动，或编排 ctx 已死导致 GORM 直接丢写），会话就永久滞留在该态 ⇒ 终态写
+// 零行 ⇒ 会话永不入终态。超时收尾早有双起点先例（running → waiting_approval），
+// 成功/失败收尾缺同款 = 同族两处一种纪律一种没有。
+//
+// 语义（三种结局必须可分辨，混在一起就等于「什么都没说」）：
+//   - 命中某档起点：返回该起点（from）与 ok=true；
+//   - 某档写失败（DB 故障）：立即返回 err —— **不吞**：吞掉会让「写不进去」（故障）
+//     与「他方已处理」（正常竞态）不可分辨，调用方也就无法记账；
+//   - 全档零行：他方已处理（from=""、ok=false、err=nil）。
+//
+// err 非空时返回的 from 是**尝试失败的那一档起点**（供调用方给指标打标签）。
+func ConvergeSessionStatus(ctx context.Context, db *gorm.DB, sessionID, to string, froms ...string) (from string, ok bool, err error) {
+	for _, f := range froms {
+		hit, terr := TransitionSessionStatus(ctx, db, sessionID, to, f)
+		if terr != nil {
+			return f, false, terr
+		}
+		if hit {
+			return f, true, nil
+		}
+	}
+	return "", false, nil
+}
+
+// CountStalledWaitingSessions 滞留等待审批态会话数（诊断面用，批次五百四十四）。
+//
+// 判据：会话仍在 waiting_approval，而它的审批单**已终态**（不再是 pending）且决策
+// 时间已过宽限期（grace）——按定义这是挂起期状态迁移写丢失留下的滞留：正常流程在
+// 决策落地后毫秒级回迁 running，随后的终态写从 running 起。审批单自身过期（expired）
+// 时 decided_at 可能为空，故用 COALESCE(decided_at, expires_at) 兜住过期面。
+//
+// grace=0 时只按「审批单已终态」计数（决策刚落地、尚未回迁的正常窗口会被计入）。
+func CountStalledWaitingSessions(ctx context.Context, db *gorm.DB, grace time.Duration) (int64, error) {
+	cutoff := time.Now().Add(-grace)
+	var n int64
+	err := db.WithContext(ctx).Model(&model.Session{}).
+		Where("status = ?", model.SessionWaitingApproval).
+		Where("EXISTS (SELECT 1 FROM bq_approval a WHERE a.session_id = bq_session.session_id "+
+			"AND a.status <> ? AND COALESCE(a.decided_at, a.expires_at) < ?)", model.ApprovalPending, cutoff).
+		Count(&n).Error
+	return n, err
 }
 
 // ReopenTerminalSession 终态续跑（InjectInput）：终态→created + 清认领标记单写。输入
@@ -270,7 +332,7 @@ func ListAllRunningSessions(ctx context.Context, db *gorm.DB, limit int) ([]mode
 	return out, err
 }
 
-// ClaimPendingSessions 认领待编排会话（worker 拉起语义，PHASE3_PLAN WP-C1）：
+// ClaimPendingSessions 认领待编排会话（worker 拉起语义，Phase③ WP-C1）：
 // status=created 且**存在 admitted 队列行**（输入单源不变式：created 必有工可领——
 // 无工不认领，接管/续跑竞态窗口不再产出空轮）+ owner 未占/本副本。认领只打 owner
 // 标记，created→running 迁移由 HandleTask 二次条件守卫。
@@ -280,8 +342,9 @@ func ListAllRunningSessions(ctx context.Context, db *gorm.DB, limit int) ([]mode
 func ClaimPendingSessions(ctx context.Context, db *gorm.DB, owner string, limit int) ([]model.Session, error) {
 	if db.Name() == "postgres" {
 		var claimed []model.Session
+		now := time.Now()
 		err := db.WithContext(ctx).Raw(`
-			UPDATE bq_session SET owner = ?
+			UPDATE bq_session SET owner = ?, claim_token = ?, lease_until = ?
 			WHERE id IN (
 				SELECT id FROM bq_session
 				WHERE status = ? AND (owner = '' OR owner IS NULL OR owner = ?)
@@ -293,7 +356,7 @@ func ClaimPendingSessions(ctx context.Context, db *gorm.DB, owner string, limit 
 				ORDER BY priority ASC, id ASC LIMIT ?
 				FOR UPDATE SKIP LOCKED
 			) RETURNING *`,
-			owner, model.SessionCreated, owner, InputAdmitted, limit).
+			owner, uidgen.RandomHex(12), now.Add(ClaimLeaseTTL), model.SessionCreated, owner, InputAdmitted, limit).
 			Scan(&claimed).Error
 		return claimed, err
 	}
@@ -309,11 +372,15 @@ func ClaimPendingSessions(ctx context.Context, db *gorm.DB, owner string, limit 
 	}
 	var claimed []model.Session
 	for _, s := range candidates {
+		token := uidgen.RandomHex(12)
+		until := time.Now().Add(ClaimLeaseTTL)
 		res := db.WithContext(ctx).Model(&model.Session{}).
 			Where("id = ? AND status = ? AND (owner = '' OR owner IS NULL OR owner = ?)", s.ID, model.SessionCreated, owner).
-			Update("owner", owner)
+			Updates(map[string]any{"owner": owner, "claim_token": token, "lease_until": until})
 		if res.Error == nil && res.RowsAffected > 0 {
 			s.Owner = owner
+			s.ClaimToken = token
+			s.LeaseUntil = until
 			claimed = append(claimed, s)
 		}
 	}
@@ -323,6 +390,9 @@ func ClaimPendingSessions(ctx context.Context, db *gorm.DB, owner string, limit 
 // SessionSummary 会话列表 API 的摘要投影——避免拖 final_report/pending_input 大字段；
 // 用量三列与成本估算供列表页摘要展示。
 type SessionSummary struct {
+	// ID 行主键（批B1 keyset 分页决胜键）：不透出 wire（json:"-"），只作
+	// (updated_at, id) 游标的第二键位——同 updated_at 的会话以 id 定序续页。
+	ID               uint64  `json:"-"`
 	SessionID        string  `json:"session_id"`
 	CaseID           string  `json:"case_id"`
 	Status           string  `json:"status"`
@@ -339,19 +409,45 @@ type SessionSummary struct {
 	UpdatedAt time.Time `json:"updated_at"`
 	// PinnedExpert 所属工作流 slug（批次一百七十四：链运行全局视图列；会话列表 API 不映射不透出）。
 	PinnedExpert string `json:"pinned_expert"`
+	// ExpertSlug 处理本会话的专家（批六四四列表身份位）：最后环节的 agent_slug，与
+	// 头部专家徽标 fallback 同源（pinned_expert 为空时头部也用它）；列表行单机场景的
+	// host 恒为 localhost（零信息量），此字段让身份位显示「谁在处理」。子查询走
+	// idx_bq_case_step_session_id，200 行列表代价可忽略。
+	ExpertSlug string `json:"expert_slug"`
+	// ReadAt 请求者（viewer）的已读游标（批六四八未读标记）：零值=从未打开过。
+	// 与 UpdatedAt 一起在投影处折算 Unread（SQL 面不折算，保持查询可读）。
+	ReadAt time.Time `json:"-"`
+	// Unread 未读标记：终态 && 未打开过或打开早于最后一次内容写。viewer 为空
+	// （匿名/鉴权关）恒 false——未读是 per-user 语义，没有身份就没有「谁没读过」。
+	Unread bool `json:"unread"`
 	// Creator 触发来源（批次一百七十七：user:<id>/automation:<id>/alerts:webhook；字段名
 	// 对齐 bq_session.creator 列供 gorm 直扫；链运行全局视图列，会话列表 API 不映射不透出）。
 	Creator string `json:"creator"`
 }
 
-// ListSessionSummaries 最近 limit 条会话摘要（新→旧）。owner 非空时只取该归属的
+// sessionSummarySelect 会话摘要投影列单源（ListSessionSummaries 与
+// ListSessionSummariesPage 同源传给 GORM Select 的静态串；无绑定参数，故不受
+// SQLite Select 带参绑定不可靠问题影响，双方言列名无需引号）。批B1 增补首列 id：
+// 行主键是 keyset 游标的第二键位（SessionSummary.ID，json:"-" 不透出 wire）。
+// 末列批六四四：处理本会话的专家 = 最后一个带 agent_slug 的环节（id 序即环节
+// 创建序，与详情接口 steps 快照顺序一致）。关联子查询走 session_id 索引。
+const sessionSummarySelect = "id, session_id, case_id, status, title, host, " +
+	"prompt_tokens, completion_tokens, llm_calls, cost_usd, updated_at, cluster, target_pending, team_id, " +
+	"(SELECT agent_slug FROM bq_case_step WHERE session_id = bq_session.session_id AND COALESCE(agent_slug, '') != '' ORDER BY id DESC LIMIT 1) AS expert_slug"
+
+// ListSessionSummaries 最近 limit 条会话摘要（新→旧，id 序）。owner 非空时只取该归属的
 // 会话 + 所属团队共享会话（批次九十四：creator=owner OR team_id IN 本人团队；admin/
 // 关=owner 空串全量，系统/存量无主会话不出现）。
-func ListSessionSummaries(ctx context.Context, db *gorm.DB, limit int, owner string, teamSlugs []string) ([]SessionSummary, error) {
+//
+// viewer 请求者身份键（批六四八未读标记）：非空时逐行带出其已读游标并折算 unread；
+// 空（匿名/鉴权关）=不做未读折算（Unread 恒 false，子查询参数空串仍安全）。与 owner
+// 参数正交——owner 管「列表范围」（本人+团队共享），viewer 管「未读折算视角」。
+//
+// 批B1 起列表 API 走 ListSessionSummariesPage（(updated_at,id) keyset 分页）；本函数
+// 保留给非分页消费方（行为不变，仅投影多带 id 列）。
+func ListSessionSummaries(ctx context.Context, db *gorm.DB, limit int, owner, viewer string, teamSlugs []string) ([]SessionSummary, error) {
 	var out []SessionSummary
-	q := db.WithContext(ctx).Model(&model.Session{}).
-		Select("session_id", "case_id", "status", "title", "host",
-			"prompt_tokens", "completion_tokens", "llm_calls", "cost_usd", "updated_at", "cluster", "target_pending", "team_id")
+	q := db.WithContext(ctx).Model(&model.Session{}).Select(sessionSummarySelect)
 	if owner != "" {
 		if len(teamSlugs) > 0 {
 			q = q.Where("creator = ? OR team_id IN ?", owner, teamSlugs)
@@ -359,14 +455,174 @@ func ListSessionSummaries(ctx context.Context, db *gorm.DB, limit int, owner str
 			q = q.Where("creator = ?", owner)
 		}
 	}
-	err := q.Order("id DESC").Limit(limit).Find(&out).Error
-	return out, err
+	if err := q.Order("id DESC").Limit(limit).Find(&out).Error; err != nil {
+		return nil, err
+	}
+	foldSessionUnread(ctx, db, viewer, out)
+	return out, nil
+}
+
+// SessionCursor 会话列表 keyset 分页游标（批B1）：(updated_at, id) 双键位，与查询
+// 全序 ORDER BY updated_at DESC, id DESC 严格对应——时间并列由行主键 id 决胜，
+// 同刻会话翻页不重不漏。
+type SessionCursor struct {
+	UpdatedAt time.Time
+	ID        uint64
+}
+
+// EncodeSessionCursor 编码游标为 base64url(rfc3339nano|id)：RawURLEncoding 无 +/=
+// 填充符（URL query 安全免转义）；rfc3339nano 保留纳秒精度。恒编码**库读回值**
+// （非内存原值），故等值条件不会因存储精度截断而失配。
+func EncodeSessionCursor(c SessionCursor) string {
+	raw := c.UpdatedAt.UTC().Format(time.RFC3339Nano) + "|" + strconv.FormatUint(c.ID, 10)
+	return base64.RawURLEncoding.EncodeToString([]byte(raw))
+}
+
+// DecodeSessionCursor 解析游标；任何畸形输入（非 base64url、缺分隔符、时间不可
+// 解析、id 段非数字）返回错误——调用方须回 400 REQ_INVALID，不得静默按首页处理
+// （静默会把「脏游标」伪装成「回到列表顶部」，翻页跳变且老游标永久失效无解释）。
+func DecodeSessionCursor(s string) (SessionCursor, error) {
+	raw, err := base64.RawURLEncoding.DecodeString(s)
+	if err != nil {
+		return SessionCursor{}, fmt.Errorf("游标不是合法 base64url: %w", err)
+	}
+	parts := strings.SplitN(string(raw), "|", 2)
+	if len(parts) != 2 {
+		return SessionCursor{}, errors.New("游标载荷缺 rfc3339nano|id 分隔符")
+	}
+	ts, err := time.Parse(time.RFC3339Nano, parts[0])
+	if err != nil {
+		return SessionCursor{}, fmt.Errorf("游标时间段不可解析: %w", err)
+	}
+	id, err := strconv.ParseUint(parts[1], 10, 64)
+	if err != nil {
+		return SessionCursor{}, fmt.Errorf("游标 id 段非数字: %w", err)
+	}
+	return SessionCursor{UpdatedAt: ts, ID: id}, nil
+}
+
+// SessionListOpts 会话列表 keyset 分页查询参数（批B2 自 B1 位置参数收口成结构体——
+// 过滤维度继续长，位置参数串已到可读性边界）。字段语义：
+//   - Cursor: nil=首页（无游标条件）；否则自 (updated_at, id) 游标严格续页；
+//   - Limit: 页大小（调用方钳制；repo 只按 Limit+1 探测取页）；
+//   - Owner/Viewer/TeamSlugs: 隔离三件套，语义同 ListSessionSummaries（owner 管
+//     「列表范围」本人+团队共享，viewer 管未读折算视角，teamSlugs 是 owner 的共享面）；
+//   - TeamFilter: 团队切片（批次二百四十前端面，批B2 下沉）：非空=追加 team_id 等值
+//     条件，与隔离条件同层 AND——keyset 分页在**过滤后集合**上翻页，页恒满 limit
+//     （原 handler 内存后滤会把交错页滤成稀疏页，页大小 < limit 甚至空页）。
+type SessionListOpts struct {
+	Cursor     *SessionCursor
+	Limit      int
+	Owner      string
+	Viewer     string
+	TeamSlugs  []string
+	TeamFilter string
+}
+
+// ListSessionSummariesPage 会话列表 keyset 分页（批B1，GET /api/v1/sessions 数据面；
+// 批B2 参数收口 SessionListOpts 并下沉 team 过滤）。owner/viewer/teamSlugs 语义同
+// ListSessionSummaries；opts.TeamFilter 非空时与隔离条件同层叠加 team_id 等值。
+//
+// limit+1 探测式取页：多取 1 条只为判定 hasMore，实际返回截断为 limit 条——
+// 「本页内容」与「还有没有下一页」一次查询同时确定，避免额外 COUNT。
+// 返回 items（≤limit 条）与 hasMore；next_cursor 由服务层对末条
+// (UpdatedAt, ID) 调 EncodeSessionCursor 编码（hasMore=false ⇒ 空串=已尽）。
+//
+// 双方言安全形态：游标条件写成 OR 展开的等值/比较谓词（不依赖 PG 的行构造
+// 比较 (updated_at,id) < (?,?)——SQLite 无该语法），time.Time 绑定参数两侧
+// 同驱动同精度，SQLite（测试）与 PG（产线）语义一致。
+func ListSessionSummariesPage(ctx context.Context, db *gorm.DB, opts SessionListOpts) ([]SessionSummary, bool, error) {
+	var out []SessionSummary
+	q := db.WithContext(ctx).Model(&model.Session{}).Select(sessionSummarySelect)
+	if opts.Cursor != nil {
+		q = q.Where("(updated_at < ?) OR (updated_at = ? AND id < ?)", opts.Cursor.UpdatedAt, opts.Cursor.UpdatedAt, opts.Cursor.ID)
+	}
+	if opts.Owner != "" {
+		if len(opts.TeamSlugs) > 0 {
+			q = q.Where("creator = ? OR team_id IN ?", opts.Owner, opts.TeamSlugs)
+		} else {
+			q = q.Where("creator = ?", opts.Owner)
+		}
+	}
+	// 批B2：team 切片与隔离条件同层 AND——过滤先行，分页游标锚在过滤后集合的
+	// (updated_at,id) 上，翻页不稀疏不丢行（handler 内存后滤退役）。
+	if opts.TeamFilter != "" {
+		q = q.Where("team_id = ?", opts.TeamFilter)
+	}
+	if err := q.Order("updated_at DESC, id DESC").Limit(opts.Limit + 1).Find(&out).Error; err != nil {
+		return nil, false, err
+	}
+	hasMore := len(out) > opts.Limit
+	if hasMore {
+		out = out[:opts.Limit]
+	}
+	foldSessionUnread(ctx, db, opts.Viewer, out)
+	return out, hasMore, nil
+}
+
+// foldSessionUnread 已读游标内存合并与未读折算（批六四八；自 ListSessionSummaries
+// 抽出，两条列表查询同源）。viewer 空（匿名/鉴权关）=不做未读折算（Unread 恒 false）。
+//
+// 为什么内存合并而非 SELECT 子查询：GORM Select 的 `?` 带参绑定在 SQLite 不可靠
+// （实测「no such column: <value>」——占位符没被替换成绑定参数而是裸拼进了 SQL），
+// 参数化 SELECT 子查询弃用；bq_session_read 是复合主键小表，viewer 单键全量取出
+// 与逐行子查询代价同量级，且双方言一致。
+func foldSessionUnread(ctx context.Context, db *gorm.DB, viewer string, out []SessionSummary) {
+	readAts := map[string]time.Time{}
+	if viewer != "" {
+		var reads []model.SessionRead
+		if err := db.WithContext(ctx).Where("user_id = ?", viewer).Find(&reads).Error; err == nil {
+			for _, r := range reads {
+				readAts[r.SessionID] = r.ReadAt
+			}
+		}
+	}
+	for i := range out {
+		out[i].ReadAt = readAts[out[i].SessionID]
+		// 终态词表单源=kernel contract（会话级终态：succeeded/failed/cancelled/timed_out
+		// ——与前端 utils/sessionStatus 的 TERMINAL_STATUSES 同族，两语言各持词表、契约面由
+		// e2e/走查兜）；Unread=终态 && 未打开过或打开早于最后一次内容写。
+		st := out[i].Status
+		terminal := st == contract.StatusSucceeded || st == contract.StatusFailed ||
+			st == contract.StatusCancelled || st == "timed_out"
+		out[i].Unread = viewer != "" && terminal && (out[i].ReadAt.IsZero() || out[i].UpdatedAt.After(out[i].ReadAt))
+	}
+}
+
+// MarkSessionRead 打开即落已读游标（upsert，SQLite/PG 双方言 Save 语义一致：
+// 复合主键全匹配时 UPDATE，否则 INSERT）。
+func MarkSessionRead(ctx context.Context, db *gorm.DB, userID, sessionID string) error {
+	return db.WithContext(ctx).Save(&model.SessionRead{UserID: userID, SessionID: sessionID, ReadAt: time.Now()}).Error
 }
 
 // SetSessionTeamID 会话挂/摘团队（批次九十四；服务层已完成守卫与存在性校验）。
 func SetSessionTeamID(ctx context.Context, db *gorm.DB, sessionID, teamSlug string) error {
 	return db.WithContext(ctx).Model(&model.Session{}).Where("session_id = ?", sessionID).
 		Update("team_id", teamSlug).Error
+}
+
+// SetSessionTraceID 回写会话链路 ID（M6：自动化拍 trace 贯穿 run→会话→日志面）。
+func SetSessionTraceID(ctx context.Context, db *gorm.DB, sessionID, traceID string) error {
+	return db.WithContext(ctx).Model(&model.Session{}).Where("session_id = ?", sessionID).
+		Update("trace_id", traceID).Error
+}
+
+// LatestSessionByCreatorSince 取某创建者身份在 since 之后创建的最新会话（M6 接管认领：
+// winner 建会话成功但未回写 run 就崩溃时，接管方按 creator=automation:<id> + 时间下界
+// 认出孤儿会话，避免再建一条）。created_at 两侧均由 winner 时钟写入，跨副本时钟偏差
+// 不影响本比较（同一行数据库的时间序列）。
+func LatestSessionByCreatorSince(ctx context.Context, db *gorm.DB, creator string, since time.Time) (*model.Session, error) {
+	var sess model.Session
+	err := db.WithContext(ctx).
+		Where("creator = ? AND created_at >= ?", creator, since).
+		Order("created_at desc, id desc").First(&sess).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &sess, nil
 }
 
 // ListChainRunSummaries 链运行历史（entry=chain；新→旧）。链会话由 ChainSvc.Run 经
@@ -395,13 +651,37 @@ func ListChainRunSummaries(ctx context.Context, db *gorm.DB, slug string, limit 
 	return out, err
 }
 
-// FailRunningSteps 会话收敛后把仍处 running 的环节行批量收 failed（恢复循环结算悬挂
-// 环节，消除时间线永久「卡顿条」）。返回收敛行数。
-func FailRunningSteps(ctx context.Context, db *gorm.DB, sessionID, note string) (int64, error) {
+// SettleOrphanSteps 会话收敛后把仍处 created/running 的环节行批量收 failed（消除
+// 时间线永久「卡顿条」与环节统计面的永久污染）。返回收敛行数。
+//
+// 为什么口径从「只收 running」放宽到「created + running」（批次五百四十五）：两类残留
+// 同源——都是**环节迁移写丢失**的产物：`created → running` 的启动迁移丢了留下
+// created 行，`running → 终态` 的收口迁移丢了留下 running 行。只收 running 会让
+// created 残留永久滞留（取消路径同样漏）。
+//
+// 为什么需要它：环节行的状态迁移写散落在 plan/flow/experts/recovery 四簇且**丢弃
+// 返回值**，写一丢（DB 抖动或编排 ctx 已死）就留下永久残留 ⇒ 时间线永久「卡顿条」+
+// 环节统计面永久污染，且 failed 环节计数系统性偏低（资源图谱与 needs_review 都按
+// failed 计数，残留的 running 环节两头不靠）。
+func SettleOrphanSteps(ctx context.Context, db *gorm.DB, sessionID, note string) (int64, error) {
 	res := db.WithContext(ctx).Model(&model.CaseStep{}).
-		Where("session_id = ? AND status = ?", sessionID, "running").
-		Updates(map[string]any{"status": "failed", "error": note})
+		Where("session_id = ? AND status IN ?", sessionID, []string{contract.StatusCreated, contract.StatusRunning}).
+		Updates(map[string]any{"status": contract.StatusFailed, "error": note})
 	return res.RowsAffected, res.Error
+}
+
+// CountOrphanStepsOfTerminalSessions 终态会话仍挂着的未收口环节行数（created/running）。
+//
+// 这是**结算兜底的自检面**（批次五百四十五）：终态收敛会结算滞留环节，正常路径恒 0；
+// 非零 = 有终态会话的环节行没被收口（结算写失败，或该会话走了没兜底的终态路径）。
+func CountOrphanStepsOfTerminalSessions(ctx context.Context, db *gorm.DB) (int64, error) {
+	var n int64
+	err := db.WithContext(ctx).Model(&model.CaseStep{}).
+		Where("status IN ?", []string{contract.StatusCreated, contract.StatusRunning}).
+		Where("EXISTS (SELECT 1 FROM bq_session s WHERE s.session_id = bq_case_step.session_id AND s.status IN ?)",
+			model.SessionTerminalStatuses).
+		Count(&n).Error
+	return n, err
 }
 
 // UpdateSessionTitle 会话标题重命名（任意状态；标题列单写，不动首条输入事件）。
@@ -411,19 +691,38 @@ func UpdateSessionTitle(ctx context.Context, db *gorm.DB, sessionID, title strin
 		Update("title", title).Error
 }
 
+// cascadeSessionTable 一张会话派生表 + 它的**会话引用列**（空 = session_id）。
+//
+// 为什么带列：会话引用并不总落在裸 session_id 上——工具调用账本（批691）的
+// session_id 列存的是「会话#环节」作用域（同一环节的重试共用一个账本），
+// 裸等值删不掉它 ⇒ 按基会话列（model.InvocationBaseSession 落库）删。
+type cascadeSessionTable struct {
+	name string
+	col  string
+}
+
 // cascadeSessionTables 会话派生表清单（DeleteSessionCascade 据此清理；反射守卫测试
 // repo_session_cascade_test.go 强制每个带 SessionID 的模型在此表或 keepSessionRefTables
 // 显式登记——新增会话派生表漏级联会在测试期暴露，而不是留下孤儿行）。
 // 附件（Attachment）不在此清单：service 层 Delete 走 atts.DeleteForSession 连盘上文件
 // 一并清，库行删除跟随文件面。
-var cascadeSessionTables = []string{
-	model.Event{}.TableName(), model.CaseStep{}.TableName(), model.Approval{}.TableName(),
-	model.SessionInput{}.TableName(), model.SessionTarget{}.TableName(),
-	model.SessionShare{}.TableName(), model.SessionCompact{}.TableName(),
-	model.ChainResume{}.TableName(), model.SessionTodo{}.TableName(),
-	model.Feedback{}.TableName(), model.SessionGrant{}.TableName(),
-	model.ImBinding{}.TableName(), model.TicketLink{}.TableName(),
-	model.Artifact{}.TableName(),
+var cascadeSessionTables = []cascadeSessionTable{
+	{name: model.Event{}.TableName()},
+	{name: model.CaseStep{}.TableName()},
+	{name: model.Approval{}.TableName()},
+	{name: model.SessionInput{}.TableName()},
+	{name: model.SessionTarget{}.TableName()},
+	{name: model.SessionShare{}.TableName()},
+	{name: model.SessionCompact{}.TableName()},
+	{name: model.ChainResume{}.TableName()},
+	{name: model.SessionTodo{}.TableName()},
+	{name: model.Feedback{}.TableName()},
+	{name: model.SessionGrant{}.TableName()},
+	{name: model.ImBinding{}.TableName()},
+	{name: model.TicketLink{}.TableName()},
+	{name: model.Artifact{}.TableName()},
+	// 工具调用账本：作用域列含环节后缀 ⇒ 按基会话列删（见 cascadeSessionTable 注释）。
+	{name: model.Invocation{}.TableName(), col: "base_session_id"},
 	// ArtifactVersion 无 session_id 列（经 artifact_id 关联），删除前先按会话产物
 	// id 清版本（见 DeleteSessionCascade）——不入本清单。
 }
@@ -453,8 +752,29 @@ func DeleteSessionCascade(ctx context.Context, db *gorm.DB, sessionID string) er
 				return err
 			}
 		}
+		// 副作用闸（批694）：两表都没有 session_id 列，按各自的关联面清——
+		// 动作行的 key = 调用 ID ⇒ 经账本 base_session_id 圈定（必须在账本
+		// 级联删除**之前**取）；资源行是「会话#环节/工具」串 ⇒ 前缀清。
+		var callIDs []string
+		if err := tx.Model(&model.Invocation{}).Where("base_session_id = ?", sessionID).
+			Pluck("call_id", &callIDs).Error; err != nil {
+			return err
+		}
+		if len(callIDs) > 0 {
+			if err := tx.Where("key IN ?", callIDs).Delete(&model.EffectAction{}).Error; err != nil {
+				return err
+			}
+		}
+		if err := tx.Where("resource = ? OR resource LIKE ?", sessionID, sessionID+"#step:%").
+			Delete(&model.EffectResource{}).Error; err != nil {
+			return err
+		}
 		for _, table := range cascadeSessionTables {
-			if err := tx.Exec("DELETE FROM "+table+" WHERE session_id = ?", sessionID).Error; err != nil {
+			col := table.col
+			if col == "" {
+				col = "session_id"
+			}
+			if err := tx.Exec("DELETE FROM "+table.name+" WHERE "+col+" = ?", sessionID).Error; err != nil {
 				return err
 			}
 		}
@@ -525,4 +845,31 @@ func ListRecentHostExperts(ctx context.Context, db *gorm.DB, host, excludeSessio
 		Order("updated_at DESC").Limit(limit).
 		Pluck("pinned_expert", &out).Error
 	return out, err
+}
+
+// ClaimLeaseTTL 认领租约缺省时限（M1d）：派发循环每拍续期（30s ≈ 100 拍 @300ms），
+// 持有者进程死亡后租约过期 → SessionLeaseHeld=false（摘门裁定的活判据）。
+const ClaimLeaseTTL = 30 * time.Second
+
+// SessionLeaseHeld 认领租约活持有判据（M1d）：**单源 = kernel taskboard.LeaseHeld**
+// （issue #335 的跨实现单点判据；宿主把会话行折成 Task 适配形状调用，不另写第二份
+// 等价判据）。owner 非空=claimed 态；LeaseUntil 零值=不限期按在持判。
+func SessionLeaseHeld(s *model.Session, now time.Time) bool {
+	state := kstaskboard.StateOpen
+	if s.Owner != "" {
+		state = kstaskboard.StateClaimed
+	}
+	return kstaskboard.LeaseHeld(kstaskboard.Task{
+		State: state,
+		Lease: kstaskboard.Lease{Until: s.LeaseUntil},
+	}, now)
+}
+
+// RenewSessionLeases 本副本在飞会话租约批量续期（M1d 派发循环每拍调用）：
+// owner=本副本且在飞态（running/waiting_approval）的行延长 lease_until。
+// 只续本副本在飞行——续期不是接管（taskboard renew 语义），claim_token 不动。
+func RenewSessionLeases(ctx context.Context, db *gorm.DB, owner string, ttl time.Duration) error {
+	return db.WithContext(ctx).Model(&model.Session{}).
+		Where("owner = ? AND status IN ?", owner, []string{model.SessionRunning, model.SessionWaitingApproval}).
+		Update("lease_until", time.Now().Add(ttl)).Error
 }

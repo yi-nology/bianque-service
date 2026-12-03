@@ -1,4 +1,4 @@
-// Package metrics Prometheus 指标（PHASE3_PLAN WP-E2）：会话/审批/LLM tokens 三域。
+// Package metrics Prometheus 指标（Phase③ WP-E2）：会话/审批/LLM tokens 三域。
 // 采集经事件订阅与 obsx OnUsage 回调驱动——引擎与审批逻辑零侵入；
 // 指标统一注册进 ekit metrics.Registry（与中间件 HTTP 指标同源），/metrics 由 ekit hertz/metrics 暴露。
 package metrics
@@ -21,6 +21,62 @@ var (
 		Help: "审批单生命周期计数（requested / decided / expired）",
 	}, []string{"type", "status"})
 
+	// admissionRejected 准入/容量拒绝计数（批次五百八十五，kernel scheduling 的
+	// Decision.Reason 驱动）。
+	//
+	// 为什么要有：三处「满了就拒」此前**只有本进程的诊断快照**（spawn 的 Stats()），
+	// Prometheus 面完全看不见——「拒了多少、因为容量还是因为排队」在故障复盘里
+	// 只能靠猜。reason 是 kernel 的**机器可判词表**，两值处置不同：
+	//   in_flight_full —— 容量问题（重试无用，要加容量/收敛在途）；
+	//   queue_full     —— 拥塞问题（退避重试有意义，等本轮消化）。
+	admissionRejected = promauto.With(ekitmetrics.Registry).NewCounterVec(prometheus.CounterOpts{
+		Name: "bianque_admission_rejected_total",
+		Help: "准入拒绝计数（gate=spawn|input_queue，reason=in_flight_full|queue_full；非零=该面在拒活儿，按 reason 定处置）",
+	}, []string{"gate", "reason"})
+
+	// spawnQuotaErrors spawn 跨副本配额账本交互失败（批次五百八十八，kernel
+	// scheduling.QuotaStore）。非零 = 全局配额面在退化（fail-open / 租约泄漏）。
+	spawnQuotaErrors = promauto.With(ekitmetrics.Registry).NewCounterVec(prometheus.CounterOpts{
+		Name: "bianque_spawn_quota_errors_total",
+		Help: "spawn 跨副本配额账本交互失败（op=reserve|release；非零=全局配额在退化，reserve 失败已 fail-open 放行）",
+	}, []string{"op"})
+
+	// sessionStatusWriteFailed 会话状态迁移写失败计数（from→to），批次五百四十四。
+	//
+	// 为什么必须有：挂起期（waiting_approval）的会话状态迁移写此前**丢弃返回值**——
+	// 「写不进去」（DB 故障）与「他方已处理」（零行竞态）都无声 ⇒ 会话状态可能与事实
+	// 不符，而面板上什么都看不出来。非零即 DB 面异常。
+	sessionStatusWriteFailed = promauto.With(ekitmetrics.Registry).NewCounterVec(prometheus.CounterOpts{
+		Name: "bianque_session_status_write_failures_total",
+		Help: "会话状态迁移写失败计数（from→to；非零=DB 面异常导致迁移未落，会话状态可能与事实不符）",
+	}, []string{"from", "to"})
+
+	// sessionStalledWaitConverged 从滞留等待审批态收敛到终态的会话数，批次五百四十四。
+	//
+	// 正常路径恒 0：等待审批态在决策落地后毫秒级回迁 running，终态写从 running 起。
+	// 非零 = 有会话的挂起期迁移写丢失过、靠终态收敛的修复路径救回——这是**曾经搁浅**
+	// 的计数，不是当前搁浅数（当前搁浅数看诊断面 sessions.stalled_waiting）。
+	sessionStalledWaitConverged = promauto.With(ekitmetrics.Registry).NewCounterVec(prometheus.CounterOpts{
+		Name: "bianque_session_stalled_wait_converged_total",
+		Help: "从滞留等待审批态收敛到终态的会话数（to=终态；正常路径恒 0，非零=此前有会话状态迁移写丢失）",
+	}, []string{"to"})
+
+	// sessionOrphanStepsSettled 终态收敛时结算滞留环节行的行数（按终态 status），批次五百四十五。
+	//
+	// 正常路径恒 0：环节行都随自己的迁移写收口。非零 = 有环节迁移写丢失过（DB 抖动或
+	// 编排 ctx 已死）⇒ 残留的 created/running 环节被终态兜底收 failed。
+	sessionOrphanStepsSettled = promauto.With(ekitmetrics.Registry).NewCounterVec(prometheus.CounterOpts{
+		Name: "bianque_session_orphan_steps_settled_total",
+		Help: "终态收敛时结算滞留环节行的行数（status=会话终态；正常路径恒 0，非零=此前有环节迁移写丢失）",
+	}, []string{"status"})
+
+	// sessionOrphanStepsSettleFailed 滞留环节行结算写失败次数（批次五百四十五）：非零即
+	// DB 面异常——此时残留环节行仍会滞留在库里（诊断面 sessions.orphan_steps 能看到残留）。
+	sessionOrphanStepsSettleFailed = promauto.With(ekitmetrics.Registry).NewCounter(prometheus.CounterOpts{
+		Name: "bianque_session_orphan_steps_settle_failures_total",
+		Help: "滞留环节行结算写失败次数（非零=DB 面异常，残留环节行未被收口）",
+	})
+
 	llmTokens = promauto.With(ekitmetrics.Registry).NewCounterVec(prometheus.CounterOpts{
 		Name: "bianque_llm_tokens_total",
 		Help: "LLM token 用量（kind=prompt|completion，按 obsx stage=agent slug）",
@@ -41,10 +97,17 @@ var (
 		Help: "LLM 调用中「价格未知」的次数（按模型）——非零=该模型未配价，成本恒记 0（价格未知≠免费）",
 	}, []string{"model"})
 
+	// intentTotal 意图路由决策计数（批次五百八十三：target → target_kind）。
+	//
+	// ⚠️ **agent slug 不进 label**：slug 取值随专家目录增长（kernel
+	// metrics.ForbiddenLabels 的 agent_slug 条：无界基数会让指标时序数按目录规模
+	// 膨胀）。逐专家的明细在 `intent_routed` 事件面（控制台路由卡渲染决策树），
+	// 指标面只留**有界**的粗档：self=直答（未派专家）/ agent=派给某专家。
+	// 三值封闭词表（none 只覆盖 payload 缺 target 的存量/异常事件）。
 	intentTotal = promauto.With(ekitmetrics.Registry).NewCounterVec(prometheus.CounterOpts{
 		Name: "bianque_intents_total",
-		Help: "意图路由决策计数（source=keyword|keyword-hard|disambig|fallback|llm|decision；priority=P0-P6；target=agent slug 或 self；decision=决策模型快路径）",
-	}, []string{"source", "priority", "target"})
+		Help: "意图路由决策计数（source=keyword|keyword-hard|disambig|fallback|llm|decision；priority=P0-P6；target_kind=self|agent|none；逐专家明细见 intent_routed 事件）",
+	}, []string{"source", "priority", "target_kind"})
 
 	// intentTrack 轨道分布计数（批次二百四十一，批 196 R3 track 字段的 Prometheus 面）：
 	// general 占比异常抬升/骤降=分界漂移的告警地基（看板面走 /overview intent_track 聚合，
@@ -129,7 +192,7 @@ var (
 	}, []string{"result"})
 
 	// intentSemanticState 语义面装配态仪表盘（批次二百三十八）：语义层是覆盖增益件，
-	// 装配失败/未校准只落 WARN 日志——215 实弹一次「新条目超 TEI 上限致 boot 装配与治理
+	// 装配失败/未校准只落 WARN 日志——生产实弹一次「新条目超 TEI 上限致 boot 装配与治理
 	// 热更双失败、层静默关闭数日仅 WARN 无告警」。四态互斥 gauge（当前值恒一为 1 其余 0），
 	// Prometheus 可告警面 state{failed}=1 直连值班。
 	intentSemanticState = promauto.With(ekitmetrics.Registry).NewGaugeVec(prometheus.GaugeOpts{
@@ -157,13 +220,26 @@ var (
 		Help: "LLM 主模型熔断打开计数（model=模型名；非零=主模型持续故障，failover 已由熔断直切备模型）",
 	}, []string{"model"})
 
-	// llmRetryExhausted LLM 限流重试**耗尽**计数（2026-10-22 215 实弹补）。
+	// llmBreakerTransitions 熔断**状态迁移**计数（批次五百八十二：吃 concurrency v0.38.0
+	// 的 WithBreakerStateChangeHandler 红利，concurrency#351 上游已收）。
+	//
+	// 与 opens 的关系：opens 只记「闭合→打开」且靠宿主比对前后态（上次态在锁外读，
+	// 半开探测失败的「重新打开」记不到）；本指标由熔断内核在**状态机锁内**逐次真实
+	// 迁移回调一次 ⇒ 三态往返（closed→open / open→half-open / half-open→closed /
+	// half-open→open）全部可见。持续 half-open→open = 备模型也在抖；出现
+	// half-open→closed 才是真正恢复。
+	llmBreakerTransitions = promauto.With(ekitmetrics.Registry).NewCounterVec(prometheus.CounterOpts{
+		Name: "bianque_llm_breaker_transitions_total",
+		Help: "LLM 熔断状态迁移计数（model=模型名，from/to=closed|open|half-open；half-open→open 持续=探测仍失败，half-open→closed=已恢复）",
+	}, []string{"model", "from", "to"})
+
+	// llmRetryExhausted LLM 限流重试**耗尽**计数（2026-10-22 生产实弹补）。
 	//
 	// 为什么必须单独一条：llm_calls/llm_tokens 只在**调用成功**时自增 ⇒ LLM 整体不可用时
 	// 它们一次都不出现（0 与「没跑过」不可区分）；llm_failovers/llm_breaker_opens 只在
 	// 「主备切换/熔断打开」时自增 ⇒ 单一模型无备、或未配熔断时同样不出现。
 	// ⇒ 「限流重试耗尽」是失败**定型**的那个点，它的计数是唯一能直接表达
-	// 「LLM 不可用」的指标（215 实弹：整场故障在事件/指标/告警三处全静默）。
+	// 「LLM 不可用」的指标（生产实弹：整场故障在事件/指标/告警三处全静默）。
 	llmRetryExhausted = promauto.With(ekitmetrics.Registry).NewCounterVec(prometheus.CounterOpts{
 		Name: "bianque_llm_retry_exhausted_total",
 		Help: "LLM 限流重试耗尽计数（model=模型名；非零=该模型的调用在退避重试后仍失败，LLM 不可用/额度不足/网关故障）",
@@ -258,6 +334,60 @@ func ObserveAuditForwardFailed(sink string) { auditForwardFailed.WithLabelValues
 // 落库失败只留 WARN 日志 ⇒ 链缺行但 verify 自洽（报 ok）⇒ 缺口不可见 ⇒ 必须有指标。
 func ObserveAuditPersistFailed(action string) { auditPersistFailed.WithLabelValues(action).Inc() }
 
+// PreseedSessionStatus 预播种会话状态迁移的两族计数（批次五百四十四）。
+//
+// 为什么必须播种：带 label 的 Vec 指标在首个 WithLabelValues 前**不产生任何输出**
+// （client_golang 语义——无子序列=无 metric family）⇒ 面板上「无数据」与「0 次」不可
+// 分辨，告警规则的 absent() 判据也永远不触发。播种后 /metrics 从 t0 即完整可见。
+//
+// 播种的 label 空间是**代码里真实会用到的迁移对**（逐条登记，不是笛卡尔积）：
+// 挂起期两笔（进入等待审批态 / 回迁运行态）+ 终态收敛四笔（成功/失败/取消 × 两个起点）。
+// 幂等（WithLabelValues 返回既有子序列）。
+func PreseedSessionStatus() {
+	for _, p := range [][2]string{
+		{"running", "waiting_approval"},
+		{"waiting_approval", "running"},
+		{"running", "succeeded"},
+		{"running", "failed"},
+		{"running", "cancelled"},
+		{"waiting_approval", "succeeded"},
+		{"waiting_approval", "failed"},
+		{"waiting_approval", "cancelled"},
+	} {
+		sessionStatusWriteFailed.WithLabelValues(p[0], p[1])
+	}
+	for _, to := range []string{"succeeded", "failed", "cancelled", "timed_out"} {
+		sessionStalledWaitConverged.WithLabelValues(to)
+	}
+}
+
+// init 预播种会话状态迁移计数（静态 label 空间，编译期已知 ⇒ 无需等首样本）。
+func init() { PreseedSessionStatus() }
+
+// ObserveSessionStatusWriteFailure 会话状态迁移写失败计数（from→to）。
+// 迁移写此前丢弃返回值 ⇒ 写失败与「他方已处理」不可分辨 ⇒ 无此计数则缺口不可见。
+func ObserveSessionStatusWriteFailure(from, to string) {
+	sessionStatusWriteFailed.WithLabelValues(from, to).Inc()
+}
+
+// ObserveSessionStalledWaitConverged 从滞留等待审批态收敛到终态计数（to=终态）。
+// 正常路径恒 0；非零=挂起期会话状态迁移写曾丢失、终态收敛靠修复路径救回。
+func ObserveSessionStalledWaitConverged(to string) {
+	sessionStalledWaitConverged.WithLabelValues(to).Inc()
+}
+
+// ObserveSessionOrphanStepsSettled 终态收敛时结算滞留环节行的行数（status=会话终态）。
+// 正常路径恒 0；非零=此前有环节迁移写丢失（批次五百四十五）。
+func ObserveSessionOrphanStepsSettled(status string, n int64) {
+	if n <= 0 {
+		return
+	}
+	sessionOrphanStepsSettled.WithLabelValues(status).Add(float64(n))
+}
+
+// ObserveSessionOrphanStepsSettleFailed 滞留环节行结算写失败计数（批次五百四十五）。
+func ObserveSessionOrphanStepsSettleFailed() { sessionOrphanStepsSettleFailed.Inc() }
+
 // ObserveAutomation 自动化拍触发结果。
 func ObserveAutomation(result string) { automationTotal.WithLabelValues(result).Inc() }
 
@@ -297,9 +427,12 @@ func PreseedMCPTool(server, toolName string) {
 func SetAutomationQueue(n int64) { automationQueue.Set(float64(n)) }
 
 // ObserveIntent 意图路由决策（intent_routed 事件驱动）——路由面运营观测：
-// 哪层命中多（关键词/LLM/兜底）、哪些专家高频被路由。
-func ObserveIntent(source, priority, target string) {
-	intentTotal.WithLabelValues(source, priority, target).Inc()
+// 哪层命中多（关键词/LLM/兜底）、直答 vs 派专家各占多少。
+//
+// targetKind 必须是**有界词表**（self|agent|none，由调用方的 IntentTargetKind
+// 收敛）：专家 slug 本身不进 label（无界基数），逐专家明细见事件面。
+func ObserveIntent(source, priority, targetKind string) {
+	intentTotal.WithLabelValues(source, priority, targetKind).Inc()
 }
 
 // ObserveIntentTrack 路由轨道分布计数（批次二百四十一，R3 track 观测的告警面）：
@@ -359,9 +492,30 @@ func ObserveLLMFailover(from, to, _ string) {
 	llmFailovers.WithLabelValues(from, to).Inc()
 }
 
+// ObserveAdmissionRejected 准入拒绝（gate=spawn|input_queue；reason 取 kernel
+// scheduling.Decision.Reason 的字面值）。调用点是**拒绝分支**，不是每次判定。
+func ObserveAdmissionRejected(gate, reason string) {
+	admissionRejected.WithLabelValues(gate, reason).Inc()
+}
+
+// ObserveSpawnQuotaError spawn 跨副本配额账本交互失败（op=reserve|release）。
+//
+// 非零 = 全局配额面在退化（reserve 失败走 fail-open：本次放行但只剩本地闸；
+// release 失败=租约泄漏，靠 TTL sweep 回收）。静默降级的形态是「跨副本上限悄悄
+// 退回 N×limit」，从其它指标上完全看不出来——所以这条必须有。
+func ObserveSpawnQuotaError(op string) {
+	spawnQuotaErrors.WithLabelValues(op).Inc()
+}
+
 // ObserveLLMBreakerOpen LLM 主模型熔断打开（llm.OnModelBreakerOpen 钩子驱动）。
 func ObserveLLMBreakerOpen(modelName string) {
 	llmBreakerOpens.WithLabelValues(modelName).Inc()
+}
+
+// ObserveLLMBreakerTransition 熔断状态迁移（llm.OnModelBreakerTransition 钩子驱动，
+// 上游 WithBreakerStateChangeHandler 在状态机锁内逐次回调——三态往返全可见）。
+func ObserveLLMBreakerTransition(modelName, from, to string) {
+	llmBreakerTransitions.WithLabelValues(modelName, from, to).Inc()
 }
 
 // ObserveLLMRetryExhausted LLM 限流重试耗尽（llm.OnLLMRetryExhausted 钩子驱动）。

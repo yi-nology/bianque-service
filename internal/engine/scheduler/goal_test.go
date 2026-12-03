@@ -6,12 +6,11 @@ import (
 	"strings"
 	"testing"
 
-	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 )
 
 func TestGoalContinuationPrompt(t *testing.T) {
-	s := New(contract.Deps{})
+	s := New(Deps{})
 	tgt := &model.SessionTarget{Objective: "查清负载根因", Iteration: 1, NextAction: "补充采集"}
 	sess := &model.Session{PromptTokens: 100, CompletionTokens: 40}
 	text := s.Verifier().GoalContinuationPrompt(tgt, sess)

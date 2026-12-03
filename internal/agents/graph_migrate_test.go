@@ -91,8 +91,8 @@ func TestMigrateCondition(t *testing.T) {
 	if len(cond.Cases) != 2 || cond.Cases[0].ID != "then" || cond.Cases[1].ID != GraphCaseDefault {
 		t.Fatalf("cases 应为 [then, default]，实际 %+v", cond.Cases)
 	}
-	if cond.Cases[0].When == nil || cond.Cases[0].When.Field != "confidence" {
-		t.Fatalf("then case 应保留原判定条件，实际 %+v", cond.Cases[0].When)
+	if cond.Cases[0].When == nil || cond.Cases[0].When.Field != "n1.output.confidence" {
+		t.Fatalf("then case 应改写为唯一上游路径（v2 短名已退役），实际 %+v", cond.Cases[0].When)
 	}
 }
 

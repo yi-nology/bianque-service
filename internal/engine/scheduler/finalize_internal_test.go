@@ -1,26 +1,24 @@
 package scheduler
 
 // 终报覆写守卫测试（批次二百追加三）：取消/超时说明**追加**到此前轮有效报告尾部而非
-// 覆写——35 字取消 stub 曾把 3500 字评估报告冲掉（215 实弹 sess-1007-gfmyq9fj，
+// 覆写——35 字取消 stub 曾把 3500 字评估报告冲掉（生产实弹 sess-1007-gfmyq9fj，
 // 多轮第 5 轮取消后报告卡只剩「会话已取消」）。首轮无报告=维持原 stub 语义不回归。
 
 import (
 	"context"
+	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
 	"strings"
 	"testing"
 
-	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
-
-	"github.com/yi-nology/agent-harness/eventbus"
-	"github.com/yi-nology/agent-harness/protocol"
-
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
+	"github.com/yi-nology/goagent-kernel/eventbus"
+	"github.com/yi-nology/goagent-kernel/protocol"
 )
 
 func finalizeGuardFixture(t *testing.T) *Scheduler {
 	t.Helper()
-	s := New(contract.Deps{DB: compactTestDB(t), Bus: eventbus.New()})
+	s := New(Deps{DB: compactTestDB(t), Bus: eventbus.New()})
 	if s.d().DB == nil {
 		t.Fatal("fixture DB 未装配")
 	}

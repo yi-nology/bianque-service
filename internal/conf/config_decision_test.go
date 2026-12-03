@@ -34,12 +34,6 @@ func TestDecisionMode(t *testing.T) {
 	if !(DecisionConfig{Mode: "shadow"}).DecisionOn() {
 		t.Error("shadow 模式应发起调用")
 	}
-	if !(DecisionConfig{Mode: "shadow"}).DecisionShadow() {
-		t.Error("shadow 模式应标记为影子")
-	}
-	if (DecisionConfig{Mode: "active"}).DecisionShadow() {
-		t.Error("active 模式不是影子模式")
-	}
 }
 
 // TestDecisionAPIKeyEnv 密钥环境变量名缺省 BQ_DECISION_API_KEY（密钥不落配置文件）。

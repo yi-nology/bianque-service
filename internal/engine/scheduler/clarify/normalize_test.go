@@ -6,12 +6,10 @@ package clarify
 // 拆包纪律：跨包的 _test.go 不可互相 import，故「被测函数在哪个包，测试就在哪个包」——
 // 本文件只测留在本包的 resolveTermAnswer / standardNote / termEntryByWord / 反问闸门。
 import (
+	"context"
+	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
 	"strings"
 	"testing"
-
-	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
-
-	clarify "github.com/oagentkit/agent/clarify"
 
 	"git.enjoye.top/enjoydream/bianque/internal/agents"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/intent"
@@ -21,12 +19,12 @@ import (
 // 与 intent 包那份是**夹具复制**（跨包不可 import 对方的 _test.go）——词表数据同源，
 // 被测行为仍只有一份实现。
 func termTestTable() *agents.RoutingTable {
-	return &agents.RoutingTable{TermMap: []clarify.Entry{
+	return &agents.RoutingTable{TermMap: []agents.TermEntry{
 		{Word: "磁盘空间不足", Dimension: "disk_space", Terms: []string{"磁盘使用率", "inode 使用率"}},
 		{Word: "磁盘满", Dimension: "disk_space", Terms: []string{"磁盘使用率", "inode 使用率", "大文件定位"}},
 		{Word: "内存泄漏", Dimension: "memory", Terms: []string{"内存水位", "进程 RSS 排查"}},
 		{Word: "负载", Dimension: "system_load", Terms: []string{"系统负载 load average", "CPU 利用率"},
-			Vague: true, Clarify: &clarify.Options{Question: "负载高具体指哪类资源紧张？",
+			Vague: true, Clarify: &agents.TermClarify{Question: "负载高具体指哪类资源紧张？",
 				Options: []string{"CPU", "内存", "磁盘 IO"}, Fallback: "不清楚，全面查"}},
 	}}
 }
@@ -123,50 +121,50 @@ func TestMaybeTermClarifyGate(t *testing.T) {
 		return &contract.Decision{Target: contract.TargetFault, Slots: contract.Slots{contract.SlotStandard: {Value: "system_load", Source: "rule", Evidence: "负载"}}}
 	}
 	dec := mk()
-	if !s.maybeTermClarify(dec, "", "", false) {
+	if !s.maybeTermClarify(context.Background(), dec, "", "", false) {
 		t.Fatal("故障链+vague 应触发反问")
 	}
 	ps := contract.ParsePendingState(dec.Clarify)
 	if dec.Action != "clarify" || ps.Kind != contract.PendingTerm || ps.Word != "负载" || ps.Orig != "workflow/fault-diagnosis" || ps.Plan != "0" || dec.Target != contract.TargetSelf || len(dec.Options) != 4 {
 		t.Fatalf("反问改写不符: %+v", dec)
 	}
-	if s.maybeTermClarify(mk(), "负载", "", false) {
+	if s.maybeTermClarify(context.Background(), mk(), "负载", "", false) {
 		t.Fatal("suppress 同词应抑制")
 	}
 	dec = mk()
 	dec.Target = contract.TargetPatrol
-	if s.maybeTermClarify(dec, "", "", false) {
+	if s.maybeTermClarify(context.Background(), dec, "", "", false) {
 		t.Fatal("巡检不问")
 	}
 	dec = mk()
 	dec.Target = contract.TargetAskOps
-	if s.maybeTermClarify(dec, "", "", false) {
+	if s.maybeTermClarify(context.Background(), dec, "", "", false) {
 		t.Fatal("无方案意图的兜底不问")
 	}
 	// 显式指令守卫：路由词在场（巡检→system-patrol）时模糊词是产出对象，不反问
 	//（实弹回归：e2e A29/A35「执行例行巡检并输出负载结论」曾被劫持为反问）。
 	dec = mk()
-	if s.maybeTermClarify(dec, "", "执行例行巡检并输出负载结论", false) {
+	if s.maybeTermClarify(context.Background(), dec, "", "执行例行巡检并输出负载结论", false) {
 		t.Fatal("显式工作流指令在场不应反问")
 	}
 	dec = mk()
-	if !s.maybeTermClarify(dec, "", "服务器负载很高，帮我执行修复", false) {
+	if !s.maybeTermClarify(context.Background(), dec, "", "服务器负载很高，帮我执行修复", false) {
 		t.Fatal("无路由词的故障/方案场景应反问")
 	}
 	dec = mk()
 	dec.Slots[contract.SlotStandard] = contract.Slot{Value: "system_load:CPU", Source: "rule", Evidence: "负载"}
-	if s.maybeTermClarify(dec, "", "", false) {
+	if s.maybeTermClarify(context.Background(), dec, "", "", false) {
 		t.Fatal("已细分不问")
 	}
 	dec = mk()
 	dec.Slots[contract.SlotStandard] = contract.Slot{Value: "system_load", Source: "llm", Evidence: "system_load"}
-	if s.maybeTermClarify(dec, "", "", false) {
+	if s.maybeTermClarify(context.Background(), dec, "", "", false) {
 		t.Fatal("LLM 面槽位无模板不问")
 	}
 	// 自主压缩交互（批次一百六十一）：机器身份会话首轮跳过标准化反问——模糊维度不
 	// 臆测细分，以现有信息随链下发；Autonomy 标记留痕。
 	dec = mk()
-	if s.maybeTermClarify(dec, "", "", true) {
+	if s.maybeTermClarify(context.Background(), dec, "", "", true) {
 		t.Fatal("自主轮应跳过标准化反问")
 	}
 	if dec.Autonomy != AutonomyTermSkipped || dec.Action != "" || dec.Target != contract.TargetFault {
@@ -176,7 +174,7 @@ func TestMaybeTermClarifyGate(t *testing.T) {
 	// 压缩」，无槽位（本就无反问资格）打标=观测面膨胀（深挖自审实锤）。
 	dec = mk()
 	dec.Slots = contract.Slots{}
-	if s.maybeTermClarify(dec, "", "", true) {
+	if s.maybeTermClarify(context.Background(), dec, "", "", true) {
 		t.Fatal("无标准化槽位不问")
 	}
 	if dec.Autonomy != "" {

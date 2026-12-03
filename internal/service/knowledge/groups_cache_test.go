@@ -69,7 +69,7 @@ func TestGroupsCacheExplicitInvalidate(t *testing.T) {
 // （指针相同）⇒ 只算了一次。
 func TestGroupsCacheSingleflight(t *testing.T) {
 	dir := t.TempDir()
-	for i := range 20 {
+	for i := 0; i < 20; i++ {
 		writeCase(t, dir, "c"+string(rune('a'+i))+".md", "重复输入")
 	}
 	InvalidateGroups(dir) // 确保是冷启动
@@ -78,7 +78,7 @@ func TestGroupsCacheSingleflight(t *testing.T) {
 	views := make([]*GroupView, n)
 	var wg sync.WaitGroup
 	start := make(chan struct{})
-	for i := range n {
+	for i := 0; i < n; i++ {
 		wg.Add(1)
 		go func(i int) {
 			defer wg.Done()
@@ -103,13 +103,15 @@ func TestGroupsCacheConcurrentReadWrite(t *testing.T) {
 	dir := t.TempDir()
 	writeCase(t, dir, "c1.md", "重复输入")
 	var wg sync.WaitGroup
-	for range 8 {
-		wg.Go(func() {
-			for range 20 {
+	for i := 0; i < 8; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for j := 0; j < 20; j++ {
 				_ = GroupsOfCached(dir, 5)
 				InvalidateGroups(dir)
 			}
-		})
+		}()
 	}
 	wg.Wait()
 }

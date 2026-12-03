@@ -14,11 +14,10 @@ import (
 	"github.com/glebarez/sqlite"
 	"gorm.io/gorm"
 
-	"github.com/yi-nology/agent-harness/eventbus"
-
 	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
+	"github.com/yi-nology/goagent-kernel/eventbus"
 )
 
 // findingsTestDB 压缩面单测的内存库（与根包 compact 夹具同源）。
@@ -30,7 +29,7 @@ func findingsTestDB(t *testing.T) *gorm.DB {
 	}
 	sqlDB, _ := db.DB()
 	sqlDB.SetMaxOpenConns(1)
-	if err := db.AutoMigrate(&model.Session{}, &model.SessionCompact{}, &model.CaseStep{}, &model.Event{}); err != nil {
+	if err := db.AutoMigrate(&model.Session{}, &model.FinalizeOutbox{}, &model.SessionCompact{}, &model.CaseStep{}, &model.Event{}); err != nil {
 		t.Fatalf("迁移失败: %v", err)
 	}
 	return db
@@ -88,7 +87,7 @@ func TestRoundToolFindingsCapTakesLatest(t *testing.T) {
 	db := findingsTestDB(t)
 	cx := New(fakeCore{deps: &contract.Deps{DB: db}})
 	insertFindingsEvent(t, db, "s1", eventbus.EventTurnStarted, "")
-	for i := range contract.MaxToolFindings + 4 {
+	for i := 0; i < contract.MaxToolFindings+4; i++ {
 		insertFindingsEvent(t, db, "s1", eventbus.EventToolResult,
 			`{"tool":"get_logs","result":"error line `+string(rune('A'+i))+`"}`)
 	}

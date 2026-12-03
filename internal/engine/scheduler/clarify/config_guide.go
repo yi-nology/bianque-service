@@ -7,10 +7,9 @@
 package clarify
 
 import (
+	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
 	"regexp"
 	"strings"
-
-	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
 )
 
 // 双锚定词面：凭证词与配置动词同句出现才拦——「配置 nginx 反代」「token 怎么用」单侧

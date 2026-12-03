@@ -18,6 +18,7 @@ import (
 
 	"github.com/mark3labs/mcp-go/mcp"
 	"github.com/mark3labs/mcp-go/server"
+	"github.com/oekit/pkg/stringx"
 )
 
 const httpTimeout = 60 * time.Second
@@ -189,11 +190,15 @@ func sendTask(ctx context.Context, base, message string) (*taskResult, error) {
 	return out, nil
 }
 
+// truncate 字节预算截断 + 截断尾注。口径单源 = oekit/pkg/stringx.TruncBytes
+// （批次四百七十九收编并修 UTF-8 碎字 bug：原裸 s[:n] 落进多字节字符中间产出
+// 非法 UTF-8——a2ax 的 agent 文本以中文为主，4000 字节预算必落在某个汉字中间）。
 func truncate(s string, n int) string {
-	if len(s) <= n {
-		return s
+	out, truncated := stringx.TruncBytes(s, n)
+	if truncated {
+		return out + "…（截断）"
 	}
-	return s[:n] + "…（截断）"
+	return out
 }
 
 func cardHandler() server.ToolHandlerFunc {

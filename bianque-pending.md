@@ -15,13 +15,13 @@ make release-standalone
 BQ_PG_DSN=postgres://... go test ./internal/repo ./internal/cluster -count=1  # PG 方言 + lease
 ```
 
-## 开放项（按优先级，2026-09-16 批次十九后刷新）
+## 开放项（按优先级，2026-10-30 批次四百六十后刷新）
 
 ### P0 · 生产闭环（对外前必收）
 
 | 项 | 现状 | 验收 |
 |---|---|---|
-| 真机交付验收记录 | systemd + DEPLOY.md 已备；缺目标 Linux 上 A1/A12/A16 + RSS<150MB 记录 | 目标机跑一遍 e2e 并贴记录 |
+| 真机交付验收记录 | ⏳ **2026-10-30 批次四百六十一推进**：容器化 Linux 跑法已就位（`scripts/e2e-linux-container.sh`，linux/arm64 容器内跑全量 e2e + RSS 探针），并在容器里**实跑出了 A1/A12/A16 记录与 RSS 数字**（台账 §8.105）。**残余**：容器 ≠ 客户**裸机** Linux（无容器封装、真实 systemd、真实网络），裸机面仍未验 | 目标裸机跑一遍 e2e 并贴记录（systemd + DEPLOY.md 已备） |
 | ~~四工具实弹绑定~~ | ✅ **2026-10-11 定案（批309）**：诉求分化吸收——变更安全面已被受审变更通道（run_approved_command+编目分级+审批+凭据）以更强形态承接，绑定给专家面=受审通道外开第二执行出口触「执行单点边」红线不做；结构化管理操作面价值真实但依赖计划步骤结构化（现 steps=字符串序列路由无从谈起）。残余=计划结构化立项时一并评估（定案档 docs/decisions/2026-10-11-four-tools-binding-verdict.md） | 触发条件见左 |
 | 双副本审批**进程级**实弹 | ✅ 2026-09-16 完成（docker PG+Redis 双副本：x7 编排建单→y7 跨副本决策→x7 核销→真执行全 succeeded） | 闭环；真实部署复跑一次即可 |
 | 真实 IM 联调 | 卡片形状已验（本地接收器实收企微 markdown 卡+console 深链）；缺真实企微/钉钉/飞书收卡。2026-09-19 增手工会话终态报告卡（`notify.session_reports` 缺省开，failed/succeeded/needs_review 推、cancelled 静默，单测钉住） | 各渠道一次真实收卡（含终态报告卡） |
@@ -53,7 +53,7 @@ BQ_PG_DSN=postgres://... go test ./internal/repo ./internal/cluster -count=1  # 
 
 | 项 | 现状 | 备注 |
 |---|---|---|
-| Supervisor-lite 灰度转正 | 已实施，conf `scheduler.supervisor_enabled` 门控**缺省关**；待灰度观察低置信派发复审的误拦率后再定缺省开 | 见 docs/EXPERT_DISPATCH_DESIGN.md |
+| Supervisor-lite 灰度转正 | 已实施，conf `scheduler.supervisor_enabled` 门控**缺省关**；待灰度观察低置信派发复审的误拦率后再定缺省开 | 专家调度设计（已归档 git 历史） |
 | A2A 流式/推送 | 出向适配器仅非流式最小闭环（card + message/send）；流式与推送通道按真实需求出现再立 | 设计文档远期段 |
 | curation skillIds 精细化 + os-basics 扩域 | e524dd5 两档兜底已缓解映射缺口；精细级 curation 与 os-basics 扩域量大另批 | 批次五十三挂账 |
 | 金标准 cert-expiry 改进线 | 安全域证书词面已补（32d5106），待下轮 eval 验证转绿 | 对照 r2 基线（19/20、路由 38/40）；与 golden 打分复跑同轮 |
@@ -65,7 +65,7 @@ BQ_PG_DSN=postgres://... go test ./internal/repo ./internal/cluster -count=1  # 
 
 | 项 | 现状 | 备注 |
 |---|---|---|
-| 215 发版欠账 | 现役 25902fd（10-10 批 270 全追平）；其后 271~305 已推未发版 | **批 306 环境阻断**：215 网络不可达（10.44.x 路径断）；scripts/deploy-215.sh 一条命令待网络恢复（--experts 带批 305 seed 授予变更） |
+| ~~215 发版欠账~~ | ✅ **2026-10-30 批次四百六十~四百六十二已清偿**：经跳板 `root@100.64.0.6` 连续发版三次（460 浮动能力栏+轨迹抽屉+keep-alive 修复 / 461 每 tab 宽度+浮窗态 / 462 OTel metrics 停发开关+分包双向环修复），现役 `072bfa69`（容器 healthy，版本核对一致）。发版纪律见台账 §8.103（**先提交、再从干净 worktree 发版**；ssh 参数走 env 不改脚本——改脚本会污染版本戳致 `-dirty` 被闸拦下） | 闭环 |
 | R10 hybrid 检索质量对拍 | **批315 数据面交付**：mode 三路开关落地+215 真 Milvus+TEI 对拍（8 问句×3 路）——向量∩hybrid Top3 重合 **10/24（42%）**/词料∩hybrid 10/24，RRF 融合实质改写结果序 | 余=hit@k 真值质量（bq-ragbench 带标注语料）；TEI reranker 部署挂运维 |
 | R8 OAuth2 真 IdP 实弹 | **批317 主体完成**：断点实锤+修复（cred 回调豁免缺口=真 IdP 流最后一步 401 断流根因）+215 实证 200/state 校验语义+GitLab 真 IdP 端点三面验证（authorize/token/API） | 残余两步需 IdP 凭据：GitLab 注册 OAuth 应用（PAT）+consent 会话 |
 | R1 memory_search 命中质量 | 代码落地（一百九十五）；min_sim 0.45 保守起步 | 215 真 TEI 下观测，生产回灌校准 |
@@ -112,6 +112,47 @@ BQ_PG_DSN=postgres://... go test ./internal/repo ./internal/cluster -count=1  # 
 
 - **agentkit 内部 LLM 调用级重试留痕**（attempt_retried 只覆盖协议级重试）：实现在
   agentkit 侧，随 agentkit 版本节奏（跨仓，本仓不可做）。
+
+### 挂账（2026-10-30，批次四百六十一新增）
+
+- ⭐ **215 的网络路径单点**：215（10.44.129.215）只能经 tailnet **子网路由器**
+  `bridge-work`（100.64.0.6）到达 ⇒ 该节点 offline 时 **215 完全不可达**
+  （2026-10-30 实测：`Connection timed out during banner exchange`；跳板本身
+  `Operation timed out`；`tailscale status` 显示 `bridge-work … offline, last seen 2h ago`）。
+  ⇒ **单点**：一个离线节点断掉整条 215 通路（发版/排障都做不了）。
+  处置方向（待用户定）：① 把 215 的可达性做**双路径**（第二个子网路由器宣告 10.44 段）；
+  ② 或给 215 一个 tailnet 内网地址（不走 10.44 段）；③ 至少加**路径健康探针**
+  （发版前先探跳板，断了就别等 40s 超时才发现）。
+  ⚠️ 注意：主机上 215 **本身在跑**（容器 healthy）——断的是**我的通路**，不是 215。
+
+### 挂账（2026-11-25，批681 定时任务优化）
+
+- **编辑页机械拆分延后**：`AutomationScheduleBuilder` / `useAutomationDraft` 从
+  `AutomationEditView`（现约 1180 行）抽出——批681 只提取了 `AutomationRunHistory`
+  （编辑页/Drawer 共用）；builder 拆分与当日在途的同族文件改写冲突风险高且零行为收益。
+  触发条件=下一次编辑页功能批次顺带做。
+- **idl-gen 手写路由守卫**：`make idl-gen`（hz update）会删 `biz/router` 里的手写 SSE 路由
+  `/overview/activity`——批421/610/644/648/**681** 五次实弹。建议加生成后守卫：检查
+  `TestHandWrittenRoutesRegistered` 例外清单里的路由仍在，缺则自动补回或直接 fail。
+  触发条件=下一次动 IDL。
+
+### 挂账（2026-11-25，批691 工具调用账本）
+
+- ~~**持久副作用闸（kernel `sideeffect.Store`）**~~ **已清偿（批694/695）**：批694 落地
+  `bq_effect_action`/`bq_effect_resource` 两表 + GORM 单实现（`sidetest` 33 条契约全绿）
+  并接入 loop 工具管线；批695 接上 `adjudicate` 周期裁决（只读/幂等动作的未知态按未生效
+  放行，变更类不猜）+ 中断自动续跑开关。**残余**：账本 `executing` 条目的恢复语义依赖
+  持久闸已有的意图判据（过期⇒转未知态先对账），但**字节级环节重放**（同 StepID 续跑）
+  仍未立项——现在的续跑是轮级（新环节重新规划），见下一条。
+- **字节级环节续跑（未立项）**：`cluster.resume_interrupted`（批695）实现的是**轮级**续跑：
+  running→created + 注入续跑说明，本轮悬挂环节按失败收账，新一轮重新规划。要做到
+  「同 StepID 从断点续跑」（真正的步骤级恢复），需要环节级 checkpoint（runtime
+  `checkpoint.StoreCAS` 持久化）+ 流程重入（flow 支持从中断环节继续）——账本/副作用闸
+  两件基础设施已就位，触发条件=产品确认「中断后应原地续跑而非重开一轮」。
+- **runtime 伪版本切 tag**：本批 runtime 钉在 `v0.6.5-0.20261124183511-803521ecc47e`
+  （origin/main，含 v0.6.4 未发布的执行完整性 P0 七项 + 账本接线）。上游发 v0.6.5 后
+  改钉 tag（`go get github.com/yi-nology/goagent-runtime@v0.6.5` + `go mod tidy`），
+  并把 `go.mod` 里的伪版本注释替换掉。
 
 ## 归档说明
 

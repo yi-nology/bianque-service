@@ -203,16 +203,13 @@ func BatchLocalStatusCap(host string, cmds []string, timeout int, capBytes int64
 }
 
 // BatchLocalStatusBudget BatchLocalStatusCap 的总预算形参变体（缺省捕获缓冲）：
-// 整批总预算与远程 BatchBudgetCap 同源公式 min(timeout×N, maxTotalSec) 秒
-// （maxTotalSec ≤0 取 60）——变更类执行（run_approved_command）放开 60s
-// 硬顶用；两路（本机/远端）对同一 maxTotalSec 语义等价。
+// maxTotalSec ≤0 取 60——变更类执行（run_approved_command）放开 60s 硬顶用。
 func BatchLocalStatusBudget(host string, cmds []string, timeout, maxTotalSec int) ([]string, []bool) {
 	return batchLocalStatus(host, cmds, timeout, maxTotalSec, 0)
 }
 
 // batchLocalStatus 带状态批量执行内核：totalSec 为整批总墙钟上界（≤0 取 60），
-// 实际预算钳制 min(timeout×N, totalSec)——与远程 batch.go BatchBudgetCap
-// 同一公式；capBytes ≤0 取缺省捕获缓冲。
+// capBytes ≤0 取缺省捕获缓冲。
 func batchLocalStatus(host string, cmds []string, timeout, totalSec int, capBytes int64) ([]string, []bool) {
 	if len(cmds) == 0 {
 		return nil, nil
@@ -220,7 +217,10 @@ func batchLocalStatus(host string, cmds []string, timeout, totalSec int, capByte
 	if totalSec <= 0 {
 		totalSec = 60
 	}
-	budget := min(int64(timeout)*int64(len(cmds)), int64(totalSec))
+	budget := int64(timeout) * int64(len(cmds))
+	if budget > int64(totalSec) {
+		budget = 60
+	}
 	total := time.Duration(budget) * time.Second
 	start := clock()
 	results := make([]string, 0, len(cmds))

@@ -12,52 +12,53 @@
 # internal/console/index.html（embedded 构建由 console_dist.go 嵌 web/dist）、
 # internal/engine/tools/validate.py——对应下方 COPY，缺一编译即炸。
 
-# ── 阶段 1：控制台（pnpm+vite → web/dist；web 源不变时命中缓存层）──
-FROM node:22-alpine AS console
-WORKDIR /src/web
-RUN corepack enable
-COPY web/package.json web/pnpm-lock.yaml ./
-RUN pnpm install --frozen-lockfile
-COPY web/ ./
-RUN pnpm build
-
-# ── 阶段 2：主程序（内嵌控制台；私有模块走 GOPRIVATE+netgo 拉取）──
+# ── 主程序（批六四六拆仓：前端=独立仓 bianque-frontend 独立容器交付——
+# 控制台内嵌阶段退役；直连后端 /console 为回退单文件页（console_stub.go）。
+# 要内嵌兜底时：把前端 dist 拷到构建上下文 web/dist 并恢复 -tags embedded_console）──
 FROM golang:1.27-alpine AS build
 ARG VERSION=dev
 WORKDIR /src
 RUN apk add --no-cache git ca-certificates
-ENV GOPRIVATE='git.enjoye.top/*' GONOSUMCHECK='git.enjoye.top/*' GONOSUMDB='git.enjoye.top/*'
+# GOPROXY 显式 China 镜像：默认 proxy.golang.org 在部署机网络不可达（构建容器会
+# 卡死在模块下载），与开发机 go env 同源（goproxy.cn + sum.golang.google.cn 均带
+# sumdb 代理校验，不绕过校验）；GONOSUMCHECK/GONOSUMDB 为旧拼法冗余留置。
+ENV GOPROXY='https://goproxy.cn,direct' GOSUMDB=sum.golang.google.cn \
+    GOPRIVATE='git.enjoye.top/*' GONOSUMCHECK='git.enjoye.top/*' GONOSUMDB='git.enjoye.top/*'
 COPY go.mod go.sum ./
 RUN go mod download
 COPY internal/ internal/
 COPY biz/ biz/
 COPY cmd/ cmd/
 COPY tools/ tools/
-COPY conf/ conf/
 COPY docs/ docs/
-COPY experts/ experts/
-COPY knowledge/ knowledge/
 COPY *.go ./
-COPY --from=console /src/web/dist web/dist
-RUN CGO_ENABLED=0 go build -tags embedded_console \
+# 批646 订正：COPY conf/ conf/ 是死重——conf/ 目录不存在（历史遗留清单），
+# fresh clone 必炸；experts/ knowledge/ 是 gitignore 运行时目录（首启由内嵌
+# seed 落盘到 data/，构建阶段 COPY 与 go:embed 清单无涉）⇒ 三行全删。
+RUN CGO_ENABLED=0 go build \
     -ldflags "-s -w -X main.version=${VERSION} \
       -X git.enjoye.top/enjoydream/ekit/version.Version=${VERSION} \
       -X git.enjoye.top/enjoydream/ekit/version.BuildCommit=${VERSION}" \
-    -o /out/bianque .
+    # 批七百零九：批646 拆仓后入口在 ./cmd/bianque（仓根已无 *.go，`go build .`
+    # 报 no Go files in /src 构建必炸）；ldflags 的 ekit/version 符号批613 后已静默无效。
+    -o /out/bianque ./cmd/bianque
 
-# ── 阶段 3：工具面（tools 模块无 embed，独立小构建）──
-FROM golang:1.27-alpine AS tools
-WORKDIR /src/tools
-COPY tools/go.mod tools/go.sum ./
-RUN go mod download
-COPY tools/ ./
-RUN CGO_ENABLED=0 go build -o /out/bianque-tools ./cmd/bianque-tools
+# ── 阶段 3：工具面（tools 无独立 go.mod：仓内无 go.work、go.mod 只在仓根，
+# tools/Makefile 实际就是靠父模块编译——原 COPY tools/go.mod 是死清单，
+# fresh clone 必炸；批646 清 conf/ 死行漏了这行，部署实弹补刀。
+# 直接复用主构建阶段（源码已在 /src/tools），不再重复 COPY/download）──
+FROM build AS tools
+WORKDIR /src
+RUN CGO_ENABLED=0 go build -o /out/bianque-tools ./tools/cmd/bianque-tools
 
 # ── 运行阶段：与旧运行时镜像同形态（alpine+免 CGO 双二进制+证书/时区）──
 FROM alpine:3.20
 COPY --from=build /out/bianque /app/bianque
 COPY --from=tools /out/bianque-tools /app/bin/bianque-tools
-RUN apk add --no-cache ca-certificates tzdata wget && chmod +x /app/bianque /app/bin/bianque-tools
+# git：插件市场 browse/install/upgrade 的服务端取件面（批599 静态核查：此前运行级
+# 无 git，容器内市场端点恒撞 clone 失败；本地路径 hub 模式不受影响）。ca-certificates
+# 已在——TLS clone 前提就绪。
+RUN apk add --no-cache ca-certificates tzdata wget git && chmod +x /app/bianque /app/bin/bianque-tools
 WORKDIR /app
 ENV TZ=Asia/Shanghai
 EXPOSE 8900

@@ -104,3 +104,20 @@ struct ExpertSoulView {
     4: string prompt              (api.json="prompt")      // 专家角色 prompt 全文（kind=llm 才有；engine/flow 类为空）
     5: string route_desc          (api.json="route_desc")  // 路由描述一句话（未登记为空）
 }
+
+// ── 专家创建（批次四百六十三「一句话创建资产」）──
+//
+// 与 SetExpertEnabled/SetExpertSkills（改既有专家）分立：那是**改**，这是**建**——
+// 建专家要落 agent.yaml + prompt.md 两个文件并触发 reload，改专家只改注册表。
+
+struct CreateExpertReq {
+    1: string pack (api.json="pack")        // 归属领域包（kebab-case 或 _shared）
+    2: string dir (api.json="dir")          // 包内目录名（kebab-case；与 agent.yaml 里的 slug 解耦）
+    3: string content (api.json="content")  // agent.yaml 全文（含路由段）
+    4: string prompt (api.json="prompt")    // prompt.md 全文
+}
+
+struct CreateExpertView {
+    1: string slug (api.json="slug") // 落盘后专家的全局 slug
+    2: string path (api.json="path") // 相对 experts 根的落盘路径
+}

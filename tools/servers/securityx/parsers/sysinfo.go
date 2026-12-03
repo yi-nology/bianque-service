@@ -33,11 +33,11 @@ func ParseUname(output string) UnameInfo {
 func ParseKVPairs(output string) *KV {
 	d := NewKV()
 	for _, line := range SplitLines(output) {
-		i := strings.Index(line, ":")
-		if i < 0 {
+		before, after, ok := strings.Cut(line, ":")
+		if !ok {
 			continue
 		}
-		d.Set(strings.TrimSpace(line[:i]), strings.TrimSpace(line[i+1:]))
+		d.Set(strings.TrimSpace(before), strings.TrimSpace(after))
 	}
 	return d
 }
@@ -83,7 +83,7 @@ func freeRow(nums []string) *MemStats {
 	row := &MemStats{}
 	targets := [...]*string{&row.Total, &row.Used, &row.Free, &row.Shared, &row.BuffCache, &row.Available}
 	n := min(len(targets), len(nums))
-	for i := range n {
+	for i := 0; i < n; i++ {
 		*targets[i] = nums[i]
 	}
 	return row
@@ -125,7 +125,7 @@ func ParseUptime(output string) *UptimeInfo {
 	info.Uptime = &uptime
 	info.Users = &users
 	info.LoadAverage = []string{}
-	for _, part := range strings.Split(m[upLoad], ",") {
+	for part := range strings.SplitSeq(m[upLoad], ",") {
 		info.LoadAverage = append(info.LoadAverage, strings.TrimSpace(part))
 	}
 	return info

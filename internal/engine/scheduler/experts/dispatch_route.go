@@ -2,10 +2,9 @@ package experts
 
 import (
 	"context"
-	"strings"
-
 	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/intent"
+	"strings"
 
 	"gorm.io/gorm"
 
@@ -25,7 +24,7 @@ func (dp *Dispatcher) ToolingDispatch(slug string) bool {
 // isChainAnchor 锚点是否为诊断链：以引擎链视图成员（含包声明链）为准，custom 前缀
 // 兜底「已停用/未装载」链的判定（收口为引导话术而非裸路由）。classifyFor 直派分支、
 // intent.ClassifyPinnedLayer 出域判定、updatePinned 锚点保持三处必须同语义（intent.go 注释
-// 在案：曾只改一处被另一层抓回）。2026-10-01 215 实弹：包链（workflow/k8s-cluster-audit）
+// 在案：曾只改一处被另一层抓回）。2026-10-01 生产实弹：包链（workflow/k8s-cluster-audit）
 // 曾因只认 custom 前缀不进直派分支——链页「运行」按钮触发的会话被关键词劫去 patrol
 // 且锚点被覆写、会话永久脱链。
 func (dp *Dispatcher) IsChainAnchor(slug string) bool {
@@ -43,7 +42,7 @@ func (dp *Dispatcher) IsChainInView(slug string) bool {
 func (dp *Dispatcher) ClassifyFor(ctx context.Context, sess *model.Session, input string, history string) contract.Decision {
 	// 修复意图接力（批次一百五十）：诊断会话（粘性/集群/链锚点）续轮命中修复词族且
 	// 上轮已出诊断结论时，改派 heal-plan 修复方案面（approval_subject，方案仍走审批闸）
-	// ——粘性诊断专家 readonly 不出执行面，修复诉求此前只能拿到「建议文本」（215 实弹：
+	// ——粘性诊断专家 readonly 不出执行面，修复诉求此前只能拿到「建议文本」（生产实弹：
 	// 106 会话「帮我修复一些」得到第二份诊断报告）。首轮不触发（诊断诉求的「修复」词
 	// 不抢）；上轮无结论不触发（无据可修）。
 	// 链出域口径成文（批次一百六十一追加四）：修复词=链出域第三形态（概念题/显式路由
@@ -71,11 +70,11 @@ func (dp *Dispatcher) ClassifyFor(ctx context.Context, sess *model.Session, inpu
 				lower := strings.ToLower(strings.TrimSpace(input))
 				// 路由词逃逸仅追问轮（history!=""）：首轮是运行按钮/告警链路由的显式分发，
 				// 输入是链自己的载荷而非追问——「快速体检」含巡检专家 P1 词「体检」时若照
-				// 逃逸，显式链运行被整单劫去别的对象（2026-10-01 215 实弹：快查链首轮被
+				// 逃逸，显式链运行被整单劫去别的对象（2026-10-01 生产实弹：快查链首轮被
 				// 劫去全域巡检，2.14M tok 烧错对象，entry=chain+pinned=专家的僵尸态打穿
 				// 链拓扑寻址，e2e P7 包链直派回归段即此形态）。概念题逃逸不分轮次：自答
 				// 无派发副作用，两轮次都省整链 LLM。
-				routeWord := history != "" && dp.c.Deps().Intent != nil && dp.c.Deps().Intent.HasExplicitRouteWord(lower)
+				routeWord := history != "" && dp.c.Deps().Intent != nil && dp.c.Deps().Intent.HasExplicitRouteWord(ctx, lower)
 				if !intent.ChainPinnedEscape(lower, routeWord) {
 					return contract.Decision{Target: pinned, Reason: "会话绑定诊断链直派（零选路调用）", Source: "pinned"}
 				}

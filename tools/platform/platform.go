@@ -42,7 +42,7 @@ type Profile struct {
 // family 判定顺序：DEBIAN_IDS → ID_LIKE 含 debian → RPM_IDS → ID_LIKE 含 hints → unknown。
 func ParseOSRelease(text string) *Profile {
 	fields := map[string]string{}
-	for _, line := range strings.Split(text, "\n") {
+	for line := range strings.SplitSeq(text, "\n") {
 		line = strings.TrimSpace(line)
 		if line == "" || strings.HasPrefix(line, "#") {
 			continue

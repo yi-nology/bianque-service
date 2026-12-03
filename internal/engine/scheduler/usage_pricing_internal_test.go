@@ -10,12 +10,10 @@ import (
 	"testing"
 
 	akllm "github.com/oagentkit/llm"
-
-	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
 )
 
 func TestPriceOfDistinguishesUnpricedFromFree(t *testing.T) {
-	s := New(contract.Deps{Pricing: map[string]contract.ModelPricing{
+	s := New(Deps{Pricing: map[string]ModelPricing{
 		"paid-model":    {InputPerM: 1, OutputPerM: 2},
 		"free-model":    {InputPerM: 0, OutputPerM: 0},
 		"gpt-4o":        {InputPerM: 2.5, OutputPerM: 10},
@@ -56,7 +54,7 @@ func TestPriceOfDistinguishesUnpricedFromFree(t *testing.T) {
 
 // 定价表整体为空 → 一律 PriceUnpriced（没配价 ≠ 免费）。
 func TestPriceOfEmptyPricingIsUnpriced(t *testing.T) {
-	s := New(contract.Deps{})
+	s := New(Deps{})
 	cost, status := s.Compactor().PriceOf("any-model", 1000, 1000)
 	if cost != 0 || status != akllm.PriceUnpriced {
 		t.Fatalf("空定价表应为 PriceUnpriced: cost=%v status=%v", cost, status)
@@ -65,7 +63,7 @@ func TestPriceOfEmptyPricingIsUnpriced(t *testing.T) {
 
 // UnpricedModels：启动期点名用，判据必须与运行期计价同源。
 func TestUnpricedModels(t *testing.T) {
-	pricing := map[string]contract.ModelPricing{
+	pricing := map[string]ModelPricing{
 		"paid-model":    {InputPerM: 1, OutputPerM: 2},
 		"free-model":    {InputPerM: 0, OutputPerM: 0},
 		"mimo-v2.5-pro": {InputPerM: 1.5, OutputPerM: 6},

@@ -62,7 +62,6 @@
 package guardcheck
 
 import (
-	"cmp"
 	"flag"
 	"fmt"
 	"go/ast"
@@ -73,12 +72,15 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
-	"slices"
+	"sort"
 	"strings"
 
 	"gopkg.in/yaml.v3"
 
 	"git.enjoye.top/enjoydream/bianque/internal/agents"
+	"git.enjoye.top/enjoydream/bianque/internal/tooling/repolayout"
+	"git.enjoye.top/enjoydream/bianque/tools/catalog"
+	"git.enjoye.top/enjoydream/bianque/tools/manifest"
 )
 
 // 六条规则的规则号。
@@ -95,6 +97,8 @@ const (
 	RuleUnknownCommand = "unknown-runbook-command"
 	// RuleChainSpecV3：仓内链声明（chain.yaml）不是 v3 图模型。
 	RuleChainSpecV3 = "chain-spec-v3"
+	// RuleToolNameBare：工具名判据拿**暴露名**（server.裸名）与**裸名**直接比较。
+	RuleToolNameBare = "tool-name-bare-compare"
 )
 
 // 三个声明标签（豁免必须写理由，空标签不算声明——否则「为什么安全」无人可查）。
@@ -157,15 +161,17 @@ func Check(root string) (Report, error) {
 	if err := checkChainSpecVersion(root, &rep); err != nil {
 		return rep, err
 	}
+	// ⑦ 工具名判据面（暴露名 vs 裸名）
+	checkToolNameBare(files, &rep)
 
-	slices.SortFunc(rep.Violations, func(a, b Violation) int {
-		if a.File != b.File {
-			return cmp.Compare(a.File, b.File)
+	sort.Slice(rep.Violations, func(i, j int) bool {
+		if rep.Violations[i].File != rep.Violations[j].File {
+			return rep.Violations[i].File < rep.Violations[j].File
 		}
-		if a.Line != b.Line {
-			return cmp.Compare(a.Line, b.Line)
+		if rep.Violations[i].Line != rep.Violations[j].Line {
+			return rep.Violations[i].Line < rep.Violations[j].Line
 		}
-		return cmp.Compare(a.Rule, b.Rule)
+		return rep.Violations[i].Rule < rep.Violations[j].Rule
 	})
 	return rep, nil
 }
@@ -505,7 +511,7 @@ func analyzeLocks(fn *ast.FuncDecl, recvName string, mutexFields map[string]bool
 		evs = append(evs, ev{fn.Body.End(), "unlock", mi.lockField})
 	}
 
-	slices.SortFunc(evs, func(a, b ev) int { return cmp.Compare(a.pos, b.pos) })
+	sort.Slice(evs, func(i, j int) bool { return evs[i].pos < evs[j].pos })
 	depth := 0
 	for _, e := range evs {
 		switch e.kind {
@@ -617,7 +623,7 @@ func checkLockCallback(files []parsedFile, rep *Report) {
 			if len(heldSeams) == 0 {
 				continue
 			}
-			slices.Sort(heldSeams)
+			sort.Strings(heldSeams)
 			rep.Scanned[RuleLockCallback]++
 			if _, ok := declTag(fn, pf.file, TagLockCallback); ok {
 				continue
@@ -760,7 +766,7 @@ func checkRunbookCommands(root string, rep *Report) error {
 					File: rel,
 					Line: i + 1,
 					Rule: RuleUnknownCommand,
-					Msg: fmt.Sprintf("文档里的 `bianque %s` 未在 main.go 注册（已注册：%s）——"+
+					Msg: fmt.Sprintf("文档里的 `bianque %s` 未在 CLI 入口注册（已注册：%s）——"+
 						"runbook 教用户敲不存在的命令，事故现场第一个动作就失败",
 						sub, strings.Join(sortedKeys(registered), " / ")),
 				})
@@ -784,11 +790,16 @@ func checkRunbookCommands(root string, rep *Report) error {
 	return nil
 }
 
-// registeredCommands 从 main.go 解析 argv[1] 子命令注册集（**单源**：不另立清单）。
+// registeredCommands 从 CLI 入口解析 argv[1] 子命令注册集（**单源**：不另立清单）。
+// 入口位置经 repolayout 单源定位（仓根 main.go 或 cmd/bianque/main.go，批 680 布局迁移）。
 func registeredCommands(root string) (map[string]bool, error) {
-	f, err := parser.ParseFile(token.NewFileSet(), filepath.Join(root, "main.go"), nil, 0)
+	entry, err := repolayout.MainGo(root)
 	if err != nil {
-		return nil, fmt.Errorf("解析 main.go: %w", err)
+		return nil, err
+	}
+	f, err := parser.ParseFile(token.NewFileSet(), entry, nil, 0)
+	if err != nil {
+		return nil, fmt.Errorf("解析 CLI 入口 %s: %w", entry, err)
 	}
 	out := map[string]bool{}
 	ast.Inspect(f, func(n ast.Node) bool {
@@ -893,7 +904,7 @@ func runbookFiles(root string) ([]string, error) {
 			out = append(out, "docs/"+name)
 		}
 	}
-	slices.Sort(out)
+	sort.Strings(out)
 	return out, nil
 }
 
@@ -929,7 +940,7 @@ func chainSpecFiles(root string) ([]string, error) {
 		}
 		return nil
 	})
-	slices.Sort(out)
+	sort.Strings(out)
 	return out, err
 }
 
@@ -1006,7 +1017,7 @@ func sortedKeys(m map[string]bool) []string {
 	for k := range m {
 		out = append(out, k)
 	}
-	slices.Sort(out)
+	sort.Strings(out)
 	return out
 }
 
@@ -1064,8 +1075,146 @@ func Main(args []string) int {
 func scannedSummary(rep Report) string {
 	parts := make([]string, 0, len(rep.Scanned)+1)
 	parts = append(parts, fmt.Sprintf("files=%d", rep.Files))
-	for _, r := range []string{RuleSharedMutex, RuleMutexReentry, RuleLockCallback, RuleBreakingDDL, RuleUnknownCommand, RuleChainSpecV3} {
+	for _, r := range []string{RuleSharedMutex, RuleMutexReentry, RuleLockCallback, RuleBreakingDDL, RuleUnknownCommand, RuleChainSpecV3, RuleToolNameBare} {
 		parts = append(parts, fmt.Sprintf("%s=%d", r, rep.Scanned[r]))
 	}
 	return strings.Join(parts, " ")
+}
+
+// ── 规则 ⑦：工具名判据不得拿暴露名当裸名用 ─────────────────────────────
+
+// checkToolNameBare：MCP 工具的**暴露名**（server + "." + 裸名）与**裸名**
+// 直接比较。
+//
+// ⭐ 为什么这条能挡住事故（批次四百五十六实弹）：mcpkit v0.9.0 起
+// `tool.Info().Name` 是**暴露名**，而裸名只存在于配置面/授予面 ⇒ 两者直接比
+// **永不成立** ⇒ 判据静默失效（不报错、闸门照过）。实测三处破口：
+//
+//	· 编排面直调的工具定位 ⇒ 恒「工具不可用」；
+//	· 链模板工具存在性校验 ⇒ 恒报「工具不存在」；
+//	· 变更类工具被动词启发式判成只读（动词段被 server 前缀粘住）
+//	  ⇒ **重试守卫放行** ⇒ 已执行过的破坏性命令被再跑一遍（安全面）。
+//
+// ⭐ 判据面：二元比较（== / !=）一侧是**工具名表达式**
+// （`toolName(...)` 调用，或 `x.Info(...).Name` 选择器），另一侧是
+// ① 裸标识符，或 ② **MCP 工具的裸名字面量**（取自 tools/manifest 真实注册面）。
+//
+// ⭐ 平台自建工具（`use_skill` 等，**不在** manifest 里）用字面量比较**合法**
+// ——它们没有 server 命名空间，暴露名就是裸名。
+func checkToolNameBare(files []parsedFile, rep *Report) {
+	rawNames := manifestRawToolNames()
+	for _, pf := range files {
+		ast.Inspect(pf.file, func(n ast.Node) bool {
+			bin, ok := n.(*ast.BinaryExpr)
+			if !ok || (bin.Op != token.EQL && bin.Op != token.NEQ) {
+				return true
+			}
+			leftTool, rightTool := isToolNameExpr(bin.X), isToolNameExpr(bin.Y)
+			if leftTool == rightTool {
+				return true // 两侧都是（或都不是）工具名表达式：同名比较，合法
+			}
+			other := bin.X
+			if leftTool {
+				other = bin.Y
+			}
+			rep.Scanned[RuleToolNameBare]++
+			switch o := other.(type) {
+			case *ast.Ident:
+				if o.Name == "_" {
+					return true
+				}
+				rep.Violations = append(rep.Violations, Violation{
+					File: pf.rel,
+					Line: pf.fset.Position(bin.Pos()).Line,
+					Rule: RuleToolNameBare,
+					Msg: fmt.Sprintf("工具名判据把暴露名与裸名变量 %q 直接比较——暴露名带 server 命名空间"+
+						"（server.裸名）⇒ 永不成立 ⇒ 判据静默失效（编排面直调恒「工具不可用」、"+
+						"变更类工具被判成只读 ⇒ 重试守卫放行）。请经判据面："+
+						"mcpclient.ToolNameMatches(暴露名, 裸名) / mcpclient.RawToolName(暴露名) / "+
+						"按 server 精确比较", o.Name),
+				})
+			case *ast.BasicLit:
+				if o.Kind != token.STRING {
+					return true
+				}
+				val := strings.Trim(o.Value, "`\"")
+				if val == "" || !rawNames[val] {
+					return true // 空串比较合法；非 MCP 工具名（平台自建工具）合法
+				}
+				rep.Violations = append(rep.Violations, Violation{
+					File: pf.rel,
+					Line: pf.fset.Position(bin.Pos()).Line,
+					Rule: RuleToolNameBare,
+					Msg: fmt.Sprintf("工具名判据把暴露名与 MCP 工具裸名 %q 直接比较——暴露名是 %q"+
+						"（server.裸名）⇒ 永不成立 ⇒ 判据静默失效。请经判据面："+
+						"mcpclient.ToolNameMatches / mcpclient.RawToolName / 按 server 精确比较",
+						val, val),
+				})
+			case *ast.CallExpr:
+				if isApprovedToolNameJudge(o) {
+					return true
+				}
+				rep.Violations = append(rep.Violations, Violation{
+					File: pf.rel,
+					Line: pf.fset.Position(bin.Pos()).Line,
+					Rule: RuleToolNameBare,
+					Msg: "工具名判据把暴露名与一个非判据面的调用结果直接比较——暴露名与裸名不可直接比。" +
+						"请经判据面：mcpclient.ToolNameMatches / mcpclient.RawToolName / 按 server 精确比较",
+				})
+			}
+			return true
+		})
+	}
+}
+
+// isToolNameExpr 表达式是否为「工具名表达式」。
+//
+// 两种形态：① `toolName(x)` 调用（runner 包的取名助手）；② `x.Info(...).Name`
+// 选择器（任何直接取 Info().Name 的写法）。
+func isToolNameExpr(e ast.Expr) bool {
+	switch v := e.(type) {
+	case *ast.CallExpr:
+		if id, ok := v.Fun.(*ast.Ident); ok && id.Name == "toolName" {
+			return true
+		}
+	case *ast.SelectorExpr:
+		if v.Sel.Name != "Name" {
+			return false
+		}
+		// x.Info(...).Name：选择器挂在调用结果上
+		if call, ok := v.X.(*ast.CallExpr); ok {
+			if sel, ok := call.Fun.(*ast.SelectorExpr); ok && sel.Sel.Name == "Info" {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// isApprovedToolNameJudge 调用是否为「工具名判据面」（经它比较即合法）。
+func isApprovedToolNameJudge(call *ast.CallExpr) bool {
+	switch fn := call.Fun.(type) {
+	case *ast.Ident:
+		return fn.Name == "toolIsRaw" || fn.Name == "ToolNameMatches" || fn.Name == "RawToolName"
+	case *ast.SelectorExpr:
+		return fn.Sel.Name == "ToolNameMatches" || fn.Sel.Name == "RawToolName"
+	}
+	return false
+}
+
+// manifestRawToolNames 平台内 MCP server 的**真实注册工具名**集合（裸名面）。
+//
+// 来源 = tools/catalog（server 清单）+ tools/manifest（进程内注册表，零子进程），
+// 与 packlint 的「实际工具面」同一手 ⇒ 不另立真相源。
+//
+// ⚠️ 平台自建工具（use_skill / script_validate / search_knowledge…）**不在**其中
+// ——它们没有 server 命名空间，暴露名即裸名 ⇒ 用字面量比较合法。
+func manifestRawToolNames() map[string]bool {
+	out := map[string]bool{}
+	for _, spec := range catalog.All() {
+		for _, t := range manifest.Tools(spec.Name) {
+			out[t.Name] = true
+		}
+	}
+	return out
 }

@@ -15,7 +15,6 @@ package markettool
 // 不损安装；对账由 hub CI 兜底。
 
 import (
-	"cmp"
 	"encoding/json"
 	"flag"
 	"fmt"
@@ -24,7 +23,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"slices"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -44,6 +43,12 @@ type hubIndexEntry struct {
 	Skills      int      `json:"skills"`  // 技能条目数（文件或目录）
 	Changes     int      `json:"changes"` // 变更块数
 	Chain       bool     `json:"chain"`   // 自带诊断链（chain.yaml）
+	// RequiresCredentials 包声明凭证类型清单（批601：市场卡片「需凭证」徽标数据面；
+	// 警告级声明，词表与 pack.yaml requires_credentials 同源）。
+	RequiresCredentials []string `json:"requires_credentials,omitempty"`
+	// UserConfig 包声明 user_config 项数（批601：市场卡片「可配置」徽标数据面；
+	// 0=未声明；声明合法性由 hub validator 与平台装载期双重把关，索引只计数）。
+	UserConfig int `json:"user_config,omitempty"`
 }
 
 // hubIndex index.json 顶层结构。
@@ -55,8 +60,8 @@ type hubIndex struct {
 
 const indexToolName = "bq-markettool index-gen"
 
-// readPackManifest 读 pack.yaml 的索引面字段（name/version/api_version/description；
-// requires_credentials 等扩展字段由 info 自行解析）。
+// readPackManifest 读 pack.yaml 的索引面字段（name/version/api_version/description +
+// 批601：requires_credentials 清单与 user_config 声明计数——市场卡片徽标数据面）。
 func readPackManifest(packDir string) (hubIndexEntry, error) {
 	raw, err := os.ReadFile(filepath.Join(packDir, "pack.yaml"))
 	if err != nil {
@@ -67,6 +72,10 @@ func readPackManifest(packDir string) (hubIndexEntry, error) {
 		Version     string `yaml:"version"`
 		APIVersion  int    `yaml:"api_version"`
 		Description string `yaml:"description"`
+		// RequiresCredentials 凭证类型清单（警告级声明，词表同 pack.yaml 原文）。
+		RequiresCredentials []string `yaml:"requires_credentials"`
+		// UserConfig 只计数不展开（声明合法性=hub validator 与平台装载期双重把关）。
+		UserConfig []map[string]any `yaml:"user_config"`
 	}
 	if err := yaml.Unmarshal(raw, &m); err != nil {
 		return hubIndexEntry{}, fmt.Errorf("pack.yaml 解析: %w", err)
@@ -76,6 +85,7 @@ func readPackManifest(packDir string) (hubIndexEntry, error) {
 	}
 	return hubIndexEntry{
 		Name: m.Name, Version: m.Version, APIVersion: m.APIVersion, Description: m.Description,
+		RequiresCredentials: m.RequiresCredentials, UserConfig: len(m.UserConfig),
 	}, nil
 }
 
@@ -154,9 +164,7 @@ func scanHubPacks(bundle string) ([]hubIndexEntry, []string) {
 			}
 		}
 	}
-	slices.SortFunc(entries, func(a, b hubIndexEntry) int {
-		return cmp.Compare(a.Name, b.Name)
-	})
+	sort.Slice(entries, func(i, j int) bool { return entries[i].Name < entries[j].Name })
 	return entries, notes
 }
 
@@ -180,7 +188,7 @@ func loadHubIndex(bundle string) (hubIndex, error) {
 func hubEntries(bundle string) ([]hubIndexEntry, error) {
 	idx, err := loadHubIndex(bundle)
 	if err != nil {
-		return nil, fmt.Errorf("hub 索引不可用: %w（确认 hub 仓根有 index.json，缺失时 hub 侧 `bq-markettool index-gen` 生成后提交）", err)
+		return nil, fmt.Errorf("%w: %w（确认 hub 仓根有 index.json，缺失时 hub 侧 `bq-markettool index-gen` 生成后提交）", ErrHubIndexUnavailable, err)
 	}
 	if len(idx.Packs) == 0 {
 		return nil, fmt.Errorf("hub 索引为空（hub 侧重跑 `bq-markettool index-gen` 后提交）")
@@ -223,9 +231,7 @@ func cmdIndexGen(args []string) error {
 	if len(idx.Packs) == 0 {
 		return fmt.Errorf("%s 下未发现任何包（缺 pack.yaml）", packsDir)
 	}
-	slices.SortFunc(idx.Packs, func(a, b hubIndexEntry) int {
-		return cmp.Compare(a.Name, b.Name)
-	})
+	sort.Slice(idx.Packs, func(i, j int) bool { return idx.Packs[i].Name < idx.Packs[j].Name })
 	out, err := json.MarshalIndent(idx, "", "  ")
 	if err != nil {
 		return err
@@ -589,9 +595,7 @@ func outdatedFromDest(dest string, remote map[string]hubIndexEntry) ([]outdatedR
 		row.Note, row.UpToDate = diffNote(localVer, re.Version, false)
 		rows = append(rows, row)
 	}
-	slices.SortFunc(rows, func(a, b outdatedRow) int {
-		return cmp.Compare(a.Plugin, b.Plugin)
-	})
+	sort.Slice(rows, func(i, j int) bool { return rows[i].Plugin < rows[j].Plugin })
 	return rows, nil
 }
 

@@ -304,6 +304,41 @@ func TestWaitHealthyTimesOutWithReport(t *testing.T) {
 	}
 }
 
+// TestWaitHealthyJoinsTrailingSlashBaseURL 基址带尾斜杠时，探针路径不得拼成
+// "//health"——双斜杠在网关/框架侧的处理并不一致（有的 404、有的 301，
+// 301 还会把探活变成重定向链）。
+//
+// 这是批次六百三十八把三处 `strings.TrimRight(baseURL,"/") + "/x"` 收编到
+// `pathx.JoinURL` 的承重用例：把 JoinURL 换回裸拼接，本用例立刻变红（服务端
+// 收到 "//health" 返回 404 → 验收不通过）。
+func TestWaitHealthyJoinsTrailingSlashBaseURL(t *testing.T) {
+	var paths []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		paths = append(paths, r.URL.Path)
+		switch r.URL.Path {
+		case "/health":
+			_, _ = w.Write([]byte(`{"status":"ok"}`))
+		case "/readyz":
+			_, _ = w.Write([]byte(`{"status":"ready"}`))
+		case "/metrics":
+			_, _ = w.Write([]byte("# HELP bianque_build_info 1\n"))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+
+	rep, err := WaitHealthy(context.Background(), srv.URL+"/", 5*time.Second)
+	if err != nil {
+		t.Fatalf("带尾斜杠基址应验收通过, err=%v report=%+v", err, rep)
+	}
+	for _, p := range paths {
+		if strings.Contains(p, "//") {
+			t.Fatalf("探针路径出现双斜杠: %v", paths)
+		}
+	}
+}
+
 // ── 计划（幂等）──
 
 func writeTemplates(t *testing.T, dir string) (string, string) {

@@ -1,0 +1,92 @@
+# 状态列写者单源声明（批次五百一十四）。
+#
+# 判据执行体：internal/tooling/writeowner（make write-owner-check，进 ci-verify）。
+# 扫描面：internal/ 下全部**非测试** .go 文件；写点 = GORM 的 Update / UpdateColumn /
+# Updates(map 字面量)，表来自 Model(&model.X{}) / Table("bq_x") 或函数内的变量绑定。
+#
+# 为什么这张表存在：会话/审批/告警/规则都有状态机，而「谁是合法写者」此前只有现状
+# 没有声明。写者一旦分散，状态被改坏时无法回答「哪个包有权改」——因为答案从未存在。
+#
+# 登记纪律（与 docs/VULN_ALLOWLIST.txt、docs/PKGCOV_NO_TEST.txt 同口径）：
+#   * 每条必须写 why（不带理由的登记会变成事实上的永久豁免）；
+#   * writers 是目录前缀（internal/repo 同时覆盖 internal/repo/xxx）；
+#   * 登记后若扫描一轮**一次可识别的写都没见到**，门禁直接判红——列名写错或写点
+#     全落在 AST 看不见的形态（裸 SQL / Updates 结构体 / Save）里，都必须显形。
+# 扫描面能力（批次五百一十七扩面；判据实现见 internal/tooling/writeowner）：可识别
+#   ① Model(&model.X{}) / Table("bq_x") 及其变量中转；
+#   ② Update / UpdateColumn 的列字面量、Updates(map 字面量)；
+#   ③ **局部 map 变量**——含后续 x["k"] = ... 的条件补键（取并集：判据问的是「谁**可能**
+#      写这一列」，任何一条分支写了就得登记）；
+#   ④ **列集合由「单 return map 字面量」的 helper 构造**（finalColumns 这类「列定义单源」
+#      写法：定义在 helper，写点在调用者）；
+#   ⑤ **行变量**（var 声明 / 形参 / := 三处推出的 model 类型）——`Model(&row)` 才能认表。
+#   另按 GORM 元数契约（Update/UpdateColumn 恰两参、Updates 一到两参）排除同名非 GORM 方法：
+#   四参的「Update」是别人的方法，把它算成「认不出表的盲区」是噪声，而盲区清单一旦有噪声
+#   就没人看了——那等于把盲区重新变成不可见。
+#
+# 剩余唯一盲区形态：非 GORM 的同名 Update 且元数也恰合 GORM 契约、接收者链上无 Model/Table。
+#   静态判据无法区分，只会出现在 --dump 的「盲区」行，需逐轮目视（有则连同该行一起审）。
+#
+# 快照列不在本清单扫描面（批次五百一十八明确）：本清单管**可被多次改写**的列（状态机的
+#   「谁有权改」）；只写一次的**诞生点快照列**（当前唯一实例：bq_session.policy_version）
+#   由「插入点唯一 + 无任何更新入口」保证单源，登记进来反而会因扫描面没有 Update 写点而
+#   判成死声明（假红）。若将来出现这类列的更新路径，须先把它当状态列登记再放行。
+
+version: 1
+
+owners:
+  - column: bq_session.status
+    writers: [internal/repo]
+    why: >-
+      会话状态机单点：model.SessionTransitions 白名单只拦「from→to 不合法」，不拦
+      「谁来改」。合法写者只有 repo 的 TransitionSessionStatus / ReopenTerminalSession /
+      FinalizeSession（后者把 status 与终报并进同一条 CAS UPDATE）。
+      写点全可见（批次五百一十七起）：FinalizeSession 经 map 变量写 status 曾是已知盲区，
+      现扫描器能解析「局部 map 变量 + 条件补键」与「列集合由单 return map 字面量的 helper
+      构造」两种形态，该处已在 --dump 里逐条点名。
+
+  - column: bq_approval.status
+    writers: [internal/repo]
+    why: >-
+      审批裁决必须能回答「谁改的状态」：状态迁移与 decided_by/decided_at 在 repo 同一
+      条 UPDATE 里落库（两处生产点各写文案的做法本仓已吃过亏）。服务层只做业务编排，
+      直写 status 会让 CAS 守卫与审计字段分家。
+
+  - column: bq_alert.status
+    writers: [internal/service/alert]
+    why: >-
+      告警认领是「received → creating → 会话」的抢占态，与唯一约束裁 winner 同处一个
+      事务面（resolveLoser / 接管路径都在 alert 服务内）。下沉到 repo 会让抢占语义
+      跨包拆成两半，故本列**有意**落在告警服务，而不是 repo。
+
+  - column: bq_case_step.status
+    writers: [internal/repo]
+    why: 环节状态是编排心脏的投影，写点必须在 repo 单点（engine 各簇只经 repo 更新）。
+
+  - column: bq_automation.status
+    writers: [internal/repo]
+    why: >-
+      规则状态（active/completed）此前有两个写者：repo 的 CompleteAutomationIfAnchor
+      与 automation 服务的复活路径直写。批次五百一十四把复活收口成
+      repo.SetAutomationStatus，本列恢复单源。
+
+  - column: bq_automation_run.status
+    writers: [internal/repo]
+    why: 运行历史的终态（success/failed_enqueue）与 Automation 的唯一约束同属一次写面。
+
+  - column: bq_eval_run.status
+    writers: [internal/repo]
+    why: 评测运行态由 repo 单点落库（评测器只回传结论，不碰库）。
+
+  - column: bq_memory_atom.status
+    writers: [internal/repo]
+    why: >-
+      事实卡状态机单点（批次五百一十六把双写债拆掉）：三条退役路径——原子更正
+      supersede / 人工作废 deprecate / needs_review 裁决——分别落在 repo 的
+      MarkMemoryAtomSuperseded、MarkMemoryAtomDeprecated、SetMemoryAtomStatus。
+      memstore 曾经自己写 `Updates(map{status, superseded_by})`，与 repo 的原子更正
+      逐字同构、实现分裂，批次五百一十四只能登记成「已知双写债」。收口后 memstore
+      只做命名空间守卫与内核形状映射，退役写一律委派 repo，连错误也由它翻译成内核的
+      store.ErrNotFound（不把宿主哨兵漏给内核）。
+      ⚠️ 写这一列时**必须写成字面量 map**：拼进变量会让 AST 判据认不出列，写点退回
+      盲区（本批踩过一次，--dump 的盲区行当场显形）。

@@ -4,14 +4,11 @@ package scheduler
 // 改派判据与评估模式提醒的纯函数契约。
 
 import (
+	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/intent"
 	"testing"
 
-	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
-	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/intent"
-
-	"github.com/yi-nology/agent-harness/eventbus"
-
 	"git.enjoye.top/enjoydream/bianque/internal/agents"
+	"github.com/yi-nology/goagent-kernel/eventbus"
 )
 
 // newInternalFixture 最小调度器（assessModeNote 只触及 Reg/Chains，无 DB/Runner 依赖）。
@@ -23,7 +20,7 @@ func newInternalFixture(t *testing.T) *Scheduler {
 		t.Fatal(err)
 	}
 	chain := "workflow/k8s-cluster-audit"
-	return New(contract.Deps{Reg: reg, Bus: eventbus.New(),
+	return New(Deps{Reg: reg, Bus: eventbus.New(),
 		Chains: map[string]*agents.ChainDef{chain: {Slug: chain}}})
 }
 
@@ -52,28 +49,28 @@ func TestAssessCueScan(t *testing.T) {
 
 func TestAssessNatureSlotAndStrength(t *testing.T) {
 	s, ok := intent.AssessNatureSlot("看看有没有办法把 gitlab 凭证配到平台")
-	if !ok || s.Value != contract.TaskNatureAssess || s.Source != "keyword" || s.Evidence != "有没有办法" {
+	if !ok || s.Value != TaskNatureAssess || s.Source != "keyword" || s.Evidence != "有没有办法" {
 		t.Fatalf("intent.AssessNatureSlot 词面槽位不符: %+v ok=%v", s, ok)
 	}
-	if !intent.AssessStrong(contract.Slots{contract.SlotTask: s}) {
+	if !intent.AssessStrong(Slots{SlotTask: s}) {
 		t.Fatal("强构式槽位应判 strong")
 	}
 	weak, _ := intent.AssessNatureSlot("这个该怎么弄")
-	if intent.AssessStrong(contract.Slots{contract.SlotTask: weak}) {
+	if intent.AssessStrong(Slots{SlotTask: weak}) {
 		t.Fatal("弱构式不得判 strong")
 	}
-	if !intent.AssessAny(contract.Slots{contract.SlotTask: weak}) {
+	if !intent.AssessAny(Slots{SlotTask: weak}) {
 		t.Fatal("弱构式应判 intent.AssessAny")
 	}
 	// 方案意图在场：评估改派让位（「能不能给个修复方案」归故障链）
-	plan := contract.Slots{contract.SlotTask: s, contract.SlotPlan: {Value: "true", Source: "keyword", Evidence: "修复方案"}}
+	plan := Slots{SlotTask: s, SlotPlan: {Value: "true", Source: "keyword", Evidence: "修复方案"}}
 	if intent.AssessStrong(plan) || intent.AssessAny(plan) {
 		t.Fatal("want_plan 在场不得改派评估流")
 	}
 }
 
 func TestLLMTaskSlotEnum(t *testing.T) {
-	if s, ok := intent.LLMTaskSlot(" assess "); !ok || s.Value != contract.TaskNatureAssess || s.Source != "llm" {
+	if s, ok := intent.LLMTaskSlot(" assess "); !ok || s.Value != TaskNatureAssess || s.Source != "llm" {
 		t.Fatalf("合法枚举应通过: %+v ok=%v", s, ok)
 	}
 	if _, ok := intent.LLMTaskSlot("diagnose"); ok {
@@ -82,20 +79,20 @@ func TestLLMTaskSlotEnum(t *testing.T) {
 }
 
 func TestAssessModeNoteScopes(t *testing.T) {
-	assess := contract.Slots{contract.SlotTask: {Value: contract.TaskNatureAssess, Source: "llm"}}
+	assess := Slots{SlotTask: {Value: TaskNatureAssess, Source: "llm"}}
 	cases := []struct {
 		name string
-		dec  contract.Decision
+		dec  Decision
 		want bool
 	}{
-		{"域专家+评估槽", contract.Decision{Target: "specialists/io-analysis", Slots: assess}, true},
-		{"clarify 不声明", contract.Decision{Target: "specialists/io-analysis", Action: "clarify", Slots: assess}, false},
-		{"generalist 自身不声明", contract.Decision{Target: contract.TargetGeneralist, Slots: assess}, false},
-		{"self 不声明", contract.Decision{Target: contract.TargetSelf, Slots: assess}, false},
-		{"故障链不声明", contract.Decision{Target: contract.TargetFault, Slots: assess}, false},
-		{"巡检不声明", contract.Decision{Target: contract.TargetPatrol, Slots: assess}, false},
-		{"链锚点不声明", contract.Decision{Target: "workflow/k8s-cluster-audit", Slots: assess}, false},
-		{"无评估槽不声明", contract.Decision{Target: "specialists/io-analysis"}, false},
+		{"域专家+评估槽", Decision{Target: "specialists/io-analysis", Slots: assess}, true},
+		{"clarify 不声明", Decision{Target: "specialists/io-analysis", Action: "clarify", Slots: assess}, false},
+		{"generalist 自身不声明", Decision{Target: TargetGeneralist, Slots: assess}, false},
+		{"self 不声明", Decision{Target: TargetSelf, Slots: assess}, false},
+		{"故障链不声明", Decision{Target: TargetFault, Slots: assess}, false},
+		{"巡检不声明", Decision{Target: TargetPatrol, Slots: assess}, false},
+		{"链锚点不声明", Decision{Target: "workflow/k8s-cluster-audit", Slots: assess}, false},
+		{"无评估槽不声明", Decision{Target: "specialists/io-analysis"}, false},
 	}
 	for _, c := range cases {
 		if got := newInternalFixture(t).Generalist().AssessModeNote(c.dec); (got != "") != c.want {

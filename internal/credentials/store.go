@@ -15,6 +15,7 @@ import (
 	"gorm.io/gorm"
 
 	"github.com/oagentkit/guardx/logredact"
+	"github.com/oekit/pkg/secretx"
 )
 
 // 实例级错误（handler 层据此映射 404/409/400；spec §10 错误语义）。
@@ -243,6 +244,98 @@ func (s *Store) RotateMasterKey(ctx context.Context, newKey *MasterKey) (rotated
 		rotated++
 	}
 	return rotated, failed, nil
+}
+
+// MigrateLegacyCiphertexts 把存量无版本前缀密文一次性重封为 v1 信封（批次 593）。
+//
+// 为什么在启动期做而不是 Open 里兼容：兼容分支会让「旧格式仍可用」永远成立，
+// 也就永远不会有人去迁；启动期一次性收敛后运行期只认 v1（Open 不再有 fallback）。
+// 幂等：已是 v1 的行跳过；失败行聚合报错（调用方应拒绝启动——fallback 移除后
+// 迁移不了的凭证就是不可读，静默带病启动比失败更坏）。
+func (s *Store) MigrateLegacyCiphertexts(ctx context.Context) (int, error) {
+	rows, err := s.List(ctx)
+	if err != nil {
+		return 0, err
+	}
+	migrated := 0
+	var failed []string
+	for i := range rows {
+		enc := rows[i].PayloadEnc
+		if enc == "" || strings.HasPrefix(enc, secretx.VersionV1+":") {
+			continue
+		}
+		pt, derr := s.key.openLegacy(rows[i].Name, rows[i].Type, enc)
+		if derr != nil {
+			failed = append(failed, rows[i].Name+"（解密失败: "+derr.Error()+"）")
+			continue
+		}
+		fields := map[string]string{}
+		if uerr := json.Unmarshal(pt, &fields); uerr != nil {
+			failed = append(failed, rows[i].Name+"（明文结构非法: "+uerr.Error()+"）")
+			continue
+		}
+		newEnc, serr := s.sealWith(s.key, rows[i].Name, rows[i].Type, fields)
+		if serr != nil {
+			failed = append(failed, rows[i].Name+"（重封失败: "+serr.Error()+"）")
+			continue
+		}
+		if uerr := s.db.WithContext(ctx).Model(&model.Credential{}).Where("id = ?", rows[i].ID).
+			Update("payload_enc", newEnc).Error; uerr != nil {
+			failed = append(failed, rows[i].Name+"（写库失败: "+uerr.Error()+"）")
+			continue
+		}
+		rows[i].PayloadEnc = newEnc
+		s.repairMasked(ctx, &rows[i]) // 旧掩码视图按新密文重算（批次 2026-10-23 自愈同款）
+		migrated++
+	}
+	if len(failed) > 0 {
+		return migrated, fmt.Errorf("旧密文迁移失败 %d 条：%s", len(failed), strings.Join(failed, "；"))
+	}
+	return migrated, nil
+}
+
+// MigrateLegacySettings 重封 bq_setting 前缀化密封行的旧密文（批600：593 迁移器的
+// 覆盖缺口——MigrateLegacyCiphertexts 只扫 bq_credential，而 llm.profile_key.* 档案
+// API Key 行同用主密钥密封；运行期 Open 删 fallback 后，无前缀密文在「模型链装配」
+// fail-closed（215 发版实弹崩点）。语义与 MigrateLegacyCiphertexts 同判据：
+// 无前缀 → openLegacy（补 v1: 前缀解）→ v1 重封 → 写回；失败行聚合报错
+// （调用方拒绝启动）；幂等：已是 v1 的行跳过。name/typ 与密封时同口径（llm/api_key）。
+func (s *Store) MigrateLegacySettings(ctx context.Context) (int, error) {
+	var rows []struct {
+		Key   string
+		Value string
+	}
+	if err := s.db.WithContext(ctx).Table("bq_setting").
+		Where("key LIKE ?", "llm.profile_key.%").Find(&rows).Error; err != nil {
+		return 0, err
+	}
+	migrated := 0
+	var failed []string
+	for _, r := range rows {
+		if r.Value == "" || strings.HasPrefix(r.Value, secretx.VersionV1+":") {
+			continue
+		}
+		pt, derr := s.key.openLegacy("llm", "api_key", r.Value)
+		if derr != nil {
+			failed = append(failed, r.Key+"（解密失败: "+derr.Error()+"）")
+			continue
+		}
+		sealed, serr := s.key.Seal("llm", "api_key", pt)
+		if serr != nil {
+			failed = append(failed, r.Key+"（重封失败: "+serr.Error()+"）")
+			continue
+		}
+		if uerr := s.db.WithContext(ctx).Table("bq_setting").
+			Where("key = ?", r.Key).Update("value", sealed).Error; uerr != nil {
+			failed = append(failed, r.Key+"（写库失败: "+uerr.Error()+"）")
+			continue
+		}
+		migrated++
+	}
+	if len(failed) > 0 {
+		return migrated, fmt.Errorf("设定行旧密文迁移失败 %d 条：%s", len(failed), strings.Join(failed, "；"))
+	}
+	return migrated, nil
 }
 
 // sealWith 指定密钥重封（掩码视图与密钥无关，不动）。

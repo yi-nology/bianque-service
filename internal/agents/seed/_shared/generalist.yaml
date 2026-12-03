@@ -6,8 +6,9 @@ status: active
 temperature: 0.3
 max_iterations: 10
 prompt_file: _shared/prompts/generalist.md
-# brainstorming 技能挂载（on_demand 清单+use_skill 决策式展开）：评估类诉求先分级
-# （探针/有界/架构级）是本专家的方法论底座——与 script-assistant 同款共享技能。
+# brainstorming 技能挂载（frontmatter mode=static：全文拼进系统提示，方法论底座
+# 恒在上下文，generalist 工具面无 use_skill 与之自洽）：评估类诉求先分级
+# （探针/有界/架构级）——与 script-assistant 同款共享技能。
 skills:
 - brainstorming
 # 只读工具面（双轨·通用轨铁律：永不持有可变更工具——白名单物理限制，不靠模型自觉）：
@@ -23,7 +24,7 @@ skills:
 # 无任何采集/执行/变更类工具。
 tools:
 - server: platform
-  allow: [search_knowledge, memory_search, web_search, http_query, dispatch_explore, dispatch_agent, ask_user, read_spill, run_program]
+  allow: [search_knowledge, memory_search, web_search, http_query, dispatch_explore, dispatch_agent, ask_user, read_spill, run_program, cron_create, cron_list, cron_update, cron_delete, cron_pause_self]
 # 无路由派发边（dispatch_allow=意图路由派发面，与 spawn 工具面正交——spawn 自由度由
 # spawnable_by 声明制约束在 Runner 笼子里，权限即拓扑）。
 dispatch_allow: []

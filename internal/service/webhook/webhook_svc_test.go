@@ -7,27 +7,25 @@ import (
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/hex"
-	"strings"
-	"testing"
-
 	content "git.enjoye.top/enjoydream/bianque/internal/service/content"
 	servicetest "git.enjoye.top/enjoydream/bianque/internal/service/servicetest"
-
-	"github.com/yi-nology/agent-harness/eventbus"
+	"strings"
+	"testing"
+	"time"
 
 	bianqueauth "git.enjoye.top/enjoydream/bianque/internal/auth"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
+	"github.com/yi-nology/goagent-kernel/eventbus"
+	"github.com/yi-nology/gopkg/eventsrc"
 
-	"github.com/glebarez/sqlite"
-	"gorm.io/gorm"
-	"gorm.io/gorm/logger"
-
-	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
 	llm "git.enjoye.top/enjoydream/bianque/internal/llm"
 	"git.enjoye.top/enjoydream/bianque/internal/service/identity"
 	"git.enjoye.top/enjoydream/bianque/internal/service/session"
+	"github.com/glebarez/sqlite"
+	"gorm.io/gorm"
+	"gorm.io/gorm/logger"
 )
 
 func newWhSvc(t *testing.T) (*WebhookSvc, *gorm.DB) {
@@ -40,11 +38,19 @@ func newWhSvc(t *testing.T) (*WebhookSvc, *gorm.DB) {
 		t.Fatalf("migrate: %v", err)
 	}
 	// scheduler+bus 最小装配（Create 尾部 PublishUserInput 留痕依赖；alert_svc_test 先例）。
-	sessions := session.NewSessionSvc(db, scheduler.New(contract.Deps{DB: db, Bus: eventbus.New()}), nil)
-	svc := NewWebhookSvc(db, sessions)
+	sessions := session.NewSessionSvc(db, scheduler.New(scheduler.Deps{DB: db, Bus: eventbus.New()}), nil)
+	// 假时钟注入：限频窗口按测试时钟判定（上游 Service 的窗口表无 Delete 面，
+	// 用例用「推进 1 分钟以上」代替旧实现的 svc.rl.Delete 清窗）。
+	svc := newWebhookSvc(db, sessions, eventsrc.WithClock(func() time.Time { return whTestNow }))
 	svc.SetTeams(identity.NewTeamSvc(db))
 	return svc, db
 }
+
+// whTestNow 包级测试时钟（用例通过 advanceWhClock 推进）。
+var whTestNow = time.Now()
+
+// advanceWhClock 推进测试时钟（跨过 1min 限频窗口）。
+func advanceWhClock(d time.Duration) { whTestNow = whTestNow.Add(d) }
 
 func mustSource(t *testing.T, svc *WebhookSvc, in WebhookSourceInput) *model.WebhookSource {
 	t.Helper()
@@ -184,8 +190,8 @@ func TestWebhookIngestPipeline(t *testing.T) {
 	}
 
 	// 正路径 ×2 → 第 3 次 429；过滤不命中 → filtered
-	svc.rlWindows = map[string]*srcWindow{} // 清窗
-	for i := range 2 {
+	advanceWhClock(time.Minute + time.Second) // 清窗
+	for i := 0; i < 2; i++ {
 		res, err := svc.Ingest(ctx, "ops", "Bearer "+secret, "", "", body)
 		if err != nil || !res.Accepted {
 			t.Fatalf("第 %d 次触发失败: %v %+v", i+1, err, res)
@@ -194,9 +200,7 @@ func TestWebhookIngestPipeline(t *testing.T) {
 	if _, err := svc.Ingest(ctx, "ops", "Bearer "+secret, "", "", body); err == nil {
 		t.Error("超限应 429")
 	}
-	svc.rlMu.Lock()
-	svc.rlWindows = map[string]*srcWindow{} // 清窗：filtered 判定在限频之后，防串扰
-	svc.rlMu.Unlock()
+	advanceWhClock(time.Minute + time.Second) // 清窗：filtered 判定在限频之后，防串扰
 	res, err := svc.Ingest(ctx, "ops", "Bearer "+secret, "", "", []byte(`{"level":"warn"}`))
 	if err != nil {
 		t.Fatalf("filtered 不应报错: %v", err)

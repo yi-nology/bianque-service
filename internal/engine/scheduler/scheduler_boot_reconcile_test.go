@@ -17,7 +17,6 @@ import (
 	"time"
 
 	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler"
-	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 )
 
@@ -117,7 +116,7 @@ func TestRecoverBootOrphansDisabledByNegativeGrace(t *testing.T) {
 	f := newFixture(t, 30*time.Second)
 	stale := bootOrphan(t, f, time.Hour)
 
-	s2 := scheduler.New(contract.Deps{DB: f.db, RecoverBootGrace: -time.Second})
+	s2 := scheduler.New(scheduler.Deps{DB: f.db, RecoverBootGrace: -time.Second})
 	if err := s2.RecoverBootOrphans(context.Background()); err != nil {
 		t.Fatal(err)
 	}

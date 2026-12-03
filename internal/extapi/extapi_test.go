@@ -11,6 +11,7 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"io/fs"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -21,14 +22,12 @@ import (
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
 
-	"github.com/yi-nology/agent-harness/eventbus"
-
 	"git.enjoye.top/enjoydream/bianque/internal/agents"
+	"git.enjoye.top/enjoydream/bianque/internal/engine/events"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler"
-	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
-	"git.enjoye.top/enjoydream/bianque/internal/service/chain"
-	"git.enjoye.top/enjoydream/bianque/internal/service/session"
+	"git.enjoye.top/enjoydream/bianque/internal/service"
+	"github.com/yi-nology/goagent-kernel/eventbus"
 )
 
 // chainSlug 测试链 slug（custom 形态：agents.ValidCustomChainSlug 认这个前缀）。
@@ -48,12 +47,12 @@ func newFixture(t *testing.T) (*Server, *gorm.DB) {
 		t.Fatal(err)
 	}
 	bus := eventbus.New()
-	sched := scheduler.New(contract.Deps{DB: db, Bus: bus,
+	sched := scheduler.New(scheduler.Deps{DB: db, Bus: bus,
 		Chains: map[string]*agents.ChainDef{
 			chainSlug: {Slug: chainSlug, Name: "测试链"},
 		}})
-	sessions := session.NewSessionSvc(db, sched, nil)
-	chains := chain.NewChainSvc(db, bus, sessions)
+	sessions := service.NewSessionSvc(db, sched, nil)
+	chains := service.NewChainSvc(db, bus, sessions)
 	if err := db.Create(&model.ChainTemplate{
 		ID: "tpl0000000000000000000000000001", Slug: chainSlug, Name: "测试链",
 		Spec: []byte("{}"), Enabled: true, CreatedBy: "admin",
@@ -100,6 +99,77 @@ func TestAuthThreeStates(t *testing.T) {
 	}
 	if rec := do(t, s, http.MethodGet, "/", "", ""); rec.Code != http.StatusOK {
 		t.Fatalf("演示页应免鉴权，得 %d", rec.Code)
+	}
+}
+
+// TestAssetsHavePublicRoutes ⭐ **结构性守卫**：assets 目录里的**每一个**静态件都必须
+// 有免鉴权路由（路由注册了没进白名单 ⇒ 401 ⇒ 挂件静默半残）。
+//
+// 为什么要有这道：挂件的样式表是 `<link>` 加载的（**不带 Authorization 头**）⇒
+// 漏登记 `/widget.css` 的表现是「挂件在外部页上无样式地裸奔」——不报错、不 500、
+// 只是个看起来很破的气泡。此前真的漏过（`/widget.css` 只注册了路由、没进白名单），
+// 而当时用例只钉了 `/widget.js` 与 `/` ⇒ 漏过去了。
+//
+// ⇒ 判据打在**「assets 目录的内容」**上（而不是手写白名单）：新增静态件忘了登记
+// ⇒ 这里红；删了白名单条目但文件还在 ⇒ 也红。
+func TestAssetsHavePublicRoutes(t *testing.T) {
+	s, _ := newFixture(t)
+	entries, err := fs.ReadDir(assetsFS(), "assets")
+	if err != nil {
+		t.Fatalf("读 assets 目录失败: %v", err)
+	}
+	if len(entries) == 0 {
+		t.Fatal("assets 目录为空（挂件静态件全丢）")
+	}
+	for _, e := range entries {
+		if e.IsDir() {
+			continue
+		}
+		route := assetsRouteOf(e.Name())
+		if route == "" {
+			t.Errorf("静态件 %s 没有可用路由（assetsRouteOf 返回空）", e.Name())
+			continue
+		}
+		if !publicPath(route) {
+			t.Errorf("静态件 %s 的路由 %s 未登记免鉴权 ⇒ 外部页加载它会 401", e.Name(), route)
+			continue
+		}
+		rec := do(t, s, http.MethodGet, route, "", "")
+		if rec.Code != http.StatusOK {
+			t.Errorf("静态件 %s 的路由 %s 无 token 应 200（免鉴权），得 %d（路由没注册？）",
+				e.Name(), route, rec.Code)
+		}
+	}
+}
+
+// TestPublicAssetPathsDerived 免鉴权清单必须与 assets 目录**同源**（派生而非手写）。
+//
+// 钉住「单一来源」这个结构：清单是派生的 ⇒ 新增静态件自动进白名单；
+// 反向验证（改坏会红）：把派生结果改成空清单 ⇒ publicPath 全 false ⇒
+// 上面的守卫立刻红（这说明守卫有牙，不是摆设）。
+func TestPublicAssetPathsDerived(t *testing.T) {
+	got := publicAssetPaths()
+	if len(got) == 0 {
+		t.Fatal("免鉴权清单为空（派生断了）")
+	}
+	seen := map[string]bool{}
+	for _, p := range got {
+		if seen[p] {
+			t.Errorf("免鉴权清单有重复项 %s", p)
+		}
+		seen[p] = true
+	}
+	// 必备三件（演示页 / 脚本 / 样式）——少一件即挂件半残。
+	for _, want := range []string{"/", "/widget.js", "/widget.css"} {
+		if !seen[want] {
+			t.Errorf("免鉴权清单缺 %s（派生漏了）", want)
+		}
+	}
+	// 数据面绝不能出现在免鉴权面。
+	for _, p := range []string{"/v1/workflows", "/v1/meta", "/v1/runs"} {
+		if publicPath(p) {
+			t.Errorf("数据面 %s 不该免鉴权", p)
+		}
 	}
 }
 
@@ -311,6 +381,158 @@ func TestEventsStreamCursor(t *testing.T) {
 	}
 }
 
+// TestEventsStreamReplayPaging 回放翻页取尽：单页 500 条不能截断长链
+// （2026-11-25 实弹：>500 条事件时 turn_ended 落在第二页之后，挂件永远「运行中」）。
+func TestEventsStreamReplayPaging(t *testing.T) {
+	s, db := newFixture(t)
+	rec := do(t, s, http.MethodPost, "/v1/runs", "tok-1", `{"workflow":"`+chainSlug+`","input":"x"}`)
+	var view RunView
+	_ = json.Unmarshal(rec.Body.Bytes(), &view)
+
+	const n = 620 // 跨两页（500+120）
+	rows := make([]model.Event, 0, n)
+	for i := 0; i < n; i++ {
+		rows = append(rows, model.Event{
+			SessionID: view.RunID, CaseID: view.CaseID, Type: eventbus.EventTextDelta, Level: "info",
+			Payload: []byte(`{"text":"e` + itoa(i) + `"}`),
+		})
+	}
+	if err := db.CreateInBatches(rows, 200).Error; err != nil {
+		t.Fatal(err)
+	}
+	// 终态事件放最后（第二页）：回放不全就看不到它。
+	if err := db.Create(&model.Event{SessionID: view.RunID, CaseID: view.CaseID, Type: eventbus.EventTurnEnded,
+		Level: "info", Payload: []byte(`{"status":"succeeded"}`)}).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	req, _ := http.NewRequestWithContext(ctx, http.MethodGet,
+		"/v1/runs/"+view.RunID+"/events?after=0", nil)
+	req.Header.Set("Authorization", "Bearer tok-1")
+	rec2 := httptest.NewRecorder()
+	s.Handler().ServeHTTP(rec2, req)
+	body := rec2.Body.String()
+	if !strings.Contains(body, `"e619"`) {
+		t.Fatalf("回放应取尽第二页（末条 e619），实际截断于 %d 字节", len(body))
+	}
+	if !strings.Contains(body, "turn_ended") {
+		t.Fatalf("回放应含终态 turn_ended（挂件靠它收尾），得 %q", body[len(body)-200:])
+	}
+}
+
+// TestEventsStreamBodyReport body=report：只放行最终报告增量，跳过各环节中间输出
+// （多环节链的 text_delta 是原始报告 JSON 片段，拼进挂件气泡=噪声）。
+// 批700 判据：报告四帧齐全、零 text_delta/tool_call 混入、缺省仍放行 text_delta。
+func TestEventsStreamBodyReport(t *testing.T) {
+	s, db := newFixture(t)
+	rec := do(t, s, http.MethodPost, "/v1/runs", "tok-1", `{"workflow":"`+chainSlug+`","input":"x"}`)
+	var view RunView
+	_ = json.Unmarshal(rec.Body.Bytes(), &view)
+
+	for _, ev := range []struct {
+		typ     string
+		payload string
+	}{
+		{eventbus.EventTurnStarted, `{}`},
+		{eventbus.EventTextDelta, `{"text":"中间段"}`},
+		{eventbus.EventTextDelta, `{"text":"中间段2"}`},
+		{eventbus.EventToolCall, `{"tool":"secret-tool"}`},
+		{eventbus.EventReportDelta, `{"text":"终稿段"}`},
+		{eventbus.EventStepFinished, `{"agent":"a","status":"succeeded"}`},
+		{eventbus.EventTurnEnded, `{"status":"succeeded"}`},
+	} {
+		if err := db.Create(&model.Event{SessionID: view.RunID, CaseID: view.CaseID, Type: ev.typ,
+			Level: "info", Payload: []byte(ev.payload)}).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// stream 拉一次事件流（query 原样拼在 events 端点后），返回 SSE 全文。
+	stream := func(t *testing.T, query string) string {
+		t.Helper()
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		req, _ := http.NewRequestWithContext(ctx, http.MethodGet,
+			"/v1/runs/"+view.RunID+"/events?"+query, nil)
+		req.Header.Set("Authorization", "Bearer tok-1")
+		rec := httptest.NewRecorder()
+		s.Handler().ServeHTTP(rec, req)
+		return rec.Body.String()
+	}
+
+	// body=report：报告四帧齐全，过程帧（text_delta/tool_call）零混入。
+	body := stream(t, "body=report&after=0")
+	for _, typ := range []string{
+		eventbus.EventTurnStarted, eventbus.EventReportDelta,
+		eventbus.EventStepFinished, eventbus.EventTurnEnded,
+	} {
+		if n := strings.Count(body, "event: "+typ+"\n"); n != 1 {
+			t.Fatalf("body=report 应恰好一帧 %s，得 %d 帧：%q", typ, n, body)
+		}
+	}
+	if strings.Contains(body, "中间段") {
+		t.Fatalf("body=report 不应回放中间 text_delta，得 %q", body)
+	}
+	if strings.Contains(body, "tool_call") {
+		t.Fatalf("body=report 不应回放 tool_call（工具原始输出不外放），得 %q", body)
+	}
+	if n := strings.Count(body, "event: "+eventbus.EventTextDelta+"\n"); n != 0 {
+		t.Fatalf("body=report 不应外放 text_delta 帧（类型级断言），得 %d 帧：%q", n, body)
+	}
+	if !strings.Contains(body, "终稿段") {
+		t.Fatalf("body=report 应回放 report_delta，得 %q", body)
+	}
+
+	// 缺省（无 body 参数）：text_delta 照常放行（既有挂件形态零回归）。
+	body = stream(t, "after=0")
+	if !strings.Contains(body, "中间段") {
+		t.Fatalf("缺省形态应放行 text_delta（中间段），得 %q", body)
+	}
+}
+
+// TestToFrameMatchesExtAPIGate 闸放行集==switch 覆盖集对齐表：AllowExtAPIFrame
+// 放行的类型 toFrame 必须出帧，拦下的必须返回 nil（reportOnly 两形态都验）。
+// 漂移方向（批C2 评审钉死）：主 API 无 switch、按白名单泛化透传 ⇒ 单源加帧而
+// toFrame 的 switch 未跟时，表现为 extapi **静默丢帧**（fail-closed，switch
+// fall-through return nil）而主 API 照常出帧——不是空字段帧外放。
+func TestToFrameMatchesExtAPIGate(t *testing.T) {
+	types := []string{
+		// 闸放行面：报告四帧 + 缺省形态的 text_delta。
+		eventbus.EventTurnStarted, eventbus.EventReportDelta,
+		eventbus.EventStepFinished, eventbus.EventTurnEnded,
+		eventbus.EventTextDelta,
+		// 闸拦下面（抽样：过程帧 + 旁路留痕帧）。
+		eventbus.EventToolCall, eventbus.EventToolResult,
+		eventbus.EventReasoningDelta, eventbus.EventStepStarted,
+		eventbus.EventLLMUsage, eventbus.EventReportValidated,
+	}
+	for _, typ := range types {
+		for _, reportOnly := range []bool{true, false} {
+			gate := events.AllowExtAPIFrame(typ, reportOnly)
+			frame := toFrame(eventbus.Event{Type: typ}, reportOnly)
+			if gate != (frame != nil) {
+				t.Fatalf("闸/switch 漂移：%s reportOnly=%v AllowExtAPIFrame=%v 但 toFrame 出帧=%v",
+					typ, reportOnly, gate, frame != nil)
+			}
+		}
+	}
+}
+
+// itoa 测试用十进制（避免额外 import strconv 与业务 import 争名）。
+func itoa(n int) string {
+	if n == 0 {
+		return "0"
+	}
+	var b []byte
+	for n > 0 {
+		b = append([]byte{byte('0' + n%10)}, b...)
+		n /= 10
+	}
+	return string(b)
+}
+
 // TestCORSAllowedOrigins CORS：缺省不放行（跨源=浏览器拦）；显式登记才发头；预检 204。
 func TestCORSAllowedOrigins(t *testing.T) {
 	s, _ := newFixture(t)
@@ -374,5 +596,47 @@ func TestMachineIdentityQuotaExempt(t *testing.T) {
 	}
 	if got := model.SessionPriorityFor(machineCreator()); got != model.SessionPriorityHuman {
 		t.Fatalf("外部接入面按人工交互档抢派（同步客户端等回复），得 %d", got)
+	}
+}
+
+// TestDemoInlineScriptParseable ⭐ 演示页的**内联脚本**必须真的能被浏览器解析。
+//
+// 为什么要有这道：HTML 的 script 块按「第一个字面量 </script>」结束 ⇒ 脚本里写
+// `"</script>"`（哪怕在字符串里）会把 JS **截断**，浏览器随后报
+// `Uncaught SyntaxError` ⇒ **页面看着完全正常（HTML 是静态的），但所有交互都死了**
+// （按钮点了没反应、字段不填、工作流清单永远空白）。
+// ⇒ 这个失效形态极隐蔽：没有任何 HTTP 错误、没有 5xx，只有「点了没反应」。
+//
+// 判据：内联脚本体内**不得出现字面量 `</script`**（正确写法是 `<\/script>`，
+// JS 语义相同但 HTML 解析器看不见）。
+func TestDemoInlineScriptParseable(t *testing.T) {
+	b, err := assets.ReadFile("assets/demo.html")
+	if err != nil {
+		t.Fatalf("读演示页失败: %v", err)
+	}
+	html := string(b)
+	const openTag = "<script>"
+	const closeTag = "</script>"
+	start := strings.Index(html, openTag)
+	if start < 0 {
+		t.Fatal("演示页没有内联脚本块")
+	}
+	start += len(openTag)
+	end := strings.Index(html[start:], closeTag)
+	if end < 0 {
+		t.Fatal("演示页的内联脚本没有闭合")
+	}
+	inline := html[start : start+end]
+	if strings.Contains(inline, closeTag) {
+		t.Fatal("内联脚本体内出现字面量 </script> ⇒ 浏览器会提前闭合脚本块（整页 JS 语法错误、交互全死）")
+	}
+	// 反向自查：闭合标签必须真的只有一个（多一个说明 HTML 层面就已错位）。
+	if n := strings.Count(html, closeTag); n != 1 {
+		t.Fatalf("演示页的 </script> 数量 = %d（应为 1；多出来的说明脚本块被字面量提前闭合了）", n)
+	}
+	// 片段模板必须给出**闭合**的 script 标签（否则接入方复制过去是残标签）。
+	// Go 的反引号原始字符串里 `\` 是字面量一个反斜杠 ⇒ 这里写 `<\/script>`。
+	if !strings.Contains(inline, `<\/script>`) {
+		t.Error("片段模板未使用转义写法 <\\/script>（JS 里等价，HTML 解析器安全）")
 	}
 }

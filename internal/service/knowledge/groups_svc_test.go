@@ -248,3 +248,32 @@ func TestPromoteCaseRejectsPathTraversal(t *testing.T) {
 		t.Fatalf("绝对路径应被消毒成基名: %s", res2.Path)
 	}
 }
+
+// TestListDocsPackSource 包知识来源派生：packs/<pack>/ 下的文档标 Source=pack，
+// 且不参与案例组（组键来自案例标题格式）。
+func TestListDocsPackSource(t *testing.T) {
+	dir := t.TempDir()
+	p := filepath.Join(dir, "packs", "kylin-insight", "a.md")
+	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(p, []byte("# KylinInsight 指标\n\n正文\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	docs := ListDocs(dir)
+	var found *DocEntry
+	for i := range docs {
+		if docs[i].Path == "packs/kylin-insight/a.md" {
+			found = &docs[i]
+		}
+	}
+	if found == nil {
+		t.Fatalf("未列出包知识: %+v", docs)
+	}
+	if found.Source != "pack" || found.Pack != "kylin-insight" {
+		t.Fatalf("来源派生错误: %+v", found)
+	}
+	if found.Group != "" {
+		t.Fatalf("包知识不应有案例组键: %q", found.Group)
+	}
+}

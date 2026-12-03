@@ -12,18 +12,19 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"gorm.io/gorm"
 	"strings"
 	"time"
 
 	"github.com/cloudwego/eino/components/tool"
 	"github.com/cloudwego/eino/schema"
 
+	"git.enjoye.top/enjoydream/bianque/internal/agents"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
-
-	"github.com/yi-nology/agent-harness/protocol"
 
 	"git.enjoye.top/enjoydream/bianque/internal/engine/runner"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
+	"github.com/yi-nology/goagent-kernel/protocol"
 )
 
 // approvedTimeoutSeconds ask-ops 变更通道的单命令预算（工具侧钳制 5-600 同源；
@@ -48,6 +49,8 @@ type approvedExecTool struct {
 	tokens     []string
 	timeoutSec int
 	next       int
+	// gate mint 凭据一次性核销闸（M1d 派发站；nil=旧形态不核销——测试桩兼容）。
+	gate contract.ApprovalGate
 }
 
 // approvedResult askops runApprovedPayload 形态（工具侧裸 dict；错误形态 {"error":...}）。
@@ -92,6 +95,23 @@ func (a *approvedExecTool) InvokableRun(ctx context.Context, args string, _ ...t
 	}
 	tok := a.tokens[a.next]
 	a.next++
+	if tok == "" {
+		// 部分放行（批736）：未放行步骤确定性跳过——成功形态携带 skipped 标记，
+		// 执行器循环继续（RealRun evidence 如实标注；不经 LLM 判断、不落目标机）。
+		return synthShellOK("[skipped] 该步骤未被本次审批放行（部分放行模式），未执行", 0), nil
+	}
+	// mint 凭据一次性核销（M1d 派发站闸）：表层持久（bq_exec_nonce），跨重启/
+	// 跨副本有效——工具侧进程内 nonce 为第二层。false = 重放或凭据不可信，
+	// 确定性拒绝派发（不触达目标机）。
+	if a.gate != nil {
+		ok, rerr := a.gate.RedeemExecNonce(ctx, a.host, a.approvalID, in.Command, tok)
+		if rerr != nil {
+			return "", rerr
+		}
+		if !ok {
+			return synthShellErr("INVALID_TOKEN", "执行凭据已被核销（重放拒绝），未执行"), nil
+		}
+	}
 	call, _ := json.Marshal(map[string]any{
 		"host": a.host, "command": in.Command,
 		"approval_id": a.approvalID, "token": tok,
@@ -101,7 +121,7 @@ func (a *approvedExecTool) InvokableRun(ctx context.Context, args string, _ ...t
 	if err != nil {
 		return "", err
 	}
-	return translateApprovedResult(protocol.UnwrapMCPText(raw)), nil
+	return translateApprovedResult(raw), nil
 }
 
 // Info eino BaseTool 契约：委托底层 ask-ops 工具的元信息（名字/描述透传，审计与
@@ -159,6 +179,29 @@ func firstLineOf(s string) string {
 	return s
 }
 
+// approvedStepsFromRow 读审批行的部分放行步骤集（批736）：返回 nil=行缺失/
+// 空串/解析失败=全量放行（与 plan.approvedStepFilter 同口径 fail-open）。
+func approvedStepsFromRow(ctx context.Context, db *gorm.DB, approvalID string) map[int]bool {
+	if db == nil {
+		return nil
+	}
+	var row struct{ ApprovedSteps string }
+	if err := db.WithContext(ctx).Table("bq_approval").
+		Select("approved_steps").Where("approval_id = ?", approvalID).
+		Scan(&row).Error; err != nil || row.ApprovedSteps == "" {
+		return nil
+	}
+	var seqs []int
+	if err := json.Unmarshal([]byte(row.ApprovedSteps), &seqs); err != nil || len(seqs) == 0 {
+		return nil
+	}
+	allow := make(map[int]bool, len(seqs))
+	for _, n := range seqs {
+		allow[n] = true
+	}
+	return allow
+}
+
 // buildExecutor 受审执行器（批次九十四）：每步一张执行凭据（cmd_hash 绑定该步命令
 // 原文），approve-what-you-execute 由工具侧强制。
 func (v *Verifier) BuildExecutor(ctx context.Context, sess *model.Session, approvalID string, plan *protocol.Report) (tool.InvokableTool, string, error) {
@@ -166,6 +209,12 @@ func (v *Verifier) BuildExecutor(ctx context.Context, sess *model.Session, appro
 		return nil, "", fmt.Errorf("方案为空或无执行建议")
 	}
 	steps := plan.Recommendation.Steps.Std()
+	// mcp_tool 变更块：平台代调包声明写工具（不再走 ask-ops 命令通道）。
+	if ref := plan.Recommendation.ChangeRef; ref != "" {
+		if def, ok := v.Deps().Reg.Change(ref); ok && def.Kind == agents.ChangeKindMCPTool {
+			return v.buildMCPExecutor(ctx, sess, approvalID, plan, def)
+		}
+	}
 	askTool, terr := v.Flow().ToolsForServer(ctx, "ask-ops", []string{"run_approved_command"})
 	if terr != nil {
 		return nil, "", fmt.Errorf("ask-ops run_approved_command 未装配（受审执行唯一通道，无凭据旁路；检查 ask-ops 包装与 server 配置）: %w", terr)
@@ -175,7 +224,15 @@ func (v *Verifier) BuildExecutor(ctx context.Context, sess *model.Session, appro
 		return nil, "", fmt.Errorf("ask-ops run_approved_command 不是可调用工具")
 	}
 	toks := make([]string, 0, len(steps))
-	for _, st := range steps {
+	// 部分放行（批736）：审批行声明了步骤子集 ⇒ 只为放行步签发凭据，未放行位
+	// 留空 ⇒ InvokableRun 对空凭据位返回确定性 SKIPPED 成功形态（执行器循环
+	// 跳过继续，不经 LLM 判断）。空集=全量放行，行为与既往逐字一致。
+	allow := approvedStepsFromRow(ctx, v.Deps().DB, approvalID)
+	for i, st := range steps {
+		if len(allow) > 0 && !allow[i+1] {
+			toks = append(toks, "") // 未放行位：SKIPPED 占位（见 InvokableRun）
+			continue
+		}
 		tok, merr := v.Deps().Gate.MintExecToken(ctx, approvalID, sess.Host, []string{st})
 		if merr != nil {
 			return nil, "", fmt.Errorf("执行凭据签发失败: %w", merr)
@@ -183,9 +240,102 @@ func (v *Verifier) BuildExecutor(ctx context.Context, sess *model.Session, appro
 		toks = append(toks, tok)
 	}
 	sec := approvedTimeoutSeconds(contract.ExecTimeout(v.Deps()))
-	base := &approvedExecTool{ask: at, approvalID: approvalID, host: sess.Host, tokens: toks, timeoutSec: sec}
+	base := &approvedExecTool{ask: at, approvalID: approvalID, host: sess.Host, tokens: toks, timeoutSec: sec, gate: v.Deps().Gate}
 	return runner.WithTimeoutFor(max(contract.ExecTimeout(v.Deps()), time.Duration(sec+30)*time.Second), base),
 		"ask-ops/run_approved_command", nil
+}
+
+// buildMCPExecutor mcp_tool 变更块执行器：平台代调包声明写工具。
+//
+// 安全语义与命令通道对齐：审批后的步骤原文（`mcp:<server>/<tool> <json>`）在
+// InvokableRun 里逐字比对（approve-what-you-execute），不接受执行期改写；工具名/
+// 固定参数由变更块渲染产生，LLM 无法替换。执行凭据不发给 MCP server（它只认
+// Bearer/业务鉴权），审批决策本身是平台侧的门。
+func (v *Verifier) buildMCPExecutor(ctx context.Context, _ *model.Session, approvalID string,
+	plan *protocol.Report, def *agents.ChangeDef) (tool.InvokableTool, string, error) {
+	steps := plan.Recommendation.Steps.Std()
+	if len(steps) != 1 {
+		return nil, "", fmt.Errorf("mcp_tool 变更块只允许单步动作（实际 %d 步）", len(steps))
+	}
+	step := strings.TrimSpace(steps[0])
+	server, toolName, _, err := parseMCPAction(step)
+	if err != nil {
+		return nil, "", fmt.Errorf("mcp_tool 动作非法: %w", err)
+	}
+	if server != def.Server || toolName != def.Tool {
+		return nil, "", fmt.Errorf("mcp_tool 动作 %s/%s 与变更块声明 %s/%s 不一致", server, toolName, def.Server, def.Tool)
+	}
+	bt, terr := v.Flow().ToolsForServer(ctx, def.Server, []string{def.Tool})
+	if terr != nil {
+		return nil, "", fmt.Errorf("MCP 写工具 %s/%s 未装配（检查 server 激活与包工具面）: %w", def.Server, def.Tool, terr)
+	}
+	it, ok := bt.(tool.InvokableTool)
+	if !ok {
+		return nil, "", fmt.Errorf("MCP 写工具 %s/%s 不是可调用工具", def.Server, def.Tool)
+	}
+	v.Logf("受审 MCP 工具执行: approval=%s change=%s tool=%s/%s", approvalID, def.Slug, def.Server, def.Tool)
+	timeout := contract.ExecTimeout(v.Deps())
+	if timeout <= 0 {
+		timeout = 120 * time.Second
+	}
+	return runner.WithTimeoutFor(timeout, &approvedMCPTool{
+		inner: it, approvalID: approvalID, server: def.Server, tool: def.Tool, step: step,
+	}), "mcp:" + def.Server + "/" + def.Tool, nil
+}
+
+// approvedMCPTool 把 RealRun 的 {"host","command"} 调用适配成 MCP 工具调用。
+type approvedMCPTool struct {
+	inner      tool.InvokableTool
+	approvalID string
+	server     string
+	tool       string
+	step       string
+}
+
+func (a *approvedMCPTool) Info(ctx context.Context) (*schema.ToolInfo, error) {
+	return a.inner.Info(ctx)
+}
+
+func (a *approvedMCPTool) InvokableRun(ctx context.Context, args string, _ ...tool.Option) (string, error) {
+	var in struct {
+		Command string `json:"command"`
+	}
+	if err := json.Unmarshal([]byte(args), &in); err != nil {
+		return synthShellErr("INVALID_PARAMS", "受审 MCP 执行参数解析失败: "+err.Error()), nil
+	}
+	if strings.TrimSpace(in.Command) != a.step {
+		return synthShellErr("PLAN_MISMATCH", "执行动作与审批方案不一致（approve-what-you-execute）"), nil
+	}
+	server, toolName, payload, err := parseMCPAction(a.step)
+	if err != nil || server != a.server || toolName != a.tool {
+		return synthShellErr("INVALID_ACTION", "审批动作与 MCP 工具声明不一致"), nil
+	}
+	raw, rerr := a.inner.InvokableRun(ctx, payload)
+	if rerr != nil {
+		return synthShellErr("MCP_TOOL_ERROR", rerr.Error()), nil
+	}
+	return synthShellOK(raw, 0), nil
+}
+
+// parseMCPAction 解析 `mcp:<server>/<tool> <json>`。
+func parseMCPAction(step string) (server, toolName, payload string, err error) {
+	rest, ok := strings.CutPrefix(strings.TrimSpace(step), "mcp:")
+	if !ok {
+		return "", "", "", fmt.Errorf("动作不是 mcp: 前缀")
+	}
+	target, payload, ok := strings.Cut(rest, " ")
+	if !ok || strings.TrimSpace(payload) == "" {
+		return "", "", "", fmt.Errorf("动作缺参数 JSON")
+	}
+	server, toolName, ok = strings.Cut(target, "/")
+	if !ok || strings.TrimSpace(server) == "" || strings.TrimSpace(toolName) == "" {
+		return "", "", "", fmt.Errorf("动作缺 server/tool")
+	}
+	var probe map[string]any
+	if json.Unmarshal([]byte(payload), &probe) != nil {
+		return "", "", "", fmt.Errorf("动作参数不是 JSON 对象")
+	}
+	return server, toolName, payload, nil
 }
 
 // applyCuratedChange 编目处方渲染（批次九十四）：报告 change_ref+params →

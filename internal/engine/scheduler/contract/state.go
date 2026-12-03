@@ -5,10 +5,9 @@ import (
 
 	"gorm.io/gorm"
 
-	"github.com/yi-nology/agent-harness/protocol"
-
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
+	"github.com/yi-nology/goagent-kernel/protocol"
 )
 
 // StepCall runAgentStep 的静态调用参数束（stickyFailover 改派重入同参换 slug 用）。
@@ -45,6 +44,12 @@ type ChainRunState struct {
 	// resumeRow=锚点行（首个只读节点成功时才落库，崩溃后保留供同链同输入重跑复用）。
 	Resume    map[string]*repo.ChainResumeNode
 	ResumeRow *model.ChainResume
+
+	// PathPrefix 子链嵌套命名空间（M4-C）：子链内节点的事件 path/node_id、续跑键、
+	// 产物键 = 前缀 + node_id（如 "sub1/"）——避免子链节点 id 与父图同名互相踩。
+	PathPrefix string
+	// ChainStack 当前嵌套栈（含本链 slug；运行期环/深度守卫用）。
+	ChainStack []string
 
 	// Graph 图模型模式（spec 2026-10-22 §5.1）：true ⇒ 本运行的 path 段即 node_id
 	// （事件、续跑锚点、画布节点 id 同一口径；v2 树模型的 path 是层级路径）。

@@ -34,6 +34,16 @@ import (
 // OnModelBreakerOpen 模型熔断打开观测钩子（main 装配到日志+metrics；nil=静默）。
 var OnModelBreakerOpen func(modelName, lastErr string)
 
+// OnModelBreakerTransition 熔断**状态迁移**观测钩子（批次五百八十二，吃
+// concurrency v0.38.0 的 WithBreakerStateChangeHandler 红利，concurrency#351 上游已收）：
+// from/to ∈ closed|open|half-open，每次真实迁移恰一次、同步回调、from==to 不触发。
+//
+// 与 OnModelBreakerOpen 的分工：后者是「闭合→打开」的**业务告警**面（带 lastErr，
+// 供日志取证）；本钩子是**全三态**的观测面——半开探测失败重开、探测成功闭合都可见，
+// 而这两态此前在本仓不可观测。钩子在熔断内核的**状态机锁内**执行 ⇒ 实现只许做轻量
+// 记录（计数/投递），不得反向调用同一个 breaker（死锁）、不得阻塞。
+var OnModelBreakerTransition func(modelName, from, to string)
+
 // breakerState 跨派生共享的熔断状态（Breaker 自身并发安全；OnOpen 的
 // wasOpen/openedNow 判定对由本锁串行化——并行子步下避免熔断打开事件双发）。
 type breakerState struct {
@@ -61,6 +71,14 @@ func newBreakerState(name string, trip int, cooldown time.Duration) *breakerStat
 	if cooldown > 0 {
 		opts = append(opts, breaker.WithCooldown(cooldown))
 	}
+	// 状态迁移钩子（批次五百八十二）：内核在状态机锁内逐次真实迁移回调一次
+	// （from==to 不触发），宿主无需轮询 State() 判转移。回调里只读包级变量 +
+	// 打点，不碰本 breaker（上游硬警告：反向调用会自锁死）。
+	opts = append(opts, breaker.WithBreakerStateChangeHandler(func(name string, from, to breaker.State) {
+		if OnModelBreakerTransition != nil {
+			OnModelBreakerTransition(name, from.String(), to.String())
+		}
+	}))
 	// NewBreaker 而非 GetBreaker：后者按 name 全局共享，会让同名模型的多个装饰器
 	// 串成同一熔断状态；本装饰器的状态归属是「每个 BreakerModel 一份、派生共享」。
 	s.br = breaker.NewBreaker(name, opts...)

@@ -13,16 +13,45 @@ func TestSealOpenRoundtrip(t *testing.T) {
 	if err != nil {
 		t.Fatalf("加载失败: %v", err)
 	}
-	enc, err := k.Seal("kylin-39", "ssh", []byte(`{"address":"10.0.0.1"}`))
+	enc, err := k.Seal("host-01", "ssh", []byte(`{"address":"10.0.0.1"}`))
 	if err != nil {
 		t.Fatalf("Seal: %v", err)
 	}
 	if strings.Contains(enc, "10.0.0.1") {
 		t.Fatal("密文泄露明文")
 	}
-	pt, err := k.Open("kylin-39", "ssh", enc)
+	pt, err := k.Open("host-01", "ssh", enc)
 	if err != nil || string(pt) != `{"address":"10.0.0.1"}` {
 		t.Fatalf("Open: %v %s", err, pt)
+	}
+}
+
+// TestLegacyCiphertextRequiresMigration 旧无前缀密文不再走运行期 Open（批次 593）：
+// 迁移由 Store.MigrateLegacyCiphertexts 一次性完成；openLegacy 仅供迁移路径。
+func TestLegacyCiphertextRequiresMigration(t *testing.T) {
+	k, err := LoadMasterKey("", t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	enc, err := k.Seal("host-01", "ssh", []byte("legacy-secret"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(enc, "v1:") {
+		t.Fatalf("新密文应带版本前缀（主密钥轮换识别位）: %q", enc)
+	}
+	legacy := strings.TrimPrefix(enc, "v1:")
+	// 运行期读路径只认 v1：旧格式必须由启动期迁移收敛，不能在 Open 里静默兼容。
+	if _, err := k.Open("host-01", "ssh", legacy); err == nil {
+		t.Fatal("运行期 Open 不应再接受旧无前缀密文（须启动期迁移）")
+	}
+	// 迁移路径仍能解旧格式（载荷同构），且 AAD 绑定同样生效。
+	pt, err := k.openLegacy("host-01", "ssh", legacy)
+	if err != nil || string(pt) != "legacy-secret" {
+		t.Fatalf("迁移路径应可解旧密文: %v %q", err, pt)
+	}
+	if _, err := k.openLegacy("other", "ssh", legacy); err == nil {
+		t.Fatal("旧密文换名后不应解开")
 	}
 }
 

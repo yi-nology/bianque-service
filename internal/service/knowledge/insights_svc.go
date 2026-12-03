@@ -27,10 +27,10 @@
 package knowledge
 
 import (
-	"cmp"
 	"context"
 	"encoding/json"
-	"slices"
+	"git.enjoye.top/enjoydream/bianque/internal/mcpclient"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -174,7 +174,10 @@ func normalizeToolEvents(evs []model.Event) []toolEvent {
 		if err := json.Unmarshal(ev.Payload, &p); err != nil {
 			continue // payload 非法：非本面事件/历史脏数据，跳过（不影响其他行）
 		}
-		if p.Tool != SearchToolName {
+		// ⭐ 兼容带 server 命名空间的暴露名（mcpkit v0.9.0：事件面落的是
+		// "knowledge-base.search_knowledge" 这类全名）——只认裸名会让检索
+		// 统计**静默变空**（事件照收、那一条永远匹配不上）。
+		if !mcpclient.ToolNameMatches(p.Tool, SearchToolName) {
 			continue // 只认检索工具（web_search 等不混入检索统计）
 		}
 		step := "-"
@@ -277,27 +280,27 @@ func aggregateSearchEvents(evs []model.Event, days int) *Insights {
 	for doc, n := range docHits {
 		out.DocHeat = append(out.DocHeat, DocHeat{Doc: doc, Hits: n, LastAt: fmtTime(docLast[doc])})
 	}
-	slices.SortFunc(out.DocHeat, func(a, b DocHeat) int {
-		if a.Hits != b.Hits {
-			return cmp.Compare(b.Hits, a.Hits)
+	sort.Slice(out.DocHeat, func(i, j int) bool {
+		if out.DocHeat[i].Hits != out.DocHeat[j].Hits {
+			return out.DocHeat[i].Hits > out.DocHeat[j].Hits
 		}
-		return cmp.Compare(a.Doc, b.Doc)
+		return out.DocHeat[i].Doc < out.DocHeat[j].Doc
 	})
 
 	for q, n := range zeroQ {
 		out.ZeroHitQueries = append(out.ZeroHitQueries, ZeroHitQuery{Query: q, Count: n, LastAt: fmtTime(zeroLast[q])})
 	}
-	slices.SortFunc(out.ZeroHitQueries, func(a, b ZeroHitQuery) int {
-		if a.Count != b.Count {
-			return cmp.Compare(b.Count, a.Count)
+	sort.Slice(out.ZeroHitQueries, func(i, j int) bool {
+		if out.ZeroHitQueries[i].Count != out.ZeroHitQueries[j].Count {
+			return out.ZeroHitQueries[i].Count > out.ZeroHitQueries[j].Count
 		}
-		return cmp.Compare(a.Query, b.Query)
+		return out.ZeroHitQueries[i].Query < out.ZeroHitQueries[j].Query
 	})
 
 	for wk, n := range weekCalls {
 		out.Trend = append(out.Trend, TrendPoint{Week: wk, Calls: n, ZeroHits: weekZero[wk]})
 	}
-	slices.SortFunc(out.Trend, func(a, b TrendPoint) int { return cmp.Compare(a.Week, b.Week) })
+	sort.Slice(out.Trend, func(i, j int) bool { return out.Trend[i].Week < out.Trend[j].Week })
 
 	return out
 }
@@ -386,7 +389,7 @@ func parseDocRefs(results string) []string {
 	)
 	var out []string
 	seen := map[string]bool{}
-	for _, line := range strings.Split(results, "\n") {
+	for line := range strings.SplitSeq(results, "\n") {
 		line = strings.TrimSpace(line)
 		if !strings.HasPrefix(line, openMark) {
 			continue

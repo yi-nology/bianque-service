@@ -3,19 +3,17 @@ package clarify
 import (
 	"context"
 	"encoding/json"
+	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
 	"strings"
 
-	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
-
-	clarify "github.com/oagentkit/agent/clarify"
 	routerkit "github.com/oagentkit/agent/router"
 	"gorm.io/gorm"
 
-	"github.com/yi-nology/agent-harness/eventbus"
-
+	"git.enjoye.top/enjoydream/bianque/internal/agents"
 	"git.enjoye.top/enjoydream/bianque/internal/metrics"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
+	"github.com/yi-nology/goagent-kernel/eventbus"
 )
 
 // 路由决策段（自 scheduler.go 迁出，批次二十九分段提取）：healthcheck 确定性入口 /
@@ -96,18 +94,18 @@ func (cl *Clarifier) RouteInput(ctx context.Context, db *gorm.DB, sess *model.Se
 			if !cl.TargetResolver().MaybeTargetClarify(ctx, db, &dec, sess, input, lowerInput) {
 				// 标准化反问（输入标准化层）：词表槽位 vague 且走向决策点时把路由改写为反问
 				//（下一轮 @term: 前缀确定性衔接）。
-				cl.maybeTermClarify(&dec, suppress, lowerInput, auto)
+				cl.maybeTermClarify(ctx, &dec, suppress, lowerInput, auto)
 			}
 		} else {
 			cl.TargetResolver().MaybeTargetMigrate(ctx, db, &dec, sess, lowerInput, history)
-			cl.maybeTermClarify(&dec, suppress, lowerInput, auto)
+			cl.maybeTermClarify(ctx, &dec, suppress, lowerInput, auto)
 		}
 		// 自主压缩交互（批次一百六十一）：机器身份首轮的消歧反问自动消解——按规则声明序
 		// 取首选插拔可用分支直派，压缩依据全量进 Reason/Trace（对标 ZCode「自主运行压缩
 		// 交互环节」：带假设继续跑，事后可审）。须在 updatePinned 之前——消解落点即锚点
 		// 回写依据（机器告警会话首轮自动粘到实际处理专家）。
 		if auto && dec.Action == "clarify" {
-			dec = cl.autoResolveClarify(dec)
+			dec = cl.autoResolveClarify(ctx, dec)
 		}
 		// 记忆先读（批次一百六十一）：机器首轮全链未命中（self/空）时沿用同主机经验
 		// 路由（显式开关缺省关）。同样先于 updatePinned——接管落点即锚点依据。
@@ -218,7 +216,7 @@ func (cl *Clarifier) resolveClarifyPending(ctx context.Context, db *gorm.DB, ses
 	switch ps.Kind {
 	case contract.PendingTerm:
 		dec = cl.Dispatcher().ClassifyFor(ctx, sess, input, history)
-		var entry *clarify.Entry
+		var entry *agents.TermEntry
 		if reg := cl.Deps().Reg; reg != nil {
 			entry, _ = termEntryByWord(reg.Routing(), ps.Word)
 		}
@@ -232,7 +230,7 @@ func (cl *Clarifier) resolveClarifyPending(ctx context.Context, db *gorm.DB, ses
 				// 挂起前对完整请求的原决策点。
 				if dec.Target == contract.TargetSelf || dec.Target == "" || dec.Source == "semantic" {
 					contract.DemoteClarifyWinners(&dec) // 语义胜者随恢复降级（与 contract.PendingTarget 恢复分支同纪律）
-					cl.restoreTermDecisionPoint(&dec, ps.Orig, ps.Plan)
+					cl.restoreTermDecisionPoint(ctx, &dec, ps.Orig, ps.Plan)
 				} else {
 					contract.DemoteClarifyWinners(&dec)
 				}
@@ -268,7 +266,7 @@ func (cl *Clarifier) resolveClarifyPending(ctx context.Context, db *gorm.DB, ses
 			// 恢复条件含语义层豁免（2026-10-04 假 embedding 事件）：回答文本的弱相似度
 			// 命中（Source=semantic）不构成「答案自带有效路由」——否则重选路丢掉挂起前
 			// 的硬规则/词面决策点（负载执行修复→rootcause 单步直派实弹）。
-			if (dec.Target == contract.TargetSelf || dec.Target == "" || dec.Source == "semantic") && ps.Orig != "" && ps.Orig != contract.TargetSelf && cl.Deps().Plug.Enabled(ps.Orig) {
+			if (dec.Target == contract.TargetSelf || dec.Target == "" || dec.Source == "semantic") && ps.Orig != "" && ps.Orig != contract.TargetSelf && contract.ExpertEnabled(ctx, cl.Deps(), ps.Orig) {
 				contract.DemoteClarifyWinners(&dec)
 				dec.Target = ps.Orig
 				dec.Priority = "P1"
@@ -303,7 +301,7 @@ func (cl *Clarifier) resolveClarifyPending(ctx context.Context, db *gorm.DB, ses
 			// 的故障链/巡检类，none-scope 诉求天然够不着）或胜者恰是被打断的原专家
 			// 之外的 P4+ 无工具组装面（report-assistant 泛化陷阱）。词面/LLM 强命中
 			// 的其他域专家（用户真换了话题）不拦——恢复条件只兜「错域」不抢「改派」。
-			if ps.Orig != "" && ps.Orig != contract.TargetSelf && cl.Deps().Plug.Enabled(ps.Orig) &&
+			if ps.Orig != "" && ps.Orig != contract.TargetSelf && contract.ExpertEnabled(ctx, cl.Deps(), ps.Orig) &&
 				cl.TargetResolver().NoneScopeTarget(ps.Orig) && cl.TargetResolver().TargetEscapeMistarget(dec.Target, ps.Orig) {
 				contract.DemoteClarifyWinners(&dec)
 				dec.Target = ps.Orig
@@ -321,7 +319,7 @@ func (cl *Clarifier) resolveClarifyPending(ctx context.Context, db *gorm.DB, ses
 			metrics.ObserveIntentClarify("resolved")
 			// 插拔兜底闸（spec §4）：clarify 衔接绕过 Classify 决策链，挂起期间专家被禁
 			// 时不得直派——转引导话术，插拔语义对旁路同样成立。
-			if !cl.Deps().Plug.Enabled(slug) {
+			if !contract.ExpertEnabled(ctx, cl.Deps(), slug) {
 				dec = contract.Decision{Priority: "P5", Target: contract.TargetSelf, Source: "clarify",
 					Reason:   "澄清目标已停用",
 					Question: "您此前澄清指向的「" + slug + "」专家已停用，请重新描述问题或联系管理员启用。",

@@ -3,9 +3,10 @@ package guardcheck
 import (
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"testing"
+
+	"git.enjoye.top/enjoydream/bianque/internal/tooling/repolayout"
 )
 
 // writeFile 写文件（建目录）。
@@ -29,13 +30,22 @@ func fixtureRepo(t *testing.T) string {
 		t.Fatalf("定位真实仓根失败: %v", err)
 	}
 	root := t.TempDir()
-	for _, rel := range []string{"main.go", "internal/tooling/tooling.go"} {
-		data, err := os.ReadFile(filepath.Join(real, rel))
-		if err != nil {
-			t.Fatalf("读 %s 失败: %v", rel, err)
-		}
-		writeFile(t, root, rel, string(data))
+	// 入口位置单源（仓根 main.go 或 cmd/bianque/main.go）；夹具统一落回仓根 main.go。
+	mainSrc, err := repolayout.MainGo(real)
+	if err != nil {
+		t.Fatalf("定位真实 CLI 入口失败: %v", err)
 	}
+	data, err := os.ReadFile(mainSrc)
+	if err != nil {
+		t.Fatalf("读 %s 失败: %v", mainSrc, err)
+	}
+	writeFile(t, root, "main.go", string(data))
+	toolingSrc := filepath.Join(real, "internal", "tooling", "tooling.go")
+	tdata, err := os.ReadFile(toolingSrc)
+	if err != nil {
+		t.Fatalf("读 %s 失败: %v", toolingSrc, err)
+	}
+	writeFile(t, root, "internal/tooling/tooling.go", string(tdata))
 	writeFile(t, root, "docs/OPS_RUNBOOK.md", "# 运维手册\n\n```bash\nbianque migrate status\nbianque tool archcheck\n```\n")
 	return root
 }
@@ -50,7 +60,12 @@ func rulesOf(rep Report) []string {
 }
 
 func hasRule(rep Report, rule string) bool {
-	return slices.Contains(rulesOf(rep), rule)
+	for _, r := range rulesOf(rep) {
+		if r == rule {
+			return true
+		}
+	}
+	return false
 }
 
 // TestSharedMutexInjectionDetected 互斥锁当形参注入 ⇒ 红。

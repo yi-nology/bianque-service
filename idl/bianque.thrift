@@ -38,6 +38,12 @@ include "artifact.thrift"
 include "team.thrift"
 include "eval.thrift"
 include "brain.thrift"
+include "workspace.thrift"
+include "asset.thrift"
+include "assetscope.thrift"
+include "requirement.thrift"
+include "runner.thrift"
+include "rsi.thrift"
 
 service BianqueAPI {
     // ── 身份面（spec 2026-09-21-identity-isolation-accesslog）──
@@ -124,24 +130,31 @@ service BianqueAPI {
     // 源读权限即可（CanView），产出归属操作者
     session.CreateSessionView ForkSession(1: session.ForkSessionReq req) (api.post="/api/v1/sessions/:session_id/fork")
 
-    // 会话列表（最近 20 条）
-    session.ListSessionsView ListSessions() (api.get="/api/v1/sessions")
+    // 会话列表（批B1：keyset 分页，游标=base64url(rfc3339nano|id)，序=updated_at DESC,id DESC；
+    // limit 缺省 50 上限 200。响应形状破坏性变更 {sessions}→{items, next_cursor}，前端 B3 同窗适配）
+    session.ListSessionsView ListSessions(1: session.ListSessionsReq req) (api.get="/api/v1/sessions")
 
     // 创建会话（报障/巡检入口）
     session.CreateSessionView CreateSession(1: session.CreateSessionReq req) (api.post="/api/v1/sessions")
 
-    // 会话详情（含环节树）
+    // 会话详情（含环节树；批B4：裸 Query view=full|summary 档位，空=完整档，非法 400+REQ_INVALID）
     session.SessionDetailView GetSession(1: session.GetSessionEventsReq req) (api.get="/api/v1/sessions/:session_id")
+    session.SessionSnapshotView GetSessionSnapshot(1: session.GetSessionEventsReq req) (api.get="/api/v1/sessions/:session_id/snapshot")
 
     // 注入输入（多轮续跑；终态会话可重新触发）
     session.InjectInputView InjectInput(1: session.InjectInputReq req) (api.post="/api/v1/sessions/:session_id/input")
 
-    // 事件流（SSE 流式——handler 体手写，不经生成 resp 序列化）
+    // 事件流（SSE 流式——handler 体手写，不经生成 resp 序列化）。JSON 回填模式 format=json；
+    // 批B4：before/after 互斥（同传 400+PAGINATION_INVALID_COMBINATION），limit/before
+    // 非法 400+REQ_INVALID（详见 session.GetSessionEventsReq 注记）
     common.EmptyResp GetSessionEvents(1: session.GetSessionEventsReq req) (api.get="/api/v1/sessions/:session_id/events")
 
     // 取消会话（created/running/waiting_approval → cancelled 终态；running 为协作式取消；
     // 他副本编排中时 accepted=true 受理，控制事件异步生效——P2-1）
     session.CancelSessionView CancelSession(1: session.CancelSessionReq req) (api.post="/api/v1/sessions/:session_id/cancel")
+
+    // 打开会话即落已读游标（批六四八未读标记）：幂等 upsert；权限=会话读权限。
+    session.MarkSessionReadView MarkSessionRead(1: session.GetSessionEventsReq req) (api.post="/api/v1/sessions/:session_id/read")
 
     // 会话标题重命名（任意状态；首条输入事件原文不动）
     common.EmptyResp RenameSession(1: session.RenameSessionReq req) (api.post="/api/v1/sessions/:session_id/rename")
@@ -209,6 +222,9 @@ service BianqueAPI {
     // 挂/摘团队（批次二百四十前端面；属主或 admin，非 admin 须本队成员；团队日配额在服务层）
     session.SetSessionTeamView SetSessionTeam(1: session.SetSessionTeamReq req) (api.post="/api/v1/sessions/:session_id/team")
 
+    // 节点级重跑（M3-C3，kernel#561）：仅终态会话；reopen=级联后继、force=仅目标。
+    session.RerunNodeView RerunSessionNode(1: session.RerunNodeReq req) (api.post="/api/v1/sessions/:session_id/rerun-node")
+
     // 诊断质量反馈（批次四十七，对标 ZCode feedback 现场预填；匿名可提交，creator
     // 取请求身份）
     feedback.CreateFeedbackView CreateFeedback(1: feedback.CreateFeedbackReq req) (api.post="/api/v1/sessions/:session_id/feedback")
@@ -222,7 +238,8 @@ service BianqueAPI {
     // 审批单列表（跨会话审批中心；status 过滤 + 分页）
     approval.ApprovalListView ListApprovals(1: approval.ListApprovalsReq req) (api.get="/api/v1/approvals")
 
-    // 平台总览聚合（控制台仪表盘；单面聚合失败降级不 500）
+    // 平台总览聚合（控制台仪表盘；单面聚合失败降级不 500）。days query 聚合窗口档位
+    // 7|14|30（批B4：缺省 7，非法 400+REQ_INVALID，不再静默回落）
     overview.OverviewView GetOverview() (api.get="/api/v1/overview")
 
     // 总览实时活动流（SSE 直写；handler 体手写，不经生成 resp 序列化）。
@@ -275,14 +292,32 @@ service BianqueAPI {
     // 案例提升为手册（批次四百四十九 A3）：复制案例到 knowledge 根成手册（脚手架剥除由服务端做）
     knowledge.KnowledgeDocPromoteView PromoteKnowledgeDoc(1: knowledge.KnowledgeDocPromoteReq req) (api.post="/api/v1/knowledge/doc/promote")
 
+    // 知识审核流（M5-D）：提交候选（任意登录用户；同路径 pending/approved 幂等返回既有行）
+    knowledge.KnowledgeReviewView SubmitKnowledgeReview(1: knowledge.KnowledgeReviewSubmitReq req) (api.post="/api/v1/knowledge/reviews")
+
+    // 知识审核流列表（admin；status 空=全部，created_at 降序，limit 缺省 50/上限 200）
+    knowledge.KnowledgeReviewListView ListKnowledgeReviews(1: knowledge.KnowledgeReviewListReq req) (api.get="/api/v1/knowledge/reviews")
+
+    // 知识审核流详情（admin；含待写回全文——列表不载荷全文）
+    knowledge.KnowledgeReviewDetailView GetKnowledgeReview(1: knowledge.KnowledgeReviewQueryReq req) (api.get="/api/v1/knowledge/review")
+
+    // 批准（admin；写盘+索引+状态收敛；同名文件已存在=409）
+    knowledge.KnowledgeReviewView ApproveKnowledgeReview(1: knowledge.KnowledgeReviewDecisionReq req) (api.post="/api/v1/knowledge/review/approve")
+
+    // 驳回（admin；理由必填——驳回无因等于静默丢弃；不触碰知识目录）
+    knowledge.KnowledgeReviewView RejectKnowledgeReview(1: knowledge.KnowledgeReviewDecisionReq req) (api.post="/api/v1/knowledge/review/reject")
+
     // 审批决策（L4 需 confirm_phrase 两次）
     approval.DecideView Decide(1: approval.DecideReq req) (api.post="/api/v1/approvals/:approval_id/decide")
 
-    // 案例报告（Markdown 直出——custom handler 体）
+    // 案例报告（Markdown 直出——custom handler 体；批B4：裸 Query view=full|summary，非法 400+REQ_INVALID）
     string GetCaseReport(1: session.GetCaseReportReq req) (api.get="/api/v1/cases/:case_id/report")
 
     // 目标机连通性预检（创建会话前；经 ask-ops MCP probe_host，继承 ssh config 别名/跳板语义）
     session.HostProbeView ProbeHost(1: session.HostProbeReq req) (api.get="/api/v1/hosts/probe")
+
+    // 主机/集群建议（表单下拉数据源：历史会话目标 + 记忆锚点 + SSH 凭证实例，登录即可读）
+    session.HostSuggestView HostSuggest() (api.get="/api/v1/hosts/suggest")
 
     // 专家名册（平台化：领域包元数据+路由元数据+启停态+锁标记）
     expert.ListExpertsView ListExperts() (api.get="/api/v1/experts")
@@ -317,6 +352,17 @@ service BianqueAPI {
 
     // 技能新建（写 experts/<pack>/skills/<name>/SKILL.md + 热生效；重名/目录冲突 409）
     skill.CreateSkillView CreateSkill(1: skill.CreateSkillReq req) (api.post="/api/v1/skills")
+
+    // ── 一句话创建资产（批次四百六十三）──
+    // 统一草稿口：一句自然语言 → 四类资产（skill/expert/pack/chain）的草稿，**不落盘**；
+    // 落盘走各类型自己的创建接口（skills/experts/packs/chains），人确认后才落地。
+    asset.AssetNlDraftView NlAssetDraft(1: asset.AssetNlDraftReq req) (api.post="/api/v1/assets/nl-draft")
+
+    // 专家新建（写 experts/<pack>/<dir>/agent.yaml + prompt.md + 热生效；重名/目录冲突 409）
+    expert.CreateExpertView CreateExpert(1: expert.CreateExpertReq req) (api.post="/api/v1/experts")
+
+    // 领域包新建（写 experts/<name>/pack.yaml + CHANGELOG.md + 热生效；目录冲突 409）
+    asset.CreatePackView CreatePack(1: asset.CreatePackReq req) (api.post="/api/v1/packs")
 
     // MCP 工具底座清单（配置+授予关系推导工具列+运行时启停态）
     mcp.ListMcpView ListMcp() (api.get="/api/v1/mcp")
@@ -406,7 +452,40 @@ service BianqueAPI {
     // ⇒ 回滚可再回滚。
     plugin.PluginOpView RollbackPlugin(1: plugin.PluginNameReq req) (api.post="/api/v1/plugins/:name/rollback")
 
-    // 市场浏览（mirror index.json；无 mirror 部署返回空列表）
+    // 市场浏览（批598 A 段：hub index.json 目录源 × 本机登记态合并视图；
+    // hub 取件失败 500 带原因——降级假空列表会把「市场不可用」伪装成「市场是空的」）
+    plugin.ListMarketView ListMarket() (api.get="/api/v1/market/plugins")
+
+    // 市场按名安装（批598 A 段：hub 包备 staging → 复用 Install 原子管线；TOFU 指纹+
+    // 缺前提即拒+破坏性授权即拒——披露闭环与手工 bundle 安装同一套，前端复用）
+    plugin.PluginOpView InstallMarketPlugin(1: plugin.MarketInstallReq req) (api.post="/api/v1/market/plugins/:name/install")
+
+    // 市场在线升级（批599 A：hub 取新版 → 复用 Upgrade 原子管线——旧版进 _trash 可
+    // 回滚、保留启停组合/安装时间、reload 失败自动还原；api_version 门禁/缺前提/
+    // 破坏性授权闸门与手工升级同一套。未登记包拒绝指路 install；未知市场包 404、
+    // hub 不可达 502、其余 400——同安装先例）
+    plugin.PluginOpView UpgradeMarketPlugin(1: plugin.MarketUpgradeReq req) (api.post="/api/v1/market/plugins/:name/upgrade")
+
+    // 读包用户配置（批598E：打码回显——sensitive→__redacted__，bool/number 字符串化；
+    // 附 schema 声明面与 required 缺失判定；未登记包 404）
+    plugin.PluginUserConfigView GetPluginUserConfig(1: plugin.PluginNameReq req) (api.get="/api/v1/plugins/:name/user-config")
+
+    // 写包用户配置（批598E：values 全字符串化传输，服务端按 schema.type 解析回 typed；
+    // 整份替换——required 缺席/置空=拒绝，未知键=拒绝；审计 plugin.config_set 只记键名）
+    plugin.PluginOpView SetPluginUserConfig(1: plugin.SetPluginUserConfigReq req) (api.post="/api/v1/plugins/:name/user-config")
+
+    // ── 用户资产作用域（批次六百二十六：按用户启停插件）──
+    // 我的可用面：四类资产 × 状态（全局启停/管理员天花板/本人开关/锁定位/最终可用）。
+    assetscope.AssetSurfaceView GetMyAssetSurface() (api.get="/api/v1/me/asset-surface")
+
+    // 我的插件开关（整层全量替换的禁用集；只做减法，不能越权打开管理员关掉的东西）
+    assetscope.AssetSurfaceView SetMyAssetScope(1: assetscope.SetAssetScopeReq req) (api.post="/api/v1/me/asset-scope")
+
+    // 指定用户的可用面（admin：天花板编辑器读面）
+    assetscope.AssetSurfaceView GetUserAssetSurface(1: assetscope.UserAssetScopeReq req) (api.get="/api/v1/users/:username/asset-surface")
+
+    // 指定用户的天花板写入（admin；整层全量替换的禁用集）
+    assetscope.AssetSurfaceView SetUserAssetScope(1: assetscope.SetUserAssetScopeReq req) (api.post="/api/v1/users/:username/asset-scope")
 
     // ─── 自动化（spec 2026-09-11-automation）───
     // 规则名册（新建在前）
@@ -478,8 +557,18 @@ service BianqueAPI {
     // 自然语言草稿：工作流编排生成（LLM 产 YAML→ValidateSpec 全量校验不落库；ok 走 DAG 编辑器预填人工审阅）
     chain.ChainNlDraftView NlChainDraft(1: chain.ChainNlDraftReq req) (api.post="/api/v1/chains/nl-draft")
 
+    // 工作流版本（M4-B，spec §6.1）：草稿只写修订行；发布/回滚切换运行时读取面。
+    chain.ChainVersionsView GetChainVersions(1: chain.ChainVersionsReq req) (api.get="/api/v1/chains/:chain_id/versions")
+    chain.ChainRevisionView SaveChainDraft(1: chain.ChainSaveDraftReq req) (api.post="/api/v1/chains/:chain_id/draft")
+    chain.ChainVersionsView PublishChain(1: chain.ChainPublishReq req) (api.post="/api/v1/chains/:chain_id/publish")
+    chain.ChainVersionsView RollbackChain(1: chain.ChainRollbackReq req) (api.post="/api/v1/chains/:chain_id/rollback")
+
     // 变量键表（批次四百二十一）：下游可引用的产出键权威表（后端单一事实源导出，控制台消费）
     chain.ChainVarKeysView GetChainVarKeys() (api.get="/api/v1/chains/var-keys")
+
+    // 存量体检（批次四百六十八）：已启用但引用了**未注册专家**的链（包被停用/专家下线 ⇒
+    // 该链运行期派发被 Guard 拒，not_allowed）。此前此类状态零告警、只有运行期才爆。
+    chain.StaleChainImpactsView ListStaleChainImpacts() (api.get="/api/v1/chains/stale-impacts")
 
     // 会话沉淀草稿（批次二百零三，spec 2026-10-07-promotion-channel-generalexec §2）：诊断会话环节序列确定性抽取成链草稿（LLM 零参与），复用 nl-draft 草稿确认制
     chain.ChainPromoteDraftView PromoteChainDraft(1: chain.ChainPromoteDraftReq req) (api.post="/api/v1/chains/promote-draft")
@@ -587,6 +676,19 @@ service BianqueAPI {
     // 版本下载（体直写例外：裸流+Content-Disposition；归属随会话 CanView；?version=N 缺省最新）
     common.EmptyResp DownloadArtifact(1: artifact.DownloadArtifactReq req) (api.get="/api/v1/artifacts/:artifact_id")
 
+    // 控制台工作区面（批次四百五十五，spec docs/CONSOLE_WORKBENCH_DESIGN.md §7）：
+    // 目标主机目录列举（只读；能力词 console.workspace；目标主机取自会话）
+    workspace.ListWorkspaceFilesView ListWorkspaceFiles(1: workspace.ListWorkspaceFilesReq req) (api.get="/api/v1/sessions/:session_id/workspace/files")
+
+    // 目标主机文件读取（只读；内容上限服务端钳制，超限截断并显式标注）
+    workspace.ReadWorkspaceFileView ReadWorkspaceFile(1: workspace.ReadWorkspaceFileReq req) (api.get="/api/v1/sessions/:session_id/workspace/file")
+
+    // 目标主机文件改动列表（阶段六：改前内容由 terminalx 落盘归档，旧内容不进 LLM 上下文）
+    workspace.ListWorkspaceChangesView ListWorkspaceChanges(1: workspace.ListWorkspaceChangesReq req) (api.get="/api/v1/sessions/:session_id/workspace/changes")
+
+    // 读某条改动的改前内容（ref 服务端校验，防目录穿越）
+    workspace.ReadWorkspaceChangeView ReadWorkspaceChange(1: workspace.ReadWorkspaceChangeReq req) (api.get="/api/v1/sessions/:session_id/workspace/change")
+
     // ─── 模型策略+用量报表（批次八十七，spec docs/COMPETENCE_UPLIFT_SPEC.md §6）───
     // 角色模型策略（admin；换装守门的允许集编选）
     settings.GetModelPoliciesView GetModelPolicies() (api.get="/api/v1/model-policies")
@@ -595,6 +697,9 @@ service BianqueAPI {
 
     // 用量/成本报表（admin；按日/按创建者/按模型，?days=7 钳 1~90）
     overview.UsageReportView GetUsageReport(1: overview.GetUsageReportReq req) (api.get="/api/v1/overview/usage-report")
+
+    // 效能报表（M5-B1）：成功率/运行数/人工决策/Token 按日周月分桶（admin 平台面）。
+    overview.EfficiencyReportView GetEfficiencyReport(1: overview.GetEfficiencyReportReq req) (api.get="/api/v1/overview/efficiency")
 
     // ─── 工单双向取单管理面（批次一百零二，G8 闭环末段；全部 admin）───
     ticket.TicketSourceList ListTicketSources() (api.get="/api/v1/ticket-sources")
@@ -619,4 +724,47 @@ service BianqueAPI {
 
     // 病灶链 AI 叙述（LLM 润色，服务端提取链节；CanView 读语义；无链=空 narrative）
     brain.BrainNarrativeView GetBrainNarrative(1: brain.GetBrainNarrativeReq req) (api.get="/api/v1/sessions/:session_id/brain-narrative")
+
+    // ─── 需求域（M1b，spec 2026-12-02-loopforge-full-lifecycle §4.1）───
+    // 手动通道（Web）：登录态；自动通道（webhook/ticket/im）为服务端摄取钩子，无 wire 面。
+    // keyset 分页镜像批B1：?cursor=&limit=（缺省 50 钳 1..200；坏游标 400）。
+    requirement.RequirementList ListRequirements() (api.get="/api/v1/requirements")
+
+    requirement.RequirementBoard GetRequirementBoard() (api.get="/api/v1/requirements/board")
+
+    requirement.RequirementView GetRequirement(1: requirement.GetRequirementReq req) (api.get="/api/v1/requirements/:requirement_id")
+
+    requirement.RequirementActionView CreateRequirement(1: requirement.CreateRequirementReq req) (api.post="/api/v1/requirements")
+
+    requirement.RequirementActionView UpdateRequirement(1: requirement.UpdateRequirementReq req) (api.post="/api/v1/requirements/:requirement_id/update")
+
+    requirement.RequirementActionView DeliverRequirement(1: requirement.GetRequirementReq req) (api.post="/api/v1/requirements/:requirement_id/deliver")
+
+    requirement.RequirementActionView LinkRequirement(1: requirement.LinkRequirementReq req) (api.post="/api/v1/requirements/:requirement_id/link")
+
+    requirement.RequirementActionView UnlinkRequirement(1: requirement.UnlinkRequirementReq req) (api.post="/api/v1/requirements/:requirement_id/unlink")
+
+    common.EmptyResp DeleteRequirement(1: requirement.DeleteRequirementReq req) (api.post="/api/v1/requirements/:requirement_id/delete")
+
+    // ─── 执行机器（M3-A，spec §5.1/§5A.6）───
+    // 管理面仅 admin；心跳面是机器认证通道（Bearer 一次性明文令牌，库内只存 sha256）。
+    runner.RunnerList ListRunners() (api.get="/api/v1/runners")
+
+    runner.CreateRunnerResp CreateRunner(1: runner.CreateRunnerReq req) (api.post="/api/v1/runners")
+
+    runner.RunnerView UpdateRunner(1: runner.UpdateRunnerReq req) (api.post="/api/v1/runners/:runner_id/update")
+
+    common.EmptyResp DeleteRunner(1: runner.DeleteRunnerReq req) (api.post="/api/v1/runners/:runner_id/delete")
+
+    runner.RunnerHeartbeatResp RunnerHeartbeat(1: runner.RunnerHeartbeatReq req) (api.post="/api/v1/runner/heartbeat")
+
+    // ─── RSI 进化生命周期（M5-C2，spec §7.3）───
+    // 治理面 admin-only；推进必填闸见 rsi.thrift 头注（草稿/回放验证/发布哈希/回滚原因）。
+    rsi.RSIList ListRSITasks() (api.get="/api/v1/rsi")
+
+    rsi.RSITaskView GetRSITask(1: rsi.GetRSIReq req) (api.get="/api/v1/rsi/:task_id")
+
+    rsi.RSITaskView CreateRSITask(1: rsi.CreateRSIReq req) (api.post="/api/v1/rsi")
+
+    rsi.RSITaskView AdvanceRSITask(1: rsi.AdvanceRSIReq req) (api.post="/api/v1/rsi/:task_id/advance")
 }

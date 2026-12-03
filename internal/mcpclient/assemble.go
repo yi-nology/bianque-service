@@ -13,7 +13,6 @@ import (
 	"git.enjoye.top/enjoydream/bianque/internal/conf"
 	"github.com/oagentkit/mcpkit/mcp"
 	"github.com/oekit/logx"
-	"github.com/oekit/pkg/shellx"
 )
 
 // log 装配期告警（与 main.go 同款 logx 实例）。
@@ -78,17 +77,12 @@ func BuildServerConfig(name string, sc conf.MCPServer, envExtra []string, oauth 
 		}
 		return out, nil
 	default:
-		// 无 CWD：argv 原样透传、不经 shell 直 exec（与迁移前 main.go 行为一致）——
-		// 参数含空格/引号/$VAR/glob/反引号时不会被 sh -c 重解析分裂或展开。
-		cmd := command
-		if sc.CWD != "" {
-			// 有 CWD：sh -c 包装（agentkit ServerConfig 无 CWD 字段）。
-			// 行为增强：原 main.go 未对 CWD 转义（cd %s 直拼），现补 shell 转义——
-			// CWD 含空格/引号/shell 元字符时不再逃逸 sh -c 包装；参数经 shellx.QuoteArgv 全转义。
-			cmd = []string{"/bin/sh", "-c", fmt.Sprintf("cd %s && exec %s", shellx.Quote(sc.CWD), shellx.QuoteArgv(command...))}
-		}
+		// argv 原样透传、不经 shell 直 exec——参数含空格/引号/$VAR/glob/反引号
+		// 时不会被 sh -c 重解析分裂或展开。CWD 走 mcpkit v0.11.0（mcpkit#51）的
+		// ServerConfig.Dir 直通子进程工作目录（cmd.Dir，不经 shell）：原 sh -c
+		// 包装 + shellx 全量转义的注入面与双形态维护就此退役（批次四百九十三收编）。
 		return mcp.ServerConfig{
-			Name: name, Command: cmd,
+			Name: name, Command: command, Dir: sc.CWD,
 			Env:     append(append([]string{}, sc.Env...), envExtra...),
 			Timeout: timeoutOr(sc.Timeout, 30*time.Second),
 		}, nil

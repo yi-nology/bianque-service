@@ -7,9 +7,8 @@ package contract
 // 但与两者都强相关，单开一个域文件比塞进 decision.go 更可找。
 
 import (
-	"github.com/yi-nology/agent-harness/protocol"
-
 	"git.enjoye.top/enjoydream/bianque/internal/model"
+	"github.com/yi-nology/goagent-kernel/protocol"
 )
 
 type ApprovalGateSpec struct {

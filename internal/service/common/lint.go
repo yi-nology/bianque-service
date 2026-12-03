@@ -6,8 +6,7 @@ package common
 import (
 	"fmt"
 	"io/fs"
-	"maps"
-	"slices"
+	"sort"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -129,7 +128,11 @@ func lintRouteWordFace(tbl *agents.RoutingTable) []string {
 		}
 	}
 	dupe := func(m map[string][]routeWordOwner, kind string) {
-		keys := slices.Sorted(maps.Keys(m))
+		keys := make([]string, 0, len(m))
+		for k := range m {
+			keys = append(keys, k)
+		}
+		sort.Strings(keys)
 		for _, k := range keys {
 			if os := m[k]; len(os) > 1 {
 				warns = append(warns, fmt.Sprintf("路由词面跨条目重复：%s「%s」同属 %s（命中顺序=优先级序隐式裁决，建议改词消歧）",
@@ -204,7 +207,11 @@ func lintLeastPrivilege(reg *agents.Registry) []string {
 				continue // 未知 server（k8sgpt/自定义 MCP）无破坏面快照，跳过
 			}
 			if len(g.Allow) == 0 {
-				names := slices.Sorted(maps.Keys(destr))
+				names := make([]string, 0, len(destr))
+				for n := range destr {
+					names = append(names, n)
+				}
+				sort.Strings(names)
 				warns = append(warns, fmt.Sprintf(
 					"最小权限：%s 对 %s 用空 allow 全量授予工具（含破坏性 %s）——非处置主体专家应显式只读采集面白名单（变更恒走方案审批面，破坏性工具授予即能力面失真）",
 					slug, g.Server, strings.Join(names, "/")))

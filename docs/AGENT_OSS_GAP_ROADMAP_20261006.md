@@ -26,6 +26,25 @@
 | R14 hub 生态放量 | ◐ | gitlab-ops 0.2.0（mcp/gitlab 治理面消费）+**nginx-ops 0.1.0**（hub e3d1226 已推，gitlab-ops 模板复刻第二例）；内容轴持续 |
 | R15 生成中快照 | 维持不做 | 批 133 判定不变 |
 
+### 后续更新（2026-10-30 批次四百六十后刷新）
+
+| # | 变化 | 批次/说明 |
+|---|---|---|
+| R6 | 观测出口**补上面**：`oekit/tracing` v0.3.2 新增 `Config.DisableMetrics`（自家仓直接实现并发版），扁鹊侧 `conf.otel.metrics`（**缺省关**）⇒ 215 上「collector 无 metrics 管线 ⇒ 每 15s 一条 Unimplemented 报错」止噪（台账 §8.104） | 四百六十二 |
+| R11 | 成本路由**仍未拍板**（质量/成本权衡）——「系统段前缀稳定化吃供应商缓存」那一半是纯代码项，本轮未动；需与 R11 拍板一起做（诊断链 85 次调用，缓存收益可观） | 挂账 |
+| R5 | 二步（链级回边）仍等 `needs_followup` 率数据积累；`chain_eval.go` WIP 未清 | 挂账 |
+| R7 | 余项未动：B2 通用顾问 + nl-draft 草稿交接 | 挂账 |
+| R14 | hub 生态放量持续（内容轴） | 挂账 |
+
+### ⭐ 验收面补一条（批次四百六十一）
+
+`bianque-pending.md` 的 P0 首项「真机交付验收记录」此前**盖不了章**（e2e 只在开发机
+macOS 上跑 ⇒ 验不到「Linux 上的二进制 + 运行时」）。本轮补上容器化跑法
+（`scripts/e2e-linux-container.sh`，linux/arm64 容器内跑全量 e2e + RSS 探针），
+并**顺带在容器里实测出 e2e 自身三个只在小环境暴露的可移植性缺陷**（kill_port 空输入
+自杀 / 私网 IP 取法不兼容 busybox / sqlite3 CLI 缺 busy_timeout）——三者都已在
+本轮修复 ⇒ 「真机验收」这件事本身产出了真实修复，不是 paperwork。
+
 ## 治理不变量（全线适用，spawn 尤其）
 
 1. 审批门不破：任何新执行面（回边重跑、spawn 派工、OAuth 刷新）携带变更动作必过审批+执行凭据。

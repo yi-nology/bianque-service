@@ -39,6 +39,7 @@ import (
 	"time"
 
 	core "git.enjoye.top/enjoydream/bianque/internal/deploy"
+	"github.com/oekit/pkg/pathx"
 )
 
 // Main 是工具面入口（契约：Main(args []string) int，返回进程退出码）。
@@ -141,7 +142,7 @@ func Main(args []string) int {
 		fmt.Println("验收报告：")
 		fmt.Print(res.Report.Render())
 	}
-	fmt.Println("部署完成。控制台：", strings.TrimRight(*baseURL, "/")+"/console")
+	fmt.Println("部署完成。控制台：", pathx.JoinURL(*baseURL, "/console"))
 	return 0
 }
 

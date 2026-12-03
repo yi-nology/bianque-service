@@ -1,0 +1,25 @@
+# 租户表登记面清单（tenant_gate 判据 4-6 的 manifest，issue #177）。
+#
+# 每行一个物理表名。**与 internal/tenantpolicy 注册表的一致性由
+# internal/tenantpolicy/manifest_sync_test.go 机器判定**（不一致即红）。
+# 重生成：go run ./cmd/tool tenant-manifest > docs/tenant_tables.txt
+#
+# 为什么需要这份清单：宿主 RLS 注册表是 Go 符号（tenantpolicy.Tables()），
+# 架构门禁的执行体（goagent-kernel/archcheck）调不到；这份 dump 是两者之间的
+# 适配面。登记面三条判据（tenant-policy-missing / tenant-policy-drift /
+# tenant-table-name-missing）由 architecture-check 在「模型 AST ↔ 本清单」上
+# 双向核对，本清单 ↔ 注册表由上述测试闭环 —— 三段链等价于旧 tenantcheck 的
+# 「模型 ↔ 注册表」直判。
+bq_session
+bq_memory_atom
+bq_memory_subject_page
+bq_chain_template
+bq_eval_set
+bq_alert_route
+bq_webhook_source
+bq_automation
+bq_im_channel
+bq_ticket_source
+bq_credential
+bq_requirement
+bq_runner

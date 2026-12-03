@@ -23,11 +23,10 @@ import (
 	"fmt"
 	"maps"
 	"regexp"
-	"slices"
+	"sort"
 	"strconv"
 	"strings"
 
-	skill "github.com/oagentkit/skillkit/skill"
 	"gopkg.in/yaml.v3"
 )
 
@@ -132,6 +131,20 @@ var GraphVarKeys = map[string][]string{
 		"output.snippet",
 		"output.artifact_id",
 	},
+	// 子链节点：子链聚合报告（与 agent 节点同形——报告字段全量可引用）。
+	GraphNodeChain: {
+		"output",
+		"output.summary",
+		"output.conclusion",
+		"output.confidence",
+		"output.domain",
+		"output.symptom",
+		"output.scope",
+		"output.agent",
+		"output.evidence",
+		"output.has_exec_advice",
+		"output.exec_action",
+	},
 	GraphNodeCondition: {
 		"output.case",
 	},
@@ -155,18 +168,12 @@ var GraphSysVars = []string{
 	"sys.now",
 }
 
-// GraphLegacyVars v2 兼容占位（单段名、不带节点作用域；语义=「最近一份报告」，
-// 随执行顺序漂，是历史包袱；图模型推荐 {{nX.output.*}}）。
-var GraphLegacyVars = []string{"input", "host", "summary", "followups"}
-
 // GraphVarKeysView 变量键表的对外视图（API 载荷形态）。
 type GraphVarKeysView struct {
 	// NodeKeys 节点类型 → 可引用的产出键。
 	NodeKeys map[string][]string `json:"node_keys"`
 	// SysVars 系统变量键。
 	SysVars []string `json:"sys_vars"`
-	// LegacyVars v2 兼容占位键。
-	LegacyVars []string `json:"legacy_vars"`
 }
 
 // NewGraphVarKeysView 组装对外视图（**导出即导出这份表**，不另写一份）。
@@ -179,9 +186,7 @@ func NewGraphVarKeysView() GraphVarKeysView {
 	}
 	sys := make([]string, len(GraphSysVars))
 	copy(sys, GraphSysVars)
-	legacy := make([]string, len(GraphLegacyVars))
-	copy(legacy, GraphLegacyVars)
-	return GraphVarKeysView{NodeKeys: nodeKeys, SysVars: sys, LegacyVars: legacy}
+	return GraphVarKeysView{NodeKeys: nodeKeys, SysVars: sys}
 }
 
 // ── 节点类型 ──
@@ -193,6 +198,7 @@ const (
 	GraphNodeApproval  = "approval"  // 人工闸门（批准=继续跑链，不是执行命令）
 	GraphNodeNotify    = "notify"    // 有损通知（失败不阻塞）
 	GraphNodeExecute   = "execute"   // 预置处置（必过平台治理闭环）
+	GraphNodeChain     = "chain"     // 子链节点：嵌套调用另一条图模型链（M4-C）
 )
 
 // ── 节点级错误策略 ──
@@ -253,9 +259,12 @@ type GraphNode struct {
 	Title string `yaml:"title,omitempty"` // 人读名（画布节点标题/事件标题）
 
 	// agent 节点
-	Agent       string      `yaml:"agent,omitempty"`
-	Instruction string      `yaml:"instruction,omitempty"`
-	Skill       *skill.Decl `yaml:"skill,omitempty"`
+	Agent       string    `yaml:"agent,omitempty"`
+	Instruction string    `yaml:"instruction,omitempty"`
+	Skill       *SkillRef `yaml:"skill,omitempty"`
+
+	// chain 节点（M4-C）：引用的子链 slug（须为当前装配图内可见的图模型链）。
+	Chain string `yaml:"chain,omitempty"`
 
 	// tool 节点
 	Tool string         `yaml:"tool,omitempty"`
@@ -270,6 +279,12 @@ type GraphNode struct {
 	Reason   string   `yaml:"reason,omitempty"`
 	Steps    []string `yaml:"steps,omitempty"`
 	Rollback string   `yaml:"rollback,omitempty"`
+
+	// 产物声明 / 依赖门（M4-D）：produces=本节点成功后登记的产物键；needs=启动前
+	// 必须已存在的产物键（同会话声明 ∪ 会话产物标题）。键是节点间协调用的轻量标识，
+	// 不是 bq_artifact 文件实体（execute 的命令产物无法由引擎核实内容）。
+	Produces []string `yaml:"produces,omitempty"`
+	Needs    []string `yaml:"needs,omitempty"`
 
 	// 通用：错误策略 / 重试 / 超时
 	OnError      string      `yaml:"on_error,omitempty"`
@@ -453,6 +468,15 @@ func ValidateGraphWithBudget(g *GraphDef, budget GraphBudget) []string {
 		}
 		probs = append(probs, validateGraphNode(n, at)...)
 	}
+	// 产物依赖门（M4-D）：need 的图内产者必须在祖先闭包里（否则永不满足）。
+	probs = append(probs, validateArtifactGraph(g, byID)...)
+	// 子链自环：链直接引用自己（跨链环由 ValidateChainRefs 在保存期递归检）。
+	for i, n := range g.Nodes {
+		if n.GraphNodeType() == GraphNodeChain && g.Slug != "" && strings.TrimSpace(n.Chain) == g.Slug {
+			at := fmt.Sprintf("nodes[%d](%s)", i, n.ID)
+			probs = append(probs, at+": 子链不能引用自身")
+		}
+	}
 	// 边：悬空边
 	inDeg := map[string]int{}
 	outDeg := map[string]int{}
@@ -599,7 +623,7 @@ func graphDepth(g *GraphDef) int {
 			queue = append(queue, id)
 		}
 	}
-	slices.Sort(queue) // 确定性（与 graphCycleNodes 同款）
+	sort.Strings(queue) // 确定性（与 graphCycleNodes 同款）
 	removed := 0
 	depth := 0
 	for len(queue) > 0 {
@@ -614,7 +638,7 @@ func graphDepth(g *GraphDef) int {
 				}
 			}
 		}
-		slices.Sort(next)
+		sort.Strings(next)
 		queue = next
 	}
 	if removed != len(indeg) {
@@ -680,7 +704,11 @@ func validateGraphCaseMerge(g *GraphDef, byID map[string]GraphNode) []string {
 		if len(gs) < 2 || reported[e.To] {
 			continue
 		}
-		keys := slices.Sorted(maps.Keys(gs))
+		keys := make([]string, 0, len(gs))
+		for k := range gs {
+			keys = append(keys, k)
+		}
+		sort.Strings(keys)
 		reported[e.To] = true
 		probs = append(probs, fmt.Sprintf(
 			"edges[%d](%s→%s): 不同 case 的出边汇入同一节点 %s（激活组 %s 与 %s）——"+
@@ -819,6 +847,12 @@ func validateGraphNode(n GraphNode, at string) []string {
 		if n.Message == "" {
 			probs = append(probs, at+": notify 缺 message")
 		}
+	case GraphNodeChain:
+		if strings.TrimSpace(n.Chain) == "" {
+			probs = append(probs, at+": chain 节点缺 chain（被引用链 slug）")
+		} else if !ValidChainRefSlug(n.Chain) {
+			probs = append(probs, fmt.Sprintf("%s: 子链 slug %q 非法（须 workflow/<名字>，小写字母/数字/._-/）", at, n.Chain))
+		}
 	case GraphNodeExecute:
 		if strings.TrimSpace(n.Reason) == "" {
 			probs = append(probs, at+": execute 缺 reason（处置理由，审批卡/审计人读）")
@@ -832,8 +866,10 @@ func validateGraphNode(n GraphNode, at string) []string {
 			}
 		}
 	default:
-		probs = append(probs, fmt.Sprintf("%s: 非法节点类型 %q（agent|tool|condition|approval|notify|execute）", at, n.Type))
+		probs = append(probs, fmt.Sprintf("%s: 非法节点类型 %q（agent|tool|condition|approval|notify|execute|chain）", at, n.Type))
 	}
+	// 产物声明 / 依赖门（M4-D）：键形态与去重（跨节点一致性在 ValidateGraph 汇总）。
+	probs = append(probs, validateArtifactKeys(n, at)...)
 	// 错误策略与重试
 	switch n.EffectiveOnError() {
 	case ErrPolicyTerminate, ErrPolicyContinueOnError, ErrPolicyDefaultValue, ErrPolicyFailBranch:
@@ -866,7 +902,7 @@ func graphCaseIDs(cases []GraphCase) []string {
 	for _, c := range cases {
 		out = append(out, c.ID)
 	}
-	slices.Sort(out)
+	sort.Strings(out)
 	return out
 }
 
@@ -890,7 +926,7 @@ func graphRoots(g *GraphDef, byID map[string]GraphNode) []string {
 			roots = append(roots, id)
 		}
 	}
-	slices.Sort(roots)
+	sort.Strings(roots)
 	return roots
 }
 
@@ -941,7 +977,7 @@ func graphCycleNodes(g *GraphDef) []string {
 			queue = append(queue, id)
 		}
 	}
-	slices.Sort(queue)
+	sort.Strings(queue)
 	seen := 0
 	for len(queue) > 0 {
 		cur := queue[0]
@@ -951,7 +987,7 @@ func graphCycleNodes(g *GraphDef) []string {
 			indeg[nxt]--
 			if indeg[nxt] == 0 {
 				queue = append(queue, nxt)
-				slices.Sort(queue)
+				sort.Strings(queue)
 			}
 		}
 	}
@@ -965,24 +1001,8 @@ func graphCycleNodes(g *GraphDef) []string {
 			cyc = append(cyc, id)
 		}
 	}
-	slices.Sort(cyc)
+	sort.Strings(cyc)
 	return cyc
-}
-
-// graphLegacyVars 兼容占位与遗留判定域（v2 语义）：单段名，不带节点作用域。
-//
-//   - 模板占位：{{input}}/{{host}} 取会话面；{{summary}}/{{followups}} 取「最近一份
-//     产出报告」——语义随执行顺序漂移是它们的历史包袱，图模型推荐改用
-//     {{nX.output.summary}}。
-//   - 判定域：confidence/has_exec_advice/keyword 是 v2 的三个固定判定对象
-//     （恒为「最近一份报告」）——图模型把它们当 sugar 保留（不与变量路径混淆：
-//     变量路径必含点）。
-//
-// 这两族都**不是节点 id**——判定域校验里必须先排除它们，否则「confidence」会被
-// 当成「引用了不存在的节点 confidence」。
-var graphLegacyVars = map[string]bool{
-	"input": true, "host": true, "summary": true, "followups": true,
-	"confidence": true, "has_exec_advice": true, "keyword": true,
 }
 
 // validateGraphVarRefs 变量引用可解析性校验。
@@ -998,7 +1018,7 @@ func validateGraphVarRefs(g *GraphDef, byID map[string]GraphNode) []string {
 		at := fmt.Sprintf("nodes[%d](%s)", i, n.ID)
 		for _, ref := range graphNodeVarRefs(n) {
 			head := ref.Path[0]
-			if head == "" || head == "sys" || graphLegacyVars[head] {
+			if head == "" || head == "sys" {
 				continue
 			}
 			if _, ok := byID[head]; !ok {
@@ -1017,8 +1037,11 @@ func validateGraphVarRefs(g *GraphDef, byID map[string]GraphNode) []string {
 			if c.When == nil || c.When.Field == "" {
 				continue
 			}
-			head := strings.SplitN(c.When.Field, ".", 2)[0]
-			if head == "" || head == "sys" || graphLegacyVars[head] {
+			if !strings.Contains(c.When.Field, ".") {
+				continue // 短名判定域已退役；ValidateGraphWhen 已报「必须引用变量路径」
+			}
+			head, _, _ := strings.Cut(c.When.Field, ".")
+			if head == "" || head == "sys" {
 				continue
 			}
 			if _, ok := byID[head]; !ok {
@@ -1085,21 +1108,16 @@ func graphAncestors(g *GraphDef, byID map[string]GraphNode) map[string]map[strin
 
 // ValidateGraphWhen 图模型条件判定域合法性。
 //
-// 与 v2 的 ValidateChainWhen 的差别：v2 的判定域是**固定三域**（confidence /
-// has_exec_advice / keyword），对象恒为「最近一份产出报告」；图模型的判定对象是
-// **变量池里的任意上游节点产出**（`n1.output.confidence` 这类路径），故：
-//
-//   - field 含 "." ⇒ 变量路径：op 走通用词表（eq/ne/in/contains）；
-//   - field 不含 "." ⇒ v2 短名 sugar（按「最近一份报告」判定）：op 仍走受限词表。
-//
-// 两条路的分界放在**是否含点**上——不引入第三套写法，也不让 v2 的受限 op
-// 词表悄悄放宽（那会让「confidence 只支持 eq/ne/in」这条既有约束失效）。
+// 图模型的判定对象是**变量池里的任意上游节点产出**（`n1.output.confidence` 这类路径）：
+// field 必须含 "."（变量路径），op 走通用词表（eq/ne/in/contains）。v2 的三个固定短名
+// （confidence/has_exec_advice/keyword）已随 v2 兼容面退役——短名会与节点 id 混淆，
+// 且「最近一份报告」的语义随执行顺序漂，不属于图模型。
 func ValidateGraphWhen(w ChainWhen) string {
 	if w.Field == "" {
 		return "判定域缺 field"
 	}
 	if !strings.Contains(w.Field, ".") {
-		return ValidateChainWhen(w)
+		return fmt.Sprintf("判定域 %q 必须引用变量路径（如 n1.output.confidence；v2 短名已退役）", w.Field)
 	}
 	switch w.Op {
 	case "eq", "ne", "in", "contains":
@@ -1122,7 +1140,7 @@ type ChainNodeView struct {
 	Type  string
 	Agent string
 	Tool  string
-	Skill *skill.Decl
+	Skill *SkillRef
 }
 
 // WalkChainStepPaths 路径先序遍历（v2 树模型；路径约定与画布节点 id 同构：

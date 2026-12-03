@@ -57,3 +57,42 @@ func TestInitOTelEnabled(t *testing.T) {
 	}
 	_ = shutdown(context.Background())
 }
+
+// TestInitOTelMetricsDisabledByDefault 缺省**不导出 metrics**（批次四百六十二）。
+//
+// ⭐ 判据面 = **全局 MeterProvider 有没有被替换**：缺省关时本仓不建 OTLP metrics
+// 导出器 ⇒ 全局保持调用方原样。守护的是「collector 无 metrics 管线时每 15s 一条
+// Unimplemented 报错」这个生产症状的根因面（推送行为面）。
+func TestInitOTelMetricsDisabledByDefault(t *testing.T) {
+	before := otel.GetMeterProvider()
+	shutdown, err := InitOTel(context.Background(), conf.OTelConfig{Enable: true, Endpoint: "127.0.0.1:4317"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := otel.GetMeterProvider(); got != before {
+		t.Fatal("otel.metrics 缺省关 ⇒ 全局 MeterProvider 不应被替换（仍会推 metrics ⇒ collector 无 metrics 管线时每 15s 一条 Unimplemented）")
+	}
+	// ⭐ **traces 必须不受影响**：停发 metrics 是为了止噪，不是停掉可观测性本体。
+	// （trace 导出器在 metrics 之前就装好了 ⇒ 关 metrics 不该影响 span 记录。）
+	if !spanRecording(t) {
+		t.Fatal("otel.metrics 缺省关 ⇒ span 仍应 recording（停发 metrics 不得影响 traces）")
+	}
+	_ = shutdown(context.Background())
+}
+
+// TestInitOTelMetricsEnabled 显式开启 ⇒ 全局 MeterProvider 被替换（导出 metrics）。
+//
+// ⭐ 反向判据（防「开关写反」）：conf.otel.metrics=true ⇒ 必须真的导出。
+func TestInitOTelMetricsEnabled(t *testing.T) {
+	before := otel.GetMeterProvider()
+	shutdown, err := InitOTel(context.Background(), conf.OTelConfig{
+		Enable: true, Endpoint: "127.0.0.1:4317", Metrics: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := otel.GetMeterProvider(); got == before {
+		t.Fatal("otel.metrics=true ⇒ 全局 MeterProvider 应被替换（导出 metrics）")
+	}
+	_ = shutdown(context.Background())
+}

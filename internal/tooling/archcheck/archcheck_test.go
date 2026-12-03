@@ -194,7 +194,7 @@ func TestMainCoverageLineReportsRuleCount(t *testing.T) {
 		t.Fatalf("合规夹具应退出码 0，得 %d（stderr=%q）", code, errOut)
 	}
 	first := strings.SplitN(out, "\n", 2)[0]
-	if !strings.Contains(first, "执行体：agent-harness/archcheck") {
+	if !strings.Contains(first, "执行体：goagent-kernel/archcheck") {
 		t.Errorf("首行应是覆盖行（执行体），得 %q", first)
 	}
 	m := regexp.MustCompile(`规则 (\d+) 条`).FindStringSubmatch(first)
@@ -300,7 +300,7 @@ func TestMainWithoutGoModFailsClosed(t *testing.T) {
 // 10 条并给出「另有 N 处」的提示，全量档必须一条不少地列出来。
 func TestMainReportFlagListsAllViolations(t *testing.T) {
 	files := map[string]string{"internal/alpha/a.go": "package alpha\n"}
-	for i := range 11 {
+	for i := 0; i < 11; i++ {
 		files[filepath.Join("internal/beta", "b"+strconv.Itoa(i)+".go")] =
 			"package beta\n\nimport _ \"example.com/fixture/internal/alpha\"\n"
 	}

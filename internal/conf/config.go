@@ -72,6 +72,13 @@ type LLMConfig struct {
 	// -governor）：按模型名限并发——扇出（故障链 4 路并行/巡检多域/并行链分支）同时打
 	// 同一端点时的 429 风暴治理。0=不限（缺省，保守默认）；排队等待计入调用耗时。
 	CallConcurrency int `yaml:"call_concurrency"`
+	// RPMLimit 单模型每分钟调用配额（批739c：43 实弹 sess-1201-jsqt7xau——dispatch_explore
+	// 3 路并发+主环+spawn 专家打爆网关 per-model RPM，attempt_retried×23/49 调用 12 分钟）。
+	// 按模型名令牌桶（rps=rpm/60，burst 缺省=整分钟配额容单分钟突刺），Wait 排队节奏化，
+	// 与在飞闸正交（等待不计在飞额度）。0=不限（缺省，行为不变）。
+	RPMLimit int `yaml:"rpm_limit"`
+	// RPMBurst 令牌桶突发容量（可选；缺省=rpm 本身）。
+	RPMBurst int `yaml:"rpm_burst"`
 	// AuxHourlyCalls 蒸馏族辅助 LLM 调用每小时上限（批次二百八十三，octop-harness
 	// 1.0.2 反面教训——推理档模型跑蒸馏辅助调用成本失控被迫紧急封顶）。按模型链
 	// slug 独立滑窗，覆盖 platform/memory-distill、platform/memory-page、
@@ -92,7 +99,7 @@ type LLMConfig struct {
 	FastExtraBody     map[string]any `yaml:"fast_extra_body"`
 }
 
-// Config 顶层配置（语义见 PHASE1_PLAN.md §2 决策 8 / §3）。
+// Config 顶层配置（语义见 Phase① §2 决策 8 / §3）。
 // 连接池缺省（2026-10-20）：database/sql 的缺省 MaxOpenConns=0（不限）——PG 的
 // max_connections 默认 100 会被故障链并发打满 → 全站 too many clients（生产就
 // 就绪阻塞项 Top10 #2，最可能的上线首日事故）。故给有界缺省。
@@ -180,6 +187,14 @@ type Config struct {
 		// 消灭发版重启后「会话卡 running+输入排队死锁」窗口（sess-1010 在案）。0=判据
 		// last_event < boot；正值=额外宽限（双进程重叠部署保护垫）；负=关闭启动对账。
 		RecoverBootGrace Duration `yaml:"recover_boot_grace"`
+		// ResumeInterrupted 中断自动续跑（批695，缺省关）：进程死亡/发版重启留下的
+		// running 会话不按失败收敛，而是放回 created 并注入一条续跑说明，由派发面
+		// 认领下一轮继续（本轮未收口的工具调用已在账本/副作用闸里，按结论续跑或对账）。
+		//
+		// ⚠ 这是**轮级**续跑（新一轮重新规划，不是字节级环节重放）；反复中断由自动
+		// 续跑预算（scheduler.max_auto_continues / 会话 token 预算）兜底，达限回落
+		// 失败收敛。缺省关=存量 deny-by-default 语义（该轮结束，用户追问才重开）。
+		ResumeInterrupted bool `yaml:"resume_interrupted"`
 	} `yaml:"cluster"`
 
 	// Automation 定时自动化（spec 2026-09-11-automation）：调度引擎按 mode 自动选
@@ -193,10 +208,13 @@ type Config struct {
 		Flywheel *bool  `yaml:"flywheel"` // 知识飞轮：会话成功后归档进 cases/（缺省 true）
 		// FlywheelGroupCap 知识组饱和上限（批次二百二十七）：同用户输入（标题冒号后段，
 		// 规范化见 internal/kbgroup）归档超限即跳过写盘——同输入反复诊断各归档一份，
-		// 215 实测 4441 份仅 259 组、>94% 索引行是重复副本挤占 topK（评估文档
+		// 生产实测 4441 份仅 259 组、>94% 索引行是重复副本挤占 topK（评估文档
 		// docs/RAG_ASSESSMENT_20261008.md）。nil=缺省 5；显式 0=关闭去重。存量压缩
 		// 走 cmd/bq-kbclean --dedupe（键语义同源 internal/kbgroup）。
 		FlywheelGroupCap *int `yaml:"flywheel_group_cap"`
+		// ReviewExperts 知识审核流名单（M5-D）：命中的专家/链 slug 的飞轮归档
+		// **不直写**，转入待审队列（bq_knowledge_review），人工批准后落盘+索引。
+		ReviewExperts []string `yaml:"review_experts"`
 	} `yaml:"knowledge"`
 
 	// Attachments 会话附件面（批次八十三，对标 CubePlex 聊天附件）：先传后绑，
@@ -223,7 +241,7 @@ type Config struct {
 			// 覆盖（hybrid 双路互补）。重扫已是增量形态（sha256 台账
 			// .milvus-index-state.json，未变文件零 embedding 调用）——上限只约束
 			// 首次建索引的一次性成本，大语料接入（如 redhat-docs 2385 篇）按
-			// embedding 吞吐评估后放宽（215 生产 6000）。
+			// embedding 吞吐评估后放宽（生产环境 6000）。
 			MaxIndexFiles int `yaml:"max_index_files"`
 		} `yaml:"milvus"`
 		Embedding struct {
@@ -306,6 +324,24 @@ type Config struct {
 		TrashRetentionDays int `yaml:"trash_retention_days"`
 	} `yaml:"plugin"`
 
+	// Market 插件市场源（批598 A 段）：市场页浏览（GET /api/v1/market/plugins）与
+	// 按名安装（POST /api/v1/market/plugins/:name/install）取件的来源。取件面=
+	// git URL（浅克隆）或本机目录（沙盘/e2e 用；resolveBundle 本地路径透传不 clone）。
+	// 空值=缺省官方 hub——缺省常量单源在 internal/markettool.DefaultHubURL（conf 是
+	// 配置形状层，不 import markettool；装配根 run.go 注入 PluginSvc 时补缺省）。
+	Market struct {
+		// HubURL hub 来源：git URL 或本地目录；空=官方 hub（markettool.DefaultHubURL）。
+		HubURL string `yaml:"hub_url"`
+		// Ref 可选 git 分支/标签；空=远端默认分支（本地目录来源忽略本项）。
+		Ref string `yaml:"ref"`
+		// CacheTTL hub bundle 取件缓存 TTL（批599 B）：>0 启用（缓存目录
+		// <data>/market-cache/，命中期内直接复用、过期重取、源 clone 失败回落陈旧
+		// 缓存并打日志——降级可见不伪装新鲜）；0=禁用（缺省，per-request clone，
+		// 行为与批598 一致——「配置齐即激活须显性化」纪律：缓存是性能优化，启用=
+		// 显式配置而非存在即接管）。
+		CacheTTL Duration `yaml:"cache_ttl"`
+	} `yaml:"market"`
+
 	// Skills 技能上下文预算（批次五十三，对标 ZCode 渐进披露预算）：清单超限确定性
 	// 降级、use_skill 全文截断。0=缺省（list 20000 / cap 100000）；负数=显式不限。
 	Skills struct {
@@ -334,6 +370,26 @@ type Config struct {
 		LoopbackMember bool `yaml:"loopback_member"`
 	} `yaml:"im"`
 
+	// Intake 入口准入面（批次五百二十五，方案 §3.2）：档位 + 三格。
+	//
+	// Mode 缺省 **legacy**（不判不记，与接线前逐字一致）——这是本仓「配置齐即激活」
+	// 教训的正向形态：新机制必须显式开启，不许因为配置段存在就改变线上入口行为。
+	// observe 只记台账不改行为（「如果放权会接哪些活」的数据集）；enforce 才收口。
+	// env BQ_INTAKE_MODE。
+	Intake struct {
+		Mode string `yaml:"mode"` // legacy（缺省） | observe | enforce
+		// Matrix 三格可配档位（空 = admission 缺省档）。列白名单 + 点名恒 explicit，
+		// 不可配——那是最强的一格，能配小就等于能「配置化地否认人话」。
+		Matrix struct {
+			// ListedUnaddressed 在白名单但未点名（缺省 inferred，仅当作用域接收全部消息）。
+			ListedUnaddressed string `yaml:"listed_unaddressed"` // 空=inferred | explicit | ignore
+			// UnlistedAddressed 不在白名单但点名（缺省 ignore；explicit=谁点名都接）。
+			UnlistedAddressed string `yaml:"unlisted_addressed"` // 空=ignore | explicit | inferred
+			// UnlistedUnaddressed 不在白名单且未点名（缺省 ignore）。
+			UnlistedUnaddressed string `yaml:"unlisted_unaddressed"` // 空=ignore | inferred | explicit
+		} `yaml:"matrix"`
+	} `yaml:"intake"`
+
 	// Nacos 留空（ServiceName 为空）即不注册——standalone 零依赖的关键。
 	Nacos nacos.Bootstrap `yaml:"nacos"`
 
@@ -355,6 +411,16 @@ type Config struct {
 		ConnectTimeout Duration `yaml:"connect_timeout"`
 		// SpillDir 预算溢出落盘根目录（实际路径 <spill_dir>/<session_id>/）；空=data/spills。
 		SpillDir string `yaml:"spill_dir"`
+		// WorkspaceArchiveDir 目标主机文件改动归档根目录（批次四百五十五，阶段六）：
+		// Agent 在目标机上改写文件**之前**，terminalx 把**改前内容**落盘到
+		// <dir>/<session_id>/，控制台据此算「改了什么」的差异。
+		// ⭐ 旧内容**不进 LLM 上下文**（只落盘；tool result 逐字不变）——
+		//   否则那份内容会占模型上下文、触发输出预算截断，而对模型无用。
+		// ⭐ 缺省空=**该能力关闭**（不落盘、不报错）：与「配置齐即激活」相反——
+		//   归档能力要有显式目录授权。
+		// 装配面会把它转成绝对路径注入给 terminal-assistant 工具进程
+		// （BQ_WORKSPACE_ARCHIVE_DIR）——工具进程的 cwd 可能与服务器不同。
+		WorkspaceArchiveDir string `yaml:"workspace_archive_dir"`
 		// SpillTTL 存档按龄清理（批三百零一，dsh「retention-period cleanup」对标）：
 		// 非零时写侧顺手删除超过该龄的存档（32 份数护栏另管，量纲不同各管各）；0=不按龄
 		// （存量行为，按数护栏即全部）。无后台任务纪律不变——清理只在写存档时顺手做。
@@ -372,6 +438,10 @@ type Config struct {
 		// 而非只剩 db 检查项全绿的假象（2026-09-20 真 LLM 评测挂因）。
 		Dropped []string `yaml:"-" json:"-"`
 	} `yaml:"mcp"`
+
+	// Sandbox per-run 沙箱（M3-B，spec §5.2/§5A.5）：缺省硬关；启用必须显式 image。
+	// 关闭时执行面走既有路径（本机/远端 SSH），零行为变化。
+	Sandbox SandboxConfig `yaml:"sandbox"`
 
 	// McpServer MCP Server 形态（批次九十六，G6；对标 k8sgpt serve --mcp/MaxKB 双向）：
 	// 把平台能力（建会话/追问/状态/报告/记忆检索）暴露为 MCP server 供 IDE/IM/外部平台
@@ -411,7 +481,7 @@ type Config struct {
 
 	// Credentials 凭证平面（spec 2026-09-11-credential-plane-design §12）：目前仅主密钥来源。
 	Credentials struct {
-		MasterKeyEnv string `yaml:"master_key_env"` // 缺省 BQ_CREDENTIAL_KEY（internal/credentials DefaultKeyEnv）；未配置时自动生成 data/credentials.key
+		MasterKeyEnv string `yaml:"master_key_env"` // 缺省 BQ_CREDENTIAL_KEY；未配置时自动生成 data/credentials.key
 		// KeyCommand KMS 对接命令（批次二百七十六 密钥治理；env BQ_CREDENTIAL_KEY_COMMAND）：
 		// 执行取 stdout 的 32 字节 hex/base64 密钥（Vault/云 KMS CLI 直对接）。加载链
 		// env → command → file → 生成；command 按空白切 argv 直 exec 不过 sh -c。
@@ -437,6 +507,21 @@ type Config struct {
 		// RequireSeparateApprover 审批人≠提审人强制分离（默认关）：开启后 approve 类决策的
 		// operator 不得等于提审人（会话创建者），防止同一身份自提自批高危变更；reject 恒允许。
 		// 提审人来自会话创建者（Creator 顺流 Approval.CreatedBy）；鉴权关闭期无身份不生效。
+		//
+		// ⚠️ **开启前先确认部署里有第二个能批的人**（本项默认关不是疏忽，见下）：
+		// 该闸有**两个执行面**，开启后同时生效——
+		// ① 决策面：提审人本人 approve 被拒（approval.Decide）；
+		// ② 策略面：人为创建的会话一律钳在 confirm（不能选 auto/full，auto 会由
+		//    system_policy 代批直接执行 ⇒ 自提自批从决策面绕到策略面）。
+		// 而「普通操作者仅可决策本人提审的审批单」是另一道**属主闸** ⇒ 两者互斥：
+		// 非 admin 提审的审批单在普通操作者档位下**无人可批**（提审人被决策面拒、
+		// 他人被属主闸拒）⇒ 会话卡到审批超时（deny by default）。
+		// ⇒ 实际可用形态只有两种：① admin 提审 + 另一 admin 批；② 非 admin 提审 +
+		// admin 批。**单一 admin 部署开启即等于人为会话全部无法收尾**——
+		// 且这是**早失败**而非静默卡死：候选决策人集合为空时，Submit 阶段直接拒
+		// （错误指向「补管理员或关闭本闸」），开机时也会 WARN 部署规模不足。
+		// 判定口径单源：候选决策人 = admin 角色 ∧ 未停用 ∧ ≠ 提审人
+		// （internal/service/approval 的 separationDeciders）。
 		RequireSeparateApprover bool `yaml:"require_separate_approver"`
 		FastTrack               struct {
 			Enabled bool     `yaml:"enabled"`  // 快速通道（WP-N2）：低风险短超时档；默认关（保持 Phase② 语义）
@@ -470,10 +555,24 @@ type Config struct {
 	Generalist struct {
 		IterativeExplore bool `yaml:"iterative_explore"`
 		MaxExploreRounds int  `yaml:"max_explore_rounds"`
+		// MaxConcurrentSpawns 全局 spawn 并发容量上限（批次五百五十）：跨会话合计
+		// 在跑的子任务数硬上限（dispatch_explore 每次调用起 3 路并行 + dispatch_agent
+		// 单派 1 路，无此闸则总量随会话数**无界**——每个子任务是完整 LLM 会话，
+		// 无界并发直接放大成无界模型并发与配额消耗）。
+		// 0=缺省 8（与 dsh maxActiveSubagents 同款）；负值=不限（兼容旧行为，慎用）。
+		// 语义=**准入不排队**：满即拒（报错文本自带成因与处置），不阻塞等待——
+		// 排队会把「容量已满」变成「任务卡住」，用户无从分辨。
+		MaxConcurrentSpawns int `yaml:"max_concurrent_spawns"`
+		// SpawnQuotaGlobal spawn 并发配额是否**跨副本**（批次五百八十八，kernel
+		// scheduling.QuotaStore 收编）：
+		//   false（缺省）= 进程内计数（现状：多副本实际合计上限 = N × max_concurrent_spawns）；
+		//   true        = 走 DB 账本（bq_quota_ledger/bq_quota_lease），多副本合计不超上限。
+		// 依赖 DB；上限 0/负（不限档）时账本自动不启用。**缺省关=不改变既有行为**。
+		SpawnQuotaGlobal bool `yaml:"spawn_quota_global"`
 	} `yaml:"generalist"`
 
-	// PTC 程序化工具编排三预算（批三百零五，设计档 docs/PTC_RUNTIME_DESIGN_20261011.md
-	// §5 风险钉档）：deadline/绑定调用次数/绑定输出累计字节——失控循环与内存的治理闸。
+	// PTC 程序化工具编排三预算（批三百零五）：deadline/绑定调用次数/绑定输出累计字节
+	// ——失控循环与内存的治理闸。
 	PTC struct {
 		Timeout        Duration `yaml:"timeout"`          // 墙钟预算（vm.Interrupt 中断）；0=缺省 30s
 		MaxCalls       int      `yaml:"max_calls"`        // 绑定调用次数上限；0=缺省 50
@@ -720,8 +819,8 @@ type Config struct {
 		RetentionDays int   `yaml:"retention_days"` // 默认 30
 	} `yaml:"access_log"`
 
-	// Audit 管理操作审计面（批次二百六十六，企业级 P0；spec
-	// docs/superpowers/specs/2026-10-10-enterprise-p0-design.md §①）：bq_audit_log
+	// Audit 管理操作审计面（批次二百六十六，企业级 P0；spec 2026-10-10 企业级 P0 设计
+	// §①，设计档已归档 git 历史）：bq_audit_log
 	// 防篡改哈希链（append-only）+ 长期保留 + SIEM 外发。与 access_log（HTTP 行为面，
 	// 30 天）和 events（运行过程面，会被保留清扫）互补：本面只收管理动作（设置变更/
 	// 审批决策/凭证操作/角色变更/插件与团队治理），是企业安全评审的审计单源。
@@ -749,6 +848,26 @@ type Config struct {
 			SyslogNetwork string `yaml:"syslog_network"`
 		} `yaml:"forward"`
 	} `yaml:"audit"`
+
+	// Console 控制台扩展面（批次四百五十五：运维工作台）。
+	Console struct {
+		// Terminal 页面终端面：浏览器里操作一条**本机 PTY** 会话。
+		//
+		// ⚠️ **缺省硬关**（enabled 缺省 false）——这不是「配置齐即激活」的面：
+		// 开启即等于把「服务端 shell」交给浏览器用户，判定权在管理员手里，
+		// 不能靠「配置段存在」隐式激活。
+		//
+		// 另：即便 enabled，仍需 **admin 角色**（能力词 console.terminal）才能换票。
+		Terminal struct {
+			Enabled bool `yaml:"enabled"`
+			// Shell 启动的 shell；空=从 $SHELL 推导，回落 /bin/bash。
+			Shell string `yaml:"shell"`
+			// IdleTimeout 会话空闲回收时限（分钟）；0=缺省 30 分钟。
+			IdleTimeout Duration `yaml:"idle_timeout"`
+			// MaxSessions 单进程并发会话上限；0=缺省 8。
+			MaxSessions int `yaml:"max_sessions"`
+		} `yaml:"terminal"`
+	} `yaml:"console"`
 
 	// Security 边界安全面（2026-09-22 安全批）：XFF 可信代理声明 + metrics 抓取令牌
 	// + 匿名端点限流。
@@ -807,6 +926,41 @@ func (c *Config) ExampleSecretLeaks() []string {
 }
 
 // AuthEnabled 鉴权总闸（nil=缺省开，secure by default）。
+// ApprovalMode 会话缺省执行策略模式（空 = confirm）。
+//
+// 单源：conf defaults 的就地填值也调本方法——缺省值只写一次。policyver 的授权
+// 指纹与装配路径读同一处，避免「配置整形换一个授权版本」（方案 §9 红线）。
+func (c *Config) ApprovalMode() string {
+	if c.Approval.DefaultMode == "" {
+		return "confirm"
+	}
+	return c.Approval.DefaultMode
+}
+
+// IntakeMode 入口准入档位（归一：未知值 → legacy）。
+//
+// 归一放在**方法里**而不是 defaults 里：defaults 只在 Load 路径跑，而测试/工具
+// 常直接构造 Config——两处各写一份归一，就会出现「同一个 yaml 在两条路径上是两档」。
+func (c *Config) IntakeMode() string {
+	switch c.Intake.Mode {
+	case "observe", "enforce":
+		return c.Intake.Mode
+	}
+	// 空与任何未知值都回 legacy：写错档位最安全的落点是「与接线前一致」，
+	// 不是「收窄所有入口」（与 admission.validate 的 fail-closed 方向相反，理由见 intake.ParseMode）。
+	return "legacy"
+}
+
+// FastTrackRiskCap 快速通道最高风险等级（0 = 缺省 1，即仅 LOW）。
+//
+// 与 ApprovalMode 同款单源考虑：defaults 填值与本方法共用这一处缺省。
+func (c *Config) FastTrackRiskCap() int {
+	if c.Approval.FastTrack.MaxRisk == 0 {
+		return 1
+	}
+	return c.Approval.FastTrack.MaxRisk
+}
+
 func (c *Config) AuthEnabled() bool { return c.Auth.Enabled == nil || *c.Auth.Enabled }
 
 // IsolationEnabled 会话隔离开关（nil=缺省开）。
@@ -1023,6 +1177,20 @@ func (c *Config) validate() error {
 
 // IsFlywheel 知识飞轮缺省启用（config Knowledge.Flywheel 未显式 false 时）。
 func (c *Config) IsFlywheel() bool { return c.Knowledge.Flywheel == nil || *c.Knowledge.Flywheel }
+
+// KnowledgeReviewRequired 该专家/链 slug 的飞轮归档是否必须走审核流（M5-D）。
+func (c *Config) KnowledgeReviewRequired(slug string) bool {
+	slug = strings.TrimSpace(slug)
+	if slug == "" {
+		return false
+	}
+	for _, x := range c.Knowledge.ReviewExperts {
+		if strings.TrimSpace(x) == slug {
+			return true
+		}
+	}
+	return false
+}
 
 // AttachmentsOn 附件面总闸（批次八十三；nil=缺省开）。
 func (c *Config) AttachmentsOn() bool { return c.Attachments.Enabled == nil || *c.Attachments.Enabled }

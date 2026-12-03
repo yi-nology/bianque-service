@@ -35,6 +35,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/oagentkit/runtime/procx"
 )
 
 const (
@@ -86,11 +88,11 @@ func str(m any, path ...string) string {
 // 关闭时 Bearer 不被解析）。生成必须在二进制启动前——-env eval 依赖此文件。
 // 勿把 anon_quota 写回 config-local（A76 生成器会撞重复键）。
 func genEvalConfig(src string) (string, error) {
-	idx := strings.Index(src, "\nauth:\n")
-	if idx < 0 {
+	before, after, ok := strings.Cut(src, "\nauth:\n")
+	if !ok {
 		return "", fmt.Errorf("config-local 缺 auth 段，eval 前置假设漂移")
 	}
-	head, sep, tail := src[:idx], "\nauth:\n", src[idx+len("\nauth:\n"):]
+	head, sep, tail := before, "\nauth:\n", after
 	// 剥既有 anon_quota 块（若有）——替换为单个 \n（吞掉块首换行须补回）
 	re := regexp.MustCompile(`\n[ \t]*anon_quota:\n(\n|[ \t].*\n|\n)*`)
 	if loc := re.FindStringIndex(tail); loc != nil {
@@ -153,6 +155,25 @@ func loadEvalEnv() (evalEnv, error) {
 	return e, nil
 }
 
+// evalChildEnv 评测实例（服务子进程）的环境：procx 白名单 + 配置点名过、
+// 需要从父进程读的密钥变量 + 显式注入项。
+//
+// 为什么不再 os.Environ()（批次五百零一）：egress_paths 判据第 ⑤ 条禁止启动点
+// 把全量父环境交给子进程——评测实例只需要「能跑」与「密钥」，不需要宿主 shell
+// 的其余变量。密钥**按名透传**而不是注入值：密钥不落配置文件是既有纪律
+// （conf.llm.api_key_env 只存变量名），所以必须把配置点过名的变量透传给子进程，
+// 否则它读不到 key、静默回退 mock——评测看起来跑完了，结果却是无效的。
+func evalChildEnv(cfg string, extra ...string) []string {
+	names := append([]string{}, extra...)
+	for _, m := range apiKeyEnvRe.FindAllStringSubmatch(cfg, -1) {
+		names = append(names, m[1])
+	}
+	return procx.ChildEnv(names)
+}
+
+// apiKeyEnvRe 匹配配置里的 api_key_env 变量名（值可能带引号）。
+var apiKeyEnvRe = regexp.MustCompile(`api_key_env:s*"?([A-Za-z_][A-Za-z0-9_]*)"?`)
+
 // startEvalServer 生成 eval 配置 → 构建二进制 → 拉起隔离实例 → 等健康检查就绪。
 // 返回服务进程（调用方 defer/收尾 Kill）。
 //
@@ -177,6 +198,7 @@ func startEvalServer(e evalEnv) (*exec.Cmd, error) {
 		fmt.Printf("⚠ %d 仍有存活实例（本轮跑在旧配置上）\n", e.port)
 	}
 	build := exec.Command("go", "build", "-o", e.bin, ".")
+	build.Env = procx.ChildEnv([]string{"GOCACHE", "GOPATH", "GOMODCACHE", "GOFLAGS", "GOPROXY", "GOTOOLCHAIN", "GOWORK", "CGO_ENABLED", "GOOS", "GOARCH"})
 	build.Stdout, build.Stderr = os.Stdout, os.Stderr
 	if err := build.Run(); err != nil {
 		return nil, &exitErr{code: 1}
@@ -187,9 +209,7 @@ func startEvalServer(e evalEnv) (*exec.Cmd, error) {
 		return nil, &exitErr{code: 1}
 	}
 	srv := exec.Command("./"+e.bin, "-env", "eval") // 必带：否则二进制缺省读 config-local，anon_quota 注入形同虚设（实弹：第 6 例起全 429）
-	srv.Env = append(os.Environ(),
-		"BQ_SERVER_PORT="+strconv.Itoa(e.port),
-		"BQ_SQLITE_PATH="+e.dataDir+"/bianque.db")
+	srv.Env = evalChildEnv(cfg, "BQ_SERVER_PORT="+strconv.Itoa(e.port), "BQ_SQLITE_PATH="+e.dataDir+"/bianque.db")
 	srv.Stdout, srv.Stderr = serverLog, serverLog
 	if err := srv.Start(); err != nil {
 		fmt.Println("起服务:", err)
@@ -378,8 +398,7 @@ func (e *exitErr) Error() string {
 
 // exitCode 把上抛的退出错误翻译成退出码；非 exitErr 一律按 1 处理（保守侧）。
 func exitCode(err error) int {
-	var ee *exitErr
-	if errors.As(err, &ee) {
+	if ee, ok := errors.AsType[*exitErr](err); ok {
 		return ee.code
 	}
 	return 1

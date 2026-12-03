@@ -10,12 +10,11 @@ import (
 	"encoding/json"
 	"strings"
 
-	"github.com/oagentkit/textx/textutil"
-	"github.com/yi-nology/agent-harness/eventbus"
-
 	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
+	"github.com/oagentkit/textx/textutil"
+	"github.com/yi-nology/goagent-kernel/eventbus"
 )
 
 // 对话历史组装上限（P3-3 截断链单源，limits.go）：近 8 条用户输入（单条截 300 字）+
@@ -35,11 +34,16 @@ const (
 // 历史结论都是不可信内容，统一转义内嵌伪造标签并声明来源；时间线等用户可见面不受影响
 // （本函数只进 flowInput）。
 func (cx *Compactor) DialogueHistory(ctx context.Context, sess *model.Session, curInput string) string {
-	if sess.FinalReport == "" {
-		return ""
-	}
+	// ⚠️ 首轮判据=「无此前 user_input」（下方 len(evs)==0），**不是** FinalReport——
+	//   2026-11-13 TG-8 实弹：FoldAndClearStaleReport（2026-10-30 生产实弹引入）在**新轮
+	//   启动时**先折叠上轮结论再清 FinalReport ⇒ 本函数的 `FinalReport=="" 守卫`在多轮
+	//   恒真 ⇒ history 恒空 ⇒ MaybeTargetMigrate 的 firstTurn 恒 true ⇒ **IP 提取永不
+	//   执行、多轮目标迁移结构性失效**（e2e TG-8 红的真因）；附带「此前各轮用户输入」
+	//   历史静默丢失（LLM 只剩压缩摘要）。跨模块契约断裂：守卫写于 FoldAndClear 之前，
+	//   后者清位时无人回看这里的假设——**判据依赖的状态被别的模块改了，两处都静默**。
 	evs, err := repo.ListEventsByType(ctx, cx.Deps().DB, sess.SessionID, eventbus.EventUserInput, histMaxTurns+1)
 	if err != nil {
+		cx.Logf("dialogue-history-empty session=%s reason=list-events-err err=%v", sess.SessionID, err)
 		return ""
 	}
 	// 末一条即本轮输入（svc 在注入时发布恰好一次）：历史只保留此前各轮。
@@ -47,6 +51,9 @@ func (cx *Compactor) DialogueHistory(ctx context.Context, sess *model.Session, c
 		evs = evs[:n-1]
 	}
 	if len(evs) == 0 {
+		// 批736 降级 Warn：首轮无历史=正常路径（每新会话首轮必打），Error 档在
+		// 排障时三轮误读为故障信号（批735 实弹）。
+		cx.LogWarn("dialogue-history-empty session=%s reason=no-prior-inputs", sess.SessionID)
 		return "" // 无此前输入即无历史面（直构夹具语义保持不变；压缩槽随历史一并出现）
 	}
 	var b strings.Builder
@@ -77,8 +84,12 @@ func (cx *Compactor) DialogueHistory(ctx context.Context, sess *model.Session, c
 			}
 		}
 	}
-	b.WriteString("\n【上一轮系统结论】")
-	b.WriteString(textutil.TruncEllipsis(strings.TrimSpace(sess.FinalReport), histMaxReport))
+	// 上一轮结论段：新轮已被 FoldAndClear 清位（信息在下方压缩摘要段）——非空才写，
+	// 不再把空报告拼成一个空段。
+	if fr := strings.TrimSpace(sess.FinalReport); fr != "" {
+		b.WriteString("\n【上一轮系统结论】")
+		b.WriteString(textutil.TruncEllipsis(fr, histMaxReport))
+	}
 	return contract.SystemReminder("conversation_history", b.String())
 }
 

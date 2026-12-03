@@ -7,18 +7,30 @@ package session
 import (
 	"context"
 	"fmt"
+	"strings"
 
 	ekiterrors "github.com/oekit/pkg/errors"
+	"github.com/yi-nology/goagent-kernel/scheduling"
 
-	"github.com/oagentkit/textx/textutil"
-	"github.com/yi-nology/agent-harness/eventbus"
-
-	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
+	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler"
+	"git.enjoye.top/enjoydream/bianque/internal/metrics"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
 	"git.enjoye.top/enjoydream/bianque/internal/service/common"
 	"git.enjoye.top/enjoydream/bianque/internal/service/identity"
+	"github.com/oagentkit/textx/textutil"
+	"github.com/yi-nology/goagent-kernel/eventbus"
 )
+
+// queueAdmission 排队准入裁决（纯函数，批次五百八十五）。
+//
+// 判定面 = kernel scheduling 的背压裁决：排队面是**单轴**（只有等待队列深度，
+// 在途由会话状态本身表达）⇒ MaxInFlight 留 0（不设限）。用 Decision 而不是裸比较，
+// 是为了与 spawn 容量闸共用**同一套拒绝原因词表**（queue_full vs in_flight_full）——
+// 两值的处置动作不同：前者退避重试有意义，后者要加容量/收敛在途。
+func queueAdmission(queued int) scheduling.Decision {
+	return scheduling.Policy{MaxQueue: repo.QueueMaxItems}.Decide(queued, 0)
+}
 
 // InjectInput 多轮注入（P1-1 真队列化）：终态会话重置为 created 续跑新一轮；运行中
 // （created/waiting_approval）准入 bq_session_input 行排队，本轮成功收尾后由 HandleTask
@@ -39,7 +51,7 @@ func (s *SessionSvc) InjectInput(ctx context.Context, sessionID, text string, ta
 	}
 	// 会话附件绑定（批次八十三）：归属/条数/重复引用三道校验在准入前完成，元数据
 	// 随本轮 user_input 事件下发（排队注入的芯片也即时可见）。
-	var atts []contract.InputAttachment
+	var atts []scheduler.InputAttachment
 	if len(fileIDs) > 0 {
 		if s.atts == nil {
 			return nil, false, ekiterrors.NewBadRequestError("附件面未装配")
@@ -65,6 +77,12 @@ func (s *SessionSvc) InjectInput(ctx context.Context, sessionID, text string, ta
 		}
 		switch {
 		case model.IsSessionReopenable(sess.Status):
+			// 授权重校验（批次五百二十六，方案 §3.3）：唤醒已结束会话是**授权判定点**，
+			// 此前是零重校验点——规则收紧后，昨天接下的活今天照样续跑而系统一无所知。
+			// 必须在「结算排队/回写状态/发事件」之前：拒了就不该产生任何副作用。
+			if msg, deny := s.recheckMandate(ctx, sess); deny {
+				return nil, false, ekiterrors.NewForbiddenError(msg)
+			}
 			// 终态续跑：直接以新输入开新一轮（遗留排队结算 superseded——文本仍在
 			// user_input 事件流，下一轮历史不丢）。
 			// title 不动——标题是会话的话题锚点（创建时定死），追问覆盖会把
@@ -87,6 +105,16 @@ func (s *SessionSvc) InjectInput(ctx context.Context, sessionID, text string, ta
 			if !ok {
 				continue
 			}
+			// 重开成功 ⇒ **新轮开始**：处理上一轮的终报（先折叠进压缩面，再清终报位）
+			// ⇒ 读者（控制台 / extapi）看到的是「本轮进行中」，而不是上一轮的结论。
+			//
+			// ⭐ 实弹形态（2026-10-30，生产环境）：恢复循环写了
+			// 「## 会话失败…请重新发起」，而新轮其实正在跑（第 6 步 running）⇒
+			// 界面显示「已失败，请重新发起」与真实进展**相反**（用户据此以为要重来）。
+			//
+			// 落点选在**重开**而不是「引擎认领」：认领会因满载/故障延后 ⇒ 终报位上的
+			// 旧结论会多留一会儿；且此处能直接断言落库状态（判据有牙）。
+			s.foldAndClearStaleReport(ctx, sess)
 			s.sched.PublishUserInput(sessionID, sess.CaseID, text, false, false, atts)
 			got, err := repo.GetSession(ctx, s.db, sessionID)
 			return got, false, err
@@ -103,7 +131,7 @@ func (s *SessionSvc) InjectInput(ctx context.Context, sessionID, text string, ta
 				continue
 			}
 			s.sched.PublishUserInput(sessionID, sess.CaseID, text, true, true, atts)
-			hit := s.sched.CancelCause(sessionID, contract.ErrSteered)
+			hit := s.sched.CancelCause(sessionID, scheduler.ErrSteered)
 			got, err := repo.GetSession(ctx, s.db, sessionID)
 			if err != nil {
 				return nil, false, err
@@ -132,6 +160,37 @@ func (s *SessionSvc) InjectInput(ctx context.Context, sessionID, text string, ta
 	return nil, false, common.ErrStaleState("会话状态连续变化，请刷新后重试")
 }
 
+// foldAndClearStaleReport 上一轮终报的处理：**先折叠进压缩面，再清终报位**。
+//
+// # 为什么要有这个动作（2026-10-30 实弹，生产环境）
+//
+// 终态续跑时 `final_report` **不清** ⇒ 新轮在跑期间，读者（控制台 / extapi）
+// 读到的是**上一轮**的终报。实弹形态：恢复循环写了「## 会话失败…请重新发起」，
+// 而新轮其实正在跑（第 6 步 running、第 1/2 步都 succeeded）⇒
+// 界面显示「已失败，请重新发起」与真实进展**相反**——用户据此以为要重来，实际在跑。
+//
+// # 为什么顺序是「先折叠再清」
+//
+// 裸清会**丢**上一轮结论：压缩面拿不到它 ⇒ 下一轮 LLM 看不到上一轮诊断 ⇒
+// 多轮对话质量退化（上一轮的结论恰恰是「基于这次工作流结论继续追问」的价值所在）。
+//
+// # 落点为什么在 service 层（而不是引擎认领时）
+//
+// 认领会因满载/故障延后 ⇒ 旧结论会在终报位上多留一会儿；且此处能**直接断言落库
+// 状态**（判据有牙：断言打在真正被读取的量上）。
+//
+// scheduler 未装配时**什么都不做**（保持原行为，不引入「只清不折叠」的半截状态
+// ——那会真丢上一轮结论）。
+func (s *SessionSvc) foldAndClearStaleReport(ctx context.Context, sess *model.Session) {
+	if sess == nil || strings.TrimSpace(sess.FinalReport) == "" {
+		return // 首轮无旧结论：no-op（零写放大）
+	}
+	if s.sched == nil {
+		return // 压缩面不可达：不折叠就不清（半截状态比旧行为更糟）
+	}
+	s.sched.Compactor().FoldAndClearStaleReport(s.db, sess)
+}
+
 // queueClampCheck 排队准入钳制（P1-1）：admitted 条数与累计字节上限，超限 400 带明确
 // 原因（对齐 ZCode 队列 input_too_large 语义——「不跑」在准入时就明说，不静默吞）。
 func (s *SessionSvc) queueClampCheck(ctx context.Context, sessionID string, incoming int) error {
@@ -139,7 +198,8 @@ func (s *SessionSvc) queueClampCheck(ctx context.Context, sessionID string, inco
 	if err != nil {
 		return err
 	}
-	if len(rows) >= repo.QueueMaxItems {
+	if d := queueAdmission(len(rows)); !d.Admit {
+		metrics.ObserveAdmissionRejected("input_queue", string(d.Reason))
 		return ekiterrors.NewBadRequestError(fmt.Sprintf("排队已满（≥%d 条），请等待本轮结束后再补充输入", repo.QueueMaxItems))
 	}
 	total := incoming
@@ -194,13 +254,13 @@ func (s *SessionSvc) QueuePromote(ctx context.Context, sessionID string, inputID
 	}
 	// 附件元数据补发（批次八十三）：附件在排队时已绑定，Promote 只发布文本——
 	// 待消费行即本批附件，补查元数据供时间线芯片渲染。
-	var atts []contract.InputAttachment
+	var atts []scheduler.InputAttachment
 	if s.atts != nil {
 		if rows, qerr := s.atts.UnconsumedRows(ctx, sessionID); qerr == nil {
 			atts = toInputAtts(rows)
 		}
 	}
 	s.sched.PublishUserInput(sessionID, got.CaseID, content, true, true, atts)
-	hit := s.sched.CancelCause(sessionID, contract.ErrSteered)
+	hit := s.sched.CancelCause(sessionID, scheduler.ErrSteered)
 	return got, !hit, nil
 }

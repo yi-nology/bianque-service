@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"git.enjoye.top/enjoydream/bianque/internal/tooling/repolayout"
 )
 
 // TestRepoGate 仓级门禁：真实仓内不得有纪律缺口。
@@ -39,6 +41,9 @@ func TestRepoGate(t *testing.T) {
 	if rep.Scanned[RuleUnknownCommand] == 0 {
 		t.Fatalf("%s 命中面为 0——runbook 命令的判据面退化了？", RuleUnknownCommand)
 	}
+	if rep.Scanned[RuleToolNameBare] == 0 {
+		t.Fatalf("%s 命中面为 0——工具名判据面的判据退化了（永远扫不到任何比较）？", RuleToolNameBare)
+	}
 }
 
 // TestRepoGateTeeth 牙齿自测：把五种违规形态注入真实仓的副本（复制真实的
@@ -51,14 +56,22 @@ func TestRepoGateTeeth(t *testing.T) {
 		t.Fatalf("定位真实仓根失败: %v", err)
 	}
 	root := t.TempDir()
-	// 复制真实注册源（一级子命令在 main.go、二级在 tooling.go）——规则 ⑤ 必须对着真表验。
-	for _, rel := range []string{"main.go", "internal/tooling/tooling.go"} {
-		data, err := os.ReadFile(filepath.Join(real, rel))
-		if err != nil {
-			t.Fatalf("读 %s 失败: %v", rel, err)
-		}
-		writeFile(t, root, rel, string(data))
+	// 复制真实注册源（一级子命令在 CLI 入口、二级在 tooling.go）——规则 ⑤ 必须对着真表验。
+	mainSrc, err := repolayout.MainGo(real)
+	if err != nil {
+		t.Fatalf("定位真实 CLI 入口失败: %v", err)
 	}
+	data, err := os.ReadFile(mainSrc)
+	if err != nil {
+		t.Fatalf("读 %s 失败: %v", mainSrc, err)
+	}
+	writeFile(t, root, "main.go", string(data))
+	toolingSrc := filepath.Join(real, "internal", "tooling", "tooling.go")
+	tdata, err := os.ReadFile(toolingSrc)
+	if err != nil {
+		t.Fatalf("读 %s 失败: %v", toolingSrc, err)
+	}
+	writeFile(t, root, "internal/tooling/tooling.go", string(tdata))
 	// 注入五类违规。
 	writeFile(t, root, "internal/service/svc/svc.go", `package svc
 
@@ -136,5 +149,60 @@ func TestRunbookScopeOnlyUserFacingDocs(t *testing.T) {
 		if v.Rule == RuleUnknownCommand && strings.Contains(v.Msg, "lease") {
 			t.Errorf("设计稿不该纳入命令判据面: %s", v)
 		}
+	}
+}
+
+// TestToolNameBareTeeth 牙齿自测（规则 ⑦）：注入「暴露名与裸名直接比较」的两种
+// 形态，门禁必须逐条抓住；且**平台自建工具**（无 server 命名空间）不得误伤。
+//
+// 没有这一步，门禁可能因判据实现失效而恒绿（形同虚设）。
+func TestToolNameBareTeeth(t *testing.T) {
+	root := fixtureRepo(t)
+	writeFile(t, root, "internal/engine/runner/x.go", `package runner
+
+import "github.com/cloudwego/eino/components/tool"
+
+// Bad1 暴露名与裸名变量直接比较（修复前的真实形态）。
+func Bad1(t tool.BaseTool, name string) bool {
+	return toolName(t) == name
+}
+`)
+	writeFile(t, root, "internal/engine/runner/y.go", `package runner
+
+import "github.com/cloudwego/eino/components/tool"
+
+// Bad2 暴露名与 MCP 工具裸名字面量直接比较。
+func Bad2(t tool.BaseTool) bool {
+	return toolName(t) == "run_approved_command"
+}
+`)
+	writeFile(t, root, "internal/engine/runner/z.go", `package runner
+
+import "github.com/cloudwego/eino/components/tool"
+
+// OK 平台自建工具（use_skill 无 server 命名空间）⇒ 字面量比较合法。
+func OK(t tool.BaseTool) bool {
+	return toolName(t) == "use_skill"
+}
+`)
+	rep, err := Check(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !hasRule(rep, RuleToolNameBare) {
+		t.Fatalf("门禁未抓住暴露名/裸名直接比较（实际违反：%v）", rulesOf(rep))
+	}
+	// 两个坏形态都要被抓到
+	caught := 0
+	for _, v := range rep.Violations {
+		if v.Rule == RuleToolNameBare {
+			caught++
+			if strings.Contains(v.Msg, "use_skill") {
+				t.Errorf("平台自建工具不该被判成违规: %s", v)
+			}
+		}
+	}
+	if caught < 2 {
+		t.Fatalf("两种坏形态应各被抓一次，实际 %d 次: %v", caught, rep.Violations)
 	}
 }

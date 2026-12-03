@@ -4,18 +4,16 @@ package flow
 
 import (
 	"encoding/json"
+	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
 	"strings"
 
-	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
-
 	"github.com/oagentkit/textx/textutil"
-
-	"github.com/yi-nology/agent-harness/protocol"
 
 	"git.enjoye.top/enjoydream/bianque/internal/agents"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/runner"
 	"git.enjoye.top/enjoydream/bianque/internal/metrics"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
+	"github.com/yi-nology/goagent-kernel/protocol"
 )
 
 // evalChainWhen 条件判定（spec §3 判定域）：确定性、可重放；判定对象=最近一份产出报告。
@@ -128,13 +126,6 @@ func followupsOf(rep *protocol.Report) string {
 		return ""
 	}
 	return runner.FollowupsLine(rep)
-}
-
-func confidenceString(rep *protocol.Report) string {
-	if rep == nil {
-		return ""
-	}
-	return rep.Confidence
 }
 
 // chainNodeLabel skip 留痕行的展示标签（时间线可读性优先）。

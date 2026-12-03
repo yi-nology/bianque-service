@@ -147,6 +147,14 @@ func waitMockDelay(ctx context.Context) error {
 	return nil
 }
 
+// WithTools 实现 ToolCallingChatModel 绑定面（批715 回落删除前置）：mock 不
+// 真消费绑定表——Generate 按脚本直出报告（无 tool_calls ⇒ loop 直接终答），
+// 但 loop 路径装配要求绑定面存在（isToolCallingModel）。返回自身，与 loopMock
+// 桩同款。
+func (m *MockChatModel) WithTools(_ []*schema.ToolInfo) (model.ToolCallingChatModel, error) {
+	return m, nil
+}
+
 // Generate 实现 BaseChatModel.Generate。
 func (m *MockChatModel) Generate(ctx context.Context, input []*schema.Message, opts ...model.Option) (*schema.Message, error) {
 	if err := waitMockDelay(ctx); err != nil {

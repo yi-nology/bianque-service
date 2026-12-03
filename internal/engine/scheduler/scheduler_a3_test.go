@@ -14,7 +14,7 @@ import (
 )
 
 func planJSON(id string, step string) string {
-	return `{"agent_name":"自愈方案Agent","domain":"自愈方案","symptom":"检测对象：kylin-test。kill。",` +
+	return `{"agent_name":"自愈方案Agent","domain":"自愈方案","symptom":"检测对象：test-target。kill。",` +
 		`"conclusion":"需终止异常进程（pid=` + id + `）",` +
 		`"recommendation":{"action":"kill_and_restart","steps":["` + step + `"],"requires_execution":true,"requires_approval":true},` +
 		`"request_type":"kill","risk":"短时中断","rollback":"重启恢复","rollback_steps":["restart"],` +
@@ -44,16 +44,16 @@ func TestA3ReviseFlow(t *testing.T) {
 	// 两阶段审批者：第 1 个审批单驳回，第 2 个批准。
 	var rejected int32
 	go func() {
-		for range 200 {
+		for i := 0; i < 200; i++ {
 			var as []model.Approval
 			f.db.Where("case_id = ? AND status = ?", sess.CaseID, "pending").Order("id").Find(&as)
 			for _, a := range as {
 				if atomic.LoadInt32(&rejected) == 0 {
 					if atomic.AddInt32(&rejected, 1) == 1 {
-						_, _ = f.gate.Decide(context.Background(), a.ApprovalID, "rejected", "tester", "证据不足，先补进程级证据", "")
+						_, _ = f.gate.Decide(context.Background(), a.ApprovalID, "rejected", "tester", "证据不足，先补进程级证据", "", nil)
 					}
 				} else {
-					_, _ = f.gate.Decide(context.Background(), a.ApprovalID, "approved", "tester", "修订后同意", "")
+					_, _ = f.gate.Decide(context.Background(), a.ApprovalID, "approved", "tester", "修订后同意", "", nil)
 					return
 				}
 			}

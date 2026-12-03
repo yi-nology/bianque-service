@@ -2,7 +2,8 @@
 // map，TTL 惰性过期（ExecuteIn 时判定，无后台清扫线程），Dial 成功才入表。
 //
 // Python 语义要点（均有意保留）：
-//   - session_id = uuid4().hex[:12]（32 位 hex 去连字符取前 12）；
+//   - session_id = 12 位小写 hex（Python 形态 uuid4().hex[:12]；随机源已收编
+//     uidgen.RandomHex(6) 单源——批次四百七十九口径，熵同为 48 bit，构造面退役）；
 //   - 过期判定严格大于：now - last_active > ttl（恰好 ttl 仍有效）；
 //   - 缺失与过期统一抛 SESSION_EXPIRED 语义（Python KeyError 字符串逐字同源：
 //     "SESSION_EXPIRED: 会话 {id} 不存在或已过期" / "已超时（TTL={ttl}s）"）；
@@ -27,7 +28,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/google/uuid"
+	ekituidgen "github.com/oekit/authx/uidgen"
 
 	"git.enjoye.top/enjoydream/bianque/tools/sshx"
 )
@@ -87,7 +88,7 @@ var defaultSessions = NewSessions()
 // DefaultSessions 返回进程级会话池单例。
 func DefaultSessions() *Sessions { return defaultSessions }
 
-// Create 建立到 host 的 SSH 连接并注册会话，返回 session_id（uuid4 hex[:12]）。
+// Create 建立到 host 的 SSH 连接并注册会话，返回 session_id（12 位小写 hex）。
 // Dial 失败报错且不入表。拨号超时 = sshTimeout()。
 func (s *Sessions) Create(host string) (string, error) {
 	conn, err := s.dialFn(host, sshTimeout())
@@ -95,7 +96,7 @@ func (s *Sessions) Create(host string) (string, error) {
 		return "", err
 	}
 	now := s.nowFn()
-	id := strings.ReplaceAll(uuid.NewString(), "-", "")[:12]
+	id := ekituidgen.RandomHex(6)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.sessions[id] = &sessionEntry{id: id, host: host, conn: conn, createdAt: now, lastActive: now}

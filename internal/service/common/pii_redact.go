@@ -7,7 +7,11 @@
 // 理由单源登记在此，避免各调用点各写一份、彼此漂移。
 package common
 
-import "github.com/yi-nology/agent-harness/pii"
+import (
+	"github.com/oekit/pkg/pii"
+
+	"git.enjoye.top/enjoydream/bianque/internal/redact"
+)
 
 // PiiRedact 面内 PII 价值面打码（文本）。
 //
@@ -48,7 +52,12 @@ func PiiRedact(surface pii.Surface, s string) string {
 // PiiRedactValue 面内 PII 价值面打码（载荷递归下探；结构面同 RedactValue：
 // map[string]any / map[string]string / []any / []string，nil 容器原样保留）。
 // blocked 信号的处置理由见 PiiRedact。
+//
+// 入参先经 `redact.NormalizePayload` 归一（kernel v0.42 pii#295）：未登记形状
+// （命名 map/slice 类型、结构体、[]byte…）会被 pii 整段红块——审计/工单/告警
+// 载荷里嵌套的命名类型（如 `map[string]string` 之外的业务结构）会静默变成
+// `"[redacted]"`。归一化只改形状不改值，且让每个字符串真的过一遍规则。
 func PiiRedactValue(surface pii.Surface, v any) any {
-	out, _ := pii.ApplyValue(surface, v)
+	out, _ := pii.ApplyValue(surface, redact.NormalizePayload(v))
 	return out
 }

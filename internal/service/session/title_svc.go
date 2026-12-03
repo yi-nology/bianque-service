@@ -22,7 +22,7 @@ import (
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
 	"github.com/cloudwego/eino/schema"
 	"github.com/oagentkit/textx/textutil"
-	"github.com/yi-nology/agent-harness/eventbus"
+	"github.com/yi-nology/goagent-kernel/eventbus"
 )
 
 // titleModelSlug 标题生成模型链：未配置专用链时自然回落缺省模型（memoryModelSlug 同款）。
@@ -120,7 +120,7 @@ func sanitizeTitle(raw string) string {
 	t := strings.TrimSpace(raw)
 	// 围栏行剥离：取首个非空且非围栏标记的行作正文（模型偶发 ``` 包裹单行答案）。
 	body := ""
-	for _, line := range strings.Split(t, "\n") {
+	for line := range strings.SplitSeq(t, "\n") {
 		l := strings.TrimSpace(line)
 		l = strings.Trim(l, "`")
 		if l == "" {

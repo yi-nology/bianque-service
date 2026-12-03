@@ -11,12 +11,12 @@ import (
 	"testing/fstest"
 
 	"git.enjoye.top/enjoydream/bianque/internal/agents"
-	akskill "github.com/oagentkit/skillkit/skill"
+	"git.enjoye.top/enjoydream/bianque/internal/skills"
 )
 
 func TestListGrantTools(t *testing.T) {
 	fsys := contractFS()
-	lib, err := akskill.LoadFromFS(fsys)
+	lib, err := skills.LoadFromFS(fsys)
 	if err != nil {
 		t.Fatalf("lib: %v", err)
 	}

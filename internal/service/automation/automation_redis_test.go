@@ -51,7 +51,7 @@ func newRedisFixture(t *testing.T, replicas int) *redisFixture {
 	}
 	mr := miniredis.RunT(t)
 	f := &redisFixture{db: db, mr: mr}
-	for i := range replicas {
+	for i := 0; i < replicas; i++ {
 		svc := NewAutomationSvc(db, nil, nil, nil)
 		svcID := i
 		svc.sessionCreator = func(_ context.Context, _, _, _, _, _, _, _ string) (*model.Session, error) {

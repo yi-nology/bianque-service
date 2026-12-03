@@ -1,6 +1,6 @@
 package scheduler
 
-// 链首轮显式分发忠于链（2026-10-01 215 实弹修复件）：运行按钮/告警链路由创建的
+// 链首轮显式分发忠于链（2026-10-01 生产实弹修复件）：运行按钮/告警链路由创建的
 // entry=chain 会话，首轮输入是链自己的载荷——即使命中其他专家的路由词（快查链输入
 // 「快速体检」含巡检专家 P1 词「体检」）也不得逃逸改派；路由词出域语义只适用于
 // 追问轮（history!=""，2026-09-28 拍板方案 B 的本义）。概念题逃逸不分轮次。
@@ -10,8 +10,6 @@ import (
 	"testing"
 
 	"git.enjoye.top/enjoydream/bianque/internal/agents"
-	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
-	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/intent"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 )
 
@@ -22,14 +20,14 @@ func chainLoyalFixture(t *testing.T) (*Scheduler, string) {
 	if err != nil {
 		t.Fatalf("注册表加载失败: %v", err)
 	}
-	ir, err := intent.NewIntentRouter(nil, reg.Routing())
+	ir, err := NewIntentRouter(nil, reg.Routing())
 	if err != nil {
 		t.Fatalf("意图路由构建失败: %v", err)
 	}
 	packChain := "workflow/t-pack-audit" // 包链形态 slug（非 custom 前缀）
 	// 生产装配（run.go）同款接线：出域层的「绑定对象是链」判定与直派分支同语义。
 	ir.SetChainProbe(func(slug string) bool { return slug == packChain })
-	s := New(contract.Deps{Intent: ir, Chains: map[string]*agents.ChainDef{packChain: {Slug: packChain}}})
+	s := New(Deps{Intent: ir, Chains: map[string]*agents.ChainDef{packChain: {Slug: packChain}}})
 	return s, packChain
 }
 

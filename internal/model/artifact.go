@@ -13,7 +13,7 @@ type Artifact struct {
 	Kind       string    `gorm:"size:16;index:idx_bq_artifact_session,priority:2" json:"kind"` // script|report|data|file
 	Title      string    `gorm:"size:128" json:"title"`
 	LatestSeq  int       `json:"latest_seq"`
-	CreatedBy  string    `gorm:"size:64" json:"created_by,omitempty"`
+	CreatedBy  string    `gorm:"size:64;column:creator" json:"created_by,omitempty"` // 列名统一批733（迁移0006），同 Approval.CreatedBy 注释
 	CreatedAt  time.Time `json:"created_at"`
 	UpdatedAt  time.Time `json:"updated_at"`
 }

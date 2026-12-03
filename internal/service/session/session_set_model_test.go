@@ -5,21 +5,18 @@ package session
 
 import (
 	"context"
+	identity "git.enjoye.top/enjoydream/bianque/internal/service/identity"
 	"strings"
 	"testing"
-
-	identity "git.enjoye.top/enjoydream/bianque/internal/service/identity"
 
 	"github.com/glebarez/sqlite"
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
 
-	"github.com/yi-nology/agent-harness/eventbus"
-
 	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler"
-	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
+	"github.com/yi-nology/goagent-kernel/eventbus"
 )
 
 func openSetModelDB(t *testing.T) *gorm.DB {
@@ -38,7 +35,7 @@ func openSetModelDB(t *testing.T) *gorm.DB {
 
 func TestSetModelProbeAndClear(t *testing.T) {
 	db := openSetModelDB(t)
-	s := NewSessionSvc(db, scheduler.New(contract.Deps{DB: db, Bus: eventbus.New()}), nil)
+	s := NewSessionSvc(db, scheduler.New(scheduler.Deps{DB: db, Bus: eventbus.New()}), nil)
 	db.Create(&model.Session{SessionID: "sm1", CaseID: "c1", Status: "succeeded", ModelProfile: "gold"})
 
 	// 探针未接线：从宽放行（测试直构/未配路由器环境零炸）。

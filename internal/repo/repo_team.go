@@ -26,14 +26,8 @@ import (
 //
 // 翻译点：`TeamSvc.GetWithMembers`（2026-10-22 修；此前「服务层翻译 404」是**死条文**——
 // 只有 Update/Delete 翻译，GetWithMembers 直接透传 ⇒ `GET /api/v1/teams/:slug`
-// 对不存在的团队返 **500** 而非 404，2026-10-22 215 生产实弹）。
-//
-// ⚠️ `ErrTeamMemberNotFound` **无生产者**（全仓无 `return ErrTeamMemberNotFound`）⇒ 死声明；
-// 保留只为不破坏潜在的 `errors.Is` 判定 ⇒ **不是**「已覆盖」的证据。
-var (
-	ErrTeamNotFound       = errors.New("团队不存在")
-	ErrTeamMemberNotFound = errors.New("团队成员不存在")
-)
+// 对不存在的团队返 **500** 而非 404，2026-10-22 生产环境实弹）。
+var ErrTeamNotFound = errors.New("团队不存在")
 
 func CreateTeam(ctx context.Context, db *gorm.DB, t *model.Team) error {
 	return db.WithContext(ctx).Create(t).Error

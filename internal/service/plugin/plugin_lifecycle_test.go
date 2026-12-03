@@ -17,18 +17,6 @@ import (
 	"git.enjoye.top/enjoydream/bianque/internal/agents"
 )
 
-// writePack 造一个最小包目录（pack.yaml 带指定版本）。
-func writePack(t *testing.T, dir, name, version string) {
-	t.Helper()
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	body := "api_version: 1\nname: " + name + "\nversion: " + version + "\n"
-	if err := os.WriteFile(filepath.Join(dir, "pack.yaml"), []byte(body), 0o644); err != nil {
-		t.Fatal(err)
-	}
-}
-
 // TestGCTrashRemovesOnlyExpired 历史版本清扫：过期的清掉、保留期内的留下。
 func TestGCTrashRemovesOnlyExpired(t *testing.T) {
 	svc, root, _ := pluginFixture(t)
@@ -92,6 +80,62 @@ func TestGCTrashKeepsAllWhenNeverExpire(t *testing.T) {
 	}
 	if _, err := os.Stat(old); err != nil {
 		t.Fatal("永保留期下历史版本不该被清")
+	}
+}
+
+// TestGCStagingRemovesOnlyStale 暂存面 GC（批598 D）：mtime 超阈的孤儿 staging 删、
+// 在途（新鲜）staging 留、计数正确。
+func TestGCStagingRemovesOnlyStale(t *testing.T) {
+	svc, root, _ := pluginFixture(t)
+	stale := filepath.Join(root, "_staging", "bundle-1")
+	fresh := filepath.Join(root, "_staging", "bundle-2")
+	for _, d := range []string{stale, fresh} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	oldTime := time.Now().Add(-2 * time.Hour)
+	if err := os.Chtimes(stale, oldTime, oldTime); err != nil {
+		t.Fatal(err)
+	}
+	n, err := svc.GCStaging(context.Background(), time.Hour)
+	if err != nil {
+		t.Fatalf("GCStaging: %v", err)
+	}
+	if n != 1 {
+		t.Fatalf("应清 1 个孤儿 staging，实得 %d", n)
+	}
+	if _, err := os.Stat(stale); err == nil {
+		t.Fatal("超阈孤儿 staging 应被删")
+	}
+	if _, err := os.Stat(fresh); err != nil {
+		t.Fatal("在途（新鲜）staging 不该被删")
+	}
+	// 目录缺席=干净（不报错）。
+	if n2, err := svc.GCStaging(context.Background(), time.Hour); err != nil || n2 != 0 {
+		t.Fatalf("二次清扫应空: n=%d err=%v", n2, err)
+	}
+}
+
+// TestGCStagingNonPositiveIsNoop 非正阈值一律 no-op（全删语义=误删在途安装面，不提供）。
+func TestGCStagingNonPositiveIsNoop(t *testing.T) {
+	svc, root, _ := pluginFixture(t)
+	stale := filepath.Join(root, "_staging", "bundle-1")
+	if err := os.MkdirAll(stale, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	oldTime := time.Now().Add(-48 * time.Hour)
+	if err := os.Chtimes(stale, oldTime, oldTime); err != nil {
+		t.Fatal(err)
+	}
+	for _, d := range []time.Duration{0, -time.Hour} {
+		n, err := svc.GCStaging(context.Background(), d)
+		if err != nil || n != 0 {
+			t.Fatalf("非正阈值应 no-op: d=%v n=%d err=%v", d, n, err)
+		}
+	}
+	if _, err := os.Stat(stale); err != nil {
+		t.Fatal("非正阈值下不得删除")
 	}
 }
 
@@ -243,10 +287,22 @@ func TestInstallRejectsMissingDeps(t *testing.T) {
 }
 
 // TestInstallAllowsWhenDepsSatisfied 前提满足 ⇒ 放行（不误伤）。
+//
+// 批598 B 起「前提满足」= 存在性检查（判定面 stub）**+** 依赖闭包（技能有在位提供包）
+// ——夹具按新合同补提供包（experts/base 磁盘在位 provides ok-sop），保持判据真实形态。
 func TestInstallAllowsWhenDepsSatisfied(t *testing.T) {
-	svc, _, _ := pluginFixture(t)
+	svc, root, _ := pluginFixture(t)
 	ctx := context.Background()
 	svc.SetDependencyChecker(func(deps *agents.PackDepends) []string { return nil })
+	// 提供包在位（闭包判定面：experts/ 磁盘目录）。
+	baseDir := filepath.Join(root, "base")
+	if err := os.MkdirAll(baseDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(baseDir, "pack.yaml"),
+		[]byte("api_version: 1\nname: base\nversion: 1.0.0\nprovides:\n  skills:\n    - ok-sop\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	bundle := mkBundle(t, t.TempDir(), "demo")
 	if err := os.WriteFile(filepath.Join(bundle, "demo", "pack.yaml"),
 		[]byte("api_version: 1\nname: demo\nversion: 1.0.0\ndepends_on:\n  skills:\n    - ok-sop\n"), 0o644); err != nil {

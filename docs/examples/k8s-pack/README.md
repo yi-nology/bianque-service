@@ -23,8 +23,8 @@ k8sgpt serve --mcp -b localai --mcp-http \
   --kubeconfig /path/to/kubeconfig
 # 就绪探针：POST http://127.0.0.1:18089/mcp（streamable HTTP MCP）
 # 常驻化（2026-09-19 收账，nohup 会被环境回收）：
-#   macOS：deploy/launchd/aiops.k8sgpt.mcp.plist → ~/Library/LaunchAgents/ + launchctl load
-#   Linux：deploy/systemd/k8sgpt-mcp.service → /etc/systemd/system/ + systemctl enable --now
+#   macOS：伞仓 ../bianque/deploy/launchd/aiops.k8sgpt.mcp.plist → ~/Library/LaunchAgents/ + launchctl load（批646 拆仓迁出）
+#   Linux：伞仓 ../bianque/deploy/systemd/k8sgpt-mcp.service → /etc/systemd/system/ + systemctl enable --now（批646 拆仓迁出）
 ```
 
 端口注意：serve 基座**必然绑定** metrics/api 端口——多实例部署用不同 `-p/--metrics-port/

@@ -1,6 +1,6 @@
 package settings
 
-// LLM 设置·env 遮蔽根治单测（批次三百二十二）：215 实弹在案——档案 api_key_env 指向
+// LLM 设置·env 遮蔽根治单测（批次三百二十二）：生产实弹在案——档案 api_key_env 指向
 // 已设置的环境变量时，控制台提交的新密钥被三档回落（env > 提交明文 > 密封旧值）静默
 // 遮蔽：保存 200、落库密封、掩码却纹丝不动（掩码/运行链全用 env key），而「测试」按钮
 // 带输入框明文直打端点能过——「测试过了保存没用」的割裂假象。修复语义：①写面拒绝
@@ -9,10 +9,12 @@ package settings
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"testing"
 
 	"github.com/glebarez/sqlite"
+	ekiterrors "github.com/oekit/pkg/errors"
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
 
@@ -60,6 +62,15 @@ func TestUpdateLLMRejectsEnvShadowedNewKey(t *testing.T) {
 		if !strings.Contains(err.Error(), want) {
 			t.Fatalf("报错应含 %q 指引，实际: %v", want, err)
 		}
+	}
+	// 类型面（批次四百七十四）：env 遮蔽是用户输入校验拒绝，必须以 BizError(400)
+	// 出服务层——裸 error 会被 mw.Fail 拍平成 500，双出路指引全丢。
+	var be *ekiterrors.BizError
+	if !errors.As(err, &be) {
+		t.Fatalf("env 遮蔽拒绝应以 *ekiterrors.BizError 出服务层，实际 %T：%v", err, err)
+	}
+	if be.HTTPCode != 400 {
+		t.Fatalf("HTTPCode 应为 400，实际 %d", be.HTTPCode)
 	}
 }
 

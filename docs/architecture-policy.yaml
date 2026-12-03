@@ -29,6 +29,21 @@
 
 version: 1
 
+# ── 判据验活开关（require_rule_examples）──
+#
+# 开 = 每条**有执行体**（forbid_regex / forbid_import_regex）的规则必须自带 examples，
+# 且正例（want: hit）与反例（want: miss）各至少一条。执行体在加载期用**真实判定核**
+# （regexViolationsIn / importViolationsIn，与文件遍历同一份代码）逐条核验。
+#
+# 它补的是 selfcheck 补不了的那半边：selfcheck 只管「规则**有没有**执行体」，
+# 本开关管「执行体**还判得动**吗」。后者失效更安静——正则照样编译、照样跑，
+# 只是再也命中不到任何东西（本仓史上真实形态：收边界多写一个引号 ⇒ 一条都匹配
+# 不上；include 写成 "*/*.go" ⇒ 文件集恒空）。两种都是门禁恒绿、规则恒死。
+#
+# 为什么正反两向都要：只有反例能证明「判据不乱报」，证明不了「判据还判得动」；
+# 只有正例则判据放宽（^errors$ 松成 errors）不会被发现。一正一反才构成一次判定。
+require_rule_examples: true
+
 # ── 模块清单（声明面；requires = 允许的内部依赖方向，宿主语言为 Go 主模块）──
 modules:
   # ── 模块依赖拓扑（批次三百五十三接上执行体，见 cmd/archcheck/deps.go）──
@@ -50,10 +65,10 @@ modules:
   # 「声明漂移无人知」正是这张表没被执行的可观测后果。
   - id: egress
     roots: [internal/egress]
-    requires: [ext:github.com/yi-nology/agent-harness] # 出站面（URL 面）策略：写面校验与拨号层守卫共用同一份放行面
+    requires: [ext:github.com/oagentkit, ext:github.com/yi-nology/goagent-runtime, ext:github.com/yi-nology/goagent-kernel] # 出站面（URL 面）策略：写面校验与拨号层守卫共用同一份放行面（netguard 已上移 oagentkit/guardx，批次六百五十六；此前登记的 ext:github.com/oagentkit, ext:github.com/yi-nology/goagent-runtime, ext:github.com/yi-nology/goagent-kernel 随迁零依赖即撤）
     owner: platform
     managed: true
-    notes: 纯叶子层：只认 harness 的 netguard 与 stdlib。拨号层守卫（netguard.DialFunc）闭合 DNS rebinding 窗口——写面校验是按 URL 判的，拨号层是按连接判的，两层同口径才不出现「分层放行」
+    notes: 纯叶子层：只认 guardx 的 netguard 与 stdlib。拨号层守卫（netguard.DialFunc）闭合 DNS rebinding 窗口——写面校验是按 URL 判的，拨号层是按连接判的，两层同口径才不出现「分层放行」
   - id: model
     roots: [internal/model]
     requires: [] # 纯数据层：零内部导入（含 test 文件）
@@ -66,14 +81,25 @@ modules:
     managed: true
   - id: agents
     roots: [internal/agents]
-    requires: [conf, ext:github.com/oagentkit, ext:github.com/oekit] # 专家/技能/包注册面（技能面直引 oagentkit skillkit）
+    requires: [conf, skills, ext:github.com/oagentkit, ext:github.com/yi-nology/goagent-runtime, ext:github.com/yi-nology/goagent-kernel, ext:github.com/oekit] # 专家/技能/包注册面
+    owner: platform
+    managed: true
+  - id: skills
+    roots: [internal/skills]
+    requires: [ext:github.com/oagentkit, ext:github.com/yi-nology/goagent-runtime, ext:github.com/yi-nology/goagent-kernel] # 技能资产面：只认外部资产库
     owner: platform
     managed: true
   - id: repo
     roots: [internal/repo]
-    requires: [model, conf, tenantpolicy, ext:github.com/oekit, ext:github.com/yi-nology/agent-harness]
+    requires: [model, conf, tenantpolicy, policyver, dialect, ext:github.com/oekit, ext:github.com/oagentkit, ext:github.com/yi-nology/goagent-runtime, ext:github.com/yi-nology/goagent-kernel, ext:github.com/yi-nology/gopkg] # policyver：会话诞生点快照授权策略版本（批次五百一十八）；gopkg/privacy = 数据主体导出/删除注册表骨架（批次五百七十三）；dialect = 唯一冲突形态判定（M1d 一次性核销 INSERT 面，纯叶子层同 111 行先例）
     owner: platform
     managed: true
+  - id: effects
+    roots: [internal/effects]
+    requires: [model, repo, ext:github.com/oekit] # 统一副作用队列（方案 §4.2）：只认宿主 GORM 与队列原语，不认任何业务类型
+    owner: platform
+    managed: true
+    notes: 先落库再执行；Later=延后且不计失败；UNIQUE(kind,key) 是重入语义的唯一载体（保序靠 Concurrency=1）。执行器由装配面注册——本模块不认识业务类型，也不引 service/engine
   - id: memstore
     roots: [internal/memstore]
     requires: [model, repo, ext:github.com/yi-nology/agent-memory] # 记忆适配层（批次三百五十三）：宿主 GORM 记忆面 ↔ agent-memory 内核 store 契约的翻译中枢
@@ -82,14 +108,14 @@ modules:
     notes: 唯一引 agent-memory 的模块（门禁 agent-memory-single-entry 强制）；内核类型不越过本层——业务层只看到宿主形状与纯字符串标识
   - id: credentials
     roots: [internal/credentials]
-    requires: [model, dialect, ext:github.com/oekit, ext:github.com/oagentkit] # 凭据面：密封/解封 + 凭证存取，零编排层依赖（oagentkit = guardx/logredact 值模式脱敏）
+    requires: [model, dialect, ext:github.com/oekit, ext:github.com/oagentkit, ext:github.com/yi-nology/goagent-runtime, ext:github.com/yi-nology/goagent-kernel, ext:github.com/yi-nology/gopkg] # 凭据面：密封/解封 + 凭证存取，零编排层依赖（oagentkit = guardx/logredact 值模式脱敏；gopkg/credstage = 物化 Stager 与内建渲染器，批次五百七十五）
     # dialect 是**纯 stdlib 叶子层**（不是编排层）⇒ 不违反「零编排层依赖」；
     # 唯一冲突判定必须单源（批次三百八十）：本处原先按**大写 UNIQUE** 匹配 ⇒ 漏 PG 方言
     owner: platform
     managed: true
   - id: auth
     roots: [internal/auth]
-    requires: [ext:github.com/oekit] # 鉴权面：零内部模块依赖
+    requires: [ext:github.com/oekit, ext:github.com/oagentkit, ext:github.com/yi-nology/goagent-runtime, ext:github.com/yi-nology/goagent-kernel, ext:github.com/yi-nology/gopkg] # 鉴权面：零内部模块依赖；RBAC 矩阵内核收编 guardx/rbac（批次五百六十九）；OIDC IdP 往来内核收编 gopkg/oidc（批次五百七十八）
     owner: platform
     managed: true
   - id: accesslog
@@ -99,13 +125,13 @@ modules:
     managed: true
   - id: llm
     roots: [internal/llm]
-    requires: [conf, ext:github.com/oagentkit, ext:github.com/oekit, ext:github.com/yi-nology/agent-harness]
+    requires: [conf, ext:github.com/oagentkit, ext:github.com/yi-nology/goagent-runtime, ext:github.com/yi-nology/goagent-kernel, ext:github.com/oekit, ext:github.com/oagentkit, ext:github.com/yi-nology/goagent-runtime, ext:github.com/yi-nology/goagent-kernel]
     owner: platform
     managed: true
     notes: 模型层装饰器（熔断/并发治理/观测）；不得依赖 engine/service/repo——注意 engine/executors 是 engine 的子模块，本模块不得引它
   - id: mcpclient
     roots: [internal/mcpclient]
-    requires: [conf, credentials, repo, ext:github.com/oagentkit, ext:github.com/oekit] # MCP 客户端装配面
+    requires: [conf, credentials, repo, ext:github.com/oagentkit, ext:github.com/yi-nology/goagent-runtime, ext:github.com/yi-nology/goagent-kernel, ext:github.com/oekit] # MCP 客户端装配面
     owner: platform
     managed: true
   - id: metrics
@@ -115,19 +141,29 @@ modules:
     managed: true
   - id: search
     roots: [internal/search]
-    requires: [egress, ext:github.com/oagentkit] # 检索面：叶子层（检索本体委派 oagentkit/tools/websearch；本仓只留热更与工具契约）
+    requires: [egress, ext:github.com/oagentkit, ext:github.com/yi-nology/goagent-runtime, ext:github.com/yi-nology/goagent-kernel] # 检索面：叶子层（检索本体委派 oagentkit/tools/websearch；本仓只留热更与工具契约）
     owner: platform
     managed: true
   - id: im
     roots: [internal/im]
-    requires: [model, repo] # IM 通道面（企微/QQ/飞书等）
+    # IM 平面：通道协议族（企微/QQ/飞书/钉钉/企微 aibot）已收编 gopkg/imchan
+    # （批次五百七十二），本包只剩去重/绑定/串行/合并/回投；ext:github.com/oekit =
+    # concurrency/retry（平面侧轮询骨架）。
+    requires: [model, repo, ext:github.com/oekit, ext:github.com/yi-nology/gopkg]
+    owner: platform
+    managed: true
+  - id: errcode
+    roots: [internal/errcode]
+    # 机器可读错误码词表单源（批A2/批740 契约线；批739 合并轮登记去重）：纯叶子层——只依赖
+    # stdlib 与 oekit/pkg/errors（BizError 桥接），零仓内模块依赖；消费方=service（批B/C）与 biz/handler（批A2/A3）。
+    requires: [ext:github.com/oekit/pkg]
     owner: platform
     managed: true
   - id: approvaltoken
     roots: [internal/approvaltoken]
-    # 审批令牌面：纯叶子层。ext:github.com/oekit = oekit/pkg/encoding
-    # （sha256 hex 口径单源——批次三百六十四改接，此前自造三行 sha256+hex）。
-    requires: [ext:github.com/oekit]
+    # 审批令牌面：纯叶子层。密码学内核 = gopkg/tokenx（批次五百七十一收编；
+    # 此前是 oekit/pkg/encoding 的 sha256 hex + 自造 HMAC 段）。
+    requires: [ext:github.com/yi-nology/gopkg]
     owner: platform
     managed: true
   - id: leader
@@ -138,18 +174,35 @@ modules:
     notes: 多副本下只让 leader 跑全局控制面作业；选主口径=心跳新鲜者中 instance_id 字典序最小者（无协调、无新增状态面），心跳表读不到即失败开放（自任 leader）
   - id: engine
     roots: [internal/engine]
-    requires: [model, agents, llm, repo, mcpclient, metrics, search, egress, redact, ext:github.com/oagentkit, ext:github.com/oekit, ext:github.com/yi-nology/agent-harness]
+    requires: [model, agents, llm, repo, mcpclient, metrics, search, skills, egress, redact, memstore, sandbox, ext:github.com/oagentkit, ext:github.com/yi-nology/goagent-runtime, ext:github.com/yi-nology/goagent-kernel, ext:github.com/oekit, ext:github.com/oagentkit, ext:github.com/yi-nology/goagent-runtime, ext:github.com/yi-nology/goagent-kernel] # memstore 随批720 B 面（MemoryRecallHeader/防回声判定下沉记忆域，注入侧 runner 反向依赖叶子）
     owner: platform
     managed: true
     notes: engine 不得依赖 service（测试文件反向导入豁免，Go 外部测试包语义）；executors/runner/scheduler/dispatch 是 engine 的子模块，内部互引允许
+  - id: sandbox
+    roots: [internal/sandbox]
+    requires: [ext:github.com/yi-nology/goagent-runtime, ext:github.com/yi-nology/goagent-kernel] # per-run 沙箱生命周期（M3-B1，spec §5.2）：只认上游 containerbackend.Session 与 kernel backend.Result 契约，零宿主内部依赖（配置/装配在 cmd，消费面在 B2 工具面）
+    owner: platform
+    managed: true
+    notes: 默认关闭（sandbox.enabled=false 时产线零变化）；后端双形态 docker|k8s-job 由装配选；挂载缺省全拒（上游 MountPolicy fail-closed）
   - id: service
     roots: [internal/service]
-    requires: [model, repo, memstore, conf, agents, engine, llm, credentials, auth, accesslog, mcpclient, metrics, im, approvaltoken, egress, redact, dialect, kbgroup, ext:github.com/oagentkit, ext:github.com/oekit, ext:github.com/yi-nology/agent-harness]
+    # 批598：+markettool（插件市场目录/安装服务面 MarketList/MarketInstall 直引
+    # markettool 导出层 FetchHubBundle/CatalogFromBundle/PreparePackFromHub——设计
+    # 前提「markettool 不 import service」此前不实（install.go 为 CopyDir 反向引
+    # service 门面 ⇒ service/plugin 再引 markettool 即 import cycle）；破环=CopyDir
+    # 下沉 fsutil 叶层，markettool 摘除 service 边，方向转为 service→markettool）；
+    # +fsutil（CopyDir 单源所在叶层）。
+    requires: [model, repo, memstore, conf, agents, engine, llm, credentials, auth, accesslog, mcpclient, metrics, im, approvaltoken, skills, egress, redact, dialect, kbgroup, policyver, admission, intake, mandate, effects, markettool, fsutil, sandbox, errcode, ext:github.com/oagentkit, ext:github.com/yi-nology/goagent-runtime, ext:github.com/yi-nology/goagent-kernel, ext:github.com/oekit, ext:github.com/oagentkit, ext:github.com/yi-nology/goagent-runtime, ext:github.com/yi-nology/goagent-kernel, ext:github.com/yi-nology/gopkg]
+    owner: platform
+    managed: true
+  - id: fsutil
+    roots: [internal/fsutil]
+    requires: [] # 文件系统通用原语（批598）：CopyDir 递归拷贝单源。纯 stdlib 叶子层；消费者=service/plugin（stagePack 安装拷贝）与 markettool（install CLI staging 拷贝）。原单源落点在 service 门面（2026-10-03 收敛），markettool 反向引 service 的边由本下沉消除
     owner: platform
     managed: true
   - id: kbgroup
     roots: [internal/kbgroup]
-    requires: [] # 知识组键单源（批次二百二十七）：纯 stdlib 叶子层，根包飞轮饱和去重与 cmd/bq-kbclean --dedupe 共用键语义
+    requires: [ext:github.com/yi-nology/gopkg] # 知识组键单源（批次二百二十七）：根包飞轮饱和去重与 cmd/bq-kbclean --dedupe 共用键语义；实现已收编 gopkg/kbgroup（批次五百七十一，本包变门面）
     owner: platform
     managed: true
   - id: redact
@@ -159,7 +212,7 @@ modules:
     managed: true
   - id: dialect
     roots: [internal/dialect]
-    requires: [] # 数据库方言差异吸收（批次三百八十）：纯 stdlib 叶子层，零内部导入。
+    requires: [ext:github.com/oekit] # 数据库方言差异吸收（批次三百八十）；批次五百五十九起文本兜底内核收编 gormx.IsUniqueViolation（方言吸收单源）⇒ 需 ext:github.com/oekit（gormx）。
     # 唯一索引冲突的判定面**单源**在此——SQLite 的冲突文案是**大写 UNIQUE**（"… (2067)"）、PG 是**小写 duplicate** ⇒ 上层用文本匹配必然各漏一方方言
     # （本仓实测：service/identity 按小写判 ⇒ SQLite（本仓默认驱动）漏判；credentials 按大写判 ⇒ PG 漏判）。
     # 判定顺序：类型面优先（SQLite Code()==2067 / PG SQLState()=="23505"，**零 import 驱动**的鸭子类型）+ 大小写不敏感文本兜底。
@@ -173,35 +226,77 @@ modules:
     # 且**空串语义逐表不同**（bq_session 空=个人私有 / bq_memory_atom 空=global / 入口平面七表 空=全局行
     # 且**读面人人可见**、写面才「仅 admin」/ bq_credential 主判据是 scope 三档）⇒ **均匀策略是灾难性的**
     # （在 bq_session 上套 "team_id='' OR team_id=本团" ⇒ 全体用户的个人会话互相可见）。
-    # 形状集合闭集（渲染器拼不出更宽松的表达式）；表清单手写登记，由 tooling/tenantcheck 的门禁
-    # 反向核对（含 TeamID 字段的模型必须命中，否则 CI 红）。
+    # 形状集合闭集（渲染器拼不出更宽松的表达式）；表清单手写登记，由 tenant_gate 登记面三条
+    # （模型 ↔ docs/tenant_tables.txt）与 manifest_sync_test（清单 ↔ 注册表）反向核对
+    # （含 TeamID 字段的模型必须命中，否则门禁红）。
+    owner: platform
+    managed: true
+  - id: admission
+    roots: [internal/admission]
+    requires: [] # 入口准入矩阵判定核（批次五百一十三落地；五百一十八从 engine 子包提升为顶层模块）
+    # 纯函数、零 I/O、零状态、不读配置不读库：给 Input，答 explicit|inferred|ignore + 原因码。
+    # 为什么从 internal/engine/scheduler 里提出来：它是**判定核**不是编排件，寄居在 engine 下
+    # 会让任何想用它的地方（策略指纹、将来的入口接线）被动依赖整个编排层——判定核的依赖面
+    # 应当等于它真正需要的东西（这里什么都不需要）。
+    owner: platform
+    managed: true
+
+  - id: policyver
+    roots: [internal/policyver]
+    requires: [auth, admission, tenantpolicy, conf, ext:github.com/oekit] # 授权策略指纹（批次五百一十八）
+    # 把「谁能让我干活」的授权面折成一个可追的版本号：Surface 四块 = 角色矩阵（auth 单源）/
+    # 准入矩阵（admission 单源）/ 租户策略（tenantpolicy 单源）/ 授权档位（conf 归一方法单源）。
+    # 只**测量**已声明的授权面，不产生判定——自己再判一遍「谁能做什么」就是第二个事实源。
+    # 消费方：repo.CreateSession（诞生点快照到 bq_session.policy_version）与诊断包 policy 段。
+
+  - id: intake
+    roots: [internal/intake]
+    requires: [admission, repo, model] # 入口准入闸（批次五百二十五，方案 §3.2）
+    # 把「判定（admission.Decide）」与「落台账（bq_admission）」接成**一次**调用，并按
+    # intake.mode 三档决定改不改变行为（legacy 缺省 / observe 只记 / enforce 收口）。
+    # 为什么单独成模块：五个入口各写一遍「判定 + 记账 + 取舍」，第一处照抄就会漏记台账、
+    # 第二处会把 observe 当成 enforce——两种错都不报错，只让复盘数据悄悄失真。
+    # 本模块独占这对配对关系，入口只准调 Admit。
+    owner: platform
+    managed: true
+
+  - id: mandate
+    roots: [internal/mandate]
+    requires: [model, policyver] # 授权快照重校验核（批次五百二十六，方案 §3.3）
+    # 纯判定：给一条快照 + 今天的策略面，回答「这个授权今天还成立吗」。零 I/O 零状态；
+    # 落库与事件由 repo / service 负责——判定与副作用分开，每条规则才能单独钉住。
+    # 为什么需要它：本仓此前只记 policy_mode（「用什么档跑」），回答不了「凭什么被允许跑」，
+    # 更回答不了「规则收紧后这个会话的授权还在不在」——唤醒路径曾是零重校验点。
     owner: platform
     managed: true
   - id: mcpserver
     roots: [internal/mcpserver]
-    requires: [model, service, conf, engine, ext:github.com/yi-nology/agent-harness] # MCP Server 形态（批次九十六，G6）：工具面收口在 service，
+    requires: [model, service, conf, engine, ext:github.com/oagentkit, ext:github.com/yi-nology/goagent-runtime, ext:github.com/yi-nology/goagent-kernel] # MCP Server 形态（批次九十六，G6）：工具面收口在 service，
     owner: platform                  # 缺省硬关+token 认证；不得下探 llm/agents/repo
     managed: true
   - id: openaicompat
     roots: [internal/openaicompat]
-    requires: [model, service, conf, repo, ext:github.com/yi-nology/agent-harness] # OpenAI 兼容 chat/completions 形态（批次二百八十二）：
-    owner: platform                  # 事件→chunk 投影（project.go 纯函数件）+会话映射收口在 service；缺省硬关+token 认证
+    requires: [model, service, conf, repo, ext:github.com/oagentkit, ext:github.com/yi-nology/goagent-runtime, ext:github.com/yi-nology/goagent-kernel, ext:github.com/yi-nology/gopkg] # OpenAI 兼容 chat/completions 形态（批次二百八十二）：
+    owner: platform                  # 协议面（投影/SSE/鉴权/等待）在 gopkg/openaicompat（批次五百七十一收编），本包只剩会话/事件两处宿主缝；缺省硬关+token 认证
     managed: true                    # （mcpserver 同治理口径）；不得上溯 engine/llm/agents（装配仅 run.go/run_http.go）
   - id: markettool
     roots: [internal/markettool]
-    requires: [service, ext:github.com/oekit] # 市场工具面：工具面收口在 service
+    # 批598：摘除 service 边——install.go 此前为 CopyDir 反向引 service 门面
+    # （service/plugin → markettool 时成 import cycle）；CopyDir 下沉 fsutil 后
+    # 本模块只引 fsutil。方向现为 service→markettool（见 service.requires 批598 注）。
+    requires: [fsutil, ext:github.com/oekit, ext:github.com/oagentkit, ext:github.com/yi-nology/goagent-runtime, ext:github.com/yi-nology/goagent-kernel] # 市场工具面：hub 浏览/安装/检索 CLI + 服务面导出层；ext:oagentkit = procx.ChildEnv（git 子进程白名单环境）
     owner: platform
     managed: true
   - id: acp
     roots: [internal/acp]
-    requires: [ext:github.com/oekit] # ACP 入站桥：只做协议桥，不引业务面
+    requires: [ext:github.com/oekit, ext:github.com/yi-nology/gopkg] # ACP 入站桥：协议内核在 gopkg/acp（批次五百七十二），本包只剩 HTTP 宿主缝；ext:github.com/oekit = retry.Poll（终态轮询）
     owner: platform
     managed: true
   - id: extapi
     roots: [internal/extapi]
-    requires: [model, service, repo, ext:github.com/oekit, ext:github.com/yi-nology/agent-harness] # 外部接入面（批次四百四十九）：工作流 REST + 可嵌入聊天挂件
+    requires: [model, service, repo, engine, ext:github.com/oekit, ext:github.com/oagentkit, ext:github.com/yi-nology/goagent-runtime, ext:github.com/yi-nology/goagent-kernel] # 外部接入面（批次四百四十九）：工作流 REST + 可嵌入聊天挂件
     owner: platform                  # 工作流/会话能力收口在 service（chain.ChainSvc.RunWith + session.InjectInput）；事件流只取正文帧
-    managed: true                    # （mcpserver/openaicompat 同治理口径）；不得上溯 engine/llm/agents（装配仅 run.go/run_http.go）
+    managed: true                    # （mcpserver/openaicompat 同治理口径）；engine 依赖仅指 internal/engine/events 报告帧白名单单源（批C2，AllowExtAPIFrame），装配仍不得上溯 engine 其余子包/llm/agents（run.go/run_http.go 口径不变）——收窄有牙齿：见规则 extapi-engine-events-only（requires 是根前缀放行、收不了；批C2 评审案底，批7405 清偿）
   - id: sdk
     roots: [sdk/bianque]
     requires: [] # 外部接入 SDK（批次四百四十九）：纯 stdlib 客户端，零内部依赖（外部程序直接 import，不得拖平台入宿主二进制）
@@ -212,25 +307,42 @@ modules:
     requires: [ext:github.com/oekit] # 控制台装配面：静态资产 gzip 缓存用 oekit/pkg/cache
     owner: platform
     managed: true
+  - id: terminal
+    roots: [internal/terminal]
+    requires: [auth, ext:github.com/oekit, ext:github.com/oagentkit, ext:github.com/yi-nology/goagent-runtime, ext:github.com/yi-nology/goagent-kernel] # 票据机制面走 guardx 的 ticket 原语（批次四百五十九；六百五十六随 ticket 上移改指，零 kernel 依赖即撤 ext:github.com/oagentkit, ext:github.com/yi-nology/goagent-runtime, ext:github.com/yi-nology/goagent-kernel）；ext:oagentkit = procx.ChildEnv（PTY 子进程白名单环境）
+    owner: platform
+    managed: true
+    # 控制台页面终端面（批次四百五十五）：本机 PTY + WebSocket。
+    # 为什么独立成模块而不放进 service：service 是**编排层**（依赖极多），而终端是
+    # **系统资源面**（PTY fd、WS 连接）且**缺省硬关**——独立成模块让「关掉它」这件事
+    # 在装配面一眼可见，也让 policy 能对它单独设约束（不引 service ⇒ 不可能从
+    # service 侧绕开「仅 admin + 显式开关」两道闸）。
+    # requires 只列**受管面**：内部模块依赖（auth = 角色/能力词判定）+ 受管外部域
+    # （oekit = logx/middleware）。外部叶子包 github.com/cloudwego/hertz、
+    # github.com/hertz-contrib/websocket、github.com/creack/pty 按本文件既有口径
+    # **默认放行**（hertz 是横切全仓的基础设施：auth/accesslog/console 也在用；
+    # 把整个受管面扩进来会牵动四个模块的 requires，且它们都是无方向含义的叶子依赖）。
+    #
+    # ⚠️ 本模块另复用 **tools/sshx**（阶段四：目标主机交互式 shell）。tools/ 在
+    # ignore_dirs 里（不参与模块拓扑判定），但仍登记在此备查：
+    #   · sshx 是**零仓内导入的叶子库**（无 internal 依赖 ⇒ 不构成层级反向链）；
+    #   · 复用而非重写的理由：交互式 shell 与「跑一条命令」共用同一套凭据解析、
+    #     跳板/ProxyCommand/密钥认证——另起一套等于把这些全重写且必然漏。
+    #   · 若日后 tools/ 纳入模块拓扑治理，本条需同步登记（届时按「叶子库」处理）。
   - id: obs
     roots: [internal/obs]
-    requires: [conf, ext:github.com/oagentkit, ext:github.com/oekit] # 观测面（gRPC 导出装配委派 oekit/tracing；http 形态本仓自留）
+    requires: [conf, ext:github.com/oagentkit, ext:github.com/yi-nology/goagent-runtime, ext:github.com/yi-nology/goagent-kernel, ext:github.com/oekit] # 观测面（gRPC 导出装配委派 oekit/tracing；http 形态本仓自留）
     owner: platform
     managed: true
   - id: cluster
     roots: [internal/cluster]
-    requires: [ext:github.com/oagentkit] # 集群租约面
+    requires: [ext:github.com/oagentkit, ext:github.com/yi-nology/goagent-runtime, ext:github.com/yi-nology/goagent-kernel] # 集群租约面
     owner: platform
     managed: true
   - id: tscodegen
     roots: [internal/tscodegen]
     requires: [] # TS 代码生成面：工具件
     owner: platform
-    managed: true
-  - id: console-web
-    roots: [web/src]
-    requires: [] # 浏览器端：HTTP 只经 src/api 客户端封装（例外见 rules.web）
-    owner: console
     managed: true
   - id: tooling
     roots: [internal/tooling]
@@ -239,7 +351,7 @@ modules:
     # agent-harness 的 archcheck 可导入包（门禁判据复用它）与 oagentkit/rag
     # （检索对拍基准的向量路）。
     # requires: [agents, conf, engine, kbgroup, service, deploy, tscodegen,
-    #            ext:github.com/oagentkit, ext:github.com/yi-nology]
+    #            ext:github.com/oagentkit, ext:github.com/yi-nology/goagent-runtime, ext:github.com/yi-nology/goagent-kernel, ext:github.com/yi-nology]
     # tscodegen = TS 代码生成面（ts-gen 工具的实现体就在该模块里）。
     # ext:github.com/oekit = oekit/pkg/encoding（pack-lint 的 sha256 口径单源，
     #   批次三百六十四改接，此前自造 sha256+hex）。
@@ -254,26 +366,14 @@ modules:
     #   自造副本 = 第二个事实源 = 漂移），故登记该内部依赖方向。
     requires: [agents, conf, engine, kbgroup, memstore, service, deploy, tscodegen, tenantpolicy,
                model, repo, auth,
-               ext:github.com/oagentkit, ext:github.com/yi-nology, ext:github.com/oekit]
-    owner: platform
-    managed: true
-  - id: e2etool
-    roots: [internal/e2etool]
-    # e2e 夹具面：纯标准库 + eino 之外无内部依赖（jx 是纯 stdlib 解析器）。
-    # ⚠️ 批次四百四十补登记：jx 的数值解析已收编到 **oekit/pkg/convert**
-    # （commit c0fd7434 引入 `github.com/oekit/pkg/convert`）⇒ 跨仓依赖必须在本段
-    # 登记 `ext:` 前缀，否则**上游 harness 判据**（agent-harness/archcheck，与宿主
-    # 同一份 policy 同一套判据面）会判「未登记的外部包面」⇒ `TestUpstreamRunClean` 红。
-    # ⇒ 纪律：收编上游原语（哪怕只是一个数值解析）**也是一条新的依赖方向**，
-    # 先改 policy 再写代码（与「新依赖方向先改 policy」同款）。
-    requires: [ext:github.com/oekit]
+               ext:github.com/oagentkit, ext:github.com/yi-nology/goagent-runtime, ext:github.com/yi-nology/goagent-kernel, ext:github.com/yi-nology, ext:github.com/oekit]
     owner: platform
     managed: true
   - id: evaltool
     roots: [internal/evaltool]
     # 评测面：读配置 + 连库（路由日志收割与金标准判分）+ 读服务层事实
     # （grade 判分要比对会话落库的结论，服务层是该事实的产出面）。
-    requires: [conf, repo, service]
+    requires: [conf, repo, service, ext:github.com/oagentkit, ext:github.com/yi-nology/goagent-runtime, ext:github.com/yi-nology/goagent-kernel] # ext:oagentkit = procx.ChildEnv（评测实例子进程白名单环境）
     owner: platform
     managed: true
   - id: deploy
@@ -285,10 +385,10 @@ modules:
     managed: true
   - id: license
     roots: [internal/license]
-    requires: [] # 许可证面：纯 stdlib 叶子层（公钥编译进二进制，运行期零外部依赖）
+    requires: [ext:github.com/yi-nology/gopkg] # 许可证面：签名/验签内核 = gopkg/licensx（批次五百七十八）；公钥编译进二进制，运行期零内部依赖
     owner: platform
     managed: true
-    notes: 由仓库根的 run.go / main.go 装配（根级装配不进模块拓扑，故不声明任何 requires）
+    notes: 由仓库根的 run.go / main.go 装配（根级装配不进模块拓扑，故不声明内部 requires）
 
 # ── 依赖方向门禁（跨包规则，批次三百五十六接 harness 可导入执行体）──
 #
@@ -347,6 +447,159 @@ execution_paths:
   # 将来若有（如自研执行面绕开登记簿），在此登记 {package_name, symbol}。
   raw_entries: []
 
+# ── 子进程出口登记（批次五百零一：收编 harness v0.18.0 的 egress_paths 判据）──
+#
+# 判据五条（执行体在 harness/archcheck，本仓只供声明）：
+#   ① 每个子进程启动点必须登记，**未登记即红**——「没登记」不等于「不要求」；
+#   ② 登记成 proxy 的，启动函数里必须看得见 env 的生成/校验证据；
+#   ③ 登记成 denied 直接红——环境变量拦不住静态二进制、UDP 与原始 socket，
+#      写 denied 等于把「假装禁网」写进 policy；
+#   ④ 陈旧登记（文件/函数不存在、函数里没有启动调用）当天即红；
+#   ⑤ 启动点所在文件不得把**全量**父环境交给子进程（os.Environ /
+#      procx.InheritAllExcept）——与「登记哪一档」正交。
+#
+# 本仓登记的是**事实**不是策略宣言：下面这些启动点全在本进程之外（用户 shell /
+# ssh / 容器编排 / git / 评测夹具 / MCP 自检），出网由目标侧与外部工具自己的
+# 配置决定，本进程施加不了代理 ⇒ 一律 unrestricted，但必须显式写出来。
+#
+# ⑤ 的整改（批次五百零一）：6 处 append(os.Environ(), ...) 全改走
+# procx.ChildEnv（上游白名单 + 按名透传），见 terminal/shellEnv、
+# evaltool/golden/evalChildEnv 的注释「为什么不再全量继承」。
+egress_paths:
+  enabled: true
+  severity: error
+  desc: 每个子进程启动点都必须登记出口档位，且启动点所在文件不得把全量父环境交给子进程
+  entries:
+    - path: internal/terminal/session.go
+      mode: unrestricted
+      notes: 用户交互 PTY（本机 shell）。出网由用户与该 shell 里的程序决定；env 走白名单 shellEnv/procx.ChildEnv，不继承全量父环境
+    - path: internal/credentials/keychain.go
+      mode: unrestricted
+      notes: 本机 keychain / secret-tool 读主密钥（纯本地进程，不触网）
+    - path: tools/servers/securityx/runtime.go
+      mode: unrestricted
+      notes: 安全审计采集脚本（执行面在目标主机侧，本进程只做参数装配）
+    - path: tools/sshx/execlocal.go
+      mode: unrestricted
+      notes: 无 ssh 时的本地 sh -c 降级执行面（环境就是本机，出网归本机策略）
+    - path: tools/sshx/dial.go
+      mode: unrestricted
+      notes: ssh 客户端建连。ssh 不吃 HTTP 代理；出网由 ~/.ssh/config 与跳板链决定，落点在本进程之外
+    - path: tools/sshx/probejump.go
+      mode: unrestricted
+      notes: 跳板机探活（同上，ssh 建连）
+    - path: internal/deploy/plan.go
+      mode: unrestricted
+      notes: docker compose up（部署面）。拉镜像的流量在 docker daemon 侧，不在本进程
+    - path: tools/servers/terminalx/execute.go
+      mode: unrestricted
+      notes: 受管主机命令执行（sh -c）；目标是远端主机，出网归执行通道
+    - path: internal/mcpclient/selfcheck_health.go
+      mode: unrestricted
+      notes: MCP server 自检子进程。MCP server 自己的出网行为归 server 与 toolgate 审计；env 按 server 配置逐项透传（procx.ChildEnv），不继承全量
+    - path: internal/markettool/install.go
+      mode: unrestricted
+      notes: git clone / git config 取 hub 内容与 URL 改写诊断。git 自带代理配置；env 走 procx.ChildEnv（保留 SSH_AUTH_SOCK 等私仓必需项）
+    - path: internal/evaltool/golden/main.go
+      mode: unrestricted
+      notes: 金标准评测跑批（go build / 拉起隔离实例 / pkill 收尾）。子进程 env 走 evalChildEnv（白名单 + 配置点名过的 api_key_env 变量）
+    - path: internal/markettool/index.go
+      mode: unrestricted
+      notes: git rev-parse 取本地版本号（纯本地读，不触网）
+    - path: internal/engine/tools/scriptvalidate.go
+      mode: unrestricted
+      notes: python3 跑 vendored validate.py 做脚本**静态**校验（不执行被校验脚本）；env 走 procx.ChildEnv
+    - path: internal/tooling/ossync/export.go
+      mode: unrestricted
+      notes: git archive HEAD 读源仓提交树（纯本地读，不触网）；env 走 procx.ChildEnv
+    - path: internal/tooling/ossync/commit.go
+      mode: unrestricted
+      notes: 公开仓 git add/commit（纯本地写）；env 走 procx.ChildEnv
+    - path: internal/tooling/ossync/buildgate.go
+      mode: unrestricted
+      notes: 公开树 go build 构建门（本地编译，模块经 GOPROXY 拉取由 go 自身决策）；env 走 procx.ChildEnv
+    - path: internal/tooling/ossync/main.go
+      mode: unrestricted
+      notes: git rev-parse 取源仓短哈希（纯本地读）；env 走 procx.ChildEnv
+    - path: internal/tooling/zentaoshim/zentaoshim.go
+      mode: unrestricted
+      notes: zentao-mini MCP 桥的 stdio 协议垫片（批次六百三十四）：本地应答 initialize 后逐行透传给真实桥。出网面在桥自身（连站点禅道实例），落点在本进程之外；子进程 env 走 procx.ChildEnv 白名单 + 点名的 ZENTAO_* 凭证（defaultPassEnv，与包凭证 inject.env 由 TestDefaultPassEnvMatchesPackCredentials 对齐），不继承全量父环境
+
+# ── 租户过滤漏拼门（批次五百八十一收编读面三条；批次六百一十四收编登记面三条）──
+#
+# 判据六条（执行体在 goagent-kernel/archcheck/tenantgate.go + tenantmanifest.go，
+# 本仓只供形状）：
+#   ① 服务层「带 Viewer 形参 + 返回租户域类型」的函数必须有隔离判定证据
+#      （调用登记的共享判定面 / 查询条件含 team_id / `// tenant:iso <理由>` 声明）；
+#   ② 带 Viewer 形参却完全不用它 = 授权上下文被丢弃；
+#   ③ 登记的共享判定面在代码里不存在 = 清单漂移（登记项失效等于没有登记）。
+#   ④⑤⑥ 租户表登记面（声明 tenant_tables_manifest 后启用）：模型映射的表须在
+#      清单里（缺登记 = 隔离策略不覆盖）/ 清单里的表须有模型（登记漂移）/
+#      含租户字段的模型须有可解析 TableName()（核对不了即红）。
+#
+# 为什么收编（批次五百八十一）：这三条此前在本仓
+# internal/tooling/tenantcheck 有一份自造实现，而上游 archcheck/tenantgate.go
+# 的头注写明它正是从本仓 tenantcheck 下沉的 —— 两份执行体判同一片代码，
+# 口径漂移不会自己暴露（「一条被静默放宽的声明等于没有声明」，同 AGENTS.md 纪律）。
+# 现在判据只剩上游一份；原 tenantcheck 保留的 3 条「租户表 × RLS 策略注册表」
+# 判据也已随 yi-nology/goagent-kernel#177 收编（v0.49.3 起 tenant_gate 判据 4-6），
+# 本仓自造执行体已整体删除（批次六百一十四）——三段链：模型 AST ↔
+# docs/tenant_tables.txt（本段判）+ 清单 ↔ tenantpolicy 注册表
+# （internal/tenantpolicy/manifest_sync_test.go 判）。
+#
+# ⚠️ tenant_type_roots 必须含 internal/service：本仓有 6 处服务层自有结构体
+# 带 TeamID（webhook 源 / 凭证 / 告警路由 / 经验卡 / 工单源 / IM 通道），
+# 旧实现扫的是 model+service 两处；只写 internal/model 会让这些返回类型
+# 不再被认作租户域 ⇒ 判据面静默缩小（少判的不是「无关函数」，是真正的读面）。
+# ⚠️ 而 tenant_table_type_roots **反向收窄到 internal/model**：登记面只认
+# 「映射物理表的模型」，服务层载体（Input/Row DTO 带 TeamID 但无表语义）
+# 跟着扫会被误报 tenant-table-name-missing——两面推导根不同构是刻意的
+# （kernel v0.49.3 新增该字段正是为此）。
+tenant_gate:
+  enabled: true
+  severity: error
+  desc: 服务层租户读面必须有隔离判定证据（共享判定面 / team_id 过滤列 / tenant:iso 声明）；租户表登记面双向核对
+  roots: [internal/service]
+  tenant_type_roots: [internal/model, internal/service]
+  tenant_table_type_roots: [internal/model]
+  tenant_tables_manifest: docs/tenant_tables.txt
+  # 同时写限定名与裸名：限定名按 import 别名解析（改名绕不过），裸名兜住
+  # 包内直接引用的形态（与收编前 isViewerType 的宽松匹配逐字等价）。
+  auth_context_types: [identity.Viewer, Viewer]
+  tenant_fields: [TeamID]
+  filter_columns: [team_id]
+  shared_surfaces:
+    - dir: internal/service/identity
+      name: TeamRowsVisible
+      note: 列表读面行级团队过滤（全局行恒可见 + 本队行可见）
+    - dir: internal/service/identity
+      name: MineTeamsOf
+      note: 取操作者本队 slug 集（可见行的判据来源）
+    - dir: internal/service/identity
+      name: EntryTeamWriteAllowed
+      note: 写面团队准入（行归属 vs 操作者本队）
+    - dir: internal/service/identity
+      name: EntryTeamClaimable
+      note: 入口面（建改）团队归属校验（含团队存在性）
+    - dir: internal/service/identity
+      name: SlugsOf
+      note: 用户本队 slug 集
+    - dir: internal/service/credential
+      name: CredentialVisibleTo
+      note: 凭证可见性（admin 全见 / 本队 / 本人 / 匿名仅 global）
+    - dir: internal/service/session
+      name: canView
+      note: 会话归属可见判定（属主 / 同队成员 / 活跃分享豁免）
+    - dir: internal/service/session
+      name: CanView
+      note: 会话归属可见守卫（handler 各会话读端点调用）
+    - dir: internal/service/session
+      name: CanManage
+      note: 会话写操作守卫（属主或 admin；分享只豁免读）
+    - dir: internal/service/session
+      name: CanViewCase
+      note: 案例报告可见守卫（按 case_id 定位会话后走 canView）
+
 # ── 可执行规则（cmd/archcheck 逐条执行；ignore_test = 跳过 _test.go）──
 rules:
   - id: model-zero-internal
@@ -354,19 +607,101 @@ rules:
     scope: [internal/model]
     include: ["*.go"]
     ignore_test: true
-    forbid_import_regex: "git\\.enjoye\\.top/enjoydream/bianque/internal/"
+    # 前缀**不带尾斜杠**，边界收在组后：写成 internal/ 再跟 (/|$) 是在要求
+    # "internal//" 这个不存在的形态 —— 整条规则会一条都匹配不上（与本文件
+    # repo-no-upward 上方那条警告同族；本轮补样例时当场踩中，由正例验活抓住）。
+    forbid_import_regex: "git\\.enjoye\\.top/enjoydream/bianque/internal(/|$)"
+    examples:
+      - text: "git.enjoye.top/enjoydream/bianque/internal/repo"
+        want: hit
+      - text: "git.enjoye.top/enjoydream/bianque/internal" # `$` 支：恰好以 internal 结尾
+        want: hit
+      - text: "github.com/oekit/pkg/errors"
+        want: miss
   - id: mcpserver-leaf-boundary
     desc: MCP Server 形态只依 service 面；内部其他模块不得上溯 mcpserver（装配仅在 run.go）
     scope: [internal/mcpserver]
     include: ["*.go"]
     ignore_test: true
-    forbid_import_regex: "git\\.enjoye\\.top/enjoydream/bianque/internal/(engine|llm|agents|auth|accesslog|mcpclient|obs|search|metrics|cluster|console|netguard|credentials)(/|$)"
+    forbid_import_regex: "git\\.enjoye\\.top/enjoydream/bianque/internal/(engine|llm|agents|auth|accesslog|mcpclient|obs|search|skills|metrics|cluster|console|netguard|credentials)(/|$)"
+    examples:
+      - text: "git.enjoye.top/enjoydream/bianque/internal/engine/scheduler"
+        want: hit
+      # 分支钉样（kernel v0.43 harness-policy-self-check）：正则每个备选分支都要有
+      # 一条 want: hit 走它——否则该支被删/改名后其余正例仍命中别的分支，门禁变绿。
+      # 下面 13 条逐一钉住组内每个备选词；末条钉 `$`（无尾斜杠）那一支。
+      - text: "git.enjoye.top/enjoydream/bianque/internal/llm/chat"
+        want: hit
+      - text: "git.enjoye.top/enjoydream/bianque/internal/agents/seed"
+        want: hit
+      - text: "git.enjoye.top/enjoydream/bianque/internal/auth/rbac"
+        want: hit
+      - text: "git.enjoye.top/enjoydream/bianque/internal/accesslog/x"
+        want: hit
+      - text: "git.enjoye.top/enjoydream/bianque/internal/mcpclient/x"
+        want: hit
+      - text: "git.enjoye.top/enjoydream/bianque/internal/obs/x"
+        want: hit
+      - text: "git.enjoye.top/enjoydream/bianque/internal/search/x"
+        want: hit
+      - text: "git.enjoye.top/enjoydream/bianque/internal/skills/x"
+        want: hit
+      - text: "git.enjoye.top/enjoydream/bianque/internal/metrics/x"
+        want: hit
+      - text: "git.enjoye.top/enjoydream/bianque/internal/cluster/x"
+        want: hit
+      - text: "git.enjoye.top/enjoydream/bianque/internal/console/x"
+        want: hit
+      - text: "git.enjoye.top/enjoydream/bianque/internal/netguard/x"
+        want: hit
+      - text: "git.enjoye.top/enjoydream/bianque/internal/credentials/x"
+        want: hit
+      - text: "git.enjoye.top/enjoydream/bianque/internal/llm" # `$` 支
+        want: hit
+      - text: "git.enjoye.top/enjoydream/bianque/internal/service"
+        want: miss
+      - text: "git.enjoye.top/enjoydream/bianque/internal/enginex" # 边界反例：engine 后接 x 不是 / 也不是末尾 ⇒ 不得命中
+        want: miss
   - id: openaicompat-leaf-boundary
     desc: OpenAI 兼容形态只依 service/repo/eventbus 面（投影纯函数件）；内部其他模块不得上溯 openaicompat（装配仅 run.go/run_http.go）
     scope: [internal/openaicompat]
     include: ["*.go"]
     ignore_test: true
-    forbid_import_regex: "git\\.enjoye\\.top/enjoydream/bianque/internal/(engine/runner|engine/scheduler|llm|agents|auth|accesslog|mcpclient|obs|search|metrics|cluster|console|netguard|credentials)(/|$)"
+    forbid_import_regex: "git\\.enjoye\\.top/enjoydream/bianque/internal/(engine/runner|engine/scheduler|llm|agents|auth|accesslog|mcpclient|obs|search|skills|metrics|cluster|console|netguard|credentials)(/|$)"
+    examples:
+      - text: "git.enjoye.top/enjoydream/bianque/internal/engine/runner"
+        want: hit
+      # 分支钉样（kernel v0.43 harness-policy-self-check）：逐支一条正例。
+      - text: "git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/x" # 钉 scheduler 支，同时钉 `/` 支
+        want: hit
+      - text: "git.enjoye.top/enjoydream/bianque/internal/llm/chat"
+        want: hit
+      - text: "git.enjoye.top/enjoydream/bianque/internal/agents/seed"
+        want: hit
+      - text: "git.enjoye.top/enjoydream/bianque/internal/auth/rbac"
+        want: hit
+      - text: "git.enjoye.top/enjoydream/bianque/internal/accesslog/x"
+        want: hit
+      - text: "git.enjoye.top/enjoydream/bianque/internal/mcpclient/x"
+        want: hit
+      - text: "git.enjoye.top/enjoydream/bianque/internal/obs/x"
+        want: hit
+      - text: "git.enjoye.top/enjoydream/bianque/internal/search/x"
+        want: hit
+      - text: "git.enjoye.top/enjoydream/bianque/internal/skills/x"
+        want: hit
+      - text: "git.enjoye.top/enjoydream/bianque/internal/metrics/x"
+        want: hit
+      - text: "git.enjoye.top/enjoydream/bianque/internal/cluster/x"
+        want: hit
+      - text: "git.enjoye.top/enjoydream/bianque/internal/console/x"
+        want: hit
+      - text: "git.enjoye.top/enjoydream/bianque/internal/netguard/x"
+        want: hit
+      - text: "git.enjoye.top/enjoydream/bianque/internal/credentials/x"
+        want: hit
+      - text: "git.enjoye.top/enjoydream/bianque/internal/service"
+        want: miss
   - id: repo-no-upward
     desc: 数据访问层不得上溯业务/编排/模型治理层
     scope: [internal/repo]
@@ -380,7 +715,39 @@ rules:
     #
     # 判据面是 **import 路径**（AST，无引号）：收边界只能用 `(/|$)`——写 `["/]`
     # 里的引号在路径面里永远匹配不到，等于把这条规则变成永不报警的活规则。
-    forbid_import_regex: "git\\.enjoye\\.top/enjoydream/bianque/internal/(service|engine|llm|agents|auth|accesslog|mcpclient|obs|search|metrics|cluster|console)(/|$)"
+    forbid_import_regex: "git\\.enjoye\\.top/enjoydream/bianque/internal/(service|engine|llm|agents|auth|accesslog|mcpclient|obs|search|skills|metrics|cluster|console)(/|$)"
+    examples:
+      - text: "git.enjoye.top/enjoydream/bianque/internal/service"
+        want: hit
+      - text: "git.enjoye.top/enjoydream/bianque/internal/engine/scheduler" # 同组内但不在 negative_follow 豁免里 ⇒ 必判
+        want: hit
+      # 分支钉样（kernel v0.43 harness-policy-self-check）：逐支一条正例。
+      - text: "git.enjoye.top/enjoydream/bianque/internal/llm/chat"
+        want: hit
+      - text: "git.enjoye.top/enjoydream/bianque/internal/agents/seed"
+        want: hit
+      - text: "git.enjoye.top/enjoydream/bianque/internal/auth/rbac"
+        want: hit
+      - text: "git.enjoye.top/enjoydream/bianque/internal/accesslog/x"
+        want: hit
+      - text: "git.enjoye.top/enjoydream/bianque/internal/mcpclient/x"
+        want: hit
+      - text: "git.enjoye.top/enjoydream/bianque/internal/obs/x"
+        want: hit
+      - text: "git.enjoye.top/enjoydream/bianque/internal/search/x"
+        want: hit
+      - text: "git.enjoye.top/enjoydream/bianque/internal/skills/x"
+        want: hit
+      - text: "git.enjoye.top/enjoydream/bianque/internal/metrics/x"
+        want: hit
+      - text: "git.enjoye.top/enjoydream/bianque/internal/cluster/x"
+        want: hit
+      - text: "git.enjoye.top/enjoydream/bianque/internal/console/x"
+        want: hit
+      # 反例走 negative_follow 的活体：这条豁免今天指向一个已迁走的包（见上方锚注），
+      # 但样例证明**豁免机制本身**还在判——锚点被格式化改写时会立刻变红。
+      - text: "git.enjoye.top/enjoydream/bianque/internal/engine/statemachine"
+        want: miss
     negative_follow: # 等价原 engine/(?!statemachine/)：engine 后紧跟 statemachine 豁免
       # anchor 写在**路径片段**上：豁免的判据面 = 被匹配的那段文本（文本分支是源码
       # 行、import 分支是 import 路径），其后紧跟 forbid_follow 即豁免。
@@ -406,6 +773,11 @@ rules:
     # 路径里没有引号——写 `\"` 这条规则在两个执行体下都一条都匹配不上，
     # 变成永不报警的活规则。
     forbid_import_regex: "git\\.enjoye\\.top/enjoydream/bianque/internal/service$"
+    examples:
+      - text: "git.enjoye.top/enjoydream/bianque/internal/service"
+        want: hit
+      - text: "git.enjoye.top/enjoydream/bianque/internal/service/content" # 子包间互引是允许方向
+        want: miss
   - id: scheduler-contract-leaf
     desc: 编排契约包必须是 leaf（不得 import 任何兄弟子包；跨簇能力面只在这里声明，簇之间不得互相直接依赖）
     scope: [internal/engine/scheduler/contract]
@@ -419,6 +791,11 @@ rules:
     # 参与成环，门禁看不见（这正是本文件多处记录的「声明漂移无人知」）。
     # 判据面是 import 路径（AST，无引号），故组后用 (/|$) 收边界。
     forbid_import_regex: "git\\.enjoye\\.top/enjoydream/bianque/internal/engine/scheduler/[a-z]"
+    examples:
+      - text: "git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/flow"
+        want: hit
+      - text: "git.enjoye.top/enjoydream/bianque/internal/engine/scheduler" # 根包本身不是兄弟子包（scheduler/ 后无字母 ⇒ 不判）
+        want: miss
   # 「簇子包不得 import scheduler 根包」这条**不在本文件**：
   # 它的判据是「文件位于 internal/engine/scheduler 的子目录里」，而本执行体的
   # scope/scope_exclude 是目录前缀语义、include 是文件名模式——三者都表达不了
@@ -432,18 +809,69 @@ rules:
     include: ["*.go"]
     ignore_test: true
     forbid_import_regex: "git\\.enjoye\\.top/enjoydream/bianque/internal/service(/|$)"
+    examples:
+      - text: "git.enjoye.top/enjoydream/bianque/internal/service"
+        want: hit
+      - text: "git.enjoye.top/enjoydream/bianque/internal/service/audit" # 钉 `/` 支（子包形态）
+        want: hit
+      - text: "git.enjoye.top/enjoydream/bianque/internal/services" # 边界反例：service 后接 s ⇒ 不是 / 也不是末尾
+        want: miss
   - id: service-no-biz
     desc: 业务服务层不得依赖 HTTP 装配层（方向：biz → service）
     scope: [internal/service]
     include: ["*.go"]
     ignore_test: true
     forbid_import_regex: "git\\.enjoye\\.top/enjoydream/bianque/biz(/|$)"
+    examples:
+      - text: "git.enjoye.top/enjoydream/bianque/biz/model"
+        want: hit
+      - text: "git.enjoye.top/enjoydream/bianque/biz" # `$` 支：恰好 biz 根
+        want: hit
+      - text: "git.enjoye.top/enjoydream/bianque/internal/repo"
+        want: miss
+  - id: service-engine-facade-only
+    desc: service 层对 engine 只许 import 三个根门面（scheduler/runner/tools）；根名后接子包段=穿透内脏（批720 B 面锁界）
+    scope: [internal/service]
+    include: ["*.go"]
+    ignore_test: false
+    # 判据只打「根名后跟子包段」（/[a-z]）：根包本身（scheduler$ / runner$ / tools$）
+    # 是门面，允许——service 的 8 处 engine import 全在根（批720 实测），门面纪律
+    # 就差一把锁。ignore_test=false：测试同禁（13 个 service 测试文件 import 的也是
+    # 根，不受影响）。
+    forbid_import_regex: "git\\.enjoye\\.top/enjoydream/bianque/internal/engine/(scheduler|runner|tools)/[a-z]"
+    examples:
+      - text: "git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
+        want: hit
+      # 分支钉样：三个根名各一条正例 + 根包三条反例（$/门面支）。
+      - text: "git.enjoye.top/enjoydream/bianque/internal/engine/runner/tools"
+        want: hit
+      - text: "git.enjoye.top/enjoydream/bianque/internal/engine/tools/x"
+        want: hit
+      - text: "git.enjoye.top/enjoydream/bianque/internal/engine/scheduler"
+        want: miss
+      - text: "git.enjoye.top/enjoydream/bianque/internal/engine/runner"
+        want: miss
+      - text: "git.enjoye.top/enjoydream/bianque/internal/engine/tools"
+        want: miss
   - id: llm-isolated
     desc: 模型层不得依赖引擎/服务/数据访问
     scope: [internal/llm]
     include: ["*.go"]
     ignore_test: true
     forbid_import_regex: "git\\.enjoye\\.top/enjoydream/bianque/internal/(engine|service|repo|agents)(/|$)"
+    examples:
+      - text: "git.enjoye.top/enjoydream/bianque/internal/engine"
+        want: hit
+      # 分支钉样（kernel v0.43 harness-policy-self-check）：service/repo/agents 三支
+      # 各一条；`/` 支由这三条的子包形态一并钉住。
+      - text: "git.enjoye.top/enjoydream/bianque/internal/service/audit"
+        want: hit
+      - text: "git.enjoye.top/enjoydream/bianque/internal/repo/x"
+        want: hit
+      - text: "git.enjoye.top/enjoydream/bianque/internal/agents/seed"
+        want: hit
+      - text: "git.enjoye.top/enjoydream/bianque/internal/model"
+        want: miss
   - id: memstore-leaf-boundary
     desc: 记忆适配层只依 model/repo 面；不得上溯 service/engine/llm/agents（它是翻译层，不是业务层）
     scope: [internal/memstore]
@@ -453,6 +881,27 @@ rules:
     # 不是斜杠。写成 internal/(service|engine|...)/ 的话，直接 import
     # internal/service 这一条会**漏判**——而那正是本规则最该拦的那条。
     forbid_import_regex: "git\\.enjoye\\.top/enjoydream/bianque/internal/(service|engine|llm|agents|auth|accesslog|mcpserver|openaicompat)(/|$)"
+    examples:
+      - text: "git.enjoye.top/enjoydream/bianque/internal/service"
+        want: hit
+      # 分支钉样（kernel v0.43 harness-policy-self-check）：其余七支各一条；
+      # `$` 支由上面 service 那条钉住，`/` 支由子包形态钉住。
+      - text: "git.enjoye.top/enjoydream/bianque/internal/engine/scheduler"
+        want: hit
+      - text: "git.enjoye.top/enjoydream/bianque/internal/llm/chat"
+        want: hit
+      - text: "git.enjoye.top/enjoydream/bianque/internal/agents/seed"
+        want: hit
+      - text: "git.enjoye.top/enjoydream/bianque/internal/auth/rbac"
+        want: hit
+      - text: "git.enjoye.top/enjoydream/bianque/internal/accesslog/x"
+        want: hit
+      - text: "git.enjoye.top/enjoydream/bianque/internal/mcpserver/x"
+        want: hit
+      - text: "git.enjoye.top/enjoydream/bianque/internal/openaicompat/x"
+        want: hit
+      - text: "git.enjoye.top/enjoydream/bianque/internal/repo"
+        want: miss
   - id: agent-memory-single-entry
     desc: 记忆内核依赖只经适配层（internal/memstore）进入——内核的 Entity/AtomCard/Store/namespace 概念面不得渗进业务层
     scope: [internal]
@@ -463,21 +912,48 @@ rules:
     # 为什么不用 allow_paths：harness 的 Rule 结构没有该字段（v0.5.0 与 main
     # 均无），写了它两个执行体都判不了——规则会静默变成永不报警的活规则。
     forbid_import_regex: "github\\.com/yi-nology/agent-memory/"
+    examples:
+      - text: "github.com/yi-nology/agent-memory/storage/postgres"
+        want: hit
+      - text: "github.com/yi-nology/goagent-kernel/memstore"
+        want: miss
     scope_exclude:
       - internal/memstore
-  - id: web-fetch-client-only
-    desc: 控制台 HTTP 只经 src/api 客户端（例外：SSE 流式需要原生 fetch）
-    scope: [web/src]
-    include: ["*.ts", "*.tsx"]
+  - id: extapi-engine-events-only
+    desc: 外部接入面对 engine 只许 import internal/engine/events 单包（报告帧白名单单源 AllowExtAPIFrame）；其余 engine 子包全禁
+    scope: [internal/extapi]
+    include: ["*.go"]
     ignore_test: true
-    # 判据面是**源码文本**（逐行；// 注释行不判）——它禁的是调用形态而不是
-    # import 路径。豁免面用 scope_exclude 表达（api 客户端目录 + 两个 SSE 流式
-    # 钩子），两个执行体同名机制、字段名一致。
-    forbid_regex: "(^|[^.\\w])fetch\\(" # RE2 无后顾断言：行首或非 ./字元 前缀的裸 fetch(
-    scope_exclude:
-      - web/src/api
-      - web/src/hooks/useSessionEvents.ts # SSE 流式（fetch 流式读取，EventSource 不适用）
-      - web/src/hooks/useOverviewActivity.ts # 总览实时活动流 SSE（一百五十八，同 useSessionEvents 连接纪律；拆除条件=端点改经 api 客户端流式封装）
+    # 批C2 评审案底清偿（批7405）：C2 给 extapi.requires 加了 engine 依赖（frames
+    # 白名单单源 internal/engine/events/filter.go），但 requires 的解析是模块根
+    # 前缀（HasPrefix）——"requires: engine" 放行 extapi→任意 internal/engine/*，
+    # 收窄不了。C2 评审给的修法即本条：forbid_import_regex 全禁 + 豁免 events。
+    #
+    # 豁免用 import_exempt 而不用 negative_follow：negative_follow（anchor
+    # engine/ + forbid_follow events）按「engine 后紧跟 events」豁免，会把 events
+    # 的**将来子包**一起放行（等于放宽整棵子树——kernel 对 import_exempt 的
+    # 设计动机原话）；import_exempt 按「整条路径相等」精确匹配——engine 新增
+    # 子包、events 新增子包都仍被拒，要放行就得再登记，新增不会静默放行。
+    #
+    # ignore_test=true：extapi 两个测试文件（trace_test / extapi_test）为装配
+    # 真实调度器 fixture import engine 根门面 scheduler——门面根与 service 侧
+    # 口径一致（见 service-engine-facade-only：根名是门面，子包段才是穿透）。
+    # 本条管的是**生产码**的方向面（run.go 装配口径不变），测试 fixture 不在案。
+    forbid_import_regex: "git\\.enjoye\\.top/enjoydream/bianque/internal/engine(/|$)"
+    import_exempt:
+      - git.enjoye.top/enjoydream/bianque/internal/engine/events
+    examples:
+      - text: "git.enjoye.top/enjoydream/bianque/internal/engine/scheduler"
+        want: hit
+      # 分支钉样：`/` 支由上面 scheduler 钉住（子包形态顺带钉深层），这里钉 `$` 支。
+      - text: "git.enjoye.top/enjoydream/bianque/internal/engine" # `$` 支：恰好以 engine 结尾
+        want: hit
+      - text: "git.enjoye.top/enjoydream/bianque/internal/engine/events" # 白名单单包：import_exempt 精确豁免 ⇒ 必不判
+        want: miss
+      - text: "git.enjoye.top/enjoydream/bianque/internal/engine/events/sub" # 豁免不前缀化：events 将来子包仍被拒
+        want: hit
+      - text: "git.enjoye.top/enjoydream/bianque/internal/enginex" # 边界反例：engine 后接 x 不是 / 也不是末尾 ⇒ 不得命中
+        want: miss
 
 # ── 全局阈值（结构债判据；两条独立线，合并会互相掩盖）──
 thresholds:
@@ -504,12 +980,52 @@ thresholds:
   #
   # 旧口径里的 god_object_scan_roots 字段随之删除：harness 侧无该字段，
   # 两个口径合用一个 scan_roots（该字段的独立表达待 harness 侧补齐）。
-  scan_roots: [internal, tools, run.go]
+  #
+  # 入口归位（2026-11-25）：31 个根级 .go 迁入 cmd/bianque/（原 run.go 单文件条目随之失效，
+  # policy self-check 会拦「路径不存在」）。改为目录口径，覆盖整个入口包。
+  scan_roots: [internal, tools, cmd/bianque]
   enforce: false
 
-exceptions: []
+exceptions:
+  # PTC 未受管逃逸口（内核规则 harness-ptc-unmanaged-escape）：本仓显式声明
+  # 「程序内的绑定调用由工具层操作审计门逐笔判定」，故**不开**第二套 invoke.Stage
+  # 判定环——叠上去就是同一个问题问两次（审计记两笔、审批问两次）。
+  # 依据与取舍见 internal/engine/tools/ptc_escape.go 的文件头与 AGENTS.md；逃逸口的开关跟
+  # 审计门在场与否走（审计门缺席 ⇒ 内核按「有绑定无判定环」拒绝执行，fail-closed）。
+  #
+  # ⚠️ path+line 是**精确三元组**（内核按 rule+path+line 匹配，不做前缀模糊豁免）：
+  # 改了 internal/engine/tools/ptc_escape.go 的这一行 ⇒ 本条失配 ⇒ 门禁变红。
+  # 这是有意的——豁免必须跟着代码一起改，不能悄悄失管。
+  - rule: harness-ptc-unmanaged-escape
+    path: internal/engine/tools/ptc_escape.go
+    line: 42
+    violation: "生产代码显式选择了未受管执行（ptc.Provider 的 AllowUnmanaged 字段）"
+    reason: "本仓 PTC 的绑定调用逐笔过工具层操作审计门（绑定表快照取自已装饰的工具表，见 runner 的 ptcTableFrom(tools) 与 tools_plane.go 的 wrapMCPTool）；不开第二套 invoke.Stage 判定环——叠上去是重复审批。逃逸口的值取自 ctx 标记：审计门缺席时不开，内核按「有绑定无判定环」拒绝执行（fail-closed）。"
+    until: "2027-03"
+    removal: "拆除条件 = 本仓 PTC 的绑定调用改由 invoke.Stage 判定环判定（即审计门不再逐笔承担判定职责），或 PTC 路径下线；届时删掉本例外与 internal/engine/tools/ptc_escape.go 里的 AllowUnmanaged 字段。"
 # 示例：
 # - module: engine
 #   rule: engine-no-service
 #   reason: "xxx 过渡期依赖，拆除条件=yyy"
 #   until: "2026-Q4"
+
+# 判定词表登记（批602 红利：内核 v0.44~v0.46 word_tables 门禁）——取值不许散落成
+# 无名字字面量；手抄/谓词分叉/族漏登记由内核执行体机判，替代宿主自写词表锁的单点。
+word_tables:
+  enabled: true
+  severity: error
+  tables:
+    # 插件对账诊断码（批597~600 封闭词表；扁平表形状=DiagCodes 常量名切片）。
+    - pkg: internal/service/plugin
+      backing: DiagCodes
+      enum: AllDiagCodes
+      predicate: IsKnownDiagCode
+      family: [Diag]
+  # not_registered：有意不登记的判定词表候选（与 exceptions 同款纪律，理由非空）。
+  # v0.47 第十四阶段起族归属由「各表/各条目自己声明前缀 + 最长匹配前缀优先」派生
+  # （family_exclude 已废弃，自校验阻断）——severity 族在此声明归属。
+  not_registered:
+    - subject: severity 词表（internal/service/plugin：BqSeverity* 三取值 + DiagSeverity* 诊断面别名）
+      pkg: internal/service/plugin
+      prefixes: [BqSeverity, DiagSeverity]
+      reason: 批603 实弹判定不登记——severity 词表横跨 5+ 包的真手抄消费面（alert_svc 5 处/loadoutcome 2 处/compact 1 处），全域治理收益低于逐包改造+生成件假阳（overview/alert 等 IDL 字段名 critical/warning 同形，豁免粒度对生成件多行无效）。DiagSeverity* 两个别名（reconcile.go 起别名 BqSeverity*）属诊断面本地符号引用，前缀声明取代批602 的 family_exclude——最长前缀 DiagSeverity 压过 DiagCodes 表的 Diag 族声明，归属本条目而非误归诊断码；severity 字面量手抄治理留待出现「severity 判定面真漂移」实弹再登记（判定式升级优先，规模登记次之）。

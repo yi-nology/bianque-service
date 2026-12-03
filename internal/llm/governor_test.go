@@ -1,7 +1,9 @@
 package llm
 
-// 并发治理单测（批次四十四）：ekitsyncx.KeyedGate 限在飞/按键隔离/ctx 排队取消；GovernorModel
-// 在飞封顶（带在飞计数的仪器化 mock）。e2e 回归由主套件覆盖（缺省 0=不限零行为差异）。
+// KeyedGate 单测（批次四十四）：限在飞/按键隔离/ctx 排队取消。
+//
+// GovernorModel 装饰器本体已收编 oagentkit/llm/wrap（llm#198，批次五百六十九），
+// 在飞封顶与派生共享契约由上游契约测试覆盖（governor_test.go 上游仓）。
 
 import (
 	"context"
@@ -9,18 +11,16 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
-
-	einomodel "github.com/cloudwego/eino/components/model"
-	"github.com/cloudwego/eino/schema"
-	ekitsyncx "github.com/oekit/concurrency/syncx"
 )
 
 func TestKeyedGateCap(t *testing.T) {
-	g := ekitsyncx.NewKeyedGate(2)
+	g := NewKeyedGate(2)
 	var inFlight, maxInFlight atomic.Int64
 	var wg sync.WaitGroup
-	for range 10 {
-		wg.Go(func() {
+	for i := 0; i < 10; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
 			release, err := g.Acquire(context.Background(), "m1")
 			if err != nil {
 				t.Errorf("Acquire: %v", err)
@@ -36,7 +36,7 @@ func TestKeyedGateCap(t *testing.T) {
 			time.Sleep(10 * time.Millisecond)
 			inFlight.Add(-1)
 			release()
-		})
+		}()
 	}
 	wg.Wait()
 	if maxInFlight.Load() > 2 {
@@ -45,7 +45,7 @@ func TestKeyedGateCap(t *testing.T) {
 }
 
 func TestKeyedGatePerKeyIsolation(t *testing.T) {
-	g := ekitsyncx.NewKeyedGate(1)
+	g := NewKeyedGate(1)
 	r1, err := g.Acquire(context.Background(), "m1")
 	if err != nil {
 		t.Fatal(err)
@@ -60,7 +60,7 @@ func TestKeyedGatePerKeyIsolation(t *testing.T) {
 }
 
 func TestKeyedGateCtxCancelWhileQueued(t *testing.T) {
-	g := ekitsyncx.NewKeyedGate(1)
+	g := NewKeyedGate(1)
 	r1, err := g.Acquire(context.Background(), "k")
 	if err != nil {
 		t.Fatal(err)
@@ -81,60 +81,12 @@ func TestKeyedGateCtxCancelWhileQueued(t *testing.T) {
 }
 
 func TestUnlimitedGatePassThrough(t *testing.T) {
-	g := ekitsyncx.NewKeyedGate(0)
-	for range 100 {
+	g := NewKeyedGate(0)
+	for i := 0; i < 100; i++ {
 		r, err := g.Acquire(context.Background(), "k")
 		if err != nil {
 			t.Fatal(err)
 		}
 		r()
-	}
-}
-
-// --- GovernorModel：在飞封顶经装饰器生效 ---
-
-// inflightMock 记录峰值在飞的模型桩（Generate 慢速 20ms）。
-type inflightMock struct {
-	inFlight, maxInFlight atomic.Int64
-}
-
-func (m *inflightMock) Generate(ctx context.Context, input []*schema.Message, opts ...einomodel.Option) (*schema.Message, error) {
-	n := m.inFlight.Add(1)
-	for {
-		old := m.maxInFlight.Load()
-		if n <= old || m.maxInFlight.CompareAndSwap(old, n) {
-			break
-		}
-	}
-	time.Sleep(20 * time.Millisecond)
-	m.inFlight.Add(-1)
-	return &schema.Message{Content: "ok"}, nil
-}
-
-func (m *inflightMock) Stream(ctx context.Context, input []*schema.Message, opts ...einomodel.Option) (*schema.StreamReader[*schema.Message], error) {
-	if _, err := m.Generate(ctx, input, opts...); err != nil {
-		return nil, err
-	}
-	return &schema.StreamReader[*schema.Message]{}, nil
-}
-
-func (m *inflightMock) WithTools(tools []*schema.ToolInfo) (einomodel.ToolCallingChatModel, error) {
-	return m, nil
-}
-
-func TestGovernorModelCapsInFlight(t *testing.T) {
-	mock := &inflightMock{}
-	sut := NewGovernorModel(mock, "m1", ekitsyncx.NewKeyedGate(2))
-	var wg sync.WaitGroup
-	for range 8 {
-		wg.Go(func() {
-			if _, err := sut.Generate(context.Background(), []*schema.Message{{Content: "q"}}); err != nil {
-				t.Errorf("Generate: %v", err)
-			}
-		})
-	}
-	wg.Wait()
-	if mock.maxInFlight.Load() > 2 {
-		t.Fatalf("装饰器未限在飞: %d", mock.maxInFlight.Load())
 	}
 }

@@ -13,12 +13,14 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"io/fs"
 	"log"
 	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/oekit/pkg/encoding"
@@ -26,6 +28,7 @@ import (
 	"gorm.io/gorm"
 
 	"git.enjoye.top/enjoydream/bianque/internal/agents"
+	"git.enjoye.top/enjoydream/bianque/internal/fsutil"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
 	"git.enjoye.top/enjoydream/bianque/internal/service/audit"
@@ -58,6 +61,20 @@ type PluginAdminView struct {
 	// 放开了哪些 server/工具、其中多少是变更面（破坏性）工具。
 	// nil=无工具授权（纯技能包）或快照未就绪（取不到不报错误）。
 	ToolSurface *ToolSurface `json:"tool_surface,omitempty"`
+	// KnowledgeSyncError 最近一次包知识同步失败原因（成功/未同步为空）。
+	KnowledgeSyncError string `json:"knowledge_sync_error,omitempty"`
+	// Diagnostics 包诊断（批597 封闭词表）：warning=需人工（磁盘现状现算），
+	// informational=观测面（漂移已自愈取 boot 记录；config_incomplete 现算——配置值
+	// 随时可被改写，boot 快照会过时）。干净=nil 不下发。
+	Diagnostics []PluginDiagnostic `json:"diagnostics,omitempty"`
+	// UserConfigSchema 包用户配置声明面（批598E；pack.yaml user_config 透出；
+	// nil=包未声明）。真实值**不在此结构**——回显走 UserConfigValues 打码面。
+	UserConfigSchema []agents.PackUserConfigOption `json:"user_config_schema,omitempty"`
+	// UserConfigValues 当前实际值（sensitive→__redacted__ 打码；真实值不回显；
+	// nil=未声明或未配置）。
+	UserConfigValues map[string]any `json:"user_config_values,omitempty"`
+	// ConfigIncomplete required 键缺失（诊断 config_incomplete 同一判据）。
+	ConfigIncomplete bool `json:"config_incomplete"`
 }
 
 // PluginDerivedFrom 专家级迷你包的派生血缘（bq-markettool install --expert 写入
@@ -73,6 +90,10 @@ type PluginSvc struct {
 	db         *gorm.DB
 	store      *agents.SnapshotStore
 	expertsDir string
+	// seedFS 内嵌 seed 快照（批666）：判定「退役 core 包」的参照——当前二进制
+	// 不再随包分发（seed 无 pack.yaml）的 core 行才是清行对象；仍在 seed 的 core 包
+	// 目录缺失=瞬时漂移，重启由 init 落盘自愈，不删行。缺省 agents.SeedFS()。
+	seedFS fs.FS
 
 	reload func(ctx context.Context) error // main 注入（= experts.Reload；失败=校验矩阵拒绝）
 
@@ -86,7 +107,60 @@ type PluginSvc struct {
 	// nil=不校验（直构单测 / 未装配判据面的部署）。判定面在**装配根**（run.go）
 	// 注入——本服务不直接引技能库/MCP 配置（依赖方向：service 不上探装配面）。
 	depCheck DependencyChecker
+	// chainImpact 停用包的**引用影响**判定面（批次四百六十八；SetChainImpactChecker
+	// 注入）。nil=不检查（直构单测 / 未装配判据面的部署）。
+	//
+	// 判定面在**装配根**（run.go）注入：本服务不直接依赖链服务（依赖方向：
+	// service 子包之间不互相 import——插件面与链面是两套治理）。
+	chainImpact ChainImpactChecker
+	// knowledgeSync 包知识同步面（run.go 注入；nil=不启用）。安装/升级/启用=物化并
+	// 索引，卸载/禁用=删除缓存并清理向量。失败只告警，不回滚包生命周期。
+	knowledgeSync func(ctx context.Context, pack, packDir string, enabled bool) error
+	// knowledgeErr 包知识同步失败原因（管理视图显形；进程内状态，重启后由启动重同步收敛）。
+	knowledgeErrMu sync.Mutex
+	knowledgeErr   map[string]string
+	// lastReconcile boot 对账（Reconcile，reconcile.go）的 per-pack informational 诊断：
+	// Reconcile 整表换新写、List 加锁读合并进视图。warning 类诊断不落这里（List 从
+	// 磁盘现状现算，状态更新）。
+	reconcileMu   sync.Mutex
+	lastReconcile map[string][]PluginDiagnostic
+	// hubURL/hubRef 市场来源（批598；SetMarketSource 注入，hubURL 空=缺省官方
+	// hub——补缺省在 setter 内完成，消费面 MarketCatalog/MarketInstall 不再判空）。
+	hubURL string
+	hubRef string
+	// userConfigDir 包用户配置落盘根（批598E；SetUserConfigDir 注入，run.go 装配传
+	// <dataDir>/plugins——配置值落 data 侧不进包目录，理由见 userconfig.go 文件头）。
+	// 空=未装配（读写面明确报错；诊断面判据不可得不误报）。
+	userConfigDir string
 }
+
+// ChainImpactChecker 判定「停用某包会影响哪些已启用的链模板」。
+//
+// 入参 = 包名；返回 = 每个受影响链模板的**可读描述行**
+// （形如 `workflow/custom/host-patrol（引用 imports/starter-analyst）`）。
+// 空 = 无影响，可安全停用。判定面在装配根注入（run.go）。
+//
+// # 为什么用字符串行而不是结构体（依赖方向的取舍）
+//
+// 插件面与链面是两套治理域；判定面若返回链包的结构体，就得 plugin → chain 的
+// 跨子包依赖（把两套治理绑在一起）。而插件面拿到描述行就够拼错误文案 ⇒
+// 判定面用 `[]string`，**两侧零跨包依赖**（结构化需求在链侧自有类型上满足）。
+//
+// # 为什么需要它（2026-10-30 实弹，生产环境）
+//
+// 包级停用 = 加载期**整包跳过**（专家/技能/链/声明 server 一并消失）。
+// 而链模板可以引用包里的专家 ⇒ 停用包 ⇒ 那些链的节点引用的专家**不再注册**
+// ⇒ 运行期派发被 Guard 拒（reason=not_allowed）⇒ 链「跑不出专家」。
+//
+// 实弹形态：`chain-starter` 包被停用 ⇒ `imports/starter-analyst` 不注册
+// ⇒ `workflow/custom/host-patrol` 的节点引用它 ⇒ 该链瘫。
+//
+// 此前**零告警**：包停用与链引用之间没有一致性校验 ⇒ 直到运行期才爆出来
+// （且当时是「全体自定义链一起瘫」）。
+type ChainImpactChecker func(ctx context.Context, packName string) []string
+
+// SetChainImpactChecker 注入停用影响判定面（run.go 装配）。
+func (s *PluginSvc) SetChainImpactChecker(fn ChainImpactChecker) { s.chainImpact = fn }
 
 // DependencyChecker 包环境前提判定面（注入缝；批次四百四十二）。
 //
@@ -98,41 +172,87 @@ type DependencyChecker func(deps *agents.PackDepends) []string
 // SetDependencyChecker 注入环境前提判定面（run.go 装配）。
 func (s *PluginSvc) SetDependencyChecker(fn DependencyChecker) { s.depCheck = fn }
 
+// SetPackKnowledgeSync 注入包知识同步面（run.go 装配）。
+func (s *PluginSvc) SetPackKnowledgeSync(fn func(ctx context.Context, pack, packDir string, enabled bool) error) {
+	s.knowledgeSync = fn
+}
+
+// syncKnowledge 包知识同步（失败只告警：知识索引是派生面，不能把包安装/启停拖成
+// 两阶段失败；调用方在 reload 后重试即可收敛）。
+func (s *PluginSvc) syncKnowledge(ctx context.Context, pack, packDir string, enabled bool) {
+	if s.knowledgeSync == nil {
+		return
+	}
+	if err := s.knowledgeSync(ctx, pack, packDir, enabled); err != nil {
+		log.Printf("[plugin] 包 %s 知识同步失败（不影响包安装/启停）：%v", pack, err)
+		s.setKnowledgeError(pack, err.Error())
+		return
+	}
+	s.setKnowledgeError(pack, "")
+}
+
+func (s *PluginSvc) setKnowledgeError(pack, msg string) {
+	s.knowledgeErrMu.Lock()
+	defer s.knowledgeErrMu.Unlock()
+	if s.knowledgeErr == nil {
+		s.knowledgeErr = map[string]string{}
+	}
+	if msg == "" {
+		delete(s.knowledgeErr, pack)
+		return
+	}
+	s.knowledgeErr[pack] = msg
+}
+
+func (s *PluginSvc) knowledgeError(pack string) string {
+	s.knowledgeErrMu.Lock()
+	defer s.knowledgeErrMu.Unlock()
+	return s.knowledgeErr[pack]
+}
+
+// SyncAllKnowledge 启动时对已装且启用的、携带知识资产的包补同步（安装成功但当时
+// KB 不可用/同步失败的重试路径；无知识资产的包跳过）。
+func (s *PluginSvc) SyncAllKnowledge(ctx context.Context) {
+	snap := s.store.Load()
+	if snap == nil {
+		return
+	}
+	for _, meta := range snap.Metas {
+		if meta.KnowledgeDocs == 0 {
+			continue
+		}
+		s.syncKnowledge(ctx, meta.Name, filepath.Join(s.expertsDir, meta.Name), true)
+	}
+}
+
 // SetAudit 注入审计面（run.go 装配；包装卸/启停是专家能力面变更，必须长期留痕）。
 func (s *PluginSvc) SetAudit(a *audit.AuditSvc) { s.audit = a }
 
 // NewPluginSvc 构造。
 func NewPluginSvc(db *gorm.DB, store *agents.SnapshotStore, expertsDir string) *PluginSvc {
-	return &PluginSvc{db: db, store: store, expertsDir: expertsDir}
+	return &PluginSvc{db: db, store: store, expertsDir: expertsDir, seedFS: agents.SeedFS(),
+		knowledgeErr: map[string]string{}, lastReconcile: map[string][]PluginDiagnostic{}}
 }
 
 // SetReload 注入热替换钩子（= experts.Reload）。
 func (s *PluginSvc) SetReload(fn func(ctx context.Context) error) { s.reload = fn }
 
-// SeedCore boot 播种：快照装配里未登记的包按**快照声明的来源**登记（幂等；已有行
-// 不覆盖——market 升级写入的版本等不被 boot 重置）。此前硬编码 core：经 harvest/
-// install --dest/手工落盘进 experts/ 的 market 包（目录带 provenance.json，装载
-// meta.Source=market）重启后被误登记为 core——插件页显示错档，卸载/禁用保护语义
-// 与目录事实不一致（2026-10-01 修）。
+// SeedCore boot 播种（批597 起为 Reconcile 薄壳，装配点 run.go:1648 名字/签名零改动）：
+// fill（快照有、登记无行 → 按快照声明来源登记，幂等）+ refresh-on-mismatch +
+// diagnose-only，演进理由与漂移根因见 reconcile.go 头注。此前硬编码 core 的教训
+// （2026-10-01 修）与「boot 不覆盖已有行」语义均由 Reconcile 判据承接。
+// Filled/Refreshed/Pruned 全非空才发一条 plugin.reconcile 审计摘要（无漂移零噪声）。
 func (s *PluginSvc) SeedCore(ctx context.Context) error {
-	snap := s.store.Load()
-	if snap == nil {
+	res, err := s.Reconcile(ctx)
+	if err != nil {
+		return err
+	}
+	if len(res.Filled) == 0 && len(res.Refreshed) == 0 && len(res.Pruned) == 0 {
 		return nil
 	}
-	now := time.Now()
-	for _, m := range snap.Metas {
-		if existing, err := repo.GetPlugin(ctx, s.db, m.Name); err != nil {
-			return err
-		} else if existing != nil {
-			continue
-		}
-		if err := repo.UpsertPlugin(ctx, s.db, &model.Plugin{
-			Name: m.Name, Source: m.Source, Origin: m.Origin, Version: m.Version,
-			APIVersion: m.APIVersion, InstalledAt: now, UpdatedAt: now,
-		}); err != nil {
-			return err
-		}
-	}
+	s.audit.Record(audit.AuditEntry{Actor: "system", Action: audit.AuditPluginReconcile,
+		ResourceType: "plugin", ResourceID: "boot",
+		Detail: map[string]any{"filled": res.Filled, "refreshed": res.Refreshed, "pruned": res.Pruned}})
 	return nil
 }
 
@@ -153,9 +273,20 @@ func (s *PluginSvc) List(ctx context.Context) ([]PluginAdminView, error) {
 		v := PluginAdminView{Name: r.Name, Source: r.Source, Origin: r.Origin, Version: r.Version,
 			Description: metas[r.Name].Description, Disabled: r.Disabled,
 			Fingerprint: r.Fingerprint, InstalledAt: r.InstalledAt.Format(time.RFC3339),
-			DirPresent: true}
+			DirPresent: true, KnowledgeSyncError: s.knowledgeError(r.Name)}
+		metaOK := false
 		if m, ok := metas[r.Name]; ok {
+			metaOK = true
 			v.Experts = m.Experts
+			// 用户配置面（批598E）：schema 声明透出 + 实际值打码回显（sensitive 真实值
+			// 不回显）+ required 缺失显形。声明缺席 ⇒ 三件全零值（不读盘）。
+			if len(m.UserConfig) > 0 {
+				v.UserConfigSchema = m.UserConfig
+				if mv, merr := s.MaskedValues(ctx, r.Name); merr == nil {
+					v.UserConfigValues = mv
+				}
+				v.ConfigIncomplete = len(s.missingRequiredUserConfig(r.Name)) > 0
+			}
 			// 工具授权面（批次四百四十三）：包级聚合（per-expert 的最小权限 lint
 			// 看单个专家，包级聚合面此前没有）。取不到（快照未就绪）⇒ 留 nil 不报错。
 			if surface, serr := s.ToolSurface(ctx, r.Name); serr == nil {
@@ -171,8 +302,12 @@ func (s *PluginSvc) List(ctx context.Context) ([]PluginAdminView, error) {
 				}
 			}
 		} else {
-			v.DirPresent = false // 登记在而目录不在：漂移（手工删目录/发版清理），reload 会清行
+			v.DirPresent = false // 登记在而目录不在：漂移。退役 core（内嵌 seed 已不分发）
+			// 由 boot/reload 对账清行（批666 Pruned）；在册 core 重启自愈；market 走 Uninstall。
 		}
+		// 诊断装配（批597）：warning 现算、informational 取最近一次 boot 对账记录
+		// （reconcile.go diagnosticsFor）。
+		v.Diagnostics = s.diagnosticsFor(ctx, r, metaOK)
 		out = append(out, v)
 	}
 	return out, nil
@@ -184,11 +319,24 @@ func (s *PluginSvc) List(ctx context.Context) ([]PluginAdminView, error) {
 // expectedFingerprint：**供应链完整性期望值**（批次四百三十八）——非空则逐字比对
 // 包内容 pack.yaml 的 sha256，不符即拒（首装无已知哈希时留空 = TOFU 语义不变）。
 func (s *PluginSvc) Install(ctx context.Context, src, expectedFingerprint string, allowMissingDeps, allowDestructiveTools bool, operator string) (*PluginAdminView, error) {
+	return s.installFrom(ctx, src, src, expectedFingerprint, allowMissingDeps, allowDestructiveTools, operator)
+}
+
+// installFrom 安装管线本体（Install 与 MarketInstall 共用；批598 拆出）。
+// srcLabel 是**审计面的来源描述**——src 常是临时路径（zip 落盘/市场 staging，
+// 装完即清），审计里记一个死路径回答不了「装它那一刻从哪来」；市场安装传
+// hub 来源描述，其余调用方传 src 本身（行为与拆分前逐字一致）。
+func (s *PluginSvc) installFrom(ctx context.Context, src, srcLabel, expectedFingerprint string, allowMissingDeps, allowDestructiveTools bool, operator string) (*PluginAdminView, error) {
 	name, staged, err := s.stagePack(ctx, src)
 	if err != nil {
 		return nil, err
 	}
 	if err := verifyFingerprint(staged, expectedFingerprint); err != nil {
+		_ = os.RemoveAll(staged)
+		return nil, err
+	}
+	// 契约版本门禁（批598 C）：与 reload 严格相等门同判据提前拒。
+	if err := verifyAPIVersion(name, staged); err != nil {
 		_ = os.RemoveAll(staged)
 		return nil, err
 	}
@@ -198,6 +346,26 @@ func (s *PluginSvc) Install(ctx context.Context, src, expectedFingerprint string
 	if missing := s.missingDependencies(staged, allowMissingDeps); len(missing) > 0 {
 		_ = os.RemoveAll(staged)
 		return nil, fmt.Errorf("包 %s 的环境前提未满足：%s（确认要强制安装请带 allow_missing_deps）", name, strings.Join(missing, "；"))
+	}
+	// 依赖闭包+环检测（批598 B）：存在性检查之后的第二层——技能→提供包→传递闭包。
+	// 判定面缺席（depCheck 未装配）⇒ 同款纪律放行（加强面不堵死安装流）。
+	// allowMissingDeps=true ⇒ 跳过闭包拒绝但审计留痕被跳过的链路（语义定案见
+	// dependency.go 头注：与第一层同走一个知情强装开关）。
+	var skippedClosure []string
+	if s.depCheck != nil {
+		_, _, _, notes, cerr := s.ResolveClosure(ctx, staged)
+		if cerr != nil {
+			if !allowMissingDeps {
+				_ = os.RemoveAll(staged)
+				return nil, cerr
+			}
+			if de := dependencyErrorOf(cerr); de != nil {
+				skippedClosure = de.Lines()
+			}
+		}
+		if len(notes) > 0 {
+			log.Printf("[plugin] 包 %s 依赖闭包解析: %s", name, strings.Join(notes, "；"))
+		}
 	}
 	// 供应链闸（批次四百四十三）：包**带入变更面（破坏性）工具授权** ⇒ 装之前拦，
 	// 并说清带进来的是什么——「装包 = 放开一批工具」是必须知情同意的动作。
@@ -222,11 +390,17 @@ func (s *PluginSvc) Install(ctx context.Context, src, expectedFingerprint string
 	if _, err := s.register(ctx, name, agents.PackSourceMarket, target, operator); err != nil {
 		return nil, err
 	}
+	installDetail := map[string]any{"source": srcLabel, "version": readPackVersion(target),
+		// 工具授权面摘要（批次四百四十三）：事后可查「装它那一刻放开了什么」。
+		"tool_surface": s.surfaceSummaryOf(name)}
+	if skippedClosure != nil {
+		// 闭包层被 allow_missing_deps 跳过 ⇒ 审计留痕被跳过的链路（批598 B 定案：
+		// 知情强装的跳过不留痕=「不报警」且「不留痕」，与既有前提跳过留痕同款）。
+		installDetail["skipped_dependency_closure"] = skippedClosure
+	}
 	s.audit.Record(audit.AuditEntry{Actor: operator, Action: audit.AuditPluginInstall,
-		ResourceType: "plugin", ResourceID: name,
-		Detail: map[string]any{"source": src, "version": readPackVersion(target),
-			// 工具授权面摘要（批次四百四十三）：事后可查「装它那一刻放开了什么」。
-			"tool_surface": s.surfaceSummaryOf(name)}})
+		ResourceType: "plugin", ResourceID: name, Detail: installDetail})
+	s.syncKnowledge(ctx, name, target, true)
 	return s.viewOf(ctx, name)
 }
 
@@ -238,6 +412,14 @@ func (s *PluginSvc) Install(ctx context.Context, src, expectedFingerprint string
 // 上游版替换、登记翻为 market（此后可正常升级/卸载；卸载后 `--init-experts`
 // 补缺即还原内置版）。无来源标记的匿名 bundle 仍不得动 core 包（铁律不破）。
 func (s *PluginSvc) Upgrade(ctx context.Context, name, src, expectedFingerprint string, allowMissingDeps, allowDestructiveTools bool, operator string) (*PluginAdminView, error) {
+	return s.upgradeFrom(ctx, name, src, src, expectedFingerprint, allowMissingDeps, allowDestructiveTools, operator)
+}
+
+// upgradeFrom 升级管线本体（Upgrade 与 MarketUpgrade 共用，批599 拆出；形态照
+// installFrom）。srcLabel 是**审计面的来源描述**——src 常是临时路径（市场 staging，
+// 装完即清），审计里记一个死路径回答不了「升它那一刻从哪来」；市场升级传 hub 来源
+// 描述，其余调用方传 src 本身（行为与拆分前逐字一致）。
+func (s *PluginSvc) upgradeFrom(ctx context.Context, name, src, srcLabel, expectedFingerprint string, allowMissingDeps, allowDestructiveTools bool, operator string) (*PluginAdminView, error) {
 	row, err := repo.GetPlugin(ctx, s.db, name)
 	if err != nil {
 		return nil, err
@@ -253,9 +435,32 @@ func (s *PluginSvc) Upgrade(ctx context.Context, name, src, expectedFingerprint 
 		_ = os.RemoveAll(staged)
 		return nil, err
 	}
+	// 契约版本门禁（批598 C）：与 reload 严格相等门同判据提前拒（升级同判据）。
+	if err := verifyAPIVersion(name, staged); err != nil {
+		_ = os.RemoveAll(staged)
+		return nil, err
+	}
 	if missing := s.missingDependencies(staged, allowMissingDeps); len(missing) > 0 {
 		_ = os.RemoveAll(staged)
 		return nil, fmt.Errorf("包 %s 的环境前提未满足：%s（确认要强制升级请带 allow_missing_deps）", name, strings.Join(missing, "；"))
+	}
+	// 依赖闭包+环检测（批598 B）：同 Install——存在性检查之后的第二层；
+	// allowMissingDeps=true ⇒ 跳过但审计留痕（语义定案见 dependency.go 头注）。
+	var skippedClosure []string
+	if s.depCheck != nil {
+		_, _, _, notes, cerr := s.ResolveClosure(ctx, staged)
+		if cerr != nil {
+			if !allowMissingDeps {
+				_ = os.RemoveAll(staged)
+				return nil, cerr
+			}
+			if de := dependencyErrorOf(cerr); de != nil {
+				skippedClosure = de.Lines()
+			}
+		}
+		if len(notes) > 0 {
+			log.Printf("[plugin] 包 %s 依赖闭包解析: %s", name, strings.Join(notes, "；"))
+		}
 	}
 	// 供应链闸（批次四百四十三）：同 Install——升级同样可能带入变更面工具授权。
 	if surface := s.stagedToolSurface(staged); surface != nil && len(surface.Destructive) > 0 && !allowDestructiveTools {
@@ -309,11 +514,15 @@ func (s *PluginSvc) Upgrade(ctx context.Context, name, src, expectedFingerprint 
 		// 让「市场页版本没变」类报告有据可查。
 		log.Printf("[plugin] 包 %s 激活成功但登记行更新失败（版本元数据停留旧值）: %v", name, err)
 	}
+	upgradeDetail := map[string]any{"source": srcLabel, "takeover": takeover, "version": readPackVersion(target),
+		// 工具授权面摘要（批次四百四十三）。
+		"tool_surface": s.surfaceSummaryOf(name)}
+	if skippedClosure != nil {
+		upgradeDetail["skipped_dependency_closure"] = skippedClosure
+	}
 	s.audit.Record(audit.AuditEntry{Actor: operator, Action: audit.AuditPluginUpgrade,
-		ResourceType: "plugin", ResourceID: name,
-		Detail: map[string]any{"source": src, "takeover": takeover, "version": readPackVersion(target),
-			// 工具授权面摘要（批次四百四十三）。
-			"tool_surface": s.surfaceSummaryOf(name)}})
+		ResourceType: "plugin", ResourceID: name, Detail: upgradeDetail})
+	s.syncKnowledge(ctx, name, target, true)
 	return s.viewOf(ctx, name)
 }
 
@@ -345,6 +554,7 @@ func (s *PluginSvc) Uninstall(ctx context.Context, name, operator string) error 
 	if err := repo.DeletePlugin(ctx, s.db, name); err != nil {
 		return err
 	}
+	s.syncKnowledge(ctx, name, target, false)
 	s.audit.Record(audit.AuditEntry{Actor: operator, Action: audit.AuditPluginUninstall,
 		ResourceType: "plugin", ResourceID: name})
 	return nil
@@ -352,6 +562,16 @@ func (s *PluginSvc) Uninstall(ctx context.Context, name, operator string) error 
 
 // SetEnabled 包级启停：禁用=加载期整包跳过（专家/技能引用/链/声明 server 一并消失）。
 // core 拒绝禁用（治理铁律）；reload 失败回滚状态。
+//
+// ⭐ 停用前**引用一致性检查**（批次四百六十八）：停用会让本包提供的专家**不再注册**
+// ⇒ 引用了它们的已启用链模板会在运行期瘫（派发被 Guard 拒，reason=not_allowed）。
+// ⇒ 停用前查出受影响链并**拒绝**，把「停用即瘫」从运行期事故前移到操作时点。
+//
+// 为什么是「拒绝」而不是「级联停用」：级联是破坏性的（管理员停个包 ⇒ 若干工作流
+// 静默停用），且包恢复后链不会自动恢复（要人工逐条恢复）⇒ 不可预期。
+// 拒绝则把顺序显式化：先停用/改写那些链，再停包——每一次状态变更都是人明确做的。
+//
+// 拒绝时**报出受影响链**（slug + 引用的专家）⇒ 管理员知道该先处理哪几条。
 func (s *PluginSvc) SetEnabled(ctx context.Context, name string, enabled bool, operator string) error {
 	row, err := repo.GetPlugin(ctx, s.db, name)
 	if err != nil {
@@ -362,6 +582,12 @@ func (s *PluginSvc) SetEnabled(ctx context.Context, name string, enabled bool, o
 	}
 	if !enabled && row.Source == agents.PackSourceCore {
 		return ErrCorePlugin
+	}
+	// 停用前的引用一致性检查（仅停用方向；启用无此问题）。
+	if !enabled && s.chainImpact != nil {
+		if impacts := s.chainImpact(ctx, name); len(impacts) > 0 {
+			return &ChainImpactError{Pack: name, Impacts: impacts}
+		}
 	}
 	if err := repo.SetPluginDisabled(ctx, s.db, name, !enabled, operator); err != nil {
 		return err
@@ -374,9 +600,29 @@ func (s *PluginSvc) SetEnabled(ctx context.Context, name string, enabled bool, o
 	if !enabled {
 		action = audit.AuditPluginDisable
 	}
+	s.syncKnowledge(ctx, name, filepath.Join(s.expertsDir, name), enabled)
 	s.audit.Record(audit.AuditEntry{Actor: operator, Action: action,
 		ResourceType: "plugin", ResourceID: name})
 	return nil
+}
+
+// ChainImpactError 停用被拒：包仍被已启用的链模板引用。
+//
+// 错误文案**自带可执行的下一步**（先处理哪几条链）——只说「有冲突」等于让用户
+// 自己猜（治理面：拒绝必须说清怎么解）。
+type ChainImpactError struct {
+	Pack string
+	// Impacts 每个受影响链的可读描述行（判定面给的）。
+	Impacts []string
+}
+
+func (e *ChainImpactError) Error() string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "包 %s 仍被 %d 条已启用的工作流引用，停用会让它们的步骤跑不出专家：",
+		e.Pack, len(e.Impacts))
+	b.WriteString(strings.Join(e.Impacts, "；"))
+	b.WriteString("。请先停用这些工作流或改掉它们的专家引用，再停用本包。")
+	return b.String()
 }
 
 // ── 内部 ──
@@ -463,20 +709,18 @@ func (s *PluginSvc) stagePack(ctx context.Context, src string) (string, string, 
 }
 
 // readPackName 读 staged 包名（pack.yaml name，缺省目录名）并做法度校验。
+// ⚠️ api_version 判定不在此处——批598 C 把契约版本门禁挪到 install 管线的显式预检
+// verifyAPIVersion（stagePack 之后、指纹之后、依赖校验之前），报错带两个版本值。
 func (s *PluginSvc) readPackName(packDir string) (string, error) {
 	raw, err := os.ReadFile(filepath.Join(packDir, "pack.yaml"))
 	if err != nil {
 		return "", fmt.Errorf("读取 pack.yaml: %w", err)
 	}
 	var mf struct {
-		Name       string `yaml:"name"`
-		APIVersion int    `yaml:"api_version"`
+		Name string `yaml:"name"`
 	}
 	if err := yaml.Unmarshal(raw, &mf); err != nil {
 		return "", fmt.Errorf("pack.yaml 解析: %w", err)
-	}
-	if mf.APIVersion != agents.PackAPIVersion {
-		return "", fmt.Errorf("pack.yaml api_version=%d 与平台 %d 不兼容", mf.APIVersion, agents.PackAPIVersion)
 	}
 	name := mf.Name
 	if name == "" {
@@ -552,35 +796,10 @@ func readDerivedFrom(path string) *PluginDerivedFrom {
 	return prov.DerivedFrom
 }
 
-// copyDir 递归拷贝目录（无跳过表；单源 CopyDir）。
-func copyDir(src, dst string) error { return CopyDir(src, dst, nil) }
-
-// CopyDir 递归拷贝目录树（导出单源：插件运行时安装与 bq-markettool install
-// CLI 此前的两份同构 WalkDir 拷贝收敛，2026-10-03 复用批）。skip 非 nil 时
-// 按文件名跳过（macOS .DS_Store / .git 等垃圾文件）；目录结构原样重建。
-func CopyDir(src, dst string, skip func(name string) bool) error {
-	return filepath.WalkDir(src, func(p string, d os.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		rel, err := filepath.Rel(src, p)
-		if err != nil {
-			return err
-		}
-		target := filepath.Join(dst, rel)
-		if d.IsDir() {
-			return os.MkdirAll(target, 0o755)
-		}
-		if skip != nil && skip(d.Name()) {
-			return nil
-		}
-		data, err := os.ReadFile(p)
-		if err != nil {
-			return err
-		}
-		return os.WriteFile(target, data, 0o644)
-	})
-}
+// copyDir 递归拷贝目录（无跳过表；单源=internal/fsutil.CopyDir，2026-10-03 收敛、
+// 批598 下沉叶层——service 门面落点曾迫使 markettool 反向 import service，见
+// internal/fsutil 包注释）。
+func copyDir(src, dst string) error { return fsutil.CopyDir(src, dst, nil) }
 
 // unzipPack 解压 zip 到 dst（含 zip-slip 拦截：条目名禁 .. 与绝对路径）。
 func unzipPack(src, dst string) error {

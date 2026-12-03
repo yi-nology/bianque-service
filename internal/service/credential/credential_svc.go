@@ -3,14 +3,15 @@
 package credential
 
 import (
-	"cmp"
 	"context"
 	"crypto/tls"
 	"encoding/json"
 	"fmt"
+	"github.com/oekit/gormx/tenant"
 	"io"
 	"net/http"
 	"slices"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -28,8 +29,8 @@ import (
 	"git.enjoye.top/enjoydream/bianque/internal/service/identity"
 	agentkitmcp "github.com/oagentkit/mcpkit/mcp"
 	ekiterrors "github.com/oekit/pkg/errors"
-	"github.com/yi-nology/agent-harness/eventbus"
-	"github.com/yi-nology/agent-harness/protocol"
+	"github.com/yi-nology/goagent-kernel/eventbus"
+	"github.com/yi-nology/goagent-kernel/protocol"
 	"gorm.io/gorm"
 )
 
@@ -175,7 +176,7 @@ func (s *CredentialSvc) SetPackRequires(fn func() []agents.PackMeta) { s.packReq
 // 审计轨迹可见；时间线对未知类型静默）。局限：会话级归因（一次会话=一次运维接入），
 // 工具调用级回传需 ask-ops 扩展，暂缺。
 func (s *CredentialSvc) EmitUsed(sessionID, caseID, host string) {
-	row, err := s.store.Get(context.Background(), host)
+	row, err := s.store.Get(tenant.WithoutScope(context.Background()), host) // 批734 编排凭据解析=治理面
 	if err != nil || !row.Enabled {
 		return // 无同名凭证/已禁用：静默（localhost 等常规路径零开销）
 	}
@@ -395,6 +396,28 @@ func (s *CredentialSvc) List(ctx context.Context, v identity.Viewer) ([]Credenti
 	return out, nil
 }
 
+// SuggestTargetNames 主机建议面凭据源（组合根注入 hostdiag.HostSvc）：SSH 实例名 =
+// 平台侧登记的目标主机名册（~/.ssh/config 别名），kubeconfig 实例名 = 集群名册。
+// 只出 enabled 实例；可见性复用 List 单源（CredentialVisibleTo），不发掩码/明文。
+func (s *CredentialSvc) SuggestTargetNames(ctx context.Context, v identity.Viewer) (hosts []string, clusters []string) {
+	rows, err := s.List(ctx, v)
+	if err != nil {
+		return nil, nil
+	}
+	for i := range rows {
+		if !rows[i].Enabled {
+			continue
+		}
+		switch rows[i].Type {
+		case "ssh":
+			hosts = append(hosts, rows[i].Name)
+		case "kubeconfig":
+			clusters = append(clusters, rows[i].Name)
+		}
+	}
+	return hosts, clusters
+}
+
 // CredentialVisibleTo 凭证作用域可见性判定单源（批次一百零四从 List 内联抽出）：
 // global（空/词表）恒真；team=mine 含 TeamID；user=本人；未知词表=不可见。
 // 入口平面引用校验（IM 通道/工单源建改时「非 admin 只能引可见凭证」）同源消费，
@@ -453,9 +476,7 @@ func (s *CredentialSvc) restageAll(ctx context.Context, operator, via string) []
 		out = append(out, ResyncResult{Server: server, Refs: refs, Staged: staged.Staged, Skipped: skipped})
 		s.EmitStaged(server, refs, staged, operator, via)
 	}
-	slices.SortFunc(out, func(a, b ResyncResult) int {
-		return cmp.Compare(a.Server, b.Server)
-	})
+	sort.Slice(out, func(i, j int) bool { return out[i].Server < out[j].Server })
 	return out
 }
 
@@ -705,6 +726,10 @@ func (s *CredentialSvc) runHTTPTest(ctx context.Context, row *model.Credential, 
 		req.Header.Set(k, credentials.Interpolate(v, row.Name, fields, ""))
 	}
 	transport := http.DefaultTransport.(*http.Transport).Clone()
+	// 出站守卫必须挂在**拨号层**：Proxy 非 nil 时拨号只见代理地址，守卫判据全落在
+	// 代理上、真实目标一道判据都不过 ⇒ netguard 拒绝挂载（MustClient panic）。
+	// 探针面按「守卫直连」设计（egress 明确要求去掉环境代理）⇒ 显式置 nil。
+	transport.Proxy = nil
 	if h.InsecureSkip {
 		transport.TLSClientConfig = &tls.Config{InsecureSkipVerify: true} //nolint:gosec // 自签证书的本地集成场景显式声明
 	}
@@ -720,7 +745,7 @@ func (s *CredentialSvc) runHTTPTest(ctx context.Context, row *model.Credential, 
 	res.Reason = fmt.Sprintf("HTTP %d", resp.StatusCode)
 	if h.ExpectStatus != "" && h.ExpectStatus != "any" {
 		want := false
-		for _, code := range strings.Split(h.ExpectStatus, ",") {
+		for code := range strings.SplitSeq(h.ExpectStatus, ",") {
 			if strconv.Itoa(resp.StatusCode) == strings.TrimSpace(code) {
 				want = true
 				break

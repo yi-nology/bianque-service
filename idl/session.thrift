@@ -1,6 +1,8 @@
 // session.thrift — 会话域契约：会话/环节视图、创建/注入/取消、事件流、案例报告、目标机预检
 // （拆分自 bianque.thrift；包名=文件名，见 bianque.thrift 头注）。
 
+include "approval.thrift"
+
 // ── 会话视图 ──
 
 struct SessionView {
@@ -37,6 +39,7 @@ struct SessionView {
     30: string custom_instruction (api.json="custom_instruction") // 会话级自定义设定（批次二百三十五「灵魂设定」；空=未设置）
     31: optional string team_slug  (api.json="team_slug")  // 团队作用域（批次二百四十前端面透出；空=未挂团）
     32: optional string model_profile (api.json="model_profile") // 会话级选模档案（批次二百五十二；空=平台角色路由）
+    33: optional string creator    (api.json="creator")    // 会话创建者身份（批610定时来源徽标；user:<名>=人工/automation:<id>=定时任务/alerts:=告警——同 model.Creator* 前缀族）
 }
 
 // ── 会话对话模式（批次四十，对标 ZCode runtime_mode）──
@@ -95,6 +98,20 @@ struct SessionDetailView {
     2: list<StepView> steps       (api.json="steps")
 }
 
+// SessionSnapshotView 首屏快照（批次五百一十 P2）：一次请求给齐渲染所需全部事实，
+// 替代「getSession + 审批列表 + 报告」三到四次往返，且**不依赖事件回放**
+// （长会话审批事件可能早已被窗口裁掉/从未落库）。
+struct SessionSnapshotView {
+    1: SessionView session              (api.json="session")
+    2: list<StepView> steps             (api.json="steps")
+    // 会话内全部审批（不分状态、created_at 升序）。终报不在此重复：
+    // session.final_report 已是唯一事实（设计稿 §5.1 的 report_md 字段已勘误删除）。
+    3: list<approval.ApprovalView> approvals (api.json="approvals")
+    // 增量游标 = 查询时刻该会话最大事件 id（0=尚无事件）。前端以它作 SSE 起点
+    // （after=last_event_id）；SSE 是回放式的，故快照之后产生的事件不会丢。
+    4: i64 last_event_id (api.json="last_event_id")
+}
+
 struct SessionSummaryView {
     1: string session_id          (api.json="session_id")
     2: string case_id             (api.json="case_id")
@@ -111,6 +128,12 @@ struct SessionSummaryView {
     13: optional string pending_question (api.json="pending_question") // 目标反问问题文本（批次一百三十八待确认卡）
     14: optional string pending_options   (api.json="pending_options")  // 结构化选项 JSON 串（[{label,target,hint}]，空=无卡）
     15: optional string team_slug (api.json="team_slug")  // 团队作用域（批次二百四十前端面；空=未挂团）
+    16: optional string expert_slug (api.json="expert_slug") // 处理本会话的专家（最后环节 agent_slug，与头部专家徽标 fallback 同源；批六四四列表身份位——单机场景 localhost 零信息量，空=尚无环节）
+    17: optional bool unread (api.json="unread") // 未读标记（批六四八）：终态落定后没打开过（报告等回看）；运行中恒 false；匿名/鉴权关恒 false
+}
+
+// MarkSessionReadView 打开即落已读游标（批六四八）的空载荷回包（信封统一，无数据面）。
+struct MarkSessionReadView {
 }
 
 // PendingTargetOption 目标反问待确认卡选项（批次一百三十八；与引擎 ClarifyOption 同形）。
@@ -121,8 +144,17 @@ struct PendingTargetOption {
     3: optional string hint   (api.json="hint")  // 展示辅助提示（批次三百三十：集群凭证标签摘要；消解语义只认 label）
 }
 
+// ListSessionsReq 会话列表 keyset 分页请求（批B1；响应形状破坏性变更
+// {sessions}→{items, next_cursor}，前端 B3 同窗适配）。
+struct ListSessionsReq {
+    1: optional string cursor (api.query="cursor") // keyset 游标 base64url(rfc3339nano|id)；空=首页
+    2: optional i32 limit     (api.query="limit")  // 缺省 50，上限 200
+    3: optional string team   (api.query="team")   // 团队切片（下沉 SQL，见 B2）
+}
+
 struct ListSessionsView {
-    1: list<SessionSummaryView> sessions (api.json="sessions")
+    1: list<SessionSummaryView> items (api.json="items")
+    2: string next_cursor             (api.json="next_cursor") // 空串=已尽
 }
 
 // ── 会话 ──
@@ -163,9 +195,19 @@ struct InjectInputView {
     3: bool degraded              (api.json="degraded")  // true=取消句柄未命中，接管降级为排队续跑
 }
 
+// GetSessionEventsReq 事件面请求（SSE 与 JSON 回填共用；批B4 裸 Query 契约注记——
+// format/limit/before 沿用裸 Query 形态，零 IDL 字段变更）：
+//   format=json  REST 回填存量事件（缺省=SSE 流式）
+//   limit        回填页大小 1~2000（缺省 500；非法 400+REQ_INVALID）
+//   before       向后翻页游标（正整数事件 ID；非法 400+REQ_INVALID），与 after 互斥——
+//                同传 400+PAGINATION_INVALID_COMBINATION
+//   frames       帧档（批C1 裸 Query 契约注记，零 IDL 字段变更）：report=报告档
+//                （仅 turn_started/report_delta/step_finished/turn_ended 四帧，
+//                白名单单源 internal/engine/events/filter.go）；缺省=全量（老前端
+//                零回归）；非法 400+REQ_INVALID
 struct GetSessionEventsReq {
     1: string session_id          (api.path="session_id")
-    2: optional i64 after         (api.query="after")  // SSE 回放游标（上次收到的事件 ID）
+    2: optional i64 after         (api.query="after")  // SSE 回放游标（上次收到的事件 ID；批B4 起与裸 Query before 互斥）
 }
 
 struct CancelSessionReq {
@@ -324,11 +366,21 @@ struct ModelsView {
 struct ListModelsReq {
 }
 
+// GetCaseReportReq 案例报告请求（批B4 注记：裸 Query view=full|summary，空=完整档；
+// 非法 400+REQ_INVALID。沿用裸 Query 形态，零 IDL 字段变更）。
 struct GetCaseReportReq {
     1: string case_id             (api.path="case_id")
 }
 
 // ── 目标机预检 ──
+
+// 主机建议项（表单下拉数据源）：来源三档 session（历史会话目标）/ memory（记忆锚点）/
+// credential（SSH 凭证实例名，即 ~/.ssh/config 别名的平台侧登记）。
+struct HostSuggestItem {
+    1: string host                (api.json="host")
+    2: string source              (api.json="source")
+    3: i64 last_used              (api.json="last_used")  // 最近使用（unix 秒，0=未知）
+}
 
 struct HostProbeReq {
     1: string host                (api.query="host")
@@ -340,6 +392,12 @@ struct HostProbeView {
     3: bool reachable             (api.json="reachable")  // SSH 可达
     4: string reason              (api.json="reason")     // 不可达/不可用原因（可达为空）
     5: i64 latency_ms             (api.json="latency_ms")
+}
+
+// 集群建议 = kubeconfig 凭证实例名 + 会话 cluster 非空值去重（下拉数据源）。
+struct HostSuggestView {
+    1: list<HostSuggestItem> hosts     (api.json="hosts")
+    2: list<string> clusters           (api.json="clusters")
 }
 
 struct RenameSessionReq {
@@ -366,3 +424,122 @@ struct ShareResolveView {
     2: string session_id (api.json="session_id")
     3: string share_token (api.json="share_token") // 只读分享 JWT：匿名持有者的会话读凭据（auth.enabled 下 resolve 401 缺口的闭合，2026-09-22）
 }
+
+// ── 事件载荷（批次五百一十 P1）──
+// 为什么落在 session.thrift 而不是新开 idl/event.thrift：make idl-gen 只跑
+// hz update --idl idl/bianque.thrift，新域文件不产生 Go 结构体；而 bianque.thrift
+// 已 include session.thrift。规模超限后再拆并验证 hz 的传递 include 行为。
+// 判别键是事件 type 字符串（不用 thrift enum：enum 是 int 语义，tscodegen 生成
+// number，与 wire 的字符串不符）。
+// 字段序 = 生产点 map 的书写序（仅供人读，JSON 与 map 序无关）。
+
+struct EvReasoning {
+    1: string agent     (api.json="agent")
+    2: i32 iteration    (api.json="iteration")
+    3: string text      (api.json="text")
+}
+
+struct EvText {
+    1: string agent     (api.json="agent")
+    2: i32 iteration    (api.json="iteration")
+    3: string text      (api.json="text")
+}
+
+// reasoning_delta 与 text_delta 共用本形态（同一个发布点按 kind 分派）。
+struct EvTextDelta {
+    1: string agent     (api.json="agent")
+    2: i32 iteration    (api.json="iteration")
+    3: i32 seq          (api.json="seq")   // 分片序号：(kind,round) 内单调
+    4: string text      (api.json="text")  // 分片而非快照
+}
+
+struct EvToolCall {
+    1: string agent     (api.json="agent")
+    2: i32 iteration    (api.json="iteration")
+    3: string tool      (api.json="tool")
+    4: string call_id   (api.json="call_id") // 配对键（无上游 call_id 时由 digest 派生）
+    5: string args      (api.json="args")    // 已按 contract.CapToolArgs 截断
+}
+
+struct EvToolResult {
+    1: string agent                      (api.json="agent")
+    2: string tool                       (api.json="tool")
+    3: string result                     (api.json="result")   // 已脱 MCP 信封 + 截断
+    4: optional bool spill_truncated      (api.json="spill_truncated")
+    5: optional string spill             (api.json="spill")
+    6: optional string call_id           (api.json="call_id")
+    7: optional i64 latency_ms           (api.json="latency_ms")
+    8: optional string identity_verdict  (api.json="identity_verdict")
+    9: list<EvChartSpec> charts          (api.json="charts") // 本次调用合成图表（刀2；恒非 null，空=[]——非 optional：生产者须恒出键）
+}
+
+// 图表规格镜像（与内核 protocol.ChartSpec 字段与 json 标签零漂移——events 契约
+// 测试做构造器↔IDL 往返判等；空 omitempty 键不产出）。
+struct EvChartItem {
+    1: string label  (api.json="label")
+    2: double value  (api.json="value")
+}
+struct EvChartPoint {
+    1: optional string t  (api.json="t")
+    2: double v           (api.json="v")
+}
+struct EvChartSeries {
+    1: string label                        (api.json="label")
+    2: optional list<EvChartPoint> points  (api.json="points")
+}
+struct EvChartNode {
+    1: string id              (api.json="id")
+    2: string label           (api.json="label")
+    3: optional string status (api.json="status") // ok|warn|down|空
+    4: optional string group  (api.json="group")
+}
+struct EvChartEdge {
+    1: string from            (api.json="from")
+    2: string to              (api.json="to")
+    3: optional string label  (api.json="label")
+    4: optional string status (api.json="status")
+}
+struct EvChartEvent {
+    1: optional string time   (api.json="time")
+    2: string label           (api.json="label")
+    3: optional string status (api.json="status")
+    4: optional string desc   (api.json="desc")
+}
+struct EvChartSpec {
+    1: string type                        (api.json="type") // pie|line|bar|topo|timeline
+    2: optional string title              (api.json="title")
+    3: optional string unit               (api.json="unit")
+    4: optional list<EvChartItem> items    (api.json="items")
+    5: optional list<EvChartSeries> series (api.json="series")
+    6: optional list<EvChartNode> nodes    (api.json="nodes")
+    7: optional list<EvChartEdge> edges    (api.json="edges")
+    8: optional list<EvChartEvent> events  (api.json="events")
+}
+
+struct EvStepFinished {
+    1: string agent     (api.json="agent")
+    2: string status    (api.json="status")
+}
+
+// ── 节点级重跑（M3-C3，kernel#561 Reopen/ForceRun 的计划面出口）──
+//
+// 仅终态会话：reopen=目标+内核依赖闭包级联后继（Reopened 显形）；force=仅目标、
+// 其余复用节点产物。执行面（种子续跑/重开会话/同输入再跑）在服务层原子完成，
+// 本响应回显计划（run/skip/reopened）供前端展示「将重跑哪些节点」。
+struct RerunNodeReq {
+    1: string session_id (api.path="session_id")
+    2: string node_id    (api.json="node_id")                  // 目标节点 ID（图内）
+    3: string mode       (api.json="mode")                     // reopen|force
+}
+
+struct RerunNodeView {
+    1: string session_id  (api.json="session_id")
+    2: string chain_slug  (api.json="chain_slug")
+    3: string node_id     (api.json="node_id")
+    4: string mode        (api.json="mode")
+    5: list<string> run      (api.json="run")                  // 本次执行节点（含目标）
+    6: list<string> skip     (api.json="skip")                 // 复用产物的已完成节点
+    7: list<string> reopened (api.json="reopened")             // 被作废完成记录的节点（force 恒空）
+    8: list<string> anomalies (api.json="anomalies")           // 内核不一致报告（扁平串，不吞）
+}
+

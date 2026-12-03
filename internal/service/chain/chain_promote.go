@@ -8,12 +8,11 @@
 package chain
 
 import (
-	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
 	"regexp"
-	"slices"
+	"sort"
 	"strings"
 
 	"gopkg.in/yaml.v3"
@@ -22,8 +21,7 @@ import (
 	"git.enjoye.top/enjoydream/bianque/internal/agents"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
-	skill "github.com/oagentkit/skillkit/skill"
-	"github.com/yi-nology/agent-harness/eventbus"
+	"github.com/yi-nology/goagent-kernel/eventbus"
 )
 
 // 事件读取上限：step_started 是抽取主源（fault 链单例环节量级远低于此）；tool_call
@@ -169,9 +167,7 @@ func promoteStepEvents(ctx context.Context, db *gorm.DB, sessionID string) ([]pr
 	for _, e := range toolEvs {
 		out = append(out, promoteEvOf(e))
 	}
-	slices.SortFunc(out, func(a, b promoteEv) int {
-		return cmp.Compare(a.ID, b.ID)
-	})
+	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
 	return out, nil
 }
 
@@ -288,7 +284,7 @@ func promoteLeafToStep(l promoteLeaf) agents.ChainStep {
 		Instruction: "对 {{input}} 执行「" + promoteLeafTitle(l) + "」相关的检查与分析，凭证据给出结论",
 	}
 	if l.skill != "" {
-		step.Skill = &skill.Decl{Name: l.skill}
+		step.Skill = &agents.SkillRef{Name: l.skill}
 	}
 	return step
 }

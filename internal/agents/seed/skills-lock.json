@@ -13,6 +13,18 @@
       "sha256": "c7c698a8337b6d83f16259e7a1787f66058671d78662fc3295812d264c7e4a91",
       "size": 2867
     },
+    "_shared/skills/systematic-debugging/SKILL.md": {
+      "sha256": "65f8c8c89affd90ab612afd841c442d3dde95d33ae8d2424ea02b4b0b5f3f1ad",
+      "size": 4915
+    },
+    "_shared/skills/verification-before-completion/SKILL.md": {
+      "sha256": "d335e4de4fa020c9cd8684ff6ab6fc3cf6ad5ac86af9dda7cfeba33c085c023f",
+      "size": 3017
+    },
+    "_shared/skills/writing-plans/SKILL.md": {
+      "sha256": "92a4f70dbf24260875661a99a2a38cf2c2b1f2dbeec1cd06ca454f5a8f13a0ed",
+      "size": 3384
+    },
     "argus-review/argus-review-analyst/agent.yaml": {
       "sha256": "615d39d4b3c2cced82eff911c34b95efb4d928ce6afa685ecc40067fc30a21b5",
       "size": 1367
@@ -22,8 +34,8 @@
       "size": 999
     },
     "argus-review/skills/argus-diff-prescreen/SKILL.md": {
-      "sha256": "8d44b745b4477a4abd186b3a7347ae1f597fb9eab7f6ec16da131d1af6fbbe39",
-      "size": 5478
+      "sha256": "ad5497d32b992e6340b8a8ccdd43eb3617a7090c413ff288cee64bb7a6d55326",
+      "size": 5480
     },
     "argus-review/skills/argus-finding-triage/SKILL.md": {
       "sha256": "8c1e84cfbc40ec569144810463678968f86bba9c4d9fb32a4aaabc193c195fe0",
@@ -34,7 +46,7 @@
       "size": 6643
     },
     "chain-starter/pack.yaml": {
-      "sha256": "9b578d68e2d2d8723e2f9074e17990dcbd319fda4adaf3a8bcbbc626324f8341",
+      "sha256": "c24839a3adfbe7cd7755847bd5182d93314ec8e1064aee79466dfcf750933028",
       "size": 327
     },
     "chain-starter/skills/starter-method/SKILL.md": {
@@ -45,25 +57,185 @@
       "sha256": "9189111fc8be7e115d7893a9abd572b1894fde4373e2017e50ddb909d30dd5f1",
       "size": 436
     },
-    "kylin-insight/kylin-insight-analyst/agent.yaml": {
-      "sha256": "ea319341fe4a9780f1c4ead8e88cb346f34205ee873354a3ed192f009bb66353",
-      "size": 1176
+    "cicd-ops/pack.yaml": {
+      "sha256": "d016635f6d51d21f27d5b5c9acdd8cc8efae68025b32a1ea4d4ae4e3d7eea65d",
+      "size": 859
     },
-    "kylin-insight/pack.yaml": {
-      "sha256": "818e701e46ccfdd45b6389212fa843215d4a5bfed1e656b72296bd099b610464",
-      "size": 623
+    "cicd-ops/pipeline-analyst/agent.yaml": {
+      "sha256": "d521926fd41b746538fa62a3fffbfe33cd0776dd44683ea73dd29bd24995bc09",
+      "size": 1539
     },
-    "kylin-insight/skills/kylin-insight-diagnosis/SKILL.md": {
-      "sha256": "823081cf2856f08134752a3921dc76abc961f5164b54b5d903d86cc9c74cdd01",
-      "size": 6584
+    "cicd-ops/skills/argocd-sync-triage/SKILL.md": {
+      "sha256": "c3048abb368ea7612423524df8f0e060a190ed303c31478290d5c263bcd48922",
+      "size": 4602
     },
-    "kylin-insight/skills/mcp-gateway-usage/SKILL.md": {
-      "sha256": "906e262be76686d86474bd362d52a98c2f2c99cc5ba3d489c6e75b7c03310d86",
-      "size": 8368
+    "cicd-ops/skills/gitlab-ci-triage/SKILL.md": {
+      "sha256": "d6f9a5827de6d83fef6f92d2879249e38edf69470b0311bf300f54dd9f313cdb",
+      "size": 7644
+    },
+    "cicd-ops/skills/harbor-triage/SKILL.md": {
+      "sha256": "e97905e022f7c7a45f319ff752e8cb2a3b0739dc5acb7c26a0ccff68a6de6eda",
+      "size": 3365
+    },
+    "cicd-ops/skills/jenkins-pipeline-triage/SKILL.md": {
+      "sha256": "40b8b1f5d7269aa283c4faa1d9cfec6a55a663cfc48a34762de2b526d60f3751",
+      "size": 3473
+    },
+    "db-ops/mysql-analyst/agent.yaml": {
+      "sha256": "c1ddcb3b1fbe0be4a401a9cd7dde73fb65d583a0cce59e8653aff6380ae691c4",
+      "size": 1311
+    },
+    "db-ops/pack.yaml": {
+      "sha256": "dfefc876bddef60a87e64e4747dec4ef01e824f6e34954ed7929a56a4efcbcfe",
+      "size": 516
+    },
+    "db-ops/pg-analyst/agent.yaml": {
+      "sha256": "585a55a02a5788716b4161c8a335f2d401e799c76631a02073b7c69e896dfcef",
+      "size": 1287
+    },
+    "db-ops/skills/mysql-replication/SKILL.md": {
+      "sha256": "a1e52c2ed927ec94110032c694213172bd533bea11511f0282f36c7e37ff82ff",
+      "size": 3635
+    },
+    "db-ops/skills/mysql-triage/SKILL.md": {
+      "sha256": "11de512b38042562777d670059338d5a9841a6a8d34ff9698ffc8cfe20b5566d",
+      "size": 3842
+    },
+    "db-ops/skills/pg-triage/SKILL.md": {
+      "sha256": "0d19f11e3fa2b5e5db47609b9efde1a128828fd6ed9ba7aff57dcdf3c98eaf62",
+      "size": 4708
+    },
+    "docker-ops/docker-analyst/agent.yaml": {
+      "sha256": "23a34348b1abf32631cf26776dba141534fd84813580194001d343e3ba1a14a9",
+      "size": 2794
+    },
+    "docker-ops/pack.yaml": {
+      "sha256": "dd6219448f76d57b6385396367e08d23ffc858ffb104ef005e592e3f345c1a35",
+      "size": 1359
+    },
+    "docker-ops/skills/docker-compose-ops/SKILL.md": {
+      "sha256": "ab27ed4e0a358f14647de3c212d196efa178739103d439ace216ad74d275a7ef",
+      "size": 4925
+    },
+    "docker-ops/skills/docker-container-triage/SKILL.md": {
+      "sha256": "ad1044858479e5e4ac47c81ae23a5a927c4987bb2cef828e10a2792ef6ce3c0a",
+      "size": 5954
+    },
+    "docker-ops/skills/docker-daemon-triage/SKILL.md": {
+      "sha256": "85242d48a0c4d5e8c3de8113f135252aa8d2bcb86ce47503c51919acb40a0459",
+      "size": 5137
+    },
+    "docker-ops/skills/docker-image-triage/SKILL.md": {
+      "sha256": "000d464c06ebb91d989d072f1148d5754ba16714a4898100333cb7dc6a5ab452",
+      "size": 5602
+    },
+    "docker-ops/skills/docker-network-triage/SKILL.md": {
+      "sha256": "2e4cf6a52757ab0a1f279c94662c3ca4ca5e8a48b9c2088ab11f7d0bb72db25a",
+      "size": 4764
+    },
+    "k8s-ops/k8s-workload-analyst/agent.yaml": {
+      "sha256": "56249074de08a2a0259e2a4aa61ccacd0280be365ea8446f232ebee37f4bb928",
+      "size": 1673
+    },
+    "k8s-ops/pack.yaml": {
+      "sha256": "c07cac063d29bf759f9b6174ba5431051245ae64e359f5a9fecc3b6674d9f98e",
+      "size": 850
+    },
+    "k8s-ops/skills/k8s-certs-ops/SKILL.md": {
+      "sha256": "05bef830f7c59871ac8ba5baf1a87b4eecb634d014ef1791c09b32da39074da6",
+      "size": 4664
+    },
+    "k8s-ops/skills/k8s-events-timeline/SKILL.md": {
+      "sha256": "98a933331a62481487283b52281bf5cac3ed8d66244383f2da736947dd90fb27",
+      "size": 2563
+    },
+    "k8s-ops/skills/k8s-helm-ops/SKILL.md": {
+      "sha256": "672b369a6ebf261fca98a7bcf5f79a1947b7a40cf88b127511b0d1c59f20e5c7",
+      "size": 3819
+    },
+    "k8s-ops/skills/k8s-workload-triage/SKILL.md": {
+      "sha256": "734ddd2e788304c808ce41f4cd48268c3d463373542dfee087225f6a7be4f7c8",
+      "size": 3764
+    },
+    "mw-ops/cache-analyst/agent.yaml": {
+      "sha256": "e20800d8cac04c79a19afe3446227fb278f5da45be99f954e0365137e0dd46dc",
+      "size": 1404
+    },
+    "mw-ops/mq-analyst/agent.yaml": {
+      "sha256": "fed867fd2b50086ef74e4b05452257c24c78d6b5ea125c886f3209e9959e9245",
+      "size": 1408
+    },
+    "mw-ops/pack.yaml": {
+      "sha256": "286b429843fd45e1fc01a888192b895992e479dd95b61aaf4b5a9933a22b90c1",
+      "size": 649
+    },
+    "mw-ops/skills/kafka-triage/SKILL.md": {
+      "sha256": "6ee29ba773a6520e16538dbd306327dbeb4fc10158acd57a2debd5c85f2d7163",
+      "size": 4424
+    },
+    "mw-ops/skills/rabbitmq-triage/SKILL.md": {
+      "sha256": "38375b2394230d57acf93d9b297ccc772f4dca3c6e318596cb32bf23ae84278b",
+      "size": 4535
+    },
+    "mw-ops/skills/redis-hotkey-bigkey/SKILL.md": {
+      "sha256": "4e8ddd80ac40e1f8a2c906f4c585388922d3817041fe69b1c70d5eb738c4454f",
+      "size": 3670
+    },
+    "mw-ops/skills/redis-triage/SKILL.md": {
+      "sha256": "42f098f42a5107ac5fe345146713a9bd2c73e7111afe975cbf6f6cad3e4cc57d",
+      "size": 3625
+    },
+    "nginx-ops/nginx-platform-analyst/agent.yaml": {
+      "sha256": "b8cea65706298f1aaa203c6888dc90d0f8804ea212c5c3cfdd7613bd25edf307",
+      "size": 1912
+    },
+    "nginx-ops/pack.yaml": {
+      "sha256": "d2de1384fd744193ab7bec2a9a07e1c3925c6798ae082aa75fd4c9d24bdc148a",
+      "size": 942
+    },
+    "nginx-ops/skills/nginx-availability-triage/SKILL.md": {
+      "sha256": "7c4e5fa05fc608f4912f75e3289ae95e46447017ab1282cb457a339c940cacb6",
+      "size": 2799
+    },
+    "nginx-ops/skills/nginx-lifecycle-ops/SKILL.md": {
+      "sha256": "fee8ce3de511b2de71c5123df5e46c937ecd07acf45086120f5056b448d827a6",
+      "size": 2974
+    },
+    "nginx-ops/skills/nginx-route-triage/SKILL.md": {
+      "sha256": "1b6fa78d88f2848d2db520f16580fcc2fee917b39170d23405c73e762116369f",
+      "size": 2806
+    },
+    "nginx-ops/skills/nginx-tls-triage/SKILL.md": {
+      "sha256": "2731faeecc3a83515634573a243dffc34155b8ecb44099206ecd4771153879cc",
+      "size": 2935
+    },
+    "obs-ops/obs-analyst/agent.yaml": {
+      "sha256": "c5d7989e87d7563d327cdad361d5fab83cddda24f479cb65a7c54e2d5220b7aa",
+      "size": 1755
+    },
+    "obs-ops/pack.yaml": {
+      "sha256": "5bdaf03f10de9af446deaf91a0b4cfcd67f4bda4895182b2c94f225812b8f67b",
+      "size": 857
+    },
+    "obs-ops/skills/es-triage/SKILL.md": {
+      "sha256": "8be4b879f6e10d25bfd18c28ada26134d6dab8fdddb7d4454ff1e6b3c32313a4",
+      "size": 5280
+    },
+    "obs-ops/skills/grafana-triage/SKILL.md": {
+      "sha256": "edba4fb428a38ab92ddd19b323ead5b380ad2fe0319d70f94ecf626eaceb7208",
+      "size": 3534
+    },
+    "obs-ops/skills/loki-triage/SKILL.md": {
+      "sha256": "96120ccf51a112ae5f7ebc5bc5912e2b70815eb9ea711a7d16cbd10f505f7bec",
+      "size": 4370
+    },
+    "obs-ops/skills/prometheus-triage/SKILL.md": {
+      "sha256": "ddaa28dc51b2ea0a6966c9c1415618fabde5c00c6965073f84d33d2f8cb5dfd6",
+      "size": 3993
     },
     "om-gitlab-ci/om-gitlab-ci-analyst/agent.yaml": {
-      "sha256": "6b55193511e59c569b259da9dfddea0acd2a6b15ebbc53337fb71f2e86c72bcb",
-      "size": 2049
+      "sha256": "76ca72504ffcccd89b217f138f5bd81c01dc93f59c802bef3ad8e0a2ce07e029",
+      "size": 2110
     },
     "om-gitlab-ci/pack.yaml": {
       "sha256": "e93fcebf990bc0ae6bddf8895a150ef035444795ffea8d913e98cdf15ef7fc4e",
@@ -82,8 +254,8 @@
       "size": 2242
     },
     "os-basics/k8s-health/agent.yaml": {
-      "sha256": "40ee30858fc2f9e40db9ec5dd9e28974b1b53257402d8be578a45ceb9c2b7aa0",
-      "size": 2380
+      "sha256": "7046382d12486e0e82363144c5a5b5d1b579e327ef1c045992db329d81740a0e",
+      "size": 2390
     },
     "os-basics/memory-analysis/agent.yaml": {
       "sha256": "112a1dad466e9b9b8dac1c1542a115b45710dd3175ab57e52b8eefa49aff1073",
@@ -94,8 +266,8 @@
       "size": 2371
     },
     "os-basics/pack.yaml": {
-      "sha256": "046a24cfce88a0a5ca605bcf065c4a3b1d964ce245581d56a0ee466582d290e9",
-      "size": 839
+      "sha256": "5eb6e2b76de98d23e38dab8c13844d85f41224b33be72e5c095debd8775720d7",
+      "size": 880
     },
     "os-basics/perf-tuning/agent.yaml": {
       "sha256": "bf90e07955b36553ab69b1d71439363335205e01c2215b6629d352c1b42d1ede",
@@ -128,6 +300,22 @@
     "os-basics/system-patrol/agent.yaml": {
       "sha256": "3866e29ce47b7727705af7bad95b877a76ef7bde15c3eadc48239918718166f9",
       "size": 858
+    },
+    "web-ops/pack.yaml": {
+      "sha256": "a9ddc8a4d58ac0491b0fd3dcfa54cee52826071b004d67f20df9d53fda6f3b1a",
+      "size": 397
+    },
+    "web-ops/skills/spa-render-diagnosis/SKILL.md": {
+      "sha256": "be2352edd5912ec41a287ff4dde384777aa3cc85aa547bfe5de91897b4a454c0",
+      "size": 2900
+    },
+    "web-ops/skills/web-console-screenshot/SKILL.md": {
+      "sha256": "f05d66c64eac04da673d4395b11450e2d860a10171e392b51ecd1c8f8759684d",
+      "size": 2034
+    },
+    "web-ops/web-inspector/agent.yaml": {
+      "sha256": "0a87a08411246bb56ef1b66048de66e56e73b2290cf28416cd57d61152292124",
+      "size": 1315
     },
     "zentao-mini/pack.yaml": {
       "sha256": "7e8d37b34b66f21fabda65b08ba5d965dc347708e36c817de3389462ceda8429",

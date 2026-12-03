@@ -8,7 +8,7 @@ import (
 	"github.com/cloudwego/hertz/pkg/app"
 
 	"git.enjoye.top/enjoydream/bianque/internal/auth"
-	"git.enjoye.top/enjoydream/bianque/internal/service/identity"
+	"git.enjoye.top/enjoydream/bianque/internal/service"
 )
 
 // 判据：经 Bearer 验签注入了身份（OperatorContextKey 非空）但 role=anonymous 的主体
@@ -51,14 +51,14 @@ func TestBlockedShareReader(t *testing.T) {
 func TestShareApprovalReadAllowed(t *testing.T) {
 	cases := []struct {
 		name    string
-		viewer  identity.Viewer
+		viewer  service.Viewer
 		sessID  string
 		allowed bool
 	}{
-		{"分享读者读钉住会话审批单", identity.Viewer{Identity: "share-reader", Role: auth.RoleAnonymous, ShareSession: "sess-1"}, "sess-1", true},
-		{"分享读者读他会话审批单（一百六十威胁面保持封死）", identity.Viewer{Identity: "share-reader", Role: auth.RoleAnonymous, ShareSession: "sess-1"}, "sess-2", false},
-		{"无claim匿名不豁免", identity.Viewer{Identity: "anon", Role: auth.RoleAnonymous}, "sess-1", false},
-		{"登录用户不走豁免（落常规可见性）", identity.Viewer{Identity: "alice", Role: auth.RoleUser, ShareSession: "sess-1"}, "sess-1", false},
+		{"分享读者读钉住会话审批单", service.Viewer{Identity: "share-reader", Role: auth.RoleAnonymous, ShareSession: "sess-1"}, "sess-1", true},
+		{"分享读者读他会话审批单（一百六十威胁面保持封死）", service.Viewer{Identity: "share-reader", Role: auth.RoleAnonymous, ShareSession: "sess-1"}, "sess-2", false},
+		{"无claim匿名不豁免", service.Viewer{Identity: "anon", Role: auth.RoleAnonymous}, "sess-1", false},
+		{"登录用户不走豁免（落常规可见性）", service.Viewer{Identity: "alice", Role: auth.RoleUser, ShareSession: "sess-1"}, "sess-1", false},
 	}
 	for _, tc := range cases {
 		if got := shareApprovalReadAllowed(tc.viewer, tc.sessID); got != tc.allowed {

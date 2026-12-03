@@ -29,11 +29,10 @@ import (
 	"context"
 	"testing"
 
-	"github.com/yi-nology/agent-harness/protocol"
-
 	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
+	"github.com/yi-nology/goagent-kernel/protocol"
 )
 
 // TestFinalizeStepReportTwiceKeepsTerminalRow 同一 stepID 二次收尾：

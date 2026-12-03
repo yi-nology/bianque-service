@@ -3,6 +3,8 @@ package terminalx
 import (
 	"testing"
 	"time"
+
+	"github.com/oekit/pkg/timex/clocktest"
 )
 
 // ---------- 黑名单 ----------
@@ -127,13 +129,13 @@ func TestNormalizeForMatchC0Separators(t *testing.T) {
 
 // withStore 取进程内单例，经 SetNow 注入以 base 为起点的假时钟并清空令牌表
 // （测试间隔离），结束时恢复时钟与令牌表。返回单例与可推进的时钟指针。
-func withStore(t *testing.T, base time.Time) (*TokenStore, *time.Time) {
+func withStore(t *testing.T, base time.Time) (*TokenStore, *clocktest.FakeClock) {
 	t.Helper()
 	s := NewTokenStore()
 	origNow := s.now
 	origTokens := s.tokens
-	clock := base
-	s.SetNow(func() time.Time { return clock })
+	clk := clocktest.NewFakeClock(base) // 批732：换掉手搓 clock 变量（仅前向 Advance，无回拨）
+	s.SetNow(clk.Now)
 	s.mu.Lock()
 	s.tokens = make(map[string]tokenPayload)
 	s.mu.Unlock()
@@ -143,7 +145,7 @@ func withStore(t *testing.T, base time.Time) (*TokenStore, *time.Time) {
 		s.tokens = origTokens
 		s.mu.Unlock()
 	})
-	return s, &clock
+	return s, clk
 }
 
 func isHex32(s string) bool {
@@ -224,15 +226,15 @@ func TestTokenTTL(t *testing.T) {
 
 	// 边界：恰好 300s 未过期
 	tok := s.Create("shell_execute", "stop", "web01", "重启服务")
-	*clock = base.Add(300 * time.Second)
+	clock.Advance(300 * time.Second)
 	if got := s.Validate(tok, "shell_execute", "stop", "web01"); !got {
 		t.Errorf("TTL 恰好 300s 应仍有效（严格大于语义）")
 	}
 
-	// 超时 1s 即拒（时钟先拨回 base 再创建，令牌 created_at = base）
-	*clock = base
+	// 超时 1s 即拒：在当前时刻建新令牌（TTL 按龄算，created_at 落在哪不影响判据；
+	// FakeClock 只能前向推进，原版「拨回 base 再建」仅为注释好看），再推进 301s。
 	tok2 := s.Create("shell_execute", "stop", "web01", "重启服务")
-	*clock = base.Add(301 * time.Second)
+	clock.Advance(301 * time.Second)
 	if got := s.Validate(tok2, "shell_execute", "stop", "web01"); got {
 		t.Errorf("301s 应过期拒绝")
 	}
@@ -243,7 +245,7 @@ func TestTokenPurgeOnCreate(t *testing.T) {
 	s, clock := withStore(t, base)
 
 	tokA := s.Create("shell_execute", "stop", "web01", "旧令牌")
-	*clock = base.Add(600 * time.Second)
+	clock.Advance(600 * time.Second)
 	s.Create("shell_execute", "stop", "web01", "新令牌触发惰性清扫")
 	// A 已过期且被清扫：即便绑定全对也必须 false
 	if got := s.Validate(tokA, "shell_execute", "stop", "web01"); got {

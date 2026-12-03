@@ -9,6 +9,7 @@ import (
 	"time"
 
 	ekitretry "github.com/oekit/concurrency/retry"
+	"github.com/oekit/gormx"
 
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"gorm.io/gorm"
@@ -51,18 +52,14 @@ func busyRetry(ctx context.Context, db *gorm.DB, fn func(tx *gorm.DB) error) err
 }
 
 // isBusyErr SQLite busy 类错误判定（退避可收敛的唯一错误族）。
-//
-// 已知技术债（2026-10-18 复核后保留文本判定，勿重复评估）：驱动确有结构化错误
-// （*glebarez/go-sqlite.Error 的 Code()，SQLITE_BUSY=5 / SQLITE_LOCKED=6），改成
-// errors.As + 码比较是正解。但本次改造**无法在本仓验证**——构造"真 busy"的用例需要
-// 第二条连接持锁，实测挂住（共享缓存内存库下写入阻塞而非立即报错），无法证明改造后
-// 行为等价于存量。误判方向是重试面（漏判=不重试直接失败，误判=退避重试无关错误），
-// 宁可保留两个精确且稳定的 SQLite 英文文案，也不在无验证的情况下动它。
-// 待办：搭一条真 busy 的集成用例（独立进程持锁）后再收口。
-func isBusyErr(err error) bool {
-	msg := strings.ToLower(err.Error())
-	return strings.Contains(msg, "database is locked") || strings.Contains(msg, "database table is locked")
-}
+// 判定面单源 = gormx.IsBusyErr（gormx v0.9.0/gormx#77）：类型化路径（modernc
+// *sqlite.Error 的 Code()==SQLITE_BUSY/LOCKED，局部接口断言、根包零驱动链接）+
+// mattn 文本兜底。2026-10-18 遗留的「无法在本仓验证等价性」待办（构造真 busy 需
+// 第二连接持锁）已由上游「真 busy」集成用例闭合（两连接、A 持 IMMEDIATE 锁 B 立撞
+// BUSY）。⚠️ 旧文本判定对 glebarez/modernc 驱动**漏判**——modernc 文案是
+// "The database file is locked (SQLITE_BUSY)"，不含旧判据的 "database is locked"
+// 子串；收编顺带修复该漏判。
+func isBusyErr(err error) bool { return gormx.IsBusyErr(err) }
 
 // AdmitSessionInput 准入一条排队输入。幂等性由调用方的会话状态判定承担（两轮重判循环），
 // 本函数无条件插入——admitted 行即使落在已终态会话上也会被收尾/恢复路径结算，不悬挂。

@@ -23,13 +23,13 @@ import (
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
 
-	"github.com/yi-nology/agent-harness/eventbus"
-	"github.com/yi-nology/agent-harness/policy"
-	"github.com/yi-nology/agent-harness/protocol"
-
+	"git.enjoye.top/enjoydream/bianque/internal/engine/events"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
+	"github.com/oagentkit/toolgate/policy"
+	"github.com/yi-nology/goagent-kernel/eventbus"
+	"github.com/yi-nology/goagent-kernel/protocol"
 )
 
 // ── 测试替身 ────────────────────────────────────────────────────────────────
@@ -55,6 +55,10 @@ func (f *fakePublisher) Pub(sessionID, caseID string, stepID *uint64, typ, level
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.pubs = append(f.pubs, pubCall{typ: typ, level: level, payload: payload})
+}
+
+func (f *fakePublisher) PubEvent(sessionID, caseID string, stepID *uint64, ev events.Event) {
+	f.Pub(sessionID, caseID, stepID, ev.Type, ev.Level, ev.Payload)
 }
 
 func (f *fakePublisher) StepFinished(sessionID, caseID string, stepID uint64, agent, status string) {
@@ -169,11 +173,20 @@ type fakeQueue struct {
 
 	note  string
 	calls int
+	// budgetOK 自动续跑预算判定（缺省 true；批695 续跑路径用，存量路径不调）。
+	budgetOK bool
 }
 
 func (f *fakeQueue) InterruptedStepsNote(ctx context.Context, db *gorm.DB, sessionID string, includeRunning bool) string {
 	f.calls++
 	return f.note
+}
+
+func (f *fakeQueue) BudgetState(*model.Session) (string, bool) {
+	if f.budgetOK {
+		return "", true
+	}
+	return "continuation_budget_exhausted", false
 }
 
 // fakeCore 宿主面替身：实现 recovery.Core 全部方法。
@@ -196,7 +209,7 @@ func newFakeCore(db *gorm.DB) *fakeCore {
 		pub:     &fakePublisher{},
 		planner: &fakePlanner{},
 		fin:     &fakeFinalizer{},
-		queue:   &fakeQueue{},
+		queue:   &fakeQueue{budgetOK: true},
 		booted:  time.Now(),
 	}
 }
@@ -1733,5 +1746,127 @@ func TestResumeApprovedLogsFinalizeFailure(t *testing.T) {
 	// 收尾失败仍应发轮括号关闭事件（审计面不丢）。
 	if n := core.pub.countType(eventbus.EventTurnEnded); n != 1 {
 		t.Fatalf("收尾失败仍应发 turn_ended: %d", n)
+	}
+}
+
+// TestRecoverInterruptedResumesWhenEnabled 中断自动续跑（批695，缺省关的开关打开时）：
+// running → created + 注入续跑说明 + 保留排队输入 + 只发 turn_ended（不发 session_finished）。
+func TestRecoverInterruptedResumesWhenEnabled(t *testing.T) {
+	db := openMem(t)
+	ctx := context.Background()
+	core := newFakeCore(db)
+	core.deps.ResumeInterrupted = true
+	r := NewRecovery(core)
+	sess := &model.Session{
+		SessionID: "sess-resume", CaseID: "case-resume", Entry: "incident",
+		Status: model.SessionRunning, Owner: "replica-a", CreatedAt: time.Now().Add(-time.Hour),
+	}
+	if err := repo.CreateSession(ctx, db, sess); err != nil {
+		t.Fatal(err)
+	}
+	step := &model.CaseStep{
+		CaseID: sess.CaseID, SessionID: sess.SessionID, Seq: 1,
+		AgentSlug: "workflow/heal-execute", StepType: "execute", Status: "running",
+	}
+	if err := repo.CreateStep(ctx, db, step); err != nil {
+		t.Fatal(err)
+	}
+	if err := repo.AdmitSessionInput(ctx, db, &model.SessionInput{
+		SessionID: sess.SessionID, Content: "排队输入",
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := r.RecoverInterrupted(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	got := getSession(t, db, sess.SessionID)
+	if got.Status != model.SessionCreated {
+		t.Fatalf("续跑应把会话放回 created，got %s", got.Status)
+	}
+	if got.AutoContinues != 1 {
+		t.Fatalf("续跑应计一次自动续跑（预算闸判据），got %d", got.AutoContinues)
+	}
+	// 排队输入保留（不结算）+ 续跑说明新增：两条 admitted。
+	var inputs []model.SessionInput
+	if err := db.Where("session_id = ? AND status = ?", sess.SessionID, repo.InputAdmitted).
+		Order("id ASC").Find(&inputs).Error; err != nil {
+		t.Fatal(err)
+	}
+	if len(inputs) != 2 {
+		t.Fatalf("应保留原排队输入并补一条续跑说明（共 2 条），got %d", len(inputs))
+	}
+	if !strings.Contains(inputs[1].Content, "进程中断") {
+		t.Fatalf("续跑说明文案不符: %q", inputs[1].Content)
+	}
+	// 悬挂环节仍按失败收账（本环节不重放）。
+	if gotStep := getStep(t, db, step.ID); gotStep.Status != "failed" {
+		t.Fatalf("悬挂环节应结算为 failed: %s", gotStep.Status)
+	}
+	te, ok := core.pub.find(eventbus.EventTurnEnded)
+	if !ok {
+		t.Fatal("应发布 turn_ended")
+	}
+	if te.level != "warn" || te.payload["resumed"] != true || te.payload["closed_by"] != "recovery" {
+		t.Fatalf("turn_ended 口径不符: level=%s payload=%v", te.level, te.payload)
+	}
+	if _, ok := core.pub.find(eventbus.EventSessionFinished); ok {
+		t.Fatal("续跑不得发 session_finished（会话没有终态）")
+	}
+}
+
+// TestRecoverInterruptedFallsBackOnBudgetExhausted 续跑开关开着但预算耗尽：
+// 回落失败收敛（收敛兜底不能被续跑吃掉）。
+func TestRecoverInterruptedFallsBackOnBudgetExhausted(t *testing.T) {
+	db := openMem(t)
+	ctx := context.Background()
+	core := newFakeCore(db)
+	core.deps.ResumeInterrupted = true
+	core.queue.budgetOK = false
+	r := NewRecovery(core)
+	sess := &model.Session{
+		SessionID: "sess-budget", CaseID: "case-budget", Entry: "incident",
+		Status: model.SessionRunning, Owner: "replica-a", CreatedAt: time.Now().Add(-time.Hour),
+	}
+	if err := repo.CreateSession(ctx, db, sess); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.RecoverInterrupted(ctx); err != nil {
+		t.Fatal(err)
+	}
+	got := getSession(t, db, sess.SessionID)
+	if got.Status != model.SessionFailed {
+		t.Fatalf("预算耗尽应回落失败收敛，got %s", got.Status)
+	}
+	if _, ok := core.pub.find(eventbus.EventSessionFinished); !ok {
+		t.Fatal("回落路径应发 session_finished（终态事件不能丢）")
+	}
+}
+
+// TestResumeInterruptedReleasesOwner 续跑必须清 owner：死副本名下的会话按 owner 条件
+// 只归那个 instance_id 认领，副本切换后不清 owner 会永远没人接（stuck in created）。
+func TestResumeInterruptedReleasesOwner(t *testing.T) {
+	db := openMem(t)
+	ctx := context.Background()
+	core := newFakeCore(db)
+	core.deps.ResumeInterrupted = true
+	r := NewRecovery(core)
+	sess := &model.Session{
+		SessionID: "sess-owner", CaseID: "case-owner", Entry: "incident",
+		Status: model.SessionRunning, Owner: "replica-dead", CreatedAt: time.Now().Add(-time.Hour),
+	}
+	if err := repo.CreateSession(ctx, db, sess); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.RecoverInterrupted(ctx); err != nil {
+		t.Fatal(err)
+	}
+	got := getSession(t, db, sess.SessionID)
+	if got.Status != model.SessionCreated {
+		t.Fatalf("应续跑回 created，got %s", got.Status)
+	}
+	if got.Owner != "" {
+		t.Fatalf("续跑必须清 owner（否则他副本认领不到），got %q", got.Owner)
 	}
 }

@@ -19,7 +19,7 @@ import (
 
 	"git.enjoye.top/enjoydream/bianque/internal/metrics"
 	"git.enjoye.top/enjoydream/bianque/tools/serverkit"
-	"github.com/yi-nology/agent-harness/protocol"
+	"github.com/yi-nology/goagent-kernel/protocol"
 )
 
 // schemaDriftNote 契约漂移标注文案（尾注追加，不改写原文）。

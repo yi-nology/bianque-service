@@ -285,7 +285,7 @@ func TestSystemEnvHandler(t *testing.T) {
 		"Kylin Linux Advanced Server V10 (Sword)\n",     // os_release
 		"5.10.0-60.18.0.50.oe2203.x86_64\n",             // kernel
 		"x86_64\n",                                      // arch
-		"kylin-host\n",                                  // hostname
+		"host-a\n",                                      // hostname
 		"dnf\nyum\n",                                    // pm_detect → dnf
 		"Enforcing\n",                                   // selinux_mode
 		"NAME   SIZE TYPE\nsda  100G disk\n",            // block_devices
@@ -307,7 +307,7 @@ func TestSystemEnvHandler(t *testing.T) {
 			t.Fatal("isError 应为 false")
 		}
 		want := `{"os":{"release":"Kylin Linux Advanced Server V10 (Sword)",` +
-			`"kernel":"5.10.0-60.18.0.50.oe2203.x86_64","arch":"x86_64","hostname":"kylin-host"},` +
+			`"kernel":"5.10.0-60.18.0.50.oe2203.x86_64","arch":"x86_64","hostname":"host-a"},` +
 			`"package_manager":"dnf","selinux_mode":"Enforcing",` +
 			`"disk":{"block_devices":"NAME   SIZE TYPE\nsda  100G disk","usage":"Filesystem Size Used\n/dev/sda1 50G 20G"},` +
 			`"network":{"interfaces":"2: eth0 inet 192.168.1.10/24","routes":"default via 192.168.1.1 dev eth0",` +
@@ -499,7 +499,7 @@ func TestRandomDelimiter(t *testing.T) {
 	if batchDelimFn == nil {
 		t.Fatal("batchDelimFn 缺省不应为 nil")
 	}
-	for range 8 {
+	for i := 0; i < 8; i++ {
 		d, err := batchDelimFn()
 		if err != nil {
 			t.Fatalf("randomDelimiter: %v", err)

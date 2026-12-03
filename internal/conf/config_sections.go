@@ -21,6 +21,13 @@ type NotifyConfig struct {
 // SessionReportsOn 手工会话终态推送开关（nil=缺省开）。
 func (n NotifyConfig) SessionReportsOn() bool { return n.SessionReports == nil || *n.SessionReports }
 
+// defaultOTelContentMaxChars trace 正文缺省上限（rune）。
+//
+// 4000 的取舍：一次 ReAct 轮次的 system+history 常远超此值，但 trace 的用途是
+// 「看清这一轮问了什么/答了什么」而不是完整回放（完整回放看事件面/bq_event）。
+// 截断点必须留痕（截断事实可见），并可用 otel.content_max_chars 调大。
+const defaultOTelContentMaxChars = 4000
+
 // OTelConfig OpenTelemetry 被动观测面（spec 2026-09-15-tool-identity-otel-guard-design P3）。
 type OTelConfig struct {
 	Enable      bool    `yaml:"enable"`       // 默认关（无 collector 部署不空转）
@@ -36,10 +43,52 @@ type OTelConfig struct {
 	// Headers http 形态的导出请求头；值支持 $VAR/${VAR} 环境引用（expandOTelHeaders
 	// 启动展开，空展开=剔除该头——密钥不落配置文件纪律，同 mcp headers）。
 	Headers map[string]string `yaml:"headers"`
+	// Metrics 是否导出 OTLP Metrics（含 Go runtime 指标）——**缺省关**。
+	//
+	// ⭐ 缺省关的理由（批次四百六十二实弹）：OTel collector 只为**配了管线的 signal**
+	// 注册 gRPC service；collector 只配了 traces 管线时，它对 MetricsService 回
+	// `Unimplemented: unknown service ...MetricsService`，而周期读取器**每 15s 推一次**
+	// ⇒ 表现为「服务一切正常，但日志每 15s 一条导出失败」。且此时这些指标**本来就无处
+	// 可去**（collector 会丢弃）⇒ 推送是纯空转。
+	//
+	// ⇒ 开启的前提是**运维已在 collector 配好 metrics 管线**（打开权在管理员，
+	// 同 console.terminal.enabled 的「缺省硬关」纪律）。
+	//
+	// ⚠️ 仅作用于 protocol=grpc（缺省）分支：本仓的 http 分支只装 trace 导出器，
+	// 从来不导出 metrics ⇒ 该键在 http 形态下无效果。
+	Metrics bool `yaml:"metrics"`
+	// CaptureContent 是否把 LLM prompt/completion 与工具参数/结果正文写进 trace
+	// （批次五百九十三 Langfuse 接入）——**指针三态，缺省 false（只记元数据）**。
+	//
+	// ⭐ 缺省关的理由：trace store（Langfuse/collector）是**新增的永久留存面**，
+	// 与事件面/审计链同级；本仓对永久留存面的纪律是「先显式开启再采集」
+	// （同 console.terminal.enabled / plugin mcp 缺省硬关）。开启后正文先过
+	// logredact（值模式）→ pii（PII 面）再截断（otel.content_max_chars），
+	// 且启动期 WARN 显性化（「配置齐即激活须显性化」）。
+	//
+	// 关时仍写 *_len（rune 计数）与全部元数据（模型/token/耗时/finish_reason）——
+	// 「关」是**不写正文**，不是不观测。
+	CaptureContent *bool `yaml:"capture_content"`
+	// ContentMaxChars 单条正文抓取上限（rune；缺省 4000，≤0 按缺省）。
+	// 超限截断并在尾部留痕（…[truncated N chars]）——截断事实必须可见，不静默丢尾。
+	ContentMaxChars int `yaml:"content_max_chars"`
 }
 
 // OTelInsecureOn 明文导出开关（nil=true）。
 func (o OTelConfig) OTelInsecureOn() bool { return o.Insecure == nil || *o.Insecure }
+
+// CaptureContentOn 正文采集开关（nil=缺省关；显式 true 才采集）。
+//
+// 缺省关的完整理由见字段注释：trace store 是新增永久留存面，显式开启才采集。
+func (o OTelConfig) CaptureContentOn() bool { return o.CaptureContent != nil && *o.CaptureContent }
+
+// ContentCapChars 单条正文上限（≤0 回落缺省 4000）。
+func (o OTelConfig) ContentCapChars() int {
+	if o.ContentMaxChars <= 0 {
+		return defaultOTelContentMaxChars
+	}
+	return o.ContentMaxChars
+}
 
 // EvalAutoConfig 定期在线评测（批次一百八十八 R6c，golden 趋势自动化）：interval 到点
 // 对 set_id 案例集发起一轮真实 LLM 评测运行（逐案回放+路由自动判分，运行留痕 bq_eval_run
@@ -123,9 +172,6 @@ func (d DecisionConfig) DecisionMode() string {
 
 // DecisionOn 是否会发起决策模型调用（off=false ⇒ 链路上完全不碰决策面）。
 func (d DecisionConfig) DecisionOn() bool { return d.DecisionMode() != DecisionModeOff }
-
-// DecisionShadow 是否影子模式（调用但不采纳）。
-func (d DecisionConfig) DecisionShadow() bool { return d.DecisionMode() == DecisionModeShadow }
 
 // DecisionConfigured 端点是否已配（未配时即便 mode=active 也无对象可调——
 // 装配面据此 WARN，不静默假装生效）。

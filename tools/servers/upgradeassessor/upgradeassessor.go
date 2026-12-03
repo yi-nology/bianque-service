@@ -10,11 +10,12 @@ package upgradeassessor
 
 import (
 	"context"
+	"maps"
+
 	"git.enjoye.top/enjoydream/bianque/tools/platform"
 	"git.enjoye.top/enjoydream/bianque/tools/result"
 	"git.enjoye.top/enjoydream/bianque/tools/serverkit"
 	"git.enjoye.top/enjoydream/bianque/tools/sshx"
-	"maps"
 
 	"github.com/mark3labs/mcp-go/mcp"
 )
@@ -118,79 +119,46 @@ func deriveSystemType(inv map[string]string) map[string]string {
 
 func invError(err error) string { return errPayload(err) }
 
-// Register 注册 4 个工具。
+// addInventoryTool 注册一个清单采集工具（四个工具体同形：host 入参 → runSelected →
+// transform 整形 → 回包）。错误面只允许一处实现：缺参走 NewToolResultError（isError
+// 语义与逐工具手写时逐字一致），采集失败走通用裸错误信封。transform 传 nil = 原样回包。
+func addInventoryTool(r *serverkit.Registrar, name, desc string, table []cmdEntry, transform func(map[string]string) map[string]string) {
+	const hostDesc = "target hostname (localhost for local, others use SSH)"
+	if transform == nil {
+		transform = func(inv map[string]string) map[string]string { return inv }
+	}
+	r.Add(mcp.NewTool(name,
+		serverkit.ReadOnly(),
+		mcp.WithDescription(desc+"\n        Args: host - "+hostDesc),
+		mcp.WithString("host", mcp.Required(), mcp.Description(hostDesc)),
+	), func(_ context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+		host, err := req.RequireString("host")
+		if err != nil {
+			return mcp.NewToolResultError(errPayload(err)), nil
+		}
+		inv, err := runSelected(host, table)
+		if err != nil {
+			return serverkit.StructuredRawResult(invError(err)), nil
+		}
+		return serverkit.StructuredRawResult(invResult(transform(inv))), nil
+	})
+}
+
+// Register 注册 4 个工具。描述文案与 Python tools.py 逐字一致（tripwire 对照）。
 func Register(r *serverkit.Registrar) {
-	hostDesc := "target hostname (localhost for local, others use SSH)"
-	invDesc := func(line1 string) string { return line1 + "\n        Args: host - " + hostDesc }
-	r.Add(mcp.NewTool("get_hardware_inventory",
-		serverkit.ReadOnly(),
-		mcp.WithDescription(invDesc("Collect hardware inventory for OS upgrade assessment. Includes CPU arch, memory, disk layout, LVM, network adapters, USB devices, virtualization platform.")),
-		mcp.WithString("host", mcp.Required(), mcp.Description(hostDesc)),
-	), func(_ context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-		host, err := req.RequireString("host")
-		if err != nil {
-			return mcp.NewToolResultError(result.Marshal(struct {
-				Error string `json:"error"`
-			}{Error: err.Error()})), nil
-		}
-		inv, err := runSelected(host, hardwareCmds)
-		if err != nil {
-			return serverkit.StructuredRawResult(invError(err)), nil
-		}
-		return serverkit.StructuredRawResult(invResult(inv)), nil
-	})
+	addInventoryTool(r, "get_hardware_inventory",
+		"Collect hardware inventory for OS upgrade assessment. Includes CPU arch, memory, disk layout, LVM, network adapters, USB devices, virtualization platform.",
+		hardwareCmds, nil)
 
-	r.Add(mcp.NewTool("get_system_inventory",
-		serverkit.ReadOnly(),
-		mcp.WithDescription(invDesc("Collect system inventory for OS upgrade assessment. Includes system type (server detection), OS version, nkvers (Build info), kernel, cmdline, boot mode, enabled services, packages, kernel modules, sysctl, crontab, sshd config, environment, activation status, glibc version, yum repo config, grub default config, root partition free space, root/sudo availability.")),
-		mcp.WithString("host", mcp.Required(), mcp.Description(hostDesc)),
-	), func(_ context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-		host, err := req.RequireString("host")
-		if err != nil {
-			return mcp.NewToolResultError(result.Marshal(struct {
-				Error string `json:"error"`
-			}{Error: err.Error()})), nil
-		}
-		inv, err := runSelected(host, systemCmds)
-		if err != nil {
-			return serverkit.StructuredRawResult(invError(err)), nil
-		}
-		return serverkit.StructuredRawResult(invResult(deriveSystemType(inv))), nil
-	})
+	addInventoryTool(r, "get_system_inventory",
+		"Collect system inventory for OS upgrade assessment. Includes system type (server detection), OS version, nkvers (Build info), kernel, cmdline, boot mode, enabled services, packages, kernel modules, sysctl, crontab, sshd config, environment, activation status, glibc version, yum repo config, grub default config, root partition free space, root/sudo availability.",
+		systemCmds, deriveSystemType)
 
-	r.Add(mcp.NewTool("get_network_inventory",
-		serverkit.ReadOnly(),
-		mcp.WithDescription(invDesc("Collect network inventory for OS upgrade assessment. Includes firewall status (iptables/firewalld/netfilter modules) that may affect repo access or post-upgrade connectivity.")),
-		mcp.WithString("host", mcp.Required(), mcp.Description(hostDesc)),
-	), func(_ context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-		host, err := req.RequireString("host")
-		if err != nil {
-			return mcp.NewToolResultError(result.Marshal(struct {
-				Error string `json:"error"`
-			}{Error: err.Error()})), nil
-		}
-		inv, err := runSelected(host, networkCmds)
-		if err != nil {
-			return serverkit.StructuredRawResult(invError(err)), nil
-		}
-		return serverkit.StructuredRawResult(invResult(inv)), nil
-	})
+	addInventoryTool(r, "get_network_inventory",
+		"Collect network inventory for OS upgrade assessment. Includes firewall status (iptables/firewalld/netfilter modules) that may affect repo access or post-upgrade connectivity.",
+		networkCmds, nil)
 
-	r.Add(mcp.NewTool("get_security_inventory",
-		serverkit.ReadOnly(),
-		mcp.WithDescription(invDesc("Collect security and compliance inventory for OS upgrade assessment. Includes Kylin security mode (security-switch), SELinux/AppArmor, audit, auth, disk encryption, third-party security software.")),
-		mcp.WithString("host", mcp.Required(), mcp.Description(hostDesc)),
-	), func(_ context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-		host, err := req.RequireString("host")
-		if err != nil {
-			return mcp.NewToolResultError(result.Marshal(struct {
-				Error string `json:"error"`
-			}{Error: err.Error()})), nil
-		}
-		inv, err := runSelected(host, securityCmds)
-		if err != nil {
-			return serverkit.StructuredRawResult(invError(err)), nil
-		}
-		return serverkit.StructuredRawResult(invResult(inv)), nil
-	})
+	addInventoryTool(r, "get_security_inventory",
+		"Collect security and compliance inventory for OS upgrade assessment. Includes Kylin security mode (security-switch), SELinux/AppArmor, audit, auth, disk encryption, third-party security software.",
+		securityCmds, nil)
 }

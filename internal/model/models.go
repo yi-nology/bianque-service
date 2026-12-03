@@ -1,7 +1,7 @@
 // Package model 定义扁鹊的全部持久化表（数据层）。
 //
 // 约定：JSON 列一律 json.RawMessage + serializer:json + type:text——双方言
-// （SQLite/PostgreSQL）同构；时间比较在应用层做，不使用数据库时间函数（PHASE1_PLAN §6.0）。
+// （SQLite/PostgreSQL）同构；时间比较在应用层做，不使用数据库时间函数（Phase① §6.0）。
 //
 // 本文件曾把 47 个 struct / 约 60 张表堆在单文件（1036 行），改为**按域分文件**：
 // 每个文件一个业务域，改一个域不必读全包。分域清单如下（新增类型请归入对应域）。
@@ -21,4 +21,6 @@
 //   - im.go — IM 通道域：通道定义与用户绑定。
 //   - ticket.go — 外部来源接入域：工单来源与链接、用户反馈。
 //   - artifact.go — 产出物域：报告/附件等产物及其版本；诊断大脑基线分布。
+//   - invocation.go — 工具调用账本域：调用身份与执行进度（kernel invocation.Store 的落点）。
+//   - effect_gate.go — 副作用闸域：幂等键级状态 + 资源级栅栏（kernel sideeffect.Store 的落点）。
 package model

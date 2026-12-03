@@ -1,4 +1,4 @@
-// Package repo GORM 数据访问（双方言共用：SQLite standalone / PostgreSQL cluster，PHASE1_PLAN §6.0）。
+// Package repo GORM 数据访问（双方言共用：SQLite standalone / PostgreSQL cluster，Phase① §6.0）。
 package repo
 
 import (
@@ -9,9 +9,9 @@ import (
 	"time"
 
 	"git.enjoye.top/enjoydream/bianque/internal/conf"
-	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"github.com/glebarez/sqlite"
 	"github.com/oekit/gormx"
+	"github.com/oekit/pkg/timex"
 	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
 )
@@ -28,10 +28,10 @@ import (
 // max_idle=5 / lifetime=30m），分摊公式：副本数 × max_open ≤ PG
 // max_connections 的 80%。
 //
-// ⚠️ gormx.WithConnectionPool 的参数顺序是 **(maxIdleConns, maxOpenConns,
-// connMaxLifetime)**——idle 在前，与 database/sql 的 (maxOpen, maxIdle) 相反。
-// 传反了不会报错、只会静默把上限设成 idle 值（上限 5 变成 10 之类的偏差），
-// 所以下面这行调用把两个值显式写成变量名，别再按位置记。
+// ✅ gormx v0.9.0（gormx#76）起 `WithConnectionPool` 的参数顺序已对齐
+// database/sql 习惯——**(maxOpenConns, maxIdleConns, connMaxLifetime)，open 在前**。
+// 升级不改调用点=静默把上限设成 idle 值（同类型不报错）。v0.9.0 之前是
+// (idle, open, lifetime)——若回退版本必须连这行一起回退。
 func Open(cfg *conf.Config) (*gorm.DB, error) {
 	switch cfg.Storage.Mode {
 	case "sqlite":
@@ -67,76 +67,31 @@ func openWithPool(dialector gorm.Dialector, cfg *conf.Config) (*gorm.DB, error) 
 			lifetime = time.Duration(d)
 		}
 	}
-	return gormx.Open(dialector, gormx.WithConnectionPool(maxIdle, maxOpen, lifetime))
+	return gormx.Open(dialector, gormx.WithConnectionPool(maxOpen, maxIdle, lifetime))
 }
 
 // Migrate AutoMigrate 全部核心表（§6.0：不手写两份 DDL，双方言同一来源，杜绝漂移）。
 // 双副本并发首启会撞 PG 建表唯一约束（pg_class_relname_nsp_index：双方同刻 CREATE 同名
-// 表，后提交方报 relation already exists，2026-09-19 杀主实测登记）——AutoMigrate 幂等
-// （表已存在时只做 schema 比对），短退避后重试一次即落在对端已建好的表上；重试仍失败
-// 按真实错误启动失败，不吞。
+// 表，后提交方报 relation already exists，2026-09-19 杀主实测登记）——PG 路径全程挂
+// 会话级咨询锁（含 AutoMigrate 阶段：批次四百八十八把锁从「仅编号迁移」提升到
+// 「AutoMigrate+编号迁移」全程，双副本首启由锁串行化，重试退避只作极端兜底）；
+// AutoMigrate 幂等（表已存在时只做 schema 比对），锁内重试一次即落在对端已建好的
+// 表上；重试仍失败按真实错误启动失败，不吞。sqlite 走 busy_timeout 语义。
 func Migrate(ctx context.Context, db *gorm.DB) error {
-	return retryMigrate(ctx, func() error { return migrateAll(ctx, db) })
+	return retryMigrate(ctx, func() error {
+		return withMigrateLock(ctx, db, migrateAll)
+	})
 }
 
 func migrateAll(ctx context.Context, db *gorm.DB) error {
-	if err := db.WithContext(ctx).AutoMigrate(
-		&model.Session{},
-		&model.CaseStep{},
-		&model.Approval{},
-		&model.Event{},
-		&model.ExpertToggle{},
-		&model.McpToggle{},
-		&model.Plugin{},
-		&model.Credential{},
-		&model.Automation{},
-		&model.AutomationRun{},
-		&model.Alert{},
-		&model.AlertRoute{},
-		&model.ChainTemplate{},
-		&model.Setting{},
-		&model.SessionShare{},
-		&model.SessionInput{},
-		&model.SessionTarget{},
-		&model.SessionCompact{},
-		&model.RequestSnapshot{},
-		&model.ChainResume{},
-		&model.InstanceHeartbeat{},
-		&model.Feedback{},
-		&model.SessionTodo{},
-		&model.SessionGrant{},
-		&model.User{},
-		&model.InviteCode{},
-		&model.QuotaUsage{},
-		&model.AccessLog{},
-		&model.AuditLog{},
-		&model.SchemaMigration{},
-		&model.MemoryAtom{},
-		&model.MemorySubjectPage{},
-		&model.MemoryEntity{},
-		&model.MemoryAlias{},
-		&model.ImBinding{},
-		&model.ImChannel{},
-		&model.Attachment{},
-		&model.Team{},
-		&model.EvalSet{},
-		&model.EvalRun{},
-		&model.EvalCaseResult{},
-		&model.TeamMember{},
-		&model.WebhookSource{},
-		&model.WebhookEvent{},
-		&model.Artifact{},
-		&model.ArtifactVersion{},
-		&model.TicketSource{},
-		&model.TicketLink{},
-		&model.BrainBaseline{},
-	); err != nil {
+	if err := db.WithContext(ctx).AutoMigrate(migrateModels()...); err != nil {
 		return err
 	}
 	// 版本化迁移（批次二百六十九）：AutoMigrate 基线之后跑编号注册表。原
 	// dropLegacyColumns（pending_input 退役列）收编为迁移 0001（探测式 DROP 幂等，
-	// 存量库重跑无害）——见 migrate.go。
-	return RunMigrations(ctx, db)
+	// 存量库重跑无害）——见 migrate.go。runMigrations 不带自锁：锁已由 Migrate 外层持有
+	//（CLI 直跑编号迁移走 RunMigrations 自锁入口）。
+	return runMigrations(ctx, db)
 }
 
 // migrateRetryBackoff 重试前的退避（包级变量仅为测试可缩短）。
@@ -144,14 +99,16 @@ var migrateRetryBackoff = 800 * time.Millisecond
 
 // retryMigrate 并发首启冲突的收敛：任何 migrate 错误都值得重试一次——AutoMigrate 幂等，
 // 重试的代价只有一次退避；不解析方言错误码（双方言同构），重试仍失败返回真实错误。
+//
+// 退避走 oekit/pkg/timex.SleepContext（批次六百三十八收编）：可中断 sleep 的
+// 口径单源——手写 timer+select 每次都要自己保证「取消即返回 ctx.Err()」，
+// 且 time.After 在取消分支下会留下一个未 Stop 的定时器。
 func retryMigrate(ctx context.Context, run func() error) error {
 	if err := run(); err == nil {
 		return nil
 	}
-	select {
-	case <-time.After(migrateRetryBackoff):
-	case <-ctx.Done():
-		return ctx.Err()
+	if err := timex.SleepContext(ctx, migrateRetryBackoff); err != nil {
+		return err
 	}
 	return run()
 }

@@ -4,17 +4,17 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"slices"
+	"sort"
 	"strings"
 	"testing"
 
-	harness "github.com/yi-nology/agent-harness/archcheck"
+	harness "github.com/yi-nology/goagent-kernel/archcheck"
 	"gopkg.in/yaml.v3"
 )
 
 // ── policy 契约测试：policy 与执行体之间的约定 ──
 //
-// 判定执行体已下沉到 agent-harness/archcheck（全仓只剩一份判定实现）。本文件
+// 判定执行体已下沉到 goagent-kernel/archcheck（全仓只剩一份判定实现）。本文件
 // 守的是**另一侧**的契约：policy 写得对不对、写法有没有退化成「永不报警的活规则」。
 //
 // 为什么这类测试不能省：policy 写错时的失效形态是**静默**的——
@@ -31,7 +31,7 @@ import (
 const policyTestPath = "../../../docs/architecture-policy.yaml"
 
 // loadPolicy 读仓库 policy（宿主与上游执行体共用同一个文件——单一事实源）。
-func loadPolicy(t *testing.T) (*harness.Policy, map[string]any) {
+func loadPolicy(t *testing.T) (*harness.Policy, map[string]interface{}) {
 	t.Helper()
 	raw, err := os.ReadFile(policyTestPath)
 	if err != nil {
@@ -41,7 +41,7 @@ func loadPolicy(t *testing.T) (*harness.Policy, map[string]any) {
 	if err != nil {
 		t.Fatalf("上游 policy 解析: %v", err)
 	}
-	var doc map[string]any
+	var doc map[string]interface{}
 	if err := yaml.Unmarshal(raw, &doc); err != nil {
 		t.Fatalf("policy 解析: %v", err)
 	}
@@ -121,12 +121,8 @@ func fixtures() []ruleFixture {
 			// 豁免面：internal/memstore 是唯一获准引内核的包——必须不报。
 			excluded: "internal/memstore", exclBody: "package memstore\n\nimport _ \"github.com/yi-nology/agent-memory/types\"\n",
 		},
-		{
-			id: "web-fetch-client-only", scope: "web/src", file: "w.ts",
-			body: "export const f = () => fetch('/api/v1/x')\n",
-			// 豁免面：api 客户端目录 + 两个 SSE 流式钩子——必须不报。
-			excluded: "web/src/api", exclBody: "export const f = () => fetch('/api/v1/x')\n",
-		},
+		// 批646 拆仓：web-fetch-client-only 规则随 web/ 迁出退役（scope web/src 不存在，
+		// policy 自检会红）——fetch 纪律判据面归 bianque-frontend 仓，随迁=前端仓欠账。
 	}
 }
 
@@ -247,11 +243,20 @@ func TestPolicyImportFaceNegativeFollow(t *testing.T) {
 	}
 }
 
-// TestUpstreamRunClean 上游执行体跑本仓 policy 必须零违规零阻断。
+// TestUpstreamRunClean 上游执行体跑本仓 policy 必须零**未豁免**违规、零阻断。
 //
 // 这一条覆盖宿主**没有**的那些判定：policy 自校验（规则无执行体、id 重复、
 // 例外缺 until/拆除条件）、未登记包兜底、门面包不可变。它们只有在上游执行体里
 // 存在——宿主侧漏了就永远没人查。
+//
+// ⚠️ 判据是「**未被豁免**的违反」，不是「清单为空」：上游把豁免记在 excused 键上、
+// 报告时过滤，但**执行体不删原始清单** ⇒ 已登记例外的违反仍会出现在
+// res.Violations 里（批次五百六十三登记 PTC 逃逸口的豁免后即如此）。
+// 于是这里按条数对账：
+//
+//   - 违反数 > 豁免数 ⇒ 多出来的是真违规（逐条报出）；
+//   - 豁免数 < policy 登记的例外数 ⇒ 有例外**失配或已到期**（规则/路径/行号漂了、
+//     until 过期）——这类债必须当天重新欠账，不能悄悄躺着。
 func TestUpstreamRunClean(t *testing.T) {
 	pol, _ := loadPolicy(t)
 	root := repoRootOf(t)
@@ -259,11 +264,18 @@ func TestUpstreamRunClean(t *testing.T) {
 	if err != nil {
 		t.Fatalf("上游执行体: %v", err)
 	}
-	for _, v := range res.Violations {
-		t.Errorf("上游报违规 %s %s:%d: %s", v.Rule, v.Path, v.Line, v.Text)
-	}
 	if res.Blocking > 0 {
 		t.Errorf("上游阻断项 %d 条", res.Blocking)
+	}
+	if len(res.Violations) > res.Excused {
+		for _, v := range res.Violations {
+			t.Errorf("上游报违规（未被豁免）%s %s:%d: %s", v.Rule, v.Path, v.Line, v.Text)
+		}
+		t.Errorf("违反 %d 条但只有 %d 条命中豁免：其余为真违规", len(res.Violations), res.Excused)
+	}
+	if res.Excused != len(pol.Exceptions) {
+		t.Errorf("命中豁免 %d 条，policy 登记 %d 条：少=有例外失配或已到期（债该重新欠账），"+
+			"多=有例外指向的东西已不存在（登记该删）", res.Excused, len(pol.Exceptions))
 	}
 }
 
@@ -278,10 +290,15 @@ func TestPolicyUsesOnlyUpstreamFields(t *testing.T) {
 		"id": true, "desc": true, "severity": true, "scope": true, "scope_exclude": true,
 		"include": true, "ignore_test": true, "only_test": true,
 		"forbid_import_regex": true, "forbid_regex": true, "negative_follow": true,
+		// import_exempt（issue #15：import 路径级**精确**例外）与 examples
+		// （批次五百零九：加载期验活样例）都是上游 Rule 的既有字段——表里漏登记
+		// 会让合法用法被这条判据误报，而误报的唯一解是删掉字段，正好把两份
+		// 字段集重新拉开。以 agent-harness v0.18.0 的 archcheck.Rule 为准逐字对齐。
+		"import_exempt": true, "examples": true,
 	}
-	rules, _ := doc["rules"].([]any)
+	rules, _ := doc["rules"].([]interface{})
 	for _, rawRule := range rules {
-		m, ok := rawRule.(map[string]any)
+		m, ok := rawRule.(map[string]interface{})
 		if !ok {
 			continue
 		}
@@ -309,7 +326,7 @@ func runRule(t *testing.T, root string, r harness.Rule, ruleID string) []string 
 			keys = append(keys, violationKey(v.Path, v.Line))
 		}
 	}
-	slices.Sort(keys)
+	sort.Strings(keys)
 	return keys
 }
 

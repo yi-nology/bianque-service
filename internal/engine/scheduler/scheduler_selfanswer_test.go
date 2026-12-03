@@ -10,28 +10,27 @@ import (
 	"git.enjoye.top/enjoydream/bianque/internal/engine/dispatch"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/runner"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler"
-	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
 	"git.enjoye.top/enjoydream/bianque/internal/llm"
-	"github.com/oagentkit/tools/websearch"
+	"git.enjoye.top/enjoydream/bianque/internal/search"
 )
 
 // stubSearch 可计数检索桩。
 type stubSearch struct{ calls int }
 
-func (s *stubSearch) Search(_ context.Context, _ string, _ int) ([]websearch.Result, error) {
+func (s *stubSearch) Search(_ context.Context, _ string, _ int) ([]search.Result, error) {
 	s.calls++
-	return []websearch.Result{{Title: "Kubernetes 官方文档", URL: "https://kubernetes.io", Snippet: "容器编排系统"}}, nil
+	return []search.Result{{Title: "Kubernetes 官方文档", URL: "https://kubernetes.io", Snippet: "容器编排系统"}}, nil
 }
 
 // newSchedWithSearch 以带检索服务的依赖重建调度器（websearch 分支测试用）。
-func (f fixture) newSchedWithSearch(t *testing.T, svc websearch.Service) *scheduler.Scheduler {
+func (f fixture) newSchedWithSearch(t *testing.T, svc search.Service) *scheduler.Scheduler {
 	t.Helper()
 	out, err := agents.LoadExperts(agents.SeedFS(), 5)
 	reg := out.Reg
 	if err != nil {
 		t.Fatal(err)
 	}
-	return scheduler.New(contract.Deps{
+	return scheduler.New(scheduler.Deps{
 		DB: f.db, Reg: reg, Guard: dispatch.NewGuard(reg, 5),
 		Runner: runner.NewRunner(reg, nil, llm.NewStaticRouter(llm.NewMockChatModel())),
 		Bus:    f.bus, Intent: mustIntent(t, reg), Gate: f.gate, Search: svc,
@@ -81,7 +80,7 @@ func TestP5ConceptWebsearchDispatch(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(steps) != 1 || steps[0].AgentSlug != contract.TargetWebSearch || steps[0].Status != "succeeded" {
+	if len(steps) != 1 || steps[0].AgentSlug != scheduler.TargetWebSearch || steps[0].Status != "succeeded" {
 		t.Fatalf("应恰一个 websearch 环节且成功: %+v", steps)
 	}
 	if svc.calls != 0 {

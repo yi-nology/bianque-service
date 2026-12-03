@@ -32,13 +32,14 @@ import (
 	"io/fs"
 	"maps"
 	"os"
-	"slices"
+	"sort"
 	"strings"
 	"time"
 
 	"gopkg.in/yaml.v3"
 
 	"github.com/oagentkit/llm/decision"
+	"github.com/oagentkit/textx/textutil"
 
 	"git.enjoye.top/enjoydream/bianque/internal/agents"
 	"git.enjoye.top/enjoydream/bianque/internal/conf"
@@ -376,7 +377,7 @@ func loadExperts(dir string) (fsys fs.FS, src string) {
 // parseThresholds 解析门槛档位（逗号分隔，0-1）。
 func parseThresholds(raw string) ([]float64, error) {
 	var out []float64
-	for _, part := range strings.Split(raw, ",") {
+	for part := range strings.SplitSeq(raw, ",") {
 		part = strings.TrimSpace(part)
 		if part == "" {
 			continue
@@ -393,18 +394,14 @@ func parseThresholds(raw string) ([]float64, error) {
 	if len(out) == 0 {
 		return nil, fmt.Errorf("没有有效档位")
 	}
-	slices.Sort(out)
+	sort.Float64s(out)
 	return out, nil
 }
 
-// truncate 截断（表格对齐用）。
-func truncate(s string, n int) string {
-	r := []rune(s)
-	if len(r) <= n {
-		return s
-	}
-	return string(r[:n-1]) + "…"
-}
+// truncate 截断（表格对齐用；总宽钉 n：n-1 内容 + 省略号。口径单源 =
+// textutil.TruncEllipsis（批次四百七十九收编），其截断时宽为 n+1 会错格，
+// 故取 n-1 档；n<=1 与负数不 panic——上游按空串/省略号处理）。
+func truncate(s string, n int) string { return textutil.TruncEllipsis(s, n-1) }
 
 // orNone 空串兜底（展示用）。
 func orNone(s string) string {

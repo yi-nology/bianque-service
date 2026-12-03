@@ -7,10 +7,8 @@ package credentials
 
 import (
 	"context"
-	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
-	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -18,6 +16,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	ekituidgen "github.com/oekit/authx/uidgen"
 )
 
 // OAuth2TypeName 类型名（与 defs/oauth2.yaml metadata.name 对账；registry_test 计数钉两表一致）。
@@ -72,14 +72,9 @@ func (f *Flow) AuthorizeURL(ctx context.Context, store *Store, instance, redirec
 	if authorizeURL == "" || clientID == "" {
 		return "", fmt.Errorf("实例 %s 缺 authorize_url/client_id 字段", instance)
 	}
-	state, err := randHex(16)
-	if err != nil {
-		return "", err
-	}
-	verifier, err := randHex(24)
-	if err != nil {
-		return "", err
-	}
+	// state/PKCE verifier 随机源（批次四百七十九收编 uidgen.RandomHex 单源）。
+	state := ekituidgen.RandomHex(16)
+	verifier := ekituidgen.RandomHex(24)
 	sum := sha256.Sum256([]byte(verifier))
 	challenge := base64.RawURLEncoding.EncodeToString(sum[:])
 
@@ -253,12 +248,4 @@ func (f *Flow) gcLocked() {
 			}
 		}
 	}
-}
-
-func randHex(n int) (string, error) {
-	b := make([]byte, n)
-	if _, err := rand.Read(b); err != nil {
-		return "", err
-	}
-	return hex.EncodeToString(b), nil
 }

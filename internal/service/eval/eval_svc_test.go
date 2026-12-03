@@ -6,6 +6,7 @@ package eval
 import (
 	"context"
 	"encoding/json"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -13,12 +14,10 @@ import (
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
 
-	"github.com/yi-nology/agent-harness/eventbus"
-
 	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler"
-	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/service/session"
+	"github.com/yi-nology/goagent-kernel/eventbus"
 )
 
 func newEvalSvc(t *testing.T) (*EvalSvc, *gorm.DB) {
@@ -33,7 +32,7 @@ func newEvalSvc(t *testing.T) (*EvalSvc, *gorm.DB) {
 		&model.Event{}, &model.CaseStep{}, &model.EvalSet{}, &model.EvalRun{}, &model.EvalCaseResult{}); err != nil {
 		t.Fatal(err)
 	}
-	sessions := session.NewSessionSvc(db, scheduler.New(contract.Deps{DB: db, Bus: eventbus.New()}), nil)
+	sessions := session.NewSessionSvc(db, scheduler.New(scheduler.Deps{DB: db, Bus: eventbus.New()}), nil)
 	return NewEvalSvc(db, sessions), db
 }
 
@@ -170,5 +169,60 @@ func TestEvalRunLifecycle(t *testing.T) {
 	}
 	if _, _, err := svc.GetRun(ctx, 99999); err == nil {
 		t.Fatal("不存在运行应 404")
+	}
+}
+
+// 判据：管理面「停止」与案例执行后的**进度回写**并发时，取消不得被覆盖
+// （批次五百五十六 B 审查实弹：旧写法整行回写含 status，runner 手里又是**循环
+// 开头**读的旧行快照 ⇒ cancelled 被写回 running ⇒ 点了停止仍继续跑下一条）。
+// 此处让取消发生在**案例执行途中**（最典型的撞车窗口）。
+func TestCancelDuringCaseSurvivesProgressWriteback(t *testing.T) {
+	svc, _ := newEvalSvc(t)
+	ctx := context.Background()
+	set, err := svc.ImportSetJSON(ctx, "取消竞态", json.RawMessage(
+		"[{\"id\":\"case-a\",\"entry\":\"query\",\"input\":\"第一条\"},{\"id\":\"case-b\",\"entry\":\"query\",\"input\":\"第二条\"}]"), "boss", "")
+	if err != nil {
+		t.Fatalf("JSON 导入失败: %v", err)
+	}
+	var runID atomic.Int64
+	svc.SetWaitTerminal(func(ctx context.Context, db *gorm.DB, sessionID string) (*model.Session, error) {
+		// 等 StartRun 返回拿到 run.ID（此刻案例正在执行 ⇒ 取消发生在中途）
+		for i := 0; i < 5000 && runID.Load() == 0; i++ {
+			time.Sleep(time.Millisecond)
+		}
+		if id := runID.Load(); id == 0 {
+			t.Error("未拿到 run.ID（StartRun 未返回？）")
+		} else if err := svc.Cancel(ctx, uint64(id)); err != nil {
+			t.Errorf("案例执行中取消应成功: %v", err)
+		}
+		return &model.Session{SessionID: sessionID, Status: model.SessionSucceeded,
+			PromptTokens: 100, CompletionTokens: 50, LLMCalls: 2}, nil
+	})
+	run, err := svc.StartRun(ctx, set.ID, "取消竞态", "boss")
+	if err != nil {
+		t.Fatal(err)
+	}
+	runID.Store(int64(run.ID))
+	deadline := time.Now().Add(60 * time.Second)
+	var got *model.EvalRun
+	var cases []model.EvalCaseResult
+	for time.Now().Before(deadline) {
+		got, cases, err = svc.GetRun(ctx, run.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got.Status != model.EvalRunRunning {
+			break
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	if got == nil {
+		t.Fatal("未拿到运行行")
+	}
+	if got.Status != model.EvalRunCancelled {
+		t.Fatalf("取消应定案（终态=cancelled），实得 %s（done=%d）", got.Status, got.Done)
+	}
+	if len(cases) != 1 {
+		t.Fatalf("取消后不该再起第二条案例，实得结果行 %d 条", len(cases))
 	}
 }

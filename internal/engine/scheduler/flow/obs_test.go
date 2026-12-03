@@ -87,7 +87,7 @@ func TestToolPairerConcurrent(t *testing.T) {
 	// OnViolation 来自并行工具 goroutine，与 drain 循环的 OnEvent 并发——race 检测下的并发安全
 	p := newToolPairer()
 	var wg sync.WaitGroup
-	for i := range 50 {
+	for i := 0; i < 50; i++ {
 		wg.Add(2)
 		go func(i int) {
 			defer wg.Done()

@@ -17,7 +17,7 @@ import (
 
 // Main 工具集入口（批次一百四十二，G8）：主二进制子命令 `bianque markettool …` 与
 // 独立薄壳 cmd/bq-markettool 共用——返回进程退出码（0 成功/1 失败/2 用法错误）。
-// 包化动机：215/容器部署机没有 Go 工具链，工具随扁鹊二进制分发后配合 --upload
+// 包化动机：生产/容器部署机没有 Go 工具链，工具随扁鹊二进制分发后配合 --upload
 // 通道（一百四十）实现「零工具链、零拷文件」装包。
 func Main(args []string) int {
 	if len(args) < 1 {

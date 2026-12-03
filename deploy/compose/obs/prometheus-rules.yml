@@ -1,0 +1,93 @@
+# Prometheus 告警规则（批次五百九十三从 docs/ALERT_RULES.md 落为可装载文件）。
+#
+# 判据单源提醒：指标名单源 internal/metrics；改指标名/删指标必须同步本文件，
+# `make alert-metrics-check` 会拦（规则引用了不存在的指标即红）。
+#
+# 这一份是**可装载形态**（docker 挂到 /etc/prometheus/rules/bianque.yml），
+# 语义注释留在 docs/ALERT_RULES.md，避免两处各讲一套。
+
+groups:
+  - name: bianque-availability
+    rules:
+      - alert: BianqueDown
+        expr: up{job="bianque"} == 0
+        for: 2m
+        labels: { severity: critical }
+
+      # ⚠️ 需要 blackbox_exporter（本 overlay **未部署**它）⇒ 缺省注释：没有
+      # 探针时这条规则永远无数据 = 永不触发（空转门禁比没有门禁更坏）。部署
+      # blackbox 后按 docs/ALERT_RULES.md §配套抓取配置 加 job 再打开。
+      # - alert: BianqueNotReady
+      #   expr: probe_success{job="bianque-readyz"} == 0
+      #   for: 5m
+      #   labels: { severity: critical }
+
+  - name: bianque-data-plane
+    rules:
+      - alert: BianqueEventInsertFailing
+        expr: increase(bianque_events_insert_failed_total[10m]) > 5
+        for: 5m
+        labels: { severity: warning }
+
+      - alert: BianqueAccessLogDropping
+        expr: increase(bianque_accesslog_dropped_total[15m]) > 100
+        for: 15m
+        labels: { severity: warning }
+
+      - alert: BianqueEventBusDropping
+        expr: increase(bianque_eventbus_dropped_total[10m]) > 50
+        for: 10m
+        labels: { severity: warning }
+
+  - name: bianque-llm
+    rules:
+      - alert: BianqueLLMRetryExhausted
+        expr: increase(bianque_llm_retry_exhausted_total[10m]) > 0
+        for: 5m
+        labels: { severity: critical }
+
+      - alert: BianqueLLMBreakerOpen
+        expr: bianque_llm_breaker_opens_total > 0
+        for: 5m
+        labels: { severity: warning }
+
+      - alert: BianqueLLMFailoverStorm
+        expr: increase(bianque_llm_failovers_total[15m]) > 10
+        for: 15m
+        labels: { severity: warning }
+
+      - alert: BianqueToolSchemaViolations
+        expr: increase(bianque_tool_schema_violations_total[1h]) > 20
+        for: 1h
+        labels: { severity: warning }
+
+      - alert: BianqueLLMUnpricedCalls
+        expr: increase(bianque_llm_unpriced_calls_total[30m]) > 0
+        for: 5m
+        labels: { severity: warning }
+
+  - name: bianque-intent
+    rules:
+      - alert: BianqueSemanticLayerDegraded
+        expr: bianque_intent_semantic_state != 3
+        for: 15m
+        labels: { severity: warning }
+
+      - alert: BianqueIntentArbitrationSpike
+        expr: increase(bianque_intent_arbitrations_total[1h]) > 30
+        for: 1h
+        labels: { severity: info }
+
+  - name: bianque-automation
+    rules:
+      - alert: BianqueAutomationQueuePending
+        expr: bianque_automation_queue_pending > 20
+        for: 15m
+        labels: { severity: warning }
+
+  - name: bianque-audit
+    rules:
+      - alert: BianqueAuditForwardStalled
+        expr: increase(bianque_audit_forward_failed_total[30m]) > 0
+        for: 30m
+        labels: { severity: warning }

@@ -1,0 +1,24 @@
+name: ci
+on:
+  push:
+    branches: [master]
+  pull_request:
+
+jobs:
+  forbidden-gate:
+    name: forbidden-token gate (same policy as dev-side)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: stable
+      - name: ossync verify-only (scan current tree)
+        run: |
+          go run ./internal/tooling/ossync --verify-only
+      - name: build
+        run: |
+          CGO_ENABLED=0 go build ./...
+      - name: test (package-scoped sample)
+        run: |
+          CGO_ENABLED=0 go test ./internal/tooling/ossync/... ./internal/license/...

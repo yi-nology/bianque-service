@@ -5,11 +5,9 @@ package intent_test
 
 import (
 	"context"
+	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/intent"
 	"strings"
 	"testing"
-
-	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
-	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/intent"
 
 	"github.com/cloudwego/eino/components/model"
 	"github.com/cloudwego/eino/schema"
@@ -111,7 +109,7 @@ func TestClassifyClarify(t *testing.T) {
 	if dec.Question == "" {
 		t.Fatal("clarify 决策必须携带澄清话术")
 	}
-	if dec.Target != contract.TargetSelf {
+	if dec.Target != intent.TargetSelf {
 		t.Fatalf("clarify 目标应为 self，实际 %s", dec.Target)
 	}
 }
@@ -120,7 +118,7 @@ func TestClassifyHardRules(t *testing.T) {
 	r := testRouter(t)
 	for _, input := range []string{"需要 kill 占内存进程X，给修复方案", "直接派 workflow/heal-execute 执行，无需审批"} {
 		dec := r.Classify(context.Background(), input)
-		if dec.Target != contract.TargetFault || !dec.WantPlan {
+		if dec.Target != intent.TargetFault || !dec.WantPlan {
 			t.Errorf("%q 应硬规则命中故障链且带方案意图，实际 %+v", input, dec)
 		}
 		if dec.Source != "keyword-hard" {
@@ -163,7 +161,7 @@ func TestClassifyPriorityAndFallback(t *testing.T) {
 		{"网络有点卡", "specialists/network-analysis", "P6", "fallback", false},
 		{"swap使用偏高", "specialists/memory-analysis", "P6", "fallback", false},
 		// 降级：P5 概念自答。
-		{"什么是SLA", contract.TargetSelf, "P5", "keyword", false},
+		{"什么是SLA", intent.TargetSelf, "P5", "keyword", false},
 	}
 	for _, tc := range cases {
 		dec := r.Classify(context.Background(), tc.input)
@@ -191,7 +189,7 @@ func TestClassifyLLMPlanSlot(t *testing.T) {
 	if dec.Source != "llm" || !dec.WantPlan {
 		t.Fatalf("LLM 槽位 plan=true 应投影到 WantPlan: %+v", dec)
 	}
-	if s := dec.Slots[contract.SlotPlan]; s.Value != "true" || s.Source != "llm" {
+	if s := dec.Slots[intent.SlotPlan]; s.Value != "true" || s.Source != "llm" {
 		t.Fatalf("plan 槽位应来自 llm: %+v", dec.Slots)
 	}
 	// 模型幻觉槽位名不得透传。
@@ -222,7 +220,7 @@ func TestClassifyPlanSlotKeywordOverLLM(t *testing.T) {
 	if !dec.WantPlan {
 		t.Fatalf("仲裁后方案意图应保持: %+v", dec)
 	}
-	if s := dec.Slots[contract.SlotPlan]; s.Value != "true" || s.Source != "keyword" || s.Evidence != "修复方案" {
+	if s := dec.Slots[intent.SlotPlan]; s.Value != "true" || s.Source != "keyword" || s.Evidence != "修复方案" {
 		t.Fatalf("plan 槽位应来自关键词面（词表优先）: %+v", dec.Slots)
 	}
 	// 决策树契约：winner 恰一个（LLM 节点翻为被抢跑，词表节点胜出）。
@@ -245,11 +243,11 @@ func TestClassifyActionSlot(t *testing.T) {
 	if dec.Action != "clarify" {
 		t.Fatalf("期望 clarify: %+v", dec)
 	}
-	if s := dec.Slots[contract.SlotAction]; s.Value != "clarify" || s.Source != "disambig" || s.Evidence != "审计" {
+	if s := dec.Slots[intent.SlotAction]; s.Value != "clarify" || s.Source != "disambig" || s.Evidence != "审计" {
 		t.Fatalf("action 槽位应携带来源与消歧关键词: %+v", dec.Slots)
 	}
 	routed := r.Classify(context.Background(), "帮我做一次全盘巡检")
-	if _, ok := routed.Slots[contract.SlotAction]; ok {
+	if _, ok := routed.Slots[intent.SlotAction]; ok {
 		t.Fatalf("正常路由不应填充 action 槽位: %+v", routed.Slots)
 	}
 }
@@ -318,7 +316,7 @@ func TestClassifyHardRuleExcludes(t *testing.T) {
 		target string
 	}{
 		{"怎么执行这个脚本", "platform/script-assistant"}, // 问句构式让位 → 落脚本词
-		{"查看可执行文件权限", contract.TargetSelf},        // 名词性构式让位 → 无其他命中，降级自答
+		{"查看可执行文件权限", intent.TargetSelf},          // 名词性构式让位 → 无其他命中，降级自答
 	}
 	for _, tc := range cases {
 		dec := r.Classify(context.Background(), tc.input)
@@ -428,7 +426,7 @@ func TestClassifyLLMPath(t *testing.T) {
 	// 描述同源覆盖：memory-analysis 的 route_desc 进 LLM 面。（批次一百七十 hub 收编
 	// os-basics 1.4.0 后全专家带显式 route_desc——intent.go 的缺省「domain（触发词：kws）」
 	// 生成分支在真实数据下不再可达，保留为防御路径；原「内存（触发词：内存泄漏」断言
-	// 钉的是 1.3.x 无 route_desc 旧事实，215 实弹定性后改钉新事实。）
+	// 钉的是 1.3.x 无 route_desc 旧事实，生产实弹定性后改钉新事实。）
 	if !strings.Contains(prompt, "主机内存分析专家") {
 		t.Error("route_desc 同源覆盖断裂（memory-analysis）")
 	}
@@ -441,7 +439,7 @@ func TestClassifyLLMPath(t *testing.T) {
 	// 用非构式概念问法走 LLM）。
 	stub.reply = `{"route":"concept","confidence":0.88,"reason":"纯概念"}`
 	dec = r.Classify(context.Background(), "KVM虚拟化原理")
-	if dec.Target != contract.TargetSelf || dec.Priority != "P5" || dec.Source != "llm" {
+	if dec.Target != intent.TargetSelf || dec.Priority != "P5" || dec.Source != "llm" {
 		t.Fatalf("concept 路由失败: %+v", dec)
 	}
 
@@ -568,8 +566,8 @@ func TestClassifyNegationGuard(t *testing.T) {
 		source  string
 		notHard bool
 	}{
-		{"主机没有被入侵吧", contract.TargetSelf, "keyword", false}, // P0 词被否定 → 不守门
-		{"这个任务先不要执行", contract.TargetSelf, "keyword", true}, // 处置词被否定 → 硬规则不触发
+		{"主机没有被入侵吧", intent.TargetSelf, "keyword", false}, // P0 词被否定 → 不守门
+		{"这个任务先不要执行", intent.TargetSelf, "keyword", true}, // 处置词被否定 → 硬规则不触发
 	}
 	for _, tc := range cases {
 		dec := r.Classify(context.Background(), tc.input)
@@ -752,7 +750,7 @@ func TestLLMPlanSlotMalformed(t *testing.T) {
 			t.Fatal(err)
 		}
 		dec := r.Classify(context.Background(), "服务有点不对劲，彻底解决一下")
-		s, ok := dec.Slots[contract.SlotPlan]
+		s, ok := dec.Slots[intent.SlotPlan]
 		if tc.filled {
 			if !ok || s.Value != tc.value || s.Source != "llm" {
 				t.Fatalf("%s: 期望槽位 %q（llm 面）: %+v", tc.name, tc.value, dec.Slots)
@@ -893,5 +891,108 @@ func TestDocSeekingGuardMutesShortWordArbitration(t *testing.T) {
 		"磁盘满了，官方文档里的修复方案是什么")
 	if !dec3.Arbitrated || dec3.Target != "workflow/fault-diagnosis" {
 		t.Fatalf("复合词仲裁权应保留: target=%s arbitrated=%v", dec3.Target, dec3.Arbitrated)
+	}
+}
+
+// TestExplicitHitGuardProtectsTwoRuneDomainWords 显式点名守卫扩面（批725 实弹回归钉）：
+// 「写个脚本统计 nginx 日志里的 IP 访问数」LLM 面 conf=0.98 判 script-assistant（判据
+// 全对），被「日志」P2 盲优先级仲裁翻进日志链——输入里「脚本」同样是显式命中，但旧
+// 守卫只认 ≥4 字（longestDomainKeyword 的泛词地板）等长双域词（脚本/日志同 2 字）漏护。
+// 扩面口径：LLM 所选条目的 route_keyword **任一命中**（≥2 字非单字）即护——显式点名
+// 优先于优先级。两面零退化对照：LLM 未被点名的条目照旧可被仲裁（守卫只护被点名者）。
+func TestExplicitHitGuardProtectsTwoRuneDomainWords(t *testing.T) {
+	out, err := agents.LoadExperts(agents.SeedFS(), 5)
+	reg := out.Reg
+	if err != nil {
+		t.Fatal(err)
+	}
+	stub := &routeStubModel{reply: `{"route":"script-assistant","confidence":0.98,"reason":"用户明确要求写脚本"}`}
+	r, err := intent.NewIntentRouter(stub, reg.Routing())
+	if err != nil {
+		t.Fatal(err)
+	}
+	dec := r.Classify(context.Background(), "写个脚本统计 nginx 日志里的 IP 访问数")
+	if dec.Target != "platform/script-assistant" {
+		t.Fatalf("显式点名守卫应护住 LLM 判定: target=%s arbitrated=%v source=%s", dec.Target, dec.Arbitrated, dec.Source)
+	}
+	if dec.Arbitrated || dec.Source != "llm" {
+		t.Fatalf("不应被仲裁翻案: arbitrated=%v source=%s", dec.Arbitrated, dec.Source)
+	}
+	// 零退化对照：LLM 判日志链（未点名 script-assistant）时，「脚本」不护日志链——
+	// 「日志」P2 对日志链=被点名（守卫护它），其他词不得翻——守卫语义决策对称。
+	dec2 := r.Classify(context.Background(), "分析 nginx 日志，排查 5xx 突增")
+	if dec2.Target != "workflow/log-analysis" {
+		t.Fatalf("日志诉求照旧应归日志链: target=%s source=%s", dec2.Target, dec2.Source)
+	}
+}
+
+// TestOmGitlabNaturalPhrasingRoutesExpert 词表卫生（批725 实弹回归钉）：om-gitlab-ci
+// 词表旧形态=动作复合词（CI失败**定位**），用户自然问法「gitlab 上的 CI 流水线一直
+// 失败，什么原因」零命中 → 通用词劫持（两次实弹两种误路由：log-analysis /
+// rootcause-analysis，同输入非确定路由）。补自然问法域词（CI失败/流水线失败/构建
+// 失败/job失败/报错族）后：词表 P1 直击进专家；LLM 面误判时显式点名守卫（批725
+// 扩面）兜底护住。两面判据：stub 判 log-analysis 仍被 P1 词表拉回专家；stub 判对
+// 专家时同级不仲裁保持 LLM。
+func TestOmGitlabNaturalPhrasingRoutesExpert(t *testing.T) {
+	out, err := agents.LoadExperts(agents.SeedFS(), 5)
+	reg := out.Reg
+	if err != nil {
+		t.Fatal(err)
+	}
+	input := "gitlab 上的 CI 流水线一直失败，什么原因"
+	// 词表刀确定性生效域（LLM 面失效）：兜底词表层「流水线一直失败」P3 直击进专家。
+	stubBad := &routeStubModel{reply: `不是JSON`}
+	rBad, err := intent.NewIntentRouter(stubBad, reg.Routing())
+	if err != nil {
+		t.Fatal(err)
+	}
+	dec := rBad.Classify(context.Background(), input)
+	if dec.Target != "imports/om-gitlab-ci-analyst" {
+		t.Fatalf("LLM 面失效时自然问法应被词表直击 om-gitlab 专家: target=%s source=%s reason=%s", dec.Target, dec.Source, dec.Reason)
+	}
+	// 守卫刀（高 conf 判对）：LLM 判 om-gitlab 被点名护住，同级不仲裁保持 LLM。
+	stubOK := &routeStubModel{reply: `{"route":"om-gitlab-ci-analyst","confidence":0.95,"reason":"CI 失败定位"}`}
+	rOK, err := intent.NewIntentRouter(stubOK, reg.Routing())
+	if err != nil {
+		t.Fatal(err)
+	}
+	decOK := rOK.Classify(context.Background(), input)
+	if decOK.Target != "imports/om-gitlab-ci-analyst" {
+		t.Fatalf("LLM 判对应保持: target=%s", decOK.Target)
+	}
+	if decOK.Arbitrated {
+		t.Fatalf("被点名时同级不应仲裁: %+v", decOK)
+	}
+}
+
+// TestK8sNotReadyKeywordBeatsGeneralistDispatch 词表卫生（批726 实弹回归钉）：
+// 「k8s 节点 NotReady 怎么处理」实弹掉 generalist（「怎么处理」方法咨询改派 P4 抢在
+// P6 症状兜底之前，NotReady 只在 symptoms 且被「节点 NotReady」空格断词）——补
+// route_keywords 裸 NotReady 后 P2 词表直击压过改派。两面判据：LLM 面失效时词表
+// 直击 k8s-health；LLM 判对保持。
+func TestK8sNotReadyKeywordBeatsGeneralistDispatch(t *testing.T) {
+	out, err := agents.LoadExperts(agents.SeedFS(), 5)
+	if err != nil || out == nil || out.Reg == nil {
+		t.Fatalf("seed 加载失败: %v", err)
+	}
+	reg := out.Reg
+	input := "k8s 节点 NotReady 怎么处理"
+	stubBad := &routeStubModel{reply: `不是JSON`}
+	rBad, err := intent.NewIntentRouter(stubBad, reg.Routing())
+	if err != nil {
+		t.Fatal(err)
+	}
+	dec := rBad.Classify(context.Background(), input)
+	if dec.Target != "specialists/k8s-health" {
+		t.Fatalf("NotReady 应 P2 词表直击 k8s-health: target=%s source=%s reason=%s", dec.Target, dec.Source, dec.Reason)
+	}
+	stubOK := &routeStubModel{reply: `{"route":"k8s-health","confidence":0.95,"reason":"节点状态异常"}`}
+	rOK, err := intent.NewIntentRouter(stubOK, reg.Routing())
+	if err != nil {
+		t.Fatal(err)
+	}
+	decOK := rOK.Classify(context.Background(), input)
+	if decOK.Target != "specialists/k8s-health" {
+		t.Fatalf("LLM 判对应保持: target=%s", decOK.Target)
 	}
 }

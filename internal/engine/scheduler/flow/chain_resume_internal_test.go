@@ -5,17 +5,13 @@ package flow
 
 import (
 	"context"
+	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
 	"strings"
 	"sync/atomic"
 	"testing"
 
-	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
-
 	"github.com/glebarez/sqlite"
 	"gorm.io/gorm"
-
-	"github.com/yi-nology/agent-harness/eventbus"
-	"github.com/yi-nology/agent-harness/protocol"
 
 	"git.enjoye.top/enjoydream/bianque/internal/agents"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/dispatch"
@@ -23,6 +19,8 @@ import (
 	"git.enjoye.top/enjoydream/bianque/internal/llm"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
+	"github.com/yi-nology/goagent-kernel/eventbus"
+	"github.com/yi-nology/goagent-kernel/protocol"
 )
 
 const chainResumeSlug = "workflow/custom/t-resume"
@@ -35,7 +33,7 @@ func chainResumeFixture(t *testing.T) (*Engine, *gorm.DB, *atomic.Int64) {
 	}
 	sqlDB, _ := db.DB()
 	sqlDB.SetMaxOpenConns(1)
-	if err := db.AutoMigrate(&model.Session{}, &model.ChainResume{}, &model.CaseStep{}, &model.Event{}); err != nil {
+	if err := db.AutoMigrate(&model.Session{}, &model.FinalizeOutbox{}, &model.ChainResume{}, &model.CaseStep{}, &model.Event{}); err != nil {
 		t.Fatalf("迁移失败: %v", err)
 	}
 	out, err := agents.LoadExperts(agents.SeedFS(), 5)
@@ -54,17 +52,16 @@ func chainResumeFixture(t *testing.T) (*Engine, *gorm.DB, *atomic.Int64) {
 	ch := &agents.ChainDef{Slug: chainResumeSlug, Graph: &agents.GraphDef{
 		Version: agents.GraphVersion,
 		Nodes: []agents.GraphNode{
-			{ID: "n1", Type: agents.GraphNodeAgent, Agent: "specialists/memory-analysis", Instruction: "内存分析 {{input}}"},
-			{ID: "n2", Type: agents.GraphNodeAgent, Agent: "specialists/io-analysis", Instruction: "IO 分析 {{input}}"},
+			{ID: "n1", Type: agents.GraphNodeAgent, Agent: "specialists/memory-analysis", Instruction: "内存分析 {{sys.input}}"},
+			{ID: "n2", Type: agents.GraphNodeAgent, Agent: "specialists/io-analysis", Instruction: "IO 分析 {{sys.input}}"},
 		},
 		Edges: []agents.GraphEdge{{From: "n1", To: "n2"}},
 	}}
 	// 链顶合成 def 并入注册表喂 Guard（与 run.go「可派发不可路由」同语义）。双注册表：
-	// WithExtraDefs 产出的合并表丢失 assets（既有装配问题，与本批无关），Runner 仍持
-	// 原表——叶子专家的提示词解析不受影响。
-	guardReg, err := reg.WithExtraDefs([]*agents.AgentDef{agents.ChainTopDef(ch)})
-	if err != nil {
-		t.Fatalf("链顶 def 并入失败: %v", err)
+	// 合并表与 Runner 原表并存——叶子专家的提示词解析不受影响。
+	guardReg, skipped := reg.WithExtraDefsLenient([]*agents.AgentDef{agents.ChainTopDef(ch)})
+	if len(skipped) > 0 {
+		t.Fatalf("链顶 def 并入被跳过: %v", skipped)
 	}
 	s := newFakeCore(&contract.Deps{DB: db, Bus: eventbus.New(), Reg: guardReg,
 		Guard: dispatch.NewGuard(guardReg, 5), Runner: runner.NewRunner(reg, nil, llm.NewStaticRouter(m)),

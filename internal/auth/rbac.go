@@ -26,7 +26,9 @@
 // 不得再出现裸角色比较。
 package auth
 
-import "slices"
+import (
+	gxrbac "github.com/oagentkit/guardx/rbac"
+)
 
 // RoleViewer 只读账户档（批次二百六十七新增）：可读一切其身份可见的读面，
 // 任何写操作（POST/PUT/DELETE，豁免表除外）一律 403。企业「给某组人只读」诉求档。
@@ -89,6 +91,26 @@ const (
 	// （internal/tooling/rbaccheck 的 umbrella 判据）：新增端点用伞必须登记理由。
 	PermAdminManage Permission = "admin.manage"
 
+	// PermConsoleTerminal 控制台**页面终端**面（批次四百五十五）：在浏览器里操作
+	// 一条本机 PTY 会话（扁鹊服务端 shell）。
+	// 持档：admin。⚠️ 单列一条而不是复用 PermAdminManage：终端面给的是**服务端
+	// shell 权限**——比「读设置/装插件」重一个量级（拿到它等于在服务端拿到一个
+	// 受限 shell）。若并进管理伞，将来「谁能改技能库」与「谁能拿服务端 shell」
+	// 就塌缩成同一句话，安全评审问不出更细的问题。
+	PermConsoleTerminal Permission = "console.terminal"
+
+	// PermConsoleWorkspace 控制台**工作区**面（批次四百五十五）：浏览会话诊断
+	// 目标主机的文件系统（目录列举 + 文件只读）。
+	// 持档：admin|user（**不含 viewer**）。
+	//
+	// ⭐ 为什么单列一条而不是并进 PermPlatformRead：并进去的话，「谁能看平台
+	// 数据」与「谁能看目标机文件」塌缩成同一句话，安全评审问不出更细的问题。
+	// 为什么不给 viewer：viewer 的语义是「只看平台数据，不碰运维对象」——
+	// 主机文件浏览属于探查运维对象。
+	//
+	// ⚠️ 本能力是**只读**能力（浏览/读文件），不列入写类能力词表。
+	PermConsoleWorkspace Permission = "console.workspace"
+
 	// ── 域能力（批次四百四十：把剩余 30 个管理面端点按域接到精确能力词）──
 	//
 	// 为什么分域：矩阵的价值是**单源可审计**——安全评审要能问出「谁能改技能库 /
@@ -104,8 +126,13 @@ const (
 	// 「manage」= 该域的**管理面**（含其读面，与 PermUserManage 同款约定）；
 	// 「read」= 纯读面（该域只读，不含任何变更动作）。
 
-	// PermExpertManage 专家管理面（启停/技能绑定/全量重载）。持档：admin。
+	// PermExpertManage 专家管理面（启停/技能绑定/全量重载/新建）。持档：admin。
 	PermExpertManage Permission = "expert.manage"
+	// PermPackManage 领域包管理面（新建包：写 experts/<name>/pack.yaml + 触发全量重载）。
+	// 持档：admin。⚠️ **单列一条而不是复用 PermExpertManage**：领域包是**独立资产类型**
+	// （内容单源在 hub 仓、专家只是包里的一个成员），把"谁能建包"与"谁能改专家"塌缩成
+	// 同一句话，安全评审问不出"这个人在资产面上到底能造什么"。
+	PermPackManage Permission = "pack.manage"
 	// PermSkillManage 技能管理面（模式/内容/生成）。持档：admin。
 	PermSkillManage Permission = "skill.manage"
 	// PermMcpManage MCP 管理面（server 清单/启停/治理/探针）。持档：admin。
@@ -114,6 +141,18 @@ const (
 	PermMemoryManage Permission = "memory.manage"
 	// PermEvalManage 评测管理面（运行集增删查/取消）。持档：admin。
 	PermEvalManage Permission = "eval.manage"
+	// PermRunnerManage 执行机器管理面（Runner 登记/改配/删除/名册）。持档：admin。
+	// ⚠️ 单列一条而不是复用 PermProbeExecute：Runner 是**执行供给侧**（谁提供算力），
+	// 探针是**对目标发起动作**——安全评审要能分开问「谁能扩缩执行面」与「谁能实调目标」。
+	PermRunnerManage Permission = "runner.manage"
+	// PermRsiManage RSI 改进任务管理面（提议/推进/发布/回滚）。持档：admin。
+	// ⚠️ 单列一条而不是复用 PermEvalManage：评测是**度量入口**，RSI 是**按度量改资产**
+	// （推进到发布/回滚会改变线上行为）——两者不同性质，评审要能分开授权。
+	PermRsiManage Permission = "rsi.manage"
+	// PermKnowledgeManage 知识文档管理面（文档 CRUD/审核批准写回/驳回）。持档：admin。
+	// ⚠️ 与 PermMemoryManage 分开：知识是**共享语料**（会进检索面影响所有会话），
+	// 记忆是**按主体的事实卡**——污染面不同，评审要能分开问。
+	PermKnowledgeManage Permission = "knowledge.manage"
 	// PermLoopbackManage IM 回环自测面（注入/出箱读）。持档：admin。
 	PermLoopbackManage Permission = "loopback.manage"
 	// PermCredentialOAuth 凭证 OAuth 授权发起面（第三方 IdP 授权 URL 的签发）。
@@ -137,6 +176,18 @@ const (
 	// PermDiagnosticsRead 售后诊断包读面（跨域快照）。持档：admin。
 	// ⚠️ 诊断包含主机/工具/会话信息 ⇒ 敏感度高于普通读面，故单列。
 	PermDiagnosticsRead Permission = "diagnostics.read"
+	// PermReportRead 运营报表读面（效能/成本/档位分布聚合）。持档：admin。
+	// ⚠️ 与 PermSettingsRead 分开：设置读面是**配置形态**，报表是**全平台行为聚合**
+	// （含各 creator/token/成本）——数据敏感面不同，评审要能分开授权。
+	PermReportRead Permission = "report.read"
+	// PermAssetScopeSelf 本人可用面（批次六百二十六）：按用户启停插件的**自助收窄**。
+	// 持档：admin/user。⚠️ 单列而不是复用 expert/mcp/plugin manage：本能力只作用于
+	// **自己的可用面**、只做减法（不能越权打开管理员关掉的东西）——与"改全局资产"
+	// 不同性质，安全评审要能分开问。
+	PermAssetScopeSelf Permission = "asset_scope.self"
+	// PermAssetScopeManage 用户可用面天花板（管理员按用户设禁用集）。持档：admin。
+	// ⚠️ 与 PermUserManage 分开：它改的是"这个用户能看到哪些插件"，不是账号本身。
+	PermAssetScopeManage Permission = "asset_scope.manage"
 )
 
 // allPermissions 词表全集（钉测遍历用；新增权限必须入集）。
@@ -145,10 +196,16 @@ var allPermissions = []Permission{
 	PermCredentialWrite, PermCredentialManage, PermTeamManage, PermUserManage,
 	PermPluginManage, PermAuditRead, PermAdminManage,
 	// 域能力（批次四百四十）
-	PermExpertManage, PermSkillManage, PermMcpManage, PermMemoryManage,
+	PermExpertManage, PermSkillManage, PermPackManage, PermMcpManage, PermMemoryManage,
 	PermEvalManage, PermLoopbackManage, PermCredentialOAuth, PermProbeExecute,
+	PermRunnerManage, PermRsiManage, PermKnowledgeManage,
 	PermSettingsRead, PermFeedbackRead, PermWebhookRead, PermTeamRead,
-	PermDiagnosticsRead,
+	PermDiagnosticsRead, PermReportRead,
+	PermAssetScopeSelf, PermAssetScopeManage,
+	// 控制台终端面（批次四百五十五）：admin 专属（服务端 shell 权限）。
+	PermConsoleTerminal,
+	// 控制台工作区面（批次四百五十五）：admin|user（主机文件只读浏览）。
+	PermConsoleWorkspace,
 }
 
 // writePermissions 写类能力词表（allPermissions 的子集声明）。
@@ -164,8 +221,14 @@ var writePermissions = []Permission{
 	PermAdminManage,
 	// 域能力里的**变更面**（批次四百四十）；「read」类不在本表
 	// ——只读档的判定=能力集不含本表任一项 ⇒ 写面全禁。
-	PermExpertManage, PermSkillManage, PermMcpManage, PermMemoryManage,
+	PermExpertManage, PermSkillManage, PermPackManage, PermMcpManage, PermMemoryManage,
 	PermEvalManage, PermLoopbackManage, PermCredentialOAuth, PermProbeExecute,
+	// 用户资产作用域（批次六百二十六）：两层写面都是"变更我的/他人的可用面"。
+	PermAssetScopeSelf, PermAssetScopeManage,
+	// 控制台终端面（批次四百五十五）：shell 权限**按定义就是写类能力**——
+	// 不入本表的话，「只读档 = 能力集不含任一写类能力」这条派生式就漏了它
+	// （将来若有档位只持 terminal，会被判成只读档）。
+	PermConsoleTerminal,
 }
 
 // rolePermissions 角色→能力矩阵（单源）。缺省拒绝：未列出的 (role,perm) 一律 false。
@@ -177,37 +240,72 @@ var writePermissions = []Permission{
 //
 // ⚠️ **单调性**：admin ⊇ user ⊇ viewer（钉测钉死）。anonymous 与 viewer **不可比**
 // （匿名有建会话能力而无读面）——这是事实，不是建模失误。
-var rolePermissions = map[string][]Permission{
-	RoleAdmin: allPermissions,
-	RoleUser: {
+// 矩阵内核单源 = oagentkit/guardx/rbac.Matrix（guardx#175 下沉，批次五百六十九收编：
+// fail-closed 查表 / 只读档由写面推导 / 规范序列化快照全在上游，且带契约测试）。
+// 本文件只保留**词表与产品语义**（Permission 类型、角色常量、匿名档写面豁免）。
+var rolePermissions = gxrbac.Matrix{
+	RoleAdmin: matrixOf(allPermissions...),
+	RoleUser: matrixOf(
 		PermPlatformRead, PermSessionWrite, PermApprovalDecide, PermCredentialWrite,
+		PermAssetScopeSelf,
 		PermTeamManage,
-	},
-	RoleViewer:    {PermPlatformRead},
-	RoleAnonymous: {PermSessionWrite},
+		// 控制台工作区面（批次四百五十五）：主机文件只读浏览（admin 独占的 shell 面不给）。
+		PermConsoleWorkspace,
+	),
+	RoleViewer:    matrixOf(PermPlatformRead),
+	RoleAnonymous: matrixOf(PermSessionWrite),
+}
+
+// matrixOf 把类型化能力词表转成上游 Matrix 的行形态（字符串键空间）。
+func matrixOf(perms ...Permission) []string {
+	out := make([]string, len(perms))
+	for i, p := range perms {
+		out[i] = string(p)
+	}
+	return out
+}
+
+// writeFaceMap 写类能力词的集合视图（上游 ReadOnly 的入参形态；每次调用重建一次，
+// 词表是编译期常量，成本可忽略）。
+func writeFaceMap() map[string]bool {
+	m := make(map[string]bool, len(writePermissions))
+	for _, p := range writePermissions {
+		m[string(p)] = true
+	}
+	return m
 }
 
 // Can 矩阵查表（未知角色按 anonymous 收敛——roleOf 同款宁紧勿松纪律）。
+// 查表内核 = 上游 Matrix.Can（fail-closed：矩阵外没有能力）。
 func Can(role string, p Permission) bool {
-	return slices.Contains(rolePermissions[role], p)
+	return rolePermissions.Can(role, string(p))
+}
+
+// LintMatrix 矩阵自检（批次五百九十一）：机制 = 上游 rbac.Matrix.Lint，
+// 事实（消费点/角色词表/层级）由宿主注入——上游不知道我们的能力词在哪被消费、
+// 角色叫什么，这三件都是宿主资产。
+//
+// 门禁侧（internal/tooling/rbaccheck）只做「Finding → 违反」的渲染映射，
+// 不再各自维护单调性/词表闭合的判定实现。
+func LintMatrix(opts gxrbac.LintOptions) []gxrbac.Finding {
+	return rolePermissions.Lint(opts)
 }
 
 // PermissionsOf 角色能力全集（观测/钉测面；返回副本防外部改写单源）。
 func PermissionsOf(role string) []Permission {
 	src := rolePermissions[role]
 	out := make([]Permission, len(src))
-	copy(out, src)
+	for i, p := range src {
+		out[i] = Permission(p)
+	}
 	return out
 }
 
 // HasWriteCapability 角色是否持有任一写类能力（只读档判定面；矩阵派生）。
+// 推导内核 = 上游 Matrix.ReadOnly 的取反（判据方向：writing face 声明决定只读，
+// nil/空写面集合 ⇒ 一律只读——fail-closed 与上游同向）。
 func HasWriteCapability(role string) bool {
-	for _, have := range rolePermissions[role] {
-		if slices.Contains(writePermissions, have) {
-			return true
-		}
-	}
-	return false
+	return !rolePermissions.ReadOnly(role, writeFaceMap())
 }
 
 // WriteBlocked 写面档位闸（矩阵派生；批次四百三十八）。
@@ -243,13 +341,6 @@ func AllPermissions() []Permission {
 	return out
 }
 
-// WritePermissions 写类能力词表副本（只读档判定的依据；门禁遍历用）。
-func WritePermissions() []Permission {
-	out := make([]Permission, len(writePermissions))
-	copy(out, writePermissions)
-	return out
-}
-
 // MatrixSnapshot 角色→能力矩阵只读快照（门禁与安全评审消费面；**不暴露矩阵本体**，
 // 防外部改写单源）。
 //
@@ -259,7 +350,9 @@ func MatrixSnapshot() map[string][]Permission {
 	out := make(map[string][]Permission, len(rolePermissions))
 	for role, perms := range rolePermissions {
 		cp := make([]Permission, len(perms))
-		copy(cp, perms)
+		for i, p := range perms {
+			cp[i] = Permission(p)
+		}
 		out[role] = cp
 	}
 	return out

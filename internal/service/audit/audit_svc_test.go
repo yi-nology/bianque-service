@@ -99,7 +99,10 @@ func TestAuditRecordPIIMask(t *testing.T) {
 		strings.Contains(body, "13912345678") {
 		t.Fatalf("PII 明文入链: %s", body)
 	}
-	if !strings.Contains(body, "138****5678") || !strings.Contains(body, "1101************2X") ||
+	// 打码形态：手机 3+4 星+尾 4；身份证 kernel v0.43 起只留前 4 位（尾部两位
+	// 也不再保留——上游 #297 归一化批把 maskSpan 的 KindResidentID 从
+	// `前4+12星+后2` 收成 `前4+14星`，方向更严，本仓随上游口径）。
+	if !strings.Contains(body, "138****5678") || !strings.Contains(body, "1101**************") ||
 		!strings.Contains(body, "139****5678") {
 		t.Fatalf("应保打码形态: %s", body)
 	}

@@ -157,7 +157,7 @@ func stagedHostExists(stanzas []sshStanza, host string) bool {
 // 大小写不敏感键名）+ 任务规约放宽（垃圾行/未知键跳过而非 raise）。
 func parseSSHConfig(data string) []sshStanza {
 	stanzas := []sshStanza{{patterns: []string{"*"}, keys: map[string]string{}, implicit: true}}
-	for _, line := range strings.Split(data, "\n") {
+	for line := range strings.SplitSeq(data, "\n") {
 		line = strings.TrimSpace(line)
 		if line == "" || strings.HasPrefix(line, "#") {
 			continue

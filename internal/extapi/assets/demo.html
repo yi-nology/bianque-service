@@ -3,7 +3,7 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>扁鹊外部接入 · 演示</title>
+    <title>扁鹊外部接入 · 接入向导</title>
     <style>
       :root {
         --brand: #e85d75;
@@ -15,9 +15,9 @@
         --text-3: #9ca3af;
         --border: rgba(17, 24, 39, 0.08);
         --shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.06), 0 2px 4px -1px rgba(0, 0, 0, 0.06);
-        --shadow-lg: 0 20px 25px -5px rgba(0, 0, 0, 0.07), 0 8px 10px -6px rgba(0, 0, 0, 0.1);
         --font: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC",
           "Hiragino Sans GB", "Microsoft YaHei", "Helvetica Neue", Arial, sans-serif;
+        --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
       }
       @media (prefers-color-scheme: dark) {
         :root {
@@ -28,7 +28,6 @@
           --text-3: rgba(255, 255, 255, 0.35);
           --border: rgba(255, 255, 255, 0.1);
           --shadow: 0 4px 6px rgba(0, 0, 0, 0.35), 0 2px 4px rgba(0, 0, 0, 0.22);
-          --shadow-lg: 0 20px 25px rgba(0, 0, 0, 0.4), 0 8px 10px rgba(0, 0, 0, 0.25);
         }
       }
       * {
@@ -36,7 +35,7 @@
       }
       body {
         margin: 0;
-        padding: 48px 20px 120px;
+        padding: 48px 20px 140px;
         background: var(--bg);
         color: var(--text);
         font-family: var(--font);
@@ -44,7 +43,7 @@
         -webkit-font-smoothing: antialiased;
       }
       .wrap {
-        max-width: 780px;
+        max-width: 840px;
         margin: 0 auto;
       }
       .eyebrow {
@@ -79,6 +78,22 @@
       .card h2 {
         margin: 0 0 6px;
         font-size: 16px;
+        display: flex;
+        align-items: center;
+        gap: 10px;
+      }
+      .step {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        width: 22px;
+        height: 22px;
+        flex: 0 0 22px;
+        border-radius: 9999px;
+        background: var(--brand);
+        color: #fff;
+        font-size: 12px;
+        font-weight: 600;
       }
       .card p {
         margin: 0 0 14px;
@@ -123,6 +138,11 @@
         color: var(--text-2);
         background: transparent;
         border: 1px solid var(--border);
+        margin-left: 8px;
+      }
+      button:disabled {
+        opacity: 0.55;
+        cursor: not-allowed;
       }
       pre {
         margin: 0;
@@ -131,9 +151,11 @@
         border-radius: 12px;
         background: var(--bg);
         color: var(--text);
-        font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+        font-family: var(--mono);
         font-size: 12.5px;
         line-height: 1.6;
+        white-space: pre-wrap;
+        word-break: break-all;
       }
       .row {
         display: flex;
@@ -146,6 +168,12 @@
         color: var(--text-3);
         margin-top: 10px;
       }
+      .hint.err {
+        color: var(--brand);
+      }
+      .hint.ok {
+        color: #10b981;
+      }
       ul {
         margin: 8px 0 0;
         padding-left: 20px;
@@ -153,133 +181,347 @@
         font-size: 13.5px;
       }
       li {
-        margin-bottom: 4px;
+        margin-bottom: 5px;
       }
       code {
         padding: 1px 6px;
         border-radius: 5px;
         background: rgba(17, 24, 39, 0.06);
-        font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+        font-family: var(--mono);
         font-size: 12.5px;
       }
       .hide {
         display: none;
+      }
+      /* 工作流清单 */
+      .wf {
+        display: flex;
+        align-items: baseline;
+        gap: 10px;
+        padding: 9px 12px;
+        border: 1px solid var(--border);
+        border-radius: 10px;
+        margin-bottom: 8px;
+        cursor: pointer;
+        background: var(--bg);
+      }
+      .wf:hover {
+        border-color: rgba(232, 93, 117, 0.5);
+      }
+      .wf.on {
+        border-color: var(--brand);
+        background: rgba(232, 93, 117, 0.08);
+      }
+      .wf .nm {
+        font-size: 13.5px;
+        color: var(--text);
+        font-weight: 500;
+      }
+      .wf .sl {
+        font-family: var(--mono);
+        font-size: 12px;
+        color: var(--text-3);
+      }
+      .wf .tag {
+        margin-left: auto;
+        font-size: 11.5px;
+        color: var(--text-3);
+      }
+      .kv {
+        display: grid;
+        grid-template-columns: 128px 1fr;
+        gap: 6px 12px;
+        font-size: 13px;
+        color: var(--text-2);
+      }
+      .kv code {
+        background: var(--bg);
+        word-break: break-all;
       }
     </style>
   </head>
   <body>
     <div class="wrap">
       <span class="eyebrow">扁鹊 · 外部接入面</span>
-      <h1>把工作流嵌进别的程序</h1>
+      <h1>把工作流嵌进你的页面</h1>
       <p class="lead">
-        右下角那个气泡就是挂件本体：一个脚本标签 + 一份样式，零构建。宿主程序里
-        选一条工作流、提一个问题；后续每条消息都在<strong>这次工作流的上下文</strong>里继续追问。
+        右下角那个气泡就是挂件本体：一个 <code>&lt;script&gt;</code> 标签、零构建、无依赖。
+        宿主页面里选一条工作流、提一个问题；后续每条消息都在<strong>这次工作流的上下文</strong>里继续追问
+        （不是重新开会话）。三步接完。
       </p>
 
+      <!-- ① token -->
       <div class="card" id="setup">
-        <h2>接入 token</h2>
+        <h2><span class="step">1</span>填接入 token</h2>
         <p>
-          外部接入面缺省硬关，开启时必须配 token（<code>ext_api.token</code> 或环境变量
-          <code>BQ_EXT_API_TOKEN</code>）。token 只存在这台机器的浏览器里，不外传。
+          向平台管理员索取接入 token（对应服务端 <code>ext_api.token</code>）。
+          token 只存在<strong>你这台机器的浏览器</strong>里（localStorage），不会外传给第三方。
         </p>
         <label for="token">接入 token</label>
         <input id="token" type="text" placeholder="粘贴 ext_api.token" autocomplete="off" />
         <div class="row">
-          <button id="save">保存并打开助手</button>
+          <button id="save">保存并试一下</button>
           <button class="ghost" id="forget" type="button">清除</button>
         </div>
         <div class="hint" id="setup-msg"></div>
       </div>
 
+      <!-- ② 来源登记 -->
       <div class="card">
-        <h2>嵌入片段</h2>
-        <p>贴到宿主程序的页面里即可（脚本从本服务取 ⇒ 默认同源，不需要额外配置 CORS）。</p>
-        <pre id="snippet">&lt;script src="/widget.js" data-token="YOUR_TOKEN"&gt;&lt;/script&gt;</pre>
+        <h2><span class="step">2</span>登记你的站点来源</h2>
+        <p>
+          浏览器同源策略：挂件页面在<strong>你的域名</strong>上，请求要发到扁鹊的服务 ⇒
+          平台侧必须登记你的来源，否则浏览器会拦掉（表现为「能挂上但发不出消息」）。
+          把下面这个来源加到服务端 <code>ext_api.allowed_origins</code>（逗号分隔的列表）。
+        </p>
+        <div class="kv">
+          <span>你的站点来源</span>
+          <code id="origin">—</code>
+          <span>扁鹊挂件基址</span>
+          <code id="apibase">—</code>
+        </div>
+        <div class="hint">
+          提示：挂件与扁鹊<strong>同源部署</strong>时不需要登记（默认就同源）；
+          跨域嵌入才必须登记。登记 <code>*</code> 会把 token 的可达面扩到任意站点，慎用。
+        </div>
+      </div>
+
+      <!-- ③ 工作流 + 片段 -->
+      <div class="card">
+        <h2><span class="step">3</span>选工作流、复制片段</h2>
+        <p>
+          下面是平台上可用的工作流（<code>GET /v1/workflows</code>，需要 token）。
+          点一条即选中它；不选则由使用者在小气泡里现选。
+        </p>
+        <div id="wf-list">
+          <div class="hint">填好 token 后这里会列出可用工作流…</div>
+        </div>
+        <label for="snippet" style="margin-top: 14px">嵌入片段（贴到你的页面 &lt;/body&gt; 前）</label>
+        <pre id="snippet">—</pre>
         <div class="row">
-          <button class="ghost" id="copy" type="button">复制片段</button>
+          <button class="ghost" id="copy" type="button" style="margin-left: 0">复制片段</button>
+          <span class="hint" id="copy-msg" style="margin-top: 0"></span>
         </div>
         <ul>
-          <li><code>data-token</code>：接入 token（也可用 <code>window.BIANQUE_WIDGET_CONFIG</code> 配）。</li>
+          <li><code>data-token</code>：接入 token（也可用 <code>window.BIANQUE_WIDGET_CONFIG</code> 统一配）。</li>
+          <li><code>data-api</code>：扁鹊挂件基址（省略时按脚本自身的地址推导，一般不用填）。</li>
           <li><code>data-workflow</code>：默认选中的工作流 slug。</li>
           <li><code>data-title</code>：面板标题；<code>data-position="left"</code>：贴到左侧。</li>
-          <li>跨源嵌入时，在服务端 <code>ext_api.allowed_origins</code> 登记宿主来源。</li>
+          <li><code>data-greeting</code>：打开面板时的开场白；<code>data-theme="light|dark"</code>：强制主题。</li>
         </ul>
       </div>
 
+      <!-- 程序化接入 -->
       <div class="card">
-        <h2>程序化接入</h2>
+        <h2>程序化接入（不是网页嵌入时）</h2>
         <p>
-          Go 程序用仓内 SDK（零依赖）：<code>sdk/bianque</code>。其他语言直接按 REST 契约
-          调即可（<code>/v1/workflows</code>、<code>/v1/runs</code>、
-          <code>/v1/runs/{id}/questions</code>）。
+          Go 程序用仓内 SDK（零依赖）：<code>sdk/bianque</code>。其他语言直接按 REST 契约调：
+          <code>GET /v1/workflows</code>（列工作流）· <code>POST /v1/runs</code>（启动一次运行）·
+          <code>GET /v1/runs/{id}/events</code>（SSE 事件流）·
+          <code>POST /v1/runs/{id}/questions</code>（同工作流上下文里二次提问）。
         </p>
+        <div class="hint">
+          治理口径：外部接入面以<strong>机器身份</strong>发起（不进配额、不触发目标反问），
+          且<strong>钉在 plan 档</strong>——诊断照跑，改动类动作仍须人在扁鹊控制台里批。
+        </div>
       </div>
     </div>
 
     <script>
       (function () {
         var KEY = "bianque_ext_token";
-        var tokenInput = document.getElementById("token");
-        var setup = document.getElementById("setup");
-        var setupMsg = document.getElementById("setup-msg");
-        var snippet = document.getElementById("snippet");
+
+        // 基址从「本页自身位置」推导 ⇒ 挂件挂在任意路径前缀下都成立
+        // （例：https://host/extapi/ ⇒ 脚本 /extapi/widget.js、API /extapi/v1/...）。
+        var BASE = location.pathname.slice(0, location.pathname.lastIndexOf("/") + 1);
+        var API_BASE = BASE.replace(/\/+$/, "");
+        var SCRIPT_URL = new URL("widget.js", location.href).href;
+
+        var $ = function (id) {
+          return document.getElementById(id);
+        };
+        var tokenInput = $("token");
+        var setup = $("setup");
+        var setupMsg = $("setup-msg");
+        var snippet = $("snippet");
+        var wfList = $("wf-list");
+        var copyMsg = $("copy-msg");
         var mounted = false;
+        var mountedToken = "";
+        var workflows = [];
+        var selected = "";
+
+        $("origin").textContent = location.origin;
+        $("apibase").textContent = location.origin + API_BASE;
 
         function mountWidget(token) {
           if (mounted) {
-            return;
+            return false;
           }
           mounted = true;
+          mountedToken = token;
           var s = document.createElement("script");
-          s.src = "/widget.js";
+          s.src = SCRIPT_URL;
           s.setAttribute("data-token", token);
+          s.setAttribute("data-api", location.origin + API_BASE);
+          if (selected) {
+            s.setAttribute("data-workflow", selected);
+          }
           s.setAttribute("data-title", "扁鹊助手");
           document.body.appendChild(s);
-          setup.classList.add("hide");
           setupMsg.textContent = "";
+          return true;
         }
 
         function renderSnippet(token) {
-          snippet.textContent =
-            '<script src="/widget.js" data-token="' + (token || "YOUR_TOKEN") + '"><\/script>';
+          var t = token || "YOUR_TOKEN";
+          var attrs =
+            'src="' + SCRIPT_URL + '" data-api="' + location.origin + API_BASE + '" data-token="' + t + '"';
+          if (selected) {
+            attrs += ' data-workflow="' + selected + '"';
+          }
+          // ⚠️ 闭合的 script 标签必须写成「<\/script>」：**字面量会提前闭合 HTML 的 script 块**
+          // ⇒ 浏览器把 JS 截断 ⇒ 整页脚本语法错误（表现为「页面看着正常、点啥都没反应」）。
+          // 这是 script 标签内嵌字符串的经典坑，仓库里有守卫钉住（TestDemoInlineScriptParseable）。
+          snippet.textContent = "<script " + attrs + "><\/script>";
+        }
+
+        function renderWorkflows() {
+          if (!workflows.length) {
+            wfList.innerHTML = '<div class="hint">这条 token 下没有可用工作流（服务端要先把工作流启用）。</div>';
+            return;
+          }
+          wfList.innerHTML = "";
+          workflows.forEach(function (w) {
+            var row = document.createElement("div");
+            row.className = "wf" + (w.slug === selected ? " on" : "");
+            var nm = document.createElement("span");
+            nm.className = "nm";
+            nm.textContent = w.name || w.slug;
+            var sl = document.createElement("span");
+            sl.className = "sl";
+            sl.textContent = w.slug;
+            var tag = document.createElement("span");
+            tag.className = "tag";
+            tag.textContent = w.enabled === false ? "已停用" : w.source === "pack" ? "包内置" : "自定义";
+            row.appendChild(nm);
+            row.appendChild(sl);
+            row.appendChild(tag);
+            row.addEventListener("click", function () {
+              selected = w.slug;
+              renderWorkflows();
+              renderSnippet(tokenInput.value.trim());
+            });
+            wfList.appendChild(row);
+          });
+        }
+
+        // 读工作流清单；成功返回 true（并在清单可读时挂载挂件）。
+        //
+        // ⭐ **顺序很关键**：先确认 token 有效（清单能读出来），**再挂载挂件**。
+        // 反过来（先挂载后校验）的失效形态：token 错了 ⇒ 挂件照挂、面板里报「工作流读取
+        // 失败（HTTP 401）」，而**接入 token 的卡片已经被藏起来了** ⇒ 用户看不到错在哪、
+        // 也改不了 token（挂件在挂载时就把 token 固定住了）⇒ 只能刷新页面重来。
+        function loadWorkflows(token) {
+          wfList.innerHTML = '<div class="hint">正在读取工作流清单…</div>';
+          return fetch(API_BASE + "/v1/workflows", {
+            headers: { Accept: "application/json", Authorization: "Bearer " + token },
+          })
+            .then(function (r) {
+              if (!r.ok) {
+                throw new Error("HTTP " + r.status);
+              }
+              return r.json();
+            })
+            .then(function (data) {
+              workflows = (data && data.workflows) || [];
+              renderWorkflows();
+              if (!mounted) {
+                mountWidget(token);
+              }
+              setup.classList.add("hide");
+              setupMsg.textContent = "";
+              setupMsg.className = "hint";
+              return true;
+            })
+            .catch(function (e) {
+              wfList.innerHTML =
+                '<div class="hint err">读取工作流清单失败（' + e.message +
+                "）——token 不对、服务端未开，或该 token 下没有可见工作流。</div>";
+              setupMsg.textContent = "token 未通过校验：请核对后重试（挂件未挂载）。";
+              setupMsg.className = "hint err";
+              return false;
+            });
         }
 
         var saved = localStorage.getItem(KEY) || "";
         tokenInput.value = saved;
+        // ⭐ 深链预选：控制台「工作流 → 嵌入 → 试一试」会带 ?workflow=<slug> 过来
+        // ⇒ 接入方打开演示页就直接看到**那一条**工作流被选中、片段里也带着它。
+        var preset = new URLSearchParams(location.search).get("workflow") || "";
+        if (preset) {
+          selected = preset;
+        }
         renderSnippet(saved);
 
-        document.getElementById("save").addEventListener("click", function () {
+        $("save").addEventListener("click", function () {
           var v = tokenInput.value.trim();
           if (!v) {
             setupMsg.textContent = "请先粘贴 token。";
+            setupMsg.className = "hint err";
+            return;
+          }
+          // 已挂载且 token 变了 ⇒ 挂件在挂载时固定了 token，只能刷新页面重挂
+          // （否则用户会看到「token 换了但挂件还在用旧的」⇒ 又是一个静默半残）。
+          if (mounted && v !== mountedToken) {
+            localStorage.setItem(KEY, v);
+            setupMsg.textContent = "token 已更新，正在刷新页面让挂件重新挂载…";
+            setupMsg.className = "hint ok";
+            setTimeout(function () {
+              location.reload();
+            }, 700);
             return;
           }
           localStorage.setItem(KEY, v);
           renderSnippet(v);
-          mountWidget(v);
+          loadWorkflows(v);
         });
 
-        document.getElementById("forget").addEventListener("click", function () {
+        $("forget").addEventListener("click", function () {
           localStorage.removeItem(KEY);
           tokenInput.value = "";
+          selected = "";
+          workflows = [];
           renderSnippet("");
+          renderWorkflows();
           setupMsg.textContent = "已清除本机保存的 token（挂件需刷新页面后重新配置）。";
+          setupMsg.className = "hint";
         });
 
-        document.getElementById("copy").addEventListener("click", function () {
+        $("copy").addEventListener("click", function () {
           var text = snippet.textContent;
+          function done(ok) {
+            copyMsg.textContent = ok ? "已复制" : "复制失败，请手动选中";
+            copyMsg.className = ok ? "hint ok" : "hint err";
+            setTimeout(function () {
+              copyMsg.textContent = "";
+            }, 1800);
+          }
           if (navigator.clipboard) {
             navigator.clipboard.writeText(text).then(function () {
-              document.getElementById("copy").textContent = "已复制";
-              setTimeout(function () {
-                document.getElementById("copy").textContent = "复制片段";
-              }, 1500);
+              done(true);
+            }, function () {
+              done(false);
             });
+          } else {
+            done(false);
           }
         });
 
         if (saved) {
-          mountWidget(saved);
+          // ⭐ 只调 loadWorkflows（**它在校验通过后才挂载挂件**）⇒ token 过期时不挂半残的挂件，
+          // 而是保留配置卡 + 明确错误，让人换 token（挂件挂载时 token 就固定了）。
+          loadWorkflows(saved);
         }
       })();
     </script>

@@ -114,7 +114,7 @@ type decisionFaceAdapter struct {
 // 实现约定（上游 DecisionFace 接口）：
 //   - Route 必须是候选集里的某个名字（不在表内由调用方拒）；
 //   - Confidence 是**校准置信度**（0-1，越大越确信）；
-//   - contract.Slots 只含本仓配置过的槽位名（其余一律丢弃）。
+//   - Slots 只含本仓配置过的槽位名（其余一律丢弃）。
 func (a *decisionFaceAdapter) Classify(ctx context.Context, state string,
 	routes []agentkitrouter.Route, slots []agentkitrouter.SlotSpec) (agentkitrouter.Decision, error) {
 	if a == nil || a.client == nil {
@@ -288,16 +288,16 @@ func (r *IntentRouter) decisionFaceNow() *decisionFace { return r.decFace.Load()
 // 回落条件（任一命中即回落 LLM 面，**决策面不得阻断主链**）：端点失败/超时、
 // 路由题缺失或不在候选集、路由题置信度低于门槛、影子模式。
 func (r *IntentRouter) classifyDecisionFace(ctx context.Context, input, lower string,
-	en func(string) bool, kwSlots contract.Slots, trace *[]contract.TraceNode) (contract.Decision, bool) {
+	en func(string) bool, kwSlots Slots, trace *[]TraceNode) (Decision, bool) {
 	face := r.decisionFaceNow()
 	if face == nil {
-		return contract.Decision{}, false
+		return Decision{}, false
 	}
 	routes, byPath := buildRoutes(r.table, en)
 	if len(routes) == 0 {
-		*trace = append(*trace, contract.TraceNode{Layer: "decision", Label: "决策面",
+		*trace = append(*trace, TraceNode{Layer: "decision", Label: "决策面",
 			Detail: "无候选路由（路由表为空），不调用"})
-		return contract.Decision{}, false
+		return Decision{}, false
 	}
 	start := time.Now()
 	dctx, cancel := context.WithTimeout(ctx, face.timeout)
@@ -310,27 +310,27 @@ func (r *IntentRouter) classifyDecisionFace(ctx context.Context, input, lower st
 			detail = fmt.Sprintf("决策模型超时（%s），回落 LLM 面", face.timeout)
 		}
 		metrics.ObserveDecision("error", elapsed.Seconds())
-		*trace = append(*trace, contract.TraceNode{Layer: "decision", Label: "决策面", Detail: detail})
-		return contract.Decision{}, false
+		*trace = append(*trace, TraceNode{Layer: "decision", Label: "决策面", Detail: detail})
+		return Decision{}, false
 	}
 	if res.Route == "" {
 		metrics.ObserveDecision("low", elapsed.Seconds())
-		*trace = append(*trace, contract.TraceNode{Layer: "decision", Label: "决策面",
+		*trace = append(*trace, TraceNode{Layer: "decision", Label: "决策面",
 			Detail: "路由题未答，回落 LLM 面"})
-		return contract.Decision{}, false
+		return Decision{}, false
 	}
 	if res.Confidence < face.minConf {
 		metrics.ObserveDecision("low", elapsed.Seconds())
-		*trace = append(*trace, contract.TraceNode{Layer: "decision", Label: "决策面",
+		*trace = append(*trace, TraceNode{Layer: "decision", Label: "决策面",
 			Detail: fmt.Sprintf("路由题置信度不足（%.2f < 门槛 %.2f），回落 LLM 面", res.Confidence, face.minConf)})
-		return contract.Decision{}, false
+		return Decision{}, false
 	}
 	target, known := byPath[res.Route]
 	if !known {
 		metrics.ObserveDecision("low", elapsed.Seconds())
-		*trace = append(*trace, contract.TraceNode{Layer: "decision", Label: "决策面",
+		*trace = append(*trace, TraceNode{Layer: "decision", Label: "决策面",
 			Detail: "路由名「" + res.Route + "」不在候选集，回落 LLM 面"})
-		return contract.Decision{}, false
+		return Decision{}, false
 	}
 	// 槽位：决策面给的值（已按置信度门槛过滤）+ 词表槽位（治本，恒优先）。
 	decSlots := kwSlots
@@ -339,7 +339,7 @@ func (r *IntentRouter) classifyDecisionFace(ctx context.Context, input, lower st
 			continue
 		}
 		if decSlots == nil {
-			decSlots = contract.Slots{}
+			decSlots = Slots{}
 		}
 		// 值形态校验复用 LLM 面的解析器（同一套枚举口径），但**来源标 decision**
 		// ——「谁填的」是复盘的第一维度，标错来源等于把决策面的判定记到 LLM 头上。
@@ -368,10 +368,10 @@ func (r *IntentRouter) classifyDecisionFace(ctx context.Context, input, lower st
 	}
 	if face.shadow {
 		metrics.ObserveDecision("shadow", elapsed.Seconds())
-		*trace = append(*trace, contract.TraceNode{Layer: "decision",
+		*trace = append(*trace, TraceNode{Layer: "decision",
 			Label: "决策面 → " + res.Route, Hit: true, Target: target.slug,
 			Detail: fmt.Sprintf("影子模式（只记不采）：决策 conf=%.2f → %s（%s）", res.Confidence, res.Route, target.slug)})
-		return contract.Decision{}, false
+		return Decision{}, false
 	}
 	metrics.ObserveDecision("hit", elapsed.Seconds())
 	// 仲裁：与 LLM 面同一套词表仲裁纪律（高优先级词表命中可翻案）。
@@ -379,7 +379,7 @@ func (r *IntentRouter) classifyDecisionFace(ctx context.Context, input, lower st
 		res.Confidence, "决策模型判定", false, decSlots, kwSlots); arbitrated {
 		return d, true
 	}
-	return contract.Decision{Priority: target.priority, Target: target.slug, WantPlan: decSlots.PlanTrue(),
+	return Decision{Priority: target.priority, Target: target.slug, WantPlan: decSlots.PlanTrue(),
 		Slots:  decSlots,
 		Reason: fmt.Sprintf("决策模型分类 conf=%.2f %s", res.Confidence, res.Route),
 		Source: "decision", Trace: *trace}, true

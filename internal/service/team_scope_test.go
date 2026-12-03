@@ -6,27 +6,23 @@ package service
 
 import (
 	"context"
+	"git.enjoye.top/enjoydream/bianque/internal/credentials"
+	"git.enjoye.top/enjoydream/bianque/internal/service/credential"
+	identity "git.enjoye.top/enjoydream/bianque/internal/service/identity"
+	session "git.enjoye.top/enjoydream/bianque/internal/service/session"
+	"github.com/glebarez/sqlite"
+	"gorm.io/gorm"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/glebarez/sqlite"
-	"gorm.io/gorm"
-
-	"git.enjoye.top/enjoydream/bianque/internal/credentials"
-	"git.enjoye.top/enjoydream/bianque/internal/service/credential"
-	identity "git.enjoye.top/enjoydream/bianque/internal/service/identity"
-	session "git.enjoye.top/enjoydream/bianque/internal/service/session"
-
-	"github.com/yi-nology/agent-harness/eventbus"
-
 	bianqueauth "git.enjoye.top/enjoydream/bianque/internal/auth"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler"
-	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
 	"git.enjoye.top/enjoydream/bianque/internal/service/servicetest"
+	"github.com/yi-nology/goagent-kernel/eventbus"
 )
 
 func TestTeamLifecycle(t *testing.T) {
@@ -34,7 +30,7 @@ func TestTeamLifecycle(t *testing.T) {
 	if err := db.AutoMigrate(&model.Team{}, &model.TeamMember{}, &model.User{}, &model.Session{}); err != nil {
 		t.Fatal(err)
 	}
-	svc := identity.NewTeamSvc(db)
+	svc := NewTeamSvc(db)
 	ctx := context.Background()
 	for _, u := range []string{"alice", "bob"} {
 		if err := servicetest.CreateLocalUser(ctx, db, u); err != nil {
@@ -82,7 +78,7 @@ func TestSessionTeamScope(t *testing.T) {
 	if err := db.AutoMigrate(&model.Team{}, &model.TeamMember{}, &model.User{}); err != nil {
 		t.Fatal(err)
 	}
-	teams := identity.NewTeamSvc(db)
+	teams := NewTeamSvc(db)
 	sessions := newIsoSvcOn(t, db, true, nil)
 	sessions.SetTeams(teams)
 	ctx := context.Background()
@@ -153,7 +149,7 @@ func TestCredentialScopeFilter(t *testing.T) {
 	if err := db.AutoMigrate(&model.Team{}, &model.TeamMember{}, &model.User{}); err != nil {
 		t.Fatal(err)
 	}
-	teams := identity.NewTeamSvc(db)
+	teams := NewTeamSvc(db)
 	svc.SetTeams(teams)
 	ctx := context.Background()
 	operator := "boss"
@@ -217,7 +213,7 @@ func TestTeamOwnerRole(t *testing.T) {
 	if err := db.AutoMigrate(&model.Team{}, &model.TeamMember{}, &model.User{}); err != nil {
 		t.Fatal(err)
 	}
-	svc := identity.NewTeamSvc(db)
+	svc := NewTeamSvc(db)
 	ctx := context.Background()
 	for _, u := range []string{"boss2", "carol2", "dave2"} {
 		if err := servicetest.CreateLocalUser(ctx, db, u); err != nil {
@@ -267,7 +263,7 @@ func TestSyncUserGroups(t *testing.T) {
 	if err := db.AutoMigrate(&model.Team{}, &model.TeamMember{}, &model.User{}); err != nil {
 		t.Fatal(err)
 	}
-	svc := identity.NewTeamSvc(db)
+	svc := NewTeamSvc(db)
 	ctx := context.Background()
 	for _, u := range []string{"oidc-u1", "oidc-u2"} {
 		if err := servicetest.CreateLocalUser(ctx, db, u); err != nil {
@@ -316,7 +312,7 @@ func TestTransferOwnership(t *testing.T) {
 	if err := db.AutoMigrate(&model.Team{}, &model.TeamMember{}, &model.User{}, &model.Session{}); err != nil {
 		t.Fatal(err)
 	}
-	svc := identity.NewTeamSvc(db)
+	svc := NewTeamSvc(db)
 	ctx := context.Background()
 	for _, u := range []string{"tboss", "tnew"} {
 		if err := servicetest.CreateLocalUser(ctx, db, u); err != nil {
@@ -370,10 +366,10 @@ func TestTeamSessionQuota(t *testing.T) {
 	if err := db.AutoMigrate(&model.Team{}, &model.TeamMember{}, &model.User{}, &model.Session{}); err != nil {
 		t.Fatal(err)
 	}
-	svc := session.NewSessionSvc(db, scheduler.New(contract.Deps{DB: db, Bus: eventbus.New()}), nil)
-	svc.SetTeams(identity.NewTeamSvc(db))
+	svc := session.NewSessionSvc(db, scheduler.New(scheduler.Deps{DB: db, Bus: eventbus.New()}), nil)
+	svc.SetTeams(NewTeamSvc(db))
 	svc.SetTeamSessionQuota(2)
-	teams := identity.NewTeamSvc(db)
+	teams := NewTeamSvc(db)
 	ctx := context.Background()
 	if _, err := teams.Create(ctx, "team-q", "配额组", "qb"); err != nil {
 		t.Fatal(err)
@@ -437,7 +433,7 @@ func TestCredentialUsageAllowed(t *testing.T) {
 		{"user 机器会话拒", "user", "", "alice", "", "automation:3", false},
 	}
 	for _, c := range cases {
-		if got := credential.CredentialUsageAllowed(c.scope, c.credTeam, c.credCreator, c.sessionTeam, c.sessionCreator); got != c.want {
+		if got := CredentialUsageAllowed(c.scope, c.credTeam, c.credCreator, c.sessionTeam, c.sessionCreator); got != c.want {
 			t.Fatalf("%s: got %v want %v", c.name, got, c.want)
 		}
 	}
@@ -451,7 +447,7 @@ func TestCredentialScopeTeamWriteGate(t *testing.T) {
 	if err := db.AutoMigrate(&model.Team{}, &model.TeamMember{}, &model.User{}); err != nil {
 		t.Fatal(err)
 	}
-	teams := identity.NewTeamSvc(db)
+	teams := NewTeamSvc(db)
 	svc.SetTeams(teams)
 	ctx := context.Background()
 	for _, u := range []string{"boss", "alice", "bob"} {
@@ -500,7 +496,7 @@ func TestTeamInstructionUpdate(t *testing.T) {
 	if err := db.AutoMigrate(&model.Team{}, &model.TeamMember{}, &model.User{}); err != nil {
 		t.Fatal(err)
 	}
-	teams := identity.NewTeamSvc(db)
+	teams := NewTeamSvc(db)
 	ctx := context.Background()
 	if _, err := teams.Create(ctx, "team-i", "人设组", "boss"); err != nil {
 		t.Fatal(err)
@@ -534,7 +530,7 @@ func TestTeamMemberRoleAdmin(t *testing.T) {
 	if err := db.AutoMigrate(&model.Team{}, &model.TeamMember{}, &model.User{}); err != nil {
 		t.Fatal(err)
 	}
-	teams := identity.NewTeamSvc(db)
+	teams := NewTeamSvc(db)
 	ctx := context.Background()
 	if _, err := teams.Create(ctx, "team-r", "角色组", "boss"); err != nil {
 		t.Fatal(err)
@@ -580,7 +576,7 @@ func TestOIDCTeamSyncPrune(t *testing.T) {
 	if err := db.AutoMigrate(&model.Team{}, &model.TeamMember{}, &model.User{}); err != nil {
 		t.Fatal(err)
 	}
-	teams := identity.NewTeamSvc(db)
+	teams := NewTeamSvc(db)
 	ctx := context.Background()
 	for _, u := range []string{"carol"} {
 		if err := servicetest.CreateLocalUser(ctx, db, u); err != nil {
@@ -610,7 +606,7 @@ func TestOIDCTeamSyncPrune(t *testing.T) {
 	}
 }
 
-// TestCreatorMemberRowLifecycle 创建者成员行收口（批次二百四十六，215 实弹边角）：
+// TestCreatorMemberRowLifecycle 创建者成员行收口（批次二百四十六，生产实弹边角）：
 // AddMember 对创建者前置拒绝（不再产生死行）；历史死行（fixture 直插）RemoveMember
 // 可移——团队从此可清空可删；owner 行仍不可移。
 func TestCreatorMemberRowLifecycle(t *testing.T) {
@@ -618,7 +614,7 @@ func TestCreatorMemberRowLifecycle(t *testing.T) {
 	if err := db.AutoMigrate(&model.Team{}, &model.TeamMember{}, &model.User{}); err != nil {
 		t.Fatal(err)
 	}
-	teams := identity.NewTeamSvc(db)
+	teams := NewTeamSvc(db)
 	ctx := context.Background()
 	for _, u := range []string{"boss", "alice"} {
 		if err := servicetest.CreateLocalUser(ctx, db, u); err != nil {
@@ -665,7 +661,7 @@ func TestMySlugsUnion(t *testing.T) {
 	if err := db.AutoMigrate(&model.Team{}, &model.TeamMember{}, &model.User{}); err != nil {
 		t.Fatal(err)
 	}
-	teams := identity.NewTeamSvc(db)
+	teams := NewTeamSvc(db)
 	ctx := context.Background()
 	for _, u := range []string{"founder", "alice"} {
 		if err := servicetest.CreateLocalUser(ctx, db, u); err != nil {
@@ -699,7 +695,7 @@ func TestCredentialTeamScopeOwnerWrite(t *testing.T) {
 	if err := db.AutoMigrate(&model.Team{}, &model.TeamMember{}, &model.User{}); err != nil {
 		t.Fatal(err)
 	}
-	teams := identity.NewTeamSvc(db)
+	teams := NewTeamSvc(db)
 	svc.SetTeams(teams)
 	ctx := context.Background()
 	for _, u := range []string{"founder2"} {
@@ -727,7 +723,7 @@ func TestTeamAddMemberRole(t *testing.T) {
 	if err := db.AutoMigrate(&model.Team{}, &model.TeamMember{}, &model.User{}); err != nil {
 		t.Fatal(err)
 	}
-	teams := identity.NewTeamSvc(db)
+	teams := NewTeamSvc(db)
 	ctx := context.Background()
 	for _, u := range []string{"boss", "alice", "bob"} {
 		if err := servicetest.CreateLocalUser(ctx, db, u); err != nil {
@@ -763,7 +759,7 @@ func TestUserListForPicker(t *testing.T) {
 	if err := db.AutoMigrate(&model.User{}); err != nil {
 		t.Fatal(err)
 	}
-	svc := identity.NewUserSvc(db, 0)
+	svc := NewUserSvc(db, 0)
 	ctx := context.Background()
 	disabled := time.Now()
 	for _, u := range []model.User{
@@ -790,7 +786,7 @@ func adminViewerOf() identity.Viewer {
 
 func newIsoSvcOn(t *testing.T, db *gorm.DB, isolation bool, quota func(identity.Viewer) error) *session.SessionSvc {
 	t.Helper()
-	s := session.NewSessionSvc(db, scheduler.New(contract.Deps{DB: db, Bus: eventbus.New()}), nil)
+	s := session.NewSessionSvc(db, scheduler.New(scheduler.Deps{DB: db, Bus: eventbus.New()}), nil)
 	s.SetIsolation(isolation)
 	if quota != nil {
 		s.SetQuotaGate(quota)

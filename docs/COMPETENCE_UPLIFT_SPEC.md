@@ -140,7 +140,8 @@ attachments:
   op ∈ eq|ne|contains|exists|regex）/template（`{{path}}` 占位 + `_raw`/`_source`）/
   signature_required/rate_per_min/enabled。
 - 管道：鉴权（Bearer/X-Webhook-Token 恒时比较；signature_required 强制 HMAC-SHA256
-  `X-Bianque-Signature: sha256=<hex>` 不收裸 token）→ 限频（每源 1min 滑动窗口，
+  `X-Webhook-Signature: sha256=<hex>` 不收裸 token；批次五百七十六起 canonical 头名随
+  eventsrc 单源，旧头 `X-Bianque-Signature` 继续兼容）→ 限频（每源 1min 滑动窗口，
   超窗 429；内存态，cluster 按副本计）→ 过滤（全部命中才触发；不命中=送达但动作
   200+accepted:false）→ 模板（确定性占位替换，空模板回退载荷原文）→ 建会话
   （机器身份 `webhook:<name>`，creator=零目标反问/不受审批分离钳制；链入口与

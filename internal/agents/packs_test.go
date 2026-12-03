@@ -189,11 +189,12 @@ func TestLoadExpertsSeedReal(t *testing.T) {
 		t.Fatalf("seed 加载失败: %v", err)
 	}
 	reg, tbl, metas := out.Reg, out.Table, out.Metas
-	if len(reg.Slugs()) != 33 {
-		t.Fatalf("seed slug 数应为 33（17 领域专家 + 6 平台 def 含 workflow/healthcheck[2026-09-14 A6]、workflow/verdict-judge[2026-09-15 结论合议]、platform/monitoring[2026-09-15 A5] + specialists/k8s-health[2026-09-24 k8s-pack 源归位] + workflow/host-quick-audit[2026-09-30 cc60fed hub 单源批 seed-sync 带入，断言漏更补账] + imports/starter-analyst 与 workflow/starter-chain 链顶[2026-10-04 批次一百二十七 chain-starter 0.1.1 seed-sync 带入] + platform/generalist[2026-10-06 批次一百八十三 双轨对话决策·通用顾问] + platform/explore[2026-10-06 批次一百九十二 R4/B2 勘探子任务] + imports/argus-review-analyst[2026-10-07 批次二百零二 argus-review 0.2.0 归化 analyst 入 seed] + imports/zentao-pm-analyst[2026-10-07 批次二百一十六 zentao-mini 0.1.0 seed-sync 带入] + imports/om-gitlab-ci-analyst[2026-10-08 批次二百二十六追加二 om-gitlab-ci 0.1.4 seed-sync 带入，hub 第三域快照补齐] + imports/kylin-insight-analyst[2026-10-12 批次三百二十九 kylin-insight 0.1.1 seed-sync 带入，内 hub 第四域]）: %d", len(reg.Slugs()))
+	if len(reg.Slugs()) != 46 {
+		t.Fatalf("seed slug 数应为 46（33 见前史 + 批六百四十三基础包内嵌：db-ops/docker-ops/mw-ops/nginx-ops/obs-ops/k8s-ops/cicd-ops/web-ops 八包 seed-sync 带入=10 个 imports/* 分析师（docker/cache/mq/pipeline/obs/k8s-workload/web-inspector/nginx/pg/mysql）+ 4 条例检链链顶 workflow/*（db/mw/obs/k8s 例检）[2026-11-21 用户令基础插件 hub→本地，hub 侧同批删除] − 批六百六十一 obs-insight 包退役删除 1 个 imports/obs-insight-analyst [2026-11-23 用户令删除，seed 目录同批摘除]）: %d", len(reg.Slugs()))
 	}
-	if _, ok := reg.Get("imports/kylin-insight-analyst"); !ok {
-		t.Fatal("imports/kylin-insight-analyst 未登记（kylin-insight seed-sync）")
+	// 批六百六十一：obs-insight 包退役删除（用户令）——原「未登记即红」翻转为钉「不得回潮」。
+	if _, ok := reg.Get("imports/obs-insight-analyst"); ok {
+		t.Fatal("imports/obs-insight-analyst 不应登记（obs-insight 包已退役删除，批六百六十一）")
 	}
 	if _, ok := reg.Get("imports/om-gitlab-ci-analyst"); !ok {
 		t.Fatal("imports/om-gitlab-ci-analyst 未登记（om-gitlab-ci seed-sync）")

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # run-diag-docker.sh — 「扁鹊」诊断链路在真实 Linux 容器主机上的端到端实测。
 #
-# 目标：补上「真实主机上的诊断实测」这块证据（此前只有 mock 断言 + 一台 215 真机）。
+# 目标：补上「真实主机上的诊断实测」这块证据（此前只有 mock 断言 + 一台生产真机）。
 # 做法：起一个装了 openssh-server 的 Linux 容器当被诊断主机，注入真实故障，
 #       起平台（mock 模式，不花 LLM 额度），走完整链路：
 #       建 SSH 凭证 → 建诊断链（只读采集 + 人工闸门）→ 触发 → 审批 → 取证 → 清理。
@@ -103,7 +103,7 @@ if [ "$SKIP_BUILD" = "1" ] && [ -x "$SB/bin/bianque-tools" ] && [ -x "$SB/bin/bi
   info "BQ_DIAG_SKIP_BUILD=1：复用沙盘已有二进制"
 else
   CGO_ENABLED=0 go build -ldflags "-s -w" -o "$SB/bin/bianque-tools" ./tools/cmd/bianque-tools
-  CGO_ENABLED=0 go build -o "$SB/bin/bianque" .
+  CGO_ENABLED=0 go build -o "$SB/bin/bianque" ./cmd/bianque
   info "构建完成：$SB/bin/bianque-tools, $SB/bin/bianque"
 fi
 # 平台自检：工具面必须认得 ask-ops

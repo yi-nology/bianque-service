@@ -10,10 +10,8 @@ import (
 	"github.com/glebarez/sqlite"
 	"gorm.io/gorm"
 
-	"github.com/yi-nology/agent-harness/eventbus"
-
-	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
+	"github.com/yi-nology/goagent-kernel/eventbus"
 )
 
 func fallbackDB(t *testing.T) *gorm.DB {
@@ -24,7 +22,7 @@ func fallbackDB(t *testing.T) *gorm.DB {
 	}
 	sqlDB, _ := db.DB()
 	sqlDB.SetMaxOpenConns(1)
-	if err := db.AutoMigrate(&model.Session{}, &model.Event{}); err != nil {
+	if err := db.AutoMigrate(&model.Session{}, &model.FinalizeOutbox{}, &model.Event{}); err != nil {
 		t.Fatal(err)
 	}
 	return db
@@ -34,7 +32,7 @@ func TestCheckModelProfileFallback(t *testing.T) {
 	db := fallbackDB(t)
 
 	// 悬空：warn 事件 + payload 含档案名与缺省链名。
-	s := New(contract.Deps{DB: db, Bus: eventbus.New(), ModelProbe: func(p string) (bool, string) {
+	s := New(Deps{DB: db, Bus: eventbus.New(), ModelProbe: func(p string) (bool, string) {
 		return false, "default-m"
 	}})
 	s.Adjudicator().CheckModelProfileFallback(&model.Session{SessionID: "mf1", CaseID: "c1", ModelProfile: "gold"})
@@ -48,7 +46,7 @@ func TestCheckModelProfileFallback(t *testing.T) {
 	}
 
 	// 在册：零事件快路径。
-	s2 := New(contract.Deps{DB: db, Bus: eventbus.New(), ModelProbe: func(p string) (bool, string) { return true, "" }})
+	s2 := New(Deps{DB: db, Bus: eventbus.New(), ModelProbe: func(p string) (bool, string) { return true, "" }})
 	s2.Adjudicator().CheckModelProfileFallback(&model.Session{SessionID: "mf2", CaseID: "c1", ModelProfile: "gold"})
 	var n int64
 	db.Model(&model.Event{}).Where("session_id = ?", "mf2").Count(&n)
@@ -57,7 +55,7 @@ func TestCheckModelProfileFallback(t *testing.T) {
 	}
 
 	// 未选模/probe 未接线：静默不炸。
-	s3 := New(contract.Deps{DB: db, Bus: eventbus.New()})
+	s3 := New(Deps{DB: db, Bus: eventbus.New()})
 	s3.Adjudicator().CheckModelProfileFallback(&model.Session{SessionID: "mf3", ModelProfile: "gold"})
 	s3.Adjudicator().CheckModelProfileFallback(&model.Session{SessionID: "mf3"})
 	db.Model(&model.Event{}).Where("session_id = ?", "mf3").Count(&n)

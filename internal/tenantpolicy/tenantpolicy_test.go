@@ -139,16 +139,6 @@ func TestQuoteIdentEscapesQuotes(t *testing.T) {
 	}
 }
 
-// 契约：ShapeFor 未登记返回 false（注册表与真实 schema 的差异由 status 暴露）。
-func TestShapeForUnknownTable(t *testing.T) {
-	if _, ok := ShapeFor("bq_not_registered"); ok {
-		t.Fatal("未登记表不应命中形状")
-	}
-	if s, ok := ShapeFor("bq_session"); !ok || s != ShapeSession {
-		t.Fatalf("bq_session 形状不对: %v %v", s, ok)
-	}
-}
-
 // 契约：形状的可读名稳定（CLI 报告与门禁报错靠它定位；改名会打断历史排查）。
 func TestShapeStringIsStable(t *testing.T) {
 	want := map[Shape]string{
@@ -206,5 +196,16 @@ func TestTablesAndPolicyNames(t *testing.T) {
 	}
 	if PolicyNameDelete("bq_session") != "bq_session_tenant_delete_open" {
 		t.Fatalf("DELETE 策略名不对: %s", PolicyNameDelete("bq_session"))
+	}
+}
+
+// 契约：admin-only 形状只放管理员，不得泄漏给普通身份（M3-A 执行机器首住户）。
+func TestAdminOnlyShapeGatesOnAdmin(t *testing.T) {
+	expr, err := UsingExpr("bq_runner", ShapeAdminOnly)
+	if err != nil {
+		t.Fatalf("渲染失败: %v", err)
+	}
+	if !strings.Contains(expr, sqlAdmin) || strings.Contains(expr, sqlUser) {
+		t.Fatalf("admin-only 表达式应只引用 admin GUC，实得 %q", expr)
 	}
 }

@@ -11,14 +11,13 @@
 package configref
 
 import (
-	"cmp"
 	"fmt"
 	"go/ast"
 	"go/parser"
 	"go/token"
 	"os"
 	"path/filepath"
-	"slices"
+	"sort"
 	"strings"
 )
 
@@ -281,7 +280,7 @@ func Render(confDir string) (string, error) {
 		return "", fmt.Errorf("conf 包里找不到 Config 结构体")
 	}
 	entries := expand(root, "", types, map[string]bool{})
-	slices.SortFunc(entries, func(a, b entry) int { return cmp.Compare(a.path, b.path) })
+	sort.Slice(entries, func(i, j int) bool { return entries[i].path < entries[j].path })
 
 	var b strings.Builder
 	b.WriteString("# 配置参考（自动生成，勿手改）\n\n")
@@ -305,7 +304,7 @@ func Render(confDir string) (string, error) {
 		}
 		groups[sec] = append(groups[sec], e)
 	}
-	slices.Sort(order)
+	sort.Strings(order)
 	for _, sec := range order {
 		b.WriteString("## " + sec + "\n\n")
 		b.WriteString("| 键 | 类型 | 说明 |\n|---|---|---|\n")

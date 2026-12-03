@@ -1,0 +1,119 @@
+{{- if .Values.frontend.enabled }}
+# 前端站点配置（批次六百一十三）：静态面 + /api 反代。后端上游用 release fullname
+# 渲染（任意 release 名正确）；resolver 走集群 DNS，上游换 IP 不需重建前端。
+#
+# 整文件覆盖 /usr/local/openresty/nginx/conf/nginx.conf（麒麟 openresty 镜像标准路径；
+# 该镜像无 conf.d include 体系）⇒ 本文件必须是完整 nginx.conf（events+http+server）。
+# 静态 root 固定 /usr/local/openresty/nginx/html（dist 经 hostPath 挂到此处，见 deployment）。
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "bianque.fullname" . }}-web
+  labels:
+    {{- include "bianque.labels" . | nindent 4 }}
+data:
+  nginx.conf: |
+    worker_processes auto;
+    error_log /dev/stderr warn;
+    pid /tmp/nginx.pid;
+
+    events {
+      worker_connections 1024;
+    }
+
+    http {
+      include       /usr/local/openresty/nginx/conf/mime.types;
+      default_type  application/octet-stream;
+      access_log /dev/stdout;
+      sendfile on;
+      keepalive_timeout 65;
+      # 运行期解析上游 Service 名（nginx 对 proxy_pass 域名的标准要求）。
+      # 值来自 values.frontend.dnsResolver；缺省集群 DNS 服务名（pod 内 getaddrinfo 可解）。
+      resolver {{ .Values.frontend.dnsResolver | default "kube-dns.kube-system.svc.cluster.local" }} valid=10s ipv6=off;
+      client_body_temp_path /tmp/client_body;
+      proxy_temp_path /tmp/proxy;
+      fastcgi_temp_path /tmp/fastcgi;
+      uwsgi_temp_path /tmp/uwsgi;
+      scgi_temp_path /tmp/scgi;
+
+      server {
+        listen 8080;
+        server_name _;
+
+        # 前端自身探针（不依赖后端）
+        location = /healthz-front {
+          access_log off;
+          add_header Content-Type text/plain;
+          return 200 'ok';
+        }
+
+        # API 反代：SSE（/sessions/:id/events）必须关缓冲，否则事件流被攒批
+        location /api/ {
+          set $bq_upstream "{{ include "bianque.fullname" . }}.{{ .Release.Namespace }}.svc.cluster.local";
+          proxy_pass http://$bq_upstream:{{ .Values.service.port }}$request_uri;
+          proxy_http_version 1.1;
+          proxy_set_header Host $host;
+          proxy_set_header X-Real-IP $remote_addr;
+          proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+          proxy_set_header X-Forwarded-Proto $scheme;
+          proxy_set_header Connection "";
+          proxy_buffering off;
+          proxy_cache off;
+          proxy_read_timeout 3600s;
+          proxy_send_timeout 3600s;
+          client_max_body_size 64m;
+        }
+
+        # 诊断/探针同源直达后端
+        location ~ ^/(buildVersion|healthz|readyz|health)$ {
+          set $bq_upstream "{{ include "bianque.fullname" . }}.{{ .Release.Namespace }}.svc.cluster.local";
+          proxy_pass http://$bq_upstream:{{ .Values.service.port }}$request_uri;
+          proxy_set_header Host $host;
+        }
+
+        # 内容 hash 资产：immutable 长缓存
+        location /assets/ {
+          root /usr/local/openresty/nginx/html;
+          try_files $uri =404;
+          # 只经 add_header 单源（expires 与 add_header 并用会产生双 Cache-Control 头，实弹批613）
+          add_header Cache-Control "public, max-age=31536000, immutable";
+          access_log off;
+        }
+
+        # SPA 壳禁缓存（旧壳会指旧产物 → 白屏）
+        location = /index.html {
+          root /usr/local/openresty/nginx/html;
+          add_header Cache-Control "no-cache";
+        }
+
+        {{- if .Values.extapi.enabled }}
+        # 外部接入面（extapi）：前缀剥离反代到独立端口；SSE 关缓冲。
+        # 浏览器看到 /extapi/*，上游收到 /*（演示页按 location.pathname 反推 API_BASE）。
+        location /extapi/ {
+          set $bq_upstream "{{ include "bianque.fullname" . }}.{{ .Release.Namespace }}.svc.cluster.local";
+          rewrite ^/extapi/(.*)$ /$1 break;
+          proxy_pass http://$bq_upstream:{{ .Values.extapi.port }};
+          proxy_http_version 1.1;
+          proxy_set_header Host $host;
+          proxy_set_header X-Real-IP $remote_addr;
+          proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+          proxy_set_header X-Forwarded-Proto $scheme;
+          proxy_set_header Connection "";
+          proxy_buffering off;
+          proxy_cache off;
+          proxy_read_timeout 3600s;
+          proxy_send_timeout 3600s;
+        }
+        {{- end }}
+
+        location / {
+          root /usr/local/openresty/nginx/html;
+          try_files $uri $uri/ /index.html;
+        }
+
+        gzip on;
+        gzip_types text/plain text/css application/javascript application/json image/svg+xml;
+        gzip_min_length 1024;
+      }
+    }
+{{- end }}

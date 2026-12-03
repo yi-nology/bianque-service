@@ -1,0 +1,35 @@
+# 事件载荷字面量豁免（批次五百一十 P1）
+# 格式：路径<TAB>计数<TAB>理由
+# 计数是 ratchet：变大=新增债务（改走 internal/engine/events 构造器），
+# 变小=豁免过期（要求删行）。无理由的豁免一律判红。
+internal/engine/executors/realrun.go	7	RealRunDeps.Publish 是 executors 自持旁路（不经 scheduler.Publisher）；事件类型已改用 events.KindExecutionError/KindExecutionResult/KindSchemaViolation，载荷键面待 P3 统一到构造器
+internal/engine/scheduler/adjudicate/judge.go	1	P3 全量登记后收敛（当前事件：EventVerdictJudged）
+internal/engine/scheduler/adjudicate/model_profile.go	1	P3 全量登记后收敛（当前事件：EventModelFallback）
+internal/engine/scheduler/ask_user.go	1	P3 全量登记后收敛（当前事件：EventApprovalRequested）
+internal/engine/scheduler/compact/compact.go	2	P3 全量登记后收敛（当前事件：EventHistoryCompacted,EventToolResult,EventTurnStarted）
+internal/engine/scheduler/compact/report_stream.go	1	P3 全量登记后收敛（当前事件：EventReportDelta）
+internal/engine/scheduler/experts/dispatch.go	1	P3 全量登记后收敛（当前事件：EventReportViolation）
+internal/engine/scheduler/finalize/finalize.go	6	P3 全量登记后收敛（当前事件：EventReportSuperseded,EventSessionFinished）
+internal/engine/scheduler/finalize/steer_run.go	2	M1d steer.Run 收编的接管收敛臂（kernel 回调里发布 session_finished；当前事件：EventSessionFinished）——待 P3 统一构造器
+internal/engine/scheduler/flow/chain_nodes.go	3	P3 全量登记后收敛（当前事件：EventChainExecuteBlocked,EventChainGateRequested,EventChainNode,EventChainNotifySkipped）
+internal/engine/scheduler/flow/flows.go	5	P3 全量登记后收敛（当前事件：EventStepStarted）
+internal/engine/scheduler/flow/graph_exec.go	5	P3 全量登记后收敛（当前事件：EventChainCondition）
+internal/engine/scheduler/flow/steps.go	5	P3 全量登记后收敛（当前事件：EventDispatchDenied,EventReportValidated,EventReportViolation,EventStepStarted）
+internal/engine/scheduler/flow/steps_llm.go	7	P3 全量登记后收敛（当前事件：EventAttemptRetried,EventContextComposition,EventMemoryRecalled,EventPtcRun,EventReportValidated,EventTodoUpdated,EventToolIdentityViolation）
+internal/engine/scheduler/generalist/generalist_flow.go	1	P3 全量登记后收敛（当前事件：EventStepStarted）
+internal/engine/scheduler/generalist/generalist_handoff.go	1	P3 全量登记后收敛（当前事件：EventOperationAudited）
+internal/engine/scheduler/handle.go	5	P3 全量登记后收敛（当前事件：EventClarifyAsked,EventIntentRouted,EventSessionCreated,EventTurnEnded,EventTurnStarted）
+internal/engine/scheduler/input_publish.go	1	P3 全量登记后收敛（当前事件：EventSessionCancelRequested,EventSessionFinished,EventUserInput）
+internal/engine/scheduler/plan/plan.go	7	P3 全量登记后收敛（当前事件：EventApprovalDecided,EventApprovalExpired,EventApprovalRequested,EventExecutionDegraded,EventOperationAudited,EventRemediationExecuted,EventReportViolation）
+internal/engine/scheduler/pressure/pressure.go	1	P3 全量登记后收敛（当前事件：EventContextComposition,EventContextPressure,EventLLMUsage）
+internal/engine/scheduler/publish/publisher.go	1	P3 全量登记后收敛（当前事件：Event,EventOperationAudited）
+internal/engine/scheduler/queue/queue.go	3	P3 全量登记后收敛（当前事件：EventQueueAbandoned,EventSessionCancelRequested,EventSessionFinished,EventToolResult）
+internal/engine/scheduler/recovery/recovery.go	9	P3 全量登记后收敛（当前事件：EventApprovalDecided,EventSessionFinished,EventTurnEnded）
+internal/engine/scheduler/verify/goal.go	5	P3 全量登记后收敛（当前事件：EventGoalCompleted,EventGoalVerified,EventIntentRouted,EventSessionFinished,EventUserInput）
+internal/service/alert/alert_svc.go	1	P3 全量登记后收敛（当前事件：EventAlertReceived,EventRemediationExecuted）
+internal/service/credential/credential_svc.go	1	P3 全量登记后收敛（当前事件：EventCredentialCreated,EventCredentialDeleted,EventCredentialTested,EventCredentialToggled,EventCredentialUpdated,EventCredentialUsed,EventCredentialsStaged）
+internal/service/im/im_channel_svc.go	1	P3 全量登记后收敛（当前事件：EventImChannelCreated,EventImChannelDeleted,EventImChannelTested,EventImChannelToggled,EventImChannelUpdated）
+internal/service/session/session_input.go	1	P3 全量登记后收敛（当前事件：EventQueueRemoved）
+internal/service/session/session_meta.go	4	P3 全量登记后收敛（当前事件：EventGoalSet,EventOperationAudited）
+internal/service/session/session_svc.go	1	P3 全量登记后收敛（当前事件：EventSessionCreated）
+cmd/bianque/run.go	1	布局迁移（main.go/run.go 迁入 cmd/bianque，批 680）暴露的存量裸载荷：sched.Publish attempt_retried（与 steps_llm.go 同事件，待 P3 统一构造器）

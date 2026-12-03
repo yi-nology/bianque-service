@@ -19,20 +19,17 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
+	"github.com/oagentkit/textx/textutil"
 	"strings"
 
-	"github.com/oagentkit/textx/textutil"
-
-	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
-
 	"github.com/cloudwego/eino/components/tool"
-
-	"github.com/yi-nology/agent-harness/eventbus"
-	"github.com/yi-nology/agent-harness/protocol"
 
 	"git.enjoye.top/enjoydream/bianque/internal/agents"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
+	"github.com/yi-nology/goagent-kernel/eventbus"
+	"github.com/yi-nology/goagent-kernel/protocol"
 )
 
 // 验证与复核面子结构（god object 分解 · 第 11 簇：verifier 9 方法 / 四文件）。
@@ -113,7 +110,7 @@ func (v *Verifier) alertStillFiring(ctx context.Context, sess *model.Session, ou
 		out.Notes = append(out.Notes, "告警解除确认查询失败（Alertmanager 不可达）")
 		return false
 	}
-	body := protocol.UnwrapMCPText(raw)
+	body := raw // 池已开 TextResult（批次五百一十九），无需剥壳
 	firing := strings.Contains(body, payload.Fingerprint)
 	if firing {
 		out.Evidence = append(out.Evidence, protocol.Evidence{
@@ -141,6 +138,9 @@ func (v *Verifier) runCuratedVerify(ctx context.Context, sess *model.Session, pl
 	if !ok || def == nil {
 		return true // 编目被卸载等——执行已完成，溯源缺失按跳过处理
 	}
+	if def.Kind == agents.ChangeKindMCPTool {
+		return v.runCuratedMCPVerify(ctx, plan, def, out)
+	}
 	cmds, err := def.RenderVerify(plan.Recommendation.ChangeParams)
 	if err != nil || len(cmds) == 0 {
 		return true
@@ -160,7 +160,7 @@ func (v *Verifier) runCuratedVerify(ctx context.Context, sess *model.Session, pl
 		out.Notes = append(out.Notes, "编目只读验证执行失败（连接层）")
 		return true
 	}
-	body := protocol.UnwrapMCPText(raw)
+	body := raw // 池已开 TextResult（批次五百一十九），无需剥壳
 	// 形态：{"results":[{"exit_code":n,...}]}；错误形态 {"error":"..."} = 守卫拒绝（按未通过计）。
 	if strings.Contains(body, `"error"`) && !strings.Contains(body, `"results"`) {
 		out.Evidence = append(out.Evidence, protocol.Evidence{
@@ -206,3 +206,37 @@ func (v *Verifier) runCuratedVerify(ctx context.Context, sess *model.Session, pl
 // rune 截断（超长加省略号）的口径单源是 `oagentkit/textx/textutil.TruncEllipsis`
 // （批次三百八十九）：本仓原先自写一份私有副本（im/runner/markettool 各一份，
 // 语义一致但 n<0 会 panic），同一语义的第四份副本 ⇒ 交给上游。
+
+// runCuratedMCPVerify 路 B（mcp_tool）：执行变更块声明的只读验证工具调用。
+// 与命令验证同口径：调用失败=未通过；工具不可用/无声明=跳过（增益证据不阻塞）。
+func (v *Verifier) runCuratedMCPVerify(ctx context.Context, plan *protocol.Report, def *agents.ChangeDef,
+	out *contract.RecoveryOutcome) bool {
+	if plan == nil || plan.Recommendation == nil {
+		return true
+	}
+	calls, err := def.RenderVerifyTools(plan.Recommendation.ChangeParams)
+	if err != nil || len(calls) == 0 {
+		return true
+	}
+	passed := true
+	for _, call := range calls {
+		inv, terr := recoveryToolFor(v, ctx, def.Server, []string{call.Tool})
+		if terr != nil {
+			out.Notes = append(out.Notes, "mcp_tool 只读验证跳过（"+def.Server+"/"+call.Tool+" 不可用）")
+			continue
+		}
+		args, _ := json.Marshal(call.Args)
+		raw, rerr := inv.InvokableRun(ctx, string(args))
+		if rerr != nil {
+			passed = false
+			out.Notes = append(out.Notes, "mcp_tool 只读验证执行失败（连接层）")
+			continue
+		}
+		out.Evidence = append(out.Evidence, protocol.Evidence{
+			Tool:           call.Tool,
+			Snippet:        textutil.TruncEllipsis(raw, 200),
+			Interpretation: "变更后只读验证已执行",
+		})
+	}
+	return passed
+}

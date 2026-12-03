@@ -14,13 +14,10 @@ import (
 	"github.com/mark3labs/mcp-go/mcp"
 	"github.com/mark3labs/mcp-go/server"
 
-	"github.com/yi-nology/agent-harness/eventbus"
-
 	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler"
-	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
-	"git.enjoye.top/enjoydream/bianque/internal/service/content"
-	"git.enjoye.top/enjoydream/bianque/internal/service/session"
+	"git.enjoye.top/enjoydream/bianque/internal/service"
+	"github.com/yi-nology/goagent-kernel/eventbus"
 
 	"github.com/glebarez/sqlite"
 	"gorm.io/gorm"
@@ -38,8 +35,8 @@ func newFixture(t *testing.T) (*Server, *gorm.DB) {
 		&model.Event{}, &model.MemoryAtom{}, &model.MemorySubjectPage{}, &model.CaseStep{}); err != nil {
 		t.Fatal(err)
 	}
-	sessions := session.NewSessionSvc(db, scheduler.New(contract.Deps{DB: db, Bus: eventbus.New()}), nil)
-	memory := content.NewMemorySvc(db, nil)
+	sessions := service.NewSessionSvc(db, scheduler.New(scheduler.Deps{DB: db, Bus: eventbus.New()}), nil)
+	memory := service.NewMemorySvc(db, nil)
 	return New(sessions, memory, Config{Token: "tok-1", Addr: "127.0.0.1:0"}), db
 }
 

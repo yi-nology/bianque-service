@@ -1,7 +1,7 @@
 // Package ragbench 是 bq-ragbench 知识检索对拍基准的可导入实现。
 //
 // bq-ragbench — 知识检索对拍基准（sparse TF-IDF vs dense Milvus vs hybrid RRF）。
-// 一次性评估工具：贴生产代码路径（agentkit rag.NewLocal/NewMilvusStore/NewHybrid），
+// 一次性评估工具：贴生产代码路径（agentkit rag.NewLocal + rag/milvus.NewStore + rag.NewHybrid），
 // 两路同语料同覆盖，双查询族（标题探针=词面上界 + LLM 改写症状问句=真实分布），
 // 产出 hit@1/hit@5/MRR/时延与索引成本数据，为「向量面开闸/去留」提供决策依据。
 //
@@ -11,19 +11,17 @@ package ragbench
 
 import (
 	"bytes"
-	"cmp"
 	"context"
 	"encoding/json"
 	"flag"
 	"fmt"
 	"io"
 	"log"
-	"maps"
 	"net/http"
 	"os"
 	"path/filepath"
 	"runtime"
-	"slices"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -32,6 +30,7 @@ import (
 	"github.com/oagentkit/rag"
 	"github.com/oagentkit/rag/milvus"
 	"github.com/oagentkit/textx/textutil"
+	ekitretry "github.com/oekit/concurrency/retry"
 
 	"git.enjoye.top/enjoydream/bianque/internal/memstore"
 )
@@ -126,7 +125,9 @@ func Main(args []string) int {
 		return fatalf("Milvus 连接失败 %s: %v", *mvAddr, err)
 	}
 	defer func() {
-		store.Close(ctx)
+		if cerr := store.Close(ctx); cerr != nil {
+			log.Printf("Milvus 连接关闭失败 %s: %v", *mvAddr, cerr)
+		}
 		if !*keep {
 			dropCollection(ctx, *mvAddr, collection)
 		}
@@ -152,7 +153,7 @@ func Main(args []string) int {
 
 	hybrid, herr := rag.NewHybrid(store, sparse)
 	if herr != nil {
-		return fatalf("hybrid 构造失败: %v", herr)
+		return fatalf("混合检索构造失败: %v", herr)
 	}
 	methods := map[string]rag.KnowledgeService{"sparse": sparse, "dense": store, "hybrid": hybrid}
 
@@ -254,9 +255,7 @@ func collectCorpus(root string) []doc {
 		docs = append(docs, doc{rel: rel, title: t, group: groupFromTitle(t)})
 		return nil
 	})
-	slices.SortFunc(docs, func(a, b doc) int {
-		return cmp.Compare(a.rel, b.rel)
-	})
+	sort.Slice(docs, func(i, j int) bool { return docs[i].rel < docs[j].rel })
 	return docs
 }
 
@@ -266,10 +265,10 @@ func fileTitle(path, rel string) string {
 	if err != nil {
 		return strings.TrimSuffix(filepath.Base(rel), ".md")
 	}
-	for _, line := range strings.Split(string(data), "\n") {
+	for line := range strings.SplitSeq(string(data), "\n") {
 		t := strings.TrimSpace(line)
-		if strings.HasPrefix(t, "# ") {
-			return truncate(strings.TrimSpace(strings.TrimPrefix(t, "# ")), 120)
+		if after, ok := strings.CutPrefix(t, "# "); ok {
+			return truncate(strings.TrimSpace(after), 120)
 		}
 	}
 	return truncate(strings.TrimSuffix(filepath.Base(rel), ".md"), 120)
@@ -321,7 +320,11 @@ func runIndex(ctx context.Context, store *milvus.Store, contents map[string]stri
 		return st
 	}
 	t0 := time.Now()
-	rels := slices.Sorted(maps.Keys(contents))
+	rels := make([]string, 0, len(contents))
+	for rel := range contents {
+		rels = append(rels, rel)
+	}
+	sort.Strings(rels)
 
 	var mu sync.Mutex
 	var wg sync.WaitGroup
@@ -333,16 +336,16 @@ func runIndex(ctx context.Context, store *milvus.Store, contents map[string]stri
 			sem <- struct{}{}
 			defer func() { <-sem }()
 			ft0 := time.Now()
-			var err error
-			for attempt := range 3 {
-				if attempt > 0 {
-					time.Sleep(time.Duration(500*(1<<attempt)) * time.Millisecond)
-				}
-				err = store.IndexQuiet(ctx, rel, contents[rel])
-				if err == nil || !strings.Contains(err.Error(), "rate limit") {
-					break
-				}
-			}
+			// 指数退避重试（口径单源 = oekit/concurrency/retry，批次四百七十九收编：
+			// 旧手搓 1s/2s 退避+sleep 不感知 ctx 取消；Retryable 只对频控错误重试）。
+			err := ekitretry.Do(ctx, ekitretry.Config{
+				Attempts:    3,
+				Delay:       time.Second,
+				Exponential: true,
+				Retryable:   func(err error) bool { return strings.Contains(err.Error(), "rate limit") },
+			}, func(int) error {
+				return store.IndexQuiet(ctx, rel, contents[rel])
+			})
 			ft := time.Since(ft0)
 			mu.Lock()
 			defer mu.Unlock()
@@ -359,7 +362,7 @@ func runIndex(ctx context.Context, store *milvus.Store, contents map[string]stri
 			}
 			st.ok++
 			st.okFiles[rel] = true
-			for _, ln := range strings.Split(contents[rel], "\n") {
+			for ln := range strings.SplitSeq(contents[rel], "\n") {
 				if len([]rune(ln)) > 512 {
 					st.longLine++
 					break
@@ -458,9 +461,7 @@ func loadOrGenParaphrases(work string, docs []doc, n int, llmURL, model, key str
 	if len(out) == 0 {
 		return nil, genFail, genErrSamples, fmt.Errorf("LLM 改写零产出（失败 %d，样本 %v）", genFail, genErrSamples)
 	}
-	slices.SortFunc(out, func(a, b qcase) int {
-		return cmp.Compare(a.Target, b.Target)
-	})
+	sort.Slice(out, func(i, j int) bool { return out[i].Target < out[j].Target })
 	data, _ := json.MarshalIndent(out, "", "  ")
 	_ = os.WriteFile(cache, data, 0o644)
 	return out, genFail, genErrSamples, nil
@@ -568,7 +569,11 @@ func evaluate(ctx context.Context, methods map[string]rag.KnowledgeService, quer
 	aggs := map[key]*agg{}
 	details := make([]map[string]any, 0, len(queries)*len(methods))
 
-	names := slices.Sorted(maps.Keys(methods))
+	names := make([]string, 0, len(methods))
+	for m := range methods {
+		names = append(names, m)
+	}
+	sort.Strings(names)
 
 	for _, m := range names {
 		for _, q := range queries {
@@ -652,7 +657,7 @@ func evaluate(ctx context.Context, methods map[string]rag.KnowledgeService, quer
 			if !ok || a.n == 0 {
 				continue
 			}
-			slices.Sort(a.lat)
+			sort.Float64s(a.lat)
 			p50 := a.lat[len(a.lat)/2]
 			p95 := a.lat[int(float64(len(a.lat))*0.95)]
 			fmt.Fprintf(&b, "| %s | %s | %d | %d（%.1f%%） | %d（%.1f%%） | %.3f | %.3f | %.0f | %.0f |\n",
@@ -713,7 +718,11 @@ func inspectCollection(ctx context.Context, addr, coll string) int {
 	if err != nil {
 		return fatalf("取统计失败: %v", err)
 	}
-	keys := slices.Sorted(maps.Keys(stats))
+	keys := make([]string, 0, len(stats))
+	for k := range stats {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
 	for _, k := range keys {
 		fmt.Printf("%s=%s\n", k, stats[k])
 	}

@@ -15,8 +15,8 @@ import (
 	"github.com/oagentkit/guardx/logredact"
 	"github.com/oagentkit/textx/textutil"
 
-	"github.com/yi-nology/agent-harness/protocol"
-	"github.com/yi-nology/agent-harness/spill"
+	"github.com/oagentkit/textx/spill"
+	"github.com/yi-nology/goagent-kernel/protocol"
 )
 
 // budgetTool 输出预算装饰器：超限保留头尾各 40%，中段省略并落盘全文。

@@ -42,3 +42,11 @@ otel:                            # OpenTelemetry 被动观测面；endpoint 空 
 scheduler:
   max_depth: 5
   session_timeout: 4h            # 单次编排任务墙钟上限；到点 timed_out 强制收敛（0=关；须 ≥ 审批 TTL）
+
+# spawn 并发配额的跨副本收敛（批次五百八十八，收编 kernel scheduling.QuotaStore）：
+# 开启后子任务并发走 DB 账本（bq_quota_ledger / bq_quota_lease），**多副本合计**不超过
+# generalist.max_concurrent_spawns（未配时缺省 8）——关着时是每副本各算一份，双副本
+# 实际合计上限 = 2×8。账本交互失败走 fail-open（本地闸仍生效）并由指标
+# bianque_spawn_quota_errors_total 留痕；上限 0/负（不限档）时账本自动不启用。
+generalist:
+  spawn_quota_global: true

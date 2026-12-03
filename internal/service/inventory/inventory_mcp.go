@@ -3,14 +3,15 @@
 package inventory
 
 import (
-	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"maps"
+	"log"
 	"slices"
+	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	ekiterrors "github.com/oekit/pkg/errors"
@@ -115,6 +116,50 @@ func (s *InventorySvc) ProbeMCPServer(ctx context.Context, server string) (McpPr
 	return s.probeFn(ctx, server), nil
 }
 
+// WarmupMCPServers 启动/热换面后台预热（批七百零七）：池是新装的，url/stdio server
+// 首用才建连（Pool 惰性）——首个诊断会话把「连不上/工具面空」的代价付在用户头上
+// （实弹 2026-11-26 43：重启后 kylin-insight 一直 unknown，首场会话拿不到 Kylin 面）。
+// 对 enabled server 逐个跑 probeFn（真实建连+tools/list，目录有缓存=重复探测廉价）；
+// 单 server 失败只记 Warn 不阻塞（预热是尽力而为，面还是惰性兜底）。4 并发封顶，
+// 整体 45s 封顶——预热不挡启动。
+func (s *InventorySvc) WarmupMCPServers(ctx context.Context) {
+	if s.probeFn == nil {
+		return
+	}
+	names := make([]string, 0, len(s.mcpServers))
+	for name, cfg := range s.mcpServers {
+		if cfg.IsEnabled() {
+			names = append(names, name)
+		}
+	}
+	sort.Strings(names)
+	sem := make(chan struct{}, 4)
+	var wg sync.WaitGroup
+	for _, name := range names {
+		wg.Add(1)
+		go func(name string) {
+			defer wg.Done()
+			sem <- struct{}{}
+			defer func() { <-sem }()
+			pctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+			defer cancel()
+			res := s.probeFn(pctx, name)
+			if res.Status == "connected" {
+				log.Printf("MCP 预热 connected: %s（%d 工具）", name, res.ToolCount)
+			} else {
+				log.Printf("[WARN] MCP 预热未连上: %s status=%s err=%s", name, res.Status, res.LastError)
+			}
+		}(name)
+	}
+	done := make(chan struct{})
+	go func() { wg.Wait(); close(done) }()
+	select {
+	case <-done:
+	case <-time.After(45 * time.Second):
+		log.Printf("[WARN] MCP 预热超时收口（惰性兜底照旧）")
+	}
+}
+
 // PreseedMCPToolMetrics 启动期按血缘授予面预播种 MCP 工具指标 0 值序列（批次五十
 // 六 C 收尾）：带 label 的 Vec 指标在首个样本前不出现在 /metrics（client_golang
 // 语义），而工具面是确定部署清单——播种后 t0 即完整可见。只覆盖 enabled server 的
@@ -130,7 +175,7 @@ func (s *InventorySvc) PreseedMCPToolMetrics() {
 			continue
 		}
 		names := append([]string(nil), e.Tools...)
-		slices.Sort(names)
+		sort.Strings(names)
 		for _, t := range names {
 			if t != "" {
 				metrics.PreseedMCPTool(server, t)
@@ -302,11 +347,15 @@ func (s *InventorySvc) MCPServers(ctx context.Context) ([]McpRow, error) {
 				for _, t := range m.Tools {
 					declared[server] = append(declared[server], t.Name)
 				}
-				slices.Sort(declared[server])
+				sort.Strings(declared[server])
 			}
 		}
 	}
-	names := slices.Sorted(maps.Keys(s.mcpServers))
+	names := make([]string, 0, len(s.mcpServers))
+	for n := range s.mcpServers {
+		names = append(names, n)
+	}
+	sort.Strings(names)
 	// 治理覆盖行一次读入（批次一百八十七；读失败降级零覆盖——视图只读面不因 DB 抖动挂掉）
 	toggBySrv := map[string]model.McpToggle{}
 	if toggles, err := repo.ListMcpToggles(ctx, s.db); err == nil {
@@ -356,9 +405,7 @@ func (s *InventorySvc) MCPServers(ctx context.Context) ([]McpRow, error) {
 			for toolName, level := range st.Risks {
 				row.ToolRisks = append(row.ToolRisks, ToolRisk{Name: toolName, Level: level})
 			}
-			slices.SortFunc(row.ToolRisks, func(a, b ToolRisk) int {
-				return cmp.Compare(a.Name, b.Name)
-			})
+			sort.Slice(row.ToolRisks, func(i, j int) bool { return row.ToolRisks[i].Name < row.ToolRisks[j].Name })
 			row.AuthURL = st.AuthURL
 		default:
 			row.Status = "unknown"
@@ -371,12 +418,12 @@ func (s *InventorySvc) MCPServers(ctx context.Context) ([]McpRow, error) {
 				row.UndeclaredTools = append(row.UndeclaredTools, t)
 			}
 		}
-		slices.Sort(row.ToolNames)
-		slices.Sort(row.UndeclaredTools)
+		sort.Strings(row.ToolNames)
+		sort.Strings(row.UndeclaredTools)
 		if unlimited[n] {
 			row.ToolNames = append(row.ToolNames, McpToolUnlimited)
 		}
-		slices.Sort(row.GrantedBy)
+		sort.Strings(row.GrantedBy)
 		out = append(out, row)
 	}
 	return out, nil
@@ -496,14 +543,12 @@ func (s *InventorySvc) Plugins(ctx context.Context) []PluginView {
 			v.ProvidesSkills = append([]string(nil), m.Provides.Skills...)
 			v.ProvidesExperts = append([]string(nil), m.Provides.Experts...)
 		}
-		slices.Sort(v.Skills)
-		slices.Sort(v.Chains)
-		slices.Sort(v.MCPManifests)
-		slices.Sort(v.CredentialTypes)
+		sort.Strings(v.Skills)
+		sort.Strings(v.Chains)
+		sort.Strings(v.MCPManifests)
+		sort.Strings(v.CredentialTypes)
 		out = append(out, v)
 	}
-	slices.SortFunc(out, func(a, b PluginView) int {
-		return cmp.Compare(a.Name, b.Name)
-	})
+	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
 	return out
 }

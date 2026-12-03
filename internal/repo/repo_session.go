@@ -868,8 +868,19 @@ func SessionLeaseHeld(s *model.Session, now time.Time) bool {
 // RenewSessionLeases 本副本在飞会话租约批量续期（M1d 派发循环每拍调用）：
 // owner=本副本且在飞态（running/waiting_approval）的行延长 lease_until。
 // 只续本副本在飞行——续期不是接管（taskboard renew 语义），claim_token 不动。
+//
+// **节流**（2026-12-04 prod-home 实弹）：只在剩余租期不足 1/3 时写。此前每拍
+// （300ms）无条件 UPDATE ⇒ 3.3 次写/秒；慢盘（rpi/USB）单次 0.5–0.9s，SQLite
+// 单写者被续期打满，事件流 INSERT 排队到 ~10s，读请求等锁触发 API 超时。
+// 30s TTL 下约每 20s 一次写；续期阈值留 1/3 余量——即使连续两拍续期失败，
+// 租约仍未过期。
 func RenewSessionLeases(ctx context.Context, db *gorm.DB, owner string, ttl time.Duration) error {
+	if ttl <= 0 {
+		ttl = ClaimLeaseTTL
+	}
+	now := time.Now()
 	return db.WithContext(ctx).Model(&model.Session{}).
 		Where("owner = ? AND status IN ?", owner, []string{model.SessionRunning, model.SessionWaitingApproval}).
-		Update("lease_until", time.Now().Add(ttl)).Error
+		Where(db.Where("lease_until IS NULL").Or("lease_until < ?", now.Add(ttl/3))).
+		Update("lease_until", now.Add(ttl)).Error
 }

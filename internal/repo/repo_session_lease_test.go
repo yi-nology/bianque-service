@@ -134,3 +134,48 @@ func TestRenewSessionLeases(t *testing.T) {
 		t.Fatal("other owner's row must not be renewed by copy-A")
 	}
 }
+
+// TestRenewSessionLeasesThrottled 剩余租期充足时不得重写 lease_until（节流判据）。
+// 每拍无条件 UPDATE 在慢盘上把 SQLite 单写者打满（prod-home 实弹：0.5–0.9s/次、
+// 3.3 次/秒），事件流写入排队 ⇒ API 读请求等锁超时。30s TTL 下应在剩余 <10s
+// 时才续期。
+func TestRenewSessionLeasesThrottled(t *testing.T) {
+	db, ctx := repoFixture(t)
+	seedClaimable(t, db, "s-thr-1")
+	claimed, _ := ClaimPendingSessions(ctx, db, "copy-A", 10)
+	if len(claimed) != 1 {
+		t.Fatal("setup: claim failed")
+	}
+	if err := db.Model(&model.Session{}).Where("session_id = ?", "s-thr-1").
+		UpdateColumn("status", model.SessionRunning).Error; err != nil {
+		t.Fatal(err)
+	}
+	// 剩余 25s（> ttl/3=10s）：续期不得重写。
+	fresh := time.Now().Add(ClaimLeaseTTL - 5*time.Second)
+	if err := db.Model(&model.Session{}).Where("session_id = ?", "s-thr-1").
+		UpdateColumn("lease_until", fresh).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := RenewSessionLeases(ctx, db, "copy-A", ClaimLeaseTTL); err != nil {
+		t.Fatal(err)
+	}
+	var row model.Session
+	db.Where("session_id = ?", "s-thr-1").First(&row)
+	if row.LeaseUntil.After(fresh) {
+		t.Fatalf("租期充足时不应续期重写: lease=%v fresh=%v", row.LeaseUntil, fresh)
+	}
+	// 剩余 5s（< ttl/3）：必须续期。
+	low := time.Now().Add(5 * time.Second)
+	if err := db.Model(&model.Session{}).Where("session_id = ?", "s-thr-1").
+		UpdateColumn("lease_until", low).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := RenewSessionLeases(ctx, db, "copy-A", ClaimLeaseTTL); err != nil {
+		t.Fatal(err)
+	}
+	var row2 model.Session
+	db.Where("session_id = ?", "s-thr-1").First(&row2)
+	if !row2.LeaseUntil.After(low) {
+		t.Fatalf("剩余不足 1/3 时必须续期: lease=%v low=%v", row2.LeaseUntil, low)
+	}
+}

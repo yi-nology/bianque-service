@@ -48,6 +48,7 @@ import (
 	plugin "git.enjoye.top/enjoydream/bianque/biz/model/plugin"
 	requirement "git.enjoye.top/enjoydream/bianque/biz/model/requirement"
 	resourcegraph "git.enjoye.top/enjoydream/bianque/biz/model/resourcegraph"
+	rsi "git.enjoye.top/enjoydream/bianque/biz/model/rsi"
 	runner "git.enjoye.top/enjoydream/bianque/biz/model/runner"
 	session "git.enjoye.top/enjoydream/bianque/biz/model/session"
 	settings "git.enjoye.top/enjoydream/bianque/biz/model/settings"
@@ -7885,4 +7886,136 @@ func knowledgeReviewWire(row *model.KnowledgeReview) *knowledge.KnowledgeReviewV
 		SubmittedBy: row.SubmittedBy, ReviewedBy: row.ReviewedBy, Note: row.Note,
 		CreatedAt: row.CreatedAt.Unix(), UpdatedAt: row.UpdatedAt.Unix(),
 	}
+}
+
+// rsiGuard RSI 面装配闸（nil=503 明示而非静默空表）。
+func rsiGuard(c *app.RequestContext) bool {
+	if deps.RSI == nil {
+		codedRespOfStatus(c, 503, "RSI 改进任务面未装配")
+		return false
+	}
+	return true
+}
+
+// rsiDeref optional 请求字段取字符串（nil=空串，服务层 TrimSpace 兜底）。
+func rsiDeref(p *string) string {
+	if p == nil {
+		return ""
+	}
+	return *p
+}
+
+// rsiTaskWire model → wire（时间戳 RFC3339 UTC，与 runner/chain 版本同口径）。
+func rsiTaskWire(row *model.RSITask) *rsi.RSITaskView {
+	if row == nil {
+		return rsi.NewRSITaskView()
+	}
+	return &rsi.RSITaskView{
+		ID: int64(row.ID), Title: row.Title, Problem: row.Problem,
+		TargetKind: row.TargetKind, TargetRef: row.TargetRef,
+		DraftRef: optStr(row.DraftRef), State: row.State,
+		VerifyEvalRunID:  optStr(row.VerifyEvalRunID),
+		TrialScope:       optStr(row.TrialScope),
+		PublishedVersion: optStr(row.PublishedVersion),
+		LiveHash:         optStr(row.LiveHash),
+		RollbackReason:   optStr(row.RollbackReason),
+		CreatedBy:        optStr(row.CreatedBy),
+		CreatedAt:        row.CreatedAt.UTC().Format(time.RFC3339),
+		UpdatedAt:        row.UpdatedAt.UTC().Format(time.RFC3339),
+	}
+}
+
+// ListRSITasks RSI 改进任务清单（M5-C2；admin）：updated_at 降序，limit 缺省 50/上限 200。
+// @router /api/v1/rsi [GET]
+func ListRSITasks(ctx context.Context, c *app.RequestContext) {
+	if !requireAdmin(ctx, c) {
+		return
+	}
+	if !rsiGuard(c) {
+		return
+	}
+	list, err := deps.RSI.List(ctx, viewerOf(c), 50)
+	if err != nil {
+		failCoded(ctx, c, err)
+		return
+	}
+	out := &rsi.RSIList{Items: make([]*rsi.RSITaskView, 0, len(list))}
+	for i := range list {
+		out.Items = append(out.Items, rsiTaskWire(&list[i]))
+	}
+	mw.SuccessResp(c, out)
+}
+
+// GetRSITask 单任务详情（M5-C2；admin）。
+// @router /api/v1/rsi/:task_id [GET]
+func GetRSITask(ctx context.Context, c *app.RequestContext) {
+	if !requireAdmin(ctx, c) {
+		return
+	}
+	if !rsiGuard(c) {
+		return
+	}
+	var req rsi.GetRSIReq
+	if !bindReq(c, &req, "请求参数非法") {
+		return
+	}
+	row, err := deps.RSI.Get(ctx, viewerOf(c), uint64(req.TaskID))
+	if err != nil {
+		failCoded(ctx, c, err)
+		return
+	}
+	mw.SuccessResp(c, rsiTaskWire(row))
+}
+
+// CreateRSITask 新建改进任务（M5-C2；admin；state=proposed）。
+// @router /api/v1/rsi [POST]
+func CreateRSITask(ctx context.Context, c *app.RequestContext) {
+	if !requireAdmin(ctx, c) {
+		return
+	}
+	if !rsiGuard(c) {
+		return
+	}
+	var req rsi.CreateRSIReq
+	if !bindReq(c, &req, "请求参数非法") {
+		return
+	}
+	row, err := deps.RSI.Create(ctx, viewerOf(c), service.RSICreateInput{
+		Title: req.Title, Problem: req.Problem,
+		TargetKind: req.TargetKind, TargetRef: req.TargetRef,
+		TrialScope: rsiDeref(req.TrialScope),
+	})
+	if err != nil {
+		failCoded(ctx, c, err)
+		return
+	}
+	mw.SuccessResp(c, rsiTaskWire(row))
+}
+
+// AdvanceRSITask 推进生命周期（M5-C2；admin；非法迁移/并发 CAS 丢失=409）。
+// @router /api/v1/rsi/:task_id/advance [POST]
+func AdvanceRSITask(ctx context.Context, c *app.RequestContext) {
+	if !requireAdmin(ctx, c) {
+		return
+	}
+	if !rsiGuard(c) {
+		return
+	}
+	var req rsi.AdvanceRSIReq
+	if !bindReq(c, &req, "请求参数非法") {
+		return
+	}
+	row, err := deps.RSI.Advance(ctx, viewerOf(c), uint64(req.TaskID), req.To, service.RSIAdvanceOptions{
+		DraftRef:         rsiDeref(req.DraftRef),
+		VerifyEvalRunID:  rsiDeref(req.VerifyEvalRunID),
+		TrialScope:       rsiDeref(req.TrialScope),
+		PublishedVersion: rsiDeref(req.PublishedVersion),
+		LiveHash:         rsiDeref(req.LiveHash),
+		RollbackReason:   rsiDeref(req.RollbackReason),
+	})
+	if err != nil {
+		failCoded(ctx, c, err)
+		return
+	}
+	mw.SuccessResp(c, rsiTaskWire(row))
 }

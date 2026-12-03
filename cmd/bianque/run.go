@@ -2240,6 +2240,7 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 		}
 	}
 	reviewSvc := knowledgesvc.NewReviewSvc(db, cfg.Knowledge.Dir, reviewIndexOne)
+	rsiSvc := service.NewRSISvc(db)
 	bianquehandlers.Init(bianquehandlers.Deps{
 		DB: db, Sessions: sessions, Approvals: approvals, Audit: auditSvc, Diag: diagSvc,
 		Hosts:   hostsSvc,
@@ -2259,6 +2260,7 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 		Requirements: reqSvc,
 		Runners:      runnerSvc,
 		Sandbox:      sandboxSvc,
+		RSI:          rsiSvc,
 		Workspace:    workspaceSvc,
 		Teams:        teamsSvc, Evals: evalsSvc, TicketSources: ticketSrcSvc, AlertRoutes: alertRouteSvc,
 		OAuth: oauthMgr, Oidc: oidcClient,

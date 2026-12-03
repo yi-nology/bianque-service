@@ -50,6 +50,7 @@ import (
 	"git.enjoye.top/enjoydream/bianque/internal/service/plugin"
 	"git.enjoye.top/enjoydream/bianque/internal/service/requirement"
 	"git.enjoye.top/enjoydream/bianque/internal/service/resourcegraph"
+	"git.enjoye.top/enjoydream/bianque/internal/service/rsi"
 	"git.enjoye.top/enjoydream/bianque/internal/service/runbook"
 	"git.enjoye.top/enjoydream/bianque/internal/service/runner"
 	"git.enjoye.top/enjoydream/bianque/internal/service/session"
@@ -126,6 +127,11 @@ type SandboxSvc = sandbox.Svc
 type RunnerCreateInput = runner.CreateInput
 type RunnerUpdateInput = runner.UpdateInput
 type RunnerView = runner.View
+
+// RSISvc RSI 改进任务生命周期（M5-C1/C2）：状态机推进/必填闸/发布回滚。
+type RSISvc = rsi.Svc
+type RSICreateInput = rsi.CreateInput
+type RSIAdvanceOptions = rsi.AdvanceOptions
 
 type RequirementEnsurer = requirement.Ensurer
 
@@ -283,6 +289,7 @@ var NewApprovalSvc = approval.NewApprovalSvc
 
 var NewRequirementSvc = requirement.NewRequirementSvc
 var NewRunnerSvc = runner.NewRunnerSvc
+var NewRSISvc = rsi.NewSvc
 
 var NewSessionAPIWithRequirements = im.NewSessionAPIWithRequirements
 var NewArtifactSvc = content.NewArtifactSvc

@@ -131,8 +131,8 @@ func Register(r *server.Hertz) {
 			// 并行会话再跑 idl-gen 第六次实弹：跑 idl-gen 即被删；批701/702 又两度复发；批B1 第七次
 			// 复发；批B4 第八次复发；批B5 验闸实弹第九次复发（闸当场抓红）；批F1 第十次；
 			// M3-A 第十一次；M3-C3 第十二次；M4-B 第十三次；M5-A 第十四次；M5-B 第十五次；
-			// M5-D 第十六次——三保险持续生效：①本标准标记行 ②Makefile idl-gen 末尾契约测试闸
-			// ③DONE_CHECKLIST §2.9 步骤）。
+			// M5-D 第十六次；M5-C2 第十七次——三保险持续生效：①本标准标记行 ②Makefile idl-gen
+			// 末尾契约测试闸 ③DONE_CHECKLIST §2.9 步骤）。
 			_overview.GET("/activity", append(_getoverviewactivityMw(), bianque.GetOverviewActivity)...)
 			_v1.POST("/packs", append(_createpackMw(), bianque.CreatePack)...)
 			_v1.GET("/plugins", append(_listpluginsMw(), bianque.ListPlugins)...)
@@ -160,6 +160,12 @@ func Register(r *server.Hertz) {
 			_requirement_id.POST("/update", append(_updaterequirementMw(), bianque.UpdateRequirement)...)
 			_v1.POST("/requirements", append(_createrequirementMw(), bianque.CreateRequirement)...)
 			_v1.GET("/resource-graph", append(_getresourcegraphMw(), bianque.GetResourceGraph)...)
+			_v1.GET("/rsi", append(_listrsitasksMw(), bianque.ListRSITasks)...)
+			_rsi := _v1.Group("/rsi", _rsiMw()...)
+			_rsi.GET("/:task_id", append(_getrsitaskMw(), bianque.GetRSITask)...)
+			_task_id := _rsi.Group("/:task_id", _task_idMw()...)
+			_task_id.POST("/advance", append(_advancersitaskMw(), bianque.AdvanceRSITask)...)
+			_v1.POST("/rsi", append(_creatersitaskMw(), bianque.CreateRSITask)...)
 			_v1.GET("/runners", append(_listrunnersMw(), bianque.ListRunners)...)
 			_runners := _v1.Group("/runners", _runnersMw()...)
 			{

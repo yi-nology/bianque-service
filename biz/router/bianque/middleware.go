@@ -1652,3 +1652,33 @@ func _submitknowledgereviewMw() []app.HandlerFunc {
 	// your code...
 	return nil
 }
+
+func _rsiMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _listrsitasksMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _task_idMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _getrsitaskMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _advancersitaskMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _creatersitaskMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}

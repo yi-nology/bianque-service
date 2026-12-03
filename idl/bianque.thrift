@@ -43,6 +43,7 @@ include "asset.thrift"
 include "assetscope.thrift"
 include "requirement.thrift"
 include "runner.thrift"
+include "rsi.thrift"
 
 service BianqueAPI {
     // ── 身份面（spec 2026-09-21-identity-isolation-accesslog）──
@@ -756,4 +757,14 @@ service BianqueAPI {
     common.EmptyResp DeleteRunner(1: runner.DeleteRunnerReq req) (api.post="/api/v1/runners/:runner_id/delete")
 
     runner.RunnerHeartbeatResp RunnerHeartbeat(1: runner.RunnerHeartbeatReq req) (api.post="/api/v1/runner/heartbeat")
+
+    // ─── RSI 进化生命周期（M5-C2，spec §7.3）───
+    // 治理面 admin-only；推进必填闸见 rsi.thrift 头注（草稿/回放验证/发布哈希/回滚原因）。
+    rsi.RSIList ListRSITasks() (api.get="/api/v1/rsi")
+
+    rsi.RSITaskView GetRSITask(1: rsi.GetRSIReq req) (api.get="/api/v1/rsi/:task_id")
+
+    rsi.RSITaskView CreateRSITask(1: rsi.CreateRSIReq req) (api.post="/api/v1/rsi")
+
+    rsi.RSITaskView AdvanceRSITask(1: rsi.AdvanceRSIReq req) (api.post="/api/v1/rsi/:task_id/advance")
 }

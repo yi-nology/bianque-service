@@ -5459,6 +5459,11 @@ func safeKnowledgeDocPath(root, rel string) (string, error) {
 func knowledgeDocContentView(root, rel, full string) (*knowledge.KnowledgeDocContentView, error) {
 	data, err := os.ReadFile(full)
 	if err != nil {
+		// 删除后的旧链接/不存在的文档=404（此前裸 os 错误落 failCoded 兜底 500，
+		// 43 实弹抓红：GET /knowledge/doc?path=<已删> 回 internal server error）。
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil, ekiterrors.NewNotFoundError("知识文档不存在: " + rel)
+		}
 		return nil, err
 	}
 	content := string(data)

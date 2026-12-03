@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/cloudwego/hertz/pkg/app"
@@ -41,6 +42,19 @@ func reviewWireFixture(t *testing.T) (*gorm.DB, string, *[]string) {
 		KnowledgeReviews: kbsvc.NewReviewSvc(db, dir, func(rel string) { *indexed = append(*indexed, rel) }),
 	}
 	return db, dir, indexed
+}
+
+// 已删除/不存在的文档=404（43 实弹：批准后删除的文档再读曾落 500 internal error）。
+func TestGetKnowledgeDocMissing404(t *testing.T) {
+	reviewWireFixture(t)
+	c := jsonCtx("GET", "/api/v1/knowledge/doc?path=cases/nope.md", nil)
+	GetKnowledgeDoc(context.Background(), c)
+	if got := c.Response.StatusCode(); got != 404 {
+		t.Fatalf("缺失文档应 404, got %d body=%s", got, c.Response.Body())
+	}
+	if !strings.Contains(string(c.Response.Body()), "不存在") {
+		t.Fatalf("404 文案应明示不存在: %s", c.Response.Body())
+	}
 }
 
 // jsonCtx 构造 handler 直调请求上下文（body=JSON；query 经 URI 传入）。

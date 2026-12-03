@@ -300,23 +300,12 @@ func (s *TeamSvc) SlugsOf(ctx context.Context, username string) []string {
 
 // MySlugs 前端「我的团队」候选并集（批次二百四十七）：成员表行 ∪ 自建队——建团者
 // 不入成员表（一百一十四设计），此前自建队对 owner 本人在 KB 建档/凭证团队选择/
-// 用量切片等候选面不可见。去重保序（成员行在前）。
+// 用量切片等候选面不可见。去重保序单源在 repo.TeamSlugsUnion（需求域同时消费）。
 func (s *TeamSvc) MySlugs(ctx context.Context, username string) []string {
 	if s == nil {
 		return nil
 	}
-	mine := s.SlugsOf(ctx, username)
-	owned, _ := repo.TeamSlugsOwnedBy(ctx, s.db, username)
-	seen := make(map[string]bool, len(mine)+len(owned))
-	for _, s2 := range mine {
-		seen[s2] = true
-	}
-	for _, s2 := range owned {
-		if !seen[s2] {
-			seen[s2] = true
-			mine = append(mine, s2)
-		}
-	}
+	mine, _ := repo.TeamSlugsUnion(ctx, s.db, username)
 	return mine
 }
 

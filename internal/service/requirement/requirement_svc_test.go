@@ -22,7 +22,7 @@ func svcFixture(t *testing.T) (*RequirementSvc, *gorm.DB, context.Context) {
 	}
 	sqlDB, _ := db.DB()
 	sqlDB.SetMaxOpenConns(1)
-	if err := db.AutoMigrate(&model.Requirement{}, &model.Session{}, &model.TeamMember{}); err != nil {
+	if err := db.AutoMigrate(&model.Requirement{}, &model.Session{}, &model.TeamMember{}, &model.Team{}); err != nil {
 		t.Fatalf("migrate: %v", err)
 	}
 	if err := db.Exec(`CREATE UNIQUE INDEX IF NOT EXISTS bq_requirement_source_identity ` +
@@ -212,3 +212,50 @@ func TestEnsureFromSourceIdempotent(t *testing.T) {
 }
 
 func strptr(s string) *string { return &s }
+
+// TestCreateWithOwnedTeam 建团者即团队长（所有权锚点不入成员表）：绑定自建队必须放行，
+// 非本队仍拒；列表可见性同源（listScope 用成员行∪自建队并集）。
+// 2026-12-04 prod-home 实弹：admin 建队后立即建需求被 403「无权操作该需求」。
+func TestCreateWithOwnedTeam(t *testing.T) {
+	svc, db, ctx := svcFixture(t)
+	alice := viewer("alice", false)
+	actx := tenant.NewContext(ctx, "alice")
+	if err := repo.CreateTeam(actx, db, &model.Team{Slug: "alice-team", Name: "Alice 队", CreatedBy: "alice"}); err != nil {
+		t.Fatalf("create team: %v", err)
+	}
+	// 建团者绑自建队：放行。
+	row, _, err := svc.Create(actx, "本队容量巡检", "medium", "", "alice-team", "", alice)
+	if err != nil {
+		t.Fatalf("owner-team create should pass, got: %v", err)
+	}
+	if row.TeamID != "alice-team" {
+		t.Fatalf("team_id = %q, want alice-team", row.TeamID)
+	}
+	// 非成员/非建团者绑同一队：仍 403。
+	bob := viewer("bob", false)
+	bctx := tenant.NewContext(context.Background(), "bob")
+	if _, _, err := svc.Create(bctx, "越权绑定", "medium", "", "alice-team", "", bob); err == nil {
+		t.Fatal("non-owner bind must be rejected")
+	}
+	// bob 入队后为本队建需求（creator=bob）——alice 作为建团者（非成员）列表必须可见。
+	if err := db.WithContext(tenant.WithoutScope(ctx)).Create(&model.TeamMember{TeamSlug: "alice-team", Username: "bob"}).Error; err != nil {
+		t.Fatalf("add member: %v", err)
+	}
+	bobRow, _, err := svc.Create(bctx, "Bob 提交的本队需求", "high", "", "alice-team", "", bob)
+	if err != nil {
+		t.Fatalf("member create: %v", err)
+	}
+	items, _, err := svc.ListPage(actx, alice, "", 20, "", "", "")
+	if err != nil {
+		t.Fatalf("list: %v", err)
+	}
+	var sawBob bool
+	for _, it := range items {
+		if it.ID == bobRow.ID {
+			sawBob = true
+		}
+	}
+	if !sawBob {
+		t.Fatalf("owner (not member) should list own-team requirement created by member; got %d items", len(items))
+	}
+}

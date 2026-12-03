@@ -108,7 +108,9 @@ func (s *RequirementSvc) listScope(ctx context.Context, v identity.Viewer) (cont
 		return tenant.WithoutScope(ctx), "", nil
 	}
 	owner := v.Identity
-	slugs, _ := repo.TeamSlugsOf(ctx, s.db, owner)
+	// 成员行 ∪ 自建队：建团者不入成员表（所有权锚点），只用 TeamSlugsOf 会让
+	// 团队长本人看不到本队需求（2026-12-04 prod-home 实弹同源缺陷）。
+	slugs, _ := repo.TeamSlugsUnion(ctx, s.db, owner)
 	return tenant.WithoutScope(ctx), owner, slugs
 }
 
@@ -138,7 +140,9 @@ func (s *RequirementSvc) Create(ctx context.Context, title, priority, owner, tea
 	}
 	teamID := ""
 	if teamSlug != "" {
-		slugs, err := repo.TeamSlugsOf(ctx, s.db, v.Identity)
+		// 成员行 ∪ 自建队（建团者即团队长，不入成员表）——只查成员表会把自建队判成
+		// 「非本队」（2026-12-04 prod-home 实弹：admin 建队后建需求 403）。
+		slugs, err := repo.TeamSlugsUnion(ctx, s.db, v.Identity)
 		if err != nil {
 			return nil, "", err
 		}

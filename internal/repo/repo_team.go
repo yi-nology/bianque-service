@@ -136,6 +136,34 @@ func TeamSlugsOwnedBy(ctx context.Context, db *gorm.DB, username string) ([]stri
 	return out, err
 }
 
+// TeamSlugsUnion 「调用者所属团队」并集：成员表行 ∪ 自建队（去重保序，成员行在前）。
+//
+// 语义单源：建团者即团队长，所有权锚点**不入成员表**（批一百一十四设计）⇒ 任何
+// 「team of the caller」校验只查 TeamSlugsOf 都会漏掉自建队（实弹 2026-12-04：
+// admin 建队后立即建绑定该队的需求被 403「无权操作该需求」）。团队候选/需求域/用量
+// 切片等消费面一律走本函数；只有「纯成员关系」语义（如 IsTeamMember）才用 TeamSlugsOf。
+func TeamSlugsUnion(ctx context.Context, db *gorm.DB, username string) ([]string, error) {
+	mine, err := TeamSlugsOf(ctx, db, username)
+	if err != nil {
+		return nil, err
+	}
+	owned, err := TeamSlugsOwnedBy(ctx, db, username)
+	if err != nil {
+		return nil, err
+	}
+	seen := make(map[string]bool, len(mine)+len(owned))
+	for _, s := range mine {
+		seen[s] = true
+	}
+	for _, s := range owned {
+		if !seen[s] {
+			seen[s] = true
+			mine = append(mine, s)
+		}
+	}
+	return mine, nil
+}
+
 // MemberRole 单成员角色（不在队=空串；批次一百一十四 owner 判定用）。
 func MemberRole(ctx context.Context, db *gorm.DB, teamSlug, username string) (string, error) {
 	var row model.TeamMember

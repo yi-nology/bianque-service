@@ -1,0 +1,14 @@
+bianque（{{ .Chart.Name }} {{ .Chart.Version }}）已部署。
+
+1. 取访问地址：
+{{- if .Values.ingress.enabled }}
+   http{{ if .Values.ingress.tlsSecret }}s{{ end }}://{{ .Values.ingress.host }}
+{{- else }}
+   kubectl port-forward svc/{{ include "bianque.fullname" . }} {{ .Values.service.port }}:{{ .Values.service.port }}
+   → http://127.0.0.1:{{ .Values.service.port }}/console
+{{- end }}
+
+2. 健康检查：kubectl get pods -l app.kubernetes.io/name={{ include "bianque.name" . }}
+   （首启 MCP 拉起约需 40s，readiness 就绪即健康）
+
+3. 配置变更：helm upgrade 重渲染 ConfigMap 后会滚动重启（standalone 语义 Recreate）。

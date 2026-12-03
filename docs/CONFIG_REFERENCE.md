@@ -6,7 +6,7 @@
 > 生成器：`internal/tooling/configref`（AST 读取声明处注释，故说明与代码同源）。
 > 未在此列出的键**会被拒载**（顶层配置严格模式：未知键启动即失败）。
 
-共 254 个配置键。
+共 255 个配置键。
 
 ## access_log
 
@@ -235,6 +235,7 @@
 | `knowledge.dir` | `string` | 本地知识库目录（rag.Local TF-IDF 检索；空=禁用） |
 | `knowledge.flywheel` | `*bool` | 知识飞轮：会话成功后归档进 cases/（缺省 true） |
 | `knowledge.flywheel_group_cap` | `*int` | FlywheelGroupCap 知识组饱和上限（批次二百二十七）：同用户输入（标题冒号后段， 规范化见 internal/kbgroup）归档超限即跳过写盘——同输入反复诊断各归档一份， 生产实测 4441 份仅 259 组、>94% 索引行是重复副本挤占 topK（评估文档 docs/RAG_ASSESSMENT_20261008.md）。nil=缺省 5；显式 0=关闭去重。存量压缩 走 cmd/bq-kbclean --dedupe（键语义同源 internal/kbgroup）。 |
+| `knowledge.review_experts` | `[]string` | ReviewExperts 知识审核流名单（M5-D）：命中的专家/链 slug 的飞轮归档 **不直写**，转入待审队列（bq_knowledge_review），人工批准后落盘+索引。 |
 
 ## license
 

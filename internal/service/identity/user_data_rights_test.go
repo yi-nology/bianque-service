@@ -28,7 +28,9 @@ func TestUserDataRightsGuards(t *testing.T) {
 		&model.EffectAction{}, &model.EffectResource{},
 		// M3-C2 节点产物（bq_chain_node_result）与 M4-D 链产物声明（bq_chain_artifact_decl）：
 		// GDPR 删除面按 session_id 级联，夹具缺表会让删除整批失败（与批691 Invocation 缺表同型）。
-		&model.ChainNodeResult{}, &model.ChainArtifactDecl{}); err != nil {
+		&model.ChainNodeResult{}, &model.ChainArtifactDecl{},
+		// M5-D 知识审核（bq_knowledge_review）：GDPR 删除面按会话/提交人级联。
+		&model.KnowledgeReview{}); err != nil {
 		t.Fatal(err)
 	}
 	ctx := context.Background()

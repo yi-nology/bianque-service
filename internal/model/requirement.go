@@ -5,7 +5,7 @@
 //   - status = **工作流态**（人工/系统按事件推进，非 run 态照搬）：
 //     open(待处理) → in_progress(处理中) → done(已闭环) | cancelled(已取消) / failed(失败关闭)
 //   - delivery_state = **交付判定独立维度**（报告产出且处置建议确认，或工单回写完成）：
-//     ''(未交付) / delivered(已交付) / reopened(交付后复发——done 后挂新会话即复发)
+//     ”(未交付) / delivered(已交付) / reopened(交付后复发——done 后挂新会话即复发)
 //   - 运行态（running/awaiting_approval/pending_clarify）**不落表**——看板/列表视图
 //     从关联会话（sessions.requirement_id 反查）派生， LoopForge 同构（运行态由 run 推导）
 package model

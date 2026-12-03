@@ -254,9 +254,10 @@ func TestPlanDecideExecuteContract(t *testing.T) {
 // 因此 **第二击必须再次携带 execute=true**，否则第一击的意图静默丢弃、引擎回落
 // plan-only（FinalizePlanOnly 兜底由引擎钉 TestPlanModeApprovedWithoutIntentFinalizesOnly
 // 合围）。三个分支全钉：
-//  (a) 第一击 approve+execute：受理 200、单仍 pending、L4FirstAt 落定、无意图帧（正确形态）；
-//  (b) 第二击 approve+execute：终态 approved + 意图帧落定（执行分支生效）；
-//  (c) 第二击 approve 不带 execute：终态 approved + 无意图帧（意图丢弃=plan-only，合同内行为）。
+//
+//	(a) 第一击 approve+execute：受理 200、单仍 pending、L4FirstAt 落定、无意图帧（正确形态）；
+//	(b) 第二击 approve+execute：终态 approved + 意图帧落定（执行分支生效）；
+//	(c) 第二击 approve 不带 execute：终态 approved + 无意图帧（意图丢弃=plan-only，合同内行为）。
 func TestPlanDecideExecuteL4TwoStrikeContract(t *testing.T) {
 	ctx := context.Background()
 	db := servicetest.OpenIsoDB(t)
@@ -429,7 +430,8 @@ func (f *planFakePublisher) PubEvent(sessionID, caseID string, stepID *uint64, e
 	f.Pub(sessionID, caseID, stepID, ev.Type, ev.Level, ev.Payload)
 }
 
-func (f *planFakePublisher) StepFinished(sessionID, caseID string, stepID uint64, agent, status string) {}
+func (f *planFakePublisher) StepFinished(sessionID, caseID string, stepID uint64, agent, status string) {
+}
 
 func (f *planFakePublisher) Publish(sessionID, caseID string, stepID *uint64, typ, level string, payload map[string]any) {
 	f.Pub(sessionID, caseID, stepID, typ, level, payload)

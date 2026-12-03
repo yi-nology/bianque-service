@@ -119,3 +119,10 @@ helm --kube-context prod-home upgrade bianque deploy/helm/bianque -n bianque \
 | 长会话可烧 800k+ prompt token | `scheduler.session_token_budget: 1200000`（超限停止自动续跑，needs_review 收敛） |
 | `BQ_ALLOW_EXAMPLE_SECRETS` 注释承诺但未接线（鉴权开+示例 alert token 拒启动） | 显式 `security.allow_example_secrets: true` 绕过；上游接线待补 |
 | 运行中会话遇 Pod 重启 ⇒ 心跳丢失 >90s 收敛 failed（`cluster.resume_interrupted` 缺省关） | 属缺省语义；需要续跑时开该开关 |
+
+## 7. 第二轮性能修复（同轮实弹）
+
+| 发现（LOG_LEVEL=warn 仍可见） | 处置 |
+|---|---|
+| `slow SQL 0.5–0.9s/条`：engine_event INSERT / lease UPDATE；SQLite 单写者被打满，读请求等锁最长 ~10s | ① DSN 补 `_pragma=synchronous(NORMAL)`（WAL 官方推荐，checkpoint 才 fsync；掉电最多回滚最近事务、库不损坏）；② 在飞租约续期节流：30s TTL 只在剩余 <1/3 时续（≈20s 一次写，原 300ms 每拍 3.3 写/秒） |
+| 验收 | `PRAGMA synchronous=1` 读回；续期判据「充足不重写 / 不足必续」；复测 slow SQL 频率与事件写延迟 |

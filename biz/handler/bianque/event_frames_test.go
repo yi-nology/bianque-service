@@ -152,17 +152,22 @@ func TestEventsFramesSSEStream(t *testing.T) {
 	if err != nil {
 		t.Fatalf("listen: %v", err)
 	}
-	h := server.New(server.WithListener(ln))
+	h := server.New(server.WithListener(ln),
+		// 感知客户端断连 ⇒ 客户端 cancel() 后 handler ctx.Done 立即收尾（否则 SSE
+		// 循环不退出：ut/hertz 默认不感知对端关闭，泄漏的流 goroutine 会与后续
+		// queryFixture 的 deps 复原构成 -race 竞态）。
+		server.WithSenseClientDisconnection(true))
 	h.GET("/api/v1/sessions/:session_id/events", GetSessionEvents)
 	go h.Spin()
-	done := make(chan struct{})
-	go func() {
-		<-done
+	// 同步关停：SSE handler 是服务端 goroutine，客户端断连到 ctx.Done 收尾存在时间差；
+	// 原异步 Shutdown 与 queryFixture 的 `deps = old`（cleanup LIFO 紧随其后）构成
+	// 读写竞态（-race 实锤：queryFixture cleanup vs GetSessionEvents 的 deps.DB 读）。
+	// 这里在关停返回后才让 deps 复原——Shutdown 会等在途 handler 退出（3s 上限）。
+	t.Cleanup(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 		defer cancel()
 		_ = h.Shutdown(ctx)
-	}()
-	t.Cleanup(func() { close(done) })
+	})
 
 	// readFrames 读 SSE 流收集帧类型（data JSON 的 type 字段），收齐 stopAfter 集
 	// 或 5s 超时即断连返回。

@@ -51,12 +51,17 @@ func cleanReviewPath(p string) (string, error) {
 	return clean, nil
 }
 
-// Submit 提交候选。幂等三层（2026-12-03 43 实弹：飞轮 sweep 会把已驳回候选每 5 分钟
-// 重投一次，队列无限长——同路径同内容必须**任何状态**都幂等）：
-//  1. 同路径 + 同内容 ⇒ 返回既有行 created=false（不限 status：驳回也是终局判定，
-//     同内容重投没有新信息）；
-//  2. 同路径 + 内容不同 + pending/approved ⇒ 返回既有行 created=false（既有语义）；
-//  3. 同路径 + 内容不同 + rejected ⇒ 允许新 pending（人工/专家修稿后再次提交）。
+// Submit 提交候选。幂等规则（2026-12-03 43 实弹两轮修正）：
+//
+//	① 同路径**任一历史行**同内容 ⇒ 返回该行 created=false（不限 status）。
+//	   43 实弹：sweep 每 5 分钟对 succeeded 会话补归档，内容与历史行相同即不能再入队；
+//	   第二轮实弹又发现「同路径另有一条修稿 rejected 行」时，只比最新行会误判内容变化
+//	   ⇒ 必须与**所有**历史行比内容（同路径行数很小，限 50 足够）。
+//	② 同路径内容不同 + 最新行 pending/approved ⇒ 返回最新行（既有语义）。
+//	③ 同路径内容不同 + 最新行 rejected：
+//	   - flywheel 提交 ⇒ 返回最新行 created=false（同 case 终局判定；飞轮内容由同会话
+//	     FinalReport 生成，重跑同 case 才有新报告，而重跑会生成新 case_id/路径）；
+//	   - 人工/专家提交 ⇒ 允许新 pending（修稿后再次提交）。
 //
 // 目标文件已存在 ⇒ 409（审核流一期只收新文档；修订走直写通道）。
 func (s *ReviewSvc) Submit(ctx context.Context, docPath, title, content, by string) (*model.KnowledgeReview, bool, error) {
@@ -67,19 +72,26 @@ func (s *ReviewSvc) Submit(ctx context.Context, docPath, title, content, by stri
 	if strings.TrimSpace(content) == "" {
 		return nil, false, ekiterrors.NewBadRequestError("内容为空")
 	}
-	if strings.TrimSpace(by) == "" {
+	by = strings.TrimSpace(by)
+	if by == "" {
 		return nil, false, ekiterrors.NewBadRequestError("提交人不能为空")
 	}
-	var last model.KnowledgeReview
-	err = s.db.WithContext(ctx).
-		Where("doc_path = ?", rel).Order("id desc").First(&last).Error
-	if err == nil {
-		if last.Content == content || last.Status == model.ReviewPending || last.Status == model.ReviewApproved {
-			return &last, false, nil
-		}
-		// last.Status == rejected 且内容不同：允许重投（走下方新建）。
-	} else if err != gorm.ErrRecordNotFound {
+	var rows []model.KnowledgeReview
+	if err := s.db.WithContext(ctx).
+		Where("doc_path = ?", rel).Order("id desc").Limit(50).Find(&rows).Error; err != nil {
 		return nil, false, err
+	}
+	if len(rows) > 0 {
+		for i := range rows {
+			if rows[i].Content == content {
+				return &rows[i], false, nil
+			}
+		}
+		last := &rows[0]
+		if last.Status == model.ReviewPending || last.Status == model.ReviewApproved || by == "flywheel" {
+			return last, false, nil
+		}
+		// 最新行 rejected + 内容不同 + 人工提交：允许修稿重投（走下方新建）。
 	}
 	if s.dir != "" {
 		if _, statErr := os.Stat(filepath.Join(s.dir, filepath.FromSlash(rel))); statErr == nil {

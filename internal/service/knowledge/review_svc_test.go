@@ -96,6 +96,25 @@ func TestReviewLifecycle(t *testing.T) {
 	if err != nil || !created3 || r3.ID == r2.ID || r3.Status != model.ReviewPending {
 		t.Fatalf("驳回后内容变化应允许重投: %+v created=%v err=%v", r3, created3, err)
 	}
+	// 第二轮实弹：同路径存在「修稿 rejected 行」时，飞轮回投原始内容必须命中历史行
+	// （只比最新行会误判内容变化，队列再次增长）。
+	if _, err := svc.Reject(ctx, r3.ID, "admin", "再驳"); err != nil {
+		t.Fatal(err)
+	}
+	back, createdBack, err := svc.Submit(ctx, "cases/c2.md", "", "内容2", "flywheel")
+	if err != nil || createdBack || back.ID != r2.ID {
+		t.Fatalf("飞轮回投历史同内容应命中原行: %+v created=%v err=%v", back, createdBack, err)
+	}
+	// 飞轮提交全新内容：同 case 终局判定，不新增（返回最新 rejected 行）。
+	none, createdNone, err := svc.Submit(ctx, "cases/c2.md", "", "内容4", "flywheel")
+	if err != nil || createdNone || none.ID != r3.ID || none.Status != model.ReviewRejected {
+		t.Fatalf("飞轮已驳回 case 不应重投: %+v created=%v err=%v", none, createdNone, err)
+	}
+	// 人工全新内容仍可重投。
+	r4, created4, err := svc.Submit(ctx, "cases/c2.md", "再修", "内容5", "expert/a")
+	if err != nil || !created4 || r4.Status != model.ReviewPending {
+		t.Fatalf("人工修稿应允许重投: %+v created=%v err=%v", r4, created4, err)
+	}
 }
 
 func TestReviewSubmitValidation(t *testing.T) {

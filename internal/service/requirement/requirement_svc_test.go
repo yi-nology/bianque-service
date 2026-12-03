@@ -47,7 +47,7 @@ func TestStateMachine(t *testing.T) {
 	svc, db, ctx := svcFixture(t)
 	v := viewer("alice", false)
 	ctx = tenant.NewContext(ctx, "alice")
-	row, err := svc.Create(ctx, "排查磁盘告警", "high", "", "", v)
+	row, _, err := svc.Create(ctx, "排查磁盘告警", "high", "", "", "", v)
 	if err != nil {
 		t.Fatalf("create: %v", err)
 	}
@@ -78,7 +78,7 @@ func TestDeliverFlow(t *testing.T) {
 	svc, _, ctx := svcFixture(t)
 	v := viewer("alice", false)
 	ctx = tenant.NewContext(ctx, "alice")
-	row, _ := svc.Create(ctx, "交付判定", "", "", "", v)
+	row, _, _ := svc.Create(ctx, "交付判定", "", "", "", "", v)
 	id := uint64(row.ID)
 	// deliver from open (legal)
 	got, err := svc.Deliver(ctx, id, v)
@@ -112,7 +112,7 @@ func TestLinkReopen(t *testing.T) {
 	svc, db, ctx := svcFixture(t)
 	v := viewer("alice", false)
 	ctx = tenant.NewContext(ctx, "alice")
-	row, _ := svc.Create(ctx, "复发语义", "", "", "", v)
+	row, _, _ := svc.Create(ctx, "复发语义", "", "", "", "", v)
 	id := uint64(row.ID)
 	if _, err := svc.Deliver(ctx, id, v); err != nil {
 		t.Fatal(err)
@@ -131,7 +131,7 @@ func TestLinkReopen(t *testing.T) {
 		t.Fatalf("want in_progress+reopened, got %s/%s", got.Status, got.DeliveryState)
 	}
 	// cancelled requirement rejects link
-	row2, err := svc.Create(ctx, "已取消", "", "", "", v)
+	row2, _, err := svc.Create(ctx, "已取消", "", "", "", "", v)
 	if err != nil {
 		t.Fatalf("create second: %v", err)
 	}
@@ -148,7 +148,7 @@ func TestDeletePreconditions(t *testing.T) {
 	svc, db, ctx := svcFixture(t)
 	v := viewer("alice", false)
 	ctx = tenant.NewContext(ctx, "alice")
-	row, _ := svc.Create(ctx, "删除前置", "", "", "", v)
+	row, _, _ := svc.Create(ctx, "删除前置", "", "", "", "", v)
 	id := uint64(row.ID)
 	_ = db.Create(&model.Session{SessionID: "s-del", CaseID: "c", Status: model.SessionSucceeded, Creator: "alice"}).Error
 	if err := svc.LinkSession(ctx, id, "s-del", v); err != nil {

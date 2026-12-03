@@ -24,6 +24,7 @@ struct RequirementView {
     11: string updated_at      (api.json="updated_at")         // RFC3339
     12: optional string source_ref (api.json="source_ref")     // manual rows never expose source_ref
     13: list<string> session_ids (api.json="session_ids")      // detail-only: linked sessions
+    14: optional string chain_slug (api.json="chain_slug")     // bound workflow template (M4 market/LOOP dispatch)
 }
 
 struct CreateRequirementReq {
@@ -31,6 +32,7 @@ struct CreateRequirementReq {
     2: string priority         (api.json="priority")           // empty = medium
     3: optional string owner   (api.json="owner")
     4: string team_slug        (api.json="team_slug")          // must be a team of the caller
+    5: optional string chain_slug (api.json="chain_slug")      // bind workflow template => auto-dispatch on create
 }
 
 struct UpdateRequirementReq {
@@ -74,4 +76,23 @@ struct DeleteRequirementReq {
 
 struct RequirementActionView {
     1: RequirementView requirement (api.json="requirement")
+    // create 时自动派发失败原因（空=成功或未绑定模板）——需求已建，界面可据此重试派发。
+    2: optional string dispatch_error (api.json="dispatch_error")
+}
+
+// DispatchRequirementReq manual (re)dispatch of the bound workflow template
+// (M4 market / new-requirement LOOP, spec §6.3). Empty chain_slug = use the
+// bound one; non-empty rebinds. Empty input = requirement title; empty host =
+// localhost (same as chain Run defaults).
+struct DispatchRequirementReq {
+    1: i64 requirement_id      (api.path="requirement_id")
+    2: optional string chain_slug (api.json="chain_slug")
+    3: optional string input      (api.json="input")
+    4: optional string host       (api.json="host")
+}
+
+struct DispatchRequirementView {
+    1: string session_id       (api.json="session_id")
+    2: string chain_slug       (api.json="chain_slug")          // effective template slug
+    3: RequirementView requirement (api.json="requirement")
 }

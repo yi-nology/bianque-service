@@ -7230,12 +7230,43 @@ func CreateRequirement(ctx context.Context, c *app.RequestContext) {
 	if owner == "" {
 		owner = viewer.Identity
 	}
-	row, err := deps.Requirements.Create(ctx, req.Title, req.Priority, owner, req.TeamSlug, viewer)
+	row, dispatchErr, err := deps.Requirements.Create(ctx, req.Title, req.Priority, owner, req.TeamSlug, optVal(req.ChainSlug), viewer)
 	if err != nil {
 		failRequirement(ctx, c, err)
 		return
 	}
-	mw.SuccessResp(c, &requirement.RequirementActionView{Requirement: toRequirementView(row, nil, "")})
+	out := &requirement.RequirementActionView{Requirement: toRequirementView(row, nil, "")}
+	if dispatchErr != "" {
+		out.DispatchError = optStr(dispatchErr) // 需求已建；界面可重试派发（不吞失败）
+	}
+	mw.SuccessResp(c, out)
+}
+
+// DispatchRequirement 手动（重新）派发绑定工作流模板（M4 模板市场/新需求自动派发 LOOP，
+// spec §6.3）：建 chain 会话→回链需求→状态推进（open→in_progress / done→reopened）。
+// chain_slug 空=用绑定值；非空=换绑后派发。input 空=需求标题；host 空=本机。
+// @router /api/v1/requirements/:requirement_id/dispatch [POST]
+func DispatchRequirement(ctx context.Context, c *app.RequestContext) {
+	if blockedShareReader(ctx, c) {
+		return
+	}
+	if !requireLogin(ctx, c) {
+		return
+	}
+	var req requirement.DispatchRequirementReq
+	if !bindReq(c, &req, "请求体非法") {
+		return
+	}
+	sessID, row, err := deps.Requirements.Dispatch(ctx, uint64(req.RequirementID),
+		optVal(req.ChainSlug), optVal(req.Input), optVal(req.Host), viewerOf(c))
+	if err != nil {
+		failRequirement(ctx, c, err)
+		return
+	}
+	mw.SuccessResp(c, &requirement.DispatchRequirementView{
+		SessionID: sessID, ChainSlug: row.ChainSlug,
+		Requirement: toRequirementView(row, nil, ""),
+	})
 }
 
 // UpdateRequirement 改字段/状态迁移（M1b）：非法迁移 409（legalTransition 闭集表）。
@@ -7914,8 +7945,8 @@ func rsiGuard(c *app.RequestContext) bool {
 	return true
 }
 
-// rsiDeref optional 请求字段取字符串（nil=空串，服务层 TrimSpace 兜底）。
-func rsiDeref(p *string) string {
+// optVal optional 请求字段取字符串（nil=空串，服务层 TrimSpace 兜底）。
+func optVal(p *string) string {
 	if p == nil {
 		return ""
 	}
@@ -8000,7 +8031,7 @@ func CreateRSITask(ctx context.Context, c *app.RequestContext) {
 	row, err := deps.RSI.Create(ctx, viewerOf(c), service.RSICreateInput{
 		Title: req.Title, Problem: req.Problem,
 		TargetKind: req.TargetKind, TargetRef: req.TargetRef,
-		TrialScope: rsiDeref(req.TrialScope),
+		TrialScope: optVal(req.TrialScope),
 	})
 	if err != nil {
 		failCoded(ctx, c, err)
@@ -8023,12 +8054,12 @@ func AdvanceRSITask(ctx context.Context, c *app.RequestContext) {
 		return
 	}
 	row, err := deps.RSI.Advance(ctx, viewerOf(c), uint64(req.TaskID), req.To, service.RSIAdvanceOptions{
-		DraftRef:         rsiDeref(req.DraftRef),
-		VerifyEvalRunID:  rsiDeref(req.VerifyEvalRunID),
-		TrialScope:       rsiDeref(req.TrialScope),
-		PublishedVersion: rsiDeref(req.PublishedVersion),
-		LiveHash:         rsiDeref(req.LiveHash),
-		RollbackReason:   rsiDeref(req.RollbackReason),
+		DraftRef:         optVal(req.DraftRef),
+		VerifyEvalRunID:  optVal(req.VerifyEvalRunID),
+		TrialScope:       optVal(req.TrialScope),
+		PublishedVersion: optVal(req.PublishedVersion),
+		LiveHash:         optVal(req.LiveHash),
+		RollbackReason:   optVal(req.RollbackReason),
 	})
 	if err != nil {
 		failCoded(ctx, c, err)

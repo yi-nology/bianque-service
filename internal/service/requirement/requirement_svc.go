@@ -56,11 +56,39 @@ type EnsureInput struct {
 type RequirementSvc struct {
 	db        *gorm.DB
 	isolation bool
+	// chainRun 工作流派发缝（M4 模板市场/自动派发 LOOP，spec §6.3）：生产=ChainSvc.RunWith
+	// （entry=chain 建会话，治理链零旁路）；nil=未装配（绑定模板的写面 503 明示）。
+	chainRun func(ctx context.Context, slug, input, host, by string) (sessionID string, err error)
+	// chainVisible 模板可见性闸：平台/本队链可见可绑定（防绑他人团队链）。nil=未装配 503。
+	chainVisible func(ctx context.Context, slug string, v identity.Viewer) error
 }
 
 // NewRequirementSvc builds the service; isolation mirrors SessionSvc wiring.
 func NewRequirementSvc(db *gorm.DB, isolation bool) *RequirementSvc {
 	return &RequirementSvc{db: db, isolation: isolation}
+}
+
+// SetChainDispatch 注入工作流派发面（run.go 装配；测试可注假实现）。
+// run 负责建会话并返回 session_id；visible 负责模板可见/启用校验。
+func (s *RequirementSvc) SetChainDispatch(
+	run func(ctx context.Context, slug, input, host, by string) (string, error),
+	visible func(ctx context.Context, slug string, v identity.Viewer) error,
+) {
+	s.chainRun = run
+	s.chainVisible = visible
+}
+
+// errChainPlaneUnwired 派发面未装配（直构测试/未接线部署）。
+func errChainPlaneUnwired() error {
+	return ekiterrors.NewBizErrorWithStatus(503, 503, "工作流模板派发面未装配")
+}
+
+// checkChainVisible 绑定/派发前的模板可见性校验。
+func (s *RequirementSvc) checkChainVisible(ctx context.Context, slug string, v identity.Viewer) error {
+	if s.chainVisible == nil {
+		return errChainPlaneUnwired()
+	}
+	return s.chainVisible(ctx, slug, v)
 }
 
 // scopeCtx admin/governance reads bypass the tenant predicate; others keep
@@ -91,10 +119,10 @@ func reqErrForbidden() error { return ekiterrors.NewForbiddenError("无权操作
 //
 // tenant:iso 手动行 creator=viewer 本人落档（自有行创建，同行会话语义）；
 // 读面走 gormx/tenant 回调自动谓词 + scopeCtx admin 逃生门（本文件 scopeCtx）。
-func (s *RequirementSvc) Create(ctx context.Context, title, priority, owner, teamSlug string, v identity.Viewer) (*model.Requirement, error) {
+func (s *RequirementSvc) Create(ctx context.Context, title, priority, owner, teamSlug, chainSlug string, v identity.Viewer) (*model.Requirement, string, error) {
 	title = strings.TrimSpace(title)
 	if title == "" {
-		return nil, ekiterrors.NewBadRequestError("标题不能为空")
+		return nil, "", ekiterrors.NewBadRequestError("标题不能为空")
 	}
 	if len([]rune(title)) > 200 {
 		title = string([]rune(title)[:200])
@@ -103,16 +131,16 @@ func (s *RequirementSvc) Create(ctx context.Context, title, priority, owner, tea
 		priority = model.ReqPriorityMedium
 	}
 	if !model.ValidReqPriority(priority) {
-		return nil, ekiterrors.NewBadRequestError("优先级词表非法（low|medium|high|urgent）")
+		return nil, "", ekiterrors.NewBadRequestError("优先级词表非法（low|medium|high|urgent）")
 	}
 	if v.Identity == "" {
-		return nil, reqErrForbidden()
+		return nil, "", reqErrForbidden()
 	}
 	teamID := ""
 	if teamSlug != "" {
 		slugs, err := repo.TeamSlugsOf(ctx, s.db, v.Identity)
 		if err != nil {
-			return nil, err
+			return nil, "", err
 		}
 		ok := false
 		for _, slug := range slugs {
@@ -122,9 +150,17 @@ func (s *RequirementSvc) Create(ctx context.Context, title, priority, owner, tea
 			}
 		}
 		if !ok {
-			return nil, reqErrForbidden()
+			return nil, "", reqErrForbidden()
 		}
 		teamID = teamSlug
+	}
+	// 模板绑定（M4 模板市场/自动派发 LOOP）：先校验可见性——不可见/已停用则在落行前拒，
+	// 不产生「绑定了一个跑不起来的模板」的半成品需求。
+	chainSlug = strings.TrimSpace(chainSlug)
+	if chainSlug != "" {
+		if err := s.checkChainVisible(ctx, chainSlug, v); err != nil {
+			return nil, "", err
+		}
 	}
 	row := &model.Requirement{
 		Title:      title,
@@ -133,12 +169,74 @@ func (s *RequirementSvc) Create(ctx context.Context, title, priority, owner, tea
 		Status:     model.ReqStatusOpen,
 		SourceType: model.ReqSourceManual, // 手动通道落档；空串会被部分唯一索引纳入（''+'' 撞键）
 		TeamID:     teamID,
+		ChainSlug:  chainSlug,
 		Creator:    v.Identity,
 	}
 	if err := repo.CreateRequirement(ctx, s.db, row); err != nil {
-		return nil, err
+		return nil, "", err
 	}
-	return row, nil
+	if chainSlug == "" {
+		return row, "", nil
+	}
+	// 自动派发：需求已落行 ⇒ 派发失败不回滚（返回 dispatchError 供界面呈现并可重试）；
+	// 成功则会话回链 + 状态推进（open→in_progress，与手动 LinkSession 同口径）。
+	sessID, derr := s.chainRun(ctx, chainSlug, title, "", v.Identity)
+	if derr != nil {
+		return row, derr.Error(), nil
+	}
+	if lerr := s.LinkSession(ctx, uint64(row.ID), sessID, v); lerr != nil {
+		return row, "派发会话已建但回链失败: " + lerr.Error(), nil
+	}
+	return row, "", nil
+}
+
+// Dispatch 手动（重新）派发工作流模板（M4 模板市场，spec §6.3）：幂等语义=每次调用
+// 新建一次 LOOP 运行（同一需求可多轮：重开/续诊与 LinkSession 的 reopened 同源）。
+//
+// chainSlug 空=用需求绑定值；非空=本次覆盖并回写绑定（换模板）。input 空=取需求标题。
+// 返回 (session_id, 最新需求行, error)。可见性/停用/装配缺失均为显式错误（不静默）。
+//
+// tenant:iso by-ID 读经 gormx/tenant 回调自动谓词（scopeCtx；admin 逃生门）；模板侧
+// 另由 chainVisible 按 viewer 可见面收口（他人团队链 404/停用 409）。
+func (s *RequirementSvc) Dispatch(ctx context.Context, id uint64, chainSlug, input, host string, v identity.Viewer) (string, *model.Requirement, error) {
+	row, err := repo.GetRequirement(s.scopeCtx(ctx, v), s.db, id)
+	if err != nil {
+		return "", nil, err
+	}
+	slug := strings.TrimSpace(chainSlug)
+	if slug == "" {
+		slug = strings.TrimSpace(row.ChainSlug)
+	}
+	if slug == "" {
+		return "", nil, ekiterrors.NewBadRequestError("未绑定工作流模板——请先选择模板（chain_slug 为空）")
+	}
+	if err := s.checkChainVisible(ctx, slug, v); err != nil {
+		return "", nil, err
+	}
+	if s.chainRun == nil {
+		return "", nil, errChainPlaneUnwired()
+	}
+	if input = strings.TrimSpace(input); input == "" {
+		input = row.Title
+	}
+	sessID, err := s.chainRun(ctx, slug, input, strings.TrimSpace(host), v.Identity)
+	if err != nil {
+		return "", nil, err
+	}
+	// 换模板时回写绑定（先落绑定再回链：即使回链失败，下一次派发仍记得模板）。
+	if slug != row.ChainSlug {
+		if err := repo.UpdateRequirementFields(tenant.WithoutScope(ctx), s.db, id, map[string]any{"chain_slug": slug}); err != nil {
+			return "", nil, err
+		}
+	}
+	if err := s.LinkSession(ctx, id, sessID, v); err != nil {
+		return "", nil, err
+	}
+	fresh, err := repo.GetRequirement(s.scopeCtx(ctx, v), s.db, id)
+	if err != nil {
+		return sessID, row, nil // 回读失败不影响已成立的事实：返回派发成功
+	}
+	return sessID, fresh, nil
 }
 
 // Get detail with linked session IDs.

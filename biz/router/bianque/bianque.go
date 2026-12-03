@@ -131,8 +131,9 @@ func Register(r *server.Hertz) {
 			// 并行会话再跑 idl-gen 第六次实弹：跑 idl-gen 即被删；批701/702 又两度复发；批B1 第七次
 			// 复发；批B4 第八次复发；批B5 验闸实弹第九次复发（闸当场抓红）；批F1 第十次；
 			// M3-A 第十一次；M3-C3 第十二次；M4-B 第十三次；M5-A 第十四次；M5-B 第十五次；
-			// M5-D 第十六次；M5-C2 第十七次；M6-B 第十八次；M5 档位分布 第十九/二十次——三保险
-			// 持续生效：①本标准标记行 ②Makefile idl-gen 末尾契约测试闸 ③DONE_CHECKLIST §2.9 步骤）。
+			// M5-D 第十六次；M5-C2 第十七次；M6-B 第十八次；M5 档位分布 第十九/二十次；
+			// M4 模板市场 第二十一次——三保险持续生效：①本标准标记行 ②Makefile idl-gen 末尾
+			// 契约测试闸 ③DONE_CHECKLIST §2.9 步骤）。
 			_overview.GET("/activity", append(_getoverviewactivityMw(), bianque.GetOverviewActivity)...)
 			_v1.POST("/packs", append(_createpackMw(), bianque.CreatePack)...)
 			_v1.GET("/plugins", append(_listpluginsMw(), bianque.ListPlugins)...)
@@ -155,6 +156,7 @@ func Register(r *server.Hertz) {
 			_requirement_id := _requirements.Group("/:requirement_id", _requirement_idMw()...)
 			_requirement_id.POST("/delete", append(_deleterequirementMw(), bianque.DeleteRequirement)...)
 			_requirement_id.POST("/deliver", append(_deliverrequirementMw(), bianque.DeliverRequirement)...)
+			_requirement_id.POST("/dispatch", append(_dispatchrequirementMw(), bianque.DispatchRequirement)...)
 			_requirement_id.POST("/link", append(_linkrequirementMw(), bianque.LinkRequirement)...)
 			_requirement_id.POST("/unlink", append(_unlinkrequirementMw(), bianque.UnlinkRequirement)...)
 			_requirement_id.POST("/update", append(_updaterequirementMw(), bianque.UpdateRequirement)...)

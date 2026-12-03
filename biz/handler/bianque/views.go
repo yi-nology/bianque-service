@@ -482,6 +482,7 @@ func toRequirementView(row *model.Requirement, sessionIDs []string, runState str
 		SourceType:    row.SourceType,
 		TeamSlug:      optStr(row.TeamID),
 		RunState:      optStr(runState),
+		ChainSlug:     optStr(row.ChainSlug),
 		RequirementID: int64(row.ID),
 		CreatedAt:     isoTime(row.CreatedAt),
 		UpdatedAt:     isoTime(row.UpdatedAt),

@@ -43,6 +43,8 @@ type RequirementView struct {
 	SourceRef *string `thrift:"source_ref,12,optional" form:"source_ref" json:"source_ref,omitempty" query:"source_ref"`
 	// detail-only: linked sessions
 	SessionIds []string `thrift:"session_ids,13,default,list<string>" form:"session_ids" json:"session_ids" query:"session_ids"`
+	// bound workflow template (M4 market/LOOP dispatch)
+	ChainSlug *string `thrift:"chain_slug,14,optional" form:"chain_slug" json:"chain_slug,omitempty" query:"chain_slug"`
 }
 
 func NewRequirementView() *RequirementView {
@@ -129,6 +131,15 @@ func (p *RequirementView) GetSessionIds() (v []string) {
 	return p.SessionIds
 }
 
+var RequirementView_ChainSlug_DEFAULT string
+
+func (p *RequirementView) GetChainSlug() (v string) {
+	if !p.IsSetChainSlug() {
+		return RequirementView_ChainSlug_DEFAULT
+	}
+	return *p.ChainSlug
+}
+
 var fieldIDToName_RequirementView = map[int16]string{
 	1:  "title",
 	2:  "status",
@@ -143,6 +154,7 @@ var fieldIDToName_RequirementView = map[int16]string{
 	11: "updated_at",
 	12: "source_ref",
 	13: "session_ids",
+	14: "chain_slug",
 }
 
 func (p *RequirementView) IsSetOwner() bool {
@@ -163,6 +175,10 @@ func (p *RequirementView) IsSetRunState() bool {
 
 func (p *RequirementView) IsSetSourceRef() bool {
 	return p.SourceRef != nil
+}
+
+func (p *RequirementView) IsSetChainSlug() bool {
+	return p.ChainSlug != nil
 }
 
 func (p *RequirementView) Read(iprot thrift.TProtocol) (err error) {
@@ -283,6 +299,14 @@ func (p *RequirementView) Read(iprot thrift.TProtocol) (err error) {
 		case 13:
 			if fieldTypeId == thrift.LIST {
 				if err = p.ReadField13(iprot); err != nil {
+					goto ReadFieldError
+				}
+			} else if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		case 14:
+			if fieldTypeId == thrift.STRING {
+				if err = p.ReadField14(iprot); err != nil {
 					goto ReadFieldError
 				}
 			} else if err = iprot.Skip(fieldTypeId); err != nil {
@@ -472,6 +496,17 @@ func (p *RequirementView) ReadField13(iprot thrift.TProtocol) error {
 	p.SessionIds = _field
 	return nil
 }
+func (p *RequirementView) ReadField14(iprot thrift.TProtocol) error {
+
+	var _field *string
+	if v, err := iprot.ReadString(); err != nil {
+		return err
+	} else {
+		_field = &v
+	}
+	p.ChainSlug = _field
+	return nil
+}
 
 func (p *RequirementView) Write(oprot thrift.TProtocol) (err error) {
 	var fieldId int16
@@ -529,6 +564,10 @@ func (p *RequirementView) Write(oprot thrift.TProtocol) (err error) {
 		}
 		if err = p.writeField13(oprot); err != nil {
 			fieldId = 13
+			goto WriteFieldError
+		}
+		if err = p.writeField14(oprot); err != nil {
+			fieldId = 14
 			goto WriteFieldError
 		}
 	}
@@ -788,6 +827,25 @@ WriteFieldEndError:
 	return thrift.PrependError(fmt.Sprintf("%T write field 13 end error: ", p), err)
 }
 
+func (p *RequirementView) writeField14(oprot thrift.TProtocol) (err error) {
+	if p.IsSetChainSlug() {
+		if err = oprot.WriteFieldBegin("chain_slug", thrift.STRING, 14); err != nil {
+			goto WriteFieldBeginError
+		}
+		if err := oprot.WriteString(*p.ChainSlug); err != nil {
+			return err
+		}
+		if err = oprot.WriteFieldEnd(); err != nil {
+			goto WriteFieldEndError
+		}
+	}
+	return nil
+WriteFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 14 begin error: ", p), err)
+WriteFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 14 end error: ", p), err)
+}
+
 func (p *RequirementView) String() string {
 	if p == nil {
 		return "<nil>"
@@ -803,6 +861,8 @@ type CreateRequirementReq struct {
 	Owner    *string `thrift:"owner,3,optional" form:"owner" json:"owner,omitempty" query:"owner"`
 	// must be a team of the caller
 	TeamSlug string `thrift:"team_slug,4" form:"team_slug" json:"team_slug" query:"team_slug"`
+	// bind workflow template => auto-dispatch on create
+	ChainSlug *string `thrift:"chain_slug,5,optional" form:"chain_slug" json:"chain_slug,omitempty" query:"chain_slug"`
 }
 
 func NewCreateRequirementReq() *CreateRequirementReq {
@@ -833,15 +893,29 @@ func (p *CreateRequirementReq) GetTeamSlug() (v string) {
 	return p.TeamSlug
 }
 
+var CreateRequirementReq_ChainSlug_DEFAULT string
+
+func (p *CreateRequirementReq) GetChainSlug() (v string) {
+	if !p.IsSetChainSlug() {
+		return CreateRequirementReq_ChainSlug_DEFAULT
+	}
+	return *p.ChainSlug
+}
+
 var fieldIDToName_CreateRequirementReq = map[int16]string{
 	1: "title",
 	2: "priority",
 	3: "owner",
 	4: "team_slug",
+	5: "chain_slug",
 }
 
 func (p *CreateRequirementReq) IsSetOwner() bool {
 	return p.Owner != nil
+}
+
+func (p *CreateRequirementReq) IsSetChainSlug() bool {
+	return p.ChainSlug != nil
 }
 
 func (p *CreateRequirementReq) Read(iprot thrift.TProtocol) (err error) {
@@ -890,6 +964,14 @@ func (p *CreateRequirementReq) Read(iprot thrift.TProtocol) (err error) {
 		case 4:
 			if fieldTypeId == thrift.STRING {
 				if err = p.ReadField4(iprot); err != nil {
+					goto ReadFieldError
+				}
+			} else if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		case 5:
+			if fieldTypeId == thrift.STRING {
+				if err = p.ReadField5(iprot); err != nil {
 					goto ReadFieldError
 				}
 			} else if err = iprot.Skip(fieldTypeId); err != nil {
@@ -968,6 +1050,17 @@ func (p *CreateRequirementReq) ReadField4(iprot thrift.TProtocol) error {
 	p.TeamSlug = _field
 	return nil
 }
+func (p *CreateRequirementReq) ReadField5(iprot thrift.TProtocol) error {
+
+	var _field *string
+	if v, err := iprot.ReadString(); err != nil {
+		return err
+	} else {
+		_field = &v
+	}
+	p.ChainSlug = _field
+	return nil
+}
 
 func (p *CreateRequirementReq) Write(oprot thrift.TProtocol) (err error) {
 	var fieldId int16
@@ -989,6 +1082,10 @@ func (p *CreateRequirementReq) Write(oprot thrift.TProtocol) (err error) {
 		}
 		if err = p.writeField4(oprot); err != nil {
 			fieldId = 4
+			goto WriteFieldError
+		}
+		if err = p.writeField5(oprot); err != nil {
+			fieldId = 5
 			goto WriteFieldError
 		}
 	}
@@ -1077,6 +1174,25 @@ WriteFieldBeginError:
 	return thrift.PrependError(fmt.Sprintf("%T write field 4 begin error: ", p), err)
 WriteFieldEndError:
 	return thrift.PrependError(fmt.Sprintf("%T write field 4 end error: ", p), err)
+}
+
+func (p *CreateRequirementReq) writeField5(oprot thrift.TProtocol) (err error) {
+	if p.IsSetChainSlug() {
+		if err = oprot.WriteFieldBegin("chain_slug", thrift.STRING, 5); err != nil {
+			goto WriteFieldBeginError
+		}
+		if err := oprot.WriteString(*p.ChainSlug); err != nil {
+			return err
+		}
+		if err = oprot.WriteFieldEnd(); err != nil {
+			goto WriteFieldEndError
+		}
+	}
+	return nil
+WriteFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 5 begin error: ", p), err)
+WriteFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 5 end error: ", p), err)
 }
 
 func (p *CreateRequirementReq) String() string {
@@ -2696,6 +2812,8 @@ func (p *DeleteRequirementReq) String() string {
 
 type RequirementActionView struct {
 	Requirement *RequirementView `thrift:"requirement,1" form:"requirement" json:"requirement" query:"requirement"`
+	// create 时自动派发失败原因（空=成功或未绑定模板）——需求已建，界面可据此重试派发。
+	DispatchError *string `thrift:"dispatch_error,2,optional" form:"dispatch_error" json:"dispatch_error,omitempty" query:"dispatch_error"`
 }
 
 func NewRequirementActionView() *RequirementActionView {
@@ -2714,12 +2832,26 @@ func (p *RequirementActionView) GetRequirement() (v *RequirementView) {
 	return p.Requirement
 }
 
+var RequirementActionView_DispatchError_DEFAULT string
+
+func (p *RequirementActionView) GetDispatchError() (v string) {
+	if !p.IsSetDispatchError() {
+		return RequirementActionView_DispatchError_DEFAULT
+	}
+	return *p.DispatchError
+}
+
 var fieldIDToName_RequirementActionView = map[int16]string{
 	1: "requirement",
+	2: "dispatch_error",
 }
 
 func (p *RequirementActionView) IsSetRequirement() bool {
 	return p.Requirement != nil
+}
+
+func (p *RequirementActionView) IsSetDispatchError() bool {
+	return p.DispatchError != nil
 }
 
 func (p *RequirementActionView) Read(iprot thrift.TProtocol) (err error) {
@@ -2744,6 +2876,14 @@ func (p *RequirementActionView) Read(iprot thrift.TProtocol) (err error) {
 		case 1:
 			if fieldTypeId == thrift.STRUCT {
 				if err = p.ReadField1(iprot); err != nil {
+					goto ReadFieldError
+				}
+			} else if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		case 2:
+			if fieldTypeId == thrift.STRING {
+				if err = p.ReadField2(iprot); err != nil {
 					goto ReadFieldError
 				}
 			} else if err = iprot.Skip(fieldTypeId); err != nil {
@@ -2786,6 +2926,17 @@ func (p *RequirementActionView) ReadField1(iprot thrift.TProtocol) error {
 	p.Requirement = _field
 	return nil
 }
+func (p *RequirementActionView) ReadField2(iprot thrift.TProtocol) error {
+
+	var _field *string
+	if v, err := iprot.ReadString(); err != nil {
+		return err
+	} else {
+		_field = &v
+	}
+	p.DispatchError = _field
+	return nil
+}
 
 func (p *RequirementActionView) Write(oprot thrift.TProtocol) (err error) {
 	var fieldId int16
@@ -2795,6 +2946,10 @@ func (p *RequirementActionView) Write(oprot thrift.TProtocol) (err error) {
 	if p != nil {
 		if err = p.writeField1(oprot); err != nil {
 			fieldId = 1
+			goto WriteFieldError
+		}
+		if err = p.writeField2(oprot); err != nil {
+			fieldId = 2
 			goto WriteFieldError
 		}
 	}
@@ -2832,10 +2987,583 @@ WriteFieldEndError:
 	return thrift.PrependError(fmt.Sprintf("%T write field 1 end error: ", p), err)
 }
 
+func (p *RequirementActionView) writeField2(oprot thrift.TProtocol) (err error) {
+	if p.IsSetDispatchError() {
+		if err = oprot.WriteFieldBegin("dispatch_error", thrift.STRING, 2); err != nil {
+			goto WriteFieldBeginError
+		}
+		if err := oprot.WriteString(*p.DispatchError); err != nil {
+			return err
+		}
+		if err = oprot.WriteFieldEnd(); err != nil {
+			goto WriteFieldEndError
+		}
+	}
+	return nil
+WriteFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 2 begin error: ", p), err)
+WriteFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 2 end error: ", p), err)
+}
+
 func (p *RequirementActionView) String() string {
 	if p == nil {
 		return "<nil>"
 	}
 	return fmt.Sprintf("RequirementActionView(%+v)", *p)
+
+}
+
+// DispatchRequirementReq manual (re)dispatch of the bound workflow template
+// (M4 market / new-requirement LOOP, spec §6.3). Empty chain_slug = use the
+// bound one; non-empty rebinds. Empty input = requirement title; empty host =
+// localhost (same as chain Run defaults).
+type DispatchRequirementReq struct {
+	RequirementID int64   `thrift:"requirement_id,1" json:"requirement_id" path:"requirement_id"`
+	ChainSlug     *string `thrift:"chain_slug,2,optional" form:"chain_slug" json:"chain_slug,omitempty" query:"chain_slug"`
+	Input         *string `thrift:"input,3,optional" form:"input" json:"input,omitempty" query:"input"`
+	Host          *string `thrift:"host,4,optional" form:"host" json:"host,omitempty" query:"host"`
+}
+
+func NewDispatchRequirementReq() *DispatchRequirementReq {
+	return &DispatchRequirementReq{}
+}
+
+func (p *DispatchRequirementReq) InitDefault() {
+}
+
+func (p *DispatchRequirementReq) GetRequirementID() (v int64) {
+	return p.RequirementID
+}
+
+var DispatchRequirementReq_ChainSlug_DEFAULT string
+
+func (p *DispatchRequirementReq) GetChainSlug() (v string) {
+	if !p.IsSetChainSlug() {
+		return DispatchRequirementReq_ChainSlug_DEFAULT
+	}
+	return *p.ChainSlug
+}
+
+var DispatchRequirementReq_Input_DEFAULT string
+
+func (p *DispatchRequirementReq) GetInput() (v string) {
+	if !p.IsSetInput() {
+		return DispatchRequirementReq_Input_DEFAULT
+	}
+	return *p.Input
+}
+
+var DispatchRequirementReq_Host_DEFAULT string
+
+func (p *DispatchRequirementReq) GetHost() (v string) {
+	if !p.IsSetHost() {
+		return DispatchRequirementReq_Host_DEFAULT
+	}
+	return *p.Host
+}
+
+var fieldIDToName_DispatchRequirementReq = map[int16]string{
+	1: "requirement_id",
+	2: "chain_slug",
+	3: "input",
+	4: "host",
+}
+
+func (p *DispatchRequirementReq) IsSetChainSlug() bool {
+	return p.ChainSlug != nil
+}
+
+func (p *DispatchRequirementReq) IsSetInput() bool {
+	return p.Input != nil
+}
+
+func (p *DispatchRequirementReq) IsSetHost() bool {
+	return p.Host != nil
+}
+
+func (p *DispatchRequirementReq) Read(iprot thrift.TProtocol) (err error) {
+
+	var fieldTypeId thrift.TType
+	var fieldId int16
+
+	if _, err = iprot.ReadStructBegin(); err != nil {
+		goto ReadStructBeginError
+	}
+
+	for {
+		_, fieldTypeId, fieldId, err = iprot.ReadFieldBegin()
+		if err != nil {
+			goto ReadFieldBeginError
+		}
+		if fieldTypeId == thrift.STOP {
+			break
+		}
+
+		switch fieldId {
+		case 1:
+			if fieldTypeId == thrift.I64 {
+				if err = p.ReadField1(iprot); err != nil {
+					goto ReadFieldError
+				}
+			} else if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		case 2:
+			if fieldTypeId == thrift.STRING {
+				if err = p.ReadField2(iprot); err != nil {
+					goto ReadFieldError
+				}
+			} else if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		case 3:
+			if fieldTypeId == thrift.STRING {
+				if err = p.ReadField3(iprot); err != nil {
+					goto ReadFieldError
+				}
+			} else if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		case 4:
+			if fieldTypeId == thrift.STRING {
+				if err = p.ReadField4(iprot); err != nil {
+					goto ReadFieldError
+				}
+			} else if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		default:
+			if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		}
+		if err = iprot.ReadFieldEnd(); err != nil {
+			goto ReadFieldEndError
+		}
+	}
+	if err = iprot.ReadStructEnd(); err != nil {
+		goto ReadStructEndError
+	}
+
+	return nil
+ReadStructBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T read struct begin error: ", p), err)
+ReadFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T read field %d begin error: ", p, fieldId), err)
+ReadFieldError:
+	return thrift.PrependError(fmt.Sprintf("%T read field %d '%s' error: ", p, fieldId, fieldIDToName_DispatchRequirementReq[fieldId]), err)
+SkipFieldError:
+	return thrift.PrependError(fmt.Sprintf("%T field %d skip type %d error: ", p, fieldId, fieldTypeId), err)
+
+ReadFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T read field end error", p), err)
+ReadStructEndError:
+	return thrift.PrependError(fmt.Sprintf("%T read struct end error: ", p), err)
+}
+
+func (p *DispatchRequirementReq) ReadField1(iprot thrift.TProtocol) error {
+
+	var _field int64
+	if v, err := iprot.ReadI64(); err != nil {
+		return err
+	} else {
+		_field = v
+	}
+	p.RequirementID = _field
+	return nil
+}
+func (p *DispatchRequirementReq) ReadField2(iprot thrift.TProtocol) error {
+
+	var _field *string
+	if v, err := iprot.ReadString(); err != nil {
+		return err
+	} else {
+		_field = &v
+	}
+	p.ChainSlug = _field
+	return nil
+}
+func (p *DispatchRequirementReq) ReadField3(iprot thrift.TProtocol) error {
+
+	var _field *string
+	if v, err := iprot.ReadString(); err != nil {
+		return err
+	} else {
+		_field = &v
+	}
+	p.Input = _field
+	return nil
+}
+func (p *DispatchRequirementReq) ReadField4(iprot thrift.TProtocol) error {
+
+	var _field *string
+	if v, err := iprot.ReadString(); err != nil {
+		return err
+	} else {
+		_field = &v
+	}
+	p.Host = _field
+	return nil
+}
+
+func (p *DispatchRequirementReq) Write(oprot thrift.TProtocol) (err error) {
+	var fieldId int16
+	if err = oprot.WriteStructBegin("DispatchRequirementReq"); err != nil {
+		goto WriteStructBeginError
+	}
+	if p != nil {
+		if err = p.writeField1(oprot); err != nil {
+			fieldId = 1
+			goto WriteFieldError
+		}
+		if err = p.writeField2(oprot); err != nil {
+			fieldId = 2
+			goto WriteFieldError
+		}
+		if err = p.writeField3(oprot); err != nil {
+			fieldId = 3
+			goto WriteFieldError
+		}
+		if err = p.writeField4(oprot); err != nil {
+			fieldId = 4
+			goto WriteFieldError
+		}
+	}
+	if err = oprot.WriteFieldStop(); err != nil {
+		goto WriteFieldStopError
+	}
+	if err = oprot.WriteStructEnd(); err != nil {
+		goto WriteStructEndError
+	}
+	return nil
+WriteStructBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write struct begin error: ", p), err)
+WriteFieldError:
+	return thrift.PrependError(fmt.Sprintf("%T write field %d error: ", p, fieldId), err)
+WriteFieldStopError:
+	return thrift.PrependError(fmt.Sprintf("%T write field stop error: ", p), err)
+WriteStructEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write struct end error: ", p), err)
+}
+
+func (p *DispatchRequirementReq) writeField1(oprot thrift.TProtocol) (err error) {
+	if err = oprot.WriteFieldBegin("requirement_id", thrift.I64, 1); err != nil {
+		goto WriteFieldBeginError
+	}
+	if err := oprot.WriteI64(p.RequirementID); err != nil {
+		return err
+	}
+	if err = oprot.WriteFieldEnd(); err != nil {
+		goto WriteFieldEndError
+	}
+	return nil
+WriteFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 1 begin error: ", p), err)
+WriteFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 1 end error: ", p), err)
+}
+
+func (p *DispatchRequirementReq) writeField2(oprot thrift.TProtocol) (err error) {
+	if p.IsSetChainSlug() {
+		if err = oprot.WriteFieldBegin("chain_slug", thrift.STRING, 2); err != nil {
+			goto WriteFieldBeginError
+		}
+		if err := oprot.WriteString(*p.ChainSlug); err != nil {
+			return err
+		}
+		if err = oprot.WriteFieldEnd(); err != nil {
+			goto WriteFieldEndError
+		}
+	}
+	return nil
+WriteFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 2 begin error: ", p), err)
+WriteFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 2 end error: ", p), err)
+}
+
+func (p *DispatchRequirementReq) writeField3(oprot thrift.TProtocol) (err error) {
+	if p.IsSetInput() {
+		if err = oprot.WriteFieldBegin("input", thrift.STRING, 3); err != nil {
+			goto WriteFieldBeginError
+		}
+		if err := oprot.WriteString(*p.Input); err != nil {
+			return err
+		}
+		if err = oprot.WriteFieldEnd(); err != nil {
+			goto WriteFieldEndError
+		}
+	}
+	return nil
+WriteFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 3 begin error: ", p), err)
+WriteFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 3 end error: ", p), err)
+}
+
+func (p *DispatchRequirementReq) writeField4(oprot thrift.TProtocol) (err error) {
+	if p.IsSetHost() {
+		if err = oprot.WriteFieldBegin("host", thrift.STRING, 4); err != nil {
+			goto WriteFieldBeginError
+		}
+		if err := oprot.WriteString(*p.Host); err != nil {
+			return err
+		}
+		if err = oprot.WriteFieldEnd(); err != nil {
+			goto WriteFieldEndError
+		}
+	}
+	return nil
+WriteFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 4 begin error: ", p), err)
+WriteFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 4 end error: ", p), err)
+}
+
+func (p *DispatchRequirementReq) String() string {
+	if p == nil {
+		return "<nil>"
+	}
+	return fmt.Sprintf("DispatchRequirementReq(%+v)", *p)
+
+}
+
+type DispatchRequirementView struct {
+	SessionID string `thrift:"session_id,1" form:"session_id" json:"session_id" query:"session_id"`
+	// effective template slug
+	ChainSlug   string           `thrift:"chain_slug,2" form:"chain_slug" json:"chain_slug" query:"chain_slug"`
+	Requirement *RequirementView `thrift:"requirement,3" form:"requirement" json:"requirement" query:"requirement"`
+}
+
+func NewDispatchRequirementView() *DispatchRequirementView {
+	return &DispatchRequirementView{}
+}
+
+func (p *DispatchRequirementView) InitDefault() {
+}
+
+func (p *DispatchRequirementView) GetSessionID() (v string) {
+	return p.SessionID
+}
+
+func (p *DispatchRequirementView) GetChainSlug() (v string) {
+	return p.ChainSlug
+}
+
+var DispatchRequirementView_Requirement_DEFAULT *RequirementView
+
+func (p *DispatchRequirementView) GetRequirement() (v *RequirementView) {
+	if !p.IsSetRequirement() {
+		return DispatchRequirementView_Requirement_DEFAULT
+	}
+	return p.Requirement
+}
+
+var fieldIDToName_DispatchRequirementView = map[int16]string{
+	1: "session_id",
+	2: "chain_slug",
+	3: "requirement",
+}
+
+func (p *DispatchRequirementView) IsSetRequirement() bool {
+	return p.Requirement != nil
+}
+
+func (p *DispatchRequirementView) Read(iprot thrift.TProtocol) (err error) {
+
+	var fieldTypeId thrift.TType
+	var fieldId int16
+
+	if _, err = iprot.ReadStructBegin(); err != nil {
+		goto ReadStructBeginError
+	}
+
+	for {
+		_, fieldTypeId, fieldId, err = iprot.ReadFieldBegin()
+		if err != nil {
+			goto ReadFieldBeginError
+		}
+		if fieldTypeId == thrift.STOP {
+			break
+		}
+
+		switch fieldId {
+		case 1:
+			if fieldTypeId == thrift.STRING {
+				if err = p.ReadField1(iprot); err != nil {
+					goto ReadFieldError
+				}
+			} else if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		case 2:
+			if fieldTypeId == thrift.STRING {
+				if err = p.ReadField2(iprot); err != nil {
+					goto ReadFieldError
+				}
+			} else if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		case 3:
+			if fieldTypeId == thrift.STRUCT {
+				if err = p.ReadField3(iprot); err != nil {
+					goto ReadFieldError
+				}
+			} else if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		default:
+			if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		}
+		if err = iprot.ReadFieldEnd(); err != nil {
+			goto ReadFieldEndError
+		}
+	}
+	if err = iprot.ReadStructEnd(); err != nil {
+		goto ReadStructEndError
+	}
+
+	return nil
+ReadStructBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T read struct begin error: ", p), err)
+ReadFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T read field %d begin error: ", p, fieldId), err)
+ReadFieldError:
+	return thrift.PrependError(fmt.Sprintf("%T read field %d '%s' error: ", p, fieldId, fieldIDToName_DispatchRequirementView[fieldId]), err)
+SkipFieldError:
+	return thrift.PrependError(fmt.Sprintf("%T field %d skip type %d error: ", p, fieldId, fieldTypeId), err)
+
+ReadFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T read field end error", p), err)
+ReadStructEndError:
+	return thrift.PrependError(fmt.Sprintf("%T read struct end error: ", p), err)
+}
+
+func (p *DispatchRequirementView) ReadField1(iprot thrift.TProtocol) error {
+
+	var _field string
+	if v, err := iprot.ReadString(); err != nil {
+		return err
+	} else {
+		_field = v
+	}
+	p.SessionID = _field
+	return nil
+}
+func (p *DispatchRequirementView) ReadField2(iprot thrift.TProtocol) error {
+
+	var _field string
+	if v, err := iprot.ReadString(); err != nil {
+		return err
+	} else {
+		_field = v
+	}
+	p.ChainSlug = _field
+	return nil
+}
+func (p *DispatchRequirementView) ReadField3(iprot thrift.TProtocol) error {
+	_field := NewRequirementView()
+	if err := _field.Read(iprot); err != nil {
+		return err
+	}
+	p.Requirement = _field
+	return nil
+}
+
+func (p *DispatchRequirementView) Write(oprot thrift.TProtocol) (err error) {
+	var fieldId int16
+	if err = oprot.WriteStructBegin("DispatchRequirementView"); err != nil {
+		goto WriteStructBeginError
+	}
+	if p != nil {
+		if err = p.writeField1(oprot); err != nil {
+			fieldId = 1
+			goto WriteFieldError
+		}
+		if err = p.writeField2(oprot); err != nil {
+			fieldId = 2
+			goto WriteFieldError
+		}
+		if err = p.writeField3(oprot); err != nil {
+			fieldId = 3
+			goto WriteFieldError
+		}
+	}
+	if err = oprot.WriteFieldStop(); err != nil {
+		goto WriteFieldStopError
+	}
+	if err = oprot.WriteStructEnd(); err != nil {
+		goto WriteStructEndError
+	}
+	return nil
+WriteStructBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write struct begin error: ", p), err)
+WriteFieldError:
+	return thrift.PrependError(fmt.Sprintf("%T write field %d error: ", p, fieldId), err)
+WriteFieldStopError:
+	return thrift.PrependError(fmt.Sprintf("%T write field stop error: ", p), err)
+WriteStructEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write struct end error: ", p), err)
+}
+
+func (p *DispatchRequirementView) writeField1(oprot thrift.TProtocol) (err error) {
+	if err = oprot.WriteFieldBegin("session_id", thrift.STRING, 1); err != nil {
+		goto WriteFieldBeginError
+	}
+	if err := oprot.WriteString(p.SessionID); err != nil {
+		return err
+	}
+	if err = oprot.WriteFieldEnd(); err != nil {
+		goto WriteFieldEndError
+	}
+	return nil
+WriteFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 1 begin error: ", p), err)
+WriteFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 1 end error: ", p), err)
+}
+
+func (p *DispatchRequirementView) writeField2(oprot thrift.TProtocol) (err error) {
+	if err = oprot.WriteFieldBegin("chain_slug", thrift.STRING, 2); err != nil {
+		goto WriteFieldBeginError
+	}
+	if err := oprot.WriteString(p.ChainSlug); err != nil {
+		return err
+	}
+	if err = oprot.WriteFieldEnd(); err != nil {
+		goto WriteFieldEndError
+	}
+	return nil
+WriteFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 2 begin error: ", p), err)
+WriteFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 2 end error: ", p), err)
+}
+
+func (p *DispatchRequirementView) writeField3(oprot thrift.TProtocol) (err error) {
+	if err = oprot.WriteFieldBegin("requirement", thrift.STRUCT, 3); err != nil {
+		goto WriteFieldBeginError
+	}
+	if err := p.Requirement.Write(oprot); err != nil {
+		return err
+	}
+	if err = oprot.WriteFieldEnd(); err != nil {
+		goto WriteFieldEndError
+	}
+	return nil
+WriteFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 3 begin error: ", p), err)
+WriteFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 3 end error: ", p), err)
+}
+
+func (p *DispatchRequirementView) String() string {
+	if p == nil {
+		return "<nil>"
+	}
+	return fmt.Sprintf("DispatchRequirementView(%+v)", *p)
 
 }

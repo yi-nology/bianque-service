@@ -58,6 +58,7 @@ import (
 	"git.enjoye.top/enjoydream/bianque/internal/service/packknowledge"
 	"git.enjoye.top/enjoydream/bianque/internal/skills"
 	"github.com/oagentkit/toolgate/policy"
+	ekiterrors "github.com/oekit/pkg/errors"
 	"github.com/oekit/pkg/pii"
 	"github.com/yi-nology/goagent-kernel/eventbus"
 	"github.com/yi-nology/goagent-kernel/ptc"
@@ -2059,6 +2060,33 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 	// 需求域（M1b，spec 2026-12-02-loopforge-full-lifecycle §4.1）：手动 Web 通道 +
 	// 来源三通道自动建档（webhook/ticket/im 摄取钩子，各自 nil=关闭）。
 	reqSvc := service.NewRequirementSvc(db, cfg.IsolationEnabled())
+	// 需求↔工作流模板（M4 模板市场 + 新需求自动派发 LOOP，spec §6.3）：
+	// 绑定即派发（entry=chain 建会话，治理链零旁路）；可见性校验与列表同源
+	// （平台/本队/包声明链；他人团队链不可绑）。派发失败不回滚需求（返回 dispatch_error）。
+	reqSvc.SetChainDispatch(
+		func(ctx context.Context, slug, input, host, by string) (string, error) {
+			sess, err := chainsSvc.RunWith(ctx, slug, input, host, "", "", by)
+			if err != nil {
+				return "", err
+			}
+			return sess.SessionID, nil
+		},
+		func(ctx context.Context, slug string, v service.Viewer) error {
+			list, err := chainsSvc.List(ctx, v)
+			if err != nil {
+				return err
+			}
+			for i := range list {
+				if list[i].Slug == slug {
+					if !list[i].Enabled {
+						return ekiterrors.NewConflictError("工作流模板已停用: " + slug)
+					}
+					return nil
+				}
+			}
+			return ekiterrors.NewNotFoundError("工作流模板不存在或不可见: " + slug)
+		},
+	)
 	// 执行机器登记面（M3-A，spec §5.1/§5A.6）：注册/心跳/负载/自动分配选择。
 	runnerSvc := service.NewRunnerSvc(db)
 	// per-run 沙箱（M3-B1，spec §5.2/§5A.5）：缺省关闭；启用态 fail-fast 校验并构造

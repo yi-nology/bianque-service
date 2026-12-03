@@ -743,6 +743,8 @@ service BianqueAPI {
     requirement.RequirementActionView LinkRequirement(1: requirement.LinkRequirementReq req) (api.post="/api/v1/requirements/:requirement_id/link")
 
     requirement.RequirementActionView UnlinkRequirement(1: requirement.UnlinkRequirementReq req) (api.post="/api/v1/requirements/:requirement_id/unlink")
+    // 手动（重新）派发绑定的工作流模板（M4 模板市场/新需求 LOOP）：建 chain 会话并回链
+    requirement.DispatchRequirementView DispatchRequirement(1: requirement.DispatchRequirementReq req) (api.post="/api/v1/requirements/:requirement_id/dispatch")
 
     common.EmptyResp DeleteRequirement(1: requirement.DeleteRequirementReq req) (api.post="/api/v1/requirements/:requirement_id/delete")
 

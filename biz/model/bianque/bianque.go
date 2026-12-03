@@ -584,6 +584,8 @@ type BianqueAPI interface {
 	LinkRequirement(ctx context.Context, req *requirement.LinkRequirementReq) (r *requirement.RequirementActionView, err error)
 
 	UnlinkRequirement(ctx context.Context, req *requirement.UnlinkRequirementReq) (r *requirement.RequirementActionView, err error)
+	// 手动（重新）派发绑定的工作流模板（M4 模板市场/新需求 LOOP）：建 chain 会话并回链
+	DispatchRequirement(ctx context.Context, req *requirement.DispatchRequirementReq) (r *requirement.DispatchRequirementView, err error)
 
 	DeleteRequirement(ctx context.Context, req *requirement.DeleteRequirementReq) (r *common.EmptyResp, err error)
 	// ─── 执行机器（M3-A，spec §5.1/§5A.6）───
@@ -2721,6 +2723,15 @@ func (p *BianqueAPIClient) UnlinkRequirement(ctx context.Context, req *requireme
 	}
 	return _result.GetSuccess(), nil
 }
+func (p *BianqueAPIClient) DispatchRequirement(ctx context.Context, req *requirement.DispatchRequirementReq) (r *requirement.DispatchRequirementView, err error) {
+	var _args BianqueAPIDispatchRequirementArgs
+	_args.Req = req
+	var _result BianqueAPIDispatchRequirementResult
+	if err = p.Client_().Call(ctx, "DispatchRequirement", &_args, &_result); err != nil {
+		return
+	}
+	return _result.GetSuccess(), nil
+}
 func (p *BianqueAPIClient) DeleteRequirement(ctx context.Context, req *requirement.DeleteRequirementReq) (r *common.EmptyResp, err error) {
 	var _args BianqueAPIDeleteRequirementArgs
 	_args.Req = req
@@ -3066,6 +3077,7 @@ func NewBianqueAPIProcessor(handler BianqueAPI) *BianqueAPIProcessor {
 	self.AddToProcessorMap("DeliverRequirement", &bianqueAPIProcessorDeliverRequirement{handler: handler})
 	self.AddToProcessorMap("LinkRequirement", &bianqueAPIProcessorLinkRequirement{handler: handler})
 	self.AddToProcessorMap("UnlinkRequirement", &bianqueAPIProcessorUnlinkRequirement{handler: handler})
+	self.AddToProcessorMap("DispatchRequirement", &bianqueAPIProcessorDispatchRequirement{handler: handler})
 	self.AddToProcessorMap("DeleteRequirement", &bianqueAPIProcessorDeleteRequirement{handler: handler})
 	self.AddToProcessorMap("ListRunners", &bianqueAPIProcessorListRunners{handler: handler})
 	self.AddToProcessorMap("CreateRunner", &bianqueAPIProcessorCreateRunner{handler: handler})
@@ -14407,6 +14419,54 @@ func (p *bianqueAPIProcessorUnlinkRequirement) Process(ctx context.Context, seqI
 		result.Success = retval
 	}
 	if err2 = oprot.WriteMessageBegin("UnlinkRequirement", thrift.REPLY, seqId); err2 != nil {
+		err = err2
+	}
+	if err2 = result.Write(oprot); err == nil && err2 != nil {
+		err = err2
+	}
+	if err2 = oprot.WriteMessageEnd(); err == nil && err2 != nil {
+		err = err2
+	}
+	if err2 = oprot.Flush(ctx); err == nil && err2 != nil {
+		err = err2
+	}
+	if err != nil {
+		return
+	}
+	return true, err
+}
+
+type bianqueAPIProcessorDispatchRequirement struct {
+	handler BianqueAPI
+}
+
+func (p *bianqueAPIProcessorDispatchRequirement) Process(ctx context.Context, seqId int32, iprot, oprot thrift.TProtocol) (success bool, err thrift.TException) {
+	args := BianqueAPIDispatchRequirementArgs{}
+	if err = args.Read(iprot); err != nil {
+		iprot.ReadMessageEnd()
+		x := thrift.NewTApplicationException(thrift.PROTOCOL_ERROR, err.Error())
+		oprot.WriteMessageBegin("DispatchRequirement", thrift.EXCEPTION, seqId)
+		x.Write(oprot)
+		oprot.WriteMessageEnd()
+		oprot.Flush(ctx)
+		return false, err
+	}
+
+	iprot.ReadMessageEnd()
+	var err2 error
+	result := BianqueAPIDispatchRequirementResult{}
+	var retval *requirement.DispatchRequirementView
+	if retval, err2 = p.handler.DispatchRequirement(ctx, args.Req); err2 != nil {
+		x := thrift.NewTApplicationException(thrift.INTERNAL_ERROR, "Internal error processing DispatchRequirement: "+err2.Error())
+		oprot.WriteMessageBegin("DispatchRequirement", thrift.EXCEPTION, seqId)
+		x.Write(oprot)
+		oprot.WriteMessageEnd()
+		oprot.Flush(ctx)
+		return true, err2
+	} else {
+		result.Success = retval
+	}
+	if err2 = oprot.WriteMessageBegin("DispatchRequirement", thrift.REPLY, seqId); err2 != nil {
 		err = err2
 	}
 	if err2 = result.Write(oprot); err == nil && err2 != nil {
@@ -81929,6 +81989,300 @@ func (p *BianqueAPIUnlinkRequirementResult) String() string {
 		return "<nil>"
 	}
 	return fmt.Sprintf("BianqueAPIUnlinkRequirementResult(%+v)", *p)
+
+}
+
+type BianqueAPIDispatchRequirementArgs struct {
+	Req *requirement.DispatchRequirementReq `thrift:"req,1"`
+}
+
+func NewBianqueAPIDispatchRequirementArgs() *BianqueAPIDispatchRequirementArgs {
+	return &BianqueAPIDispatchRequirementArgs{}
+}
+
+func (p *BianqueAPIDispatchRequirementArgs) InitDefault() {
+}
+
+var BianqueAPIDispatchRequirementArgs_Req_DEFAULT *requirement.DispatchRequirementReq
+
+func (p *BianqueAPIDispatchRequirementArgs) GetReq() (v *requirement.DispatchRequirementReq) {
+	if !p.IsSetReq() {
+		return BianqueAPIDispatchRequirementArgs_Req_DEFAULT
+	}
+	return p.Req
+}
+
+var fieldIDToName_BianqueAPIDispatchRequirementArgs = map[int16]string{
+	1: "req",
+}
+
+func (p *BianqueAPIDispatchRequirementArgs) IsSetReq() bool {
+	return p.Req != nil
+}
+
+func (p *BianqueAPIDispatchRequirementArgs) Read(iprot thrift.TProtocol) (err error) {
+
+	var fieldTypeId thrift.TType
+	var fieldId int16
+
+	if _, err = iprot.ReadStructBegin(); err != nil {
+		goto ReadStructBeginError
+	}
+
+	for {
+		_, fieldTypeId, fieldId, err = iprot.ReadFieldBegin()
+		if err != nil {
+			goto ReadFieldBeginError
+		}
+		if fieldTypeId == thrift.STOP {
+			break
+		}
+
+		switch fieldId {
+		case 1:
+			if fieldTypeId == thrift.STRUCT {
+				if err = p.ReadField1(iprot); err != nil {
+					goto ReadFieldError
+				}
+			} else if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		default:
+			if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		}
+		if err = iprot.ReadFieldEnd(); err != nil {
+			goto ReadFieldEndError
+		}
+	}
+	if err = iprot.ReadStructEnd(); err != nil {
+		goto ReadStructEndError
+	}
+
+	return nil
+ReadStructBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T read struct begin error: ", p), err)
+ReadFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T read field %d begin error: ", p, fieldId), err)
+ReadFieldError:
+	return thrift.PrependError(fmt.Sprintf("%T read field %d '%s' error: ", p, fieldId, fieldIDToName_BianqueAPIDispatchRequirementArgs[fieldId]), err)
+SkipFieldError:
+	return thrift.PrependError(fmt.Sprintf("%T field %d skip type %d error: ", p, fieldId, fieldTypeId), err)
+
+ReadFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T read field end error", p), err)
+ReadStructEndError:
+	return thrift.PrependError(fmt.Sprintf("%T read struct end error: ", p), err)
+}
+
+func (p *BianqueAPIDispatchRequirementArgs) ReadField1(iprot thrift.TProtocol) error {
+	_field := requirement.NewDispatchRequirementReq()
+	if err := _field.Read(iprot); err != nil {
+		return err
+	}
+	p.Req = _field
+	return nil
+}
+
+func (p *BianqueAPIDispatchRequirementArgs) Write(oprot thrift.TProtocol) (err error) {
+	var fieldId int16
+	if err = oprot.WriteStructBegin("DispatchRequirement_args"); err != nil {
+		goto WriteStructBeginError
+	}
+	if p != nil {
+		if err = p.writeField1(oprot); err != nil {
+			fieldId = 1
+			goto WriteFieldError
+		}
+	}
+	if err = oprot.WriteFieldStop(); err != nil {
+		goto WriteFieldStopError
+	}
+	if err = oprot.WriteStructEnd(); err != nil {
+		goto WriteStructEndError
+	}
+	return nil
+WriteStructBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write struct begin error: ", p), err)
+WriteFieldError:
+	return thrift.PrependError(fmt.Sprintf("%T write field %d error: ", p, fieldId), err)
+WriteFieldStopError:
+	return thrift.PrependError(fmt.Sprintf("%T write field stop error: ", p), err)
+WriteStructEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write struct end error: ", p), err)
+}
+
+func (p *BianqueAPIDispatchRequirementArgs) writeField1(oprot thrift.TProtocol) (err error) {
+	if err = oprot.WriteFieldBegin("req", thrift.STRUCT, 1); err != nil {
+		goto WriteFieldBeginError
+	}
+	if err := p.Req.Write(oprot); err != nil {
+		return err
+	}
+	if err = oprot.WriteFieldEnd(); err != nil {
+		goto WriteFieldEndError
+	}
+	return nil
+WriteFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 1 begin error: ", p), err)
+WriteFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 1 end error: ", p), err)
+}
+
+func (p *BianqueAPIDispatchRequirementArgs) String() string {
+	if p == nil {
+		return "<nil>"
+	}
+	return fmt.Sprintf("BianqueAPIDispatchRequirementArgs(%+v)", *p)
+
+}
+
+type BianqueAPIDispatchRequirementResult struct {
+	Success *requirement.DispatchRequirementView `thrift:"success,0,optional"`
+}
+
+func NewBianqueAPIDispatchRequirementResult() *BianqueAPIDispatchRequirementResult {
+	return &BianqueAPIDispatchRequirementResult{}
+}
+
+func (p *BianqueAPIDispatchRequirementResult) InitDefault() {
+}
+
+var BianqueAPIDispatchRequirementResult_Success_DEFAULT *requirement.DispatchRequirementView
+
+func (p *BianqueAPIDispatchRequirementResult) GetSuccess() (v *requirement.DispatchRequirementView) {
+	if !p.IsSetSuccess() {
+		return BianqueAPIDispatchRequirementResult_Success_DEFAULT
+	}
+	return p.Success
+}
+
+var fieldIDToName_BianqueAPIDispatchRequirementResult = map[int16]string{
+	0: "success",
+}
+
+func (p *BianqueAPIDispatchRequirementResult) IsSetSuccess() bool {
+	return p.Success != nil
+}
+
+func (p *BianqueAPIDispatchRequirementResult) Read(iprot thrift.TProtocol) (err error) {
+
+	var fieldTypeId thrift.TType
+	var fieldId int16
+
+	if _, err = iprot.ReadStructBegin(); err != nil {
+		goto ReadStructBeginError
+	}
+
+	for {
+		_, fieldTypeId, fieldId, err = iprot.ReadFieldBegin()
+		if err != nil {
+			goto ReadFieldBeginError
+		}
+		if fieldTypeId == thrift.STOP {
+			break
+		}
+
+		switch fieldId {
+		case 0:
+			if fieldTypeId == thrift.STRUCT {
+				if err = p.ReadField0(iprot); err != nil {
+					goto ReadFieldError
+				}
+			} else if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		default:
+			if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		}
+		if err = iprot.ReadFieldEnd(); err != nil {
+			goto ReadFieldEndError
+		}
+	}
+	if err = iprot.ReadStructEnd(); err != nil {
+		goto ReadStructEndError
+	}
+
+	return nil
+ReadStructBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T read struct begin error: ", p), err)
+ReadFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T read field %d begin error: ", p, fieldId), err)
+ReadFieldError:
+	return thrift.PrependError(fmt.Sprintf("%T read field %d '%s' error: ", p, fieldId, fieldIDToName_BianqueAPIDispatchRequirementResult[fieldId]), err)
+SkipFieldError:
+	return thrift.PrependError(fmt.Sprintf("%T field %d skip type %d error: ", p, fieldId, fieldTypeId), err)
+
+ReadFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T read field end error", p), err)
+ReadStructEndError:
+	return thrift.PrependError(fmt.Sprintf("%T read struct end error: ", p), err)
+}
+
+func (p *BianqueAPIDispatchRequirementResult) ReadField0(iprot thrift.TProtocol) error {
+	_field := requirement.NewDispatchRequirementView()
+	if err := _field.Read(iprot); err != nil {
+		return err
+	}
+	p.Success = _field
+	return nil
+}
+
+func (p *BianqueAPIDispatchRequirementResult) Write(oprot thrift.TProtocol) (err error) {
+	var fieldId int16
+	if err = oprot.WriteStructBegin("DispatchRequirement_result"); err != nil {
+		goto WriteStructBeginError
+	}
+	if p != nil {
+		if err = p.writeField0(oprot); err != nil {
+			fieldId = 0
+			goto WriteFieldError
+		}
+	}
+	if err = oprot.WriteFieldStop(); err != nil {
+		goto WriteFieldStopError
+	}
+	if err = oprot.WriteStructEnd(); err != nil {
+		goto WriteStructEndError
+	}
+	return nil
+WriteStructBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write struct begin error: ", p), err)
+WriteFieldError:
+	return thrift.PrependError(fmt.Sprintf("%T write field %d error: ", p, fieldId), err)
+WriteFieldStopError:
+	return thrift.PrependError(fmt.Sprintf("%T write field stop error: ", p), err)
+WriteStructEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write struct end error: ", p), err)
+}
+
+func (p *BianqueAPIDispatchRequirementResult) writeField0(oprot thrift.TProtocol) (err error) {
+	if p.IsSetSuccess() {
+		if err = oprot.WriteFieldBegin("success", thrift.STRUCT, 0); err != nil {
+			goto WriteFieldBeginError
+		}
+		if err := p.Success.Write(oprot); err != nil {
+			return err
+		}
+		if err = oprot.WriteFieldEnd(); err != nil {
+			goto WriteFieldEndError
+		}
+	}
+	return nil
+WriteFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 0 begin error: ", p), err)
+WriteFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 0 end error: ", p), err)
+}
+
+func (p *BianqueAPIDispatchRequirementResult) String() string {
+	if p == nil {
+		return "<nil>"
+	}
+	return fmt.Sprintf("BianqueAPIDispatchRequirementResult(%+v)", *p)
 
 }
 

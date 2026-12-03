@@ -42,6 +42,10 @@ type Requirement struct {
 	// 可见性形状=creator OR 团队成员（tenantpolicy ShapeOwnerOrTeam，无分享豁免——
 	// 需求无分享语义）。
 	TeamID string `gorm:"size:32;index" json:"team_id,omitempty"`
+	// ChainSlug 绑定的工作流模板（M4 模板市场 / 新需求自动派发 LOOP，spec §6.3）：
+	// 创建时选择即自动派发一次；空=未绑定。存 slug（用户句柄；自定义链 id 是短码）。
+	// 派发产生的会话经 sessions.requirement_id 回链（运行态仍由会话派生，不落表）。
+	ChainSlug string `gorm:"size:128;index" json:"chain_slug,omitempty"`
 
 	CreatedAt time.Time `json:"created_at"`
 	UpdatedAt time.Time `json:"updated_at"`

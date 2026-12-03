@@ -143,14 +143,14 @@ func (e *Engine) runApprovalNode(ctx context.Context, sess *model.Session, topID
 // 链预置方案同一条法律）。总闸 ChainAllowExecute 关闭/黑名单/主机缺失 → 降级留痕不阻塞
 // 链；驳回 → 链终止（预置方案无「修订重提」语义——自动改写作者命令是不可接受的意外）。
 func (e *Engine) runExecuteNode(ctx context.Context, sess *model.Session, topID *uint64,
-	st *contract.ChainRunState, node agents.ChainStep, path string) error {
+	st *contract.ChainRunState, node agents.ChainStep, path string) (bool, error) {
 	step, createErr, startErr := e.startChainStep(ctx, sess, topID, st.NextSeq(), st.ChainSlug, "execute")
 	if createErr != nil {
-		return fmt.Errorf("execute 节点建行失败: %w", createErr)
+		return false, fmt.Errorf("execute 节点建行失败: %w", createErr)
 	}
 	stepID := step.ID
 	if startErr != nil {
-		return fmt.Errorf("execute 节点启动失败: %w", startErr)
+		return false, fmt.Errorf("execute 节点启动失败: %w", startErr)
 	}
 	block := func(reason string) {
 		_, _ = repo.SetStepError(ctx, e.c.Deps().DB, stepID, reason)
@@ -166,17 +166,17 @@ func (e *Engine) runExecuteNode(ctx context.Context, sess *model.Session, topID 
 	// 总闸：平台不开闸，模板写了也不跑（观测有损原则——降级留痕，链继续）。
 	if !e.c.Deps().ChainAllowExecute {
 		block("平台未开启链内执行（conf chain.allow_execute）")
-		return nil
+		return true, nil
 	}
 	// 黑名单前置到提审前（与方案面同法：审批通过后才拦会白费整轮审批+凭据核销）。
 	if dangerous := executors.ScreenSteps(node.Steps); len(dangerous) > 0 {
 		block(fmt.Sprintf("预置命令命中灾难命令黑名单: %v", dangerous))
-		return nil
+		return true, nil
 	}
 	// 目标机防线：空 host 会使命令静默落在服务本机（与方案面同一防线，只读不受此限）。
 	if strings.TrimSpace(sess.Host) == "" {
 		block("会话未指定目标主机，拒绝执行（防止命令静默落在服务本机）")
-		return nil
+		return true, nil
 	}
 	// 预置方案：request_type 固定 tune（作者不能自封 L4 类目）；高危内容靠黑名单/
 	// change-control 只升不降/MCP safety 门兜底。命令文本已随审批固化，不经 LLM。
@@ -199,7 +199,7 @@ func (e *Engine) runExecuteNode(ctx context.Context, sess *model.Session, topID 
 		// observe 留空保持原样，不借收口之机补齐——补了会改指标面板的计数口径。
 		e.settleChainNode(ctx, sess, st, stepID, path, "execute",
 			stepRunning, stepFailed, "", "预置处置提审失败: "+err.Error(), "", "")
-		return err
+		return false, err
 	}
 	switch status {
 	case model.ApprovalApproved:
@@ -217,7 +217,7 @@ func (e *Engine) runExecuteNode(ctx context.Context, sess *model.Session, topID 
 		e.settleChainNode(ctx, sess, st, stepID, path, "execute",
 			stepRunning, stepFailed, "", st.Aborted, "rejected", "rejected")
 	}
-	return nil
+	return false, nil
 }
 
 // chainLowest 报告集中置信度最低者（high>medium>low；白名单外的值按最低档兜底——

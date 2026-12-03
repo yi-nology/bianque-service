@@ -57,7 +57,7 @@ var registrations = []interface{ TableName() string }{
 	// 告警域
 	Alert{}, AlertRoute{}, WebhookSource{}, WebhookEvent{},
 	// 诊断链域
-	ChainTemplate{}, ChainResume{}, ChainNodeResult{},
+	ChainTemplate{}, ChainResume{}, ChainNodeResult{}, ChainArtifactDecl{},
 	// 身份与配额域
 	User{}, Team{}, TeamMember{}, InviteCode{}, QuotaUsage{}, QuotaLease{}, QuotaLedger{}, Setting{},
 	// OIDC 跨副本 flow state（批次五百八十二）

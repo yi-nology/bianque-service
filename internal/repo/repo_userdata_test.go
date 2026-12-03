@@ -33,6 +33,7 @@ func openUserDataDB(t *testing.T) *gorm.DB {
 		&model.ImBinding{}, &model.Setting{}, &model.UserAssetToggle{},
 		&model.Invocation{},
 		&model.ChainNodeResult{},
+		&model.ChainArtifactDecl{},
 		&model.EffectAction{}, &model.EffectResource{},
 	); err != nil {
 		t.Fatal(err)

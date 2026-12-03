@@ -32,6 +32,7 @@ func migrateModels() []any {
 		&model.RequestSnapshot{},
 		&model.ChainResume{},
 		&model.ChainNodeResult{},
+		&model.ChainArtifactDecl{},
 		&model.InstanceHeartbeat{},
 		&model.Feedback{},
 		&model.AdmissionLog{},

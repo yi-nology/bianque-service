@@ -168,6 +168,8 @@ type graphNodeOutcome struct {
 	// 整次图执行。节点级失败（降级/策略处置）不是 fatal：它们由错误策略处置，
 	// 上抛会让「一个节点失败」变成「整条链失败」，与 v2 语义相反。
 	fatal bool
+	// blocked 依赖门拦截（M4-D）：节点未启动；产物声明不得登记。
+	blocked bool
 	// abort 节点要求终止整图的原因（空=不终止）。图模型里每个节点有独立运行态，
 	// 节点态上的 Aborted 必须回传主状态，否则终止信号会丢（审批驳回就止不住链）。
 	abort string
@@ -635,6 +637,17 @@ func (e *Engine) runGraphNodeOnce(ctx context.Context, sess *model.Session, topI
 	step := node.GraphNodeToStep()
 	out.unresolved = vars.renderStep(&step)
 
+	// 依赖门（M4-D）：needs 未满足 ⇒ 节点不启动；失败处置走与普通节点失败同一份
+	// 策略裁决（condition/approval/execute 缺省 terminate，agent/tool 缺省降级）。
+	if missing := e.missingNodeNeeds(ctx, sess, node); len(missing) > 0 {
+		out.status = "failed"
+		out.blocked = true
+		out.err = fmt.Errorf("依赖产物缺失: %s", strings.Join(missing, "、"))
+		out.reports = append(out.reports, nst.Chain...)
+		e.pubChainNode(sess, nst, node.ID, node.GraphNodeType(), "blocked", map[string]any{"missing": missing})
+		return e.applyNodeErrPolicy(node, out, hasFailEdge, nst, vars, sess)
+	}
+
 	switch node.GraphNodeType() {
 	case agents.GraphNodeAgent:
 		// 断点续跑复用：path+ref 双重比对（图模型 path=node_id，锚点稳定不随插删漂）。
@@ -732,11 +745,13 @@ func (e *Engine) runGraphNodeOnce(ctx context.Context, sess *model.Session, topI
 			out.resumeRef, out.resumeRep = ref, rep
 		}
 	case agents.GraphNodeExecute:
-		if err := e.runExecuteNode(ctx, sess, topID, nst, step, node.ID); err != nil {
+		blocked, err := e.runExecuteNode(ctx, sess, topID, nst, step, node.ID)
+		if err != nil {
 			out.status = "failed"
 			out.err = err
 			return out
 		}
+		out.blocked = blocked
 		out.reports = append(out.reports, nst.Chain...)
 	default:
 		out.status = "failed"
@@ -744,6 +759,13 @@ func (e *Engine) runGraphNodeOnce(ctx context.Context, sess *model.Session, topI
 		return out
 	}
 
+	return e.applyNodeErrPolicy(node, out, hasFailEdge, nst, vars, sess)
+}
+
+// applyNodeErrPolicy 节点错误策略裁决 + 产物登记（M4-D）。生产路径与依赖门
+// 早退共用这一份：依赖门不启动节点，但失败处置必须与普通节点失败逐字同源。
+func (e *Engine) applyNodeErrPolicy(node *agents.GraphNode, out graphNodeOutcome, hasFailEdge bool,
+	nst *contract.ChainRunState, vars *graphVars, sess *model.Session) graphNodeOutcome {
 	// 错误策略裁决（节点级）。
 	if out.status == "failed" {
 		// ⭐ 死边防护（批次四百二十）：fail-branch 的「无 fail 边 ⇒ 退化为 terminate」
@@ -778,6 +800,11 @@ func (e *Engine) runGraphNodeOnce(ctx context.Context, sess *model.Session, topI
 		}
 	} else if len(out.ports) == 0 {
 		out.ports = []string{agents.GraphPortOut}
+	}
+	// 产物声明（M4-D）：只有真正成功执行（非依赖门拦截/非降级占位）才登记，
+	// 否则下游依赖门会被「没做也声明做了」骗过。
+	if out.status == "succeeded" && !out.blocked && len(node.Produces) > 0 {
+		e.recordNodeProduces(sess, node)
 	}
 	return out
 }

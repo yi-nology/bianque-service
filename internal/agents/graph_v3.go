@@ -280,6 +280,12 @@ type GraphNode struct {
 	Steps    []string `yaml:"steps,omitempty"`
 	Rollback string   `yaml:"rollback,omitempty"`
 
+	// 产物声明 / 依赖门（M4-D）：produces=本节点成功后登记的产物键；needs=启动前
+	// 必须已存在的产物键（同会话声明 ∪ 会话产物标题）。键是节点间协调用的轻量标识，
+	// 不是 bq_artifact 文件实体（execute 的命令产物无法由引擎核实内容）。
+	Produces []string `yaml:"produces,omitempty"`
+	Needs    []string `yaml:"needs,omitempty"`
+
 	// 通用：错误策略 / 重试 / 超时
 	OnError      string      `yaml:"on_error,omitempty"`
 	DefaultValue any         `yaml:"default_value,omitempty"`
@@ -462,6 +468,8 @@ func ValidateGraphWithBudget(g *GraphDef, budget GraphBudget) []string {
 		}
 		probs = append(probs, validateGraphNode(n, at)...)
 	}
+	// 产物依赖门（M4-D）：need 的图内产者必须在祖先闭包里（否则永不满足）。
+	probs = append(probs, validateArtifactGraph(g, byID)...)
 	// 子链自环：链直接引用自己（跨链环由 ValidateChainRefs 在保存期递归检）。
 	for i, n := range g.Nodes {
 		if n.GraphNodeType() == GraphNodeChain && g.Slug != "" && strings.TrimSpace(n.Chain) == g.Slug {
@@ -860,6 +868,8 @@ func validateGraphNode(n GraphNode, at string) []string {
 	default:
 		probs = append(probs, fmt.Sprintf("%s: 非法节点类型 %q（agent|tool|condition|approval|notify|execute|chain）", at, n.Type))
 	}
+	// 产物声明 / 依赖门（M4-D）：键形态与去重（跨节点一致性在 ValidateGraph 汇总）。
+	probs = append(probs, validateArtifactKeys(n, at)...)
 	// 错误策略与重试
 	switch n.EffectiveOnError() {
 	case ErrPolicyTerminate, ErrPolicyContinueOnError, ErrPolicyDefaultValue, ErrPolicyFailBranch:

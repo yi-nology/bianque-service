@@ -17,7 +17,11 @@ import (
 )
 
 // Open 按 conf.Storage.Mode 开库。
-// SQLite 开库 pragma：WAL（读写不互斥）+ busy_timeout=5000 + foreign_keys=ON；
+// SQLite 开库 pragma：WAL（读写不互斥）+ busy_timeout=5000 + foreign_keys=ON +
+// **synchronous=NORMAL**（WAL 标准档）。synchronous 缺省 FULL 会在每个事务提交时
+// fsync——rpi/USB 盘实测单条 engine_event 写 0.5–0.9s（2026-12-04 prod-home 实弹：
+// 高 token 会话事件流把写者打成瓶颈，读请求排队等锁最长 ~10s）。WAL 下 NORMAL 只在
+// checkpoint 时 fsync：掉电最多丢最近若干事务，库不损坏（SQLite 官方推荐 WAL+NORMAL）。
 // PostgreSQL 走 gorm.io/driver/postgres（pgx），经 ekit gormx.Open（方言中立）装配。
 //
 // **连接池必须显式传**（2026-10-20，生产就绪阻塞项 Top10 #2）：gormx 的
@@ -41,7 +45,7 @@ func Open(cfg *conf.Config) (*gorm.DB, error) {
 				return nil, fmt.Errorf("创建数据目录 %s 失败: %w", dir, err)
 			}
 		}
-		dsn := fmt.Sprintf("%s?_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)&_pragma=foreign_keys(1)", path)
+		dsn := fmt.Sprintf("%s?_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)&_pragma=foreign_keys(1)&_pragma=synchronous(NORMAL)", path)
 		return openWithPool(sqlite.Open(dsn), cfg)
 	case "postgres":
 		return openWithPool(postgres.Open(cfg.Storage.Postgres.DSN), cfg)

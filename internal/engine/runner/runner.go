@@ -739,9 +739,19 @@ func (r *Runner) runExecute(p *runPlan) (func(string) (string, error), func(), e
 			_ = eng.Close()
 		}
 	}
+	// 环节级模型调用预算（2026-12-04 prod-home 实弹）：一次环节可能被三层重试叠加
+	// 放大——agentrun 内重试（≤2 次整程）× 协议级重试（+1 次整程）× 每次整程
+	// max_iterations 轮。security-assistant 实弹跑到 35 轮、单会话 80 万 prompt token。
+	// 预算=2×max_iterations（允许一次完整自纠），跨所有重试累计；耗尽即止并标注
+	// ErrIterationBudgetExhausted（上层协议重试不再重复注定失败的重跑）。
+	stepBudget := newStepCallBudget(def.MaxIterations)
 	runFn := func(q string) (string, error) {
 		query := q
 		for attempt := 0; ; attempt++ {
+			if !stepBudget.Allow() {
+				return "", fmt.Errorf("%s: %w（环节模型调用预算耗尽：跨重试累计 %d 轮 ≥ 上限 %d，max_iterations=%d）",
+					def.Slug, agentrun.ErrIterationBudgetExhausted, stepBudget.Spent(), stepBudget.Cap(), def.MaxIterations)
+			}
 			sess, serr := eng.Session(ctx, runtimeface.SessionSpec{
 				ID:           loopSession,
 				System:       system,
@@ -756,6 +766,9 @@ func (r *Runner) runExecute(p *runPlan) (func(string) (string, error), func(), e
 				return "", serr
 			}
 			out, lerr := sess.Run(ctx, query)
+			if out != nil {
+				stepBudget.Add(out.Rounds)
+			}
 			if lerr == nil && out != nil && out.Status == contract.StatusSucceeded {
 				if req.OnAgentLoop != nil {
 					req.OnAgentLoop(out.Status, out.Rounds, out.ToolCalls, true)
@@ -768,6 +781,11 @@ func (r *Runner) runExecute(p *runPlan) (func(string) (string, error), func(), e
 				} else {
 					lerr = fmt.Errorf("agentloop 未成功（status=%s rounds=%d uncertain=%v）", out.Status, out.Rounds, out.Uncertain)
 				}
+			}
+			// 迭代预算耗尽的重跑注定同样耗尽（同 def/同 max_iterations）——直接返回，
+			// 不再白烧一整程（与协议级重试同一判据）。
+			if errors.Is(lerr, agentrun.ErrIterationBudgetExhausted) {
+				return "", lerr
 			}
 			// agentrun WithRetry 同语义内重试：仅只读工具集放行（变更类
 			// 工具已施加时重跑会重复副作用）；重试查询带完整原 query
@@ -888,6 +906,12 @@ func (r *Runner) runWithProtocolRetry(tracker *agentrun.SideEffectTracker, def *
 		return nil, fmt.Errorf("%s: %w（已执行变更类工具，不整体重试防副作用重复；原始输出片段：%.600s…）",
 			def.Slug, parseErr, out)
 	}
+	// 迭代预算耗尽不重跑：同 def/同 max_iterations 的重跑注定同样耗尽，纯浪费
+	// （2026-12-04 prod-home 实弹：agentrun 内重试×协议级重试叠加把 security-assistant
+	// 打到 35 轮、单会话 80 万+ prompt token）。如实失败交上层降级/人工复核。
+	if runErr != nil && errors.Is(runErr, agentrun.ErrIterationBudgetExhausted) {
+		return nil, fmt.Errorf("%s: %w", def.Slug, budgetAnnotated(def, runErr))
+	}
 	// 重试 1 次：回喂精确失败原因 + 原始输出片段（模型可自纠；审计留痕）。
 	// 词表随错误回喂（批六百零五）：43 实弹证明只回喂「不在白名单」不回喂**合法值**
 	// 时，小模型重试照样写词表外值——回喂值从 protocol.AllScopes/AllDecisions 取
@@ -912,6 +936,31 @@ func (r *Runner) runWithProtocolRetry(tracker *agentrun.SideEffectTracker, def *
 	}
 	return restoredReport(report, masker), nil
 }
+
+// stepCallBudget 环节级模型调用预算（2026-12-04 prod-home 实弹）：cap=2×
+// max_iterations，跨 agentrun 内重试与协议级重试**累计**——单层预算有界不等于
+// 环节有界（11×2 次整程≈44 轮）。耗尽即返回 ErrIterationBudgetExhausted，
+// 上层不再重跑。
+type stepCallBudget struct {
+	cap   int
+	spent int
+}
+
+func newStepCallBudget(maxIterations int) *stepCallBudget {
+	if maxIterations <= 0 {
+		maxIterations = 1
+	}
+	return &stepCallBudget{cap: maxIterations * 2}
+}
+
+func (b *stepCallBudget) Allow() bool { return b.spent < b.cap }
+func (b *stepCallBudget) Add(rounds int) {
+	if rounds > 0 {
+		b.spent += rounds
+	}
+}
+func (b *stepCallBudget) Spent() int { return b.spent }
+func (b *stepCallBudget) Cap() int   { return b.cap }
 
 // budgetAnnotated 把「迭代预算耗尽」翻成可执行的处置提示（批次五百零三）。
 //

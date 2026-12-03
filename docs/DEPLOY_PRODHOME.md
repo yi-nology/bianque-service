@@ -106,3 +106,16 @@ helm --kube-context prod-home upgrade bianque deploy/helm/bianque -n bianque \
 - 模型名必须取团队版 `/models` 清单：`deepseek-v4.1-flash-1017`（缺省）、
   `qwen3.8-max`（强档）、`qwen3.8-flash`（备）；`decision-model` 不走 `/v1/systemone`
   （该路径 404），System One 决策面保持 `off`。
+## 6. 2026-12-04 实弹校准（首轮部署发现与固化）
+
+| 发现 | 处置 |
+|---|---|
+| chart 不注入 `BQ_TOOLS_BIN` ⇒ 7 个本机 server 全被剔除、深检 503、报告「0 条实测」 | deployment 缺省注入 `/app/bin/bianque-tools`（可用 `extraEnv` 覆盖） |
+| `extraEnv` 是**顶层** values 键，误放 `bianque.extraEnv` 会被静默忽略 | values 注释标注；`extraEnvSecretKeys` 仍在 `bianque:` 下（走 Secret） |
+| 建团者不入成员表 ⇒ 绑本队需求被 403 | `repo.TeamSlugsUnion`（成员∪自建队）收编需求域与 MyTeams |
+| 追问面分类一次失败（非 JSON）⇒ `llmTried` 跳过基础 LLM 面 ⇒ P5 概念自答，trace 误标确定性模式 | 基础面去掉 `!llmTried` 守卫；失败必须回落（含回归用例） |
+| 强档 `qwen3.8-max` 大 prompt 触顶 120s（`llm.call.slow duration_ms=120003`）⇒ 环节失败 | `llm.timeout: 240s` |
+| Info 级 SQL 日志洪泛（每 300ms 调度 tick 多行） | `extraEnv.LOG_LEVEL=warn`；排障临时改 info |
+| 长会话可烧 800k+ prompt token | `scheduler.session_token_budget: 1200000`（超限停止自动续跑，needs_review 收敛） |
+| `BQ_ALLOW_EXAMPLE_SECRETS` 注释承诺但未接线（鉴权开+示例 alert token 拒启动） | 显式 `security.allow_example_secrets: true` 绕过；上游接线待补 |
+| 运行中会话遇 Pod 重启 ⇒ 心跳丢失 >90s 收敛 failed（`cluster.resume_interrupted` 缺省关） | 属缺省语义；需要续跑时开该开关 |

@@ -85,6 +85,17 @@ func TestReviewLifecycle(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(dir, "cases", "c2.md")); !os.IsNotExist(err) {
 		t.Fatal("驳回不得写盘")
 	}
+
+	// 43 实弹缺陷：飞轮 sweep 对已驳回候选每 5 分钟重投——同路径同内容必须任何状态幂等。
+	againRej, createdRej, err := svc.Submit(ctx, "cases/c2.md", "别名2", "内容2", "flywheel")
+	if err != nil || createdRej || againRej.ID != r2.ID || againRej.Status != model.ReviewRejected {
+		t.Fatalf("驳回后同内容重投应幂等返回原行: %+v created=%v err=%v", againRej, createdRej, err)
+	}
+	// 内容不同（人工修稿/重新生成）⇒ 允许重投新 pending。
+	r3, created3, err := svc.Submit(ctx, "cases/c2.md", "修稿", "内容3", "expert/a")
+	if err != nil || !created3 || r3.ID == r2.ID || r3.Status != model.ReviewPending {
+		t.Fatalf("驳回后内容变化应允许重投: %+v created=%v err=%v", r3, created3, err)
+	}
 }
 
 func TestReviewSubmitValidation(t *testing.T) {

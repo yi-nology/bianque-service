@@ -51,7 +51,13 @@ func cleanReviewPath(p string) (string, error) {
 	return clean, nil
 }
 
-// Submit 提交候选（幂等：同路径已有 pending/approved 行 ⇒ 返回既有行 created=false）。
+// Submit 提交候选。幂等三层（2026-12-03 43 实弹：飞轮 sweep 会把已驳回候选每 5 分钟
+// 重投一次，队列无限长——同路径同内容必须**任何状态**都幂等）：
+//  1. 同路径 + 同内容 ⇒ 返回既有行 created=false（不限 status：驳回也是终局判定，
+//     同内容重投没有新信息）；
+//  2. 同路径 + 内容不同 + pending/approved ⇒ 返回既有行 created=false（既有语义）；
+//  3. 同路径 + 内容不同 + rejected ⇒ 允许新 pending（人工/专家修稿后再次提交）。
+//
 // 目标文件已存在 ⇒ 409（审核流一期只收新文档；修订走直写通道）。
 func (s *ReviewSvc) Submit(ctx context.Context, docPath, title, content, by string) (*model.KnowledgeReview, bool, error) {
 	rel, err := cleanReviewPath(docPath)
@@ -64,14 +70,15 @@ func (s *ReviewSvc) Submit(ctx context.Context, docPath, title, content, by stri
 	if strings.TrimSpace(by) == "" {
 		return nil, false, ekiterrors.NewBadRequestError("提交人不能为空")
 	}
-	var existing model.KnowledgeReview
+	var last model.KnowledgeReview
 	err = s.db.WithContext(ctx).
-		Where("doc_path = ? AND status IN ?", rel, []string{model.ReviewPending, model.ReviewApproved}).
-		Order("id asc").First(&existing).Error
+		Where("doc_path = ?", rel).Order("id desc").First(&last).Error
 	if err == nil {
-		return &existing, false, nil
-	}
-	if err != gorm.ErrRecordNotFound {
+		if last.Content == content || last.Status == model.ReviewPending || last.Status == model.ReviewApproved {
+			return &last, false, nil
+		}
+		// last.Status == rejected 且内容不同：允许重投（走下方新建）。
+	} else if err != gorm.ErrRecordNotFound {
 		return nil, false, err
 	}
 	if s.dir != "" {

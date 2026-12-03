@@ -588,6 +588,8 @@ func (s *ChainSvc) ValidateSpec(slug string, specYAML []byte) (*agents.ChainDef,
 		// 图模型：图级校验（环/悬空边/多入口/变量引用/预算…，spec 2026-10-22 §5.2）
 		// + 节点字段规则（agents.ValidateGraph 内含，与 v2 同款逐字文案）。
 		probs = append(probs, agents.ValidateGraphWithBudget(def.Graph, s.graphBudget)...)
+		// 子链引用（M4-C）：自环/跨链环/深度/未装配全部保存期阻断。
+		probs = append(probs, agents.ValidateChainRefs(def.Graph, s.resolveChainGraphRef, agents.GraphSubChainMaxDepth)...)
 	} else {
 		// v2 树模型：**结构问题照报**（退役 ≠ 不再校验——用户写的 v2 若同时有结构
 		// 缺陷，两条都要看见，不能让「已退役」把结构问题盖掉），**另加退役闸门**：
@@ -626,6 +628,32 @@ func (s *ChainSvc) ValidateSpec(slug string, specYAML []byte) (*agents.ChainDef,
 //
 // 工具存在性是 ⚠ 建议级（不阻断）：工具面是运行时动态拉取面，server 未装配/页面
 // 禁用/工具名漂移只警告——运行期降级留痕兜底（审计 D2 欠账）。
+// resolveChainGraphRef 子链引用解析（M4-C 保存期校验）：包链优先（与运行期
+// Chains merge 同序），其次**启用**模板的已发布 Spec；非图模型/解析失败=不可见。
+func (s *ChainSvc) resolveChainGraphRef(slug string) (*agents.GraphDef, bool) {
+	if s.packChains != nil {
+		if m := s.packChains(); m != nil {
+			if def := m[slug]; def != nil && def.Graph != nil {
+				return def.Graph, true
+			}
+		}
+	}
+	if s.db == nil {
+		return nil, false
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	tpl, err := repo.GetChainTemplateBySlug(ctx, s.db, slug)
+	if err != nil || tpl == nil || !tpl.Enabled {
+		return nil, false
+	}
+	def, err := ParseChainSpec(slug, tpl.Spec)
+	if err != nil || !def.IsGraph() {
+		return nil, false
+	}
+	return def.Graph, true
+}
+
 func (s *ChainSvc) validateServiceRules(def *agents.ChainDef) []string {
 	var probs []string
 	if s.registered != nil {

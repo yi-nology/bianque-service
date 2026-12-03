@@ -307,13 +307,15 @@ func (e *Engine) execGraphWith(ctx context.Context, sess *model.Session, topID *
 				}
 			}
 			nst := &contract.ChainRunState{
-				ChainSlug: st.ChainSlug,
-				Input:     st.Input,
-				Seq:       seqBase + i, // 本节点的序号槽（NextSeq() 返回 seqBase+i+1）
-				Last:      lastBefore,
-				Resume:    st.Resume,
-				ResumeRow: st.ResumeRow,
-				Graph:     true,
+				ChainSlug:  st.ChainSlug,
+				Input:      st.Input,
+				Seq:        seqBase + i, // 本节点的序号槽（NextSeq() 返回 seqBase+i+1）
+				Last:       lastBefore,
+				Resume:     st.Resume,
+				ResumeRow:  st.ResumeRow,
+				Graph:      true,
+				PathPrefix: st.PathPrefix, // 子链命名空间（M4-C）：子图节点继承前缀
+				ChainStack: st.ChainStack, // 环/深度守卫栈
 			}
 			return e.graphRunWithRetry(ctx, sess, topID, nst, node, arts, vars, runner, wave, hasFailEdge)
 		})
@@ -327,8 +329,9 @@ func (e *Engine) execGraphWith(ctx context.Context, sess *model.Session, topID *
 				st.Append(&rep)
 			}
 			if res.resumeRep != nil {
-				e.recordChainResume(sess, st, nodeID, res.resumeRef, res.resumeRep)
-				e.recordChainNodeResult(sess, ch.Slug, nodeID, res.status, res.resumeRef, res.resumeRep)
+				key := st.PathPrefix + nodeID
+				e.recordChainResume(sess, st, key, res.resumeRef, res.resumeRep)
+				e.recordChainNodeResult(sess, ch.Slug, key, res.status, res.resumeRef, res.resumeRep)
 			}
 			if len(res.unresolved) > 0 {
 				e.c.Publisher().Pub(sess.SessionID, sess.CaseID, nil, EventChainNodeVarUnresolved, "warn",
@@ -635,7 +638,7 @@ func (e *Engine) runGraphNodeOnce(ctx context.Context, sess *model.Session, topI
 	switch node.GraphNodeType() {
 	case agents.GraphNodeAgent:
 		// 断点续跑复用：path+ref 双重比对（图模型 path=node_id，锚点稳定不随插删漂）。
-		if e.ResumeReplay(sess, nst, node.ID, node.Agent, "agent") {
+		if e.ResumeReplay(sess, nst, nst.PathPrefix+node.ID, node.Agent, "agent") {
 			out.ports = []string{agents.GraphPortOut}
 			out.reports = append(out.reports, nst.Chain...)
 			if nst.Last != nil {
@@ -654,7 +657,7 @@ func (e *Engine) runGraphNodeOnce(ctx context.Context, sess *model.Session, topI
 			out.resumeRef, out.resumeRep = node.Agent, rep
 		}
 	case agents.GraphNodeTool:
-		if e.ResumeReplay(sess, nst, node.ID, node.Tool, "tool") {
+		if e.ResumeReplay(sess, nst, nst.PathPrefix+node.ID, node.Tool, "tool") {
 			out.ports = []string{agents.GraphPortOut}
 			out.reports = append(out.reports, nst.Chain...)
 			// ⭐ 续跑复用时**回填变量池**（批次四百二十一）：变量池每次运行都从空池
@@ -708,6 +711,26 @@ func (e *Engine) runGraphNodeOnce(ctx context.Context, sess *model.Session, topI
 	case agents.GraphNodeNotify:
 		e.runNotifyNode(ctx, sess, topID, nst, step, node.ID)
 		out.reports = append(out.reports, nst.Chain...)
+	case agents.GraphNodeChain:
+		// 子链节点（M4-C）：复用键带 "chain:" 前缀（与 agent/tool 的 ref 空间隔离）。
+		ref := "chain:" + strings.TrimSpace(node.Chain)
+		if e.ResumeReplay(sess, nst, nst.PathPrefix+node.ID, ref, "chain") {
+			out.ports = []string{agents.GraphPortOut}
+			out.reports = append(out.reports, nst.Chain...)
+			if nst.Last != nil {
+				vars.SetReport(node.ID, nst.Last)
+			}
+			return out
+		}
+		rep, execErr := e.runChainNode(ctx, sess, topID, nst, node)
+		out.reports = append(out.reports, nst.Chain...)
+		if rep == nil {
+			out.status = "failed"
+			out.err = fmt.Errorf("chain 节点 %s 失败: %w", node.ID, execErr)
+		} else {
+			vars.SetReport(node.ID, rep)
+			out.resumeRef, out.resumeRep = ref, rep
+		}
 	case agents.GraphNodeExecute:
 		if err := e.runExecuteNode(ctx, sess, topID, nst, step, node.ID); err != nil {
 			out.status = "failed"

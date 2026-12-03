@@ -29,6 +29,7 @@ import (
 // 运行时拓扑据此把执行状态高亮回画布。status 与 CaseStep 终态同词表
 // （succeeded/failed/skipped）+ 闸门扩展（running/waiting/approved/rejected/expired/blocked）。
 func (e *Engine) pubChainNode(sess *model.Session, st *contract.ChainRunState, path, nodeType, status string, extra map[string]any) {
+	path = st.PathPrefix + path // 子链命名空间（M4-C）
 	payload := map[string]any{"chain": st.ChainSlug, "path": path, "node_type": nodeType, "status": status}
 	// 图模型（spec 2026-10-22 §5.7）：path 段即 node_id —— 增补 node_id 字段，
 	// 让消费方不必猜「path 是不是节点 id」（v2 树模型的 path 是层级路径）。

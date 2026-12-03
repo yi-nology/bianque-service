@@ -131,6 +131,20 @@ var GraphVarKeys = map[string][]string{
 		"output.snippet",
 		"output.artifact_id",
 	},
+	// 子链节点：子链聚合报告（与 agent 节点同形——报告字段全量可引用）。
+	GraphNodeChain: {
+		"output",
+		"output.summary",
+		"output.conclusion",
+		"output.confidence",
+		"output.domain",
+		"output.symptom",
+		"output.scope",
+		"output.agent",
+		"output.evidence",
+		"output.has_exec_advice",
+		"output.exec_action",
+	},
 	GraphNodeCondition: {
 		"output.case",
 	},
@@ -184,6 +198,7 @@ const (
 	GraphNodeApproval  = "approval"  // 人工闸门（批准=继续跑链，不是执行命令）
 	GraphNodeNotify    = "notify"    // 有损通知（失败不阻塞）
 	GraphNodeExecute   = "execute"   // 预置处置（必过平台治理闭环）
+	GraphNodeChain     = "chain"     // 子链节点：嵌套调用另一条图模型链（M4-C）
 )
 
 // ── 节点级错误策略 ──
@@ -247,6 +262,9 @@ type GraphNode struct {
 	Agent       string    `yaml:"agent,omitempty"`
 	Instruction string    `yaml:"instruction,omitempty"`
 	Skill       *SkillRef `yaml:"skill,omitempty"`
+
+	// chain 节点（M4-C）：引用的子链 slug（须为当前装配图内可见的图模型链）。
+	Chain string `yaml:"chain,omitempty"`
 
 	// tool 节点
 	Tool string         `yaml:"tool,omitempty"`
@@ -443,6 +461,13 @@ func ValidateGraphWithBudget(g *GraphDef, budget GraphBudget) []string {
 			at = fmt.Sprintf("nodes[%d](%s)", i, n.ID)
 		}
 		probs = append(probs, validateGraphNode(n, at)...)
+	}
+	// 子链自环：链直接引用自己（跨链环由 ValidateChainRefs 在保存期递归检）。
+	for i, n := range g.Nodes {
+		if n.GraphNodeType() == GraphNodeChain && g.Slug != "" && strings.TrimSpace(n.Chain) == g.Slug {
+			at := fmt.Sprintf("nodes[%d](%s)", i, n.ID)
+			probs = append(probs, at+": 子链不能引用自身")
+		}
 	}
 	// 边：悬空边
 	inDeg := map[string]int{}
@@ -814,6 +839,12 @@ func validateGraphNode(n GraphNode, at string) []string {
 		if n.Message == "" {
 			probs = append(probs, at+": notify 缺 message")
 		}
+	case GraphNodeChain:
+		if strings.TrimSpace(n.Chain) == "" {
+			probs = append(probs, at+": chain 节点缺 chain（被引用链 slug）")
+		} else if !ValidChainRefSlug(n.Chain) {
+			probs = append(probs, fmt.Sprintf("%s: 子链 slug %q 非法（须 workflow/<名字>，小写字母/数字/._-/）", at, n.Chain))
+		}
 	case GraphNodeExecute:
 		if strings.TrimSpace(n.Reason) == "" {
 			probs = append(probs, at+": execute 缺 reason（处置理由，审批卡/审计人读）")
@@ -827,7 +858,7 @@ func validateGraphNode(n GraphNode, at string) []string {
 			}
 		}
 	default:
-		probs = append(probs, fmt.Sprintf("%s: 非法节点类型 %q（agent|tool|condition|approval|notify|execute）", at, n.Type))
+		probs = append(probs, fmt.Sprintf("%s: 非法节点类型 %q（agent|tool|condition|approval|notify|execute|chain）", at, n.Type))
 	}
 	// 错误策略与重试
 	switch n.EffectiveOnError() {

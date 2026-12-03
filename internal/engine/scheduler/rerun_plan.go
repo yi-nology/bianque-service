@@ -60,8 +60,20 @@ func (s *Scheduler) RerunPlan(ctx context.Context, sessionID, target, mode strin
 	if sess, err := repo.GetSession(ctx, db, sessionID); err == nil {
 		runStatus = sess.Status
 	}
+	nodes := rerun.NodesFromGraph(ch.Graph)
+	// 子链节点事件带命名空间前缀（M4-C）：只把父图内节点的完成态喂给计划面——
+	// 子链内部节点不是父图节点，混入会触发 done_not_in_graph 假异常。
+	inGraph := make(map[string]bool, len(nodes))
+	for _, n := range nodes {
+		inGraph[n.ID] = true
+	}
+	for id := range states {
+		if !inGraph[id] {
+			delete(states, id)
+		}
+	}
 	plan, err := rerun.Build(rerun.Request{
-		Nodes:      rerun.NodesFromGraph(ch.Graph),
+		Nodes:      nodes,
 		NodeStatus: states,
 		RunStatus:  runStatus,
 		Target:     target,

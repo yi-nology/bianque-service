@@ -274,6 +274,9 @@ ingress:
   tlsSecret: ""
 
 # 额外环境变量（configmap 注入；BQ_ 系列覆盖详见 internal/conf applyEnvOverrides）
+# ⚠️ 这是**顶层键**（不在 bianque: 下）；敏感值请走 bianque.extraEnvSecretKeys（Secret
+# 注入）。典型：LOG_LEVEL=warn（压掉 gormx Info 级逐条 SQL 日志）、BQ_TOOLS_BIN
+# 覆盖（缺省已由 deployment 注入 /app/bin/bianque-tools）。
 extraEnv: {}
 
 # 外部接入面（extapi）：独立端口（工作流 REST/SSE + 可嵌入挂件），缺省硬关；

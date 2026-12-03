@@ -676,3 +676,80 @@ func TestSetRunOutcomeBySession(t *testing.T) {
 		t.Fatalf("无关会话应 0 行: %d", n)
 	}
 }
+
+// 判据 10（M6）：每规则运行历史保留最近 keep 条——旧拍被剪，其他规则不受影响。
+func TestPruneAutomationRunsKeepsNewest(t *testing.T) {
+	db, ctx := repoFixture(t)
+	seedAutomation(t, db, "auto-prune", true, "active", nil)
+	seedAutomation(t, db, "auto-other", true, "active", nil)
+
+	for i := 0; i < 205; i++ {
+		if err := db.WithContext(ctx).Create(&model.AutomationRun{
+			AutomationID: "auto-prune", FireTS: int64(1700000000 + i), Status: model.AutomationRunCreated,
+		}).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	// 另一规则的行不应被本规则的剪枝波及
+	if err := db.WithContext(ctx).Create(&model.AutomationRun{
+		AutomationID: "auto-other", FireTS: 1700000000, Status: model.AutomationRunCreated,
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	if err := PruneAutomationRuns(ctx, db, "auto-prune", 200); err != nil {
+		t.Fatalf("prune: %v", err)
+	}
+	var n int64
+	if err := db.WithContext(ctx).Model(&model.AutomationRun{}).
+		Where("automation_id = ?", "auto-prune").Count(&n).Error; err != nil {
+		t.Fatal(err)
+	}
+	if n != 200 {
+		t.Fatalf("剪枝后应保留 200 条，实际 %d", n)
+	}
+	// 保留的是最新 200 拍（fire_ts 1700000005..1700000204）
+	var oldest model.AutomationRun
+	if err := db.WithContext(ctx).
+		Where("automation_id = ?", "auto-prune").Order("fire_ts asc").First(&oldest).Error; err != nil {
+		t.Fatal(err)
+	}
+	if oldest.FireTS != 1700000005 {
+		t.Fatalf("最旧保留拍应为 1700000005，实际 %d", oldest.FireTS)
+	}
+	var other int64
+	if err := db.WithContext(ctx).Model(&model.AutomationRun{}).
+		Where("automation_id = ?", "auto-other").Count(&other).Error; err != nil {
+		t.Fatal(err)
+	}
+	if other != 1 {
+		t.Fatalf("其他规则的行不得被误删（期望 1，实际 %d）", other)
+	}
+}
+
+// 判据 11（M6）：trace 列随 run 插入落库、可按 trace 反查（排障入口）。
+func TestAutomationRunTracePersisted(t *testing.T) {
+	db, ctx := repoFixture(t)
+	seedAutomation(t, db, "auto-trace", true, "active", nil)
+	run := &model.AutomationRun{
+		AutomationID: "auto-trace", FireTS: 1700000000, Status: model.AutomationRunPending,
+		TraceID: "0123456789abcdef0123456789abcdef",
+	}
+	if created, err := CreateAutomationRun(ctx, db, run); err != nil || !created {
+		t.Fatalf("create: created=%v err=%v", created, err)
+	}
+	got, err := GetAutomationRun(ctx, db, "auto-trace", 1700000000)
+	if err != nil || got == nil {
+		t.Fatalf("get: %v", err)
+	}
+	if got.TraceID != run.TraceID {
+		t.Fatalf("trace 未落库: %q", got.TraceID)
+	}
+	if err := SetAutomationRunTrace(ctx, db, got.ID, "ffffffffffffffffffffffffffffffff"); err != nil {
+		t.Fatal(err)
+	}
+	got, _ = GetAutomationRun(ctx, db, "auto-trace", 1700000000)
+	if got.TraceID != "ffffffffffffffffffffffffffffffff" {
+		t.Fatalf("trace 补写失败: %q", got.TraceID)
+	}
+}

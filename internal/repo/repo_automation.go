@@ -178,6 +178,33 @@ func UpdateAutomationRun(ctx context.Context, db *gorm.DB, id uint64, status, se
 		Updates(map[string]any{"status": status, "session_id": sessionID, "error": errMsg}).Error
 }
 
+// SetAutomationRunTrace 补写 trace（接管老行/旧 schema 升级场景：插入时未带 trace 的行）。
+func SetAutomationRunTrace(ctx context.Context, db *gorm.DB, id uint64, traceID string) error {
+	return db.WithContext(ctx).Model(&model.AutomationRun{}).Where("id = ?", id).
+		Update("trace_id", traceID).Error
+}
+
+// PruneAutomationRuns 每规则保留最近 keep 条运行历史（M6，200 条口径）：
+// 取 fire_ts 倒序前 keep 个 id，删除规则内其余行。先查后删（不经方言相关子查询），
+// 幂等；keep<=0 时回落常量。删除规则时历史保留（追溯）——本函数只按活跃拍调用。
+func PruneAutomationRuns(ctx context.Context, db *gorm.DB, automationID string, keep int) error {
+	if keep <= 0 {
+		keep = model.AutomationRunHistoryKeep
+	}
+	var keepIDs []uint64
+	if err := db.WithContext(ctx).Model(&model.AutomationRun{}).
+		Where("automation_id = ?", automationID).
+		Order("fire_ts desc, id desc").Limit(keep).Pluck("id", &keepIDs).Error; err != nil {
+		return err
+	}
+	if len(keepIDs) == 0 {
+		return nil
+	}
+	return db.WithContext(ctx).
+		Where("automation_id = ? AND id NOT IN ?", automationID, keepIDs).
+		Delete(&model.AutomationRun{}).Error
+}
+
 // ListAutomationRuns 运行历史分页（新拍在前；回落型钳制对齐 ListAuditEvents）。
 func ListAutomationRuns(ctx context.Context, db *gorm.DB, automationID string, limit, offset int) ([]model.AutomationRun, error) {
 	limit = ClampLimitFallback(limit)

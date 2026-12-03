@@ -63,17 +63,26 @@ func (Automation) TableName() string { return "bq_automation" }
 // 表 bq_automation_run。
 
 type AutomationRun struct {
-	ID           uint64    `gorm:"primaryKey" json:"id"`
-	AutomationID string    `gorm:"size:32;uniqueIndex:uq_auto_fire" json:"automation_id"`
-	FireTS       int64     `gorm:"uniqueIndex:uq_auto_fire" json:"fire_ts"` // 预约触发锚点（Unix 秒，非实际时刻）
-	Status       string    `gorm:"size:24;index" json:"status"`             // created | skipped_overlap | failed_enqueue（词表见 AutomationRun*）
-	Outcome      string    `gorm:"size:16;index" json:"outcome"`            // 会话终态回写（批608，FR-12 顺势接线）：空=未回写;succeeded|failed|needs_review；只写一次不覆盖
-	SessionID    string    `gorm:"size:64;index" json:"session_id"`
-	Error        string    `gorm:"size:512" json:"error,omitempty"` // failed_enqueue 时的最后一次失败原因
-	CreatedAt    time.Time `json:"created_at"`
+	ID           uint64 `gorm:"primaryKey" json:"id"`
+	AutomationID string `gorm:"size:32;uniqueIndex:uq_auto_fire" json:"automation_id"`
+	FireTS       int64  `gorm:"uniqueIndex:uq_auto_fire" json:"fire_ts"` // 预约触发锚点（Unix 秒，非实际时刻）
+	Status       string `gorm:"size:24;index" json:"status"`             // created | skipped_overlap | failed_enqueue（词表见 AutomationRun*）
+	Outcome      string `gorm:"size:16;index" json:"outcome"`            // 会话终态回写（批608，FR-12 顺势接线）：空=未回写;succeeded|failed|needs_review；只写一次不覆盖
+	SessionID    string `gorm:"size:64;index" json:"session_id"`
+	// TraceID 本拍排障链路 ID（M6，spec §5A.8/§6.4：32 位 hex，与产线日志同构）：
+	// 触发即生成（先于建会话，留待失败拍也能对账），成功建会话后回写同值到
+	// bq_session.trace_id ——「run 记录 → 会话 → 日志」一条链可复制排障。
+	TraceID   string    `gorm:"size:32;index" json:"trace_id,omitempty"`
+	Error     string    `gorm:"size:512" json:"error,omitempty"` // failed_enqueue 时的最后一次失败原因
+	CreatedAt time.Time `json:"created_at"`
 }
 
 func (AutomationRun) TableName() string { return "bq_automation_run" }
+
+// AutomationRunHistoryKeep 每规则运行历史保留条数（M6，spec §6.4 LoopForge 200 条口径）：
+// 每次实跑/跳过后按 fire_ts 倒序剪枝，超出即删旧行。删除规则时历史仍保留（追溯），
+// 但不再增长；剪枝是「活跃规则」的滚动窗口，不是全局清理。
+const AutomationRunHistoryKeep = 200
 
 // Alert 外部告警接入记录（A2 告警驱动面，spec 2026-09-14-aiops-uplift-design §2）：
 // fingerprint+starts_at 联合幂等锚点（照 AutomationRun 唯一约束防双跑先例）——先落

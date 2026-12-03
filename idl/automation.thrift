@@ -147,6 +147,7 @@ struct AutomationRunView {
     7: string error        (api.json="error")
     8: string created_at   (api.json="created_at")
     9: string outcome      (api.json="outcome")   // 会话终态回写（批608 FR-12）：空=未回写;succeeded|failed|needs_review
+    10: optional string trace_id (api.json="trace_id") // 拍级排障链路 ID（M6，32 位 hex）：run→会话→日志互查；旧行/升级前为空
 }
 
 struct ListAutomationRunsView {

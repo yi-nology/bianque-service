@@ -549,7 +549,11 @@ func (s *AutomationSvc) TriggerNow(ctx context.Context, id string, v identity.Vi
 		return nil, ekiterrors.NewForbiddenError("仅管理员或本队成员可触发该规则")
 	}
 	manual := -time.Now().Unix()
-	run := &model.AutomationRun{AutomationID: a.ID, FireTS: manual, Status: model.AutomationRunCreated}
+	// 手动拍同样生成 trace（M6）：与定时拍同构，运行历史/会话/日志三面可互查。
+	run := &model.AutomationRun{
+		AutomationID: a.ID, FireTS: manual, Status: model.AutomationRunCreated,
+		TraceID: newAutomationTraceID(),
+	}
 	created, err := repo.CreateAutomationRun(ctx, s.db, run)
 	if err != nil {
 		return nil, err
@@ -562,7 +566,9 @@ func (s *AutomationSvc) TriggerNow(ctx context.Context, id string, v identity.Vi
 		return nil, err
 	}
 	_ = repo.TouchAutomationLastRun(ctx, s.db, a.ID, sess.SessionID)
-	s.emitAudit(ctx, eventbus.EventAutomationTriggered, a, map[string]any{"operator": v.Identity, "manual": true, "session_id": sess.SessionID})
+	s.emitAudit(ctx, eventbus.EventAutomationTriggered, a, map[string]any{
+		"operator": v.Identity, "manual": true, "session_id": sess.SessionID, "trace_id": run.TraceID,
+	})
 	metrics.ObserveAutomation("created")
 	return sess, nil
 }

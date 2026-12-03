@@ -445,7 +445,7 @@ func toAutomationRunView(r *model.AutomationRun) *automation.AutomationRunView {
 	return &automation.AutomationRunView{
 		ID: int64(r.ID), AutomationID: r.AutomationID, FireTs: fire, Manual: manual,
 		Status: r.Status, SessionID: r.SessionID, Error: r.Error, CreatedAt: isoTime(r.CreatedAt),
-		Outcome: r.Outcome,
+		Outcome: r.Outcome, TraceID: optStr(r.TraceID),
 	}
 }
 

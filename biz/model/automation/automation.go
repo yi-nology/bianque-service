@@ -5870,6 +5870,8 @@ type AutomationRunView struct {
 	CreatedAt string `thrift:"created_at,8" form:"created_at" json:"created_at" query:"created_at"`
 	// 会话终态回写（批608 FR-12）：空=未回写;succeeded|failed|needs_review
 	Outcome string `thrift:"outcome,9" form:"outcome" json:"outcome" query:"outcome"`
+	// 拍级排障链路 ID（M6，32 位 hex）：run→会话→日志互查；旧行/升级前为空
+	TraceID *string `thrift:"trace_id,10,optional" form:"trace_id" json:"trace_id,omitempty" query:"trace_id"`
 }
 
 func NewAutomationRunView() *AutomationRunView {
@@ -5915,16 +5917,30 @@ func (p *AutomationRunView) GetOutcome() (v string) {
 	return p.Outcome
 }
 
+var AutomationRunView_TraceID_DEFAULT string
+
+func (p *AutomationRunView) GetTraceID() (v string) {
+	if !p.IsSetTraceID() {
+		return AutomationRunView_TraceID_DEFAULT
+	}
+	return *p.TraceID
+}
+
 var fieldIDToName_AutomationRunView = map[int16]string{
-	1: "id",
-	2: "automation_id",
-	3: "fire_ts",
-	4: "manual",
-	5: "status",
-	6: "session_id",
-	7: "error",
-	8: "created_at",
-	9: "outcome",
+	1:  "id",
+	2:  "automation_id",
+	3:  "fire_ts",
+	4:  "manual",
+	5:  "status",
+	6:  "session_id",
+	7:  "error",
+	8:  "created_at",
+	9:  "outcome",
+	10: "trace_id",
+}
+
+func (p *AutomationRunView) IsSetTraceID() bool {
+	return p.TraceID != nil
 }
 
 func (p *AutomationRunView) Read(iprot thrift.TProtocol) (err error) {
@@ -6013,6 +6029,14 @@ func (p *AutomationRunView) Read(iprot thrift.TProtocol) (err error) {
 		case 9:
 			if fieldTypeId == thrift.STRING {
 				if err = p.ReadField9(iprot); err != nil {
+					goto ReadFieldError
+				}
+			} else if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		case 10:
+			if fieldTypeId == thrift.STRING {
+				if err = p.ReadField10(iprot); err != nil {
 					goto ReadFieldError
 				}
 			} else if err = iprot.Skip(fieldTypeId); err != nil {
@@ -6146,6 +6170,17 @@ func (p *AutomationRunView) ReadField9(iprot thrift.TProtocol) error {
 	p.Outcome = _field
 	return nil
 }
+func (p *AutomationRunView) ReadField10(iprot thrift.TProtocol) error {
+
+	var _field *string
+	if v, err := iprot.ReadString(); err != nil {
+		return err
+	} else {
+		_field = &v
+	}
+	p.TraceID = _field
+	return nil
+}
 
 func (p *AutomationRunView) Write(oprot thrift.TProtocol) (err error) {
 	var fieldId int16
@@ -6187,6 +6222,10 @@ func (p *AutomationRunView) Write(oprot thrift.TProtocol) (err error) {
 		}
 		if err = p.writeField9(oprot); err != nil {
 			fieldId = 9
+			goto WriteFieldError
+		}
+		if err = p.writeField10(oprot); err != nil {
+			fieldId = 10
 			goto WriteFieldError
 		}
 	}
@@ -6358,6 +6397,25 @@ WriteFieldBeginError:
 	return thrift.PrependError(fmt.Sprintf("%T write field 9 begin error: ", p), err)
 WriteFieldEndError:
 	return thrift.PrependError(fmt.Sprintf("%T write field 9 end error: ", p), err)
+}
+
+func (p *AutomationRunView) writeField10(oprot thrift.TProtocol) (err error) {
+	if p.IsSetTraceID() {
+		if err = oprot.WriteFieldBegin("trace_id", thrift.STRING, 10); err != nil {
+			goto WriteFieldBeginError
+		}
+		if err := oprot.WriteString(*p.TraceID); err != nil {
+			return err
+		}
+		if err = oprot.WriteFieldEnd(); err != nil {
+			goto WriteFieldEndError
+		}
+	}
+	return nil
+WriteFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 10 begin error: ", p), err)
+WriteFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 10 end error: ", p), err)
 }
 
 func (p *AutomationRunView) String() string {

@@ -601,6 +601,30 @@ func SetSessionTeamID(ctx context.Context, db *gorm.DB, sessionID, teamSlug stri
 		Update("team_id", teamSlug).Error
 }
 
+// SetSessionTraceID 回写会话链路 ID（M6：自动化拍 trace 贯穿 run→会话→日志面）。
+func SetSessionTraceID(ctx context.Context, db *gorm.DB, sessionID, traceID string) error {
+	return db.WithContext(ctx).Model(&model.Session{}).Where("session_id = ?", sessionID).
+		Update("trace_id", traceID).Error
+}
+
+// LatestSessionByCreatorSince 取某创建者身份在 since 之后创建的最新会话（M6 接管认领：
+// winner 建会话成功但未回写 run 就崩溃时，接管方按 creator=automation:<id> + 时间下界
+// 认出孤儿会话，避免再建一条）。created_at 两侧均由 winner 时钟写入，跨副本时钟偏差
+// 不影响本比较（同一行数据库的时间序列）。
+func LatestSessionByCreatorSince(ctx context.Context, db *gorm.DB, creator string, since time.Time) (*model.Session, error) {
+	var sess model.Session
+	err := db.WithContext(ctx).
+		Where("creator = ? AND created_at >= ?", creator, since).
+		Order("created_at desc, id desc").First(&sess).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &sess, nil
+}
+
 // ListChainRunSummaries 链运行历史（entry=chain；新→旧）。链会话由 ChainSvc.Run 经
 // sessionCreator 把链 slug 落在 expertSlug 位（PinnedExpert 列），该列即「这条会话属于
 // 哪条链」的查询键。批次一百七十四：空 slug=跳过该过滤（全工作流运行统一视图）。

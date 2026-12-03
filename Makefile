@@ -266,6 +266,9 @@ release-standalone: console-build ## 双平台免 CGO 交叉编译（内嵌控�
 	$(EXPORT) CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -tags embedded_console -ldflags "$(LDFLAGS)" -o bin/release/$(BIN)-linux-amd64 ./cmd/bianque
 	cd bin/release && shasum -a 256 * > sha256sums.txt
 
+bundle: ## 一键安装组包（M6 start.sh 式：构建+证书束/时区库+compose 物料 → dist/bianque-bundle + tar.gz）
+	bash scripts/install.sh
+
 clean:
 	rm -rf bin coverage.out
 

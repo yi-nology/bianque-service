@@ -48,9 +48,21 @@ cp "$(go env GOROOT)/lib/time/zoneinfo.zip" .
 
 ## 3. 组包与发放
 
-### 3.0 一条命令（推荐）
+### 3.0 组包一条命令（源码机）
 
-`bianque tool deploy` 把本节第 3.1~3.3 的全部步骤收敛成一条命令，且**验收不过就算失败**：
+`scripts/install.sh`（≡ `make bundle`）把第 2 节的构建与上下文附属物收敛成一条命令，
+产出 `dist/bianque-bundle/` 目录 + 同名 `tar.gz`（二进制、工具面、compose 运行时、
+配置模板、证书束、时区库、`experts/ knowledge/ data/` 骨架、sha256 清单齐全）：
+
+```bash
+scripts/install.sh                 # 缺省=本机架构；--arch arm64 交叉指定
+scripts/install.sh --skip-build    # 复用 bin/release + tools/dist 既有产物
+scripts/install.sh --start         # 组包后本机立即拉起（需 docker compose，探活不过即失败）
+```
+
+### 3.1 目标机一条命令（推荐）
+
+`bianque tool deploy` 把下面 3.2~3.4 的全部步骤收敛成一条命令，且**验收不过就算失败**：
 
 ```bash
 # 部署到目标机（需已把 compose/Dockerfile/二进制等构建上下文拷入该目录）
@@ -85,10 +97,10 @@ BQ_DEPLOY_SECRETS="A=1,B=2" bianque tool deploy # 同上，走环境变量（不
 **密钥值不会被打印到终端**（值一进终端就进日志与历史），只报「已生成 N 个密钥，
 见 .env」。
 
-### 3.1 手工路径（无 Go 工具链时）
+### 3.2 手工路径（无 Go 工具链时）
 
 ```bash
-# 3.1 渲染配置：占位符换真实密钥（示例以 env 变量方式生成，勿写进 shell 历史）
+# 3.2 渲染配置：占位符换真实密钥（示例以 env 变量方式生成，勿写进 shell 历史）
 sed -e "s|<PLACEHOLDER_ALERT_TOKEN>|$(openssl rand -hex 24)|" \
     -e "s|<PLACEHOLDER_APPROVAL_SECRET>|$(openssl rand -hex 32)|" \
     -e "s|<PLACEHOLDER_JWT_SECRET>|$(openssl rand -hex 32)|" \
@@ -97,10 +109,10 @@ sed -e "s|<PLACEHOLDER_ALERT_TOKEN>|$(openssl rand -hex 24)|" \
 # 安全批 2026-09-22 提示：反代前置时把反代地址写进 security.trusted_proxies，
 # 否则 X-Forwarded-For 不被采信（匿名 IP 配额将按反代出口 IP 记账）。
 
-# 3.2 .env：cp deploy/compose/.env.example <部署包>/.env 后填 OPENAI_API_KEY /
+# 3.3 .env：cp deploy/compose/.env.example <部署包>/.env 后填 OPENAI_API_KEY /
 #     BQ_CREDENTIAL_KEY（openssl rand -hex 32）/ 镜像覆盖项，chmod 600
 
-# 3.3 rsync 到目标机并拉起
+# 3.4 rsync 到目标机并拉起
 rsync -az --delete <部署包>/ 215:/opt/bianque/
 ssh 215 'cd /opt/bianque && docker compose up -d --build'
 ```

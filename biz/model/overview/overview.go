@@ -7619,6 +7619,8 @@ type UsageModelRowView struct {
 	AvgMs int64 `thrift:"avg_ms,5" form:"avg_ms" json:"avg_ms" query:"avg_ms"`
 	// 批次一百五十八
 	CostUsd float64 `thrift:"cost_usd,6" form:"cost_usd" json:"cost_usd" query:"cost_usd"`
+	// M5-A：未配价调用数（≠免费模型）
+	UnpricedCalls int64 `thrift:"unpriced_calls,7" form:"unpriced_calls" json:"unpriced_calls" query:"unpriced_calls"`
 }
 
 func NewUsageModelRowView() *UsageModelRowView {
@@ -7652,6 +7654,10 @@ func (p *UsageModelRowView) GetCostUsd() (v float64) {
 	return p.CostUsd
 }
 
+func (p *UsageModelRowView) GetUnpricedCalls() (v int64) {
+	return p.UnpricedCalls
+}
+
 var fieldIDToName_UsageModelRowView = map[int16]string{
 	1: "model",
 	2: "calls",
@@ -7659,6 +7665,7 @@ var fieldIDToName_UsageModelRowView = map[int16]string{
 	4: "completion_tokens",
 	5: "avg_ms",
 	6: "cost_usd",
+	7: "unpriced_calls",
 }
 
 func (p *UsageModelRowView) Read(iprot thrift.TProtocol) (err error) {
@@ -7723,6 +7730,14 @@ func (p *UsageModelRowView) Read(iprot thrift.TProtocol) (err error) {
 		case 6:
 			if fieldTypeId == thrift.DOUBLE {
 				if err = p.ReadField6(iprot); err != nil {
+					goto ReadFieldError
+				}
+			} else if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		case 7:
+			if fieldTypeId == thrift.I64 {
+				if err = p.ReadField7(iprot); err != nil {
 					goto ReadFieldError
 				}
 			} else if err = iprot.Skip(fieldTypeId); err != nil {
@@ -7823,6 +7838,17 @@ func (p *UsageModelRowView) ReadField6(iprot thrift.TProtocol) error {
 	p.CostUsd = _field
 	return nil
 }
+func (p *UsageModelRowView) ReadField7(iprot thrift.TProtocol) error {
+
+	var _field int64
+	if v, err := iprot.ReadI64(); err != nil {
+		return err
+	} else {
+		_field = v
+	}
+	p.UnpricedCalls = _field
+	return nil
+}
 
 func (p *UsageModelRowView) Write(oprot thrift.TProtocol) (err error) {
 	var fieldId int16
@@ -7852,6 +7878,10 @@ func (p *UsageModelRowView) Write(oprot thrift.TProtocol) (err error) {
 		}
 		if err = p.writeField6(oprot); err != nil {
 			fieldId = 6
+			goto WriteFieldError
+		}
+		if err = p.writeField7(oprot); err != nil {
+			fieldId = 7
 			goto WriteFieldError
 		}
 	}
@@ -7974,6 +8004,23 @@ WriteFieldEndError:
 	return thrift.PrependError(fmt.Sprintf("%T write field 6 end error: ", p), err)
 }
 
+func (p *UsageModelRowView) writeField7(oprot thrift.TProtocol) (err error) {
+	if err = oprot.WriteFieldBegin("unpriced_calls", thrift.I64, 7); err != nil {
+		goto WriteFieldBeginError
+	}
+	if err := oprot.WriteI64(p.UnpricedCalls); err != nil {
+		return err
+	}
+	if err = oprot.WriteFieldEnd(); err != nil {
+		goto WriteFieldEndError
+	}
+	return nil
+WriteFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 7 begin error: ", p), err)
+WriteFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 7 end error: ", p), err)
+}
+
 func (p *UsageModelRowView) String() string {
 	if p == nil {
 		return "<nil>"
@@ -7990,6 +8037,8 @@ type UsageReportView struct {
 	ByModel     []*UsageModelRowView   `thrift:"by_model,5,default,list<UsageModelRowView>" form:"by_model" json:"by_model" query:"by_model"`
 	// 批次一百五十八团队段
 	ByTeam []*UsageTeamRowView `thrift:"by_team,6,default,list<UsageTeamRowView>" form:"by_team" json:"by_team" query:"by_team"`
+	// M5-A：窗口未配价调用总数
+	UnpricedCalls int64 `thrift:"unpriced_calls,7" form:"unpriced_calls" json:"unpriced_calls" query:"unpriced_calls"`
 }
 
 func NewUsageReportView() *UsageReportView {
@@ -8023,6 +8072,10 @@ func (p *UsageReportView) GetByTeam() (v []*UsageTeamRowView) {
 	return p.ByTeam
 }
 
+func (p *UsageReportView) GetUnpricedCalls() (v int64) {
+	return p.UnpricedCalls
+}
+
 var fieldIDToName_UsageReportView = map[int16]string{
 	1: "days",
 	2: "generated_at",
@@ -8030,6 +8083,7 @@ var fieldIDToName_UsageReportView = map[int16]string{
 	4: "by_creator",
 	5: "by_model",
 	6: "by_team",
+	7: "unpriced_calls",
 }
 
 func (p *UsageReportView) Read(iprot thrift.TProtocol) (err error) {
@@ -8094,6 +8148,14 @@ func (p *UsageReportView) Read(iprot thrift.TProtocol) (err error) {
 		case 6:
 			if fieldTypeId == thrift.LIST {
 				if err = p.ReadField6(iprot); err != nil {
+					goto ReadFieldError
+				}
+			} else if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		case 7:
+			if fieldTypeId == thrift.I64 {
+				if err = p.ReadField7(iprot); err != nil {
 					goto ReadFieldError
 				}
 			} else if err = iprot.Skip(fieldTypeId); err != nil {
@@ -8242,6 +8304,17 @@ func (p *UsageReportView) ReadField6(iprot thrift.TProtocol) error {
 	p.ByTeam = _field
 	return nil
 }
+func (p *UsageReportView) ReadField7(iprot thrift.TProtocol) error {
+
+	var _field int64
+	if v, err := iprot.ReadI64(); err != nil {
+		return err
+	} else {
+		_field = v
+	}
+	p.UnpricedCalls = _field
+	return nil
+}
 
 func (p *UsageReportView) Write(oprot thrift.TProtocol) (err error) {
 	var fieldId int16
@@ -8271,6 +8344,10 @@ func (p *UsageReportView) Write(oprot thrift.TProtocol) (err error) {
 		}
 		if err = p.writeField6(oprot); err != nil {
 			fieldId = 6
+			goto WriteFieldError
+		}
+		if err = p.writeField7(oprot); err != nil {
+			fieldId = 7
 			goto WriteFieldError
 		}
 	}
@@ -8423,6 +8500,23 @@ WriteFieldBeginError:
 	return thrift.PrependError(fmt.Sprintf("%T write field 6 begin error: ", p), err)
 WriteFieldEndError:
 	return thrift.PrependError(fmt.Sprintf("%T write field 6 end error: ", p), err)
+}
+
+func (p *UsageReportView) writeField7(oprot thrift.TProtocol) (err error) {
+	if err = oprot.WriteFieldBegin("unpriced_calls", thrift.I64, 7); err != nil {
+		goto WriteFieldBeginError
+	}
+	if err := oprot.WriteI64(p.UnpricedCalls); err != nil {
+		return err
+	}
+	if err = oprot.WriteFieldEnd(); err != nil {
+		goto WriteFieldEndError
+	}
+	return nil
+WriteFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 7 begin error: ", p), err)
+WriteFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 7 end error: ", p), err)
 }
 
 func (p *UsageReportView) String() string {

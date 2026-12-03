@@ -396,6 +396,9 @@ type UsageModelRow struct {
 	PromptTokens     int64   `json:"prompt_tokens"`
 	CompletionTokens int64   `json:"completion_tokens"`
 	CostUSD          float64 `json:"cost_usd"`
+	// UnpricedCalls 未配价调用数（M5-A，llm_usage payload cost_unpriced=true）：与
+	// 「显式配 0 单价的免费模型」严格区分——未配价模型的 CostUSD 缺失不代表免费。
+	UnpricedCalls int64 `json:"unpriced_calls"`
 }
 
 // UsageReport 管理报表（daily 全量、creator/team/model 各 top 10）。
@@ -406,6 +409,8 @@ type UsageReport struct {
 	ByCreator   []UsageCreatorRow `json:"by_creator"`
 	ByTeam      []UsageTeamRow    `json:"by_team"`
 	ByModel     []UsageModelRow   `json:"by_model"`
+	// UnpricedCalls 窗口内未配价调用总数（M5-A 口径：账目缺口必须显形，不伪造 $0）。
+	UnpricedCalls int64 `json:"unpriced_calls"`
 }
 
 // UsageReport 聚合时间窗内的会话用量（按日/按 creator/按团队，源 bq_session 聚合列）与
@@ -544,6 +549,7 @@ func (s *OverviewSvc) UsageReport(ctx context.Context, days int, teamSlug string
 			CompletionTokens int64   `json:"completion_tokens"`
 			DurationMS       int64   `json:"duration_ms"`
 			CostUSD          float64 `json:"cost_usd"`
+			CostUnpriced     bool    `json:"cost_unpriced"`
 		}
 		if json.Unmarshal(ev.Payload, &p) != nil || p.Model == "" {
 			continue
@@ -557,6 +563,10 @@ func (s *OverviewSvc) UsageReport(ctx context.Context, days int, teamSlug string
 		m.PromptTokens += p.PromptTokens
 		m.CompletionTokens += p.CompletionTokens
 		m.CostUSD += p.CostUSD
+		if p.CostUnpriced {
+			m.UnpricedCalls++
+			rep.UnpricedCalls++
+		}
 		if p.DurationMS > 0 {
 			m.AvgMS += p.DurationMS
 			durSamples[p.Model]++

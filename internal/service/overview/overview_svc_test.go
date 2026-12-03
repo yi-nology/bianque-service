@@ -443,6 +443,10 @@ func TestUsageReportTeamsDurationAndModel(t *testing.T) {
 			Payload:   []byte(`{"model":"gpt-x","prompt_tokens":1,"completion_tokens":1,"duration_ms":` + fmtInt(ms) + `,"cost_usd":0.15}`),
 			CreatedAt: now}).Error)
 	}
+	// M5-A：未配价调用必须显形（cost_unpriced=true），不得与「免费模型（显式 0 单价）」混淆。
+	must(db.Create(&model.Event{SessionID: "ur-a1", Type: "llm_usage", Level: "info",
+		Payload:   []byte(`{"model":"mystery-model","prompt_tokens":2,"completion_tokens":2,"duration_ms":0,"cost_unpriced":true}`),
+		CreatedAt: now}).Error)
 
 	rep, err := ov.UsageReport(ctx, 7, "")
 	if err != nil {
@@ -473,8 +477,23 @@ func TestUsageReportTeamsDurationAndModel(t *testing.T) {
 	if lastDay.Sessions != 4 || lastDay.Failed != 1 || lastDay.DurationMin < 40 { // 30+10+5，个人 1min 不计？计（终态成功）→ ≥40 断言取下界
 		t.Fatalf("按日扩展列不符: %+v", lastDay)
 	}
-	if len(rep.ByModel) != 1 || rep.ByModel[0].Model != "gpt-x" || rep.ByModel[0].AvgMS != 200 || rep.ByModel[0].CostUSD < 0.29 {
-		t.Fatalf("模型段扩展列不符: %+v", rep.ByModel)
+	if len(rep.ByModel) != 2 {
+		t.Fatalf("模型段行数=%d want 2（gpt-x + 未配价 mystery）: %+v", len(rep.ByModel), rep.ByModel)
+	}
+	var gpt, mystery *UsageModelRow
+	for i := range rep.ByModel {
+		switch rep.ByModel[i].Model {
+		case "gpt-x":
+			gpt = &rep.ByModel[i]
+		case "mystery-model":
+			mystery = &rep.ByModel[i]
+		}
+	}
+	if gpt == nil || gpt.AvgMS != 200 || gpt.CostUSD < 0.29 || gpt.UnpricedCalls != 0 {
+		t.Fatalf("已计价模型行不符: %+v", gpt)
+	}
+	if rep.UnpricedCalls != 1 || mystery == nil || mystery.UnpricedCalls != 1 || mystery.CostUSD != 0 {
+		t.Fatalf("未配价口径不符（total=%d row=%+v）——缺口必须显形且不得伪造 $0", rep.UnpricedCalls, mystery)
 	}
 }
 

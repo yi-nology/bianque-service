@@ -212,6 +212,7 @@ struct UsageModelRowView {
     4: i64 completion_tokens       (api.json="completion_tokens")
     5: i64 avg_ms                  (api.json="avg_ms")    // 平均调用耗时（duration_ms 均值，批次一百五十八）
     6: double cost_usd             (api.json="cost_usd")  // 批次一百五十八
+    7: i64 unpriced_calls          (api.json="unpriced_calls") // M5-A：未配价调用数（≠免费模型）
 }
 
 struct UsageReportView {
@@ -221,6 +222,7 @@ struct UsageReportView {
     4: list<UsageCreatorRowView> by_creator (api.json="by_creator")
     5: list<UsageModelRowView> by_model     (api.json="by_model")
     6: list<UsageTeamRowView> by_team       (api.json="by_team")  // 批次一百五十八团队段
+    7: i64 unpriced_calls                   (api.json="unpriced_calls") // M5-A：窗口未配价调用总数
 }
 
 struct GetUsageReportReq {

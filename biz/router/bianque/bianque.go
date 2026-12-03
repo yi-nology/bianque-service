@@ -129,8 +129,9 @@ func Register(r *server.Hertz) {
 			// 契约门禁 TestHandWrittenRoutesRegistered 红（批421/610/644/648/681 五次 + 批681 合并期
 			// 并行会话再跑 idl-gen 第六次实弹：跑 idl-gen 即被删；批701/702 又两度复发；批B1 第七次
 			// 复发；批B4 第八次复发；批B5 验闸实弹第九次复发（闸当场抓红）；批F1 第十次；
-			// M3-A 第十一次；M3-C3 第十二次；M4-B 第十三次（每轮闸均当场抓红）——三保险持续生效：
-			// ①本标准标记行 ②Makefile idl-gen 末尾契约测试闸 ③DONE_CHECKLIST §2.9 步骤）。
+			// M3-A 第十一次；M3-C3 第十二次；M4-B 第十三次；M5-A 第十四次（每轮闸均当场抓红）
+			// ——三保险持续生效：①本标准标记行 ②Makefile idl-gen 末尾契约测试闸
+			// ③DONE_CHECKLIST §2.9 步骤）。
 			_overview.GET("/activity", append(_getoverviewactivityMw(), bianque.GetOverviewActivity)...)
 			_v1.POST("/packs", append(_createpackMw(), bianque.CreatePack)...)
 			_v1.GET("/plugins", append(_listpluginsMw(), bianque.ListPlugins)...)

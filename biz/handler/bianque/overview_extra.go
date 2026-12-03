@@ -112,20 +112,22 @@ type usageModelRowResp struct {
 	PromptTokens     int64   `json:"prompt_tokens"`
 	CompletionTokens int64   `json:"completion_tokens"`
 	CostUsd          float64 `json:"cost_usd"`
+	UnpricedCalls    int64   `json:"unpriced_calls"` // M5-A：未配价调用数（≠免费）
 }
 
 type usageReportResp struct {
-	Days        int                   `json:"days"`
-	GeneratedAt string                `json:"generated_at"`
-	Daily       []usageDailyRowResp   `json:"daily"`
-	ByCreator   []usageCreatorRowResp `json:"by_creator"`
-	ByTeam      []usageTeamRowResp    `json:"by_team"`
-	ByModel     []usageModelRowResp   `json:"by_model"`
+	Days          int                   `json:"days"`
+	GeneratedAt   string                `json:"generated_at"`
+	Daily         []usageDailyRowResp   `json:"daily"`
+	ByCreator     []usageCreatorRowResp `json:"by_creator"`
+	ByTeam        []usageTeamRowResp    `json:"by_team"`
+	ByModel       []usageModelRowResp   `json:"by_model"`
+	UnpricedCalls int64                 `json:"unpriced_calls"` // M5-A：窗口未配价调用总数
 }
 
 func usageReportRespOf(rep *service.UsageReport) *usageReportResp {
 	out := &usageReportResp{
-		Days: rep.Days, GeneratedAt: rep.GeneratedAt,
+		Days: rep.Days, GeneratedAt: rep.GeneratedAt, UnpricedCalls: rep.UnpricedCalls,
 		Daily:     make([]usageDailyRowResp, 0, len(rep.Daily)),
 		ByCreator: make([]usageCreatorRowResp, 0, len(rep.ByCreator)),
 		ByTeam:    make([]usageTeamRowResp, 0, len(rep.ByTeam)),
@@ -153,6 +155,7 @@ func usageReportRespOf(rep *service.UsageReport) *usageReportResp {
 		out.ByModel = append(out.ByModel, usageModelRowResp{
 			Model: m.Model, Calls: m.Calls, AvgMs: m.AvgMS,
 			PromptTokens: m.PromptTokens, CompletionTokens: m.CompletionTokens, CostUsd: m.CostUSD,
+			UnpricedCalls: m.UnpricedCalls,
 		})
 	}
 	return out

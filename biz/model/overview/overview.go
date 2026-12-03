@@ -9949,6 +9949,193 @@ func (p *EfficiencyBucketView) String() string {
 
 }
 
+// 档位计数（M5 收口 issue #5「档位使用分布」）：value 原值，空串归一为 default。
+type ModeCountView struct {
+	Value    string `thrift:"value,1" form:"value" json:"value" query:"value"`
+	Sessions int64  `thrift:"sessions,2" form:"sessions" json:"sessions" query:"sessions"`
+}
+
+func NewModeCountView() *ModeCountView {
+	return &ModeCountView{}
+}
+
+func (p *ModeCountView) InitDefault() {
+}
+
+func (p *ModeCountView) GetValue() (v string) {
+	return p.Value
+}
+
+func (p *ModeCountView) GetSessions() (v int64) {
+	return p.Sessions
+}
+
+var fieldIDToName_ModeCountView = map[int16]string{
+	1: "value",
+	2: "sessions",
+}
+
+func (p *ModeCountView) Read(iprot thrift.TProtocol) (err error) {
+
+	var fieldTypeId thrift.TType
+	var fieldId int16
+
+	if _, err = iprot.ReadStructBegin(); err != nil {
+		goto ReadStructBeginError
+	}
+
+	for {
+		_, fieldTypeId, fieldId, err = iprot.ReadFieldBegin()
+		if err != nil {
+			goto ReadFieldBeginError
+		}
+		if fieldTypeId == thrift.STOP {
+			break
+		}
+
+		switch fieldId {
+		case 1:
+			if fieldTypeId == thrift.STRING {
+				if err = p.ReadField1(iprot); err != nil {
+					goto ReadFieldError
+				}
+			} else if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		case 2:
+			if fieldTypeId == thrift.I64 {
+				if err = p.ReadField2(iprot); err != nil {
+					goto ReadFieldError
+				}
+			} else if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		default:
+			if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		}
+		if err = iprot.ReadFieldEnd(); err != nil {
+			goto ReadFieldEndError
+		}
+	}
+	if err = iprot.ReadStructEnd(); err != nil {
+		goto ReadStructEndError
+	}
+
+	return nil
+ReadStructBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T read struct begin error: ", p), err)
+ReadFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T read field %d begin error: ", p, fieldId), err)
+ReadFieldError:
+	return thrift.PrependError(fmt.Sprintf("%T read field %d '%s' error: ", p, fieldId, fieldIDToName_ModeCountView[fieldId]), err)
+SkipFieldError:
+	return thrift.PrependError(fmt.Sprintf("%T field %d skip type %d error: ", p, fieldId, fieldTypeId), err)
+
+ReadFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T read field end error", p), err)
+ReadStructEndError:
+	return thrift.PrependError(fmt.Sprintf("%T read struct end error: ", p), err)
+}
+
+func (p *ModeCountView) ReadField1(iprot thrift.TProtocol) error {
+
+	var _field string
+	if v, err := iprot.ReadString(); err != nil {
+		return err
+	} else {
+		_field = v
+	}
+	p.Value = _field
+	return nil
+}
+func (p *ModeCountView) ReadField2(iprot thrift.TProtocol) error {
+
+	var _field int64
+	if v, err := iprot.ReadI64(); err != nil {
+		return err
+	} else {
+		_field = v
+	}
+	p.Sessions = _field
+	return nil
+}
+
+func (p *ModeCountView) Write(oprot thrift.TProtocol) (err error) {
+	var fieldId int16
+	if err = oprot.WriteStructBegin("ModeCountView"); err != nil {
+		goto WriteStructBeginError
+	}
+	if p != nil {
+		if err = p.writeField1(oprot); err != nil {
+			fieldId = 1
+			goto WriteFieldError
+		}
+		if err = p.writeField2(oprot); err != nil {
+			fieldId = 2
+			goto WriteFieldError
+		}
+	}
+	if err = oprot.WriteFieldStop(); err != nil {
+		goto WriteFieldStopError
+	}
+	if err = oprot.WriteStructEnd(); err != nil {
+		goto WriteStructEndError
+	}
+	return nil
+WriteStructBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write struct begin error: ", p), err)
+WriteFieldError:
+	return thrift.PrependError(fmt.Sprintf("%T write field %d error: ", p, fieldId), err)
+WriteFieldStopError:
+	return thrift.PrependError(fmt.Sprintf("%T write field stop error: ", p), err)
+WriteStructEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write struct end error: ", p), err)
+}
+
+func (p *ModeCountView) writeField1(oprot thrift.TProtocol) (err error) {
+	if err = oprot.WriteFieldBegin("value", thrift.STRING, 1); err != nil {
+		goto WriteFieldBeginError
+	}
+	if err := oprot.WriteString(p.Value); err != nil {
+		return err
+	}
+	if err = oprot.WriteFieldEnd(); err != nil {
+		goto WriteFieldEndError
+	}
+	return nil
+WriteFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 1 begin error: ", p), err)
+WriteFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 1 end error: ", p), err)
+}
+
+func (p *ModeCountView) writeField2(oprot thrift.TProtocol) (err error) {
+	if err = oprot.WriteFieldBegin("sessions", thrift.I64, 2); err != nil {
+		goto WriteFieldBeginError
+	}
+	if err := oprot.WriteI64(p.Sessions); err != nil {
+		return err
+	}
+	if err = oprot.WriteFieldEnd(); err != nil {
+		goto WriteFieldEndError
+	}
+	return nil
+WriteFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 2 begin error: ", p), err)
+WriteFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 2 end error: ", p), err)
+}
+
+func (p *ModeCountView) String() string {
+	if p == nil {
+		return "<nil>"
+	}
+	return fmt.Sprintf("ModeCountView(%+v)", *p)
+
+}
+
 type EfficiencyReportView struct {
 	Days int32 `thrift:"days,1" form:"days" json:"days" query:"days"`
 	// day|week|month
@@ -9956,6 +10143,10 @@ type EfficiencyReportView struct {
 	GeneratedAt string                  `thrift:"generated_at,3" form:"generated_at" json:"generated_at" query:"generated_at"`
 	Buckets     []*EfficiencyBucketView `thrift:"buckets,4,default,list<EfficiencyBucketView>" form:"buckets" json:"buckets" query:"buckets"`
 	Totals      *EfficiencyBucketView   `thrift:"totals,5" form:"totals" json:"totals" query:"totals"`
+	// 三套正交档位分布（窗口全量；计数降序）。只回答「用了多少」，不作收敛依据。
+	ConvModes     []*ModeCountView `thrift:"conv_modes,6,optional,list<ModeCountView>" form:"conv_modes" json:"conv_modes,omitempty" query:"conv_modes"`
+	PolicyModes   []*ModeCountView `thrift:"policy_modes,7,optional,list<ModeCountView>" form:"policy_modes" json:"policy_modes,omitempty" query:"policy_modes"`
+	ThinkingModes []*ModeCountView `thrift:"thinking_modes,8,optional,list<ModeCountView>" form:"thinking_modes" json:"thinking_modes,omitempty" query:"thinking_modes"`
 }
 
 func NewEfficiencyReportView() *EfficiencyReportView {
@@ -9990,16 +10181,58 @@ func (p *EfficiencyReportView) GetTotals() (v *EfficiencyBucketView) {
 	return p.Totals
 }
 
+var EfficiencyReportView_ConvModes_DEFAULT []*ModeCountView
+
+func (p *EfficiencyReportView) GetConvModes() (v []*ModeCountView) {
+	if !p.IsSetConvModes() {
+		return EfficiencyReportView_ConvModes_DEFAULT
+	}
+	return p.ConvModes
+}
+
+var EfficiencyReportView_PolicyModes_DEFAULT []*ModeCountView
+
+func (p *EfficiencyReportView) GetPolicyModes() (v []*ModeCountView) {
+	if !p.IsSetPolicyModes() {
+		return EfficiencyReportView_PolicyModes_DEFAULT
+	}
+	return p.PolicyModes
+}
+
+var EfficiencyReportView_ThinkingModes_DEFAULT []*ModeCountView
+
+func (p *EfficiencyReportView) GetThinkingModes() (v []*ModeCountView) {
+	if !p.IsSetThinkingModes() {
+		return EfficiencyReportView_ThinkingModes_DEFAULT
+	}
+	return p.ThinkingModes
+}
+
 var fieldIDToName_EfficiencyReportView = map[int16]string{
 	1: "days",
 	2: "bucket_unit",
 	3: "generated_at",
 	4: "buckets",
 	5: "totals",
+	6: "conv_modes",
+	7: "policy_modes",
+	8: "thinking_modes",
 }
 
 func (p *EfficiencyReportView) IsSetTotals() bool {
 	return p.Totals != nil
+}
+
+func (p *EfficiencyReportView) IsSetConvModes() bool {
+	return p.ConvModes != nil
+}
+
+func (p *EfficiencyReportView) IsSetPolicyModes() bool {
+	return p.PolicyModes != nil
+}
+
+func (p *EfficiencyReportView) IsSetThinkingModes() bool {
+	return p.ThinkingModes != nil
 }
 
 func (p *EfficiencyReportView) Read(iprot thrift.TProtocol) (err error) {
@@ -10056,6 +10289,30 @@ func (p *EfficiencyReportView) Read(iprot thrift.TProtocol) (err error) {
 		case 5:
 			if fieldTypeId == thrift.STRUCT {
 				if err = p.ReadField5(iprot); err != nil {
+					goto ReadFieldError
+				}
+			} else if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		case 6:
+			if fieldTypeId == thrift.LIST {
+				if err = p.ReadField6(iprot); err != nil {
+					goto ReadFieldError
+				}
+			} else if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		case 7:
+			if fieldTypeId == thrift.LIST {
+				if err = p.ReadField7(iprot); err != nil {
+					goto ReadFieldError
+				}
+			} else if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		case 8:
+			if fieldTypeId == thrift.LIST {
+				if err = p.ReadField8(iprot); err != nil {
 					goto ReadFieldError
 				}
 			} else if err = iprot.Skip(fieldTypeId); err != nil {
@@ -10154,6 +10411,75 @@ func (p *EfficiencyReportView) ReadField5(iprot thrift.TProtocol) error {
 	p.Totals = _field
 	return nil
 }
+func (p *EfficiencyReportView) ReadField6(iprot thrift.TProtocol) error {
+	_, size, err := iprot.ReadListBegin()
+	if err != nil {
+		return err
+	}
+	_field := make([]*ModeCountView, 0, size)
+	values := make([]ModeCountView, size)
+	for i := 0; i < size; i++ {
+		_elem := &values[i]
+		_elem.InitDefault()
+
+		if err := _elem.Read(iprot); err != nil {
+			return err
+		}
+
+		_field = append(_field, _elem)
+	}
+	if err := iprot.ReadListEnd(); err != nil {
+		return err
+	}
+	p.ConvModes = _field
+	return nil
+}
+func (p *EfficiencyReportView) ReadField7(iprot thrift.TProtocol) error {
+	_, size, err := iprot.ReadListBegin()
+	if err != nil {
+		return err
+	}
+	_field := make([]*ModeCountView, 0, size)
+	values := make([]ModeCountView, size)
+	for i := 0; i < size; i++ {
+		_elem := &values[i]
+		_elem.InitDefault()
+
+		if err := _elem.Read(iprot); err != nil {
+			return err
+		}
+
+		_field = append(_field, _elem)
+	}
+	if err := iprot.ReadListEnd(); err != nil {
+		return err
+	}
+	p.PolicyModes = _field
+	return nil
+}
+func (p *EfficiencyReportView) ReadField8(iprot thrift.TProtocol) error {
+	_, size, err := iprot.ReadListBegin()
+	if err != nil {
+		return err
+	}
+	_field := make([]*ModeCountView, 0, size)
+	values := make([]ModeCountView, size)
+	for i := 0; i < size; i++ {
+		_elem := &values[i]
+		_elem.InitDefault()
+
+		if err := _elem.Read(iprot); err != nil {
+			return err
+		}
+
+		_field = append(_field, _elem)
+	}
+	if err := iprot.ReadListEnd(); err != nil {
+		return err
+	}
+	p.ThinkingModes = _field
+	return nil
+}
 
 func (p *EfficiencyReportView) Write(oprot thrift.TProtocol) (err error) {
 	var fieldId int16
@@ -10179,6 +10505,18 @@ func (p *EfficiencyReportView) Write(oprot thrift.TProtocol) (err error) {
 		}
 		if err = p.writeField5(oprot); err != nil {
 			fieldId = 5
+			goto WriteFieldError
+		}
+		if err = p.writeField6(oprot); err != nil {
+			fieldId = 6
+			goto WriteFieldError
+		}
+		if err = p.writeField7(oprot); err != nil {
+			fieldId = 7
+			goto WriteFieldError
+		}
+		if err = p.writeField8(oprot); err != nil {
+			fieldId = 8
 			goto WriteFieldError
 		}
 	}
@@ -10290,6 +10628,87 @@ WriteFieldBeginError:
 	return thrift.PrependError(fmt.Sprintf("%T write field 5 begin error: ", p), err)
 WriteFieldEndError:
 	return thrift.PrependError(fmt.Sprintf("%T write field 5 end error: ", p), err)
+}
+
+func (p *EfficiencyReportView) writeField6(oprot thrift.TProtocol) (err error) {
+	if p.IsSetConvModes() {
+		if err = oprot.WriteFieldBegin("conv_modes", thrift.LIST, 6); err != nil {
+			goto WriteFieldBeginError
+		}
+		if err := oprot.WriteListBegin(thrift.STRUCT, len(p.ConvModes)); err != nil {
+			return err
+		}
+		for _, v := range p.ConvModes {
+			if err := v.Write(oprot); err != nil {
+				return err
+			}
+		}
+		if err := oprot.WriteListEnd(); err != nil {
+			return err
+		}
+		if err = oprot.WriteFieldEnd(); err != nil {
+			goto WriteFieldEndError
+		}
+	}
+	return nil
+WriteFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 6 begin error: ", p), err)
+WriteFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 6 end error: ", p), err)
+}
+
+func (p *EfficiencyReportView) writeField7(oprot thrift.TProtocol) (err error) {
+	if p.IsSetPolicyModes() {
+		if err = oprot.WriteFieldBegin("policy_modes", thrift.LIST, 7); err != nil {
+			goto WriteFieldBeginError
+		}
+		if err := oprot.WriteListBegin(thrift.STRUCT, len(p.PolicyModes)); err != nil {
+			return err
+		}
+		for _, v := range p.PolicyModes {
+			if err := v.Write(oprot); err != nil {
+				return err
+			}
+		}
+		if err := oprot.WriteListEnd(); err != nil {
+			return err
+		}
+		if err = oprot.WriteFieldEnd(); err != nil {
+			goto WriteFieldEndError
+		}
+	}
+	return nil
+WriteFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 7 begin error: ", p), err)
+WriteFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 7 end error: ", p), err)
+}
+
+func (p *EfficiencyReportView) writeField8(oprot thrift.TProtocol) (err error) {
+	if p.IsSetThinkingModes() {
+		if err = oprot.WriteFieldBegin("thinking_modes", thrift.LIST, 8); err != nil {
+			goto WriteFieldBeginError
+		}
+		if err := oprot.WriteListBegin(thrift.STRUCT, len(p.ThinkingModes)); err != nil {
+			return err
+		}
+		for _, v := range p.ThinkingModes {
+			if err := v.Write(oprot); err != nil {
+				return err
+			}
+		}
+		if err := oprot.WriteListEnd(); err != nil {
+			return err
+		}
+		if err = oprot.WriteFieldEnd(); err != nil {
+			goto WriteFieldEndError
+		}
+	}
+	return nil
+WriteFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 8 begin error: ", p), err)
+WriteFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 8 end error: ", p), err)
 }
 
 func (p *EfficiencyReportView) String() string {

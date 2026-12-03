@@ -7708,6 +7708,15 @@ func efficiencyBucketWire(b service.EfficiencyBucket) *overview.EfficiencyBucket
 	}
 }
 
+// modeCountWires 档位分布 → wire（M5 收口 issue #5；空切片保持非 nil ⇒ JSON 出 []）。
+func modeCountWires(list []service.ModeCount) []*overview.ModeCountView {
+	out := make([]*overview.ModeCountView, 0, len(list))
+	for _, m := range list {
+		out = append(out, &overview.ModeCountView{Value: m.Value, Sessions: int64(m.Sessions)})
+	}
+	return out
+}
+
 // GetEfficiencyReport 效能报表（M5-B1）：成功率/运行数/人工决策/Token 按日·周·月分桶。
 // @router /api/v1/overview/efficiency [GET]
 func GetEfficiencyReport(ctx context.Context, c *app.RequestContext) {
@@ -7732,8 +7741,11 @@ func GetEfficiencyReport(ctx context.Context, c *app.RequestContext) {
 	}
 	out := &overview.EfficiencyReportView{
 		Days: int32(rep.Days), BucketUnit: rep.BucketUnit, GeneratedAt: rep.GeneratedAt,
-		Buckets: make([]*overview.EfficiencyBucketView, 0, len(rep.Buckets)),
-		Totals:  efficiencyBucketWire(rep.Totals),
+		Buckets:       make([]*overview.EfficiencyBucketView, 0, len(rep.Buckets)),
+		Totals:        efficiencyBucketWire(rep.Totals),
+		ConvModes:     modeCountWires(rep.ConvModes),
+		PolicyModes:   modeCountWires(rep.PolicyModes),
+		ThinkingModes: modeCountWires(rep.Thinking),
 	}
 	for _, b := range rep.Buckets {
 		out.Buckets = append(out.Buckets, efficiencyBucketWire(b))

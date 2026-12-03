@@ -6,6 +6,9 @@
 //   - **耗时只采终态顶层 run**：仅 succeeded/failed 会话计入时长与均值；running/waiting
 //     不计（半程耗时会把均值系统性拉低）；
 //   - **人工决策** = bq_approval decided_by 非空且非 system_policy（系统代批不算人工）；
+//   - **档位分布**（M5 收口 issue #5「档位使用分布」评估项）：conv_mode/policy_mode/
+//     thinking 三套**正交**档位各自计数，空串=缺省档（展示层标 default，不臆造映射）——
+//     这不是收敛判据，只是把「各档实际用了多少」变成可回答的数据；
 //   - Token/Cost = 会话聚合列（bq_session prompt+completion / cost_usd）。
 package overview
 
@@ -35,6 +38,12 @@ type EfficiencyBucket struct {
 	AvgDurationMin  int64   `json:"avg_duration_min"` // 仅终态会话
 }
 
+// ModeCount 单档位计数（value=档位原值，空串归一为 default）。
+type ModeCount struct {
+	Value    string `json:"value"`
+	Sessions int    `json:"sessions"`
+}
+
 // EfficiencyReport 效能报表（buckets 升序；totals 与分桶同口径）。
 type EfficiencyReport struct {
 	Days        int                `json:"days"`
@@ -42,6 +51,34 @@ type EfficiencyReport struct {
 	GeneratedAt string             `json:"generated_at"`
 	Buckets     []EfficiencyBucket `json:"buckets"`
 	Totals      EfficiencyBucket   `json:"totals"`
+	// 档位分布（窗口全量会话，不随分桶；按计数降序）。三套档位语义正交，
+	// 各自一张分布表（issue #5 评估项）。
+	ConvModes   []ModeCount `json:"conv_modes"`
+	PolicyModes []ModeCount `json:"policy_modes"`
+	Thinking    []ModeCount `json:"thinking_modes"`
+}
+
+// modeKey 档位原值归一：空串=缺省档（展示层译「default」，不臆造 auto/confirm 映射）。
+func modeKey(v string) string {
+	if v == "" {
+		return "default"
+	}
+	return v
+}
+
+// modeCounts 计数表 → 降序切片（同数按 value 字典序，输出稳定可断言）。
+func modeCounts(m map[string]int) []ModeCount {
+	out := make([]ModeCount, 0, len(m))
+	for v, n := range m {
+		out = append(out, ModeCount{Value: v, Sessions: n})
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Sessions != out[j].Sessions {
+			return out[i].Sessions > out[j].Sessions
+		}
+		return out[i].Value < out[j].Value
+	})
+	return out
 }
 
 // EfficiencyBucketOf 时间 → 分桶键（单源；day/week/month）。
@@ -88,8 +125,9 @@ func (s *OverviewSvc) EfficiencyReport(ctx context.Context, days int, unit strin
 		return nil, err
 	}
 	rep := &EfficiencyReport{Days: days, BucketUnit: unit, GeneratedAt: time.Now().Format(time.RFC3339),
-		Buckets: []EfficiencyBucket{}}
+		Buckets: []EfficiencyBucket{}, ConvModes: []ModeCount{}, PolicyModes: []ModeCount{}, Thinking: []ModeCount{}}
 	agg := map[string]*EfficiencyBucket{}
+	convM, policyM, thinkingM := map[string]int{}, map[string]int{}, map[string]int{}
 	bucket := func(t time.Time) *EfficiencyBucket {
 		key := EfficiencyBucketOf(t, unit)
 		b := agg[key]
@@ -105,6 +143,9 @@ func (s *OverviewSvc) EfficiencyReport(ctx context.Context, days int, unit strin
 	for _, r := range sessions {
 		b := bucket(r.CreatedAt)
 		b.Sessions++
+		convM[modeKey(r.ConvMode)]++
+		policyM[modeKey(r.PolicyMode)]++
+		thinkingM[modeKey(r.Thinking)]++
 		switch r.Status {
 		case model.SessionSucceeded:
 			b.Succeeded++
@@ -156,5 +197,8 @@ func (s *OverviewSvc) EfficiencyReport(ctx context.Context, days int, unit strin
 	}
 	sort.Slice(rep.Buckets, func(i, j int) bool { return rep.Buckets[i].Bucket < rep.Buckets[j].Bucket })
 	rep.Totals = *total
+	rep.ConvModes = modeCounts(convM)
+	rep.PolicyModes = modeCounts(policyM)
+	rep.Thinking = modeCounts(thinkingM)
 	return rep, nil
 }

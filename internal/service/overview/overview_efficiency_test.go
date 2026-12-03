@@ -117,3 +117,54 @@ func containsW(s string) bool {
 	}
 	return false
 }
+
+// 档位分布（issue #5「档位使用分布」评估项）：三套正交档位独立计数；
+// 空串归一 default（不臆造 auto/confirm 映射）；计数降序、同数按字典序稳定。
+func TestEfficiencyModeDistribution(t *testing.T) {
+	ov, _, db := newOverviewFixture(t)
+	at := time.Now().Add(-time.Hour)
+	seed := func(id, conv, policy, thinking string) {
+		t.Helper()
+		if err := db.Create(&model.Session{
+			SessionID: id, CaseID: "c-" + id, Status: model.SessionSucceeded,
+			ConvMode: conv, PolicyMode: policy, Thinking: thinking,
+			CreatedAt: at, UpdatedAt: at.Add(time.Minute),
+		}).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	seed("m1", "auto", "confirm", "high")
+	seed("m2", "auto", "confirm", "")
+	seed("m3", "deep", "auto", "low")
+	seed("m4", "", "", "")
+
+	rep, err := ov.EfficiencyReport(context.Background(), 30, "day")
+	if err != nil {
+		t.Fatal(err)
+	}
+	counts := func(list []ModeCount) map[string]int {
+		m := map[string]int{}
+		for _, c := range list {
+			m[c.Value] = c.Sessions
+		}
+		return m
+	}
+	conv := counts(rep.ConvModes)
+	if conv["auto"] != 2 || conv["deep"] != 1 || conv["default"] != 1 {
+		t.Fatalf("conv 分布不符: %+v", rep.ConvModes)
+	}
+	if len(rep.ConvModes) == 0 || rep.ConvModes[0].Value != "auto" {
+		t.Fatalf("conv 应按计数降序（auto 2 居首）: %+v", rep.ConvModes)
+	}
+	policy := counts(rep.PolicyModes)
+	if policy["confirm"] != 2 || policy["auto"] != 1 || policy["default"] != 1 {
+		t.Fatalf("policy 分布不符: %+v", rep.PolicyModes)
+	}
+	thinking := counts(rep.Thinking)
+	if thinking["default"] != 2 || thinking["high"] != 1 || thinking["low"] != 1 {
+		t.Fatalf("thinking 分布不符: %+v", rep.Thinking)
+	}
+	if rep.Thinking[0].Value != "default" {
+		t.Fatalf("thinking 应按计数降序（default 2 居首）: %+v", rep.Thinking)
+	}
+}

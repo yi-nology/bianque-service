@@ -277,12 +277,22 @@ struct EfficiencyBucketView {
     10: i64 avg_duration_min    (api.json="avg_duration_min")
 }
 
+// 档位计数（M5 收口 issue #5「档位使用分布」）：value 原值，空串归一为 default。
+struct ModeCountView {
+    1: string value     (api.json="value")
+    2: i64 sessions     (api.json="sessions")
+}
+
 struct EfficiencyReportView {
     1: i32 days                          (api.json="days")
     2: string bucket_unit                (api.json="bucket_unit") // day|week|month
     3: string generated_at               (api.json="generated_at")
     4: list<EfficiencyBucketView> buckets (api.json="buckets")
     5: EfficiencyBucketView totals       (api.json="totals")
+    // 三套正交档位分布（窗口全量；计数降序）。只回答「用了多少」，不作收敛依据。
+    6: optional list<ModeCountView> conv_modes    (api.json="conv_modes")
+    7: optional list<ModeCountView> policy_modes  (api.json="policy_modes")
+    8: optional list<ModeCountView> thinking_modes (api.json="thinking_modes")
 }
 
 struct GetEfficiencyReportReq {

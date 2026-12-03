@@ -191,6 +191,7 @@ type OverviewSessions = overview.OverviewSessions
 type OverviewSvc = overview.OverviewSvc
 type EfficiencyBucket = overview.EfficiencyBucket
 type EfficiencyReport = overview.EfficiencyReport
+type ModeCount = overview.ModeCount
 type OverviewTrendPoint = overview.OverviewTrendPoint
 type OverviewUsage = overview.OverviewUsage
 type PluginAdminView = plugin.PluginAdminView

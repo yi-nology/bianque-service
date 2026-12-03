@@ -81,6 +81,7 @@ var registrations = []interface{ TableName() string }{
 	Requirement{},
 	Runner{},        // M3-A 执行机器登记面（bq_runner）
 	ChainRevision{}, // M4-A 链修订历史（bq_chain_revision）
+	RSITask{},       // M5-C1 RSI 改进任务（bq_rsi_task）
 	// 执行凭据一次性核销（M1d，bq_exec_nonce；机器作用域无 creator 列）
 	ExecNonce{},
 	// 记忆域

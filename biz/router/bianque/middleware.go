@@ -1622,3 +1622,33 @@ func _getefficiencyreportMw() []app.HandlerFunc {
 	// your code...
 	return nil
 }
+
+func _reviewMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _getknowledgereviewMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _approveknowledgereviewMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _rejectknowledgereviewMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _listknowledgereviewsMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _submitknowledgereviewMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}

@@ -291,6 +291,21 @@ service BianqueAPI {
     // 案例提升为手册（批次四百四十九 A3）：复制案例到 knowledge 根成手册（脚手架剥除由服务端做）
     knowledge.KnowledgeDocPromoteView PromoteKnowledgeDoc(1: knowledge.KnowledgeDocPromoteReq req) (api.post="/api/v1/knowledge/doc/promote")
 
+    // 知识审核流（M5-D）：提交候选（任意登录用户；同路径 pending/approved 幂等返回既有行）
+    knowledge.KnowledgeReviewView SubmitKnowledgeReview(1: knowledge.KnowledgeReviewSubmitReq req) (api.post="/api/v1/knowledge/reviews")
+
+    // 知识审核流列表（admin；status 空=全部，created_at 降序，limit 缺省 50/上限 200）
+    knowledge.KnowledgeReviewListView ListKnowledgeReviews(1: knowledge.KnowledgeReviewListReq req) (api.get="/api/v1/knowledge/reviews")
+
+    // 知识审核流详情（admin；含待写回全文——列表不载荷全文）
+    knowledge.KnowledgeReviewDetailView GetKnowledgeReview(1: knowledge.KnowledgeReviewQueryReq req) (api.get="/api/v1/knowledge/review")
+
+    // 批准（admin；写盘+索引+状态收敛；同名文件已存在=409）
+    knowledge.KnowledgeReviewView ApproveKnowledgeReview(1: knowledge.KnowledgeReviewDecisionReq req) (api.post="/api/v1/knowledge/review/approve")
+
+    // 驳回（admin；理由必填——驳回无因等于静默丢弃；不触碰知识目录）
+    knowledge.KnowledgeReviewView RejectKnowledgeReview(1: knowledge.KnowledgeReviewDecisionReq req) (api.post="/api/v1/knowledge/review/reject")
+
     // 审批决策（L4 需 confirm_phrase 两次）
     approval.DecideView Decide(1: approval.DecideReq req) (api.post="/api/v1/approvals/:approval_id/decide")
 

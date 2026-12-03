@@ -53,6 +53,7 @@ import (
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
 	"git.enjoye.top/enjoydream/bianque/internal/sandbox"
 	"git.enjoye.top/enjoydream/bianque/internal/service"
+	knowledgesvc "git.enjoye.top/enjoydream/bianque/internal/service/knowledge"
 	"git.enjoye.top/enjoydream/bianque/internal/service/mention"
 	"git.enjoye.top/enjoydream/bianque/internal/service/packknowledge"
 	"git.enjoye.top/enjoydream/bianque/internal/skills"
@@ -2227,6 +2228,18 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 	} else {
 		kbPlane.FlywheelCap = 5 // 与 background.go 飞轮闸缺省一致（单源挂账=拆常量共享）
 	}
+	// M5-D 知识审核流：审核页（handler）与飞轮分流（background）同一服务形态。
+	// 批准后的索引回调与 handler.indexKnowledgeDoc 同义：增量优先、无增量面回落全量。
+	reviewIndexOne := func(rel string) {
+		if kbIndexFilesFn != nil {
+			kbIndexFilesFn([]string{rel})
+			return
+		}
+		if kbRescanFn != nil {
+			kbRescanFn()
+		}
+	}
+	reviewSvc := knowledgesvc.NewReviewSvc(db, cfg.Knowledge.Dir, reviewIndexOne)
 	bianquehandlers.Init(bianquehandlers.Deps{
 		DB: db, Sessions: sessions, Approvals: approvals, Audit: auditSvc, Diag: diagSvc,
 		Hosts:   hostsSvc,
@@ -2241,7 +2254,7 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 		IM:            imSvc,
 		Credentials:   credSvc, Automations: autoSvc, Chains: chainsSvc,
 		Overview: overviewSvc,
-		Alerts:   alertSvc, Settings: settingsSvc, Users: users, Feedback: service.NewFeedbackSvc(db), KB: kb, KBDir: cfg.Knowledge.Dir, KBPlane: kbPlane, Bus: bus, Hub: hub, Log: log,
+		Alerts:   alertSvc, Settings: settingsSvc, Users: users, Feedback: service.NewFeedbackSvc(db), KB: kb, KBDir: cfg.Knowledge.Dir, KBPlane: kbPlane, KnowledgeReviews: reviewSvc, Bus: bus, Hub: hub, Log: log,
 		Files: attSvc, Webhooks: webhookSvc, Artifacts: artifactSvc, SpillDir: cfg.MCP.SpillDir,
 		Requirements: reqSvc,
 		Runners:      runnerSvc,

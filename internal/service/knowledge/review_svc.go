@@ -117,6 +117,11 @@ func (s *ReviewSvc) List(ctx context.Context, status string, limit int) ([]model
 	return out, nil
 }
 
+// Get 审核单详情（含全文；审核页展开候选时取）。
+func (s *ReviewSvc) Get(ctx context.Context, id uint64) (*model.KnowledgeReview, error) {
+	return s.get(ctx, id)
+}
+
 // Approve 批准：写盘 + 索引 + 状态收敛（条件更新 pending→approved，竞态 0 行=409）。
 func (s *ReviewSvc) Approve(ctx context.Context, id uint64, by, note string) (*model.KnowledgeReview, error) {
 	if s.dir == "" {

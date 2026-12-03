@@ -26,6 +26,7 @@ import (
 	"git.enjoye.top/enjoydream/bianque/internal/mcpclient"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
 	"git.enjoye.top/enjoydream/bianque/internal/service"
+	kbsvc "git.enjoye.top/enjoydream/bianque/internal/service/knowledge"
 	"github.com/yi-nology/goagent-kernel/eventbus"
 )
 
@@ -80,7 +81,10 @@ type Deps struct {
 	// KBPlane 知识文档管理面（批次二百三十四，行业对标 Dify/FastGPT 文档管理）：文档
 	// CRUD 的文件/向量双面操作缝。nil=旧形态（仅检索面），写端点 503 明示而非静默。
 	KBPlane *KBMeta
-	OAuth   *mcpclient.OAuthManager // MCP OAuth 授权单（批次五十六 C 回调完成；nil=无 OAuth server）
+	// KnowledgeReviews 知识审核流（M5-D）：候选提交/待审列表/批准写回/驳回。
+	// nil=审核面未装配（端点 503 明示）；飞轮分流与审核页共用同一 ReviewSvc 形态。
+	KnowledgeReviews *kbsvc.ReviewSvc
+	OAuth            *mcpclient.OAuthManager // MCP OAuth 授权单（批次五十六 C 回调完成；nil=无 OAuth server）
 	// Audit 管理操作审计面（批次二百六十六；nil=audit.enable=false，端点 403 明示）。
 	Audit *service.AuditSvc
 	// Diag 一键诊断包（批次二百七十五；nil=端点 403 明示）。

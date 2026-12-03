@@ -7734,3 +7734,155 @@ func GetEfficiencyReport(ctx context.Context, c *app.RequestContext) {
 	}
 	mw.SuccessResp(c, out)
 }
+
+// SubmitKnowledgeReview 提交知识候选（M5-D 审核流慢通道）：任意登录用户可提交
+// （审的是内容不是权限）；同路径 pending/approved 幂等返回既有行，目标文档已存在=409
+// （一期只收新文档，修订走直写通道）。分享只读访客不可提交。
+// @router /api/v1/knowledge/reviews [POST]
+func SubmitKnowledgeReview(ctx context.Context, c *app.RequestContext) {
+	if blockedShareReader(ctx, c) {
+		return
+	}
+	if !knowledgeReviewGuard(ctx, c) {
+		return
+	}
+	var req knowledge.KnowledgeReviewSubmitReq
+	if !bindReq(c, &req, "请求参数非法") {
+		return
+	}
+	row, _, err := deps.KnowledgeReviews.Submit(ctx, req.DocPath, req.Title, req.Content, operatorOf(c))
+	if err != nil {
+		failCoded(ctx, c, err)
+		return
+	}
+	mw.SuccessResp(c, knowledgeReviewWire(row))
+}
+
+// ListKnowledgeReviews 待审/历史清单（M5-D；admin 集中审核一期）：status 空=全部，
+// created_at 降序，limit 缺省 50/上限 200。列表不载荷全文（详情面取）。
+// @router /api/v1/knowledge/reviews [GET]
+func ListKnowledgeReviews(ctx context.Context, c *app.RequestContext) {
+	if !requireAdmin(ctx, c) {
+		return
+	}
+	if !knowledgeReviewGuard(ctx, c) {
+		return
+	}
+	var req knowledge.KnowledgeReviewListReq
+	if !bindReq(c, &req, "请求参数非法") {
+		return
+	}
+	rows, err := deps.KnowledgeReviews.List(ctx, req.Status, int(req.Limit))
+	if err != nil {
+		failCoded(ctx, c, err)
+		return
+	}
+	resp := knowledge.NewKnowledgeReviewListView()
+	resp.Items = make([]*knowledge.KnowledgeReviewView, 0, len(rows))
+	for i := range rows {
+		resp.Items = append(resp.Items, knowledgeReviewWire(&rows[i]))
+	}
+	resp.Total = int32(len(resp.Items))
+	mw.SuccessResp(c, resp)
+}
+
+// GetKnowledgeReview 审核单详情（M5-D；admin）：列表行 + 待写回全文。
+// @router /api/v1/knowledge/review [GET]
+func GetKnowledgeReview(ctx context.Context, c *app.RequestContext) {
+	if !requireAdmin(ctx, c) {
+		return
+	}
+	if !knowledgeReviewGuard(ctx, c) {
+		return
+	}
+	var req knowledge.KnowledgeReviewQueryReq
+	if !bindReq(c, &req, "请求参数非法") {
+		return
+	}
+	if req.ID <= 0 {
+		codedRespOfStatus(c, 400, "id 非法")
+		return
+	}
+	row, err := deps.KnowledgeReviews.Get(ctx, uint64(req.ID))
+	if err != nil {
+		failCoded(ctx, c, err)
+		return
+	}
+	resp := knowledge.NewKnowledgeReviewDetailView()
+	resp.Review = knowledgeReviewWire(row)
+	resp.Content = row.Content
+	mw.SuccessResp(c, resp)
+}
+
+// ApproveKnowledgeReview 批准（M5-D；admin）：写盘 + 索引 + 状态收敛（与
+// CreateKnowledgeDoc 同一「写盘 + index」通道）；同名文件已存在=409。
+// @router /api/v1/knowledge/review/approve [POST]
+func ApproveKnowledgeReview(ctx context.Context, c *app.RequestContext) {
+	if !requireAdmin(ctx, c) {
+		return
+	}
+	if !knowledgeReviewGuard(ctx, c) {
+		return
+	}
+	var req knowledge.KnowledgeReviewDecisionReq
+	if !bindReq(c, &req, "请求参数非法") {
+		return
+	}
+	if req.ID <= 0 {
+		codedRespOfStatus(c, 400, "id 非法")
+		return
+	}
+	row, err := deps.KnowledgeReviews.Approve(ctx, uint64(req.ID), operatorOf(c), req.Note)
+	if err != nil {
+		failCoded(ctx, c, err)
+		return
+	}
+	mw.SuccessResp(c, knowledgeReviewWire(row))
+}
+
+// RejectKnowledgeReview 驳回（M5-D；admin）：理由必填——驳回无因等于静默丢弃；
+// 只收敛状态与理由，不触碰知识目录。
+// @router /api/v1/knowledge/review/reject [POST]
+func RejectKnowledgeReview(ctx context.Context, c *app.RequestContext) {
+	if !requireAdmin(ctx, c) {
+		return
+	}
+	if !knowledgeReviewGuard(ctx, c) {
+		return
+	}
+	var req knowledge.KnowledgeReviewDecisionReq
+	if !bindReq(c, &req, "请求参数非法") {
+		return
+	}
+	if req.ID <= 0 {
+		codedRespOfStatus(c, 400, "id 非法")
+		return
+	}
+	row, err := deps.KnowledgeReviews.Reject(ctx, uint64(req.ID), operatorOf(c), req.Note)
+	if err != nil {
+		failCoded(ctx, c, err)
+		return
+	}
+	mw.SuccessResp(c, knowledgeReviewWire(row))
+}
+
+// knowledgeReviewGuard 审核面装配守卫：ReviewSvc/KBDir 缺省=503 明示（不静默 500）。
+func knowledgeReviewGuard(_ context.Context, c *app.RequestContext) bool {
+	if deps.KnowledgeReviews == nil || deps.KBDir == "" {
+		codedRespOfStatus(c, 503, "知识审核面未装配（knowledge.dir 未配置）")
+		return false
+	}
+	return true
+}
+
+// knowledgeReviewWire model → wire（时间戳统一 unix 秒，与知识文档列表同口径）。
+func knowledgeReviewWire(row *model.KnowledgeReview) *knowledge.KnowledgeReviewView {
+	if row == nil {
+		return knowledge.NewKnowledgeReviewView()
+	}
+	return &knowledge.KnowledgeReviewView{
+		ID: int64(row.ID), DocPath: row.DocPath, Title: row.Title, Status: row.Status,
+		SubmittedBy: row.SubmittedBy, ReviewedBy: row.ReviewedBy, Note: row.Note,
+		CreatedAt: row.CreatedAt.Unix(), UpdatedAt: row.UpdatedAt.Unix(),
+	}
+}

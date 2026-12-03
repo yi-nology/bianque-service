@@ -2,8 +2,8 @@ package flow
 
 // 产物声明 / 依赖门（M4-D）：节点执行前的 needs 判定与成功后的 produces 登记。
 //
-// 边界：依赖门是**协调门**不是安全门——DB 读失败时 fail-open（warn 留痕），
-// 由后续节点自己的错误策略兜底；安全判定仍由 approval/execute/toolgate 承担。
+// 边界（M4-D 打磨）：依赖门按「未知 ≠ 满足」**fail-closed**——读取失败时节点
+// 不启动，事件带读取错误；安全判定仍由 approval/execute/toolgate 承担。
 import (
 	"context"
 
@@ -13,19 +13,15 @@ import (
 )
 
 // missingNodeNeeds 返回节点 needs 中尚未满足的键（声明 ∪ 会话产物标题）。
-func (e *Engine) missingNodeNeeds(ctx context.Context, sess *model.Session, node *agents.GraphNode) []string {
+// 读失败返回 error（调用方 fail-closed：未知 ≠ 满足）。
+func (e *Engine) missingNodeNeeds(ctx context.Context, sess *model.Session, node *agents.GraphNode) ([]string, error) {
 	if len(node.Needs) == 0 {
-		return nil
+		return nil, nil
 	}
 	if e.c.Deps() == nil || e.c.Deps().DB == nil {
-		return nil
+		return nil, nil
 	}
-	missing, err := repo.MissingChainArtifactKeys(ctx, e.c.Deps().DB, sess.SessionID, node.Needs)
-	if err != nil {
-		e.c.LogWarn("session=%s 依赖门读取失败（降级放行，node=%s）: %v", sess.SessionID, node.ID, err)
-		return nil
-	}
-	return missing
+	return repo.MissingChainArtifactKeys(ctx, e.c.Deps().DB, sess.SessionID, node.Needs)
 }
 
 // recordNodeProduces 登记节点声明的产物键（best-effort：失败只告警，不阻断链）。

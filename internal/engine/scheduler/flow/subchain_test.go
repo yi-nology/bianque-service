@@ -27,7 +27,8 @@ func subchainFixture(t *testing.T, child *agents.GraphDef) (*Engine, *model.Sess
 	}
 	sqlDB, _ := db.DB()
 	sqlDB.SetMaxOpenConns(1)
-	if err := db.AutoMigrate(&model.Session{}, &model.CaseStep{}, &model.Event{}, &model.FinalizeOutbox{}); err != nil {
+	if err := db.AutoMigrate(&model.Session{}, &model.CaseStep{}, &model.Event{}, &model.FinalizeOutbox{},
+		&model.ChainArtifactDecl{}, &model.Artifact{}); err != nil {
 		t.Fatalf("迁移失败: %v", err)
 	}
 	sess := &model.Session{SessionID: "s1", CaseID: "c1", Status: model.SessionCreated, Host: "h1"}

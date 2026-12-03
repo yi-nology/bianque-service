@@ -639,7 +639,17 @@ func (e *Engine) runGraphNodeOnce(ctx context.Context, sess *model.Session, topI
 
 	// 依赖门（M4-D）：needs 未满足 ⇒ 节点不启动；失败处置走与普通节点失败同一份
 	// 策略裁决（condition/approval/execute 缺省 terminate，agent/tool 缺省降级）。
-	if missing := e.missingNodeNeeds(ctx, sess, node); len(missing) > 0 {
+	// fail-closed（M4-D 打磨）：「未知 ≠ 满足」——声明表读取失败同样不启动。
+	missing, gateErr := e.missingNodeNeeds(ctx, sess, node)
+	if gateErr != nil {
+		out.status = "failed"
+		out.blocked = true
+		out.err = fmt.Errorf("依赖门读取失败（未知≠满足）: %w", gateErr)
+		out.reports = append(out.reports, nst.Chain...)
+		e.pubChainNode(sess, nst, node.ID, node.GraphNodeType(), "blocked", map[string]any{"error": gateErr.Error()})
+		return e.applyNodeErrPolicy(node, out, hasFailEdge, nst, vars, sess)
+	}
+	if len(missing) > 0 {
 		out.status = "failed"
 		out.blocked = true
 		out.err = fmt.Errorf("依赖产物缺失: %s", strings.Join(missing, "、"))

@@ -269,6 +269,9 @@ release-standalone: console-build ## 双平台免 CGO 交叉编译（内嵌控�
 bundle: ## 一键安装组包（M6 start.sh 式：构建+证书束/时区库+compose 物料 → dist/bianque-bundle + tar.gz）
 	bash scripts/install.sh
 
+pg-race: ## M6 多副本竞态（standalone+容器 PG）：一次性 postgres 上跑 automation PG 用例
+	bash scripts/pg-race.sh
+
 clean:
 	rm -rf bin coverage.out
 

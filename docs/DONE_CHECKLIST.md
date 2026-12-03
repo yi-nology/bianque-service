@@ -42,6 +42,7 @@
 | 2.7 | 无遗留标记 | `grep -rn "TODO\|FIXME\|XXX" --include="*.go" internal/ \| grep -v _test` | 0 条（或全部登记进 Phase② 清单并在行尾注 issue 号） |
 | 2.8 | mock 桩双方法 | 检查测试桩 | 实现 eino ChatModel 的 **Generate + Stream 双方法**（agentkit 已知坑）；有单测各跑一遍 |
 | 2.9 | idl-gen 后核验 activity 路由存活 | `CGO_ENABLED=0 go test ./biz/handler/bianque -run TestHandWrittenRoutesRegistered -v` | 退出码 0，保护注释与路由均在场 |
+| 2.10 | 多副本认领竞态（standalone+PG 真竞争） | `make pg-race`（一次性容器 PG；有现成 PG 时 `BQ_PG_DSN=... bash scripts/pg-race.sh`） | PG 用例绿：同拍两副本恰一方建会话、run 唯一、trace 三面同值 |
 
 ## 3. 安全检查
 

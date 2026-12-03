@@ -996,3 +996,58 @@ func TestK8sNotReadyKeywordBeatsGeneralistDispatch(t *testing.T) {
 		t.Fatalf("LLM 判对应保持: target=%s", decOK.Target)
 	}
 }
+
+// seqRouteStubModel 按调用次序回复（首调用=追问轮选路面，次调用=基础 LLM 面）。
+type seqRouteStubModel struct {
+	replies []string
+	n       int
+}
+
+func (m *seqRouteStubModel) Generate(_ context.Context, _ []*schema.Message, _ ...model.Option) (*schema.Message, error) {
+	reply := m.replies[len(m.replies)-1]
+	if m.n < len(m.replies) {
+		reply = m.replies[m.n]
+	}
+	m.n++
+	return &schema.Message{Role: schema.Assistant, Content: reply}, nil
+}
+
+func (m *seqRouteStubModel) Stream(_ context.Context, _ []*schema.Message, _ ...model.Option) (*schema.StreamReader[*schema.Message], error) {
+	reply := m.replies[len(m.replies)-1]
+	if m.n < len(m.replies) {
+		reply = m.replies[m.n]
+	}
+	m.n++
+	sr, sw := schema.Pipe[*schema.Message](1)
+	sw.Send(&schema.Message{Role: schema.Assistant, Content: reply}, nil)
+	sw.Close()
+	return sr, nil
+}
+
+// TestFollowupClassifyFailureFallsBackToBaseFace 追问轮选路面一次失败（非 JSON/低置信）
+// 不得把整条请求降级为 P5 概念自答——仍须回落基础 LLM 面（2026-12-04 prod-home 实弹：
+// 追问面一次非 JSON 回复 ⇒ 明确「建文件」诉求被答成概念引导）。
+func TestFollowupClassifyFailureFallsBackToBaseFace(t *testing.T) {
+	out, err := agents.LoadExperts(agents.SeedFS(), 5)
+	if err != nil || out == nil || out.Reg == nil {
+		t.Fatalf("seed 加载失败: %v", err)
+	}
+	reg := out.Reg
+	stub := &seqRouteStubModel{replies: []string{
+		`不是JSON`, // 追问轮选路面：解析失败（实弹形态；agentkit 内部会重试一次）
+		`不是JSON`,
+		`{"route":"terminal-assistant","confidence":0.9,"reason":"终端命令类操作"}`,
+		`{"route":"terminal-assistant","confidence":0.9,"reason":"终端命令类操作"}`,
+	}}
+	r, err := intent.NewIntentRouter(stub, reg.Routing())
+	if err != nil {
+		t.Fatal(err)
+	}
+	dec := r.Classify(context.Background(), "帮我在 /tmp 建一个 hello.txt，写 ok", "上一轮：帮我看看磁盘")
+	if dec.Target != "platform/terminal-assistant" {
+		t.Fatalf("追问面失败后应回落基础 LLM 面: target=%s source=%s reason=%s", dec.Target, dec.Source, dec.Reason)
+	}
+	if stub.n < 3 {
+		t.Fatalf("追问面失败后应继续试基础 LLM 面（分类调用=%d 次，期望 ≥3：追问面重试 2 次 + 基础面 1 次）", stub.n)
+	}
+}

@@ -166,8 +166,11 @@ func (r *IntentRouter) classifyP0Layer(lower string, en func(string) bool,
 // ClassifyTail 选路尾段：LLM 语义面 → 优先级 P1→P6 关键词 → P6 兜底 → 降级自答。
 // 全量链与粘性出域两条路径共用；history 只进 LLM 面（词表层必须只匹配本轮输入，
 // 历史里的「执行」「检查」等词会把追问误判成处置/巡检意图）。llmTried：粘性分支已试过
-// 追问轮选路面（F 项）时为真——非粘性追问轮在本函数首段补试（含链候选），试过即跳过
-// 基础面（候选是其子集，不烧第二次分类调用）。
+// 追问轮选路面（F 项）时为真——**只用于跳过追问面本身**；追问面失败（解析失败/低置信/
+// 端点抖动）不得连带跳过基础 LLM 面：一次失败就把整条请求降级为 P5 概念自答是错误放大
+// （2026-12-04 prod-home 实弹：设置保存后追问面一次非 JSON 回复 ⇒ 明确「建文件」诉求被
+// 答成概念引导；trace 还误标「未配置（确定性模式）」）。基础面候选是追问面子集，失败时
+// 多付一次分类调用的代价远小于错误降级。
 func (r *IntentRouter) ClassifyTail(ctx context.Context, input, lower string,
 	en func(string) bool, kwSlots Slots, trace *[]TraceNode, llmTried bool, history ...string) Decision {
 	note := func(layer, label string, detail string) {
@@ -213,7 +216,9 @@ func (r *IntentRouter) ClassifyTail(ctx context.Context, input, lower string,
 
 	// LLM 语义选路：agentkit Classify 自守门槛——低置信/未知名（含 none）/解析失败均返回
 	// 错误，此处 err != nil 一律落确定性兜底路径。多轮时把对话历史带进选路上下文。
-	if face := r.faceFor(ctx); !llmTried && face != nil && face.router != nil {
+	// 注意**不**带 !llmTried：追问面尝试过但没给出决策（失败）时必须继续试基础面，
+	// 否则单次分类失败直接降级 P5（见函数头注释的实弹）。
+	if face := r.faceFor(ctx); face != nil && face.router != nil {
 		lctx, cancel := context.WithTimeout(ctx, llmClassifyTimeout)
 		dec, err := face.router.Classify(lctx, llmInput)
 		cancel()
@@ -292,7 +297,13 @@ func (r *IntentRouter) ClassifyTail(ctx context.Context, input, lower string,
 			note("llm", "LLM 语义面", detail)
 		}
 	} else {
-		note("llm", "LLM 语义面", "未配置（确定性模式）")
+		// 只有面不可用才落这里（追问面失败已允许回落基础面）。区分两种成因：
+		// 无模型=确定性部署（预期形态）；有模型但面/路由未就绪=装配异常（需排障）。
+		detail := "未配置（确定性模式）"
+		if r.chatModel != nil {
+			detail = "LLM 面不可用（候选面/路由未就绪）"
+		}
+		note("llm", "LLM 语义面", detail)
 	}
 
 	// 显式域词优先（批次一百一十八，golden 回归集抓出的存量缺陷）：输入完整命中 rune≥4

@@ -1,11 +1,15 @@
 #!/usr/bin/env bash
 # helm chart 静态验证（批次八十八）：lint + template 渲染断言——资源齐全、探针/挂载/
 # 环境注入在位、ingress 开关生效。集群外可跑（不依赖集群连接）。
-# 批646 拆仓：chart 迁往伞仓 bianque（../bianque/deploy/kubernetes）——兄弟仓
-# 不在位=显式跳过并留痕（与 probe-check 同款语义，不装假绿）。
+# 2026-12-03：chart 已入仓（deploy/helm/bianque，43 实弹修正快照）——优先用仓内
+# chart；旧伞仓路径仅作兼容回退（拆仓期布局）。两处都不在位才显式跳过并留痕
+#（与 probe-check 同款语义，不装假绿）。
 set -euo pipefail
 cd "$(dirname "$0")/.." || exit 1
-CHART="../bianque/deploy/kubernetes/helm/bianque"
+CHART="deploy/helm/bianque"
+if [ ! -d "$CHART" ] && [ -d "../bianque/deploy/kubernetes/helm/bianque" ]; then
+  CHART="../bianque/deploy/kubernetes/helm/bianque"
+fi
 PASS=0; FAIL=0
 pass() { echo "  ✅ $*"; PASS=$((PASS+1)); }
 fail() { echo "  ❌ $*"; FAIL=$((FAIL+1)); }

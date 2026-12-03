@@ -31,6 +31,7 @@ import (
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
 	"git.enjoye.top/enjoydream/bianque/internal/service"
+	"git.enjoye.top/enjoydream/bianque/internal/service/knowledge"
 	"github.com/yi-nology/goagent-kernel/eventbus"
 	"github.com/yi-nology/goagent-kernel/watchdog"
 	"gorm.io/gorm"
@@ -525,6 +526,15 @@ func (d *bgDeps) startKnowledgeFlywheel(app *bootstrap.App) {
 	// 团队落点（批次二百三十九）：挂团会话归档进 teams/<team>/cases/——与检索侧
 	// teamScopeKB 的 global∪本队 两层分片闭环（团队诊断经验只回流本队）；未挂团
 	// 维持全局 cases/。
+	// 审核批准后的索引回调：与 handler.indexKnowledgeDoc 同义（增量优先，回落全量）。
+	var indexOne func(string)
+	switch {
+	case d.kbIndexFiles != nil:
+		indexOne = func(rel string) { d.kbIndexFiles([]string{rel}) }
+	case d.kbRescan != nil:
+		indexOne = func(string) { d.kbRescan() }
+	}
+	reviews := knowledge.NewReviewSvc(d.db, d.cfg.Knowledge.Dir, indexOne)
 	archive := func(sess *model.Session) bool {
 		relDir := "cases"
 		if sess.TeamID != "" {
@@ -546,6 +556,17 @@ func (d *bgDeps) startKnowledgeFlywheel(app *bootstrap.App) {
 		masked := archMasker.Mask(sess.FinalReport)
 		doc := fmt.Sprintf("# 案例 %s：%s\n\n- 会话：%s（入口 %s，主机 %s）\n- 状态：%s\n\n## 处理报告\n\n%s\n",
 			sess.CaseID, sess.Title, sess.SessionID, sess.Entry, sess.Host, sess.Status, masked)
+		// M5-D 知识审核流：名单内专家/链的归档不直写，转候选队列（批准后才落盘+索引）。
+		if d.cfg.KnowledgeReviewRequired(sess.PinnedExpert) {
+			rel := relDir + "/" + sess.CaseID + ".md"
+			if _, created, err := reviews.Submit(context.Background(), rel, sess.Title, doc, "flywheel"); err != nil {
+				d.log.Warnf("知识审核流提交失败: case=%s err=%v", sess.CaseID, err)
+				return false
+			} else if created {
+				d.log.Infof("知识飞轮归档转入审核队列: %s", rel)
+			}
+			return true
+		}
 		casePath := dir + "/" + sess.CaseID + ".md"
 		if err := os.MkdirAll(dir, 0o755); err != nil {
 			d.log.Warnf("知识飞轮归档目录创建失败: dir=%s err=%v", dir, err)

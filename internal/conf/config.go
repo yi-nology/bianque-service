@@ -212,6 +212,9 @@ type Config struct {
 		// docs/RAG_ASSESSMENT_20261008.md）。nil=缺省 5；显式 0=关闭去重。存量压缩
 		// 走 cmd/bq-kbclean --dedupe（键语义同源 internal/kbgroup）。
 		FlywheelGroupCap *int `yaml:"flywheel_group_cap"`
+		// ReviewExperts 知识审核流名单（M5-D）：命中的专家/链 slug 的飞轮归档
+		// **不直写**，转入待审队列（bq_knowledge_review），人工批准后落盘+索引。
+		ReviewExperts []string `yaml:"review_experts"`
 	} `yaml:"knowledge"`
 
 	// Attachments 会话附件面（批次八十三，对标 CubePlex 聊天附件）：先传后绑，
@@ -1174,6 +1177,20 @@ func (c *Config) validate() error {
 
 // IsFlywheel 知识飞轮缺省启用（config Knowledge.Flywheel 未显式 false 时）。
 func (c *Config) IsFlywheel() bool { return c.Knowledge.Flywheel == nil || *c.Knowledge.Flywheel }
+
+// KnowledgeReviewRequired 该专家/链 slug 的飞轮归档是否必须走审核流（M5-D）。
+func (c *Config) KnowledgeReviewRequired(slug string) bool {
+	slug = strings.TrimSpace(slug)
+	if slug == "" {
+		return false
+	}
+	for _, x := range c.Knowledge.ReviewExperts {
+		if strings.TrimSpace(x) == slug {
+			return true
+		}
+	}
+	return false
+}
 
 // AttachmentsOn 附件面总闸（批次八十三；nil=缺省开）。
 func (c *Config) AttachmentsOn() bool { return c.Attachments.Enabled == nil || *c.Attachments.Enabled }

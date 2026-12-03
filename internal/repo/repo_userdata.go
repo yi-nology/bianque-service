@@ -304,6 +304,14 @@ func userDataRegistry(db *gorm.DB) *privacy.Registry {
 	// 动作行的 key = 调用 ID ⇒ 经 bq_invocation 的 base_session_id 圈定——本表必须
 	// **先于** bq_invocation 登记（后者一删，调用 ID 就取不到了）。资源行无载荷，
 	// 只有「会话#环节/工具」串，按前缀清（会话 ID 是生成格式，不含 LIKE 元字符）。
+	// 知识审核流候选（M5-D）：内容由用户/专家提交，按提交人清除。
+	must(privacy.Table{
+		Name: "bq_knowledge_review", OwnerColumn: "submitted_by", Policy: privacy.Erase,
+		Erase: func(ctx context.Context, username string, _ int) (int64, error) {
+			res := db.WithContext(ctx).Where("submitted_by = ?", username).Delete(&model.KnowledgeReview{})
+			return res.RowsAffected, res.Error
+		},
+	})
 	must(privacy.Table{
 		Name: "bq_effect_action", OwnerColumn: "key", Policy: privacy.Erase,
 		Erase: func(ctx context.Context, username string, _ int) (int64, error) {

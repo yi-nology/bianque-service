@@ -7691,3 +7691,46 @@ func RollbackChain(ctx context.Context, c *app.RequestContext) {
 	}
 	mw.SuccessResp(c, toChainVersionsWire(info))
 }
+
+// efficiencyBucketWire 服务分桶 → thrift wire。
+func efficiencyBucketWire(b service.EfficiencyBucket) *overview.EfficiencyBucketView {
+	return &overview.EfficiencyBucketView{
+		Bucket: b.Bucket, Sessions: int64(b.Sessions), Succeeded: int64(b.Succeeded),
+		Failed: int64(b.Failed), Cancelled: int64(b.Cancelled), SuccessRate: b.SuccessRate,
+		Tokens: b.Tokens, CostUsd: b.CostUSD, ManualDecisions: int64(b.ManualDecisions),
+		AvgDurationMin: b.AvgDurationMin,
+	}
+}
+
+// GetEfficiencyReport 效能报表（M5-B1）：成功率/运行数/人工决策/Token 按日·周·月分桶。
+// @router /api/v1/overview/efficiency [GET]
+func GetEfficiencyReport(ctx context.Context, c *app.RequestContext) {
+	if !requireAdmin(ctx, c) {
+		return
+	}
+	var req overview.GetEfficiencyReportReq
+	if !bindReq(c, &req, "请求参数非法") {
+		return
+	}
+	days, unit := 30, "day"
+	if req.Days != nil {
+		days = int(*req.Days)
+	}
+	if req.Bucket != nil {
+		unit = *req.Bucket
+	}
+	rep, err := deps.Overview.EfficiencyReport(ctx, days, unit)
+	if err != nil {
+		failCoded(ctx, c, err)
+		return
+	}
+	out := &overview.EfficiencyReportView{
+		Days: int32(rep.Days), BucketUnit: rep.BucketUnit, GeneratedAt: rep.GeneratedAt,
+		Buckets: make([]*overview.EfficiencyBucketView, 0, len(rep.Buckets)),
+		Totals:  efficiencyBucketWire(rep.Totals),
+	}
+	for _, b := range rep.Buckets {
+		out.Buckets = append(out.Buckets, efficiencyBucketWire(b))
+	}
+	mw.SuccessResp(c, out)
+}

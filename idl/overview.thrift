@@ -259,3 +259,34 @@ struct ActivityItemView {
     6: string creator    (api.json="creator")     // 属主（非 admin 只收自己会话的事件）
     7: string created_at (api.json="created_at")  // RFC3339
 }
+
+// ── 效能报表（M5-B1，spec §7.2）──
+//
+// 口径：success_rate 分母=已结算（succeeded+failed；cancelled 独立计数不入分母）；
+// 耗时只采终态顶层 run；manual_decisions 排除 system_policy 代批。
+struct EfficiencyBucketView {
+    1: string bucket            (api.json="bucket")   // day=YYYY-MM-DD / week=YYYY-Www / month=YYYY-MM
+    2: i64 sessions             (api.json="sessions")
+    3: i64 succeeded            (api.json="succeeded")
+    4: i64 failed               (api.json="failed")
+    5: i64 cancelled            (api.json="cancelled")
+    6: double success_rate      (api.json="success_rate") // 0-100（仅已结算分母）
+    7: i64 tokens               (api.json="tokens")
+    8: double cost_usd          (api.json="cost_usd")
+    9: i64 manual_decisions     (api.json="manual_decisions")
+    10: i64 avg_duration_min    (api.json="avg_duration_min")
+}
+
+struct EfficiencyReportView {
+    1: i32 days                          (api.json="days")
+    2: string bucket_unit                (api.json="bucket_unit") // day|week|month
+    3: string generated_at               (api.json="generated_at")
+    4: list<EfficiencyBucketView> buckets (api.json="buckets")
+    5: EfficiencyBucketView totals       (api.json="totals")
+}
+
+struct GetEfficiencyReportReq {
+    1: optional i32 days      (api.query="days")    // 缺省 30，钳 7..365
+    2: optional string bucket (api.query="bucket")  // day（缺省）|week|month
+}
+

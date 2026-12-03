@@ -1617,3 +1617,8 @@ func _getchainversionsMw() []app.HandlerFunc {
 	// your code...
 	return nil
 }
+
+func _getefficiencyreportMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}

@@ -534,6 +534,8 @@ type BianqueAPI interface {
 	UpdateModelPolicies(ctx context.Context, req *settings.UpdateModelPoliciesReq) (r *settings.UpdateModelPoliciesView, err error)
 	// 用量/成本报表（admin；按日/按创建者/按模型，?days=7 钳 1~90）
 	GetUsageReport(ctx context.Context, req *overview.GetUsageReportReq) (r *overview.UsageReportView, err error)
+	// 效能报表（M5-B1）：成功率/运行数/人工决策/Token 按日周月分桶（admin 平台面）。
+	GetEfficiencyReport(ctx context.Context, req *overview.GetEfficiencyReportReq) (r *overview.EfficiencyReportView, err error)
 	// ─── 工单双向取单管理面（批次一百零二，G8 闭环末段；全部 admin）───
 	ListTicketSources(ctx context.Context) (r *ticket.TicketSourceList, err error)
 
@@ -2495,6 +2497,15 @@ func (p *BianqueAPIClient) GetUsageReport(ctx context.Context, req *overview.Get
 	}
 	return _result.GetSuccess(), nil
 }
+func (p *BianqueAPIClient) GetEfficiencyReport(ctx context.Context, req *overview.GetEfficiencyReportReq) (r *overview.EfficiencyReportView, err error) {
+	var _args BianqueAPIGetEfficiencyReportArgs
+	_args.Req = req
+	var _result BianqueAPIGetEfficiencyReportResult
+	if err = p.Client_().Call(ctx, "GetEfficiencyReport", &_args, &_result); err != nil {
+		return
+	}
+	return _result.GetSuccess(), nil
+}
 func (p *BianqueAPIClient) ListTicketSources(ctx context.Context) (r *ticket.TicketSourceList, err error) {
 	var _args BianqueAPIListTicketSourcesArgs
 	var _result BianqueAPIListTicketSourcesResult
@@ -2932,6 +2943,7 @@ func NewBianqueAPIProcessor(handler BianqueAPI) *BianqueAPIProcessor {
 	self.AddToProcessorMap("GetModelPolicies", &bianqueAPIProcessorGetModelPolicies{handler: handler})
 	self.AddToProcessorMap("UpdateModelPolicies", &bianqueAPIProcessorUpdateModelPolicies{handler: handler})
 	self.AddToProcessorMap("GetUsageReport", &bianqueAPIProcessorGetUsageReport{handler: handler})
+	self.AddToProcessorMap("GetEfficiencyReport", &bianqueAPIProcessorGetEfficiencyReport{handler: handler})
 	self.AddToProcessorMap("ListTicketSources", &bianqueAPIProcessorListTicketSources{handler: handler})
 	self.AddToProcessorMap("CreateTicketSource", &bianqueAPIProcessorCreateTicketSource{handler: handler})
 	self.AddToProcessorMap("UpdateTicketSource", &bianqueAPIProcessorUpdateTicketSource{handler: handler})
@@ -13182,6 +13194,54 @@ func (p *bianqueAPIProcessorGetUsageReport) Process(ctx context.Context, seqId i
 		result.Success = retval
 	}
 	if err2 = oprot.WriteMessageBegin("GetUsageReport", thrift.REPLY, seqId); err2 != nil {
+		err = err2
+	}
+	if err2 = result.Write(oprot); err == nil && err2 != nil {
+		err = err2
+	}
+	if err2 = oprot.WriteMessageEnd(); err == nil && err2 != nil {
+		err = err2
+	}
+	if err2 = oprot.Flush(ctx); err == nil && err2 != nil {
+		err = err2
+	}
+	if err != nil {
+		return
+	}
+	return true, err
+}
+
+type bianqueAPIProcessorGetEfficiencyReport struct {
+	handler BianqueAPI
+}
+
+func (p *bianqueAPIProcessorGetEfficiencyReport) Process(ctx context.Context, seqId int32, iprot, oprot thrift.TProtocol) (success bool, err thrift.TException) {
+	args := BianqueAPIGetEfficiencyReportArgs{}
+	if err = args.Read(iprot); err != nil {
+		iprot.ReadMessageEnd()
+		x := thrift.NewTApplicationException(thrift.PROTOCOL_ERROR, err.Error())
+		oprot.WriteMessageBegin("GetEfficiencyReport", thrift.EXCEPTION, seqId)
+		x.Write(oprot)
+		oprot.WriteMessageEnd()
+		oprot.Flush(ctx)
+		return false, err
+	}
+
+	iprot.ReadMessageEnd()
+	var err2 error
+	result := BianqueAPIGetEfficiencyReportResult{}
+	var retval *overview.EfficiencyReportView
+	if retval, err2 = p.handler.GetEfficiencyReport(ctx, args.Req); err2 != nil {
+		x := thrift.NewTApplicationException(thrift.INTERNAL_ERROR, "Internal error processing GetEfficiencyReport: "+err2.Error())
+		oprot.WriteMessageBegin("GetEfficiencyReport", thrift.EXCEPTION, seqId)
+		x.Write(oprot)
+		oprot.WriteMessageEnd()
+		oprot.Flush(ctx)
+		return true, err2
+	} else {
+		result.Success = retval
+	}
+	if err2 = oprot.WriteMessageBegin("GetEfficiencyReport", thrift.REPLY, seqId); err2 != nil {
 		err = err2
 	}
 	if err2 = result.Write(oprot); err == nil && err2 != nil {
@@ -74761,6 +74821,300 @@ func (p *BianqueAPIGetUsageReportResult) String() string {
 		return "<nil>"
 	}
 	return fmt.Sprintf("BianqueAPIGetUsageReportResult(%+v)", *p)
+
+}
+
+type BianqueAPIGetEfficiencyReportArgs struct {
+	Req *overview.GetEfficiencyReportReq `thrift:"req,1"`
+}
+
+func NewBianqueAPIGetEfficiencyReportArgs() *BianqueAPIGetEfficiencyReportArgs {
+	return &BianqueAPIGetEfficiencyReportArgs{}
+}
+
+func (p *BianqueAPIGetEfficiencyReportArgs) InitDefault() {
+}
+
+var BianqueAPIGetEfficiencyReportArgs_Req_DEFAULT *overview.GetEfficiencyReportReq
+
+func (p *BianqueAPIGetEfficiencyReportArgs) GetReq() (v *overview.GetEfficiencyReportReq) {
+	if !p.IsSetReq() {
+		return BianqueAPIGetEfficiencyReportArgs_Req_DEFAULT
+	}
+	return p.Req
+}
+
+var fieldIDToName_BianqueAPIGetEfficiencyReportArgs = map[int16]string{
+	1: "req",
+}
+
+func (p *BianqueAPIGetEfficiencyReportArgs) IsSetReq() bool {
+	return p.Req != nil
+}
+
+func (p *BianqueAPIGetEfficiencyReportArgs) Read(iprot thrift.TProtocol) (err error) {
+
+	var fieldTypeId thrift.TType
+	var fieldId int16
+
+	if _, err = iprot.ReadStructBegin(); err != nil {
+		goto ReadStructBeginError
+	}
+
+	for {
+		_, fieldTypeId, fieldId, err = iprot.ReadFieldBegin()
+		if err != nil {
+			goto ReadFieldBeginError
+		}
+		if fieldTypeId == thrift.STOP {
+			break
+		}
+
+		switch fieldId {
+		case 1:
+			if fieldTypeId == thrift.STRUCT {
+				if err = p.ReadField1(iprot); err != nil {
+					goto ReadFieldError
+				}
+			} else if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		default:
+			if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		}
+		if err = iprot.ReadFieldEnd(); err != nil {
+			goto ReadFieldEndError
+		}
+	}
+	if err = iprot.ReadStructEnd(); err != nil {
+		goto ReadStructEndError
+	}
+
+	return nil
+ReadStructBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T read struct begin error: ", p), err)
+ReadFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T read field %d begin error: ", p, fieldId), err)
+ReadFieldError:
+	return thrift.PrependError(fmt.Sprintf("%T read field %d '%s' error: ", p, fieldId, fieldIDToName_BianqueAPIGetEfficiencyReportArgs[fieldId]), err)
+SkipFieldError:
+	return thrift.PrependError(fmt.Sprintf("%T field %d skip type %d error: ", p, fieldId, fieldTypeId), err)
+
+ReadFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T read field end error", p), err)
+ReadStructEndError:
+	return thrift.PrependError(fmt.Sprintf("%T read struct end error: ", p), err)
+}
+
+func (p *BianqueAPIGetEfficiencyReportArgs) ReadField1(iprot thrift.TProtocol) error {
+	_field := overview.NewGetEfficiencyReportReq()
+	if err := _field.Read(iprot); err != nil {
+		return err
+	}
+	p.Req = _field
+	return nil
+}
+
+func (p *BianqueAPIGetEfficiencyReportArgs) Write(oprot thrift.TProtocol) (err error) {
+	var fieldId int16
+	if err = oprot.WriteStructBegin("GetEfficiencyReport_args"); err != nil {
+		goto WriteStructBeginError
+	}
+	if p != nil {
+		if err = p.writeField1(oprot); err != nil {
+			fieldId = 1
+			goto WriteFieldError
+		}
+	}
+	if err = oprot.WriteFieldStop(); err != nil {
+		goto WriteFieldStopError
+	}
+	if err = oprot.WriteStructEnd(); err != nil {
+		goto WriteStructEndError
+	}
+	return nil
+WriteStructBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write struct begin error: ", p), err)
+WriteFieldError:
+	return thrift.PrependError(fmt.Sprintf("%T write field %d error: ", p, fieldId), err)
+WriteFieldStopError:
+	return thrift.PrependError(fmt.Sprintf("%T write field stop error: ", p), err)
+WriteStructEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write struct end error: ", p), err)
+}
+
+func (p *BianqueAPIGetEfficiencyReportArgs) writeField1(oprot thrift.TProtocol) (err error) {
+	if err = oprot.WriteFieldBegin("req", thrift.STRUCT, 1); err != nil {
+		goto WriteFieldBeginError
+	}
+	if err := p.Req.Write(oprot); err != nil {
+		return err
+	}
+	if err = oprot.WriteFieldEnd(); err != nil {
+		goto WriteFieldEndError
+	}
+	return nil
+WriteFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 1 begin error: ", p), err)
+WriteFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 1 end error: ", p), err)
+}
+
+func (p *BianqueAPIGetEfficiencyReportArgs) String() string {
+	if p == nil {
+		return "<nil>"
+	}
+	return fmt.Sprintf("BianqueAPIGetEfficiencyReportArgs(%+v)", *p)
+
+}
+
+type BianqueAPIGetEfficiencyReportResult struct {
+	Success *overview.EfficiencyReportView `thrift:"success,0,optional"`
+}
+
+func NewBianqueAPIGetEfficiencyReportResult() *BianqueAPIGetEfficiencyReportResult {
+	return &BianqueAPIGetEfficiencyReportResult{}
+}
+
+func (p *BianqueAPIGetEfficiencyReportResult) InitDefault() {
+}
+
+var BianqueAPIGetEfficiencyReportResult_Success_DEFAULT *overview.EfficiencyReportView
+
+func (p *BianqueAPIGetEfficiencyReportResult) GetSuccess() (v *overview.EfficiencyReportView) {
+	if !p.IsSetSuccess() {
+		return BianqueAPIGetEfficiencyReportResult_Success_DEFAULT
+	}
+	return p.Success
+}
+
+var fieldIDToName_BianqueAPIGetEfficiencyReportResult = map[int16]string{
+	0: "success",
+}
+
+func (p *BianqueAPIGetEfficiencyReportResult) IsSetSuccess() bool {
+	return p.Success != nil
+}
+
+func (p *BianqueAPIGetEfficiencyReportResult) Read(iprot thrift.TProtocol) (err error) {
+
+	var fieldTypeId thrift.TType
+	var fieldId int16
+
+	if _, err = iprot.ReadStructBegin(); err != nil {
+		goto ReadStructBeginError
+	}
+
+	for {
+		_, fieldTypeId, fieldId, err = iprot.ReadFieldBegin()
+		if err != nil {
+			goto ReadFieldBeginError
+		}
+		if fieldTypeId == thrift.STOP {
+			break
+		}
+
+		switch fieldId {
+		case 0:
+			if fieldTypeId == thrift.STRUCT {
+				if err = p.ReadField0(iprot); err != nil {
+					goto ReadFieldError
+				}
+			} else if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		default:
+			if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		}
+		if err = iprot.ReadFieldEnd(); err != nil {
+			goto ReadFieldEndError
+		}
+	}
+	if err = iprot.ReadStructEnd(); err != nil {
+		goto ReadStructEndError
+	}
+
+	return nil
+ReadStructBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T read struct begin error: ", p), err)
+ReadFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T read field %d begin error: ", p, fieldId), err)
+ReadFieldError:
+	return thrift.PrependError(fmt.Sprintf("%T read field %d '%s' error: ", p, fieldId, fieldIDToName_BianqueAPIGetEfficiencyReportResult[fieldId]), err)
+SkipFieldError:
+	return thrift.PrependError(fmt.Sprintf("%T field %d skip type %d error: ", p, fieldId, fieldTypeId), err)
+
+ReadFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T read field end error", p), err)
+ReadStructEndError:
+	return thrift.PrependError(fmt.Sprintf("%T read struct end error: ", p), err)
+}
+
+func (p *BianqueAPIGetEfficiencyReportResult) ReadField0(iprot thrift.TProtocol) error {
+	_field := overview.NewEfficiencyReportView()
+	if err := _field.Read(iprot); err != nil {
+		return err
+	}
+	p.Success = _field
+	return nil
+}
+
+func (p *BianqueAPIGetEfficiencyReportResult) Write(oprot thrift.TProtocol) (err error) {
+	var fieldId int16
+	if err = oprot.WriteStructBegin("GetEfficiencyReport_result"); err != nil {
+		goto WriteStructBeginError
+	}
+	if p != nil {
+		if err = p.writeField0(oprot); err != nil {
+			fieldId = 0
+			goto WriteFieldError
+		}
+	}
+	if err = oprot.WriteFieldStop(); err != nil {
+		goto WriteFieldStopError
+	}
+	if err = oprot.WriteStructEnd(); err != nil {
+		goto WriteStructEndError
+	}
+	return nil
+WriteStructBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write struct begin error: ", p), err)
+WriteFieldError:
+	return thrift.PrependError(fmt.Sprintf("%T write field %d error: ", p, fieldId), err)
+WriteFieldStopError:
+	return thrift.PrependError(fmt.Sprintf("%T write field stop error: ", p), err)
+WriteStructEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write struct end error: ", p), err)
+}
+
+func (p *BianqueAPIGetEfficiencyReportResult) writeField0(oprot thrift.TProtocol) (err error) {
+	if p.IsSetSuccess() {
+		if err = oprot.WriteFieldBegin("success", thrift.STRUCT, 0); err != nil {
+			goto WriteFieldBeginError
+		}
+		if err := p.Success.Write(oprot); err != nil {
+			return err
+		}
+		if err = oprot.WriteFieldEnd(); err != nil {
+			goto WriteFieldEndError
+		}
+	}
+	return nil
+WriteFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 0 begin error: ", p), err)
+WriteFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 0 end error: ", p), err)
+}
+
+func (p *BianqueAPIGetEfficiencyReportResult) String() string {
+	if p == nil {
+		return "<nil>"
+	}
+	return fmt.Sprintf("BianqueAPIGetEfficiencyReportResult(%+v)", *p)
 
 }
 

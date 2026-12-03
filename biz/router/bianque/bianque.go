@@ -122,6 +122,7 @@ func Register(r *server.Hertz) {
 			_v1.GET("/models", append(_listmodelsMw(), bianque.ListModels)...)
 			_v1.GET("/overview", append(_getoverviewMw(), bianque.GetOverview)...)
 			_overview := _v1.Group("/overview", _overviewMw()...)
+			_overview.GET("/efficiency", append(_getefficiencyreportMw(), bianque.GetEfficiencyReport)...)
 			_overview.GET("/usage-report", append(_getusagereportMw(), bianque.GetUsageReport)...)
 			// DO NOT DELETE: HANDWRITTEN_ROUTE get /api/v1/overview/activity
 			// GetOverviewActivity 手写 SSE 路由（批次四百二十一登记例外）：刻意不在 IDL 声明
@@ -129,7 +130,7 @@ func Register(r *server.Hertz) {
 			// 契约门禁 TestHandWrittenRoutesRegistered 红（批421/610/644/648/681 五次 + 批681 合并期
 			// 并行会话再跑 idl-gen 第六次实弹：跑 idl-gen 即被删；批701/702 又两度复发；批B1 第七次
 			// 复发；批B4 第八次复发；批B5 验闸实弹第九次复发（闸当场抓红）；批F1 第十次；
-			// M3-A 第十一次；M3-C3 第十二次；M4-B 第十三次；M5-A 第十四次（每轮闸均当场抓红）
+			// M3-A 第十一次；M3-C3 第十二次；M4-B 第十三次；M5-A 第十四次；M5-B 第十五次
 			// ——三保险持续生效：①本标准标记行 ②Makefile idl-gen 末尾契约测试闸
 			// ③DONE_CHECKLIST §2.9 步骤）。
 			_overview.GET("/activity", append(_getoverviewactivityMw(), bianque.GetOverviewActivity)...)

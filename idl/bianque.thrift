@@ -682,6 +682,9 @@ service BianqueAPI {
     // 用量/成本报表（admin；按日/按创建者/按模型，?days=7 钳 1~90）
     overview.UsageReportView GetUsageReport(1: overview.GetUsageReportReq req) (api.get="/api/v1/overview/usage-report")
 
+    // 效能报表（M5-B1）：成功率/运行数/人工决策/Token 按日周月分桶（admin 平台面）。
+    overview.EfficiencyReportView GetEfficiencyReport(1: overview.GetEfficiencyReportReq req) (api.get="/api/v1/overview/efficiency")
+
     // ─── 工单双向取单管理面（批次一百零二，G8 闭环末段；全部 admin）───
     ticket.TicketSourceList ListTicketSources() (api.get="/api/v1/ticket-sources")
 

@@ -284,6 +284,10 @@ func (s *AutomationSvc) HandleFire(ctx context.Context, t *timertask.Task) error
 				if a.LastSessionID != orphan.SessionID {
 					_ = repo.BumpAutomationFired(ctx, s.db, a.ID, orphan.SessionID, time.Now())
 				}
+				s.emitAudit(ctx, eventbus.EventAutomationFired, a, map[string]any{
+					"session_id": orphan.SessionID, "fire_ts": t.EndTime,
+					"trace_id": run.TraceID, "adopted": true,
+				})
 				_ = repo.PruneAutomationRuns(ctx, s.db, a.ID, model.AutomationRunHistoryKeep)
 				return s.advanceAfter(ctx, a, fireAt)
 			}

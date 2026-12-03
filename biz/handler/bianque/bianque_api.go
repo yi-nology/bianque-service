@@ -7388,7 +7388,7 @@ func toRunnerView(v service.RunnerView) *runner.RunnerView {
 // （last_seen_at 超时=离线），不落库。
 // @router /api/v1/runners [GET]
 func ListRunners(ctx context.Context, c *app.RequestContext) {
-	if !requireAdmin(ctx, c) {
+	if !requirePerm(ctx, c, bianqueauth.PermRunnerManage) {
 		return
 	}
 	views, err := deps.Runners.List(ctx, viewerOf(c))
@@ -7407,7 +7407,7 @@ func ListRunners(ctx context.Context, c *app.RequestContext) {
 // project 必填 team_id；返回的一次性明文令牌仅本响应出现一次（库内只存 sha256）。
 // @router /api/v1/runners [POST]
 func CreateRunner(ctx context.Context, c *app.RequestContext) {
-	if !requireAdmin(ctx, c) {
+	if !requirePerm(ctx, c, bianqueauth.PermRunnerManage) {
 		return
 	}
 	var req runner.CreateRunnerReq
@@ -7441,7 +7441,7 @@ func CreateRunner(ctx context.Context, c *app.RequestContext) {
 // UpdateRunner 改名/并发上限/自动分配/启停（M3-A）：admin-only。
 // @router /api/v1/runners/:runner_id/update [POST]
 func UpdateRunner(ctx context.Context, c *app.RequestContext) {
-	if !requireAdmin(ctx, c) {
+	if !requirePerm(ctx, c, bianqueauth.PermRunnerManage) {
 		return
 	}
 	var req runner.UpdateRunnerReq
@@ -7464,7 +7464,7 @@ func UpdateRunner(ctx context.Context, c *app.RequestContext) {
 // DeleteRunner 删除执行机器登记（M3-A）：admin-only；机器随即无法心跳。
 // @router /api/v1/runners/:runner_id/delete [POST]
 func DeleteRunner(ctx context.Context, c *app.RequestContext) {
-	if !requireAdmin(ctx, c) {
+	if !requirePerm(ctx, c, bianqueauth.PermRunnerManage) {
 		return
 	}
 	var req runner.DeleteRunnerReq
@@ -7720,7 +7720,7 @@ func modeCountWires(list []service.ModeCount) []*overview.ModeCountView {
 // GetEfficiencyReport 效能报表（M5-B1）：成功率/运行数/人工决策/Token 按日·周·月分桶。
 // @router /api/v1/overview/efficiency [GET]
 func GetEfficiencyReport(ctx context.Context, c *app.RequestContext) {
-	if !requireAdmin(ctx, c) {
+	if !requirePerm(ctx, c, bianqueauth.PermReportRead) {
 		return
 	}
 	var req overview.GetEfficiencyReportReq
@@ -7780,7 +7780,7 @@ func SubmitKnowledgeReview(ctx context.Context, c *app.RequestContext) {
 // created_at 降序，limit 缺省 50/上限 200。列表不载荷全文（详情面取）。
 // @router /api/v1/knowledge/reviews [GET]
 func ListKnowledgeReviews(ctx context.Context, c *app.RequestContext) {
-	if !requireAdmin(ctx, c) {
+	if !requirePerm(ctx, c, bianqueauth.PermKnowledgeManage) {
 		return
 	}
 	if !knowledgeReviewGuard(ctx, c) {
@@ -7807,7 +7807,7 @@ func ListKnowledgeReviews(ctx context.Context, c *app.RequestContext) {
 // GetKnowledgeReview 审核单详情（M5-D；admin）：列表行 + 待写回全文。
 // @router /api/v1/knowledge/review [GET]
 func GetKnowledgeReview(ctx context.Context, c *app.RequestContext) {
-	if !requireAdmin(ctx, c) {
+	if !requirePerm(ctx, c, bianqueauth.PermKnowledgeManage) {
 		return
 	}
 	if !knowledgeReviewGuard(ctx, c) {
@@ -7836,7 +7836,7 @@ func GetKnowledgeReview(ctx context.Context, c *app.RequestContext) {
 // CreateKnowledgeDoc 同一「写盘 + index」通道）；同名文件已存在=409。
 // @router /api/v1/knowledge/review/approve [POST]
 func ApproveKnowledgeReview(ctx context.Context, c *app.RequestContext) {
-	if !requireAdmin(ctx, c) {
+	if !requirePerm(ctx, c, bianqueauth.PermKnowledgeManage) {
 		return
 	}
 	if !knowledgeReviewGuard(ctx, c) {
@@ -7862,7 +7862,7 @@ func ApproveKnowledgeReview(ctx context.Context, c *app.RequestContext) {
 // 只收敛状态与理由，不触碰知识目录。
 // @router /api/v1/knowledge/review/reject [POST]
 func RejectKnowledgeReview(ctx context.Context, c *app.RequestContext) {
-	if !requireAdmin(ctx, c) {
+	if !requirePerm(ctx, c, bianqueauth.PermKnowledgeManage) {
 		return
 	}
 	if !knowledgeReviewGuard(ctx, c) {
@@ -7945,7 +7945,7 @@ func rsiTaskWire(row *model.RSITask) *rsi.RSITaskView {
 // ListRSITasks RSI 改进任务清单（M5-C2；admin）：updated_at 降序，limit 缺省 50/上限 200。
 // @router /api/v1/rsi [GET]
 func ListRSITasks(ctx context.Context, c *app.RequestContext) {
-	if !requireAdmin(ctx, c) {
+	if !requirePerm(ctx, c, bianqueauth.PermRsiManage) {
 		return
 	}
 	if !rsiGuard(c) {
@@ -7966,7 +7966,7 @@ func ListRSITasks(ctx context.Context, c *app.RequestContext) {
 // GetRSITask 单任务详情（M5-C2；admin）。
 // @router /api/v1/rsi/:task_id [GET]
 func GetRSITask(ctx context.Context, c *app.RequestContext) {
-	if !requireAdmin(ctx, c) {
+	if !requirePerm(ctx, c, bianqueauth.PermRsiManage) {
 		return
 	}
 	if !rsiGuard(c) {
@@ -7987,7 +7987,7 @@ func GetRSITask(ctx context.Context, c *app.RequestContext) {
 // CreateRSITask 新建改进任务（M5-C2；admin；state=proposed）。
 // @router /api/v1/rsi [POST]
 func CreateRSITask(ctx context.Context, c *app.RequestContext) {
-	if !requireAdmin(ctx, c) {
+	if !requirePerm(ctx, c, bianqueauth.PermRsiManage) {
 		return
 	}
 	if !rsiGuard(c) {
@@ -8012,7 +8012,7 @@ func CreateRSITask(ctx context.Context, c *app.RequestContext) {
 // AdvanceRSITask 推进生命周期（M5-C2；admin；非法迁移/并发 CAS 丢失=409）。
 // @router /api/v1/rsi/:task_id/advance [POST]
 func AdvanceRSITask(ctx context.Context, c *app.RequestContext) {
-	if !requireAdmin(ctx, c) {
+	if !requirePerm(ctx, c, bianqueauth.PermRsiManage) {
 		return
 	}
 	if !rsiGuard(c) {

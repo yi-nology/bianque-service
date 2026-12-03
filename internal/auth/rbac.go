@@ -141,6 +141,18 @@ const (
 	PermMemoryManage Permission = "memory.manage"
 	// PermEvalManage 评测管理面（运行集增删查/取消）。持档：admin。
 	PermEvalManage Permission = "eval.manage"
+	// PermRunnerManage 执行机器管理面（Runner 登记/改配/删除/名册）。持档：admin。
+	// ⚠️ 单列一条而不是复用 PermProbeExecute：Runner 是**执行供给侧**（谁提供算力），
+	// 探针是**对目标发起动作**——安全评审要能分开问「谁能扩缩执行面」与「谁能实调目标」。
+	PermRunnerManage Permission = "runner.manage"
+	// PermRsiManage RSI 改进任务管理面（提议/推进/发布/回滚）。持档：admin。
+	// ⚠️ 单列一条而不是复用 PermEvalManage：评测是**度量入口**，RSI 是**按度量改资产**
+	// （推进到发布/回滚会改变线上行为）——两者不同性质，评审要能分开授权。
+	PermRsiManage Permission = "rsi.manage"
+	// PermKnowledgeManage 知识文档管理面（文档 CRUD/审核批准写回/驳回）。持档：admin。
+	// ⚠️ 与 PermMemoryManage 分开：知识是**共享语料**（会进检索面影响所有会话），
+	// 记忆是**按主体的事实卡**——污染面不同，评审要能分开问。
+	PermKnowledgeManage Permission = "knowledge.manage"
 	// PermLoopbackManage IM 回环自测面（注入/出箱读）。持档：admin。
 	PermLoopbackManage Permission = "loopback.manage"
 	// PermCredentialOAuth 凭证 OAuth 授权发起面（第三方 IdP 授权 URL 的签发）。
@@ -164,6 +176,10 @@ const (
 	// PermDiagnosticsRead 售后诊断包读面（跨域快照）。持档：admin。
 	// ⚠️ 诊断包含主机/工具/会话信息 ⇒ 敏感度高于普通读面，故单列。
 	PermDiagnosticsRead Permission = "diagnostics.read"
+	// PermReportRead 运营报表读面（效能/成本/档位分布聚合）。持档：admin。
+	// ⚠️ 与 PermSettingsRead 分开：设置读面是**配置形态**，报表是**全平台行为聚合**
+	// （含各 creator/token/成本）——数据敏感面不同，评审要能分开授权。
+	PermReportRead Permission = "report.read"
 	// PermAssetScopeSelf 本人可用面（批次六百二十六）：按用户启停插件的**自助收窄**。
 	// 持档：admin/user。⚠️ 单列而不是复用 expert/mcp/plugin manage：本能力只作用于
 	// **自己的可用面**、只做减法（不能越权打开管理员关掉的东西）——与"改全局资产"
@@ -182,8 +198,9 @@ var allPermissions = []Permission{
 	// 域能力（批次四百四十）
 	PermExpertManage, PermSkillManage, PermPackManage, PermMcpManage, PermMemoryManage,
 	PermEvalManage, PermLoopbackManage, PermCredentialOAuth, PermProbeExecute,
+	PermRunnerManage, PermRsiManage, PermKnowledgeManage,
 	PermSettingsRead, PermFeedbackRead, PermWebhookRead, PermTeamRead,
-	PermDiagnosticsRead,
+	PermDiagnosticsRead, PermReportRead,
 	PermAssetScopeSelf, PermAssetScopeManage,
 	// 控制台终端面（批次四百五十五）：admin 专属（服务端 shell 权限）。
 	PermConsoleTerminal,

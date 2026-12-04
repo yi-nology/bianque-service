@@ -63,6 +63,9 @@ make build-console        # 从前端兄弟仓 dist 注入 cmd/bianque/web/dist 
 
 开发热更：`cd web && pnpm dev`（vite :5173，`/api` 代理到 :8900）。
 
+> 生产部署（docker compose 单机 / Kubernetes Helm、镜像发布、离线安装）见部署仓
+> [yi-nology/bianque](https://github.com/yi-nology/bianque)。
+
 ## 专家可插拔（平台化）
 
 - 专家定义外置于 `experts/` 领域包（文件管定义、页面管状态）；改包文件后控制台「专家」页点重载即热生效

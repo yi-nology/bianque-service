@@ -6,7 +6,7 @@
 > 生成器：`internal/tooling/configref`（AST 读取声明处注释，故说明与代码同源）。
 > 未在此列出的键**会被拒载**（顶层配置严格模式：未知键启动即失败）。
 
-共 255 个配置键。
+共 256 个配置键。
 
 ## access_log
 
@@ -445,6 +445,7 @@
 | `scheduler.step_timeout` | `Duration` | StepTimeout 单环节 LLM 运行上限（默认 15m；0 走默认）：ReAct 循环理论上限 = MaxIterations×(LLM 超时+工具超时)，事件持续产生时恢复循环永不判死——环节级 硬上限到点强制收敛为环节失败（降级占位），编排得以推进或收尾。 |
 | `scheduler.step_timeout_overrides` | `map[string]Duration` | StepTimeoutOverrides 按派发目标覆盖单环节上限（批次一百八十）：键=专家/链 slug（=意图决策的 dec.Target），未命中走 StepTimeout；conv_mode=deep 再 ×2。 内置缺省见 scheduler builtinStepTimeoutOverrides（k8s-cluster-audit=30m）。 |
 | `scheduler.supervisor_enabled` | `bool` | SupervisorEnabled Supervisor-lite 总门（专家调度设计 2026-09-24 阶段二，缺省关）： 仅开放型会话（目标驻留）每轮收尾由 LLM 调度员四选一（续当前/改派/升级合议/ 建议结束）；确定性链不受影响。决策失败 fail-open 按存量规则续跑。 |
+| `scheduler.turn_token_budget` | `int64` | TurnTokenBudget 单轮 token 预算（prompt+completion，单次 HandleTask 一轮内累计；0=不限）。 与 SessionTokenBudget 互补：后者只闸「自动续跑」，而单轮内多环节/多次重试照样能 烧掉数十万 token（2026-12-04 43 实弹：四项巡检的续跑轮 68 次调用、88.7 万 prompt token）。本轮累计达预算即协作取消本轮（failed 收敛并明示已用/预算；已完成环节 保留在历史可续跑），缺省 0=关（存量行为零变化）。 |
 
 ## security
 

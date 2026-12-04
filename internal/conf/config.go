@@ -640,6 +640,12 @@ type Config struct {
 		// SessionTokenBudget 会话累计 token 预算（prompt+completion 汇总列；0=不限）。
 		// 超限后不再自动续跑，与 MaxAutoContinues 同一 needs_review 收敛路径。
 		SessionTokenBudget int64 `yaml:"session_token_budget"`
+		// TurnTokenBudget 单轮 token 预算（prompt+completion，单次 HandleTask 一轮内累计；0=不限）。
+		// 与 SessionTokenBudget 互补：后者只闸「自动续跑」，而单轮内多环节/多次重试照样能
+		// 烧掉数十万 token（2026-12-04 43 实弹：四项巡检的续跑轮 68 次调用、88.7 万 prompt
+		// token）。本轮累计达预算即协作取消本轮（failed 收敛并明示已用/预算；已完成环节
+		// 保留在历史可续跑），缺省 0=关（存量行为零变化）。
+		TurnTokenBudget int64 `yaml:"turn_token_budget"`
 		// ContinuationWallClock 续跑墙钟模式：per_turn（缺省，每轮独立计时=旧行为）|
 		// shared（首轮起算共享 deadline，自动续跑轮沿用同一锚点，超时统一 timed_out）。
 		ContinuationWallClock string `yaml:"continuation_wall_clock"`

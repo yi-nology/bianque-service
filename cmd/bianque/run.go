@@ -1524,6 +1524,7 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 		SessionTimeout:             time.Duration(cfg.Scheduler.SessionTimeout),
 		MaxAutoContinues:           budgetConf(cfg.Scheduler.MaxAutoContinues), // P1-4 续跑预算（nil=缺省 5；显式 0=禁用→-1 哨兵）
 		SessionTokenBudget:         cfg.Scheduler.SessionTokenBudget,           // P1-4 token 预算（0=不限）
+		TurnTokenBudget:            cfg.Scheduler.TurnTokenBudget,              // 单轮 token 预算（0=不限；轮内早停）
 		FailoverSameDomain:         cfg.Scheduler.FailoverSameDomain,           // 改派策略全局旋钮（专家调度设计阶段一）
 		FailoverCrossDomain:        cfg.Scheduler.FailoverCrossDomain,
 		SupervisorEnabled:          cfg.Scheduler.SupervisorEnabled,                      // Supervisor-lite 总门（缺省关）

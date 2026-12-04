@@ -61,6 +61,8 @@ type Scheduler struct {
 	dp     *experts.Dispatcher
 	qOnce  sync.Once // inputQueue 惰性建
 	q      *queue.InputQueue
+	tbOnce sync.Once // 单轮 token 预算计数（turn_budget.go）惰性建
+	tb     *turnBudget
 
 	eventsDropped atomic.Int64 // 事件落库失败累计（审计+SSE 双丢，非零即 DB 面异常；指标面直读）
 }

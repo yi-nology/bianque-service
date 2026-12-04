@@ -53,6 +53,9 @@ func (s *Scheduler) PublishUsage(rec llm.UsageRecord) {
 		int64(rec.PromptTokens), int64(rec.CompletionTokens), cost); err != nil {
 		s.logf("会话用量累加失败: session=%s err=%v", rec.SessionID, err)
 	}
+	// 单轮预算记账（2026-12-04）：即使落账失败也照样计预算——预算防的是「这一轮还要
+	// 再烧多少」，不依赖汇总列是否写成功。
+	s.chargeTurnTokens(rec.SessionID, int64(rec.PromptTokens+rec.CompletionTokens))
 	s.Publisher().Pub(rec.SessionID, rec.CaseID, rec.StepID, eventbus.EventLLMUsage, "info", payload)
 }
 

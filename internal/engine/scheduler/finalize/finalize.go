@@ -93,7 +93,14 @@ func (f *Finalizer) FinalizeTaskError(ctx context.Context, db *gorm.DB, sess *mo
 	}
 	// ActionFailed：其余臂，落 failed 终态 + 排队重试裁决（以下为失败路径）。
 	f.Compactor().FoldHistoryOnOverwrite(db, sess) // 失败说明覆写 FinalReport 前折叠旧结论（重试轮保持连续性）
-	_ = repo.SetSessionFinal(ctx, db, sess.SessionID, "## 会话失败\n\n"+err.Error(), nil)
+	// 单轮 token 预算耗尽（ErrTurnTokenBudget）经 ctx 取消传播上来时，agentrun 冒泡的
+	// 常是笼统的 context canceled——把 Cause 的可读原因提到报告，否则用户只看到
+	// 「上下文已取消」，不知道是本轮预算截断（2026-12-04 43 实弹立项语义）。
+	failMsg := err.Error()
+	if cause := context.Cause(ctx); errors.Is(cause, contract.ErrTurnTokenBudget) {
+		failMsg = cause.Error()
+	}
+	_ = repo.SetSessionFinal(ctx, db, sess.SessionID, "## 会话失败\n\n"+failMsg, nil)
 	// P1-2 失败路径排队语义收口：RetryQueuedOnFailure 开启且预算未尽时自动以排队
 	// 输入重开一轮；缺省关=保守取向，排队明示结算（queue_abandoned 事件）不悬挂。
 	if f.Deps().RetryQueuedOnFailure {

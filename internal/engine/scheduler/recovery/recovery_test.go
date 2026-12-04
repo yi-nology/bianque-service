@@ -1438,7 +1438,7 @@ func TestSettleOrphanRunningStepsFailsRunningRows(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	r.settleOrphanRunningSteps(ctx, sess)
+	r.settleOrphanRunningSteps(ctx, sess, orphanStepSettledFailedNote)
 
 	gotStep := getStep(t, db, step.ID)
 	if gotStep.Status != "failed" {
@@ -1647,7 +1647,7 @@ func TestSettleOrphanRunningStepsLogsFailureWithoutPanic(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	r.settleOrphanRunningSteps(ctx, sess)
+	r.settleOrphanRunningSteps(ctx, sess, orphanStepSettledFailedNote)
 
 	if !strings.Contains(core.logDump(), "恢复收敛结算悬挂环节失败") {
 		t.Fatalf("结算失败应留痕: %s", core.logDump())

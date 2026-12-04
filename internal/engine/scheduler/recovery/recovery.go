@@ -354,7 +354,7 @@ func (r *Recovery) finalizeInterrupted(ctx context.Context, sess *model.Session,
 	// 排队输入不跨中断存活（P1-1，对标 ZCode session_resumed 语义）：搁浅会话收敛
 	// 时明示结算 admitted 残留——文本仍在 user_input 事件流，重新发起时历史不丢。
 	_, _ = repo.SettleSessionInputs(ctx, r.c.Deps().DB, sess.SessionID, repo.InputDiscarded, repo.InputReasonSessionResumed)
-	r.settleOrphanRunningSteps(ctx, sess)
+	r.settleOrphanRunningSteps(ctx, sess, orphanStepSettledFailedNote)
 	r.c.Publisher().Pub(sess.SessionID, sess.CaseID, nil, eventbus.EventTurnEnded, "error",
 		map[string]any{"status": model.SessionFailed, "closed_by": by})
 	r.c.Publisher().Pub(sess.SessionID, sess.CaseID, nil, eventbus.EventSessionFinished, "error",
@@ -414,8 +414,10 @@ func (r *Recovery) resumeInterrupted(ctx context.Context, sess *model.Session, c
 		r.c.LogWarn("续跑输入写入失败 session=%s: %v（回落失败收敛）", sess.SessionID, err)
 		return false
 	}
-	// 悬挂环节按失败收账（本环节不再续）：口径与终态面同款。
-	r.settleOrphanRunningSteps(ctx, sess)
+	// 悬挂环节按失败收账（本环节不跨轮重放，但会话本身在续跑）：措辞必须与
+	// 「会话已按失败收敛」区分——2026-12-04 43 实弹里续跑成功后环节行仍写着
+	// 「会话已按失败收敛」，时间线与会话终态自相矛盾。
+	r.settleOrphanRunningSteps(ctx, sess, orphanStepSettledResumedNote)
 	// 事件走构造器（event-check 门禁：裸载荷字面量只准在 events 包）。
 	r.c.Publisher().PubEvent(sess.SessionID, sess.CaseID, nil, events.TurnEndedResumed(by, cause))
 	r.c.Logf("中断自动续跑 session=%s by=%s（running→created，已注入续跑说明）", sess.SessionID, by)
@@ -516,19 +518,34 @@ func (r *Recovery) finishSessionFailed(ctx context.Context, sess *model.Session,
 	if _, ferr := repo.FinalizeSession(ctx, r.c.Deps().DB, sess.SessionID, model.SessionRunning, model.SessionFailed, "## 会话失败\n\n"+err.Error(), nil); ferr != nil {
 		r.c.Logf("恢复收敛终态落库失败 session=%s: %v（会话仍滞留 running，恢复循环下轮再收敛）", sess.SessionID, ferr)
 	}
-	r.settleOrphanRunningSteps(ctx, sess)
+	r.settleOrphanRunningSteps(ctx, sess, orphanStepSettledFailedNote)
 	// 轮括号收口（批次二百八十四）：审批恢复路径的失败收敛同样关闭开放轮。
 	r.c.Publisher().Pub(sess.SessionID, sess.CaseID, nil, eventbus.EventTurnEnded, "error",
 		map[string]any{"status": model.SessionFailed, "closed_by": "recovery", "error": err.Error()})
 	r.c.Publisher().Pub(sess.SessionID, sess.CaseID, nil, eventbus.EventSessionFinished, "error", map[string]any{"error": err.Error()})
 }
 
+// 悬挂环节收账文案（按会话去向二选一，见 settleOrphanRunningSteps）。
+const (
+	// orphanStepSettledFailedNote 会话本身 failed 收敛（finalize/审批恢复失败路径）。
+	orphanStepSettledFailedNote = "编排中断恢复：会话已按失败收敛：未竟环节随会话终态收 failed"
+	// orphanStepSettledResumedNote 会话被轮级续跑接管（状态回 created，本轮不再续跑
+	// 该环节；旧环节的未收口调用由账本/副作用闸对账）。
+	orphanStepSettledResumedNote = "编排中断恢复（轮级续跑）：本环节不跨轮重放，按失败收账；续跑轮重新规划"
+)
+
 // settleOrphanRunningSteps 会话收敛后把仍处 running 的环节行批量收 failed
 // （事件静默/进程死亡时环节迁移没跑完的残留）。
-func (r *Recovery) settleOrphanRunningSteps(ctx context.Context, sess *model.Session) {
+//
+// note 是环节错误文案：调用方按**会话实际去向**选——失败收敛与轮级续跑的措辞不同
+// （续跑会话说「会话已按失败收敛」会让时间线与终态自相矛盾）。
+func (r *Recovery) settleOrphanRunningSteps(ctx context.Context, sess *model.Session, note string) {
+	if note == "" {
+		note = orphanStepSettledFailedNote
+	}
 	// 口径与终态面同款（批次五百四十五）：created + running 两类残留都收（启动迁移
 	// 丢了留下 created 行、收口迁移丢了留下 running 行）。
-	n, err := repo.SettleOrphanSteps(ctx, r.c.Deps().DB, sess.SessionID, "编排中断恢复：会话已按失败收敛：未竟环节随会话终态收 failed")
+	n, err := repo.SettleOrphanSteps(ctx, r.c.Deps().DB, sess.SessionID, note)
 	if err != nil {
 		r.c.Logf("恢复收敛结算悬挂环节失败 session=%s: %v", sess.SessionID, err)
 		metrics.ObserveSessionOrphanStepsSettleFailed()

@@ -135,8 +135,12 @@ type Deps struct {
 	// SessionTokenBudget 会话累计 token 预算 0=不限；
 	// SharedWallClock=续跑轮沿用首轮墙钟锚点（bq_session.deadline_at）；RetryQueuedOnFailure
 	// =失败路径排队自动重试（缺省关，重试仍受预算约束）。
-	MaxAutoContinues     int
-	SessionTokenBudget   int64
+	MaxAutoContinues   int
+	SessionTokenBudget int64
+	// TurnTokenBudget 单轮 token 预算（conf scheduler.turn_token_budget；0=不限）：
+	// 单次 HandleTask 内累计 prompt+completion 达线即协作取消本轮（failed 明示原因）。
+	// 与 SessionTokenBudget（只闸自动续跑）互补，防单轮多环节/重试烧穿上下文。
+	TurnTokenBudget      int64
 	SharedWallClock      bool
 	RetryQueuedOnFailure bool
 	// 跨轮压缩压力阈值（批次三十六，conf scheduler.compact_threshold_tokens）：摘要+

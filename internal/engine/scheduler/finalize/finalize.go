@@ -51,7 +51,16 @@ func New(c Core) *Finalizer { return &Finalizer{Core: c} }
 // （不落终态回 created）/ 用户取消（cancelled 终态）/ 会话超时（timed_out 终态，先于
 // 停机分支）/ 进程停机（不落终态留给恢复循环）；其余走失败终态 + P1-2 排队重试裁决。
 func (f *Finalizer) FinalizeTaskError(ctx context.Context, db *gorm.DB, sess *model.Session, err error) (string, error) {
-	switch act := kfinalize.Route(ctx); act {
+	act := kfinalize.Route(ctx)
+	// 单轮 token 预算耗尽（ErrTurnTokenBudget）是「本轮失败」，不是进程停机：
+	// kernel deadline.Route 只认接管/用户取消/墙钟/停机四类，自定义 cause 会落
+	// OutcomeShutdown（不落终态、留给恢复循环）——预算截断的会话因此永久 running
+	// （2026-12-04 43 实弹：取消后 4 分钟仍 running）。此处显式改判 ActionFailed；
+	// 路由表仍单源，只新增「宿主自有 cause 的分类」一层。
+	if errors.Is(context.Cause(ctx), contract.ErrTurnTokenBudget) {
+		act = kfinalize.ActionFailed
+	}
+	switch act {
 	case kfinalize.ActionTakeover:
 		// 接管臂：队列感知归 steer.Decide（有排队才回 created；队列已空按失败收敛不开空轮）。
 		if ksteer.Decide(len(f.Queue().QueuedInputs(ctx, sess.SessionID)) > 0) == ksteer.DecisionRequeue {
@@ -100,28 +109,34 @@ func (f *Finalizer) FinalizeTaskError(ctx context.Context, db *gorm.DB, sess *mo
 	if cause := context.Cause(ctx); errors.Is(cause, contract.ErrTurnTokenBudget) {
 		failMsg = cause.Error()
 	}
-	_ = repo.SetSessionFinal(ctx, db, sess.SessionID, "## 会话失败\n\n"+failMsg, nil)
+	// 终态写必须脱离编排 ctx：本轮可能就是**因取消**才走到这里（单轮 token 预算、
+	// 上游 ctx 中止）——用已取消的 ctx 写库，GORM 直接中止查询且错误被丢弃，
+	// 会话就滞留 running、事件也发不出去（2026-12-04 43 实弹：预算截断后 4 分钟
+	// 仍 running，正是本臂直用 ctx 所致）。成功/超时/取消三臂均已同款脱钩。
+	dctx, dcancel := contract.DetachedCtx()
+	defer dcancel()
+	_ = repo.SetSessionFinal(dctx, db, sess.SessionID, "## 会话失败\n\n"+failMsg, nil)
 	// P1-2 失败路径排队语义收口：RetryQueuedOnFailure 开启且预算未尽时自动以排队
 	// 输入重开一轮；缺省关=保守取向，排队明示结算（queue_abandoned 事件）不悬挂。
 	if f.Deps().RetryQueuedOnFailure {
-		if rows := f.Queue().QueuedInputs(ctx, sess.SessionID); len(rows) > 0 {
+		if rows := f.Queue().QueuedInputs(dctx, sess.SessionID); len(rows) > 0 {
 			if reason, okB := f.Queue().BudgetState(sess); okB {
-				if ok2, _ := repo.UpdateSessionStatus(ctx, db, sess.SessionID, model.SessionRunning, model.SessionCreated); ok2 {
-					_ = repo.AddSessionAutoContinues(ctx, db, sess.SessionID, 1)
+				if ok2, _ := repo.UpdateSessionStatus(dctx, db, sess.SessionID, model.SessionRunning, model.SessionCreated); ok2 {
+					_ = repo.AddSessionAutoContinues(dctx, db, sess.SessionID, 1)
 					f.Publisher().Pub(sess.SessionID, sess.CaseID, nil, eventbus.EventSessionFinished, "warn",
 						map[string]any{"status": model.SessionFailed, "continued": true, "after_failure": true,
 							"continuation_round": sess.AutoContinues + 1, "max_auto_continues": f.Deps().MaxAutoContinues})
 					return model.SessionCreated, err
 				}
 			} else {
-				f.convergeTerminal(ctx, db, sess, model.SessionFailed)
-				return f.Queue().FinalizeBudgetExhausted(ctx, db, sess, nil, reason)
+				f.convergeTerminal(dctx, db, sess, model.SessionFailed)
+				return f.Queue().FinalizeBudgetExhausted(dctx, db, sess, nil, reason)
 			}
 		}
 	}
-	f.convergeTerminalEvent(ctx, db, sess, model.SessionFailed, "error", map[string]any{"error": err.Error()})
-	f.Queue().AbandonQueue(ctx, db, sess, repo.InputReasonSessionFailed)
-	f.flushFinalizeOutbox(ctx, db)
+	f.convergeTerminalEvent(dctx, db, sess, model.SessionFailed, "error", map[string]any{"error": err.Error()})
+	f.Queue().AbandonQueue(dctx, db, sess, repo.InputReasonSessionFailed)
+	f.flushFinalizeOutbox(dctx, db)
 	return model.SessionFailed, err
 }
 

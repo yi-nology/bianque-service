@@ -431,6 +431,9 @@ func (d *bgDeps) startAll(app *bootstrap.App) {
 
 // automationWatch 会话终态 → 自动化结果通知 + FR-11 对话式定时化建议。
 func (d *bgDeps) automationWatch(ctx context.Context) {
+	// 批733 豁免：后台=跨用户治理面（终态通知/定时化建议的受众是全库会话）——
+	// 裸 ctx 落 default 桶会让 admin/团队会话行读不到（同 automation-sweep）。
+	ctx = tenant.WithoutScope(ctx)
 	consumeBus(ctx, d.bus, func(ctx context.Context, ev eventbus.Event) {
 		if ev.Type != eventbus.EventSessionFinished {
 			return

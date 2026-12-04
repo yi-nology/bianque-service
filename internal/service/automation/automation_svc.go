@@ -21,6 +21,7 @@ import (
 	"git.enjoye.top/enjoydream/bianque/internal/service/identity"
 	"git.enjoye.top/enjoydream/bianque/internal/service/session"
 	"github.com/oagentkit/toolgate/policy"
+	"github.com/oekit/gormx/tenant"
 	"github.com/yi-nology/goagent-kernel/contract"
 	"github.com/yi-nology/goagent-kernel/eventbus"
 )
@@ -598,6 +599,11 @@ func (s *AutomationSvc) SetHealthHook(fn func(a *model.Automation, streak, thres
 // 实时通路建在有损总线上（progress.Bus 慢订阅丢帧是声明语义）——丢帧由
 // SweepUnnotifiedOutcomes 周期补推，幂等锚点是 bq_session.outcome_notified_at。
 func (s *AutomationSvc) NotifySessionOutcome(ctx context.Context, sessionID string, payload map[string]any) {
+	// 实时入口由后台总线订阅调用，ctx 无身份：creator 强制谓词把裸 ctx 归一成
+	// default 桶——admin/团队会话行读不到（终态卡实时路径恒 record not found，
+	// FR-11 定时化建议同样读不到；扫描兜底因显式 WithoutScope 能补但晚一拍）。
+	// 本函数语义=跨用户治理面（通知与标记的受众是全库会话），显式脱租户。
+	ctx = tenant.WithoutScope(ctx)
 	status, _ := payload["status"].(string)
 	// 接管续跑的伪 cancelled（steered/continued：会话实际回 created 继续跑）不是终态——
 	// 标记会让该会话后续真实终态的丢帧落进 sweep 盲区（实弹审计发现），直接忽略不标记；

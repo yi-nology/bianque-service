@@ -76,6 +76,17 @@ func TestChargeTurnTokensResetsPerTurn(t *testing.T) {
 	}
 }
 
+func TestTurnBudgetIgnoresLateCallbacks(t *testing.T) {
+	b := newTurnBudget()
+	// 未 reset（轮未开始/已 clear）：迟到回调不得建条目、不得触发取消。
+	if _, fire := b.add("late", 1_000_000, 100); fire {
+		t.Fatal("轮外回调不得触发预算取消")
+	}
+	if got := b.snapshot("late"); got != 0 {
+		t.Fatalf("轮外回调不得建条目，实得 %d", got)
+	}
+}
+
 func TestTurnBudgetClearReleasesEntries(t *testing.T) {
 	b := newTurnBudget()
 	b.reset("x")

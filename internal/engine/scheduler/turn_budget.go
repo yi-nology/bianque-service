@@ -35,10 +35,12 @@ func newTurnBudget() *turnBudget {
 }
 
 // reset 新一轮开始（续跑轮也算新轮：计数必须归零，否则上一轮的用量会立刻击穿本轮）。
+// 插入零值条目=「本会话正在轮内」的登记；轮外的迟到回调（收尾后 usage 才到）不建条目，
+// 避免对已结束的轮误取消、也避免 map 无界增长。
 func (b *turnBudget) reset(sessionID string) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	delete(b.used, sessionID)
+	b.used[sessionID] = 0
 	delete(b.fired, sessionID)
 }
 
@@ -57,6 +59,9 @@ func (b *turnBudget) add(sessionID string, tokens, threshold int64) (int64, bool
 	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	if _, ok := b.used[sessionID]; !ok {
+		return 0, false // 轮已结束/未认领：迟到回调不计
+	}
 	b.used[sessionID] += tokens
 	used := b.used[sessionID]
 	if threshold > 0 && used >= threshold && !b.fired[sessionID] {

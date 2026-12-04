@@ -113,7 +113,7 @@ func (f *Finalizer) FinalizeTaskError(ctx context.Context, db *gorm.DB, sess *mo
 	// 上游 ctx 中止）——用已取消的 ctx 写库，GORM 直接中止查询且错误被丢弃，
 	// 会话就滞留 running、事件也发不出去（2026-12-04 43 实弹：预算截断后 4 分钟
 	// 仍 running，正是本臂直用 ctx 所致）。成功/超时/取消三臂均已同款脱钩。
-	dctx, dcancel := contract.DetachedCtx()
+	dctx, dcancel := contract.DetachedFinalizeCtx()
 	defer dcancel()
 	_ = repo.SetSessionFinal(dctx, db, sess.SessionID, "## 会话失败\n\n"+failMsg, nil)
 	// P1-2 失败路径排队语义收口：RetryQueuedOnFailure 开启且预算未尽时自动以排队

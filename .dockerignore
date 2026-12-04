@@ -1,0 +1,10 @@
+.git
+bin
+dist
+data
+experts
+knowledge
+web/dist
+*.db
+*.log
+.DS_Store

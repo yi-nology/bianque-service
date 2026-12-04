@@ -12,6 +12,8 @@ import (
 	"time"
 
 	"git.enjoye.top/enjoydream/bianque/internal/model"
+	"git.enjoye.top/enjoydream/bianque/internal/repo"
+	"github.com/oekit/gormx/tenant"
 )
 
 func TestManualSessionOutcomePush(t *testing.T) {
@@ -109,5 +111,31 @@ func TestManualHookDoesNotShadowAutomation(t *testing.T) {
 	f.svc.NotifySessionOutcome(ctx, sess.SessionID, map[string]any{"status": "failed"})
 	if autoPushed != 1 || manualPushed != 0 {
 		t.Fatalf("自动化会话应走 outcomeHook（auto=%d manual=%d）", autoPushed, manualPushed)
+	}
+}
+
+// 跨租户实时终态（2026-12-05 深测）：实时入口由后台总线订阅调用，ctx 无身份。
+// creator 强制谓词把裸 ctx 归一成 default 桶，admin 手工会话行读不到 ⇒ 终态卡
+// 实时路径恒 record not found（扫描兜底因显式 WithoutScope 能补，但 FR-11 定时化
+// 建议同读不到）。入口语义=跨用户治理面，必须显式逃生。
+func TestManualSessionOutcomeCrossTenantRealtime(t *testing.T) {
+	f := NewAutoFixture(t)
+	repo.EnableCreatorScope(f.db)
+	ctx := context.Background()
+
+	var gotTitle string
+	f.svc.SetManualOutcomeHook(func(_, title, _, _, _ string, _ bool) error {
+		gotTitle = title
+		return nil
+	})
+	// 行归属 admin（生产手工会话的 creator=JWT sub），而实时入口 ctx 无租户声明。
+	if err := f.db.WithContext(tenant.NewContext(ctx, "admin")).Create(&model.Session{
+		SessionID: "m-tenant", Status: "failed", Title: "告警排查", Entry: "incident", Host: "h", Creator: "admin",
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+	f.svc.NotifySessionOutcome(ctx, "m-tenant", map[string]any{"status": "failed"})
+	if gotTitle != "告警排查" {
+		t.Fatalf("跨归属实时终态卡未送达（title=%q）：入口 ctx 未脱租户谓词", gotTitle)
 	}
 }

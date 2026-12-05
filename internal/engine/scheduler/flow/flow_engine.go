@@ -36,6 +36,9 @@ type Core interface {
 	PressureMonitor() contract.PressureMonitor
 	// SessionStatus 会话当前状态（#28 暂停让行：波次边界读 DB，多副本可续）。
 	SessionStatus(ctx context.Context, sessionID string) (string, error)
+	// ResumePaused 把仍为 paused 的会话交回 running（#28 收尾保活）：暂停落在最后
+	// 一波/最后一节点之后时没有下一次边界检查，不收尾会把会话永久留在 paused。
+	ResumePaused(ctx context.Context, sessionID string) bool
 }
 
 // Engine 编排执行面：无状态，纯委托。

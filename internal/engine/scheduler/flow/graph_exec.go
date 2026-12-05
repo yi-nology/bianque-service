@@ -32,6 +32,7 @@ import (
 	syncx "github.com/oekit/concurrency/syncx"
 
 	"git.enjoye.top/enjoydream/bianque/internal/agents"
+	"git.enjoye.top/enjoydream/bianque/internal/engine/events"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/adjudicate"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
 	"git.enjoye.top/enjoydream/bianque/internal/metrics"
@@ -237,6 +238,21 @@ func (e *Engine) waitWhilePaused(ctx context.Context, sess *model.Session) error
 			return ctx.Err()
 		case <-time.After(GraphPausePoll):
 		}
+	}
+}
+
+// resumeIfPaused 收尾保活（#28）：图已跑完但会话仍是 paused（暂停落在最后一波之后，
+// 没有下一次边界检查）⇒ 交回 running 让收尾按常规写终态/续跑排队输入。否则会话永久
+// 卡 paused：终态写只认 running/waiting_approval，恢复循环也不扫「活着的暂停」。
+func (e *Engine) resumeIfPaused(ctx context.Context, sess *model.Session) {
+	probeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
+	defer cancel()
+	status, err := e.c.SessionStatus(probeCtx, sess.SessionID)
+	if err != nil || status != model.SessionPaused {
+		return
+	}
+	if e.c.ResumePaused(probeCtx, sess.SessionID) {
+		e.c.Publisher().PubEvent(sess.SessionID, sess.CaseID, nil, events.SessionResumed())
 	}
 }
 
@@ -450,6 +466,8 @@ func (e *Engine) execGraphWith(ctx context.Context, sess *model.Session, topID *
 			skipped++
 		}
 	}
+	// 收尾保活（#28）：暂停落在最后一波之后时没有下一次边界检查，仍为 paused 的
+	e.resumeIfPaused(ctx, sess)
 	e.c.Publisher().Pub(sess.SessionID, sess.CaseID, topID, EventChainGraphCompleted, "info",
 		map[string]any{"chain": ch.Slug, "executed": executed, "skipped": skipped,
 			"waves": wave, "aborted": st.Aborted})

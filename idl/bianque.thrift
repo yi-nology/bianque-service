@@ -238,6 +238,11 @@ service BianqueAPI {
     // 节点级重跑（M3-C3，kernel#561）：仅终态会话；reopen=级联后继、force=仅目标。
     session.RerunNodeView RerunSessionNode(1: session.RerunNodeReq req) (api.post="/api/v1/sessions/:session_id/rerun-node")
 
+    // 运行详情节点检查器（LoopForge 对标）：会话节点产物清单/单节点全文（读面，
+    // 分享可见；产物不存在 404 而非空壳）。
+    session.SessionNodesView ListSessionNodes(1: session.GetSessionEventsReq req) (api.get="/api/v1/sessions/:session_id/nodes")
+    session.SessionNodeView GetSessionNode(1: session.SessionNodeReq req) (api.get="/api/v1/sessions/:session_id/nodes/:node_id")
+
     // 诊断质量反馈（批次四十七，对标 ZCode feedback 现场预填；匿名可提交，creator
     // 取请求身份）
     feedback.CreateFeedbackView CreateFeedback(1: feedback.CreateFeedbackReq req) (api.post="/api/v1/sessions/:session_id/feedback")

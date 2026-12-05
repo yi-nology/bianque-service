@@ -360,6 +360,63 @@ func (sessionsHandlers) ListSessionChainNodes(ctx context.Context, c *app.Reques
 	mw.SuccessResp(c, view)
 }
 
+// ListSessionNodes 会话节点产物清单（LoopForge 节点检查器）：只出元数据，报告全文
+// 走单节点端点按需取——链长时报告总量可观，列表不做全文搬运。
+func (sessionsHandlers) ListSessionNodes(ctx context.Context, c *app.RequestContext) {
+	var req session.GetSessionEventsReq
+	if !bindReq(c, &req, "请求参数非法") {
+		return
+	}
+	if !sessGuard(ctx, c, req.SessionID) {
+		return
+	}
+	rows, err := deps.Sessions.SessionNodes(ctx, req.SessionID)
+	if err != nil {
+		failCoded(ctx, c, err)
+		return
+	}
+	view := &session.SessionNodesView{SessionID: req.SessionID, Nodes: make([]*session.SessionNodeView, 0, len(rows))}
+	for _, r := range rows {
+		view.Nodes = append(view.Nodes, nodeViewOf(r, false))
+	}
+	mw.SuccessResp(c, view)
+}
+
+// GetSessionNode 单节点产物全文（protocol.Report 原始 JSON，前端按结论/证据分栏渲染）。
+// 无产物 404：非产出节点/未执行/运行未收尾，与「接口坏了」区分。
+func (sessionsHandlers) GetSessionNode(ctx context.Context, c *app.RequestContext) {
+	var req session.SessionNodeReq
+	if !bindReq(c, &req, "请求参数非法") {
+		return
+	}
+	if !sessGuard(ctx, c, req.SessionID) {
+		return
+	}
+	row, err := deps.Sessions.SessionNode(ctx, req.SessionID, req.NodeID)
+	if err != nil {
+		failCoded(ctx, c, err)
+		return
+	}
+	mw.SuccessResp(c, nodeViewOf(*row, true))
+}
+
+// nodeViewOf 节点产物 → wire 视图。withReport=false 时 report 键不出现（omitempty
+// 指针）；updated_at 统一 RFC3339（零值也给零时串，前端 fmtDateTime 容错）。
+func nodeViewOf(r model.ChainNodeResult, withReport bool) *session.SessionNodeView {
+	v := &session.SessionNodeView{
+		NodeID:    r.NodeID,
+		ChainSlug: r.ChainSlug,
+		Ref:       r.Ref,
+		Status:    r.Status,
+		UpdatedAt: r.UpdatedAt.Format(time.RFC3339),
+	}
+	if withReport {
+		report := r.Report
+		v.Report = &report
+	}
+	return v
+}
+
 func (sessionsHandlers) SetSessionGoal(ctx context.Context, c *app.RequestContext) {
 	var req session.SetGoalReq
 	if !bindReq(c, &req, "请求体非法") {

@@ -24,6 +24,8 @@ import (
 	"git.enjoye.top/enjoydream/bianque/internal/agents"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
+	"git.enjoye.top/enjoydream/bianque/internal/repo"
+	"github.com/oekit/pkg/encoding"
 	"github.com/yi-nology/goagent-kernel/protocol"
 )
 
@@ -71,7 +73,7 @@ func newGraphFixture(t *testing.T, g *agents.GraphDef) *graphFixture {
 	}
 	sqlDB, _ := db.DB()
 	sqlDB.SetMaxOpenConns(1)
-	if err := db.AutoMigrate(&model.Session{}, &model.FinalizeOutbox{}, &model.CaseStep{}, &model.Event{}); err != nil {
+	if err := db.AutoMigrate(&model.Session{}, &model.FinalizeOutbox{}, &model.CaseStep{}, &model.Event{}, &model.ChainResume{}); err != nil {
 		t.Fatalf("迁移失败: %v", err)
 	}
 	sess := &model.Session{SessionID: "s1", CaseID: "c1", Status: model.SessionCreated, Host: "h1"}
@@ -798,5 +800,43 @@ func TestGraphExecPauseAtFinalNodeReleases(t *testing.T) {
 	}
 	if got.Status != model.SessionRunning {
 		t.Fatalf("收尾应把 paused 交回 running，实得 %s", got.Status)
+	}
+}
+
+// TestChainResumePinnedSurvivesClear 退回重跑锚点保护（#26）：旧轮收尾不删 Pinned
+// 锚点；新一轮命中即解除保护，之后收尾恢复正常删除。
+func TestChainResumePinnedSurvivesClear(t *testing.T) {
+	g := &agents.GraphDef{Version: agents.GraphVersion,
+		Nodes: []agents.GraphNode{graphNode("n1", agents.GraphNodeAgent)},
+		Edges: []agents.GraphEdge{},
+	}
+	f := newGraphFixture(t, g)
+	ctx := context.Background()
+	raw := "退回后的新输入"
+	row := &model.ChainResume{SessionID: "s1", ChainSlug: "workflow/custom/x",
+		InputSHA: encoding.Sha256(raw), Pinned: true}
+	repo.SetChainResumeNodes(row, []repo.ChainResumeNode{
+		{Path: "n1", Ref: "imports/starter-analyst", Report: `{"summary":"旧产物"}`},
+	})
+	if err := repo.SaveChainResume(ctx, f.db, row); err != nil {
+		t.Fatal(err)
+	}
+	f.engine.clearChainResume("s1")
+	got, err := repo.GetChainResume(ctx, f.db, "s1")
+	if err != nil || got == nil {
+		t.Fatalf("Pinned 锚点不得被收尾删除, row=%v err=%v", got, err)
+	}
+	live := liveGraphNodeIDs(g)
+	loaded, _ := f.engine.loadChainResume(ctx, f.db, "s1", "workflow/custom/x", raw, live)
+	if len(loaded) != 1 || loaded["n1"] == nil {
+		t.Fatalf("命中锚点应加载复用节点, got=%v", loaded)
+	}
+	got, _ = repo.GetChainResume(ctx, f.db, "s1")
+	if got == nil || got.Pinned {
+		t.Fatalf("加载消费后应解除 Pinned, got=%v", got)
+	}
+	f.engine.clearChainResume("s1")
+	if got, _ = repo.GetChainResume(ctx, f.db, "s1"); got != nil {
+		t.Fatalf("解除保护后收尾应删除锚点, got=%v", got)
 	}
 }

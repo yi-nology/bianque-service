@@ -83,6 +83,14 @@ func (e *Engine) loadChainResume(ctx context.Context, db *gorm.DB, sessionID,
 		row = &model.ChainResume{SessionID: sessionID, ChainSlug: chainSlug, InputSHA: hash}
 		return map[string]*repo.ChainResumeNode{}, row
 	}
+	// 命中并开始消费：解除退回重跑锚点保护（#26）——旧轮收尾靠它保命，新一轮
+	// 一旦接住就必须恢复正常「跑完/闸门终止即删」语义，否则锚点永驻。
+	if row.Pinned {
+		row.Pinned = false
+		if err := repo.SaveChainResume(ctx, db, row); err != nil {
+			e.c.LogWarn("session=%s 解除续跑锚点保护失败（本轮继续，锚点可能在收尾被清）: %v", sessionID, err)
+		}
+	}
 	nodes := repo.ChainResumeNodes(row)
 	out := make(map[string]*repo.ChainResumeNode)
 	kept := make([]repo.ChainResumeNode, 0, len(nodes))
@@ -134,7 +142,17 @@ func (e *Engine) recordChainResume(sess *model.Session, st *contract.ChainRunSta
 
 // clearChainResume 链正常跑完（含人工闸门终止——重跑需重新触发，不沿用旧进度）后删锚点。
 func (e *Engine) clearChainResume(sessionID string) {
-	_ = repo.DeleteChainResume(context.Background(), e.c.Deps().DB, sessionID)
+	ctx := context.Background()
+	db := e.c.Deps().DB
+	row, err := repo.GetChainResume(ctx, db, sessionID)
+	if err != nil || row == nil {
+		return
+	}
+	if row.Pinned {
+		// 退回重跑：旧轮收尾不得删掉为下一轮准备的锚点（#26）。
+		return
+	}
+	_ = repo.DeleteChainResume(ctx, db, sessionID)
 }
 
 // recordChainNodeResult 节点产物持久（M3-C2）：链成功收尾后 bq_chain_resume 即删，

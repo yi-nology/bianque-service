@@ -134,6 +134,10 @@ verify: ci-verify lint ## 提交前门禁聚合（本地；= CI 门禁面 + lint
 
 idl-gen: ## IDL 变更后重建 biz 层（hz update 增量：新方法 append，已有 handler 体不覆盖；与 ts-gen 成对跑）
 	$(EXPORT) hz update --idl idl/bianque.thrift
+	# 域拆分后 bianque_api.go 只剩路由薄壳：hz 仍会按 IDL 重写整块 model imports（薄壳不再使用）
+	# ⇒ 生成后用 goimports 按实际引用剪枝；缺失时明示安装方式，不让 idl-gen 半绿。
+	@command -v goimports >/dev/null || { echo "idl-gen 需要 goimports：go install golang.org/x/tools/cmd/goimports@latest"; exit 1; }
+	goimports -w biz/handler/bianque/bianque_api.go
 	# 手写路由三保险之二（批B5）：hz update 曾八次吞掉 /overview/activity 手写路由
 	# （批B5 落闸当日验闸实弹第九次，闸当场抓红）——生成完立即验手写路由存活
 	# （注册表+保护注释标记双校验），吞路由当场红而非静默。

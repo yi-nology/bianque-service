@@ -26,7 +26,7 @@ func (s *SessionSvc) RerunNode(ctx context.Context, sessionID, nodeID, mode stri
 	if s.sched == nil {
 		return nil, ekiterrors.NewBadRequestError("重跑面未装配（调度器缺失）")
 	}
-	sess, err := repo.GetSession(ctx, s.db, sessionID)
+	sess, err := s.repos().Sessions.Get(ctx, sessionID)
 	if err != nil {
 		return nil, err
 	}
@@ -56,7 +56,7 @@ func (s *SessionSvc) RerunNode(ctx context.Context, sessionID, nodeID, mode stri
 			return nil, err
 		}
 	}
-	results, err := repo.ListChainNodeResults(ctx, s.db, sessionID)
+	results, err := s.repos().Nodes.List(ctx, sessionID)
 	if err != nil {
 		return nil, err
 	}
@@ -77,20 +77,20 @@ func (s *SessionSvc) RerunNode(ctx context.Context, sessionID, nodeID, mode stri
 		return nil, err
 	}
 	// 与 InjectInput 终态续跑同序：结算存量排队 → 准入 → 重开 → 折清旧终报 → 发布。
-	if _, err := repo.SettleSessionInputs(ctx, s.db, sessionID, repo.InputDiscarded, repo.InputReasonSuperseded); err != nil {
+	if _, err := s.repos().Inputs.Settle(ctx, sessionID, repo.InputDiscarded, repo.InputReasonSuperseded); err != nil {
 		return nil, err
 	}
 	if err := repo.AdmitSessionInput(ctx, s.db, &model.SessionInput{SessionID: sessionID, Content: raw}); err != nil {
 		return nil, err
 	}
-	ok, err := repo.ReopenTerminalSession(ctx, s.db, sessionID)
+	ok, err := s.repos().Sessions.ReopenTerminal(ctx, sessionID)
 	if err != nil {
 		return nil, err
 	}
 	if !ok {
 		// 状态在读写间隙被收敛：清掉本方法的前置写入（锚点/准入行），不制造假进度。
 		_ = repo.DeleteChainResume(ctx, s.db, sessionID)
-		_, _ = repo.SettleSessionInputs(ctx, s.db, sessionID, repo.InputDiscarded, repo.InputReasonSuperseded)
+		_, _ = s.repos().Inputs.Settle(ctx, sessionID, repo.InputDiscarded, repo.InputReasonSuperseded)
 		return nil, ekiterrors.NewConflictError("会话状态已变化，请刷新后重试")
 	}
 	s.foldAndClearStaleReport(ctx, sess)

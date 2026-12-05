@@ -19,16 +19,15 @@ import (
 	ekiterrors "github.com/oekit/pkg/errors"
 
 	"git.enjoye.top/enjoydream/bianque/internal/model"
-	"git.enjoye.top/enjoydream/bianque/internal/repo"
 )
 
 // SessionNodes 会话节点产物清单（node_id 升序）。report 全文不随列表下发——
 // 链长时报告总量可观，列表只出元数据，详情端点按需取。
 func (s *SessionSvc) SessionNodes(ctx context.Context, sessionID string) ([]model.ChainNodeResult, error) {
-	if _, err := repo.GetSession(ctx, s.db, sessionID); err != nil {
+	if _, err := s.repos().Sessions.Get(ctx, sessionID); err != nil {
 		return nil, err
 	}
-	return repo.ListChainNodeResults(ctx, s.db, sessionID)
+	return s.repos().Nodes.List(ctx, sessionID)
 }
 
 // SessionNode 单节点产物全文。无产物 ⇒ 404（未执行/非产出节点/运行未收尾），
@@ -38,10 +37,10 @@ func (s *SessionSvc) SessionNode(ctx context.Context, sessionID, nodeID string) 
 	if nodeID == "" {
 		return nil, ekiterrors.NewBadRequestError("node_id 必填")
 	}
-	if _, err := repo.GetSession(ctx, s.db, sessionID); err != nil {
+	if _, err := s.repos().Sessions.Get(ctx, sessionID); err != nil {
 		return nil, err
 	}
-	row, err := repo.GetChainNodeResult(ctx, s.db, sessionID, nodeID)
+	row, err := s.repos().Nodes.Get(ctx, sessionID, nodeID)
 	if err != nil {
 		return nil, err
 	}
@@ -65,7 +64,7 @@ func (s *SessionSvc) SessionNodeEvents(ctx context.Context, sessionID, nodeID st
 	if limit <= 0 || limit > 2000 {
 		limit = 500
 	}
-	evs, qerr := repo.ListEventsBetween(ctx, s.db, sessionID, row.EventIDStart, row.EventIDEnd, after, limit)
+	evs, qerr := s.repos().Events.Between(ctx, sessionID, row.EventIDStart, row.EventIDEnd, after, limit)
 	if qerr != nil {
 		return nil, fmt.Errorf("读取节点事件失败: %w", qerr)
 	}

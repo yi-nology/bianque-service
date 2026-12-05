@@ -49,6 +49,15 @@ func (f *fakeCore) Verifier() contract.Verifier     { return nil }
 
 func (f *fakeCore) PressureMonitor() contract.PressureMonitor { return fakePressureMonitor{} }
 
+// ResumePaused 收尾保活（#28）：条件迁移 paused→running。
+func (f *fakeCore) ResumePaused(ctx context.Context, sessionID string) bool {
+	if f.deps == nil || f.deps.DB == nil {
+		return false
+	}
+	ok, err := repo.UpdateSessionStatus(ctx, f.deps.DB, sessionID, model.SessionPaused, model.SessionRunning)
+	return err == nil && ok
+}
+
 // SessionStatus 暂停让行判定（#28）：读 DB 真值；未装配 DB 时按 running（不停）。
 func (f *fakeCore) SessionStatus(ctx context.Context, sessionID string) (string, error) {
 	if f.deps == nil || f.deps.DB == nil {

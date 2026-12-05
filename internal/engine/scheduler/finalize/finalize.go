@@ -314,7 +314,7 @@ func (f *Finalizer) convergeTerminalEvent(ctx context.Context, db *gorm.DB, sess
 		}
 	}
 	from, ok, err := repo.FinalizeSessionStatus(ctx, db, sess.SessionID, to, ev,
-		model.SessionRunning, model.SessionWaitingApproval)
+		model.SessionRunning, model.SessionWaitingApproval, model.SessionPaused)
 	if err != nil {
 		f.Logf("终态落库失败 session=%s to=%s from=%s: %v", sess.SessionID, to, from, err)
 		metrics.ObserveSessionStatusWriteFailure(from, to)

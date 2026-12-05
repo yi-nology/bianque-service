@@ -147,7 +147,7 @@ func (q *InputQueue) FinalizeBudgetExhausted(ctx context.Context, db *gorm.DB, s
 	// 双起点收敛写（running / waiting_approval，批次五百四十四）：挂起期迁移写丢失
 	// 时会话会滞留在 waiting_approval，只认 running 起点的终态写会零行 ⇒ 会话永不入终态。
 	from, ok, ferr := repo.ConvergeSessionStatus(ctx, db, sess.SessionID, model.SessionSucceeded,
-		model.SessionRunning, model.SessionWaitingApproval)
+		model.SessionRunning, model.SessionWaitingApproval, model.SessionPaused)
 	if ferr != nil {
 		q.Logf("session=%s 预算收敛终态落库失败: %v", sess.SessionID, ferr)
 		metrics.ObserveSessionStatusWriteFailure(from, model.SessionSucceeded)

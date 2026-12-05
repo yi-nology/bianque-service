@@ -53,6 +53,8 @@ type graphFakeBehavior struct {
 	report *protocol.Report
 	// transientFail 前 N 次调用以**瞬态**失败（自报可重试）——驱动节点级重试。
 	transientFail int
+	// onRun 节点执行中的副作用钩子（如把会话置 paused，测收尾保活）。
+	onRun func()
 }
 
 // transientErr 自报可重试的错误（toolfail 的 RetryableReporter 契约，鸭子类型）。
@@ -94,6 +96,9 @@ func (f *graphFixture) runner(ctx context.Context, sess *model.Session, topID *u
 	}
 	f.waves[idx] = append(f.waves[idx], node.ID)
 	f.mu.Unlock()
+	if beh.onRun != nil {
+		beh.onRun()
+	}
 	// 瞬态失败（自报可重试）——节点级重试的驱动源。
 	if beh.transientFail > 0 {
 		f.mu.Lock()
@@ -767,5 +772,31 @@ func TestGraphExecPauseCancelExits(t *testing.T) {
 		}
 	case <-time.After(time.Second):
 		t.Fatal("暂停中取消应 1s 内退出")
+	}
+}
+
+// TestGraphExecPauseAtFinalNodeReleases 暂停落在最后一波/最后一节点（之后没有边界检查）：
+// 引擎收尾必须把 paused 交回 running，否则会话永久卡 paused。
+func TestGraphExecPauseAtFinalNodeReleases(t *testing.T) {
+	g := &agents.GraphDef{Version: agents.GraphVersion,
+		Nodes: []agents.GraphNode{graphNode("n1", agents.GraphNodeAgent)},
+		Edges: []agents.GraphEdge{},
+	}
+	f := newGraphFixture(t, g)
+	f.behavior["n1"] = graphFakeBehavior{onRun: func() {
+		if err := f.db.Model(&model.Session{}).Where("session_id = ?", "s1").
+			Update("status", model.SessionPaused).Error; err != nil {
+			t.Errorf("置 paused 失败: %v", err)
+		}
+	}}
+	if _, err := f.run(t, g); err != nil {
+		t.Fatalf("图执行失败: %v", err)
+	}
+	var got model.Session
+	if err := f.db.Where("session_id = ?", "s1").First(&got).Error; err != nil {
+		t.Fatal(err)
+	}
+	if got.Status != model.SessionRunning {
+		t.Fatalf("收尾应把 paused 交回 running，实得 %s", got.Status)
 	}
 }

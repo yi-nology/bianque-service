@@ -41,6 +41,7 @@ import (
 	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/recovery"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/target"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/verify"
+	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
 )
 
@@ -109,6 +110,12 @@ func (h host) SessionStatus(ctx context.Context, sessionID string) (string, erro
 		return "", err
 	}
 	return sess.Status, nil
+}
+
+// ResumePaused 收尾保活（#28）：条件迁移 paused→running，零行=已被他路处理。
+func (h host) ResumePaused(ctx context.Context, sessionID string) bool {
+	ok, err := repo.UpdateSessionStatus(ctx, h.s.d().DB, sessionID, model.SessionPaused, model.SessionRunning)
+	return err == nil && ok
 }
 
 // PressureHot 压力高水位闸（usage 锚定：预折叠触发条件之一）。

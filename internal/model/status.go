@@ -38,7 +38,7 @@ var SessionTransitions = map[string][]string{
 		SessionCancelled, SessionTimedOut, SessionPaused},
 	// paused（#28）：恢复回 running；取消/超时/中断收敛到终态；集群中断续跑回 created
 	// （resume_interrupted 开关下与 running 同语义）。
-	SessionPaused: {SessionRunning, SessionCreated, SessionCancelled, SessionFailed, SessionTimedOut},
+	SessionPaused: {SessionRunning, SessionCreated, SessionSucceeded, SessionCancelled, SessionFailed, SessionTimedOut},
 	// waiting_approval：批准恢复（recovery/plan）/ 会话取消 / 会话级超时兜底收敛 /
 	// **终态收敛（succeeded/failed，批次五百四十四）**。
 	//

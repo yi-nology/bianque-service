@@ -63,19 +63,22 @@ func (f *Finalizer) FinalizeTaskError(ctx context.Context, db *gorm.DB, sess *mo
 	switch act {
 	case kfinalize.ActionTakeover:
 		// 接管臂：队列感知归 steer.Decide（有排队才回 created；队列已空按失败收敛不开空轮）。
-		if ksteer.Decide(len(f.Queue().QueuedInputs(ctx, sess.SessionID)) > 0) == ksteer.DecisionRequeue {
+		//
+		// ⭐ 队列读必须走 detached ctx（2026-12-05 生产实弹）：接管到达时编排 ctx 已被
+		// CancelCause 取消，用 ctx 读库 GORM 直接中止 ⇒ QueuedInputs 降级返回空 ⇒
+		// 误判「接管条目已被消费」⇒ 会话 failed + 队列条目 abandoned。用户看到的是
+		// 「引导后会话反而失败」，而接管消息其实还在队列里。成功收尾路径早已改用
+		// dctx（见 FinalizeTaskSuccess 注释），错误收尾路径漏改。
+		dctx, dcancel := contract.DetachedCtx()
+		defer dcancel()
+		if ksteer.Decide(len(f.Queue().QueuedInputs(dctx, sess.SessionID)) > 0) == ksteer.DecisionRequeue {
 			// 接管：不落终态——写环节摘要后回 created，contract.Dispatcher 认领即以接管消息开新一轮
-			//（与自动续跑同一管线；迁移只由本协程执行，无双跑窗口）。detached ctx：编排
-			// ctx 已取消，GORM 会直接中止查询。迁移零行 = 他路已接手：不再写任何东西。
-			dctx, dcancel := contract.DetachedCtx()
-			defer dcancel()
+			//（与自动续跑同一管线；迁移只由本协程执行，无双跑窗口）。迁移零行 = 他路已接手：不再写任何东西。
 			f.Compactor().FoldHistoryOnOverwrite(db, sess) // 接管摘要覆写 FinalReport 前折叠旧结论（批次三十六）
 			return f.FinalizeSteered(dctx, db, sess)
 		}
 		// 接管信号但队列已空：接管条目已被本轮消费（消息已处理过），本轮中断不再回
 		// created 开空轮——按失败收敛。收尾写走 detached ctx（编排 ctx 已取消）。
-		dctx, dcancel := contract.DetachedCtx()
-		defer dcancel()
 		f.Compactor().FoldHistoryOnOverwrite(db, sess) // 失败说明覆写 FinalReport 前折叠旧结论
 		_ = repo.SetSessionFinal(dctx, db, sess.SessionID, "## 会话被接管后中断\n\n接管消息已在本轮消费，但编排随后中断（无排队条目续跑）。可注入新输入重新触发。"+f.Queue().InterruptedStepsNote(dctx, db, sess.SessionID, false), nil)
 		f.convergeTerminalEvent(dctx, db, sess, model.SessionFailed, "error",

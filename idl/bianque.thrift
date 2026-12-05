@@ -153,6 +153,13 @@ service BianqueAPI {
     // 他副本编排中时 accepted=true 受理，控制事件异步生效——P2-1）
     session.CancelSessionView CancelSession(1: session.CancelSessionReq req) (api.post="/api/v1/sessions/:session_id/cancel")
 
+    // 暂停工作流运行（#28 对标 LoopForge LOOP pause/resume：仅 entry=chain；波次边界
+    // 协作让行，当前波节点跑完后不再调度下一波；跨副本经 DB 状态生效）
+    session.SessionPauseView PauseSession(1: session.GetSessionEventsReq req) (api.post="/api/v1/sessions/:session_id/pause")
+
+    // 继续已暂停的工作流（状态回 running；执行副本 1s DB 轮询内续跑同一轮）
+    session.SessionPauseView ResumeSession(1: session.GetSessionEventsReq req) (api.post="/api/v1/sessions/:session_id/resume")
+
     // 打开会话即落已读游标（批六四八未读标记）：幂等 upsert；权限=会话读权限。
     session.MarkSessionReadView MarkSessionRead(1: session.GetSessionEventsReq req) (api.post="/api/v1/sessions/:session_id/read")
 
@@ -175,6 +182,9 @@ service BianqueAPI {
     // 排队输入列表（admitted，准入序；P2-3 真队列管理面）
     session.SessionQueueView ListSessionQueue(1: session.GetSessionEventsReq req) (api.get="/api/v1/sessions/:session_id/queue")
 
+    // 会话已执行链节点（#26 审批退回重跑的目标候选；chain_node 事件投影，最近状态）
+    approval.ChainNodeTargetsView ListSessionChainNodes(1: session.GetSessionEventsReq req) (api.get="/api/v1/sessions/:session_id/chain-nodes")
+
     // spill 溢出存档清单（批三百零一，控制台取回面；与 read_spill 同会话隔离判据）
     session.SessionSpillsView GetSessionSpills(1: session.GetSessionEventsReq req) (api.get="/api/v1/sessions/:session_id/spills")
 
@@ -186,6 +196,9 @@ service BianqueAPI {
 
     // 排队条目立即执行（接管语义：ErrSteered 中止当前轮，以本条目开新一轮）
     session.PromoteQueueItemView PromoteSessionQueueItem(1: session.QueueItemReq req) (api.post="/api/v1/sessions/:session_id/queue/:input_id/promote")
+
+    // 编辑排队条目（steer=true 编辑并立即执行＝引导；#10 队列编辑面）
+    session.SessionQueueView UpdateSessionQueueItem(1: session.UpdateQueueItemReq req) (api.post="/api/v1/sessions/:session_id/queue/:input_id/update")
 
     // 绑定/替换会话目标（P3-1 目标驻留；active 目标覆写 objective，终态重设从零计轮）
     session.SetGoalView SetSessionGoal(1: session.SetGoalReq req) (api.post="/api/v1/sessions/:session_id/goal")

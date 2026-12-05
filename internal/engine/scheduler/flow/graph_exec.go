@@ -206,6 +206,40 @@ func (e *Engine) execGraph(ctx context.Context, sess *model.Session, topID *uint
 	return e.execGraphWith(ctx, sess, topID, ch, st, e.runGraphNode)
 }
 
+// GraphPausePoll 暂停轮询间隔（#28）：暂停状态由 DB 承载，轮询间隔即「继续」的
+// 响应上界（也是跨副本唯一的唤醒通道——执行副本可能不是 API 所在副本）。
+var GraphPausePoll = time.Second
+
+// waitWhilePaused 波次边界让行（#28 对标 LoopForge LOOP pause/resume）：status=paused
+// 时阻塞（当前波已跑完，不再调度下一波）；状态回 running 即继续同一轮；ctx 取消
+// （用户取消/停机）返回取消错误走既有收尾。DB 读失败按「未暂停」继续——暂停是
+// 增强面，不能因观测抖动把编排卡死。
+//
+// 事件留痕在 API 侧（状态落库即发 session_paused/resumed）；本函数只负责让行与
+// 读状态的跨副本一致性——执行副本可能不是接请求的副本，DB 轮询是唯一唤醒通道。
+func (e *Engine) waitWhilePaused(ctx context.Context, sess *model.Session) error {
+	for {
+		// 探针用「脱离取消、保留值」的 ctx（context.WithoutCancel）：编排 ctx 被取消
+		// 时若直接用它查库，GORM 当场返回 context canceled ⇒ 误判「未暂停」⇒ 取消中
+		// 的图反而继续跑节点（#28 回归用例在并发负载下抓到的假完成）。值仍保留 ⇒
+		// 租户作用域不丢。2s 上限防 DB 抖动把波次边界卡死。
+		probeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
+		status, err := e.c.SessionStatus(probeCtx, sess.SessionID)
+		cancel()
+		if err != nil {
+			return nil
+		}
+		if status != model.SessionPaused {
+			return nil
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(GraphPausePoll):
+		}
+	}
+}
+
 // execGraphWith 图模型执行（可注入节点执行器——测试用假实现覆盖调度语义）。
 func (e *Engine) execGraphWith(ctx context.Context, sess *model.Session, topID *uint64,
 	ch *agents.ChainDef, st *contract.ChainRunState, runner graphNodeRunner) error {
@@ -242,6 +276,9 @@ func (e *Engine) execGraphWith(ctx context.Context, sess *model.Session, topID *
 	var graphErr error
 
 	for alive > 0 {
+		if err := e.waitWhilePaused(ctx, sess); err != nil {
+			return err
+		}
 		if st.Aborted != "" {
 			break
 		}
@@ -266,12 +303,22 @@ func (e *Engine) execGraphWith(ctx context.Context, sess *model.Session, topID *
 			break
 		}
 		sort.Strings(ready)
-		// AND 汇聚（spec §5.6 决策 1）：全部入边都被激活才运行；任一入边未激活
-		// ⇒ 该节点跳过。跳过的节点仍要解析自己的出边（未激活）——否则下游会
+		// 汇聚规则（spec §5.6 决策 1 + #27 增量）：
+		//   - 缺省 all：全部入边都被激活才运行（AND 汇聚）；任一入边未激活 ⇒ 跳过。
+		//   - any：任一入边被激活即运行（条件分支汇合；未选中分支不激活、不阻塞）。
+		// 跳过的节点仍要解析自己的出边（未激活）——否则下游会
 		// 永远等不到「已解析」，调度死等。
 		var runnable []string
 		var skipNow []string
 		for _, id := range ready {
+			if plan.nodes[id].Join == agents.GraphJoinAny {
+				if activated[id] > 0 {
+					runnable = append(runnable, id)
+				} else {
+					skipNow = append(skipNow, id)
+				}
+				continue
+			}
 			if activated[id] >= plan.inCount[id] {
 				runnable = append(runnable, id)
 			} else {
@@ -902,6 +949,16 @@ func (e *Engine) evalGraphCondition(sess *model.Session, node *agents.GraphNode,
 				unresolved = append(unresolved, c.When.Field)
 				continue
 			}
+			// JSON Pointer 下钻（ChainWhen.Pointer）：判定对象可以是输出整包
+			// （field=n1.output.json + pointer=/severity）。路径不存在按
+			// 「未解析」留痕并走 default，不 panic。
+			if c.When.Pointer != "" {
+				got, ok = agents.ResolveJSONPointer(got, c.When.Pointer)
+				if !ok {
+					unresolved = append(unresolved, c.When.Field+c.When.Pointer)
+					continue
+				}
+			}
 			if agents.CompareGraphValue(c.When.Op, got, c.When.Value) {
 				e.pubGraphCondition(sess, nst, node, c, c.When.Field, c.When.Op, c.When.Value)
 				return c.ID, unresolved
@@ -921,7 +978,8 @@ func (e *Engine) pubGraphCondition(sess *model.Session, nst *contract.ChainRunSt
 	node *agents.GraphNode, c agents.GraphCase, field, op string, value any) {
 	e.c.Publisher().Pub(sess.SessionID, sess.CaseID, nil, eventbus.EventChainCondition, "info",
 		map[string]any{"chain": nst.ChainSlug, "node_id": node.ID, "case": c.ID,
-			"field": field, "op": op, "value": value, "branch": c.ID})
+			"field": field, "op": op, "value": value, "branch": c.ID,
+			"pointer": c.When.Pointer})
 }
 
 // skipGraphNode 未执行节点的 skip 留痕行。

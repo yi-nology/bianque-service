@@ -1687,3 +1687,23 @@ func _dispatchrequirementMw() []app.HandlerFunc {
 	// your code...
 	return nil
 }
+
+func _updatesessionqueueitemMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _pausesessionMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _resumesessionMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _listsessionchainnodesMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}

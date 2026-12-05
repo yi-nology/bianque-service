@@ -115,6 +115,7 @@ func (b GraphBudget) Normalize() GraphBudget {
 var GraphVarKeys = map[string][]string{
 	GraphNodeAgent: {
 		"output",
+		"output.json",
 		"output.summary",
 		"output.conclusion",
 		"output.confidence",
@@ -134,6 +135,7 @@ var GraphVarKeys = map[string][]string{
 	// 子链节点：子链聚合报告（与 agent 节点同形——报告字段全量可引用）。
 	GraphNodeChain: {
 		"output",
+		"output.json",
 		"output.summary",
 		"output.conclusion",
 		"output.confidence",
@@ -223,6 +225,13 @@ const (
 	GraphPortFail = "fail"
 	// GraphCaseDefault 兜底 case id（condition 节点必须存在）。
 	GraphCaseDefault = "default"
+
+	// GraphJoinAll 多入边汇聚：全部入边都被激活才运行（缺省；AND 汇聚）。
+	GraphJoinAll = "all"
+	// GraphJoinAny 多入边汇聚：任一入边被激活即运行（条件分支汇合；未选中分支
+	// 不激活入边、不阻塞汇聚节点——对齐 LoopForge none_failed_min_one_success
+	// 在本引擎端口语义下的形态）。
+	GraphJoinAny = "any"
 )
 
 // graphNodeIDRe 节点 id 字符集：稳定 id 会被拼进事件载荷、变量路径与续跑锚点，
@@ -286,11 +295,14 @@ type GraphNode struct {
 	Produces []string `yaml:"produces,omitempty"`
 	Needs    []string `yaml:"needs,omitempty"`
 
-	// 通用：错误策略 / 重试 / 超时
+	// 通用：错误策略 / 重试 / 超时 / 汇聚
 	OnError      string      `yaml:"on_error,omitempty"`
 	DefaultValue any         `yaml:"default_value,omitempty"`
 	Retry        *GraphRetry `yaml:"retry,omitempty"`
 	TimeoutSec   int         `yaml:"timeout_sec,omitempty"`
+	// Join 多入边汇聚规则：""/"all"=全部入边激活才运行（缺省）；"any"=任一入边
+	// 激活即运行（条件分支汇合）。单入边节点无意义（校验不拦，调度等价）。
+	Join string `yaml:"join,omitempty"`
 }
 
 // GraphEdge 图模型边（控制流）。Port 缺省 = out（普通节点可多条 out 边 ⇒ 并行发散）。
@@ -893,6 +905,11 @@ func validateGraphNode(n GraphNode, at string) []string {
 	if n.TimeoutSec < 0 {
 		probs = append(probs, at+": timeout_sec 不能为负")
 	}
+	switch n.Join {
+	case "", GraphJoinAll, GraphJoinAny:
+	default:
+		probs = append(probs, fmt.Sprintf("%s: 非法 join %q（all|any）", at, n.Join))
+	}
 	return probs
 }
 
@@ -1116,14 +1133,31 @@ func ValidateGraphWhen(w ChainWhen) string {
 	if w.Field == "" {
 		return "判定域缺 field"
 	}
+	if w.Pointer != "" {
+		if !strings.HasPrefix(w.Pointer, "/") {
+			return fmt.Sprintf("pointer %q 非法（RFC 6901：必须以 / 开头，如 /severity）", w.Pointer)
+		}
+	}
+	// report：图模型里的「最近一份报告」整包判定域（v2 短名之外唯一保留的
+	// 报告域）；其余必须走变量路径（如 n1.output.json）。
+	if w.Field == "report" {
+		if w.Pointer == "" {
+			return "判定域 report 需要 pointer（如 /severity；整包不可比较）"
+		}
+		return validateGraphWhenOp(w.Op)
+	}
 	if !strings.Contains(w.Field, ".") {
 		return fmt.Sprintf("判定域 %q 必须引用变量路径（如 n1.output.confidence；v2 短名已退役）", w.Field)
 	}
-	switch w.Op {
+	return validateGraphWhenOp(w.Op)
+}
+
+func validateGraphWhenOp(op string) string {
+	switch op {
 	case "eq", "ne", "in", "contains":
 		return ""
 	default:
-		return fmt.Sprintf("变量路径判定域只支持 eq/ne/in/contains（实际 %q）", w.Op)
+		return fmt.Sprintf("变量路径判定域只支持 eq/ne/in/contains（实际 %q）", op)
 	}
 }
 

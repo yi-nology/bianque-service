@@ -116,3 +116,29 @@ func TestPromoteAndDiscardSessionInput(t *testing.T) {
 		t.Fatalf("置顶后应仅剩接管条目, got %+v", after)
 	}
 }
+
+func TestUpdateSessionInput(t *testing.T) {
+	db, ctx := queueFixture(t)
+	_ = AdmitSessionInput(ctx, db, &model.SessionInput{SessionID: "s1", Content: "旧文本"})
+	rows, _ := ListAdmittedInputs(ctx, db, "s1")
+
+	ok, err := UpdateSessionInput(ctx, db, "s1", rows[0].ID, "新文本")
+	if err != nil || !ok {
+		t.Fatalf("编辑应命中, ok=%v err=%v", ok, err)
+	}
+	after, _ := ListAdmittedInputs(ctx, db, "s1")
+	if len(after) != 1 || after[0].Content != "新文本" {
+		t.Fatalf("编辑后内容应更新, got %+v", after)
+	}
+	// 已移除条目不可编辑（only admitted）。
+	if _, _, derr := DiscardSessionInput(ctx, db, "s1", rows[0].ID); derr != nil {
+		t.Fatal(derr)
+	}
+	if ok, _ := UpdateSessionInput(ctx, db, "s1", rows[0].ID, "又改"); ok {
+		t.Fatal("已移除条目编辑应零行")
+	}
+	// 跨会话不命中（会话隔离判据）。
+	if ok, _ := UpdateSessionInput(ctx, db, "s2", rows[0].ID, "x"); ok {
+		t.Fatal("跨会话编辑应零行")
+	}
+}

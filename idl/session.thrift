@@ -40,6 +40,8 @@ struct SessionView {
     31: optional string team_slug  (api.json="team_slug")  // 团队作用域（批次二百四十前端面透出；空=未挂团）
     32: optional string model_profile (api.json="model_profile") // 会话级选模档案（批次二百五十二；空=平台角色路由）
     33: optional string creator    (api.json="creator")    // 会话创建者身份（批610定时来源徽标；user:<名>=人工/automation:<id>=定时任务/alerts:=告警——同 model.Creator* 前缀族）
+    34: optional i64 cost_unpriced_calls (api.json="cost_unpriced_calls") // #29：未配价调用数（>0 ⇒ cost_usd 只是已配价部分）
+    35: optional string cost_status (api.json="cost_status") // #29 成本口径：estimated|partial|unknown（空=无 LLM 调用）
 }
 
 // ── 会话对话模式（批次四十，对标 ZCode runtime_mode）──
@@ -130,6 +132,8 @@ struct SessionSummaryView {
     15: optional string team_slug (api.json="team_slug")  // 团队作用域（批次二百四十前端面；空=未挂团）
     16: optional string expert_slug (api.json="expert_slug") // 处理本会话的专家（最后环节 agent_slug，与头部专家徽标 fallback 同源；批六四四列表身份位——单机场景 localhost 零信息量，空=尚无环节）
     17: optional bool unread (api.json="unread") // 未读标记（批六四八）：终态落定后没打开过（报告等回看）；运行中恒 false；匿名/鉴权关恒 false
+    18: optional i64 cost_unpriced_calls (api.json="cost_unpriced_calls") // #29：未配价调用数
+    19: optional string cost_status (api.json="cost_status") // #29：estimated|partial|unknown（空=无调用）
 }
 
 // MarkSessionReadView 打开即落已读游标（批六四八）的空载荷回包（信封统一，无数据面）。
@@ -220,6 +224,13 @@ struct CancelSessionView {
     3: bool accepted              (api.json="accepted")  // true=跨副本受理（202 异步生效，P2-1）
 }
 
+// ── 运行暂停/继续（#28，仅工作流 entry=chain；波次边界协作让行）──
+
+struct SessionPauseView {
+    1: string session_id          (api.json="session_id")
+    2: string status              (api.json="status")      // paused|running
+}
+
 // ── 手动压缩（批次三十六，对标 ZCode /compact）──
 
 struct CompactSessionReq {
@@ -249,6 +260,15 @@ struct SessionQueueView {
 struct QueueItemReq {
     1: string session_id          (api.path="session_id")
     2: i64 input_id               (api.path="input_id")
+}
+
+// 队列条目编辑/引导（P2-3 编辑面）：text 必填（trim 后 1..8000 字节）；
+// steer=true 表示「编辑并立即执行」（同一行接管 + ErrSteered 协作中止当前轮）。
+struct UpdateQueueItemReq {
+    1: string session_id          (api.path="session_id")
+    2: i64 input_id               (api.path="input_id")
+    3: string text                (api.json="text")
+    4: bool steer                 (api.json="steer")
 }
 
 struct PromoteQueueItemView {

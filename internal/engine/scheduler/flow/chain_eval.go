@@ -19,6 +19,21 @@ import (
 // evalChainWhen 条件判定（spec §3 判定域）：确定性、可重放；判定对象=最近一份产出报告。
 func evalChainWhen(w agents.ChainWhen, input string, last *protocol.Report) bool {
 	switch w.Field {
+	case "report":
+		// 最近一份报告整包（JSON Pointer 判定域，ChainWhen.Pointer 必填——
+		// 整包本身不可比较）。图模型更推荐 `n1.output.json` 的显式变量路径。
+		got := reportJSONValue(last)
+		if got == nil {
+			return false
+		}
+		if w.Pointer != "" {
+			var ok bool
+			got, ok = agents.ResolveJSONPointer(got, w.Pointer)
+			if !ok {
+				return false
+			}
+		}
+		return agents.CompareGraphValue(w.Op, got, w.Value)
 	case "confidence":
 		val := ""
 		if last != nil {

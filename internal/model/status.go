@@ -13,10 +13,14 @@ const (
 	SessionCreated         = "created"
 	SessionRunning         = "running"
 	SessionWaitingApproval = "waiting_approval"
-	SessionSucceeded       = "succeeded"
-	SessionFailed          = "failed"
-	SessionCancelled       = "cancelled"
-	SessionTimedOut        = "timed_out"
+	// SessionPaused 运行暂停（#28 对标 LoopForge LOOP pause/resume）：仅图/链执行在
+	// **波次边界**协作让行（当前节点跑完后不再调度下一波），恢复即继续同一轮。
+	// 与非链会话无关：Pause API 只对 entry=chain 放行。
+	SessionPaused    = "paused"
+	SessionSucceeded = "succeeded"
+	SessionFailed    = "failed"
+	SessionCancelled = "cancelled"
+	SessionTimedOut  = "timed_out"
 )
 
 // SessionTransitions 会话状态迁移白名单（状态机显式化，2026-10-03 会话平面审计）：
@@ -31,7 +35,10 @@ var SessionTransitions = map[string][]string{
 	// running：编排收尾全族（续跑回 created/终态三分/接管）+ 审批进出（plan.go 提审/
 	// 恢复重入）。
 	SessionRunning: {SessionCreated, SessionWaitingApproval, SessionSucceeded, SessionFailed,
-		SessionCancelled, SessionTimedOut},
+		SessionCancelled, SessionTimedOut, SessionPaused},
+	// paused（#28）：恢复回 running；取消/超时/中断收敛到终态；集群中断续跑回 created
+	// （resume_interrupted 开关下与 running 同语义）。
+	SessionPaused: {SessionRunning, SessionCreated, SessionCancelled, SessionFailed, SessionTimedOut},
 	// waiting_approval：批准恢复（recovery/plan）/ 会话取消 / 会话级超时兜底收敛 /
 	// **终态收敛（succeeded/failed，批次五百四十四）**。
 	//

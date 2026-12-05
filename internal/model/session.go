@@ -118,6 +118,10 @@ type Session struct {
 	CompletionTokens int64   `json:"completion_tokens,omitempty"`
 	LLMCalls         int64   `json:"llm_calls,omitempty"`
 	CostUSD          float64 `json:"cost_usd,omitempty"` // 成本估算（conf llm.pricing 计价；未配价=0）
+	// CostUnpricedCalls 未配价调用计数（#29 成本 unknown 语义）：>0 说明 cost_usd 只是
+	// 「已配价部分的钱」，不是全部——列表/详情必须显示「成本未知/部分未知」而不是 $0。
+	// 与 llm_usage 事件的 cost_unpriced 标志同源（逐次真实调用累计）。
+	CostUnpricedCalls int64 `json:"cost_unpriced_calls,omitempty"`
 
 	CreatedAt time.Time `gorm:"index" json:"created_at,omitempty"`
 	UpdatedAt time.Time `json:"updated_at,omitempty"`

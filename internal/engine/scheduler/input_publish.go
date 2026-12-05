@@ -7,6 +7,7 @@ package scheduler
 // 与压缩/装配不是同一件事。
 
 import (
+	"git.enjoye.top/enjoydream/bianque/internal/engine/events"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"github.com/oagentkit/textx/textutil"
 	"github.com/yi-nology/goagent-kernel/eventbus"
@@ -32,6 +33,17 @@ func (s *Scheduler) PublishSessionCancelled(sessionID, caseID, reason string) {
 func (s *Scheduler) PublishSessionCancelRequested(sessionID, caseID, operator string) {
 	s.Publisher().Pub(sessionID, caseID, nil, eventbus.EventSessionCancelRequested, "warn",
 		map[string]any{"operator": operator, "cross_replica": true})
+}
+
+// PublishSessionPaused 暂停状态落库后的时间线留痕（#28）：暂停是协作式的，引擎在
+// 波次边界才真正让行——本事件锚定「用户已暂停」，当前节点的收尾仍可能继续若干秒。
+func (s *Scheduler) PublishSessionPaused(sessionID, caseID string) {
+	s.Publisher().PubEvent(sessionID, caseID, nil, events.SessionPaused())
+}
+
+// PublishSessionResumed 恢复状态落库后的时间线留痕（#28）：下一波继续同一轮。
+func (s *Scheduler) PublishSessionResumed(sessionID, caseID string) {
+	s.Publisher().PubEvent(sessionID, caseID, nil, events.SessionResumed())
 }
 
 // PublishUserInput 用户输入事件出口（SessionSvc 创建/注入时调用）：用户侧对话留痕——

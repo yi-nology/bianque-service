@@ -31,6 +31,9 @@ type ChainRevisionView struct {
 	Note      string    `json:"note,omitempty"`
 	CreatedBy string    `json:"created_by,omitempty"`
 	CreatedAt time.Time `json:"created_at"`
+	// SpecYAML 该修订的 YAML 全文（#9 版本 diff：前端双选对比；只在版本面透出，
+	// 列表/运行面不带——与 template.Spec 同一内容源，发布时整段写入）。
+	SpecYAML string `json:"spec_yaml,omitempty"`
 }
 
 // ChainVersionInfo 版本总览（发布指针 + 漂移 + 修订清单）。
@@ -47,6 +50,7 @@ func revisionView(m *model.ChainRevision) ChainRevisionView {
 	return ChainRevisionView{
 		Rev: m.Rev, Hash: m.Hash, State: m.State, Note: m.Note,
 		CreatedBy: m.CreatedBy, CreatedAt: m.CreatedAt,
+		SpecYAML: string(m.Spec),
 	}
 }
 

@@ -49,6 +49,18 @@ func (f *fakeCore) Verifier() contract.Verifier     { return nil }
 
 func (f *fakeCore) PressureMonitor() contract.PressureMonitor { return fakePressureMonitor{} }
 
+// SessionStatus 暂停让行判定（#28）：读 DB 真值；未装配 DB 时按 running（不停）。
+func (f *fakeCore) SessionStatus(ctx context.Context, sessionID string) (string, error) {
+	if f.deps == nil || f.deps.DB == nil {
+		return model.SessionRunning, nil
+	}
+	sess, err := repo.GetSession(ctx, f.deps.DB, sessionID)
+	if err != nil {
+		return "", err
+	}
+	return sess.Status, nil
+}
+
 // newFakeCore 构造编排面 + 最小宿主替身（返回编排面；替身自指在构造后填好）。
 func newFakeCore(d *contract.Deps) *Engine {
 	fc := &fakeCore{deps: d}

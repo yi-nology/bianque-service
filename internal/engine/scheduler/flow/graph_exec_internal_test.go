@@ -16,6 +16,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/glebarez/sqlite"
 	"gorm.io/gorm"
@@ -275,6 +276,117 @@ func TestGraphExecAndJoinSkipsNode(t *testing.T) {
 	}
 	if !found {
 		t.Fatalf("跳过的节点应落 skipped 环节行，实际: %v", skipped)
+	}
+}
+
+// TestGraphExecJoinAnyRunsOnOneBranch any 汇聚：任一路激活即运行（#27）。
+// 条件分流的另一路未激活不阻塞汇聚节点——这是 LoopForge none_failed_min_one_success
+// 在本引擎端口语义下的形态。
+func TestGraphExecJoinAnyRunsOnOneBranch(t *testing.T) {
+	joinNode := graphNode("n4", agents.GraphNodeNotify)
+	joinNode.Join = agents.GraphJoinAny
+	g := &agents.GraphDef{Version: agents.GraphVersion,
+		Nodes: []agents.GraphNode{
+			graphNode("n1", agents.GraphNodeAgent),
+			graphNode("n2", agents.GraphNodeTool),
+			graphNode("n3", agents.GraphNodeCondition),
+			joinNode,
+		},
+		Edges: []agents.GraphEdge{
+			{From: "n1", To: "n2"},
+			{From: "n1", To: "n3"},
+			{From: "n2", To: "n4"},
+			{From: "n3", Port: "default", To: "n4"},
+		},
+	}
+	f := newGraphFixture(t, g)
+	f.behavior["n3"] = graphFakeBehavior{ports: []string{"other"}}
+	if _, err := f.run(t, g); err != nil {
+		t.Fatalf("图执行失败: %v", err)
+	}
+	executed := f.executedNodes()
+	found := false
+	for _, id := range executed {
+		if id == "n4" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("any 汇聚应执行 n4（n2 路已激活），实际: %v", executed)
+	}
+}
+
+// TestGraphExecJoinAnySkipsWhenNoBranch 两路都未激活 ⇒ any 汇聚节点跳过并留痕。
+func TestGraphExecJoinAnySkipsWhenNoBranch(t *testing.T) {
+	joinNode := graphNode("n3", agents.GraphNodeNotify)
+	joinNode.Join = agents.GraphJoinAny
+	g := &agents.GraphDef{Version: agents.GraphVersion,
+		Nodes: []agents.GraphNode{
+			graphNode("n1", agents.GraphNodeCondition),
+			graphNode("n2", agents.GraphNodeCondition),
+			joinNode,
+		},
+		Edges: []agents.GraphEdge{
+			{From: "n1", To: "n3"},
+			{From: "n2", Port: "hit", To: "n3"},
+		},
+	}
+	f := newGraphFixture(t, g)
+	f.behavior["n1"] = graphFakeBehavior{ports: []string{"miss"}}
+	f.behavior["n2"] = graphFakeBehavior{ports: []string{"default"}}
+	if _, err := f.run(t, g); err != nil {
+		t.Fatalf("图执行失败: %v", err)
+	}
+	executed := f.executedNodes()
+	for _, id := range executed {
+		if id == "n3" {
+			t.Fatalf("any 汇聚在无激活入边时应跳过，实际执行: %v", executed)
+		}
+	}
+	found := false
+	for _, s := range f.skippedStepIDs(t) {
+		if s == "chain:notify" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("any 汇聚跳过应留痕，实际: %v", f.skippedStepIDs(t))
+	}
+}
+
+// TestGraphEvalConditionJSONPointer 条件判定支持 JSON Pointer 下钻（#27）：
+// field=n1.output.json + pointer=/severity。
+func TestGraphEvalConditionJSONPointer(t *testing.T) {
+	g := &agents.GraphDef{Version: agents.GraphVersion,
+		Nodes: []agents.GraphNode{graphNode("n1", agents.GraphNodeAgent)},
+	}
+	f := newGraphFixture(t, g)
+	vars := newGraphVars()
+	vars.SetNode("n1", "output.json", map[string]any{
+		"severity":       "high",
+		"recommendation": map[string]any{"action": "restart"},
+	})
+	node := &agents.GraphNode{
+		ID: "c1", Type: agents.GraphNodeCondition,
+		Cases: []agents.GraphCase{
+			{ID: "high", When: &agents.ChainWhen{Field: "n1.output.json", Pointer: "/severity", Op: "eq", Value: "high"}},
+			{ID: "restart", When: &agents.ChainWhen{Field: "n1.output.json", Pointer: "/recommendation/action", Op: "eq", Value: "restart"}},
+			{ID: agents.GraphCaseDefault},
+		},
+	}
+	st := &contract.ChainRunState{ChainSlug: "workflow/test", Graph: true}
+	got, unresolved := f.engine.evalGraphCondition(f.sess, node, st, vars)
+	if got != "high" {
+		t.Fatalf("pointer 判定应命中 high，实际 %q（unresolved=%v）", got, unresolved)
+	}
+	// 缺路径按未解析留痕并走 default。
+	node.Cases = []agents.GraphCase{
+		{ID: "missing", When: &agents.ChainWhen{Field: "n1.output.json", Pointer: "/nocase", Op: "eq", Value: "x"}},
+		{ID: agents.GraphCaseDefault},
+	}
+	got, unresolved = f.engine.evalGraphCondition(f.sess, node, st, vars)
+	if got != agents.GraphCaseDefault || len(unresolved) == 0 {
+		t.Fatalf("缺路径应走 default 且留痕，实际 %q unresolved=%v", got, unresolved)
 	}
 }
 
@@ -571,5 +683,89 @@ func TestGraphNodeNoRetryByDefault(t *testing.T) {
 	}
 	if got := f.attempts["n1"]; got != 1 {
 		t.Fatalf("缺省不应重试，实际尝试 %d 次", got)
+	}
+}
+
+// TestGraphExecPausesAtWaveBoundary 暂停/继续（#28）：status=paused 时波次边界让行
+// （一个节点都不跑），恢复后同一轮继续跑完全部节点。
+func TestGraphExecPausesAtWaveBoundary(t *testing.T) {
+	old := GraphPausePoll
+	GraphPausePoll = 5 * time.Millisecond
+	defer func() { GraphPausePoll = old }()
+
+	g := &agents.GraphDef{Version: agents.GraphVersion,
+		Nodes: []agents.GraphNode{graphNode("n1", agents.GraphNodeAgent), graphNode("n2", agents.GraphNodeTool)},
+		Edges: []agents.GraphEdge{{From: "n1", To: "n2"}},
+	}
+	f := newGraphFixture(t, g)
+	if err := f.db.Model(&model.Session{}).Where("session_id = ?", "s1").
+		Update("status", model.SessionPaused).Error; err != nil {
+		t.Fatal(err)
+	}
+	ch := &agents.ChainDef{Slug: "workflow/custom/pause-test", Graph: g}
+	st := &contract.ChainRunState{ChainSlug: ch.Slug, Input: "输入", Seq: 1, Graph: true}
+	done := make(chan error, 1)
+	go func() {
+		var topID uint64
+		done <- f.engine.execGraphWith(context.Background(), f.sess, &topID, ch, st, f.runner)
+	}()
+	select {
+	case err := <-done:
+		t.Fatalf("暂停中不应执行完（err=%v）", err)
+	case <-time.After(80 * time.Millisecond):
+	}
+	if got := f.executedNodes(); len(got) != 0 {
+		t.Fatalf("暂停期间不应执行任何节点: %v", got)
+	}
+	if err := f.db.Model(&model.Session{}).Where("session_id = ?", "s1").
+		Update("status", model.SessionRunning).Error; err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("恢复后执行应成功: %v", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("恢复后 2s 内应执行完")
+	}
+	if got := f.executedNodes(); len(got) != 2 {
+		t.Fatalf("恢复后应跑完全部节点: %v", got)
+	}
+}
+
+// TestGraphExecPauseCancelExits 暂停中取消（ctx 取消）立即退出让行，不永挂。
+func TestGraphExecPauseCancelExits(t *testing.T) {
+	old := GraphPausePoll
+	GraphPausePoll = 5 * time.Millisecond
+	defer func() { GraphPausePoll = old }()
+
+	g := &agents.GraphDef{Version: agents.GraphVersion,
+		Nodes: []agents.GraphNode{graphNode("n1", agents.GraphNodeAgent)},
+		Edges: []agents.GraphEdge{},
+	}
+	f := newGraphFixture(t, g)
+	if err := f.db.Model(&model.Session{}).Where("session_id = ?", "s1").
+		Update("status", model.SessionPaused).Error; err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	ch := &agents.ChainDef{Slug: "workflow/custom/pause-cancel", Graph: g}
+	st := &contract.ChainRunState{ChainSlug: ch.Slug, Input: "输入", Seq: 1, Graph: true}
+	done := make(chan error, 1)
+	go func() {
+		var topID uint64
+		done <- f.engine.execGraphWith(ctx, f.sess, &topID, ch, st, f.runner)
+	}()
+	time.Sleep(30 * time.Millisecond)
+	cancel()
+	select {
+	case err := <-done:
+		if err == nil || !strings.Contains(err.Error(), "context canceled") {
+			t.Fatalf("取消应返回 context canceled，got %v", err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("暂停中取消应 1s 内退出")
 	}
 }

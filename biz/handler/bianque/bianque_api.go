@@ -119,7 +119,9 @@ func ListSessions(ctx context.Context, c *app.RequestContext) {
 			SessionID: s.SessionID, CaseID: s.CaseID, Status: s.Status, Title: s.Title, Host: s.Host,
 			PromptTokens: s.PromptTokens, CompletionTokens: s.CompletionTokens, LlmCalls: s.LLMCalls,
 			CostUsd: s.CostUSD, UpdatedAt: s.UpdatedAt.Format(time.RFC3339), Cluster: s.Cluster,
-			TargetPending: s.TargetPending, TeamSlug: optStr(s.TeamID),
+			CostUnpricedCalls: optInt64(s.CostUnpricedCalls),
+			CostStatus:        optStr(costStatusOf(s.LLMCalls, s.CostUnpricedCalls, s.CostUSD)),
+			TargetPending:     s.TargetPending, TeamSlug: optStr(s.TeamID),
 			// 批六四四：处理本会话的专家（列表身份位——单机场景 host 恒 localhost 零信息量）。
 			ExpertSlug: optStr(s.ExpertSlug),
 			// 批六四八：未读标记（终态落定后没打开过；匿名/运行中恒 false）。
@@ -612,6 +614,32 @@ func Decide(ctx context.Context, c *app.RequestContext) {
 	// 批C3 委派分支：decision=delegate 走 Delegate（校验链在 svc 层单源）。委派不是
 	// 决策——单据保持 pending，confirm_phrase/approved_steps/scope 均不适用（红线：
 	// 不触 approved/rejected 的决策内核，不签执行 token）。
+	if req.Decision == "rework" {
+		// #26 退回重跑：权限面与 reject 完全同链（上面的大段预检已跑完），这里只做
+		// 参数校验与编排委托——驳回当前闸门 + 以 target_node 为起点续跑。
+		target := strings.TrimSpace(req.GetTargetNode())
+		if target == "" {
+			codedErrorResp(c, consts.StatusBadRequest, errcode.ReqInvalid,
+				"decision=rework 需 target_node（退回重跑的起点节点）", nil)
+			return
+		}
+		ok, rerr := deps.Approvals.Rework(ctx, req.ApprovalID, target, req.Note, operator)
+		if rerr != nil {
+			failCoded(ctx, c, rerr)
+			return
+		}
+		if !ok {
+			codedErrorResp(c, 409, errcode.ApprovalAlreadyDecided, "审批单已被决策或已过期（条件更新零行）", nil)
+			return
+		}
+		a, gerr := deps.Approvals.Get(ctx, req.ApprovalID)
+		if gerr != nil {
+			failCoded(ctx, c, gerr)
+			return
+		}
+		mw.SuccessResp(c, &approval.DecideView{Status: a.Status})
+		return
+	}
 	if req.Decision == "delegate" {
 		// 批F1 fix I-1：delegate 与 execute 互斥——委派不触决策内核，execute 意图没有
 		// 承载点，静默丢弃=参数被忽略的哑错误；显式 400 与「非 plan 单 execute=true」
@@ -734,6 +762,43 @@ func CancelSession(ctx context.Context, c *app.RequestContext) {
 		return
 	}
 	mw.SuccessResp(c, &session.CancelSessionView{SessionID: sess.SessionID, Status: sess.Status, Accepted: accepted})
+}
+
+// PauseSession 暂停工作流运行（#28 对标 LoopForge LOOP pause/resume：波次边界协作
+// 让行，仅 entry=chain）。
+// @router /api/v1/sessions/:session_id/pause [POST]
+func PauseSession(ctx context.Context, c *app.RequestContext) {
+	var req session.GetSessionEventsReq
+	if !bindReq(c, &req, "请求参数非法") {
+		return
+	}
+	if !manageGuard(ctx, c, req.SessionID) {
+		return
+	}
+	sess, err := deps.Sessions.Pause(ctx, req.SessionID)
+	if err != nil {
+		failCoded(ctx, c, err)
+		return
+	}
+	mw.SuccessResp(c, &session.SessionPauseView{SessionID: sess.SessionID, Status: sess.Status})
+}
+
+// ResumeSession 继续已暂停的工作流（#28）。
+// @router /api/v1/sessions/:session_id/resume [POST]
+func ResumeSession(ctx context.Context, c *app.RequestContext) {
+	var req session.GetSessionEventsReq
+	if !bindReq(c, &req, "请求参数非法") {
+		return
+	}
+	if !manageGuard(ctx, c, req.SessionID) {
+		return
+	}
+	sess, err := deps.Sessions.Resume(ctx, req.SessionID)
+	if err != nil {
+		failCoded(ctx, c, err)
+		return
+	}
+	mw.SuccessResp(c, &session.SessionPauseView{SessionID: sess.SessionID, Status: sess.Status})
 }
 
 // ProbeHost .
@@ -2301,6 +2366,8 @@ func ListChainRuns(ctx context.Context, c *app.RequestContext) {
 			SessionID: r.SessionID, CaseID: r.CaseID, Status: r.Status, Title: r.Title, Host: r.Host,
 			PromptTokens: r.PromptTokens, CompletionTokens: r.CompletionTokens, LlmCalls: r.LLMCalls,
 			CostUsd: r.CostUSD, UpdatedAt: r.UpdatedAt.Format(time.RFC3339), PinnedExpert: r.PinnedExpert, Source: r.Creator,
+			CostUnpricedCalls: optInt64(r.CostUnpricedCalls),
+			CostStatus:        optStr(costStatusOf(r.LLMCalls, r.CostUnpricedCalls, r.CostUSD)),
 		})
 	}
 	mw.SuccessResp(c, resp)
@@ -2332,6 +2399,20 @@ func ValidateChainSpec(ctx context.Context, c *app.RequestContext) {
 	mw.SuccessResp(c, &chain.ChainValidateView{Ok: ok, Outline: outline, Issues: issues})
 }
 
+// queueViewOf 排队快照视图（列表/编辑共用；admitted 准入序）。
+func queueViewOf(sessionID string, items []model.SessionInput) *session.SessionQueueView {
+	view := &session.SessionQueueView{SessionID: sessionID}
+	for _, it := range items {
+		view.Items = append(view.Items, &session.QueueItemView{
+			InputID:   int64(it.ID),
+			Text:      it.Content,
+			Takeover:  it.Takeover,
+			CreatedAt: it.CreatedAt.Format(time.RFC3339),
+		})
+	}
+	return view
+}
+
 // ListSessionQueue 排队输入列表（admitted，准入序；P2-3）。
 // @router /api/v1/sessions/:session_id/queue [GET]
 func ListSessionQueue(ctx context.Context, c *app.RequestContext) {
@@ -2348,16 +2429,7 @@ func ListSessionQueue(ctx context.Context, c *app.RequestContext) {
 		failCoded(ctx, c, err)
 		return
 	}
-	view := &session.SessionQueueView{SessionID: req.SessionID}
-	for _, it := range items {
-		view.Items = append(view.Items, &session.QueueItemView{
-			InputID:   int64(it.ID),
-			Text:      it.Content,
-			Takeover:  it.Takeover,
-			CreatedAt: it.CreatedAt.Format(time.RFC3339),
-		})
-	}
-	mw.SuccessResp(c, view)
+	mw.SuccessResp(c, queueViewOf(req.SessionID, items))
 }
 
 // DeleteSessionQueueItem 移除排队条目（仅 admitted；queue_removed 留痕，P2-3）。
@@ -2400,6 +2472,48 @@ func PromoteSessionQueueItem(ctx context.Context, c *app.RequestContext) {
 		return
 	}
 	mw.SuccessResp(c, &session.PromoteQueueItemView{SessionID: sess.SessionID, Status: sess.Status, Degraded: degraded})
+}
+
+// UpdateSessionQueueItem 编辑排队条目（steer=true 编辑并立即执行，P2-3 编辑/引导）。
+// @router /api/v1/sessions/:session_id/queue/:input_id/update [POST]
+func UpdateSessionQueueItem(ctx context.Context, c *app.RequestContext) {
+	var req session.UpdateQueueItemReq
+	if !bindReq(c, &req, "请求参数非法") {
+		return
+	}
+	if !manageGuard(ctx, c, req.SessionID) {
+		return
+	}
+
+	items, err := deps.Sessions.QueueEdit(ctx, req.SessionID, uint64(req.InputID), req.Text, req.Steer)
+	if err != nil {
+		failCoded(ctx, c, err)
+		return
+	}
+	mw.SuccessResp(c, queueViewOf(req.SessionID, items))
+}
+
+// ListSessionChainNodes 会话已执行链节点（#26 审批退回重跑的目标候选：chain_node
+// 事件投影，最近状态；node_id 字典序）。
+// @router /api/v1/sessions/:session_id/chain-nodes [GET]
+func ListSessionChainNodes(ctx context.Context, c *app.RequestContext) {
+	var req session.GetSessionEventsReq
+	if !bindReq(c, &req, "请求参数非法") {
+		return
+	}
+	if !sessGuard(ctx, c, req.SessionID) {
+		return
+	}
+	targets, err := deps.Sessions.ChainNodeTargets(ctx, req.SessionID)
+	if err != nil {
+		failCoded(ctx, c, err)
+		return
+	}
+	view := &approval.ChainNodeTargetsView{SessionID: req.SessionID}
+	for _, t := range targets {
+		view.Nodes = append(view.Nodes, &approval.ChainNodeTargetView{NodeID: t.NodeID, Status: t.Status})
+	}
+	mw.SuccessResp(c, view)
 }
 
 // SetSessionGoal 绑定/替换会话目标（P3-1 目标驻留；续跑经 judge 验证器裁决）。
@@ -7581,6 +7695,11 @@ func toChainRevisionWire(r service.ChainRevisionView) *chain.ChainRevisionView {
 	if r.CreatedBy != "" {
 		b := r.CreatedBy
 		out.CreatedBy = &b
+	}
+	// #9 版本 diff：修订全文（空内容不给键，前端按缺省空串处理）。
+	if r.SpecYAML != "" {
+		s := r.SpecYAML
+		out.SpecYaml = &s
 	}
 	return out
 }

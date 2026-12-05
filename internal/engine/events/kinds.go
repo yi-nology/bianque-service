@@ -145,6 +145,12 @@ const (
 	KindMandateRevoked = "mandate_revoked"
 	// KindMandateWeak 放行了，但该会话的授权依据缺失或本就为 ignore（显形）。
 	KindMandateWeak = "mandate_weak"
+	// KindSessionPaused / KindSessionResumed 运行暂停/继续（#28 对标 LoopForge LOOP
+	// pause/resume）：暂停事件在波次边界真正让行时发布（Pause API 只落状态），恢复
+	// 事件在引擎观察到 resumed 后发布——时间线因此反映「实际停在哪一波」，而不是
+	// 「用户何时点的按钮」。
+	KindSessionPaused  = "session_paused"
+	KindSessionResumed = "session_resumed"
 )
 
 // owned 本仓自有事件类型（单源在上的 const 块；按值排序，与上游区不混排）。
@@ -158,6 +164,8 @@ var owned = []string{
 	KindMandateWeak,
 	KindNoWaitBlocked,
 	KindSchemaViolation,
+	KindSessionPaused,
+	KindSessionResumed,
 }
 
 // Owned 返回本仓自有事件类型的副本（发布点用这些常量，勿写裸字符串）。

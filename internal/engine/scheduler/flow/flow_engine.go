@@ -1,6 +1,8 @@
 package flow
 
 import (
+	"context"
+
 	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
 )
 
@@ -32,6 +34,8 @@ type Core interface {
 	Verifier() contract.Verifier
 	// PressureMonitor 压力计面（窗口读数 + 上下文压力事件）。
 	PressureMonitor() contract.PressureMonitor
+	// SessionStatus 会话当前状态（#28 暂停让行：波次边界读 DB，多副本可续）。
+	SessionStatus(ctx context.Context, sessionID string) (string, error)
 }
 
 // Engine 编排执行面：无状态，纯委托。

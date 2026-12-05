@@ -346,6 +346,10 @@ func setupSessionsPlane(rootCtx context.Context, cfg *conf.Config, app *bootstra
 	memorySvc *service.MemorySvc, instanceID string, isLeader func() bool,
 	log logx.Logger) (*service.SessionSvc, *service.WebhookSvc, *service.Dispatcher) {
 	sessions := service.NewSessionSvc(db, sched, approvals).WithDefaultMode(cfg.Approval.DefaultMode)
+	// #26 审批退回重跑：approval→session 方向走回调注入（避免 service 包环）。
+	approvals.SetReworkFunc(func(ctx context.Context, approvalID, targetNode, note, by string) (bool, error) {
+		return sessions.ReworkApproval(ctx, approvalID, targetNode, note, by)
+	})
 	sessions.SetAttachments(attSvc)
 	sessions.WithModelProbe(func(ctx context.Context, name string, v service.Viewer) bool {
 		// 选模写面校验（批次二百五十二；cred: 分支=批次二百五十七自带端点凭证

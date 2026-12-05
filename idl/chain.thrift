@@ -80,6 +80,8 @@ struct ChainRunView {
     10: string updated_at   (api.json="updated_at") // RFC3339
     11: string pinned_expert (api.json="pinned_expert") // 所属工作流 slug（批次一百七十四全局运行视图列）
     12: string source        (api.json="source") // 触发来源 Creator（user:<id>/automation:<id>/alerts:webhook，批次一百七十七）
+    13: optional i64 cost_unpriced_calls (api.json="cost_unpriced_calls") // #29：未配价调用数
+    14: optional string cost_status (api.json="cost_status") // #29：estimated|partial|unknown（空=无调用）
 }
 
 struct ChainRunsView {
@@ -201,6 +203,7 @@ struct ChainRevisionView {
     4: optional string note    (api.json="note")
     5: optional string created_by (api.json="created_by")
     6: string created_at       (api.json="created_at")
+    7: optional string spec_yaml (api.json="spec_yaml") // #9 版本 diff：该修订 YAML 全文（只版本面透出）
 }
 
 struct ChainVersionsView {

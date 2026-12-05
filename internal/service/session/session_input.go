@@ -264,3 +264,29 @@ func (s *SessionSvc) QueuePromote(ctx context.Context, sessionID string, inputID
 	hit := s.sched.CancelCause(sessionID, scheduler.ErrSteered)
 	return got, !hit, nil
 }
+
+// QueueEdit 编辑排队条目（对标 LoopForge / ZCode 队列编辑与引导）：仅 admitted 条目可改；
+// steer=true 表示「编辑并立即执行」——先落新文本再走 QueuePromote（同一行的接管语义 +
+// ErrSteered 协作中止当前轮），语义与前端「引导」一致。返回编辑后的队列快照供前端刷新。
+func (s *SessionSvc) QueueEdit(ctx context.Context, sessionID string, inputID uint64, text string, steer bool) ([]model.SessionInput, error) {
+	text = strings.TrimSpace(text)
+	if text == "" {
+		return nil, ekiterrors.NewBadRequestError("内容不能为空")
+	}
+	if len(text) > MaxInputLen {
+		return nil, ekiterrors.NewBadRequestError(fmt.Sprintf("text 超长（>%d 字节），请精简后重试", MaxInputLen))
+	}
+	ok, err := repo.UpdateSessionInput(ctx, s.db, sessionID, inputID, text)
+	if err != nil {
+		return nil, err
+	}
+	if !ok {
+		return nil, common.ErrNoPending("条目不可编辑（已消费/已移除）")
+	}
+	if steer {
+		if _, _, perr := s.QueuePromote(ctx, sessionID, inputID); perr != nil {
+			return nil, perr
+		}
+	}
+	return s.QueueList(ctx, sessionID)
+}

@@ -89,9 +89,14 @@ type ChainBranch struct {
 // ChainWhen 条件判定域（spec 2026-09-18-chain-v2-workflow §3）：判定对象=最近一份产出
 // 报告的节点；判定是确定性代码不是 LLM（engine 侧 evalChainWhen）。
 type ChainWhen struct {
-	Field string `yaml:"field"` // confidence|has_exec_advice|keyword
+	Field string `yaml:"field"` // confidence|has_exec_advice|keyword|report|变量路径
 	Op    string `yaml:"op"`    // eq|ne|in|contains
 	Value any    `yaml:"value"` // 字符串 / []string / bool
+	// Pointer JSON Pointer（RFC 6901，如 /severity、/recommendation/action）：
+	// 非空时先按 Field 取值（图模型变量路径或 v2 report），再走指针下钻，
+	// 最后用 Op 比较目标值。空=直接比较 Field 的值（兼容存量）。
+	// 图模型习惯写法 field=n1.output.json，把上游报告整包作为判定对象。
+	Pointer string `yaml:"pointer,omitempty"`
 }
 
 // ChainDef 领域包声明的诊断链（chain.yaml；spec 编排链数据化 v1）。

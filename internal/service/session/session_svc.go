@@ -546,7 +546,9 @@ func (s *SessionSvc) Cancel(ctx context.Context, sessionID, operator string) (*m
 			return cancelRaceOutcome(ctx, s.db, sessionID, "会话状态已变化（审批刚被决策），请重试取消")
 		}
 		_, _ = repo.SettleSessionInputs(ctx, s.db, sessionID, repo.InputCancelled, repo.InputReasonCancelledByUser)
-	case model.SessionRunning:
+	case model.SessionRunning, model.SessionPaused:
+		// paused（#28）：与 running 同语义——信号取消 ctx 后波次让行即刻退出；
+		// 条件迁移从**读到的当前态**出发（running/paused 都由执行副本收尾认）。
 		if !signalled {
 			// P2-1 跨副本取消：编排在他副本（或恢复重入副本）——发布取消控制事件，各
 			// 副本 WatchCancelRequests 轮询命中执行副本句柄即协作中止；202 受理语义
@@ -560,7 +562,7 @@ func (s *SessionSvc) Cancel(ctx context.Context, sessionID, operator string) (*m
 			}
 			return got, true, nil
 		}
-		ok, err := repo.UpdateSessionStatus(ctx, s.db, sessionID, model.SessionRunning, model.SessionCancelled)
+		ok, err := repo.UpdateSessionStatus(ctx, s.db, sessionID, sess.Status, model.SessionCancelled)
 		if err != nil {
 			return nil, false, err
 		}

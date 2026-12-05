@@ -69,6 +69,10 @@ type ApprovalSvc struct {
 	askTimeout      time.Duration
 	fast            *fastTrack
 	requireSeparate bool
+
+	// rework 审批退回重跑回调（#26，chain_gate）：装配在组合根（run.go 注入
+	// SessionSvc.ReworkApproval）——避免 approval→session 包环；未装配时明确拒绝。
+	rework func(ctx context.Context, approvalID, targetNode, note, by string) (bool, error)
 }
 
 // SetAudit 注入审计面（run.go 装配）。
@@ -380,6 +384,21 @@ func (s *ApprovalSvc) Decide(ctx context.Context, approvalID, decision, by, note
 		}
 	}
 	return ok, nil
+}
+
+// SetReworkFunc 装配退回重跑回调（#26；run.go 注入 SessionSvc.ReworkApproval）。
+func (s *ApprovalSvc) SetReworkFunc(fn func(ctx context.Context, approvalID, targetNode, note, by string) (bool, error)) {
+	s.rework = fn
+}
+
+// Rework 审批节点级退回重跑（#26，decision="rework" 的服务入口）：驳回当前闸门并以
+// target_node 为起点续跑（复用上游已完成节点产物）。具体编排在 session 服务（组合根
+// 注入回调，避免 approval→session 包环）；未装配时明确拒绝而不是静默丢弃。
+func (s *ApprovalSvc) Rework(ctx context.Context, approvalID, targetNode, note, by string) (bool, error) {
+	if s.rework == nil {
+		return false, errcode.New(errcode.ReqInvalid, 400, "退回重跑面未装配（组合根未注入 ReworkApproval）")
+	}
+	return s.rework(ctx, approvalID, targetNode, note, by)
 }
 
 // persistApprovedSteps 部分放行步骤集落审批行（ctx 无租户约束：admin/用户 decide

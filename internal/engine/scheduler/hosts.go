@@ -41,6 +41,7 @@ import (
 	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/recovery"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/target"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/verify"
+	"git.enjoye.top/enjoydream/bianque/internal/repo"
 )
 
 // ── host 适配器：簇 → 宿主 ────────────────────────────────────────────
@@ -99,6 +100,16 @@ func (h host) TargetResolver() contract.TargetResolver { return h.s.targetResolv
 
 // PressureMonitor 压力计面（窗口读数 + 上下文压力事件）。
 func (h host) PressureMonitor() contract.PressureMonitor { return h.s.pressure() }
+
+// SessionStatus 会话当前状态（#28 暂停让行：波次边界读 DB，多副本可续）。
+// DB 读失败原样上抛，flow 侧按「观测面抖动不阻塞编排」降级（下一波再判）。
+func (h host) SessionStatus(ctx context.Context, sessionID string) (string, error) {
+	sess, err := repo.GetSession(ctx, h.s.d().DB, sessionID)
+	if err != nil {
+		return "", err
+	}
+	return sess.Status, nil
+}
 
 // PressureHot 压力高水位闸（usage 锚定：预折叠触发条件之一）。
 func (h host) PressureHot(ctx context.Context, db *gorm.DB, sessionID string) bool {

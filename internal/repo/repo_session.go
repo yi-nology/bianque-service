@@ -309,6 +309,19 @@ func AddSessionUsage(ctx context.Context, db *gorm.DB, sessionID string, prompt,
 		}).Error
 }
 
+// AddSessionUnpricedUsage 未配价调用的汇总累加（#29）：tokens/calls 照常计，
+// cost_usd 不加（没有数字），cost_unpriced_calls +1（口径缺口显形）。
+func AddSessionUnpricedUsage(ctx context.Context, db *gorm.DB, sessionID string, prompt, completion int64) error {
+	return db.WithContext(ctx).Model(&model.Session{}).
+		Where("session_id = ?", sessionID).
+		Updates(map[string]any{
+			"prompt_tokens":       gorm.Expr("prompt_tokens + ?", prompt),
+			"completion_tokens":   gorm.Expr("completion_tokens + ?", completion),
+			"llm_calls":           gorm.Expr("llm_calls + ?", 1),
+			"cost_unpriced_calls": gorm.Expr("cost_unpriced_calls + ?", 1),
+		}).Error
+}
+
 // ListSessionsByStatus 按状态列会话（审批中断恢复扫描用）。
 func ListSessionsByStatus(ctx context.Context, db *gorm.DB, status string, limit int) ([]model.Session, error) {
 	var out []model.Session
@@ -327,6 +340,18 @@ func ListAllRunningSessions(ctx context.Context, db *gorm.DB, limit int) ([]mode
 	var out []model.Session
 	err := db.WithContext(ctx).
 		Where("status = ?", model.SessionRunning).
+		Order("(SELECT MAX(e.id) FROM bq_event e WHERE e.session_id = bq_session.session_id) ASC").
+		Limit(limit).Find(&out).Error
+	return out, err
+}
+
+// ListAllPausedSessions 全部暂停会话（#28 恢复面）：暂停态不在 running 扫描内，
+// 死副本名下的暂停必须另行收敛，否则永久卡 paused（无人轮询、也无人收尾）。
+// 排序口径与 ListAllRunningSessions 同源（最久无事件在前）。
+func ListAllPausedSessions(ctx context.Context, db *gorm.DB, limit int) ([]model.Session, error) {
+	var out []model.Session
+	err := db.WithContext(ctx).
+		Where("status = ?", model.SessionPaused).
 		Order("(SELECT MAX(e.id) FROM bq_event e WHERE e.session_id = bq_session.session_id) ASC").
 		Limit(limit).Find(&out).Error
 	return out, err
@@ -405,6 +430,8 @@ type SessionSummary struct {
 	CompletionTokens int64   `json:"completion_tokens"`
 	LLMCalls         int64   `json:"llm_calls"`
 	CostUSD          float64 `json:"cost_usd"`
+	// CostUnpricedCalls 未配价调用数（#29 成本 unknown 语义；>0 ⇒ cost_usd 只是已配价部分）。
+	CostUnpricedCalls int64 `json:"cost_unpriced_calls"`
 	// UpdatedAt 侧栏会话历史时间分组锚点（今天/昨天/7 天内/更早）。
 	UpdatedAt time.Time `json:"updated_at"`
 	// PinnedExpert 所属工作流 slug（批次一百七十四：链运行全局视图列；会话列表 API 不映射不透出）。
@@ -432,7 +459,7 @@ type SessionSummary struct {
 // 末列批六四四：处理本会话的专家 = 最后一个带 agent_slug 的环节（id 序即环节
 // 创建序，与详情接口 steps 快照顺序一致）。关联子查询走 session_id 索引。
 const sessionSummarySelect = "id, session_id, case_id, status, title, host, " +
-	"prompt_tokens, completion_tokens, llm_calls, cost_usd, updated_at, cluster, target_pending, team_id, " +
+	"prompt_tokens, completion_tokens, llm_calls, cost_usd, cost_unpriced_calls, updated_at, cluster, target_pending, team_id, " +
 	"(SELECT agent_slug FROM bq_case_step WHERE session_id = bq_session.session_id AND COALESCE(agent_slug, '') != '' ORDER BY id DESC LIMIT 1) AS expert_slug"
 
 // ListSessionSummaries 最近 limit 条会话摘要（新→旧，id 序）。owner 非空时只取该归属的
@@ -645,7 +672,7 @@ func ListChainRunSummaries(ctx context.Context, db *gorm.DB, slug string, limit 
 		}
 	}
 	err := q.Select("session_id", "case_id", "status", "title", "host",
-		"prompt_tokens", "completion_tokens", "llm_calls", "cost_usd", "updated_at", "pinned_expert", "creator").
+		"prompt_tokens", "completion_tokens", "llm_calls", "cost_usd", "cost_unpriced_calls", "updated_at", "pinned_expert", "creator").
 		Order("id DESC").Limit(limit).
 		Find(&out).Error
 	return out, err

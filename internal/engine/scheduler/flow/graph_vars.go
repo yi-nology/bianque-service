@@ -11,12 +11,31 @@ package flow
 // 模板语法（提取/切分/替换）在 agents 包，两侧共用同一条语法法律。
 
 import (
+	"encoding/json"
 	"strings"
 	"sync"
 
 	"git.enjoye.top/enjoydream/bianque/internal/agents"
 	"github.com/yi-nology/goagent-kernel/protocol"
 )
+
+// reportJSONValue 报告 → 通用 JSON 值（map[string]any/[]any）：条件判定的 JSON
+// Pointer 判定域（ChainWhen.Pointer）需要一个可下钻的结构，而 Report 是强类型。
+// 序列化失败返回 nil（判定时不命中，不阻断链）。
+func reportJSONValue(rep *protocol.Report) any {
+	if rep == nil {
+		return nil
+	}
+	b, err := json.Marshal(rep)
+	if err != nil {
+		return nil
+	}
+	var v any
+	if json.Unmarshal(b, &v) != nil {
+		return nil
+	}
+	return v
+}
 
 // graphVars 图模型变量池。
 //
@@ -78,6 +97,10 @@ func (v *graphVars) SetReport(nodeID string, rep *protocol.Report) {
 		"scope":           rep.Scope,
 		"agent":           rep.AgentName,
 		"has_exec_advice": rep.Recommendation != nil && rep.Recommendation.Action != protocol.ActionNone,
+		// json：报告整包（条件判定 JSON Pointer 的判定对象，如
+		// field=n1.output.json + pointer=/severity）。放在「整包键」族里，
+		// 与 output 一样可被 {{n1.output.json}} 直取。
+		"json": reportJSONValue(rep),
 	}
 	if rep.Recommendation != nil {
 		m["exec_action"] = string(rep.Recommendation.Action)

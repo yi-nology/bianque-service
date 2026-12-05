@@ -32,6 +32,21 @@ struct DecideReq {
                                                    // true=批准并执行（引擎走 ExecuteAndVerify）；
                                                    // false/缺省=仅认可方案（现状 FinalizePlanOnly）；
                                                    // 非 plan 单传 true → 400 + REQ_INVALID
+    10: optional string target_node (api.json="target_node") // #26：decision="rework" 时必填——
+                                                   // 退回重跑的目标节点（须在链图内）；驳回当前
+                                                   // 闸门并以该节点为起点续跑（复用上游产物）
+}
+
+// ── 审批节点级退回重跑（#26，仅 chain_gate）──
+
+struct ChainNodeTargetView {
+    1: string node_id             (api.json="node_id")
+    2: string status              (api.json="status")   // 最近一次 chain_node 事件状态
+}
+
+struct ChainNodeTargetsView {
+    1: string session_id          (api.json="session_id")
+    2: list<ChainNodeTargetView> nodes (api.json="nodes")
 }
 
 struct DecideView {

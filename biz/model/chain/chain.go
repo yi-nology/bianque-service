@@ -2635,6 +2635,10 @@ type ChainRunView struct {
 	PinnedExpert string `thrift:"pinned_expert,11" form:"pinned_expert" json:"pinned_expert" query:"pinned_expert"`
 	// 触发来源 Creator（user:<id>/automation:<id>/alerts:webhook，批次一百七十七）
 	Source string `thrift:"source,12" form:"source" json:"source" query:"source"`
+	// #29：未配价调用数
+	CostUnpricedCalls *int64 `thrift:"cost_unpriced_calls,13,optional" form:"cost_unpriced_calls" json:"cost_unpriced_calls,omitempty" query:"cost_unpriced_calls"`
+	// #29：estimated|partial|unknown（空=无调用）
+	CostStatus *string `thrift:"cost_status,14,optional" form:"cost_status" json:"cost_status,omitempty" query:"cost_status"`
 }
 
 func NewChainRunView() *ChainRunView {
@@ -2692,6 +2696,24 @@ func (p *ChainRunView) GetSource() (v string) {
 	return p.Source
 }
 
+var ChainRunView_CostUnpricedCalls_DEFAULT int64
+
+func (p *ChainRunView) GetCostUnpricedCalls() (v int64) {
+	if !p.IsSetCostUnpricedCalls() {
+		return ChainRunView_CostUnpricedCalls_DEFAULT
+	}
+	return *p.CostUnpricedCalls
+}
+
+var ChainRunView_CostStatus_DEFAULT string
+
+func (p *ChainRunView) GetCostStatus() (v string) {
+	if !p.IsSetCostStatus() {
+		return ChainRunView_CostStatus_DEFAULT
+	}
+	return *p.CostStatus
+}
+
 var fieldIDToName_ChainRunView = map[int16]string{
 	1:  "session_id",
 	2:  "case_id",
@@ -2705,6 +2727,16 @@ var fieldIDToName_ChainRunView = map[int16]string{
 	10: "updated_at",
 	11: "pinned_expert",
 	12: "source",
+	13: "cost_unpriced_calls",
+	14: "cost_status",
+}
+
+func (p *ChainRunView) IsSetCostUnpricedCalls() bool {
+	return p.CostUnpricedCalls != nil
+}
+
+func (p *ChainRunView) IsSetCostStatus() bool {
+	return p.CostStatus != nil
 }
 
 func (p *ChainRunView) Read(iprot thrift.TProtocol) (err error) {
@@ -2817,6 +2849,22 @@ func (p *ChainRunView) Read(iprot thrift.TProtocol) (err error) {
 		case 12:
 			if fieldTypeId == thrift.STRING {
 				if err = p.ReadField12(iprot); err != nil {
+					goto ReadFieldError
+				}
+			} else if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		case 13:
+			if fieldTypeId == thrift.I64 {
+				if err = p.ReadField13(iprot); err != nil {
+					goto ReadFieldError
+				}
+			} else if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		case 14:
+			if fieldTypeId == thrift.STRING {
+				if err = p.ReadField14(iprot); err != nil {
 					goto ReadFieldError
 				}
 			} else if err = iprot.Skip(fieldTypeId); err != nil {
@@ -2983,6 +3031,28 @@ func (p *ChainRunView) ReadField12(iprot thrift.TProtocol) error {
 	p.Source = _field
 	return nil
 }
+func (p *ChainRunView) ReadField13(iprot thrift.TProtocol) error {
+
+	var _field *int64
+	if v, err := iprot.ReadI64(); err != nil {
+		return err
+	} else {
+		_field = &v
+	}
+	p.CostUnpricedCalls = _field
+	return nil
+}
+func (p *ChainRunView) ReadField14(iprot thrift.TProtocol) error {
+
+	var _field *string
+	if v, err := iprot.ReadString(); err != nil {
+		return err
+	} else {
+		_field = &v
+	}
+	p.CostStatus = _field
+	return nil
+}
 
 func (p *ChainRunView) Write(oprot thrift.TProtocol) (err error) {
 	var fieldId int16
@@ -3036,6 +3106,14 @@ func (p *ChainRunView) Write(oprot thrift.TProtocol) (err error) {
 		}
 		if err = p.writeField12(oprot); err != nil {
 			fieldId = 12
+			goto WriteFieldError
+		}
+		if err = p.writeField13(oprot); err != nil {
+			fieldId = 13
+			goto WriteFieldError
+		}
+		if err = p.writeField14(oprot); err != nil {
+			fieldId = 14
 			goto WriteFieldError
 		}
 	}
@@ -3258,6 +3336,44 @@ WriteFieldBeginError:
 	return thrift.PrependError(fmt.Sprintf("%T write field 12 begin error: ", p), err)
 WriteFieldEndError:
 	return thrift.PrependError(fmt.Sprintf("%T write field 12 end error: ", p), err)
+}
+
+func (p *ChainRunView) writeField13(oprot thrift.TProtocol) (err error) {
+	if p.IsSetCostUnpricedCalls() {
+		if err = oprot.WriteFieldBegin("cost_unpriced_calls", thrift.I64, 13); err != nil {
+			goto WriteFieldBeginError
+		}
+		if err := oprot.WriteI64(*p.CostUnpricedCalls); err != nil {
+			return err
+		}
+		if err = oprot.WriteFieldEnd(); err != nil {
+			goto WriteFieldEndError
+		}
+	}
+	return nil
+WriteFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 13 begin error: ", p), err)
+WriteFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 13 end error: ", p), err)
+}
+
+func (p *ChainRunView) writeField14(oprot thrift.TProtocol) (err error) {
+	if p.IsSetCostStatus() {
+		if err = oprot.WriteFieldBegin("cost_status", thrift.STRING, 14); err != nil {
+			goto WriteFieldBeginError
+		}
+		if err := oprot.WriteString(*p.CostStatus); err != nil {
+			return err
+		}
+		if err = oprot.WriteFieldEnd(); err != nil {
+			goto WriteFieldEndError
+		}
+	}
+	return nil
+WriteFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 14 begin error: ", p), err)
+WriteFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 14 end error: ", p), err)
 }
 
 func (p *ChainRunView) String() string {
@@ -7327,6 +7443,8 @@ type ChainRevisionView struct {
 	Note      *string `thrift:"note,4,optional" form:"note" json:"note,omitempty" query:"note"`
 	CreatedBy *string `thrift:"created_by,5,optional" form:"created_by" json:"created_by,omitempty" query:"created_by"`
 	CreatedAt string  `thrift:"created_at,6" form:"created_at" json:"created_at" query:"created_at"`
+	// #9 版本 diff：该修订 YAML 全文（只版本面透出）
+	SpecYaml *string `thrift:"spec_yaml,7,optional" form:"spec_yaml" json:"spec_yaml,omitempty" query:"spec_yaml"`
 }
 
 func NewChainRevisionView() *ChainRevisionView {
@@ -7370,6 +7488,15 @@ func (p *ChainRevisionView) GetCreatedAt() (v string) {
 	return p.CreatedAt
 }
 
+var ChainRevisionView_SpecYaml_DEFAULT string
+
+func (p *ChainRevisionView) GetSpecYaml() (v string) {
+	if !p.IsSetSpecYaml() {
+		return ChainRevisionView_SpecYaml_DEFAULT
+	}
+	return *p.SpecYaml
+}
+
 var fieldIDToName_ChainRevisionView = map[int16]string{
 	1: "rev",
 	2: "hash",
@@ -7377,6 +7504,7 @@ var fieldIDToName_ChainRevisionView = map[int16]string{
 	4: "note",
 	5: "created_by",
 	6: "created_at",
+	7: "spec_yaml",
 }
 
 func (p *ChainRevisionView) IsSetNote() bool {
@@ -7385,6 +7513,10 @@ func (p *ChainRevisionView) IsSetNote() bool {
 
 func (p *ChainRevisionView) IsSetCreatedBy() bool {
 	return p.CreatedBy != nil
+}
+
+func (p *ChainRevisionView) IsSetSpecYaml() bool {
+	return p.SpecYaml != nil
 }
 
 func (p *ChainRevisionView) Read(iprot thrift.TProtocol) (err error) {
@@ -7449,6 +7581,14 @@ func (p *ChainRevisionView) Read(iprot thrift.TProtocol) (err error) {
 		case 6:
 			if fieldTypeId == thrift.STRING {
 				if err = p.ReadField6(iprot); err != nil {
+					goto ReadFieldError
+				}
+			} else if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		case 7:
+			if fieldTypeId == thrift.STRING {
+				if err = p.ReadField7(iprot); err != nil {
 					goto ReadFieldError
 				}
 			} else if err = iprot.Skip(fieldTypeId); err != nil {
@@ -7549,6 +7689,17 @@ func (p *ChainRevisionView) ReadField6(iprot thrift.TProtocol) error {
 	p.CreatedAt = _field
 	return nil
 }
+func (p *ChainRevisionView) ReadField7(iprot thrift.TProtocol) error {
+
+	var _field *string
+	if v, err := iprot.ReadString(); err != nil {
+		return err
+	} else {
+		_field = &v
+	}
+	p.SpecYaml = _field
+	return nil
+}
 
 func (p *ChainRevisionView) Write(oprot thrift.TProtocol) (err error) {
 	var fieldId int16
@@ -7578,6 +7729,10 @@ func (p *ChainRevisionView) Write(oprot thrift.TProtocol) (err error) {
 		}
 		if err = p.writeField6(oprot); err != nil {
 			fieldId = 6
+			goto WriteFieldError
+		}
+		if err = p.writeField7(oprot); err != nil {
+			fieldId = 7
 			goto WriteFieldError
 		}
 	}
@@ -7702,6 +7857,25 @@ WriteFieldBeginError:
 	return thrift.PrependError(fmt.Sprintf("%T write field 6 begin error: ", p), err)
 WriteFieldEndError:
 	return thrift.PrependError(fmt.Sprintf("%T write field 6 end error: ", p), err)
+}
+
+func (p *ChainRevisionView) writeField7(oprot thrift.TProtocol) (err error) {
+	if p.IsSetSpecYaml() {
+		if err = oprot.WriteFieldBegin("spec_yaml", thrift.STRING, 7); err != nil {
+			goto WriteFieldBeginError
+		}
+		if err := oprot.WriteString(*p.SpecYaml); err != nil {
+			return err
+		}
+		if err = oprot.WriteFieldEnd(); err != nil {
+			goto WriteFieldEndError
+		}
+	}
+	return nil
+WriteFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 7 begin error: ", p), err)
+WriteFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 7 end error: ", p), err)
 }
 
 func (p *ChainRevisionView) String() string {

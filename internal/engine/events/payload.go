@@ -157,3 +157,18 @@ func TurnEndedResumed(closedBy, cause string) Event {
 		"status": "failed", "closed_by": closedBy, "resumed": true, "cause": cause,
 	}}
 }
+
+// SessionPaused 运行暂停留痕（#28 暂停/继续）：状态已置 paused。暂停是协作式的——
+// 引擎在当前波次节点跑完后才真正让行，时间线以本事件为「用户已暂停」的锚点。
+func SessionPaused() Event {
+	return Event{Type: KindSessionPaused, Level: LevelInfo, Payload: map[string]any{
+		"status": "paused",
+	}}
+}
+
+// SessionResumed 运行恢复留痕（#28）：状态回 running，引擎下一波继续同一轮。
+func SessionResumed() Event {
+	return Event{Type: KindSessionResumed, Level: LevelInfo, Payload: map[string]any{
+		"status": "running",
+	}}
+}

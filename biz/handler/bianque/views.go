@@ -38,6 +38,22 @@ func applyReportView(view *session.SessionView, s *model.Session, viewParam stri
 	}
 }
 
+// costStatusOf 成本口径单源（#29）：estimated=全部调用已配价（可能是 0 单价免费模型）；
+// partial=部分调用未配价 ⇒ cost_usd 只是已配价部分的钱；unknown=有调用但全未配价 ⇒
+// 没有可用金额；空=无 LLM 调用（不显示成本）。列表/详情/运行面共用，防三处各写一遍。
+func costStatusOf(calls, unpriced int64, cost float64) string {
+	switch {
+	case calls <= 0 && unpriced <= 0:
+		return ""
+	case unpriced > 0 && cost > 0:
+		return "partial"
+	case unpriced > 0:
+		return "unknown"
+	default:
+		return "estimated"
+	}
+}
+
 func toSessionView(s *model.Session) *session.SessionView {
 	return &session.SessionView{
 		SessionID:         s.SessionID,
@@ -54,6 +70,8 @@ func toSessionView(s *model.Session) *session.SessionView {
 		CompletionTokens:  s.CompletionTokens,
 		LlmCalls:          s.LLMCalls,
 		CostUsd:           s.CostUSD,
+		CostUnpricedCalls: optInt64(s.CostUnpricedCalls),
+		CostStatus:        optStr(costStatusOf(s.LLMCalls, s.CostUnpricedCalls, s.CostUSD)),
 		PinnedExpert:      s.PinnedExpert,
 		PolicyMode:        s.PolicyMode,
 		Cluster:           s.Cluster,
@@ -66,6 +84,14 @@ func toSessionView(s *model.Session) *session.SessionView {
 		ModelProfile:      optStr(s.ModelProfile),
 		Creator:           optStr(s.Creator),
 	}
+}
+
+// optInt64 零值 → nil（optional wire 省字节；#29 未配价计数缺省即 0）。
+func optInt64(n int64) *int64 {
+	if n == 0 {
+		return nil
+	}
+	return &n
 }
 
 // optStr 值 → optional wire 字段指针（空串=nil 不外发零值；批次二百四十 team_slug）。

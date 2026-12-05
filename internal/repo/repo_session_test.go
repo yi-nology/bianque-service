@@ -609,3 +609,29 @@ func TestListSessionSummariesUnread(t *testing.T) {
 		}
 	}
 }
+
+// 判据 4b（#29）：未配价调用单独计数（tokens/calls 照常累加，cost_usd 不动）。
+func TestAddSessionUnpricedUsageCountsGap(t *testing.T) {
+	db, ctx := repoFixture(t)
+	seedSessionRow(t, db, "s1", "alice", model.SessionRunning, time.Time{})
+
+	if err := AddSessionUnpricedUsage(ctx, db, "s1", 100, 40); err != nil {
+		t.Fatal(err)
+	}
+	if err := AddSessionUnpricedUsage(ctx, db, "s1", 10, 5); err != nil {
+		t.Fatal(err)
+	}
+	got, err := GetSession(ctx, db, "s1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.LLMCalls != 2 || got.PromptTokens != 110 || got.CompletionTokens != 45 {
+		t.Fatalf("用量应照常累加: calls=%d p=%d c=%d", got.LLMCalls, got.PromptTokens, got.CompletionTokens)
+	}
+	if got.CostUSD != 0 {
+		t.Fatalf("未配价不应产生金额: %v", got.CostUSD)
+	}
+	if got.CostUnpricedCalls != 2 {
+		t.Fatalf("未配价计数应 +2: %d", got.CostUnpricedCalls)
+	}
+}

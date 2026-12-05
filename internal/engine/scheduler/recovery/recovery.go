@@ -272,7 +272,36 @@ func (r *Recovery) RecoverInterrupted(ctx context.Context) error {
 		}
 		r.reclaimInterrupted(ctx, sess, cause, by)
 	}
+	r.recoverDeadPaused(ctx, db, self, beats, lease, now)
 	return nil
+}
+
+// recoverDeadPaused 暂停态的死副本收敛（#28）：paused 不在 running 扫描内，而暂停
+// 本来就**无事件**——不能用事件静默判死（会误杀合法暂停）。判据只认心跳租约：
+// 他副本名下的 paused 且租约过期/无心跳 → 收敛（与 running 的 dead-owner 同语义）；
+// 本副本/无主的 paused 是合法活态，重启孤儿由 RecoverBootOrphans 按启动锚点收。
+// lease<=0（心跳面关闭）时无法判定，留给启动对账/人工——宁可不收也不误杀。
+func (r *Recovery) recoverDeadPaused(ctx context.Context, db *gorm.DB, self string,
+	beats map[string]time.Time, lease time.Duration, now time.Time) {
+	if lease <= 0 {
+		return
+	}
+	sessions, err := repo.ListAllPausedSessions(ctx, db, 50)
+	if err != nil {
+		return
+	}
+	for i := range sessions {
+		sess := &sessions[i]
+		if sess.Owner == "" || sess.Owner == self {
+			continue
+		}
+		if kreconcile.JudgeLease(beats, sess.Owner, now, lease, recoverGrace) != kreconcile.LeaseExpired {
+			continue
+		}
+		r.reclaimInterrupted(ctx, sess,
+			fmt.Sprintf("编排中断（暂停期间 Owner 副本心跳丢失超过 %s）", lease+recoverGrace),
+			"recovery:dead-lease-paused")
+	}
 }
 
 // RecoverBootOrphans 启动孤儿对账（批次二百八十四，sess-1010 发版重启卡死在案的根治面）：
@@ -323,6 +352,33 @@ func (r *Recovery) RecoverBootOrphans(ctx context.Context) error {
 				last.Format(time.RFC3339), r.bootedAt.Format(time.RFC3339)),
 			"boot-reconcile")
 	}
+	// #28 暂停态重启孤儿：paused 不在 running 扫描内，但本副本重启后旧的暂停已无
+	// 执行协程（没人轮询 DB 状态）——启动锚点后无事件即孤儿，与 running 同判据收敛。
+	// 活进程里的合法暂停最后事件（session_paused）晚于启动锚点，不会被误收。
+	pausedSessions, perr := repo.ListAllPausedSessions(ctx, db, 200)
+	if perr != nil {
+		return nil
+	}
+	for i := range pausedSessions {
+		sess := &pausedSessions[i]
+		if sess.Owner != "" && sess.Owner != self {
+			continue
+		}
+		last, err := repo.LastEventAt(ctx, db, sess.SessionID)
+		if err != nil {
+			continue
+		}
+		if last.IsZero() {
+			last = sess.CreatedAt
+		}
+		if !kreconcile.OrphanAtBoot(last, r.bootedAt, r.c.Deps().RecoverBootGrace) {
+			continue
+		}
+		r.reclaimInterrupted(ctx, sess,
+			fmt.Sprintf("编排中断（暂停期间发版重启，启动对账回收；最后事件 %s，本进程启动 %s）",
+				last.Format(time.RFC3339), r.bootedAt.Format(time.RFC3339)),
+			"boot-reconcile-paused")
+	}
 	return nil
 }
 
@@ -332,6 +388,12 @@ func (r *Recovery) RecoverBootOrphans(ctx context.Context) error {
 // 标识（recovery|recovery:dead-lease|recovery:dead-owner|boot-reconcile）。返回 false=
 // 他方已处理（条件迁移零行）。
 func (r *Recovery) reclaimInterrupted(ctx context.Context, sess *model.Session, cause, by string) bool {
+	// 只收敛仍在途的会话（#28 起含 paused）：终态/审批挂起不是本函数的对象——存量
+	// 语义靠「条件迁移零行」实现，显式前置判定保留同一保证且不依赖 from==to 的
+	// 行数歧义（failed→failed 会命中行，不能当「他方已收敛」）。
+	if sess.Status != model.SessionRunning && sess.Status != model.SessionPaused {
+		return false
+	}
 	// 中断自动续跑（批695，conf cluster.resume_interrupted，缺省关）：开=先把中断现场
 	// 交回下一轮（轮级续跑）。接不住（预算耗尽/状态竞争/输入写入失败）一律回落失败
 	// 收敛——收敛兜底不能被续跑开关吃掉。
@@ -344,7 +406,8 @@ func (r *Recovery) reclaimInterrupted(ctx context.Context, sess *model.Session, 
 // finalizeInterrupted 中断失败收敛（存量语义）：deny by default 落 failed + 排队输入
 // 明示结算 + 悬挂环节收账 + 双事件留痕。
 func (r *Recovery) finalizeInterrupted(ctx context.Context, sess *model.Session, cause, by string) bool {
-	ok, err := repo.FinalizeSession(ctx, r.c.Deps().DB, sess.SessionID, model.SessionRunning, model.SessionFailed,
+	// 起点用**读到的当前态**（#28）：暂停中被判死/重启孤儿从 paused 收敛，不能只认 running。
+	ok, err := repo.FinalizeSession(ctx, r.c.Deps().DB, sess.SessionID, sess.Status, model.SessionFailed,
 		"## 会话失败\n\n"+cause+"，按 deny by default 收敛为失败。该轮已结束；"+
 			"若继续追问会重开新轮并重新分析（届时本结论会被新轮结论替换）。"+
 			r.c.Queue().InterruptedStepsNote(ctx, r.c.Deps().DB, sess.SessionID, true), nil)
@@ -386,7 +449,8 @@ func (r *Recovery) resumeInterrupted(ctx context.Context, sess *model.Session, c
 	if _, ok := r.c.Queue().BudgetState(sess); !ok {
 		return false // 续跑预算/开关不允许：回落失败收敛
 	}
-	ok, err := repo.UpdateSessionStatus(ctx, db, sess.SessionID, model.SessionRunning, model.SessionCreated)
+	// 起点用读到的当前态（running 或 #28 paused）：暂停中进程死亡同样按中断续跑。
+	ok, err := repo.UpdateSessionStatus(ctx, db, sess.SessionID, sess.Status, model.SessionCreated)
 	if err != nil || !ok {
 		return false // 状态竞争/写失败：回落失败收敛（他方已处理时 finalize 会零行返回）
 	}
@@ -395,7 +459,7 @@ func (r *Recovery) resumeInterrupted(ctx context.Context, sess *model.Session, c
 	// 会永远没人认领（比对：finalize 的 continued 路径发生在同副本内，无需清）。
 	if err := db.WithContext(ctx).Model(&model.Session{}).
 		Where("session_id = ?", sess.SessionID).Update("owner", "").Error; err != nil {
-		_, _ = repo.UpdateSessionStatus(ctx, db, sess.SessionID, model.SessionCreated, model.SessionRunning)
+		_, _ = repo.UpdateSessionStatus(ctx, db, sess.SessionID, model.SessionCreated, sess.Status)
 		r.c.LogWarn("续跑释放归属失败 session=%s: %v（回落失败收敛）", sess.SessionID, err)
 		return false
 	}

@@ -49,7 +49,14 @@ func (s *Scheduler) PublishUsage(rec llm.UsageRecord) {
 	// （rev48 实弹 rows=0）⇒ 治理面显式豁免。
 	ctx, cancel := context.WithTimeout(tenant.WithoutScope(context.Background()), 5*time.Second)
 	defer cancel()
-	if err := repo.AddSessionUsage(ctx, s.d().DB, rec.SessionID,
+	// #29：未配价调用不再只累加 cost_usd+0（那会让列表把缺口显示成 $0）——单独累计
+	// cost_unpriced_calls，汇总面据此给「成本未知/部分未知」。
+	if priceStatus == akllm.PriceUnpriced {
+		if err := repo.AddSessionUnpricedUsage(ctx, s.d().DB, rec.SessionID,
+			int64(rec.PromptTokens), int64(rec.CompletionTokens)); err != nil {
+			s.logf("会话用量累加失败（未配价）: session=%s err=%v", rec.SessionID, err)
+		}
+	} else if err := repo.AddSessionUsage(ctx, s.d().DB, rec.SessionID,
 		int64(rec.PromptTokens), int64(rec.CompletionTokens), cost); err != nil {
 		s.logf("会话用量累加失败: session=%s err=%v", rec.SessionID, err)
 	}

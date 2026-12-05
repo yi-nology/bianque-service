@@ -225,6 +225,15 @@ func PromoteSessionInput(ctx context.Context, db *gorm.DB, sessionID string, inp
 	return content, ok, err
 }
 
+// UpdateSessionInput 编辑排队条目内容（P2-3 编辑/引导）：仅 admitted 可改；会话运行态
+// 不在此裁定（编辑本身与编排无关，引导路径由调用方另行走 promote）。返回是否命中。
+func UpdateSessionInput(ctx context.Context, db *gorm.DB, sessionID string, inputID uint64, text string) (bool, error) {
+	res := db.WithContext(ctx).Model(&model.SessionInput{}).
+		Where("id = ? AND session_id = ? AND status = ?", inputID, sessionID, InputAdmitted).
+		Update("content", text)
+	return res.RowsAffected > 0, res.Error
+}
+
 // DiscardSessionInput 单条移除（P2-3 delete）：仅 admitted 可移除。返回 (内容, 是否命中)——
 // 内容供 queue_removed 事件载荷回显（前端气泡「已移除」按文本前缀关联）。
 func DiscardSessionInput(ctx context.Context, db *gorm.DB, sessionID string, inputID uint64) (string, bool, error) {

@@ -114,6 +114,9 @@ func TestReworkApprovalSchedulesResume(t *testing.T) {
 	if row.InputSHA != encoding.Sha256(want) {
 		t.Fatalf("锚点输入哈希应匹配新输入, got=%s", row.InputSHA)
 	}
+	if !row.Pinned {
+		t.Fatal("退回重跑锚点必须带 Pinned（旧轮收尾不得删）")
+	}
 	nodes := repo.ChainResumeNodes(row)
 	if len(nodes) != 1 || nodes[0].Path != "n1" {
 		t.Fatalf("锚点复用集应含 n1, got=%+v", nodes)

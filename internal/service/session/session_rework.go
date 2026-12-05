@@ -121,7 +121,7 @@ func (s *SessionSvc) ReworkApproval(ctx context.Context, approvalID, targetNode,
 		}
 		nodes = append(nodes, repo.ChainResumeNode{Path: r.NodeID, Ref: r.Ref, Report: r.Report})
 	}
-	row := &model.ChainResume{SessionID: a.SessionID, ChainSlug: plan.ChainSlug, InputSHA: encoding.Sha256(newInput)}
+	row := &model.ChainResume{SessionID: a.SessionID, ChainSlug: plan.ChainSlug, InputSHA: encoding.Sha256(newInput), Pinned: true}
 	repo.SetChainResumeNodes(row, nodes)
 	if err := repo.SaveChainResume(ctx, s.db, row); err != nil {
 		return false, err

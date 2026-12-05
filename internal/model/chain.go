@@ -38,7 +38,11 @@ type ChainResume struct {
 	InputSHA  string `gorm:"size:64" json:"input_sha"` // 原始用户输入 sha256（flowInput 含历史会漂移，不可用）
 	// Nodes 已完成只读节点进度（JSON 数组：path/ref/report 三字段，ref=专家 slug 或工具引用；
 	// 复用时 path+ref 双重比对，链定义被编辑导致身份不符的节点不复用）。
-	Nodes     string    `gorm:"type:text" json:"nodes"`
+	Nodes string `gorm:"type:text" json:"nodes"`
+	// Pinned 人工退回重跑锚点保护（#26）：旧轮收尾的 clearChainResume 会把「已跑完」
+	// 锚点删掉——而退回重跑在旧轮仍在飞时就要先种锚点。Pinned=true 时收尾不删，
+	// loadChainResume 命中并消费后自动解除，恢复正常「跑完即删」语义。
+	Pinned    bool      `gorm:"index" json:"pinned"`
 	UpdatedAt time.Time `json:"updated_at"`
 }
 

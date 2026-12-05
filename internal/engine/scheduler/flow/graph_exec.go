@@ -37,6 +37,7 @@ import (
 	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
 	"git.enjoye.top/enjoydream/bianque/internal/metrics"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
+	"git.enjoye.top/enjoydream/bianque/internal/repo"
 	"github.com/yi-nology/goagent-kernel/eventbus"
 	"github.com/yi-nology/goagent-kernel/protocol"
 )
@@ -187,6 +188,10 @@ type graphNodeOutcome struct {
 	caseID string
 	// unresolved 未解析的模板引用（留痕用）。
 	unresolved []string
+	// eventStart/eventEnd 节点执行窗口的会话事件 ID 区间（执行前/后 MAX(id) 快照；
+	// 并行同波节点区间重叠是拓扑事实）。捕获失败为 0，前端回落近似窗口。
+	eventStart uint64
+	eventEnd   uint64
 }
 
 // graphNodeRunner 节点执行器（可注入）。
@@ -382,7 +387,10 @@ func (e *Engine) execGraphWith(ctx context.Context, sess *model.Session, topID *
 				PathPrefix: st.PathPrefix, // 子链命名空间（M4-C）：子图节点继承前缀
 				ChainStack: st.ChainStack, // 环/深度守卫栈
 			}
-			return e.graphRunWithRetry(ctx, sess, topID, nst, node, arts, vars, runner, wave, hasFailEdge)
+			startID := e.sessionEventID(sess.SessionID)
+			out := e.graphRunWithRetry(ctx, sess, topID, nst, node, arts, vars, runner, wave, hasFailEdge)
+			out.eventStart, out.eventEnd = startID, e.sessionEventID(sess.SessionID)
+			return out
 		})
 
 		// 合并（按节点 id 序，确定性）：报告入链、续跑凭据串行落库、出边解析。
@@ -396,7 +404,7 @@ func (e *Engine) execGraphWith(ctx context.Context, sess *model.Session, topID *
 			if res.resumeRep != nil {
 				key := st.PathPrefix + nodeID
 				e.recordChainResume(sess, st, key, res.resumeRef, res.resumeRep)
-				e.recordChainNodeResult(sess, ch.Slug, key, res.status, res.resumeRef, res.resumeRep)
+				e.recordChainNodeResult(sess, ch.Slug, key, res.status, res.resumeRef, res.resumeRep, res.eventStart, res.eventEnd)
 			}
 			if len(res.unresolved) > 0 {
 				e.c.Publisher().Pub(sess.SessionID, sess.CaseID, nil, EventChainNodeVarUnresolved, "warn",
@@ -1005,4 +1013,14 @@ func (e *Engine) skipGraphNode(ctx context.Context, sess *model.Session, topID *
 	nst *contract.ChainRunState, node *agents.GraphNode, vars *graphVars) {
 	step := node.GraphNodeToStep()
 	e.skipChainNode(ctx, sess, topID, nst, step, node.ID)
+}
+
+// sessionEventID 会话当前最大事件 ID（节点执行窗口快照；best-effort：失败返回 0，
+// 前端回落近似窗口，不阻断节点执行）。
+func (e *Engine) sessionEventID(sessionID string) uint64 {
+	v, err := repo.MaxSessionEventID(context.Background(), e.c.Deps().DB, sessionID)
+	if err != nil {
+		return 0
+	}
+	return v
 }

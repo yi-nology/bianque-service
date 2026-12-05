@@ -3,6 +3,7 @@ package bianque
 import (
 	"context"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 
@@ -400,6 +401,42 @@ func (sessionsHandlers) GetSessionNode(ctx context.Context, c *app.RequestContex
 	mw.SuccessResp(c, nodeViewOf(*row, true))
 }
 
+// GetSessionNodeEvents 节点执行窗口事件（LoopForge 节点日志面）：区间来自产物行
+// 的执行前后 MAX(id) 快照；after/limit 前向分页。无区间（历史产物）404。
+func (sessionsHandlers) GetSessionNodeEvents(ctx context.Context, c *app.RequestContext) {
+	var req session.SessionNodeReq
+	if !bindReq(c, &req, "请求参数非法") {
+		return
+	}
+	if !sessGuard(ctx, c, req.SessionID) {
+		return
+	}
+	var after uint64
+	if raw := strings.TrimSpace(c.Query("after")); raw != "" {
+		v, err := strconv.ParseUint(raw, 10, 64)
+		if err != nil {
+			failCoded(ctx, c, ekiterrors.NewBadRequestError("after 须为正整数事件游标"))
+			return
+		}
+		after = v
+	}
+	limit := 500
+	if raw := strings.TrimSpace(c.Query("limit")); raw != "" {
+		v, err := strconv.Atoi(raw)
+		if err != nil || v <= 0 || v > 2000 {
+			failCoded(ctx, c, ekiterrors.NewBadRequestError("limit 须为 1~2000 之间的整数"))
+			return
+		}
+		limit = v
+	}
+	evs, err := deps.Sessions.SessionNodeEvents(ctx, req.SessionID, req.NodeID, after, limit)
+	if err != nil {
+		failCoded(ctx, c, err)
+		return
+	}
+	mw.SuccessResp(c, toBusEventRows(evs))
+}
+
 // nodeViewOf 节点产物 → wire 视图。withReport=false 时 report 键不出现（omitempty
 // 指针）；updated_at 统一 RFC3339（零值也给零时串，前端 fmtDateTime 容错）。
 func nodeViewOf(r model.ChainNodeResult, withReport bool) *session.SessionNodeView {
@@ -414,6 +451,8 @@ func nodeViewOf(r model.ChainNodeResult, withReport bool) *session.SessionNodeVi
 		report := r.Report
 		v.Report = &report
 	}
+	v.EventIDStart = int64(r.EventIDStart)
+	v.EventIDEnd = int64(r.EventIDEnd)
 	return v
 }
 

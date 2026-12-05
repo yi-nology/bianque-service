@@ -6,6 +6,7 @@ package bianque
 import (
 	"context"
 	"net/http"
+	"strconv"
 	"testing"
 
 	"github.com/cloudwego/hertz/pkg/common/ut"
@@ -75,5 +76,70 @@ func TestSessionNodeEndpointsWire(t *testing.T) {
 	// 未知会话：404。
 	if w = get("/api/v1/sessions/missing/nodes"); w.Code != http.StatusNotFound {
 		t.Fatalf("未知会话应 404，实得 %d: %s", w.Code, w.Body.String())
+	}
+}
+
+func TestSessionNodeEventsWire(t *testing.T) {
+	svc, db, h := queryFixture(t)
+	if err := db.AutoMigrate(&model.Event{}, &model.ChainNodeResult{}); err != nil {
+		t.Fatalf("migrate: %v", err)
+	}
+	sess := createSess(t, svc, "节点事件区间线缆")
+	for _, typ := range []string{"outside_before", "inside_a", "inside_b", "outside_after"} {
+		if err := db.Create(&model.Event{SessionID: sess.SessionID, Type: typ, Level: "info", Payload: repo.MustPayload(nil)}).Error; err != nil {
+			t.Fatalf("seed event: %v", err)
+		}
+	}
+	var evs []model.Event
+	if err := db.Where("session_id = ?", sess.SessionID).Order("id asc").Find(&evs).Error; err != nil {
+		t.Fatalf("read events: %v", err)
+	}
+	idOf := map[string]uint64{}
+	for _, e := range evs {
+		idOf[e.Type] = e.ID
+	}
+	start, end := idOf["inside_a"], idOf["inside_b"]
+	for _, row := range []*model.ChainNodeResult{
+		{SessionID: sess.SessionID, NodeID: "n1", ChainSlug: "wf/x", Ref: "expert:a", Status: "succeeded",
+			Report: `{}`, EventIDStart: start, EventIDEnd: end},
+		{SessionID: sess.SessionID, NodeID: "legacy", ChainSlug: "wf/x", Ref: "expert:a", Status: "succeeded", Report: `{}`},
+	} {
+		if err := repo.SaveChainNodeResult(context.Background(), db, row); err != nil {
+			t.Fatalf("seed result: %v", err)
+		}
+	}
+	h.GET("/api/v1/sessions/:session_id/nodes/:node_id/events", GetSessionNodeEvents)
+	get := func(path string) *ut.ResponseRecorder {
+		return ut.PerformRequest(h.Engine, http.MethodGet, path, nil)
+	}
+
+	w := get("/api/v1/sessions/" + sess.SessionID + "/nodes/n1/events")
+	if w.Code != http.StatusOK {
+		t.Fatalf("节点事件应 200，实得 %d: %s", w.Code, w.Body.String())
+	}
+	env := decodeEnvelope(t, w.Body.Bytes())
+	rows, ok := env["data"].([]any)
+	if !ok || len(rows) != 2 {
+		t.Fatalf("区间应回 2 条: %#v", env["data"])
+	}
+	first, _ := rows[0].(map[string]any)
+	if first["type"] != "inside_a" {
+		t.Fatalf("首条应为 inside_a: %#v", first)
+	}
+
+	// after= 前向分页。
+	w = get("/api/v1/sessions/" + sess.SessionID + "/nodes/n1/events?after=" + strconv.FormatUint(start, 10))
+	env = decodeEnvelope(t, w.Body.Bytes())
+	page, _ := env["data"].([]any)
+	if len(page) != 1 {
+		t.Fatalf("after 分页应 1 条: %#v", env["data"])
+	}
+
+	// 历史产物无区间 → 404；非法 limit → 400。
+	if w = get("/api/v1/sessions/" + sess.SessionID + "/nodes/legacy/events"); w.Code != http.StatusNotFound {
+		t.Fatalf("无区间应 404，实得 %d: %s", w.Code, w.Body.String())
+	}
+	if w = get("/api/v1/sessions/" + sess.SessionID + "/nodes/n1/events?limit=0"); w.Code != http.StatusBadRequest {
+		t.Fatalf("limit=0 应 400，实得 %d: %s", w.Code, w.Body.String())
 	}
 }

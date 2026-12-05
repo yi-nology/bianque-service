@@ -13,6 +13,7 @@ package session
 
 import (
 	"context"
+	"fmt"
 	"strings"
 
 	ekiterrors "github.com/oekit/pkg/errors"
@@ -48,4 +49,25 @@ func (s *SessionSvc) SessionNode(ctx context.Context, sessionID, nodeID string) 
 		return nil, ekiterrors.NewNotFoundError("节点无持久产物（未执行、非产出节点，或运行尚未收尾）")
 	}
 	return row, nil
+}
+
+// SessionNodeEvents 节点执行窗口内的事件（LoopForge 节点日志面）：区间来自产物行
+// 的执行前后 MAX(id) 快照；历史产物无区间 ⇒ 404（前端回落近似窗口，不伪造精确）。
+// after 为区间内前向分页游标；limit 越界由 handler 钳制。
+func (s *SessionSvc) SessionNodeEvents(ctx context.Context, sessionID, nodeID string, after uint64, limit int) ([]model.Event, error) {
+	row, err := s.SessionNode(ctx, sessionID, nodeID)
+	if err != nil {
+		return nil, err
+	}
+	if row.EventIDStart == 0 || row.EventIDEnd == 0 || row.EventIDEnd < row.EventIDStart {
+		return nil, ekiterrors.NewNotFoundError("该节点无事件区间记录（历史产物或执行窗口未捕获）")
+	}
+	if limit <= 0 || limit > 2000 {
+		limit = 500
+	}
+	evs, qerr := repo.ListEventsBetween(ctx, s.db, sessionID, row.EventIDStart, row.EventIDEnd, after, limit)
+	if qerr != nil {
+		return nil, fmt.Errorf("读取节点事件失败: %w", qerr)
+	}
+	return evs, nil
 }

@@ -156,9 +156,10 @@ func (e *Engine) clearChainResume(sessionID string) {
 }
 
 // recordChainNodeResult 节点产物持久（M3-C2）：链成功收尾后 bq_chain_resume 即删，
+// 事件 ID 区间随行落库（LoopForge 节点日志面：精确到本次节点执行窗口）。
 // 节点重跑需要已完成节点的产物——另落 bq_chain_node_result（生命周期与锚点相反：
 // 成功后仍留存，供「重跑某节点、其余复用」读取）。best-effort：失败只告警，不阻断链。
-func (e *Engine) recordChainNodeResult(sess *model.Session, chainSlug, nodeID, status, ref string, rep *protocol.Report) {
+func (e *Engine) recordChainNodeResult(sess *model.Session, chainSlug, nodeID, status, ref string, rep *protocol.Report, eventStart, eventEnd uint64) {
 	if rep == nil || ref == "" {
 		return
 	}
@@ -168,7 +169,7 @@ func (e *Engine) recordChainNodeResult(sess *model.Session, chainSlug, nodeID, s
 	}
 	if err := repo.SaveChainNodeResult(context.Background(), e.c.Deps().DB, &model.ChainNodeResult{
 		SessionID: sess.SessionID, NodeID: nodeID, ChainSlug: chainSlug, Ref: ref,
-		Report: string(raw), Status: status, UpdatedAt: time.Now(),
+		Report: string(raw), Status: status, EventIDStart: eventStart, EventIDEnd: eventEnd, UpdatedAt: time.Now(),
 	}); err != nil {
 		e.c.LogWarn("session=%s 链节点产物落库失败（node=%s）: %v", sess.SessionID, nodeID, err)
 	}

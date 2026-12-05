@@ -71,7 +71,7 @@ func (s *SessionSvc) InjectInput(ctx context.Context, sessionID, text string, ta
 	// 状态在读写间隙可能被编排收敛（running→succeeded 等），两个状态集合恰补全值域：
 	// 一路零行就按新状态重判一次，两轮后仍落空再报冲突（正常调度节奏下不可达）。
 	for range 2 {
-		sess, err := repo.GetSession(ctx, s.db, sessionID)
+		sess, err := s.repos().Sessions.Get(ctx, sessionID)
 		if err != nil {
 			return nil, false, err
 		}
@@ -92,13 +92,13 @@ func (s *SessionSvc) InjectInput(ctx context.Context, sessionID, text string, ta
 			// 零行 = 状态在读写间隙被他路收敛（并发注入另一注方已置 created）：
 			// 与函数头契约一致 continue 重判，否则消息不进队列永不被消费，
 			// 调用方还拿到假成功响应。
-			if _, err := repo.SettleSessionInputs(ctx, s.db, sessionID, repo.InputDiscarded, repo.InputReasonSuperseded); err != nil {
+			if _, err := s.repos().Inputs.Settle(ctx, sessionID, repo.InputDiscarded, repo.InputReasonSuperseded); err != nil {
 				return nil, false, err
 			}
-			if err := repo.AdmitSessionInput(ctx, s.db, &model.SessionInput{SessionID: sessionID, Content: text}); err != nil {
+			if err := s.repos().Inputs.Admit(ctx, &model.SessionInput{SessionID: sessionID, Content: text}); err != nil {
 				return nil, false, err
 			}
-			ok, err := repo.ReopenTerminalSession(ctx, s.db, sessionID)
+			ok, err := s.repos().Sessions.ReopenTerminal(ctx, sessionID)
 			if err != nil {
 				return nil, false, err
 			}
@@ -116,14 +116,14 @@ func (s *SessionSvc) InjectInput(ctx context.Context, sessionID, text string, ta
 			// 旧结论会多留一会儿；且此处能直接断言落库状态（判据有牙）。
 			s.foldAndClearStaleReport(ctx, sess)
 			s.sched.PublishUserInput(sessionID, sess.CaseID, text, false, false, atts)
-			got, err := repo.GetSession(ctx, s.db, sessionID)
+			got, err := s.repos().Sessions.Get(ctx, sessionID)
 			return got, false, err
 		case takeover && sess.Status == model.SessionRunning:
 			// 接管（P1-1）：既有排队结算 taken_over + 新条目入队，单事务原子；条件守卫
 			// 0 行 = 恰好收敛出 running，重读重判回退排队 → 事件 → ErrSteered 协作中止。
 			// CancelCause 未命中不报错——编排收尾的排队检查会自动续跑本消息，体验降级
 			// 为「本轮结束后续跑」（degraded 供前端提示）。
-			ok, err := repo.TakeoverSessionInput(ctx, s.db, sessionID, text)
+			ok, err := s.repos().Inputs.Takeover(ctx, sessionID, text)
 			if err != nil {
 				return nil, false, err
 			}
@@ -132,7 +132,7 @@ func (s *SessionSvc) InjectInput(ctx context.Context, sessionID, text string, ta
 			}
 			s.sched.PublishUserInput(sessionID, sess.CaseID, text, true, true, atts)
 			hit := s.sched.CancelCause(sessionID, scheduler.ErrSteered)
-			got, err := repo.GetSession(ctx, s.db, sessionID)
+			got, err := s.repos().Sessions.Get(ctx, sessionID)
 			if err != nil {
 				return nil, false, err
 			}
@@ -143,7 +143,7 @@ func (s *SessionSvc) InjectInput(ctx context.Context, sessionID, text string, ta
 			if err := s.queueClampCheck(ctx, sessionID, len(text)); err != nil {
 				return nil, false, err
 			}
-			ok, err := repo.AdmitSessionInputGuarded(ctx, s.db, sessionID, text,
+			ok, err := s.repos().Inputs.AdmitGuarded(ctx, sessionID, text,
 				[]string{model.SessionCreated, model.SessionRunning, model.SessionWaitingApproval})
 			if err != nil {
 				return nil, false, err
@@ -153,7 +153,7 @@ func (s *SessionSvc) InjectInput(ctx context.Context, sessionID, text string, ta
 				continue
 			}
 			s.sched.PublishUserInput(sessionID, sess.CaseID, text, true, false, atts)
-			got, err := repo.GetSession(ctx, s.db, sessionID)
+			got, err := s.repos().Sessions.Get(ctx, sessionID)
 			return got, false, err
 		}
 	}
@@ -194,7 +194,7 @@ func (s *SessionSvc) foldAndClearStaleReport(ctx context.Context, sess *model.Se
 // queueClampCheck 排队准入钳制（P1-1）：admitted 条数与累计字节上限，超限 400 带明确
 // 原因（对齐 ZCode 队列 input_too_large 语义——「不跑」在准入时就明说，不静默吞）。
 func (s *SessionSvc) queueClampCheck(ctx context.Context, sessionID string, incoming int) error {
-	rows, err := repo.ListAdmittedInputs(ctx, s.db, sessionID)
+	rows, err := s.repos().Inputs.ListAdmitted(ctx, sessionID)
 	if err != nil {
 		return err
 	}
@@ -216,20 +216,20 @@ func (s *SessionSvc) queueClampCheck(ctx context.Context, sessionID string, inco
 
 // QueueList 会话排队条目（admitted，准入序）。
 func (s *SessionSvc) QueueList(ctx context.Context, sessionID string) ([]model.SessionInput, error) {
-	if _, err := repo.GetSession(ctx, s.db, sessionID); err != nil {
+	if _, err := s.repos().Sessions.Get(ctx, sessionID); err != nil {
 		return nil, err
 	}
-	return repo.ListAdmittedInputs(ctx, s.db, sessionID)
+	return s.repos().Inputs.ListAdmitted(ctx, sessionID)
 }
 
 // QueueDelete 单条移除：仅 admitted 可移除；移除留痕 queue_removed 事件（前端气泡
 // 「已移除」判定与审计依据）。
 func (s *SessionSvc) QueueDelete(ctx context.Context, sessionID string, inputID uint64) (bool, error) {
-	content, ok, err := repo.DiscardSessionInput(ctx, s.db, sessionID, inputID)
+	content, ok, err := s.repos().Inputs.Discard(ctx, sessionID, inputID)
 	if err != nil || !ok {
 		return ok, err
 	}
-	if sess, serr := repo.GetSession(ctx, s.db, sessionID); serr == nil {
+	if sess, serr := s.repos().Sessions.Get(ctx, sessionID); serr == nil {
 		s.sched.Publish(sessionID, sess.CaseID, nil, eventbus.EventQueueRemoved, "info",
 			map[string]any{"input_id": inputID, "reason": repo.InputReasonUserRemoved,
 				"text": textutil.TruncEllipsis(content, 80)})
@@ -241,14 +241,14 @@ func (s *SessionSvc) QueueDelete(ctx context.Context, sessionID string, inputID 
 // 结算 taken_over + 本条接管入队）+ ErrSteered 协作中止当前轮。会话不在 running 时
 // 返回冲突。degraded=true = 取消句柄未命中（编排恰在收尾/他副本），降级排队续跑。
 func (s *SessionSvc) QueuePromote(ctx context.Context, sessionID string, inputID uint64) (*model.Session, bool, error) {
-	content, ok, err := repo.PromoteSessionInput(ctx, s.db, sessionID, inputID)
+	content, ok, err := s.repos().Inputs.Promote(ctx, sessionID, inputID)
 	if err != nil {
 		return nil, false, err
 	}
 	if !ok {
 		return nil, false, common.ErrNoPending("条目不可执行（已消费/已移除，或会话不在编排中）")
 	}
-	got, gerr := repo.GetSession(ctx, s.db, sessionID)
+	got, gerr := s.repos().Sessions.Get(ctx, sessionID)
 	if gerr != nil {
 		return nil, false, gerr
 	}
@@ -276,7 +276,7 @@ func (s *SessionSvc) QueueEdit(ctx context.Context, sessionID string, inputID ui
 	if len(text) > MaxInputLen {
 		return nil, ekiterrors.NewBadRequestError(fmt.Sprintf("text 超长（>%d 字节），请精简后重试", MaxInputLen))
 	}
-	ok, err := repo.UpdateSessionInput(ctx, s.db, sessionID, inputID, text)
+	ok, err := s.repos().Inputs.Update(ctx, sessionID, inputID, text)
 	if err != nil {
 		return nil, err
 	}
@@ -301,7 +301,7 @@ func (s *SessionSvc) QueueEdit(ctx context.Context, sessionID string, inputID ui
 // 条目若已不在排队（被下一轮消费）⇒ 引导目的已达成（nil）；仍在排队 ⇒ 原错误
 // 上抛（真冲突：会话不在编排中/条目不可执行）。读失败按原错误处理（不静默吞）。
 func (s *SessionSvc) steerEditedConsumedOrError(ctx context.Context, sessionID string, inputID uint64, perr error) error {
-	rows, err := repo.ListAdmittedInputs(ctx, s.db, sessionID)
+	rows, err := s.repos().Inputs.ListAdmitted(ctx, sessionID)
 	if err != nil {
 		return perr
 	}

@@ -31,7 +31,10 @@ import (
 // 同域拆分件：输入面 session_input.go（注入/队列）、属性治理面 session_meta.go
 // （挂团/档位/记忆/删除/分享）——本文件留生命周期主干与准入守卫。
 type SessionSvc struct {
-	db        *gorm.DB
+	db *gorm.DB
+	// store 域仓储组合根（LoopForge 对齐渐进域化）：新读面/新代码只经域 Repo；
+	// 未迁移面继续用包级函数（同一实现，零行为分叉）。nil 时按需由 db 组装。
+	store     *repo.Store
 	sched     *scheduler.Scheduler
 	approvals *approval.ApprovalSvc // 取消待批审批单用
 	// defaultMode 请求未带 policy_mode 时的缺省执行策略模式（conf approval.default_mode；空=confirm）
@@ -78,7 +81,15 @@ func (s *SessionSvc) SetEnforceHumanConfirm(v bool) { s.enforceHumanConfirm = v 
 
 // NewSessionSvc 构造。
 func NewSessionSvc(db *gorm.DB, sched *scheduler.Scheduler, approvals *approval.ApprovalSvc) *SessionSvc {
-	return &SessionSvc{db: db, sched: sched, approvals: approvals}
+	return &SessionSvc{db: db, store: repo.NewStore(db), sched: sched, approvals: approvals}
+}
+
+// repos 取域仓储组合根（直构测试未装配 store 时按 db 临时组装，不缓存、不并发写）。
+func (s *SessionSvc) repos() *repo.Store {
+	if s.store != nil {
+		return s.store
+	}
+	return repo.NewStore(s.db)
 }
 
 // SetCredentialAudit 注入凭证使用归因回调：会话创建后按 host 命中凭证实例时留痕（可 nil）。

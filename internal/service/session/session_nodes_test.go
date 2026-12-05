@@ -75,3 +75,51 @@ func TestSessionNodeNotFoundAndBadInput(t *testing.T) {
 		t.Fatal("未知会话应报错")
 	}
 }
+
+func TestSessionNodeEventsRange(t *testing.T) {
+	svc, db := nodesSvc(t)
+	ctx := context.Background()
+	if err := db.AutoMigrate(&model.Event{}); err != nil {
+		t.Fatalf("migrate event: %v", err)
+	}
+	// 三条事件：区间外前后各一条，区间内两条。
+	for _, typ := range []string{"before", "inside_a", "inside_b", "after"} {
+		if err := db.Create(&model.Event{SessionID: "s1", Type: typ, Level: "info", Payload: repo.MustPayload(nil)}).Error; err != nil {
+			t.Fatalf("seed event: %v", err)
+		}
+	}
+	var evs []model.Event
+	if err := db.Where("session_id = ?", "s1").Order("id asc").Find(&evs).Error; err != nil {
+		t.Fatalf("read events: %v", err)
+	}
+	insideA, insideB := evs[1].ID, evs[2].ID
+
+	// 有区间：只回区间内事件，after 前向分页。
+	if err := repo.SaveChainNodeResult(ctx, db, &model.ChainNodeResult{
+		SessionID: "s1", NodeID: "n1", ChainSlug: "wf/x", Ref: "expert:a", Status: "succeeded",
+		Report: `{}`, EventIDStart: insideA, EventIDEnd: insideB,
+	}); err != nil {
+		t.Fatalf("seed result: %v", err)
+	}
+	got, err := svc.SessionNodeEvents(ctx, "s1", "n1", 0, 500)
+	if err != nil {
+		t.Fatalf("节点事件失败: %v", err)
+	}
+	if len(got) != 2 || got[0].Type != "inside_a" || got[1].Type != "inside_b" {
+		t.Fatalf("区间过滤失真: %+v", got)
+	}
+	page, err := svc.SessionNodeEvents(ctx, "s1", "n1", insideA, 500)
+	if err != nil || len(page) != 1 || page[0].Type != "inside_b" {
+		t.Fatalf("after 分页失真: %+v err=%v", page, err)
+	}
+
+	// 历史产物无区间：404 语义，不返回空列表冒充「没有日志」。
+	if err := repo.SaveChainNodeResult(ctx, db, &model.ChainNodeResult{
+		SessionID: "s1", NodeID: "old", ChainSlug: "wf/x", Ref: "expert:a", Status: "succeeded", Report: `{}`,
+	}); err != nil {
+		t.Fatalf("seed legacy: %v", err)
+	}
+	if _, err := svc.SessionNodeEvents(ctx, "s1", "old", 0, 500); err == nil || !strings.Contains(err.Error(), "无事件区间") {
+		t.Fatalf("无区间应 404 语义: %v", err)
+	}
+}

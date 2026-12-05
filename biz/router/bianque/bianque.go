@@ -132,8 +132,8 @@ func Register(r *server.Hertz) {
 			// 复发；批B4 第八次复发；批B5 验闸实弹第九次复发（闸当场抓红）；批F1 第十次；
 			// M3-A 第十一次；M3-C3 第十二次；M4-B 第十三次；M5-A 第十四次；M5-B 第十五次；
 			// M5-D 第十六次；M5-C2 第十七次；M6-B 第十八次；M5 档位分布 第十九/二十次；
-			// M4 模板市场 第二十一次；#10/#28/#26/#9/#29 连续七跑 第二十二~二十八次；LoopForge 第二波第二十九次——三保险
-			// 持续生效：①本标准标记行 ②Makefile idl-gen 末尾契约测试闸 ③DONE_CHECKLIST §2.9 步骤）。
+			// M4 模板市场 第二十一次；#10/#28/#26/#9/#29 连续七跑 第二十二~二十八次；LoopForge 第二波第二十九次；
+			// 节点事件区间第三十次——三保险持续生效：①本标准标记行 ②Makefile idl-gen 末尾契约测试闸 ③DONE_CHECKLIST §2.9 步骤）。
 			_overview.GET("/activity", append(_getoverviewactivityMw(), bianque.GetOverviewActivity)...)
 			_v1.POST("/packs", append(_createpackMw(), bianque.CreatePack)...)
 			_v1.GET("/plugins", append(_listpluginsMw(), bianque.ListPlugins)...)
@@ -199,6 +199,8 @@ func Register(r *server.Hertz) {
 			_session_id.GET("/nodes", append(_listsessionnodesMw(), bianque.ListSessionNodes)...)
 			_nodes := _session_id.Group("/nodes", _nodesMw()...)
 			_nodes.GET("/:node_id", append(_getsessionnodeMw(), bianque.GetSessionNode)...)
+			_node_id := _nodes.Group("/:node_id", _node_idMw()...)
+			_node_id.GET("/events", append(_getsessionnodeeventsMw(), bianque.GetSessionNodeEvents)...)
 			_session_id.POST("/pause", append(_pausesessionMw(), bianque.PauseSession)...)
 			_session_id.POST("/pinned", append(_setsessionpinnedMw(), bianque.SetSessionPinned)...)
 			_session_id.POST("/policy-mode", append(_setsessionpolicymodeMw(), bianque.SetSessionPolicyMode)...)

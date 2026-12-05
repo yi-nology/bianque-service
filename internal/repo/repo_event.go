@@ -231,3 +231,17 @@ func ParseEventTime(s string) (time.Time, error) {
 	}
 	return time.Time{}, fmt.Errorf("LastEventAt: 无法解析事件时间 %q", s)
 }
+
+// ListEventsBetween 节点事件区间读取（LoopForge 节点日志面）：id ∈ [start,end] 且
+// id>after 的前向分页。区间来自 bq_chain_node_result 的执行窗口快照（并行波次重叠
+// 是拓扑事实）；start/end 为 0 视为无效区间由调用方先行拒绝。
+func ListEventsBetween(ctx context.Context, db *gorm.DB, sessionID string, start, end, after uint64, limit int) ([]model.Event, error) {
+	var out []model.Event
+	if limit <= 0 {
+		limit = 500
+	}
+	err := db.WithContext(ctx).
+		Where("session_id = ? AND id >= ? AND id <= ? AND id > ?", sessionID, start, end, after).
+		Order("id ASC").Limit(limit).Find(&out).Error
+	return out, err
+}

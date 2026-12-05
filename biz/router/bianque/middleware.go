@@ -1722,3 +1722,13 @@ func _getsessionnodeMw() []app.HandlerFunc {
 	// your code...
 	return nil
 }
+
+func _node_idMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _getsessionnodeeventsMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}

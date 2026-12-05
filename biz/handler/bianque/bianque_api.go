@@ -1735,3 +1735,9 @@ func ListSessionNodes(ctx context.Context, c *app.RequestContext) {
 func GetSessionNode(ctx context.Context, c *app.RequestContext) {
 	sessionsHandlers{}.GetSessionNode(ctx, c)
 }
+
+// GetSessionNodeEvents 节点执行窗口事件（LoopForge 节点日志面；id 区间精确过滤）。
+// @router /api/v1/sessions/:session_id/nodes/:node_id/events [GET]
+func GetSessionNodeEvents(ctx context.Context, c *app.RequestContext) {
+	sessionsHandlers{}.GetSessionNodeEvents(ctx, c)
+}

@@ -19,7 +19,7 @@ func SaveChainNodeResult(ctx context.Context, db *gorm.DB, r *model.ChainNodeRes
 	err := db.WithContext(ctx).Clauses(clause.OnConflict{
 		Columns: []clause.Column{{Name: "session_id"}, {Name: "node_id"}},
 		DoUpdates: clause.AssignmentColumns([]string{
-			"chain_slug", "ref", "report", "status", "updated_at",
+			"chain_slug", "ref", "report", "status", "event_id_start", "event_id_end", "updated_at",
 		}),
 	}).Create(r).Error
 	if err != nil {

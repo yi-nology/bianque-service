@@ -17,9 +17,14 @@ type ChainNodeResult struct {
 	// Ref 续跑凭据（专家 slug / 工具引用）——与 bq_chain_resume 的 path+ref 双比对同源。
 	Ref string `gorm:"column:ref;size:128" json:"ref"`
 	// Report protocol.Report JSON（节点产出；重跑复用 Skip 节点时原样回灌锚点）。
-	Report    string    `gorm:"column:report;type:text" json:"report"`
-	Status    string    `gorm:"column:status;size:32" json:"status"`
-	UpdatedAt time.Time `json:"updated_at"`
+	Report string `gorm:"column:report;type:text" json:"report"`
+	Status string `gorm:"column:status;size:32" json:"status"`
+	// 节点执行窗口事件 ID 区间（LoopForge 节点日志面）：执行前/后各取会话 MAX(id)，
+	// 精确到「本次节点执行期间新落库的事件」。并行同波节点区间会重叠——这是拓扑
+	// 事实，不伪造互斥；0/0=历史产物或捕获失败（前端回落近似窗口）。
+	EventIDStart uint64    `gorm:"column:event_id_start" json:"event_id_start"`
+	EventIDEnd   uint64    `gorm:"column:event_id_end" json:"event_id_end"`
+	UpdatedAt    time.Time `json:"updated_at"`
 }
 
 func (ChainNodeResult) TableName() string { return "bq_chain_node_result" }

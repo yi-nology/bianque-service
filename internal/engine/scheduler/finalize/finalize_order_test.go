@@ -73,11 +73,21 @@ func (c *fakeCompactor) PriceOf(model string, prompt, completion int) (float64, 
 	return 0, akllm.PriceUnpriced
 }
 
-// fakeQueue 队列面恒空（无排队条目 ⇒ 走常规成功收尾路径）。
-type fakeQueue struct{ contract.Queue }
+// fakeQueue 缺省队列面恒空（无排队条目 ⇒ 走常规成功收尾路径）；rows 非空时供
+// 接管臂用例注入排队条目。
+type fakeQueue struct {
+	contract.Queue
+	rows []model.SessionInput
+}
 
 func (q *fakeQueue) QueuedInputs(ctx context.Context, sessionID string) []model.SessionInput {
-	return nil
+	// 模拟真实 GORM：已取消 ctx 的查询直接中止返回空。错误收尾臂曾用取消后的
+	// 编排 ctx 读队列 ⇒ 误判「接管条目已消费」⇒ failed + abandon（2026-12-05
+	// 生产实弹）；本桩让该回归在单测可复现。
+	if ctx.Err() != nil {
+		return nil
+	}
+	return q.rows
 }
 
 func (q *fakeQueue) AbandonQueue(ctx context.Context, db *gorm.DB, sess *model.Session, reason string) {

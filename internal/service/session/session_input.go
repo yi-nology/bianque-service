@@ -285,8 +285,30 @@ func (s *SessionSvc) QueueEdit(ctx context.Context, sessionID string, inputID ui
 	}
 	if steer {
 		if _, _, perr := s.QueuePromote(ctx, sessionID, inputID); perr != nil {
-			return nil, perr
+			// 竞态：编辑已落库，但本轮恰在此刻收尾、条目被下一轮消费（auto continue）。
+			// QueuePromote 的条件更新命中 0 行 → 409「条目不可执行」；但用户意图
+			// （新内容继续跑）已经达成——消费事务在内容更新之后，读到的是新文本。
+			// 2026-12-05 UI 实弹：轮末点「保存并引导」弹 409，实际新轮已按新内容启动。
+			if ferr := s.steerEditedConsumedOrError(ctx, sessionID, inputID, perr); ferr != nil {
+				return nil, ferr
+			}
 		}
 	}
 	return s.QueueList(ctx, sessionID)
+}
+
+// steerEditedConsumedOrError 引导路径的竞态裁决：内容已更新但 Promote 失败时，
+// 条目若已不在排队（被下一轮消费）⇒ 引导目的已达成（nil）；仍在排队 ⇒ 原错误
+// 上抛（真冲突：会话不在编排中/条目不可执行）。读失败按原错误处理（不静默吞）。
+func (s *SessionSvc) steerEditedConsumedOrError(ctx context.Context, sessionID string, inputID uint64, perr error) error {
+	rows, err := repo.ListAdmittedInputs(ctx, s.db, sessionID)
+	if err != nil {
+		return perr
+	}
+	for _, r := range rows {
+		if r.ID == inputID {
+			return perr
+		}
+	}
+	return nil
 }

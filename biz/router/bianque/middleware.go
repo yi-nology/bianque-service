@@ -1707,3 +1707,18 @@ func _listsessionchainnodesMw() []app.HandlerFunc {
 	// your code...
 	return nil
 }
+
+func _nodesMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _listsessionnodesMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _getsessionnodeMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}

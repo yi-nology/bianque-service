@@ -4,11 +4,12 @@ package repo
 
 import (
 	"context"
+	"errors"
 
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 
-	"github.com/oekit/pkg/errors"
+	ekiterrors "github.com/oekit/pkg/errors"
 
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 )
@@ -22,7 +23,7 @@ func SaveChainNodeResult(ctx context.Context, db *gorm.DB, r *model.ChainNodeRes
 		}),
 	}).Create(r).Error
 	if err != nil {
-		return errors.Wrap(err, "链节点产物落库失败", "session", r.SessionID, "node", r.NodeID)
+		return ekiterrors.Wrap(err, "链节点产物落库失败", "session", r.SessionID, "node", r.NodeID)
 	}
 	return nil
 }
@@ -33,7 +34,22 @@ func ListChainNodeResults(ctx context.Context, db *gorm.DB, sessionID string) ([
 	if err := db.WithContext(ctx).
 		Where("session_id = ?", sessionID).
 		Order("node_id asc").Find(&rows).Error; err != nil {
-		return nil, errors.Wrap(err, "读取链节点产物失败", "session", sessionID)
+		return nil, ekiterrors.Wrap(err, "读取链节点产物失败", "session", sessionID)
 	}
 	return rows, nil
+}
+
+// GetChainNodeResult 单节点产物；不存在返回 (nil, nil)（调用方按资源语义 404，
+// 不把「没有产物」误报成数据层错误）。
+func GetChainNodeResult(ctx context.Context, db *gorm.DB, sessionID, nodeID string) (*model.ChainNodeResult, error) {
+	var row model.ChainNodeResult
+	err := db.WithContext(ctx).
+		Where("session_id = ? AND node_id = ?", sessionID, nodeID).First(&row).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, ekiterrors.Wrap(err, "读取链节点产物失败", "session", sessionID, "node", nodeID)
+	}
+	return &row, nil
 }

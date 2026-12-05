@@ -563,3 +563,28 @@ struct RerunNodeView {
     8: list<string> anomalies (api.json="anomalies")           // 内核不一致报告（扁平串，不吞）
 }
 
+// ── 运行详情节点检查器（LoopForge 对标第二波）──
+//
+// 数据面 = bq_chain_node_result（节点产物持久表，节点级重跑的地基）。清单端点只出
+// 元数据（大报告不进列表）；详情端点才回 report 原始 JSON（protocol.Report 线格式，
+// 前端按结论/证据/影响分栏渲染）。事件型节点（condition/approval/notify 等不产
+// 报告）不在本清单内——前端节点表仍以 chain_node 事件流为准，本端点负责补「产物」。
+struct SessionNodeView {
+    1: string node_id      (api.json="node_id")
+    2: string chain_slug   (api.json="chain_slug")
+    3: string ref          (api.json="ref")          // 续跑凭据（专家 slug / 工具引用）
+    4: string status       (api.json="status")
+    5: string updated_at   (api.json="updated_at")   // RFC3339
+    6: optional string report (api.json="report")    // protocol.Report JSON（仅详情端点）
+}
+
+struct SessionNodesView {
+    1: string session_id          (api.json="session_id")
+    2: list<SessionNodeView> nodes (api.json="nodes")
+}
+
+struct SessionNodeReq {
+    1: string session_id (api.path="session_id")
+    2: string node_id    (api.path="node_id")
+}
+

@@ -1723,3 +1723,15 @@ func CreateRSITask(ctx context.Context, c *app.RequestContext) {
 func AdvanceRSITask(ctx context.Context, c *app.RequestContext) {
 	rsiHandlers{}.AdvanceRSITask(ctx, c)
 }
+
+// ListSessionNodes 会话节点产物清单（节点检查器索引；读面=运行详情同口径）。
+// @router /api/v1/sessions/:session_id/nodes [GET]
+func ListSessionNodes(ctx context.Context, c *app.RequestContext) {
+	sessionsHandlers{}.ListSessionNodes(ctx, c)
+}
+
+// GetSessionNode 单节点产物全文（protocol.Report JSON；无产物 404）。
+// @router /api/v1/sessions/:session_id/nodes/:node_id [GET]
+func GetSessionNode(ctx context.Context, c *app.RequestContext) {
+	sessionsHandlers{}.GetSessionNode(ctx, c)
+}

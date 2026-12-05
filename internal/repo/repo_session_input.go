@@ -47,7 +47,10 @@ func busyRetry(ctx context.Context, db *gorm.DB, fn func(tx *gorm.DB) error) err
 		Linear:    true,
 		Retryable: isBusyErr,
 	}, func(_ int) error {
-		return db.Transaction(fn)
+		// ⚠️ 事务必须由**带 ctx 的 db**开启：db.Transaction(fn) 不继承调用方 ctx
+		// ⇒ gormx/tenant 回调读到空 ctx 落 default 桶 ⇒ 更新谓词 creator='default'
+		// 零行（队列准入/接管/消费全线静默失败，4092「会话状态连续变化」）。
+		return db.WithContext(ctx).Transaction(fn)
 	})
 }
 

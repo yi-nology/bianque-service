@@ -1787,3 +1787,8 @@ func _listrsitransitionsMw() []app.HandlerFunc {
 	// your code...
 	return nil
 }
+
+func _exportefficiencysvgMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}

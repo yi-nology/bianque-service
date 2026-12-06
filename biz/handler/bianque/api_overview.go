@@ -165,3 +165,29 @@ func (overviewHandlers) GetEfficiencyReport(ctx context.Context, c *app.RequestC
 	}
 	mw.SuccessResp(c, out)
 }
+
+// ExportEfficiencySVG 效能报表 SVG 直出（#21 残留）：自包含、无外部资源，可直接
+// 作为邮件/工单附件（同 markdown 报告/SSE 例外面：不走 JSON 信封）。
+func (overviewHandlers) ExportEfficiencySVG(ctx context.Context, c *app.RequestContext) {
+	if !requirePerm(ctx, c, bianqueauth.PermReportRead) {
+		return
+	}
+	var req overview.GetEfficiencyReportReq
+	if !bindReq(c, &req, "请求参数非法") {
+		return
+	}
+	days, unit := 30, "day"
+	if req.Days != nil {
+		days = int(*req.Days)
+	}
+	if req.Bucket != nil {
+		unit = *req.Bucket
+	}
+	rep, err := deps.Overview.EfficiencyReport(ctx, days, unit)
+	if err != nil {
+		failCoded(ctx, c, err)
+		return
+	}
+	c.Header("Content-Disposition", `attachment; filename="`+service.EfficiencySVGFilename(rep)+`"`)
+	c.Data(200, "image/svg+xml; charset=utf-8", service.EfficiencySVG(rep))
+}

@@ -737,6 +737,8 @@ service BianqueAPI {
 
     // 效能报表（M5-B1）：成功率/运行数/人工决策/Token 按日周月分桶（admin 平台面）。
     overview.EfficiencyReportView GetEfficiencyReport(1: overview.GetEfficiencyReportReq req) (api.get="/api/v1/overview/efficiency")
+    // 效能报表 SVG 导出（#21）：自包含 SVG 直出（非 JSON 信封，同 report/SSE 例外面）
+    common.EmptyResp ExportEfficiencySVG(1: overview.GetEfficiencyReportReq req) (api.get="/api/v1/overview/efficiency.svg")
 
     // ─── 工单双向取单管理面（批次一百零二，G8 闭环末段；全部 admin）───
     ticket.TicketSourceList ListTicketSources() (api.get="/api/v1/ticket-sources")

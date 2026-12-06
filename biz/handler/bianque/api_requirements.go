@@ -49,7 +49,9 @@ func (requirementsHandlers) ListRequirements(ctx context.Context, c *app.Request
 	items, next, err := deps.Requirements.ListPage(ctx, viewerOf(c),
 		c.Query("cursor"), limit,
 		strings.TrimSpace(c.Query("status")), strings.TrimSpace(c.Query("team")),
-		strings.TrimSpace(c.Query("priority")))
+		strings.TrimSpace(c.Query("priority")),
+		strings.TrimSpace(c.Query("q")), strings.TrimSpace(c.Query("assignee")),
+		c.Query("unassigned") == "1" || c.Query("unassigned") == "true")
 	if err != nil {
 		failCoded(ctx, c, err)
 		return
@@ -70,7 +72,7 @@ func (requirementsHandlers) GetRequirementBoard(ctx context.Context, c *app.Requ
 		failCoded(ctx, c, err)
 		return
 	}
-	items, _, lerr := deps.Requirements.ListPage(ctx, viewerOf(c), "", 50, "", "", "")
+	items, _, lerr := deps.Requirements.ListPage(ctx, viewerOf(c), "", 50, "", "", "", "", "", false)
 	if lerr != nil {
 		failCoded(ctx, c, lerr)
 		return

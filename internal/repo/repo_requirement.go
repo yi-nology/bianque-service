@@ -113,6 +113,11 @@ type RequirementListOpts struct {
 	StatusFilter   string
 	TeamFilter     string
 	PriorityFilter string
+	// Q 标题模糊搜索（服务端过滤，与游标同口径）。
+	Q string
+	// Assignee 责任人精确筛选；Unassigned=true 只看未指派（owner=''，优先于 Assignee）。
+	Assignee   string
+	Unassigned bool
 }
 
 // ListRequirementsPage keyset-paged requirement list. Returns items (<= limit)
@@ -139,6 +144,15 @@ func ListRequirementsPage(ctx context.Context, db *gorm.DB, opts RequirementList
 	}
 	if opts.PriorityFilter != "" {
 		q = q.Where("priority = ?", opts.PriorityFilter)
+	}
+	if opts.Q != "" {
+		like := "%" + strings.ToLower(strings.TrimSpace(opts.Q)) + "%"
+		q = q.Where("LOWER(title) LIKE ?", like)
+	}
+	if opts.Unassigned {
+		q = q.Where("owner = ''")
+	} else if opts.Assignee != "" {
+		q = q.Where("owner = ?", opts.Assignee)
 	}
 	if err := q.Order("updated_at DESC, id DESC").Limit(opts.Limit + 1).Find(&out).Error; err != nil {
 		return nil, false, err

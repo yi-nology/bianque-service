@@ -4,6 +4,7 @@ package bianque
 // 切块预览。handler 壳薄，核心判据全在这四个纯函数——覆盖它们即覆盖写面安全性。
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -40,6 +41,34 @@ func TestSafeKnowledgeDocPath(t *testing.T) {
 	// 未配置目录拒绝
 	if _, err := safeKnowledgeDocPath("", "x.md"); err == nil {
 		t.Fatal("空 root 未被拒")
+	}
+}
+
+// TestWriteKnowledgeDocFile 编辑写盘：全量替换、缺文件 ErrNotExist、目录拒。
+func TestWriteKnowledgeDocFile(t *testing.T) {
+	dir := t.TempDir()
+	full := filepath.Join(dir, "cases", "edit.md")
+	if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(full, []byte("# 旧正文\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeKnowledgeDocFile(full, "# 新正文\n\n更新后\n"); err != nil {
+		t.Fatalf("edit: %v", err)
+	}
+	got, err := os.ReadFile(full)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != "# 新正文\n\n更新后\n" {
+		t.Fatalf("content = %q", got)
+	}
+	if err := writeKnowledgeDocFile(filepath.Join(dir, "missing.md"), "x"); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("missing want ErrNotExist, got %v", err)
+	}
+	if err := writeKnowledgeDocFile(dir, "x"); !errors.Is(err, errKnowledgeDocIsDir) {
+		t.Fatalf("dir want errKnowledgeDocIsDir, got %v", err)
 	}
 }
 

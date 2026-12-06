@@ -296,6 +296,9 @@ service BianqueAPI {
     // 新建知识文档（粘贴文本/前端读本地文件直传文本；写盘+milvus 增量索引+词料路重建）
     knowledge.KnowledgeDocContentView CreateKnowledgeDoc(1: knowledge.KnowledgeDocCreateReq req) (api.post="/api/v1/knowledge/doc")
 
+    // 编辑知识文档（路径不变、正文替换；写盘+定点重索引+词料路重建；权限沿删除面）
+    knowledge.KnowledgeDocContentView UpdateKnowledgeDoc(1: knowledge.KnowledgeDocUpdateReq req) (api.post="/api/v1/knowledge/doc/update")
+
     // 删除知识文档（删盘+milvus 定点删除+词料路重建；防穿越校验；POST 带 body 形态
     // 对齐 credentials/delete 先例——DELETE+body 有代理剥体风险且 client.del 不带 body）
     knowledge.KnowledgeDocDeleteView DeleteKnowledgeDoc(1: knowledge.KnowledgeDocDeleteReq req) (api.post="/api/v1/knowledge/doc/delete")

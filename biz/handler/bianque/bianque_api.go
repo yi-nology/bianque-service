@@ -1741,3 +1741,10 @@ func GetSessionNode(ctx context.Context, c *app.RequestContext) {
 func GetSessionNodeEvents(ctx context.Context, c *app.RequestContext) {
 	sessionsHandlers{}.GetSessionNodeEvents(ctx, c)
 }
+
+// UpdateKnowledgeDoc 编辑知识文档（LoopForge 知识页对齐）：路径不变、正文全量替换；
+// 写盘 → milvus 定点删旧矢量 → 单文件增量重索引；权限沿删除面。
+// @router /api/v1/knowledge/doc/update [POST]
+func UpdateKnowledgeDoc(ctx context.Context, c *app.RequestContext) {
+	knowledgeHandlers{}.UpdateKnowledgeDoc(ctx, c)
+}

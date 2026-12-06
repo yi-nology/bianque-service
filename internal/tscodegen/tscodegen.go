@@ -24,6 +24,7 @@ import (
 // DomainOf thrift 基名（不含 .thrift）→ TS 域文件名。新 IDL 域文件进来先在此登记，
 // 未登记文件生成时报错（防手滑把临时 IDL 冲进前端类型面）。
 var DomainOf = map[string]string{
+	"access":    "access", // 0.14.0：个人访问密钥（LoopForge access 对齐）
 	"accesslog": "accesslog", "alert": "alert", "approval": "approvals", "artifact": "artifact",
 	"asset":      "assets",     // 批次四百六十三：一句话创建资产域
 	"assetscope": "assetscope", // 批次六百二十六：用户可用面（按用户启停插件）

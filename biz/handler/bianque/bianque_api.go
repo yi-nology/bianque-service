@@ -1760,3 +1760,21 @@ func TriageFeedback(ctx context.Context, c *app.RequestContext) {
 func AutomationExecOverview(ctx context.Context, c *app.RequestContext) {
 	automationsHandlers{}.AutomationExecOverview(ctx, c)
 }
+
+// ListAccessTokens .
+// @router /api/v1/access/tokens [GET]
+func ListAccessTokens(ctx context.Context, c *app.RequestContext) {
+	accessHandlers{}.ListAccessTokens(ctx, c)
+}
+
+// CreateAccessToken .
+// @router /api/v1/access/tokens [POST]
+func CreateAccessToken(ctx context.Context, c *app.RequestContext) {
+	accessHandlers{}.CreateAccessToken(ctx, c)
+}
+
+// RevokeAccessToken .
+// @router /api/v1/access/tokens/:id [DELETE]
+func RevokeAccessToken(ctx context.Context, c *app.RequestContext) {
+	accessHandlers{}.RevokeAccessToken(ctx, c)
+}

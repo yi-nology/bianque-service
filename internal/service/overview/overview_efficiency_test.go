@@ -13,7 +13,17 @@ import (
 func TestEfficiencyReportBucketsAndCaliber(t *testing.T) {
 	ov, _, db := newOverviewFixture(t)
 	now := time.Now()
-	base := time.Date(now.Year(), now.Month(), now.Day(), 12, 0, 0, 0, time.Local)
+	// 三个分桶断言同时成立需要一个「日号 ≤8 且非周一」的锚点：
+	//   - today/yest 同 ISO 周 ⇒ 锚点不能是周一（否则 yest=周日落上一周，周桶多一）；
+	//   - old=锚点-8 天落上一月 ⇒ 锚点日号 ≤8（否则月桶少一）。
+	// 取本月 3 日，撞周一顺延一天。报表只有下界（since=now-30d），未来时刻的夹具
+	// 仍会被统计；这样任何日期跑都稳定（原实现直接取 now，周一/月末必红）。
+	baseDay := 3
+	mondayProbe := time.Date(now.Year(), now.Month(), baseDay, 12, 0, 0, 0, time.Local)
+	if mondayProbe.Weekday() == time.Monday {
+		baseDay++
+	}
+	base := time.Date(now.Year(), now.Month(), baseDay, 12, 0, 0, 0, time.Local)
 	today, yest, old := base, base.AddDate(0, 0, -1), base.AddDate(0, 0, -8)
 
 	seed := func(id, status string, at time.Time, dur time.Duration, tokens int64, cost float64) {

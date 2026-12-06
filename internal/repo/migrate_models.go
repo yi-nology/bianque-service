@@ -36,6 +36,7 @@ func migrateModels() []any {
 		&model.KnowledgeReview{},
 		&model.InstanceHeartbeat{},
 		&model.Feedback{},
+		&model.AccessToken{},
 		&model.AdmissionLog{},
 		&model.Mandate{},
 		&model.Effect{},

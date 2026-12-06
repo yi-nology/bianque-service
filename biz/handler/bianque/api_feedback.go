@@ -50,7 +50,7 @@ func (feedbackHandlers) TriageFeedback(ctx context.Context, c *app.RequestContex
 	if !bindReq(c, &req, "请求参数非法") {
 		return
 	}
-	row, err := repo.TriageFeedback(ctx, deps.DB, uint64(req.ID), req.Status, req.Assignee, req.Note)
+	row, err := repo.TriageFeedback(ctx, deps.DB, uint64(req.ID), req.Status, req.Assignee, req.Note, int(req.GetSnoozeHours()))
 	if errors.Is(err, repo.ErrFeedbackNotFound) {
 		codedRespOfStatus(c, 404, "反馈不存在")
 		return
@@ -76,10 +76,14 @@ func feedbackViewOf(r *model.Feedback) *feedback.FeedbackItemView {
 	if updated.IsZero() {
 		updated = r.CreatedAt
 	}
+	snooze := ""
+	if r.SnoozeUntil != nil {
+		snooze = r.SnoozeUntil.Format(time.RFC3339)
+	}
 	return &feedback.FeedbackItemView{
 		ID: int64(r.ID), SessionID: r.SessionID, CaseID: r.CaseID, Creator: r.Creator,
 		Kind: r.Kind, Comment: r.Comment, Report: r.Report,
-		Status: status, Assignee: r.Assignee, TriageNote: r.TriageNote,
+		Status: status, Assignee: r.Assignee, TriageNote: r.TriageNote, SnoozeUntil: snooze,
 		CreatedAt: r.CreatedAt.Format(time.RFC3339), UpdatedAt: updated.Format(time.RFC3339),
 	}
 }

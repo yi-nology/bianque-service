@@ -29,14 +29,18 @@ func CreateFeedback(ctx context.Context, db *gorm.DB, f *model.Feedback) error {
 }
 
 // ListFeedback 管理列表（新→旧；limit 钳制语义同审批列表；status 空=全部）。
+// status=snoozed 为派生过滤（status=open 且 snooze_until 在未来）；open 反向排除稍后行。
 func ListFeedback(ctx context.Context, db *gorm.DB, limit int, status string) ([]model.Feedback, error) {
 	limit = ClampLimitFallback(limit)
+	now := time.Now()
 	q := db.WithContext(ctx).Model(&model.Feedback{})
 	switch status {
 	case "":
 	case "open":
-		// 存量行 status 列为空串，语义等同 open。
-		q = q.Where("status = ? OR status = ''", "open")
+		// 存量行 status 列为空串，语义等同 open；稍后行不算待处理。
+		q = q.Where("(status = ? OR status = '') AND (snooze_until IS NULL OR snooze_until <= ?)", "open", now)
+	case "snoozed":
+		q = q.Where("(status = ? OR status = '') AND snooze_until IS NOT NULL AND snooze_until > ?", "open", now)
 	default:
 		if !feedbackStatuses[status] {
 			return nil, fmt.Errorf("%w: %q", ErrFeedbackStatusInvalid, status)
@@ -49,21 +53,28 @@ func ListFeedback(ctx context.Context, db *gorm.DB, limit int, status string) ([
 }
 
 // TriageFeedback 治理更新（status/assignee/note 全量替换；空串=清空）。
-func TriageFeedback(ctx context.Context, db *gorm.DB, id uint64, status, assignee, note string) (*model.Feedback, error) {
+// snoozeHours>0 且 status=open → 稍后到 now+N 小时；否则清空稍后（resolved/dismissed 必清）。
+func TriageFeedback(ctx context.Context, db *gorm.DB, id uint64, status, assignee, note string, snoozeHours int) (*model.Feedback, error) {
 	if !feedbackStatuses[status] {
 		return nil, fmt.Errorf("%w: %q", ErrFeedbackStatusInvalid, status)
 	}
+	var snooze *time.Time
+	if status == "open" && snoozeHours > 0 {
+		t := time.Now().Add(time.Duration(snoozeHours) * time.Hour)
+		snooze = &t
+	}
 	res := db.WithContext(ctx).Model(&model.Feedback{}).Where("id = ?", id).Updates(map[string]any{
-		"status": status, "assignee": assignee, "triage_note": note, "updated_at": time.Now(),
+		"status": status, "assignee": assignee, "triage_note": note,
+		"snooze_until": snooze, "updated_at": time.Now(),
 	})
 	if res.Error != nil {
 		return nil, res.Error
 	}
-	if res.RowsAffected == 0 {
-		return nil, ErrFeedbackNotFound
-	}
 	var out model.Feedback
 	if err := db.WithContext(ctx).First(&out, id).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, ErrFeedbackNotFound
+		}
 		return nil, err
 	}
 	return &out, nil

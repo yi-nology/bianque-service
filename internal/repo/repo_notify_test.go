@@ -187,7 +187,29 @@ func TestTriageFeedback(t *testing.T) {
 	if err != nil || len(opens) != 1 {
 		t.Fatalf("open 过滤应含该行: %v %d", err, len(opens))
 	}
-	row, err := TriageFeedback(ctx, db, f.ID, "resolved", "alice", "已修模板闸")
+	// 稍后处理（0.13.0）：open+24h → snoozed 过滤命中、open 排除；snooze=0 清空后回 open。
+	snoozed, err := TriageFeedback(ctx, db, f.ID, "open", "alice", "稍后看", 24)
+	if err != nil {
+		t.Fatalf("snooze: %v", err)
+	}
+	if snoozed.SnoozeUntil == nil || !snoozed.SnoozeUntil.After(time.Now()) {
+		t.Fatalf("snooze_until 应为未来: %+v", snoozed.SnoozeUntil)
+	}
+	if got, _ := ListFeedback(ctx, db, 50, "snoozed"); len(got) != 1 {
+		t.Fatalf("snoozed 过滤应 1: %d", len(got))
+	}
+	if got, _ := ListFeedback(ctx, db, 50, "open"); len(got) != 0 {
+		t.Fatalf("稍后行不应算 open: %d", len(got))
+	}
+	cleared, err := TriageFeedback(ctx, db, f.ID, "open", "alice", "稍后看", 0)
+	if err != nil || cleared.SnoozeUntil != nil {
+		t.Fatalf("清除稍后: %v / %+v", err, cleared.SnoozeUntil)
+	}
+	if got, _ := ListFeedback(ctx, db, 50, "open"); len(got) != 1 {
+		t.Fatalf("清除后应回 open: %d", len(got))
+	}
+
+	row, err := TriageFeedback(ctx, db, f.ID, "resolved", "alice", "已修模板闸", 0)
 	if err != nil {
 		t.Fatalf("triage: %v", err)
 	}
@@ -200,10 +222,10 @@ func TestTriageFeedback(t *testing.T) {
 	if resolved, _ := ListFeedback(ctx, db, 50, "resolved"); len(resolved) != 1 {
 		t.Fatalf("resolved 过滤应 1: %d", len(resolved))
 	}
-	if _, err := TriageFeedback(ctx, db, f.ID, "bogus", "", ""); !errors.Is(err, ErrFeedbackStatusInvalid) {
+	if _, err := TriageFeedback(ctx, db, f.ID, "bogus", "", "", 0); !errors.Is(err, ErrFeedbackStatusInvalid) {
 		t.Fatalf("非法 status 应 ErrFeedbackStatusInvalid: %v", err)
 	}
-	if _, err := TriageFeedback(ctx, db, f.ID+999, "open", "", ""); !errors.Is(err, ErrFeedbackNotFound) {
+	if _, err := TriageFeedback(ctx, db, f.ID+999, "open", "", "", 0); !errors.Is(err, ErrFeedbackNotFound) {
 		t.Fatalf("缺行应 ErrFeedbackNotFound: %v", err)
 	}
 }

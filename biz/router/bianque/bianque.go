@@ -133,7 +133,9 @@ func Register(r *server.Hertz) {
 			// M3-A 第十一次；M3-C3 第十二次；M4-B 第十三次；M5-A 第十四次；M5-B 第十五次；
 			// M5-D 第十六次；M5-C2 第十七次；M6-B 第十八次；M5 档位分布 第十九/二十次；
 			// M4 模板市场 第二十一次；#10/#28/#26/#9/#29 连续七跑 第二十二~二十八次；LoopForge 第二波第二十九次；
-			// 节点事件区间第三十次——三保险持续生效：①本标准标记行 ②Makefile idl-gen 末尾契约测试闸 ③DONE_CHECKLIST §2.9 步骤）。
+			// 节点事件区间第三十次；0.7.0 运行记录分页第三十一/三十二次（status/offset 与 q 两轮
+			// idl-gen 连删两次）——三保险持续生效：①本标准标记行 ②Makefile idl-gen 末尾契约测试闸
+			// ③DONE_CHECKLIST §2.9 步骤）。
 			_overview.GET("/activity", append(_getoverviewactivityMw(), bianque.GetOverviewActivity)...)
 			_v1.POST("/packs", append(_createpackMw(), bianque.CreatePack)...)
 			_v1.GET("/plugins", append(_listpluginsMw(), bianque.ListPlugins)...)

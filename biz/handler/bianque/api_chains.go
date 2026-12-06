@@ -207,17 +207,33 @@ func (chainsHandlers) ListChainRuns(ctx context.Context, c *app.RequestContext) 
 	if req.Limit > 0 {
 		limit = int(req.Limit)
 	}
+	offset := 0
+	if req.Offset > 0 {
+		offset = int(req.Offset)
+	}
 	// slug 缺省（optional，批次一百七十四）=全工作流运行统一视图（服务端跳过 pinned_expert 过滤）。
 	slug := ""
 	if req.Slug != nil {
 		slug = *req.Slug
 	}
-	rows, err := deps.Chains.ChainRuns(ctx, viewerOf(c), slug, limit)
+	status := ""
+	if req.Status != nil {
+		status = strings.TrimSpace(*req.Status)
+	}
+	q := ""
+	if req.Q != nil {
+		q = strings.TrimSpace(*req.Q)
+	}
+	rows, total, counts, err := deps.Chains.ChainRuns(ctx, viewerOf(c), slug, status, q, limit, offset)
 	if err != nil {
 		failCoded(ctx, c, err)
 		return
 	}
-	resp := &chain.ChainRunsView{Runs: make([]*chain.ChainRunView, 0, len(rows))}
+	resp := &chain.ChainRunsView{
+		Runs:         make([]*chain.ChainRunView, 0, len(rows)),
+		Total:        total,
+		StatusCounts: counts,
+	}
 	for i := range rows {
 		r := &rows[i]
 		resp.Runs = append(resp.Runs, &chain.ChainRunView{

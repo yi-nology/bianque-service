@@ -64,7 +64,10 @@ struct RunChainView {
 
 struct ChainRunsReq {
     1: optional string slug (api.json="slug") // 链 slug（链会话 pinned_expert 查询键；缺省/空串=全工作流运行统一视图，批次一百七十四）
-    2: i32 limit            (api.json="limit") // 缺省 20，上限 50
+    2: i32 limit            (api.json="limit") // 缺省 20，上限 100
+    3: i32 offset           (api.json="offset") // 分页偏移（缺省 0；按 id 倒序的稳定游标位）
+    4: optional string status (api.json="status") // 状态筛选（空/缺省=全部；支持逗号分隔多值，如 failed,timed_out）
+    5: optional string q (api.json="q") // 搜索：标题/会话号/工作流 slug/主机（服务端过滤，分页与 total 同口径）
 }
 
 struct ChainRunView {
@@ -86,6 +89,8 @@ struct ChainRunView {
 
 struct ChainRunsView {
     1: list<ChainRunView> runs (api.json="runs")
+    2: i64 total (api.json="total") // 当前 slug+status 筛选下的总条数（真分页依据）
+    3: map<string, i64> status_counts (api.json="status_counts") // 当前 slug 下各状态全量计数（不受 status 筛选影响，供筛选标签）
 }
 
 struct ChainNlDraftReq {

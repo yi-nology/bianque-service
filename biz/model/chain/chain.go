@@ -2423,8 +2423,14 @@ func (p *RunChainView) String() string {
 type ChainRunsReq struct {
 	// 链 slug（链会话 pinned_expert 查询键；缺省/空串=全工作流运行统一视图，批次一百七十四）
 	Slug *string `thrift:"slug,1,optional" form:"slug" json:"slug,omitempty" query:"slug"`
-	// 缺省 20，上限 50
+	// 缺省 20，上限 100
 	Limit int32 `thrift:"limit,2" form:"limit" json:"limit" query:"limit"`
+	// 分页偏移（缺省 0；按 id 倒序的稳定游标位）
+	Offset int32 `thrift:"offset,3" form:"offset" json:"offset" query:"offset"`
+	// 状态筛选（空/缺省=全部；支持逗号分隔多值，如 failed,timed_out）
+	Status *string `thrift:"status,4,optional" form:"status" json:"status,omitempty" query:"status"`
+	// 搜索：标题/会话号/工作流 slug/主机（服务端过滤，分页与 total 同口径）
+	Q *string `thrift:"q,5,optional" form:"q" json:"q,omitempty" query:"q"`
 }
 
 func NewChainRunsReq() *ChainRunsReq {
@@ -2447,13 +2453,46 @@ func (p *ChainRunsReq) GetLimit() (v int32) {
 	return p.Limit
 }
 
+func (p *ChainRunsReq) GetOffset() (v int32) {
+	return p.Offset
+}
+
+var ChainRunsReq_Status_DEFAULT string
+
+func (p *ChainRunsReq) GetStatus() (v string) {
+	if !p.IsSetStatus() {
+		return ChainRunsReq_Status_DEFAULT
+	}
+	return *p.Status
+}
+
+var ChainRunsReq_Q_DEFAULT string
+
+func (p *ChainRunsReq) GetQ() (v string) {
+	if !p.IsSetQ() {
+		return ChainRunsReq_Q_DEFAULT
+	}
+	return *p.Q
+}
+
 var fieldIDToName_ChainRunsReq = map[int16]string{
 	1: "slug",
 	2: "limit",
+	3: "offset",
+	4: "status",
+	5: "q",
 }
 
 func (p *ChainRunsReq) IsSetSlug() bool {
 	return p.Slug != nil
+}
+
+func (p *ChainRunsReq) IsSetStatus() bool {
+	return p.Status != nil
+}
+
+func (p *ChainRunsReq) IsSetQ() bool {
+	return p.Q != nil
 }
 
 func (p *ChainRunsReq) Read(iprot thrift.TProtocol) (err error) {
@@ -2486,6 +2525,30 @@ func (p *ChainRunsReq) Read(iprot thrift.TProtocol) (err error) {
 		case 2:
 			if fieldTypeId == thrift.I32 {
 				if err = p.ReadField2(iprot); err != nil {
+					goto ReadFieldError
+				}
+			} else if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		case 3:
+			if fieldTypeId == thrift.I32 {
+				if err = p.ReadField3(iprot); err != nil {
+					goto ReadFieldError
+				}
+			} else if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		case 4:
+			if fieldTypeId == thrift.STRING {
+				if err = p.ReadField4(iprot); err != nil {
+					goto ReadFieldError
+				}
+			} else if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		case 5:
+			if fieldTypeId == thrift.STRING {
+				if err = p.ReadField5(iprot); err != nil {
 					goto ReadFieldError
 				}
 			} else if err = iprot.Skip(fieldTypeId); err != nil {
@@ -2542,6 +2605,39 @@ func (p *ChainRunsReq) ReadField2(iprot thrift.TProtocol) error {
 	p.Limit = _field
 	return nil
 }
+func (p *ChainRunsReq) ReadField3(iprot thrift.TProtocol) error {
+
+	var _field int32
+	if v, err := iprot.ReadI32(); err != nil {
+		return err
+	} else {
+		_field = v
+	}
+	p.Offset = _field
+	return nil
+}
+func (p *ChainRunsReq) ReadField4(iprot thrift.TProtocol) error {
+
+	var _field *string
+	if v, err := iprot.ReadString(); err != nil {
+		return err
+	} else {
+		_field = &v
+	}
+	p.Status = _field
+	return nil
+}
+func (p *ChainRunsReq) ReadField5(iprot thrift.TProtocol) error {
+
+	var _field *string
+	if v, err := iprot.ReadString(); err != nil {
+		return err
+	} else {
+		_field = &v
+	}
+	p.Q = _field
+	return nil
+}
 
 func (p *ChainRunsReq) Write(oprot thrift.TProtocol) (err error) {
 	var fieldId int16
@@ -2555,6 +2651,18 @@ func (p *ChainRunsReq) Write(oprot thrift.TProtocol) (err error) {
 		}
 		if err = p.writeField2(oprot); err != nil {
 			fieldId = 2
+			goto WriteFieldError
+		}
+		if err = p.writeField3(oprot); err != nil {
+			fieldId = 3
+			goto WriteFieldError
+		}
+		if err = p.writeField4(oprot); err != nil {
+			fieldId = 4
+			goto WriteFieldError
+		}
+		if err = p.writeField5(oprot); err != nil {
+			fieldId = 5
 			goto WriteFieldError
 		}
 	}
@@ -2609,6 +2717,61 @@ WriteFieldBeginError:
 	return thrift.PrependError(fmt.Sprintf("%T write field 2 begin error: ", p), err)
 WriteFieldEndError:
 	return thrift.PrependError(fmt.Sprintf("%T write field 2 end error: ", p), err)
+}
+
+func (p *ChainRunsReq) writeField3(oprot thrift.TProtocol) (err error) {
+	if err = oprot.WriteFieldBegin("offset", thrift.I32, 3); err != nil {
+		goto WriteFieldBeginError
+	}
+	if err := oprot.WriteI32(p.Offset); err != nil {
+		return err
+	}
+	if err = oprot.WriteFieldEnd(); err != nil {
+		goto WriteFieldEndError
+	}
+	return nil
+WriteFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 3 begin error: ", p), err)
+WriteFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 3 end error: ", p), err)
+}
+
+func (p *ChainRunsReq) writeField4(oprot thrift.TProtocol) (err error) {
+	if p.IsSetStatus() {
+		if err = oprot.WriteFieldBegin("status", thrift.STRING, 4); err != nil {
+			goto WriteFieldBeginError
+		}
+		if err := oprot.WriteString(*p.Status); err != nil {
+			return err
+		}
+		if err = oprot.WriteFieldEnd(); err != nil {
+			goto WriteFieldEndError
+		}
+	}
+	return nil
+WriteFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 4 begin error: ", p), err)
+WriteFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 4 end error: ", p), err)
+}
+
+func (p *ChainRunsReq) writeField5(oprot thrift.TProtocol) (err error) {
+	if p.IsSetQ() {
+		if err = oprot.WriteFieldBegin("q", thrift.STRING, 5); err != nil {
+			goto WriteFieldBeginError
+		}
+		if err := oprot.WriteString(*p.Q); err != nil {
+			return err
+		}
+		if err = oprot.WriteFieldEnd(); err != nil {
+			goto WriteFieldEndError
+		}
+	}
+	return nil
+WriteFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 5 begin error: ", p), err)
+WriteFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 5 end error: ", p), err)
 }
 
 func (p *ChainRunsReq) String() string {
@@ -3386,6 +3549,10 @@ func (p *ChainRunView) String() string {
 
 type ChainRunsView struct {
 	Runs []*ChainRunView `thrift:"runs,1,default,list<ChainRunView>" form:"runs" json:"runs" query:"runs"`
+	// 当前 slug+status 筛选下的总条数（真分页依据）
+	Total int64 `thrift:"total,2" form:"total" json:"total" query:"total"`
+	// 当前 slug 下各状态全量计数（不受 status 筛选影响，供筛选标签）
+	StatusCounts map[string]int64 `thrift:"status_counts,3" form:"status_counts" json:"status_counts" query:"status_counts"`
 }
 
 func NewChainRunsView() *ChainRunsView {
@@ -3399,8 +3566,18 @@ func (p *ChainRunsView) GetRuns() (v []*ChainRunView) {
 	return p.Runs
 }
 
+func (p *ChainRunsView) GetTotal() (v int64) {
+	return p.Total
+}
+
+func (p *ChainRunsView) GetStatusCounts() (v map[string]int64) {
+	return p.StatusCounts
+}
+
 var fieldIDToName_ChainRunsView = map[int16]string{
 	1: "runs",
+	2: "total",
+	3: "status_counts",
 }
 
 func (p *ChainRunsView) Read(iprot thrift.TProtocol) (err error) {
@@ -3425,6 +3602,22 @@ func (p *ChainRunsView) Read(iprot thrift.TProtocol) (err error) {
 		case 1:
 			if fieldTypeId == thrift.LIST {
 				if err = p.ReadField1(iprot); err != nil {
+					goto ReadFieldError
+				}
+			} else if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		case 2:
+			if fieldTypeId == thrift.I64 {
+				if err = p.ReadField2(iprot); err != nil {
+					goto ReadFieldError
+				}
+			} else if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		case 3:
+			if fieldTypeId == thrift.MAP {
+				if err = p.ReadField3(iprot); err != nil {
 					goto ReadFieldError
 				}
 			} else if err = iprot.Skip(fieldTypeId); err != nil {
@@ -3482,6 +3675,46 @@ func (p *ChainRunsView) ReadField1(iprot thrift.TProtocol) error {
 	p.Runs = _field
 	return nil
 }
+func (p *ChainRunsView) ReadField2(iprot thrift.TProtocol) error {
+
+	var _field int64
+	if v, err := iprot.ReadI64(); err != nil {
+		return err
+	} else {
+		_field = v
+	}
+	p.Total = _field
+	return nil
+}
+func (p *ChainRunsView) ReadField3(iprot thrift.TProtocol) error {
+	_, _, size, err := iprot.ReadMapBegin()
+	if err != nil {
+		return err
+	}
+	_field := make(map[string]int64, size)
+	for i := 0; i < size; i++ {
+		var _key string
+		if v, err := iprot.ReadString(); err != nil {
+			return err
+		} else {
+			_key = v
+		}
+
+		var _val int64
+		if v, err := iprot.ReadI64(); err != nil {
+			return err
+		} else {
+			_val = v
+		}
+
+		_field[_key] = _val
+	}
+	if err := iprot.ReadMapEnd(); err != nil {
+		return err
+	}
+	p.StatusCounts = _field
+	return nil
+}
 
 func (p *ChainRunsView) Write(oprot thrift.TProtocol) (err error) {
 	var fieldId int16
@@ -3491,6 +3724,14 @@ func (p *ChainRunsView) Write(oprot thrift.TProtocol) (err error) {
 	if p != nil {
 		if err = p.writeField1(oprot); err != nil {
 			fieldId = 1
+			goto WriteFieldError
+		}
+		if err = p.writeField2(oprot); err != nil {
+			fieldId = 2
+			goto WriteFieldError
+		}
+		if err = p.writeField3(oprot); err != nil {
+			fieldId = 3
 			goto WriteFieldError
 		}
 	}
@@ -3534,6 +3775,51 @@ WriteFieldBeginError:
 	return thrift.PrependError(fmt.Sprintf("%T write field 1 begin error: ", p), err)
 WriteFieldEndError:
 	return thrift.PrependError(fmt.Sprintf("%T write field 1 end error: ", p), err)
+}
+
+func (p *ChainRunsView) writeField2(oprot thrift.TProtocol) (err error) {
+	if err = oprot.WriteFieldBegin("total", thrift.I64, 2); err != nil {
+		goto WriteFieldBeginError
+	}
+	if err := oprot.WriteI64(p.Total); err != nil {
+		return err
+	}
+	if err = oprot.WriteFieldEnd(); err != nil {
+		goto WriteFieldEndError
+	}
+	return nil
+WriteFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 2 begin error: ", p), err)
+WriteFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 2 end error: ", p), err)
+}
+
+func (p *ChainRunsView) writeField3(oprot thrift.TProtocol) (err error) {
+	if err = oprot.WriteFieldBegin("status_counts", thrift.MAP, 3); err != nil {
+		goto WriteFieldBeginError
+	}
+	if err := oprot.WriteMapBegin(thrift.STRING, thrift.I64, len(p.StatusCounts)); err != nil {
+		return err
+	}
+	for k, v := range p.StatusCounts {
+		if err := oprot.WriteString(k); err != nil {
+			return err
+		}
+		if err := oprot.WriteI64(v); err != nil {
+			return err
+		}
+	}
+	if err := oprot.WriteMapEnd(); err != nil {
+		return err
+	}
+	if err = oprot.WriteFieldEnd(); err != nil {
+		goto WriteFieldEndError
+	}
+	return nil
+WriteFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 3 begin error: ", p), err)
+WriteFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 3 end error: ", p), err)
 }
 
 func (p *ChainRunsView) String() string {

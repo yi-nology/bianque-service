@@ -27,6 +27,7 @@ struct FeedbackItemView {
     10: string assignee     (api.json="assignee")     // 处理人（空=未指派）
     11: string triage_note  (api.json="triage_note")  // 处理备注
     12: string updated_at   (api.json="updated_at")
+    13: string snooze_until (api.json="snooze_until") // 稍后处理截止（RFC3339；空=不在稍后）
 }
 
 struct TriageFeedbackReq {
@@ -34,11 +35,12 @@ struct TriageFeedbackReq {
     2: required string status (api.json="status") // open|resolved|dismissed
     3: string assignee     (api.json="assignee")  // 空=清空处理人
     4: string note         (api.json="note")      // 处理备注（空=清空）
+    5: optional i32 snooze_hours (api.json="snooze_hours") // >0=稍后 N 小时；0=清除（仅 open 生效）
 }
 
 struct ListFeedbackReq {
     1: optional i32 limit  (api.query="limit")   // 默认 50，上限 200
-    2: optional string status (api.query="status") // 状态过滤（空=全部；open|resolved|dismissed）
+    2: optional string status (api.query="status") // 空=全部；open|snoozed|resolved|dismissed（open 排除稍后）
 }
 
 struct ListFeedbackView {

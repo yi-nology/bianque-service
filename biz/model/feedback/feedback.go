@@ -456,6 +456,8 @@ type FeedbackItemView struct {
 	// 处理备注
 	TriageNote string `thrift:"triage_note,11" form:"triage_note" json:"triage_note" query:"triage_note"`
 	UpdatedAt  string `thrift:"updated_at,12" form:"updated_at" json:"updated_at" query:"updated_at"`
+	// 稍后处理截止（RFC3339；空=不在稍后）
+	SnoozeUntil string `thrift:"snooze_until,13" form:"snooze_until" json:"snooze_until" query:"snooze_until"`
 }
 
 func NewFeedbackItemView() *FeedbackItemView {
@@ -513,6 +515,10 @@ func (p *FeedbackItemView) GetUpdatedAt() (v string) {
 	return p.UpdatedAt
 }
 
+func (p *FeedbackItemView) GetSnoozeUntil() (v string) {
+	return p.SnoozeUntil
+}
+
 var fieldIDToName_FeedbackItemView = map[int16]string{
 	1:  "id",
 	2:  "session_id",
@@ -526,6 +532,7 @@ var fieldIDToName_FeedbackItemView = map[int16]string{
 	10: "assignee",
 	11: "triage_note",
 	12: "updated_at",
+	13: "snooze_until",
 }
 
 func (p *FeedbackItemView) Read(iprot thrift.TProtocol) (err error) {
@@ -638,6 +645,14 @@ func (p *FeedbackItemView) Read(iprot thrift.TProtocol) (err error) {
 		case 12:
 			if fieldTypeId == thrift.STRING {
 				if err = p.ReadField12(iprot); err != nil {
+					goto ReadFieldError
+				}
+			} else if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		case 13:
+			if fieldTypeId == thrift.STRING {
+				if err = p.ReadField13(iprot); err != nil {
 					goto ReadFieldError
 				}
 			} else if err = iprot.Skip(fieldTypeId); err != nil {
@@ -804,6 +819,17 @@ func (p *FeedbackItemView) ReadField12(iprot thrift.TProtocol) error {
 	p.UpdatedAt = _field
 	return nil
 }
+func (p *FeedbackItemView) ReadField13(iprot thrift.TProtocol) error {
+
+	var _field string
+	if v, err := iprot.ReadString(); err != nil {
+		return err
+	} else {
+		_field = v
+	}
+	p.SnoozeUntil = _field
+	return nil
+}
 
 func (p *FeedbackItemView) Write(oprot thrift.TProtocol) (err error) {
 	var fieldId int16
@@ -857,6 +883,10 @@ func (p *FeedbackItemView) Write(oprot thrift.TProtocol) (err error) {
 		}
 		if err = p.writeField12(oprot); err != nil {
 			fieldId = 12
+			goto WriteFieldError
+		}
+		if err = p.writeField13(oprot); err != nil {
+			fieldId = 13
 			goto WriteFieldError
 		}
 	}
@@ -1081,6 +1111,23 @@ WriteFieldEndError:
 	return thrift.PrependError(fmt.Sprintf("%T write field 12 end error: ", p), err)
 }
 
+func (p *FeedbackItemView) writeField13(oprot thrift.TProtocol) (err error) {
+	if err = oprot.WriteFieldBegin("snooze_until", thrift.STRING, 13); err != nil {
+		goto WriteFieldBeginError
+	}
+	if err := oprot.WriteString(p.SnoozeUntil); err != nil {
+		return err
+	}
+	if err = oprot.WriteFieldEnd(); err != nil {
+		goto WriteFieldEndError
+	}
+	return nil
+WriteFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 13 begin error: ", p), err)
+WriteFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 13 end error: ", p), err)
+}
+
 func (p *FeedbackItemView) String() string {
 	if p == nil {
 		return "<nil>"
@@ -1097,6 +1144,8 @@ type TriageFeedbackReq struct {
 	Assignee string `thrift:"assignee,3" form:"assignee" json:"assignee" query:"assignee"`
 	// 处理备注（空=清空）
 	Note string `thrift:"note,4" form:"note" json:"note" query:"note"`
+	// >0=稍后 N 小时；0=清除（仅 open 生效）
+	SnoozeHours *int32 `thrift:"snooze_hours,5,optional" form:"snooze_hours" json:"snooze_hours,omitempty" query:"snooze_hours"`
 }
 
 func NewTriageFeedbackReq() *TriageFeedbackReq {
@@ -1122,11 +1171,25 @@ func (p *TriageFeedbackReq) GetNote() (v string) {
 	return p.Note
 }
 
+var TriageFeedbackReq_SnoozeHours_DEFAULT int32
+
+func (p *TriageFeedbackReq) GetSnoozeHours() (v int32) {
+	if !p.IsSetSnoozeHours() {
+		return TriageFeedbackReq_SnoozeHours_DEFAULT
+	}
+	return *p.SnoozeHours
+}
+
 var fieldIDToName_TriageFeedbackReq = map[int16]string{
 	1: "id",
 	2: "status",
 	3: "assignee",
 	4: "note",
+	5: "snooze_hours",
+}
+
+func (p *TriageFeedbackReq) IsSetSnoozeHours() bool {
+	return p.SnoozeHours != nil
 }
 
 func (p *TriageFeedbackReq) Read(iprot thrift.TProtocol) (err error) {
@@ -1177,6 +1240,14 @@ func (p *TriageFeedbackReq) Read(iprot thrift.TProtocol) (err error) {
 		case 4:
 			if fieldTypeId == thrift.STRING {
 				if err = p.ReadField4(iprot); err != nil {
+					goto ReadFieldError
+				}
+			} else if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		case 5:
+			if fieldTypeId == thrift.I32 {
+				if err = p.ReadField5(iprot); err != nil {
 					goto ReadFieldError
 				}
 			} else if err = iprot.Skip(fieldTypeId); err != nil {
@@ -1261,6 +1332,17 @@ func (p *TriageFeedbackReq) ReadField4(iprot thrift.TProtocol) error {
 	p.Note = _field
 	return nil
 }
+func (p *TriageFeedbackReq) ReadField5(iprot thrift.TProtocol) error {
+
+	var _field *int32
+	if v, err := iprot.ReadI32(); err != nil {
+		return err
+	} else {
+		_field = &v
+	}
+	p.SnoozeHours = _field
+	return nil
+}
 
 func (p *TriageFeedbackReq) Write(oprot thrift.TProtocol) (err error) {
 	var fieldId int16
@@ -1282,6 +1364,10 @@ func (p *TriageFeedbackReq) Write(oprot thrift.TProtocol) (err error) {
 		}
 		if err = p.writeField4(oprot); err != nil {
 			fieldId = 4
+			goto WriteFieldError
+		}
+		if err = p.writeField5(oprot); err != nil {
+			fieldId = 5
 			goto WriteFieldError
 		}
 	}
@@ -1370,6 +1456,25 @@ WriteFieldEndError:
 	return thrift.PrependError(fmt.Sprintf("%T write field 4 end error: ", p), err)
 }
 
+func (p *TriageFeedbackReq) writeField5(oprot thrift.TProtocol) (err error) {
+	if p.IsSetSnoozeHours() {
+		if err = oprot.WriteFieldBegin("snooze_hours", thrift.I32, 5); err != nil {
+			goto WriteFieldBeginError
+		}
+		if err := oprot.WriteI32(*p.SnoozeHours); err != nil {
+			return err
+		}
+		if err = oprot.WriteFieldEnd(); err != nil {
+			goto WriteFieldEndError
+		}
+	}
+	return nil
+WriteFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 5 begin error: ", p), err)
+WriteFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 5 end error: ", p), err)
+}
+
 func (p *TriageFeedbackReq) String() string {
 	if p == nil {
 		return "<nil>"
@@ -1381,7 +1486,7 @@ func (p *TriageFeedbackReq) String() string {
 type ListFeedbackReq struct {
 	// 默认 50，上限 200
 	Limit *int32 `thrift:"limit,1,optional" json:"limit,omitempty" query:"limit"`
-	// 状态过滤（空=全部；open|resolved|dismissed）
+	// 空=全部；open|snoozed|resolved|dismissed（open 排除稍后）
 	Status *string `thrift:"status,2,optional" json:"status,omitempty" query:"status"`
 }
 

@@ -802,6 +802,8 @@ service BianqueAPI {
     rsi.RSIList ListRSITasks() (api.get="/api/v1/rsi")
 
     rsi.RSITaskView GetRSITask(1: rsi.GetRSIReq req) (api.get="/api/v1/rsi/:task_id")
+    // RSI 状态迁移历史（#8 审计时间线；admin）
+    rsi.RSITransitionList ListRSITransitions(1: rsi.ListRSITransitionsReq req) (api.get="/api/v1/rsi/:task_id/transitions")
 
     rsi.RSITaskView CreateRSITask(1: rsi.CreateRSIReq req) (api.post="/api/v1/rsi")
 

@@ -74,7 +74,7 @@ DEEPSEEK_OUT="$(shadow "${CNY_OUTPUT_DEEPSEEK}")"
 QWEN_IN="$(shadow "${CNY_INPUT_QWEN}")"
 QWEN_OUT="$(shadow "${CNY_OUTPUT_QWEN}")"
 
-NEW_VALUE="{\"deepseek-v4.1-flash\":{\"input_per_m\":${DEEPSEEK_IN},\"output_per_m\":${DEEPSEEK_OUT}},\"qwen3.8-flash\":{\"input_per_m\":${QWEN_IN},\"output_per_m\":${QWEN_OUT}}}"
+NEW_VALUE="{\"deepseek-v4.1-flash-1017\":{\"input_per_m\":${DEEPSEEK_IN},\"output_per_m\":${DEEPSEEK_OUT}},\"deepseek-v4.1-flash\":{\"input_per_m\":${DEEPSEEK_IN},\"output_per_m\":${DEEPSEEK_OUT}},\"qwen3.8-flash\":{\"input_per_m\":${QWEN_IN},\"output_per_m\":${QWEN_OUT}}}"
 
 # ── 交叉核对：算出的影子价必须与**判据侧真相源**一致 ──
 #

@@ -95,7 +95,19 @@ func (s *Svc) Get(ctx context.Context, v identity.Viewer, id uint64) (*model.RSI
 	return repo.GetRSITask(ctx, s.db, id)
 }
 
+// Transitions 任务状态迁移历史（#8 审计时间线；admin）。
+func (s *Svc) Transitions(ctx context.Context, v identity.Viewer, id uint64, limit int) ([]model.RSITransition, error) {
+	if !v.Admin() {
+		return nil, forbidden()
+	}
+	if _, err := repo.GetRSITask(ctx, s.db, id); err != nil {
+		return nil, err
+	}
+	return repo.ListRSITransitions(ctx, s.db, id, limit)
+}
+
 // Advance 推进到目标态（CAS 于当前读到的 state；并发被推进 ⇒ 409）。
+// 同事务落一条迁移留痕（#8 审计时间线）。
 func (s *Svc) Advance(ctx context.Context, v identity.Viewer, id uint64, to string, opts AdvanceOptions) (*model.RSITask, error) {
 	if !v.Admin() {
 		return nil, forbidden()
@@ -109,6 +121,7 @@ func (s *Svc) Advance(ctx context.Context, v identity.Viewer, id uint64, to stri
 			"状态迁移非法: "+row.State+" -> "+to)
 	}
 	fields := map[string]any{}
+	note := ""
 	switch to {
 	case model.RSIStateVerifying:
 		draft := strings.TrimSpace(opts.DraftRef)
@@ -119,6 +132,7 @@ func (s *Svc) Advance(ctx context.Context, v identity.Viewer, id uint64, to stri
 			return nil, ekiterrors.NewBadRequestError("进入验证前必须有修改稿（draft_ref）")
 		}
 		fields["draft_ref"] = draft
+		note = "草稿：" + draft
 	case model.RSIStateTrial:
 		run := strings.TrimSpace(opts.VerifyEvalRunID)
 		if run == "" {
@@ -128,8 +142,10 @@ func (s *Svc) Advance(ctx context.Context, v identity.Viewer, id uint64, to stri
 			return nil, ekiterrors.NewBadRequestError("进入试用前必须有回放验证运行（verify_eval_run_id）")
 		}
 		fields["verify_eval_run_id"] = run
+		note = "回放验证运行：" + run
 		if sc := strings.TrimSpace(opts.TrialScope); sc != "" {
 			fields["trial_scope"] = sc
+			note += " · 范围：" + sc
 		}
 	case model.RSIStatePublished:
 		ver := strings.TrimSpace(opts.PublishedVersion)
@@ -139,14 +155,17 @@ func (s *Svc) Advance(ctx context.Context, v identity.Viewer, id uint64, to stri
 		}
 		fields["published_version"] = ver
 		fields["live_hash"] = hash
+		note = "版本：" + ver + " · hash：" + hash
 	case model.RSIStateRolledBack:
 		reason := strings.TrimSpace(opts.RollbackReason)
 		if reason == "" {
 			return nil, ekiterrors.NewBadRequestError("回滚必须填写原因")
 		}
 		fields["rollback_reason"] = reason
+		note = "回滚原因：" + reason
 	}
-	ok, err := repo.AdvanceRSITask(ctx, s.db, id, row.State, to, fields)
+	tr := &model.RSITransition{Actor: v.Identity, Note: note}
+	ok, err := repo.AdvanceRSITaskWithHistory(ctx, s.db, id, row.State, to, fields, tr)
 	if err != nil {
 		return nil, err
 	}

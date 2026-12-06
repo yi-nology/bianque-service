@@ -79,6 +79,7 @@ func migrateModels() []any {
 		&model.Requirement{},
 		&model.ChainRevision{},
 		&model.RSITask{},
+		&model.RSITransition{},
 		&model.Runner{},
 		&model.ExecNonce{},
 	}

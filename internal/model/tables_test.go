@@ -62,6 +62,8 @@ var registrations = []interface{ TableName() string }{
 	User{}, Team{}, TeamMember{}, InviteCode{}, QuotaUsage{}, QuotaLease{}, QuotaLedger{}, Setting{},
 	// 个人访问密钥（0.14.0：外部脚本 Bearer 凭据）
 	AccessToken{},
+	// RSI 状态迁移留痕（#8 审计时间线）
+	RSITransition{},
 	// OIDC 跨副本 flow state（批次五百八十二）
 	OidcFlow{},
 	// 终态事件 Outbox（批五百九十六，kernel reconcile #272）

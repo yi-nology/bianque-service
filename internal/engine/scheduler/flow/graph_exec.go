@@ -554,6 +554,8 @@ func (e *Engine) graphRunWithRetry(ctx context.Context, sess *model.Session, top
 		e.c.Publisher().Pub(sess.SessionID, sess.CaseID, nil, EventChainNodeRetried, "warn",
 			map[string]any{"chain": nst.ChainSlug, "node_id": node.ID, "attempt": lastAttempt,
 				"max_attempts": attempts, "backoff_ms": backoffMS,
+				// error 暴露失败原因（节点检查器 #6 直接展示）；publisher 统一脱敏。
+				"error":        err.Error(),
 				"max_delay_ms": graphRetryMaxDelay.Milliseconds()})
 		return true
 	}

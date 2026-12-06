@@ -131,3 +131,31 @@ func (rsiHandlers) AdvanceRSITask(ctx context.Context, c *app.RequestContext) {
 	}
 	mw.SuccessResp(c, rsiTaskWire(row))
 }
+
+// ListRSITransitions 状态迁移历史（#8 审计时间线；admin）。
+func (rsiHandlers) ListRSITransitions(ctx context.Context, c *app.RequestContext) {
+	if !requirePerm(ctx, c, bianqueauth.PermRsiManage) {
+		return
+	}
+	if !rsiGuard(c) {
+		return
+	}
+	var req rsi.ListRSITransitionsReq
+	if !bindReq(c, &req, "请求参数非法") {
+		return
+	}
+	rows, err := deps.RSI.Transitions(ctx, viewerOf(c), uint64(req.TaskID), 100)
+	if err != nil {
+		failCoded(ctx, c, err)
+		return
+	}
+	out := &rsi.RSITransitionList{Items: make([]*rsi.RSITransitionView, 0, len(rows))}
+	for i := range rows {
+		r := &rows[i]
+		out.Items = append(out.Items, &rsi.RSITransitionView{
+			ID: int64(r.ID), FromState: r.FromState, ToState: r.ToState,
+			Actor: r.Actor, Note: r.Note, CreatedAt: r.CreatedAt.Format(time.RFC3339),
+		})
+	}
+	mw.SuccessResp(c, out)
+}

@@ -50,3 +50,21 @@ struct AdvanceRSIReq {
     7: optional string live_hash       (api.json="live_hash")
     8: optional string rollback_reason (api.json="rollback_reason")
 }
+
+// RSI 状态迁移留痕（#8）：详情抽屉的审计时间线。
+struct RSITransitionView {
+    1: i64 id               (api.json="id")
+    2: string from_state    (api.json="from_state")
+    3: string to_state      (api.json="to_state")
+    4: string actor         (api.json="actor")
+    5: string note          (api.json="note")
+    6: string created_at    (api.json="created_at")
+}
+
+struct RSITransitionList {
+    1: list<RSITransitionView> items (api.json="items")
+}
+
+struct ListRSITransitionsReq {
+    1: i64 task_id          (api.path="task_id")
+}

@@ -99,6 +99,11 @@ func Register(r *server.Hertz) {
 			_experts.GET("/soul", append(_getexpertsoulMw(), bianque.GetExpertSoul)...)
 			_v1.POST("/experts", append(_createexpertMw(), bianque.CreateExpert)...)
 			_v1.GET("/feedback", append(_listfeedbackMw(), bianque.ListFeedback)...)
+			_feedback := _v1.Group("/feedback", _feedbackMw()...)
+			{
+				_id0 := _feedback.Group("/:id", _id0Mw()...)
+				_id0.POST("/triage", append(_triagefeedbackMw(), bianque.TriageFeedback)...)
+			}
 			_v1.POST("/files", append(_uploadfileMw(), bianque.UploadFile)...)
 			_files := _v1.Group("/files", _filesMw()...)
 			_files.GET("/:file_id", append(_downloadfileMw(), bianque.DownloadFile)...)
@@ -129,7 +134,8 @@ func Register(r *server.Hertz) {
 			// （帧是逐条活动记录非总览视图），hz update 不会生成——须在此显式挂回，否则
 			// 契约门禁 TestHandWrittenRoutesRegistered 红（批421/610/644/648/681 五次 + 批681 合并期
 			// 并行会话再跑 idl-gen 第六次实弹：跑 idl-gen 即被删；批701/702 又两度复发；批B1 第七次
-			// 复发；批B4 第八次复发；批B5 第九次复发（闸当场抓红）；0.8.0 知识编辑 IDL 变更第十次复发）。
+			// 复发；批B4 第八次复发；批B5 第九次复发（闸当场抓红）；0.8/0.11 知识编辑与反馈治理
+			// 的 IDL 变更第十、十一次复发）。
 			_overview.GET("/activity", append(_getoverviewactivityMw(), bianque.GetOverviewActivity)...)
 			_v1.POST("/packs", append(_createpackMw(), bianque.CreatePack)...)
 			_v1.GET("/plugins", append(_listpluginsMw(), bianque.ListPlugins)...)
@@ -330,8 +336,8 @@ func Register(r *server.Hertz) {
 				_evals.GET("/runs", append(_listevalrunsMw(), bianque.ListEvalRuns)...)
 				_runs := _evals.Group("/runs", _runsMw()...)
 				_runs.GET("/:id", append(_getevalrunMw(), bianque.GetEvalRun)...)
-				_id0 := _runs.Group("/:id", _id0Mw()...)
-				_id0.POST("/cancel", append(_cancelevalrunMw(), bianque.CancelEvalRun)...)
+				_id1 := _runs.Group("/:id", _id1Mw()...)
+				_id1.POST("/cancel", append(_cancelevalrunMw(), bianque.CancelEvalRun)...)
 				_evals.POST("/runs", append(_createevalrunMw(), bianque.CreateEvalRun)...)
 				_evals.GET("/sets", append(_listevalsetsMw(), bianque.ListEvalSets)...)
 				_evals.POST("/sets", append(_createevalsetMw(), bianque.CreateEvalSet)...)
@@ -411,9 +417,9 @@ func Register(r *server.Hertz) {
 				_memory.GET("/atoms", append(_listmemoryatomsMw(), bianque.ListMemoryAtoms)...)
 				_atoms := _memory.Group("/atoms", _atomsMw()...)
 				{
-					_id1 := _atoms.Group("/:id", _id1Mw()...)
-					_id1.POST("/deprecate", append(_deprecatememoryatomMw(), bianque.DeprecateMemoryAtom)...)
-					_id1.POST("/resolve", append(_resolvememoryatomMw(), bianque.ResolveMemoryAtom)...)
+					_id2 := _atoms.Group("/:id", _id2Mw()...)
+					_id2.POST("/deprecate", append(_deprecatememoryatomMw(), bianque.DeprecateMemoryAtom)...)
+					_id2.POST("/resolve", append(_resolvememoryatomMw(), bianque.ResolveMemoryAtom)...)
 				}
 				_memory.POST("/atoms", append(_creatememoryatomMw(), bianque.CreateMemoryAtom)...)
 				_memory.GET("/subjects", append(_listmemorysubjectsMw(), bianque.ListMemorySubjects)...)

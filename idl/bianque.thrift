@@ -253,6 +253,9 @@ service BianqueAPI {
     // 反馈管理列表（admin-only）
     feedback.ListFeedbackView ListFeedback(1: feedback.ListFeedbackReq req) (api.get="/api/v1/feedback")
 
+    // 反馈治理（0.11.0 LoopForge feedback triage 对齐）：status/assignee/备注。
+    feedback.FeedbackItemView TriageFeedback(1: feedback.TriageFeedbackReq req) (api.post="/api/v1/feedback/:id/triage")
+
     // 审批单详情
     approval.ApprovalView GetApproval(1: approval.GetApprovalReq req) (api.get="/api/v1/approvals/:approval_id")
 

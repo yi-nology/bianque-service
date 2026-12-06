@@ -1,24 +1,69 @@
-// 诊断质量反馈数据访问（批次四十七，bq_feedback）：创建 + 管理列表。
+// 诊断质量反馈数据访问（批次四十七，bq_feedback）：创建 + 管理列表 + 治理（0.11.0）。
 package repo
 
 import (
 	"context"
+	"errors"
+	"fmt"
+	"time"
 
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"gorm.io/gorm"
 )
 
-// CreateFeedback 插入反馈。
+// ErrFeedbackNotFound 反馈不存在（handler 映射 404）。
+var ErrFeedbackNotFound = errors.New("feedback not found")
+
+// feedbackStatuses 治理态闭集（与 IDL/前端同源；空=open 兼容存量行）。
+var feedbackStatuses = map[string]bool{"open": true, "resolved": true, "dismissed": true}
+
+// CreateFeedback 插入反馈（status 缺省 open）。
 func CreateFeedback(ctx context.Context, db *gorm.DB, f *model.Feedback) error {
+	if f.Status == "" {
+		f.Status = "open"
+	}
 	return db.WithContext(ctx).Create(f).Error
 }
 
-// ListFeedback 管理列表（新→旧；limit 钳制语义同审批列表）。
-func ListFeedback(ctx context.Context, db *gorm.DB, limit int) ([]model.Feedback, error) {
+// ListFeedback 管理列表（新→旧；limit 钳制语义同审批列表；status 空=全部）。
+func ListFeedback(ctx context.Context, db *gorm.DB, limit int, status string) ([]model.Feedback, error) {
 	limit = ClampLimitFallback(limit)
+	q := db.WithContext(ctx).Model(&model.Feedback{})
+	switch status {
+	case "":
+	case "open":
+		// 存量行 status 列为空串，语义等同 open。
+		q = q.Where("status = ? OR status = ''", "open")
+	default:
+		if !feedbackStatuses[status] {
+			return nil, fmt.Errorf("feedback status 非法: %q", status)
+		}
+		q = q.Where("status = ?", status)
+	}
 	var out []model.Feedback
-	err := db.WithContext(ctx).Order("id DESC").Limit(limit).Find(&out).Error
+	err := q.Order("id DESC").Limit(limit).Find(&out).Error
 	return out, err
+}
+
+// TriageFeedback 治理更新（status/assignee/note 全量替换；空串=清空）。
+func TriageFeedback(ctx context.Context, db *gorm.DB, id uint64, status, assignee, note string) (*model.Feedback, error) {
+	if !feedbackStatuses[status] {
+		return nil, fmt.Errorf("feedback status 非法: %q", status)
+	}
+	res := db.WithContext(ctx).Model(&model.Feedback{}).Where("id = ?", id).Updates(map[string]any{
+		"status": status, "assignee": assignee, "triage_note": note, "updated_at": time.Now(),
+	})
+	if res.Error != nil {
+		return nil, res.Error
+	}
+	if res.RowsAffected == 0 {
+		return nil, ErrFeedbackNotFound
+	}
+	var out model.Feedback
+	if err := db.WithContext(ctx).First(&out, id).Error; err != nil {
+		return nil, err
+	}
+	return &out, nil
 }
 
 // ── 会话任务清单跨副本存储（批次四十九）──

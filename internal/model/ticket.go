@@ -45,14 +45,19 @@ func (TicketLink) TableName() string { return "bq_ticket_link" }
 // 表 bq_automation。
 
 type Feedback struct {
-	ID        uint64    `json:"id"`
-	SessionID string    `gorm:"size:64;index:idx_bq_feedback_session" json:"session_id"`
-	CaseID    string    `gorm:"size:64" json:"case_id,omitempty"`
-	Creator   string    `gorm:"size:64" json:"creator,omitempty"`   // 提交者（登录身份；匿名空）
-	Kind      string    `gorm:"size:8" json:"kind"`                 // helpful|issue
-	Comment   string    `gorm:"size:2000" json:"comment,omitempty"` // 问题备注（issue 时的具体说明）
-	Report    string    `gorm:"type:text" json:"report,omitempty"`  // 提交时的报告首段快照（≤2000 字）
-	CreatedAt time.Time `json:"created_at"`
+	ID        uint64 `json:"id"`
+	SessionID string `gorm:"size:64;index:idx_bq_feedback_session" json:"session_id"`
+	CaseID    string `gorm:"size:64" json:"case_id,omitempty"`
+	Creator   string `gorm:"size:64" json:"creator,omitempty"`   // 提交者（登录身份；匿名空）
+	Kind      string `gorm:"size:8" json:"kind"`                 // helpful|issue
+	Comment   string `gorm:"size:2000" json:"comment,omitempty"` // 问题备注（issue 时的具体说明）
+	Report    string `gorm:"type:text" json:"report,omitempty"`  // 提交时的报告首段快照（≤2000 字）
+	// 治理面（0.11.0 LoopForge feedback triage 对齐）：open|resolved|dismissed。
+	Status     string    `gorm:"size:16;default:open;index:idx_bq_feedback_status" json:"status"`
+	Assignee   string    `gorm:"size:64" json:"assignee,omitempty"`
+	TriageNote string    `gorm:"size:2000" json:"triage_note,omitempty"`
+	CreatedAt  time.Time `json:"created_at"`
+	UpdatedAt  time.Time `json:"updated_at"`
 }
 
 func (Feedback) TableName() string { return "bq_feedback" }

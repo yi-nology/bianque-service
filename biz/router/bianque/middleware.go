@@ -1737,3 +1737,18 @@ func _updateknowledgedocMw() []app.HandlerFunc {
 	// your code...
 	return nil
 }
+
+func _feedbackMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _triagefeedbackMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _id2Mw() []app.HandlerFunc {
+	// your code...
+	return nil
+}

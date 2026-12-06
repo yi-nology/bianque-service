@@ -184,6 +184,35 @@ func TestRequirementSessionLink(t *testing.T) {
 	}
 }
 
+// TestLinkedSessionIDsByRequirement 列表行内会话入口的批量映射（一次查询整页，降序）。
+func TestLinkedSessionIDsByRequirement(t *testing.T) {
+	db, ctx := repoFixture(t)
+	r := seedReq(t, db, "alice", model.ReqStatusOpen, "")
+	rid := fmt.Sprintf("%d", r.ID)
+	for _, sid := range []string{"s-1", "s-2", "s-3"} {
+		if err := db.Create(&model.Session{SessionID: sid, CaseID: "c", Status: model.SessionRunning, Creator: "alice"}).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, sid := range []string{"s-1", "s-2"} {
+		if err := SetSessionRequirement(ctx, db, sid, rid); err != nil {
+			t.Fatal(err)
+		}
+	}
+	m, err := LinkedSessionIDsByRequirement(ctx, db, []string{rid})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := m[rid]
+	if len(got) != 2 || got[0] != "s-2" || got[1] != "s-1" {
+		t.Fatalf("session map order mismatch: %v", got)
+	}
+	empty, err := LinkedSessionIDsByRequirement(ctx, db, nil)
+	if err != nil || len(empty) != 0 {
+		t.Fatalf("empty ids want empty map, got %v err=%v", empty, err)
+	}
+}
+
 // TestRequirementListSearchAndAssignee 列表服务端筛选：q 标题模糊（大小写不敏感）、
 // assignee 精确、unassigned 只看 owner=”（LoopForge 需求列表搜索/责任人筛选对齐）。
 func TestRequirementListSearchAndAssignee(t *testing.T) {

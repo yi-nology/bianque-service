@@ -32,6 +32,23 @@ func failRequirement(ctx context.Context, c *app.RequestContext, err error) {
 	failCoded(ctx, c, err)
 }
 
+// requirementSessionIDs 列表/看板行内「关联会话」批量映射。展示面降级：查询失败=空映射
+// （行内会话数缺失不拖垮列表主面），可见性门已在需求层把过。
+func requirementSessionIDs(ctx context.Context, items []model.Requirement) map[string][]string {
+	if deps.DB == nil || len(items) == 0 {
+		return nil
+	}
+	ids := make([]string, 0, len(items))
+	for i := range items {
+		ids = append(ids, fmt.Sprintf("%d", items[i].ID))
+	}
+	m, err := repo.LinkedSessionIDsByRequirement(ctx, deps.DB, ids)
+	if err != nil {
+		return nil
+	}
+	return m
+}
+
 func (requirementsHandlers) ListRequirements(ctx context.Context, c *app.RequestContext) {
 	if blockedShareReader(ctx, c) {
 		return
@@ -56,7 +73,7 @@ func (requirementsHandlers) ListRequirements(ctx context.Context, c *app.Request
 		failCoded(ctx, c, err)
 		return
 	}
-	views := toRequirementViews(deps.Requirements, ctx, items, nil)
+	views := toRequirementViews(deps.Requirements, ctx, items, requirementSessionIDs(ctx, items))
 	mw.SuccessResp(c, &requirement.RequirementList{Items: views, NextCursor: next})
 }
 
@@ -77,7 +94,7 @@ func (requirementsHandlers) GetRequirementBoard(ctx context.Context, c *app.Requ
 		failCoded(ctx, c, lerr)
 		return
 	}
-	views := toRequirementViews(deps.Requirements, ctx, items, nil)
+	views := toRequirementViews(deps.Requirements, ctx, items, requirementSessionIDs(ctx, items))
 	runStatesWire := make(map[string]string, len(views))
 	for i := range views {
 		if views[i].RunState != nil {

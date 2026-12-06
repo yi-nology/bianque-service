@@ -198,6 +198,31 @@ func LinkedSessionIDs(ctx context.Context, db *gorm.DB, requirementID string) ([
 	return ids, err
 }
 
+// LinkedSessionIDsByRequirement 批量映射 requirement_id -> session_id（同需求内 id 降序）。
+// 列表/看板行内「关联会话」入口的数据源：一次查询覆盖整页，避免 N+1。
+// WithoutScope 同 LinkedSessionIDs（可见性门已在需求层把过；只暴露会话 ID 不暴露内容）。
+func LinkedSessionIDsByRequirement(ctx context.Context, db *gorm.DB, reqIDs []string) (map[string][]string, error) {
+	out := make(map[string][]string, len(reqIDs))
+	if len(reqIDs) == 0 {
+		return out, nil
+	}
+	var rows []struct {
+		RequirementID string
+		SessionID     string
+	}
+	err := db.WithContext(tenant.WithoutScope(ctx)).
+		Raw(`SELECT requirement_id, session_id FROM bq_session `+
+			`WHERE requirement_id IN ? ORDER BY id DESC`, reqIDs).
+		Scan(&rows).Error
+	if err != nil {
+		return nil, err
+	}
+	for _, r := range rows {
+		out[r.RequirementID] = append(out[r.RequirementID], r.SessionID)
+	}
+	return out, nil
+}
+
 // CountLinkedSessions count of sessions linked to a requirement.
 func CountLinkedSessions(ctx context.Context, db *gorm.DB, requirementID string) (int64, error) {
 	var n int64

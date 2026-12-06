@@ -22,10 +22,23 @@ struct FeedbackItemView {
     6: string comment      (api.json="comment")
     7: string report       (api.json="report")    // 提交时报告首段快照
     8: string created_at   (api.json="created_at")
+    // 治理面（0.11.0 LoopForge feedback triage 对齐）
+    9: string status        (api.json="status")       // open|resolved|dismissed（空=open 兼容存量）
+    10: string assignee     (api.json="assignee")     // 处理人（空=未指派）
+    11: string triage_note  (api.json="triage_note")  // 处理备注
+    12: string updated_at   (api.json="updated_at")
+}
+
+struct TriageFeedbackReq {
+    1: i64 id              (api.path="id")
+    2: required string status (api.json="status") // open|resolved|dismissed
+    3: string assignee     (api.json="assignee")  // 空=清空处理人
+    4: string note         (api.json="note")      // 处理备注（空=清空）
 }
 
 struct ListFeedbackReq {
     1: optional i32 limit  (api.query="limit")   // 默认 50，上限 200
+    2: optional string status (api.query="status") // 状态过滤（空=全部；open|resolved|dismissed）
 }
 
 struct ListFeedbackView {

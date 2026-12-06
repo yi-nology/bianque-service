@@ -169,6 +169,8 @@ const (
 	PermSettingsRead Permission = "settings.read"
 	// PermFeedbackRead 反馈读面（诊断质量反馈）。持档：admin。
 	PermFeedbackRead Permission = "feedback.read"
+	// PermFeedbackTriage 反馈治理面（status/assignee/备注；0.11.0 LoopForge triage 对齐）。持档：admin。
+	PermFeedbackTriage Permission = "feedback.triage"
 	// PermWebhookRead 事件源读面（webhook 事件记录）。持档：admin。
 	PermWebhookRead Permission = "webhook.read"
 	// PermTeamRead 团队名册读面（全团队列表）。持档：admin。
@@ -199,7 +201,7 @@ var allPermissions = []Permission{
 	PermExpertManage, PermSkillManage, PermPackManage, PermMcpManage, PermMemoryManage,
 	PermEvalManage, PermLoopbackManage, PermCredentialOAuth, PermProbeExecute,
 	PermRunnerManage, PermRsiManage, PermKnowledgeManage,
-	PermSettingsRead, PermFeedbackRead, PermWebhookRead, PermTeamRead,
+	PermSettingsRead, PermFeedbackRead, PermFeedbackTriage, PermWebhookRead, PermTeamRead,
 	PermDiagnosticsRead, PermReportRead,
 	PermAssetScopeSelf, PermAssetScopeManage,
 	// 控制台终端面（批次四百五十五）：admin 专属（服务端 shell 权限）。
@@ -223,6 +225,7 @@ var writePermissions = []Permission{
 	// ——只读档的判定=能力集不含本表任一项 ⇒ 写面全禁。
 	PermExpertManage, PermSkillManage, PermPackManage, PermMcpManage, PermMemoryManage,
 	PermEvalManage, PermLoopbackManage, PermCredentialOAuth, PermProbeExecute,
+	PermFeedbackTriage,
 	// 用户资产作用域（批次六百二十六）：两层写面都是"变更我的/他人的可用面"。
 	PermAssetScopeSelf, PermAssetScopeManage,
 	// 控制台终端面（批次四百五十五）：shell 权限**按定义就是写类能力**——

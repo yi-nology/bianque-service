@@ -14,6 +14,7 @@ package repo
 //     （授权写失败会把已放行的审批回滚成 500）。
 
 import (
+	"errors"
 	"testing"
 	"time"
 
@@ -153,7 +154,7 @@ func TestListFeedbackOrderAndClamp(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	all, err := ListFeedback(ctx, db, 50)
+	all, err := ListFeedback(ctx, db, 50, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -163,12 +164,47 @@ func TestListFeedbackOrderAndClamp(t *testing.T) {
 	if all[0].ID <= all[2].ID {
 		t.Fatalf("应按 id 倒序（新→旧）: %+v", all)
 	}
-	def, err := ListFeedback(ctx, db, 0)
+	def, err := ListFeedback(ctx, db, 0, "")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(def) != 3 {
 		t.Fatalf("非正 limit 应回落 50: %d", len(def))
+	}
+}
+
+// TestTriageFeedback 治理态：open 过滤含存量空串、resolved 过滤、缺行 404 哨兵、状态闭集。
+func TestTriageFeedback(t *testing.T) {
+	db, ctx := repoFixture(t)
+	f := &model.Feedback{SessionID: "s1", Kind: "issue", Comment: "报告空壳"}
+	if err := CreateFeedback(ctx, db, f); err != nil {
+		t.Fatal(err)
+	}
+	if f.Status != "open" {
+		t.Fatalf("create 缺省 status 应 open: %q", f.Status)
+	}
+	opens, err := ListFeedback(ctx, db, 50, "open")
+	if err != nil || len(opens) != 1 {
+		t.Fatalf("open 过滤应含该行: %v %d", err, len(opens))
+	}
+	row, err := TriageFeedback(ctx, db, f.ID, "resolved", "alice", "已修模板闸")
+	if err != nil {
+		t.Fatalf("triage: %v", err)
+	}
+	if row.Status != "resolved" || row.Assignee != "alice" || row.TriageNote != "已修模板闸" {
+		t.Fatalf("triage 回写不符: %+v", row)
+	}
+	if opens, _ := ListFeedback(ctx, db, 50, "open"); len(opens) != 0 {
+		t.Fatalf("resolved 后 open 过滤应空: %d", len(opens))
+	}
+	if resolved, _ := ListFeedback(ctx, db, 50, "resolved"); len(resolved) != 1 {
+		t.Fatalf("resolved 过滤应 1: %d", len(resolved))
+	}
+	if _, err := TriageFeedback(ctx, db, f.ID, "bogus", "", ""); err == nil {
+		t.Fatal("非法 status 应拒")
+	}
+	if _, err := TriageFeedback(ctx, db, f.ID+999, "open", "", ""); !errors.Is(err, ErrFeedbackNotFound) {
+		t.Fatalf("缺行应 ErrFeedbackNotFound: %v", err)
 	}
 }
 

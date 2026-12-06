@@ -1748,3 +1748,9 @@ func GetSessionNodeEvents(ctx context.Context, c *app.RequestContext) {
 func UpdateKnowledgeDoc(ctx context.Context, c *app.RequestContext) {
 	knowledgeHandlers{}.UpdateKnowledgeDoc(ctx, c)
 }
+
+// TriageFeedback 反馈治理（状态/处理人/备注；admin，0.11.0 LoopForge triage 对齐）。
+// @router /api/v1/feedback/:id/triage [POST]
+func TriageFeedback(ctx context.Context, c *app.RequestContext) {
+	feedbackHandlers{}.TriageFeedback(ctx, c)
+}

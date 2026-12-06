@@ -4,6 +4,8 @@ package rsi
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"strings"
 	"testing"
 
@@ -22,7 +24,7 @@ func fixture(t *testing.T) (*Svc, *gorm.DB) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := db.AutoMigrate(&model.RSITask{}, &model.RSITransition{}); err != nil {
+	if err := db.AutoMigrate(&model.RSITask{}, &model.RSITransition{}, &model.ChainTemplate{}); err != nil {
 		t.Fatal(err)
 	}
 	return NewSvc(db), db
@@ -181,5 +183,36 @@ func TestAdvanceRecordsTransitions(t *testing.T) {
 	}
 	if _, err := s.Transitions(ctx, normal(), row.ID, 50); err == nil {
 		t.Fatal("非 admin 不应读迁移历史")
+	}
+}
+
+// TestVersionState 版本核对三态（#21）：链目标按当前 spec 哈希比对；非链/缺行 unknown。
+func TestVersionState(t *testing.T) {
+	s, db := fixture(t)
+	ctx := context.Background()
+	spec := []byte("version: 3\nslug: workflow/custom/risk\n")
+	sum := sha256.Sum256(spec)
+	hash := hex.EncodeToString(sum[:])
+	if err := db.Create(&model.ChainTemplate{ID: "c1", Slug: "workflow/custom/risk", Name: "风控", Spec: spec, LiveHash: hash}).Error; err != nil {
+		t.Fatal(err)
+	}
+	task := &model.RSITask{TargetKind: model.RSITargetChain, TargetRef: "workflow/custom/risk", LiveHash: hash}
+	if got := s.VersionState(ctx, task); got != "match" {
+		t.Fatalf("同哈希应 match: %s", got)
+	}
+	if err := db.Model(&model.ChainTemplate{}).Where("id = ?", "c1").Update("spec", []byte("version: 3\nslug: workflow/custom/risk\n# changed\n")).Error; err != nil {
+		t.Fatal(err)
+	}
+	if got := s.VersionState(ctx, task); got != "drifted" {
+		t.Fatalf("内容变更应 drifted: %s", got)
+	}
+	task.TargetKind = model.RSITargetExpert
+	if got := s.VersionState(ctx, task); got != "unknown" {
+		t.Fatalf("非链目标应 unknown: %s", got)
+	}
+	task.TargetKind = model.RSITargetChain
+	task.TargetRef = "workflow/custom/missing"
+	if got := s.VersionState(ctx, task); got != "unknown" {
+		t.Fatalf("目标缺失应 unknown: %s", got)
 	}
 }

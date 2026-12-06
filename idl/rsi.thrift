@@ -22,6 +22,9 @@ struct RSITaskView {
     13: optional string created_by  (api.json="created_by")
     14: string created_at           (api.json="created_at")
     15: string updated_at           (api.json="updated_at")
+    // 版本核对三态（#21）：match=当前链内容与发布时一致；drifted=已漂移；
+    // unknown=非链目标/未发布/查不到（不冒充一致）。
+    16: string version_state        (api.json="version_state")
 }
 
 struct RSIList {

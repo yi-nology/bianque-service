@@ -33,6 +33,9 @@ type RSITaskView struct {
 	CreatedBy        *string `thrift:"created_by,13,optional" form:"created_by" json:"created_by,omitempty" query:"created_by"`
 	CreatedAt        string  `thrift:"created_at,14" form:"created_at" json:"created_at" query:"created_at"`
 	UpdatedAt        string  `thrift:"updated_at,15" form:"updated_at" json:"updated_at" query:"updated_at"`
+	// 版本核对三态（#21）：match=当前链内容与发布时一致；drifted=已漂移；
+	// unknown=非链目标/未发布/查不到（不冒充一致）。
+	VersionState string `thrift:"version_state,16" form:"version_state" json:"version_state" query:"version_state"`
 }
 
 func NewRSITaskView() *RSITaskView {
@@ -137,6 +140,10 @@ func (p *RSITaskView) GetUpdatedAt() (v string) {
 	return p.UpdatedAt
 }
 
+func (p *RSITaskView) GetVersionState() (v string) {
+	return p.VersionState
+}
+
 var fieldIDToName_RSITaskView = map[int16]string{
 	1:  "id",
 	2:  "title",
@@ -153,6 +160,7 @@ var fieldIDToName_RSITaskView = map[int16]string{
 	13: "created_by",
 	14: "created_at",
 	15: "updated_at",
+	16: "version_state",
 }
 
 func (p *RSITaskView) IsSetDraftRef() bool {
@@ -317,6 +325,14 @@ func (p *RSITaskView) Read(iprot thrift.TProtocol) (err error) {
 		case 15:
 			if fieldTypeId == thrift.STRING {
 				if err = p.ReadField15(iprot); err != nil {
+					goto ReadFieldError
+				}
+			} else if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		case 16:
+			if fieldTypeId == thrift.STRING {
+				if err = p.ReadField16(iprot); err != nil {
 					goto ReadFieldError
 				}
 			} else if err = iprot.Skip(fieldTypeId); err != nil {
@@ -516,6 +532,17 @@ func (p *RSITaskView) ReadField15(iprot thrift.TProtocol) error {
 	p.UpdatedAt = _field
 	return nil
 }
+func (p *RSITaskView) ReadField16(iprot thrift.TProtocol) error {
+
+	var _field string
+	if v, err := iprot.ReadString(); err != nil {
+		return err
+	} else {
+		_field = v
+	}
+	p.VersionState = _field
+	return nil
+}
 
 func (p *RSITaskView) Write(oprot thrift.TProtocol) (err error) {
 	var fieldId int16
@@ -581,6 +608,10 @@ func (p *RSITaskView) Write(oprot thrift.TProtocol) (err error) {
 		}
 		if err = p.writeField15(oprot); err != nil {
 			fieldId = 15
+			goto WriteFieldError
+		}
+		if err = p.writeField16(oprot); err != nil {
+			fieldId = 16
 			goto WriteFieldError
 		}
 	}
@@ -868,6 +899,23 @@ WriteFieldBeginError:
 	return thrift.PrependError(fmt.Sprintf("%T write field 15 begin error: ", p), err)
 WriteFieldEndError:
 	return thrift.PrependError(fmt.Sprintf("%T write field 15 end error: ", p), err)
+}
+
+func (p *RSITaskView) writeField16(oprot thrift.TProtocol) (err error) {
+	if err = oprot.WriteFieldBegin("version_state", thrift.STRING, 16); err != nil {
+		goto WriteFieldBeginError
+	}
+	if err := oprot.WriteString(p.VersionState); err != nil {
+		return err
+	}
+	if err = oprot.WriteFieldEnd(); err != nil {
+		goto WriteFieldEndError
+	}
+	return nil
+WriteFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 16 begin error: ", p), err)
+WriteFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 16 end error: ", p), err)
 }
 
 func (p *RSITaskView) String() string {

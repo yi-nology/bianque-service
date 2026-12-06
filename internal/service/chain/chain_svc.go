@@ -789,10 +789,15 @@ func (s *ChainSvc) emitAudit(ctx context.Context, typ string, t *model.ChainTemp
 	})
 }
 
-// ChainRuns 链运行历史（entry=chain 会话，新→旧；limit 缺省 20 上限 50）。
-func (s *ChainSvc) ChainRuns(ctx context.Context, v identity.Viewer, slug string, limit int) ([]repo.SessionSummary, error) {
-	if limit <= 0 || limit > 50 {
+// ChainRuns 链运行历史（entry=chain 会话，新→旧；limit 缺省 20 上限 100，offset 分页，
+// status 精确筛选）。返回值附带「当前筛选总条数」与「当前 slug 下各状态计数」，
+// 运行记录页据此做真分页与筛选标签（不再拉 50 条在内存里假装全量）。
+func (s *ChainSvc) ChainRuns(ctx context.Context, v identity.Viewer, slug, status, q string, limit, offset int) ([]repo.SessionSummary, int64, map[string]int64, error) {
+	if limit <= 0 || limit > 100 {
 		limit = 20
+	}
+	if offset < 0 {
+		offset = 0
 	}
 	// 归属过滤（2026-10-23 安全评测补）：非 admin 一律按归属收口（creator=本人 OR
 	// 本队），**即使团队域未注入也仍按 creator 收**（fail-closed：teams=nil 时不
@@ -805,7 +810,19 @@ func (s *ChainSvc) ChainRuns(ctx context.Context, v identity.Viewer, slug string
 		}
 	}
 	// 批733 豁免：团队共享 OR 面（同 ListSessionSummaries 口径）。
-	return repo.ListChainRunSummaries(tenant.WithoutScope(ctx), s.db, slug, limit, owner, teamSlugs)
+	rows, err := repo.ListChainRunSummaries(tenant.WithoutScope(ctx), s.db, slug, status, q, limit, offset, owner, teamSlugs)
+	if err != nil {
+		return nil, 0, nil, err
+	}
+	total, err := repo.CountChainRunSummaries(tenant.WithoutScope(ctx), s.db, slug, status, q, owner, teamSlugs)
+	if err != nil {
+		return nil, 0, nil, err
+	}
+	counts, err := repo.CountChainRunStatuses(tenant.WithoutScope(ctx), s.db, slug, q, owner, teamSlugs)
+	if err != nil {
+		return nil, 0, nil, err
+	}
+	return rows, total, counts, nil
 }
 
 // PreviewSpec 保存前校验+结构回显（不落库）：复用 ValidateSpec 全量校验（含专家注册/

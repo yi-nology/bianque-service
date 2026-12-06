@@ -652,29 +652,82 @@ func LatestSessionByCreatorSince(ctx context.Context, db *gorm.DB, creator strin
 	return &sess, nil
 }
 
-// ListChainRunSummaries 链运行历史（entry=chain；新→旧）。链会话由 ChainSvc.Run 经
-// sessionCreator 把链 slug 落在 expertSlug 位（PinnedExpert 列），该列即「这条会话属于
-// 哪条链」的查询键。批次一百七十四：空 slug=跳过该过滤（全工作流运行统一视图）。
-func ListChainRunSummaries(ctx context.Context, db *gorm.DB, slug string, limit int, owner string, teamSlugs []string) ([]SessionSummary, error) {
-	var out []SessionSummary
-	q := db.WithContext(ctx).Model(&model.Session{}).Where("entry = ?", "chain")
+// chainRunQuery 链运行查询条件单源（列表/总数/状态计数三处共用，避免筛选口径漂移）。
+// slug 空=全工作流；status 空=全部状态（支持逗号分隔多值）；q 空=不搜索；
+// owner 非空=本人 + 本队共享（fail-closed）。
+func chainRunQuery(ctx context.Context, db *gorm.DB, slug, status, q, owner string, teamSlugs []string) *gorm.DB {
+	dbq := db.WithContext(ctx).Model(&model.Session{}).Where("entry = ?", "chain")
 	if slug != "" {
-		q = q.Where("pinned_expert = ?", slug)
+		dbq = dbq.Where("pinned_expert = ?", slug)
+	}
+	if status != "" {
+		vals := make([]string, 0, 2)
+		for _, s := range strings.Split(status, ",") {
+			if s = strings.TrimSpace(s); s != "" {
+				vals = append(vals, s)
+			}
+		}
+		switch len(vals) {
+		case 0:
+		case 1:
+			dbq = dbq.Where("status = ?", vals[0])
+		default:
+			dbq = dbq.Where("status IN ?", vals)
+		}
+	}
+	if q = strings.TrimSpace(q); q != "" {
+		like := "%" + strings.ToLower(q) + "%"
+		dbq = dbq.Where(
+			"LOWER(title) LIKE ? OR LOWER(case_id) LIKE ? OR LOWER(pinned_expert) LIKE ? OR LOWER(host) LIKE ?",
+			like, like, like, like)
 	}
 	// 归属过滤（2026-10-23 安全评测补）：此前本查询**只按 entry 过滤** ⇒ 任意登录用户
 	// 拿到全平台链运行历史（他人 session_id/host/token 用量/成本/用户名）。
 	// 与 ListSessionSummaries 同款：owner 非空时只取本人 + 本队共享。
 	if owner != "" {
 		if len(teamSlugs) > 0 {
-			q = q.Where("creator = ? OR team_id IN ?", owner, teamSlugs)
+			dbq = dbq.Where("creator = ? OR team_id IN ?", owner, teamSlugs)
 		} else {
-			q = q.Where("creator = ?", owner)
+			dbq = dbq.Where("creator = ?", owner)
 		}
 	}
-	err := q.Select("session_id", "case_id", "status", "title", "host",
-		"prompt_tokens", "completion_tokens", "llm_calls", "cost_usd", "cost_unpriced_calls", "updated_at", "pinned_expert", "creator").
-		Order("id DESC").Limit(limit).
+	return dbq
+}
+
+// ListChainRunSummaries 链运行历史（entry=chain；新→旧）。链会话由 ChainSvc.Run 经
+// sessionCreator 把链 slug 落在 expertSlug 位（PinnedExpert 列），该列即「这条会话属于
+// 哪条链」的查询键。批次一百七十四：空 slug=跳过该过滤（全工作流运行统一视图）。
+// 2026-12 运行记录真分页：status（多值）+ q 搜索 + offset/limit（前端「共 N 条」不再按截断假总数）。
+func ListChainRunSummaries(ctx context.Context, db *gorm.DB, slug, status, q string, limit, offset int, owner string, teamSlugs []string) ([]SessionSummary, error) {
+	var out []SessionSummary
+	err := chainRunQuery(ctx, db, slug, status, q, owner, teamSlugs).
+		Select("session_id", "case_id", "status", "title", "host",
+			"prompt_tokens", "completion_tokens", "llm_calls", "cost_usd", "cost_unpriced_calls", "updated_at", "pinned_expert", "creator").
+		Order("id DESC").Limit(limit).Offset(offset).
 		Find(&out).Error
+	return out, err
+}
+
+// CountChainRunSummaries 当前 slug+status+q 筛选下的总条数（真分页依据）。
+func CountChainRunSummaries(ctx context.Context, db *gorm.DB, slug, status, q, owner string, teamSlugs []string) (int64, error) {
+	var n int64
+	err := chainRunQuery(ctx, db, slug, status, q, owner, teamSlugs).Count(&n).Error
+	return n, err
+}
+
+// CountChainRunStatuses 当前 slug+q 下各状态全量计数（不受 status 筛选影响，供筛选标签）。
+func CountChainRunStatuses(ctx context.Context, db *gorm.DB, slug, q, owner string, teamSlugs []string) (map[string]int64, error) {
+	type statusRow struct {
+		Status string
+		N      int64
+	}
+	var rows []statusRow
+	err := chainRunQuery(ctx, db, slug, "", q, owner, teamSlugs).
+		Select("status, count(*) as n").Group("status").Scan(&rows).Error
+	out := make(map[string]int64, len(rows))
+	for _, r := range rows {
+		out[r.Status] = r.N
+	}
 	return out, err
 }
 

@@ -394,15 +394,18 @@ func TestChainRunsGlobalAcrossSlugs(t *testing.T) {
 
 	// admin 视角：全量（链运行视图是管理面读，归属过滤在非 admin 侧生效——
 	// 2026-10-23 安全评测补的跨租户读缺口）。
-	got, err := svc.ChainRuns(ctx, identity.Viewer{Identity: "boss", Role: bianqueauth.RoleAdmin}, "", 20)
+	got, total, counts, err := svc.ChainRuns(ctx, identity.Viewer{Identity: "boss", Role: bianqueauth.RoleAdmin}, "", "", "", 20, 0)
 	if err != nil {
 		t.Fatalf("全局链运行: %v", err)
+	}
+	if total != 2 || counts["succeeded"] != 1 || counts["failed"] != 1 {
+		t.Fatalf("total/状态计数异常: total=%d counts=%v", total, counts)
 	}
 	if len(got) != 2 {
 		t.Fatalf("空 slug 应返回全部 entry=chain 会话（2 条），got %d", len(got))
 	}
 	// 非 admin：只见自己建的链运行（此前该端点零过滤 ⇒ 任意登录用户读到全平台历史）。
-	mine, err := svc.ChainRuns(ctx, identity.Viewer{Identity: "alice", Role: bianqueauth.RoleUser}, "", 20)
+	mine, _, _, err := svc.ChainRuns(ctx, identity.Viewer{Identity: "alice", Role: bianqueauth.RoleUser}, "", "", "", 20, 0)
 	if err != nil {
 		t.Fatalf("非 admin 链运行: %v", err)
 	}
@@ -421,12 +424,36 @@ func TestChainRunsGlobalAcrossSlugs(t *testing.T) {
 		t.Fatalf("全局视图应透出触发来源 Creator: %q", got[0].Creator)
 	}
 
-	single, err := svc.ChainRuns(ctx, identity.Viewer{Identity: "boss", Role: bianqueauth.RoleAdmin}, "workflow/custom/a", 20)
+	single, _, _, err := svc.ChainRuns(ctx, identity.Viewer{Identity: "boss", Role: bianqueauth.RoleAdmin}, "workflow/custom/a", "", "", 20, 0)
 	if err != nil {
 		t.Fatalf("单链运行: %v", err)
 	}
 	if len(single) != 1 || single[0].SessionID != "s1" {
 		t.Fatalf("非空 slug 应保持 pinned_expert 过滤: %+v", single)
+	}
+
+	// 状态筛选（多值逗号）与 offset 分页：failed 单条；每页 1 条时第二页应取到较旧行。
+	failed, failedTotal, failedCounts, err := svc.ChainRuns(ctx, identity.Viewer{Identity: "boss", Role: bianqueauth.RoleAdmin}, "", "failed,timed_out", "", 20, 0)
+	if err != nil {
+		t.Fatalf("状态筛选: %v", err)
+	}
+	if len(failed) != 1 || failed[0].SessionID != "s2" || failedTotal != 1 || failedCounts["failed"] != 1 {
+		t.Fatalf("状态筛选结果异常: runs=%v total=%d counts=%v", failed, failedTotal, failedCounts)
+	}
+	page2, pageTotal, _, err := svc.ChainRuns(ctx, identity.Viewer{Identity: "boss", Role: bianqueauth.RoleAdmin}, "", "", "", 1, 1)
+	if err != nil {
+		t.Fatalf("分页: %v", err)
+	}
+	if pageTotal != 2 || len(page2) != 1 || page2[0].SessionID != "s1" {
+		t.Fatalf("offset 分页异常: runs=%v total=%d", page2, pageTotal)
+	}
+	// 搜索：q 命中标题/会话号/工作流/主机（s2 的 case_id=c2）。
+	searched, searchTotal, _, err := svc.ChainRuns(ctx, identity.Viewer{Identity: "boss", Role: bianqueauth.RoleAdmin}, "", "", "c2", 20, 0)
+	if err != nil {
+		t.Fatalf("搜索: %v", err)
+	}
+	if searchTotal != 1 || len(searched) != 1 || searched[0].SessionID != "s2" {
+		t.Fatalf("搜索异常: runs=%v total=%d", searched, searchTotal)
 	}
 }
 

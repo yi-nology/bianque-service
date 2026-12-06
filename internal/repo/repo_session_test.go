@@ -297,7 +297,7 @@ func TestListChainRunSummaries(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	runs, err := ListChainRunSummaries(ctx, db, "workflow/custom/a", 50, "", nil)
+	runs, err := ListChainRunSummaries(ctx, db, "workflow/custom/a", "", "", 50, 0, "", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -310,7 +310,7 @@ func TestListChainRunSummaries(t *testing.T) {
 		}
 	}
 	// 空 slug = 不过滤 slug（仍只取 entry=chain）
-	all, err := ListChainRunSummaries(ctx, db, "", 50, "", nil)
+	all, err := ListChainRunSummaries(ctx, db, "", "", "", 50, 0, "", nil)
 	if err != nil {
 		t.Fatal(err)
 	}

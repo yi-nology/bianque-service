@@ -149,6 +149,11 @@ func (s *SessionSvc) ReworkApproval(ctx context.Context, approvalID, targetNode,
 		}
 		return false, ekiterrors.NewConflictError("审批单已被决策或已过期，退回重跑未排程")
 	}
+	// 退回重跑留痕（#26 审计/运行详情轮次）：approval 决策事件已记 rejected，这里补
+	// 「从哪个节点重开、谁发起、原因」——事件是运行详情的单源，无需额外 DDL。
+	s.sched.Publish(a.SessionID, a.CaseID, nil, "approval_rework_requested", "warn", map[string]any{
+		"approval_id": approvalID, "target_node": targetNode, "by": by, "note": strings.TrimSpace(note),
+	})
 	return true, nil
 }
 

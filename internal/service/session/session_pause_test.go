@@ -15,6 +15,7 @@ import (
 	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
+	"git.enjoye.top/enjoydream/bianque/internal/service/identity"
 )
 
 func pauseTestDB(t *testing.T) (*SessionSvc, *gorm.DB, context.Context) {
@@ -23,7 +24,7 @@ func pauseTestDB(t *testing.T) (*SessionSvc, *gorm.DB, context.Context) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := db.AutoMigrate(&model.Session{}, &model.Event{}); err != nil {
+	if err := db.AutoMigrate(&model.Session{}, &model.Event{}, &model.SessionInput{}); err != nil {
 		t.Fatal(err)
 	}
 	return NewSessionSvc(db, scheduler.New(scheduler.Deps{DB: db, Bus: eventbus.New()}), nil), db, context.Background()
@@ -47,6 +48,16 @@ func TestPauseResumeWorkflow(t *testing.T) {
 	// 幂等：再暂停一次不报错。
 	if again, err := svc.Pause(ctx, "s1"); err != nil || again.Status != model.SessionPaused {
 		t.Fatalf("重复暂停应幂等, status=%v err=%v", again, err)
+	}
+
+	// 暂停期间可补充上下文：入队而不拒（恢复后由轮末队列消费），#28 体验补全。
+	// 返回值第二项是 degraded（非 queued）⇒ 断言落在「行真进了 admitted 队列」。
+	if _, _, err := svc.InjectInput(ctx, "s1", "暂停期间补充：重点看 inode", false, identity.Viewer{}); err != nil {
+		t.Fatalf("暂停期间输入应接受: %v", err)
+	}
+	queued, err := repo.ListAdmittedInputs(ctx, db, "s1")
+	if err != nil || len(queued) == 0 || !strings.Contains(queued[0].Content, "inode") {
+		t.Fatalf("暂停期间输入应入队: rows=%+v err=%v", queued, err)
 	}
 
 	got, err = svc.Resume(ctx, "s1")

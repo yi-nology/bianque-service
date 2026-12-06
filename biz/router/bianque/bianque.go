@@ -132,8 +132,8 @@ func Register(r *server.Hertz) {
 			_overview.GET("/usage-report", append(_getusagereportMw(), bianque.GetUsageReport)...)
 			// 手写路由（IDL 未声明；事件流按会话逐条 SSE，非总览视图）。hz update 只认
 			// IDL 声明 ⇒ 每次 idl-gen 都会删掉本行；契约门禁 TestHandWrittenRoutesRegistered
-			// 会当场抓红。已复发 14 次（批421/610/644/648/681/701/702/B1/B4/B5/批701-705/
-			// 0.11/0.12/0.13/0.14），救援时按标记 grep 直达现场。
+			// 会当场抓红。已复发 15 次（批421/610/644/648/681/701/702/B1/B4/B5/0.11-0.15），
+			// 救援时按标记 grep 直达现场。
 			// DO NOT DELETE: HANDWRITTEN_ROUTE get /api/v1/overview/activity
 			_overview.GET("/activity", append(_getoverviewactivityMw(), bianque.GetOverviewActivity)...)
 			_v1.POST("/packs", append(_createpackMw(), bianque.CreatePack)...)
@@ -168,6 +168,7 @@ func Register(r *server.Hertz) {
 			_rsi.GET("/:task_id", append(_getrsitaskMw(), bianque.GetRSITask)...)
 			_task_id := _rsi.Group("/:task_id", _task_idMw()...)
 			_task_id.POST("/advance", append(_advancersitaskMw(), bianque.AdvanceRSITask)...)
+			_task_id.GET("/transitions", append(_listrsitransitionsMw(), bianque.ListRSITransitions)...)
 			_v1.POST("/rsi", append(_creatersitaskMw(), bianque.CreateRSITask)...)
 			_v1.GET("/runners", append(_listrunnersMw(), bianque.ListRunners)...)
 			_runners := _v1.Group("/runners", _runnersMw()...)

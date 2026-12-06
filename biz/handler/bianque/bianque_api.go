@@ -1778,3 +1778,9 @@ func CreateAccessToken(ctx context.Context, c *app.RequestContext) {
 func RevokeAccessToken(ctx context.Context, c *app.RequestContext) {
 	accessHandlers{}.RevokeAccessToken(ctx, c)
 }
+
+// ListRSITransitions .
+// @router /api/v1/rsi/:task_id/transitions [GET]
+func ListRSITransitions(ctx context.Context, c *app.RequestContext) {
+	rsiHandlers{}.ListRSITransitions(ctx, c)
+}

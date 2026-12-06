@@ -144,7 +144,7 @@ func (s *SessionSvc) InjectInput(ctx context.Context, sessionID, text string, ta
 				return nil, false, err
 			}
 			ok, err := s.repos().Inputs.AdmitGuarded(ctx, sessionID, text,
-				[]string{model.SessionCreated, model.SessionRunning, model.SessionWaitingApproval})
+				[]string{model.SessionCreated, model.SessionRunning, model.SessionWaitingApproval, model.SessionPaused})
 			if err != nil {
 				return nil, false, err
 			}

@@ -70,3 +70,46 @@ func AdvanceRSITask(ctx context.Context, db *gorm.DB, id uint64, from, to string
 	}
 	return res.RowsAffected > 0, nil
 }
+
+// AdvanceRSITaskWithHistory 状态 CAS 迁移 + 同事务落迁移留痕（#8）。
+// transition 的 From/To 由调用方填；TaskID 以入参 id 为准（防错位）。
+func AdvanceRSITaskWithHistory(ctx context.Context, db *gorm.DB, id uint64, from, to string,
+	fields map[string]any, tr *model.RSITransition) (bool, error) {
+	updates := map[string]any{"state": to}
+	for k, v := range fields {
+		if k != "state" {
+			updates[k] = v
+		}
+	}
+	ok := false
+	err := db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		res := tx.Model(&model.RSITask{}).Where("id = ? AND state = ?", id, from).Updates(updates)
+		if res.Error != nil {
+			return res.Error
+		}
+		if res.RowsAffected == 0 {
+			return nil
+		}
+		ok = true
+		if tr != nil {
+			tr.TaskID = id
+			tr.FromState, tr.ToState = from, to
+			return tx.Create(tr).Error
+		}
+		return nil
+	})
+	if err != nil {
+		return false, err
+	}
+	return ok, nil
+}
+
+// ListRSITransitions 任务迁移历史（时间正序：故事线从提议到当前）。
+func ListRSITransitions(ctx context.Context, db *gorm.DB, taskID uint64, limit int) ([]model.RSITransition, error) {
+	if limit <= 0 || limit > 200 {
+		limit = 100
+	}
+	var out []model.RSITransition
+	err := db.WithContext(ctx).Where("task_id = ?", taskID).Order("id ASC").Limit(limit).Find(&out).Error
+	return out, err
+}

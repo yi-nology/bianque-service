@@ -22,7 +22,7 @@ func fixture(t *testing.T) (*Svc, *gorm.DB) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := db.AutoMigrate(&model.RSITask{}); err != nil {
+	if err := db.AutoMigrate(&model.RSITask{}, &model.RSITransition{}); err != nil {
 		t.Fatal(err)
 	}
 	return NewSvc(db), db
@@ -152,5 +152,34 @@ func TestListOrdering(t *testing.T) {
 	}
 	if list[0].ID != first.ID {
 		t.Fatalf("刚推进的任务应在首位: %d vs %d", list[0].ID, first.ID)
+	}
+}
+
+// TestAdvanceRecordsTransitions 每次推进同事务落一条留痕（#8）：时间正序、含 actor 与依据。
+func TestAdvanceRecordsTransitions(t *testing.T) {
+	s, _ := fixture(t)
+	ctx := context.Background()
+	row := mustCreate(t, s)
+	if _, err := s.Advance(ctx, admin(), row.ID, model.RSIStateDrafting, AdvanceOptions{}); err != nil {
+		t.Fatalf("drafting: %v", err)
+	}
+	if _, err := s.Advance(ctx, admin(), row.ID, model.RSIStateVerifying, AdvanceOptions{DraftRef: "draft/io-v2"}); err != nil {
+		t.Fatalf("verifying: %v", err)
+	}
+	hist, err := s.Transitions(ctx, admin(), row.ID, 50)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(hist) != 2 {
+		t.Fatalf("应 2 条迁移: %+v", hist)
+	}
+	if hist[0].FromState != model.RSIStateProposed || hist[0].ToState != model.RSIStateDrafting || hist[0].Actor != "admin" {
+		t.Fatalf("首条留痕不符: %+v", hist[0])
+	}
+	if hist[1].ToState != model.RSIStateVerifying || !strings.Contains(hist[1].Note, "draft/io-v2") {
+		t.Fatalf("次条应带草稿依据: %+v", hist[1])
+	}
+	if _, err := s.Transitions(ctx, normal(), row.ID, 50); err == nil {
+		t.Fatal("非 admin 不应读迁移历史")
 	}
 }

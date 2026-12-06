@@ -2109,6 +2109,55 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 	if serr != nil {
 		return fmt.Errorf("沙箱装配: %w", serr)
 	}
+	// 沙箱生命周期回收（#19 残留）：run 结束（session_finished）立即 Destroy；闲置
+	// 超 TTL 由每分钟 reaper 兜底；进程退出 Close 全部。此前 ReapIdle/Close/Destroy
+	// 只有定义无调用点 ⇒ 沙箱会话泄漏到后端 TTL，run 结束不回收。
+	if sandboxSvc.Enabled() {
+		sandboxCtx, stopSandbox := context.WithCancel(context.Background())
+		go func() {
+			ticker := time.NewTicker(time.Minute)
+			defer ticker.Stop()
+			for {
+				select {
+				case <-sandboxCtx.Done():
+					return
+				case <-ticker.C:
+					n, err := sandboxSvc.ReapIdle(sandboxCtx)
+					if err != nil {
+						log.Warnf("沙箱闲置回收部分失败（已回收 %d）: %v", n, err)
+					} else if n > 0 {
+						log.Infof("沙箱闲置回收 %d 个会话", n)
+					}
+				}
+			}
+		}()
+		go func() {
+			ch, unsub := bus.Subscribe(sandboxCtx)
+			defer unsub()
+			for {
+				select {
+				case <-sandboxCtx.Done():
+					return
+				case ev, ok := <-ch:
+					if !ok {
+						return
+					}
+					if ev.Type != eventbus.EventSessionFinished || ev.SessionID == "" {
+						continue
+					}
+					dctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+					if err := sandboxSvc.Destroy(dctx, ev.SessionID); err != nil {
+						log.Warnf("沙箱会话回收失败（run 已结束，TTL 兜底）: session=%s err=%v", ev.SessionID, err)
+					}
+					cancel()
+				}
+			}
+		}()
+		app.AddResource("sandbox-lifecycle", func(ctx context.Context) error {
+			stopSandbox()
+			return sandboxSvc.Close(ctx)
+		})
+	}
 
 	// 工具面接线（M3-B2）：仅沙箱启用时注册 platform 内置 sandbox_exec（未启用=工具
 	// 不存在，专家 grant 按名解析自然缺失，不产生「工具在但必失败」的空壳）。授予由

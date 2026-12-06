@@ -200,8 +200,8 @@ func TestTriageFeedback(t *testing.T) {
 	if resolved, _ := ListFeedback(ctx, db, 50, "resolved"); len(resolved) != 1 {
 		t.Fatalf("resolved 过滤应 1: %d", len(resolved))
 	}
-	if _, err := TriageFeedback(ctx, db, f.ID, "bogus", "", ""); err == nil {
-		t.Fatal("非法 status 应拒")
+	if _, err := TriageFeedback(ctx, db, f.ID, "bogus", "", ""); !errors.Is(err, ErrFeedbackStatusInvalid) {
+		t.Fatalf("非法 status 应 ErrFeedbackStatusInvalid: %v", err)
 	}
 	if _, err := TriageFeedback(ctx, db, f.ID+999, "open", "", ""); !errors.Is(err, ErrFeedbackNotFound) {
 		t.Fatalf("缺行应 ErrFeedbackNotFound: %v", err)

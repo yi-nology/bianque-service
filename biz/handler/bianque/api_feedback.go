@@ -27,6 +27,10 @@ func (feedbackHandlers) ListFeedback(ctx context.Context, c *app.RequestContext)
 	}
 	rows, err := repo.ListFeedback(ctx, deps.DB, int(req.GetLimit()), req.GetStatus())
 	if err != nil {
+		if errors.Is(err, repo.ErrFeedbackStatusInvalid) {
+			codedRespOfStatus(c, 400, "status 非法（open|resolved|dismissed）")
+			return
+		}
 		failCoded(ctx, c, err)
 		return
 	}
@@ -49,6 +53,10 @@ func (feedbackHandlers) TriageFeedback(ctx context.Context, c *app.RequestContex
 	row, err := repo.TriageFeedback(ctx, deps.DB, uint64(req.ID), req.Status, req.Assignee, req.Note)
 	if errors.Is(err, repo.ErrFeedbackNotFound) {
 		codedRespOfStatus(c, 404, "反馈不存在")
+		return
+	}
+	if errors.Is(err, repo.ErrFeedbackStatusInvalid) {
+		codedRespOfStatus(c, 400, "status 非法（open|resolved|dismissed）")
 		return
 	}
 	if err != nil {

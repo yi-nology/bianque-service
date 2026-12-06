@@ -170,6 +170,38 @@ func (automationsHandlers) ListAutomationRuns(ctx context.Context, c *app.Reques
 	mw.SuccessResp(c, &automation.ListAutomationRunsView{Runs: toAutomationRunViews(runs)})
 }
 
+// AutomationExecOverview 执行概览（0.12.0）：近 N 天拍级计数 vs 上一同长窗口；
+// 可见规则集口径与全局运行簿记同源（service 层裁定）。
+func (automationsHandlers) AutomationExecOverview(ctx context.Context, c *app.RequestContext) {
+	if !requireLogin(ctx, c) {
+		return
+	}
+	var req automation.AutomationExecOverviewReq
+	if !bindReq(c, &req, "请求参数非法") {
+		return
+	}
+	days := 0
+	if req.Days != nil {
+		days = int(*req.Days)
+	}
+	ov, err := deps.Automations.ExecOverview(ctx, days, viewerOf(c))
+	if err != nil {
+		failCoded(ctx, c, err)
+		return
+	}
+	daily := make([]*automation.AutomationExecDayView, 0, len(ov.Daily))
+	for _, d := range ov.Daily {
+		daily = append(daily, &automation.AutomationExecDayView{
+			Date: d.Date, Succeeded: d.Succeeded, Failed: d.Failed, Skipped: d.Skipped,
+		})
+	}
+	mw.SuccessResp(c, &automation.AutomationExecOverviewView{
+		Days: int32(ov.Days), Total: ov.Total, Succeeded: ov.Succeeded, Failed: ov.Failed,
+		Skipped: ov.Skipped, SuccessRate: ov.SuccessRate,
+		PrevTotal: ov.PrevTotal, PrevSuccessRate: ov.PrevSuccessRate, Daily: daily,
+	})
+}
+
 func (automationsHandlers) PreviewAutomationCron(ctx context.Context, c *app.RequestContext) {
 	var req automation.CronPreviewReq
 	if !bindReq(c, &req, "请求参数非法") {

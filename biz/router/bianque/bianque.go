@@ -46,6 +46,7 @@ func Register(r *server.Hertz) {
 			_automations.POST("/create", append(_createautomationMw(), bianque.CreateAutomation)...)
 			_automations.POST("/delete", append(_deleteautomationMw(), bianque.DeleteAutomation)...)
 			_automations.POST("/enabled", append(_setautomationenabledMw(), bianque.SetAutomationEnabled)...)
+			_automations.GET("/exec-overview", append(_automationexecoverviewMw(), bianque.AutomationExecOverview)...)
 			_automations.POST("/nl-draft", append(_nlautomationdraftMw(), bianque.NlAutomationDraft)...)
 			_automations.GET("/preview", append(_previewautomationcronMw(), bianque.PreviewAutomationCron)...)
 			_automations.GET("/runs", append(_listautomationrunsMw(), bianque.ListAutomationRuns)...)
@@ -134,8 +135,8 @@ func Register(r *server.Hertz) {
 			// （帧是逐条活动记录非总览视图），hz update 不会生成——须在此显式挂回，否则
 			// 契约门禁 TestHandWrittenRoutesRegistered 红（批421/610/644/648/681 五次 + 批681 合并期
 			// 并行会话再跑 idl-gen 第六次实弹：跑 idl-gen 即被删；批701/702 又两度复发；批B1 第七次
-			// 复发；批B4 第八次复发；批B5 第九次复发（闸当场抓红）；0.8/0.11 知识编辑与反馈治理
-			// 的 IDL 变更第十、十一次复发）。
+			// 复发；批B4 第八次复发；批B5 第九次复发（闸当场抓红）；反馈 triage/执行概览 IDL 变更
+			// 第十至十二次复发）。
 			_overview.GET("/activity", append(_getoverviewactivityMw(), bianque.GetOverviewActivity)...)
 			_v1.POST("/packs", append(_createpackMw(), bianque.CreatePack)...)
 			_v1.GET("/plugins", append(_listpluginsMw(), bianque.ListPlugins)...)

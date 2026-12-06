@@ -154,6 +154,31 @@ struct ListAutomationRunsView {
     1: list<AutomationRunView> runs (api.json="runs")
 }
 
+// 执行概览（0.12.0 LoopForge automation execution overview 对齐）：近 N 天（默认 7）与
+// 上一同长窗口的执行/成功/失败/跳过计数；daily 为当前窗口逐日点（缺失日补零）。
+struct AutomationExecOverviewReq {
+    1: optional i32 days (api.query="days") // 1..30，缺省 7
+}
+
+struct AutomationExecDayView {
+    1: string date      (api.json="date")      // 本地日期 YYYY-MM-DD
+    2: i64 succeeded    (api.json="succeeded")
+    3: i64 failed       (api.json="failed")
+    4: i64 skipped      (api.json="skipped")
+}
+
+struct AutomationExecOverviewView {
+    1: i32 days              (api.json="days")
+    2: i64 total             (api.json="total")             // 当前窗口全部拍（含 skipped/pending）
+    3: i64 succeeded         (api.json="succeeded")
+    4: i64 failed            (api.json="failed")
+    5: i64 skipped           (api.json="skipped")
+    6: double success_rate   (api.json="success_rate")      // succeeded/(succeeded+failed)，0..1
+    7: i64 prev_total        (api.json="prev_total")
+    8: double prev_success_rate (api.json="prev_success_rate")
+    9: list<AutomationExecDayView> daily (api.json="daily")
+}
+
 struct CronPreviewView {
     1: list<string> times (api.json="times")  // 未来至多 5 次触发（RFC3339）
 }

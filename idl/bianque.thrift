@@ -536,6 +536,9 @@ service BianqueAPI {
     // 运行历史分页（limit≤200 缺省 50，对齐 ListAudit）
     automation.ListAutomationRunsView ListAutomationRuns(1: automation.AutomationRunsReq req) (api.get="/api/v1/automations/runs")
 
+    // 执行概览（近 N 天 vs 上一窗口；可见规则集口径）
+    automation.AutomationExecOverviewView AutomationExecOverview(1: automation.AutomationExecOverviewReq req) (api.get="/api/v1/automations/exec-overview")
+
     // 自然语言草稿：定时任务抽取（LLM fast 档一次调用；只产草稿不落库——回填新建抽屉人工确认，治理零弱化）
     automation.AutomationNlDraftView NlAutomationDraft(1: automation.AutomationNlDraftReq req) (api.post="/api/v1/automations/nl-draft")
 

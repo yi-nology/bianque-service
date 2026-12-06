@@ -231,6 +231,22 @@ func ListAutomationRunsGlobal(ctx context.Context, db *gorm.DB, ids []string, li
 	return out, err
 }
 
+// ListAutomationRunsSince 执行概览取数：可见规则集在 since 之后的全部拍（含状态/结果，
+// 供 service 层内存聚合——逐日跨库日期函数不可移植，行数受每规则 200 条历史上限约束）。
+// ids=nil=不过滤（admin 全量）；空切片=无可见规则，直接空集。
+func ListAutomationRunsSince(ctx context.Context, db *gorm.DB, ids []string, since time.Time) ([]model.AutomationRun, error) {
+	if ids != nil && len(ids) == 0 {
+		return nil, nil
+	}
+	q := db.WithContext(ctx).Where("created_at >= ?", since)
+	if ids != nil {
+		q = q.Where("automation_id IN ?", ids)
+	}
+	var out []model.AutomationRun
+	err := q.Order("created_at ASC, id ASC").Find(&out).Error
+	return out, err
+}
+
 // HasLiveRunForAutomation 重叠判据：该自动化仍有一拍关联会话处于未终态。
 func HasLiveRunForAutomation(ctx context.Context, db *gorm.DB, automationID string) (bool, error) {
 	var n int64

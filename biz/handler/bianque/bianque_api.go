@@ -1754,3 +1754,9 @@ func UpdateKnowledgeDoc(ctx context.Context, c *app.RequestContext) {
 func TriageFeedback(ctx context.Context, c *app.RequestContext) {
 	feedbackHandlers{}.TriageFeedback(ctx, c)
 }
+
+// AutomationExecOverview 执行概览（近 N 天 vs 上一窗口；可见规则集口径）。
+// @router /api/v1/automations/exec-overview [GET]
+func AutomationExecOverview(ctx context.Context, c *app.RequestContext) {
+	automationsHandlers{}.AutomationExecOverview(ctx, c)
+}

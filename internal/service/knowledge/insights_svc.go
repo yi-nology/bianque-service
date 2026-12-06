@@ -118,7 +118,7 @@ func InsightsOf(ctx context.Context, db *gorm.DB, q InsightsQuery) (*Insights, e
 		days = maxWindowDays
 	}
 	since := time.Now().AddDate(0, 0, -days)
-	evs, err := repo.ListKnowledgeToolEventsSince(ctx, db, since, repo.KnowledgeSearchEventCap, q.Creator)
+	evs, err := repo.NewStore(db).Knowledge.ListToolEventsSince(ctx, since, repo.KnowledgeSearchEventCap, q.Creator)
 	if err != nil {
 		return nil, err
 	}

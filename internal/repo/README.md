@@ -27,11 +27,16 @@ st.Events.Between(ctx, sessionID, start, end, after, limit)
 | 多轮输入/队列 | `SessionInputRepo` | Admit / AdmitGuarded / ListAdmitted / Consume / Settle / Takeover / Promote / Update / Discard |
 | 事件 | `EventRepo` | Between（节点窗口）/ MaxID |
 | 链节点产物 | `ChainNodeResultRepo` | List / Get / Save |
+| 审批 | `ApprovalRepo` | Create / Get / Decide / Expire / CancelPending / LatestForSession / ExpireDue / ConsumeToken / List / ListBySession / Count / ExistsPlanHash |
+| 知识 | `KnowledgeRepo` | ListToolEventsSince（检索观测取数面） |
 
 已迁移调用面：`internal/service/session/session_input.go`、`session_nodes.go`、
-`session_rerun.go`。
+`session_rerun.go`、`session_svc.go`、`session_rework.go`、
+`internal/service/approval/approval_svc.go`、`approval_exec_token.go`、
+`internal/service/overview/overview_svc.go`、`internal/service/knowledge/insights_svc.go`。
 
 ## 下一批候选
 
-审批（ApprovalRepo）、知识（KnowledgeRepo）、任务（TaskRepo）——每域先补
-Repo + 委托方法，再迁移单服务文件，禁止一次性全包改写。
+审计/自动化（AuditRepo / AutomationRepo）等域——每域先补 Repo + 委托方法，再迁移
+单服务文件，禁止一次性全包改写。注意 notify 面（`ListUnnotifiedApprovalRequests`）
+属通知域而非审批域，迁移时归 NotificationRepo。

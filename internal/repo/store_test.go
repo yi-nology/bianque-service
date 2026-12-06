@@ -5,6 +5,7 @@ package repo
 import (
 	"context"
 	"testing"
+	"time"
 
 	"github.com/glebarez/sqlite"
 	"gorm.io/gorm"
@@ -19,7 +20,7 @@ func TestStoreDomainComposition(t *testing.T) {
 	}
 	sqlDB, _ := db.DB()
 	sqlDB.SetMaxOpenConns(1)
-	if err := db.AutoMigrate(&model.Session{}, &model.SessionInput{}, &model.ChainNodeResult{}, &model.Event{}); err != nil {
+	if err := db.AutoMigrate(&model.Session{}, &model.SessionInput{}, &model.ChainNodeResult{}, &model.Event{}, &model.Approval{}); err != nil {
 		t.Fatalf("迁移失败: %v", err)
 	}
 	if err := db.Create(&model.Session{SessionID: "s1", CaseID: "c1", Entry: "chain", Host: "h1", Status: model.SessionCreated, Creator: "u1"}).Error; err != nil {
@@ -58,5 +59,31 @@ func TestStoreDomainComposition(t *testing.T) {
 	evs, err := st.Events.Between(ctx, "s1", 1, max, 0, 100)
 	if err != nil || len(evs) == 0 {
 		t.Fatalf("Events.Between: %+v err=%v", evs, err)
+	}
+	// 审批域：创建→读回→决策 CAS 全经域 Repo，共享同一连接。
+	if err := st.Approvals.Create(ctx, &model.Approval{
+		ApprovalID: "a1", CaseID: "c1", SessionID: "s1", Status: model.ApprovalPending,
+		RequestType: "step", CreatedBy: "u1", CreatedAt: time.Now(),
+	}); err != nil {
+		t.Fatalf("Approvals.Create: %v", err)
+	}
+	if a, err := st.Approvals.Get(ctx, "a1"); err != nil || a == nil || a.Status != model.ApprovalPending {
+		t.Fatalf("Approvals.Get: %+v err=%v", a, err)
+	}
+	if ok, err := st.Approvals.Decide(ctx, "a1", model.ApprovalApproved, "u2", "ok", ""); err != nil || !ok {
+		t.Fatalf("Approvals.Decide: ok=%v err=%v", ok, err)
+	}
+	if a, err := st.Approvals.Get(ctx, "a1"); err != nil || a.Status != model.ApprovalApproved {
+		t.Fatalf("Approvals.Get after decide: %+v err=%v", a, err)
+	}
+	if n, err := st.Approvals.Count(ctx, model.ApprovalApproved, ""); err != nil || n != 1 {
+		t.Fatalf("Approvals.Count: n=%d err=%v", n, err)
+	}
+	if rows, err := st.Approvals.List(ctx, model.ApprovalApproved, "", 10, 0); err != nil || len(rows) != 1 {
+		t.Fatalf("Approvals.List: %+v err=%v", rows, err)
+	}
+	// 知识域：同一连接上的检索事件取数面可用（空结果也算通）。
+	if _, err := st.Knowledge.ListToolEventsSince(ctx, time.Now().Add(-time.Hour), 10, ""); err != nil {
+		t.Fatalf("Knowledge.ListToolEventsSince: %v", err)
 	}
 }

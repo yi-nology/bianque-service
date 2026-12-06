@@ -62,7 +62,7 @@ func (s *SessionSvc) ReworkApproval(ctx context.Context, approvalID, targetNode,
 	if s.sched == nil || s.approvals == nil {
 		return false, ekiterrors.NewBadRequestError("退回重跑面未装配（调度器/审批面缺失）")
 	}
-	a, err := repo.GetApproval(ctx, s.db, approvalID)
+	a, err := s.repos().Approvals.Get(ctx, approvalID)
 	if err != nil {
 		return false, err
 	}

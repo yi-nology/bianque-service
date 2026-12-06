@@ -2,6 +2,7 @@ package repo
 
 import (
 	"context"
+	"time"
 
 	"gorm.io/gorm"
 
@@ -22,21 +23,25 @@ import (
 //   - Store 不提供事务抽象捷径：需要跨域事务时调用方持 DB 显式开 tx（现有
 //     busyRetry/事务函数保持不变）。
 type Store struct {
-	DB       *gorm.DB
-	Sessions *SessionRepo
-	Inputs   *SessionInputRepo
-	Events   *EventRepo
-	Nodes    *ChainNodeResultRepo
+	DB        *gorm.DB
+	Sessions  *SessionRepo
+	Inputs    *SessionInputRepo
+	Events    *EventRepo
+	Nodes     *ChainNodeResultRepo
+	Approvals *ApprovalRepo
+	Knowledge *KnowledgeRepo
 }
 
 // NewStore 组合根：域指针共享同一连接（Store 只做生命周期与装配）。
 func NewStore(db *gorm.DB) *Store {
 	return &Store{
-		DB:       db,
-		Sessions: &SessionRepo{db: db},
-		Inputs:   &SessionInputRepo{db: db},
-		Events:   &EventRepo{db: db},
-		Nodes:    &ChainNodeResultRepo{db: db},
+		DB:        db,
+		Sessions:  &SessionRepo{db: db},
+		Inputs:    &SessionInputRepo{db: db},
+		Events:    &EventRepo{db: db},
+		Nodes:     &ChainNodeResultRepo{db: db},
+		Approvals: &ApprovalRepo{db: db},
+		Knowledge: &KnowledgeRepo{db: db},
 	}
 }
 
@@ -118,4 +123,64 @@ func (r *ChainNodeResultRepo) Get(ctx context.Context, sessionID, nodeID string)
 
 func (r *ChainNodeResultRepo) Save(ctx context.Context, row *model.ChainNodeResult) error {
 	return SaveChainNodeResult(ctx, r.db, row)
+}
+
+// ── Approvals 域（审批单状态机落库面）──
+
+type ApprovalRepo struct{ db *gorm.DB }
+
+func (r *ApprovalRepo) Create(ctx context.Context, a *model.Approval) error {
+	return CreateApproval(ctx, r.db, a)
+}
+
+func (r *ApprovalRepo) Get(ctx context.Context, approvalID string) (*model.Approval, error) {
+	return GetApproval(ctx, r.db, approvalID)
+}
+
+func (r *ApprovalRepo) Decide(ctx context.Context, approvalID, status, decidedBy, note, tokenHash string) (bool, error) {
+	return DecideApproval(ctx, r.db, approvalID, status, decidedBy, note, tokenHash)
+}
+
+func (r *ApprovalRepo) Expire(ctx context.Context, approvalID string) (bool, error) {
+	return ExpireApproval(ctx, r.db, approvalID)
+}
+
+func (r *ApprovalRepo) CancelPending(ctx context.Context, approvalID, by, note string) (bool, error) {
+	return CancelPendingApproval(ctx, r.db, approvalID, by, note)
+}
+
+func (r *ApprovalRepo) LatestForSession(ctx context.Context, sessionID string) (*model.Approval, error) {
+	return LatestApprovalForSession(ctx, r.db, sessionID)
+}
+
+func (r *ApprovalRepo) ExpireDue(ctx context.Context, now time.Time) ([]string, error) {
+	return ExpireDueApprovals(ctx, r.db, now)
+}
+
+func (r *ApprovalRepo) ConsumeToken(ctx context.Context, approvalID, tokenHash string) (bool, error) {
+	return ConsumeToken(ctx, r.db, approvalID, tokenHash)
+}
+
+func (r *ApprovalRepo) List(ctx context.Context, status, creator string, limit, offset int) ([]model.Approval, error) {
+	return ListApprovals(ctx, r.db, status, creator, limit, offset)
+}
+
+func (r *ApprovalRepo) ListBySession(ctx context.Context, sessionID string) ([]model.Approval, error) {
+	return ListApprovalsBySession(ctx, r.db, sessionID)
+}
+
+func (r *ApprovalRepo) Count(ctx context.Context, status, creator string) (int64, error) {
+	return CountApprovals(ctx, r.db, status, creator)
+}
+
+func (r *ApprovalRepo) ExistsPlanHash(ctx context.Context, caseID, planHash string) (bool, error) {
+	return ExistsPlanHash(ctx, r.db, caseID, planHash)
+}
+
+// ── Knowledge 域（检索观测取数面）──
+
+type KnowledgeRepo struct{ db *gorm.DB }
+
+func (r *KnowledgeRepo) ListToolEventsSince(ctx context.Context, since time.Time, limit int, creator string) ([]model.Event, error) {
+	return ListKnowledgeToolEventsSince(ctx, r.db, since, limit, creator)
 }

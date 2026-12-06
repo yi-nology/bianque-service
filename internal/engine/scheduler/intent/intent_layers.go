@@ -190,7 +190,6 @@ func (r *IntentRouter) ClassifyTail(ctx context.Context, input, lower string,
 	// 追问轮编排器选路（F 项，非粘性路径）：候选=启用专家+链目录+concept，带全量历史。
 	// 失败/低置信落回下方确定性词表层——与粘性路径同一回退语义。
 	if !llmTried && r.chatModel != nil && len(history) > 0 {
-		llmTried = true
 		if d, done := r.classifyFollowupFace(ctx, input, lower, history[0], "", en, kwSlots, trace); done {
 			return d
 		}

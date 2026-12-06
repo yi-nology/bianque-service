@@ -1784,3 +1784,9 @@ func RevokeAccessToken(ctx context.Context, c *app.RequestContext) {
 func ListRSITransitions(ctx context.Context, c *app.RequestContext) {
 	rsiHandlers{}.ListRSITransitions(ctx, c)
 }
+
+// ExportEfficiencySVG .
+// @router /api/v1/overview/efficiency.svg [GET]
+func ExportEfficiencySVG(ctx context.Context, c *app.RequestContext) {
+	overviewHandlers{}.ExportEfficiencySVG(ctx, c)
+}

@@ -336,6 +336,9 @@ var NewLineageHub = content.NewLineageHub
 var NewMemorySvc = content.NewMemorySvc
 var NewNotifier = common.NewNotifier
 var NewOverviewSvc = overview.NewOverviewSvc
+// EfficiencySVG / Filename 效能报表 SVG 直出（#21）：handler 只做权限/参数面。
+var EfficiencySVG = overview.EfficiencySVG
+var EfficiencySVGFilename = overview.EfficiencySVGFilename
 var NewPluginSvc = plugin.NewPluginSvc
 var NewRunbookSvc = runbook.NewRunbookSvc
 var NewSessionAPI = im.NewSessionAPI

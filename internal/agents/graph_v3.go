@@ -311,6 +311,14 @@ type GraphEdge struct {
 	From string `yaml:"from"`
 	To   string `yaml:"to"`
 	Port string `yaml:"port,omitempty"`
+
+	// When 边级条件（#27）：上游产出满足时该出边才激活。判定域与 condition 节点
+	// case 同一套（变量路径/JSON Pointer/eq|ne|in|contains），不另造 DSL。
+	// 同端口的多条条件边互斥不强制（可同时命中 ⇒ 并行发散）；需要兜底时用 Default。
+	When *ChainWhen `yaml:"when,omitempty"`
+	// Default 兜底边：同端口所有条件边都未命中时才激活；与 When 互斥。
+	// 无条件且非 Default 的边恒激活（保持存量「节点成功即并行发散」语义）。
+	Default bool `yaml:"default,omitempty"`
 }
 
 // GraphDef 图模型工作流文档（spec YAML 顶层 = 本结构）。
@@ -507,6 +515,24 @@ func ValidateGraphWithBudget(g *GraphDef, budget GraphBudget) []string {
 		}
 		if e.From == e.To {
 			probs = append(probs, fmt.Sprintf("%s: 边自环（%q → %q）", at, e.From, e.To))
+		}
+		// 边级条件（#27）：与 condition 节点 case 同一判定域；condition 节点本身已用
+		// port/case 表达分支，再叠边级 when 会形成双判（谁先命中语义不清）⇒ 拒绝。
+		if src, ok := byID[e.From]; ok && src.GraphNodeType() == GraphNodeCondition {
+			if e.When != nil {
+				probs = append(probs, at+": condition 节点的出边用 port/case 表达分支，不得再用边级 when")
+			}
+			if e.Default {
+				probs = append(probs, at+": condition 节点的兜底走 case id=default，不用边级 default")
+			}
+		}
+		if e.When != nil {
+			if e.Default {
+				probs = append(probs, at+": when 与 default 互斥（条件边不可能同时是兜底边）")
+			}
+			if msg := ValidateGraphWhen(*e.When); msg != "" {
+				probs = append(probs, at+": 边级条件非法："+msg)
+			}
 		}
 		outDeg[e.From]++
 		inDeg[e.To]++

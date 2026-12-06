@@ -73,8 +73,10 @@ const (
 
 // graphEdgeRef 编译后的出边。
 type graphEdgeRef struct {
-	to   string
-	port string
+	to          string
+	port        string
+	when        *agents.ChainWhen
+	defaultOnly bool
 }
 
 // graphPlan 编译后的执行图（不可变；执行期只读）。
@@ -119,7 +121,7 @@ func compileGraph(g *agents.GraphDef) (*graphPlan, error) {
 		if port == "" {
 			port = agents.GraphPortOut
 		}
-		p.out[e.From] = append(p.out[e.From], graphEdgeRef{to: e.To, port: port})
+		p.out[e.From] = append(p.out[e.From], graphEdgeRef{to: e.To, port: port, when: e.When, defaultOnly: e.Default})
 		p.inCount[e.To]++
 	}
 	for id, d := range p.inCount {
@@ -410,12 +412,51 @@ func (e *Engine) execGraphWith(ctx context.Context, sess *model.Session, topID *
 				e.c.Publisher().Pub(sess.SessionID, sess.CaseID, nil, EventChainNodeVarUnresolved, "warn",
 					map[string]any{"chain": ch.Slug, "node_id": nodeID, "vars": res.unresolved})
 			}
-			// 出边解析：激活则计入 activated，未激活计入 resolved。
-			for _, ed := range plan.out[nodeID] {
-				resolved[ed.to]++
-				if graphPortActivated(res.ports, ed.port) {
-					activated[ed.to]++
+			// 出边解析：端口激活 + 边级条件/兜底（#27）。同端口下：
+			//   条件边命中 ⇒ 激活命中者；default 边仅在所有条件边未命中时激活；
+			//   无条件非 default 边恒激活（存量并行发散语义不变）。
+			outEdges := plan.out[nodeID]
+			condHit := make([]bool, len(outEdges))
+			portAny := map[string]bool{}
+			hasEdgeCond := false
+			for i, ed := range outEdges {
+				if ed.when == nil {
+					continue
 				}
+				hasEdgeCond = true
+				hit, unresolvedField := e.evalGraphEdgeWhen(st, vars, *ed.when)
+				condHit[i] = hit
+				if hit {
+					portAny[ed.port] = true
+				}
+				if unresolvedField != "" {
+					e.c.Publisher().Pub(sess.SessionID, sess.CaseID, nil, EventChainNodeVarUnresolved, "warn",
+						map[string]any{"chain": ch.Slug, "node_id": nodeID, "vars": []string{unresolvedField}})
+				}
+			}
+			var selected, skippedEdges []string
+			for i, ed := range outEdges {
+				resolved[ed.to]++
+				on := graphPortActivated(res.ports, ed.port)
+				if on && ed.when != nil {
+					on = condHit[i]
+				}
+				if on && ed.defaultOnly {
+					on = !portAny[ed.port]
+				}
+				if on {
+					activated[ed.to]++
+					selected = append(selected, ed.to)
+				} else {
+					skippedEdges = append(skippedEdges, ed.to)
+				}
+			}
+			// route 决策遥测（#27 对标 route.decided）：只在实际有边级条件时发，
+			// 存量图零事件噪声。未选中的边在运行详情/拓扑据此显示「未选中/已跳过」。
+			if hasEdgeCond {
+				e.c.Publisher().Pub(sess.SessionID, sess.CaseID, nil, "chain_route_decided", "info",
+					map[string]any{"chain": ch.Slug, "node_id": nodeID,
+						"ports": res.ports, "selected": selected, "not_selected": skippedEdges})
 			}
 			switch res.status {
 			case "skipped":
@@ -961,6 +1002,25 @@ func graphErrPolicy(node *agents.GraphNode, err error, hasFailEdge bool) (graphE
 // 变量未解析 ⇒ 该 case 不命中（走 default），并留痕——不静默：拼错的变量路径
 // 在保存期会被 ValidateGraph 拦（引用不存在的节点），运行期未解析说明上游没产出
 // 那个值，留痕比静默走 default 强。
+// evalGraphEdgeWhen 边级条件判定（#27）：与 condition 节点 case 同一判定域。
+// 返回 (是否命中, 未解析路径)；未解析不 panic，按不命中处理并留痕。
+func (e *Engine) evalGraphEdgeWhen(nst *contract.ChainRunState, vars *graphVars, w agents.ChainWhen) (bool, string) {
+	if strings.Contains(w.Field, ".") {
+		got, ok := vars.lookup(strings.Split(w.Field, "."))
+		if !ok {
+			return false, w.Field
+		}
+		if w.Pointer != "" {
+			got, ok = agents.ResolveJSONPointer(got, w.Pointer)
+			if !ok {
+				return false, w.Field + w.Pointer
+			}
+		}
+		return agents.CompareGraphValue(w.Op, got, w.Value), ""
+	}
+	return evalChainWhen(w, nst.Input, nst.Last), ""
+}
+
 func (e *Engine) evalGraphCondition(sess *model.Session, node *agents.GraphNode,
 	nst *contract.ChainRunState, vars *graphVars) (string, []string) {
 	var unresolved []string

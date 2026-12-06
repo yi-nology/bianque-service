@@ -24,6 +24,7 @@ import (
 	"github.com/oekit/pkg/encoding"
 	ekiterrors "github.com/oekit/pkg/errors"
 
+	"git.enjoye.top/enjoydream/bianque/internal/engine/events"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
@@ -151,9 +152,8 @@ func (s *SessionSvc) ReworkApproval(ctx context.Context, approvalID, targetNode,
 	}
 	// 退回重跑留痕（#26 审计/运行详情轮次）：approval 决策事件已记 rejected，这里补
 	// 「从哪个节点重开、谁发起、原因」——事件是运行详情的单源，无需额外 DDL。
-	s.sched.Publish(a.SessionID, a.CaseID, nil, "approval_rework_requested", "warn", map[string]any{
-		"approval_id": approvalID, "target_node": targetNode, "by": by, "note": strings.TrimSpace(note),
-	})
+	s.sched.Publisher().PubEvent(a.SessionID, a.CaseID, nil,
+		events.ApprovalReworkRequested(approvalID, targetNode, by, strings.TrimSpace(note)))
 	return true, nil
 }
 

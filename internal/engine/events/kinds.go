@@ -151,6 +151,12 @@ const (
 	// 「用户何时点的按钮」。
 	KindSessionPaused  = "session_paused"
 	KindSessionResumed = "session_resumed"
+	// KindApprovalReworkRequested 人工闸门退回重跑（#26）：审批驳回 + 以 target_node
+	// 为起点续跑的事实投影（approval_id/target_node/by/note）。
+	KindApprovalReworkRequested = "approval_rework_requested"
+	// KindChainRouteDecided 边级条件路由决策（#27）：selected/not_selected/unresolved
+	// 三张清单，运行详情/拓扑据此显示「为什么走这条边」。
+	KindChainRouteDecided = "chain_route_decided"
 )
 
 // owned 本仓自有事件类型（单源在上的 const 块；按值排序，与上游区不混排）。
@@ -166,6 +172,8 @@ var owned = []string{
 	KindSchemaViolation,
 	KindSessionPaused,
 	KindSessionResumed,
+	KindApprovalReworkRequested,
+	KindChainRouteDecided,
 }
 
 // Owned 返回本仓自有事件类型的副本（发布点用这些常量，勿写裸字符串）。

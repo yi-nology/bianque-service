@@ -172,3 +172,18 @@ func SessionResumed() Event {
 		"status": "running",
 	}}
 }
+
+// ApprovalReworkRequested 审批退回重跑留痕（#26）。
+func ApprovalReworkRequested(approvalID, targetNode, by, note string) Event {
+	return Event{Type: KindApprovalReworkRequested, Level: LevelWarn, Payload: map[string]any{
+		"approval_id": approvalID, "target_node": targetNode, "by": by, "note": note,
+	}}
+}
+
+// ChainRouteDecided 边级条件路由决策（#27）：三张清单均可空（非 nil）。
+func ChainRouteDecided(chain, nodeID string, ports, selected, notSelected, unresolved []string) Event {
+	return Event{Type: KindChainRouteDecided, Level: LevelInfo, Payload: map[string]any{
+		"chain": chain, "node_id": nodeID, "ports": ports,
+		"selected": selected, "not_selected": notSelected, "unresolved": unresolved,
+	}}
+}

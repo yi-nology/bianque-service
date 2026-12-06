@@ -419,6 +419,7 @@ func (e *Engine) execGraphWith(ctx context.Context, sess *model.Session, topID *
 			condHit := make([]bool, len(outEdges))
 			portAny := map[string]bool{}
 			hasEdgeCond := false
+			var edgeUnresolved []string
 			for i, ed := range outEdges {
 				if ed.when == nil {
 					continue
@@ -430,8 +431,7 @@ func (e *Engine) execGraphWith(ctx context.Context, sess *model.Session, topID *
 					portAny[ed.port] = true
 				}
 				if unresolvedField != "" {
-					e.c.Publisher().Pub(sess.SessionID, sess.CaseID, nil, EventChainNodeVarUnresolved, "warn",
-						map[string]any{"chain": ch.Slug, "node_id": nodeID, "vars": []string{unresolvedField}})
+					edgeUnresolved = append(edgeUnresolved, unresolvedField)
 				}
 			}
 			var selected, skippedEdges []string
@@ -454,9 +454,8 @@ func (e *Engine) execGraphWith(ctx context.Context, sess *model.Session, topID *
 			// route 决策遥测（#27 对标 route.decided）：只在实际有边级条件时发，
 			// 存量图零事件噪声。未选中的边在运行详情/拓扑据此显示「未选中/已跳过」。
 			if hasEdgeCond {
-				e.c.Publisher().Pub(sess.SessionID, sess.CaseID, nil, "chain_route_decided", "info",
-					map[string]any{"chain": ch.Slug, "node_id": nodeID,
-						"ports": res.ports, "selected": selected, "not_selected": skippedEdges})
+				e.c.Publisher().PubEvent(sess.SessionID, sess.CaseID, nil,
+					events.ChainRouteDecided(ch.Slug, nodeID, res.ports, selected, skippedEdges, edgeUnresolved))
 			}
 			switch res.status {
 			case "skipped":

@@ -129,13 +129,7 @@ func Register(r *server.Hertz) {
 			// （帧是逐条活动记录非总览视图），hz update 不会生成——须在此显式挂回，否则
 			// 契约门禁 TestHandWrittenRoutesRegistered 红（批421/610/644/648/681 五次 + 批681 合并期
 			// 并行会话再跑 idl-gen 第六次实弹：跑 idl-gen 即被删；批701/702 又两度复发；批B1 第七次
-			// 复发；批B4 第八次复发；批B5 验闸实弹第九次复发（闸当场抓红）；批F1 第十次；
-			// M3-A 第十一次；M3-C3 第十二次；M4-B 第十三次；M5-A 第十四次；M5-B 第十五次；
-			// M5-D 第十六次；M5-C2 第十七次；M6-B 第十八次；M5 档位分布 第十九/二十次；
-			// M4 模板市场 第二十一次；#10/#28/#26/#9/#29 连续七跑 第二十二~二十八次；LoopForge 第二波第二十九次；
-			// 节点事件区间第三十次；0.7.0 运行记录分页第三十一/三十二次（status/offset 与 q 两轮
-			// idl-gen 连删两次）——三保险持续生效：①本标准标记行 ②Makefile idl-gen 末尾契约测试闸
-			// ③DONE_CHECKLIST §2.9 步骤）。
+			// 复发；批B4 第八次复发；批B5 第九次复发（闸当场抓红）；0.8.0 知识编辑 IDL 变更第十次复发）。
 			_overview.GET("/activity", append(_getoverviewactivityMw(), bianque.GetOverviewActivity)...)
 			_v1.POST("/packs", append(_createpackMw(), bianque.CreatePack)...)
 			_v1.GET("/plugins", append(_listpluginsMw(), bianque.ListPlugins)...)
@@ -381,6 +375,7 @@ func Register(r *server.Hertz) {
 				_doc := _knowledge.Group("/doc", _docMw()...)
 				_doc.POST("/delete", append(_deleteknowledgedocMw(), bianque.DeleteKnowledgeDoc)...)
 				_doc.POST("/promote", append(_promoteknowledgedocMw(), bianque.PromoteKnowledgeDoc)...)
+				_doc.POST("/update", append(_updateknowledgedocMw(), bianque.UpdateKnowledgeDoc)...)
 				_knowledge.POST("/doc", append(_createknowledgedocMw(), bianque.CreateKnowledgeDoc)...)
 				_knowledge.GET("/docs", append(_listknowledgedocsMw(), bianque.ListKnowledgeDocs)...)
 				_knowledge.GET("/groups", append(_knowledgegroupsMw(), bianque.KnowledgeGroups)...)

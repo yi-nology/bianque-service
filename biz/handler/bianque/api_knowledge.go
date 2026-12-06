@@ -398,6 +398,57 @@ func (knowledgeHandlers) CreateKnowledgeDoc(ctx context.Context, c *app.RequestC
 	mw.SuccessResp(c, view)
 }
 
+// UpdateKnowledgeDoc 编辑已有文档（LoopForge 知识页对齐）：路径不变、正文全量替换；
+// 写盘 → milvus 定点删旧矢量 → 单文件增量重建（IndexFiles 内含词料路重建）/纯 local 全量
+// Rescan。权限沿删除面（全局档 admin；团队档 admin 或本队团队长），寻址键安全校验单源。
+func (knowledgeHandlers) UpdateKnowledgeDoc(ctx context.Context, c *app.RequestContext) {
+	if blockedShareReader(ctx, c) {
+		return
+	}
+	if !knowledgeWriteGuard(ctx, c) {
+		return
+	}
+	var req knowledge.KnowledgeDocUpdateReq
+	if !bindReq(c, &req, "请求参数非法") {
+		return
+	}
+	if strings.TrimSpace(req.Content) == "" {
+		codedRespOfStatus(c, 400, "内容为空")
+		return
+	}
+	if !kbTeamWriteAllowed(ctx, c, kbgroup.TeamSlugOf(req.Path)) {
+		codedRespOfStatus(c, 403, "无权编辑该作用域知识文档（全局档 admin 限定；团队档 admin 或本队团队长）")
+		return
+	}
+	full, err := safeKnowledgeDocPath(deps.KBDir, req.Path)
+	if err != nil {
+		failCoded(ctx, c, err)
+		return
+	}
+	if err := writeKnowledgeDocFile(full, req.Content); err != nil {
+		switch {
+		case errors.Is(err, os.ErrNotExist):
+			codedRespOfStatus(c, 404, "文档不存在: "+req.Path)
+		case errors.Is(err, errKnowledgeDocIsDir):
+			codedRespOfStatus(c, 400, "路径不是文档")
+		default:
+			failCoded(ctx, c, err)
+		}
+		return
+	}
+	// 旧矢量先删：IndexFiles 是增量收录，同路径保留旧块会重复召回。
+	if deps.KBPlane != nil && deps.KBPlane.Milvus != nil {
+		_ = deps.KBPlane.Milvus.DeleteFile(ctx, req.Path)
+	}
+	indexKnowledgeDoc(req.Path)
+	view, err := knowledgeDocContentView(deps.KBDir, req.Path, full)
+	if err != nil {
+		failCoded(ctx, c, err)
+		return
+	}
+	mw.SuccessResp(c, view)
+}
+
 func (knowledgeHandlers) DeleteKnowledgeDoc(ctx context.Context, c *app.RequestContext) {
 	if blockedShareReader(ctx, c) {
 		return
@@ -459,6 +510,22 @@ func sanitizeKnowledgeDocName(name string) string {
 		name += ".md"
 	}
 	return name
+}
+
+// errKnowledgeDocIsDir 编辑面路径指向目录（handler 映射 400；与 404 区分）。
+var errKnowledgeDocIsDir = errors.New("knowledge doc path is a directory")
+
+// writeKnowledgeDocFile 编辑写盘单源：存在性/目录检查 + 全量替换。找不到返回
+// os.ErrNotExist（handler 映射 404，防枚举语义与其它 by-ID 面一致）。
+func writeKnowledgeDocFile(full, content string) error {
+	st, err := os.Stat(full)
+	if err != nil {
+		return err
+	}
+	if st.IsDir() {
+		return errKnowledgeDocIsDir
+	}
+	return os.WriteFile(full, []byte(content), 0o644)
 }
 
 // safeKnowledgeDocPath 寻址键校验单源：slash 相对路径 → KBDir 内绝对路径；拒绝对

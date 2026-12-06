@@ -1732,3 +1732,8 @@ func _getsessionnodeeventsMw() []app.HandlerFunc {
 	// your code...
 	return nil
 }
+
+func _updateknowledgedocMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}

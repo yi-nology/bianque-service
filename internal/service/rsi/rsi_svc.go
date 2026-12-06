@@ -10,6 +10,8 @@ package rsi
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"strings"
 
 	ekiterrors "github.com/oekit/pkg/errors"
@@ -93,6 +95,28 @@ func (s *Svc) Get(ctx context.Context, v identity.Viewer, id uint64) (*model.RSI
 		return nil, forbidden()
 	}
 	return repo.GetRSITask(ctx, s.db, id)
+}
+
+// VersionState 版本核对三态（#21）：当前目标内容 vs 发布时 live_hash。
+//
+//	match   当前内容哈希 == 发布时哈希
+//	drifted 当前内容已变（有人绕过 RSI 直接改了资产）
+//	unknown 非链目标 / 未发布 / 目标已不存在（不冒充「一致」）
+//
+// 当前仅链目标可核对（模板表有稳定 spec）；expert/skill 资产无版本哈希面 ⇒ unknown。
+func (s *Svc) VersionState(ctx context.Context, row *model.RSITask) string {
+	if row == nil || row.LiveHash == "" || row.TargetKind != model.RSITargetChain {
+		return "unknown"
+	}
+	tpl, err := repo.GetChainTemplateBySlug(ctx, s.db, row.TargetRef)
+	if err != nil || tpl == nil {
+		return "unknown"
+	}
+	sum := sha256.Sum256([]byte(tpl.Spec))
+	if hex.EncodeToString(sum[:]) == row.LiveHash {
+		return "match"
+	}
+	return "drifted"
 }
 
 // Transitions 任务状态迁移历史（#8 审计时间线；admin）。

@@ -80,7 +80,9 @@ func (rsiHandlers) GetRSITask(ctx context.Context, c *app.RequestContext) {
 		failCoded(ctx, c, err)
 		return
 	}
-	mw.SuccessResp(c, rsiTaskWire(row))
+	view := rsiTaskWire(row)
+	view.VersionState = deps.RSI.VersionState(ctx, row)
+	mw.SuccessResp(c, view)
 }
 
 func (rsiHandlers) CreateRSITask(ctx context.Context, c *app.RequestContext) {

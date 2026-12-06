@@ -264,11 +264,12 @@ func (s *RequirementSvc) Get(ctx context.Context, id uint64, v identity.Viewer) 
 //
 // tenant:iso 列表=listScope 手挂 owner OR-team 过滤（OR 形状等值谓词表达不了，
 // ListSummaries 同款豁免）+ WithoutScope 底座；admin=全量。
-func (s *RequirementSvc) ListPage(ctx context.Context, v identity.Viewer, cursor string, limit int, status, team, priority string) ([]model.Requirement, string, error) {
+func (s *RequirementSvc) ListPage(ctx context.Context, v identity.Viewer, cursor string, limit int, status, team, priority, q, assignee string, unassigned bool) ([]model.Requirement, string, error) {
 	scoped, owner, slugs := s.listScope(ctx, v)
 	opts := repo.RequirementListOpts{
 		Limit: limit, Owner: owner, TeamSlugs: slugs,
 		StatusFilter: status, TeamFilter: team, PriorityFilter: priority,
+		Q: q, Assignee: assignee, Unassigned: unassigned,
 	}
 	if cursor != "" {
 		c, err := repo.DecodeRequirementCursor(cursor)

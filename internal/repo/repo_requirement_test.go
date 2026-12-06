@@ -183,3 +183,40 @@ func TestRequirementSessionLink(t *testing.T) {
 		t.Fatalf("after unlink count want 0, got %d", n)
 	}
 }
+
+// TestRequirementListSearchAndAssignee 列表服务端筛选：q 标题模糊（大小写不敏感）、
+// assignee 精确、unassigned 只看 owner=”（LoopForge 需求列表搜索/责任人筛选对齐）。
+func TestRequirementListSearchAndAssignee(t *testing.T) {
+	db, ctx := repoFixture(t)
+	r1 := seedReq(t, db, "alice", model.ReqStatusOpen, "")
+	r2 := seedReq(t, db, "bob", model.ReqStatusOpen, "")
+	if err := db.Model(&model.Requirement{}).Where("id = ?", r1.ID).
+		Updates(map[string]any{"title": "磁盘扩容 Disk", "owner": "alice"}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Model(&model.Requirement{}).Where("id = ?", r2.ID).
+		Updates(map[string]any{"title": "网络排查", "owner": ""}).Error; err != nil {
+		t.Fatal(err)
+	}
+	page := func(opts RequirementListOpts) []model.Requirement {
+		t.Helper()
+		opts.Limit = 20
+		items, _, err := ListRequirementsPage(ctx, db, opts)
+		if err != nil {
+			t.Fatalf("list: %v", err)
+		}
+		return items
+	}
+	if got := page(RequirementListOpts{Q: "disk"}); len(got) != 1 || got[0].ID != r1.ID {
+		t.Fatalf("q=disk want r1, got %+v", got)
+	}
+	if got := page(RequirementListOpts{Q: "磁盘"}); len(got) != 1 || got[0].ID != r1.ID {
+		t.Fatalf("q=磁盘 want r1, got %+v", got)
+	}
+	if got := page(RequirementListOpts{Assignee: "alice"}); len(got) != 1 || got[0].ID != r1.ID {
+		t.Fatalf("assignee=alice want r1, got %+v", got)
+	}
+	if got := page(RequirementListOpts{Unassigned: true}); len(got) != 1 || got[0].ID != r2.ID {
+		t.Fatalf("unassigned want r2, got %+v", got)
+	}
+}

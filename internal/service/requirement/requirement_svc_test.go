@@ -245,7 +245,7 @@ func TestCreateWithOwnedTeam(t *testing.T) {
 	if err != nil {
 		t.Fatalf("member create: %v", err)
 	}
-	items, _, err := svc.ListPage(actx, alice, "", 20, "", "", "")
+	items, _, err := svc.ListPage(actx, alice, "", 20, "", "", "", "", "", false)
 	if err != nil {
 		t.Fatalf("list: %v", err)
 	}

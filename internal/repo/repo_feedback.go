@@ -14,6 +14,9 @@ import (
 // ErrFeedbackNotFound 反馈不存在（handler 映射 404）。
 var ErrFeedbackNotFound = errors.New("feedback not found")
 
+// ErrFeedbackStatusInvalid 治理态不在闭集（handler 映射 400；不能落 500）。
+var ErrFeedbackStatusInvalid = errors.New("feedback status invalid")
+
 // feedbackStatuses 治理态闭集（与 IDL/前端同源；空=open 兼容存量行）。
 var feedbackStatuses = map[string]bool{"open": true, "resolved": true, "dismissed": true}
 
@@ -36,7 +39,7 @@ func ListFeedback(ctx context.Context, db *gorm.DB, limit int, status string) ([
 		q = q.Where("status = ? OR status = ''", "open")
 	default:
 		if !feedbackStatuses[status] {
-			return nil, fmt.Errorf("feedback status 非法: %q", status)
+			return nil, fmt.Errorf("%w: %q", ErrFeedbackStatusInvalid, status)
 		}
 		q = q.Where("status = ?", status)
 	}
@@ -48,7 +51,7 @@ func ListFeedback(ctx context.Context, db *gorm.DB, limit int, status string) ([
 // TriageFeedback 治理更新（status/assignee/note 全量替换；空串=清空）。
 func TriageFeedback(ctx context.Context, db *gorm.DB, id uint64, status, assignee, note string) (*model.Feedback, error) {
 	if !feedbackStatuses[status] {
-		return nil, fmt.Errorf("feedback status 非法: %q", status)
+		return nil, fmt.Errorf("%w: %q", ErrFeedbackStatusInvalid, status)
 	}
 	res := db.WithContext(ctx).Model(&model.Feedback{}).Where("id = ?", id).Updates(map[string]any{
 		"status": status, "assignee": assignee, "triage_note": note, "updated_at": time.Now(),

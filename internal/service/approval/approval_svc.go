@@ -48,6 +48,7 @@ import (
 // 已把该窗口压到近零。
 type ApprovalSvc struct {
 	db       *gorm.DB
+	store    *repo.Store // 域组合根（审批域迁移面；nil 时按 db 临时组装）
 	bus      *eventbus.Bus
 	secret   []byte           // 审批密钥（状态机内核与执行凭据共用同一 conf approval.secret）
 	notifier *common.Notifier // IM 推送（WP-N1；可 nil=不推送）
@@ -228,9 +229,9 @@ func NewApprovalSvcWithClock(db *gorm.DB, bus *eventbus.Bus, timeout time.Durati
 	if clock == nil {
 		clock = timex.SystemClock{}
 	}
-	s := &ApprovalSvc{db: db, bus: bus, secret: []byte(secret), timeout: timeout, clock: clock}
+	s := &ApprovalSvc{db: db, store: repo.NewStore(db), bus: bus, secret: []byte(secret), timeout: timeout, clock: clock}
 	svc, err := gapproval.New(gapproval.Config{
-		Store:     approvalStore{db: db},
+		Store:     approvalStore{db: db, store: s.store},
 		Publisher: approvalPublisher{s: s},
 		Secret:    secret,
 		Timeout:   timeout,
@@ -241,6 +242,14 @@ func NewApprovalSvcWithClock(db *gorm.DB, bus *eventbus.Bus, timeout time.Durati
 	}
 	s.svc = svc
 	return s
+}
+
+// repos 取域组合根：直构测试未装配时按 db 临时组装（与 SessionSvc.repos 同款）。
+func (s *ApprovalSvc) repos() *repo.Store {
+	if s.store != nil {
+		return s.store
+	}
+	return repo.NewStore(s.db)
 }
 
 // WithNotifier 挂 IM 推送（WP-N1）。
@@ -301,7 +310,7 @@ func (s *ApprovalSvc) Submit(ctx context.Context, sess *model.Session, step *mod
 	}
 	// N-1：卡片推送（fire-and-forget）。上游只返回 id，卡片要整行（方案摘要/风险/链接），
 	// 故重读一次（主键读，成本可忽略）。
-	if a, gerr := repo.GetApproval(ctx, s.db, id); gerr == nil {
+	if a, gerr := s.repos().Approvals.Get(ctx, id); gerr == nil {
 		s.notifier.ApprovalRequested(a)
 		s.scheduleExpiry(a)
 	}
@@ -324,7 +333,7 @@ func (s *ApprovalSvc) AskUserSubmit(ctx context.Context, sess *model.Session, st
 	if err != nil {
 		return "", translateApprovalErr(err)
 	}
-	if a, gerr := repo.GetApproval(ctx, s.db, id); gerr == nil {
+	if a, gerr := s.repos().Approvals.Get(ctx, id); gerr == nil {
 		s.notifier.ApprovalRequested(a) // 提问卡推送（批次二百五十六，Notifier 分族 ask_user 形态；url 空=空操作）
 		s.scheduleExpiry(a)
 	}
@@ -353,7 +362,7 @@ func ExpiredFor(a *model.Approval, decision string) bool {
 func (s *ApprovalSvc) Decide(ctx context.Context, approvalID, decision, by, note, confirmPhrase string, approvedSteps []int, execute ...bool) (bool, error) {
 	wantExec := len(execute) > 0 && execute[0]
 	if wantExec {
-		a, err := repo.GetApproval(ctx, s.db, approvalID)
+		a, err := s.repos().Approvals.Get(ctx, approvalID)
 		if err != nil {
 			return false, err
 		}
@@ -378,7 +387,7 @@ func (s *ApprovalSvc) Decide(ctx context.Context, approvalID, decision, by, note
 	// 决策失败（他方已决/过期）不落帧。帧先于引擎唤醒返回落定为主路径，引擎侧
 	// 读取另有有界重试兜窄窗竞态（plan.planExecuteRequested）。
 	if ok && wantExec && decision == "approved" {
-		if a, gerr := repo.GetApproval(ctx, s.db, approvalID); gerr == nil && a.Status == model.ApprovalApproved {
+		if a, gerr := s.repos().Approvals.Get(ctx, approvalID); gerr == nil && a.Status == model.ApprovalApproved {
 			s.emit(a, a.StepID, events.KindApprovalExecuteRequested, "info",
 				map[string]any{"approval_id": approvalID, "by": by})
 		}
@@ -451,7 +460,7 @@ func (s *ApprovalSvc) Delegate(ctx context.Context, approvalID, from, to, note s
 	if to == from {
 		return nil, errcode.New(errcode.ReqInvalid, 400, "不可将审批权委派给自己")
 	}
-	a, err := repo.GetApproval(ctx, s.db, approvalID)
+	a, err := s.repos().Approvals.Get(ctx, approvalID)
 	if err != nil {
 		return nil, err
 	}
@@ -474,7 +483,7 @@ func (s *ApprovalSvc) Delegate(ctx context.Context, approvalID, from, to, note s
 // delegate_to（零 DDL 的事件投影；未委派/读不到返回空串——委派事件落库本就是
 // 「落库失败静默降级」语义，投影读取同口径，不给审批主链加错误分支）。
 func (s *ApprovalSvc) DelegatedTo(ctx context.Context, approvalID string) string {
-	a, err := repo.GetApproval(ctx, s.db, approvalID)
+	a, err := s.repos().Approvals.Get(ctx, approvalID)
 	if err != nil {
 		return ""
 	}
@@ -660,7 +669,7 @@ func (s *ApprovalSvc) SweepUnnotifiedRequests(ctx context.Context, now time.Time
 
 // Get 读取审批单（API 详情）。
 func (s *ApprovalSvc) Get(ctx context.Context, approvalID string) (*model.Approval, error) {
-	return repo.GetApproval(ctx, s.db, approvalID)
+	return s.repos().Approvals.Get(ctx, approvalID)
 }
 
 // List 审批单列表（审批中心页，新→旧）：status 空=全部；返回过滤后的总数供分页。
@@ -672,11 +681,11 @@ func (s *ApprovalSvc) List(ctx context.Context, status, creator string, limit, o
 	if creator != "" {
 		ctx = tenant.NewContext(ctx, creator)
 	}
-	rows, err := repo.ListApprovals(ctx, s.db, status, creator, limit, offset)
+	rows, err := s.repos().Approvals.List(ctx, status, creator, limit, offset)
 	if err != nil {
 		return nil, 0, err
 	}
-	total, err := repo.CountApprovals(ctx, s.db, status, creator)
+	total, err := s.repos().Approvals.Count(ctx, status, creator)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -741,14 +750,17 @@ func translateApprovalErr(err error) error {
 
 // ── 存储适配（bq_approval 的 CAS 迁移）──
 
-type approvalStore struct{ db *gorm.DB }
+type approvalStore struct {
+	db    *gorm.DB
+	store *repo.Store
+}
 
 func (st approvalStore) Create(ctx context.Context, r *gapproval.Request) error {
-	return repo.CreateApproval(ctx, st.db, toModelApproval(r))
+	return st.store.Approvals.Create(ctx, toModelApproval(r))
 }
 
 func (st approvalStore) Get(ctx context.Context, approvalID string) (*gapproval.Request, error) {
-	row, err := repo.GetApproval(ctx, st.db, approvalID) // 未命中=repo 的 404 业务错误（信封原样上抛）
+	row, err := st.store.Approvals.Get(ctx, approvalID) // 未命中=repo 的 404 业务错误（信封原样上抛）
 	if err != nil {
 		return nil, err
 	}
@@ -757,7 +769,7 @@ func (st approvalStore) Get(ctx context.Context, approvalID string) (*gapproval.
 
 func (st approvalStore) Decide(ctx context.Context, approvalID string, decision gapproval.Status, by, note, tokenHash string, _ time.Time) (bool, error) {
 	// now 参数不用：repo 用数据库侧 time.Now()（同一进程，时钟无差）。
-	return repo.DecideApproval(ctx, st.db, approvalID, string(decision), by, note, tokenHash)
+	return st.store.Approvals.Decide(ctx, approvalID, string(decision), by, note, tokenHash)
 }
 
 func (st approvalStore) MarkL4First(ctx context.Context, approvalID string, at time.Time) (bool, error) {
@@ -768,23 +780,23 @@ func (st approvalStore) MarkL4First(ctx context.Context, approvalID string, at t
 }
 
 func (st approvalStore) Expire(ctx context.Context, approvalID string) (bool, error) {
-	return repo.ExpireApproval(ctx, st.db, approvalID)
+	return st.store.Approvals.Expire(ctx, approvalID)
 }
 
 func (st approvalStore) ExpireDue(ctx context.Context, now time.Time) ([]string, error) {
-	return repo.ExpireDueApprovals(ctx, st.db, now)
+	return st.store.Approvals.ExpireDue(ctx, now)
 }
 
 func (st approvalStore) Cancel(ctx context.Context, approvalID, by, note string, _ time.Time) (bool, error) {
-	return repo.CancelPendingApproval(ctx, st.db, approvalID, by, note)
+	return st.store.Approvals.CancelPending(ctx, approvalID, by, note)
 }
 
 func (st approvalStore) ConsumeToken(ctx context.Context, approvalID, tokenHash string) (bool, error) {
-	return repo.ConsumeToken(ctx, st.db, approvalID, tokenHash)
+	return st.store.Approvals.ConsumeToken(ctx, approvalID, tokenHash)
 }
 
 func (st approvalStore) ExistsPlanHash(ctx context.Context, caseID, planHash string) (bool, error) {
-	return repo.ExistsPlanHash(ctx, st.db, caseID, planHash)
+	return st.store.Approvals.ExistsPlanHash(ctx, caseID, planHash)
 }
 
 func toModelApproval(r *gapproval.Request) *model.Approval {
@@ -822,7 +834,7 @@ type approvalPublisher struct{ s *ApprovalSvc }
 
 func (p approvalPublisher) Publish(ev gapproval.Event) {
 	s := p.s
-	a, err := repo.GetApproval(context.Background(), s.db, ev.ApprovalID)
+	a, err := s.repos().Approvals.Get(context.Background(), ev.ApprovalID)
 	if err != nil {
 		return
 	}

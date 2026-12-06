@@ -535,7 +535,7 @@ func (s *SessionSvc) Cancel(ctx context.Context, sessionID, operator string) (*m
 	case model.SessionWaitingApproval:
 		// 审批单置 cancelled（pending→cancelled 条件更新，超时/决策竞态安全；单已被批准
 		// 时 CancelPending 零行，走下方会话条件迁移的冲突路径）。
-		a, aerr := repo.LatestApprovalForSession(ctx, s.db, sessionID)
+		a, aerr := s.repos().Approvals.LatestForSession(ctx, sessionID)
 		if aerr != nil {
 			return nil, false, aerr
 		}
@@ -792,7 +792,7 @@ func (s *SessionSvc) Snapshot(ctx context.Context, sessionID string) (*SnapshotB
 	if err != nil {
 		return nil, err
 	}
-	approvals, err := repo.ListApprovalsBySession(ctx, s.db, sessionID)
+	approvals, err := s.repos().Approvals.ListBySession(ctx, sessionID)
 	if err != nil {
 		return nil, err
 	}

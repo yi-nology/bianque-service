@@ -47,7 +47,7 @@ func (s *ApprovalSvc) MintExecToken(ctx context.Context, approvalID, host string
 	if len(cmds) == 0 || strings.TrimSpace(host) == "" {
 		return "", errors.New("执行凭据签发需要非空 host 与命令集")
 	}
-	a, err := repo.GetApproval(ctx, s.db, approvalID)
+	a, err := s.repos().Approvals.Get(ctx, approvalID)
 	if err != nil {
 		return "", err
 	}

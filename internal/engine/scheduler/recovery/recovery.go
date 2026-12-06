@@ -134,7 +134,7 @@ func (r *Recovery) RecoverApproved(ctx context.Context) error {
 	now := time.Now()
 	for i := range sessions {
 		sess := &sessions[i]
-		a, err := repo.LatestApprovalForSession(ctx, db, sess.SessionID)
+		a, err := repo.NewStore(db).Approvals.LatestForSession(ctx, sess.SessionID)
 		if err != nil || a == nil {
 			continue
 		}

@@ -116,6 +116,7 @@ const trendCap = 5000
 // OverviewSvc 总览聚合服务（纯读；各面服务只取计数，不拖明细大字段）。
 type OverviewSvc struct {
 	db          *gorm.DB
+	store       *repo.Store
 	experts     *expert.ExpertSvc
 	inventory   *inventory.InventorySvc
 	credentials *credential.CredentialSvc
@@ -127,7 +128,7 @@ type OverviewSvc struct {
 // NewOverviewSvc 构造；llm 为装配期已知的 LLM 链路形态（main 由 ModelRouter 传入）。
 func NewOverviewSvc(db *gorm.DB, experts *expert.ExpertSvc, inventory *inventory.InventorySvc,
 	credentials *credential.CredentialSvc, automations *automation.AutomationSvc, llm OverviewLLM) *OverviewSvc {
-	return &OverviewSvc{db: db, experts: experts, inventory: inventory,
+	return &OverviewSvc{db: db, store: repo.NewStore(db), experts: experts, inventory: inventory,
 		credentials: credentials, automations: automations, llm: llm}
 }
 
@@ -231,7 +232,7 @@ func (s *OverviewSvc) Aggregate(ctx context.Context, creator string, days int) (
 	}
 
 	// ── 待审批 ──
-	pending, err := repo.CountApprovals(ctx, s.db, model.ApprovalPending, creator)
+	pending, err := s.store.Approvals.Count(ctx, model.ApprovalPending, creator)
 	if err != nil {
 		return nil, err
 	}

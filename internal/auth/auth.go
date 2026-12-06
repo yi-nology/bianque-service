@@ -35,6 +35,20 @@ const RoleContextKey = "bianque.role"
 // （service 层 canView 消费）；无 claim 或非分享 token 不注入，读侧空串即非分享主体。
 const ShareSessionContextKey = "bianque.share_session"
 
+// AuthMethodContextKey 中间件注入认证方式（"jwt" / "access_token"）。
+// 访问密钥管理端点据此拒绝「用密钥再签发密钥」（限制失窃密钥的持久化能力）。
+const AuthMethodContextKey = "bianque.auth_method"
+
+// AuthMethodJWT / AuthMethodAccessToken 认证方式词表。
+const (
+	AuthMethodJWT         = "jwt"
+	AuthMethodAccessToken = "access_token"
+)
+
+// AccessTokenPrefix 个人访问密钥明文前缀（0.14.0）。鉴权中间件据此把外部密钥
+// 与 JWT 分流；token 服务同用该常量（单一词表）。
+const AccessTokenPrefix = "bqpat_"
+
 // 角色词表（role claim 值域；身份面单源）。RoleViewer（只读档，批次二百六十七）
 // 定义在 rbac.go——权限矩阵同文件。
 const (
@@ -115,6 +129,9 @@ type Authenticator struct {
 	// anonScope 无 token 匿名身份解析（SetAnonScope 注入；签名纯字符串，装配处
 	// 可直传 service.AnonIdentity——hertz 类型留在本包）。nil=裸 ctx（default 桶）。
 	anonScope func(clientID, ip string) string
+	// accessResolver 个人访问密钥解析（0.14.0；SetAccessTokenResolver 注入）：
+	// 明文 → 持有人 + 当前角色。nil=未装配（带 bqpat_ 前缀一律按无效处理）。
+	accessResolver func(ctx context.Context, token string) (username, role string, ok bool)
 }
 
 // New 构造并初始化 ekit 全局 JWT 状态（签发与中间件校验共用同一 secret）。
@@ -222,7 +239,15 @@ func (a *Authenticator) Middleware() app.HandlerFunc {
 			// 不强制登录模式：有 Bearer 就解析（成功注入身份供隔离面用），失败按匿名放行。
 			scoped := false
 			if token, ok := strings.CutPrefix(string(c.GetHeader("Authorization")), "Bearer "); ok && token != "" {
-				if claims, err := jwtmw.JWTParse(token); err == nil && claims["exp"] != nil {
+				if strings.HasPrefix(token, AccessTokenPrefix) {
+					if user, role := a.resolveAccess(ctx, token); user != "" {
+						c.Set(OperatorContextKey, user)
+						c.Set(RoleContextKey, role)
+						c.Set(AuthMethodContextKey, AuthMethodAccessToken)
+						ctx = a.tenantCtx(ctx, c, user, role)
+						scoped = true
+					}
+				} else if claims, err := jwtmw.JWTParse(token); err == nil && claims["exp"] != nil {
 					if sub, _ := claims["sub"].(string); sub != "" {
 						nctx, ok := a.admit(ctx, c, claims, sub)
 						if !ok {
@@ -267,6 +292,24 @@ func (a *Authenticator) Middleware() app.HandlerFunc {
 		token, ok := strings.CutPrefix(authHeader, "Bearer ")
 		if !ok || token == "" {
 			unauthorized(c, "缺少 Bearer token")
+			return
+		}
+		// 个人访问密钥（0.14.0）：bqpat_ 前缀不走 JWT 解析；解析器返回**当前**角色，
+		// 过期/撤销/停用/改密后一律 401。强制改密闸与 JWT 同款。
+		if strings.HasPrefix(token, AccessTokenPrefix) {
+			user, role := a.resolveAccess(ctx, token)
+			if user == "" {
+				unauthorized(c, "访问密钥无效或已过期")
+				return
+			}
+			if a.mustChangeBlocked(user, p) {
+				mw.ErrorResp(c, 403, "必须先修改初始密码")
+				return
+			}
+			c.Set(OperatorContextKey, user)
+			c.Set(RoleContextKey, role)
+			c.Set(AuthMethodContextKey, AuthMethodAccessToken)
+			c.Next(a.tenantCtx(ctx, c, user, role))
 			return
 		}
 		claims, err := jwtmw.JWTParse(token)
@@ -320,8 +363,21 @@ func (a *Authenticator) admit(ctx context.Context, c *app.RequestContext, claims
 	}
 	c.Set(OperatorContextKey, sub)
 	c.Set(RoleContextKey, role)
+	c.Set(AuthMethodContextKey, AuthMethodJWT)
 	setShareSession(c, claims)
 	return a.tenantCtx(ctx, c, sub, role), true
+}
+
+// resolveAccess 访问密钥解析（nil 解析器/无效/停用档一律空串）。
+func (a *Authenticator) resolveAccess(ctx context.Context, token string) (string, string) {
+	if a.accessResolver == nil {
+		return "", ""
+	}
+	user, role, ok := a.accessResolver(ctx, token)
+	if !ok || user == "" || role == "" || role == RoleDisabled {
+		return "", ""
+	}
+	return user, role
 }
 
 // tenantCtx 按请求身份产出 tenant 谓词的 ctx（批733；gormx/tenant 回调读它）：
@@ -399,6 +455,14 @@ func (a *Authenticator) SetTokenRevokedChecker(fn func(username, claimRole strin
 // 判定面在服务层（账号行有 must_change_password 标志）；nil=不检查。
 func (a *Authenticator) SetMustChangeChecker(fn func(username string) bool) {
 	a.mustChangePwd = fn
+}
+
+// SetAccessTokenResolver 注入个人访问密钥解析（0.14.0）。
+//
+// 约定：明文 → 持有人 + **当前**角色；无效（不存在/撤销/过期/停用/代次失配）
+// 返回 ok=false。实现方负责 fail-closed（DB 故障=无效）。
+func (a *Authenticator) SetAccessTokenResolver(fn func(ctx context.Context, token string) (username, role string, ok bool)) {
+	a.accessResolver = fn
 }
 
 // mustChangeAllowedPaths 强制改密期间**允许**的路径（改密自身 + 查自己身份）。

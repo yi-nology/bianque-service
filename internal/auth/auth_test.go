@@ -430,3 +430,39 @@ func TestTenantCtxRules(t *testing.T) {
 		t.Fatalf("全无应落 default 桶: %q", tenant.FromContext(got))
 	}
 }
+
+// TestAccessTokenMiddleware 个人访问密钥分流（0.14.0）：bqpat_ 不走 JWT 解析，
+// 解析器返回值即注入身份；无效/停用档一律 401，且认证方式标记为 access_token。
+func TestAccessTokenMiddleware(t *testing.T) {
+	a := newAuth(t)
+	a.SetAccessTokenResolver(func(_ context.Context, token string) (string, string, bool) {
+		switch token {
+		case "bqpat_valid":
+			return "alice", "user", true
+		case "bqpat_disabled":
+			return "bob", RoleDisabled, true
+		}
+		return "", "", false
+	})
+	h := a.Middleware()
+	do := func(tok string) (int, any, any, any) {
+		c := &app.RequestContext{}
+		c.Request.Header.Set("Authorization", "Bearer "+tok)
+		c.Request.URI().SetPath("/api/sessions")
+		h(context.Background(), c)
+		op, _ := c.Get(OperatorContextKey)
+		role, _ := c.Get(RoleContextKey)
+		method, _ := c.Get(AuthMethodContextKey)
+		return c.Response.StatusCode(), op, role, method
+	}
+	code, op, role, method := do("bqpat_valid")
+	if code != 200 || op != "alice" || role != "user" || method != AuthMethodAccessToken {
+		t.Fatalf("有效密钥应注入 alice/user/access_token: %d %v %v %v", code, op, role, method)
+	}
+	if code, op, _, _ := do("bqpat_unknown"); code != 401 || op != nil {
+		t.Fatalf("无效密钥应 401: %d %v", code, op)
+	}
+	if code, op, _, _ := do("bqpat_disabled"); code != 401 || op != nil {
+		t.Fatalf("停用账号密钥应 401: %d %v", code, op)
+	}
+}

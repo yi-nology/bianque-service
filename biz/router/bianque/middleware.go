@@ -1757,3 +1757,28 @@ func _automationexecoverviewMw() []app.HandlerFunc {
 	// your code...
 	return nil
 }
+
+func _accessMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _tokensMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _listaccesstokensMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _revokeaccesstokenMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _createaccesstokenMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}

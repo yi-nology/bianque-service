@@ -2051,6 +2051,10 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 	// 初始口令治理（批次四百四十三）：账号仍持**众所周知默认口令**时，除改密面外一律
 	// 403——此前只是前端提示（登录响应的 default_password 标记），API 侧不强制。
 	authn.SetMustChangeChecker(users.MustChangePassword)
+	// 个人访问密钥（0.14.0）：`Authorization: Bearer bqpat_…` 走独立解析器（不解析成
+	// JWT）；权限按当前 DB 角色，改密/停用随 token_epoch 一并作废。
+	accessSvc := service.NewAccessTokenSvc(db, users)
+	authn.SetAccessTokenResolver(accessSvc.Resolve)
 
 	evalsSvc := service.NewEvalSvc(db, sessions)
 	teamsSvc := service.NewTeamSvc(db)
@@ -2290,6 +2294,7 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 		Runners:      runnerSvc,
 		Sandbox:      sandboxSvc,
 		RSI:          rsiSvc,
+		AccessTokens: accessSvc,
 		Workspace:    workspaceSvc,
 		Teams:        teamsSvc, Evals: evalsSvc, TicketSources: ticketSrcSvc, AlertRoutes: alertRouteSvc,
 		OAuth: oauthMgr, Oidc: oidcClient,

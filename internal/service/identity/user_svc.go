@@ -827,6 +827,19 @@ func (s *UserSvc) ResolveRole(username, claimRole string) string {
 	return role
 }
 
+// TokenEpoch 返回账号当前令牌代次（个人访问密钥签发时钉住；改密/停用递增代次
+// ⇒ 存量密钥随同一判据作废）。查无此人/DB 故障返回错误（签发侧 fail-closed，
+// 不能用一个猜的代次签出永不作废的密钥）。
+func (s *UserSvc) TokenEpoch(username string) (int64, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	u, err := repo.GetUserByUsername(ctx, s.db, username)
+	if err != nil {
+		return 0, err
+	}
+	return u.TokenEpoch, nil
+}
+
 // MustChangePassword 强制改密判定（批次四百四十三：初始口令治理；鉴权侧注入点）。
 //
 // 语义：账号行仍带 must_change_password 标志 ⇒ 除改密面外的 API 一律 403

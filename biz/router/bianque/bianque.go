@@ -130,13 +130,11 @@ func Register(r *server.Hertz) {
 			_overview := _v1.Group("/overview", _overviewMw()...)
 			_overview.GET("/efficiency", append(_getefficiencyreportMw(), bianque.GetEfficiencyReport)...)
 			_overview.GET("/usage-report", append(_getusagereportMw(), bianque.GetUsageReport)...)
+			// 手写路由（IDL 未声明；事件流按会话逐条 SSE，非总览视图）。hz update 只认
+			// IDL 声明 ⇒ 每次 idl-gen 都会删掉本行；契约门禁 TestHandWrittenRoutesRegistered
+			// 会当场抓红。已复发 14 次（批421/610/644/648/681/701/702/B1/B4/B5/批701-705/
+			// 0.11/0.12/0.13/0.14），救援时按标记 grep 直达现场。
 			// DO NOT DELETE: HANDWRITTEN_ROUTE get /api/v1/overview/activity
-			// GetOverviewActivity 手写 SSE 路由（批次四百二十一登记例外）：刻意不在 IDL 声明
-			// （帧是逐条活动记录非总览视图），hz update 不会生成——须在此显式挂回，否则
-			// 契约门禁 TestHandWrittenRoutesRegistered 红（批421/610/644/648/681 五次 + 批681 合并期
-			// 并行会话再跑 idl-gen 第六次实弹：跑 idl-gen 即被删；批701/702 又两度复发；批B1 第七次
-			// 复发；批B4 第八次复发；批B5 第九次复发（闸当场抓红）；反馈 triage/执行概览/稍后处理
-			// IDL 变更第十至十三次复发）。
 			_overview.GET("/activity", append(_getoverviewactivityMw(), bianque.GetOverviewActivity)...)
 			_v1.POST("/packs", append(_createpackMw(), bianque.CreatePack)...)
 			_v1.GET("/plugins", append(_listpluginsMw(), bianque.ListPlugins)...)
@@ -286,6 +284,13 @@ func Register(r *server.Hertz) {
 				_name0.POST("/update", append(_updatewebhooksourceMw(), bianque.UpdateWebhookSource)...)
 			}
 			_v1.POST("/webhook-sources", append(_createwebhooksourceMw(), bianque.CreateWebhookSource)...)
+			{
+				_access := _v1.Group("/access", _accessMw()...)
+				_access.GET("/tokens", append(_listaccesstokensMw(), bianque.ListAccessTokens)...)
+				_tokens := _access.Group("/tokens", _tokensMw()...)
+				_tokens.DELETE("/:id", append(_revokeaccesstokenMw(), bianque.RevokeAccessToken)...)
+				_access.POST("/tokens", append(_createaccesstokenMw(), bianque.CreateAccessToken)...)
+			}
 			{
 				_alerts := _v1.Group("/alerts", _alertsMw()...)
 				_alerts.POST("/webhook", append(_alertwebhookMw(), bianque.AlertWebhook)...)

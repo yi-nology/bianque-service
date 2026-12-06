@@ -30,6 +30,7 @@ package service
 
 import (
 	"git.enjoye.top/enjoydream/bianque/internal/sandbox"
+	"git.enjoye.top/enjoydream/bianque/internal/service/access"
 	"git.enjoye.top/enjoydream/bianque/internal/service/alert"
 	"git.enjoye.top/enjoydream/bianque/internal/service/approval"
 	"git.enjoye.top/enjoydream/bianque/internal/service/asset"
@@ -61,6 +62,16 @@ import (
 )
 
 // ── 类型别名（编译期同一类型）──
+// AccessTokenSvc 个人访问密钥（0.14.0）：自助签发/列表/撤销 + Bearer 解析。
+type AccessTokenSvc = access.Svc
+
+const (
+	// AccessTokenDefaultExpiresInDays 密钥缺省有效期（天）。
+	AccessTokenDefaultExpiresInDays = access.DefaultExpiresInDays
+	// AccessTokenMaxExpiresInDays 密钥最长有效期（天）。
+	AccessTokenMaxExpiresInDays = access.MaxExpiresInDays
+)
+
 type AlertInput = alert.AlertInput
 type AlertLogger = alert.AlertLogger
 type AlertRouteInput = alert.AlertRouteInput
@@ -293,6 +304,7 @@ var NewRunnerSvc = runner.NewRunnerSvc
 var NewRSISvc = rsi.NewSvc
 
 var NewSessionAPIWithRequirements = im.NewSessionAPIWithRequirements
+var NewAccessTokenSvc = access.NewSvc
 var NewArtifactSvc = content.NewArtifactSvc
 var NewAssetScopeSvc = assetscope.New
 var NewAssetSvc = asset.NewAssetSvc

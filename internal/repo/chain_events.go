@@ -10,6 +10,7 @@ package repo
 import (
 	"context"
 	"encoding/json"
+	stderrors "errors"
 
 	"gorm.io/gorm"
 
@@ -51,6 +52,25 @@ func LatestChainNodeStates(ctx context.Context, db *gorm.DB, sessionID string) (
 		}
 	}
 	return states, chain, nil
+}
+
+// FirstUserInput 会话**首条** user_input 原文（历史运行回放用：复现最初诉求，
+// 不是最后一轮追问）。无记录返回空串。
+func FirstUserInput(ctx context.Context, db *gorm.DB, sessionID string) (string, error) {
+	var ev model.Event
+	err := db.WithContext(ctx).Where("session_id = ? AND type = ?", sessionID, eventbus.EventUserInput).
+		Order("id ASC").First(&ev).Error
+	if stderrors.Is(err, gorm.ErrRecordNotFound) {
+		return "", nil
+	}
+	if err != nil {
+		return "", errors.Wrap(err, "读取首条用户输入失败", "session", sessionID)
+	}
+	var p struct {
+		Text string `json:"text"`
+	}
+	_ = json.Unmarshal(ev.Payload, &p)
+	return p.Text, nil
 }
 
 // LatestUserInput 会话最近一次 user_input 原文（重跑以同输入触发，续跑锚点的

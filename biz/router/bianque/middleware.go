@@ -1792,3 +1792,8 @@ func _exportefficiencysvgMw() []app.HandlerFunc {
 	// your code...
 	return nil
 }
+
+func _replaysessionMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}

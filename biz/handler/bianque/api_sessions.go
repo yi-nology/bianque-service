@@ -1046,3 +1046,22 @@ func (sessionsHandlers) RerunSessionNode(ctx context.Context, c *app.RequestCont
 	}
 	mw.SuccessResp(c, out)
 }
+
+// ReplaySession 历史运行回放（#19）：当前配置重跑源会话首条输入，新会话独立执行。
+func (sessionsHandlers) ReplaySession(ctx context.Context, c *app.RequestContext) {
+	var req session.ReplaySessionReq
+	if !bindReq(c, &req, "请求参数非法") {
+		return
+	}
+	if !manageGuard(ctx, c, req.SessionID) {
+		return
+	}
+	got, err := deps.Sessions.Replay(ctx, viewerOf(c), req.SessionID, optVal(req.Input))
+	if err != nil {
+		failCoded(ctx, c, err)
+		return
+	}
+	mw.SuccessResp(c, &session.ReplaySessionView{
+		SessionID: got.SessionID, CaseID: got.CaseID, SourceSessionID: req.SessionID,
+	})
+}

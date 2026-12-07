@@ -243,6 +243,8 @@ service BianqueAPI {
     // 分享可见；产物不存在 404 而非空壳）。
     session.SessionNodesView ListSessionNodes(1: session.GetSessionEventsReq req) (api.get="/api/v1/sessions/:session_id/nodes")
     session.SessionNodeView GetSessionNode(1: session.SessionNodeReq req) (api.get="/api/v1/sessions/:session_id/nodes/:node_id")
+    // 历史运行回放（#19）：当前配置重跑首条输入，新会话独立运行。
+    session.ReplaySessionView ReplaySession(1: session.ReplaySessionReq req) (api.post="/api/v1/sessions/:session_id/replay")
     // 节点执行窗口事件（LoopForge 节点日志面）：id ∈ [event_id_start,event_id_end]，
     // after= 前向分页；无区间（历史产物）404，前端回落近似窗口。
     common.EmptyResp GetSessionNodeEvents(1: session.SessionNodeReq req) (api.get="/api/v1/sessions/:session_id/nodes/:node_id/events")

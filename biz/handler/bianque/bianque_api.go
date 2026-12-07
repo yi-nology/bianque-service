@@ -1790,3 +1790,9 @@ func ListRSITransitions(ctx context.Context, c *app.RequestContext) {
 func ExportEfficiencySVG(ctx context.Context, c *app.RequestContext) {
 	overviewHandlers{}.ExportEfficiencySVG(ctx, c)
 }
+
+// ReplaySession .
+// @router /api/v1/sessions/:session_id/replay [POST]
+func ReplaySession(ctx context.Context, c *app.RequestContext) {
+	sessionsHandlers{}.ReplaySession(ctx, c)
+}

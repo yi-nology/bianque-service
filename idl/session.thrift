@@ -591,3 +591,15 @@ struct SessionNodeReq {
     2: string node_id    (api.path="node_id")
 }
 
+
+// 历史运行回放（#19）：以当前配置重跑源会话首条输入，产出成对样本。
+struct ReplaySessionReq {
+    1: string session_id (api.path="session_id")
+    2: optional string input (api.json="input")   // 空=源会话首条 user_input
+}
+
+struct ReplaySessionView {
+    1: string session_id        (api.json="session_id")
+    2: string case_id           (api.json="case_id")
+    3: string source_session_id (api.json="source_session_id")
+}

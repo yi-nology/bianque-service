@@ -20345,6 +20345,8 @@ type SessionNodeView struct {
 	EventIDStart int64 `thrift:"event_id_start,7" form:"event_id_start" json:"event_id_start" query:"event_id_start"`
 	// 执行窗口结束事件 ID
 	EventIDEnd int64 `thrift:"event_id_end,8" form:"event_id_end" json:"event_id_end" query:"event_id_end"`
+	// 旧结果（节点被重开待重跑；新结果落库自动清除）
+	Stale bool `thrift:"stale,9" form:"stale" json:"stale" query:"stale"`
 }
 
 func NewSessionNodeView() *SessionNodeView {
@@ -20391,6 +20393,10 @@ func (p *SessionNodeView) GetEventIDEnd() (v int64) {
 	return p.EventIDEnd
 }
 
+func (p *SessionNodeView) GetStale() (v bool) {
+	return p.Stale
+}
+
 var fieldIDToName_SessionNodeView = map[int16]string{
 	1: "node_id",
 	2: "chain_slug",
@@ -20400,6 +20406,7 @@ var fieldIDToName_SessionNodeView = map[int16]string{
 	6: "report",
 	7: "event_id_start",
 	8: "event_id_end",
+	9: "stale",
 }
 
 func (p *SessionNodeView) IsSetReport() bool {
@@ -20484,6 +20491,14 @@ func (p *SessionNodeView) Read(iprot thrift.TProtocol) (err error) {
 		case 8:
 			if fieldTypeId == thrift.I64 {
 				if err = p.ReadField8(iprot); err != nil {
+					goto ReadFieldError
+				}
+			} else if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		case 9:
+			if fieldTypeId == thrift.BOOL {
+				if err = p.ReadField9(iprot); err != nil {
 					goto ReadFieldError
 				}
 			} else if err = iprot.Skip(fieldTypeId); err != nil {
@@ -20606,6 +20621,17 @@ func (p *SessionNodeView) ReadField8(iprot thrift.TProtocol) error {
 	p.EventIDEnd = _field
 	return nil
 }
+func (p *SessionNodeView) ReadField9(iprot thrift.TProtocol) error {
+
+	var _field bool
+	if v, err := iprot.ReadBool(); err != nil {
+		return err
+	} else {
+		_field = v
+	}
+	p.Stale = _field
+	return nil
+}
 
 func (p *SessionNodeView) Write(oprot thrift.TProtocol) (err error) {
 	var fieldId int16
@@ -20643,6 +20669,10 @@ func (p *SessionNodeView) Write(oprot thrift.TProtocol) (err error) {
 		}
 		if err = p.writeField8(oprot); err != nil {
 			fieldId = 8
+			goto WriteFieldError
+		}
+		if err = p.writeField9(oprot); err != nil {
+			fieldId = 9
 			goto WriteFieldError
 		}
 	}
@@ -20799,6 +20829,23 @@ WriteFieldBeginError:
 	return thrift.PrependError(fmt.Sprintf("%T write field 8 begin error: ", p), err)
 WriteFieldEndError:
 	return thrift.PrependError(fmt.Sprintf("%T write field 8 end error: ", p), err)
+}
+
+func (p *SessionNodeView) writeField9(oprot thrift.TProtocol) (err error) {
+	if err = oprot.WriteFieldBegin("stale", thrift.BOOL, 9); err != nil {
+		goto WriteFieldBeginError
+	}
+	if err := oprot.WriteBool(p.Stale); err != nil {
+		return err
+	}
+	if err = oprot.WriteFieldEnd(); err != nil {
+		goto WriteFieldEndError
+	}
+	return nil
+WriteFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 9 begin error: ", p), err)
+WriteFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 9 end error: ", p), err)
 }
 
 func (p *SessionNodeView) String() string {

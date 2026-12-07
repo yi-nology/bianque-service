@@ -19,13 +19,38 @@ func SaveChainNodeResult(ctx context.Context, db *gorm.DB, r *model.ChainNodeRes
 	err := db.WithContext(ctx).Clauses(clause.OnConflict{
 		Columns: []clause.Column{{Name: "session_id"}, {Name: "node_id"}},
 		DoUpdates: clause.AssignmentColumns([]string{
-			"chain_slug", "ref", "report", "status", "event_id_start", "event_id_end", "updated_at",
+			"chain_slug", "ref", "report", "status", "event_id_start", "event_id_end", "stale", "updated_at",
 		}),
 	}).Create(r).Error
 	if err != nil {
 		return ekiterrors.Wrap(err, "链节点产物落库失败", "session", r.SessionID, "node", r.NodeID)
 	}
 	return nil
+}
+
+// SetChainNodeResultsStale 批量置/清 stale（#27 重跑/退回语义）。
+func SetChainNodeResultsStale(ctx context.Context, db *gorm.DB, sessionID string, nodeIDs []string, stale bool) error {
+	if len(nodeIDs) == 0 {
+		return nil
+	}
+	err := db.WithContext(ctx).Model(&model.ChainNodeResult{}).
+		Where("session_id = ? AND node_id IN ?", sessionID, nodeIDs).
+		Update("stale", stale).Error
+	if err != nil {
+		return ekiterrors.Wrap(err, "标记链节点旧产物失败", "session", sessionID)
+	}
+	return nil
+}
+
+// MarkChainNodeResultsStale 标记待重开节点的旧产物；重跑落新结果时 SaveChainNodeResult
+// 的 OnConflict 会把 stale 置回 false。
+func MarkChainNodeResultsStale(ctx context.Context, db *gorm.DB, sessionID string, nodeIDs []string) error {
+	return SetChainNodeResultsStale(ctx, db, sessionID, nodeIDs, true)
+}
+
+// ClearChainNodeResultsStale 撤销 stale 标记（重跑排程失败的回滚面）。
+func ClearChainNodeResultsStale(ctx context.Context, db *gorm.DB, sessionID string, nodeIDs []string) error {
+	return SetChainNodeResultsStale(ctx, db, sessionID, nodeIDs, false)
 }
 
 // ListChainNodeResults 会话全部节点产物（node_id 升序，确定性）。

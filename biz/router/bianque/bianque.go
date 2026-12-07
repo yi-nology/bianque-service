@@ -133,7 +133,7 @@ func Register(r *server.Hertz) {
 			_overview.GET("/usage-report", append(_getusagereportMw(), bianque.GetUsageReport)...)
 			// 手写路由（IDL 未声明；事件流按会话逐条 SSE，非总览视图）。hz update 只认
 			// IDL 声明 ⇒ 每次 idl-gen 都会删掉本行；契约门禁 TestHandWrittenRoutesRegistered
-			// 会当场抓红。已复发 18 次（批421/610/644/648/681/701/702/B1/B4/B5/0.11-0.17），
+			// 会当场抓红。已复发 20 次（批421/610/644/648/681/701/702/B1/B4/B5/0.11-0.18），
 			// 救援时按标记 grep 直达现场。
 			// DO NOT DELETE: HANDWRITTEN_ROUTE get /api/v1/overview/activity
 			_overview.GET("/activity", append(_getoverviewactivityMw(), bianque.GetOverviewActivity)...)
@@ -215,6 +215,7 @@ func Register(r *server.Hertz) {
 			_input_id.POST("/update", append(_updatesessionqueueitemMw(), bianque.UpdateSessionQueueItem)...)
 			_session_id.POST("/read", append(_marksessionreadMw(), bianque.MarkSessionRead)...)
 			_session_id.POST("/rename", append(_renamesessionMw(), bianque.RenameSession)...)
+			_session_id.POST("/replay", append(_replaysessionMw(), bianque.ReplaySession)...)
 			_session_id.POST("/rerun-node", append(_rerunsessionnodeMw(), bianque.RerunSessionNode)...)
 			_session_id.POST("/resume", append(_resumesessionMw(), bianque.ResumeSession)...)
 			_session_id.POST("/share", append(_createsessionshareMw(), bianque.CreateSessionShare)...)

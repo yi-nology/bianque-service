@@ -95,6 +95,16 @@ func (s *SessionSvc) ReworkApproval(ctx context.Context, approvalID, targetNode,
 	if plan.Blocked {
 		return false, ekiterrors.NewBadRequestError("退回重跑计划被内核阻塞（编排图/快照不一致或状态未知），拒绝执行")
 	}
+	// 旧产物标 stale（#27）：重开的节点旧结果不再代表当前有效产物；排程失败回滚标记。
+	if err := repo.MarkChainNodeResultsStale(ctx, s.db, a.SessionID, plan.Run); err != nil {
+		return false, err
+	}
+	staleMarked := true
+	defer func() {
+		if staleMarked {
+			_ = repo.ClearChainNodeResultsStale(context.Background(), s.db, a.SessionID, plan.Run)
+		}
+	}()
 	raw, err := repo.LatestUserInput(ctx, s.db, a.SessionID)
 	if err != nil {
 		return false, err
@@ -154,6 +164,7 @@ func (s *SessionSvc) ReworkApproval(ctx context.Context, approvalID, targetNode,
 	// 「从哪个节点重开、谁发起、原因」——事件是运行详情的单源，无需额外 DDL。
 	s.sched.Publisher().PubEvent(a.SessionID, a.CaseID, nil,
 		events.ApprovalReworkRequested(approvalID, targetNode, by, strings.TrimSpace(note)))
+	staleMarked = false
 	return true, nil
 }
 

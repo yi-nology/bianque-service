@@ -578,6 +578,7 @@ struct SessionNodeView {
     6: optional string report (api.json="report")    // protocol.Report JSON（仅详情端点）
     7: i64 event_id_start  (api.json="event_id_start") // 执行窗口起始事件 ID（0=历史产物/未捕获）
     8: i64 event_id_end    (api.json="event_id_end")   // 执行窗口结束事件 ID
+    9: bool stale          (api.json="stale")          // 旧结果（节点被重开待重跑；新结果落库自动清除）
 }
 
 struct SessionNodesView {

@@ -44,6 +44,17 @@ func (s *SessionSvc) RerunNode(ctx context.Context, sessionID, nodeID, mode stri
 	if plan.Blocked {
 		return nil, ekiterrors.NewBadRequestError("重跑计划被内核阻塞（编排图/快照不一致或状态未知），拒绝执行")
 	}
+	// 旧产物标 stale（#27）：目标+下游即将重跑，读面不得把上一轮产物当当前有效。
+	// 排程失败（后续任一错误返回）由 defer 撤销标记。
+	if err := repo.MarkChainNodeResultsStale(ctx, s.db, sessionID, plan.Run); err != nil {
+		return nil, err
+	}
+	staleMarked := true
+	defer func() {
+		if staleMarked {
+			_ = repo.ClearChainNodeResultsStale(context.Background(), s.db, sessionID, plan.Run)
+		}
+	}()
 	raw, err := repo.LatestUserInput(ctx, s.db, sessionID)
 	if err != nil {
 		return nil, err
@@ -95,5 +106,6 @@ func (s *SessionSvc) RerunNode(ctx context.Context, sessionID, nodeID, mode stri
 	}
 	s.foldAndClearStaleReport(ctx, sess)
 	s.sched.PublishUserInput(sessionID, sess.CaseID, raw, false, false, nil)
+	staleMarked = false
 	return plan, nil
 }

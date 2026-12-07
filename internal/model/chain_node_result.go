@@ -24,7 +24,10 @@ type ChainNodeResult struct {
 	// 事实，不伪造互斥；0/0=历史产物或捕获失败（前端回落近似窗口）。
 	EventIDStart uint64    `gorm:"column:event_id_start" json:"event_id_start"`
 	EventIDEnd   uint64    `gorm:"column:event_id_end" json:"event_id_end"`
-	UpdatedAt    time.Time `json:"updated_at"`
+	// Stale 旧结果标记（#27）：节点被重开时置真，重跑落新结果时由 OnConflict 清回 false。
+	// 读面据此区分「当前有效产物」与「上一轮遗留产物」。
+	Stale     bool      `gorm:"column:stale;not null;default:false" json:"stale"`
+	UpdatedAt time.Time `json:"updated_at"`
 }
 
 func (ChainNodeResult) TableName() string { return "bq_chain_node_result" }

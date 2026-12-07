@@ -453,6 +453,7 @@ func nodeViewOf(r model.ChainNodeResult, withReport bool) *session.SessionNodeVi
 	}
 	v.EventIDStart = int64(r.EventIDStart)
 	v.EventIDEnd = int64(r.EventIDEnd)
+	v.Stale = r.Stale
 	return v
 }
 

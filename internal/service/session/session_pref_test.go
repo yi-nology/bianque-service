@@ -9,6 +9,7 @@ import (
 
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
+	"git.enjoye.top/enjoydream/bianque/internal/service/identity"
 	"git.enjoye.top/enjoydream/bianque/internal/service/servicetest"
 )
 
@@ -61,5 +62,41 @@ func TestCreateSkipsUserPrefForMachineCreator(t *testing.T) {
 	}
 	if sess.CustomInstruction != "" || sess.Thinking != "" || sess.PolicyMode == "plan" {
 		t.Fatalf("机器身份吃到了个人偏好: rules=%q thinking=%q policy=%q", sess.CustomInstruction, sess.Thinking, sess.PolicyMode)
+	}
+}
+
+func TestCreateWithExplicitThinking(t *testing.T) {
+	db := servicetest.OpenIsoDB(t)
+	if err := db.AutoMigrate(&model.UserPref{}); err != nil {
+		t.Fatalf("migrate user_pref: %v", err)
+	}
+	if err := repo.UpsertUserPref(context.Background(), db, &model.UserPref{
+		Username: "alice", Thinking: "on",
+	}); err != nil {
+		t.Fatalf("写偏好: %v", err)
+	}
+	svc := newIsoSvcOn(t, db, false, nil)
+
+	// 显式 thinking 压过偏好。
+	sess, err := svc.CreateWithThinking(context.Background(), "incident", "显式速答", "h1", "", "", "", "", "off", "alice", vAlice)
+	if err != nil {
+		t.Fatalf("建会话: %v", err)
+	}
+	if sess.Thinking != "off" {
+		t.Fatalf("显式 thinking 应压过偏好，实得 %q", sess.Thinking)
+	}
+	// 非法值创建前拒绝。
+	if _, err := svc.CreateWithThinking(context.Background(), "incident", "非法档", "h1", "", "", "", "", "deep", "alice", vAlice); err == nil {
+		t.Fatal("非法 thinking 应拒绝")
+	}
+	// 匿名 + anon_force_fast：显式 on 也被钳成 off。
+	svc.SetAnonForceFast(true)
+	anon := identity.Viewer{Identity: "anon:c9", Role: "anonymous"}
+	sess2, err := svc.CreateWithThinking(context.Background(), "incident", "匿名深思", "h1", "", "", "", "", "on", "anon:c9", anon)
+	if err != nil {
+		t.Fatalf("建匿名会话: %v", err)
+	}
+	if sess2.Thinking != "off" {
+		t.Fatalf("匿名应强制快档，实得 %q", sess2.Thinking)
 	}
 }

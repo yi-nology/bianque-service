@@ -174,6 +174,8 @@ struct CreateSessionReq {
     7: list<string> file_ids      (api.json="file_ids")     // 随附附件（批次八十三，先传后绑；先 POST /files 拿 id）
     8: string team_slug           (api.json="team_slug")    // 团队作用域（批次九十四；须为创建者所属团队；空=不挂团队）
     9: string custom_instruction  (api.json="custom_instruction") // 会话级自定义设定（批次二百三十五「灵魂设定」；空=未设置）
+    10: optional string thinking   (api.json="thinking")     // 新会话思考档（auto|on|off；空=个人偏好/平台缺省；
+                                                             // 匿名且在 anon_force_fast 下强制 off——服务层钳制）
 }
 
 struct ForkSessionReq {

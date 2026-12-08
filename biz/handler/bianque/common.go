@@ -75,7 +75,9 @@ type Deps struct {
 	RSI *service.RSISvc
 	// AccessTokens 个人访问密钥（0.14.0）：自助签发/列表/撤销；nil=端点 503。
 	AccessTokens *service.AccessTokenSvc
-	Artifacts    *service.ArtifactSvc // 会话产物面（批次八十六：版本化交付物登记/下载，spec §5）
+	// Prefs 助手个人偏好（0.20）：新会话缺省值（规则/思考档/策略档）；nil=端点 503。
+	Prefs     *service.PrefSvc
+	Artifacts *service.ArtifactSvc // 会话产物面（批次八十六：版本化交付物登记/下载，spec §5）
 	// Workspace 工作区面（批次四百五十五）：会话目标主机的远端只读文件视图
 	// （目录列举 + 文件读取；走 terminal-assistant 的 file_manager）。
 	Workspace *service.WorkspaceSvc

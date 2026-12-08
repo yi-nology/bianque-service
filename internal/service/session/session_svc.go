@@ -394,6 +394,20 @@ func (s *SessionSvc) Create(ctx context.Context, entry, input, host, cluster, ex
 	if err := ValidateSessionInput(entry, input, host); err != nil {
 		return nil, err
 	}
+	// 助手个人偏好（0.20）：仅对**登录人类**创建者生效；显式请求压过偏好。
+	// 读失败按零值回落（偏好是可选缺省面，不阻断建会话）。
+	var pref *model.UserPref
+	if creator != "" && !v.Anonymous() && !model.IsMachineCreator(creator) {
+		pref, _ = repo.GetUserPref(ctx, s.db, creator)
+	}
+	if pref != nil {
+		if strings.TrimSpace(customInstruction) == "" {
+			customInstruction = pref.CustomRules
+		}
+		if strings.TrimSpace(policyMode) == "" {
+			policyMode = pref.PolicyMode
+		}
+	}
 	customInstruction, err := normalizeCustomInstruction(customInstruction)
 	if err != nil {
 		return nil, err
@@ -429,6 +443,11 @@ func (s *SessionSvc) Create(ctx context.Context, entry, input, host, cluster, ex
 	// 不置位：机器编排行为不变；host 缺省 localhost 照旧，下游对空值零感知。
 	targetPending := noExplicitTarget && !model.IsMachineCreator(creator) &&
 		(entry == "incident" || entry == "patrol" || entry == "query")
+	// 思考档：匿名强制快档优先；否则偏好缺省（空=auto 平台缺省）。
+	thinking := thinkingFor(v, s.anonForceFast)
+	if thinking == "" && pref != nil {
+		thinking = pref.Thinking
+	}
 	now := time.Now()
 	sess := &model.Session{
 		// 8 字符随机段（31^8≈8.5e11）：随机段是全库唯一键，6 字符段（31^6≈8.9e8）
@@ -449,7 +468,7 @@ func (s *SessionSvc) Create(ctx context.Context, entry, input, host, cluster, ex
 		Priority:      model.SessionPriorityFor(creator), // 派发优先级（批次一百九十三 R12）
 		// 匿名会话强制快档（spec 决策 6，auth.anon_force_fast 可关）：控 token 消耗的
 		// 第二杠杆——匿名不允许烧深度档长链。
-		Thinking: thinkingFor(v, s.anonForceFast),
+		Thinking: thinking,
 		// 会话级自定义设定（批次二百三十五「灵魂设定」）：空串=未设置，assemble 零注入。
 		CustomInstruction: customInstruction,
 	}

@@ -31,6 +31,7 @@ func openUserDataDB(t *testing.T) *gorm.DB {
 		&model.SessionInput{}, &model.SessionTarget{}, &model.SessionCompact{},
 		&model.SessionTodo{}, &model.SessionGrant{}, &model.SessionShare{}, &model.Credential{},
 		&model.ImBinding{}, &model.Setting{}, &model.UserAssetToggle{},
+		&model.UserPref{},
 		&model.Invocation{},
 		&model.ChainNodeResult{},
 		&model.ChainArtifactDecl{},
@@ -86,6 +87,10 @@ func seedUserData(t *testing.T, db *gorm.DB) {
 	// 用户资产作用域（批 680）：个人可用面配置属于用户数据，导出可见、删除必清。
 	if err := db.Create(&model.UserAssetToggle{Username: "alice", Layer: model.AssetLayerSelf,
 		Kind: model.AssetKindExpert, AssetKey: "specialists/k8s-health", Disabled: true, UpdatedAt: now}).Error; err != nil {
+		t.Fatal(err)
+	}
+	// 助手个人偏好（0.20）：用户数据，导出可见、删除必清。
+	if err := db.Create(&model.UserPref{Username: "alice", CustomRules: "回答用中文", Thinking: "on"}).Error; err != nil {
 		t.Fatal(err)
 	}
 	// 工具调用账本（批691）：作用域=会话#环节（经生产路径落库 ⇒ 基会话列由剥壳填充）。
@@ -145,6 +150,9 @@ func TestExportUserData(t *testing.T) {
 	} else if _, has := u["pwd_hash"]; has {
 		t.Fatal("口令哈希不得导出")
 	}
+	if prefs, _ := bundle["user_prefs"].([]model.UserPref); len(prefs) != 1 || prefs[0].CustomRules != "回答用中文" {
+		t.Fatalf("个人偏好应导出: %+v", bundle["user_prefs"])
+	}
 	if _, err := ExportUserData(context.Background(), db, "ghost"); err == nil {
 		t.Fatal("不存在账号应报错")
 	}
@@ -170,6 +178,7 @@ func TestEraseUserData(t *testing.T) {
 	if rep["bq_session"] != 1 || rep["bq_event"] != 1 || rep["bq_feedback"] != 1 ||
 		rep["bq_access_log"] != 1 || rep["bq_team_member"] != 1 || rep["bq_memory_atom"] != 1 ||
 		rep["bq_attachment"] != 1 || rep["bq_user_asset_toggle"] != 1 || rep["bq_invocation"] != 1 ||
+		rep["bq_user_pref"] != 1 ||
 		rep["bq_effect_action"] != 1 || rep["bq_effect_resource"] != 1 {
 		t.Fatalf("回执计数不符: %+v", rep)
 	}

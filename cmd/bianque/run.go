@@ -2344,6 +2344,7 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 		Sandbox:      sandboxSvc,
 		RSI:          rsiSvc,
 		AccessTokens: accessSvc,
+		Prefs:        service.NewPrefSvc(db),
 		Workspace:    workspaceSvc,
 		Teams:        teamsSvc, Evals: evalsSvc, TicketSources: ticketSrcSvc, AlertRoutes: alertRouteSvc,
 		OAuth: oauthMgr, Oidc: oidcClient,

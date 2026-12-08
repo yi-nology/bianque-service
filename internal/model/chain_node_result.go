@@ -22,8 +22,8 @@ type ChainNodeResult struct {
 	// 节点执行窗口事件 ID 区间（LoopForge 节点日志面）：执行前/后各取会话 MAX(id)，
 	// 精确到「本次节点执行期间新落库的事件」。并行同波节点区间会重叠——这是拓扑
 	// 事实，不伪造互斥；0/0=历史产物或捕获失败（前端回落近似窗口）。
-	EventIDStart uint64    `gorm:"column:event_id_start" json:"event_id_start"`
-	EventIDEnd   uint64    `gorm:"column:event_id_end" json:"event_id_end"`
+	EventIDStart uint64 `gorm:"column:event_id_start" json:"event_id_start"`
+	EventIDEnd   uint64 `gorm:"column:event_id_end" json:"event_id_end"`
 	// Stale 旧结果标记（#27）：节点被重开时置真，重跑落新结果时由 OnConflict 清回 false。
 	// 读面据此区分「当前有效产物」与「上一轮遗留产物」。
 	Stale     bool      `gorm:"column:stale;not null;default:false" json:"stale"`

@@ -57,6 +57,10 @@ service BianqueAPI {
     // 当前身份（匿名附今日剩余提问额度）
     auth.MeView Me() (api.get="/api/v1/auth/me")
 
+    // 助手个人偏好（登录用户；新会话缺省值）
+    auth.UserPrefView GetMyPreferences() (api.get="/api/v1/me/preferences")
+    auth.UpdateUserPrefView UpdateMyPreferences(1: auth.UpdateUserPrefReq req) (api.post="/api/v1/me/preferences/update")
+
     // OIDC SSO 状态（登录页渲染 SSO 入口的判据；未配置 enabled=false）
     auth.OidcStatusView OidcStatus() (api.get="/api/v1/auth/oidc/status")
 

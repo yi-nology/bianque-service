@@ -1,0 +1,65 @@
+package session
+
+// 助手偏好 → 新会话缺省值（0.20）：规则/思考档/策略档三面；显式请求压过偏好；
+// 机器身份与匿名不吃个人偏好。
+
+import (
+	"context"
+	"testing"
+
+	"git.enjoye.top/enjoydream/bianque/internal/model"
+	"git.enjoye.top/enjoydream/bianque/internal/repo"
+	"git.enjoye.top/enjoydream/bianque/internal/service/servicetest"
+)
+
+func TestCreateAppliesUserPrefDefaults(t *testing.T) {
+	db := servicetest.OpenIsoDB(t)
+	if err := db.AutoMigrate(&model.UserPref{}); err != nil {
+		t.Fatalf("migrate user_pref: %v", err)
+	}
+	if err := repo.UpsertUserPref(context.Background(), db, &model.UserPref{
+		Username: "alice", CustomRules: "默认规则：回答用中文", Thinking: "on", PolicyMode: "plan",
+	}); err != nil {
+		t.Fatalf("写偏好: %v", err)
+	}
+	svc := newIsoSvcOn(t, db, false, nil)
+
+	// 未显式给三项 ⇒ 全部取偏好缺省。
+	sess, err := svc.Create(context.Background(), "incident", "磁盘告警", "h1", "", "", "", "", "alice", vAlice)
+	if err != nil {
+		t.Fatalf("建会话: %v", err)
+	}
+	if sess.CustomInstruction != "默认规则：回答用中文" || sess.Thinking != "on" || sess.PolicyMode != "plan" {
+		t.Fatalf("偏好未落地: rules=%q thinking=%q policy=%q", sess.CustomInstruction, sess.Thinking, sess.PolicyMode)
+	}
+
+	// 显式请求压过偏好（规则/策略；思考档创建面没有显式参数，走偏好）。
+	sess2, err := svc.Create(context.Background(), "incident", "网络告警", "h1", "", "", "confirm", "显式规则", "alice", vAlice)
+	if err != nil {
+		t.Fatalf("建会话2: %v", err)
+	}
+	if sess2.CustomInstruction != "显式规则" || sess2.PolicyMode != "confirm" {
+		t.Fatalf("显式请求被偏好覆盖: rules=%q policy=%q", sess2.CustomInstruction, sess2.PolicyMode)
+	}
+}
+
+func TestCreateSkipsUserPrefForMachineCreator(t *testing.T) {
+	db := servicetest.OpenIsoDB(t)
+	if err := db.AutoMigrate(&model.UserPref{}); err != nil {
+		t.Fatalf("migrate user_pref: %v", err)
+	}
+	machine := model.CreatorAlerts + "webhook"
+	if err := repo.UpsertUserPref(context.Background(), db, &model.UserPref{
+		Username: machine, CustomRules: "机器不该吃", Thinking: "on", PolicyMode: "plan",
+	}); err != nil {
+		t.Fatalf("写偏好: %v", err)
+	}
+	svc := newIsoSvcOn(t, db, false, nil)
+	sess, err := svc.Create(context.Background(), "incident", "告警", "h1", "", "", "", "", machine, vAdmin)
+	if err != nil {
+		t.Fatalf("建机器会话: %v", err)
+	}
+	if sess.CustomInstruction != "" || sess.Thinking != "" || sess.PolicyMode == "plan" {
+		t.Fatalf("机器身份吃到了个人偏好: rules=%q thinking=%q policy=%q", sess.CustomInstruction, sess.Thinking, sess.PolicyMode)
+	}
+}

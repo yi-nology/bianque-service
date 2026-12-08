@@ -1802,3 +1802,18 @@ func _getdeliveryanalyticsMw() []app.HandlerFunc {
 	// your code...
 	return nil
 }
+
+func _preferencesMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _getmypreferencesMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _updatemypreferencesMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}

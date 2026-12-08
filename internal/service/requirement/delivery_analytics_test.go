@@ -65,3 +65,63 @@ func TestDeliveryAnalytics(t *testing.T) {
 		t.Fatalf("bob 作用域不符: %+v", bob.Funnel)
 	}
 }
+
+func TestDeliveryAnalyticsWindowAndEdges(t *testing.T) {
+	svc, db, ctx := svcFixture(t)
+	// 空窗口：零漏斗、空下钻（不是 nil）。
+	empty, err := svc.DeliveryAnalytics(ctx, viewer("root", true), 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if empty.Days != 30 || empty.Funnel.Total != 0 || empty.ByOwner == nil || empty.Details == nil {
+		t.Fatalf("空窗口/缺省天数不符: %+v", empty)
+	}
+	// 天数夹取：1..365 之外回落 30。
+	for _, d := range []int{-1, 9999} {
+		a, err := svc.DeliveryAnalytics(ctx, viewer("root", true), d)
+		if err != nil || a.Days != 30 {
+			t.Fatalf("days=%d 应夹回 30: %+v err=%v", d, a, err)
+		}
+	}
+	if a, err := svc.DeliveryAnalytics(ctx, viewer("root", true), 7); err != nil || a.Days != 7 {
+		t.Fatalf("days=7 应保留: %+v err=%v", a, err)
+	}
+
+	// 55 条：验明细截断 50 + 未指派/重开/无链分支；最后一条更新时间最新。
+	for i := 0; i < 55; i++ {
+		r := model.Requirement{Title: "批" + string(rune('A'+i%26)), Status: model.ReqStatusOpen,
+			SourceType: "manual", Creator: "alice"}
+		if i == 0 {
+			r.DeliveryState = model.ReqDeliveryReopened
+			r.Status = model.ReqStatusInProgress
+		}
+		if i == 1 {
+			r.Owner = "bob" // 只有一行指派，其余落「未指派」
+		}
+		if err := db.Create(&r).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	full, err := svc.DeliveryAnalytics(ctx, viewer("root", true), 30)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if full.Funnel.Total != 55 || full.Funnel.Reopened != 1 {
+		t.Fatalf("总量/重开口径不符: %+v", full.Funnel)
+	}
+	if len(full.Details) != 50 {
+		t.Fatalf("明细应截断 50: %d", len(full.Details))
+	}
+	if len(full.ByChain) != 0 {
+		t.Fatalf("未绑链不应进工作流下钻: %+v", full.ByChain)
+	}
+	var unassigned bool
+	for _, o := range full.ByOwner {
+		if o.Owner == "未指派" && o.InProgress == 1 {
+			unassigned = true
+		}
+	}
+	if !unassigned {
+		t.Fatalf("未指派/进行中聚合不符: %+v", full.ByOwner)
+	}
+}

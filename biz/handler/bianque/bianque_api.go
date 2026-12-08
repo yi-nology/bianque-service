@@ -1802,3 +1802,15 @@ func ReplaySession(ctx context.Context, c *app.RequestContext) {
 func GetDeliveryAnalytics(ctx context.Context, c *app.RequestContext) {
 	requirementsHandlers{}.GetDeliveryAnalytics(ctx, c)
 }
+
+// GetMyPreferences .
+// @router /api/v1/me/preferences [GET]
+func GetMyPreferences(ctx context.Context, c *app.RequestContext) {
+	authHandlers{}.GetMyPreferences(ctx, c)
+}
+
+// UpdateMyPreferences .
+// @router /api/v1/me/preferences/update [POST]
+func UpdateMyPreferences(ctx context.Context, c *app.RequestContext) {
+	authHandlers{}.UpdateMyPreferences(ctx, c)
+}

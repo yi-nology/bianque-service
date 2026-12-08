@@ -37,6 +37,7 @@ func migrateModels() []any {
 		&model.InstanceHeartbeat{},
 		&model.Feedback{},
 		&model.AccessToken{},
+		&model.UserPref{},
 		&model.AdmissionLog{},
 		&model.Mandate{},
 		&model.Effect{},

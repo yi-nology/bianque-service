@@ -49,6 +49,7 @@ import (
 	"git.enjoye.top/enjoydream/bianque/internal/service/inventory"
 	"git.enjoye.top/enjoydream/bianque/internal/service/overview"
 	"git.enjoye.top/enjoydream/bianque/internal/service/plugin"
+	"git.enjoye.top/enjoydream/bianque/internal/service/pref"
 	"git.enjoye.top/enjoydream/bianque/internal/service/requirement"
 	"git.enjoye.top/enjoydream/bianque/internal/service/resourcegraph"
 	"git.enjoye.top/enjoydream/bianque/internal/service/rsi"
@@ -64,6 +65,9 @@ import (
 // ── 类型别名（编译期同一类型）──
 // AccessTokenSvc 个人访问密钥（0.14.0）：自助签发/列表/撤销 + Bearer 解析。
 type AccessTokenSvc = access.Svc
+
+// PrefSvc 助手个人偏好（0.20）：新会话缺省值（规则/思考档/策略档）。
+type PrefSvc = pref.Svc
 
 const (
 	// AccessTokenDefaultExpiresInDays 密钥缺省有效期（天）。
@@ -305,6 +309,7 @@ var NewRSISvc = rsi.NewSvc
 
 var NewSessionAPIWithRequirements = im.NewSessionAPIWithRequirements
 var NewAccessTokenSvc = access.NewSvc
+var NewPrefSvc = pref.New
 var NewArtifactSvc = content.NewArtifactSvc
 var NewAssetScopeSvc = assetscope.New
 var NewAssetSvc = asset.NewAssetSvc
@@ -336,6 +341,7 @@ var NewLineageHub = content.NewLineageHub
 var NewMemorySvc = content.NewMemorySvc
 var NewNotifier = common.NewNotifier
 var NewOverviewSvc = overview.NewOverviewSvc
+
 // EfficiencySVG / Filename 效能报表 SVG 直出（#21）：handler 只做权限/参数面。
 var EfficiencySVG = overview.EfficiencySVG
 var EfficiencySVGFilename = overview.EfficiencySVGFilename

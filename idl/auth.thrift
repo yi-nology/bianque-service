@@ -155,3 +155,22 @@ struct UserDataEraseView {
     3: i64 total_rows        (api.json="total_rows")
     4: string report         (api.json="report")         // 表→行数 JSON
 }
+
+// 助手个人偏好（0.20 LoopForge「AI 助手偏好」对齐）：新会话缺省值单点。
+// 只影响**新建会话**（会话设定/思考档/执行策略档）；显式请求压过偏好；
+// 策略档仍过 admitSessionPolicy 同一道闸（审批分离开启时 auto/full 照旧被钳）。
+struct UserPrefView {
+    1: string custom_rules (api.json="custom_rules")  // ≤2000 字；新会话预填为会话设定
+    2: string thinking     (api.json="thinking")      // ''|auto|on|off（空=平台缺省 auto）
+    3: string policy_mode  (api.json="policy_mode")   // ''|confirm|auto|plan|full（空=平台缺省 confirm）
+}
+
+struct UpdateUserPrefReq {
+    1: string custom_rules (api.json="custom_rules")
+    2: string thinking     (api.json="thinking")
+    3: string policy_mode  (api.json="policy_mode")
+}
+
+struct UpdateUserPrefView {
+    1: UserPrefView pref (api.json="pref")
+}

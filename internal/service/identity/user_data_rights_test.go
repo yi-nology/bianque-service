@@ -21,6 +21,8 @@ func TestUserDataRightsGuards(t *testing.T) {
 		&model.InviteCode{}, &model.SessionInput{}, &model.SessionTarget{}, &model.SessionCompact{},
 		&model.SessionTodo{}, &model.SessionGrant{}, &model.SessionShare{}, &model.Credential{},
 		&model.ImBinding{}, &model.UserAssetToggle{},
+		// 助手个人偏好（0.20）：GDPR 导出/删除面按 username 直取——夹具缺表会整批失败。
+		&model.UserPref{},
 		// 工具调用账本（批691）：删除面按 base_session_id 级联——夹具缺表会让
 		// GDPR 删除整批失败（批691 全量门禁管道掩盖了这处红，批692 补）。
 		&model.Invocation{},

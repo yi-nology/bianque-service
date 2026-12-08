@@ -50,6 +50,7 @@ import (
 	"git.enjoye.top/enjoydream/bianque/internal/service/overview"
 	"git.enjoye.top/enjoydream/bianque/internal/service/plugin"
 	"git.enjoye.top/enjoydream/bianque/internal/service/pref"
+	"git.enjoye.top/enjoydream/bianque/internal/service/project"
 	"git.enjoye.top/enjoydream/bianque/internal/service/requirement"
 	"git.enjoye.top/enjoydream/bianque/internal/service/resourcegraph"
 	"git.enjoye.top/enjoydream/bianque/internal/service/rsi"
@@ -68,6 +69,9 @@ type AccessTokenSvc = access.Svc
 
 // PrefSvc 助手个人偏好（0.20）：新会话缺省值（规则/思考档/策略档）。
 type PrefSvc = pref.Svc
+
+// ProjectSvc 项目空间（0.23）：可见性/CRUD/会话归属校验。
+type ProjectSvc = project.Svc
 
 const (
 	// AccessTokenDefaultExpiresInDays 密钥缺省有效期（天）。
@@ -310,6 +314,7 @@ var NewRSISvc = rsi.NewSvc
 var NewSessionAPIWithRequirements = im.NewSessionAPIWithRequirements
 var NewAccessTokenSvc = access.NewSvc
 var NewPrefSvc = pref.New
+var NewProjectSvc = project.New
 var NewArtifactSvc = content.NewArtifactSvc
 var NewAssetScopeSvc = assetscope.New
 var NewAssetSvc = asset.NewAssetSvc

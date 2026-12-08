@@ -54,7 +54,7 @@ func seedPageSessions(t *testing.T, svc *SessionSvc) {
 
 func TestListSummariesPageInvalidCursorIsReqInvalid(t *testing.T) {
 	svc := newIsoSvc(t, false, nil)
-	_, _, err := svc.ListSummariesPage(context.Background(), "not-a-cursor!!", 0, "", vAdmin)
+	_, _, err := svc.ListSummariesPage(context.Background(), "not-a-cursor!!", 0, "", "", vAdmin)
 	if err == nil {
 		t.Fatal("畸形游标应报错")
 	}
@@ -76,7 +76,7 @@ func TestListSummariesPagePaginationEnvelope(t *testing.T) {
 	ctx := context.Background()
 
 	// limit=0 ⇒ 钳制回落缺省（不 400、不空转）；此处 5 行 < 50 ⇒ 一页取尽，游标空串。
-	items, next, err := svc.ListSummariesPage(ctx, "", 0, "", vAdmin)
+	items, next, err := svc.ListSummariesPage(ctx, "", 0, "", "", vAdmin)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -89,7 +89,7 @@ func TestListSummariesPagePaginationEnvelope(t *testing.T) {
 	cursor := ""
 	pages := 0
 	for {
-		page, nc, err := svc.ListSummariesPage(ctx, cursor, 2, "", vAdmin)
+		page, nc, err := svc.ListSummariesPage(ctx, cursor, 2, "", "", vAdmin)
 		if err != nil {
 			t.Fatal(err)
 		}

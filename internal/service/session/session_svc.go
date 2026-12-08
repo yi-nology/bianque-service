@@ -391,22 +391,23 @@ func normalizeCustomInstruction(s string) (string, error) {
 // tenant:iso 新建**自有行**（TeamID 缺省空；挂团走 SetSessionTeam 的成员闸）——
 // 本函数不读他租户数据，故服务层不做跨租户判定；团队派发闸见 ValidateExpertSlugFor。
 func (s *SessionSvc) Create(ctx context.Context, entry, input, host, cluster, expertSlug, policyMode, customInstruction, creator string, v identity.Viewer, fileIDs ...string) (*model.Session, error) {
-	return s.create(ctx, entry, input, host, cluster, expertSlug, policyMode, customInstruction, "", creator, v, fileIDs...)
+	return s.create(ctx, entry, input, host, cluster, expertSlug, policyMode, customInstruction, "", "", creator, v, fileIDs...)
 }
 
-// CreateWithThinking 建会话并显式指定思考档（0.22，工作台 composer 对齐）：
-// 显式值 > 个人偏好 > 平台缺省；匿名在 anon_force_fast 下仍强制 off。
+// CreateWithThinking 建会话并显式指定思考档/项目归属（0.22/0.23，工作台 composer 对齐）：
+// 显式值 > 个人偏好 > 平台缺省；匿名在 anon_force_fast 下仍强制 off；projectID 非空
+// 须当前用户可见（不可见=400，不泄露存在性口径与需求域 404 策略一致处取 400）。
 //
 // tenant:iso 与 Create 同源：新建**自有行**，不读他租户数据（团队派发闸同 Create）。
-func (s *SessionSvc) CreateWithThinking(ctx context.Context, entry, input, host, cluster, expertSlug, policyMode, customInstruction, thinking, creator string, v identity.Viewer, fileIDs ...string) (*model.Session, error) {
-	return s.create(ctx, entry, input, host, cluster, expertSlug, policyMode, customInstruction, thinking, creator, v, fileIDs...)
+func (s *SessionSvc) CreateWithThinking(ctx context.Context, entry, input, host, cluster, expertSlug, policyMode, customInstruction, thinking, projectID, creator string, v identity.Viewer, fileIDs ...string) (*model.Session, error) {
+	return s.create(ctx, entry, input, host, cluster, expertSlug, policyMode, customInstruction, thinking, projectID, creator, v, fileIDs...)
 }
 
 // create 建会话主体（Create/CreateWithThinking 共用）。
 //
 // tenant:iso 新建自有行；不读他租户数据——团队派发闸 ValidateExpertSlugFor 与
 // 偏好读取均按 creator 本人收敛，隔离判定点与 Create 同源。
-func (s *SessionSvc) create(ctx context.Context, entry, input, host, cluster, expertSlug, policyMode, customInstruction, thinking, creator string, v identity.Viewer, fileIDs ...string) (*model.Session, error) {
+func (s *SessionSvc) create(ctx context.Context, entry, input, host, cluster, expertSlug, policyMode, customInstruction, thinking, projectID, creator string, v identity.Viewer, fileIDs ...string) (*model.Session, error) {
 	if err := ValidateSessionInput(entry, input, host); err != nil {
 		return nil, err
 	}
@@ -474,6 +475,11 @@ func (s *SessionSvc) create(ctx context.Context, entry, input, host, cluster, ex
 	if s.anonForceFast && v.Anonymous() {
 		thinking = "off"
 	}
+	// 项目归属（0.23）：非空须当前用户可见；不可见按「项目不存在」拒绝，不泄露存在性。
+	projectID = strings.TrimSpace(projectID)
+	if err := s.validateProjectUse(ctx, projectID, creator, v); err != nil {
+		return nil, err
+	}
 	now := time.Now()
 	sess := &model.Session{
 		// 8 字符随机段（31^8≈8.5e11）：随机段是全库唯一键，6 字符段（31^6≈8.9e8）
@@ -497,6 +503,8 @@ func (s *SessionSvc) create(ctx context.Context, entry, input, host, cluster, ex
 		Thinking: thinking,
 		// 会话级自定义设定（批次二百三十五「灵魂设定」）：空串=未设置，assemble 零注入。
 		CustomInstruction: customInstruction,
+		// 项目空间归属（0.23）：空=未归属；可见性已在建行前校验。
+		ProjectID: projectID,
 	}
 	// 会话附件绑定（批次八十三）：会话行落库前完成——失败即创建失败，不留半建会话。
 	var atts []scheduler.InputAttachment
@@ -523,6 +531,37 @@ func (s *SessionSvc) create(ctx context.Context, entry, input, host, cluster, ex
 		s.credAudit(sess.SessionID, sess.CaseID, host) // 凭证 per-use 归因（凭证平面 P2）
 	}
 	return sess, nil
+}
+
+// validateProjectUse 会话创建面的项目归属校验（0.23）：admin/创建者直通；团队共享
+// 项目须 creator 在团队（成员行 ∪ 自建队）。不可见一律按「项目不存在」拒绝。
+func (s *SessionSvc) validateProjectUse(ctx context.Context, projectID, creator string, v identity.Viewer) error {
+	if projectID == "" {
+		return nil
+	}
+	row, err := repo.GetProject(ctx, s.db, projectID)
+	if err != nil {
+		return err
+	}
+	if row == nil {
+		return ekiterrors.NewBadRequestError("项目不存在或无权使用")
+	}
+	if v.Admin() || row.Creator == creator {
+		return nil
+	}
+	if row.TeamID == "" || creator == "" {
+		return ekiterrors.NewBadRequestError("项目不存在或无权使用")
+	}
+	slugs, err := repo.TeamSlugsUnion(ctx, s.db, creator)
+	if err != nil {
+		return err
+	}
+	for _, slug := range slugs {
+		if slug == row.TeamID {
+			return nil
+		}
+	}
+	return ekiterrors.NewBadRequestError("项目不存在或无权使用")
 }
 
 // Cancel 取消会话：created/waiting_approval 直接落 cancelled 终态；running/waiting_approval
@@ -675,8 +714,9 @@ func (s *SessionSvc) ListSummaries(ctx context.Context, limit int, v identity.Vi
 // (400)（CodedError，handler failCoded 直通），不静默按首页处理。
 // teamFilter 非空=团队切片（批次二百四十前端面；批B2 起随 SessionListOpts.TeamFilter
 // 下沉 SQL，与隔离条件同层生效——分页在过滤后集合上翻页，页恒满 limit）。
+// projectFilter 非空=项目切片（0.23："none"=未归属；其余=project_id）。
 // 返回 items（≤limit 条）与 next_cursor（hasMore=false ⇒ 空串=已尽）。
-func (s *SessionSvc) ListSummariesPage(ctx context.Context, cursor string, limit int, teamFilter string, v identity.Viewer) ([]repo.SessionSummary, string, error) {
+func (s *SessionSvc) ListSummariesPage(ctx context.Context, cursor string, limit int, teamFilter, projectFilter string, v identity.Viewer) ([]repo.SessionSummary, string, error) {
 	if limit <= 0 || limit > sessionListLimitMax {
 		limit = sessionListLimitDefault
 	}
@@ -693,7 +733,7 @@ func (s *SessionSvc) ListSummariesPage(ctx context.Context, cursor string, limit
 	// 批B2：owner/teamSlugs 隔离与 teamFilter 切片同层进 SQL（repo SessionListOpts）。
 	items, hasMore, err := repo.ListSessionSummariesPage(tenant.WithoutScope(ctx), s.db, repo.SessionListOpts{
 		Cursor: cur, Limit: limit, Owner: owner, Viewer: listViewerKeyOf(v),
-		TeamSlugs: teamSlugs, TeamFilter: teamFilter,
+		TeamSlugs: teamSlugs, TeamFilter: teamFilter, ProjectFilter: projectFilter,
 	})
 	if err != nil {
 		return nil, "", err

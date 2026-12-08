@@ -133,7 +133,7 @@ func Register(r *server.Hertz) {
 			_overview.GET("/usage-report", append(_getusagereportMw(), bianque.GetUsageReport)...)
 			// 手写路由（IDL 未声明；事件流按会话逐条 SSE，非总览视图）。hz update 只认
 			// IDL 声明 ⇒ 每次 idl-gen 都会删掉本行；契约门禁 TestHandWrittenRoutesRegistered
-			// 会当场抓红。已复发 23 次（批421/610/644/648/681/701/702/B1/B4/B5/0.11-0.22），
+			// 会当场抓红。已复发 24 次（批421/610/644/648/681/701/702/B1/B4/B5/0.11-0.23），
 			// 救援时按标记 grep 直达现场。
 			// DO NOT DELETE: HANDWRITTEN_ROUTE get /api/v1/overview/activity
 			_overview.GET("/activity", append(_getoverviewactivityMw(), bianque.GetOverviewActivity)...)
@@ -151,6 +151,14 @@ func Register(r *server.Hertz) {
 				_name.GET("/user-config", append(_getpluginuserconfigMw(), bianque.GetPluginUserConfig)...)
 				_name.POST("/user-config", append(_setpluginuserconfigMw(), bianque.SetPluginUserConfig)...)
 			}
+			_v1.GET("/projects", append(_listprojectsMw(), bianque.ListProjects)...)
+			_projects := _v1.Group("/projects", _projectsMw()...)
+			{
+				_id1 := _projects.Group("/:id", _id1Mw()...)
+				_id1.POST("/delete", append(_deleteprojectMw(), bianque.DeleteProject)...)
+				_id1.POST("/update", append(_updateprojectMw(), bianque.UpdateProject)...)
+			}
+			_v1.POST("/projects", append(_createprojectMw(), bianque.CreateProject)...)
 			_v1.GET("/requirements", append(_listrequirementsMw(), bianque.ListRequirements)...)
 			_requirements := _v1.Group("/requirements", _requirementsMw()...)
 			_requirements.GET("/analytics", append(_getdeliveryanalyticsMw(), bianque.GetDeliveryAnalytics)...)
@@ -346,8 +354,8 @@ func Register(r *server.Hertz) {
 				_evals.GET("/runs", append(_listevalrunsMw(), bianque.ListEvalRuns)...)
 				_runs := _evals.Group("/runs", _runsMw()...)
 				_runs.GET("/:id", append(_getevalrunMw(), bianque.GetEvalRun)...)
-				_id1 := _runs.Group("/:id", _id1Mw()...)
-				_id1.POST("/cancel", append(_cancelevalrunMw(), bianque.CancelEvalRun)...)
+				_id2 := _runs.Group("/:id", _id2Mw()...)
+				_id2.POST("/cancel", append(_cancelevalrunMw(), bianque.CancelEvalRun)...)
 				_evals.POST("/runs", append(_createevalrunMw(), bianque.CreateEvalRun)...)
 				_evals.GET("/sets", append(_listevalsetsMw(), bianque.ListEvalSets)...)
 				_evals.POST("/sets", append(_createevalsetMw(), bianque.CreateEvalSet)...)
@@ -430,9 +438,9 @@ func Register(r *server.Hertz) {
 				_memory.GET("/atoms", append(_listmemoryatomsMw(), bianque.ListMemoryAtoms)...)
 				_atoms := _memory.Group("/atoms", _atomsMw()...)
 				{
-					_id2 := _atoms.Group("/:id", _id2Mw()...)
-					_id2.POST("/deprecate", append(_deprecatememoryatomMw(), bianque.DeprecateMemoryAtom)...)
-					_id2.POST("/resolve", append(_resolvememoryatomMw(), bianque.ResolveMemoryAtom)...)
+					_id3 := _atoms.Group("/:id", _id3Mw()...)
+					_id3.POST("/deprecate", append(_deprecatememoryatomMw(), bianque.DeprecateMemoryAtom)...)
+					_id3.POST("/resolve", append(_resolvememoryatomMw(), bianque.ResolveMemoryAtom)...)
 				}
 				_memory.POST("/atoms", append(_creatememoryatomMw(), bianque.CreateMemoryAtom)...)
 				_memory.GET("/subjects", append(_listmemorysubjectsMw(), bianque.ListMemorySubjects)...)

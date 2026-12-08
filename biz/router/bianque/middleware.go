@@ -1817,3 +1817,33 @@ func _updatemypreferencesMw() []app.HandlerFunc {
 	// your code...
 	return nil
 }
+
+func _projectsMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _listprojectsMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _deleteprojectMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _updateprojectMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _createprojectMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}
+
+func _id3Mw() []app.HandlerFunc {
+	// your code...
+	return nil
+}

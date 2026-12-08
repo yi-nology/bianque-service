@@ -389,7 +389,7 @@ func TestListSummariesTeamSQL(t *testing.T) {
 	seedTeamPageSessions(t, db)
 
 	// ① admin（隔离不收紧 ⇒ 6 条全可见、a/b 交错）：首页满 2 条 + 次页 1 条收口。
-	p1, next, err := svc.ListSummariesPage(ctx, "", 2, "team-a", vAdmin)
+	p1, next, err := svc.ListSummariesPage(ctx, "", 2, "team-a", "", vAdmin)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -407,7 +407,7 @@ func TestListSummariesTeamSQL(t *testing.T) {
 	if next == "" {
 		t.Fatal("尚有 t-a3 未取，首页 next_cursor 不应为空串")
 	}
-	p2, next2, err := svc.ListSummariesPage(ctx, next, 2, "team-a", vAdmin)
+	p2, next2, err := svc.ListSummariesPage(ctx, next, 2, "team-a", "", vAdmin)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -419,14 +419,14 @@ func TestListSummariesTeamSQL(t *testing.T) {
 	}
 
 	// ② 隔离与 team 过滤同层：alice（team-a 成员）同参数翻页与 admin 全序一致。
-	ap1, anext, err := svc.ListSummariesPage(ctx, "", 2, "team-a", vAlice)
+	ap1, anext, err := svc.ListSummariesPage(ctx, "", 2, "team-a", "", vAlice)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(ap1) != 2 || ap1[0].SessionID != "t-a1" || ap1[1].SessionID != "t-a2" || anext == "" {
 		t.Fatalf("隔离成员首页应同 admin（满 2 条+游标）: %d 条 next=%q", len(ap1), anext)
 	}
-	ap2, anext2, err := svc.ListSummariesPage(ctx, anext, 2, "team-a", vAlice)
+	ap2, anext2, err := svc.ListSummariesPage(ctx, anext, 2, "team-a", "", vAlice)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -435,7 +435,7 @@ func TestListSummariesTeamSQL(t *testing.T) {
 	}
 
 	// ③ 非本队 team：alice 非 team-b 成员、team-b 行亦非其属主 ⇒ SQL 空集无泄露。
-	bp, bnext, err := svc.ListSummariesPage(ctx, "", 2, "team-b", vAlice)
+	bp, bnext, err := svc.ListSummariesPage(ctx, "", 2, "team-b", "", vAlice)
 	if err != nil {
 		t.Fatal(err)
 	}

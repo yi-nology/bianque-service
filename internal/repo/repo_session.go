@@ -417,15 +417,17 @@ func ClaimPendingSessions(ctx context.Context, db *gorm.DB, owner string, limit 
 type SessionSummary struct {
 	// ID 行主键（批B1 keyset 分页决胜键）：不透出 wire（json:"-"），只作
 	// (updated_at, id) 游标的第二键位——同 updated_at 的会话以 id 定序续页。
-	ID               uint64  `json:"-"`
-	SessionID        string  `json:"session_id"`
-	CaseID           string  `json:"case_id"`
-	Status           string  `json:"status"`
-	Title            string  `json:"title"`
-	Host             string  `json:"host"`
-	Cluster          string  `json:"cluster"`
-	TargetPending    bool    `json:"target_pending"`
-	TeamID           string  `json:"team_id"`
+	ID            uint64 `json:"-"`
+	SessionID     string `json:"session_id"`
+	CaseID        string `json:"case_id"`
+	Status        string `json:"status"`
+	Title         string `json:"title"`
+	Host          string `json:"host"`
+	Cluster       string `json:"cluster"`
+	TargetPending bool   `json:"target_pending"`
+	TeamID        string `json:"team_id"`
+	// ProjectID 项目空间归属（0.23；空=未归属）。
+	ProjectID        string  `json:"project_id"`
 	PromptTokens     int64   `json:"prompt_tokens"`
 	CompletionTokens int64   `json:"completion_tokens"`
 	LLMCalls         int64   `json:"llm_calls"`
@@ -459,7 +461,7 @@ type SessionSummary struct {
 // 末列批六四四：处理本会话的专家 = 最后一个带 agent_slug 的环节（id 序即环节
 // 创建序，与详情接口 steps 快照顺序一致）。关联子查询走 session_id 索引。
 const sessionSummarySelect = "id, session_id, case_id, status, title, host, " +
-	"prompt_tokens, completion_tokens, llm_calls, cost_usd, cost_unpriced_calls, updated_at, cluster, target_pending, team_id, " +
+	"prompt_tokens, completion_tokens, llm_calls, cost_usd, cost_unpriced_calls, updated_at, cluster, target_pending, team_id, project_id, " +
 	"(SELECT agent_slug FROM bq_case_step WHERE session_id = bq_session.session_id AND COALESCE(agent_slug, '') != '' ORDER BY id DESC LIMIT 1) AS expert_slug"
 
 // ListSessionSummaries 最近 limit 条会话摘要（新→旧，id 序）。owner 非空时只取该归属的
@@ -544,6 +546,8 @@ type SessionListOpts struct {
 	Viewer     string
 	TeamSlugs  []string
 	TeamFilter string
+	// ProjectFilter 项目切片（0.23）：空=全量；"none"=未归属；其余=project_id 等值。
+	ProjectFilter string
 }
 
 // ListSessionSummariesPage 会话列表 keyset 分页（批B1，GET /api/v1/sessions 数据面；
@@ -575,6 +579,14 @@ func ListSessionSummariesPage(ctx context.Context, db *gorm.DB, opts SessionList
 	// (updated_at,id) 上，翻页不稀疏不丢行（handler 内存后滤退役）。
 	if opts.TeamFilter != "" {
 		q = q.Where("team_id = ?", opts.TeamFilter)
+	}
+	// 0.23 项目切片：与 team 同层 AND；"none" 含空串与 NULL（AutoMigrate 加列的历史行）。
+	if opts.ProjectFilter != "" {
+		if opts.ProjectFilter == "none" {
+			q = q.Where("project_id = '' OR project_id IS NULL")
+		} else {
+			q = q.Where("project_id = ?", opts.ProjectFilter)
+		}
 	}
 	if err := q.Order("updated_at DESC, id DESC").Limit(opts.Limit + 1).Find(&out).Error; err != nil {
 		return nil, false, err

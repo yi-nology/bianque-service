@@ -43,6 +43,7 @@ include "workspace.thrift"
 include "asset.thrift"
 include "assetscope.thrift"
 include "requirement.thrift"
+include "project.thrift"
 include "runner.thrift"
 include "rsi.thrift"
 
@@ -778,6 +779,12 @@ service BianqueAPI {
     requirement.RequirementBoard GetRequirementBoard() (api.get="/api/v1/requirements/board")
     // 交付分析（LoopForge 统计·交付 Tab 对齐）：四段漏斗 + 负责人/来源/工作流下钻。
     requirement.DeliveryAnalyticsView GetDeliveryAnalytics(1: requirement.DeliveryAnalyticsReq req) (api.get="/api/v1/requirements/analytics")
+
+    // ─── 项目空间（0.23 LoopForge Project 对齐 MVP）───
+    project.ProjectListView ListProjects() (api.get="/api/v1/projects")
+    project.ProjectView CreateProject(1: project.CreateProjectReq req) (api.post="/api/v1/projects")
+    project.ProjectView UpdateProject(1: project.UpdateProjectReq req) (api.post="/api/v1/projects/:id/update")
+    project.DeleteProjectView DeleteProject(1: project.DeleteProjectReq req) (api.post="/api/v1/projects/:id/delete")
 
     requirement.RequirementView GetRequirement(1: requirement.GetRequirementReq req) (api.get="/api/v1/requirements/:requirement_id")
 

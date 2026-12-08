@@ -1814,3 +1814,27 @@ func GetMyPreferences(ctx context.Context, c *app.RequestContext) {
 func UpdateMyPreferences(ctx context.Context, c *app.RequestContext) {
 	authHandlers{}.UpdateMyPreferences(ctx, c)
 }
+
+// ListProjects .
+// @router /api/v1/projects [GET]
+func ListProjects(ctx context.Context, c *app.RequestContext) {
+	projectHandlers{}.ListProjects(ctx, c)
+}
+
+// CreateProject .
+// @router /api/v1/projects [POST]
+func CreateProject(ctx context.Context, c *app.RequestContext) {
+	projectHandlers{}.CreateProject(ctx, c)
+}
+
+// UpdateProject .
+// @router /api/v1/projects/:id/update [POST]
+func UpdateProject(ctx context.Context, c *app.RequestContext) {
+	projectHandlers{}.UpdateProject(ctx, c)
+}
+
+// DeleteProject .
+// @router /api/v1/projects/:id/delete [POST]
+func DeleteProject(ctx context.Context, c *app.RequestContext) {
+	projectHandlers{}.DeleteProject(ctx, c)
+}

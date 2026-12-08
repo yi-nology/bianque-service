@@ -85,6 +85,8 @@ var registrations = []interface{ TableName() string }{
 	EngineSnapshot{}, EngineEvent{},
 	// 需求域（M1b，bq_requirement；creator 隔离自动罩 + ShapeOwnerOrTeam 读面）
 	Requirement{},
+	// 项目空间（0.23，bq_project；creator 隔离自动罩 + 团队可见面）
+	Project{},
 	Runner{},        // M3-A 执行机器登记面（bq_runner）
 	ChainRevision{}, // M4-A 链修订历史（bq_chain_revision）
 	RSITask{},       // M5-C1 RSI 改进任务（bq_rsi_task）

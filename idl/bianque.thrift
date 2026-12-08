@@ -772,6 +772,8 @@ service BianqueAPI {
     requirement.RequirementList ListRequirements() (api.get="/api/v1/requirements")
 
     requirement.RequirementBoard GetRequirementBoard() (api.get="/api/v1/requirements/board")
+    // 交付分析（LoopForge 统计·交付 Tab 对齐）：四段漏斗 + 负责人/来源/工作流下钻。
+    requirement.DeliveryAnalyticsView GetDeliveryAnalytics(1: requirement.DeliveryAnalyticsReq req) (api.get="/api/v1/requirements/analytics")
 
     requirement.RequirementView GetRequirement(1: requirement.GetRequirementReq req) (api.get="/api/v1/requirements/:requirement_id")
 

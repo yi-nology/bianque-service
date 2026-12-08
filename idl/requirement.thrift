@@ -96,3 +96,63 @@ struct DispatchRequirementView {
     2: string chain_slug       (api.json="chain_slug")          // effective template slug
     3: RequirementView requirement (api.json="requirement")
 }
+
+// 交付分析（LoopForge Observability 交付 Tab 对齐）：四段漏斗 + 下钻 + 明细。
+struct DeliveryFunnelView {
+    1: i32 total      (api.json="total")
+    2: i32 dispatched (api.json="dispatched")
+    3: i32 succeeded  (api.json="succeeded")
+    4: i32 delivered  (api.json="delivered")
+    5: i32 reopened   (api.json="reopened")
+}
+
+struct DeliveryOwnerRowView {
+    1: string owner       (api.json="owner")
+    2: i32 total          (api.json="total")
+    3: i32 in_progress    (api.json="in_progress")
+    4: i32 delivered      (api.json="delivered")
+    5: double delivery_pct (api.json="delivery_pct")
+}
+
+struct DeliverySourceRowView {
+    1: string source      (api.json="source")
+    2: i32 total          (api.json="total")
+    3: i32 dispatched     (api.json="dispatched")
+    4: i32 delivered      (api.json="delivered")
+}
+
+struct DeliveryChainRowView {
+    1: string chain_slug  (api.json="chain_slug")
+    2: i32 total          (api.json="total")
+    3: i32 dispatched     (api.json="dispatched")
+    4: i32 succeeded      (api.json="succeeded")
+    5: i32 delivered      (api.json="delivered")
+    6: double delivery_pct (api.json="delivery_pct")
+}
+
+struct DeliveryDetailRowView {
+    1: i64 id                        (api.json="id")
+    2: string title                  (api.json="title")
+    3: string owner                  (api.json="owner")
+    4: string status                 (api.json="status")
+    5: string delivery_state         (api.json="delivery_state")
+    6: string source_type            (api.json="source_type")
+    7: string chain_slug             (api.json="chain_slug")
+    8: string latest_session_state   (api.json="latest_session_state")
+    9: i32 session_count             (api.json="session_count")
+    10: string updated_at            (api.json="updated_at")
+}
+
+struct DeliveryAnalyticsReq {
+    1: optional i32 days (api.query="days") // 1–365，缺省 30
+}
+
+struct DeliveryAnalyticsView {
+    1: i32 days                        (api.json="days")
+    2: string generated_at             (api.json="generated_at")
+    3: DeliveryFunnelView funnel       (api.json="funnel")
+    4: list<DeliveryOwnerRowView> by_owner   (api.json="by_owner")
+    5: list<DeliverySourceRowView> by_source (api.json="by_source")
+    6: list<DeliveryChainRowView> by_chain   (api.json="by_chain")
+    7: list<DeliveryDetailRowView> details   (api.json="details")
+}

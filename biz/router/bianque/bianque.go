@@ -133,7 +133,7 @@ func Register(r *server.Hertz) {
 			_overview.GET("/usage-report", append(_getusagereportMw(), bianque.GetUsageReport)...)
 			// 手写路由（IDL 未声明；事件流按会话逐条 SSE，非总览视图）。hz update 只认
 			// IDL 声明 ⇒ 每次 idl-gen 都会删掉本行；契约门禁 TestHandWrittenRoutesRegistered
-			// 会当场抓红。已复发 22 次（批421/610/644/648/681/701/702/B1/B4/B5/0.11-0.20），
+			// 会当场抓红。已复发 23 次（批421/610/644/648/681/701/702/B1/B4/B5/0.11-0.22），
 			// 救援时按标记 grep 直达现场。
 			// DO NOT DELETE: HANDWRITTEN_ROUTE get /api/v1/overview/activity
 			_overview.GET("/activity", append(_getoverviewactivityMw(), bianque.GetOverviewActivity)...)

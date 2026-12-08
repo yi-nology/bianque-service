@@ -5911,6 +5911,8 @@ type CreateSessionReq struct {
 	TeamSlug string `thrift:"team_slug,8" form:"team_slug" json:"team_slug" query:"team_slug"`
 	// 会话级自定义设定（批次二百三十五「灵魂设定」；空=未设置）
 	CustomInstruction string `thrift:"custom_instruction,9" form:"custom_instruction" json:"custom_instruction" query:"custom_instruction"`
+	// 新会话思考档（auto|on|off；空=个人偏好/平台缺省；
+	Thinking *string `thrift:"thinking,10,optional" form:"thinking" json:"thinking,omitempty" query:"thinking"`
 }
 
 func NewCreateSessionReq() *CreateSessionReq {
@@ -5961,20 +5963,34 @@ func (p *CreateSessionReq) GetCustomInstruction() (v string) {
 	return p.CustomInstruction
 }
 
+var CreateSessionReq_Thinking_DEFAULT string
+
+func (p *CreateSessionReq) GetThinking() (v string) {
+	if !p.IsSetThinking() {
+		return CreateSessionReq_Thinking_DEFAULT
+	}
+	return *p.Thinking
+}
+
 var fieldIDToName_CreateSessionReq = map[int16]string{
-	1: "entry",
-	2: "input",
-	3: "host",
-	4: "expert_slug",
-	5: "policy_mode",
-	6: "cluster",
-	7: "file_ids",
-	8: "team_slug",
-	9: "custom_instruction",
+	1:  "entry",
+	2:  "input",
+	3:  "host",
+	4:  "expert_slug",
+	5:  "policy_mode",
+	6:  "cluster",
+	7:  "file_ids",
+	8:  "team_slug",
+	9:  "custom_instruction",
+	10: "thinking",
 }
 
 func (p *CreateSessionReq) IsSetPolicyMode() bool {
 	return p.PolicyMode != nil
+}
+
+func (p *CreateSessionReq) IsSetThinking() bool {
+	return p.Thinking != nil
 }
 
 func (p *CreateSessionReq) Read(iprot thrift.TProtocol) (err error) {
@@ -6065,6 +6081,14 @@ func (p *CreateSessionReq) Read(iprot thrift.TProtocol) (err error) {
 		case 9:
 			if fieldTypeId == thrift.STRING {
 				if err = p.ReadField9(iprot); err != nil {
+					goto ReadFieldError
+				}
+			} else if err = iprot.Skip(fieldTypeId); err != nil {
+				goto SkipFieldError
+			}
+		case 10:
+			if fieldTypeId == thrift.STRING {
+				if err = p.ReadField10(iprot); err != nil {
 					goto ReadFieldError
 				}
 			} else if err = iprot.Skip(fieldTypeId); err != nil {
@@ -6216,6 +6240,17 @@ func (p *CreateSessionReq) ReadField9(iprot thrift.TProtocol) error {
 	p.CustomInstruction = _field
 	return nil
 }
+func (p *CreateSessionReq) ReadField10(iprot thrift.TProtocol) error {
+
+	var _field *string
+	if v, err := iprot.ReadString(); err != nil {
+		return err
+	} else {
+		_field = &v
+	}
+	p.Thinking = _field
+	return nil
+}
 
 func (p *CreateSessionReq) Write(oprot thrift.TProtocol) (err error) {
 	var fieldId int16
@@ -6257,6 +6292,10 @@ func (p *CreateSessionReq) Write(oprot thrift.TProtocol) (err error) {
 		}
 		if err = p.writeField9(oprot); err != nil {
 			fieldId = 9
+			goto WriteFieldError
+		}
+		if err = p.writeField10(oprot); err != nil {
+			fieldId = 10
 			goto WriteFieldError
 		}
 	}
@@ -6438,6 +6477,25 @@ WriteFieldBeginError:
 	return thrift.PrependError(fmt.Sprintf("%T write field 9 begin error: ", p), err)
 WriteFieldEndError:
 	return thrift.PrependError(fmt.Sprintf("%T write field 9 end error: ", p), err)
+}
+
+func (p *CreateSessionReq) writeField10(oprot thrift.TProtocol) (err error) {
+	if p.IsSetThinking() {
+		if err = oprot.WriteFieldBegin("thinking", thrift.STRING, 10); err != nil {
+			goto WriteFieldBeginError
+		}
+		if err := oprot.WriteString(*p.Thinking); err != nil {
+			return err
+		}
+		if err = oprot.WriteFieldEnd(); err != nil {
+			goto WriteFieldEndError
+		}
+	}
+	return nil
+WriteFieldBeginError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 10 begin error: ", p), err)
+WriteFieldEndError:
+	return thrift.PrependError(fmt.Sprintf("%T write field 10 end error: ", p), err)
 }
 
 func (p *CreateSessionReq) String() string {

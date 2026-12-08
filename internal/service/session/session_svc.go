@@ -391,6 +391,22 @@ func normalizeCustomInstruction(s string) (string, error) {
 // tenant:iso 新建**自有行**（TeamID 缺省空；挂团走 SetSessionTeam 的成员闸）——
 // 本函数不读他租户数据，故服务层不做跨租户判定；团队派发闸见 ValidateExpertSlugFor。
 func (s *SessionSvc) Create(ctx context.Context, entry, input, host, cluster, expertSlug, policyMode, customInstruction, creator string, v identity.Viewer, fileIDs ...string) (*model.Session, error) {
+	return s.create(ctx, entry, input, host, cluster, expertSlug, policyMode, customInstruction, "", creator, v, fileIDs...)
+}
+
+// CreateWithThinking 建会话并显式指定思考档（0.22，工作台 composer 对齐）：
+// 显式值 > 个人偏好 > 平台缺省；匿名在 anon_force_fast 下仍强制 off。
+//
+// tenant:iso 与 Create 同源：新建**自有行**，不读他租户数据（团队派发闸同 Create）。
+func (s *SessionSvc) CreateWithThinking(ctx context.Context, entry, input, host, cluster, expertSlug, policyMode, customInstruction, thinking, creator string, v identity.Viewer, fileIDs ...string) (*model.Session, error) {
+	return s.create(ctx, entry, input, host, cluster, expertSlug, policyMode, customInstruction, thinking, creator, v, fileIDs...)
+}
+
+// create 建会话主体（Create/CreateWithThinking 共用）。
+//
+// tenant:iso 新建自有行；不读他租户数据——团队派发闸 ValidateExpertSlugFor 与
+// 偏好读取均按 creator 本人收敛，隔离判定点与 Create 同源。
+func (s *SessionSvc) create(ctx context.Context, entry, input, host, cluster, expertSlug, policyMode, customInstruction, thinking, creator string, v identity.Viewer, fileIDs ...string) (*model.Session, error) {
 	if err := ValidateSessionInput(entry, input, host); err != nil {
 		return nil, err
 	}
@@ -407,6 +423,16 @@ func (s *SessionSvc) Create(ctx context.Context, entry, input, host, cluster, ex
 		if strings.TrimSpace(policyMode) == "" {
 			policyMode = pref.PolicyMode
 		}
+		if strings.TrimSpace(thinking) == "" {
+			thinking = pref.Thinking
+		}
+	}
+	// 思考档显式值（0.22）：auto|on|off；空=偏好/平台缺省。非法值在创建前拒绝。
+	thinking = strings.ToLower(strings.TrimSpace(thinking))
+	switch thinking {
+	case "", "auto", "on", "off":
+	default:
+		return nil, ekiterrors.NewBadRequestError("thinking 非法（auto|on|off）")
 	}
 	customInstruction, err := normalizeCustomInstruction(customInstruction)
 	if err != nil {
@@ -443,10 +469,10 @@ func (s *SessionSvc) Create(ctx context.Context, entry, input, host, cluster, ex
 	// 不置位：机器编排行为不变；host 缺省 localhost 照旧，下游对空值零感知。
 	targetPending := noExplicitTarget && !model.IsMachineCreator(creator) &&
 		(entry == "incident" || entry == "patrol" || entry == "query")
-	// 思考档：匿名强制快档优先；否则偏好缺省（空=auto 平台缺省）。
-	thinking := thinkingFor(v, s.anonForceFast)
-	if thinking == "" && pref != nil {
-		thinking = pref.Thinking
+	// 思考档：匿名强制快档（anon_force_fast）对显式值与偏好都不豁免；其余保留
+	// 显式 > 偏好 > 平台缺省（空=auto）的裁决链。
+	if s.anonForceFast && v.Anonymous() {
+		thinking = "off"
 	}
 	now := time.Now()
 	sess := &model.Session{
@@ -497,14 +523,6 @@ func (s *SessionSvc) Create(ctx context.Context, entry, input, host, cluster, ex
 		s.credAudit(sess.SessionID, sess.CaseID, host) // 凭证 per-use 归因（凭证平面 P2）
 	}
 	return sess, nil
-}
-
-// thinkingFor 创建时的思考档位：匿名且钳制开时强制快档（off），其余空=auto（会话级设置可后改）。
-func thinkingFor(v identity.Viewer, forceFast bool) string {
-	if forceFast && v.Anonymous() {
-		return "off"
-	}
-	return ""
 }
 
 // Cancel 取消会话：created/waiting_approval 直接落 cancelled 终态；running/waiting_approval

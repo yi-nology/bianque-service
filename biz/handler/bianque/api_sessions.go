@@ -88,7 +88,7 @@ func (sessionsHandlers) CreateSession(ctx context.Context, c *app.RequestContext
 	// 身份隔离面（spec 2026-09-21）：creator/配额档位统一取 viewer——登录态=sub+role，
 	// 匿名=anon:<client_id>（缺头回落按 IP）；匿名会话强制快档在服务层钳制。
 	viewer := viewerOf(c)
-	sess, err := deps.Sessions.Create(ctx, req.Entry, req.Input, req.Host, req.Cluster, req.ExpertSlug, req.GetPolicyMode(), req.CustomInstruction, viewer.Identity, viewer, req.FileIds...)
+	sess, err := deps.Sessions.CreateWithThinking(ctx, req.Entry, req.Input, req.Host, req.Cluster, req.ExpertSlug, req.GetPolicyMode(), req.CustomInstruction, req.GetThinking(), viewer.Identity, viewer, req.FileIds...)
 	if err != nil {
 		failCoded(ctx, c, err)
 		return

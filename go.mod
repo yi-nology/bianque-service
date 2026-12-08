@@ -20,30 +20,30 @@ require (
 	github.com/mark3labs/mcp-go v1.6.0
 	github.com/milvus-io/milvus-sdk-go/v2 v2.4.2
 	github.com/nats-io/nats.go v1.56.0
-	github.com/oagentkit/agent v0.17.0
-	github.com/oagentkit/guardx v0.30.0
+	github.com/oagentkit/agent v0.17.1
+	github.com/oagentkit/guardx v0.31.0
 	github.com/oagentkit/llm v0.27.0
-	github.com/oagentkit/mcpkit v0.15.0
+	github.com/oagentkit/mcpkit v0.15.1
 	github.com/oagentkit/promptx v0.11.0
 	github.com/oagentkit/queue v0.13.0
 	github.com/oagentkit/rag v0.13.0
-	github.com/oagentkit/runtime v0.14.0
+	github.com/oagentkit/runtime v0.14.1
 	github.com/oagentkit/skillkit v0.10.7
-	github.com/oagentkit/textx v0.14.0
-	github.com/oagentkit/toolgate v0.17.5
+	github.com/oagentkit/textx v0.14.1
+	github.com/oagentkit/toolgate v0.17.6
 	github.com/oagentkit/toolname v0.2.1
-	github.com/oagentkit/tools v0.17.0
+	github.com/oagentkit/tools v0.18.0
 	github.com/oekit/authx v0.16.0
 	github.com/oekit/bootstrap v0.8.0
 	github.com/oekit/bootstrap/nacos v0.3.27
-	github.com/oekit/concurrency v0.43.0
+	github.com/oekit/concurrency v0.45.0
 	github.com/oekit/gormx v0.16.1
 	github.com/oekit/hertz v0.17.0
-	github.com/oekit/logx v0.14.0
+	github.com/oekit/logx v0.15.0
 	github.com/oekit/metrics v0.4.3
 	github.com/oekit/middleware v0.26.0
 	github.com/oekit/network v0.14.0
-	github.com/oekit/pkg v0.68.2
+	github.com/oekit/pkg v0.76.0
 	github.com/oekit/registry/nacos v0.2.0
 	github.com/oekit/timertask v0.5.14
 	github.com/oekit/timertask/redis v0.2.22
@@ -53,9 +53,9 @@ require (
 	github.com/redis/go-redis/v9 v9.23.0
 	github.com/santhosh-tekuri/jsonschema/v6 v6.0.3
 	github.com/yi-nology/agent-memory v0.16.0
-	github.com/yi-nology/goagent-kernel v0.80.1-0.20261202112008-50731a39cf30
-	github.com/yi-nology/goagent-runtime v0.10.1-0.20261202111737-d3932be5926d
-	github.com/yi-nology/goagent-runtime/bridge v0.2.1-0.20261130115306-6afdcdba622a
+	github.com/yi-nology/goagent-kernel v0.93.1
+	github.com/yi-nology/goagent-runtime v0.17.0
+	github.com/yi-nology/goagent-runtime/bridge v0.3.0
 	github.com/yi-nology/gopkg v0.3.0
 	go.opentelemetry.io/otel v1.47.0
 	go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracehttp v1.47.0
@@ -197,6 +197,7 @@ require (
 	github.com/oekit/nns/nacos v0.1.0 // indirect
 	github.com/oekit/registry v0.10.0 // indirect
 	github.com/oekit/registry/nacosimpl v0.3.0 // indirect
+	github.com/oekit/workflow v0.11.6 // indirect
 	github.com/open-dingtalk/dingtalk-stream-sdk-go v0.9.1 // indirect
 	github.com/orcaman/concurrent-map v0.0.0-20210501183033-44dafcb38ecc // indirect
 	github.com/pelletier/go-toml/v2 v2.4.3 // indirect
@@ -260,6 +261,6 @@ require (
 	modernc.org/libc v1.81.0 // indirect
 	modernc.org/mathutil v1.7.1 // indirect
 	modernc.org/memory v1.12.1 // indirect
-	modernc.org/sqlite v1.62.0 // indirect
+	modernc.org/sqlite v1.64.0 // indirect
 	mvdan.cc/sh/v3 v3.14.1 // indirect
 )

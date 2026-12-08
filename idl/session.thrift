@@ -171,8 +171,7 @@ struct CreateSessionReq {
     2: required string input      (api.json="input")
     3: string host                (api.json="host")
     4: string expert_slug         (api.json="expert_slug")  // 显式绑定执行专家；空=自动路由（专家粘性会话）
-    5: optional string policy_mode (api.json="policy_mode") // 执行策略模式（spec 2026-09-14-policy-modes-audit-gate-design）：
-                                                             // confirm|auto|plan|full；空=conf 缺省档
+    5: optional string policy_mode (api.json="policy_mode") // 执行策略模式 confirm|auto|plan|full（空=conf 缺省档；spec 2026-09-14-policy-modes-audit-gate-design）
     6: string cluster             (api.json="cluster")      // K8s 诊断目标集群（=kubeconfig 凭证名；host 与 cluster 二选一）
     7: list<string> file_ids      (api.json="file_ids")     // 随附附件（批次八十三，先传后绑；先 POST /files 拿 id）
     8: string team_slug           (api.json="team_slug")    // 团队作用域（批次九十四；须为创建者所属团队；空=不挂团队）

@@ -1796,3 +1796,9 @@ func ExportEfficiencySVG(ctx context.Context, c *app.RequestContext) {
 func ReplaySession(ctx context.Context, c *app.RequestContext) {
 	sessionsHandlers{}.ReplaySession(ctx, c)
 }
+
+// GetDeliveryAnalytics .
+// @router /api/v1/requirements/analytics [GET]
+func GetDeliveryAnalytics(ctx context.Context, c *app.RequestContext) {
+	requirementsHandlers{}.GetDeliveryAnalytics(ctx, c)
+}

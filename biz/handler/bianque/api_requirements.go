@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"time"
 
 	common "git.enjoye.top/enjoydream/bianque/biz/model/common"
 	requirement "git.enjoye.top/enjoydream/bianque/biz/model/requirement"
@@ -286,4 +287,64 @@ func (requirementsHandlers) DeleteRequirement(ctx context.Context, c *app.Reques
 		return
 	}
 	mw.SuccessResp(c, new(common.EmptyResp))
+}
+
+// GetDeliveryAnalytics 交付分析（LoopForge 统计·交付 Tab）：四段漏斗 + 下钻 + 明细。
+func (requirementsHandlers) GetDeliveryAnalytics(ctx context.Context, c *app.RequestContext) {
+	if blockedShareReader(ctx, c) {
+		return
+	}
+	if !requireLogin(ctx, c) {
+		return
+	}
+	var req requirement.DeliveryAnalyticsReq
+	if !bindReq(c, &req, "请求参数非法") {
+		return
+	}
+	days := 30
+	if req.Days != nil {
+		days = int(*req.Days)
+	}
+	a, err := deps.Requirements.DeliveryAnalytics(ctx, viewerOf(c), days)
+	if err != nil {
+		failCoded(ctx, c, err)
+		return
+	}
+	out := &requirement.DeliveryAnalyticsView{
+		Days: int32(a.Days), GeneratedAt: a.GeneratedAt,
+		Funnel: &requirement.DeliveryFunnelView{
+			Total: int32(a.Funnel.Total), Dispatched: int32(a.Funnel.Dispatched),
+			Succeeded: int32(a.Funnel.Succeeded), Delivered: int32(a.Funnel.Delivered), Reopened: int32(a.Funnel.Reopened),
+		},
+		ByOwner:  make([]*requirement.DeliveryOwnerRowView, 0, len(a.ByOwner)),
+		BySource: make([]*requirement.DeliverySourceRowView, 0, len(a.BySource)),
+		ByChain:  make([]*requirement.DeliveryChainRowView, 0, len(a.ByChain)),
+		Details:  make([]*requirement.DeliveryDetailRowView, 0, len(a.Details)),
+	}
+	for _, r := range a.ByOwner {
+		out.ByOwner = append(out.ByOwner, &requirement.DeliveryOwnerRowView{
+			Owner: r.Owner, Total: int32(r.Total), InProgress: int32(r.InProgress),
+			Delivered: int32(r.Delivered), DeliveryPct: r.DeliveryPct,
+		})
+	}
+	for _, r := range a.BySource {
+		out.BySource = append(out.BySource, &requirement.DeliverySourceRowView{
+			Source: r.Source, Total: int32(r.Total), Dispatched: int32(r.Dispatched), Delivered: int32(r.Delivered),
+		})
+	}
+	for _, r := range a.ByChain {
+		out.ByChain = append(out.ByChain, &requirement.DeliveryChainRowView{
+			ChainSlug: r.ChainSlug, Total: int32(r.Total), Dispatched: int32(r.Dispatched),
+			Succeeded: int32(r.Succeeded), Delivered: int32(r.Delivered), DeliveryPct: r.DeliveryPct,
+		})
+	}
+	for _, r := range a.Details {
+		out.Details = append(out.Details, &requirement.DeliveryDetailRowView{
+			ID: int64(r.ID), Title: r.Title, Owner: r.Owner, Status: r.Status,
+			DeliveryState: r.DeliveryState, SourceType: r.SourceType, ChainSlug: r.ChainSlug,
+			LatestSessionState: r.LatestSessionState, SessionCount: int32(r.SessionCount),
+			UpdatedAt: r.UpdatedAt.Format(time.RFC3339),
+		})
+	}
+	mw.SuccessResp(c, out)
 }

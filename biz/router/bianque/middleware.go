@@ -1797,3 +1797,8 @@ func _replaysessionMw() []app.HandlerFunc {
 	// your code...
 	return nil
 }
+
+func _getdeliveryanalyticsMw() []app.HandlerFunc {
+	// your code...
+	return nil
+}

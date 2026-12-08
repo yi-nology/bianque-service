@@ -6075,9 +6075,9 @@ type CreateSessionReq struct {
 	Host  string `thrift:"host,3" form:"host" json:"host" query:"host"`
 	// 显式绑定执行专家；空=自动路由（专家粘性会话）
 	ExpertSlug string `thrift:"expert_slug,4" form:"expert_slug" json:"expert_slug" query:"expert_slug"`
-	// 执行策略模式（spec 2026-09-14-policy-modes-audit-gate-design）：
+	// 执行策略模式 confirm|auto|plan|full（空=conf 缺省档；spec 2026-09-14-policy-modes-audit-gate-design）
 	PolicyMode *string `thrift:"policy_mode,5,optional" form:"policy_mode" json:"policy_mode,omitempty" query:"policy_mode"`
-	// confirm|auto|plan|full；空=conf 缺省档
+	// K8s 诊断目标集群（=kubeconfig 凭证名；host 与 cluster 二选一）
 	Cluster string `thrift:"cluster,6" form:"cluster" json:"cluster" query:"cluster"`
 	// 随附附件（批次八十三，先传后绑；先 POST /files 拿 id）
 	FileIds []string `thrift:"file_ids,7,default,list<string>" form:"file_ids" json:"file_ids" query:"file_ids"`
@@ -6085,9 +6085,9 @@ type CreateSessionReq struct {
 	TeamSlug string `thrift:"team_slug,8" form:"team_slug" json:"team_slug" query:"team_slug"`
 	// 会话级自定义设定（批次二百三十五「灵魂设定」；空=未设置）
 	CustomInstruction string `thrift:"custom_instruction,9" form:"custom_instruction" json:"custom_instruction" query:"custom_instruction"`
-	// 新会话思考档（auto|on|off；空=个人偏好/平台缺省；
+	// 新会话思考档（auto|on|off；空=个人偏好/平台缺省；匿名在 anon_force_fast 下强制 off——服务层钳制）
 	Thinking *string `thrift:"thinking,10,optional" form:"thinking" json:"thinking,omitempty" query:"thinking"`
-	// 匿名且在 anon_force_fast 下强制 off——服务层钳制）
+	// 项目空间归属（0.23；空=未归属；非空须当前用户可见）
 	ProjectID string `thrift:"project_id,11" form:"project_id" json:"project_id" query:"project_id"`
 }
 

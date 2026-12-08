@@ -60,6 +60,9 @@ type Session struct {
 	// RequirementID 关联需求（M1b，spec §4.1 B5 翻转 FK：需求跨会话、会话可关联/
 	// 更换/解除需求）。空=未关联。AutoMigrate 纯加列（批734 双活窗纪律）。
 	RequirementID string `gorm:"size:64;index" json:"requirement_id,omitempty"`
+	// ProjectID 项目空间归属（0.23 LoopForge Project 对齐 MVP）：空=未归属；
+	// 删除项目只解绑（本列置空），不删会话。AutoMigrate 纯加列。
+	ProjectID string `gorm:"size:32;index" json:"project_id,omitempty"`
 	// ClaimToken/LeaseUntil 认领租约地基（M1d，spec §5A；AutoMigrate 纯加列）：
 	// 认领时铸造 token+租约（taskboard 语义：token 由存储铸造、续期不递增），
 	// LeaseUntil 零值=不限期（taskboard.LeaseHeld 同口径）。本批资格判定不动

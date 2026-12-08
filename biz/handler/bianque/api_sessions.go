@@ -42,7 +42,7 @@ func (sessionsHandlers) ListSessions(ctx context.Context, c *app.RequestContext)
 	// TeamFilter），与 owner/teamSlugs 隔离条件同层生效——keyset 分页在过滤后集合上
 	// 翻页，页恒满 limit（原页内内存后滤会把交错页滤成稀疏页，已退役）；可见性仍在
 	// 服务层收口（creator OR 本队），非本队团队过滤为空集，无泄露面。
-	items, nextCursor, err := deps.Sessions.ListSummariesPage(ctx, req.GetCursor(), int(req.GetLimit()), strings.TrimSpace(req.GetTeam()), viewerOf(c))
+	items, nextCursor, err := deps.Sessions.ListSummariesPage(ctx, req.GetCursor(), int(req.GetLimit()), strings.TrimSpace(req.GetTeam()), strings.TrimSpace(req.GetProject()), viewerOf(c))
 	if err != nil {
 		failCoded(ctx, c, err)
 		return
@@ -64,6 +64,8 @@ func (sessionsHandlers) ListSessions(ctx context.Context, c *app.RequestContext)
 			ExpertSlug: optStr(s.ExpertSlug),
 			// 批六四八：未读标记（终态落定后没打开过；匿名/运行中恒 false）。
 			Unread: optBool(s.Unread),
+			// 0.23：项目空间归属（空=未归属）。
+			ProjectID: optStr(s.ProjectID),
 		})
 	}
 	mw.SuccessResp(c, resp)
@@ -88,7 +90,7 @@ func (sessionsHandlers) CreateSession(ctx context.Context, c *app.RequestContext
 	// 身份隔离面（spec 2026-09-21）：creator/配额档位统一取 viewer——登录态=sub+role，
 	// 匿名=anon:<client_id>（缺头回落按 IP）；匿名会话强制快档在服务层钳制。
 	viewer := viewerOf(c)
-	sess, err := deps.Sessions.CreateWithThinking(ctx, req.Entry, req.Input, req.Host, req.Cluster, req.ExpertSlug, req.GetPolicyMode(), req.CustomInstruction, req.GetThinking(), viewer.Identity, viewer, req.FileIds...)
+	sess, err := deps.Sessions.CreateWithThinking(ctx, req.Entry, req.Input, req.Host, req.Cluster, req.ExpertSlug, req.GetPolicyMode(), req.CustomInstruction, req.GetThinking(), strings.TrimSpace(req.ProjectID), viewer.Identity, viewer, req.FileIds...)
 	if err != nil {
 		failCoded(ctx, c, err)
 		return

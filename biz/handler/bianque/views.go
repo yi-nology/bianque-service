@@ -83,6 +83,8 @@ func toSessionView(s *model.Session) *session.SessionView {
 		TeamSlug:          optStr(s.TeamID),
 		ModelProfile:      optStr(s.ModelProfile),
 		Creator:           optStr(s.Creator),
+		// 0.23：项目空间归属（空=未归属）。
+		ProjectID: optStr(s.ProjectID),
 	}
 }
 

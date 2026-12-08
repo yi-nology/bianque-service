@@ -78,7 +78,7 @@ func TestCreateWithExplicitThinking(t *testing.T) {
 	svc := newIsoSvcOn(t, db, false, nil)
 
 	// 显式 thinking 压过偏好。
-	sess, err := svc.CreateWithThinking(context.Background(), "incident", "显式速答", "h1", "", "", "", "", "off", "alice", vAlice)
+	sess, err := svc.CreateWithThinking(context.Background(), "incident", "显式速答", "h1", "", "", "", "", "off", "", "alice", vAlice)
 	if err != nil {
 		t.Fatalf("建会话: %v", err)
 	}
@@ -86,17 +86,42 @@ func TestCreateWithExplicitThinking(t *testing.T) {
 		t.Fatalf("显式 thinking 应压过偏好，实得 %q", sess.Thinking)
 	}
 	// 非法值创建前拒绝。
-	if _, err := svc.CreateWithThinking(context.Background(), "incident", "非法档", "h1", "", "", "", "", "deep", "alice", vAlice); err == nil {
+	if _, err := svc.CreateWithThinking(context.Background(), "incident", "非法档", "h1", "", "", "", "", "deep", "", "alice", vAlice); err == nil {
 		t.Fatal("非法 thinking 应拒绝")
 	}
 	// 匿名 + anon_force_fast：显式 on 也被钳成 off。
 	svc.SetAnonForceFast(true)
 	anon := identity.Viewer{Identity: "anon:c9", Role: "anonymous"}
-	sess2, err := svc.CreateWithThinking(context.Background(), "incident", "匿名深思", "h1", "", "", "", "", "on", "anon:c9", anon)
+	sess2, err := svc.CreateWithThinking(context.Background(), "incident", "匿名深思", "h1", "", "", "", "", "on", "", "anon:c9", anon)
 	if err != nil {
 		t.Fatalf("建匿名会话: %v", err)
 	}
 	if sess2.Thinking != "off" {
 		t.Fatalf("匿名应强制快档，实得 %q", sess2.Thinking)
+	}
+}
+
+func TestCreateWithProject(t *testing.T) {
+	db := servicetest.OpenIsoDB(t)
+	if err := db.AutoMigrate(&model.UserPref{}, &model.Project{}); err != nil {
+		t.Fatalf("migrate: %v", err)
+	}
+	if err := db.Create(&model.Project{ID: "proj-a", Name: "支付网关", Creator: "alice"}).Error; err != nil {
+		t.Fatalf("project fixture: %v", err)
+	}
+	svc := newIsoSvcOn(t, db, false, nil)
+	sess, err := svc.CreateWithThinking(context.Background(), "incident", "项目归属", "h1", "", "", "", "", "", "proj-a", "alice", vAlice)
+	if err != nil {
+		t.Fatalf("建会话: %v", err)
+	}
+	if sess.ProjectID != "proj-a" {
+		t.Fatalf("project_id 未落: %q", sess.ProjectID)
+	}
+	// 不可见项目拒绝（bob 非创建者/非团队成员）。
+	if _, err := svc.CreateWithThinking(context.Background(), "incident", "越权项目", "h1", "", "", "", "", "", "proj-a", "bob", vBob); err == nil {
+		t.Fatal("不可见项目应拒绝")
+	}
+	if _, err := svc.CreateWithThinking(context.Background(), "incident", "不存在项目", "h1", "", "", "", "", "", "proj-x", "alice", vAlice); err == nil {
+		t.Fatal("不存在项目应拒绝")
 	}
 }

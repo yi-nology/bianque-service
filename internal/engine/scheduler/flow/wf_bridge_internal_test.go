@@ -1,19 +1,19 @@
 package flow
 
-// wf_bridge_internal_test.go —— 迁移接线（M1）纯判据测试：
-// 路由决策、变量路径解析、条件求值、运行身份。
-// （节点执行体复用 runAgentNode/runToolNode，其语义由既有用例覆盖；
-// 端到端实弹在 43 环境按 wf_engine=readonly 灰度验证。）
+// wf_bridge_internal_test.go —— 迁移接线（M1）判据：
+// 路由决策 / 变量池条件求值 / 运行身份 / 端到端双路行为探针（锚点复用为试金石）。
 
 import (
+	"context"
+	"strings"
 	"testing"
 
 	"github.com/yi-nology/goagent-kernel/protocol"
-	"github.com/yi-nology/goagent-runtime/workflow"
 
 	"git.enjoye.top/enjoydream/bianque/internal/agents"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
+	"git.enjoye.top/enjoydream/bianque/internal/repo"
 )
 
 func wfGraphNode(id, typ string) agents.GraphNode {
@@ -62,74 +62,32 @@ func TestRouteWF(t *testing.T) {
 	}
 }
 
-// TestWFLookup 变量路径解析：节点绑定 → 字段下钻（output/json/result 标记跳过）。
-func TestWFLookup(t *testing.T) {
-	report, err := workflow.JSON(map[string]any{"summary": "磁盘告警", "severity": "high"})
-	if err != nil {
-		t.Fatalf("构造 JSON 值失败: %v", err)
-	}
-	usage, err := workflow.JSON(map[string]any{"usage": 88.5, "status": "warn"})
-	if err != nil {
-		t.Fatalf("构造 JSON 值失败: %v", err)
-	}
-	vals := workflow.Values{
-		"a1": report,                // agent 报告（JSON）
-		"t1": usage,                 // tool 结果（JSON 嵌套）
-		"n1": workflow.Number(1.5),  // 数字绑定
-		"s1": workflow.String("hi"), // 字符串绑定
-	}
+// TestEvalWFWhenVars 条件求值 = legacy 变量池口径：sys.* / 节点命名空间 /
+// JSON Pointer / 既有四域（report/confidence/has_exec_advice/keyword）。
+func TestEvalWFWhenVars(t *testing.T) {
+	vars := newGraphVars()
+	vars.SetSys("input", "磁盘告警")
+	vars.SetNode("n1", "output", map[string]any{"severity": "high", "summary": "磁盘告警"})
+	st := &contract.ChainRunState{Input: "磁盘告警", Last: &protocol.Report{Confidence: "high", Summary: "磁盘"}}
+
 	cases := []struct {
-		name  string
-		parts []string
-		want  any
-		ok    bool
+		name string
+		when agents.ChainWhen
+		want bool
 	}{
-		{"报告字段", []string{"a1", "output", "severity"}, "high", true},
-		{"tool 嵌套下钻", []string{"t1", "output", "json", "usage"}, 88.5, true},
-		{"数字直取", []string{"n1"}, 1.5, true},
-		{"字符串直取", []string{"s1"}, "hi", true},
-		{"缺节点", []string{"zzz", "output"}, nil, false},
-		{"缺字段", []string{"a1", "output", "nope"}, nil, false},
-		{"非对象下钻", []string{"s1", "x"}, nil, false},
-		{"空路径段", []string{}, nil, false},
+		{"节点命名空间字段", agents.ChainWhen{Field: "n1.output.severity", Op: "eq", Value: "high"}, true},
+		{"JSON Pointer", agents.ChainWhen{Field: "n1.output", Pointer: "/severity", Op: "eq", Value: "high"}, true},
+		{"keyword 四域", agents.ChainWhen{Field: "keyword", Value: []string{"磁盘"}}, true},
+		{"confidence 四域", agents.ChainWhen{Field: "confidence", Op: "eq", Value: "high"}, true},
+		{"未解析路径", agents.ChainWhen{Field: "nope.output", Op: "eq", Value: "x"}, false},
+		{"值不匹配", agents.ChainWhen{Field: "n1.output.severity", Op: "eq", Value: "low"}, false},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			got, ok := wfLookup(vals, tc.parts)
-			if ok != tc.ok {
-				t.Fatalf("wfLookup ok=%v want %v (got=%v)", ok, tc.ok, got)
-			}
-			if ok && got != tc.want {
-				t.Fatalf("wfLookup=%v want %v", got, tc.want)
+			if got := evalWFWhenVars(vars, st, tc.when); got != tc.want {
+				t.Fatalf("evalWFWhenVars=%v want %v", got, tc.want)
 			}
 		})
-	}
-}
-
-// TestEvalWFWhen 条件求值：变量路径（含 JSON Pointer）与既有四域。
-func TestEvalWFWhen(t *testing.T) {
-	report, _ := workflow.JSON(map[string]any{"summary": "磁盘告警", "severity": "high"})
-	vals := workflow.Values{"a1": report}
-	in := workflow.Input{Values: vals}
-	st := &contract.ChainRunState{Input: "磁盘告警", Last: &protocol.Report{Confidence: "high", Summary: "磁盘"}}
-
-	if !evalWFWhen(st, agents.ChainWhen{Field: "a1.output.severity", Op: "eq", Value: "high"}, in) {
-		t.Fatal("变量路径 eq 应命中")
-	}
-	if !evalWFWhen(st, agents.ChainWhen{Field: "a1.output.json", Pointer: "/severity", Op: "eq", Value: "high"}, in) {
-		t.Fatal("JSON Pointer 应命中")
-	}
-	if evalWFWhen(st, agents.ChainWhen{Field: "a1.output.severity", Op: "eq", Value: "low"}, in) {
-		t.Fatal("不匹配不应命中")
-	}
-	if !evalWFWhen(st, agents.ChainWhen{Field: "keyword", Value: []string{"磁盘"}}, in) {
-		t.Fatal("keyword 判定应命中（既有四域）")
-	}
-	if !evalWFWhen(st, agents.ChainWhen{Field: "confidence", Op: "eq", Value: "high"}, in) {
-		t.Fatal("confidence 判定应命中")
-	}
-	if evalWFWhen(st, agents.ChainWhen{Field: "nope.output", Op: "eq", Value: "x"}, in) {
-		t.Fatal("未解析路径应未命中（不 panic）")
 	}
 }
 
@@ -149,4 +107,44 @@ func TestWFRunID(t *testing.T) {
 	if len(a) < len("sess-1|workflow/t|")+8 {
 		t.Fatalf("身份形态不符: %s", a)
 	}
+}
+
+// TestRunPackChainWFReadonlyIgnoresLegacyAnchor 端到端双路探针：
+// 同一夹具/链/输入，仅引擎开关不同——
+//
+//	legacy（off）：预置的「n1 已完成」续跑锚点生效 ⇒ n1 复用不烧 LLM（calls=1）；
+//	readonly    ：wf 路径不读 legacy 锚点，两节点都执行（calls=2），
+//	              聚合证据里不得出现锚点里的上轮结论。
+//
+// 这是「路由确实切换了引擎 + 两条续跑机制互不交叉」的硬证据。
+func TestRunPackChainWFReadonlyIgnoresLegacyAnchor(t *testing.T) {
+	run := func(t *testing.T, mode string, wantCalls int64) {
+		t.Helper()
+		s, db, calls := chainResumeFixture(t)
+		s.c.Deps().ChainWFEngine = mode
+		ctx := context.Background()
+		_ = repo.CreateSession(ctx, db, &model.Session{SessionID: "s1", CaseID: "c1", Status: model.SessionCreated})
+		row := &model.ChainResume{SessionID: "s1", ChainSlug: chainResumeSlug, InputSHA: chainInputHash("同一输入")}
+		repo.SetChainResumeNodes(row, []repo.ChainResumeNode{{Path: "n1", Ref: "specialists/memory-analysis",
+			Report: `{"agent_name":"specialists/memory-analysis","domain":"内存","symptom":"x","conclusion":"上轮内存结论：RSS 峰值 92%","confidence":"high","summary":"上轮内存分析已完成","scope":"in"}`}})
+		_ = repo.SaveChainResume(ctx, db, row)
+
+		sess := &model.Session{SessionID: "s1", CaseID: "c1", Status: model.SessionRunning}
+		ch := s.c.Deps().Chains[chainResumeSlug]
+		rep, err := s.RunPackChain(ctx, sess, "同一输入", "同一输入", ch, false)
+		if err != nil || rep == nil {
+			t.Fatalf("链应成功收敛（mode=%q）: %v", mode, err)
+		}
+		if got := calls.Load(); got != wantCalls {
+			t.Fatalf("mode=%q calls=%d want %d", mode, got, wantCalls)
+		}
+		if mode == "readonly" && strings.Contains(protocol.Render(rep), "RSS 峰值 92%") {
+			t.Fatal("wf 路径不应复用 legacy 续跑锚点")
+		}
+		if mode == "" && !strings.Contains(protocol.Render(rep), "RSS 峰值 92%") {
+			t.Fatal("legacy 路径应复用锚点结论（对照失效）")
+		}
+	}
+	t.Run("legacy 复用锚点", func(t *testing.T) { run(t, "", 1) })
+	t.Run("readonly 忽略锚点", func(t *testing.T) { run(t, "readonly", 2) })
 }

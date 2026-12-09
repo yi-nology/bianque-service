@@ -246,6 +246,9 @@ func (b *builder) agentNode(n agents.GraphNode) (workflow.Node, error) {
 	deps := b.deps
 	return workflow.AgentNode(n.ID,
 		func(_ context.Context, in workflow.Input) (string, error) {
+			if deps.Render != nil {
+				return deps.Render(n.ID, instruction, in), nil
+			}
 			return renderTemplate(instruction, in), nil
 		},
 		func(ctx context.Context, prompt string) (string, error) {
@@ -284,7 +287,11 @@ func (b *builder) toolNode(n agents.GraphNode) (workflow.Node, error) {
 		if deps.Tool == nil {
 			return nil, fmt.Errorf("wfengine: 未注入 Tool 执行体（节点 %s）", n.ID)
 		}
-		out, err := deps.Tool(ctx, n.ID, tool, renderArgs(args, in))
+		rendered := renderArgs(args, in)
+		if deps.RenderArgs != nil {
+			rendered = deps.RenderArgs(n.ID, args, in)
+		}
+		out, err := deps.Tool(ctx, n.ID, tool, rendered)
 		if err != nil {
 			if cont {
 				return workflow.Values{"result": workflow.MustJSON(map[string]any{})}, nil
@@ -310,22 +317,28 @@ func (b *builder) conditionNode(n agents.GraphNode) (workflow.Node, error) {
 		if deps.Cond == nil {
 			return nil, fmt.Errorf("wfengine: 未注入 Cond 判定（节点 %s）", n.ID)
 		}
+		port := agents.GraphCaseDefault
 		for _, c := range cases {
 			if c.ID == agents.GraphCaseDefault || c.When == nil {
 				continue // 兜底 case：最后统一落 default
 			}
 			hit, err := deps.Cond(ctx, *c.When, in)
 			if err != nil {
-				if cont {
-					return workflow.Values{"port": workflow.String(agents.GraphCaseDefault)}, nil
+				if !cont {
+					return nil, err
 				}
-				return nil, err
+				port = agents.GraphCaseDefault
+				break
 			}
 			if hit {
-				return workflow.Values{"port": workflow.String(c.ID)}, nil
+				port = c.ID
+				break
 			}
 		}
-		return workflow.Values{"port": workflow.String(agents.GraphCaseDefault)}, nil
+		if deps.OnCondition != nil {
+			deps.OnCondition(ctx, n.ID, port)
+		}
+		return workflow.Values{"port": workflow.String(port)}, nil
 	}, opts...), nil
 }
 

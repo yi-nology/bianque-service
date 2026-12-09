@@ -487,3 +487,114 @@ func TestRunnerValidates(t *testing.T) {
 		t.Fatal("空 runID 应被拒绝")
 	}
 }
+
+// TestRenderHook 渲染钩子优先：宿主注入 Render 时指令原样交给它（生产=
+// 调度层变量池的围栏渲染；内置简易渲染仅作回退）。
+func TestRenderHook(t *testing.T) {
+	fd := &fakeDeps{}
+	var gotPrompt string
+	fd.agent = func(_, instruction string) (string, error) {
+		gotPrompt = instruction
+		return "ok", nil
+	}
+	d := fd.deps()
+	// 钩子收到的是**原始模板**（未渲染），由宿主全权渲染。
+	d.Render = func(nodeID, tpl string, _ workflow.Input) string {
+		return "R[" + nodeID + "]" + tpl
+	}
+	fac, err := runtime.NewWorkflow(runtime.WorkflowConfig{})
+	if err != nil {
+		t.Fatalf("装配 facade 失败: %v", err)
+	}
+	defer func() { _ = fac.Close() }()
+	r, err := wfengine.NewRunner(facBinder{fac}, d)
+	if err != nil {
+		t.Fatalf("装配 Runner 失败: %v", err)
+	}
+	_, err = r.Run(context.Background(), "run-render", def("w/render", []agents.GraphNode{
+		node("a1", agents.GraphNodeAgent, withSlug("x"), withInstr("分析 {{input}}")),
+	}, nil), "磁盘告警")
+	if err != nil {
+		t.Fatalf("Run 失败: %v", err)
+	}
+	if gotPrompt != "R[a1]分析 {{input}}" {
+		t.Fatalf("Render 钩子应收到原始模板并优先：%q", gotPrompt)
+	}
+}
+
+// TestResumeAfterInterruption 中断（ctx 取消）后同 runID 再跑：已完成节点
+// 不重跑（runtime 快照恢复），未完成节点继续——M1「断点续跑走 runtime 快照」
+// 的判据（read-only 链迁移后不依赖 bq_chain_resume 锚点的前提）。
+func TestResumeAfterInterruption(t *testing.T) {
+	var n1Runs, n2Runs atomic.Int64
+	entered := make(chan struct{})
+	depsFor := func(block bool) wfengine.Deps {
+		return wfengine.Deps{
+			Agent: func(ctx context.Context, nodeID, slug, _ string) (string, error) {
+				switch slug {
+				case "n1":
+					n1Runs.Add(1)
+					return "one", nil
+				case "n2":
+					n2Runs.Add(1)
+					if block {
+						close(entered)
+						<-ctx.Done()
+						return "", ctx.Err()
+					}
+					return "two", nil
+				}
+				return "", nil
+			},
+		}
+	}
+	fac, err := runtime.NewWorkflow(runtime.WorkflowConfig{})
+	if err != nil {
+		t.Fatalf("装配 facade 失败: %v", err)
+	}
+	defer func() { _ = fac.Close() }()
+	gdef := def("w/resume", []agents.GraphNode{
+		node("n1", agents.GraphNodeAgent, withSlug("n1"), withInstr("a")),
+		node("n2", agents.GraphNodeAgent, withSlug("n2"), withInstr("b"), func(n *agents.GraphNode) {
+			// terminate：取消错误不得被 continue-on-error 吸收成「成功降级」，
+			// 要落到引擎的「取消非终态、快照可续跑」分支。
+			n.OnError = agents.ErrPolicyTerminate
+		}),
+	}, []agents.GraphEdge{edge("n1", "n2", "")})
+
+	// 第一次：n2 阻塞直到取消。
+	r1, err := wfengine.NewRunner(facBinder{fac}, depsFor(true))
+	if err != nil {
+		t.Fatalf("装配 Runner 失败: %v", err)
+	}
+	ctx1, cancel1 := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() {
+		_, runErr := r1.Run(ctx1, "run-resume", gdef, "x")
+		done <- runErr
+	}()
+	<-entered
+	cancel1()
+	if runErr := <-done; runErr == nil {
+		t.Fatal("取消的执行应返回错误")
+	}
+
+	// 第二次：同 runID 续跑——n1 不得重跑，n2 成功。
+	r2, err := wfengine.NewRunner(facBinder{fac}, depsFor(false))
+	if err != nil {
+		t.Fatalf("装配 Runner 失败: %v", err)
+	}
+	res, err := r2.Run(context.Background(), "run-resume", gdef, "x")
+	if err != nil {
+		t.Fatalf("续跑应成功: %v", err)
+	}
+	if res.Status != "succeeded" {
+		t.Fatalf("续跑终态应 succeeded：%s", res.Status)
+	}
+	if n1Runs.Load() != 1 {
+		t.Fatalf("已完成节点不得重跑：n1 runs=%d", n1Runs.Load())
+	}
+	if n2Runs.Load() != 2 {
+		t.Fatalf("n2 应执行两次（首次中断 + 续跑）：%d", n2Runs.Load())
+	}
+}

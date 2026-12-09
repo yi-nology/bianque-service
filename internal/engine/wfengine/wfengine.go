@@ -79,6 +79,19 @@ type Deps struct {
 	//（生产侧=调度层既有的变量池求值口径）。in 携带根输入（Run）与祖先
 	// 输出绑定（Values：节点 ID → 该节点输出值）。
 	Cond func(ctx context.Context, when agents.ChainWhen, in workflow.Input) (bool, error)
+
+	// Render 指令渲染（**进模型面**，宿主注入）。
+	//
+	// 生产必须注入——调度层的图变量池渲染对上游产出做「数据块围栏」隔离
+	// （防提示注入），与 legacy 图执行器同一实现；nil 走本包内置简易渲染
+	//（{{input}} 与祖先输出直填，**无围栏**），仅测试/演示可用。
+	Render func(nodeID, tpl string, in workflow.Input) string
+	// RenderArgs 工具参数渲染（不进模型 ⇒ 生产=同一变量池的非围栏渲染）。
+	// nil 走内置简易渲染。
+	RenderArgs func(nodeID string, args map[string]any, in workflow.Input) map[string]any
+	// OnCondition 条件节点定案回调（可选；生产用于画布事件留痕与变量池回填：
+	// chain_node condition 事件 + vars.SetCase）。wfengine 只报 port，不解释。
+	OnCondition func(ctx context.Context, nodeID, port string)
 }
 
 // ReadOnly 报告工作流是否落在 M1 只读巡检子集内；不可迁移时给出首个拒绝

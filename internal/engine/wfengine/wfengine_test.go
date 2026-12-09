@@ -147,7 +147,7 @@ type fakeDeps struct {
 
 func (f *fakeDeps) deps() wfengine.Deps {
 	return wfengine.Deps{
-		Agent: func(_ context.Context, slug, instruction string) (string, error) {
+		Agent: func(_ context.Context, _, slug, instruction string) (string, error) {
 			f.mu.Lock()
 			f.calls = append(f.calls, "agent:"+slug)
 			f.mu.Unlock()
@@ -156,7 +156,7 @@ func (f *fakeDeps) deps() wfengine.Deps {
 			}
 			return "A:" + slug + ":" + instruction, nil
 		},
-		Tool: func(_ context.Context, tool string, args map[string]any) (map[string]any, error) {
+		Tool: func(_ context.Context, _, tool string, args map[string]any) (map[string]any, error) {
 			f.mu.Lock()
 			f.calls = append(f.calls, "tool:"+tool)
 			f.mu.Unlock()
@@ -185,6 +185,12 @@ func (f *fakeDeps) seq() []string {
 	return out
 }
 
+// facBinder 把 *runtime.Workflow 适配成 wfengine.Binder（Bind 返回
+// *runtime.WorkflowApp，接口签名需要 App 形态——Go 接口不变协变）。
+type facBinder struct{ f *runtime.Workflow }
+
+func (b facBinder) Bind(g *workflow.Graph) (wfengine.App, error) { return b.f.Bind(g) }
+
 func newRunner(t *testing.T, fd *fakeDeps) *wfengine.Runner {
 	t.Helper()
 	fac, err := runtime.NewWorkflow(runtime.WorkflowConfig{})
@@ -192,7 +198,7 @@ func newRunner(t *testing.T, fd *fakeDeps) *wfengine.Runner {
 		t.Fatalf("装配 facade 失败: %v", err)
 	}
 	t.Cleanup(func() { _ = fac.Close() })
-	r, err := wfengine.NewRunner(fac, fd.deps())
+	r, err := wfengine.NewRunner(facBinder{fac}, fd.deps())
 	if err != nil {
 		t.Fatalf("装配 Runner 失败: %v", err)
 	}
@@ -460,18 +466,18 @@ func TestCompileRejects(t *testing.T) {
 // TestRunnerValidates 装配期校验。
 func TestRunnerValidates(t *testing.T) {
 	if _, err := wfengine.NewRunner(nil, wfengine.Deps{}); err == nil {
-		t.Fatal("nil facade 应被拒绝")
+		t.Fatal("nil Binder 应被拒绝")
 	}
 	fac, err := runtime.NewWorkflow(runtime.WorkflowConfig{})
 	if err != nil {
 		t.Fatalf("装配 facade 失败: %v", err)
 	}
 	defer func() { _ = fac.Close() }()
-	if _, err := wfengine.NewRunner(fac, wfengine.Deps{}); err == nil {
+	if _, err := wfengine.NewRunner(facBinder{fac}, wfengine.Deps{}); err == nil {
 		t.Fatal("零执行体应被拒绝")
 	}
 	fd := &fakeDeps{}
-	r, err := wfengine.NewRunner(fac, fd.deps())
+	r, err := wfengine.NewRunner(facBinder{fac}, fd.deps())
 	if err != nil {
 		t.Fatalf("装配 Runner 失败: %v", err)
 	}

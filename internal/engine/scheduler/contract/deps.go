@@ -176,6 +176,10 @@ type Deps struct {
 	// 0=走缺省（64 节点 / 16 层）。超限即终止并留痕。
 	ChainMaxGraphNodes int
 	ChainMaxGraphDepth int
+	// 只读巡检工作流的执行引擎路由（迁移 M1；conf chain.wf_engine）：
+	// ""/off=既有图执行器（缺省）；readonly=只读子集经 runtime Workflow（wfengine）。
+	// 其余值按 off 处理并留日志。路由在链入口一次定死（同任务禁双写）。
+	ChainWFEngine string
 	// 专家调度面（专家调度设计 2026-09-24 阶段一/二）：改派策略 conf 全局旋钮（条目/表级
 	// 声明优先，未声明字段由旋钮覆盖）+ Supervisor-lite 门控与模型。
 	FailoverSameDomain  *int                    // 同域改派次数全局覆盖；nil=条目/表级/代码缺省（1）

@@ -612,6 +612,11 @@ type Config struct {
 		MaxGraphNodes int `yaml:"max_graph_nodes"`
 		// MaxGraphDepth 图模型单次执行的层数预算（0=缺省 16）。层数=拓扑深度。
 		MaxGraphDepth int `yaml:"max_graph_depth"`
+		// WFEngine 只读巡检工作流的执行引擎路由（迁移 M1，PHASE2_PLAN §1A）：
+		// ""（缺省）/off = 既有图执行器；readonly = 只读子集（agent/tool/condition，
+		// 无审批/通知/副作用/子链）经 runtime Workflow 引擎执行；其余值按 off 并留日志。
+		// 路由在链入口一次定死——运行中不回落（同任务禁双写）。
+		WFEngine string `yaml:"wf_engine"`
 	} `yaml:"chain"`
 
 	// Notify 审批 IM 推送（WP-N1）：url 空 = 不推送。channel 对应群机器人契约

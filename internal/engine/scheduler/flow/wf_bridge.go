@@ -1,0 +1,275 @@
+package flow
+
+// wf_bridge.go —— 只读巡检工作流迁移接线（M1）：runtime Workflow 引擎路由。
+//
+// # 路由判据
+//
+// 开关 = conf `chain.wf_engine`（经 contract.Deps.ChainWFEngine 传入）：
+// 缺省/off = 既有图执行器；readonly = 只读子集经 wfengine 执行；其余值按 off
+// 处理并留日志。只读子集判定 = wfengine.ReadOnly（与编译期同一实现，名单不漂移）。
+//
+// **路由在 RunPackChain 入口一次定死**：运行中不回落 legacy——回落等于把同一
+// 条链在第二套引擎里再跑一遍（同任务禁双写，PHASE2_PLAN §1A 红线）。
+//
+// # 与既有执行器的分工
+//
+// 节点执行体**复用**既有 runAgentNode / runToolNode（事件留痕、降级占位、
+// 工件视野、指标一行不改）；runtime Workflow 只负责「图调度」——依赖、条件
+// 端口、并行波次、快照恢复。st（Seq/Chain/Last）非并发安全，故 M1 在调度侧
+// 用一把 run 级互斥串行化节点执行（并行消解在后续切片随 st 并发化放开）。
+//
+// # 边界（M1 明说）
+//
+//   - 存储形态 = 进程内 memory（重启即失快照；只读链可安全重跑）。持久化形态
+//     （sqlite/pg）待配置面就绪后接——接的时候只换 facade 装配，判据不动。
+//   - 断点续跑走 runtime 快照（runID=会话+链+根输入摘要）；bq_chain_resume
+//     锚点在本路径不写也不读（两套续跑不交叉）。
+//   - v3 变量渲染由 wfengine 完成（节点输出）；{{input}}/{{host}}/{{summary}}/
+//     {{followups}} 仍由 chainRender 在节点执行器里替换（渲染分工：wfengine=图
+//     变量，chainRender=宿主态）。
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/yi-nology/goagent-kernel/checkpoint"
+	"github.com/yi-nology/goagent-runtime/storage"
+	"github.com/yi-nology/goagent-runtime/workflow"
+
+	"git.enjoye.top/enjoydream/bianque/internal/agents"
+	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
+	"git.enjoye.top/enjoydream/bianque/internal/engine/wfengine"
+	"git.enjoye.top/enjoydream/bianque/internal/model"
+)
+
+// wfOwnershipTTL 单次控制面入口的所有权租约（与 runtime facade 缺省同量纲：
+// 5 分钟 = 数倍于只读链单入口预期时长）。
+const wfOwnershipTTL = 5 * time.Minute
+
+// routeWF 判定是否走 runtime Workflow 引擎（纯函数，便于单测）。
+func routeWF(mode string, ch *agents.ChainDef) bool {
+	if strings.TrimSpace(strings.ToLower(mode)) != "readonly" {
+		return false
+	}
+	if ch == nil || !ch.IsGraph() {
+		return false
+	}
+	ok, _ := wfengine.ReadOnly(*ch)
+	return ok
+}
+
+// wfRunID 运行身份：会话 + 链 + 根输入摘要（同链同输入续跑；换输入=新运行）。
+func wfRunID(sess *model.Session, ch *agents.ChainDef, rawInput string) string {
+	sum := sha256.Sum256([]byte(rawInput))
+	return sess.SessionID + "|" + ch.Slug + "|" + hex.EncodeToString(sum[:8])
+}
+
+// wfMemBinder 进程内（memory）执行入口装配。
+//
+// ⚠️ 不 import goagent-runtime/runtime 包：facade 顶层链 storage/sqlitestore
+// （modernc sqlite 驱动注册），与 bianque 自身的 glebarez sqlite 在同一进程
+// 会「sql.Register called twice」panic（批714 实录）。这里直装 workflow 子包，
+// 装配面与 facade 的内存分支同构：内存快照存储 + 所有权闸（RunOwner 串行化）。
+type wfMemBinder struct {
+	store checkpoint.StoreCAS
+	gate  workflow.RunGate
+	ttl   time.Duration
+}
+
+// Bind 图 → 执行入口（Engine + RunOwner；RunOwner.Run 签名即 wfengine.App）。
+func (b *wfMemBinder) Bind(g *workflow.Graph) (wfengine.App, error) {
+	eng, err := workflow.New(workflow.Config{Store: b.store}, g)
+	if err != nil {
+		return nil, fmt.Errorf("wfengine: 装配执行器失败: %w", err)
+	}
+	owner, err := workflow.NewRunOwner(eng, b.gate, workflow.RunOwnerOptions{TTL: b.ttl})
+	if err != nil {
+		return nil, fmt.Errorf("wfengine: 装配所有权闸失败: %w", err)
+	}
+	return owner, nil
+}
+
+// wfBinderLazy 进程内 binder 懒装配（Engine 生命周期内复用同一份存储/闸；
+// 见包注释的 M1 边界：memory 形态重启即失快照，只读链可安全重跑）。
+func (e *Engine) wfBinderLazy() (wfengine.Binder, error) {
+	e.wfOnce.Do(func() {
+		gate, err := workflow.MemoryRunGate("bianque-flow")
+		if err != nil {
+			e.wfErr = fmt.Errorf("wfengine: 装配内存所有权闸失败: %w", err)
+			return
+		}
+		e.wfBinderV = &wfMemBinder{
+			store: storage.NewMem().Checkpoints(),
+			gate:  gate,
+			ttl:   wfOwnershipTTL,
+		}
+	})
+	return e.wfBinderV, e.wfErr
+}
+
+// execChain 执行引擎路由：读一次开关与只读判定，选引擎后不再改主意。
+func (e *Engine) execChain(ctx context.Context, sess *model.Session, topID *uint64,
+	ch *agents.ChainDef, st *contract.ChainRunState, rawInput string) error {
+	mode := ""
+	if d := e.c.Deps(); d != nil {
+		mode = d.ChainWFEngine
+	}
+	if routeWF(mode, ch) {
+		return e.execChainViaWF(ctx, sess, topID, ch, st, rawInput)
+	}
+	if strings.TrimSpace(strings.ToLower(mode)) == "readonly" && ch != nil {
+		if ok, why := wfengine.ReadOnly(*ch); !ok {
+			e.c.Logf("wfengine: 链 %s 不在只读子集（%s），走既有图执行器", ch.Slug, why)
+		}
+	}
+	return e.execGraph(ctx, sess, topID, ch, st)
+}
+
+// execChainViaWF 经 runtime Workflow 执行只读链。
+func (e *Engine) execChainViaWF(ctx context.Context, sess *model.Session, topID *uint64,
+	ch *agents.ChainDef, st *contract.ChainRunState, rawInput string) error {
+	binder, err := e.wfBinderLazy()
+	if err != nil {
+		return err
+	}
+	runner, err := wfengine.NewRunner(binder, e.wfDeps(sess, topID, st))
+	if err != nil {
+		return err
+	}
+	runID := wfRunID(sess, ch, rawInput)
+	res, err := runner.Run(ctx, runID, *ch, st.Input)
+	if err != nil {
+		e.c.Logf("wfengine: 链 %s 执行失败（run=%s）: %v", ch.Slug, runID, err)
+		return err
+	}
+	e.c.Logf("wfengine: 链 %s 完成（run=%s status=%s steps=%d）", ch.Slug, runID, res.Status, len(res.Steps))
+	return nil
+}
+
+// wfDeps 一次运行的执行体绑定（节点执行器复用：事件/降级/工件一行不改）。
+func (e *Engine) wfDeps(sess *model.Session, topID *uint64, st *contract.ChainRunState) wfengine.Deps {
+	// st（NextSeq/Append/Last）非并发安全：M1 调度侧 run 级串行化。
+	var mu sync.Mutex
+	return wfengine.Deps{
+		Agent: func(ctx context.Context, nodeID, slug, instruction string) (string, error) {
+			mu.Lock()
+			defer mu.Unlock()
+			step := agents.ChainStep{Type: agents.GraphNodeAgent, Agent: slug, Instruction: instruction}
+			rep, err := e.runAgentNode(ctx, sess, topID, st, step, nodeID, st.Chain, "链步骤失败")
+			if err != nil {
+				return "", err
+			}
+			return marshalWFReport(rep)
+		},
+		Tool: func(ctx context.Context, nodeID, tool string, args map[string]any) (map[string]any, error) {
+			mu.Lock()
+			defer mu.Unlock()
+			step := agents.ChainStep{Type: agents.GraphNodeTool, Tool: tool, Args: args}
+			rep, _, err := e.runToolNode(ctx, sess, topID, st, step, nodeID)
+			if err != nil {
+				return nil, err
+			}
+			return reportToMap(rep)
+		},
+		Cond: func(_ context.Context, when agents.ChainWhen, in workflow.Input) (bool, error) {
+			return evalWFWhen(st, when, in), nil
+		},
+	}
+}
+
+// evalWFWhen 条件求值（与 v3 既有口径同源）：
+//   - 变量路径（field 含 "."）：按祖先输出绑定解析 + JSON Pointer 下钻 +
+//     CompareGraphValue（与 evalGraphCondition/evalGraphEdgeWhen 同一套算子）；
+//   - 否则走 evalChainWhen（report/confidence/has_exec_advice/keyword 四域）。
+func evalWFWhen(st *contract.ChainRunState, when agents.ChainWhen, in workflow.Input) bool {
+	if strings.Contains(when.Field, ".") {
+		got, ok := wfLookup(in.Values, strings.Split(when.Field, "."))
+		if !ok {
+			return false
+		}
+		if when.Pointer != "" {
+			got, ok = agents.ResolveJSONPointer(got, when.Pointer)
+			if !ok {
+				return false
+			}
+		}
+		return agents.CompareGraphValue(when.Op, got, when.Value)
+	}
+	return evalChainWhen(when, st.Input, st.Last)
+}
+
+// wfLookup 变量路径解析：首段=节点 ID → 输出绑定（agent=报告 JSON 文本，
+// tool=结果 JSON），后续段为字段下钻（"output"/"json"/"result" 视为输出
+// 投影标记跳过——绑定值本身就是节点输出）。
+func wfLookup(vals workflow.Values, parts []string) (any, bool) {
+	if len(parts) == 0 {
+		return nil, false
+	}
+	v, ok := vals[parts[0]]
+	if !ok {
+		return nil, false
+	}
+	var got any
+	if s, err := v.AsString(); err == nil {
+		got = s
+	} else if n, err := v.AsNumber(); err == nil {
+		got = n
+	} else if b, err := v.AsBool(); err == nil {
+		got = b
+	} else if err := json.Unmarshal(v.Raw, &got); err != nil {
+		return nil, false
+	}
+	rest := parts[1:]
+	for len(rest) > 0 {
+		switch rest[0] {
+		case "output", "json", "result":
+			rest = rest[1:]
+			continue
+		}
+		m, ok := got.(map[string]any)
+		if !ok {
+			return nil, false
+		}
+		nv, ok := m[rest[0]]
+		if !ok {
+			return nil, false
+		}
+		got = nv
+		rest = rest[1:]
+	}
+	return got, true
+}
+
+// marshalWFReport 报告 → 节点输出文本（下游变量/条件按 JSON 下钻）。
+func marshalWFReport(rep any) (string, error) {
+	if rep == nil {
+		return "{}", nil
+	}
+	b, err := json.Marshal(rep)
+	if err != nil {
+		return "", fmt.Errorf("wfengine: 报告序列化失败: %w", err)
+	}
+	return string(b), nil
+}
+
+// reportToMap 报告 → 工具节点输出 map（runtime 侧按字段保真投影）。
+func reportToMap(rep any) (map[string]any, error) {
+	if rep == nil {
+		return map[string]any{}, nil
+	}
+	b, err := json.Marshal(rep)
+	if err != nil {
+		return nil, fmt.Errorf("wfengine: 报告序列化失败: %w", err)
+	}
+	var m map[string]any
+	if err := json.Unmarshal(b, &m); err != nil {
+		return nil, fmt.Errorf("wfengine: 报告反序列化失败: %w", err)
+	}
+	return m, nil
+}

@@ -69,12 +69,12 @@ import (
 
 // Deps 节点执行体注入面（生产接调度层实现；测试给假实现）。
 type Deps struct {
-	// Agent 执行一个 agent 节点：slug=叶子专家，instruction=已渲染的指令
-	// 模板。返回终稿文本。
-	Agent func(ctx context.Context, slug, instruction string) (string, error)
-	// Tool 执行一个 tool 节点：tool=MCP 工具真名，args=已渲染的参数模板。
-	// 返回 JSON 对象（字段进节点输出）。
-	Tool func(ctx context.Context, tool string, args map[string]any) (map[string]any, error)
+	// Agent 执行一个 agent 节点：nodeID=图节点 ID（事件/续跑锚点同一口径），
+	// slug=叶子专家，instruction=已渲染的指令模板。返回终稿文本。
+	Agent func(ctx context.Context, nodeID, slug, instruction string) (string, error)
+	// Tool 执行一个 tool 节点：nodeID=图节点 ID，tool=MCP 工具真名，
+	// args=已渲染的参数模板。返回 JSON 对象（字段进节点输出）。
+	Tool func(ctx context.Context, nodeID, tool string, args map[string]any) (map[string]any, error)
 	// Cond 条件判定：condition 节点的 Case 与边级 When 共用同一实现
 	//（生产侧=调度层既有的变量池求值口径）。in 携带根输入（Run）与祖先
 	// 输出绑定（Values：节点 ID → 该节点输出值）。

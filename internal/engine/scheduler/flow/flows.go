@@ -419,8 +419,10 @@ func (e *Engine) RunPackChain(ctx context.Context, sess *model.Session, input, r
 	st.Graph = true
 	live := liveGraphNodeIDs(ch.Graph)
 	st.Resume, st.ResumeRow = e.loadChainResume(ctx, e.c.Deps().DB, sess.SessionID, ch.Slug, rawInput, live)
-	// 执行面：图模型波次调度（分支表达在边上）。
-	execErr := e.execGraph(ctx, sess, &topID, ch, st)
+	// 执行面：图模型波次调度（分支表达在边上）。引擎路由（迁移 M1）：
+	// chain.wf_engine=readonly 且链在只读子集 ⇒ runtime Workflow 执行；
+	// 其余走既有图执行器。路由入口一次定死，运行中不回落（同任务禁双写）。
+	execErr := e.execChain(ctx, sess, &topID, ch, st, rawInput)
 	if execErr != nil {
 		return nil, execErr // 取消/停机：锚点行保留，用户显式重跑时续
 	}

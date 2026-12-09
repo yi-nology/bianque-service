@@ -2,8 +2,10 @@ package flow
 
 import (
 	"context"
+	"sync"
 
 	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
+	"git.enjoye.top/enjoydream/bianque/internal/engine/wfengine"
 )
 
 // 编排执行子结构（god object 分解 · 第 2 簇：flow 大簇 42 方法 / 65 簇内边）。
@@ -41,7 +43,17 @@ type Core interface {
 	ResumePaused(ctx context.Context, sessionID string) bool
 }
 
-// Engine 编排执行面：无状态，纯委托。
-type Engine struct{ c Core }
+// Engine 编排执行面：无状态，纯委托（wf* 为迁移 M1 的懒装配缓存）。
+type Engine struct {
+	c Core
+
+	// wf* runtime Workflow 引擎的进程内 binder 懒装配（迁移 M1，wf_bridge.go）。
+	// binder 持有内存快照存储与所有权闸，按 Engine 生命周期复用；单次执行只
+	// 新建 Runner（Deps 绑定运行态）。sync.Once 防并发重复装配。
+	// ⚠️ 不 import goagent-runtime/runtime 包（sqlite 驱动双注册必炸，批714）。
+	wfOnce    sync.Once
+	wfBinderV wfengine.Binder
+	wfErr     error
+}
 
 func New(c Core) *Engine { return &Engine{c: c} }

@@ -252,7 +252,7 @@ func (b *builder) agentNode(n agents.GraphNode) (workflow.Node, error) {
 			if deps.Agent == nil {
 				return "", fmt.Errorf("wfengine: 未注入 Agent 执行体（节点 %s）", n.ID)
 			}
-			res, err := deps.Agent(ctx, slug, prompt)
+			res, err := deps.Agent(ctx, n.ID, slug, prompt)
 			if err != nil {
 				if cont {
 					// bianque 缺省语义：降级占位继续（空产出等价降级）。
@@ -284,7 +284,7 @@ func (b *builder) toolNode(n agents.GraphNode) (workflow.Node, error) {
 		if deps.Tool == nil {
 			return nil, fmt.Errorf("wfengine: 未注入 Tool 执行体（节点 %s）", n.ID)
 		}
-		out, err := deps.Tool(ctx, tool, renderArgs(args, in))
+		out, err := deps.Tool(ctx, n.ID, tool, renderArgs(args, in))
 		if err != nil {
 			if cont {
 				return workflow.Values{"result": workflow.MustJSON(map[string]any{})}, nil

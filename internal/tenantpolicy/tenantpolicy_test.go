@@ -209,3 +209,23 @@ func TestAdminOnlyShapeGatesOnAdmin(t *testing.T) {
 		t.Fatalf("admin-only 表达式应只引用 admin GUC，实得 %q", expr)
 	}
 }
+
+// TestShapeString 形状可读名逐项（CLI 报告与门禁报错用）+ default 分支。
+func TestShapeString(t *testing.T) {
+	cases := map[Shape]string{
+		ShapeMemberOrGlobal:  "member-or-global",
+		ShapeSession:         "session",
+		ShapeSessionTeam:     "session-team",
+		ShapeCredentialScope: "credential-scope",
+		ShapeOwnerOrTeam:     "owner-or-team",
+		ShapeAdminOnly:       "admin-only",
+	}
+	for s, want := range cases {
+		if got := s.String(); got != want {
+			t.Fatalf("Shape(%d).String=%q want %q", s, got, want)
+		}
+	}
+	if got := Shape(99).String(); got == "" || got == "member-or-global" {
+		t.Fatalf("词表外形状应走 default 分支: %q", got)
+	}
+}

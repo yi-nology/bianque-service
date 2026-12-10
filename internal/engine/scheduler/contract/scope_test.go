@@ -48,3 +48,19 @@ func TestDispatchDeniedReason(t *testing.T) {
 		t.Fatalf("可用项不应有拒绝原因: %q", got)
 	}
 }
+
+// 内置链可用判定（批 680）：链没有全局插拔面，只剩本人作用域——包禁用派生到
+// Chains 集后，包内链必须一并不可绑定/触发；未列/无作用域即可用。
+func TestChainEnabledLayers(t *testing.T) {
+	if !ChainEnabled(context.Background(), "workflow/k8s-audit") {
+		t.Fatal("无用户作用域时链应可用")
+	}
+	scoped := agents.WithAssetScope(context.Background(),
+		&agents.AssetScope{Chains: map[string]bool{"workflow/k8s-audit": true}})
+	if ChainEnabled(scoped, "workflow/k8s-audit") {
+		t.Fatal("本人作用域禁用的链应不可用")
+	}
+	if !ChainEnabled(scoped, "workflow/perf-tuning") {
+		t.Fatal("未列出的链不应被连坐")
+	}
+}

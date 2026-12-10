@@ -18,6 +18,7 @@ import (
 
 	"git.enjoye.top/enjoydream/bianque/internal/engine/runner"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
+	"github.com/oekit/gormx/tenant"
 	"github.com/yi-nology/goagent-kernel/protocol"
 )
 
@@ -218,6 +219,36 @@ func TestChainRunStateAppendKeepsHistoryAndLast(t *testing.T) {
 	}
 }
 
+// 读面访问器（wf 并行波次的并发语义）：ChainView 是**调用时刻**的值快照——
+// 后续 Append 不改变已取视图；视图元素与内部切片互不别名（值拷贝，不是切片头
+// 共享）；LastReport 与 Append 写入的指针一致，空状态为 nil。
+func TestChainRunStateAccessorsSnapshotAndLast(t *testing.T) {
+	st := &ChainRunState{}
+	if got := st.LastReport(); got != nil {
+		t.Fatalf("空状态 LastReport 应为 nil, got %+v", got)
+	}
+	if got := st.ChainView(); len(got) != 0 {
+		t.Fatalf("空状态 ChainView 应为空, got %d", len(got))
+	}
+
+	st.Append(&protocol.Report{AgentName: "a", Conclusion: "一"})
+	view := st.ChainView()
+	if len(view) != 1 || view[0].AgentName != "a" {
+		t.Fatalf("快照内容失真: %+v", view)
+	}
+	st.Append(&protocol.Report{AgentName: "b", Conclusion: "二"})
+	if len(view) != 1 {
+		t.Fatalf("已取快照被后续 Append 改写: len=%d", len(view))
+	}
+	if got := st.LastReport(); got == nil || got.AgentName != "b" {
+		t.Fatalf("LastReport 未推进到最新报告: %+v", got)
+	}
+	view[0].Conclusion = "外部改写"
+	if st.Chain[0].Conclusion != "一" {
+		t.Fatal("快照与内部切片别名共享（值拷贝失效）")
+	}
+}
+
 // 环节选项构造器互不覆盖——三个字段由三条独立的 StepOpt 写入。
 func TestStepOptsBuildersSetOnlyTheirOwnField(t *testing.T) {
 	var o StepOpts
@@ -282,6 +313,31 @@ func TestDetachedCtxIsIndependentBoundedContext(t *testing.T) {
 	}
 	if d := time.Until(dl); d <= 0 || d > 5*time.Second {
 		t.Fatalf("超时上限应在 5s 内, got %v", d)
+	}
+	cancel()
+	if ctx.Err() != context.Canceled {
+		t.Fatalf("cancel 后 ctx.Err() = %v, want %v", ctx.Err(), context.Canceled)
+	}
+}
+
+// 终态落库专用上下文（比 DetachedCtx 宽裕的 30s 预算）：有上限、独立、cancel 生效，
+// 且必须带 tenant.WithoutScope 标记——编排 detached 写面按 sessionID 定位目标，
+// 裸 ctx 会落 default 桶（批734 实弹：终态/恢复写面被静默拦成 0 行）。
+func TestDetachedFinalizeCtxIsWiderAndTenantSkipped(t *testing.T) {
+	ctx, cancel := DetachedFinalizeCtx()
+	defer cancel()
+	if ctx.Err() != nil {
+		t.Fatalf("新建 finalize ctx 不应已取消: %v", ctx.Err())
+	}
+	if !tenant.ScopeSkipped(ctx) {
+		t.Fatal("finalize ctx 必须标记 tenant.WithoutScope（否则写面落 default 桶）")
+	}
+	dl, ok := ctx.Deadline()
+	if !ok {
+		t.Fatal("finalize ctx 应带超时上限")
+	}
+	if d := time.Until(dl); d <= 5*time.Second || d > 30*time.Second {
+		t.Fatalf("超时上限应宽于 DetachedCtx 且不超过 30s, got %v", d)
 	}
 	cancel()
 	if ctx.Err() != context.Canceled {

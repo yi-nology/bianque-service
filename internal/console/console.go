@@ -15,6 +15,7 @@ import (
 	"github.com/cloudwego/hertz/pkg/app/server"
 	"github.com/cloudwego/hertz/pkg/protocol"
 	"github.com/oekit/pkg/cache"
+	"github.com/oekit/pkg/pathx"
 )
 
 //go:embed index.html
@@ -57,8 +58,9 @@ func Register(h *server.Hertz, dist fs.FS) {
 	}
 	h.GET("/assets/:file", func(ctx context.Context, c *app.RequestContext) {
 		name := c.Param("file")
-		// vite 产物形如 assets/<hash>.<ext>；含 .. 或 / 一律拒绝（路径穿越，同 DONE_CHECKLIST §3.5 语义）
-		if name == "" || strings.Contains(name, "..") || strings.Contains(name, "/") {
+		// vite 产物形如 assets/<hash>.<ext>；单段文件名判定单源 = pathx.IsSafeFileName
+		// （拒绝分隔符/.. /盘符，路径穿越同 DONE_CHECKLIST §3.5 语义）。
+		if !pathx.IsSafeFileName(name) {
 			c.SetStatusCode(400)
 			return
 		}

@@ -24,6 +24,7 @@ import (
 	"strings"
 
 	ekiterrors "github.com/oekit/pkg/errors"
+	"github.com/oekit/pkg/pathx"
 )
 
 // DefaultHubURL 官方 hub 仓缺省来源（conf market.hub_url 空=用它；与 CLI --url
@@ -181,10 +182,11 @@ func PreparePackFromHub(url, ref, packName string) (staging string, cleanup func
 // resolveIndexedPackDir 把索引条目的仓内相对路径解析为 bundle 内绝对路径，
 // 并拦越界（索引是数据面，路径字段不得把取件点带出 bundle——zip-slip 同款防线）。
 func resolveIndexedPackDir(bundle, relPath string) (string, error) {
-	full := filepath.Join(bundle, filepath.FromSlash(relPath))
-	if rel, err := filepath.Rel(bundle, full); err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+	rel, ok := pathx.SanitizeRelStrict(relPath)
+	if !ok {
 		return "", ekiterrors.Newf("索引路径非法（越出 bundle）: %s", relPath)
 	}
+	full := filepath.Join(bundle, filepath.FromSlash(rel))
 	if !fileExists(filepath.Join(full, "pack.yaml")) {
 		return "", ekiterrors.Newf("包目录 %s 缺 pack.yaml（索引与仓漂移；hub 侧重跑 `bq-markettool index-gen` 后提交）", relPath)
 	}

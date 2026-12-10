@@ -23,6 +23,7 @@ import (
 	"time"
 
 	ekiterrors "github.com/oekit/pkg/errors"
+	"github.com/oekit/pkg/pathx"
 
 	"github.com/oekit/pkg/encoding"
 	"gopkg.in/yaml.v3"
@@ -812,10 +813,16 @@ func unzipPack(src, dst string) error {
 	defer func() { _ = zr.Close() }()
 	for _, f := range zr.File {
 		name := f.Name
-		if strings.Contains(name, "..") || strings.HasPrefix(name, "/") {
+		// zip-slip 判定单源 = pathx.SanitizeRelStrict（反斜杠/盘符/显式 .. 全拒）。
+		rel, ok := pathx.SanitizeRelStrict(name)
+		if !ok {
+			// 压缩器常带根目录条目（"./" / "."）；目标 dst 已存在，跳过即安全。
+			if f.FileInfo().IsDir() && (name == "." || name == "./" || name == "") {
+				continue
+			}
 			return ekiterrors.Newf("zip 条目路径非法: %s", name)
 		}
-		target := filepath.Join(dst, filepath.FromSlash(name))
+		target := filepath.Join(dst, filepath.FromSlash(rel))
 		if f.FileInfo().IsDir() {
 			if err := os.MkdirAll(target, 0o755); err != nil {
 				return err

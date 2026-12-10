@@ -18,6 +18,7 @@ import (
 	"strings"
 
 	ekiterrors "github.com/oekit/pkg/errors"
+	"github.com/oekit/pkg/pathx"
 
 	"github.com/oekit/pkg/encoding"
 	"gopkg.in/yaml.v3"
@@ -352,8 +353,8 @@ func parseKnowledgeFrontmatter(pack, rel string, content []byte) (knowledgeFront
 }
 
 func validateRelativePath(rel string) error {
-	clean := path.Clean(rel)
-	if clean != rel || strings.HasPrefix(rel, "/") || strings.HasPrefix(rel, "../") || rel == ".." {
+	// 归一口径单源 = pathx.SanitizeRelStrict；clean==rel 额外约束「无冗余段」。
+	if clean, ok := pathx.SanitizeRelStrict(rel); !ok || clean != rel {
 		return ekiterrors.New("路径必须是不含 . / .. 的相对 slash 路径")
 	}
 	return nil

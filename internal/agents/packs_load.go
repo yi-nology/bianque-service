@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	ekiterrors "github.com/oekit/pkg/errors"
+	"github.com/oekit/pkg/pathx"
 
 	ekitstringx "github.com/oekit/pkg/stringx"
 	"gopkg.in/yaml.v3"
@@ -873,7 +874,9 @@ func resolveAsset(fsys fs.FS, def *AgentDef, ref string) (string, error) {
 	if ref == "" {
 		return "", ekiterrors.New("空路径引用")
 	}
-	if strings.HasPrefix(ref, "/") || strings.Contains(ref, "..") || !fs.ValidPath(ref) {
+	// 逃逸判定单源 = pathx.SanitizeRelStrict（..\ 反斜杠形态也拒），
+	// fs.ValidPath 保留（拒绝尾斜杠/空段等 fs.FS 附加约束）。
+	if _, ok := pathx.SanitizeRelStrict(ref); !ok || !fs.ValidPath(ref) {
 		return "", ekiterrors.Newf("非法路径引用 %q（禁绝对路径与 ..）", ref)
 	}
 	p := ref

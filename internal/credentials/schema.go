@@ -3,9 +3,10 @@ package credentials
 import (
 	"fmt"
 	"net/http"
-	"path/filepath"
 	"regexp"
 	"strings"
+
+	"github.com/oekit/pkg/pathx"
 )
 
 // APIVersion 凭证类型声明的契约版本（主版本升级=breaking，引擎拒绝加载）。
@@ -273,11 +274,8 @@ func (t *CredentialType) Validate(allNames map[string]bool, renderers map[string
 	return errs
 }
 
-// isUnsafePath 拒绝绝对路径与 ..
+// isUnsafePath 拒绝绝对路径/盘符/显式 .. 段（口径单源 = pathx.SanitizeRelStrict）。
 func isUnsafePath(p string) bool {
-	if strings.HasPrefix(p, "/") {
-		return true
-	}
-	clean := filepath.Clean(p)
-	return clean == ".." || strings.HasPrefix(clean, ".."+string(filepath.Separator))
+	_, ok := pathx.SanitizeRelStrict(p)
+	return !ok
 }

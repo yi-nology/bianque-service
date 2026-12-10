@@ -276,7 +276,7 @@ modules:
     managed: true
   - id: mcpserver
     roots: [internal/mcpserver]
-    requires: [model, service, conf, engine, ext:github.com/oagentkit, ext:github.com/yi-nology/goagent-runtime, ext:github.com/yi-nology/goagent-kernel] # MCP Server 形态（批次九十六，G6）：工具面收口在 service，
+    requires: [model, service, conf, engine, ext:github.com/oekit, ext:github.com/oagentkit, ext:github.com/yi-nology/goagent-runtime, ext:github.com/yi-nology/goagent-kernel] # MCP Server 形态（批次九十六，G6）：工具面收口在 service，ext:oekit = pagination.Policy（列表归一，家族库深采第五波）
     owner: platform                  # 缺省硬关+token 认证；不得下探 llm/agents/repo
     managed: true
   - id: openaicompat

@@ -8,15 +8,12 @@ package access
 
 import (
 	"context"
-	"crypto/rand"
-	"crypto/sha256"
-	"encoding/base64"
-	"encoding/hex"
-	"errors"
 	"strings"
 	"time"
 
+	"github.com/oekit/pkg/encoding"
 	ekiterrors "github.com/oekit/pkg/errors"
+	"github.com/oekit/pkg/stringx"
 	"gorm.io/gorm"
 
 	bianqueauth "git.enjoye.top/enjoydream/bianque/internal/auth"
@@ -74,17 +71,16 @@ func (s *Svc) Create(ctx context.Context, v identity.Viewer, name string, expire
 		return nil, "", ekiterrors.NewBizErrorWithStatus(400, 400, "账号状态读取失败，请稍后重试")
 	}
 
-	raw := make([]byte, 32)
-	if _, err := rand.Read(raw); err != nil {
+	plain, terr := stringx.RandomToken(32, stringx.TokenBase64RawURL)
+	if terr != nil {
 		return nil, "", ekiterrors.NewBizErrorWithStatus(500, 500, "密钥生成失败")
 	}
-	plain := TokenPrefix + base64.RawURLEncoding.EncodeToString(raw)
-	sum := sha256.Sum256([]byte(plain))
+	plain = TokenPrefix + plain
 	now := time.Now()
 	row := &model.AccessToken{
 		Name:       name,
 		Prefix:     plain[:len(TokenPrefix)+6],
-		TokenHash:  hex.EncodeToString(sum[:]),
+		TokenHash:  encoding.Sha256Hex([]byte(plain)),
 		Username:   username,
 		TokenEpoch: epoch,
 		ExpiresAt:  now.Add(time.Duration(expiresInDays) * 24 * time.Hour),
@@ -112,7 +108,7 @@ func (s *Svc) Revoke(ctx context.Context, v identity.Viewer, id uint64) error {
 	}
 	row, err := repo.GetAccessToken(ctx, s.db, id, username)
 	if err != nil {
-		if errors.Is(err, repo.ErrAccessTokenNotFound) {
+		if ekiterrors.Is(err, repo.ErrAccessTokenNotFound) {
 			return ekiterrors.NewBizErrorWithStatus(404, 404, "访问密钥不存在")
 		}
 		return err
@@ -141,8 +137,7 @@ func (s *Svc) Resolve(ctx context.Context, plain string) (username, role string,
 	// 鉴权热路径不无限等库：2s 与 ResolveRole 的账号对账同口径（超时=无效，fail-closed）。
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
-	sum := sha256.Sum256([]byte(plain))
-	row, err := repo.GetAccessTokenByHash(ctx, s.db, hex.EncodeToString(sum[:]))
+	row, err := repo.GetAccessTokenByHash(ctx, s.db, encoding.Sha256Hex([]byte(plain)))
 	if err != nil {
 		return "", "", false
 	}

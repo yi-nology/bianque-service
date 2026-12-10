@@ -11,7 +11,6 @@ package chain
 
 import (
 	"context"
-	"errors"
 	"strings"
 	"time"
 
@@ -73,7 +72,7 @@ func (s *ChainSvc) SaveDraft(ctx context.Context, id, specYAML, note, by string)
 			return latest, false, nil // 同内容不新增修订（幂等发布的前置）
 		}
 		rev = latest.Rev + 1
-	case errors.Is(err, repo.ErrChainRevisionNotFound):
+	case ekiterrors.Is(err, repo.ErrChainRevisionNotFound):
 		// 首修订
 	default:
 		return nil, false, err
@@ -117,12 +116,12 @@ func (s *ChainSvc) publishRev(ctx context.Context, id string, rev int, by, actio
 	var target *model.ChainRevision
 	if rev > 0 {
 		target, err = repo.GetChainRevision(ctx, s.db, id, rev)
-		if errors.Is(err, repo.ErrChainRevisionNotFound) {
+		if ekiterrors.Is(err, repo.ErrChainRevisionNotFound) {
 			return nil, ekiterrors.NewBadRequestError("目标修订不存在")
 		}
 	} else {
 		target, err = repo.LatestChainRevision(ctx, s.db, id)
-		if errors.Is(err, repo.ErrChainRevisionNotFound) {
+		if ekiterrors.Is(err, repo.ErrChainRevisionNotFound) {
 			return nil, ekiterrors.NewBadRequestError("没有可发布的修订（先保存草稿）")
 		}
 	}

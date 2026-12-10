@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	skill "github.com/oagentkit/skillkit/skill"
+	"github.com/oekit/pkg/stringx"
 
 	"git.enjoye.top/enjoydream/bianque/internal/agents"
 	"git.enjoye.top/enjoydream/bianque/internal/memstore"
@@ -91,9 +92,7 @@ func (r *Runner) assembleSegs(ctx context.Context, def *agents.AgentDef, req Run
 	// 紧邻防线段」与「防线收尾」两条存量不变式都不破。
 	system += "\n\n" + seg.add("policy", policyStatement(req.PolicyMode))
 	if ci := strings.TrimSpace(req.CustomInstruction); ci != "" {
-		if runes := []rune(ci); len(runes) > customInstructionMaxRunes {
-			ci = string(runes[:customInstructionMaxRunes])
-		}
+		ci, _ = stringx.TruncRunes(ci, customInstructionMaxRunes)
 		system += "\n\n" + seg.add("custom_instruction", customInstructionHeader+"\n"+ci)
 	}
 	system += "\n\n" + seg.add("defense", defensePrompt)

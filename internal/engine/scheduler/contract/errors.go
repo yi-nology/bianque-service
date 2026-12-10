@@ -1,7 +1,7 @@
 package contract
 
 import (
-	"errors"
+	ekiterrors "github.com/oekit/pkg/errors"
 
 	kdeadline "github.com/yi-nology/goagent-kernel/deadline"
 	kfinalize "github.com/yi-nology/goagent-kernel/finalize"
@@ -36,4 +36,4 @@ var ErrSessionDeadline = kdeadline.ErrSessionDeadline
 // 烧掉数十万 token（2026-12-04 43 实弹：四项巡检一轮 68 次调用 / 88.7 万 prompt token，
 // 模型越采越多、上下文越滚越大）。收尾走 failed（deny-by-default：截断产出不可信），
 // 报告里带已用/预算；已完成环节仍在历史中，用户可继续追问或调大预算。
-var ErrTurnTokenBudget = errors.New("单轮 token 预算耗尽（scheduler.turn_token_budget）")
+var ErrTurnTokenBudget = ekiterrors.New("单轮 token 预算耗尽（scheduler.turn_token_budget）")

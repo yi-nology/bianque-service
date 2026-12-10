@@ -16,7 +16,6 @@ package session
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"sort"
 	"strings"
@@ -86,8 +85,8 @@ func (s *SessionSvc) ReworkApproval(ctx context.Context, approvalID, targetNode,
 	}
 	plan, err := s.sched.RerunPlan(ctx, a.SessionID, targetNode, "reopen")
 	if err != nil {
-		if errors.Is(err, scheduler.ErrRerunTargetNotInGraph) || errors.Is(err, scheduler.ErrRerunInvalidMode) ||
-			errors.Is(err, scheduler.ErrNoChainRun) || errors.Is(err, scheduler.ErrChainNotReady) {
+		if ekiterrors.Is(err, scheduler.ErrRerunTargetNotInGraph) || ekiterrors.Is(err, scheduler.ErrRerunInvalidMode) ||
+			ekiterrors.Is(err, scheduler.ErrNoChainRun) || ekiterrors.Is(err, scheduler.ErrChainNotReady) {
 			return false, ekiterrors.NewBadRequestError(err.Error())
 		}
 		return false, err

@@ -3,11 +3,11 @@ package flow
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
 	rpt "git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/report"
 	"git.enjoye.top/enjoydream/bianque/internal/mcpclient"
+	ekiterrors "github.com/oekit/pkg/errors"
 	"runtime/debug"
 	"strings"
 	"sync/atomic"
@@ -256,7 +256,7 @@ func (e *Engine) RunAgentStep(ctx context.Context, sess *model.Session, parent *
 		// 拒绝，但 checksum 级错配不可自纠——整环降级待人工复核，审计可回放 violation 事件）。
 		if identityAborted.Load() {
 			runErr = fmt.Errorf("工具身份校验违规（checksum_mismatch），环节强制收敛待人工复核: %w", runErr)
-		} else if ctx.Err() == nil && errors.Is(runErr, context.DeadlineExceeded) {
+		} else if ctx.Err() == nil && ekiterrors.Is(runErr, context.DeadlineExceeded) {
 			// 超时强制收敛：区分于普通失败的明确话术（用户看到的报告卡/事件文案）。
 			// 有效上限=派发作用域覆盖（stepTimeoutFromCtx）优先，全局 StepTimeout 兜底。
 			limit := e.c.Deps().StepTimeout
@@ -332,7 +332,7 @@ func (e *Engine) CollectSnapshot(ctx context.Context, host string) string {
 }
 
 // asDeny errors.As 别名（避免测试外重复样板）。
-func asDeny(err error, target **dispatch.DenyError) bool { return errors.As(err, target) }
+func asDeny(err error, target **dispatch.DenyError) bool { return ekiterrors.As(err, target) }
 
 // errString nil 安全的错误文案（span 收口属性用）。
 func errString(err error) string {

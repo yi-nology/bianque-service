@@ -12,12 +12,14 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"gorm.io/gorm"
 	"strings"
 	"time"
 
+	"gorm.io/gorm"
+
 	"github.com/cloudwego/eino/components/tool"
 	"github.com/cloudwego/eino/schema"
+	"github.com/oekit/pkg/stringx"
 
 	"git.enjoye.top/enjoydream/bianque/internal/agents"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
@@ -173,10 +175,9 @@ func firstLineOf(s string) string {
 	if i := strings.IndexByte(s, '\n'); i >= 0 {
 		s = s[:i]
 	}
-	if len(s) > 200 {
-		s = s[:200]
-	}
-	return s
+	// TruncBytes：按字节截断（修复旧实现可能切断多字节字符产出乱码的问题）。
+	t, _ := stringx.TruncBytes(s, 200)
+	return t
 }
 
 // approvedStepsFromRow 读审批行的部分放行步骤集（批736）：返回 nil=行缺失/

@@ -3,8 +3,8 @@ package runner
 
 import (
 	"context"
-	"errors"
 	"fmt"
+	ekiterrors "github.com/oekit/pkg/errors"
 	"strings"
 	"sync"
 	"time"
@@ -784,7 +784,7 @@ func (r *Runner) runExecute(p *runPlan) (func(string) (string, error), func(), e
 			}
 			// 迭代预算耗尽的重跑注定同样耗尽（同 def/同 max_iterations）——直接返回，
 			// 不再白烧一整程（与协议级重试同一判据）。
-			if errors.Is(lerr, agentrun.ErrIterationBudgetExhausted) {
+			if ekiterrors.Is(lerr, agentrun.ErrIterationBudgetExhausted) {
 				return "", lerr
 			}
 			// agentrun WithRetry 同语义内重试：仅只读工具集放行（变更类
@@ -909,7 +909,7 @@ func (r *Runner) runWithProtocolRetry(tracker *agentrun.SideEffectTracker, def *
 	// 迭代预算耗尽不重跑：同 def/同 max_iterations 的重跑注定同样耗尽，纯浪费
 	// （2026-12-04 prod-home 实弹：agentrun 内重试×协议级重试叠加把 security-assistant
 	// 打到 35 轮、单会话 80 万+ prompt token）。如实失败交上层降级/人工复核。
-	if runErr != nil && errors.Is(runErr, agentrun.ErrIterationBudgetExhausted) {
+	if runErr != nil && ekiterrors.Is(runErr, agentrun.ErrIterationBudgetExhausted) {
 		return nil, fmt.Errorf("%s: %w", def.Slug, budgetAnnotated(def, runErr))
 	}
 	// 重试 1 次：回喂精确失败原因 + 原始输出片段（模型可自纠；审计留痕）。
@@ -972,7 +972,7 @@ func (b *stepCallBudget) Cap() int   { return b.cap }
 // 判据走 error 链（errors.Is），不看文案；注解用 %w 追加，链不破，
 // 上层仍可 errors.Is 到原哨兵做自己的处置。
 func budgetAnnotated(def *agents.AgentDef, err error) error {
-	if err == nil || !errors.Is(err, agentrun.ErrIterationBudgetExhausted) {
+	if err == nil || !ekiterrors.Is(err, agentrun.ErrIterationBudgetExhausted) {
 		return err
 	}
 	return fmt.Errorf("%w（max_iterations=%d 计的是模型调用次数含终稿轮、不是工具轮数——链长超出预算请调大该字段，或收缩工具轮）",

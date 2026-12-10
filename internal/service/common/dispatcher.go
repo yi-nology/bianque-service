@@ -5,6 +5,7 @@ import (
 	"context"
 	"time"
 
+	"github.com/oekit/concurrency/async"
 	"github.com/yi-nology/goagent-kernel/scheduling"
 
 	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler"
@@ -99,14 +100,14 @@ func (d *Dispatcher) Loop(ctx context.Context) {
 					break fill
 				}
 			}
-			go func() {
+			async.GoSafeLabeled("dispatcher.handleTask", func() {
 				defer func() {
 					if d.slots != nil {
 						<-d.slots
 					}
 				}()
 				_, _ = d.sched.HandleTask(ctx, &sess)
-			}()
+			})
 		}
 	}
 }

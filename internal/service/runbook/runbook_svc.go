@@ -7,7 +7,6 @@ package runbook
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"regexp"
 	"slices"
@@ -75,7 +74,7 @@ func (s *RunbookSvc) Distill(ctx context.Context, sessionID string) (*SkillDraft
 		// 在此重构为标准 404 业务错误（mw.Fail 直映 HTTPCode），不再套 fmt.Errorf 落 500；
 		// 其他 DB 错误（连接/方言等）维持 fmt.Errorf 包装，500 合理。
 		var biz *ekiterrors.BizError
-		if errors.As(err, &biz) && biz.HTTPCode == 404 {
+		if ekiterrors.As(err, &biz) && biz.HTTPCode == 404 {
 			return nil, ekiterrors.NewNotFoundError(fmt.Sprintf("会话 %s 不存在", sessionID))
 		}
 		return nil, fmt.Errorf("会话不存在: %w", err)

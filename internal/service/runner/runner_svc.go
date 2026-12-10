@@ -10,14 +10,13 @@ package runner
 
 import (
 	"context"
-	"crypto/rand"
-	"crypto/sha256"
-	"encoding/hex"
 	"sort"
 	"strings"
 	"time"
 
+	"github.com/oekit/pkg/encoding"
 	ekiterrors "github.com/oekit/pkg/errors"
+	"github.com/oekit/pkg/stringx"
 	"gorm.io/gorm"
 
 	"git.enjoye.top/enjoydream/bianque/internal/model"
@@ -203,7 +202,7 @@ func (s *RunnerSvc) Heartbeat(ctx context.Context, token string, running int) (V
 	if token == "" {
 		return View{}, ekiterrors.NewUnauthorizedError("缺少执行机器令牌")
 	}
-	row, err := repo.GetRunnerByTokenHash(ctx, s.db, hashToken(token))
+	row, err := repo.GetRunnerByTokenHash(ctx, s.db, encoding.Sha256Hex([]byte(token)))
 	if err != nil {
 		// 统一 401 文案，不泄露「令牌存在但机器已删」等差异。
 		return View{}, ekiterrors.NewUnauthorizedError("执行机器令牌无效")
@@ -276,15 +275,9 @@ func (s *RunnerSvc) PickForRun(ctx context.Context) (*model.Runner, error) {
 
 // newToken 生成 256bit 令牌与 sha256 落库值。
 func newToken() (token, hash string, err error) {
-	buf := make([]byte, tokenBytes)
-	if _, err = rand.Read(buf); err != nil {
-		return "", "", err
+	token, terr := stringx.RandomToken(tokenBytes, stringx.TokenHex)
+	if terr != nil {
+		return "", "", terr
 	}
-	token = hex.EncodeToString(buf)
-	return token, hashToken(token), nil
-}
-
-func hashToken(token string) string {
-	sum := sha256.Sum256([]byte(token))
-	return hex.EncodeToString(sum[:])
+	return token, encoding.Sha256Hex([]byte(token)), nil
 }

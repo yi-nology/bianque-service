@@ -24,8 +24,8 @@
 package rerun
 
 import (
-	"errors"
 	"fmt"
+	ekiterrors "github.com/oekit/pkg/errors"
 	"strings"
 
 	"github.com/yi-nology/goagent-kernel/checkpoint"
@@ -48,10 +48,10 @@ const (
 // 错误面（可判别，供上层映射 4xx）。
 var (
 	// ErrInvalidMode 重跑模式不在 reopen|force 内。
-	ErrInvalidMode = errors.New("rerun: 重跑模式非法（reopen|force）")
+	ErrInvalidMode = ekiterrors.New("rerun: 重跑模式非法（reopen|force）")
 	// ErrTargetNotInGraph 目标节点不在当前编排图内——声明无效必须显形，
 	// 不能静默返回一份「什么都没重开」的计划。
-	ErrTargetNotInGraph = errors.New("rerun: 目标节点不在编排图内")
+	ErrTargetNotInGraph = ekiterrors.New("rerun: 目标节点不在编排图内")
 )
 
 // Node 宿主侧编排图的一个节点（从 agents.GraphDef 归一）。

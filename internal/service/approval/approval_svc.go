@@ -4,7 +4,6 @@ package approval
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"log"
 	"strings"
 	"sync"
@@ -19,6 +18,7 @@ import (
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
 	"git.enjoye.top/enjoydream/bianque/internal/service/audit"
 	"git.enjoye.top/enjoydream/bianque/internal/service/common"
+	"github.com/oekit/concurrency/async"
 	"github.com/oekit/gormx/tenant"
 	ekiterrors "github.com/oekit/pkg/errors"
 	"github.com/oekit/pkg/timex"
@@ -572,7 +572,7 @@ func (s *ApprovalSvc) HasSamePlanHash(ctx context.Context, caseID, planHash stri
 // 「取消不是失败」的矩阵口径针对的是**本操作被取消**，这里不适用。
 func (s *ApprovalSvc) SweepExpired(ctx context.Context) {
 	if _, err := s.svc.SweepExpired(ctx); err != nil {
-		if !errors.Is(err, context.Canceled) {
+		if !ekiterrors.Is(err, context.Canceled) {
 			log.Printf("[approval] 到期审批扫描失败（本周期跳过）: %v", err)
 		}
 	}
@@ -593,10 +593,10 @@ func (s *ApprovalSvc) scheduleExpiry(a *model.Approval) {
 	// 与 time.AfterFunc 同语义（到点在自己的 goroutine 里跑一次）；走 clock.NewTimer
 	// 而非裸 AfterFunc = 到期时点可被 clocktest.FakeClock.Advance 确定性推进。
 	t := s.clock.NewTimer(d)
-	go func() {
+	async.GoSafeLabeled("approval.expiry", func() {
 		<-t.C
 		s.SweepExpired(context.Background())
-	}()
+	})
 }
 
 // approvalRemindAfter 审批单创建后仍未决策多久补推一次卡片：丢帧兜底与未决催办二合一
@@ -732,17 +732,17 @@ func translateApprovalErr(err error) error {
 	switch {
 	case err == nil:
 		return nil
-	case errors.Is(err, gapproval.ErrBadDecision):
+	case ekiterrors.Is(err, gapproval.ErrBadDecision):
 		return ekiterrors.NewBadRequestError("decision 非法（approved|rejected）")
-	case errors.Is(err, gapproval.ErrInvalidInput):
+	case ekiterrors.Is(err, gapproval.ErrInvalidInput):
 		return ekiterrors.NewBadRequestError(strings.TrimPrefix(err.Error(), "approval: "))
-	case errors.Is(err, gapproval.ErrSeparateApprover):
+	case ekiterrors.Is(err, gapproval.ErrSeparateApprover):
 		return ekiterrors.NewForbiddenError("审批分离：提审人不得批准自己的方案，请由其他操作者决策")
-	case errors.Is(err, gapproval.ErrExpired):
+	case ekiterrors.Is(err, gapproval.ErrExpired):
 		return ekiterrors.NewConflictError("审批单已超时过期（deny by default），不可批准；可重新发起方案")
-	case errors.Is(err, gapproval.ErrL4Phrase):
+	case ekiterrors.Is(err, gapproval.ErrL4Phrase):
 		return ekiterrors.NewBadRequestError("L4 高危变更需二次确认：请携带确认短语（见审批详情）再次提交")
-	case errors.Is(err, gapproval.ErrL4System):
+	case ekiterrors.Is(err, gapproval.ErrL4System):
 		return ekiterrors.NewConflictError("L4 高危变更不允许策略代批（须人工双确认）")
 	}
 	return err

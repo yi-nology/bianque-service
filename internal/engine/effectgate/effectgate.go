@@ -25,7 +25,7 @@
 package effectgate
 
 import (
-	"errors"
+	ekiterrors "github.com/oekit/pkg/errors"
 	"time"
 
 	"context"
@@ -51,7 +51,7 @@ type Source struct {
 // ListUncertain 枚举静置窗外的未知态 Key。
 func (s *Source) ListUncertain(ctx context.Context, olderThan time.Time, limit int) ([]adjudicate.Item, error) {
 	if s == nil || s.Store == nil {
-		return nil, errors.New("effectgate: 未装配 EffectStore")
+		return nil, ekiterrors.New("effectgate: 未装配 EffectStore")
 	}
 	rows, err := s.Store.ListUncertainEffects(ctx, olderThan, limit)
 	if err != nil {
@@ -101,7 +101,7 @@ type Gate struct {
 // （测试可传 WithGrace(0) 关静置窗）。
 func New(store *repo.EffectStore, observer adjudicate.Observer, opts ...adjudicate.LoopOption) (*Gate, error) {
 	if store == nil {
-		return nil, errors.New("effectgate: 缺 EffectStore")
+		return nil, ekiterrors.New("effectgate: 缺 EffectStore")
 	}
 	base := []adjudicate.LoopOption{
 		adjudicate.WithObserver(observer),
@@ -125,7 +125,7 @@ func New(store *repo.EffectStore, observer adjudicate.Observer, opts ...adjudica
 // ReconcileOnce 执行一轮裁决（无副作用：不打印、不起协程）。
 func (g *Gate) ReconcileOnce(ctx context.Context) (adjudicate.Stats, error) {
 	if g == nil || g.loop == nil {
-		return adjudicate.Stats{}, errors.New("effectgate: 未装配")
+		return adjudicate.Stats{}, ekiterrors.New("effectgate: 未装配")
 	}
 	return g.loop.ReconcileOnce(ctx)
 }

@@ -39,8 +39,8 @@ package runner
 
 import (
 	"context"
-	"errors"
 	"fmt"
+	ekiterrors "github.com/oekit/pkg/errors"
 	"sync/atomic"
 	"time"
 
@@ -171,7 +171,7 @@ func (s *spawnCapacityState) reserveGlobal(_ context.Context) (func(), bool) {
 	defer cancel()
 	lease, err := s.quota.Reserve(rctx, s.quotaResource, 1)
 	if err != nil {
-		if errors.Is(err, scheduling.ErrQuotaExhausted) {
+		if ekiterrors.Is(err, scheduling.ErrQuotaExhausted) {
 			s.decActive()
 			s.rejected.Add(1)
 			metrics.ObserveAdmissionRejected("spawn", string(scheduling.ReasonInFlightFull))

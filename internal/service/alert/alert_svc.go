@@ -10,7 +10,6 @@ import (
 	"context"
 	"crypto/subtle"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"net/http"
 	"regexp"
@@ -307,7 +306,7 @@ func (s *AlertSvc) tryCorrelate(ctx context.Context, in AlertInput, row *model.A
 			[]string{model.AlertSessionCreated, model.AlertCorrelated}, cutoff).
 		Order("id desc").First(&last).Error
 	if err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) {
+		if ekiterrors.Is(err, gorm.ErrRecordNotFound) {
 			return nil, nil
 		}
 		return nil, err
@@ -433,7 +432,7 @@ func (s *AlertSvc) resolveLoser(ctx context.Context, prev *model.Alert) (*model.
 		}
 		return prev.SessionID != "", nil
 	})
-	if err != nil && !errors.Is(err, ekitretry.ErrTimeout) {
+	if err != nil && !ekiterrors.Is(err, ekitretry.ErrTimeout) {
 		return nil, false, err
 	}
 	if prev.SessionID != "" {

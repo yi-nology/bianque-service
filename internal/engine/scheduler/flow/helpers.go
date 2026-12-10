@@ -2,10 +2,10 @@ package flow
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
 	enc "github.com/oekit/pkg/encoding"
+	ekiterrors "github.com/oekit/pkg/errors"
 	"sync"
 	"time"
 
@@ -168,7 +168,7 @@ func interruptedCauseTextCause(cause error) string {
 		return "用户取消"
 	case cause == contract.ErrSteered:
 		return "用户接管"
-	case errors.Is(cause, contract.ErrSessionDeadline):
+	case ekiterrors.Is(cause, contract.ErrSessionDeadline):
 		return "会话超时"
 	case cause != nil:
 		return "编排中止（" + cause.Error() + "）"

@@ -20,10 +20,7 @@ package webhook
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"net/http"
 	"regexp"
@@ -31,6 +28,7 @@ import (
 	"time"
 
 	"github.com/oagentkit/guardx/logredact"
+	"github.com/oekit/pkg/encoding"
 	ekiterrors "github.com/oekit/pkg/errors"
 	"github.com/oekit/pkg/pii"
 	"github.com/yi-nology/gopkg/eventsrc"
@@ -216,8 +214,7 @@ func (s *WebhookSvc) ensureRequirementBestEffort(ctx context.Context, src *model
 	if s.requirements == nil {
 		return
 	}
-	sum := sha256.Sum256([]byte(input))
-	ref := fmt.Sprintf("wh:%s:%s", name, hex.EncodeToString(sum[:])[:16])
+	ref := fmt.Sprintf("wh:%s:%s", name, encoding.Sha256Hex([]byte(input))[:16])
 	title := strings.TrimSpace(input)
 	if idx := strings.IndexAny(title, "\r\n"); idx > 0 {
 		title = title[:idx]
@@ -245,11 +242,11 @@ func (e sinkError) Unwrap() error { return e.err }
 // translateIngestErr 上游 RejectError → 本仓 ekierrors（状态码与文案口径与历史一致）。
 func translateIngestErr(err error) error {
 	var se sinkError
-	if errors.As(err, &se) {
+	if ekiterrors.As(err, &se) {
 		return se.err
 	}
 	var re *eventsrc.RejectError
-	if !errors.As(err, &re) {
+	if !ekiterrors.As(err, &re) {
 		return err
 	}
 	msg := re.Message
@@ -367,7 +364,7 @@ func (a webhookSourceStore) List(ctx context.Context) ([]eventsrc.Source, error)
 }
 
 // ErrSourceWriteUnsupported 适配器不提供写面（产品 CRUD 在本包，见 Create/Update）。
-var ErrSourceWriteUnsupported = errors.New("webhook: 源写面走本包 CRUD（适配器不提供）")
+var ErrSourceWriteUnsupported = ekiterrors.New("webhook: 源写面走本包 CRUD（适配器不提供）")
 
 func (a webhookSourceStore) Create(context.Context, *eventsrc.Source) error {
 	return ErrSourceWriteUnsupported

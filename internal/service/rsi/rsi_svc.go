@@ -10,10 +10,9 @@ package rsi
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"strings"
 
+	"github.com/oekit/pkg/encoding"
 	ekiterrors "github.com/oekit/pkg/errors"
 	"gorm.io/gorm"
 
@@ -112,8 +111,7 @@ func (s *Svc) VersionState(ctx context.Context, row *model.RSITask) string {
 	if err != nil || tpl == nil {
 		return "unknown"
 	}
-	sum := sha256.Sum256([]byte(tpl.Spec))
-	if hex.EncodeToString(sum[:]) == row.LiveHash {
+	if encoding.Sha256Hex(tpl.Spec) == row.LiveHash {
 		return "match"
 	}
 	return "drifted"

@@ -16,14 +16,13 @@ package automation
 
 import (
 	"context"
-	"crypto/rand"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"strings"
 	"time"
 
 	"github.com/oagentkit/textx/textutil"
+	"github.com/oekit/pkg/stringx"
 	"github.com/oekit/timertask"
 
 	"git.enjoye.top/enjoydream/bianque/internal/metrics"
@@ -51,11 +50,12 @@ func taskID(automationID string, fireTS int64) string {
 // 随机源失败属系统级异常：退化为时间戳派生的 32 位 hex（仍保证长度与唯一性量级），
 // 不让 trace 生成失败掐死定时任务本身。
 func newAutomationTraceID() string {
-	var b [16]byte
-	if _, err := rand.Read(b[:]); err != nil {
+	tok, err := stringx.RandomTokenOrFallback(16, stringx.TokenHex,
+		func() string { return fmt.Sprintf("%032x", time.Now().UnixNano()) })
+	if err != nil {
 		return fmt.Sprintf("%032x", time.Now().UnixNano())
 	}
-	return hex.EncodeToString(b[:])
+	return tok
 }
 
 // armTask 挂一条到点预约（后端未注入则跳过——扫描兜底仍会兜住到期拍）。

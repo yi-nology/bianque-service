@@ -6,7 +6,6 @@ package session
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"strings"
 
@@ -62,7 +61,7 @@ func (s *SessionSvc) SetSessionTeam(ctx context.Context, sessionID, teamSlug str
 func (s *SessionSvc) ReportByCase(ctx context.Context, caseID, view string) (string, error) {
 	var sess model.Session
 	err := s.db.WithContext(ctx).Where("case_id = ?", caseID).First(&sess).Error
-	if errors.Is(err, gorm.ErrRecordNotFound) {
+	if ekiterrors.Is(err, gorm.ErrRecordNotFound) {
 		return "", ekiterrors.NewNotFoundError(fmt.Sprintf("案例 %s 不存在", caseID))
 	}
 	if err != nil {
@@ -361,7 +360,7 @@ func (s *SessionSvc) RevokeShare(ctx context.Context, sessionID string) error {
 func (s *SessionSvc) ResolveShare(ctx context.Context, token string) (string, string, error) {
 	row, err := repo.GetSessionShareByToken(ctx, s.db, token)
 	if err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) {
+		if ekiterrors.Is(err, gorm.ErrRecordNotFound) {
 			return "", "", ekiterrors.NewNotFoundError("分享不存在或已撤销")
 		}
 		return "", "", err

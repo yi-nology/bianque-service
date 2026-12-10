@@ -40,13 +40,12 @@ package flow
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"strings"
 	"time"
 
+	"github.com/oekit/pkg/encoding"
 	"github.com/yi-nology/goagent-kernel/checkpoint"
 	"github.com/yi-nology/goagent-runtime/storage"
 	"github.com/yi-nology/goagent-runtime/workflow"
@@ -77,8 +76,7 @@ func routeWF(mode string, ch *agents.ChainDef) bool {
 
 // wfRunID 运行身份：会话 + 链 + 根输入摘要（同链同输入续跑；换输入=新运行）。
 func wfRunID(sess *model.Session, ch *agents.ChainDef, rawInput string) string {
-	sum := sha256.Sum256([]byte(rawInput))
-	return sess.SessionID + "|" + ch.Slug + "|" + hex.EncodeToString(sum[:8])
+	return sess.SessionID + "|" + ch.Slug + "|" + encoding.Sha256Hex([]byte(rawInput))[:16]
 }
 
 // wfMemBinder 进程内（memory）执行入口装配。

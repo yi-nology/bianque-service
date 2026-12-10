@@ -12,8 +12,8 @@ package runner
 
 import (
 	"context"
-	"errors"
 	"fmt"
+	ekiterrors "github.com/oekit/pkg/errors"
 	"maps"
 	"sync/atomic"
 	"time"
@@ -115,7 +115,7 @@ func (r *Runner) runSpawned(ctx context.Context, sessionID, slug, mode, instruct
 	latency := time.Since(startedAt).Milliseconds()
 	if err != nil {
 		status := "error"
-		if errors.Is(err, context.DeadlineExceeded) {
+		if ekiterrors.Is(err, context.DeadlineExceeded) {
 			status = "timeout"
 		}
 		r.spawnFinished(ctx, sessionID, slug, mode, spawnID, status, latency, err.Error())

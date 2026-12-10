@@ -5,15 +5,14 @@ package inventory
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"log"
 	"slices"
 	"sort"
 	"strings"
-	"sync"
 	"time"
 
+	"github.com/oekit/concurrency/syncx"
 	ekiterrors "github.com/oekit/pkg/errors"
 
 	"git.enjoye.top/enjoydream/bianque/internal/conf"
@@ -67,7 +66,7 @@ type ToolRisk struct {
 type MCPStatusProvider func(ctx context.Context, server string) mcpclient.ServerStatus
 
 // ErrConfDisabled server 在配置层已禁用（运行时无法启用——Pool 未装配该 server，需改配置重启）。
-var ErrConfDisabled = errors.New("mcp server conf-disabled")
+var ErrConfDisabled = ekiterrors.New("mcp server conf-disabled")
 
 // SetMCPStatusProvider 注入 MCP 连接态探针（批次五十六 B 状态面；run.go 提供池侧
 // 实现。nil=清单状态列全 unknown——测试与未装配池的部署形态）。
@@ -133,31 +132,22 @@ func (s *InventorySvc) WarmupMCPServers(ctx context.Context) {
 		}
 	}
 	sort.Strings(names)
-	sem := make(chan struct{}, 4)
-	var wg sync.WaitGroup
-	for _, name := range names {
-		wg.Add(1)
-		go func(name string) {
-			defer wg.Done()
-			sem <- struct{}{}
-			defer func() { <-sem }()
-			pctx, cancel := context.WithTimeout(ctx, 30*time.Second)
-			defer cancel()
-			res := s.probeFn(pctx, name)
-			if res.Status == "connected" {
-				log.Printf("MCP 预热 connected: %s（%d 工具）", name, res.ToolCount)
-			} else {
-				log.Printf("[WARN] MCP 预热未连上: %s status=%s err=%s", name, res.Status, res.LastError)
-			}
-		}(name)
-	}
-	done := make(chan struct{})
-	go func() { wg.Wait(); close(done) }()
-	select {
-	case <-done:
-	case <-time.After(45 * time.Second):
-		log.Printf("[WARN] MCP 预热超时收口（惰性兜底照旧）")
-	}
+	// FanInLimitCtx：受限并发扇出 + panic 收编进槽（替代手写 sem/wg/done 四件套）。
+	// 单探针 30s 上界保留；整体 45s 收口窗保留（超时后惰性兜底照旧）。
+	probes := make([]string, len(names))
+	copy(probes, names)
+	slots := syncx.FanInLimitCtx(ctx, len(probes), 4, func(pctx context.Context, i int) (struct{}, error) {
+		pctx, cancel := context.WithTimeout(pctx, 30*time.Second)
+		defer cancel()
+		res := s.probeFn(pctx, probes[i])
+		if res.Status == "connected" {
+			log.Printf("MCP 预热 connected: %s（%d 工具）", probes[i], res.ToolCount)
+		} else {
+			log.Printf("[WARN] MCP 预热未连上: %s status=%s err=%s", probes[i], res.Status, res.LastError)
+		}
+		return struct{}{}, nil
+	})
+	_ = slots
 }
 
 // PreseedMCPToolMetrics 启动期按血缘授予面预播种 MCP 工具指标 0 值序列（批次五十

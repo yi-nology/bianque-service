@@ -10,7 +10,6 @@ package session
 //   - 计一次提问配额（重跑也是执行；与 InjectInput 终态续跑同口径）。
 import (
 	"context"
-	"errors"
 	"strings"
 
 	"github.com/oekit/pkg/encoding"
@@ -35,8 +34,8 @@ func (s *SessionSvc) RerunNode(ctx context.Context, sessionID, nodeID, mode stri
 	}
 	plan, err := s.sched.RerunPlan(ctx, sessionID, nodeID, mode)
 	if err != nil {
-		if errors.Is(err, scheduler.ErrRerunTargetNotInGraph) || errors.Is(err, scheduler.ErrRerunInvalidMode) ||
-			errors.Is(err, scheduler.ErrNoChainRun) || errors.Is(err, scheduler.ErrChainNotReady) {
+		if ekiterrors.Is(err, scheduler.ErrRerunTargetNotInGraph) || ekiterrors.Is(err, scheduler.ErrRerunInvalidMode) ||
+			ekiterrors.Is(err, scheduler.ErrNoChainRun) || ekiterrors.Is(err, scheduler.ErrChainNotReady) {
 			return nil, ekiterrors.NewBadRequestError(err.Error())
 		}
 		return nil, err

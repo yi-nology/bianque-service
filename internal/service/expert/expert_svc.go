@@ -7,7 +7,6 @@ package expert
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"os"
 	"sort"
@@ -34,7 +33,7 @@ import (
 type Impact = lineage.Impact
 
 // ErrLocked 基座锁定（页面 403）。
-var ErrLocked = errors.New("expert locked")
+var ErrLocked = ekiterrors.New("expert locked")
 
 // ExpertRow 名册行（handler 层视图转换的来源）。
 type ExpertRow struct {
@@ -523,7 +522,7 @@ func (s *ExpertSvc) swapPlugLocked(snap *agents.Snapshot) error {
 }
 
 // ErrUnknownSkill 引用了技能库中不存在的技能（页面挂摘 400）。
-var ErrUnknownSkill = errors.New("unknown skill")
+var ErrUnknownSkill = ekiterrors.New("unknown skill")
 
 // SetExpertSkills 页面技能挂摘：覆盖集写 DB（reset=true 清除覆盖回文件基座）→ 换快照 → 重建。
 // 技能名须在技能库中存在；非法 slug 404；基座锁定同样允许挂摘（技能组合与启停是两个维度）。

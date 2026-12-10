@@ -8,7 +8,6 @@ package eval
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"strings"
 	"sync"
@@ -206,7 +205,7 @@ func (s *EvalSvc) GetSetCases(ctx context.Context, id uint64) ([]evalCase, error
 	set, err := repo.GetEvalSet(ctx, s.db, id)
 	if err != nil {
 		// 同 GetRun：裸哨兵须翻译成 404 BizError（否则 mw.Fail 落兜底 500）。
-		if errors.Is(err, repo.ErrEvalSetNotFound) {
+		if ekiterrors.Is(err, repo.ErrEvalSetNotFound) {
 			return nil, ekiterrors.WrapBizErrorWithStatus(404, 404,
 				fmt.Sprintf("评测案例集不存在: %d", id), err)
 		}
@@ -237,11 +236,11 @@ func (s *EvalSvc) ListRuns(ctx context.Context, limit int) ([]model.EvalRun, err
 // 同文件的 `CancelRun`（`:395` 附近）**显式包了** `NewNotFoundError` ⇒ 404 正常；
 // 这里**直接透传** ⇒ 500 ⇒ **同一个 service 里两套写法**。
 // 修法与 team_svc 同款：`WrapBizErrorWithStatus` 带 `Cause` 且实现 `Unwrap`
-// ⇒ 既落 404，又保住 `errors.Is(err, repo.ErrEvalRunNotFound)` 的哨兵可判性。
+// ⇒ 既落 404，又保住 `ekiterrors.Is(err, repo.ErrEvalRunNotFound)` 的哨兵可判性。
 func (s *EvalSvc) GetRun(ctx context.Context, id uint64) (*model.EvalRun, []model.EvalCaseResult, error) {
 	run, err := repo.GetEvalRun(ctx, s.db, id)
 	if err != nil {
-		if errors.Is(err, repo.ErrEvalRunNotFound) {
+		if ekiterrors.Is(err, repo.ErrEvalRunNotFound) {
 			return nil, nil, ekiterrors.WrapBizErrorWithStatus(404, 404,
 				fmt.Sprintf("评测运行不存在: %d", id), err)
 		}
@@ -369,7 +368,7 @@ func (s *EvalSvc) waitTerminalPoll(ctx context.Context, sessionID string) (*mode
 		// 返回（结果行 status 忠实记录 waiting_approval，人工可判）。
 		return got.Status == model.SessionWaitingApproval, nil
 	})
-	if errors.Is(err, ekitretry.ErrTimeout) {
+	if ekiterrors.Is(err, ekitretry.ErrTimeout) {
 		return &model.Session{SessionID: sessionID, Status: model.SessionTimedOut}, nil
 	}
 	if err != nil {

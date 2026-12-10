@@ -8,6 +8,8 @@ package flow
 import (
 	"encoding/json"
 	"strings"
+
+	"github.com/oekit/pkg/stringx"
 )
 
 // MCPK8sgpt k8sgpt 检查源 server 名（mcp.servers 键；url 模式挂载，见 k8s-pack README）。
@@ -86,9 +88,7 @@ func mapK8sgptFindings(out string, groups []string) ([]patrolFinding, bool) {
 		if title == "" {
 			continue // 无 error 文本的 result 不构成 finding（如实丢弃，不编造）
 		}
-		if runes := []rune(title); len(runes) > 160 { // 按字节截断会切断 UTF-8 序列出乱码
-			title = string(runes[:160])
-		}
+		title, _ = stringx.TruncRunes(title, 160) // 按字节截断会切断 UTF-8 序列出乱码
 		ev := strings.Join(texts, "\n")
 		if r.Details != "" {
 			ev += "\n" + r.Details

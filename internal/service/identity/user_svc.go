@@ -5,7 +5,6 @@ package identity
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -276,7 +275,7 @@ func (s *UserSvc) Login(ctx context.Context, username, password, clientID, ip st
 		return nil, quotaErrf("该地址登录失败次数过多，请 15 分钟后再试")
 	}
 	u, err := repo.GetUserByUsername(ctx, s.db, username)
-	if errors.Is(err, gorm.ErrRecordNotFound) {
+	if ekiterrors.Is(err, gorm.ErrRecordNotFound) {
 		_ = bcrypt.CompareHashAndPassword(dummyPwdHash, []byte(password)) // 空转抹平时序
 		s.acctLock.RecordFailure(key)
 		s.ipLock.RecordFailure(ip)
@@ -339,7 +338,7 @@ func (s *UserSvc) LoginOidc(ctx context.Context, sub, username, clientID string)
 	u, err := repo.GetUserByOidcSub(ctx, s.db, sub)
 	switch {
 	case err == nil: // ① sub 绑定命中
-	case errors.Is(err, gorm.ErrRecordNotFound):
+	case ekiterrors.Is(err, gorm.ErrRecordNotFound):
 		lu, lerr := repo.GetUserByUsername(ctx, s.db, username)
 		switch {
 		case lerr == nil: // ② 同名本地账号
@@ -353,7 +352,7 @@ func (s *UserSvc) LoginOidc(ctx context.Context, sub, username, clientID string)
 				return nil, err
 			}
 			u = lu
-		case errors.Is(lerr, gorm.ErrRecordNotFound): // ③ 建号
+		case ekiterrors.Is(lerr, gorm.ErrRecordNotFound): // ③ 建号
 			randPwd := ekituidgen.RandomHex(16)
 			hash, herr := bcrypt.GenerateFromPassword([]byte(randPwd), bcrypt.DefaultCost)
 			if herr != nil {
@@ -425,7 +424,7 @@ func (s *UserSvc) Register(ctx context.Context, username, password, invite, clie
 	}
 	if _, err := repo.GetUserByUsername(ctx, s.db, username); err == nil {
 		return nil, ekiterrors.NewConflictError(fmt.Sprintf("用户名 %s 已存在", username))
-	} else if !errors.Is(err, gorm.ErrRecordNotFound) {
+	} else if !ekiterrors.Is(err, gorm.ErrRecordNotFound) {
 		return nil, err
 	}
 	hash, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost)
@@ -655,7 +654,7 @@ func (s *UserSvc) ListPage(ctx context.Context, q UserQuery) ([]model.User, int6
 func (s *UserSvc) SetEnabled(ctx context.Context, operator, username string, enabled bool) (*model.User, error) {
 	u, err := repo.GetUserByUsername(ctx, s.db, username)
 	if err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) {
+		if ekiterrors.Is(err, gorm.ErrRecordNotFound) {
 			return nil, ekiterrors.NewNotFoundError(fmt.Sprintf("账号不存在: %s", username))
 		}
 		return nil, err
@@ -714,7 +713,7 @@ func (s *UserSvc) SetRole(ctx context.Context, operator, username, role string) 
 	}
 	u, err := repo.GetUserByUsername(ctx, s.db, username)
 	if err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) {
+		if ekiterrors.Is(err, gorm.ErrRecordNotFound) {
 			return nil, ekiterrors.NewNotFoundError(fmt.Sprintf("账号不存在: %s", username))
 		}
 		return nil, err
@@ -785,7 +784,7 @@ func (s *UserSvc) ResolveRole(username, claimRole string) string {
 		role = u.Role
 		epoch = u.TokenEpoch
 		disabled = u.DisabledAt != nil
-	case errors.Is(err, gorm.ErrRecordNotFound):
+	case ekiterrors.Is(err, gorm.ErrRecordNotFound):
 		// 查无此人：墓碑（erased 匿名化）→ anonymous；否则 claim fail-open
 		//（CLI -mint 签发的运维 token 从未在用户表落行——262 A24 形态实弹，
 		//  改 fail-closed 会把运维面误杀）。
@@ -923,7 +922,7 @@ func (s *UserSvc) ExportUserData(ctx context.Context, v Viewer, username string)
 	}
 	bundle, err := repo.ExportUserData(ctx, s.db, username)
 	if err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) {
+		if ekiterrors.Is(err, gorm.ErrRecordNotFound) {
 			return nil, ekiterrors.NewNotFoundError(fmt.Sprintf("账号不存在: %s", username))
 		}
 		return nil, err
@@ -948,7 +947,7 @@ func (s *UserSvc) EraseUserData(ctx context.Context, v Viewer, username string) 
 	}
 	target, err := repo.GetUserByUsername(ctx, s.db, username)
 	if err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) {
+		if ekiterrors.Is(err, gorm.ErrRecordNotFound) {
 			return nil, "", ekiterrors.NewNotFoundError(fmt.Sprintf("账号不存在: %s", username))
 		}
 		return nil, "", err

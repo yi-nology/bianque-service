@@ -20,12 +20,12 @@ package requirement
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"strings"
 
 	"github.com/oekit/gormx/tenant"
 	ekiterrors "github.com/oekit/pkg/errors"
+	"github.com/oekit/pkg/stringx"
 	"gorm.io/gorm"
 
 	"git.enjoye.top/enjoydream/bianque/internal/dialect"
@@ -126,9 +126,7 @@ func (s *RequirementSvc) Create(ctx context.Context, title, priority, owner, tea
 	if title == "" {
 		return nil, "", ekiterrors.NewBadRequestError("标题不能为空")
 	}
-	if len([]rune(title)) > 200 {
-		title = string([]rune(title)[:200])
-	}
+	title, _ = stringx.TruncRunes(title, 200)
 	if priority == "" {
 		priority = model.ReqPriorityMedium
 	}
@@ -348,9 +346,7 @@ func (s *RequirementSvc) Update(ctx context.Context, id uint64, v identity.Viewe
 		if t == "" {
 			return nil, ekiterrors.NewBadRequestError("标题不能为空")
 		}
-		if len([]rune(t)) > 200 {
-			t = string([]rune(t)[:200])
-		}
+		t, _ = stringx.TruncRunes(t, 200)
 		fields["title"] = t
 	}
 	if in.Priority != nil {
@@ -438,7 +434,7 @@ func (s *RequirementSvc) LinkSession(ctx context.Context, id uint64, sessionID s
 	}
 	var sess model.Session
 	err = s.db.WithContext(tenant.WithoutScope(ctx)).First(&sess, "session_id = ?", sessionID).Error
-	if errors.Is(err, gorm.ErrRecordNotFound) {
+	if ekiterrors.Is(err, gorm.ErrRecordNotFound) {
 		return ekiterrors.NewNotFoundError("会话不存在")
 	}
 	if err != nil {
@@ -469,7 +465,7 @@ func (s *RequirementSvc) UnlinkSession(ctx context.Context, id uint64, sessionID
 	}
 	var sess model.Session
 	err := s.db.WithContext(tenant.WithoutScope(ctx)).First(&sess, "session_id = ?", sessionID).Error
-	if errors.Is(err, gorm.ErrRecordNotFound) {
+	if ekiterrors.Is(err, gorm.ErrRecordNotFound) {
 		return ekiterrors.NewNotFoundError("会话不存在")
 	}
 	if err != nil {
@@ -526,7 +522,7 @@ func (s *RequirementSvc) EnsureFromSource(ctx context.Context, in EnsureInput) (
 	if row, err := repo.GetRequirementBySource(ctx, s.db, in.SourceType, in.SourceRef); err == nil {
 		s.attachSessionBestEffort(ctx, row, in)
 		return uint64(row.ID), false, nil
-	} else if !errors.Is(err, repo.ErrRequirementNotFound) {
+	} else if !ekiterrors.Is(err, repo.ErrRequirementNotFound) {
 		return 0, false, err
 	}
 	row := &model.Requirement{
@@ -574,8 +570,6 @@ func truncateTitle(t string) string {
 	if t == "" {
 		return "未命名需求"
 	}
-	if len([]rune(t)) > 200 {
-		return string([]rune(t)[:200])
-	}
+	t, _ = stringx.TruncRunes(t, 200)
 	return t
 }

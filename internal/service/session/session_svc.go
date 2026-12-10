@@ -2,7 +2,6 @@ package session
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"regexp"
 	"strings"
@@ -239,7 +238,7 @@ func (s *SessionSvc) CanManage(ctx context.Context, sessionID string, v identity
 func (s *SessionSvc) CanViewCase(ctx context.Context, caseID string, v identity.Viewer) (bool, error) {
 	var sess model.Session
 	err := s.db.WithContext(ctx).Where("case_id = ?", caseID).First(&sess).Error
-	if errors.Is(err, gorm.ErrRecordNotFound) {
+	if ekiterrors.Is(err, gorm.ErrRecordNotFound) {
 		return false, ekiterrors.NewNotFoundError(fmt.Sprintf("案例 %s 不存在", caseID))
 	}
 	if err != nil {

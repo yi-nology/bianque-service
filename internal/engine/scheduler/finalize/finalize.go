@@ -5,10 +5,10 @@ package finalize
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/publish"
+	ekiterrors "github.com/oekit/pkg/errors"
 	"maps"
 	"strings"
 	"time"
@@ -57,7 +57,7 @@ func (f *Finalizer) FinalizeTaskError(ctx context.Context, db *gorm.DB, sess *mo
 	// OutcomeShutdown（不落终态、留给恢复循环）——预算截断的会话因此永久 running
 	// （2026-12-04 43 实弹：取消后 4 分钟仍 running）。此处显式改判 ActionFailed；
 	// 路由表仍单源，只新增「宿主自有 cause 的分类」一层。
-	if errors.Is(context.Cause(ctx), contract.ErrTurnTokenBudget) {
+	if ekiterrors.Is(context.Cause(ctx), contract.ErrTurnTokenBudget) {
 		act = kfinalize.ActionFailed
 	}
 	switch act {
@@ -109,7 +109,7 @@ func (f *Finalizer) FinalizeTaskError(ctx context.Context, db *gorm.DB, sess *mo
 	// 常是笼统的 context canceled——把 Cause 的可读原因提到报告，否则用户只看到
 	// 「上下文已取消」，不知道是本轮预算截断（2026-12-04 43 实弹立项语义）。
 	failMsg := err.Error()
-	if cause := context.Cause(ctx); errors.Is(cause, contract.ErrTurnTokenBudget) {
+	if cause := context.Cause(ctx); ekiterrors.Is(cause, contract.ErrTurnTokenBudget) {
 		failMsg = cause.Error()
 	}
 	// 终态写必须脱离编排 ctx：本轮可能就是**因取消**才走到这里（单轮 token 预算、
@@ -184,7 +184,7 @@ func (f *Finalizer) FinalizeTaskSuccess(ctx context.Context, db *gorm.DB, sess *
 	// 会话级超时先于排队续跑判定：降级路径（LLM/工具失败吃掉 ctx 错误产出降级占位报告）
 	// 会把超时伪装成「成功」，这里在续跑/终态写之前复查 Cause——超时不自动续跑、不落
 	// succeeded，统一走 timed_out 收敛（流程产物保留在报告中，结果存疑显性化）。
-	if errors.Is(context.Cause(ctx), contract.ErrSessionDeadline) {
+	if ekiterrors.Is(context.Cause(ctx), contract.ErrSessionDeadline) {
 		return f.FinalizeTimedOut(dctx, db, sess, final)
 	}
 	// 编排期间有新注入（排队条目）：本轮报告落库后不落终态，回到 created 让 contract.Dispatcher

@@ -5,7 +5,6 @@ package identity
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"regexp"
 	"slices"
@@ -318,7 +317,7 @@ func (s *TeamSvc) Get(ctx context.Context, slug string) (*model.Team, error) {
 //
 // ⚠️ **哨兵在此翻译成 404**（2026-10-22 生产环境实弹修）：`repo.GetTeam` 返的是**裸哨兵**
 // `repo.ErrTeamNotFound`（`errors.New`，**不是** `*ekiterrors.BizError`）⇒ handler 的
-// `mw.Fail` 用 `errors.As(err, &bizErr)` **匹配不上** ⇒ 落兜底 **500**（不是 404）。
+// `mw.Fail` 用 `ekiterrors.As(err, &bizErr)` **匹配不上** ⇒ 落兜底 **500**（不是 404）。
 //
 // 生产实弹：`GET /api/v1/teams/<不存在的 slug>` 返回 500（日志 `middleware-fail err=团队不存在`），
 // 而同文件 `Update`/`Delete` 因为**显式包了** `ekiterrors.NewNotFoundError` ⇒ 返回 404。
@@ -334,7 +333,7 @@ func (s *TeamSvc) Get(ctx context.Context, slug string) (*model.Team, error) {
 func (s *TeamSvc) GetWithMembers(ctx context.Context, slug string) (*TeamWithMembers, error) {
 	t, err := s.Get(ctx, slug)
 	if err != nil {
-		if errors.Is(err, repo.ErrTeamNotFound) {
+		if ekiterrors.Is(err, repo.ErrTeamNotFound) {
 			// WrapBizErrorWithStatus（不是 NewNotFoundError）：前者带 `Cause` 且实现 Unwrap
 			// ⇒ **保住底层哨兵链**（errors.Is 仍能判出 repo.ErrTeamNotFound；
 			// repo_team_test.go 的哨兵契约不被破坏），同时显式落 HTTPCode=404。

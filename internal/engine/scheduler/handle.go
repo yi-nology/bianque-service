@@ -2,8 +2,8 @@ package scheduler
 
 import (
 	"context"
-	"errors"
 	"fmt"
+	ekiterrors "github.com/oekit/pkg/errors"
 	"strings"
 	"time"
 
@@ -145,7 +145,7 @@ func (s *Scheduler) HandleTask(ctx context.Context, sess *model.Session) (finalS
 		return s.finalize().FinalizeTaskError(ctx, db, sess, fmt.Errorf("队列消费失败: %w", qerr))
 	}
 	if strings.TrimSpace(input) == "" {
-		return s.finalize().FinalizeTaskError(ctx, db, sess, errors.New("空轮：认领会话无 admitted 输入（输入单源不变式破坏，请排查认领/收尾竞态）"))
+		return s.finalize().FinalizeTaskError(ctx, db, sess, ekiterrors.New("空轮：认领会话无 admitted 输入（输入单源不变式破坏，请排查认领/收尾竞态）"))
 	}
 
 	// 会话附件注入（批次八十三）：文本类附件内容拼 flowInput（LLM 面）；input 原样进

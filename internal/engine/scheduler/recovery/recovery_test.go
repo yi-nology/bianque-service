@@ -1870,3 +1870,115 @@ func TestResumeInterruptedReleasesOwner(t *testing.T) {
 		t.Fatalf("续跑必须清 owner（否则他副本认领不到），got %q", got.Owner)
 	}
 }
+
+// TestRecoverDeadPausedConvergesOrSkips 暂停会话的死主回收（补 #28 面）：
+// paused + 他副本租约过期 ⇒ 回收为 failed 并写明「暂停期间心跳丢失」；
+// 新鲜心跳 / 本副本 / 空 owner 三路显式跳过（skip 分支与回收分支成对钉住）。
+func TestRecoverDeadPausedConvergesOrSkips(t *testing.T) {
+	db := openMem(t)
+	ctx := context.Background()
+	core := newFakeCore(db)
+	r := NewRecovery(core)
+
+	dead := &model.Session{
+		SessionID: "sess-deadpaused", CaseID: "case-dp", Entry: "incident",
+		Status: model.SessionPaused, Owner: "replica-b", CreatedAt: time.Now().Add(-time.Hour),
+	}
+	fresh := &model.Session{
+		SessionID: "sess-freshpaused", CaseID: "case-dp", Entry: "incident",
+		Status: model.SessionPaused, Owner: "replica-fresh", CreatedAt: time.Now().Add(-time.Hour),
+	}
+	self := &model.Session{
+		SessionID: "sess-selfpaused", CaseID: "case-dp", Entry: "incident",
+		Status: model.SessionPaused, Owner: core.deps.InstanceID, CreatedAt: time.Now().Add(-time.Hour),
+	}
+	orphan := &model.Session{
+		SessionID: "sess-orphanpaused", CaseID: "case-dp", Entry: "incident",
+		Status: model.SessionPaused, Owner: "", CreatedAt: time.Now().Add(-time.Hour),
+	}
+	for _, s := range []*model.Session{dead, fresh, self, orphan} {
+		if err := repo.CreateSession(ctx, db, s); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// dead 的 owner 心跳过期；fresh 的 owner 心跳新鲜。
+	if err := repo.BeatInstance(ctx, db, "replica-b", time.Now().Add(-5*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	if err := repo.BeatInstance(ctx, db, "replica-fresh", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := r.RecoverInterrupted(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	got := getSession(t, db, dead.SessionID)
+	if got.Status != model.SessionFailed {
+		t.Fatalf("暂停期死主会话应被回收: %s", got.Status)
+	}
+	if !strings.Contains(got.FinalReport, "暂停期间") {
+		t.Fatalf("终报应写明暂停期回收语义: %q", got.FinalReport)
+	}
+	for _, keep := range []string{fresh.SessionID, self.SessionID, orphan.SessionID} {
+		s := getSession(t, db, keep)
+		if s.Status != model.SessionPaused {
+			t.Fatalf("%s 应保持 paused（skip 分支）: %s", keep, s.Status)
+		}
+	}
+}
+
+// TestRecoverBootOrphansReclaimsPreBootOnly 启动孤儿对账双分支：启动锚点前的
+// 最后事件 ⇒ 回收（boot-reconcile）；锚点后有事件推进 ⇒ 免检（存活进程推进面）。
+func TestRecoverBootOrphansReclaimsPreBootOnly(t *testing.T) {
+	db := openMem(t)
+	ctx := context.Background()
+	core := newFakeCore(db)
+	core.deps.RecoverBootGrace = 0 // 缺省宽限：last < bootedAt 即孤儿
+	r := NewRecovery(core)         // 启动锚点在此刻定格
+
+	self := core.deps.InstanceID
+	// 孤儿：本副本名下 running，最后事件早于启动锚点（重启前的旧事件）。
+	orphan := &model.Session{
+		SessionID: "sess-boot-orphan", CaseID: "case-boot", Entry: "incident",
+		Status: model.SessionRunning, Owner: self, CreatedAt: time.Now().Add(-time.Hour),
+	}
+	alive := &model.Session{
+		SessionID: "sess-boot-alive", CaseID: "case-boot", Entry: "incident",
+		Status: model.SessionRunning, Owner: self, CreatedAt: time.Now().Add(-time.Hour),
+	}
+	for _, s := range []*model.Session{orphan, alive} {
+		if err := repo.CreateSession(ctx, db, s); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// 孤儿的最后事件 = 重启前；alive 的最后事件 = 启动锚点之后（活进程推进）。
+	if err := repo.InsertEvent(ctx, db, &model.Event{
+		SessionID: orphan.SessionID, Type: "step_started", Level: "info",
+		Payload: []byte("{}"), CreatedAt: time.Now().Add(-time.Hour),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := repo.InsertEvent(ctx, db, &model.Event{
+		SessionID: alive.SessionID, Type: "step_started", Level: "info",
+		Payload: []byte("{}"), CreatedAt: time.Now().Add(time.Minute),
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := r.RecoverBootOrphans(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	got := getSession(t, db, orphan.SessionID)
+	if got.Status != model.SessionFailed {
+		t.Fatalf("锚点前孤儿的会话应被回收: %s", got.Status)
+	}
+	if !strings.Contains(got.FinalReport, "发版重启孤儿") {
+		t.Fatalf("终报应写明启动对账: %q", got.FinalReport)
+	}
+	kept := getSession(t, db, alive.SessionID)
+	if kept.Status != model.SessionRunning {
+		t.Fatalf("锚点后有推进的会话应免检: %s", kept.Status)
+	}
+}

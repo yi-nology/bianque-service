@@ -139,3 +139,24 @@ func TestReviewSubmitValidation(t *testing.T) {
 		t.Fatalf("同名文档应冲突: %v", err)
 	}
 }
+
+// TestReviewGet 详情读面（含全文回读）+ 不存在 404 语义。
+func TestReviewGet(t *testing.T) {
+	svc, _, dir, _ := reviewFixture(t)
+	ctx := context.Background()
+	row, _, err := svc.Submit(ctx, "cases/g1.md", "案例 g1", "# 全文内容", "expert/a")
+	if err != nil {
+		t.Fatalf("提交应成功: %v", err)
+	}
+	got, err := svc.Get(ctx, row.ID)
+	if err != nil || got.ID != row.ID {
+		t.Fatalf("Get 应命中: %+v %v", got, err)
+	}
+	if got.Content != "# 全文内容" {
+		t.Fatalf("详情应含全文: %q", got.Content)
+	}
+	if _, err := svc.Get(ctx, 999); err == nil {
+		t.Fatal("不存在的审核单应报错")
+	}
+	_ = dir
+}

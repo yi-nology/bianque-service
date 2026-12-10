@@ -13,6 +13,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/oagentkit/textx/textutil"
 	"github.com/oekit/concurrency/async"
 	ekitretry "github.com/oekit/concurrency/retry"
 	"gorm.io/gorm"
@@ -168,7 +169,8 @@ func parseEvalTSV(tsv string) ([]evalCase, error) {
 			}
 		}
 		if len(cols) < 4 {
-			return nil, ekiterrors.NewBadRequestError("TSV 行需至少 4 列（id/entry/host/input）: " + ln[:min(len(ln), 60)])
+			cut, _ := textutil.TruncBytes(ln, 60)
+			return nil, ekiterrors.NewBadRequestError("TSV 行需至少 4 列（id/entry/host/input）: " + cut)
 		}
 		c := evalCase{ID: strings.TrimSpace(cols[0]), Entry: strings.TrimSpace(cols[1]),
 			Host: strings.TrimSpace(cols[2]), Input: strings.TrimSpace(cols[3])}
@@ -315,12 +317,13 @@ func (s *EvalSvc) execute(run *model.EvalRun, cases []evalCase) {
 
 // replayCase 单案例回放：建会话 → 等终态 → 路由判分 + 成本快照。
 func (s *EvalSvc) replayCase(ctx context.Context, runID uint64, c evalCase) model.EvalCaseResult {
+	input, _ := textutil.TruncBytes(c.Input, evalInputCap)
 	result := model.EvalCaseResult{RunID: runID, CaseID: c.ID, Entry: c.Entry, Host: c.Host,
-		Input:        c.Input[:min(len(c.Input), evalInputCap)],
+		Input:        input,
 		ExpectRoutes: marshalJSON(c.ExpectRoutes), CreatedAt: time.Now(), UpdatedAt: time.Now()}
 	sess, err := s.sessions.Create(ctx, c.Entry, c.Input, c.Host, "", "", "", "", fmt.Sprintf("%srun:%d", model.CreatorEval, runID), identity.Viewer{})
 	if err != nil {
-		result.Error = err.Error()[:min(len(err.Error()), 255)]
+		result.Error, _ = textutil.TruncBytes(err.Error(), 255)
 		result.Status = "create_failed"
 		return result
 	}
@@ -332,7 +335,7 @@ func (s *EvalSvc) replayCase(ctx context.Context, runID uint64, c evalCase) mode
 		cur, err = s.waitTerminalPoll(ctx, sess.SessionID)
 	}
 	if err != nil {
-		result.Error = err.Error()[:min(len(err.Error()), 255)]
+		result.Error, _ = textutil.TruncBytes(err.Error(), 255)
 		return result
 	}
 	result.Status = cur.Status

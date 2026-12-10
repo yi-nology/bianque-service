@@ -11,7 +11,10 @@ import (
 
 	"github.com/oekit/concurrency/async"
 
+	"github.com/oagentkit/textx/textutil"
+
 	"github.com/oekit/pkg/sse"
+	"github.com/oekit/pkg/timex"
 
 	"git.enjoye.top/enjoydream/bianque/internal/engine/events"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
@@ -19,7 +22,7 @@ import (
 	"github.com/yi-nology/goagent-kernel/eventbus"
 )
 
-// maxReportChars 运行视图里的报告裁剪上限（字符）；完整报告走 /report 端点。
+// maxReportChars 运行视图里的报告裁剪上限（字节）；完整报告走 /report 端点。
 // 裁剪**必须**同时置 ReportTruncated——静默截断=调用方误以为拿到了全文。
 const maxReportChars = 32000
 
@@ -248,8 +251,8 @@ func (s *Server) buildView(sess *model.Session, steps []model.CaseStep) RunView 
 	// 终态会话的终报照常返回（那才是本轮的结论）。
 	if model.IsSessionTerminal(sess.Status) && sess.FinalReport != "" {
 		r := sess.FinalReport
-		if len(r) > maxReportChars {
-			r = r[:maxReportChars]
+		if cut, truncated := textutil.TruncBytes(r, maxReportChars); truncated {
+			r = cut
 			v.ReportTruncated = true
 		}
 		v.Report = r
@@ -292,10 +295,8 @@ func (s *Server) waitRunView(ctx context.Context, sessionID string, timeout time
 			}
 			return s.buildView(sess, steps), false
 		}
-		select {
-		case <-ctx.Done():
+		if err := timex.SleepContext(ctx, 400*time.Millisecond); err != nil {
 			return RunView{RunID: sessionID}, false
-		case <-time.After(400 * time.Millisecond):
 		}
 	}
 }

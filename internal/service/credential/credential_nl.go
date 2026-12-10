@@ -14,6 +14,7 @@ import (
 
 	einoschema "github.com/cloudwego/eino/schema"
 	"github.com/oagentkit/guardx/logredact"
+	"github.com/oagentkit/textx/textutil"
 	ekiterrors "github.com/oekit/pkg/errors"
 	"github.com/oekit/pkg/jsonrepair"
 
@@ -151,11 +152,8 @@ type nlDraftParsed struct {
 // 这类语义校验文案——实测可达 4000+ 字符。故截断放在**清单项出口**统一做，
 // 而不是逐个文案点。
 func truncNLIssue(s string) string {
-	const cap = 200
-	if len(s) <= cap {
-		return s
-	}
-	return s[:cap] + "…"
+	// rune 对齐 + 统一省略号（200 为字符预算，中文不被腰斩）。
+	return textutil.TruncEllipsis(s, 200)
 }
 
 // nlValidate 草稿校验（首轮/自修轮共用）：type 在注册表 + 实例名合法 + 字段集对齐

@@ -32,6 +32,7 @@ import (
 	toolgatepolicy "github.com/oagentkit/toolgate/policy"
 	ekitretry "github.com/oekit/concurrency/retry"
 	syncx "github.com/oekit/concurrency/syncx"
+	"github.com/oekit/pkg/timex"
 
 	"git.enjoye.top/enjoydream/bianque/internal/agents"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/events"
@@ -242,10 +243,8 @@ func (e *Engine) waitWhilePaused(ctx context.Context, sess *model.Session) error
 		if status != model.SessionPaused {
 			return nil
 		}
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-time.After(GraphPausePoll):
+		if err := timex.SleepContext(ctx, GraphPausePoll); err != nil {
+			return err
 		}
 	}
 }

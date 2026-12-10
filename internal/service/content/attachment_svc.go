@@ -16,6 +16,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/oagentkit/textx/textutil"
+
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
 	"gorm.io/gorm"
@@ -234,7 +236,8 @@ func (s *AttachmentSvc) readCapped(relPath string, capBytes int) string {
 		return "（内容读取失败：" + err.Error() + "）"
 	}
 	if int64(len(data)) > int64(capBytes) {
-		return string(data[:capBytes]) + "\n…（已截断，完整文件可通过平台下载）"
+		cut, _ := textutil.TruncBytes(string(data), capBytes)
+		return cut + "\n…（已截断，完整文件可通过平台下载）"
 	}
 	return string(data)
 }

@@ -19,6 +19,7 @@ import (
 
 	"github.com/cloudwego/eino/components/tool"
 	"github.com/cloudwego/eino/components/tool/utils"
+	"github.com/oagentkit/textx/textutil"
 
 	"git.enjoye.top/enjoydream/bianque/internal/egress"
 )
@@ -166,11 +167,12 @@ func httpQueryRun(ctx context.Context, lookup Lookup, policy URLGuard, args HTTP
 	res.Status = resp.StatusCode
 	res.ContentType = resp.Header.Get("Content-Type")
 	body, _ := io.ReadAll(io.LimitReader(resp.Body, httpQueryBodyLimit+1))
-	if len(body) > httpQueryBodyLimit {
-		body = body[:httpQueryBodyLimit]
+	bodyStr := string(body)
+	if cut, truncated := textutil.TruncBytes(bodyStr, httpQueryBodyLimit); truncated {
+		bodyStr = cut
 		res.Truncated = true
 	}
-	res.Body = string(body)
+	res.Body = bodyStr
 	res.OK = resp.StatusCode >= 200 && resp.StatusCode < 300
 	b, _ := json.Marshal(res)
 	return string(b), nil

@@ -7,6 +7,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/oekit/pkg/timex"
+
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
 	"github.com/yi-nology/goagent-kernel/eventbus"
@@ -187,10 +189,8 @@ func (s *Server) waitAnswer(ctx context.Context, runID, question, preReport stri
 				TimedOut:  true,
 			}
 		}
-		select {
-		case <-ctx.Done():
+		if err := timex.SleepContext(ctx, 150*time.Millisecond); err != nil {
 			return AnswerView{RunID: runID, Question: question, TimedOut: true}
-		case <-time.After(150 * time.Millisecond):
 		}
 	}
 }

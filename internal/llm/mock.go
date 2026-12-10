@@ -12,6 +12,7 @@ import (
 
 	"github.com/cloudwego/eino/components/model"
 	"github.com/cloudwego/eino/schema"
+	"github.com/oekit/pkg/timex"
 )
 
 // mockReply 单条 mock 回复内容（可用 SetMockReply 覆写；mu 保护——e2e 与单测并发场景）。
@@ -138,11 +139,7 @@ func mockDelayMs() time.Duration {
 // waitMockDelay 可中断延时：编排 ctx 取消（用户停止/接管）时立即返回，不拖收敛。
 func waitMockDelay(ctx context.Context) error {
 	if d := mockDelayMs(); d > 0 {
-		select {
-		case <-time.After(d):
-		case <-ctx.Done():
-			return ctx.Err()
-		}
+		return timex.SleepContext(ctx, d)
 	}
 	return nil
 }

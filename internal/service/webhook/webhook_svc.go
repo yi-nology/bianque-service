@@ -28,6 +28,7 @@ import (
 	"time"
 
 	"github.com/oagentkit/guardx/logredact"
+	"github.com/oagentkit/textx/textutil"
 	"github.com/oekit/pkg/encoding"
 	ekiterrors "github.com/oekit/pkg/errors"
 	"github.com/oekit/pkg/pii"
@@ -306,7 +307,8 @@ func payloadSnap(body []byte) string {
 			snap = string(b)
 		}
 	}
-	return snap[:min(len(snap), webhookPayloadCap)]
+	cut, _ := textutil.TruncBytes(snap, webhookPayloadCap)
+	return cut
 }
 
 // matchFilters 全条目 AND 匹配（实现单源 eventsrc）：返回未命中条目的 op 供留痕定位。

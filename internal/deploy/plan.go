@@ -14,6 +14,7 @@ import (
 	ekiterrors "github.com/oekit/pkg/errors"
 
 	"github.com/oekit/pkg/pathx"
+	"github.com/oekit/pkg/timex"
 )
 
 // Options 部署选项。
@@ -275,10 +276,8 @@ func WaitHealthy(ctx context.Context, baseURL string, timeout time.Duration) (*R
 		if time.Now().After(deadline) {
 			return last, ekiterrors.Newf("等待服务健康超时（%s）\n%s", timeout, rep.Render())
 		}
-		select {
-		case <-ctx.Done():
-			return last, ctx.Err()
-		case <-time.After(2 * time.Second):
+		if err := timex.SleepContext(ctx, 2*time.Second); err != nil {
+			return last, err
 		}
 	}
 }

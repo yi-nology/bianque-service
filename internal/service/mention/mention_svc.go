@@ -24,6 +24,7 @@ import (
 
 	rag "github.com/oagentkit/rag"
 	akskill "github.com/oagentkit/skillkit/skill"
+	"github.com/oagentkit/textx/textutil"
 	"gorm.io/gorm"
 
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
@@ -188,7 +189,8 @@ func (s *Svc) resolveFile(ctx context.Context, sessionID, fileID string) (string
 	}
 	body := string(data)
 	if len(data) > InjectMaxBytes {
-		body = string(data[:InjectMaxBytes]) + "\n…（已截断，完整文件可通过平台下载）"
+		cut, _ := textutil.TruncBytes(body, InjectMaxBytes)
+		body = cut + "\n…（已截断，完整文件可通过平台下载）"
 	}
 	return fmt.Sprintf("附件 %s 全文：\n%s", row.Filename, body), nil
 }

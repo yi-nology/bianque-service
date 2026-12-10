@@ -11,7 +11,6 @@ package workspace
 import (
 	"strings"
 	"testing"
-	"unicode/utf8"
 
 	"github.com/oekit/logx"
 
@@ -90,23 +89,6 @@ func TestNormalizeRemotePath(t *testing.T) {
 		if got := normalizeRemotePath(in); got != want {
 			t.Fatalf("normalizeRemotePath(%q) = %q，期望 %q", in, got, want)
 		}
-	}
-}
-
-func TestTrimIncompleteUTF8不吐半个字符(t *testing.T) {
-	full := []byte("扁鹊诊断")
-	// 切在第 1 个字符中间（3 字节字符的第 2 字节处）。
-	cut := full[:2]
-	got := trimIncompleteUTF8(cut)
-	if !utf8.Valid(got) {
-		t.Fatalf("截断后应仍是合法 UTF-8：%q", got)
-	}
-	if len(got) != 0 {
-		t.Fatalf("半个字符应被退掉，实得 %q", got)
-	}
-	// 完整串不动。
-	if len(trimIncompleteUTF8(full)) != len(full) {
-		t.Fatal("完整串不应被裁")
 	}
 }
 

@@ -15,6 +15,7 @@ import (
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
 	"gorm.io/gorm"
 
+	"github.com/oagentkit/textx/textutil"
 	ekituidgen "github.com/oekit/authx/uidgen"
 	ekiterrors "github.com/oekit/pkg/errors"
 )
@@ -215,10 +216,8 @@ func truncateReason(reason string) string {
 	if reason == "" {
 		return ArtifactReasonManual
 	}
-	if len(reason) > 32 {
-		return reason[:32]
-	}
-	return reason
+	out, _ := textutil.TruncBytes(reason, 32)
+	return out
 }
 
 // newArtifactID 32 hex 随机（公开 ID）。

@@ -21,9 +21,9 @@ import (
 	"path"
 	"strconv"
 	"strings"
-	"unicode/utf8"
 
 	ekiterrors "github.com/oekit/pkg/errors"
+	"github.com/oekit/pkg/stringx"
 
 	agentkitmcp "github.com/oagentkit/mcpkit/mcp"
 	"github.com/oekit/logx"
@@ -290,21 +290,14 @@ func (s *Svc) Read(ctx context.Context, sessionID, p string, maxBytes int) (*Rea
 	if err != nil {
 		return nil, err
 	}
-	// ⚠️ 截断按**字节**（不是 rune）——多字节字符被切半会乱码；故先按字节截，
-	// 再把尾部不完整的 UTF-8 序列退掉（不吐替换符）。
-	buf := []byte(stdout)
-	truncated := false
-	if len(buf) > maxBytes {
-		buf = buf[:maxBytes]
-		truncated = true
-	}
-	buf = trimIncompleteUTF8(buf)
-	text := string(buf)
+	// ⚠️ 截断按**字节**（不是 rune）——口径单源 `oekit/pkg/stringx.TruncBytes`
+	// （rune 对齐：预算落点切进多字节字符时回退到起始字节，不吐半个字符）。
+	text, truncated := stringx.TruncBytes(stdout, maxBytes)
 	return &ReadResult{
 		Path:      file,
 		Content:   text,
 		Truncated: truncated,
-		Size:      int64(len(buf)),
+		Size:      int64(len(text)),
 		Mime:      guessMime(file),
 		Binary:    looksBinary(text),
 	}, nil
@@ -320,24 +313,6 @@ func normalizeRemotePath(p string) string {
 		p = "/" + p
 	}
 	return path.Clean(p)
-}
-
-// trimIncompleteUTF8 去掉尾部不完整的多字节序列（截断时避免半个字符乱码）。
-//
-// ⭐ 判据用 `utf8.DecodeLastRune`：**只有当尾部真的解不出完整 rune 时才退字节**。
-// （早先的实现按「往前找起始字节」判断——那会把**完整**的多字节串也裁掉：
-// "扁鹊诊断" 末字节是续字节，往前碰到起始字节就误判成「半个字符」。）
-func trimIncompleteUTF8(b []byte) []byte {
-	for len(b) > 0 {
-		r, size := utf8.DecodeLastRune(b)
-		if r != utf8.RuneError || size > 1 {
-			// 尾部是完整 rune（含合法的 U+FFFD，size=3）⇒ 不用裁。
-			return b
-		}
-		// 尾部解不出完整 rune ⇒ 可能是被截断的半个字符，退一个字节再看。
-		b = b[:len(b)-1]
-	}
-	return b
 }
 
 // looksBinary 粗判二进制（含 NUL 字节 ⇒ 二进制）。

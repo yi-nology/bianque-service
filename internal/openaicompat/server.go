@@ -41,6 +41,7 @@ import (
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
 	"git.enjoye.top/enjoydream/bianque/internal/service"
 	"github.com/oekit/concurrency/async"
+	"github.com/oekit/pkg/timex"
 	"github.com/yi-nology/goagent-kernel/eventbus"
 	gkoai "github.com/yi-nology/gopkg/openaicompat"
 )
@@ -129,10 +130,8 @@ func (h *sessionHost) WaitTerminal(ctx context.Context, sessionID string) (gkoai
 				FinalReport: live.FinalReport,
 			}, nil
 		}
-		select {
-		case <-ctx.Done():
-			return gkoai.SessionResult{}, ctx.Err()
-		case <-time.After(time.Second):
+		if err := timex.SleepContext(ctx, time.Second); err != nil {
+			return gkoai.SessionResult{}, err
 		}
 	}
 }

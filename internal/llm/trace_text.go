@@ -16,6 +16,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/oagentkit/guardx/logredact"
+	"github.com/oagentkit/textx/textutil"
 	"github.com/oekit/pkg/pii"
 )
 
@@ -45,5 +46,6 @@ func TruncateTraceText(s string, max int) string {
 	if n <= max {
 		return s
 	}
-	return string([]rune(s)[:max]) + "…[truncated " + strconv.Itoa(n-max) + " chars]"
+	out, _ := textutil.TruncRunes(s, max)
+	return out + "…[truncated " + strconv.Itoa(n-max) + " chars]"
 }

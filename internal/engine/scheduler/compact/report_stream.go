@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/oagentkit/textx/textutil"
+	"github.com/oekit/pkg/timex"
 
 	"github.com/yi-nology/goagent-kernel/eventbus"
 )
@@ -48,9 +49,7 @@ func (cx *Compactor) StreamReportDeltas(ctx context.Context, sessionID, caseID, 
 	interval := reportDeltaInterval()
 	for i, chunk := range chunks {
 		if interval > 0 && i > 0 {
-			select {
-			case <-time.After(interval):
-			case <-ctx.Done():
+			if err := timex.SleepContext(ctx, interval); err != nil {
 				return
 			}
 		}

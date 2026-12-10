@@ -21,6 +21,7 @@ import (
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
 	"github.com/oagentkit/toolgate/policy"
 	"github.com/oekit/pkg/encoding"
+	"github.com/oekit/pkg/timex"
 	"github.com/yi-nology/goagent-kernel/eventbus"
 	"github.com/yi-nology/goagent-kernel/protocol"
 )
@@ -761,10 +762,8 @@ func planExecuteRequested(ctx context.Context, db *gorm.DB, sessionID, approvalI
 		if i == planExecuteRequestedRetry-1 {
 			return false
 		}
-		select {
-		case <-ctx.Done():
+		if timex.SleepContext(ctx, 150*time.Millisecond) != nil {
 			return false
-		case <-time.After(150 * time.Millisecond):
 		}
 	}
 	return false

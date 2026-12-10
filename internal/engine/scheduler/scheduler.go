@@ -83,13 +83,18 @@ func (s *Scheduler) d() *Deps {
 	return &Deps{}
 }
 
-// Swap 原子换依赖集（ExpertSvc reload/启停的 rebuild 钩子回调此方法；须传入完整 Deps——
-// DB/Bus/Gate/Pool/Search 等不随包变化，调用方从旧值拷贝）。
+// Swap 原子换依赖集（启动装配/测试夹具用）；须传入完整 Deps。
 //
-// ⚠️ 本方法与 setConfig 系列**并发安全**：它写的是「基于自己读到的快照」，故
-// 与并发的配置热更之间仍是 last-write-wins（见 setConfig 的说明与修法方向）。
-// 调用方若要连配置一起换，请改用 setConfig 而不是先 Deps() 再 Swap。
+// ⚠️ 本方法写的是「基于自己读到的快照」，与并发的配置热更之间是 last-write-wins：
+// 先 Deps() 再改字段再 Swap，会把期间落库的治理开关静默回滚（TestSetConfigDoesNotLoseReloadDeps
+// 实弹抓过）。**热替换（reload）必须走 ReloadDeps**——它在最新快照上重放变更，
+// CAS 重试保证「reload 换执行侧」与「settings 改治理开关」互不覆盖。
 func (s *Scheduler) Swap(nd Deps) { s.deps.Store(&nd) }
+
+// ReloadDeps 依赖热替换的唯一写入口（ExpertSvc reload 的 rebuild 钩子）：mutate 在
+// **最新快照**的副本上重放，CAS 失败即重新读取再重放——与 setConfig 同一重试内核。
+// mutate 可能被执行多次（CAS 争用），必须只改字段、不产生外部副作用。
+func (s *Scheduler) ReloadDeps(mutate func(*Deps)) { s.setConfig(mutate) }
 
 // setConfig 配置面热更的**唯一写入口**：CAS 重试直到换入成功。
 //

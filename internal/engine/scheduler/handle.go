@@ -64,9 +64,11 @@ func (s *Scheduler) HandleTask(ctx context.Context, sess *model.Session) (finalS
 	// 的无条件 delete 会把胜者的句柄删掉，运行中会话从此对 Cancel API 不可见。
 	defer s.recovery().TrackCancel(sess.SessionID, cancel)()
 
-	// 单轮 token 预算（scheduler.turn_token_budget）：认领成功即新一轮（续跑轮同样归零），
-	// 轮结束释放计数条目。用量在 PublishUsage（每次 LLM 调用落账后）累加，达线协作取消。
-	s.resetTurnBudget(sess.SessionID)
+	// 单轮 token 预算（scheduler.turn_token_budget / turn_token_budget_by_chain）：
+	// 认领成功即新一轮（续跑轮同样归零），轮结束释放计数条目。用量在 PublishUsage
+	// （每次 LLM 调用落账后）累加，达线协作取消；阈值在 reset 时固化（按链覆盖只认
+	// 会话钉扎的链，见 turnBudgetFor）。
+	s.resetTurnBudget(sess)
 	defer s.turnBudget().clear(sess.SessionID)
 
 	// 轮次生命周期括号（批次二百八十四）：认领成功即落 turn_started，收尾出口落

@@ -1528,6 +1528,7 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 		MaxAutoContinues:           budgetConf(cfg.Scheduler.MaxAutoContinues), // P1-4 续跑预算（nil=缺省 5；显式 0=禁用→-1 哨兵）
 		SessionTokenBudget:         cfg.Scheduler.SessionTokenBudget,           // P1-4 token 预算（0=不限）
 		TurnTokenBudget:            cfg.Scheduler.TurnTokenBudget,              // 单轮 token 预算（0=不限；轮内早停）
+		TurnTokenBudgetByChain:     cfg.Scheduler.TurnTokenBudgetByChain,       // 按链覆盖单轮预算（精确 slug；M2 长链分档，<=0 回落全局）
 		FailoverSameDomain:         cfg.Scheduler.FailoverSameDomain,           // 改派策略全局旋钮（专家调度设计阶段一）
 		FailoverCrossDomain:        cfg.Scheduler.FailoverCrossDomain,
 		SupervisorEnabled:          cfg.Scheduler.SupervisorEnabled,                      // Supervisor-lite 总门（缺省关）
@@ -1629,7 +1630,7 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 	// 链视图探针接线：意图出域层与 classifyFor 直派同语义判定「锚点是链」（包链直派修复件）。
 	intent.SetChainProbe(sched.IsChainInView)
 	// 追问轮选路的链候选目录（批次一百一十八 F 项）：provider 现取现建——链启停运行时
-	// 经 sched.Swap 生效，IntentRouter 不随链变更重建。
+	// 经 sched.ReloadDeps 生效，IntentRouter 不随链变更重建。
 	intent.SetChainCatalog(func() []scheduler.ChainRoute {
 		chains := sched.Deps().Chains
 		if len(chains) == 0 {
@@ -1696,13 +1697,15 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 		if err != nil {
 			return err
 		}
-		old := sched.Deps()
-		old.Reg, old.Guard, old.Runner, old.Intent, old.Plug, old.MCPDisabled = next.Reg, ngrd, nrnr, nintent, next.Plug, next.MCPDisabled
-		old.Pool = mcpState.pool.Load() // 治理热换面后 sched.Deps.Pool（k8sgpt 流直调）跟活
-		// 链视图合并（包链优先）：每次热替换都以「文件包链 + DB 启用模板」重建——
-		// 启用模板的启停/改版经 Resync 走同一条回调，无第二装配路径。
-		old.Chains = agents.MergeChainDefs(next.Chains, chainsSvc.EnabledChainDefs(rootCtx))
-		sched.Swap(old)
+		// 依赖热替换走 CAS（ReloadDeps）：与 settings 治理热更并发时不互相回滚
+		//（先 Deps() 改字段再 Swap 是 last-write-wins，实测会丢治理开关）。
+		sched.ReloadDeps(func(d *scheduler.Deps) {
+			d.Reg, d.Guard, d.Runner, d.Intent, d.Plug, d.MCPDisabled = next.Reg, ngrd, nrnr, nintent, next.Plug, next.MCPDisabled
+			d.Pool = mcpState.pool.Load() // 治理热换面后 sched.Deps.Pool（k8sgpt 流直调）跟活
+			// 链视图合并（包链优先）：每次热替换都以「文件包链 + DB 启用模板」重建——
+			// 启用模板的启停/改版经 Resync 走同一条回调，无第二装配路径。
+			d.Chains = agents.MergeChainDefs(next.Chains, chainsSvc.EnabledChainDefs(rootCtx))
+		})
 		// 包声明 MCP 视图跟活（批次一百八十七）：reload 重扫的新声明即刻进治理清单
 		//（否则新包 server 无从激活——激活校验以该清单为门）。只刷视图不重建池：
 		// 未激活声明不进池，池换面是 governance→govApply 的专属动作。
@@ -1727,7 +1730,7 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 	inventory := setupInventory(rootCtx, cfg, db, bus, effectiveMCP, mcpState.pool.Load, oauthMgr, lineageHub, experts, credReg, credStore)
 
 	// MCP 治理热生效闭包（批次一百八十七）：覆盖重放→池换面→视图回写→预播种→Resync
-	//（引擎热替换回调读持有者新池重建 Runner→sched.Swap）。inventory.SetGovApply 注入；
+	//（引擎热替换回调读持有者新池重建 Runner→sched.ReloadDeps）。inventory.SetGovApply 注入；
 	// SetMCPServerGovernance 在其 s.mu 锁内调用本闭包——不得再取 inventory 写锁
 	//（SetMCPConf 为无锁赋值，锁序注释两端呼应）。失败不回滚覆盖行：boot/reload 重放收敛。
 	govApply := func(ctx context.Context) error {

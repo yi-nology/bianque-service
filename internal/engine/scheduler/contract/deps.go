@@ -140,9 +140,13 @@ type Deps struct {
 	// TurnTokenBudget 单轮 token 预算（conf scheduler.turn_token_budget；0=不限）：
 	// 单次 HandleTask 内累计 prompt+completion 达线即协作取消本轮（failed 明示原因）。
 	// 与 SessionTokenBudget（只闸自动续跑）互补，防单轮多环节/重试烧穿上下文。
-	TurnTokenBudget      int64
-	SharedWallClock      bool
-	RetryQueuedOnFailure bool
+	TurnTokenBudget int64
+	// TurnTokenBudgetByChain 按链覆盖单轮预算（conf scheduler.turn_token_budget_by_chain；
+	// 键=链 slug 精确匹配；值<=0 或未命中回落 TurnTokenBudget）。覆盖只对**会话钉扎
+	// 的链**生效（entry=chain 直派/绑定）；意图选链保持全局闸。
+	TurnTokenBudgetByChain map[string]int64
+	SharedWallClock        bool
+	RetryQueuedOnFailure   bool
 	// 跨轮压缩压力阈值（批次三十六，conf scheduler.compact_threshold_tokens）：摘要+
 	// 近轮结论估算 token 超过才起【历史压缩】环节做 LLM 折叠；0=缺省 2200、负=压缩面
 	// 整体关闭（不折叠不存储，行为=现状）。估算口径见 compact 包 tokens.go EstimateTokens。

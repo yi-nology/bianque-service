@@ -30,12 +30,10 @@ func TestSetConfigDoesNotLoseReloadDeps(t *testing.T) {
 		var wg sync.WaitGroup
 		wg.Add(2 * N)
 		for i := 0; i < N; i++ {
-			// reload 侧：读快照 → 改依赖 → Swap（旧语义，本次不改）
+			// reload 侧：CAS 热替换（ReloadDeps）——在最新快照上只改依赖字段。
 			go func() {
 				defer wg.Done()
-				old := s.Deps()
-				old.InstanceID = "i-new"
-				s.Swap(old)
+				s.ReloadDeps(func(d *Deps) { d.InstanceID = "i-new" })
 			}()
 			// settings 侧：走配置热更
 			go func() {

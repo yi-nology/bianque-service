@@ -659,6 +659,14 @@ type Config struct {
 		// token）。本轮累计达预算即协作取消本轮（failed 收敛并明示已用/预算；已完成环节
 		// 保留在历史可续跑），缺省 0=关（存量行为零变化）。
 		TurnTokenBudget int64 `yaml:"turn_token_budget"`
+		// TurnTokenBudgetByChain 按链覆盖单轮 token 预算（键=链 slug，**精确匹配**；
+		// 值<=0 表示该项不生效、回落全局 TurnTokenBudget）。
+		//
+		// 为什么需要分档（2026-12-10 M2 实弹）：全局 400k 是防失控闸，但真实巡检链
+		// 历史完成值达 ~638k（workflow/host-quick-audit，11-25 实弹）——一刀切会
+		// 把「正常但长」的链一并拦死（引擎无关：legacy 与 wf 同闸）。按链覆盖让
+		// 高预算只对显式声明的链生效，全局闸不削弱。
+		TurnTokenBudgetByChain map[string]int64 `yaml:"turn_token_budget_by_chain"`
 		// ContinuationWallClock 续跑墙钟模式：per_turn（缺省，每轮独立计时=旧行为）|
 		// shared（首轮起算共享 deadline，自动续跑轮沿用同一锚点，超时统一 timed_out）。
 		ContinuationWallClock string `yaml:"continuation_wall_clock"`

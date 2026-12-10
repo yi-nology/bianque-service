@@ -6,7 +6,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"log"
 	"slices"
 	"sort"
 	"strings"
@@ -16,6 +15,7 @@ import (
 	ekiterrors "github.com/oekit/pkg/errors"
 
 	"git.enjoye.top/enjoydream/bianque/internal/conf"
+	"git.enjoye.top/enjoydream/bianque/internal/logging"
 	"git.enjoye.top/enjoydream/bianque/internal/mcpclient"
 	"git.enjoye.top/enjoydream/bianque/internal/metrics"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
@@ -141,9 +141,9 @@ func (s *InventorySvc) WarmupMCPServers(ctx context.Context) {
 		defer cancel()
 		res := s.probeFn(pctx, probes[i])
 		if res.Status == "connected" {
-			log.Printf("MCP 预热 connected: %s（%d 工具）", probes[i], res.ToolCount)
+			logging.For("inventory").Infof("MCP 预热 connected: %s（%d 工具）", probes[i], res.ToolCount)
 		} else {
-			log.Printf("[WARN] MCP 预热未连上: %s status=%s err=%s", probes[i], res.Status, res.LastError)
+			logging.For("inventory").Warnf("MCP 预热未连上: %s status=%s err=%s", probes[i], res.Status, res.LastError)
 		}
 		return struct{}{}, nil
 	})

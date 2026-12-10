@@ -19,6 +19,7 @@ import (
 	"time"
 
 	harnessticket "github.com/oagentkit/guardx/ticket"
+	"github.com/oekit/concurrency/async"
 	"github.com/oekit/logx"
 	"github.com/oekit/pkg/timex"
 
@@ -261,7 +262,7 @@ func (m *Manager) StartReaper(stop <-chan struct{}, interval time.Duration) {
 	if interval <= 0 {
 		interval = time.Minute
 	}
-	go func() {
+	async.GoSafeLabeled("terminal.reaper", func() {
 		t := m.clock.NewTicker(interval)
 		defer t.Stop()
 		for {
@@ -272,5 +273,5 @@ func (m *Manager) StartReaper(stop <-chan struct{}, interval time.Duration) {
 				m.ReapIdle()
 			}
 		}
-	}()
+	})
 }

@@ -14,7 +14,6 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
-	"log"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -29,6 +28,7 @@ import (
 
 	"git.enjoye.top/enjoydream/bianque/internal/agents"
 	"git.enjoye.top/enjoydream/bianque/internal/fsutil"
+	"git.enjoye.top/enjoydream/bianque/internal/logging"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
 	"git.enjoye.top/enjoydream/bianque/internal/service/audit"
@@ -184,7 +184,7 @@ func (s *PluginSvc) syncKnowledge(ctx context.Context, pack, packDir string, ena
 		return
 	}
 	if err := s.knowledgeSync(ctx, pack, packDir, enabled); err != nil {
-		log.Printf("[plugin] 包 %s 知识同步失败（不影响包安装/启停）：%v", pack, err)
+		logging.For("plugin").Warnf("包 %s 知识同步失败（不影响包安装/启停）：%v", pack, err)
 		s.setKnowledgeError(pack, err.Error())
 		return
 	}
@@ -364,7 +364,7 @@ func (s *PluginSvc) installFrom(ctx context.Context, src, srcLabel, expectedFing
 			}
 		}
 		if len(notes) > 0 {
-			log.Printf("[plugin] 包 %s 依赖闭包解析: %s", name, strings.Join(notes, "；"))
+			logging.For("plugin").Infof("包 %s 依赖闭包解析: %s", name, strings.Join(notes, "；"))
 		}
 	}
 	// 供应链闸（批次四百四十三）：包**带入变更面（破坏性）工具授权** ⇒ 装之前拦，
@@ -459,7 +459,7 @@ func (s *PluginSvc) upgradeFrom(ctx context.Context, name, src, srcLabel, expect
 			}
 		}
 		if len(notes) > 0 {
-			log.Printf("[plugin] 包 %s 依赖闭包解析: %s", name, strings.Join(notes, "；"))
+			logging.For("plugin").Infof("包 %s 依赖闭包解析: %s", name, strings.Join(notes, "；"))
 		}
 	}
 	// 供应链闸（批次四百四十三）：同 Install——升级同样可能带入变更面工具授权。
@@ -504,7 +504,7 @@ func (s *PluginSvc) upgradeFrom(ctx context.Context, name, src, srcLabel, expect
 	if takeover {
 		source = agents.PackSourceMarket
 		origin = readPackOrigin(target)
-		log.Printf("[plugin] core→market 接管：%s 由带来源标记的社区 bundle 接管（origin=%s，旧内置版已移入 _trash）", name, origin)
+		logging.For("plugin").Infof("core→market 接管：%s 由带来源标记的社区 bundle 接管（origin=%s，旧内置版已移入 _trash）", name, origin)
 	}
 	if err := repo.UpsertPlugin(ctx, s.db, &model.Plugin{Name: name, Source: source, Origin: origin,
 		Version: readPackVersion(target), APIVersion: row.APIVersion, Fingerprint: fingerprint,
@@ -512,7 +512,7 @@ func (s *PluginSvc) upgradeFrom(ctx context.Context, name, src, srcLabel, expect
 		Disabled: row.Disabled}); err != nil {
 		// 激活已成功、无法回退（回退会让运行时与磁盘不一致）；登记行停留旧版——留痕，
 		// 让「市场页版本没变」类报告有据可查。
-		log.Printf("[plugin] 包 %s 激活成功但登记行更新失败（版本元数据停留旧值）: %v", name, err)
+		logging.For("plugin").Warnf("包 %s 激活成功但登记行更新失败（版本元数据停留旧值）: %v", name, err)
 	}
 	upgradeDetail := map[string]any{"source": srcLabel, "takeover": takeover, "version": readPackVersion(target),
 		// 工具授权面摘要（批次四百四十三）。

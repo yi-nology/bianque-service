@@ -26,6 +26,7 @@ import (
 	agentkitmcp "github.com/oagentkit/mcpkit/mcp"
 	"github.com/oagentkit/rag"
 	"github.com/oekit/bootstrap"
+	"github.com/oekit/concurrency/async"
 	ekitretry "github.com/oekit/concurrency/retry"
 	"github.com/oekit/logx"
 
@@ -2116,7 +2117,7 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 	// 只有定义无调用点 ⇒ 沙箱会话泄漏到后端 TTL，run 结束不回收。
 	if sandboxSvc.Enabled() {
 		sandboxCtx, stopSandbox := context.WithCancel(context.Background())
-		go func() {
+		async.GoSafeLabeled("bootstrap.sandbox.reaper", func() {
 			ticker := time.NewTicker(time.Minute)
 			defer ticker.Stop()
 			for {
@@ -2132,8 +2133,8 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 					}
 				}
 			}
-		}()
-		go func() {
+		})
+		async.GoSafeLabeled("bootstrap.sandbox.subscriber", func() {
 			ch, unsub := bus.Subscribe(sandboxCtx)
 			defer unsub()
 			for {
@@ -2154,7 +2155,7 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 					cancel()
 				}
 			}
-		}()
+		})
 		app.AddResource("sandbox-lifecycle", func(ctx context.Context) error {
 			stopSandbox()
 			return sandboxSvc.Close(ctx)
@@ -2178,7 +2179,7 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 	ticketSrcSvc := service.NewTicketSourceSvc(db, sessions, credStore)
 	ticketSrcSvc.SetTickets(ticketSvc)
 	ticketSrcSvc.SetRequirements(reqSvc)
-	go func() {
+	async.GoSafeLabeled("bootstrap.ticket.poll", func() {
 		ticker := time.NewTicker(60 * time.Second)
 		defer ticker.Stop()
 		for {
@@ -2191,7 +2192,7 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 				}
 			}
 		}
-	}()
+	})
 
 	// MCP Server 形态（批次九十六，G6；拉起细节见 run_http.go startMCPServerForm）。
 	if _, err := startMCPServerForm(cfg, app, log, sessions, memorySvc); err != nil {

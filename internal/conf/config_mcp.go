@@ -8,6 +8,7 @@ import (
 	"os"
 	"strings"
 
+	"git.enjoye.top/enjoydream/bianque/internal/logging"
 	"gopkg.in/yaml.v3"
 )
 
@@ -156,7 +157,7 @@ func expandMCPRefs(c *Config) {
 			for _, a := range sc.Command {
 				ex := os.ExpandEnv(a)
 				if ex == "" && strings.Contains(a, "$") {
-					log.Printf("[WARN] MCP server %s: command %q 环境变量展开为空（env 未设置？），该 server 已剔除", name, a)
+					logging.For("conf").Warnf("MCP server %s: command %q 环境变量展开为空（env 未设置？），该 server 已剔除", name, a)
 					dropped = append(dropped, name)
 					drop = true
 					break
@@ -194,7 +195,7 @@ func expandMCPRefs(c *Config) {
 				}
 				ex := os.ExpandEnv(v)
 				if ex == "" && strings.Contains(v, "$") {
-					log.Printf("[WARN] MCP server %s: env %s 展开为空，条目剔除", name, k)
+					logging.For("conf").Warnf("MCP server %s: env %s 展开为空，条目剔除", name, k)
 					continue
 				}
 				env = append(env, k+"="+ex)

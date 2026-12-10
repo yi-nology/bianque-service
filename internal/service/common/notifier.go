@@ -4,12 +4,13 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
-	"git.enjoye.top/enjoydream/bianque/internal/egress"
 	"io"
-	"log"
 	"net/http"
 	"strings"
 	"time"
+
+	"git.enjoye.top/enjoydream/bianque/internal/egress"
+	"git.enjoye.top/enjoydream/bianque/internal/logging"
 
 	"github.com/oekit/concurrency/async"
 
@@ -219,7 +220,7 @@ func (n *Notifier) ChainNotify(chainSlug, text string) bool {
 	}
 	md := fmt.Sprintf("**扁鹊诊断链通知**\n> %s\n> %s", chainSlug, text)
 	if err := n.Deliver(md, plain(md)); err != nil {
-		log.Printf("[WARN] 链通知未送达: chain=%s err=%v", chainSlug, err)
+		logging.For("notifier").Warnf("链通知未送达: chain=%s err=%v", chainSlug, err)
 		return false
 	}
 	return true
@@ -389,7 +390,7 @@ func (n *Notifier) send(md, text string) {
 		if err := n.Deliver(md, text); err != nil {
 			// 失败留痕（实弹审计）：审批人等一张永远不会到的卡而平台零痕迹是最坏的
 			// 静默形态。
-			log.Printf("[WARN] IM 推送失败: err=%v", err)
+			logging.For("notifier").Warnf("IM 推送失败: err=%v", err)
 		}
 	})
 }

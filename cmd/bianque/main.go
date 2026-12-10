@@ -44,6 +44,9 @@ var initExperts = flag.Bool("init-experts", false, "强制补缺 experts 种子�
 
 func main() {
 	log := logx.NewSlogLogger("bianque")
+	// 全局默认后端接线：internal/logging.For 的 Delegating logger 经此跟随
+	// （否则服务层日志缝解析到 logx 内置缺省，格式/级别闸与组合根分叉）。
+	logx.SetDefault(log)
 
 	// oekit concurrency async 全局 panic 钩子接线（批三百四十三）：GoSafe/FanIn 收编的
 	// goroutine panic 走这里落结构化日志（缺省 std log.Printf，带不上会话上下文）。

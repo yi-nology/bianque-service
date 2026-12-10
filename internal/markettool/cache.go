@@ -25,16 +25,16 @@ package markettool
 //	恒 hub- 前缀；残留由磁盘面自理，不做 GC——YAGNI，出现实弹再加）。
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"fmt"
-	"log"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
 	"time"
+
+	"git.enjoye.top/enjoydream/bianque/internal/logging"
+	"github.com/oekit/pkg/encoding"
 )
 
 var (
@@ -82,7 +82,7 @@ func fetchViaCache(url, ref, root string, ttl time.Duration) (string, func(), er
 		os.RemoveAll(tmp)
 		// clone 失败且旧条目存在（哪怕已过期）→ 回落 + 留痕：降级可见不伪装新鲜。
 		if info, serr := os.Stat(entry); serr == nil && info.IsDir() {
-			log.Printf("[markettool] hub bundle 缓存刷新失败，回落陈旧缓存 dir=%s"+
+			logging.For("markettool").Warnf("hub bundle 缓存刷新失败，回落陈旧缓存 dir=%s"+
 				"（条目 index.json 的 generated_at 可辨新旧；源不可达时旧目录总比没有强）: %v", entry, err)
 			return entry, func() {}, nil
 		}
@@ -131,6 +131,5 @@ func writeCacheMarker(dir string) error {
 // cacheKey 缓存条目键：sha256(url \x00 ref) 前 12 位（\x00 分隔防 url/ref 拼接
 // 歧义——缓存键最坏情况是两来源共享条目，加分隔符让这层歧义在结构上不存在）。
 func cacheKey(url, ref string) string {
-	sum := sha256.Sum256([]byte(url + "\x00" + ref))
-	return hex.EncodeToString(sum[:])[:12]
+	return encoding.Sha256Hex([]byte(url + "\x00" + ref))[:12]
 }

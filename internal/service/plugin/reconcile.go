@@ -10,13 +10,13 @@ package plugin
 import (
 	"context"
 	"io/fs"
-	"log"
 	"os"
 	"path/filepath"
 	"strings"
 	"time"
 
 	"git.enjoye.top/enjoydream/bianque/internal/agents"
+	"git.enjoye.top/enjoydream/bianque/internal/logging"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
 )
@@ -240,7 +240,7 @@ func (s *PluginSvc) Reconcile(ctx context.Context) (ReconcileResult, error) {
 				return ReconcileResult{}, err
 			}
 			res.Pruned = append(res.Pruned, r.Name)
-			log.Printf("[plugin] boot 对账：退役 core 包 %s 登记行已清除（内嵌 seed 不再分发该包）", r.Name)
+			logging.For("plugin").Infof("boot 对账：退役 core 包 %s 登记行已清除（内嵌 seed 不再分发该包）", r.Name)
 			continue
 		}
 		warnOnly(r.Name, DiagDirMissing, "登记在而 experts/ 无此包目录（core 在册 seed 的=瞬时漂移重启自愈；market 走 Uninstall）")
@@ -250,7 +250,7 @@ func (s *PluginSvc) Reconcile(ctx context.Context) (ReconcileResult, error) {
 	s.lastReconcile = perPack
 	s.reconcileMu.Unlock()
 	if len(res.Filled)+len(res.Refreshed)+len(res.Pruned) > 0 {
-		log.Printf("[plugin] boot 对账：fill=%d refresh=%d prune=%d diag=%d", len(res.Filled), len(res.Refreshed), len(res.Pruned), len(res.Diagnostics))
+		logging.For("plugin").Infof("boot 对账：fill=%d refresh=%d prune=%d diag=%d", len(res.Filled), len(res.Refreshed), len(res.Pruned), len(res.Diagnostics))
 	}
 	return res, nil
 }

@@ -24,6 +24,7 @@ import (
 	ekitretry "github.com/oekit/concurrency/retry"
 	"gorm.io/gorm"
 
+	"git.enjoye.top/enjoydream/bianque/internal/logging"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
 )
@@ -209,7 +210,7 @@ func (m *Manager) Run(ctx context.Context) error {
 			defer wg.Done()
 			defer func() { m.mu.Lock(); e.running = false; m.mu.Unlock() }()
 			if err := e.ch.Start(ctx, m.HandleInbound); err != nil && ctx.Err() == nil {
-				fmt.Printf("[im] 通道 %s 退出: %v\n", e.ch.ID(), err) // stderr 语义（无 logger 依赖）
+				logging.For("im").Warnf("通道 %s 退出: %v", e.ch.ID(), err)
 			}
 		})
 	}
@@ -276,7 +277,7 @@ func (m *Manager) launch(ctx context.Context, s ChannelSpec) {
 	}
 	m.chans[s.ID] = &chanEntry{ch: ch, spec: s, specHash: specHash(s), cancel: cancel, running: true}
 	m.mu.Unlock()
-	go func() {
+	async.GoSafeLabeled("im.channel.supervise", func() {
 		defer func() {
 			m.mu.Lock()
 			if e, ok := m.chans[s.ID]; ok && e.ch == ch {
@@ -291,9 +292,9 @@ func (m *Manager) launch(ctx context.Context, s ChannelSpec) {
 				e.running = false
 			}
 			m.mu.Unlock()
-			fmt.Printf("[im] 通道 %s 启动失败: %v\n", s.ID, err) // stderr 语义（无 logger 依赖）
+			logging.For("im").Warnf("通道 %s 启动失败: %v", s.ID, err)
 		}
-	}()
+	})
 }
 
 // Statuses 管理面通道状态视图（fixed + 动态，slug 升序稳定展示）。
@@ -372,10 +373,10 @@ func (m *Manager) HandleInbound(msg InboundMessage) {
 	m.mu.Unlock()
 	// 异步派发：① 通道回调不阻塞（长连接回调线程不被诊断时长拖住）；② 同键连发
 	// 在 worker 忙时自然入队，下一轮 pickup 合并（Octop「抽干同 session 队列」同款）。
-	go func() {
+	async.GoSafeLabeled("im.drain", func() {
 		defer func() { m.mu.Lock(); delete(m.busy, key); m.mu.Unlock() }()
 		m.drain(key)
-	}()
+	})
 }
 
 // drain 串行处理一个绑定键：pickup 时把队列里已排到的消息合并为一轮（连发合并，

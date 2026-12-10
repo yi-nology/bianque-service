@@ -76,7 +76,7 @@ modules:
     managed: true
   - id: conf
     roots: [internal/conf]
-    requires: [ext:github.com/oekit] # 配置装载层：只认外部配置源（oekit/registry/nacos），零内部模块依赖
+    requires: [logging, ext:github.com/oekit] # 配置装载层：只认外部配置源（oekit/registry/nacos）；logging=服务层日志缝（config_mcp 展开告警）
     owner: platform
     managed: true
   - id: agents
@@ -120,7 +120,7 @@ modules:
     managed: true
   - id: accesslog
     roots: [internal/accesslog]
-    requires: [auth, model, repo, conf, ext:github.com/oekit] # 访问日志面
+    requires: [auth, model, repo, conf, logging, ext:github.com/oekit] # 访问日志面；logging=落库失败告警缝
     owner: platform
     managed: true
   - id: llm
@@ -149,7 +149,7 @@ modules:
     # IM 平面：通道协议族（企微/QQ/飞书/钉钉/企微 aibot）已收编 gopkg/imchan
     # （批次五百七十二），本包只剩去重/绑定/串行/合并/回投；ext:github.com/oekit =
     # concurrency/retry（平面侧轮询骨架）。
-    requires: [model, repo, ext:github.com/oekit, ext:github.com/yi-nology/gopkg]
+    requires: [model, repo, logging, ext:github.com/oekit, ext:github.com/yi-nology/gopkg]
     owner: platform
     managed: true
   - id: errcode
@@ -192,7 +192,7 @@ modules:
     # service 门面 ⇒ service/plugin 再引 markettool 即 import cycle）；破环=CopyDir
     # 下沉 fsutil 叶层，markettool 摘除 service 边，方向转为 service→markettool）；
     # +fsutil（CopyDir 单源所在叶层）。
-    requires: [model, repo, memstore, conf, agents, engine, llm, credentials, auth, accesslog, mcpclient, metrics, im, approvaltoken, skills, egress, redact, dialect, kbgroup, policyver, admission, intake, mandate, effects, markettool, fsutil, sandbox, errcode, ext:github.com/oagentkit, ext:github.com/yi-nology/goagent-runtime, ext:github.com/yi-nology/goagent-kernel, ext:github.com/oekit, ext:github.com/oagentkit, ext:github.com/yi-nology/goagent-runtime, ext:github.com/yi-nology/goagent-kernel, ext:github.com/yi-nology/gopkg]
+    requires: [model, repo, memstore, conf, agents, engine, llm, credentials, auth, accesslog, mcpclient, metrics, im, approvaltoken, skills, egress, redact, dialect, logging, kbgroup, policyver, admission, intake, mandate, effects, markettool, fsutil, sandbox, errcode, ext:github.com/oagentkit, ext:github.com/yi-nology/goagent-runtime, ext:github.com/yi-nology/goagent-kernel, ext:github.com/oekit, ext:github.com/oagentkit, ext:github.com/yi-nology/goagent-runtime, ext:github.com/yi-nology/goagent-kernel, ext:github.com/yi-nology/gopkg]
     owner: platform
     managed: true
   - id: fsutil
@@ -208,6 +208,11 @@ modules:
   - id: redact
     roots: [internal/redact]
     requires: [] # 敏感载荷键名面脱敏（批次三百七十六）：纯 stdlib 叶子层。两个永久留存出口共用一条规则——事件面（bq_event 永久留存 + SSE 回放，engine/scheduler/publish）与审计链（bq_audit 永久留存 + 外发 SIEM，service/audit）。此前只有审计链有键名面，事件面只走 logredact 值模式 ⇒ map 裸值 {"password":"x"} 原样落库并广播。引擎不得依赖 service（红线）⇒ 规则下沉到本层，两侧各传自己的匹配口径与掩码字面量，规则单源
+    owner: platform
+    managed: true
+  - id: logging
+    roots: [internal/logging]
+    requires: [ext:github.com/oekit] # 服务层日志缝（深采第三波）：oekit/logx Delegating 按域取 logger，全局后端由组合根 SetDefault；纯叶子（零内部依赖）
     owner: platform
     managed: true
   - id: dialect
@@ -284,7 +289,7 @@ modules:
     # 批598：摘除 service 边——install.go 此前为 CopyDir 反向引 service 门面
     # （service/plugin → markettool 时成 import cycle）；CopyDir 下沉 fsutil 后
     # 本模块只引 fsutil。方向现为 service→markettool（见 service.requires 批598 注）。
-    requires: [fsutil, ext:github.com/oekit, ext:github.com/oagentkit, ext:github.com/yi-nology/goagent-runtime, ext:github.com/yi-nology/goagent-kernel] # 市场工具面：hub 浏览/安装/检索 CLI + 服务面导出层；ext:oagentkit = procx.ChildEnv（git 子进程白名单环境）
+    requires: [fsutil, logging, ext:github.com/oekit, ext:github.com/oagentkit, ext:github.com/yi-nology/goagent-runtime, ext:github.com/yi-nology/goagent-kernel] # 市场工具面：hub 浏览/安装/检索 CLI + 服务面导出层；ext:oagentkit = procx.ChildEnv（git 子进程白名单环境）
     owner: platform
     managed: true
   - id: acp

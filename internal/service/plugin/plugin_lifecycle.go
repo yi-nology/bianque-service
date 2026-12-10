@@ -26,7 +26,6 @@ package plugin
 import (
 	"context"
 	"fmt"
-	"log"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -35,6 +34,7 @@ import (
 	"time"
 
 	"git.enjoye.top/enjoydream/bianque/internal/agents"
+	"git.enjoye.top/enjoydream/bianque/internal/logging"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
 	"git.enjoye.top/enjoydream/bianque/internal/service/audit"
@@ -204,7 +204,7 @@ func (s *PluginSvc) Rollback(ctx context.Context, name, operator string) (*Plugi
 		InstalledAt: row.InstalledAt, UpdatedAt: time.Now(), UpdatedBy: operator,
 		Disabled: row.Disabled}); err != nil {
 		// 激活已成功、登记回退会让运行时与磁盘不一致 ⇒ 留痕，不回退磁盘。
-		log.Printf("[plugin] 包 %s 回滚成功但登记行更新失败: %v", name, err)
+		logging.For("plugin").Warnf("包 %s 回滚成功但登记行更新失败: %v", name, err)
 	}
 	s.audit.Record(audit.AuditEntry{Actor: operator, Action: audit.AuditPluginRollback,
 		ResourceType: "plugin", ResourceID: name,

@@ -9,8 +9,6 @@
 package agents
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -19,6 +17,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/oekit/pkg/encoding"
 	"gopkg.in/yaml.v3"
 )
 
@@ -176,14 +175,13 @@ func loadPackKnowledge(fsys fs.FS, pack string) ([]PackKnowledgeDoc, error) {
 		if strings.TrimSpace(fm.Title) == "" {
 			return nil, fmt.Errorf("%s/knowledge/%s: frontmatter 缺 title", pack, rel)
 		}
-		sum := sha256.Sum256(content)
 		out = append(out, PackKnowledgeDoc{
 			Path:  rel,
 			Title: strings.TrimSpace(fm.Title),
 			Tags:  fm.Tags,
 			Layer: layer,
 			Scope: scope,
-			Hash:  hex.EncodeToString(sum[:]),
+			Hash:  encoding.Sha256Hex(content),
 		})
 	}
 	return out, nil

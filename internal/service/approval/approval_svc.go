@@ -4,7 +4,6 @@ package approval
 import (
 	"context"
 	"encoding/json"
-	"log"
 	"strings"
 	"sync"
 	"time"
@@ -14,6 +13,7 @@ import (
 	"git.enjoye.top/enjoydream/bianque/internal/auth"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/events"
 	"git.enjoye.top/enjoydream/bianque/internal/errcode"
+	"git.enjoye.top/enjoydream/bianque/internal/logging"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
 	"git.enjoye.top/enjoydream/bianque/internal/service/audit"
@@ -292,7 +292,7 @@ func (s *ApprovalSvc) Submit(ctx context.Context, sess *model.Session, step *mod
 	reqType := strings.TrimSpace(plan.RequestType)
 	if reqType == "" {
 		reqType = model.RequestTypePlan
-		log.Printf("[approval] WARN 提审报告缺 request_type，审批面兜底缺省 %s（引擎归一缺位，排查提审路径）: session=%s case=%s",
+		logging.For("approval").Warnf("提审报告缺 request_type，审批面兜底缺省 %s（引擎归一缺位，排查提审路径）: session=%s case=%s",
 			reqType, sess.SessionID, sess.CaseID)
 	}
 	id, err := s.svc.Submit(ctx, gapproval.SubmitInput{
@@ -573,7 +573,7 @@ func (s *ApprovalSvc) HasSamePlanHash(ctx context.Context, caseID, planHash stri
 func (s *ApprovalSvc) SweepExpired(ctx context.Context) {
 	if _, err := s.svc.SweepExpired(ctx); err != nil {
 		if !ekiterrors.Is(err, context.Canceled) {
-			log.Printf("[approval] 到期审批扫描失败（本周期跳过）: %v", err)
+			logging.For("approval").Warnf("到期审批扫描失败（本周期跳过）: %v", err)
 		}
 	}
 }
@@ -640,7 +640,7 @@ func (s *ApprovalSvc) SweepUnnotifiedRequests(ctx context.Context, now time.Time
 			// 反过来，读单**瞬时**故障（连接/超时/DB 抖动）绝不能标记：标记了就等于永久
 			// 放弃一次本该补推的催办。留待下一轮。
 			if repo.IsNotFound(err) {
-				log.Printf("[WARN] 审批创建事件指向的审批单已不存在（落标记收敛扫描集，不再催办）: approval=%s event=%d err=%v",
+				logging.For("approval").Warnf("审批创建事件指向的审批单已不存在（落标记收敛扫描集，不再催办）: approval=%s event=%d err=%v",
 					payload.ApprovalID, ev.ID, err)
 				_ = repo.MarkEventNotified(ctx, s.db, ev.ID, now)
 				continue
@@ -657,7 +657,7 @@ func (s *ApprovalSvc) SweepUnnotifiedRequests(ctx context.Context, now time.Time
 			// 失败即**整轮止步**：连不上多半是 webhook 整体不可用，逐个硬等 20 次超时
 			// 只会把 2min 的扫描周期占满，留给下一轮更快重试。
 			if err := s.notifier.DeliverApprovalRequested(a); err != nil {
-				log.Printf("[WARN] 审批催办卡未送达（不落标记，下轮重试）: approval=%s err=%v", a.ApprovalID, err)
+				logging.For("approval").Warnf("审批催办卡未送达（不落标记，下轮重试）: approval=%s err=%v", a.ApprovalID, err)
 				break
 			}
 			n++
@@ -855,7 +855,7 @@ func (p approvalPublisher) Publish(ev gapproval.Event) {
 	}
 	// N-1 结果卡：决策/取消/过期统一推送（superseded 由 Notifier 内部按状态分支）。
 	if err := s.notifier.ApprovalDecided(a, string(ev.Status), ev.DecidedBy); err != nil {
-		log.Printf("[WARN] 审批结果卡未送达: approval=%s status=%s err=%v", a.ApprovalID, ev.Status, err)
+		logging.For("approval").Warnf("审批结果卡未送达: approval=%s status=%s err=%v", a.ApprovalID, ev.Status, err)
 	}
 	// 审计留痕（批次二百六十六）：决策/超时/取消的唯一收口点，一处埋点全覆盖。
 	// 终态在 detail.status，决策人在 actor（超时=system/空）。

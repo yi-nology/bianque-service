@@ -5,7 +5,6 @@ package accesslog
 
 import (
 	"context"
-	"log"
 	"regexp"
 	"strings"
 	"sync/atomic"
@@ -19,6 +18,7 @@ import (
 	"gorm.io/gorm"
 
 	bianqueauth "git.enjoye.top/enjoydream/bianque/internal/auth"
+	"git.enjoye.top/enjoydream/bianque/internal/logging"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
 )
@@ -52,7 +52,7 @@ var skipPrefixes = []string{"/health", "/ping", "/metrics", "/assets", "/console
 // X-Forwarded-For，IP 列记直连地址）。
 func New(db *gorm.DB, trusted []string) *Logger {
 	l := &Logger{db: db, ch: make(chan model.AccessLog, chanSize), done: make(chan struct{}), trusted: trusted}
-	go l.worker()
+	async.GoSafeLabeled("accesslog.worker", l.worker)
 	return l
 }
 
@@ -145,7 +145,7 @@ func (l *Logger) worker() {
 		}
 		if err := repo.InsertAccessLogs(context.Background(), l.db, batch); err != nil {
 			l.fail.Add(int64(len(batch)))
-			log.Printf("[accesslog] 批量落库失败 %d 条（累计失败 %d）: %v", len(batch), l.fail.Load(), err)
+			logging.For("accesslog").Warnf("批量落库失败 %d 条（累计失败 %d）: %v", len(batch), l.fail.Load(), err)
 		}
 		batch = batch[:0]
 	}

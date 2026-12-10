@@ -16,6 +16,7 @@ import (
 	"github.com/cloudwego/eino/components/tool"
 	"github.com/oagentkit/rag"
 	"github.com/oagentkit/rag/milvus"
+	"github.com/oekit/concurrency/async"
 	ekitretry "github.com/oekit/concurrency/retry"
 	"github.com/oekit/logx"
 	"github.com/oekit/pkg/encoding"
@@ -535,10 +536,9 @@ func rescanMilvusIndex(ms milvusIndexer, dir string, maxFiles int, st *kbIndexSt
 	var wg sync.WaitGroup
 	for _, c := range cands {
 		wg.Add(1)
-		go func(c struct {
-			rel string
-			mod time.Time
-		}) {
+		cand := c
+		async.GoSafeLabeled("bootstrap.kb.reindex", func() {
+			c := cand
 			defer wg.Done()
 			sem <- struct{}{}
 			defer func() { <-sem }()
@@ -588,7 +588,7 @@ func rescanMilvusIndex(ms milvusIndexer, dir string, maxFiles int, st *kbIndexSt
 			} else {
 				mu.Unlock()
 			}
-		}(c)
+		})
 	}
 	wg.Wait()
 	if n > 0 || deleted > 0 {

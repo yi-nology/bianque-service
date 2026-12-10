@@ -5,7 +5,6 @@ package credentials
 import (
 	"context"
 	"crypto/rand"
-	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
 	"errors"
@@ -15,6 +14,7 @@ import (
 	"time"
 
 	ekitretry "github.com/oekit/concurrency/retry"
+	"github.com/oekit/pkg/encoding"
 	"github.com/oekit/pkg/secretx"
 )
 
@@ -150,6 +150,5 @@ func (k *MasterKey) openLegacy(name, typ, enc string) ([]byte, error) {
 
 // Fingerprint 掩码指纹（mask: fingerprint 模式）：SHA256 前 12 hex。
 func Fingerprint(plaintext []byte) string {
-	sum := sha256.Sum256(plaintext)
-	return "SHA256:" + hex.EncodeToString(sum[:])[:12]
+	return "SHA256:" + encoding.Sha256Hex(plaintext)[:12]
 }

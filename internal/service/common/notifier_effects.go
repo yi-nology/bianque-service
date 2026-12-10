@@ -15,9 +15,9 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"log"
 
 	"git.enjoye.top/enjoydream/bianque/internal/effects"
+	"git.enjoye.top/enjoydream/bianque/internal/logging"
 )
 
 // pushPayload push 类载荷：md 是 markdown 原文（wecom/dingtalk 用），text 是纯文本
@@ -72,7 +72,7 @@ func (n *Notifier) dispatch(kind, key, md string) error {
 		if err == nil {
 			return nil
 		}
-		log.Printf("[WARN] 副作用入队失败，回落直接推送: kind=%s key=%s err=%v", kind, key, err)
+		logging.For("notifier").Warnf("副作用入队失败，回落直接推送: kind=%s key=%s err=%v", kind, key, err)
 		// 回落走**同步**送达：此刻已不在正常路径上，「能判错」比「不阻塞」更重要——调用方
 		// 据此决定要不要落「已通知」标记（批次五百三十二）。异步回落会让标记重新变成猜测。
 		return n.Deliver(md, text)

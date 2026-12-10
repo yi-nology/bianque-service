@@ -13,6 +13,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/oekit/concurrency/async"
 	ekitretry "github.com/oekit/concurrency/retry"
 	"gorm.io/gorm"
 
@@ -275,7 +276,7 @@ func (s *EvalSvc) StartRun(ctx context.Context, setID uint64, note, creator stri
 		s.mu.Unlock()
 		return nil, err
 	}
-	go s.execute(run, cases)
+	async.GoSafeLabeled("eval.execute", func() { s.execute(run, cases) })
 	return run, nil
 }
 

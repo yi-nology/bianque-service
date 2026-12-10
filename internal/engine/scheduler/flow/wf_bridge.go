@@ -45,7 +45,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/yi-nology/goagent-kernel/checkpoint"
@@ -57,6 +56,7 @@ import (
 	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/wfengine"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
+	"git.enjoye.top/enjoydream/bianque/internal/repo"
 )
 
 // wfOwnershipTTL 单次控制面入口的所有权租约（与 runtime facade 缺省同量纲：
@@ -106,20 +106,36 @@ func (b *wfMemBinder) Bind(g *workflow.Graph) (wfengine.App, error) {
 	return owner, nil
 }
 
-// wfBinderLazy 进程内 binder 懒装配（Engine 生命周期内复用同一份存储/闸；
-// 见包注释的 M1 边界：memory 形态重启即失快照，只读链可安全重跑）。
-func (e *Engine) wfBinderLazy() (wfengine.Binder, error) {
+// wfBinderLazy binder 懒装配（Engine 生命周期内复用同一份存储/闸）。
+//
+// 存储形态 = conf `chain.wf_store`（经 Deps.ChainWFStore）：
+//   - ""/memory（缺省）：进程内（重启失快照，只读链可安全重跑）；
+//   - mysql：宿主主库持久快照（repo.WFStore 实现 kernel StoreCAS）——跨重启
+//     续跑；所有权闸仍为进程内（多副本独占待 Board 面，M1 单副本假设）。
+//
+// DB 缺失 + mysql 形态 = 装配期响亮失败（不静默回落内存——那会把「以为已
+// 持久化」变成最坏的静默降级）。
+func (e *Engine) wfBinderLazy(d *contract.Deps) (wfengine.Binder, error) {
 	e.wfOnce.Do(func() {
 		gate, err := workflow.MemoryRunGate("bianque-flow")
 		if err != nil {
 			e.wfErr = fmt.Errorf("wfengine: 装配内存所有权闸失败: %w", err)
 			return
 		}
-		e.wfBinderV = &wfMemBinder{
-			store: storage.NewMem().Checkpoints(),
-			gate:  gate,
-			ttl:   wfOwnershipTTL,
+		b := &wfMemBinder{gate: gate, ttl: wfOwnershipTTL}
+		switch strings.TrimSpace(strings.ToLower(d.ChainWFStore)) {
+		case "mysql":
+			if d.DB == nil {
+				e.wfErr = fmt.Errorf("wfengine: wf_store=mysql 但宿主未给 DB（静默回落内存会把「以为已持久化」变成最坏的静默降级）")
+				return
+			}
+			// 复用批714 的 kernel StoreCAS GORM 实现（bq_engine_snapshot，
+			// 条件更新 CAS/ErrStaleSeq/ErrNotFound 判据同一份，不另写第二套）。
+			b.store = repo.NewEngineSnapshotStore(d.DB)
+		default: // ""/memory
+			b.store = storage.NewMem().Checkpoints()
 		}
+		e.wfBinderV = b
 	})
 	return e.wfBinderV, e.wfErr
 }
@@ -145,7 +161,8 @@ func (e *Engine) execChain(ctx context.Context, sess *model.Session, topID *uint
 // execChainViaWF 经 runtime Workflow 执行只读链。
 func (e *Engine) execChainViaWF(ctx context.Context, sess *model.Session, topID *uint64,
 	ch *agents.ChainDef, st *contract.ChainRunState, rawInput string) error {
-	binder, err := e.wfBinderLazy()
+	d := e.c.Deps()
+	binder, err := e.wfBinderLazy(d)
 	if err != nil {
 		return err
 	}
@@ -165,6 +182,10 @@ func (e *Engine) execChainViaWF(ctx context.Context, sess *model.Session, topID 
 
 // wfDeps 一次运行的执行体绑定：变量池/渲染/求值全部复用 legacy 同一实现，
 // wfengine 只做图调度（见包注释「语义等价」）。
+//
+// 并发面（迁移 M1 并行放开）：st 的写入口（NextSeq/Append）已在契约层加锁，
+// artifacts 视野与条件判定域读面走 ChainView()/LastReport() 快照访问器；
+// graphVars 自带锁 ⇒ 并行波次真正跑满，不再需要 run 级互斥。
 func (e *Engine) wfDeps(sess *model.Session, topID *uint64, st *contract.ChainRunState, ch *agents.ChainDef) wfengine.Deps {
 	vars := newGraphVars()
 	// 系统变量与 legacy execGraphWith 同源（graph_exec.go:274-282）。
@@ -174,14 +195,10 @@ func (e *Engine) wfDeps(sess *model.Session, topID *uint64, st *contract.ChainRu
 	vars.SetSys("chain", ch.Slug)
 	vars.SetSys("now", time.Now().Format(time.RFC3339))
 
-	// st（NextSeq/Append/Last）非并发安全：M1 调度侧 run 级串行化。
-	var mu sync.Mutex
 	return wfengine.Deps{
 		Agent: func(ctx context.Context, nodeID, slug, instruction string) (string, error) {
-			mu.Lock()
-			defer mu.Unlock()
 			step := agents.ChainStep{Type: agents.GraphNodeAgent, Agent: slug, Instruction: instruction}
-			rep, err := e.runAgentNode(ctx, sess, topID, st, step, nodeID, st.Chain, "链步骤失败")
+			rep, err := e.runAgentNode(ctx, sess, topID, st, step, nodeID, st.ChainView(), "链步骤失败")
 			if err != nil {
 				return "", err
 			}
@@ -191,8 +208,6 @@ func (e *Engine) wfDeps(sess *model.Session, topID *uint64, st *contract.ChainRu
 			return marshalWFReport(rep)
 		},
 		Tool: func(ctx context.Context, nodeID, tool string, args map[string]any) (map[string]any, error) {
-			mu.Lock()
-			defer mu.Unlock()
 			step := agents.ChainStep{Type: agents.GraphNodeTool, Tool: tool, Args: args}
 			rep, artifactID, err := e.runToolNode(ctx, sess, topID, st, step, nodeID)
 			if err != nil {
@@ -214,9 +229,7 @@ func (e *Engine) wfDeps(sess *model.Session, topID *uint64, st *contract.ChainRu
 		RenderArgs: func(_ string, args map[string]any, _ workflow.Input) map[string]any {
 			return renderWFArgs(vars, args)
 		},
-		OnCondition: func(_ context.Context, nodeID, port string) {
-			mu.Lock()
-			defer mu.Unlock()
+		OnCondition: func(ctx context.Context, nodeID, port string) {
 			vars.SetCase(nodeID, port)
 			// 画布按 node_id 高亮：与 legacy graph condition 分支同一事件。
 			e.pubChainNode(sess, st, nodeID, "condition", "succeeded", map[string]any{"branch": port})
@@ -276,7 +289,7 @@ func evalWFWhenVars(vars *graphVars, st *contract.ChainRunState, when agents.Cha
 		}
 		return agents.CompareGraphValue(when.Op, got, when.Value)
 	}
-	return evalChainWhen(when, st.Input, st.Last)
+	return evalChainWhen(when, st.Input, st.LastReport())
 }
 
 // marshalWFReport 报告 → 节点输出文本（下游变量/条件按 JSON 下钻）。

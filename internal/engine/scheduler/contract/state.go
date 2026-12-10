@@ -2,6 +2,7 @@ package contract
 
 import (
 	"context"
+	"sync"
 
 	"gorm.io/gorm"
 
@@ -58,15 +59,46 @@ type ChainRunState struct {
 	// ——v2 树的 path 是层级路径（图模型的 node_id 在那里没有意义），v3 图的 path
 	// 是 node_id。标志位让载荷按模型增补 node_id 字段，两面都不失真。
 	Graph bool
+
+	// mu 保护 Seq/Chain/Last 三个可变成员（迁移 M1 并行放开）：wf 路径的并行
+	// 波次会从多个 goroutine 同时 NextSeq/Append；写入口加锁 + 读面走下方
+	// 访问器（ChainView/LastReport）。直接读字段在「无并发写」的 legacy 串行
+	// 路径依旧合法（声明与实现一致：并发面只存在于 wf 路径）。
+	mu sync.Mutex
 }
 
-// NextSeq 节点序号自增（链内序号单源）。
-func (st *ChainRunState) NextSeq() int { st.Seq++; return st.Seq }
+// NextSeq 节点序号自增（链内序号单源；并发安全）。
+func (st *ChainRunState) NextSeq() int {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	st.Seq++
+	return st.Seq
+}
 
-// Append 追加一份产出报告（并记为最近一份）——链内 artifacts 的唯一写入口。
+// Append 追加一份产出报告（并记为最近一份）——链内 artifacts 的唯一写入口
+// （并发安全）。
 func (st *ChainRunState) Append(rep *protocol.Report) {
+	st.mu.Lock()
+	defer st.mu.Unlock()
 	st.Chain = append(st.Chain, *rep)
 	st.Last = rep
+}
+
+// ChainView 产出报告切片的**即时快照**（值拷贝切片头+元素；wf 并行波次的
+// artifacts 视野用——append 可能原地扩写，快照把视野钉在调用时刻）。
+func (st *ChainRunState) ChainView() []protocol.Report {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	out := make([]protocol.Report, len(st.Chain))
+	copy(out, st.Chain)
+	return out
+}
+
+// LastReport 最近一份产出报告（wf 并行波次的条件判定域读取面）。
+func (st *ChainRunState) LastReport() *protocol.Report {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	return st.Last
 }
 
 type StepOpts struct {

@@ -1515,6 +1515,7 @@ func runApp(cfg *conf.Config, app *bootstrap.App, log logx.Logger) error {
 		ChainMaxGraphNodes: cfg.Chain.MaxGraphNodes,                                                 // 图模型节点预算（0=缺省 64，spec 2026-10-22 §5.6）
 		ChainMaxGraphDepth: cfg.Chain.MaxGraphDepth,                                                 // 图模型层数预算（0=缺省 16）
 		ChainWFEngine:      cfg.Chain.WFEngine,                                                      // 只读巡检链引擎路由（M1：""/off|readonly，缺省 off）
+		ChainWFStore:       cfg.Chain.WFStore,                                                       // 只读链 wf 快照存储（M1 深水区：""/memory|mysql，缺省 memory）
 		Log:                log, InstanceID: instanceID, Pricing: pricing, IntentModel: models.ModelName("intent"),
 		StepTimeout:                time.Duration(cfg.Scheduler.StepTimeout),
 		StepTimeoutOverrides:       schedulerStepTimeoutOverrides(cfg.Scheduler.StepTimeoutOverrides),

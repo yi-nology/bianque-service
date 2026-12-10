@@ -33,7 +33,9 @@ func chainResumeFixture(t *testing.T) (*Engine, *gorm.DB, *atomic.Int64) {
 	}
 	sqlDB, _ := db.DB()
 	sqlDB.SetMaxOpenConns(1)
-	if err := db.AutoMigrate(&model.Session{}, &model.FinalizeOutbox{}, &model.ChainResume{}, &model.CaseStep{}, &model.Event{}); err != nil {
+	// EngineSnapshot：wf 快照 mysql 模式（chain.wf_store=mysql）落 bq_engine_snapshot
+	//（迁移 M1 深水区复用批714 的 kernel StoreCAS GORM 实现）。
+	if err := db.AutoMigrate(&model.Session{}, &model.FinalizeOutbox{}, &model.ChainResume{}, &model.CaseStep{}, &model.Event{}, &model.EngineSnapshot{}); err != nil {
 		t.Fatalf("迁移失败: %v", err)
 	}
 	out, err := agents.LoadExperts(agents.SeedFS(), 5)

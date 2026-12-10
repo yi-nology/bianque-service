@@ -114,8 +114,9 @@ func chainRender(tpl string, st *contract.ChainRunState, host string) string {
 	r := strings.NewReplacer(
 		"{{input}}", st.Input,
 		"{{host}}", host,
-		"{{summary}}", summaryOf(st.Last),
-		"{{followups}}", followupsOf(st.Last),
+		// wf 并行波次下 Last 可能被并行 Append 改写：读面走加锁访问器。
+		"{{summary}}", summaryOf(st.LastReport()),
+		"{{followups}}", followupsOf(st.LastReport()),
 	)
 	return r.Replace(tpl)
 }

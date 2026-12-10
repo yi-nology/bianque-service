@@ -180,6 +180,10 @@ type Deps struct {
 	// ""/off=既有图执行器（缺省）；readonly=只读子集经 runtime Workflow（wfengine）。
 	// 其余值按 off 处理并留日志。路由在链入口一次定死（同任务禁双写）。
 	ChainWFEngine string
+	// 只读链 wf 路径的快照存储形态（迁移 M1；conf chain.wf_store）：
+	// ""/memory=进程内（缺省）；mysql=宿主主库持久快照（bq_wf_snapshot，
+	// kernel StoreCAS 判据，跨重启续跑）。所有权闸仍为进程内（M1 单副本）。
+	ChainWFStore string
 	// 专家调度面（专家调度设计 2026-09-24 阶段一/二）：改派策略 conf 全局旋钮（条目/表级
 	// 声明优先，未声明字段由旋钮覆盖）+ Supervisor-lite 门控与模型。
 	FailoverSameDomain  *int                    // 同域改派次数全局覆盖；nil=条目/表级/代码缺省（1）

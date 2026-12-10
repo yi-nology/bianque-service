@@ -6,12 +6,21 @@ package flow
 import (
 	"context"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
+	"github.com/glebarez/sqlite"
+	"github.com/yi-nology/goagent-kernel/eventbus"
 	"github.com/yi-nology/goagent-kernel/protocol"
+	"gorm.io/gorm"
+	"gorm.io/gorm/logger"
 
 	"git.enjoye.top/enjoydream/bianque/internal/agents"
+	"git.enjoye.top/enjoydream/bianque/internal/engine/dispatch"
+	"git.enjoye.top/enjoydream/bianque/internal/engine/runner"
 	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
+	"git.enjoye.top/enjoydream/bianque/internal/llm"
 	"git.enjoye.top/enjoydream/bianque/internal/model"
 	"git.enjoye.top/enjoydream/bianque/internal/repo"
 )
@@ -147,4 +156,117 @@ func TestRunPackChainWFReadonlyIgnoresLegacyAnchor(t *testing.T) {
 	}
 	t.Run("legacy 复用锚点", func(t *testing.T) { run(t, "", 1) })
 	t.Run("readonly 忽略锚点", func(t *testing.T) { run(t, "readonly", 2) })
+}
+
+// TestRunPackChainWFParallel 并行放开判据：wf 路径扇出两支**真并发**（屏障
+// 汇合证明同波次），st 加锁后全链收敛、聚合完整。配 -race 跑即零数据竞争
+// 的机械证据（CI 的 race 作业同款）。
+func TestRunPackChainWFParallel(t *testing.T) {
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{Logger: logger.Discard})
+	if err != nil {
+		t.Fatalf("打开内存库失败: %v", err)
+	}
+	sqlDB, _ := db.DB()
+	sqlDB.SetMaxOpenConns(1)
+	if err := db.AutoMigrate(&model.Session{}, &model.FinalizeOutbox{}, &model.ChainResume{}, &model.CaseStep{}, &model.Event{}); err != nil {
+		t.Fatalf("迁移失败: %v", err)
+	}
+	out, err := agents.LoadExperts(agents.SeedFS(), 5)
+	if err != nil {
+		t.Fatalf("注册表加载失败: %v", err)
+	}
+	reg := out.Reg
+	var calls atomic.Int64
+	var arrived atomic.Int64
+	both := make(chan struct{})
+	m := llm.NewMockChatModel()
+	m.Reply = func(prompt string) string {
+		// 屏障只数**并行分支**的执行（提示词带「支A/支B」标记；n1/join 不参与
+		// 屏障）：两支都进到执行段才放行——若引擎串行化，屏障只能等超时。
+		if strings.Contains(prompt, "支A") || strings.Contains(prompt, "支B") {
+			if arrived.Add(1) == 2 {
+				close(both)
+			}
+			select {
+			case <-both:
+			case <-time.After(5 * time.Second):
+			}
+		}
+		calls.Add(1)
+		return llm.MockReplyText()
+	}
+	slug := "workflow/custom/t-parallel"
+	ch := &agents.ChainDef{Slug: slug, Graph: &agents.GraphDef{
+		Version: agents.GraphVersion,
+		Nodes: []agents.GraphNode{
+			{ID: "n1", Type: agents.GraphNodeAgent, Agent: "specialists/memory-analysis", Instruction: "预检 {{sys.input}}"},
+			{ID: "p0", Type: agents.GraphNodeAgent, Agent: "specialists/io-analysis", Instruction: "支A {{n1.output}}"},
+			{ID: "p1", Type: agents.GraphNodeAgent, Agent: "specialists/memory-analysis", Instruction: "支B"},
+			{ID: "join", Type: agents.GraphNodeAgent, Agent: "specialists/io-analysis", Instruction: "汇总 {{p0.output}} {{p1.output}}"},
+		},
+		Edges: []agents.GraphEdge{
+			{From: "n1", To: "p0"}, {From: "n1", To: "p1"},
+			{From: "p0", To: "join"}, {From: "p1", To: "join"},
+		},
+	}}
+	guardReg, skipped := reg.WithExtraDefsLenient([]*agents.AgentDef{agents.ChainTopDef(ch)})
+	if len(skipped) > 0 {
+		t.Fatalf("链顶 def 并入被跳过: %v", skipped)
+	}
+	s := newFakeCore(&contract.Deps{DB: db, Bus: eventbus.New(), Reg: guardReg,
+		Guard: dispatch.NewGuard(guardReg, 5), Runner: runner.NewRunner(reg, nil, llm.NewStaticRouter(m)),
+		Chains: map[string]*agents.ChainDef{slug: ch}, ChainWFEngine: "readonly"})
+
+	ctx := context.Background()
+	_ = repo.CreateSession(ctx, db, &model.Session{SessionID: "s-parallel", CaseID: "c1", Status: model.SessionCreated})
+	sess := &model.Session{SessionID: "s-parallel", CaseID: "c1", Status: model.SessionRunning}
+	rep, err := s.RunPackChain(ctx, sess, "输入", "输入", ch, false)
+	if err != nil || rep == nil {
+		t.Fatalf("并行链应成功收敛: %v", err)
+	}
+	// 四个 agent 节点各烧一次（n1/p0/p1/join；mock 报告未触发结论合议追加）。
+	if got := calls.Load(); got != 4 {
+		t.Fatalf("四节点应各烧一次 LLM: calls=%d", got)
+	}
+	if arrived.Load() != 2 {
+		t.Fatalf("两支并行分支应都进到执行段（屏障汇合）: arrived=%d", arrived.Load())
+	}
+	// 聚合完整：四份节点报告都进了链 artifacts（并行 Append 无丢失）。
+	if len(rep.Evidence) < 4 {
+		t.Fatalf("聚合证据应含全部节点报告: %d 条 %v", len(rep.Evidence), rep.Evidence)
+	}
+}
+
+// TestRunPackChainWFStoreMySQLMode mysql 快照模式端到端：wf 路径经批714 的
+// kernel StoreCAS GORM 实现（bq_engine_snapshot）真落库——runID 前缀查询可
+// 命中、seq>0；同 runID 重跑走持久快照续跑（节点不重烧）。
+func TestRunPackChainWFStoreMySQLModePersists(t *testing.T) {
+	s, db, calls := chainResumeFixture(t)
+	s.c.Deps().ChainWFEngine = "readonly"
+	s.c.Deps().ChainWFStore = "mysql"
+	ctx := context.Background()
+	_ = repo.CreateSession(ctx, db, &model.Session{SessionID: "s-persist", CaseID: "c1", Status: model.SessionCreated})
+	sess := &model.Session{SessionID: "s-persist", CaseID: "c1", Status: model.SessionRunning}
+	ch := s.c.Deps().Chains[chainResumeSlug]
+
+	if _, err := s.RunPackChain(ctx, sess, "输入", "输入", ch, false); err != nil {
+		t.Fatalf("首跑应成功: %v", err)
+	}
+	// 持久快照落库（runID = 会话|链|输入摘要；前缀查询）。
+	var rows []map[string]any
+	if err := db.Table("bq_engine_snapshot").Where("run_id LIKE ?", "s-persist|%").Find(&rows).Error; err != nil {
+		t.Fatalf("查快照失败: %v", err)
+	}
+	if len(rows) == 0 {
+		t.Fatal("mysql 模式应把 wf 快照落进 bq_engine_snapshot")
+	}
+
+	// 重跑同链同输入：持久快照续跑 ⇒ 两节点都不重烧（calls 不增）。
+	before := calls.Load()
+	if _, err := s.RunPackChain(ctx, sess, "输入", "输入", ch, false); err != nil {
+		t.Fatalf("重跑应成功: %v", err)
+	}
+	if after := calls.Load(); after != before {
+		t.Fatalf("同 runID 重跑应走持久快照（节点不重烧）: before=%d after=%d", before, after)
+	}
 }

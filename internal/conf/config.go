@@ -617,6 +617,12 @@ type Config struct {
 		// 无审批/通知/副作用/子链）经 runtime Workflow 引擎执行；其余值按 off 并留日志。
 		// 路由在链入口一次定死——运行中不回落（同任务禁双写）。
 		WFEngine string `yaml:"wf_engine"`
+		// WFStore 只读链 wf 路径的快照存储形态（迁移 M1 深水区）：
+		// ""（缺省）/memory = 进程内（重启失快照，只读链可安全重跑）；
+		// mysql = 宿主主库持久快照（bq_wf_snapshot，kernel StoreCAS 判据：
+		// 条件更新 WHERE seq < ?，跨重启续跑）。所有权闸仍为进程内（多副本
+		// 独占待 Board 面，M1 单副本假设）。未知值装配期按 memory 并留日志。
+		WFStore string `yaml:"wf_store"`
 	} `yaml:"chain"`
 
 	// Notify 审批 IM 推送（WP-N1）：url 空 = 不推送。channel 对应群机器人契约

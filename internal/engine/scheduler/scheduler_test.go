@@ -1,12 +1,13 @@
 package scheduler_test
 
-// 调度器端到端测试：真实 SQLite（:memory:）+ mock LLM，覆盖 DONE_CHECKLIST A1/A2/A4/A5 的引擎侧语义。
+// 调度器端到端测试：真实 SQLite（临时文件库）+ mock LLM，覆盖 DONE_CHECKLIST A1/A2/A4/A5 的引擎侧语义。
 
 import (
 	"context"
 	cryptoRand "crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -61,11 +62,15 @@ func (f fixture) newSchedWithModel(t *testing.T, m einomodel.BaseChatModel) *sch
 
 func newFixture(t *testing.T, approvalTimeout time.Duration) fixture {
 	t.Helper()
-	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	// 临时文件库而非 :memory:（2026-12-10 全仓 -coverprofile 并发回归实锤）：
+	// 超时用例会以 ctx 取消打断在途查询，驱动报错时 database/sql 会**丢弃**
+	// 底层连接；:memory: 的库随连接而生，新连接=空库 ⇒ 收尾 UPDATE 报
+	// "no such table: bq_session"（TestSessionDeadlineTimedOut 偶发假红）。
+	// 文件库对连接回收免疫；单连接仍保留，写序与既有断言面不变。
+	db, err := gorm.Open(sqlite.Open(filepath.Join(t.TempDir(), "scheduler.db")), &gorm.Config{})
 	if err != nil {
-		t.Fatalf("打开内存库失败: %v", err)
+		t.Fatalf("打开临时文件库失败: %v", err)
 	}
-	// :memory: 每连接独立库——限单连接保证表可见性。
 	sqlDB, _ := db.DB()
 	sqlDB.SetMaxOpenConns(1)
 	if err := db.AutoMigrate(&model.Session{}, &model.FinalizeOutbox{}, &model.SessionInput{}, &model.SessionTarget{}, &model.CaseStep{}, &model.Approval{}, &model.Event{}, &model.InstanceHeartbeat{}, &model.SessionCompact{}); err != nil {

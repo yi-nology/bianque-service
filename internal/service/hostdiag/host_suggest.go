@@ -9,7 +9,9 @@ package hostdiag
 
 import (
 	"context"
+
 	"github.com/oekit/gormx/tenant"
+	"github.com/oekit/pkg/slicex"
 	"sort"
 
 	"gorm.io/gorm"
@@ -159,17 +161,9 @@ func sourceRank(s string) int {
 	return 3
 }
 
-// uniqStrings 保序去重。
+// uniqStrings 保序去重（去空）：slicex.Filter + Unique 组合。
 func uniqStrings(in []string) []string {
-	seen := map[string]bool{}
-	out := make([]string, 0, len(in))
-	for _, s := range in {
-		if s != "" && !seen[s] {
-			seen[s] = true
-			out = append(out, s)
-		}
-	}
-	return out
+	return slicex.Unique(slicex.Filter(in, func(s string) bool { return s != "" }))
 }
 
 // tsOf 解析 repo 聚合行的 updated_at 字符串（解析失败=0；多格式解析单源 repo.ParseEventTime）。

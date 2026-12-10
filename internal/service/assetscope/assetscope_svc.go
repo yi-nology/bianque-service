@@ -19,6 +19,9 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+
+	"github.com/oekit/pkg/canon"
+	"github.com/oekit/pkg/slicex"
 	"sync"
 
 	"gorm.io/gorm"
@@ -537,18 +540,11 @@ func toSet(keys []string) map[string]bool {
 	return out
 }
 
-// dedupe 去空去重且保持字典序（审计/写面稳定输出）。
+// dedupe 去空去重且保持字典序（审计/写面稳定输出）：
+// Trim → 去空（slicex）→ 排序去重（canon.SortDedup），手写循环不再留存。
 func dedupe(keys []string) []string {
-	m := toSet(keys)
-	if len(m) == 0 {
-		return nil
-	}
-	out := make([]string, 0, len(m))
-	for k := range m {
-		out = append(out, k)
-	}
-	sort.Strings(out)
-	return out
+	trimmed := slicex.Filter(slicex.Map(keys, strings.TrimSpace), func(s string) bool { return s != "" })
+	return canon.SortDedup(trimmed)
 }
 
 // sortItems 稳定排序：先包归属再键（专家按包分组展示）。

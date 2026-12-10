@@ -28,7 +28,7 @@ func TestRequestPressureAnchorVsHeuristic(t *testing.T) {
 	s := New(testHost{deps: &contract.Deps{DB: db, Bus: eventbus.New()}}) // ContextWindowTokens=0 → 缺省 128000
 	ctx := context.Background()
 
-	// 锚定主导：真值 100000 > 启发式（900 字符×2/3=600）。
+	// 锚定主导：真值 100000 > 启发式（900 字符 CJK 口径=601）。
 	insertUsageEvent(t, s, "s1", 100000)
 	p := s.RequestPressure(ctx, db, "s1", 900, 0)
 	if p.Tokens != 100000 || p.Baseline != "usage" || p.Window != DefaultContextWindowTokens {
@@ -38,15 +38,15 @@ func TestRequestPressureAnchorVsHeuristic(t *testing.T) {
 		t.Fatalf("窗口占比应 ≈0.78: %v", p.Pct)
 	}
 
-	// 启发式主导：本轮表面 300000 字符（×2/3=200000）> 锚定 100000。
+	// 启发式主导：本轮表面 300000 字符（CJK 口径 2n/3+1=200001）> 锚定 100000。
 	p = s.RequestPressure(ctx, db, "s1", 300000, 0)
-	if p.Tokens != 200000 || p.Baseline != "estimated" {
+	if p.Tokens != 200001 || p.Baseline != "estimated" {
 		t.Fatalf("启发式应主导: %+v", p)
 	}
 
 	// 无锚会话：纯启发式。
 	p = s.RequestPressure(ctx, db, "s2", 3000, 0)
-	if p.Tokens != 2000 || p.Baseline != "estimated" {
+	if p.Tokens != 2001 || p.Baseline != "estimated" {
 		t.Fatalf("无锚应纯启发式: %+v", p)
 	}
 }

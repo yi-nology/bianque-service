@@ -13,11 +13,8 @@ package audit
 import (
 	"bytes"
 	"context"
-	"crypto/hmac"
-	"crypto/sha256"
-	"encoding/hex"
+	"crypto"
 	"encoding/json"
-	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -28,6 +25,7 @@ import (
 	ekiterrors "github.com/oekit/pkg/errors"
 
 	"github.com/oagentkit/guardx/logredact"
+	"github.com/oekit/pkg/webhook"
 	"gorm.io/gorm"
 
 	"git.enjoye.top/enjoydream/bianque/internal/metrics"
@@ -362,9 +360,9 @@ func (s *AuditSvc) sendWebhook(events []auditWireEvent) error {
 	}
 	req.Header.Set("Content-Type", "application/json")
 	if s.fwd.WebhookSecret != "" {
-		mac := hmac.New(sha256.New, []byte(s.fwd.WebhookSecret))
-		mac.Write(body)
-		req.Header.Set("X-Bianque-Signature", "sha256="+hex.EncodeToString(mac.Sum(nil)))
+		// 签名口径单源 = oekit webhook.SignHMAC（hex + "sha256=" 前缀，逐字节同旧格式）。
+		req.Header.Set("X-Bianque-Signature",
+			webhook.SignHMAC([]byte(s.fwd.WebhookSecret), crypto.SHA256, body, webhook.WithSignaturePrefix("sha256=")))
 	}
 	// 夹具缝：SkipOutboundGuard 时用放行回环的夹具客户端（守卫仍在）。
 	client := s.http
@@ -400,8 +398,11 @@ func (s *AuditSvc) sendSyslog(events []auditWireEvent) error {
 		if err != nil {
 			return err
 		}
-		line := fmt.Sprintf("<86>1 %s %s bianque audit %d - %s\n",
-			time.Now().UTC().Format(time.RFC3339), s.host, events[i].ID, msg)
+		line := webhook.FormatRFC5424(webhook.RFC5424Message{
+			Facility: webhook.FacilityAuthPriv, Severity: webhook.SeverityInformational,
+			Timestamp: time.Now(), Hostname: s.host, AppName: "bianque",
+			ProcID: "audit", MsgID: strconv.FormatUint(events[i].ID, 10), Message: string(msg),
+		}) + "\n"
 		if _, err := conn.Write([]byte(line)); err != nil {
 			return err
 		}

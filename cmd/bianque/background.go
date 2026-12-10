@@ -15,6 +15,7 @@ import (
 
 	"github.com/nats-io/nats.go"
 	"github.com/oekit/bootstrap"
+	"github.com/oekit/concurrency/loop"
 	"github.com/oekit/gormx/tenant"
 	"github.com/oekit/logx"
 
@@ -866,17 +867,10 @@ func (d *bgDeps) observeEvent(ctx context.Context, ev eventbus.Event) {
 }
 
 // loopTicker 周期任务循环（ctx 取消即退出；错误处理由调用方闭包自理）。
+// 骨架单源 = oekit/concurrency/loop：panic 收编（GoSafeLabeled）与停机排水
+// 由上游承担；FirstDelay=interval 保持「首个 interval 后首跑」的既有节奏。
 func loopTicker(ctx context.Context, interval time.Duration, fn func(ctx context.Context)) {
-	t := time.NewTicker(interval)
-	defer t.Stop()
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-t.C:
-			fn(ctx)
-		}
-	}
+	loop.Run(ctx, loop.Config{Interval: interval, FirstDelay: interval, Name: "bianque.ticker"}, fn).Wait()
 }
 
 // consumeBus 总线订阅消费循环。Bus 取消订阅从不 close channel，range ch 会拖满停机

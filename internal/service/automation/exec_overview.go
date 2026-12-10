@@ -6,6 +6,8 @@ package automation
 
 import (
 	"context"
+
+	"github.com/oekit/pkg/timex"
 	"time"
 
 	"git.enjoye.top/enjoydream/bianque/internal/model"
@@ -56,7 +58,7 @@ func (s *AutomationSvc) ExecOverview(ctx context.Context, days int, v identity.V
 	}
 
 	now := time.Now()
-	start := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, now.Location()).AddDate(0, 0, -(days - 1))
+	start := timex.BeginningOfDay(now).AddDate(0, 0, -(days - 1))
 	prevStart := start.AddDate(0, 0, -days)
 	runs, err := repo.ListAutomationRunsSince(ctx, s.db, ids, prevStart)
 	if err != nil {

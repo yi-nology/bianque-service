@@ -26,8 +26,11 @@ package pressure
 import (
 	"context"
 	"encoding/json"
+
 	"git.enjoye.top/enjoydream/bianque/internal/engine/scheduler/contract"
+	"github.com/oagentkit/textx/textutil"
 	"github.com/oekit/gormx/tenant"
+	"github.com/oekit/pkg/mathx"
 	"strings"
 	"time"
 
@@ -92,7 +95,7 @@ func (m *PressureMonitor) RequestPressure(ctx context.Context, db *gorm.DB, sess
 		return PressureSnapshot{} // 压力面整体关闭（平台负值口径，路由窗口不翻案）
 	}
 	window, source := resolveWindow(routeWindow, m.Deps().ContextWindowTokens)
-	tokens := nowChars * 2 / 3 // 启发式：CJK 主导比率（EstTokensCJK 同族口径）
+	tokens := textutil.EstTokensCJKRunes(nowChars) // 启发式：CJK 主导口径（EstTokensCJK 同源）
 	baseline := "estimated"
 	if anchor := m.UsageAnchor(ctx, db, sessionID); anchor > tokens {
 		tokens = anchor
@@ -159,7 +162,7 @@ func (m *PressureMonitor) PubContextPressure(sessionID, caseID string, stepID *u
 }
 
 // Round2 保留两位小数（事件载荷可读性；不做四舍五入以外的格式化）。
-func Round2(f float64) float64 { return float64(int(f*100+0.5)) / 100 }
+func Round2(f float64) float64 { return mathx.Round(f, 2) }
 
 // measurePressure 装配点压力测量（steps_llm OnContext 调用）：segs=段名→字符数
 // （context_composition 同源），返回读数；压力面关闭时返回零值快照。查询用短超时

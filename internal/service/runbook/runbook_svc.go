@@ -9,13 +9,13 @@ import (
 	"encoding/json"
 	"fmt"
 	"regexp"
-	"slices"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/cloudwego/eino/schema"
 	akskill "github.com/oagentkit/skillkit/skill"
+	"github.com/oagentkit/textx/textutil"
 	ekitstringx "github.com/oekit/pkg/stringx"
 	"gorm.io/gorm"
 
@@ -263,18 +263,7 @@ func prefixEach(items []string, p string) []string {
 }
 
 // stripFence 剥掉 LLM 偶发的 ```markdown 围栏，暴露其中的 SKILL.md 原文。
+// 口径单源 = oagentkit/textx textutil.StripCodeFence（围栏前说明/无闭栏也能剥）。
 func stripFence(s string) string {
-	s = strings.TrimSpace(s)
-	if !strings.HasPrefix(s, "```") {
-		return s
-	}
-	lines := strings.Split(s, "\n")
-	lines = lines[1:] // 去掉开栏（``` 或 ```markdown）
-	for i, line := range slices.Backward(lines) {
-		if strings.TrimSpace(line) == "```" {
-			lines = append(lines[:i], lines[i+1:]...)
-			break
-		}
-	}
-	return strings.TrimSpace(strings.Join(lines, "\n"))
+	return textutil.StripCodeFence(s)
 }

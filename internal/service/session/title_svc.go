@@ -120,16 +120,13 @@ func (s *TitleSvc) llmTitle(ctx context.Context, sess *model.Session) (string, e
 // 「取首行」吃成空串）、去尾标点、rune 截 20 字；空=放弃。
 func sanitizeTitle(raw string) string {
 	t := strings.TrimSpace(raw)
-	// 围栏行剥离：取首个非空且非围栏标记的行作正文（模型偶发 ``` 包裹单行答案）。
+	// 围栏剥离单源 = textutil.StripCodeFence（围栏前说明/无闭栏也能剥），再取首个非空正文行。
 	body := ""
-	for line := range strings.SplitSeq(t, "\n") {
-		l := strings.TrimSpace(line)
-		l = strings.Trim(l, "`")
-		if l == "" {
-			continue
+	for line := range strings.SplitSeq(textutil.StripCodeFence(t), "\n") {
+		if l := strings.TrimSpace(line); l != "" {
+			body = l
+			break
 		}
-		body = l
-		break
 	}
 	body = strings.Trim(body, "`\"'「」“”‘’")
 	body = strings.TrimRight(body, "。，.、;；:：!！?？ ")

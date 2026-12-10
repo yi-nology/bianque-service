@@ -15,7 +15,11 @@
 // delivered_at——两份标记迟早不一致，而不一致的那天，重发与漏发会同时出现。
 package effects
 
-import "time"
+import (
+	"time"
+
+	ekitretry "github.com/oekit/concurrency/retry"
+)
 
 // 副作用类别。值域同时是 bq_effect.kind 的取值集（internal/model/effect.go 注释互指）。
 const (
@@ -80,24 +84,12 @@ func Specs() []Spec {
 	return out
 }
 
-// Backoff 第 attempts 次失败后的退避时长（attempts>=1）。attempts 极大时直接封顶，
-// 不让左移循环白跑一百万次。
+// Backoff 第 attempts 次失败后的退避时长（attempts>=1）。
+// 公式单源 = retry.Backoff（指数 ×2 + MaxDelay 封顶；attempt<1 归一为 1）。
 func Backoff(spec Spec, attempts int) time.Duration {
-	if attempts < 1 {
-		attempts = 1
-	}
-	if attempts > 32 {
-		return spec.Max
-	}
-	d := spec.Base
-	for i := 1; i < attempts; i++ {
-		if d >= spec.Max {
-			return spec.Max
-		}
-		d *= 2
-	}
-	if d > spec.Max {
-		return spec.Max
-	}
-	return d
+	return ekitretry.Backoff(ekitretry.Config{
+		Delay:       spec.Base,
+		MaxDelay:    spec.Max,
+		Exponential: true,
+	}, attempts)
 }
